@@ -49,9 +49,6 @@ describe("settings deep-link parsing", () => {
   });
 
   it("discards only the malformed field, never the rest of the link", () => {
-    // A single whole-bag parse would drop `panel` too, turning "the link named
-    // members with junk attached" into "the link named nothing" — a different
-    // fact that Settings renders as a plain visit rather than a failed deep link.
     expect(
       parseSettingsRouteParams({ panel: "members", returnTo: { evil: true } })
     ).toEqual({
@@ -66,9 +63,6 @@ describe("settings deep-link parsing", () => {
   });
 
   it("reads a URLSearchParams instead of silently reading it as empty", () => {
-    // Its values live in internal slots, so an own-property read finds nothing
-    // and every parameter would come back absent — turning a deep link that
-    // named a panel into a plain visit to the default, with nothing to notice.
     expect(
       parseSettingsRouteParams(
         new URLSearchParams("panel=members&intent=invite&returnTo=%2Fbranches")
@@ -80,8 +74,6 @@ describe("settings deep-link parsing", () => {
       returnTo: "/branches",
     });
 
-    // A repeated key keeps its list and takes the same first-value path an
-    // array-valued bag takes, rather than collapsing to the last one.
     expect(
       parseSettingsRouteParams(new URLSearchParams("panel=members&panel=tags"))
         .panel
@@ -153,11 +145,6 @@ describe("settings deep-link parsing", () => {
   });
 
   it("returns a host-absolute returnTo verbatim and joins only the default", () => {
-    // The web producer's own path already carries the slug (`usePathname()`),
-    // and the org builder is what put it there. Running it through the builder
-    // a second time produced `/acme/acme/branches`, and handing desktop — whose
-    // builder is the identity — a slug-carrying path left it unroutable. Only
-    // the org-relative dashboard default is joined.
     expect(
       resolveSettingsCloseRoute(
         parseSettingsRouteParams({ returnTo: "/acme/branches" }),
@@ -212,12 +199,10 @@ describe("settings deep-link building", () => {
   });
 });
 
-/** Stands in for the web adapter's `useOrgPath()` builder. */
 function withOrgSlug(orgRelativePath: string): string {
   return `/acme${orgRelativePath}`;
 }
 
-/** Stands in for desktop's builder, which has no slug to join. */
 function identityOrgPath(orgRelativePath: string): string {
   return orgRelativePath;
 }

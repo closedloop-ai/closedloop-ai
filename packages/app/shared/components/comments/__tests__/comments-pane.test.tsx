@@ -11,6 +11,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import type { ComponentProps } from "react";
 import { describe, expect, it, vi } from "vitest";
+import { COMMENTS_LOADING_LABEL } from "../comments-pane";
 import {
   FULL_CAPABILITIES,
   makeComment,
@@ -63,7 +64,6 @@ function renderHost(overrides: Partial<HostProps> = {}) {
 
 const composer = () => screen.getByRole("textbox", { name: "Add a comment" });
 
-/** Paste rather than type: per-key typing outlasts the test timeout on a loaded box. */
 async function enter(
   user: ReturnType<typeof userEvent.setup>,
   field: HTMLElement,
@@ -117,7 +117,6 @@ describe("CommentsPane composer", { timeout: FLOW_TIMEOUT_MS }, () => {
     renderHost({ onCreateThread });
     await enter(user, composer(), "once");
 
-    // Both fire before React re-renders, so only the ref guard can stop the second.
     act(() => {
       fireEvent.keyDown(composer(), { ctrlKey: true, key: "Enter" });
       fireEvent.keyDown(composer(), { ctrlKey: true, key: "Enter" });
@@ -179,8 +178,6 @@ describe("CommentsPane composer", { timeout: FLOW_TIMEOUT_MS }, () => {
     await enter(user, composer(), "first visit");
     await user.click(screen.getByRole("button", { name: "Comment" }));
 
-    // A → B → A: the identity VALUE matches the in-flight write's again, but
-    // this is a new visit, so its draft and pending state are its own.
     rerender(<PaneHost {...props} identity="artifact-b" />);
     rerender(<PaneHost {...props} identity="artifact-a" />);
     await enter(user, composer(), "second visit");
@@ -199,6 +196,12 @@ describe("CommentsPane composer", { timeout: FLOW_TIMEOUT_MS }, () => {
     });
     expect(composer()).toBeDisabled();
     expect(screen.getByRole("button", { name: "All" })).toBeDisabled();
+    expect(
+      screen.getAllByRole("status", { name: COMMENTS_LOADING_LABEL })
+    ).toHaveLength(1);
+    expect(document.querySelector("[data-slot='section-loading']")).toHaveClass(
+      "list-loading-shimmer"
+    );
 
     rerender(
       <PaneHost {...hostProps({ loadStatus: CommentsPaneLoadStatus.Ready })} />
@@ -267,7 +270,6 @@ describe("CommentsPane threads", { timeout: FLOW_TIMEOUT_MS }, () => {
     await user.click(
       within(ownThread()).getByRole("button", { name: "Edit comment" })
     );
-    // A refetch lands mid-edit: someone else's edit moved the comment to 2.
     const [first, ...rest] = SESSION_THREADS;
     const [root, ...replies] = first!.comments;
     const refetched = [
@@ -283,8 +285,6 @@ describe("CommentsPane threads", { timeout: FLOW_TIMEOUT_MS }, () => {
     await enter(user, editor, "My edit");
     await user.click(screen.getByRole("button", { name: "Save" }));
 
-    // Still revision 1, so the API rejects the stale save instead of
-    // silently overwriting "Their edit".
     expect(props.onEdit).toHaveBeenCalledExactlyOnceWith(root!.id, {
       body: "My edit",
       expectedRevision: 1,
@@ -412,7 +412,6 @@ describe("CommentsPane threads", { timeout: FLOW_TIMEOUT_MS }, () => {
     );
     expect(screen.queryByText("Body of trace-1")).toBeNull();
 
-    // Same pane instance, new capabilities: the prototype's Artifact → Sessions.
     rerender(
       <PaneHost
         {...hostProps({

@@ -1,42 +1,4 @@
 // biome-ignore-all lint/suspicious/noMisplacedAssertion: Integration helpers assert from callbacks invoked by tests.
-/**
- * PLN-1838 Step 3 (ISS-8267 same-shape audit): empirical arbiter probes for the
- * remaining Prisma native upserts on models that carry a partial unique index.
- *
- * ISS-8267's failure shape: with `previewFeatures = ["partialIndexes"]`, Prisma
- * 7.8 can pick a PARTIAL unique's columns as the `ON CONFLICT` arbiter instead
- * of the total unique named in `where`, and Postgres rejects a bare-column
- * arbiter whose only unique is partial with 42P10 — on every call, at SQL
- * generation time. The schema alone does not predict the arbiter, so each
- * remaining upsert call site is probed here against a REAL migrated Postgres
- * through its production entry point. A 42P10 from any probe means that call
- * site must stop using native upsert (see packages/database/AGENTS.md).
- *
- * Probed sites (every SANCTIONED_STATEMENTS entry in the no-partial-unique-upsert
- * source gate is backed by a case here):
- *   - SourceOccurrence  via recordDefinitionSourceOccurrence (definition-registry)
- *   - ComputeTarget     via computeTargetsService.register (gateway path)
- *   - PullRequestDetail via writeExistingBranchPullRequestProjection
- *     (where repositoryId_number) and the branch-service statement shape
- *     (where githubId)
- *   - GitHubCommentThreadProjection + GitHubCommentProjection via
- *     upsertGitHubIssueCommentThread
- *
- * This lane is advisory in CI (api-integration-tests is `continue-on-error`).
- * The Prisma range these probes last ran against is pinned by the BLOCKING
- * `scripts/lint/partial-unique-upsert-prisma-version-contract.test.ts`; when a
- * Prisma bump reds that pin, re-run this suite and advance it.
- *
- * Self-skips when DATABASE_URL is unset, like the sibling suites here. Run
- * explicitly:
- *
- *   DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/app \
- *     pnpm --filter api exec vitest run \
- *     __tests__/integration/partial-unique-upsert-arbiter-realdb.test.ts \
- *     --config vitest.config.integration.mts
- *
- * Everything is namespaced under one tracked org and dropped in afterAll.
- */
 import { randomUUID } from "node:crypto";
 import {
   GitHubInstallationStatus,
@@ -64,7 +26,6 @@ type BranchFixture = {
   branchArtifactId: string;
 };
 
-/** One installation per org (organizationId is unique on GitHubInstallation). */
 let cachedInstallationId: string | null = null;
 
 async function installationIdFor(organizationId: string): Promise<string> {
@@ -91,7 +52,6 @@ async function installationIdFor(organizationId: string): Promise<string> {
   return installation.id;
 }
 
-/** Repository → branch artifact, namespaced per probe. */
 async function seedBranchFixture(
   organizationId: string,
   userId: string
@@ -228,12 +188,6 @@ describe.skipIf(!hasDatabase)(
         throw new Error(`first gateway register failed: ${first.error}`);
       }
 
-      // The arbiter statement executes on the FIRST call (both the gateway and
-      // machine lookups miss, so register falls through to the upsert's create
-      // arm — which is the one generated INSERT … ON CONFLICT statement). The
-      // second call, with a NEW gatewayId, misses the gateway lookup but HITS
-      // the machine-name fast path (findFirst → update-by-id, no upsert); it
-      // pins register's idempotent convergence, not a second arbiter run.
       const second = await computeTargetsService.register(
         organizationId,
         userId,
@@ -302,18 +256,6 @@ describe.skipIf(!hasDatabase)(
     });
 
     it("PullRequestDetail: the branch-service statement shape (where githubId) arbitrates on the total githubId unique in both column-set variants", async () => {
-      // Statement-shape probe for apps/api/app/branches/branch-service.ts
-      // (upsertCurrentPullRequestDetail): driving the production entry needs the
-      // full branch-upsert flow, and the arbiter is a property of the GENERATED
-      // STATEMENT — model, `where` unique, and column sets — so BOTH column-set
-      // variants that site can generate are probed. The production arms are
-      // omission-preserving: `pullRequestLocData` drops the LOC keys when the
-      // input has none, the update arm spreads `baseRefName` only when non-null,
-      // and the provenance spread resolves to no columns when no fetch
-      // provenance is supplied. Variant A below is that minimal shape; variant B
-      // is the supplied-values shape (LOC and baseRefName present). The
-      // statement is sanctioned in no-partial-unique-upsert on the strength of
-      // this probe.
       const fixture = await seedBranchFixture(organizationId, userId);
 
       const projectMinimal = (githubId: string) =>

@@ -1,4 +1,3 @@
-/** The caller-authorized GitHub methods required to acquire selected-PR evidence. */
 export type SelectedPullRequestOctokit = {
   rest: {
     pulls: {
@@ -15,7 +14,6 @@ export type SelectedPullRequestOctokit = {
   };
 };
 
-/** Caller-authorized methods required only by selected-PR checks acquisition. */
 export type SelectedPullRequestChecksOctokit = {
   graphql(
     query: string,

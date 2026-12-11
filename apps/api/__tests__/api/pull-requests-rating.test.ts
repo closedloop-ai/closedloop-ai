@@ -21,10 +21,6 @@ vi.mock("@/lib/auth/with-auth", () => ({
 }));
 vi.mock("@/app/pull-requests/ratings-service");
 
-// ---------------------------------------------------------------------------
-// Schema Validation Tests (SSOT for all validation rules)
-// ---------------------------------------------------------------------------
-
 type ValidScenario = {
   input: Record<string, unknown>;
   expected: { score: number; comment: string };
@@ -128,10 +124,6 @@ describe("submitPullRequestRatingSchema", () => {
   );
 });
 
-// ---------------------------------------------------------------------------
-// Route Tests
-// ---------------------------------------------------------------------------
-
 describe("GET /api/pull-requests/[id]/rating", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -165,7 +157,6 @@ describe("GET /api/pull-requests/[id]/rating", () => {
     expect(response.status).toBe(200);
     const json = await response.json();
     expect(json.success).toBe(true);
-    // Dates are serialized to strings by NextResponse.json()
     expect(json.data).toEqual({
       ...mockSummary,
       userRating: mockSummary.userRating
@@ -323,7 +314,6 @@ describe("PUT /api/pull-requests/[id]/rating", () => {
     expect(response.status).toBe(200);
     const json = await response.json();
     expect(json.success).toBe(true);
-    // Dates are serialized to strings by NextResponse.json()
     expect(json.data).toEqual({
       ...mockSummary,
       userRating: mockSummary.userRating

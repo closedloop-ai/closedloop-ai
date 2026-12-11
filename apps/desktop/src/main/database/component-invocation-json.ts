@@ -1,10 +1,3 @@
-/**
- * Narrow JSON readers shared by the invocation materializer and its stored-row
- * rebuild bridge. Extracted from `component-invocations.ts` (grandfathered,
- * shrink-only) so the stored-command module can read persisted metadata without
- * importing back into that module — see root AGENTS.md on touched
- * grandfathered files.
- */
 export function parseRecord(
   value: string | null
 ): Record<string, unknown> | null {

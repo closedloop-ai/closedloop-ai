@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { computeComponentUuid } from "./component-identity";
 import {
   computeDefinitionHash,
   type DefinitionFingerprintInput,
@@ -22,7 +21,6 @@ const hashOf = (input: DefinitionFingerprintInput) =>
 
 describe("sha256Hex", () => {
   it("matches the FIPS 180-4 known answer for the empty string", () => {
-    // The canonical SHA-256("") test vector.
     expect(sha256Hex("")).toBe(
       "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     );
@@ -35,7 +33,6 @@ describe("sha256Hex", () => {
   });
 
   it("matches node:crypto across message lengths (block-boundary fuzz)", () => {
-    // Cover single/multi-block, the 55/56/64-byte padding edges, and unicode.
     const cases = [
       "",
       "a",
@@ -65,17 +62,14 @@ describe("normalizeDefinitionField", () => {
   });
 
   it("applies NFC (canonical composition)", () => {
-    // "é" as e + combining acute (NFD) normalizes to the single composed code point.
     const decomposed = "café";
     const composed = "café";
-    expect(decomposed).not.toBe(composed); // different byte sequences
+    expect(decomposed).not.toBe(composed);
     expect(normalizeDefinitionField(decomposed)).toBe(composed);
   });
 
   it("does NOT apply compatibility folding (NFKC)", () => {
-    // The ligature "ﬁ" (U+FB01) would fold to "fi" under NFKC; NFC preserves it.
     expect(normalizeDefinitionField("ﬁle")).toBe("ﬁle");
-    // Full-width digit stays full-width under NFC (NFKC would map to ASCII "1").
     expect(normalizeDefinitionField("１")).toBe("１");
   });
 
@@ -106,9 +100,6 @@ describe("computeDefinitionHash — shape & determinism", () => {
 
 describe("computeDefinitionHash — provenance independence (PD5)", () => {
   it("depends only on frontmatter+body+kind (no provenance inputs exist)", () => {
-    // The input type structurally excludes source/owner/path/org/pack. This test
-    // documents that: adding provenance would be a type error, and identical
-    // content fingerprints identically no matter where it was observed.
     const fromRepo = hashOf(base);
     const fromLocal = hashOf({ ...base });
     const fromPack = hashOf({ ...base });
@@ -142,7 +133,6 @@ describe("computeDefinitionHash — semantic sensitivity", () => {
     expect(
       hashOf({ ...base, body: base.body.replace("code", "code ") })
     ).not.toBe(hashOf(base));
-    // Indentation is meaningful to a fingerprint.
     expect(hashOf({ ...base, body: `  ${base.body}` })).not.toBe(hashOf(base));
   });
 
@@ -158,78 +148,23 @@ describe("computeDefinitionHash — semantic sensitivity", () => {
   });
 
   it("does not let frontmatter and body run together ambiguously", () => {
-    // "a" + "b\nc"  must differ from  "a\nb" + "c".
     const a = hashOf({ ...base, frontmatter: "a", body: "b\nc" });
     const b = hashOf({ ...base, frontmatter: "a\nb", body: "c" });
     expect(a).not.toBe(b);
   });
 
   it("resists boundary-shift collisions even when a field contains the frame delimiter", () => {
-    // Length-prefix framing must hold even if content mimics the "<len>:" frame.
-    // "5:x" (frontmatter) + "" (body) vs "" (frontmatter) + "5:x" (body).
     const a = hashOf({ ...base, frontmatter: "5:x", body: "" });
     const b = hashOf({ ...base, frontmatter: "", body: "5:x" });
     expect(a).not.toBe(b);
-    // A moved boundary character must not collide either.
     const c = hashOf({ ...base, frontmatter: "ab", body: "c" });
     const d = hashOf({ ...base, frontmatter: "a", body: "bc" });
     expect(c).not.toBe(d);
   });
 });
 
-describe("coarse componentUuid vs exact definitionHash", () => {
-  const content = "# Reviewer\n\nReview the code.";
-  const whitespaceCaseEdit = "  # REVIEWER\n\n   Review   the code. ";
-
-  it("coarse identity groups whitespace/case edits; the fingerprint splits them", () => {
-    // componentUuid (fact-1, lenient) collapses whitespace/case ...
-    const coarseA = computeComponentUuid({
-      source: "closedloop-ai/plugins",
-      owner: "org-1",
-      content,
-    });
-    const coarseB = computeComponentUuid({
-      source: "closedloop-ai/plugins",
-      owner: "org-1",
-      content: whitespaceCaseEdit,
-    });
-    expect(coarseA).toBe(coarseB);
-
-    // ... but definitionHash (fact-2, whitespace/case-preserving) does not.
-    const exactA = hashOf({ ...base, frontmatter: "", body: content });
-    const exactB = hashOf({
-      ...base,
-      frontmatter: "",
-      body: whitespaceCaseEdit,
-    });
-    expect(exactA).not.toBe(exactB);
-  });
-
-  it("the fingerprint ignores provenance that the coarse identity folds in", () => {
-    // componentUuid changes with source/owner ...
-    const coarseA = computeComponentUuid({
-      source: "repo/a",
-      owner: "org-1",
-      content,
-    });
-    const coarseB = computeComponentUuid({
-      source: "repo/b",
-      owner: "org-2",
-      content,
-    });
-    expect(coarseA).not.toBe(coarseB);
-    // ... the fingerprint has no such inputs at all: same content → same hash.
-    expect(hashOf({ ...base, frontmatter: "", body: content })).toBe(
-      hashOf({ ...base, frontmatter: "", body: content })
-    );
-  });
-});
-
 describe("normalizer contract version", () => {
   it("is folded into the hash pre-image (v1 pins the current rule set)", () => {
-    // Recompute the frozen pre-image independently and confirm the hash matches,
-    // proving the version participates in the digest. If the contract version or
-    // pre-image layout ever changes, this pinned expectation must change too.
     const frame = (text: string) => `${text.length}:${text}`;
     const preImage =
       "closedloop.definition-fingerprint" +

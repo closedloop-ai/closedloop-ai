@@ -1,18 +1,3 @@
-/**
- * ISS-6934 — `authorizeTeamScopeRead` admits BOTH privileged Clerk roles on its
- * org-admin FALLBACK branch.
- *
- * This is the one org-admin consumer whose decision shape differs from the
- * admin-gated routes: the role check is not the first thing the caller hits, it
- * is the escape hatch reached only after team membership has already failed. An
- * org owner who is not on the team must still read team-scoped data, so
- * dropping `org:owner` from `ADMIN_ROLES` would silently narrow this fallback
- * as well as the route gates.
- *
- * `apps/api/app/agent-sessions/team-scope-routes.test.ts` stubs the org-admin gate
- * itself, so it can never reach the role check — hence the Clerk client is
- * stubbed here and the real `org-admin` module runs.
- */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -56,8 +41,6 @@ describe("authorizeTeamScopeRead — org-admin fallback for a non-member", () =>
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.teamsService.existsInOrganization.mockResolvedValue(true);
-    // Forces every case below through the org-admin fallback rather than the
-    // membership short-circuit, which would never reach ADMIN_ROLES.
     mocks.teamsService.isMember.mockResolvedValue(false);
   });
 
@@ -93,8 +76,6 @@ describe("authorizeTeamScopeRead — org-admin fallback for a non-member", () =>
     );
   });
 
-  // ISS-8661: an org-admin fallback that could not be READ is not a refusal.
-  // Collapsing it into Denied told a legitimate reader they lack access.
   it("reports an unresolved role as Unresolved, not Denied", async () => {
     mocks.getOrganizationMembershipRole.mockRejectedValue(
       new Error("clerk down")

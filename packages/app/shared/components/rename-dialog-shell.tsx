@@ -25,8 +25,6 @@ export function RenameDialogShell({
   isPending = false,
   canSave = true,
 }: Readonly<RenameDialogShellProps>) {
-  // Dialog on desktop, bottom Sheet below `sm` — one markup tree, the hook
-  // swaps the catalog primitive family and keeps focus trap / Escape / a11y.
   const { Root, Content, Header, Footer, Title, Description } =
     useResponsiveModal();
 
@@ -40,10 +38,7 @@ export function RenameDialogShell({
 
     try {
       await onSubmit();
-    } catch {
-      // Failure surfaced by the mutation's onError handler; swallow here to
-      // prevent an unhandled rejection from a future consumer.
-    }
+    } catch {}
   };
 
   return (

@@ -18,15 +18,6 @@ import { readStoredTraceTextAnchor } from "@/app/comments/service/trace-comment-
 import { nextOffsetCursor } from "@/lib/offset-cursor";
 import { formatUserFullName } from "@/lib/user-display-name";
 
-/**
- * Golden-dataset CANDIDATE pipeline (FEA-4171).
- *
- * Surfaces trace comments a human flagged as parsing/data bugs
- * (`TraceCommentKind.ParsingBug`) as read-only CANDIDATES for a human to promote
- * into `packages/golden-sessions/`. This service ONLY reads comment threads and
- * projects them; it never writes any golden-sessions oracle file. Promotion is a
- * human-only action performed outside this pipeline.
- */
 export const goldenCandidatesService = {
   async listAll(input: {
     organizationId: string;
@@ -64,9 +55,6 @@ export const goldenCandidatesService = {
     );
 
     const items = await mapGoldenCandidateRows(input.organizationId, rows);
-    // Advance the offset by DB rows consumed (not `limit`, not the mapped count)
-    // so a defensively dropped row never desyncs paging and a short final page
-    // reports `null`.
     const nextCursor = nextOffsetCursor(
       offset + rows.length,
       total,
@@ -114,16 +102,6 @@ const goldenCandidateMetadataSchema = z.object({
   commentKind: traceCommentKindSchema,
 });
 
-/**
- * Org-scoped `where` for the golden-candidate list (FEA-4171). Restricts to
- * native trace-comment threads whose metadata classification is `parsing_bug`
- * and that still have a live root comment, so a fully-deleted or unclassified
- * thread never counts. Also restricts to `session` targets: the same
- * `SessionTrace` composer is mounted on Branch View, so a branch comment can be
- * flagged `ParsingBug` too, but a branch artifact id is not a source session and
- * would surface as a candidate whose `sessionId` cannot identify the raw session.
- * Optional `sessionId` narrows to one source session.
- */
 function buildGoldenCandidateWhere(
   organizationId: string,
   filters: { sessionId?: string }
@@ -133,9 +111,6 @@ function buildGoldenCandidateWhere(
     source: ThreadSource.Native,
     comments: { some: { deletedAt: null } },
     ...(filters.sessionId ? { artifactId: filters.sessionId } : {}),
-    // Prisma disallows repeating the `metadata` key in one object literal, so the
-    // discriminator + classification + target JSON-path filters live in an AND
-    // array.
     AND: [
       { metadata: { path: ["kind"], equals: TRACE_COMMENT_METADATA_KIND } },
       {

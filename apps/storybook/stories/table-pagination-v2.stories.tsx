@@ -6,25 +6,6 @@ import { TablePagination } from "@repo/design-system/components/ui/table-paginat
 import type { Meta, StoryObj } from "@storybook/react";
 import { useState } from "react";
 
-/**
- * The v2 pagination strip (ISS-7052 Part A).
- *
- * It has TWO layouts, and only one of them was ever visible here. Given neither
- * `readout` nor a rows-per-page pair it degrades to the bare `Pagination` row
- * the v1 strip renders; given either, it switches to a justified band with the
- * readout and the page-size select on the left and the pager on the right.
- *
- * That second layout is the one the stories below exist for. It is a wrapping
- * flex band whose left group grows with the readout's own text, so how it holds
- * up is a question about CROWDING that no assertion answers — a test can prove
- * the readout and the select both rendered while they sit on top of each other.
- * The design-system guardrail asks a new visual mode to be visible here for
- * exactly that reason (davetho review, PR #5940).
- *
- * `table-pagination.tsx` (Primitives) is the superseded v1 pager; ISS-11412
- * moved every caller but `install-matrix.tsx` to this one, and ISS-11264
- * deletes it. Both files export a symbol named `TablePagination`.
- */
 const meta = {
   title: "Composites v1.0/Data Display/Tables/Table Pagination V2",
   tags: ["deprecated"],
@@ -40,21 +21,12 @@ type Story = StoryObj<typeof meta>;
 
 const SESSIONS_NOUN = "sessions";
 
-/**
- * Satisfies each story's `args` type. Every story renders through its own
- * stateful harness, so nothing reads this at runtime.
- */
 const DUMMY_PAGINATION_V2_ARGS = {
   page: 0,
   totalPages: 1,
   onPageChange: () => undefined,
 };
 
-/**
- * The combined branch at a comfortable width: readout, rows-per-page select and
- * pager on one line. Both controls are live, so changing the page size re-reads
- * the range rather than leaving a stale one beside a moved list.
- */
 export const ReadoutAndPageSize: Story = {
   args: DUMMY_PAGINATION_V2_ARGS,
   render: () => {
@@ -67,8 +39,6 @@ export const ReadoutAndPageSize: Story = {
       <TablePagination
         onPageChange={setPage}
         onPageSizeChange={(next) => {
-          // Same reset the real hosts owe: keeping the index would move the
-          // reader to a row they never asked for (see `handlePageSizeChange`).
           setPageSize(next);
           setPage(0);
         }}
@@ -86,10 +56,6 @@ export const ReadoutAndPageSize: Story = {
   },
 };
 
-/**
- * The same branch in a narrow column. The band wraps rather than letting the
- * pager overrun the readout — the case the layout is most likely to lose.
- */
 export const ReadoutAndPageSizeNarrow: Story = {
   args: DUMMY_PAGINATION_V2_ARGS,
   render: () => {
@@ -121,10 +87,6 @@ export const ReadoutAndPageSizeNarrow: Story = {
   },
 };
 
-/**
- * A long readout beside a deep pager — six-figure totals plus the ellipsis
- * windowing, which is where the left group is widest and the two can collide.
- */
 export const LongReadout: Story = {
   args: DUMMY_PAGINATION_V2_ARGS,
   render: () => {
@@ -154,11 +116,6 @@ export const LongReadout: Story = {
   },
 };
 
-/**
- * The readout ALONE — no rows-per-page pair. Still the justified band, and the
- * readout takes the larger `text-sm` it uses when it is not sharing the group,
- * which is the one styling difference between the two arms.
- */
 export const ReadoutOnly: Story = {
   args: DUMMY_PAGINATION_V2_ARGS,
   render: () => {

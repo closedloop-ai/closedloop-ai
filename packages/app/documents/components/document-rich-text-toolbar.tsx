@@ -1,34 +1,23 @@
 "use client";
 
-import { useIsOnDocSync } from "@repo/collaboration/client/doc-sync-room";
+import { useArtifactDetailContentOnly } from "@repo/app/shared/components/artifact-detail-shell/artifact-detail-content-only";
 import { RichTextToolbar } from "@repo/rich-text/rich-text-toolbar";
 import type { ComponentProps } from "react";
+import { useOptionalUnifiedCommentSourceContext } from "./feed-sidebar/sources/unified-comment-source-provider";
 
-/** `RichTextToolbar` for a document editor; Add Comment follows {@link useEditorHasLiveblocksExtension}. */
-export function DocumentRichTextToolbar({
-  hasLiveblocksExtension = false,
-  ...props
-}: Readonly<ComponentProps<typeof RichTextToolbar>>) {
-  const editorHasLiveblocksExtension = useEditorHasLiveblocksExtension(
-    hasLiveblocksExtension
-  );
+export function DocumentRichTextToolbar(
+  props: Readonly<ComponentProps<typeof RichTextToolbar>>
+) {
+  const unifiedComments = useOptionalUnifiedCommentSourceContext();
+  const contentOnly = useArtifactDetailContentOnly();
   return (
     <RichTextToolbar
       {...props}
-      hasLiveblocksExtension={editorHasLiveblocksExtension}
+      onAddComment={
+        contentOnly
+          ? undefined
+          : (unifiedComments?.commentOnSelection ?? props.onAddComment)
+      }
     />
   );
-}
-
-/**
- * Whether the editor carries the Liveblocks extension whose storage the comment
- * surfaces (Add Comment, `FloatingComposer`) need (ISS-9849). Under a
- * `DocSyncRoom` it carries none, so they are off until ISS-11216 (PLN-2189
- * AC-008).
- */
-export function useEditorHasLiveblocksExtension(
-  editorUsesLiveblocksContent: boolean
-): boolean {
-  const isOnDocSync = useIsOnDocSync();
-  return editorUsesLiveblocksContent && !isOnDocSync;
 }

@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
+import {
+  ArtifactRefMethod,
+  ArtifactRefRelation,
+  ArtifactRefTargetKind,
+} from "@repo/api/src/types/session-artifact-link";
 import { test } from "vitest";
+import { MonitoredSessionCliRefMethod } from "../src/main/collectors/parsing/monitored-session-activity.js";
 import type { SqliteArtifactLinkRow } from "../src/main/database/db-row-types.js";
 import {
   buildSessionTraceSyncFields,
@@ -8,24 +14,19 @@ import {
 import { resolveArtifactLinkBranch } from "../src/main/database/session-trace-branch-resolution.js";
 import { baseSessionTraceInput as baseInput } from "./session-trace-test-utils.js";
 
-// FEA-2531: the session's derived branch follows WRITE evidence only
-// (git_commit/git_push/gh_pr_create). Read-only start/checkout/worktree links no
-// longer resolve, and the branch key is emitted unconditionally so an explicit
-// null heals stale cloud values (AC8).
-
 function link(
   overrides: Partial<SqliteArtifactLinkRow>
 ): SqliteArtifactLinkRow {
   return {
     session_id: "s",
-    target_kind: "branch",
+    target_kind: ArtifactRefTargetKind.Branch,
     slug: null,
     is_primary: false,
-    method: "git_commit",
+    method: MonitoredSessionCliRefMethod.GitCommit,
     repo_full_name: "closedloop-ai/closedloop-ai",
     pr_number: null,
     url: null,
-    relation: "created",
+    relation: ArtifactRefRelation.Created,
     sha: null,
     title: null,
     branch_name: "feat/x",
@@ -40,48 +41,65 @@ function link(
   };
 }
 
-test("resolveArtifactLinkBranch resolves write-method links (git_commit/git_push)", () => {
+test("resolveArtifactLinkBranch resolves written branch links", () => {
   assert.equal(
     resolveArtifactLinkBranch([
-      link({ method: "git_commit", branch_name: "feat/commit" }),
+      link({
+        method: MonitoredSessionCliRefMethod.GitCommit,
+        branch_name: "feat/commit",
+      }),
     ]),
     "feat/commit"
   );
   assert.equal(
     resolveArtifactLinkBranch([
-      link({ method: "git_push", branch_name: "feat/push" }),
+      link({
+        method: MonitoredSessionCliRefMethod.GitPush,
+        branch_name: "feat/push",
+      }),
     ]),
     "feat/push"
   );
 });
 
-test("resolveArtifactLinkBranch ignores read-method links (checkout/worktree)", () => {
+test("resolveArtifactLinkBranch ignores read-only links (checkout/worktree/start)", () => {
   assert.equal(
     resolveArtifactLinkBranch([
-      link({ method: "git_checkout", branch_name: "feat/checkout" }),
-      link({ method: "git_worktree_add", branch_name: "feat/worktree" }),
-      link({ method: "start_branch", branch_name: "feat/start" }),
+      link({
+        method: MonitoredSessionCliRefMethod.GitCheckout,
+        relation: ArtifactRefRelation.Workspace,
+        branch_name: "feat/checkout",
+      }),
+      link({
+        method: MonitoredSessionCliRefMethod.GitWorktreeAdd,
+        relation: ArtifactRefRelation.Workspace,
+        branch_name: "feat/worktree",
+      }),
+      link({
+        method: "start_branch",
+        relation: null,
+        branch_name: "feat/start",
+      }),
     ]),
     null
   );
 });
 
-test("resolveArtifactLinkBranch picks the latest-observed write link", () => {
+test("resolveArtifactLinkBranch picks the latest-observed written link, whatever the row order", () => {
   assert.equal(
     resolveArtifactLinkBranch([
       link({
-        method: "git_commit",
+        method: MonitoredSessionCliRefMethod.GitPush,
+        branch_name: "feat/late",
+        link_observed_at: "2026-06-07T12:04:00.000Z",
+      }),
+      link({
         branch_name: "feat/early",
         link_observed_at: "2026-06-07T12:01:00.000Z",
       }),
       link({
-        method: "git_push",
-        branch_name: "feat/late",
-        link_observed_at: "2026-06-07T12:04:00.000Z",
-      }),
-      // A later read link must never win over the write links.
-      link({
-        method: "git_checkout",
+        method: MonitoredSessionCliRefMethod.GitCheckout,
+        relation: ArtifactRefRelation.Workspace,
         branch_name: "feat/checkout",
         link_observed_at: "2026-06-07T12:09:00.000Z",
       }),
@@ -106,21 +124,141 @@ test("resolveArtifactLinkBranch ranks offset timestamps by instant", () => {
   );
 });
 
+test("resolveArtifactLinkBranch breaks an observed-time tie on link id, highest last", () => {
+  assert.equal(
+    resolveArtifactLinkBranch([
+      link({ link_id: "b", branch_name: "feat/b" }),
+      link({ link_id: "c", branch_name: "feat/c" }),
+      link({ link_id: "a", branch_name: "feat/a" }),
+    ]),
+    "feat/c"
+  );
+});
+
+test("resolveArtifactLinkBranch names an authored PR's head branch over a branch written after it", () => {
+  assert.equal(
+    resolveArtifactLinkBranch([
+      link({ branch_name: "feat/a" }),
+      link({
+        target_kind: ArtifactRefTargetKind.PullRequest,
+        method: MonitoredSessionCliRefMethod.GhPrCreate,
+        pr_number: 12,
+        branch_name: "feat/a",
+        link_observed_at: "2026-06-07T12:05:00.000Z",
+      }),
+      link({
+        branch_name: "feat/b",
+        link_observed_at: "2026-06-07T12:10:00.000Z",
+      }),
+    ]),
+    "feat/a"
+  );
+});
+
+test("resolveArtifactLinkBranch does not treat a prose-mentioned PR as authored", () => {
+  assert.equal(
+    resolveArtifactLinkBranch([
+      link({ branch_name: "feat/written" }),
+      link({
+        target_kind: ArtifactRefTargetKind.PullRequest,
+        method: ArtifactRefMethod.PrMentionInProse,
+        relation: ArtifactRefRelation.Referenced,
+        pr_number: 12,
+        branch_name: "feat/mentioned",
+        link_observed_at: "2026-06-07T12:05:00.000Z",
+      }),
+    ]),
+    "feat/written"
+  );
+});
+
+test("resolveArtifactLinkBranch prefers a branch the cloud would link over a later local-only one", () => {
+  assert.equal(
+    resolveArtifactLinkBranch([
+      link({
+        branch_name: "feat/pushed",
+        branch_published: 1,
+        link_observed_at: "2026-06-07T12:01:00.000Z",
+      }),
+      link({
+        branch_name: "feat/local",
+        branch_published: 0,
+        link_observed_at: "2026-06-07T12:05:00.000Z",
+      }),
+    ]),
+    "feat/pushed"
+  );
+});
+
+test("resolveArtifactLinkBranch skips the repo's default branch while another branch qualifies", () => {
+  assert.equal(
+    resolveArtifactLinkBranch([
+      link({
+        branch_name: "feat/pushed",
+        branch_published: 1,
+        link_observed_at: "2026-06-07T12:01:00.000Z",
+      }),
+      link({
+        branch_name: "main",
+        branch_published: 1,
+        branch_is_repo_default: 1,
+        link_observed_at: "2026-06-07T12:05:00.000Z",
+      }),
+    ]),
+    "feat/pushed"
+  );
+});
+
+test("resolveArtifactLinkBranch falls back to the local branches when none qualifies", () => {
+  assert.equal(
+    resolveArtifactLinkBranch([
+      link({
+        branch_name: "main",
+        branch_published: 1,
+        branch_is_repo_default: 1,
+        link_observed_at: "2026-06-07T12:01:00.000Z",
+      }),
+      link({
+        branch_name: "feat/local",
+        repo_full_name: null,
+        branch_published: 1,
+        link_observed_at: "2026-06-07T12:05:00.000Z",
+      }),
+    ]),
+    "feat/local"
+  );
+});
+
+test("resolveArtifactLinkBranch names an authored PR's head the session never pushed over an earlier pushed branch", () => {
+  assert.equal(
+    resolveArtifactLinkBranch([
+      link({
+        branch_name: "feat/a",
+        branch_published: 1,
+        link_observed_at: "2026-06-07T12:01:00.000Z",
+      }),
+      link({
+        target_kind: ArtifactRefTargetKind.PullRequest,
+        method: MonitoredSessionCliRefMethod.GhPrCreate,
+        pr_number: 9,
+        branch_name: "feat/c",
+        branch_published: null,
+        link_observed_at: "2026-06-07T12:05:00.000Z",
+      }),
+    ]),
+    "feat/c"
+  );
+});
+
 test("resolveArtifactLinkBranch returns null with no branch links", () => {
   assert.equal(resolveArtifactLinkBranch([]), null);
 });
 
-// FEA-2910: buildTraceTimelineRows now sorts via decorate-sort-undecorate
-// (precomputed keys) instead of re-parsing timestamps inside the comparator.
-// This locks in the resulting order — time-ascending, with the traceRowOrder
-// tie-break at equal timestamps (UserMessage < AssistantMessage < tool < other).
 test("buildTraceTimelineRows sorts merged messages and events by time, then row order", () => {
   const rows = buildTraceTimelineRows(
     {
       messages: [
         { role: "human", timestamp: "2026-06-07T12:03:00.000Z" },
-        // Same timestamp as the tool event below; the assistant message
-        // (order 1) must precede the tool event (order 2).
         {
           role: "assistant",
           timestamp: "2026-06-07T12:01:00.000Z",
@@ -155,12 +293,11 @@ test("buildTraceTimelineRows sorts merged messages and events by time, then row 
   );
 });
 
-test("buildSessionTraceSyncFields emits the write-derived branch, ignoring metadata/attribution fallbacks", () => {
+test("buildSessionTraceSyncFields emits the write-derived branch, ignoring the metadata fallback", () => {
   const fields = buildSessionTraceSyncFields(
     baseInput({
       artifactLinkBranch: "feat/x",
       metadata: { gitBranch: "main" },
-      attribution: { baseBranch: "develop" },
     })
   );
   assert.equal(fields.branch, "feat/x");
@@ -170,9 +307,7 @@ test("buildSessionTraceSyncFields emits an explicit null branch (key present) fo
   const fields = buildSessionTraceSyncFields(
     baseInput({
       artifactLinkBranch: null,
-      // Neither the stale start branch nor the base branch may leak through.
       metadata: { gitBranch: "main" },
-      attribution: { baseBranch: "develop" },
     })
   );
   assert.equal(

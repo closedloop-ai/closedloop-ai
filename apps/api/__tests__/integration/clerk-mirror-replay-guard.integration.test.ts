@@ -30,12 +30,8 @@ vi.mock("@repo/analytics/server", () => ({
   },
 }));
 
-// `@repo/auth/server` re-exports `UserJSON` but not the shape of one of its
-// email entries, so it is read off the payload type rather than restated.
 type EmailAddressJSON = UserJSON["email_addresses"][number];
 
-// Two Clerk stamps a full day apart, so "older" and "newer" cannot be confused
-// with the millisecond jitter of a same-tick `Date.now()`.
 const OLDER_CLERK_STAMP = 1_700_000_000_000;
 const NEWER_CLERK_STAMP = OLDER_CLERK_STAMP + 86_400_000;
 
@@ -98,6 +94,7 @@ function buildUserPayload(overrides: {
     external_id: null,
     last_sign_in_at: null,
     banned: false,
+    deprovisioned: false,
     locked: false,
     lockout_expires_in_seconds: null,
     verification_attempts_remaining: null,
@@ -109,6 +106,7 @@ function buildUserPayload(overrides: {
     delete_self_enabled: true,
     legal_accepted_at: null,
     locale: null,
+    timezone: null,
   };
 }
 
@@ -155,18 +153,6 @@ function readOrganization(clerkId: string) {
   );
 }
 
-/**
- * ISS-7132: Svix is at-least-once and unordered, so the same `organization.*` /
- * `user.*` payload can arrive twice, and an older one can arrive after a newer
- * one. Before the guard they all wrote straight through, reverting the mirror
- * — and for `slug`, which is the `[orgSlug]` routing key, that changes every URL
- * the org's users hold.
- *
- * Every case pins the status the handler answered, not just the stored row:
- * `POST` awaits these handlers, so anything but a 2xx — including a throw, which
- * becomes a 500 — makes Svix redeliver a payload the guard has already applied
- * or already rejected (review, whitlockk).
- */
 describe.skipIf(!hasDatabase)("Clerk mirror replay/ordering guard", () => {
   describe("handleOrganizationUpdated", () => {
     it("applies a delivery newer than the stored stamp", async () => {
@@ -213,10 +199,6 @@ describe.skipIf(!hasDatabase)("Clerk mirror replay/ordering guard", () => {
 
         const firstDelivery = await handleOrganizationUpdated(payload);
         expect(firstDelivery.status).toBe(204);
-        // A later local rename through `PUT /organizations/:id`, which writes
-        // the mirror without a Clerk stamp. The redelivered payload therefore
-        // carries a timestamp EQUAL to the stored one — the case that makes the
-        // guard `lt` rather than `lte`.
         await withDb((db) =>
           db.organization.update({
             where: { clerkId },
@@ -277,9 +259,6 @@ describe.skipIf(!hasDatabase)("Clerk mirror replay/ordering guard", () => {
           slug: `${clerkId}-original`,
         });
 
-        // Rows predating the column, and rows `findOrCreateByClerkId` made from
-        // a membership payload, carry no stamp; a null must not read as "newer
-        // than everything" and lock the mirror.
         const applied = await handleOrganizationUpdated(
           buildOrganizationPayload({
             clerkId,
@@ -297,11 +276,6 @@ describe.skipIf(!hasDatabase)("Clerk mirror replay/ordering guard", () => {
     });
   });
 
-  // `organization.created` writes the same two columns through the same guard,
-  // so a replay of it reverts a rename exactly as a stale `organization.updated`
-  // would. Covered separately because it is a different handler: without this,
-  // reverting that one call site to an unconditional write leaves the suite
-  // green.
   describe("handleOrganizationCreated", () => {
     it("does not revert a rename a newer delivery already applied", async () => {
       await autoRollbackTransaction(async () => {
@@ -322,8 +296,6 @@ describe.skipIf(!hasDatabase)("Clerk mirror replay/ordering guard", () => {
         );
         expect(renameDelivery.status).toBe(204);
 
-        // A redelivered `organization.created` for the same org, carrying the
-        // state it had at creation time.
         const replayedCreation = await handleOrganizationCreated(
           buildOrganizationPayload({
             clerkId,
@@ -395,10 +367,6 @@ describe.skipIf(!hasDatabase)("Clerk mirror replay/ordering guard", () => {
 
         const firstDelivery = await handleUserUpdated(payload);
         expect(firstDelivery.status).toBe(204);
-        // A later local edit through `PUT /users/:id`, which leaves
-        // `clerkUpdatedAt` untouched. The redelivered payload therefore carries
-        // a timestamp EQUAL to the stored one — the case that makes the user
-        // guard `lt` rather than `lte` (review, davetho).
         await usersService.update(user.id, organizationId, {
           firstName: "Edited after the first delivery",
         });
@@ -414,10 +382,6 @@ describe.skipIf(!hasDatabase)("Clerk mirror replay/ordering guard", () => {
       });
     });
 
-    // The guard is per ROW, not per clerkId: `updateMany` evaluates the `where`
-    // against each organization's row on its own. A row already carrying a
-    // newer stamp must keep its value while the rest still move forward — a
-    // clerkId-wide guard, or no guard at all, gets one of these two wrong.
     it("advances only the organization rows the delivery is newer than", async () => {
       await autoRollbackTransaction(async () => {
         const clerkId = `user_guard_${randomUUID().slice(0, 8)}`;
@@ -427,8 +391,6 @@ describe.skipIf(!hasDatabase)("Clerk mirror replay/ordering guard", () => {
         await createTestUser(aheadOrgId, {
           clerkId,
           firstName: "Ahead",
-          // Already stamped past the delivery below, as a newer `user.updated`
-          // that reached only this row would have left it.
           clerkUpdatedAt: new Date(NEWER_CLERK_STAMP),
         });
 
@@ -454,10 +416,6 @@ describe.skipIf(!hasDatabase)("Clerk mirror replay/ordering guard", () => {
       });
     });
 
-    // The route verifies the Svix signature and nothing about the body shape,
-    // so `updated_at` is typed as a number but not known to be one. Feeding an
-    // Invalid Date to Prisma throws, which POST turns into a 500 and Svix then
-    // redelivers forever a payload that can never succeed.
     it("skips the mirror write when updated_at is not a usable stamp", async () => {
       await autoRollbackTransaction(async () => {
         const organizationId = await createTestOrganization();
@@ -484,11 +442,6 @@ describe.skipIf(!hasDatabase)("Clerk mirror replay/ordering guard", () => {
       });
     });
 
-    // ISS-7132 regression guard. `upsertByClerkIdAndOrg` writes profile columns
-    // from payloads carrying no user-level `updated_at` (a membership event, a
-    // live Clerk read). If it left a newer stamp in place while writing older
-    // columns, the redelivery that used to heal the revert would itself be
-    // rejected by the guard and the revert would become permanent.
     it("lets a redelivery heal a profile written by the ungated upsert path", async () => {
       await autoRollbackTransaction(async () => {
         const organizationId = await createTestOrganization();
@@ -506,8 +459,6 @@ describe.skipIf(!hasDatabase)("Clerk mirror replay/ordering guard", () => {
         const firstDelivery = await handleUserUpdated(newest);
         expect(firstDelivery.status).toBe(204);
 
-        // A retried membership event reverts the profile with no timestamp to
-        // order it by.
         await usersService.upsertByClerkIdAndOrg({
           clerkId,
           organizationId,
@@ -528,18 +479,12 @@ describe.skipIf(!hasDatabase)("Clerk mirror replay/ordering guard", () => {
     });
   });
 
-  // `user.created` carries its own `updated_at`, so its mirror write is
-  // orderable and goes through the same guard. Covered separately because it
-  // reaches the DB through `upsertByClerkIdAndOrg` rather than
-  // `updateByClerkId`: without this, reverting that call site to the ungated
-  // upsert leaves the suite green (review, whitlockk).
   describe("handleUserCreated", () => {
     it("does not revert a profile a newer delivery already applied", async () => {
       await autoRollbackTransaction(async () => {
         const clerkId = `user_guard_${randomUUID().slice(0, 8)}`;
         const orgClerkId = `org_guard_${randomUUID().slice(0, 8)}`;
         const email = `${clerkId}@example.com`;
-        // The org stamp is irrelevant here; only the user guard is under test.
         const organization = buildOrganizationPayload({
           clerkId: orgClerkId,
           name: "Guarded Org",
@@ -572,7 +517,6 @@ describe.skipIf(!hasDatabase)("Clerk mirror replay/ordering guard", () => {
         );
         expect(newerUpdate.status).toBe(204);
 
-        // The redelivered creation carries the profile the user had at signup.
         const replayedCreation = await handleUserCreated(created);
         expect(replayedCreation.status).toBe(201);
 

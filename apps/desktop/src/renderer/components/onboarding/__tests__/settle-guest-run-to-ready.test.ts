@@ -1,10 +1,3 @@
-/**
- * ISS-11480 (PLN-2126 Step 3): a desktop guest's run parks on the Dashboard
- * phases, and `resume_pending_step` is accepted only from Ready. The helper
- * folds the run there through the machine's own edges, and only the ones that
- * record nothing about the tour.
- */
-
 import {
   OnboardingEvent,
   OnboardingRejection,
@@ -19,8 +12,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { GUEST_ONBOARDING_CONTEXT } from "../guest-onboarding-context";
 import { settleGuestRunToReady } from "../settle-guest-run-to-ready";
 
-// Spied, not replaced: the machine still decides every edge, and the spy is
-// what shows WHICH edges the fold took.
 vi.mock("@repo/app/onboarding/lib/onboarding-transitions", async (original) => {
   const actual =
     await original<

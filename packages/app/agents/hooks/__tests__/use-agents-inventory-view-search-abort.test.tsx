@@ -1,17 +1,3 @@
-/**
- * ISS-11170 — a settled search term that is superseded must not leave its
- * `/agent-components/page-data` read running.
- *
- * Nothing between the hook and the `ApiTransportFetch` port is a double: no
- * source is injected, so the Agents view builds the default HTTP source over
- * the real `useApiClient`, exactly as `apps/app` does. The transport records the
- * init it was handed and never answers, so a read is "outstanding" until its
- * signal aborts.
- *
- * What this pins is the CLIENT half. `apps/api` is not asked to stop — see the
- * ISS-11170 ticket thread for why the server half is "ignored", not "cancelled".
- */
-
 import {
   AgentComponentSortDir,
   AgentComponentSortKey,
@@ -32,10 +18,10 @@ import {
   AGENT_INVENTORY_SEARCH_SETTLE_MS,
   useAgentsInventoryView,
 } from "../use-agents-inventory-view";
+import { useTestInventoryControl } from "./use-test-inventory-control";
 
 const PAGE_DATA_PATH = "/agent-components/page-data";
 
-/** One keystroke at a time, each held long enough to settle into its own read. */
 const TYPED_PREFIXES = ["o", "or", "orc"];
 
 type RecordedRequest = {
@@ -44,7 +30,6 @@ type RecordedRequest = {
   signal: AbortSignal | null | undefined;
 };
 
-/** Never answers; rejects the way a real `fetch` does once its signal fires. */
 function createHangingTransport(
   recorded: RecordedRequest[]
 ): ApiAdapter["fetch"] {
@@ -98,9 +83,8 @@ describe("the Agents search aborts the page-data read it supersedes (ISS-11170)"
           sortKey: AgentComponentSortKey.Name,
           sortDir: AgentComponentSortDir.Asc,
           pageSize: 50,
-          initialFilters: DEFAULT_AGENT_COMPONENT_FILTERS,
+          control: useTestInventoryControl(),
           honestSourceEnabled: false,
-          dedupePluginRollups: false,
           boundedPageDataEnabled: true,
         }),
       {
@@ -116,7 +100,6 @@ describe("the Agents search aborts the page-data read it supersedes (ISS-11170)"
 
     await waitFor(() => expect(pageDataRequests(recorded)).toHaveLength(1));
     const first = pageDataRequests(recorded)[0];
-    // Live before it is superseded, so "aborted" below is something that changed.
     expect(first?.signal?.aborted).toBe(false);
 
     for (const prefix of TYPED_PREFIXES) {
@@ -146,7 +129,6 @@ describe("the Agents search aborts the page-data read it supersedes (ISS-11170)"
 
   it("keeps the in-flight read across a remount when the transport cannot cancel (desktop cloud)", async () => {
     const recorded: RecordedRequest[] = [];
-    // `createDesktopCloudApiAdapter`'s declaration: the IPC bridge drops the signal.
     const adapter: ApiAdapter = {
       resolveApiOrigin: () => "http://agents.test",
       fetch: createHangingTransport(recorded),
@@ -183,8 +165,6 @@ describe("the Agents search aborts the page-data read it supersedes (ISS-11170)"
     });
     await waitFor(() => expect(second.result.current.isFetching).toBe(true));
 
-    // The remount joined the read already running rather than paying for a
-    // second full org read behind one the bridge cannot stop.
     expect(pageDataRequests(recorded)).toHaveLength(1);
     expect(pageDataRequests(recorded)[0]?.signal?.aborted).toBe(false);
   });

@@ -1,8 +1,6 @@
-// Fixtures and mock wiring shared by the desktop components-sync service
-// suites. Imported statically AFTER the vi.mock declarations, so it may
-// import app code; the mock bag itself lives in service.test-mocks.ts.
 import { AgentComponentKind } from "@repo/api/src/types/agent-component";
 import { mocks } from "@/__tests__/support/desktop/components/sync/service.test-mocks";
+import type { DesktopAgentComponentsPayload } from "@/lib/desktop-agent-sessions-schema";
 
 export const ORG_ID = "org-sync-1";
 export const USER_ID = "user-sync-1";
@@ -25,11 +23,11 @@ export type SyncedComponentInput = {
   metadata?: Record<string, unknown> | null;
   content?: string | null;
   contentHash?: string | null;
+  variants?: DesktopAgentComponentsPayload["components"][number]["variants"];
   resolvedState?: "resolved" | "unresolved" | "inaccessible" | "missing";
   firstSeenAt?: string | null;
   lastSeenAt?: string | null;
   uninstalledAt?: string | null;
-  // FEA-3290 (F1, Slice 3) additive source-evidence fields.
   accessState?: "accessible" | "inaccessible" | null;
   scannedAt?: string | null;
 };
@@ -75,18 +73,13 @@ export function buildInput(components: SyncedComponentInput[]) {
     clerkUserId: CLERK_USER_ID,
     computeTargetId: COMPUTE_TARGET_ID,
     organizationId: ORG_ID,
-    // `payload` is typed as DesktopAgentComponentsPayload in the service; the
-    // fixture shape matches it structurally.
     payload: buildPayload(components) as never,
     userId: USER_ID,
   };
 }
 
-// Row id counter so each upserted component gets a distinct, deterministic id
-// in the mock's echoed-back row (the projection carries entity_id = this id).
 let upsertRowSeq = 0;
 
-/** Echo Prisma's upsert return so FEA-4011 projections see the written row. */
 export function echoUpsertedRow(args: {
   where: {
     computeTargetId_componentKind_externalComponentId: {
@@ -120,7 +113,7 @@ export function echoUpsertedRow(args: {
 
 export function installOwnedTarget() {
   upsertRowSeq = 0;
-  mocks.findOwnedById.mockResolvedValue({ id: COMPUTE_TARGET_ID });
+  mocks.findOwnedDeviceById.mockResolvedValue({ id: COMPUTE_TARGET_ID });
   mocks.upsert.mockImplementation((args) =>
     Promise.resolve(echoUpsertedRow(args))
   );
@@ -128,30 +121,34 @@ export function installOwnedTarget() {
   mocks.versionCreateMany.mockResolvedValue({ count: 0 });
   mocks.versionUpdateMany.mockResolvedValue({ count: 0 });
   mocks.versionUpdate.mockResolvedValue({});
+  mocks.versionFindMany.mockResolvedValue([]);
+  mocks.executeRaw.mockResolvedValue(0);
   mocks.registerDefinitionVersion.mockResolvedValue("definition-version-1");
   mocks.relinkActiveForComputeTarget.mockResolvedValue(0);
-  // ISS-4778: the skew guard reads the target's already-stored RESOLVED skills.
-  // Default to none, so the guard is a no-op unless a test opts in.
   mocks.componentFindMany.mockResolvedValue([]);
-  // ISS-8285: the stored-identity probe, reached ONLY when a component's
-  // identity was actually projected. Defaults to "no legacy row", so an
-  // in-budget component never touches it and the probe stays invisible to every
-  // suite that does not opt in.
   mocks.componentFindUnique.mockResolvedValue(null);
-  // ISS-12552: each component writes in its own withDb.tx, so the
-  // transaction runs against the same double.
+  mocks.componentFindFirst.mockResolvedValue(null);
+  mocks.usageFindFirst.mockResolvedValue(null);
+  mocks.invocationFindFirst.mockResolvedValue(null);
+  mocks.definitionVersionFindMany.mockResolvedValue([]);
   const db = {
     agentComponent: {
+      findFirst: mocks.componentFindFirst,
       findMany: mocks.componentFindMany,
       findUnique: mocks.componentFindUnique,
       upsert: mocks.upsert,
     },
+    agentComponentSessionUsage: { findFirst: mocks.usageFindFirst },
+    agentComponentInvocation: { findFirst: mocks.invocationFindFirst },
+    definitionVersion: { findMany: mocks.definitionVersionFindMany },
     agentComponentVersion: {
+      findMany: mocks.versionFindMany,
       upsert: mocks.versionUpsert,
       update: mocks.versionUpdate,
       createMany: mocks.versionCreateMany,
       updateMany: mocks.versionUpdateMany,
     },
+    $executeRaw: mocks.executeRaw,
   };
   const run = (callback: (db: unknown) => unknown) => callback(db);
   mocks.withDb.mockImplementation(run);

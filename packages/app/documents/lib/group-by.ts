@@ -22,9 +22,6 @@ import {
   priorityLabel,
 } from "@repo/design-system/lib/priority-order";
 
-// Aliased, not re-declared: `apps/api` packs grouped pages against the same
-// vocabulary, and a mode the browser could select but the query could not honor
-// would page one grouping and render another (ISS-10472).
 export const GroupByMode = ArtifactGroupByMode;
 export type GroupByMode = ArtifactGroupByMode;
 
@@ -35,22 +32,10 @@ export type GroupSectionDescriptor = {
   label: string;
   mode: GroupByNonNone;
   status?: string | null;
-  /**
-   * Artifact type of the section's representative row (DocumentType or, for
-   * branch/session rows, ArtifactType). Lets a status-group header render the
-   * type-correct icon — Documents and Features diverge on IN_REVIEW (PRD-495).
-   */
   artifactType?: string;
   priority?: Priority | null;
   isUnknownPriority?: boolean;
   assignee?: BasicUser | null;
-  /**
-   * ISS-9437: the normalized artifact-status ROOT this section belongs to, over
-   * the whole bucket — the lowest-ranked root any of its rows folds to, not the
-   * first row's. Present only when the caller supplied
-   * {@link GroupByModeOptions.sectionRoot}; absent means today's raw-rank-only
-   * section order, unchanged.
-   */
   root?: DisplayedArtifactStatus;
 };
 
@@ -58,16 +43,6 @@ const NO_PRIORITY_KEY = "priority:none";
 const PRIORITY_VALUE_KEY_PREFIX = "priority:value:";
 const NULL_STATUS_KEY = "status:null";
 
-/**
- * The one word the product uses for an artifact with no priority (ISS-9665),
- * imported by the group header, the priority menu and the documents filter
- * facet. Bound to the vocabulary's own spelling rather than repeating it: a
- * header rendered by `priorityLabel(null)` and a menu item rendered from this
- * name must not be able to describe one state with two words. Deliberately
- * outside `PRIORITY_LABELS` — that map is `Record<Priority, string>` and
- * "unset" is not a Priority member, so widening it would make every exhaustive
- * read of it accept a non-value.
- */
 export const NO_PRIORITY_LABEL = PRIORITY_LABEL_NONE;
 const UNASSIGNED_KEY = "unassigned";
 
@@ -86,10 +61,6 @@ function statusDescriptor(
   }
   return {
     key: status,
-    // Combined Document + Feature labels (PRD-495) so headers read as title
-    // case ("In Progress", not "IN_PROGRESS"). Branch/session rows carry
-    // non-artifact status values (GitHubPRState, harness strings) not in the
-    // map; fall back to the raw value so their headers are never blank.
     label:
       status in ARTIFACT_STATUS_LABELS
         ? ARTIFACT_STATUS_LABELS[status as ArtifactStatus]
@@ -142,18 +113,6 @@ function descriptorForItem(
   return assigneeDescriptor(item.data.assignee ?? null);
 }
 
-/**
- * ISS-9669: section order comes from {@link statusDisplayRank}, the same
- * derivation `compareStatusValues` uses to sort the Status column, so this table
- * cannot place one row two different ways. It used to call
- * `STATUS_DISPLAY_ORDER.indexOf` directly, and that `-1` on a miss hoisted every
- * unknown-status row into a header above `DRAFT` while the sort was pushing the
- * identical rows to the bottom. Branch and session rows reach this table with
- * statuses in neither artifact vocabulary (a `GitHubPRState`, a harness string),
- * so that miss is a routine input, not an edge case — and `-1` also collided
- * with the no-status sentinel, making an unknown status and a missing one
- * compare equal.
- */
 function compareStatusSections(
   a: GroupSectionDescriptor,
   b: GroupSectionDescriptor
@@ -206,21 +165,12 @@ function compareSections(
   return compareAssigneeSections(a, b);
 }
 
-/**
- * Bucket arbitrary values keyed by the section descriptor for a representative
- * row item, then return sections ordered for display. Used for both flat-item
- * and display-group grouping paths. Partition and order come from the shared
- * band builder; this table supplies only its descriptors, root merge and
- * section comparator.
- */
 export function groupByMode<T>(
   values: T[],
   getRow: (value: T) => DocumentRowItem,
   mode: GroupByNonNone,
   options: GroupByModeOptions = {}
 ): Array<{ descriptor: GroupSectionDescriptor; values: T[] }> {
-  // Root ordering is a STATUS-section concept; priority and assignee sections
-  // keep their own comparators untouched.
   const sectionRoot =
     mode === GroupByMode.Status ? options.sectionRoot : undefined;
   const rootFirst = sectionRoot !== undefined;
@@ -256,18 +206,8 @@ export const GROUP_BY_LABELS: Record<GroupByMode, string> = {
   [GroupByMode.Priority]: "Priority",
 };
 
-/**
- * ISS-9437 inputs for {@link groupByMode}. Omitted — the default — is today's
- * section order, byte for byte.
- */
 export type GroupByModeOptions = {
-  /**
-   * The normalized artifact-status root for one row. Supplying it switches
-   * STATUS sections onto the root-first order; a surface reads its flag at its
-   * own site and passes this resolver or nothing, so no boolean arrives here.
-   */
   sectionRoot?: (item: DocumentRowItem) => DisplayedArtifactStatus;
-  /** Exact enabled-path evidence used to key and label status sections. */
   statusEvidence?: (item: DocumentRowItem) => string | null | undefined;
 };
 
@@ -277,7 +217,6 @@ type SectionContribution = {
   root: DisplayedArtifactStatus | undefined;
 };
 
-/** A section's descriptor carries the widened root once any row supplied one. */
 type SectionBucket<T> = {
   descriptor: GroupSectionDescriptor;
   items: T[];
@@ -285,23 +224,6 @@ type SectionBucket<T> = {
   rootRank: number;
 };
 
-/**
- * ISS-9437 section order: root band, then the raw display rank inside it, then
- * the descriptor key.
- *
- * That third level is not defensive padding, it is REQUIRED. `statusDisplayRank`
- * is defined only over Document/Issue statuses, so every branch, session and
- * project status is a miss returning the identical rank — and two such statuses
- * that also share a root tie on BOTH earlier levels. `Array#sort` is stable, so
- * the tie would fall through to Map insertion order and make the header order
- * depend on which row happened to arrive first. Real tying pairs in this table:
- * branch `MERGED` vs session `inactive` (both `done`), `COMPLETED` vs `ARCHIVED`
- * (both `done`), session `ACTIVE` vs `WAITING` (both `in_progress`).
- *
- * The key comparison is by code unit rather than `localeCompare`: it only has to
- * be TOTAL and identical on every machine, and a locale-sensitive collation is
- * neither guaranteed to be the second nor meaningful over raw enum spellings.
- */
 function compareRootFirstStatusSections(
   a: GroupSectionDescriptor,
   b: GroupSectionDescriptor
@@ -343,15 +265,6 @@ function prioritySectionKey(priority: string | null): string {
     : `${PRIORITY_VALUE_KEY_PREFIX}${priority}`;
 }
 
-/**
- * Widen a section's root to the LOWEST-ranked root any of its rows folds to.
- *
- * The bucket keeps the descriptor of the first row it sees, and a bucket is
- * keyed on the RAW status, but rows sharing a raw status can fold to different
- * roots (two session rows with the same stored `status`, one of which the server
- * reports as `stale`). Taking the minimum keeps the header from sorting after a
- * row it contains.
- */
 function mergeSectionRoot<T>(
   bucket: SectionBucket<T>,
   { root }: SectionContribution

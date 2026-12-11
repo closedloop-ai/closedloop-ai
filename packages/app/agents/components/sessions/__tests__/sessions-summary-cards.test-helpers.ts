@@ -25,7 +25,6 @@ export function usageFixture(
   };
 }
 
-/** The three cloud-only delivery cards with a full set of merged-PR metrics. */
 export function cloudDeliveryFixture(
   overrides: Partial<AgentSessionUsageSummary> = {}
 ): AgentSessionUsageSummary {
@@ -33,6 +32,12 @@ export function cloudDeliveryFixture(
     mergedPrCount: 7,
     medianPrSize: 2000,
     mergedLocPerDollar: 3.5,
+    // ISS-14615: the cloud producer's in-window spend.
+    inWindowEstimatedCost: {
+      populationCount: 1,
+      measuredCount: 1,
+      totalUsd: 4.25,
+    },
     ...overrides,
   });
 }

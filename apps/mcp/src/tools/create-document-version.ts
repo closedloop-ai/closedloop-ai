@@ -34,12 +34,6 @@ type CreateDocumentVersionOutput = Record<string, unknown> & {
   title?: string;
   type?: string;
   status?: string;
-  /**
-   * ISS-9665: `null` is "no priority", a real state. Omitted means the server
-   * sent no priority at all — a pre-ISS-9665 build, or a shape this tool did
-   * not recognize. Collapsing the two would re-fold the distinction this
-   * response exists to carry.
-   */
   priority?: string | null;
   latestVersion?: number;
   fileName?: string | null;
@@ -193,9 +187,6 @@ export function registerCreateDocumentVersion(
         title: z.string().optional(),
         type: z.string().optional(),
         status: z.string().optional(),
-        // ISS-9665: nullable, not merely optional. `Document.priority` is a
-        // REQUIRED response field that can now be `null`; a bare `.optional()`
-        // would make the shaper drop the key and report "unset" as "absent".
         priority: z.string().nullable().optional(),
         latestVersion: z.number().int().optional(),
         fileName: z.string().nullable().optional(),

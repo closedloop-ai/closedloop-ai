@@ -1,16 +1,5 @@
-/**
- * @file sqlite-cov-iss11283-boot-faults.test.ts
- * @description ISS-11283: every boot-chain step in `openSqliteAgentDatabase` is
- * `.catch`-isolated so one failing pass costs its own work and never the open.
- * These cases make each step fail against a REAL store — a SQLite trigger that
- * refuses the step's write, or a store missing the table its discovery query
- * reads — and pin what the boot does about it: the log line it writes, whether
- * the sweeps that depend on the floor heal still run, and that the open still
- * resolves with the refused row left untouched.
- */
-
 import { SESSION_STATUS } from "@repo/api/src/types/session-status";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   linesStartingWith,
   makeStoreDir,
@@ -36,6 +25,7 @@ const CLAIM_FAILED_PREFIX = "boot: session owner claim failed: ";
 const SWEPT_PREFIX = "boot: swept ";
 const ERROR_CLASS_PREFIX = /^\w*Error: /;
 const NON_EMPTY = /\S/;
+const RUNTIME_SWEEP_INTERVAL_MS = 20;
 
 function refuseTrigger(name: string, when: string): SeedStatement {
   return [
@@ -52,11 +42,6 @@ function staleOrphan(id: string): SeedStatement {
   });
 }
 
-/**
- * The text each `prefix` line carries after the prefix. The boot writes the
- * error's MESSAGE there — never `String(error)`, whose `<Name>Error: ` lead
- * would mean the `instanceof Error` arm was not taken; each case pins that.
- */
 function failureMessages(lines: string[], prefix: string): string[] {
   return linesStartingWith(lines, prefix).map((line) =>
     line.slice(prefix.length)
@@ -66,6 +51,7 @@ function failureMessages(lines: string[], prefix: string): string[] {
 let store: StoreDir | undefined;
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await store?.dispose();
   store = undefined;
 });
@@ -74,7 +60,6 @@ describe("openSqliteAgentDatabase boot-chain fault isolation (ISS-11283)", () =>
   it("skips both sweeps when a floor-heal chunk is refused, leaving a stale session active", async () => {
     store = await makeStoreDir("floor-chunk");
     await store.seed([
-      // last_activity_at before started_at: the floor heal selects this row.
       sessionRow({
         id: "pre-start-activity",
         status: SESSION_STATUS.INACTIVE,
@@ -94,11 +79,40 @@ describe("openSqliteAgentDatabase boot-chain fault isolation (ISS-11283)", () =>
     expect(linesStartingWith(lines, SKIP_SWEEPS_LINE)).toEqual([
       SKIP_SWEEPS_LINE,
     ]);
-    // The chunk failed inside the heal, which RESOLVED — so neither the
-    // "floored" success line nor the whole-heal failure line is written.
     expect(linesStartingWith(lines, FLOORED_PREFIX)).toEqual([]);
     expect(linesStartingWith(lines, FLOOR_HEAL_FAILED_PREFIX)).toEqual([]);
     expect(linesStartingWith(lines, SWEPT_PREFIX)).toEqual([]);
+    expect((await readSession(database, "stale-orphan"))?.status).toBe(
+      SESSION_STATUS.ACTIVE
+    );
+  });
+
+  it("does not start the runtime stale-session sweep when a floor-heal chunk is refused (ISS-13294)", async () => {
+    store = await makeStoreDir("floor-chunk-runtime");
+    await store.seed([
+      sessionRow({
+        id: "pre-start-activity",
+        status: SESSION_STATUS.INACTIVE,
+        updatedAt: RECENT_ACTIVITY,
+        lastActivityAt: "2026-06-22T09:00:00.000Z",
+        startedAt: "2026-06-22T10:00:00.000Z",
+      }),
+      staleOrphan("stale-orphan"),
+      refuseTrigger(
+        "iss11283_refuse_floor",
+        "BEFORE UPDATE OF last_activity_at ON sessions"
+      ),
+    ]);
+    const setIntervalSpy = vi.spyOn(globalThis, "setInterval");
+
+    const { database } = await store.boot({
+      staleSessionSweepIntervalMs: RUNTIME_SWEEP_INTERVAL_MS,
+    });
+
+    const sweepIntervals = setIntervalSpy.mock.calls.filter(
+      ([, delay]) => delay === RUNTIME_SWEEP_INTERVAL_MS
+    );
+    expect(sweepIntervals).toEqual([]);
     expect((await readSession(database, "stale-orphan"))?.status).toBe(
       SESSION_STATUS.ACTIVE
     );
@@ -108,8 +122,6 @@ describe("openSqliteAgentDatabase boot-chain fault isolation (ISS-11283)", () =>
     store = await makeStoreDir("floor-throw");
     await store.seed([
       staleOrphan("stale-orphan"),
-      // The discovery query reads `events`; a store without it makes the whole
-      // heal reject rather than fail a chunk.
       ["ALTER TABLE events RENAME TO events_hidden_iss11283"],
     ]);
 
@@ -163,8 +175,6 @@ describe("openSqliteAgentDatabase boot-chain fault isolation (ISS-11283)", () =>
 
     const { database, lines } = await store.boot();
 
-    // A typed-delegate failure: Prisma rewords the trigger's RAISE text, so the
-    // refusal is proven by the surviving row rather than by the message.
     const messages = failureMessages(lines, RETENTION_FAILED_PREFIX);
     expect(messages).toEqual([expect.stringMatching(NON_EMPTY)]);
     expect(messages[0]).not.toMatch(ERROR_CLASS_PREFIX);

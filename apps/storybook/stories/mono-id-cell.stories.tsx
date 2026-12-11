@@ -40,11 +40,6 @@ export const States: Story = {
   ),
 };
 
-/**
- * A clipped `4f2a1c9d8b3e...` is not a shorter identifier, it is a different
- * one — so a truncated value keeps the whole string recoverable on hover, and
- * `alignEnd` sinks it under a right-aligned column.
- */
 export const Truncation: Story = {
   render: () => (
     <div className="flex w-48 flex-col gap-2 rounded-md border p-3">
@@ -59,13 +54,6 @@ export const Truncation: Story = {
   ),
 };
 
-/**
- * `compareMonoIds` orders by segment: digit runs compare numerically, text runs
- * lexically. The comparator this replaced stripped every non-digit, reading
- * `v1.10` as `110` and `v1.9` as `19` — so the column it sorted disagreed with
- * the column it rendered. `v1.9` before `v1.10` before `v2.0` is the whole
- * proof.
- */
 export const Sorting: Story = {
   render: () => {
     const versions = ["v1.10", "v2.0", "v1.9", "v10.0"];

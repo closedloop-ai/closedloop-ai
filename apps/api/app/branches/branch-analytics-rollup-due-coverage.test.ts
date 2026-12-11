@@ -7,11 +7,6 @@ import {
   BranchAnalyticsRollupState,
 } from "./branch-analytics-rollup-contract";
 
-// ISS-9713 branch coverage, mirroring branch-analytics-rollup-due.test.ts's
-// withDb/withDb.tx mock exactly (a separate file, not an addition to it, so
-// the top-level @repo/database mock stays scoped and does not leak into
-// branch-analytics-rollup-coverage.test.ts's fake-db-object style).
-
 const mocks = vi.hoisted(() => {
   const withDb = vi.fn();
   const withDbTx = vi.fn();
@@ -31,17 +26,7 @@ vi.mock("@repo/database", async (importOriginal) => {
 import { refreshDueBranchAnalyticsRollups } from "./branch-analytics-rollup";
 
 const NOW = new Date("2026-09-02T15:00:00.000Z");
-// An hour back rather than at NOW: a cursor stamped at the run clock produces
-// an age of exactly 0, which the summary contract calls out as the value not to
-// report, so a fixture at NOW would quietly sit on that boundary.
 const ROLLED_UP_AT = new Date(NOW.getTime() - 60 * 60 * 1000);
-// Deliberate literals, not a missing import. BRANCH_ANALYTICS_ROLLUP_DUE_INTERVAL_MS
-// is exported by the contract module (ISS-10079 moved it there for the
-// integration suite's control query, which must derive the SAME window as
-// production to be a control at all) and BRANCH_ANALYTICS_ROLLUP_DEFAULT_ORGANIZATION_LIMIT
-// stays module-private. This suite is the PIN on both: importing either would
-// make it agree with whatever production says, and a silent change to the
-// due-window derivation or to the omitted-limit fallback would stop failing.
 const DUE_INTERVAL_MS = 4 * 60 * 1000;
 const DEFAULT_ORGANIZATION_LIMIT = 100;
 const LAG_CEILING_SECONDS = BRANCH_ANALYTICS_ROLLUP_LAG_CEILING_MS / 1000;
@@ -70,16 +55,7 @@ describe("due Branch analytics rollup refresh defaulting and rollup", () => {
     const summary = await refreshDueBranchAnalyticsRollups({});
 
     const staleBefore = new Date(NOW.getTime() - DUE_INTERVAL_MS);
-    // Every LIMIT in the query is the probe, not the bound: a page of exactly
-    // `organizationLimit` rows means nothing was left behind, so only a row
-    // past the bound can report truncation. The extra row is sliced off before
-    // any organization is refreshed.
     const probeLimit = DEFAULT_ORGANIZATION_LIMIT + 1;
-    // ISS-10079 removed the outer re-filter and the LEFT JOIN back to the state
-    // table that carried it — both class CTEs have already applied that exact
-    // predicate, and it was that join's NULL `as_of` which let one class
-    // monopolize the bound. Its three bind parameters disappearing is how a
-    // re-introduction of the merged ordering shows up here.
     expect(dueQueryValues()).toEqual([
       BranchAnalyticsRollupState.Fresh,
       staleBefore,

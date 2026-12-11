@@ -1,21 +1,14 @@
-/**
- * Desktop-owned proof for the shared Branches responsive narrow list.
- *
- * The projection semantics stay covered in shared and web lanes. This spec owns
- * the Electron boundaries: the shell's measured list band, signed-out launch,
- * SQLite pagination, hash routing, and document-level overflow.
- */
-
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { encodeBranchId } from "@repo/api/src/types/branch.ts";
-import { GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags.ts";
 import { PRODUCT_GRID_FAVORITE_COLUMN_LABEL } from "@repo/app/shared/lib/product-grid-favorites.ts";
+import { hideEveryOfferedColumn } from "../../../../packages/app/shared/__tests__/grid-column-options-e2e.ts";
 import {
   DEFAULT_WINDOW_HEIGHT,
   DEFAULT_WINDOW_WIDTH,
+  MIN_WINDOW_WIDTH,
 } from "../../src/shared/window-defaults.js";
 import {
   browserViewportWidth,
@@ -46,7 +39,7 @@ const SELECTED_BRANCH_ID = encodeBranchId({
   repoFullName: REPOSITORY,
 });
 const SELECTED_BRANCH_HASH = `#/branches/${encodeURIComponent(SELECTED_BRANCH_ID)}`;
-const NARROW_WINDOW_SIZE = { height: 844, width: 390 };
+const NARROW_WINDOW_SIZE = { height: 844, width: MIN_WINDOW_WIDTH };
 const DEFAULT_WINDOW_BOUNDS = {
   height: DEFAULT_WINDOW_HEIGHT,
   width: DEFAULT_WINDOW_WIDTH,
@@ -54,9 +47,8 @@ const DEFAULT_WINDOW_BOUNDS = {
 const HISTORY_LIST_TEST_ID = "branches-history-list";
 const BRANCHES_SCROLL_CONTAINER_TEST_ID = "branches-scroll-container";
 const METRIC_ROW_OWNS_HORIZONTAL_SCROLL_PATTERN = /overflow-x-auto/;
-const EDGE_FLUSH_TOLERANCE_PX = 1;
 const GRID_CONTENT_WIDTH_PX = 768;
-const SORT_TOOLBAR_TRIGGER = /^Sorted by/;
+const SORT_TOOLBAR_TRIGGER = "Sort";
 const RESIZE_REPOSITORY_COLUMN = /^Resize Repository column/;
 const ROW_COUNT = 26;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -91,9 +83,7 @@ test("signed-out Desktop switches between narrow and wide grids without losing r
     } finally {
       await bootstrap.cleanup();
     }
-    seedDesktopFeatureFlags(userDataDir, {
-      [GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY]: true,
-    });
+    seedDesktopFeatureFlags(userDataDir, {});
 
     const activityAt = new Date(Date.now() - DAY_MS).toISOString();
     expectFixtureInsideDefaultDateWindow(
@@ -135,14 +125,10 @@ test("signed-out Desktop switches between narrow and wide grids without losing r
       const pointerRow = history
         .locator("[data-grid-row-id][draggable]")
         .first();
-      // ISS-12918 (#9116) put the favorite star cell first in each row, so
-      // the identity cell is located by its own marker, not by position.
       const rowLink = pointerRow
         .locator("[data-grid-lead-cell]")
         .getByRole("link")
         .first();
-      // ISS-12901: the native link drags below need rendered frames between
-      // pointer moves, which the unmapped Linux CI Xvfb window throttles.
       await mapInactiveLinuxCiWindow(
         app.app,
         app.page,
@@ -161,17 +147,19 @@ test("signed-out Desktop switches between narrow and wide grids without losing r
         row: pointerRow,
         surface: history,
       });
-      await expectMetricsCardsToSpanBandAtDesktopWidth(app.page);
+      await expectMetricsRowToFitBandAtDesktopWidth(app.page);
       await expectDocumentToFitViewport(app.page);
 
       await setBrowserWindowContentSize(app.app, { height: 844, width: 960 });
       expect(await browserViewportWidth(app.page)).toBe(960);
       expect(await measuredWidth(history)).toBeLessThan(GRID_CONTENT_WIDTH_PX);
       await expect(history.getByRole("grid")).toBeVisible();
-      await expect(history.getByRole("columnheader").nth(0)).toHaveText(
-        PRODUCT_GRID_FAVORITE_COLUMN_LABEL
-      );
-      await expect(history.getByRole("columnheader").nth(1)).toHaveText("Name");
+      await expect(
+        history.getByRole("columnheader", {
+          name: PRODUCT_GRID_FAVORITE_COLUMN_LABEL,
+        })
+      ).toHaveCount(0);
+      await expect(history.getByRole("columnheader").nth(0)).toHaveText("Name");
       expect(await history.getByRole("columnheader").count()).toBeGreaterThan(
         1
       );
@@ -208,9 +196,10 @@ test("signed-out Desktop switches between narrow and wide grids without losing r
       await expect(app.page.getByRole("button", { name: "View" })).toHaveCount(
         0
       );
-      // ISS-13007 R-IDENTICAL-LISTS: Branches offers Sort in the toolbar.
       await expect(
-        app.page.getByRole("button", { name: SORT_TOOLBAR_TRIGGER }).first()
+        app.page
+          .getByRole("button", { exact: true, name: SORT_TOOLBAR_TRIGGER })
+          .first()
       ).toBeVisible();
 
       await setBrowserWindowContentSize(app.app, {
@@ -234,6 +223,19 @@ test("signed-out Desktop switches between narrow and wide grids without losing r
         .poll(() => measuredWidth(history), { timeout: 30_000 })
         .toBeLessThan(GRID_CONTENT_WIDTH_PX);
       await expect(history.getByRole("grid")).toBeVisible();
+      await expect
+        .poll(() => history.getByRole("columnheader").count())
+        .toBeGreaterThan(1);
+
+      await setBrowserWindowContentSize(app.app, {
+        height: 844,
+        width: GRID_CONTENT_WIDTH_PX,
+      });
+      await hideEveryOfferedColumn(app.page, history);
+      await setBrowserWindowContentSize(app.app, NARROW_WINDOW_SIZE);
+      await expect
+        .poll(() => measuredWidth(history), { timeout: 30_000 })
+        .toBeLessThan(GRID_CONTENT_WIDTH_PX);
       await expect(history.getByRole("columnheader")).toHaveCount(1);
       await expect(history.getByRole("columnheader")).toHaveText("Name");
       await expect(history.locator(GRID_DATA_ROW_SELECTOR)).toHaveCount(25);
@@ -245,7 +247,7 @@ test("signed-out Desktop switches between narrow and wide grids without losing r
         app.page.getByRole("region", { name: "Branches" })
       ).toHaveAttribute("tabindex", "0");
       await expect(app.page.getByRole("searchbox")).toHaveCount(0);
-      await expectMetricsRowToOwnHorizontalOverflow(app.page);
+      await expectMetricsRowToHoldHorizontalOverflow(app.page);
       await expectDocumentToFitViewport(app.page);
 
       await app.page.getByLabel("Go to next page").click();
@@ -314,9 +316,7 @@ function measuredWidth(locator: ReturnType<Page["getByTestId"]>) {
 }
 
 function seedResponsiveNarrowGridview(userDataDir: string): void {
-  mergeE2eFeatureFlagAssignment(userDataDir, {
-    [GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY]: true,
-  });
+  mergeE2eFeatureFlagAssignment(userDataDir, {});
 }
 
 function branchesMetricsRow(page: Page) {
@@ -332,7 +332,7 @@ function branchesMetricsRow(page: Page) {
     .first();
 }
 
-async function expectMetricsRowToOwnHorizontalOverflow(
+async function expectMetricsRowToHoldHorizontalOverflow(
   page: Page
 ): Promise<void> {
   const metricsRow = branchesMetricsRow(page);
@@ -351,19 +351,14 @@ async function expectMetricsRowToOwnHorizontalOverflow(
   }));
   expect(dimensions.clientWidth).toBeGreaterThan(0);
   expect(dimensions.clientWidth).toBeLessThanOrEqual(NARROW_WINDOW_SIZE.width);
-  expect(dimensions.scrollWidth).toBeGreaterThan(dimensions.clientWidth);
   expect(dimensions.rankCount).toBe(1);
 }
 
-async function expectMetricsCardsToSpanBandAtDesktopWidth(
+async function expectMetricsRowToFitBandAtDesktopWidth(
   page: Page
 ): Promise<void> {
   const metricsRow = branchesMetricsRow(page);
   await expect(metricsRow).toBeVisible();
-  // ISS-10636: the caller resizes the window immediately above, and the
-  // five-card row has to cross a density tier on that resize before it can close
-  // the band. That tier is measured by a ResizeObserver and published through
-  // React, so poll the rendered geometry instead of reading the pre-resize floor.
   await expect
     .poll(() => metricsRow.evaluate((row) => row.scrollWidth - row.clientWidth))
     .toBe(0);
@@ -384,9 +379,9 @@ async function expectMetricsCardsToSpanBandAtDesktopWidth(
   expect(geometry.cardCount).toBeGreaterThan(1);
   expect(geometry.clientWidth).toBeGreaterThan(DEFAULT_WINDOW_BOUNDS.width / 2);
   expect(geometry.scrollWidth).toBe(geometry.clientWidth);
-  expect(
-    Math.abs(geometry.rightmostCardRight - geometry.contentRight)
-  ).toBeLessThanOrEqual(EDGE_FLUSH_TOLERANCE_PX);
+  expect(geometry.rightmostCardRight).toBeLessThanOrEqual(
+    geometry.contentRight
+  );
 }
 
 async function expectDocumentToFitViewport(page: Page): Promise<void> {

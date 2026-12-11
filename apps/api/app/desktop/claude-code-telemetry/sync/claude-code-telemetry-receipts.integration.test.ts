@@ -52,10 +52,6 @@ const harness = createReceiptRouteHarness();
 const TELEMETRY_ROUTE = "/desktop/claude-code-telemetry/sync";
 const SESSION_ID = "iss12552-telemetry-session";
 
-/**
- * ISS-12552: an API-key Claude Code telemetry delivery records
- * one telemetry receipt in the delivery's own transaction.
- */
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 Claude Code telemetry receipts",
   () => {

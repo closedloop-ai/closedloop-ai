@@ -5,17 +5,9 @@ import {
   identifierNamesIn,
   importsOf,
   parseSourceFileAt,
-  referencedIdentifierNamesIn,
+  unshadowedReferencesTo,
 } from "@repo/app/shared/testing/source-ast";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-
-/**
- * `importsOf` is the primitive under every "module X must not import Y" and
- * "module X declares no edges at all" guard in this package. A load form it
- * drops is a guard that passes on a module that broke the invariant, so the
- * edge-detection contract is pinned here rather than only inside the guards
- * that depend on it (whitlockk review on PR #5130).
- */
 
 let workDir: string;
 
@@ -135,84 +127,61 @@ describe("importsOf", () => {
 });
 
 /**
- * `referencedIdentifierNamesIn` is the primitive under every "this module must
- * not touch global X" guard. Over-reporting is as damaging as under-reporting
- * there: a guard that fails a module for writing `metadata.process` teaches its
- * author to reword rather than to fix, which is the same failure the AST scan
- * replaced a text scan to end (whitlockk review on PR #7206).
+ * `unshadowedReferencesTo` is the primitive under every "this module must not
+ * touch global X" guard. Over-reporting is as damaging as under-reporting
+ * there: a guard that fails a module for writing `metadata.process`, or for
+ * declaring its own `process`, teaches its author to reword rather than to fix
+ * (whitlockk review on PR #7206, ISS-10191).
  */
-describe("referencedIdentifierNamesIn", () => {
+describe("unshadowedReferencesTo", () => {
+  const GUARDED = new Set(["env", "ipcRenderer", "process"]);
+  const namesIn = (fileName: string, lines: string[]): string[] =>
+    unshadowedReferencesTo(
+      parseSourceFileAt(writeModule(fileName, lines.join("\n"))),
+      GUARDED
+    );
+
   it("keeps the object of a property access and drops the member name", () => {
     const sourceFile = parseSourceFileAt(
       writeModule("property-access.ts", "const mode = process.env.NODE_ENV;")
     );
 
-    expect(referencedIdentifierNamesIn(sourceFile)).toEqual([
-      "mode",
-      "process",
-    ]);
-    // The contrast that makes the narrower collector worth having: the raw walk
-    // cannot tell `process.env` from an `env` member of anything else.
+    expect(unshadowedReferencesTo(sourceFile, GUARDED)).toEqual(["process"]);
+    // The raw walk cannot tell `process.env` from an `env` member of anything else.
     expect(identifierNamesIn(sourceFile)).toContain("env");
   });
 
   it("drops a property and a type field named after a global", () => {
     expect(
-      referencedIdentifierNamesIn(
-        parseSourceFileAt(
-          writeModule(
-            "member-collision.ts",
-            [
-              "type Metadata = { process: string };",
-              "const read = (metadata: Metadata) => metadata.process;",
-            ].join("\n")
-          )
-        )
-      )
+      namesIn("member-collision.ts", [
+        "type Metadata = { process: string };",
+        "const read = (metadata: Metadata) => metadata.process;",
+      ])
     ).not.toContain("process");
   });
 
-  it("keeps a shorthand property, where the one identifier is also the reference", () => {
+  it("keeps a shorthand property and an export specifier that read the global", () => {
     expect(
-      referencedIdentifierNamesIn(
-        parseSourceFileAt(
-          writeModule(
-            "shorthand-property.ts",
-            [
-              "const process = globalThis.process;",
-              "export const bundle = { process };",
-            ].join("\n")
-          )
-        )
-      )
+      namesIn("shorthand-global.ts", ["export const bundle = { process };"])
+    ).toContain("process");
+    expect(
+      namesIn("export-specifier-global.ts", ["export { process };"])
     ).toContain("process");
   });
 
   it("keeps an identifier in a computed key, where the brackets make it a read of the binding", () => {
     expect(
-      referencedIdentifierNamesIn(
-        parseSourceFileAt(
-          writeModule(
-            "computed-key-identifier.ts",
-            [
-              "const value = 1;",
-              "export const bundle = { [process]: value };",
-            ].join("\n")
-          )
-        )
-      )
+      namesIn("computed-key-identifier.ts", [
+        "const value = 1;",
+        "export const bundle = { [process]: value };",
+      ])
     ).toContain("process");
   });
 
   it("keeps the object of a property-access computed key and drops its member name", () => {
-    const names = referencedIdentifierNamesIn(
-      parseSourceFileAt(
-        writeModule(
-          "computed-key-property-access.ts",
-          "export const bundle = { [process.env]: 1 };"
-        )
-      )
-    );
+    const names = namesIn("computed-key-property-access.ts", [
+      "export const bundle = { [process.env]: 1 };",
+    ]);
 
     expect(names).toContain("process");
     expect(names).not.toContain("env");
@@ -220,32 +189,94 @@ describe("referencedIdentifierNamesIn", () => {
 
   it("keeps an identifier in a computed METHOD name, not only a computed property key", () => {
     expect(
-      referencedIdentifierNamesIn(
-        parseSourceFileAt(
-          writeModule(
-            "computed-method-name.ts",
-            ["export class Bundle {", "  [process]() {}", "}"].join("\n")
-          )
-        )
-      )
+      namesIn("computed-method-name.ts", [
+        "export class Bundle {",
+        "  [process]() {}",
+        "}",
+      ])
     ).toContain("process");
   });
 
   it("reports no reference for a LITERAL computed key, which names a member rather than reading a binding", () => {
     expect(
-      referencedIdentifierNamesIn(
-        parseSourceFileAt(
-          writeModule(
-            "computed-key-literal.ts",
-            'export const bundle = { ["process"]: 1, [0]: 2 };'
-          )
-        )
-      )
+      namesIn("computed-key-literal.ts", [
+        'export const bundle = { ["process"]: 1, [0]: 2 };',
+      ])
     ).not.toContain("process");
+  });
+
+  it("drops a global the module shadows with its own binding", () => {
+    expect(
+      namesIn("module-shadow.ts", [
+        "const process = { cwd: () => '/' };",
+        "export const cwd = process.cwd();",
+        "export const bundle = { process };",
+      ])
+    ).toEqual([]);
+  });
+
+  it("drops a parameter shadow but keeps a global read outside that scope", () => {
+    expect(
+      namesIn("parameter-shadow.ts", [
+        "export const cwdOf = (process: { cwd(): string }) => process.cwd();",
+      ])
+    ).toEqual([]);
+    expect(
+      namesIn("parameter-shadow-and-global.ts", [
+        "export const cwdOf = (process: { cwd(): string }) => process.cwd();",
+        "export const mode = process.env.NODE_ENV;",
+      ])
+    ).toEqual(["process"]);
+  });
+
+  it("keeps an imported binding, which is a module coupling rather than a shadow", () => {
+    expect(
+      namesIn("imported-binding.ts", [
+        'import { ipcRenderer } from "electron";',
+        "export const send = () => ipcRenderer.send('ping');",
+      ])
+    ).toContain("ipcRenderer");
+  });
+
+  it("keeps an ambient declaration, which describes the real global", () => {
+    expect(
+      namesIn("declare-const.ts", [
+        "declare const process: { env: Record<string, string> };",
+        "export const mode = process.env.NODE_ENV;",
+      ])
+    ).toContain("process");
+    expect(
+      namesIn("declare-global.ts", [
+        "declare global {",
+        "  var process: { env: Record<string, string> };",
+        "}",
+        "export const mode = process.env.NODE_ENV;",
+      ])
+    ).toContain("process");
+  });
+
+  it("keeps a local that copies the same-named member, which still reads the global", () => {
+    expect(
+      namesIn("alias-global.ts", [
+        "const process = globalThis.process;",
+        "export const mode = process.env.NODE_ENV;",
+      ])
+    ).toContain("process");
+    expect(
+      namesIn("alias-global-element.ts", [
+        'const process = globalThis["process"];',
+        "export const mode = process.env.NODE_ENV;",
+      ])
+    ).toContain("process");
+    expect(
+      namesIn("destructure-global.ts", [
+        "const { process } = globalThis;",
+        "export const mode = process.env.NODE_ENV;",
+      ])
+    ).toContain("process");
   });
 });
 
-/** Writes `source` into the suite's scratch dir and returns its absolute path. */
 function writeModule(fileName: string, source: string): string {
   const filePath = join(workDir, fileName);
   writeFileSync(filePath, `${source}\n`, "utf8");

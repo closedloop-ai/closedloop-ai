@@ -1,13 +1,3 @@
-/**
- * ISS-10942 — the Getting started module a signed-out guest gets, and the offer
- * it carries.
- *
- * The header's `Create account` button was this guest's standing account offer
- * and it is gone. What proves the offer MOVED rather than being deleted is here:
- * the module renders for a guest, its action is the `CreateAccount` step's own
- * label, and pressing it resumes the guest run at the Account step (ISS-11480).
- */
-
 import {
   DesktopSignInFraming,
   DesktopSignInMethod,
@@ -47,18 +37,6 @@ vi.mock("../use-guest-onboarding", async () => {
   return { ...actual, useGuestOnboarding: () => ({ authStatus }) };
 });
 
-/** The label the card renders for the pending step, from the canonical map. */
-/**
- * Desktop's whole checklist. Four, not three, since ISS-11249: the sync choice
- * used to be dropped here because a signed-out device has no Connected Devices
- * Settings target, and the step is now answered inside the onboarding modal, so
- * no external route has to exist for it to belong in the count. That is also why
- * the guest's denominator no longer jumps from 3 to 4 at sign-in.
- *
- * Written out rather than derived from the component's own context: a
- * denominator computed from the thing under test agrees with the thing under
- * test.
- */
 const GUEST_APPLICABLE_STEP_COUNT = 4;
 
 const CREATE_ACCOUNT_LABEL =
@@ -144,10 +122,6 @@ describe("GuestGettingStartedCard", () => {
     const region = screen.getByRole("region", {
       name: GETTING_STARTED_CARD_LABEL,
     });
-    // BOTH halves. The numerator is the easy one; the DENOMINATOR is what the
-    // guest context and the actionability narrowing actually decide, so a change
-    // that drops a step from the guest's applicable set has to fail here rather
-    // than stay green on a `0/` prefix.
     expect(region.textContent).toContain(`0/${GUEST_APPLICABLE_STEP_COUNT}`);
   });
 });

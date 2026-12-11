@@ -10,16 +10,6 @@ import {
 import { rankingQuerySchema } from "../analytics-validators";
 import { rankingService } from "./service";
 
-/**
- * GET /agent-components/ranking
- *
- * Returns org-wide stack-ranked components grouped by kind.
- * Visible to all org members (withAnyAuth, no admin gate).
- *
- * Query params:
- *   kind  — optional; filter to a specific AgentComponentKind value.
- *   limit — optional; max items returned (default 50).
- */
 export const GET = withAnyAuth<RankingResponse, "/agent-components/ranking">(
   async ({ user }, request) => {
     const { params: query, errorResponse: parseError } = parseQueryParams(

@@ -65,10 +65,6 @@ const errorEvidenceSchema = z
   })
   .loose();
 
-/**
- * Enumerate the full canonical qualifying population and hydrate it in one
- * batched read. No provider or acquisition path participates.
- */
 async function buildCompleteBranchTrace(
   organizationId: string,
   qualifyingSessions: readonly QualifyingBranchTraceSession[],
@@ -100,15 +96,7 @@ async function buildSessionTimelineTrace(
       result.collected ? [result.collected] : []
     )
   );
-  // ISS-8767: the shared fold has already refused any impossible `tools` extent
-  // and fallen those items back to their own start, so the trace below is
-  // honest. This is the only layer that can SAY so — the browser half of that
-  // fold cannot log. Reported over the PRE-drop population, which is the set
-  // that actually sized this trace's pauses.
   warnOnUntrustworthyTraceExtents(built.items, { organizationId });
-  // ISS-9723 (#6884 review, davetho): seeded with what the BUILDER discarded,
-  // which this schema partition cannot see — a turn whose `t` will not parse is
-  // gone before `built.items` exists.
   const { items, unreadableCountBySession } = partitionReadableTraceItems(
     built.items,
     built.unstampedCountBySession
@@ -117,11 +105,6 @@ async function buildSessionTimelineTrace(
   const states = completenessForHydration(
     qualifyingSessions.length,
     loadedDetails.length,
-    // ISS-5075: a session whose event stream hit the detail read's row ceiling
-    // hydrates fine but contributes only a chronological PREFIX of its turns, so
-    // the merged trace is built from partial evidence. Count-based completeness
-    // can't see that — without this the trace would assert `complete` over a cut
-    // stream, a stronger claim than the uncapped read it replaced ever made.
     loadedDetails.some((detail) => detail.eventsTruncated === true),
     unreadableCountBySession.size > 0
   );
@@ -166,6 +149,16 @@ async function findQualifyingBranchTraceSessions(
               artifactId: true,
               externalSessionId: true,
               updatedAt: true,
+              canonicalCopy: {
+                select: {
+                  artifactId: true,
+                  externalSessionId: true,
+                  updatedAt: true,
+                  artifact: {
+                    select: { name: true, slug: true, updatedAt: true },
+                  },
+                },
+              },
             },
           },
         },
@@ -177,10 +170,11 @@ async function findQualifyingBranchTraceSessions(
     if (branchParticipationForLink(link) === BranchParticipationKind.Reviewed) {
       continue;
     }
-    const session = link.source.session;
-    if (!session) {
+    const linkedSession = link.source.session;
+    if (!linkedSession) {
       continue;
     }
+    const { source, session } = logicalTraceSource(link.source, linkedSession);
     const artifactId = session.artifactId;
     const observedAtMs = (
       link.branchParticipationObservedAt ?? link.createdAt
@@ -191,12 +185,12 @@ async function findQualifyingBranchTraceSessions(
     }
     newestBySession.set(artifactId, {
       observedAtMs,
-      updatedAt: `${link.source.updatedAt?.toISOString() ?? ""}:${session.updatedAt?.toISOString() ?? ""}`,
+      updatedAt: `${source.updatedAt?.toISOString() ?? ""}:${session.updatedAt?.toISOString() ?? ""}`,
       identity: {
         artifactId,
-        name: link.source.name,
-        slug: link.source.slug,
-        navigableRef: link.source.slug ?? artifactId,
+        name: source.name,
+        slug: source.slug,
+        navigableRef: source.slug ?? artifactId,
         ...(session.externalSessionId
           ? { externalSessionId: session.externalSessionId }
           : {}),
@@ -216,24 +210,6 @@ function compareQualifyingSessions(
     : byObservation;
 }
 
-/**
- * ISS-9112: ONE read for the whole qualifying population. The number of queries
- * this issues does not grow with the number of linked sessions, which is what
- * the per-session fan-out it replaced could not say.
- *
- * Projection stays per session, inside its own failure boundary: the read is
- * genuinely shared, a projection fault is not, and one malformed record must not
- * take the whole trace with it.
- *
- * A failure of the SHARED read is classified once and reported against every
- * identity — an `Unavailable` session carrying the classified reason, never a
- * thrown trace. That is what the per-session shape produced for a fault common to
- * every session, and it is a WIDER blast radius than that shape had for a fault
- * only some sessions would have hit. The read is chunked
- * (`SESSION_DETAIL_READ_BATCH_SIZE`), which bounds how much of the population any
- * one query's own size can implicate, but a fault still fails the population
- * rather than a subset. `Unavailable` says exactly that and does not overclaim.
- */
 async function hydrateSessionsBatched(
   organizationId: string,
   sessions: readonly QualifyingBranchTraceSession[],
@@ -250,10 +226,6 @@ async function hydrateSessionsBatched(
       {
         includeActivitySegments: false,
         includeAuthoritativeCost: false,
-        // The read is chunked, so a wide branch issues many statements after
-        // this call and before line 209 would next look. Checking the signal
-        // only around the call would let an abort that lands during the
-        // population's first chunk still pay for every remaining one.
         signal,
       }
     );
@@ -261,10 +233,6 @@ async function hydrateSessionsBatched(
       inputs.map((input) => [input.record.artifactId, input])
     );
   } catch (error) {
-    // An abort is the CALLER leaving, not the population becoming unavailable.
-    // Rethrow it so it still propagates the way the pre-read check did, rather
-    // than reporting a whole trace as `Cancelled` to a request that is gone —
-    // and so this log stays a signal about the DATA, not about client churn.
     signal?.throwIfAborted();
     const reason = classifyHydrationFailure(error);
     log.warn("[getBranchTrace] Session hydration unavailable", {
@@ -366,9 +334,6 @@ function completenessForHydration(
   qualifyingCount: number,
   loadedCount: number,
   anyDetailTruncated: boolean,
-  // ISS-9723: a Session can now load in full and still contribute fewer items
-  // than it built. Count-based completeness cannot see that, and without it a
-  // trace missing a dropped item would still assert `complete`.
   anyItemUnreadable: boolean
 ): Pick<BranchTraceResult, "completeness" | "aggregateCompleteness"> {
   if (
@@ -383,10 +348,6 @@ function completenessForHydration(
     };
   }
   if (loadedCount > 0) {
-    // ISS-5075 (stage review): say WHY it is incomplete. A consumer reading only
-    // the state cannot tell a session that failed to hydrate from one that
-    // hydrated and was cut at the row ceiling, and the two need different words
-    // on screen. Omitted when nothing was truncated — absence is "nothing cut".
     const truncation: { eventsTruncated?: true } = anyDetailTruncated
       ? { eventsTruncated: true }
       : {};
@@ -421,9 +382,34 @@ function toMergedTraceSessionInput(
   };
 }
 
-/** Branch trace persistence enumeration and bounded hydration service. */
 export const branchTraceService = {
   buildCompleteBranchTrace,
   buildSessionTimelineTrace,
   findQualifyingBranchTraceSessions,
 };
+
+type TraceSourceArtifact = {
+  name: string;
+  slug: string | null;
+  updatedAt: Date | null;
+};
+
+type TraceSourceSession = {
+  artifactId: string;
+  externalSessionId: string | null;
+  updatedAt: Date | null;
+};
+
+function logicalTraceSource(
+  source: TraceSourceArtifact,
+  session: TraceSourceSession & {
+    canonicalCopy:
+      | (TraceSourceSession & { artifact: TraceSourceArtifact })
+      | null;
+  }
+): { source: TraceSourceArtifact; session: TraceSourceSession } {
+  const canonical = session.canonicalCopy;
+  return canonical
+    ? { source: canonical.artifact, session: canonical }
+    : { source, session };
+}

@@ -18,7 +18,7 @@ import {
   branchesDbPath,
   waitForMigrationsApplied,
 } from "../e2e/helpers/desktop-seed-core.js";
-import type { startAuthenticatedCloudRelay } from "../e2e/helpers/fake-cloud-relay.js";
+import { createFakeComputeTargetRegister } from "../e2e/helpers/fake-compute-target-register.js";
 
 export const SYNTHETIC_KEY = "sk_live_iss_10574_disposable_fixture";
 export const SYNTHETIC_FRESH_KEY = "sk_live_iss_10574_fresh_fixture";
@@ -47,6 +47,7 @@ export type SyntheticBff = {
   requests: SyntheticBffRequest[];
   claudeUploads: () => readonly ClaudeTelemetryUpload[];
   provisionCount: () => number;
+  registerCount: () => number;
   close: () => Promise<void>;
   isRevokePending: () => boolean;
   releaseRevoke: () => void;
@@ -67,6 +68,7 @@ type SyntheticBffState = {
   revokeResponse: ServerResponse | null;
   provisionCount: number;
   claudeUploads: ClaudeTelemetryUpload[];
+  register: ReturnType<typeof createFakeComputeTargetRegister>;
 };
 
 export async function startSyntheticBff(): Promise<SyntheticBff> {
@@ -79,6 +81,10 @@ export async function startSyntheticBff(): Promise<SyntheticBff> {
     revokeResponse: null,
     provisionCount: 0,
     claudeUploads: [],
+    register: createFakeComputeTargetRegister({
+      computeTargetId: "iss-10574-synthetic-target",
+      serverCapabilities: { agentSessionSync: true },
+    }),
   };
   const server = createServer((request, response) => {
     routeSyntheticBffRequest(state, request, response);
@@ -92,6 +98,7 @@ export async function startSyntheticBff(): Promise<SyntheticBff> {
     origin: `http://127.0.0.1:${address.port}`,
     requests: state.requests,
     provisionCount: () => state.provisionCount,
+    registerCount: () => state.register.registerCount(),
     claudeUploads: () => state.claudeUploads,
     isRevokePending: () => state.revokeResponse !== null,
     releaseRevoke: () => {
@@ -198,7 +205,6 @@ export async function seedEncryptedApiKeys(
 export function seedProfile(
   userDataDir: string,
   apiOrigin: string,
-  relayOrigin: string,
   includeManagedMetadata = true
 ): void {
   const settingsPath = path.join(userDataDir, "desktop-settings.json");
@@ -208,7 +214,6 @@ export function seedProfile(
     JSON.stringify({
       ...settings,
       apiOrigin,
-      relayOrigin,
       webAppOrigin: "http://127.0.0.1:3000",
       cloudConnectionEnabled: true,
       activeConfigId: PROFILE_ID,
@@ -217,7 +222,6 @@ export function seedProfile(
           id: PROFILE_ID,
           name: "ISS-10574 Disposable",
           apiOrigin,
-          relayOrigin,
           webAppOrigin: "http://127.0.0.1:3000",
           gatewayId: SYNTHETIC_GATEWAY_ID,
           ...(includeManagedMetadata
@@ -237,7 +241,6 @@ export function seedProfile(
           id: INACTIVE_PROFILE_ID,
           name: "ISS-10574 Inactive Disposable",
           apiOrigin,
-          relayOrigin,
           webAppOrigin: "http://127.0.0.1:3000",
           ...(includeManagedMetadata
             ? {
@@ -346,22 +349,6 @@ export async function waitForCondition(
   throw new Error(failure);
 }
 
-export function relayLedger(
-  relay: Awaited<ReturnType<typeof startAuthenticatedCloudRelay>>
-): {
-  acknowledgements: number;
-  commands: number;
-  hellos: number;
-  presence: number;
-} {
-  return {
-    acknowledgements: relay.ackCount(),
-    commands: relay.commandCount(),
-    hellos: relay.helloCount(),
-    presence: relay.presenceCount(),
-  };
-}
-
 export function readJsonFile(filePath: string): Record<string, unknown> {
   return JSON.parse(fs.readFileSync(filePath, "utf8")) as Record<
     string,
@@ -411,7 +398,10 @@ function routeSyntheticBffRequest(
     });
     return;
   }
-  if (routeClaudeTelemetrySync(request, response, state.claudeUploads)) {
+  if (
+    state.register.route(request, response) ||
+    routeClaudeTelemetrySync(request, response, state.claudeUploads)
+  ) {
     return;
   }
   if (
@@ -471,7 +461,6 @@ async function closeServer(server: Server): Promise<void> {
   });
 }
 
-/** Waits for the exact Desktop migration manifest before offline fixture writes. */
 export async function awaitBootstrappedDesktopSchema(
   userDataDir: string
 ): Promise<void> {

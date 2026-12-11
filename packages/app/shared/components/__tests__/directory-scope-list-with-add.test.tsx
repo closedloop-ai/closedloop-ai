@@ -1,12 +1,3 @@
-/**
- * ISS-12521: the add control on the directory scope list. A pick resolves to
- * exactly one of four outcomes (AC-001, AC-002), and the control is absent when
- * the host supplies no picker (AC-003).
- *
- * The copy values are slot markers so a test can tell which slot rendered;
- * the component owns no strings.
- */
-
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { DirectoryScopeEntry } from "../directory-scope-list";
@@ -82,7 +73,6 @@ function outcomeAlert(): HTMLElement | null {
   );
 }
 
-/** Runs `action` and lets the pick's promise chain settle inside `act`. */
 async function settle(action: () => void) {
   await act(async () => {
     action();
@@ -99,8 +89,6 @@ function clickAdd() {
 describe("resolveAddDirectoryOutcome", () => {
   it.each([
     [ADDED, AddDirectoryOutcome.Added],
-    // ~/code/orbit-web is nested under ~/code, which FIXTURE_INCLUDED_IDS
-    // includes, so inheritance already covers it.
     [DUPLICATE, AddDirectoryOutcome.Duplicate],
     [UNREADABLE, AddDirectoryOutcome.Unreadable],
     [PROTECTED, AddDirectoryOutcome.Protected],
@@ -111,8 +99,6 @@ describe("resolveAddDirectoryOutcome", () => {
   });
 
   it("resolves a listed-but-unselected directory to Added, not Duplicate (design review item 3)", () => {
-    // ~/sandbox is a row in FIXTURE_SCOPE_ENTRIES but not in
-    // FIXTURE_INCLUDED_IDS: "already selected" would be false if shown here.
     const listedButUnselected: PickedDirectory = {
       ...ADDED,
       id: "~/sandbox",
@@ -135,8 +121,6 @@ describe("resolveAddDirectoryOutcome", () => {
   });
 
   it("does not treat a sibling path as covered merely by a string prefix match", () => {
-    // ~/code-extra shares the "~/code" prefix but is not actually nested
-    // under the included ~/code; the check must respect the "/" boundary.
     const sibling: PickedDirectory = {
       ...ADDED,
       id: "~/code-extra",
@@ -165,10 +149,6 @@ describe("resolveAddDirectoryOutcome", () => {
   });
 
   it("reports protected even when the path is also covered by inclusion (design review round 2, item 1)", () => {
-    // Round 1's "duplicate wins over everything" never anticipated this: a
-    // TCC folder can never be a row or an included id, so a path-prefix
-    // match covering it (here, an included "~") is someone else's inclusion,
-    // not evidence this one is selected.
     expect(resolveAddDirectoryOutcome(PROTECTED, ["~"])).toBe(
       AddDirectoryOutcome.Protected
     );
@@ -375,8 +355,6 @@ describe("DirectoryScopeListWithAdd", () => {
     const { adapter, onAdd, onIncludedIdsChange, view } =
       renderWithAdd(pickDirectory);
     await clickAdd();
-    // Discovery finds ADDED's path and lists it, still unselected, while the
-    // picker is open.
     view.rerender(
       <DirectoryScopeListWithAdd
         add={adapter}
@@ -412,7 +390,6 @@ describe("DirectoryScopeListWithAdd", () => {
     );
     await clickAdd();
     expect(controlRoot().dataset.state).toBe(AddDirectoryStatus.Duplicate);
-    // ~/code gets unticked by some other control, e.g. the tree itself.
     await act(() => {
       view.rerender(
         <DirectoryScopeListWithAdd
@@ -428,11 +405,6 @@ describe("DirectoryScopeListWithAdd", () => {
   });
 
   it("includes the listed row's own id when the pick differs from it only in case", async () => {
-    // The row is "~/Code" and the picker hands back "~/code". The lookup folds
-    // case, so no second row is created — but `CheckboxTree` resolves ticks
-    // with an exact `checkedIds.has(node.id)`, so the id that reaches
-    // `includedIds` has to be the ROW's spelling, or the row stays unticked
-    // while the alert says the directory was added.
     const entries: readonly DirectoryScopeEntry[] = [
       { id: "~/Code", label: "~/Code" },
     ];
@@ -474,10 +446,6 @@ describe("DirectoryScopeListWithAdd", () => {
   });
 
   it("keeps its Added alert when the host stores a copied, reordered, deduped set of the same ids", async () => {
-    // A real host persists these ids as a setting, so it normalizes the array
-    // the control handed it and renders a NEW one back. Nothing about the
-    // selection changed, so the alert must survive; a reference check would
-    // clear it the moment it appeared.
     const { adapter, onIncludedIdsChange, view } = renderWithAdd(
       vi.fn().mockResolvedValue(ADDED),
       FIXTURE_SCOPE_ENTRIES,
@@ -487,7 +455,6 @@ describe("DirectoryScopeListWithAdd", () => {
     expect(controlRoot().dataset.state).toBe(AddDirectoryStatus.Added);
     expect(onIncludedIdsChange).toHaveBeenCalledWith(["~/sandbox", ADDED.id]);
     const stored = [...new Set(["~/sandbox", ADDED.id])].sort();
-    // Same paths, a different array in a different order.
     expect(stored).toEqual([ADDED.id, "~/sandbox"]);
     await act(() => {
       view.rerender(
@@ -520,8 +487,6 @@ describe("DirectoryScopeListWithAdd", () => {
       []
     );
     await clickAdd();
-    // ADDED's path becomes selected by some other means while the picker is
-    // open (e.g. the user checked it directly in the tree).
     view.rerender(
       <DirectoryScopeListWithAdd
         add={adapter}

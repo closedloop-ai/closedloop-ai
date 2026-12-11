@@ -1,9 +1,3 @@
-/**
- * ISS-9479 — the desktop Sessions sort orders null and text keys the way the
- * cloud and the ISS-9585 ruling do: no model, or a Cost cell with no figure,
- * LAST in both directions, and text ranked by the pinned collation rather than
- * the host's locale.
- */
 import { SESSION_STATUS } from "@repo/api/src/types/session-status";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
@@ -35,8 +29,6 @@ describe("Sessions sort null and text keys (ISS-9479)", () => {
     expect(sorted.at(-1)).toBe("no-model");
   });
 
-  // The cell's own rule decides the blank: a $0.00 subscription session is a
-  // figure, a partly priced one shows its sum, a session with no work shows none.
   it.each(DIRECTIONS)(
     "keeps a session whose Cost cell shows no figure last, %s",
     (sortDir) => {
@@ -63,8 +55,6 @@ describe("Sessions sort null and text keys (ISS-9479)", () => {
     }
   );
 
-  // A host whose locale ranks text backwards: a bare `localeCompare()` would
-  // follow it, the pinned collation does not.
   it.each(["model", "harness", "repo"])(
     "ranks %s text by the pinned collation, not the host locale",
     (column) => {
@@ -115,7 +105,6 @@ function session(
   };
 }
 
-/** One token-usage row; an `undefined` cost is a row nothing priced. */
 function usage(
   estimatedCostUsd: number | undefined
 ): SyncedAgentSessionTokenUsage {

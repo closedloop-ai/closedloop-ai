@@ -2,6 +2,7 @@ import {
   type AgentSessionListResponse,
   AgentSessionViewerScope,
 } from "@repo/api/src/types/agent-session";
+import { LIST_PAGE_CAPABILITY } from "@repo/api/src/types/list-page-contract";
 import { ReadSource } from "@repo/api/src/types/read-source";
 import { createAgentSessionListItemFixture } from "@repo/app/agents/components/sessions/session-list-fixtures";
 import type { QueryKey } from "@tanstack/react-query";
@@ -15,11 +16,15 @@ import {
   DesktopSessionsListFreshness,
   DesktopSessionsListSource,
   getDesktopSessionsListSourceState,
+  LOCAL_FALLBACK_SESSIONS_SOURCE_STATE,
   markDesktopSessionsListSourceState,
   reconcileDesktopSessionsFallback,
   toDesktopCachedCloudFallbackList,
 } from "../desktop-session-source-precedence";
-import { resolveDesktopSessionsSourcePresentation } from "../desktop-sessions-source-presentation";
+import {
+  getDesktopSessionsWalkSourceState,
+  resolveDesktopSessionsSourcePresentation,
+} from "../desktop-sessions-source-presentation";
 
 function response(
   readSource?: AgentSessionListResponse["readSource"]
@@ -161,7 +166,7 @@ describe("Desktop Sessions source presentation", () => {
     expect(
       resolveDesktopSessionsSourcePresentation({
         sourcePrecedenceActive: true,
-        response: retained,
+        sourceState: getDesktopSessionsListSourceState(retained),
       })
     ).toEqual({
       isPaginationTotalKnown: true,
@@ -173,7 +178,7 @@ describe("Desktop Sessions source presentation", () => {
   it("AC-010 DT-SP-16 treats an older response with absent provenance conservatively", () => {
     const result = resolveDesktopSessionsSourcePresentation({
       sourcePrecedenceActive: true,
-      response: response(),
+      sourceState: getDesktopSessionsListSourceState(response()),
     });
 
     expect(result).toEqual({
@@ -187,7 +192,9 @@ describe("Desktop Sessions source presentation", () => {
     expect(
       resolveDesktopSessionsSourcePresentation({
         sourcePrecedenceActive: true,
-        response: response(ReadSource.Cloud),
+        sourceState: getDesktopSessionsListSourceState(
+          response(ReadSource.Cloud)
+        ),
       })
     ).toEqual({
       isPaginationTotalKnown: true,
@@ -206,7 +213,7 @@ describe("Desktop Sessions source presentation", () => {
     expect(
       resolveDesktopSessionsSourcePresentation({
         sourcePrecedenceActive: true,
-        response: fallback,
+        sourceState: getDesktopSessionsListSourceState(fallback),
       })
     ).toMatchObject({
       isPopulationComplete: false,
@@ -222,7 +229,7 @@ describe("Desktop Sessions source presentation", () => {
     expect(
       resolveDesktopSessionsSourcePresentation({
         sourcePrecedenceActive: true,
-        response: cachedCloud,
+        sourceState: getDesktopSessionsListSourceState(cachedCloud),
       })
     ).toEqual({
       isPaginationTotalKnown: true,
@@ -235,12 +242,49 @@ describe("Desktop Sessions source presentation", () => {
     expect(
       resolveDesktopSessionsSourcePresentation({
         sourcePrecedenceActive: false,
-        response: response(ReadSource.Cloud),
+        sourceState: getDesktopSessionsListSourceState(
+          response(ReadSource.Cloud)
+        ),
       })
     ).toEqual({
       isPaginationTotalKnown: true,
       isPopulationComplete: true,
       useCloudCapabilityDefaults: false,
     });
+  });
+
+  it("presents a flat walk's rows by its first page's source state", () => {
+    const firstPage = markDesktopSessionsListSourceState(
+      {
+        items: [],
+        hasMore: false,
+        pageInfo: {
+          capability: LIST_PAGE_CAPABILITY,
+          limit: 25,
+          now: "2026-11-09T00:00:00.000Z",
+        },
+      },
+      LOCAL_FALLBACK_SESSIONS_SOURCE_STATE
+    );
+
+    expect(
+      getDesktopSessionsWalkSourceState({ firstPage, hasData: true })
+    ).toBe(LOCAL_FALLBACK_SESSIONS_SOURCE_STATE);
+  });
+
+  it("presents a grouped walk's rows as the cloud's, which alone serves groups", () => {
+    expect(
+      getDesktopSessionsWalkSourceState({
+        firstPage: undefined,
+        groupRequest: { filters: {}, limit: 25, groupBy: "status" },
+        hasData: true,
+      })
+    ).toBe(CLOUD_FRESH_SESSIONS_SOURCE_STATE);
+    expect(
+      getDesktopSessionsWalkSourceState({
+        firstPage: undefined,
+        hasData: false,
+      })
+    ).toBeUndefined();
   });
 });

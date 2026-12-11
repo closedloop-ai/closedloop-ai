@@ -23,18 +23,9 @@ const REGENERATE_HINT = `Run \`${REGENERATE_COMMAND}\` and commit the regenerate
 export function evaluateCollectorTailSampling(
   input: EvaluateInput
 ): CollectorGuardFinding[] {
-  // Structural sanity first: the committed fragment must parse and carry a
-  // `tail_sampling` block with at least one policy. This catches a corrupt or
-  // truncated commit with a clearer message than the byte diff alone.
   const findings: CollectorGuardFinding[] = [];
   validateFragmentStructure(input.fragmentSource, findings);
 
-  // A structurally invalid fragment is already actionable; the byte-identity
-  // diff against a fresh render would always also fire here, so reporting it
-  // too would be redundant, misleading noise. Only run the drift check once the
-  // fragment is well-formed — then it is the actionable "you forgot to
-  // regenerate" signal, catching policy, ordering, and formatting drift the
-  // structural parse would miss.
   if (findings.length > 0) {
     return findings;
   }
@@ -83,9 +74,6 @@ function validateFragmentStructure(
     return;
   }
 
-  // Defence in depth: the baseline probabilistic policy is the only thing that
-  // can drop traces — its absence would silently make sampling a no-op (100%
-  // retention, zero cost saving). Assert it is present and named as expected.
   const hasBaseline = policies.some(
     (policy) =>
       isRecord(policy) &&
@@ -124,8 +112,6 @@ function readSource(path: string, stderr: ConsoleErrorLike): string {
         `Unable to read committed collector artifact: ${describeError(error)}. ${REGENERATE_HINT}`
       )
     );
-    // A missing/unreadable artifact is itself drift: an empty source cannot
-    // match a fresh render, so evaluation fails.
     return "";
   }
 }

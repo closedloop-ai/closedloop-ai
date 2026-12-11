@@ -2,13 +2,6 @@ import { BADGE_VARIANTS, Badge } from "@repo/design-system/components/ui/badge";
 import { ToneLabel } from "@repo/design-system/components/ui/tone-label";
 import type { Meta, StoryObj } from "@storybook/react";
 
-/**
- * A plain colored text label — the low-emphasis sibling of `Badge`/`Chip`
- * (FEA-3968). Reserve filled badges for genuinely varying status that benefits
- * from emphasis; render low-variance categorical values (a Command that is
- * "Manual" on every row, a Type that is "Tool" on every row) as a plain colored
- * string. The color comes from the same `variant` vocabulary the badge uses.
- */
 const meta = {
   title: "Composites v1.0/Feedback & Status/Tone Label",
   component: ToneLabel,
@@ -33,18 +26,8 @@ export default meta;
 
 type Story = StoryObj<typeof meta>;
 
-/**
- * The default form — a plain colored string, no fill or border.
- */
 export const Default: Story = {};
 
-/**
- * Every variant rendered as a plain label, next to the matching filled `Badge`,
- * so the SSOT color relationship is visible: the label is the badge's text
- * color with the fill and border dropped.
- */
-// Every variant compared against its matching Badge, not one concept per
-// story — kept out of the AI manifest for that reason.
 export const LabelVsBadge: Story = {
   tags: ["!manifest"],
   parameters: {

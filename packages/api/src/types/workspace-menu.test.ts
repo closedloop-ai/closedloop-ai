@@ -16,8 +16,6 @@ const JOIN_WORDING = /join/i;
 
 describe("WORKSPACE_MENU_ENTRY_IDS", () => {
   test("derives every id the exhaustive label map declares", () => {
-    // The point of deriving rather than restating: this cannot drift below the
-    // map. A hand-written list would compile unchanged after an id is added.
     expect([...WORKSPACE_MENU_ENTRY_IDS].sort()).toEqual(
       Object.values(WorkspaceMenuEntryId).sort()
     );
@@ -33,8 +31,6 @@ describe("WORKSPACE_MENU_ENTRY_IDS", () => {
   });
 
   test("the create-workspace label does not offer joining", () => {
-    // Joining happens during Clerk authentication; the menu cannot do it, so
-    // the prototype's "Create or join a workspace…" would be a false promise.
     expect(
       WORKSPACE_MENU_ENTRY_LABEL[WorkspaceMenuEntryId.CreateWorkspace]
     ).not.toMatch(JOIN_WORDING);
@@ -68,8 +64,6 @@ describe("isWorkspaceMenuEntryRendered", () => {
 
     expect(isWorkspaceMenuEntryRendered(failed)).toBe(false);
 
-    // Both are unrendered, and they must still be tellable apart: a failed read
-    // is a different claim from a host that never had the feature.
     expect(failed.status).toBe(WorkspaceMenuCapabilityStatus.Error);
     expect(absent.status).toBe(WorkspaceMenuCapabilityStatus.Unavailable);
     expect(failed.status).not.toBe(absent.status);
@@ -78,9 +72,6 @@ describe("isWorkspaceMenuEntryRendered", () => {
 
 describe("DESKTOP_OMITTED_WORKSPACE_MENU_ENTRIES", () => {
   test("names exactly the entries desktop does not offer", () => {
-    // Three come from the operator ruling; Members joined them in ISS-8368 for
-    // a different reason — the desktop renderer mounts no Clerk provider, so
-    // the OrganizationProfile embed behind that panel cannot mount there.
     expect([...DESKTOP_OMITTED_WORKSPACE_MENU_ENTRIES].sort()).toEqual(
       [
         WorkspaceMenuEntryId.CreateWorkspace,

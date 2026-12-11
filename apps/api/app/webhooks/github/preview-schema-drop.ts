@@ -13,15 +13,6 @@ type MaybeDropParams = {
   repoFullName: string;
 };
 
-/**
- * Fires a background schema-drop when a PR is closed on the Symphony source
- * repo. `vibe/`, `prototype/` and `functional-prototype/` branches require
- * explicit cleanup (ISS-12135, ISS-12214); other repos and non-`closed`
- * actions are no-ops.
- *
- * Uses `waitUntil` so the webhook response returns immediately; GitHub's
- * delivery timeout is short and the DROP operation can be slow.
- */
 export function maybeDropPreviewSchemaOnClose({
   action,
   branch,
@@ -52,9 +43,6 @@ export function maybeDropPreviewSchemaOnClose({
       .dropSchemaForBranch(branch)
       .then((result) => {
         if (result.error !== null) {
-          // Slack is at least as widely readable as the Actions log the
-          // cleanup route protects, and this is the SAME raw Prisma text
-          // (ISS-7567).
           const detail = sanitizeOperatorMessageFragment(result.error);
           log.error(
             "[webhook/github] dropSchemaForBranch returned error for closed PR",
@@ -68,9 +56,7 @@ export function maybeDropPreviewSchemaOnClose({
             route: "cleanup-preview-schemas:pr-close",
             message: `dropSchemaForBranch failed for branch \`${branch}\` (schema: \`${result.schemaName}\`): ${detail}`,
             correlationId: buildCorrelationId(),
-          }).catch(() => {
-            // Notification failed, but don't block the webhook handler
-          });
+          }).catch(() => {});
         }
       })
       .catch((err) => {
@@ -83,9 +69,7 @@ export function maybeDropPreviewSchemaOnClose({
           route: "cleanup-preview-schemas:pr-close",
           message: `Unexpected exception while dropping preview schema for branch \`${branch}\`: ${errorMessage}`,
           correlationId: buildCorrelationId(),
-        }).catch(() => {
-          // Notification failed, but don't block the webhook handler
-        });
+        }).catch(() => {});
       })
   );
 }

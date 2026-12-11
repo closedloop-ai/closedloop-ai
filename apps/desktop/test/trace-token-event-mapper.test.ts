@@ -8,16 +8,7 @@ import {
 } from "../src/main/database/trace-token-event-mapper.js";
 
 const CREATED_AT = "2026-08-05T09:00:00.000Z";
-// 2^53 — one past Number.MAX_SAFE_INTEGER, the shape a version-skewed writer
-// widens a stored BIGINT counter to.
 const UNSAFE_INTEGER_TOKEN = "9007199254740992";
-
-// The session-trace suites build `SessionTraceSyncInput["tokenEvents"]` from a
-// hand-written fixture, which bypasses this mapper entirely — so the one
-// non-trivial thing it does (FEA-3419: a NULL TTL column stays `null` while a
-// real `0` stays `0`) had no coverage. Collapsing the optional branch to a plain
-// `tokenCountValue` would silently report "never reported" as "reported zero" in
-// the 1h-correct fallback pricing that reads these fields.
 
 function tokenEventRow(
   overrides: Partial<SqliteTokenEventRow> = {}
@@ -106,11 +97,6 @@ test("cost columns pass through verbatim — pricing is resolved elsewhere", () 
   assert.equal(mapped.created_at, CREATED_AT);
 });
 
-// ISS-5311: the hydration call site maps a whole batch of sessions, so the
-// strict parser above needs per-row isolation around it. `mapTraceTokenEvents`
-// keeps the parser strict and degrades ONLY the two optional TTL subdivisions —
-// to `null` ("never reported"), never to a fabricated `0`.
-
 test("ISS-5311: a corrupt TTL subdivision degrades to null, and its valid siblings on the same row survive", () => {
   const [mapped] = mapTraceTokenEvents("session-1", [
     tokenEventRow({ cache_write_5m_tokens: -1, cache_write_1h_tokens: 7 }),
@@ -153,17 +139,9 @@ test("ISS-5311: a fully valid batch is identical to the strict mapper's output",
   ]);
 });
 
-// ISS-6227: the batch mapper used to hand the strict parser a `{ ...row }` copy
-// just to override the two TTL subdivisions — one needless duplicate of every
-// persisted row, per row of every hydrated session. It now passes the two
-// already-parsed values instead.
-
 test("ISS-6227: the batch mapper touches only the columns it maps, never copying the row", () => {
   const reads = { costSummary: 0, sourceIdentity: 0, sessionId: 0 };
   const probed = tokenEventRow();
-  // Counting getters on three columns the trace projection does NOT map. A
-  // whole-row spread reads every enumerable own property, so it trips all three;
-  // reading the row field-by-field trips none.
   Object.defineProperty(probed, "cost_summary", {
     configurable: true,
     enumerable: true,
@@ -203,10 +181,6 @@ test("ISS-6227: the batch mapper touches only the columns it maps, never copying
 });
 
 test("ISS-6227: a degraded subdivision stays null instead of being re-derived from the row", () => {
-  // The degraded value is legitimately `null`, so the parser must select the
-  // passed-in subdivisions by their PRESENCE. Selecting on the value (`??`)
-  // would fall back to re-parsing the same corrupt column the degradation
-  // exists to contain — which throws instead of degrading.
   const [mapped] = mapTraceTokenEvents("session-1", [
     tokenEventRow({
       cache_write_5m_tokens: UNSAFE_INTEGER_TOKEN,

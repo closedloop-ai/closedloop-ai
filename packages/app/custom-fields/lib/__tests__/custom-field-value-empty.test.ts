@@ -14,7 +14,6 @@ import {
 
 const T = CustomFieldType;
 
-/** Per type: a stored row with no value, and one with a value. */
 const CASES: readonly [
   CustomFieldType,
   Partial<CustomFieldValueDetail>,

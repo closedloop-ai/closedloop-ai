@@ -1,26 +1,5 @@
-/**
- * @file app-menu.test.ts
- * @description ISS-5037 / ISS-8753 — the native application menu.
- *
- * `main/app-menu.ts` imports `Menu` from Electron at module scope, so it is
- * unreachable from `test:node` without the electron-module mock. These cases
- * drive the REAL template builder and the REAL install path.
- *
- * CARRIED FORWARD from `app-menu-labs.test.ts`, which was deleted with the
- * "Enable Labs" checkbox it existed for. Three of that file's contracts are
- * genuinely RETIRED — that the item is a checkbox, that clicking it persists
- * through the injected setter, and that its checked state is re-derived from the
- * store on refresh — because after the PostHog cutover the store it wrote had no
- * reader left, and the item, its deps and the rebuild machinery are gone.
- *
- * ONE CONTRACT IS NOT RETIRED, and it is the reason this module exists at all:
- * owning the template must not cost the user anything Electron's inherited
- * default menu gave them. That default is also what showed a literal "Electron"
- * app menu on macOS, so the app-name and the standard roles are asserted here
- * together — a template that dropped `quit` or `editMenu` to fix the name would
- * be a worse bug than the one it fixed.
- */
 import assert from "node:assert/strict";
+import type { MenuItemConstructorOptions } from "electron";
 import { afterAll, afterEach, beforeAll, describe, it } from "vitest";
 import {
   type ElectronModuleMock,
@@ -53,17 +32,23 @@ afterEach(() => {
   resetElectronModuleStub();
 });
 
+const CHECK_FOR_UPDATES = "Check for updates";
+const SHOW_WINDOW = "showWindow";
+const CHECK = "checkForUpdates";
+const NON_DARWIN_PLATFORMS: NodeJS.Platform[] = ["win32", "linux"];
+const ALL_PLATFORMS: NodeJS.Platform[] = ["darwin", ...NON_DARWIN_PLATFORMS];
+
 const darwinDeps = {
   appName: APP_NAME,
   platform: "darwin" as NodeJS.Platform,
+  showWindow: () => undefined,
+  checkForUpdates: () => undefined,
 };
 
 describe("application menu", () => {
   it("names the macOS application menu after the app, not Electron", () => {
     const template = appMenu.buildApplicationMenuTemplate(darwinDeps);
 
-    // The app menu is FIRST on macOS, which is what makes this THE application
-    // menu — the one that read "Electron" before this module owned the template.
     assert.equal(template[0]?.label, APP_NAME);
   });
 
@@ -86,8 +71,6 @@ describe("application menu", () => {
       platform: "win32",
     });
 
-    // No application-menu entry to hang an app name off, so the menu bar's own
-    // roles are the whole contract here.
     const topRoles = template.map((entry) => entry.role);
     for (const role of MENU_BAR_ROLES) {
       assert.ok(topRoles.includes(role), `menu bar must keep the ${role} role`);
@@ -107,3 +90,76 @@ describe("application menu", () => {
     assert.equal(menu[0]?.label, APP_NAME);
   });
 });
+
+describe("Check for updates (ISS-14765)", () => {
+  it("sits directly under About in the macOS application menu", () => {
+    const appSubmenu = submenuEntries(
+      appMenu.buildApplicationMenuTemplate(darwinDeps)[0]
+    );
+
+    assert.deepEqual(appSubmenu.slice(0, 3).map(entryName), [
+      "about",
+      CHECK_FOR_UPDATES,
+      "separator",
+    ]);
+    assert.equal(
+      appSubmenu.filter((entry) => entry.label === CHECK_FOR_UPDATES).length,
+      1,
+      "exactly one Check for updates item"
+    );
+  });
+
+  it("is first in the File menu off macOS, above Quit, with no other menu changed", () => {
+    for (const platform of NON_DARWIN_PLATFORMS) {
+      const template = appMenu.buildApplicationMenuTemplate({
+        ...darwinDeps,
+        platform,
+      });
+
+      assert.deepEqual(template.map(entryName), MENU_BAR_ROLES, platform);
+      assert.deepEqual(
+        submenuEntries(template[0]).map(entryName),
+        [CHECK_FOR_UPDATES, "separator", "quit"],
+        platform
+      );
+    }
+  });
+
+  it("shows the main window, then runs the injected update check, once per click, on every platform", () => {
+    for (const platform of ALL_PLATFORMS) {
+      const calls: string[] = [];
+      const item = findCheckForUpdatesItem(
+        appMenu.buildApplicationMenuTemplate({
+          ...darwinDeps,
+          platform,
+          showWindow: () => calls.push(SHOW_WINDOW),
+          checkForUpdates: () => calls.push(CHECK),
+        })
+      );
+      assert.ok(item?.click, `${platform} has a clickable Check for updates`);
+
+      item.click({} as never, {} as never, {} as never);
+
+      assert.deepEqual(calls, [SHOW_WINDOW, CHECK], platform);
+    }
+  });
+});
+
+function entryName(entry: MenuItemConstructorOptions): string | undefined {
+  return entry.role ?? entry.label ?? entry.type;
+}
+
+function submenuEntries(
+  item: MenuItemConstructorOptions | undefined
+): MenuItemConstructorOptions[] {
+  const submenu = item?.submenu;
+  return Array.isArray(submenu) ? submenu : [];
+}
+
+function findCheckForUpdatesItem(
+  template: MenuItemConstructorOptions[]
+): MenuItemConstructorOptions | undefined {
+  return template
+    .flatMap(submenuEntries)
+    .find((entry) => entry.label === CHECK_FOR_UPDATES);
+}

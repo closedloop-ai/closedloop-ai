@@ -1,14 +1,3 @@
-/**
- * ISS-12558: `useFeatureFlagFreshValue` against a REAL posthog-js — the copy
- * `@posthog/next` initializes, by this package's `vitest.config.ts` alias.
- *
- * The case it exists for is a visitor whose persisted flags from an earlier
- * visit say ON while this page load's `/flags` answer says OFF. posthog-js
- * answers an ordinary read from the persisted value until `/flags` returns, so
- * a stub that only returned what the test told it would never show the gap.
- * Bootstrapped flags stand in for the persisted ones: posthog-js stores both
- * the same way and neither counts as loaded from the server.
- */
 import { act, cleanup, renderHook } from "@testing-library/react";
 import posthog, { type PostHog } from "posthog-js";
 import {
@@ -21,12 +10,9 @@ import {
   vi,
 } from "vitest";
 
-const FLAG = "web-frontend-capture";
+const FLAG = "branch-detail-metric-honesty";
 const TOKEN = "phc_fresh_value_test";
 
-// posthog-js binds `fetch` when its module loads, so the stub must be in place
-// before the import above runs. A `/flags` request stays pending until the
-// test answers it.
 const network = vi.hoisted(() => {
   const state = {
     answerFlags: undefined as ((enabled: boolean) => void) | undefined,
@@ -43,7 +29,9 @@ const network = vi.hoisted(() => {
       state.answerFlags = resolve;
     });
     return new Response(
-      JSON.stringify({ featureFlags: { "web-frontend-capture": enabled } }),
+      JSON.stringify({
+        featureFlags: { "branch-detail-metric-honesty": enabled },
+      }),
       { status: 200 }
     );
   }) as typeof fetch;
@@ -76,7 +64,6 @@ describe("useFeatureFlagFreshValue (ISS-12558)", () => {
     const instance = await initVisitorWithPersistedFlag(true);
     const { result, flagCalls } = await renderFreshRead(instance);
 
-    // Positive control: an ordinary read already says ON from persistence.
     expect(instance.getFeatureFlag(FLAG, { send_event: false })).toBe(true);
     expect(result.current).toBeUndefined();
 
@@ -122,8 +109,6 @@ async function initVisitorWithPersistedFlag(persisted: boolean) {
   if (!instance) {
     throw new Error("posthog-js did not initialize");
   }
-  // Bootstrapped flags count as loaded, so posthog-js skips its first-load
-  // request; ask for the fresh answer the way a page load does.
   instance.reloadFeatureFlags();
   await vi
     .waitUntil(() => network.answerFlags !== undefined, { timeout: 5000 })

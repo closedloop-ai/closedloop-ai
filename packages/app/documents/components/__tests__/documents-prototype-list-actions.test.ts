@@ -5,7 +5,7 @@ import {
   DocumentType,
   IssueStatus,
 } from "@repo/api/src/types/document";
-import { artifactListGroupPatch } from "@repo/app/artifacts/components/artifact-list";
+import { artifactListGroupPatch } from "@repo/app/artifacts/components/artifact-list-actions";
 import { ARTIFACT_GROUP_NO_VALUE } from "@repo/app/shared/components/generic-artifact-surface/preview/components/artifact-list-grouping";
 import { createMockDocument } from "@repo/app/shared/test-fixtures/documents";
 import { describe, expect, it, vi } from "vitest";
@@ -20,7 +20,7 @@ describe("production grouping write contracts", () => {
   it("clears an assignee using the actual unassigned group key, never persisting a display label", () => {
     expect(
       artifactListGroupPatch(
-        createMockDocument(),
+        createMockDocument({ assigneeId: "actual-owner" }),
         "owner",
         ARTIFACT_GROUP_NO_VALUE,
         handlers

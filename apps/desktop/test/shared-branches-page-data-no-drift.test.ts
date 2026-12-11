@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
+import { BranchListPageMode } from "@repo/api/src/types/branch-list-contract";
 import { describe, test } from "vitest";
-import { getSharedBranchAnalytics } from "../src/main/branch/branch-analytics-read.js";
 import {
   getSharedBranches,
-  getSharedBranchesPageData,
+  getSharedBranchesServerPage,
 } from "../src/main/branch/shared-branches-api.js";
 import {
   type CannedRows,
@@ -12,8 +12,8 @@ import {
 } from "./shared-branches-test-helpers.js";
 import { nodeTestTimers } from "./support/node-test-fake-timers.js";
 
-describe("getSharedBranchesPageData (FEA-3056 follow-up: no drift from sharing rows)", () => {
-  test("list + analytics exactly match the standalone reads", async () => {
+describe("getSharedBranchesServerPage (FEA-3056 follow-up: no drift from the standalone list)", () => {
+  test("the server page exactly matches the standalone server-mode list", async () => {
     const rows: CannedRows = {
       links: [
         link({ branch_name: "merged-branch", session_id: "s1" }),
@@ -44,33 +44,21 @@ describe("getSharedBranchesPageData (FEA-3056 follow-up: no drift from sharing r
         },
       ],
     };
-    const request = { endDate: "2026-07-01T00:00:00.000Z" };
-    // Each of the three reads stamps its OWN `new Date()` — surfaced as
-    // `lastActiveCohort.evaluationNow` — so on the real clock this deep-equal
-    // holds only while all three calls land in the same millisecond. What that
-    // fails on is the clock, not the shared rows this test owns, and the
-    // combined read's analytics half grew heavy enough that the gap now clears
-    // a millisecond every run. Pin the clock; the comparison stays honest
-    // because a genuine row-level drift still differs under a frozen `Date`.
+    const request = {
+      endDate: "2026-07-01T00:00:00.000Z",
+      pageMode: BranchListPageMode.Server,
+    };
     nodeTestTimers.enable(["Date"], {
       now: new Date("2026-08-01T00:00:00.000Z"),
     });
     try {
-      const combined = await getSharedBranchesPageData(
+      const serverPage = await getSharedBranchesServerPage(
         makeSource(rows),
         request
       );
       const list = await getSharedBranches(makeSource(rows), request);
-      const analytics = await getSharedBranchAnalytics(
-        makeSource(rows),
-        request
-      );
-      // A pinned instant that emptied the population would make all three
-      // reads agree on nothing at all, and the equalities below would hold
-      // vacuously.
-      assert.equal(combined.list.items.length, 2);
-      assert.deepEqual(combined.list, list);
-      assert.deepEqual(combined.analytics, analytics);
+      assert.equal(serverPage.items.length, 2);
+      assert.deepEqual(serverPage, list);
     } finally {
       nodeTestTimers.reset();
     }

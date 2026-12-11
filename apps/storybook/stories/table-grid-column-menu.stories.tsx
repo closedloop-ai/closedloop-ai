@@ -6,58 +6,6 @@ import type { Meta, StoryObj } from "@storybook/react";
 import { type ReactNode, useState } from "react";
 import { expect, userEvent, within } from "storybook/test";
 
-/**
- * The per-column options menu `TableGridHeader` (v1) grows under it — ISS-9314.
- *
- * The point of this story is the TRIGGER's state machine, which is invisible in
- * a composed grid and has been lost by a from-scratch re-derivation before:
- *
- *  - at rest it is `opacity-0` — the header row reads as labels, not controls;
- *  - it reveals on hover of the enclosing header (`group/header`);
- *  - it reveals on KEYBOARD focus too (`focus-visible`), or the control is
- *    mouse-only and a keyboard user focuses an invisible button (WCAG 2.4.7);
- *  - it STAYS visible while its own menu is open (`data-[state=open]`), or it
- *    fades out the moment the pointer moves onto the popup it just opened.
- *
- * Each story below mounts the trigger inside a `group/header` host that mimics a
- * header cell, so hovering the row — not just the button — is what reveals it,
- * exactly as in the grid.
- *
- * ## Taxonomy
- * Design System / Data Display **primitive** — the v1 twin of
- * `HeaderActionsMenu`, catalogued as
- * `Composites/Data Display/Tables/Table Grid Header V2 Label`. They are NOT the
- * same component: see that story's own doc block for the concrete
- * class-list, `alignEnd`/`tooltip`/`getFilterContent` divergences this pass
- * found between the two and did not merge (ISS-10146).
- *
- * `ColumnOptionsMenu` itself gates each MENU ITEM on its own capability flag
- * (`filterable`/`groupable`/`movable` each paired with the matching
- * `actions.on*`), but does **not** gate whether the TRIGGER renders at all —
- * that gate is the caller's (`hasColumnMenuItems`, applied in
- * `table-grid-header.tsx` before it even mounts this component). A caller
- * that skips that check and renders this unconditionally gets a real button
- * that opens a menu with nothing in it but "Sort" if the column happens to be
- * sortable. `WithNoWiredCapabilities` demonstrates the real, composed
- * pattern — this component beside the gate that decides whether to mount it —
- * rather than leaving that contract implicit.
- *
- * ## State matrix — which of the 16 apply
- * - **default, hover, focus-visible** — every story below; the reveal classes
- *   are pinned directly in `TriggerRevealClasses` per this repo's lesson that
- *   `toBeVisible()` cannot catch a CSS-only regression in jsdom.
- * - **selected, editing, dragging, drag-over, loading, empty, partial,
- *   error, disabled, read-only, permission, narrow** — not applicable, for
- *   the same reasons as `HeaderActionsMenu`'s sibling doc: this is a stateless
- *   presentational menu with no data, edit, drag, or capability-boolean prop
- *   of its own — capability is expressed by omission (no `filterable`,
- *   no `movable`, ...), covered by `WithNoWiredCapabilities`.
- * - **overflow** — not applicable to the trigger (a fixed glyph button); the
- *   label it sits beside is `TableGridHeader`'s own concern.
- *
- * `@storybook/addon-a11y` is not wired into this Storybook — the assertions
- * below are real DOM/attribute/class checks, not an automated axe scan.
- */
 const meta = {
   title: "Composites v1.0/Data Display/Tables/Table Grid Column Menu",
   component: ColumnOptionsMenu,
@@ -70,8 +18,6 @@ const meta = {
     groupable: { control: "boolean" },
     movable: { control: "boolean" },
     sortable: { control: "boolean" },
-    // A capability-flag/callback bag, not a scalar — each story wires it
-    // directly rather than through a generic control.
     actions: { table: { disable: true } },
     onSort: { table: { disable: true } },
   },
@@ -86,15 +32,6 @@ type Story = StoryObj<typeof meta>;
 
 const TRIGGER_NAME = "Owner column options";
 
-/**
- * The full menu: sort, filter, group, and the Move submenu. Sort rides along
- * because filter/group/move already earned the menu — it never summons one on
- * its own (the header label already sorts).
- *
- * Every action is asserted by CALLING it through the real menu item and
- * checking the callback actually ran with the real column id, not by
- * re-deriving what a click should do.
- */
 export const FullMenu: Story = {
   render: (args) => {
     const [lastAction, setLastAction] = useState("none");
@@ -154,29 +91,20 @@ export const FullMenu: Story = {
   },
 };
 
-/**
- * A column that opted into filter only. The menu holds exactly that one item —
- * no Sort (not sortable), no Group, no Move — the trigger never offers an
- * action the table did not wire.
- */
 export const FilterOnly: Story = {
   args: { filterable: true },
   render: (args) => (
     <HeaderCellHost>
       <ColumnOptionsMenu
         actions={{
-          onFilter: () => {
-            // Presentation-only story.
-          },
+          onFilter: () => {},
         }}
         columnId={args.columnId ?? "owner"}
         filterable={args.filterable}
         groupable={args.groupable}
         label={args.label ?? "Owner"}
         movable={args.movable}
-        onSort={() => {
-          // Not sortable in this story.
-        }}
+        onSort={() => {}}
         sortable={args.sortable}
         sortDir={args.sortDir ?? "desc"}
       />
@@ -198,29 +126,20 @@ export const FilterOnly: Story = {
   },
 };
 
-/**
- * A column that opted into move only. Sort is absent, so the Move submenu
- * carries no leading separator — the separator exists to divide Move from
- * whatever came before it, and there is nothing before it here.
- */
 export const MoveOnly: Story = {
   args: { movable: true },
   render: (args) => (
     <HeaderCellHost>
       <ColumnOptionsMenu
         actions={{
-          onMove: () => {
-            // Presentation-only story.
-          },
+          onMove: () => {},
         }}
         columnId={args.columnId ?? "owner"}
         filterable={args.filterable}
         groupable={args.groupable}
         label={args.label ?? "Owner"}
         movable={args.movable}
-        onSort={() => {
-          // Not sortable in this story.
-        }}
+        onSort={() => {}}
         sortable={args.sortable}
         sortDir={args.sortDir ?? "asc"}
       />
@@ -234,18 +153,11 @@ export const MoveOnly: Story = {
     await expect(
       await body.findByRole("menuitem", { name: "Move" })
     ).toBeInTheDocument();
-    // Move is the ONLY item — no separator element renders with nothing
-    // preceding it to divide from.
     await expect(body.queryAllByRole("menuitem")).toHaveLength(1);
     await expect(body.queryByRole("separator")).toBeNull();
   },
 };
 
-/**
- * Two hosts side by side so the resting vs. hovered states are comparable in one
- * frame: hover either cell to see its trigger fade in, then Tab to it to see the
- * keyboard twin do the same.
- */
 export const RestingVersusRevealed: Story = {
   args: { filterable: true, sortable: true },
   render: (args) => (
@@ -254,18 +166,14 @@ export const RestingVersusRevealed: Story = {
         <HeaderCellHost key={label}>
           <ColumnOptionsMenu
             actions={{
-              onFilter: () => {
-                // Presentation-only story.
-              },
+              onFilter: () => {},
             }}
             columnId={label.toLowerCase()}
             filterable={args.filterable}
             groupable={args.groupable}
             label={label}
             movable={args.movable}
-            onSort={() => {
-              // Presentation-only story.
-            }}
+            onSort={() => {}}
             sortable={args.sortable}
             sortDir={args.sortDir ?? "desc"}
           />
@@ -275,10 +183,6 @@ export const RestingVersusRevealed: Story = {
   ),
 };
 
-/**
- * The trigger's reveal/focus/open classes, pinned directly on the class
- * string rather than a rendered opacity jsdom has no CSS engine to compute.
- */
 export const TriggerRevealClasses: Story = {
   args: { filterable: true },
   render: (args) => (
@@ -311,21 +215,9 @@ export const TriggerRevealClasses: Story = {
   },
 };
 
-/**
- * The real composed pattern: `hasColumnMenuItems` decides whether
- * `ColumnOptionsMenu` mounts at all, exactly as `table-grid-header.tsx` uses
- * it. A column with no capability flags and no wired actions gets NO trigger
- * button, not a trigger that opens an empty menu — the gate this component
- * itself does not enforce on its own render.
- */
 export const WithNoWiredCapabilities: Story = {
   args: { filterable: false, groupable: false, movable: false },
   render: (args) => {
-    // No `actions` are wired regardless of the capability flags, so toggling
-    // any of `filterable`/`groupable`/`movable` on in Controls demonstrates
-    // `hasColumnMenuItems` staying false anyway (the ACTION must be wired
-    // too) — flip `actions` below in source to see the trigger actually gate
-    // open instead.
     const capabilities = {
       actions: {},
       filterable: args.filterable ?? false,

@@ -171,8 +171,6 @@ describe("navigation port", () => {
     });
     expect(result.current.path).toBe("/c");
 
-    // The replaced entry is current; going back from it is a no-op at the
-    // stack root rather than resurrecting "/a".
     act(() => {
       result.current.actions.back();
     });
@@ -209,7 +207,6 @@ describe("navigation port", () => {
       wrapper: createWrapper(memory.adapter),
     });
 
-    // No "//users/123" — that would be a protocol-relative URL.
     expect(result.current("/users/123")).toBe("/users/123");
   });
 
@@ -227,7 +224,6 @@ describe("navigation port", () => {
     });
     expect(memory.getCurrentHref()).toBe("/");
 
-    // The replaced entry is gone from the stack: back lands on "/a".
     act(() => {
       result.current.actions.back();
     });

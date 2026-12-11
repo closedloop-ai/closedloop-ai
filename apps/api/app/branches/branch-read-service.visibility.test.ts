@@ -66,14 +66,6 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-// Product Branch corpus-visibility/membership cases, split out of the grandfathered
-// `branch-read-service.test.ts` (shrink-only) into this focused sibling so
-// editing the oversized file does not grow it further. The responsibility here is
-// the CORPUS MEMBERSHIP gate: Product visibility requires both explicit Wrote
-// evidence and verified publication for the same canonical Branch. Either class
-// alone remains internal evidence and stays out of Product reads. These drive the same
-// `branchReadService.listBranches`/`getBranchDetail` reads off the shared
-// `branch-read-service.test-helpers` harness.
 describe("branchReadService Product corpus membership visibility (ISS-6541)", () => {
   let mockDb: ReturnType<typeof createMockDb>;
 
@@ -91,9 +83,6 @@ describe("branchReadService Product corpus membership visibility (ISS-6541)", ()
     });
   });
 
-  // A zero-session Branch never becomes a Product candidate regardless of
-  // publication/head evidence; a Session-only Branch also remains internal.
-
   it("composes explicit Wrote with verified publication and never infers either from head sha", async () => {
     mockBranchCandidatePage(mockDb, []);
     mockDb.artifact.findMany.mockResolvedValue([]);
@@ -105,12 +94,9 @@ describe("branchReadService Product corpus membership visibility (ISS-6541)", ()
     });
 
     const sql = branchCandidateSql(mockDb);
-    expect(sql).toContain("session_detail sd");
-    expect(sql).toContain("al.branch_participation = wrote");
-    expect(sql).toContain("b.first_pushed_at IS NOT NULL");
-    expect(sql).toContain("b.push_source IN");
-    expect(sql).toContain("FROM pull_request_detail published_pr");
-    expect(sql).toContain("published_pr.head_ref_name");
+    expect(sql).toContain(
+      "(b.has_wrote_session AND b.verified_publication AND b.repository_authority_eligible)"
+    );
     expect(sql).not.toContain("head_sha");
 
     mockDb.artifact.findFirst.mockResolvedValue(null);
@@ -119,8 +105,6 @@ describe("branchReadService Product corpus membership visibility (ISS-6541)", ()
       branchReadService.getBranchDetail(organizationId, branchId)
     ).resolves.toBeNull();
 
-    // The ORM hydration remains organization scoped; the shared SQL candidate
-    // gate has already denied any row missing either evidence class.
     const detailWhere = mockDb.artifact.findFirst.mock.calls[0]?.[0]?.where as {
       AND?: unknown;
       type?: string;
@@ -131,10 +115,7 @@ describe("branchReadService Product corpus membership visibility (ISS-6541)", ()
     expect(detailWhere.organizationId).toBe(organizationId);
   });
 
-  it("keeps non-App identity eligible through exact public-repository authority", async () => {
-    // ISS-5827 preserves the repo-less D2 identity path without making an
-    // installation row mandatory: the canonical authority predicate considers
-    // an exact organization-scoped PublicRepository observation as well.
+  it("keeps a repo-less non-App Branch the stored authority value admits", async () => {
     mockBranchCandidatePage(mockDb, [branchId]);
     mockDb.artifact.findMany.mockResolvedValue([
       makeBranchRow({
@@ -153,7 +134,9 @@ describe("branchReadService Product corpus membership visibility (ISS-6541)", ()
       offset: 0,
     });
 
-    expect(branchCandidateSql(mockDb)).toContain("public_repositories");
+    expect(branchCandidateSql(mockDb)).toContain(
+      "b.repository_authority_eligible"
+    );
     expect(response.items).toHaveLength(1);
     expect(response.items[0]).toMatchObject({
       id: branchId,
@@ -164,8 +147,6 @@ describe("branchReadService Product corpus membership visibility (ISS-6541)", ()
   });
 
   it("excludes a synced Branch with neither Wrote nor publication evidence", async () => {
-    // PRD-510 D3: a synced row means observed, not published. The empty
-    // candidate page models the SQL gate; hydration never runs.
     mockBranchCandidatePage(mockDb, []);
     mockDb.artifact.findMany.mockResolvedValue([]);
     mockDb.artifactLink.findMany.mockResolvedValue([]);
@@ -176,8 +157,6 @@ describe("branchReadService Product corpus membership visibility (ISS-6541)", ()
     });
 
     expect(response.items).toEqual([]);
-    // The membership gate lives in the candidate SQL (session-link EXISTS), so
-    // the row-hydration read is never issued for an excluded branch.
     expect(mockDb.artifact.findMany).not.toHaveBeenCalled();
   });
 });

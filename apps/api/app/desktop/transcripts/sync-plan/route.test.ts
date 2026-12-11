@@ -17,8 +17,6 @@ vi.mock("@/lib/auth/with-any-auth", () => ({
       ),
 }));
 
-// ISS-7097: the reason vocabulary lives in its own leaf module now, so this
-// mock no longer has to hand-copy it to satisfy the route helper's import.
 vi.mock("../service", () => ({
   transcriptSyncService: { planSync: mocks.planSync },
 }));
@@ -66,7 +64,6 @@ describe("POST /desktop/transcripts/sync-plan", () => {
     expect(body.data).toEqual(value);
     expect(mocks.planSync).toHaveBeenCalledWith(
       expect.objectContaining({
-        // ISS-11426: the credential kind reaches the ownership-refusal telemetry.
         authMethod: "api_key",
         organizationId: "org-1",
         userId: "user-1",
@@ -119,9 +116,6 @@ describe("POST /desktop/transcripts/sync-plan", () => {
     expect(response.status).toBe(409);
   });
 
-  // ISS-8689 / PRD-699 Appendix A: an unset TRANSCRIPTS_BUCKET is answered
-  // with the same 503 status as a transient outage, but a far longer
-  // Retry-After — only an admin fixing configuration resolves it.
   it("maps UpstreamNotConfigured to 503 with a long Retry-After", async () => {
     mocks.planSync.mockResolvedValue({
       ok: false,
@@ -132,8 +126,6 @@ describe("POST /desktop/transcripts/sync-plan", () => {
     expect(response.headers.get("Retry-After")).toBe("3600");
   });
 
-  // ISS-8735: an instant below Postgres's floor degrades sourceMtime to
-  // undefined rather than rejecting the whole plan request.
   it.each([
     ["Postgres timestamp floor (4713 BC)", "-100000-01-01T00:00:00.000Z"],
     ["JS Date minimum", "-271821-04-20T00:00:00.000Z"],

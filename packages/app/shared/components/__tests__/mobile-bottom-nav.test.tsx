@@ -1,4 +1,5 @@
 import { AGENTS_NAV_FLAG_KEY } from "@repo/api/src/types/agents-nav-flag";
+import { MY_ARTIFACTS_NAV_FLAG_KEY } from "@repo/api/src/types/my-artifacts-nav-flag";
 import { SidebarProvider } from "@repo/design-system/components/ui/sidebar";
 import { createMemoryNavigation } from "@repo/navigation/memory-adapter";
 import { NavigationProvider } from "@repo/navigation/provider";
@@ -8,6 +9,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FeatureFlagAdapterProvider } from "../../feature-flags/provider";
 import { createStaticFeatureFlagAdapter } from "../../feature-flags/static-feature-flag-adapter";
 import { ArtifactFlag } from "../../lib/artifact-flags";
+import { MY_ARTIFACTS_NAV_LABEL } from "../../lib/my-artifacts-nav";
 import {
   ISSUES_NAV_TITLE,
   MOBILE_NAV_MAX_DESTINATIONS,
@@ -17,10 +19,6 @@ import { MobileBottomNav } from "../mobile-bottom-nav";
 
 const ORG = "org-test";
 
-// The explicit phone destinations FEA-4155 pins the bar to (bot review #3789).
-// ISS-5041 gated Agents, so the MEMBERSHIP of this list is still fixed but its
-// fourth entry now resolves through the flag port like any other gated
-// destination — `withAgents()` is what fills the bar.
 const AGENTS_LINK_NAME = "Agents";
 const PHONE_LINK_NAMES = [
   "Dashboard",
@@ -29,20 +27,13 @@ const PHONE_LINK_NAMES = [
   AGENTS_LINK_NAME,
 ];
 
-// The always-on remainder: what the bar renders once Agents is gated off. Pinned
-// as a literal rather than derived from the registry the component reads, so
-// dropping a destination from that registry fails here instead of quietly
-// agreeing with itself.
 const ALWAYS_ON_PHONE_LINK_NAMES = ["Dashboard", "Sessions", "Branches"];
 
-/** Flags that open the full four-slot bar (ISS-5041 gated the fourth). */
 const withAgents = (...flags: readonly string[]) => [
   AGENTS_NAV_FLAG_KEY,
   ...flags,
 ];
 
-// jsdom does not implement matchMedia; SidebarProvider's useIsMobile() reads it.
-// Stub a desktop (non-matching) media query so the provider mounts.
 beforeEach(() => {
   globalThis.window.matchMedia = vi.fn().mockReturnValue({
     matches: false,
@@ -77,9 +68,6 @@ describe("MobileBottomNav", () => {
     renderNav({ enabledFlags: withAgents() });
 
     const nav = screen.getByRole("navigation", { name: "Primary" });
-    // FEA-4155: the bar renders the explicit phone set (Dashboard, Sessions,
-    // Branches, Agents), NOT a prefix slice of the sidebar list — so both
-    // surfaces this change unblanks reach the bar.
     for (const name of PHONE_LINK_NAMES) {
       expect(within(nav).getByRole("link", { name })).toBeInTheDocument();
     }
@@ -91,10 +79,7 @@ describe("MobileBottomNav", () => {
     ).toBeInTheDocument();
   });
 
-  it("keeps the phone set fixed regardless of the Issues flag (bot review #3789)", () => {
-    // The earlier prefix slice flipped slot four between Issues (flag on) and
-    // Sessions (flag off). The explicit set must be identical either way, and
-    // Issues (not a phone destination) never appears on the bar.
+  it("keeps the phone set fixed regardless of artifact flags (bot review #3789)", () => {
     const off = renderNav({ enabledFlags: withAgents() });
     const offNav = within(off.getByRole("navigation", { name: "Primary" }));
     const offLinks = offNav
@@ -103,7 +88,7 @@ describe("MobileBottomNav", () => {
     off.unmount();
 
     const on = renderNav({
-      enabledFlags: withAgents(ArtifactFlag.Issues, ArtifactFlag.Branches),
+      enabledFlags: withAgents(ArtifactFlag.Branches),
     });
     const onNav = within(on.getByRole("navigation", { name: "Primary" }));
     const onLinks = onNav.getAllByRole("link").map((link) => link.textContent);
@@ -144,13 +129,10 @@ describe("MobileBottomNav", () => {
   });
 
   it("never surfaces a non-phone destination inline, even with every artifact flag on", () => {
-    // Documents / Issues / My Tasks / Inbox are not phone destinations, so no
-    // flag combination can push them onto the capped inline row.
     renderNav({
       enabledFlags: withAgents(
-        ArtifactFlag.Documents,
-        ArtifactFlag.Issues,
-        ArtifactFlag.Branches
+        ArtifactFlag.Branches,
+        MY_ARTIFACTS_NAV_FLAG_KEY
       ),
     });
 
@@ -158,14 +140,17 @@ describe("MobileBottomNav", () => {
     expect(within(nav).getAllByRole("link")).toHaveLength(
       MOBILE_NAV_MAX_DESTINATIONS
     );
-    for (const name of ["Documents", "Issues", "My Tasks", "Inbox"]) {
+    for (const name of [
+      "Documents",
+      "Issues",
+      MY_ARTIFACTS_NAV_LABEL,
+      "Inbox",
+    ]) {
       expect(within(nav).queryByRole("link", { name })).not.toBeInTheDocument();
     }
   });
 
   it("caps inline destinations at the phone-set size", () => {
-    // The phone set is exactly MOBILE_NAV_MAX_DESTINATIONS long, so with every
-    // member enabled the inline row is full and the menu is the final slot.
     expect(MOBILE_NAV_PHONE_DESTINATION_PATHS).toHaveLength(
       MOBILE_NAV_MAX_DESTINATIONS
     );
@@ -182,10 +167,6 @@ describe("MobileBottomNav", () => {
   });
 
   it("drops to three slots with the Agents gate off, promoting nothing (ISS-5041)", () => {
-    // The deliberate answer to "what fills slot four". Nothing does: which
-    // destination earns a phone-bar slot is a product call nobody has made, and
-    // inventing one would change the bar for every user, including those who
-    // never had Agents. Everything off the bar stays in the menu.
     renderNav();
 
     const nav = within(screen.getByRole("navigation", { name: "Primary" }));
@@ -195,11 +176,9 @@ describe("MobileBottomNav", () => {
     for (const name of ALWAYS_ON_PHONE_LINK_NAMES) {
       expect(nav.getByRole("link", { name })).toBeInTheDocument();
     }
-    // Exactly three — not four with a substitute quietly promoted in.
     expect(nav.getAllByRole("link")).toHaveLength(
       ALWAYS_ON_PHONE_LINK_NAMES.length
     );
-    // The bar still works: the menu keeps everything else reachable.
     expect(nav.getByRole("button", { name: "Menu" })).toBeInTheDocument();
   });
 

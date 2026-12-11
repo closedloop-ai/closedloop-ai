@@ -1,5 +1,6 @@
 import type { PullRequest } from "@octokit/webhooks-types";
 import {
+  ArtifactLinkOrigin,
   BranchBaseBranchSource,
   BranchHeadShaSource,
 } from "@repo/api/src/types/artifact";
@@ -7,6 +8,7 @@ import { normalizeRepoFullName } from "@repo/api/src/types/branch";
 import { GitHubPRState } from "@repo/api/src/types/github";
 import { mapPullRequestAuthor } from "@repo/github/pull-request-author";
 import { log } from "@repo/observability/log";
+import type { CollectBranchOwnerAssignments } from "@/app/branches/branch-owner-seed/branch-owner-seed";
 import { branchService } from "@/app/branches/branch-service";
 import type { GitHubWebhookObservationContext } from "@/lib/github/github-webhook-observation";
 import { githubAppWebhookFetchProvenance } from "@/lib/github-fetch-provenance";
@@ -22,12 +24,9 @@ type PullRequestBranchMaterializationInput = {
   };
   pullRequest: PullRequest;
   observationContext?: GitHubWebhookObservationContext;
+  collectAssigned?: CollectBranchOwnerAssignments;
 };
 
-/**
- * Materializes a webhook PR using head authority for Branch identity while the
- * verified base installation repository owns authorization and PR context.
- */
 export async function materializeWebhookPullRequestBranch(
   input: PullRequestBranchMaterializationInput
 ): Promise<string | null> {
@@ -55,9 +54,9 @@ export async function materializeWebhookPullRequestBranch(
 
   const result = await branchService.upsertBranchArtifact({
     organizationId: input.organizationId,
+    collectAssigned: input.collectAssigned,
     repositoryFullName: headAuthority.repository.fullName,
     projectId: input.artifact.projectId,
-    // ISS-10995: the source document's project, so a FILL — see `push-handler`.
     projectFillOnly: true,
     repositoryId: headMatchesBase ? input.repo.id : null,
     pullRequestRepositoryId: input.repo.id,
@@ -70,10 +69,8 @@ export async function materializeWebhookPullRequestBranch(
     headSha: input.pullRequest.head.sha,
     headShaSource: BranchHeadShaSource.PullRequestWebhook,
     headShaObservedAt: new Date(),
-    // Head observation time is ordering metadata, not PR activity evidence.
-    // The centralized producer writes only action-specific provider time.
-    activityAt: null,
     sourceArtifactId: input.artifact.id,
+    sourceLinkOrigin: ArtifactLinkOrigin.GithubPullRequestReference,
     createdById: input.artifact.createdById,
     fetchProvenance: githubAppWebhookFetchProvenance(),
     pullRequest: {

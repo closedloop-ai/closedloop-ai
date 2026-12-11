@@ -1,15 +1,3 @@
-/**
- * ISS-11164 regression guard: a parallel slot's catch-all must never become
- * the RUM view name.
- *
- * Nothing here is mocked except the RUM transport. The tracker renders the
- * real vendor `DatadogAppRouter`, which reads the real `next/navigation`
- * hooks, and `useParams()` is fed exactly what Next's app router feeds it:
- * `getSelectedParams(tree)` over the whole router tree. The trees model the
- * real `(authenticated)/[orgSlug]` layout, whose `@settings` slot resolves to
- * `@settings/[...unmatched]` on every org URL below the root.
- */
-
 import { datadogRum } from "@datadog/browser-rum";
 import { nextjsPlugin } from "@datadog/browser-rum-nextjs";
 import { render } from "@testing-library/react";
@@ -57,8 +45,6 @@ const ROUTES = [
     viewName: "/[orgSlug]/branches",
   },
   {
-    // The control: the intercepted modal keeps the previous page in
-    // `children` and puts a static segment in the slot, so no catch-all.
     route: "the intercepted settings modal (control)",
     pathname: "/acme/settings",
     tree: orgTree(
@@ -156,7 +142,6 @@ async function renderTracker(
   tree: FlightRouterState,
   { devNavigationPromises = false } = {}
 ) {
-  // Fresh module per case: the tracker's view latch is module-scoped.
   const { DatadogRouteViewTracker } = await import(
     "@/lib/datadog-rum/route-view-tracker"
   );

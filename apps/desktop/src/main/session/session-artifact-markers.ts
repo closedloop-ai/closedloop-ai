@@ -13,11 +13,6 @@ export type ArtifactMarkerLinkRow = {
   artifact_committed_at: string | null;
   artifact_observed_at: string | null;
   artifact_last_seen_at: string | null;
-  // FEA-3329: AUTHORITATIVE PR-opened instant (pull_requests.opened_at). Null
-  // unless some earlier release stored one — its enrichment writer was deleted
-  // by PLN-1535 (PR #4435). On null the PR marker falls back to the session's
-  // corrected activity END, not to the observed timestamps below it; see
-  // `prCandidate`.
   pr_opened_at: string | null;
 };
 
@@ -29,10 +24,6 @@ export type BuildArtifactSessionMarkersInput = {
   startedAt: string | null;
   endedAt: string | null;
   updatedAt: string | null;
-  // FEA-3427: corrected wall-clock END anchor (epoch ms). When supplied it wins
-  // over `endedAt ?? updatedAt`, so commit/PR marker `x` coordinates land on the
-  // same corrected activity span the trace buckets render against instead of the
-  // days-long re-sync-bumped `updated_at` window. Omitted → legacy fallback.
   endMs?: number;
   links: readonly ArtifactMarkerLinkRow[];
   timelineRows: readonly ArtifactMarkerTimelineRow[];
@@ -53,11 +44,6 @@ export type ArtifactSessionMarkerAccumulator = {
   finish(): SessionMarker[];
 };
 
-/**
- * Derives commit/PR timeline markers from canonical local artifact links.
- * Relation and identity gates live here so projection SQL can stay broad and
- * older rows fail closed when required marker fields are missing.
- */
 export function buildArtifactSessionMarkers(
   input: BuildArtifactSessionMarkersInput
 ): SessionMarker[] {
@@ -68,7 +54,6 @@ export function buildArtifactSessionMarkers(
   return accumulator.finish();
 }
 
-/** Incremental artifact-marker builder for a bounded timeline read. */
 export function createArtifactSessionMarkerAccumulator(
   input: Omit<BuildArtifactSessionMarkersInput, "timelineRows">
 ): ArtifactSessionMarkerAccumulator {
@@ -150,11 +135,6 @@ export function createArtifactSessionMarkerAccumulator(
   };
 }
 
-/**
- * Preserves trace/correction markers, drops artifact markers that are
- * equivalent to trace markers, and returns one timeline-ordered marker list for
- * renderers that derive active state by scanning marker order.
- */
 export function mergeSessionMarkers(
   traceMarkers: readonly SessionMarker[],
   artifactMarkers: readonly SessionMarker[]
@@ -208,11 +188,6 @@ function commitMarkerCandidate(
   if (link.relation !== "created" || !sha) {
     return null;
   }
-  // FEA-3329: the AUTHORITATIVE event-time commit instant (artifacts.committed_at,
-  // captured from the transcript `git commit` event) wins over the shared
-  // per-import ingest `now` on link_observed_at — otherwise every commit marker
-  // bunched at one synthetic timestamp at the end of the timeline. Fall back to
-  // the observed timestamps only when committed_at is genuinely absent.
   const timestamp = firstValidTimestamp([
     link.artifact_committed_at,
     link.link_observed_at,
@@ -244,12 +219,6 @@ function prMarkerCandidate(
   ) {
     return null;
   }
-  // FEA-3329 + FEA-3594: the AUTHORITATIVE PR-opened instant
-  // (pull_requests.opened_at) is the only meaningful time. When absent — which is
-  // permanent for any PR no release ever stored one for, since PLN-1535 (PR
-  // #4435) deleted its writer — fall back to sessionEndMs, the corrected
-  // activity-end anchor, rather than import timestamps (link_observed_at etc.)
-  // which are meaningless rebuild artifacts.
   const opened = firstValidTimestamp([link.pr_opened_at]);
   const timestamp =
     opened ??

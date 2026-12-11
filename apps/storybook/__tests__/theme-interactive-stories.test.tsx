@@ -1,16 +1,3 @@
-/**
- * ISS-10237 — the `themeInteractive` opt-out, executed rather than assumed.
- *
- * `.storybook/preview.tsx` pins every story's `ThemeProvider` to the toolbar
- * theme, which makes `setTheme` a no-op. Mode Toggle and Theme Submenu, whose
- * whole subject is switching the theme, opt out with
- * `parameters: { themeInteractive: true }`. Nothing executed that opt-out: the
- * sweep only runs a `play` when one exists, so deleting or misspelling the
- * parameter turned both controls into no-ops with the suite still green.
- *
- * Each case drives the real control and asserts the class next-themes writes on
- * `<html>` actually changed — the observable that the pin suppresses.
- */
 import { composeStory } from "@storybook/react";
 import { userEvent, within } from "storybook/test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";

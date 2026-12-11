@@ -6,16 +6,6 @@ import { describe, expect, it } from "vitest";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
-/**
- * `readGitHubRouteOutcome` in `route.ts` parses the handler's body with
- * `response.clone().json()` and has no fallback: a bodyless 2xx would reject
- * there and escalate an already-handled webhook to a 500. `NextResponse<Body>`
- * cannot carry that invariant — its constructor never constrains `Body`, so
- * `new NextResponse(null, { status: 204 })` satisfies any annotation a handler
- * declares. This guard is the enforcement instead: inside the webhook tree the
- * only way to produce a `Response` is `NextResponse.json(...)`, which always
- * writes a JSON body.
- */
 describe("github webhook handlers answer with a JSON body", () => {
   it("scans every handler module route.ts routes through", () => {
     const scanned = new Set(collectScannedModules());
@@ -53,7 +43,6 @@ describe("github webhook handlers answer with a JSON body", () => {
   });
 });
 
-/** Every non-test module in the webhook tree, repo-relative to this file. */
 function collectScannedModules(): string[] {
   const modules: string[] = [];
   const walk = (directory: string) => {
@@ -70,7 +59,6 @@ function collectScannedModules(): string[] {
   return modules.sort();
 }
 
-/** The `./handlers/*` value imports route.ts actually routes events to. */
 function collectRoutedHandlerModules(): string[] {
   const source = parse(join(HERE, "route.ts"));
   const modules: string[] = [];
@@ -92,7 +80,6 @@ function collectRoutedHandlerModules(): string[] {
   return modules;
 }
 
-/** Response constructor calls and `Response`/`NextResponse` static members. */
 function collectResponseProducers(filePath: string): {
   constructed: string[];
   members: string[];

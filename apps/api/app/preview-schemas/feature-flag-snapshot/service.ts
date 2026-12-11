@@ -9,15 +9,6 @@ import { FEATURE_FLAG_SNAPSHOT_ROW_ID } from "@/lib/feature-flags/feature-flag-s
 import { withMigratorClient } from "../service/migrator-connection";
 import { FeatureFlagSnapshotFailureReason } from "./constants";
 
-/**
- * ISS-12048: stores the production flag snapshot in ONE branch preview schema,
- * replacing any snapshot it held.
- *
- * Preview schemas only, behind the same fail-closed host invariant as the seed
- * (`validateHost`): this writes into whatever RDS `PGHOST` names, and the
- * snapshot must never reach `public`, where stage and production read.
- */
-
 const HOST_REFUSED_MESSAGE =
   "Refusing to store a flag snapshot: this deployment is not wired to the allowlisted non-production database host";
 
@@ -85,8 +76,6 @@ export async function storeFeatureFlagSnapshot(
       )
     );
   } catch (error) {
-    // The pg error can quote the IAM URL it was handed, and the workflow step
-    // prints this body: same sanitizer as the seed.
     const message = sanitizeOperatorMessageFragment(parseError(error));
     log.error("[preview-schema-flag-snapshot] Store failed", {
       branch,

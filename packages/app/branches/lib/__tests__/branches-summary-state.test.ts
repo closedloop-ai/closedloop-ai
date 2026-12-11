@@ -6,18 +6,16 @@ describe("resolveBranchesSummaryPending", () => {
     expect(
       resolveBranchesSummaryPending({
         analyticsPending: false,
-        cohortPending: false,
         listPending: true,
         hasData: true,
       })
     ).toBe(false);
   });
 
-  it("holds summary cards for missing rows, analytics, or cohort reads", () => {
+  it("holds summary cards for missing rows or analytics reads", () => {
     expect(
       resolveBranchesSummaryPending({
         analyticsPending: false,
-        cohortPending: false,
         listPending: true,
         hasData: false,
       })
@@ -25,15 +23,6 @@ describe("resolveBranchesSummaryPending", () => {
     expect(
       resolveBranchesSummaryPending({
         analyticsPending: true,
-        cohortPending: false,
-        listPending: false,
-        hasData: true,
-      })
-    ).toBe(true);
-    expect(
-      resolveBranchesSummaryPending({
-        analyticsPending: false,
-        cohortPending: true,
         listPending: false,
         hasData: true,
       })

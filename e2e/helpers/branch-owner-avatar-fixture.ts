@@ -1,4 +1,3 @@
-/** The same Owner and image evidence served to web and Desktop Branches E2E. */
 export const OWNER_PHOTO_BRANCH_ID = "branch-owner-photo";
 export const OWNER_MISSING_BRANCH_ID = "branch-owner-missing";
 export const OWNER_FAILED_BRANCH_ID = "branch-owner-failed";

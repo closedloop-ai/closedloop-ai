@@ -1,11 +1,3 @@
-/**
- * PLN-1775 M2 (ISS-7403): verification is what turns a desktop-reported name
- * into something a reader may trust, so what it does with a REFUSAL matters as
- * much as what it does with a success. The distinctions pinned here are the ones
- * that decide whether an installation-free org converges or stalls: a refusal
- * that never reached GitHub must not age the repository's backoff, and a single
- * 404 must not settle a repository the next credential could read.
- */
 import {
   GitHubAccessDenialReason,
   GitHubCredentialKind,
@@ -61,8 +53,6 @@ import {
 const ORG = "org-verify-1";
 const NOW = new Date("2026-08-20T12:00:00.000Z");
 const OBSERVED_ID = "observed-1";
-// A real internal user id: the provenance validator requires a UUID, and a
-// non-UUID would drop the whole authority group rather than one field.
 const CREDENTIAL_OWNER_ID = "019c2a66-37e4-7221-9c3b-e159549f4c93";
 
 const REPOSITORY_PAYLOAD = {
@@ -134,10 +124,6 @@ describe("verifyObservedRepositories — selection", () => {
 
     const query = mocks.findMany.mock.calls[0]?.[0];
     expect(query.where.organizationId).toBe(ORG);
-    // A pending row waiting out its backoff must not be re-drawn: that is what
-    // makes the backoff a bound on token spend rather than a comment. A DENIED
-    // row is re-drawn once its horizon passes, because the denial was a verdict
-    // about the credentials the org had then, not about the repository.
     expect(query.where.OR).toEqual([
       {
         verificationState: GitHubObservedRepositoryVerificationState.Pending,
@@ -176,8 +162,6 @@ describe("verifyObservedRepositories — a readable repository", () => {
     expect(data.verificationState).toBe(
       GitHubObservedRepositoryVerificationState.Verified
     );
-    // `normalizeSessionAuthority` returns undefined without a provider id, so
-    // this column is what makes the row usable as branch authority at all.
     expect(data.githubRepoId).toBe("987654");
     expect(data.owner).toBe("acme");
     expect(data.name).toBe("widget");
@@ -190,13 +174,10 @@ describe("verifyObservedRepositories — a readable repository", () => {
     expect(data.defaultBranchSource).toBe(
       RepositoryDefaultSource.RepositoryRest
     );
-    // The provenance is the whole difference between this row and the desktop's
-    // claim: a user-attributed GitHub read, and whose token made it.
     expect(data.defaultBranchCredentialType).toBe(
       GitHubFetchCredentialType.UserOAuth
     );
     expect(data.defaultBranchCredentialOwnerId).toBe(CREDENTIAL_OWNER_ID);
-    // Verification settles the row: no backoff left behind for a sweep to honour.
     expect(data.consecutiveVerificationFailureCount).toBe(0);
     expect(data.consecutiveNoAccessCount).toBe(0);
     expect(data.nextVerificationAt).toBeNull();
@@ -243,15 +224,11 @@ describe("verifyObservedRepositories — nothing was learned", () => {
 
       expect(summary.deferred).toBe(1);
       const data = writtenData();
-      // The condition belongs to the org's credentials, not to this repository.
-      // Counting it as a failure would push a perfectly readable repo toward a
-      // day-long wait for a rate window that clears in an hour.
       expect(data).not.toHaveProperty("consecutiveVerificationFailureCount");
       expect(data.verificationState).toBeUndefined();
       expect(data.nextVerificationAt).toEqual(
         new Date(NOW.getTime() + OBSERVED_REPOSITORY_UNDRAWABLE_RETRY_MS)
       );
-      // Never a verdict against a credential we never drew.
       expect(mocks.recordRepoAccess).not.toHaveBeenCalled();
     }
   );
@@ -268,9 +245,6 @@ describe("verifyObservedRepositories — nothing was learned", () => {
 
     expect(summary.deferred).toBe(1);
     const data = writtenData();
-    // A peer draw holds the credential right now, so nothing has to change
-    // before the next attempt can succeed — parking a readable repository for
-    // six hours over a lost claim is delay with no cause.
     expect(data.nextVerificationAt).toEqual(
       new Date(NOW.getTime() + OBSERVED_REPOSITORY_CONTENTION_RETRY_MS)
     );
@@ -293,15 +267,10 @@ describe("verifyObservedRepositories — nothing was learned", () => {
     expect(data.verificationState).toBeUndefined();
     expect(data.consecutiveVerificationFailureCount).toBe(1);
     expect(data.nextVerificationAt).toEqual(computeNextRetryAt(1, NOW));
-    // A rate limit says nothing about whether this token can see the repo, so
-    // excluding the token from the next draw would be a lie the pool then acts
-    // on for the whole verdict TTL.
     expect(mocks.recordRepoAccess).not.toHaveBeenCalled();
   });
 
   it("backs off a 401 without teaching the pool a reach verdict", async () => {
-    // The production pool also revokes this credential through an Octokit error
-    // hook. This hand-rolled client has no hook, so pin the verifier's fallback.
     drawSucceeds();
     mocks.reposGet.mockRejectedValue(httpError(401));
 
@@ -341,9 +310,6 @@ describe("verifyObservedRepositories — an unreadable repository", () => {
       denied: 0,
       deferred: 1,
     });
-    // GitHub cloaks an unreadable private repo as a 404, so one refusal means
-    // "not this credential". The verdict is what rotates the next attempt onto a
-    // different one.
     expect(mocks.recordRepoAccess).toHaveBeenCalledWith(
       GitHubSyncRepoAccessOutcome.NoAccess
     );
@@ -351,10 +317,6 @@ describe("verifyObservedRepositories — an unreadable repository", () => {
   });
 
   it("never lets transient failures push a readable repository to the denial ceiling", async () => {
-    // The regression: two rate limits and ONE 404 used to settle the row denied,
-    // with `nextVerificationAt: null` and a due-query that only selects pending
-    // — so a repository every other credential could read was stranded, with no
-    // path back. The counters are separate precisely so this cannot happen.
     mocks.findMany.mockResolvedValue([
       dueRow({
         consecutiveVerificationFailureCount:
@@ -374,7 +336,6 @@ describe("verifyObservedRepositories — an unreadable repository", () => {
     expect(summary.deferred).toBe(1);
     const data = writtenData();
     expect(data.verificationState).toBeUndefined();
-    // The 404 counts once, on its own column; the backoff keeps ageing.
     expect(data.consecutiveNoAccessCount).toBe(1);
     expect(data.consecutiveVerificationFailureCount).toBe(
       OBSERVED_REPOSITORY_DENIAL_ATTEMPTS
@@ -392,8 +353,6 @@ describe("verifyObservedRepositories — an unreadable repository", () => {
 
     await verifyObservedRepositories({ organizationId: ORG }, { now: NOW });
 
-    // An outage on the attempt that would otherwise have been decisive leaves
-    // the no-access count untouched: it is not evidence either way.
     const data = writtenData();
     expect(data).not.toHaveProperty("consecutiveNoAccessCount");
     expect(data.verificationState).toBeUndefined();
@@ -419,22 +378,13 @@ describe("verifyObservedRepositories — an unreadable repository", () => {
       GitHubObservedRepositoryVerificationState.Denied
     );
     expect(data.deniedReason).toBe(GitHubAccessDenialReason.NoInstallation);
-    // Denied is a verdict about the credentials drawn, not about the repository,
-    // so it expires: a user with access joining or the App being installed both
-    // change the answer and neither announces itself here.
     expect(data.nextVerificationAt).toEqual(
       new Date(NOW.getTime() + OBSERVED_REPOSITORY_DENIAL_RECHECK_MS)
     );
-    // The denial closes its own tally so the re-check earns a full rotation
-    // rather than re-denying on the first refusal it meets.
     expect(data.consecutiveNoAccessCount).toBe(0);
   });
 
   it("does not read a generic 403 as repository-level no-access", async () => {
-    // SAML enforcement, an IP allowlist, and an OAuth App restriction all
-    // produce a bare 403 against a credential that may well be able to read the
-    // repo. Counting it would mint a no-access verdict against a healthy
-    // credential and walk the row toward a denial it never earned.
     mocks.findMany.mockResolvedValue([
       dueRow({
         consecutiveNoAccessCount: OBSERVED_REPOSITORY_DENIAL_ATTEMPTS - 1,
@@ -471,7 +421,6 @@ describe("verifyObservedRepositories — an unreadable repository", () => {
     expect(writtenData().verificationState).toBe(
       GitHubObservedRepositoryVerificationState.Denied
     );
-    // The one denial that cannot become readable, so it gets no horizon.
     expect(writtenData().nextVerificationAt).toBeNull();
   });
 
@@ -485,9 +434,6 @@ describe("verifyObservedRepositories — an unreadable repository", () => {
       { now: NOW }
     );
 
-    // Taking the first two segments would read acme/widget from GitHub and then
-    // write ITS provider id, url, and default-branch authority onto a row keyed
-    // acme/widget/tree.
     expect(summary.denied).toBe(1);
     expect(mocks.getGitHubSyncClient).not.toHaveBeenCalled();
     expect(writtenData().githubRepoId).toBeUndefined();
@@ -523,11 +469,6 @@ describe("verifyObservedRepositories — settling under contention", () => {
   });
 
   it("keeps a successful read verified when the pool verdict write throws", async () => {
-    // The verdict goes through the capability store, which rethrows anything
-    // that is not a unique-constraint race. Inside the read's catch it reached
-    // the failure classifier, where a Prisma error — carrying no HTTP status —
-    // landed as `unavailable`: a backoff, and a repository we had just read
-    // successfully, discarded.
     drawSucceeds();
     mocks.reposGet.mockResolvedValue({ data: REPOSITORY_PAYLOAD });
     mocks.recordRepoAccess.mockRejectedValue(new Error("verdict write failed"));
@@ -553,9 +494,6 @@ describe("verifyObservedRepositories — settling under contention", () => {
       { now: NOW }
     );
 
-    // Without the guard the slower sweep's stale denial would land on top of the
-    // other's verification; with it, the write matches nothing and the outcome
-    // is the other sweep's to count, not this one's to double-count.
     expect(summary).toEqual({
       attempted: 1,
       verified: 0,
@@ -596,15 +534,11 @@ describe("clearPendingVerificationBackoff", () => {
 
     const count = await clearPendingVerificationBackoff(ORG);
 
-    // A denied row's horizon is its re-check schedule, and the denied arm of
-    // the due-predicate excludes a null horizon outright — clearing one would
-    // strand the row rather than hasten it.
     expect(writtenWhere()).toEqual({
       organizationId: ORG,
       verificationState: GitHubObservedRepositoryVerificationState.Pending,
       nextVerificationAt: { not: null },
     });
-    // The window re-opens; the ceiling a repeatedly-failing row earned does not.
     expect(writtenData()).toEqual({ nextVerificationAt: null });
     expect(count).toBe(3);
   });

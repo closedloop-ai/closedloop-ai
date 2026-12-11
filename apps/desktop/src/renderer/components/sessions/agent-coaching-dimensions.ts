@@ -17,7 +17,6 @@ import {
   COACHING_NUMBER_LOCALE,
 } from "./agent-coaching-types";
 
-/** Format a USD amount with a thousands separator, matching the token counts. */
 function formatUsd(amount: number): string {
   return `$${amount.toLocaleString(COACHING_NUMBER_LOCALE, {
     minimumFractionDigits: 2,
@@ -25,29 +24,17 @@ function formatUsd(amount: number): string {
   })}`;
 }
 
-/**
- * FEA-3265 chronological / wall-clock lever. Long average session wall time
- * (getWorkflowData avgDurationSec) is a distinct cost from tokens — it is the
- * user's own time. Emitted only when the average clears a meaningful floor so
- * it competes on real evidence, not noise.
- */
 export function buildWallTimeCandidate(
   input: AgentCoachingInput,
   metrics: AgentCoachingGroundedMetrics,
   feedbackInsights: FeedbackInsights
 ): AgentCoachingCandidate | null {
   const avgDurationSec = metrics.avgSessionDurationSec;
-  // The null check narrows `avgDurationSec` for the tip body below; the floor
-  // itself lives in wallTimeLeverWarranted (shared with the generated path).
   if (avgDurationSec == null || !wallTimeLeverWarranted(avgDurationSec)) {
     return null;
   }
   const followUp = feedbackFollowUp("wall_time", feedbackInsights);
   const avgMinutes = Math.round(avgDurationSec / 60);
-  // Cadence is a whole clause ("night owl: 42% of activity after midnight"), so
-  // it belongs only in the evidence list — never spliced into the body sentence,
-  // which would read as two unrelated facts joined by a parenthetical, and would
-  // degrade to a meaningless "(your usual hours)" when cadence is absent.
   const cadenceLabel = metrics.sessionCadence?.label ?? null;
 
   const tip: AgentCoachingTip = {
@@ -60,10 +47,6 @@ export function buildWallTimeCandidate(
     evidence: [
       `${avgMinutes} min average session wall time`,
       `${metrics.sessionsAnalyzed.toLocaleString(COACHING_NUMBER_LOCALE)} sessions analyzed`,
-      // The cadence label is already a complete sentence, so it stands alone —
-      // no "cadence:" prefix (which produced a double colon) — and the row is
-      // dropped entirely when no cadence signal exists rather than printing a
-      // filler "your usual hours".
       ...(cadenceLabel ? [cadenceLabel] : []),
     ],
     experiment:
@@ -98,22 +81,11 @@ export function buildWallTimeCandidate(
   );
 }
 
-/**
- * FEA-3265 overall-cost lever. Grounded in the windowed token spend and the
- * estimated $ (when analytics carries it). Emitted only when there is real
- * spend to reason about so it competes on evidence — a token floor AND, when a
- * dollar estimate exists, a spend floor, so the tip never opens with a
- * sub-dollar figure under a "cut spend" title.
- */
 export function buildCostCandidate(
   input: AgentCoachingInput,
   metrics: AgentCoachingGroundedMetrics,
   feedbackInsights: FeedbackInsights
 ): AgentCoachingCandidate | null {
-  // Gate through the SSOT: a token floor AND, when a dollar estimate exists, a
-  // spend floor (a 50k-token window can be well under a dollar, and "$0.31 over
-  // the window" under a cut-spend title reads as broken). A null estimate still
-  // qualifies on the token floor and frames on tokens.
   if (
     !costLeverWarranted({
       estimatedCostUsd: metrics.estimatedCostUsd,
@@ -127,10 +99,6 @@ export function buildCostCandidate(
     metrics.estimatedCostUsd == null
       ? null
       : formatUsd(metrics.estimatedCostUsd);
-  // Only claim model concentration when we actually have per-model attribution.
-  // With no attribution `topModel` is null; asserting "one model dominates" then
-  // puts a guess into the Evidence list, which is the one section that must only
-  // hold measured facts — so the tip stands on spend alone instead.
   const topModel = metrics.modelMix?.[0] ?? null;
   const modelLabel = topModel
     ? `${topModel.model} carries ${Math.round(topModel.share * 100)}% of your tokens`
@@ -151,8 +119,6 @@ export function buildCostCandidate(
       costLabel
         ? `estimated spend: ${costLabel}`
         : `total tokens: ${metrics.totalTokens.toLocaleString(COACHING_NUMBER_LOCALE)}`,
-      // Only a measured model-attribution row here — never the fabricated
-      // "one model dominates" placeholder when attribution is missing.
       ...(modelLabel ? [modelLabel] : []),
       `${metrics.sessionsAnalyzed.toLocaleString(COACHING_NUMBER_LOCALE)} sessions analyzed`,
     ],

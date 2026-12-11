@@ -1,16 +1,3 @@
-/**
- * ISS-11427: the wall-clock ceiling that stops a monitored-activity hold
- * terminating in silent loss.
- *
- * The production-path cases drive `persistMonitoredSessionActivity` — the same
- * entry point the ingest slice calls — with the exact held shape the sibling
- * retention suite pins, and move only the DELIVERY CLOCK across the ceiling. So
- * each pair is a counterfactual on the one input this ticket changed the meaning
- * of: inside the ceiling the hold stands (which is what would keep these green
- * if the gate were simply off), past it the hold resolves, the evidence is filed,
- * and the session is acknowledged.
- */
-
 import { MonitoredTargetDisposition } from "@repo/api/src/types/monitored-activity-target";
 import { log } from "@repo/observability/log";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -54,9 +41,6 @@ describe("monitored-activity hold ceiling (ISS-11427)", () => {
       heldDelivery(WITHIN_CEILING)
     );
 
-    // The gate's OFF arm. Without this the sibling case below would also pass
-    // with the ceiling set to zero, which would be a different (and lossy)
-    // change wearing this ticket's name.
     expect(result.retryRequired).toBe(true);
     expect(
       result.outcomeCounts[MonitoredActivityOutcome.TargetRetryRequired]
@@ -75,13 +59,7 @@ describe("monitored-activity hold ceiling (ISS-11427)", () => {
       heldDelivery(PAST_CEILING)
     );
 
-    // THE defect this ticket exists for: `retryRequired` is what withholds the
-    // id from `acceptedSessionIds`, which is what burns the desktop's bounded
-    // `ack_omitted` budget until the row is abandoned. Before this change this
-    // assertion read `true` forever.
     expect(result.retryRequired).toBe(false);
-    // And the resolution is NOT a discard: the evidence is filed on the session
-    // artifact, the shape PLN-2061's operator ruling requires.
     expect(retained()).toHaveLength(1);
     expect(retained()[0].after.disposition).toBe(
       MonitoredTargetDisposition.HoldExpired
@@ -92,8 +70,6 @@ describe("monitored-activity hold ceiling (ISS-11427)", () => {
     expect(
       result.outcomeCounts[MonitoredActivityOutcome.TargetRetryRequired]
     ).toBe(0);
-    // The classified reason still lands in its own breakdown member, so
-    // "classified not-materialized, abandoned at the ceiling" stays readable.
     expect(
       result.outcomeCounts[MonitoredActivityOutcome.TargetNotMaterialized]
     ).toBe(1);
@@ -102,12 +78,6 @@ describe("monitored-activity hold ceiling (ISS-11427)", () => {
   it("keeps holding on the delivery that OPENS the hold, however old the session", async () => {
     const { tx, retained } = unresolvableTx();
 
-    // #8064 review (whitlockk, tamsinb, Codex P1): the session row is old — synced
-    // yesterday, back after two hours offline — and its catch-up activity is far
-    // past the ceiling. What is NOT past the ceiling is the hold, because this
-    // delivery is the one opening it. Measured from `SessionDetail.createdAt`,
-    // as this shipped before the review, every candidate here expired with ZERO
-    // retries on the first delivery and the warn fired on ordinary catch-up.
     const result = await persistMonitoredSessionActivity(
       tx as never,
       heldDelivery(PAST_CEILING, null)
@@ -123,8 +93,6 @@ describe("monitored-activity hold ceiling (ISS-11427)", () => {
   it("keeps holding while the session itself is younger than the ceiling", async () => {
     const { tx, retained } = unresolvableTx();
 
-    // The second delivery, moments after the first. The event is ancient; the
-    // HOLD is seconds old, and it is the hold this ceiling bounds.
     const result = await persistMonitoredSessionActivity(
       tx as never,
       heldDelivery(PAST_CEILING, new Date(PAST_CEILING.getTime() - 1000))
@@ -154,22 +122,11 @@ describe("monitored-activity hold ceiling (ISS-11427)", () => {
       artifactRefs: [stale, fresh],
     });
 
-    // `retryRequired` is ONE boolean for the session, so a fresher sibling
-    // withholds the id just as effectively — and a live session on a repository
-    // nothing will materialize keeps producing them, which is how per-candidate
-    // expiry alone still ends in an abandoned session.
     expect(result.retryRequired).toBe(false);
     expect(retained()).toHaveLength(2);
   });
 
   it("sweeps rather than settles a forward-skewed occurredAt once the hold has stood past the ceiling", () => {
-    // #8064 review (tamsinb): `isWithinTrustedFutureBoundary` TRUSTS 24h of
-    // forward skew, so a desktop only seconds fast stamps every event it has
-    // just recorded ahead of the delivery instant, and expiring it on its OWN
-    // age would abandon a brand-new candidate with zero retries. #8737, operator
-    // ruling 2026-10-12: it may no longer hold the session past the ceiling
-    // either, so the hold's own age sweeps it — not in `ownAge`, so a later
-    // delivery gives it a fresh hold.
     const skewed = candidate(
       new Date(PAST_CEILING.getTime() + 15 * 60_000).toISOString()
     );
@@ -192,8 +149,6 @@ describe("monitored-activity hold ceiling (ISS-11427)", () => {
   });
 
   it("expires a forward-skewed event once the delivery clock overtakes it", () => {
-    // The deferral is bounded by the skew, not indefinite: the stamp is fixed in
-    // the payload rather than re-pinned per delivery.
     const skewed = new Date(PAST_CEILING.getTime() + 15 * 60_000);
     expect(
       collectExpiredMonitoredActivityHolds(
@@ -205,9 +160,6 @@ describe("monitored-activity hold ceiling (ISS-11427)", () => {
   });
 
   it("bounds a LONE forward-skewed held candidate by the hold ceiling, then holds it afresh", async () => {
-    // ISS-12031 explanation 2 pinned the skew alone as the bound. #8737,
-    // operator ruling 2026-10-12: the existing ceiling bounds it now, and the
-    // sweep does not settle it, so the next delivery holds it again.
     const skewed = new Date(PAST_CEILING.getTime() + 15 * 60_000);
     const lone = {
       ...heldDelivery(PAST_CEILING),
@@ -232,9 +184,6 @@ describe("monitored-activity hold ceiling (ISS-11427)", () => {
   });
 
   it("measures an unparseable occurredAt from the hold's own start", () => {
-    // #8737, operator ruling 2026-10-12: this used to assert the stamp never
-    // trips the ceiling. Once its sibling's target is settled and stops being
-    // held, nothing else could, so the session stayed held for good.
     const malformed = candidate("not-a-date");
     const pastCeiling = collectExpiredMonitoredActivityHolds(
       [malformed],
@@ -254,10 +203,6 @@ describe("monitored-activity hold ceiling (ISS-11427)", () => {
   });
 
   it("still carries an unparseable occurredAt once a sibling trips it", () => {
-    // #8064 review (tamsinb): the "never expires" claim held only because that
-    // candidate was alone. It must NOT be exempt — leaving it held would leave
-    // `retryRequired` true and the bound would not bind at all — so the
-    // whole-session escalation carries it, and only the tripping is refused.
     const malformed = candidate("not-a-date");
     const expired = collectExpiredMonitoredActivityHolds(
       [malformed, candidate(EVENT.occurredAt)],
@@ -271,13 +216,6 @@ describe("monitored-activity hold ceiling (ISS-11427)", () => {
   });
 
   it("does not let a RESOLVED stale ref expire a fresh held sibling", async () => {
-    // #8064 review (whitlockk, tamsinb): the desktop re-sends the whole carrier
-    // snapshot on every delivery, so a long session always carries refs whose
-    // atoms landed hours ago. Collecting over EVERY candidate put those in scope
-    // of the whole-session escalation, and a stale one tripped it on essentially
-    // every sync — the agent opens a PR, the webhook is 20s behind, and the fresh
-    // ref went straight to HoldExpired on its FIRST delivery. Only the held
-    // candidates — unresolved AND retry-owned — may trip the ceiling.
     const { tx, retained } = persistenceTx();
     const stale = branchRef("feature/landed-hours-ago", {
       ...EVENT,
@@ -302,8 +240,6 @@ describe("monitored-activity hold ceiling (ISS-11427)", () => {
   });
 
   it("reads the session's retained rows once when both the ceiling and the retraction need them", async () => {
-    // #8737 review (tamsinb): apps/api AGENTS.md, "Read a scope ONCE per
-    // request". A held candidate beside a resolved one runs both readers.
     const { tx } = persistenceTx();
     const resolved = branchRef("feature/resolved", {
       ...EVENT,
@@ -322,8 +258,6 @@ describe("monitored-activity hold ceiling (ISS-11427)", () => {
   });
 
   it("asks the retained read for this delivery's targets only", async () => {
-    // #8737 follow-up: the read used to fetch every retained row of the
-    // session; it now names the delivery's targets, and the index answers it.
     const { tx } = persistenceTx();
     const resolved = branchRef("feature/resolved", {
       ...EVENT,
@@ -363,8 +297,6 @@ describe("monitored-activity hold ceiling (ISS-11427)", () => {
       heldDelivery(PAST_CEILING, null)
     );
 
-    // The narrow half of `retryRequired`, and the value the stored hold start is
-    // written from — see `recordMonitoredActivityHoldStart`.
     expect(result.holdRetained).toBe(true);
   });
 
@@ -391,9 +323,6 @@ describe("collectExpiredMonitoredActivityHolds (ISS-11427)", () => {
       LONG_STANDING_HOLD_START
     );
 
-    // Both gates read THIS set, so a candidate in it is terminal on both sides
-    // and one outside it is still owed on both — the agreement
-    // `assertEveryMonitoredCandidateAccounted` depends on.
     assert.deepEqual(
       [...expired.expired],
       [monitoredActivityCandidateIdentity(stale)]
@@ -430,9 +359,6 @@ describe("recordMonitoredActivityHoldStart (ISS-11427)", () => {
 
     await record(tx, { storedHeldSince: null, holdRetained: true });
 
-    // The clock the ceiling measures from starts HERE, not at the session row's
-    // own creation — which is what makes an old session's first held candidate,
-    // and a two-hour-offline catch-up, get their full thirty minutes.
     expect(update).toHaveBeenCalledTimes(1);
     expect(update.mock.calls[0][0]).toMatchObject({
       where: { artifactId: SESSION_ARTIFACT_ID },
@@ -461,8 +387,6 @@ describe("recordMonitoredActivityHoldStart (ISS-11427)", () => {
       holdRetained: true,
     });
 
-    // Re-stamping would re-pin the ceiling on every delivery and the hold would
-    // never expire; writing at all would cost a statement per ordinary sync.
     expect(update).not.toHaveBeenCalled();
   });
 
@@ -476,10 +400,6 @@ describe("recordMonitoredActivityHoldStart (ISS-11427)", () => {
 });
 
 describe("recordMonitoredActivityHoldStart across a split (ISS-12031)", () => {
-  /**
-   * Drives every part of one split delivery through the writer against a
-   * stored row, the way consecutive part requests see it.
-   */
   async function deliverSplit(
     stored: { heldSince: Date | null; partRetained: boolean | null },
     partsRetained: readonly boolean[]
@@ -520,9 +440,6 @@ describe("recordMonitoredActivityHoldStart across a split (ISS-12031)", () => {
   }
 
   it("keeps a standing start when an early part is clear and a later one holds", async () => {
-    // The page order tamsinb described: page 1 all resolved, page 2 holding
-    // the stuck target. Releasing on page 1 let page 2 re-open the hold at
-    // "now" on every ack-omit retry, so the ceiling never bound.
     const row = await deliverSplit(
       { heldSince: LONG_STANDING_HOLD_START, partRetained: null },
       [false, true]
@@ -541,9 +458,6 @@ describe("recordMonitoredActivityHoldStart across a split (ISS-12031)", () => {
   });
 
   it("releases on the last part once no part of the split retained", async () => {
-    // Not releasing a split at all would leave a chunked session's start in
-    // place forever, and a later, separate hold would expire on its first
-    // delivery.
     const row = await deliverSplit(
       { heldSince: LONG_STANDING_HOLD_START, partRetained: true },
       [false, false]
@@ -553,8 +467,6 @@ describe("recordMonitoredActivityHoldStart across a split (ISS-12031)", () => {
   });
 
   it("does not let a previous attempt's marker block this split's release", async () => {
-    // The marker is reset on part 0, so a retry that now resolves everything
-    // releases even though the last attempt retained.
     const first = await deliverSplit(
       { heldSince: LONG_STANDING_HOLD_START, partRetained: null },
       [false, true]
@@ -589,9 +501,6 @@ describe("reportAbandonedMonitoredActivityHolds (ISS-11427)", () => {
     resetAbandonedMonitoredActivityHoldThrottle();
   });
 
-  // Unconditional, never the last line of the one case that installs them: an
-  // assertion throwing between would otherwise leak a frozen clock into every
-  // later case in this worker.
   afterEach(() => {
     vi.useRealTimers();
   });
@@ -619,10 +528,6 @@ describe("reportAbandonedMonitoredActivityHolds (ISS-11427)", () => {
   });
 
   it("spends a per-organization budget instead of one warn per batch", () => {
-    // #8064 review (whitlockk): batching the count bounds the line per BATCH, and an
-    // authenticated caller chooses how many batches it sends. `apps/api/AGENTS.md`
-    // ("Emission and Abuse Control") wants the budget per org/reason; the reason
-    // is fixed here, so the organization is the key.
     const warn = vi.spyOn(log, "warn").mockImplementation(() => undefined);
 
     for (let index = 0; index < 25; index += 1) {
@@ -645,8 +550,6 @@ describe("reportAbandonedMonitoredActivityHolds (ISS-11427)", () => {
   });
 
   it("flushes what the budget suppressed as an aggregated rollup", () => {
-    // Suppressed is not discarded: the monitor still sees the volume, marked so
-    // it cannot be mistaken for a first occurrence.
     const warn = vi.spyOn(log, "warn").mockImplementation(() => undefined);
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-09-28T00:00:00.000Z"));

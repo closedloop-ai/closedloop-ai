@@ -19,16 +19,6 @@ import {
   useState,
 } from "react";
 
-/**
- * The organization-logo picker, and the rule for what it accepts. Only the
- * create-organization step mounts it; it lives beside that step rather than
- * inside it so neither file carries both the form and the upload affordance's
- * copy branches.
- *
- * {@link validateOrganizationLogoFile} is exported because the step owns the
- * staging-versus-upload decision and has to reject a file BEFORE choosing
- * between them — the field itself never sees the outcome.
- */
 export function GuidedOnboardingOrganizationLogoField({
   logoError,
   logoUploadAvailable,
@@ -242,22 +232,11 @@ type GuidedOnboardingOrganizationLogoFieldProps = {
   stagedLogoFile: File | null;
 };
 
-/**
- * The ceiling in the unit the copy speaks, derived rather than restated.
- *
- * Both sentences below and the rejection story's fixture used to spell "10MB"
- * out beside {@link ORGANIZATION_LOGO_MAX_SIZE_BYTES}, so lowering the constant
- * would have left every one of them confidently naming the old limit. The unit
- * test that pins the rendered sentence deliberately keeps its literal: derived
- * on both sides, it could not catch a wrong derivation.
- */
 const ORGANIZATION_LOGO_MAX_SIZE_MB =
   ORGANIZATION_LOGO_MAX_SIZE_BYTES / (1024 * 1024);
 
-/** The rejection {@link validateOrganizationLogoFile} returns for an oversized file. */
 export const ORGANIZATION_LOGO_TOO_LARGE_MESSAGE = `Choose an image smaller than ${ORGANIZATION_LOGO_MAX_SIZE_MB}MB.`;
 
-/** Preview the validated staged file without claiming it has been uploaded. */
 function useStagedLogoPreview(file: File | null): string | undefined {
   const [preview, setPreview] = useState<{ file: File; url: string } | null>(
     null

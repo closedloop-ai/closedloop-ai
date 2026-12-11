@@ -1,17 +1,3 @@
-/**
- * IPC handlers for the desktop in-app Docs & Help bridge (FEA-3843 / PRD-555 M1).
- *
- * Registers `search` / `getPage` / `status`, each guarded by
- * `assertTrustedIpcSender` — only the trusted renderer window may query the
- * bundle. The handlers are thin: input is validated/normalized here, then the
- * pure {@link DocsHelpService} (the local index + bundle) does the work. No doc
- * content is authored here; it is the build-time snapshot of `apps/web/content/docs`.
- *
- * The Labs `docsHelp` flag gates the RENDERER surfaces (M2+). The IPC is a
- * read-only lookup over already-bundled public docs, so it is always registered
- * (a flag-off renderer simply never calls it); the sender-trust guard is the
- * security boundary.
- */
 import {
   type DocsHelpGetPageRequest,
   type DocsHelpGetPageResult,
@@ -32,13 +18,10 @@ type IpcMainLike = {
 };
 
 type DocsHelpIpcDeps = {
-  /** Reject IPC events whose sender is not the trusted renderer window. */
   isTrustedSender: (sender: unknown) => boolean;
-  /** The main-process Docs & Help service (index + bundle). */
   docsHelp: DocsHelpService;
 };
 
-/** Coerce an unknown IPC payload to a normalized search request. */
 function readSearchRequest(raw: unknown): DocsHelpSearchRequest {
   const payload = (raw && typeof raw === "object" ? raw : {}) as {
     query?: unknown;
@@ -52,7 +35,6 @@ function readSearchRequest(raw: unknown): DocsHelpSearchRequest {
   return { query, ...(limit === undefined ? {} : { limit }) };
 }
 
-/** Coerce an unknown IPC payload to a normalized get-page request. */
 function readGetPageRequest(raw: unknown): DocsHelpGetPageRequest {
   const payload = (raw && typeof raw === "object" ? raw : {}) as {
     path?: unknown;

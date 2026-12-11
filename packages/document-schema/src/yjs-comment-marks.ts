@@ -7,14 +7,6 @@ import {
   type TextRun,
 } from "./comment-anchor";
 
-/**
- * PLN-2187 T-3.1: comment marks on a document's Yjs fragment, in flattened
- * coordinates (`./comment-anchor-flatten`). Yjs only, no DOM: doc-sync and
- * the editor read marks through the same function. Every write runs in one
- * transaction on the fragment's document.
- */
-
-/** A run of text one thread's mark covers; a block boundary inside a mark does not split it. */
 export type CommentMarkRange = {
   threadId: string;
   start: number;
@@ -49,39 +41,14 @@ export function readCommentMarks(fragment: XmlFragment): CommentMarkRange[] {
   return ranges.sort(compareMarkRanges);
 }
 
-/**
- * Marks `range` for `threadId` with `{ orphan: false, threadId }`, skipping
- * the block separators inside it. Throws a RangeError for a range that is
- * empty, outside the flattened text, or covers only block separators.
- */
 export function applyCommentMarkToRange(
   fragment: XmlFragment,
   range: FlatTextRange,
   threadId: string
 ): void {
-  const { runs, text } = collectTextRuns(fragment);
-  if (
-    !(
-      Number.isInteger(range.start) &&
-      Number.isInteger(range.end) &&
-      range.start >= 0 &&
-      range.start < range.end &&
-      range.end <= text.length
-    )
-  ) {
-    throw new RangeError(
-      `Comment mark range [${range.start}, ${range.end}) is outside the document text (length ${text.length})`
-    );
-  }
-  const writes = runs.flatMap((run) => {
-    const from = Math.max(range.start, run.start) - run.start;
-    const to = Math.min(range.end, run.start + run.text.length) - run.start;
-    return to > from ? [{ run, from, length: to - from }] : [];
-  });
-  if (writes.length === 0) {
-    throw new RangeError(
-      `Comment mark range [${range.start}, ${range.end}) covers no text, only block separators`
-    );
+  const writes = commentMarkWrites(fragment, range);
+  if (typeof writes === "string") {
+    throw new RangeError(writes);
   }
   const { key, value } = commentMarkAttribute(threadId);
   inTransaction(fragment, () => {
@@ -91,7 +58,13 @@ export function applyCommentMarkToRange(
   });
 }
 
-/** Removes every mark of `threadIds`; returns the ids that had one, in request order. */
+export function isMarkableCommentRange(
+  fragment: XmlFragment,
+  range: FlatTextRange
+): boolean {
+  return typeof commentMarkWrites(fragment, range) !== "string";
+}
+
 export function removeCommentMarks(
   fragment: XmlFragment,
   threadIds: Iterable<string>
@@ -103,10 +76,6 @@ export function removeCommentMarks(
   return [...requested].filter((threadId) => touched.has(threadId));
 }
 
-/**
- * Moves every mark of each `from` thread to its `to` thread, keeping the
- * orphan flag; returns the `from` ids that had a mark, in mapping order.
- */
 export function renameCommentMarks(
   fragment: XmlFragment,
   mapping: ReadonlyMap<string, string>
@@ -120,7 +89,6 @@ export function renameCommentMarks(
   return [...mapping.keys()].filter((threadId) => touched.has(threadId));
 }
 
-/** Flags every live mark of `threadId` orphan; true when it had one. */
 export function setCommentMarkOrphan(
   fragment: XmlFragment,
   threadId: string
@@ -144,13 +112,6 @@ function runMarks(run: TextRun): { key: string; attrs: CommentMarkAttrs }[] {
   return marks;
 }
 
-/**
- * Rewrites each comment mark `replace` answers for: `null` removes it, an
- * attribute replaces it, `undefined` leaves it. Returns the thread ids of the
- * marks it rewrote. Each run is formatted once, removals before replacements,
- * so one mark's replacement survives another mark's removal on the same run
- * (a rename of A to B and B to C, or a swap).
- */
 function rewriteCommentMarks(
   fragment: XmlFragment,
   replace: (
@@ -185,7 +146,6 @@ function rewriteCommentMarks(
   return touched;
 }
 
-/** A run that starts where the range ends, or right after the separator ending its block. */
 function continuesRange(
   range: CommentMarkRange,
   runStart: number,
@@ -216,4 +176,33 @@ function inTransaction(fragment: XmlFragment, work: () => void): void {
     return;
   }
   fragment.doc.transact(work);
+}
+
+type MarkWrite = { run: TextRun; from: number; length: number };
+
+function commentMarkWrites(
+  fragment: XmlFragment,
+  range: FlatTextRange
+): MarkWrite[] | string {
+  const { runs, text } = collectTextRuns(fragment);
+  if (
+    !(
+      Number.isInteger(range.start) &&
+      Number.isInteger(range.end) &&
+      range.start >= 0 &&
+      range.start < range.end &&
+      range.end <= text.length
+    )
+  ) {
+    return `Comment mark range [${range.start}, ${range.end}) is outside the document text (length ${text.length})`;
+  }
+  const writes = runs.flatMap((run) => {
+    const from = Math.max(range.start, run.start) - run.start;
+    const to = Math.min(range.end, run.start + run.text.length) - run.start;
+    return to > from ? [{ run, from, length: to - from }] : [];
+  });
+  if (writes.length === 0) {
+    return `Comment mark range [${range.start}, ${range.end}) covers no text, only block separators`;
+  }
+  return writes;
 }

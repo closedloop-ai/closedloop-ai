@@ -9,16 +9,6 @@ import {
   setCredentialEnv,
 } from "./google-test-fixtures";
 
-/**
- * The two unauthenticated-by-client-secret endpoints: `revokeToken`, which
- * disconnects an integration, and `getUserInfo`, which identifies the account
- * behind an access token.
- *
- * `revokeToken` is the one function in this module that is deliberately
- * best-effort — it must never throw, because a failed revoke cannot be allowed
- * to block a disconnect. That is the contract pinned here.
- */
-
 const { logMock } = vi.hoisted(() => ({
   logMock: { error: vi.fn(), info: vi.fn(), warn: vi.fn() },
 }));
@@ -96,8 +86,6 @@ describe("revokeToken", () => {
     fetchMock.mockResolvedValue(failureResponse(400, googleErrorBody()));
     const { revokeToken } = await loadGoogleModule();
 
-    // A disconnect must complete even if Google will not revoke, so the
-    // failure is warned and swallowed.
     await expect(revokeToken(ACCESS_TOKEN)).resolves.toBeUndefined();
     expect(logMock.warn).toHaveBeenCalledTimes(1);
     expect(logMock.warn.mock.calls[0]?.[1]).toMatchObject({ status: 400 });
@@ -109,10 +97,6 @@ describe("revokeToken", () => {
 
     await revokeToken(ACCESS_TOKEN);
 
-    // Pins current behavior; looks odd because every sibling failure path runs
-    // its body through redactTokensFromError first and this one does not, so a
-    // token-shaped run in Google's revoke error reaches the log sink intact.
-    // Flagged, not fixed: a coverage change may not alter behavior.
     const warned = logMock.warn.mock.calls[0]?.[1] as { error?: string };
     expect(warned?.error).toContain(LEAKED_TOKEN);
   });
@@ -161,7 +145,6 @@ describe("getUserInfo", () => {
     );
     const { getUserInfo } = await loadGoogleModule();
 
-    // Only the three declared fields are carried through; extras are dropped.
     await expect(getUserInfo(ACCESS_TOKEN)).resolves.toEqual({
       email: "a@example.test",
       name: "Ada",
@@ -184,10 +167,6 @@ describe("getUserInfo", () => {
     fetchMock.mockResolvedValue(okJsonResponse({ name: "Ada" }));
     const { getUserInfo } = await loadGoogleModule();
 
-    // Pins current behavior; looks odd because the token endpoints validate
-    // their 200 bodies with Zod and this one does not, so a userinfo response
-    // with no email resolves to a GoogleUserInfo whose required `email` is
-    // undefined instead of failing. Flagged, not fixed.
     await expect(getUserInfo(ACCESS_TOKEN)).resolves.toEqual({
       email: undefined,
       name: "Ada",

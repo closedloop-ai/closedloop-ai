@@ -1,8 +1,3 @@
-/**
- * ISS-12017: every web Prisma model declares whether the local seed fills it,
- * in one JSON file per model under prisma/seeds/coverage (see its README.md).
- * The model list comes from the generated client, never from schema text.
- */
 import {
   compareCoverage,
   describeInvalidSeedCoverage,

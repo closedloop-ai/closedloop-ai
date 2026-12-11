@@ -1,15 +1,3 @@
-/**
- * TS-I.15 — End-to-end smoke test for `pnpm seed`.
- *
- * Asserts:
- *  AC-001  `pnpm seed` exits with code 0.
- *  AC-016  stdout contains a row-count summary line (the "[seed] Total rows seeded per model:" header).
- *  AC-017  The command completes within the local-profile target latency (120 s).
- *
- * This test requires a real database connection and is skipped automatically
- * when the DATABASE_URL environment variable is not set.
- */
-
 import { execSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -37,30 +25,14 @@ import {
 
 const DATABASE_URL_SET = Boolean(process.env.DATABASE_URL);
 
-// Row-count summary header emitted by runSeed() after all domain modules complete.
-// See packages/database/scripts/seed/index.ts — seedLog("Total rows seeded per model:")
 const ROW_COUNT_SUMMARY_PATTERN = /\[seed\] Total rows seeded per model:/;
 
-// Local-profile latency target: 120 seconds (AC-017).
 const LOCAL_LATENCY_MS = 120_000;
-// it:171 runs three back-to-back `pnpm seed` subprocesses (each bounded by
-// LOCAL_LATENCY_MS) plus an ephemeral-DB teardown/setup and assertions. Budget
-// above the three subprocess timeouts so a hang fails via the subprocess timeout
-// (captured output), not a bare Vitest abort. See __tests__/timeouts.ts.
 const SMOKE_FLOW_TIMEOUT_MS = LOCAL_LATENCY_MS * 3 + 60_000;
 const INVALID_PROFILE = "definitely-not-a-seed-profile";
 const UNREACHABLE_DATABASE_URL =
   "postgresql://postgres:password@127.0.0.1:1/closedloop_ai";
 
-/**
- * Walks up from `start` until it finds a directory containing any of the
- * `markerFiles` (one of which marks the monorepo root). Throws if no
- * matching directory is found before the filesystem root — that's a
- * configuration error, not something to silently paper over.
- *
- * Preferred to hardcoded `../` depth (which breaks silently if this file
- * ever moves up or down the tree).
- */
 function findWorkspaceRoot(start: string, markerFiles: string[]): string {
   let dir = start;
   while (true) {
@@ -77,10 +49,6 @@ function findWorkspaceRoot(start: string, markerFiles: string[]): string {
   }
 }
 
-// Resolve the monorepo root by walking up from this test file until we find
-// `pnpm-workspace.yaml` or `turbo.json`. Tolerates the file moving within the
-// repo; the previous `../../../../../..` hardcoded depth silently broke when
-// any directory between this file and the root was added or removed.
 const __filename = fileURLToPath(import.meta.url);
 const MONOREPO_ROOT = findWorkspaceRoot(path.dirname(__filename), [
   "pnpm-workspace.yaml",
@@ -158,12 +126,6 @@ function getCountsOutOfRange(
 describe.skipIf(!DATABASE_URL_SET)(
   "pnpm seed — end-to-end smoke (TS-I.15)",
   () => {
-    // The `pnpm seed` subprocess opens its own PrismaClient and calls
-    // `prisma.user.findFirst()` before doing any work — it exits 1 when no
-    // user exists. CI brings up a fresh Postgres container with no rows, so
-    // we upsert the baseline Organization + User here. teardownEphemeralDb
-    // afterAll removes the seeded data (baseline org/user are left in place
-    // for stable re-runs since setupEphemeralDb is idempotent).
     let ctx: EphemeralDbContext;
 
     beforeAll(async () => {
@@ -181,13 +143,11 @@ describe.skipIf(!DATABASE_URL_SET)(
       async () => {
         const first = runSeedCommand();
 
-        // AC-001: exit code must be 0.
         expect(
           first.exitCode,
           `pnpm seed exited with code ${first.exitCode}.\nstdout:\n${first.stdout}\nstderr:\n${first.stderr}`
         ).toBe(0);
 
-        // AC-016: stdout must contain the row-count summary header.
         expect(
           ROW_COUNT_SUMMARY_PATTERN.test(first.stdout),
           `Expected stdout to contain row-count summary matching ${ROW_COUNT_SUMMARY_PATTERN}.\nActual stdout:\n${first.stdout}`
@@ -195,11 +155,6 @@ describe.skipIf(!DATABASE_URL_SET)(
         expect(
           getPrivateBaselineOutputLeaks(first.stdout + first.stderr)
         ).toEqual([]);
-
-        // AC-017 is enforced by `execSync`'s `timeout: LOCAL_LATENCY_MS` above,
-        // which kills the command at the target and surfaces a non-zero
-        // `exitCode` — already asserted. A wall-clock bound on a measured
-        // duration would add nothing but flake on a loaded runner.
 
         const countsBeforeRerun = await countProfileModels(ctx);
         const second = runSeedCommand();
@@ -231,7 +186,6 @@ describe.skipIf(!DATABASE_URL_SET)(
           )
         ).toEqual([]);
       },
-      // vitest test-level timeout matches the latency budget.
       SMOKE_FLOW_TIMEOUT_MS
     );
   }
@@ -257,17 +211,6 @@ describe("pnpm seed — pre-DB CLI guards", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// AC-005 (FEA-1715) — real `ci-preview --bootstrap-user` subprocess against a
-// migrated preview schema. Exercises the actual seed binary end-to-end through
-// the production preview-seed invocation (buildPreviewSeedInvocation): module
-// resolution, CLI parsing, the schema guard / search_path, synthetic bootstrap
-// target resolution, and the real ci-preview fixtures — asserting the bootstrap
-// org/user and seeded rows land in the PREVIEW schema, not `public`.
-//
-// Self-contained: creates and migrates its own `preview_` schema and drops it on
-// teardown. Skipped when DATABASE_URL is unset (same as the smoke suite above).
-// ---------------------------------------------------------------------------
 const PREVIEW_SEED_SCHEMA = "preview_fea1715_ac005";
 
 function makeAdminClient(): pg.Client {
@@ -309,8 +252,6 @@ describe.skipIf(!DATABASE_URL_SET)(
         `DROP SCHEMA IF EXISTS "${PREVIEW_SEED_SCHEMA}" CASCADE`
       );
       await admin.query(`CREATE SCHEMA "${PREVIEW_SEED_SCHEMA}"`);
-      // Migrate the preview schema (mirrors the migration pipeline's
-      // ensureSchemaExists → migrate deploy step).
       const migrateUrl = new URL(process.env.DATABASE_URL as string);
       migrateUrl.searchParams.set("schema", PREVIEW_SEED_SCHEMA);
       execSync("pnpm exec prisma migrate deploy", {
@@ -337,24 +278,10 @@ describe.skipIf(!DATABASE_URL_SET)(
     it(
       "runs ci-preview --bootstrap-user into the preview schema and populates it (AC-005)",
       async () => {
-        // Strip any ambient Sandbox identity config so this test deterministically
-        // exercises (and asserts) the SYNTHETIC bootstrap path regardless of the
-        // CI environment — once the Sandbox clerkIds are provisioned into CI, an
-        // un-sanitized env would bind the seed to those real clerkIds and break
-        // the synthetic-clerkId assertions below.
-        // `sanitizedEnv` is a plain copy (not the real process.env), so setting
-        // keys to undefined is safe — spawnSync omits undefined-valued keys from
-        // the child env rather than coercing them to the string "undefined".
         const sanitizedEnv: NodeJS.ProcessEnv = { ...process.env };
         sanitizedEnv.SEED_SANDBOX_CLERK_ORG_ID = undefined;
         sanitizedEnv.SEED_SANDBOX_CLERK_USER_ID = undefined;
 
-        // Build the invocation exactly as the migration pipeline does so the
-        // authoritative-schema behavior (schema-stripped URL + PGSCHEMA) is
-        // exercised, not re-implemented. Pin the subprocess timeout BELOW the
-        // it budget (LOCAL_LATENCY_MS + 30s) — not the 300s default — so a hung
-        // seed fails via the subprocess (captured output) rather than a bare
-        // vitest abort, per the latency convention at the top of this file.
         const invocation = buildPreviewSeedInvocation(
           process.env.DATABASE_URL as string,
           PREVIEW_SEED_SCHEMA,
@@ -375,7 +302,6 @@ describe.skipIf(!DATABASE_URL_SET)(
           `seed exited ${result.status}.\nstdout:\n${result.stdout}\nstderr:\n${result.stderr}`
         ).toBe(0);
 
-        // Bootstrap identity landed in the preview schema.
         expect(
           await countIn(
             admin,
@@ -395,7 +321,6 @@ describe.skipIf(!DATABASE_URL_SET)(
           )
         ).toBe(1);
 
-        // ci-preview fixtures populated the preview schema.
         expect(
           await countIn(admin, PREVIEW_SEED_SCHEMA, "projects")
         ).toBeGreaterThan(0);

@@ -6,7 +6,6 @@ import { BranchCommentsRail } from "./branch-comments-rail";
 
 const RESIZE_CONTROL_NAME = "Resize comments rail";
 
-/** Responsive shell matrix for the inline, right-sheet, and bottom-sheet rails. */
 const meta = {
   title: "Composites v1.0/Branches/Branch Comments Rail",
   component: BranchCommentsRail,
@@ -61,9 +60,6 @@ export const NarrowCloseReturnsFocus: Story = {
     const canvas = within(canvasElement);
     const page = within(canvasElement.ownerDocument.body);
     const close = page.queryByRole("button", { name: "Close" });
-    // Portable-story tests do not emulate the viewport global in matchMedia, so
-    // they mount the wide splitter. The real 1000px Storybook viewport mounts
-    // the Sheet and exercises the close/focus path below.
     if (!close) {
       await expect(
         canvas.getByRole("separator", { name: RESIZE_CONTROL_NAME })

@@ -16,13 +16,6 @@ import { seedWroteSessionLink } from "./wrote-session-link";
 
 const ALL_LANES = Object.values(PullRequestCommentLane);
 
-/**
- * One merged PR per Branch, so the comment reconcile cron (open, current PRs)
- * never revisits it and overwrites the seeded proof (ISS-11767). A non-NULL
- * `comments_reconciled_at` means every lane was read complete (#8321), so only
- * the all-lanes fixture carries it; that also keeps a first view of it from
- * starting an on-demand reconcile.
- */
 const PROOF_BRANCHES = [
   {
     key: PullRequestCommentProofFixture.Complete,
@@ -40,7 +33,6 @@ const PROOF_BRANCHES = [
   },
 ] as const;
 
-/** Branches whose PR-comment acquisition proof is complete, or missing one lane. */
 export async function seedPullRequestCommentProofEvidence(
   prisma: TransactionClient,
   input: {

@@ -80,18 +80,12 @@ const mockResolveEncryptedToken = resolveEncryptedIntegrationToken as Mock;
 const _mockEncryptTokenPair = encryptTokenPair as Mock;
 const mockBuildTokenColumns = buildIntegrationTokenColumns as Mock;
 
-/** What the shared builder hands the service on its normal path: ciphertext only. */
 function encryptedColumns(
   accessTokenEncrypted: string,
   refreshTokenEncrypted: string | null
 ) {
   return { accessTokenEncrypted, refreshTokenEncrypted };
 }
-/**
- * ISS-7781: what the builder returns when the provider issued NO refresh token
- * — the refresh key ABSENT, so Prisma leaves the stored one alone. Writing
- * `null` there would delete the org's only means of refreshing.
- */
 function accessOnlyColumns(accessTokenEncrypted: string) {
   return { accessTokenEncrypted };
 }
@@ -105,12 +99,7 @@ describe("Linear service encryption paths", () => {
     vi.clearAllMocks();
   });
 
-  // ---------------------------------------------------------------------------
-  // completeOAuthCallback — encryption on storage
-  // ---------------------------------------------------------------------------
-
   describe("completeOAuthCallback", () => {
-    /** The provider half of a connect: the exchange, the viewer, the client. */
     function arrangeConnect(refreshToken: string | undefined) {
       mockExchangeCodeForTokens.mockResolvedValue({
         accessToken: "raw-access-token",
@@ -146,14 +135,11 @@ describe("Linear service encryption paths", () => {
 
       expect(result).toEqual({ success: true });
 
-      // The connect path routes through the ONE shared builder, tagged so the
-      // monitored plaintext-write event can name which write produced a row.
       expect(mockBuildTokenColumns).toHaveBeenCalledWith(
         "raw-access-token",
         "raw-refresh-token"
       );
 
-      // Encrypted values must be stored in the upsert
       const upsertCall = mockDb.linearIntegration.upsert.mock.calls[0][0];
       expect(upsertCall.create.accessTokenEncrypted).toBe(
         "encrypted-access-token"
@@ -168,7 +154,6 @@ describe("Linear service encryption paths", () => {
         "encrypted-refresh-token"
       );
 
-      // ISS-11096: neither upsert branch writes the legacy plaintext columns.
       for (const branch of [upsertCall.create, upsertCall.update]) {
         expect(branch).not.toHaveProperty("accessToken");
         expect(branch).not.toHaveProperty("refreshToken");
@@ -198,7 +183,6 @@ describe("Linear service encryption paths", () => {
 
       expect(result).toEqual({ success: true });
 
-      // The builder is called with the undefined refresh token
       expect(mockBuildTokenColumns).toHaveBeenCalledWith(
         "raw-access-token",
         undefined
@@ -208,17 +192,10 @@ describe("Linear service encryption paths", () => {
       expect(upsertCall.create.accessTokenEncrypted).toBe(
         "encrypted-access-token"
       );
-      // ISS-7781: no refresh token was issued, so the builder omits BOTH
-      // refresh keys and Prisma leaves the stored ones untouched. `null` here
-      // would delete the org's only means of refreshing.
       expect(upsertCall.create).not.toHaveProperty("refreshTokenEncrypted");
       expect(upsertCall.create).not.toHaveProperty("refreshToken");
     });
 
-    /**
-     * ISS-11096: a reconnect with no reissued refresh token no longer reads the
-     * stored row to rescue a legacy plaintext refresh token.
-     */
     it("does not read the stored row on a reconnect that reissues no refresh token", async () => {
       arrangeConnect(undefined);
       mockBuildTokenColumns.mockResolvedValueOnce(
@@ -275,8 +252,6 @@ describe("Linear service encryption paths", () => {
       });
       mockGetViewer.mockResolvedValue(null);
       mockCreateLinearClient.mockReturnValue({});
-      // The token builder runs in parallel with getViewer inside Promise.all —
-      // it must resolve so that the null-org check can be reached
       mockBuildTokenColumns.mockResolvedValueOnce(
         encryptedColumns("encrypted-access-token", "encrypted-refresh-token")
       );
@@ -296,10 +271,6 @@ describe("Linear service encryption paths", () => {
     });
   });
 
-  // ---------------------------------------------------------------------------
-  // token refresh path (via ensureValidAccessToken in getIntegrationStatus)
-  // ---------------------------------------------------------------------------
-
   describe("token refresh path", () => {
     it("decrypts refreshTokenEncrypted before calling refreshAccessToken, encrypts new tokens before storing", async () => {
       const storedIntegration = {
@@ -307,7 +278,7 @@ describe("Linear service encryption paths", () => {
         organizationId: ORG_ID,
         accessTokenEncrypted: "old-encrypted-access-token",
         refreshTokenEncrypted: "old-encrypted-refresh-token",
-        tokenExpiresAt: new Date(Date.now() - 3_600_000), // expired 1h ago
+        tokenExpiresAt: new Date(Date.now() - 3_600_000),
         linearOrgId: "linear-org-1",
         linearOrgName: "Test Org",
         defaultTeamId: null,
@@ -317,7 +288,7 @@ describe("Linear service encryption paths", () => {
 
       mockResolveEncryptedToken.mockResolvedValueOnce(
         "decrypted-refresh-token"
-      ); // refreshToken — accessToken decrypt skipped when needsRefresh
+      );
       mockRefreshAccessToken.mockResolvedValue({
         accessToken: "new-access-token",
         refreshToken: "new-refresh-token",
@@ -344,7 +315,6 @@ describe("Linear service encryption paths", () => {
 
       await linearService.getIntegrationStatus(ORG_ID);
 
-      // resolveEncryptedIntegrationToken called for refresh token with encrypted field
       expect(mockResolveEncryptedToken).toHaveBeenCalledWith(
         "old-encrypted-refresh-token"
       );
@@ -352,13 +322,11 @@ describe("Linear service encryption paths", () => {
         "decrypted-refresh-token"
       );
 
-      // The refresh path routes through the same shared builder
       expect(mockBuildTokenColumns).toHaveBeenCalledWith(
         "new-access-token",
         "new-refresh-token"
       );
 
-      // Encrypted values are saved to the database
       const updateCall = mockDb.linearIntegration.update.mock.calls[0][0];
       expect(updateCall.data.accessTokenEncrypted).toBe(
         "new-encrypted-access-token"
@@ -367,15 +335,10 @@ describe("Linear service encryption paths", () => {
         "new-encrypted-refresh-token"
       );
 
-      // ISS-11096: the refresh write does not touch the plaintext columns.
       expect(updateCall.data).not.toHaveProperty("accessToken");
       expect(updateCall.data).not.toHaveProperty("refreshToken");
     });
 
-    /**
-     * ISS-5081: a decrypt failure no longer falls back to the plaintext
-     * column beside the ciphertext; the status reports disconnected.
-     */
     it("reports disconnected instead of using plaintext when decryption throws", async () => {
       mockResolveEncryptedToken.mockRejectedValueOnce(
         new Error("kms unavailable")
@@ -400,12 +363,6 @@ describe("Linear service encryption paths", () => {
       expect(mockCreateLinearClient).not.toHaveBeenCalled();
     });
 
-    /**
-     * ISS-11096: only a refresh-token CIPHERTEXT makes an expired row
-     * refreshable. Without one the read fails and the status reports
-     * disconnected: it neither serves the expired access token nor spends a
-     * legacy plaintext refresh token.
-     */
     it("reports disconnected for an expired row that has no refresh-token ciphertext", async () => {
       mockResolveEncryptedToken.mockImplementation((encrypted) =>
         Promise.resolve(encrypted ? "decrypted-access-token" : null)
@@ -418,7 +375,7 @@ describe("Linear service encryption paths", () => {
             id: "integ-1",
             accessTokenEncrypted: "old-encrypted-access-token",
             refreshTokenEncrypted: null,
-            tokenExpiresAt: new Date(Date.now() - 3_600_000), // expired
+            tokenExpiresAt: new Date(Date.now() - 3_600_000),
             linearOrgName: "Test Org",
             defaultTeamId: null,
           }),
@@ -438,10 +395,6 @@ describe("Linear service encryption paths", () => {
       expect(mockDb.linearIntegration.update).not.toHaveBeenCalled();
     });
   });
-
-  // ---------------------------------------------------------------------------
-  // disconnect — decryption before revoke
-  // ---------------------------------------------------------------------------
 
   describe("disconnect", () => {
     it("decrypts accessTokenEncrypted before revoking when encrypted token is present", async () => {
@@ -502,7 +455,6 @@ describe("Linear service encryption paths", () => {
       };
       mockWithDbAll(mockDb);
 
-      // Should not throw even if revoke failed
       await expect(linearService.disconnect(ORG_ID)).resolves.toBeUndefined();
 
       expect(mockRevokeToken).toHaveBeenCalled();
@@ -511,13 +463,6 @@ describe("Linear service encryption paths", () => {
       });
     });
 
-    /**
-     * A row with no ciphertext resolves no token. `revokeToken(null)` would no-op
-     * and leave a live OAuth grant standing after the local row is deleted, so
-     * the revoke is skipped explicitly rather than cast through. The sibling
-     * case above is the positive control: with a token present, revoke IS
-     * called, so this assertion is not vacuous.
-     */
     it("skips the revoke when no token can be resolved, and still deletes", async () => {
       mockResolveEncryptedToken.mockResolvedValue(null);
 
@@ -567,10 +512,6 @@ describe("Linear service encryption paths", () => {
     });
   });
 
-  // ---------------------------------------------------------------------------
-  // exportImplementationPlan — decryption before use
-  // ---------------------------------------------------------------------------
-
   describe("exportImplementationPlan — token decryption", () => {
     const DOCUMENT_ID = "doc-test-456";
     const TEAM_ID = "team-test-789";
@@ -602,7 +543,6 @@ describe("Linear service encryption paths", () => {
       };
     }
 
-    /** Everything an approved-plan export needs except the token resolution. */
     function arrangeExport(
       integration: ReturnType<typeof makeLinearIntegration>
     ) {
@@ -654,18 +594,14 @@ describe("Linear service encryption paths", () => {
 
       expect(result).toMatchObject({ success: true, issuesCreated: 1 });
 
-      // resolveEncryptedIntegrationToken must be called with the encrypted access token field
       expect(mockResolveEncryptedToken).toHaveBeenCalledWith(
         "encrypted-access-token"
       );
 
-      // Linear client must be created with the resolved (decrypted) token
       expect(mockCreateLinearClient).toHaveBeenCalledWith(
         "decrypted-access-token"
       );
 
-      // PLN-787: linear_subtasks rows must be anchored to the document +
-      // organization, not the (deleted) workstream. Regression guard.
       const createManyArgs = mockDb.linearSubtask.createMany.mock.calls[0][0];
       expect(createManyArgs.data[0]).toMatchObject({
         documentId: DOCUMENT_ID,
@@ -673,7 +609,6 @@ describe("Linear service encryption paths", () => {
       });
     });
 
-    /** ISS-11096: no access-token ciphertext fails the export before Linear. */
     it("fails the export when the row has no access-token ciphertext", async () => {
       mockResolveEncryptedToken.mockResolvedValue(null);
       arrangeExport(makeLinearIntegration({ accessTokenEncrypted: null }));
@@ -696,17 +631,6 @@ describe("Linear service encryption paths", () => {
   });
 });
 
-/**
- * ISS-6319. Both Linear integration writes pin `select: { id: true }` so
- * Postgres RETURNINGs one primary-key cell instead of every column — the row
- * carries four `@db.Text` token columns whose values are discarded by both
- * call sites.
- *
- * The source gate cannot see the shape of a write issued inside a `withDb`
- * callback, and the encryption suite above reads only `data`/`create`/`update`.
- * Without these two assertions either site can drop its `select` and silently
- * go back to `RETURNING *` with every existing test still green.
- */
 describe("Linear service discarded-write narrowing", () => {
   beforeEach(() => {
     vi.clearAllMocks();

@@ -1,9 +1,6 @@
 import { Skeleton } from "@repo/design-system/components/ui/skeleton";
 import type { Meta, StoryObj } from "@storybook/react";
 
-/**
- * Use to show a placeholder while content is loading.
- */
 const meta = {
   title: "Primitives v1.0/Feedback & Status/Skeleton",
   component: Skeleton,
@@ -18,9 +15,6 @@ export default meta;
 
 type Story = StoryObj<typeof Skeleton>;
 
-/**
- * The default form of the skeleton.
- */
 export const Default: Story = {
   render: (args) => (
     <div className="flex items-center space-x-4">

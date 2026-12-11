@@ -8,6 +8,7 @@ import { GitHubPRState } from "@repo/api/src/types/github";
 import { PRIORITY_UNSET_VALUE } from "@repo/api/src/types/search-query";
 import { SESSION_STATUS } from "@repo/api/src/types/session-status";
 import type { DocumentRowItem } from "@repo/app/documents/components/table/document-row";
+import { ownRecordKey } from "@repo/app/shared/remembered-view/remembered-view-record-key";
 import { makeProject } from "@repo/app/shared/test-fixtures/project";
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -41,8 +42,6 @@ const ITEM_IN_PROGRESS = makeItem("2", DocumentStatus.ChangesRequested);
 const ITEM_IN_REVIEW = makeItem("3", DocumentStatus.InReview);
 const ITEM_EXECUTED = makeItem("4", DocumentStatus.Executed);
 const ITEM_OBSOLETE = makeItem("5", DocumentStatus.Obsolete);
-// An APPROVED document is not yet "done" (it awaits execution), so
-// hide-completed keeps it visible — unlike EXECUTED / OBSOLETE.
 const ITEM_APPROVED = makeItem("6", DocumentStatus.Approved);
 
 const ALL_STATUS_ITEMS = [
@@ -96,10 +95,6 @@ function makeSessionItem(id: string, status: string): DocumentRowItem {
 
 const SESSION_ACTIVE = makeSessionItem("s1", "active");
 const SESSION_COMPLETED = makeSessionItem("s2", SESSION_STATUS.INACTIVE);
-// ISS-5592: the canonical failed spelling is `error` (it renders "Failed").
-// This fixture used the retired `failed`, which is incidental here — the cases
-// below want A terminal session, not that particular word, and since the
-// substring arms went it is no longer terminal at all.
 const SESSION_FAILED = makeSessionItem("s3", SESSION_STATUS.ERROR);
 
 const ALL_SESSION_ITEMS = [SESSION_ACTIVE, SESSION_COMPLETED, SESSION_FAILED];
@@ -174,7 +169,6 @@ describe("useTableFilters — hideCompletedItems", () => {
       expect(filtered).toContain(ITEM_DRAFT);
       expect(filtered).toContain(ITEM_IN_PROGRESS);
       expect(filtered).toContain(ITEM_IN_REVIEW);
-      // APPROVED documents are still in flight — they stay visible.
       expect(filtered).toContain(ITEM_APPROVED);
       expect(filtered).not.toContain(ITEM_EXECUTED);
       expect(filtered).not.toContain(ITEM_OBSOLETE);
@@ -244,7 +238,6 @@ describe("useTableFilters — hideCompletedItems", () => {
         useTableFilters({ items: ALL_STATUS_ITEMS })
       );
 
-      // No assignee, status, priority, or date filters set — only hideCompletedItems (default true)
       expect(result.current.filters.assigneeIds).toHaveLength(0);
       expect(result.current.filters.statuses).toHaveLength(0);
       expect(result.current.filters.priorities).toHaveLength(0);
@@ -264,13 +257,11 @@ describe("useTableFilters — hideCompletedItems", () => {
         useTableFilters({ items: ALL_STATUS_ITEMS })
       );
 
-      // Toggle off to get baseline count without hideCompletedItems
       act(() => {
         result.current.toggleHideCompletedItems();
       });
       const countWithout = result.current.activeFilterCount;
 
-      // Toggle back on
       act(() => {
         result.current.toggleHideCompletedItems();
       });
@@ -288,7 +279,6 @@ describe("useTableFilters — hideCompletedItems", () => {
         result.current.clearAllFilters();
       });
 
-      // All filters cleared — hideCompletedItems is false, no other filters active
       expect(result.current.activeFilterCount).toBe(0);
     });
   });
@@ -310,11 +300,8 @@ function seedFilters(
     favoritesOnly: false,
   };
   localStorage.setItem(
-    key,
-    JSON.stringify({
-      savedAt: Date.now(),
-      data: mergeDefaults ? { ...defaults, ...data } : data,
-    })
+    ownRecordKey(key),
+    JSON.stringify({ filters: mergeDefaults ? { ...defaults, ...data } : data })
   );
 }
 
@@ -329,7 +316,7 @@ describe("useTableFilters — persistence", () => {
     vi.useRealTimers();
   });
 
-  test("writes filters to localStorage when persistenceKey is provided", () => {
+  test("remembers filters in their record when persistenceKey is provided", () => {
     const { result } = renderHook(() =>
       useTableFilters({ items: [], persistenceKey: "test:filters" })
     );
@@ -338,11 +325,8 @@ describe("useTableFilters — persistence", () => {
       result.current.toggleStatus(DocumentStatus.Draft);
     });
 
-    const raw = localStorage.getItem("test:filters");
-    expect(raw).not.toBeNull();
-    const envelope = JSON.parse(raw!);
-    expect(envelope.data.statuses).toContain(DocumentStatus.Draft);
-    expect(typeof envelope.savedAt).toBe("number");
+    expect(storedFilters().statuses).toContain(DocumentStatus.Draft);
+    expect(localStorage.getItem("test:filters")).toBeNull();
   });
 
   test("restores filters from localStorage on mount", () => {
@@ -364,11 +348,10 @@ describe("useTableFilters — persistence", () => {
       result.current.clearAllFilters();
     });
 
-    const raw = localStorage.getItem("test:filters");
-    const envelope = JSON.parse(raw!);
-    expect(envelope.data.hideCompletedItems).toBe(false);
-    expect(envelope.data.statuses).toEqual([]);
-    expect(envelope.data.assigneeIds).toEqual([]);
+    const stored = storedFilters();
+    expect(stored.hideCompletedItems).toBe(false);
+    expect(stored.statuses).toEqual([]);
+    expect(stored.assigneeIds).toEqual([]);
   });
 
   test("defaults a version-skewed non-array status value on restore", () => {
@@ -618,11 +601,6 @@ describe("useTableFilters — favoritesOnly", () => {
 });
 
 describe("useTableFilters — document-only filters vs non-document rows", () => {
-  // Status, priority, and tag filters describe document fields. Branch rows
-  // carry GitHubPRState statuses and session rows carry free-form harness
-  // strings, so an active document filter must NOT exclude them — a status
-  // filter persisted from the Documents tab would otherwise blank the
-  // Branches tab entirely.
   const MIXED_ITEMS = [
     ITEM_DRAFT,
     ITEM_IN_PROGRESS,
@@ -658,8 +636,6 @@ describe("useTableFilters — document-only filters vs non-document rows", () =>
 
     const filtered = result.current.applyFilters(MIXED_ITEMS);
 
-    // Document fixtures carry Medium priority, so they are filtered out;
-    // branch/session rows (no user-set priority) pass through.
     expect(filtered).not.toContain(ITEM_DRAFT);
     expect(filtered).toContain(BRANCH_OPEN);
     expect(filtered).toContain(SESSION_ACTIVE);
@@ -694,23 +670,12 @@ describe("useTableFilters — document-only filters vs non-document rows", () =>
     const filtered = result.current.applyFilters(items);
 
     expect(filtered).toContain(ITEM_IN_PROGRESS);
-    // Non-document rows bypass the status clause but not hide-completed.
     expect(filtered).not.toContain(BRANCH_MERGED);
     expect(filtered).not.toContain(SESSION_COMPLETED);
   });
 });
 
 describe("useTableFilters — hide-completed terminal-session variants", () => {
-  // Hide-completed and the registry's status-icon mapping share one terminal
-  // definition (`isTerminalSessionStatus`).
-  //
-  // ISS-5592: that definition is now the CANONICAL fold, and this case asserted
-  // the substring behaviour that preceded it — `execution_failed` and
-  // `timeout_error` were hidden because they contain "fail"/"error". The
-  // expectation moved with the code. Hiding them was the anomaly: an
-  // unrecognised spelling folds to `active` and renders Active/Unknown on every
-  // other surface, so this filter alone was making finished-looking rows vanish
-  // from a table that had no other way to say why.
   test("keeps unrecognised session spellings visible, hides canonical terminals", () => {
     const failedVariant = makeSessionItem("s9", "execution_failed");
     const errorVariant = makeSessionItem("s10", "timeout_error");
@@ -725,8 +690,6 @@ describe("useTableFilters — hide-completed terminal-session variants", () => {
     expect(filtered).toContain(SESSION_ACTIVE);
     expect(filtered).toContain(failedVariant);
     expect(filtered).toContain(errorVariant);
-    // The canonical terminal is still hidden — this is a narrowing of what
-    // counts as terminal, not a removal of the filter.
     expect(filtered).not.toContain(canonicalError);
   });
 });
@@ -794,11 +757,6 @@ describe("useTableFilters — assignees, counts, and clearing", () => {
       ])
     );
     expect(result.current.statusCounts.get(DocumentStatus.Draft)).toBe(2);
-    // BEHAVIOUR CHANGE (ISS-9665): the unset row is COUNTED now instead of
-    // being skipped. The "No priority" facet option has to be able to say how
-    // many rows it would keep, like every other option in that menu; before,
-    // `priorityCounts` dropped a null priority on the floor. Whole-map equality
-    // so a counter that also double-counted the row under MEDIUM fails here.
     expect(result.current.priorityCounts).toEqual(
       new Map<string, number>([
         [Priority.High, 1],
@@ -830,14 +788,6 @@ describe("useTableFilters — assignees, counts, and clearing", () => {
     expect(result.current.isAnyFilterActive).toBe(false);
   });
 
-  // ISS-9444. `applyFilters` passes every NON-document row through untouched,
-  // so a facet count that included them described a population the filter never
-  // narrows. Seeded with rows that must be EXCLUDED from the count and yet
-  // survive the filter, because a count over only matching rows is trivially
-  // right. The mixed list is reachable through this hook's signature but not
-  // through either production caller today (`useProjectFilters` maps
-  // `DocumentRowData[]`), so this pins the contract rather than reproducing a
-  // shipped wrong number.
   test("counts priority only over the rows the priority filter decides", () => {
     const prioritized = makeFilterItem("doc-high", {
       priority: Priority.High,
@@ -847,8 +797,6 @@ describe("useTableFilters — assignees, counts, and clearing", () => {
 
     const { result } = renderHook(() => useTableFilters({ items: mixed }));
 
-    // Two documents, not four rows: the branch and the session carry no
-    // priority column at all, so neither is an artifact with "no priority".
     expect(result.current.priorityCounts).toEqual(
       new Map<string, number>([
         [Priority.High, 1],
@@ -856,9 +804,6 @@ describe("useTableFilters — assignees, counts, and clearing", () => {
       ])
     );
 
-    // ...and they are still returned, which is what makes the count's
-    // population different from the filter's OUTPUT and the reason it must be
-    // the filter's SUBJECT that is counted.
     act(() => result.current.togglePriority(Priority.High));
     expect(result.current.applyFilters(mixed)).toEqual([
       prioritized,
@@ -867,11 +812,6 @@ describe("useTableFilters — assignees, counts, and clearing", () => {
     ]);
   });
 
-  // Version skew, newer peer -> this client: a member this build does not know
-  // is its OWN facet value, never folded into "No priority". Folding it would
-  // state as fact that an artifact somebody deliberately prioritized carries
-  // none (`priorityLabel` keeps `PRIORITY_LABEL_UNKNOWN` reachable for exactly
-  // this reason).
   test("keeps an unrecognized priority distinct from no priority", () => {
     const unknown = makeFilterItem("doc-unknown", {
       priority: "CRITICAL" as Priority,
@@ -882,8 +822,6 @@ describe("useTableFilters — assignees, counts, and clearing", () => {
       useTableFilters({ items: [unknown, unset] })
     );
 
-    // Whole-map equality, so a fold of the unknown member onto the unset value
-    // fails here rather than merely inflating one bucket.
     expect(result.current.priorityCounts).toEqual(
       new Map<string, number>([
         ["CRITICAL", 1],
@@ -891,8 +829,6 @@ describe("useTableFilters — assignees, counts, and clearing", () => {
       ])
     );
 
-    // The filter agrees with the count: selecting a member the client DOES know
-    // excludes the unrecognized row rather than bucketing it somewhere.
     act(() => result.current.togglePriority(Priority.High));
     expect(result.current.applyFilters([unknown, unset])).toEqual([]);
   });
@@ -951,3 +887,9 @@ describe("useTableFilters — assignees, counts, and clearing", () => {
     expect(result.current.filters.date).toBeNull();
   });
 });
+
+function storedFilters(): TableFilters {
+  return JSON.parse(
+    localStorage.getItem("test:filters:remembered-view") ?? "{}"
+  ).filters;
+}

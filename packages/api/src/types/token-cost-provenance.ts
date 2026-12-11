@@ -4,7 +4,6 @@ import {
   containsNulCharacter,
 } from "./postgres-text.ts";
 
-/** Availability states for provider/source-record identity evidence. */
 export const TokenSourceIdentityAvailability = {
   Available: "available",
   Unavailable: "unavailable",
@@ -12,7 +11,6 @@ export const TokenSourceIdentityAvailability = {
 export type TokenSourceIdentityAvailability =
   (typeof TokenSourceIdentityAvailability)[keyof typeof TokenSourceIdentityAvailability];
 
-/** Truthful reasons why a producer cannot attach source-record identity. */
 export const TokenSourceIdentityUnavailableReason = {
   LegacyRecord: "legacy_record",
   UnsupportedSource: "unsupported_source",
@@ -23,7 +21,6 @@ export const TokenSourceIdentityUnavailableReason = {
 export type TokenSourceIdentityUnavailableReason =
   (typeof TokenSourceIdentityUnavailableReason)[keyof typeof TokenSourceIdentityUnavailableReason];
 
-/** Completeness states for a token event's cost evidence. */
 export const TokenCostCompleteness = {
   Complete: "complete",
   Partial: "partial",
@@ -32,7 +29,6 @@ export const TokenCostCompleteness = {
 export type TokenCostCompleteness =
   (typeof TokenCostCompleteness)[keyof typeof TokenCostCompleteness];
 
-/** Reasons carried by non-complete token-cost evidence. */
 export const TokenCostCompletenessReason = {
   LegacyRecord: "legacy_record",
   UnsupportedSource: "unsupported_source",
@@ -45,10 +41,6 @@ export const TokenCostCompletenessReason = {
 export type TokenCostCompletenessReason =
   (typeof TokenCostCompletenessReason)[keyof typeof TokenCostCompletenessReason];
 
-/**
- * Additive cost contributions, not alternative valuations of the same amount;
- * neither lane suppresses the other when a producer classifies both.
- */
 export const TokenCostBasis = {
   SubscriptionEquivalent: "subscription_equivalent",
   ApiEstimated: "api_estimated",
@@ -56,10 +48,8 @@ export const TokenCostBasis = {
 export type TokenCostBasis =
   (typeof TokenCostBasis)[keyof typeof TokenCostBasis];
 
-/** Maximum byte-adjacent text length accepted for internal transport ids. */
 export const TOKEN_EVENT_TRANSPORT_ID_MAX_LENGTH = 8192;
 
-/** Runtime schema for the stable internal identity, separate from provenance. */
 export const tokenEventTransportIdSchema = z
   .string()
   .min(1)
@@ -74,10 +64,9 @@ export const tokenEventTransportIdSchema = z
     message: "transport identity must not contain lone UTF-16 surrogates",
   });
 
-/** Maximum ordered source-record ids one available identity may carry. */
 export const TOKEN_SOURCE_IDENTITY_MAX_IDENTIFIERS = 64;
-const TOKEN_SOURCE_IDENTITY_MAX_SCHEME_LENGTH = 256;
-const TOKEN_SOURCE_IDENTITY_MAX_IDENTIFIER_LENGTH = 2048;
+export const TOKEN_SOURCE_IDENTITY_MAX_SCHEME_LENGTH = 256;
+export const TOKEN_SOURCE_IDENTITY_MAX_IDENTIFIER_LENGTH = 2048;
 const COST_SUM_EPSILON = 1e-12;
 
 const availableTokenSourceIdentitySchema = z
@@ -114,7 +103,6 @@ const unavailableTokenSourceIdentitySchema = z
   })
   .strict();
 
-/** Runtime schema for ordered source-record identity evidence. */
 export const tokenSourceIdentitySchema = z.discriminatedUnion("availability", [
   availableTokenSourceIdentitySchema,
   unavailableTokenSourceIdentitySchema,
@@ -123,7 +111,6 @@ export type TokenSourceIdentity = z.infer<typeof tokenSourceIdentitySchema>;
 
 const tokenCostSubtotalSchema = z.number().finite().nonnegative();
 
-/** Runtime schema for one additive cost-basis lane. */
 export const tokenCostLaneSchema = z
   .object({
     basis: z.enum(TokenCostBasis),
@@ -162,11 +149,6 @@ const unavailableTokenCostSummarySchema = z
   })
   .strict();
 
-/**
- * Runtime schema for cost completeness and additive basis lanes. Present lanes
- * are disjoint contributions that reconcile to the summary subtotal. A summary
- * without lanes has a proven subtotal but no finer producer-provided basis split.
- */
 export const tokenCostSummarySchema = z
   .discriminatedUnion("completeness", [
     completeTokenCostSummarySchema,
@@ -202,7 +184,6 @@ export const tokenCostSummarySchema = z
   });
 export type TokenCostSummary = z.infer<typeof tokenCostSummarySchema>;
 
-/** Additive provenance carried by token-event wire records when available. */
 export type TokenEventProvenanceFields = {
   sourceIdentity?: TokenSourceIdentity;
   costSummary?: TokenCostSummary;

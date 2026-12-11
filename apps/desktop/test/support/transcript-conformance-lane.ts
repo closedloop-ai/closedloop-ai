@@ -1,14 +1,3 @@
-/**
- * @file transcript-conformance-lane.ts
- * @description How the conformance suite DRIVES the transcript control plane.
- * That lane's Appendix A table stays in the suite, where a reviewer reads it
- * against the standard; this is only the machinery that turns one cell into an
- * observation.
- *
- * Split out under the 1,000-line ceiling (ISS-8614): the CELLS are the oracle
- * and stay transcribed beside the standard, the DRIVE is machinery.
- */
-
 import type { TranscriptSyncPlanRequest } from "@repo/api/src/types/desktop-transcripts";
 import {
   createDesktopTranscriptsClient,
@@ -48,26 +37,6 @@ function transcriptPlanRequest(): TranscriptSyncPlanRequest {
   };
 }
 
-/**
- * ISS-9420: drives the REAL `TranscriptDrainQueue`, so the class comes off what
- * `recordFailure` persisted rather than off a predicate this file evaluated.
- *
- * The read is the retry budget, and only it: `recordFailure` freezes
- * `retryCount` for a lane-wide failure and advances it for a row-attributable
- * one, which is Appendix A's decision rule ("charge nothing to the item") stated
- * as a write. Reading `laneStalledSince` as well would be the same `laneWide`
- * branch asserted twice — the trap the session lane's recorder documents.
- *
- * WHAT IS ACTUALLY DRIVEN is the client-error → `recordFailure` path: injected
- * response → the real client's throw → the real `processFile` catch → the real
- * `recordFailure` → the budget it persisted. It stops there in both directions.
- * `syncFile` is a test bridge that calls `syncPlan` on a hand-built plan
- * request, so the real `TranscriptSyncExecutor.syncFile` above it — egress gate,
- * `markUploading` claim, size cap, plan preparation, the upload itself — does
- * not run, and neither does the libSQL store beneath it (`fakeStore`). Those are
- * this lane's request-preparation and egress paths, and no cell here reaches
- * them.
- */
 export async function observeTranscriptLane(cell: Cell): Promise<Observation> {
   const client = createDesktopTranscriptsClient({
     fetch: () => Promise.resolve(failureResponse(cell)),

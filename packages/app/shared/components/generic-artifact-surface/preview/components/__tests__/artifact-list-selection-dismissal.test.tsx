@@ -2,6 +2,7 @@
 
 import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { PageUrlNavigation } from "../../../../../test-fixtures/page-url-navigation";
 import { genericArtifacts } from "../../fixtures";
 import { GenericArtifactListShell } from "../artifact-shells";
 
@@ -51,7 +52,8 @@ describe("generic artifact list selection dismissal", () => {
         onOpenArtifact={vi.fn()}
         showSummaryCards={false}
         variant="embedded"
-      />
+      />,
+      { wrapper: PageUrlNavigation }
     );
   });
 

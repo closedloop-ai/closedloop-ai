@@ -24,6 +24,7 @@ import {
   seedFeatureArtifactRow,
   seedScaledDocumentArtifactRow,
   seedSessionArtifactRow,
+  seedStorybookStoryArtifactRow,
   seedTemplateArtifactRow,
 } from "../fixtures/org-guard-mocks";
 import {
@@ -33,30 +34,10 @@ import {
   projectRow,
 } from "../fixtures/org-guard-rows";
 
-/*
- * The per-model "is this row seed-owned?" predicates, split from
- * non-empty-org-guard.test.ts (which owns conflict detection and was already
- * near the 500-line smell).
- *
- * What these predicates gate is NOT `--reset`: `seed.ts` short-circuits the
- * preflight to `Clean` without calling `detectOrgConflicts` when
- * `reset.requested` is true. They gate seeding INTO a non-empty org. A
- * `Conflicted` verdict makes `seed.ts` throw unless the operator sets
- * `SEED_FORCE_OVERWRITE=1`; a `SeedOwned` verdict silently allows the run as an
- * idempotent re-seed.
- *
- * The asymmetry matters. A false negative merely asks the operator for the
- * force flag. A false POSITIVE lets the seed upsert over real customer rows
- * with no flag and no prompt. So each test below takes an otherwise-seed-owned
- * org and makes exactly one row unrecognisable, asserting the guard drops to
- * Conflicted rather than SeedOwned.
- */
-
 async function detect(prisma: PrismaClient) {
   return await detectOrgConflicts(prisma, BASELINE_ORG_ID);
 }
 
-/** The seed-owned org, with one model's findMany swapped for `rows`. */
 async function withRows<M extends keyof SampledRows>(
   model: M,
   rows: SampledRows[M][],
@@ -80,8 +61,6 @@ describe("seed ownership — projects", () => {
   });
 
   it("REFUSES a project row with no slug", async () => {
-    // A slug-less project cannot be proven seed-created, so it must not be
-    // treated as safe to wipe.
     const result = await withRows("project", [
       { id: deterministicUuid("whatever"), slug: null },
     ]);
@@ -90,9 +69,6 @@ describe("seed ownership — projects", () => {
   });
 
   it("REFUSES a seed-looking slug whose id is not the derived one", async () => {
-    // The slug alone is not the proof — the id must equal the deterministic
-    // uuid the seed would have minted. A user-created project that happens to
-    // be named `platform-foundation` must not qualify.
     const result = await withRows("project", [
       {
         id: deterministicUuid("some-other-derivation"),
@@ -115,14 +91,6 @@ describe("seed ownership — projects", () => {
   });
 });
 
-/*
- * An artifact slug is customer-visible and customer-settable, so the slug alone
- * proves nothing: `seed-doc-<anything>` is a name any real row can carry. Only
- * the id proves ownership, because the seed derives every artifact id from a
- * fixed key via `deterministicUuid`. These cases therefore always pair a slug
- * with an id, and the counterexamples hold the slug seed-shaped while moving
- * the id — the exact false positive a prefix-only predicate would wave through.
- */
 describe("seed ownership — artifacts", () => {
   it.each([
     ["document", seedDocumentArtifactRow(DocumentStatus.DRAFT)],
@@ -136,13 +104,14 @@ describe("seed ownership — artifacts", () => {
     ["branch", seedBranchArtifactRow()],
     ["deployment", seedDeploymentArtifactRow()],
     ["session", seedSessionArtifactRow()],
+    ["slug-less storybook story", seedStorybookStoryArtifactRow()],
   ])("recognises the seed's own %s artifact", async (_label, row) => {
     const result = await withRows("artifact", [row]);
 
     expect(result.status).toBe(SeedOrgPreflightStatus.SeedOwned);
   });
 
-  it("REFUSES an artifact row with no slug", async () => {
+  it("REFUSES a slug-less artifact whose id is not the seed story's", async () => {
     const result = await withRows("artifact", [
       { id: deterministicUuid("a"), slug: null },
     ]);
@@ -159,10 +128,6 @@ describe("seed ownership — artifacts", () => {
   });
 
   it("REFUSES a seed-shaped slug whose id is not the derived one", async () => {
-    // The false positive this predicate exists to stop: a real customer row
-    // that happens to be named like a seed row. Same slug the seed would mint,
-    // foreign id — a prefix-only check would classify it SeedOwned and let the
-    // seed upsert over it without SEED_FORCE_OVERWRITE.
     const result = await withRows("artifact", [
       {
         ...seedDocumentArtifactRow(DocumentStatus.DRAFT),
@@ -174,8 +139,6 @@ describe("seed ownership — artifacts", () => {
   });
 
   it("REFUSES a customer artifact named seed-doc-anything", async () => {
-    // The reviewer's example, verbatim. It carries the seed prefix and no
-    // status maps to it, so the derivation cannot be satisfied by a real row.
     const result = await withRows("artifact", [
       { id: deterministicUuid("customer-doc"), slug: "seed-doc-anything" },
     ]);
@@ -192,13 +155,6 @@ describe("seed ownership — artifacts", () => {
   });
 });
 
-/*
- * The guard recovers an artifact's id key by inverting the seed's slug: it
- * re-substitutes `_` for the `-` the seed wrote. That inverse is only total
- * while no status or subtype value contains a literal `-`. Driving the real
- * enums here means a future member that breaks it fails this suite rather than
- * silently demoting a legitimately seeded org to Conflicted.
- */
 describe("seed ownership — artifact id derivation covers every enum member", () => {
   it.each(Object.values(DocumentStatus))(
     "recognises the seed document artifact for DocumentStatus.%s",
@@ -238,20 +194,6 @@ describe("seed ownership — artifact id derivation covers every enum member", (
       expect(result.status).toBe(SeedOrgPreflightStatus.SeedOwned);
     }
   );
-});
-
-// ISS-12435: the seed writes no loop, so a loop row that still carries a former
-// seed prompt is foreign like any other.
-describe("seed ownership: loops", () => {
-  it("REFUSES any loop row, whatever its prompt", async () => {
-    const prisma = buildSeedOwnedOrgMock();
-    prisma.loop.count.mockResolvedValue(1);
-
-    const result = await detect(prisma);
-
-    expect(result.status).toBe(SeedOrgPreflightStatus.Conflicted);
-    expect(result.conflicts).toContain("Loop (1 row)");
-  });
 });
 
 describe("seed ownership — comments", () => {
@@ -315,7 +257,6 @@ describe("seed ownership — custom fields", () => {
   });
 
   it("REFUSES a custom field with no name", async () => {
-    // `CustomField.name` is non-nullable; force the null the guard defends against.
     const field: SampledRows["customField"] = {
       id: deterministicUuid("f"),
       name: "",
@@ -330,9 +271,6 @@ describe("seed ownership — custom fields", () => {
 
 describe("seed ownership — row-count agreement", () => {
   it("REFUSES when the sample is shorter than the counted rows", async () => {
-    // Every predicate also requires rows.length === count. A sample that does
-    // not cover the whole population cannot prove the unsampled remainder is
-    // seed-owned, so the guard must fail closed rather than extrapolate.
     const result = await withRows(
       "customField",
       [{ id: deterministicUuid("f"), name: "Notes" }],
@@ -343,8 +281,6 @@ describe("seed ownership — row-count agreement", () => {
   });
 
   it("REFUSES when the artifact sample is shorter than the counted rows", async () => {
-    // Artifacts are the one model sampled with a `take` (SEED_OWNED_SAMPLE_LIMIT),
-    // so this is the model where an under-covering sample is actually reachable.
     const result = await withRows(
       "artifact",
       [seedDocumentArtifactRow(DocumentStatus.DRAFT)],
@@ -355,7 +291,6 @@ describe("seed ownership — row-count agreement", () => {
   });
 });
 
-/** The fields the guard selects from each sampled model. */
 type SampledRows = {
   project: Pick<Project, "id" | "slug">;
   artifact: Pick<Artifact, "id" | "slug">;

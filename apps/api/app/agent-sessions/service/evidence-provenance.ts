@@ -1,15 +1,8 @@
-/**
- * ISS-12552: session provenance read from operation evidence,
- * used by the Related Sessions reads and a document's Sessions tab while
- * `attribution-evidence-policy` is on. Each evidence row maps to its Related
- * Sessions kind through `evidenceProvenanceKind` (PRD-800 "Related
- * Sessions labels"). Participation from the branch and pull request lanes still
- * counts; any other link, whatever its slug-lane relation, is mention-only and
- * never qualifies (PRD-800 "Links without evidence").
- */
-
 import { ArtifactType } from "@repo/api/src/types/artifact";
-import type { AttributionRelationshipKind } from "@repo/api/src/types/attribution-evidence";
+import {
+  type AttributionRelationshipKind,
+  OperationSource,
+} from "@repo/api/src/types/attribution-evidence";
 import {
   EVIDENCE_TO_PROVENANCE_KIND,
   evidenceProvenanceKind,
@@ -33,12 +26,6 @@ import {
   targetedSessionProvenancePage,
 } from "./provenance-eligibility";
 
-/**
- * The evidence and participation naming one of the targets in an eligible
- * kind. Evidence is read as one row per target, session and relationship,
- * dated by its newest row, so a session's many tool calls on one artifact are
- * folded in the query rather than in memory.
- */
 export async function readEvidenceProvenanceContributions(params: {
   organizationId: string;
   artifactIds: readonly string[];
@@ -69,6 +56,7 @@ export async function readEvidenceProvenanceContributions(params: {
             WHERE organization_id = ${params.organizationId}::uuid
               AND target_artifact_id = ANY(${targetIds}::uuid[])
               AND relationship_kind = ANY(${relationshipKinds}::text[])
+              AND ${receiptBoundEvidenceSql()}
             GROUP BY target_artifact_id, agent_session_id, relationship_kind
           `
         ),
@@ -125,10 +113,6 @@ export async function readEvidenceProvenanceContributions(params: {
   ];
 }
 
-/**
- * Every link `branchLaneParticipationKind` can admit, and none of the slug-lane
- * mentions it always drops, so a widely mentioned target never loads them.
- */
 export function branchLaneLinkWhere(): Prisma.ArtifactLinkWhereInput {
   return {
     OR: [
@@ -156,7 +140,6 @@ export function branchLaneLinkWhere(): Prisma.ArtifactLinkWhereInput {
   };
 }
 
-/** The evidence relationships whose Related Sessions kind is one of `kinds`. */
 function evidenceKindsFor(
   kinds: readonly ProvenanceRelationshipKind[]
 ): AttributionRelationshipKind[] {
@@ -165,11 +148,6 @@ function evidenceKindsFor(
   );
 }
 
-/**
- * One row per target and session: the strongest eligible kind the session
- * holds on the target (PLN-2191 UI plan, "labeled by strongest class"), dated
- * by its newest eligible row so ordering still follows recency.
- */
 export function strongestContributionsBySession(
   rows: readonly TargetedSessionProvenanceContribution[],
   eligibleKinds: readonly ProvenanceRelationshipKind[]
@@ -201,22 +179,12 @@ export function strongestContributionsBySession(
   return [...held.values()];
 }
 
-/**
- * The flag-on Related Sessions page for several targets: each session's
- * strongest eligible kind per target, dated by its newest eligible row, newest
- * first with ties broken by session id, at most `limit` per target, with each
- * target's total. Filtered, folded, ranked and counted in one statement so a
- * widely touched target never loads its whole population (apps/api/AGENTS.md,
- * "Do not materialize a platform-wide workload to emit a bounded top-N").
- */
 export async function readLatestEvidenceProvenanceContributionsForTargets(params: {
   organizationId: string;
   artifactIds: readonly string[];
   kinds: readonly ProvenanceRelationshipKind[];
   limit: number;
-  /** Only these sessions, as the legacy Related Sessions read narrows. */
   sessionArtifactIds?: readonly string[];
-  /** Only sessions whose name, slug or id contains this, as the legacy read. */
   sessionSearch?: string;
 }): Promise<TargetedSessionProvenancePage> {
   const { organizationId } = params;
@@ -232,7 +200,8 @@ export async function readLatestEvidenceProvenanceContributionsForTargets(params
     (db) => db.$queryRaw<TargetedSessionProvenancePageRow[]>`
       WITH eligible AS (
         SELECT contribution."targetId",
-          contribution."sessionArtifactId",
+          -- ISS-12817 (PLN-2251 M5): a session's copies are one logical session.
+          COALESCE(logical.canonical_copy_id, contribution."sessionArtifactId") AS "sessionArtifactId",
           array_position(${kindsByStrength}::text[], contribution.kind) AS strength,
           contribution."occurredAt"
         FROM (${eligibleEvidenceContributionsSql({
@@ -244,6 +213,8 @@ export async function readLatestEvidenceProvenanceContributionsForTargets(params
             ? {}
             : { sessionArtifactIds: params.sessionArtifactIds }),
         })}) contribution
+        LEFT JOIN session_detail logical
+          ON logical.artifact_id = contribution."sessionArtifactId"
         WHERE (
             ${params.sessionSearch === undefined}
             OR EXISTS (
@@ -289,20 +260,10 @@ export async function readLatestEvidenceProvenanceContributionsForTargets(params
   return targetedSessionProvenancePage(rows);
 }
 
-/**
- * ISS-12552: the flag-on Related Sessions population as one SELECT of
- * `"targetId"`, `"sessionArtifactId"`, `kind` and `"occurredAt"`: evidence
- * rows in an eligible relationship plus branch and pull request lane
- * participation, each already one of `kinds`. Shared by the Related Sessions
- * page read and the project board's related sessions filter, so the board
- * keeps a card by the same evidence the cell counts (ISS-12929).
- */
 export function eligibleEvidenceContributionsSql(input: {
   organizationId: string;
   kinds: readonly ProvenanceRelationshipKind[];
-  /** A predicate over a target id column naming the targets. */
   targetSql: (column: Prisma.Sql) => Prisma.Sql;
-  /** Only these sessions; every session when absent. */
   sessionArtifactIds?: readonly string[];
 }): Prisma.Sql {
   const { organizationId } = input;
@@ -323,6 +284,7 @@ export function eligibleEvidenceContributionsSql(input: {
       WHERE organization_id = ${organizationId}::uuid
         AND ${input.targetSql(Prisma.sql`target_artifact_id`)}
         AND relationship_kind = ANY(${relationshipKinds}::text[])
+        AND ${receiptBoundEvidenceSql()}
         AND ${sessionFilter(Prisma.sql`agent_session_id`)}
       UNION ALL
       SELECT al.target_id AS "targetId",
@@ -347,4 +309,8 @@ export function eligibleEvidenceContributionsSql(input: {
         AND ${sessionFilter(Prisma.sql`al.source_id`)}
     ) contribution
     WHERE contribution.kind = ANY(${kinds}::text[])`;
+}
+
+export function receiptBoundEvidenceSql(): Prisma.Sql {
+  return Prisma.sql`(receipt_id IS NOT NULL OR source = ${OperationSource.Repository})`;
 }

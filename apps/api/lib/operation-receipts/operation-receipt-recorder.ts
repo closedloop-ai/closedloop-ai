@@ -25,77 +25,39 @@ import {
 import {
   type OperationReceiptWrite,
   recordOperationReceipt,
+  recordOperationReceipts,
   recordRejectedOperationReceipt,
 } from "./operation-receipt-writer";
 
-/** Logged when a post-commit receipt cannot be stored. */
 export const OPERATION_RECEIPT_WRITE_FAILED_EVENT =
   "operation_receipt_write_failed" as const;
 
-/**
- * Logged when binding a committed receipt to its waiting claim fails. The
- * session's next sync, or the backfill, runs the same reconciliation.
- */
 export const OPERATION_RECEIPT_BIND_FAILED_EVENT =
   "operation_receipt_bind_failed" as const;
 
-/**
- * ISS-12552: one write's receipt, recorded from inside the service's own
- * transaction and handed back to the route for its response.
- *
- * A route builds one per request and passes `record` into the service's
- * existing in-transaction callback (for example `RecordCreatedArtifact`), so
- * the receipt commits with the write and never with a write that rolled back.
- */
 export type OperationReceiptRecorder = {
   record: (
     tx: TransactionClient,
     write: OperationReceiptWrite
   ) => Promise<void>;
-  /**
-   * For a no-op whose write transaction rolled back, such as re-applying a
-   * tag the artifact already has: the receipt gets its own short one.
-   */
+  recordMany: (
+    tx: TransactionClient,
+    writes: readonly OperationReceiptWrite[]
+  ) => Promise<void>;
   recordStandalone: (write: OperationReceiptWrite) => Promise<void>;
   rejected: (
     operationKind: OperationKind,
-    targetArtifactId?: string
+    targetArtifactId?: string,
+    statusCode?: number
   ) => Promise<void>;
-  /**
-   * After the write committed: bind each receipt the request recorded to a
-   * claim a session already synced while waiting on it.
-   * Never throws.
-   */
   settle: () => Promise<void>;
-  /**
-   * `record` when this request records its write, otherwise undefined. Hand
-   * the result to a service's record parameter: given undefined, the service
-   * runs its write exactly as it did before receipts (`writeInShape` in
-   * `record-write-in-transaction.ts`), which is how a session caller and an
-   * API-key caller with the flag off keep main's behavior.
-   */
   whenRecording: <T>(
     record: RecordWriteInTransaction<T>
   ) => RecordWriteInTransaction<T> | undefined;
-  /** The receipt for the response; undefined when the request gets none. */
   readonly receipt: OperationReceipt | undefined;
-  /**
-   * True when this request gets a receipt at all (an API-key write with the
-   * flag on). Only a receipt helper may read it, to return early before
-   * building receipts; a service or route must never pick a write's shape
-   * from it. A write's shape follows from the record it is handed
-   * ({@link OperationReceiptRecorder.whenRecording}).
-   */
   readonly active: boolean;
 };
 
-/**
- * ISS-12552 (PRD-800 "Rollout"): with `attribution-evidence-policy` off
- * for the caller's organization, every route gets the inactive recorder, so no
- * receipt, rejected receipt or late bind is written and no response carries
- * one. The flag is read here, before the route opens its write transaction,
- * and only for a request that would get a receipt at all.
- */
 export async function createOperationReceiptRecorder(
   context: AuthContext,
   request: Request,
@@ -122,9 +84,6 @@ export function createRecorderForRequest(
   receiptRequest: OperationReceiptRequest | null
 ): OperationReceiptRecorder {
   let receipt: OperationReceipt | undefined;
-  // ISS-12552: every receipt this request recorded, in order. A batch records
-  // one per artifact, and each one needs its own late bind; `receipt` keeps
-  // only the last, for the response.
   const recorded: OperationReceipt[] = [];
   const remember = (written: OperationReceipt | null) => {
     receipt = written ?? undefined;
@@ -142,13 +101,19 @@ export function createRecorderForRequest(
         })
       );
     },
+    async recordMany(tx, writes) {
+      for (const written of await recordOperationReceipts({
+        tx,
+        request: receiptRequest,
+        writes,
+      })) {
+        remember(written);
+      }
+    },
     async recordStandalone(write) {
       if (!receiptRequest) {
         return;
       }
-      // Fail-open: the write already committed, so a receipt that cannot be
-      // stored must not fail it. The transcript claim then stays unresolved,
-      // which never produces a wrong classification.
       try {
         remember(
           await withDb.tx((tx) =>
@@ -174,20 +139,19 @@ export function createRecorderForRequest(
         }
       }
     },
-    async rejected(operationKind, targetArtifactId) {
-      // Fail-open, as recordStandalone: the caller's own refusal is the
-      // response, so a rejected receipt that cannot be stored never turns it
-      // into a 500.
+    async rejected(operationKind, targetArtifactId, statusCode) {
       try {
         await recordRejectedOperationReceipt({
           request: receiptRequest,
           operationKind,
           targetArtifactId,
+          statusCode,
         });
       } catch (error) {
         log.warn(OPERATION_RECEIPT_WRITE_FAILED_EVENT, {
           operationKind,
           targetArtifactId,
+          statusCode,
           error: error instanceof Error ? error.message : String(error),
         });
       }
@@ -200,7 +164,6 @@ export function createRecorderForRequest(
   };
 }
 
-/** The response with the receipt attached only when one was recorded. */
 export function withOperationReceipt<T extends object>(
   body: T,
   recorder: OperationReceiptRecorder
@@ -210,11 +173,6 @@ export function withOperationReceipt<T extends object>(
     : body;
 }
 
-/**
- * Record a rejected receipt when the route answered 4xx: the request was
- * refused, so no write happened. Skipped when the request already holds a
- * receipt, so a write that committed is never also called rejected.
- */
 export async function recordRejectionForClientError(
   response: Response,
   recorder: OperationReceiptRecorder,
@@ -225,15 +183,10 @@ export async function recordRejectionForClientError(
     return;
   }
   if (response.status >= 400 && response.status < 500) {
-    await recorder.rejected(operationKind, targetArtifactId);
+    await recorder.rejected(operationKind, targetArtifactId, response.status);
   }
 }
 
-/**
- * Wrap a write route handler so it gets a receipt recorder and a 4xx answer
- * records a rejected receipt. The handler records its own success receipt at
- * the point the write commits.
- */
 export function withOperationReceipts<TResponse, TRoute extends string>(
   operationKind: OperationKind,
   handler: (
@@ -261,12 +214,6 @@ export function withOperationReceipts<TResponse, TRoute extends string>(
     });
 }
 
-/**
- * ISS-12552: a receipt with no call id and no fingerprint skips the late
- * bind. Nothing can match them: shell and script claims bind by printed
- * operation id at reconcile, and those claims always sync after the receipt
- * exists.
- */
 function canBindAwaitingClaim(request: OperationReceiptRequest): boolean {
   return (
     request.clientCallId !== undefined ||
@@ -274,7 +221,6 @@ function canBindAwaitingClaim(request: OperationReceiptRequest): boolean {
   );
 }
 
-/** One late bind; a failure is logged and never fails the committed write. */
 async function bindReceipt(
   receiptId: string,
   organizationId: string

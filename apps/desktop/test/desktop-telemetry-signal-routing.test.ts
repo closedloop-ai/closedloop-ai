@@ -1,20 +1,3 @@
-/**
- * ISS-8015 — the desktop telemetry WIRE contract.
- *
- * Five tickets shipped DONE with instrumentation that reached nothing, and every
- * one of their suites was green, because each asserted that its emitter had been
- * called. This suite asserts the other end: it drives the real runtime over the
- * real relay exporters and reads the OTLP bytes that were actually handed to the
- * transport — past `AppTelemetrySchema.parse`, past the SDK processors, past
- * `ProtobufLogsSerializer`. A `.strict()` rejection, a builder that stops
- * attaching a key, or an emitter that silently swallows its record all turn this
- * red; none of them turn a "was the emitter called" assertion red.
- *
- * It also pins each record to the index `DesktopTelemetrySignalRouting` declares.
- * That is the second half of the same defect: `sync.batch` is a span while the
- * panels asking about it queried logs, which no per-emitter test could see
- * because no per-emitter test knew there was a choice.
- */
 import assert from "node:assert/strict";
 import {
   AuthOutcome,
@@ -78,22 +61,17 @@ import {
 import { SourceTimeoutStage } from "../src/shared/ingest-quarantine-contract.js";
 import { createTrackedRuntimeFactory } from "./app-otel-runtime-test-helpers.js";
 
-/** A valid v4 `sync.batch_id`; the contract pattern rejects anything else. */
 const BATCH_ID = "0189d4c4-1b2a-4c3d-8e4f-5a6b7c8d9e0f";
 
-/** The emitter whose one method folds every `ImportHealthEvent` branch. */
 const IMPORT_HEALTH_EMITTER = "emitImportHealthEvent";
 
 type CapturedExport = { signal: KeylessTelemetrySignal; body: Uint8Array };
 
 type WireCase = {
   record: DesktopTelemetryRecord;
-  /** Test name when one record kind needs several cases; defaults to `record`. */
   label?: string;
-  /** The log-record or span name the emitter puts on the wire. */
   wireName: string;
   emit: (runtime: DesktopOtelRuntime) => void;
-  /** Attribute keys that must survive to the OTLP payload. */
   attributes: readonly string[];
 };
 
@@ -112,8 +90,6 @@ const CASES: readonly WireCase[] = [
     ],
   },
   {
-    // The other half of the split the routing table exists to state: the same
-    // attribute family, on the other index.
     record: DesktopTelemetryRecord.AppLifecycleTransition,
     wireName: "app.lifecycle",
     emit: (runtime) =>
@@ -136,15 +112,7 @@ const CASES: readonly WireCase[] = [
       runtime.emitAppExceptionEvent({
         error: new TypeError("probe"),
         origin: AppExceptionOrigin.Main,
-        // ISS-8907: the boot path is the only producer that sets a kind, and
-        // this is the emitter it uses. A value outside the closed set cannot
-        // reach the key check below either — `AppTelemetrySchema` is `.strict()`
-        // and its `z.enum` rejection drops the whole record, not the attribute.
         bootFailureKind: AppBootFailureKind.ModuleResolution,
-        // ISS-9259: the second axis rides the same emitter, so it needs the same
-        // wire proof — `AppTelemetrySchema` is `.strict()`, and an attribute the
-        // boundary schema does not know drops the whole record rather than the
-        // field.
         bootFailureOutcome: AppBootFailureOutcome.Failed,
       }),
     attributes: [
@@ -155,11 +123,6 @@ const CASES: readonly WireCase[] = [
     ],
   },
   {
-    // whitlockk review: this emitter shares its record kind with the one above, so
-    // record-level coverage left it undriven — a regression confined to the
-    // pre-init guard on THIS method stayed green. It is a distinct path: the
-    // caller sanitized at capture (the process bridge, which runs before the
-    // runtime starts), so nothing re-sanitizes here.
     record: DesktopTelemetryRecord.AppException,
     label: "app.exception (sanitized at capture)",
     wireName: "exception",
@@ -193,8 +156,6 @@ const CASES: readonly WireCase[] = [
     ],
   },
   {
-    // Written by `instrumentIpcPerf` through the global logger, not by a
-    // runtime method, so this case ignores the runtime it is handed.
     record: DesktopTelemetryRecord.DeadEndRate,
     label: "dead_end.rate (IPC call)",
     wireName: DeadEndRateRecordName,
@@ -202,8 +163,6 @@ const CASES: readonly WireCase[] = [
     attributes: [TelemetryAttribute.IpcOperation],
   },
   {
-    // Direct, because through the runtime the `dead_end.treatment` record in
-    // the same export carries `dead_end.phase` too and would satisfy the check.
     record: DesktopTelemetryRecord.DeadEndRate,
     label: "dead_end.rate (dead end)",
     wireName: DeadEndRateRecordName,
@@ -211,8 +170,6 @@ const CASES: readonly WireCase[] = [
     attributes: [TelemetryAttribute.DeadEndPhase],
   },
   {
-    // The production path: the dead-end recorder writes the rate record ahead
-    // of its cap, not the runtime's `emitDeadEndEvent`.
     record: DesktopTelemetryRecord.DeadEndRate,
     label: "dead_end.rate (from the dead-end recorder)",
     wireName: DeadEndRateRecordName,
@@ -228,8 +185,6 @@ const CASES: readonly WireCase[] = [
     attributes: [],
   },
   {
-    // ISS-6338 / ISS-7220 / ISS-7248: every attribute below rides this ONE
-    // span, so a `.strict()` rejection takes all five of them at once.
     record: DesktopTelemetryRecord.SyncBatch,
     wireName: "sync.batch",
     emit: (runtime) =>
@@ -255,10 +210,6 @@ const CASES: readonly WireCase[] = [
     ],
   },
   {
-    // One case per `ImportHealthEvent` branch: `buildImportHealthRecord` is an
-    // eight-way fold and only the branch a case drives can lose an attribute
-    // detectably. "Every ImportHealthEvent branch has a wire case" below is
-    // what keeps that one-per-branch claim true as the fold grows.
     record: DesktopTelemetryRecord.ImportHealth,
     label: "import.health (pass)",
     wireName: "import.health",
@@ -347,9 +298,6 @@ const CASES: readonly WireCase[] = [
     ],
   },
   {
-    // ISS-8600. The three occurrence branches carry no count of their own, so
-    // `harness.name` is the whole dimension a monitor groups by and losing it
-    // would leave three records nobody can attribute to a harness.
     record: DesktopTelemetryRecord.ImportHealth,
     label: "import.watch_lost",
     wireName: "import.watch_lost",
@@ -407,7 +355,6 @@ const CASES: readonly WireCase[] = [
     ],
   },
   {
-    // ISS-12421: rides the de-identified request like the auth failure below.
     record: DesktopTelemetryRecord.OnboardingDiscard,
     wireName: ONBOARDING_DISCARD_EVENT_NAME,
     emit: (runtime) =>
@@ -428,7 +375,6 @@ const CASES: readonly WireCase[] = [
     ],
   },
   {
-    // ISS-7247 plus ISS-7225's `update.current_version_age_days`.
     record: DesktopTelemetryRecord.UpdateLifecycle,
     wireName: "update.lifecycle",
     emit: (runtime) =>
@@ -473,8 +419,6 @@ const CASES: readonly WireCase[] = [
     ],
   },
   {
-    // Ships under a de-identified Resource in its OWN request, which is still a
-    // `logs` export — the split is by resource identity, not by signal.
     record: DesktopTelemetryRecord.AuthFailure,
     wireName: "auth.failure",
     emit: (runtime) =>
@@ -485,8 +429,6 @@ const CASES: readonly WireCase[] = [
     attributes: [TelemetryAttribute.AuthOutcome, TelemetryAttribute.AuthReason],
   },
   {
-    // ISS-11347: the span the collector's PostHog leg routes on. Every key
-    // below rides one `.strict()` parse, so a rejection takes all of them.
     record: DesktopTelemetryRecord.GenAiRequest,
     wireName: GenAiOperationName.Chat,
     emit: (runtime) =>
@@ -514,28 +456,18 @@ const CASES: readonly WireCase[] = [
 const { createTestRuntime, resetTrackedRuntime } =
   createTrackedRuntimeFactory();
 
-// The shared teardown, not a local shutdown: it also clears the OTel global
-// providers, without which the SECOND runtime in this file emits into the first
-// one's shut-down pipeline and every case after the first reports nothing.
 afterEach(resetTrackedRuntime);
 
-/** A started runtime whose relay exports land in `captured`. */
 async function startCapturingRuntime(
   captured: CapturedExport[]
 ): Promise<DesktopOtelRuntime> {
   const runtime = createTestRuntime({
     appVersion: "1.2.3",
     isPackaged: true,
-    // Long enough that the periodic reader never fires on its own; the only
-    // metric export is the one `flush()` forces.
     metricExportIntervalMs: 600_000,
     telemetryTransport: {
-      start() {
-        // The keyless handshake is the transport's business, not this suite's.
-      },
-      stop() {
-        // Teardown runs through `resetTrackedRuntime`.
-      },
+      start() {},
+      stop() {},
       flush: () => Promise.resolve(),
       export: (signal, body) => {
         captured.push({ signal, body });
@@ -556,10 +488,6 @@ for (const wireCase of CASES) {
     await runtime.flush();
 
     const expectedSignal = DesktopTelemetrySignalRouting[wireCase.record];
-    // Scoped to the declared signal on purpose: `sync.batch.count` carries
-    // `sync.lane` and `sync.outcome` on the METRICS export, so a search across
-    // every body would report the span's attributes present after the span
-    // itself had been dropped whole.
     const payloads = captured
       .filter((entry) => entry.signal === expectedSignal)
       .map((entry) => Buffer.from(entry.body));
@@ -578,10 +506,6 @@ for (const wireCase of CASES) {
       `no ${expectedSignal} export carried "${wireCase.wireName}"`
     );
     for (const attribute of wireCase.attributes) {
-      // COUNT, not `includes`. `dead_end.treatment` is both the record name and
-      // an attribute key, so a presence check on it passes on the name alone —
-      // verified by deleting the attribute from `buildDeadEndRecord`, which left
-      // this suite green until the count went in.
       const namesakeOccurrences = attribute === wireCase.wireName ? 1 : 0;
       assert.ok(
         countOccurrences(carrier, attribute) > namesakeOccurrences,
@@ -591,7 +515,6 @@ for (const wireCase of CASES) {
   });
 }
 
-/** Non-overlapping occurrences of `needle`'s UTF-8 bytes in `payload`. */
 function countOccurrences(payload: Buffer, needle: string): number {
   let count = 0;
   let from = 0;
@@ -605,9 +528,6 @@ function countOccurrences(payload: Buffer, needle: string): number {
 }
 
 test("every declared record kind has a wire case", () => {
-  // Without this, adding a record kind to the routing table costs nothing and
-  // the new record's attributes go unproven — the shape that let five families
-  // ship unverified in the first place.
   const covered = new Set(CASES.map((wireCase) => wireCase.record));
   covered.add(DesktopTelemetryRecord.SyncBatchCount);
   const uncovered = Object.values(DesktopTelemetryRecord).filter(
@@ -618,11 +538,6 @@ test("every declared record kind has a wire case", () => {
 });
 
 test("every emitter method has a wire case", () => {
-  // whitlockk review: the check above is per RECORD KIND, and two emitters share
-  // `AppException`, so one case satisfied both and left the other undriven.
-  // Which emitter a case drives is OBSERVED rather than annotated — each case's
-  // `emit` runs against a recording stand-in — so a case cannot claim an
-  // emitter it does not call, and a new case needs no bookkeeping.
   const driven = new Set<string>();
   const recorder = new Proxy(
     {},
@@ -648,13 +563,6 @@ test("every emitter method has a wire case", () => {
 });
 
 test("every ImportHealthEvent branch has a wire case", () => {
-  // ISS-8600 review: the two guards above are per RECORD KIND and per EMITTER,
-  // and ONE of each covers every `import.event` branch -- so three branches
-  // were added to the fold with both guards still green and no case driving
-  // them. This is the same guard at the granularity that can see them.
-  //
-  // Which branch a case drives is OBSERVED, not annotated: a case cannot claim
-  // a branch it does not emit, and a new case needs no bookkeeping.
   const driven = new Set<string>();
   const recorder = new Proxy(
     {},
@@ -683,9 +591,6 @@ test("sync.batch.count reaches the metrics index even when the span does not", a
   const captured: CapturedExport[] = [];
   const runtime = await startCapturingRuntime(captured);
 
-  // A batch id the contract's UUID pattern rejects: `SyncTelemetrySchema` is
-  // `.strict()`, so the whole span is dropped. ISS-7497 put the counter ahead of
-  // that parse for exactly this case, and this is what proves it stayed there.
   runtime.emitSyncBatchEvent({
     outcome: SyncOutcome.Failure,
     lane: SyncLane.SessionMetadata,

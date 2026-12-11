@@ -1,13 +1,3 @@
-/**
- * ISS-4437 — integration proof that the REAL FEA-3857 migration SQL, with
- * CONCURRENTLY stripped, actually builds valid indexes against a real Postgres
- * preview schema (the unit tests mock the client; only a real DB proves the DDL
- * executes and the UNIQUE index is genuinely unique). Also proves idempotency and
- * that no `CREATE INDEX CONCURRENTLY` reaches the server. Skips when DATABASE_URL
- * is unset. Uses an isolated `preview_*` schema it creates and drops — never
- * touches `public` or `_prisma_migrations`.
- */
-
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -16,7 +6,6 @@ import { plainBuildPreviewConcurrentIndexes } from "../../scripts/preview-plain-
 
 const DATABASE_URL = process.env.DATABASE_URL;
 const TEST_SCHEMA = "preview_iss4437_plain_index_it";
-// NOT `preview_`-prefixed → treated as a non-preview (public-like) schema.
 const PUBLIC_LIKE_SCHEMA = "iss4437_public_path_it";
 const FEA3857_MIGRATION_NAME =
   "20260723030001_fea3857_search_document_concurrent_indexes";
@@ -32,8 +21,6 @@ const CONCURRENTLY_RE = /concurrently/i;
 const SQL_LINE_COMMENT_G = /--[^\n]*/g;
 const SQL_BLOCK_COMMENT_G = /\/\*[\s\S]*?\*\//g;
 
-// The REAL FEA-3857 concurrent-index migration, read verbatim — the public path
-// must still run these CONCURRENTLY (unchanged).
 const FEA3857_MIGRATION_SQL = readFileSync(
   join(
     import.meta.dirname,
@@ -54,9 +41,6 @@ function requireUrl(): string {
   return DATABASE_URL;
 }
 
-// Minimal `search_document` table matching the columns the FEA-3857 indexes
-// reference (the real projection migration creates the full table; the plain-
-// index builder only needs these columns to exist).
 const CREATE_TABLE_SQL = (schema: string) =>
   `CREATE TABLE ${quoteIdentifier(schema)}."search_document" (
      "organization_id" text NOT NULL,
@@ -126,9 +110,6 @@ describe.skipIf(!DATABASE_URL)(
         [...EXPECTED_INDEXES].sort()
       );
 
-      // The correctness index is genuinely UNIQUE, and NO index def is CONCURRENTLY
-      // (pg_indexes never reports CONCURRENTLY, but assert the unique constraint
-      // that the runtime ON CONFLICT depends on landed).
       const unique = rows.find((r) => r.indexname === UNIQUE_INDEX);
       expect(unique?.indexdef).toMatch(CREATE_UNIQUE_INDEX_RE);
     });
@@ -199,7 +180,6 @@ describe.skipIf(!DATABASE_URL)(
         .split(";")
         .map((s) => s.trim())
         .filter((s) => s.length > 0);
-      // The migration file is unchanged — every executable statement is CONCURRENTLY.
       expect(statements.length).toBe(EXPECTED_INDEXES.length);
       for (const stmt of statements) {
         expect(stmt).toMatch(CONCURRENTLY_RE);
@@ -210,7 +190,6 @@ describe.skipIf(!DATABASE_URL)(
         await client.query(
           `SET search_path TO ${quoteIdentifier(PUBLIC_LIKE_SCHEMA)}`
         );
-        // CONCURRENTLY cannot run in a transaction; pg.Client autocommits each.
         for (const stmt of statements) {
           await client.query(stmt);
         }

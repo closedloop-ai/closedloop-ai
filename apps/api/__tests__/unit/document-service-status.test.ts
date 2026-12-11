@@ -1,27 +1,14 @@
-/**
- * Unit tests for documentService.update status-validation logic.
- *
- * Documents (PRD/IMPLEMENTATION_PLAN/TEMPLATE) and Features share the same
- * Artifact.status column but carry disjoint status vocabularies (PRD-495).
- * The update path enforces the correct subset after loading the artifact's
- * subtype from the DB. These tests verify that cross-vocabulary statuses
- * are rejected and valid ones pass.
- */
-
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mockWithDbCall } from "../utils/db-helpers";
 
-// --- Mocks (must come before imports) ---
-
-// Spreads the real module so Prisma enum consts (`ArtifactType`, reached at
-// import time by the custom-field values service in this graph) stay available.
-// `withDb` and the `Prisma.JsonNull` sentinel stay stubbed on top so this suite
-// keeps asserting against the sentinel it controls, with no live DB.
-vi.mock("@repo/database", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  withDb: Object.assign(vi.fn(), { tx: vi.fn() }),
-  Prisma: { JsonNull: "DbNull" },
-}));
+vi.mock("@repo/database", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return {
+    ...actual,
+    withDb: Object.assign(vi.fn(), { tx: vi.fn() }),
+    Prisma: { ...(actual.Prisma as object), JsonNull: "DbNull" },
+  };
+});
 
 vi.mock("@repo/observability/log", () => ({
   log: {
@@ -33,8 +20,6 @@ vi.mock("@repo/observability/log", () => ({
   scheduleLogFlush: vi.fn(),
 }));
 
-// --- Imports (after mocks) ---
-
 import {
   DocumentStatus,
   DocumentType,
@@ -45,7 +30,6 @@ import { documentService } from "@/app/documents/document-service";
 const ORG_ID = "org-1";
 const ARTIFACT_ID = "artifact-uuid-1";
 
-/** Minimal artifact row that satisfies toDocument(). */
 function makeMockArtifact(subtype: string, status: string) {
   return {
     id: ARTIFACT_ID,

@@ -20,9 +20,6 @@ vi.mock("@repo/app/onboarding/hooks/use-onboarding", () => ({
   useOnboardingStatus: () => ({ data: mocks.status }),
   useDismissChecklist: () => ({ mutate: mocks.dismiss }),
 }));
-// A published platform, so the platform-honest desktop-row rewrite is a no-op
-// and this suite stays about href transformation. The rewrite used to be gated
-// and this file ran with the gate closed; it is unconditional now.
 vi.mock("@repo/app/onboarding/hooks/use-detected-desktop-os", () => ({
   useDetectedDesktopOs: () => "mac",
 }));
@@ -31,9 +28,6 @@ vi.mock("@repo/navigation/link", () => ({
     <a href={href}>{children}</a>
   ),
 }));
-// The org slug drives the shared `useOrgPath` shim in vitest.setup.ts, which
-// mirrors the web adapter — so this suite exercises the real port wiring rather
-// than a bespoke builder of its own.
 vi.mock("next/navigation", () => ({
   useParams: () => ({ orgSlug: ORG_SLUG }),
 }));
@@ -68,12 +62,6 @@ function anchorFor(label: string): HTMLAnchorElement {
   return row as HTMLAnchorElement;
 }
 
-/**
- * ISS-7089: the API hands the checklist ORG-RELATIVE hrefs. Rendering one
- * straight into the anchor made the click land on the proxy's missing-org-prefix
- * redirect, and a redirect cannot carry a URL fragment — the browser never sends
- * one — so the members deep link arrived as a bare Organization tab.
- */
 describe("onboarding checklist — row destinations", () => {
   beforeEach(() => {
     vi.clearAllMocks();

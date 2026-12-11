@@ -64,9 +64,6 @@ describe("artifact detail routing under the desktop adapter", () => {
     });
   }
 
-  // An alias resolves to the tab it names, including the `artifact` key
-  // ISS-12167 retired for a Session; anything unroutable lands on the type's
-  // first tab. Both are that type's canvas here.
   for (const testCase of [
     { kind: "branch" as const, raw: BranchDetailTabParam.BranchDetails },
     { kind: "session" as const, raw: SessionDetailTab.Overview },
@@ -166,8 +163,6 @@ describe("artifact detail routing under the desktop adapter", () => {
       wrapper: navigationWrapper(navigation),
     });
 
-    // ISS-12167: a Session hides the generic Artifact tab; its canvas is the
-    // Sessions tab's body, labelled "Session".
     expect(screen.queryByRole("tab", { name: "Artifact" })).toBeNull();
     const canvas = screen.getByRole("button", { name: "Canvas count 0" });
     fireEvent.click(canvas);
@@ -345,10 +340,6 @@ function navigationWrapper(navigation: DesktopNavigation) {
   );
 }
 
-/**
- * Which tab holds a type's own canvas: the generic Artifact tab for a Branch,
- * and the Sessions tab for a Session, which hides Artifact (ISS-12167).
- */
 const CANVAS_TAB_BY_KIND = {
   branch: ArtifactDetailTab.Artifact,
   session: ArtifactDetailTab.Sessions,

@@ -5,6 +5,7 @@ import type { Appearance } from "@clerk/ui";
 import { dark } from "@clerk/ui/themes";
 import { useTheme } from "next-themes";
 import type { ComponentProps } from "react";
+import { CLERK_SCRIPT_VERSIONS } from "./clerk-script-versions";
 import { authLocalization } from "./components/localization";
 import { keys } from "./keys";
 
@@ -47,7 +48,6 @@ export const AuthProvider = ({
     organizationSwitcherTriggerIcon: "text-muted-foreground",
     organizationPreview__organizationSwitcherTrigger: "gap-2",
     organizationPreviewAvatarContainer: "shrink-0",
-    // Embedded profile component styling
     rootBox: "w-full",
     cardBox: "shadow-none border-0",
     profileSectionPrimaryButton:
@@ -68,10 +68,16 @@ export const AuthProvider = ({
   return (
     <ClerkProvider
       {...properties}
+      {...clerkScriptVersionProps}
       appearance={{ options, theme, elements, variables }}
       dynamic
       localization={authLocalization}
       nonce={nonce}
     />
   );
+};
+
+const clerkScriptVersionProps = {
+  __internal_clerkJSVersion: CLERK_SCRIPT_VERSIONS.clerkJS,
+  __internal_clerkUIVersion: CLERK_SCRIPT_VERSIONS.clerkUI,
 };

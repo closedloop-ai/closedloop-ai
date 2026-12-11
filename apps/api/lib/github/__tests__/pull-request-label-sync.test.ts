@@ -51,10 +51,6 @@ const INPUT = {
 
 const OCTOKIT = { marker: "installation-octokit" };
 
-/**
- * Install a DB stub whose artifact lookup either validates the tag source
- * (ISS-4759) or rejects it, and whose tag read returns `rows`.
- */
 function installTagSource(options: {
   rows: Array<{ name: string; color: string }>;
   valid?: boolean;
@@ -102,9 +98,6 @@ describe("resolveArtifactTagLabels", () => {
     );
   });
 
-  // ISS-4759: an org-only filter let a caller name ANY same-org artifact — a
-  // different project's, a non-DOCUMENT, a subtype that implements nothing —
-  // and have its taxonomy painted onto this repository's PR.
   it("constrains the tag source to a same-project implementing document", async () => {
     const { findFirst } = installTagSource({ rows: [] });
 
@@ -135,8 +128,6 @@ describe("resolveArtifactTagLabels", () => {
     });
 
     expect(mapping).toBeNull();
-    // The tag read never even runs, so a rejected source cannot leak which
-    // tags another project's artifact carries.
     expect(findMany).not.toHaveBeenCalled();
   });
 
@@ -191,8 +182,6 @@ describe("syncPullRequestLabelsFromArtifactTags", () => {
     );
   });
 
-  // ISS-4759: a rejected source must make NO GitHub mutation, and must say so
-  // with a status a caller can tell apart from a retriable provider failure.
   it("makes no GitHub call for a tag source that does not validate", async () => {
     installTagSource({
       rows: [{ name: "infra", color: TagColor.Blue }],
@@ -206,9 +195,6 @@ describe("syncPullRequestLabelsFromArtifactTags", () => {
     expect(mocks.reconcilePullRequestLabels).not.toHaveBeenCalled();
   });
 
-  // ISS-4762: the artifact carries more tags than the ceiling allows. The pass
-  // must send the ceiling's worth AND report the remainder, never return a
-  // clean "Applied" that reads as "all of them".
   it("reports the tags the ceiling refused alongside the applied ones", async () => {
     const overflow = 2;
     const rows = Array.from(

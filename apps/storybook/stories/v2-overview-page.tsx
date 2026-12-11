@@ -1,10 +1,5 @@
 import type { ReactNode } from "react";
 
-// The Overview page that opens Composites, Patterns and Surfaces.
-// Each root says what it holds; the "How the three work together"
-// section is the same on all three, so it is written once here. The rules
-// are in TAXONOMY.md, "The page tree".
-
 export type V2PageTreeLevel = "Composites" | "Patterns" | "Surfaces";
 
 const LEVELS: readonly {

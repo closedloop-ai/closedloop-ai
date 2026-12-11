@@ -44,7 +44,6 @@ import {
 const mockWithDb = withDb as unknown as WithDbMock;
 const mockClerkClient = clerkClient as unknown as ReturnType<typeof vi.fn>;
 
-/** Answers both the registry's `GET /user` and the resolver's target probe. */
 function githubFetch() {
   return vi.fn(() =>
     Promise.resolve(
@@ -88,19 +87,11 @@ function makeClerkDb(
   return db;
 }
 
-/**
- * A registry row for the SAME GitHub account `githubFetch` reports. The row's
- * identity is re-anchored to whatever account Clerk hands a token for, so a
- * fixture whose row disagrees is exercising the rebound path, not the
- * steady state.
- */
 const CLERK_REGISTRY_CONNECTION: ResolverConnectionFixture = {
   ...APP_USER_CONNECTION,
   githubUserId: "4242",
 };
 
-// PLN-1742 M1/M5: Clerk as the primary credential source, unconditionally —
-// the `github-clerk-credentials` rollout flag was retired in M5.
 describe("getGitHubClient (Clerk credential source)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -120,8 +111,6 @@ describe("getGitHubClient (Clerk credential source)", () => {
     if (!result.ok) {
       throw new Error("expected a resolved client");
     }
-    // The whole point of the milestone: `oauth_user` becomes reachable, which
-    // is what makes the resolver's scope floor live for the first time.
     expect(result.value.kind).toBe(GitHubCredentialKind.OauthUser);
     expect(result.value.actingAs).toEqual({
       githubUserId: "4242",
@@ -150,10 +139,6 @@ describe("getGitHubClient (Clerk credential source)", () => {
   });
 
   it("re-anchors identity and drops stale verdicts when the linked account changes", async () => {
-    // A user can relink a different GitHub account in Clerk under the same
-    // Clerk id. Reporting the old account would attribute every read and every
-    // comment write to an account that did not make it, and the old account's
-    // capability verdicts describe access the new one may not have.
     wireClerkToken(["repo"]);
     const db = makeClerkDb({ ...APP_USER_CONNECTION, githubUserId: "9001" });
     wireDb(mockWithDb, db);
@@ -231,8 +216,6 @@ describe("getGitHubClient (Clerk credential source)", () => {
   });
 
   it("reports not_connected when the user has no Clerk-linked account", async () => {
-    // There is no stored credential to fall through to since the M5 tail, so
-    // Clerk's answer IS the answer: connect GitHub.
     wireClerkNoAccount();
     const db = makeClerkDb({ ...APP_USER_CONNECTION });
     wireDb(mockWithDb, db);
@@ -249,9 +232,6 @@ describe("getGitHubClient (Clerk credential source)", () => {
   });
 
   it("reports unavailable — not not_connected — when Clerk is down", async () => {
-    // The distinction is the whole reason the denial vocabulary is the wire
-    // one now: an outage must not read as "you never linked GitHub", which is
-    // what the stored fallback used to flatten it into.
     wireClerkFailure(503);
     const db = makeClerkDb({ ...APP_USER_CONNECTION });
     wireDb(mockWithDb, db);
@@ -284,9 +264,6 @@ describe("getGitHubClient (Clerk credential source)", () => {
   });
 
   it("retires the registry row when Clerk reports the link is gone", async () => {
-    // `revokedAt` is what the integration status card, insights provenance and
-    // the pool's Unhealthy exclusion all read. Without this write the row
-    // outlives the grant and every one of them keeps claiming a connection.
     wireClerkNoAccount();
     const db = makeClerkDb({ ...APP_USER_CONNECTION });
     wireDb(mockWithDb, db);
@@ -296,9 +273,6 @@ describe("getGitHubClient (Clerk credential source)", () => {
       fetch: githubFetch(),
     });
 
-    // The lastUsedAt clause is the compare-and-set the old 401 hook got from
-    // its guard on the stored cipher: a row used since this resolution began
-    // belongs to a link that came back while the denial was in flight.
     expect(db.gitHubUserConnection.updateMany).toHaveBeenCalledWith({
       where: {
         id: "connection-1",
@@ -320,9 +294,6 @@ describe("getGitHubClient (Clerk credential source)", () => {
   });
 
   it("clears the retirement on the next resolution Clerk can serve", async () => {
-    // Relink has to be self-healing: the sampled registry write is the only
-    // thing that runs on a successful resolution, so it is what must undo the
-    // marker — otherwise a reconnected user stays reported as revoked.
     wireClerkToken(["repo"]);
     const db = makeClerkDb({
       ...CLERK_REGISTRY_CONNECTION,
@@ -347,9 +318,6 @@ describe("getGitHubClient (Clerk credential source)", () => {
   });
 
   it("keeps the verdicts when the retirement loses to a concurrent relink", async () => {
-    // CAS lost: another resolution refreshed the row between this denial and
-    // this write. Deleting the capability rows anyway would punish the link
-    // that came back — the delete must ride on the same guarded update.
     wireClerkNoAccount();
     const db = makeClerkDb({ ...APP_USER_CONNECTION });
     db.gitHubUserConnection.updateMany = vi
@@ -367,8 +335,6 @@ describe("getGitHubClient (Clerk credential source)", () => {
   });
 
   it("leaves the registry row alone when Clerk is merely unreachable", async () => {
-    // An outage is not evidence the user unlinked. Marking here would carve a
-    // transient failure into a persistent reconnect prompt for the whole org.
     wireClerkFailure(503);
     const db = makeClerkDb({ ...APP_USER_CONNECTION });
     wireDb(mockWithDb, db);

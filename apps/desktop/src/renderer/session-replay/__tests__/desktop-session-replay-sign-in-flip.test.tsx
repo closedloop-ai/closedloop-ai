@@ -1,12 +1,4 @@
-/**
- * ISS-12257 AC2, end to end below Electron: the real `DesktopSessionReplay`
- * records with the real posthog-js client, and every batch that leaves goes
- * through main's real `authorizeDesktopReplayRequest` and recording fence,
- * which stamp it with the identity main holds at that moment. Main's sign-in
- * state flips first and the renderer hears of it afterwards, as in the app.
- */
 import { gunzipSync } from "node:zlib";
-import { DESKTOP_SESSION_REPLAY_FLAG_KEY } from "@repo/api/src/types/desktop-feature-flags";
 import { act, cleanup, render } from "@testing-library/react";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -23,8 +15,6 @@ import { __resetRuntimeStatusPollForTests } from "../../hooks/use-runtime-status
 import { DesktopAuthProvider } from "../../shared-agent-sessions/desktop-auth-provider";
 import { DesktopSessionReplay } from "../desktop-session-replay";
 
-// posthog-js binds `fetch` when it loads, so the stand-in for the network,
-// with main's request hook in front of it, must be in place first.
 const network = vi.hoisted(() => {
   const deliveries: { authorization: string | null; body: ArrayBuffer }[] = [];
   const refusals: ArrayBuffer[] = [];
@@ -36,7 +26,6 @@ const network = vi.hoisted(() => {
     const body = await new Response(init?.body).arrayBuffer();
     const headers = await hook.beforeSendHeaders(String(input));
     if (headers === null) {
-      // How a request main cancels fails in the renderer.
       refusals.push(body);
       throw new TypeError("Failed to fetch");
     }
@@ -46,7 +35,6 @@ const network = vi.hoisted(() => {
   return { deliveries, refusals, hook, original };
 });
 
-// Literals, not the shared constants: these are the ISS-11946 contract.
 const PROD_API_ORIGIN = "https://api.closedloop.ai";
 const NODE_UUID = "2f1c8f8e-3b7a-4c1d-9e2f-5a6b7c8d9e0f";
 const ACCESS_TOKEN = "desktop-access-token-under-test";
@@ -96,7 +84,6 @@ describe("DesktopSessionReplay across a sign-in flip (ISS-12257)", () => {
       const app = launch(before);
       const oldSession = await recordUntilDelivered(IDENTITIES[before]);
 
-      // Main's token state changes first; the renderer has not heard yet.
       app.setMainSignedIn(after === SIGNED_IN);
       interact("between main's flip and the renderer's");
       await vi.waitFor(
@@ -112,8 +99,6 @@ describe("DesktopSessionReplay across a sign-in flip (ISS-12257)", () => {
       const newSession = await recordUntilDelivered(IDENTITIES[after]);
 
       expect(newSession).not.toBe(oldSession);
-      // posthog-js sends its queue in order, so a tail the flip flushed would
-      // have left no later than the new session's first batch.
       expect(sessionsDeliveredAs(IDENTITIES[after])).not.toContain(oldSession);
       expect(sessionsDeliveredAs(IDENTITIES[before])).not.toContain(newSession);
     },
@@ -121,7 +106,6 @@ describe("DesktopSessionReplay across a sign-in flip (ISS-12257)", () => {
   );
 });
 
-/** Main's sign-in state and request hook, and the renderer's bridge to it. */
 function launch(signedIn: typeof SIGNED_IN | typeof SIGNED_OUT) {
   const main = { signedIn: signedIn === SIGNED_IN, authGeneration: 0 };
   const fence = createDesktopReplayRecordingFence(
@@ -158,12 +142,11 @@ function launch(signedIn: typeof SIGNED_IN | typeof SIGNED_OUT) {
           authListeners.splice(authListeners.indexOf(onChange), 1);
         };
       },
-      // The gate is open for the install and for the user alike.
       getDesktopFeatureFlags: () =>
         Promise.resolve({
           userId: authState.userId ?? NODE_UUID,
           resolved: true,
-          flags: { [DESKTOP_SESSION_REPLAY_FLAG_KEY]: true },
+          flags: {},
         }),
       getRuntimeStatus: () =>
         Promise.resolve({
@@ -171,7 +154,6 @@ function launch(signedIn: typeof SIGNED_IN | typeof SIGNED_OUT) {
           apiOrigin: PROD_API_ORIGIN,
           nodeUuid: NODE_UUID,
         }),
-      // The IPC hop is `test/desktop-session-replay-preload-hop.test.ts`'s.
       reportDesktopReplayRecording: (recording: unknown) => {
         fence.report(recording);
         return Promise.resolve(true);
@@ -202,11 +184,6 @@ function launch(signedIn: typeof SIGNED_IN | typeof SIGNED_OUT) {
   };
 }
 
-/**
- * Interacts until a batch of a new session is delivered as `identity`; returns
- * that session. Vitest's wait, not Testing Library's `waitFor`, which re-runs
- * on every DOM change and so never settles on a callback that changes the DOM.
- */
 async function recordUntilDelivered(identity: string): Promise<string> {
   const known = new Set(sessionsIn(network.deliveries.map(({ body }) => body)));
   return await vi.waitUntil(
@@ -220,7 +197,6 @@ async function recordUntilDelivered(identity: string): Promise<string> {
   );
 }
 
-/** A DOM change and a click, so the recording has something new to buffer. */
 function interact(label: string): void {
   const node = document.createElement("p");
   node.textContent = label;

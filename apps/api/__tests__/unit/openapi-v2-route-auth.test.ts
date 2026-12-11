@@ -1,8 +1,3 @@
-/**
- * The `requiredScopes` reader behind the OpenAPI auth guard (ISS-11409): it
- * must name every scope a route requires, however the route spells them, and
- * name none for a session-only route.
- */
 import path from "node:path";
 import { ApiKeyScope } from "@repo/api/src/types/api-key";
 import { describe, expect, it } from "vitest";

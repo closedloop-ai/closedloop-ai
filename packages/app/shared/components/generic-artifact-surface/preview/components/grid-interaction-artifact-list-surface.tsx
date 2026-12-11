@@ -1,19 +1,25 @@
 "use client";
 
 import { GridInteractionContract } from "@repo/design-system/components/ui/grid-interaction-contract";
+import type { NavigationAdapter } from "@repo/navigation/navigation-adapter";
 import type { GenericArtifactListShellProps } from "./artifact-list-model";
 import { GenericArtifactListShell } from "./artifact-shells";
+import { PreviewNavigationHost } from "./preview-navigation-host";
 
 export type GridInteractionArtifactListSurfaceProps =
-  GenericArtifactListShellProps;
+  GenericArtifactListShellProps & {
+    navigationAdapter?: NavigationAdapter;
+  };
 
-/** Applies the canonical pointer and hover contract to the shared artifact list. */
-export function GridInteractionArtifactListSurface(
-  props: GridInteractionArtifactListSurfaceProps
-) {
+export function GridInteractionArtifactListSurface({
+  navigationAdapter,
+  ...props
+}: GridInteractionArtifactListSurfaceProps) {
   return (
-    <GridInteractionContract>
-      <GenericArtifactListShell {...props} />
-    </GridInteractionContract>
+    <PreviewNavigationHost adapter={navigationAdapter}>
+      <GridInteractionContract>
+        <GenericArtifactListShell {...props} />
+      </GridInteractionContract>
+    </PreviewNavigationHost>
   );
 }

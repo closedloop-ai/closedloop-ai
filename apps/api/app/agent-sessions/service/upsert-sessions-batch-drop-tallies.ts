@@ -1,30 +1,11 @@
-/**
- * The per-request tallies of what the sync batch could not store (dropped
- * usage buckets, unstorable session counters), folded per slice and reported
- * once per batch by `upsertSessionsBatch`.
- */
 import { log } from "@repo/observability/log";
 import { emitTelemetryMetric } from "@repo/observability/telemetry/metrics";
 import type { UpsertSessionsContext } from "./records";
 import { boundSampledIdentifier } from "./sampled-identifier";
 import { SessionSyncMetric } from "./session-sync-metrics";
 
-/**
- * ISS-8330: how many DISTINCT dropped component keys one request's warn may
- * name. `componentKey` arrives from the wire, so an unbounded key list is the
- * same caller-driven amplification the per-slice emission it replaced would
- * have been — the cap turns the excess into a count rather than more log.
- */
 export const MAX_DROPPED_USAGE_KEYS_PER_SYNC_REQUEST = 20;
 
-/**
- * Tally one slice's dropped usage buckets into the batch's tally.
- *
- * The cap admits no new KEY once the set is full but keeps counting every drop,
- * so truncation loses unseen component names rather than understating how much
- * of the request was dropped — the same shape `foldObservedRepositories` keeps
- * for the discovery cap.
- */
 export function foldDroppedUsageBuckets(
   tally: { count: number; keys: Set<string> },
   componentKeys: readonly string[] | undefined
@@ -43,16 +24,6 @@ export type UnstorableCounterTally = {
   sessionIds: string[];
 };
 
-/**
- * ISS-8881: accumulate the counter fields a slice could not store.
- *
- * `fields` is uncapped on purpose — the key space is CLOSED (the seven
- * table-qualified names this code owns), so unlike `droppedUsageTally.keys` it
- * cannot be grown by a caller. `sessionIds` IS caller-driven, so it is bounded
- * twice, exactly as the dropped-bucket keys are: in CARDINALITY by
- * `MAX_DROPPED_USAGE_KEYS_PER_SYNC_REQUEST`, and in SIZE by
- * `boundSampledIdentifier`. The count cap alone bounds no bytes.
- */
 export function foldUnstorableCounters(
   tally: UnstorableCounterTally,
   fields: readonly string[] | undefined,
@@ -70,28 +41,6 @@ export function foldUnstorableCounters(
   }
 }
 
-/**
- * ISS-8881: report the session counters this request could not store, once.
- *
- * The field was OMITTED from its write rather than clamped, because a stored
- * ceiling value is indistinguishable from a real count (#6370). For the two
- * nullable `SessionDetail` columns that leaves the previous value in place; for
- * the usage rollup, whose five counters are `Int @default(0)`, a row that would
- * have been CREATED is withheld entirely rather than written with a fabricated
- * zero. Either way something a payload claimed is not on the row, so it is
- * stated here rather than swallowed.
- *
- * Each name is TABLE-QUALIFIED (`sessionDetail.turns`, `usageRollup.eventCount`)
- * because those two outcomes are not the same loss and a bare column name cannot
- * tell them apart — see `UNSTORABLE_ROLLUP_FIELD_PREFIX`.
- *
- * Silent when nothing was dropped, so the metric measures the defect rather
- * than sync traffic. In the `finally` with its neighbours so a batch that threw
- * part-way still reports what its committed slices dropped.
- *
- * NOT ALERTABLE on its own — adding a metric name does not create a Datadog
- * monitor; see the header of `service/session-sync-metrics.ts`.
- */
 export function reportUnstorableCounters(
   context: UpsertSessionsContext,
   tally: UnstorableCounterTally
@@ -114,22 +63,6 @@ export function reportUnstorableCounters(
   });
 }
 
-/**
- * ISS-8330: report the usage buckets this request dropped, once.
- *
- * A bucket whose count cannot be stored in `int4` is dropped rather than clamped,
- * because a stored `PR_INT_MAX` is indistinguishable from a real count and
- * these columns are `_sum`-ed into org rollups. That leaves a hole — the row is
- * absent, and nothing downstream can tell it from a component that was never
- * used — so the drop is stated here rather than swallowed.
- *
- * Silent when nothing was dropped, so the metric measures the defect rather
- * than sync traffic. In the `finally` with its neighbours so a batch that threw
- * part-way still reports what its committed slices dropped.
- *
- * NOT ALERTABLE on its own — adding a metric name does not create a Datadog
- * monitor; see the header of `service/session-sync-metrics.ts`.
- */
 export function reportDroppedUsageBuckets(
   context: UpsertSessionsContext,
   tally: { count: number; keys: Set<string> }

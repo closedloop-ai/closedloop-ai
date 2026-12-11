@@ -11,12 +11,10 @@ import {
   withOperationReceipts,
 } from "@/lib/operation-receipts/operation-receipt-recorder";
 import { recordOrganizationWrite } from "@/lib/organization-write-receipt";
-import { isPublicGithubReposEnabled } from "@/lib/public-github-repos-feature";
 import {
   badRequestResponse,
   conflictResponse,
   errorResponse,
-  forbiddenResponse,
   notFoundResponse,
   parseBody,
   successResponse,
@@ -30,25 +28,13 @@ const addPublicRepositoryValidator = z.object({
   url: z.string().min(1),
 });
 
-/**
- * POST /integrations/github/public-repositories
- *
- * Add a public GitHub repository to the organization by URL.
- * Validates that the repository is publicly accessible on GitHub before creating the record.
- */
 export const POST = withAnyAuth<
   PublicRepositoryResponse,
   "/integrations/github/public-repositories"
 >(
   withOperationReceipts(
     OperationKind.OrganizationWrite,
-    async ({ clerkUserId, user }, request, _params, receipts) => {
-      if (
-        !(await isPublicGithubReposEnabled({ clerkUserId, userId: user.id }))
-      ) {
-        return forbiddenResponse();
-      }
-
+    async ({ user }, request, _params, receipts) => {
       const { body, errorResponse: parseError } = await parseBody(
         request,
         addPublicRepositoryValidator
@@ -109,24 +95,13 @@ export const POST = withAnyAuth<
   )
 );
 
-/**
- * DELETE /integrations/github/public-repositories
- *
- * Remove a public repository from the organization by id (passed as a query parameter).
- */
 export const DELETE = withAnyAuth<
   DeletePublicRepositoryResponse,
   "/integrations/github/public-repositories"
 >(
   withOperationReceipts(
     OperationKind.OrganizationWrite,
-    async ({ clerkUserId, user }, request, _params, receipts) => {
-      if (
-        !(await isPublicGithubReposEnabled({ clerkUserId, userId: user.id }))
-      ) {
-        return forbiddenResponse();
-      }
-
+    async ({ user }, request, _params, receipts) => {
       const id = request.nextUrl.searchParams.get("id");
       if (!id) {
         return badRequestResponse("id query parameter is required");

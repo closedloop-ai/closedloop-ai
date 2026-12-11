@@ -1,24 +1,3 @@
-/**
- * @file branch-pr-association-reimport.test.ts
- * @description ISS-4651 — the live import's artifact-link teardown deletes every
- * `branch_pr_association` workspace link, and `propagateBranchPrLinks` re-mints
- * the ones that still hold. Nothing pinned that round trip: the two comments
- * describing it contradicted each other (write-core claimed the parser refs or
- * the PR phase re-create the method — neither does), and the existing coverage
- * drives `propagateBranchPrLinks` DIRECTLY, so the DELETE it has to survive was
- * never in the picture.
- *
- * These regressions drive the REAL importer (`db.importer.importSession`) over a
- * pre-existing association row and assert the FEA-4377 authoring-evidence rule
- * decides its fate across the teardown: an AUTHORED association is still there
- * afterwards, an UNAUTHORED one is gone, and a non-preserved parser-method link
- * is still wiped so the teardown is proven to run rather than to have been
- * disabled. The identity assertion pins the MECHANISM — survival is by
- * re-derivation, not by preservation — because that is the part the comments got
- * wrong and the part a future narrowing of the propagation predicate would break.
- *
- * Runs against the production `openSqliteAgentDatabase` importer (no Electron).
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -45,12 +24,7 @@ const FEATURE_BRANCH = "feat/iss-4651";
 const PR_NUMBER = 42;
 const COMMIT_SHA = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef";
 const TS = "2026-07-31T12:00:00.000Z";
-/** The id the fixture seeds. Propagation mints its own, so this id surviving would mean the DELETE never ran. */
 const SEEDED_LINK_ID = "link-assoc";
-// Derive the PR artifact's identity the way production does rather than
-// rebuilding the `pr:<scope>:<n>` shape here: a change to the canonical key
-// format would otherwise leave this fixture self-consistent and green while the
-// real branch↔PR join broke.
 const PR_IDENTITY_KEY = computeIdentityKey({
   kind: ArtifactKind.PullRequest,
   repoFullName: REPO,
@@ -74,14 +48,6 @@ async function openDb(): Promise<{ db: Db; cleanup: () => Promise<void> }> {
   };
 }
 
-/**
- * A session whose transcript carries real authoring evidence for `branch`: a
- * `git push origin <branch>` shell tool use, which the extractor turns into a
- * branch ref with a WRITE method (`git_push`) and `relation='created'`. Seeding
- * that branch link by hand would prove nothing — the import's own teardown wipes
- * hand-seeded parser-method rows, and only a transcript-derived ref is
- * re-created, which is the state the FEA-4377 gate actually reads.
- */
 function sessionPushing(branch: string) {
   return makeSession({
     sessionId: SESSION_ID,
@@ -96,7 +62,6 @@ function sessionPushing(branch: string) {
   });
 }
 
-/** A session that only CHECKED OUT `branch` — a read method, so no authoring evidence. */
 function sessionCheckingOut(branch: string) {
   return makeSession({
     sessionId: SESSION_ID,
@@ -111,7 +76,6 @@ function sessionCheckingOut(branch: string) {
   });
 }
 
-/** Seed the PR artifact, its `pull_requests` head-ref mapping, and the association link. */
 async function seedAssociation(db: Db, branchName: string): Promise<void> {
   await db.run(
     `INSERT INTO artifacts (id, identity_key, kind, repo_full_name, pr_number, branch_name, created_at, last_seen_at)
@@ -178,8 +142,6 @@ test("ISS-4651: an AUTHORED branch↔PR association is still present after a re-
     await db.importer.importSession(session, "claude");
     await seedAssociation(db, FEATURE_BRANCH);
 
-    // A parser-method commit link that is NOT in the transcript — the re-import
-    // must still wipe it, proving the teardown runs rather than being disabled.
     const commitIdentityKey = computeIdentityKey({
       kind: ArtifactKind.Commit,
       repoFullName: REPO,
@@ -220,9 +182,6 @@ test("ISS-4651: an AUTHORED branch↔PR association is still present after a re-
       [BRANCH_PR_ASSOCIATION_METHOD],
       "the authored association is still present after the re-import"
     );
-    // The MECHANISM: the teardown deleted the seeded row and propagation minted a
-    // fresh one with its own derived id. A surviving `SEEDED_LINK_ID` would mean
-    // the DELETE silently stopped covering this method.
     assert.notEqual(
       after[0]?.id,
       SEEDED_LINK_ID,
@@ -241,8 +200,6 @@ test("ISS-4651: an AUTHORED branch↔PR association is still present after a re-
 test("ISS-4651: an UNAUTHORED branch↔PR association is cleared by a re-import", async () => {
   const { db, cleanup } = await openDb();
   try {
-    // Checkout only — a workspace branch link, which FEA-4377 rejects as
-    // attribution evidence. The teardown must not leave this one standing.
     const session = sessionCheckingOut(FEATURE_BRANCH);
     await db.importer.importSession(session, "claude");
     await seedAssociation(db, FEATURE_BRANCH);

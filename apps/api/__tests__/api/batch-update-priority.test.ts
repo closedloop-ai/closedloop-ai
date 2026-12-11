@@ -24,9 +24,6 @@ const mockCaptureArtifactFieldEditAnalytics = vi.fn();
 const mockDispatchAuditEvents = vi.fn();
 const mockEmitBatchFieldEditRefusalAnalytics = vi.fn();
 
-// ISS-10993: the route opens ONE transaction for the mutation and its activity
-// receipt. Every store this suite reaches is mocked, so the real `withDb` would
-// only add a Postgres the unit lane does not have.
 vi.mock("@repo/database", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   withDb: (await import("@/__tests__/utils/mock-with-db")).mockWithDb(),
@@ -39,11 +36,6 @@ vi.mock("@/lib/auth/with-any-auth", () => ({
       handler(mockAuthContext, request, context?.params),
 }));
 vi.mock("@/app/documents/artifact-bulk-priority-service");
-// ISS-10749: the emitter this route drives also dispatches an audit receipt
-// (ISS-9465), whose real `waitUntil(...)` outlives the test body and logs a pg
-// failure against the unit lane's placeholder DATABASE_URL. Its wiring is
-// covered by `__tests__/unit/bulk-mutation-side-effect-emitters.test.ts`, and
-// the sibling `batch-update-status.test.ts` mocks the same seam.
 vi.mock("@/app/audit/audit-emit-service", () => ({
   dispatchAuditEvents: (...args: unknown[]) => mockDispatchAuditEvents(...args),
   userAuditActor: (userId: string) => ({
@@ -92,8 +84,6 @@ describe("POST /documents/batch-update-priority", () => {
     );
   });
 
-  // URGENT is the value the old three-member vocabularies dropped, so it gets
-  // the positive assertion and a rejected value gets the negative one.
   it("accepts URGENT and rejects a value outside the vocabulary", async () => {
     vi.mocked(
       artifactBulkPriorityService.batchUpdatePriority
@@ -116,9 +106,6 @@ describe("POST /documents/batch-update-priority", () => {
       [ID_A],
       Priority.Urgent,
       mockAuthContext.user.organizationId,
-      // ISS-9440: OMITTED, never `null`. An older client sends no guard at all
-      // and the service must see the absence, because `null` is a real
-      // expectation meaning "this artifact holds no priority".
       undefined
     );
 
@@ -148,8 +135,6 @@ describe("POST /documents/batch-update-priority", () => {
     );
   });
 
-  // A re-apply must not enter the feed as a change; the sibling above proves
-  // the same locator does report a real move.
   it("records nothing for a re-apply that moved no row", async () => {
     vi.mocked(
       artifactBulkPriorityService.batchUpdatePriority
@@ -172,8 +157,6 @@ describe("POST /documents/batch-update-priority", () => {
     );
   });
 
-  // A caller-correctable id must not be reported as a server fault; the
-  // sibling above proves the same locator returns 200 for a good request.
   it("answers an unknown id with 400, not 500", async () => {
     vi.mocked(
       artifactBulkPriorityService.batchUpdatePriority
@@ -196,9 +179,6 @@ describe("POST /documents/batch-update-priority", () => {
     expect(json.success).toBe(false);
   });
 
-  // ISS-9094 review (whitlockk): a race is retryable, not malformed. The sibling
-  // above proves the same locator still renders 400 for a genuinely bad id, so
-  // this asserts the two are not collapsed.
   it("answers a conflict with 409, not 400", async () => {
     vi.mocked(
       artifactBulkPriorityService.batchUpdatePriority
@@ -226,8 +206,6 @@ describe("POST /documents/batch-update-priority", () => {
     );
   });
 
-  // A first-time set is a real transition: the single-artifact path records
-  // null -> value, so the bulk path must too.
   it("records a first-time priority set, whose previous value was unset", async () => {
     vi.mocked(
       artifactBulkPriorityService.batchUpdatePriority
@@ -247,8 +225,6 @@ describe("POST /documents/batch-update-priority", () => {
       })
     );
   });
-  // ISS-9440. The guard reaches the service, or it guards nothing: the route
-  // is the only thing between the validated body and the write.
   it("forwards the optimistic guard to the service", async () => {
     await post({
       documentIds: [ID_A, ID_B],
@@ -266,8 +242,6 @@ describe("POST /documents/batch-update-priority", () => {
     );
   });
 
-  // The 409 must carry WHICH rows moved and to what, or a client can only
-  // retry blindly. Asserting the envelope, not just the status.
   it("renders a stale-priority conflict with its code and the rows that moved", async () => {
     vi.mocked(
       artifactBulkPriorityService.batchUpdatePriority
@@ -307,8 +281,6 @@ describe("POST /documents/batch-update-priority", () => {
     expect(mockCaptureBatchPriorityChange).not.toHaveBeenCalled();
   });
 
-  // Each half is a separate way to send a guard nothing will read, and the
-  // service must never be reached with one.
   it("rejects a guard whose key is not a selected id, and an invalid guard value", async () => {
     const unselected = await post({
       documentIds: [ID_A],
@@ -329,10 +301,6 @@ describe("POST /documents/batch-update-priority", () => {
     ).not.toHaveBeenCalled();
   });
 
-  // ISS-9440: the status batch has always been `.strict()`; this one was not,
-  // so a misspelled guard key was accepted and silently dropped and the caller
-  // got a 200 for a write nothing guarded. The sibling above proves the
-  // correctly spelled key is accepted.
   it("rejects an unknown body key instead of silently dropping it", async () => {
     const response = await post({
       documentIds: [ID_A],
@@ -374,8 +342,6 @@ describe("POST /documents/batch-update-priority telemetry (ISS-9443)", () => {
     });
 
     expect(response.status).toBe(200);
-    // Exactly one call, not one per artifact: a per-row emit off a single
-    // request is an unbounded fan-out and drowns the surface signal in rows.
     expect(mockCaptureArtifactFieldEditAnalytics).toHaveBeenCalledTimes(1);
     expect(mockCaptureArtifactFieldEditAnalytics).toHaveBeenCalledWith({
       organizationId: mockAuthContext.user.organizationId,
@@ -410,7 +376,6 @@ describe("POST /documents/batch-update-priority telemetry (ISS-9443)", () => {
       surface: ArtifactStatusEditSurface.Bulk,
     });
 
-    // The write still commits — only the attribution is refused.
     expect(response.status).toBe(200);
     expect(
       artifactBulkPriorityService.batchUpdatePriority
@@ -443,7 +408,6 @@ describe("POST /documents/batch-update-priority telemetry (ISS-9443)", () => {
       surface: "command_palette",
     });
 
-    // Version skew must cost the EVENT, never the user's write.
     expect(response.status).toBe(200);
     expect(
       artifactBulkPriorityService.batchUpdatePriority

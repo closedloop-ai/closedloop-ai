@@ -40,16 +40,10 @@ import { consumeRefreshBudget } from "@/app/branches/branch-refresh-support";
 const harness = createReceiptRouteHarness();
 const rateLimitSubjects: string[] = [];
 
-/** Mirrors `branch-refresh-support.ts`'s private bucket names and limit. */
 const ACTOR_BUCKET = "branch_refresh:actor";
 const ORG_BUCKET = "branch_refresh:org";
 const ORG_BUCKET_LIMIT = 20;
 
-/**
- * ISS-12552: flag-off behavior equals main for branch and link writes. With
- * `attribution-evidence-policy` off, or for a session caller, branch deletes,
- * the refresh budget and link writes run exactly as they do on main.
- */
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 branch and link writes match main with attribution evidence off",
   () => {
@@ -146,9 +140,6 @@ describe.skipIf(!keys().DATABASE_URL)(
       );
 
       expect([created.status, removed.status]).toEqual([200, 200]);
-      // Main writes an ordinary link with one autocommit insert, and deletes
-      // it in the delete's own transaction; a non-BLOCKS delete unblocks
-      // nothing.
       expect(createCalls).toBe(0);
       expect(transactions.opened).toBe(1);
       expect(await countReceipts(world.organizationId)).toBe(0);

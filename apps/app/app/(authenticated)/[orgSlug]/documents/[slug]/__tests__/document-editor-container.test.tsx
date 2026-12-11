@@ -1,12 +1,9 @@
 import type { DocumentDetail } from "@repo/api/src/types/document";
 import { DocumentType } from "@repo/api/src/types/document";
 import { ApiError } from "@repo/app/shared/api/api-error";
+import { ARTIFACT_LOADING_TITLE } from "@repo/app/shared/components/artifact-detail-shell/artifact-tab";
 import { render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-
-// ISS-4382: the container fetches the artifact by slug, shows a spinner while
-// loading and 404s a genuine miss. These tests drive the real container and
-// assert those observable branches.
 
 const { useDocumentBySlug } = vi.hoisted(() => ({
   useDocumentBySlug: vi.fn(),
@@ -16,17 +13,24 @@ vi.mock("@repo/app/documents/hooks/use-documents", () => ({
     useDocumentBySlug(slug, version),
   useEnsureDocumentBySlug: () => vi.fn(),
 }));
-
-const { notFound } = vi.hoisted(() => ({
-  notFound: vi.fn(() => {
-    throw new Error("NEXT_NOT_FOUND");
-  }),
+vi.mock("@repo/app/documents/hooks/use-document-version-cache", () => ({
+  useReadLatestKnownDocumentVersion: () => vi.fn(),
+  useSeedLatestDocumentBySlug: () => vi.fn(),
 }));
-vi.mock("next/navigation", () => ({ notFound }));
 
-// The real editor mounts the web host and the collaborative scaffold; the
-// container test only cares that it renders with the resolved
-// document/version, so use a leaf.
+const route = await vi.hoisted(async () => {
+  const { createNextRouterHistory } = await import(
+    "@/__tests__/helpers/next-router-history"
+  );
+  return createNextRouterHistory("/acme/documents/onboarding");
+});
+vi.mock("next/navigation", async () => {
+  const { nextNavigationModuleFor } = await import(
+    "@/__tests__/helpers/next-router-history"
+  );
+  return nextNavigationModuleFor(route);
+});
+
 vi.mock("../document-editor", () => ({
   DocumentEditor: ({
     document,
@@ -58,26 +62,31 @@ afterEach(() => {
 });
 
 describe("DocumentEditorContainer (ISS-4382)", () => {
-  it("renders a loading spinner while the query is loading", () => {
+  it("renders the detail page's loading structure while the query is loading", () => {
     useDocumentBySlug.mockReturnValue({ isLoading: true });
 
-    const { container } = render(<DocumentEditorContainer slug="onboarding" />);
+    render(<DocumentEditorContainer slug="onboarding" />);
 
     expect(screen.queryByTestId("document-editor")).not.toBeInTheDocument();
-    expect(container.querySelector(".animate-spin")).toBeInTheDocument();
+    expect(
+      screen.getByRole("status", { name: ARTIFACT_LOADING_TITLE })
+    ).toBeInTheDocument();
   });
 
-  it("calls notFound() when the query answers 404", () => {
+  it("renders the not-found screen when the query answers 404", () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
     useDocumentBySlug.mockReturnValue({
       isLoading: false,
       error: new ApiError("Not Found", 404),
       data: undefined,
     });
 
-    expect(() => render(<DocumentEditorContainer slug="onboarding" />)).toThrow(
-      "NEXT_NOT_FOUND"
-    );
-    expect(notFound).toHaveBeenCalled();
+    render(<DocumentEditorContainer slug="onboarding" />);
+
+    expect(
+      screen.getByRole("heading", { name: "Page not found" })
+    ).toBeVisible();
+    expect(screen.queryByTestId("document-editor")).not.toBeInTheDocument();
   });
 
   it("renders the editor at the resolved latest version", () => {

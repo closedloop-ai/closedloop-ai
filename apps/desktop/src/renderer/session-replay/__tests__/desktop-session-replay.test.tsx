@@ -1,7 +1,4 @@
-import {
-  DESKTOP_SESSION_REPLAY_FLAG_KEY,
-  type DesktopFeatureFlagAssignment,
-} from "@repo/api/src/types/desktop-feature-flags";
+import type { DesktopFeatureFlagAssignment } from "@repo/api/src/types/desktop-feature-flags";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DesktopAuthStatus } from "../../../shared/contracts";
@@ -20,27 +17,6 @@ const replayClient = vi.hoisted(() => ({
 
 vi.mock("@repo/analytics/desktop-session-replay", () => replayClient);
 
-// Lets a case hold the gate open across a sign-in or sign-out, which on its own
-// closes and reopens the gate, so the restart it sees is the signed-in key's.
-const gate = vi.hoisted(() => ({ heldOpen: false }));
-
-vi.mock(
-  "@repo/app/shared/feature-flags/use-feature-flag-enabled",
-  async (importOriginal) => {
-    const actual = await importOriginal<{
-      useFeatureFlagEnabled: (key: string) => boolean;
-    }>();
-    return {
-      ...actual,
-      useFeatureFlagEnabled: (key: string) => {
-        const enabled = actual.useFeatureFlagEnabled(key);
-        return gate.heldOpen || enabled;
-      },
-    };
-  }
-);
-
-// Literals, not the shared constants: these origins are the ISS-11946 contract.
 const PROD_API_ORIGIN = "https://api.closedloop.ai";
 const STAGE_API_ORIGIN = "https://api.stage.example";
 const LOCAL_API_ORIGIN = "http://localhost:3002";
@@ -71,7 +47,6 @@ describe("DesktopSessionReplay (ISS-11838)", () => {
     replayClient.waitForSentDesktopReplayBatches
       .mockReset()
       .mockResolvedValue(undefined);
-    gate.heldOpen = false;
   });
 
   afterEach(() => {
@@ -85,39 +60,14 @@ describe("DesktopSessionReplay (ISS-11838)", () => {
   });
 
   it.each([
-    ["signed in", SIGNED_IN_USER_ID],
-    ["signed out", null],
-  ])(
-    "never loads the replay client while the gate is closed (%s)",
-    async (_label, authedUserId) => {
-      const bridge = installDesktopApi({
-        authedUserId,
-        replayFlag: false,
-        apiOrigin: PROD_API_ORIGIN,
-      });
-
-      renderReplay();
-
-      await waitFor(() =>
-        expect(bridge.getDesktopFeatureFlags).toHaveBeenCalled()
-      );
-      // The closed verdict has landed and every effect it triggers has run.
-      await act(() => bridge.getDesktopFeatureFlags.mock.results[0]?.value);
-      expect(replayClient.startDesktopSessionReplay).not.toHaveBeenCalled();
-      expect(bridge.getRuntimeStatus).not.toHaveBeenCalled();
-    }
-  );
-
-  it.each([
     ["signed in, against prod", SIGNED_IN_USER_ID, PROD_API_ORIGIN],
     ["signed out, against prod", null, PROD_API_ORIGIN],
     ["signed in, against stage", SIGNED_IN_USER_ID, STAGE_API_ORIGIN],
   ])(
-    "records under the install's node_uuid while the gate is open (%s)",
+    "records under the install's node_uuid (%s)",
     async (_label, authedUserId, apiOrigin) => {
       const bridge = installDesktopApi({
         authedUserId,
-        replayFlag: true,
         apiOrigin,
       });
 
@@ -131,7 +81,6 @@ describe("DesktopSessionReplay (ISS-11838)", () => {
         distinctId: NODE_UUID,
         recordIdRoutes: RECORD_ID_ROUTE_PATTERNS,
       });
-      // ISS-12257: main refuses replay batches until it hears this.
       await waitFor(() =>
         expect(bridge.reportDesktopReplayRecording.mock.calls).toEqual([
           [
@@ -146,27 +95,6 @@ describe("DesktopSessionReplay (ISS-11838)", () => {
     }
   );
 
-  it("stops recording when the gate closes", async () => {
-    const bridge = installDesktopApi({
-      authedUserId: SIGNED_IN_USER_ID,
-      replayFlag: true,
-      apiOrigin: PROD_API_ORIGIN,
-    });
-    renderReplay();
-    await waitFor(() =>
-      expect(replayClient.startDesktopSessionReplay).toHaveBeenCalledTimes(1)
-    );
-
-    // Signing out hands the gate to the install's own assignment, closed here.
-    bridge.setReplayFlag(false);
-    bridge.pushAuthState(SIGNED_OUT_STATE);
-
-    await waitFor(() =>
-      expect(replayClient.stopDesktopSessionReplay).toHaveBeenCalledTimes(1)
-    );
-    expect(replayClient.startDesktopSessionReplay).toHaveBeenCalledTimes(1);
-  });
-
   it.each([
     ["signs in", null, SIGNED_IN_STATE],
     ["signs out", SIGNED_IN_USER_ID, SIGNED_OUT_STATE],
@@ -175,14 +103,12 @@ describe("DesktopSessionReplay (ISS-11838)", () => {
     async (_label, authedUserId, nextAuthState) => {
       const bridge = installDesktopApi({
         authedUserId,
-        replayFlag: true,
         apiOrigin: PROD_API_ORIGIN,
       });
       renderReplay();
       await waitFor(() =>
         expect(replayClient.startDesktopSessionReplay).toHaveBeenCalledTimes(1)
       );
-      gate.heldOpen = true;
 
       bridge.pushAuthState(nextAuthState);
 
@@ -204,7 +130,6 @@ describe("DesktopSessionReplay (ISS-11838)", () => {
       ).toBeLessThan(
         replayClient.startDesktopSessionReplay.mock.invocationCallOrder[1] ?? 0
       );
-      // The old session's unsent batches are dropped, not flushed by the stop.
       expect(replayClient.discardDesktopSessionReplay).toHaveBeenCalledTimes(1);
       expect(
         replayClient.discardDesktopSessionReplay.mock.invocationCallOrder[0]
@@ -233,14 +158,12 @@ describe("DesktopSessionReplay (ISS-11838)", () => {
   it("tells main about the restarted recording only once the old recording's sent batches are answered (ISS-12257)", async () => {
     const bridge = installDesktopApi({
       authedUserId: null,
-      replayFlag: true,
       apiOrigin: PROD_API_ORIGIN,
     });
     renderReplay();
     await waitFor(() =>
       expect(bridge.reportDesktopReplayRecording).toHaveBeenCalledTimes(1)
     );
-    gate.heldOpen = true;
     let answerSentBatches: () => void = () => undefined;
     replayClient.waitForSentDesktopReplayBatches.mockReturnValue(
       new Promise<void>((resolve) => {
@@ -253,8 +176,6 @@ describe("DesktopSessionReplay (ISS-11838)", () => {
     await waitFor(() =>
       expect(replayClient.startDesktopSessionReplay).toHaveBeenCalledTimes(2)
     );
-    // The snapshot of batches in flight is taken before the new recording can
-    // add its own.
     expect(
       replayClient.waitForSentDesktopReplayBatches.mock.invocationCallOrder[1]
     ).toBeLessThan(
@@ -274,19 +195,15 @@ describe("DesktopSessionReplay (ISS-11838)", () => {
     );
   });
 
-  // The renderer hears only the last of main's sign-out and sign-in, so its
-  // sign-in state never changes and the recording is not restarted.
   it("discards, and reports the auth generation its recording started under, after main flips away and back unheard (ISS-12257)", async () => {
     const bridge = installDesktopApi({
       authedUserId: null,
-      replayFlag: true,
       apiOrigin: PROD_API_ORIGIN,
     });
     renderReplay();
     await waitFor(() =>
       expect(bridge.reportDesktopReplayRecording).toHaveBeenCalledTimes(1)
     );
-    gate.heldOpen = true;
     let answerSentBatches: () => void = () => undefined;
     replayClient.waitForSentDesktopReplayBatches.mockReturnValue(
       new Promise<void>((resolve) => {
@@ -315,7 +232,6 @@ describe("DesktopSessionReplay (ISS-11838)", () => {
   it("does not record until main's auth state carries its auth generation (ISS-12257)", async () => {
     const bridge = installDesktopApi({
       authedUserId: null,
-      replayFlag: true,
       apiOrigin: PROD_API_ORIGIN,
       authGeneration: null,
     });
@@ -339,7 +255,6 @@ describe("DesktopSessionReplay (ISS-11838)", () => {
   ])("does not record against %s", async (_label, overrides) => {
     const bridge = installDesktopApi({
       authedUserId: SIGNED_IN_USER_ID,
-      replayFlag: true,
       apiOrigin: PROD_API_ORIGIN,
       ...overrides,
     });
@@ -347,17 +262,13 @@ describe("DesktopSessionReplay (ISS-11838)", () => {
     renderReplay();
 
     await waitFor(() => expect(bridge.getRuntimeStatus).toHaveBeenCalled());
-    // The start path read this reply before the test's own continuation runs.
     await act(() => bridge.getRuntimeStatus.mock.results[0]?.value);
     expect(replayClient.startDesktopSessionReplay).not.toHaveBeenCalled();
   });
 
-  // Applying a saved profile changes the API origin without reloading the
-  // renderer; the shared runtime-status poll picks it up within a second.
   it("stops recording when the API origin changes to one that does not record", async () => {
     const bridge = installDesktopApi({
       authedUserId: null,
-      replayFlag: true,
       apiOrigin: PROD_API_ORIGIN,
     });
     renderReplay();
@@ -373,14 +284,12 @@ describe("DesktopSessionReplay (ISS-11838)", () => {
       { timeout: 3000 }
     );
     expect(replayClient.startDesktopSessionReplay).toHaveBeenCalledTimes(1);
-    // ISS-12257 AC3: outside a sign-in flip the stop still flushes.
     expect(replayClient.discardDesktopSessionReplay).not.toHaveBeenCalled();
   }, 10_000);
 
   it("stops, then starts against the new origin, when it changes between replay origins", async () => {
     const bridge = installDesktopApi({
       authedUserId: null,
-      replayFlag: true,
       apiOrigin: PROD_API_ORIGIN,
     });
     renderReplay();
@@ -420,18 +329,12 @@ function renderReplay() {
   );
 }
 
-/**
- * `authGeneration` is main's auth generation at launch: 1 once restored signed
- * in, 0 signed out, or null for a state that carries none.
- */
 function installDesktopApi(options: {
   authedUserId: string | null;
-  replayFlag: boolean;
   apiOrigin: string;
   nodeUuid?: string | null;
   authGeneration?: number | null;
 }) {
-  let replayFlag = options.replayFlag;
   let apiOrigin = options.apiOrigin;
   const authListeners: Array<(next: unknown) => void> = [];
   const initialAuthGeneration =
@@ -451,14 +354,12 @@ function installDesktopApi(options: {
         authListeners.splice(authListeners.indexOf(onChange), 1);
       };
     }),
-    // The signed-in read answers for the account; the signed-out (ISS-11945)
-    // read answers for the install's node_uuid.
     getDesktopFeatureFlags: vi.fn(
       (): Promise<DesktopFeatureFlagAssignment> =>
         Promise.resolve({
           userId: options.authedUserId ?? NODE_UUID,
           resolved: true,
-          flags: { [DESKTOP_SESSION_REPLAY_FLAG_KEY]: replayFlag },
+          flags: {},
         })
     ),
     reportDesktopReplayRecording: vi.fn((_recording: unknown) =>
@@ -481,13 +382,9 @@ function installDesktopApi(options: {
   return {
     ...bridge,
     initialAuthGeneration,
-    setReplayFlag(next: boolean) {
-      replayFlag = next;
-    },
     setApiOrigin(next: string) {
       apiOrigin = next;
     },
-    /** `flips`: how many of main's sign-in flips led to `next`, heard or not. */
     pushAuthState(
       next: {
         status: string;

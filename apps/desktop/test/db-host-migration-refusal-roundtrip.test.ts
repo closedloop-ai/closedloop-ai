@@ -1,25 +1,3 @@
-/**
- * @file db-host-migration-refusal-roundtrip.test.ts
- * @description ISS-4714 — the DB-host migration-refusal serialization round trip.
- *
- * The desktop migration runner executes INSIDE the db-host `utilityProcess`, so
- * a `DesktopMigrationError` it throws is flattened by `serializeDbHostError` into
- * a plain serialized error crossing the structured-clone boundary back to main,
- * where `rebuildError` reconstructs it. Before the fix that reconstruction always
- * produced a plain `Error`, so `instanceof DesktopMigrationError` — and thus
- * `isDbAheadOfAppError` — was ALWAYS false in production and the "update required"
- * banner never rendered, even though the in-process unit test (which throws the
- * real class instance) passed. This pins the production path:
- *   1. `serializeDbHostError` carries the refusal `kind` on the wire.
- *   2. a Ready response carrying that serialized error makes `client.start()`
- *      reject with a rebuilt typed `DesktopMigrationError` whose `kind` survives,
- *      so `isDbAheadOfAppError` classifies the DB-ahead (Downgrade) case true.
- *   3. a non-migration boot error round-trips to a plain `Error` (not DB-ahead).
- *   4. a version-skewed / unknown `refusalKind` degrades to a plain `Error`.
- *
- * Uses `node:test` and drives the REAL `DbHostClient` over a fake forked child,
- * mirroring `db-host-client-clone-safe-post.test.ts`, so no Electron boot.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { serializeDbHostError } from "../src/main/database/db-host/db-host-protocol.js";
@@ -31,8 +9,6 @@ import {
 import { captureRebuiltBootError } from "./db-host-fake-child-support.js";
 
 test("a DesktopMigrationError round-trips through the db-host boundary and stays classified DB-ahead", async () => {
-  // The child threw the DB-ahead (Downgrade) refusal; serialize it exactly as
-  // the worker does before it crosses the structured-clone boundary.
   const serialized = serializeDbHostError(
     new DesktopMigrationError(
       MigrationRefusalKind.Downgrade,
@@ -87,8 +63,6 @@ test("a non-migration boot error round-trips to a plain Error (never DB-ahead)",
 });
 
 test("an unknown/version-skewed refusalKind degrades to a plain Error", async () => {
-  // A newer child could send a refusal kind this build does not know; it must
-  // not throw or mis-classify — degrade to a plain Error.
   const error = await captureRebuiltBootError({
     message: "refusing for an unknown reason",
     name: "DesktopMigrationError",

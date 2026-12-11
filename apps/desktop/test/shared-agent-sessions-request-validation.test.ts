@@ -1,36 +1,3 @@
-/**
- * @file shared-agent-sessions-request-validation.test.ts
- * @description ISS-9428 — the Zod validation of the `desktop:shared-agent-sessions:*`
- * request, and the PRODUCTION WIRING proving it is what the real channels run.
- *
- * The unit half pins the three properties the schema module calls load-bearing:
- * an unknown key is STRIPPED rather than rejected, a malformed modelled field
- * degrades to absent rather than throwing, and a malformed ARRAY entry degrades
- * only itself rather than taking its whole facet with it. The wiring half pins
- * that the real channel runs THIS schema: each wiring case dies under the same
- * schema mutation as its unit twin — `z.object` → `z.strictObject` kills the
- * unknown-key cases, `sorts` tidied into `.catch(undefined)` kills the refusal
- * case, and `optionalStringArray` reverted to a whole-array
- * `z.array(z.string())` kills the mixed-array cases — so the properties are
- * proven where the renderer actually reaches them, not only on the coercer in
- * isolation.
- *
- * Every one of the four read channels is exercised through the registrar, not
- * just the thinnest one. The four do NOT share a coercer — `usage` takes
- * `coerceSharedAgentSessionsQuery` and `list`/`analytics`/`pageData` take
- * `coerceSharedAgentSessionsListRequest` — so a bypass or a swapped coercer on
- * one channel is a defect no other channel's case can see.
- *
- * What NO case here pins, deliberately: removing the coercion at the registrar
- * and handing `sanitizeQuery` the raw payload leaves all twelve green. That is
- * not a gap, it is the thesis — the swap is semantics-preserving at the channel.
- * An unknown key is ignored downstream either way, `limit: "50"` floors to the
- * default under `clampLimit` either way, `Object.hasOwn(request, "ids")`
- * survives both, and `coerceStringArray`/`sanitizeIds` drop a bad entry either
- * way. The coercion's value is that the payload stops being `unknown` wearing a
- * type before it reaches that code, which is a property of the SHAPE and is why
- * the mutations above are the ones worth killing.
- */
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -66,7 +33,6 @@ import {
   session as sessionFixture,
 } from "./shared-agent-sessions-test-helpers.js";
 
-/** The refusal `parseSortRules` raises for a non-array `sorts`. */
 const NOT_A_LIST_PATTERN = /sorts is not a list/;
 
 const STUB_OPTIONS = {
@@ -83,8 +49,6 @@ describe("shared agent sessions request validation", () => {
       search: "deploy",
       userIds: ["user-alex"],
       quality: "substantive",
-      // A newer `apps/app` bundle sends these through the browser bridge; this
-      // contract does not model them.
       viewerScope: "org",
       projectIds: ["project-1"],
     });
@@ -104,8 +68,6 @@ describe("shared agent sessions request validation", () => {
       statuses: "active",
     });
 
-    // The neighbouring good field survives: a bad value degrades ITSELF, it does
-    // not sink the payload the way a rejecting schema would.
     assert.equal(query.search, "deploy");
     assert.equal(query.limit, undefined);
     assert.equal(query.quality, undefined);
@@ -119,10 +81,6 @@ describe("shared agent sessions request validation", () => {
   });
 
   it("preserves the three-way `ids` distinction", () => {
-    // `explicitIdsFromRequest` discriminates on `Object.hasOwn`, so absent and
-    // present-but-malformed mean DIFFERENT things: no id narrowing versus narrow
-    // to nothing. A `.default([])` on this field would collapse the first into
-    // the second and silently empty every unfiltered list.
     assert.equal(
       Object.hasOwn(coerceSharedAgentSessionsListRequest({}), "ids"),
       false
@@ -141,13 +99,6 @@ describe("shared agent sessions request validation", () => {
   });
 
   it("keeps the valid entries of a mixed array instead of dropping the facet", () => {
-    // Rejecting the array whole would be the DANGEROUS direction on both of
-    // these fields, and in opposite ways: a lost `userIds` widens the read to
-    // every owner (`resolveUserScope` applies no `in` constraint for an empty
-    // facet), while a lost `ids` becomes an explicit EMPTY selection, because
-    // `explicitIdsFromRequest` reads a present-but-`undefined` `ids` as "narrow
-    // to nothing". `coerceStringArray`/`sanitizeIds` fold per entry downstream,
-    // so the boundary must too.
     const request = coerceSharedAgentSessionsListRequest({
       userIds: ["user-alex", 7],
       ids: ["session-1", 7],
@@ -160,10 +111,6 @@ describe("shared agent sessions request validation", () => {
   });
 
   it("keeps an all-invalid array present and empty rather than absent", () => {
-    // The `ids` three-way distinction again, at its narrowest: every entry is
-    // junk, so the caller selected nothing selectable. That must stay an
-    // explicit empty selection (key present, empty array → `sanitizeIds` → no
-    // rows), never a dropped key, which would widen it into "no id narrowing".
     const request = coerceSharedAgentSessionsListRequest({ ids: [7, null] });
 
     assert.equal(Object.hasOwn(request, "ids"), true);
@@ -171,9 +118,6 @@ describe("shared agent sessions request validation", () => {
   });
 
   it("passes `sorts` through untouched rather than validating it", () => {
-    // `parseSortRules` owns this field by REFUSING what it cannot read, so the
-    // boundary must hand it the value exactly as it arrived — including the
-    // malformed shapes whose refusal is the point.
     assert.equal(
       Object.hasOwn(coerceSharedAgentSessionsQuery({}), "sorts"),
       false
@@ -198,8 +142,6 @@ describe("shared agent sessions request validation wiring", () => {
 
   beforeAll(async () => {
     mock = registerElectronModuleMock();
-    // Dynamic, because the redirect must be installed before the registrar
-    // evaluates its module-scope `import { ipcMain } from "electron"`.
     const shared = await import(
       "../src/main/dashboard/agent-dashboard-shared-read-ipc.js"
     );
@@ -215,11 +157,6 @@ describe("shared agent sessions request validation wiring", () => {
     resetElectronModuleStub();
   });
 
-  /**
-   * The REAL registrar over a recording source. One call registers all four
-   * read channels, so each case below drives the channel it names through the
-   * same production wiring the renderer reaches.
-   */
   function registerSessionsChannels(
     sourceOptions: Parameters<typeof createFakeSource>[0] = {},
     wiring: {
@@ -243,11 +180,6 @@ describe("shared agent sessions request validation wiring", () => {
     return source;
   }
 
-  /**
-   * The analytics channel over a recording source. The thinnest of the four — a
-   * plain `withDb`, no org-directory warm-up and no options builder — so what
-   * its assertions observe is the request coercion and nothing else.
-   */
   function registerAnalyticsChannel() {
     return registerSessionsChannels({
       aggregateAnalytics: () => ({
@@ -258,12 +190,6 @@ describe("shared agent sessions request validation wiring", () => {
     });
   }
 
-  /**
-   * The DISTINCT session ids `loadSyncedSessions` was asked to hydrate. Distinct
-   * because a single read hydrates in more than one pass (and `pageData` runs a
-   * list and a usage read), so the claim these cases make is WHICH sessions the
-   * request reached, never how many passes reached them.
-   */
   function hydratedIds(source: ReturnType<typeof createFakeSource>) {
     return [
       ...new Set(
@@ -282,10 +208,6 @@ describe("shared agent sessions request validation wiring", () => {
       { userIds: ["user-alex"], viewerScope: "org", projectIds: ["project-1"] }
     );
 
-    // The compatibility path, end to end: a version-skewed peer's extra fields
-    // are dropped and the owner scope still reaches the SQL aggregate. Under a
-    // `.strict()` schema the whole payload would fail to parse, the coercer would
-    // return `{}`, and `userIds` would be missing from these filters.
     assert.deepEqual(source.calls[0]?.aggregateFilters, {
       dateWindowField: SESSIONS_SURFACE_DATE_WINDOW_FIELD,
       userIds: ["user-alex"],
@@ -295,10 +217,6 @@ describe("shared agent sessions request validation wiring", () => {
   it("still refuses an unreadable `sorts` through the real channel", async () => {
     registerAnalyticsChannel();
 
-    // The refusal path, end to end. If `sorts` were "tidied" into
-    // `.catch(undefined)` like its neighbours, this resolves instead of
-    // rejecting: the unreadable rule becomes "no rules" and the read is served in
-    // default order while the caller believes its sort was applied.
     await assert.rejects(
       async () => {
         await registeredInvokeHandler(
@@ -319,10 +237,6 @@ describe("shared agent sessions request validation wiring", () => {
       { ids: ["session-1"], userIds: ["user-alex"] }
     );
 
-    // `canUseAggregateSessionFilters` reads `Object.hasOwn(request, "ids")`, so
-    // the key's PRESENCE must survive the schema. A `.default([])` would leave it
-    // present but meaningless; dropping it would route an id-scoped read onto the
-    // aggregate, which cannot narrow by id.
     assert.equal(
       source.calls.some((call) => call.kind === "aggregateAnalytics"),
       false
@@ -337,18 +251,10 @@ describe("shared agent sessions request validation wiring", () => {
       { ids: ["session-a", 7], viewerScope: "org" }
     );
 
-    // The list channel takes `coerceSharedAgentSessionsListRequest`, and this is
-    // the shape both mutations reach differently: under `z.strictObject` the
-    // whole payload fails, the coercer returns `{}`, and the read hydrates the
-    // entire corpus; under a whole-array `z.array(z.string())` the `ids` key
-    // survives holding `undefined`, which `explicitIdsFromRequest` reads as
-    // "narrow to nothing" and hydrates NOTHING.
     assert.deepEqual(hydratedIds(source), ["session-a"]);
   });
 
   it("narrows the PAGE-DATA channel to a mixed `ids` array's valid entries", async () => {
-    // `SessionsView` reads through THIS channel, not the standalone list one, so
-    // a coercer swapped or dropped here is invisible to every other case.
     const source = registerSessionsChannels();
 
     await registeredInvokeHandler(SHARED_AGENT_SESSIONS_IPC_CHANNELS.pageData)(
@@ -360,10 +266,6 @@ describe("shared agent sessions request validation wiring", () => {
   });
 
   it("keeps the USAGE channel's owner scope from a mixed `userIds` array", async () => {
-    // The usage channel is the one that takes the OTHER coercer
-    // (`coerceSharedAgentSessionsQuery`, which models no `ids`), so it is the
-    // channel no `ids` case can speak for. Dropping the facet here would widen
-    // the summary cards to every owner's sessions under a scoped label.
     const source = registerSessionsChannels({
       aggregateUsage: () => ({
         totalSessions: 0,
@@ -392,11 +294,6 @@ describe("shared agent sessions request validation wiring", () => {
   });
 
   it("feeds the DETAIL channel the list's transcript verdict inputs", async () => {
-    // ISS-9884: the detail's Sync row folds its verdict PAIR from the same
-    // blob-state lookup the list uses. The detail read's own test passes those
-    // inputs by hand, so only this case goes red if the registrar stops
-    // supplying them. The channel also runs transcript discovery, so every
-    // collector root is pointed at an empty directory for the call.
     const emptyRoot = mkdtempSync(join(tmpdir(), "iss-9884-detail-wiring-"));
     const restoreEnv = pointCollectorRootsAt(emptyRoot);
     const requested: string[][] = [];
@@ -450,10 +347,6 @@ describe("shared agent sessions request validation wiring", () => {
   });
 });
 
-/**
- * Every environment variable a transcript collector resolves its root from,
- * plus the HOME each one falls back to. Discovery reads them at call time.
- */
 const COLLECTOR_ROOT_ENV_KEYS = [
   "HOME",
   "APPDATA",
@@ -469,7 +362,6 @@ const COLLECTOR_ROOT_ENV_KEYS = [
   "OPENCODE_DATA_DIR",
 ] as const;
 
-/** Points every collector root at `root`; the returned thunk restores each key exactly. */
 function pointCollectorRootsAt(root: string): () => void {
   const saved = COLLECTOR_ROOT_ENV_KEYS.map(
     (key) => [key, process.env[key]] as const

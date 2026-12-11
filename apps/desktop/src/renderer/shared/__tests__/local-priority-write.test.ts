@@ -14,14 +14,6 @@ import { SHARED_BRANCHES_NOT_FOUND_CODE } from "../../../shared/shared-branches-
 import { createLocalAgentSessionsDataSource } from "../../shared-agent-sessions/local-agent-sessions-data-source";
 import { createLocalBranchesDataSource } from "../../shared-branches/local-branches-data-source";
 
-/**
- * ISS-10332 / PLN-2086 Milestone 3 step 16 — the local data sources' write
- * half: the request crosses the bridge with its row id, and each local answer
- * surfaces as the error the cloud route answers for the same outcome, so the
- * shared optimistic mutation rolls back and re-reads identically on both
- * sources.
- */
-
 const SESSION_ID = "session-1";
 const BRANCH_ID = "owner%2Frepo::feature";
 const REQUEST = {

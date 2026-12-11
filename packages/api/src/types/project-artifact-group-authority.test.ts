@@ -8,7 +8,7 @@ describe("project artifact group authority", () => {
     [ArtifactType.Document, true, true, true],
     [ArtifactType.Branch, false, true, false],
     [ArtifactType.Deployment, false, false, false],
-    [ArtifactType.Session, true, true, false],
+    [ArtifactType.Session, false, true, false],
   ] as const)(
     "classifies %s field writes",
     (type, assigneeId, priority, status) => {

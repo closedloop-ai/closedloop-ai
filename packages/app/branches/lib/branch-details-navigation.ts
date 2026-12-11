@@ -1,7 +1,9 @@
+import type { ArtifactLinkEndpoint } from "@repo/api/src/types/artifact";
 import {
   type BranchProductEligibility,
   BranchProductEligibility as BranchProductEligibilityValue,
 } from "@repo/api/src/types/branch-product-eligibility";
+import { getBranchRoute } from "@repo/app/shared/lib/artifact-detail-routes";
 
 export const BranchNavigationDisposition = {
   CanonicalDetails: "canonical_details",
@@ -25,10 +27,6 @@ export type BranchDetailsNavigation =
       href: null;
     };
 
-/**
- * Resolve an org-relative Branch destination from API-owned eligibility and
- * provider-fallback projections. Missing and unknown values fail closed.
- */
 export function resolveBranchDetailsNavigation(input: {
   branchArtifactId: string;
   hasCompatibilityProviderFallback?: boolean;
@@ -55,6 +53,34 @@ export function resolveBranchDetailsNavigation(input: {
   }
   return {
     disposition: BranchNavigationDisposition.CanonicalDetails,
-    href: `/branches/${encodeURIComponent(input.branchArtifactId)}`,
+    href: getBranchRoute(input.branchArtifactId),
   };
+}
+
+export function canonicalBranchRoute(
+  endpoint: Pick<
+    ArtifactLinkEndpoint,
+    "id" | "hasCompatibilityProviderFallback" | "productEligibility"
+  >
+): string | null {
+  return resolveBranchDetailsNavigation({
+    branchArtifactId: endpoint.id,
+    hasCompatibilityProviderFallback: endpoint.hasCompatibilityProviderFallback,
+    productEligibility: endpoint.productEligibility,
+    rolloutEnabled: true,
+  }).href;
+}
+
+export function compatibilityBranchRoute(
+  endpoint: Pick<
+    ArtifactLinkEndpoint,
+    "id" | "hasCompatibilityProviderFallback" | "productEligibility"
+  >
+): string | null {
+  return resolveBranchDetailsNavigation({
+    branchArtifactId: endpoint.id,
+    hasCompatibilityProviderFallback: endpoint.hasCompatibilityProviderFallback,
+    productEligibility: endpoint.productEligibility,
+    rolloutEnabled: false,
+  }).href;
 }

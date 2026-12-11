@@ -1,9 +1,3 @@
-/**
- * POST /documents/batch-delete/v2 (ISS-9464).
- *
- * The delete already commits partially, so the v2 work is the relabelling: v1's
- * `{ deletedIds, failedIds }` becomes one result per distinct requested id.
- */
 import { randomUUID } from "node:crypto";
 import { AuditActorType } from "@repo/api/src/types/audit";
 import {
@@ -100,15 +94,11 @@ describe("POST /documents/batch-delete/v2 (ISS-9464)", () => {
 
     await POST(makeRequest(ids), createMockRouteContext({}));
 
-    // Every audit entry the batch enqueues is attributed to this actor
-    // (ISS-10029); dropping it leaves a whole batch of deletes unattributed.
     expect(documentService.batchDelete).toHaveBeenCalledWith(
       ids,
       mockAuthContext.user.organizationId,
       { actorType: AuditActorType.User, actorId: mockAuthContext.user.id },
       expect.any(String),
-      // ISS-12552: a session request records nothing, so the service gets
-      // no recorder and deletes exactly as it did before receipts.
       undefined
     );
   });

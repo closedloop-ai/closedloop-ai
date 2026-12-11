@@ -1,6 +1,6 @@
 import http from "node:http";
+import { OtlpExportKind } from "@repo/shared-platform/otlp/proto-descriptor";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { OtlpExportKind } from "../src/main/otlp/proto-descriptor.js";
 import {
   type NormalizedOtlpExport,
   OtlpHarness,
@@ -211,7 +211,6 @@ describe("OtlpHttpReceiver Host admission", () => {
       (await post(port, "/v1/logs", claudeLogs(), { host: "[::1]:4318" }))
         .status
     ).toBe(200);
-    // pins current behavior; looks odd because an unterminated "[::1" authority is read as loopback
     expect(
       (await post(port, "/v1/logs", claudeLogs(), { host: "[::1" })).status
     ).toBe(200);
@@ -404,9 +403,6 @@ describe("OtlpHttpReceiver dispatch queue", () => {
     const second = encodeLogRecords([{ body: { stringValue: "second" } }]);
     expect((await post(port, "/v1/logs", first)).status).toBe(200);
     expect(seen).toEqual(["first"]);
-    // Release the first callback in the same tick the second body ends, ahead
-    // of the receiver's own end handler, so the drain loop sees an empty queue
-    // just before the second export is pushed.
     server.once("request", (req: http.IncomingMessage) => {
       req.prependListener("end", () => gate.resolve());
     });

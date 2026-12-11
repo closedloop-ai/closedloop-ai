@@ -12,18 +12,9 @@ type BarChartProps = {
 };
 
 type RechartsMockOptions = {
-  // Invoked with the `data` array recharts receives on every render, so tests
-  // can assert its reference identity (FEA-2499 selection-stability).
   onData?: (data: CategoryDatum[]) => void;
 };
 
-/**
- * Shared recharts mock object for the CategoryBarChart tracker /
- * selection-stability tests. The mocked `BarChart` renders one click button per
- * datum plus a few payload-shaped buttons the tracker test exercises; extra
- * buttons are inert for tests that ignore them. Pass `onData` to capture the
- * `data` reference recharts receives on each render.
- */
 export function createCategoryBarChartRechartsMock(
   options: RechartsMockOptions = {}
 ) {
@@ -89,11 +80,6 @@ export function createCategoryBarChartRechartsMock(
   };
 }
 
-/**
- * Controlled wrapper that drives `selectedKey` from `onDatumClick`, mirroring
- * how consumers wire the chart. Shared by the tracker / selection-stability
- * tests to exercise selection-only re-renders.
- */
 export function ControlledCategoryBarChart({
   data: chartData,
 }: Pick<ComponentProps<typeof CategoryBarChart>, "data">) {

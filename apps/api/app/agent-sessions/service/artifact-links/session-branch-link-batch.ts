@@ -1,12 +1,11 @@
 import { BranchPushSource, LinkType } from "@repo/api/src/types/artifact";
-import { Prisma } from "@repo/database";
-import { v7 as uuidv7 } from "uuid";
 import { acquireSessionArtifactLinksAdvisoryLock } from "../advisory-locks";
 import type { AgentSessionUpsertTx } from "../records";
 import {
   type BranchRefAggregate,
   hasPullRequestHeadPushEvidence,
 } from "./branch-ref-aggregate";
+import { upsertSessionBranchLinkRows } from "./session-branch-link-rows-upsert";
 import {
   buildSessionBranchLinkWriteData,
   SessionBranchLinkEvidenceSource,
@@ -69,27 +68,19 @@ export async function persistSessionBranchLinkBatch(
     },
   });
   const existingByTarget = new Map(existing.map((row) => [row.targetId, row]));
-  const values = entries.map(([targetId, aggregate]) => {
-    const data = buildSessionBranchLinkWriteData({
-      aggregate,
-      existing: existingByTarget.get(targetId),
-      evidenceSource:
-        aggregate.branchRefObserved === false
-          ? SessionBranchLinkEvidenceSource.PullRequestHead
-          : SessionBranchLinkEvidenceSource.IndependentBranch,
-    });
-    return Prisma.sql`(${uuidv7()}::uuid, ${input.organizationId}::uuid, ${input.sessionArtifactId}::uuid, ${targetId}::uuid, ${LinkType.RelatesTo}::"LinkType", ${JSON.stringify(data.metadata)}::jsonb, ${data.branchParticipation}::text, ${data.branchParticipationMethod}::text, ${data.branchParticipationObservedAt}::timestamp)`;
+  await upsertSessionBranchLinkRows(tx, {
+    organizationId: input.organizationId,
+    sessionArtifactId: input.sessionArtifactId,
+    rows: entries.map(([targetId, aggregate]) => ({
+      targetId,
+      data: buildSessionBranchLinkWriteData({
+        aggregate,
+        existing: existingByTarget.get(targetId),
+        evidenceSource:
+          aggregate.branchRefObserved === false
+            ? SessionBranchLinkEvidenceSource.PullRequestHead
+            : SessionBranchLinkEvidenceSource.IndependentBranch,
+      }),
+    })),
   });
-  // Same multi-row ON CONFLICT precedent as branch-materialization-retry.
-  await tx.$executeRaw(Prisma.sql`
-    INSERT INTO artifact_links (id, organization_id, source_id, target_id, link_type, metadata,
-      branch_participation, branch_participation_method, branch_participation_observed_at)
-    VALUES ${Prisma.join(values)}
-    ON CONFLICT (source_id, target_id, link_type) DO UPDATE SET
-      metadata = EXCLUDED.metadata,
-      branch_participation = EXCLUDED.branch_participation,
-      branch_participation_method = EXCLUDED.branch_participation_method,
-      branch_participation_observed_at = EXCLUDED.branch_participation_observed_at
-    WHERE artifact_links.organization_id = EXCLUDED.organization_id
-  `);
 }

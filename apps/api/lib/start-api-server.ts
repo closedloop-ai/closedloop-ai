@@ -1,28 +1,11 @@
 import { createServer, type Server } from "node:http";
 import next from "next";
-import { initDesktopGatewaySocketServer } from "./desktop-gateway-socket-server";
-
-/**
- * The API server bootstrap, shared by both entrypoints.
- *
- * Extracted from `server.ts` so the two entrypoints can differ in what they
- * IMPORT rather than only in what they do (davetho, #6048): `server.ts` is
- * the production command (`server:start`, and the Dockerfile CMD), and
- * `server-dev.ts` is the one that additionally starts the dev cron scheduler.
- * Keeping the scheduler out of production means keeping it out of production's
- * import graph, which a runtime guard alone cannot do.
- *
- * Importing this module starts nothing; call it.
- */
+import { trackRequest } from "./graceful-shutdown";
 
 export type ApiServerHandle = {
   readonly server: Server;
-  /**
-   * The port actually bound, read from `server.address()` — not the configured
-   * one, which is `0` under an ephemeral-port bind and would send any consumer
-   * to `:0`.
-   */
   readonly port: number;
+  readonly app: ReturnType<typeof next>;
 };
 
 export function startApiServer(): Promise<ApiServerHandle> {
@@ -36,26 +19,34 @@ export function startApiServer(): Promise<ApiServerHandle> {
   return app.prepare().then(
     () =>
       new Promise<ApiServerHandle>((resolve, reject) => {
-        const server = createServer((request, response) => {
-          handle(request, response).catch((error) => {
-            console.error("Failed handling API request", error);
-            if (response.headersSent) {
-              response.end();
-            } else {
-              response.statusCode = 500;
-              response.end("Internal Server Error");
-            }
-          });
-        });
+        // Passed as options, not set afterwards, so Node validates the pairing:
+        // createServer throws ERR_OUT_OF_RANGE for a headersTimeout above
+        // requestTimeout (Node 24.22.1). Both deadlines run from the start of
+        // the message, so with requestTimeout at its 300 s default a request
+        // whose headers never finish gets its 408 at 300 s and headersTimeout
+        // never fires (#10337 review, measured on Node 24.22.1).
+        const server = createServer(
+          {
+            keepAliveTimeout: API_KEEP_ALIVE_TIMEOUT_MS,
+            // ISS-14751 AC1: headersTimeout above keepAliveTimeout.
+            headersTimeout: API_HEADERS_TIMEOUT_MS,
+            requestTimeout: API_HEADERS_TIMEOUT_MS,
+          },
+          (request, response) => {
+            trackRequest(request, response, () =>
+              handle(request, response).catch((error) => {
+                console.error("Failed handling API request", error);
+                if (response.headersSent) {
+                  response.end();
+                } else {
+                  response.statusCode = 500;
+                  response.end("Internal Server Error");
+                }
+              })
+            );
+          }
+        );
 
-        initDesktopGatewaySocketServer(server);
-
-        // Without this the promise can only ever RESOLVE, so a bind failure
-        // (EADDRINUSE is the everyday one) reaches no `.catch` and leaves every
-        // caller pending forever. The pre-split `server.ts` had the same gap and
-        // survived it only because an unhandled `'error'` event crashes the
-        // process — an exported "resolves when ready" API should not depend on
-        // that (#6048 review).
         const onListenError = (error: Error) => {
           reject(error);
         };
@@ -68,27 +59,28 @@ export function startApiServer(): Promise<ApiServerHandle> {
             typeof address === "object" && address !== null
               ? address.port
               : port;
-          // Keep output aligned with Next default readiness log.
           console.log(`> Ready on http://${hostname}:${boundPort}`);
-          resolve({ server, port: boundPort });
+          resolve({ server, port: boundPort, app });
         });
       })
   );
 }
 
-/**
- * Whether Next runs in DEVELOPMENT mode — compiling routes on demand — rather
- * than serving the `.next` build.
- *
- * ISS-10335 made this an explicit development check instead of `!== "production"`.
- * Both shipped entrypoints are unchanged by that: `server:start` runs under
- * `NODE_ENV=production` and `server:dev` under `NODE_ENV=development`. What it
- * buys is the third case — the containerized Clerk-free API runs the SAME built
- * image under `NODE_ENV=test`, because `AUTH_MODE=local_trusted` refuses to
- * activate while `NODE_ENV` is production (packages/auth/auth-mode.ts). Under
- * the old negation that container asked Next to start a dev server with no dev
- * toolchain and a prebuilt `.next` sitting beside it.
- */
 export function isNextDevMode(env: NodeJS.ProcessEnv): boolean {
   return env.NODE_ENV === "development";
 }
+
+/**
+ * ISS-14751. example-infrastructure `_envcommon/api-ecs.hcl` `alb_idle_timeout`
+ * (350 s) plus one second, so the ALB, not this server, closes an idle
+ * connection. Below it, the server can close a connection the ALB has just sent
+ * a request on, and the ALB answers that request with a 502.
+ */
+const API_KEEP_ALIVE_TIMEOUT_MS = 351_000;
+
+/**
+ * One second above `API_KEEP_ALIVE_TIMEOUT_MS` (ISS-14751 AC1). It is also the
+ * requestTimeout: anything lower pre-empts it, and equal is the smallest value
+ * Node accepts beside it.
+ */
+const API_HEADERS_TIMEOUT_MS = API_KEEP_ALIVE_TIMEOUT_MS + 1000;

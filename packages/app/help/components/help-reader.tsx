@@ -18,36 +18,20 @@ import type { DocsHelpPage } from "../lib/docs-help-payload";
 import { getTextContent } from "../lib/heading-text";
 import { ViewOnlineAction } from "./help-view-online-action";
 
-/**
- * Right pane of the two-pane Help surface (ISS-10005, mastering PRD-555 M2): the
- * rendered doc page, plus the reader's loading, not-found and malformed states.
- *
- * `slugifyHeading` is a REQUIRED prop, not an import: the generator persists the
- * slug as each heading's `headingSlug` at prebuild time and the reader must
- * recompute the identical string, or search-jump lands nowhere with nothing red.
- * `apps/desktop/test/docs-slug-parity.test.ts` holds the two together under
- * plain `node:test` — the host that owns the generator owns the slug.
- */
-
 const CSS_ESCAPE_RE = /[^a-zA-Z0-9\-_]/g;
 
-/** Only this surface's degraded page branch emits it — see the malformed state. */
 export const HELP_SURFACE_V2_PAGE_MALFORMED_TEST_ID =
   "help-surface-v2-page-malformed";
 
-/** Only the transport-failure branch emits it — see {@link HelpReaderUnavailable}. */
 export const HELP_SURFACE_V2_PAGE_ERROR_TEST_ID = "help-surface-v2-page-error";
 
 export type SlugifyHeading = (text: string) => string;
 
 type HelpReaderProps = {
   page: DocsHelpPage;
-  /** Live docs base URL (`status.docsSiteUrl`), for the "View online" link. */
   docsSiteUrl: string;
-  /** Heading slug to scroll to once the page renders; cleared by `onHeadingHandled`. */
   pendingHeadingSlug: string | null;
   onHeadingHandled: () => void;
-  /** The host's bundle-generator-bound slug. See this module's header. */
   slugifyHeading: SlugifyHeading;
 };
 
@@ -60,8 +44,6 @@ export function HelpReader({
 }: Readonly<HelpReaderProps>) {
   const containerRef = useRef<HTMLDivElement | null>(null);
 
-  // After the page renders, scroll the pending heading anchor into view. Runs on
-  // page/slug change so a search-jump lands on the right section.
   useEffect(() => {
     if (!pendingHeadingSlug) {
       return;
@@ -74,8 +56,6 @@ export function HelpReader({
       target?.scrollIntoView({ block: "start" });
     }
     onHeadingHandled();
-    // `pendingHeadingSlug` is set alongside each page change (via `selectPage`),
-    // so it is the sole trigger — re-listing `page.path` would be redundant.
   }, [pendingHeadingSlug, onHeadingHandled]);
 
   return (
@@ -129,11 +109,6 @@ export function HelpReaderMissing({
   );
 }
 
-/**
- * ISS-10005 AC2. Distinct from {@link HelpReaderMissing}: the bundle HAS this
- * page and handed over something the markdown pipeline cannot be given. Saying
- * "not found" would send the reader looking for a page that is right there.
- */
 export function HelpReaderMalformed({
   docsSiteUrl,
 }: Readonly<{ docsSiteUrl: string }>) {
@@ -150,15 +125,6 @@ export function HelpReaderMalformed({
   );
 }
 
-/**
- * ISS-10044. The page request did not come back, so nothing was read that could
- * support {@link HelpReaderMissing}'s claim about the snapshot's CONTENTS —
- * which is the sentence this branch used to render, and the reason a reader with
- * a perfectly good local copy was sent looking for it online.
- *
- * No retry control: `DocsHelpSource` exposes no way to re-issue the request, and
- * naming a move the reader cannot make is the defect one level down.
- */
 export function HelpReaderUnavailable({
   docsSiteUrl,
 }: Readonly<{ docsSiteUrl: string }>) {
@@ -175,11 +141,6 @@ export function HelpReaderUnavailable({
   );
 }
 
-/**
- * Heading renderers that stamp a slug `id` on each rendered heading so the reader
- * can deep-link to a section. Kept out of `markdown-content`'s own defaults —
- * id-stamping is a Help concern (search deep-links), not a general markdown one.
- */
 function markdownHeadingComponents(slugifyHeading: SlugifyHeading) {
   const idProps = (children: ReactNode) => ({
     id: slugifyHeading(getTextContent(children)),
@@ -200,7 +161,6 @@ function markdownHeadingComponents(slugifyHeading: SlugifyHeading) {
   };
 }
 
-/** Minimal CSS.escape shim for the `#id` querySelector (jsdom lacks it in some envs). */
 function cssEscape(value: string): string {
   if (typeof CSS !== "undefined" && typeof CSS.escape === "function") {
     return CSS.escape(value);

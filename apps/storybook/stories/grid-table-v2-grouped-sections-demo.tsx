@@ -41,7 +41,6 @@ import {
   sortRows,
 } from "./grid-table-v2-story-model";
 
-/** Grouping examples own arrangement state while the production grid renders bands and rows. */
 export function GroupedSectionsHarness({
   compact = false,
   initiallyClosed = false,
@@ -98,14 +97,15 @@ export function GroupedSectionsHarness({
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(
     () => new Set(nestedRows ? [ROWS[0]?.id ?? ""] : [])
   );
+  const shownColumns = compact ? [] : COLUMNS;
+  const shownColumnOrder = compact ? [] : columnOrder;
   const gridTemplateColumns = [
     GRID_TABLE_V2_FAVORITE_TRACK,
     `${leadColumnWidth}px`,
-    ...columnOrder.map((id) => `${columnWidths[id]}px`),
+    ...shownColumnOrder.map((id) => `${columnWidths[id]}px`),
     GRID_TABLE_V2_ADD_FIELD_TRACK,
   ].join(" ");
 
-  /** Pointer click and keyboard navigation, resolved by the one contract. */
   const selectRow = (
     row: GridStoryRow,
     event: GridSelectionModifiers,
@@ -123,8 +123,8 @@ export function GroupedSectionsHarness({
   return (
     <div className="h-screen overflow-auto bg-background">
       <GridTableV2
-        columnOrder={columnOrder}
-        columns={COLUMNS}
+        columnOrder={shownColumnOrder}
+        columns={shownColumns}
         columnWidths={columnWidths}
         getChildren={nestedRows ? nestedChildren : undefined}
         getRowId={(row) => row.id}
@@ -201,7 +201,6 @@ export function GroupedSectionsHarness({
               }
             />
           );
-          // A phone row gives the star a 32px touch box inside the 44px row.
           return context.isNarrowList ? (
             <div className="size-8 shrink-0">{favorite}</div>
           ) : (
@@ -226,7 +225,6 @@ export function GroupedSectionsHarness({
   );
 }
 
-/** Canonical cells shared by this entry’s grid and compact compositions. */
 function renderCell(columnId: string, row: GridStoryRow) {
   if (columnId === "type") {
     return <TableChoiceCell label={row.type} />;
@@ -265,12 +263,6 @@ function nestedChildren(row: GridStoryRow): GridStoryRow[] {
   return [];
 }
 
-/**
- * One page of a windowed Documents population, paged by the production
- * section-aware plan: each band states its full population and only the band
- * whose rows began on an earlier page is marked continued. The fixture rows
- * borrow the grid fixture's remaining cells.
- */
 const WINDOWED_PAGE = buildWindowedStoryPage();
 
 type WindowedBand = Omit<GridTableV2Group<GridStoryRow>, "items">;
@@ -298,7 +290,6 @@ function buildWindowedStoryPage(): {
       slug: document.slug,
       status,
       title: document.title,
-      // The row's type is the document's own, so it agrees with its slug.
       type: DOCUMENT_TYPE_LABELS[document.type],
     });
     if (!bands.has(document.status)) {

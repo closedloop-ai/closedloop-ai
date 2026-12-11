@@ -7,15 +7,10 @@ import {
   TraceFlags,
   trace,
 } from "@opentelemetry/api";
+import type { InternalAuthKind } from "@repo/http-service/internal-auth";
 import type { JoinOutcome } from "../edge/channels";
 import type { RealtimeSocket } from "../edge/socket-server";
-import type { InternalAuth } from "../http/internal";
 
-/**
- * PLN-2104 step 10: one span per unit of work. Org, user and connection ids
- * are span attributes only, never metric tags (ISS-11210 requirement 15). No
- * token and no payload content is ever an attribute.
- */
 export const RealtimeSpan = {
   Connection: "realtime.connection",
   ConnectionAdmitted: "realtime.connection_admitted",
@@ -40,14 +35,12 @@ export const RealtimeSpanAttribute = {
   SignalType: "realtime.signal.type",
   Recipients: "realtime.signal.recipients",
   EmitToDeliveryMs: "realtime.signal.emit_to_delivery_ms",
-  /** The emitting request's traceparent sampled flag; set only when `tp` is valid. */
   TraceparentSampled: "realtime.signal.traceparent_sampled",
   Outcome: "realtime.outcome",
   Cause: "realtime.cause",
   Attempts: "realtime.attempts",
   InternalPath: "realtime.internal.path",
   HttpStatus: "realtime.internal.http_status",
-  /** How an internal request authenticated, an `InternalAuth` (ISS-11966 item 2). */
   InternalAuth: "realtime.internal.auth",
   BusOp: "realtime.bus.op",
   RevokeTarget: "realtime.revoke.target",
@@ -61,13 +54,6 @@ export const FanOutOutcome = {
 } as const;
 export type FanOutOutcome = (typeof FanOutOutcome)[keyof typeof FanOutOutcome];
 
-/**
- * Records a point span for the admission, then opens the lifetime span the
- * returned function ends. The point span ends at once, so it reaches the next
- * batch export while the connection lasts, and a kill that loses every open
- * lifetime span loses at most the unexported batch of these (operator
- * decision 2026-09-30, PR #8191).
- */
 export function startConnectionSpan(
   socket: RealtimeSocket
 ): (disconnectReason: string) => void {
@@ -97,10 +83,6 @@ export function recordHandshakeRejection(socketId: string, code: string): void {
     .end();
 }
 
-/**
- * Opened before the join's checks run. The kind comes from the address the
- * join parsed, so a kind the service has never seen is recorded as sent.
- */
 export function startJoinSpan(
   socket: RealtimeSocket
 ): (outcome: JoinOutcome) => void {
@@ -122,28 +104,19 @@ export function startJoinSpan(
 export type SignalFanOutRecord =
   | {
       outcome: typeof FanOutOutcome.Dropped;
-      /** The contract's rejection reason; never the payload. */
       reason: string;
     }
   | {
       outcome:
         | typeof FanOutOutcome.Delivered
         | typeof FanOutOutcome.NoRecipients;
-      /** Read from the envelope's channel address, never from a list. */
       kind: string | undefined;
       type: string;
-      /** The local room size. */
       recipients: number;
-      /** Absent when this clock reads earlier than the emitter's. */
       emitToDeliveryMs: number | undefined;
       traceparent: string | undefined;
     };
 
-/**
- * PLN-2105 step 2: one span per notification. With a valid `tp` it is a child
- * of the emitting write's span, so the write and its delivery are one trace
- * (ISS-11210 requirement 17 and AC7).
- */
 export function recordSignalFanOut(record: SignalFanOutRecord): void {
   const attributes: Attributes = {
     [RealtimeSpanAttribute.Outcome]: record.outcome,
@@ -166,9 +139,6 @@ export function recordSignalFanOut(record: SignalFanOutRecord): void {
       attributes[RealtimeSpanAttribute.TraceparentSampled] =
         // biome-ignore lint/suspicious/noBitwiseOperators: W3C trace flags are a bit field, and sampled is one bit of it.
         (emitter.traceFlags & TraceFlags.SAMPLED) !== 0;
-      // ISS-11210 ask 2: recorded whatever the emitter's sampling decision, and
-      // the flag is only the attribute above. The parent-based sampler drops a
-      // child of an unsampled remote parent, so the parent is marked sampled.
       parent = trace.setSpanContext(ROOT_CONTEXT, {
         ...emitter,
         traceFlags: TraceFlags.SAMPLED,
@@ -178,17 +148,12 @@ export function recordSignalFanOut(record: SignalFanOutRecord): void {
   tracer().startSpan(RealtimeSpan.SignalFanOut, { attributes }, parent).end();
 }
 
-/** Why the server sent `rt:resync`. */
 export const ResyncCause = {
-  /** LISTEN came back after a loss, so signals sent in the gap are gone. */
   ListenResumed: "listen_resumed",
+  BusResumed: "bus_resumed",
 } as const;
 export type ResyncCause = (typeof ResyncCause)[keyof typeof ResyncCause];
 
-/**
- * ISS-11210 requirement 16: one span per server-sent resync, with its cause
- * and how many sockets it reached.
- */
 export function recordResync(cause: ResyncCause, sockets: number): void {
   tracer()
     .startSpan(RealtimeSpan.Resync, {
@@ -200,7 +165,6 @@ export function recordResync(cause: ResyncCause, sockets: number): void {
     .end();
 }
 
-/** PLN-2105 step 1: spans the gap from the loss to LISTEN running again. */
 export function recordListenReconnect(
   cause: string,
   lostAt: number,
@@ -220,17 +184,14 @@ export function recordListenReconnect(
 export type InternalRequestRecord = {
   path: string;
   status: number;
-  /** Read from a valid publish body's channel address. */
   kind?: string;
   type?: string;
-  /** Which field a valid revoke body targets; never its value. */
   revokeTarget?: string;
-  auth?: InternalAuth;
-  /** Why a presented bearer token was rejected: a claim name or error code, never the token. */
+  auth?: InternalAuthKind;
   oidcRejection?: string;
+  stsRejection?: string;
 };
 
-/** PLN-2105 step 6: one span per internal publish or revoke request, whatever its answer. */
 export function recordInternalRequest(record: InternalRequestRecord): void {
   const attributes: Attributes = {
     [RealtimeSpanAttribute.InternalPath]: record.path,
@@ -248,13 +209,13 @@ export function recordInternalRequest(record: InternalRequestRecord): void {
   if (record.auth !== undefined) {
     attributes[RealtimeSpanAttribute.InternalAuth] = record.auth;
   }
-  if (record.oidcRejection !== undefined) {
-    attributes[RealtimeSpanAttribute.Cause] = record.oidcRejection;
+  const rejection = record.oidcRejection ?? record.stsRejection;
+  if (rejection !== undefined) {
+    attributes[RealtimeSpanAttribute.Cause] = rejection;
   }
   tracer().startSpan(RealtimeSpan.InternalRequest, { attributes }).end();
 }
 
-/** PLN-2105 step 5: one span per bus message this instance applies. */
 export function recordBusApply(
   op: string,
   sockets: number,
@@ -287,7 +248,6 @@ function traceparentSpanContext(
   return isSpanContextValid(context) ? context : undefined;
 }
 
-/** W3C trace context version 00, as `emitSignal` writes it. */
 const TRACEPARENT_PATTERN = /^00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$/;
 
 function socketAttributes(socket: RealtimeSocket): Attributes {
@@ -304,5 +264,4 @@ function tracer() {
 
 const REALTIME_TRACER_NAME = "closedloop.realtime";
 
-/** The handshake's `clientVersion` is client-chosen and only checked nonempty. */
 export const MAX_CLIENT_VERSION_LENGTH = 64;

@@ -41,17 +41,19 @@ vi.mock("./branch-links", () => ({
   materializeSessionBranchAggregate: mockMaterialize,
 }));
 
-vi.mock("./shared", () => ({
+vi.mock("./branch-lifecycle-events", () => ({
   mergeBranchLifecycleEvents: (
     first: readonly unknown[] | undefined,
     second: readonly unknown[] | undefined
   ) => [...(first ?? []), ...(second ?? [])],
+}));
+
+vi.mock("./repository-authority", () => ({
   resolveRepositoryAuthorityByNames: mockResolveAuthority,
 }));
 
 const NOW = new Date("2026-08-25T13:00:00.000Z");
 const DAY_MS = 24 * 60 * 60 * 1000;
-// Mirrors MAX_CLAIMS_PER_ORG_PER_DRAIN, which the drain module does not export.
 const PER_ORG_CLAIM_CAP = 5;
 const BUSY_ORG_ID = "org-1";
 const QUIET_ORG_ID = "org-2";
@@ -74,7 +76,6 @@ const CLAIM: BranchMaterializationRetryClaim = {
   attempts: 1,
   claimGeneration: 7,
   createdAt: new Date("2026-08-25T12:00:00.000Z"),
-  projectId: "project-1",
   validationReason: null,
 };
 
@@ -112,9 +113,6 @@ describe("Branch materialization retry drain", () => {
 
     expect(summary.claimed).toBe(1);
     expect(summary.terminal).toBe(1);
-    // Without the fairness-cleared retry, the second (empty) loop iteration
-    // would issue exactly one more "WITH candidate" query before giving up —
-    // this fixture is only discriminating because it counts all three.
     expect(findAllQueries(tx.$queryRaw, "WITH candidate")).toHaveLength(3);
   });
 
@@ -134,9 +132,6 @@ describe("Branch materialization retry drain", () => {
       BUSY_ORG_ID,
       BUSY_ORG_ID,
     ]);
-    // Each claim query's excluded orgs, in order: none until the busy org
-    // hits the cap, the busy org for the quiet org's claim and for the empty
-    // query after it, then none again once the counts are cleared.
     expect(
       findAllQueries(tx.$queryRaw, "WITH candidate").map(excludedOrganizations)
     ).toEqual([
@@ -238,10 +233,6 @@ describe("Branch materialization retry drain", () => {
     expect(summary.stale).toBe(1);
     expect(summary.deadLettered).toBe(0);
     expect(summary.settled).toBe(0);
-    // The reschedule path (settleRetryableClaimInTx → rescheduleBranchMaterializationRetry)
-    // reports the identical summary when its own UPDATE affects zero rows, so
-    // only the bound terminal reason tells this apart from a claim that was
-    // rescheduled rather than dead-lettered.
     const terminalQuery = findQuery(
       tx.$executeRaw,
       "UPDATE branch_materialization_retries"
@@ -340,7 +331,6 @@ function drainTxForClaim(input: {
           {
             validationReason: null,
             branchRef: input.guardBranchRef ?? input.claim.branchRef,
-            projectId: input.claim.projectId,
           },
         ]);
       }
@@ -350,10 +340,6 @@ function drainTxForClaim(input: {
   };
 }
 
-/**
- * A claim pool with unlimited due work for the busy org and one due row for
- * the quiet org, ordered so the busy org wins whenever it is not excluded.
- */
 function fairnessDrainTx() {
   let quietClaimServed = false;
   const claimedOrganizationIds: string[] = [];

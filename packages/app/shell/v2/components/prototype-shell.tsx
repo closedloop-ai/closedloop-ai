@@ -27,82 +27,24 @@ import {
 import { PrototypeShellWorkspaceMenu } from "./prototype-shell-workspace-menu";
 import { ShellSidebar } from "./shell-sidebar";
 
-/**
- * One breadcrumb segment. Mirrors the `Crumb` shape every existing
- * prototype-local `app-shell.tsx` already takes (see
- * `apps/prototypes/app/p/web-ui-kit/components/app-shell.tsx`), so swapping a
- * hand-rolled shell for this one is a drop-in rename, not a rewrite.
- */
 export type PrototypeShellCrumb = {
   readonly label: string;
   readonly href?: string;
   readonly isCurrent?: boolean;
 };
 
-/** Resolves route-aware breadcrumbs from the shell's memory-navigation path. */
 export type PrototypeShellBreadcrumbs =
   | readonly PrototypeShellCrumb[]
   | ((currentPath: string) => readonly PrototypeShellCrumb[]);
 
 export type PrototypeShellProps = {
-  /** Breadcrumb trail rendered in the header, left of the actions slot. */
   readonly breadcrumbs: PrototypeShellBreadcrumbs;
-  /**
-   * Which nav row reads as active on FIRST render — a real path from
-   * `PROTOTYPE_SHELL_NAVIGATION_SECTIONS` (`/dashboard`, `/sessions`,
-   * `/branches`, `/insights`, `/packs`, `/settings`). The prototype's own
-   * (mock) route never has to match it.
-   *
-   * It seeds the memory adapter and nothing else. After a sidebar click the
-   * active row comes from that adapter's current path, so the nav reflects
-   * what the reader just clicked instead of staying pinned here.
-   */
   readonly activePath?: string;
-  /** Optional header actions slot, same position as the local app-shells'. */
   readonly actions?: ReactNode;
-  /** Additional layout classes for the shell's content region. */
   readonly contentClassName?: string;
   readonly children: ReactNode;
 };
 
-/**
- * The portable, catalog-registered prototype shell (ISS-10337): the real
- * `ShellSidebar` (`./shell-sidebar.tsx`), fed the believable static mock
- * `NavigationSectionModel[]` from `./prototype-shell-navigation.ts`, inside
- * the same `SidebarProvider` > sidebar > `SidebarInset` > header
- * (`SidebarTrigger` + breadcrumbs + an actions slot) shell every one of the 7
- * existing prototype-local `app-shell.tsx` files already hand-rolls (PLN-2026).
- *
- * `ShellSidebar`'s navigable rows are real `@repo/design-system`
- * `SidebarNavLinkItem`s, and those render through `@repo/navigation/link` —
- * which throws with no `<NavigationProvider>` ancestor
- * (`packages/navigation/provider.tsx`: "Navigation hooks require a
- * NavigationProvider ancestor"). So this shell also owns a real, mock-only
- * `@repo/navigation` adapter — `createMemoryNavigation`
- * (`packages/navigation/memory-adapter.tsx`), the same one
- * `shell-sidebar.stories.tsx`'s Storybook decorator uses, and explicitly
- * documented as "Not used in production surfaces." It carries no auth, no
- * org, and no real router: a click updates its own in-memory href store and
- * calls `preventDefault`, never the browser location, so a prototype's nav
- * stays exactly as inert and disposable as the rest of its mock data.
- *
- * The account area follows production, not a copy of it (ISS-10391).
- * Production puts the workspace/account menu in `ShellSidebar`'s
- * `workspaceHeader` slot (`web-shell-sidebar.tsx`, since ISS-10195 retired the
- * old bottom-left footer), so this shell mounts the SAME `WorkspaceMenu`
- * there, fed the fixture host adapter Storybook already uses. Because it is
- * the real component rather than hand-drawn rows, a change to the production
- * menu reaches every prototype with no edit here — which is exactly what the
- * earlier static "Invite team" / org mock could not do, and why it went stale.
- * `PrototypeShellWorkspaceMenu` owns the host adapter behind it, including
- * which entries a prototype can honestly offer. The `footer` slot is empty,
- * because production's footer has nothing a prototype can honestly show.
- *
- * Maintenance note: this file's job is parity with every caller-owned slot
- * `ShellSidebar` exposes, not just the ones already handled above. If
- * `ShellSidebar` gains a new optional prop, re-check this component against
- * it directly rather than waiting for the next screenshot to catch it.
- */
 export function PrototypeShell({
   actions,
   activePath,
@@ -127,21 +69,12 @@ export function PrototypeShell({
   );
 }
 
-/**
- * The shell's chrome, mounted INSIDE `NavigationProvider` so it can call
- * `usePath()`. That call is the whole reason this is a separate component:
- * `usePath` reads the adapter from context, and the provider's own render
- * cannot see its own value.
- */
 function PrototypeShellFrame({
   actions,
   breadcrumbs,
   children,
   contentClassName,
 }: Omit<PrototypeShellProps, "activePath">) {
-  // The adapter's live path, not the initial prop: `SidebarNavLinkItem` cancels
-  // browser navigation and updates the memory store instead, so reading the
-  // prop here left the first row highlighted forever while the store moved on.
   const currentPath = usePath();
   const resolvedBreadcrumbs =
     typeof breadcrumbs === "function" ? breadcrumbs(currentPath) : breadcrumbs;
@@ -204,13 +137,6 @@ function renderPrototypeShellCrumb(crumb: PrototypeShellCrumb): ReactNode {
   return <BreadcrumbLink>{crumb.label}</BreadcrumbLink>;
 }
 
-/**
- * `ShellSidebar`'s `renderIcon` hands back a bare `string`, so the union the
- * icon map is keyed by has to be re-established here. An id outside the fixture
- * cannot reach this (the sections come from the same module), so the guard is a
- * narrowing, not a fallback that could hide a missing icon —
- * `PROTOTYPE_SHELL_NAVIGATION_ICONS`'s own key type is what catches that.
- */
 function renderPrototypeShellIcon(destinationId: string): ReactNode {
   const Icon = (
     PROTOTYPE_SHELL_NAVIGATION_ICONS as Record<string, LucideIcon | undefined>

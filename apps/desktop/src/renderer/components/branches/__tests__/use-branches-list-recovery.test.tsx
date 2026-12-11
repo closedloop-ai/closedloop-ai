@@ -34,9 +34,6 @@ describe("useBranchesListRecovery Retry", () => {
   });
 
   it("issues the read synchronously on the press, not a microtask later", async () => {
-    // A caller that observes the press in its own turn — the errored empty's
-    // wiring, and the dead-end telemetry wrapper around it — has to see the
-    // read. Deferring it behind a microtask made that caller see nothing.
     const refetch = vi.fn(() => Promise.resolve("settled"));
 
     const { result } = renderHook(() =>
@@ -51,8 +48,6 @@ describe("useBranchesListRecovery Retry", () => {
       pending = result.current.handleRetry();
     });
 
-    // Asserted BEFORE awaiting: a microtask-deferred read would still be
-    // unissued at this point, which is exactly the regression.
     expect(refetch).toHaveBeenCalledTimes(1);
     await act(async () => {
       await pending;

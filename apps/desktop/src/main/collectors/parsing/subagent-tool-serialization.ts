@@ -1,10 +1,5 @@
-/**
- * Character ceiling for a serialized tool-use OUTPUT. ISS-6480 removed the
- * input bound — `input` is carried raw now and is never serialized here.
- */
 export const MAX_STRINGIFIED_CHARS = 1000;
 
-/** Serialize completion evidence as valid, root-type-preserving bounded JSON. */
 export function stringifyBoundedResult(value: unknown): string | null {
   if (value === undefined) {
     return null;
@@ -12,7 +7,6 @@ export function stringifyBoundedResult(value: unknown): string | null {
   return stringifyBoundedJsonValue(value, MAX_STRINGIFIED_CHARS, new Set(), 0);
 }
 
-/** Return one valid JSON string literal whose serialized size is bounded. */
 export function stringifyBoundedJsonString(value: string): string {
   return boundedJsonString(value, MAX_STRINGIFIED_CHARS) ?? '""';
 }

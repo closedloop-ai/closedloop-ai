@@ -9,25 +9,18 @@ import {
   buildAgentSessionDbMock,
   installDb,
 } from "@/__tests__/support/agent-sessions/service.test-harness";
+import {
+  answerSessionSummaryStatement,
+  type SessionSummarySqlFixtures,
+  SessionSummaryStatement,
+  sessionSummaryStatementOf,
+} from "@/__tests__/support/agent-sessions/session-summary-sql.test-mocks";
 import { usageOwnerGroupMocks } from "@/__tests__/support/agent-sessions/usage-owner-groups.test-mocks";
 import { aggregateSessionAttributionLenses } from "@/lib/agent-session-attribution";
 import { readSessionAttributionBranchIds } from "@/lib/agent-session-attribution-read";
 import { agentSessionsService } from "../service";
 import type { SessionUsageInput } from "./records";
 import { usageComparisonLatencyThrottle } from "./usage-comparison";
-
-/**
- * ISS-12284 — the usage response, byte for byte, for a fixed fixture and
- * filter set. The snapshot was captured on the code BEFORE ISS-12284 changed
- * how the summary reads its population; it must not move.
- *
- * Both attribution reads are mocked here, so this pins how the summary
- * assembles its response from them, not that they agree with each other: the
- * omit-with-Pensero row's branch ids are the mock's, which equal the LENSES
- * keys by construction. That the real branch-set read returns the lens's key
- * set is pinned against real Postgres in
- * `usage-summary-link-history.integration.test.ts`.
- */
 
 vi.mock("@repo/database", async () => {
   const { databaseModuleMock } = await import(
@@ -107,84 +100,80 @@ const SUMS = {
   estimatedCost: 6.4,
 };
 
-function groupRows(args: { by: string[] }): unknown[] {
-  const key = args.by.join(",");
-  if (key === "harness") {
-    return [
-      { harness: "claude", _count: { _all: 6 }, _sum: { ...SUMS } },
-      { harness: "codex", _count: { _all: 1 }, _sum: { ...SUMS } },
-    ];
-  }
-  if (key === "repositoryFullName") {
-    return [
-      {
-        repositoryFullName: "acme/web",
-        _count: { _all: 4 },
-        _sum: {
-          inputTokens: 700,
-          outputTokens: 300,
-          estimatedCost: 4,
-          errorCount: 2,
+const SUMMARY_FIXTURES: SessionSummarySqlFixtures = {
+  harness: [
+    { harness: "claude", _count: { _all: 6 }, _sum: { ...SUMS } },
+    { harness: "codex", _count: { _all: 1 }, _sum: { ...SUMS } },
+  ],
+  repository: [
+    {
+      repositoryFullName: "acme/web",
+      _count: { _all: 4 },
+      _sum: {
+        inputTokens: 700,
+        outputTokens: 300,
+        estimatedCost: 4,
+        errorCount: 2,
+      },
+    },
+  ],
+  costLedgers: [
+    {
+      billingMode: "api",
+      _sum: { estimatedCost: 4.4 },
+    },
+    {
+      billingMode: "max_5x",
+      _sum: { estimatedCost: 2 },
+    },
+  ],
+  model: [
+    { model: "claude-opus", _count: { _all: 5 } },
+    { model: null, _count: { _all: 2 } },
+  ],
+  tokenUsageByModel: [
+    { model: "claude-opus", _count: { _all: 9 }, _sum: { ...SUMS } },
+  ],
+};
+
+const HEADLINE_TOTALS = {
+  _count: { _all: 7 },
+  _sum: { ...SUMS },
+  _min: { sessionStartedAt: new Date("2026-09-02T10:00:00.000Z") },
+  _max: { sessionStartedAt: new Date("2026-09-29T18:00:00.000Z") },
+};
+const PRIOR_TOTALS = {
+  _count: { _all: 3 },
+  _sum: { ...SUMS, inputTokens: 400, estimatedCost: 2.2 },
+  _min: { sessionStartedAt: null },
+  _max: { sessionStartedAt: null },
+};
+
+function summaryStatementAnswerer(): (sql: unknown) => unknown {
+  let totalsReads = 0;
+  return (sql: unknown) => {
+    if (sessionSummaryStatementOf(sql) === SessionSummaryStatement.Totals) {
+      totalsReads += 1;
+      return answerSessionSummaryStatement(
+        {
+          ...SUMMARY_FIXTURES,
+          totals: totalsReads === 1 ? HEADLINE_TOTALS : PRIOR_TOTALS,
         },
-      },
-    ];
-  }
-  if (key === "legacyLoopCostLedger,billingMode") {
-    return [
-      {
-        legacyLoopCostLedger: null,
-        billingMode: "api",
-        _sum: { estimatedCost: 4.4 },
-      },
-      {
-        legacyLoopCostLedger: null,
-        billingMode: "max_5x",
-        _sum: { estimatedCost: 2 },
-      },
-    ];
-  }
-  if (key === "model") {
-    return [
-      { model: "claude-opus", _count: { _all: 5 } },
-      { model: null, _count: { _all: 2 } },
-    ];
-  }
-  return [];
+        sql
+      );
+    }
+    return answerSessionSummaryStatement(SUMMARY_FIXTURES, sql);
+  };
 }
 
 function installFixtureDb() {
-  const headlineAggregate = vi
-    .fn()
-    .mockReturnValueOnce({
-      _count: { _all: 7 },
-      _sum: { ...SUMS },
-      _min: { sessionStartedAt: new Date("2026-09-02T10:00:00.000Z") },
-      _max: { sessionStartedAt: new Date("2026-09-29T18:00:00.000Z") },
-    })
-    .mockReturnValue({
-      _count: { _all: 3 },
-      _sum: { ...SUMS, inputTokens: 400, estimatedCost: 2.2 },
-      _min: { sessionStartedAt: null },
-      _max: { sessionStartedAt: null },
-    });
-  // ISS-12251: the Owner breakdown, by assignee. An unassigned group would be
-  // dropped from `byUser`, so only the one resolvable Owner is listed.
-  const owners = usageOwnerGroupMocks(headlineAggregate, [
-    { userId: "user-1", _count: { _all: 5 }, _sum: { ...SUMS } },
-  ]);
+  const owners = usageOwnerGroupMocks(
+    [{ userId: "user-1", _count: { _all: 5 }, _sum: { ...SUMS } }],
+    { queryRaw: summaryStatementAnswerer() }
+  );
   installDb({
-    sessionDetail: buildAgentSessionDbMock({
-      aggregate: owners.aggregate,
-      groupBy: vi.fn(groupRows),
-    }),
-    artifact: { groupBy: owners.artifactGroupBy },
-    agentSessionTokenUsage: {
-      groupBy: vi
-        .fn()
-        .mockResolvedValue([
-          { model: "claude-opus", _count: { _all: 9 }, _sum: { ...SUMS } },
-        ]),
-    },
+    sessionDetail: buildAgentSessionDbMock(),
+    $queryRaw: owners.queryRaw,
     computeTarget: {
       findMany: vi.fn().mockResolvedValue([
         {

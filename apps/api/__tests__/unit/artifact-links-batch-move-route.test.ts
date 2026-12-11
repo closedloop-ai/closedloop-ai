@@ -1,34 +1,16 @@
-/**
- * Route dispatch tests for POST /artifact-links/batch-move.
- *
- * Why this file exists
- * --------------------
- * The service returns a `Result<value, StatusCode>` that the route must
- * translate into HTTP status codes:
- *   - ok                        → 200
- *   - err(Status.NotFound)      → 404 (source artifact missing)
- *   - err(Status.BadRequest)    → 400 (target project missing)
- *   - any other err             → 400 (generic fallback)
- *
- * Before PR #920 addressed the finding, every error collapsed into 400,
- * which silently hid "artifact not found" behind a "bad request" response.
- * This test pins the mapping at the route layer so a regression is caught
- * without needing an integration test.
- */
-
 import {
   AgentSessionFieldMutationErrorCode,
   staleSessionFieldsConflict,
 } from "@repo/api/src/types/agent-session-field-mutation";
+import { ArtifactType } from "@repo/api/src/types/artifact";
 import { ArtifactStatusEditSurface } from "@repo/api/src/types/artifact-status-contract";
+import { BATCH_MUTATION_ENTITY_LIMIT } from "@repo/api/src/types/batch-mutation-limits";
 import { Status } from "@repo/api/src/types/result";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// ISS-10993: the route opens ONE transaction for the mutation and its activity
-// receipt, so `withDb.tx` has to RUN its callback here rather than stub it away.
 vi.mock("@repo/database", () => ({
   withDb: Object.assign(<T>(fn: (client: unknown) => T) => fn(MOCK_TX), {
-    tx: <T>(fn: (client: unknown) => T) => fn(MOCK_TX),
+    tx: MOCK_WITH_DB_TX,
   }),
   Prisma: { JsonNull: "DbNull" },
 }));
@@ -47,8 +29,15 @@ vi.mock("@/lib/auth/with-any-auth", () => ({
       ),
 }));
 
-/** Stands in for the route's transaction client; nothing calls a method on it. */
 const MOCK_TX = vi.hoisted(() => ({ __brand: "mock-tx" }));
+const MOCK_WITH_DB_TX = vi.hoisted(() =>
+  vi.fn(
+    <T>(
+      fn: (client: unknown) => T,
+      _options?: { timeout?: number; maxWait?: number }
+    ) => fn(MOCK_TX)
+  )
+);
 
 const mockCaptureBatchProjectChange = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/artifact-activity-capture", () => ({
@@ -78,7 +67,6 @@ import {
   createMockRouteContext,
 } from "../utils/auth-helpers";
 
-// Valid v4 UUIDs (z.uuid() enforces RFC 4122 version/variant bits).
 const ARTIFACT_ID = "11111111-1111-4111-8111-111111111111";
 const TARGET_PROJECT_ID = "22222222-2222-4222-8222-222222222222";
 
@@ -121,8 +109,6 @@ describe("POST /artifact-links/batch-move — status code mapping", () => {
     expect(response.status).toBe(200);
     const json = await response.json();
     expect(json.success).toBe(true);
-    // ISS-9158: `projectChanges` is an internal service return and must not
-    // leak into `BatchMoveArtifactsResult`.
     expect(json.data).toEqual({ movedArtifacts });
   });
 
@@ -172,11 +158,6 @@ describe("POST /artifact-links/batch-move — status code mapping", () => {
     expect(response.status).toBe(400);
   });
 
-  /**
-   * ISS-10995: a refused optimistic guard is a 409 carrying the envelope
-   * `PATCH /agent-sessions/{id}` already answers with, not the generic 400 the
-   * fallback above gives every other non-404 error.
-   */
   it("returns 409 with the stale-project envelope when the guard is refused", async () => {
     const staleProjectId = {
       documentId: ARTIFACT_ID,
@@ -218,8 +199,6 @@ describe("POST /artifact-links/batch-move — status code mapping", () => {
 
     const calls = vi.mocked(artifactLinksService.batchMoveArtifacts).mock.calls;
     expect(calls[0]?.[1]).toMatchObject({ expectedProjectId: null });
-    // Absent, not `null`: `null` is the real assertion "filed into no project",
-    // so the two cannot collapse at the parse boundary.
     expect(calls[1]?.[1]).not.toHaveProperty("expectedProjectId");
   });
 
@@ -261,12 +240,6 @@ describe("POST /artifact-links/batch-move — status code mapping", () => {
   });
 });
 
-/**
- * ISS-9158: a bulk move must leave the same per-artifact `projectId` activity
- * event a single move leaves. The capture is fed straight from the service's
- * in-transaction read, unchanged rows included — the helper owns the
- * `before !== after` filter (pinned in artifact-activity-capture.test.ts).
- */
 describe("POST /artifact-links/batch-move — activity capture", () => {
   const SOURCE_PROJECT_ID = "33333333-3333-4333-8333-333333333333";
   const DOWNSTREAM_ID = "44444444-4444-4444-8444-444444444444";
@@ -282,9 +255,6 @@ describe("POST /artifact-links/batch-move — activity capture", () => {
         before: SOURCE_PROJECT_ID,
         after: TARGET_PROJECT_ID,
       },
-      // Already in the target project: the row was locked and rewritten but
-      // did not MOVE, so neither the receipt nor the ledger entry may name it
-      // (ISS-9465). The side-effect helper drops it before either.
       {
         artifactId: DOWNSTREAM_ID,
         before: TARGET_PROJECT_ID,
@@ -324,10 +294,6 @@ describe("POST /artifact-links/batch-move — activity capture", () => {
       },
     });
 
-    // ISS-9465 ruling 6: this route wrote nothing to the ledger before. The
-    // action and object type are LITERALS — reading them from the const they
-    // guard would let a fixture agree with a typo that is hashed into an
-    // append-only chain and can never be renamed.
     const [auditEvents] = mockDispatchAuditEvents.mock.calls[0];
     expect(auditEvents).toEqual([
       expect.objectContaining({
@@ -336,8 +302,6 @@ describe("POST /artifact-links/batch-move — activity capture", () => {
         objectId: projectChanges[0].artifactId,
       }),
     ]);
-    // The ledger entry and the receipt name the SAME commit; two ids would be
-    // two answers to "which action was this".
     expect(auditEvents[0].detail.transactionId).toBe(
       mockCaptureBatchProjectChange.mock.calls[0][0].transactionId
     );
@@ -358,13 +322,6 @@ describe("POST /artifact-links/batch-move — activity capture", () => {
     expect(mockCaptureBatchProjectChange).not.toHaveBeenCalled();
   });
 
-  /**
-   * ISS-10993, operator ruling (Cosimo Corrigan, 2026-09-23). This case asserted
-   * 200 until that ruling: the capture was swallowed and the move still
-   * answered success, which is how a lost receipt left a permanent hole in a
-   * published feed with nobody able to see it. Restore a `catch {}` around the
-   * capture and this returns 200 again and fails.
-   */
   it("refuses the move when the capture cannot record its receipt", async () => {
     mockCaptureBatchProjectChange.mockRejectedValue(
       new Error("activity store down")
@@ -389,8 +346,127 @@ describe("POST /artifact-links/batch-move — activity capture", () => {
     );
 
     expect(response.status).toBe(500);
-    // The ledger emission is post-commit, so a refused move must not have
-    // written one: an entry for a move that rolled back is a forged row.
     expect(mockDispatchAuditEvents).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /artifact-links/batch-move: selection (ISS-14191)", () => {
+  const CHILD_ID = "55555555-5555-4555-8555-555555555555";
+  const MISSING_ID = "66666666-6666-4666-8666-666666666666";
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("AC-1 passes the selection to the service and answers with its roots", async () => {
+    const movedArtifacts = [
+      { id: ARTIFACT_ID, type: ArtifactType.Document },
+      { id: CHILD_ID, type: ArtifactType.Document },
+    ];
+    vi.mocked(artifactLinksService.batchMoveArtifacts).mockResolvedValue({
+      ok: true,
+      value: {
+        movedArtifacts,
+        movedRootIds: [ARTIFACT_ID],
+        notFoundArtifactIds: [MISSING_ID],
+        projectChanges: [],
+      },
+    });
+
+    const response = await POST(
+      makeRequest({
+        ...VALID_BODY,
+        includeDownstream: true,
+        additionalArtifactIds: [CHILD_ID, MISSING_ID],
+      }),
+      createMockRouteContext({})
+    );
+
+    expect(response.status).toBe(200);
+    expect(
+      vi.mocked(artifactLinksService.batchMoveArtifacts).mock.calls[0]?.[1]
+    ).toMatchObject({ additionalArtifactIds: [CHILD_ID, MISSING_ID] });
+    const json = await response.json();
+    expect(json.data).toEqual({
+      movedArtifacts,
+      movedRootIds: [ARTIFACT_ID],
+      notFoundArtifactIds: [MISSING_ID],
+    });
+  });
+
+  it("AC-2 sends no additionalArtifactIds to the service when the body names none", async () => {
+    vi.mocked(artifactLinksService.batchMoveArtifacts).mockResolvedValue({
+      ok: true,
+      value: { movedArtifacts: [], projectChanges: [] },
+    });
+
+    await POST(makeRequest(VALID_BODY), createMockRouteContext({}));
+
+    expect(
+      vi.mocked(artifactLinksService.batchMoveArtifacts).mock.calls[0]?.[1]
+    ).not.toHaveProperty("additionalArtifactIds");
+  });
+
+  it("accepts a selection of exactly the shared limit, and an empty additional list", async () => {
+    vi.mocked(artifactLinksService.batchMoveArtifacts).mockResolvedValue({
+      ok: true,
+      value: { movedArtifacts: [], projectChanges: [] },
+    });
+    const atCap = Array.from(
+      { length: BATCH_MUTATION_ENTITY_LIMIT - 1 },
+      () => CHILD_ID
+    );
+
+    const responses = [
+      await POST(
+        makeRequest({ ...VALID_BODY, additionalArtifactIds: atCap }),
+        createMockRouteContext({})
+      ),
+      await POST(
+        makeRequest({ ...VALID_BODY, additionalArtifactIds: [] }),
+        createMockRouteContext({})
+      ),
+    ];
+
+    expect(responses.map((response) => response.status)).toEqual([200, 200]);
+    const calls = vi.mocked(artifactLinksService.batchMoveArtifacts).mock.calls;
+    expect(calls[0]?.[1].additionalArtifactIds).toHaveLength(
+      BATCH_MUTATION_ENTITY_LIMIT - 1
+    );
+    expect(calls[1]?.[1]).toMatchObject({ additionalArtifactIds: [] });
+  });
+
+  it("rejects a selection one over the shared limit, or a non-uuid entry, with 400", async () => {
+    const overCap = Array.from(
+      { length: BATCH_MUTATION_ENTITY_LIMIT },
+      () => CHILD_ID
+    );
+
+    const responses = [
+      await POST(
+        makeRequest({ ...VALID_BODY, additionalArtifactIds: overCap }),
+        createMockRouteContext({})
+      ),
+      await POST(
+        makeRequest({ ...VALID_BODY, additionalArtifactIds: ["not-a-uuid"] }),
+        createMockRouteContext({})
+      ),
+    ];
+
+    expect(responses.map((response) => response.status)).toEqual([400, 400]);
+    expect(artifactLinksService.batchMoveArtifacts).not.toHaveBeenCalled();
+  });
+  it("opens the move's transaction with a 30s timeout and a 5s connection wait", async () => {
+    vi.mocked(artifactLinksService.batchMoveArtifacts).mockResolvedValue({
+      ok: true,
+      value: { movedArtifacts: [], projectChanges: [] },
+    });
+
+    await POST(makeRequest(VALID_BODY), createMockRouteContext({}));
+
+    expect(MOCK_WITH_DB_TX).toHaveBeenCalledWith(expect.any(Function), {
+      timeout: 30_000,
+      maxWait: 5000,
+    });
   });
 });

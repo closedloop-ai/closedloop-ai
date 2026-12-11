@@ -1,10 +1,5 @@
 "use client";
 
-import {
-  LinkDirection,
-  LinkQueryMode,
-  LinkType,
-} from "@repo/api/src/types/artifact";
 import { AttachmentPurposeSelector } from "@repo/api/src/types/attachment";
 import {
   type DocumentDetail,
@@ -14,24 +9,17 @@ import {
   SnapshotSource,
 } from "@repo/api/src/types/document";
 import type { BasicUser } from "@repo/api/src/types/user";
+import { VersionedDocumentEditorContainer } from "@repo/app/documents/components/versioned-document-editor-container";
 import { artifactFavoriteKeys } from "@repo/app/documents/hooks/artifact-favorite-keys";
-import { documentKeys } from "@repo/app/documents/hooks/document-keys";
-import { artifactLinkKeys } from "@repo/app/documents/hooks/use-artifact-links";
 import { attachmentKeys } from "@repo/app/documents/hooks/use-attachments";
 import { PRIMARY_NAV_DESTINATIONS } from "@repo/app/shared/lib/primary-nav-destinations";
 import type { FixtureRequestContext } from "@repo/app/shared/storybook/fixture-fetch";
 import { teamKeys } from "@repo/app/teams/hooks/use-teams";
 import { userKeys } from "@repo/app/users/hooks/use-users";
 import type { Meta, StoryObj } from "@storybook/react";
-import { VersionedDocumentEditorContainer } from "@/app/(authenticated)/[orgSlug]/components/versioned-document-editor-container";
 import { AppScreenShell, ORG_SLUG } from "./app-shell";
+import { DocumentVersionNavigation } from "./document-version-navigation";
 import { StoryPlanEditor } from "./implementation-plan-detail-editor";
-
-/**
- * Implementation Plan detail fixtures and screen states. StoryPlanEditor
- * composes the live scaffold and sections with story-scoped navigation.
- * The Actions menu is retired.
- */
 
 const ORG_ID = "org_closedloop";
 
@@ -185,10 +173,6 @@ const PLAN_DETAIL_DRAFT = buildPlanDetail({
   title: "Billing Reconciliation: Nightly Backfill Job (Draft)",
 });
 
-// ---------------------------------------------------------------------------
-// Screen wrapper + fixture routes
-// ---------------------------------------------------------------------------
-
 const NAV_PATHS = PRIMARY_NAV_DESTINATIONS.map(
   (destination) => destination.path
 );
@@ -205,19 +189,18 @@ const PlanDetailScreen = ({
   version,
 }: PlanDetailScreenProps) => (
   <AppScreenShell activePath={activePath} hideHeader>
-    <VersionedDocumentEditorContainer
-      editor={StoryPlanEditor}
-      slug={document.slug}
+    <DocumentVersionNavigation
+      path={`/documents/${document.slug}`}
       version={version}
-    />
+    >
+      <VersionedDocumentEditorContainer
+        editor={StoryPlanEditor}
+        slug={document.slug}
+      />
+    </DocumentVersionNavigation>
   </AppScreenShell>
 );
 
-/**
- * Fixture routes + seeded query cache a Plan Detail mount needs — see the
- * file doc comment's "QUERY KEYS SEEDED" section for why each entry here is
- * load-bearing rather than cosmetic.
- */
 function appCoreParamsFor(document: DocumentDetail) {
   return {
     apiRoutes: [
@@ -264,38 +247,11 @@ function appCoreParamsFor(document: DocumentDetail) {
         ),
         [],
       ],
-      [[...documentKeys.detail(document.id), "pull-request"], []],
-      [
-        artifactLinkKeys.list({
-          artifactId: document.id,
-          direction: LinkDirection.Source,
-          linkType: LinkType.Produces,
-          resolved: true,
-        }),
-        [],
-      ],
-      [
-        artifactLinkKeys.list({
-          artifactId: document.id,
-          direction: LinkDirection.Target,
-          mode: LinkQueryMode.Tree,
-          resolved: true,
-        }),
-        [],
-      ],
       [teamKeys.members(TEAM_ID), []],
     ],
   };
 }
 
-// ---------------------------------------------------------------------------
-// Meta + stories
-// ---------------------------------------------------------------------------
-
-/**
- * The real, unflagged `/documents/[slug]` route for a plan: a plan's
- * read/edit view with its Context and Build sections.
- */
 const meta = {
   title: "Surfaces v1.0/Implementation Plans/Plan Detail",
   component: PlanDetailScreen,
@@ -334,16 +290,8 @@ export default meta;
 
 type Story = StoryObj<typeof meta>;
 
-/**
- * An approved plan: real markdown content (a full execution plan with
- * numbered steps), real Context/Build sections in their honest
- * "nothing linked yet" states (no branch or PR yet).
- */
 export const Default: Story = {};
 
-/**
- * A draft plan awaiting approval.
- */
 export const Draft: Story = {
   name: "Draft (awaiting approval)",
   args: { document: PLAN_DETAIL_DRAFT },

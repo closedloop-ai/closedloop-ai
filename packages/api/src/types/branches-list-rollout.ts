@@ -1,4 +1,3 @@
-/** Branches-specific reasons carried by shared Grid Table health events. */
 export const BranchesListRolloutDecisionReason = {
   CompleteCohortRead: "complete_cohort_read",
   HydrationComplete: "hydration_complete",

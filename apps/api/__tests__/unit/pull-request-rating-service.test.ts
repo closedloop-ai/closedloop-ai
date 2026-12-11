@@ -242,7 +242,6 @@ describe("pullRequestRatingsService", () => {
       );
 
       expect(result).toEqual({ ok: false, error: Status.NotFound });
-      // Verify the query includes organizationId filter (authorization)
       expect(mockDb.artifact.findFirst).toHaveBeenCalledWith({
         where: {
           id: "pr-1",

@@ -1,5 +1,10 @@
 import { BATCH_MUTATION_ENTITY_LIMIT } from "@repo/api/src/types/batch-mutation-limits";
-import type { BatchItemResult } from "@repo/api/src/types/batch-mutation-result";
+import {
+  BATCH_ITEM_APPLIED_STATUS,
+  BatchItemAppliedOutcome,
+  type BatchItemResult,
+  batchItemAppliedWithOutcome,
+} from "@repo/api/src/types/batch-mutation-result";
 import { Prisma, type TransactionClient } from "@repo/database";
 import { batchResultsByFound } from "@/lib/batch-mutation-response";
 import { normalizeUuid } from "@/lib/is-uuid";
@@ -7,13 +12,11 @@ import type { RecordWriteInTransaction } from "@/lib/record-write-in-transaction
 
 type LockedArtifact = { id: string };
 
-/** The artifacts a favorite batch found, and the ones whose state it moved. */
 export type FavoriteBatchWrite = {
   artifactIds: readonly string[];
   changedIds: readonly string[];
 };
 
-/** Set one favorite state for the caller's scoped artifact subset under lock. */
 export async function batchSetArtifactFavorites(
   tx: TransactionClient,
   artifactIds: readonly string[],
@@ -38,8 +41,6 @@ export async function batchSetArtifactFavorites(
     FOR NO KEY UPDATE
   `);
   const foundIds = locked.map((row) => row.id);
-  // ISS-12552: read only for a caller that records the write, so a write that
-  // gets no receipt issues exactly the queries it did before.
   const alreadyFavorited = recordWrite
     ? await favoritedAmong(tx, userId, foundIds)
     : new Set<string>();
@@ -55,17 +56,16 @@ export async function batchSetArtifactFavorites(
       });
     }
   }
-  await recordWrite?.(tx, {
-    artifactIds: foundIds,
-    changedIds: foundIds.filter(
-      (artifactId) => alreadyFavorited.has(artifactId) !== favorite
-    ),
-  });
-  return batchResultsByFound(
+  const changedIds = foundIds.filter(
+    (artifactId) => alreadyFavorited.has(artifactId) !== favorite
+  );
+  await recordWrite?.(tx, { artifactIds: foundIds, changedIds });
+  const results = batchResultsByFound(
     uniqueRequestedIds,
     new Set(foundIds),
     normalizeUuid
   );
+  return recordWrite ? withUnchangedOutcomes(results, changedIds) : results;
 }
 
 async function favoritedAmong(
@@ -81,4 +81,23 @@ async function favoritedAmong(
     select: { artifactId: true },
   });
   return new Set(rows.map((row) => row.artifactId));
+}
+
+function withUnchangedOutcomes(
+  results: Map<string, BatchItemResult>,
+  changedIds: readonly string[]
+): Map<string, BatchItemResult> {
+  const changed = new Set(changedIds);
+  for (const [id, result] of results) {
+    if (
+      result.status === BATCH_ITEM_APPLIED_STATUS &&
+      !changed.has(normalizeUuid(id))
+    ) {
+      results.set(
+        id,
+        batchItemAppliedWithOutcome(id, BatchItemAppliedOutcome.Unchanged)
+      );
+    }
+  }
+  return results;
 }

@@ -1,13 +1,3 @@
-/**
- * @file post-boot-maintenance-idle-reschedule.test.ts
- * @description ISS-8601 — the bounded wait that re-arms post-boot maintenance
- * after a timed-out boot import.
- *
- * Timers and the clock are INJECTED rather than faked globally: the fake below
- * is created per case, so there is no shared mutable clock to leak into a
- * neighbour and no `afterEach` to forget. Nothing here sleeps, and nothing
- * asserts on elapsed real time.
- */
 import assert from "node:assert/strict";
 import { describe, test } from "vitest";
 import { scheduleWhenRendererIdle } from "../src/main/dashboard/post-boot-maintenance-idle-reschedule.js";
@@ -17,11 +7,6 @@ type Scheduled = { fn: () => void; ms: number; handle: number };
 const IDLE_REASON = /renderer idle/;
 const CEILING_REASON = /still active/;
 
-/**
- * A timer bag the test drives by hand, plus the clock the ceiling reads. `tick`
- * advances the clock and fires whatever was due, which is exactly the ordering
- * the production `setTimeout` gives without the waiting.
- */
 function fakeSchedule(startMs = 0) {
   let nowMs = startMs;
   let nextHandle = 1;
@@ -40,13 +25,9 @@ function fakeSchedule(startMs = 0) {
         }
       },
     },
-    /** Advance to the pending timer's deadline and fire it. */
     tick: () => {
       const due = pending;
       if (!due) {
-        // Thrown rather than asserted: this is helper plumbing, not the contract
-        // under test, and an assertion outside a `test()` reports against the
-        // wrong case.
         throw new Error("expected a pending poll");
       }
       nowMs += due.ms;
@@ -103,9 +84,6 @@ describe("ISS-8601: scheduleWhenRendererIdle", () => {
   });
 
   test("fires at the CEILING even though the renderer never goes idle", () => {
-    // The bound PRD-699 requires: a continuously-used renderer must not defer the
-    // owed rebuild forever. This is also the case that deliberately fires into a
-    // possibly-still-wedged import host — see the module docblock.
     const clock = fakeSchedule();
     let runs = 0;
     scheduleWhenRendererIdle({
@@ -133,10 +111,6 @@ describe("ISS-8601: scheduleWhenRendererIdle", () => {
   });
 
   test("the ceiling wins when a poll and the ceiling fall on the same tick", () => {
-    // Ordering is pinned rather than left to whichever branch happens to run
-    // first: at the deadline the answer is the same whatever the renderer is
-    // doing, and checking idleness first would defer one more full interval PAST
-    // the bound.
     const clock = fakeSchedule();
     let runs = 0;
     scheduleWhenRendererIdle({
@@ -189,9 +163,6 @@ describe("ISS-8601: scheduleWhenRendererIdle", () => {
   });
 
   test("cancel() AFTER busy polls still suppresses the run", () => {
-    // The realistic shape: the renderer stays busy for a while and the collectors
-    // are then restarted, which cancels. A latch-free implementation would fire
-    // the already-scheduled poll.
     const clock = fakeSchedule();
     let runs = 0;
     const handle = scheduleWhenRendererIdle({
@@ -213,8 +184,6 @@ describe("ISS-8601: scheduleWhenRendererIdle", () => {
   });
 
   test("a poll that fires after cancel() is a no-op (the latch, not just the timer)", () => {
-    // Clearing the handle is not enough on its own: a timer already handed to the
-    // event loop cannot be un-queued, so cancellation has to latch.
     const clock = fakeSchedule();
     let runs = 0;
     let captured: (() => void) | null = null;
@@ -230,10 +199,7 @@ describe("ISS-8601: scheduleWhenRendererIdle", () => {
           captured = fn;
           return 1 as unknown as ReturnType<typeof setTimeout>;
         },
-        clear: () => {
-          // Deliberately does NOT drop the callback — this models a timer the
-          // event loop is already committed to running.
-        },
+        clear: () => {},
       },
     });
 
@@ -270,5 +236,25 @@ describe("ISS-8601: scheduleWhenRendererIdle", () => {
 
     assert.match(idleLogs.join("\n"), IDLE_REASON);
     assert.match(ceilingLogs.join("\n"), CEILING_REASON);
+  });
+
+  test("ISS-14472: names what the re-arm follows, defaulting to the timed-out import", () => {
+    const logs: string[] = [];
+    for (const after of [undefined, "a failed data-revision rebuild"]) {
+      const clock = fakeSchedule();
+      scheduleWhenRendererIdle({
+        hasRecentRendererRead: () => false,
+        run: () => {},
+        log: (m) => logs.push(m),
+        now: clock.now,
+        timers: clock.timers,
+        ...(after ? { after } : {}),
+      });
+      clock.tick();
+    }
+    assert.deepEqual(logs, [
+      "post-boot maintenance re-armed after a timed-out boot import (renderer idle)",
+      "post-boot maintenance re-armed after a failed data-revision rebuild (renderer idle)",
+    ]);
   });
 });

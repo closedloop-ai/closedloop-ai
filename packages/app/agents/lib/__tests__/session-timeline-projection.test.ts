@@ -1,22 +1,24 @@
 import type { ActivityBucket } from "@repo/api/src/types/agent-session";
 import { withProducerBinBounds } from "@repo/app/agents/components/detail/agent-session-detail-fixtures";
-import type { ActivityMarker } from "@repo/app/agents/components/detail/session-timeline-axis";
 import {
   hasProducerBinBounds,
   projectSessionTimeline,
 } from "@repo/app/agents/lib/session-timeline-projection";
 import {
-  defaultTimelineScale,
-  followTimelineWindowStart,
-  resolveTimelineScaleGeometry,
-  TIMELINE_VISIBLE_COLUMNS,
-  TimelineScale,
-} from "@repo/app/agents/lib/session-timeline-scale";
-import {
   buildTimelineModelColors,
   buildTimelineStacks,
   TimelineStackGrouping,
 } from "@repo/app/agents/lib/session-timeline-stacks";
+import type { ActivityMarker } from "@repo/app/shared/components/session-trace/timeline-axis";
+import {
+  TIMELINE_VISIBLE_COLUMNS,
+  TimelineScale,
+} from "@repo/app/shared/lib/timeline-column-clock";
+import {
+  defaultTimelineScale,
+  followTimelineWindowStart,
+  resolveTimelineScaleGeometry,
+} from "@repo/app/shared/lib/timeline-scale";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   costedBins,
@@ -25,31 +27,6 @@ import {
   SESSION_START_MS,
 } from "./session-timeline-geometry-fixtures";
 
-/**
- * ISS-5819 — the Session Timeline's clock window, its re-projection, and the
- * four "Group by" cuts.
- *
- * These assert BEHAVIOUR, not presence: that changing the scale changes which
- * stretch of time the columns cover, that each grouping re-cuts the same bar
- * differently while keeping its height, that the scrubber's own condition
- * (`maxWindowStart > 0`) tracks whether the session actually exceeds the window.
- * A presence assertion would stay green against a control wired to nothing,
- * which is the exact failure this ticket exists to prevent.
- *
- * The counterfactual is stated per-block: each expectation below is one the
- * pre-ISS-5819 strip could not satisfy, because it had no window at all — its
- * column count came from the producer (40) or the synthesizer (48/32/16).
- */
-
-/*
- * H4: a HALF-HOUR-OFFSET zone, pinned for the whole file.
- *
- * The wall-clock assertions read LOCAL time, and CI runners are UTC — where
- * local is UTC and the assertions pass identically against the old
- * `epochMs % columnMs` flooring, i.e. they are a no-op on exactly the drift they
- * name. Asia/Kolkata is UTC+05:30, so a UTC-anchored `1h` origin lands on :30
- * local and the assertions fail. That is what makes them evidence.
- */
 const TEST_TIMEZONE = "Asia/Kolkata";
 const originalTimezone = process.env.TZ;
 
@@ -59,7 +36,6 @@ beforeAll(() => {
 
 afterAll(() => {
   if (originalTimezone === undefined) {
-    // Assigning `undefined` would store the STRING "undefined" in `process.env`.
     Reflect.deleteProperty(process.env, "TZ");
     return;
   }
@@ -68,8 +44,6 @@ afterAll(() => {
 
 describe("the clock window replaces duration-derived bucketing", () => {
   it("renders exactly 24 columns whatever the source strip's bin count is", () => {
-    // The defect, stated as a test: the sampled session drew 40 bars because the
-    // producer emitted 40 bins. The window is what makes the count stop moving.
     for (const binCount of [3, 16, 40, 48]) {
       const projected = project({
         buckets: costedBins(binCount),
@@ -84,8 +58,6 @@ describe("the clock window replaces duration-derived bucketing", () => {
     const fiveMinutes = project({ buckets, scale: TimelineScale.FiveMinutes });
     const oneHour = project({ buckets, scale: TimelineScale.OneHour });
 
-    // 24 columns x 5m is two hours of clock; 24 x 1h is a day. Same bars, same
-    // window start, genuinely different stretch of time on screen.
     expect(fiveMinutes.windowEndMs - fiveMinutes.windowStartMs).toBe(
       2 * HOUR_MS
     );
@@ -94,17 +66,6 @@ describe("the clock window replaces duration-derived bucketing", () => {
   });
 
   it("frames columns on the wall clock, not on elapsed time from the session start", () => {
-    /*
-     * ISS-5844's model, and the reason a 5h38m run drew 40 bars: production
-     * framed the strip as T+0 -> T+duration, so no bucket edge was a time of
-     * day. The prototype frames it on the clock — a `5m` column starts at :00,
-     * :05, :10, and its tooltip reads "9:35 AM-9:40 AM".
-     *
-     * Asserted in LOCAL time, because local is the anchor the module chose (see
-     * `floorToLocalColumnBoundary`) and local is what `formatTime` prints. An
-     * epoch-modulo assertion would be a UTC assertion in disguise and would pass
-     * against the very drift this closes for a half-hour-offset viewer.
-     */
     const startMs = SESSION_START_MS + 37 * MINUTE_MS;
     const hourly = project({
       buckets: costedBins(6),
@@ -114,7 +75,6 @@ describe("the clock window replaces duration-derived bucketing", () => {
     const hourlyOrigin = new Date(hourly.originMs);
     expect(hourlyOrigin.getMinutes()).toBe(0);
     expect(hourlyOrigin.getSeconds()).toBe(0);
-    // Not the session's own start instant — that is the elapsed frame.
     expect(hourly.originMs).toBeLessThan(startMs);
 
     const fiveMinutes = project({
@@ -122,7 +82,6 @@ describe("the clock window replaces duration-derived bucketing", () => {
       scale: TimelineScale.FiveMinutes,
       startMs,
     });
-    // :35, a real 5-minute boundary on the clock.
     expect(new Date(fiveMinutes.originMs).getMinutes() % 5).toBe(0);
     expect(new Date(fiveMinutes.originMs).getSeconds()).toBe(0);
   });
@@ -143,8 +102,6 @@ describe("the clock window replaces duration-derived bucketing", () => {
     const buckets = costedBins(12);
     const sourceTotal = totalCost(buckets);
     const projected = project({ buckets, scale: TimelineScale.OneHour });
-    // The whole 12-bin, 6h session fits inside a 24h window, so nothing is
-    // outside it and the totals must match to the cent.
     expect(totalCost(projected.buckets)).toBeCloseTo(sourceTotal, 8);
   });
 
@@ -155,8 +112,6 @@ describe("the clock window replaces duration-derived bucketing", () => {
       scale: TimelineScale.FiveMinutes,
       endMs: SESSION_START_MS + 24 * HOUR_MS,
     });
-    // A 2h window over a 24h session sees a twelfth of it. The point is the
-    // strict inequality: a clamping projection would show the full total.
     expect(totalCost(projected.buckets)).toBeLessThan(totalCost(buckets));
     expect(totalCost(projected.buckets)).toBeGreaterThan(0);
   });
@@ -169,8 +124,6 @@ describe("the scrubber's condition tracks whether the session exceeds the window
       endMs: SESSION_START_MS + HOUR_MS,
       scale: TimelineScale.FiveMinutes,
     });
-    // 1h at 5m is 12 columns — inside 24. `maxWindowStart === 0` is exactly the
-    // prototype's condition for rendering NO scrubber.
     expect(projected.maxWindowStart).toBe(0);
   });
 
@@ -180,7 +133,6 @@ describe("the scrubber's condition tracks whether the session exceeds the window
       endMs: SESSION_START_MS + 8 * HOUR_MS,
       scale: TimelineScale.FiveMinutes,
     });
-    // 8h at 5m is 96 columns; 96 - 24 leaves 72 positions to scrub through.
     expect(projected.totalColumns).toBe(96);
     expect(projected.maxWindowStart).toBe(72);
   });
@@ -214,9 +166,6 @@ describe("the scrubber's condition tracks whether the session exceeds the window
 
 describe("the window follows the reader's position", () => {
   it("pans by the minimum needed to bring an off-window position into view", () => {
-    // The one model the scrubber thumb and the `.tl-here` marker share: a
-    // position past the right edge pulls the window along rather than leaving
-    // the marker stranded.
     expect(
       followTimelineWindowStart({
         activeColumn: 30,
@@ -255,18 +204,6 @@ describe("the default scale is the finest that still shows the whole run", () =>
       [1440, TimelineScale.OneHour],
       [1441, TimelineScale.TwelveHours],
     ] as const) {
-      /*
-       * From a `12h` boundary — local midnight or noon — which is the one
-       * instant that is simultaneously on a `5m`, `15m`, `1h` AND `12h`
-       * boundary. That isolates the DURATION thresholds: with no boundary floor
-       * to absorb, the geometry answer and the old threshold table agree, and
-       * the block below is the one that moves the start off a boundary.
-       *
-       * A `5m` boundary is NOT enough, and the failure is the ticket in
-       * miniature: from 14:30, a 24-hour run needs 25 HOURLY columns (the origin
-       * floors back to 14:00), so `1h` is genuinely the wrong default for it —
-       * the very case the duration table got wrong.
-       */
       const startMs = boundaryStartMs(TimelineScale.TwelveHours);
       expect(
         defaultTimelineScale({
@@ -288,17 +225,6 @@ describe("the default scale is the finest that still shows the whole run", () =>
     expect(geometry.maxWindowStart).toBe(0);
   });
 
-  /*
-   * #4753 review (whitlockk). The default's whole contract is "a session that fits
-   * needs no scrubbing", and the duration thresholds could not keep it, because
-   * the GEOMETRY floors the origin to a clock boundary while the thresholds
-   * measured raw elapsed time. A run that starts mid-column spends part of its
-   * first column on time before it began and needs one more column than its
-   * duration implies.
-   *
-   * A start on the boundary is the case that always worked, and it is here so a
-   * "fix" that just coarsens everything by one step fails too.
-   */
   it("accounts for the clock-boundary floor for a run that starts mid-column", () => {
     const onBoundaryMs = boundaryStartMs(TimelineScale.FiveMinutes);
     const justPastBoundaryMs = onBoundaryMs + MINUTE_MS;
@@ -310,9 +236,6 @@ describe("the default scale is the finest that still shows the whole run", () =>
       })
     ).toBe(TimelineScale.FiveMinutes);
 
-    // The same two-hour run, begun at 09:01 rather than 09:00. 24 five-minute
-    // columns from the 09:00 origin end at 11:00 and hide its last minute, so
-    // `5m` is the wrong answer even though the duration is unchanged.
     expect(
       resolveTimelineScaleGeometry({
         endMs: justPastBoundaryMs + 2 * HOUR_MS,
@@ -326,7 +249,6 @@ describe("the default scale is the finest that still shows the whole run", () =>
       startMs: justPastBoundaryMs,
     });
     expect(chosen).toBe(TimelineScale.FifteenMinutes);
-    // The contract itself, not just the label: no scrubber, because it fits.
     expect(
       resolveTimelineScaleGeometry({
         endMs: justPastBoundaryMs + 2 * HOUR_MS,
@@ -337,21 +259,8 @@ describe("the default scale is the finest that still shows the whole run", () =>
   });
 });
 
-/**
- * #4753 review — the four ways this arithmetic could print a number the session
- * never produced. Each block is built from the input that EXPOSES the defect,
- * not from a tidy hour-aligned one: overlapping phase spans, a count spread thin
- * enough to round away, a marker exactly on the end boundary, and a segment row
- * that came off the wire malformed.
- */
 describe("the projection cannot invent, delete, or misplace what it re-bins", () => {
   it("conserves event counts when one event is spread across many columns", () => {
-    /*
-     * whitlockk's case verbatim: ONE event, one source bin an hour wide, projected
-     * onto twelve 5m columns. Each column gets 1/12 of an event; rounding each
-     * independently rounds every one of them to zero, and the session's only
-     * event vanishes from every tooltip on the strip.
-     */
     const startMs = boundaryStartMs(TimelineScale.FiveMinutes);
     const projected = project({
       buckets: [countedBin({ toolStart: 1, total: 1 })],
@@ -362,7 +271,6 @@ describe("the projection cannot invent, delete, or misplace what it re-bins", ()
 
     expect(sumCounts(projected.buckets, "total")).toBe(1);
     expect(sumCounts(projected.buckets, "toolStart")).toBe(1);
-    // Conserved AND integral — no column may report a fraction of an event.
     for (const column of projected.buckets) {
       expect(Number.isInteger(column.total)).toBe(true);
       expect(Number.isInteger(column.toolStart)).toBe(true);
@@ -370,11 +278,6 @@ describe("the projection cannot invent, delete, or misplace what it re-bins", ()
   });
 
   it("does not duplicate a count that lands evenly on a column edge", () => {
-    /*
-     * The OTHER direction, which the same defect produced: one event split
-     * exactly in half across two columns rounded UP twice, so one event became
-     * two. A fix that only floors would pass the test above and fail this one.
-     */
     const startMs = boundaryStartMs(TimelineScale.FiveMinutes);
     const projected = project({
       buckets: [countedBin({ toolStart: 3, total: 1 })],
@@ -388,12 +291,6 @@ describe("the projection cannot invent, delete, or misplace what it re-bins", ()
   });
 
   it("keeps a marker sitting exactly on the session's end boundary", () => {
-    /*
-     * `x === 100` is a value the producer really emits, for the run's terminal
-     * commit/failure/limit. When the session exactly fills the window that lands
-     * on `windowEndMs`, and the exclusive test dropped it — while the bucket
-     * mapper this projection replaces clamps it into the last cell.
-     */
     const startMs = boundaryStartMs(TimelineScale.FiveMinutes);
     const projected = project({
       buckets: costedBins(4),
@@ -409,12 +306,6 @@ describe("the projection cannot invent, delete, or misplace what it re-bins", ()
   });
 
   it("still drops a boundary marker that belongs to the next window", () => {
-    /*
-     * The exclusivity the fix must NOT throw away. This session is twice the
-     * window, so the instant at `windowEndMs` is the FIRST column of the next
-     * window — admitting it here would draw the same dot twice as the reader
-     * pans across.
-     */
     const startMs = boundaryStartMs(TimelineScale.FiveMinutes);
     const projected = project({
       buckets: costedBins(4),
@@ -429,13 +320,6 @@ describe("the projection cannot invent, delete, or misplace what it re-bins", ()
   });
 
   it("plots a marker at its own instant rather than at its ordinal rank", () => {
-    /*
-     * `buildTurnMarker` derives `x` from `index / (total - 1)` — a rank, not a
-     * time — whenever a session carries no persisted markers. Read as a clock
-     * fraction, the second of three turns on a two-hour run plots at the
-     * midpoint no matter when it actually fired. `atMs` is the producer handing
-     * over the instant instead.
-     */
     const startMs = boundaryStartMs(TimelineScale.FiveMinutes);
     const oneMinuteIn = startMs + MINUTE_MS;
     const projected = project({
@@ -446,8 +330,6 @@ describe("the projection cannot invent, delete, or misplace what it re-bins", ()
       startMs,
     });
 
-    // One minute into a two-hour window is 1/120 of it, not the 50% its rank
-    // claims.
     expect(projected.markers[0]?.x).toBeCloseTo((1 / 120) * 100, 10);
   });
 });
@@ -468,22 +350,12 @@ describe("each Group by dimension re-cuts the same bar", () => {
     });
 
   it("keeps every column's total identical across all three groupings", () => {
-    /*
-     * The invariant that makes the control a VIEW control: re-cutting a bar must
-     * never change how tall it is. A grouping that dropped or double-counted a
-     * segment would look like the control was changing the data.
-     */
     const byGrouping = Object.values(TimelineStackGrouping).map((grouping) =>
       stacksFor(grouping).map(sumSegments)
     );
     const columnTotals = projected.buckets.map(
       (bucket) => bucket.cIn + bucket.cOut + bucket.cCache
     );
-    /*
-     * Most columns are empty (8 bins over 4h projected into 24 hourly columns),
-     * so without this the loop below is mostly `0 === 0` and would stay green if
-     * the fixture stopped pricing anything at all.
-     */
     expect(columnTotals.filter((total) => total > 0).length).toBeGreaterThan(0);
     for (const totals of byGrouping) {
       for (const [index, total] of totals.entries()) {
@@ -507,7 +379,6 @@ describe("each Group by dimension re-cuts the same bar", () => {
       "claude-opus-5",
       "gpt-5.5",
     ]);
-    // Distinct colours, or the cut conveys nothing the token-type cut did not.
     expect(new Set(priced.map((segment) => segment.colorVar)).size).toBe(2);
   });
 
@@ -518,8 +389,6 @@ describe("each Group by dimension re-cuts the same bar", () => {
   });
 
   it("produces genuinely different cuts, not the same list relabelled", () => {
-    // Guards the whole block: without this, every assertion above could be
-    // satisfied by a stacker that ignored `grouping` and returned token types.
     const keysByGrouping = Object.values(TimelineStackGrouping).map(
       (grouping) =>
         firstPricedStack(stacksFor(grouping))
@@ -532,13 +401,6 @@ describe("each Group by dimension re-cuts the same bar", () => {
 
 describe("degenerate and hostile inputs degrade instead of lying", () => {
   it("keeps every dollar on a zero-span window", () => {
-    /*
-     * A real shape: every turn item on one timestamp, so `resolveSessionTimelineWindow`
-     * returns a zero-length window, against 40 persisted bins. Clamping the
-     * per-bin divisor to 1ms independently of the 0.025ms bin the caller
-     * computed made every share 2.5%, so the strip and its tooltip printed a
-     * fortieth of the session's real cost with nothing to say so.
-     */
     const buckets = costedBins(40);
     const projected = project({
       buckets,
@@ -595,21 +457,12 @@ describe("degenerate and hostile inputs degrade instead of lying", () => {
       markers: [marker(Number.NaN)],
       scale: TimelineScale.OneHour,
     });
-    // `NaN` fails every comparison, so an unguarded window test keeps it and the
-    // dot renders at `left: NaN%`.
     expect(projected.markers).toHaveLength(0);
   });
 });
 
 describe("wire-supplied keys cannot poison the projection", () => {
   it("keeps a model literally named __proto__ out of the prototype chain", () => {
-    /*
-     * Built with `JSON.parse`, deliberately: an object LITERAL written
-     * `{ __proto__: … }` sets the prototype instead of creating a key, so a
-     * literal fixture would test nothing. `JSON.parse` creates a real own
-     * `__proto__` property — which is exactly what the detail read does to this
-     * payload, so this is the shape production actually receives.
-     */
     const hostile: ActivityBucket[] = [
       {
         byModel: JSON.parse('{"__proto__":{"cCache":0.5,"cIn":1,"cOut":0.5}}'),
@@ -631,7 +484,6 @@ describe("wire-supplied keys cannot poison the projection", () => {
       (bucket) => bucket.cIn + bucket.cOut + bucket.cCache > 0
     );
     expect(priced).toBeDefined();
-    // Carried through as an ordinary model key, not swallowed and not promoted.
     expect(Object.keys(priced?.byModel ?? {})).toContain("__proto__");
     expect(Object.getPrototypeOf({})).toBe(Object.prototype);
   });
@@ -642,7 +494,6 @@ describe("markers are re-anchored to the window, not clamped into it", () => {
     const projected = project({
       buckets: costedBins(40),
       endMs: SESSION_START_MS + 8 * HOUR_MS,
-      // A commit at the very end of an 8h session, with a 2h window at the start.
       markers: [marker(99)],
       scale: TimelineScale.FiveMinutes,
     });
@@ -653,7 +504,6 @@ describe("markers are re-anchored to the window, not clamped into it", () => {
     const projected = project({
       buckets: costedBins(40),
       endMs: SESSION_START_MS + 8 * HOUR_MS,
-      // 12.5% of 8h is 1h — the midpoint of a 2h window starting at 0.
       markers: [marker(12.5)],
       scale: TimelineScale.FiveMinutes,
     });
@@ -686,9 +536,6 @@ describe("a strip may only be projected when its bins state their own clock", ()
   });
 
   it("refuses a bin whose bounds arrived non-finite off the wire", () => {
-    // `binStartMs`/`binEndMs` cross a parse boundary, so the in-process types do
-    // not constrain them. `NaN` fails every comparison, so an admitted one would
-    // put `NaN` cost into a column rather than being caught here.
     const [bin] = withProducerBinBounds(costedBins(1), window);
     expect(hasProducerBinBounds([{ ...bin, binEndMs: Number.NaN }])).toBe(
       false
@@ -705,13 +552,6 @@ describe("a strip may only be projected when its bins state their own clock", ()
   });
 
   it("refuses a bin whose bounds arrived zero-width", () => {
-    /*
-     * #4949 review: a zero-width bin is DROPPED by the accumulator (`binMs > 0`),
-     * so admitting it here would pass the all-or-nothing gate and then lose that
-     * bin's money anyway — a strip projected minus one bin, which is the partial
-     * outcome the gate exists to rule out. Neither producer can emit one (both
-     * floor their span at 1ms); a corrupt persisted row can.
-     */
     const [bin] = withProducerBinBounds(costedBins(1), window);
     expect(
       hasProducerBinBounds([
@@ -721,8 +561,6 @@ describe("a strip may only be projected when its bins state their own clock", ()
   });
 
   it("refuses an empty strip rather than answering vacuously", () => {
-    // `[].every(...)` is `true`; without the length check this hands the caller a
-    // 24-column clock grid built for a session with no bars at all.
     expect(hasProducerBinBounds([])).toBe(false);
   });
 });
@@ -748,32 +586,14 @@ function project({
     markers,
     scale,
     source: {
-      /*
-       * ISS-5819 review (whitlockk): a bin is placed by ITS OWN producer bounds now,
-       * not by dividing this window by the bin count, so every fixture here is
-       * stamped the way a real producer emits it. Stamped uniformly over
-       * `[startMs, sourceEndMs]`, which is the tiling these cases already
-       * assumed — so each existing expectation still describes the same strip.
-       */
       buckets: withProducerBinBounds(buckets, { endMs: sourceEndMs, startMs }),
       endMs: sourceEndMs,
-      /*
-       * ISS-5850: these cases stamp their bins over `[startMs, sourceEndMs]` —
-       * the SAME span they project onto — so the source covers this window
-       * completely and coverage would be uniformly `Measured` either way. That
-       * is exactly the fixture shape the extent bug is invisible in, which is
-       * why `null` (no stated extent) is the honest value here and the coverage
-       * behaviour is pinned on a deliberately narrower fixture in
-       * `session-timeline-source-extent.test.ts`.
-       */
-      extent: null,
       startMs,
     },
     windowStart,
   });
 }
 
-/** Two models, so the model cut has something to separate. */
 function multiModelBins(): ActivityBucket[] {
   return Array.from({ length: 8 }, (_, index) => ({
     byModel: {
@@ -795,14 +615,6 @@ function marker(x: number): ActivityMarker {
   return { kind: "commit", label: "commit", t: "9:00", tl: 0, x };
 }
 
-/**
- * An instant on an exact LOCAL boundary for `scale`, asked of the module's own
- * flooring rather than hardcoded.
- *
- * The file pins a half-hour-offset timezone on purpose (see the header), so a
- * literal "09:00" is not on an hour boundary here — and a hardcoded UTC one
- * would quietly make every alignment assertion below a no-op.
- */
 function boundaryStartMs(scale: TimelineScale): number {
   return resolveTimelineScaleGeometry({
     endMs: SESSION_START_MS,
@@ -811,7 +623,6 @@ function boundaryStartMs(scale: TimelineScale): number {
   }).originMs;
 }
 
-/** One bin carrying COUNTS and no cost, so the count apportionment is isolated. */
 function countedBin({
   toolStart,
   total,
@@ -850,14 +661,6 @@ function sumSegments(segments: readonly { value: number }[]): number {
   return segments.reduce((sum, segment) => sum + segment.value, 0);
 }
 
-/**
- * The first column that actually carries segments.
- *
- * Throws rather than asserting: an assertion in a helper is invisible to the
- * runner (it is not inside an `it`), so a fixture that silently stopped pricing
- * anything would surface as a confusing downstream failure instead of naming
- * itself. The throw fails the calling test with the real reason.
- */
 function firstPricedStack<T extends { value: number }>(stacks: T[][]): T[] {
   const priced = stacks.find((segments) => segments.length > 0);
   if (!priced) {

@@ -1,15 +1,3 @@
-/**
- * ISS-11105: behavior pins for the perf-qa dataset-prep script paths that
- * profiling-prepare-dataset.test.ts does not reach: the platform fallbacks, the
- * run probe, the existing-target guards, the missing-source refusal, the
- * transcript scan bound, and the CLI entry (argument parsing, summary output,
- * the running-Desktop warning and the error exit).
- *
- * The CLI entry runs in-process: `process.argv[1]` is pointed at the script and
- * the module is re-imported, so its entry guard fires the way `node
- * scripts/perf-prepare-dataset.mjs` would. `spawnSync` is mocked so neither git
- * nor pgrep runs, and HOME is pointed at a temp dir so no operator data is read.
- */
 import type * as NodeChildProcess from "node:child_process";
 import type * as NodeFs from "node:fs";
 import {
@@ -60,7 +48,6 @@ const SETTINGS_FILE_NAME = "desktop-settings.json";
 const SAFE_SYNC_STATE = {
   dataSyncLevel: "off",
   cloudConnectionEnabled: false,
-  cloudCommandsPaused: true,
   transcriptSyncEnabled: false,
   syncObservabilityTier: "local",
 };

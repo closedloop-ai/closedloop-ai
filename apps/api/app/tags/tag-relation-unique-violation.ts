@@ -4,7 +4,6 @@ const artifactTagUniqueIndex = "tag_artifacts_tag_id_artifact_id_key";
 const artifactTagUniqueColumns = ["tag_id", "artifact_id"] as const;
 const artifactTagUniqueFields = ["tagId", "artifactId"] as const;
 
-/** Only this Artifact tag relation conflict is an idempotent edit retry. */
 export function isDuplicateArtifactTagRelationViolation(
   error: unknown
 ): boolean {

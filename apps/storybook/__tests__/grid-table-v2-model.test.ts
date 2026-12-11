@@ -18,9 +18,6 @@ import {
   uniqueFieldId,
 } from "../../../packages/app/shared/components/generic-artifact-surface/model";
 
-// Lexicographic input: what a comparator reading the spelling hands back
-// unchanged, so these rows tell rank and spelling apart. URGENT included
-// because lexicographic order buries it last.
 const ALPHABETICAL_PRIORITIES = ["HIGH", "LOW", "MEDIUM", "URGENT"] as const;
 
 const RANKED_PRIORITIES = ["URGENT", "HIGH", "MEDIUM", "LOW"];

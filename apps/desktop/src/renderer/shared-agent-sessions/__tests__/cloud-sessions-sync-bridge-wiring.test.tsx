@@ -11,7 +11,6 @@ import { createAgentSessionListItemFixture } from "@repo/app/agents/components/s
 import { useAgentSessionsDataSource } from "@repo/app/agents/data-source/provider";
 import { useBranchesDataSource } from "@repo/app/branches/data-source/provider";
 import { artifactCollaboratorBatchFixture } from "@repo/app/shared/__tests__/fixtures/artifact-collaborators";
-import { GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
 import { renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -27,16 +26,6 @@ import {
   useDesktopAppCoreMode,
 } from "../desktop-app-core-provider";
 
-/**
- * The bridge is only worth anything if the provider actually mounts it, and it
- * belongs to exactly one mode: CLOUD reads have no other refresh channel, while
- * LOCAL reads already have the local DB's push bridge and would gain nothing but
- * duplicate work from a second one.
- *
- * The bridge module is mocked to a counter rather than driving its behaviour
- * again (that is the sibling suite's job) — what this asserts is the wiring, so
- * deleting the mount site fails here.
- */
 const mount = vi.hoisted(() => ({
   count: 0,
   cloudApiFetch: vi.fn(),
@@ -87,9 +76,7 @@ beforeEach(() => {
     })
   );
   mount.getE2eSeededFeatureFlags.mockResolvedValue({
-    flags: {
-      [GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY]: true,
-    },
+    flags: {},
     resolved: true,
     userId: "e2e-user",
   });
@@ -99,9 +86,7 @@ beforeEach(() => {
       cloudApiFetch: mount.cloudApiFetch,
       getE2eSeededFeatureFlags: mount.getE2eSeededFeatureFlags,
       getDesktopAuthState: () => Promise.resolve(fixtureAuthState),
-      onDesktopAuthStateChanged: () => () => {
-        // no auth transitions in this suite
-      },
+      onDesktopAuthStateChanged: () => () => {},
       getSyncConsentRecord: () => Promise.resolve(CONSENTED),
       getRuntimeStatus: () => Promise.resolve({}),
       agentSessionsApi: {
@@ -316,7 +301,6 @@ describe("DesktopAppCoreProvider sessions refresh channel", () => {
   });
 });
 
-/** Offline is one of the three terms that holds the provider on local reads. */
 function forceOffline(): () => void {
   const original = Object.getOwnPropertyDescriptor(window.navigator, "onLine");
   Object.defineProperty(window.navigator, "onLine", {
@@ -348,7 +332,6 @@ function withExceptionReporter({ children }: { children: ReactNode }) {
   );
 }
 
-/** Answers only the exact collaborator batch request; anything else is empty. */
 function respondWithCollaborators(
   artifactType: CollaboratorArtifactType,
   ids: readonly string[],

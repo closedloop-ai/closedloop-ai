@@ -1,140 +1,121 @@
 ---
 title: Comment Threads
-description: 'Post and read document comments, anchored or artifact-level'
+description: 'Read and create comment threads on documents'
 ---
 
 ## Overview
 
-Comment threads let agents and humans discuss a Closedloop document. Threads can be anchored to an exact span of text in the document body or created as artifact-level notes when the feedback does not point at a specific passage.
+Comment-thread tools read the discussion on a document and start new threads on it. A thread is either **anchored** to a passage of the document's text, or **artifact-level**, meaning it is about the document as a whole.
 
-Two tools cover comment thread workflows:
+Both tools take the document as `documentId`, which accepts a UUID or a slug (`PRD-*`, `PLN-*`, `ISS-*`, `DOC-*`; legacy `FEA-*` slugs still resolve). Pass the user's slug verbatim.
 
-| Tool | Description |
-|------|-------------|
-| `create-document-thread` | Post a new document comment thread, anchored when `anchorText` is provided or artifact-level when omitted |
-| `get-document-comments` | Retrieve comment threads and their replies for a document |
+| Tool | Scope |
+|------|-------|
+| `get-document-comments` | `read` |
+| `create-document-thread` | `write` |
 
----
+A tool is offered to a session only when the session's credential carries its scope. When a call fails, the tool returns an `isError` result whose text gives the error title, a description, and, when the API sent them, the error `code`, `message`, and `timestamp`.
 
-## Creating a Comment Thread
-
-**Tool**: `create-document-thread`
-**Underlying API**: `POST /documents/:documentId/threads`
-
-```
-create-document-thread(
-  documentId: string,    // PRD-*, PLN-*, FEA-*, or UUID
-  body: string,          // Comment body text (minimum 1 character)
-  anchorText?: string    // Optional. Exact text passage to anchor the comment to
-)
-```
-
-When `anchorText` is provided, the thread is anchored to that exact passage in the document body. When `anchorText` is omitted, an unanchored artifact-level note is created instead — useful for triage notes and general comments that do not reference a specific passage.
-
-### Anchor Text Rules
-
-The optional `anchorText` field specifies the exact passage in the document that the comment is attached to. When provided, the following rules apply:
-
-- **Case-sensitive**: the text must match exactly as it appears in the document.
-- **Must be unique within the document**: if the same phrase appears multiple times, the anchor is ambiguous and the call will fail.
-- **Single textblock only**: the span can include inline formatting (bold, italic) within one paragraph, heading, or list item, but it cannot cross textblock boundaries.
-
-**Example**:
-
-```
-create-document-thread(
-  documentId: "PLN-17",
-  body: "This section should clarify the retry behavior for 429 responses.",
-  anchorText: "The API client retries transient errors up to three times."
-)
-```
-
-Omit `anchorText` to create an unanchored artifact-level document comment:
-
-```
-create-document-thread(
-  documentId: "FEA-1035",
-  body: "This needs a product decision before implementation."
-)
-```
+These tools cover document threads only. Comments on agent sessions are read with `list-session-comments`; see [Agent Session Reporting](/docs/mcp/agent-sessions).
 
 ---
 
-## Retrieving Comment Threads
+## Get Document Comments
 
 **Tool**: `get-document-comments`
-**Underlying API**: `GET /documents/:documentId/threads`
+**Scope**: `read`
+**Underlying API**: `GET /documents/{documentId}/threads` (with `?status=<value>` when `status` is given)
 
-```
-get-document-comments(
-  documentId: string,   // PRD-*, PLN-*, FEA-*, or UUID
-  status?: "OPEN" | "RESOLVED"  // Filter threads by status. Omit for all.
-)
-```
+| Name | Type | Required | Description |
+|------|------|----------|-------------|
+| `documentId` | string | Yes | Document UUID or slug (e.g. `PRD-7`, `PLN-12`, `ISS-42`). Blank values, `.`, and `..` are rejected. |
+| `status` | `"OPEN"` \| `"RESOLVED"` | No | Return only threads with this status. Omit to return all threads. |
 
-The response is a list of thread objects, each with its replies:
+### Returns
+
+A JSON array of threads, each with its comments:
 
 ```json
 [
   {
-    "id": "...",
+    "id": "c3d4e5f6-...",
     "status": "OPEN",
     "source": "LIVEBLOCKS",
-    "anchorStatus": "artifact-level",
-    "artifactId": "...",
-    "createdAt": "2025-01-15T14:30:00Z",
+    "anchorStatus": "anchored",
+    "artifactId": "0b9a8c7d-...",
+    "createdAt": "2026-10-01T12:00:00.000Z",
     "comments": [
       {
-        "id": "...",
-        "plainText": "This section should clarify the retry behavior for 429 responses.",
-        "createdAt": "2025-01-15T14:30:00Z",
-        "author": "user-uuid-..."
+        "id": "d4e5f6a7-...",
+        "plainText": "Should this cover the mobile flow too?",
+        "createdAt": "2026-10-01T12:00:00.000Z",
+        "author": "a1b2c3d4-..."
       }
     ]
   }
 ]
 ```
 
-The `source` field indicates how the thread was created: `LIVEBLOCKS` for document comments and `GITHUB` for a projected pull-request review thread. The `anchorStatus` field identifies whether a Liveblocks document comment is anchored to text or artifact-level.
+| Field | Meaning |
+|-------|---------|
+| `status` | `OPEN` or `RESOLVED`. |
+| `source` | The system that holds the thread: `NATIVE`, `LIVEBLOCKS`, or `GITHUB`. |
+| `anchorStatus` | `anchored` (attached to text in the document), `floating` (its anchor text is no longer found in the document), `artifact-level` (about the whole document), or `null` when the thread carries no anchor information the server can read. |
+| `comments[].author` | The author's user UUID. Resolve it with [`list-users`](/docs/mcp/users). |
 
-### Filtering by Status
+The tool returns the whole list in one response; it has no pagination.
 
-Use the `status` filter to retrieve only open feedback or only resolved threads:
+### Errors
+
+- The document does not exist in your organization: `Artifact not found` (404).
+
+### Example
 
 ```
-# Get only unresolved feedback on a PRD
 get-document-comments(documentId: "PRD-42", status: "OPEN")
-
-# Get resolved threads to see what was addressed
-get-document-comments(documentId: "PRD-42", status: "RESOLVED")
 ```
 
 ---
 
-## Common Workflows
+## Create a Document Thread
 
-### Review a document and post feedback
+**Tool**: `create-document-thread`
+**Scope**: `write`
+**Underlying API**: `POST /documents/{documentId}/threads`
+
+Starts a new thread with one comment. With `anchorText`, the thread is anchored to that text in the document. Without it, the thread is artifact-level.
+
+| Name | Type | Required | Description |
+|------|------|----------|-------------|
+| `documentId` | string | Yes | Document UUID or slug. |
+| `body` | string | Yes | Comment text. Minimum 1 character. |
+| `anchorText` | string | No | Exact text in the document to anchor the thread to. Minimum 1 character. Case-sensitive, and it must occur exactly once in the document. It may span inline formatting such as bold or italic within one block (a paragraph, heading, or list item), but it cannot cross from one block into another. Omit for an artifact-level thread. |
+
+The whole request body may be at most 32,768 bytes.
+
+### Returns
+
+The API response, as JSON:
+
+```json
+{
+  "commentId": "d4e5f6a7-...",
+  "threadId": "c3d4e5f6-..."
+}
+```
+
+The response may also carry an `operationReceipt` object recording the write.
+
+### Errors
+
+- The document does not exist in your organization: `Artifact not found` (404).
+- `anchorText` is not found in the document: `Anchor text not found in document` (400).
+- `anchorText` occurs more than once in the document: a 400 such as `Anchor text "checkout" appears 3 times in the document; use more specific text`.
+- An empty `body` or empty `anchorText`: a 400 validation error. A request body over 32,768 bytes: `Request body too large` (413).
+- Other failures, such as the comment store being unavailable, return a generic `Failed to create thread` error.
+
+### Example
 
 ```
-1. get-document(documentId: "PLN-17", includeContent: true)
-   → read the document body
-
-2. create-document-thread(
-     documentId: "PLN-17",
-     anchorText: "Database migrations run synchronously on startup",
-     body: "This will cause timeout issues on large tables. Consider a lazy migration approach."
-   )
-```
-
-### Check for open feedback before starting implementation
-
-```
-get-document-comments(documentId: "FEA-1035", status: "OPEN")
-→ review any unresolved threads before beginning work
-```
-
-### List all threads on a document (open and resolved)
-
-```
-get-document-comments(documentId: "PRD-42")
+create-document-thread(documentId: "PRD-42", body: "Should this cover the mobile flow too?", anchorText: "checkout flow")
 ```

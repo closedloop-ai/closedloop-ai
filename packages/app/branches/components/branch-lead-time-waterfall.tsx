@@ -20,8 +20,9 @@ import {
 import { useFeatureFlagEnabledOptional } from "@repo/app/shared/feature-flags/use-feature-flag-enabled";
 import { BRANCH_DETAIL_METRIC_HONESTY_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
 import { formatDurationMs } from "@repo/app/shared/lib/format-duration-ms";
+import { getActivityPhaseDisplay } from "@repo/app/shared/lib/sessions-timeline/activity-taxonomy-display";
+import { formatCompactDurationMs } from "@repo/app/shared/lib/sessions-timeline/format-compact-duration-ms";
 import { useMemo } from "react";
-import { getActivityPhaseDisplay } from "../lib/activity-taxonomy-display";
 import {
   type DisplayableBranchMetricValue,
   displayableBranchMetricValue,
@@ -40,10 +41,11 @@ import {
   visibleOutcomeSegments,
   type WaterfallSegment,
 } from "../lib/branch-outcome-waterfall-segments";
-import { formatBranchDurationMs } from "../lib/format-branch-duration-ms";
+import { BRANCH_UNAVAILABLE_LABEL } from "./branch-unavailable-value";
 
 export type BranchLeadTimeWaterfallProps = {
   detail: BranchPageDetail;
+  hideTotal?: boolean;
 };
 
 type OutcomeTrack = {
@@ -75,20 +77,14 @@ const DISPLAY_PHASES: readonly VisiblePhase[] = [
   BranchVisibleLifecyclePhase.Rework,
 ];
 
-/** Selected-cycle Build / Review / Rework / Idle outcome waterfall. */
 export function BranchLeadTimeWaterfall({
   detail,
+  hideTotal = false,
 }: BranchLeadTimeWaterfallProps) {
   const honest = useFeatureFlagEnabledOptional(
     BRANCH_DETAIL_METRIC_HONESTY_FEATURE_FLAG_KEY
   );
   const { canonicalMetrics, phaseAttribution, selectedPullRequest } = detail;
-  // ISS-7039: the track builders sweep every attributed phase segment on the
-  // branch. Query structural sharing keeps `detail` itself stable across a poll
-  // that changed nothing, so the render this saves is the one where something
-  // ELSE moved — a check, a comment, a timeline row — handing down a new
-  // `detail` whose attribution inputs are the identical references. Keying on
-  // exactly the three fields the sweep reads is what makes that render free.
   const track = useMemo(
     () =>
       honest
@@ -104,12 +100,7 @@ export function BranchLeadTimeWaterfall({
           ),
     [honest, canonicalMetrics, selectedPullRequest, phaseAttribution]
   );
-  const format = honest ? formatBranchDurationMs : formatDurationMs;
-  // ISS-6957, the same fix one section down. This waterfall breaks down the
-  // SELECTED pull request's cycle, so with no pull request selected the reason
-  // there is no track is the pull request, not the evidence — and it is the same
-  // reason the two cycle cards above already state. Reading it from the one
-  // helper is what stops the section contradicting the cards it decomposes.
+  const format = honest ? formatCompactDurationMs : formatDurationMs;
   const cycleAbsence = honest
     ? branchPullRequestCycleAbsence(
         detail.associatedPullRequests,
@@ -127,9 +118,7 @@ export function BranchLeadTimeWaterfall({
               BRANCH_METRIC_DICTIONARY[BranchMetricId.LeadTime].label)}
         </span>
         <span className="bq-sec-count">
-          {track
-            ? `${format(track.totalMs)}${track.outcomePartial ? "*" : ""} · ${idleSummary(track)}`
-            : "—"}
+          {track ? outcomeSummary(track, format, hideTotal) : "—"}
         </span>
       </div>
       {track ? (
@@ -176,7 +165,7 @@ function Waterfall({
                             .color,
                         }),
                   }}
-                  title={`${phaseLabel(segment.type)} · ${format(segment.durationMs)}`}
+                  title={`${phaseLabel(segment.type)} · ${segmentDurationLabel(segment, track, format)}`}
                 />
               ))}
             </div>
@@ -213,7 +202,7 @@ function Waterfall({
                 />
                 {getActivityPhaseDisplay(phase).label}
                 <b className="font-mono">
-                  {format(phaseDurations?.get(phase) ?? 0)}
+                  {phaseKeyLabel(phaseDurations?.get(phase), track, format)}
                 </b>
               </span>
             ))}
@@ -221,7 +210,9 @@ function Waterfall({
               <span className="bq-lead-ksw idle" />
               Idle / waiting
               <b className="font-mono">
-                {track.idleUnavailable ? "Unavailable" : format(track.idleMs)}
+                {track.idleUnavailable
+                  ? BRANCH_UNAVAILABLE_LABEL
+                  : format(track.idleMs)}
               </b>
             </span>
           </div>
@@ -243,11 +234,6 @@ function Waterfall({
   );
 }
 
-/**
- * Why there is no waterfall. `reason` is the pull-request reason when the pull
- * request is what is missing; `null` keeps the shipped sentence, which is the
- * honest one once a pull request IS selected and the evidence still is not there.
- */
 function AbsentOutcome({ reason }: { reason: string | null }) {
   return (
     <p className="bq-lead-foot">{reason ?? BRANCH_OUTCOME_EVIDENCE_ABSENT}</p>
@@ -268,13 +254,8 @@ function buildHonestOutcomeTrack(
   if (!base) {
     return null;
   }
-  const idleMetric = displayableBranchMetricValue(base.metrics.idleTimeMs);
-  const inferredIdleMs = segmentIdleDurationMs(base.segments);
-  const idleUnavailable = !(
-    idleMetric &&
-    idleMetric.value <= base.outcome.value &&
-    idleMetric.value === inferredIdleMs
-  );
+  const idleMetric = reconciledIdleMetric(base);
+  const idleUnavailable = idleMetric === null;
   return {
     endLabel: base.leadTime ? "Merged" : "Closed",
     evidenceCapped: attributionCoverageCapped(base.attribution),
@@ -312,16 +293,22 @@ function buildShippedOutcomeTrack(
   }
   const incomplete =
     base.outcome.partial ||
-    base.attribution.coverage.completeness !==
-      BranchPhaseAttributionCompleteness.Complete ||
+    !attributionCoverageComplete(base.attribution) ||
     base.metrics.idleTimeMs.state === BranchMetricAvailability.Partial;
+  // ISS-14540: with incomplete phase evidence, uncovered time is only idle when
+  // the canonical idle metric says so. Without that check a capped read that
+  // dropped every phase segment painted the whole cycle as idle. Complete
+  // evidence keeps the attribution-derived idle ISS-8511 pinned for flag off.
+  const idleMs = attributionCoverageComplete(base.attribution)
+    ? segmentIdleDurationMs(base.segments)
+    : (reconciledIdleMetric(base)?.value ?? null);
   return {
     endLabel: base.leadTime ? "Merged" : "Closed",
     evidenceCapped: attributionCoverageCapped(base.attribution),
     evidenceIncomplete: incomplete,
-    idleMs: segmentIdleDurationMs(base.segments),
+    idleMs: idleMs ?? 0,
     idlePartial: false,
-    idleUnavailable: false,
+    idleUnavailable: idleMs === null,
     openedPct: base.openedPct,
     outcomeLabel: base.leadTime
       ? BRANCH_METRIC_DICTIONARY[BranchMetricId.LeadTime].label
@@ -436,4 +423,65 @@ function attributionCoverageCapped(
     attribution.coverage.reason ===
       BranchPhaseAttributionCompletenessReason.CoverageCapped
   );
+}
+
+/**
+ * The canonical idle metric, only when it fits inside the outcome and agrees
+ * with the idle the visible segments leave; `null` means idle is unavailable.
+ */
+function reconciledIdleMetric(
+  base: OutcomeTrackBase
+): DisplayableBranchMetricValue | null {
+  const idleMetric = displayableBranchMetricValue(base.metrics.idleTimeMs);
+  return idleMetric &&
+    idleMetric.value <= base.outcome.value &&
+    idleMetric.value === segmentIdleDurationMs(base.segments)
+    ? idleMetric
+    : null;
+}
+
+function segmentDurationLabel(
+  segment: WaterfallSegment,
+  track: OutcomeTrack,
+  format: (ms: number) => string
+): string {
+  return segment.type === "idle" && track.idleUnavailable
+    ? BRANCH_UNAVAILABLE_LABEL
+    : format(segment.durationMs);
+}
+
+function attributionCoverageComplete(
+  attribution: BranchPhaseAttributionResult
+): boolean {
+  return (
+    attribution.coverage.completeness ===
+    BranchPhaseAttributionCompleteness.Complete
+  );
+}
+
+/**
+ * ISS-14540: a phase with no attributed time reads 0ms only when idle is
+ * reconciled. When idle is unavailable the evidence did not cover the cycle,
+ * so the phase total is unknown, not a measured zero.
+ */
+function phaseKeyLabel(
+  durationMs: number | undefined,
+  track: OutcomeTrack,
+  format: (ms: number) => string
+): string {
+  if (durationMs === undefined && track.idleUnavailable) {
+    return BRANCH_UNAVAILABLE_LABEL;
+  }
+  return format(durationMs ?? 0);
+}
+
+function outcomeSummary(
+  track: OutcomeTrack,
+  format: (ms: number) => string,
+  hideTotal: boolean
+): string {
+  if (hideTotal) {
+    return idleSummary(track);
+  }
+  return `${format(track.totalMs)}${track.outcomePartial ? "*" : ""} · ${idleSummary(track)}`;
 }

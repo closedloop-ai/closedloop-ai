@@ -14,7 +14,6 @@ import {
   vibeProfilePath,
 } from "../scripts/vibe-profile/profile-layout";
 
-/** FIPS 180-2 style vector: SHA-256 of these 43 ASCII bytes. */
 const KNOWN_TOKEN = "The quick brown fox jumps over the lazy dog";
 const KNOWN_TOKEN_SHA256 =
   "d7a8fbb307d7809469ca9abcb0082e4f8d5651e46d3cdb762d02d0bf37c9e592";

@@ -2,8 +2,8 @@
 
 import { SESSION_STATUS_LABELS } from "@repo/api/src/types/session-status-display";
 import { SessionsExportMenuItem } from "@repo/app/agents/components/sessions/sessions-options-menu";
-/** Composes the shared list toolbar controls against a real Grid Table V2. */
-import { ListSurfaceToolbarV2 } from "@repo/app/shared/components/list-surface-toolbar-v2";
+
+import { ListSurfaceToolbar } from "@repo/app/shared/components/list-surface-toolbar";
 import { GridEmptyValue } from "@repo/design-system/components/ui/grid-table-card";
 import {
   GRID_TABLE_METRIC_CARD_CLASS,
@@ -35,6 +35,7 @@ import {
 import { resolveColumnLayout } from "@repo/design-system/lib/column-layout";
 import { createColumnRegistry } from "@repo/design-system/lib/column-registry";
 import { useMemo, useState } from "react";
+import { SessionsBoard } from "./filtering-and-sorting-model-board";
 import {
   DEFAULT_VISIBLE_COLUMN_IDS,
   DEFAULT_VISIBLE_METRIC_KEYS,
@@ -55,6 +56,7 @@ import {
   buildFilterController,
   captureViewState,
   type DemoViewState,
+  EMPTY_DEMO_QUICK_FILTERS,
   initialSavedViewStates,
   isWithinDateRange,
   metricValue,
@@ -63,26 +65,21 @@ import {
   toggleValue,
 } from "./model";
 
-/** Rows per page, small enough that the paginator has more than one page. */
 const PAGE_SIZE = 4;
-/** Width of the fixed leading identity column. */
+const STATUS_FIELD_ID = "status";
+const STATUS_BOARD_GROUPING: TableGroupingState = {
+  ...EMPTY_TABLE_GROUPING,
+  primary: {
+    ...EMPTY_TABLE_GROUPING.primary,
+    fieldId: STATUS_FIELD_ID,
+  },
+};
+
 const LEAD_COLUMN_WIDTH_PX = 260;
 const SESSION_COLUMN_REGISTRY = createColumnRegistry(
   SESSION_COLUMN_DEFINITIONS
 );
 
-/**
- * The shared production list toolbar driving a real
- * `GridTableV2`, with the metric-card summary row between them and
- * `TablePagination` beneath.
- *
- * Everything is really wired. A story that stubs the callbacks can show that
- * the toolbar RENDERS, but the thing worth reviewing is whether the toolbar's
- * state model actually drives a table — whether choosing a group field produces
- * groups, whether hiding a column drops its grid track, whether a filter
- * narrows the rows the paginator counts. Those are the seams a promotion
- * breaks, so they are what this demonstrates.
- */
 export function ListSurfaceDemo({
   initialGrouping = EMPTY_TABLE_GROUPING,
   initialSortBy = null,
@@ -98,11 +95,11 @@ export function ListSurfaceDemo({
   initialStatuses?: readonly string[];
   initialVisibleColumnIds?: readonly string[];
   initialVisibleMetricKeys?: readonly string[];
-  /** "none" renders no List/Board toggle, as Sessions and Branches. */
+
   layout?: "board" | "list" | "none";
-  /** Omit the range control, as a page with no time dimension. */
+
   withoutRange?: boolean;
-  /** Render the shared "Filter items..." search. */
+
   withSearch?: boolean;
 }) {
   const [dateRange, setDateRange] = useState("30d");
@@ -129,6 +126,8 @@ export function ListSurfaceDemo({
     Readonly<Record<string, DemoViewState>>
   >(() => initialSavedViewStates());
   const [page, setPage] = useState(0);
+  const [isExporting, setIsExporting] = useState(false);
+  const [quickFilters, setQuickFilters] = useState(EMPTY_DEMO_QUICK_FILTERS);
 
   const filtered = useMemo(
     () =>
@@ -146,15 +145,13 @@ export function ListSurfaceDemo({
     [filtered, sortBy, sortDir]
   );
 
-  // Grouping and pagination are mutually exclusive: a page boundary that cuts
-  // through a group renders a section header with rows missing from beneath it,
-  // which reads as data loss. The prototype hides the paginator when grouped
-  // and shows every row; this keeps that rule.
   const isGrouped = grouping.primary.fieldId !== null;
   const totalPages = Math.ceil(sorted.length / PAGE_SIZE);
   const pagedRows = isGrouped
     ? sorted
     : sorted.slice(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE);
+
+  const boardGrouping = isGrouped ? grouping : STATUS_BOARD_GROUPING;
   const groups = useMemo(
     () => (isGrouped ? buildDemoGroups(sorted, grouping) : undefined),
     [isGrouped, sorted, grouping]
@@ -175,9 +172,12 @@ export function ListSurfaceDemo({
   );
 
   const filterController = buildFilterController({
+    quickFilters,
+    setQuickFilters,
     onClearAll: () => {
       setStatuses([]);
       setOwners([]);
+      setQuickFilters(EMPTY_DEMO_QUICK_FILTERS);
       setPage(0);
     },
     setOwners: (next) => {
@@ -238,7 +238,16 @@ export function ListSurfaceDemo({
     setVisibleColumnIds(new Set(DEFAULT_VISIBLE_COLUMN_IDS));
     setVisibleMetricKeys(new Set(DEFAULT_VISIBLE_METRIC_KEYS));
     setActiveSavedViewId(null);
+    setIsExporting(false);
     setPage(0);
+  };
+  const addField = () => {
+    const hidden = SESSION_COLUMN_DEFINITIONS.find(
+      (definition) => !visibleColumnIds.has(definition.id)
+    );
+    if (hidden) {
+      toggleColumn(hidden.id);
+    }
   };
 
   const applySavedView = (viewId: string) => {
@@ -299,7 +308,7 @@ export function ListSurfaceDemo({
         ) : null
       }
       pagination={
-        isGrouped ? null : (
+        isGrouped || layoutValue === "board" ? null : (
           <TablePagination
             onPageChange={setPage}
             page={page}
@@ -308,33 +317,40 @@ export function ListSurfaceDemo({
         )
       }
       table={
-        <GridTableV2<SessionRow>
-          columns={columnLayout.columns}
-          getRowId={(row) => row.id}
-          gridTemplateColumns={columnLayout.gridTemplateColumns}
-          groups={groups}
-          items={groups ? [] : pagedRows}
-          leadingLabel="Session"
-          leadingSortKey="name"
-          onSort={(fieldId, direction) => {
-            setSortBy(fieldId);
-            setSortDir(direction);
-          }}
-          renderCell={(columnId, row) => renderSessionCell(columnId, row)}
-          renderLead={(row) => (
-            <div className="min-w-0">
-              <div className="truncate font-medium text-sm">{row.name}</div>
-              <div className="truncate text-muted-foreground text-xs">
-                {row.slug}
+        layoutValue === "board" ? (
+          <SessionsBoard
+            groupFieldId={boardGrouping.primary.fieldId ?? STATUS_FIELD_ID}
+            groups={buildDemoGroups(sorted, boardGrouping)}
+          />
+        ) : (
+          <GridTableV2<SessionRow>
+            columns={columnLayout.columns}
+            getRowId={(row) => row.id}
+            gridTemplateColumns={columnLayout.gridTemplateColumns}
+            groups={groups}
+            items={groups ? [] : pagedRows}
+            leadingLabel="Session"
+            leadingSortKey="name"
+            onSort={(fieldId, direction) => {
+              setSortBy(fieldId);
+              setSortDir(direction);
+            }}
+            renderCell={(columnId, row) => renderSessionCell(columnId, row)}
+            renderLead={(row) => (
+              <div className="min-w-0">
+                <div className="truncate font-medium text-sm">{row.name}</div>
+                <div className="truncate text-muted-foreground text-xs">
+                  {row.slug}
+                </div>
               </div>
-            </div>
-          )}
-          sortBy={sortBy}
-          sortDir={sortDir}
-        />
+            )}
+            sortBy={sortBy}
+            sortDir={sortDir}
+          />
+        )
       }
       toolbar={
-        <ListSurfaceToolbarV2
+        <ListSurfaceToolbar
           activeFiltersViewModel={filterViewModel}
           columns={SESSION_COLUMNS}
           dateRange={withoutRange ? undefined : dateRange}
@@ -348,7 +364,7 @@ export function ListSurfaceDemo({
               : { onChange: setLayoutValue, value: layoutValue }
           }
           metrics={SESSION_METRICS}
-          onAddField={() => undefined}
+          onAddField={addField}
           onClearFilters={filterController.clearAllFilters}
           onDateRangeChange={(nextDateRange) => {
             setDateRange(nextDateRange);
@@ -358,7 +374,10 @@ export function ListSurfaceDemo({
           onToggleMetric={toggleMetric}
           optionsTrailing={
             <>
-              <SessionsExportMenuItem onExport={() => undefined} />
+              <SessionsExportMenuItem
+                isExporting={isExporting}
+                onExport={() => setIsExporting(true)}
+              />
               <TableResetViewMenuItem onSelect={resetView} />
             </>
           }

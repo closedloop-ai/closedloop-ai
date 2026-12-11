@@ -73,9 +73,6 @@ export const ZeroSpend: Story = {
   },
 };
 
-// ISS-6949: the TOTAL is the branch's canonical attributed cost and is never
-// Partial at a positive value, so this story shows what the kernel can actually
-// emit — a settled total over rows whose phase split is incomplete.
 function partialMetrics() {
   return {
     ...completeMetrics(),

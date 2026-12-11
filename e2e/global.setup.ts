@@ -1,11 +1,15 @@
 import { clerkSetup } from "@clerk/testing/playwright";
+import { createE2eRunId, E2E_RUN_ID_ENV, getE2eRunId } from "./helpers/run-id";
+import { runNeedsLiveClerk } from "./playwright-projects";
 
 export default async function globalSetup() {
   const baseURL = process.env.BASE_URL ?? "http://localhost:3000";
   const { hostname } = new URL(baseURL);
 
-  // In CI, allow non-localhost targets (e.g. Vercel preview URLs).
-  // Locally, restrict to localhost to prevent accidental runs against production.
+  if (!getE2eRunId()) {
+    process.env[E2E_RUN_ID_ENV] = createE2eRunId();
+  }
+
   if (!process.env.CI && hostname !== "localhost" && hostname !== "127.0.0.1") {
     throw new Error(
       "E2E tests must not run against non-localhost targets outside CI. " +
@@ -15,13 +19,28 @@ export default async function globalSetup() {
     );
   }
 
-  // clerkSetup() fetches a testing token from Clerk's Backend API using the secret key,
-  // then sets CLERK_FAPI and CLERK_TESTING_TOKEN in process.env. These propagate to
-  // worker processes where setupClerkTestingToken() intercepts Clerk API requests to
-  // bypass 2FA and bot detection.
+  const visualBaseURL = process.env.VISUAL_BASE_URL;
+  if (visualBaseURL) {
+    const { hostname: visualHost } = new URL(visualBaseURL);
+    if (
+      !process.env.CI &&
+      visualHost !== "localhost" &&
+      visualHost !== "127.0.0.1"
+    ) {
+      throw new Error(
+        "Visual tests must not run against non-localhost targets outside CI. " +
+          `Received VISUAL_BASE_URL with hostname: "${visualHost}". ` +
+          "Set VISUAL_BASE_URL to a localhost address or set CI=true."
+      );
+    }
+  }
+
+  if (!runNeedsLiveClerk(process.argv)) {
+    return;
+  }
+
   await clerkSetup({ debug: true });
 
-  // Verify the token was actually fetched — fail fast instead of hanging on factor-two.
   if (!process.env.CLERK_TESTING_TOKEN) {
     throw new Error(
       "clerkSetup() did not produce a CLERK_TESTING_TOKEN. " +

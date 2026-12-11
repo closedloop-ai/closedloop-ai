@@ -65,7 +65,6 @@ function lastCommandInput(): Record<string, unknown> {
   return (call[0] as { input: Record<string, unknown> }).input;
 }
 
-/** The command a presign was asked to sign, or a named failure if none was. */
 function signedCommandInput(
   signCall: unknown[] | undefined
 ): Record<string, unknown> {
@@ -89,8 +88,6 @@ describe("createTranscriptMultipartUpload", () => {
       Key: "org/ct/s.jsonl",
       ChecksumAlgorithm: "CRC64NVME",
       ChecksumType: "FULL_OBJECT",
-      // Cold archive data — tier so parts (and the completed object) auto-move to
-      // cheaper storage instead of accruing full S3 Standard cost forever.
       StorageClass: "INTELLIGENT_TIERING",
     });
   });
@@ -303,10 +300,6 @@ describe("presignTranscriptPutObject", () => {
     if (!signCall) {
       throw new Error("getSignedUrl was not called");
     }
-    // Sign the concrete CRC64NVME value (not just the algorithm) so the desktop's
-    // `x-amz-checksum-crc64nvme` request header is covered by the signature; S3
-    // 403s an unsigned `x-amz-*` header otherwise. StorageClass is hoisted into
-    // the query string, so the desktop applies it with no header change.
     expect(
       (signCall[1] as { input: Record<string, unknown> }).input
     ).toMatchObject({
@@ -315,8 +308,6 @@ describe("presignTranscriptPutObject", () => {
       ChecksumCRC64NVME: "crc-64-value",
       StorageClass: "INTELLIGENT_TIERING",
     });
-    // The checksum header must stay a SIGNED request header (unhoisted), or the
-    // desktop's header won't match the signature.
     expect(
       (signCall[2] as { unhoistableHeaders?: Set<string> }).unhoistableHeaders
     ).toEqual(new Set(["x-amz-checksum-crc64nvme"]));
@@ -443,8 +434,6 @@ describe("getSignedTranscriptDownloadUrl", () => {
       Bucket: "transcripts-bucket",
       Key: "org/ct/ext.jsonl",
       ResponseCacheControl: "private",
-      // Cache lapses with the 5-min signature, so a cached transcript copy can
-      // never outlive the authorization window.
       ResponseExpires: new Date("2026-06-29T00:05:00.000Z"),
     });
     expect(getSignedUrl).toHaveBeenCalledWith(expect.anything(), command, {
@@ -474,7 +463,6 @@ describe("getTranscriptObjectBytesRange", () => {
     const command = s3Send.mock.calls[0][0] as {
       input: Record<string, unknown>;
     };
-    // Range is 0-based inclusive: bytes 0..(maxBytes-1).
     expect(command.input).toMatchObject({
       Bucket: "transcripts-bucket",
       Key: "org/ct/ext/main.jsonl",
@@ -527,12 +515,6 @@ describe("resolveTranscriptsBucket", () => {
     vi.resetModules();
   });
 
-  // ISS-8689: PRD-699 Appendix A classifies an unset TRANSCRIPTS_BUCKET as
-  // environmental, not row-attributable — a bare Error made that
-  // indistinguishable from a transient S3 outage to every caller. The
-  // discriminant field lets a classifier read a contract instead of the
-  // message string, so this test pins the instance/discriminant, not just
-  // that a throw occurred.
   it("throws TranscriptStorageNotConfiguredError when TRANSCRIPTS_BUCKET is unset", async () => {
     vi.resetModules();
     vi.doMock("./keys", () => ({

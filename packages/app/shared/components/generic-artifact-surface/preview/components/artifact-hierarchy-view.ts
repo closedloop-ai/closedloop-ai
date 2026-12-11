@@ -1,6 +1,5 @@
 "use client";
 
-import { useViewStatePersistence } from "@repo/app/shared/hooks/use-view-state-persistence";
 import {
   type HierarchyPlacementDirection,
   resolveHierarchyKeyboardPlacement,
@@ -11,11 +10,13 @@ import {
   useEffect,
   useMemo,
   useRef,
+  useState,
 } from "react";
 import type { GenericArtifact } from "../fixtures";
 import {
   artifactParentIds,
   buildArtifactHierarchyForest,
+  countArtifactHierarchyMatches,
   expansionAfterArtifactHierarchyMove,
   flattenVisibleArtifactHierarchy,
   groupVisibleHierarchyRowsByRoot,
@@ -24,24 +25,17 @@ import {
   type VisibleArtifactHierarchyRow,
   type VisibleArtifactRootGroup,
 } from "./artifact-hierarchy";
+import type { ArtifactListLayout } from "./artifact-list-model";
 
-/**
- * ISS-6560 PJV-01..PJV-16. Hierarchy is a project-collection capability, not a
- * shared-list default: a homogeneous artifact list that opted out passes no
- * spec and keeps main's flat pipeline untouched.
- */
 export type ArtifactHierarchySpec = {
-  /** Levels rendered including the root. Four for Projects. */
   maxVisibleLevels: number;
-  /** Defaults to the historical expanded state when omitted. */
   initiallyExpanded?: boolean;
-  expansionStorageKey?: string | null;
-  /** A host-owned expansion lifecycle supersedes this view's legacy storage. */
+  layouts?: readonly ArtifactListLayout[];
   controlledExpansion?: {
     expandedIds: ReadonlySet<string>;
+    fromLink?: boolean;
     onChange: (expandedIds: ReadonlySet<string>) => void;
   };
-  /** Reports expansion choices to a host that pages descendants on demand. */
   onExpandedChange?: (artifactIds: ReadonlySet<string>) => void;
 };
 
@@ -51,18 +45,16 @@ export type ArtifactProjectMoveConfig = {
 };
 
 export type ArtifactHierarchyView = {
-  /** Filter matches plus every ancestor needed to show their lineage. */
   collectionArtifacts: readonly GenericArtifact[];
   enabled: boolean;
   isExpanded: (artifactId: string) => boolean;
   maxLevels: number;
-  /** Visible rows in depth-first order — the list surface's row source. */
   orderedArtifacts: GenericArtifact[];
   rootArtifacts: GenericArtifact[];
+  rootMatchCounts: number[];
   rootGroups: VisibleArtifactRootGroup[];
   rowByArtifactId: Map<string, VisibleArtifactHierarchyRow>;
   rows: VisibleArtifactHierarchyRow[];
-  /** Reconciles expansion after a structural move (ISS-6560 undo contract). */
   syncExpansionAfterMove: (
     artifacts: readonly GenericArtifact[],
     insideTargetId?: string
@@ -72,11 +64,6 @@ export type ArtifactHierarchyView = {
 
 export type ArtifactManualMoveDirection = HierarchyPlacementDirection;
 
-/**
- * Resolves a keyboard manual-ordering gesture to the drop it means, so the
- * keyboard path and a future pointer drag commit through one move function
- * rather than two orderings that can disagree.
- */
 export function artifactManualMoveTarget(
   rows: readonly VisibleArtifactHierarchyRow[],
   artifactId: string,
@@ -99,30 +86,32 @@ export function artifactManualMoveTarget(
     : undefined;
 }
 
-/**
- * Owns the whole hierarchy fold so the shell keeps one call site rather than a
- * dozen memos, and so `artifact-shells.tsx` stays under the file ceiling.
- */
 export function useArtifactHierarchyView({
   artifacts,
   compareArtifacts,
   filteredArtifacts,
+  filterKey,
   filtersActive,
   hierarchy,
+  revealMatches = filtersActive,
+  routeRestored = true,
   sortActive,
 }: {
   artifacts: readonly GenericArtifact[];
   compareArtifacts: (left: GenericArtifact, right: GenericArtifact) => number;
   filteredArtifacts: readonly GenericArtifact[];
+  filterKey: string;
   filtersActive: boolean;
   hierarchy?: ArtifactHierarchySpec;
+  revealMatches?: boolean;
+  routeRestored?: boolean;
   sortActive: boolean;
 }): ArtifactHierarchyView {
   const enabled = hierarchy !== undefined;
   const maxLevels = hierarchy?.maxVisibleLevels ?? 0;
-  const [storedExpandedIds, setStoredExpandedIds] = useViewStatePersistence<
-    string[] | null
-  >(hierarchy?.expansionStorageKey ?? null, null);
+  const [storedExpandedIds, setStoredExpandedIds] = useState<string[] | null>(
+    null
+  );
   const controlledExpansion = hierarchy?.controlledExpansion;
   const expandedArtifactIds = useMemo(
     () => controlledExpansion?.expandedIds ?? new Set(storedExpandedIds ?? []),
@@ -152,22 +141,27 @@ export function useArtifactHierarchyView({
       const ids = [...next];
       setStoredExpandedIds(ids);
     },
-    [controlledExpansion, setStoredExpandedIds, storedExpandedIds]
+    [controlledExpansion, storedExpandedIds]
   );
   const preFilterExpansion = useRef<Set<string> | null>(null);
+  const filterOpenedAncestors = useRef<{
+    filterKey: string;
+    ids: Set<string>;
+  } | null>(null);
+  const filterEffectRan = useRef(false);
 
+  const matchedIds = useMemo(
+    () => new Set(filteredArtifacts.map((artifact) => artifact.id)),
+    [filteredArtifacts]
+  );
   const filtered = useMemo(
     () =>
       enabled && filtersActive
-        ? retainArtifactMatchesWithAncestors(
-            artifacts,
-            new Set(filteredArtifacts.map((artifact) => artifact.id))
-          )
+        ? retainArtifactMatchesWithAncestors(artifacts, matchedIds)
         : { ancestorIds: new Set<string>(), artifacts: filteredArtifacts },
-    [artifacts, enabled, filteredArtifacts, filtersActive]
+    [artifacts, enabled, filteredArtifacts, filtersActive, matchedIds]
   );
 
-  // An empty loading render must not become an explicit choice to collapse every parent.
   useEffect(() => {
     if (!enabled || controlledExpansion || artifacts.length === 0) {
       return;
@@ -188,22 +182,37 @@ export function useArtifactHierarchyView({
     setExpandedArtifactIds,
   ]);
 
-  // PJV: filtering opens matching paths; clearing restores the prior choices.
   useEffect(() => {
-    if (!enabled || artifacts.length === 0) {
+    if (!enabled || artifacts.length === 0 || !routeRestored) {
       return;
     }
-    if (filtersActive) {
+    const firstRun = !filterEffectRan.current;
+    filterEffectRan.current = true;
+    if (revealMatches) {
+      const previous = filterOpenedAncestors.current;
+      const opened = openedAncestorsFor(
+        previous,
+        filterKey,
+        firstRun && controlledExpansion?.fromLink === true
+          ? filtered.ancestorIds
+          : undefined
+      );
+      filterOpenedAncestors.current = { filterKey, ids: opened };
+      const toOpen = [...filtered.ancestorIds].filter((id) => !opened.has(id));
       setExpandedArtifactIds((current) => {
         preFilterExpansion.current ??= current;
         const next = new Set(current);
-        for (const ancestorId of filtered.ancestorIds) {
+        for (const ancestorId of toOpen) {
           next.add(ancestorId);
         }
         return next;
       });
+      for (const ancestorId of toOpen) {
+        opened.add(ancestorId);
+      }
       return;
     }
+    filterOpenedAncestors.current = null;
     const restored = preFilterExpansion.current;
     preFilterExpansion.current = null;
     if (restored) {
@@ -211,9 +220,12 @@ export function useArtifactHierarchyView({
     }
   }, [
     artifacts.length,
+    controlledExpansion?.fromLink,
     enabled,
+    filterKey,
     filtered.ancestorIds,
-    filtersActive,
+    revealMatches,
+    routeRestored,
     setExpandedArtifactIds,
   ]);
 
@@ -226,6 +238,11 @@ export function useArtifactHierarchyView({
       ? sortArtifactHierarchyRoots(built, compareArtifacts)
       : built;
   }, [compareArtifacts, enabled, filtered.artifacts, sortActive]);
+
+  const rootMatchCounts = useMemo(
+    () => forest.map((node) => countArtifactHierarchyMatches(node, matchedIds)),
+    [forest, matchedIds]
+  );
 
   const rows = useMemo(
     () =>
@@ -274,10 +291,22 @@ export function useArtifactHierarchyView({
     maxLevels,
     orderedArtifacts: rows.map((row) => row.artifact),
     rootArtifacts: forest.map((node) => node.artifact),
+    rootMatchCounts,
     rootGroups: groupVisibleHierarchyRowsByRoot(rows),
     rowByArtifactId: new Map(rows.map((row) => [row.artifact.id, row])),
     rows,
     syncExpansionAfterMove,
     toggleExpanded,
   };
+}
+
+function openedAncestorsFor(
+  previous: { filterKey: string; ids: Set<string> } | null,
+  filterKey: string,
+  openedByLink: ReadonlySet<string> | undefined
+): Set<string> {
+  if (previous?.filterKey === filterKey) {
+    return previous.ids;
+  }
+  return new Set(openedByLink);
 }

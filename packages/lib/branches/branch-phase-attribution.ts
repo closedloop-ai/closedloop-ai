@@ -20,7 +20,6 @@ import {
 import { BRANCH_PUSH_METHODS } from "@repo/api/src/types/session-artifact-link";
 import { microCentsToUsd, usdToMicroCents } from "./activity-attribution";
 
-/** Raw provider-neutral lifecycle event retained until priced-segment projection. */
 export type BranchPhaseLifecycleEvent = {
   kind: BranchLifecycleBoundaryKind | (string & {});
   observedAt?: string | null;
@@ -28,14 +27,12 @@ export type BranchPhaseLifecycleEvent = {
   method?: string | null;
 };
 
-/** One explicit open-to-terminal PR lifecycle cycle; reopened PRs use another row. */
 export type BranchPhasePullRequestCycle = {
   pullRequestId: string;
   openedAt: string | null;
   terminalAt: string | null;
 };
 
-/** Per-Session evidence accepted by the shared cloud/Desktop projector. */
 export type BranchPhaseAttributionSessionInput = {
   sessionId: string;
   participation?: BranchParticipationKind;
@@ -45,20 +42,13 @@ export type BranchPhaseAttributionSessionInput = {
   lifecycleEvents?: readonly BranchPhaseLifecycleEvent[];
 };
 
-/** Complete provider-neutral input to the canonical phase projector. */
 export type BranchPhaseAttributionInput = {
   sessions: readonly BranchPhaseAttributionSessionInput[];
   pullRequestCycles: readonly BranchPhasePullRequestCycle[];
-  /** Terminal boundaries after which a later open boundary is known to be missing. */
   ambiguousWriteAfter?: readonly string[];
   coverageReasons?: readonly BranchPhaseAttributionCompletenessReason[];
 };
 
-/**
- * Project qualifying priced activity segments exactly once into the three visible
- * Branch lifecycle phases. The function is pure, validates its own boundary, and
- * never manufactures an Unknown/Other bucket when evidence is incomplete.
- */
 export function projectBranchPhaseAttribution(
   input: BranchPhaseAttributionInput
 ): BranchPhaseAttributionResult {
@@ -343,11 +333,6 @@ function mergeEstimatedCost(
   return existing;
 }
 
-/**
- * The same array arriving again is the same evidence, which the de-duplication
- * would drop anyway; keeping the reference is what lets `distinctSegments` reuse
- * its answer. A different array is merged into a new one, never into the input.
- */
 function mergeOptionalSegments(
   existing: readonly BranchActivitySegment[] | undefined,
   next: readonly BranchActivitySegment[] | undefined
@@ -378,19 +363,11 @@ function projectSessionSegments(
     return;
   }
   const events = normalizeEvents(session.lifecycleEvents, reasons);
-  // distinctSegments must run BEFORE the Reviewed drop below: it owns segment
-  // validation, so returning ahead of it would let a malformed or conflicting
-  // segment leave no reason at all and report Complete.
   const segments = distinctSegments(session.activitySegments, reasons);
   if (
     session.participation === ParticipationKind.Reviewed &&
     !events.some((event) => event.kind === LifecycleBoundaryKind.ReviewFeedback)
   ) {
-    // Dropping the whole session here hides whatever projectSegment would have
-    // recorded for the segments that survived validation, so record it in its
-    // place. The reason class has to match what projectSegment would have
-    // chosen: priced evidence could not be placed in a phase,
-    // unpriced-but-evidenced evidence could not be priced.
     if (segments.some((segment) => segment.costUsd !== null)) {
       reasons.add(CompletenessReason.LifecycleIncomplete);
     } else if (segments.some(segmentHasSpendEvidence)) {
@@ -459,13 +436,6 @@ type DistinctSegments = {
   reasons: ReadonlySet<BranchPhaseAttributionCompletenessReason>;
 };
 
-/**
- * ISS-11589: the answer depends only on the segments, and the cloud read passes
- * every Branch a Session touches the same array, so it is worked out once per
- * array. The recorded reasons are replayed into each caller's set, and the
- * cached list is never mutated by callers. The length guards an array extended
- * in place between calls.
- */
 const distinctSegmentsByInput = new WeakMap<
   readonly BranchActivitySegment[],
   DistinctSegments
@@ -693,8 +663,6 @@ function phaseForSegment(
     (event) => event.kind === LifecycleBoundaryKind.BranchWrite
   );
   if (writeEvents.length === 0) {
-    // projectSegment already proved this segment priced, so an unplaceable
-    // segment is lost evidence, not an absence of spend.
     reasons.add(CompletenessReason.LifecycleIncomplete);
     return null;
   }

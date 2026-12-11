@@ -18,7 +18,6 @@ import {
   detailUsageIdentityMatcher,
 } from "./detail-usage-identity";
 
-/** Canonical component population, applied before the Sessions list's facets, totals and paging. */
 export async function buildComponentSessionScope(
   organizationId: string,
   slug: string
@@ -88,8 +87,6 @@ export function buildComponentUsageScope(
       if (identity.kind === AgentComponentKind.Plugin) {
         return pluginUsageScope(tx, organizationId, inventoryRows, scope.key);
       }
-      // The own-FK lane permits legacy missing own identities. Resolve only its
-      // distinct identity keys, then reuse the detail's exact admission test.
       const ownLane: Prisma.AgentComponentSessionUsageWhereInput = {
         agentComponent: inventoryWhere,
         session: { artifact: { organizationId } },

@@ -5,7 +5,6 @@ type ProjectArtifactUpdate = ReturnType<
   typeof useProjectArtifactGroupUpdates
 >["update"];
 
-/** The inline-edit writers Project Detail hands its cells, over one mutation. */
 export function projectArtifactEditHandlers<TMember>(
   teamMembers: TMember,
   update: ProjectArtifactUpdate
@@ -16,8 +15,14 @@ export function projectArtifactEditHandlers<TMember>(
       update.mutate({ id, assigneeId }),
     onUpdatePriority: (
       id: string,
-      priority: Parameters<typeof update.mutate>[0]["priority"]
-    ) => update.mutate({ id, priority }),
+      priority: Parameters<typeof update.mutate>[0]["priority"],
+      surface?: ArtifactStatusEditSurface
+    ) =>
+      update.mutate({
+        id,
+        priority,
+        ...(surface ? { surface } : {}),
+      }),
     onUpdateStatus: (
       id: string,
       status: Parameters<typeof update.mutate>[0]["status"],
@@ -30,5 +35,16 @@ export function projectArtifactEditHandlers<TMember>(
       }),
     onUpdateTitle: (id: string, title: string, _expectedTitle: string) =>
       update.mutateAsync({ id, title }),
+    onUpdateDueDate: (
+      id: string,
+      dueDate: Date | null,
+      recoverableErrorOwner?: () => boolean
+    ) =>
+      update.mutateAsync({
+        id,
+        dueDate,
+        surface: ArtifactStatusEditSurface.InlineCell,
+        ...(recoverableErrorOwner ? { recoverableErrorOwner } : {}),
+      }),
   };
 }

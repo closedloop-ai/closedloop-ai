@@ -3,15 +3,6 @@
 import { Skeleton } from "@repo/design-system/components/ui/skeleton";
 import { Loader2Icon } from "lucide-react";
 
-/**
- * Loading rows on the result-row rhythm, so the layout does not jump when hits
- * land. The spinner is what assistive tech hears; the bars are decorative.
- *
- * One module because both result surfaces render it while the
- * `portable-search-surface` flag is mid-rollout, and a loading rhythm that
- * drifts between the two branches is the divergence the shared surface exists
- * to end. The LABEL differs per surface, so it is the prop.
- */
 export function SearchResultsSkeleton({
   loadingLabel,
 }: Readonly<{ loadingLabel: string }>) {

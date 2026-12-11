@@ -15,7 +15,6 @@ import {
 } from "./batch-tag-locks";
 import { reportUnresolvedBatchTagRemoveIds } from "./batch-tag-removal-telemetry";
 
-/** Organization-scoped, per-item batch tag removal for the v2 route. */
 export const batchRemoveTagService = {
   async removePerItem(
     tagId: string,

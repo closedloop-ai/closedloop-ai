@@ -20,25 +20,6 @@ import {
   buildComputeTargetFixture,
 } from "../test-fixtures/device-panel-fixtures";
 
-/**
- * ISS-8366. The Connected Devices panel body as the shell mounts it, over the
- * REAL hooks — each story only seeds the query cache the harness already
- * provides, so what renders is the shipped derivation rather than a
- * hand-authored picture of it.
- *
- * Lives in `components/` because Storybook's globs reach two directory levels
- * under `packages/app` and no deeper (`apps/storybook/.storybook/main.ts`), so
- * a story co-located beside the panel would be collected by nothing and would
- * silently never run.
- */
-
-// Must match `SESSION_PAGE_BOUNDS.limit` in browser-sessions-section.tsx
-// exactly, not just be A page size: the query cache is keyed by this value,
-// so a mismatch is a cache MISS, not a smaller page — and on a miss the
-// harness's fixture transport falls back to an unmatched-GET default of `{}`,
-// which crashes `sessions.data?.sessions.length` (`.data` exists, `.sessions`
-// does not). Importing the same constant the component imports, rather than
-// re-stating its value, keeps that impossible to drift apart again.
 const PAGE_LIMIT = BROWSER_SESSION_PAGE_LIMIT_MAX;
 
 const CURRENT_SESSION = buildBrowserSessionFixture({
@@ -79,9 +60,6 @@ function cacheFor(
 ): ReadonlyArray<readonly [readonly unknown[], unknown]> {
   return [
     [browserSessionKeys.list(PAGE_LIMIT, 0), page],
-    // The shared target is seeded deliberately: the panel must withhold a
-    // machine the viewer does not own, and a story that never supplies one
-    // could not show that it does.
     [computeTargetKeys.list(), [OWN_TARGET, SHARED_TARGET]],
   ] as const;
 }
@@ -106,14 +84,8 @@ export default meta;
 
 type Story = StoryObj<typeof ConnectedDevicesPanel>;
 
-/**
- * The whole page. The current row carries its marker and no Sign out; the row
- * the provider described nothing about renders explicit unknowns rather than
- * blanks beside real values.
- */
 export const ConnectedDevices: Story = {};
 
-/** More sessions exist than the page returned, and the panel says how many. */
 export const TruncatedPage: Story = {
   parameters: {
     appCore: {
@@ -127,12 +99,6 @@ export const TruncatedPage: Story = {
   },
 };
 
-/**
- * A total that cannot be reconciled with the page in hand. Distinct from the
- * complete page above on purpose: "this is everything" and "we could not tell"
- * are different claims, and collapsing them is the defect the three-member
- * completeness shape exists to prevent.
- */
 export const UnknownPageExtent: Story = {
   parameters: {
     appCore: {
@@ -146,11 +112,6 @@ export const UnknownPageExtent: Story = {
   },
 };
 
-/**
- * A caller whose transport has no browser session to identify — the Desktop
- * token. No row claims to be current, and the panel says why rather than
- * leaving the user to infer it.
- */
 export const NoIdentifiableCurrentSession: Story = {
   parameters: {
     appCore: {
@@ -184,12 +145,6 @@ const desktopHostAdapter: SettingsHostAdapter = {
     ),
 };
 
-/**
- * The same panel on a host that can answer for its own machine. The sync
- * selector exists here and nowhere else — the web adapter omits the capability
- * entirely, so its absence is structural rather than a hidden branch — and the
- * correlated row is marked as this device.
- */
 export const OnDesktopWithSyncPolicy: Story = {
   render: () => (
     <SettingsHostAdapterProvider adapter={desktopHostAdapter}>

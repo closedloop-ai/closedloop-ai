@@ -12,45 +12,20 @@ const mocks = projectArtifactListMocks();
 beforeEach(resetProjectArtifactListMocks);
 
 describe("ProjectArtifactList default group when manual ordering resolves late (ISS-13007)", () => {
-  it("moves an untouched default group to None and renders the hierarchy tree", async () => {
-    mocks.portableSurfaceEnabled = true;
-    mocks.flagEnabled = false;
+  it("keeps the toolbar mounted when a group replaces the hierarchy tree", async () => {
     mocks.realView = true;
-    const mounted = mount("");
-    expect(currentView().controller.groupBy).toBe("status");
-
-    mocks.flagEnabled = true;
-    act(() => mounted.rerender());
-
-    await waitFor(() => expect(currentView().controller.groupBy).toBe("none"));
+    mount("");
     await screen.findByTestId("project-hierarchy-host");
-  });
+    const groupTrigger = screen.getByRole("button", { name: GROUP_TRIGGER });
 
-  it("keeps an explicit group=status in the URL even though it equals the old default", () => {
-    mocks.portableSurfaceEnabled = true;
-    mocks.flagEnabled = false;
-    mocks.realView = true;
-    const mounted = mount("group=status");
-    expect(currentView().controller.groupBy).toBe("status");
+    act(() => currentView().controller.setGroupBy("status"));
 
-    mocks.flagEnabled = true;
-    act(() => mounted.rerender());
-
-    expect(currentView().controller.groupBy).toBe("status");
-    expect(screen.queryByTestId("project-hierarchy-host")).toBeNull();
-  });
-
-  it("keeps an explicit group=owner in the URL", () => {
-    mocks.portableSurfaceEnabled = true;
-    mocks.flagEnabled = false;
-    mocks.realView = true;
-    const mounted = mount("group=owner");
-    expect(currentView().controller.groupBy).toBe("owner");
-
-    mocks.flagEnabled = true;
-    act(() => mounted.rerender());
-
-    expect(currentView().controller.groupBy).toBe("owner");
-    expect(screen.queryByTestId("project-hierarchy-host")).toBeNull();
+    await waitFor(() =>
+      expect(screen.queryByTestId("project-hierarchy-host")).toBeNull()
+    );
+    expect(groupTrigger).toBeInTheDocument();
+    expect(groupTrigger).toHaveAccessibleName("Groups: 1");
   });
 });
+
+const GROUP_TRIGGER = /^Group$/;

@@ -3,13 +3,9 @@
  * Session custom-field grid — the one inline editor that mounts on BOTH the web
  * app and the Electron renderer.
  *
- * Two gates sit on this surface and they are not the same gate. The OUTER one
- * (`gridview-adoption`) picks between two whole editors; the INNER one
- * (`custom-field-value-clear`, ISS-8713) decides whether the single-select
- * editor offers a clear. Turning both off exercises neither new branch, so the
- * cases below pin outer-off, outer-on with inner OFF, and outer-on with inner
- * ON separately — otherwise the inner gate's off-branch under the new editor is
- * reached by no test at all.
+ * One gate sits on this surface: `custom-field-value-clear` (ISS-8713) decides
+ * whether the single-select editor offers a clear, so the cases below pin it
+ * OFF and ON separately.
  *
  * Every fixture carries TWO options with different names, so "it committed the
  * option the user picked" is observable rather than satisfied by a cell that
@@ -27,27 +23,17 @@ import {
 } from "@repo/api/src/types/custom-field";
 import { FeatureFlagAdapterProvider } from "@repo/app/shared/feature-flags/provider";
 import { createStaticFeatureFlagAdapter } from "@repo/app/shared/feature-flags/static-feature-flag-adapter";
-import {
-  CUSTOM_FIELD_VALUE_CLEAR_FEATURE_FLAG_KEY,
-  GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY,
-} from "@repo/app/shared/lib/feature-flags";
+import { CUSTOM_FIELD_VALUE_CLEAR_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/custom-field-feature-flags";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { CustomFieldTableCell } from "../custom-field-table-cell";
 
-/** The shape the clear must never take: the ACTION rendered as the VALUE. */
 const CLEAR_AS_VALUE_PATTERN = /currently Clear Severity/;
 
-function renderWithFlags(
-  node: ReactElement,
-  { sharedCells, clear }: { sharedCells: boolean; clear: boolean }
-) {
+function renderWithFlags(node: ReactElement, { clear }: { clear: boolean }) {
   const enabledFlags: string[] = [];
-  if (sharedCells) {
-    enabledFlags.push(GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY);
-  }
   if (clear) {
     enabledFlags.push(CUSTOM_FIELD_VALUE_CLEAR_FEATURE_FLAG_KEY);
   }
@@ -61,25 +47,6 @@ function renderWithFlags(
 }
 
 describe("shared inline select cell adoption", () => {
-  it("keeps the legacy editor while the gate is closed", () => {
-    renderWithFlags(
-      <CustomFieldTableCell
-        field={ENUM_FIELD}
-        itemLabel="Session one"
-        onValueChange={vi.fn()}
-        ownerEntityId={OWNER_ENTITY_ID}
-        value={ENUM_VALUE}
-      />,
-      { sharedCells: false, clear: true }
-    );
-
-    // The legacy trigger never names the value it holds; the shared one does,
-    // which is how the two are told apart without asserting on internals.
-    expect(
-      screen.getByRole("button", { name: "Edit Severity for Session one" })
-    ).toBeInTheDocument();
-  });
-
   it("renders the shared cell, naming the field and its current value", () => {
     renderWithFlags(
       <CustomFieldTableCell
@@ -89,15 +56,14 @@ describe("shared inline select cell adoption", () => {
         ownerEntityId={OWNER_ENTITY_ID}
         value={ENUM_VALUE}
       />,
-      { sharedCells: true, clear: false }
+      { clear: false }
     );
 
     const trigger = screen.getByRole("button", {
       name: "Edit Severity for Session one, currently High",
     });
     expect(trigger).toBeInTheDocument();
-    // Grid keyboard entry lands on the cell's declared primary editor; losing
-    // the marker would silently take Enter-to-edit away from this column.
+
     expect(trigger).toHaveAttribute("data-grid-primary-editor");
   });
 
@@ -111,7 +77,7 @@ describe("shared inline select cell adoption", () => {
         ownerEntityId={OWNER_ENTITY_ID}
         value={ENUM_VALUE}
       />,
-      { sharedCells: true, clear: false }
+      { clear: false }
     );
 
     await userEvent.click(
@@ -136,7 +102,7 @@ describe("shared inline select cell adoption", () => {
         ownerEntityId={OWNER_ENTITY_ID}
         value={ENUM_VALUE}
       />,
-      { sharedCells: true, clear: false }
+      { clear: false }
     );
 
     await userEvent.click(
@@ -146,8 +112,6 @@ describe("shared inline select cell adoption", () => {
     );
     await userEvent.click(screen.getByRole("menuitemradio", { name: "Low" }));
 
-    // The capability the legacy editor never had: a cell still showing "Low"
-    // after the PUT failed tells the reader a value was saved that was not.
     await waitFor(() =>
       expect(
         screen.getByRole("button", {
@@ -166,7 +130,7 @@ describe("shared inline select cell adoption", () => {
         ownerEntityId={OWNER_ENTITY_ID}
         value={ENUM_VALUE}
       />,
-      { sharedCells: true, clear: false }
+      { clear: false }
     );
 
     await userEvent.click(
@@ -190,7 +154,7 @@ describe("shared inline select cell adoption", () => {
         ownerEntityId={OWNER_ENTITY_ID}
         value={ENUM_VALUE}
       />,
-      { sharedCells: true, clear: true }
+      { clear: true }
     );
 
     await userEvent.click(
@@ -202,11 +166,8 @@ describe("shared inline select cell adoption", () => {
       screen.getByRole("menuitem", { name: CLEAR_SEVERITY_LABEL })
     );
 
-    // `null` deletes the row; `[]` would leave a present-but-empty value.
     expect(onValueChange).toHaveBeenCalledWith(null);
-    // And the cell must never show the ACTION where the value belongs. A clear
-    // routed through the option list renders "Clear Severity" as the field's
-    // value — and announces it — for as long as the PUT and the refetch take.
+
     await waitFor(() =>
       expect(
         screen.getByRole("button", { name: "Set Severity for Session one" })
@@ -228,7 +189,7 @@ describe("shared inline select cell adoption", () => {
         ownerEntityId={OWNER_ENTITY_ID}
         value={ENUM_VALUE}
       />,
-      { sharedCells: true, clear: true }
+      { clear: true }
     );
 
     await userEvent.click(
@@ -237,9 +198,6 @@ describe("shared inline select cell adoption", () => {
       })
     );
 
-    // A radio announces as one of the field's values and paints a selected
-    // indicator while the write is in flight; the legacy editor used a plain
-    // separated item and that semantic is preserved.
     expect(
       screen.getByRole("menuitem", { name: CLEAR_SEVERITY_LABEL })
     ).toBeInTheDocument();
@@ -249,9 +207,6 @@ describe("shared inline select cell adoption", () => {
   });
 
   it("renders the record's own value, not an option lookup", () => {
-    // An option the record still holds but the field definition no longer
-    // offers: resolving display from `options` would blank a cell that has data
-    // in it, and drop the multi-select's chips and measured overflow with it.
     renderWithFlags(
       <CustomFieldTableCell
         field={{ ...ENUM_FIELD, enumOptions: [LOW_OPTION] }}
@@ -260,7 +215,7 @@ describe("shared inline select cell adoption", () => {
         ownerEntityId={OWNER_ENTITY_ID}
         value={ENUM_VALUE}
       />,
-      { sharedCells: true, clear: false }
+      { clear: false }
     );
 
     expect(
@@ -272,9 +227,6 @@ describe("shared inline select cell adoption", () => {
   });
 
   it("offers no clear on a field that holds nothing", async () => {
-    // `canClear` is three conjuncts and only the gate was exercised. A clear on
-    // an empty cell writes `null` over nothing and offers a destructive action
-    // for a value that is not there.
     renderWithFlags(
       <CustomFieldTableCell
         field={ENUM_FIELD}
@@ -282,7 +234,7 @@ describe("shared inline select cell adoption", () => {
         onValueChange={vi.fn()}
         ownerEntityId={OWNER_ENTITY_ID}
       />,
-      { sharedCells: true, clear: true }
+      { clear: true }
     );
 
     await userEvent.click(
@@ -304,7 +256,7 @@ describe("shared inline select cell adoption", () => {
         ownerEntityId={OWNER_ENTITY_ID}
         value={MULTI_ENUM_VALUE}
       />,
-      { sharedCells: true, clear: false }
+      { clear: false }
     );
 
     await userEvent.click(
@@ -373,12 +325,6 @@ const ENUM_FIELD: CustomFieldWithOptions = {
   precision: null,
 };
 
-/**
- * Built from the fixture the way the component builds it (`Clear ${field.name}`)
- * rather than re-typed: an absence assertion holding its own copy of the words
- * matches nothing once the copy is reworded, so the regression it exists to
- * catch — the clear coming back while its gate is closed — would pass.
- */
 const CLEAR_SEVERITY_LABEL = `Clear ${ENUM_FIELD.name}`;
 
 const BASE_VALUE: CustomFieldValueDetail = {

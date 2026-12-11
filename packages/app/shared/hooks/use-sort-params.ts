@@ -1,29 +1,26 @@
 "use client";
 
-import { useLinkedSearchWriter } from "@repo/app/shared/hooks/use-linked-search-writer";
-import { useNavigation } from "@repo/navigation/use-navigation";
-import { usePath } from "@repo/navigation/use-path";
-import { useSearchParamsValue } from "@repo/navigation/use-search-params-value";
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
+import {
+  type RememberedSort,
+  type TableSortRememberedViewOptions,
+  tableSortRememberedView,
+} from "../lib/table-sort-remembered-view";
 import type { SortDirection } from "../lib/table-utils";
-import { useViewStatePersistence } from "./use-view-state-persistence";
-
-type SortState<TColumn extends string> = {
-  column: TColumn;
-  direction: SortDirection;
-};
+import { storedValue } from "../remembered-view/remembered-view-policy";
+import { useOwnRecordStore } from "../remembered-view/remembered-view-stores";
+import { useRememberedView } from "../remembered-view/use-remembered-view";
+import { useRememberedViewListWriter } from "../remembered-view/use-remembered-view-list-writer";
 
 type UseSortParamsConfig<TColumn extends string> = {
   defaultColumn: TColumn | null;
   defaultDirection?: SortDirection;
   paramPrefix?: string;
-  validColumns: readonly TColumn[];
-  /**
-   * Where the sort is persisted. Omit — or pass `null` (ISS-9726: the active
-   * organization has not resolved) — to keep the sort in the URL and memory
-   * only. Both already take the same branch below.
-   */
-  persistenceKey?: string | null;
+  validColumns: readonly TColumn[] | ((column: string) => boolean) | null;
+  rememberedKey?: string | null;
+  linkAliases?: TableSortRememberedViewOptions["linkAliases"];
+  route?: string;
+  mirrorUrl?: boolean;
 };
 
 type UseSortParamsResult<TColumn extends string> = {
@@ -31,86 +28,79 @@ type UseSortParamsResult<TColumn extends string> = {
   sortDir: SortDirection;
   setSort: (column: TColumn, direction: SortDirection) => void;
   clearSort: () => void;
-  clearPersistedSort: () => void;
 };
 
 export function useSortParams<TColumn extends string = string>(
   config: UseSortParamsConfig<TColumn>
 ): UseSortParamsResult<TColumn> {
-  const navigation = useNavigation();
-  const pathname = usePath();
-  const {
-    readLatest,
-    replaceSearch,
-    search: currentSearch,
-  } = useLinkedSearchWriter(
-    pathname,
-    useSearchParamsValue(),
-    navigation.replace
+  const defaultDirection = config.defaultDirection ?? "desc";
+  const { linkAliases, paramPrefix, route } = config;
+  const declaration = useMemo(
+    () =>
+      tableSortRememberedView({
+        defaultDirection,
+        linkAliases,
+        paramPrefix,
+        route,
+      }),
+    [defaultDirection, linkAliases, paramPrefix, route]
   );
-  const searchParams = new URLSearchParams(currentSearch);
-
-  const prefix = config.paramPrefix ?? "";
-  const byKey = `${prefix}sortBy`;
-  const dirKey = `${prefix}sortDir`;
-
-  const [savedSort, setSavedSort, clearPersistedSort] =
-    useViewStatePersistence<SortState<TColumn> | null>(
-      config.persistenceKey ?? null,
-      null,
-      {
-        validate: (data) => {
-          if (
-            data === null ||
-            !config.validColumns.includes(data.column) ||
-            (data.direction !== "asc" && data.direction !== "desc")
-          ) {
-            return null;
-          }
-          return data;
-        },
+  const store = useOwnRecordStore(declaration, config.rememberedKey ?? "");
+  const { validColumns } = config;
+  const storedSort = store.stored.sort;
+  const applicable = useCallback(
+    (sort: RememberedSort): RememberedSort => {
+      const fits = (
+        candidate: RememberedSort
+      ): candidate is NonNullable<RememberedSort> =>
+        candidate !== null &&
+        (validColumns === null ||
+          (typeof validColumns === "function"
+            ? validColumns(candidate.column)
+            : validColumns.some((column) => column === candidate.column)));
+      if (fits(sort)) {
+        return sort;
       }
-    );
-
-  const rawFromUrl = searchParams.get(byKey);
-  const urlSortBy =
-    rawFromUrl !== null && config.validColumns.includes(rawFromUrl as TColumn)
-      ? (rawFromUrl as TColumn)
-      : null;
-
-  const rawDir = searchParams.get(dirKey);
-  const urlSortDir: SortDirection | null =
-    rawDir === "asc" || rawDir === "desc" ? rawDir : null;
-
-  const persistedSort = config.persistenceKey ? savedSort : null;
-  const sortBy =
-    urlSortBy ?? persistedSort?.column ?? config.defaultColumn ?? null;
-
-  // When the URL specifies a sort column, ignore the saved direction so the
-  // URL params are self-consistent. Otherwise fall back to saved, then default.
-  const savedDirection =
-    urlSortBy === null ? persistedSort?.direction : undefined;
+      const stored =
+        storedValue(declaration.fields.sort, storedSort, undefined) ?? null;
+      return fits(stored) ? stored : null;
+    },
+    [declaration, storedSort, validColumns]
+  );
+  const linked = useCallback(
+    (value: { readonly sort: RememberedSort }) => {
+      const shown = value.sort === null ? null : applicable(value.sort);
+      return shown === value.sort ? {} : { sort: shown };
+    },
+    [applicable]
+  );
+  const view = useRememberedView(declaration, { linked, store });
+  const { setSort: rememberSort } = view;
+  const linkedOrStored = view.value.sort;
+  const chosen = useMemo(
+    () => applicable(linkedOrStored),
+    [applicable, linkedOrStored]
+  );
+  const valid = chosen === null ? null : (chosen.column as TColumn);
+  const sortBy = valid ?? config.defaultColumn ?? null;
   const sortDir: SortDirection =
-    urlSortDir ?? savedDirection ?? config.defaultDirection ?? "desc";
+    chosen === null ? defaultDirection : chosen.direction;
+
+  const writeSortParams = useRememberedViewListWriter(view, {
+    mirrorUrl: config.mirrorUrl === true,
+  });
 
   const setSort = useCallback(
     (column: TColumn, direction: SortDirection) => {
-      const params = readLatest();
-      params.set(byKey, column);
-      params.set(dirKey, direction);
-      replaceSearch(params);
-      setSavedSort({ column, direction });
+      rememberSort({ column, direction });
+      writeSortParams();
     },
-    [readLatest, replaceSearch, byKey, dirKey, setSavedSort]
+    [rememberSort, writeSortParams]
   );
-
   const clearSort = useCallback(() => {
-    const params = readLatest();
-    params.delete(byKey);
-    params.delete(dirKey);
-    replaceSearch(params);
-    clearPersistedSort();
-  }, [readLatest, replaceSearch, byKey, dirKey, clearPersistedSort]);
+    rememberSort(null);
+    writeSortParams();
+  }, [rememberSort, writeSortParams]);
 
-  return { sortBy, sortDir, setSort, clearSort, clearPersistedSort };
+  return { sortBy, sortDir, setSort, clearSort };
 }

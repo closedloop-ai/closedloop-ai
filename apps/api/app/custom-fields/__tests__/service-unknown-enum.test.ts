@@ -8,12 +8,6 @@ import {
   customFieldUnreadableThrottle,
 } from "../unreadable-field-telemetry";
 
-/**
- * ISS-11071: `GET /custom-fields` degrades when one row holds an enum value this
- * build's client cannot map, and ONLY for that P2023. The real-runtime half is
- * `find-by-org-unknown-enum.integration.test.ts`.
- */
-
 vi.mock("@repo/database", () => ({ withDb: vi.fn() }));
 
 const { logError } = vi.hoisted(() => ({ logError: vi.fn() }));
@@ -25,7 +19,6 @@ const ORG_ID = "org-11071";
 const READABLE_ID = "field-readable";
 const UNREADABLE_ID = "field-unreadable";
 
-/** Prisma 7's data-mapper code and message shape, as the realdb suite observed it. */
 function unknownEnumError(): Error {
   return Object.assign(
     new Error(
@@ -66,10 +59,6 @@ function fieldRow(id: string) {
   };
 }
 
-/**
- * Installs a db double: the list read fails with `listError`, the id read
- * returns both rows, and each per-row read answers from `perRow`.
- */
 function installDb(
   listError: Error,
   perRow: Record<string, () => Promise<unknown>>
@@ -122,7 +111,6 @@ describe("customFieldsService.findByOrg with an unreadable enum value", () => {
 
   it("rethrows a list-read P2023 that is not an unknown enum value, without degrading", async () => {
     const malformed = malformedUuidError();
-    // Every row readable, so absorbing this error would visibly succeed.
     const { findFirst } = installDb(malformed, {
       [READABLE_ID]: () => Promise.resolve(fieldRow(READABLE_ID)),
       [UNREADABLE_ID]: () => Promise.resolve(fieldRow(UNREADABLE_ID)),

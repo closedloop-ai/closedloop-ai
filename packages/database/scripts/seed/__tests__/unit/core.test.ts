@@ -1,18 +1,3 @@
-/**
- * TS-U.3, TS-U.5: Unit tests for seed/core.ts
- *
- * Covers:
- *  TS-U.3  seedCoreEntities — upserts one Team, at least 2 Projects,
- *          and one SlugCounter per prefix (PRO, PRD, PLN, FEA)
- *  TS-U.5  seedArtifacts (called internally) — covers all ArtifactType values
- *          (DOCUMENT, BRANCH, DEPLOYMENT) and all DocumentStatus values
- *
- * TS-U.4 (seedWorkstreams covers all WorkstreamState values) was removed in
- * PLN-787 — workstream seeding is gone.
- *
- * All Prisma calls are mocked; no database connection is required.
- */
-
 import { describe, expect, it, vi } from "vitest";
 import {
   ArtifactSubtype,
@@ -68,7 +53,6 @@ function buildReadyMock() {
   return { prisma, p };
 }
 
-// TS-U.3: Team, Projects, SlugCounters
 describe("seedCoreEntities — Team, Projects, SlugCounters (TS-U.3)", () => {
   it("upserts exactly one Team row", async () => {
     const { prisma, p } = buildReadyMock();
@@ -133,7 +117,6 @@ describe("seedCoreEntities — Team, Projects, SlugCounters (TS-U.3)", () => {
   });
 });
 
-// TS-U.5: seedArtifacts (called inside seedCoreEntities)
 describe("seedCoreEntities — Artifacts (TS-U.5)", () => {
   it("creates artifact upserts covering every ArtifactType value", async () => {
     const { prisma, p } = buildReadyMock();
@@ -172,10 +155,6 @@ describe("seedCoreEntities — Artifacts (TS-U.5)", () => {
     const { prisma, p } = buildReadyMock();
     await seedCoreEntities(prisma, baselineContext);
 
-    // ArtifactSubtype.ISSUE is the FEA-3956 canonical input alias for the
-    // persisted `FEATURE` subtype. It never persists
-    // (normalizeArtifactSubtype maps it back to FEATURE), so core.ts does not
-    // seed an ISSUE-subtyped artifact — the FEATURE artifacts already cover it.
     const persistedSubtypes = Object.values(ArtifactSubtype).filter(
       (s) => s !== ArtifactSubtype.ISSUE
     );
@@ -210,6 +189,21 @@ describe("seedCoreEntities — Artifacts (TS-U.5)", () => {
       (call) => call[0].create.type === ArtifactType.DEPLOYMENT
     );
     expect(deploymentCalls.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("AC-1 seeds a deployment preview URL and preserves its title on a rerun", async () => {
+    const { prisma, p } = buildReadyMock();
+    await seedCoreEntities(prisma, baselineContext);
+
+    const deploymentCall = p.artifact.upsert.mock.calls.find(
+      (call) => call[0].create.type === ArtifactType.DEPLOYMENT
+    );
+    expect(deploymentCall?.[0].create.externalUrl).toBe(
+      "https://preview.example.com/seed-repo/seed-feature-branch"
+    );
+    expect(deploymentCall?.[0].update).toEqual({
+      externalUrl: "https://preview.example.com/seed-repo/seed-feature-branch",
+    });
   });
 
   it("scopes all artifact rows to the baseline organizationId", async () => {

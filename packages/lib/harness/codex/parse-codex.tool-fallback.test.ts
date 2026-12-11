@@ -1,31 +1,6 @@
-/**
- * Tests for tool-handling branches in parse-codex.ts that are NOT covered by
- * the main parse-codex.test.ts suite.
- *
- * Targets:
- *  - handleToolBeginFallbackEvent:
- *    Branch 155[0] (sawResponseItems → early return), 156[1] (patch_apply_begin),
- *    165[0-1] (patch vs exec shell), 166-171 (patch input fallbacks),
- *    157[3]/158[4] (MCP server/method fallback chain from top-level fields),
- *    159[1] (display name with no method), 161[0-2] (display name chain),
- *    162[1] (arguments fallback chain), 163[3] (input fallback chain)
- *  - handleToolCallItem:
- *    Branch 65[1] (p.arguments == null → use p.input), 67[0-1] (rawInput branches),
- *    68[1] (rawInput as toolInput string), 69[0-1] (rawInput as p.input string),
- *    70[1] (rawInput null → no diffDelta), 71[1] (no callId → no toolCallIndex entry),
- *    Branch 63[1,2] (toolName fallback), 65[1] (toolInput from p.input)
- *  - handleShellCallItem: Branch 72-75 (action/input fallbacks)
- *  - handleMcpToolCallEndEvent: Branch 179[1] (by_call_id for non-MCP tool → rollback),
- *    180[1] (output undefined), 182[0] (output str), 183[0-1] (isMcpSynth check),
- *    186[1] (ambiguous_fallback, no output), 188[1] (ambiguous output string form),
- *    190[0-1] (error path for mcp end output)
- */
-
 import { estimateAgentComponentFootprintTokens } from "@repo/api/src/types/agent-component-footprint";
 import { describe, expect, it } from "vitest";
 import { parseCodexRollout } from "./parse-codex";
-
-// ── Shared builders ─────────────────────────────────────────────────────────
 
 const SM = (ts = "2026-08-01T10:00:00.000Z") =>
   JSON.stringify({
@@ -80,16 +55,12 @@ function tokenCount(ts = "2026-08-01T10:00:10.000Z"): string {
   });
 }
 
-// ── handleToolBeginFallbackEvent — sawResponseItems guard (Branch 155[0]) ────
-
 describe("handleToolBeginFallbackEvent — early return when response_items have been seen (Branch 155[0])", () => {
   it("does not synthesize a tool use from exec_command_begin when response_items were already seen", async () => {
     const lines = [
       SM(),
       TC_BASIC,
-      // Seeing a response_item sets acc.sawResponseItems=true
       responseItem("message", { role: "assistant", content: "hello" }),
-      // Now exec_command_begin should be a no-op (sawResponseItems guard fires)
       eventMsg("exec_command_begin", { command: "ls -la" }),
       tokenCount(),
     ];
@@ -97,13 +68,11 @@ describe("handleToolBeginFallbackEvent — early return when response_items have
       sessionId: "saw-ri-guard",
     });
     expect(session).not.toBeNull();
-    // sawResponseItems=true → exec_command_begin is ignored; no shell tool use
     const shellTool = session?.toolUses.find((t) => t.name === "shell");
     expect(shellTool).toBeUndefined();
   });
 
   it("synthesizes a tool use from exec_command_begin when no response_items were seen", async () => {
-    // Control: without any response_item, the fallback synthesizes a shell tool
     const lines = [
       SM(),
       TC_BASIC,
@@ -119,8 +88,6 @@ describe("handleToolBeginFallbackEvent — early return when response_items have
     expect(shellTool?.input).toBe("echo hi");
   });
 });
-
-// ── handleToolBeginFallbackEvent — exec_command_begin (Branch 165[1]) ────────
 
 describe("handleToolBeginFallbackEvent — exec_command_begin synthesizes shell tool", () => {
   it("uses command field as input (Branch 172[0])", async () => {
@@ -147,8 +114,6 @@ describe("handleToolBeginFallbackEvent — exec_command_begin synthesizes shell 
     expect(shell?.input).toBe("ls");
   });
 });
-
-// ── handleToolBeginFallbackEvent — patch_apply_begin (Branch 165[0]) ─────────
 
 describe("handleToolBeginFallbackEvent — patch_apply_begin synthesizes apply_patch tool", () => {
   const UNIFIED_DIFF =
@@ -209,12 +174,9 @@ describe("handleToolBeginFallbackEvent — patch_apply_begin synthesizes apply_p
     });
     const patchTool = session?.toolUses.find((t) => t.name === "apply_patch");
     expect(patchTool).toBeDefined();
-    // No string patch → no diffDelta
     expect(patchTool?.diffDelta).toBeUndefined();
   });
 });
-
-// ── handleToolBeginFallbackEvent — mcp_tool_call_begin top-level fields ───────
 
 describe("handleToolBeginFallbackEvent — mcp_tool_call_begin with top-level server/method (Branches 157-168)", () => {
   it("reads server from p.server (top-level, not invocation) (Branch 157[0])", async () => {
@@ -286,7 +248,6 @@ describe("handleToolBeginFallbackEvent — mcp_tool_call_begin with top-level se
     const session = await parseCodexRollout(lines, {
       sessionId: "mcp-no-server",
     });
-    // displayName = method when server is absent
     const mcp = session?.toolUses.find((t) => t.name === "orphan-method");
     expect(mcp).toBeDefined();
     expect(mcp?.mcpServer).toBeUndefined();
@@ -326,8 +287,6 @@ describe("handleToolBeginFallbackEvent — mcp_tool_call_begin with top-level se
   });
 });
 
-// ── handleToolCallItem — no call_id (Branch 71[1]) ────────────────────────────
-
 describe("handleToolCallItem — function_call without call_id is not indexed (Branch 71[1])", () => {
   it("still adds the tool use even with no call_id", async () => {
     const lines = [
@@ -346,8 +305,6 @@ describe("handleToolCallItem — function_call without call_id is not indexed (B
   });
 
   it("an id-less function_call_output correlates via ambiguous positional fallback", async () => {
-    // function_call with no call_id → not indexed; output has no call_id either
-    // → ambiguous positional fallback → flagged in parseQuality
     const lines = [
       SM(),
       TC_BASIC,
@@ -363,8 +320,6 @@ describe("handleToolCallItem — function_call without call_id is not indexed (B
     expect(session?.parseQuality?.ambiguousToolOutputs).toBe(1);
   });
 });
-
-// ── handleToolCallItem — tool_name fallback (Branch 63[1,2]) ─────────────────
 
 describe("handleToolCallItem — tool_name fallback for function_call (Branch 63[1,2])", () => {
   it("falls back to tool_name when name is absent", async () => {
@@ -394,8 +349,6 @@ describe("handleToolCallItem — tool_name fallback for function_call (Branch 63
   });
 });
 
-// ── handleToolCallItem — p.input when p.arguments is null (Branch 65[1]) ─────
-
 describe("handleToolCallItem — input fallback to p.input when p.arguments is null (Branch 65[1])", () => {
   it("reads toolInput from p.input when p.arguments is null", async () => {
     const lines = [
@@ -416,8 +369,6 @@ describe("handleToolCallItem — input fallback to p.input when p.arguments is n
   });
 });
 
-// ── handleShellCallItem — action/input fallbacks (Branches 72-75) ─────────────
-
 describe("handleShellCallItem — action and input fallbacks (Branches 72-75)", () => {
   it("reads command from action.command when action is a record (Branch 72[0])", async () => {
     const lines = [
@@ -434,7 +385,6 @@ describe("handleShellCallItem — action and input fallbacks (Branches 72-75)", 
   });
 
   it("falls back to p.action when action is not a record (Branch 73[0])", async () => {
-    // action is a string (not a record) → action is returned as input
     const lines = [
       SM(),
       TC_BASIC,
@@ -482,8 +432,6 @@ describe("handleShellCallItem — action and input fallbacks (Branches 72-75)", 
     expect(session?.parseQuality?.orphanedToolOutputs).toBeUndefined();
   });
 });
-
-// ── handleToolOutputItem — error output (Branches 82-92) ─────────────────────
 
 describe("handleToolOutputItem — error detection and toolResultErrors", () => {
   it("sets isError=true when output record has success===false (Branch 84[0])", async () => {
@@ -567,7 +515,6 @@ describe("handleToolOutputItem — error detection and toolResultErrors", () => 
       }),
       responseItem("function_call_output", {
         call_id: "fn-4",
-        // string output with is_error (special case: outRec is null for strings)
         output: "error: segfault",
         is_error: true,
       }),
@@ -576,36 +523,25 @@ describe("handleToolOutputItem — error detection and toolResultErrors", () => 
     const session = await parseCodexRollout(lines, {
       sessionId: "fn-str-output",
     });
-    // String output → isErr check on outRec (null for strings) → false
-    // The string output is NOT treated as error unless outRec carries the flag
     const tool = session?.toolUses.find((t) => t.name === "run");
     expect(tool?.output).toBe("error: segfault");
   });
 });
 
-// ── handleMcpToolCallEndEvent — non-MCP synthesized tool rollback (Branch 179[1]) ─
-
 describe("handleMcpToolCallEndEvent — mcp_tool_call_end for a response-item (non-MCP) call", () => {
   it("rolls back completion mark when call_id matches a response-item function_call (Branch 179[1])", async () => {
-    // A modern rollout models MCP as a function_call response item. When
-    // mcp_tool_call_end arrives for that call_id, it must NOT overwrite the
-    // function_call_output and must roll back the completedCallIds mark so that
-    // the authoritative function_call_output still applies.
     const lines = [
       SM(),
       TC_BASIC,
-      // Modern MCP as function_call response item (no mcpServer/mcpMethod)
       responseItem("function_call", {
         call_id: "fn-x",
         name: "my-mcp",
         arguments: "{}",
       }),
-      // mcp_tool_call_end comes in (echoed from the same call)
       eventMsg("mcp_tool_call_end", {
         call_id: "fn-x",
         result: { Ok: { content: [{ type: "text", text: "MCP_END" }] } },
       }),
-      // The authoritative function_call_output still arrives
       responseItem("function_call_output", {
         call_id: "fn-x",
         output: "REAL_OUT",
@@ -616,17 +552,13 @@ describe("handleMcpToolCallEndEvent — mcp_tool_call_end for a response-item (n
       sessionId: "mcp-end-rollback",
     });
     const tool = session?.toolUses.find((t) => t.name === "my-mcp");
-    // The function_call_output (REAL_OUT) wins, not the mcp_tool_call_end
     expect(tool?.output).toBe("REAL_OUT");
     expect(session?.parseQuality?.orphanedToolOutputs).toBeUndefined();
   });
 });
 
-// ── handleMcpToolCallEndEvent — ambiguous fallback with output (Branch 186[1], 188[1]) ──
-
 describe("handleMcpToolCallEndEvent — ambiguous positional fallback still sets output (Branch 186)", () => {
   it("sets output via positional fallback when mcp_tool_call_end has no id", async () => {
-    // Legacy: no call_id on begin or end → positional fallback
     const lines = [
       SM(),
       TC_BASIC,
@@ -638,24 +570,12 @@ describe("handleMcpToolCallEndEvent — ambiguous positional fallback still sets
       sessionId: "mcp-legacy-out",
     });
     const mcp = session?.toolUses.find((t) => t.name === "legacy-srv__act");
-    // Positional fallback writes the output
     expect(mcp?.output).toBe("LEGACY_RESULT");
     expect(session?.parseQuality?.ambiguousToolOutputs).toBe(1);
   });
 });
 
-// ── ISS-10736 outputFootprintTokens (tamsinb + whitlockk review of #7816) ───────
-
-/**
- * Codex set `tool.output` in three places and counted the footprint in none, so
- * every codex `tool`/`mcp`/`orchestration` row stayed NULL after the
- * DATA_REVISION 103 rebuild while Claude's and Cursor's filled. `output` is
- * byte-capped at 4096 by `truncateText`, so the count cannot be recovered
- * downstream — it has to be taken at each of those three sites.
- */
 describe("ISS-10736 codex counts the footprint before the 4 KiB cap", () => {
-  /* Comfortably past the cap, so the stored `output` is a strict prefix and a
-     count over it cannot equal the count over the whole payload. */
   const HUGE = "x".repeat(20_000);
 
   it("counts a function_call_output over the WHOLE payload", async () => {
@@ -698,9 +618,6 @@ describe("ISS-10736 codex counts the footprint before the 4 KiB cap", () => {
           name: "bash",
           arguments: "{}",
         }),
-        // `out` defaults to `{}` inside the handler so `isError` has a record to
-        // probe; counting that default would publish ~1 token for a call that
-        // returned NOTHING, which is the fact the absent value states.
         responseItem("function_call_output", { call_id: "fn-none" }),
         tokenCount(),
       ],

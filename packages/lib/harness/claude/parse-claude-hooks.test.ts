@@ -1,12 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseClaudeTranscript } from "./parse-claude";
 
-// FEA-4093: hook firings are captured from `attachment` records whose
-// `attachment.type` is `hook_success` / `hook_error` /
-// `hook_non_blocking_error`. Before this the parser dropped `attachment`
-// records entirely, so every Hook component aggregated to zero usage even
-// though hooks fire regularly. The two `_error` variants are failed firings.
-
 const USER_LINE = JSON.stringify({
   type: "user",
   timestamp: "2026-07-09T12:00:00.000Z",
@@ -177,11 +171,6 @@ describe("parseClaudeTranscript hook firings → session.hooks (FEA-4093)", () =
   });
 
   it("skips an attachment that names a hook under a type this parser does not know", async () => {
-    // The three outcome types are the whole vocabulary, and `succeeded` is
-    // derived as `type === "hook_success"` — so admitting a fourth type would
-    // record it as a FAILED firing, asserting a failure that never happened.
-    // The named-but-unknown shape is the one the type gate exists for; an
-    // attachment with no hookName at all is refused by the name gate instead.
     const session = await parseClaudeTranscript(
       [USER_LINE, ASSISTANT_LINE, hookAttachment({ type: "hook_progress" })],
       { sessionId: "test-session" }
@@ -190,10 +179,6 @@ describe("parseClaudeTranscript hook firings → session.hooks (FEA-4093)", () =
   });
 });
 
-// The identity tuple is `name \0 timestamp \0 toolUseID \0 command`. Every one
-// of these cases is a pair that differs in exactly ONE slot, so a dedup key that
-// dropped that slot — or that joined the slots without a separator — would
-// collapse the pair into a single firing and silently lose a hook that ran.
 describe("the hook dedup identity keeps every slot", () => {
   it("keeps the same hook firing at two different times as two firings", async () => {
     const session = await parseClaudeTranscript(
@@ -231,10 +216,6 @@ describe("the hook dedup identity keeps every slot", () => {
   });
 
   it("keeps two firings whose identity fields concatenate alike but split differently", async () => {
-    // Deliberately constructed so the four slots joined WITHOUT a separator
-    // produce the same string for both records, while the real identities
-    // differ. A separator-less key drops the second firing; one such
-    // coincidence in a transcript is all it takes.
     const session = await parseClaudeTranscript(
       [
         USER_LINE,
@@ -252,9 +233,6 @@ describe("the hook dedup identity keeps every slot", () => {
   });
 
   it("records a hook firing that carries no timestamp", async () => {
-    // A hook that ran is a fact whether or not the record was stamped, so the
-    // firing is kept with a null timestamp rather than dropped. `NormalizedHookUse`
-    // declares the field nullable for exactly this record.
     const untimed = JSON.stringify({
       type: "attachment",
       attachment: {

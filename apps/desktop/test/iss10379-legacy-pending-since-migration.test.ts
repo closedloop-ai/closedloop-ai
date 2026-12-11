@@ -23,10 +23,6 @@ import {
 } from "./support/sync-burndown-fixtures.js";
 
 const LEGACY_MIGRATION = "20260918214249_iss10379_sync_outbox_pending_since";
-/**
- * Every migration this harness's baseline still owes, in manifest order —
- * exactly what a run against it applies.
- */
 const MIGRATIONS_FROM_LEGACY = MIGRATIONS.slice(
   MIGRATIONS.findIndex(({ name }) => name === LEGACY_MIGRATION)
 ).map(({ name }) => name);
@@ -272,12 +268,6 @@ test("ISS-10379: a missing legacy tracking row heals age to unknown", async () =
       harness.db,
       migrationOptions(MIGRATIONS)
     );
-    // DERIVED, not a frozen pair. This harness opens at the legacy baseline, so
-    // a run applies everything from there to the tip — and freezing two names
-    // made the assertion break on the next unrelated migration to land. Deriving
-    // keeps the claim it was making, that the two ISS-10379 migrations are
-    // applied IN ORDER, without taxing every later migration author (the reason
-    // main's own fix for this stopped pinning the tail at all).
     assert.deepEqual(outcome.applied, MIGRATIONS_FROM_LEGACY);
     assert.deepEqual(MIGRATIONS_FROM_LEGACY.slice(0, 2), [
       LEGACY_MIGRATION,

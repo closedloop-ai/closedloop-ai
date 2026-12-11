@@ -1,22 +1,15 @@
-/**
- * Unit tests for SessionTrace grouping: whitespace-only prompt/say turns are
- * dropped so they do not render empty message bubbles.
- */
-
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { SessionTrace } from "../session-trace";
-import type { SessionTraceItem } from "../session-trace-groups";
-import type { TraceTextAnchor } from "../trace-comments";
 import {
   COMMENT_BUTTON_NAME_RE,
   sayItem,
   selectRenderedText,
-} from "./session-trace-test-helpers";
+} from "@repo/app/shared/components/session-trace/__tests__/trace-test-helpers";
+import type { TraceTextAnchor } from "@repo/app/shared/components/session-trace/trace-comments";
+import type { SessionTraceItem } from "@repo/app/shared/components/session-trace/trace-groups";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SessionDetailTrace } from "../session-detail-trace";
 
-// FEA-3490: the inline composer always renders the org-member @-mention picker.
-// `useOrganizationUsers` is stubbed so the picker has members to suggest/resolve.
 const mockUseOrganizationUsers = vi.fn();
 vi.mock("@repo/app/users/hooks/use-users", () => ({
   useOrganizationUsers: (options?: { enabled?: boolean }) =>
@@ -104,20 +97,20 @@ function toolsItem(
 describe("SessionTrace", () => {
   it("renders event timestamps as a friendly clock, not a raw ISO string", () => {
     const iso = "2026-06-23T20:13:34.761Z";
-    const { container } = render(<SessionTrace items={[eventItem(1, iso)]} />);
+    const { container } = render(
+      <SessionDetailTrace items={[eventItem(1, iso)]} />
+    );
 
     const time = container.querySelector(".st-time");
     expect(time).not.toBeNull();
-    // The raw ISO string must not leak into the timeline gutter.
     expect(time?.textContent).not.toContain(iso);
     expect(time?.textContent).not.toContain("T");
-    // It should render as a clock like "3:13pm" / "8pm".
     expect(time?.textContent).toMatch(CLOCK_RE);
   });
 
   it("leaves an already-formatted event timestamp untouched", () => {
     const { container } = render(
-      <SessionTrace items={[eventItem(1, "00:00")]} />
+      <SessionDetailTrace items={[eventItem(1, "00:00")]} />
     );
 
     const time = container.querySelector(".st-time");
@@ -126,7 +119,7 @@ describe("SessionTrace", () => {
 
   it("renders a bubble for a prompt with text", () => {
     const { container } = render(
-      <SessionTrace items={[promptItem(1, "hello world")]} />
+      <SessionDetailTrace items={[promptItem(1, "hello world")]} />
     );
 
     expect(container.querySelectorAll(".st-bubble")).toHaveLength(1);
@@ -135,7 +128,7 @@ describe("SessionTrace", () => {
 
   it("drops a whitespace-only prompt turn (no empty bubble)", () => {
     const { container } = render(
-      <SessionTrace items={[promptItem(1, "   \n  ")]} />
+      <SessionDetailTrace items={[promptItem(1, "   \n  ")]} />
     );
 
     expect(container.querySelectorAll(".st-bubble")).toHaveLength(0);
@@ -143,7 +136,7 @@ describe("SessionTrace", () => {
 
   it("keeps non-blank turns when a blank turn is interleaved", () => {
     const { container } = render(
-      <SessionTrace
+      <SessionDetailTrace
         items={[promptItem(1, "   "), promptItem(2, "real content")]}
       />
     );
@@ -154,7 +147,7 @@ describe("SessionTrace", () => {
 
   it("renders reasoning as its own dimmed bubble, separate from the response", () => {
     const { container } = render(
-      <SessionTrace
+      <SessionDetailTrace
         items={[
           sayItem(1, "Let me weigh the options.", { isThinking: true }),
           sayItem(2, "The branch is orphaned.", { model: "claude-opus-4-8" }),
@@ -166,14 +159,13 @@ describe("SessionTrace", () => {
     expect(reason).not.toBeNull();
     expect(reason?.textContent).toContain("Reasoning");
     expect(reason?.textContent).toContain("Let me weigh the options.");
-    // Reasoning is a distinct bubble, not coalesced with the response bubble.
     expect(container.querySelectorAll(".st-bubble")).toHaveLength(2);
     expect(container.textContent).toContain("The branch is orphaned.");
   });
 
   it("drops redacted (empty) reasoning markers", () => {
     const { container } = render(
-      <SessionTrace items={[sayItem(1, "   ", { isThinking: true })]} />
+      <SessionDetailTrace items={[sayItem(1, "   ", { isThinking: true })]} />
     );
 
     expect(container.querySelectorAll(".st-reason")).toHaveLength(0);
@@ -182,7 +174,9 @@ describe("SessionTrace", () => {
 
   it("drops a text-less say turn instead of showing the model name as body", () => {
     const { container } = render(
-      <SessionTrace items={[sayItem(1, "", { model: "claude-opus-4-8" })]} />
+      <SessionDetailTrace
+        items={[sayItem(1, "", { model: "claude-opus-4-8" })]}
+      />
     );
 
     expect(container.querySelectorAll(".st-bubble")).toHaveLength(0);
@@ -191,7 +185,7 @@ describe("SessionTrace", () => {
 
   it("renders an expandable tools card when per-tool rows are present", () => {
     const { container } = render(
-      <SessionTrace
+      <SessionDetailTrace
         items={[toolsItem(1, [{ label: "Read", detail: "a.ts", err: false }])]}
       />
     );
@@ -204,7 +198,7 @@ describe("SessionTrace", () => {
   it("expands an individual tool-call row to reveal its command, output, and meta (FEA-3547)", async () => {
     const user = userEvent.setup();
     const { container } = render(
-      <SessionTrace
+      <SessionDetailTrace
         items={[
           toolsItem(1, [
             {
@@ -221,14 +215,12 @@ describe("SessionTrace", () => {
       />
     );
 
-    // Open the group card first.
     const groupHead = container.querySelector("button.st-tools-head");
     if (!groupHead) {
       throw new Error("expected an expandable group head");
     }
     await user.click(groupHead);
 
-    // The per-call row is itself a button, collapsed by default.
     const row = container.querySelector("button.st-toolrow");
     expect(row?.getAttribute("aria-expanded")).toBe("false");
     expect(container.querySelector(".st-toolrow-detail")).toBeNull();
@@ -249,7 +241,7 @@ describe("SessionTrace", () => {
   it("expands a detail-less tool-call row to an explicit empty state (FEA-3547)", async () => {
     const user = userEvent.setup();
     const { container } = render(
-      <SessionTrace
+      <SessionDetailTrace
         items={[toolsItem(1, [{ label: "Read", detail: "a.ts", err: false }])]}
       />
     );
@@ -262,16 +254,11 @@ describe("SessionTrace", () => {
     await user.click(row);
 
     expect(row.getAttribute("aria-expanded")).toBe("true");
-    // No state stamped + no inline detail → the honest "not loaded" copy.
     expect(container.querySelector(".st-toolrow-empty")?.textContent).toContain(
       "isn't loaded in this view"
     );
   });
 
-  // FEA-3696: the expanded panel must render a TRUTHFUL, state-specific message
-  // rather than one ambiguous "no detail" for every empty case — and must do so
-  // identically on both the session-detail and branch-merged surfaces (they
-  // share this SessionTrace renderer).
   it.each([
     ["unavailable" as const, "isn't loaded in this view"],
     ["redacted" as const, "was redacted"],
@@ -281,7 +268,7 @@ describe("SessionTrace", () => {
     async (detailState, expected) => {
       const user = userEvent.setup();
       const { container } = render(
-        <SessionTrace
+        <SessionDetailTrace
           items={[
             toolsItem(1, [
               { label: "mcp__x__y", detail: "", err: false, detailState },
@@ -302,7 +289,7 @@ describe("SessionTrace", () => {
   it("renders the actual command/output for an available tool call (no empty panel)", async () => {
     const user = userEvent.setup();
     const { container } = render(
-      <SessionTrace
+      <SessionDetailTrace
         items={[
           toolsItem(1, [
             {
@@ -330,9 +317,10 @@ describe("SessionTrace", () => {
   });
 
   it("renders a static (non-expandable) tools card when there are no rows", () => {
-    const { container } = render(<SessionTrace items={[toolsItem(1, [])]} />);
+    const { container } = render(
+      <SessionDetailTrace items={[toolsItem(1, [])]} />
+    );
 
-    // No interactive button / aria-expanded, and no chevron that opens to nothing.
     expect(container.querySelector("button.st-tools-head")).toBeNull();
     const head = container.querySelector(".st-tools-head-static");
     expect(head).not.toBeNull();
@@ -341,7 +329,7 @@ describe("SessionTrace", () => {
 
   it("shows the model as a muted caption on the assistant bubble", () => {
     const { container } = render(
-      <SessionTrace
+      <SessionDetailTrace
         items={[
           sayItem(1, "Here is the answer.", { model: "claude-opus-4-8" }),
         ]}
@@ -356,7 +344,7 @@ describe("SessionTrace", () => {
     const user = userEvent.setup();
     const onSubmitTraceComment = vi.fn();
     const { container } = render(
-      <SessionTrace
+      <SessionDetailTrace
         items={[sayItem(3, "Select this exact passage for review.")]}
         onSubmitTraceComment={onSubmitTraceComment}
       />
@@ -391,7 +379,7 @@ describe("SessionTrace", () => {
     const user = userEvent.setup();
     const onSubmitTraceComment = vi.fn();
     const { container } = render(
-      <SessionTrace
+      <SessionDetailTrace
         items={[sayItem(3, "Select this exact passage for review.")]}
         onSubmitTraceComment={onSubmitTraceComment}
       />
@@ -419,7 +407,7 @@ describe("SessionTrace", () => {
     const user = userEvent.setup();
     const onSubmitTraceComment = vi.fn();
     const { container } = render(
-      <SessionTrace
+      <SessionDetailTrace
         items={[sayItem(8, "target before the second target phrase")]}
         onSubmitTraceComment={onSubmitTraceComment}
       />
@@ -457,7 +445,7 @@ describe("SessionTrace", () => {
       "Use **bold** now and [docs](https://example.com)."
     );
     const { container, rerender } = render(
-      <SessionTrace
+      <SessionDetailTrace
         items={[item]}
         onSubmitTraceComment={onSubmitTraceComment}
       />
@@ -488,7 +476,7 @@ describe("SessionTrace", () => {
       })
     );
 
-    rerender(<SessionTrace highlightAnchor={anchor} items={[item]} />);
+    rerender(<SessionDetailTrace highlightAnchor={anchor} items={[item]} />);
 
     const selected = container.querySelector("[data-trace-selected-passage]");
     expect(selected?.textContent).toBe("bold");
@@ -506,7 +494,7 @@ describe("SessionTrace", () => {
     const onSubmitTraceComment = vi.fn();
     const item = sayItem(9, "Keep these chosen words precise.");
     const { container, rerender } = render(
-      <SessionTrace
+      <SessionDetailTrace
         items={[item]}
         onSubmitTraceComment={onSubmitTraceComment}
       />
@@ -525,7 +513,7 @@ describe("SessionTrace", () => {
     const anchor = onSubmitTraceComment.mock.calls[0][0]
       .anchor as TraceTextAnchor;
 
-    rerender(<SessionTrace highlightAnchor={anchor} items={[item]} />);
+    rerender(<SessionDetailTrace highlightAnchor={anchor} items={[item]} />);
 
     const selected = container.querySelector("[data-trace-selected-passage]");
     expect(selected?.textContent).toBe("chosen words");
@@ -538,7 +526,7 @@ describe("SessionTrace", () => {
     const onSubmitTraceComment = vi.fn();
     const original = sayItem(10, "Keep these chosen words precise.");
     const { container, rerender } = render(
-      <SessionTrace
+      <SessionDetailTrace
         items={[original]}
         onSubmitTraceComment={onSubmitTraceComment}
       />
@@ -558,7 +546,7 @@ describe("SessionTrace", () => {
       .anchor as TraceTextAnchor;
 
     rerender(
-      <SessionTrace
+      <SessionDetailTrace
         highlightAnchor={anchor}
         items={[sayItem(10, "Keep these updated words precise.")]}
       />
@@ -573,7 +561,7 @@ describe("SessionTrace", () => {
     const onSubmitTraceComment = vi.fn();
     const original = sayItem(14, "Keep this stable quoted row.");
     const { container, rerender } = render(
-      <SessionTrace
+      <SessionDetailTrace
         items={[original]}
         onSubmitTraceComment={onSubmitTraceComment}
       />
@@ -593,7 +581,7 @@ describe("SessionTrace", () => {
       .anchor as TraceTextAnchor;
 
     rerender(
-      <SessionTrace
+      <SessionDetailTrace
         highlightAnchor={anchor}
         items={[sayItem(14, "Keep this stable quoted row.", { t: "00:01" })]}
       />
@@ -607,7 +595,7 @@ describe("SessionTrace", () => {
     const user = userEvent.setup();
     const onSubmitTraceComment = vi.fn();
     const { container, rerender } = render(
-      <SessionTrace
+      <SessionDetailTrace
         items={[sayItem(16, "Remove this stale anchor.")]}
         onSubmitTraceComment={onSubmitTraceComment}
       />
@@ -620,7 +608,7 @@ describe("SessionTrace", () => {
     ).toBeVisible();
 
     rerender(
-      <SessionTrace
+      <SessionDetailTrace
         items={[sayItem(17, "Replacement trace row.")]}
         onSubmitTraceComment={onSubmitTraceComment}
       />
@@ -641,7 +629,7 @@ describe("SessionTrace", () => {
     ).toBeVisible();
 
     rerender(
-      <SessionTrace
+      <SessionDetailTrace
         items={[sayItem(18, "Changed again before submit.")]}
         onSubmitTraceComment={onSubmitTraceComment}
       />
@@ -656,7 +644,7 @@ describe("SessionTrace", () => {
   it("shows the live mention picker controls in the inline composer", async () => {
     const user = userEvent.setup();
     const { container } = render(
-      <SessionTrace
+      <SessionDetailTrace
         items={[sayItem(11, "Composer controls stay visible.")]}
         onSubmitTraceComment={vi.fn()}
       />
@@ -668,8 +656,6 @@ describe("SessionTrace", () => {
       screen.getByRole("button", { name: COMMENT_BUTTON_NAME_RE })
     );
 
-    // FEA-3490: the "@" button is now a working picker trigger, not the old
-    // inert placeholder; clicking it opens the org-member suggestion list.
     const mentionButton = screen.getByRole("button", { name: "Mention" });
     expect(mentionButton).toBeVisible();
     expect(
@@ -684,7 +670,7 @@ describe("SessionTrace", () => {
   it("clamps the inline composer inside a narrow trace viewport", async () => {
     const user = userEvent.setup();
     const { container } = render(
-      <SessionTrace
+      <SessionDetailTrace
         items={[promptItem(1, "Add the flags and examples.")]}
         onSubmitTraceComment={vi.fn()}
       />
@@ -725,7 +711,7 @@ describe("SessionTrace", () => {
     const { container } = render(
       <div>
         <p>outside selectable text</p>
-        <SessionTrace
+        <SessionDetailTrace
           items={[sayItem(4, "A valid trace passage.")]}
           onSubmitTraceComment={onSubmitTraceComment}
         />
@@ -757,7 +743,7 @@ describe("SessionTrace", () => {
     const { container } = render(
       <div>
         <button type="button">outside target</button>
-        <SessionTrace
+        <SessionDetailTrace
           items={[sayItem(12, "Click-away draft cancellation.")]}
           onSubmitTraceComment={onSubmitTraceComment}
         />

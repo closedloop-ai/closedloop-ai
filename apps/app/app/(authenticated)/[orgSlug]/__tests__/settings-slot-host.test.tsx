@@ -7,10 +7,12 @@ import {
   fixturePanel,
   grantRead,
 } from "@repo/app/settings/v2/test-fixtures/settings-panel-fixtures";
+import { TableSelectionAnnouncer } from "@repo/design-system/components/ui/table-bulk-action-bar";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { type ReactNode, useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ShellInset } from "../../components/shell-inset";
 import { SettingsSlotHost } from "../settings-slot-host";
 import { useSettingsSlotOverlay } from "../settings-slot-overlay";
 
@@ -48,7 +50,6 @@ const INTERCEPTED = "(.)settings";
 const CHILDREN = <div data-testid="underlying-surface">dashboard</div>;
 const SLOT = <div data-testid="settings-slot">settings</div>;
 
-/** Reports whether the slot was handed an overlay, and lets a test dismiss it. */
 function OverlayProbe() {
   const overlay = useSettingsSlotOverlay();
   return (
@@ -63,10 +64,6 @@ function OverlayProbe() {
   );
 }
 
-/**
- * A surface holding local state: the counter must survive the overlay opening
- * and closing, which it cannot if the host relocates `children` in the tree.
- */
 function StatefulSurface() {
   const [count, setCount] = useState(0);
   return (
@@ -102,7 +99,6 @@ function deactivateIntercept(
   location.search = "";
 }
 
-/** ISS-8370 D2 — what the `@settings` slot means: overlay, cold, or inert. */
 describe("SettingsSlotHost", () => {
   beforeEach(() => {
     segments.slotSegment = "dashboard";
@@ -154,9 +150,6 @@ describe("SettingsSlotHost", () => {
   });
 
   it("renders the slot alone, cold, when children already are the Settings page", () => {
-    // A soft navigation from a hard-loaded /settings to /settings?panel=x is
-    // intercepted too; the page underneath keeps its stale params, so the slot
-    // is the one that carries the request and nothing is behind it to overlay.
     activateIntercept(["settings"]);
 
     render(host(<OverlayProbe />));
@@ -169,9 +162,6 @@ describe("SettingsSlotHost", () => {
   });
 
   it("overlays a retained Settings subroute instead of mistaking it for the Settings page", () => {
-    // /settings/integrations/desktop/connect shares its first segment with
-    // /settings. A first-segment match would take the cold branch here: drop the
-    // connect screen, and send a dismiss to Dashboard instead of back.
     const subroute = [
       "settings",
       "integrations",
@@ -211,41 +201,13 @@ describe("SettingsSlotHost", () => {
     expect(router.push).not.toHaveBeenCalled();
   });
 
-  /**
-   * The keyboard case: Escape in overlay mode reaches the host's dismiss and
-   * performs no navigation of its own, and once the slot is gone focus returns
-   * to the control that was focused when the modal opened — the menu item that
-   * navigated here.
-   */
   it("returns focus to the invoking control after Escape dismisses the overlay", async () => {
-    const registry = createSettingsPanelRegistry([fixturePanel("profile")]);
-    function InterceptedShell() {
-      const overlay = useSettingsSlotOverlay();
-      return (
-        <SettingsShell
-          capabilities={grantRead("profile")}
-          dismissal={
-            overlay
-              ? {
-                  mode: SettingsDismissMode.Overlay,
-                  onDismiss: overlay.onDismiss,
-                }
-              : { mode: SettingsDismissMode.Cold }
-          }
-          host={SettingsPanelHost.Web}
-          registry={registry}
-          routeParams={parseSettingsRouteParams({})}
-        />
-      );
-    }
     const tree = () => (
       <>
         <button type="button">Settings</button>
         {host(<InterceptedShell />)}
       </>
     );
-    // The dismiss lands on the router, which in production moves the slot back
-    // to its inert catch-all; the mock does the same so the shell really unmounts.
     router.replace.mockImplementation(() => {
       segments.slotSegment = "dashboard";
       location.pathname = "/acme/dashboard";
@@ -274,4 +236,56 @@ describe("SettingsSlotHost", () => {
       { timeout: 3000 }
     );
   });
+
+  it("ISS-14573: hides the page behind the overlay, its live regions included, and restores it on close", async () => {
+    const tree = () => (
+      <ShellInset>
+        {host(
+          <InterceptedShell />,
+          <TableSelectionAnnouncer count={2} noun="session" />
+        )}
+      </ShellInset>
+    );
+    const { rerender } = render(tree());
+    expect(screen.getByRole("status")).toBeInTheDocument();
+
+    activateIntercept();
+    rerender(tree());
+    expect(screen.getByTestId("settings-shell")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    });
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(
+      screen.getByRole("status", { hidden: true }).getAttribute("aria-live")
+    ).toBe("polite");
+
+    deactivateIntercept();
+    rerender(tree());
+    await waitFor(() => {
+      expect(screen.getByRole("status")).toBeInTheDocument();
+    });
+  });
 });
+
+const settingsRegistry = createSettingsPanelRegistry([fixturePanel("profile")]);
+
+function InterceptedShell() {
+  const overlay = useSettingsSlotOverlay();
+  return (
+    <SettingsShell
+      capabilities={grantRead("profile")}
+      dismissal={
+        overlay
+          ? {
+              mode: SettingsDismissMode.Overlay,
+              onDismiss: overlay.onDismiss,
+            }
+          : { mode: SettingsDismissMode.Cold }
+      }
+      host={SettingsPanelHost.Web}
+      registry={settingsRegistry}
+      routeParams={parseSettingsRouteParams({})}
+    />
+  );
+}

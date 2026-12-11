@@ -1,13 +1,9 @@
 // @vitest-environment jsdom
 
-/**
- * ISS-12599 — the Documents Est. Total and Median cost cards keep loading,
- * failed, partial coverage, measured zero and all-unknown distinct. The API is
- * faked at the client, so the real cost hook parses each body through the wire
- * schema before the cards read it. The fixture's copy literals pin the approved
- * strings (Marisol Ashgrove, 2026-10-16) verbatim.
- */
-import { artifactCostCoverageCaption } from "@repo/app/artifacts/components/artifact-cost-cards";
+import {
+  ARTIFACT_COST_PER_ARTIFACT_KEY,
+  DOCUMENTS_PROTOTYPE_METRICS,
+} from "@repo/app/artifacts/components/artifact-list-model";
 import {
   DOCUMENT_COST_CARD_CASES,
   DOCUMENT_COST_CARD_LABELS,
@@ -23,8 +19,8 @@ import {
   DocumentsSummaryUnavailableReason,
 } from "@repo/app/documents/lib/documents-summary-cards";
 import { KPI_NO_VALUE } from "@repo/app/shared/lib/format-utils";
+import { sessionCostCoverageCaption } from "@repo/app/shared/lib/session-cost";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
@@ -32,10 +28,7 @@ vi.mock("@repo/app/shared/api/use-api-client", () => ({
   useApiClient: () => api,
 }));
 
-const LABELS = [
-  DOCUMENT_COST_CARD_LABELS.total,
-  DOCUMENT_COST_CARD_LABELS.median,
-];
+const LABELS = [DOCUMENT_COST_CARD_LABELS.total];
 const READ_FAILED =
   DOCUMENTS_SUMMARY_UNAVAILABLE_DETAILS[
     DocumentsSummaryUnavailableReason.ReadFailed
@@ -48,8 +41,8 @@ beforeEach(() => {
 
 describe("Documents cost cards", () => {
   it.each(DOCUMENT_COST_CARD_CASES)(
-    "renders the $name state on both cards",
-    async ({ body, total, caption, median, marker }) => {
+    "renders the $name state",
+    async ({ body, total, caption }) => {
       api.post.mockResolvedValue(body);
       mountDocumentCostCards();
       const totalCard = await settledDocumentCostCard(
@@ -59,26 +52,17 @@ describe("Documents cost cards", () => {
       if (body.coverage) {
         expect(
           within(totalCard).queryByText(
-            artifactCostCoverageCaption(body.coverage)
+            sessionCostCoverageCaption({
+              measuredCount: body.coverage.measuredDocumentCount,
+              populationCount: body.coverage.documentCount,
+            })
           ) !== null
         ).toBe(caption !== undefined);
       }
       if (caption) {
         expect(within(totalCard).getByText(caption)).toBeTruthy();
       }
-      const medianCard = await settledDocumentCostCard(
-        DOCUMENT_COST_CARD_LABELS.median
-      );
-      expect(within(medianCard).getByText(median)).toBeTruthy();
-      const markers = within(medianCard).queryAllByTestId(
-        "measured-subset-marker"
-      );
-      expect(markers.map((element) => element.textContent)).toEqual(
-        marker ? [`*${marker}`] : []
-      );
-      for (const card of [totalCard, medianCard]) {
-        expect(within(card).queryByText(READ_FAILED)).toBeNull();
-      }
+      expect(within(totalCard).queryByText(READ_FAILED)).toBeNull();
     }
   );
 
@@ -90,25 +74,6 @@ describe("Documents cost cards", () => {
       expect(within(card).getByText(KPI_NO_VALUE)).toBeTruthy();
       expect(within(card).queryByText("$0.00")).toBeNull();
     }
-  });
-
-  it("opens the measured-subset tooltip from the asterisk", async () => {
-    api.post.mockResolvedValue(DOCUMENT_COSTS_FIXTURES.partial);
-    mountDocumentCostCards();
-    const tooltip = DOCUMENT_COST_CARD_CASES.find(
-      (entry) => entry.marker
-    )?.marker;
-    if (!tooltip) {
-      throw new Error("no measured-subset case");
-    }
-    const card = await settledDocumentCostCard(
-      DOCUMENT_COST_CARD_LABELS.median
-    );
-    const marker = within(card).getByRole("button", { name: tooltip });
-    await userEvent.hover(marker);
-    expect(
-      within(await screen.findByRole("tooltip")).getByText(tooltip)
-    ).toBeTruthy();
   });
 
   it("skeletons the value while the cost read is in flight", async () => {
@@ -176,4 +141,22 @@ describe("Documents cost cards", () => {
       }
     }
   );
+
+  it("explains the per-artifact average in its info text (ISS-15222)", async () => {
+    const metric = DOCUMENTS_PROTOTYPE_METRICS.find(
+      (candidate) => candidate.key === ARTIFACT_COST_PER_ARTIFACT_KEY
+    );
+    if (!metric?.info.how) {
+      throw new Error("no per-artifact explanation");
+    }
+    api.post.mockResolvedValue(DOCUMENT_COSTS_FIXTURES.complete);
+    mountDocumentCostCards();
+    fireEvent.click(
+      screen.getByRole("button", { name: `About ${metric.label}` })
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: `About ${metric.label}`,
+    });
+    expect(within(dialog).getByText(metric.info.how)).toBeTruthy();
+  });
 });

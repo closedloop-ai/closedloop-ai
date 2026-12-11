@@ -1,15 +1,3 @@
-/**
- * ISS-11283: branch coverage for `ClaudeCodeTelemetrySyncService` lifecycle and
- * gating edges the focused suite does not reach — the interval timer
- * (start/stop idempotence, the default and injected interval), the in-flight
- * tick guard, the pre-drain gate, a tick failure (Error and non-Error), a
- * mid-drain target switch, the status-less and status-bearing deferral log
- * lines, and the partial-source narrowing.
- *
- * Driven against an in-memory store double (the seam the service declares for
- * exactly this). No case inspects the per-session payload the store would
- * persist; only session ids, counters, and the lane's own log lines.
- */
 import {
   ClaudeCodeTelemetryDropReason,
   DESKTOP_CLAUDE_CODE_TELEMETRY_SYNC_PROTOCOL_VERSION,
@@ -30,6 +18,7 @@ import { deferred } from "./deferred.js";
 const TARGET = "target-iss11283-telemetry";
 const SOURCE_KEY = buildClaudeCodeTelemetrySyncSourceKey(TARGET);
 const OBSERVED_TO = "2026-09-21T00:00:00.000Z";
+const ATTRIBUTION_DIGEST = "digest-1";
 
 const DROP_COUNTER: DesktopClaudeCodeDropCounterInput = {
   harness: "claude",
@@ -56,6 +45,7 @@ function pendingSession(sessionId: string): ClaudeCodeTelemetryPendingSession {
       components: [],
     },
     observedTo: OBSERVED_TO,
+    attributionDigest: ATTRIBUTION_DIGEST,
   };
 }
 
@@ -124,7 +114,6 @@ describe("ClaudeCodeTelemetrySyncService interval timer", () => {
     vi.advanceTimersByTime(1233);
     expect(store.loadPendingSessions).not.toHaveBeenCalled();
     vi.advanceTimersByTime(1);
-    // The drain reads the page synchronously inside the tick the timer kicks.
     expect(store.loadPendingSessions).toHaveBeenCalledTimes(1);
     expect(store.loadPendingSessions.mock.calls[0]?.[0]).toBe(SOURCE_KEY);
 
@@ -177,7 +166,8 @@ describe("ClaudeCodeTelemetrySyncService tick admission", () => {
     expect(store.recordDelivered).toHaveBeenCalledWith(
       SOURCE_KEY,
       "s-1",
-      OBSERVED_TO
+      OBSERVED_TO,
+      ATTRIBUTION_DIGEST
     );
     expect(store.loadPendingSessions).toHaveBeenCalledTimes(1);
     expect(sendSession).toHaveBeenCalledTimes(1);
@@ -429,7 +419,12 @@ describe("resolveClaudeCodeTelemetrySyncStore forwarding", () => {
     expect(await store.loadPendingSessions(SOURCE_KEY, 4)).toBe(pending);
     expect(await store.loadDropCounters()).toBe(snapshot);
     await store.markDropCountersDelivered([DROP_COUNTER]);
-    await store.recordDelivered(SOURCE_KEY, "s-1", OBSERVED_TO);
+    await store.recordDelivered(
+      SOURCE_KEY,
+      "s-1",
+      OBSERVED_TO,
+      ATTRIBUTION_DIGEST
+    );
     expect(await store.recordRejection(SOURCE_KEY, "s-1")).toBe(2);
     expect(await store.recordSessionAbsent(SOURCE_KEY, "s-1")).toBe(3);
     await store.recordAbandoned(SOURCE_KEY, "s-1", OBSERVED_TO, "why");
@@ -444,7 +439,8 @@ describe("resolveClaudeCodeTelemetrySyncStore forwarding", () => {
     expect(source.recordClaudeCodeTelemetryDelivered).toHaveBeenCalledWith(
       SOURCE_KEY,
       "s-1",
-      OBSERVED_TO
+      OBSERVED_TO,
+      ATTRIBUTION_DIGEST
     );
     expect(source.recordClaudeCodeTelemetryRejection).toHaveBeenCalledWith(
       SOURCE_KEY,
@@ -491,7 +487,6 @@ describe("periodic telemetry callback completion", () => {
       await cursorDelivered.promise;
       await countersEntered.promise;
       const completionState = Promise.resolve(completion).then(() => "settled");
-      // A native event-loop turn drains promise jobs without releasing the store.
       const eventLoopTurn = new Promise<string>((resolve) => {
         setImmediate(() => resolve("pending"));
       });

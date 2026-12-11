@@ -14,25 +14,6 @@ import {
   useDesktopAppCoreMode,
 } from "../desktop-app-core-provider";
 
-/**
- * A Local-mode read must RESOLVE while the machine is offline.
- *
- * The local client's reads are SQLite over IPC, but they are still React Query
- * queries, and React Query's stock `networkMode: "online"` pauses any fetch it
- * starts while `onlineManager` reports offline. On an empty cache that pause is
- * terminal: `fetchStatus: "paused"`, `isPending: true`, forever — so every
- * Local-mode surface (Sessions, components, trace comments, insights) renders a
- * skeleton that never resolves, in the one state that sent it to the local
- * source in the first place.
- *
- * The mount here is COLD-OFFLINE on purpose: `navigator.onLine` AND
- * `onlineManager` are both offline BEFORE the first render, so the query under
- * assertion is the local client's own first fetch. A suite that mounts online
- * and flips offline afterwards cannot fail on this defect — the observer it
- * keeps is the one built at boot, and the value it then reads back is the cache
- * that boot fetch filled while the machine was still online.
- */
-
 const AUTHENTICATED: DesktopAuthState = {
   status: DesktopAuthStatus.Authenticated,
   userId: "user-1",
@@ -52,10 +33,6 @@ const originalDesktopApi = Object.getOwnPropertyDescriptor(
   "desktopApi"
 );
 
-/**
- * Authenticated and permitted to sync, so OFFLINE is the only term holding this
- * renderer on the local source — the exact state the pause used to strand.
- */
 function setupDesktopApi() {
   const list = vi.fn(async () => ({
     items: [{ id: "session-1" }],
@@ -66,9 +43,7 @@ function setupDesktopApi() {
     configurable: true,
     value: {
       getDesktopAuthState: vi.fn(() => Promise.resolve(AUTHENTICATED)),
-      onDesktopAuthStateChanged: vi.fn(() => () => {
-        // no auth transitions in this suite
-      }),
+      onDesktopAuthStateChanged: vi.fn(() => () => {}),
       getSyncConsentRecord: vi.fn(() => Promise.resolve(CONSENTED)),
       agentSessionsApi: {
         analytics: vi.fn(async () => ({
@@ -138,8 +113,6 @@ describe("Local-mode reads on a cold offline start", () => {
       { wrapper: DesktopAppCoreProvider }
     );
 
-    // Pin the path under test: offline degrades to the local SQLite source, so
-    // a green run cannot be the cloud client answering.
     await waitFor(() => {
       expect(result.current.mode).toBe(DesktopAppCoreMode.Local);
     });

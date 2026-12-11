@@ -31,17 +31,6 @@ describe("Branch metric dictionary", () => {
     );
   });
 
-  /**
-   * ISS-9097 item 2. The two entries used to read "deduplicated verified-push
-   * OR merged-PR additions plus deletions", which names no single basis and so
-   * cannot be squared with the merged-authored ruling at all. The producer picks
-   * ONE lane per branch and discards the other
-   * (`apps/api/app/branches/branch-publication-loc-projection.ts`), so the prose
-   * has to say which lane wins and when the other is used.
-   *
-   * Pinned as literals, the way the labels below are: an expectation derived
-   * from the dictionary would agree with whatever the dictionary later says.
-   */
   it("pins the lane-selected publication numerator, not a union", () => {
     const listNumerator =
       BRANCH_METRIC_DICTIONARY[BranchMetricId.ListLocPerDollar].numerator;
@@ -58,14 +47,6 @@ describe("Branch metric dictionary", () => {
     }
   });
 
-  /**
-   * Desktop renders these same strings, and its merged-PR change identity is
-   * `repository#prNumber` — cloud's is the head SHA
-   * (`apps/api/app/branches/branch-publication-loc-projection.ts:328` against
-   * `apps/desktop/src/main/branch/branch-publication-loc-projection.ts:45`). A
-   * numerator that spells either key is false on the other surface, which is
-   * what "deduplicated by head" was.
-   */
   it("names no surface-specific dedup key in the publication numerators", () => {
     for (const id of [
       BranchMetricId.ListLocPerDollar,
@@ -111,17 +92,12 @@ describe("Branch metric dictionary", () => {
     expect(BranchMetricDisclosure.BranchesAndEvidenceIncomplete).toBe(
       "* Calculated from part of the current selection. Some branches in this filter are not included, and some qualifying values for those that are remain unavailable."
     );
-    // ISS-9930, operator ruling 2026-09-17. Re-typed here like every sibling
-    // above: copy the operator chose word for word is pinned AGAINST the
-    // implementation, never derived from it.
     expect(BranchMetricDisclosure.PenseroAcquisitionIncomplete).toBe(
       "* Calculated from the Pensero delivery days collected so far. Earlier history is still being collected."
     );
     expect(BranchMetricDisclosure.PenseroAcquisitionDaysFailed).toBe(
       "* Calculated from the Pensero delivery days collected so far. Some days could not be collected, and earlier history is still being collected."
     );
-    // ISS-10608, operator ruling 2026-09-17: the ambiguity clause sharpened and
-    // the unreadable-value clause added, re-typed from the ticket.
     expect(BranchMetricDisclosure.PenseroAttributionAmbiguous).toBe(
       "* Calculated from the Pensero delivery days collected so far. Some points belong to more than one branch, and earlier history is still being collected."
     );

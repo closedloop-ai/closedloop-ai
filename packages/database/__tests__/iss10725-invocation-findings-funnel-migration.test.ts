@@ -2,18 +2,6 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-// ISS-10725: per-migration DDL contract guard for the findings-funnel columns on
-// agent_component_invocations, in the shape the ISS-7795 sibling guard
-// established. Nullable with no default is the whole contract on each column:
-// NULL must keep meaning "not measured", so a NOT NULL or a DEFAULT 0 here would
-// stamp every legacy row with a funnel it never had — and a stored 0 is a real
-// measurement ("this reviewer emitted nothing"), which is a different fact.
-//
-// EXACTLY TWO is the other half. `findings_confirmed` and any invalidation-rate
-// column are derived at read; a third stored number can disagree with the two it
-// came from, so the column list is pinned rather than merely checked for
-// presence. This reads one migration.sql, not schema.prisma.
-
 const MIGRATION_DIR = "20260925231500_iss10725_invocation_findings_funnel";
 const MIGRATION_SQL = readFileSync(
   join(
@@ -28,8 +16,6 @@ const MIGRATION_SQL = readFileSync(
 );
 
 const INVOCATION_TABLE = "agent_component_invocations";
-// Non-circular literals: the guard must fail if the contract's own constants are
-// renamed, so it does not import them.
 const EXPECTED_COLUMNS = ["findings_emitted", "findings_invalidated"];
 const EXPECTED_TYPE = "BIGINT";
 

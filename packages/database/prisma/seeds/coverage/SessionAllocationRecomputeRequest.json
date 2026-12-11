@@ -1,0 +1,4 @@
+{
+  "status": "skipped",
+  "reason": "Queue of sessions whose stored allocation a write invalidated, drained by the refresh-stale-allocations cron (ISS-13664); no screen reads it."
+}

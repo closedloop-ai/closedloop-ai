@@ -8,7 +8,7 @@ import {
   projectCloudBranchAssociatedPullRequests,
   resolveCloudBranchAssociatedPullRequest,
 } from "./branch-associated-pull-request-projection";
-import { branchHasCloudEligibility } from "./cloud-branch-eligibility";
+import { branchHasCloudEligibility } from "./branch-stored-gate-sql";
 
 export type BranchCommentsClient = Parameters<typeof withDb>[0] extends (
   db: infer Db
@@ -44,10 +44,6 @@ const branchCommentsContextSelect = {
       htmlUrl: true,
       prState: true,
       isDraft: true,
-      // ISS-8422: this service runs the same selector the list does, so it must
-      // read the same evidence. Under-selecting these would let it classify an
-      // LOC-carrying PR as unwitnessed and comment on a different one than the
-      // branch row shows.
       additions: true,
       deletions: true,
       changedFiles: true,
@@ -64,8 +60,6 @@ const branchCommentsContextSelect = {
   branch: {
     select: {
       deletedAt: true,
-      // FR12 visibility SSOT (PRD-510) — mirrors branch-read-service; never the
-      // headShaSource-derived gate (the stale_push trap).
       firstPushedAt: true,
       repositoryId: true,
       repositoryFullName: true,
@@ -82,7 +76,6 @@ export async function findBranchCommentsContext(
   branchId: string,
   selectedIdentity: BranchSelectedPullRequestIdentity | undefined
 ): Promise<BranchCommentsContext | null> {
-  // Fail before projecting comments context or acquiring any provider client.
   if (!(await branchHasCloudEligibility(db, organizationId, branchId))) {
     return null;
   }
@@ -127,8 +120,6 @@ export async function findBranchCommentsContext(
           organizationId,
           repositoryFullName
         );
-  // Kerensa, 2026-10-05: a branch can come straight from a developer machine, so
-  // a repository no installation lists is still read by its full name.
   const identity =
     repository?.owner && repository.name
       ? { owner: repository.owner, repo: repository.name }

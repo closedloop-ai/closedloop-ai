@@ -8,12 +8,6 @@ import { renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useBranchShellCollaborators } from "../use-branch-shell-collaborators";
 
-/**
- * Held behind a mutable ref so a case can hand back a source with NO
- * `collaborators` method at all. `collaborators` is optional on
- * `BranchesDataSource`, and a `vi.fn` that resolves undefined is a different
- * path from the optional call short-circuiting (tamsinb, #8514).
- */
 const held = vi.hoisted(() => ({
   source: { scope: "local" } as {
     scope: string;
@@ -32,7 +26,6 @@ function withSeam() {
 
 describe("Branch collaborators read", () => {
   beforeEach(() => {
-    // Each case installs its own source; never inherit the previous one's.
     held.source = { scope: "local" };
   });
 
@@ -68,9 +61,6 @@ describe("Branch collaborators read", () => {
   });
 
   it("degrades to unavailable when the source has no collaborators seam", async () => {
-    // No method at all: `source.collaborators?.(…)` short-circuits to undefined
-    // without ever calling anything. `beforeEach` already left it absent, so
-    // nothing here reinstates it.
     expect(held.source.collaborators).toBeUndefined();
     const { result } = renderHook(
       () => useBranchShellCollaborators("no-seam"),

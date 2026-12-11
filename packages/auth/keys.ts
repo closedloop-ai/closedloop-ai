@@ -11,18 +11,6 @@ import {
   E2E_LOCAL_TRUSTED_USER_LAST_NAME_ENV,
 } from "./auth-mode";
 
-/**
- * ISS-10335 synthetic-identity override (ISS-12135 added the display ones).
- * Optional and non-empty:
- * `emptyStringAsUndefined` turns a compose file's unprovisioned
- * `${SEED_SANDBOX_CLERK_ORG_ID:-}` into `undefined`, which is exactly the "take
- * the fixed default" case `resolveLocalTrustedIdentity` implements. No format
- * check beyond non-empty — the value is whatever Clerk id the seed bound, and a
- * prefix rule here would reject a legitimate one.
- *
- * These grant nothing on their own. `AUTH_MODE` plus the hard non-production
- * guard still decides whether a synthetic session is served at all.
- */
 const localTrustedIdentityOverride = z.string().trim().min(1).optional();
 
 export const keys = () =>

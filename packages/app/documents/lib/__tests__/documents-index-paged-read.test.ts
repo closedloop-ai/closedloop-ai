@@ -1,26 +1,22 @@
 import {
+  AssignedTreeSortDirection,
+  AssignedTreeSortKey,
+} from "@repo/api/src/types/assigned-tree-sort";
+import {
   type DocumentListPage,
   DocumentType,
 } from "@repo/api/src/types/document";
+import { SortKey } from "@repo/app/documents/components/table/sort-keys";
 import { documentsPageQueryKey } from "@repo/app/documents/hooks/use-documents";
 import { TABLE_PAGE_SIZE_OPTIONS } from "@repo/design-system/components/ui/table-page-size-select";
 import { describe, expect, it, vi } from "vitest";
 import {
   buildDocumentsIndexPagination,
   buildDocumentsIndexPlaceholder,
+  documentsIndexServerSort,
   readDocumentsIndexEnvelope,
-  readSearchFromQueryKey,
 } from "../documents-index-paged-read";
 
-/**
- * ISS-9157 — the placeholder predicate, executed directly (marisolashgrove
- * review, #7568): every view suite mocks `useDocumentsPage`, so the closure the
- * container hands it is never invoked there. The previous term is read out of
- * the previous query's KEY, so these cases build that key with the REAL
- * `documentsPageQueryKey` — a key shaped any other way reads as "no term",
- * which is exactly the drift that would let a searched page's rows stand in
- * for an unsearched read.
- */
 const PAGE_SIZE = TABLE_PAGE_SIZE_OPTIONS[0];
 const LARGER_PAGE_SIZE = TABLE_PAGE_SIZE_OPTIONS[1];
 
@@ -37,100 +33,49 @@ function envelope(overrides: Partial<DocumentListPage> = {}): DocumentListPage {
   };
 }
 
-function previousQueryFor(search: string | undefined) {
+function previousQueryFor(recencyDays: number | undefined) {
   return {
     queryKey: documentsPageQueryKey({
       ...INDEX_PARAMS,
       limit: PAGE_SIZE,
       offset: PAGE_SIZE,
-      ...(search === undefined ? {} : { search }),
+      ...(recencyDays === undefined ? {} : { recencyDays }),
     }),
   };
 }
 
-describe("readSearchFromQueryKey", () => {
-  it("reads the term the paged hook keyed the previous query on", () => {
-    expect(readSearchFromQueryKey(previousQueryFor("runbook").queryKey)).toBe(
-      "runbook"
-    );
-  });
-
-  it("reads no term from a key the hook built without one", () => {
-    expect(
-      readSearchFromQueryKey(previousQueryFor(undefined).queryKey)
-    ).toBeUndefined();
-  });
-
-  it.each([
-    ["no previous query", undefined],
-    ["a key with no filters slot", ["documents", "list"]],
-    ["a key whose filters slot is not an object", ["documents", "list", 7]],
-    [
-      "a key whose search is not a string",
-      ["documents", "list", { search: 3 }],
-    ],
-  ])("reads no term from %s", (_label, queryKey) => {
-    expect(readSearchFromQueryKey(queryKey)).toBeUndefined();
-  });
-});
-
 describe("buildDocumentsIndexPlaceholder", () => {
   const previous = envelope({ offset: PAGE_SIZE });
 
-  it("keeps the previous page for a turn within the same term at the same size", () => {
+  it("keeps the previous page for a turn with no window on either side", () => {
     const placeholder = buildDocumentsIndexPlaceholder({
       pageSize: PAGE_SIZE,
-      search: "runbook",
-    });
-
-    expect(placeholder(previous, previousQueryFor("runbook"))).toBe(previous);
-  });
-
-  it("keeps the previous page for a turn with no term on either side", () => {
-    const placeholder = buildDocumentsIndexPlaceholder({
-      pageSize: PAGE_SIZE,
-      search: undefined,
     });
 
     expect(placeholder(previous, previousQueryFor(undefined))).toBe(previous);
   });
 
-  it("drops the previous page when the term changed", () => {
+  it("keeps the previous page for a turn within the same window at the same size", () => {
     const placeholder = buildDocumentsIndexPlaceholder({
       pageSize: PAGE_SIZE,
-      search: "playbook",
+      recencyDays: 30,
     });
 
-    expect(placeholder(previous, previousQueryFor("runbook"))).toBeUndefined();
+    expect(placeholder(previous, previousQueryFor(30))).toBe(previous);
   });
 
-  it("drops a searched page when the box was cleared, and an unsearched page when a term was typed", () => {
-    const cleared = buildDocumentsIndexPlaceholder({
-      pageSize: PAGE_SIZE,
-      search: undefined,
-    });
-    expect(cleared(previous, previousQueryFor("runbook"))).toBeUndefined();
-
-    const typed = buildDocumentsIndexPlaceholder({
-      pageSize: PAGE_SIZE,
-      search: "runbook",
-    });
-    expect(typed(previous, previousQueryFor(undefined))).toBeUndefined();
-  });
-
-  it("drops the previous page across a size change even for the same term", () => {
+  it("drops the previous page across a size change even for the same window", () => {
     const placeholder = buildDocumentsIndexPlaceholder({
       pageSize: LARGER_PAGE_SIZE,
-      search: "runbook",
+      recencyDays: 30,
     });
 
-    expect(placeholder(previous, previousQueryFor("runbook"))).toBeUndefined();
+    expect(placeholder(previous, previousQueryFor(30))).toBeUndefined();
   });
 
   it("drops the previous page when the recency range changed", () => {
     const placeholder = buildDocumentsIndexPlaceholder({
       pageSize: PAGE_SIZE,
-      search: undefined,
       recencyDays: 30,
     });
     expect(placeholder(previous, previousQueryFor(undefined))).toBeUndefined();
@@ -139,7 +84,6 @@ describe("buildDocumentsIndexPlaceholder", () => {
   it("has nothing to keep with no previous query", () => {
     const placeholder = buildDocumentsIndexPlaceholder({
       pageSize: PAGE_SIZE,
-      search: undefined,
     });
 
     expect(placeholder(undefined, undefined)).toBeUndefined();
@@ -195,5 +139,40 @@ describe("buildDocumentsIndexPagination", () => {
 
     expect(pagination.page).toBe(1);
     expect(onPageChange).toHaveBeenCalledWith(2, served);
+  });
+});
+
+describe("documentsIndexServerSort", () => {
+  it("[ISS-13167] names a server column for every sortable table key and none for stack rank", () => {
+    const serverKeys = Object.values(SortKey).map(
+      (key) => documentsIndexServerSort(key, "asc").sort?.key
+    );
+
+    expect(serverKeys).toEqual([
+      undefined,
+      AssignedTreeSortKey.Title,
+      AssignedTreeSortKey.Type,
+      AssignedTreeSortKey.Updated,
+      AssignedTreeSortKey.Assignee,
+      AssignedTreeSortKey.Priority,
+      AssignedTreeSortKey.Status,
+      AssignedTreeSortKey.Slug,
+    ]);
+  });
+
+  it("[ISS-13167] carries the direction, and sends nothing when no column is sorted", () => {
+    expect(documentsIndexServerSort(SortKey.Title, "desc")).toEqual({
+      sort: {
+        key: AssignedTreeSortKey.Title,
+        direction: AssignedTreeSortDirection.Desc,
+      },
+    });
+    expect(documentsIndexServerSort(SortKey.Title, "asc")).toEqual({
+      sort: {
+        key: AssignedTreeSortKey.Title,
+        direction: AssignedTreeSortDirection.Asc,
+      },
+    });
+    expect(documentsIndexServerSort(null, "desc")).toEqual({});
   });
 });

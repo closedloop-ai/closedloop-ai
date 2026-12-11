@@ -6,7 +6,6 @@ import {
   subscribeToCheckedFeatureFlags,
 } from "../lib/checked-feature-flags-store";
 
-/** ISS-12048: the flag keys the current page checked, browser and server. */
 export function useCheckedFeatureFlags(): ReadonlySet<string> {
   return useSyncExternalStore(
     subscribeToCheckedFeatureFlags,

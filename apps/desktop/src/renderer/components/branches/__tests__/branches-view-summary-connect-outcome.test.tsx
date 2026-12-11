@@ -1,20 +1,4 @@
-/**
- * tamsinb, ISS-12638: the summary strip's connect ask fires the same handoff
- * the stalled-load slot does, but that slot mounts only while the blocking read
- * has produced nothing — so on a LOADED list a refused sign-in, or a connect
- * that never opened, had nothing on screen to report it and the click looked
- * like it went nowhere.
- *
- * This pins the HOST half: that `BranchesView` supplies the band's
- * `githubConnectOutcome` and wires it to the live connect state. The slot's own
- * rendering is `branches-list-summary-band.test.tsx`; the wording is the copy
- * map's suite. The scaffold below mirrors `branches-view-stall-connect-outcome`
- * deliberately, so these assertions run under the environment those already
- * pass under.
- */
-
 import {
-  type BranchAnalytics,
   type BranchUsageSummary,
   BranchViewerScope,
 } from "@repo/api/src/types/branch";
@@ -40,9 +24,6 @@ const { openGitHubConnectMock, useDesktopAuthMock } = vi.hoisted(() => ({
 vi.mock("../../../shared-agent-sessions/desktop-auth-provider", () => ({
   useDesktopAuth: useDesktopAuthMock,
 }));
-// A settled DISCONNECTED status, so the host resolves a real connect action.
-// Left to the inert API adapter it never lands, and an unread status resolves to
-// no action at all — which is the production gate, not this file's subject.
 vi.mock(
   "@repo/app/github/hooks/use-github-integration",
   async (importOriginal) => ({
@@ -55,9 +36,6 @@ vi.mock(
 vi.mock("@repo/app/branches/data-source/branches-live-bridge", () => ({
   BranchesLiveBridge: () => null,
 }));
-// The band's own slot rendering is covered in `packages/app`; what this file
-// needs from the surface is the pair of props the host hands it, with the
-// trigger coming from the captured target so the leg under test is production's.
 vi.mock("@repo/app/branches/components/branches-list-surface-v2", () => ({
   BranchesListSurfaceV2: ({
     githubConnect,
@@ -85,12 +63,6 @@ const DISCONNECTED_STATUS = {
 };
 
 const STRIP_CONNECT_TRIGGER_LABEL = "Strip connect";
-/**
- * The POPULATED list surfaces' copy for a connect that could not be opened,
- * read from the one map the renderer uses. `list`, not `stalledList`: the band
- * draws beside rendered content, so it takes the variant that may speak about
- * retained data.
- */
 const FAILED_OUTCOME =
   desktopGitHubConnectMessage(
     DesktopGitHubConnectState.Failed,
@@ -105,11 +77,7 @@ const dataSource: BranchesDataSource = {
   comments: () => new Promise<never>(() => undefined),
   trace: () => Promise.resolve(unavailableBranchTraceResult()),
   usage: () => new Promise<BranchUsageSummary>(() => undefined),
-  analytics: () => new Promise<BranchAnalytics>(() => undefined),
-  pageData: async (filters) => ({
-    list: await listMock(filters),
-    analytics: makeBranchAnalytics(),
-  }),
+  analytics: () => Promise.resolve(makeBranchAnalytics()),
 };
 
 let desktopApiDescriptor: PropertyDescriptor | undefined;

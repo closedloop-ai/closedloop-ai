@@ -1,16 +1,3 @@
-/**
- * @file pack-scanner-fs-walkers.test.ts
- * @description ISS-10308 coverage for the filesystem walkers in
- * `packs/pack-scanner.ts`: `scanGStack` (Claude directory install and the
- * Codex one-symlink-per-skill layout), `scanBmad` (legacy global plugin, v6+
- * project install, legacy per-project `_bmad/`), `scanProjectGStackAssociations`,
- * and the VERSION / manifest / marketplace readers behind them.
- *
- * The walkers run against real directory trees under a temp `CLAUDE_HOME` /
- * `CODEX_HOME`. Only `execFileNonBlocking` is faked, so the git-remote probe is
- * deterministic and its exact argv is pinned. Pins current behavior; no
- * source changes.
- */
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -35,9 +22,6 @@ import { openTestPrisma } from "./prisma-test-utils.js";
 
 const execFileSyncMock = vi.hoisted(() => vi.fn());
 
-// The probes run through `execFileNonBlocking` (ISS-11414), which takes
-// `execFileSync`'s arguments and fails the way it throws; this mock keeps the
-// sync-shaped scripts below and turns a throw into the matching rejection.
 vi.mock("../src/server/non-blocking-exec.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   execFileNonBlocking: async (...args: unknown[]) => execFileSyncMock(...args),
@@ -50,7 +34,6 @@ const GIT_PROBE_OPTIONS = {
 };
 
 const { makeTempDir } = createTempDirManager("pack-scanner-walkers-");
-/** Directory (realpath) → `git remote get-url origin` stdout. Absent ⇒ git fails. */
 const gitRemotes = new Map<string, string>();
 const envRestores: Array<() => void> = [];
 
@@ -75,7 +58,6 @@ afterEach(() => {
   }
 });
 
-/** Point both harness homes at fresh temp dirs for this test. */
 function setHomes(): { claudeHome: string; codexHome: string } {
   const claudeHome = makeTempDir();
   const codexHome = makeTempDir();
@@ -171,7 +153,6 @@ describe("scanGStack — Claude directory install", () => {
     assert.deepEqual(result, { installs: 1, skills: 1 });
     assert.equal(plan.packs[0]?.install_kind, "symlink");
     assert.equal(plan.packs[0]?.install_path, installPath);
-    // No VERSION file and no git remote: both degrade to null.
     assert.equal(plan.packs[0]?.version, null);
     assert.equal(plan.packs[0]?.source_url, null);
     assert.equal(
@@ -230,7 +211,6 @@ describe("scanGStack — Codex one-symlink-per-skill layout", () => {
       path.join(skillsRoot, "gstack-review"),
       "dir"
     );
-    // A regular FILE with a gstack- name is neither a directory nor a symlink.
     writeFixtureFile(
       path.join(skillsRoot, "gstack-notes"),
       "not a skill dir\n"
@@ -289,8 +269,6 @@ describe("scanGStack — Codex one-symlink-per-skill layout", () => {
         source_url: "git@github.com:garrytan/gstack.git",
       },
     ]);
-    // The walk stops probing git once a remote answers: skill dir, skills,
-    // .agents, then the repo root (where both VERSION and the remote live).
     const firstEntryReal = gitProbedDirs()[0] ?? "";
     assert.deepEqual(gitProbedDirs(), [
       firstEntryReal,
@@ -322,7 +300,6 @@ describe("scanGStack — Codex one-symlink-per-skill layout", () => {
       },
     ]);
     assert.equal(plan.skills[0]?.name, "core");
-    // The walk probes five levels, starting at the entry itself, and gives up.
     const probed = gitProbedDirs();
     assert.equal(probed[0], fs.realpathSync(path.join(skillsRoot, "gstack")));
     assert.equal(probed[1], fs.realpathSync(skillsRoot));
@@ -424,7 +401,6 @@ describe("scanBmad — v6+ project install", () => {
       [root]
     );
 
-    // The `_bmad/` dir exists too, but the legacy branch is skipped once v6 matched.
     assert.deepEqual(result, { installs: 2, skills: 4, projects: 1 });
     const pack = (harness: string) => ({
       pack_id: "bmad-method",
@@ -447,7 +423,6 @@ describe("scanBmad — v6+ project install", () => {
       harness,
       install_path: path.join(skillsRoot, dir, "SKILL.md"),
       name,
-      // Per-skill frontmatter version wins; otherwise the manifest version.
       version,
       description,
       source_url: BMAD_SOURCE_URL,
@@ -698,8 +673,6 @@ describe("walker edge cases", () => {
 
       assert.deepEqual(summary.gstack, { installs: 1, skills: 1 });
       assert.deepEqual(summary.bmad, { installs: 0, skills: 0, projects: 0 });
-      // An empty CLAUDE_HOME still takes the populated-result path, so the
-      // per-plugin counter is present (at zero).
       assert.deepEqual(summary.marketplaces, {
         installs: 0,
         skills: 0,

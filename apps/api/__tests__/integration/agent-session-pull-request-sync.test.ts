@@ -1,12 +1,3 @@
-/**
- * Integration tests for desktop PR sync into PullRequestDetail (FEA-2732 /
- * PLN-1299). These run against a real Postgres because the feature's guarantees
- * are DB-level: producer-independent identity + convergence on one row,
- * webhook-wins conflict resolution, App-install adoption, two-org isolation, and
- * the derived session -> branch -> current-PR association. `upsertSessions`
- * ingests a session's `pull_request` artifactRef and writes the PR row nested
- * under its D2 head-branch artifact.
- */
 import { ArtifactType } from "@repo/api/src/types/artifact";
 import { normalizeRepoFullName } from "@repo/api/src/types/branch";
 import {
@@ -72,8 +63,6 @@ describeIfDb("desktop PR sync -> PullRequestDetail (FEA-2732)", () => {
       expect(pr?.githubId).toBeNull();
       expect(pr?.organizationId).toBe(fx.organizationId);
       expect(pr?.repositoryFullName).toBe(normalized);
-      // htmlUrl is derived server-side from the trusted repo + number, never
-      // from a client-supplied URL (anti-forgery).
       expect(pr?.htmlUrl).toBe("https://github.com/acme/widgets/pull/42");
       expect(pr?.prState).toBe(GitHubPRState.Open);
       expect(pr?.additions).toBe(120);
@@ -283,9 +272,6 @@ describeIfDb("desktop PR sync -> PullRequestDetail (FEA-2732)", () => {
       const repo = "acme/widgets";
       const branchName = "feature/app-repo-adopt";
 
-      // The App is installed BEFORE the desktop sync, so the desktop row
-      // resolves a real repositoryId while its githubId stays null (no webhook
-      // has fired yet).
       const seeded = await seedRepo(fx.organizationId, repo);
 
       await syncSession({
@@ -307,13 +293,9 @@ describeIfDb("desktop PR sync -> PullRequestDetail (FEA-2732)", () => {
         branchName
       );
       const before = await findPrByBranchNumber(branch!.artifactId, 9);
-      // HIGH #1 precondition: repositoryId already set, githubId still null.
       expect(before?.repositoryId).toBe(seeded.repositoryId);
       expect(before?.githubId).toBeNull();
 
-      // Before the fix, adoption matched only repositoryId: null rows, so this
-      // App-repo row was skipped and its githubId stayed null — the githubId-
-      // keyed upsert then CREATE-collided (P2002) on repositoryId_number.
       await withDb((db) =>
         reconcilePullRequestProviderIdentityInTransaction(db, {
           organizationId: fx.organizationId,
@@ -329,7 +311,6 @@ describeIfDb("desktop PR sync -> PullRequestDetail (FEA-2732)", () => {
           where: { branchArtifactId: branch!.artifactId, number: 9 },
         })
       );
-      // Filled in place: one row (no duplicate), githubId now stamped.
       expect(rows).toHaveLength(1);
       expect(rows[0]?.id).toBe(before?.id);
       expect(rows[0]?.repositoryId).toBe(seeded.repositoryId);
@@ -345,7 +326,6 @@ describeIfDb("desktop PR sync -> PullRequestDetail (FEA-2732)", () => {
       const branchName = "feature/webhook-wins";
       const seeded = await seedRepo(fx.organizationId, repo);
 
-      // A webhook-owned branch + current PR (CLOSED, additions unknown).
       const branchArtifact = await withDb((db) =>
         db.artifact.create({
           data: {
@@ -409,7 +389,6 @@ describeIfDb("desktop PR sync -> PullRequestDetail (FEA-2732)", () => {
       });
 
       const pr = await findPrByBranchNumber(branchArtifact.id, 3);
-      // Authoritative fields unchanged (webhook-wins); the null gap is filled.
       expect(pr?.title).toBe("Webhook title");
       expect(pr?.prState).toBe(GitHubPRState.Closed);
       expect(pr?.additions).toBe(17);
@@ -421,7 +400,6 @@ describeIfDb("desktop PR sync -> PullRequestDetail (FEA-2732)", () => {
           select: { status: true },
         })
       );
-      // Branch status is not advanced back to OPEN by desktop state.
       expect(artifact?.status).toBe(GitHubPRState.Closed);
     });
   });
@@ -432,7 +410,6 @@ describeIfDb("desktop PR sync -> PullRequestDetail (FEA-2732)", () => {
       const repo = "acme/widgets";
       const branchName = "feature/monotonic";
 
-      // A newer observation establishes OPEN + additions 5.
       await syncSession({
         ...fx,
         artifactRefs: [
@@ -447,7 +424,6 @@ describeIfDb("desktop PR sync -> PullRequestDetail (FEA-2732)", () => {
           }),
         ],
       });
-      // An OLDER observation carrying MERGED must be ignored as stale.
       await syncSession({
         ...fx,
         artifactRefs: [
@@ -532,8 +508,6 @@ describeIfDb("desktop PR sync -> PullRequestDetail (FEA-2732)", () => {
       expect(rows[0]?.repositoryId).toBe(seeded.repositoryId);
       expect(rows[0]?.githubId).toBe("PR_kwDO_wh_12");
 
-      // The branch's repo identity is stamped too, so repo-scoped branch reads
-      // (pr.repository_id = b.repository_id) stay consistent post-adoption.
       const adoptedBranch = await withDb((db) =>
         db.branchDetail.findUnique({
           where: { artifactId: branch!.artifactId },
@@ -542,7 +516,6 @@ describeIfDb("desktop PR sync -> PullRequestDetail (FEA-2732)", () => {
       );
       expect(adoptedBranch?.repositoryId).toBe(seeded.repositoryId);
 
-      // Idempotent: no repo-less row remains, so a re-run adopts nothing.
       const again = await withDb((db) =>
         reconcilePullRequestProviderIdentityInTransaction(db, {
           organizationId: fx.organizationId,
@@ -562,7 +535,6 @@ describeIfDb("desktop PR sync -> PullRequestDetail (FEA-2732)", () => {
       const repo = "acme/widgets";
       const branchName = "feature/no-downgrade";
 
-      // Establish a MERGED branch from a desktop-owned PR.
       await syncSession({
         ...fx,
         artifactRefs: [
@@ -576,9 +548,6 @@ describeIfDb("desktop PR sync -> PullRequestDetail (FEA-2732)", () => {
           }),
         ],
       });
-      // A LATER (non-stale) observation carrying OPEN passes the monotonic guard
-      // and refreshes the PR row, but must NOT roll the terminal branch status
-      // back to OPEN — mirrors the narrow desktop/webhook race.
       await syncSession({
         ...fx,
         artifactRefs: [

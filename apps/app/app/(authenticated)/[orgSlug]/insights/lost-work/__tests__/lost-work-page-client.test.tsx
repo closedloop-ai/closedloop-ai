@@ -27,16 +27,6 @@ const BASELINE_VERDICT = /pts worse|pts better/;
 const TOTAL_LOST = /total lost/i;
 const ANY_TOTAL_COLUMN = /total/i;
 
-/**
- * ISS-4987. The three states this screen must never conflate:
- *   loading             -> a skeleton reserving the real geometry
- *   settled-unavailable -> a quiet dash plus the reason it settled that way
- *   true zero           -> a real 0, which is a measurement
- *
- * On a screen whose entire subject is failure, a fabricated `0` reads as "no
- * problem here". Every assertion below exists to keep those three apart.
- */
-
 function personRow(
   overrides: Partial<LostWorkInsightsResponse["people"][number]> = {}
 ): LostWorkInsightsResponse["people"][number] {
@@ -137,7 +127,6 @@ describe("lost-work screen keeps loading, unavailable and zero apart", () => {
     expect(
       container.querySelectorAll('[data-slot="skeleton"]').length
     ).toBeGreaterThan(0);
-    // A skeleton must never be accompanied by a settled figure.
     expect(
       screen.queryByText(TOTALS_UNAVAILABLE_REASON)
     ).not.toBeInTheDocument();
@@ -145,10 +134,6 @@ describe("lost-work screen keeps loading, unavailable and zero apart", () => {
   });
 
   it("renders a dash with a reason, not a zero, for a widget that settled unavailable", () => {
-    // Every other widget is emptied so the only hours that could appear on
-    // screen would be ones the failed totals rollup fabricated. The other
-    // rollups carry their own real measurements, which are not this test's
-    // subject.
     mockQuery({
       data: response({
         behavioralCauses: [],
@@ -161,11 +146,9 @@ describe("lost-work screen keeps loading, unavailable and zero apart", () => {
     });
     render(<LostWorkPageClient />);
 
-    // The reason appears on every figure the failed rollup fed.
     expect(
       screen.getAllByText(TOTALS_UNAVAILABLE_REASON).length
     ).toBeGreaterThan(0);
-    // The headline must not have fallen back to a fabricated zero.
     expect(screen.queryByText("0.0 h")).not.toBeInTheDocument();
     expect(screen.queryByText("2.0 h")).not.toBeInTheDocument();
   });
@@ -177,10 +160,6 @@ describe("lost-work screen keeps loading, unavailable and zero apart", () => {
     render(<LostWorkPageClient />);
 
     expect(screen.getByText(PEOPLE_UNAVAILABLE_REASON)).toBeInTheDocument();
-    // No person row rendered: the baseline verdict is unique to that table, so
-    // its absence proves the rows are gone rather than showing everyone at 0.
-    // (The denominator copy is NOT a usable signal here — the totals card,
-    // which did load, legitimately carries the same "9 of 27 sessions".)
     expect(screen.queryByText(BASELINE_VERDICT)).not.toBeInTheDocument();
   });
 
@@ -202,8 +181,6 @@ describe("lost-work screen keeps loading, unavailable and zero apart", () => {
     });
     render(<LostWorkPageClient />);
 
-    // A genuine 0 h of coachable loss sits beside real systemic hours. Both are
-    // measurements, and neither is the unavailable dash.
     expect(screen.getAllByText("0.0 h").length).toBeGreaterThan(0);
     expect(screen.getByText("1.0 h")).toBeInTheDocument();
     expect(
@@ -217,7 +194,6 @@ describe("the person table cannot be misread as a total", () => {
     mockQuery({ data: response() });
     render(<LostWorkPageClient />);
 
-    // Structural, not a color: two spanning group headers with a rule between.
     expect(
       screen.getByRole("columnheader", { name: "Actionable, coachable" })
     ).toBeInTheDocument();
@@ -242,7 +218,6 @@ describe("the person table cannot be misread as a total", () => {
     render(<LostWorkPageClient />);
 
     expect(screen.getAllByText("33%").length).toBeGreaterThan(0);
-    // "33%" alone cannot start a coaching conversation.
     expect(screen.getAllByText(RATE_DENOMINATOR).length).toBeGreaterThan(0);
   });
 
@@ -280,7 +255,6 @@ describe("the anomaly column never fabricates a verdict", () => {
     });
     render(<LostWorkPageClient />);
 
-    // Holding steady IS a finding, and is a different fact from "unknown".
     expect(screen.getByText("0 pts, held steady")).toBeInTheDocument();
     expect(screen.queryByText(BASELINE_UNSET_REASON)).not.toBeInTheDocument();
   });
@@ -300,8 +274,6 @@ describe("there is no combined loss figure anywhere on the screen", () => {
     mockQuery({ data: response() });
     render(<LostWorkPageClient />);
 
-    // Once as the panel heading beside the headline card, once as the person
-    // table's right-hand column-group header.
     expect(
       screen.getAllByText("Not attributable to the engineer").length
     ).toBeGreaterThan(0);
@@ -311,8 +283,6 @@ describe("there is no combined loss figure anywhere on the screen", () => {
     mockQuery({ data: response() });
     render(<LostWorkPageClient />);
 
-    // An org-wide usage-limit day would inflate such a tile and rank whoever
-    // simply worked the most that day at the top.
     expect(screen.queryByText(TOTAL_LOST)).not.toBeInTheDocument();
   });
 });

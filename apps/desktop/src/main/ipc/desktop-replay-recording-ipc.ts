@@ -8,11 +8,6 @@ type IpcMainLike = {
   ) => void;
 };
 
-/**
- * ISS-12257: the renderer's replay recording report, for main's replay
- * recording fence (`createDesktopReplayRecordingFence`). Only the trusted
- * renderer window may report.
- */
 export function registerDesktopReplayRecordingIpcHandler(
   ipcMainLike: IpcMainLike,
   deps: {

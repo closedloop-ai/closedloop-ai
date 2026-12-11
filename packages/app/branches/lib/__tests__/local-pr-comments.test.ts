@@ -17,8 +17,6 @@ describe("buildLocalCommentsResponse", () => {
       prUrl: "https://github.com/closedloop-ai/closedloop-ai/pull/42",
     });
 
-    // An empty `comments` array alone would read as "this PR has no comments";
-    // the state is what distinguishes unavailable from a genuine zero.
     expect(response.comments).toEqual([]);
     expect(response.state).toBe(BranchCommentsState.UnsyncedUnknown);
     expect(response.branchId).toBe(BRANCH_ID);

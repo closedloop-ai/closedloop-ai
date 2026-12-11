@@ -19,6 +19,8 @@ import { createOrganizationReadyEvent } from "../lib/guided-onboarding-events";
 import {
   createOrganizationSlug,
   GuidedOnboardingOrganizationFields,
+  isSubmittableOrganizationSlug,
+  submittedOrganizationSlug,
 } from "./guided-onboarding-organization-fields";
 import {
   GuidedOnboardingOrganizationLogoField,
@@ -76,7 +78,8 @@ export function GuidedOnboardingCreateOrganizationStep({
   const effectiveStagedLogoFile = logoStagingAvailable ? stagedLogoFile : null;
   const logoUploadAvailable =
     Boolean(onUploadOrganizationLogo) || logoStagingAvailable;
-  const canCreate = name.trim().length > 0 && slug.length > 0;
+  const canCreate =
+    name.trim().length > 0 && isSubmittableOrganizationSlug(slug);
   const canSubmit = canCreate && !(creating || logoUploading);
 
   useEffect(() => {
@@ -101,15 +104,11 @@ export function GuidedOnboardingCreateOrganizationStep({
           ? { logoFile: effectiveStagedLogoFile }
           : {}),
         name: name.trim(),
-        slug,
+        slug: submittedOrganizationSlug(slug),
       });
     }
   };
 
-  // This phase is a `form`, so it restates the layout's shell rather than
-  // composing `GuidedOnboardingStepLayout`. It takes all three parts of the
-  // frame from there so the scroll region and the action row cannot drift apart
-  // from the ones every other step draws.
   return (
     <form className={GUIDED_ONBOARDING_STEP_BODY_CLASS} onSubmit={handleSubmit}>
       <div className={GUIDED_ONBOARDING_STEP_SCROLL_CLASS}>
@@ -206,11 +205,6 @@ export function GuidedOnboardingCreateOrganizationStep({
   }
 }
 
-/**
- * Names the company only when the host inferred one. An empty `defaultName` is
- * absence, not a company called "" — so the sentence drops to "your company"
- * instead of the invented "Acme Co." it shipped with (ISS-8678).
- */
 function getFirstPersonSentence(defaultName: string): string {
   const trimmed = defaultName.trim();
   return trimmed
@@ -222,8 +216,6 @@ export function selectCreateOrganizationStepProps(
   source: GuidedOnboardingPhaseSource
 ): ComponentProps<typeof GuidedOnboardingCreateOrganizationStep> {
   return {
-    // Staging a logo is only offered when the host can actually create the
-    // organization; without that callback there is nothing to attach it to.
     allowStagedOrganizationLogo:
       Boolean(source.onCreateOrganization) &&
       source.allowStagedOrganizationLogo,

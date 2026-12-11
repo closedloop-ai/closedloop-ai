@@ -39,7 +39,7 @@ vi.mock("@tiptap/react", () => ({
 }));
 
 vi.mock("@tiptap/starter-kit", () => ({
-  default: { configure: mocks.starterKitConfigure },
+  default: { extend: () => ({ configure: mocks.starterKitConfigure }) },
 }));
 
 vi.mock("@tiptap/extension-list", () => ({
@@ -185,14 +185,7 @@ describe("TiptapEditorCore", () => {
       placeholder: "Start writing",
       showOnlyWhenEditable: false,
     });
-    // The mermaid viewer is no longer flag-gated, so the extension is added
-    // unconfigured rather than handed an `enhancementsEnabled` option.
     expect(mocks.mermaidConfigure).not.toHaveBeenCalled();
-    // ISS-9795: the resolver reaches node views through
-    // `InlineImageResolverContext`, not through extension options, so the
-    // extension is added unconfigured — nothing about it is fixed at
-    // construction any more. The DOM proof that the live value follows the host
-    // in both directions is `inline-image-attachment-ref-render.test.tsx`.
     expect(mocks.inlineImageConfigure).not.toHaveBeenCalled();
 
     act(() => options.onCreate?.({ editor: mocks.editor! }));
@@ -209,12 +202,12 @@ describe("TiptapEditorCore", () => {
     expect(onChange).toHaveBeenCalledWith("# current");
   });
 
-  it("pins the link policy and enables Liveblocks-owned history", () => {
-    const liveblocksExtension = { name: "liveblocks" } as never;
+  it("pins the link policy and leaves history to the collaboration extension", () => {
+    const collaborationExtension = { name: "docSyncCollaboration" } as never;
 
     render(
       <TiptapEditorCore
-        liveblocksExtension={liveblocksExtension}
+        collaborationExtension={collaborationExtension}
         onChange={vi.fn()}
         placeholder=""
         value=""
@@ -223,7 +216,7 @@ describe("TiptapEditorCore", () => {
 
     const options = getEditorOptions();
     expect(options).not.toHaveProperty("content");
-    expect(options.extensions).toContain(liveblocksExtension);
+    expect(options.extensions).toContain(collaborationExtension);
     expect(mocks.starterKitConfigure).toHaveBeenCalledWith(
       expect.objectContaining({ undoRedo: false })
     );
@@ -246,51 +239,11 @@ describe("TiptapEditorCore", () => {
     });
   });
 
-  it("seeds an empty ready Liveblocks room exactly once", () => {
-    const liveblocksExtension = { name: "liveblocks" } as never;
-
-    const { rerender } = render(
-      <TiptapEditorCore
-        liveblocksExtension={liveblocksExtension}
-        liveblocksIsReady
-        onChange={vi.fn()}
-        value="# seed"
-      />
-    );
-
-    expect(mocks.setEditorMarkdown).toHaveBeenCalledWith(
-      mocks.editor,
-      "# seed"
-    );
-    mocks.setEditorMarkdown.mockClear();
-
-    rerender(
-      <TiptapEditorCore
-        liveblocksExtension={liveblocksExtension}
-        liveblocksIsReady={false}
-        onChange={vi.fn()}
-        value="# changed"
-      />
-    );
-    rerender(
-      <TiptapEditorCore
-        liveblocksExtension={liveblocksExtension}
-        liveblocksIsReady
-        onChange={vi.fn()}
-        value="# changed"
-      />
-    );
-
-    expect(mocks.setEditorMarkdown).not.toHaveBeenCalled();
-  });
-
-  it("never seeds an empty ready room when the service seeds it", () => {
+  it("never seeds an empty room from its value, because the service seeds it", () => {
     render(
       <TiptapEditorCore
-        liveblocksExtension={{ name: "docSyncCollaboration" } as never}
-        liveblocksIsReady
+        collaborationExtension={{ name: "docSyncCollaboration" } as never}
         onChange={vi.fn()}
-        skipEmptyRoomSeed
         value="# seed"
       />
     );
@@ -298,34 +251,7 @@ describe("TiptapEditorCore", () => {
     expect(mocks.setEditorMarkdown).not.toHaveBeenCalled();
   });
 
-  it("does not overwrite a populated Liveblocks room or seed empty input", () => {
-    mocks.editor!.getText.mockReturnValue("existing room content");
-
-    const { unmount } = render(
-      <TiptapEditorCore
-        liveblocksExtension={{ name: "liveblocks" } as never}
-        liveblocksIsReady
-        onChange={vi.fn()}
-        value="# seed"
-      />
-    );
-
-    expect(mocks.setEditorMarkdown).not.toHaveBeenCalled();
-    unmount();
-
-    mocks.editor = createEditor();
-    render(
-      <TiptapEditorCore
-        liveblocksExtension={{ name: "liveblocks" } as never}
-        liveblocksIsReady
-        onChange={vi.fn()}
-        value=""
-      />
-    );
-    expect(mocks.setEditorMarkdown).not.toHaveBeenCalled();
-  });
-
-  it("synchronizes changed non-Liveblocks markdown and editable state", () => {
+  it("synchronizes changed markdown and editable state without a collaboration room", () => {
     mocks.editor!.getMarkdown.mockReturnValue("same");
     const { rerender } = render(
       <TiptapEditorCore onChange={vi.fn()} readOnly value="same" />
@@ -345,10 +271,10 @@ describe("TiptapEditorCore", () => {
     );
   });
 
-  it("keeps Liveblocks and editor-null value synchronization inert", () => {
+  it("keeps collaboration-room and editor-null value synchronization inert", () => {
     const { unmount } = render(
       <TiptapEditorCore
-        liveblocksExtension={{ name: "liveblocks" } as never}
+        collaborationExtension={{ name: "docSyncCollaboration" } as never}
         onChange={vi.fn()}
         value="different"
       />

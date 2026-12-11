@@ -1,58 +1,60 @@
 ---
 title: Tags
-description: 'List, apply, and remove the free-form labels that group work across projects'
+description: 'List, apply, and remove the labels that group documents across projects'
 ---
 
 ## Overview
 
-Tags are free-form labels applied to documents. They are how work is grouped **thematically** — by customer, platform, or initiative — without changing which project it lives in. A project answers *where does this work live*; a tag answers *what is this work about*.
+Tags are free-form labels on documents. They group work by theme, such as a customer, platform, or initiative, without changing which project the work lives in. To group a set of issues under a theme, apply a tag rather than creating a project for it.
 
-Tags are readable **and** writable over MCP. Use `list-tags` to read the catalogue, `tag-artifact` to apply one, and `untag-artifact` to remove one. If you want to group a set of issues under a theme, apply a tag — do not create a project for it.
+Tags are readable and writable over MCP:
 
-Tag names are unique case-insensitively within an organization, so `dsp` and `DSP` are the same tag.
+| Tool | Scope |
+|------|-------|
+| `list-tags` | `read` |
+| `tag-artifact` | `read` and `write` |
+| `untag-artifact` | `read` and `delete` |
+
+`tag-artifact` and `untag-artifact` need `read` as well, because each one reads the document and the tag list before it writes. Scopes do not imply each other: a credential with `write` but not `read` is not offered `tag-artifact`.
+
+A tool is offered to a session only when the session's credential carries its scopes. When a call fails, the tool returns an `isError` result whose text gives the error title, a description, and, when the API sent them, the error `code`, `message`, and `timestamp`.
+
+### Rules
 
 | Rule | Value |
 |------|-------|
-| Name length **when creating a new tag** | 1–40 characters |
-| Allowed characters **when creating a new tag** | letters, numbers, spaces, hyphens |
-| Colour | assigned by the server, cycling the palette |
-| Taggable entities | documents only (`PRD-*`, `PLN-*`, `ISS-*`, `DOC-*`) |
+| Name matching | Case-insensitive: `dsp` matches an existing `DSP` tag. Names are not trimmed before matching. |
+| Name length, when creating a new tag | 1–40 characters |
+| Allowed characters, when creating a new tag | Letters, numbers, spaces, and hyphens |
+| Color | Chosen by the server |
+| What can be tagged | Documents only: `PRD-*`, `PLN-*`, `ISS-*` (and legacy `FEA-*`), and `DOC-*`. Templates are rejected. Projects, branches, deployments, and agent sessions cannot be tagged with these tools. |
 
-The length and character rules apply to **creating** a tag, not to every name the organization holds. `tags.name` is an unconstrained column, so a legacy or directly-written tag can carry a name outside them. Such a tag stays fully addressable: `list-tags` returns it, and `tag-artifact` / `untag-artifact` match it by its stored name. Only a **new** name is rejected for breaking these rules.
+The length and character rules apply only when a tag is **created**. An existing tag whose stored name falls outside them is still listed by `list-tags` and still matched by name by `tag-artifact` and `untag-artifact`.
 
-### Two behaviours worth knowing before you write
+### GitHub side effects
 
-- **An unknown tag name is created, not rejected.** Applying a name the organization has never used creates the tag and then applies it, in one call.
-- **Applying a tag can reach GitHub.** Tagging a document reconciles labels on that document's linked pull requests, so a label may appear on GitHub. Reconciliation is **additive**: removing the tag afterwards does **not** retract a label that was already pushed.
+- **Applying a tag can add a label on GitHub.** After a tag is applied, labels on the document's linked pull requests are reconciled, so a label may appear on a pull request.
+- **Removing a tag does not remove a label.** Reconciliation only adds labels. Removing a tag leaves any label it already pushed, and the reconciliation that runs after removal, over the document's remaining tags, can add a missing label for one of those other tags.
 
 ---
 
-## Listing Tags
+## List Tags
 
 **Tool**: `list-tags`
-**Underlying API**: `GET /tags?limit=25&offset=0&includeTotal=true` (plus `&search=<term>` when a filter is given)
+**Scope**: `read`
+**Underlying API**: `GET /tags?limit=<limit>&includeTotal=true` plus `&offset=<offset>` and `&search=<term>` when given
 
-```
-list-tags(
-  limit?: number,   // 1–100, default 25
-  offset?: number,  // Pagination offset, default 0
-  search?: string   // Case-insensitive substring filter on the tag name
-)
-```
+Returns one page of the organization's tags, ordered by name. It returns a page, not the whole catalogue: page with `nextOffset` until `hasMore` is `false` before concluding that a tag does not exist, or use `search`.
 
-The page is bounded by the **server**. `limit`, `offset`, and `search` travel to
-`GET /tags` as query parameters and the counts come back with the page, so listing a
-25-tag page does not read the organization's whole catalogue. Use `search` to check
-whether a tag exists instead of paging through everything.
+| Name | Type | Required | Description |
+|------|------|----------|-------------|
+| `limit` | integer | No | Page size, 1–100. Default 25. |
+| `offset` | integer | No | Starting offset, 0–10,000. Default 0. |
+| `search` | string | No | Case-insensitive substring filter on the tag name. Trimmed; must be at least 1 character after trimming. |
 
-`%` and `_` in `search` match literally — they are not pattern operators.
+### Returns
 
-`search` is always sent with a bound. The tool resolves its own default `limit` before
-the request, and `GET /tags` rejects a `search` without one: the substring match is
-unindexed, so an unbounded search would scan the whole organization — the very work
-this page exists to avoid.
-
-Returns a paginated envelope. Each item is the tag's `id`, `name`, and `color`:
+A paginated envelope. Each item is the tag's `id`, `name`, and `color`:
 
 ```json
 {
@@ -63,111 +65,116 @@ Returns a paginated envelope. Each item is the tag's `id`, `name`, and `color`:
   "hasMore": false,
   "nextOffset": null,
   "items": [
-    { "id": "019fae2d-27f1-7702-9921-5db4096cbcca", "name": "agent-fleet", "color": "green" }
+    { "id": "1f2e3d4c-...", "name": "agent-fleet", "color": "blue" },
+    { "id": "2a3b4c5d-...", "name": "DSP", "color": "green" },
+    { "id": "3c4d5e6f-...", "name": "Enterprise", "color": "purple" }
   ]
 }
 ```
 
+`color` is `null` when the stored tag has no color value.
+
+### Errors
+
+- `limit`, `offset`, or `search` outside the limits above is rejected by input validation.
+
+### Example
+
+```
+list-tags(search: "dsp")
+```
+
 ---
 
-## Applying a Tag
+## Tag a Document
 
 **Tool**: `tag-artifact`
-**Underlying API**: `GET /documents/:documentId`, then `GET /tags?name=<tagName>&includeTotal=true`, then `POST /tags` if needed, then `POST /entity-tags`
-**Scopes**: `read` and `write`
+**Scope**: `read`, `write`
+**Underlying API**: `GET /documents/{documentId}`, then `GET /tags?name=<tagName>&includeTotal=true`, then `POST /tags` (only when no tag matches), then `POST /entity-tags`
 
-```
-tag-artifact(
-  documentId: string,   // PRD-*, PLN-*, ISS-*, DOC-* slug or UUID
-  tagName: string       // Matched case-insensitively; created if unknown
-)
-```
+Applies a named tag to a document. If the organization has no tag with that name (case-insensitively), the tag is created first, so tagging with a new name is a single call.
 
-The document is resolved first, so a bad `documentId` fails without leaving a new tag behind. Matching is case-insensitive, so passing `dsp` reuses an existing `DSP` tag rather than creating a second one.
+The document is resolved before any tag is created, so a bad `documentId` does not leave a new tag behind. Re-applying a tag the document already has does not add a second link, but the GitHub label reconciliation still runs.
 
-Name resolution is a single exact lookup — `GET /tags?name=<tagName>&includeTotal=true` — not a scan of the catalogue. The `(organization_id, lower(name))` unique index makes that match 0-or-1 by construction. Names are compared with **no trimming**, exactly as that index compares them, so a tag stored with a leading or trailing space is a different tag from one without.
+| Name | Type | Required | Description |
+|------|------|----------|-------------|
+| `documentId` | string | Yes | Document UUID or slug (e.g. `PRD-7`, `PLN-12`, `ISS-42`, `DOC-3`). Blank values, `.`, and `..` are rejected. |
+| `tagName` | string | Yes | Tag name, minimum 1 character. Matched case-insensitively against existing tags. A name that matches nothing creates a new tag, which must follow the [creation rules](#rules). |
 
-`includeTotal` is sent so the response comes back as an envelope. That is what tells the client its filter was applied: an older API that predates the parameter ignores it and returns the whole catalogue as a bare array, and a bare zero-or-one array would look the same. Getting that wrong means re-filtering a match the database already made — which fails for any name where PostgreSQL's `lower()` and JavaScript's `toLowerCase()` disagree.
-
-Re-applying a tag the document already has adds no second link — but it is **not** a no-op. The server swallows the duplicate and still runs the pull-request label reconciliation described above, so a re-apply can push a label that was previously missing.
+### Returns
 
 ```json
 {
   "applied": true,
-  "artifactId": "01a010cc-42ad-7422-8d1d-8a35bf07e344",
-  "tag": { "id": "019fae2d-27f1-7702-9921-5db4096cbcca", "name": "DSP", "color": "green" },
+  "artifactId": "0b9a8c7d-...",
+  "tag": { "id": "2a3b4c5d-...", "name": "DSP", "color": "green" },
   "created": false
 }
 ```
 
-`created` tells you whether this call minted the tag or reused an existing one.
+`created` is `true` when this call created the tag.
 
-**Example workflow**:
+### Errors
+
+- The document does not exist in your organization: a not-found error from `GET /documents/{documentId}`.
+- The document is a template: `Document "<id>" is a template. Templates are internal blueprints and cannot be tagged — tag the PRD, plan, issue, or document created from one instead.`
+- A new tag name longer than 40 characters, or with characters other than letters, numbers, spaces, and hyphens: a 400 from the API (`Name may only contain letters, numbers, spaces, and hyphens` for the character rule).
+- If a concurrent call creates the same name first, the tool re-reads and uses that tag. If the name is still missing after two attempts, the tool fails with `Tag "<name>" reported a naming conflict but was absent on re-read after 2 attempts.`
+- If this call created the tag and then applying it failed, the error message ends with a note that the tag was created and still exists. Retrying reuses it.
+
+### Example
 
 ```
-1. list-tags()
-   → no tag named "DSP"
-
-2. tag-artifact(documentId: "ISS-1035", tagName: "DSP")
-   → { "applied": true, "created": true, ... }
-
-3. tag-artifact(documentId: "ISS-1036", tagName: "dsp")
-   → { "applied": true, "created": false, ... }   // reused, not duplicated
+tag-artifact(documentId: "ISS-42", tagName: "DSP")
 ```
 
 ---
 
-## Removing a Tag
+## Remove a Tag from a Document
 
 **Tool**: `untag-artifact`
-**Underlying API**: `GET /documents/:documentId`, then `GET /tags?name=<tagName>&includeTotal=true`, then `DELETE /entity-tags`
-**Scopes**: `read` and `delete`
+**Scope**: `read`, `delete`
+**Underlying API**: `GET /documents/{documentId}`, then `GET /tags?name=<tagName>&includeTotal=true`, then `DELETE /entity-tags?tagId=<id>&entityType=ARTIFACT&entityId=<artifactId>`
 
-```
-untag-artifact(
-  documentId: string,   // PRD-*, PLN-*, ISS-*, DOC-* slug or UUID
-  tagName: string       // Matched case-insensitively
-)
-```
+Removes the link between a tag and a document. The tag itself stays in the organization for reuse. Nothing is ever created by this tool.
 
-Only the link between the tag and this document is removed; the tag itself stays in the organization for reuse. A name that matches no existing tag is reported rather than raised as an error, because the state it asks for already holds:
+| Name | Type | Required | Description |
+|------|------|----------|-------------|
+| `documentId` | string | Yes | Document UUID or slug. |
+| `tagName` | string | Yes | Tag name, minimum 1 character, matched case-insensitively. |
 
-```json
-{
-  "removed": false,
-  "artifactId": "01a010cc-42ad-7422-8d1d-8a35bf07e344",
-  "tagName": "nonexistent",
-  "reason": "No tag named \"nonexistent\" exists in this organization, so nothing was removed."
-}
-```
+### Returns
 
-On success, `removed: true` means the tag is not on the document any more — it is a statement about the end state, not a count of rows deleted.
-
-**Removal is not purely subtractive.** After deleting the link, the server runs the same additive pull-request label reconciliation an apply runs, over the document's *remaining* tags. So a removal never retracts a label, and it can **add** a missing label for another tag the document still carries.
+When a tag with that name exists:
 
 ```json
 {
   "removed": true,
-  "artifactId": "01a010cc-42ad-7422-8d1d-8a35bf07e344",
-  "tag": { "id": "019fae2d-27f1-7702-9921-5db4096cbcca", "name": "DSP", "color": "green" }
+  "artifactId": "0b9a8c7d-...",
+  "tag": { "id": "2a3b4c5d-...", "name": "DSP", "color": "green" }
 }
 ```
 
----
+`removed: true` means the tag is not on the document after the call. It is also returned when the document did not have the tag.
 
-## Not Supported
+When no tag with that name exists in the organization, the call succeeds without removing anything:
 
-Projects can carry tags in the product, but no MCP tool writes them today. Branches, deployments, and agent sessions cannot be tagged through these tools either — `tag-artifact` and `untag-artifact` resolve their target as a document.
+```json
+{
+  "removed": false,
+  "artifactId": "0b9a8c7d-...",
+  "tagName": "DSP",
+  "reason": "No tag named \"DSP\" exists in this organization, so nothing was removed."
+}
+```
 
-Templates are rejected. A template UUID is a document as far as `GET /documents/:id` is concerned, so both tools check the resolved subtype and refuse it: a template is an internal blueprint with no user-facing slug and no surface that would show the tag, so a tag applied to one is invisible and unremovable from the product. Tag the PRD, plan, issue, or document created from the template instead.
+### Errors
 
----
+- The document does not exist in your organization: a not-found error from `GET /documents/{documentId}`.
+- The document is a template: the same template error as `tag-artifact`.
 
-## Version skew
+### Example
 
-`list-tags`, `tag-artifact`, and `untag-artifact` all tolerate an API that predates the
-query parameters above. The MCP server and the API deploy independently, so a newer MCP
-image can briefly talk to an older API, which ignores the parameters and answers with the
-full tag array. In that case the tools apply the same filtering and paging locally, so
-the answers stay correct — a search still returns only matching tags, and an existing tag
-still resolves instead of being reported missing and re-created.
+```
+untag-artifact(documentId: "ISS-42", tagName: "DSP")
+```

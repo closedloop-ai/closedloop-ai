@@ -166,7 +166,7 @@ describe("item permissions", () => {
     });
   });
 
-  it("let a document participant resolve but only the author reopen", () => {
+  it("let anyone with comment access resolve and reopen a document thread, as Google Docs does (operator, 2026-11-19)", () => {
     const participant = itemPermissions(
       CommentPolicyKey.NativeDocument,
       flags,
@@ -185,8 +185,9 @@ describe("item permissions", () => {
     });
 
     expect(participant.canResolve).toBe(true);
-    expect(participant.canReopen).toBe(false);
-    expect(bystander.canResolve).toBe(false);
+    expect(participant.canReopen).toBe(true);
+    expect(bystander.canResolve).toBe(true);
+    expect(bystander.canReopen).toBe(true);
   });
 
   it("stay closed when the collection denies the capability", () => {

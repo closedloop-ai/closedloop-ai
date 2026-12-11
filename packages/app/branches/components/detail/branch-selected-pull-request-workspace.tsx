@@ -10,25 +10,30 @@ import {
   AlertDescription,
   AlertTitle,
 } from "@repo/design-system/components/ui/alert";
+import { Button } from "@repo/design-system/components/ui/button";
 import { Skeleton } from "@repo/design-system/components/ui/skeleton";
-import { useEffect } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
+import {
+  useBranchesDataSourceScope,
+  useBranchesQueryContext,
+} from "../../data-source/provider";
+import { branchQueryCacheScope } from "../../hooks/branch-query-keys";
 import { useBranchSelectedPullRequestDetail } from "../../hooks/use-branch-selected-pull-request-detail";
 import { useBranchSelectedPullRequestFiles } from "../../hooks/use-branch-selected-pull-request-files";
 import type { BranchesQueryIdentity } from "../../hooks/use-branches";
 import { useBranchComments } from "../../hooks/use-branches";
-import { BranchCostToMerge } from "../branch-cost-to-merge";
-import { BranchHeadlineCards } from "../branch-headline-cards";
-import { BranchLeadTimeWaterfall } from "../branch-lead-time-waterfall";
-import { BranchPullRequestSelector } from "../branch-pull-request-selector";
+import type { BranchGitHubConnectTarget } from "../branch-shell-view-props";
+import { BRANCHES_RETRY_LABEL } from "../branches-empty-state";
 import { BranchCommentsSignalRefresh } from "./branch-comments-signal-refresh";
-import { BranchDeliveredPanel } from "./branch-delivered-panel";
 import { BranchFilesChangedPanel } from "./branch-files-changed-panel";
-import { BranchPrStatusPanel } from "./branch-pr-status-panel";
+import { BranchLifecycleArtifactLayout } from "./branch-lifecycle-artifact-layout";
 
 export type BranchSelectedPullRequestWorkspaceProps = {
   branchId: string;
   detail: BranchPageDetail;
   getArtifactHref?: (slug: string) => string | null;
+  githubConnect?: BranchGitHubConnectTarget;
+  onRefreshDetails?: () => unknown;
   onSelectionChange?: (
     selection: BranchSelectedPullRequestIdentity | null
   ) => void;
@@ -42,11 +47,12 @@ export type BranchSelectedPullRequestWorkspaceProps = {
   selection?: BranchSelectedPullRequestIdentity | null;
 };
 
-/** One selected-PR SSOT for cards, evidence panels, files, and comments. */
 export function BranchSelectedPullRequestWorkspace({
   branchId,
   detail,
   getArtifactHref,
+  githubConnect,
+  onRefreshDetails,
   onSelectionChange = () => undefined,
   onCommentsContextChange,
   queryIdentity,
@@ -91,6 +97,28 @@ export function BranchSelectedPullRequestWorkspace({
     selection,
     selectedPullRequest
   );
+  const queryContext = useBranchesQueryContext(queryIdentity);
+  const cacheScope = branchQueryCacheScope(queryContext.queryIdentity);
+  const sourceScope = useBranchesDataSourceScope();
+  const refreshOwner = useRef<unknown>(null);
+  useEffect(() => {
+    refreshOwner.current = {
+      branchId,
+      cacheScope,
+      queryClient: queryContext.queryClient,
+      selectedPullRequestKey,
+      sourceScope,
+    };
+    return () => {
+      refreshOwner.current = null;
+    };
+  }, [
+    branchId,
+    cacheScope,
+    queryContext.queryClient,
+    selectedPullRequestKey,
+    sourceScope,
+  ]);
   useEffect(() => {
     onCommentsContextChange?.({
       comments: commentsQuery.data,
@@ -108,6 +136,55 @@ export function BranchSelectedPullRequestWorkspace({
     selectedPullRequestKey,
   ]);
 
+  const settledDetail =
+    selectionError || isSwitching ? null : (selectedDetail ?? null);
+  const lifecycleDetail = settledDetail ?? detail;
+  const layout = (
+    <BranchLifecycleArtifactLayout
+      branch={detail}
+      cycleDetail={settledDetail}
+      detail={lifecycleDetail}
+      filesPanel={
+        <BranchFilesChangedPanel
+          branchId={branchId}
+          detail={lifecycleDetail}
+          filesError={filesQuery.isError}
+          filesLoading={filesQuery.isLoading}
+          filesResponse={filesQuery.data}
+          filesUpdatedAt={filesQuery.dataUpdatedAt}
+          githubConnect={githubConnect}
+          onRefreshDetails={() =>
+            refreshDetailsThenFiles({
+              onRefreshDetails,
+              refetchFiles: () => filesQuery.refetch(),
+              refetchSelectedDetail: selection
+                ? () => selectedDetailQuery.refetch()
+                : null,
+              refreshOwner,
+            })
+          }
+          onRetry={() => filesQuery.refetch()}
+          queryIdentity={queryIdentity}
+        />
+      }
+      getArtifactHref={getArtifactHref}
+      now={Date.now()}
+      onSelectionChange={onSelectionChange}
+      pullRequestGroup={lifecyclePullRequestGroup({
+        isSwitching,
+        selectionError,
+        selectionUnavailable: (
+          <SelectedPullRequestUnavailable
+            onRetry={() => selectedDetailQuery.refetch()}
+            retrying={selectedDetailQuery.isFetching}
+          />
+        ),
+      })}
+      selectedId={selectedId}
+      selectorDisabled={selectedDetailQuery.isFetching}
+    />
+  );
+
   return (
     <>
       <BranchCommentsSignalRefresh
@@ -117,50 +194,13 @@ export function BranchSelectedPullRequestWorkspace({
           commentsEnabled ? commentsQuery.refetch() : Promise.resolve()
         }
       />
-      <BranchPullRequestSelector
-        collection={detail.associatedPullRequests}
-        disabled={selectedDetailQuery.isFetching}
-        onChange={onSelectionChange}
-        selectedId={selectedId}
-      />
-      {isSwitching ? (
-        <div
-          aria-label="Loading selected pull request"
-          className="mt-6 space-y-3"
-          role="status"
-        >
-          <Skeleton className="h-32 w-full" />
-          <Skeleton className="h-24 w-full" />
-          <Skeleton className="h-40 w-full" />
-        </div>
-      ) : null}
-      {selectionError ? (
-        <>
-          <SelectedPullRequestUnavailable />
-          <BranchCostToMerge detail={detail} />
-        </>
-      ) : null}
-      {selectedDetail && !selectionError && !isSwitching ? (
-        <section aria-label={selectedPanelLabel(selectedDetail)}>
-          <BranchHeadlineCards detail={selectedDetail} />
-          <BranchCostToMerge detail={selectedDetail} />
-          <BranchLeadTimeWaterfall detail={selectedDetail} />
-          <BranchDeliveredPanel
-            detail={selectedDetail}
-            getArtifactHref={getArtifactHref}
-          />
-          <BranchPrStatusPanel detail={selectedDetail} />
-          <BranchFilesChangedPanel
-            branchId={branchId}
-            detail={selectedDetail}
-            filesError={filesQuery.isError}
-            filesLoading={filesQuery.isLoading}
-            filesResponse={filesQuery.data}
-            onRetry={() => filesQuery.refetch()}
-            queryIdentity={queryIdentity}
-          />
-        </section>
-      ) : null}
+      <section
+        aria-label={
+          settledDetail ? selectedPanelLabel(settledDetail) : undefined
+        }
+      >
+        {layout}
+      </section>
     </>
   );
 }
@@ -205,14 +245,81 @@ function selectedPanelLabel(detail: BranchPageDetail): string {
     : `Branch and pull request #${number} evidence`;
 }
 
-function SelectedPullRequestUnavailable() {
+function SelectedPullRequestUnavailable({
+  onRetry,
+  retrying,
+}: {
+  onRetry: () => unknown;
+  retrying: boolean;
+}) {
   return (
     <Alert className="mt-5" variant="error">
       <AlertTitle>Pull request details unavailable</AlertTitle>
       <AlertDescription>
         The selected pull request could not be verified. Branch-level values
         remain available.
+        <Button
+          className="mt-2"
+          disabled={retrying}
+          onClick={onRetry}
+          size="sm"
+          type="button"
+          variant="outline"
+        >
+          {BRANCHES_RETRY_LABEL}
+        </Button>
       </AlertDescription>
     </Alert>
   );
+}
+
+function lifecyclePullRequestGroup({
+  isSwitching,
+  selectionError,
+  selectionUnavailable,
+}: {
+  isSwitching: boolean;
+  selectionError: boolean;
+  selectionUnavailable: ReactNode;
+}): ReactNode | undefined {
+  if (isSwitching) {
+    return (
+      <div
+        aria-label="Loading selected pull request"
+        className="mt-6 space-y-3"
+        role="status"
+      >
+        <Skeleton className="h-32 w-full" />
+        <Skeleton className="h-24 w-full" />
+        <Skeleton className="h-40 w-full" />
+      </div>
+    );
+  }
+  return selectionError ? selectionUnavailable : undefined;
+}
+
+async function refreshDetailsThenFiles({
+  onRefreshDetails,
+  refetchFiles,
+  refetchSelectedDetail,
+  refreshOwner,
+}: {
+  onRefreshDetails?: () => unknown;
+  refetchFiles: () => Promise<unknown>;
+  refetchSelectedDetail: (() => Promise<{ isError: boolean }>) | null;
+  refreshOwner: { current: unknown };
+}): Promise<void> {
+  const owner = refreshOwner.current;
+  if (refetchSelectedDetail) {
+    const refreshed = await refetchSelectedDetail();
+    if (refreshed.isError) {
+      return;
+    }
+  } else {
+    await onRefreshDetails?.();
+  }
+  if (owner === null || owner !== refreshOwner.current) {
+    return;
+  }
+  await refetchFiles();
 }

@@ -11,22 +11,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { AppCoreStoryProviders } from "../../../../shared/storybook/decorators";
 import type { FixtureRoute } from "../../../../shared/storybook/fixture-fetch";
 import { createAgentSessionDetailFixture } from "../agent-session-detail-fixtures";
-import { AgentSessionDetailView } from "../agent-session-detail-view";
-
-/**
- * ISS-9884, WEB detail flow — the Sync row tells a paused upload from a retry.
- *
- * `failedTransient` is reached both by an ordinary retryable upload failure and
- * by the desktop lane giving up at its 24h environmental wall clock, and only
- * `transcriptDispositionReason` tells them apart. The fold is unit-tested on its
- * own, but a detail payload that dropped the reason falls back to "Sync failed,
- * retrying" and every isolated test stays green. So the pair is graded here on
- * `AgentSessionDetailView`, the composite both shells mount, with the no-reason
- * retry as the control.
- *
- * Copy is pinned as independent literals, not imported from the module under
- * test, so a copy change that erased the distinction cannot agree with itself.
- */
+import { AgentSessionShellView } from "../agent-session-shell-view";
 
 const SESSION_ID = "session-sync-row-upload-paused-web-1";
 const SYNC_ROW_LABEL = "Sync";
@@ -38,13 +23,11 @@ type SyncCase = {
   reason: TranscriptSkipReason | null;
 };
 
-/** What the cloud serves for a transcript the desktop lane gave up on. */
 const PAUSED: SyncCase = {
   availability: TranscriptAvailability.PermanentlyUnavailable,
   reason: TranscriptSkipReason.EnvironmentUnavailable,
 };
 
-/** An ordinary retryable upload failure: same disposition, no reason. */
 const RETRYING: SyncCase = {
   availability: TranscriptAvailability.UploadFailed,
   reason: null,
@@ -82,7 +65,6 @@ function session(input: SyncCase): AgentSessionDetail {
   });
 }
 
-/** Mounts what `apps/app` mounts, then opens the Properties pane. */
 async function renderWebDetail(input: SyncCase): Promise<void> {
   vi.stubGlobal(
     "fetch",
@@ -97,14 +79,14 @@ async function renderWebDetail(input: SyncCase): Promise<void> {
   };
   render(
     <AppCoreStoryProviders apiRoutes={[transcriptRoute]}>
-      <AgentSessionDetailView
+      <AgentSessionShellView
         backHref="/sessions"
         isLoading={false}
         session={session(input)}
       />
     </AppCoreStoryProviders>
   );
-  await userEvent.click(screen.getByRole("button", { name: "Properties" }));
+  await userEvent.click(screen.getByRole("tab", { name: "Details" }));
 }
 
 afterEach(() => {

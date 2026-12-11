@@ -1,13 +1,3 @@
-/**
- * @file parse-cursor.handlers.test.ts
- * Per-handler branch coverage for parseCursorTranscript — tool-result, token-count,
- * error, buildCursorSession, and reasoning/implicit-else paths.
- * Each section drives parseCursorTranscript with synthetic inline JSONL lines that
- * exercise one specific uncovered branch, paired with an opposite/control case so
- * falsifiability is guaranteed.
- *
- * Constraint: types: [] in tsconfig — no Buffer, process, or node:* imports.
- */
 import { describe, expect, it } from "vitest";
 import { parseCursorTranscript } from "./parse-cursor";
 
@@ -17,8 +7,6 @@ const TS1 = "2026-07-11T09:00:01.000Z";
 function line(obj: unknown): string {
   return JSON.stringify(obj);
 }
-
-// ── resolveToolResultOutput: three-way cascade ───────────────────────────────
 
 describe("resolveToolResultOutput: output field cascade", () => {
   it("string output is used directly (Branch 37[0])", async () => {
@@ -78,8 +66,6 @@ describe("resolveToolResultOutput: output field cascade", () => {
   });
 });
 
-// ── handleToolResult: error content and no-lastTool paths ────────────────────
-
 describe("handleToolResult: error content and lastTool guard", () => {
   it("error with string output uses output.slice (Branch 40[0])", async () => {
     const lines = [
@@ -98,7 +84,6 @@ describe("handleToolResult: error content and lastTool guard", () => {
   });
 
   it("error with non-string output + error field: uses JSON.stringify(error) (Branch 40[1], 41[0])", async () => {
-    // output is not a string; error field is truthy → JSON.stringify(error) used
     const lines = [
       line({ type: "tool_call", timestamp: TS0, payload: { name: "Y" } }),
       line({
@@ -116,7 +101,6 @@ describe("handleToolResult: error content and lastTool guard", () => {
   });
 
   it("error with non-string output obj and no error field: JSON.stringify(output) (Branch 41[1])", async () => {
-    // is_error: true; output is object (not string); error is absent → JSON.stringify(output)
     const lines = [
       line({ type: "tool_call", timestamp: TS0, payload: { name: "Z" } }),
       line({
@@ -134,7 +118,6 @@ describe("handleToolResult: error content and lastTool guard", () => {
   });
 
   it("error with neither output nor error falls back to JSON.stringify(payload) (Branch 41[2])", async () => {
-    // is_error: true; output and error absent → JSON.stringify(payload)
     const lines = [
       line({ type: "tool_call", timestamp: TS0, payload: { name: "W" } }),
       line({
@@ -146,14 +129,12 @@ describe("handleToolResult: error content and lastTool guard", () => {
     const session = await parseCursorTranscript(lines, {
       sessionId: "err-payload",
     });
-    // content is JSON.stringify({is_error:true}).slice(0,500)
     expect(session?.toolResultErrors[0]?.content).toBe(
       JSON.stringify({ is_error: true })
     );
   });
 
   it("tool_result without preceding tool_call: no output attached (Branch 42[1], 43[1])", async () => {
-    // toolUses is empty → lastTool is null → the if(lastTool) body is skipped
     const lines = [
       line({ type: "session_meta", timestamp: TS0, payload: { cwd: "/p" } }),
       line({
@@ -165,9 +146,7 @@ describe("handleToolResult: error content and lastTool guard", () => {
     const session = await parseCursorTranscript(lines, {
       sessionId: "orphan-result",
     });
-    // No tool use was created, no output attached anywhere
     expect(session?.toolUses).toHaveLength(0);
-    // No error either (not an error result)
     expect(session?.toolResultErrors).toHaveLength(0);
   });
 
@@ -183,9 +162,7 @@ describe("handleToolResult: error content and lastTool guard", () => {
     const session = await parseCursorTranscript(lines, {
       sessionId: "orphan-err",
     });
-    // Error was recorded in toolResultErrors
     expect(session?.toolResultErrors).toHaveLength(1);
-    // But no toolUse exists to attach isError to
     expect(session?.toolUses).toHaveLength(0);
   });
 
@@ -265,8 +242,6 @@ describe("handleToolResult: error content and lastTool guard", () => {
   });
 });
 
-// ── handleTokenCount: usage alias chain and timestamp fallbacks ───────────────
-
 describe("handleTokenCount: usage aliases and timestamp fallbacks", () => {
   it("reads from payload.usage (control)", async () => {
     const lines = [
@@ -297,7 +272,6 @@ describe("handleTokenCount: usage aliases and timestamp fallbacks", () => {
   });
 
   it("reads token fields directly from payload when usage and token_count absent (Branch 45[2])", async () => {
-    // asRecord(payload.usage ?? payload.token_count ?? payload) → payload itself
     const lines = [
       line({
         type: "usage",
@@ -326,13 +300,11 @@ describe("handleTokenCount: usage aliases and timestamp fallbacks", () => {
     const session = await parseCursorTranscript(lines, {
       sessionId: "tc-model",
     });
-    // model was set by token_count
     expect(session?.model).toBe("gpt-4");
     expect(session?.tokensByModel?.["gpt-4"]?.input).toBe(10);
   });
 
   it("tokenTs uses lastTimestamp when iso is null (Branch 47[1])", async () => {
-    // Give an earlier record to set lastTimestamp, then a token_count without timestamp
     const lines = [
       line({ type: "session_meta", timestamp: TS0, payload: { cwd: "/p" } }),
       line({
@@ -348,14 +320,11 @@ describe("handleTokenCount: usage aliases and timestamp fallbacks", () => {
     const session = await parseCursorTranscript(lines, {
       sessionId: "tc-lastts",
     });
-    // tokenSeries should have a record using TS1 (lastTimestamp at that point)
     expect(session?.tokenSeries).toHaveLength(1);
     expect(session?.tokenSeries[0]?.timestamp).toBe(TS1);
   });
 
   it("tokenTs uses firstTimestamp when iso and lastTimestamp are both null (Branch 47[2])", async () => {
-    // session_meta sets first/last; token_count has no timestamp so iso=null,
-    // so tokenTs = lastTimestamp = TS0.
     const lines = [
       line({ type: "session_meta", timestamp: TS0, payload: { cwd: "/p" } }),
       JSON.stringify({
@@ -367,13 +336,10 @@ describe("handleTokenCount: usage aliases and timestamp fallbacks", () => {
       sessionId: "tc-firstts",
     });
     expect(session?.tokenSeries).toHaveLength(1);
-    // lastTimestamp = TS0 (only timestamp seen before token_count line)
     expect(session?.tokenSeries[0]?.timestamp).toBe(TS0);
   });
 
   it("no tokenSeries record when tokenTs is null (Branch 48[1])", async () => {
-    // The ONLY line is a token_count with no timestamp → firstTimestamp never set
-    // → tokenTs is null → tokenSeries push is skipped
     const lines = [
       JSON.stringify({
         type: "token_count",
@@ -383,7 +349,6 @@ describe("handleTokenCount: usage aliases and timestamp fallbacks", () => {
     const session = await parseCursorTranscript(lines, {
       sessionId: "tc-nots",
     });
-    // No timestamp ever → parseCursorTranscript returns null (firstTimestamp null)
     expect(session).toBeNull();
   });
 
@@ -407,7 +372,6 @@ describe("handleTokenCount: usage aliases and timestamp fallbacks", () => {
   });
 
   it("tokenSeries model falls to acc.model when currentTurnModel null (Branch 49[1])", async () => {
-    // session_meta sets model; no turn_context → currentTurnModel stays null
     const lines = [
       line({
         type: "session_meta",
@@ -427,7 +391,6 @@ describe("handleTokenCount: usage aliases and timestamp fallbacks", () => {
   });
 
   it("tokenSeries model uses 'cursor-default' when both are null (Branch 49[2])", async () => {
-    // No session_meta model, no turn_context → both null → "cursor-default"
     const lines = [
       line({
         type: "token_count",
@@ -471,15 +434,11 @@ describe("handleTokenCount: usage aliases and timestamp fallbacks", () => {
     const session = await parseCursorTranscript(lines, {
       sessionId: "tc-lastwin",
     });
-    // Second value overwrites first → 50, not 150
     expect(session?.tokensByModel?.["cursor-default"]?.input).toBe(50);
     expect(session?.tokensByModel?.["cursor-default"]?.output).toBe(20);
-    // But tokenSeries has one record per event
     expect(session?.tokenSeries).toHaveLength(2);
   });
 });
-
-// ── handleError: message field fallbacks ──────────────────────────────────────
 
 describe("handleError: message fallbacks", () => {
   it("uses string message when truthy (Branch 50[0])", async () => {
@@ -498,7 +457,6 @@ describe("handleError: message fallbacks", () => {
   });
 
   it("falls to error field when message is empty string (Branch 50[1])", async () => {
-    // typeof "" === "string" but "" is falsy → && short-circuits → falls to asStringOrNull(error)
     const lines = [
       line({
         type: "error",
@@ -513,7 +471,6 @@ describe("handleError: message fallbacks", () => {
   });
 
   it("falls to error field when message is not a string (Branch 50[1], 50[2])", async () => {
-    // message is a number (not string) → typeof check fails → falls to error field
     const lines = [
       line({
         type: "api_error",
@@ -559,8 +516,6 @@ describe("handleError: message fallbacks", () => {
   });
 });
 
-// ── buildCursorSession: tokensByModel guard and model fallback ─────────────────
-
 describe("buildCursorSession: tokensByModel", () => {
   it("tokensByModel is empty when no token events occurred", async () => {
     const lines = [
@@ -577,7 +532,6 @@ describe("buildCursorSession: tokensByModel", () => {
   });
 
   it("tokensByModel key is 'cursor-default' when model was never set (Branch 65[1])", async () => {
-    // No session_meta model, no turn_context → model stays null → key = "cursor-default"
     const lines = [
       line({
         type: "token_count",
@@ -612,12 +566,6 @@ describe("buildCursorSession: tokensByModel", () => {
     expect(session?.tokensByModel?.["gpt-5-codex"]?.input).toBe(20);
   });
 
-  /**
-   * ISS-8565: the cursor fold built `tokensByModel` on a plain `{}`, so a
-   * transcript whose `turn_context` named the model `__proto__` lost its ENTIRE
-   * token aggregate — 1500 tokens vanished with no throw and no log, which is
-   * why "does not throw" would be the false green here.
-   */
   it("keeps a __proto__ model as a visible own key (ISS-8565)", async () => {
     const lines = [
       line({
@@ -644,7 +592,6 @@ describe("buildCursorSession: tokensByModel", () => {
     expect(Object.getPrototypeOf(tokensByModel)).toBe(Object.prototype);
   });
 
-  /** ISS-8565: a valid model must still fold byte-identically, key order included. */
   it("folds an ordinary model byte-identically (ISS-8565)", async () => {
     const lines = [
       line({
@@ -683,8 +630,6 @@ describe("buildCursorSession: tokensByModel", () => {
   });
 });
 
-// ── Reasoning aliases ─────────────────────────────────────────────────────────
-
 describe("reasoning and thinking aliases", () => {
   it("thinking and agent_reasoning aliases increment thinkingBlockCount", async () => {
     const lines = [
@@ -698,12 +643,8 @@ describe("reasoning and thinking aliases", () => {
   });
 });
 
-// ── Remaining implicit-else paths ─────────────────────────────────────────────
-
 describe("handleAssistantMessage: iso absent (implicit-else of if(iso))", () => {
   it("assistant_message with no timestamp skips messageTimestamps push (Branch 26[1] candidate)", async () => {
-    // handleAssistantMessage has if (iso) { acc.messageTimestamps.push(iso) }
-    // When iso is null the push is skipped; this exercises that implicit-else path.
     const lines = [
       line({ type: "session_meta", timestamp: TS0, payload: { cwd: "/p" } }),
       JSON.stringify({
@@ -715,14 +656,12 @@ describe("handleAssistantMessage: iso absent (implicit-else of if(iso))", () => 
       sessionId: "am-no-ts",
     });
     expect(session?.assistantMessages).toBe(1);
-    // messageTimestamps only holds ISO strings from assistant_message events that had timestamps
     expect(session?.messageTimestamps).toHaveLength(0);
   });
 });
 
 describe("handleToolCall: iso absent uses firstTimestamp (Branch 32[1] candidate)", () => {
   it("tool_call without timestamp falls back to firstTimestamp for the timestamp field", async () => {
-    // iso || acc.firstTimestamp: iso is null → evaluate acc.firstTimestamp
     const lines = [
       line({ type: "session_meta", timestamp: TS0, payload: { cwd: "/p" } }),
       JSON.stringify({ type: "tool_call", payload: { name: "NoTs" } }),
@@ -731,15 +670,12 @@ describe("handleToolCall: iso absent uses firstTimestamp (Branch 32[1] candidate
       sessionId: "tc-no-ts",
     });
     expect(session?.toolUses[0]?.name).toBe("NoTs");
-    // timestamp falls back to firstTimestamp = TS0
     expect(session?.toolUses[0]?.timestamp).toBe(TS0);
   });
 });
 
 describe("handleSessionMeta: gitBranch null with non-object git and no git_branch (Branch 17[1] candidate)", () => {
   it("null git field and no git_branch leaves gitBranch null", async () => {
-    // payload.git = null: typeof null === "object" is true, but null is falsy → && short-circuits
-    // Falls to else-if: payload.git_branch is undefined → false → branch 17[1]
     const lines = [
       line({
         type: "session_meta",
@@ -756,14 +692,12 @@ describe("handleSessionMeta: gitBranch null with non-object git and no git_branc
 
 describe("handleTurnContext: if(payload.model) false path (Branch 17[1] other candidate)", () => {
   it("turn_context with no model field skips model update (Branch 17[1])", async () => {
-    // if (payload.model) false → model stays from acc (or null)
     const lines = [
       line({
         type: "session_meta",
         timestamp: TS0,
         payload: { cwd: "/p", model: "orig" },
       }),
-      // turn_context with ONLY cwd, no model field
       line({
         type: "turn_context",
         timestamp: TS1,
@@ -773,9 +707,7 @@ describe("handleTurnContext: if(payload.model) false path (Branch 17[1] other ca
     const session = await parseCursorTranscript(lines, {
       sessionId: "tc-no-model",
     });
-    // model was NOT overridden by turn_context (payload.model was absent)
     expect(session?.model).toBe("orig");
-    // cwd was already set by session_meta, so turn_context cwd is ignored
     expect(session?.cwd).toBe("/p");
   });
 });

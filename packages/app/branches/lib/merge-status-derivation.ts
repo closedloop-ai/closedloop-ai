@@ -1,14 +1,3 @@
-/**
- * Pure derivations for the branch PR status panel. No React, no fetch — the
- * single place that decides the lifecycle-badge text/tone so consumers never
- * fabricate values.
- *
- * PLN-1535 M5.3 removed the live `/pr/reviews` overlay that used to REFINE this
- * badge to "Approved"/"Changes requested". The badge is now derived purely from
- * the cloud-projected `status`/`prState`; a review decision the projection has
- * not recorded reads as the persisted lifecycle state rather than being guessed.
- */
-
 import type { BranchPrState, BranchStatus } from "@repo/api/src/types/branch";
 import { BranchStatus as BranchStatusEnum } from "@repo/api/src/types/branch";
 import { GitHubPRState } from "@repo/api/src/types/github";
@@ -20,7 +9,6 @@ export const LifecycleTone = {
   Draft: "draft",
   Blocked: "blocked",
   Closed: "closed",
-  /** Not connected AND no persisted state to fall back to. */
   Gated: "gated",
 } as const;
 export type LifecycleTone = (typeof LifecycleTone)[keyof typeof LifecycleTone];
@@ -55,10 +43,6 @@ function persistedBadge(persisted: {
   return { label: "Status unavailable", tone: LifecycleTone.Gated };
 }
 
-/**
- * Derive the lifecycle badge from the projected `status`/`prState`. Returns the
- * `gated` tone only when there is no projected state to read.
- */
 export function deriveLifecycleBadge(input: {
   persisted: { prState: BranchPrState | null; status: BranchStatus | null };
 }): LifecycleBadge {

@@ -1,25 +1,3 @@
-/**
- * ISS-9465 — the four post-commit emitters, driven DIRECTLY.
- *
- * The route suites reach these through a service mock that reports an empty
- * change set, so every one of them returns at its `length === 0` guard and no
- * emission is ever executed: deleting an `emit*SideEffects` call leaves those
- * suites green. These cases execute the emission instead, so the audit action,
- * the object type, the transaction stamp and the real-transition filter are
- * each pinned by an assertion that fails when the behaviour changes.
- *
- * PER-EMITTER and, inside `bulk-assign`, PER-ARM. Ruling 6 is a per-route
- * contract and ruling 3 a per-table one; a fixture covering one emitter cannot
- * tell a per-route implementation from one that stamps a single global id, and
- * a fixture covering one arm of `bulk-assign` cannot tell the project arm's
- * action from the owner arm's.
- *
- * Every action and object-type value is a LITERAL, never imported from the
- * const it guards: these strings are hashed into an append-only chain, so a
- * fixture built from the same constant the production path reads agrees with
- * any mistake in it.
- */
-
 import { ArtifactStatusEditSurface } from "@repo/api/src/types/artifact-status-contract";
 import { Priority } from "@repo/api/src/types/common";
 import { IssueStatus } from "@repo/api/src/types/document";
@@ -29,13 +7,24 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   dispatchAuditEvents: vi.fn(),
   captureBatchProjectChange: vi.fn(),
-  captureBatchSessionOwnerAssignment: vi.fn(),
   captureBatchTagApplied: vi.fn(),
   captureBatchTagRemoved: vi.fn(),
   captureBatchStatusChange: vi.fn(),
   captureBatchPriorityChange: vi.fn(),
   captureFieldEditAnalytics: vi.fn(),
   unblockDependents: vi.fn(),
+  enqueueIssueMirrors: vi.fn(),
+  scheduleGitHubIssueSync: vi.fn(),
+}));
+
+vi.mock("@/app/integrations/github/issue-sync/issue-mutation-service", () => ({
+  githubIssueMutationService: {
+    enqueueMany: (...args: unknown[]) => mocks.enqueueIssueMirrors(...args),
+  },
+}));
+vi.mock("@/app/integrations/github/issue-sync/schedule", () => ({
+  scheduleGitHubIssueSync: (...args: unknown[]) =>
+    mocks.scheduleGitHubIssueSync(...args),
 }));
 
 vi.mock("@/app/audit/audit-emit-service", () => ({
@@ -46,8 +35,6 @@ vi.mock("@/app/audit/audit-emit-service", () => ({
 vi.mock("@/lib/artifact-activity-capture", () => ({
   captureBatchProjectChange: (...args: unknown[]) =>
     mocks.captureBatchProjectChange(...args),
-  captureBatchSessionOwnerAssignment: (...args: unknown[]) =>
-    mocks.captureBatchSessionOwnerAssignment(...args),
   captureBatchTagApplied: (...args: unknown[]) =>
     mocks.captureBatchTagApplied(...args),
   captureBatchTagRemoved: (...args: unknown[]) =>
@@ -61,9 +48,6 @@ vi.mock("@/lib/artifact-field-edit-analytics", () => ({
   captureArtifactFieldEditAnalytics: (...args: unknown[]) =>
     mocks.captureFieldEditAnalytics(...args),
 }));
-vi.mock("@/app/search/search-index-service", () => ({
-  searchIndexService: { updateAssigneeManyAfterCommit: vi.fn() },
-}));
 vi.mock("@/app/documents/blocked-dependent-unblock-service", () => ({
   blockedDependentUnblockService: {
     resolveBlocksForChangedArtifacts: (...args: unknown[]) =>
@@ -75,7 +59,6 @@ import {
   captureBulkAssignActivity,
   emitBulkAssignSideEffects,
 } from "@/app/agent-sessions/bulk-assign-side-effects";
-import { AgentSessionBulkAssignField } from "@/app/agent-sessions/write-contract";
 import { dispatchSingleArtifactMutationAudits } from "@/app/audit/single-artifact-mutation-audit";
 import {
   captureBatchPriorityActivity,
@@ -94,11 +77,6 @@ import {
   emitBatchMoveSideEffects,
 } from "@/lib/batch-move-side-effects";
 
-/**
- * The mutation's transaction client (ISS-10993). Opaque — the store is mocked,
- * so nothing calls a method on it; what the receipt assertions pin is that the
- * client the caller owns is what reaches the capture.
- */
 const TX = { __brand: "tx" } as unknown as TransactionClient;
 
 const USER = { id: "user-1", organizationId: "org-1" };
@@ -114,7 +92,6 @@ const AGENT_SESSION_ASSIGNED = "agent_session.assigned";
 const DOCUMENT_PRIORITY_CHANGED = "document.priority_changed";
 const DOCUMENT_STATUS_CHANGED = "document.status_changed";
 const ARTIFACT_OBJECT = "artifact";
-const AGENT_SESSION_OBJECT = "agent_session";
 const DOCUMENT_OBJECT = "document";
 
 type Emission = {
@@ -154,8 +131,6 @@ describe("emitBatchMoveSideEffects", () => {
   });
 
   it("drops a row already in the target project from BOTH halves", () => {
-    // The audit-side filter has no coverage of its own; without it the ledger
-    // gains a permanent entry for a row that never moved.
     emitBatchMoveSideEffects({
       user: USER,
       authMethod: AUTH,
@@ -168,9 +143,6 @@ describe("emitBatchMoveSideEffects", () => {
 
     expect(emitted().map((event) => event.objectId)).toEqual([ROW_B]);
 
-    // The receipt half now commits with the move, so it is driven through its
-    // own entry point — with the SAME input, which is what makes "BOTH halves"
-    // still mean one set of rows.
     captureBatchMoveActivity(TX, {
       user: USER,
       authMethod: AUTH,
@@ -217,11 +189,10 @@ describe("emitBatchMoveSideEffects", () => {
 });
 
 describe("emitBulkAssignSideEffects", () => {
-  it("audits the PROJECT arm as a project change, like every other move", () => {
+  it("audits a bulk assign as a project change, like every other move", () => {
     emitBulkAssignSideEffects({
       user: USER,
       authMethod: AUTH,
-      field: AgentSessionBulkAssignField.Project,
       changes: [{ artifactId: ROW_A, before: "proj-1", after: "proj-2" }],
       transactionId: TXN,
     });
@@ -234,58 +205,23 @@ describe("emitBulkAssignSideEffects", () => {
     captureBulkAssignActivity(TX, {
       user: USER,
       authMethod: AUTH,
-      field: AgentSessionBulkAssignField.Project,
       changes: [{ artifactId: ROW_A, before: "proj-1", after: "proj-2" }],
       transactionId: TXN,
     });
     expect(mocks.captureBatchProjectChange).toHaveBeenCalledWith(
       expect.objectContaining({ tx: TX, transactionId: TXN })
     );
-    expect(mocks.captureBatchSessionOwnerAssignment).not.toHaveBeenCalled();
-  });
-
-  it("audits the OWNER arm as a session assignment", () => {
-    emitBulkAssignSideEffects({
-      user: USER,
-      authMethod: AUTH,
-      field: AgentSessionBulkAssignField.Owner,
-      changes: [{ artifactId: ROW_A, before: null, after: "user-9" }],
-      transactionId: TXN,
-    });
-
-    expect(emitted()[0]).toMatchObject({
-      action: AGENT_SESSION_ASSIGNED,
-      objectType: AGENT_SESSION_OBJECT,
-      detail: { from: null, to: "user-9", transactionId: TXN },
-    });
-    captureBulkAssignActivity(TX, {
-      user: USER,
-      authMethod: AUTH,
-      field: AgentSessionBulkAssignField.Owner,
-      changes: [{ artifactId: ROW_A, before: null, after: "user-9" }],
-      transactionId: TXN,
-    });
-    expect(mocks.captureBatchSessionOwnerAssignment).toHaveBeenCalledWith({
-      tx: TX,
-      organizationId: USER.organizationId,
-      actor: { userId: USER.id, authMethod: AUTH },
-      changes: [{ artifactId: ROW_A, before: null, after: "user-9" }],
-      transactionId: TXN,
-    });
-    expect(mocks.captureBatchProjectChange).not.toHaveBeenCalled();
   });
 
   it("writes nothing when every requested session already held the target", () => {
     emitBulkAssignSideEffects({
       user: USER,
       authMethod: AUTH,
-      field: AgentSessionBulkAssignField.Owner,
-      changes: [{ artifactId: ROW_A, before: "user-9", after: "user-9" }],
+      changes: [{ artifactId: ROW_A, before: "proj-2", after: "proj-2" }],
       transactionId: TXN,
     });
 
     expect(mocks.dispatchAuditEvents).not.toHaveBeenCalled();
-    expect(mocks.captureBatchSessionOwnerAssignment).not.toHaveBeenCalled();
   });
 });
 
@@ -333,9 +269,6 @@ describe("emitBatchPrioritySideEffects", () => {
 
 describe("emitBatchStatusSideEffects — ruling 3", () => {
   it("stamps the transaction id and no longer carries the `batch` flag", async () => {
-    // Ruling 3 REPLACED `batch: true` with the transaction id. Without this
-    // case, re-adding the boolean — two overlapping signals in an append-only
-    // hash-chained table that can never be reconciled — is green everywhere.
     await emitBatchStatusSideEffects({
       user: USER,
       authMethod: AUTH,
@@ -365,14 +298,9 @@ describe("emitBatchStatusSideEffects — ruling 3", () => {
 
 describe("one action, one detail shape", () => {
   it("bulk-assign's PROJECT arm writes the move emitter's detail, key for key", () => {
-    // Both emitters write `artifact.project_changed`, so an operator querying
-    // that one action must get one row shape back whichever route produced it.
-    // `field` used to ride only on the bulk-assign side, permanently, in a
-    // hash-chained table where a shape cannot be corrected later.
     emitBulkAssignSideEffects({
       user: USER,
       authMethod: AUTH,
-      field: AgentSessionBulkAssignField.Project,
       changes: [{ artifactId: ROW_A, before: "proj-1", after: "proj-2" }],
       transactionId: TXN,
     });
@@ -586,7 +514,7 @@ describe("ISS-10681 AC-006 and AC-007 single and bulk audit parity", () => {
     ]);
   });
 
-  it("pins assignment action, object, and detail independently for both producers", () => {
+  it("pins the session assignment action, object, and detail on the single-artifact dispatcher", () => {
     dispatchSingleArtifactMutationAudits({
       organizationId: USER.organizationId,
       userId: USER.id,
@@ -608,26 +536,6 @@ describe("ISS-10681 AC-006 and AC-007 single and bulk audit parity", () => {
         objectType: "agent_session",
         objectId: ROW_A,
         detail: { from: null, to: "user-9" },
-      },
-    ]);
-
-    mocks.dispatchAuditEvents.mockClear();
-    emitBulkAssignSideEffects({
-      user: USER,
-      authMethod: AUTH,
-      field: AgentSessionBulkAssignField.Owner,
-      changes: [{ artifactId: ROW_A, before: null, after: "user-9" }],
-      transactionId: TXN,
-    });
-
-    expect(emitted()).toEqual([
-      {
-        organizationId: "org-1",
-        actor: { actorType: "user", actorId: "user-1" },
-        action: "agent_session.assigned",
-        objectType: "agent_session",
-        objectId: ROW_A,
-        detail: { from: null, to: "user-9", transactionId: TXN },
       },
     ]);
   });
@@ -728,14 +636,6 @@ describe("ISS-10681 AC-006 and AC-007 single and bulk audit parity", () => {
 });
 
 describe("a failed ledger dispatch never rethrows into a committed batch", () => {
-  // A throwing `dispatchAuditEvents` stands in for the one synchronous failure
-  // these paths have after the batch committed: `waitUntil` rejecting at the
-  // request-context boundary. The emitter must not rethrow — that would 500 a
-  // committed batch and let the client's retry reapply the mutation.
-  //
-  // ISS-10993 removed the other half these cases used to pin: the activity
-  // receipt is no longer emitted here at all, so it cannot be skipped by this
-  // failure. Its own coverage is the `capture*Activity` describe below.
   beforeEach(() => {
     mocks.dispatchAuditEvents.mockImplementation(() => {
       throw new Error("waitUntil rejected");
@@ -760,8 +660,7 @@ describe("a failed ledger dispatch never rethrows into a committed batch", () =>
       emitBulkAssignSideEffects({
         user: USER,
         authMethod: AUTH,
-        field: AgentSessionBulkAssignField.Owner,
-        changes: [{ artifactId: ROW_A, before: null, after: "user-9" }],
+        changes: [{ artifactId: ROW_A, before: "proj-1", after: "proj-2" }],
         transactionId: TXN,
       })
     ).not.toThrow();
@@ -814,20 +713,12 @@ describe("a failed ledger dispatch never rethrows into a committed batch", () =>
         transactionId: TXN,
       })
     ).resolves.toBeUndefined();
-    // The dependent-unblock sweep runs last; a rethrow from the dispatch above
-    // would have skipped it.
     expect(mocks.unblockDependents).toHaveBeenCalled();
     expect(mocks.dispatchAuditEvents).toHaveBeenCalledTimes(1);
     expect(mocks.captureFieldEditAnalytics).toHaveBeenCalledTimes(1);
   });
 });
 
-/**
- * ISS-10993 — the receipt half, at its new owner. Each of these runs inside the
- * mutation's transaction and REJECTS on failure, so the write rolls back with
- * it. The emitters above can no longer skip a receipt, because they no longer
- * write one.
- */
 describe("capture*Activity writes its receipt on the caller's transaction", () => {
   it("captureBatchStatusActivity", async () => {
     await captureBatchStatusActivity(TX, {
@@ -846,6 +737,11 @@ describe("capture*Activity writes its receipt on the caller's transaction", () =
       transactionId: TXN,
     });
 
+    expect(mocks.enqueueIssueMirrors).toHaveBeenCalledWith(
+      USER.organizationId,
+      [ROW_A],
+      USER.id
+    );
     expect(mocks.captureBatchStatusChange).toHaveBeenCalledWith({
       tx: TX,
       organizationId: USER.organizationId,

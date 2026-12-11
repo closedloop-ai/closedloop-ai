@@ -1,30 +1,23 @@
-import { ArtifactStatusVocabulary } from "@repo/api/src/types/artifact-status-contract";
 import { BranchDataState } from "@repo/api/src/types/branch";
-import { BranchesListRolloutDecisionReason } from "@repo/api/src/types/branches-list-rollout";
-import {
-  GridviewRolloutDecisionOutcome,
-  SharedAnalyticsComponent,
-  Surface,
-  SurfaceAnalyticsEvent,
-} from "@repo/api/src/types/surface-analytics";
-import { artifactStatusFullLabel } from "@repo/app/shared/components/artifact-status/artifact-status-presentation";
+import { Surface } from "@repo/api/src/types/surface-analytics";
+import { BRANCHES_LIST_LOADING_LABEL } from "@repo/app/branches/lib/branches-list-loading-labels";
+import { moveToProjectBulkCommand } from "@repo/app/shared/bulk-actions/move-to-project-presentation";
 import { FeatureFlagAdapterProvider } from "@repo/app/shared/feature-flags/provider";
 import { createStaticFeatureFlagAdapter } from "@repo/app/shared/feature-flags/static-feature-flag-adapter";
-import { artifactStatusView } from "@repo/app/shared/lib/artifact-status-adapter";
-import {
-  BRANCHES_COLUMN_REGISTRY_FEATURE_FLAG_KEY,
-  BRANCHES_PINNED_NAME_COLUMN_FEATURE_FLAG_KEY,
-  GRID_TABLE_V2_NUMBER_CELL_ALIGN_FEATURE_FLAG_KEY,
-  GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY,
-} from "@repo/app/shared/lib/feature-flags";
+import { MATCHING_TOTAL_CAPTION } from "@repo/app/shared/lib/matching-total";
 import { ROW_ACTIONS_COLUMN_ID } from "@repo/design-system/components/ui/grid-table";
 import { TableBulkActionUndo } from "@repo/design-system/components/ui/table-bulk-actions";
+import {
+  EMPTY_TABLE_GROUPING,
+  TableGroupOrder,
+} from "@repo/design-system/components/ui/table-toolbar-model";
 import { GridInteractionState } from "@repo/design-system/lib/grid-interaction-contract";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SurfaceAnalyticsProvider } from "../../../shared/observability/surface-analytics-context";
-import { type BranchRow, branchStatusEvidence } from "../../lib/branch-row";
+import { type BranchRow, DEFAULT_BRANCH_FILTERS } from "../../lib/branch-row";
+import { BRANCHES_HEADLINE_CARD_LABEL } from "../../lib/branches-summary-card-ids";
 import { BranchesListSurfaceV2 } from "../branches-list-surface-v2";
 import { BRANCH_ROW_A, BRANCH_ROW_B } from "./branches-list-rows.fixtures";
 import { branchesListSurfaceV2SummaryPropsFixture } from "./branches-list-surface-v2-props.fixtures";
@@ -32,27 +25,10 @@ import { branchesToolbarPropsFixture } from "./branches-toolbar-props.fixtures";
 
 const RE_OWNER_HEADER = /owner/i;
 const RE_NAME_HEADER = /name/i;
-/**
- * A column id a stored view can still carry and this build no longer declares.
- * Written out rather than imported: a fixture built from the live column set
- * could not name one, since every id it holds IS declared.
- */
 const RETIRED_COLUMN_ID = "commentCount";
-/** The grid's own id for the fixed lead identity track, which is not a data column. */
 const LEADING_COLUMN_ID = "__leading__";
-/**
- * What `GridTableV2` adds when a column resolves to an END alignment. Written
- * out rather than imported: importing the class the grid applies would police
- * nothing, because both arms would then agree by construction.
- */
-const JUSTIFY_END_CLASS = "justify-end";
-/**
- * A class that sits on a CHILD of the `changes` data cell, never on the cell
- * itself — so an assertion finding it proves the collector descends, which is
- * the only reason it can see an `ml-auto` a value primitive puts on its own
- * node. Written out for the same reason {@link JUSTIFY_END_CLASS} is.
- */
-const DESCENDANT_VALUE_CLASS = "tabular-nums";
+const _JUSTIFY_END_CLASS = "justify-end";
+const _DESCENDANT_VALUE_CLASS = "tabular-nums";
 const BRANCH_DATA_COLUMN_IDS = [
   "owner",
   "priority",
@@ -84,6 +60,66 @@ const BULK_ACTIONS = [
 ];
 
 describe("BranchesListSurfaceV2", () => {
+  it("renders flat continuation loading on the Branches grid's own tracks", () => {
+    renderSurface({
+      visibleColumns: new Set(["owner", "status"]),
+      continuation: {
+        batchColumns: [],
+        hasData: true,
+        hasMore: true,
+        isError: false,
+        isFetching: true,
+        isFetchingNextPage: true,
+        isLoading: false,
+        loadedVersion: 1,
+        loadingLabel: BRANCHES_LIST_LOADING_LABEL,
+        loadMore: () => undefined,
+        queryIdentity: ["branches"],
+        refetch: () => undefined,
+        restoreKey: null,
+        rows: [ROW_A, ROW_B],
+        total: 3,
+      },
+    });
+
+    const grid = screen.getByRole("grid");
+    const label = screen.getByText(BRANCHES_LIST_LOADING_LABEL);
+    expect(grid).toContainElement(label);
+    const loadingRow = grid.querySelector<HTMLElement>(
+      "[data-paged-list-loading-row]"
+    );
+    const dataRow = grid.querySelector<HTMLElement>(
+      `[data-grid-row-id="${ROW_A.id}"]`
+    );
+    expect(dataRow?.style.gridTemplateColumns).toBeTruthy();
+    expect(loadingRow?.style.gridTemplateColumns).toBe(
+      dataRow?.style.gridTemplateColumns
+    );
+    expect(loadingRow?.children).toHaveLength(3);
+  });
+
+  it.each([
+    [3, "3 comments"],
+    [0, "No comments"],
+    [null, "comments unavailable"],
+  ] as const)(
+    "renders Comments distinctly for %s (ISS-12661)",
+    (count, label) => {
+      const { container } = renderSurface({
+        items: [{ ...ROW_A, commentCount: count }],
+        visibleColumns: new Set(["comments"]),
+      });
+      expect(
+        screen.getByRole("columnheader", { name: "Comments" })
+      ).toBeVisible();
+      const cell = container.querySelector(
+        '[data-column-id="comments"][role="gridcell"]'
+      );
+      expect(cell).not.toBeNull();
+      expect(within(cell as HTMLElement).getByText(label)).toBeInTheDocument();
+    }
+  );
+
   afterEach(() => {
     vi.unstubAllGlobals();
   });
@@ -108,111 +144,19 @@ describe("BranchesListSurfaceV2", () => {
 
     expect(emitted).toHaveLength(1);
     expect(emitted[0]).toContain("collaborators");
-    // Hidden `priority` (ISS-10332) and `collaborators` both keep their
-    // canonical slots behind the moved `sessions`.
-    expect(emitted[0].indexOf("priority")).toBe(1);
-    expect(emitted[0].indexOf("collaborators")).toBe(2);
+    expect(emitted[0]).not.toContain("priority");
+    expect(emitted[0].indexOf("collaborators")).toBe(1);
     expect(emitted[0].indexOf("sessions")).toBeLessThan(
       emitted[0].indexOf("owner")
     );
   });
 
-  // ISS-9316 / PRD-716 phase 06. The adoption swaps WHERE the column facts are
-  // derived and must not move a pixel, so this renders one set of inputs under
-  // both arms and holds the registry arm to the hand-built one's RENDERED
-  // result: the track string, the header order, and every header and body cell
-  // subtree's classes.
-  //
-  // The THIRD render is what makes the alignment half real (tamsinb,
-  // marisolashgrove — review of this PR). `resolveCellAlignEnd` returns `null`
-  // whatever the column declares while `grid-table-v2-number-cell-align` is
-  // closed, so with that key shut the one fact a registry column publishes and
-  // a hand-built one does not is never exercised at all, and the two arms agree
-  // for a reason that has nothing to do with this change. Opening it alongside
-  // the registry key is what puts the published alignment on the wire.
-  //
-  // Opening it is NECESSARY AND NOT SUFFICIENT, which is the other half of the
-  // same finding: the value primitives right-align themselves with `ml-auto` on
-  // a child of the cell, not with `justify-end` on the cell, so a comparison
-  // that read only the cell element would still see two identical arms while
-  // they diverged inside. {@link cellClassNames} descends for that reason.
-  it("renders the same tracks, order and cell classes from the column registry as by hand", () => {
-    const inputs = {
-      // `changes` is in the visible set on purpose: it is the one column whose
-      // declared kind is a judgement call rather than an obvious mapping, so a
-      // fixture that hid it could not see that kind decide an alignment.
-      columnOrder: ["status", "owner", "changes", "sessions", "repo"],
-      columnWidths: { owner: 240 },
-      onColumnWidthChange: () => undefined,
-      visibleColumns: new Set([
-        "owner",
-        "sessions",
-        "changes",
-        "status",
-        "repo",
-      ]),
-    };
-
-    const handBuilt = renderedLayout(inputs);
-    const fromRegistry = renderedLayout({
-      ...inputs,
-      enabledFlags: [BRANCHES_COLUMN_REGISTRY_FEATURE_FLAG_KEY],
-    });
-    const fromRegistryAligned = renderedLayout({
-      ...inputs,
-      enabledFlags: [
-        BRANCHES_COLUMN_REGISTRY_FEATURE_FLAG_KEY,
-        GRID_TABLE_V2_NUMBER_CELL_ALIGN_FEATURE_FLAG_KEY,
-      ],
-    });
-
-    // Anchored, so the two sides cannot agree by rendering nothing: the
-    // persisted 240px override and the five chosen columns are both in it.
-    expect(handBuilt.tracks).toContain("240px");
-    expect(handBuilt.headers).toEqual([
-      "status",
-      "owner",
-      "changes",
-      "sessions",
-      "repo",
-      ROW_ACTIONS_COLUMN_ID,
-    ]);
-    // The positive control for the absence assertion on the next line, on the
-    // SAME locator: the collector has to be matching real nodes AND descending
-    // into them, or `not.toContain` below would be passing over an empty set.
-    expect(handBuilt.classes.length).toBeGreaterThan(handBuilt.headers.length);
-    expect(handBuilt.classes.join(" ")).toContain(DESCENDANT_VALUE_CLASS);
-    expect(handBuilt.classes.join(" ")).not.toContain(JUSTIFY_END_CLASS);
-
-    expect(fromRegistry.tracks).toBe(handBuilt.tracks);
-    expect(fromRegistry.headers).toEqual(handBuilt.headers);
-    expect(fromRegistry.classes).toEqual(handBuilt.classes);
-
-    // With the alignment channel actually open, every Branches column resolving
-    // `start` must still render exactly what it renders with the channel shut.
-    // Put a value on `TableNumberCell` or `TableChangeCell` in a Branches column
-    // and this is the assertion that goes red, because that primitive's own
-    // default is end and the registry would now be overriding it.
-    expect(fromRegistryAligned.tracks).toBe(handBuilt.tracks);
-    expect(fromRegistryAligned.headers).toEqual(handBuilt.headers);
-    expect(fromRegistryAligned.classes).toEqual(handBuilt.classes);
-  });
-
-  // The pair below is what makes that parity case mean something: without it,
-  // it passes equally well when the gate never opens and BOTH arms render the
-  // hand-built layout.
-  //
-  // It is the one place the arms genuinely differ, and it is differ-at-this-
-  // seam only: `normalizeStoredTableView` already drops an unknown id on
-  // restore, and `setColumnOrderSafe` filters the emitted order again on
-  // write, so no production host can feed this component the id or persist it
-  // back. Driving the component directly is what makes the seam observable.
   it("drops a persisted order id the registry never had", () => {
     const emitted: string[][] = [];
 
     const { container } = renderSurface({
       columnOrder: [RETIRED_COLUMN_ID, ...BRANCH_DATA_COLUMN_IDS],
-      enabledFlags: [BRANCHES_COLUMN_REGISTRY_FEATURE_FLAG_KEY],
+      enabledFlags: [],
       onColumnOrderChange: (order) => emitted.push(order),
     });
     dragColumnOnto(container, "sessions", "owner");
@@ -222,92 +166,17 @@ describe("BranchesListSurfaceV2", () => {
     expect(emitted[0]).toContain("sessions");
   });
 
-  it("carries that id back out again on the hand-built rollback path", () => {
-    const emitted: string[][] = [];
-
-    const { container } = renderSurface({
-      columnOrder: [RETIRED_COLUMN_ID, ...BRANCH_DATA_COLUMN_IDS],
-      onColumnOrderChange: (order) => emitted.push(order),
-    });
-    dragColumnOnto(container, "sessions", "owner");
-
-    expect(emitted).toHaveLength(1);
-    expect(emitted[0]).toContain(RETIRED_COLUMN_ID);
-    expect(emitted[0]).toContain("sessions");
-  });
-
-  it("gates the enhanced adapter on the shared gridview adoption flag", () => {
-    const closed = renderSurface({ rolloutFlags: [] });
-    expect(gridHeader(closed.container)).not.toBeNull();
-    expect(headerColumnIds(closed.container)).not.toContain(
-      ROW_ACTIONS_COLUMN_ID
-    );
-    expect(
-      closed.queryByRole("button", { name: "Branch actions" })
-    ).not.toBeInTheDocument();
-    closed.unmount();
-
-    const assigned = renderSurface({
-      rolloutFlags: [GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY],
-    });
+  it("opens the enhanced adapter's row menu", () => {
+    const assigned = renderSurface({});
     expect(gridHeader(assigned.container)).not.toBeNull();
-    expect(headerColumnIds(assigned.container)).toContain(
+    // ISS-14491 ("Drop it"): the menu opens on a right-click, with no column.
+    expect(headerColumnIds(assigned.container)).not.toContain(
       ROW_ACTIONS_COLUMN_ID
     );
+    expect(openFirstRowMenu(assigned.container)).not.toBeNull();
     expect(
-      assigned.getAllByRole("button", { name: "Branch actions" })
-    ).toHaveLength(2);
-  });
-
-  it("reports the adapter actually rendered for flag-on and flag-off rows", () => {
-    const closed = renderSurface({ rolloutFlags: [] });
-    expect(headerColumnIds(closed.container)).not.toContain(
-      ROW_ACTIONS_COLUMN_ID
-    );
-    expect(closed.capture).toHaveBeenCalledWith(
-      SurfaceAnalyticsEvent.GridviewRolloutDecision,
-      expect.objectContaining({
-        component: SharedAnalyticsComponent.BranchesListSurfaceV2,
-        outcome: GridviewRolloutDecisionOutcome.Disabled,
-        reason: BranchesListRolloutDecisionReason.RenderSettled,
-        row_count: 2,
-        surface: Surface.Web,
-      })
-    );
-    closed.unmount();
-
-    const assigned = renderSurface({
-      rolloutFlags: [GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY],
-    });
-    expect(headerColumnIds(assigned.container)).toContain(
-      ROW_ACTIONS_COLUMN_ID
-    );
-    expect(assigned.capture).toHaveBeenCalledWith(
-      SurfaceAnalyticsEvent.GridviewRolloutDecision,
-      expect.objectContaining({
-        component: SharedAnalyticsComponent.BranchesListSurfaceV2,
-        outcome: GridviewRolloutDecisionOutcome.Enabled,
-        reason: BranchesListRolloutDecisionReason.RenderSettled,
-        row_count: 2,
-        surface: Surface.Web,
-      })
-    );
-  });
-
-  it("keeps rollback when only a near-miss flag key is enabled", () => {
-    const nearMiss = renderSurface({
-      rolloutFlags: [`${GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY}-wrong`],
-    });
-    expect(headerColumnIds(nearMiss.container)).not.toContain(
-      ROW_ACTIONS_COLUMN_ID
-    );
-    expect(nearMiss.capture).toHaveBeenCalledWith(
-      SurfaceAnalyticsEvent.GridviewRolloutDecision,
-      expect.objectContaining({
-        outcome: GridviewRolloutDecisionOutcome.Disabled,
-        reason: BranchesListRolloutDecisionReason.RenderSettled,
-      })
-    );
+      screen.getByRole("menuitem", { name: "Copy branch name" })
+    ).toBeInTheDocument();
   });
 
   it("enables the enhanced adapter for disconnected readers", () => {
@@ -318,18 +187,14 @@ describe("BranchesListSurfaceV2", () => {
       },
     };
     const assigned = renderSurface({
-      rolloutFlags: [GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY],
       stallCta: disconnectedStallCta,
     });
     expect(gridHeader(assigned.container)).not.toBeNull();
-    expect(headerColumnIds(assigned.container)).toContain(
-      ROW_ACTIONS_COLUMN_ID
-    );
+    expect(openFirstRowMenu(assigned.container)).not.toBeNull();
   });
 
   it("enables the enhanced adapter without an integration-status signal", () => {
     const unresolved = renderSurface({
-      rolloutFlags: [GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY],
       stallCta: {
         signals: {
           hasAccount: true,
@@ -339,9 +204,7 @@ describe("BranchesListSurfaceV2", () => {
     });
 
     expect(gridHeader(unresolved.container)).not.toBeNull();
-    expect(headerColumnIds(unresolved.container)).toContain(
-      ROW_ACTIONS_COLUMN_ID
-    );
+    expect(openFirstRowMenu(unresolved.container)).not.toBeNull();
   });
 
   it("keeps the adapter active while reporting partial hydration and parity", () => {
@@ -375,7 +238,7 @@ describe("BranchesListSurfaceV2", () => {
 
   it("pins the Name column through the shared pinned-column flag", () => {
     renderSurface({
-      enabledFlags: [BRANCHES_PINNED_NAME_COLUMN_FEATURE_FLAG_KEY],
+      enabledFlags: [],
     });
 
     expect(
@@ -388,19 +251,10 @@ describe("BranchesListSurfaceV2", () => {
     );
   });
 
-  it("leaves the Name column unpinned when the shared pinned-column flag is off", () => {
-    renderSurface();
-
-    expect(
-      screen.getByRole("columnheader", { name: RE_NAME_HEADER })
-    ).not.toHaveClass(STICKY_CLASS, LEFT_EDGE_CLASS);
-    expect(leadBodyCell()).not.toHaveClass(STICKY_CLASS, LEFT_EDGE_CLASS);
-  });
-
-  it("keeps the mainline wide layout at a narrow viewport while rollout is off", () => {
+  it("ISS-14200 keeps every selected column header at a narrow viewport", () => {
     stubNarrowViewport();
 
-    renderSurface({ rolloutFlags: [] });
+    renderSurface({});
 
     expect(screen.getAllByRole("columnheader").length).toBeGreaterThan(1);
     expect(
@@ -408,31 +262,11 @@ describe("BranchesListSurfaceV2", () => {
     ).toBeVisible();
   });
 
-  it("shows the canonical status icon and truncated title in the narrow production row", () => {
-    stubNarrowViewport();
-
-    renderSurface({
-      enabledFlags: [GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY],
-    });
-
-    expect(screen.getAllByRole("columnheader")).toHaveLength(1);
-    const statusLabel = artifactStatusFullLabel(
-      artifactStatusView(
-        ROW_A.artifactId ?? ROW_A.id,
-        ArtifactStatusVocabulary.Branch,
-        branchStatusEvidence(ROW_A)
-      )
-    );
-    expect(screen.getAllByLabelText(statusLabel)).toHaveLength(2);
-    expect(screen.getByText(ROW_A.branchName)).toHaveClass("truncate");
-  });
-
   it("keeps Ctrl+A row selection without a narrow header checkbox", () => {
     stubNarrowViewport();
 
     renderSurface({
       bulkActions: BULK_ACTIONS,
-      enabledFlags: [GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY],
     });
 
     expect(screen.queryByRole("checkbox", { name: "Select all" })).toBeNull();
@@ -450,14 +284,168 @@ describe("BranchesListSurfaceV2", () => {
     expect(selectedRows).toHaveLength(2);
   });
 
+  it.each(["pointer", "keyboard"])(
+    "ISS-12670 shares the selected Branches move command with the %s row menu",
+    (opener) => {
+      const move = vi.fn();
+      const action = moveToProjectBulkCommand(
+        ArtifactBulkAction.ChangeProject,
+        move
+      );
+      const { container } = renderSurface({ bulkActions: [action] });
+      const anchor = container.querySelector<HTMLElement>(
+        `[data-grid-row-id="${ROW_A.id}"] [data-grid-cell]`
+      );
+      if (!anchor) {
+        throw new Error("Missing the first Branch grid cell");
+      }
+      fireEvent.keyDown(anchor, { ctrlKey: true, key: "a" });
+      expect(screen.getByRole("button", { name: action.label })).toBeVisible();
+      if (opener === "keyboard") {
+        fireEvent.keyDown(anchor, { key: "F10", shiftKey: true });
+      } else {
+        fireEvent.contextMenu(anchor);
+      }
+      fireEvent.click(screen.getByRole("menuitem", { name: action.label }));
+      expect(move).toHaveBeenCalledExactlyOnceWith(
+        [ROW_A.id, ROW_B.id],
+        expect.objectContaining({ clear: expect.any(Function) })
+      );
+    }
+  );
+
   it("states the range from the page index its own pager is counting from", () => {
     renderSurface({ page: 1, pageSize: 25, total: 27, totalPages: 2 });
 
-    // 26-27, not 1-2: the rows on screen are page ONE's in index terms, and a
-    // readout built from any other index would name a page the buttons are not
-    // on. No host supplies this sentence any more.
     expect(screen.getByRole("status")).toHaveTextContent("26–27 of 27");
   });
+
+  it.each([false, true])(
+    "AC-1 AC-3 AC-5 AC-8 retains Branches page 10 through pending, failure and retry, grouped=%s",
+    (grouped) => {
+      const visibleColumns = new Set(["owner", "sessions", "status"]);
+      const renderPage = ({
+        isError = false,
+        isPending,
+        isPlaceholderData = isPending,
+        nameFilter,
+        page,
+        total,
+        totalPages,
+      }: {
+        isError?: boolean;
+        isPending: boolean;
+        isPlaceholderData?: boolean;
+        nameFilter?: string;
+        page: number;
+        total: number;
+        totalPages: number;
+      }) => (
+        <FeatureFlagAdapterProvider
+          adapter={createStaticFeatureFlagAdapter({ enabledFlags: [] })}
+        >
+          <SurfaceAnalyticsProvider capture={vi.fn()} surface={Surface.Web}>
+            <BranchesListSurfaceV2
+              allRows={[ROW_A, ROW_B]}
+              grouping={
+                grouped
+                  ? {
+                      ...EMPTY_TABLE_GROUPING,
+                      primary: {
+                        fieldId: "status",
+                        order: TableGroupOrder.Ascending,
+                        showEmptyGroups: false,
+                      },
+                    }
+                  : EMPTY_TABLE_GROUPING
+              }
+              hasActiveFilters={false}
+              hasWindow={true}
+              isError={isError}
+              isPending={isPending}
+              isPlaceholderData={isPlaceholderData}
+              items={isPending || isError ? [] : [ROW_A, ROW_B]}
+              onPageChange={() => undefined}
+              onPageSizeChange={() => undefined}
+              onRetry={() => undefined}
+              onShowAllTime={() => undefined}
+              onSort={() => undefined}
+              page={page}
+              pageSize={25}
+              sortBy="lastActivity"
+              sortDir="desc"
+              {...branchesListSurfaceV2SummaryPropsFixture()}
+              toolbar={branchesToolbarPropsFixture({
+                filters: {
+                  ...DEFAULT_BRANCH_FILTERS,
+                  names: nameFilter ? [nameFilter] : [],
+                },
+                rows: isPending || isError ? [] : [ROW_A, ROW_B],
+                visibleColumns,
+              })}
+              total={total}
+              totalPages={totalPages}
+              visibleColumns={visibleColumns}
+            />
+          </SurfaceAnalyticsProvider>
+        </FeatureFlagAdapterProvider>
+      );
+      const { rerender } = render(
+        renderPage({ isPending: false, page: 0, total: 245, totalPages: 10 })
+      );
+      const lastPage = screen.getByRole("link", { name: "10" });
+      lastPage.focus();
+
+      rerender(
+        renderPage({ isPending: true, page: 1, total: 0, totalPages: 1 })
+      );
+
+      expect(screen.getByRole("link", { name: "10" })).toBe(lastPage);
+      expect(lastPage).toHaveFocus();
+      expect(lastPage).toHaveAttribute("aria-disabled", "true");
+
+      rerender(
+        renderPage({
+          isError: true,
+          isPending: false,
+          page: 1,
+          total: 0,
+          totalPages: 1,
+        })
+      );
+      expect(
+        screen.queryByRole("link", { name: "10" })
+      ).not.toBeInTheDocument();
+
+      rerender(
+        renderPage({
+          isPending: true,
+          isPlaceholderData: false,
+          page: 1,
+          total: 0,
+          totalPages: 1,
+        })
+      );
+      expect(screen.getByRole("link", { name: "10" })).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: "10" })).toHaveAttribute(
+        "aria-disabled",
+        "true"
+      );
+
+      rerender(
+        renderPage({
+          isPending: true,
+          nameFilter: "other cohort",
+          page: 0,
+          total: 0,
+          totalPages: 1,
+        })
+      );
+      expect(
+        screen.queryByRole("link", { name: "10" })
+      ).not.toBeInTheDocument();
+    }
+  );
 
   it("states no range while a placeholder page stands in for the one the index names", () => {
     renderSurface({
@@ -468,20 +456,9 @@ describe("BranchesListSurfaceV2", () => {
       totalPages: 2,
     });
 
-    // ISS-9216: the suppression Sessions shipped and this list did not. Both
-    // hosts stated `from-to of total` unconditionally, so this window asserted
-    // the NEW page's range over rows `keepPreviousData` was still holding.
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
 
-  // BEHAVIOR CHANGE (ISS-10245): this case used to assert BOTH arms, because a
-  // closed-by-default flag's one failure mode is a `navigableHeaderCells` that
-  // is never gated at all. `grid-table-v2-navigable-header-cells` was retired
-  // ENABLED by operator ruling, so the closed arm asserts a state the surface
-  // can no longer reach and is gone; what survives is that this surface still
-  // wires the roving contract, which is the half that can still break. The
-  // header cells are read through `columnheader` rather than by counting
-  // `[data-grid-cell]` document-wide, because body rows carry that attribute.
   it("joins the shared header roving contract unconditionally", () => {
     const { container } = renderSurface();
 
@@ -528,11 +505,6 @@ describe("BranchesListSurfaceV2", () => {
     expect(screen.queryByText("No branches yet")).not.toBeInTheDocument();
   });
 
-  // ISS-9429: before this the render helper hardcoded `isError={false}` and did
-  // not even accept it, so the v2 surface's error branch was exercised by
-  // nothing — which is how the branch survived being unreachable whenever rows
-  // were still held. Driving `isError` WITH a facet narrowing the page to zero
-  // is the exact permutation the old `isError && !hasRows` gate skipped.
   it("names a failed read rather than a filtered empty when the page is narrowed to zero", () => {
     renderSurface({
       hasActiveFilters: true,
@@ -551,7 +523,6 @@ describe("BranchesListSurfaceV2", () => {
 
   it("keeps retained rows visible while the surface state reports a read error", () => {
     const { container } = renderSurface({
-      enabledFlags: [GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY],
       hasCompletePopulation: true,
       isError: true,
       items: [ROW_A],
@@ -573,7 +544,6 @@ describe("BranchesListSurfaceV2", () => {
 
   it("marks retained placeholder rows as loading without inventing a settled state", () => {
     const { container } = renderSurface({
-      enabledFlags: [GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY],
       isPlaceholderData: true,
     });
 
@@ -585,9 +555,7 @@ describe("BranchesListSurfaceV2", () => {
   });
 
   it("leaves the mastered state absent for settled rows", () => {
-    const { container } = renderSurface({
-      enabledFlags: [GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY],
-    });
+    const { container } = renderSurface({});
 
     expect(contractWrapper(container)).not.toHaveAttribute(
       "data-interaction-state"
@@ -612,10 +580,30 @@ describe("BranchesListSurfaceV2", () => {
   });
 });
 
+describe("BranchesListSurfaceV2 matching total (ISS-14609)", () => {
+  function headline(): HTMLElement | null {
+    return screen
+      .queryByText(BRANCHES_HEADLINE_CARD_LABEL)
+      ?.closest("[data-slot='card']") as HTMLElement | null;
+  }
+
+  it("states the list read's own total, not the loaded rows", () => {
+    renderSurface({ total: 87 });
+    expect(headline()).toHaveTextContent("87");
+    expect(headline()).toHaveTextContent(MATCHING_TOTAL_CAPTION);
+  });
+
+  it("withholds the total while the list read is a placeholder", () => {
+    renderSurface({ isPlaceholderData: true, total: 87 });
+    expect(headline()).not.toHaveTextContent("87");
+  });
+});
+
 function renderSurface({
   bulkActions,
   columnOrder,
   columnWidths,
+  continuation,
   enabledFlags = [],
   hasActiveFilters = false,
   hasCompletePopulation = false,
@@ -626,7 +614,6 @@ function renderSurface({
   onColumnWidthChange,
   page = 0,
   pageSize = 25,
-  rolloutFlags = [GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY],
   stallCta = {
     signals: {
       hasAccount: true,
@@ -650,6 +637,7 @@ function renderSurface({
   bulkActions?: ComponentProps<typeof BranchesListSurfaceV2>["bulkActions"];
   columnOrder?: readonly string[];
   columnWidths?: Readonly<Record<string, number>>;
+  continuation?: ComponentProps<typeof BranchesListSurfaceV2>["continuation"];
   enabledFlags?: string[];
   hasActiveFilters?: boolean;
   hasCompletePopulation?: boolean;
@@ -660,7 +648,6 @@ function renderSurface({
   onColumnWidthChange?: (columnId: string, widthPx: number) => void;
   page?: number;
   pageSize?: number;
-  rolloutFlags?: string[];
   stallCta?: {
     signals: {
       hasAccount: boolean;
@@ -675,7 +662,7 @@ function renderSurface({
   const result = render(
     <FeatureFlagAdapterProvider
       adapter={createStaticFeatureFlagAdapter({
-        enabledFlags: [...rolloutFlags, ...(enabledFlags ?? [])],
+        enabledFlags: enabledFlags ?? [],
       })}
     >
       <SurfaceAnalyticsProvider capture={capture} surface={Surface.Web}>
@@ -684,6 +671,7 @@ function renderSurface({
           bulkActions={bulkActions}
           columnOrder={columnOrder}
           columnWidths={columnWidths}
+          continuation={continuation}
           hasActiveFilters={hasActiveFilters}
           hasCompletePopulation={hasCompletePopulation}
           hasWindow={false}
@@ -715,63 +703,20 @@ function renderSurface({
   return { ...result, capture };
 }
 
+/** Right-clicks the first data row; the opened row menu, or `null`. */
+function openFirstRowMenu(container: HTMLElement): HTMLElement | null {
+  const row = container.querySelector(`[data-grid-row-id="${ROW_A.id}"]`);
+  if (!row) {
+    throw new Error("Missing a branch row to right-click");
+  }
+  fireEvent.contextMenu(row);
+  return screen.queryByRole("menu");
+}
+
 function gridHeader(container: HTMLElement): Element | null {
   return container.querySelector('[data-grid-row-id="__grid-chrome__header"]');
 }
 
-/** The `gridTemplateColumns` the header row is actually painting. */
-function gridTracks(container: HTMLElement): string {
-  const headerRow = header(container, "owner").closest("div.grid");
-  const tracks = headerRow?.getAttribute("style");
-  if (!tracks) {
-    throw new Error("the header row is painting no grid tracks");
-  }
-  return tracks;
-}
-
-/**
- * Every rendered cell SUBTREE's classes — headers and body cells alike, each
- * cell followed by its descendants — in render order.
- *
- * Descending is load-bearing, not thoroughness (tamsinb, review of this PR).
- * A column that resolves to END puts `justify-end` on the cell, but the value
- * primitives inside right-align themselves with `ml-auto` on a child span,
- * which is the channel `resolveCellAlignEnd` actually steers. Reading only the
- * cell element leaves the two arms comparing equal while the values inside them
- * sit at opposite edges.
- */
-function cellClassNames(container: HTMLElement): string[] {
-  return Array.from(
-    container.querySelectorAll<HTMLElement>(
-      '[role="columnheader"], [role="cell"], [role="gridcell"]'
-    )
-  ).flatMap((cell) =>
-    // `getAttribute`, not `className`: an inline `<svg>` icon's `className` is
-    // an `SVGAnimatedString`, which would compare by identity and make every
-    // arm differ.
-    [cell, ...Array.from(cell.querySelectorAll<Element>("*"))].map(
-      (element) => element.getAttribute("class") ?? ""
-    )
-  );
-}
-
-/** One render's observable layout, so a case can compare whole arms. */
-function renderedLayout(options: Parameters<typeof renderSurface>[0]): {
-  classes: string[];
-  headers: string[];
-  tracks: string;
-} {
-  const { container, unmount } = renderSurface(options);
-  const layout = {
-    classes: cellClassNames(container),
-    headers: headerColumnIds(container),
-    tracks: gridTracks(container),
-  };
-  unmount();
-  return layout;
-}
-
-/** The rendered data columns, in render order. */
 function headerColumnIds(container: HTMLElement): string[] {
   return Array.from(
     container.querySelectorAll<HTMLElement>(
@@ -861,3 +806,5 @@ function contractWrapper(container: HTMLElement): HTMLElement {
   }
   return wrapper;
 }
+
+import { ArtifactBulkAction } from "@repo/api/src/types/artifact-bulk-action";

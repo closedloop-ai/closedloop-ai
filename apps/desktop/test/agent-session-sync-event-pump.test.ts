@@ -1,25 +1,3 @@
-/**
- * @file agent-session-sync-event-pump.test.ts
- * @description Goal stage 3 — the event-driven sync pump (ISS-5993).
- *
- * The 5s poll used to be the only thing that made the session lane look for
- * work, and on a real machine (ISS-5993) the observed inter-pass gap was 5-8
- * MINUTES against a ~9s pass — a 60-100x starvation whose gate the pass trace
- * now instruments. These tests pin the pump's contract:
- *
- *  1. Work arrival while IDLE schedules a pass immediately — the new session
- *     uploads after pumped event-loop turns alone, with no `refresh()` call and
- *     no poll tick (the test never waits wall-clock time, per the
- *     no-timing-assertions gate: it counts calls after deterministic pumping).
- *  2. N triggers while a pass is RUNNING coalesce into exactly ONE follow-up
- *     pass (counted by the source's cursor reads — each admitted pass performs
- *     exactly one incremental cursor read once the watermark exists).
- *  3. The pass-lifecycle trace lands on gatewayLog with the trigger attributed
- *     (the ISS-5993 instrument's production wiring).
- *
- * Passes stay strictly serialized — the pump IS the single-flight guard — and
- * the 5s timer remains only as the fallback sweep (its docstring says so).
- */
 import assert from "node:assert/strict";
 import { afterEach, test } from "vitest";
 import { gatewayLog } from "../src/main/logging/gateway-logger.js";
@@ -55,8 +33,6 @@ test("goal stage 3: work arrival while idle schedules a pass — the new session
   await settleSelfContinuedDrain(service);
   assert.deepEqual(sent, [["existing"]], "the initial backfill drained");
 
-  // New local work lands while the lane is idle. The pump — not refresh(),
-  // not the 5s poll (which never fires inside pumped turns) — must run a pass.
   source.upsert(makeSyncedSession("arrival", "2026-06-08T12:05:00.000Z"));
   service.notifyLocalSessionActivity();
   await pumpSyncDrainTurn();
@@ -80,7 +56,6 @@ test("goal stage 3: N triggers during a running pass coalesce into exactly one f
     source,
     async (batch) => {
       sent.push(batch.sessions.map((s) => s.externalSessionId));
-      // Hold the FIRST pass open at the send await so triggers land mid-pass.
       await ackGate.promise;
       return { accepted: true };
     },
@@ -88,22 +63,16 @@ test("goal stage 3: N triggers during a running pass coalesce into exactly one f
   );
 
   service.start();
-  // Let the first pass reach the held send.
   await flushAgentSessionSync();
   assert.equal(sent.length, 1, "the first pass is in flight at the send");
   const cursorReadsBeforeTriggers = source.listUpdatedCursorCalls.length;
 
-  // Five rapid triggers while the pass runs.
   for (let i = 0; i < 5; i += 1) {
     service.notifyLocalSessionActivity();
   }
 
-  // Release the ack; the pass completes and must schedule EXACTLY ONE
-  // coalesced follow-up pass.
   ackGate.resolve();
   await settleSelfContinuedDrain(service);
-  // Extra pumped turns: if a second (spurious) follow-up were queued, these
-  // are the turns in which it would run and take its cursor read.
   await pumpSyncDrainTurn();
   await pumpSyncDrainTurn();
   service.stop();

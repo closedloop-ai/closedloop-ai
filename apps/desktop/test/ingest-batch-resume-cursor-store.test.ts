@@ -1,30 +1,3 @@
-/**
- * @file ingest-batch-resume-cursor-store.test.ts
- * @description ISS-5161: unit coverage for `BatchResumeCursors` itself — the
- * persistence boundary of the BATCH-harness resume cursor.
- *
- * Split out of `ingest-batch-resume-durability.test.ts`, which keeps the
- * multi-process `CollectorManager` integration cases. The two files answer
- * different questions: that one asks "does an interrupted backfill resume
- * correctly across a restart", this one asks "does the cursor store itself
- * round-trip, degrade, and stay bounded". Keeping them together pushed the file
- * past the 1,000-line ceiling (AGENTS.md → File Size and Organization).
- *
- * What is pinned here: round-trip and terminal-outcome cleanup, the fingerprint
- * gate that makes a persisted cursor honorable only while the store has not
- * moved, `clear()` releasing memory without discarding what is persisted,
- * corrupt / foreign-version / unreadable / oversized payloads all degrading to
- * "no cursor" (replay the prefix once) with the right reporting, the flush
- * throttle under a persistently failing write, and both collection bounds.
- *
- * ISS-9839 moved the medium from a JSON file to SQLite behind an injected port,
- * so these cases drive an in-memory stand-in for that port
- * (`batchResumeCursorMedium`) rather than a temp directory. That is a repair of
- * test MECHANICS: every expectation below is the one ISS-5161 established, and
- * none was weakened to accommodate the move. The cases that must prove the
- * cursor really reaches the SQLite table live in
- * `ingest-batch-resume-cursor-sqlite.test.ts`.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import {
@@ -40,12 +13,6 @@ const OPENCODE = "opencode";
 const STORE_SOURCE = "/store.db";
 const FINGERPRINT_BEFORE_QUIT = "opencode.db:1000:512";
 const FINGERPRINT_AFTER_EDIT = "opencode.db:2000:640";
-/**
- * The format version the current build writes, declared HERE rather than
- * imported from the module under test. A test that reads its expectation from
- * the constant it polices cannot fail when that constant moves or is deleted —
- * the duplication IS the test (mirrors `codex-collector-surface.test.ts`).
- */
 const CURRENT_PERSIST_VERSION = 2;
 
 test("ISS-5161: the cursor round-trips through the store and a completed source clears it", async () => {
@@ -82,9 +49,6 @@ test("ISS-5161: the cursor round-trips through the store and a completed source 
     "cursors do not leak across harnesses"
   );
 
-  // A terminal outcome must clear the cursor in the DURABLE store too, not just
-  // in memory: a stale cursor that outlived its source would make the retry skip
-  // the very sessions it was scheduled to re-read.
   await reader.forget(OPENCODE, STORE_SOURCE);
   const afterForget = new BatchResumeCursors({ store: medium.port });
   assert.equal(
@@ -127,11 +91,6 @@ test("ISS-5161: a persisted cursor is honored only while the store fingerprint s
     "the invalidated entry is dropped rather than left to gate later sessions"
   );
 
-  // ISS-5161 (review H2): an IN-MEMORY cursor is gated exactly the same way.
-  // `markSourceImported` only refuses a move that happened AFTER this pass
-  // captured its snapshot; a live-watcher import between two low-duty quanta
-  // moves the store BEFORE the resumed quantum's own snapshot, so nothing is
-  // left to refuse and an ungated fast-forward would seal the edit away.
   const live = new BatchResumeCursors();
   await live.noteImported(
     OPENCODE,
@@ -149,9 +108,6 @@ test("ISS-5161: a persisted cursor is honored only while the store fingerprint s
     0,
     "the invalidated in-memory entry is dropped, not left to gate later sessions"
   );
-  // Re-recording under the moved fingerprint starts a FRESH entry, so the
-  // replayed prefix is re-read rather than laundered into a cursor that now
-  // claims to have been recorded under the new fingerprint.
   await live.noteImported(OPENCODE, STORE_SOURCE, "s2", FINGERPRINT_AFTER_EDIT);
   assert.equal(
     await live.isImported(OPENCODE, STORE_SOURCE, "s1", FINGERPRINT_AFTER_EDIT),
@@ -164,8 +120,6 @@ test("ISS-5161: a persisted cursor is honored only while the store fingerprint s
     "ids recorded under the current fingerprint still fast-forward"
   );
 
-  // A collector that exposes no fingerprint records `null`, which can never be
-  // proven unmoved, so it is never honored from the persisted payload.
   const unfingerprintedMedium = batchResumeCursorMedium();
   const unfingerprinted = new BatchResumeCursors({
     store: unfingerprintedMedium.port,
@@ -189,8 +143,6 @@ test("ISS-5161: clear() releases memory without discarding the persisted cursor"
     "s1",
     FINGERPRINT_BEFORE_QUIT
   );
-  // The `stop()` sequence: flush, then release memory. The persisted copy is
-  // what the next process resumes from, so `clear()` must not touch it.
   await cursors.flush();
   cursors.clear();
 
@@ -207,9 +159,6 @@ test("ISS-5161: clear() releases memory without discarding the persisted cursor"
 });
 
 test("ISS-5161: a corrupt or foreign-version cursor is reported and degrades to no cursor", async () => {
-  // This is unknown JSON at a persistence boundary: a truncated payload must
-  // load as "no cursor" (replay the prefix once, which is correct) and never as
-  // a partially-trusted cursor that could skip sessions it never imported.
   const truncatedMedium = batchResumeCursorMedium();
   truncatedMedium.payload = {
     version: CURRENT_PERSIST_VERSION,
@@ -235,9 +184,6 @@ test("ISS-5161: a corrupt or foreign-version cursor is reported and degrades to 
     `an unreadable checkpoint is reported, not swallowed: ${JSON.stringify(truncatedLines)}`
   );
 
-  // Well-formed JSON of the wrong SHAPE is corruption, and is reported. This
-  // shape is also the PREVIOUS format version's payload (a bare id array), so it
-  // doubles as the "old build's cursor under the current version" case.
   const invalidMedium = batchResumeCursorMedium();
   invalidMedium.payload = {
     version: CURRENT_PERSIST_VERSION,
@@ -262,8 +208,6 @@ test("ISS-5161: a corrupt or foreign-version cursor is reported and degrades to 
     1
   );
 
-  // A different format version is an expected upgrade, not corruption: the whole
-  // store is discarded silently and costs one replayed prefix (ISS-9837 R3).
   const futureMedium = batchResumeCursorMedium();
   futureMedium.payload = {
     version: CURRENT_PERSIST_VERSION + 997,
@@ -293,8 +237,6 @@ test("ISS-5161: a corrupt or foreign-version cursor is reported and degrades to 
 
 test("ISS-5161: the flush throttle persists mid-pass, and a failing write neither storms nor floods the log", async () => {
   const medium = batchResumeCursorMedium();
-  // Pinned clock, not the wall clock: the throttle boundary is the behavior
-  // under test, so it is driven rather than waited on.
   let clock = 1_000_000;
   const cursors = new BatchResumeCursors({
     store: medium.port,
@@ -336,8 +278,6 @@ test("ISS-5161: the flush throttle persists mid-pass, and a failing write neithe
     "once the interval elapses, a hard kill loses at most one interval of work"
   );
 
-  // An unwritable store must not turn the per-session hot path into a write
-  // storm, nor emit a line per session on the monitored channel.
   const blockedMedium = batchResumeCursorMedium();
   blockedMedium.writeError = new Error("SQLITE_READONLY");
   let failClock = 5_000_000;
@@ -367,8 +307,6 @@ test("ISS-5161: the flush throttle persists mid-pass, and a failing write neithe
 });
 
 test("ISS-5161: the persisted cursor is bounded on both axes", async () => {
-  // Write-side: the per-source id set stops growing at the cap, degrading to a
-  // replay of the tail rather than an unbounded map and an unbounded write.
   const cursors = new BatchResumeCursors();
   for (let index = 0; index < MAX_SESSION_IDS_PER_SOURCE; index += 1) {
     await cursors.noteImported(
@@ -405,11 +343,6 @@ test("ISS-5161: the persisted cursor is bounded on both axes", async () => {
     "past the cap the cursor stops growing and the session is simply re-read"
   );
 
-  // Load-side: a payload that accumulated orphaned source keys (a store deleted,
-  // or a collector toggled off, before its source ever reached a terminal
-  // outcome) cannot load without bound either. ISS-5161 (whitlockk review): the cap
-  // lives in the SCHEMA, so an over-cap payload is rejected outright and
-  // reported rather than silently truncated to an arbitrary 64-source subset.
   const overflowing: Record<string, unknown> = {};
   for (let index = 0; index < MAX_CURSOR_SOURCES + 25; index += 1) {
     overflowing[`opencode /store-${index}.db`] = {
@@ -440,7 +373,6 @@ test("ISS-5161: the persisted cursor is bounded on both axes", async () => {
 });
 
 test("ISS-5161: an unreadable cursor is reported, but an absent one is not", async () => {
-  // Nothing persisted is the ordinary first launch — silent.
   const firstLaunchReports: string[] = [];
   const firstLaunch = new BatchResumeCursors({
     store: batchResumeCursorMedium().port,
@@ -453,9 +385,6 @@ test("ISS-5161: an unreadable cursor is reported, but an absent one is not", asy
     "a first launch with no persisted cursor reports nothing"
   );
 
-  // A read that THROWS is NOT a first launch: it silently disables durable
-  // resume, so it must reach the monitored logger. The port reports "nothing
-  // persisted yet" as `null`, so the two can never be confused.
   const failedMedium = batchResumeCursorMedium();
   failedMedium.readError = new Error("SQLITE_IOERR");
   const failedReports: string[] = [];
@@ -477,8 +406,6 @@ test("ISS-5161: an unreadable cursor is reported, but an absent one is not", asy
 
 test("ISS-5161: an oversized cursor is rejected before it is read", async () => {
   const medium = batchResumeCursorMedium();
-  // The size is measured on the payload the port reports, and the pre-read check
-  // is the only thing that can reject this one — the content is never parsed.
   medium.payload = {
     version: CURRENT_PERSIST_VERSION,
     cursors: "x".repeat(MAX_CURSOR_PAYLOAD_BYTES + 1),
@@ -501,11 +428,6 @@ test("ISS-5161: an oversized cursor is rejected before it is read", async () => 
 });
 
 test("ISS-9839: an over-budget payload this module PRODUCED is never persisted", async () => {
-  // davetho review: the read gate bounds what is MATERIALIZED, not what is
-  // stored. The collection caps admit far more than the ceiling, so the module
-  // can produce a payload the reader will refuse — and without a write gate it
-  // is serialized, cloned across the db-host boundary and persisted first, only
-  // to be discarded on the next launch.
   const medium = batchResumeCursorMedium();
   const reported: string[] = [];
   const cursors = new BatchResumeCursors({
@@ -521,9 +443,6 @@ test("ISS-9839: an over-budget payload this module PRODUCED is never persisted",
   );
   await cursors.flush();
 
-  // Snapshotted rather than asserted through `medium.payload` directly:
-  // `assert.equal` narrows its first argument to the expected type, which would
-  // leave the property typed `null` for the shrink assertions below.
   const afterOversizedFlush = medium.payload;
   assert.equal(
     afterOversizedFlush,
@@ -535,8 +454,6 @@ test("ISS-9839: an over-budget payload this module PRODUCED is never persisted",
     true,
     `the refusal is reported on the monitored channel: ${JSON.stringify(reported)}`
   );
-  // The pass itself stays correct — the degradation is a replayed prefix, never
-  // a cursor that forgets what it imported.
   assert.equal(
     await cursors.isImported(
       OPENCODE,
@@ -548,8 +465,6 @@ test("ISS-9839: an over-budget payload this module PRODUCED is never persisted",
     "the refused write leaves the in-memory cursor intact"
   );
 
-  // And the gate is not a permanent off-switch: `dirty` is retained, so once the
-  // map shrinks back under the ceiling the very next flush writes it.
   await cursors.noteImported(
     OPENCODE,
     "/second.db",
@@ -571,10 +486,6 @@ test("ISS-9839: an over-budget payload this module PRODUCED is never persisted",
 });
 
 test("ISS-5161: a stop() whose flush failed retains the tail so the write is still retried", async () => {
-  // `stop()` is flush-then-clear, and the flush-failure path leaves `dirty` set
-  // precisely so the write is RETRIED. Make that one write fail the way an
-  // unwritable store does, and the retry has to still have something left to
-  // write.
   const medium = batchResumeCursorMedium();
   medium.writeError = new Error("SQLITE_READONLY");
   const failures: string[] = [];
@@ -602,8 +513,6 @@ test("ISS-5161: a stop() whose flush failed retains the tail so the write is sti
     "an unwritten tail must survive clear(), or the promised retry has nothing left to write"
   );
 
-  // The obstruction goes away (a later `stop()`, or the import loop of an
-  // in-process `start()`): the retained tail must still reach the store.
   medium.writeError = null;
   await cursors.flush();
   assert.equal(
@@ -617,12 +526,6 @@ test("ISS-5161: a stop() whose flush failed retains the tail so the write is sti
     "the retried write carries the tail the failed flush was holding"
   );
 
-  // A store with nothing outstanding still releases, so the fix cannot
-  // degenerate into "clear() never clears". Discarding the persisted payload
-  // first is what makes that observable: a released map re-loads and finds
-  // nothing, while a retained one would still serve the entry. (The memory-only
-  // arm — no store, so no write to retry — is pinned in
-  // ingest-live-yield-starvation.test.ts.)
   cursors.clear();
   medium.payload = null;
   assert.equal(
@@ -633,13 +536,6 @@ test("ISS-5161: a stop() whose flush failed retains the tail so the write is sti
 });
 
 test("ISS-9837 C3: a failed write ADVANCES the throttle, so an unwritable store is not a per-session write storm", async () => {
-  // The sibling case above pins the once-per-instance log. This one pins the
-  // other half of C3, which that case cannot see: on failure `lastFlushAt` is
-  // advanced anyway. Without it `flushIfDue` is true for EVERY subsequent
-  // session, so an unwritable store turns the import hot path into one write
-  // attempt per session (ISS-5161 review H2). The clock is held STILL after the
-  // first flush comes due, so the only thing that can make a second attempt due
-  // is the throttle failing to advance.
   const medium = batchResumeCursorMedium();
   medium.writeError = new Error("SQLITE_READONLY");
   let attempts = 0;
@@ -659,8 +555,6 @@ test("ISS-9837 C3: a failed write ADVANCES the throttle, so an unwritable store 
     "s0",
     FINGERPRINT_BEFORE_QUIT
   );
-  // One step past the interval brings the first flush due; every later session
-  // sees the same instant.
   clock += 10_000;
   for (let index = 1; index <= 50; index += 1) {
     await cursors.noteImported(

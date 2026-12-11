@@ -1,17 +1,7 @@
 import { ArtifactSubtype } from "@repo/api/src/types/artifact";
 import { type Artifact, type ArtifactType, withDb } from "@repo/database";
 
-/**
- * Cross-type artifact reads. Owns the general/CRUD surface that does not
- * depend on a particular detail row (PullRequestDetail / DeploymentDetail).
- *
- * Type-specific operations live in sibling services (`branchService`,
- * `deploymentService`); per-type detail joins live in `detail-service.ts`.
- */
 export const artifactService = {
-  /**
-   * Find a single artifact by id within an organization.
-   */
   findById(id: string, organizationId: string): Promise<Artifact | null> {
     return withDb((db) =>
       db.artifact.findUnique({
@@ -20,9 +10,6 @@ export const artifactService = {
     );
   },
 
-  /**
-   * Find a bounded set of artifacts by id within an organization.
-   */
   findByIds(
     ids: readonly string[],
     organizationId: string
@@ -46,11 +33,6 @@ export const artifactService = {
     );
   },
 
-  /**
-   * List artifacts within an organization, optionally scoped to a project,
-   * type, or assignee. Sentinel projects are filtered out so templates don't
-   * leak into user-facing listings.
-   */
   list(options: {
     organizationId: string;
     projectId?: string;

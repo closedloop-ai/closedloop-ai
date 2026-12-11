@@ -187,8 +187,6 @@ describe.skipIf(!hasDatabase)(
             linkType: LinkType.Produces,
           })
         );
-        // Y already has its canonical parent Z, so a second parent at depth four
-        // leaves the tree unchanged and is admitted.
         const z = await createDocument(organizationId, user.id, projectId, "Z");
         const y = await createDocument(organizationId, user.id, projectId, "Y");
         unwrapCreatedLink(

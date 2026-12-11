@@ -5,13 +5,6 @@ import {
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-/**
- * Pins current behavior of `ToneBadge` / `StatusDot`: the Tone -> Badge
- * variant mapping, the pulse/pulseRing/showDot branches, and StatusDot's own
- * tone/pulse/className passthrough. Read-only characterization — never
- * change `status-badge.tsx` to make one of these pass.
- */
-
 afterEach(cleanup);
 
 describe("ToneBadge", () => {
@@ -149,9 +142,6 @@ describe("StatusDot", () => {
   });
 });
 
-// ISS-12548: a marked pill remembers whether its focus came from a pointer, so
-// Chromium's later keystroke-driven `:focus-visible` does not draw the
-// detached outline around a pill that was only clicked.
 describe("ToneBadge pulseRing focus origin (ISS-12548)", () => {
   function focusAs(element: HTMLElement, focusVisible: boolean) {
     const matches = HTMLElement.prototype.matches;

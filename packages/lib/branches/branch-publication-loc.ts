@@ -1,4 +1,3 @@
-/** Persisted publication lane that can contribute verified gross LOC. */
 export const BranchPublicationLocSource = {
   SuccessfulPush: "successful_push",
   MergedPullRequest: "merged_pull_request",
@@ -6,10 +5,8 @@ export const BranchPublicationLocSource = {
 export type BranchPublicationLocSource =
   (typeof BranchPublicationLocSource)[keyof typeof BranchPublicationLocSource];
 
-/** One producer-normalized publication LOC observation. */
 export type BranchMetricLocContribution = {
   sourceEventId: string;
-  /** Stable code-change identity shared by overlapping push and PR evidence. */
   changeIdentity?: string;
   branchId: string;
   occurredAt: string | null;
@@ -18,16 +15,9 @@ export type BranchMetricLocContribution = {
   source?: BranchPublicationLocSource;
 };
 
-/** Publication evidence omitted from LOC, scoped by its authoritative time. */
 export type BranchMetricLocCoverageGap = {
   sourceEventId: string;
   occurredAt: string | null;
-  /**
-   * Exclusive end of a shortfall that spans an INTERVAL rather than an instant,
-   * so every window overlapping `[occurredAt, affectsUntil)` is disclosed and
-   * not just the one containing `occurredAt`. Omitted by every instant-shaped
-   * gap, including all of desktop's, which keep their existing meaning.
-   */
   affectsUntil?: string | null;
 };
 
@@ -45,11 +35,6 @@ export type ReconciledBranchPublicationLocContribution = {
   deletions: number;
 };
 
-/**
- * Deduplicate overlapping publication observations by code-change identity.
- * Matching push/PR facts share one LOC value and use their earliest trustworthy
- * publication time; conflicting LOC or Branch identity removes that change.
- */
 export function reconcileBranchPublicationLoc(
   contributions: readonly BranchMetricLocContribution[]
 ): ReconciledBranchPublicationLoc {
@@ -100,7 +85,6 @@ export function reconcileBranchPublicationLoc(
   };
 }
 
-/** Sum complete reconciled additions and deletions without per-Branch pairing. */
 export function sumBranchPublicationLoc(
   values: readonly ReconciledBranchPublicationLocContribution[]
 ): number {
@@ -174,18 +158,6 @@ function isValidNonnegative(value: number | null): value is number {
   return value !== null && Number.isFinite(value) && value >= 0;
 }
 
-/**
- * The code-change identity a contribution reconciles under.
- *
- * Exported because the push arm has to group by the SAME identity reconciliation
- * uses.
- *
- * That used to rest on a push and a merged-PR observation of one commit SHARING
- * this identity. Since ISS-10009 part 2 the cloud producer gives a captured push
- * a RANGE identity (`repo:before..after`) and drops the merged-PR row whose head
- * sha a push already names, so the two no longer meet here — the commit is still
- * counted once, upstream rather than in reconciliation.
- */
 export function branchPublicationChangeIdentity(
   contribution: BranchMetricLocContribution
 ): string {
@@ -195,13 +167,6 @@ export function branchPublicationChangeIdentity(
   );
 }
 
-/**
- * Whether reconciliation can place this observation at all.
- *
- * Exported so a caller that groups evidence by lane asks the SAME question
- * {@link reconcileBranchPublicationLoc} asks — a second spelling of "valid"
- * would let a row count as evidence in one place and be dropped in the other.
- */
 export function branchPublicationLocIsWellFormed(
   contribution: BranchMetricLocContribution
 ): boolean {

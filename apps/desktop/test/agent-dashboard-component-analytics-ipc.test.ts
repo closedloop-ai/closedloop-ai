@@ -1,8 +1,3 @@
-/**
- * @file agent-dashboard-component-analytics-ipc.test.ts
- * @description ISS-7979: real registrar coverage for component analytics IPC
- * coercion, legacy fallback, and wrong-identity refusal branches.
- */
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, test, vi } from "vitest";
 import { registerComponentAnalyticsIpcHandlers } from "../src/main/dashboard/agent-dashboard-component-analytics-ipc.js";
@@ -66,9 +61,6 @@ vi.mock(
   () => queryMocks
 );
 
-// ISS-8143: the DETAIL channel is the fourth refusal in this group and the one
-// arm ISS-7979 left uncovered. Partial mock so the module's other exports
-// (`coerceAgentComponentFilters`, `listAgentComponentsLocal`) stay real.
 const detailMocks = vi.hoisted(() => ({
   getAgentComponentDetailLocal: vi.fn(async () => ({ slug: "a-real-detail" })),
 }));
@@ -245,17 +237,6 @@ function registerHandlers(): void {
   });
 }
 
-// ---------------------------------------------------------------------------
-// ISS-8143 — the fourth refusal.
-//
-// ISS-7979 pinned the three `withPrisma` analytics refusals AND that their
-// queries were never called. The `detail` channel is `withDb`, so it could not
-// ride that harness (its `withDb` deliberately rejects to prove the analytics
-// channels never touch it) and its guard stayed unexecuted: deleting
-// `typeof slug !== "string" || slug.length === 0` was silently green, and a
-// renderer-supplied non-string would have reached the local detail reader.
-// ---------------------------------------------------------------------------
-
 describe("ISS-8143 — the component detail channel refuses a bad slug", () => {
   function registerDetailHandler(): void {
     const agentDatabase = {
@@ -301,8 +282,6 @@ describe("ISS-8143 — the component detail channel refuses a bad slug", () => {
   }
 
   test("a well-formed slug DOES reach the local detail reader", async () => {
-    // The positive control: without it the whole block is satisfied by a
-    // handler hard-wired to `return null`.
     resetElectronModuleStub();
     detailMocks.getAgentComponentDetailLocal.mockClear();
     registerDetailHandler();

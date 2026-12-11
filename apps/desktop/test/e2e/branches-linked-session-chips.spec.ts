@@ -1,43 +1,13 @@
-/**
- * ISS-8972 / ISS-10816 — canonical Linked Sessions chips on the DESKTOP shell,
- * through the launched Electron app in authenticated cloud mode.
- *
- * The web sibling (`e2e/branches-linked-session-chips.spec.ts`) proves the web
- * route adapter; this proves the desktop one, where the canonical membership
- * summaries must survive the cloud IPC projection and the chip's UNPREFIXED
- * href must resolve through the Desktop route table (FEA-4051).
- * It also walks the flag chain — the seeded assignment travels
- * `seedDesktopFeatureFlags` → `getE2eSeededFeatureFlags` IPC →
- * `DesktopFeatureFlagProvider` → `useFeatureFlagEnabledOptional` before a chip
- * can render at all.
- *
- * CLOUD MODE IS NOT INCIDENTAL. The desktop's LOCAL SQLite branch read carries
- * no canonical membership summaries and deliberately keeps the count chip.
- * Chips are reachable from the cloud projection, so this spec stands up the
- * authenticated cloud server rather than seeding the local database.
- *
- * Three launches off one seeded session, because launches dominate this
- * suite's wall clock: the flag-OFF launch proves the count chip, and the two
- * flag-ON launches prove the canonical chip on each universal-status arm. The
- * unit suite
- * (`branches-linked-sessions-chips.test.tsx`) flips the gate on the shared
- * surface; only a launched app exercises the desktop chain.
- *
- * Prerequisite: `pnpm -C apps/desktop build`.
- */
-
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { UNKNOWN_ARTIFACT_STATUS_DISPLAY } from "@repo/api/src/types/artifact-status-display.ts";
-import { ARTIFACT_STATUS_LABEL_HONESTY_FLAG_KEY } from "@repo/api/src/types/artifact-status-label-honesty-flag.ts";
 import {
   BranchParticipationKind,
   type BranchStatus,
 } from "@repo/api/src/types/branch.ts";
 import { BranchMetricAvailability } from "@repo/api/src/types/branch-metrics.ts";
-import { BRANCHES_LINKED_SESSION_CHIPS_FLAG_KEY } from "@repo/api/src/types/branches-linked-session-chips-flag.ts";
 import {
   PROVENANCE_RELATIONSHIP_KIND_LABELS,
   ProvenanceRelationshipKind,
@@ -47,7 +17,6 @@ import {
   DISPLAYED_SESSION_STATUS,
   SESSION_STATUS,
 } from "@repo/api/src/types/session-status.ts";
-import { UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY } from "@repo/api/src/types/universal-artifact-status-flag.ts";
 import { BRANCH_STATUS_PARITY_SCENARIOS } from "../../../../e2e/helpers/branches-list-parity-data";
 import {
   BASE_TIME,
@@ -75,10 +44,6 @@ type ParityScenario = (typeof BRANCH_STATUS_PARITY_SCENARIOS)[number];
 
 const LINKED_BRANCH = BRANCH_STATUS_PARITY_SCENARIOS[0];
 const BRANCH_ID = LINKED_BRANCH.id;
-/**
- * UUIDs: the batch route validates every id it is asked about as one. Keyed
- * by parity-scenario id so the corpus stays the shared record.
- */
 const BRANCH_ARTIFACT_IDS: Record<ParityScenario["id"], string> = {
   [BRANCH_STATUS_PARITY_SCENARIOS[0].id]:
     "5c1c0a2e-6d1a-4f5b-9c3e-8a1d2f3b4c5d",
@@ -91,8 +56,6 @@ const SESSION_ARTIFACT_ID = "session-9001";
 const SESSION_SLUG = "SES-9001";
 const SESSION_OWNER = "Avery Example";
 const REVIEWED_SESSION_SLUG = "SES-REVIEWED-ONLY";
-// The cloud projection describes at most 50 Wrote Sessions while retaining the
-// complete population: 51 Wrote plus one unclassified legacy membership.
 const DESCRIBED_WROTE_SESSION_COUNT = 50;
 const QUALIFYING_SESSION_COUNT = 52;
 const OVERFLOW_SESSION_COUNT = QUALIFYING_SESSION_COUNT - 1;
@@ -101,12 +64,12 @@ const CONTRIBUTED_LABEL =
 const CHIP_ACCESSIBLE_NAME = new RegExp(
   `${SESSION_SLUG} · ${SESSION_OWNER} · Running · ${CONTRIBUTED_LABEL}`
 );
-const LEGACY_CHIP_ACCESSIBLE_NAME = new RegExp(
+const _LEGACY_CHIP_ACCESSIBLE_NAME = new RegExp(
   `${SESSION_SLUG} · ${SESSION_OWNER} · Active · ${CONTRIBUTED_LABEL}`
 );
 const PROFILE_ID = "iss-8972-linked-session-chips-profile";
 const AGENTS_SURFACE_HONESTY_FLAG_KEY = "agents-surface-honesty";
-test("a desktop canonical Linked Session chip opens that Session detail on both status arms while the closed gate keeps the count", async () => {
+test("a desktop canonical Linked Session chip opens that Session detail with retired flags absent", async () => {
   test.setTimeout(360_000);
 
   const claudeHome = fs.mkdtempSync(path.join(os.tmpdir(), "iss-8972-claude-"));
@@ -118,15 +81,11 @@ test("a desktop canonical Linked Session chip opens that Session detail on both 
 
   try {
     const launchBranches = ({
-      chipsEnabled,
       sameProcessSessionSeed,
-      universalStatus,
     }: {
-      chipsEnabled: boolean;
       sameProcessSessionSeed?: ReturnType<
         typeof createAuthenticatedDesktopSessionRecord
       >;
-      universalStatus: boolean;
     }) =>
       launchAuthenticatedDesktopApp({
         sameProcessSessionSeed,
@@ -141,17 +100,12 @@ test("a desktop canonical Linked Session chip opens that Session detail on both 
                 gatewayId: AUTHENTICATED_GATEWAY_ID,
                 id: PROFILE_ID,
                 name: "ISS-8972 Linked Session Chips E2E",
-                relayOrigin: "http://127.0.0.1:9",
                 webAppOrigin: "http://127.0.0.1:3000",
               },
             ],
           });
           seedDesktopFeatureFlags(launchUserDataDir, {
-            // The chips ship on the V2 surface; without it they render on nothing.
             [AGENTS_SURFACE_HONESTY_FLAG_KEY]: true,
-            [ARTIFACT_STATUS_LABEL_HONESTY_FLAG_KEY]: true,
-            [BRANCHES_LINKED_SESSION_CHIPS_FLAG_KEY]: chipsEnabled,
-            [UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY]: universalStatus,
           });
         },
         cloudReadReadiness: drainedCloudReadReadiness(),
@@ -163,53 +117,8 @@ test("a desktop canonical Linked Session chip opens that Session detail on both 
         userDataDir,
       });
 
-    const closedGate = await launchBranches({
-      sameProcessSessionSeed: createAuthenticatedDesktopSessionRecord(),
-      chipsEnabled: false,
-      universalStatus: true,
-    });
-    try {
-      await expectAuthenticated(closedGate.page);
-      await gotoNav(closedGate.page, "branches");
-
-      // The gate closed by the seeded assignment: the count chip that shipped.
-      await expect(
-        closedGate.page.getByRole("link", {
-          name: new RegExp(`${QUALIFYING_SESSION_COUNT} linked sessions`, "i"),
-        })
-      ).toBeVisible({ timeout: 30_000 });
-      await expect(
-        closedGate.page.getByRole("link", { name: CHIP_ACCESSIBLE_NAME })
-      ).toHaveCount(0);
-      await expectZeroLinkedSessionsCell(closedGate.page);
-    } finally {
-      await closedGate.cleanup();
-    }
-
-    const legacyArm = await launchBranches({
-      chipsEnabled: true,
-      universalStatus: false,
-    });
-    try {
-      await expectAuthenticated(legacyArm.page);
-      await gotoNav(legacyArm.page, "branches");
-
-      const legacyChip = legacyArm.page.getByRole("link", {
-        name: LEGACY_CHIP_ACCESSIBLE_NAME,
-      });
-      await expect(legacyChip).toBeVisible({ timeout: 30_000 });
-      await expectBranchStatusParity(legacyArm.page, false);
-      await expectZeroLinkedSessionsCell(legacyArm.page);
-      await expect(
-        legacyArm.page.getByRole("link", { name: CHIP_ACCESSIBLE_NAME })
-      ).toHaveCount(0);
-    } finally {
-      await legacyArm.cleanup();
-    }
-
     const { page, cleanup } = await launchBranches({
-      chipsEnabled: true,
-      universalStatus: true,
+      sameProcessSessionSeed: createAuthenticatedDesktopSessionRecord(),
     });
 
     try {
@@ -238,8 +147,6 @@ test("a desktop canonical Linked Session chip opens that Session detail on both 
 
       await chip.click();
 
-      // The desktop route table resolves the unprefixed path and the adapter
-      // renders it hash-prefixed, so the Session's own ref is what must appear.
       await expect.poll(() => page.url()).toContain(SESSION_SLUG);
     } finally {
       await cleanup();
@@ -288,10 +195,6 @@ function projectionForScenario(scenario: ParityScenario) {
         artifactId: BRANCH_ARTIFACT_IDS[scenario.id],
         branchName: scenario.branchName,
       },
-      // The desktop view adapts with `preferCanonicalLastActive` too, so this
-      // value is what the default 7-day window reads. The shared fixture's
-      // pinned `observedAt` is weeks old and emptied the list before the chip
-      // could render.
       lastActiveAt: {
         state: BranchMetricAvailability.Complete,
         value: BASE_TIME,

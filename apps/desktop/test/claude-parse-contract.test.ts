@@ -1,12 +1,3 @@
-/**
- * @file claude-parse-contract.test.ts
- * @description The `parseSessionFile` contract itself: the broad shape a real transcript produces, and the documented null return for a transcript with no usable timestamp.
- *
- * Carved out of `collectors-parsers.test.ts`, which now covers the remaining
- * four harnesses (Copilot, OpenCode, Codex, Cursor) in one grandfathered file,
- * so the Claude parser's contract is readable from the file tree. Behavior is
- * unchanged — these are the same tests, relocated.
- */
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
@@ -68,8 +59,6 @@ describe("Claude parser contract", () => {
     assert.equal(parsed.thinkingBlockCount, 1);
     assert.equal(parsed.toolUses.length, 1);
     assert.equal(parsed.toolUses[0].name, "Read");
-    // FEA-2642: parser classifies each tool_use — Read is a builtin — and a
-    // session with no Skill invocations has an empty first-class skills list.
     assert.equal(parsed.toolUses[0].kind, "builtin");
     assert.deepEqual(parsed.skills, []);
     assert.deepEqual(parsed.messageTimestamps, ["2024-03-09T16:00:05.000Z"]);
@@ -91,9 +80,6 @@ describe("Claude parser contract", () => {
     assert.equal(await parseClaudeFile(filePath), null);
   });
 
-  // An unreadable transcript REJECTS rather than resolving null. A file the
-  // importer cannot read is a fact worth surfacing, not an empty result that
-  // reads identically to "this session had nothing in it".
   test("Claude parser throws when the transcript does not exist", async () => {
     const dir = makeTempDir("claude-missing-");
     await assert.rejects(
@@ -105,9 +91,6 @@ describe("Claude parser contract", () => {
     );
   });
 
-  // A distinct failure POINT from the one above: opening a directory succeeds,
-  // so the fault surfaces mid-read with a descriptor already held. That is the
-  // shape the cleanup below has to survive.
   test("Claude parser throws when the transcript path is a directory", async () => {
     const dir = makeTempDir("claude-isdir-");
     await assert.rejects(

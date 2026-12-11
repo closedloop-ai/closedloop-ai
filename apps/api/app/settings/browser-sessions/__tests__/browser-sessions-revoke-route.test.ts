@@ -3,13 +3,6 @@ import { LOCAL_TRUSTED_SESSION_ID } from "@repo/auth/auth-mode";
 import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-/**
- * Clerk session ids are `sess_` plus 27 base62 characters, and the route's
- * guard enforces that length. Short labels like `sess_other` are not merely
- * unrealistic here — they are rejected as malformed, so every fixture id is
- * padded to the real shape. Hoisted because the mock auth context below is
- * itself hoisted and needs one.
- */
 const { sessionId } = vi.hoisted(() => ({
   sessionId: (label: string) => `sess_${label}${"x".repeat(27 - label.length)}`,
 }));
@@ -90,15 +83,11 @@ describe("DELETE /settings/browser-sessions/[sessionId]", () => {
     expect(body.metadata?.code ?? body.code).toBe(
       BrowserSessionErrorCode.CurrentSessionNotRevocable
     );
-    // The status alone would pass even if the session had been revoked first.
     expect(mocks.revokeBrowserSession).not.toHaveBeenCalled();
-    // Refused before the provider is consulted at all.
     expect(mocks.getBrowserSessionOwner).not.toHaveBeenCalled();
   });
 
   it("gives the local_trusted synthetic session the current-session 409, not a malformed-id 404 (ISS-11468)", async () => {
-    // The boundary lists this id as the caller's session under local_trusted,
-    // so it has to clear the shape guard to reach the current-session check.
     mocks.authContext.clerkSessionId = LOCAL_TRUSTED_SESSION_ID;
 
     const response = await revoke(LOCAL_TRUSTED_SESSION_ID);
@@ -137,8 +126,6 @@ describe("DELETE /settings/browser-sessions/[sessionId]", () => {
     const foreign = await revoke(sessionId("someoneelse"));
     const foreignBody = await foreign.json();
 
-    // Byte-identical on purpose: a distinguishable answer would let a caller
-    // enumerate which session ids are real.
     expect(unknown.status).toBe(foreign.status);
     expect(unknownBody).toEqual(foreignBody);
   });
@@ -154,8 +141,6 @@ describe("DELETE /settings/browser-sessions/[sessionId]", () => {
     expect(response.status).toBe(200);
   });
 
-  // Label first, id second: the 100k case would otherwise print its whole id as
-  // the test name, burying every other line in the CI log.
   it.each([
     ["a traversal attempt", "..%2Fusers%2Fuser_x"],
     ["a wrong-prefix id", "not-a-session-id"],
@@ -176,8 +161,6 @@ describe("DELETE /settings/browser-sessions/[sessionId]", () => {
       expect(body.metadata?.code ?? body.code).toBe(
         BrowserSessionErrorCode.SessionNotFound
       );
-      // The point of the guard: the id never becomes a path segment in a
-      // secret-key-authenticated provider request.
       expect(mocks.getBrowserSessionOwner).not.toHaveBeenCalled();
       expect(mocks.revokeBrowserSession).not.toHaveBeenCalled();
     }

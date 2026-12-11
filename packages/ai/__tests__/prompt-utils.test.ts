@@ -18,8 +18,6 @@ describe("escapeXmlClosingTags", () => {
     expect(escapeXmlClosingTags("</></>")).toBe("&lt;/>&lt;/>");
   });
 
-  // Opening tags are harmless inside a wrapped block — escaping them too would
-  // corrupt legitimate document content for no security gain.
   it("leaves opening tags and unrelated angle brackets alone", () => {
     expect(escapeXmlClosingTags("<document> a < b > c /")).toBe(
       "<document> a < b > c /"

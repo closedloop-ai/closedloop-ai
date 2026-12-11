@@ -8,7 +8,6 @@ type StoredUsageTokenCounts = {
   cache_write_tokens: unknown;
 };
 
-/** Read one stored Branch token counter without letting corrupt data crash the view. */
 export function branchUsageTokenCount(
   value: unknown,
   fieldName: string
@@ -16,7 +15,6 @@ export function branchUsageTokenCount(
   return branchUsageTokenCountResult(value, fieldName).value;
 }
 
-/** Map the four core counters and retain whether any value required clamping. */
 export function mapBranchUsageTokenCounts(
   row: StoredUsageTokenCounts,
   fieldPrefix: string
@@ -49,12 +47,6 @@ export function mapBranchUsageTokenCounts(
   };
 }
 
-/**
- * Map the two optional cache-write tier counters, preserving `null` as "this
- * tier was never reported" (distinct from a reported 0). Shared by the aggregate
- * `token_usage` and per-event `token_events` branch reads, which differ only in
- * their `fieldPrefix`.
- */
 export function mapBranchUsageCacheWriteTiers(
   row: { cache_write_5m_tokens: unknown; cache_write_1h_tokens: unknown },
   fieldPrefix: string

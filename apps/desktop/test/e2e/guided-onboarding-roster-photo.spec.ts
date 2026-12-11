@@ -1,35 +1,3 @@
-/**
- * ISS-12341 regression on the ELECTRON shell: the guided-onboarding invite
- * step's "your team is already here" roster draws each teammate's photo, and
- * falls back to initials when the URL fails.
- *
- * THE INVITE STEP IS NOT WEB-ONLY, which is why this file exists alongside
- * `e2e/guided-onboarding-roster-photo.spec.ts`.
- * `DesktopGuidedOnboardingDialogHost` mounts the same shared
- * `GuidedOnboardingDialogHost` that `apps/app` does, and
- * `guided-onboarding-invite-send.spec.ts` beside this file already drives this
- * step through the launched app. `packages/app/AGENTS.md` therefore owes a
- * browser regression on each shell, and both read their payloads and assertions
- * from `e2e/helpers/onboarding-roster-photo-fixture.ts`.
- *
- * THE ROSTER IS A CLOUD READ. It is `GET /users` folded against `GET /me`, so
- * the stand-in below serves both, and the SIGNER ROW IS THE SAME OBJECT in each
- * — the fold subtracts the reader by id, and two disagreeing ids leave the
- * reader named in their own roster, a state every assertion here would pass
- * through.
- *
- * ONE LAUNCH, TWO PHASES. The loadable pair is asserted, the payload is
- * re-pointed at the failing pair, and the app is reloaded so the step mounts
- * from cold against a payload it has never seen. Four urls rather than two
- * flipped between 200 and 404, so neither phase can be answered out of the
- * other's HTTP cache.
- *
- * Outside `DESKTOP_SMOKE_SPECS`: this gates the invite roster, not every change
- * that runs `desktop-e2e`.
- *
- * Build before running: `pnpm -C apps/desktop prebuild && pnpm -C apps/desktop build`.
- */
-
 import fs from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import os from "node:os";
@@ -110,7 +78,6 @@ test("ISS-12341: the invite roster draws teammate photos, then initials when the
       beforeLaunch: (launchUserDataDir) => {
         seedDesktopSettings(launchUserDataDir, {
           ...cloudProfileSettings(server.origin),
-          cloudCommandsPaused: false,
         });
       },
       cloudReadReadiness: drainedCloudReadReadiness(),
@@ -163,11 +130,6 @@ function cleanupHarnessDirs(dirs: HarnessDirs): void {
   }
 }
 
-/**
- * The first launch exists to write the session: the seed encrypts through
- * Electron's own `safeStorage`, so it needs a live app, and the production
- * restore lane reads that file only at boot.
- */
 async function seedRestorableSession(dirs: HarnessDirs): Promise<void> {
   const seedLaunch = await launchAuthenticatedDesktopApp({
     env: { CLAUDE_HOME: dirs.claudeHome, CODEX_HOME: dirs.codexHome },
@@ -198,15 +160,6 @@ async function inviteDialog(page: Page) {
   return dialog;
 }
 
-/**
- * Re-mounts the step against the re-pointed payload.
- *
- * A reload rather than a refetch: the renderer holds the first roster answer in
- * its query cache, and the point of the second phase is a payload the strip has
- * never seen. The photo routes are page-scoped and survive it. Waiting on the
- * failing url's own tally is what makes the next assertion a claim about a photo
- * the browser TRIED, rather than one about a step that had not refetched yet.
- */
 async function reloadUntilPhotoFailed(
   page: Page,
   counts: PhotoRouteCounts
@@ -225,18 +178,9 @@ type RosterCloud = {
   servePhotoState: (state: RosterPhotoState) => void;
 };
 
-/**
- * The cloud reads the invite roster needs, over one run.
- *
- * The guided snapshot is served read-only: nothing in this spec advances the
- * run, and a transition arriving at all would mean the step was left, which the
- * dialog barrier would then fail on. The transition path is still answered, so
- * a stray post cannot surface as an unhandled 404 in `pageErrors` instead.
- */
 function createRosterCloud(): RosterCloud {
   let photoState: RosterPhotoState = RosterPhotoState.Loadable;
   const snapshot = inviteStepSnapshot();
-  // The reader, answered identically on `/me` and inside `/users`.
   const signer = currentUser({
     id: AUTHENTICATED_USER_ID,
     organizationId: AUTHENTICATED_ORGANIZATION_ID,
@@ -291,15 +235,6 @@ function createRosterCloud(): RosterCloud {
   };
 }
 
-/**
- * A Desktop run parked on the invite step, after the ISS-10890 order
- * (organization, then sync policy, then invitations).
- *
- * `teamInvited: false` with no send performed is what keeps `invitedEmails`
- * empty: the step replaces the strip with the sent-addresses list the moment
- * this run has invited anyone, so a seeded `true` here would assert against a
- * screen that has no roster on it.
- */
 function inviteStepSnapshot(): GuidedOnboardingSnapshot {
   return {
     attemptId: "attempt-iss-12341-roster-desktop",
@@ -343,7 +278,6 @@ function cloudProfileSettings(origin: string): Record<string, unknown> {
         gatewayId: AUTHENTICATED_GATEWAY_ID,
         id: CLOUD_PROFILE_ID,
         name: "ISS-12341 Roster Photo E2E",
-        relayOrigin: "http://127.0.0.1:9",
         webAppOrigin: "http://127.0.0.1:3000",
       },
     ],

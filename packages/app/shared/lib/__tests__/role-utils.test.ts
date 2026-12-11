@@ -7,9 +7,6 @@ function clerkHasFor(granted: string) {
 }
 
 describe("isAdminRole", () => {
-  // Reads the canonical role set rather than restating it: this asserts the
-  // client gate actually honours whatever the shared contract declares, so
-  // narrowing that contract fails here as well as on the API side.
   it.each([OrgAdminRole.Admin, OrgAdminRole.Owner])(
     "accepts the %s role",
     (role) => {
@@ -29,9 +26,6 @@ describe("isAdminRole", () => {
 });
 
 describe("hasAdminRole", () => {
-  // Each caller holds exactly ONE of the privileged roles, so a gate that only
-  // asked Clerk about the first canonical role would deny the other one — the
-  // precise failure this helper exists to make impossible.
   it.each([OrgAdminRole.Admin, OrgAdminRole.Owner])(
     "admits a caller whose only role is %s",
     (role) => {

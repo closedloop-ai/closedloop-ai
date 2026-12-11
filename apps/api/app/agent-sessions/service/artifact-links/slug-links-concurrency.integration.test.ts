@@ -28,7 +28,7 @@ const organizations = createCommittedTestOrganizationTracker();
 afterEach(() => organizations.cleanup());
 
 describeIfDb("slug batch concurrency in PostgreSQL", () => {
-  it("keeps invocation generation serialized behind the session row through the 54-ref replay", async () => {
+  it("keeps invocation activation serialized behind the session row through the 54-ref replay", async () => {
     const fixture = await seed();
     const locked = deferred<number>();
     const release = deferred<void>();
@@ -80,7 +80,7 @@ describeIfDb("slug batch concurrency in PostgreSQL", () => {
             waiter.query, waiting.mode, holder.pid AS blocker, EXTRACT(EPOCH FROM clock_timestamp() - holder.xact_start) * 1000 AS "ageMs"
           FROM pg_stat_activity waiter JOIN pg_stat_activity holder ON holder.pid = ANY(pg_blocking_pids(waiter.pid))
           JOIN pg_locks waiting ON waiting.pid = waiter.pid AND NOT waiting.granted
-          WHERE holder.pid = ${pid} AND waiter.query LIKE '%session_detail%' AND waiter.query LIKE '%FOR UPDATE%'
+          WHERE holder.pid = ${pid} AND waiter.query LIKE '%session_detail%' AND waiter.query LIKE '%component_invocation_count%'
         `
         );
       }
@@ -199,6 +199,7 @@ async function seed() {
         status: SESSION_STATUS.INACTIVE,
         session: {
           create: {
+            organizationId,
             computeTargetId,
             sessionStartedAt: at,
             sessionUpdatedAt: at,

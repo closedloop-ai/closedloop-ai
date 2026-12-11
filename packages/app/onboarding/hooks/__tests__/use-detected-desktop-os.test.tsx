@@ -33,11 +33,6 @@ afterEach(() => {
 
 describe("useDetectedDesktopOs", () => {
   it("answers not-yet-known before it answers a platform", () => {
-    // Every render is recorded rather than just the last, because the defect
-    // this pins is invisible at the end: seeding the state with a platform
-    // default resolves to Windows here too, and only the FIRST commit tells the
-    // two apart. That first commit is what a warm query cache paints, and on
-    // the setup checklist it is a live anchor to the macOS installer.
     stubUserAgent(WINDOWS_AGENT);
     const seen: (DetectedPlatform | null)[] = [];
 

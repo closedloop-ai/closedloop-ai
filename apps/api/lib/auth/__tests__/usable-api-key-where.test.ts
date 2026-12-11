@@ -1,11 +1,3 @@
-/**
- * ISS-4905: `verifyKeyWithMetadata` refuses a key whose stored scope array is
- * empty, absent, or entirely unrecognized. Any projection that reports such a
- * key as present would then contradict the verifier — a "Protected" badge over
- * a credential that cannot authenticate. This pins the shared predicate those
- * projections filter with.
- */
-
 import { API_KEY_SCOPES, ApiKeyScope } from "@repo/api/src/types/api-key";
 import {
   ApiKeyScopeResolutionStatus,
@@ -28,9 +20,6 @@ describe("usableApiKeyWhere", () => {
     ]);
   });
 
-  // The scope predicate must be the query-side mirror of `resolveApiKeyScopes`:
-  // "at least one recognized scope survives sanitization". `hasSome` over the
-  // shared vocabulary is exactly that, and is false for `[]` — fail closed.
   it("requires at least one scope from the shared vocabulary", () => {
     expect(usableApiKeyWhere(NOW).scopes).toEqual({
       hasSome: [...API_KEY_SCOPES],
@@ -46,8 +35,6 @@ describe("usableApiKeyWhere", () => {
         ApiKeyScopeResolutionStatus.Resolved
       );
     }
-    // An all-unrecognized row intersects nothing in `hasSome`, and the resolver
-    // agrees it is unresolvable.
     expect(hasSome).not.toContain("superuser");
     expect(resolveApiKeyScopes(["superuser"]).status).toBe(
       ApiKeyScopeResolutionStatus.Unresolvable

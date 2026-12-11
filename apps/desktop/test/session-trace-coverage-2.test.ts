@@ -1,10 +1,3 @@
-/**
- * @file session-trace-coverage-2.test.ts
- * @description ISS-10514 survivor pass for session-trace.ts: sources built from events with no `data`, phase/throttle
- * drop rules, the 429 classification, limitKind fallbacks, and the one-pop-per-
- * iteration order of the aggregate source trim.
- * Pins CURRENT behavior only.
- */
 import {
   SESSION_TRACE_SOURCE_LIMITS,
   SessionTraceThrottleSourceType,

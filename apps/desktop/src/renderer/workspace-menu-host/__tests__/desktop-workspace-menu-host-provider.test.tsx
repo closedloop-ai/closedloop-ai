@@ -14,16 +14,6 @@ import {
   type RecordingGuestRun,
 } from "../../components/onboarding/__tests__/published-guest-run-fixture";
 
-/**
- * The PROVIDER's wiring, not the adapter's arithmetic.
- *
- * `toDesktopWorkspaceMenuProjection` already had an Error path for "settled with
- * no identity". The provider could never reach it, because it inferred
- * settlement from `identity !== null` instead of reading `isResolved` — so a
- * lapsed session or a failed identity IPC sat on "Loading" forever. The adapter
- * test passed the whole time. This is the seam that was missing.
- */
-
 const identityState = vi.hoisted(() => ({
   identity: null as {
     organizationName: string | null;
@@ -61,11 +51,6 @@ const { DesktopWorkspaceMenuHostProvider } = await import(
   "../desktop-workspace-menu-host-provider"
 );
 
-/**
- * Split in two so the adapter's hook property is called UNCONDITIONALLY, the
- * same shape the real `HostedWorkspaceMenu` uses. Calling it after a null check
- * in one component is a conditional hook.
- */
 function ProjectionProbe({
   adapter,
 }: {
@@ -122,7 +107,6 @@ afterEach(() => {
   guestRun = null;
 });
 
-/** The adapter the provider hands the menu, read straight off the context. */
 function renderAdapter(): ReturnType<typeof useWorkspaceMenuHostAdapter> {
   const seen: { adapter: ReturnType<typeof useWorkspaceMenuHostAdapter> } = {
     adapter: null,
@@ -140,11 +124,6 @@ function renderAdapter(): ReturnType<typeof useWorkspaceMenuHostAdapter> {
   return seen.adapter;
 }
 
-/**
- * ISS-11480 (PLN-2126 Step 7): the menu's Create account row resumes the
- * published guest run at the Account step, and the menu renders that row only
- * while `requestAccount` is supplied.
- */
 describe("DesktopWorkspaceMenuHostProvider requestAccount", () => {
   test("resumes the published guest run at the Account step", () => {
     authState.status = DesktopAuthStatus.SignedOut;
@@ -170,7 +149,6 @@ describe("DesktopWorkspaceMenuHostProvider", () => {
   });
 
   test("an authenticated read that resolved to nothing is an Error", () => {
-    // Reading settlement off identity nullability strands this on "Loading".
     identityState.isResolved = true;
 
     expect(renderProvider()).toBe(WorkspaceMenuProjectionStatus.Error);
@@ -184,9 +162,6 @@ describe("DesktopWorkspaceMenuHostProvider", () => {
   });
 
   test("mid-sign-in is Pending, not 'Account unavailable'", () => {
-    // The provider must hand the adapter the raw auth STATUS: every one of these
-    // reports as resolved-with-no-identity, so a derived boolean cannot tell
-    // them from a lapsed session.
     authState.status = DesktopAuthStatus.OpeningBrowser;
     identityState.isResolved = true;
 
@@ -200,10 +175,6 @@ describe("DesktopWorkspaceMenuHostProvider", () => {
   });
 
   test("an older server that OMITS both image keys still renders, with no image", () => {
-    // ISS-11465 version skew, at the seam that actually performs it: the `??`
-    // in the provider. The adapter suite can only be handed an explicit `null`,
-    // because its input type has already been normalized — ABSENT keys exist
-    // only here, on the wire shape `useDesktopIdentity` returns.
     authState.status = DesktopAuthStatus.Authenticated;
     identityState.isResolved = true;
     identityState.identity = {
@@ -219,12 +190,6 @@ describe("DesktopWorkspaceMenuHostProvider", () => {
   });
 
   test("a source the renderer CSP refuses is dropped to no-image, not rendered", () => {
-    // ISS-11465: `User.avatarUrl` is whatever `PUT /users/:id` accepted, so it
-    // is NOT guaranteed to be Clerk-hosted. `img-src` admits exactly one remote
-    // origin, and a refused source paints nothing behind a mounted `<img>` —
-    // no initial-letter fallback, just a hole. The org logo on the SAME render
-    // is the presence half: it is admitted and must survive, so this cannot
-    // pass by dropping everything.
     authState.status = DesktopAuthStatus.Authenticated;
     identityState.isResolved = true;
     identityState.identity = {

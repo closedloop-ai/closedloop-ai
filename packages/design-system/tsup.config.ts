@@ -5,8 +5,6 @@ export default defineConfig({
     index: "./index.tsx",
     "components/ui/active-filters-bar":
       "./components/ui/active-filters-bar.tsx",
-    "components/ui/active-filters-bar-v2":
-      "./components/ui/active-filters-bar-v2.tsx",
     "components/ui/alert": "./components/ui/alert.tsx",
     "components/ui/alert-dialog": "./components/ui/alert-dialog.tsx",
     "components/ui/analytics-range-toggle":
@@ -54,11 +52,8 @@ export default defineConfig({
     "components/ui/feed-rail": "./components/ui/feed-rail.tsx",
     "components/ui/filter-chip": "./components/ui/filter-chip.tsx",
     "components/ui/filter-popover": "./components/ui/filter-popover.tsx",
-    "components/ui/filter-popover-v2": "./components/ui/filter-popover-v2.tsx",
     "components/ui/filter-range-submenu":
       "./components/ui/filter-range-submenu.tsx",
-    "components/ui/filter-range-submenu-v2":
-      "./components/ui/filter-range-submenu-v2.tsx",
     "components/ui/form": "./components/ui/form.tsx",
     "components/ui/grid-interaction-contract":
       "./components/ui/grid-interaction-contract.tsx",
@@ -205,7 +200,6 @@ export default defineConfig({
       "./components/ui/table-compact-view-menu-v2.tsx",
     "components/ui/table-filter-menu": "./components/ui/table-filter-menu.tsx",
     "components/ui/table-filters": "./components/ui/table-filters.ts",
-    "components/ui/table-filters-v2": "./components/ui/table-filters-v2.ts",
     "components/ui/table-grid-column-menu":
       "./components/ui/table-grid-column-menu.tsx",
     "components/ui/table-grid-header": "./components/ui/table-grid-header.tsx",
@@ -225,7 +219,6 @@ export default defineConfig({
       "./components/ui/table-options-menu-v2.tsx",
     "components/ui/table-page-size-select":
       "./components/ui/table-page-size-select.tsx",
-    "components/ui/table-pagination": "./components/ui/table-pagination.tsx",
     "components/ui/table-pagination-footer":
       "./components/ui/table-pagination-footer.tsx",
     "components/ui/table-pagination-v2":
@@ -328,6 +321,31 @@ export default defineConfig({
     "storybook/remount-key": "./storybook/remount-key.ts",
     "test/grid-roving-tab-stop": "./test/grid-roving-tab-stop.ts",
     "test/inline-scalar-cell-fixtures": "./test/inline-scalar-cell-fixtures.ts",
+    "components/ui/context-menu": "./components/ui/context-menu.tsx",
+    "components/ui/grid-table-v2-card-list":
+      "./components/ui/grid-table-v2-card-list.tsx",
+    "components/ui/grid-table-v2-compact-label":
+      "./components/ui/grid-table-v2-compact-label.tsx",
+    "components/ui/grid-table-v2-drag-feedback":
+      "./components/ui/grid-table-v2-drag-feedback.tsx",
+    "components/ui/grid-table-v2-leading-rail":
+      "./components/ui/grid-table-v2-leading-rail.tsx",
+    "components/ui/replay-blocked-group":
+      "./components/ui/replay-blocked-group.tsx",
+    "components/ui/row-context-menu": "./components/ui/row-context-menu.tsx",
+    "lib/favorite-star": "./lib/favorite-star.ts",
+    "lib/table-inline-create-row-attribute":
+      "./lib/table-inline-create-row-attribute.ts",
+    "lib/vocabulary/session-replay-block":
+      "./lib/vocabulary/session-replay-block.ts",
+    "hooks/use-grid-table-v2-lead-collapse":
+      "./hooks/use-grid-table-v2-lead-collapse.ts",
+    "hooks/use-grid-table-v2-row-press":
+      "./hooks/use-grid-table-v2-row-press.ts",
+    "lib/context-menu-open": "./lib/context-menu-open.ts",
+    "lib/grid-table-v2-lead-collapse": "./lib/grid-table-v2-lead-collapse.ts",
+    "lib/grid-table-v2-row-gesture": "./lib/grid-table-v2-row-gesture.ts",
+    "lib/menu-styles": "./lib/menu-styles.ts",
   },
   format: ["esm", "cjs"],
   dts: true,

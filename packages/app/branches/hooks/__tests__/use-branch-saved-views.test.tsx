@@ -24,8 +24,6 @@ afterEach(() => {
 });
 
 const PERSIST_KEY = "test";
-// Default test identity (org_test / user_test) scopes the storage key so views
-// can never bleed across accounts/orgs sharing the same browser.
 const STORAGE_KEY = "branches:saved-views:org_test:user_test:test";
 const APPROVED_STORAGE_KEY =
   "branches:saved-views:org_test:user_test:test:approved";
@@ -90,9 +88,6 @@ describe("useBranchSavedViews", () => {
     expect(arr.columnOrder).toEqual(["status", "owner"]);
     expect(arr.filters.statuses).toEqual(["open"]);
     expect(arr.filters.sessionPresence).toEqual([BranchSessionPresence.Has]);
-    // ISS-9447 M5: the two dimensions the single live view persisted and this
-    // store silently dropped. Captured on the production path — the snapshot the
-    // page hands in, through `createView`, to the bytes on disk.
     expect(arr.columnWidths).toEqual({ status: 180 });
     expect(arr.pageSize).toBe(100);
   });
@@ -112,7 +107,6 @@ describe("useBranchSavedViews", () => {
     act(() => result.current.onCreateView("Mine"));
     const id = result.current.views[0].id;
 
-    // Switch away to the default, then back to the saved view.
     act(() => result.current.onSelectView(null));
     apply.applyArrangement.mockClear();
     apply.applyFilters.mockClear();
@@ -127,17 +121,11 @@ describe("useBranchSavedViews", () => {
         dateRange: "30d",
         hiddenColumns: ["repo"],
         columnOrder: ["status", "owner"],
-        // ISS-9447 M5: and back out again. Capturing without applying would be
-        // the same loss with the data sitting on disk to prove it.
         columnWidths: { status: 180 },
         pageSize: 100,
       })
     );
     expect(apply.applyFilters).toHaveBeenCalledTimes(1);
-    // ISS-9447 M5: the rows-per-page rides the FILTERS call, not a second one.
-    // Both land in the surface's URL, and two writes would each start from the
-    // pre-switch params — so a size sent separately would be written and then
-    // overwritten, and a reload would revert the switch.
     expect(apply.applyFilters).toHaveBeenCalledWith(
       expect.objectContaining({
         statuses: ["open"],
@@ -166,9 +154,6 @@ describe("useBranchSavedViews", () => {
     act(() => result.current.onSelectView(null));
 
     expect(result.current.activeViewId).toBeNull();
-    // "Default view" must actually put the table back on the defaults, not just
-    // move the dot — otherwise the trigger claims "Default view" over a layout
-    // that is still the saved one.
     expect(apply.applyArrangement).toHaveBeenCalledTimes(1);
     expect(apply.applyArrangement).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -180,7 +165,6 @@ describe("useBranchSavedViews", () => {
       })
     );
     expect(apply.applyFilters).toHaveBeenCalledTimes(1);
-    // "Default view" restores the shipped rows-per-page along with the rest.
     expect(apply.applyFilters).toHaveBeenCalledWith(
       expect.objectContaining({ statuses: [], owners: [], repos: [] }),
       DEFAULT_TABLE_PAGE_SIZE
@@ -203,7 +187,6 @@ describe("useBranchSavedViews", () => {
           },
         },
       ],
-      // No active view — the surface is on the default arrangement.
       activeViewId: null,
     };
     localStorage.setItem(STORAGE_KEY, JSON.stringify(seeded));
@@ -219,7 +202,6 @@ describe("useBranchSavedViews", () => {
       { wrapper: wrapper() }
     );
 
-    // No active view means nothing to reapply — the live table is left alone.
     expect(result.current.activeViewId).toBeNull();
     expect(apply.applyArrangement).not.toHaveBeenCalled();
     expect(apply.applyFilters).not.toHaveBeenCalled();
@@ -267,7 +249,6 @@ describe("useBranchSavedViews", () => {
     );
     act(() => result.current.onCreateView("First"));
     act(() => result.current.onCreateView("Second"));
-    // "Second" is active; delete the non-active "First".
     const firstId = result.current.views.find((v) => v.name === "First")?.id;
     const secondId = result.current.views.find((v) => v.name === "Second")?.id;
     apply.applyArrangement.mockClear();
@@ -322,7 +303,6 @@ describe("useBranchSavedViews", () => {
   });
 
   it("restores persisted views on mount (round-trip)", () => {
-    // First mount: create + persist.
     const first = renderHook(
       () =>
         useBranchSavedViews(
@@ -335,7 +315,6 @@ describe("useBranchSavedViews", () => {
     act(() => first.result.current.onCreateView("Mine"));
     first.unmount();
 
-    // Second mount: the collection is restored from localStorage.
     const apply = makeApply();
     const second = renderHook(
       () =>
@@ -349,7 +328,6 @@ describe("useBranchSavedViews", () => {
     expect(second.result.current.views).toHaveLength(1);
     expect(second.result.current.views[0].name).toBe("Mine");
 
-    // And switching the restored view still applies the full arrangement.
     const id = second.result.current.views[0].id;
     act(() => second.result.current.onSelectView(id));
     expect(apply.applyArrangement).toHaveBeenCalledWith(
@@ -414,7 +392,6 @@ describe("useBranchSavedViews", () => {
   });
 
   it("scopes persistence by org + user so a second account cannot read the first's views", () => {
-    // Account A (org_a / user_a) creates a named view.
     const a = renderHook(
       () =>
         useBranchSavedViews(
@@ -427,8 +404,6 @@ describe("useBranchSavedViews", () => {
     act(() => a.result.current.onCreateView("Alice's view"));
     a.unmount();
 
-    // Account B (org_b / user_b) on the SAME browser sees an empty switcher —
-    // localStorage was not cleared on sign-out, but the key is identity-scoped.
     const b = renderHook(
       () =>
         useBranchSavedViews(
@@ -440,16 +415,10 @@ describe("useBranchSavedViews", () => {
     );
     expect(b.result.current.views).toHaveLength(0);
 
-    // A's collection persists under A's scoped key, untouched by B.
     const storedA = JSON.parse(
       localStorage.getItem("branches:saved-views:org_a:user_a:test") ?? "{}"
     );
     expect(storedA.views[0].name).toBe("Alice's view");
-    // Isolation the other way: A's key still holds only A's view, so B — which
-    // restored empty and never mutated — cannot have leaked into or clobbered
-    // A's scope. (The store no longer flushes an unchanged empty collection, so
-    // B's key may legitimately stay unwritten; isolation is proven by A being
-    // intact and B seeing an empty switcher above, not by an empty B write.)
     expect(storedA.views).toHaveLength(1);
   });
 
@@ -472,9 +441,6 @@ describe("useBranchSavedViews", () => {
       activeViewId: id,
     };
 
-    // The reader has since edited the table (the live snapshot no longer
-    // matches the active view). A rename elsewhere must not push the saved
-    // arrangement back over those edits.
     act(() =>
       rerender({ snapshot: { ...SNAPSHOT, sortKey: BranchSortKey.Owner } })
     );
@@ -529,12 +495,6 @@ describe("useBranchSavedViews", () => {
   });
 
   it("folds the live arrangement into an existing view without deleting a key this build does not know", () => {
-    // ISS-9447 (review). The parser is `.loose()` so a key only a NEWER build
-    // names round-trips untouched — but `updateSavedView` REPLACES the
-    // arrangement (its documented contract), and this caller handed it a
-    // freshly-normalized snapshot built from this build's owned axes alone. The
-    // preserve guarantee therefore held for read→write of the collection and
-    // died on the reader's first "Update <name>".
     localStorage.setItem(
       STORAGE_KEY,
       JSON.stringify({
@@ -574,18 +534,12 @@ describe("useBranchSavedViews", () => {
     const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}");
     const arrangement = stored.views[0].arrangement;
     expect(arrangement.futureAxis).toEqual({ mode: "compact" });
-    // And the update is a real update: the owned axes are the LIVE ones, so this
-    // cannot pass by having written nothing.
     expect(arrangement.sortKey).toBe(SNAPSHOT.sortKey);
     expect(arrangement.hiddenColumns).toEqual(SNAPSHOT.hiddenColumns);
     expect(arrangement.pageSize).toBe(SNAPSHOT.pageSize);
   });
 
   it("states no rows-per-page when the applied view captured none", () => {
-    // ISS-9447 (review). A view saved before M5 says nothing about
-    // rows-per-page, and the two apply paths have to agree about that: resolving
-    // the absence to the surface default here overwrote whatever the reader's
-    // `?pageSize=` link or footer had stated with a 25 the view never captured.
     localStorage.setItem(
       STORAGE_KEY,
       JSON.stringify({
@@ -624,8 +578,6 @@ describe("useBranchSavedViews", () => {
     ).toBeUndefined();
     expect(apply.applyFilters.mock.calls.at(-1)?.[1]).toBeUndefined();
 
-    // "Default view" is the arrangement that DOES state one, so the two are
-    // distinguishable through this same path.
     act(() => result.current.onSelectView(null));
     expect(apply.applyFilters.mock.calls.at(-1)?.[1]).toBe(
       DEFAULT_TABLE_PAGE_SIZE
@@ -635,13 +587,6 @@ describe("useBranchSavedViews", () => {
 
 describe("useBranchSavedViewsStore", () => {
   it("reports the arrangement settled while the identity is still unresolved", () => {
-    // ISS-9447 (review): this flag is now a READ gate
-    // (`useUrlSyncedBranchServerState.isReadReady`), so it has to be incapable
-    // of holding the table on a skeleton forever. An unresolved identity yields
-    // no scoped storage key, a keyless collection is memory-only, and such a
-    // collection is restored on its first commit — so a stalled auth hydration
-    // degrades to the pre-gate double read, never to a permanent skeleton. The
-    // closed half of the same flag is pinned by the ISS-9568 adoption case above.
     const unresolved = ({ children }: { children: ReactNode }) => (
       <AuthAdapterProvider
         adapter={createStaticAuthAdapter({ isLoaded: false })}

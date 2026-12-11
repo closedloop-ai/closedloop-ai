@@ -8,7 +8,6 @@ export const cn = (...inputs: ClassValue[]): string => twMerge(clsx(inputs));
 export const capitalize = (str: string) =>
   str.charAt(0).toUpperCase() + str.slice(1);
 
-// mirrors packages/observability/error.ts - cannot import @repo/observability in a publishable package
 const parseError = (error: unknown): string => {
   if (error instanceof Error) {
     return error.message;

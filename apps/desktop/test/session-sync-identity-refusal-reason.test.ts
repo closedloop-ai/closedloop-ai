@@ -1,17 +1,3 @@
-/**
- * @file session-sync-identity-refusal-reason.test.ts
- * @description ISS-11467 — the two refusal reasons the resolver reports, EXECUTED
- * against the real adapter.
- *
- * This is the producer half, and it needs its own coverage because every
- * composition-level case injects the reason as fixture data. Without these cases the
- * whole production chain that PRODUCES `ComputeTargetRefusalReason.ForeignAccount` —
- * `resolve()` recording it, `lastLiveTargetRefusal()` handing it out, the lane deps
- * forwarding it — could be deleted with every other suite still green, and the
- * ISS-11426 relink would silently stop appearing on exactly the account-switch state
- * it exists for. That state no longer produces a server 403 at all, because no lane
- * sends the foreign id, so the resolver is the only thing left that can report it.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { identityBoundComputeTargetId } from "../src/main/agent-sync/identity-bound-compute-target.js";
@@ -53,9 +39,6 @@ test("ISS-11467: the identity-bound fold declines the target the online read sti
   assert.equal(adapter.onlineComputeTargetId(), TARGET);
   assert.equal(bound(), TARGET);
 
-  // The socket keeps naming the previous account's target — an account switch is
-  // precisely the event that produces no fresh hello — and only the bound fold
-  // declines it. Every sync lane resolves through that fold.
   state.identity = OTHER_ACCOUNT;
   assert.equal(adapter.onlineComputeTargetId(), TARGET);
   assert.equal(

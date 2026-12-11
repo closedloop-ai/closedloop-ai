@@ -11,9 +11,11 @@ import {
 import { SESSION_STATUS } from "@repo/api/src/types/session-status";
 import { ArtifactType, Prisma, withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { drainUntilQuiescent } from "@/__tests__/support/stored-values/drain-until-quiescent";
 import {
   autoRollbackTransaction,
+  createCommittedTestOrganizationTracker,
   createTestOrganization,
   createTestUser,
 } from "@/__tests__/utils/db-helpers";
@@ -23,48 +25,17 @@ import {
   branchHasLinkedSession,
 } from "@/app/branches/branch-contribution-sql";
 
-/**
- * ISS-6661 — the raw-SQL branch contribution predicates, asserted against ROWS
- * a real Postgres returned, never against generated SQL text. A string snapshot
- * pins the query the code BUILT; it stays green while the predicate selects the
- * wrong branches, which is the only failure that matters here —
- * `branchContributorExistsSql` decides which branches a named contributor is
- * shown (`artifacts/project-tree-service.ts`) and
- * `branchLinkedSessionExistsSql` gates the list corpus
- * (`branches/branch-candidate-read.ts`) and detail eligibility
- * (`branchHasCloudEligibility` in `branches/cloud-branch-eligibility.ts`).
- *
- * `branchHasLinkedSession` currently has NO production caller — several
- * comments elsewhere name it as the by-id detail gate, but that gate is
- * `branchHasCloudEligibility`, which composes the same predicate with
- * `deleted_at IS NULL` and the cloud-eligibility clause. It is covered here as
- * the exported single-row form of the predicate, not as a live read path.
- *
- * Every case therefore seeds at least one branch the predicate must EXCLUDE
- * alongside the one it must include, so an assertion cannot pass by the
- * predicate simply matching everything.
- *
- * Runs inside `autoRollbackTransaction`; nothing persists.
- */
-
 const hasDatabase = Boolean(keys().DATABASE_URL);
 const describeIfDb = hasDatabase ? describe : describe.skip;
 
 const SEEDED_AT = new Date("2026-07-01T00:00:00.000Z");
 
-/** How a seeded session→branch link classifies for the contribution predicates. */
 const SeedLink = {
-  /** Explicit `wrote` over a session that HAS a SessionDetail row. */
   Wrote: "wrote",
-  /** Explicit `reviewed` — a real contribution, but not a WRITE. */
   Reviewed: "reviewed",
-  /** Legacy `null` participation whose metadata derives reviewed-only. */
   LegacyReviewedDerived: "legacyReviewedDerived",
-  /** Legacy `null` participation whose metadata derives a write. */
   LegacyWriteDerived: "legacyWriteDerived",
-  /** Active-write link whose source SESSION has no SessionDetail row. */
   OrphanedWrote: "orphanedWrote",
-  /** No session link at all. */
   None: "none",
 } as const;
 type SeedLink = (typeof SeedLink)[keyof typeof SeedLink];
@@ -80,9 +51,6 @@ describeIfDb("branchContributorExistsSql", () => {
         link: SeedLink.Wrote,
         userId: author.id,
       });
-      // MUST be excluded: the same user, a real link, but reviewing is not
-      // writing. Without this row the test passes against a predicate that
-      // ignores participation entirely.
       const reviewed = await seedBranch(organizationId, {
         branchName: "reviewed-only",
         link: SeedLink.Reviewed,
@@ -115,9 +83,6 @@ describeIfDb("branchContributorExistsSql", () => {
         link: SeedLink.Wrote,
         userId: author.id,
       });
-      // MUST be excluded: an identical write link owned by someone else. This
-      // predicate gates a per-contributor view, so a leak here shows one
-      // person another person's work.
       const theirs = await seedBranch(organizationId, {
         branchName: "theirs",
         link: SeedLink.Wrote,
@@ -142,14 +107,11 @@ describeIfDb("branchContributorExistsSql", () => {
       const organizationId = await createTestOrganization();
       const author = await createTestUser(organizationId);
 
-      // Pre-backfill rows carry `branch_participation IS NULL`; the metadata
-      // is the only evidence. A write-derived one stays a contribution.
       const legacyWrite = await seedBranch(organizationId, {
         branchName: "legacy-write",
         link: SeedLink.LegacyWriteDerived,
         userId: author.id,
       });
-      // MUST be excluded: same null participation, metadata derives review.
       const legacyReview = await seedBranch(organizationId, {
         branchName: "legacy-review",
         link: SeedLink.LegacyReviewedDerived,
@@ -221,8 +183,6 @@ describeIfDb("branchHasLinkedSession", () => {
         link: SeedLink.Wrote,
         userId: author.id,
       });
-      // A write link whose source session never hydrated a SessionDetail row.
-      // Admitting it opens a detail page for a branch the list does not carry.
       const orphaned = await seedBranch(organizationId, {
         branchName: "orphaned",
         link: SeedLink.OrphanedWrote,
@@ -260,6 +220,9 @@ describeIfDb("branchHasLinkedSession", () => {
 });
 
 describeIfDb("appendBranchCandidateLocRangePredicate", () => {
+  const committedOrganizations = createCommittedTestOrganizationTracker();
+  afterEach(() => committedOrganizations.cleanup());
+
   it("appends nothing for an unbounded range, so branches with unavailable LOC stay in the corpus", async () => {
     await autoRollbackTransaction(async () => {
       const organizationId = await createTestOrganization();
@@ -268,9 +231,6 @@ describeIfDb("appendBranchCandidateLocRangePredicate", () => {
         link: SeedLink.None,
         fileChanges: [[10, 5]],
       });
-      // No file-change rows at all: LOC is UNAVAILABLE, not zero. A predicate
-      // wrongly emitted for an unbounded range gates on EXISTS and silently
-      // drops this branch from every unfiltered list.
       const withoutLoc = await seedBranch(organizationId, {
         branchName: "without-loc",
         link: SeedLink.None,
@@ -287,69 +247,59 @@ describeIfDb("appendBranchCandidateLocRangePredicate", () => {
   });
 
   it("narrows to branches whose summed LOC falls inside the bounds", async () => {
-    await autoRollbackTransaction(async () => {
-      const organizationId = await createTestOrganization();
-      const inRange = await seedBranch(organizationId, {
-        branchName: "in-range",
-        link: SeedLink.None,
-        // 14 + 6 = 20 lines changed. Neither row reaches the lower bound of 15
-        // on its own, so a SUM that folded only a subset of a branch's
-        // file-change rows would drop this branch instead of selecting it.
-        fileChanges: [
-          [10, 4],
-          [4, 2],
-        ],
-      });
-      const aboveRange = await seedBranch(organizationId, {
-        branchName: "above-range",
-        link: SeedLink.None,
-        fileChanges: [[500, 0]],
-      });
-      const belowRange = await seedBranch(organizationId, {
-        branchName: "below-range",
-        link: SeedLink.None,
-        fileChanges: [[1, 1]],
-      });
-
-      const predicates: Prisma.Sql[] = [];
-      appendBranchCandidateLocRangePredicate(predicates, 15, 25);
-
-      expect(predicates).toHaveLength(1);
-      const selected = await selectBranchesMatching(organizationId, predicates);
-      expect(selected).toEqual([inRange]);
-      expect(selected).not.toContain(aboveRange);
-      expect(selected).not.toContain(belowRange);
+    const organizationId = await committedOrganizations.create();
+    const inRange = await seedBranch(organizationId, {
+      branchName: "in-range",
+      link: SeedLink.None,
+      fileChanges: [
+        [10, 4],
+        [4, 2],
+      ],
     });
+    const aboveRange = await seedBranch(organizationId, {
+      branchName: "above-range",
+      link: SeedLink.None,
+      fileChanges: [[500, 0]],
+    });
+    const belowRange = await seedBranch(organizationId, {
+      branchName: "below-range",
+      link: SeedLink.None,
+      fileChanges: [[1, 1]],
+    });
+
+    await drainUntilQuiescent();
+    const predicates: Prisma.Sql[] = [];
+    appendBranchCandidateLocRangePredicate(predicates, 15, 25);
+
+    expect(predicates).toHaveLength(1);
+    const selected = await selectBranchesMatching(organizationId, predicates);
+    expect(selected).toEqual([inRange]);
+    expect(selected).not.toContain(aboveRange);
+    expect(selected).not.toContain(belowRange);
   });
 
   it("excludes a branch whose LOC is UNAVAILABLE while keeping one whose LOC is a known zero", async () => {
-    // The bound deliberately starts at 0 so the numeric comparison alone
-    // admits both branches: `SUM(...)` COALESCEs a branch with no file-change
-    // rows to 0, which satisfies `>= 0`. Only the EXISTS gate tells the two
-    // apart, so a range whose lower bound is above 0 cannot test this at all.
-    await autoRollbackTransaction(async () => {
-      const organizationId = await createTestOrganization();
-      const knownZero = await seedBranch(organizationId, {
-        branchName: "known-zero-loc",
-        link: SeedLink.None,
-        fileChanges: [[0, 0]],
-      });
-      const unavailable = await seedBranch(organizationId, {
-        branchName: "loc-unavailable",
-        link: SeedLink.None,
-      });
-
-      const predicates: Prisma.Sql[] = [];
-      appendBranchCandidateLocRangePredicate(predicates, 0, 25);
-
-      const selected = await selectBranchesMatching(organizationId, predicates);
-      expect(selected).toEqual([knownZero]);
-      expect(selected).not.toContain(unavailable);
+    const organizationId = await committedOrganizations.create();
+    const knownZero = await seedBranch(organizationId, {
+      branchName: "known-zero-loc",
+      link: SeedLink.None,
+      fileChanges: [[0, 0]],
     });
+    const unavailable = await seedBranch(organizationId, {
+      branchName: "loc-unavailable",
+      link: SeedLink.None,
+    });
+
+    await drainUntilQuiescent();
+    const predicates: Prisma.Sql[] = [];
+    appendBranchCandidateLocRangePredicate(predicates, 0, 25);
+
+    const selected = await selectBranchesMatching(organizationId, predicates);
+    expect(selected).toEqual([knownZero]);
+    expect(selected).not.toContain(unavailable);
   });
 });
 
-/** Run the contributor predicate exactly as `project-tree-service` does. */
 async function selectContributorBranches(
   organizationId: string,
   contributorUserId: string
@@ -366,7 +316,6 @@ async function selectContributorBranches(
   return rows.map((row) => row.id);
 }
 
-/** Run candidate predicates over the org's branches, as the list read does. */
 async function selectBranchesMatching(
   organizationId: string,
   predicates: readonly Prisma.Sql[]
@@ -380,6 +329,7 @@ async function selectBranchesMatching(
     db.$queryRaw<{ id: string }[]>(Prisma.sql`
       SELECT a.id
       FROM artifacts a
+      INNER JOIN branch_detail b ON b.artifact_id = a.id
       WHERE ${Prisma.join(clauses, " AND ")}
     `)
   );
@@ -389,15 +339,9 @@ async function selectBranchesMatching(
 type SeedBranchInput = {
   branchName: string;
   link: SeedLink;
-  /** Recording user of the SessionDetail a valid session needs. */
   userId?: string;
-  /**
-   * The session's Created by and Owner. Default to `userId`, as the ingest
-   * create arm sets both (ISS-12251).
-   */
   createdById?: string;
   assigneeId?: string;
-  /** Per-file `[additions, deletions]`; empty means LOC is unavailable. */
   fileChanges?: [number, number][];
 };
 
@@ -463,8 +407,6 @@ async function seedSessionLink(
     },
     select: { id: true },
   });
-  // Every link except the deliberately orphaned one models a VALID session, so
-  // it carries the SessionDetail row the predicates INNER JOIN on.
   if (input.link !== SeedLink.OrphanedWrote) {
     if (!input.userId) {
       throw new Error(`seedSessionLink: ${input.link} requires a userId`);
@@ -480,6 +422,7 @@ async function seedSessionLink(
     });
     await db.sessionDetail.create({
       data: {
+        organizationId,
         artifactId: session.id,
         computeTargetId: computeTarget.id,
         externalSessionId: `ext-${input.branchName}`,

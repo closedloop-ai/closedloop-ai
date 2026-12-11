@@ -1,8 +1,3 @@
-/**
- * Unit tests for desktopOnboardingAttemptsService.
- *
- * Covers fixed TTL persistence, lookups, and single-use consumption semantics.
- */
 import {
   afterEach,
   beforeEach,
@@ -21,8 +16,8 @@ const mocks = vi.hoisted(() => {
   return { withDb };
 });
 
-vi.mock("@repo/database", () => ({
-  ApiKeySource: { DESKTOP_MANAGED: "DESKTOP_MANAGED" },
+vi.mock("@repo/database", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@repo/database")>()),
   withDb: mocks.withDb,
 }));
 
@@ -50,8 +45,6 @@ describe("desktopOnboardingAttemptsService", () => {
 
   it("persists a new onboarding attempt with a 60 minute TTL", async () => {
     let createData: Record<string, unknown> | undefined;
-    // Pin the clock instead of bracketing the call with real reads: the TTL is
-    // exact, so it can be asserted exactly rather than inside a ±1s window.
     vi.useFakeTimers();
     vi.setSystemTime(PINNED_NOW_MS);
 
@@ -249,6 +242,7 @@ describe("desktopOnboardingAttemptsService", () => {
         })
         .mockImplementationOnce((callback: (db: unknown) => unknown) => {
           const mockDb = {
+            $queryRaw: vi.fn().mockResolvedValue([]),
             computeTarget: {
               findFirst: vi.fn().mockResolvedValue(null),
             },
@@ -378,6 +372,7 @@ describe("desktopOnboardingAttemptsService", () => {
       })
       .mockImplementationOnce((callback: (db: unknown) => unknown) => {
         const mockDb = {
+          $queryRaw: vi.fn().mockResolvedValue([]),
           computeTarget: {
             findFirst: vi.fn().mockResolvedValue(null),
           },
@@ -444,12 +439,6 @@ describe("desktopOnboardingAttemptsService", () => {
     });
   });
 
-  // ISS-6318. `create` discards its row, so an absent `select` makes Postgres
-  // RETURNING every column of the attempt for a value nobody reads. The
-  // expected shape is written out literally rather than imported from the
-  // service, so deleting the `select` reddens this instead of agreeing with it.
-  // `DesktopOnboardingAttempt` keys on `attemptId` and carries no `id` column,
-  // so `{ id: true }` here would not compile against the generated client.
   it("narrows the discarded create to the attempt's primary key", async () => {
     let createArgs: Record<string, unknown> | undefined;
 

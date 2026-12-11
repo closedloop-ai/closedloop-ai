@@ -5,7 +5,6 @@ import {
 import { BranchBackLabel } from "@repo/app/branches/lib/branch-back-href";
 import { FeatureFlagAdapterProvider } from "@repo/app/shared/feature-flags/provider";
 import { createStaticFeatureFlagAdapter } from "@repo/app/shared/feature-flags/static-feature-flag-adapter";
-import { ARTIFACT_DETAIL_SHELL_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
 import { createMemoryNavigation } from "@repo/navigation/memory-adapter";
 import { NavigationProvider } from "@repo/navigation/provider";
 import { onlineManager } from "@tanstack/react-query";
@@ -20,18 +19,6 @@ import { DesktopAppCoreProvider } from "../../../shared-agent-sessions/desktop-a
 import type { DesktopAuthState } from "../../../types/desktop-api";
 import { BranchDetailView } from "../branch-detail-view";
 
-/**
- * ISS-6972 follow-up regression: a CLOUD branch detail open when the machine
- * goes offline.
- *
- * Offline moves the read source to this device — that is the decided product
- * behavior and this test does not challenge it. What it pins is what the user is
- * TOLD: the open id is a cloud Branch artifact UUID, which the local SQLite
- * source cannot address, so it answered 404 and the shared page rendered "Branch
- * not found" over a branch the user was reading a second earlier.
- */
-
-/** A cloud Branch artifact id (`Artifact.id` is `@default(uuid(7))`). */
 const CLOUD_BRANCH_ID = "0197f3a1-2b4c-7d8e-9f01-23456789abcd";
 const BRANCH_NAME = "feature/offline-read";
 const AUTHENTICATED: DesktopAuthState = {
@@ -98,11 +85,6 @@ function jsonBridgeResult(data: unknown) {
   };
 }
 
-/**
- * The cloud bridge answers the branch detail; this device's SQLite store has no
- * row under a cloud id, which is exactly why its `detail` resolves null (the
- * local source turns that into the 404 this regression is about).
- */
 function setupDesktopApi() {
   const localDetail = vi.fn(async () => null);
   const cloudApiFetch = vi.fn(async ({ path }: { path: string }) =>
@@ -206,8 +188,6 @@ describe("BranchDetailView offline with a workspace branch open", () => {
     const { localDetail } = setupDesktopApi();
     renderDetail();
 
-    // Reading the workspace: the cloud detail is on screen before connectivity
-    // drops, so the state below is a transition, not a cold mount.
     expect(
       await screen.findByRole("heading", { name: BRANCH_NAME })
     ).toBeDefined();
@@ -219,18 +199,13 @@ describe("BranchDetailView offline with a workspace branch open", () => {
     ).toBeDefined();
     expect(screen.getByText(OFFLINE_DESCRIPTION)).toBeDefined();
     expect(screen.queryByText("Branch not found")).toBeNull();
-    // The doomed local read is never issued: a cloud id names nothing in this
-    // device's store, and its 404 is what used to be mistranslated.
     await waitFor(() => expect(localDetail).not.toHaveBeenCalled());
   });
 
   it("keeps saying it with the shared-shell key forced on", async () => {
     restoreOnline = forceOnline(true);
     setupDesktopApi();
-    // ISS-10797 requires this proof with the key ON: the host reads the flag
-    // above its workspace-only return, so a reordering that let the shell win
-    // would answer "Branch not found" about a branch the user has.
-    renderDetail([ARTIFACT_DETAIL_SHELL_FEATURE_FLAG_KEY]);
+    renderDetail([]);
     expect(
       await screen.findByRole("heading", { name: BRANCH_NAME })
     ).toBeDefined();
@@ -241,8 +216,6 @@ describe("BranchDetailView offline with a workspace branch open", () => {
       await screen.findByText("This branch is in your workspace")
     ).toBeDefined();
     expect(screen.getByText(OFFLINE_DESCRIPTION)).toBeDefined();
-    // The shell is the thing that must NOT have mounted; its tab strip is the
-    // only part of it that cannot also come from the legacy page.
     expect(screen.queryAllByRole("tab")).toHaveLength(0);
   });
 });

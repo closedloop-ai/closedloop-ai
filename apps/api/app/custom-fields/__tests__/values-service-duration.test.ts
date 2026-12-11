@@ -1,10 +1,3 @@
-/**
- * ISS-7210 — the DURATION round trip through the real write path.
- *
- * The editor expresses a duration as human text and stores the canonical
- * milliseconds; this asserts that what comes back out is the string that went
- * in, and that the write boundary refuses a span the column must never hold.
- */
 import {
   afterEach,
   beforeEach,
@@ -50,7 +43,6 @@ import { customFieldValuesService } from "../values-service";
 
 const mockWithDb = withDb as unknown as Mock;
 
-/** Matches the DURATION-specific validation message. */
 const DURATION_ERROR_RE = /DURATION/;
 
 const DURATION_FIELD_ROW = buildFieldRow({
@@ -60,7 +52,6 @@ const DURATION_FIELD_ROW = buildFieldRow({
   name: "Cycle time",
 });
 
-/** Installs the db harness with the field under test already resolved. */
 function installDurationField() {
   return installDb(mockWithDb, {
     customFieldFindFirst: vi.fn().mockResolvedValue(DURATION_FIELD_ROW),
@@ -78,12 +69,6 @@ function installDurationField() {
   });
 }
 
-/**
- * Writes a duration through the real service entry point and returns the row it
- * built. The human string goes in RAW — parsing happens inside the service, not
- * here, so this exercises the production normalization rather than re-doing it
- * in the test and proving nothing.
- */
 async function writeDuration(input: string | number) {
   const mocks = installDurationField();
   await customFieldValuesService.setValueForEntity(
@@ -113,8 +98,6 @@ describe("setValueForEntity — DURATION round trip", () => {
   });
 
   it("stores the span in milliseconds, not seconds", async () => {
-    // The canonical unit is a contract, not a formatting detail: 18 minutes is
-    // 1_080_000, and a seconds-based store would land on 1080.
     const stored = await writeDuration("18m");
 
     expect(stored.numberValue).toBe(1_080_000);

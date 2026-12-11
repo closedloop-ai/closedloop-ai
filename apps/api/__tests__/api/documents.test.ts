@@ -1,11 +1,16 @@
 import {
   DocumentType,
   type DocumentWithProject,
+  statusOptionsForSubtype,
 } from "@repo/api/src/types/document";
+import { DocumentStatusMutationOperation } from "@repo/api/src/types/document-status-mutation";
+import { NotificationActorKind } from "@repo/api/src/types/notification";
+import { Result } from "@repo/api/src/types/result";
 import { v7 as uuidv7 } from "uuid";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { makeDocument } from "@/__tests__/support/documents/document.test-fixtures";
 import { toWireJson } from "@/__tests__/support/wire-json.test-helpers";
+import { documentListService } from "@/app/documents/document-list-service";
 import { documentService } from "@/app/documents/document-service";
 import { GET, POST } from "@/app/documents/route";
 import { projectsService } from "@/app/projects/service";
@@ -35,14 +40,8 @@ vi.mock("@/lib/auth/with-auth", () => ({
       handler(mockAuthContext, request, context.params),
 }));
 vi.mock("@/app/documents/document-service");
+vi.mock("@/app/documents/document-list-service");
 vi.mock("@/app/projects/service");
-// ISS-7447 made `resolveProjectId` verify the project against the caller's org
-// instead of handing a UUID straight back, so it now issues a real query. This
-// lane has no database, so without this the resolver throws and every
-// project-carrying case below returns 500 — a harness gap, not a behavior
-// change: the identity mock preserves exactly what the old passthrough did, and
-// each assertion below still pins what it always pinned. Same partial mock the
-// sibling `app/documents/route.test.ts` has always used.
 vi.mock("@/lib/identifier-utils", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   resolveProjectId: vi.fn(async (id: string) => id),
@@ -56,8 +55,8 @@ vi.mock("@/app/custom-fields/values-service", () => ({
 describe("GET /api/artifacts", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    serveList([]);
 
-    // Configure mock auth context for this test suite
     mockAuthContext = createTestAuthContext({
       user: { ...createTestAuthContext().user, organizationId: "test-org-id" },
     });
@@ -79,9 +78,7 @@ describe("GET /api/artifacts", () => {
       },
     ];
 
-    vi.mocked(documentService.findAllWithCustomFields).mockResolvedValue(
-      mockArtifacts
-    );
+    serveList(mockArtifacts);
 
     const request = createMockRequest({
       url: "http://localhost:3002/api/artifacts",
@@ -92,11 +89,27 @@ describe("GET /api/artifacts", () => {
     expect(response.status).toBe(200);
     const json = await response.json();
     expect(json.success).toBe(true);
-    expect(json.data).toEqual(toWireJson(mockArtifacts));
+    expect(json.data).toEqual(
+      toWireJson(
+        mockArtifacts.map((row) => ({
+          ...row,
+          viewerCanPlace: true,
+          statusMutation: {
+            allowedStatuses: statusOptionsForSubtype(row.type),
+            expectedStatusField: "expectedStatus",
+            expectedStatusByIdField: "expectedStatusById",
+            permissions: {
+              [DocumentStatusMutationOperation.Single]: true,
+              [DocumentStatusMutationOperation.Bulk]: true,
+            },
+          },
+        }))
+      )
+    );
   });
 
   it("filters by type query param", async () => {
-    vi.mocked(documentService.findAllWithCustomFields).mockResolvedValue([]);
+    serveList([]);
 
     const request = createMockRequest({
       url: "http://localhost:3002/api/artifacts?type=PRD",
@@ -104,13 +117,13 @@ describe("GET /api/artifacts", () => {
     const routeContext = createMockRouteContext({});
     await GET(request, routeContext);
 
-    expect(documentService.findAllWithCustomFields).toHaveBeenCalledWith(
+    expect(documentListService.findArrayWithContinuation).toHaveBeenCalledWith(
       expect.objectContaining({ type: "PRD" })
     );
   });
 
   it("returns error response on service failure", async () => {
-    vi.mocked(documentService.findAllWithCustomFields).mockRejectedValue(
+    vi.mocked(documentListService.findArrayWithContinuation).mockRejectedValue(
       new Error("Database connection failed")
     );
 
@@ -127,7 +140,7 @@ describe("GET /api/artifacts", () => {
   });
 
   it("returns empty array when no artifacts exist", async () => {
-    vi.mocked(documentService.findAllWithCustomFields).mockResolvedValue([]);
+    serveList([]);
 
     const request = createMockRequest({
       url: "http://localhost:3002/api/artifacts",
@@ -141,7 +154,7 @@ describe("GET /api/artifacts", () => {
   });
 
   it("validates response includes correct Content-Type header", async () => {
-    vi.mocked(documentService.findAllWithCustomFields).mockResolvedValue([]);
+    serveList([]);
 
     const request = createMockRequest({
       url: "http://localhost:3002/api/artifacts",
@@ -153,7 +166,7 @@ describe("GET /api/artifacts", () => {
   });
 
   it("filters by type and projectId together", async () => {
-    vi.mocked(documentService.findAllWithCustomFields).mockResolvedValue([]);
+    serveList([]);
 
     const projectId = uuidv7();
     const request = createMockRequest({
@@ -162,7 +175,7 @@ describe("GET /api/artifacts", () => {
     const routeContext = createMockRouteContext({});
     await GET(request, routeContext);
 
-    expect(documentService.findAllWithCustomFields).toHaveBeenCalledWith(
+    expect(documentListService.findArrayWithContinuation).toHaveBeenCalledWith(
       expect.objectContaining({
         type: "IMPLEMENTATION_PLAN",
         projectId,
@@ -175,7 +188,6 @@ describe("POST /api/artifacts", () => {
   beforeEach(() => {
     vi.clearAllMocks();
 
-    // Configure mock auth context for this test suite
     mockAuthContext = createTestAuthContext({
       user: { ...createTestAuthContext().user, organizationId: "test-org-id" },
     });
@@ -213,7 +225,6 @@ describe("POST /api/artifacts", () => {
       method: "POST",
       body: {
         type: "PRD",
-        // missing title
       },
     });
     const routeContext = createMockRouteContext({});
@@ -280,7 +291,9 @@ describe("POST /api/artifacts", () => {
         content: "# My PRD",
         fileName: "my-prd.md",
       }),
-      expect.any(Function)
+      expect.any(Function),
+      undefined,
+      NotificationActorKind.User
     );
   });
 
@@ -371,7 +384,6 @@ describe("POST /api/artifacts", () => {
     const routeContext = createMockRouteContext({});
     await POST(request, routeContext);
 
-    // Project ownership verification was removed - service handles validation
     expect(projectsService.findById).not.toHaveBeenCalled();
     expect(documentService.create).toHaveBeenCalledWith(
       "test-org-id",
@@ -382,7 +394,19 @@ describe("POST /api/artifacts", () => {
         content: "# Test",
         projectId,
       }),
-      expect.any(Function)
+      expect.any(Function),
+      undefined,
+      NotificationActorKind.User
     );
   });
 });
+
+function serveList(items: DocumentWithProject[]): void {
+  const n = items.length;
+  vi.mocked(documentListService.findArrayWithContinuation).mockResolvedValue(
+    Result.ok({
+      items,
+      continuation: { total: n, offset: 0, pageCount: n, hasMore: false },
+    })
+  );
+}

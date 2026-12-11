@@ -6,12 +6,6 @@ import {
   writeFacetFilterParams,
 } from "../facet-filter-params";
 
-/**
- * Codec coverage for the FEA-3560 facet↔URL mirroring: list surfaces write the
- * active facet selections into the list URL and re-seed from it on mount, so a
- * detail→back (or reload / shared link) restores the filtered view.
- */
-
 type TestFilters = {
   statuses: string[];
   owners: string[];
@@ -36,7 +30,6 @@ describe("writeFacetFilterParams", () => {
 
     expect(params.getAll("status")).toEqual(["open", "merged"]);
     expect(params.getAll("owner")).toEqual(["alex"]);
-    // Unrelated params (page, search) pass through untouched.
     expect(params.get("page")).toBe("3");
     expect(params.get("search")).toBe("fix");
   });
@@ -53,7 +46,6 @@ describe("writeFacetFilterParams", () => {
     );
 
     expect(params.getAll("status")).toEqual(["closed"]);
-    // Cleared facet leaves no param behind — default state keeps a clean URL.
     expect(params.has("owner")).toBe(false);
     expect(params.get("page")).toBe("2");
   });
@@ -68,7 +60,6 @@ describe("parseFacetFilterParams", () => {
     const params = new URLSearchParams();
     writeFacetFilterParams(params, filters, PARAM_MAP);
 
-    // Serialize → reparse, as a real navigation round-trip would.
     const reparsed = parseFacetFilterParams(
       new URLSearchParams(params.toString()),
       DEFAULTS,
@@ -85,8 +76,6 @@ describe("parseFacetFilterParams", () => {
       PARAM_MAP
     );
 
-    // Referential equality — callers rely on "nothing to restore" being cheap
-    // to detect and on default-state no-change checks staying stable.
     expect(parsed).toBe(DEFAULTS);
   });
 
@@ -125,8 +114,6 @@ describe("initialFacetParamsSource", () => {
   });
 
   test("falls back to the browser URL when the snapshot is still empty", () => {
-    // Reload/deep-link on the web App Router: the first client render can see
-    // an empty search-params snapshot while the browser URL has the filters.
     globalThis.history.replaceState(null, "", "/sessions?status=open&owner=a");
     const source = initialFacetParamsSource(new URLSearchParams(), "/sessions");
 
@@ -141,11 +128,6 @@ describe("initialFacetParamsSource", () => {
   });
 
   test("ignores a browser URL that belongs to another surface", () => {
-    // ISS-8187. An App Router transition renders the DESTINATION — running this
-    // mount-only seed — while the address bar still carries the ORIGIN's query.
-    // Sessions and Branches both name their owner facet `owner` over different
-    // identity vocabularies, so an unscoped fallback adopted the Sessions
-    // selection as a Branches filter and emptied the list.
     globalThis.history.replaceState(
       null,
       "",
@@ -159,9 +141,6 @@ describe("initialFacetParamsSource", () => {
   });
 
   test("still restores a deep link when the browser URL is this surface", () => {
-    // The sibling of the case above, and the capability it must not cost: the
-    // same empty snapshot on the SAME path is the reload/deep-link gap the
-    // fallback exists for, so it must still seed.
     globalThis.history.replaceState(
       null,
       "",

@@ -1,8 +1,3 @@
-/**
- * PLN-2187 T-2.2: reactions through the comment command pipeline against a
- * real database: the React grant, idempotent add and remove, and the thread
- * revision each change bumps.
- */
 import {
   CapabilityGrant,
   COMMENT_SOURCE_POLICIES,
@@ -17,10 +12,6 @@ import {
 import { withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-
-vi.mock("@/lib/mention-notifications", () => ({
-  dispatchMentionNotifications: vi.fn(),
-}));
 
 vi.mock("@/app/search/search-index-service", async (importOriginal) => {
   const actual =
@@ -54,7 +45,6 @@ const describeIfDb = hasDatabase ? describe : describe.skip;
 
 const tracker = createCommittedTestOrganizationTracker();
 
-/** No shipped source grants React on a Session; this grants it to anyone. */
 const SESSION_REACT_POLICIES: CommentSourcePolicies = {
   ...COMMENT_SOURCE_POLICIES,
   [CommentPolicyKey.NativeSession]: {

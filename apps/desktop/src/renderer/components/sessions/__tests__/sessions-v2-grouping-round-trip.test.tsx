@@ -1,51 +1,66 @@
+import { DEFAULT_TABLE_PAGE_SIZE } from "@closedloop-ai/design-system/components/ui/table-page-size-select";
 import {
   type TableFieldOption,
   TableGroupOrder,
 } from "@closedloop-ai/design-system/components/ui/table-toolbar-model";
+import { AgentSessionViewerScope } from "@repo/api/src/types/agent-session";
+import { SessionListField } from "@repo/api/src/types/list-query-fields";
+import { SESSION_STATUS } from "@repo/api/src/types/session-status";
+import { createAgentSessionListItemFixture } from "@repo/app/agents/components/sessions/session-list-fixtures";
+import type { SessionsListPagedSource } from "@repo/app/agents/components/sessions/sessions-list-surface-v2-props";
 import type { SessionsListViewState } from "@repo/app/agents/components/sessions/sessions-list-view-state";
+import type { AgentSessionsKeysetWalk } from "@repo/app/agents/hooks/use-agent-sessions-keyset";
 import { SessionGroupBy } from "@repo/app/agents/lib/session-grouping";
 import { SESSIONS_PRIORITY_COLUMN_ID } from "@repo/app/agents/lib/sessions-table-columns";
+import { pagedListCellId } from "@repo/app/shared/hooks/use-paged-list-cells";
 import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LOCAL_SESSION_SOURCE_STATUSES } from "../../../../shared/local-session-source-status";
 import { createLocalAgentSessionsDataSource } from "../../../shared-agent-sessions/local-agent-sessions-data-source";
-
-/**
- * ISS-9107 AC8 — the desktop host round-trips the WHOLE grouping state, not just
- * the primary dimension.
- *
- * `grouping` is a Split axis: only the primary level fits
- * `SessionsHostViewState.groupBy`, so the sub-level and both levels' order and
- * show-empty-groups have nowhere to go unless the host keeps them. A host that
- * drops them renders a Group menu whose sub-group, order and swap controls move
- * and snap straight back on the next commit — the ISS-8335 defect, and a
- * "control that appears and does nothing" under AC4.
- *
- * Driven through the SURFACE SEAM rather than the rendered menu: the contract is
- * that whatever the surface reports through `controlledView.onChange` comes back
- * in `controlledView.value`. A probe reports one settled view and reads the next
- * one, which is exactly the round trip, and fails when the host forgets the
- * half its own vocabulary cannot carry.
- */
 
 const controlled: {
   groupOptions: readonly TableFieldOption[] | null;
   priorityColumn: boolean | null;
   value: SessionsListViewState | null;
   patch: Partial<SessionsListViewState> | null;
-} = { groupOptions: null, priorityColumn: null, value: null, patch: null };
+  pagedSource: SessionsListPagedSource | null;
+  tableScrollRef: ((node: HTMLElement | null) => void) | null;
+} = {
+  groupOptions: null,
+  priorityColumn: null,
+  value: null,
+  patch: null,
+  pagedSource: null,
+  tableScrollRef: null,
+};
 
-/**
- * Whether the active sessions source offers the priority write: when `local` is
- * set, the method is whatever the REAL local source built over that preload
- * offers, so the case pins the local probe rather than a hand-set key.
- */
 const { priorityWrite } = vi.hoisted(() => ({
   priorityWrite: {
     supported: true,
     local: null as null | { preloadCarriesWrite: boolean },
   },
 }));
+const { groupedWalkOverride } = vi.hoisted(() => ({
+  groupedWalkOverride: { current: null as AgentSessionsKeysetWalk | null },
+}));
+
+vi.mock("../sessions-v2-view", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../sessions-v2-view")>();
+  const RealSessionsV2View = actual.SessionsV2View;
+  return {
+    ...actual,
+    SessionsV2View: (props: Parameters<typeof RealSessionsV2View>[0]) => (
+      <RealSessionsV2View
+        {...props}
+        input={
+          groupedWalkOverride.current
+            ? { ...props.input, pagedSource: groupedWalkOverride.current }
+            : props.input
+        }
+      />
+    ),
+  };
+});
 
 vi.mock("@repo/app/agents/data-source/provider", async (original) => {
   const actual =
@@ -80,15 +95,15 @@ vi.mock(
       };
       groupOptions?: readonly TableFieldOption[];
       renderPriority?: unknown;
+      pagedSource?: SessionsListPagedSource;
+      tableScrollRef?: (node: HTMLElement | null) => void;
     }) => {
       const view = props.controlledView;
       controlled.value = view?.value ?? null;
       controlled.groupOptions = props.groupOptions ?? null;
       controlled.priorityColumn = props.renderPriority !== undefined;
-      // The trigger lives INSIDE the tree under test so the click and the
-      // re-render it causes are one commit; a button in a second React root
-      // updates this one outside its `act` scope and the assertion then reads a
-      // stale render.
+      controlled.pagedSource = props.pagedSource ?? null;
+      controlled.tableScrollRef = props.tableScrollRef ?? null;
       return (
         <button
           data-testid="report-grouping"
@@ -104,9 +119,12 @@ vi.mock(
   })
 );
 
+import type { SessionsRememberedFields } from "@repo/app/agents/lib/sessions-remembered-fields";
+import { useMemoryRememberedStore } from "@repo/app/shared/remembered-view/remembered-view-stores";
 import {
   applyDefaultSessionsViewHooks,
   installDesktopApiStub,
+  keysetWalkFromPageDataRead,
   listWith,
   renderSessionsView,
   restoreDesktopApi,
@@ -118,45 +136,21 @@ const LOCAL_SOURCE_READY = {
 };
 const REPORT_BUTTON = "report-grouping";
 
-/**
- * The persisted primary dimension, as a real store.
- *
- * `reconcileSessionsGrouping` keeps the host's richer copy only while it still
- * AGREES with what the shell persisted, so an inert `setGroupBy` would make the
- * reconciler discard on every commit and this suite would report the drop it is
- * meant to detect for the wrong reason.
- */
-let persistedGroupBy = "none";
-
 beforeEach(() => {
   vi.clearAllMocks();
   controlled.groupOptions = null;
   controlled.priorityColumn = null;
   controlled.value = null;
   controlled.patch = null;
+  controlled.pagedSource = null;
+  controlled.tableScrollRef = null;
+  groupedWalkOverride.current = null;
   priorityWrite.supported = true;
   priorityWrite.local = null;
   applyDefaultSessionsViewHooks();
-  persistedGroupBy = "none";
-  sessionsViewHookMocks().useSessionsViewState.mockImplementation(() => ({
-    columnOrder: undefined,
-    groupBy: persistedGroupBy,
-    hiddenSummaryCards: new Set<string>(),
-    isViewReady: true,
-    resetView: vi.fn(),
-    secondarySorts: [],
-    setColumnOrder: vi.fn(),
-    setGroupBy: (next: string) => {
-      persistedGroupBy = next;
-    },
-    setSecondarySorts: vi.fn(),
-    setSort: vi.fn(),
-    sortDir: "desc",
-    sortKey: null,
-    toggleColumn: vi.fn(),
-    toggleSummaryCard: vi.fn(),
-    visibleColumns: new Set<string>(["name", "status"]),
-  }));
+  sessionsViewHookMocks().useSessionsViewState.mockImplementation(
+    useRealGroupingViewState
+  );
   sessionsViewHookMocks().useAgentSessionsPageData.mockReturnValue({
     data: { list: listWith([{ id: "ses-1" }]) },
     isError: false,
@@ -176,7 +170,6 @@ afterEach(() => {
   restoreDesktopApi();
 });
 
-/** Re-reports the surface's own view with `patch` folded in, then re-reads it. */
 function reportGrouping(patch: Partial<SessionsListViewState>): void {
   if (!controlled.value) {
     throw new Error("the desktop v2 branch supplied no controlled view");
@@ -186,14 +179,82 @@ function reportGrouping(patch: Partial<SessionsListViewState>): void {
 }
 
 describe("desktop v2 grouping round trip (ISS-9107 AC8)", () => {
+  it("ISS-14257 AC-7 forwards the exact grouped Status walk and scroll ref to the shared surface", async () => {
+    const completed = createAgentSessionListItemFixture({
+      id: "completed-1",
+      status: SESSION_STATUS.INACTIVE,
+    });
+    const failed = createAgentSessionListItemFixture({
+      id: "failed-1",
+      status: SESSION_STATUS.ERROR,
+    });
+    const groupedContinuation = {
+      hasMore: true,
+      isFetching: false,
+      isReady: true,
+      loadedVersion: 2,
+      loadMore: vi.fn(),
+      onCellNearEnd: vi.fn(),
+    };
+    const groupedWalk: AgentSessionsKeysetWalk = {
+      ...keysetWalkFromPageDataRead({
+        data: {
+          list: {
+            items: [completed, failed],
+            total: 85,
+            viewerScope: AgentSessionViewerScope.Self,
+          },
+        },
+      }),
+      firstPage: undefined,
+      groups: [
+        { key: SESSION_STATUS.INACTIVE, count: 75 },
+        { key: SESSION_STATUS.ERROR, count: 10 },
+      ],
+      groupRequest: {
+        filters: {},
+        groupBy: SessionListField.Status,
+        limit: DEFAULT_TABLE_PAGE_SIZE,
+      },
+      cellRowIds: {
+        [pagedListCellId(SESSION_STATUS.INACTIVE, null)]: [completed.id],
+        [pagedListCellId(SESSION_STATUS.ERROR, null)]: [failed.id],
+      },
+      groupedContinuation,
+    };
+    groupedWalkOverride.current = groupedWalk;
+    await renderSessionsView();
+    reportGrouping({
+      grouping: {
+        primary: {
+          fieldId: SessionGroupBy.Status,
+          order: TableGroupOrder.Custom,
+          showEmptyGroups: false,
+        },
+        secondary: {
+          fieldId: null,
+          order: TableGroupOrder.Custom,
+          showEmptyGroups: false,
+        },
+      },
+    });
+
+    expect(controlled.value?.grouping.primary.fieldId).toBe(
+      SessionGroupBy.Status
+    );
+    expect(controlled.pagedSource).toBe(groupedWalk);
+    expect(controlled.pagedSource?.groups).toBe(groupedWalk.groups);
+    expect(controlled.pagedSource?.groupRequest).toBe(groupedWalk.groupRequest);
+    expect(controlled.pagedSource?.cellRowIds).toBe(groupedWalk.cellRowIds);
+    expect(controlled.pagedSource?.groupedContinuation).toBe(
+      groupedContinuation
+    );
+    expect(controlled.tableScrollRef).toEqual(expect.any(Function));
+  });
+
   it("keeps the sub-group, its order and show-empty-groups across the next render", async () => {
     await renderSessionsView();
 
-    // The PRIMARY stays where the shell persists it, because that half already
-    // round-trips through `groupBy` and moving it here would only prove the
-    // reconciler's agreement check. What is under test is everything the host
-    // vocabulary CANNOT carry: the sub-level, and both levels' order and
-    // show-empty-groups.
     reportGrouping({
       grouping: {
         primary: {
@@ -217,8 +278,6 @@ describe("desktop v2 grouping round trip (ISS-9107 AC8)", () => {
   });
 });
 
-// A version-skewed source that cannot write Priority must not advertise the
-// column or grouping operand as an enabled rollback capability.
 describe("desktop v2 group options", () => {
   it.each([
     [false, false],
@@ -246,8 +305,6 @@ describe("desktop v2 group options", () => {
   );
 });
 
-// An older local producer omits the priority operand entirely. That absence,
-// not the write method by itself, removes the column and grouping option.
 describe("desktop local mode priority", () => {
   it.each([true, false])(
     "follows the local source's own write (preload carries it: %s)",
@@ -278,7 +335,6 @@ describe("desktop local mode priority", () => {
   );
 });
 
-/** The `updatePriority` the real local source offers over a minimal preload. */
 function localSourceUpdatePriority(preloadCarriesWrite: boolean) {
   return createLocalAgentSessionsDataSource({
     agentSessionsApi: {
@@ -286,3 +342,25 @@ function localSourceUpdatePriority(preloadCarriesWrite: boolean) {
     },
   } as Parameters<typeof createLocalAgentSessionsDataSource>[0]).updatePriority;
 }
+
+function useRealGroupingViewState() {
+  const rememberedStore = useMemoryRememberedStore<SessionsRememberedFields>();
+  return {
+    columnOrder: undefined,
+    hiddenSummaryCards: new Set<string>(),
+    isViewReady: true,
+    rememberedStore,
+    resetView: vi.fn(),
+    secondarySorts: [],
+    setColumnOrder: vi.fn(),
+    setSecondarySorts: vi.fn(),
+    setSort: vi.fn(),
+    sortDir: "desc",
+    sortKey: null,
+    toggleColumn: vi.fn(),
+    toggleSummaryCard: vi.fn(),
+    visibleColumns: VISIBLE_COLUMNS,
+  };
+}
+
+const VISIBLE_COLUMNS = new Set<string>(["name", "status"]);

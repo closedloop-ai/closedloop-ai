@@ -1,21 +1,7 @@
-/**
- * ISS-4656 capture-only Desktop Branches workload.
- *
- * Measures one settled Branches navigation followed by one unchanged Dashboard
- * control on a fresh clone of the same frozen, sync-off Desktop corpus. This
- * deliberately excludes the Sessions route: the general browse workload waits
- * up to three minutes for a session row that some valid corpora do not contain,
- * which makes that route unsuitable for the interleaved ISS-4656 experiment
- * cadence.
- *
- * This is a profiling runner, not an E2E gate. It uses the same displayless
- * launch helper and artifact contract as sessions-workload.perf.ts. Raw
- * captures remain under ignored .perf/.
- */
-
 import fs from "node:fs";
 import path from "node:path";
 import { expect, type Page, test } from "@playwright/test";
+import { BRANCHES_HEADLINE_CARD_LABEL } from "@repo/app/branches/lib/branches-summary-card-ids.ts";
 import {
   ProfilingArtifactFile,
   ProfilingEnvVar,
@@ -46,12 +32,10 @@ const WORKLOAD_TIMEOUT_MS = 5 * 60_000;
 const DB_HOST_READY_TIMEOUT_MS = 2 * 60_000;
 const STEP_WAIT_MS = 60_000;
 const REPRESENTATIVE_SAMPLE_COUNT = 20;
-const BRANCHES_LOADING_COPY = "Loading branches…";
+const BRANCHES_LOADING_COPY = "Loading branches...";
 const NO_BRANCHES_COPY = "No branches yet";
 const NO_MATCHES_COPY = "No matching branches";
-// Twin of `SHARED_BRANCHES_IPC_CHANNELS.pageData`. The production contract
-// imports `@repo/api`, which the standalone Playwright runner cannot resolve.
-const BRANCHES_PAGE_DATA_CHANNEL = "desktop:shared-branches:page-data";
+const BRANCHES_LIST_CHANNEL = "desktop:shared-branches:list";
 const POSITIVE_RESPONSE_BYTES_PATTERN = /"responseBytes":[1-9]\d*/;
 
 const WorkloadStep = {
@@ -119,7 +103,7 @@ test("ISS-4656 Desktop Branches workload", async () => {
       PerfSurface.Branches,
       async () => {
         for (let index = 0; index < REPRESENTATIVE_SAMPLE_COUNT; index += 1) {
-          const response = await invokePageData(launched.page);
+          const response = await invokeList(launched.page);
           expect(response.items).toBe(response.total);
         }
       }
@@ -153,24 +137,26 @@ test("ISS-4656 Desktop Branches workload", async () => {
   }
 
   assertCaptureArtifacts(runDir);
-  assertBranchesPageDataCaptured(runDir);
+  assertBranchesListCaptured(runDir);
 });
 
-function invokePageData(page: Page) {
+function invokeList(page: Page) {
   return page.evaluate(async () => {
-    const response = await window.desktopApi.branchesApi.pageData({});
+    const response = await window.desktopApi.branchesApi.list({});
     return {
-      items: response.list.items.length,
-      total: response.list.total,
+      items: response.items.length,
+      total: response.total,
     };
   });
 }
 
 async function waitForBranchesSettled(page: Page): Promise<void> {
   await waitForHeader(page, "Branches");
-  await expect(page.getByText("Active branches", { exact: true })).toBeVisible({
-    timeout: STEP_WAIT_MS,
-  });
+  await expect(
+    page.locator('[data-slot="card"]:visible').filter({
+      has: page.getByText(BRANCHES_HEADLINE_CARD_LABEL, { exact: true }),
+    })
+  ).toBeVisible({ timeout: STEP_WAIT_MS });
   await expect(
     page.getByText(BRANCHES_LOADING_COPY, { exact: true })
   ).toHaveCount(0, { timeout: STEP_WAIT_MS });
@@ -225,18 +211,18 @@ function assertCaptureArtifacts(runDir: string): void {
   }
 }
 
-function assertBranchesPageDataCaptured(runDir: string): void {
+function assertBranchesListCaptured(runDir: string): void {
   const ipcPath = path.join(runDir, ProfilingArtifactFile.Ipc);
-  const capturedPageData = fs
+  const capturedList = fs
     .readFileSync(ipcPath, "utf8")
     .split("\n")
     .filter(
       (line) =>
-        line.includes(`"channel":"${BRANCHES_PAGE_DATA_CHANNEL}"`) &&
+        line.includes(`"channel":"${BRANCHES_LIST_CHANNEL}"`) &&
         POSITIVE_RESPONSE_BYTES_PATTERN.test(line)
     );
   expect(
-    capturedPageData.length,
-    `${BRANCHES_PAGE_DATA_CHANNEL} response bytes missing from ${ipcPath}`
+    capturedList.length,
+    `${BRANCHES_LIST_CHANNEL} response bytes missing from ${ipcPath}`
   ).toBeGreaterThanOrEqual(REPRESENTATIVE_SAMPLE_COUNT);
 }

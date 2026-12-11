@@ -32,8 +32,8 @@ vi.mock("@vercel/functions", async () =>
     await import("@/__tests__/support/lib/operation-receipt-route.test-mocks")
   ).receiptRouteWaitUntilMock()
 );
-vi.mock("@/lib/mention-notifications", () => ({
-  dispatchMentionNotifications: vi.fn(),
+vi.mock("@/lib/notification-write-effects", () => ({
+  scheduleNotificationWrite: vi.fn(),
 }));
 vi.mock("@/app/search/search-index-service", async (importOriginal) => {
   const actual =
@@ -67,12 +67,6 @@ import { traceCommentsService } from "./service";
 
 const harness = createReceiptRouteHarness();
 
-/**
- * ISS-12552: flag-off behavior equals main for Session and Branch trace
- * comment writes. With `attribution-evidence-policy` off, the service is
- * handed no record, the answer is main's body with no receipt, the write
- * persists in main's one command transaction, and nothing is recorded.
- */
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 trace comment writes match main with attribution evidence off",
   () => {
@@ -274,7 +268,6 @@ describe.skipIf(!keys().DATABASE_URL)(
   }
 );
 
-/** What the caller got back and what the trace comment service was handed. */
 async function observedAnswer(
   response: Response,
   calls: readonly (readonly unknown[])[]
@@ -287,11 +280,6 @@ async function observedAnswer(
   };
 }
 
-/**
- * Main's answer to a trace comment write main served as `data`: the
- * service called once with no record (main passed none), 200, and exactly
- * `successResponse(data)`, so no `operationReceipt` rides along.
- */
 function mainAnswer(data: unknown) {
   return {
     serviceCalls: 1,
@@ -301,7 +289,6 @@ function mainAnswer(data: unknown) {
   };
 }
 
-/** What a legacy mutation route serves: the value of an ok result. */
 function mutationValue(
   result: { ok: true; value: unknown } | { ok: false } | undefined
 ): unknown {
@@ -330,7 +317,6 @@ async function seedSessionComment() {
   return { world, sessionId, commentId };
 }
 
-/** A root comment the world's caller left on the target, with no receipt. */
 async function seedTraceComment(
   world: { organizationId: string; userId: string },
   type: CommentTargetType,

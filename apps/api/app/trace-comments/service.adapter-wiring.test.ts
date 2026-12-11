@@ -1,9 +1,3 @@
-/**
- * ISS-11212 (PLN-2121 Step 6, production wiring): every legacy trace-comment
- * method is an adapter that calls one comment-service command or read with the
- * legacy request mapped onto an artifact target, and maps the command's code
- * back to the answer the legacy route gives.
- */
 import {
   CommentSurface,
   CommentTargetType,
@@ -103,8 +97,9 @@ describe("traceCommentsService adapter wiring", () => {
       ...legacyInput,
       draft: {
         anchor,
-        body: "hello",
+        body: "@Ann hello",
         mentions: ["user-2"],
+        mentionRanges: [{ userId: "user-2", start: 0, end: 4 }],
         kind: TraceCommentKind.Comment,
         clientId: "client-1",
       },
@@ -117,8 +112,9 @@ describe("traceCommentsService adapter wiring", () => {
         target: commentTarget,
         surface: CommentSurface.BranchTimeline,
         anchor: { ...anchor, kind: CommentAnchorKind.Trace },
-        body: "hello",
+        body: "@Ann hello",
         mentions: ["user-2"],
+        mentionRanges: [{ userId: "user-2", start: 0, end: 4 }],
         kind: TraceCommentKind.Comment,
         clientId: "client-1",
         present: expect.any(Function),
@@ -133,7 +129,11 @@ describe("traceCommentsService adapter wiring", () => {
     await traceCommentsService.reply({
       ...legacyInput,
       commentId: COMMENT_ID,
-      draft: { body: "reply", clientId: "client-2" },
+      draft: {
+        body: "@Ann reply",
+        mentionRanges: [{ userId: "user-2", start: 0, end: 4 }],
+        clientId: "client-2",
+      },
     });
 
     expect(mocks.commentsService.reply).toHaveBeenCalledWith(
@@ -141,8 +141,9 @@ describe("traceCommentsService adapter wiring", () => {
         viewer,
         target: commentTarget,
         thread: { rootCommentId: COMMENT_ID },
-        body: "reply",
+        body: "@Ann reply",
         mentions: undefined,
+        mentionRanges: [{ userId: "user-2", start: 0, end: 4 }],
         clientId: "client-2",
         present: expect.any(Function),
       },
@@ -159,7 +160,11 @@ describe("traceCommentsService adapter wiring", () => {
     await traceCommentsService.update({
       ...legacyInput,
       commentId: COMMENT_ID,
-      update: { body: "edited", mentions: [] },
+      update: {
+        body: "@Ann edited",
+        mentions: ["user-2"],
+        mentionRanges: [{ userId: "user-2", start: 0, end: 4 }],
+      },
     });
 
     expect(mocks.commentsService.editComment).toHaveBeenCalledWith(
@@ -167,8 +172,9 @@ describe("traceCommentsService adapter wiring", () => {
         viewer,
         target: commentTarget,
         commentId: COMMENT_ID,
-        body: "edited",
-        mentions: [],
+        body: "@Ann edited",
+        mentions: ["user-2"],
+        mentionRanges: [{ userId: "user-2", start: 0, end: 4 }],
         present: expect.any(Function),
       },
       undefined

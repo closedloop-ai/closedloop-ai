@@ -13,12 +13,6 @@ const countableDelegateSchema = z.custom<{ count: () => Promise<number> }>(
     typeof Reflect.get(value, "count") === "function"
 );
 
-/**
- * Row count for every model in the Desktop Prisma schema, read straight off the
- * store file without opening it through `openSqliteAgentDatabase` (which would
- * migrate and run boot maintenance). Keyed by the generated client's
- * `Prisma.ModelName`, so a new model appears here without an edit.
- */
 export async function readDesktopRowCounts(
   storePath: string
 ): Promise<Record<string, number>> {

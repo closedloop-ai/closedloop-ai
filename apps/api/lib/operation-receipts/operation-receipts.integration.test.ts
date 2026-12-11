@@ -18,7 +18,6 @@ import {
   createTestProject,
   createTestUser,
 } from "@/__tests__/utils/db-helpers";
-import { commentsService } from "@/app/comments/service";
 import type { AuthContext } from "@/lib/auth/with-auth";
 
 const auth = vi.hoisted(() => ({
@@ -68,12 +67,6 @@ const INTERNAL_SECRET = "test-internal-secret";
 const FORGED_SECRET = "not-the-internal-secret";
 const API_KEY_ID = randomUUID();
 
-/**
- * ISS-12552: every API-key write through the
- * real routes leaves one receipt, the harness call id is stored only for a
- * request the MCP server actually sent, and the outcome is what the write
- * actually changed.
- */
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 operation receipts on API-key writes",
   () => {
@@ -82,7 +75,6 @@ describe.skipIf(!keys().DATABASE_URL)(
       vi.restoreAllMocks();
       auth.context = null;
       flag.offOrganizationIds.clear();
-      // Receipts carry no foreign key, so the organization delete leaves them.
       const organizationIds = auth.organizationIds.splice(0);
       await withDb((db) =>
         db.artifactOperationReceipt.deleteMany({
@@ -94,25 +86,6 @@ describe.skipIf(!keys().DATABASE_URL)(
 
     it("records one receipt per write, with what each write changed", async () => {
       const fixture = await seedFixture();
-      // Stands in for the Liveblocks write and its projection, and records the
-      // receipt in a transaction the way the real projection does.
-      vi.spyOn(
-        commentsService,
-        "createArtifactLevelDocumentThread"
-      ).mockImplementation(
-        async (_organizationId, _slug, _userId, _body, recordCreated) => {
-          const created = { threadId: "th_iss12552", commentId: randomUUID() };
-          await withDb.tx(
-            (tx) =>
-              recordCreated?.(tx, {
-                ...created,
-                commentRowId: COMMENT_ROW_ID,
-              }) ?? Promise.resolve()
-          );
-          return created;
-        }
-      );
-
       const created = await createDocument(
         jsonRequest("POST", "/documents", "toolu_create", {
           type: DocumentType.Prd,
@@ -156,6 +129,12 @@ describe.skipIf(!keys().DATABASE_URL)(
         routeParams({ id: documentId })
       );
       expect(commented.status).toBe(200);
+      const comment = await withDb((db) =>
+        db.comment.findFirstOrThrow({
+          where: { thread: { artifactId: documentId } },
+          select: { id: true },
+        })
+      );
 
       const forged = await createDocument(
         jsonRequest(
@@ -191,6 +170,7 @@ describe.skipIf(!keys().DATABASE_URL)(
         principalUserId: fixture.userId,
         apiKeyId: API_KEY_ID,
         commentId: null,
+        rejectedStatusCode: null,
       };
       expect(receipts).toEqual([
         {
@@ -242,7 +222,7 @@ describe.skipIf(!keys().DATABASE_URL)(
           versionNumber: null,
           changedFields: [],
           clientCallId: "toolu_comment",
-          commentId: COMMENT_ROW_ID,
+          commentId: comment.id,
         },
         {
           ...mcp,
@@ -293,11 +273,12 @@ describe.skipIf(!keys().DATABASE_URL)(
         (await readReceipts(on.organizationId)).map((receipt) => [
           receipt.operationKind,
           receipt.outcome,
+          receipt.rejectedStatusCode,
         ])
       ).toEqual([
-        [OperationKind.Create, OperationReceiptOutcome.Committed],
-        [OperationKind.CreateVersion, OperationReceiptOutcome.Committed],
-        [OperationKind.LinkCreate, OperationReceiptOutcome.Rejected],
+        [OperationKind.Create, OperationReceiptOutcome.Committed, null],
+        [OperationKind.CreateVersion, OperationReceiptOutcome.Committed, null],
+        [OperationKind.LinkCreate, OperationReceiptOutcome.Rejected, 400],
       ]);
     });
   }
@@ -367,13 +348,11 @@ function readReceipts(organizationId: string) {
         changedFields: true,
         clientCallId: true,
         commentId: true,
+        rejectedStatusCode: true,
       },
     })
   );
 }
-
-/** The comment's own row id, which a comment receipt records. */
-const COMMENT_ROW_ID = "01a16500-0000-7000-8000-00000000c0de";
 
 async function readReceiptIds(organizationId: string): Promise<string[]> {
   const rows = await withDb((db) =>
@@ -386,10 +365,6 @@ async function readReceiptIds(organizationId: string): Promise<string[]> {
   return rows.map((row) => row.id);
 }
 
-/**
- * A created document, a new version of it, and a refused self-link, each an
- * MCP write carrying a call id, as the fixture's caller.
- */
 async function writeDocumentVersionAndSelfLink(
   fixture: Awaited<ReturnType<typeof seedFixture>>,
   callPrefix: string

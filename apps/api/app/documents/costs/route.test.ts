@@ -1,10 +1,10 @@
-/**
- * ISS-12600 — `POST /documents/costs` at the ROUTE: the body boundary and the
- * Result-to-status mapping. Org scoping is proven against the real service in
- * `__tests__/document-metric-scope-org-scoping.test.ts`, not here.
- */
 import { CustomFieldQueryRejection } from "@repo/api/src/types/custom-field-list-query";
+import { DocumentListField } from "@repo/api/src/types/document-list-query-registry";
 import { DOCUMENT_METRIC_SCOPE_MAX_IDS } from "@repo/api/src/types/document-metric-scope";
+import {
+  LIST_QUERY_EXPRESSION_VERSION,
+  ListFilterOperator,
+} from "@repo/api/src/types/list-query-expression";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AuthContext } from "@/lib/auth/with-auth";
 import {
@@ -37,7 +37,7 @@ function postCosts(body: unknown) {
       method: "POST",
       body,
     }),
-    { params: Promise.resolve({}) } as never
+    { params: Promise.resolve({}) }
   );
 }
 
@@ -67,6 +67,67 @@ describe("POST /documents/costs", () => {
     );
   });
 
+  it("forwards the creator scope", async () => {
+    const body = { artifactIds: [], scope: { createdById: UUID_A } };
+    const response = await postCosts(body);
+    expect(response.status).toBe(200);
+    expect(mockRead).toHaveBeenCalledWith(
+      mockAuthContext.user.organizationId,
+      mockAuthContext.user.id,
+      body
+    );
+  });
+
+  it("forwards a project's any-artifact-type scope", async () => {
+    const body = {
+      artifactIds: [],
+      scope: { allArtifactTypes: true, projectId: UUID_A },
+    };
+    const response = await postCosts(body);
+    expect(response.status).toBe(200);
+    expect(mockRead).toHaveBeenCalledWith(
+      mockAuthContext.user.organizationId,
+      mockAuthContext.user.id,
+      body
+    );
+  });
+
+  it("ISS-13669 forwards the paged filter expression to the cost service", async () => {
+    const body = {
+      artifactIds: [],
+      scope: {
+        listQuery: {
+          version: LIST_QUERY_EXPRESSION_VERSION,
+          filters: [
+            {
+              field: DocumentListField.Owner,
+              operator: ListFilterOperator.IsAnyOf,
+              values: [UUID_A],
+            },
+          ],
+        },
+      },
+    };
+    const response = await postCosts(body);
+
+    expect(response.status).toBe(200);
+    expect(mockRead).toHaveBeenCalledWith(
+      mockAuthContext.user.organizationId,
+      mockAuthContext.user.id,
+      body
+    );
+  });
+
+  it("ISS-13669 refuses an unknown expression version before costing", async () => {
+    const response = await postCosts({
+      artifactIds: [],
+      scope: { listQuery: { version: LIST_QUERY_EXPRESSION_VERSION + 1 } },
+    });
+
+    expect(response.status).toBe(400);
+    expect(mockRead).not.toHaveBeenCalled();
+  });
+
   it("maps a refused custom-field facet to 400", async () => {
     mockRead.mockResolvedValueOnce({
       ok: false,
@@ -88,6 +149,11 @@ describe("POST /documents/costs", () => {
       },
     ],
     ["a malformed tag id", { tagIds: ["not-a-uuid"] }],
+    ["an any-type scope naming no project", { allArtifactTypes: true }],
+    [
+      "an any-type scope beside a listing filter",
+      { allArtifactTypes: true, projectId: UUID_A, search: "needle" },
+    ],
   ])(
     "400s on %s rather than costing a different population",
     async (_name, scope) => {

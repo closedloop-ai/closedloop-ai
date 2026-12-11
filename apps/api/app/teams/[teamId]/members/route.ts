@@ -13,9 +13,6 @@ import { requireTeamRole } from "../../require-team-role";
 import { teamsService } from "../../service";
 import { addMemberValidator } from "../../validators";
 
-/**
- * GET /teams/:teamId/members - List all members of a team
- */
 export const GET = withAnyAuth<TeamMember[], "/teams/[teamId]/members">(
   async ({ user }, _, params) => {
     try {
@@ -38,9 +35,6 @@ export const GET = withAnyAuth<TeamMember[], "/teams/[teamId]/members">(
   }
 );
 
-/**
- * POST /teams/:teamId/members - Add a member to a team
- */
 export const POST = withAuth<TeamMember, "/teams/[teamId]/members">(
   async ({ user }, request, params) => {
     try {
@@ -59,7 +53,6 @@ export const POST = withAuth<TeamMember, "/teams/[teamId]/members">(
         return parseError;
       }
 
-      // Verify the target user exists and is in the same org
       const targetUser = await usersService.findById(
         body.userId,
         user.organizationId

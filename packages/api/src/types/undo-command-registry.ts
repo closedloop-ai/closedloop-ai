@@ -1,16 +1,3 @@
-/**
- * The undoable-command registry (ISS-9089).
- *
- * One entry per member of `UndoMutationKind`, declared with `satisfies` over an
- * exhaustive `Record`. A new mutation kind fails `tsc` here until it says
- * whether it is undoable — the registry is never consulted through a lookup
- * that can return `undefined`, because an un-registered mutation resolving to
- * `undefined` reads at the call site as a successful no-op undo.
- *
- * Every inverse below is a real `apps/api` request. None of them mutate client
- * state directly.
- */
-
 import { z } from "zod";
 import { ApiKeyScope } from "./api-key.ts";
 import {
@@ -20,9 +7,11 @@ import {
 import { BatchMutationRoute } from "./batch-mutation-routes.ts";
 import { Priority } from "./common.ts";
 import { DocumentStatus, IssueStatus } from "./document.ts";
+import { ProjectStatus } from "./project.ts";
 import { TagEntityType } from "./tag.ts";
 import {
   requireBatchableEntityIds,
+  requireCommandValue,
   requireEntityIds,
   requireForwardChangedIds,
   requireNullableStringValue,
@@ -31,6 +20,7 @@ import {
   requireUniformStringValue,
   type UndoApiCall,
   UndoApiMethod,
+  type UndoableCommand,
   type UndoCommandContext,
   type UndoCommandValue,
   UndoEntityType,
@@ -39,34 +29,13 @@ import {
   undoOfTransactionBody,
 } from "./undo-command.ts";
 
-/**
- * A captured status/priority must be a member of the vocabulary the route it
- * will be replayed against accepts (`anyArtifactStatusEnum` / `priorityEnum` in
- * `apps/api/app/documents/validators.ts`). A bare `z.string()` would let a
- * typo'd capture pass this contract and only fail as a 400 at undo time.
- */
 const statusValueSchema: z.ZodType<UndoCommandValue> = z.enum([
   ...Object.values(DocumentStatus),
   ...Object.values(IssueStatus),
 ]);
-/**
- * ISS-9665: nullable. `PUT /documents/{id}` accepts `priority: null` to CLEAR
- * the field, so a clear captures a null `newValue` and the first set on an
- * unset artifact captures a null `priorValue`. A non-null schema rejects the
- * former while the log is being written and throws building the latter's
- * inverse — an undo the user was already offered. Same shape, and the same
- * reason, as `assigneeValueSchema` below.
- */
 const priorityValueSchema: z.ZodType<UndoCommandValue> = z
   .enum(Object.values(Priority))
   .nullable();
-/**
- * `PUT /documents/{id}` validates `assigneeId` with `z.uuid().nullable()`, so a
- * non-UUID capture is a 400 waiting to happen at undo time. Matching the route
- * here rejects it while the log is still being written, when the mutation can
- * still be declared un-loggable, rather than at replay when the user has
- * already been offered the undo.
- */
 const assigneeValueSchema: z.ZodType<UndoCommandValue> = z.uuid().nullable();
 const tagMembershipValueSchema: z.ZodType<UndoCommandValue> = z.boolean();
 
@@ -74,20 +43,20 @@ function countedItems(count: number): string {
   return `${count} ${count === 1 ? "item" : "items"}`;
 }
 
-/**
- * `PUT /documents/{id}` with a single artifact field. The three field-change
- * commands differ only in which key they send, so they share this builder.
- */
 function artifactFieldCalls(
   context: UndoCommandContext,
   field: string,
-  read: (entityId: string) => UndoCommandValue
+  read: (entityId: string) => UndoCommandValue,
+  expected?: { field: string; read: (entityId: string) => UndoCommandValue }
 ): readonly UndoApiCall[] {
   return requireEntityIds(context).map((entityId) => ({
     method: UndoApiMethod.Put,
     path: `/documents/${entityId}`,
     requiredScope: ApiKeyScope.Write,
-    body: { [field]: read(entityId) },
+    body: {
+      [field]: read(entityId),
+      ...(expected ? { [expected.field]: expected.read(entityId) } : {}),
+    },
   }));
 }
 
@@ -127,7 +96,6 @@ function entityTagRemoveCall(
   };
 }
 
-/** Builds one bounded tag batch call, or no call when the forward changed none. */
 function batchTagCall(
   context: UndoCommandContext,
   kind: UndoMutationKind,
@@ -152,23 +120,10 @@ function batchTagCall(
   ];
 }
 
-/**
- * Undoing a bulk status change cannot send one status for the whole selection —
- * the rows were not all at the same status before. Group the ids by the status
- * each individually held and issue one batch call per group.
- *
- * EVERY group carries the same `undoOfTransactionId` (ISS-10458). The forward
- * was one commit however many statuses its rows came from, so one group naming
- * it and the rest not would split the undo's own receipts into a traceable part
- * and an untraceable one — which is the partial-run failure this ticket exists
- * to prevent, produced by the undo instead of by the forward.
- */
 function bulkStatusInverseCalls(
   context: UndoCommandContext
 ): readonly UndoApiCall[] {
   const byPriorStatus = new Map<string, string[]>();
-  // Guarding the whole selection covers every group: each group is a subset, so
-  // no group can exceed a limit the total already respects.
   const entityIds = requireBatchableEntityIds(
     context,
     UndoMutationKind.ArtifactBulkStatusChange
@@ -189,9 +144,23 @@ function bulkStatusInverseCalls(
   const undoOf = undoOfTransactionBody(context);
   return [...byPriorStatus].map(([status, documentIds]) => ({
     method: UndoApiMethod.Post,
-    path: "/documents/batch-update-status",
+    path: `${BatchMutationRoute.DocumentsUpdateStatus}/v2`,
     requiredScope: ApiKeyScope.Write,
-    body: { documentIds, status, ...undoOf },
+    body: {
+      documentIds,
+      status,
+      expectedStatusById: Object.fromEntries(
+        documentIds.map((entityId) => [
+          entityId,
+          requireStringValue(
+            context.newValue,
+            entityId,
+            UndoMutationKind.ArtifactBulkStatusChange
+          ),
+        ])
+      ),
+      ...undoOf,
+    },
   }));
 }
 
@@ -236,12 +205,24 @@ const artifactPriorityChange: UndoRegistryEntry = {
       )
     ),
   inverse: (context) =>
-    artifactFieldCalls(context, "priority", (entityId) =>
-      requireNullableStringValue(
-        context.priorValue,
-        entityId,
-        UndoMutationKind.ArtifactPriorityChange
-      )
+    artifactFieldCalls(
+      context,
+      "priority",
+      (entityId) =>
+        requireNullableStringValue(
+          context.priorValue,
+          entityId,
+          UndoMutationKind.ArtifactPriorityChange
+        ),
+      {
+        field: "expectedPriority",
+        read: (entityId) =>
+          requireNullableStringValue(
+            context.newValue,
+            entityId,
+            UndoMutationKind.ArtifactPriorityChange
+          ),
+      }
     ),
 };
 
@@ -261,12 +242,24 @@ const artifactAssigneeChange: UndoRegistryEntry = {
       )
     ),
   inverse: (context) =>
-    artifactFieldCalls(context, "assigneeId", (entityId) =>
-      requireNullableStringValue(
-        context.priorValue,
-        entityId,
-        UndoMutationKind.ArtifactAssigneeChange
-      )
+    artifactFieldCalls(
+      context,
+      "assigneeId",
+      (entityId) =>
+        requireNullableStringValue(
+          context.priorValue,
+          entityId,
+          UndoMutationKind.ArtifactAssigneeChange
+        ),
+      {
+        field: "expectedAssigneeId",
+        read: (entityId) =>
+          requireNullableStringValue(
+            context.newValue,
+            entityId,
+            UndoMutationKind.ArtifactAssigneeChange
+          ),
+      }
     ),
 };
 
@@ -333,9 +326,6 @@ const artifactBulkStatusChange: UndoRegistryEntry = {
         requiredScope: ApiKeyScope.Write,
         body: {
           documentIds: [...entityIds],
-          // One call, one status: `requireUniformStringValue` rejects a context
-          // whose per-entity targets disagree instead of promoting the first
-          // id's status to the whole selection.
           status: requireUniformStringValue(
             context.newValue,
             entityIds,
@@ -415,15 +405,6 @@ const artifactMerge: UndoRegistryEntry = {
     "Merging deletes the secondary artifact and rewrites the primary's content through a generation step; apps/api exposes no un-merge endpoint.",
 };
 
-/**
- * The exhaustive registry. `satisfies` rather than an annotation, for two
- * reasons that both matter: a missing key is still a `tsc` error at this
- * declaration (never an `undefined` at a call site), AND the inferred type keeps
- * the literal key set, so `keyof typeof UNDO_COMMAND_REGISTRY` reports what is
- * actually declared here. Under a `Record<UndoMutationKind, …>` annotation that
- * `keyof` is `UndoMutationKind` by definition, which makes every downstream
- * key-coverage guard vacuous.
- */
 export const UNDO_COMMAND_REGISTRY = {
   [UndoMutationKind.ArtifactStatusChange]: artifactStatusChange,
   [UndoMutationKind.ArtifactPriorityChange]: artifactPriorityChange,
@@ -435,17 +416,219 @@ export const UNDO_COMMAND_REGISTRY = {
   [UndoMutationKind.ArtifactBulkTagRemove]: artifactBulkTagRemove,
   [UndoMutationKind.ArtifactBulkDelete]: artifactBulkDelete,
   [UndoMutationKind.ArtifactMerge]: artifactMerge,
+  [UndoMutationKind.ArtifactFavoriteChange]: favoriteCommand(
+    UndoMutationKind.ArtifactFavoriteChange,
+    UndoEntityType.Artifact
+  ),
+  [UndoMutationKind.ProjectFavoriteChange]: favoriteCommand(
+    UndoMutationKind.ProjectFavoriteChange,
+    UndoEntityType.Project
+  ),
+  [UndoMutationKind.ProjectStatusChange]: resourceFieldCommand({
+    kind: UndoMutationKind.ProjectStatusChange,
+    entityType: UndoEntityType.Project,
+    path: "/projects",
+    field: "status",
+    expectedField: "expectedStatus",
+    valueSchema: z.enum(Object.values(ProjectStatus)),
+    label: artifactStatusChange.label,
+  }),
+  [UndoMutationKind.ProjectPriorityChange]: resourceFieldCommand({
+    kind: UndoMutationKind.ProjectPriorityChange,
+    entityType: UndoEntityType.Project,
+    path: "/projects",
+    field: "priority",
+    expectedField: "expectedPriority",
+    valueSchema: priorityValueSchema,
+    label: artifactPriorityChange.label,
+  }),
+  [UndoMutationKind.ProjectAssigneeChange]: resourceFieldCommand({
+    kind: UndoMutationKind.ProjectAssigneeChange,
+    entityType: UndoEntityType.Project,
+    path: "/projects",
+    field: "assigneeId",
+    expectedField: "expectedAssigneeId",
+    valueSchema: assigneeValueSchema,
+    label: artifactAssigneeChange.label,
+  }),
+  [UndoMutationKind.SessionPriorityChange]: resourceFieldCommand({
+    kind: UndoMutationKind.SessionPriorityChange,
+    entityType: UndoEntityType.Artifact,
+    path: "/agent-sessions",
+    method: UndoApiMethod.Patch,
+    field: "priority",
+    expectedField: "expectedPriority",
+    valueSchema: priorityValueSchema,
+    label: artifactPriorityChange.label,
+  }),
+  [UndoMutationKind.BranchPriorityChange]: resourceFieldCommand({
+    kind: UndoMutationKind.BranchPriorityChange,
+    entityType: UndoEntityType.Artifact,
+    path: "/branches",
+    method: UndoApiMethod.Patch,
+    field: "priority",
+    expectedField: "expectedPriority",
+    valueSchema: priorityValueSchema,
+    label: artifactPriorityChange.label,
+  }),
+  [UndoMutationKind.ArtifactProjectChange]: artifactProjectCommand(),
 } satisfies Record<UndoMutationKind, UndoRegistryEntry>;
 
-/**
- * Resolve a mutation kind to its registry entry.
- *
- * Total by construction: the parameter is `UndoMutationKind` and the registry
- * is exhaustive over it, so this never returns `undefined` and callers never
- * have to decide what an unknown mutation means.
- */
 export function undoRegistryEntryFor(
   kind: UndoMutationKind
 ): UndoRegistryEntry {
   return UNDO_COMMAND_REGISTRY[kind];
+}
+
+function resourceFieldCommand(input: {
+  kind: UndoMutationKind;
+  entityType: UndoEntityType;
+  path: string;
+  method?: UndoApiMethod;
+  field: string;
+  expectedField?: string;
+  valueSchema: z.ZodType<UndoCommandValue>;
+  label: UndoableCommand["label"];
+}): UndoableCommand {
+  const calls = (
+    context: UndoCommandContext,
+    values: UndoCommandContext["priorValue"],
+    expected: UndoCommandContext["priorValue"]
+  ): readonly UndoApiCall[] =>
+    requireEntityIds(context).map((id) => ({
+      method: input.method ?? UndoApiMethod.Put,
+      path: `${input.path}/${encodeURIComponent(id)}`,
+      requiredScope: ApiKeyScope.Write,
+      body: {
+        [input.field]: input.valueSchema.parse(
+          requireCommandValue(values, id, input.kind)
+        ),
+        ...(input.expectedField
+          ? {
+              [input.expectedField]: input.valueSchema.parse(
+                requireCommandValue(expected, id, input.kind)
+              ),
+            }
+          : {}),
+      },
+    }));
+  return {
+    kind: input.kind,
+    undoable: true,
+    entityType: input.entityType,
+    valueSchema: input.valueSchema,
+    label: input.label,
+    forward: (context) => calls(context, context.newValue, context.priorValue),
+    inverse: (context) => calls(context, context.priorValue, context.newValue),
+  };
+}
+
+function favoriteCommand(
+  kind: UndoMutationKind,
+  entityType: UndoEntityType
+): UndoableCommand {
+  const favoriteOf = (
+    values: UndoCommandContext["priorValue"],
+    id: string
+  ): boolean => z.boolean().parse(requireCommandValue(values, id, kind));
+  const projectCalls = (
+    context: UndoCommandContext,
+    values: UndoCommandContext["priorValue"]
+  ): readonly UndoApiCall[] =>
+    requireEntityIds(context).map((id) => {
+      const favorite = favoriteOf(values, id);
+      return {
+        method: favorite ? UndoApiMethod.Post : UndoApiMethod.Delete,
+        path: `/projects/${encodeURIComponent(id)}/favorite`,
+        requiredScope: favorite ? ApiKeyScope.Write : ApiKeyScope.Delete,
+      };
+    });
+  const artifactCalls = (
+    context: UndoCommandContext,
+    values: UndoCommandContext["priorValue"]
+  ): readonly UndoApiCall[] => {
+    const byFavorite = new Map<boolean, string[]>();
+    for (const id of requireBatchableEntityIds(context, kind)) {
+      const favorite = favoriteOf(values, id);
+      const group = byFavorite.get(favorite);
+      if (group) {
+        group.push(id);
+      } else {
+        byFavorite.set(favorite, [id]);
+      }
+    }
+    return [...byFavorite].map(([favorite, artifactIds]) => ({
+      method: UndoApiMethod.Post,
+      path: BatchMutationRoute.ArtifactsFavorites,
+      requiredScope: ApiKeyScope.Write,
+      body: { artifactIds, favorite },
+    }));
+  };
+  const calls =
+    entityType === UndoEntityType.Project ? projectCalls : artifactCalls;
+  return {
+    kind,
+    undoable: true,
+    entityType,
+    valueSchema: z.boolean(),
+    label: () => "Favorite",
+    forward: (context) => calls(context, context.newValue),
+    inverse: (context) => calls(context, context.priorValue),
+  };
+}
+
+function artifactProjectCommand(): UndoableCommand {
+  const kind = UndoMutationKind.ArtifactProjectChange;
+  const calls = (
+    context: UndoCommandContext,
+    values: UndoCommandContext["priorValue"],
+    expected: UndoCommandContext["priorValue"]
+  ): readonly UndoApiCall[] => {
+    const ids = requireBatchableEntityIds(context, kind);
+    const expectedProjectIdById: Record<string, string | null> = {};
+    const byTarget = new Map<string | null, string[]>();
+    for (const id of ids) {
+      expectedProjectIdById[id] = requireNullableStringValue(
+        expected,
+        id,
+        kind
+      );
+      const target = requireNullableStringValue(values, id, kind);
+      const group = byTarget.get(target);
+      if (group) {
+        group.push(id);
+      } else {
+        byTarget.set(target, [id]);
+      }
+    }
+    const result: UndoApiCall[] = [];
+    for (const [targetProjectId, group] of byTarget) {
+      const [artifactId, ...rest] = group;
+      result.push({
+        method: UndoApiMethod.Post,
+        path: BatchMutationRoute.ArtifactLinksMove,
+        requiredScope: ApiKeyScope.Write,
+        body: {
+          artifactId,
+          additionalArtifactIds: rest,
+          targetProjectId,
+          includeDownstream: false,
+          expectedProjectIdById: { ...expectedProjectIdById },
+        },
+      });
+      for (const id of group) {
+        expectedProjectIdById[id] = targetProjectId;
+      }
+    }
+    return result;
+  };
+  return {
+    kind,
+    undoable: true,
+    entityType: UndoEntityType.Artifact,
+    valueSchema: z.uuid().nullable(),
+    label: () => "Move to Project",
+    forward: (context) => calls(context, context.newValue, context.priorValue),
+    inverse: (context) => calls(context, context.priorValue, context.newValue),
+  };
 }

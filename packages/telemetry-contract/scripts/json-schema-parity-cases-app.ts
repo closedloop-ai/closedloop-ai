@@ -22,22 +22,9 @@ import {
   type SchemaCheck,
 } from "./json-schema-parity-fixtures";
 
-/**
- * Parity cases for the generated `app.schema.json`.
- *
- * The app schema is the one every new attribute group lands on, so its case
- * table is the half of the parity check that actually churns; it lives apart
- * from the Ajv runner for that reason (ISS-6313).
- */
 export const appSchemaCheck: SchemaCheck = {
   path: "dist/schemas/app.schema.json",
   id: "https://closedloop.ai/schemas/telemetry-contract/app/v0.3.schema.json",
-  // ISS-8600: `import.event` is the discriminator every import-health consumer
-  // switches on, and the payload table below can only pin the members somebody
-  // listed by hand. Derived instead, so the next value added to
-  // `ImportHealthEvent` is covered by the change that adds it rather than by a
-  // fourth remembered case. The source-side exact-set test pins the Zod enum;
-  // this pins the published artifact a cross-repo consumer validates against.
   enumParity: [
     {
       attribute: TelemetryAttribute.AuthOutcome,
@@ -106,10 +93,6 @@ export const appSchemaCheck: SchemaCheck = {
         [TelemetryAttribute.DurationMs]: 2000,
       },
     },
-    // The Zod side asserts these land; the generated schema is a separate
-    // artifact and can lose an enum member on its own. A version-skew default
-    // the JSON Schema does not know rejects the whole record at whichever
-    // consumer validates against the published file.
     {
       name: "version-skew safe defaults on every non-discriminator enum (ISS-6313)",
       payload: {
@@ -133,9 +116,6 @@ export const appSchemaCheck: SchemaCheck = {
         [TelemetryAttribute.HttpResponseStatusCode]: 503,
       },
     },
-    // ISS-6336: the Zod side covers these four, but the generated file is a
-    // separate artifact that can lose an enum member or a bound on its own, and
-    // it is what a cross-repo consumer validates against.
     {
       name: "collector ingest-failure occurrence fields (ISS-6336)",
       payload: {
@@ -145,10 +125,6 @@ export const appSchemaCheck: SchemaCheck = {
         [TelemetryAttribute.ImportIngestFailedCount]: 2,
       },
     },
-    // Zero is the value the quarantine GAUGE exists to carry: it separates "no
-    // poison transcripts" from "this install stopped reporting". A generated
-    // schema that emitted `exclusiveMinimum` instead of `minimum` would reject
-    // it while the Zod side kept accepting it.
     {
       name: "quarantine gauge at zero (ISS-6336)",
       payload: {
@@ -156,9 +132,6 @@ export const appSchemaCheck: SchemaCheck = {
         [TelemetryAttribute.ImportSourcesQuarantinedImport]: 0,
       },
     },
-    // ISS-9082: `failed` is the member the signal exists to carry — a
-    // regenerated schema that dropped it would leave a dead install's
-    // heartbeat rejected whole while every Zod test stayed green.
     {
       name: "agent-monitor capture-liveness status (ISS-9082)",
       payload: {
@@ -167,9 +140,6 @@ export const appSchemaCheck: SchemaCheck = {
           AgentMonitorRuntimeStatusKind.Failed,
       },
     },
-    // ISS-11866: the five per-cause transport drop counts and the sent count at
-    // zero. A generated schema that emitted `exclusiveMinimum` would reject the
-    // heartbeat of every install whose lane dropped nothing.
     {
       name: "telemetry-export counts at zero (ISS-11866)",
       payload: {
@@ -182,9 +152,6 @@ export const appSchemaCheck: SchemaCheck = {
         [TelemetryAttribute.AppTelemetryExportSentCount]: 0,
       },
     },
-    // ISS-9259: the recovered store-open timeout — kind and outcome on ONE
-    // record. A regenerated schema that dropped `recovered` would reject the
-    // whole recovery report, which is the observability hole #6665 closed.
     {
       name: "recovered store-open boot timeout (ISS-9259)",
       payload: {
@@ -206,18 +173,12 @@ export const appSchemaCheck: SchemaCheck = {
         [TelemetryAttribute.ImportIngestFailure]: "threw",
       }),
     },
-    // ISS-9259: the closed pair is what lets a monitor exclude a healthy install
-    // by NEGATION. A generated schema that widened it to a bare string would
-    // accept a third spelling that no query excludes.
     {
       name: "unknown boot-failure outcome (ISS-9259)",
       payload: appPayload({
         [TelemetryAttribute.AppBootFailureOutcome]: "retried",
       }),
     },
-    // ISS-9082: the closed set is the whole privacy and cardinality control on
-    // this attribute; a generated schema that widened it to a bare string
-    // would accept anything the producer could ever put there.
     {
       name: "unknown agent-monitor runtime status (ISS-9082)",
       payload: appPayload({
@@ -242,9 +203,6 @@ export const appSchemaCheck: SchemaCheck = {
         [TelemetryAttribute.AppTelemetryExportDroppedNoSessionCount]: -1,
       }),
     },
-    // The occurrence count and both gauges are nonnegative integers. Without
-    // the fractional cases a regenerated schema that widened `integer` to
-    // `number` would still pass every enum and floor case above.
     {
       name: "negative ingest-failure count (ISS-6336)",
       payload: appPayload({
@@ -348,23 +306,12 @@ export const appSchemaCheck: SchemaCheck = {
         [TelemetryAttribute.RoutineStepIndex]: ROUTINE_STEP_INDEX_MAX + 1,
       }),
     },
-    // A step position is a count, and `z.number().int()` generates
-    // `"type": "integer"` — which Ajv enforces and a plain `"type": "number"`
-    // would not. Without this case the generated schema could accept 1.5 and
-    // the enum/min/max cases above would all still pass.
     {
       name: "fractional routine step index",
       payload: appPayload({
         [TelemetryAttribute.RoutineStepIndex]: 1.5,
       }),
     },
-    // ISS-6313 put the routine/audit group on the canonical `duration_ms`
-    // rather than a `routine.*` twin, which means the App schema gained a
-    // bounded-integer attribute it never carried before. The span and IPC
-    // schemas each pin their own duration bounds; the App projection is a
-    // separate generated file and nothing here held it to the same three
-    // edges, so a regenerated app.schema.json that dropped the bound,
-    // the floor, or the integer type would have shipped green.
     {
       name: "negative app duration",
       payload: appPayload({

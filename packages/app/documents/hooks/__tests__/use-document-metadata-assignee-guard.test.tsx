@@ -10,12 +10,6 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-/**
- * ISS-11198: the detail panel's assignee write is guarded like its status and
- * priority writes, from the cached document `useUpdateDocument` reads, not from
- * the panel's optimistic pick (marisolashgrove review, PR #7924). This pins that
- * the panel's write path reaches that guard.
- */
 const mockApiClient = {
   get: vi.fn(),
   post: vi.fn(),

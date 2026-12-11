@@ -9,10 +9,6 @@ import {
   withErrorHandling,
 } from "./tool-utils.js";
 
-/**
- * Register the list-projects tool on the given MCP server.
- * Calls GET /projects and returns a formatted project list.
- */
 export function registerListProjects(
   server: McpServer,
   apiClient: ApiClient

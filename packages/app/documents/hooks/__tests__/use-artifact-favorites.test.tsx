@@ -161,8 +161,6 @@ describe("Artifact Favorite Mutation Hooks", () => {
       expect(mockApiClient.delete).not.toHaveBeenCalled();
     });
 
-    // ISS-12600: a favorites-scoped Documents card keeps its query key when the
-    // favorite set changes, so the toggle must refetch the card reads.
     test("refetches the Documents summary and cost reads", async () => {
       mockApiClient.post.mockResolvedValueOnce({ favorited: true });
       const queryClient = createTestQueryClient();
@@ -179,11 +177,6 @@ describe("Artifact Favorite Mutation Hooks", () => {
       });
     });
 
-    // ISS-10472: Favorites is a SERVER facet on the My Tasks All tab, so the
-    // tree read that drew the page and counted its total is a view the star
-    // moves. Asserted on the seeded page entry rather than on the invalidate
-    // call, so it is the prefix reaching the cache that goes red — not merely
-    // that a key was named.
     test("refetches the assigned tree the All tab pages from", async () => {
       mockApiClient.delete.mockResolvedValueOnce({ favorited: false });
       const queryClient = createTestQueryClient();
@@ -193,10 +186,6 @@ describe("Artifact Favorite Mutation Hooks", () => {
         search: "",
         facets: { favoritesOnly: true },
       });
-      // `createTestQueryClient` sets `gcTime: 0`, which collects an
-      // observer-less entry the moment it is written — the seeded page would be
-      // gone before the mutation ran, and the assertion below would read
-      // `undefined` rather than the invalidation it is checking.
       queryClient.setQueryDefaults(pageKey, {
         gcTime: Number.POSITIVE_INFINITY,
       });

@@ -19,10 +19,6 @@ import { InsightsLiveBridge } from "../shared-agent-sessions/insights-live-bridg
 
 let invalidateSpy: ReturnType<typeof vi.spyOn>;
 
-// ISS-11611: the bridge holds its backlog while the boot import is in progress,
-// so the suite drives the same runtime-status projection production reads. The
-// bridge consumes it through the real `useSessionsImportProgress` latch — only
-// the main-process poll underneath is replaced.
 const ingest: { current: IngestProgress | null } = { current: null };
 
 vi.mock("../hooks/use-ingest-progress", () => ({
@@ -39,10 +35,6 @@ function importing(): IngestProgress {
   };
 }
 
-// ISS-11611 (whitlockk review): the intermediate snapshot the main process emits
-// between the staggered per-harness passes and while a source is being retried —
-// the aggregate counts have met, and the import has NOT settled. The gate must
-// read this as still importing.
 function betweenHarnessPasses(): IngestProgress {
   return {
     byHarness: [],
@@ -86,6 +78,8 @@ function fakeSource(withSubscribe: boolean): {
   let cb: ((change: AgentSessionsChange) => void) | null = null;
   const source: AgentSessionsDataSource = {
     scope: "local",
+    listPage: () => Promise.reject(new Error("listPage unused")),
+    listGroups: () => Promise.reject(new Error("listGroups unused")),
     list: () => Promise.resolve({ items: [], total: 0, viewerScope: "self" }),
     detail: () => Promise.reject(new Error("unused")),
     usage: () => Promise.reject(new Error("unused")),
@@ -105,9 +99,6 @@ function fakeSource(withSubscribe: boolean): {
   return { source, emit: (change: AgentSessionsChange = {}) => cb?.(change) };
 }
 
-// The client is a parameter, not a fresh instance per call: a rerender that
-// swapped it would remount the bridge and discard the very backlog the
-// settle-flush case is asserting.
 function bridgeTree(source: AgentSessionsDataSource, client: QueryClient) {
   return (
     <QueryClientProvider client={client}>
@@ -124,11 +115,6 @@ function bridgeTree(source: AgentSessionsDataSource, client: QueryClient) {
   );
 }
 
-/**
- * Mount the bridge, and hand back a re-render that keeps the SAME tree and
- * query client — the only way a changed `useIngestProgress` value reaches the
- * bridge without remounting it (which would discard the held backlog).
- */
 function renderBridge(source: AgentSessionsDataSource): {
   rerender: () => void;
 } {
@@ -172,8 +158,6 @@ describe("InsightsLiveBridge", () => {
     const fake = fakeSource(true);
     renderBridge(fake.source);
 
-    // A `{ sessionId }` change still moves aggregates, so it invalidates the
-    // root key rather than a per-session subset.
     fake.emit({ sessionId: "only-one" });
     await advance(LIVE_BRIDGE_INSIGHTS_INVALIDATION_THROTTLE_MS);
 
@@ -195,8 +179,6 @@ describe("InsightsLiveBridge", () => {
     const fake = fakeSource(true);
     renderBridge(fake.source);
 
-    // A continuous write stream for ten throttle windows: the backfill writer's
-    // shape, and what used to drive a whole-table rollup every 5s.
     for (let i = 0; i < 10; i += 1) {
       fake.emit({ sessionId: `session-${i}` });
       await advance(LIVE_BRIDGE_INSIGHTS_INVALIDATION_THROTTLE_MS);
@@ -214,7 +196,6 @@ describe("InsightsLiveBridge", () => {
     await advance(LIVE_BRIDGE_INSIGHTS_INVALIDATION_THROTTLE_MS);
     expect(insightsInvalidations()).toBe(0);
 
-    // The counts meet between two harness passes; the import has not settled.
     ingest.current = betweenHarnessPasses();
     act(() => {
       view.rerender();
@@ -235,7 +216,6 @@ describe("InsightsLiveBridge", () => {
     await advance(LIVE_BRIDGE_INSIGHTS_INVALIDATION_THROTTLE_MS);
     expect(insightsInvalidations()).toBe(0);
 
-    // The settled snapshot the next runtime-status poll would deliver.
     ingest.current = imported();
     act(() => {
       view.rerender();
@@ -249,16 +229,12 @@ describe("InsightsLiveBridge", () => {
     const fake = fakeSource(true);
     renderBridge(fake.source);
 
-    // Twelve changes spread across one window — the shape a live agent session
-    // writing to the local DB produces.
     const step = LIVE_BRIDGE_INSIGHTS_INVALIDATION_THROTTLE_MS / 12;
     for (let i = 0; i < 12; i += 1) {
       fake.emit({ sessionId: `session-${i}` });
       await advance(step);
     }
 
-    // The leading flush plus at most the one trailing flush the window
-    // collapses the rest into.
     expect(insightsInvalidations()).toBeLessThanOrEqual(2);
   });
 });

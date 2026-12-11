@@ -1,29 +1,3 @@
-/**
- * @file session-analytics-population-split.test.ts
- * @description ISS-7737 — the parent-only turn count and the subagent-folded
- * token rollup, proven on the row that PERSISTS THEM SIDE BY SIDE rather than
- * at the parser boundary.
- *
- * The parser-level cases live in `claude-turn-rollup-coherence.test.ts`. They
- * stop at `parseSessionFile()` and assert `NormalizedSession` fields, so they
- * cannot see `session_analytics` — the row that carries `agent_turns` and the
- * four token columns in one tuple, and the row every "per-turn" reading of this
- * session is taken from. Nothing there constrains this SQL: a regression that
- * switched `agent_turns` onto the folded population (the round-trip count, the
- * `token_usage` row count, `$.tokenSeries`) leaves every parser-level case
- * green, because the parse it asserts against never changed.
- *
- * So this drives the real path — `parseSessionFile` → `importSession` → the
- * analytics rollup — and reads the stored row once: `agent_turns` must equal
- * the PARENT transcript's own billable turn count, while the token columns must
- * equal the totals folded across every `subagents/agent-*.jsonl`. The fixture
- * makes those two populations different numbers on purpose, so neither
- * assertion can be satisfied by the other's value.
- *
- * Fixture pattern follows the sibling persisted-boundary suite
- * `sentinel-human-turn-rollup.test.ts`: an ephemeral on-disk SQLite store built
- * by the production migration runner via `openTestDb`.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -46,7 +20,6 @@ const RECORDS_PER_SUBAGENT_FILE = 4;
 const FOLDED_ROUND_TRIPS =
   PARENT_ROUND_TRIPS + SUBAGENT_FILES * RECORDS_PER_SUBAGENT_FILE;
 
-/** SQLite hands these back as BigInt; the reader coerces once. */
 type RawAnalyticsRow = {
   agent_turns: number | bigint;
   input_tokens: number | bigint;
@@ -55,7 +28,6 @@ type RawAnalyticsRow = {
   cache_write_tokens: number | bigint;
 };
 
-/** One billable assistant round-trip, uniquely keyed so dedup keeps it. */
 function assistantRecord(id: string, minute: number): unknown {
   return {
     type: "assistant",
@@ -76,7 +48,6 @@ function assistantRecord(id: string, minute: number): unknown {
   };
 }
 
-/** The 795c67ae shape in miniature: a small parent, several subagent FILES. */
 function delegatingSubagentFiles(): Record<string, unknown[]> {
   const files: Record<string, unknown[]> = {};
   for (let file = 0; file < SUBAGENT_FILES; file++) {
@@ -106,8 +77,6 @@ test("ISS-7737: session_analytics stores parent-only agent_turns beside the suba
 
     const parsed = await parseClaudeFile(filePath);
     assert.ok(parsed, "transcript must parse");
-    // The fixture must actually delegate, or the persisted assertions below
-    // would agree for the trivial reason that the two populations coincide.
     assert.equal(
       parsed.assistantMessages,
       PARENT_ROUND_TRIPS,
@@ -135,14 +104,11 @@ test("ISS-7737: session_analytics stores parent-only agent_turns beside the suba
       cacheWriteTokens: Number(raw.cache_write_tokens),
     };
 
-    // The split, on the persisted row. `agent_turns` is the PARENT transcript's
-    // own count and must not move when subagent transcripts are folded in.
     assert.equal(
       row.agentTurns,
       PARENT_ROUND_TRIPS,
       "agent_turns must stay the parent transcript's own turn count"
     );
-    // ...while all four token columns span the folded population.
     assert.equal(
       row.inputTokens,
       FOLDED_ROUND_TRIPS * INPUT_PER_ROUND_TRIP,

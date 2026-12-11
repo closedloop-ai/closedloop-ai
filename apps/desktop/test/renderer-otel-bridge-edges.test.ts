@@ -1,18 +1,3 @@
-/**
- * @file renderer-otel-bridge-edges.test.ts
- * @description ISS-5302 — the renderer OTel bridge edge arms, plus the owning
- * suite for `src/shared/renderer-otel-bridge-utils.ts`.
- *
- * These scenarios belong with `renderer-otel-bridge.test.ts` and were written
- * there first; that file measured 1394 logical lines with them, over the 1,000
- * line ceiling in the root AGENTS.md, so they live in this sibling instead. The
- * split is by subject: the parent file owns the happy path, the identity/status
- * contract and the IPC handler; this file owns the optional-field carry-through,
- * the reject arms for unsafe timestamps and scopes, graceful degradation on
- * unserializable input, and the shared normalization helpers the main and
- * renderer OTel runtimes both build records with.
- */
-
 import assert from "node:assert/strict";
 import { AppExceptionOrigin } from "@closedloop-ai/telemetry-contract/app-exception-origin";
 import { TelemetryAttribute } from "@closedloop-ai/telemetry-contract/attributes";
@@ -121,8 +106,6 @@ test("preserves a safe renderer span status message", () => {
 
   assert.equal(parsed.ok, true);
   if (parsed.ok) {
-    // The unsafe-message case above drops to a bare `{ code }`; a safe message
-    // must survive, or the status filter would be a blanket strip.
     assert.deepEqual(expectGenericRecord(parsed.payload.records, 0).status, {
       code: SpanStatusCode.Ok,
       message: "ready",
@@ -157,10 +140,6 @@ test("accepts numeric and boolean attribute arrays", () => {
 });
 
 test("rejects an attribute bag larger than the per-record cap", () => {
-  // NOTE: the allowlist has only four members, so any bag past four keys is
-  // ALSO allowlist-rejected — the numeric cap is a defence-in-depth bound that
-  // can never be the sole cause of a rejection at its current value. This pins
-  // the observable outcome (rejected, not truncated) for an over-cap bag.
   const overCapAttributes = Object.fromEntries(
     Array.from(
       { length: RENDERER_OTEL_MAX_ATTRIBUTES_PER_RECORD + 1 },
@@ -326,9 +305,6 @@ test("rejects exception records with an absent, empty, over-filled, or untyped a
 });
 
 test("degrades unserializable and undefined payloads instead of throwing", () => {
-  // Desktop telemetry export is best-effort (apps/desktop/AGENTS.md): a payload
-  // JSON.stringify cannot handle must come back as invalid_payload, never as a
-  // throw through the export API.
   const circular: Record<string, unknown> = { records: [] };
   circular.self = circular;
 
@@ -398,9 +374,6 @@ test("hrTimeToUnixNanoString composes seconds and nanos past 2^53", () => {
   assert.equal(hrTimeToUnixNanoString([0, 0]), "0");
   assert.equal(hrTimeToUnixNanoString([1, 500]), "1000000500");
 
-  // Wall-clock nanoseconds exceed Number.MAX_SAFE_INTEGER, which is exactly why
-  // the helper works in BigInt and returns a string: a float round-trip silently
-  // loses the low-order digits.
   const nanos = hrTimeToUnixNanoString([1_700_000_000, 123_456_789]);
   assert.equal(nanos, "1700000000123456789");
   assert.ok(Number(nanos) > Number.MAX_SAFE_INTEGER);
@@ -439,9 +412,6 @@ test("normalizeSpanKind maps every OTel kind and defaults the unknown", () => {
   assert.equal(normalizeSpanKind(OTelSpanKind.CLIENT), SpanKind.Client);
   assert.equal(normalizeSpanKind(OTelSpanKind.PRODUCER), SpanKind.Producer);
   assert.equal(normalizeSpanKind(OTelSpanKind.CONSUMER), SpanKind.Consumer);
-  // The OTel SDK ships on its own cadence, so a kind this build's enum does not
-  // name is version skew arriving at runtime, not a type violation. It must
-  // degrade to `internal` rather than emit undefined into the wire record.
   assert.equal(
     normalizeSpanKind(UNKNOWN_OTEL_ENUM_MEMBER as OTelSpanKind),
     SpanKind.Internal
@@ -470,8 +440,6 @@ test("normalizeSpanStatus maps every OTel status code and keeps messages", () =>
     normalizeSpanStatus({ code: OTelSpanStatusCode.UNSET, message: "pending" }),
     { code: SpanStatusCode.Unset, message: "pending" }
   );
-  // Same version-skew boundary as normalizeSpanKind above. An unknown code
-  // degrades to `unset` and must not invent or drop the message either way.
   assert.deepEqual(
     normalizeSpanStatus({
       code: UNKNOWN_OTEL_ENUM_MEMBER as OTelSpanStatusCode,
@@ -513,8 +481,6 @@ test("only non-retryable renderer export reasons are terminal", () => {
   const retryable = [
     RendererOtelExportFailureReason.ExportFailed,
     RendererOtelExportFailureReason.InvalidPayload,
-    // ISS-6329: the main runtime is still booting. Latching here is what
-    // silenced a whole window off one startup-race exception.
     RendererOtelExportFailureReason.NotStarted,
     RendererOtelExportFailureReason.RateLimited,
   ];
@@ -526,8 +492,6 @@ test("only non-retryable renderer export reasons are terminal", () => {
     );
   }
 
-  // A reason nobody classified is the ISS-6329 defect waiting to happen, so
-  // every member of the contract has to appear in exactly one bucket above.
   assert.deepEqual(
     [...terminal, ...retryable].sort(),
     Object.values(RendererOtelExportFailureReason).sort(),
@@ -535,8 +499,4 @@ test("only non-retryable renderer export reasons are terminal", () => {
   );
 });
 
-/**
- * A numeric member neither `@opentelemetry/api` enum defines today. It stands in
- * for a value a newer OTel SDK could send through the same mappers.
- */
 const UNKNOWN_OTEL_ENUM_MEMBER = 99;

@@ -23,11 +23,13 @@ import {
 } from "../details-tab-fixtures";
 import {
   associatedTableGroups,
+  DETAILS_TAB_COMMON_GROUP,
   DETAILS_TAB_LEFT_OUT,
   DetailsLinkEnd,
   DetailsLinkType,
   DetailsRelationship,
   type DetailsTabConfig,
+  DetailsTabFieldId,
   detailsRelationship,
   forDetailsTabViewer,
   groupDetailsTabFields,
@@ -81,12 +83,15 @@ describe("ISS-12252 Details tab", () => {
     expect(
       config.base.linked.map((group) => [
         group.heading,
-        group.rows.map((row) => row.relationship),
+        group.rows.map((row) => row.key),
       ])
     ).toEqual([
-      ["Documents", ["Parent", "Related"]],
-      ["Issues", ["Parent", "Blocking", "Related"]],
-      ["Branches & pull requests", ["Child", "Child", "Child"]],
+      ["Documents", ["PRD-0001:parent", "PLN-0001:related"]],
+      ["Issues", ["ISS-0001:parent", "ISS-0003:blocking", "ISS-0002:related"]],
+      [
+        "Branches & pull requests",
+        ["BR-0001:child", "#101:child", "#102:child"],
+      ],
     ]);
   });
 
@@ -118,11 +123,11 @@ describe("ISS-12252 Details tab", () => {
       "Branches & pull requests",
     ]);
     expect(
-      groups.at(-1)?.rows.map((row) => [row.slug, row.relationship])
+      groups.at(-1)?.rows.map((row) => [row.slug, row.status ?? null])
     ).toEqual([
-      ["BR-0001", "Child"],
-      ["#101", "Child"],
-      ["#102", "Child"],
+      ["BR-0001", null],
+      ["#101", "Merged"],
+      ["#102", "Open"],
     ]);
     expect(
       branchDetailsTabConfig(DETAILS_DESIGN_HOST).base.linked.map(
@@ -200,19 +205,23 @@ describe("ISS-12252 Details tab", () => {
     expect(screen.queryByRole("group", { name: "Approver" })).toBeNull();
   });
 
-  it("lists a Document's Repositories with its artifact fields, read-only (PRD-799)", () => {
-    renderDetailsTab(documentDetailsTabConfig(DETAILS_DESIGN_HOST));
-    const common = document.querySelector(
-      '[data-details-group="artifact-details"]'
+  it("shows no Repositories row on a Document or an Issue (PRD-799 T-23)", () => {
+    const { unmount } = renderDetailsTab(
+      documentDetailsTabConfig(DETAILS_DESIGN_HOST)
     );
-    if (!(common instanceof HTMLElement)) {
-      throw new Error("no Artifact details section");
-    }
-    const repositories = within(common).getByRole("group", {
-      name: "Repositories",
-    });
-    expect(repositories).toHaveTextContent("fixture-org/fixture-repo");
-    expect(within(repositories).queryByRole("button")).toBeNull();
+    expect(screen.queryByRole("group", { name: "Repositories" })).toBeNull();
+    unmount();
+    renderDetailsTab(issueDetailsTabConfig(DETAILS_DESIGN_HOST));
+    expect(screen.queryByRole("group", { name: "Repositories" })).toBeNull();
+  });
+
+  it("gives an Issue one person field, Owner, then its Collaborators", () => {
+    renderDetailsTab(issueDetailsTabConfig(DETAILS_DESIGN_HOST));
+    expect(screen.getByRole("group", { name: "Owner" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("group", { name: "Collaborators" })
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Assignee" })).toBeNull();
   });
 
   it("gives an Issue its own section, with no Status or Parent drawn twice", () => {
@@ -260,7 +269,6 @@ describe("ISS-12252 Details tab", () => {
     expect(headings()).toContain("Document details");
     unmount();
     renderDetailsTab(branchDetailsTabConfig(DETAILS_DESIGN_HOST));
-    // A Branch has no custom fields, so that section is left out.
     expect(headings()).toEqual([
       "Artifact details",
       "Branch details",
@@ -438,4 +446,48 @@ describe("ISS-12252 Details tab", () => {
       screen.getByText("From Fixture: Artifact detail pages")
     ).toBeInTheDocument();
   });
+
+  it("orders a Document's artifact fields as PRD-799 lists them, then the rows it does not list", () => {
+    const F = DetailsTabFieldId;
+    renderDetailsTab(documentDetailsTabConfig(DETAILS_DESIGN_HOST));
+    expect(artifactDetailsFieldIds()).toEqual([
+      F.Name,
+      F.Slug,
+      F.Status,
+      F.Owner,
+      F.Collaborators,
+      F.Priority,
+      F.DueDate,
+      F.Project,
+      F.Tags,
+      F.CreatedBy,
+      F.CreatedAt,
+      F.Updated,
+      F.Parent,
+    ]);
+  });
+
+  it("keeps a Session's and a Branch's artifact fields in the common order", () => {
+    for (const config of [
+      sessionDetailsTabConfig(DETAILS_DESIGN_HOST),
+      branchDetailsTabConfig(DETAILS_DESIGN_HOST),
+    ]) {
+      const { unmount } = renderDetailsTab(config);
+      const ids = artifactDetailsFieldIds();
+      expect(ids).toContain(DetailsTabFieldId.Status);
+      expect(ids).toEqual(
+        DETAILS_TAB_COMMON_GROUP.fieldIds.filter((id) => ids.includes(id))
+      );
+      unmount();
+    }
+  });
 });
+
+function artifactDetailsFieldIds(): (string | null)[] {
+  const group = document.querySelector(
+    detailsTabGroupSelector(DetailsTabGroupId.ArtifactDetails)
+  );
+  return Array.from(group?.querySelectorAll("[data-details-field]") ?? []).map(
+    (row) => row.getAttribute("data-details-field")
+  );
+}

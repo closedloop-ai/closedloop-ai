@@ -29,51 +29,24 @@ export interface User {
 }
 
 interface UserSelectPopoverProps {
-  /** Currently selected user */
   value?: User | null;
-  /** Callback when user is selected */
   onSelect: (user: User | null) => void;
-  /** List of users to choose from */
   users: User[];
-  /** Placeholder text when no user is selected */
   placeholder?: string;
-  /** Whether to show the trigger as just an icon (for inline use) */
   iconOnly?: boolean;
-  /** Trigger element (optional, defaults to add-person icon button) */
   trigger?: React.ReactNode;
-  /** Disable the popover */
   disabled?: boolean;
-  /** Additional class name for trigger */
   className?: string;
-  /** Trigger element id, so a sibling `<Label htmlFor>` can point at it. */
   id?: string;
-  /**
-   * Accessible field label for the default trigger. When set, the trigger
-   * announces e.g. "Assignee: Ada Lovelace" instead of just the value, so a
-   * screen reader knows which field the control sets. The colon form matches
-   * the sibling Status/Priority pills in the metadata bar.
-   */
   ariaLabel?: string;
-  /**
-   * The user list is still loading. Swaps the empty-state copy so the picker
-   * reads "Loading…" instead of falsely claiming there are no users while the
-   * fetch is in flight.
-   */
   isLoading?: boolean;
+  clearable?: boolean;
 }
 
-/**
- * Get initials from a name
- */
-/** One initial on every avatar (Nerys, 2026-10-22). */
 function getInitials(name: string): string {
   return avatarInitial(name);
 }
 
-/**
- * UserSelectPopover provides a searchable dropdown for selecting a user
- * Can be used inline in tables with icon-only mode
- */
 function UserSelectPopover({
   value,
   onSelect,
@@ -86,12 +59,10 @@ function UserSelectPopover({
   id,
   ariaLabel,
   isLoading = false,
+  clearable = true,
 }: UserSelectPopoverProps) {
   const [open, setOpen] = React.useState(false);
 
-  // Field-labeled accessible name so a screen reader announces which field the
-  // control sets (e.g. "Assignee: Ada Lovelace") rather than the value alone.
-  // The colon form matches the sibling Status/Priority metadata-bar pills.
   const currentValueLabel = value?.name ?? placeholder;
   const triggerAriaLabel = ariaLabel
     ? `${ariaLabel}: ${currentValueLabel}`
@@ -155,10 +126,10 @@ function UserSelectPopover({
           <CommandInput placeholder="Search users..." />
           <CommandList>
             <CommandEmpty>
-              {isLoading ? "Loading…" : "No users found."}
+              {isLoading ? USER_SELECT_LOADING_LABEL : "No users found."}
             </CommandEmpty>
             <CommandGroup>
-              {value && (
+              {clearable && value && (
                 <CommandItem
                   onSelect={handleClear}
                   className="cursor-pointer text-muted-foreground hover:bg-muted hover:text-foreground"
@@ -198,6 +169,8 @@ function UserSelectPopover({
     </Popover>
   );
 }
+
+export const USER_SELECT_LOADING_LABEL = "Loading…";
 
 export { UserSelectPopover, getInitials };
 export type { UserSelectPopoverProps };

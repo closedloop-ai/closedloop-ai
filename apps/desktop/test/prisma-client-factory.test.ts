@@ -1,17 +1,7 @@
-/**
- * @file prisma-client-factory.test.ts
- * @description The createDesktopPrisma factory. Proves the typed client reads
- * over an already-open SQLite handle, and that
- * write(fn) routes every mutation through the shared write queue (the
- * structural enforcement of the "all Prisma writes go through the queue" rule)
- * and preserves submission order.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { makeRecordingQueue, openTestPrisma } from "./prisma-test-utils.js";
 
-// query_only rejects a write with SQLITE_READONLY (extended code 8); the adapter
-// surfaces it as "Raw query failed. Code: `8`. Message: `SQLITE_READONLY: …`".
 const SQLITE_READONLY_PATTERN = /SQLITE_READONLY|readonly/i;
 
 test("client reads over the existing SQLite handle without going through the queue", async () => {
@@ -19,7 +9,6 @@ test("client reads over the existing SQLite handle without going through the que
   const { prisma, close } = await openTestPrisma(queue);
   try {
     assert.equal(await prisma.client.packCatalog.count(), 0);
-    // Reads must not consume the write queue.
     assert.equal(queue.runs, 0);
   } finally {
     await close();
@@ -61,7 +50,6 @@ test("read() dispatches to the pool, sees committed data, and never touches the 
       })
     );
     const runsAfterWrite = queue.runs;
-    // A pooled read sees the committed row and does NOT consume the queue.
     assert.equal(await prisma.read((reader) => reader.packCatalog.count()), 1);
     assert.equal(queue.runs, runsAfterWrite);
   } finally {
@@ -72,13 +60,6 @@ test("read() dispatches to the pool, sees committed data, and never touches the 
 test("read() runs on a query_only connection that rejects writes", async () => {
   const { prisma, close } = await openTestPrisma();
   try {
-    // query_only backstops the read-vs-write convention: ANY write faults at the
-    // engine (SQLITE_READONLY / code 8), so a reader can never take the write
-    // lock and block the backfill writer. DDL is a write, so it is rejected too —
-    // and needs no table to exist.
-    // Discriminate on the SQLITE_READONLY signal so this can ONLY pass because
-    // the query_only PRAGMA rejected the write — not some unrelated rejection
-    // (table-exists, client error, I/O).
     await assert.rejects(
       prisma.read((reader) =>
         reader.$queryRawUnsafe("CREATE TABLE _query_only_probe (x INTEGER)")
@@ -105,11 +86,6 @@ test("read() reads CONCURRENTLY with an open writer transaction (WAL snapshot, n
 
     let readResolvedDuringOpenTx = false;
     let countSeenDuringTx = -1;
-    // Hold a writer transaction OPEN, and from inside it issue a pooled read.
-    // The reader is a separate connection, so it resolves WITHOUT waiting for the
-    // writer to commit (the whole point of the pool), and — WAL snapshot
-    // isolation — it sees only the pre-tx committed state, not the uncommitted
-    // insert. Both assertions are deterministic, not timing-dependent.
     await prisma.write((client) =>
       client.$transaction(async (tx) => {
         await tx.packCatalog.create({
@@ -127,11 +103,8 @@ test("read() reads CONCURRENTLY with an open writer transaction (WAL snapshot, n
     );
 
     assert.equal(readResolvedDuringOpenTx, true);
-    assert.equal(countSeenDuringTx, 1); // committed only; not the in-flight row
-    assert.equal(
-      await prisma.read((reader) => reader.packCatalog.count()),
-      2 // after commit, the pool sees both
-    );
+    assert.equal(countSeenDuringTx, 1);
+    assert.equal(await prisma.read((reader) => reader.packCatalog.count()), 2);
   } finally {
     await close();
   }
@@ -200,11 +173,6 @@ test("concurrent writes serialize in submission order", async () => {
 });
 
 test("ISS-6339: a throwing statement observer cannot fail the statement it observes", async () => {
-  // `onStatementSettled` is wired in PRODUCTION on every statement, and its
-  // async call site is a `.then` handler whose promise nobody holds — an
-  // escaping throw there becomes an unhandled rejection in the db-host
-  // utilityProcess, which is how that process has died before. The synchronous
-  // branch would be worse still: the throw would replace the caller's result.
   const observed: string[] = [];
   const { prisma, close } = await openTestPrisma(undefined, {
     onStatementSettled: (sql) => {
@@ -213,7 +181,6 @@ test("ISS-6339: a throwing statement observer cannot fail the statement it obser
     },
   });
   try {
-    // The read must return its real value, not the observer's error.
     assert.equal(await prisma.client.packCatalog.count(), 0);
     assert.ok(observed.length > 0, "the observer was never called");
   } finally {
@@ -222,11 +189,6 @@ test("ISS-6339: a throwing statement observer cannot fail the statement it obser
 });
 
 test("ISS-6339: a transactional statement reaches the settle observer", async () => {
-  // Statements inside a transaction are served by the adapter's own
-  // `Transaction` object, not by the adapter — so before ISS-6339 widened the
-  // spy the store's heaviest work (analytics fan-out, importer, backfill) was
-  // structurally invisible to the duration signal while the emitted total still
-  // called itself the store's statement count.
   const observed: string[] = [];
   const { prisma, close } = await openTestPrisma(undefined, {
     onStatementSettled: (sql) => observed.push(sql),

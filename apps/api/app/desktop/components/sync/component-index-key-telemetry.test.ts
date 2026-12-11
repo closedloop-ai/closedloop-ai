@@ -1,12 +1,3 @@
-/**
- * ISS-8255 (#7213 review, whitlockk): the components-sync lane's USE of the shared
- * org/reason choke point.
- *
- * The engine has its own suite; this one exists because that suite would stay
- * green if the gate call were deleted from this lane (AGENTS.md: a new helper
- * needs an assertion that its production caller actually invokes it). Every
- * case below drives `reportComponentIndexKeyProjections` itself.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -53,16 +44,11 @@ function projectionEmissions(): { metric?: string }[] {
 describe("reportComponentIndexKeyProjections emission bound", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    // The gate is a module-level latch: without this reset the first case would
-    // spend the window and every later one would assert against a suppressed
-    // emission (AGENTS.md).
     componentIndexKeyProjectionGate.clear();
     vi.useFakeTimers();
     vi.setSystemTime(new Date(NOW));
   });
 
-  // Unconditional: a case that installs fake timers must not leak a frozen
-  // clock into its siblings when an assertion throws (AGENTS.md).
   afterEach(() => {
     vi.useRealTimers();
     componentIndexKeyProjectionGate.clear();
@@ -95,8 +81,6 @@ describe("reportComponentIndexKeyProjections emission bound", () => {
     reportComponentIndexKeyProjections(scope(), 3);
     reportComponentIndexKeyProjections(scope(), 3);
 
-    // Removing the gate call from the production path makes this three — which
-    // is the unbounded per-request emission this lane shipped with.
     expect(projectionWarns()).toHaveLength(1);
     expect(projectionEmissions()).toHaveLength(1);
   });
@@ -125,8 +109,6 @@ describe("reportComponentIndexKeyProjections emission bound", () => {
     const rollups = projectionWarns().filter(
       (warn) => warn.aggregated === true
     );
-    // A real count of what the closed window actually suppressed, not an
-    // estimate: two replays were eaten, so the rollup carries exactly two.
     expect(rollups).toEqual([
       {
         organizationId: ORGANIZATION_ID,
@@ -137,15 +119,12 @@ describe("reportComponentIndexKeyProjections emission bound", () => {
         flushedBy: "window",
       },
     ]);
-    // The rollup raises no metric: `count` there means KEYS BOUND in one batch,
-    // and an occurrence total would corrupt that cross-lane tally.
     expect(projectionEmissions()).toHaveLength(2);
   });
 
   it("stays silent on a zero tally", () => {
     reportComponentIndexKeyProjections(scope(), 0);
 
-    // Emitting on zero would measure traffic rather than the trade-off.
     expect(projectionWarns()).toEqual([]);
     expect(projectionEmissions()).toEqual([]);
   });
@@ -157,8 +136,6 @@ describe("reportComponentIndexKeyProjections emission bound", () => {
         throw new Error("throttle exploded");
       });
 
-    // The keys are already projected and already committed by the time this
-    // runs, so a reporting failure must not change either.
     expect(() => reportComponentIndexKeyProjections(scope(), 3)).not.toThrow();
     expect(projectionEmissions()).toEqual([]);
     recordSpy.mockRestore();

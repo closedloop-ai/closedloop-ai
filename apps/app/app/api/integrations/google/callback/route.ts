@@ -12,13 +12,6 @@ import {
   getGoogleCallbackUrl,
 } from "../google-utils";
 
-/**
- * GET /api/integrations/google/callback
- *
- * Handles the OAuth callback from Google.
- * Validates state, then sends code + PKCE verifier to API for token exchange.
- * Token exchange happens in the API to keep client_secret there.
- */
 export async function GET(request: NextRequest): Promise<NextResponse> {
   try {
     const { userId, orgId, getToken } = await auth();
@@ -32,7 +25,6 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 
     const { searchParams } = new URL(request.url);
 
-    // Check for OAuth errors from Google
     const error = searchParams.get("error");
     if (error) {
       const errorDescription = searchParams.get("error_description");
@@ -45,7 +37,6 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       );
     }
 
-    // Get code and state from URL
     const code = searchParams.get("code");
     const state = searchParams.get("state");
 
@@ -56,7 +47,6 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       );
     }
 
-    // Verify state (CSRF protection)
     const cookieStore = await cookies();
     const storedState = cookieStore.get(GOOGLE_STATE_COOKIE)?.value;
     const codeVerifier = cookieStore.get(GOOGLE_VERIFIER_COOKIE)?.value;
@@ -68,18 +58,15 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       );
     }
 
-    // Timing-safe comparison (pad to equal length to avoid timing leak on length check)
     const storedStateBuffer = Buffer.from(storedState, "utf8");
     const stateBuffer = Buffer.from(state, "utf8");
     const maxLength = Math.max(storedStateBuffer.length, stateBuffer.length);
 
-    // Pad buffers to equal length for constant-time comparison
     const paddedStored = Buffer.alloc(maxLength);
     const paddedState = Buffer.alloc(maxLength);
     storedStateBuffer.copy(paddedStored);
     stateBuffer.copy(paddedState);
 
-    // Check both length match AND content matches (constant-time)
     const lengthsMatch = storedStateBuffer.length === stateBuffer.length;
     const contentsMatch = timingSafeEqual(paddedStored, paddedState);
 
@@ -97,10 +84,6 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       );
     }
 
-    // Send code + verifier + redirectUri to API for token exchange.
-    // Token exchange happens in API to keep client_secret there.
-    // We send the redirectUri so the API uses the exact same value that was
-    // sent to Google during authorization (avoids mismatch between app/API builds).
     const redirectUri = getGoogleCallbackUrl();
     const clerkToken = await getToken();
     const apiResponse = await fetch(
@@ -121,7 +104,6 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 
     if (!apiResponse.ok) {
       const errorBody = await apiResponse.text();
-      // Redact sensitive data from error logs - only log status and truncated message
       log.error("[google/callback] Failed to connect Google", {
         status: apiResponse.status,
         error:
@@ -139,7 +121,6 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       orgId,
     });
 
-    // Clear cookies and redirect using response object pattern (Next.js App Router best practice)
     const response = NextResponse.redirect(
       `${env.NEXT_PUBLIC_APP_URL}/settings?tab=integrations&google=success`
     );

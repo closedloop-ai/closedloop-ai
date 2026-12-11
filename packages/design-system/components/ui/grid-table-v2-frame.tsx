@@ -19,9 +19,9 @@ type GridTableV2FrameProps = {
   isTreeGrid: boolean;
   showCards: boolean;
   staticTableSemantics: boolean;
+  trailingContent?: ReactNode;
 };
 
-/** Own the grid landmark and optional measured card-fallback frame. */
 export function GridTableV2Frame({
   ariaColumnCount,
   ariaRowCount,
@@ -35,6 +35,7 @@ export function GridTableV2Frame({
   isTreeGrid,
   showCards,
   staticTableSemantics,
+  trailingContent,
 }: Readonly<GridTableV2FrameProps>) {
   let tableRole: "table" | typeof GRID_TREE_NAV_TABLE_ROLE | typeof GRID_NAV_TABLE_ROLE = GRID_NAV_TABLE_ROLE;
   if (staticTableSemantics) {
@@ -57,13 +58,28 @@ export function GridTableV2Frame({
   );
 
   if (!hasMeasuredContainer) {
-    return grid;
+    return (
+      <>
+        {grid}
+        {trailingContent ? (
+          <div className="w-full">{trailingContent}</div>
+        ) : null}
+      </>
+    );
   }
   return (
     <div className="w-full" ref={containerRef}>
-      {showCards ? cardList : (
+      {showCards ? (
+        <>
+          {cardList}
+          {trailingContent}
+        </>
+      ) : (
         <div className={isNarrowList ? "w-full min-w-0" : "min-w-fit"}>
           {grid}
+          {trailingContent ? (
+            <div className="w-full">{trailingContent}</div>
+          ) : null}
         </div>
       )}
     </div>

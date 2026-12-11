@@ -4,13 +4,13 @@ import { clerkClient } from "@repo/auth/server";
 import { after } from "next/server";
 import { resolveApiOrigin } from "./api-origin";
 import type { DesktopAuthorizeRun } from "./desktop-authorize-run";
+import { desktopRunCreatedAccount } from "./desktop-run-created-account";
 
 type ReportSession = {
   userId: string | null;
   getToken: () => Promise<string | null>;
 };
 
-/** ISS-11127: only the validated cookie supplies the challenge; never mutate it. */
 export function scheduleDesktopSignInAnalyticsReport(
   run: DesktopAuthorizeRun | null,
   resolveSession: () => Promise<ReportSession>
@@ -19,8 +19,6 @@ export function scheduleDesktopSignInAnalyticsReport(
     return;
   }
   try {
-    // Capture request-scoped auth before after() leaves the render context.
-    // The promise is deliberately not awaited on the redirect path.
     const sessionPromise = resolveSession()
       .then(async (session) => ({
         userId: session.userId,
@@ -57,22 +55,7 @@ export function scheduleDesktopSignInAnalyticsReport(
             signal: AbortSignal.timeout(10_000),
           }
         );
-      } catch {
-        /* ISS-11127: lookup failure cannot affect the auth response or leak values. */
-      }
+      } catch {}
     });
-  } catch {
-    /* ISS-11127: scheduling is also best effort. */
-  }
-}
-
-export function desktopRunCreatedAccount(
-  run: DesktopAuthorizeRun,
-  user: { id: string; createdAt: number } | null
-): boolean {
-  return (
-    user !== null &&
-    (run.userId === undefined || run.userId === user.id) &&
-    user.createdAt >= run.issuedAt
-  );
+  } catch {}
 }

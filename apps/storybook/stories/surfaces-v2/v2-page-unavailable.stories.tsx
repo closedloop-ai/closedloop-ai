@@ -5,14 +5,6 @@ import { pageTitleForNav } from "../../../desktop/src/renderer/navigation/nav-co
 import { NavId } from "../../../desktop/src/renderer/navigation/route-table";
 import { DesktopPage } from "./test/desktop-page";
 
-// ISS-11361 Target sidebar, entry 62 of 62: Page Unavailable (System state).
-// Desktop only: the desktop shell answers a deep link to a Labs destination
-// whose gate is closed with `LabsPageUnavailable`
-// (`apps/desktop/src/renderer/components/labs-gate-surfaces.tsx`) inside its
-// own frame, keeping the destination in the breadcrumb. The destination here
-// is Agents, whose `agentsNav` flag is off by default, so the sidebar omits it
-// while `#/agents` lands on this panel.
-
 const meta = {
   title: "Surfaces/System States/Page Unavailable",
   tags: ["stable"],

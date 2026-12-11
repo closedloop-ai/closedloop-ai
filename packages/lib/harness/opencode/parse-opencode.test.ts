@@ -12,7 +12,6 @@ import {
 } from "./opencode-materialized-record";
 import { parseOpenCodeTranscript } from "./parse-opencode";
 
-/** Assemble a materialized JSONL body from records (mirrors the materializer). */
 function jsonl(records: unknown[]): string[] {
   return records.map((record) =>
     serializeOpencodeMaterializedRecord(record as never)
@@ -124,12 +123,10 @@ describe("parseOpenCodeTranscript", () => {
 
   it("skips malformed and forward-incompatible lines (cross-repo skew tolerance)", async () => {
     const lines = [
-      "", // blank
+      "",
       "not json at all",
-      // Unknown record kind a newer writer might emit — must be skipped, not throw.
       JSON.stringify({ t: "futureKind", data: 1 }),
       ...jsonl([SESSION_HEADER]),
-      // Valid-JSON but member-schema-invalid message (missing role) — skipped.
       JSON.stringify({ t: "message", timestamp: "2026-01-01T00:00:00.000Z" }),
       ...jsonl([
         buildOpencodeMessageRecord({
@@ -143,7 +140,6 @@ describe("parseOpenCodeTranscript", () => {
       sessionId: "opencode-abc",
     });
     expect(session).not.toBeNull();
-    // The malformed message is dropped; the well-formed one survives.
     expect(session?.messages).toHaveLength(1);
     expect(session?.messages[0]?.text).toBe("kept");
   });
@@ -210,7 +206,6 @@ describe("parseOpenCodeTranscript", () => {
       buildOpencodeToolUseRecord({
         name: "Write",
         timestamp: "2026-01-01T00:00:02.000Z",
-        // input omitted (undefined) → should not appear in push
         output: "ok",
         isError: true,
         diffDelta: { add: 3, del: 1 },
@@ -227,13 +222,6 @@ describe("parseOpenCodeTranscript", () => {
     expect(tu?.diffDelta).toEqual({ add: 3, del: 1 });
   });
 
-  /**
-   * ISS-10736 (whitlockk review of #7816). The collector counts the FULL result
-   * before capping `output` at 4 KiB; the count then has to survive the
-   * materialized projection, because nothing downstream can recompute it from a
-   * capped prefix. Without the pass-through here every OpenCode `tool`/`mcp` row
-   * stays NULL after the DATA_REVISION 103 rebuild.
-   */
   it("carries outputFootprintTokens across the materialized projection", async () => {
     const session = await parseOpenCodeTranscript(
       jsonl([

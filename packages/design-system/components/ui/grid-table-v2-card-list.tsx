@@ -8,6 +8,7 @@ import {
   resolveGroupCount,
 } from "@closedloop-ai/design-system/lib/grid-table-v2-rows";
 import type { GridRenderRow } from "@closedloop-ai/design-system/lib/grid-table-v2-tree";
+import { SESSION_REPLAY_BLOCK_PROPS } from "@closedloop-ai/design-system/lib/vocabulary/session-replay-block";
 import type {
   GridTableV2Column,
   GridTableV2Group,
@@ -27,20 +28,22 @@ import {
 } from "react";
 import { CHIP_FOCUS_RING_CLASS } from "./chip";
 import { GridTableV2TreeLead } from "./grid-table-v2-tree-lead";
+import { ReplayBlockedGroup } from "./replay-blocked-group";
+import type { RowContextMenu } from "./row-context-menu";
 
-/**
- * `GridTableV2`'s narrow-surface layout: a stacked card list instead of a
- * horizontally-scrolling grid (FEA-3865).
- *
- * Extracted from `grid-table-v2.tsx` (ISS-8930) because it is the one branch of
- * that file that is not a grid at all — it paints no `row`, no `gridcell` and
- * no roving tab stop, so none of the keyboard model the rest of the component
- * exists to carry applies here. Keeping it in place made every addition to the
- * grid's keyboard model read as if it might apply to the cards too.
- *
- * Exactly one layout renders, never both, so this mounts only when the grid
- * does not.
- */
+
+
+
+
+
+
+
+
+
+
+
+
+
 export function GridTableV2CardList<T>({
   afterGroupNodes,
   afterRowsNode,
@@ -56,15 +59,15 @@ export function GridTableV2CardList<T>({
 }: {
   afterGroupNodes: Map<string, ReactNode>;
   afterRowsNode: ReactNode;
-  /**
-   * Starts this pass's own cycle guard — never shared with the grid's, and
-   * never handed in already started (ISS-10335). A walk's guard is spent once
-   * every id it has seen is in the set, and React may invoke this body more
-   * than once for a single commit (StrictMode, a re-render reusing the prop),
-   * so an already-started walk in a prop paints empty bands under headers that
-   * still count their items. Taking the factory makes the walk begin where it
-   * is consumed, which is the only place that can be once per render.
-   */
+
+
+
+
+
+
+
+
+
   beginSiblingWalk: () => (items: readonly T[]) => GridRenderRow<T>[];
   collapsedGroups: ReadonlySet<string>;
   groupDropHandlers: (
@@ -81,7 +84,7 @@ export function GridTableV2CardList<T>({
   const expandSiblings = beginSiblingWalk();
   if (!groups) {
     return (
-      <div className="flex flex-col gap-3 p-3">
+      <div className="flex flex-col gap-3 p-3" {...SESSION_REPLAY_BLOCK_PROPS}>
         {ungroupedRows.map(renderCardItem)}
         {afterRowsNode}
       </div>
@@ -92,7 +95,15 @@ export function GridTableV2CardList<T>({
       {groups.map((group) => {
         const isOpen = !collapsedGroups.has(group.key);
         return (
-          <div className="flex flex-col gap-3" key={group.key}>
+          <div
+            className="flex flex-col gap-3"
+            data-grid-cell-id={
+              group.subgroups === undefined
+                ? JSON.stringify([group.key, null])
+                : undefined
+            }
+            key={group.key}
+          >
             <GroupSectionHeader
               count={resolveGroupCount(group, showGroupCounts)}
               icon={group.icon ?? groupIcon}
@@ -117,17 +128,24 @@ export function GridTableV2CardList<T>({
                       subgroupKey={subgroupKey}
                       toggleGroup={toggleGroup}
                     >
-                      {subgroupOpen
-                        ? expandSiblings(subgroup.items).map(renderCardItem)
-                        : null}
+                      {subgroupOpen ? (
+                        <ReplayBlockedGroup className="flex flex-col gap-3">
+                          {expandSiblings(subgroup.items).map(renderCardItem)}
+                          {afterGroupNodes.get(subgroupKey)}
+                        </ReplayBlockedGroup>
+                      ) : null}
                     </CardSubgroup>
                   );
                 })
               : null}
-            {isOpen && !group.subgroups
-              ? expandSiblings(group.items).map(renderCardItem)
-              : null}
-            {isOpen ? afterGroupNodes.get(group.key) : null}
+            {isOpen ? (
+              <ReplayBlockedGroup className="flex flex-col gap-3">
+                {group.subgroups
+                  ? null
+                  : expandSiblings(group.items).map(renderCardItem)}
+                {afterGroupNodes.get(group.key)}
+              </ReplayBlockedGroup>
+            ) : null}
           </div>
         );
       })}
@@ -135,13 +153,13 @@ export function GridTableV2CardList<T>({
   );
 }
 
-/**
- * One card, plus whatever the grid's after-item slot painted for its row.
- *
- * Lives here rather than in `grid-table-v2.tsx` because a card is this
- * layout's unit, not the grid's: it paints no row, no cell and no roving tab
- * stop, so none of the component's keyboard model reaches it.
- */
+
+
+
+
+
+
+
 export function GridTableV2CardItem<T>({
   afterNode,
   collapseLabel,
@@ -150,6 +168,7 @@ export function GridTableV2CardItem<T>({
   onToggleExpanded,
   render,
   row: { item, rowId, tree },
+  rowContextMenu,
   selection,
 }: {
   afterNode: ReactNode;
@@ -159,7 +178,8 @@ export function GridTableV2CardItem<T>({
   onToggleExpanded: (rowId: string, expanded: boolean) => void;
   render?: (item: T, columns: readonly GridTableV2Column[]) => ReactNode;
   row: GridRenderRow<T>;
-  /** Supplied only when this card can resolve gestures into a selection. */
+  rowContextMenu?: RowContextMenu<T>;
+
   selection?: GridTableV2CardSelection;
 }) {
   const content = render?.(item, columns);
@@ -187,15 +207,23 @@ export function GridTableV2CardItem<T>({
         }
         touch.onClick(event, selection);
       }}
-      onContextMenu={touch.onContextMenu}
+      onContextMenu={(event) => {
+        touch.onContextMenu(event);
+        rowContextMenu?.onRowContextMenu(item, event);
+      }}
       onKeyDown={(event) => {
         if (shouldSelectGridCardFromKey(event)) {
           event.preventDefault();
           selection.onKeyboardSelect(event);
+          return;
         }
+        rowContextMenu?.onRowKeyDown(item, event);
       }}
       onPointerCancel={touch.endPress}
-      onPointerDown={(event) => touch.onPointerDown(event, selection)}
+      onPointerDown={(event) => {
+        rowContextMenu?.onRowPointerDown(event);
+        touch.onPointerDown(event, selection);
+      }}
       onPointerMove={touch.onPointerMove}
       onPointerUp={touch.endPress}
       role="group"
@@ -204,7 +232,11 @@ export function GridTableV2CardItem<T>({
       {content}
     </div>
   ) : (
-    <div className="group/row" data-grid-card-id={rowId}>
+    <div
+      className="group/row"
+      data-grid-card-id={rowId}
+      {...rowContextMenu?.rowProps(item)}
+    >
       {content}
     </div>
   );
@@ -213,18 +245,18 @@ export function GridTableV2CardItem<T>({
       {tree === null ? (
         card
       ) : (
-        // The narrow layout carries the SAME disclosure rather than a read-only
-        // projection of it: a card list that painted only the roots would put a
-        // row's children out of reach on a phone, and one that painted every
-        // descendant regardless of state would show rows the user had closed.
-        // Reusing the control keeps both layouts telling the same story about
-        // what is open.
+
+
+
+
+
+
         <GridTableV2TreeLead
           className="items-start"
           collapseLabel={collapseLabel}
-          // The card list paints no `row`, so unlike the grid there is nothing
-          // above this control to carry the state — without this the
-          // open/closed fact would reach assistive tech nowhere at all.
+
+
+
           declaresExpandedState
           expandLabel={expandLabel}
           onToggle={(expanded) => onToggleExpanded(rowId, expanded)}
@@ -238,14 +270,14 @@ export function GridTableV2CardItem<T>({
   );
 }
 
-/**
- * A subgroup band, over cards its caller already built.
- *
- * It takes the painted nodes rather than the walk that produces them
- * (ISS-10335): a walk is single-use, and a prop crosses a render boundary that
- * React may cross more than once per commit, so the band that received one
- * painted empty on every invocation after the first.
- */
+
+
+
+
+
+
+
+
 function CardSubgroup<T>({
   children,
   group,
@@ -273,6 +305,7 @@ function CardSubgroup<T>({
   return (
     <div
       className="ml-3 flex flex-col gap-3 border-l pl-3"
+      data-grid-cell-id={JSON.stringify([group.key, subgroup.key])}
       {...groupDropHandlers(group, subgroup)}
     >
       <GroupSectionHeader
@@ -289,7 +322,7 @@ function CardSubgroup<T>({
   );
 }
 
-/** The card owns its keys; links, editors and disclosures own their bubbled keys. */
+
 export function shouldSelectGridCardFromKey(event: {
   currentTarget: EventTarget | null;
   key: string;
@@ -301,7 +334,7 @@ export function shouldSelectGridCardFromKey(event: {
   );
 }
 
-/** Builds card nodes against the grid's painted order, including grouping/tree state. */
+
 export function createGridTableV2CardRenderer<T>({
   analyticsLabel,
   afterNodes,
@@ -316,6 +349,7 @@ export function createGridTableV2CardRenderer<T>({
   onToggleExpanded,
   render,
   renderedItems,
+  rowContextMenu,
 }: {
   analyticsLabel?: string;
   afterNodes: ReadonlyMap<string, ReactNode>;
@@ -330,6 +364,7 @@ export function createGridTableV2CardRenderer<T>({
   onToggleExpanded: (rowId: string, expanded: boolean) => void;
   render?: GridTableV2Props<T>["cardRender"];
   renderedItems: readonly T[];
+  rowContextMenu?: RowContextMenu<T>;
 }): (row: GridRenderRow<T>) => ReactNode {
   return (row) => {
     let selection: GridTableV2CardSelection | undefined;
@@ -362,24 +397,25 @@ export function createGridTableV2CardRenderer<T>({
         onToggleExpanded={onToggleExpanded}
         render={render}
         row={row}
+        rowContextMenu={rowContextMenu}
         selection={selection}
       />
     );
   };
 }
 
-/** Label and gestures are atomic so an opt-in cannot create a dead tab stop. */
+
 export type GridTableV2CardSelection = {
   analyticsLabel?: string;
   label: string;
   onKeyboardSelect: (event: KeyboardEvent<HTMLDivElement>) => void;
   onPointerSelect: (event: MouseEvent<HTMLDivElement>) => void;
-  /** Adds or removes this card alone; what a touch tap and a long-press do. */
+
   onTouchToggle?: () => void;
   selected: boolean;
 };
 
-/** The existing explicit modes override only the measured auto-mode boundary. */
+
 export function isGridTableV2CardMode(
   mode: GridTableV2Mode,
   containerWidth: number
@@ -391,18 +427,18 @@ export function isGridTableV2CardMode(
 }
 
 const TOUCH_POINTER_TYPE = "touch";
-/** How long a touch must stay down to count as a long-press. */
+
 const LONG_PRESS_MS = 500;
-/** Travel beyond this is a scroll, not a press. */
+
 const LONG_PRESS_MOVE_TOLERANCE_PX = 10;
 
-/**
- * Touch tap and long-press toggle a card: Material Design selection
- * (https://m1.material.io/patterns/selection.html), Gmail Help
- * (https://support.google.com/mail/answer/7401?hl=en&co=GENIE.Platform%3DAndroid).
- */
+
+
+
+
+
 function useCardTouchSelection(selection?: GridTableV2CardSelection) {
-  // Safari's `click` carries no `pointerType`, so the press records it.
+
   const pressPointerType = useRef<string | null>(null);
   const press = useRef<{
     timer: ReturnType<typeof setTimeout>;
@@ -472,8 +508,8 @@ function useCardTouchSelection(selection?: GridTableV2CardSelection) {
         longPressFired.current = false;
         return;
       }
-      // The press decides: iOS Safari reports a tap's `click` as a "mouse"
-      // PointerEvent, while its `pointerdown` says "touch".
+
+
       const pointerType =
         pressPointerType.current ??
         ("pointerType" in event.nativeEvent &&

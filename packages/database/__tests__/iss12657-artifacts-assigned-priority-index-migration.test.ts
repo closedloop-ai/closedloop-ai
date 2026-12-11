@@ -8,26 +8,10 @@ import {
   TRANSACTION_WRAP_TRIGGER_G,
 } from "./test-helpers/migration-index-ddl";
 
-/**
- * ISS-12657 — the partial index the My Tasks anchor scan reads when a PRIORITY
- * facet is active (`resolveTreeAnchors` → `anchorPrioritySql`). An index changes
- * plan choice, never results, so neither the facet suite nor the heavy-migration
- * preview goes red when this DDL is wrong: both stay green on a reordered key
- * list or a dropped `WHERE`.
- *
- * Reads declarative migration.sql DDL only — not implementation source.
- */
 const MIGRATION = "20261021020100_iss12657_artifacts_assigned_priority_index";
 
-/** A pin: also the `map:` in `schema.prisma`. */
 const INDEX = "artifacts_org_assignee_priority_created_id_idx";
 
-/**
- * `priority` is the bare enum column, NOT an expression. `(priority::text)`
- * cannot be indexed at all — the enum-to-text cast is STABLE, because enum
- * labels are renameable — which is why `anchorPrioritySql` had to stop casting
- * the column before this index could be reached.
- */
 const ORDERED_KEYS = [
   "organization_id",
   "assignee_id",
@@ -36,11 +20,6 @@ const ORDERED_KEYS = [
   "id DESC",
 ];
 
-/**
- * Postgres's normalized form, which is also the `raw(...)` in schema.prisma.
- * The anchor SQL inlines the same `'SESSION'::"ArtifactType"` literal so the
- * planner can prove it; a bound parameter would not.
- */
 const PREDICATE = `(type <> 'SESSION'::"ArtifactType")`;
 
 describe(`${MIGRATION} migration DDL`, () => {
@@ -66,9 +45,7 @@ describe(`${MIGRATION} migration DDL`, () => {
   it("builds concurrently, and without IF NOT EXISTS", () => {
     const index = indexNamed(MIGRATION, INDEX);
 
-    // artifacts takes every session ingest write; a plain build blocks them.
     expect(index.concurrently).toBe(true);
-    // A retry over an INVALID remnant of a cancelled build must fail closed.
     expect(index.ifNotExists).toBe(false);
   });
 

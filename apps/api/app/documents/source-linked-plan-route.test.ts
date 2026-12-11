@@ -10,6 +10,7 @@ import {
   SourceLinkedPlanOutcome,
   SourceLinkedPlanPolicy,
 } from "@repo/api/src/types/document";
+import { NotificationActorKind } from "@repo/api/src/types/notification";
 import { Result } from "@repo/api/src/types/result";
 import type { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -23,24 +24,23 @@ import {
 let mockAuthContext: AuthContext;
 const mockCreate = vi.hoisted(() => vi.fn());
 const mockCreateWithInlineImages = vi.hoisted(() => vi.fn());
-const mockFindAllWithCustomFields = vi.hoisted(() => vi.fn());
 const mockFindPageWithCustomFields = vi.hoisted(() => vi.fn());
 const mockFindArrayWithContinuation = vi.hoisted(() => vi.fn());
 const mockSourceLinkedPlanCreateOrReuse = vi.hoisted(() => vi.fn());
+const mockCaptureCommittedArtifactCreate = vi.hoisted(() => vi.fn());
+
+vi.mock("./create-document-analytics", () => ({
+  captureCommittedArtifactCreate: mockCaptureCommittedArtifactCreate,
+}));
 
 vi.mock("@/lib/artifact-activity-capture", () => ({
   captureArtifactCreation: vi.fn(),
-}));
-
-vi.mock("@/app/documents/attachment-upload-feature", () => ({
-  isMcpAttachmentUploadEnabled: vi.fn(),
 }));
 
 vi.mock("@/app/documents/document-service", () => ({
   documentService: {
     create: mockCreate,
     createWithInlineImages: mockCreateWithInlineImages,
-    findAllWithCustomFields: mockFindAllWithCustomFields,
   },
 }));
 
@@ -100,7 +100,6 @@ import {
 import { POST } from "./route";
 import { sourceLinkedPlanService } from "./source-linked-plan-service";
 
-/** Stands in for the plan create's transaction client. */
 const PLAN_CREATE_TX = { __brand: "plan-create-tx" };
 
 describe("POST /documents source-linked plan policy", () => {
@@ -184,19 +183,22 @@ describe("POST /documents source-linked plan policy", () => {
         type: DocumentType.ImplementationPlan,
       }),
       expect.any(Function),
-      undefined
+      undefined,
+      NotificationActorKind.User
     );
     expect(documentService.create).not.toHaveBeenCalled();
     expect(documentService.createWithInlineImages).not.toHaveBeenCalled();
-    // ISS-10993: the route no longer records the receipt itself — it hands the
-    // service a callback the service runs on the create's OWN transaction. The
-    // mock above invokes it, so this still pins the route's wiring.
     expect(captureArtifactCreation).toHaveBeenCalledWith(
       expect.objectContaining({
         artifactId: "plan-1",
         organizationId: mockAuthContext.user.organizationId,
         tx: PLAN_CREATE_TX,
       })
+    );
+    expect(mockCaptureCommittedArtifactCreate).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ id: "plan-1" }),
+      mockAuthContext.user.id,
+      mockAuthContext.authMethod
     );
   });
 
@@ -246,6 +248,7 @@ describe("POST /documents source-linked plan policy", () => {
       success: true,
     });
     expect(captureArtifactCreation).not.toHaveBeenCalled();
+    expect(mockCaptureCommittedArtifactCreate).not.toHaveBeenCalled();
   });
 
   it("returns an ambiguity receipt when opt-in finds multiple linked plans", async () => {

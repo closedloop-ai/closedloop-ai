@@ -1,14 +1,3 @@
-/**
- * ISS-7235 — `GET /artifacts/[id]/related-sessions`.
- *
- * Org-scoping is driven through a fake that applies Prisma's own semantics: an
- * absent `where` key constrains nothing. So deleting `organizationId` from the
- * artifact lookup makes the other org's artifact resolve and the isolation case
- * turns red, which is the only thing that makes it coverage rather than
- * decoration. Every negative is paired with the positive sibling from the SAME
- * fake, because a lookup that resolved nothing at all would satisfy the
- * isolation assertion while breaking the feature.
- */
 import { ArtifactType } from "@repo/api/src/types/artifact";
 import {
   RELATED_SESSIONS_DISPLAY_CAP,
@@ -68,7 +57,6 @@ vi.mock("@/app/agent-sessions/service", () => ({
 import { GET } from "../[id]/related-sessions/route";
 import { POST } from "../related-sessions/route";
 
-/** Every artifact the fake database knows about, across both orgs. */
 const ARTIFACTS = [
   {
     id: DOC_IN_ORG_A,
@@ -140,8 +128,6 @@ beforeEach(() => {
     artifact: {
       findUnique: ({ where }: { where: ArtifactWhere }) =>
         Promise.resolve(findArtifact(where)),
-      // The identifier resolver's two branches both land here — `{ id, org }`
-      // for a UUID, `{ slug: { in }, org, type }` for a slug.
       findFirst: ({ where }: { where: ArtifactWhere }) =>
         Promise.resolve(findArtifact(where)),
       findMany: ({ where }: { where: ArtifactWhere }) =>
@@ -172,8 +158,6 @@ describe("GET /artifacts/[id]/related-sessions org scoping", () => {
     const response = await call(DOC_IN_ORG_B);
 
     expect(response.status).toBe(404);
-    // The provenance read must never run for a subject the caller cannot see:
-    // a 404 assembled AFTER reading another org's edges is still a disclosure.
     expect(mocks.listRelatedSessions).not.toHaveBeenCalled();
   });
 
@@ -186,30 +170,16 @@ describe("GET /artifacts/[id]/related-sessions org scoping", () => {
   });
 });
 
-/**
- * The path segment is untrusted (whitlockk review). `Artifact.id` is `@db.Uuid`, so
- * an unvalidated segment reaches the driver and raises P2023 — which the route's
- * catch reported as a 500, turning a caller's typo into a server fault.
- *
- * The STATUS CODE is the assertion, not "an error happened": a 500 and a 400 are
- * both errors, and only the code says whose fault the route thinks it was.
- */
 describe("GET /artifacts/[id]/related-sessions untrusted identifier", () => {
   it("answers a malformed id as a caller error, before any query runs", async () => {
     const response = await call(MALFORMED_ID);
 
     expect(response.status).toBe(400);
-    // Not merely "not 500" — pin the boundary that produced it. Validation that
-    // happens before the first query is what keeps a malformed segment away
-    // from the UUID column entirely.
     expect(mocks.withDb).not.toHaveBeenCalled();
     expect(mocks.listRelatedSessions).not.toHaveBeenCalled();
   });
 
   it("answers an unknown but well-formed identifier as a miss, not a fault", async () => {
-    // 14 chars, so it clears the legacy-nanoid slug shape and validation alone
-    // would NOT have stopped it. It is the resolver that keeps it off the UUID
-    // column — which is why validating without resolving is still a 500.
     const response = await call(UNKNOWN_NANOID_SLUG);
 
     expect(response.status).toBe(404);
@@ -369,14 +339,8 @@ describe("POST /artifacts/related-sessions batch read", () => {
   });
 });
 
-/** Not a UUID, not a typed slug, not 14 chars — rejected by shape alone. */
 const MALFORMED_ID = "not-a-uuid";
 
-/**
- * Exactly 14 characters, so it PASSES the legacy-nanoid slug shape and reaches
- * the resolver. It exists to prove the fix is the resolver as well as the
- * validator: shape-checking alone would have handed this to the UUID column.
- */
 const UNKNOWN_NANOID_SLUG = "abcdefghijklmn";
 
 const UUID_COLUMN_SHAPE =
@@ -391,14 +355,6 @@ type ArtifactWhere = {
 
 type ArtifactRow = (typeof ARTIFACTS)[number];
 
-/**
- * Prisma's own semantics for a `@db.Uuid` column: a malformed value is rejected
- * at the driver (P2023), it is NOT a quiet miss.
- *
- * Modelling that is what gives the regressions above the power to fail. A fake
- * that returned null for a malformed id would let the unvalidated route answer
- * a tidy 404 and the 500 this suite exists to pin would be invisible here.
- */
 function readUuidColumn(value: string): string {
   if (!UUID_COLUMN_SHAPE.test(value)) {
     throw new Error(
@@ -408,7 +364,6 @@ function readUuidColumn(value: string): string {
   return value;
 }
 
-/** Prisma semantics: an absent `where` key constrains nothing. */
 function matchesArtifact(artifact: ArtifactRow, where: ArtifactWhere): boolean {
   if (typeof where.id === "string" && artifact.id !== where.id) {
     return false;

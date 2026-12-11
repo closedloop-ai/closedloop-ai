@@ -1,18 +1,3 @@
-/**
- * ISS-8881: `upsertSessionsBatch` must report the session counters it could not
- * store ONCE PER REQUEST, never once per session.
- *
- * The drops themselves are proved in
- * `persist-session-children-int4-bounds.test.ts`. What this file owns is the
- * amplification bound `apps/api/AGENTS.md` ("Emission and Abuse Control")
- * requires, and the fact that BOTH sources — the `SessionDetail` trace counters
- * and the usage-rollup counters, collected at two different points of the same
- * transaction — fold into that one emission.
- *
- * A sibling file rather than another block in `upsert-sessions-batch.test.ts`,
- * which is at the 1,000-line ceiling, for the same reason
- * `upsert-sessions-batch-usage-drops.test.ts` is.
- */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -29,6 +14,9 @@ const mocks = vi.hoisted(() => ({
   stampIngestWatermarkAfterFailedBatch: vi.fn(),
 }));
 
+vi.mock("./attribution/project-committed-allocations", () => ({
+  projectCommittedAllocations: vi.fn(),
+}));
 vi.mock("@repo/database", () => ({ withDb: mocks.withDb }));
 vi.mock("@repo/observability/log", () => ({
   log: { error: mocks.logError, warn: mocks.logWarn },
@@ -46,11 +34,6 @@ vi.mock("./ingest-sync-stamp", () => ({
   stampIngestSyncWatermark: mocks.stampIngestSyncWatermark,
   stampIngestWatermarkAfterFailedBatch:
     mocks.stampIngestWatermarkAfterFailedBatch,
-}));
-vi.mock("./project-resolution", () => ({
-  resolveProjectResolution: vi.fn().mockResolvedValue({
-    artifactProjectById: new Map(),
-  }),
 }));
 vi.mock("./artifact-links/slug-links", () => ({
   resolveArtifactSlugMap: vi.fn().mockResolvedValue(new Map()),
@@ -86,7 +69,6 @@ function buildPayload(sessionCount: number) {
   };
 }
 
-/** Every slice reports the same unstorable counter fields. */
 function unstorablePerSlice(fields: readonly string[]) {
   mocks.upsertSessionSlice.mockImplementation(() => ({
     persisted: true,
@@ -119,7 +101,9 @@ beforeEach(() => {
       },
     })
   );
-  mocks.withDb.tx.mockImplementation((fn: (tx: unknown) => unknown) => fn({}));
+  mocks.withDb.tx.mockImplementation((fn: (tx: unknown) => unknown) =>
+    fn({ $executeRaw: async () => 0 })
+  );
   mocks.recordObservedRepositories.mockResolvedValue(undefined);
 });
 
@@ -129,10 +113,6 @@ describe("upsertSessionsBatch — unstorable counters are reported once (ISS-888
 
     await upsertSessionsBatch(CONTEXT, buildPayload(4) as never);
 
-    // Four sessions x two fields. The bound this test exists for is the ARITY,
-    // not the count: eight per-slice emissions would satisfy any assertion on
-    // the total alone, and the drop is deterministic so the desktop re-sends it
-    // on every retry.
     expect(counterEmissions()).toEqual([
       {
         metric: SessionSyncMetric.UnstorableCounterDropped,
@@ -145,10 +125,6 @@ describe("upsertSessionsBatch — unstorable counters are reported once (ISS-888
   });
 
   it("folds BOTH sources into that single emission", async () => {
-    // `turns` is collected by `toTraceDetailPatch` before the sessionDetail
-    // upsert; `eventCount` is collected by `persistSessionAnalytics` after it,
-    // through a different return path. The whole point of the shared tally is
-    // that they still produce ONE emission naming both.
     unstorablePerSlice(["turns", "steeringEpisodes", "eventCount"]);
 
     await upsertSessionsBatch(CONTEXT, buildPayload(1) as never);
@@ -177,8 +153,6 @@ describe("upsertSessionsBatch — unstorable counters are reported once (ISS-888
   });
 
   it("dedupes the field names without understating the count", async () => {
-    // The field key space is CLOSED, so the names need no cap — but they are a
-    // SET, and the count must not follow it down.
     unstorablePerSlice(["turns"]);
 
     await upsertSessionsBatch(CONTEXT, buildPayload(5) as never);
@@ -188,8 +162,6 @@ describe("upsertSessionsBatch — unstorable counters are reported once (ISS-888
   });
 
   it("caps the session ids it logs without understating the count", async () => {
-    // `externalSessionId` is caller-driven, unlike the field names, so the
-    // sampled list is what stops an authenticated caller from driving log size.
     const overCap = MAX_DROPPED_USAGE_KEYS_PER_SYNC_REQUEST + 5;
     unstorablePerSlice(["turns"]);
 
@@ -211,9 +183,6 @@ describe("upsertSessionsBatch — unstorable counters are reported once (ISS-888
   });
 
   it("still reports what a partially-failed batch already dropped", async () => {
-    // The report sits in the `finally` for the same reason its neighbours do:
-    // the slices that committed dropped those fields, and a report keyed on a
-    // clean batch would go quiet on exactly the payloads worth seeing.
     mocks.upsertSessionSlice.mockImplementation(
       (_tx: unknown, input: { session: { externalSessionId: string } }) => {
         if (input.session.externalSessionId === "ext-2") {
@@ -239,8 +208,6 @@ describe("upsertSessionsBatch — unstorable counters are reported once (ISS-888
   });
 
   it("treats an outcome that omits the field as nothing dropped", async () => {
-    // Optional like its neighbours, so partial fixtures and older outcome shapes
-    // read as "nothing dropped" rather than throwing in the fold.
     mocks.upsertSessionSlice.mockImplementation(() => ({
       persisted: true,
       observedRepositoryFullNames: [],
@@ -253,26 +220,12 @@ describe("upsertSessionsBatch — unstorable counters are reported once (ISS-888
   });
 });
 
-/**
- * ISS-8881 review follow-ups on the SHAPE of this one warn.
- *
- * Two separate defects, both about what a reader gets out of the record rather
- * than whether it fires: the field names have to say which of the two very
- * different losses happened (marisolashgrove), and the caller-controlled
- * identifiers sampled beside them have to be bounded in BYTES and not only in
- * count (davetho).
- */
 describe("the unstorable-counter warn is legible and bounded (ISS-8881)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
   it("keeps the whole-row withhold distinguishable from a single-field omission", async () => {
-    // ONE metric, two outcomes. `sessionDetail.turns` was omitted from a row
-    // that still wrote, leaving that nullable column at its previous value;
-    // `usageRollup.eventCount` withheld the ENTIRE rollup row — tokens, cost,
-    // runtimeMs and all five counters. A bare `eventCount` cannot tell an
-    // operator which of those they are looking at.
     unstorablePerSlice([
       `${UNSTORABLE_SESSION_DETAIL_FIELD_PREFIX}turns`,
       `${UNSTORABLE_ROLLUP_FIELD_PREFIX}eventCount`,
@@ -287,11 +240,6 @@ describe("the unstorable-counter warn is legible and bounded (ISS-8881)", () => 
   });
 
   it("bounds the BYTES of a sampled session id, not just how many it keeps", async () => {
-    // The cardinality cap counts entries and bounds no bytes.
-    // `externalSessionId` is `z.string().trim().min(1)` on the wire with no
-    // maximum, so twenty multi-MiB ids are twenty times a cap that never looked
-    // at size — written again on every retry, because the payload is
-    // deterministic and re-sent every sync.
     const huge = "s".repeat(MAX_SAMPLED_IDENTIFIER_BYTES * 4);
     unstorablePerSlice([`${UNSTORABLE_SESSION_DETAIL_FIELD_PREFIX}turns`]);
 
@@ -303,14 +251,10 @@ describe("the unstorable-counter warn is legible and bounded (ISS-8881)", () => 
     expect(Buffer.byteLength(logged, "utf-8")).toBeLessThanOrEqual(
       MAX_SAMPLED_IDENTIFIER_BYTES + "…[truncated]".length * 3
     );
-    // Marked, so a prefix is never handed to a reader as if it were the whole
-    // identifier.
     expect(logged.endsWith("…[truncated]")).toBe(true);
   });
 
   it("leaves an ordinary session id whole", async () => {
-    // The anti-over-truncation anchor: a bound that mangled every id would make
-    // the case above pass and the warn useless.
     unstorablePerSlice([`${UNSTORABLE_SESSION_DETAIL_FIELD_PREFIX}turns`]);
 
     await upsertSessionsBatch(CONTEXT, buildPayload(1) as never);
@@ -319,9 +263,6 @@ describe("the unstorable-counter warn is legible and bounded (ISS-8881)", () => 
   });
 
   it("bounds a sampled component key on the sibling report too", async () => {
-    // `boundSampledIdentifier` is shared, and `componentKey` is the same
-    // unbounded wire string. Bounding one sink and not the other would fork two
-    // reports this file's own PR argues are deliberately identical.
     const huge = `c${"k".repeat(MAX_SAMPLED_IDENTIFIER_BYTES * 4)}`;
     mocks.upsertSessionSlice.mockImplementation(() => ({
       persisted: true,

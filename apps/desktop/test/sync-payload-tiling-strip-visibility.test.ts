@@ -1,14 +1,3 @@
-/**
- * @file sync-payload-tiling-strip-visibility.test.ts
- * @description ISS-7265 — a sync payload that shipped WITHOUT its activity-segment
- * tiling must not be reportable as a complete one.
- *
- * The ISS-4578 bounded fallback strips the tiling to keep the rest of an
- * oversized session syncable. An absent `activitySegmentRows` is also what a
- * session with no tiling sends, so the degraded and the complete payload were
- * the same bytes and the same telemetry. These pin the three halves that make
- * the strip legible — the wire flag, the shaping value, and the count.
- */
 import assert from "node:assert/strict";
 import {
   SyncLane,
@@ -59,7 +48,6 @@ function buildSession(
   };
 }
 
-/** A tiling too large to ride the base under the cap, forcing the strip. */
 function buildOversizedTiling(): SyncedActivitySegmentRow[] {
   return Array.from({ length: 200 }, (_, index) => ({
     phase: "coding",
@@ -72,7 +60,6 @@ function buildOversizedTiling(): SyncedActivitySegmentRow[] {
   }));
 }
 
-/** The cap the strip scenario needs: fits the tiling-less base, not the tiling. */
 function capThatRejectsTheTiling(): number {
   return (
     estimateSessionPayloadBytes(buildSession({ activitySegmentRows: [] })) +
@@ -80,7 +67,6 @@ function capThatRejectsTheTiling(): number {
   );
 }
 
-/** Prepare with multi-part tiling support OFF — the only path that strips. */
 function prepareWithoutActivityChunking(
   session: SyncedAgentSession,
   maxBytes: number
@@ -90,11 +76,10 @@ function prepareWithoutActivityChunking(
     maxBytes,
     undefined,
     undefined,
-    /* activityChunkingSupported */ false
+    false
   );
 }
 
-/** The wire sessions a prepared result actually puts on the wire. */
 function shippedSessions(
   prepared: PreparedAgentSessionPayload
 ): SyncedAgentSession[] {
@@ -163,9 +148,6 @@ describe("ISS-7265: a stripped sync payload is distinguishable from a complete o
   });
 
   test("a complete payload keeps reporting itself complete", () => {
-    // The same session under a cap its tiling fits: nothing is stripped, so the
-    // flag, the shaping value and the count must all stay off. Without this the
-    // suite would pass on an implementation that flagged every payload.
     const complete = shippedSessions(
       prepareWithoutActivityChunking(
         buildSession({ activitySegmentRows: buildOversizedTiling() }),
@@ -189,17 +171,12 @@ describe("ISS-7265: a stripped sync payload is distinguishable from a complete o
   });
 
   test("the count is absent for a session that simply has no tiling", () => {
-    // The ambiguity this ticket names: no tiling and a REMOVED tiling both send
-    // an absent `activitySegmentRows`. Only the second may be counted.
     const record = diagnosticFor([buildSession()]);
     assert.equal(record.payloadShaping, SyncPayloadShaping.Whole);
     assert.equal("tilingStrippedSessionCount" in record, false);
   });
 
   test("a stripped session that also chunks stays flagged on every part", () => {
-    // The strip's second branch: the tiling-less session still exceeds the cap
-    // and is chunked. The flag must ride each part, or the count under-reports
-    // whichever chunk happens to fail.
     const session = buildSession({
       activitySegmentRows: buildOversizedTiling(),
       events: Array.from({ length: 400 }, (_, index) => ({
@@ -220,13 +197,6 @@ describe("ISS-7265: a stripped sync payload is distinguishable from a complete o
   });
 
   test("the strip's count is a permitted transport-health telemetry key", () => {
-    // What no other test drives: a strip reaching `emitTelemetry`. Every
-    // `leakedSyncTelemetryKeys` site in agent-session-sync-service.test.ts runs
-    // sessions with no tiling, so none of them emits this key and none of them
-    // would notice the allowlist rejecting it. The no-CONTENT-leak half of this
-    // contract is not re-asserted here — sync-failure-diagnostic.test.ts owns
-    // it, with a compile-time `Record<keyof SyncFailureDiagnostic, true>` guard
-    // over the field set plus a runtime walk of every string value.
     const stripped = shippedSessions(
       prepareWithoutActivityChunking(
         buildSession({ activitySegmentRows: buildOversizedTiling() }),
@@ -265,11 +235,6 @@ describe("ISS-7265: a stripped sync payload is distinguishable from a complete o
   });
 
   test("the count keys on the stripped flag, never the truncated one", () => {
-    // `activitySegmentRowsTruncated` (a partial prefix IS present) and
-    // `activitySegmentRowsStripped` (the tiling is absent) are one word apart
-    // and mean opposite things. A session carrying only the truncated flag has
-    // lost nothing this ticket counts, so reading the wrong field here would
-    // report a strip that never happened on every truncated tiling in the fleet.
     const truncated = buildSession({
       activitySegmentRows: buildOversizedTiling().slice(0, 2),
       activitySegmentRowsTruncated: true,
@@ -307,10 +272,6 @@ describe("ISS-7265: payload shaping reports the strip", () => {
   });
 
   test("the chunk position a strip outranks survives on the record", () => {
-    // The strip-and-chunk case is the common one — the ISS-4578 fallback
-    // re-chunks the tiling-less session — so if outranking simply erased the
-    // position, every attempt for exactly the sessions worth diagnosing would
-    // report the strip and never where in the sequence it sat.
     const chunkInputs = {
       drainingPendingChunkTail: false,
       hasPinnedChunkTail: true,
@@ -340,8 +301,6 @@ describe("ISS-7265: payload shaping reports the strip", () => {
   });
 
   test("the record does not restate a position the shaping already carries", () => {
-    // When nothing masked the position, repeating it would make `chunkPosition`
-    // unreadable as the exception signal it is.
     const chunkInputs = {
       drainingPendingChunkTail: false,
       hasPinnedChunkTail: true,

@@ -6,17 +6,9 @@ import {
   normalizeArtifactSubtype,
 } from "../artifact";
 
-// FEA-3956 (PRD-560 Phase 3): the DB/wire boundary accepts the canonical `ISSUE`
-// subtype in addition to the legacy `FEATURE`, mapping the canonical input to
-// the persisted `FEATURE` subtype (non-destructive; rows stay stored as
-// FEATURE). These tests cover BOTH the canonical shape (a skewed newer client
-// sending `ISSUE`) and the legacy compat shape (`FEATURE`), plus the
-// exhaustiveness contract that a new subtype must be mapped.
-
 describe("ArtifactSubtype ISSUE alias (FEA-3956)", () => {
   it("exposes ISSUE as the canonical input alias, not a persisted subtype", () => {
     expect(ArtifactSubtypeAlias.Issue).toBe("ISSUE");
-    // ISSUE never persists — it is deliberately absent from the persisted enum.
     expect(Object.values(ArtifactSubtype)).not.toContain(
       ArtifactSubtypeAlias.Issue
     );
@@ -54,7 +46,6 @@ describe("ArtifactSubtype ISSUE alias (FEA-3956)", () => {
   it("maps every accepted input to a persisted subtype (exhaustive)", () => {
     for (const input of Object.values(ArtifactSubtypeInput)) {
       const canonical = normalizeArtifactSubtype(input);
-      // Every canonical target is a persisted subtype (never the ISSUE alias).
       expect(Object.values(ArtifactSubtype)).toContain(canonical);
     }
   });

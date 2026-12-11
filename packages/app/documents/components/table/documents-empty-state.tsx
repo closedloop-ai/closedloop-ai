@@ -4,11 +4,6 @@ import { Button } from "@repo/design-system/components/ui/button";
 import { EmptyState } from "@repo/design-system/components/ui/empty-state";
 import { FileTextIcon, FilterXIcon } from "lucide-react";
 
-/**
- * Empty state for the documents table (FEA-1763 / PLN-874 Phase 3; extracted
- * from the page-private `documents-view.tsx`). Distinguishes a truly empty
- * project, an active-filter mismatch, and a text-search mismatch.
- */
 export function DocumentsEmptyState({
   hasAnyItems,
   isFilterActive,

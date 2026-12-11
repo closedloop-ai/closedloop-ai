@@ -7,7 +7,6 @@ import {
 } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 
-/** Synchronize native text selection before keyboard shortcut plugins consume it. */
 export function synchronizeEditorDomSelection(
   view: EditorView,
   event: KeyboardEvent
@@ -69,7 +68,6 @@ function readNativeTextSelection(view: EditorView): Selection | null {
     const head = view.posAtDOM(native.focusNode, native.focusOffset, 1);
     const $anchor = view.state.doc.resolve(anchor);
     const $head = view.state.doc.resolve(head);
-    // Root selections retain their existing ProseMirror semantics.
     if (!($anchor.parent.inlineContent && $head.parent.inlineContent)) {
       return null;
     }
@@ -133,7 +131,6 @@ function isNativeDocumentTextPoint(
   }
   const before = view.domAtPos(position.pos, -1);
   const after = view.domAtPos(position.pos, 1);
-  // Mark wrappers and trailing BRs can share a text position's DOM representation.
   return node.contains(before.node) || node.contains(after.node);
 }
 

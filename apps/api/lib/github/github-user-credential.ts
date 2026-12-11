@@ -9,27 +9,7 @@ import type { GitHubCapabilityRecord } from "@/lib/github/github-connection-cred
 import type { OrganizationWriteOutcome } from "@/lib/organization-write-receipt";
 import type { RecordWriteInTransaction } from "@/lib/record-write-in-transaction";
 
-/**
- * PLN-1742: the ONE acquisition of a usable GitHub user credential.
- *
- * Four modules used to read `access_token_encrypted` independently — the
- * interactive resolver, the comment-write identity adapter, the sync pool, and
- * the webhook sync lane — each with its own revocation, expiry and scope
- * policy. M2 put them on one path; the M5 tail removed the stored half, so
- * Clerk is now the ONLY user-credential source and a Clerk denial is the
- * answer rather than a reason to look elsewhere.
- *
- * That makes the denial vocabulary the wire one: a Clerk outage surfaces as
- * `unavailable` instead of being flattened into `not_connected` by a stored
- * lookup that was never going to find anything.
- */
-
 export type GitHubUserCredential = {
-  /**
-   * The registry row this credential belongs to, or null when the registry
-   * write could not be confirmed. Capability verdicts hang off it, so a null
-   * one means "do not cache a verdict", never "cache it somewhere else".
-   */
   connectionId: string | null;
   organizationId: string;
   userId: string;
@@ -38,7 +18,6 @@ export type GitHubUserCredential = {
   scopes: string[];
   rateLimitTier: number | null;
   token: string;
-  /** Populated only when `capabilityScope` was requested; otherwise empty. */
   capabilities: GitHubCapabilityRecord[];
 };
 
@@ -62,7 +41,6 @@ export type ResolveGitHubUserCredentialInput = {
     normalizedTargetOwner: string;
     normalizedTargetRepo: string | null;
   };
-  /** Test seam: transport for the registry's first-write `GET /user`. */
   fetch?: typeof fetch;
 };
 
@@ -89,9 +67,6 @@ export async function resolveGitHubUserCredential(
       : {}),
   });
   if (!registry) {
-    // Clerk served a token but GitHub would not confirm whose it is. That is
-    // an unreachable identity, not a missing link — saying `not_connected`
-    // here would send a linked user to connect an account they already have.
     return { ok: false, denial: GitHubAccessDenialReason.Unavailable };
   }
   return {
@@ -110,16 +85,6 @@ export async function resolveGitHubUserCredential(
   };
 }
 
-/**
- * Token acquisition ALONE, for a lane that already holds its own registry row
- * and its own selection policy — the sync pool, whose draw and budget
- * accounting are unchanged by where the bytes come from.
- *
- * The denial travels with the miss rather than collapsing to a bare null: the
- * pool's exhaustion reason is what the reconcile cron branches on, and a Clerk
- * outage answered as `not_connected` would re-tier every repo in the org
- * instead of backing off.
- */
 export async function acquireGitHubUserToken(input: {
   organizationId: string;
   userId: string;
@@ -135,26 +100,10 @@ export async function acquireGitHubUserToken(input: {
   return { ok: true, token: clerk.credential.token };
 }
 
-/**
- * The same credential DECISION as `resolveGitHubUserCredential`, answered
- * without materializing the token: no `lastUsedAt` sample beyond the
- * registry's own.
- *
- * A caller that only needs to know which GitHub account the user holds (the
- * Clerk link flow in `clerk-link-service.ts`) uses this. Its answer must agree
- * with what a write would actually do: a "connect GitHub" answer while the
- * credential path resolves fine misstates the user's state. But it must not
- * spend the credential to say so.
- */
 export async function resolveGitHubUserIdentity(input: {
   organizationId: string;
   userId: string;
   now: Date;
-  /**
-   * ISS-12552: runs on the registry row's create, refresh or unlink-marker
-   * transaction, after the Clerk and GitHub reads. Only the Clerk link route
-   * passes it.
-   */
   recordRegistryWrite?: RecordWriteInTransaction<OrganizationWriteOutcome>;
 }): Promise<GitHubUserIdentityResult> {
   const clerk = await resolveClerkGitHubCredential({
@@ -183,18 +132,6 @@ export async function resolveGitHubUserIdentity(input: {
   };
 }
 
-/**
- * Persist what a Clerk denial means for the registry row, then hand the reason
- * back unchanged.
- *
- * `not_connected` is the one denial that is a statement about the LINK rather
- * than about this attempt: Clerk has no GitHub external account for the user,
- * so the row it left behind is stale and every surface reading it — the
- * integration status card, insights provenance, the sync pool — must stop
- * claiming a working connection. `insufficient_scope` and `unavailable` are
- * deliberately excluded: a narrow grant is still a grant, and an outage is not
- * evidence of anything.
- */
 async function recordClerkDenial(
   input: {
     organizationId: string;

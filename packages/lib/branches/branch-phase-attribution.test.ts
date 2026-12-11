@@ -102,8 +102,6 @@ describe("projectBranchPhaseAttribution", () => {
     expect(result.segments[0].phase).toBe(BranchVisibleLifecyclePhase.Review);
   });
 
-  // The priced $1 segment reaches phaseForSegment, matches no phase arm, and is
-  // dropped, so coverage cannot claim to have covered it.
   it("does not create Review from passive or pending evidence", () => {
     const result = projectBranchPhaseAttribution({
       sessions: [

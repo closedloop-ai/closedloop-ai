@@ -1,14 +1,3 @@
-/**
- * ISS-4916 (codex review): electron-log's file transport resolves the PRODUCTION
- * log path until `initializePersistentLogging` configures the redirect, so every
- * durable write before that point (the launch line, the single-instance-lock
- * line, the userData-migration lines) landed in the
- * operator's real `main.log` even on a redirected (e2e / golden / --user-data-dir)
- * launch. That is the exact interleaving the ticket exists to stop.
- *
- * These pin the buffering rules that fix it, without booting Electron.
- */
-
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { PreInitLogBuffer } from "../src/main/logging/pre-init-log-buffer.js";
@@ -53,9 +42,6 @@ test("draining is one-way, so the replay cannot be re-buffered", () => {
 });
 
 test("the buffer is bounded and keeps the EARLIEST lines", () => {
-  // A launch path that exits before initializing (the single-instance-lock quit)
-  // must not let this grow without bound, and the boot record it exists to
-  // preserve is at the front.
   const buffer = new PreInitLogBuffer<string>(2);
 
   buffer.capture(LEVEL_INFO, "first");

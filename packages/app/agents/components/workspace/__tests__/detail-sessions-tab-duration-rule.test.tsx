@@ -1,14 +1,3 @@
-/**
- * ISS-5131: the Duration rule on the agent-component detail Sessions tab.
- *
- * The THIRD caller of `agentSessionToSessionTableRow`, reached through
- * `adaptAgentComponentSessions` -> `sessionsFor`. It paints `row.durationLabel`
- * through the SAME shared `SessionsTable` the Sessions list uses and passes no
- * `visibleColumns`, so the Duration column is on. This pins that the tab renders
- * the same number for a session as the main list and the session's own detail
- * page do — a surface that drifted would put two Durations for one session in
- * front of the same reader.
- */
 import type { AgentComponent } from "@repo/api/src/types/agent-component";
 import { SESSION_STATUS } from "@repo/api/src/types/session-status";
 import { createAgentSessionListItemFixture } from "@repo/app/agents/components/sessions/session-list-fixtures";
@@ -49,8 +38,6 @@ const unmeasurableItem = createAgentSessionListItemFixture({
   wallClock: null,
 });
 
-// The tab passes `component` straight through to the adapter and never reads it
-// for the mapping, so the narrow shape the prop type needs is enough here.
 const component = {
   id: "component-1",
   name: "Test component",

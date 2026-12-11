@@ -108,7 +108,6 @@ describe("POST /artifacts/favorites/batch/v2", () => {
       mockAuthContext.user.id,
       mockAuthContext.user.organizationId,
       true,
-      // A session caller gets no receipt, so no recorder.
       undefined
     );
   });

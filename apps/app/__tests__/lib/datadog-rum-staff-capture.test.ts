@@ -34,7 +34,6 @@ describe("Datadog RUM staff capture", () => {
 
     expect(isDatadogRumStaffCaptureEnabled()).toBe(true);
     expect(mockSetUser).toHaveBeenCalledWith({ id: "user-123" });
-    // ISS-12356(f): session replay is off for staff sessions too.
     expect(mockStartReplay).not.toHaveBeenCalled();
   });
 

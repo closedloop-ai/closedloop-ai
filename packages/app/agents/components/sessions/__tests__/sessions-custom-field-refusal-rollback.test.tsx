@@ -1,18 +1,3 @@
-/**
- * ISS-9352 — the HOST half of the production wiring, which the cell's own suite
- * cannot reach.
- *
- * `custom-field-shared-select-cell.test.tsx` renders `CustomFieldTableCell`
- * directly, so it proves the cell rolls back a refused write given a promise.
- * It says nothing about whether the Sessions surface actually HANDS the cell
- * that promise — and until this ticket the host deliberately swallowed it, so
- * deleting the pass-through would leave that suite green while every real
- * Session column silently kept showing a value the server refused.
- *
- * This drives `renderSessionsCustomFieldCell` with a rejecting controller and
- * asserts what the grid shows afterwards.
- */
-
 import type {
   CustomFieldValueDetail,
   CustomFieldWithOptions,
@@ -24,7 +9,6 @@ import {
 } from "@repo/api/src/types/custom-field";
 import { FeatureFlagAdapterProvider } from "@repo/app/shared/feature-flags/provider";
 import { createStaticFeatureFlagAdapter } from "@repo/app/shared/feature-flags/static-feature-flag-adapter";
-import { GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -43,7 +27,7 @@ describe("PRD-722 AC-5 DT-021 DT-023 Session refused-write rollback", () => {
     render(
       <FeatureFlagAdapterProvider
         adapter={createStaticFeatureFlagAdapter({
-          enabledFlags: [GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY],
+          enabledFlags: [],
         })}
       >
         {renderSessionsCustomFieldCell({

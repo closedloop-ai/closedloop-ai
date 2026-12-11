@@ -1,7 +1,3 @@
-/**
- * ISS-12394: `rulingFlag` with an OWN key whose value is undefined, the arm
- * after the `Object.hasOwn` guard.
- */
 import { describe, expect, it } from "vitest";
 import { rulingFlag } from "../scripts/fea3597-identity-probe-lib.js";
 

@@ -9,7 +9,6 @@ describe("isAllowedDesktopLoopbackRedirectUri", () => {
     expect(isAllowedDesktopLoopbackRedirectUri("http://[::1]:8080/cb")).toBe(
       true
     );
-    // No explicit port (defaults to loopback) is still loopback.
     expect(isAllowedDesktopLoopbackRedirectUri("http://127.0.0.1/cb")).toBe(
       true
     );
@@ -28,14 +27,12 @@ describe("isAllowedDesktopLoopbackRedirectUri", () => {
     expect(
       isAllowedDesktopLoopbackRedirectUri("http://127.0.0.1.evil.com/cb")
     ).toBe(false);
-    // A public host that merely embeds the loopback IP as a label is not loopback.
     expect(
       isAllowedDesktopLoopbackRedirectUri("http://127.0.0.1x.example.com/cb")
     ).toBe(false);
   });
 
   it("rejects https and non-http schemes to loopback", () => {
-    // Loopback is http-only; https/file/custom schemes are never valid here.
     expect(
       isAllowedDesktopLoopbackRedirectUri("https://127.0.0.1:8080/cb")
     ).toBe(false);

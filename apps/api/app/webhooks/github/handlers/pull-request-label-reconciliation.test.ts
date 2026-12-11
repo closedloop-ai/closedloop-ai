@@ -162,9 +162,6 @@ describe("reconcilePullRequestLabelsForWebhook", () => {
   });
 
   it("resolves Failed instead of throwing when the label sync blows up", async () => {
-    // Same posture as the link-creation caller: this runs after the
-    // pull_request transaction committed, so a throw would 500 the webhook and
-    // make GitHub retry work that already succeeded.
     makeDb({
       detail: {
         artifact: null,
@@ -184,9 +181,6 @@ describe("reconcilePullRequestLabelsForWebhook", () => {
   });
 
   it("resolves Failed instead of throwing when the context read blows up", async () => {
-    // The context reads run after the pull_request transaction committed, so a
-    // throw here would 500 the webhook and make GitHub retry work that already
-    // succeeded.
     mocks.withDb.mockRejectedValue(new Error("connection terminated"));
 
     const result = await reconcilePullRequestLabelsForWebhook(INPUT);
@@ -195,10 +189,6 @@ describe("reconcilePullRequestLabelsForWebhook", () => {
     expect(mocks.syncPullRequestLabelsFromArtifactTags).not.toHaveBeenCalled();
   });
 
-  // ISS-4760 single label-source identity: the link-PR dialog gives the PLAN the
-  // produces-link and the ISSUE the tags. Reading the link owner directly made
-  // this path label the PR from PLAN tags while the tag-mutation path labelled
-  // it from the issue's — one PR, two answers.
   it("labels a plan-owned link from the issue that produces the plan", async () => {
     makeDb({
       detail: {

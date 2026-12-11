@@ -75,8 +75,6 @@ test("only a Sessions dead end counts toward the Sessions-read rate (ISS-12039)"
 test("the 513th dead end in a process still writes its rate record while its detailed record is capped (ISS-12039)", () => {
   vi.mocked(recordRenderedDeadEnd).mockClear();
   let detailed = 0;
-  // The real runtime path behind the recorder, so a rate record written there
-  // too would show up as a double count.
   const recorder = createDeadEndTelemetryRecorder({
     emit: (input) => {
       emitDeadEndRecord(input, () => undefined, {});

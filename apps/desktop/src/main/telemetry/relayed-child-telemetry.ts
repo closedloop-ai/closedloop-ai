@@ -1,11 +1,3 @@
-/**
- * @file relayed-child-telemetry.ts
- * @description How main re-emits a telemetry event the db-host child relayed
- * (ISS-7109). Most events travel as-is; a category whose handling main must
- * perform for the child is dispatched here. Split out of `db-host-client.ts`,
- * which sits at the 1,000-line ceiling.
- */
-
 import {
   LOCAL_READ_FAILED_CATEGORY,
   relayLocalReadFailed,
@@ -21,10 +13,6 @@ import {
 
 export function emitRelayedChildTelemetry(event: TelemetryEventPayload): void {
   if (event.category === MARKETPLACE_MANIFEST_INVALID_TELEMETRY_CATEGORY) {
-    // Carry the child's bounded count diagnostics into the monitored
-    // exception; without them `app.exception` cannot tell a corrupt
-    // manifest from one bad plugin. `name` stays fixed, so grouping is
-    // unaffected by the varying counts in the message.
     const error = new Error(
       event.message || MARKETPLACE_MANIFEST_VALIDATION_ERROR_MESSAGE
     );

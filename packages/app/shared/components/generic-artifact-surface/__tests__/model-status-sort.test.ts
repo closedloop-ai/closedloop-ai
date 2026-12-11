@@ -10,20 +10,20 @@ const sameRootRows = [
 ];
 
 describe("sortArtifacts status ordering", () => {
-  it("uses the raw vocabulary rank as the tiebreak within one root", () => {
+  it("orders one root by its visible detail label (ISS-13971)", () => {
     expect(
       sortArtifacts(sameRootRows, "status", "asc").map((row) => row.status)
     ).toEqual([
-      ArtifactStatus.Triage,
-      ArtifactStatus.Backlog,
       ArtifactStatus.Todo,
+      ArtifactStatus.Backlog,
+      ArtifactStatus.Triage,
     ]);
     expect(
       sortArtifacts(sameRootRows, "status", "desc").map((row) => row.status)
     ).toEqual([
-      ArtifactStatus.Todo,
-      ArtifactStatus.Backlog,
       ArtifactStatus.Triage,
+      ArtifactStatus.Backlog,
+      ArtifactStatus.Todo,
     ]);
   });
 });

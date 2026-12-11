@@ -22,8 +22,6 @@ export function useBranchesListRecovery({
       return Promise.resolve();
     }
     setRetryToken((token) => token + 1);
-    // Synchronous for the same reason as the Sessions hook: a microtask hop
-    // hides the read from any caller observing the press in its own turn.
     const pending = Promise.resolve(refetch()).catch(() => undefined);
     retryInFlight.current = pending;
     return pending.finally(() => {
@@ -39,7 +37,6 @@ export function useBranchesListRecovery({
 }
 
 export type BranchesListRecovery = {
-  /** Retry a failed request; pending reads are never cancelled or duplicated. */
   handleRetry: () => Promise<unknown>;
   stallPhase: LoadingStallPhase;
 };

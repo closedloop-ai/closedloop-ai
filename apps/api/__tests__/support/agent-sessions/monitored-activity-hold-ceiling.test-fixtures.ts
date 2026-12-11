@@ -1,8 +1,3 @@
-/**
- * Shared harness for the ISS-11427 hold-ceiling suites
- * (`monitored-activity-hold-ceiling.test.ts` and
- * `monitored-activity-hold-ceiling-settlement.test.ts`).
- */
 import { ArtifactRefTargetKind } from "@repo/api/src/types/session-artifact-link";
 import {
   EVENT,
@@ -17,27 +12,19 @@ import {
 } from "@/__tests__/support/agent-sessions/monitored-session-activity.test-fixtures";
 import { RepositoryIdentitySource } from "@/app/agent-sessions/service/artifact-links/authority-source-queries";
 import { PullRequestLaneDeferral } from "@/app/agent-sessions/service/artifact-links/pull-request-lane-deferral";
-import type { SessionRepositoryIdentityProbe } from "@/app/agent-sessions/service/artifact-links/shared";
+import type { SessionRepositoryIdentityProbe } from "@/app/agent-sessions/service/artifact-links/repository-authority";
 import { MONITORED_ACTIVITY_HOLD_CEILING_MS } from "@/app/agent-sessions/service/monitored-activity-hold-ceiling";
 import type { MonitoredActivityCandidate } from "@/app/agent-sessions/service/monitored-session-activity-shared";
 
 export const SESSION_ARTIFACT_ID = "019ff900-0000-7000-8000-000000000004";
 export const OCCURRED_AT_MS = Date.parse(EVENT.occurredAt);
-/** One minute inside the ceiling — the hold still stands. */
 export const WITHIN_CEILING = new Date(
   OCCURRED_AT_MS + MONITORED_ACTIVITY_HOLD_CEILING_MS - 60_000
 );
-/** One minute past it — the server resolves the hold itself. */
 export const PAST_CEILING = new Date(
   OCCURRED_AT_MS + MONITORED_ACTIVITY_HOLD_CEILING_MS + 60_000
 );
 
-/**
- * The held shape this ticket measured in production: a PR ref the PR lane
- * deferred on a repository the organization holds an observed identity for and
- * no installation, so `classifyTarget` answers `TargetNotMaterialized` and the
- * target never materializes.
- */
 export const OBSERVED_ONLY_REPOSITORY: SessionRepositoryIdentityProbe = {
   authorities: new Map([
     [

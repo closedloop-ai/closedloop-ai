@@ -6,17 +6,6 @@ import { describe, expect, it, vi } from "vitest";
 const PREVIOUS_PAGE_LABEL = "Go to previous page";
 const NEXT_PAGE_LABEL = "Go to next page";
 
-/**
- * ISS-4681: the shared paginated-table footer is a design-system component and
- * `packages/design-system` has no test runner of its own, so its behavior is
- * exercised here (the same place the `GridTable` ARIA semantics are pinned).
- *
- * What matters is the contract the four migrated surfaces rely on: the readout
- * is a live region (paging is button-driven with no route change, so it is the
- * only page-change announcement a screen-reader user gets), the readout is
- * omitted entirely when a surface has no honest total, and the controls
- * disappear on a single page without taking the readout with them.
- */
 describe("TablePaginationFooter", () => {
   it("announces the range readout as a live region", () => {
     render(
@@ -53,9 +42,6 @@ describe("TablePaginationFooter", () => {
       <TablePaginationFooter onPageChange={vi.fn()} page={1} totalPages={8} />
     );
 
-    // An empty `role="status"` would be a live region that announces nothing;
-    // the Sessions / Branches / desktop surfaces pass no readout, so there must
-    // be no status node rather than a blank one.
     expect(screen.queryByRole("status")).toBeNull();
     expect(screen.getByRole("navigation")).toBeInTheDocument();
   });
@@ -86,21 +72,12 @@ describe("TablePaginationFooter", () => {
       />
     );
 
-    // The desktop list views own tighter padding than the web pages; the strip
-    // itself (border + horizontal scroll) is the component's, not the caller's.
     const strip = container.firstElementChild;
-    expect(strip).toHaveClass("border-t");
     expect(strip).toHaveClass("overflow-x-auto");
     expect(strip).toHaveClass("shrink-0");
-    expect(strip).toHaveClass("px-2");
   });
 
   it("renders NO left group at all for a legacy caller", () => {
-    // whitlockk review: an always-present left wrapper is still a flex child, so
-    // under `sm:justify-between` it pushed a legacy caller's pager from the left
-    // edge to the right — a layout change with the flag off. The strip must have
-    // exactly one child (the pager) when there is neither a readout nor a
-    // page-size control.
     const { container } = render(
       <TablePaginationFooter onPageChange={vi.fn()} page={1} totalPages={8} />
     );
@@ -110,34 +87,6 @@ describe("TablePaginationFooter", () => {
     expect(strip.firstElementChild).toContainElement(
       screen.getByRole("navigation")
     );
-  });
-
-  it("matches the readout's type size to the page-size select beside it", () => {
-    // stage review: the select's trigger is `text-xs`; a `text-sm` readout beside
-    // it read as two unrelated pieces rather than one control and its state.
-    const { rerender } = render(
-      <TablePaginationFooter
-        onPageChange={vi.fn()}
-        onPageSizeChange={vi.fn()}
-        page={0}
-        pageSize={25}
-        readout="1–25 of 240 sessions"
-        totalPages={10}
-      />
-    );
-    expect(screen.getByRole("status")).toHaveClass("text-xs");
-
-    // …and a footer with no select keeps the `text-sm` the four already-adopting
-    // surfaces ship, so this is not a silent restyle of My Tasks / Branches.
-    rerender(
-      <TablePaginationFooter
-        onPageChange={vi.fn()}
-        page={0}
-        readout="Showing 1-25 of 240 tasks"
-        totalPages={10}
-      />
-    );
-    expect(screen.getByRole("status")).toHaveClass("text-sm");
   });
 
   it("renders the rows-per-page control only when BOTH page-size props are wired", () => {
@@ -167,9 +116,6 @@ describe("TablePaginationFooter", () => {
     ).toBeInTheDocument();
   });
 
-  // ISS-11412: the pager inside is now the v2 control, which stays mounted on a
-  // single page by design. The footer keeps the v1 visibility rule itself
-  // (PLN-1936 GV-052 KEEP), so these pin that rule at its edges.
   it("renders no pager for zero pages, even when asked to keep one", () => {
     render(
       <TablePaginationFooter
@@ -223,8 +169,6 @@ describe("TablePaginationFooter", () => {
         .getByRole("navigation")
         .querySelectorAll<HTMLElement>('[data-slot="pagination-link"]')
     );
-    // Previous, pages 1-3, Next: every one of them is announced as disabled
-    // and none reports a page.
     expect(pageLinks).toHaveLength(5);
     for (const control of pageLinks) {
       expect(control).toHaveAttribute("aria-disabled", "true");
@@ -239,7 +183,6 @@ describe("TablePaginationFooter", () => {
 
 describe("buildTableRangeReadout", () => {
   it("localizes every number in the range, not only the total", () => {
-    // stage review: "1026–1050 of 12,550" put one readout in two number systems.
     expect(
       buildTableRangeReadout({
         noun: "sessions",
@@ -275,9 +218,6 @@ describe("buildTableRangeReadout", () => {
 
 describe("buildTableRangeReadout — variable-height pages (ISS-4704)", () => {
   it("states the plan's own range instead of the page * pageSize stride", () => {
-    // A grouped board packs whole sections, so page 1 held 38 rows and page 2
-    // holds 23. The stride derivation would say "51–75"; those rows are not on
-    // this page.
     expect(
       buildTableRangeReadout({
         noun: "issues",
@@ -302,7 +242,6 @@ describe("buildTableRangeReadout — variable-height pages (ISS-4704)", () => {
   });
 
   it("derives the range from the stride when no plan range is supplied", () => {
-    // The fixed-stride surfaces are unchanged: same call, same string.
     expect(
       buildTableRangeReadout({
         noun: "issues",

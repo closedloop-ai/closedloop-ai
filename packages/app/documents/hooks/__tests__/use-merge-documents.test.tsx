@@ -1,12 +1,3 @@
-/**
- * ISS-6774: the merge route awaits a full Anthropic merge generation before it
- * commits, under `maxDuration = 300`. On the default 60s client deadline the
- * surface abandoned a merge the server then went on to commit — the new version
- * landed and the secondary artifact was deleted while the user was shown a
- * failure and the caches were never invalidated. This pins the deadline the
- * hook waits for to the ceiling the route runs under.
- */
-
 import { LONG_RUNNING_API_TIMEOUT_MS } from "@repo/api/src/types/long-running-api-timeout";
 import {
   createTestQueryClient,

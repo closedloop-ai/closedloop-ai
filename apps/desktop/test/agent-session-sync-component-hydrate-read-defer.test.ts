@@ -1,12 +1,3 @@
-/**
- * ISS-10910 (whitlockk review), ISS-11389: a component-lane local read that keeps
- * rejecting — the durable cursor, the cursor page, or the row load — is a
- * lane-wide unavailable DB, so it must take the environmental wall-clock path
- * (`main/sync/AGENTS.md` invariants 4 and 5) instead of re-reading on every
- * tick forever. Drives the REAL lane over fakes that reject on demand; the
- * clock is `Date` only, so the lane-run write chain still settles on real
- * immediates.
- */
 import {
   LaneGiveUpSource,
   SyncLane,
@@ -33,8 +24,6 @@ import {
   syncedFor,
 } from "./agent-session-sync-component-test-utils.js";
 
-// Mocked so the give-up announcement is directly assertable, as in
-// `agent-component-lane-give-up.test.ts`.
 vi.mock("../src/main/telemetry/sync-lane-give-up-telemetry.js", () => ({
   reportSyncLaneGaveUp: vi.fn(),
   reportSyncLaneReArmed: vi.fn(),
@@ -48,17 +37,10 @@ const TARGET_A = "target-a";
 const TARGET_B = "target-b";
 const LOAD_OP = "syncSource.loadSyncState";
 
-/** Drain the lane-run write chain (one macrotask hop; see the give-up suite). */
 async function settle(): Promise<void> {
   await new Promise<void>((resolve) => setImmediate(resolve));
 }
 
-/**
- * The real lane over a store whose durable-cursor read, cursor page and row
- * load each reject while their flag holds, and a cloud that fails lane-wide
- * unless `cloudUp`, so every tick that reaches a send charges the same
- * environmental clock.
- */
 function makeLane(
   seededRun: PersistedLaneRunRead = {},
   deadLetteredIds: string[] = []
@@ -70,7 +52,6 @@ function makeLane(
     drained: false,
     cloudUp: false,
     target: TARGET_A,
-    /** Holds the next durable-cursor read open until it settles, then rejects. */
     readHeld: null as Promise<void> | null,
   };
   const reads: string[] = [];
@@ -135,13 +116,11 @@ function makeLane(
     getSourceStateGeneration: () => 1,
     isStarted: () => true,
   });
-  /** One tick at `atMs`, settled through the lane-run write chain. */
   const tickAt = async (atMs: number) => {
     vi.setSystemTime(atMs);
     await lane.syncOnce();
     await settle();
   };
-  /** What `sync_state.lane_stalled_since` holds: the last write, else the seed. */
   const durableOrigin = () =>
     runWrites.length > 0
       ? runWrites.at(-1)?.run.laneStalledSince
@@ -174,16 +153,13 @@ describe("a component-lane cursor read that keeps rejecting (ISS-10910)", () => 
 
     await tickAt(T0_MS);
     await tickAt(T0_MS + MINUTE_MS);
-    // Paced: the minute-later tick is inside the first rung and reads nothing.
     expect(reads).toHaveLength(1);
 
-    // The 5s poll, sampled once a minute: nothing gives up inside the ceiling...
     const ceilingMs = T0_MS + LANE_STALL_CEILING_MS;
     for (let at = T0_MS + 2 * MINUTE_MS; at < ceilingMs; at += MINUTE_MS) {
       await tickAt(at);
     }
     expect(reportSyncLaneGaveUp).not.toHaveBeenCalled();
-    // ...and a paced read past it does.
     const outageEndMs = ceilingMs + 2 * HOUR_MS;
     for (let at = ceilingMs; at <= outageEndMs; at += MINUTE_MS) {
       await tickAt(at);
@@ -194,11 +170,8 @@ describe("a component-lane cursor read that keeps rejecting (ISS-10910)", () => 
         reason: SyncReason.LocalReadFailed,
       })
     );
-    // Nothing was written while the row could not be consulted.
     expect(runWrites).toEqual([]);
 
-    // The store answers again; the cloud is still down, so the re-armed
-    // attempt fails and the give-up is written beside the run it measured.
     control.readFails = false;
     const reArmBoundMs = outageEndMs + LANE_STALL_CEILING_MS;
     for (
@@ -267,8 +240,6 @@ describe("the run a failed cursor read opened, once the row answers (ISS-10910)"
     });
     const staleRun = lane.syncOnce();
 
-    // What `resetSourceState()` does to the lane, then target B's own read
-    // fails and opens B's run while A's read is still open.
     lane.clearCursorState();
     lane.clearInFlightState();
     control.target = TARGET_B;
@@ -296,7 +267,6 @@ describe("a component-lane read that keeps rejecting after hydration (ISS-11389)
   it.each([
     { arm: "cursor-read-failed", flag: "cursorFails", drained: false },
     { arm: "load-rows-failed", flag: "rowsFail", drained: false },
-    // A drained cursor re-attempts a due dead letter, through the same row load.
     { arm: "dead-letter-load-failed", flag: "rowsFail", drained: true },
   ] as const)(
     "$arm is paced, gives up naming the cause, and the answered send clears the run",
@@ -311,7 +281,6 @@ describe("a component-lane read that keeps rejecting after hydration (ISS-11389)
       await tickAt(T0_MS);
       expect(durableOrigin()).toBe(new Date(T0_MS).toISOString());
       await tickAt(T0_MS + MINUTE_MS);
-      // Paced: the minute-later tick is inside the first rung and reads nothing.
       expect(cursorReads).toHaveLength(1);
 
       const outageEndMs = T0_MS + LANE_STALL_CEILING_MS + 2 * HOUR_MS;
@@ -329,8 +298,6 @@ describe("a component-lane read that keeps rejecting after hydration (ISS-11389)
         laneGaveUpReason: SyncReason.LocalReadFailed,
       });
 
-      // Stops on the tick that sends, so the clear is that send's and not a
-      // later drained tick's.
       control[flag] = false;
       const recoveryBoundMs = outageEndMs + 2 * HOUR_MS;
       for (

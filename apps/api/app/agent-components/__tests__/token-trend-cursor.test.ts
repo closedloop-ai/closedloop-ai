@@ -1,11 +1,3 @@
-/**
- * ISS-9851: the token-trend cursor codec and its keyset predicate.
- *
- * `agentSessionId` is a uuid column, so a decoded id that is not uuid-shaped
- * would reach the read as a comparison the database rejects — a 500 for a value
- * a caller supplied. The shape check here is what makes it a 400 instead.
- */
-
 import { describe, expect, it } from "vitest";
 import {
   decodeTokenTrendCursor,
@@ -59,10 +51,7 @@ describe("token-trend keyset predicate", () => {
       })
     ).toEqual({
       OR: [
-        // Older sessions…
         { session: { sessionStartedAt: { lt: startedAt } } },
-        // …and, at the same instant, only the ones the read had not reached.
-        // `gt` and not `gte`: the cursor's own session is already served.
         {
           session: { sessionStartedAt: startedAt },
           agentSessionId: { gt: SESSION_ID },

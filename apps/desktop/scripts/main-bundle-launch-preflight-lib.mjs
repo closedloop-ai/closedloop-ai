@@ -1,22 +1,5 @@
 // @ts-check
 
-/**
- * ISS-12135: refuse to start Electron on a main bundle that cannot load.
- *
- * Electron reports both failures this catches as a native modal on whatever
- * screen the machine has, not as a test error: a missing entry opens "Unable
- * to find Electron app", and an import that does not resolve reaches the
- * bootstrap crash handler's "Closedloop encountered a fatal error" box. On a
- * shared machine that modal lands in front of a person, so the check runs
- * before the spawn.
- *
- * Resolution uses Node's own ESM resolver (`import.meta.resolve` with a parent
- * URL), which needs `--experimental-import-meta-resolve` on Node 24; without
- * the flag the parent argument is ignored and every specifier would resolve
- * against this file. {@link assertMainBundleLaunchable} therefore runs the walk
- * in a child that has the flag.
- */
-
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
@@ -31,13 +14,11 @@ const PREFLIGHT_CLI = fileURLToPath(
   new URL("./main-bundle-launch-preflight.mjs", import.meta.url)
 );
 
-/** Provided by the Electron runtime, never by node_modules. */
 const ELECTRON_PROVIDED_SPECIFIER = /^electron(\/|$)/;
 const RELATIVE_SPECIFIER = /^\.\.?\//;
 const FILE_URL_PREFIX = "file:";
 const TYPESCRIPT_SOURCE = /\.(ts|tsx|mts|cts)$/;
 
-/** Entry paths already proven loadable in this process, keyed with mtime. */
 const provenLaunchable = new Set();
 
 /**
@@ -167,14 +148,9 @@ function bareSpecifierProblem(specifier, parentUrl, resolveSpecifier) {
     return;
   }
   const resolvedPath = fileURLToPath(resolved);
-  // The resolver maps a subpath of a package with no `exports` map straight to
-  // a path without checking it exists; the loader then fails on it at runtime.
   if (!isFile(resolvedPath)) {
     return `resolves to missing ${resolvedPath}`;
   }
-  // A package whose `main` is its TypeScript source (`@closedloop-ai/design-system`)
-  // resolves to a real file that Electron's Node then refuses with
-  // ERR_UNKNOWN_FILE_EXTENSION.
   if (TYPESCRIPT_SOURCE.test(resolvedPath)) {
     return `resolves to TypeScript source ${resolvedPath}, which Node cannot load`;
   }

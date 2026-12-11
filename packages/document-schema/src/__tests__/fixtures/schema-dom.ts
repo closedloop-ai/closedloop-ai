@@ -15,7 +15,7 @@ const htmlDocument = new new JSDOM("").window.DOMParser().parseFromString(
 );
 
 export const documentSchema = getSchema([
-  ...createDocumentExtensions({ undoRedo: false }),
+  ...createDocumentExtensions({ undoRedo: false, commentMarks: true }),
   ...liveblocksSchemaExtensions,
 ]);
 

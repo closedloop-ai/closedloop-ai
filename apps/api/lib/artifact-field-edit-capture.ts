@@ -17,7 +17,6 @@ import { resolveActorType } from "@/lib/artifact-activity-capture";
 import { recordArtifactActivityChanges } from "@/lib/artifact-activity-recording";
 import { ArtifactActivityCaptureStage } from "@/lib/observability/artifact-activity-capture-telemetry";
 
-/** Record one actual artifact metadata transition on its writer's transaction. */
 export async function captureArtifactMetadataChange(params: {
   tx: TransactionClient;
   organizationId: string;
@@ -61,7 +60,6 @@ export async function captureArtifactMetadataChange(params: {
   });
 }
 
-/** Capture changed Session grouping fields from values read under the write lock. */
 export async function captureSessionGroupingChanges(params: {
   tx: TransactionClient;
   organizationId: string;
@@ -95,7 +93,6 @@ export async function captureSessionGroupingChanges(params: {
 type SessionGroupingValues = {
   status?: string;
   projectId?: string | null;
-  ownerUserId?: string | null;
 };
 
 type GroupingChange = Parameters<
@@ -116,14 +113,6 @@ function sessionGroupingChanges(
     after.projectId,
     provenance,
     ArtifactActivityAction.FieldChange
-  );
-  appendReferenceChange(
-    changes,
-    ArtifactFieldEditField.AssigneeId,
-    before.ownerUserId,
-    after.ownerUserId,
-    provenance,
-    ArtifactActivityAction.Assignment
   );
   return changes;
 }

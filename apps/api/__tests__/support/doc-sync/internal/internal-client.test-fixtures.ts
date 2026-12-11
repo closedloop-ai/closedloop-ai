@@ -6,7 +6,6 @@ export const CONFIG: InternalServiceConfig = {
   url: "http://doc-sync.internal:3050",
   oidcAudience: "doc-sync-internal-fixture",
 };
-/** AbortSignal.timeout runs on Node's own timers, which fake timers do not reach. */
 export const STALL_TIMEOUT_MS = 20;
 export const STALL_TEST_TIMEOUT_MS = 5000;
 
@@ -29,7 +28,6 @@ export function answering(...responses: Response[]) {
   });
 }
 
-/** A fetch that answers only when its signal aborts. */
 export function stalling() {
   return vi.fn(
     (_url: URL | RequestInfo, init?: RequestInit) =>

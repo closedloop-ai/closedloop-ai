@@ -2,7 +2,6 @@ import type { MiddlewareHandler } from "hono";
 import { errorResponse, HttpServiceErrorCode } from "./errors";
 import { createTokenBucket, type TokenBucketLimit } from "./token-bucket";
 
-/** One bucket per middleware instance, so the limit is instance-wide; over it answers 429. */
 export function tokenBucketRateLimit(
   limit: TokenBucketLimit,
   now: () => number = Date.now,

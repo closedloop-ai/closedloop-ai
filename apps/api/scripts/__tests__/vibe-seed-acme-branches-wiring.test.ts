@@ -1,8 +1,3 @@
-/**
- * ISS-12135: the Acme branch replay sends each base-seed session's activity
- * and its pull request's review conversation, the two steps that give those
- * branch pages cost, a trace and comments.
- */
 import type { PrismaClient } from "@repo/database";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -72,7 +67,6 @@ describe("replayAcmeBranches", () => {
   });
 });
 
-/** A context whose reads find each plan's session and nothing else. */
 function context(): VibeSeedContext {
   const delegate = new Proxy(
     {},

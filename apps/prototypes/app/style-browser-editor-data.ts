@@ -54,10 +54,6 @@ export type TokenDefinition = {
   scope: StyleTokenScope;
 };
 
-export type EditedToken = TokenDefinition & {
-  currentValue: string;
-};
-
 export type TokenEdits = Record<string, string>;
 
 export type StyleTaxonomyGroup = {

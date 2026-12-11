@@ -1,21 +1,3 @@
-/**
- * @file billing-mode-heal-bailout.test.ts
- * @description ISS-7581. The two branches where the billing-mode heal STOPS
- * early, both of which report success-shaped output on the way out.
- *
- * Split from `billing-mode-heal.test.ts` rather than appended to it: that file
- * covers what the drain does when its statements succeed — the bounded set, the
- * keyset, the per-harness stamping — and these cover what it does when they do
- * not. The two answer different questions about the same pass, and the shared
- * seed and log patterns live in `billing-mode-heal-test-helpers.ts` so neither
- * file owns the other's fixture.
- *
- * Both cases assert CONVERGENCE rather than just the bail-out. A pass that gives
- * up is only correct if the rows it skipped stay eligible, so each one drives a
- * second, healthy pass and proves the store reaches the state the first pass
- * failed to produce. Asserting the early return alone would stay green against a
- * bail-out that also poisoned the rows behind it.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -115,12 +97,6 @@ test("ISS-7581: three failed chunks stop the pass and a later boot converges", a
   }
 });
 
-/**
- * Reject the pass's SECOND chunk-id read and let every other statement run for
- * real. The chunk-SELECT catch is the seam under test: it logs and returns the
- * tally so far, so a drain that instead threw or retried the same chunk forever
- * would fail on `attempts()` rather than on the healed rows.
- */
 function failSecondChunkSelect(prisma: DesktopPrisma): {
   prisma: DesktopPrisma;
   attempts: () => number;
@@ -149,13 +125,6 @@ function failSecondChunkSelect(prisma: DesktopPrisma): {
   };
 }
 
-/**
- * Reject EVERY chunk write, which is the lane-wide-failure shape
- * `MAX_CONSECUTIVE_FAILED_CHUNKS` bounds. `attempts()` pins the cap at exactly
- * three: the constant existed in production with no test naming it, so a drain
- * that kept retrying every remaining chunk was indistinguishable from one that
- * gave up.
- */
 function failEveryWrite(prisma: DesktopPrisma): {
   prisma: DesktopPrisma;
   attempts: () => number;

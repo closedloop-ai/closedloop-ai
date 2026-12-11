@@ -1,22 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-/**
- * ISS-10006 — the three docs-help handlers, driven directly.
- *
- * Everything downstream leans on the SERVER keeping its outcomes apart: 404 is
- * "the corpus holds no such page" and 503 is "the read did not come back", and
- * the surface sends a reader online for the first and back again for the second.
- * The client suites stub `fetch` and the E2E stubs the route, so without this
- * file every assertion in the change is on the client's interpretation of a
- * status nothing ever produced.
- */
 const { authMock } = vi.hoisted(() => ({ authMock: vi.fn() }));
 const { docsCorpusMock } = vi.hoisted(() => ({ docsCorpusMock: vi.fn() }));
 
 vi.mock("@repo/auth/server", () => ({ auth: () => authMock() }));
-// Only the READ is stubbed. `docsCorpusFailureReason` lives beside it in
-// `docs-corpus.ts` and is left real, because reporting which failure happened
-// is the contract these cases are about.
 vi.mock("@/lib/docs-help/docs-corpus-cache", () => ({
   docsCorpus: () => docsCorpusMock(),
 }));
@@ -107,8 +94,6 @@ describe("GET /api/docs-help", () => {
     const response = await getNav();
 
     expect(response.status).toBe(HTTP_UNAVAILABLE);
-    // The whole point: a 200 with no groups would tell the reader the docs set
-    // has no pages, which is a claim about the corpus a failed read cannot make.
     expect(response.status).not.toBe(HTTP_OK);
   });
 });
@@ -166,10 +151,6 @@ describe("GET /api/docs-help/search", () => {
 });
 
 describe("the 503 says WHICH failure it was", () => {
-  // marisolashgrove review: a corpus this deployment never shipped is permanent,
-  // and a parse or fs failure is not. Collapsing them hands the reader one
-  // "couldn't load just now" sentence on every reload of a read that cannot
-  // succeed.
   it("reports a missing corpus as not-deployed", async () => {
     docsCorpusMock.mockImplementation(() => {
       throw new DocsCorpusMissingError(["/nowhere/apps/web/content/docs"]);

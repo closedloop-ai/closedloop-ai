@@ -4,10 +4,8 @@ import { classifyBranchMaterializationRetryFailure } from "@/app/agent-sessions/
 import { validateCronSecret } from "@/lib/auth/cron-secret";
 import { scheduleLogFlush } from "@/lib/route-utils";
 
-/** The drain reserves settlement and log-flush time inside this route limit. */
 export const maxDuration = 300;
 
-/** Drain one bounded durable Branch-materialization retry batch. */
 export const GET = async (request: Request): Promise<Response> => {
   const denied = validateCronSecret(
     request,

@@ -6,6 +6,7 @@ import { gitHubPerson } from "../github/store-work";
 import type { VibeSeedContext } from "../stage";
 import { resolveHomeTeamId } from "./org-setup";
 import { vibeSeedAvatar } from "./person-avatars";
+import { reserveSeedUser } from "./seed-ids";
 import {
   VIBE_GOLDEN_USERS,
   VIBE_SEED_OWNER,
@@ -14,17 +15,6 @@ import {
   type VibeSeedPerson,
 } from "./seed-people";
 
-/**
- * ISS-12056 (Seed quality): the signed-in person's role and GitHub handle, and
- * the owner and teammates as org members on the home team. Users go through
- * `usersService.upsertByClerkIdAndOrg` (the writer the Clerk webhook and
- * `findOrCreateUser` use) and memberships through `teamsService.addMember` and
- * `updateMemberRole` (the /teams/:id/members routes).
- *
- * ISS-12135: the home team is OWNED by the fake-named owner and the signed-in
- * person ADMINISTERS it. The base seed made the signed-in person its owner, so
- * that membership is moved to admin here.
- */
 export async function seedOrgPeople(context: VibeSeedContext): Promise<void> {
   const { organizationId } = context;
   await applyProfile(
@@ -58,7 +48,6 @@ export async function seedOrgPeople(context: VibeSeedContext): Promise<void> {
   );
 }
 
-/** The create path leaves `role` alone on an existing row and never sets the GitHub handle. */
 async function applyProfile(
   userId: string,
   organizationId: string,
@@ -70,7 +59,6 @@ async function applyProfile(
   });
 }
 
-/** Run after GitHub replay, which can materialize more golden-corpus users. */
 export async function relabelGoldenUsers(
   context: VibeSeedContext
 ): Promise<void> {
@@ -90,16 +78,15 @@ export async function relabelGoldenUsers(
   }
 }
 
-/**
- * A seeded person's user row, created through the Clerk webhook's writer with
- * the person's role, GitHub handle and connected GitHub account. Also called
- * before the golden import (ISS-12135), which gives each teammate their own
- * corpus sessions.
- */
 export async function upsertPerson(
   organizationId: string,
   person: VibeSeedPerson
 ): Promise<string> {
+  await reserveSeedUser({
+    clerkId: person.clerkId,
+    organizationId,
+    email: person.email,
+  });
   const user = await usersService.upsertByClerkIdAndOrg({
     clerkId: person.clerkId,
     organizationId,
@@ -115,7 +102,6 @@ export async function upsertPerson(
   return user.id;
 }
 
-/** Add the member with `role`, or move an existing membership to it. */
 async function ensureTeamRole(
   teamId: string,
   userId: string,
@@ -131,13 +117,6 @@ async function ensureTeamRole(
   }
 }
 
-/**
- * ISS-12135: the person's connected GitHub account, as the GitHub connect flow
- * records it: the seeded corpus's pushes, pull requests and reviews carry the
- * person's handle and GitHub id (`gitHubPerson`), and the product attributes
- * a GitHub author to the org member whose connection holds that id, instead of
- * creating a "<login> GitHub" stand-in user.
- */
 async function connectGitHub(
   userId: string,
   organizationId: string,

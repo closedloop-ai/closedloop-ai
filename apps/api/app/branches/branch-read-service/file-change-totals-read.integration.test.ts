@@ -15,26 +15,6 @@ import {
   getBranchFileChangeTotals,
 } from "@/app/branches/branch-read-service/file-change-totals-read";
 
-/**
- * ISS-10298 — the file-cache fold moved out of JavaScript and into one grouped
- * statement, so only a real Postgres can prove it still answers what the
- * per-file fold answered. Asserted against ROWS a real database returned, never
- * against generated SQL text.
- *
- * The case that matters is the PARTIAL cache: the database's `SUM` skips
- * `NULL`s, so a naive fold would report a confident total over only the files
- * that enriched, which `isLocEnriched` accepts and every LOC surface then
- * presents as a measured size. Every case below is stated twice — once as the
- * value the grouped statement produced, once as the value the in-memory
- * reference fold produces from the same rows — so a divergence fails rather
- * than being read past.
- *
- * Each case also seeds a branch the read must NOT fold into another's totals,
- * so an assertion cannot pass by the statement simply summing everything.
- *
- * Runs inside `autoRollbackTransaction`; nothing persists.
- */
-
 const hasDatabase = Boolean(keys().DATABASE_URL);
 const describeIfDb = hasDatabase ? describe : describe.skip;
 
@@ -89,8 +69,6 @@ describeIfDb("getBranchFileChangeTotals", () => {
         getBranchFileChangeTotals(db, organizationId, [branchId, completeId])
       );
 
-      // NOT `{ additions: 10 }` — the sum over the files that did enrich is the
-      // confident-looking wrong answer this whole rule exists to refuse.
       expect(totals.get(branchId)).toEqual({
         additions: null,
         deletions: 8,
@@ -98,8 +76,6 @@ describeIfDb("getBranchFileChangeTotals", () => {
         headSha: HEAD_SHA,
       });
       expect(totals.get(branchId)).toEqual(referenceFold(files));
-      // The sibling proves the null is the partial file's doing, not the read
-      // failing to sum at all.
       expect(totals.get(completeId)?.additions).toBe(1);
     });
   });
@@ -137,17 +113,12 @@ describeIfDb("getBranchFileChangeTotals", () => {
       );
 
       expect(totals.has(branchId)).toBe(false);
-      // The absence has to resolve the way an empty row set did at the surface
-      // that consumes it, not merely be absent in the map.
       expect(
         currentFileTotals(EMPTY_BRANCH_FILE_CHANGE_TOTALS, HEAD_SHA, HEAD_SHA)
       ).toEqual({ additions: null, deletions: null, filesChanged: null });
     });
   });
 
-  // A refresh deletes a branch's rows before writing the new head's, so rows for
-  // two heads coexist only mid-flight. The relation load this replaced had no
-  // head predicate and summed both diffs together as a measured size.
   it("reads a branch caught mid-refresh as unknown, not as a sum across two heads", async () => {
     await autoRollbackTransaction(async () => {
       const organizationId = await createTestOrganization();

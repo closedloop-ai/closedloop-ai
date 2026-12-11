@@ -26,7 +26,6 @@ type LexerState = {
   tokens: ShellToken[];
 };
 
-/** Tokenize statically known shell text into command boundaries and words. */
 export function shellTokens(command: string): ShellToken[] {
   const text = stripQuotedContent(command, findHeredocSpans(command));
   const state: LexerState = {

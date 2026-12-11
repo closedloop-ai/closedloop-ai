@@ -1,8 +1,13 @@
+import { ARTIFACT_STATUS_UNKNOWN_LABEL } from "@repo/api/src/types/artifact-status-display";
 import { Priority } from "@repo/api/src/types/common";
+import {
+  ProjectStatus,
+  type ProjectWithDetails,
+} from "@repo/api/src/types/project";
 import { FeatureFlagAdapterProvider } from "@repo/app/shared/feature-flags/provider";
 import { createStaticFeatureFlagAdapter } from "@repo/app/shared/feature-flags/static-feature-flag-adapter";
-import { GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
-import { stubContainerWidthPx } from "@repo/app/test/mocks/container-width";
+import { hoverAvatar } from "@repo/design-system/__tests__/support/avatar-hover";
+import { ContextMenuItem } from "@repo/design-system/components/ui/context-menu";
 import { priorityLabel } from "@repo/design-system/lib/priority-order";
 import { fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -14,6 +19,8 @@ import {
   GRACE,
   makeProjectSummaryRow,
 } from "../../__tests__/project-summary-row-fixtures";
+import { PROJECT_STATUS_LABELS } from "../../lib/project-constants";
+import { toProjectSummaryRow } from "../../lib/project-summary-adapter";
 import { ProjectsTable } from "../projects-table";
 
 const navigate = vi.fn();
@@ -42,6 +49,7 @@ const BOREALIS = makeProjectSummaryRow({
 const ROWS = [APOLLO, BOREALIS];
 const APOLLO_NAME = /Apollo/;
 const GRID_TEMPLATE_SELECTOR = '[style*="grid-template-columns"]';
+const UNKNOWN_PROJECT_STATUS: string = "PAUSED";
 
 function dataRow(name: string): HTMLElement {
   const element = screen
@@ -57,8 +65,14 @@ beforeEach(() => {
   navigate.mockReset();
 });
 
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 describe("ProjectsTable read-only cells", () => {
-  it("adopts the product pointer contract only when its rollout key is enabled", () => {
+  // ISS-14491 AC-8: gridview-adoption retired enabled, so the contract is
+  // unconditional (the ISS-10245 precedent for a retired key).
+  it("adopts the product pointer contract unconditionally", () => {
     const renderProductionCaller = (enabledFlags: string[]) =>
       render(
         <FeatureFlagAdapterProvider
@@ -70,17 +84,7 @@ describe("ProjectsTable read-only cells", () => {
         </FeatureFlagAdapterProvider>
       );
 
-    const disabled = renderProductionCaller([]);
-    expect(
-      disabled.container.querySelector(
-        '[data-grid-interaction-contract="pointer-hover"]'
-      )
-    ).toBeNull();
-    disabled.unmount();
-
-    const enabled = renderProductionCaller([
-      GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY,
-    ]);
+    const enabled = renderProductionCaller([]);
     expect(
       enabled.container.querySelector(
         '[data-grid-interaction-contract="pointer-hover"]'
@@ -102,6 +106,47 @@ describe("ProjectsTable read-only cells", () => {
     const borealis = dataRow("Borealis");
     expect(within(borealis).getByText(priorityLabel(null))).toBeInTheDocument();
     expect(within(borealis).getByText("—")).toBeInTheDocument();
+  });
+
+  it("renders each project's own status (ISS-13814)", () => {
+    render(
+      <ProjectsTable
+        rows={[
+          { ...APOLLO, status: ProjectStatus.Completed },
+          { ...BOREALIS, status: ProjectStatus.NotStarted },
+        ]}
+      />
+    );
+    expect(
+      within(dataRow("Apollo")).getByText(
+        PROJECT_STATUS_LABELS[ProjectStatus.Completed]
+      )
+    ).toBeInTheDocument();
+    expect(
+      within(dataRow("Borealis")).getByText(
+        PROJECT_STATUS_LABELS[ProjectStatus.NotStarted]
+      )
+    ).toBeInTheDocument();
+  });
+
+  it("renders the Unknown label for a status the adapter dropped (ISS-13814)", () => {
+    const dropped = toProjectSummaryRow({
+      completionPercentage: 0,
+      id: "3",
+      name: "Ceres",
+      slug: "PRO-3",
+      status: UNKNOWN_PROJECT_STATUS,
+      updatedAt: new Date("2026-09-01T12:00:00.000Z"),
+    } as ProjectWithDetails);
+    render(
+      <ProjectsTable
+        rows={[{ ...APOLLO, status: ProjectStatus.Completed }, dropped]}
+      />
+    );
+    expect(statusCell("Ceres").textContent).toBe(ARTIFACT_STATUS_UNKNOWN_LABEL);
+    expect(statusCell("Apollo").textContent).toBe(
+      PROJECT_STATUS_LABELS[ProjectStatus.Completed]
+    );
   });
 
   it("keeps Ctrl+A selection without a wide header checkbox", () => {
@@ -142,9 +187,6 @@ describe("ProjectsTable read-only cells", () => {
 
   it("draws each owner as one initial on the shared avatar colours", () => {
     render(<ProjectsTable rows={ROWS} />);
-    // One initial on every avatar, on the shared avatar colours (Nerys,
-    // 2026-10-22): ADA's stored "AL" draws "A"; GRACE's "GH" draws "G".
-    // The letter sits in its own span; the colours are on the fallback.
     const ada = within(dataRow("Apollo"))
       .getByText("A")
       .closest('[data-slot="avatar-fallback"]');
@@ -157,6 +199,22 @@ describe("ProjectsTable read-only cells", () => {
     expect(plain).toHaveClass("bg-avatar-placeholder");
     expect(plain).not.toHaveClass("text-white");
     expect(plain?.getAttribute("style")).toBeNull();
+  });
+
+  it("names the owner once when the owner avatar is hovered", () => {
+    vi.useFakeTimers();
+    render(<ProjectsTable rows={[APOLLO]} />);
+    const avatar = within(dataRow("Apollo"))
+      .getByText("A")
+      .closest('[data-slot="avatar"]');
+    if (!avatar) {
+      throw new Error("no owner avatar rendered");
+    }
+
+    hoverAvatar(avatar);
+
+    expect(screen.getAllByRole("tooltip")).toHaveLength(1);
+    expect(screen.getByRole("tooltip")).toHaveTextContent(ADA.name);
   });
 
   it("renders the No owner placeholder for an unowned project", () => {
@@ -191,28 +249,28 @@ describe("ProjectsTable host hooks", () => {
     expect(within(apollo).queryByText("8/14/26")).toBeNull();
   });
 
-  it("adds a trailing actions column only when the host supplies row actions", () => {
+  it("ISS-14491 opens the host's row menu on a right-click and adds no actions column", () => {
     const { unmount } = render(
       <ProjectsTable
-        rowActions={(project) => (
-          <button type="button">{`actions-${project.id}`}</button>
+        renderRowContextMenu={(project) => (
+          <ContextMenuItem>{`actions-${project.id}`}</ContextMenuItem>
         )}
         rows={ROWS}
       />
     );
     expect(
-      within(dataRow("Borealis")).getByRole("button", { name: "actions-2" })
-    ).toBeInTheDocument();
-    expect(
       document.querySelector(GRID_TEMPLATE_SELECTOR)?.getAttribute("style")
-    ).toContain("124px 164px 124px 124px 48px");
+    ).toContain("minmax(420px, 1fr) 124px 124px 164px 124px 124px;");
+    expect(screen.queryByRole("menuitem", { name: "actions-2" })).toBeNull();
+    fireEvent.contextMenu(dataRow("Borealis"));
+    expect(
+      screen.getByRole("menuitem", { name: "actions-2" })
+    ).toBeInTheDocument();
     unmount();
 
     render(<ProjectsTable rows={ROWS} />);
-    expect(screen.queryByRole("button", { name: "actions-2" })).toBeNull();
-    expect(
-      document.querySelector(GRID_TEMPLATE_SELECTOR)?.getAttribute("style")
-    ).toContain("minmax(420px, 1fr) 124px 164px 124px 124px;");
+    fireEvent.contextMenu(dataRow("Borealis"));
+    expect(screen.queryByRole("menu")).toBeNull();
   });
 
   it("uses the host width for a column and the default for one it omits", () => {
@@ -225,7 +283,7 @@ describe("ProjectsTable host hooks", () => {
     );
     expect(
       document.querySelector(GRID_TEMPLATE_SELECTOR)?.getAttribute("style")
-    ).toContain("minmax(200px, 1fr) 124px 300px 124px 124px;");
+    ).toContain("minmax(200px, 1fr) 124px 124px 300px 124px 124px;");
   });
 
   it("links the lead cell and navigates on a row click when the host gives hrefs", async () => {
@@ -270,12 +328,31 @@ describe("[DT-01][DT-02][DT-16] ProjectsTable narrow list", () => {
     restoreContainerWidth = null;
   });
 
-  it("keeps only the Name projection while preserving the production lead link", () => {
+  it("ISS-14200 keeps the selected Project columns reachable in the narrow viewport", () => {
+    render(
+      <FeatureFlagAdapterProvider
+        adapter={createStaticFeatureFlagAdapter({
+          enabledFlags: [],
+        })}
+      >
+        <ProjectsTable rows={ROWS} />
+      </FeatureFlagAdapterProvider>
+    );
+    expect(screen.getAllByRole("columnheader").length).toBeGreaterThan(1);
+    expect(screen.getByRole("grid")).toHaveClass("min-w-fit");
+    expect(screen.getAllByText(ADA.name).length).toBeGreaterThan(0);
+    const leadCell = document.querySelector<HTMLElement>(
+      '[data-grid-row] [aria-colindex="1"]'
+    );
+    expect(leadCell).toHaveClass("sticky");
+  });
+
+  it("keeps only the Name projection for a Name-only view while preserving the production lead link", () => {
     const onSelectAllRows = vi.fn();
     render(
       <FeatureFlagAdapterProvider
         adapter={createStaticFeatureFlagAdapter({
-          enabledFlags: [GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY],
+          enabledFlags: [],
         })}
       >
         <ProjectsTable
@@ -284,6 +361,7 @@ describe("[DT-01][DT-02][DT-16] ProjectsTable narrow list", () => {
           selection={{
             onSelectAllRows,
           }}
+          visibleColumnIds={new Set<string>()}
         />
       </FeatureFlagAdapterProvider>
     );
@@ -306,17 +384,14 @@ describe("[DT-01][DT-02][DT-16] ProjectsTable narrow list", () => {
     expect(screen.queryByText("8/14/26")).toBeNull();
     expect(document.querySelectorAll("dl")).toHaveLength(0);
   });
-
-  it("keeps the captured-main Project cards at compact content width while the rollout flag is off", () => {
-    const restoreWidth = stubContainerWidthPx(390);
-    try {
-      render(<ProjectsTable rows={ROWS} />);
-
-      expect(screen.queryByRole("grid")).toBeNull();
-      expect(document.querySelectorAll("[data-grid-card-id]")).toHaveLength(2);
-      expect(screen.getByText(ADA.name)).toBeVisible();
-    } finally {
-      restoreWidth();
-    }
-  });
 });
+
+function statusCell(name: string): HTMLElement {
+  const cell = dataRow(name).querySelector<HTMLElement>(
+    '[data-column-id="status"]'
+  );
+  if (!cell) {
+    throw new Error(`no Status cell in row ${name}`);
+  }
+  return cell;
+}

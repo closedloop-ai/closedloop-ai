@@ -10,28 +10,6 @@ import {
   useDesktopAppCoreMode,
 } from "../desktop-app-core-provider";
 
-/**
- * A mounted reader must follow the `QueryClient` this provider swaps under it.
- *
- * `useDesktopAppCoreStack` builds a NEW client on every mode change, and React
- * Query binds an observer to the client present at its FIRST render and never
- * rebinds it when the context value changes. So without a remount the swap
- * reaches `useQueryClient()` — every imperative `setQueryData`/`getQueryData`,
- * and every mutation's cache write — while leaving already-mounted `useQuery`
- * readers on the discarded client's cache for the life of the app. Nothing
- * errors: the reader keeps rendering the last value it saw, so a write lands
- * and the screen simply never moves.
- *
- * That is what kept the resumed sync step off screen (ISS-11249): the
- * checklist's transition was accepted and persisted, and the modal's own
- * snapshot query was still bound to the pre-flip client.
- *
- * The flip here is the production one — offline to online promotes Local to
- * Cloud — and the assertion is the crossing itself rather than any onboarding
- * copy, because the defect belongs to this provider and reaches every desktop
- * query.
- */
-
 const AUTHENTICATED: DesktopAuthState = {
   status: DesktopAuthStatus.Authenticated,
   userId: "user-1",
@@ -58,9 +36,7 @@ function setupDesktopApi() {
     configurable: true,
     value: {
       getDesktopAuthState: vi.fn(() => Promise.resolve(AUTHENTICATED)),
-      onDesktopAuthStateChanged: vi.fn(() => () => {
-        // no auth transitions in this suite
-      }),
+      onDesktopAuthStateChanged: vi.fn(() => () => {}),
       getSyncConsentRecord: vi.fn(() => Promise.resolve(CONSENTED)),
     },
   });
@@ -126,9 +102,6 @@ describe("Desktop app-core client swap", () => {
       expect(result.current.mode).toBe(DesktopAppCoreMode.Cloud);
     });
 
-    // The write every mutation's `onSuccess` performs: through the client the
-    // tree resolves RIGHT NOW. A reader still bound to the discarded client
-    // never sees it, which is the defect rather than a slow update.
     act(() => {
       result.current.client.setQueryData(PROBE_KEY, WRITTEN_AFTER_SWAP);
     });

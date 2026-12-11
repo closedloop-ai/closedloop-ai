@@ -1,25 +1,11 @@
-/**
- * ISS-12552 (PRD-800): the facts the write-to-commit join
- * reads. A file write records a call that wrote files and the paths it wrote;
- * a git write records a commit, push or PR create, the branch it named, and
- * the changed files its own output lists. Each records what the call did,
- * successful or not; the join decides what proves. These stay on the Desktop:
- * only the join's per-branch result is synced, so no path leaves the device
- * (Daveth Oakhurst, 2026-10-20).
- *
- * Commits are read here, on the branch the commit's own output names or the
- * branch the session last checked out, since a quiet commit (`-q`) names
- * none. Pushes and PR creates come from the caller (Desktop's artifact-ref
- * extractor reads their branches), by position in the tool-use stream.
- */
 import { ToolResultState } from "@repo/api/src/types/operation-claims";
 import { extractDiffFilePaths } from "../harness/codex/codex-diff-stats";
 import { isShellCommandToolUse, shellCommand } from "../harness/parser-utils";
 import type { IndexedToolUse } from "../harness/session-tool-uses";
+import { isPersistedToolResult } from "../harness/tool-result-facts";
 import type { NormalizedToolUse } from "../harness/types";
 import { resultStateOf } from "./claim-result-state";
 
-/** What a git write did. */
 export const GitWriteAction = {
   Commit: "commit",
   Push: "push",
@@ -35,35 +21,26 @@ export const RepositoryActivityKind = {
 export type RepositoryActivityKind =
   (typeof RepositoryActivityKind)[keyof typeof RepositoryActivityKind];
 
-/** One call's file write or git write, as the join reads it. */
 export type RepositoryActivity = {
   key: string;
   kind: RepositoryActivityKind;
   resultState: ToolResultState;
   requestKey?: string;
   invokedAt?: string;
-  /** A file write's paths, as the call wrote them. */
   paths?: string[];
   gitAction?: GitWriteAction;
-  /** The branch a git write named. */
   branch?: string;
-  /** The changed files a commit's own output lists, as it lists them. */
   changedPaths?: string[];
-  /** The changed-file count a commit's own output reports. */
   filesChanged?: number;
+  resultPersisted?: true;
 };
 
-/**
- * A push or PR create the caller found in the tool-use stream. Commits are
- * read here, where the checked-out branch is known.
- */
 export type GitWriteInput = {
   toolIndex: number;
   branch: string;
   action: Exclude<GitWriteAction, typeof GitWriteAction.Commit>;
 };
 
-/** Tools whose input names the one file they write. */
 const FILE_PATH_TOOLS: ReadonlyMap<string, string> = new Map([
   ["Write", "file_path"],
   ["Edit", "file_path"],
@@ -111,7 +88,6 @@ export function repositoryActivity(
   const seen = new Set<string>();
   for (const write of gitWrites) {
     const call = byIndex.get(write.toolIndex);
-    // One call can push and create a PR, or name two branches: one claim each.
     const kind = `git:${write.action}:${write.branch}`;
     const seenKey = `${write.toolIndex}\u0000${kind}`;
     if (!call || seen.has(seenKey)) {
@@ -128,11 +104,6 @@ export function repositoryActivity(
   return claims;
 }
 
-/**
- * A shell call's commits, each on the branch its own output names, else the
- * branch this call or an earlier successful one checked out. Updates the
- * tracker with any branch this call switches to.
- */
 function commitClaims(
   harness: string,
   call: IndexedToolUse,
@@ -141,7 +112,7 @@ function commitClaims(
   if (!isShellCommandToolUse(call.tu)) {
     return [];
   }
-  const succeeded = resultStateOf(call.tu) === ToolResultState.Present;
+  const succeeded = callReturned(call.tu);
   const output = outputText(call.tu.output);
   let branch = tracker.current;
   let committed = false;
@@ -189,7 +160,6 @@ function createBranchTracker(): BranchTracker {
 
 type GitInvocation = { subcommand: string; args: string[] };
 
-/** `git [global options] <subcommand> args`, or null for any other command. */
 function gitInvocation(tokens: readonly string[]): GitInvocation | null {
   const [program, ...rest] = tokens;
   if (!(program === "git" || program?.endsWith("/git"))) {
@@ -209,7 +179,6 @@ function gitInvocation(tokens: readonly string[]): GitInvocation | null {
   return null;
 }
 
-/** The branch a checkout or switch creates or moves to, when the command names it. */
 function switchedBranch(git: GitInvocation): string | undefined {
   if (git.subcommand !== "checkout" && git.subcommand !== "switch") {
     return;
@@ -226,7 +195,6 @@ function switchedBranch(git: GitInvocation): string | undefined {
   return;
 }
 
-/** Whether a git command's output names the checked-out branch. */
 function reportsBranch(git: GitInvocation): boolean {
   return (
     git.subcommand === "checkout" ||
@@ -236,7 +204,6 @@ function reportsBranch(git: GitInvocation): boolean {
   );
 }
 
-/** A branch the output itself reports as checked out. */
 function reportedBranch(output: string): string | undefined {
   const switched = SWITCHED_TO_BRANCH_RE.exec(output)?.[1];
   if (switched) {
@@ -252,7 +219,6 @@ function reportedBranch(output: string): string | undefined {
     : undefined;
 }
 
-/** A command string's simple commands, each as whitespace tokens, quotes dropped. */
 function commandSegments(command: string): string[][] {
   return command
     .split(COMMAND_SEPARATOR_RE)
@@ -264,7 +230,6 @@ function commandSegments(command: string): string[][] {
     .filter((tokens) => tokens.length > 0);
 }
 
-/** The paths a file-mutation call wrote; none for any other call. */
 export function fileWritePaths(tu: NormalizedToolUse): string[] {
   const input =
     tu.input && typeof tu.input === "object"
@@ -287,7 +252,6 @@ export function fileWritePaths(tu: NormalizedToolUse): string[] {
   return [];
 }
 
-/** The changed files and count a commit's own output reports. */
 export function commitListing(output: unknown): {
   changedPaths: string[];
   filesChanged?: number;
@@ -339,8 +303,26 @@ function callFields(
     key: callId
       ? `${harness}:${kind}:${callId}`
       : `${harness}:${kind}:ordinal:${call.toolIndex}`,
-    resultState: resultStateOf(call.tu),
+    resultState: activityResultState(call.tu),
+    ...(isPersistedSuccess(call.tu) ? { resultPersisted: true as const } : {}),
     ...(call.tu.requestKey ? { requestKey: call.tu.requestKey } : {}),
     ...(call.tu.timestamp ? { invokedAt: call.tu.timestamp } : {}),
   };
+}
+
+function activityResultState(tu: NormalizedToolUse): ToolResultState {
+  return tu.isError === true ? ToolResultState.Error : resultStateOf(tu);
+}
+
+function isPersistedSuccess(tu: NormalizedToolUse): boolean {
+  return (
+    activityResultState(tu) === ToolResultState.SourceTruncated &&
+    isPersistedToolResult(outputText(tu.output))
+  );
+}
+
+function callReturned(tu: NormalizedToolUse): boolean {
+  return (
+    resultStateOf(tu) === ToolResultState.Present || isPersistedSuccess(tu)
+  );
 }

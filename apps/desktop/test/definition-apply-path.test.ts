@@ -1,22 +1,3 @@
-/**
- * @file definition-apply-path.test.ts
- * @description ISS-5274 — the DB half of the definition pipeline, exercised
- * through `applyDiscoveredDefinitions` directly: the entry point the db-host
- * uses to write a set the compute WORKER walked.
- *
- * Two properties have to hold on this path specifically, because it is the one
- * that no longer does its own walking:
- *
- *  1. The scope context must be carried across, not re-derived. Dropping
- *     `userScopeRoots` persists `scope = null` for every OpenCode user-global
- *     definition — the ISS-4386 regression — and it would be invisible, since
- *     the on-host fallback (which derives its own) only runs when this path
- *     already failed.
- *  2. `reconcileDefinitionAccessState` must still run here, or a previously
- *     `resolved` row whose file is gone would keep claiming to be resolved
- *     forever on the worker path.
- */
-
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
@@ -75,17 +56,12 @@ test("an OpenCode config-home definition applies as scope='user' through the pre
           harness: Harness.Opencode,
         }),
       ],
-      // The context the db-host resolved and shipped alongside the walk. It is
-      // NOT recomputed here — that is the point of carrying it.
       { homeDir: "/home/u", userScopeRoots: [openCodeHome] },
       new Date().toISOString()
     );
 
     assert.equal(summary.upserted, 1);
     const rows = await scopeOf(prisma, "oc-agent");
-    // OpenCode's user-global home is not under `<home>/.claude`, so without
-    // `userScopeRoots` this row persists `scope = null` and loses its user
-    // provenance in sync (ISS-4386).
     assert.equal(rows[0]?.scope, ComponentScope.User);
   } finally {
     await close();
@@ -105,14 +81,11 @@ test("dropping userScopeRoots would lose the user scope — the guard is load-be
           harness: Harness.Opencode,
         }),
       ],
-      // Same definition, context WITHOUT the OpenCode root.
       { homeDir: "/home/u", userScopeRoots: [] },
       new Date().toISOString()
     );
 
     const rows = await scopeOf(prisma, "oc-agent-2");
-    // Pins that the previous test is actually exercising `userScopeRoots` and
-    // not passing for some unrelated reason.
     assert.equal(rows[0]?.scope, null);
   } finally {
     await close();
@@ -155,7 +128,6 @@ test("a resolved row absent from the applied set and gone from disk is demoted t
   try {
     const gonePath = path.join(tmp, "deleted.md");
     const now = new Date().toISOString();
-    // First pass: the file exists, so the row lands `resolved`.
     await prisma.write((client) =>
       client.$executeRawUnsafe(
         `INSERT INTO agent_components
@@ -168,7 +140,6 @@ test("a resolved row absent from the applied set and gone from disk is demoted t
       )
     );
 
-    // Second pass: the worker walked and did NOT find it (the file is gone).
     await applyDiscoveredDefinitions(
       prisma,
       [definition()],
@@ -177,9 +148,6 @@ test("a resolved row absent from the applied set and gone from disk is demoted t
     );
 
     const rows = await scopeOf(prisma, "ghost");
-    // Reconciliation must still run on the precomputed path, or a deleted
-    // definition keeps claiming `resolved` forever whenever the worker path is
-    // healthy — which is the normal case.
     assert.equal(rows[0]?.resolved_state, "missing");
   } finally {
     await close();

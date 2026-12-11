@@ -60,8 +60,6 @@ describe("seedLocalActivity", () => {
     await insertSession("s4", null, EARLY);
     await insertSession("s5", "claude", EARLY);
     await insertSession("s6", "cursor", EARLY);
-    // s0 was already opened: its first view time is kept, and it still counts
-    // as viewed because recordThreadViewed reports an existing view as true
     await db.run(
       "INSERT INTO session_viewership (session_id, first_viewed_at) VALUES ('s0', $1)",
       PRE_VIEWED_AT
@@ -78,7 +76,6 @@ describe("seedLocalActivity", () => {
     );
     expect(views).toEqual([
       { session_id: "s0", first_viewed_at: PRE_VIEWED_AT },
-      // last activity + 5 minutes
       { session_id: "s3", first_viewed_at: NOW.toISOString() },
       { session_id: "s6", first_viewed_at: "2026-10-01T10:05:00.000Z" },
     ]);

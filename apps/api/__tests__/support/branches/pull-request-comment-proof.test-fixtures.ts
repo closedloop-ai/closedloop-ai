@@ -17,7 +17,6 @@ import {
   withDb,
 } from "@repo/database";
 import type { GitHubCommentAuthor } from "@repo/github";
-import { readSql } from "@/__tests__/support/branches/contributor-parity.test-fixtures";
 import {
   GITHUB_TEST_AUTHOR,
   GITHUB_TEST_REPOSITORY,
@@ -25,11 +24,10 @@ import {
   seedGitHubCommentScope,
 } from "@/__tests__/support/comments/github-apply-external.test-fixtures";
 import { artifactCollaboratorsService } from "@/app/artifacts/collaborators/service";
-import { branchPullRequestDetailOrderBy } from "@/app/branches/branch-read-selects";
+import { branchPullRequestDetailOrderBy } from "@/app/branches/branch-pull-request-summary-select";
 import { resolveBranchDetailIdentityData } from "@/app/branches/branch-read-service/identity-attribution";
 import { REQUIRED_PULL_REQUEST_COMMENT_LANES } from "@/app/comments/service/github/github-comment-acquisition-proof";
 
-/** The PR author every proven fixture carries, so its PR-author source is complete. */
 export const PULL_REQUEST_AUTHOR_ID = "5151";
 
 export const HUMAN_AUTHOR: GitHubCommentAuthor = {
@@ -37,7 +35,6 @@ export const HUMAN_AUTHOR: GitHubCommentAuthor = {
   actorType: GitHubActorType.User,
 };
 
-/** A second GitHub human, distinct from {@link HUMAN_AUTHOR}. */
 export const OTHER_HUMAN_AUTHOR: GitHubCommentAuthor = {
   id: 7373,
   login: "hubot-human",
@@ -55,13 +52,8 @@ export type HostCollaborators = {
 export type Hosts = {
   batch: HostCollaborators;
   detail: HostCollaborators;
-  sql: Pick<HostCollaborators, "availability" | "people">;
 };
 
-/**
- * A Branch with one current PR whose every source but PR comments is complete:
- * push coverage is complete (unless overridden) and the PR has a human author.
- */
 export async function seedProvenScope(
   organizationId: string,
   options: {
@@ -87,7 +79,6 @@ export async function seedProvenScope(
   return scope;
 }
 
-/** Another PR on the scope's Branch, with the same human author. */
 export async function seedSecondPullRequest(
   scope: GitHubCommentScope
 ): Promise<GitHubCommentScope> {
@@ -107,7 +98,6 @@ export async function seedSecondPullRequest(
   return { ...scope, pullRequestDetailId: pullRequest.id };
 }
 
-/** Writes `COMPLETE` proof for every required lane, without a reconcile. */
 export async function seedCompleteProof(
   scope: GitHubCommentScope
 ): Promise<void> {
@@ -141,10 +131,6 @@ export async function deleteLaneProof(
   );
 }
 
-/**
- * `count` stored issue comments on the scope's PR, all by one human GitHub
- * author linked to `userId`, written directly so no reconcile retracts them.
- */
 export async function seedStoredGitHubComments(
   scope: GitHubCommentScope,
   userId: string,
@@ -203,9 +189,8 @@ export async function seedStoredGitHubComments(
 }
 
 /**
- * The same Branch through the batch route's service, the Branch detail read
- * and the Branches-list SQL, in one comparable shape. The SQL projects no
- * per-source state, so its `pullRequestComments` is left undefined.
+ * The same Branch through the batch route's service and the Branch detail read,
+ * in one comparable shape.
  */
 export async function readHosts(
   organizationId: string,
@@ -242,17 +227,12 @@ export async function readHosts(
   if (!detail) {
     throw new Error("Branch detail omitted the fixture");
   }
-  const sql = await readSql(organizationId, branchId);
   return {
     batch: hostCollaborators(entry.collaborators),
     detail: hostCollaborators(detail),
     pushes: [entry.collaborators, detail].map(
       (collaborators) => collaborators.sources[BranchCollaboratorSource.Pushes]
     ),
-    sql: {
-      availability: sql.collaboratorAvailability,
-      people: [...sql.collaboratorKeys].sort(),
-    },
   };
 }
 

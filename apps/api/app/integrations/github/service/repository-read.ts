@@ -1,7 +1,4 @@
-import type {
-  GetBranchesResponse,
-  GetPullRequestsResponse,
-} from "@repo/api/src/types/github";
+import type { GetBranchesResponse } from "@repo/api/src/types/github";
 import { GitHubInstallationStatus as ApiGitHubInstallationStatusValue } from "@repo/api/src/types/github";
 import type { GitHubInstallationRepository } from "@repo/database";
 import { GitHubInstallationStatus, withDb } from "@repo/database";
@@ -14,31 +11,19 @@ import {
   type GitHubReadCostRoute,
 } from "@/lib/github/github-read-cost-log";
 import { publicRepositoryService } from "../public-repositories/service";
-import { getTrackedPullRequestState } from "../tracked-pull-requests";
 import {
   findVerifiedObservedRepository,
   listVerifiedObservedRepositories,
   readObservedRepositoryBranches,
-  readObservedRepositoryPullRequests,
   type VerifiedObservedRepository,
 } from "./observed-repository-read";
 import {
   buildRepositoryPullRequestsResponse,
+  type GetPullRequestsResponse,
   type RepositoryPullRequestReadOptions,
   readRepositoryPullRequestsWithAuthority,
-  TARGET_PULL_REQUEST_MAX_ITEMS,
-  TARGET_PULL_REQUEST_MAX_PAGES,
 } from "./pull-request-list-read";
 import { requireRepositoryIdentity } from "./repository-identity";
-
-/**
- * The three repository READS behind `/integrations/github/repositories` and its
- * two sub-routes, split out of `service.ts` (PLN-1775 M7) so the installation
- * lane, the installation-free lane, and the public-repository fallback sit in
- * one module instead of accreting onto a service that already owns the whole
- * installation lifecycle. `githubService` delegates to these; it is still the
- * only caller product code should reach for.
- */
 
 /**
  * Get repositories for an organization's GitHub installation.
@@ -82,12 +67,6 @@ export async function readInstallationRepositories(
   return installation.repositories;
 }
 
-/**
- * The repositories an installation-free org can read: verified
- * `github_observed_repository` rows (PLN-1775 M7), ordered exactly as the
- * installation list is. Empty for an org that HAS an active installation —
- * that org is served by `readInstallationRepositories`.
- */
 export function readObservedRepositories(
   organizationId: string
 ): Promise<VerifiedObservedRepository[]> {
@@ -103,11 +82,6 @@ export function readObservedRepositories(
  * @param repositoryId - Internal UUID of GitHubInstallationRepository
  * @param organizationId - Organization ID for authorization
  * @param limit - Maximum number of branches to return (default: 20)
- * @param allowPublicFallback - When false, a non-installation (public)
- *   repository id is treated as not found instead of resolving via the
- *   public-repository store. User-facing callers pass the
- *   `public-github-repos` flag here so a bookmarked/cached public repo id
- *   cannot reach the dark-launched public path outside the rollout (FEA-2764).
  * @param readerUserId - Whose credential the installation-free path reads
  *   with. Absent for server-side callers, which only ever hold installation
  *   repository ids; the observation path is skipped without it rather than
@@ -117,10 +91,8 @@ export async function readBranches(
   repositoryId: string,
   organizationId: string,
   limit = 20,
-  allowPublicFallback = true,
   readerUserId?: string
 ): Promise<GetBranchesResponse> {
-  // Look up the repository and its installation
   const repository = await withDb((db) =>
     db.gitHubInstallationRepository.findFirst({
       where: {
@@ -151,13 +123,6 @@ export async function readBranches(
         limit,
       });
     }
-    if (!allowPublicFallback) {
-      // Fail closed: mirror an unknown repository id so the public-repo path
-      // stays unreachable when the flag is disabled for this principal. The
-      // observation path above is a SIBLING of that flag, not a widening of
-      // it — its rows are org-owned and verified, never dark-launched.
-      throw new Error("Repository not found");
-    }
     return publicRepositoryService.getBranches(
       repositoryId,
       organizationId,
@@ -186,19 +151,11 @@ export async function readBranches(
   }
 }
 
-/**
- * Fetch pull requests from GitHub for a repository.
- * Also returns which PR URLs are already tracked as ExternalLinks in the given project.
- */
 export async function readPullRequests(
   repositoryId: string,
   organizationId: string,
-  projectId: string | null,
   options?: RepositoryPullRequestReadOptions,
-  // Optional caller-owned route label for GraphQL cost measurement.
-  costRoute?: GitHubReadCostRoute,
-  // Whose credential the installation-free path reads with; see `readBranches`.
-  readerUserId?: string
+  costRoute?: GitHubReadCostRoute
 ): Promise<GetPullRequestsResponse> {
   const repository = await withDb((db) =>
     db.gitHubInstallationRepository.findFirst({
@@ -215,50 +172,17 @@ export async function readPullRequests(
   );
 
   if (!repository) {
-    const observed = await resolveObservedRepository(
-      repositoryId,
-      organizationId,
-      readerUserId
-    );
-    if (!observed) {
-      throw new Error("Repository not found");
-    }
-    return readObservedRepositoryPullRequests({
-      repository: observed.repository,
-      organizationId,
-      userId: observed.userId,
-      projectId,
-      ...(options ? { options } : {}),
-      ...(costRoute ? { costRoute } : {}),
-    });
+    throw new Error("Repository not found");
   }
 
   const { owner, repo: name } = requireRepositoryIdentity(repository.fullName);
 
   try {
-    const tracked = await getTrackedPullRequestState({
-      organizationId,
-      projectId,
-      repositoryFullName: repository.fullName,
-      repositoryId: repository.id,
-      ...(options?.trackingScope
-        ? { trackingScope: options.trackingScope }
-        : {}),
-    });
-    const targetNumbers = tracked.trackedPrNumbers;
     const pullRequests = await readRepositoryPullRequestsWithAuthority(
       await getInstallationOctokit(repository.installation.installationId),
       owner,
       name,
-      {
-        state: "all",
-        limit: options?.limit ?? 30,
-        maxItems:
-          targetNumbers.length > 0 ? TARGET_PULL_REQUEST_MAX_ITEMS : undefined,
-        maxPages:
-          targetNumbers.length > 0 ? TARGET_PULL_REQUEST_MAX_PAGES : undefined,
-        targetNumbers,
-      },
+      { state: "all", limit: options?.limit ?? 30 },
       costRoute
         ? createGitHubReadCostObserver({
             route: costRoute,
@@ -269,7 +193,7 @@ export async function readPullRequests(
         : undefined
     );
 
-    return buildRepositoryPullRequestsResponse(pullRequests, tracked);
+    return buildRepositoryPullRequestsResponse(pullRequests);
   } catch (error) {
     log.error("[github/service] Failed to fetch pull requests", {
       repositoryId,
@@ -280,12 +204,6 @@ export async function readPullRequests(
   }
 }
 
-/**
- * The installation-free repository behind an id, paired with the reader whose
- * credential resolves it. Returns null without a reader: the observation lane
- * has no server credential to fall back on, and borrowing an arbitrary member's
- * grant is not a fallback — it is an attribution bug.
- */
 async function resolveObservedRepository(
   repositoryId: string,
   organizationId: string,

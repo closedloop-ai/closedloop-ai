@@ -110,12 +110,6 @@ type LaunchState = {
   skipRedirectionTarget: boolean;
 };
 
-/**
- * Reports whether a static shell command launches an executable accepted by
- * `isExecutable`. Heredoc bodies, comments, quoting, substitutions,
- * redirections, compound-command boundaries, and common prefix utilities are
- * interpreted before the executable predicate runs.
- */
 export function shellCommandLaunches(
   command: string | undefined,
   isExecutable: (word: string) => boolean

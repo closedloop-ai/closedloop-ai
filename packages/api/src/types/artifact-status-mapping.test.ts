@@ -208,9 +208,6 @@ describe("ruled rows", () => {
     });
   });
 
-  // ISS-10364 (operator ruling, 2026-09-23/24) retired `waiting`/`stale`/
-  // `unknown` from `DISPLAYED_SESSION_STATUS`, so the three rows this table
-  // used to carry for them are gone.
   it("session (provisional)", () => {
     expect(SESSION_STATUS_MAPPING).toEqual({
       active: { root: "in_progress", detail: "session.running" },
@@ -251,17 +248,10 @@ describe("toArtifactStatusFromSession", () => {
     );
   });
 
-  // ISS-10364: "stale" is a plain literal now (the member is retired). Nothing
-  // upstream can still produce it, so this pins the same fallback as any other
-  // unrecognized spelling rather than a dedicated stale detail.
   it("ISS-10364: folds the retired `stale` spelling to the unknown singleton", () => {
     expect(toArtifactStatusFromSession("stale")).toBe(UNKNOWN_ARTIFACT_STATUS);
   });
 
-  // ISS-5981's backfill was waived, so cloud rows storing this literal are real,
-  // and the retirement must not move them from In progress to Unknown. Written
-  // as a literal rather than `LEGACY_WAITING_WIRE_STATUS`: the value under test
-  // is what a stored row holds, not what this build names it.
   it("ISS-10364: keeps a stored legacy `waiting` row on the active row's answer", () => {
     expect(toArtifactStatusFromSession("waiting")).toEqual(
       SESSION_STATUS_MAPPING[DISPLAYED_SESSION_STATUS.ACTIVE]
@@ -344,11 +334,6 @@ describe("toDisplayedArtifactStatus", () => {
   );
 });
 
-/**
- * ISS-9437. A branch row in a MIXED artifact table carries the raw GitHub PR state in
- * `Artifact.status`, not a `BranchStatus`, so `toArtifactStatusFromBranch` misses it —
- * pinned below, because that miss is the whole reason this fold exists.
- */
 describe("toArtifactStatusFromPullRequestState", () => {
   it("folds a PR state that toArtifactStatusFromBranch cannot", () => {
     expect(toArtifactStatusFromBranch(GitHubPRState.Merged)).toBe(
@@ -378,13 +363,6 @@ describe("toArtifactStatusFromPullRequestState", () => {
     );
   });
 
-  /**
-   * The drift guard. This fold composes `toBranchStatus` — the module that calls
-   * itself the ONE `GitHubPRState`-to-`BranchStatus` derivation — rather than
-   * restating its three rows as a second table. Asserting the composition here is
-   * what keeps that true: rewrite the fold as a hand-written `Record` and this goes
-   * red the moment a branch root moves in only one of them.
-   */
   it.each(Object.values(GitHubPRState))(
     "agrees with toBranchStatus + BRANCH_STATUS_MAPPING for %s",
     (prState) => {

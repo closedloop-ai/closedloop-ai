@@ -2,18 +2,31 @@ import { log } from "@repo/observability/log";
 import { loadDocSyncEnvOrExit } from "./env";
 import { installProcessFaultHandlers } from "./lifecycle/process-faults";
 import { createDocSyncServer, HTTP_SERVER_ERROR_EVENT } from "./server";
+import { claimOwnerSlot, ownerSlotsFor } from "./spike/owner-routing";
 import { pgDocumentStorage } from "./storage/document-storage";
 import { MIGRATIONS_DIR, runMigrationsOrExit } from "./storage/migrate";
 import { createPool, createProbePool } from "./storage/pool";
+import {
+  loadRevocationsOrExit,
+  pgRevocationLog,
+} from "./storage/revocation-log";
 
 const env = await loadDocSyncEnvOrExit(process.env);
 const pool = env ? createPool(env.pg) : undefined;
 const migrated = pool ? await runMigrationsOrExit(pool, MIGRATIONS_DIR) : false;
+const revocationLog = pool && migrated ? pgRevocationLog(pool) : undefined;
+const bootRevocations = revocationLog
+  ? await loadRevocationsOrExit(revocationLog)
+  : undefined;
 
-if (env && pool && migrated) {
+const ownerSlots =
+  env && pool ? ownerSlotsFor(env.spike, pool, env.port) : undefined;
+
+if (env && pool && revocationLog && bootRevocations) {
   const { server, shutdown } = createDocSyncServer(
     env,
-    pgDocumentStorage(pool, createProbePool(env.pg))
+    pgDocumentStorage(pool, createProbePool(env.pg)),
+    { bootRevocations, revocationLog, ownerSlots }
   );
   const exitAfterShutdown = (code: number): void => {
     shutdown().finally(() => process.exit(code));
@@ -33,12 +46,11 @@ if (env && pool && migrated) {
       event: "doc_sync.listening",
       port: server.address.port,
     });
+    if (ownerSlots) {
+      claimOwnerSlot(ownerSlots);
+    }
   }, onServerError);
 
-  // One instance and nowhere to drain to (PLN-2099 E2): SIGTERM alone starts
-  // the shutdown, and SIGINT is the same stop run locally. `on`, not `once`:
-  // a repeated signal must reach the idempotent shutdown, not Node's default
-  // handler, which would kill the process mid-flush.
   process.on("SIGTERM", () => exitAfterShutdown(0));
   process.on("SIGINT", () => exitAfterShutdown(0));
 }

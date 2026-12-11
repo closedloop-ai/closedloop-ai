@@ -1,27 +1,3 @@
-/**
- * @file userdata-migration-wire.test.ts
- * @description ISS-8955 — pin the PRODUCTION wire that supplies the redirect
- * guard's `appName`.
- *
- * The guard skips the FEA-2101 migration whenever `userData` is not at
- * `<appData>/<appName>`. That is only correct if `appName` is byte-identical to
- * the name Electron actually joined onto `appData`, and `startup.ts` is its one
- * production supplier. Nothing else can catch a wrong value: the migration's own
- * suites inject `appName` themselves, so they stay green whatever startup passes.
- *
- * The failure mode is silent and total, in the dangerous direction. Pass the
- * LEGACY spelling — an easy slip in a change whose whole subject is `ClosedLoop`
- * versus `Closedloop` — or let a literal drift from `app.setName(...)`, and
- * `<appData>/<appName>` never equals `userData` on an ordinary launch, so every
- * legacy install takes `skipped-user-data-redirected` and the migration is dead
- * with no test and no error saying so.
- *
- * `run()` cannot be driven in a unit test (it registers Electron protocol
- * handlers, acquires the single-instance lock, and constructs the application),
- * so the invariant is pinned structurally, per AGENTS.md → "Test Practices":
- * parse the module with the TypeScript compiler API and assert on the resolved
- * AST, never on the raw source text.
- */
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import ts from "typescript6";
@@ -75,15 +51,6 @@ test("startup reads appData for the migration rather than deriving it from userD
   }
 });
 
-/**
- * The `<name>:` initializer from EVERY migration call's options object, one
- * entry per call in source order — `undefined` where that call omits the
- * property. Per call rather than a single result: a second
- * `migrateLegacyUserDataDirectory(...)` in `startup.ts` would otherwise leave
- * the first one ungraded, which is the half a wrong `appName` would hide in.
- * Within one object literal the last assignment still wins, matching the
- * duplicate-key semantics the call itself would have at runtime.
- */
 function migrationCallProperties(name: string): (ts.Expression | undefined)[] {
   const perCall: (ts.Expression | undefined)[] = [];
   forEachNode(parseTypeScriptFile(STARTUP_PATH), (node) => {

@@ -6,7 +6,6 @@ import { getConsistentColor } from "../shared/user-colors";
 import { DocSyncConfigContext } from "./doc-sync-config";
 import { DocSyncAwarenessField, useDocSyncRoom } from "./doc-sync-room";
 
-/** One awareness connection, in the shape `filterLiveOthers` and `Presence` read. */
 export type DocSyncPeer = {
   connectionId: number;
   info: { name: string; avatar?: string; color: string };
@@ -15,12 +14,6 @@ export type DocSyncPeer = {
 
 export type DocSyncPeers = { others: DocSyncPeer[]; self: DocSyncPeer | null };
 
-/**
- * The room's awareness peers (PLN-2189 T-2.4). Awareness is snapshotted into
- * state on every `change` event, because a mutable map read during render is
- * memoized away by the React Compiler. A peer's name, avatar and colour are
- * resolved locally from its `userId`; nothing a peer wrote is rendered.
- */
 export function useDocSyncPeers(): DocSyncPeers {
   const awareness = useDocSyncRoom()?.room?.provider.awareness ?? null;
   const resolveUser = useContext(DocSyncConfigContext)?.resolveUser;
@@ -66,7 +59,6 @@ type AwarenessSnapshot = { others: PeerState[]; self: PeerState | null };
 
 const EMPTY_SNAPSHOT: AwarenessSnapshot = { others: [], self: null };
 
-/** A connection that has not written its `user` yet is not a peer yet. */
 const awarenessStateSchema = z.object({
   [DocSyncAwarenessField.User]: z.object({ id: z.string().min(1) }),
   [DocSyncAwarenessField.ReadOnly]: z.boolean().optional(),

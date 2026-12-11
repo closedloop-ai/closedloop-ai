@@ -12,8 +12,6 @@ const PREVIEW_SCHEMA = "preview_my_branch_abc12345";
 const FEA3857_MIGRATION_NAME =
   "20260723030001_fea3857_search_document_concurrent_indexes";
 
-// The FEA-3857 shape: a GIN, a composite btree, and a UNIQUE btree, all built
-// CONCURRENTLY with IF NOT EXISTS.
 const FEA3857_SQL = `-- comment mentioning CREATE INDEX CONCURRENTLY should be ignored
 CREATE INDEX CONCURRENTLY IF NOT EXISTS "search_document_tsv_gin_idx" ON "search_document" USING GIN ("tsv");
 CREATE INDEX CONCURRENTLY IF NOT EXISTS "search_document_organization_id_entity_type_updated_at_idx" ON "search_document"("organization_id", "entity_type", "updated_at");
@@ -42,13 +40,13 @@ const INVALID_RE = /\(invalid\)/;
 const DEFINITION_MISMATCH_RE = /\(definition mismatch\)/;
 const BUILD_ERROR_RE = /boom building index/;
 const ROUTINE_RUNS_RE = /"routine_runs"/;
+const SWEEP_CURSORS_RE = /"allocation_sweep_cursors"/;
+const REFRESH_CURSORS_RE = /"allocation_refresh_cursors"/;
 const ROUTINE_RUNS_MISSING_RE = /relation "routine_runs" does not exist/;
 const UNQUOTED_TABLE_RE = /cannot parse a quoted table name/;
 const SILENT = { log: () => undefined, warn: () => undefined };
 const MIGRATIONS_DIR = join(import.meta.dirname, "..", "prisma", "migrations");
 
-// ISS-12752: a plain-build entry whose table a later migration dropped. The SQL
-// is the ISS-9671 migration's, and `20261020030000_drop_routines` drops its table.
 const ISS9671_MIGRATION_NAME =
   "20260907120000_iss9671_routine_runs_routine_scoped_source_unique";
 const ISS9671_SQL = `CREATE UNIQUE INDEX CONCURRENTLY "routine_runs_organization_id_routine_id_source_run_id_key"
@@ -84,17 +82,11 @@ function usableRow(name: string): ValidityRow {
   };
 }
 
-/**
- * Mock SqlClient modeling the query sequence: SET search_path, pg_advisory_lock,
- * a first INDEX_VALIDITY_SQL (drop-check → beforeRows), DROP/CREATE statements,
- * then a second INDEX_VALIDITY_SQL (verify → afterRows).
- */
 function makeMockClient(
   opts: {
     beforeRows?: ValidityRow[];
     afterRows?: ValidityRow[];
     failBuild?: boolean;
-    /** Tables the schema does not have; a CREATE INDEX on one fails as in Postgres. */
     missingTables?: string[];
   } = {}
 ) {
@@ -165,8 +157,6 @@ describe("parsePlainIndexBuilds", () => {
   });
 
   it("THROWS on any non-index executable fragment (a plain-build migration is index-only)", () => {
-    // A DROP (or any table/data change) must not be silently skipped on preview,
-    // because the whole migration is pre-stamped as applied.
     expect(() =>
       parsePlainIndexBuilds(
         `CREATE INDEX CONCURRENTLY "a_idx" ON "t"("a");
@@ -229,7 +219,6 @@ describe("plainBuildPreviewConcurrentIndexes", () => {
     for (const q of buildQueries) {
       expect(q.text).not.toMatch(CONCURRENTLY_RE);
     }
-    // Verify read back real index state from pg_index (twice: drop-check + verify).
     expect(queries.filter((q) => VALIDITY_RE.test(q.text))).toHaveLength(2);
     expect(client.end).toHaveBeenCalledTimes(1);
   });
@@ -256,7 +245,6 @@ describe("plainBuildPreviewConcurrentIndexes", () => {
 
   it("drops a pre-existing VALID same-named index whose columns drifted, then rebuilds", async () => {
     const { client, queries } = makeMockClient({
-      // Valid + ready + unique, but the definition is missing the entity_id key.
       beforeRows: [
         {
           name: UNIQUE_IDX,
@@ -277,7 +265,7 @@ describe("plainBuildPreviewConcurrentIndexes", () => {
 
   it("throws (fail-closed) when an expected index is missing after building", async () => {
     const { client } = makeMockClient({
-      afterRows: [GIN_IDX, COMPOSITE_IDX].map(usableRow), // UNIQUE_IDX absent
+      afterRows: [GIN_IDX, COMPOSITE_IDX].map(usableRow),
     });
     await expect(
       plainBuildPreviewConcurrentIndexes("postgres://x", PREVIEW_SCHEMA, {
@@ -385,8 +373,6 @@ describe("plainBuildPreviewConcurrentIndexes", () => {
     expect(verify?.values).toEqual([PREVIEW_SCHEMA, FEA3857_INDEX_NAMES]);
   });
 
-  // The schema lacks the table in each case, but no later migration drops it, so
-  // the table should exist at head and the build fails closed (ISS-12752).
   it.each([
     ["no migration drops it", []],
     [
@@ -422,7 +408,7 @@ describe("plainBuildPreviewConcurrentIndexes", () => {
     }
   );
 
-  it("never builds on routine_runs from the real migration set, and verifies the rest (ISS-12752)", async () => {
+  it("never builds on a table a later migration drops, and verifies the rest (ISS-12752)", async () => {
     const declared = PREVIEW_PLAIN_BUILD_CONCURRENT_INDEX_MIGRATIONS.flatMap(
       (name) => parsePlainIndexBuilds(readMigrationSql(name, MIGRATIONS_DIR))
     );
@@ -444,8 +430,17 @@ describe("plainBuildPreviewConcurrentIndexes", () => {
 
     const buildQueries = queries.filter((q) => CREATE_INDEX_RE.test(q.text));
     expect(buildQueries.some((q) => ROUTINE_RUNS_RE.test(q.text))).toBe(false);
+    expect(buildQueries.some((q) => SWEEP_CURSORS_RE.test(q.text))).toBe(false);
+    expect(buildQueries.some((q) => REFRESH_CURSORS_RE.test(q.text))).toBe(
+      false
+    );
     expect(buildQueries).toHaveLength(
-      declared.filter((b) => b.table !== "routine_runs").length
+      declared.filter(
+        (b) =>
+          b.table !== "routine_runs" &&
+          b.table !== "allocation_sweep_cursors" &&
+          b.table !== "allocation_refresh_cursors"
+      ).length
     );
   });
 
@@ -461,7 +456,6 @@ describe("plainBuildPreviewConcurrentIndexes", () => {
   });
 });
 
-/** The FEA-3857 and ISS-9671 fixtures, plus `extra` migrations by name. */
 function fixtureMigrationSql(
   extra: Record<string, string>
 ): (migrationName: string) => string {

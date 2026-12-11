@@ -1,26 +1,57 @@
 import {
   type ArtifactLinkEndpoint,
   type ArtifactLinkWithEndpoints,
+  ArtifactSubtype,
   LinkType,
 } from "@repo/api/src/types/artifact";
+import type { ArtifactActivityFeedItem } from "@repo/api/src/types/artifact-activity-feed";
+import {
+  AttachmentPurpose,
+  AttachmentPurposeSelector,
+  type FileAttachment,
+} from "@repo/api/src/types/attachment";
+import { ThreadStatus } from "@repo/api/src/types/comment";
+import type { CommentAnchor } from "@repo/api/src/types/comment-anchor";
+import { CommentAnchorKind } from "@repo/api/src/types/comment-anchor-kind";
+import { CommentPolicyKey } from "@repo/api/src/types/comment-capabilities";
+import {
+  type CommentThreadDto,
+  commentApiPaths,
+} from "@repo/api/src/types/comment-thread-dto";
 import { Priority } from "@repo/api/src/types/common";
+import type { CustomFieldValueDetail } from "@repo/api/src/types/custom-field";
 import {
   type DocumentDetail,
   DocumentStatus,
   DocumentType,
   type DocumentWithProject,
   IssueStatus,
-  type PullRequestInfo,
-  PullRequestState,
   RepositoryRole,
   SnapshotSource,
 } from "@repo/api/src/types/document";
+import type { DocumentSessionsResponse } from "@repo/api/src/types/document-sessions";
 import { TagColor } from "@repo/api/src/types/tag";
+import type { BasicUser } from "@repo/api/src/types/user";
+import {
+  type ActivityTimelineRow,
+  ActivityTimelineRowKind,
+} from "@repo/app/documents/components/artifact-activity/activity-timeline";
+import {
+  capabilitiesFor,
+  makeComment,
+  makeThread,
+} from "@repo/app/shared/components/comments/comments-pane.fixtures";
+import type { ArtifactDetailTab } from "@repo/app/shared/lib/artifact-detail-tab";
 import type {
   FixtureRequestContext,
   FixtureRoute,
 } from "@repo/app/shared/storybook/fixture-fetch";
 import { createMockDocument } from "@repo/app/shared/test-fixtures/documents";
+import {
+  completeSessionsTrace,
+  sessionsPanelDetail,
+} from "@repo/app/test/fixtures/sessions-timeline/panel-fixtures";
+import { documentRoute } from "../document-route-page";
 import { liveAppShellRoutes } from "./live-app-fixtures";
 import {
   dana,
@@ -248,7 +279,7 @@ export const docDetailFixture = buildDocumentDetail({
 
 const LINKED_AT = new Date("2026-09-03T09:00:00.000Z");
 
-function link(
+export function link(
   source: ArtifactLinkEndpoint,
   target: ArtifactLinkEndpoint
 ): ArtifactLinkWithEndpoints {
@@ -280,6 +311,48 @@ export const artifactLinksFixture = [
 export const issuePlanLinkFixture = link(issues[0] ?? prd, plan);
 
 /**
+ * ISS-14863: the issues the guide produced, one in each delivery state (done,
+ * in progress, in review, to do) and one nobody is assigned to, so its Details
+ * tab's Status and Assignee columns read as Marisol asked. The done issue is also
+ * Related to the guide, so it stands for two links yet draws one row.
+ */
+export const docRelatedIssueLinksFixture: ArtifactLinkWithEndpoints[] = (() => {
+  const guide: ArtifactLinkEndpoint = {
+    ...prd,
+    id: docDetailFixture.id,
+    name: docDetailFixture.title,
+    slug: docDetailFixture.slug,
+    subtype: ArtifactSubtype.Doc,
+  };
+  const template = issues[0] ?? prd;
+  const done: ArtifactLinkEndpoint = {
+    ...template,
+    id: "issue-4",
+    name: "Onboarding checklist in the guide",
+    slug: "ISS-11399",
+    status: IssueStatus.Done,
+  };
+  const unassigned: ArtifactLinkEndpoint = {
+    ...template,
+    assignee: null,
+    assigneeId: null,
+    id: "issue-5",
+    name: "Link the runbooks from the guide",
+    slug: "ISS-11405",
+    status: IssueStatus.Todo,
+  };
+  const relatedToDone: ArtifactLinkWithEndpoints = {
+    ...link(guide, done),
+    id: `link-related-${guide.id}-${done.id}`,
+    linkType: LinkType.RelatesTo,
+  };
+  return [
+    ...[done, ...issues, unassigned].map((issue) => link(guide, issue)),
+    relatedToDone,
+  ];
+})();
+
+/**
  * The resolved-links read for `artifactId`: `direction=source` asks for the
  * artifacts that produced it, `direction=target` for the ones it produced.
  */
@@ -294,25 +367,6 @@ function linksFor(
       : row.sourceId === artifactId
   );
 }
-
-/** The plan's pull request. */
-export const planPullRequestsFixture: PullRequestInfo[] = [
-  {
-    baseBranch: "main",
-    checksStatus: "PASSING",
-    createdAt: new Date("2026-10-04T10:00:00.000Z"),
-    externalLinkId: null,
-    headBranch: "pln-2140-session-trace-timeline",
-    htmlUrl: "https://github.com/closedloop-ai/closedloop-ai/pull/7058",
-    id: "pr-7058",
-    isDraft: false,
-    number: 7058,
-    repoFullName: "closedloop-ai/closedloop-ai",
-    reviewDecision: "APPROVED",
-    state: PullRequestState.Open,
-    title: "Session trace timeline: lanes and zoom",
-  },
-];
 
 function get(path: string, respond: FixtureRoute["respond"]): FixtureRoute {
   return { method: "GET", path, respond };
@@ -361,9 +415,12 @@ export function documentBySlugRoute(
 export function documentDetailRoutes(
   document: DocumentDetail,
   {
+    attachments = [],
     links = [...artifactLinksFixture, issuePlanLinkFixture],
     versions = {},
   }: {
+    /** The document's attached files (ISS-14370); none by default. */
+    attachments?: FileAttachment[];
     links?: ArtifactLinkWithEndpoints[];
     versions?: Record<number, DocumentDetail>;
   } = {}
@@ -371,9 +428,10 @@ export function documentDetailRoutes(
   const id = document.id;
   return [
     documentBySlugRoute(document, versions),
-    get(`/documents/${id}/attachments`, () => []),
-    get(`/documents/${id}/pull-request`, () =>
-      id === plan.id ? planPullRequestsFixture : []
+    get(`/documents/${id}/attachments`, ({ searchParams }) =>
+      searchParams.get("purpose") === AttachmentPurposeSelector.Context
+        ? attachments
+        : []
     ),
     get(`/documents/${id}/inherited-additional-repos`, () => ({
       additionalRepos: [],
@@ -393,9 +451,175 @@ export function documentDetailRoutes(
     ]),
     get(`/teams/${PROJECTS_TEAM_ID}/members`, () => projectsTeamMembersFixture),
     get("/projects", () => projectsFixture),
-    get("/custom-fields", () => customFieldsFixture),
+    ...documentCustomFieldRoutes(id),
     orgUsersRoute,
     noFavoritesRoute,
     ...liveAppShellRoutes,
   ];
+}
+
+/**
+ * The org's custom fields and one document's values, which the document
+ * Details tab reads from `GET /documents/:id/custom-field-values`
+ * (ISS-12859): the Customer and Effort fields, filled.
+ */
+export function documentCustomFieldRoutes(documentId: string): FixtureRoute[] {
+  const value = (
+    fieldId: string,
+    extra: Partial<CustomFieldValueDetail>
+  ): CustomFieldValueDetail[] => {
+    const field = customFieldsFixture.find(
+      (candidate) => candidate.id === fieldId
+    );
+    return field
+      ? [
+          {
+            customFieldId: field.id,
+            dateValue: null,
+            displayValue: null,
+            entityId: documentId,
+            enumValue: null,
+            fieldType: field.fieldType,
+            id: `${documentId}-${field.id}`,
+            multiEnumValues: [],
+            name: field.name,
+            numberValue: null,
+            peopleValues: [],
+            referenceValues: [],
+            showInTable: field.showInTable,
+            textValue: null,
+            ...extra,
+          },
+        ]
+      : [];
+  };
+  return [
+    get("/custom-fields", () => customFieldsFixture),
+    get(`/documents/${documentId}/custom-field-values`, () => [
+      ...value("cf_customer", { textValue: "Northwind Traders" }),
+      ...value("cf_effort", { numberValue: 3 }),
+    ]),
+  ];
+}
+
+/** A file attached to the issue (ISS-14370), as the attachments read lists it. */
+export const issueAttachmentFixture: FileAttachment = {
+  artifactId: issueDetailFixture.id,
+  createdAt: "2026-10-20T15:00:00.000Z",
+  createdById: issueDetailFixture.createdById ?? "user-1",
+  filename: "handoff-notes.pdf",
+  id: "attachment-issue-handoff-notes",
+  mimeType: "application/pdf",
+  purpose: AttachmentPurpose.Context,
+  sizeBytes: 2048,
+};
+
+/**
+ * `GET /documents/:id/activity`: one page, newest first, of the activity rows
+ * among `rows` (given oldest first, as the example timelines are written).
+ */
+export function documentActivityRoute(
+  documentId: string,
+  rows: readonly ActivityTimelineRow[]
+): FixtureRoute {
+  const items: ArtifactActivityFeedItem[] = rows
+    .flatMap((row) =>
+      row.kind === ActivityTimelineRowKind.Activity ? [row.item.event] : []
+    )
+    .reverse();
+  return get(`/documents/${documentId}/activity`, () => ({
+    items,
+    nextCursor: null,
+  }));
+}
+
+/** `GET /artifacts/:id/comments`: `threads`, on the document comment policy. */
+export function documentCommentThreadsRoute(
+  documentId: string,
+  threads: readonly CommentThreadDto[]
+): FixtureRoute {
+  return get(commentApiPaths.artifactComments(documentId), () => ({
+    artifactId: documentId,
+    capabilities: capabilitiesFor(CommentPolicyKey.NativeDocument),
+    nextCursor: null,
+    threads,
+  }));
+}
+
+/** An open thread on `documentId` by `author`, anchored by `anchor`. */
+export function documentThread({
+  anchor,
+  author,
+  body,
+  documentId,
+  id,
+  status = ThreadStatus.Open,
+}: {
+  anchor: CommentAnchor;
+  author: BasicUser;
+  body: string;
+  documentId: string;
+  id: string;
+  status?: ThreadStatus;
+}): CommentThreadDto {
+  return makeThread({
+    anchor,
+    artifactId: documentId,
+    comments: [
+      makeComment({
+        author: {
+          avatarUrl: null,
+          id: author.id,
+          name: [author.firstName, author.lastName].filter(Boolean).join(" "),
+        },
+        body,
+        threadId: id,
+      }),
+    ],
+    id,
+    status,
+  });
+}
+
+/** A text anchor on `exact`, a passage of version `documentVersion`'s body. */
+export function textAnchor(exact: string, documentVersion = 1): CommentAnchor {
+  return {
+    documentVersion,
+    kind: CommentAnchorKind.Text,
+    quote: { exact, prefix: "", suffix: "" },
+  };
+}
+
+/** The anchor of a comment on the document as a whole. */
+export const ARTIFACT_ANCHOR: CommentAnchor = {
+  kind: CommentAnchorKind.Artifact,
+};
+
+/** A document route opened on `tab` (`?tab=`), as a tab link opens it. */
+export function documentTabRoute(
+  segment: string,
+  slug: string,
+  tab: ArtifactDetailTab
+): ReturnType<typeof documentRoute> {
+  const route = documentRoute(segment, slug);
+  return { ...route, path: `${route.path}?tab=${tab}` };
+}
+
+/**
+ * `GET /documents/:id/sessions`: the sessions that wrote to or commented on
+ * the document, as the Sessions tab reads them (the Branch Sessions panel's
+ * shared fixture).
+ */
+export function documentSessionsRoute(documentId: string): FixtureRoute {
+  const sessions: DocumentSessionsResponse = {
+    detail: {
+      id: documentId,
+      sessions: sessionsPanelDetail.sessions,
+      mergedTrace: [],
+      estimatedCostUsd: sessionsPanelDetail.estimatedCostUsd,
+      attributedCostUsd: sessionsPanelDetail.estimatedCostUsd,
+    },
+    trace: completeSessionsTrace,
+  };
+  return get(`/documents/${documentId}/sessions`, () => sessions);
 }

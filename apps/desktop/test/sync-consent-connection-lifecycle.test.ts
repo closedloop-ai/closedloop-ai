@@ -42,10 +42,6 @@ describe("ISS-12422: consent applies policy without redundant reconnects", () =>
         [level],
         [level],
       ]);
-      assert.deepEqual(app.settingsStore.setCloudCommandsPaused.mock.calls, [
-        [false],
-        [false],
-      ]);
       assert.equal(app.sessionAnalysisConsent.reconcile.mock.calls.length, 2);
       assert.equal(app.sessionSyncIdentity.forget.mock.calls.length, 0);
       assert.equal(
@@ -65,7 +61,6 @@ describe("ISS-12422: consent applies policy without redundant reconnects", () =>
     ]) {
       save(level);
       assert.deepEqual(policy(), dataSyncLevelToBooleans(level));
-      assert.equal(app.cloudCommandsPaused, false);
     }
     assert.equal(app.cloudSocket.restart.mock.calls.length, 0);
     assert.equal(app.createTranscriptSyncService.mock.calls.length, 1);
@@ -76,14 +71,12 @@ describe("ISS-12422: consent applies policy without redundant reconnects", () =>
     const { app, save, policy } = fixture(true);
     save(DataSyncLevel.Off);
     assert.equal(app.cloudConnectionEnabled, false);
-    assert.equal(app.cloudCommandsPaused, true);
     assert.deepEqual(policy(), dataSyncLevelToBooleans(DataSyncLevel.Off));
     assert.equal(app.cloudSocket.stop.mock.calls.length, 1);
     assert.equal(app.sessionSyncIdentity.forget.mock.calls.length, 1);
     assert.equal(app.applyDisabledState.mock.calls.length, 1);
     save(DataSyncLevel.Metadata);
     assert.equal(app.cloudConnectionEnabled, true);
-    assert.equal(app.cloudCommandsPaused, false);
     assert.equal(app.applyIdleState.mock.calls.length, 1);
     assert.equal(app.cloudSocket.restart.mock.calls.length, 1);
     assert.equal(app.cloudSocketStartup.invalidate.mock.calls.length, 2);
@@ -102,7 +95,6 @@ describe("ISS-12422: consent applies policy without redundant reconnects", () =>
     assert.equal(app.cloudSocket.stop.mock.calls.length, 2);
     assert.equal(app.sessionSyncIdentity.forget.mock.calls.length, 2);
     assert.equal(app.cloudSocket.restart.mock.calls.length, 0);
-    assert.equal(app.cloudCommandsPaused, true);
   });
 
   it("golden mode persists policy while keeping cloud egress disabled", () => {
@@ -131,7 +123,6 @@ function fixture(enabled: boolean) {
     goldenMode: null as object | null,
     shuttingDown: false,
     cloudConnectionEnabled: enabled,
-    cloudCommandsPaused: !enabled,
     cloudSocketStartup: { invalidate: vi.fn() },
     cloudSocket: { stop: vi.fn(), restart: vi.fn() },
     settingsStore: {
@@ -139,7 +130,6 @@ function fixture(enabled: boolean) {
         level = next;
       }),
       setCloudConnectionEnabled: vi.fn(),
-      setCloudCommandsPaused: vi.fn(),
     },
     sessionAnalysisConsent: { reconcile: vi.fn() },
     sessionSyncIdentity: { forget: vi.fn() },
@@ -163,10 +153,6 @@ function fixture(enabled: boolean) {
             isGoldenMode: () => app.goldenMode !== null,
             isShuttingDown: () => app.shuttingDown,
             onLevelRecorded: () => app.sessionAnalysisConsent.reconcile(),
-            setCloudCommandsPaused: (paused) => {
-              app.cloudCommandsPaused = paused;
-              app.settingsStore.setCloudCommandsPaused(paused);
-            },
             setCloudConnectionEnabled: (next) =>
               setCloudConnectionEnabled(next, {
                 isGoldenMode: () => app.goldenMode !== null,

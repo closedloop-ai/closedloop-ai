@@ -1,17 +1,3 @@
-/**
- * ISS-6733: `noteTimestamp` and `pushTurnDuration` — the two parser-utils
- * functions that mutate a caller-owned accumulator rather than returning a value.
- *
- * `noteTimestamp` had ZERO test files. It is what every harness parser uses to
- * derive a session's first/last timestamp, so a broken comparison here does not
- * crash anything — it reports a session that started or ended at the wrong time,
- * which is the quiet kind of wrong.
- *
- * `pushTurnDuration` is the guard that keeps a negative or non-finite duration
- * out of the turn-duration series. A negative duration is not merely odd: it
- * makes averages and totals smaller than reality, so the failure is an
- * understated number rather than a visible error.
- */
 import { describe, expect, it } from "vitest";
 import {
   isValidTurnDurationMs,
@@ -48,8 +34,6 @@ describe("noteTimestamp", () => {
   });
 
   it("does not move a bound when the new stamp is inside the window", () => {
-    // The comparison, not just the assignment: a mutant that always overwrites
-    // reports the LAST record's time as the session's start.
     const bounds = emptyBounds();
     noteTimestamp(bounds, "2026-07-09T10:00:00.000Z");
     noteTimestamp(bounds, "2026-07-09T14:00:00.000Z");
@@ -69,8 +53,6 @@ describe("noteTimestamp", () => {
   });
 
   it("normalizes an epoch number before comparing it", () => {
-    // Bounds are compared as ISO STRINGS, so a raw epoch that skipped
-    // normalization would sort against them lexically and corrupt the window.
     const bounds = emptyBounds();
     noteTimestamp(bounds, "2026-07-09T12:00:00.000Z");
     noteTimestamp(bounds, 1_000_000_000_000);
@@ -101,8 +83,6 @@ describe("pushTurnDuration", () => {
   });
 
   it("rejects a negative duration instead of recording it", () => {
-    // An out-of-order pair would otherwise book negative time, pulling every
-    // average and total below the truth.
     const out: NormalizedTurnDuration[] = [];
     pushTurnDuration(
       out,
@@ -113,7 +93,6 @@ describe("pushTurnDuration", () => {
   });
 
   it("keeps a zero-length turn, which is legitimate", () => {
-    // The guard is `< 0`, not `<= 0`: a same-instant turn really happened.
     const out: NormalizedTurnDuration[] = [];
     pushTurnDuration(
       out,
@@ -134,16 +113,11 @@ describe("pushTurnDuration", () => {
 
 describe("safeJson — absent vs unreadable", () => {
   it("maps undefined to null rather than passing it through", () => {
-    // `null` and `undefined` diverge here: without the null-guard, `undefined`
-    // falls past the object and string branches and is returned verbatim, so a
-    // caller checking `=== null` for absence silently stops matching.
     expect(safeJson(undefined)).toBeNull();
     expect(safeJson(null)).toBeNull();
   });
 
   it("returns a non-JSON string verbatim rather than dropping it", () => {
-    // Distinct from parse-claude's `parseJsonValue`, which returns undefined on
-    // failure. Here an unparseable string is still the best available value.
     expect(safeJson("{not json")).toBe("{not json");
     expect(safeJson('{"a":1}')).toEqual({ a: 1 });
   });
@@ -157,9 +131,6 @@ describe("safeJson — absent vs unreadable", () => {
 });
 
 describe("isValidTurnDurationMs", () => {
-  // ISS-8886: the one admission rule shared by the timestamp-pair harnesses
-  // (through `pushTurnDuration`) and the Claude parser, which reads the value
-  // as a stated number. Pinned on its own so the two sites cannot drift.
   it("admits zero, a positive integer and a fractional millisecond", () => {
     expect(isValidTurnDurationMs(0)).toBe(true);
     expect(isValidTurnDurationMs(5000)).toBe(true);

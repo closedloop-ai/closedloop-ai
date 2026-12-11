@@ -5,9 +5,6 @@ import {
 } from "@repo/design-system/components/ui/resizable";
 import type { Meta, StoryObj } from "@storybook/react";
 
-/**
- * Accessible resizable panel groups and layouts with keyboard support.
- */
 const meta: Meta<typeof ResizablePanelGroup> = {
   title: "Composites v1.0/Layout/Resizable Panel Group",
   component: ResizablePanelGroup,
@@ -59,7 +56,4 @@ export default meta;
 
 type Story = StoryObj<typeof meta>;
 
-/**
- * The default form of the resizable panel group.
- */
 export const Default: Story = {};

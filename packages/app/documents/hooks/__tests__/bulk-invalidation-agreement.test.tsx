@@ -6,6 +6,7 @@ import {
 } from "@repo/api/src/types/batch-mutation-result";
 import { Priority } from "@repo/api/src/types/common";
 import { DocumentStatus } from "@repo/api/src/types/document";
+import { ProjectArtifactBoardGroup } from "@repo/api/src/types/project-artifact-board-page";
 import { TagEntityType } from "@repo/api/src/types/tag";
 import { QueryClient } from "@tanstack/react-query";
 import { renderHook, waitFor } from "@testing-library/react";
@@ -14,9 +15,17 @@ import { agentSessionKeys } from "../../../agents/hooks/agent-session-keys";
 import { branchRowQueryKeys } from "../../../branches/hooks/branch-query-keys";
 import { projectKeys } from "../../../projects/hooks/project-keys";
 import { projectTreeKeys } from "../../../projects/hooks/project-tree-keys";
+import { projectArtifactBoardPageKeys } from "../../../projects/hooks/use-project-artifact-board-page";
+import { createDeferred } from "../../../shared/test-fixtures/deferred";
 import { createWrapperWithClient } from "../../../shared/test-utils";
 import { useBatchApplyTag } from "../../../tags/hooks/use-tags";
 import { artifactFavoriteKeys } from "../artifact-favorite-keys";
+import {
+  invalidateDocumentCustomFieldWriteViewFamilies,
+  invalidateForBulkArtifactMutation,
+  invalidateTagWriteViewFamilies,
+  refreshTagWriteViewFamilies,
+} from "../bulk-artifact-invalidation";
 import { documentKeys } from "../document-keys";
 import { artifactLinkKeys } from "../use-artifact-links";
 import { useBatchMoveArtifacts } from "../use-batch-move-artifacts";
@@ -42,15 +51,13 @@ vi.mock("../../../shared/api/use-api-client", () => ({
   useApiClient: () => mockApiClient,
 }));
 
-/**
- * One cached query per surface the acceptance criterion names, so a removed
- * invalidation shows up as a surface that kept serving its pre-mutation answer
- * rather than as a missing spy call. A spy on `invalidateQueries` would stay
- * green against a key that matches nothing in the cache.
- */
 const SURFACES: readonly (readonly [string, readonly unknown[]])[] = [
   ["list", documentKeys.list({ projectId: "p1" })],
   ["board", projectTreeKeys.detail("p1")],
+  [
+    "project board page",
+    projectArtifactBoardPageKeys.detail("p1", ProjectArtifactBoardGroup.Status),
+  ],
   ["detail", documentKeys.detail(COMMITTED_ID)],
   ["sessions list", agentSessionKeys.list(SCOPE, {})],
   ["branch list", [...branchRowQueryKeys.lists, SCOPE]],
@@ -75,7 +82,6 @@ function isInvalidated(
   return queryClient.getQueryState(queryKey)?.isInvalidated === true;
 }
 
-/** A resolved lineage view whose cached rows name `artifactId` as an endpoint. */
 function seedResolvedLinkView(
   queryClient: QueryClient,
   artifactId: string
@@ -87,11 +93,6 @@ function seedResolvedLinkView(
   return queryKey;
 }
 
-/**
- * The families a tag write cannot move: `AgentSessionQueryFilters` has no tag
- * facet and neither Sessions aggregate projects one, and favorites are a
- * separate join (ISS-9578 review, marisolashgrove).
- */
 const SURFACES_A_TAG_WRITE_LEAVES_ALONE = [
   "favorites summary",
   "sessions analytics summary",
@@ -108,6 +109,36 @@ function staleSurfaces(queryClient: QueryClient): string[] {
 describe("bulk artifact mutations invalidate every view of what committed", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  test("ISS-13629 waits for bulk refresh without changing tag invalidation to an awaited operation", async () => {
+    const queryClient = new QueryClient();
+    const release = createDeferred<void>();
+    const invalidate = vi
+      .spyOn(queryClient, "invalidateQueries")
+      .mockImplementation((filters) =>
+        filters?.queryKey === documentKeys.all
+          ? release.promise
+          : Promise.resolve()
+      );
+    const settled = vi.fn();
+    try {
+      expect(invalidateTagWriteViewFamilies(queryClient)).toBeUndefined();
+      expect(invalidate).toHaveBeenCalled();
+
+      const bulk = invalidateForBulkArtifactMutation(queryClient, {
+        committedIds: [COMMITTED_ID],
+      });
+      bulk.then(settled);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(settled).not.toHaveBeenCalled();
+      release.resolve();
+      await bulk;
+      expect(settled).toHaveBeenCalledOnce();
+    } finally {
+      release.resolve();
+      invalidate.mockRestore();
+    }
   });
 
   test("useBatchUpdateStatus leaves no surface serving its pre-mutation answer", async () => {
@@ -162,16 +193,10 @@ describe("bulk artifact mutations invalidate every view of what committed", () =
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(staleSurfaces(queryClient)).toEqual([]);
-    // Both lineage views refresh. `failedIds` on this route is
-    // requested-minus-found, so a refused id says the org no longer holds that
-    // artifact — the cached row showing it is wrong, which is the case the
-    // list is MOST stale in, not least (ISS-9578 review, marisolashgrove).
     expect(isInvalidated(queryClient, deletedLinkKey)).toBe(true);
     expect(isInvalidated(queryClient, missingLinkKey)).toBe(true);
   });
 
-  // The whole batch refused, every id reported not-found: the click still
-  // proves the table is rendering rows the org does not have.
   test("useBatchDeleteDocuments refreshes when every requested id was already gone", async () => {
     mockApiClient.post.mockResolvedValueOnce({
       deletedIds: [],
@@ -207,8 +232,16 @@ describe("bulk artifact mutations invalidate every view of what committed", () =
     );
   });
 
-  // R2/R11 (DOC-36): a batch can resolve every id and still commit none. A
-  // refetch there reports a change the server did not make.
+  test("ISS-14150 AC-5: a custom-field value write refreshes the Project Details board page", () => {
+    const queryClient = seededClient();
+    const boardPage = projectArtifactBoardPageKeys.detail(
+      "p1",
+      ProjectArtifactBoardGroup.Status
+    );
+    invalidateDocumentCustomFieldWriteViewFamilies(queryClient);
+    expect(isInvalidated(queryClient, boardPage)).toBe(true);
+  });
+
   test("a receipt that committed nothing invalidates nothing", async () => {
     mockApiClient.post.mockResolvedValueOnce({
       results: [
@@ -229,11 +262,6 @@ describe("bulk artifact mutations invalidate every view of what committed", () =
     expect(staleSurfaces(queryClient)).toEqual(SURFACES.map(([name]) => name));
   });
 
-  // `createManyAndReturn` with `skipDuplicates` reports zero rows written when
-  // a concurrent request inserted the tag after this cache was read, so a zero
-  // says the SERVER already agrees, never that the screen does. The tag path
-  // is therefore ungated (ISS-9578 review, whitlockk) — without this the mutation
-  // succeeds, the selection clears, and the row still renders untagged.
   test("useBatchApplyTag still refreshes when the server wrote no rows", async () => {
     mockApiClient.post.mockResolvedValueOnce({ appliedCount: 0 });
     const queryClient = seededClient();
@@ -253,10 +281,6 @@ describe("bulk artifact mutations invalidate every view of what committed", () =
     );
   });
 
-  // A lineage view for an artifact with no links yet caches an EMPTY array, so
-  // matching on cached endpoints alone never reached it — and neither did a
-  // view still in flight, which has no array at all (ISS-9578 review, whitlockk).
-  // The key names its subject, so that is what decides.
   test("a lineage view of a committed artifact refreshes even with nothing cached in it", async () => {
     mockApiClient.post.mockResolvedValueOnce(
       successfulBatchResponse([COMMITTED_ID])
@@ -280,9 +304,6 @@ describe("bulk artifact mutations invalidate every view of what committed", () =
     expect(isInvalidated(queryClient, emptyLineageKey)).toBe(true);
   });
 
-  // ISS-9632: the status write clears dependents off BLOCKED server-side, and
-  // the v1 receipt never names them. Narrowing link views to the receipt would
-  // leave a dependent's lineage rendering its old BLOCKED endpoint.
   test("useBatchUpdateStatus refreshes a lineage view the receipt does not name", async () => {
     mockApiClient.post.mockResolvedValueOnce(
       successfulBatchResponse([COMMITTED_ID])
@@ -302,15 +323,11 @@ describe("bulk artifact mutations invalidate every view of what committed", () =
     expect(isInvalidated(queryClient, dependentLinkKey)).toBe(true);
   });
 
-  // The fourth bulk path (ISS-9578 review, marisolashgrove): it carried its own
-  // four-key list and ignored the receipt it was already being handed.
   test("useBatchMoveArtifacts drives the shared set from movedArtifacts", async () => {
     mockApiClient.post.mockResolvedValueOnce({
       movedArtifacts: [{ id: COMMITTED_ID, type: ArtifactType.Document }],
     });
     const queryClient = seededClient();
-    // A move re-parents links whose endpoints are not in the request, so the
-    // views it refreshes cannot be narrowed to the moved ids.
     const bystanderLinkKey = seedResolvedLinkView(queryClient, "doc-bystander");
 
     const { result } = renderHook(() => useBatchMoveArtifacts(), {
@@ -325,6 +342,43 @@ describe("bulk artifact mutations invalidate every view of what committed", () =
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(staleSurfaces(queryClient)).toEqual([]);
     expect(isInvalidated(queryClient, bystanderLinkKey)).toBe(true);
+  });
+
+  const TAG_WRITE_FAMILIES = 9;
+  test("tag refreshes share one trailing generation per active generation", async () => {
+    const queryClient = new QueryClient();
+    const first = createDeferred<void>();
+    const second = createDeferred<void>();
+    const third = createDeferred<void>();
+    const invalidate = vi
+      .spyOn(queryClient, "invalidateQueries")
+      .mockImplementation(() => {
+        const generation = Math.ceil(
+          invalidate.mock.calls.length / TAG_WRITE_FAMILIES
+        );
+        return [first.promise, second.promise, third.promise][generation - 1];
+      });
+
+    const firstRefresh = refreshTagWriteViewFamilies(queryClient);
+    const secondRefresh = refreshTagWriteViewFamilies(queryClient);
+    const thirdRefresh = refreshTagWriteViewFamilies(queryClient);
+    await waitFor(() =>
+      expect(invalidate).toHaveBeenCalledTimes(TAG_WRITE_FAMILIES)
+    );
+
+    first.resolve();
+    await firstRefresh;
+    await waitFor(() =>
+      expect(invalidate).toHaveBeenCalledTimes(2 * TAG_WRITE_FAMILIES)
+    );
+    const fourthRefresh = refreshTagWriteViewFamilies(queryClient);
+    second.resolve();
+    await Promise.all([secondRefresh, thirdRefresh]);
+    await waitFor(() =>
+      expect(invalidate).toHaveBeenCalledTimes(3 * TAG_WRITE_FAMILIES)
+    );
+    third.resolve();
+    await fourthRefresh;
   });
 });
 

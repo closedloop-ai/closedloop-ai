@@ -9,15 +9,12 @@ import {
   clampCommentsRailWidth,
 } from "./comments-pane-model";
 
-/**
- * ISS-12300 D1/D2 (Kerensa, 2026-10-08): one shown/hidden preference per page
- * type and tab, shared by every entity of that type. A fixed set, so neither
- * localStorage nor the transient store below grows per entity.
- */
 export const CommentsPaneOpenKey = {
   Session: "sessions:comments-pane:open",
   BranchArtifact: "branches:comments-pane:artifact:open",
   BranchSessions: "branches:comments-pane:sessions:open",
+  DocumentArtifact: "documents:comments-pane:artifact:open",
+  DocumentSessions: "documents:comments-pane:sessions:open",
 } as const;
 export type CommentsPaneOpenKey =
   (typeof CommentsPaneOpenKey)[keyof typeof CommentsPaneOpenKey];
@@ -26,14 +23,12 @@ export const CommentsPaneWidthKey = {
   Session: "sessions:comments-pane:width",
   BranchArtifact: "branches:comments-pane:artifact:width",
   BranchSessions: "branches:comments-pane:sessions:width",
+  DocumentArtifact: "documents:comments-pane:artifact:width",
+  DocumentSessions: "documents:comments-pane:sessions:width",
 } as const;
 export type CommentsPaneWidthKey =
   (typeof CommentsPaneWidthKey)[keyof typeof CommentsPaneWidthKey];
 
-/**
- * A stored width, clamped to the rail's bounds; the caller's default for
- * anything that is not a positive finite number.
- */
 export function commentsPaneWidthOrFallback(
   value: unknown,
   fallback: number
@@ -43,12 +38,6 @@ export function commentsPaneWidthOrFallback(
     : fallback;
 }
 
-/**
- * ISS-12300 D6: a reveal the reader did not ask for shows or hides the pane
- * for that visit only. The reader's own choice is held here for the visit too.
- * Held outside React so the header button and the pane
- * read one value without threading props.
- */
 const transientByKey = new Map<CommentsPaneOpenKey, boolean>();
 const transientListeners = new Set<() => void>();
 
@@ -77,10 +66,6 @@ export function showCommentsPaneTransiently(key: CommentsPaneOpenKey) {
   writeTransient(key, true);
 }
 
-/**
- * Effective visibility is `transient ?? (saved && wide)`: at narrow widths the
- * pane is a Sheet and never shows by itself (ISS-12300 D7, PR #8598).
- */
 export function useCommentsPaneVisibility(key: CommentsPaneOpenKey) {
   const [saved, setSaved] = useLocalStorageState(key, true, booleanOrFallback);
   const transient = useSyncExternalStore(
@@ -89,8 +74,6 @@ export function useCommentsPaneVisibility(key: CommentsPaneOpenKey) {
     () => null
   );
   const narrow = useMediaQuery(COMMENTS_NARROW_QUERY);
-  // The visit keeps what the reader asked for even when localStorage refuses
-  // the save; the saved value applies again once the reveal ends.
   const setOpen = useCallback(
     (open: boolean) => {
       setSaved(open);
@@ -111,7 +94,6 @@ export function useCommentsPaneVisibility(key: CommentsPaneOpenKey) {
   };
 }
 
-/** The pane's call: a transient reveal ends with its entity or its pane. */
 export function useEndCommentsPaneTransient(
   key: CommentsPaneOpenKey,
   identity: string | null
@@ -120,7 +102,6 @@ export function useEndCommentsPaneTransient(
   useEffect(() => () => writeTransient(key, null), [key, identity]);
 }
 
-/** Live while dragging; persisted once per drag or keyboard step. */
 export function useCommentsPaneWidth(
   key: CommentsPaneWidthKey,
   defaultWidth: number
@@ -141,7 +122,6 @@ export function useCommentsPaneWidth(
   return { commitWidth, setLiveWidth, width: live ?? saved };
 }
 
-/** False when localStorage refused the write (quota, privacy mode). */
 function isSavedAs(key: CommentsPaneOpenKey, open: boolean): boolean {
   try {
     return globalThis.localStorage.getItem(key) === JSON.stringify(open);
@@ -149,3 +129,5 @@ function isSavedAs(key: CommentsPaneOpenKey, open: boolean): boolean {
     return false;
   }
 }
+
+export const DEFAULT_COMMENTS_WIDTH = 340;

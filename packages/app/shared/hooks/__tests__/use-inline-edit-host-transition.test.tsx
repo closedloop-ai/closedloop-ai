@@ -11,23 +11,10 @@ import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TitleField } from "./use-inline-edit.test-support";
 
-/**
- * ISS-9588. The title field is always mounted, so its whole commit story runs
- * on blur — and a route change, a host swapping the field out, or a refresh
- * never delivers that blur. Each case here drives one of those instead.
- *
- * `TitleField` mirrors `EditableProjectTitle` and `EditableDocumentTitle`
- * exactly on the point that matters: Enter saves WITHOUT blurring, so the blur
- * that follows is a second pass over the same edit while the first mutation is
- * still in flight.
- */
-
 afterEach(cleanup);
 
 describe("PRD-722 AC-5 DT-032 useInlineEdit across a host transition", () => {
   it("sends one mutation when Enter is followed by a blur", () => {
-    // Never settles: this is the window where the saved title has not been
-    // handed back down yet, which is the only window the bug lived in.
     const onSave = vi.fn(() => new Promise<void>(() => undefined));
     render(<TitleField onSave={onSave} />);
 
@@ -72,8 +59,6 @@ describe("PRD-722 AC-5 DT-032 useInlineEdit across a host transition", () => {
     const input = screen.getByRole("textbox", { name: "Title" });
     input.focus();
     fireEvent.change(input, { target: { value: "Plan v2" } });
-    // Pins that the typing landed, so the absence below is Escape working and
-    // not the edit never happening.
     expect(input).toHaveValue("Plan v2");
 
     fireEvent.keyDown(input, { key: "Escape" });
@@ -91,13 +76,10 @@ describe("PRD-722 AC-5 DT-032 useInlineEdit across a host transition", () => {
     const input = screen.getByRole("textbox", { name: "Title" });
     input.focus();
     fireEvent.change(input, { target: { value: "Plan v2" } });
-    // Enter saves WITHOUT blurring, so the field is still live while "Plan v2"
-    // is in flight and the hook's `value` still says "Plan".
     fireEvent.keyDown(input, { key: "Enter" });
     fireEvent.change(input, { target: { value: "Plan v3" } });
     fireEvent.keyDown(input, { key: "Escape" });
 
-    // Escape discards what was typed since the last commit, which is "Plan v2".
     expect(input).toHaveValue("Plan v2");
 
     await act(() => save.settle());
@@ -119,7 +101,6 @@ describe("PRD-722 AC-5 DT-032 useInlineEdit across a host transition", () => {
     input.focus();
     fireEvent.change(input, { target: { value: "Plan v2" } });
     fireEvent.keyDown(input, { key: "Enter" });
-    // ISS-9490: validation retains the draft and announces the live feedback.
     fireEvent.change(input, { target: { value: "" } });
     fireEvent.blur(input);
 
@@ -163,9 +144,6 @@ describe("PRD-722 AC-5 DT-032 useInlineEdit across a host transition", () => {
     fireEvent.change(input, { target: { value: "Plan v2" } });
     fireEvent.blur(input);
 
-    // The dedupe must not outlive the commit it deduped: a refusal puts the
-    // baseline back, or the identical retry reads as "unchanged" and is
-    // swallowed with nothing on screen saying the title never saved.
     await waitFor(() => {
       expect(onSave).toHaveBeenCalledTimes(1);
       expect(input).toHaveValue("Plan v2");
@@ -322,9 +300,6 @@ describe("PRD-722 AC-5 DT-032 useInlineEdit across a host transition", () => {
 
     unmount();
 
-    // The opposite of `InlineScalarCell`, which is back on the old value by
-    // now: the field kept the typing, so the transition is the retry the next
-    // blur would have been.
     expect(onSave).toHaveBeenCalledTimes(2);
     expect(onSave).toHaveBeenLastCalledWith(
       "Plan v2",
@@ -414,7 +389,6 @@ describe("PRD-722 AC-5 DT-032 useInlineEdit across a host transition", () => {
       expect.any(Function)
     );
     const owner = onSave.mock.calls[0][2];
-    // No field remains to render the refusal, so the mutation's toast must.
     expect(owner?.()).toBe(false);
   });
 
@@ -515,19 +489,14 @@ describe("PRD-722 AC-5 DT-032 useInlineEdit across a host transition", () => {
 
   it("treats a title it was handed untrimmed as untouched, not as an edit", () => {
     const onSave = vi.fn(() => Promise.resolve());
-    // Nothing on the write path trims: `normalizeTitle` only collapses
-    // newlines, and a title created by the API, an agent, or the new-document
-    // dialog never passes through this hook at all.
     const { unmount } = render(
       <TitleField initialTitle="Plan " onSave={onSave} />
     );
 
-    // Not one keystroke has happened, so the field owes the user no warning...
     expect(dispatchBeforeUnload().defaultPrevented).toBe(false);
 
     unmount();
 
-    // ...and owes the server no write. A PATCH here fires on every page visit.
     expect(onSave).not.toHaveBeenCalled();
   });
 
@@ -541,14 +510,10 @@ describe("PRD-722 AC-5 DT-032 useInlineEdit across a host transition", () => {
     input.focus();
     fireEvent.change(input, { target: { value: "Plan v2" } });
 
-    // The same fixture as the case above, so "untouched" cannot have been
-    // bought by making the field deaf.
     expect(dispatchBeforeUnload().defaultPrevented).toBe(true);
 
     unmount();
 
-    // The expected value is the title as handed, untrimmed: the server
-    // compares it byte for byte with the stored one (ISS-11198).
     expect(onSave).toHaveBeenCalledWith(
       "Plan v2",
       "Plan ",
@@ -562,13 +527,10 @@ describe("PRD-722 AC-5 DT-032 useInlineEdit across a host transition", () => {
 
     const input = screen.getByRole("textbox", { name: "Title" });
     input.focus();
-    // A trailing space is a real edit to the raw field and no edit at all once
-    // trimmed, so blur declines to save it and nothing ever resyncs the draft.
     fireEvent.change(input, { target: { value: "Plan " } });
     fireEvent.blur(input);
 
     expect(onSave).not.toHaveBeenCalled();
-    // The warning has to agree with that refusal, or it can never be cleared.
     expect(dispatchBeforeUnload().defaultPrevented).toBe(false);
   });
 
@@ -579,8 +541,6 @@ describe("PRD-722 AC-5 DT-032 useInlineEdit across a host transition", () => {
     const input = screen.getByRole("textbox", { name: "Title" });
     input.focus();
     fireEvent.change(input, { target: { value: "Plan v2" } });
-    // One Escape, two handlers: the field reverts its draft and the host tears
-    // the field down. React batches both, so the revert never renders.
     fireEvent.keyDown(input, { key: "Escape" });
 
     expect(screen.queryByRole("textbox", { name: "Title" })).toBeNull();
@@ -606,7 +566,6 @@ describe("PRD-722 AC-5 DT-032 useInlineEdit across a host transition", () => {
   });
 });
 
-/** A save that stays in flight until the test settles it. */
 function deferredSave() {
   let resolve: () => void = () => undefined;
   const settled = new Promise<void>((settle) => {
@@ -621,17 +580,12 @@ function deferredSave() {
   };
 }
 
-/** Dispatches the real event and reports whether anything asked to block it. */
 function dispatchBeforeUnload(): Event {
   const event = new Event("beforeunload", { cancelable: true });
   globalThis.window.dispatchEvent(event);
   return event;
 }
 
-/**
- * A host that dismisses on the same Escape the field cancels on — a dialog, a
- * popover, any ancestor listening for it. Both handlers run in one React batch.
- */
 function DismissOnEscape({
   onSave,
 }: Readonly<{ onSave: (trimmedValue: string) => Promise<unknown> }>) {

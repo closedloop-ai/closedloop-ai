@@ -5,13 +5,6 @@ import {
 } from "@repo/api/src/types/artifact";
 import type { TreeChild } from "@repo/api/src/types/project-tree";
 
-/**
- * Shared project-tree test fixtures for the documents pipeline / row-action
- * suites. Extracted so `table-view-pipeline.test.ts` and
- * `table-row-actions.test.ts` build tree artifacts the same way instead of
- * each redefining `makeTreeArtifact` / `asChild`.
- */
-
 export function makeTreeArtifact(id: string, type: ArtifactType): Artifact {
   return {
     id,

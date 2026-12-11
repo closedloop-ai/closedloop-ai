@@ -1,7 +1,6 @@
 import { DesktopAuthStatus } from "../../shared/contracts.js";
 import type { SettingsStore } from "./settings-store.js";
 
-/** Avoid recreating retired profile metadata during accountless local reads. */
 export function resolveActiveGatewayId(
   settings: Pick<
     SettingsStore,

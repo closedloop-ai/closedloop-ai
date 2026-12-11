@@ -13,19 +13,15 @@ import {
 import { NUL_CHARACTER as NUL } from "@repo/api/src/types/postgres-text";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
+import { findDocumentsQueryValidator } from "./document-list-validators";
 import {
   batchUpdatePriorityValidator,
   batchUpdateStatusValidator,
   createDocumentValidator,
-  findDocumentsQueryValidator,
   newVersionValidator,
   updateDocumentValidator,
 } from "./validators";
 
-// FEA-3949 Slice A: the DOC (evergreen document) subtype must be accepted by
-// the document validators, which derive their type enum from the DocumentType
-// SSOT. DOC routes through the DocumentStatus lifecycle, so a DRAFT status is
-// valid for it.
 describe("document validators accept the DOC subtype (FEA-3949)", () => {
   it("validates the union subtype filter and rejects unknown or blank types", () => {
     const types = [
@@ -45,7 +41,6 @@ describe("document validators accept the DOC subtype (FEA-3949)", () => {
     );
   });
   it("createDocumentValidator parses a DOC document", () => {
-    // DOC is org-level (FEA-4345): created without a project.
     const result = createDocumentValidator.safeParse({
       type: DocumentType.Doc,
       title: "Onboarding guide",
@@ -67,7 +62,6 @@ describe("document validators accept the DOC subtype (FEA-3949)", () => {
     expect(result.success).toBe(true);
   });
 
-  // FEA-4345: an org-level Document (DOC) is created without a project.
   it("createDocumentValidator accepts a project-less DOC (org-level create)", () => {
     const result = createDocumentValidator.safeParse({
       type: DocumentType.Doc,
@@ -80,16 +74,6 @@ describe("document validators accept the DOC subtype (FEA-3949)", () => {
     }
   });
 
-  it("createDocumentValidator accepts a project-less TEMPLATE (org-level create)", () => {
-    const result = createDocumentValidator.safeParse({
-      type: DocumentType.Template,
-      title: "PRD template",
-      content: "",
-    });
-    expect(result.success).toBe(true);
-  });
-
-  // ISS-12858 (PRD-799 G-04): a DOC may be created inside a project.
   it("createDocumentValidator accepts a projectId on a DOC (ISS-12858)", () => {
     const projectId = "11111111-1111-1111-1111-111111111111";
     const result = createDocumentValidator.safeParse({
@@ -104,21 +88,44 @@ describe("document validators accept the DOC subtype (FEA-3949)", () => {
     }
   });
 
-  it("createDocumentValidator rejects a projectId on a TEMPLATE (org-level type)", () => {
-    // Previously reached the service and threw → 500; now a clean 400 at the
-    // validator boundary.
-    const result = createDocumentValidator.safeParse({
-      projectId: "11111111-1111-1111-1111-111111111111",
-      type: DocumentType.Template,
-      title: "PRD template",
-      content: "",
-    });
-    expect(result.success).toBe(false);
-    if (!result.success) {
-      expect(result.error.issues[0]).toMatchObject({
-        code: z.ZodIssueCode.custom,
-        path: ["projectId"],
+  it("createDocumentValidator rejects TEMPLATE on the type field, with or without a projectId", () => {
+    for (const projectId of [
+      undefined,
+      "11111111-1111-1111-1111-111111111111",
+    ]) {
+      const result = createDocumentValidator.safeParse({
+        projectId,
+        type: DocumentType.Template,
+        title: "PRD template",
+        content: "",
       });
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        expect(result.error.issues[0]).toMatchObject({
+          code: z.ZodIssueCode.invalid_value,
+          path: ["type"],
+        });
+      }
+    }
+  });
+
+  it("createDocumentValidator still accepts every document type input except TEMPLATE", () => {
+    const accepted = [
+      ...Object.values(DocumentType).filter(
+        (type) => type !== DocumentType.Template
+      ),
+      DocumentTypeAlias.Issue,
+    ];
+
+    expect(accepted.length).toBeGreaterThan(1);
+    for (const type of accepted) {
+      const result = createDocumentValidator.safeParse({
+        projectId: "11111111-1111-1111-1111-111111111111",
+        type,
+        title: "A document",
+        content: "",
+      });
+      expect(result.success, type).toBe(true);
     }
   });
 
@@ -172,9 +179,6 @@ describe("document validators accept the DOC subtype (FEA-3949)", () => {
   });
 
   it("findDocumentsQueryValidator rejects a whitespace-only search rather than dropping it (ISS-9724)", () => {
-    // Coercing it to "no search" would answer with the whole population while
-    // the caller's box still showed text — a filter silently dropped, which the
-    // GET /search contract already refuses to do.
     const result = findDocumentsQueryValidator.safeParse({ search: "   " });
     expect(result.success).toBe(false);
     if (!result.success) {
@@ -197,15 +201,11 @@ describe("document validators accept the DOC subtype (FEA-3949)", () => {
   });
 
   it("findDocumentsQueryValidator rejects an unknown filter token rather than ignoring it (ISS-9724)", () => {
-    // `.strict()` is what makes a misspelled filter a 400 instead of a read that
-    // silently answers a wider question than the caller asked.
     const result = findDocumentsQueryValidator.safeParse({ searchText: "abc" });
     expect(result.success).toBe(false);
   });
 
   it("findDocumentsQueryValidator keeps a search term containing SQL and LIKE metacharacters (ISS-9724)", () => {
-    // The boundary's job is to admit the term intact; neutralizing `%`/`_` is
-    // the predicate's, and rejecting these here would make them unsearchable.
     const result = findDocumentsQueryValidator.safeParse({
       search: "100% o'brien_v2",
     });
@@ -283,8 +283,6 @@ describe("document validators accept the DOC subtype (FEA-3949)", () => {
   });
 
   it("findDocumentsQueryValidator rejects includeTotal=true without a limit (ISS-4576, davetho)", () => {
-    // Requesting the total over an unbounded read materializes the full set plus
-    // a full count — a self-DoS. The boundary must reject it.
     const result = findDocumentsQueryValidator.safeParse({
       includeTotal: "true",
     });
@@ -311,8 +309,6 @@ describe("document validators accept the DOC subtype (FEA-3949)", () => {
   });
 
   it("findDocumentsQueryValidator accepts includeTotal=false without a limit (ISS-4576)", () => {
-    // The bare-array read owns the unbounded default; only the total-bearing
-    // envelope requires a bound.
     const result = findDocumentsQueryValidator.safeParse({
       includeTotal: "false",
     });
@@ -323,9 +319,6 @@ describe("document validators accept the DOC subtype (FEA-3949)", () => {
   });
 });
 
-// ISS-4397: the API accepts `type=ISSUE` (previously rejected as "Invalid query
-// parameters"), normalizes it to the persisted FEATURE subtype, and keeps
-// `type=FEATURE` working as an alias — both resolve to FEATURE-typed artifacts.
 describe("document validators accept the ISSUE type alias (ISS-4397)", () => {
   const PROJECT_ID = "11111111-1111-1111-1111-111111111111";
 
@@ -335,8 +328,6 @@ describe("document validators accept the ISSUE type alias (ISS-4397)", () => {
     });
     expect(result.success).toBe(true);
     if (result.success) {
-      // Normalized to the persisted subtype so the downstream Prisma `where`
-      // filter (subtype = FEATURE) matches existing Issue rows.
       expect(result.data.type).toBe(DocumentType.Feature);
     }
   });
@@ -362,8 +353,6 @@ describe("document validators accept the ISSUE type alias (ISS-4397)", () => {
   });
 
   it("findDocumentsQueryValidator keeps EVERY repeated status occurrence (ISS-6778)", () => {
-    // The multi-value shape AGENTS.md asks to be asserted. Keeping only one
-    // would answer a two-status request with one status and say nothing.
     const result = findDocumentsQueryValidator.safeParse({
       status: [IssueStatus.Todo, IssueStatus.InProgress],
     });
@@ -377,8 +366,6 @@ describe("document validators accept the ISSUE type alias (ISS-4397)", () => {
   });
 
   it("findDocumentsQueryValidator trims each status occurrence (ISS-6778)", () => {
-    // A hand-written curl picks up stray whitespace; that is a spelling slip in
-    // a value the caller did ask for, not a status to drop (marisolashgrove).
     const result = findDocumentsQueryValidator.safeParse({
       status: [` ${IssueStatus.Todo}`, `${IssueStatus.InProgress} `],
     });
@@ -392,9 +379,6 @@ describe("document validators accept the ISSUE type alias (ISS-4397)", () => {
   });
 
   it("findDocumentsQueryValidator rejects a comma-joined status set (ISS-6778)", () => {
-    // The comma form is not a second accepted spelling. Accepting it silently
-    // would leave two wire shapes for one filter; rejecting it tells a caller
-    // who reached for `/search`-style habits exactly which one is wrong.
     const result = findDocumentsQueryValidator.safeParse({
       status: [`${IssueStatus.Todo},${IssueStatus.InProgress}`],
     });
@@ -402,8 +386,6 @@ describe("document validators accept the ISSUE type alias (ISS-4397)", () => {
   });
 
   it("findDocumentsQueryValidator leaves status unset when it is omitted (ISS-6778)", () => {
-    // The live-endpoint case: every shipped consumer sends no `status` and must
-    // keep getting the unnarrowed list.
     const result = findDocumentsQueryValidator.safeParse({
       type: DocumentType.Doc,
     });
@@ -414,9 +396,6 @@ describe("document validators accept the ISSUE type alias (ISS-4397)", () => {
   });
 
   it("findDocumentsQueryValidator accepts a Document status alongside type=FEATURE (ISS-6778)", () => {
-    // The pairing is deliberately NOT policed: `Artifact.status` is freeform and
-    // a FEATURE carrying OBSOLETE exists in production, so refusing this would
-    // make exactly those rows unreachable through the filter meant to find them.
     const result = findDocumentsQueryValidator.safeParse({
       type: DocumentType.Feature,
       status: [DocumentStatus.Obsolete],
@@ -428,17 +407,11 @@ describe("document validators accept the ISSUE type alias (ISS-4397)", () => {
   });
 
   it("findDocumentsQueryValidator rejects a status outside both vocabularies (ISS-6778)", () => {
-    // The half that keeps a typo loud. Accepting it would return the whole
-    // population behind a parameter the caller believes narrowed it.
     const result = findDocumentsQueryValidator.safeParse({ status: ["TODOO"] });
     expect(result.success).toBe(false);
   });
 
   it("findDocumentsQueryValidator rejects a blank or whitespace-only status (ISS-6778)", () => {
-    // `?status=` is malformed, not "no filter" — a client with nothing selected
-    // omits the parameter, so a blank occurrence can only be a status that
-    // failed to spell itself, and widening to the whole population behind it
-    // is the silent no-op this ticket is about.
     expect(
       findDocumentsQueryValidator.safeParse({ status: [""] }).success
     ).toBe(false);
@@ -479,7 +452,6 @@ describe("document validators accept the ISSUE type alias (ISS-4397)", () => {
     });
     expect(result.success).toBe(true);
     if (result.success) {
-      // The create input persists as FEATURE; ISSUE never reaches the service.
       expect(result.data.type).toBe(DocumentType.Feature);
     }
   });
@@ -586,9 +558,6 @@ describe("document validators parse artifact priority values (ISS-9445)", () => 
   });
 });
 
-// ISS-9440: the single-artifact optimistic guard. Three request shapes that a
-// `Priority | undefined` field could not express between them, so each is
-// pinned rather than only the happy one.
 describe("updateDocumentValidator parses the priority guard (ISS-9440)", () => {
   it("keeps an omitted guard absent rather than normalizing it to null", () => {
     const result = updateDocumentValidator.safeParse({
@@ -597,9 +566,6 @@ describe("updateDocumentValidator parses the priority guard (ISS-9440)", () => {
 
     expect(result.success).toBe(true);
     if (result.success) {
-      // Omission is what an older client sends and what "unguarded" means; a
-      // `null` here would silently become an assertion that the artifact holds
-      // no priority.
       expect("expectedPriority" in result.data).toBe(false);
     }
   });
@@ -633,8 +599,6 @@ describe("updateDocumentValidator parses the priority guard (ISS-9440)", () => {
   });
 });
 
-// ISS-11198: a title or assignee guard is valid only beside the field it
-// guards, and reaches the service byte for byte.
 describe("updateDocumentValidator parses the title and assignee guards (ISS-11198)", () => {
   it("keeps an untrimmed title guard and a null assignee guard", () => {
     const result = updateDocumentValidator.safeParse({
@@ -666,13 +630,6 @@ describe("updateDocumentValidator parses the title and assignee guards (ISS-1119
   });
 });
 
-/**
- * ISS-9443 review — `surface` is OPTIONAL provenance for telemetry and is never
- * required for the write, so version skew must cost the event and not the
- * user's mutation. These pin the difference between an UNRECOGNIZED member
- * (degrade to `undefined`, write proceeds) and a KNOWN-but-inapplicable one
- * (still a 400 on the priority batch, which is a deliberate contract).
- */
 describe("edit-surface provenance under version skew", () => {
   it("drops a surface this build cannot place, leaving the update valid", () => {
     const result = updateDocumentValidator.safeParse({
@@ -682,10 +639,7 @@ describe("edit-surface provenance under version skew", () => {
 
     expect(result.success).toBe(true);
     if (result.success) {
-      // Dropped, not preserved: an origin we cannot place must not be counted.
       expect(result.data.surface).toBeUndefined();
-      // Positive control on the SAME field — a known member still survives, so
-      // the assertion above cannot pass by the field being dropped wholesale.
       expect(result.data.priority).toBe(Priority.High);
     }
 
@@ -713,9 +667,6 @@ describe("edit-surface provenance under version skew", () => {
   });
 
   it("still refuses a KNOWN surface a priority cannot come from", () => {
-    // `board` is a kanban column, which writes a status. Unlike an unknown
-    // value this one IS placeable, and placing it would put a real number on a
-    // bar nobody can click — so it stays a 400.
     const result = batchUpdatePriorityValidator.safeParse({
       documentIds: [randomUUID()],
       priority: Priority.High,
@@ -726,9 +677,6 @@ describe("edit-surface provenance under version skew", () => {
   });
 });
 
-// ISS-11195: every stored text field is stripped of NUL (and lone surrogates)
-// BEFORE its own length rule runs; every comparison token that reaches a WHERE
-// refuses a NUL instead, because stripping would compare a different value.
 describe("document text fields and NUL (ISS-11195)", () => {
   const LONE_HIGH_SURROGATE = String.fromCharCode(0xd8_00);
   const REPLACEMENT = String.fromCharCode(0xff_fd);
@@ -835,7 +783,6 @@ describe("document text fields and NUL (ISS-11195)", () => {
   });
 
   it("still refuses a title that is nothing but NULs", () => {
-    // The length rule runs on the sanitized value, so this is an empty title.
     expect(updateDocumentValidator.safeParse({ title: NUL }).success).toBe(
       false
     );

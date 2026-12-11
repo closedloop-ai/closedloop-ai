@@ -1,46 +1,18 @@
-/**
- * ISS-9223 — a surface that stops wiring a `GridTableV2` capability fails HERE
- * instead of quietly rendering one table's affordance and not another's.
- *
- * The host↔surface guard (ISS-8636, narrowed by ISS-9218) runs on every PR and
- * classifies ONE seam: what a shell passes to a list surface. All three of its
- * kind maps are surface-prop maps, so nothing read `GridTableV2`'s own prop set
- * across its callers, and a capability the Sessions grid passed while the
- * Branches list did not stayed invisible — the exact class of defect ISS-9223
- * was an instance of. PR #6671 recorded that gap as "left to ISS-9218"; that
- * ticket's PR had already merged eight hours earlier, scoped to host↔surface,
- * and its own escape hatch — a linked follow-up — was never exercised.
- *
- * The check is worth something because its four inputs are four DIFFERENT
- * sources, exactly as the seam above: the primitive's own source for what is
- * optional, each surface's JSX for what it passes, a hand-written ledger for
- * what it claims, and the `satisfies`-bound kind map for what a surface is even
- * allowed to claim. A check that read the prop type and compared it to itself
- * could not fail.
- *
- * What this seam needed that the one above did not:
- * - SPREADS. Both list surfaces spread into the mount — Branches builds one
- *   `gridProps` and mounts twice off it, Sessions picks between named prop
- *   shapes per gate — and the differ used to refuse every spread outright.
- * - `gatedOn`. Branches passes `pinLeadColumn` on one of those two mounts,
- *   behind its own live flag. `notSupported` would claim an inability that does
- *   not exist and an inert claim needs a companion, so the honest answer is a
- *   third, checked one: the JSX must show the split and the module must still
- *   reference the gate.
- */
-
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { PRODUCT_GRID_FAVORITE_SUPPLIED_PROPS } from "@repo/app/shared/lib/product-grid-favorites";
+import { PRODUCT_GRID_ROW_DRAG_SUPPLIED_PROPS } from "@repo/app/shared/lib/product-grid-row-drag-props";
 import { describe, expect, it } from "vitest";
 import {
-  BRANCHES_GRID_LEDGER,
   GRID_TABLE_V2_COMPONENT_MODULE,
   GRID_TABLE_V2_COMPONENT_NAME,
   GRID_TABLE_V2_COMPONENT_PATH,
-  GRID_TABLE_V2_SURFACE_LEDGERS,
   PRODUCT_GRID_TABLE_V2_COMPONENT_NAME,
   PRODUCT_GRID_TABLE_V2_COMPONENT_PATH,
+} from "./support/grid-table-v2-component-targets";
+import {
+  BRANCHES_GRID_LEDGER,
+  GRID_TABLE_V2_SURFACE_LEDGERS,
   SESSIONS_GRID_LEDGER,
 } from "./support/grid-table-v2-surface-ledgers";
 import { propsPassedToImported } from "./support/jsx-mount-props";
@@ -63,7 +35,6 @@ import {
 
 const REPO_ROOT = path.join(process.cwd(), "..", "..");
 const SEARCH_ROOTS = ["apps", "packages"];
-/** The walk across `apps` + `packages` is cached, but the first one pays it. */
 const REPO_WALK_TIMEOUT_MS = 60_000;
 const COMPONENT_FILE = path.join(REPO_ROOT, GRID_TABLE_V2_COMPONENT_PATH);
 
@@ -299,8 +270,6 @@ describe.each(GRID_TABLE_V2_SURFACE_LEDGERS)(
       ).toStrictEqual([]);
     });
 
-    // A ledger that drifted to empty, or a reader that returned nothing, would
-    // satisfy the check above forever.
     it("reads a non-empty capability set from every source", () => {
       expect(DECLARED_OPTIONAL.size).toBeGreaterThan(0);
       expect(supplied.size).toBeGreaterThan(0);
@@ -312,9 +281,6 @@ describe.each(GRID_TABLE_V2_SURFACE_LEDGERS)(
   }
 );
 
-// Without this the audited set would be the array above, and a NEW surface that
-// mounted the grid would be unguarded from birth — the same silence one level
-// up, which is what this ticket is about.
 describe("GridTableV2 production mounts", () => {
   it(
     "has a ledger for every direct or rollout-bound production mount",
@@ -352,7 +318,6 @@ describe("GridTableV2 production mounts", () => {
         })
       ).toStrictEqual([]);
       expect(directMounts).toContain(PRODUCT_GRID_TABLE_V2_COMPONENT_PATH);
-      // Not vacuous: discovery that found nothing would report no gap forever.
       expect(directLeafMounts.length).toBeGreaterThan(0);
       expect(rolloutMounts.length).toBeGreaterThan(0);
     },
@@ -360,15 +325,6 @@ describe("GridTableV2 production mounts", () => {
   );
 });
 
-/**
- * The defect class this seam exists for, kept executable: a capability ONE
- * surface passes and another silently does not.
- *
- * Driven off what the Sessions grid really wires rather than a fixed prop name,
- * so it cannot rot the way a counterfactual pinned to `pageSizeOptions` did one
- * level up. Every capability Sessions supplies has to redden when a sibling
- * ledger claims it while its own JSX withholds it.
- */
 describe("the divergence this seam was blind to", () => {
   const branchesCode = readFileSync(
     path.join(REPO_ROOT, BRANCHES_GRID_LEDGER.hostPath),
@@ -400,13 +356,6 @@ describe("the divergence this seam was blind to", () => {
         ledger: claimed,
         supplied: branchesSupplied,
       });
-      // Everything reported has to be ABOUT this capability — a mutation that
-      // reddened the whole ledger would satisfy a bare "contains something"
-      // assertion. Not pinned to one problem: claiming a capability another
-      // entry declares itself inert without correctly expires that claim too,
-      // and both messages name this prop. The remedy half of the sentence is
-      // deliberately not pinned — it varies by capability KIND, and asserting it
-      // would make this read its expectation off the map it is policing.
       expect(
         problems.filter((problem) => !problem.includes(`"${prop}"`))
       ).toStrictEqual([]);
@@ -417,15 +366,20 @@ describe("the divergence this seam was blind to", () => {
   );
 });
 
-/**
- * The `gatedOn` hatch, proven to be a CHECK rather than a sentence. Each
- * mutation is a way the claim could stop being true, and each has to redden.
- */
 describe("the gated claim", () => {
-  const branchesCode = readFileSync(
-    path.join(REPO_ROOT, BRANCHES_GRID_LEDGER.hostPath),
-    "utf8"
+  const branchesCode = `
+import { ${BRANCHES_GRID_LEDGER.componentName} } from "${BRANCHES_GRID_LEDGER.componentModule}";
+export function GatedTable({ items }) {
+  const pin = useFeatureFlagEnabledOptional(${GATE});
+  const columns = useFeatureFlagEnabledOptional(${UNRELATED_BUT_PRESENT_IDENTIFIER});
+  const gridProps = { items, columns };
+  return pin ? (
+    <${BRANCHES_GRID_LEDGER.componentName} {...gridProps} pinLeadColumn />
+  ) : (
+    <${BRANCHES_GRID_LEDGER.componentName} {...gridProps} />
   );
+}
+`;
   const branchesSupplied = suppliedProps(branchesCode, BRANCHES_GRID_LEDGER);
   const GATED_PROP = "pinLeadColumn";
 
@@ -434,20 +388,41 @@ describe("the gated claim", () => {
     hostCode: string | undefined
   ) =>
     capabilityDrift({
-      declaredOptional: DECLARED_OPTIONAL,
+      declaredOptional: new Set([GATED_PROP, "renderAfterItem"]),
       hostCode,
-      ledger: { ...BRANCHES_GRID_LEDGER, capabilities },
+      ledger: {
+        ...BRANCHES_GRID_LEDGER,
+        capabilities: Object.fromEntries(
+          Object.entries(capabilities).filter(
+            ([key]) => key === GATED_PROP || key === "renderAfterItem"
+          )
+        ),
+      },
       supplied: branchesSupplied,
     });
 
-  it("accepts the split the Branches surface really has", () => {
+  it("accepts a gate that decides whether the capability is passed", () => {
     expect(
-      driftWith(BRANCHES_GRID_LEDGER.capabilities, branchesCode)
+      driftWith(
+        {
+          ...BRANCHES_GRID_LEDGER.capabilities,
+          [GATED_PROP]: { gatedOn: GATE },
+        },
+        branchesCode
+      )
     ).toStrictEqual([]);
   });
 
   it("refuses a gated claim with no host source to check it against", () => {
-    expect(driftWith(BRANCHES_GRID_LEDGER.capabilities, undefined)).toContain(
+    expect(
+      driftWith(
+        {
+          ...BRANCHES_GRID_LEDGER.capabilities,
+          [GATED_PROP]: { gatedOn: GATE },
+        },
+        undefined
+      )
+    ).toContain(
       `${BRANCHES_GRID_LEDGER.hostPath}: capability "${GATED_PROP}" is declared gated on "${GATE}", but this check was given no host source to verify that against. A gated claim is only a claim; pass the host's code so the split can be read.`
     );
   });
@@ -478,12 +453,6 @@ describe("the gated claim", () => {
     ).toContain(gateNotReadProblem(RETIRED_GATE));
   });
 
-  // The case a bare "is this identifier mentioned anywhere" check would pass
-  // (review-soul, this PR). The fixture names a SECOND live gate this module
-  // really reads — the one that picks how the column layout is derived, which
-  // decides nothing about the pin — so only a check that reads the DECIDING
-  // CONDITION can tell it apart from the real gate. Two flags in one module is
-  // the hardest case for that distinction, and the one it now covers.
   it("refuses a real identifier that does not decide the split", () => {
     expect(
       driftWith(
@@ -496,24 +465,12 @@ describe("the gated claim", () => {
     ).toContain(gateNotReadProblem(UNRELATED_BUT_PRESENT_IDENTIFIER));
   });
 
-  // Proves the case above is not passing merely because the name is absent.
-  //
-  // Read off the AST rather than with a `toContain` over the source (whitlockk
-  // review): scanning implementation text is what `no-raw-text-source-scan`
-  // bans, and this file reaches its host through a dynamic path that gate
-  // cannot see, so the ban held here only by convention. The AST read is also
-  // the stricter claim — a substring would be satisfied by a prose mention in a
-  // docstring or by a longer identifier that merely contains this name, and
-  // neither is a reference the gate's own condition walk could follow.
-  it("confirms the unrelated identifier really is referenced by the module", () => {
+  it("confirms the unrelated identifier really is referenced by the fixture", () => {
     expect(
       moduleReferencesIdentifier(branchesCode, UNRELATED_BUT_PRESENT_IDENTIFIER)
     ).toBe(true);
   });
 
-  // Not vacuous: the same read has to answer false for a name this module does
-  // not bind, or an `identifiersIn` that returned everything would vouch for
-  // anything.
   it("answers false for an identifier the module never binds", () => {
     expect(moduleReferencesIdentifier(branchesCode, ABSENT_IDENTIFIER)).toBe(
       false
@@ -525,16 +482,6 @@ describe("the gated claim", () => {
   }
 });
 
-/**
- * davetho review — a host with a SECOND, independent `GridTableV2` split.
- *
- * `decidingCondition` used to return after the first split the walk reached, so
- * a ledger naming the first gate stayed green while a whole other mount pair
- * withheld the same capability behind a condition nothing checked. Both halves
- * are proven below: the two-gate host must redden, and the same shape with ONE
- * gate deciding both splits must still be accepted, so the fix is not merely
- * "reject anything with two splits".
- */
 function twoSplitHost(secondGate: string): string {
   return `
 import { ${GRID_TABLE_V2_COMPONENT_NAME} } from "${GRID_TABLE_V2_COMPONENT_MODULE}";
@@ -582,34 +529,11 @@ describe("a host with two independent splits", () => {
 });
 
 const GATE = "BRANCHES_PINNED_NAME_COLUMN_FEATURE_FLAG_KEY";
-/**
- * ISS-9659's own key, deliberately: it named a gate that existed until this
- * change deleted it, which is precisely the drift this check catches.
- */
 const RETIRED_GATE = "SESSIONS_PINNED_LEAD_COLUMN_FEATURE_FLAG_KEY";
-/**
- * Genuinely imported and read by the Branches surface — it gates WHERE the
- * column layout is derived (ISS-9316), which decides nothing about the pin. The
- * distinction between this and {@link GATE} is the whole difference between a
- * gate that is READ by the deciding condition and a name that merely appears in
- * the file, and a second live gate is the hardest case for that distinction: a
- * reference check alone cannot tell two real flags apart.
- *
- * Two names this fixture held have now been retired out from under it —
- * `BRANCH_LIST_GRID_TABLE_V2_PAGE_SIZE_OPTIONS` (ISS-9225, which collapsed the
- * page-size ladders) and `MIN_COLUMN_WIDTH_PX` (ISS-9316, which moved the track
- * parser to the column adapter). Both times the sibling check below turned red
- * rather than this one silently becoming the {@link ABSENT_IDENTIFIER} case.
- */
 const UNRELATED_BUT_PRESENT_IDENTIFIER =
   "BRANCHES_COLUMN_REGISTRY_FEATURE_FLAG_KEY";
-/** A name the Branches surface binds nowhere, so the AST read must answer no. */
 const ABSENT_IDENTIFIER = "NOT_AN_IDENTIFIER_THIS_MODULE_BINDS";
 
-/**
- * What a host supplies, counting the utility props ProductGridTableV2 fills
- * from the host's `favorite` controller (ISS-12918).
- */
 function suppliedProps(
   hostCode: string,
   ledger: HostCapabilityLedger
@@ -619,13 +543,14 @@ function suppliedProps(
     ledger.componentModule,
     ledger.componentName
   );
-  if (
-    ledger.componentName !== PRODUCT_GRID_COMPONENT_NAME ||
-    !supplied.has("favorite")
-  ) {
+  if (ledger.componentName !== PRODUCT_GRID_COMPONENT_NAME) {
     return supplied;
   }
-  return new Set([...supplied, ...PRODUCT_GRID_FAVORITE_SUPPLIED_PROPS]);
+  return new Set([
+    ...supplied,
+    ...(supplied.has("favorite") ? PRODUCT_GRID_FAVORITE_SUPPLIED_PROPS : []),
+    ...(supplied.has("rowDrag") ? PRODUCT_GRID_ROW_DRAG_SUPPLIED_PROPS : []),
+  ]);
 }
 
 const PRODUCT_GRID_COMPONENT_NAME = "ProductGridTableV2";

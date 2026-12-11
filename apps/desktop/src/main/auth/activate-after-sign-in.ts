@@ -5,7 +5,6 @@ type SignInWindow = {
   focus: () => void;
 };
 
-/** Activate the application as well as its window after browser authorization. */
 export function activateAfterSignIn({
   window,
   activateApp,

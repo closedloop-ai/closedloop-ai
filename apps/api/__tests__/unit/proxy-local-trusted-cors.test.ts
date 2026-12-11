@@ -1,13 +1,3 @@
-/**
- * ISS-12054: the API's CORS headers under `AUTH_MODE=local_trusted` with no
- * Clerk credentials.
- *
- * With no publishable key, Clerk's middleware answered every request itself in
- * development and never ran this proxy's handler, so a local stack's browser
- * reads failed preflight with no `Access-Control-Allow-Origin`. The real
- * `@repo/auth/proxy` runs here; only Clerk's own middleware is replaced, with
- * one that fails the case if it is entered.
- */
 import {
   AuthMode,
   E2E_LOCAL_TRUSTED_AUTH_ENABLED,

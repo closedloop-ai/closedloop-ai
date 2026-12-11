@@ -1,11 +1,3 @@
-/**
- * ISS-10502 — desktop `page_viewed` on the activation edge.
- *
- * The desktop shell keeps visited views mounted (keep-alive), so this hook
- * must emit on the resolved-page CHANGE — including a return to a page left
- * for a detail or the Settings modal — and never on a mere re-render.
- */
-
 import {
   OnboardingAnalyticsEvent,
   OnboardingAnalyticsPageName,
@@ -19,7 +11,6 @@ import { setBlockingOnboardingModalOpen } from "../../components/onboarding/bloc
 import { NavId } from "../../navigation/route-table";
 import { useDesktopPageViewedEvent } from "../use-desktop-page-viewed-event";
 
-// The takeover store is module-level state; leave every case at "closed".
 afterEach(() => {
   act(() => {
     setBlockingOnboardingModalOpen(false);
@@ -90,9 +81,7 @@ describe("useDesktopPageViewedEvent", () => {
 
   it("emits on each activation edge, including a return to a page left for a detail", () => {
     const { capture, update } = setup(ON_SESSIONS);
-    // Into a session detail: the nav id stays sticky, the page is not active.
     update({ ...ON_SESSIONS, detailOpen: true });
-    // Back to the list: the same moment a web remount would emit.
     update(ON_SESSIONS);
     expect(pageViewedNames(capture)).toEqual([
       OnboardingAnalyticsPageName.Sessions,
@@ -110,9 +99,6 @@ describe("useDesktopPageViewedEvent", () => {
   });
 
   it("leaves the dashboard takeover edge to its data-aware view", () => {
-    // Fresh install: the shell renders behind the takeover's scrim from launch
-    // with navId already Dashboard. Emitting at t=0 would count a page nobody
-    // can see AND latch the edge so the real dashboard arrival never fires.
     act(() => {
       setBlockingOnboardingModalOpen(true);
     });
@@ -120,7 +106,6 @@ describe("useDesktopPageViewedEvent", () => {
     update(ON_DASHBOARD);
     expect(pageViewedNames(capture)).toEqual([]);
 
-    // Onboarding completes; the dashboard the reader can now SEE is the edge.
     act(() => {
       setBlockingOnboardingModalOpen(false);
     });
@@ -133,7 +118,7 @@ describe("useDesktopPageViewedEvent", () => {
       navId: NavId.Agents,
       settingsOpen: false,
     });
-    update({ detailOpen: false, navId: NavId.Packs, settingsOpen: false });
+    update({ detailOpen: false, navId: NavId.Insights, settingsOpen: false });
     expect(pageViewedNames(capture)).toEqual([]);
   });
 });

@@ -1,14 +1,18 @@
 import { decodeSessionEventCursor } from "@repo/api/src/types/agent-session-event-cursor";
 import { SESSION_EVENTS_PAGE_LIMIT_BOUNDS } from "@repo/api/src/types/agent-session-events-page";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 
 const db = {
-  sessionDetail: { findFirst: vi.fn() },
+  $queryRaw: vi.fn(),
   agentSessionEvent: { findMany: vi.fn() },
 };
 
-vi.mock("@repo/database", () => ({
+vi.mock("@repo/database", async () => ({
   withDb: (run: (client: typeof db) => unknown) => run(db),
+  Prisma: (
+    await vi.importActual<typeof import("@repo/database")>("@repo/database")
+  ).Prisma,
 }));
 
 import { readAgentSessionEventsPage } from "./session-events-page-read";
@@ -39,24 +43,32 @@ function findManyArgs() {
   return db.agentSessionEvent.findMany.mock.calls[0]?.[0];
 }
 
+const sqlTemplateSchema = z.object({ sql: z.string() });
+
+/** Answers the ownership read with `ownedRows` and the bucket read with none. */
+function answerRawReads(ownedRows: unknown[]) {
+  db.$queryRaw.mockImplementation((query: unknown) => {
+    const parsed = sqlTemplateSchema.safeParse(query);
+    const isOwnershipRead =
+      parsed.success && parsed.data.sql.includes("jsonb_path_query_array");
+    return Promise.resolve(isOwnershipRead ? ownedRows : []);
+  });
+}
+
 describe("readAgentSessionEventsPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    db.sessionDetail.findFirst.mockResolvedValue({ artifactId: SESSION });
+    answerRawReads([{ agents: [], agentCount: 0, messageTimestamps: [] }]);
     db.agentSessionEvent.findMany.mockResolvedValue([]);
   });
 
   it("answers null, and reads no events, when the org gate misses", async () => {
-    db.sessionDetail.findFirst.mockResolvedValue(null);
+    answerRawReads([]);
 
     await expect(
       readAgentSessionEventsPage({ organizationId: ORG, id: SESSION })
     ).resolves.toBeNull();
 
-    expect(db.sessionDetail.findFirst).toHaveBeenCalledWith({
-      where: { artifactId: SESSION, artifact: { is: { organizationId: ORG } } },
-      select: { artifactId: true },
-    });
     expect(db.agentSessionEvent.findMany).not.toHaveBeenCalled();
   });
 

@@ -5,14 +5,6 @@ import {
   isAllowedDatadogSite,
 } from "./datadog-sites";
 
-/**
- * The authority-injection payloads this allowlist exists to reject (ISS-5417).
- *
- * Each one CONTAINS a real Datadog host, so any prefix/suffix/substring test
- * would admit it — and admitting it means `DD-API-KEY` is posted to the host on
- * the right-hand side. These are the cases that make exact whole-value
- * membership load-bearing rather than stylistic.
- */
 const AUTHORITY_INJECTION_PAYLOADS = [
   "datadoghq.com@attacker.example",
   "datadoghq.com.evil.test",
@@ -45,8 +37,6 @@ describe("isAllowedDatadogSite", () => {
 
 describe("DEFAULT_DD_SITE", () => {
   test("is itself an allowed site", () => {
-    // A default that the membership test rejects would make every caller with
-    // an unset DD_SITE silently stop emitting.
     expect(isAllowedDatadogSite(DEFAULT_DD_SITE)).toBe(true);
   });
 

@@ -1,19 +1,3 @@
-/**
- * @file claude-delegation-kickoff.test.ts
- * @description ISS-4592: the desktop sidecar lane of the delegation-kickoff
- * join — reading `agent-<hex>.meta.json`, resolving a nested delegation whose
- * kickoff lives in a sibling subagent's transcript, and degrading cleanly when
- * a source is missing or stale.
- *
- * The core (browser-safe) half of the join is covered by
- * `packages/lib/harness/claude/parse-claude-delegations.test.ts`; this file
- * only exercises what needs local disk.
- *
- * Transcripts are written inline here rather than through
- * `writeClaudeTranscript`, because these cases need sidecar `.meta.json`
- * companions and (for the CRLF case) a line separator the shared helper
- * hardcodes to "\n".
- */
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -28,15 +12,9 @@ type SidecarSpec = {
   hex: string;
   lines: unknown[];
   meta?: Record<string, unknown>;
-  /** Nests the sidecar under `subagents/workflows/<workflow>/` (FEA-3420). */
   workflow?: string;
 };
 
-/**
- * Write a parent transcript plus sidecar subagent transcripts and their
- * `.meta.json` companions. `eol` is a parameter so one payload can be written
- * in both LF and CRLF form.
- */
 function writeSession(options: {
   sessionId: string;
   lines: unknown[];
@@ -145,7 +123,6 @@ function childToolLine(hex: string, toolUseId: string): unknown {
   };
 }
 
-/** The answering tool_result line, whose `toolUseResult` names the child. */
 function resultLine(options: {
   toolUseId: string;
   agentId: string;
@@ -219,11 +196,6 @@ test("sidecar subagent carries its delegation kickoff from meta.json + tool_use 
 });
 
 test("a NESTED delegation resolves through its parent subagent's transcript", async () => {
-  // The 16-of-18 shape in golden dossier 3870c244: the child was spawned by
-  // another SUBAGENT, so its kickoff tool_use is in that sibling sidecar, not
-  // the parent transcript, so the merged tool-use record — which is
-  // per-subagent — cannot serve as the source. This pins that the raw sidecar
-  // line is what gets read. (Until ISS-6480 the bound was a second reason.)
   const parentHex = "aaaa1111bbbb2222";
   const nestedHex = "cccc3333dddd4444";
   const longPrompt = `Nested kickoff: ${"detail ".repeat(300)}`;
@@ -320,7 +292,6 @@ test("a meta.json pointing at an unknown tool_use still yields type + descriptio
     null,
     "the prompt is genuinely unavailable"
   );
-  // The FK is still recorded — a dangling pointer is provenance, not a lie.
   assert.equal(
     child?.metadata?.spawnedByToolUseId,
     "toolu_not_in_this_transcript"
@@ -353,18 +324,6 @@ test("a corrupt meta.json is fail-silent, never fatal", async () => {
 });
 
 test("a CRLF-captured transcript resolves its kickoff identically (Windows)", async () => {
-  // PR #3995's lesson, applied to this join. There, a Windows capture left a
-  // trailing "\r" on every line; because "\r" is a LINE TERMINATOR to a JS
-  // regex, a directive parser silently matched NOTHING and the adapter
-  // returned zero targets while still CLAIMING the payload — silent, total
-  // data loss that the corpus could not catch, because it contains no CRLF
-  // capture. The same risk lives here: a "\r" surviving into a JSON string
-  // value, or a reader that splits on "\n" alone, would corrupt the kickoff
-  // rather than fail loudly.
-  //
-  // One payload, two encodings, so the two can never structurally drift. Both
-  // the extracted field AND a downstream consequence are asserted — the second
-  // is what catches "parsed nothing but silently defaulted".
   const lines = [
     userLine(),
     delegationLine({
@@ -408,9 +367,6 @@ test("a CRLF-captured transcript resolves its kickoff identically (Windows)", as
       "toolu_crlf",
       `${label}: the delegation FK must resolve`
     );
-    // Downstream consequence: an enriched record must reach the DB layer's
-    // 500-char task prefix intact, which is what the live-hook reconciliation
-    // and the agents row both read.
     assert.equal(
       (child?.task ?? "").slice(0, 500),
       "Line one\nLine two",
@@ -420,11 +376,6 @@ test("a CRLF-captured transcript resolves its kickoff identically (Windows)", as
 });
 
 test("a NESTED workflow agent joins on its provider id, not its path-qualified id", async () => {
-  // A nested workflow agent's `subagent.id` is the collision-free relId
-  // `workflows__<wf>__agent-<hex>`, while the result-side index is keyed on the
-  // normalized bare `agent-<hex>`. Keying the lookup on `subagent.id` silently
-  // missed every nested workflow agent, so one whose meta carries NO toolUseId
-  // — the only case that depends on the result-side join — got no enrichment.
   const filePath = writeSession({
     sessionId: "sess-nested-wf",
     lines: [
@@ -445,7 +396,6 @@ test("a NESTED workflow agent joins on its provider id, not its path-qualified i
         hex: CHILD_HEX,
         workflow: "wf-1",
         lines: [childToolLine(CHILD_HEX, "toolu_child")],
-        // Deliberately no `toolUseId`: forces the result-side byAgentId join.
         meta: { description: "Nested review" },
       },
     ],

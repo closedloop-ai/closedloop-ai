@@ -1,18 +1,3 @@
-/**
- * ISS-6748 — two-org isolation for `projectsService.findById`.
- *
- * `__tests__/api/project-tree-route.test.ts` claims "returns 404 for a project
- * outside the org", but it mocks `@/app/projects/service` and stubs `findById`
- * → `null`: the 404 is the test's own mock. The real predicate lives at
- * `app/projects/service.ts` (`db.project.findUnique({ where: { id,
- * organizationId } })`) and had NO executing coverage — the integration suite
- * covers `findBySlug`, a different method with a different `where`.
- *
- * This drives the real service against a DB fake that models per-org
- * visibility with Prisma's own semantics (an absent `where` key constrains
- * nothing), so deleting `organizationId` from the lookup reddens it.
- */
-
 import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 
 vi.mock("@repo/database", () => ({
@@ -43,11 +28,6 @@ type ProjectRow = { id: string; organizationId: string };
 
 const PROJECTS: ProjectRow[] = [{ id: PROJECT_IN_B, organizationId: ORG_B }];
 
-/**
- * Prisma semantics on purpose: a key ABSENT from the `where` constrains
- * nothing. That is what makes this causal — drop `organizationId` from the
- * service's lookup and the foreign project starts matching.
- */
 function findUniqueImpl({
   where,
 }: {
@@ -63,7 +43,6 @@ function findUniqueImpl({
   ) {
     return Promise.resolve(null);
   }
-  // Shape only needs the relations `toProjectWithDetails` reads through.
   return Promise.resolve({
     ...row,
     name: "Project B",

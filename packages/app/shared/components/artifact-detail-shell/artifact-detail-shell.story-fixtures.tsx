@@ -1,8 +1,11 @@
 // gardener-support: test and story data, not shipped
+
+import type { SharedArtifactDetailTab } from "@repo/app/shared/lib/artifact-detail-tab";
 import {
   ARTIFACT_DETAIL_TABS,
   ArtifactDetailTab,
 } from "@repo/app/shared/lib/artifact-detail-tab";
+import { Chip } from "@repo/design-system/components/ui/chip";
 import { type ComponentProps, type ReactNode, useState } from "react";
 import {
   ArtifactDetailNoticeTone,
@@ -10,7 +13,6 @@ import {
   type ArtifactDetailTabState,
   ArtifactDetailTabStateKind,
 } from "./artifact-detail-shell";
-/** Presentational fixtures shared by shell mechanics and feature availability stories. */
 export const ActivityStateArg = {
   None: "none",
   Unsupported: "unsupported",
@@ -21,7 +23,6 @@ export const ActivityStateArg = {
 export type ActivityStateArg =
   (typeof ActivityStateArg)[keyof typeof ActivityStateArg];
 
-// Fixture rows: enough to overflow the 42rem harness at any width.
 export const LONG_PANEL_ROWS = Array.from(
   { length: 80 },
   (_, index) => `Fixture: canvas row ${index + 1}`
@@ -31,7 +32,6 @@ export const ACTIVITY_STATES: Record<
   Exclude<ActivityStateArg, typeof ActivityStateArg.None>,
   ArtifactDetailTabState
 > = {
-  // Fixture wording only: the shell ships none, each host supplies its own.
   [ActivityStateArg.Unsupported]: {
     description: "Fixture: this host has no activity source yet.",
     kind: ArtifactDetailTabStateKind.Unsupported,
@@ -59,11 +59,6 @@ export const ACTIVITY_STATES: Record<
   },
 };
 
-/**
- * One empty region of a page layout, named for the slot it is (Patterns
- * shows layout, never content). The name is a Storybook annotation, not
- * product copy.
- */
 export function LayoutRegion({
   className,
   label,
@@ -79,7 +74,7 @@ export function LayoutRegion({
   );
 }
 
-const LAYOUT_PANEL_LABELS: Record<ArtifactDetailTab, string> = {
+const LAYOUT_PANEL_LABELS: Record<SharedArtifactDetailTab, string> = {
   [ArtifactDetailTab.Artifact]: "Artifact tab region",
   [ArtifactDetailTab.Details]: "Details tab region",
   [ArtifactDetailTab.Sessions]: "Sessions tab region",
@@ -91,6 +86,7 @@ export function ShellHarness({
   activityState = ActivityStateArg.None,
   headerActionsTabs,
   headerEndLabel = "Header end",
+  identity = false,
   initialTab = ArtifactDetailTab.Artifact,
   keepMountedTabs,
   layoutOnly = false,
@@ -105,40 +101,23 @@ export function ShellHarness({
 }: {
   activeTab?: ArtifactDetailTab;
   activityState?: ActivityStateArg;
-  headerActionsTabs?: readonly ArtifactDetailTab[];
-  /** The name of the header end region, for a page that knows what goes there. */
+  headerActionsTabs?: readonly SharedArtifactDetailTab[];
   headerEndLabel?: string;
-  initialTab?: ArtifactDetailTab;
-  keepMountedTabs?: readonly ArtifactDetailTab[];
-  /**
-   * Patterns: every slot is an empty, named region (header actions,
-   * header end, each tab's panel, the comments rail) instead of fixture
-   * content.
-   */
+  identity?: boolean;
+  initialTab?: SharedArtifactDetailTab;
+  keepMountedTabs?: readonly SharedArtifactDetailTab[];
   layoutOnly?: boolean;
   longHeaderActions?: boolean;
   longPanel?: boolean;
-  onActiveTabChange?: (tab: ArtifactDetailTab) => void;
-  /**
-   * Adds the page header row above the shell, as a detail page lays it out:
-   * the breadcrumbs, with the comments toggle at its end beside the rail.
-   */
+  onActiveTabChange?: (tab: SharedArtifactDetailTab) => void;
   pageHeader?: boolean;
   railOpen?: boolean;
-  /**
-   * The tabs the comments rail sits beside, as the host decides. Omitted, it
-   * sits beside every tab but Details.
-   */
   railTabs?: readonly ArtifactDetailTab[];
-  /** A host's own wording for a tab, as Session renames Sessions (ISS-12167). */
-  tabLabels?: Readonly<Partial<Record<ArtifactDetailTab, string>>>;
-  tabs?: readonly ArtifactDetailTab[];
+  tabLabels?: Readonly<Partial<Record<SharedArtifactDetailTab, string>>>;
+  tabs?: readonly SharedArtifactDetailTab[];
 }) {
-  // Uncontrolled by default (the fixed stories just want a working tab bar);
-  // Default lifts this to Storybook's args so the Controls panel and the
-  // canvas stay in sync both ways.
   const [internalActiveTab, setInternalActiveTab] =
-    useState<ArtifactDetailTab>(initialTab);
+    useState<SharedArtifactDetailTab>(initialTab);
   const activeTab = controlledActiveTab ?? internalActiveTab;
   const layoutBodies = Object.fromEntries(
     ARTIFACT_DETAIL_TABS.map((tab) => [
@@ -150,11 +129,9 @@ export function ShellHarness({
         testId={`panel-${tab}`}
       />,
     ])
-  ) as Record<ArtifactDetailTab, ReactNode>;
-  const contentBodies: Record<ArtifactDetailTab, ReactNode> = {
+  ) as Record<SharedArtifactDetailTab, ReactNode>;
+  const contentBodies: Record<SharedArtifactDetailTab, ReactNode> = {
     artifact: longPanel ? (
-      // The host's own scroll container, as real tab bodies bring one: the
-      // shell's job is only to bound the panel's height so it can scroll.
       <div
         className="min-h-0 flex-1 overflow-y-auto p-4"
         data-testid="panel-artifact"
@@ -218,6 +195,7 @@ export function ShellHarness({
       ) : null}
       <ArtifactDetailShell
         activeTab={activeTab}
+        {...(identity ? IDENTITY_FIXTURE : {})}
         comments={
           railOpen && railBesideTab ? (
             <aside
@@ -293,7 +271,7 @@ export function ShellHarness({
         }}
         panels={
           Object.fromEntries(tabs.map((tab) => [tab, bodies[tab]])) as Record<
-            ArtifactDetailTab,
+            SharedArtifactDetailTab,
             ReactNode
           >
         }
@@ -309,11 +287,7 @@ export function ShellHarness({
   );
 }
 
-/** A host whose tab strip starts below the page fold, for outer-scroll regression proof. */
 export function TallShellHarness(props: ComponentProps<typeof ShellHarness>) {
-  // Chromium scroll anchoring otherwise moves `scrollY` by a pixel when content
-  // above the anchor node resizes, and the tall-host e2e asserts the exact
-  // offset it scrolled to (ISS-12138).
   return (
     <div className="[overflow-anchor:none]">
       <div aria-hidden="true" className="h-screen" />
@@ -322,3 +296,17 @@ export function TallShellHarness(props: ComponentProps<typeof ShellHarness>) {
     </div>
   );
 }
+
+export const IDENTITY_FIXTURE_SUBTITLE =
+  "fixtures/a/long/definition/path/that/truncates/at/narrow/widths/component.md";
+
+const IDENTITY_FIXTURE = {
+  headerEyebrow: <span data-testid="identity-eyebrow">Kind · Harness</span>,
+  headerSubtitle: IDENTITY_FIXTURE_SUBTITLE,
+  headerTitle: "Component name",
+  headerTitleAdornment: (
+    <Chip data-testid="identity-adornment" size="sm">
+      Badge
+    </Chip>
+  ),
+};

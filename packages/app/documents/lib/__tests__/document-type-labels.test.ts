@@ -24,8 +24,6 @@ describe("document-type labels (FEA-3954: Features → Issues copy, SSOT)", () =
   });
 
   test("project-constants re-exports the canonical map (no drift-by-copy)", () => {
-    // The project-scoped alias must be the same reference as the canonical
-    // documents-slice map so the label copy can never diverge between owners.
     expect(PROJECT_BADGE_LABELS).toBe(DOCUMENT_TYPE_BADGE_LABELS);
   });
 });

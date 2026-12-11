@@ -140,8 +140,6 @@ type LoaderContext = {
   addDependency: (dependency: string) => void;
 };
 
-// The production Next loader, run natively: under jsdom, Vite-served module
-// URLs are not `file:` URLs, so the transform cannot be imported through Vite.
 function transformWithBuildLoader(source: string): Promise<string> {
   const loader = createRequire(path.join(process.cwd(), "package.json"))(
     "../../scripts/analytics/trusted-label-loader.cjs"
@@ -164,7 +162,6 @@ function AnchorLink(props: AnchorHTMLAttributes<HTMLAnchorElement>) {
   return <a {...props} />;
 }
 
-// jsdom cannot navigate; cancel after the tracker's capture-phase listener ran.
 function cancelNavigation(event: MouseEvent) {
   event.preventDefault();
 }

@@ -1,9 +1,3 @@
-/**
- * Desktop app-shell: the Settings route (ISS-8370 D6). Split out of
- * `app-shell-routing.test.tsx`; this file owns the modal host in `App.tsx` —
- * that `#/settings` presents the Settings modal over the last nav page and is
- * never mounted as a nav page of its own — driven through the real shell.
- */
 import {
   SettingsActorRole,
   SettingsActorRoleStatus,
@@ -28,8 +22,6 @@ const CLOSE_SETTINGS_NAME = "Close settings";
 vi.mock("../components/UpdateBanner", () => ({
   UpdateBanner: () => null,
 }));
-// The modal's capabilities come off two cloud reads through the api port;
-// this suite is about the shell's mount, so they resolve as a member.
 vi.mock("@repo/app/settings/v2/hooks/use-settings-view-model", () => ({
   useSettingsShellCapabilities: () => ({
     capabilities: projectSettingsViewModel({
@@ -42,8 +34,6 @@ vi.mock("@repo/app/settings/v2/hooks/use-settings-view-model", () => ({
     retry: vi.fn(),
   }),
 }));
-// The panel body is a marker that echoes the `intent` the shell hands it, so a
-// deep link's params can be seen arriving through the modal.
 vi.mock(
   "@repo/app/settings/v2/panels/connected-devices/connected-devices-panel",
   () => ({
@@ -73,8 +63,6 @@ describe("App shell Settings route (ISS-8370 D6)", () => {
   it("#/settings opens the modal over the page the user was on, keeps that page mounted and inert, and never mounts Settings as a page", async () => {
     installDesktopApi({});
     await renderDesktopApp("#/sessions");
-    // The BODY, not just the breadcrumb: the page must have committed before
-    // Settings opens over it, or "still mounted" below proves nothing.
     expect(
       await screen.findByRole("link", { name: "Shell Active Session" })
     ).toBeDefined();
@@ -82,7 +70,6 @@ describe("App shell Settings route (ISS-8370 D6)", () => {
     window.location.hash = "#/settings";
 
     const shell = await screen.findByTestId(SHELL_TEST_ID);
-    // The desktop default panel (D8): the first panel this host offers.
     expect(
       within(shell)
         .getByRole("link", { name: "Connected Devices" })
@@ -91,10 +78,7 @@ describe("App shell Settings route (ISS-8370 D6)", () => {
     expect(
       await within(shell).findByTestId("connected-devices-body")
     ).toBeDefined();
-    // Settings is the modal, so it gets no keep-alive nav panel of its own.
     expect(document.querySelector('[data-nav-panel="settings"]')).toBeNull();
-    // The page underneath is still the committed nav view, and the Radix
-    // dialog has made it inert rather than unmounting it.
     const sessions = activePanel("sessions");
     expect(sessions).not.toBeNull();
     expect(
@@ -103,7 +87,6 @@ describe("App shell Settings route (ISS-8370 D6)", () => {
       )
     ).not.toBeNull();
     expect(sessions?.closest('[aria-hidden="true"]')).not.toBeNull();
-    // Cold mode with `returnTo` defaulted to the page underneath.
     expect(closeLinkHref()).toBe("#/sessions");
 
     fireEvent.keyDown(shell, { key: "Escape" });
@@ -128,10 +111,7 @@ describe("App shell Settings route (ISS-8370 D6)", () => {
     window.location.hash = "#/settings";
 
     const shell = await screen.findByTestId(SHELL_TEST_ID);
-    // The return target is the DETAIL the user left, not its list.
     expect(closeLinkHref()).toBe("#/sessions/s-active");
-    // What sits beneath the modal is still the last NAV page: detail views are
-    // route-driven, never keep-alive, so the list is what the map holds.
     expect(activePanel("sessions")).not.toBeNull();
     expect(document.querySelector('[data-nav-panel="settings"]')).toBeNull();
 
@@ -176,8 +156,6 @@ describe("App shell Settings route (ISS-8370 D6)", () => {
     expect(body.getAttribute("data-intent")).toBe(
       SettingsPanelIntent.SyncPolicy
     );
-    // ISS-8353's interim full-page route is retired: the link is the modal
-    // over the page the user was on, never a Settings page.
     expect(document.querySelector('[data-nav-panel="settings"]')).toBeNull();
     expect(activePanel("sessions")).not.toBeNull();
     expect(closeLinkHref()).toBe("#/sessions");

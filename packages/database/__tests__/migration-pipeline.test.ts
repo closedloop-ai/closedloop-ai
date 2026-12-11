@@ -15,14 +15,6 @@ import { prestampSkippableMigrationsViaSql } from "../scripts/preview-prestamp";
 import { upsertSchemaRegistry } from "../scripts/preview-schema";
 import { makePipelineDeps as makeDeps } from "./support/migration-pipeline.test-fixtures";
 
-// `runMigrateWithRetry` shells `prisma migrate deploy` and, on failure, calls the
-// recovery. Both are stubbed so the failure→recovery forwarding path is unit-
-// testable without a prisma subprocess or a database. Other tests in this file
-// inject `runMigrate`, so they never reach these stubs.
-//
-// ISS-6403 Finding 4: `spawn`, not `spawnSync` — the pipeline no longer blocks
-// the event loop on the CLI. The fake exits 1 with no output, as before, but
-// has to do it as a child process would: streams end, then `close`.
 vi.mock("node:child_process", async () => {
   const { EventEmitter } = await import("node:events");
   const { PassThrough } = await import("node:stream");
@@ -57,8 +49,6 @@ vi.mock("../scripts/migrate-deploy-recovery", async (importOriginal) => ({
   >()),
   recoverMigrateDeployFailure: vi.fn(() => Promise.resolve(false)),
 }));
-// ISS-6814: the REAL pre-stamp, wrapped so the closure the pipeline binds for
-// recovery can be driven and its arguments observed. Behavior is unchanged.
 vi.mock("../scripts/preview-prestamp", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("../scripts/preview-prestamp")>();
@@ -75,11 +65,6 @@ const TRANSIENT_BUILD_RE = /transient build failure/;
 const OWNERSHIP_DRIFT_RE = /schema_ownership_drift/;
 const MERGE_QUEUE_REF = "gh-readonly-queue/main/pr-4444-abc1234";
 const CLONE_FAILED_RE = /The data clone from public into .* failed/;
-/**
- * An explicitly named, non-preview schema (`PGSCHEMA`): a new one still takes the
- * gated migrate below. A new branch preview is built around a clone instead
- * (ISS-11785, `preview-clone-first.test.ts`).
- */
 const EXPLICIT_SCHEMA = "explicit_schema";
 
 async function run(
@@ -89,7 +74,6 @@ async function run(
   await runMigrationPipeline("postgres://x", schema, "some-branch", deps);
 }
 
-/** The serialize gate's calls, without a branch preview's build lock (ISS-11785). */
 function serializeGateCalls(deps: ReturnType<typeof makeDeps>) {
   return deps.withMigrationSerializeLock.mock.calls.filter(
     ([gate]) => gate.lockKey === undefined
@@ -102,18 +86,11 @@ describe("runMigrationPipeline at-head branch (FEA-3071)", () => {
     await run(PREVIEW_SCHEMA, deps);
 
     expect(deps.probePreviewSchemaAtHead).toHaveBeenCalledTimes(1);
-    // The whole gated path is skipped: no serialize-gate acquisition. The
-    // preview's build lock (ISS-11785) is per schema, not the shared gate.
     expect(serializeGateCalls(deps)).toEqual([]);
     expect(deps.prestampSkippableMigrationsViaSql).not.toHaveBeenCalled();
     expect(deps.runMigrate).not.toHaveBeenCalled();
-    // No reset happened, so the existing preview keeps its data — no clone.
     expect(deps.cloneDataFromPublic).not.toHaveBeenCalled();
-    // ISS-4437: the plain-index ensure runs even on at-head (unconditional) so a
-    // schema whose earlier build failed self-heals — the at-head probe cannot see
-    // a missing index.
     expect(deps.plainBuildPreviewConcurrentIndexes).toHaveBeenCalledTimes(1);
-    // Seed still runs (idempotent, outside the gate).
     expect(deps.runPreviewSeed).toHaveBeenCalledTimes(1);
   });
 
@@ -124,7 +101,6 @@ describe("runMigrationPipeline at-head branch (FEA-3071)", () => {
     expect(serializeGateCalls(deps)).toHaveLength(1);
     expect(deps.prestampSkippableMigrationsViaSql).toHaveBeenCalledTimes(1);
     expect(deps.runMigrate).toHaveBeenCalledTimes(1);
-    // Not new and no reset → no clone.
     expect(deps.cloneDataFromPublic).not.toHaveBeenCalled();
     expect(deps.runPreviewSeed).toHaveBeenCalledTimes(1);
   });
@@ -138,8 +114,6 @@ describe("runMigrationPipeline at-head branch (FEA-3071)", () => {
     });
     await run(PREVIEW_SCHEMA, deps);
 
-    // ISS-11785: the reset only empties the schema; the migrate of what public
-    // has not applied, over the clone, is the second.
     expect(deps.runMigrate).toHaveBeenCalledTimes(2);
     expect(deps.cloneDataFromPublic).toHaveBeenCalledTimes(1);
   });
@@ -154,9 +128,6 @@ describe("runMigrationPipeline at-head branch (FEA-3071)", () => {
     await run(PREVIEW_SCHEMA, deps);
 
     expect(deps.plainBuildPreviewConcurrentIndexes).toHaveBeenCalledTimes(1);
-    // Ordering: migrate (creates tables) → clone (persists data) → plain-build
-    // (indexes the already-cloned, unique-by-public data). Clone before build so a
-    // fail-then-retry keeps its data (see the regression below).
     const migrateOrder = deps.runMigrate.mock.invocationCallOrder[0];
     const cloneOrder = deps.cloneDataFromPublic.mock.invocationCallOrder[0];
     const plainBuildOrder =
@@ -166,7 +137,6 @@ describe("runMigrationPipeline at-head branch (FEA-3071)", () => {
   });
 
   it("persists the clone BEFORE the plain-build so a fail-then-retry keeps data (ISS-4437)", async () => {
-    // Run 1: fresh schema; migrate + clone run, then the plain-build throws.
     const first = makeDeps({ isNew: true, atHead: true, replayed: true });
     first.plainBuildPreviewConcurrentIndexes.mockRejectedValueOnce(
       new Error("transient build failure")
@@ -174,14 +144,11 @@ describe("runMigrationPipeline at-head branch (FEA-3071)", () => {
     await expect(run(PREVIEW_SCHEMA, first)).rejects.toThrow(
       TRANSIENT_BUILD_RE
     );
-    // The clone already ran (data persisted) even though the build then threw.
     expect(first.cloneDataFromPublic).toHaveBeenCalledTimes(1);
     expect(first.cloneDataFromPublic.mock.invocationCallOrder[0]).toBeLessThan(
       first.plainBuildPreviewConcurrentIndexes.mock.invocationCallOrder[0]
     );
 
-    // Run 2 (retry): schema now at head → migrate + clone are skipped, but the
-    // plain-build recovers over the still-present cloned data.
     const retry = makeDeps({ isNew: false, atHead: true });
     await run(PREVIEW_SCHEMA, retry);
     expect(retry.runMigrate).not.toHaveBeenCalled();
@@ -193,11 +160,9 @@ describe("runMigrationPipeline at-head branch (FEA-3071)", () => {
     const deps = makeDeps({ isNew: true, atHead: true });
     await run(EXPLICIT_SCHEMA, deps);
 
-    // `!isNew` short-circuits the probe for a fresh schema.
     expect(deps.probePreviewSchemaAtHead).not.toHaveBeenCalled();
     expect(deps.withMigrationSerializeLock).toHaveBeenCalledTimes(1);
     expect(deps.runMigrate).toHaveBeenCalledTimes(1);
-    // isNew → clone.
     expect(deps.cloneDataFromPublic).toHaveBeenCalledTimes(1);
   });
 
@@ -213,24 +178,12 @@ describe("runMigrationPipeline at-head branch (FEA-3071)", () => {
     const deps = makeDeps({ isNew: false, atHead: false });
     await run(PREVIEW_SCHEMA, deps);
 
-    // The pipeline owns ensure/upsert/seed; the extracted core does not.
     expect(deps.ensureSchemaExists).toHaveBeenCalledTimes(1);
     expect(deps.upsertSchemaRegistry).toHaveBeenCalledTimes(1);
     expect(deps.runPreviewSeed).toHaveBeenCalledTimes(1);
   });
 });
 
-/*
- * ISS-6810. Four steps of a run open migration files themselves — the at-head
- * probe, the pre-stamp, the plain-index build and the ownership preflight — off
- * `process.cwd()` by default. The ensure route's function runs from `apps/api`
- * while the traced migrations sit under `packages/database`, so the first real
- * preview ensure died in the pre-stamp with ENOENT. `prismaCli.migrationsDir` is
- * the per-run answer, and every one of the four must receive readers bound to
- * it: a reader that reaches only some of them leaves the others failing on cwd.
- * Asserted by READING through the readers the pipeline handed over, against a
- * temp directory that is not cwd — not by matching an argument shape.
- */
 describe("runMigrationPipeline threads prismaCli.migrationsDir into every migration-file reader (ISS-6810)", () => {
   it("hands every reader-consuming step readers bound to the run's directory", async () => {
     const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import(
@@ -297,18 +250,8 @@ describe("runMigrationPipeline threads prismaCli.migrationsDir into every migrat
   });
 });
 
-/*
- * ISS-6814. The pre-stamp must know whether the schema it stamps is FRESH: on
- * a schema created in this run every table is empty during migrate, and the
- * plain-build (unique, FK-referenced) entries have to run natively there or a
- * later migration's foreign key fails at 42830. `isNew` is that fact; it has to
- * reach the pre-stamp as `freshSchema`, and a reset in recovery — a fresh schema
- * by construction — has to say so too.
- */
 describe("runMigrationPipeline tells the pre-stamp whether the schema is fresh (ISS-6814)", () => {
   it("a brand-new schema pre-stamps as fresh", async () => {
-    // ISS-11785: `atHead` is the post-clone probe; nothing above public's level
-    // remains, so the replay's pre-stamp is the run's only one.
     const deps = makeDeps({
       isNew: true,
       atHead: true,
@@ -349,9 +292,6 @@ describe("runMigrationPipeline tells the pre-stamp whether the schema is fresh (
       .calls[0][1];
     expect(recoveryDeps.prestampSkippableMigrations).toBeTypeOf("function");
 
-    // Drive the REAL closure the pipeline bound for recovery. Its `postgres://x`
-    // connect fails, and with no plain-build entry in scope that is fail-OPEN —
-    // which is itself the fresh contract — so it resolves rather than throws.
     await expect(
       recoveryDeps.prestampSkippableMigrations?.("postgres://x", PREVIEW_SCHEMA)
     ).resolves.toBeUndefined();
@@ -382,8 +322,6 @@ describe("applyMigrationsToSchema (FEA-3071 Slice 2 shared core)", () => {
     expect(deps.probePreviewSchemaAtHead).toHaveBeenCalledTimes(1);
     expect(deps.withMigrationSerializeLock).not.toHaveBeenCalled();
     expect(deps.cloneDataFromPublic).not.toHaveBeenCalled();
-    // The core is registry-neutral — the migrator walk relies on this so a walk
-    // never refreshes last_seen_at and defeats the TTL reaper.
     expect(deps.ensureSchemaExists).not.toHaveBeenCalled();
     expect(deps.upsertSchemaRegistry).not.toHaveBeenCalled();
     expect(deps.runPreviewSeed).not.toHaveBeenCalled();
@@ -494,10 +432,8 @@ describe("merge-queue ref clone skip (ISS-5285)", () => {
       deps
     );
 
-    // The migrate itself still runs — only the data clone is skipped.
     expect(deps.runMigrate).toHaveBeenCalledTimes(1);
     expect(deps.cloneDataFromPublic).not.toHaveBeenCalled();
-    // Skipped is not a failed clone: the schema is intentionally empty.
     expect(result).toEqual({
       didReset: false,
       invalidIndexes: [],
@@ -551,8 +487,6 @@ describe("merge-queue ref clone skip (ISS-5285)", () => {
     expect(deps.upsertSchemaRegistry).toHaveBeenCalledTimes(1);
     expect(deps.runMigrate).toHaveBeenCalledTimes(1);
     expect(deps.cloneDataFromPublic).not.toHaveBeenCalled();
-    // ISS-4437: the fail-closed correctness-index build is NOT part of the
-    // queue-ref skip — only the data clone is.
     expect(deps.plainBuildPreviewConcurrentIndexes).toHaveBeenCalledTimes(1);
     expect(deps.runPreviewSeed).toHaveBeenCalledTimes(1);
   });
@@ -573,8 +507,6 @@ describe("runMigrateWithRetry recovery-upsert injection (FEA-3071 Slice 2)", () 
     expect(recoverMigrateDeployFailure).toHaveBeenCalledTimes(1);
     const recoveryDeps = vi.mocked(recoverMigrateDeployFailure).mock
       .calls[0][1];
-    // The walk passes a no-op here, so the REAL registry upsert never runs on a
-    // reset — this is what keeps the 7-day TTL reaper working (review: whitlockk).
     expect(recoveryDeps.upsertSchemaRegistry).toBe(injectedUpsert);
     expect(recoveryDeps.upsertSchemaRegistry).not.toBe(upsertSchemaRegistry);
   });
@@ -596,8 +528,6 @@ describe("ownership preflight wiring (ISS-5952)", () => {
     await run("public", deps);
 
     expect(deps.assertMigrateRoleOwnsSchema).toHaveBeenCalledTimes(1);
-    // ISS-6810: the third argument is the run's migration-file readers — empty
-    // here, since no `prismaCli.migrationsDir` was named.
     expect(deps.assertMigrateRoleOwnsSchema).toHaveBeenCalledWith(
       "postgres://x",
       "public",
@@ -619,7 +549,6 @@ describe("ownership preflight wiring (ISS-5952)", () => {
     );
 
     await expect(run("public", deps)).rejects.toThrow(OWNERSHIP_DRIFT_RE);
-    // The failure happened BEFORE any lock, prestamp, or DDL-running step.
     expect(deps.withMigrationSerializeLock).not.toHaveBeenCalled();
     expect(deps.prestampSkippableMigrationsViaSql).not.toHaveBeenCalled();
     expect(deps.runMigrate).not.toHaveBeenCalled();
@@ -635,20 +564,12 @@ describe("ownership preflight wiring (ISS-5952)", () => {
 
 describe("direct SQL replay on a fresh preview schema (ISS-8039)", () => {
   it("replaces the migrate-deploy spawn when the replay claims a new schema", async () => {
-    // ISS-11785: `atHead` is the post-clone probe here: nothing above public's
-    // level remains, so no CLI runs for the rest either.
     const deps = makeDeps({ isNew: true, replayed: true, atHead: true });
     await run(PREVIEW_SCHEMA, deps);
 
     expect(deps.replayPendingMigrationsViaSql).toHaveBeenCalledTimes(1);
-    // The whole point: no `prisma migrate deploy` child for the 344-migration
-    // history that had grown migrate_ms to 258s of a 290s route budget.
     expect(deps.runMigrate).not.toHaveBeenCalled();
-    // It runs INSIDE the serialize gate it replaces, so the DDL stays
-    // serialized against concurrent deploys exactly as the migrate was.
     expect(serializeGateCalls(deps)).toHaveLength(1);
-    // A created schema is empty, so the clone still runs — off `isNew`, not off
-    // the replay's return, which reports "nothing was reset".
     expect(deps.cloneDataFromPublic).toHaveBeenCalledTimes(1);
   });
 
@@ -657,7 +578,6 @@ describe("direct SQL replay on a fresh preview schema (ISS-8039)", () => {
     await run(EXPLICIT_SCHEMA, deps);
 
     expect(deps.replayPendingMigrationsViaSql).toHaveBeenCalledTimes(1);
-    // Fail-open: declining can only cost the old path, never skip the migrate.
     expect(deps.runMigrate).toHaveBeenCalledTimes(1);
     expect(deps.cloneDataFromPublic).toHaveBeenCalledTimes(1);
   });
@@ -666,9 +586,6 @@ describe("direct SQL replay on a fresh preview schema (ISS-8039)", () => {
     const deps = makeDeps({ isNew: false, atHead: false, replayed: true });
     await run(PREVIEW_SCHEMA, deps);
 
-    // An existing preview holds data and a real history. Even with the replay
-    // reporting success it must not be consulted, or `migrate deploy` would be
-    // skipped for a schema whose pending set the replay never computed.
     expect(deps.replayPendingMigrationsViaSql).not.toHaveBeenCalled();
     expect(deps.runMigrate).toHaveBeenCalledTimes(1);
   });
@@ -695,11 +612,6 @@ describe("ISS-8039 replay: the serialize gate is a precondition, not decoration"
     });
     await run(EXPLICIT_SCHEMA, deps);
 
-    // The gate fails open by default, so the callback runs UNGUARDED. `migrate
-    // deploy` survives that because Prisma takes its own per-database migration
-    // lock underneath; the raw-SQL replay holds no lock at all, so two first
-    // deployments of one preview would otherwise replay the same DDL and history
-    // rows into the same schema concurrently.
     expect(deps.replayPendingMigrationsViaSql).not.toHaveBeenCalled();
     expect(deps.runMigrate).toHaveBeenCalledTimes(1);
   });
@@ -740,9 +652,6 @@ describe("ISS-8039 replay: the serialize gate is a precondition, not decoration"
         prismaCli: { migrationsDir },
       });
 
-      // `/preview-schemas/ensure` runs from `apps/api`, so the replay MUST take
-      // the run's readers rather than a cwd default — otherwise it lists no
-      // migrations there and silently declines on staging only.
       const readers = deps.replayPendingMigrationsViaSql.mock.calls[0]?.at(
         -1
       ) as
@@ -778,8 +687,6 @@ describe("ISS-8039 telemetry: migrate_ms stays interpretable", () => {
           },
         },
       },
-      // ISS-11785: for a new schema `atHead` is the post-clone probe; nothing
-      // above public's level remains, so the replay is the run's only migrate.
       makeDeps({
         isNew: opts.isNew,
         replayed: opts.replayed,
@@ -790,9 +697,6 @@ describe("ISS-8039 telemetry: migrate_ms stays interpretable", () => {
   }
 
   it("tells the SQL replay apart from a Prisma deploy", async () => {
-    // The ticket's whole diagnosis was that `migrate_ms` measured Prisma CLI
-    // time (258s of a 290s budget). After ISS-8039 a 1.5s replay and a 1.5s
-    // `migrate deploy` are indistinguishable without this discriminator.
     expect(await emittedExecutor({ isNew: true, replayed: true })).toBe(
       "sql_replay"
     );
@@ -809,12 +713,6 @@ describe("ISS-8039 telemetry: migrate_ms stays interpretable", () => {
   });
 });
 
-/*
- * ISS-11785: the reset mode is chosen in `applyMigrationsToSchema` but acted on in
- * recovery, two adapters away. Driven through the REAL adapters (the pipeline
- * default and the migrator walk's) with only the spawn and recovery stubbed, so
- * an adapter that drops the argument puts the old re-migrating reset back.
- */
 describe("the preview reset mode reaches recovery through both adapters (ISS-11785)", () => {
   function depsWithoutRunMigrate() {
     const { runMigrate: _runMigrate, ...deps } = makeDeps({

@@ -1,16 +1,6 @@
 import type { Pool, PoolClient } from "pg";
 import { gateDbAcquisitions } from "../../acquisition-budget";
 
-/**
- * Test doubles for the ISS-8431 acquisition budget.
- *
- * The pool is faked because the contract under test is a connection count, not
- * a query result: how many clients one scope may have checked out at once is
- * independent of what the connections are used for. The end-to-end measurement
- * against Postgres and a real Prisma client is the ticket's probe, recorded in
- * the PR.
- */
-
 export type CountingPoolState = {
   inFlight: number;
   peak: number;
@@ -20,9 +10,7 @@ export type CountingPoolState = {
 export type CountingPool = {
   pool: Pool;
   state: CountingPoolState;
-  /** Simulate pg destroying a client instead of it being released. */
   removeClient: (client: PoolClient) => void;
-  /** Make the next acquisition reject, as a failed handshake does. */
   failNext: (error: Error) => void;
 };
 
@@ -75,17 +63,6 @@ export function createCountingPool(): CountingPool {
   };
 }
 
-/**
- * One relation-bearing read: the parent query plus one child per relation edge,
- * all started in the same tick — the shape Prisma 7 produces for a
- * non-transactional `findMany` with `include`.
- *
- * Each child acquires, runs and releases on its own, which is what `pool.query`
- * does and therefore what every Prisma child query does. The children never hold
- * each other's connections; a caller that DID hold them all is the one shape
- * that can starve a budget, and `acquisition-budget.test.ts` covers it
- * separately.
- */
 export async function readWithRelations(
   pool: Pool,
   relationEdges: number
@@ -99,15 +76,6 @@ export async function readWithRelations(
   );
 }
 
-/**
- * A pool that hands out clients through pg's CALLBACK API.
- *
- * Faithful to pg on the one detail the gate depends on: pg builds a single
- * `released` function per checkout, assigns it to `client.release` AND passes it
- * to the callback as `done`, so at callback time the two are the same function.
- * A wrapper that replaces `client.release` therefore does NOT change the `done`
- * the consumer already holds — which is exactly the leak the gate has to close.
- */
 export function createCallbackCountingPool(): {
   pool: Pool;
   state: CountingPoolState;
@@ -144,7 +112,6 @@ type PoolConnectCallback = (
   done: (release?: unknown) => void
 ) => void;
 
-/** One callback-style checkout, released the documented way — through `done`. */
 export function acquireAndReleaseViaDone(pool: Pool): Promise<void> {
   return new Promise((resolve, reject) => {
     (pool.connect as unknown as (cb: PoolConnectCallback) => void)(

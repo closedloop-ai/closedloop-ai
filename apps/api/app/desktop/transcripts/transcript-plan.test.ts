@@ -99,8 +99,6 @@ describe("decideSyncPlan", () => {
   });
 
   it("does NOT append when the existing object is below the S3 5 MiB minimum", () => {
-    // Copied part 1 would be an illegal sub-5 MiB non-final part, so we
-    // re-upload the whole (small) object instead.
     const syncedOffset = 1_000_000;
     const decision = decideSyncPlan({
       syncedOffset,
@@ -119,7 +117,6 @@ describe("decideSyncPlan", () => {
     });
     expect(decision.mode).toBe("multipartFresh");
     if (decision.mode === "multipartFresh") {
-      // Full re-upload from byte 0, not an append.
       expect(decision.parts[0]).toEqual({
         partNumber: 1,
         offset: 0,
@@ -129,7 +126,6 @@ describe("decideSyncPlan", () => {
   });
 
   it("keeps the part size above the S3 minimum so copied part 1 is always legal", () => {
-    // Guards the documented gotcha: a decimal 5.1 MB would sit below the floor.
     expect(TRANSCRIPT_UPLOAD_PART_BYTES).toBeGreaterThan(
       S3_MIN_MULTIPART_PART_BYTES
     );

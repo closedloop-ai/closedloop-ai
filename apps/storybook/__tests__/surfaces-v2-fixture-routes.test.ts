@@ -1,8 +1,27 @@
+import { webcrypto } from "node:crypto";
+import { BranchCommentsState } from "@repo/api/src/types/branch";
+import { BRANCH_LIST_SERVER_PAGE_SIZE } from "@repo/api/src/types/branch-list-contract";
+import { CommentSurface, ThreadSource } from "@repo/api/src/types/comment";
+import { CommentAnchorKind } from "@repo/api/src/types/comment-anchor-kind";
+import { CommentPolicyKey } from "@repo/api/src/types/comment-capabilities";
+import {
+  artifactCommentsResponseSchema,
+  commentApiPaths,
+} from "@repo/api/src/types/comment-thread-dto";
+import { parseBranchServerPageResponse } from "@repo/app/branches/data-source/branch-server-page-response";
+import {
+  capabilitiesFor,
+  traceAnchor,
+} from "@repo/app/shared/components/comments/comments-pane.fixtures";
 import {
   createFixtureFetch,
   type FixtureRoute,
 } from "@repo/app/shared/storybook/fixture-fetch";
-import { describe, expect, it } from "vitest";
+import {
+  branchListCursorKey,
+  branchListOffsetRead,
+} from "@repo/lib/branches/branch-list-offset-page";
+import { describe, expect, it, vi } from "vitest";
 import {
   agentComponentList,
   agentComponentsFixture,
@@ -10,25 +29,16 @@ import {
   agentsListRoute,
 } from "../stories/surfaces-v2/fixtures/agents-fixtures";
 import {
+  branchCommentsFixture,
   branchDetailFixture,
   branchDetailRoutes,
 } from "../stories/surfaces-v2/fixtures/branch-detail-fixtures";
+import { branchContinuationRoutes } from "../stories/surfaces-v2/fixtures/branches-list-fixtures";
 import {
   artifactLinksFixture,
   documentDetailRoutes,
-  planDetailFixture,
-  planPullRequestsFixture,
   prdDetailFixture,
 } from "../stories/surfaces-v2/fixtures/document-detail-fixtures";
-import {
-  judgeDetailFixture,
-  judgeScoresFixture,
-  judgesApiRoutes,
-} from "../stories/surfaces-v2/fixtures/judges-fixtures";
-import {
-  onboardingApiRoutes,
-  onboardingTeamFixture,
-} from "../stories/surfaces-v2/fixtures/onboarding-fixtures";
 
 const ORIGIN = "http://localhost";
 
@@ -37,6 +47,50 @@ async function read(routes: FixtureRoute[], path: string): Promise<unknown> {
   const envelope = (await response.json()) as { data: unknown };
   return envelope.data;
 }
+
+describe("branches continuation route", () => {
+  it("serves a signed second page on the original clock", async () => {
+    vi.stubGlobal("crypto", webcrypto);
+    try {
+      const first = parseBranchServerPageResponse(
+        await read(branchContinuationRoutes, "/branches")
+      );
+      const offsetCursor = first.pageInfo?.continuation?.nextCursor;
+      const clock = first.pageInfo?.now;
+      if (!(offsetCursor && clock)) {
+        throw new Error("Expected a Branches continuation in the fixture");
+      }
+      const decoded = await branchListOffsetRead(
+        { limit: BRANCH_LIST_SERVER_PAGE_SIZE, offsetCursor },
+        ["storybook", "branches"],
+        await branchListCursorKey("storybook-branches-cursor"),
+        new Date(clock)
+      );
+      const query = new URLSearchParams({ offsetCursor });
+      const second = parseBranchServerPageResponse(
+        await read(branchContinuationRoutes, `/branches?${query}`)
+      );
+      const ids = new Set(
+        [...first.items, ...second.items].map(({ id }) => id)
+      );
+
+      expect(first.items).toHaveLength(BRANCH_LIST_SERVER_PAGE_SIZE);
+      expect(decoded).toMatchObject({
+        evaluationNow: new Date(clock),
+        offset: BRANCH_LIST_SERVER_PAGE_SIZE,
+      });
+      expect(second.pageInfo).toMatchObject({
+        now: first.pageInfo?.now,
+        offset: BRANCH_LIST_SERVER_PAGE_SIZE,
+        continuation: {},
+      });
+      expect(ids.size).toBe(first.total);
+      expect(second.hasMore).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
 
 describe("agents list route", () => {
   it("answers the current window without endDate and the preceding window with it", async () => {
@@ -79,11 +133,142 @@ describe("agents list route", () => {
 describe("branch detail routes", () => {
   const routes = branchDetailRoutes();
 
-  it("answers session trace-comments with a list and any other session read with an object", async () => {
-    expect(await read(routes, "/agent-sessions/s1/trace-comments")).toEqual([]);
-    expect(await read(routes, "/agent-sessions/s1")).toEqual({});
+  it("serves unified Branch and Session collections with separate artifact identities", async () => {
+    const branch = artifactCommentsResponseSchema.parse(
+      await read(
+        routes,
+        commentApiPaths.artifactComments(
+          branchDetailFixture.artifactId ?? branchDetailFixture.id
+        )
+      )
+    );
+    const session = artifactCommentsResponseSchema.parse(
+      await read(routes, commentApiPaths.artifactComments("s1"))
+    );
+    expect(branch.artifactId).toBe(branchDetailFixture.artifactId);
+    expect(branch.threads).toHaveLength(1);
+    expect(branch.threads[0]).toMatchObject({
+      source: ThreadSource.Github,
+      anchor: { kind: CommentAnchorKind.Artifact },
+      provider: { repositoryFullName: "owner/repo", pullRequestNumber: 1270 },
+      permissions: { canEdit: false, canDelete: false },
+    });
+    expect(session.artifactId).toBe("session-artifact-s1");
+    expect(session.threads).toEqual([]);
+    expect(branch.capabilities).toEqual(
+      capabilitiesFor(CommentPolicyKey.NativeBranch)
+    );
   });
 
+  it("keeps an empty Sessions fixture empty in its trace population too", async () => {
+    const empty = branchDetailRoutes({
+      ...branchDetailFixture,
+      sessions: [],
+      sessionIds: [],
+    });
+    expect(
+      await read(empty, `/branches/${branchDetailFixture.id}/trace`)
+    ).toMatchObject({
+      items: [],
+      traceState: { qualifyingSessionCount: 0, sessions: [] },
+    });
+  });
+
+  it("keeps provider threads and continuation out of the native Branch timeline collection", async () => {
+    const scoped = branchDetailRoutes(
+      branchDetailFixture,
+      branchCommentsFixture(BranchCommentsState.OverLimitTruncated)
+    );
+    const path = commentApiPaths.artifactComments(
+      branchDetailFixture.artifactId ?? branchDetailFixture.id
+    );
+    const timeline = artifactCommentsResponseSchema.parse(
+      await read(scoped, `${path}?surface=${CommentSurface.BranchTimeline}`)
+    );
+    expect(timeline.threads).toEqual([]);
+    expect(timeline.nextCursor).toBeNull();
+    const details = artifactCommentsResponseSchema.parse(
+      await read(scoped, `${path}?surface=${CommentSurface.BranchDetail}`)
+    );
+    expect(details.threads).toHaveLength(1);
+    expect(details.threads[0]?.provider).toMatchObject({
+      repositoryFullName: "owner/repo",
+      pullRequestNumber: 1270,
+    });
+    expect(details.nextCursor).toBe("provider-page-2");
+  });
+
+  it("round trips a native timeline thread without putting it in the Branch detail collection", async () => {
+    const scoped = branchDetailRoutes();
+    const path = commentApiPaths.artifactComments(
+      branchDetailFixture.artifactId ?? branchDetailFixture.id
+    );
+    const response = await createFixtureFetch(scoped)(`${ORIGIN}${path}`, {
+      method: "POST",
+      body: JSON.stringify({
+        body: "Keep the native timeline separate from the selected pull request.",
+        anchor: traceAnchor("native timeline", { sessionId: "s1" }),
+        surface: CommentSurface.BranchTimeline,
+        clientId: "storybook-native-timeline-thread",
+      }),
+    });
+    expect(response.status).toBe(200);
+    const timeline = artifactCommentsResponseSchema.parse(
+      await read(scoped, `${path}?surface=${CommentSurface.BranchTimeline}`)
+    );
+    expect(timeline.threads).toHaveLength(1);
+    expect(timeline.threads[0]).toMatchObject({
+      source: ThreadSource.Native,
+      surface: CommentSurface.BranchTimeline,
+      permissions: { canResolve: false, canReopen: false },
+    });
+    expect(timeline.capabilities).toEqual(
+      capabilitiesFor(CommentPolicyKey.NativeBranch)
+    );
+    const details = artifactCommentsResponseSchema.parse(
+      await read(scoped, `${path}?surface=${CommentSurface.BranchDetail}`)
+    );
+    expect(details.threads.map((thread) => thread.source)).toEqual([
+      ThreadSource.Github,
+    ]);
+  });
+
+  it("exposes the provider continuation, then finishes its next page", async () => {
+    const truncated = branchDetailRoutes(
+      branchDetailFixture,
+      branchCommentsFixture(BranchCommentsState.OverLimitTruncated)
+    );
+    const path = commentApiPaths.artifactComments(
+      branchDetailFixture.artifactId ?? branchDetailFixture.id
+    );
+    const first = artifactCommentsResponseSchema.parse(
+      await read(truncated, path)
+    );
+    expect(first.threads).toHaveLength(1);
+    expect(first.nextCursor).toBe("provider-page-2");
+    const second = artifactCommentsResponseSchema.parse(
+      await read(truncated, `${path}?cursor=${first.nextCursor}`)
+    );
+    expect(second.threads).toEqual([]);
+    expect(second.nextCursor).toBeNull();
+  });
+
+  it.each([
+    [BranchCommentsState.ProviderError, 503],
+    [BranchCommentsState.ForbiddenMismatch, 403],
+  ])(
+    "answers unified collection failure %s with status %i",
+    async (state, status) => {
+      const failed = branchDetailRoutes(
+        branchDetailFixture,
+        branchCommentsFixture(state)
+      );
+      const response = await createFixtureFetch(failed)(
+        `${ORIGIN}${commentApiPaths.artifactComments(branchDetailFixture.artifactId ?? branchDetailFixture.id)}`
+      );
+      expect(response.status).toBe(status);
+    }
+  );
   it("answers the branch itself and stamps its id on the trace", async () => {
     expect(await read(routes, `/branches/${branchDetailFixture.id}`)).toEqual(
       JSON.parse(JSON.stringify(branchDetailFixture))
@@ -97,17 +282,6 @@ describe("branch detail routes", () => {
 });
 
 describe("document detail routes", () => {
-  it("returns the plan's pull requests only for the plan document", async () => {
-    const planRoutes = documentDetailRoutes(planDetailFixture);
-    const prdRoutes = documentDetailRoutes(prdDetailFixture);
-    expect(
-      await read(planRoutes, `/documents/${planDetailFixture.id}/pull-request`)
-    ).toHaveLength(planPullRequestsFixture.length);
-    expect(
-      await read(prdRoutes, `/documents/${prdDetailFixture.id}/pull-request`)
-    ).toEqual([]);
-  });
-
   it("resolves links for an empty artifact id when the query omits it", async () => {
     const [template] = artifactLinksFixture;
     if (!template) {
@@ -121,60 +295,5 @@ describe("document detail routes", () => {
     expect(await read(routes, "/artifact-links/resolved")).toEqual([
       JSON.parse(JSON.stringify(blank)),
     ]);
-  });
-});
-
-describe("judges routes", () => {
-  it("falls back to empty groups echoing the report type when it is unknown or missing", async () => {
-    expect(
-      await read(judgesApiRoutes, "/judges-analytics?reportType=nope")
-    ).toEqual({ groups: [], reportType: "nope" });
-    // pins current behavior; looks odd because a missing reportType echoes null
-    expect(await read(judgesApiRoutes, "/judges-analytics")).toEqual({
-      groups: [],
-      reportType: null,
-    });
-  });
-
-  it("answers a judge's scores path with the scores and any other judge path with its detail", async () => {
-    const scores = await read(judgesApiRoutes, "/judges-analytics/p/scores");
-    expect(scores).toEqual(JSON.parse(JSON.stringify(judgeScoresFixture)));
-    expect(await read(judgesApiRoutes, "/judges-analytics/p")).toEqual(
-      JSON.parse(JSON.stringify(judgeDetailFixture))
-    );
-  });
-});
-
-describe("onboarding POST /teams route", () => {
-  // The fixture fetch answers over JSON, so dates arrive as ISO strings.
-  const team = JSON.parse(JSON.stringify(onboardingTeamFixture)) as Record<
-    string,
-    unknown
-  >;
-
-  async function createTeam(body?: unknown): Promise<unknown> {
-    const response = await createFixtureFetch(onboardingApiRoutes)(
-      `${ORIGIN}/teams`,
-      {
-        method: "POST",
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      }
-    );
-    return ((await response.json()) as { data: unknown }).data;
-  }
-
-  it("echoes the submitted team name onto the team fixture", async () => {
-    expect(await createTeam({ name: "Platform" })).toEqual({
-      ...team,
-      name: "Platform",
-    });
-  });
-
-  it("names the team with an empty string when no name is posted", async () => {
-    expect(await createTeam({})).toEqual({
-      ...team,
-      name: "",
-    });
-    expect(await createTeam()).toEqual({ ...team, name: "" });
   });
 });

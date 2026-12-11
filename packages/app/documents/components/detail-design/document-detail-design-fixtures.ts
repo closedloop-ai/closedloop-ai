@@ -1,24 +1,26 @@
 // gardener-support: test and story data, not shipped
+import {
+  AttachmentPurpose,
+  buildInlineAttachmentMarkdownImage,
+  buildInlineAttachmentRef,
+  type FileAttachment,
+} from "@repo/api/src/types/attachment";
 import { CommentAnchorKind } from "@repo/api/src/types/comment-anchor-kind";
+import { Priority } from "@repo/api/src/types/common";
+import { DocumentStatus } from "@repo/api/src/types/document";
 import { newestFirst } from "@repo/app/documents/components/artifact-activity/activity-catalog.fixtures";
 import { DOCUMENT_EXAMPLE_ROWS } from "@repo/app/documents/components/artifact-activity/activity-example-timelines.fixtures";
 import {
   type ActivityTimelineRow,
   ActivityTimelineRowKind,
 } from "@repo/app/documents/components/artifact-activity/activity-timeline";
+import type { DocumentMetadataBarView } from "@repo/app/documents/components/document-metadata-bar";
 import type { GenericCommentRecord } from "@repo/app/shared/components/generic-artifact-surface/preview/components/artifact-comments-rail";
 import {
   ArtifactKind,
   ArtifactStatus,
   type GenericArtifact,
 } from "@repo/app/shared/components/generic-artifact-surface/preview/fixtures";
-
-/**
- * ISS-12586 (DI-16) fixtures for the Document Detail design preview. Every
- * name, id and paragraph is a placeholder: the operator exempted story
- * fixtures of design-only components from the no-placeholder rule
- * (2026-10-15).
- */
 
 export const DOCUMENT_DESIGN_ARTIFACT: GenericArtifact = {
   id: "document-design-doc-0042",
@@ -45,10 +47,22 @@ export const DOCUMENT_DESIGN_ARTIFACT: GenericArtifact = {
   relationshipCount: 7,
 };
 
-/** The version the canvas opens on, and how many there are. */
 export const DOCUMENT_DESIGN_VERSIONS = { current: 5, latest: 5 } as const;
 
-/** The canvas body: a heading and its paragraphs, in reading order. */
+export const DOCUMENT_DESIGN_BLANK_ARTIFACT = {
+  ...DOCUMENT_DESIGN_ARTIFACT,
+  id: "document-design-blank",
+  slug: "DOC-0043",
+  title: "Untitled document",
+  collaborators: ["Taylor Morgan"],
+  currentVersion: "1",
+};
+
+export const DOCUMENT_DESIGN_BLANK_VERSIONS = {
+  current: 1,
+  latest: 1,
+} as const;
+
 export const DOCUMENT_DESIGN_BODY: readonly {
   heading: string;
   paragraphs: readonly string[];
@@ -76,6 +90,26 @@ export const DOCUMENT_DESIGN_BODY: readonly {
   },
 ];
 
+export const DOCUMENT_DESIGN_TEXT_COMMENT: GenericCommentRecord = {
+  id: "document-design-comment-text",
+  author: "Riley Chen",
+  body: "Fixture: does this hold for the Sessions tab too, or only the Artifact tab?",
+  context: "“Its body grows with its content and the page scrolls”",
+  anchorPreview: "Its body grows with its content and the page scrolls",
+  time: "30m ago",
+  anchor: {
+    documentVersion: 4,
+    kind: CommentAnchorKind.Text,
+    quote: {
+      exact: "Its body grows with its content and the page scrolls",
+      prefix: "",
+      suffix: "",
+    },
+  },
+  source: { provider: "native" },
+  status: "open",
+};
+
 export const DOCUMENT_DESIGN_COMMENTS: readonly GenericCommentRecord[] = [
   {
     id: "document-design-comment-1",
@@ -99,17 +133,8 @@ export const DOCUMENT_DESIGN_COMMENTS: readonly GenericCommentRecord[] = [
   },
 ];
 
-/**
- * The Document feed, newest first: the catalog's Document example up to the
- * point it becomes an issue's delivery history (created, versions, fields,
- * comments, tags, project, review, evaluation and a derived link). The
- * Unblocked, In progress and later rows are an issue's statuses, which a
- * document does not have, and the approver row is gone with the approver
- * (PRD-799).
- */
 const DOCUMENT_ROW_COUNT = 16;
 
-/** Whether a row sets the approver, which neither page has a field for. */
 function setsApprover(row: ActivityTimelineRow): boolean {
   if (row.kind !== ActivityTimelineRowKind.Activity) {
     return false;
@@ -123,9 +148,99 @@ function setsApprover(row: ActivityTimelineRow): boolean {
   );
 }
 
+export const DOCUMENT_DESIGN_BLANK_ACTIVITY_ROWS: readonly ActivityTimelineRow[] =
+  newestFirst(DOCUMENT_EXAMPLE_ROWS.slice(0, 2));
+
 export const DOCUMENT_DESIGN_ACTIVITY_ROWS: readonly ActivityTimelineRow[] =
   newestFirst(
     DOCUMENT_EXAMPLE_ROWS.slice(0, DOCUMENT_ROW_COUNT).filter(
       (row) => !setsApprover(row)
     )
   );
+
+function thumbnail(fill: string): string {
+  return `data:image/svg+xml,${encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96"><rect width="96" height="96" fill="${fill}"/></svg>`
+  )}`;
+}
+
+export const DOCUMENT_DESIGN_ATTACHMENTS: readonly FileAttachment[] = [
+  {
+    id: "00000000-0000-7000-8000-000000000201",
+    artifactId: DOCUMENT_DESIGN_ARTIFACT.id,
+    filename: "fixture-research-notes.md",
+    mimeType: "text/markdown",
+    sizeBytes: 42_000,
+    createdAt: "2026-10-22T09:15:00.000Z",
+    createdById: "user-taylor",
+    purpose: AttachmentPurpose.Context,
+  },
+  {
+    id: "00000000-0000-7000-8000-000000000202",
+    artifactId: DOCUMENT_DESIGN_ARTIFACT.id,
+    filename: "fixture-layout-sketch.png",
+    mimeType: "image/png",
+    sizeBytes: 218_000,
+    createdAt: "2026-10-22T09:22:00.000Z",
+    createdById: "user-sam",
+    purpose: AttachmentPurpose.Context,
+    previewUrl: thumbnail("#94a3b8"),
+  },
+  {
+    id: "00000000-0000-7000-8000-000000000203",
+    artifactId: DOCUMENT_DESIGN_ARTIFACT.id,
+    filename: "fixture-usability-findings.pdf",
+    mimeType: "application/pdf",
+    sizeBytes: 2_650_000,
+    createdAt: "2026-10-23T14:05:00.000Z",
+    createdById: "user-jordan",
+    purpose: AttachmentPurpose.Context,
+  },
+];
+
+export const DOCUMENT_DESIGN_PASTED_IMAGE: FileAttachment = {
+  id: "00000000-0000-7000-8000-000000000204",
+  artifactId: DOCUMENT_DESIGN_ARTIFACT.id,
+  filename: "fixture-pasted-screenshot.png",
+  mimeType: "image/png",
+  sizeBytes: 96_000,
+  createdAt: "2026-10-26T11:40:00.000Z",
+  createdById: "user-taylor",
+  purpose: AttachmentPurpose.Inline,
+  previewUrl: thumbnail("#64748b"),
+};
+
+export const DOCUMENT_DESIGN_PASTED_IMAGE_VERSION = 4;
+
+export const DOCUMENT_DESIGN_LATEST_CONTENT =
+  buildInlineAttachmentMarkdownImage(
+    buildInlineAttachmentRef(DOCUMENT_DESIGN_PASTED_IMAGE.id),
+    undefined,
+    DOCUMENT_DESIGN_PASTED_IMAGE.filename
+  );
+
+export const DOCUMENT_DESIGN_METADATA: DocumentMetadataBarView = {
+  assignee: {
+    id: "fixture-taylor",
+    name: "Taylor Morgan",
+    email: "taylor@closedloop.invalid",
+  },
+  handleAssigneeChange: () => undefined,
+  handlePriorityChange: () => undefined,
+  handleStatusChange: () => undefined,
+  priority: Priority.High,
+  status: DocumentStatus.InReview,
+  teamMembers: [
+    {
+      id: "fixture-taylor",
+      name: "Taylor Morgan",
+      email: "taylor@closedloop.invalid",
+    },
+    { id: "fixture-sam", name: "Sam Lee", email: "sam@closedloop.invalid" },
+    {
+      id: "fixture-jordan",
+      name: "Jordan Kim",
+      email: "jordan@closedloop.invalid",
+    },
+  ],
+};

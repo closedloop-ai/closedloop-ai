@@ -12,6 +12,7 @@
  * organization step does not route on.
  */
 
+import "@repo/typescript-config/vitest-jsdom-setup";
 import { DataSyncLevel } from "@repo/api/src/types/data-sync-level";
 import {
   OnboardingAnalyticsEvent,
@@ -142,9 +143,7 @@ vi.mock(
 );
 
 const CHOOSE_HEADING = /choose an organization/i;
-/** The confirmation-only row's own button, disabled because the org is chosen. */
 const SELECTED = /^selected$/i;
-/** The URL the step states for a slug of `acme-co`, scheme included. */
 const ORGANIZATION_URL = "https://app.closedloop.ai/acme-co";
 
 function stubDesktopAuthBridge(state: DesktopAuthState): void {
@@ -214,7 +213,6 @@ describe("Desktop guided organization step for a first user (ISS-11090)", () => 
     const chooseStep = await screen.findByRole("dialog", {
       name: CHOOSE_HEADING,
     });
-    // Plain assertions: the renderer vitest config loads no jest-dom setup.
     expect(within(chooseStep).getByText(ORGANIZATION.name)).not.toBeNull();
     expect(screen.queryByText(CREATE_HEADING)).toBeNull();
 
@@ -225,8 +223,6 @@ describe("Desktop guided organization step for a first user (ISS-11090)", () => 
         OnboardingPhase.SyncPolicy,
       ])
     );
-    // The step that was shown, not the one persisted before the fix, is the
-    // step left: in the posted history and in the funnel event.
     expect(postedStates()[0]?.history.at(-1)).toBe(
       OnboardingPhase.ChooseOrganization
     );
@@ -239,8 +235,6 @@ describe("Desktop guided organization step for a first user (ISS-11090)", () => 
     );
   });
 
-  // ISS-10890: the sync step now follows the organization step, so the answer
-  // the wizard records must bind to the organization the reader just chose.
   it("records the sync answer against the active organization, then invites", async () => {
     renderTakeover();
     const chooseStep = await screen.findByRole("dialog", {
@@ -268,14 +262,6 @@ describe("Desktop guided organization step for a first user (ISS-11090)", () => 
     );
   });
 
-  /**
-   * ISS-11253 AC3. Desktop keeps `Choose` as a confirmation: it wires no rename
-   * handler at all, so the naming affordance is off there — the CAPABILITY is
-   * the gate, and it is the host that withholds it, not a flag.
-   *
-   * Paired with a positive on the same row, because an absent field is also what
-   * a step that failed to render at all would show.
-   */
   it("keeps the choose step a confirmation with no rename handler", async () => {
     renderTakeover();
 
@@ -283,7 +269,6 @@ describe("Desktop guided organization step for a first user (ISS-11090)", () => 
       name: CHOOSE_HEADING,
     });
     expect(within(chooseStep).getByText(ORGANIZATION.name)).not.toBeNull();
-    // Plain assertions: the renderer vitest config loads no jest-dom setup.
     expect(
       within(chooseStep)
         .getByRole("button", { name: SELECTED })
@@ -293,14 +278,6 @@ describe("Desktop guided organization step for a first user (ISS-11090)", () => 
     expect(within(chooseStep).queryByLabelText("Slug")).toBeNull();
   });
 
-  /**
-   * ISS-11154, on the Desktop shell rather than the prototype adapter. The one
-   * state `chooseActiveOrganization` leaves on the create step is a loaded,
-   * signed-in session with no organization, so the bridge is re-stubbed for it
-   * here. The scheme is the subject, so the expected URL is written out rather
-   * than read from the component's own template: a literal the step produced
-   * would agree with a revert to `http` and stay green.
-   */
   it("states the organization URL as https", async () => {
     seedLocalRunOnCreateOrganization();
     stubDesktopAuthBridge({
@@ -327,8 +304,6 @@ describe("Desktop guided organization step for a first user (ISS-11090)", () => 
       target: { value: "Acme Co" },
     });
 
-    // The href and the text the reader copies are the same string, so both are
-    // held: `getByRole` matches the accessible name, the read-back the link.
     const organizationUrl = within(createStep).getByRole("link", {
       name: ORGANIZATION_URL,
     });
@@ -397,13 +372,6 @@ describe("Desktop guided organization step for a first user (ISS-11090)", () => 
     }
   );
 
-  /**
-   * ISS-11121: the fresh-organization first user, past the step above. Main
-   * sends the organization-bound push before the bridge call returns
-   * (`DesktopBootstrapSession.createOrganization` → `applyTokens`), and this
-   * case keeps that order. The guest run is then handed to a server that has
-   * no attempt for the new account.
-   */
   it("hands a fresh organization's run to the server, then invites", async () => {
     server.replace(firstRunServerSnapshot());
     seedLocalRunOnCreateOrganization();
@@ -492,7 +460,6 @@ describe("Desktop guided organization step for a first user (ISS-11090)", () => 
   });
 });
 
-/** The bridge stubbed for the running case; each stub starts a fresh subscriber. */
 let bridge: ReturnType<typeof stubDesktopTakeoverBridge>;
 
 function postedEvents() {

@@ -1,18 +1,3 @@
-/**
- * ISS-10335 and ISS-11468: `readSettingsActorRole` under `AUTH_MODE=local_trusted`.
- *
- * The Clerk SDK client is the only stub, and the real `clerkService` sits
- * between it and the read, because since ISS-11468 the synthetic answer comes
- * from that boundary rather than from a guard in this service. That is what
- * makes both cases falsifiable: the synthetic case asserts the SDK was NOT
- * asked, so a boundary that fell through to Clerk would fail naming the call,
- * and the Clerk case asserts it WAS, so a boundary that answered synthetically
- * everywhere would fail there.
- *
- * Measured: with the provider unreachable on that lane the read returned
- * `Unresolved`, the route answered 503, and the Settings rail rendered inert on
- * 15 e2e specs (PR #7370).
- */
 import { OrgAdminRole } from "@repo/api/src/types/org-admin-role";
 import {
   SettingsActorRole,
@@ -48,24 +33,17 @@ vi.mock("@repo/auth/server", () => ({
 
 import { readSettingsActorRole } from "../settings-actor-role-service";
 
-/** The synthetic identity, which is who every local_trusted request acts as. */
 const ACTOR = {
   clerkOrgId: LOCAL_TRUSTED_ORG_ID,
   clerkUserId: LOCAL_TRUSTED_USER_ID,
 };
 
-/**
- * The identity overrides `e2e/compose.yml` forwards. The boundary answers admin
- * only for the identity `resolveLocalTrustedIdentity()` reports, so an exported
- * sandbox id would move it away from {@link ACTOR}.
- */
 const IDENTITY_OVERRIDE_KEYS = [
   E2E_LOCAL_TRUSTED_ORG_ID_ENV,
   E2E_LOCAL_TRUSTED_ORG_SLUG_ENV,
   E2E_LOCAL_TRUSTED_USER_ID_ENV,
 ] as const;
 
-/** Every key this suite writes, so `afterEach` restores the exact prior state. */
 const ENV_KEYS = [
   "AUTH_MODE",
   E2E_LOCAL_TRUSTED_AUTH_ENV,
@@ -123,12 +101,6 @@ describe("readSettingsActorRole on the local_trusted lane (ISS-10335, ISS-11468)
   });
 });
 
-/**
- * `NODE_ENV` is set to a non-production value and `VERCEL_ENV` and the identity
- * overrides removed explicitly, so neither an inherited deploy signal nor an
- * exported sandbox id can make the synthetic case fail for a reason unrelated to
- * the role read.
- */
 function activateLocalTrusted(): void {
   setEnv("AUTH_MODE", AuthMode.LocalTrusted);
   setEnv(E2E_LOCAL_TRUSTED_AUTH_ENV, E2E_LOCAL_TRUSTED_AUTH_ENABLED);
@@ -139,7 +111,6 @@ function activateLocalTrusted(): void {
   }
 }
 
-/** `Reflect.set`, because `process.env.NODE_ENV` is typed read-only here. */
 function setEnv(key: string, value: string): void {
   Reflect.set(process.env, key, value);
 }

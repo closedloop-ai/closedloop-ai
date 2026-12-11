@@ -14,12 +14,6 @@ import {
 const MS_PER_HOUR = 60 * 60 * 1000;
 const NOW = new Date("2026-09-28T12:00:00.000Z");
 
-// ISS-10364 (operator ruling, 2026-09-23/24) retired `isDisplayOnlySessionStatus`
-// along with the two members it existed to recognize (`unknown`, `stale`): there
-// is no longer a display-only member for it to tell apart from a lifecycle one,
-// so the function itself is gone rather than kept answering `false` for
-// everything.
-
 describe("isRecognizedSessionStatus", () => {
   it("recognizes exactly the displayed vocabulary", () => {
     expect([...RECOGNIZED_SESSION_STATUS_VALUES].sort()).toEqual(
@@ -39,13 +33,6 @@ describe("isRecognizedSessionStatus", () => {
 });
 
 describe("foldToDisplayedSessionStatus", () => {
-  /*
-   * ISS-10364: this used to match `unknown`/`stale` verbatim (display-only
-   * members, matched ahead of the fold) and preserve `waiting`. All three are
-   * retired, so this is now a pure alias of `normalizeDisplayedSessionStatus` —
-   * every one of those spellings, like any other unrecognized one, folds to
-   * ACTIVE.
-   */
   it.each([
     ["unknown", SESSION_STATUS.ACTIVE],
     ["stale", SESSION_STATUS.ACTIVE],
@@ -99,9 +86,6 @@ describe("resolveSessionDurationLifecycle case handling", () => {
     expect(resolveSessionDurationLifecycle(undefined)).toBe(
       SessionDurationLifecycle.Indeterminate
     );
-    // ISS-10364: "stale" is a plain literal now (the member is retired) and, like
-    // any other unrecognized-or-retired spelling, folds to ACTIVE and classifies
-    // Running — not Indeterminate — so Duration agrees with the ACTIVE badge.
     expect(resolveSessionDurationLifecycle("stale")).toBe(
       SessionDurationLifecycle.Running
     );

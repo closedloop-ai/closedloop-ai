@@ -1,26 +1,3 @@
-/**
- * @file invocation-sync-unreported-abandonment.test.ts
- * @description ISS-5855 (codex review) — the report window may only age out a loss
- * the monitor has already been told about.
- *
- * `INVOCATION_SYNC_OUTBOX_QUARANTINE_REPORT_WINDOW_MS` is measured from the instant a
- * row was PARKED, and it is deliberate: nothing in this lane guarantees a
- * dead-lettered row is ever removed, so counting one forever pins the store unhealthy
- * for the life of the install. But "24h after it happened" is not "24h after anyone
- * saw it". Desktop can dead-letter a part, exit before the probe's five-minute first
- * run, and be closed or asleep past the window; the first probe after restart then
- * discards the row on age alone. The main-process line from the earlier launch is a
- * raw log, not an alert — which is the exact silent loss this ticket exists to close,
- * reintroduced by its own recovery edge.
- *
- * The durable observation marker is what separates the two readings. These cases pin
- * both directions, because either one alone is satisfiable by a mutation that breaks
- * the other: report the unseen row, AND still age out the one that was reported.
- *
- * The clock is INJECTED (`nowMs`) throughout. No timers are faked and nothing sleeps
- * — a shutdown is expressed as the gap between two probe instants, which is what it
- * actually is.
- */
 import assert from "node:assert/strict";
 import { rm } from "node:fs/promises";
 import { describe, test } from "vitest";
@@ -47,24 +24,11 @@ import {
   skillSession,
 } from "./helpers/invocation-sync-fixtures.js";
 
-/** The monitored issue category a permanently-lost part must reach. */
 const ABANDONED_CATEGORY = "abandoned_invocation_sync_outbox_part";
 
-/** Long enough past the window that no margin in the constant can absorb it. */
 const LONG_SHUTDOWN_MS = 3 * INVOCATION_SYNC_OUTBOX_QUARANTINE_REPORT_WINDOW_MS;
 
 describe("ISS-5855 an abandonment reaches the monitor before it may age out", () => {
-  /**
-   * The interleaving codex named, end to end through the real lane: the part is
-   * abandoned, NO probe runs, the machine is away for longer than the window, and
-   * the first probe after restart is the first that could ever have seen the row.
-   *
-   * Counterfactual: delete the `isUnreportedParkedRow` guard from
-   * `classifyScannedOutboxRow` and this case fails with zero abandoned rows and no
-   * issue — the permanent loss is discarded silently, which is the state the branch
-   * was in before this change. Every other case in the ISS-5855 suites still passes
-   * under that mutation, because every one of them probes inside the window.
-   */
   test("a part abandoned while no probe ran is still reported after the window", async () => {
     const dir = await makeInvocationSyncDir("aci-unreported-");
     const db = await openDb(dir);
@@ -74,7 +38,6 @@ describe("ISS-5855 an abandonment reaches the monitor before it may age out", ()
     try {
       const parkedAtMs = await abandonOnePart(db, sessionId, computeTargetId);
 
-      // The first probe this store has ever completed, long after the shutdown.
       const firstProbe = await runInvocationSyncOutboxIntegrityCheck(
         db.prisma,
         parkedAtMs + LONG_SHUTDOWN_MS
@@ -91,8 +54,6 @@ describe("ISS-5855 an abandonment reaches the monitor before it may age out", ()
         "the monitored event is the only thing a human ever notices"
       );
 
-      // The bound is still a bound. The next probe finds the row observed and past
-      // its window, so the store recovers instead of alerting forever.
       const secondProbe = await runInvocationSyncOutboxIntegrityCheck(
         db.prisma,
         parkedAtMs + LONG_SHUTDOWN_MS + 1
@@ -104,7 +65,6 @@ describe("ISS-5855 an abandonment reaches the monitor before it may age out", ()
       );
       assert.deepEqual(collectIssues(secondProbe), []);
 
-      // The row is untouched: the marker is what changed, not the evidence.
       const parked = await deliveryRows(db, target, sessionId);
       assert.equal(parked[0]?.status, OutboxStatus.DeadLettered);
       assert.equal(
@@ -117,15 +77,6 @@ describe("ISS-5855 an abandonment reaches the monitor before it may age out", ()
     }
   });
 
-  /**
-   * The marker has to survive the process, not just the call. This reopens the store
-   * between the two probes, which is the only version of the case that distinguishes
-   * durable state from a value the first call happened to leave in memory.
-   *
-   * Counterfactual: make the observation marker a module-level variable instead of a
-   * cursor row and this case fails — the reopened store reports the row a second
-   * time, forever, on every probe of every launch.
-   */
   test("the observation survives a restart, so a reported row stays reported", async () => {
     const dir = await makeInvocationSyncDir("aci-unreported-restart-");
     const sessionId = "session-unreported-restart";
@@ -161,12 +112,6 @@ describe("ISS-5855 an abandonment reaches the monitor before it may age out", ()
     }
   });
 
-  /**
-   * The reported-then-aged-out path on its own schedule, without a shutdown: the row
-   * is seen inside its window, keeps raising the issue while the window holds, and
-   * stops at the boundary. Without this the case above could be satisfied by a scan
-   * that simply ignores the window.
-   */
   test("a reported row keeps raising the issue only until its window closes", async () => {
     const dir = await makeInvocationSyncDir("aci-unreported-window-");
     const db = await openDb(dir);
@@ -207,12 +152,6 @@ describe("ISS-5855 an abandonment reaches the monitor before it may age out", ()
     }
   });
 
-  /**
-   * The negative that stops "report anything never observed" from degenerating into
-   * "report something". A store with a healthy queue has nothing parked, so the first
-   * probe on it — the run that would sweep an unbounded fetch — must stay silent and
-   * still record its observation.
-   */
   test("a healthy store reports nothing on the first probe it ever runs", async () => {
     const dir = await makeInvocationSyncDir("aci-unreported-healthy-");
     const db = await openDb(dir);
@@ -239,12 +178,6 @@ describe("ISS-5855 an abandonment reaches the monitor before it may age out", ()
     }
   });
 
-  /**
-   * ISS-6209's parked population rides the same window, so it inherits the same hole
-   * and the same fix. Asserted here because a guard applied to only one of the two
-   * findings would leave the corruption alert silently expiring across a shutdown
-   * while the abandonment alert survived.
-   */
   test("a quarantined corrupt row no probe saw is reported on the same terms", async () => {
     const dir = await makeInvocationSyncDir("aci-unreported-corrupt-");
     const db = await openDb(dir);
@@ -299,15 +232,6 @@ describe("ISS-5855 an abandonment reaches the monitor before it may age out", ()
   });
 });
 
-/**
- * Drive the real lane until it abandons one part, and answer with the instant it
- * stamped on the row.
- *
- * The parking instant is read back rather than assumed: the service clock is
- * injected but `deadLetterInvocationSyncPart` stamps `updated_at` from the real wall
- * clock, so an assumed instant would make every window assertion here compare against
- * a time the row does not carry.
- */
 async function abandonOnePart(
   db: Db,
   sessionId: string,
@@ -340,7 +264,6 @@ async function abandonOnePart(
   return parkedAtMs;
 }
 
-/** Import one skill session and promote its generation onto the delivery queue. */
 async function seedDeliveryRow(
   db: Db,
   sessionId: string,

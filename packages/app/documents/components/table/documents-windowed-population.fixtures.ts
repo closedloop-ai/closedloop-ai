@@ -9,13 +9,6 @@ import {
 } from "@repo/app/documents/lib/table-view-pagination";
 import { makeArtifact } from "@repo/app/shared/test-fixtures/documents";
 
-/**
- * A grouped population paged by the same section-aware plan the paged callers
- * use (PRD-720, ISS-12462), so a story's band counts and continued marks come
- * from the plan rather than being written by hand. With these sizes and page
- * size, page 1 opens with the tail of a band that began on page 0 and then
- * holds one whole band: only the band at the page boundary is partial.
- */
 const WINDOWED_POPULATION_PAGE_SIZE = 4;
 const WINDOWED_POPULATION_BOUNDARY_PAGE = 1;
 
@@ -51,7 +44,6 @@ const PAGING_INPUT = {
   treeData: EMPTY_TREE,
 };
 
-/** One page of the windowed response, exactly as a paged caller receives it. */
 export function documentsWindowedPage(
   pageIndex = WINDOWED_POPULATION_BOUNDARY_PAGE
 ): DocumentsWindowedPage {
@@ -81,7 +73,6 @@ export function documentsWindowedPage(
 type DocumentsWindowedPage = {
   continuedSectionKeys: ReadonlySet<string>;
   documents: DocumentRowData[];
-  /** The page's rows in the plan's order. */
   pageIds: readonly string[];
   sectionTotals: ReadonlyMap<string, number>;
   treeData: ProjectTreeResponse;

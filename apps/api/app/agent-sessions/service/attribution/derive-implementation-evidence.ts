@@ -1,30 +1,3 @@
-/**
- * ISS-12552: implementation evidence. A session that wrote
- * to a branch (existing repository participation `wrote`) gets one
- * `implementation` row targeting the branch, whether or not anything produced
- * it (PRD-800 "Links without evidence": branch write participation counts
- * as implementation work). The documents that produced the branch, of
- * any kind (an issue, a plan), are its associated artifacts, possibly none;
- * the association is informational and none of them gets a creation or
- * revision from it. A branch and its pull request are one recipient, keyed by
- * repository and head ref, so duplicate branch rows for one head ref collapse.
- *
- * Each row also names the requests that implemented its branch (Daveth
- * Oakhurst, 2026-10-20): `anchors.requestKeys` holds what the Desktop's
- * write-to-commit join placed on that branch. It is absent when the session's
- * Desktop predates the join, which leaves the row on the agent and phase
- * fallback, and empty when the join placed no request on the branch. The
- * join names a branch, not a repository, so its requests go only to the
- * branch in the session's own repository: two repositories with the
- * same branch name never both get them. A session whose repository is not
- * recorded keeps the branch-name match.
- *
- * Runs at sync ingest (for the session), when a link that produces a branch
- * or ties a session to it is written or deleted (for the branch), and in the
- * historical backfill (for
- * the branches each page's sessions link to). Known limit: a push to an
- * existing branch is not participation `wrote` today (ISS-8786).
- */
 import { ArtifactType, LinkType } from "@repo/api/src/types/artifact";
 import {
   AttributionRelationshipKind,
@@ -40,8 +13,8 @@ import { ATTRIBUTION_POLICY_VERSION } from "@repo/lib/attribution/classify-opera
 import { log } from "@repo/observability/log";
 import { participationProvenanceKind } from "../provenance-eligibility";
 import type { AgentSessionUpsertTx } from "../records";
+import { recordSessionAllocationInvalidation } from "./allocation-invalidation-sink";
 
-/** Stored on implementation rows, which no Desktop extractor produced. */
 const REPOSITORY_EVIDENCE_EXTRACTOR_VERSION = 0;
 
 type Scope =
@@ -100,41 +73,21 @@ export async function deriveImplementationEvidence(
       ...(requestKeys ? { requestKeys } : {}),
     });
   }
-  if (rows.size === 0 && existingCount === 0) {
-    return;
-  }
-  await tx.agentSessionOperationEvidence.deleteMany({
-    where: {
+  const changed =
+    (rows.size > 0 || existingCount > 0) &&
+    (await replaceImplementationRows(
+      tx,
+      scope,
+      rows,
+      links[0]?.existingDigest ?? null
+    ));
+  const named = settledSessionIds(links[0], rows, changed);
+  if (named.length > 0) {
+    await recordSessionAllocationInvalidation({
       organizationId,
-      source: OperationSource.Repository,
-      ...("sessionIds" in scope
-        ? { agentSessionId: { in: [...scopeIds] } }
-        : { targetArtifactId: { in: [...scopeIds] } }),
-    },
-  });
-  if (rows.size === 0) {
-    return;
+      sessionIds: named,
+    });
   }
-  await tx.agentSessionOperationEvidence.createMany({
-    data: [...rows.values()].map((row) => ({
-      organizationId,
-      agentSessionId: row.agentSessionId,
-      claimKey: row.claimKey,
-      targetArtifactId: row.branchId,
-      relationshipKind: AttributionRelationshipKind.Implementation,
-      outcome: OperationEvidenceOutcome.Committed,
-      operationKind: OperationKind.Unsupported,
-      source: OperationSource.Repository,
-      anchors: {
-        associatedArtifactIds: row.associatedArtifactIds,
-        repositoryOutput: { repository: row.repository, headRef: row.headRef },
-        ...(row.requestKeys ? { requestKeys: row.requestKeys } : {}),
-      },
-      extractorVersion: REPOSITORY_EVIDENCE_EXTRACTOR_VERSION,
-      policyVersion: ATTRIBUTION_POLICY_VERSION,
-    })),
-    skipDuplicates: true,
-  });
 }
 
 type ImplementationRow = {
@@ -144,50 +97,50 @@ type ImplementationRow = {
   repository: string;
   headRef: string;
   associatedArtifactIds: string[];
-  /** Absent when the session's Desktop recorded no repository activity. */
   requestKeys?: string[];
 };
 
 type BranchWrite = {
   existingCount: number;
+  existingSessionIds: string[];
+  existingDigest: string | null;
+  pendingSessionIds: string[];
   sourceId: string | null;
   targetId: string | null;
   branchParticipation: string | null;
   metadata: unknown;
   repositoryFullName: string | null;
   branchName: string | null;
-  /** The documents that produced the branch, of any kind; possibly none. */
   producerIds: string[];
-  /** The snapshot's repository activity; null when it has none. */
   repositoryActivity: unknown;
-  /** The repository the session itself ran in, when recorded. */
   sessionRepository: string | null;
 };
 
-/**
- * One statement, because it runs inside every slice that carries branch refs
- * and the ingest statement budget is fixed: the scope's session-to-branch
- * links with each branch's head ref and producing documents, and how many
- * repository evidence rows the scope already holds. The count rides on every
- * row, and on a lone all-null row when the scope has no branch links.
- */
 function readBranchWrites(
   tx: AgentSessionUpsertTx,
   organizationId: string,
   scope: Scope
 ): Promise<BranchWrite[]> {
-  const [linkScope, evidenceScope] =
+  const linkScope =
     "sessionIds" in scope
-      ? [
-          Prisma.sql`l.source_id = ANY(${scope.sessionIds}::uuid[])`,
-          Prisma.sql`e.agent_session_id = ANY(${scope.sessionIds}::uuid[])`,
-        ]
-      : [
-          Prisma.sql`l.target_id = ANY(${scope.branchIds}::uuid[])`,
-          Prisma.sql`e.target_artifact_id = ANY(${scope.branchIds}::uuid[])`,
-        ];
+      ? Prisma.sql`l.source_id = ANY(${scope.sessionIds}::uuid[])`
+      : Prisma.sql`l.target_id = ANY(${scope.branchIds}::uuid[])`;
+  const evidenceScope = repositoryEvidenceScope(scope);
+  const pendingSessionIds =
+    "sessionIds" in scope
+      ? Prisma.sql`ARRAY(
+          SELECT q.session_artifact_id
+          FROM session_allocation_recompute_requests q
+          WHERE q.organization_id = ${organizationId}::uuid
+            AND q.implementation_pending
+            AND q.session_artifact_id = ANY(${scope.sessionIds}::uuid[])
+        )`
+      : Prisma.sql`ARRAY[]::uuid[]`;
   return tx.$queryRaw<BranchWrite[]>(Prisma.sql`
     SELECT existing.count AS "existingCount",
+           existing.session_ids AS "existingSessionIds",
+           existing.digest AS "existingDigest",
+           ${pendingSessionIds} AS "pendingSessionIds",
            link.source_id AS "sourceId",
            link.target_id AS "targetId",
            link.branch_participation AS "branchParticipation",
@@ -198,7 +151,12 @@ function readBranchWrites(
            snapshot.repository_activity AS "repositoryActivity",
            detail.repository_full_name AS "sessionRepository"
     FROM (
-      SELECT count(*)::int AS count
+      SELECT count(*)::int AS count,
+             COALESCE(
+               array_agg(DISTINCT e.agent_session_id),
+               ARRAY[]::uuid[]
+             ) AS session_ids,
+             ${repositoryEvidenceDigest()} AS digest
       FROM agent_session_operation_evidence e
       WHERE e.organization_id = ${organizationId}::uuid
         AND e.source = ${OperationSource.Repository}
@@ -236,13 +194,6 @@ function readBranchWrites(
   `);
 }
 
-/**
- * The requests the session's join placed on this branch: none for a branch
- * outside the session's repository, and undefined when the session has no
- * join (an older Desktop). A session whose repository is unknown matches by
- * branch name. Repository names compare case-insensitively, as GitHub
- * resolves them.
- */
 function joinedRequestKeys(
   joined: Map<string, Set<string>> | null | undefined,
   link: {
@@ -263,12 +214,6 @@ function joinedRequestKeys(
     : [];
 }
 
-/**
- * The requests each branch's commits prove, from the session's stored
- * implementation-join claims; null when the snapshot holds none. The claims
- * were parsed at ingest, so a stored value that is not a list is a write
- * defect: it is logged and the session stays on the fallback.
- */
 function joinRepositoryActivity(
   organizationId: string,
   link: { sourceId: string; repositoryActivity: unknown }
@@ -300,4 +245,90 @@ function joinRepositoryActivity(
     }
   }
   return byBranch;
+}
+
+async function replaceImplementationRows(
+  tx: AgentSessionUpsertTx,
+  scope: Scope,
+  rows: ReadonlyMap<string, ImplementationRow>,
+  existingDigest: string | null
+): Promise<boolean> {
+  const { organizationId } = scope;
+  const scopeIds = "sessionIds" in scope ? scope.sessionIds : scope.branchIds;
+  await tx.agentSessionOperationEvidence.deleteMany({
+    where: {
+      organizationId,
+      source: OperationSource.Repository,
+      ...("sessionIds" in scope
+        ? { agentSessionId: { in: [...scopeIds] } }
+        : { targetArtifactId: { in: [...scopeIds] } }),
+    },
+  });
+  if (rows.size > 0) {
+    await tx.agentSessionOperationEvidence.createMany({
+      data: [...rows.values()].map((row) => ({
+        organizationId,
+        agentSessionId: row.agentSessionId,
+        claimKey: row.claimKey,
+        targetArtifactId: row.branchId,
+        relationshipKind: AttributionRelationshipKind.Implementation,
+        outcome: OperationEvidenceOutcome.Committed,
+        operationKind: OperationKind.Unsupported,
+        source: OperationSource.Repository,
+        anchors: {
+          associatedArtifactIds: row.associatedArtifactIds,
+          repositoryOutput: {
+            repository: row.repository,
+            headRef: row.headRef,
+          },
+          ...(row.requestKeys ? { requestKeys: row.requestKeys } : {}),
+        },
+        extractorVersion: REPOSITORY_EVIDENCE_EXTRACTOR_VERSION,
+        policyVersion: ATTRIBUTION_POLICY_VERSION,
+      })),
+      skipDuplicates: true,
+    });
+    const [stored] = await tx.$queryRaw<{ digest: string | null }[]>(
+      Prisma.sql`
+        SELECT ${repositoryEvidenceDigest()} AS digest
+        FROM agent_session_operation_evidence e
+        WHERE e.organization_id = ${organizationId}::uuid
+          AND e.source = ${OperationSource.Repository}
+          AND ${repositoryEvidenceScope(scope)}
+      `
+    );
+    return stored?.digest !== existingDigest;
+  }
+  return true;
+}
+
+function repositoryEvidenceScope(scope: Scope): Prisma.Sql {
+  return "sessionIds" in scope
+    ? Prisma.sql`e.agent_session_id = ANY(${scope.sessionIds}::uuid[])`
+    : Prisma.sql`e.target_artifact_id = ANY(${scope.branchIds}::uuid[])`;
+}
+
+function repositoryEvidenceDigest(): Prisma.Sql {
+  return Prisma.sql`md5(
+    string_agg(
+      (to_jsonb(e) - 'id' - 'created_at' - 'updated_at')::text,
+      ',' ORDER BY e.agent_session_id, e.claim_key
+    )
+  )`;
+}
+
+function settledSessionIds(
+  read: BranchWrite | undefined,
+  rows: ReadonlyMap<string, ImplementationRow>,
+  changed: boolean
+): string[] {
+  const pending = read?.pendingSessionIds ?? [];
+  if (changed) {
+    return [
+      ...pending,
+      ...(read?.existingSessionIds ?? []),
+      ...[...rows.values()].map((row) => row.agentSessionId),
+    ];
+  }
+  return pending;
 }

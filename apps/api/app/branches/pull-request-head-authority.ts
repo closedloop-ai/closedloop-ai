@@ -15,15 +15,12 @@ import {
   RepositoryDefaultObservationTargetKind,
 } from "@/lib/github/repository-default-observation-receipt";
 
-/** Additive head-repository observation carried by PR provider projections. */
 export type PullRequestHeadRepositoryObservation = {
   authority?: RepositoryDefaultAuthority;
   unavailable?: RepositoryDefaultUnavailableObservation;
-  /** Exact provider PR head captured by the same bounded acquisition. */
   headRef?: { name: string; oid?: string | null };
 };
 
-/** Preserve the provider's optional available or typed-unavailable PR head. */
 export function pullRequestHeadRepositoryObservation(input: {
   headRepository?: RepositoryDefaultAuthority;
   headRepositoryUnavailable?: RepositoryDefaultUnavailableObservation;
@@ -104,10 +101,6 @@ const AUTHORITY_SELECT = {
 
 const AUTHORITY_CAS_MAX_ATTEMPTS = 3;
 
-/**
- * Atomically applies an optional PR-head authority observation. Exact replays
- * are no-ops, and optimistic compare-and-swap prevents concurrent stale writes.
- */
 export async function persistPullRequestHeadRepositoryAuthority(
   db: PullRequestAuthorityClient,
   scope: {
@@ -166,20 +159,12 @@ export async function persistPullRequestHeadRepositoryAuthority(
     }
   }
 
-  // Distinct event identity from the benign stale-observation rejection below:
-  // exhausting every compare-and-swap attempt loses the write, so this one is
-  // the integrity failure the production monitor pages on.
   log.error("github_repository_default_authority_cas_exhausted", {
     organizationId: scope.organizationId,
     pullRequestDetailId: scope.pullRequestDetailId,
     observationKey: incoming.provenance.observationKey,
     reason: PullRequestHeadAuthorityDiagnosticReason.CompareAndSwapExhausted,
   });
-  // Only a claimed receipt is worth throwing over: it is a durable row, and the
-  // webhook caller's enclosing transaction is the only thing that can undo it.
-  // A non-webhook lane claimed nothing, so exhaustion there is a lost race the
-  // next bounded reconcile repairs — not an exception its caller would turn
-  // into a whole-repo backoff on a fetch that succeeded (ISS-8140).
   if (webhookReceiptClaimed) {
     throw new Error(
       "Webhook repository-default authority compare-and-swap exhausted"
@@ -188,11 +173,6 @@ export async function persistPullRequestHeadRepositoryAuthority(
   return false;
 }
 
-/**
- * Owns the whole webhook/non-webhook distinction, so the caller cannot mistake
- * "nothing to claim" for "claimed". Only a webhook observation has a durable
- * receipt, and only a receipt makes a later failure something to roll back.
- */
 async function claimWebhookReceipt(
   db: PullRequestAuthorityClient,
   scope: { organizationId: string; pullRequestDetailId: string },
@@ -232,8 +212,6 @@ async function applyAuthorityDecision(
     return outcome === "updated" ? true : "retry";
   }
   if (decision.kind === "stale") {
-    // A newer observation already won this pull-request head. Expected under
-    // concurrent webhook delivery, so informational rather than an error.
     log.info("github_repository_default_authority_stale_rejected", {
       organizationId: scope.organizationId,
       pullRequestDetailId: scope.pullRequestDetailId,
@@ -447,11 +425,6 @@ function decideHeadAuthority(
   return decideEqualTimeAuthority(stored, incoming);
 }
 
-/**
- * Provider event time wins for webhooks; a live read's acquisition time is its
- * snapshot cutoff. Comparing those cutoffs stops a delayed webhook from
- * rewinding a newer REST or GraphQL pair merely because its receipt was later.
- */
 function compareObservationTime(
   stored: StoredHeadAuthority,
   incoming: ResolvedHeadAuthority
@@ -672,7 +645,6 @@ const PullRequestHeadAuthorityDiagnosticReason = {
   StaleObservation: "stale_observation",
 } as const;
 
-/** Whether this attempt holds a durable receipt a failure would have to undo. */
 const WebhookReceiptClaim = {
   NotWebhook: "not_webhook",
   Claimed: "claimed",

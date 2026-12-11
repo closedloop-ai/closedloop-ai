@@ -1,23 +1,3 @@
-/**
- * @file opencode-withheld-subagents.test.ts
- * @description ISS-5266: the WITHHELD OpenCode subagent record — the signal that
- * keeps a collector-side under-count from reading as a real zero.
- *
- * ISS-5238 (F2) withholds a dropped root's children rather than re-emitting them
- * at top level. That is right about the session graph and is NOT reopened here;
- * these cases pin the thing it left open — that the withhold now produces a
- * durable, countable record, and that the three states the repo guidance forbids
- * conflating stay apart:
- *
- *   complete      — the store withheld nothing (no record).
- *   incomplete    — N children withheld, with the exact spend they carry.
- *   unavailable   — the withhold set could not be read at all.
- *
- * The fixture stores are real `opencode.db` files read through the real
- * collector, because the SQLite/parse ingest boundary is a trust boundary; the
- * pure window/summing helper is exercised directly where a fixture cannot vary
- * the inputs it needs.
- */
 import assert from "node:assert/strict";
 import path from "node:path";
 import { afterEach, test } from "vitest";
@@ -38,14 +18,11 @@ import {
 
 afterEach(cleanupTempDirs);
 
-/** The drop reason must name the failing column, hoisted per `useTopLevelRegex`. */
 const DROP_REASON_RE = /opencode\.session\.input/;
 
-/** Distinct per-child token counts so a wrong sum cannot coincide with a right one. */
 const CHILD_A_TOKENS = 111;
 const CHILD_B_TOKENS = 222;
 
-/** Parse `dir`'s store through the real collector, capturing every report. */
 async function parseCapturingReports(
   dir: string,
   dbPath: string
@@ -125,8 +102,6 @@ test("ISS-5266: a root that genuinely has no subagents still reads zero, and tha
 
 test("ISS-5266: an absent-but-NOT-dropped root still re-emits its children, and records no withhold", async () => {
   const dir = makeTempDir("opencode-withheld-not-dropped-");
-  // `ses_root` has no messages, so the parser legitimately returns null for it
-  // — an absence, not a failure. ISS-5238's withhold must not swallow this case.
   const dbPath = writeOpencodeDb(dir, [
     { id: "ses_root", withoutMessages: true },
     { id: "ses_child", parentId: "ses_root" },
@@ -233,8 +208,6 @@ test("ISS-5266: the record survives the store and reaches the diagnostics read, 
     );
 
     const first = await db.diagnostics.getData();
-    // The producer must actually SET the field. An absent field is the third
-    // state ("cannot tell you") and must never stand in for a real answer.
     assert.ok(first.opencodeWithheld, "the diagnostics read reports the field");
     assert.equal(first.opencodeWithheld.length, 2);
     const rootA = first.opencodeWithheld.find(
@@ -257,7 +230,6 @@ test("ISS-5266: the record survives the store and reaches the diagnostics read, 
       "an unknown window round-trips as unknown, not as an empty string"
     );
 
-    // `ses_root_a` parses again on the next load; `ses_root_b` still does not.
     await db.diagnostics.recordOpencodeWithheld(
       {
         sourcePath: "/store/opencode.db",
@@ -285,7 +257,6 @@ test("ISS-5266: the record survives the store and reaches the diagnostics read, 
       "a root that started parsing again retires its claim — a stale record would keep reporting data that has since arrived"
     );
 
-    // A load that withholds nothing at all clears the store outright.
     await db.diagnostics.recordOpencodeWithheld(
       { sourcePath: "/store/opencode.db", roots: [] },
       "2026-08-06T02:00:00.000Z"
@@ -341,11 +312,6 @@ test("ISS-5266: one store's withhold never reconciles another store's rows away"
 });
 
 test("ISS-5266: billable and cache tokens are reported on separate bases, so the shortfall reconciles against the total it is quoted against", () => {
-  // `dashboard-queries.ts` builds the headline total as SUM(input_tokens) +
-  // SUM(output_tokens) with the cache columns left out. Folding cache into one
-  // figure would print a shortfall that cannot be checked against that total,
-  // and for OpenCode cache reads routinely exceed input plus output, so the
-  // error would not be a rounding-sized one.
   const root = buildWithheldSubagentRoot("root", "why", [
     makeSession({
       sessionId: "a",
@@ -374,8 +340,6 @@ test("ISS-5266: billable and cache tokens are reported on separate bases, so the
 });
 
 test("ISS-5266: a token aggregate past the JS-safe range reports UNAVAILABLE, never a rounded number", () => {
-  // A rounded total under a label claiming an exact shortfall is the same class
-  // of lie as the zero this ticket removes, just larger.
   const overflowed = buildWithheldSubagentRoot("root", "why", [
     makeSession({
       sessionId: "a",
@@ -449,9 +413,6 @@ test("ISS-5266: a child with no instants marks the window PARTIAL rather than le
 });
 
 test("ISS-5266: two stores carrying the SAME raw root id each keep their own row", async () => {
-  // An opencode session id is unique only WITHIN a store. Keyed on rootRawId
-  // alone, store two's upsert would move store one's row onto its own
-  // sourcePath, and the per-store reconcile could never retain both.
   const dir = makeTempDir("opencode-withheld-same-id-");
   const db = await openTestDb(dir);
   try {
@@ -519,9 +480,6 @@ test("ISS-5266: two stores carrying the SAME raw root id each keep their own row
 });
 
 test("ISS-5266: a failed withhold-record write REFUSES the fingerprint seal, so the store is re-read instead of freezing a false zero", async () => {
-  // The fingerprint is what stops unchanged bytes being re-read. If it advances
-  // over a record that never landed, the missing spend reads as a real zero
-  // forever, because nothing will ever look at that store again.
   const dir = makeTempDir("opencode-withheld-write-fail-");
   const dbPath = writeOpencodeDb(dir, [
     { id: "ses_root", tokensInput: UNPARSEABLE_TOKENS },
@@ -551,8 +509,6 @@ test("ISS-5266: a failed withhold-record write REFUSES the fingerprint seal, so 
     "but the seal is REFUSED, so the source returns as pending and is retried"
   );
 
-  // A subsequent load whose record DOES land seals normally, so the refusal is
-  // a retry signal rather than a permanently wedged source.
   const healthy = createOpencodeCollector({
     dataDir: dir,
     fingerprintPath: path.join(dir, "fingerprint-ok.txt"),
@@ -567,14 +523,6 @@ test("ISS-5266: a failed withhold-record write REFUSES the fingerprint seal, so 
 });
 
 test("ISS-5266 (tamsinb review): resetIngestState clears the withhold-write failure too, so a reset collector is not wedged by the PREVIOUS run's failed record", async () => {
-  // `resetIngestState` is the "start from a clean slate" seam in the collector
-  // interface. It used to clear the fingerprint and the seeded marker but leave
-  // `withheldRecordFailed` set, so a reset that followed a failed record
-  // inherited half of the last run's state: the stale `true` made
-  // `markSourceImported` refuse the seal indefinitely, and the store could never
-  // finish importing no matter how many clean passes it was given. That is the
-  // exact inverse of the refusal's purpose — it is a RETRY signal, and a reset
-  // is precisely the moment the retry is supposed to start over.
   const dir = makeTempDir("opencode-withheld-reset-");
   const dbPath = writeOpencodeDb(dir, [
     { id: "ses_root", tokensInput: UNPARSEABLE_TOKENS },
@@ -604,9 +552,6 @@ test("ISS-5266 (tamsinb review): resetIngestState clears the withhold-write fail
 });
 
 test("ISS-5266: the scan verdict is what licenses the COMPLETE reading, and it lands in the same transaction as the reconcile", async () => {
-  // An empty withhold set is ambiguous three ways (nothing withheld, nothing
-  // imported, failed reconcile) and only the first is complete. The verdict is
-  // what tells them apart, so it must not exist without a reconcile behind it.
   const dir = makeTempDir("opencode-withheld-scan-");
   const db = await openTestDb(dir);
   try {
@@ -635,8 +580,6 @@ test("ISS-5266: the scan verdict is what licenses the COMPLETE reading, and it l
       "but now a verdict proves it, so the same empty set is a real completeness claim"
     );
 
-    // A later scan of the same store REPLACES its verdict rather than appending,
-    // so the recency the surface reports is the store's latest, not its first.
     await db.diagnostics.recordOpencodeWithheld(
       { sourcePath: "/store-one/opencode.db", roots: [] },
       "2026-08-07T00:00:00.000Z"
@@ -658,12 +601,6 @@ test("ISS-5266: the scan verdict is what licenses the COMPLETE reading, and it l
 });
 
 test("ISS-5266: a child whose OWN model totals leave the safe range reports UNAVAILABLE, and a later model cannot restore it", () => {
-  // Distinct from the across-children overflow above: here ONE child's own
-  // per-model sum is already past the safe range, so the split it hands up is
-  // unavailable before the root ever adds it. The absorbing rule is the point —
-  // a second model contributing a small EXACT count must not resurrect a total
-  // whose precision is gone, because the resurrected figure (10 / 14 here)
-  // would then be quoted to the reader as the whole shortfall.
   const root = buildWithheldSubagentRoot("root", "why", [
     makeSession({
       sessionId: "a",
@@ -697,11 +634,6 @@ test("ISS-5266: a child whose OWN model totals leave the safe range reports UNAV
 });
 
 test("ISS-5266: the affected window is a min/max whichever order the children arrive in", () => {
-  // The window case above feeds children NEWEST first, which only ever exercises
-  // one side of each bound. Oldest-first is the order a `time_created` scan
-  // actually produces, and a comparison that kept the latest value seen would
-  // report the last child's instants as the whole window — understating the
-  // period a period-scoped total is incomplete over.
   const ascending = buildWithheldSubagentRoot("root", "why", [
     makeSession({
       sessionId: "a",

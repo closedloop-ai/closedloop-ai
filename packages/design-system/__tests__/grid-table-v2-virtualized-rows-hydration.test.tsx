@@ -6,7 +6,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 type Row = { id: string; name: string };
 
-/** More rows than the seed window paints, so a seeded client body differs. */
 const ROW_COUNT = 25;
 const ROWS: Row[] = Array.from({ length: ROW_COUNT }, (_, index) => ({
   id: `row-${index}`,
@@ -20,10 +19,6 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
-/**
- * A fresh module graph, so module scope is evaluated in the runtime the caller
- * set up: with no `window` for the server render, with jsdom's for hydration.
- */
 async function loadGridTableV2(): Promise<typeof GridTableV2Component> {
   vi.resetModules();
   const module = await import(

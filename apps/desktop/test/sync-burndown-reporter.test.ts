@@ -1,9 +1,3 @@
-/**
- * @file sync-burndown-reporter.test.ts
- * @description ISS-5387 — the periodic burn-down reporter must tell the truth
- * about whether the desktop is caught up, and must make a lane that is
- * WORKING but not RECORDING PROGRESS visible.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { OutboxResumeOutcome } from "../src/main/agent-sync/session-outbox-engine-state.js";
@@ -82,7 +76,6 @@ describe("SyncBurndownReporter — the fully-synced signal", () => {
     );
     assert.match(text, REPORTER_RE_2);
     assert.doesNotMatch(text, REPORTER_RE_3);
-    // The other four lanes ARE drained; the verdict must still be withheld.
     assert.match(text, REPORTER_RE_4);
   });
 
@@ -148,7 +141,6 @@ describe("SyncBurndownReporter — the fully-synced signal", () => {
     ).length;
     assert.equal(firstDrain, 1, "the first drain is announced once");
 
-    // New work arrives.
     const busy = emptySample();
     busy.sessionOutbox.pending = 7;
     busy.sessionOutbox.oldestPendingSinceIso = "2026-08-06T11:00:00.000Z";
@@ -156,7 +148,6 @@ describe("SyncBurndownReporter — the fully-synced signal", () => {
     await harness.reporter.sampleOnce();
     assert.match(messages(harness.lines), REPORTER_RE_11);
 
-    // ...and drains again.
     harness.setSample(emptySample());
     await harness.reporter.sampleOnce();
     harness.reporter.stop();
@@ -252,7 +243,6 @@ describe("SyncBurndownReporter — cost and content discipline", () => {
     busy.sessionOutbox.pending = 1;
     const harness = buildHarness({ sample: busy });
     harness.reporter.start();
-    // One session re-chunked and re-sent whole: many bytes, one item remaining.
     for (let chunk = 0; chunk < 11; chunk += 1) {
       harness.reporter.recordSessionBatch({
         accepted: true,
@@ -348,8 +338,6 @@ describe("SyncBurndownReporter — lifecycle and target scoping", () => {
     harness.reporter.start();
     await harness.reporter.sampleOnce();
     harness.reporter.stop();
-    // Without clearing state, the restarted run would see "no change" against
-    // the previous lifecycle's latches and say nothing at all.
     assert.ok(
       harness.lines.length > afterFirstRun,
       "a restarted reporter re-baselines instead of inheriting stale latches"
@@ -401,9 +389,6 @@ describe("SyncBurndownReporter — lifecycle and target scoping", () => {
     harness.setSample(busy);
     await harness.reporter.sampleOnce();
 
-    // The compute target switches. The counters accumulated below belong to the
-    // OLD target; pairing them with the new target's queue would attribute one
-    // account's work to another.
     harness.setComputeTargetId("ct-2");
     harness.reporter.recordSessionBatch({ accepted: true, payloadBytes: 4096 });
     const drained = emptySample();
@@ -444,10 +429,6 @@ describe("SyncBurndownReporter — the latest-snapshot accessor (ISS-5477)", () 
     const harness = buildHarness();
     harness.reporter.start();
 
-    // ISS-5477 reads this to decide whether the renderer may move its read
-    // source to the cloud, so "we have not looked" must be distinguishable from
-    // "nothing is owed" — a fabricated empty snapshot here would move a
-    // freshly-signed-in user onto a cloud holding nothing.
     assert.equal(harness.reporter.getLatestSnapshot(), null);
     harness.reporter.stop();
   });
@@ -467,8 +448,6 @@ describe("SyncBurndownReporter — the latest-snapshot accessor (ISS-5477)", () 
       (lane) => lane.lane === SyncLaneId.SessionMetadata
     );
     assert.equal(sessionLane?.itemsRemaining, 12);
-    // A reader must never make this observer participate in the lanes it
-    // measures: reading the accessor issues no store query.
     assert.equal(harness.readCount(), readsAfterSample);
     harness.reporter.stop();
   });
@@ -509,12 +488,9 @@ describe("SyncBurndownReporter — the latest-snapshot accessor (ISS-5477)", () 
     await harness.reporter.sampleOnce();
     assert.ok(harness.reporter.getLatestSnapshot());
 
-    // One account's drained verdict must never be read as another's. The sample
-    // on hand describes ct-1's queues; under ct-2 there is no answer yet.
     harness.setComputeTargetId("ct-2");
     assert.equal(harness.reporter.getLatestSnapshot(), null);
 
-    // A fresh sample under the new target restores an answer.
     await harness.reporter.sampleOnce();
     assert.ok(harness.reporter.getLatestSnapshot());
     harness.reporter.stop();
@@ -522,12 +498,6 @@ describe("SyncBurndownReporter — the latest-snapshot accessor (ISS-5477)", () 
 });
 
 describe("SyncBurndownReporter — the blocked session resume (ISS-9823)", () => {
-  /**
-   * The session lane's row from the most recent sample, or `undefined` when no
-   * sample is on hand. Deliberately assertion-free: an assertion inside a helper
-   * runs outside the case that called it, so the runner cannot attribute it —
-   * each case below asserts the row is there before reading it.
-   */
   function sessionLaneOf(
     harness: ReturnType<typeof buildHarness>
   ): SyncLaneBurndown | undefined {
@@ -537,11 +507,6 @@ describe("SyncBurndownReporter — the blocked session resume (ISS-9823)", () =>
   }
 
   it("reports a caught-up session lane as remaining_unknown while its resume read is failing", async () => {
-    // The whole defect, at the reporter: `emptySample()` is a device that owes
-    // nothing on every count the burn-down can measure, which is exactly the
-    // population the abort produces — it returns before the enqueue, so no row
-    // is ever written. `drained` here is a screen asserting health while local
-    // data never leaves the machine.
     const harness = buildHarness();
     harness.reporter.start();
     harness.reporter.recordSessionResumeOutcome(OutboxResumeOutcome.ReadFailed);
@@ -561,9 +526,6 @@ describe("SyncBurndownReporter — the blocked session resume (ISS-9823)", () =>
   });
 
   it("leaves every other lane's resumeBlocked structurally false", async () => {
-    // The scoping half. Only the session lane runs a once-per-identity resume
-    // hydration, so a fault on it must not disqualify the four lanes that have
-    // no such read to fail.
     const harness = buildHarness();
     harness.reporter.start();
     harness.reporter.recordSessionResumeOutcome(OutboxResumeOutcome.ReadFailed);
@@ -587,12 +549,6 @@ describe("SyncBurndownReporter — the blocked session resume (ISS-9823)", () =>
   });
 
   it("holds the level ACROSS sampling windows, which reset the activity counters", async () => {
-    // Constraint on where the level may live. Every successful sample ends in
-    // `resetActivityCounters()`, which clears what one WINDOW observed — and
-    // this condition outlives a window by construction, because the lane is
-    // wedged until the durable read recovers. Held there, the fault would be
-    // erased between samples and the very next line would call the device
-    // drained again.
     const harness = buildHarness();
     harness.reporter.start();
     harness.reporter.recordSessionResumeOutcome(OutboxResumeOutcome.ReadFailed);
@@ -612,20 +568,6 @@ describe("SyncBurndownReporter — the blocked session resume (ISS-9823)", () =>
   });
 
   it("survives a compute-target switch, because that boundary is observed a window late", async () => {
-    // ISS-9823 review. The expectation this replaces asserted that the scope
-    // boundary CLEARS the level, and the behavior deliberately changed: the
-    // switch is detected at SAMPLE time, one 60s window after the fact, while
-    // the outcome is teed at the sync lane's own 5s tick — so the fault sitting
-    // on the level by then is most likely the INCOMING target's, recorded by its
-    // first hydration. Clearing erased it and published `drained` for a lane
-    // already known to be wedged: one whole window of the exact false
-    // "up to date" this ticket exists to remove.
-    //
-    // Not clearing errs the other way and errs safely — an incoming HEALTHY
-    // target reads `remaining_unknown` until its own hydration answers `Seeded`,
-    // which is one tick away because a failed read re-arms `hydratedSourceKey`.
-    // Unknown-for-a-tick is a state a caller must wait on; drained-for-a-window
-    // is a claim it acts on.
     const harness = buildHarness();
     harness.reporter.start();
     harness.reporter.recordSessionResumeOutcome(OutboxResumeOutcome.ReadFailed);
@@ -644,8 +586,6 @@ describe("SyncBurndownReporter — the blocked session resume (ISS-9823)", () =>
       "the boundary alone does not attest that the new target's read landed"
     );
 
-    // The new identity's own hydration is what settles it, and it can settle it
-    // either way — so the assertion above is not a level that never clears.
     harness.reporter.recordSessionResumeOutcome(OutboxResumeOutcome.Seeded);
     await harness.reporter.sampleOnce();
 
@@ -661,10 +601,6 @@ describe("SyncBurndownReporter — the blocked session resume (ISS-9823)", () =>
   });
 
   it("leaves the level alone on a DISCARDED outcome, so an account switch raises nothing", async () => {
-    // The negative at this seam, and the reason `Discarded` is not simply
-    // folded into `Seeded`: a supersede that landed between a failing read and
-    // its retry must not clear a fault it knows nothing about, any more than it
-    // may set one.
     const harness = buildHarness();
     harness.reporter.start();
 
@@ -691,12 +627,6 @@ describe("SyncBurndownReporter — the blocked session resume (ISS-9823)", () =>
 
 describe("SyncBurndownReporter — the RemainingUnknown verdict (ISS-8142, ISS-10082)", () => {
   it("reports an unmeasurable-rows lane as RemainingUnknown, disqualifies the all-lanes verdict, and warns rather than informs", async () => {
-    // RemainingUnknown is exercised against the pure classifier and the
-    // renderer hook, but nothing drove an unmeasuredRows>0 sample through the
-    // REPORTER itself. If it collapsed to Drained here, the app would print
-    // ALL LANES FULLY SYNCED while rows this build cannot classify sit in the
-    // outbox — exactly the read the ISS-5477 cloud-read gate relies on being
-    // truthful.
     const sample = emptySample();
     sample.sessionOutbox.pending = 0;
     sample.sessionOutbox.deadLettered = 0;
@@ -730,21 +660,8 @@ describe("SyncBurndownReporter — the RemainingUnknown verdict (ISS-8142, ISS-1
     harness.reporter.stop();
   });
 
-  /**
-   * ISS-10082 (AC3), on the SESSION lane. Its key and its gate read the same
-   * getter (`desktop-sync-lane-composition.ts:477/500`), so the two disagree
-   * either across `sampleOnce`'s await — the scope is captured before the store
-   * read and the gate is read after it — or on a FALSY-BUT-NOT-NULL target id,
-   * where `computeTargetId ? … : null` yields a null key while
-   * `getSyncComputeTargetId() !== null` still holds the gate open.
-   *
-   * The simultaneous two-resolver disagreement is the INVOCATION and COMPONENT
-   * lanes' mechanism, not this one; the case below covers it.
-   */
   it("reports an OPEN-gate lane whose queue was never queried as remaining_unknown, not drained", async () => {
     const sample = emptySample();
-    // Everything else about this sample says "caught up". The single fact that
-    // changes is that nobody looked.
     sample.sessionOutbox.remainderBasis = SyncLaneRemainderBasis.Unqueried;
     const harness = buildHarness({ sample, running: true });
     harness.setSourceKeys({ session: null });
@@ -791,17 +708,6 @@ describe("SyncBurndownReporter — the RemainingUnknown verdict (ISS-8142, ISS-1
     );
   });
 
-  /**
-   * ISS-10082, on the INVOCATION lane — the one that needs no await window at
-   * all. `getInvocationSourceKey` resolves through
-   * `identityBoundTranscriptComputeTargetId`, which is null unless the raw
-   * online target and the identity-bound one AGREE, while
-   * `isInvocationLaneRunning` reads only `getTranscriptComputeTargetId()`. An
-   * account-switch flap makes them disagree at one instant: gate open, key null.
-   *
-   * The gated-backlog suite's invocation cases all run with the gate SHUT, so
-   * without this one the lane with the genuinely raceless path is uncovered.
-   */
   it("reports an OPEN-gate INVOCATION lane whose delivery queue was never queried as remaining_unknown", async () => {
     const sample = emptySample();
     sample.invocationOutbox.remainderBasis = SyncLaneRemainderBasis.Unqueried;
@@ -834,11 +740,6 @@ describe("SyncBurndownReporter — the RemainingUnknown verdict (ISS-8142, ISS-1
 
 describe("SyncBurndownReporter — corrupt persisted timestamps and delta flooring (ISS-8142)", () => {
   it("reports a corrupt persisted cursor write timestamp as an unknown age, not a fabricated zero", async () => {
-    // SQLite enforces no TEXT-column format: a value another process wrote, a
-    // partial write, or plain bit-rot reaches this column exactly as-is
-    // regardless of what the TypeScript type declares. `ageMsFrom` must read it
-    // as unknown rather than compute an age against garbage — a fabricated `0`
-    // would print as "brand new" for a cursor nobody can actually place in time.
     for (const corruptUpdatedAt of ["not-a-date", ""]) {
       const sample = emptySample();
       sample.cursorsBySourceKey[SESSION_KEY] = {
@@ -869,11 +770,6 @@ describe("SyncBurndownReporter — corrupt persisted timestamps and delta floori
   });
 
   it("carries the unknown cursor age into the monitored stall report instead of a fabricated zero", async () => {
-    // Reachable end to end: a batch completes (workCompletedSincePrevious > 0)
-    // against an unmoving cursor whose write timestamp is corrupt TEXT — the
-    // ISS-5347 shape this reporter exists to catch. Downstream,
-    // sync-lane-stall-telemetry.ts omits `durableCursorAgeMs` on `null` rather
-    // than emitting a zero that would read as the best possible outcome.
     const busy = emptySample();
     busy.sessionOutbox.pending = 5;
     busy.cursorsBySourceKey[SESSION_KEY] = {
@@ -888,8 +784,6 @@ describe("SyncBurndownReporter — corrupt persisted timestamps and delta floori
     harness.reporter.start();
     await harness.reporter.sampleOnce();
 
-    // The queue holds steady and the cursor value is unchanged, but a batch
-    // completed — uploads landing, persistence motionless.
     harness.reporter.recordSessionBatch({ accepted: true, payloadBytes: 4096 });
     await harness.reporter.sampleOnce();
     harness.reporter.stop();
@@ -925,7 +819,6 @@ describe("SyncBurndownReporter — corrupt persisted timestamps and delta floori
       "positiveDelta has no previous sample to diff against yet, so it must report zero rather than the raw in-flight count"
     );
 
-    // The in-flight count GROWS — new files entered flight — rather than shrinks.
     const grownSample = emptySample();
     grownSample.transcript.inFlightFiles = 12;
     harness.setSample(grownSample);

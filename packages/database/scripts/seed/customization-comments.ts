@@ -1,11 +1,3 @@
-/**
- * customization-comments.ts — seeds the CommentThread tree.
- *
- * Split out of `customization.ts` (ISS-6317): threads, comments, reactions, and
- * attachments are a self-contained responsibility with their own scaling model
- * and RNG, sharing nothing with the CustomField seeding beyond the seed context.
- */
-
 import {
   CommentBodyFormat,
   ThreadSource,
@@ -27,10 +19,6 @@ import type { SeedContext } from "./index";
 import { SeedRngMode, type SeedRunPlan } from "./profiles";
 import { createSeedRng, distributeLongTail } from "./rng";
 
-/**
- * Builds a minimal ProseMirror document object containing a single paragraph
- * with the given text. Used for seeding comment body fields.
- */
 function proseMirrorDoc(text: string): object {
   return {
     type: "doc",
@@ -98,7 +86,6 @@ export async function seedComments(
     "Seeding CommentThread, Comment, CommentReaction, and CommentAttachment rows…"
   );
 
-  // Use the first three artifact IDs as anchor entities for each thread source.
   const nativeArtifactId = pickRequired(
     coreResult.artifactIds,
     0,
@@ -114,10 +101,6 @@ export async function seedComments(
     2,
     "seedComments.artifactIds"
   );
-
-  // -------------------------------------------------------------------------
-  // NATIVE thread
-  // -------------------------------------------------------------------------
 
   const nativeThreadId = deterministicUuid(
     `comment-thread:${organizationId}:native`
@@ -194,7 +177,6 @@ export async function seedComments(
     counts,
   });
 
-  // Reaction on comment 1 of the NATIVE thread.
   const nativeReactionId = deterministicUuid(
     `comment-reaction:${nativeComment1Id}:${userId}:thumbs-up`
   );
@@ -223,7 +205,6 @@ export async function seedComments(
     counts,
   });
 
-  // Attachment on comment 2 of the NATIVE thread.
   const nativeAttachmentId = deterministicUuid(
     `comment-attachment:${nativeComment2Id}:spec-pdf`
   );
@@ -249,10 +230,6 @@ export async function seedComments(
       }),
     counts,
   });
-
-  // -------------------------------------------------------------------------
-  // LIVEBLOCKS thread
-  // -------------------------------------------------------------------------
 
   const liveblocksThreadId = deterministicUuid(
     `comment-thread:${organizationId}:liveblocks`
@@ -335,7 +312,6 @@ export async function seedComments(
     counts,
   });
 
-  // Reaction on comment 1 of the LIVEBLOCKS thread.
   const liveblocksReactionId = deterministicUuid(
     `comment-reaction:${liveblocksComment1Id}:${userId}:rocket`
   );
@@ -364,7 +340,6 @@ export async function seedComments(
     counts,
   });
 
-  // Attachment on comment 1 of the LIVEBLOCKS thread.
   const liveblocksAttachmentId = deterministicUuid(
     `comment-attachment:${liveblocksComment1Id}:screenshot-png`
   );
@@ -390,10 +365,6 @@ export async function seedComments(
       }),
     counts,
   });
-
-  // -------------------------------------------------------------------------
-  // GITHUB thread
-  // -------------------------------------------------------------------------
 
   const githubThreadId = deterministicUuid(
     `comment-thread:${organizationId}:github`
@@ -451,7 +422,6 @@ export async function seedComments(
     counts,
   });
 
-  // Reaction on comment 1 of the GITHUB thread.
   const githubReactionId = deterministicUuid(
     `comment-reaction:${githubComment1Id}:${userId}:eyes`
   );

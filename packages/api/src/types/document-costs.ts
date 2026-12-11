@@ -14,8 +14,8 @@ import {
   customFieldFilterSetSchema,
   documentMetricScopeIdsSchema,
 } from "./document-metric-scope.ts";
+import { listQueryExpressionSchema } from "./list-query-expression-schema.ts";
 
-/** Clients batch complete selections; this bounds each statement, not the list. */
 export const DOCUMENT_COST_BATCH_SIZE = 500;
 
 export const documentCostWindowSchema = z.object({
@@ -23,6 +23,16 @@ export const documentCostWindowSchema = z.object({
   endDate: z.iso.datetime().optional(),
 });
 export type DocumentCostWindow = z.infer<typeof documentCostWindowSchema>;
+
+export const DOCUMENT_COST_SUBTYPES = [
+  DocumentType.Prd,
+  DocumentType.ImplementationPlan,
+  DocumentType.Doc,
+  DocumentType.Feature,
+] as const;
+
+/** As long as the board page admits its cursor (`projectArtifactBoardPageQueryValidator`). */
+const PROJECT_LIST_FILTERS_MAX_LENGTH = 16_384;
 
 export const documentCostScopeSchema = z
   .object({
@@ -41,22 +51,71 @@ export const documentCostScopeSchema = z
       .max(5)
       .transform((types) => [...new Set(types.map(normalizeDocumentType))])
       .optional(),
+    projectId: z.uuid().optional(),
+    allArtifactTypes: z.boolean().optional(),
+    /**
+     * ISS-14615: "Extend it for branches and mixed project filters, including
+     * Branches type selection." The project's Branches tab prices the branch
+     * artifacts in `projectId`. Admitted only beside `projectId` and alone,
+     * like `allArtifactTypes`: no document-list filter describes a branch.
+     */
+    branchesOnly: z.boolean().optional(),
+    /**
+     * ISS-14615: a filtered All Artifacts project view prices the artifacts of
+     * every cost-eligible kind its filters match, branches included, so its
+     * cost covers the population the view's matching total counts. The
+     * project list's filters, in the board route's query encoding
+     * (`projectArtifactBoardFilterSearch`), which the server decodes with the
+     * board's own validator. Admitted only beside `projectId` and alone.
+     */
+    projectListFilters: z
+      .string()
+      .min(1)
+      .max(PROJECT_LIST_FILTERS_MAX_LENGTH)
+      .optional(),
     search: z.string().max(DOCUMENT_LIST_MAX_SEARCH_LENGTH).optional(),
     assigneeId: z.string().optional(),
+    createdById: z.uuid().optional(),
     status: z.array(z.enum({ ...DocumentStatus, ...IssueStatus })).optional(),
     recencyDays: z
       .number()
       .min(DOCUMENT_LIST_MIN_RECENCY_DAYS)
       .max(DOCUMENT_LIST_MAX_RECENCY_DAYS)
       .optional(),
-    // ISS-12600: the listing filters that otherwise forced a loaded-id cohort.
     assigneeIds: documentMetricScopeIdsSchema.optional(),
     includeUnassigned: z.boolean().optional(),
     tagIds: documentMetricScopeIdsSchema.optional(),
     favoritesOnly: z.boolean().optional(),
     customFieldFilters: customFieldFilterSetSchema.optional(),
+    listQuery: listQueryExpressionSchema.optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (scope) =>
+      scope.branchesOnly !== true || isSoleProjectScope(scope, "branchesOnly"),
+    {
+      message:
+        "branchesOnly prices a project's branches and admits no other filter",
+    }
+  )
+  .refine(
+    (scope) =>
+      scope.projectListFilters === undefined ||
+      isSoleProjectScope(scope, "projectListFilters"),
+    {
+      message:
+        "projectListFilters prices a filtered project and admits no other filter",
+    }
+  )
+  .refine(
+    (scope) =>
+      scope.allArtifactTypes !== true ||
+      isSoleProjectScope(scope, "allArtifactTypes"),
+    {
+      message:
+        "allArtifactTypes prices a whole project and admits no other filter",
+    }
+  );
 export type DocumentCostScope = z.infer<typeof documentCostScopeSchema>;
 
 export const documentCostsRequestSchema = documentCostWindowSchema
@@ -77,11 +136,6 @@ export const documentCostTrendlineSchema = z
   .array(z.number().finite().nonnegative().nullable())
   .length(DOCUMENT_METRIC_TREND_DAYS);
 
-/**
- * How much of a document population a cost aggregate covers (ISS-12598). A
- * document is measured only when every linked session's cost is measured;
- * `documentCount` is the population denominator.
- */
 export const documentCostCoverageSchema = z
   .object({
     documentCount: z.number().int().nonnegative(),
@@ -99,23 +153,10 @@ export type DocumentCostCoverage = z.infer<typeof documentCostCoverageSchema>;
 export const documentCostTrendlinesSchema = z.object({
   startDate: z.iso.datetime(),
   endDate: z.iso.datetime(),
-  /** Per day: full-population spend; null unless every document is measured. */
   totalEstimatedCost: documentCostTrendlineSchema,
-  /** Per day: full-population median; null unless every document is measured. */
   medianEstimatedCost: documentCostTrendlineSchema,
-  /**
-   * Per day: distinct-session spend of the documents measured that day. The
-   * array is always emitted by current servers; a day's value is non-null only
-   * when that day's coverage is partial and some document is measured. Read
-   * the covered documents from that day's `coverage`.
-   */
   measuredSubsetTotalEstimatedCost: documentCostTrendlineSchema.optional(),
-  /**
-   * Per day: median over the documents measured that day, non-null under the
-   * same condition; its denominator is that day's `measuredDocumentCount`.
-   */
   measuredSubsetMedianEstimatedCost: documentCostTrendlineSchema.optional(),
-  /** Per-day coverage, aligned with the series above. */
   coverage: z
     .array(documentCostCoverageSchema)
     .length(DOCUMENT_METRIC_TREND_DAYS)
@@ -124,9 +165,7 @@ export const documentCostTrendlinesSchema = z.object({
 
 export const documentCostSchema = z.object({
   artifactId: z.uuid(),
-  /** Daily attributed event spend; null is incomplete evidence. */
   trendline: documentCostTrendlineSchema.optional(),
-  /** Omitted when event coverage or complete pricing is unavailable. */
   totalEstimatedCost: z.number().finite().nonnegative().optional(),
 });
 export type DocumentCost = z.infer<typeof documentCostSchema>;
@@ -134,28 +173,20 @@ export type DocumentCost = z.infer<typeof documentCostSchema>;
 export const documentCostsResponseSchema = z.object({
   artifacts: z.array(documentCostSchema),
   trendlines: documentCostTrendlinesSchema.optional(),
-  /** Full-population spend; omitted unless every document is measured. */
   totalEstimatedCost: z.number().finite().nonnegative().optional(),
-  /** Full-population median; omitted unless every document is measured. */
   medianEstimatedCost: z.number().finite().nonnegative().optional(),
-  /**
-   * Distinct-session spend of the measured documents, set only when coverage
-   * is partial and some document is measured; `coverage` says which share of
-   * the population it covers.
-   */
   measuredSubsetTotalEstimatedCost: z
     .number()
     .finite()
     .nonnegative()
     .optional(),
-  /** Median over the same measured subset, set only when coverage is partial. */
   measuredSubsetMedianEstimatedCost: z
     .number()
     .finite()
     .nonnegative()
     .optional(),
-  /** Population coverage of the summary fields; set on scoped reads. */
   coverage: documentCostCoverageSchema.optional(),
+  attributionContractVersion: z.number().int().positive().optional(),
   sessionCosts: z
     .array(
       z.object({
@@ -167,3 +198,14 @@ export const documentCostsResponseSchema = z.object({
     .optional(),
 });
 export type DocumentCostsResponse = z.infer<typeof documentCostsResponseSchema>;
+
+/** A project-only scope mode stands beside `projectId` and nothing else. */
+function isSoleProjectScope(
+  scope: Record<string, unknown> & { projectId?: string },
+  mode: string
+): boolean {
+  return (
+    scope.projectId !== undefined &&
+    Object.keys(scope).every((key) => key === mode || key === "projectId")
+  );
+}

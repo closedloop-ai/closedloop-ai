@@ -20,10 +20,6 @@ import {
 import { batchFieldUpdateReceiptRecorder } from "../document-batch-field-receipts";
 import { batchUpdatePriorityValidator } from "../validators";
 
-/**
- * POST /documents/batch-update-priority
- * Set one priority on multiple documents atomically.
- */
 export const POST = withAnyAuth<
   string[],
   typeof BatchMutationRoute.DocumentsUpdatePriority
@@ -40,7 +36,10 @@ export const POST = withAnyAuth<
           return parseError;
         }
 
-        const plan = await resolveBatchSelection(body, user.organizationId);
+        const plan = await resolveBatchSelection(body, {
+          organizationId: user.organizationId,
+          viewerUserId: user.id,
+        });
         if (!plan.ok) {
           return batchSelectionErrorResponse(plan.error);
         }
@@ -51,13 +50,6 @@ export const POST = withAnyAuth<
           receipts,
           ArtifactFieldEditField.Priority
         );
-        // ISS-10993: the batch write and its activity receipt share ONE
-        // transaction. `withDb.tx` joins an ambient transaction, so the service's
-        // own `withDb.tx` runs on this one and a receipt that cannot be written
-        // rolls the priority change back with it. ISS-9579 puts the selection
-        // lock on that same transaction, ahead of the service call — this route
-        // refuses the WHOLE batch over a missing id, so a server-resolved id that
-        // vanished first would 400 a select-all over a row nobody named.
         const outcome = await withLockedBatchSelection(
           plan.value,
           user.organizationId,
@@ -92,10 +84,6 @@ export const POST = withAnyAuth<
         }
         const result = outcome.value;
         if (!result.ok) {
-          // ISS-9440: rendered by the same helper the status batch uses, so the
-          // 400 (a caller's unknown id) and the 409 (rows moved under the batch
-          // — retryable, never flattened into a 400) carry one `code`/`details`
-          // envelope across both routes.
           emitBatchFieldEditRefusalAnalytics({
             organizationId: user.organizationId,
             userId: user.id,

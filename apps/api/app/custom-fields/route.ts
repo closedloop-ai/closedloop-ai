@@ -17,9 +17,6 @@ import { customFieldsService, DuplicateNameError } from "./service";
 import { ReservedNameError } from "./utils";
 import { createCustomFieldValidator } from "./validators";
 
-/**
- * GET /custom-fields - List all custom field definitions for the organization
- */
 export const GET = withAnyAuth<CustomFieldWithOptions[], "/custom-fields">(
   async ({ user }) => {
     try {
@@ -31,11 +28,8 @@ export const GET = withAnyAuth<CustomFieldWithOptions[], "/custom-fields">(
   }
 );
 
-/**
- * POST /custom-fields - Create a new custom field definition (org admins only)
- */
-export const POST = withAnyAuth(
-  withOperationReceipts<CustomFieldWithOptions, "/custom-fields">(
+export const POST = withAnyAuth<CustomFieldWithOptions, "/custom-fields">(
+  withOperationReceipts(
     OperationKind.OrganizationWrite,
     async ({ user, clerkOrgId, clerkUserId }, request, _params, receipts) => {
       try {

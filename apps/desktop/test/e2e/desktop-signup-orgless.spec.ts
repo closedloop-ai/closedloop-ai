@@ -42,7 +42,6 @@ test("orgless callback resumes organization setup across reload and persists an 
     beforeLaunch: (directory) =>
       seedDesktopSettings(directory, {
         apiOrigin: cloud.origin,
-        relayOrigin: "http://127.0.0.1:9",
         webAppOrigin: "http://localhost:3000",
         cloudConnectionEnabled: true,
         activeConfigId: "orgless-e2e",
@@ -52,7 +51,6 @@ test("orgless callback resumes organization setup across reload and persists an 
             name: "Orgless E2E",
             apiOrigin: cloud.origin,
             webAppOrigin: "http://localhost:3000",
-            relayOrigin: "http://127.0.0.1:9",
           },
         ],
       }),

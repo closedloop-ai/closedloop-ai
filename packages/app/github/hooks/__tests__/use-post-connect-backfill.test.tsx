@@ -22,7 +22,6 @@ vi.mock("../../../shared/api/use-api-client", () => ({
 }));
 
 const POLL_INTERVAL_MS = 5000;
-/** ISS-7338's document-scoped claim, injected. Wins by default here. */
 const claimStart = () => true;
 const POLL_CEILING_MS = 6 * 60 * 1000;
 
@@ -62,9 +61,6 @@ describe("usePostConnectBackfill", () => {
     await waitFor(() => expect(mockApiClient.get).toHaveBeenCalled());
 
     expect(mockApiClient.post).toHaveBeenCalledTimes(1);
-    // ISS-7408: the route answers in claim latency now, so the caller must NOT
-    // carry the 5-minute `LONG_RUNNING_API_TIMEOUT_MS` the blocking version
-    // needed. A third argument here would mean that coupling came back.
     expect(mockApiClient.post).toHaveBeenCalledWith(
       "/integrations/github/backfill",
       { mode: "apply" }
@@ -72,9 +68,6 @@ describe("usePostConnectBackfill", () => {
   });
 
   it("refreshes branches while the run is still sweeping, then stops polling", async () => {
-    // Installed BEFORE the hook mounts: the poll interval is scheduled when the
-    // query is created, so timers faked afterwards would never own it.
-    // `shouldAdvanceTime` keeps `waitFor` working against the same clock.
     vi.useFakeTimers({ shouldAdvanceTime: true });
     mockApiClient.get.mockResolvedValue({
       summary: { status: GitHubBackfillStatus.Running },
@@ -87,9 +80,6 @@ describe("usePostConnectBackfill", () => {
     });
 
     await waitFor(() => expect(mockApiClient.get).toHaveBeenCalledTimes(1));
-    // Apply writes repos → branches → PRs → projections incrementally, so rows
-    // exist long before the run settles. A refresh that waited for the terminal
-    // status would leave the list asserting "nothing here" the whole time.
     await waitFor(() =>
       expect(invalidateSpy).toHaveBeenCalledWith({
         queryKey: branchesKeys.all,
@@ -101,8 +91,6 @@ describe("usePostConnectBackfill", () => {
     });
     expect(mockApiClient.get.mock.calls.length).toBeGreaterThan(1);
 
-    // A terminal status ends the poll; it must not keep hitting the endpoint
-    // for the rest of the session.
     mockApiClient.get.mockResolvedValue({
       summary: { status: GitHubBackfillStatus.Completed },
     });
@@ -132,13 +120,6 @@ describe("usePostConnectBackfill", () => {
     expect(mockApiClient.get).not.toHaveBeenCalled();
   });
 
-  // ISS-5013, moved here with the code it describes (ISS-7408). The page suites
-  // owned this while the POST lived in their effects; the POST is here now, and
-  // the guarantee is unchanged: Apply writes repos → branches → PRs →
-  // projections incrementally, so a start that FAILED can still have left rows
-  // behind. The hook invalidates branches eagerly BEFORE the POST, so only the
-  // SECOND invalidation proves the settle path fired — a bare
-  // `toHaveBeenCalledWith` cannot tell `.finally()` from `.then()`.
   it("invalidates branches on the settle path even when the start fails", async () => {
     mockApiClient.post.mockRejectedValue(new ApiError("boom", 500));
     const queryClient = createTestQueryClient();
@@ -158,10 +139,6 @@ describe("usePostConnectBackfill", () => {
   });
 
   it("follows the run already in flight when the start is refused as deferred", async () => {
-    // The route answers this code precisely when an Apply run IS running for
-    // the org, or within the cooldown after one — a remount on reload, or
-    // navigating to branch detail with `?github=connected` still on the URL.
-    // Reporting it as a failure told the user the refresh broke while it ran.
     mockApiClient.post.mockRejectedValue(
       new ApiError("already running", 429, {
         code: GitHubBackfillRetryErrorCode.Deferred,
@@ -179,9 +156,6 @@ describe("usePostConnectBackfill", () => {
   });
 
   it("reports a 429 that is not the deferred code and never polls", async () => {
-    // A platform throttle or an edge rate limiter also answers 429 and leaves
-    // NO run behind. Accepting it on the status alone would suppress the error
-    // and poll a run that does not exist (#5689 review).
     mockApiClient.post.mockRejectedValue(new ApiError("slow down", 429));
     const onError = vi.fn();
 
@@ -199,9 +173,6 @@ describe("usePostConnectBackfill", () => {
     mockApiClient.get.mockResolvedValueOnce({
       summary: { status: GitHubBackfillStatus.Running },
     });
-    // TanStack keeps the last SUCCESSFUL data through an error, so a
-    // status-only stop condition would keep hitting a broken endpoint every 5s
-    // to the ceiling — the infinite-retry case packages/app/AGENTS.md forbids.
     mockApiClient.get.mockRejectedValue(new ApiError("boom", 500));
 
     renderHook(() => usePostConnectBackfill({ claimStart, enabled: true }), {
@@ -222,10 +193,6 @@ describe("usePostConnectBackfill", () => {
   });
 
   it("follows a sibling mount's run instead of firing a second one", async () => {
-    // ISS-7338: the claim is document-scoped and test-and-set, so a remount or
-    // the list-to-detail hop loses it. Losing it must not mean losing sight of
-    // the run — the sweep is writing rows either way, and the poll dedupes to
-    // one request because every mount shares the same query key.
     const claimLost = () => false;
 
     renderHook(
@@ -239,8 +206,6 @@ describe("usePostConnectBackfill", () => {
 
   it("stops polling at the ceiling even while the server still says running", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    // A sweep killed mid-run never releases its 20-minute lease, so the status
-    // surface keeps answering `running` for work that already stopped.
     mockApiClient.get.mockResolvedValue({
       summary: { status: GitHubBackfillStatus.Running },
     });
@@ -260,8 +225,6 @@ describe("usePostConnectBackfill", () => {
     });
 
     expect(mockApiClient.get.mock.calls.length).toBe(ceilingCallCount);
-    // Bounded, not merely finite: the 20-minute lease would otherwise drive
-    // ~240 reads plus ~240 branch refetches.
     expect(ceilingCallCount).toBeLessThan(
       POLL_CEILING_MS / POLL_INTERVAL_MS + 5
     );

@@ -1,12 +1,3 @@
-/**
- * ISS-12272 — the installed tier's unverified arm, at the WIRING level: that
- * `reconcileRepo` asks for those rows at all, bounds the ask, folds the rows
- * into the one by-number read, and leaves the tier-2 path alone.
- *
- * WHICH rows the selector returns, and what the write leaves on them, is
- * pinned against real Postgres in
- * `__tests__/integration/iss12272-unverified-pr-placeholder-reconcile.integration.test.ts`.
- */
 import { GITHUB_PULL_REQUESTS_BY_NUMBER_MAX_ALIASES } from "@repo/api/src/github-pull-requests-by-number";
 import { GitHubCredentialKind } from "@repo/api/src/types/github";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -128,8 +119,6 @@ describe("reconcileRepo — ISS-12272 installed-tier unverified arm", () => {
     expect(dbState.unverifiedArgs).toMatchObject({
       take: RECONCILE_UNVERIFIED_PULL_REQUEST_BATCH,
     });
-    // The read drops numbers past the alias cap and the caller still stamps
-    // them, so the three arms together must fit inside it.
     expect(RECONCILE_UNVERIFIED_PULL_REQUEST_BATCH).toBeGreaterThan(0);
     expect(
       RECONCILE_SELF_HEAL_BATCH +
@@ -152,8 +141,6 @@ describe("reconcileRepo — ISS-12272 installed-tier unverified arm", () => {
   });
 
   it("does not point-read when the repo has no unverified row", async () => {
-    // The counterfactual for the case above: a healthy repo buys no provider
-    // round trip for this arm.
     await reconcileRepo(INPUT, { now: NOW });
 
     expect(dbState.unverifiedArgs).not.toBeNull();
@@ -183,9 +170,6 @@ describe("reconcileRepo — ISS-12272 installed-tier unverified arm", () => {
   });
 
   it("ANDs the shared predicate whole, so an OR it gains survives the debounce OR", async () => {
-    // tamsinb review: spread at the top level, the selector's own debounce
-    // `OR` overwrote any `OR` the shared predicate declared, widening the
-    // population past what the gate owner admits.
     const widened = {
       ...unverifiedOpenPullRequestWhere(),
       OR: [{ number: 41 }, { number: 43 }],

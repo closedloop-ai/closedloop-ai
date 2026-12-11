@@ -2,23 +2,6 @@ import { CommentComposer } from "@closedloop-ai/design-system/components/ui/comm
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-/**
- * ISS-7349. `CommentComposer` holds a user's typed draft, so every branch here
- * is about not LOSING it. Three rules, each of which fails by silently
- * discarding text a person wrote:
- *
- *  - once the user has typed, a changing `defaultValue` (a background refetch
- *    of the source comment body) must not clobber the in-progress edit;
- *  - `clearOnSubmit: false` keeps the draft for retry when the mutation is
- *    async and the composer stays mounted on failure — wiping it before the
- *    mutation resolves loses the text on every failed submit;
- *  - the submitted body is trimmed, and a whitespace-only draft is not a
- *    submission at all.
- *
- * A story renders the composer empty and enabled. None of the above is
- * reachable from there.
- */
-
 const typeInto = (text: string) =>
   fireEvent.change(screen.getByRole("textbox"), { target: { value: text } });
 
@@ -76,6 +59,20 @@ describe("CommentComposer rendering", () => {
 
     expect(screen.getByText("Markdown supported")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Attach" })).toBeInTheDocument();
+  });
+
+  it("wraps a footer with leading actions, keeping submit right-aligned", () => {
+    render(
+      <CommentComposer
+        leadingActions={<button type="button">Attach</button>}
+        onCancel={vi.fn()}
+        onSubmit={vi.fn()}
+      />
+    );
+
+    const submitGroup = submitButton().parentElement;
+    expect(submitGroup).toHaveClass("ml-auto");
+    expect(submitGroup?.parentElement).toHaveClass("flex-wrap");
   });
 
   it("omits helper text and leading actions when absent", () => {
@@ -202,8 +199,6 @@ describe("CommentComposer uncontrolled draft handling", () => {
   });
 
   it("keeps the draft for retry when the caller opts out of clearing", () => {
-    // The async-mutation case: wiping before the mutation resolves loses the
-    // text on every failed submit.
     render(<CommentComposer clearOnSubmit={false} onSubmit={vi.fn()} />);
 
     typeInto("Might fail");
@@ -223,8 +218,6 @@ describe("CommentComposer uncontrolled draft handling", () => {
   });
 
   it("does NOT clobber an in-progress edit when defaultValue changes", () => {
-    // A background refetch of the source comment body must not overwrite what
-    // the person is typing.
     const { rerender } = render(
       <CommentComposer defaultValue="First" onSubmit={vi.fn()} />
     );
@@ -236,7 +229,6 @@ describe("CommentComposer uncontrolled draft handling", () => {
   });
 
   it("accepts a later re-seed once the draft has been cleared by a submit", () => {
-    // Submitting resets the dirty flag, so the composer is seedable again.
     const { rerender } = render(
       <CommentComposer defaultValue="First" onSubmit={vi.fn()} />
     );
@@ -297,7 +289,6 @@ describe("CommentComposer controlled mode", () => {
   });
 
   it("does not change the rendered value itself", () => {
-    // The parent owns the draft; the composer only reports the intent.
     const onValueChange = vi.fn();
     render(
       <CommentComposer

@@ -1,19 +1,3 @@
-/**
- * `components/__tests__/agents-nav-badge.test.tsx` owns the plural name, the `9+`
- * cap, and the visit stamp as the badge renders them — not restated here.
- *
- * It also owns the filter shape for a WELL-FORMED marker. This file owns the filter
- * shape for a MALFORMED one (ISS-8533), because that is a property of this hook's own
- * coercion rather than of the badge: the marker is what bounds the query, so a marker
- * that cannot bound it must read as absent instead of widening the population.
- *
- * The first two blocks drive the hook through `AgentsNavBadge`, its legacy consumer,
- * so what is pinned there is the rendered outcome. The last block reads the hook's own
- * return, because the v2 sidebar consumes the count directly: there an in-flight read
- * must be `pending` and a failed one `unavailable`, never the zero the hook used to
- * report for both.
- */
-
 import {
   type AgentSessionListResponse,
   AgentSessionViewerScope,
@@ -41,8 +25,6 @@ describe("useAgentsNavActivity — a failed read is not a count", () => {
   });
 
   it("announces a single finished session in the singular", async () => {
-    // Control for the rejection case below, and `count === 1` is the one label
-    // branch neither suite covered — a badge reading "1 ... sessions".
     const source = createRespondingSource(1);
 
     render(<AgentsNavBadge isActive={false} />, {
@@ -60,9 +42,6 @@ describe("useAgentsNavActivity — a failed read is not a count", () => {
       wrapper: createDataSourceWrapper(source),
     });
 
-    // A FAILED fetch, not a disabled query. The paired success case above is
-    // what makes the absences below meaningful: a harness rendering nothing at
-    // all would satisfy them on its own.
     await waitFor(() => expect(source.list).toHaveBeenCalled());
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
     expect(screen.queryByText(FINISHED_SESSIONS_TEXT)).not.toBeInTheDocument();
@@ -78,9 +57,6 @@ describe("useAgentsNavActivity — a failed read is not a count", () => {
       wrapper: createDataSourceWrapper(source),
     });
 
-    // The stamp proves the component mounted and its effect ran. On desktop
-    // this query's filters disable both SQL fast paths, so an un-skipped poll
-    // is the FEA-2038 full-corpus hydration every five minutes.
     await waitFor(() => {
       expect(localStorage.getItem(LAST_VISITED_KEY)).not.toBe(
         JSON.stringify(LAST_VISITED_AT)
@@ -90,20 +66,6 @@ describe("useAgentsNavActivity — a failed read is not a count", () => {
   });
 });
 
-/**
- * ISS-8533: a marker that cannot bound the query must behave like an ABSENT one.
- *
- * `markVisited` always writes `toISOString()`, so a non-usable marker needs version
- * skew, a foreign writer, or a hand-edited key. The failure is silent and the two
- * surfaces disagree: `Boolean(<number>)` is truthy so the `enabled` gate opens, then
- * desktop drops the non-string bound and answers COUNT(*) over its entire inactive
- * corpus behind the word "recently", while web interpolates it and 400s.
- *
- * Seeds are the EXACT bytes localStorage holds. `1756598400000` is the number; the
- * quoted `"banana"` is a JSON string that reaches the coercion; the unquoted `banana`
- * is a parse ERROR that never gets there, and is kept as the control that tells the
- * two apart.
- */
 describe("useAgentsNavActivity — an unusable marker is an absent marker", () => {
   beforeEach(() => {
     localStorage.clear();
@@ -115,8 +77,6 @@ describe("useAgentsNavActivity — an unusable marker is an absent marker", () =
   });
 
   it("CONTROL: a valid ISO marker fetches and shows the badge", async () => {
-    // The positive control every absence assertion below leans on. Without it a
-    // harness that rendered nothing at all would satisfy them.
     localStorage.setItem(LAST_VISITED_KEY, JSON.stringify(LAST_VISITED_AT));
     const source = createRespondingSource(2);
 
@@ -138,16 +98,11 @@ describe("useAgentsNavActivity — an unusable marker is an absent marker", () =
       wrapper: createDataSourceWrapper(source),
     });
 
-    // Today the gate opens and `completedAfter` goes out as a NUMBER — dropped by
-    // the desktop source, so the badge would render 7 as "recently finished".
     await waitFor(() => expect(source.list).not.toHaveBeenCalled());
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
 
   it("RED: a STRING that parses to no instant never reaches the query", async () => {
-    // A `typeof === "string"` check alone passes the case above and fails this one,
-    // which is exactly why both exist: `Date.parse("banana")` is NaN, so this marker
-    // cannot bound anything either.
     localStorage.setItem(LAST_VISITED_KEY, JSON.stringify("banana"));
     const source = createRespondingSource(7);
 
@@ -160,10 +115,6 @@ describe("useAgentsNavActivity — an unusable marker is an absent marker", () =
   });
 
   it("RED: a DATE-ONLY string never reaches the query", async () => {
-    // `Date.parse("2026-01-01")` is finite, so a parses-to-an-instant check alone
-    // passes this and ships an arbitrary UTC-midnight bound to both surfaces — old
-    // sessions counted as recent rather than the marker being dropped. This key is
-    // only ever written as a full `toISOString()`, so nothing valid is lost.
     localStorage.setItem(LAST_VISITED_KEY, JSON.stringify("2026-01-01"));
     const source = createRespondingSource(7);
 
@@ -176,8 +127,6 @@ describe("useAgentsNavActivity — an unusable marker is an absent marker", () =
   });
 
   it("PIN(cf): unparseable BYTES were already absent, via a different path", async () => {
-    // Distinguishes the two "banana"s. This one throws in `JSON.parse` and takes the
-    // pre-existing catch, so it never reaches the coercion at all.
     localStorage.setItem(LAST_VISITED_KEY, "banana");
     const source = createRespondingSource(7);
 
@@ -251,9 +200,6 @@ describe("useAgentsNavActivity — the count says which read it came from", () =
     await waitFor(() => expect(source.list).not.toHaveBeenCalled());
     expect(result.current.count).toBeUndefined();
 
-    // Same marker, same source, same route: offering the row is the only thing
-    // that changed, so the absence above is about `offered` rather than about a
-    // harness that could never have fetched at all.
     rerender({ offered: true });
     await waitFor(() => expect(source.list).toHaveBeenCalled());
   });
@@ -288,8 +234,6 @@ describe("useAgentsNavActivity — the count says which read it came from", () =
 
   it("stamps the visit once when Agents becomes the open route", async () => {
     const source = createRespondingSource(3);
-    // Every write to the marker announces itself as a `storage` event, so the
-    // events are the stamps.
     const stamps: string[] = [];
     const recordStamp = (event: Event) => {
       if (event instanceof StorageEvent && event.key === LAST_VISITED_KEY) {
@@ -333,7 +277,6 @@ function createRespondingSource(total: number): AgentSessionsDataSource {
 function createRejectingSource(): AgentSessionsDataSource {
   return {
     ...baseSource(),
-    // The shape a 401/403 takes by the time it reaches the query.
     list: vi.fn().mockRejectedValue(new Error("401 Unauthorized")),
   };
 }
@@ -348,6 +291,8 @@ function createPendingSource(): AgentSessionsDataSource {
 function baseSource(): AgentSessionsDataSource {
   return {
     scope: "source",
+    listPage: () => Promise.reject(new Error("listPage unused")),
+    listGroups: () => Promise.reject(new Error("listGroups unused")),
     list: vi.fn().mockRejectedValue(new Error("list unused")),
     detail: vi.fn().mockRejectedValue(new Error("detail unused")),
     usage: vi.fn().mockRejectedValue(new Error("usage unused")),
@@ -366,8 +311,6 @@ function createDataSourceWrapper(source: AgentSessionsDataSource) {
   );
 }
 
-// `AppCoreStoryProviders` mounts the static auth adapter, whose orgId is
-// `org_test`; the hook scopes its marker key per org off that injected port.
 const ORG_ID = "org_test";
 const LAST_VISITED_KEY = agentsLastVisitedKey(ORG_ID);
 const LAST_VISITED_AT = "2026-07-01T00:00:00.000Z";

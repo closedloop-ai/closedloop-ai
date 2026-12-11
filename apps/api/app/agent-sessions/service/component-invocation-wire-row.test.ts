@@ -34,15 +34,6 @@ import {
 const externalSessionId = "session-1";
 const INVALID_PERSISTED_MEASUREMENT = /Invalid persisted usage measurement/;
 
-/**
- * FEA-3981 (ISS-4976). Ingest re-derives `externalGenerationId` from the rows it
- * just persisted and rejects the whole generation when it does not match the id
- * the producer sent. So the wire -> row -> wire round trip has to be exact, not
- * merely lossless in the fields a reader happens to look at: a telemetry column
- * dropped from the select, widened differently, or written back as `null`
- * instead of an omitted key produces a different canonical JSON and turns every
- * generation carrying it into a permanent `generation_conflict`.
- */
 describe("component invocation wire <-> row round trip", () => {
   it("round-trips per-invocation telemetry byte-identically", () => {
     const item = itemWithTelemetry();
@@ -101,9 +92,6 @@ describe("component invocation wire <-> row round trip", () => {
   });
 
   it("re-emits NEITHER half of a corrupt stored pair", () => {
-    // A row seeded outside the boundary (a half-set pair, or an inverted one)
-    // must not re-serialize as half a pair: the item schema would reject the
-    // whole part and the generation would never drain.
     for (const stored of [
       { findingsEmitted: 10n, findingsInvalidated: null },
       { findingsEmitted: null, findingsInvalidated: 3n },
@@ -126,7 +114,6 @@ describe("component invocation wire <-> row round trip", () => {
     );
 
     const created = mapInvocationCreate("generation-1", "part-1", item);
-    // An absent optional field persists as NULL, never as a serialized null.
     expect(created.model).toBeNull();
     expect(created.inputTokens).toBeNull();
     expect(created.estimatedCost).toBeNull();
@@ -143,9 +130,6 @@ describe("component invocation wire <-> row round trip", () => {
   });
 
   it("keeps the generation identity of an old payload unchanged", () => {
-    // The identity is a hash of the item set, so a build that adds telemetry
-    // re-identifies the generation and restages it. A build that adds NOTHING
-    // must hash exactly as it did before the fields existed.
     expect(preimage(baseItem())).toBe(
       agentComponentInvocationGenerationHashPreimage({
         externalSessionId,
@@ -177,11 +161,6 @@ describe("component invocation wire <-> row round trip", () => {
   });
 });
 
-/**
- * ISS-8736: the three fields that land on btree index keys are projected at
- * the write (ISS-8069); every other field, and every in-budget value, is stored
- * verbatim so the round trip above stays exact for real producers.
- */
 describe("component invocation index-key projection", () => {
   const OVER_BUDGET = "k".repeat(INDEX_KEY_MAX_BYTES + 1);
 
@@ -236,8 +215,6 @@ describe("component invocation index-key projection", () => {
     expect(storedExternalInvocationIds("invocation-1")).toEqual([
       "invocation-1",
     ]);
-    // A row written before ISS-8736 holds the raw form; one written after
-    // holds the projection. Both must be found or a duplicate slips in.
     expect(storedExternalInvocationIds(OVER_BUDGET)).toEqual([
       mapInvocationCreate("generation-1", "part-1", {
         ...baseItem(),
@@ -271,7 +248,6 @@ describe("ISS-4965: definition content is redacted at the staging write", () => 
 });
 
 describe("ISS-4965: generationHashVerdict", () => {
-  // A current Desktop redacts before hashing, so storage reproduces its id.
   it("verifies a current Desktop's multi-part generation from storage", () => {
     const items = twoDefinitionItems(REDACTED_BODY);
 
@@ -347,9 +323,6 @@ describe("component invocation telemetry boundary schema", () => {
   });
 
   it("rejects an unknown field rather than silently dropping it", () => {
-    // The strict boundary is why the keys-covered guard in the schema module
-    // exists: a field added to the sync item and not to the schema would reject
-    // the ENTIRE part here, taking the whole generation down with it.
     const parsed = agentComponentInvocationSyncItemSchema.safeParse({
       ...baseItem(),
       someFutureTelemetryField: 1,
@@ -359,8 +332,6 @@ describe("component invocation telemetry boundary schema", () => {
   });
 
   it("still accepts telemetry on a non-versionable tool occurrence", () => {
-    // Footprint tokens are computed for every kind, so the provenance-evidence
-    // guard must not treat telemetry as version attribution.
     const parsed = agentComponentInvocationSyncItemSchema.safeParse({
       ...baseItem(),
       footprintTokens: 512,
@@ -371,9 +342,6 @@ describe("component invocation telemetry boundary schema", () => {
   });
 
   it("round-trips the measurement label through the generation hash", () => {
-    // ISS-7795. The label rides the same preimage as the numbers it describes,
-    // so a row that came back with a different method than the producer sent
-    // must fail reconciliation rather than quietly relabel the telemetry.
     const estimated: AgentComponentInvocationSyncItem = {
       ...itemWithTelemetry(),
       usageMeasurement: AgentComponentInvocationUsageMeasurement.Estimated,
@@ -387,10 +355,6 @@ describe("component invocation telemetry boundary schema", () => {
   });
 
   it("refuses to reconstruct an item from an unreadable persisted label", () => {
-    // A persisted row is a trust boundary the ingest schema never re-checks. A
-    // label this build cannot interpret must stop the reconciliation, not be
-    // dropped — silently omitting it would reconstruct an item the producer
-    // never sent and reject the generation with a misleading conflict.
     const row = {
       ...persistedRow(itemWithTelemetry()),
       usageMeasurement: "guessed",
@@ -406,13 +370,6 @@ describe("component invocation telemetry boundary schema", () => {
     expect(preimage(roundTripped)).toBe(preimage(baseItem()));
   });
 
-  /**
-   * ISS-10730. A field `mapInvocationCreate` writes but `toSyncItem` does not
-   * read back makes EVERY generation carrying it fail the post-ingest
-   * generation-hash reconciliation as a `generation_conflict`, permanently —
-   * the failure this file's header names. TWO items with DIFFERENT deltas, so
-   * the assertion cannot be satisfied by one shared number.
-   */
   it("round-trips a per-invocation line delta through persistence", () => {
     const first: AgentComponentInvocationSyncItem = {
       ...baseItem(),
@@ -466,11 +423,6 @@ function baseItem(): AgentComponentInvocationSyncItem {
   };
 }
 
-/**
- * ISS-4976 (@whitlockk review): the model, the four token counts, and the cost are
- * per-SUBAGENT-TURN usage in both Prisma schemas, so only a subagent invocation
- * may carry them. `footprintTokens` is the kind-agnostic footprint metric.
- */
 function itemWithTelemetry(): AgentComponentInvocationSyncItem {
   return {
     ...baseItem(),
@@ -486,10 +438,6 @@ function itemWithTelemetry(): AgentComponentInvocationSyncItem {
   };
 }
 
-/**
- * The row shape ingest reads back: token counts widen to `BigInt`, the cost
- * lands in a `numeric(14, 6)` Decimal, and absent optionals are NULL.
- */
 function persistedRow(
   item: AgentComponentInvocationSyncItem
 ): StagedInvocationRow {
@@ -544,7 +492,6 @@ function persistedRow(
   };
 }
 
-/** ISS-10725: an item carrying the stored findings pair. */
 function itemWithFindings(): AgentComponentInvocationSyncItem {
   return {
     ...baseItem(),
@@ -553,7 +500,6 @@ function itemWithFindings(): AgentComponentInvocationSyncItem {
   };
 }
 
-/** ISS-4965: a definition-bearing item fingerprinted the way Desktop does it. */
 function definitionItem(content: string): AgentComponentInvocationSyncItem {
   return {
     ...baseItem(),
@@ -569,10 +515,8 @@ function definitionItem(content: string): AgentComponentInvocationSyncItem {
   };
 }
 
-/** ISS-4965: the staged text of `TOKEN=<synthetic GitHub token>`. */
 const REDACTED_BODY = "TOKEN=[REDACTED:ghp]";
 
-/** ISS-4965: two definition items of one generation, in canonical order. */
 function twoDefinitionItems(
   content: string
 ): AgentComponentInvocationSyncItem[] {
@@ -590,10 +534,6 @@ function twoDefinitionItems(
   ];
 }
 
-/**
- * ISS-4965: stage `wireItems` the way ingest does, then judge the generation
- * against the id their producer hashed them under (or `sentId`).
- */
 function verdictFor(
   wireItems: AgentComponentInvocationSyncItem[],
   expectedPartCount: number,

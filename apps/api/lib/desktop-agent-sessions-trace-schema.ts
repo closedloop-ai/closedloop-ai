@@ -9,37 +9,6 @@ import {
   truncatedMarkerLabelSchema,
 } from "./desktop-agent-sessions-schema-primitives";
 
-/**
- * ISS-7229 (#6406): the desktop payload's TRACE shapes, split out of
- * `desktop-agent-sessions-schema.ts` when that file crossed the 1,000-line
- * ceiling.
- *
- * A real seam rather than a slice at a line count: every schema here describes
- * the session TIMELINE — spans, markers, throttles, phases and the provenance
- * of each — and they are consumed together by `session-trace-source-reads.ts`
- * and `projections.ts`. Nothing else in the payload schema depends on them, so
- * they move as a unit and the parse module keeps only the session envelope.
- */
-
-/**
- * ISS-5850: `startMs`/`endMs` are the absolute extent the producer's activity
- * bins tile — see `SessionSpan`, which carries the full rationale.
- *
- * OPTIONAL, and the `.optional()` is load-bearing in a way `.nullish()` would
- * not be: this schema is a plain `z.object`, so an UNDECLARED key is STRIPPED
- * rather than rejected (the route-wide non-strict posture at the top of this
- * file is deliberate — a strict boundary would drop a 200-session batch over
- * one unknown key). Stripping is the quieter failure: a producer that starts
- * emitting a field this schema was never taught loses it silently at ingest,
- * with nothing red anywhere. `desktop-agent-sessions-session-span-extent-schema.test.ts`
- * holds the compile-time keys-covered guard that makes the NEXT field added to
- * `SessionSpan` fail `tsc` instead.
- *
- * Not `.nonnegative().int()`: these are epoch instants, and the consumer
- * validates ordering itself (`resolveTimelineSourceExtent`) because a
- * half-stated or inverted extent must degrade to "unknown" rather than reject
- * the surrounding session.
- */
 export const sessionSpanSchema = z.object({
   first: z.string().trim().min(1),
   last: z.string().trim().min(1),

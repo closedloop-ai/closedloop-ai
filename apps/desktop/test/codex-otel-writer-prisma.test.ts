@@ -1,13 +1,3 @@
-/**
- * @file codex-otel-writer-prisma.test.ts
- * @description Electron-free coverage for the Codex OTel writer on the single
- * `DesktopPrisma` client. Builds the writer over the shared {@link openTestPrisma}
- * harness and calls `persistCodexOtelBatch` directly (mirroring the sqlite.ts
- * wrapper: parse, then persist) so the writer mechanics — the typed
- * `codexTraceSpan.upsert`, the raw session/token_usage upserts, and the single
- * atomic `$transaction` — run locally instead of only behind the electron-tainted
- * integration harness in codex-otel-writer.test.ts.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { effectiveDataRevision } from "../src/main/collectors/engine/effective-data-revision.js";
@@ -24,7 +14,6 @@ const NOW = "2026-06-18T12:00:00.000Z";
 type Store = OpenTestPrisma["db"];
 type Prisma = OpenTestPrisma["prisma"];
 
-/** Mirror sqlite.ts's `codexOtel.persistBatch`: validate, then persist. */
 async function persistBatch(prisma: Prisma, rawBatch: unknown): Promise<void> {
   await persistCodexOtelBatch({
     prisma,
@@ -76,9 +65,6 @@ test("Codex OTel batch persists span (typed), session + token usage (raw), idemp
 test("Codex OTel batch is atomic: a failing op rolls back the session and span writes", async () => {
   const { db: store, prisma, close } = await openTestPrisma();
   try {
-    // Drop token_usage so the final op in the transaction throws; the whole
-    // $transaction([...]) must roll back the session + span writes queued ahead
-    // of it.
     await store.query("DROP TABLE token_usage");
 
     await assert.rejects(() => persistBatch(prisma, makeBatch()));
@@ -93,9 +79,6 @@ test("Codex OTel batch is atomic: a failing op rolls back the session and span w
 test("Codex OTel session upsert preserves an existing harness/start/billing on re-ingest", async () => {
   const { db: store, prisma, close } = await openTestPrisma();
   try {
-    // A session already imported from a Claude transcript: the codex OTel batch
-    // must not clobber the authoritative harness/start/billing/updated_at via
-    // its conditional ON CONFLICT merge.
     await store.query(
       `INSERT INTO sessions (id, status, started_at, updated_at, harness, billing_mode, metadata, data_revision)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
@@ -117,9 +100,7 @@ test("Codex OTel session upsert preserves an existing harness/start/billing on r
     assert.equal(session?.harness, "claude");
     assert.equal(session?.billing_mode, "metered_api");
     assert.equal(session?.started_at, "2026-01-01T00:00:00.000Z");
-    // updated_at only advances forward; the seeded future timestamp wins.
     assert.equal(session?.updated_at, "2099-01-01T00:00:00.000Z");
-    // The span still persists under the pre-existing session row (FK satisfied).
     assert.equal(await countSpans(store, "otel-session"), 1);
   } finally {
     await close();
@@ -137,7 +118,6 @@ test("Codex OTel token usage upsert heals created_at downward via the MIN merge"
       ["otel-session", "gpt-5-codex"]
     );
     assert.equal(rows.rows.length, 1);
-    // MIN(token_usage.created_at, EXCLUDED.created_at): the earlier instant wins.
     assert.equal(rows.rows[0].created_at, "2026-06-18T12:00:01.000Z");
   } finally {
     await close();

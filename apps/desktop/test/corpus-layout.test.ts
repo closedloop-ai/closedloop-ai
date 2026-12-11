@@ -11,34 +11,21 @@ import {
 } from "../src/main/collectors/golden/corpus-layout.js";
 import { createTempDirManager } from "./helpers/temp-dir.js";
 
-// --- Helpers ---
-
-/**
- * Builds a synthetic corpus with two real dossier dirs plus all the entry
- * types that listDossierDirs must skip: _templates, collection-kit, a
- * dot-dir, and a plain file.
- */
 function makeCorpus(): { corpusDir: string } {
   const corpusDir = makeTempDir();
 
-  // Non-dossier directories (NON_DOSSIER_DIRS set in implementation)
   fs.mkdirSync(path.join(corpusDir, "_templates"));
   fs.mkdirSync(path.join(corpusDir, "collection-kit"));
 
-  // Dot-directory — must be skipped regardless of name
   fs.mkdirSync(path.join(corpusDir, ".hidden-dir"));
 
-  // Plain file — not a directory, must be skipped
   fs.writeFileSync(path.join(corpusDir, "readme.txt"), "");
 
-  // Real dossier directories — sorted alphabetically: alpha < beta
   fs.mkdirSync(path.join(corpusDir, "session-alpha-001"));
   fs.mkdirSync(path.join(corpusDir, "session-beta-002"));
 
   return { corpusDir };
 }
-
-// --- listDossierDirs ---
 
 test("listDossierDirs skips _templates, collection-kit, dot-dirs, and plain files; returns sorted dossier dirs", () => {
   const { corpusDir } = makeCorpus();
@@ -94,8 +81,6 @@ test("listDossierDirs returns empty array when corpus contains only non-dossier 
   assert.deepEqual(listDossierDirs(corpusDir), []);
 });
 
-// --- listDossierRawDirs ---
-
 test("listDossierRawDirs appends /raw and carries sessionId and dir from each dossier", () => {
   const { corpusDir } = makeCorpus();
   const result = listDossierRawDirs(corpusDir);
@@ -116,8 +101,6 @@ test("listDossierRawDirs appends /raw and carries sessionId and dir from each do
   );
 });
 
-// --- classifyRawFiles ---
-
 test("classifyRawFiles: single .db file → opencode with dbFile", () => {
   const sid = "session-ocd-001";
   const result = classifyRawFiles([`${sid}.db`], sid);
@@ -125,11 +108,9 @@ test("classifyRawFiles: single .db file → opencode with dbFile", () => {
 });
 
 test("classifyRawFiles: rollout files with one rollout containing the sessionId → codex", () => {
-  // Parent rollout name includes the full session ID; child names do not.
   const sid = "01JX9ABCDEF";
   const parent = `rollout-${sid}-v1.jsonl`;
   const child = "rollout-01JX9CHILD-v1.jsonl";
-  // Supply in reverse sorted order to verify the function sorts internally.
   const result = classifyRawFiles([child, parent], sid);
   assert.equal(result.kind, "codex");
   if (result.kind === "codex") {
@@ -169,11 +150,8 @@ test("classifyRawFiles: empty file list → throws", () => {
 test("classifyRawFiles: .db file present alongside rollout files → opencode wins (.db checked first)", () => {
   const sid = "session-mixed";
   const result = classifyRawFiles([`rollout-${sid}-v1.jsonl`, "store.db"], sid);
-  // The .db branch triggers before the rollout branch in classifyRawFiles.
   assert.deepEqual(result, { kind: "opencode", dbFile: "store.db" });
 });
-
-// --- assertExhaustiveClassification (ISS-7504) ---
 
 const UNRECOGNISED_CURSOR_RE =
   /unrecognised raw-file classification kind: cursor/;
@@ -181,11 +159,6 @@ const UNRECOGNISED_COPILOT_RE =
   /unrecognised raw-file classification kind: copilot/;
 
 test("assertExhaustiveClassification throws for an unrecognised classification kind", () => {
-  // Synthetic unknown classification via cast — exercises the runtime throw that
-  // both parseDossierRaw (golden-corpus.ts) and listStagedClaudeMains /
-  // listStagedCodexRollouts (rehearsal-build-store.ts) rely on. TypeScript's
-  // `never` annotation ensures both call sites are wired at compile time; this
-  // test proves the runtime half rejects rather than silently proceeding.
   assert.throws(
     () => assertExhaustiveClassification({ kind: "cursor" } as never),
     { message: UNRECOGNISED_CURSOR_RE }
@@ -193,7 +166,6 @@ test("assertExhaustiveClassification throws for an unrecognised classification k
 });
 
 test("assertExhaustiveClassification includes the kind value in the error message", () => {
-  // A second synthetic kind verifies the message is dynamic, not a fixed string.
   assert.throws(
     () => assertExhaustiveClassification({ kind: "copilot" } as never),
     { message: UNRECOGNISED_COPILOT_RE }

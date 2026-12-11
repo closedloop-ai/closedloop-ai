@@ -1,18 +1,3 @@
-/**
- * @file token-event-cost-locator.test.ts
- * @description ISS-8060: `updateTokenEventCost` runs once per token event, so
- * how its WHERE plans is the whole cost of the `token_events` import group. The
- * single `OR` locator it used to carry was unplannable without stats — the
- * desktop store is never `ANALYZE`d — so SQLite fell back to
- * `idx_token_events_session` and rescanned the session per event, making the
- * group quadratic in one session's event count.
- *
- * The statement EXPLAINed here is CAPTURED FROM `updateTokenEventCost` itself, not
- * read off the constant it happens to hold: EXPLAINing the constant would stay
- * green if the function stopped issuing it, which is precisely the re-merge this
- * guard exists to catch. The other two tests pin what the split must not change:
- * which row each arm reaches.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -40,11 +25,6 @@ const TRANSPORT_ID = "tx-a";
 const SIBLING_TRANSPORT_ID = "tx-b";
 const STORED_SUMMARY = "stored-producer-summary";
 
-/**
- * The rescan the split exists to remove: the session-only index with no second
- * column. The trailing ` (` is load-bearing — without it this also matches the
- * two longer index names that ARE the fix.
- */
 const SESSION_ONLY_RESCAN = "idx_token_events_session (";
 
 const TRANSPORT_INDEX_RE = /idx_token_events_session_transport/;
@@ -81,10 +61,6 @@ async function explain(
   return rows.map((row) => row.detail).join(" | ");
 }
 
-/**
- * Run `updateTokenEventCost` against a tx that records instead of executing, so
- * the SQL under test is the one the production function chose for this event.
- */
 async function captureIssuedStatement(
   event: Parameters<typeof updateTokenEventCost>[2]
 ): Promise<{ sql: string; params: unknown[] }> {
@@ -150,10 +126,6 @@ test("ISS-8060: the transport locator prices only its own session's matching tra
   const dir = await mkdtemp(path.join(os.tmpdir(), "token-cost-transport-"));
   const db = await openTestDb(dir);
   try {
-    // A sibling transport id and a same-transport row in another session. The
-    // split gave this arm its own bind positions ($9 summary, $10 session, $11
-    // transport) and `$executeRawUnsafe` is untyped, so a transposed parameter
-    // would silently match nothing or the wrong row.
     await db.prisma.write((client) =>
       client.$executeRawUnsafe(
         `INSERT INTO token_events (session_id, transport_id, model, created_at, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cache_write_5m_tokens, cache_write_1h_tokens, cost_summary)
@@ -194,8 +166,6 @@ test("ISS-8060: the transport locator prices only its own session's matching tra
     assert.equal(targetRow?.cost_usd_estimated, 0.5);
     assert.equal(siblingRow?.cost_usd_estimated, null);
     assert.equal(otherSessionRow?.cost_usd_estimated, null);
-    // This arm DOES write the summary — the untouched siblings keep the stored
-    // one, so "changed" here cannot be satisfied by the row simply not matching.
     assert.notEqual(targetRow?.cost_summary, STORED_SUMMARY);
     assert.equal(typeof targetRow?.cost_summary, "string");
     assert.equal(siblingRow?.cost_summary, STORED_SUMMARY);
@@ -210,10 +180,6 @@ test("ISS-8060: the legacy locator prices only its own session's transportless r
   const dir = await mkdtemp(path.join(os.tmpdir(), "token-cost-locator-"));
   const db = await openTestDb(dir);
   try {
-    // Three rows identical in every legacy locator column. Only the middle one
-    // is transportless AND in the target session, so any widening of the split
-    // — a dropped `transport_id IS NULL`, a dropped session scope — reaches a
-    // row it must not.
     await db.prisma.write((client) =>
       client.$executeRawUnsafe(
         `INSERT INTO token_events (session_id, transport_id, model, created_at, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cache_write_5m_tokens, cache_write_1h_tokens, cost_summary)
@@ -247,8 +213,6 @@ test("ISS-8060: the legacy locator prices only its own session's transportless r
     assert.equal(legacyRow?.cost_usd_estimated, 0.5);
     assert.equal(transportRow?.cost_usd_estimated, null);
     assert.equal(otherSessionRow?.cost_usd_estimated, null);
-    // The CASE the split replaced never wrote a legacy row's summary, and a
-    // legacy record carries none to write.
     assert.equal(legacyRow?.cost_summary, STORED_SUMMARY);
   } finally {
     await db.close();

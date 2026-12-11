@@ -1,18 +1,3 @@
-/**
- * ISS-8375 coverage for the Web `DownloadDesktop` skip input.
- *
- * The fake below models Prisma's own `findFirst` semantics rather than the
- * caller's arguments: it evaluates whatever the production `where` actually
- * contained, and **an absent key constrains nothing**. That is what makes the
- * cross-tenant case decidable here — drop `organizationId` from the production
- * `where` and the foreign row starts matching, so the test goes red. A fake
- * that filtered on the `organizationId` parameter instead would stay green and
- * reintroduce the false negative one layer down.
- *
- * It also THROWS on a `where` key it does not model, so a predicate added to
- * production (an `origin` exclusion, a `pendingChunkRevision` filter) cannot
- * quietly pass through unevaluated and leave the "not excluded" cases green.
- */
 import { KnownFlag } from "@repo/api/src/types/onboarding-phase";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -46,7 +31,6 @@ import { organizationHasSyncedSessionData } from "./organization-synced-session-
 const ORG_A = "11111111-1111-4111-8111-111111111111";
 const ORG_B = "11111111-1111-4111-8111-111111111112";
 
-/** The SessionDetail columns a plausible exclusion would filter on. */
 type FakeSessionFacts = {
   origin: SessionOrigin;
   pendingChunkRevision: number | null;
@@ -59,13 +43,11 @@ type FakeArtifactRow = {
   organizationId: string;
   type: ArtifactType;
   status: string;
-  /** Null for a non-SESSION artifact, which carries no SessionDetail. */
   session: FakeSessionFacts | null;
 };
 
 type FakeSessionWhere = Partial<FakeSessionFacts>;
 
-/** Both Prisma spellings of a to-one relation filter: `{ is: {…} }` and `{…}`. */
 type FakeSessionRelationWhere = FakeSessionWhere & { is?: FakeSessionWhere };
 
 type FakeArtifactWhere = {
@@ -159,7 +141,6 @@ function matchesArtifact(
     return false;
   }
   for (const [key, expected] of Object.entries(scalarWhere)) {
-    // Prisma: a key that is absent (or undefined) constrains nothing.
     if (expected === undefined) {
       continue;
     }
@@ -255,14 +236,27 @@ describe("organizationHasSyncedSessionData", () => {
     );
   });
 
+  it("never counts branch data: an organization with only BRANCH artifacts is not synced (ISS-14954)", async () => {
+    rows = ["branch-a", "branch-b"].map((id) => ({
+      id,
+      organizationId: ORG_A,
+      type: ArtifactType.Branch,
+      status: "open",
+      session: null,
+    }));
+
+    await expect(organizationHasSyncedSessionData(ORG_A)).resolves.toBe(
+      KnownFlag.No
+    );
+    expect(queries[0]?.where.type).toBe(ArtifactType.Session);
+  });
+
   it("resolves a failed read to Unknown rather than No, and still answers No on a healthy empty read", async () => {
     mockFindFirst.mockRejectedValueOnce(new Error("connection terminated"));
 
     const failed = await organizationHasSyncedSessionData(ORG_A);
 
     expect(failed).toBe(KnownFlag.Unknown);
-    // PRD-689: Unknown is not false. A read that never answered must not be
-    // reported as the answer "this org has nothing".
     expect(failed).not.toBe(KnownFlag.No);
     expect(mockLogError).toHaveBeenCalledWith(
       expect.stringContaining("synced session probe failed"),
@@ -272,9 +266,6 @@ describe("organizationHasSyncedSessionData", () => {
       })
     );
 
-    // Counterfactual: the same call over a healthy, genuinely empty read. An
-    // implementation stuck on Unknown passes the assertions above and fails
-    // this one.
     await expect(organizationHasSyncedSessionData(ORG_A)).resolves.toBe(
       KnownFlag.No
     );
@@ -290,8 +281,6 @@ describe("organizationHasSyncedSessionData", () => {
       type: ArtifactType.Session,
     });
     expect(query?.select).toEqual({ id: true });
-    // An orderBy would trade the index seek for a sort over every session row
-    // in the org, and findFirst is free to take an arbitrary match.
     expect(query?.orderBy).toBeUndefined();
   });
 });

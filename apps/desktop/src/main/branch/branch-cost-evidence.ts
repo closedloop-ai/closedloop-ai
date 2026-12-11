@@ -10,7 +10,6 @@ import {
 } from "@repo/api/src/types/token-cost-provenance";
 import type { BranchUsageTokenRow } from "../database/branch-reads.js";
 
-/** Build provider-neutral completeness evidence without changing numeric usage. */
 export function buildDesktopBranchCostEvidence(
   input: DesktopBranchCostEvidenceInput
 ): BranchCostEvidenceContribution[] {

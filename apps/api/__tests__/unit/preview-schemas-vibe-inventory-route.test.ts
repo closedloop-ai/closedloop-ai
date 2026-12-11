@@ -1,9 +1,3 @@
-/**
- * ISS-12216: the read-only `/preview-schemas/vibe-inventory` route that
- * `prototype-pin-alias.yml` reads to decide whether a deleted vibe branch was
- * discarded, and to list live vibe environments weekly.
- */
-
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 

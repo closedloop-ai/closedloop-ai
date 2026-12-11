@@ -2,15 +2,11 @@ import { EventEmitter } from "node:events";
 import type { CounterRedis } from "../redis/connections";
 import { CLAIM_LAPSED_SCRIPT, RELEASE_SCRIPT } from "../redis/connections";
 
-/**
- * An in-memory stand-in for the commands the connection counter issues. It
- * shares its data between every client made from one {@link FakeRedisStore},
- * so two counters on one store model two instances on one Redis.
- */
 export class FakeRedisStore {
   readonly hashes = new Map<string, Map<string, string>>();
   readonly sortedSets = new Map<string, Map<string, number>>();
   readonly sets = new Map<string, Set<string>>();
+  readonly strings = new Map<string, { value: string; px: number }>();
 
   client(): FakeRedisClient {
     return new FakeRedisClient(this);
@@ -19,11 +15,8 @@ export class FakeRedisStore {
 
 export class FakeRedisClient extends EventEmitter implements CounterRedis {
   status = "ready";
-  /** When set, every command waits on it: a stalled Redis. */
   stall: Promise<void> | undefined;
-  /** When set, the release script rejects with it. */
   failRelease: Error | undefined;
-  /** When set, reading an instance's key set (the sweep's first step) rejects. */
   failSweep: Error | undefined;
   readonly store: FakeRedisStore;
 
@@ -126,11 +119,26 @@ export class FakeRedisClient extends EventEmitter implements CounterRedis {
     const removed =
       Number(this.store.hashes.delete(key)) +
       Number(this.store.sets.delete(key)) +
-      Number(this.store.sortedSets.delete(key));
+      Number(this.store.sortedSets.delete(key)) +
+      Number(this.store.strings.delete(key));
     return removed;
   }
 
-  /** Synchronous after the stall, so it is atomic like the script. */
+  async set(
+    key: string,
+    value: string,
+    _px: "PX",
+    milliseconds: number,
+    _nx: "NX"
+  ): Promise<"OK" | null> {
+    await this.stall;
+    if (this.store.strings.has(key)) {
+      return null;
+    }
+    this.store.strings.set(key, { value, px: milliseconds });
+    return "OK";
+  }
+
   private claimLapsed([key, member, at]: string[]): number {
     const leases = this.store.sortedSets.get(key);
     const lease = leases?.get(member);
@@ -148,7 +156,6 @@ export class FakeRedisClient extends EventEmitter implements CounterRedis {
   }
 }
 
-/** Redis score bounds: a number is inclusive, `(n` exclusive, `±inf` open. */
 function inBound(score: number, bound: number | string, side: "min" | "max") {
   if (bound === "+inf" || bound === "-inf") {
     return true;

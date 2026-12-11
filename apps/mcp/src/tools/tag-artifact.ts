@@ -18,13 +18,6 @@ import {
 } from "./tag-resolution.js";
 import { requiredIdOrSlug, withErrorHandling } from "./tool-utils.js";
 
-/**
- * Register the tag-artifact tool.
- *
- * Resolution order is load-bearing: the document is resolved BEFORE any tag is
- * created, so a bad `documentId` cannot leave a new tag behind in the
- * organization's namespace.
- */
 export function registerTagArtifact(
   server: McpServer,
   apiClient: ApiClient
@@ -78,16 +71,8 @@ export function registerTagArtifact(
   );
 }
 
-/** `POST /entity-tags` acknowledges the write without echoing the row. */
 type ApplyTagResponse = { applied: boolean };
 
-/**
- * When the apply fails after this call created the tag, say so.
- *
- * The tag row survives an apply failure and has consumed a palette slot, so an
- * agent told only "not found" would not know a tag now exists under that name.
- * A retry converges — the second pass finds it and reports `created: false`.
- */
 function withCreatedTagContext(
   error: unknown,
   tag: TagWireRow,

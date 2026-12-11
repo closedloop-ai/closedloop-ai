@@ -6,9 +6,6 @@ import {
 import { DOCUMENT_STATUS_LABELS } from "@repo/app/shared/lib/artifact-status-labels";
 import { describe, expect, it } from "vitest";
 
-// DocumentStatus enum values (PRD-495: DONE/IN_PROGRESS dropped from Documents;
-// CHANGES_REQUESTED added; APPROVED is the terminal sign-off).
-
 describe("DocumentStatus", () => {
   it("contains Approved with value APPROVED", () => {
     expect(DocumentStatus.Approved).toBe("APPROVED");
@@ -30,8 +27,6 @@ describe("DocumentStatus", () => {
   });
 });
 
-// artifactStatusLabels (status-badge.tsx)
-
 describe("artifactStatusLabels", () => {
   it("maps Approved to 'Approved'", () => {
     expect(artifactStatusLabels[DocumentStatus.Approved]).toBe("Approved");
@@ -48,8 +43,6 @@ describe("artifactStatusLabels", () => {
   });
 });
 
-// artifactStatusColors (status-badge.tsx)
-
 describe("artifactStatusColors", () => {
   it("has a non-empty color entry for Approved", () => {
     expect(artifactStatusColors[DocumentStatus.Approved]).toBeTruthy();
@@ -63,8 +56,6 @@ describe("artifactStatusColors", () => {
     expect(artifactStatusColors[DocumentStatus.Approved]).toContain("success");
   });
 });
-
-// DOCUMENT_STATUS_LABELS (shared/lib/artifact-status-labels.ts)
 
 describe("DOCUMENT_STATUS_LABELS", () => {
   it("maps Approved to 'Approved'", () => {

@@ -4,20 +4,37 @@ import {
   SessionArtifactLinkKind,
   SessionPrPurpose,
 } from "@repo/api/src/types/session-artifact-link";
+import { Prisma } from "@repo/database";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import {
   attributionReadMocks,
   buildAgentSessionDbMock,
   buildAttributionLensRecord,
+  composedSqlOf,
   installDb,
   lowConfidenceBranch,
   referencedBranch,
+  SessionReadStatement,
+  sessionReadStatementOf,
   staleBranch,
   trustedBranch,
 } from "@/__tests__/support/agent-sessions/service.test-harness";
+import {
+  answerSessionSummaryStatement,
+  type SessionSummarySqlFixtures,
+  SessionSummaryStatement,
+  sessionSummarySqlMock,
+  sessionSummaryStatementOf,
+} from "@/__tests__/support/agent-sessions/session-summary-sql.test-mocks";
 import { usageOwnerGroupMocks } from "@/__tests__/support/agent-sessions/usage-owner-groups.test-mocks";
 import { agentSessionsService } from "../service";
-import { SessionCostLedger } from "./usage-cost-split";
+import type { SessionUsageInput } from "./records";
+import {
+  compileSessionSummaryCohorts,
+  sessionSummaryCohortRecordRows,
+  sessionSummaryCohortRecords,
+} from "./session-summary-cohort";
 
 vi.mock("@repo/database", async () => {
   const { databaseModuleMock } = await import(
@@ -38,10 +55,11 @@ describe("agentSessionsService", () => {
     vi.clearAllMocks();
   });
 
-  it("splits usage summary costs by stored ledger, then billingMode", async () => {
+  it("splits usage summary costs by billingMode", async () => {
     installDb({
-      sessionDetail: buildAgentSessionDbMock({
-        aggregate: vi.fn().mockResolvedValue({
+      sessionDetail: buildAgentSessionDbMock(),
+      $queryRaw: sessionSummarySqlMock({
+        totals: {
           _count: { _all: 4 },
           _sum: {
             inputTokens: 100,
@@ -52,93 +70,49 @@ describe("agentSessionsService", () => {
           },
           _min: { sessionStartedAt: new Date("2026-03-01T10:00:00.000Z") },
           _max: { sessionStartedAt: new Date("2026-03-14T10:00:00.000Z") },
-        }),
-        groupBy: vi
-          .fn()
-          .mockResolvedValueOnce([
-            {
-              harness: "claude",
-              _count: { _all: 4 },
-              _sum: {
-                inputTokens: 100,
-                outputTokens: 50,
-                cacheReadTokens: 10,
-                cacheWriteTokens: 5,
-                estimatedCost: 1.5,
-              },
+        },
+        harness: [
+          {
+            harness: "claude",
+            _count: { _all: 4 },
+            _sum: {
+              inputTokens: 100,
+              outputTokens: 50,
+              cacheReadTokens: 10,
+              cacheWriteTokens: 5,
+              estimatedCost: 1.5,
             },
-          ])
-          .mockResolvedValueOnce([
-            {
-              repositoryFullName: "acme/web",
-              _count: { _all: 4 },
-              _sum: {
-                inputTokens: 100,
-                outputTokens: 50,
-                estimatedCost: 1.5,
-                errorCount: 1,
-              },
+          },
+        ],
+        repository: [
+          {
+            repositoryFullName: "acme/web",
+            _count: { _all: 4 },
+            _sum: {
+              inputTokens: 100,
+              outputTokens: 50,
+              estimatedCost: 1.5,
+              errorCount: 1,
             },
-            {
-              repositoryFullName: null,
-              _count: { _all: 1 },
-              _sum: {
-                inputTokens: 0,
-                outputTokens: 0,
-                estimatedCost: 0,
-                errorCount: 0,
-              },
+          },
+          {
+            repositoryFullName: null,
+            _count: { _all: 1 },
+            _sum: {
+              inputTokens: 0,
+              outputTokens: 0,
+              estimatedCost: 0,
+              errorCount: 0,
             },
-          ])
-          /* Third sessionDetail.groupBy call: cost split grouped by
-             legacyLoopCostLedger and billingMode. Former loop rows keep the
-             ledger stored on the session (ISS-12435); DESKTOP_SYNC rows (null
-             ledger) are classified by their synced billingMode: a
-             subscription/seat mode counts toward subscription cost, anything
-             else toward API cost.
-             Binary-exact values so the subscription/API sums compare equal under
-             toEqual without floating-point drift. */
-          .mockResolvedValueOnce([
-            {
-              legacyLoopCostLedger: SessionCostLedger.Subscription,
-              billingMode: null,
-              _sum: { estimatedCost: 0.5 },
-            },
-            {
-              legacyLoopCostLedger: SessionCostLedger.Metered,
-              billingMode: null,
-              _sum: { estimatedCost: 0.25 },
-            },
-            // DESKTOP_SYNC, subscription/seat billingMode → subscription cost.
-            {
-              legacyLoopCostLedger: null,
-              billingMode: "pro",
-              _sum: { estimatedCost: 0.125 },
-            },
-            // DESKTOP_SYNC, API billingMode → API cost.
-            {
-              legacyLoopCostLedger: null,
-              billingMode: "api",
-              _sum: { estimatedCost: 0.125 },
-            },
-            // DESKTOP_SYNC, legacy null billingMode → API cost.
-            {
-              legacyLoopCostLedger: null,
-              billingMode: null,
-              _sum: { estimatedCost: 0.125 },
-            },
-            {
-              legacyLoopCostLedger: SessionCostLedger.Unknown,
-              billingMode: null,
-              _sum: { estimatedCost: 0.25 },
-            },
-          ])
-          // Fourth call (FEA-4303): the primary-model facet groupBy (by `model`).
-          // Unused by this test's assertions; empty snapshot.
-          .mockResolvedValueOnce([]),
-      }),
-      agentSessionTokenUsage: {
-        groupBy: vi.fn().mockResolvedValue([
+          },
+        ],
+        costLedgers: [
+          { billingMode: "pro", _sum: { estimatedCost: 0.625 } },
+          { billingMode: "api", _sum: { estimatedCost: 0.375 } },
+          { billingMode: null, _sum: { estimatedCost: 0.125 } },
+          { billingMode: "unknown", _sum: { estimatedCost: 0.25 } },
+        ],
+        tokenUsageByModel: [
           {
             model: "claude-sonnet-4",
             _count: { _all: 4 },
@@ -150,8 +124,8 @@ describe("agentSessionsService", () => {
               estimatedCost: 1.5,
             },
           },
-        ]),
-      },
+        ],
+      }),
       computeTarget: {
         findMany: vi.fn().mockResolvedValue([]),
       },
@@ -175,20 +149,11 @@ describe("agentSessionsService", () => {
       })
     ).resolves.toEqual(
       expect.objectContaining({
-        // FEA-3986: the grand total is derived FROM the classified buckets
-        // (subscription + API), NOT from the separate `aggregate` query — which
-        // this fixture deliberately seeds at a DIVERGENT 1.5 to model a
-        // non-transactional drift between the two reads. The old two-read code
-        // published that stale 1.5 headline against a 0.625 + 0.75 = 1.375
-        // breakdown; deriving from the one bucket snapshot yields 1.375, so the
-        // headline and breakdown can no longer disagree.
         totalEstimatedCost: 1.375,
         subscriptionEstimatedCost: 0.625,
         apiEstimatedCost: 0.75,
         earliestSessionAt: "2026-03-01T10:00:00.000Z",
         latestSessionAt: "2026-03-14T10:00:00.000Z",
-        // Repository facet feed: the null-repo group is dropped, leaving only
-        // the attributed repository.
         byRepository: [
           expect.objectContaining({
             repositoryFullName: "acme/web",
@@ -201,53 +166,26 @@ describe("agentSessionsService", () => {
   });
 
   it("keeps totalEstimatedCost === subscription + api even when the aggregate total drifts", async () => {
-    // FEA-3986 invariant guard. The `aggregate` query is seeded at 9.99 — a value
-    // that AGREES with NEITHER bucket sum — modelling a non-transactional drift
-    // between the grand-total read and the split read. The old code published the
-    // aggregate as `totalEstimatedCost` and this assertion would fail (9.99 !==
-    // 0.625 + 0.75). Deriving the total from the one bucket snapshot makes the
-    // headline the sum of the split BY CONSTRUCTION, so the invariant holds.
     installDb({
-      sessionDetail: buildAgentSessionDbMock({
-        aggregate: vi.fn().mockResolvedValue({
+      sessionDetail: buildAgentSessionDbMock(),
+      $queryRaw: sessionSummarySqlMock({
+        totals: {
           _count: { _all: 4 },
           _sum: {
             inputTokens: 100,
             outputTokens: 50,
             cacheReadTokens: 10,
             cacheWriteTokens: 5,
-            // Deliberately divergent from the classified buckets below.
             estimatedCost: 9.99,
           },
           _min: { sessionStartedAt: new Date("2026-03-01T10:00:00.000Z") },
           _max: { sessionStartedAt: new Date("2026-03-14T10:00:00.000Z") },
-        }),
-        groupBy: vi
-          .fn()
-          // byHarness
-          .mockResolvedValueOnce([])
-          // byRepository
-          .mockResolvedValueOnce([])
-          // cost split by legacyLoopCostLedger + billingMode
-          .mockResolvedValueOnce([
-            {
-              legacyLoopCostLedger: SessionCostLedger.Subscription,
-              billingMode: null,
-              _sum: { estimatedCost: 0.625 },
-            },
-            {
-              legacyLoopCostLedger: SessionCostLedger.Metered,
-              billingMode: null,
-              _sum: { estimatedCost: 0.75 },
-            },
-          ])
-          // Fourth call (FEA-4303): the primary-model facet groupBy (by `model`).
-          // Unused by this test's assertions; empty snapshot.
-          .mockResolvedValueOnce([]),
+        },
+        costLedgers: [
+          { billingMode: "pro", _sum: { estimatedCost: 0.625 } },
+          { billingMode: "api", _sum: { estimatedCost: 0.75 } },
+        ],
       }),
-      agentSessionTokenUsage: {
-        groupBy: vi.fn().mockResolvedValue([]),
-      },
       computeTarget: {
         findMany: vi.fn().mockResolvedValue([]),
       },
@@ -263,8 +201,6 @@ describe("agentSessionsService", () => {
 
     expect(summary.subscriptionEstimatedCost).toBe(0.625);
     expect(summary.apiEstimatedCost).toBe(0.75);
-    // The load-bearing invariant: total is the sum of the split, NOT the drifted
-    // aggregate (9.99).
     expect(summary.totalEstimatedCost).toBe(
       summary.subscriptionEstimatedCost + summary.apiEstimatedCost
     );
@@ -272,8 +208,8 @@ describe("agentSessionsService", () => {
   });
 
   it("summarizes usage across multiple organization members", async () => {
-    const owners = usageOwnerGroupMocks(
-      () => ({
+    const fixtures: SessionSummarySqlFixtures = {
+      totals: {
         _count: { _all: 3 },
         _sum: {
           inputTokens: 75,
@@ -284,7 +220,35 @@ describe("agentSessionsService", () => {
         },
         _min: { sessionStartedAt: new Date("2026-03-01T10:00:00.000Z") },
         _max: { sessionStartedAt: new Date("2026-03-14T10:00:00.000Z") },
-      }),
+      },
+      harness: [
+        {
+          harness: "claude",
+          _count: { _all: 3 },
+          _sum: {
+            inputTokens: 75,
+            outputTokens: 30,
+            cacheReadTokens: 5,
+            cacheWriteTokens: 2,
+            estimatedCost: 1.25,
+          },
+        },
+      ],
+      tokenUsageByModel: [
+        {
+          model: "claude-sonnet-4",
+          _count: { _all: 3 },
+          _sum: {
+            inputTokens: 75,
+            outputTokens: 30,
+            cacheReadTokens: 5,
+            cacheWriteTokens: 2,
+            estimatedCost: 1.25,
+          },
+        },
+      ],
+    };
+    const owners = usageOwnerGroupMocks(
       [
         {
           userId: "user-1",
@@ -308,60 +272,15 @@ describe("agentSessionsService", () => {
             estimatedCost: 0.75,
           },
         },
-      ]
+      ],
+      { queryRaw: (sql) => answerSessionSummaryStatement(fixtures, sql) }
     );
-    const aggregate = owners.aggregate;
-    const sessionGroupBy = vi
-      .fn()
-      .mockResolvedValueOnce([
-        {
-          harness: "claude",
-          _count: { _all: 3 },
-          _sum: {
-            inputTokens: 75,
-            outputTokens: 30,
-            cacheReadTokens: 5,
-            cacheWriteTokens: 2,
-            estimatedCost: 1.25,
-          },
-        },
-      ])
-      // Second call: repository facet groupBy (empty here).
-      .mockResolvedValueOnce([])
-      // Third call: headline cost split by ledger (empty here).
-      .mockResolvedValueOnce([])
-      // Fourth call (FEA-4303): the primary-model facet groupBy (by `model`).
-      // Unused by this test's assertions; empty snapshot.
-      .mockResolvedValueOnce([]);
+    const sessionDetail = buildAgentSessionDbMock();
     const computeTargetFindMany = vi.fn().mockResolvedValue([]);
-    const sessionFindMany = vi.fn().mockResolvedValue([]);
-    const artifactLinkFindFirst = vi.fn().mockResolvedValue(null);
 
     installDb({
-      sessionDetail: buildAgentSessionDbMock({
-        aggregate,
-        groupBy: sessionGroupBy,
-        findMany: sessionFindMany,
-      }),
-      artifactLink: {
-        findFirst: artifactLinkFindFirst,
-      },
-      artifact: { groupBy: owners.artifactGroupBy },
-      agentSessionTokenUsage: {
-        groupBy: vi.fn().mockResolvedValue([
-          {
-            model: "claude-sonnet-4",
-            _count: { _all: 3 },
-            _sum: {
-              inputTokens: 75,
-              outputTokens: 30,
-              cacheReadTokens: 5,
-              cacheWriteTokens: 2,
-              estimatedCost: 1.25,
-            },
-          },
-        ]),
-      },
+      sessionDetail,
+      $queryRaw: owners.queryRaw,
       computeTarget: {
         findMany: computeTargetFindMany,
       },
@@ -385,15 +304,11 @@ describe("agentSessionsService", () => {
       },
     });
 
-    await expect(
-      agentSessionsService.getUsageSummary({
-        organizationId: "org-1",
-        // FEA-3345: hiding idle rows is now opt-in via an explicit `substantive`
-        // (the fail-open default is `all`). Pass it so this test exercises the
-        // substantive aggregation predicate below.
-        filters: { quality: "substantive" },
-      })
-    ).resolves.toEqual(
+    const input = {
+      organizationId: "org-1",
+      filters: { quality: "substantive" as const },
+    };
+    await expect(agentSessionsService.getUsageSummary(input)).resolves.toEqual(
       expect.objectContaining({
         viewerScope: AgentSessionViewerScope.Organization,
         byUser: [
@@ -411,48 +326,28 @@ describe("agentSessionsService", () => {
       })
     );
 
-    // FEA-3284/FEA-3345: on an explicit `quality:"substantive"`, the usage/summary
-    // aggregations apply the SAME substantive predicate as the list, so headline
-    // counts/tokens never include idle "phantom" rows or diverge from the list.
-    const expectedWhere = {
-      artifact: {
-        is: {
-          organizationId: "org-1",
-        },
-      },
-      AND: [
-        {
-          OR: [
-            { turns: { gt: 0 } },
-            { inputTokens: { gt: 0 } },
-            { outputTokens: { gt: 0 } },
-            { cacheReadTokens: { gt: 0 } },
-            { cacheWriteTokens: { gt: 0 } },
-            { toolUseCount: { gt: 0 } },
-            // ISS-5801: the substantive inventory gained the invocation arm.
-            { componentInvocationCount: { gt: 0 } },
-          ],
-        },
-      ],
-    };
-    expect(aggregate).toHaveBeenCalledWith(
-      expect.objectContaining({ where: expectedWhere })
-    );
-    expect(sessionGroupBy).toHaveBeenCalledWith(
-      expect.objectContaining({ where: expectedWhere })
-    );
-    // Cost split aggregates estimatedCost grouped by legacyLoopCostLedger and
-    // billingMode in the DB rather than materializing one row per session.
-    expect(sessionGroupBy).toHaveBeenCalledWith({
-      by: ["legacyLoopCostLedger", "billingMode"],
-      where: expectedWhere,
-      _sum: {
-        estimatedCost: true,
-      },
+    const summaryStatements = owners.queryRaw.mock.calls.flatMap(([sql]) => {
+      const statementSql = statementSqlSchema.safeParse(sql);
+      const statement = sessionSummaryStatementOf(sql);
+      return statementSql.success && statement !== null
+        ? [{ statement, ...statementSql.data }]
+        : [];
     });
-    // FEA-2923: buildLastSyncTargetWhere must exclude the synthetic per-org
-    // "cloud" sentinel target so it is never counted as a synced device in the
-    // usage/last-sync dashboard.
+    expect(summaryStatements.map(({ statement }) => statement)).toEqual(
+      expect.arrayContaining([
+        SessionSummaryStatement.Totals,
+        SessionSummaryStatement.Harness,
+        SessionSummaryStatement.CostLedgers,
+        SessionSummaryStatement.MergedCanonicals,
+      ])
+    );
+    for (const { sql, values } of summaryStatements) {
+      expect(values).toContain("org-1");
+      expect(sql).toContain("sd.canonical_copy_id IS NULL");
+      for (const arm of SUBSTANTIVE_SQL_ARMS) {
+        expect(sql).toContain(arm);
+      }
+    }
     expect(computeTargetFindMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
@@ -461,68 +356,49 @@ describe("agentSessionsService", () => {
         },
       })
     );
-    const probeCall = artifactLinkFindFirst.mock.calls[0]?.[0];
-    expect(probeCall).toEqual(
-      expect.objectContaining({
-        where: expect.objectContaining({
-          source: expect.objectContaining({
-            session: { is: expectedWhere },
-          }),
-          OR: expect.arrayContaining([
-            expect.objectContaining({
-              AND: expect.arrayContaining([
-                expect.objectContaining({
-                  OR: expect.arrayContaining([
-                    expect.objectContaining({
-                      metadata: {
-                        path: ["linkKind"],
-                        equals: SessionArtifactLinkKind.SessionBranch,
-                      },
-                    }),
-                  ]),
-                }),
-              ]),
-            }),
-          ]),
-        }),
-        select: { id: true },
-      })
+    const { cohort } = await compileSessionSummaryCohorts(input);
+    const deliveryMembership = composedSqlOf(
+      sessionSummaryCohortRecords(cohort).containsSql(Prisma.sql`al.source_id`)
     );
-    expect(sessionFindMany).not.toHaveBeenCalled();
+    const probes = owners.queryRaw.mock.calls.flatMap(([sql]) => {
+      const statement = composedSqlOf(sql);
+      return statement &&
+        sessionReadStatementOf(sql) === SessionReadStatement.DeliveryLinkProbe
+        ? [statement]
+        : [];
+    });
+    expect(probes).toHaveLength(1);
+    expect(probes[0]?.sql).toContain(`AND ${deliveryMembership?.sql}`);
+    expect(probes[0]?.sql).toContain("al.metadata ->> 'linkKind' = ?");
+    expect(probes[0]?.values).toContain(SessionArtifactLinkKind.SessionBranch);
+    expect(probes[0]?.values).toContain("org-1");
+    for (const arm of SUBSTANTIVE_SQL_ARMS) {
+      expect(probes[0]?.sql).toContain(arm);
+    }
+    expect(sessionDetail.findMany).not.toHaveBeenCalled();
   });
   it("excludes the cloud sentinel from the last-sync targets even with a userId filter (FEA-2923)", async () => {
-    const aggregate = vi.fn().mockResolvedValue({
-      _count: { _all: 0 },
-      _sum: {
-        inputTokens: 0,
-        outputTokens: 0,
-        cacheReadTokens: 0,
-        cacheWriteTokens: 0,
-        estimatedCost: 0,
-      },
-      _min: { sessionStartedAt: null },
-      _max: { sessionStartedAt: null },
-    });
-    const groupBy = vi
-      .fn()
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([])
-      // Fourth call (FEA-4303): the primary-model facet groupBy (by `model`).
-      // Unused by this test's assertions; empty snapshot.
-      .mockResolvedValueOnce([]);
     const computeTargetFindMany = vi.fn().mockResolvedValue([]);
 
     installDb({
-      sessionDetail: buildAgentSessionDbMock({
-        aggregate,
-        groupBy,
-        findMany: vi.fn().mockResolvedValue([]),
+      sessionDetail: buildAgentSessionDbMock(),
+      $queryRaw: sessionSummarySqlMock({
+        totals: {
+          _count: { _all: 0 },
+          _sum: {
+            inputTokens: 0,
+            outputTokens: 0,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+            estimatedCost: 0,
+          },
+          _min: { sessionStartedAt: null },
+          _max: { sessionStartedAt: null },
+        },
       }),
       artifactLink: {
         findFirst: vi.fn().mockResolvedValue(null),
       },
-      agentSessionTokenUsage: { groupBy: vi.fn().mockResolvedValue([]) },
       computeTarget: { findMany: computeTargetFindMany },
       user: { findMany: vi.fn().mockResolvedValue([]) },
     });
@@ -532,8 +408,6 @@ describe("agentSessionsService", () => {
       filters: { userId: "user-1" },
     });
 
-    // The sentinel exclusion lives on the base where, so it must survive
-    // alongside the userId scope and never leak into the synced-device list.
     expect(computeTargetFindMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
@@ -545,7 +419,7 @@ describe("agentSessionsService", () => {
     );
   });
   it("splits attribution lenses by linked branches and trusted current PRs", async () => {
-    const aggregate = vi.fn().mockResolvedValue({
+    const totals = {
       _count: { _all: 2 },
       _sum: {
         inputTokens: 390,
@@ -556,15 +430,7 @@ describe("agentSessionsService", () => {
       },
       _min: { sessionStartedAt: new Date("2026-03-01T10:00:00.000Z") },
       _max: { sessionStartedAt: new Date("2026-03-02T10:00:00.000Z") },
-    });
-    const groupBy = vi
-      .fn()
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([])
-      // Fourth call (FEA-4303): the primary-model facet groupBy (by `model`).
-      // Unused by this test's assertions; empty snapshot.
-      .mockResolvedValueOnce([]);
+    };
     const attribution = attributionReadMocks([
       buildAttributionLensRecord({
         artifactId: "session-1",
@@ -593,23 +459,24 @@ describe("agentSessionsService", () => {
       }),
     ]);
 
+    const owners = usageOwnerGroupMocks(
+      [{ userId: "user-1", _count: totals._count, _sum: totals._sum }],
+      {
+        queryRaw: (sql) =>
+          attribution.answer(sql) ??
+          answerSessionSummaryStatement({ totals }, sql),
+      }
+    );
+
     installDb({
-      sessionDetail: buildAgentSessionDbMock({
-        aggregate,
-        groupBy,
-        findMany: attribution.sessionDetailFindMany,
-      }),
+      sessionDetail: buildAgentSessionDbMock(),
       artifactLink: {
-        findFirst: vi.fn().mockResolvedValue({ id: "link-1" }),
         findMany: attribution.artifactLinkFindMany,
       },
       artifact: {
         findMany: attribution.artifactFindMany,
-        // ISS-12251: the one Owner; the per-assignee aggregate answers with the
-        // totals above, which are hers.
-        groupBy: vi.fn().mockResolvedValue([{ assigneeId: "user-1" }]),
       },
-      agentSessionTokenUsage: { groupBy: vi.fn().mockResolvedValue([]) },
+      $queryRaw: owners.queryRaw,
       computeTarget: { findMany: vi.fn().mockResolvedValue([]) },
       user: {
         findMany: vi.fn().mockResolvedValue([
@@ -686,18 +553,23 @@ describe("agentSessionsService", () => {
       }),
     ]);
     expect(summary.byPr?.some((row) => row.prNumber === 102)).toBe(false);
-    // ISS-7655: the lenses come from a set-based read now, so the paged
-    // `orderBy artifactId asc / take 200` shape this used to pin is gone. What
-    // still needs pinning is that these rows came from the attribution read and
-    // not from another reader's mock.
-    expect(attribution.artifactLinkFindMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        select: expect.objectContaining({ metadata: true }),
-      })
-    );
+    const linkStatements = owners.queryRaw.mock.calls.flatMap(([sql]) => {
+      const statement = composedSqlOf(sql);
+      return statement &&
+        sessionReadStatementOf(sql) === SessionReadStatement.AttributionLinks
+        ? [statement]
+        : [];
+    });
+    expect(linkStatements).toHaveLength(1);
+    expect(linkStatements[0]?.sql).toContain("al.metadata");
+    const membershipSql = await cohortMembershipSqlOf({
+      organizationId: "org-1",
+      filters: {},
+    });
+    expect(linkStatements[0]?.sql).toContain(membershipSql);
   });
   it("rounds non-divisible N=3 attribution shares per lens row", async () => {
-    const aggregate = vi.fn().mockResolvedValue({
+    const totals = {
       _count: { _all: 1 },
       _sum: {
         inputTokens: 100,
@@ -708,15 +580,7 @@ describe("agentSessionsService", () => {
       },
       _min: { sessionStartedAt: new Date("2026-03-01T10:00:00.000Z") },
       _max: { sessionStartedAt: new Date("2026-03-01T10:00:00.000Z") },
-    });
-    const groupBy = vi
-      .fn()
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([])
-      // Fourth call (FEA-4303): the primary-model facet groupBy (by `model`).
-      // Unused by this test's assertions; empty snapshot.
-      .mockResolvedValueOnce([]);
+    };
     const attribution = attributionReadMocks([
       buildAttributionLensRecord({
         artifactId: "session-remainder",
@@ -733,21 +597,24 @@ describe("agentSessionsService", () => {
       }),
     ]);
 
+    const owners = usageOwnerGroupMocks(
+      [{ userId: "user-1", _count: totals._count, _sum: totals._sum }],
+      {
+        queryRaw: (sql) =>
+          attribution.answer(sql) ??
+          answerSessionSummaryStatement({ totals }, sql),
+      }
+    );
+
     installDb({
-      sessionDetail: buildAgentSessionDbMock({
-        aggregate,
-        groupBy,
-        findMany: attribution.sessionDetailFindMany,
-      }),
+      sessionDetail: buildAgentSessionDbMock(),
       artifactLink: {
-        findFirst: vi.fn().mockResolvedValue({ id: "link-1" }),
         findMany: attribution.artifactLinkFindMany,
       },
       artifact: {
         findMany: attribution.artifactFindMany,
-        groupBy: vi.fn().mockResolvedValue([{ assigneeId: "user-1" }]),
       },
-      agentSessionTokenUsage: { groupBy: vi.fn().mockResolvedValue([]) },
+      $queryRaw: owners.queryRaw,
       computeTarget: { findMany: vi.fn().mockResolvedValue([]) },
       user: {
         findMany: vi.fn().mockResolvedValue([
@@ -838,9 +705,8 @@ describe("agentSessionsService", () => {
         findMany: attribution.artifactFindMany,
       },
       artifactLink: { findMany: attribution.artifactLinkFindMany },
-      sessionDetail: buildAgentSessionDbMock({
-        findMany: attribution.sessionDetailFindMany,
-      }),
+      sessionDetail: buildAgentSessionDbMock(),
+      $queryRaw: attribution.queryRaw,
       agentSessionTokenUsage: { findMany: tokenUsageFindMany },
     });
 
@@ -868,3 +734,27 @@ describe("agentSessionsService", () => {
     });
   });
 });
+
+const statementSqlSchema = z.object({
+  sql: z.string(),
+  values: z.array(z.unknown()),
+});
+
+const SUBSTANTIVE_SQL_ARMS = [
+  "COALESCE(sd.turns, 0) > 0",
+  "sd.input_tokens > 0",
+  "sd.output_tokens > 0",
+  "sd.cache_read_tokens > 0",
+  "sd.cache_write_tokens > 0",
+  "sd.tool_use_count > 0",
+  "sd.component_invocation_count > 0",
+] as const;
+
+async function cohortMembershipSqlOf(
+  input: SessionUsageInput
+): Promise<string | undefined> {
+  const { cohort } = await compileSessionSummaryCohorts(input);
+  return composedSqlOf(
+    sessionSummaryCohortRecordRows(input.organizationId, cohort).whereSql
+  )?.sql;
+}

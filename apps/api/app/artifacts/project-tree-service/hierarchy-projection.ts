@@ -15,6 +15,7 @@ import {
   ProjectTreeIntegrityDiagnosticKind,
   TreeTruncationReason,
 } from "@repo/api/src/types/project-tree";
+import type { ProjectTreeRootOrder } from "@repo/api/src/types/project-tree-root-order";
 import { z } from "zod";
 import type { PlacementState } from "@/app/documents/project-artifact-placement-service-support";
 import {
@@ -35,15 +36,12 @@ export type ProjectHierarchyWindow = {
   parentArtifactId?: string;
   rootIds: string[];
   rootNextCursor?: string;
+  rootOrder?: ProjectTreeRootOrder;
   totalChildCount?: number;
   mutationVersion?: string;
   version: string;
 };
 
-/**
- * Select one root or direct-child page from PRD-725's canonical placement
- * snapshot. Only the selected window is hydrated into full artifact rows.
- */
 export function selectProjectHierarchyWindow(
   state: PlacementState,
   projectId: string,
@@ -66,7 +64,6 @@ export function selectProjectHierarchyWindow(
   return selectRootWindow(state, projectId, options, version);
 }
 
-/** Build hierarchy metadata and row state over one hydrated bounded window. */
 export function buildHierarchyResponse({
   canonicalParents,
   childCountsByParent,
@@ -106,6 +103,7 @@ export function buildHierarchyResponse({
     }),
     ...(window.nextCursor && { nextCursor: window.nextCursor }),
     ...(window.rootNextCursor && { rootNextCursor: window.rootNextCursor }),
+    ...(window.rootOrder && { rootOrder: window.rootOrder }),
   };
   return {
     ...legacyResponse,
@@ -114,7 +112,6 @@ export function buildHierarchyResponse({
   };
 }
 
-/** Stable expected read failures returned to route adapters as values. */
 export const ProjectHierarchyReadErrorCode = {
   InvalidCursor: "invalid_cursor",
   ParentUnavailable: "parent_unavailable",
@@ -135,7 +132,6 @@ export type ProjectHierarchyReadError =
       >;
     };
 
-/** Narrow an internal read abort to the expected route-level result contract. */
 export function projectHierarchyReadError(
   error: unknown
 ): ProjectHierarchyReadError | undefined {
@@ -143,7 +139,6 @@ export function projectHierarchyReadError(
   return parsed.success ? parsed.data : undefined;
 }
 
-/** A keyset cursor no longer names the current project hierarchy revision. */
 export class ProjectHierarchyStaleCursorError extends Error {
   readonly code = ProjectHierarchyReadErrorCode.StaleCursor;
   readonly version: string;
@@ -155,7 +150,6 @@ export class ProjectHierarchyStaleCursorError extends Error {
   }
 }
 
-/** A hierarchy cursor was not a valid opaque cursor. */
 export class ProjectHierarchyInvalidCursorError extends Error {
   readonly code = ProjectHierarchyReadErrorCode.InvalidCursor;
 
@@ -165,7 +159,6 @@ export class ProjectHierarchyInvalidCursorError extends Error {
   }
 }
 
-/** The requested child-page parent is not visible in this project. */
 export class ProjectHierarchyParentUnavailableError extends Error {
   readonly code = ProjectHierarchyReadErrorCode.ParentUnavailable;
 
@@ -380,7 +373,6 @@ function hierarchyStateFor(
   };
 }
 
-/** Follow canonical parents once to expose the authoritative root-to-node path. */
 export function hierarchyPathFor(
   artifactId: string,
   canonicalParents: ReadonlyMap<string, ParentEdge>
@@ -474,7 +466,8 @@ function resolveCursorOffset(
   if (
     parsed.version !== version ||
     parsed.kind !== kind ||
-    parsed.parentArtifactId !== parentArtifactId
+    parsed.parentArtifactId !== parentArtifactId ||
+    parsed.orderedScope !== undefined
   ) {
     throw new ProjectHierarchyStaleCursorError(version);
   }
@@ -487,7 +480,6 @@ function resolveCursorOffset(
   return index + 1;
 }
 
-/** Encode the storage-level keyset and hierarchy revision into an opaque cursor. */
 export function encodeProjectHierarchyCursor(
   cursor: ProjectHierarchyCursorInput
 ): string {
@@ -499,7 +491,6 @@ export function encodeProjectHierarchyCursor(
   ).toString("base64url");
 }
 
-/** Decode and validate an opaque hierarchy cursor at the API trust boundary. */
 export function decodeProjectHierarchyCursor(
   cursor: string
 ): ProjectHierarchyCursor {
@@ -532,6 +523,14 @@ const projectHierarchyCursorSchema = z.object({
   artifactId: z.string().uuid(),
   createdAt: z.coerce.date().optional(),
   kind: z.enum(["child", "root"]),
+  orderedScope: z
+    .object({
+      key: z.string().max(160),
+      anchor: z.string().length(64),
+      revision: z.string().length(64),
+      storedOrder: z.literal(true).optional(),
+    })
+    .optional(),
   parentArtifactId: z.string().uuid().optional(),
   sortOrder: z.number().int().nullable(),
   version: z.string().min(1).max(128),
@@ -556,7 +555,6 @@ type ProjectHierarchyCursorInput = Omit<ProjectHierarchyCursor, "createdAt"> & {
   createdAt: Date;
 };
 
-/** Truncation reasons contributed by the hierarchy window itself. */
 export function hierarchyWindowTruncationReasons(
   window: ProjectHierarchyWindow
 ): TreeTruncationReason[] {
@@ -570,7 +568,6 @@ export function hierarchyWindowTruncationReasons(
   return reasons;
 }
 
-/** Build flattened children from the hydrated subset without following omitted rows. */
 export function flattenHierarchyWindow(
   rootId: string,
   artifactsById: Map<string, ArtifactWithAssignee>,

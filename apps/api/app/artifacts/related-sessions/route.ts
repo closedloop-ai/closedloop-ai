@@ -40,14 +40,6 @@ const relatedSessionsBatchRequestSchema = z
     }
   });
 
-/**
- * POST /artifacts/related-sessions — page-shaped Related Sessions batch read.
- *
- * The route intentionally omits missing, foreign-org, and Session artifact ids
- * from `results` so callers cannot distinguish those cases by response shape.
- * A present key with an empty result means the artifact resolved and had no
- * eligible related sessions.
- */
 export const POST = withAnyAuth<
   RelatedSessionsBatchResponse,
   "/artifacts/related-sessions"

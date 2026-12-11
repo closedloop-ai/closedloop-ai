@@ -14,6 +14,7 @@ import {
 } from "@repo/api/src/types/github-read-model";
 import { GitHubInstallationStatus } from "@repo/database";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { BRANCH_OWNER_SEED_MARKER } from "@/__tests__/support/agent-sessions/existing-branch-rows-double";
 import type * as ReconcileModule from "@/app/comments/service/github/github-comment-reconcile";
 
 const getBranchesMock = vi.fn();
@@ -25,8 +26,6 @@ const listReviewsMock = vi.fn();
 const reconcilePullRequestCommentsMock = vi.fn();
 const queryStatusCheckRollupMock = vi.fn();
 const getGitHubSyncClientMock = vi.fn();
-// Marker object the mocked resolver mints; provider read functions receive it
-// as their first argument (PLN-1525: resolve once per operation, thread down).
 const installationOctokit = { kind: "installation-octokit" };
 
 vi.mock("@/app/branches/branch-detail-signal", () => ({
@@ -104,10 +103,6 @@ vi.mock("@repo/github", () => ({
   queryStatusCheckRollupWithProviderResult: queryStatusCheckRollupMock,
 }));
 
-// ISS-7721: the sweep draws through the sync pool. Tier 1 resolves the org's
-// covering installation first, so an App-installed org gets the same octokit it
-// always did — which is what this boundary run exercises.
-// PLN-2122: the sweep reads complete comment and review lists.
 vi.mock("@repo/github/pull-request-comment-lists", () => ({
   listAllPullRequestIssueComments: listIssueCommentsMock,
   listAllPullRequestReviewComments: listReviewCommentsMock,
@@ -220,9 +215,6 @@ const db = {
     update: vi.fn(),
     updateMany: vi.fn(),
   },
-  // ISS-10298: the branch row's LOC totals arrive from their own grouped
-  // statement, not from a `fileChanges` relation on the selected row, so the
-  // double owes the read this shape rather than an array on `state.branch`.
   branchFileChange: {
     groupBy: vi.fn(),
   },
@@ -233,9 +225,6 @@ const db = {
   gitHubInstallationRepository: {
     findMany: vi.fn(),
   },
-  // No `update`: ISS-7111 moved every `settings` write to `$executeRaw`, so a
-  // regression back to a read-modify-write fails loudly here instead of being
-  // absorbed by a double that quietly accepts the call.
   organization: {
     findUnique: vi.fn(),
   },
@@ -305,9 +294,6 @@ describe("GitHub backfill real boundary", () => {
         name: "closedloop-ai",
       },
     ]);
-    // ISS-7111: only the run-gate CLAIM still reads `settings`. All three
-    // settings writes are now single `jsonb_set` statements, so the write-back
-    // double this used to carry simulated a call production no longer makes.
     db.organization.findUnique.mockResolvedValue({
       settings: state.organizationSettings,
     });
@@ -330,8 +316,6 @@ describe("GitHub backfill real boundary", () => {
     db.pullRequestDetail.findUnique.mockImplementation(
       async () => state.pullRequest
     );
-    // FEA-3212: adopt now selects the single repo-less (githubId=null) row via
-    // findFirst before the githubId-keyed upsert.
     db.pullRequestDetail.findFirst.mockImplementation(({ where }) => {
       if (!state.pullRequest) {
         return null;
@@ -517,7 +501,7 @@ describe("GitHub backfill real boundary", () => {
       }
     );
     db.$executeRaw.mockImplementation((query) => {
-      if (!isGitHubReviewInsert(query)) {
+      if (!rawSqlIncludes(query, 'INSERT INTO "github_pr_reviews"')) {
         return 1;
       }
       const values = query.values ?? [];
@@ -536,20 +520,10 @@ describe("GitHub backfill real boundary", () => {
       persistLatestReviewInMemory(next);
       return 1;
     });
-    // FEA-4225: the candidate query gates on a valid linked session, so a
-    // backfilled branch with NO session link is not part of the list corpus.
-    // The mocked candidate read returns an empty page, matching what the real
-    // WHERE clause (with the `branchLinkedSessionExistsSql` predicate) would
-    // return for this session-less branch.
-    // FEA-4311: the `/comments` context now shares that same linked-session gate
-    // via `branchHasLinkedSession`, which issues its own `$queryRaw` after the
-    // two `listBranches` reads. This branch DOES have a linked session for the
-    // comments path (its provider projections are exposed through the row
-    // contract below), so the gate returns a matching row.
-    db.$queryRaw
-      .mockResolvedValueOnce([{ count: 0n }])
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([{ id: branchArtifactId }]);
+    const reads = [[{ count: 0n }], [], [], [{ id: branchArtifactId }]];
+    db.$queryRaw.mockImplementation(async (query) =>
+      rawSqlIncludes(query, BRANCH_OWNER_SEED_MARKER) ? [] : reads.shift()
+    );
     db.artifact.count.mockResolvedValue(1);
     db.artifact.findFirst.mockImplementation(async () => branchArtifactRow());
     db.artifact.findMany.mockImplementation(async () => [branchArtifactRow()]);
@@ -605,9 +579,6 @@ describe("GitHub backfill real boundary", () => {
       repositoryLimit: 1,
       approvedForVisibleWrites: true,
     });
-    // One credential draw per repository per backfill run (dry run + write
-    // run), before the read surfaces below execute (PLN-1525: resolve once,
-    // thread down).
     expect(getGitHubSyncClientMock).toHaveBeenCalledTimes(2);
     expect(getGitHubSyncClientMock).toHaveBeenCalledWith({
       organizationId,
@@ -636,17 +607,11 @@ describe("GitHub backfill real boundary", () => {
       reviewProjectionChangeCount: 1,
       statusCheckProjectionChangeCount: 1,
     });
-    // FEA-4225: GitHub backfill enriches the branch's PR/checks/review/comment
-    // projections (asserted above and below), but a backfilled branch with no
-    // linked session is NOT part of the agent Branches surface — the list corpus
-    // excludes it until a session links to it.
     expect(list).toMatchObject({
       total: 0,
       viewerScope: BranchViewerScope.Organization,
       items: [],
     });
-    // The same canonical membership boundary protects direct subresource reads:
-    // retained provider projections do not make a session-less Branch visible.
     expect(comments).toBeNull();
   });
 });
@@ -919,18 +884,16 @@ function persistLatestReviewInMemory(next: StoredReview): void {
   }
 }
 
-function isGitHubReviewInsert(query: unknown): query is {
-  strings: readonly string[];
-  values?: readonly unknown[];
-} {
-  return Boolean(
-    query &&
-      typeof query === "object" &&
-      "strings" in query &&
-      Array.isArray((query as { strings?: unknown }).strings) &&
-      (query as { strings: readonly string[] }).strings
-        .join("")
-        .includes('INSERT INTO "github_pr_reviews"')
+function rawSqlIncludes(
+  query: unknown,
+  fragment: string
+): query is { strings: readonly string[]; values?: readonly unknown[] } {
+  return (
+    typeof query === "object" &&
+    query !== null &&
+    "strings" in query &&
+    Array.isArray(query.strings) &&
+    query.strings.join("").includes(fragment)
   );
 }
 

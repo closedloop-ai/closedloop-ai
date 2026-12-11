@@ -11,17 +11,14 @@ import type { ComponentProps } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { GuidedOnboardingCreateOrganizationStep } from "../guided-onboarding-create-organization-step";
 
+const RESERVED_SLUG_MESSAGE = "This slug is reserved and cannot be used";
+
 vi.mock("@repo/design-system/components/ui/avatar", (importOriginal) =>
   avatarImageMockModule(importOriginal)
 );
 
 type StepProps = ComponentProps<typeof GuidedOnboardingCreateOrganizationStep>;
 
-/**
- * Mounts the phase on its own, with only the Radix context its `DialogTitle`
- * needs. The wizard shell is deliberately absent: what this file covers is the
- * step's own form behaviour, and the cross-phase dialog suite covers the rest.
- */
 function renderStep(overrides: Partial<StepProps> = {}) {
   render(
     <Dialog open>
@@ -110,5 +107,44 @@ describe("GuidedOnboardingCreateOrganizationStep", () => {
     await user.type(slugField, "acme");
     await user.click(submit);
     expect(onCreate).toHaveBeenCalledWith({ name: "Acme", slug: "acme" });
+  });
+  it("withholds a slug the API would refuse and says why", async () => {
+    const user = userEvent.setup();
+    const onCreate = vi.fn();
+    const { nameField, slugField, submit } = renderStep({ onCreate });
+
+    await user.type(nameField, "API");
+
+    expect(slugField).toHaveValue("api");
+    expect(slugField).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByText(RESERVED_SLUG_MESSAGE)).toBeInTheDocument();
+    expect(submit).toBeDisabled();
+
+    await user.type(nameField, " Labs");
+
+    expect(screen.queryByText(RESERVED_SLUG_MESSAGE)).toBeNull();
+    await user.click(submit);
+    expect(onCreate).toHaveBeenCalledWith({
+      name: "API Labs",
+      slug: "api-labs",
+    });
+  });
+
+  it("derives a slug no longer than the API accepts from a long name", async () => {
+    const user = userEvent.setup();
+    const onCreate = vi.fn();
+    const longName = `${"Northwind ".repeat(7)}Holdings`;
+    const { nameField, submit } = renderStep({
+      defaultName: longName,
+      onCreate,
+    });
+
+    await user.click(submit);
+
+    expect(nameField).toHaveValue(longName);
+    expect(onCreate).toHaveBeenCalledWith({
+      name: longName,
+      slug: "northwind-northwind-northwind-northwind-northwind-northwind-nort",
+    });
   });
 });

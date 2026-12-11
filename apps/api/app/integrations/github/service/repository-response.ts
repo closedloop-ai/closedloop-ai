@@ -22,7 +22,6 @@ export type InstallationRepositoryAcquisition = {
   observedAt: Date;
 };
 
-/** Map one installation REST repository without losing default authority. */
 export function mapInstallationRepositoryResponse(
   repository: InstallationRepositoryResponse,
   acquisition: InstallationRepositoryAcquisition

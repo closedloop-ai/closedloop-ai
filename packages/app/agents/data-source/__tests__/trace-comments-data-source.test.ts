@@ -55,12 +55,6 @@ function makeComment(overrides: Partial<TraceComment> = {}): TraceComment {
   };
 }
 
-/**
- * Build a comment payload as a version-skewed OLDER server returns it: the
- * `kind` classification field (FEA-4171) is absent from the JSON entirely. The
- * transport boundary must default it to `Comment` so consumers are not typed
- * against a value the response did not carry.
- */
 function makeLegacyPayloadWithoutKind(
   overrides: Partial<TraceComment> = {}
 ): TraceComment {

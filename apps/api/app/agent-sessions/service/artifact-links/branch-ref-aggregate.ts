@@ -16,72 +16,26 @@ import {
   PROSE_MENTION_REF_METHODS,
   sessionPrIdentityKey,
 } from "@repo/api/src/types/session-artifact-link";
-import { mergeBranchLifecycleEvents } from "./shared";
+import { mergeBranchLifecycleEvents } from "./branch-lifecycle-events";
 
-/**
- * Folded per-session evidence for one repository/branch identity.
- * This is the durable retry payload; replaying it must produce the same
- * Product-visible link metadata as immediate ingest.
- */
 export type BranchRefAggregate = {
   repositoryFullName: string;
   branchName: string;
   method: string;
   relation: ArtifactRefRelation;
   observedAt?: string;
-  /**
-   * Earliest PUSH-method observation TIMESTAMP, when the ref carried one. Drives
-   * `firstPushedAt` only. ISS-8148: never read this to decide WHETHER a push
-   * happened — `observedAt` is optional on the wire, so an older Desktop build
-   * emits a real `git_push` with no timestamp and this stays undefined.
-   */
   pushedAt?: string;
-  /**
-   * ISS-8148: a PUSH-method ref was observed, timestamp or not. This is the
-   * push-EVIDENCE bit; `pushedAt` is the push-TIME. Splitting them keeps a
-   * version-skewed producer's timestamp-less `git_push` from being read as
-   * "never pushed" (Cross-Repo Compatibility: a missing optional field degrades,
-   * it does not gate).
-   */
   pushObserved?: boolean;
-  /**
-   * ISS-8186 (tamsinb, #6080): a PULL-REQUEST ref in the same payload named
-   * this branch as its head, which vouches for a push without one having been
-   * observed on a branch ref.
-   *
-   * Kept as its own bit rather than folded into `pushObserved`, which would be a
-   * distinction collapse with a consequence: `pushObserved` also drives the
-   * timestamp-less `stampBranchFirstPush` upper bound, so a PR-vouched branch
-   * would acquire a fabricated `firstPushedAt` from a lane that observed no
-   * push. It lives on the AGGREGATE, not in a caller-side set, because the
-   * aggregate is what the durable retry store persists — a deferred identity
-   * whose only evidence is a same-batch PR ref would otherwise reach the drain
-   * stripped of the reason it was eligible.
-   */
   pullRequestObserved?: boolean;
-  /**
-   * False means the aggregate was produced only from PR head evidence; missing
-   * preserves legacy branch-ref retry rows as independent Branch evidence.
-   */
   branchRefObserved?: boolean;
-  /**
-   * Exact PR identities that justified PR-derived Branch evidence. Optional so
-   * older retry rows stay readable and Branch-only evidence stays unchanged.
-   */
   prRefs?: PersistedSessionPrRef[];
   branchLifecycleEvents: SyncedBranchLifecycleEvent[];
   directParticipation?: BranchParticipationKind;
   directParticipationMethod?: string;
   directParticipationObservedAt?: string;
-  /**
-   * ISS-10332: the desktop-set priority a deferred identity's ref carried, so
-   * the retry drain can seed it once the branch materializes. Optional so rows
-   * enqueued before this field existed still parse.
-   */
   priority?: Priority;
 };
 
-/** Stable identity key for one session's folded Branch evidence. */
 export function branchRefAggregateKey(input: {
   repositoryFullName: string;
   branchName: string;
@@ -89,7 +43,6 @@ export function branchRefAggregateKey(input: {
   return `${input.repositoryFullName}#${input.branchName}`;
 }
 
-/** Fold a branch ref into the per-target aggregate: strongest relation + latest observedAt win. */
 export function foldBranchRef(
   byTarget: Map<string, BranchRefAggregate>,
   targetKey: string,
@@ -104,7 +57,6 @@ export function foldBranchRef(
   byTarget.set(targetKey, mergeBranchRefAggregates(existing, incoming));
 }
 
-/** Merge two persisted aggregates without downgrading stronger evidence. */
 export function mergeBranchRefAggregates(
   existing: BranchRefAggregate,
   incoming: BranchRefAggregate
@@ -140,7 +92,6 @@ export function mergeBranchRefAggregates(
   if (incoming.pullRequestObserved) {
     merged.pullRequestObserved = true;
   }
-  // The later sync carries the desktop's current claim.
   if (incoming.priority) {
     merged.priority = incoming.priority;
   }
@@ -166,7 +117,6 @@ export function mergeBranchRefAggregates(
   return merged;
 }
 
-/** Merge a current PR-head snapshot, dropping persisted PR refs it no longer names. */
 export function mergeBranchRefAggregatesReplacingPullRequestRefs(
   existing: BranchRefAggregate,
   incoming: BranchRefAggregate
@@ -217,7 +167,6 @@ function branchRefAggregateFromRef(
   return aggregate;
 }
 
-/** Fold a PR ref with explicit head Branch identity into retryable Branch evidence. */
 export function branchRefAggregateFromPullRequestRef(
   ref: SyncedPullRequestArtifactRef & { branchName: string },
   prRef: PersistedSessionPrRef
@@ -274,7 +223,6 @@ export function mergePersistedSessionPrRefs(
       if (!ref.method) {
         Reflect.deleteProperty(existing, "method");
       } else if (existing.method) {
-        // Intentional: command-derived evidence has no method and is never weakened by prose.
         existing.method = ref.method;
       }
     }
@@ -525,24 +473,6 @@ function mergeBranchRefObserved(
   return undefined;
 }
 
-/**
- * ISS-8186: split a session's folded branch identities into the ones this slice
- * materializes INLINE and the ones it defers.
- *
- * The branch lane awaits one `ensureBranchArtifactRow` per distinct identity
- * inside the session's own write transaction, and the identity count comes from
- * that session's whole `artifactRefs` array — a different, earlier lane than the
- * monitored-activity persist, whose own work is uncapped since ISS-9860, so
- * nothing in that later lane ever bounded this one (whitlockk, #5990).
- *
- * Insertion order is the payload's own ref order, so the split is deterministic
- * across retries of the same payload: a given identity lands on the same side
- * every time, and the deferred set does not churn.
- *
- * NOTHING IS DROPPED — the caller enqueues `deferred` into the durable branch
- * materialization retry store. A truncating version of this helper would be a
- * silent data loss, not a bound.
- */
 export function partitionBranchMaterializationBudget(
   byIdentity: ReadonlyMap<string, BranchRefAggregate>,
   budget: number

@@ -1,11 +1,3 @@
-/**
- * @file docs-help-search-index.test.ts
- * @description Behavioral tests for the FEA-3843 / PRD-555 M1 local docs search
- * index (`src/main/docs-help/docs-search-index.ts`). Builds the index over a
- * synthetic bundle and asserts that queries return ranked hits with the right
- * match field, AND semantics, excerpting, and clamping — the search contract the
- * `docs-help` IPC surfaces.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { DocsBundle } from "../src/main/docs-help/docs-bundle-types.js";
@@ -77,24 +69,16 @@ test("search returns a body match with an excerpt around the term", () => {
 
 test("search labels a group-only match as Group with a description excerpt", () => {
   const index = buildDocsSearchIndex(fixtureBundle());
-  // "essentials" is only in essentials/settings' group facet — not in any
-  // title, heading, or body. It must not be mislabeled as a body match with a
-  // bogus body excerpt.
   const hits = index.search("essentials");
   assert.equal(hits.length, 1);
   assert.equal(hits[0].path, "essentials/settings");
   assert.equal(hits[0].matchField, DocsHelpMatchField.Group);
-  // The essentials/settings fixture has no description, so the excerpt falls
-  // back to a body slice; the label, not the excerpt, is what this pins.
   assert.equal(hits[0].headingSlug, undefined);
 });
 
 test("search uses AND semantics across terms", () => {
   const index = buildDocsSearchIndex(fixtureBundle());
-  // "loop" appears in concepts/loops; "settings" only in essentials/settings.
-  // No single page contains both, so there are no hits.
   assert.deepEqual(index.search("loop settings"), []);
-  // Both terms live in concepts/loops.
   const hits = index.search("loop artifacts");
   assert.equal(hits.length, 1);
   assert.equal(hits[0].path, "concepts/loops");
@@ -108,10 +92,8 @@ test("search returns no hits for an empty or whitespace query", () => {
 
 test("search clamps the limit to at least 1 and returns at most that many", () => {
   const index = buildDocsSearchIndex(fixtureBundle());
-  // Every page mentions a common-ish term; ask for a single hit.
   const single = index.search("a", 1);
   assert.ok(single.length <= 1);
-  // A non-positive limit floors to 1 rather than returning everything/none.
   const floored = index.search("a", 0);
   assert.ok(floored.length <= 1);
 });

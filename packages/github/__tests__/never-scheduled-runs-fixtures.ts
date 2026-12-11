@@ -1,11 +1,3 @@
-// Shared fixtures for the two suites over `never-scheduled-runs.ts`.
-//
-// `never-scheduled-runs.test.ts` owns the readers' ordinary behaviour and
-// `open-pull-requests-partial-read.test.ts` owns what happens when GitHub
-// refuses part of an answer. Both build the same PR-node and page shapes, and
-// the shape is fiddly enough — a nested rollup whose `totalCount` has to be able
-// to disagree with its node count — that two hand-rolled copies would drift.
-
 import type { Octokit } from "@octokit/rest";
 import { type Mock, vi } from "vitest";
 import {
@@ -19,7 +11,6 @@ export const REPO = "my-repo";
 export const HEAD_SHA = "a".repeat(40);
 export const OTHER_HEAD_SHA = "b".repeat(40);
 
-/** A fresh transport per suite: `vi.fn()` state must not cross test files. */
 export function createOctokitMock(): {
   request: Mock;
   graphql: Mock;
@@ -39,8 +30,6 @@ export function pullRequestNode(overrides: Record<string, unknown> = {}) {
     number: 4711,
     headRefName: "feat/thing",
     headRefOid: HEAD_SHA,
-    // Non-null in GitHub's schema, and read by the readiness sweep (ISS-6018)
-    // rather than by the never-scheduled derivation.
     baseRefName: "main",
     isDraft: false,
     mergeable: "MERGEABLE",
@@ -99,10 +88,7 @@ export function expectOkPullRequests(result: OpenPullRequestsReadResult) {
   return result;
 }
 
-// ISS-11906 — one open PR whose head carries a required Actions check and a
-// private app's check.
 export const ACTIONS_APP_ID = 15_368;
-/** `datadog-closedloop-ai`: private, so GitHub refuses its `CheckSuite.app` to `GITHUB_TOKEN`. */
 export const PRIVATE_APP_ID = 1_398_880;
 const PRIVATE_APPS = new Set([PRIVATE_APP_ID]);
 const SUITE_APPS: Record<string, number> = {
@@ -117,14 +103,6 @@ const INTEGRATION_SUITES_ALIAS =
   /(integration\d+Suites): checkSuites\(first: \d+, filterBy: \{appId: (\d+)\}\)(.*)$/gm;
 const REFUSED = "Resource not accessible by integration";
 
-/**
- * One open PR whose head carries a required Actions check and a private app's
- * check, answered as GitHub answers the query it is sent: `app` refused on the
- * private suite, and `checkSuites(filterBy: {appId})` listing only that app's.
- * It returns only the fields the query selects, so a selection the reader stops
- * sending is a field the reader stops getting. `listsNoSuites` answers every
- * `checkSuites` page empty, as a listing that under-reads would.
- */
 export function privateAppGithub(options: {
   refusePrivateApps: boolean;
   listsNoSuites?: boolean;

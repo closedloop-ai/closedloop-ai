@@ -1,3 +1,4 @@
+import { storedCalendarDay } from "@repo/api/src/constants";
 import type {
   CustomFieldEnumOption,
   CustomFieldWithOptions,
@@ -26,18 +27,10 @@ import { formatPeopleSortKey } from "./display-value";
 import { resolvePeopleMap } from "./people-resolution";
 import { InvalidReferenceTargetError } from "./reference-targets";
 
-/** Maximum number of enum options per custom field (AC-017). */
 export const MAX_ENUM_OPTIONS_PER_FIELD = 100;
 
-/** Maximum number of characters for TEXT field values (AC-017). */
 export const MAX_TEXT_VALUE_LENGTH = 10_000;
 
-/**
- * Separator between option names in a MULTI_ENUM field's display value.
- *
- * `enumOptionsService` re-derives the same string in SQL on rename, so this is
- * the one place the separator is declared.
- */
 export const MULTI_ENUM_DISPLAY_SEPARATOR = ", ";
 
 /**
@@ -106,20 +99,14 @@ export async function computeDisplayValue(
       if (Number.isNaN(date.getTime())) {
         return String(rawValue);
       }
-      return date.toLocaleDateString("en-US", {
+      return storedCalendarDay(date).toLocaleDateString("en-US", {
         year: "numeric",
         month: "short",
         day: "numeric",
+        timeZone: "UTC",
       });
     }
 
-    // The string cached here is the SORT KEY, not what a read renders — PEOPLE
-    // is `ResolvedOnRead` (DISPLAY_VALUE_STRATEGY), so `resolveDisplayValue`
-    // derives the rendered string from the same users on every read. Both sides
-    // order through `orderRowsBy` against the stored ids and format through
-    // `formatPeopleDisplayValue` (`formatPeopleSortKey` is that pair, named),
-    // so the key and the label cannot disagree. A user rename re-derives the
-    // cached key through the same helper (`refreshPeopleDisplayValuesForUser`).
     case CustomFieldType.People: {
       const ids = Array.isArray(rawValue) ? rawValue : [String(rawValue)];
       if (ids.length === 0) {
@@ -130,10 +117,6 @@ export async function computeDisplayValue(
       return formatPeopleSortKey(ids, byId);
     }
 
-    // Reference display strings are resolved from the target artifacts on read
-    // and never persisted (DISPLAY_VALUE_STRATEGY). Returning "" here keeps the
-    // stored column empty for these types, so a stale string can never be read
-    // back even if a future caller forgets the strategy check.
     case CustomFieldType.Reference:
     case CustomFieldType.ReferenceMulti: {
       return "";
@@ -145,23 +128,11 @@ export async function computeDisplayValue(
   }
 }
 
-/**
- * Formats a numeric value according to the field's number format configuration.
- */
 function formatNumber(field: CustomFieldWithOptions, num: number): string {
   const precision = field.precision ?? 0;
   const format = field.numberFormat ?? NumberFormat.None;
 
   if (format === NumberFormat.Duration) {
-    // Milliseconds in, elapsed span out — the unit is the field's contract, not
-    // this formatter's choice. `precision` does not apply: a duration's
-    // granularity is its unit ladder.
-    //
-    // A negative or non-finite span is NOT a duration. The write path rejects
-    // both, so reaching here means a corrupt row — and rendering it as `""`
-    // would make it identical to a field nobody ever set. Fall through to the
-    // plain number instead: the bad value stays visible and stays distinct from
-    // an absence.
     if (isValidCustomFieldDurationMs(num)) {
       return formatCustomFieldDurationMs(num);
     }
@@ -198,11 +169,9 @@ function formatNumber(field: CustomFieldWithOptions, num: number): string {
       : `${formatted}${label}`;
   }
 
-  // NumberFormat.None — plain number with precision
   return formatPlainNumber(num, precision);
 }
 
-/** Plain localized number — the NONE format, and the corrupt-duration fallback. */
 function formatPlainNumber(num: number, precision: number): string {
   return new Intl.NumberFormat("en-US", {
     minimumFractionDigits: precision,
@@ -210,16 +179,6 @@ function formatPlainNumber(num: number, precision: number): string {
   }).format(num);
 }
 
-/**
- * Resolves a DURATION field's raw input to canonical milliseconds, or `null`
- * when it is not a duration at all.
- *
- * The wire accepts both spellings on purpose: a number is already milliseconds
- * (what a machine-populated cycle-time column sends), and a string is the human
- * span a person types. Normalizing here — rather than in the editor alone —
- * is what makes the round trip hold for every client, including an API-key
- * caller that never loads the editor.
- */
 export function coerceCustomFieldDurationMs(
   value: string | number
 ): number | null {
@@ -359,9 +318,6 @@ function validateNumberValue(
       `Invalid value for NUMBER field: expected a number, got ${typeof value}.`
     );
   }
-  // A duration is a narrower number that also accepts a human spelling, so it
-  // is validated against the parser rather than against `Number()` — "1h 12m"
-  // is a legal duration and an illegal plain number.
   if (numberFormat === NumberFormat.Duration) {
     if (coerceCustomFieldDurationMs(value) === null) {
       throw new InvalidFieldValueError(
@@ -385,20 +341,12 @@ function validateEnumValue(value: string | number | string[]): void {
   }
 }
 
-/**
- * Shape-only check for reference values. Whether the named targets exist and
- * are of a permitted source is decided against the database in
- * `reference-targets.ts`; this stays synchronous like every other case here.
- */
 function validateReferenceShape(
   fieldType:
     | typeof CustomFieldType.Reference
     | typeof CustomFieldType.ReferenceMulti,
   value: string | number | string[]
 ): void {
-  // InvalidReferenceTargetError, not a bare Error: a malformed reference value
-  // is a caller mistake, and the routes map only this class to a 400. Throwing
-  // the generic shape here would report a client error as a 500.
   if (fieldType === CustomFieldType.Reference) {
     if (typeof value !== "string") {
       throw new InvalidReferenceTargetError(
@@ -450,15 +398,6 @@ function validateDateValue(value: string | number | string[]): void {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Reserved field name validation
-// ---------------------------------------------------------------------------
-
-/**
- * Built-in property names per entity type that cannot be used as custom field names.
- * Case-insensitive comparison is used to prevent naming conflicts with existing
- * entity properties shown in the UI.
- */
 const RESERVED_NAMES_BY_ENTITY_TYPE: Record<
   CustomFieldEntityType,
   ReadonlySet<string>
@@ -512,7 +451,6 @@ const RESERVED_NAMES_BY_ENTITY_TYPE: Record<
   ]),
 };
 
-/** Friendly display labels for entity types shown in error messages. */
 const ENTITY_TYPE_DISPLAY_NAMES: Record<CustomFieldEntityType, string> = {
   [CustomFieldEntityType.Project]: "Project",
   [CustomFieldEntityType.Document]: "Document",
@@ -520,16 +458,6 @@ const ENTITY_TYPE_DISPLAY_NAMES: Record<CustomFieldEntityType, string> = {
   [CustomFieldEntityType.Branch]: "Branch",
 };
 
-/**
- * Thrown when a submitted VALUE is rejected: a type mismatch, a disabled or
- * unknown enum option, a user outside the organization, a non-duration span.
- *
- * A distinct class, not a bare `Error`, because the route layer maps this to a
- * 400. `PrismaClientKnownRequestError` and friends are also `Error`, so an
- * `instanceof Error` arm would hand a connection failure or a timeout the same
- * non-retryable 400 — with the raw driver message as the body, and skipping the
- * `errorResponse` logging that makes a DB incident visible.
- */
 export class InvalidFieldValueError extends Error {
   constructor(message: string) {
     super(message);
@@ -537,10 +465,6 @@ export class InvalidFieldValueError extends Error {
   }
 }
 
-/**
- * Thrown when a custom field name conflicts with a built-in property name
- * on one of its target entity types.
- */
 export class ReservedNameError extends Error {
   constructor(name: string, entityType: CustomFieldEntityType) {
     const label = ENTITY_TYPE_DISPLAY_NAMES[entityType] ?? entityType;

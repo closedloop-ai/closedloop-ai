@@ -1,11 +1,3 @@
-/**
- * ISS-11212 review fixes against a real Postgres: what a reconcile's lists may
- * still overwrite once something newer has been written. A list carries no
- * ordering key for a review thread's resolution or for a review summary's
- * edited body (`edited` keeps `submitted_at`), so a write that lands after the
- * list was read must survive it; and while the previous API bundle still
- * serves, its projection timestamp counts as the stored key.
- */
 import { GitHubCommentThreadKind, ThreadStatus, withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
 import { GitHubProviderResultStatus } from "@repo/github/provider-result";
@@ -98,7 +90,6 @@ async function storedThread(scope: GitHubCommentScope) {
   );
 }
 
-/** A provider-confirmed resolution, as the review-thread webhook applies it. */
 async function resolveByWebhook(
   scope: GitHubCommentScope,
   resolvedById: string
@@ -125,7 +116,6 @@ async function resolveByWebhook(
   );
 }
 
-/** The stored root comment as the list returns it, so only its thread differs. */
 function listedRootComment() {
   return providerReviewComment(ROOT_COMMENT_ID, {
     body: `body ${ROOT_COMMENT_ID}`,

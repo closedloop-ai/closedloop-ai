@@ -1,14 +1,3 @@
-/**
- * ISS-10021 — the Branches row's LOC per $ reads
- * `BranchListMetricBundle.canonicalLocPerDollar` as a whole CARD shape: its own
- * id and its own copy, not a number swapped under another card's sentence.
- *
- * ISS-10021 was drafted to move that read behind `total-estimated-cost-metrics`,
- * on the premise that #7021 had made it unconditional by accident; ISS-9970
- * (#7066) then landed on `main` and made it unconditional deliberately — one
- * dollar basis. ISS-10636 has since retired the gate outright, so every case
- * below renders with NO flag seeded (AC-5), which is the only state left.
- */
 import { BranchMetricAvailability } from "@repo/api/src/types/branch-metrics";
 import { TOTAL_ESTIMATED_COST_LABEL } from "@repo/api/src/types/total-estimated-cost-copy";
 import { FeatureFlagAdapterProvider } from "@repo/app/shared/feature-flags/provider";
@@ -19,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import { ApprovedBranchesSummaryCards } from "../approved-branches-summary-cards";
 import { makeBranchListMetrics } from "../branch-analytics-fixtures";
 
-const RATIO_CARD_LABEL = "LOC per $";
+const RATIO_CARD_LABEL = "Pushed LOC per $";
 
 function complete(value: number) {
   return {
@@ -27,7 +16,6 @@ function complete(value: number) {
   } as const;
 }
 
-/** Three distinct ratios, so the DOM says which field the card selected. */
 function metrics(overrides: Parameters<typeof makeBranchListMetrics>[0] = {}) {
   return makeBranchListMetrics({
     activeBranches: complete(3),
@@ -65,7 +53,7 @@ function ratioCard(): HTMLElement {
   return card;
 }
 
-describe("ISS-10021 LOC per $ on the canonical basis", () => {
+describe("ISS-10021 Pushed LOC per $ on the canonical basis", () => {
   it("renders canonicalLocPerDollar", () => {
     renderRow(metrics());
     expect(ratioCard()).toHaveTextContent("7.5 LOC/$");

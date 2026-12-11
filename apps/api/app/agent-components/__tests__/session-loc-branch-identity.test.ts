@@ -1,20 +1,8 @@
-/**
- * ISS-9713 branch coverage for `loadSessionLocBranchIdentities` and
- * `sessionLocEntryBranchIdentity`. Drives the real reader against a minimal
- * `artifactLink` double and inspects the resulting identity map, so each
- * assertion pins an OBSERVABLE selection outcome rather than merely
- * executing a line.
- */
 import { BranchParticipationKind } from "@repo/api/src/types/branch";
 import { SessionArtifactLinkKind } from "@repo/api/src/types/session-artifact-link";
 import { describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  // The real `sessionPrLinkKindWhere` always populates `.OR` for the Metric
-  // audience, so `metricSessionPrLinkKindClauses`'s `?? []` fallback in
-  // session-loc-branch-identity.ts is otherwise unreachable through this
-  // module's real dependency. Mocking it to omit `.OR` is the only way to
-  // exercise that fallback and prove what it produces.
   sessionPrLinkKindWhere: vi.fn(() => ({}) as { OR?: unknown[] }),
 }));
 
@@ -152,8 +140,6 @@ describe("loadSessionLocBranchIdentities", () => {
   it("breaks a priority-and-recency tie by repository name, treating a missing repository as sorting before a named one", async () => {
     const tieDate = new Date("2026-02-01T00:00:00.000Z");
     const { result } = await loadIdentities([
-      // Existing link has a named repo; the later link with no repo compares
-      // as "less than" it and wins.
       branchLink({
         sourceId: "s-null-repo-wins",
         targetId: "t-1",
@@ -172,8 +158,6 @@ describe("loadSessionLocBranchIdentities", () => {
           branch: { branchName: "branch-1", repositoryFullName: "" },
         },
       }),
-      // Existing link has no repo; the later link WITH a repo does not
-      // compare as "less than" it, so the no-repo existing entry is kept.
       branchLink({
         sourceId: "s-null-repo-kept",
         targetId: "t-3",
@@ -225,12 +209,6 @@ describe("loadSessionLocBranchIdentities", () => {
           branch: { branchName: "branch-c2", repositoryFullName: "repo-tie" },
         },
       }),
-      // Fully tied on priority, recency, repository, AND branch — only the
-      // target id comparison remains to produce a deterministic result. The
-      // two candidates are content-identical by design (targetId is internal
-      // and not part of the returned identity), so this pins that the
-      // comparator completes and the reducer keeps exactly one entry rather
-      // than which literal link supplied it.
       branchLink({
         sourceId: "s-full-tie",
         targetId: "t-d1",

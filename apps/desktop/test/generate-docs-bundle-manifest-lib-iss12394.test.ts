@@ -1,7 +1,3 @@
-/**
- * ISS-12394 — branch coverage for the docs-bundle generator's pure half on the
- * inputs `docs-bundle-manifest-lib.test.ts` does not feed it.
- */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -98,7 +94,6 @@ describe("extractHeadings", () => {
     const body = [
       "# Top",
       "## Getting *Started*",
-      // JSX is stripped before inline code is unwrapped, so this empties out.
       "### `<Tag>`",
       "```",
       "## not a heading",
@@ -192,7 +187,6 @@ describe("buildGroupIndex", () => {
         "guides",
       ],
     });
-    // A non-string title falls back to the inherited separator group.
     writeMeta("guides", {
       title: 7,
       pages: ["first", "---Advanced---", "second"],

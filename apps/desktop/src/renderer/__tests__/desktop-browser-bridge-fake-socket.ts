@@ -1,11 +1,5 @@
 import { desktopBrowserBridgeEvent } from "../../shared/desktop-browser-bridge-contract.mjs";
 
-/**
- * The in-memory stand-in for `socket.io-client` the bridge suites share. It
- * imports nothing from the module under test, so a `vi.mock("socket.io-client")`
- * factory can load it without a cycle through the bridge's own import of the
- * real client.
- */
 export type FakeBridgeSocket = {
   deliver: (event: string, payload: unknown) => void;
   disconnect: () => void;
@@ -15,10 +9,8 @@ export type FakeBridgeSocket = {
   sent: { event: string; payload: unknown }[];
 };
 
-/** The client id the broker stamps on every frame in these suites. */
 export const CLIENT_ID = "client-1";
 
-/** Every socket `io()` has opened in this module registry, oldest first. */
 export const openedSockets: FakeBridgeSocket[] = [];
 
 export function io(): FakeBridgeSocket {
@@ -62,14 +54,12 @@ export function callbackFor(callbackId: string): Record<string, unknown> {
   return { args: [], callbackId, clientId: CLIENT_ID };
 }
 
-/** The host answers a request across several awaits; settle all of them. */
 export function flushHostRequest(): Promise<void> {
   return new Promise((resolve) => {
     globalThis.setTimeout(resolve, 0);
   });
 }
 
-/** Every payload the socket emitted under one event, oldest first. */
 export function sentPayloads(
   socket: FakeBridgeSocket,
   event: string
@@ -110,7 +100,6 @@ export function lastCallbackId(socket: FakeBridgeSocket): string {
   return args[0].callbackId;
 }
 
-/** Answer the client's latest request the way the broker relays a host reply. */
 export function answerLastRequest(
   socket: FakeBridgeSocket,
   answer: { error?: unknown; result?: unknown }
@@ -122,7 +111,6 @@ export function answerLastRequest(
   });
 }
 
-/** A request frame as the broker delivers it to the host. */
 export function invokeFrame(
   path: string,
   requestId: string,

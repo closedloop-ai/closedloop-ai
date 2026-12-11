@@ -1,9 +1,6 @@
 import { Checkbox } from "@repo/design-system/components/ui/checkbox";
 import type { Meta, StoryObj } from "@storybook/react";
 
-/**
- * A control that allows the user to toggle between checked and not checked.
- */
 const meta: Meta<typeof Checkbox> = {
   title: "Primitives v1.0/Inputs/Checkbox",
   component: Checkbox,
@@ -33,14 +30,8 @@ export default meta;
 
 type Story = StoryObj<typeof meta>;
 
-/**
- * The default form of the checkbox.
- */
 export const Default: Story = {};
 
-/**
- * Use the `disabled` prop to disable the checkbox.
- */
 export const Disabled: Story = {
   args: {
     id: "disabled-terms",

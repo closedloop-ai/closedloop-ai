@@ -1,12 +1,3 @@
-/**
- * @file sync-source-pr-filter.test.ts
- * @description FEA-2806 — the desktop sync source's `pullRequestRows` query must
- * include PRs with `method = 'harness_pr_link'` (the session's actual PR work)
- * regardless of relation, while excluding `pr_url_in_tool_use` noise PRs that
- * have `relation = 'referenced'`.
- *
- * Drives the real SQLite → `loadSyncedSessions` boundary.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -18,7 +9,6 @@ import { openSqliteAgentDatabase } from "../src/main/database/sqlite.js";
 function emptyAttributionCache() {
   return {
     attributionByCwd: new Map(),
-    launchMetadataRootByCwd: new Map(),
     repoFullNameByPath: new Map(),
   };
 }

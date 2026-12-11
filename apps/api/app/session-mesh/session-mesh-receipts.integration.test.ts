@@ -74,10 +74,6 @@ const AUTHOR_AGENT = "codex:author";
 
 type World = Awaited<ReturnType<typeof harness.seedWorld>>;
 
-/**
- * ISS-12552: an API-key Session Mesh write records a receipt in
- * the write's own transaction; a request the mesh wrapper refuses records none.
- */
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 session mesh write receipts",
   () => {
@@ -275,7 +271,7 @@ describe.skipIf(!keys().DATABASE_URL)(
       expect(await countReceipts(world.organizationId)).toBe(0);
     });
 
-    it("with the flag off unregister, acknowledge and subscribe open no transaction, as on main", async () => {
+    it("with receipts off only acknowledgment opens its required coordination-outbox transaction", async () => {
       const world = await harness.seedWorld();
       const messageId = await seedDelivery(world);
       turnAttributionFlagOff();
@@ -305,7 +301,7 @@ describe.skipIf(!keys().DATABASE_URL)(
       ].map((response) => response.status);
 
       expect(statuses).toEqual([200, 200, 200]);
-      expect(transactions.opened).toBe(0);
+      expect(transactions.opened).toBe(1);
       expect(await deliveryStatus(messageId)).toBe("acknowledged");
       expect(await countSubscriptions(world.organizationId)).toBe(1);
     });
@@ -362,7 +358,6 @@ async function register(
   }
 }
 
-/** A message another member published, queued for the caller's agent. */
 async function seedDelivery(world: World): Promise<string> {
   const author = await createTestUser(world.organizationId);
   await register(world.organizationId, world.userId, CALLER_AGENT);

@@ -6,7 +6,7 @@ import {
 } from "../src/main/database/branch-analytics-phase-evidence.js";
 import { seeder, withAcDb } from "./branch-reads-ac-test-helpers.js";
 
-test("ISS-5253: phase-evidence caps are scoped to the exact branch cohort", async () => {
+test("ISS-5253: phase-evidence reads are scoped to the exact branch cohort", async () => {
   await withAcDb(async (db) => {
     const seed = seeder(db);
     const requestedBranch = await seed.branch({ branch: "feature/requested" });
@@ -35,15 +35,13 @@ test("ISS-5253: phase-evidence caps are scoped to the exact branch cohort", asyn
     ]);
 
     assert.deepEqual(
-      activity.rows.map(({ sessionId }) => sessionId),
+      activity.map(({ sessionId }) => sessionId),
       ["requested-session"]
     );
     assert.deepEqual(
-      lifecycle.rows.map(({ sessionId }) => sessionId),
+      lifecycle.map(({ sessionId }) => sessionId),
       ["requested-session"]
     );
-    assert.equal(activity.capped, false);
-    assert.equal(lifecycle.capped, false);
   });
 });
 

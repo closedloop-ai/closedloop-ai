@@ -1,54 +1,52 @@
-import type { Prisma } from "@repo/database";
+import type { UsageComparisonWindow } from "@repo/api/src/utils/session-usage-comparison";
+import { Prisma } from "@repo/database";
 import type { LimitFunction } from "p-limit";
+import pLimit from "p-limit";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { AgentSessionDeliveryMetrics } from "@/lib/agent-session-delivery-metrics";
+import type {
+  AgentSessionDeliveryMetrics,
+  MergedPrBranchRef,
+} from "@/lib/agent-session-delivery-metrics";
 import { createDbFanoutLimiter } from "@/lib/db-fanout";
 import { MergedPrBranchAdmissionKind } from "@/lib/session-pr-links";
+import type { SessionPopulation } from "@/lib/session-pr-links-sql";
 import type { NumeratorBranchCohort } from "./loc-per-dollar-coverage";
 import type { SessionUsageInput } from "./records";
-import type { UsageComparisonWindow } from "./usage-comparison";
+import type { SessionSummaryCohort } from "./session-summary-cohort";
 
-// Capture the `where` and window handed to the delivery engine, plus the `where`
-// each collaborator receives, so the tests can assert the SCOPE (session-activity
-// date window stripped, FEA-4295) and the IN-WINDOW cost denominator (ISS-6398).
 type DeliveryCall = {
-  where: Prisma.SessionDetailWhereInput;
+  population: SessionPopulation;
   costUsd: number | null;
   mergeWindow: { start: number; end: number } | null;
 };
 const deliveryCalls: DeliveryCall[] = [];
-const usageWhereInputs: SessionUsageInput[] = [];
+const compiledInputs: SessionUsageInput[] = [];
+const compiledCohorts: SessionSummaryCohort[] = [];
 
-/** The in-window total spend the composition root classifies and passes in. */
 const WINDOWED_TOTAL_COST = 42;
 
-// `buildUsageSummaryWhere` echoes the (possibly date-stripped) filters back as a
-// sentinel `where` so the test can prove which filters reached the scope builder.
-vi.mock("./usage-summary-where", () => ({
-  buildUsageSummaryWhere: vi.fn((input: SessionUsageInput) => {
-    usageWhereInputs.push(input);
-    return Promise.resolve({
-      __startDate: input.filters.startDate,
-      __endDate: input.filters.endDate,
-      __facet: input.filters.harness,
-    } as unknown as Prisma.SessionDetailWhereInput);
-  }),
-}));
+vi.mock("./session-summary-cohort", async () => {
+  const actual = await vi.importActual<
+    typeof import("./session-summary-cohort")
+  >("./session-summary-cohort");
+  return {
+    ...actual,
+    compileSessionSummaryCohorts: vi.fn((input: SessionUsageInput) => {
+      compiledInputs.push(input);
+      const cohort = sentinelCohort(input);
+      compiledCohorts.push(cohort);
+      return Promise.resolve({ cohort, excluding: () => cohort });
+    }),
+  };
+});
 
-// ISS-5809 split the adapter into a window-INDEPENDENT collection pass and a
-// per-window compute, so the mock follows that seam. The collector returns a
-// sentinel "PR" carrying the scope it was called with; the compute reads that
-// sentinel back out, which is what lets these tests keep asserting the delivery
-// `where` AND lets the two-window test prove both windows evaluated the SAME
-// collected set.
-const collectCalls: Prisma.SessionDetailWhereInput[] = [];
-/** ISS-9924: the `mergedAt` span each collection pass was bounded to. */
+const collectCalls: SessionPopulation[] = [];
 const collectReadWindows: ({ start: number; end: number } | null)[] = [];
 const collectOrganizationIds: string[] = [];
-/** ISS-6136: the fan-out limiter each downstream read was handed, if any. */
 const collectLimiters: (LimitFunction | undefined)[] = [];
 const coverageLimiters: (LimitFunction | undefined)[] = [];
-type SentinelPr = { __where: Prisma.SessionDetailWhereInput };
+const SNAPSHOT_LIMITER = pLimit(1);
+type SentinelPr = { __population: SessionPopulation };
 
 vi.mock("@/lib/agent-session-delivery-metrics", async () => {
   const actual = await vi.importActual<
@@ -56,33 +54,37 @@ vi.mock("@/lib/agent-session-delivery-metrics", async () => {
   >("@/lib/agent-session-delivery-metrics");
   return {
     ...actual,
-    // ISS-6028 threads the org id ahead of the scope so the PR-side read is
-    // org-scoped in the statement; the scope this suite asserts on is the
-    // SECOND argument.
     collectMergedPrsForScope: vi.fn(
-      (
+      async (
         organizationId: string,
-        where: Prisma.SessionDetailWhereInput,
+        population: SessionPopulation,
         mergedWithin: { start: number; end: number } | null = null,
-        limiter?: LimitFunction
+        limiter?: LimitFunction,
+        continueOnSnapshot?: (
+          mergedBranches: readonly MergedPrBranchRef[],
+          oneAtATime: LimitFunction
+        ) => Promise<unknown>
       ) => {
         collectOrganizationIds.push(organizationId);
-        collectCalls.push(where);
+        collectCalls.push(population);
         collectReadWindows.push(mergedWithin);
         collectLimiters.push(limiter);
-        return Promise.resolve({
-          prs: [{ __where: where }],
-          // ISS-7705: one admitted merged PR on a known branch, merged at the
-          // START bound so it lands inside every window these cases select.
-          mergedBranches: [
-            {
-              branchArtifactId: MERGED_BRANCH_ID,
-              mergedAtMs: Date.parse(START),
-              admissionKind: MergedPrBranchAdmissionKind.ExactIdentity,
-              prIdentity: MERGED_PR_IDENTITY,
-            },
-          ],
-        });
+        const mergedBranches: MergedPrBranchRef[] = [
+          {
+            branchArtifactId: MERGED_BRANCH_ID,
+            mergedAtMs: Date.parse(START),
+            admissionKind: MergedPrBranchAdmissionKind.ExactIdentity,
+            prIdentity: MERGED_PR_IDENTITY,
+          },
+        ];
+        return {
+          prs: [{ __population: population }],
+          mergedBranches,
+          continued: await continueOnSnapshot?.(
+            mergedBranches,
+            SNAPSHOT_LIMITER
+          ),
+        };
       }
     ),
     computeDeliveryMetricsFromPrs: vi.fn(
@@ -91,7 +93,11 @@ vi.mock("@/lib/agent-session-delivery-metrics", async () => {
         costUsd: number | null,
         mergeWindow: { start: number; end: number } | null
       ): AgentSessionDeliveryMetrics => {
-        deliveryCalls.push({ where: prs[0].__where, costUsd, mergeWindow });
+        deliveryCalls.push({
+          population: prs[0].__population,
+          costUsd,
+          mergeWindow,
+        });
         return {
           mergedPrCount: 1,
           medianPrSize: null,
@@ -102,15 +108,9 @@ vi.mock("@/lib/agent-session-delivery-metrics", async () => {
   };
 });
 
-// ISS-7705: `collectDeliveryPrScope` now also probes LOC/$ coverage once the
-// scope has merged PRs. This suite is about the SCOPE and the merge WINDOW, not
-// the coverage read, so the probe is stubbed to keep these cases off the
-// database — `loc-per-dollar-coverage.test.ts` owns its behavior.
-const coverageDenominatorWheres: Prisma.SessionDetailWhereInput[] = [];
+const coverageDenominators: SessionPopulation[] = [];
 const coverageCohorts: NumeratorBranchCohort[] = [];
-/** The branch artifact the mocked merged PR is admitted against. */
 const MERGED_BRANCH_ID = "branch-artifact-merged";
-/** The identity that admitted it — what keeps a reused branch's other PR out. */
 const MERGED_PR_IDENTITY = "acme/repo#7";
 vi.mock("./loc-per-dollar-coverage", async () => {
   const actual = await vi.importActual<
@@ -122,12 +122,12 @@ vi.mock("./loc-per-dollar-coverage", async () => {
       (
         _organizationId: string,
         cohort: NumeratorBranchCohort,
-        _deliveryWhere: Prisma.SessionDetailWhereInput,
-        denominatorWhere: Prisma.SessionDetailWhereInput,
+        _delivery: SessionPopulation,
+        denominator: SessionPopulation,
         limiter?: LimitFunction
       ) => {
         coverageCohorts.push(cohort);
-        coverageDenominatorWheres.push(denominatorWhere);
+        coverageDenominators.push(denominator);
         coverageLimiters.push(limiter);
         return Promise.resolve({
           numeratorSessionCount: 0,
@@ -140,36 +140,29 @@ vi.mock("./loc-per-dollar-coverage", async () => {
   };
 });
 
-/** The denominator `where` these cases hand the scope; asserted in one case. */
-const DENOMINATOR_WHERE: Prisma.SessionDetailWhereInput = {
-  artifact: { organizationId: "org_denominator_sentinel" },
+const DENOMINATOR: SessionPopulation = {
+  containsSql: (sessionId) =>
+    Prisma.sql`denominator_sentinel_contains(${sessionId})`,
 };
 
 const { collectDeliveryPrScope, foldDeliverySummaryMetricsWithPrior } =
   await import("./delivery-metrics");
+const { sessionSummaryCohortRecords } = await import(
+  "./session-summary-cohort"
+);
 
-/**
- * ISS-7343 split the read into a DB half and a pure fold so the usage composition
- * root can run the scan concurrently with the cost split. These cases exercise the
- * two exactly as that root composes them, so the assertions below still describe
- * one production read.
- */
 async function computeDeliverySummaryMetricsWithPrior(
   input: SessionUsageInput,
   priorWindow: UsageComparisonWindow | null,
   windowedApiCost: number | null
 ) {
   return foldDeliverySummaryMetricsWithPrior(
-    await collectDeliveryPrScope(input, DENOMINATOR_WHERE, priorWindow),
+    await collectDeliveryPrScope(input, DENOMINATOR, priorWindow),
     priorWindow,
     windowedApiCost
   );
 }
 
-/**
- * The scope/window half of the read: the production caller always passes a prior
- * window explicitly, so these cases pin `null` and assert the current period only.
- */
 function computeCurrentDeliveryMetrics(input: SessionUsageInput) {
   return computeDeliverySummaryMetricsWithPrior(
     input,
@@ -192,7 +185,8 @@ function usageInput(
 
 beforeEach(() => {
   deliveryCalls.length = 0;
-  usageWhereInputs.length = 0;
+  compiledInputs.length = 0;
+  compiledCohorts.length = 0;
   collectCalls.length = 0;
   collectReadWindows.length = 0;
   collectOrganizationIds.length = 0;
@@ -206,39 +200,33 @@ describe("delivery scope (FEA-4295)", () => {
       usageInput({ startDate: START, endDate: END, harness: "claude" })
     );
 
-    // The scope builder was invoked with the date bounds removed (so the scan is
-    // NOT pre-windowed on session activity)…
-    const scopeInput = usageWhereInputs.at(-1);
+    const scopeInput = compiledInputs.at(-1);
     expect(scopeInput?.filters.startDate).toBeUndefined();
     expect(scopeInput?.filters.endDate).toBeUndefined();
-    // …but every OTHER facet is preserved.
     expect(scopeInput?.filters.harness).toBe("claude");
 
-    // The selected range is passed to the engine as the merge window (applied at
-    // `mergedAt`), NOT as a session-activity filter.
     expect(deliveryCalls.at(-1)?.mergeWindow).toEqual({
       start: Date.parse(START),
       end: Date.parse(END),
     });
   });
 
-  it("passes the delivery `where` unmodified (facets preserved) to the engine", async () => {
+  it("passes the delivery population unmodified (facets preserved) to the engine", async () => {
     await computeCurrentDeliveryMetrics(
       usageInput({ startDate: START, endDate: END, harness: "codex" })
     );
 
     const call = deliveryCalls.at(-1);
-    if (!call) {
+    const cohort = compiledCohorts.at(-1);
+    if (!(call && cohort)) {
       throw new Error("the delivery engine was never called");
     }
-    // The engine's `where` carries the facet but not the date window.
-    expect(call.where).toMatchObject({ __facet: "codex" });
-    expect(
-      (call.where as { __startDate?: string }).__startDate
-    ).toBeUndefined();
-    // ISS-6028: the caller's org is threaded alongside that scope, so the
-    // PR-side read is tenant-scoped in the statement and not only through the
-    // session join.
+    const records = sessionSummaryCohortRecords(cohort);
+    const probeId = Prisma.sql`probe.id`;
+    const membership = call.population.containsSql(probeId);
+    expect(membership).toEqual(records.containsSql(probeId));
+    expect(membership.values).toContain("codex");
+    expect(membership.values).not.toContain(START);
     expect(collectOrganizationIds.at(-1)).toBe("org-1");
   });
 
@@ -247,28 +235,20 @@ describe("delivery scope (FEA-4295)", () => {
       usageInput({ startDate: START, endDate: END, harness: "claude" })
     );
 
-    // The denominator is the spend of the SELECTED window, handed in by the
-    // composition root — the same figure its Cost card renders. Before ISS-6398
-    // this module ran its own cost split over the stripped scope below, so a 7d
-    // view divided in-window merged lines by all-time spend.
     const call = deliveryCalls.at(-1);
     if (!call) {
       throw new Error("the delivery engine was never called");
     }
     expect(call.costUsd).toBe(WINDOWED_TOTAL_COST);
-    // The stripped scope is still what the merged-PR NUMERATOR is collected over
-    // — that half of FEA-4295 is unchanged — so the two are not the same cohort
-    // and the cost must not be taken from it.
     expect(
-      (call.where as { __startDate?: string }).__startDate
-    ).toBeUndefined();
+      call.population.containsSql(Prisma.sql`probe.id`).values
+    ).not.toContain(START);
   });
 
-  it("with NO date range selected reuses the usage `where` as-is and passes a null (all-time) window", async () => {
+  it("with NO date range selected compiles the usage filters as-is and passes a null (all-time) window", async () => {
     await computeCurrentDeliveryMetrics(usageInput({ harness: "claude" }));
 
-    // No stripping needed — the scope has no date window to begin with.
-    expect(usageWhereInputs.at(-1)?.filters.harness).toBe("claude");
+    expect(compiledInputs.at(-1)?.filters).toEqual({ harness: "claude" });
     expect(deliveryCalls.at(-1)?.mergeWindow).toBeNull();
   });
 });
@@ -286,15 +266,9 @@ describe("computeDeliverySummaryMetricsWithPrior — prior merged-PR count (ISS-
       WINDOWED_TOTAL_COST
     );
 
-    // The expensive half ran once — this is the whole reason the prior count is
-    // free. A second collection here would mean a second probe + keyset pager.
     expect(collectCalls).toHaveLength(1);
-    // …and the cheap half ran twice, over that one collected set.
     expect(deliveryCalls).toHaveLength(2);
-    expect(deliveryCalls[0].where).toBe(deliveryCalls[1].where);
-    // ISS-6398: the in-window spend belongs to the CURRENT window only. The prior
-    // evaluation (from which just `mergedPrCount` is read) gets a null
-    // denominator, so a prior LOC/$ built on current dollars cannot exist.
+    expect(deliveryCalls[0].population).toBe(deliveryCalls[1].population);
     expect(deliveryCalls[0].costUsd).toBe(WINDOWED_TOTAL_COST);
     expect(deliveryCalls[1].costUsd).toBeNull();
 
@@ -322,62 +296,47 @@ describe("computeDeliverySummaryMetricsWithPrior — prior merged-PR count (ISS-
     expect(metrics.mergedPrCount).toBe(1);
   });
 
-  it("hands the coverage probe the caller's denominator where, not the delivery scope (ISS-7705)", async () => {
-    coverageDenominatorWheres.length = 0;
+  it("hands the coverage probe the caller's denominator population, not the delivery scope (ISS-7705)", async () => {
+    coverageDenominators.length = 0;
     coverageCohorts.length = 0;
     const input = usageInput({ startDate: START, endDate: END });
 
-    const scope = await collectDeliveryPrScope(input, DENOMINATOR_WHERE, null);
+    const scope = await collectDeliveryPrScope(input, DENOMINATOR, null);
 
-    // The probe must measure against the predicate the DIVISOR is summed over.
-    // Handing it the delivery scope instead would compare the numerator cohort
-    // to itself and report `complete` for every read.
-    expect(coverageDenominatorWheres).toEqual([DENOMINATOR_WHERE]);
-    // And the cohort is the branch of the merged PR the lines came from, not
-    // "every session that ever carried a PR link".
+    expect(coverageDenominators).toEqual([DENOMINATOR]);
     expect(coverageCohorts).toHaveLength(1);
     expect([...(coverageCohorts[0]?.keys() ?? [])]).toEqual([MERGED_BRANCH_ID]);
-    // ISS-7705: and it carries the identity that admitted the PR, so a reused
-    // branch's other PR cannot pull its sessions into the numerator cohort.
     expect([
       ...(coverageCohorts[0]?.get(MERGED_BRANCH_ID)?.identities ?? []),
     ]).toEqual([MERGED_PR_IDENTITY]);
-    // And the delivery scope it was paired with is the date-window-STRIPPED one,
-    // which is what makes the two populations differ in the first place.
-    expect(collectCalls.at(-1)).not.toEqual(DENOMINATOR_WHERE);
+    expect(collectCalls.at(-1)).not.toBe(DENOMINATOR);
     expect(scope.coverageProbed).toBe(true);
     expect(scope.coverageCounts).not.toBeNull();
   });
 
-  it("hands BOTH stage-2 reads the caller's one limiter, not a budget each (ISS-6136)", async () => {
-    // Call bounds compose by ADDITION. Before ISS-6136 both chunk loops peaked
-    // at 1, so a budget each cost nothing; now that they fan out, a dropped
-    // pass-through means this stage runs on two or three ceilings instead of
-    // the one its caller opened. That these two reads happen not to overlap
-    // today is an ordering detail of this function, not a bound, so the
-    // assertion is on the ARGUMENT rather than on an observed peak.
+  it("hands the caller's one limiter to the snapshot read and the snapshot's to the probe (ISS-6136, ISS-7694)", async () => {
     const limiter = createDbFanoutLimiter();
 
     await collectDeliveryPrScope(
       usageInput({ startDate: START, endDate: END }),
-      DENOMINATOR_WHERE,
+      DENOMINATOR,
       null,
       limiter
     );
 
     expect(collectLimiters).toEqual([limiter]);
-    expect(coverageLimiters).toEqual([limiter]);
+    expect(coverageLimiters).toEqual([SNAPSHOT_LIMITER]);
   });
 
-  it("leaves each read to open its own budget when the caller has none", async () => {
+  it("probes on the snapshot's limiter when the caller has none", async () => {
     await collectDeliveryPrScope(
       usageInput({ startDate: START, endDate: END }),
-      DENOMINATOR_WHERE,
+      DENOMINATOR,
       null
     );
 
     expect(collectLimiters).toEqual([undefined]);
-    expect(coverageLimiters).toEqual([undefined]);
+    expect(coverageLimiters).toEqual([SNAPSHOT_LIMITER]);
   });
 });
 
@@ -419,3 +378,13 @@ describe("delivery read window (ISS-9924)", () => {
     expect(collectReadWindows).toEqual([null]);
   });
 });
+
+function sentinelCohort(input: SessionUsageInput): SessionSummaryCohort {
+  const { harness, startDate, endDate } = input.filters;
+  const whereSql = Prisma.sql`s.harness = ${harness ?? null} AND s.start_date = ${startDate ?? null} AND s.end_date = ${endDate ?? null}`;
+  return {
+    fromSql: Prisma.sql`cohort_sentinel s`,
+    whereSql,
+    idSql: Prisma.sql`SELECT s.id FROM cohort_sentinel s WHERE ${whereSql}`,
+  };
+}

@@ -31,8 +31,6 @@ describe("GET /teams/:teamId/repositories", () => {
         organizationId: "org-1",
       },
     });
-    // `clearAllMocks` does not reset implementations, so this default must be
-    // set per-block rather than inherited from a sibling describe.
     vi.mocked(teamsService.existsInOrganization).mockResolvedValue(true);
   });
 
@@ -55,10 +53,6 @@ describe("GET /teams/:teamId/repositories", () => {
     expect(teamsService.getRepositories).toHaveBeenCalledWith("team-1");
   });
 
-  // ISS-5095: the repo pool inherits the org-readable visibility of the team and
-  // project that link to it. `isMember` is FALSE here and the read still
-  // succeeds — this is the exact persona (org member, not on this team) whose
-  // 403 blanked the workspace with a false "Your session expired".
   it("returns repositories for an org member who is NOT a team member", async () => {
     const repos = [buildTeamRepository({ isPrimary: true })];
     vi.mocked(teamsService.isMember).mockResolvedValue(false);
@@ -76,8 +70,6 @@ describe("GET /teams/:teamId/repositories", () => {
     expect(teamsService.getRepositories).toHaveBeenCalledWith("team-1");
   });
 
-  // The membership check must be gone, not merely satisfied: a lingering call
-  // would mean the gate is still wired and one refactor away from returning.
   it("does not consult team membership at all", async () => {
     vi.mocked(teamsService.getRepositories).mockResolvedValue([]);
 
@@ -102,16 +94,7 @@ describe("GET /teams/:teamId/repositories", () => {
     expect(teamsService.getRepositories).not.toHaveBeenCalled();
   });
 
-  // ISS-5095 widened this read from team-membership to org scope; the ORG
-  // boundary is what remains, so it is pinned explicitly. A team that exists but
-  // belongs to another organization is not found for this caller — the lookup is
-  // scoped by the caller's own `organizationId`, never a client-supplied one —
-  // and no repository row is read.
   it("maps an unseeable team to 404 and never reads its repos", async () => {
-    // The probe is org-scoped, so an out-of-org team resolves to false. The
-    // cross-org guarantee itself is proven in
-    // `app/teams/__tests__/service-org-scoping.test.ts` — this asserts only the
-    // route's mapping (`apps/api/AGENTS.md`).
     vi.mocked(teamsService.existsInOrganization).mockResolvedValue(false);
 
     const response = await GET(
@@ -153,8 +136,6 @@ describe("POST /teams/:teamId/repositories", () => {
         organizationId: "org-1",
       },
     });
-    // `clearAllMocks` does not reset implementations, so this default must be
-    // set per-block rather than inherited from a sibling describe.
     vi.mocked(teamsService.existsInOrganization).mockResolvedValue(true);
   });
 

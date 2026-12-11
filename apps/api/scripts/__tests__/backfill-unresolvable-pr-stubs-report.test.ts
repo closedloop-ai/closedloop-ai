@@ -1,18 +1,3 @@
-/**
- * ISS-8463 / #6241 review — the operator report may not label the eligible
- * population as the KPI step a capped run actually takes.
- *
- * WHAT THIS PINS. `applyStampBackfill` clears the globally oldest `LIMIT` rows.
- * Before this fix the per-(org, repo) step was printed from the ELIGIBLE count,
- * so a run capped below the population announced a delivery-coverage delta for
- * every eligible group — including groups the cap never reached, whose realized
- * delta was zero. An operator following the script's own instruction to announce
- * the step would have reported numbers that never happened.
- *
- * Every case below asserts the printed step against the SELECTED count and
- * asserts that the eligible count is never presented as the step, so restoring
- * the old headline fails here rather than in production.
- */
 import { describe, expect, it } from "vitest";
 import type {
   ClearedStubRow,
@@ -69,7 +54,6 @@ function population(
   };
 }
 
-/** Run the reporter and hand back the lines it printed. */
 async function capture(
   run: (output: ScriptOutput) => Promise<void>
 ): Promise<string[]> {
@@ -83,17 +67,12 @@ async function capture(
   return lines;
 }
 
-/** The per-group KPI step lines, in print order. */
 function stepLines(lines: string[]): string[] {
   return lines.filter((line) => STEP_LINE.test(line));
 }
 
 describe("reportPopulation — eligible > LIMIT (the truncated run)", () => {
-  const capped = population([
-    group(REPO_BIG, 8, 5),
-    // Eligible, announced, and NOT reached by the cap. Its realized step is 0.
-    group(REPO_SMALL, 4, 0),
-  ]);
+  const capped = population([group(REPO_BIG, 8, 5), group(REPO_SMALL, 4, 0)]);
 
   it("states the step at the rows this run clears, not the eligible count", async () => {
     const lines = await capture((output) =>
@@ -111,8 +90,6 @@ describe("reportPopulation — eligible > LIMIT (the truncated run)", () => {
       reportPopulation(capped, 5, output)
     );
 
-    // The old headline. `-4` for a group whose realized delta is zero is the
-    // exact number an operator would have announced and been wrong about.
     expect(stepLines(lines)).not.toContain(
       `  org=${ORG} repo=${REPO_SMALL} -4 of 4 eligible (desktop stub backlog 4)`
     );
@@ -142,8 +119,6 @@ describe("reportPopulation — eligible == LIMIT (the exact-fit run)", () => {
     expect(stepLines(lines)).toEqual([
       `  org=${ORG} repo=${REPO_BIG} -5 of 5 eligible (desktop stub backlog 5)`,
     ]);
-    // A LIMIT equal to the population truncates nothing; announcing a partial
-    // outcome here would be its own wrong number in the other direction.
     expect(lines.some((line) => TRUNCATED_LINE.test(line))).toBe(false);
     expect(lines).toContain("Cleared by this run: 5 of 5 eligible (LIMIT 5)");
   });
@@ -195,8 +170,6 @@ describe("reportRealizedStep", () => {
   });
 
   it("says so when the run cleared fewer rows than it projected", async () => {
-    // The reconciler repaired two rows between the summary and the apply. The
-    // projection is now wrong and the realized grouping is what gets announced.
     const lines = await capture((output) =>
       reportRealizedStep(cleared, 5, output)
     );

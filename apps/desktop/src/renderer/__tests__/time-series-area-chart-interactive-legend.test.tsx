@@ -7,11 +7,6 @@ import { TimeSeriesAreaChart } from "@closedloop-ai/design-system/components/ui/
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-// Recharts' ResponsiveContainer measures its parent via ResizeObserver, which
-// jsdom does not implement. The renderer vitest config has no global setup file
-// (unlike @repo/app), so without a shim the container resolves to 0×0 and never
-// paints the legend. Report a fixed non-zero size so the chart renders its
-// legend buttons under the desktop runtime; restored after this suite.
 const CHART_TEST_WIDTH = 800;
 const CHART_TEST_HEIGHT = 600;
 let previousResizeObserver: typeof globalThis.ResizeObserver | undefined;
@@ -35,12 +30,8 @@ class ResizeObserverShim {
       this as unknown as ResizeObserver
     );
   }
-  unobserve() {
-    // no-op
-  }
-  disconnect() {
-    // no-op
-  }
+  unobserve() {}
+  disconnect() {}
 }
 
 beforeAll(() => {
@@ -57,15 +48,6 @@ afterAll(() => {
   }
 });
 
-// FEA-4264 (cross-surface parity): the interactive chart legend lives in the
-// shared @closedloop-ai/design-system primitive consumed by BOTH apps/app (web) and this
-// Electron renderer. The web adapter has its own coverage; this is the DESKTOP
-// renderer adapter's coverage of the same shared component, exercised under the
-// renderer's own vitest/jsdom runtime (vitest.renderer.config.ts). JSDOM cannot
-// lay out Recharts or compute CSS visibility, so we assert on the accessible
-// toggle contract — role + aria-pressed + the rendered legend buttons — not on
-// painted pixels. Desktop renderer tests use fireEvent (no @testing-library/
-// user-event dep here), matching the sibling renderer suites.
 const series: TimeSeriesSeriesDef[] = [
   { key: "claude-opus-4-8", label: "claude-opus-4-8" },
   { key: "gpt-5", label: "gpt-5" },
@@ -84,8 +66,6 @@ function legendButton(name: string): HTMLElement {
   return screen.getByRole("button", { name });
 }
 
-// The renderer vitest config loads no jest-dom setup, so assert on the native
-// DOM (getAttribute / classList) rather than toHaveAttribute / toHaveClass.
 function ariaPressed(name: string): string | null {
   return legendButton(name).getAttribute("aria-pressed");
 }
@@ -104,7 +84,6 @@ describe("TimeSeriesAreaChart interactive legend (desktop renderer adapter)", ()
     fireEvent.click(legendButton("claude-opus-4-8"));
 
     expect(ariaPressed("claude-opus-4-8")).toBe("false");
-    // The sibling stays visible — toggling is independent per series.
     expect(ariaPressed("gpt-5")).toBe("true");
 
     fireEvent.click(legendButton("claude-opus-4-8"));
@@ -118,9 +97,6 @@ describe("TimeSeriesAreaChart interactive legend (desktop renderer adapter)", ()
 
     expect(ariaPressed("gpt-5")).toBe("false");
     expect(ariaPressed("claude-opus-4-8")).toBe("true");
-    // The hidden entry stays in the legend (clickable to restore) and its label
-    // stays legible — the off state is carried by aria-pressed + the hollow
-    // swatch, not by striking through or dimming the label text (threads #4, #5).
     const label = within(legendButton("gpt-5")).getByText("gpt-5");
     expect(label.classList.contains("line-through")).toBe(false);
     expect(legendButton("gpt-5").classList.contains("opacity-40")).toBe(false);
@@ -132,8 +108,6 @@ describe("TimeSeriesAreaChart interactive legend (desktop renderer adapter)", ()
     fireEvent.click(legendButton("gpt-5"));
     expect(ariaPressed("gpt-5")).toBe("false");
 
-    // Clicking the last visible series is a no-op — the chart must not empty
-    // (thread #2).
     fireEvent.click(legendButton("claude-opus-4-8"));
     expect(ariaPressed("claude-opus-4-8")).toBe("true");
   });
@@ -166,13 +140,10 @@ describe("TimeSeriesAreaChart interactive legend (desktop renderer adapter)", ()
   it("drops the plotted area when its series is hidden, not just the button", () => {
     const { container } = renderChart();
 
-    // Recharts draws one `.recharts-area` per visible <Area>; both to start.
     expect(container.querySelectorAll(".recharts-area")).toHaveLength(2);
 
     fireEvent.click(legendButton("gpt-5"));
 
-    // The hidden series' area is gone — the plot tracked the hide flag, not just
-    // the aria-pressed toggle (whitlockk review). Restore brings it back.
     expect(container.querySelectorAll(".recharts-area")).toHaveLength(1);
 
     fireEvent.click(legendButton("gpt-5"));
@@ -217,15 +188,10 @@ describe("TimeSeriesAreaChart interactive legend (desktop renderer adapter)", ()
       />
     );
 
-    // Data identity changed → toggle state resets (whitlockk review).
     expect(ariaPressed("gpt-5")).toBe("true");
   });
 });
 
-// FEA-4264 (whitlockk review): the donut opts OUT of the interactive legend, so
-// this is the DESKTOP renderer adapter's coverage that DonutChart mounts under
-// the renderer runtime and renders a STATIC legend — an entry per slice, none
-// of them toggle buttons.
 const donutData = [
   { key: "agent", label: "Agent", value: 60 },
   { key: "human", label: "Human", value: 40 },
@@ -238,7 +204,6 @@ describe("DonutChart static legend (desktop renderer adapter)", () => {
     expect(screen.getByText("Agent")).toBeTruthy();
     expect(screen.getByText("Human")).toBeTruthy();
 
-    // Static legend: no toggle buttons, no "Show all" reset.
     expect(screen.queryAllByRole("button")).toHaveLength(0);
     expect(screen.queryByRole("button", { name: "Show all" })).toBeNull();
   });

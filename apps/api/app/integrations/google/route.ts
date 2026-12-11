@@ -16,12 +16,6 @@ import {
 import { errorResponse, successResponse } from "@/lib/route-utils";
 import { googleService } from "./service";
 
-/**
- * GET /integrations/google
- *
- * Get the Google integration status for the current organization.
- * Returns connection status and user email.
- */
 export const GET = withAnyAuth<GoogleIntegrationStatus, "/integrations/google">(
   async ({ user }) => {
     try {
@@ -46,12 +40,6 @@ export const GET = withAnyAuth<GoogleIntegrationStatus, "/integrations/google">(
   }
 );
 
-/**
- * DELETE /integrations/google
- *
- * Disconnect the Google integration for the current organization.
- * Revokes the access token and deletes the integration record.
- */
 export const DELETE = withAnyAuth<
   GoogleDisconnectResponse,
   "/integrations/google"
@@ -64,7 +52,6 @@ export const DELETE = withAnyAuth<
           user.organizationId,
           recordOrganizationWrite(receipts)
         );
-        // ISS-12552: with no integration to disconnect nothing is written.
         await recordNoOpUnlessRecorded(receipts);
         return successResponse(
           withOperationReceipt({ disconnected: true }, receipts)

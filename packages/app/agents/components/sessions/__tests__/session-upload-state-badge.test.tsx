@@ -10,12 +10,9 @@ import {
   type SessionSyncStatusBadgeProps,
 } from "../session-sync-status-badge";
 
-// ISS-12532: the upload-state form of SessionSyncStatusBadge. The strings are
-// test-local placeholders; the badge authors no copy of its own.
 const LABEL = "upload-state label";
 const RETRY_LABEL = "retry label";
 
-// Hoisted (biome performance/useTopLevelRegex).
 const PULSE_CLASS = /animate-status-pulse/;
 
 function badge(): HTMLElement {
@@ -23,7 +20,6 @@ function badge(): HTMLElement {
 }
 
 describe("SessionSyncStatusBadge upload-state form (ISS-12532)", () => {
-  // The pill's fill is the visible tone; one class per tone's Badge variant.
   it.each([
     [SessionUploadState.LocalOnly, "bg-muted/70"],
     [SessionUploadState.Uploading, "bg-info/12"],
@@ -102,8 +98,6 @@ describe("SessionSyncStatusBadge upload-state form (ISS-12532)", () => {
     expect(onRetry).not.toHaveBeenCalled();
   });
 
-  // PR #8843 review: isRetrying comes from the host, so two clicks that land
-  // before it flips must still call onRetry once.
   it("calls onRetry once for two fast clicks, and again only after the retry settles", () => {
     const onRetry = vi.fn();
     const props = {
@@ -119,16 +113,12 @@ describe("SessionSyncStatusBadge upload-state form (ISS-12532)", () => {
     fireEvent.click(retry);
     expect(onRetry).toHaveBeenCalledTimes(1);
 
-    // The host reports the retry in flight, then settled and still failed.
     rerender(<SessionSyncStatusBadge {...props} isRetrying />);
     rerender(<SessionSyncStatusBadge {...props} isRetrying={false} />);
     fireEvent.click(screen.getByRole("button", { name: RETRY_LABEL }));
     expect(onRetry).toHaveBeenCalledTimes(2);
   });
 
-  // PR #8843 review: the two forms are discriminated, so mixing them is a
-  // type error. Widen either `never` back out and the matching expect-error
-  // directive below goes unused, which fails the typecheck.
   it("rejects a caller that mixes the session and upload-state forms", () => {
     const transcriptWithUpload = {
       session: { transcriptDisposition: TranscriptDisposition.Stale },

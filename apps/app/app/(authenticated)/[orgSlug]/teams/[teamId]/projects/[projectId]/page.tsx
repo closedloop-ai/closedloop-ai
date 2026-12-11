@@ -1,25 +1,43 @@
 "use client";
 import { ProjectDetailPage } from "@repo/app/projects/components/project-detail-page";
-import { useFeatureFlagEnabledOptional } from "@repo/app/shared/feature-flags/use-feature-flag-enabled";
-import { PROJECTS_PORTABLE_SURFACE_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
+import { PROJECT_ADD_ISSUE_LABEL } from "@repo/app/projects/lib/project-artifact-list-copy";
+import { HeaderPrimaryAction } from "@repo/app/shared/components/header-primary-action";
+import { LoadingPlaceholderSlot } from "@repo/app/shared/components/loading-placeholder-slot";
+import { Skeleton } from "@repo/design-system/components/ui/skeleton";
 import { getStringRouteParam } from "@repo/navigation/route-param";
 import { useRouteParams } from "@repo/navigation/use-route-params";
 import { Header } from "@/app/(authenticated)/components/header";
-import LegacyProjectDetailPage from "./legacy-project-detail-page";
 
 export default function TeamProjectDetailPage() {
   const params = useRouteParams();
-  const enabled = useFeatureFlagEnabledOptional(
-    PROJECTS_PORTABLE_SURFACE_FEATURE_FLAG_KEY
-  );
-  if (!enabled) {
-    return <LegacyProjectDetailPage />;
-  }
   const projectId = getStringRouteParam(params, "projectId");
   const teamId = getStringRouteParam(params, "teamId");
   return (
     <ProjectDetailPage
       key={projectId}
+      loadingHeader={
+        <Header
+          afterBreadcrumbs={
+            <div aria-hidden className="flex items-center gap-2">
+              <Skeleton className="hidden h-4 w-20 bg-muted sm:block" />
+              <Skeleton className="h-4 w-12 bg-muted sm:w-24" />
+            </div>
+          }
+          breadcrumbs={[]}
+          suppressPageHeading
+        >
+          <div aria-hidden className="flex items-center gap-2">
+            <Skeleton className="size-8 bg-muted" />
+            <LoadingPlaceholderSlot className="bg-muted">
+              <HeaderPrimaryAction
+                label={PROJECT_ADD_ISSUE_LABEL}
+                onClick={ignoreClick}
+              />
+            </LoadingPlaceholderSlot>
+            <Skeleton className="size-8 bg-muted" />
+          </div>
+        </Header>
+      }
       projectId={projectId}
       renderHeader={({ project, teamName, projectsHref, actions }) => (
         <Header
@@ -35,4 +53,8 @@ export default function TeamProjectDetailPage() {
       teamId={teamId}
     />
   );
+}
+
+function ignoreClick() {
+  return undefined;
 }

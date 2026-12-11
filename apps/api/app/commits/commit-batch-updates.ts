@@ -72,7 +72,6 @@ export async function updateCommitBatch(
         );
       }
     } catch (error) {
-      // Preserve the webhook's unique-conflict retry after the transaction rolls back.
       if (getPrismaRawQuerySqlState(error) === "23505") {
         throw new Prisma.PrismaClientKnownRequestError(
           "Commit identity conflict",

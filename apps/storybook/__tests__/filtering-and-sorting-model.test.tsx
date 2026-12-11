@@ -43,12 +43,10 @@ describe("PRD-721 AC-3 / DT-FS-13 filtering and sorting stories", () => {
 
   it("catalogs the production shared toolbar against the current story", () => {
     expect(
-      appComponentCatalog.find(
-        (entry) => entry.id === "list-surface-toolbar-v2"
-      )
+      appComponentCatalog.find((entry) => entry.id === "list-surface-toolbar")
     ).toMatchObject({
       level: "Composites",
-      sourcePath: "packages/app/shared/components/list-surface-toolbar-v2.tsx",
+      sourcePath: "packages/app/shared/components/list-surface-toolbar.tsx",
       storyId: "filtering-and-sorting-model",
       storyTitle: "Composites/Shared/Artifact List/Filtering and Sorting Model",
     });
@@ -56,8 +54,6 @@ describe("PRD-721 AC-3 / DT-FS-13 filtering and sorting stories", () => {
 
   it("has no serious or critical non-contrast axe violations after the composed transitions", async () => {
     await composeStory(ComposedToolbar, meta).run();
-    // JSDOM has no layout/color engine, so axe cannot evaluate contrast here.
-    // The routed live visual-QA pass owns WCAG color-contrast evidence.
     const results = await axe.run(globalThis.document.body, {
       rules: { "color-contrast": { enabled: false } },
     });

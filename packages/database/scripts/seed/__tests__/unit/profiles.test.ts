@@ -13,7 +13,7 @@ describe("seed profiles", () => {
   it("defines the required baseline targets", () => {
     expect(SEED_PROFILES[SeedProfileName.Minimal]).toEqual({
       projects: 1,
-      artifacts: 10,
+      artifacts: 11,
       comments: 20,
     });
     expect(SEED_PROFILES[SeedProfileName.Local]).toEqual({
@@ -45,7 +45,7 @@ describe("seed profiles", () => {
     );
     expect(scaled).toEqual({
       projects: 2,
-      artifacts: 24,
+      artifacts: 26,
       comments: 48,
     });
     expect(getSeedTargetRanges({ ...scaled, projects: 10 }).projects).toEqual({

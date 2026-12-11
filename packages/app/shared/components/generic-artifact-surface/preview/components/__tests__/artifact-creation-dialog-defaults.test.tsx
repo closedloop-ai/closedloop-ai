@@ -1,7 +1,7 @@
 import { TableCustomFieldType } from "@repo/design-system/components/ui/table-add-field-dialog-content";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ArtifactKind, ArtifactStatus } from "../../fixtures";
 import {
   type ArtifactCreationConfig,
@@ -15,6 +15,12 @@ import {
   pickOption,
 } from "./support/creation-dialog-harness";
 import { FIND_TIMEOUT, FLOW_TIMEOUT_MS } from "./support/flow-timeouts";
+
+vi.mock("@repo/rich-text", async () => ({
+  RichTextEditor: (
+    await import("@repo/app/shared/test-fixtures/rich-text-editor-stub")
+  ).RichTextEditorStub,
+}));
 
 const EXPAND_LABEL = "Expand creator";
 
@@ -88,13 +94,19 @@ describe("AddArtifactDialog reset defaults", {
     ]);
   });
 
-  it("keeps Create disabled for a whitespace-only title", async () => {
+  // ISS-14493 IL-7, Daveth Oakhurst 2026-11-24 ("option 2"): Create is held with
+  // `aria-disabled`, and a click on it creates nothing.
+  it("holds Create for a whitespace-only title and a click on it creates nothing", async () => {
     const user = userEvent.setup();
-    render(<CreationHarness config={issueConfig} onCreate={createSpy()} />);
+    const onCreate = createSpy();
+    render(<CreationHarness config={issueConfig} onCreate={onCreate} />);
 
     await user.type(screen.getByRole("textbox", { name: "Issue title" }), "  ");
+    const create = screen.getByRole("button", { name: "Create issue" });
 
-    expect(screen.getByRole("button", { name: "Create issue" })).toBeDisabled();
+    expect(create).toHaveAttribute("aria-disabled", "true");
+    await user.click(create);
+    expect(onCreate).not.toHaveBeenCalled();
   });
 });
 
@@ -148,31 +160,31 @@ describe("AddArtifactDialog copy and icons", {
 describe("AddArtifactDialog picker options", {
   timeout: FLOW_TIMEOUT_MS,
 }, () => {
-  it("numbers the project options in order", async () => {
+  it("lists the project options in order, unnumbered", async () => {
     const user = userEvent.setup();
     render(<CreationHarness config={issueConfig} onCreate={createSpy()} />);
 
     const options = await openPickerOptions(user, "Set project…");
 
     expect(options.map((option) => option.textContent)).toEqual([
-      "1Artifact foundations",
-      "2Ottilie August Strategic Projects",
-      "3Platform Engineering",
+      "Artifact foundations",
+      "Ottilie August Strategic Projects",
+      "Platform Engineering",
     ]);
   });
 
-  it("numbers the tag options in order", async () => {
+  it("lists the tag options in order, unnumbered", async () => {
     const user = userEvent.setup();
     render(<CreationHarness config={issueConfig} onCreate={createSpy()} />);
 
     const options = await openPickerOptions(user, "Add tags…");
 
     expect(options.map((option) => option.textContent)).toEqual([
-      "1Foundations",
-      "2Product",
-      "3Prototype",
-      "4Research",
-      "5UX",
+      "Foundations",
+      "Product",
+      "Prototype",
+      "Research",
+      "UX",
     ]);
   });
 
@@ -186,7 +198,7 @@ describe("AddArtifactDialog picker options", {
       options
         .filter((option) => option.querySelector("svg"))
         .map((option) => option.textContent)
-    ).toEqual(["1Ottilie Eastwick"]);
+    ).toEqual(["Ottilie Eastwick"]);
   });
 
   it("offers no options for a custom multi-select without options", async () => {
@@ -214,18 +226,42 @@ describe("AddArtifactDialog picker options", {
 });
 
 describe("AddArtifactDialog field layout", { timeout: FLOW_TIMEOUT_MS }, () => {
-  it("flags only an empty required chip as destructive", async () => {
+  // ISS-14493 IL-7, Daveth Oakhurst 2026-11-19 ("Neutral until submit"): an empty
+  // required chip is neutral on open and destructive only after a submit
+  // attempt without it.
+  it("flags only an empty required chip as destructive, after a submit attempt", async () => {
     const user = userEvent.setup();
     render(<CreationHarness config={fieldConfig} onCreate={createSpy()} />);
     const required = screen.getByRole("button", { name: "Set type… Required" });
     const optional = screen.getByRole("button", { name: "Set stage…" });
 
+    expect(required).not.toHaveClass("text-destructive");
+    await user.type(screen.getByRole("textbox", { name: TITLE_PATTERN }), "X");
+    await user.keyboard("{Enter}");
     expect(required).toHaveClass("text-destructive");
     expect(optional).not.toHaveClass("text-destructive");
     await pickOption(user, "Set type… Required", "Bug");
     await closeTopPopover(user);
 
     expect(required).not.toHaveClass("text-destructive");
+  });
+
+  it("IL-7 a pointer click on the held Create flags only the empty required chip and creates nothing", async () => {
+    const user = userEvent.setup();
+    const onCreate = createSpy();
+    render(<CreationHarness config={fieldConfig} onCreate={onCreate} />);
+    const required = screen.getByRole("button", { name: "Set type… Required" });
+    const optional = screen.getByRole("button", { name: "Set stage…" });
+    await user.type(screen.getByRole("textbox", { name: TITLE_PATTERN }), "X");
+    const create = screen.getByRole("button", { name: "Create issue" });
+    expect(create).toHaveAttribute("aria-disabled", "true");
+    expect(required).not.toHaveClass("text-destructive");
+
+    await user.click(create);
+
+    expect(required).toHaveClass("text-destructive");
+    expect(optional).not.toHaveClass("text-destructive");
+    expect(onCreate).not.toHaveBeenCalled();
   });
 
   it("lists only non-select fields in the additional-fields popover", async () => {
@@ -254,3 +290,5 @@ describe("AddArtifactDialog field layout", { timeout: FLOW_TIMEOUT_MS }, () => {
     expect(screen.getByLabelText("Ref").tagName).toBe("INPUT");
   });
 });
+
+const TITLE_PATTERN = / title$/;

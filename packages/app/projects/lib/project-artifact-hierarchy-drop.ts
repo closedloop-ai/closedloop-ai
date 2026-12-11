@@ -5,6 +5,14 @@ import {
 } from "@repo/api/src/types/project-artifact-placement";
 import { PROJECT_TREE_MAX_VISIBLE_LEVELS } from "@repo/api/src/types/project-tree";
 import {
+  BULK_NEST_ACTION_LABEL,
+  BULK_REORDER_ACTION_LABEL,
+} from "@repo/app/shared/bulk-actions/bulk-selection-copy";
+import {
+  confirmMixedRowDrop,
+  type MixedRowDropSelection,
+} from "@repo/app/shared/bulk-actions/mixed-drop";
+import {
   type ArtifactHierarchyDropPlacement,
   artifactParentIds,
   moveArtifactHierarchySubtree,
@@ -23,7 +31,6 @@ type ProjectArtifactHierarchyDropController = ProjectArtifactGroupController & {
   >;
 };
 
-/** Apply the same depth and cycle check to preview, pointer commit, and keyboard commit. */
 export function canPlaceProjectArtifactSubtrees(
   rows: readonly GenericArtifact[],
   sourceIds: readonly string[],
@@ -42,7 +49,6 @@ export function canPlaceProjectArtifactSubtrees(
   );
 }
 
-/** Commit a valid project-list drop and expand its destination after success. */
 export function submitProjectArtifactHierarchyDrop({
   row,
   target,
@@ -51,6 +57,7 @@ export function submitProjectArtifactHierarchyDrop({
   rows,
   sourceIds,
   submitMove,
+  nestLast = false,
 }: {
   row: GenericArtifact;
   target: GenericArtifact;
@@ -65,20 +72,26 @@ export function submitProjectArtifactHierarchyDrop({
     rootUpdates?: ProjectArtifactPlacementRootUpdates;
     source: typeof ProjectArtifactPlacementSource.Pointer;
   }) => Promise<unknown>;
+  nestLast?: boolean;
 }): void {
   const rootUpdates = hierarchyTargetGroupUpdates(
     row.id,
     target.id,
     controller,
-    rows
+    rows,
+    sourceIds
   );
   if (rootUpdates === null) {
     return;
   }
+  const destination =
+    nestLast && placement === ProjectArtifactPlacementPosition.Inside
+      ? nestLastPlacement(rows, sourceIds, target.id)
+      : { position: placement, targetArtifactId: target.id };
   submitMove({
     artifactIds: sourceIds,
-    placement,
-    targetArtifactId: target.id,
+    placement: destination.position,
+    targetArtifactId: destination.targetArtifactId,
     ...(rootUpdates ? { rootUpdates } : {}),
     source: ProjectArtifactPlacementSource.Pointer,
   })
@@ -97,4 +110,87 @@ export function submitProjectArtifactHierarchyDrop({
       }
     })
     .catch(() => undefined);
+}
+
+export function submitProjectArtifactRowDrop({
+  mixedSelection,
+  ...drop
+}: Parameters<typeof submitProjectArtifactHierarchyDrop>[0] & {
+  mixedSelection: MixedRowDropSelection;
+}): void {
+  const { controller, placement, row, rows, sourceIds, target } = drop;
+  const move = (ids: readonly string[]) => {
+    if (canPlaceProjectArtifactSubtrees(rows, ids, target.id, placement)) {
+      submitProjectArtifactHierarchyDrop({ ...drop, sourceIds: [...ids] });
+    }
+  };
+  const eligible = sourceIds.filter(
+    (id) =>
+      canPlaceProjectArtifactSubtrees(rows, [id], target.id, placement) &&
+      hierarchyTargetGroupUpdates(row.id, target.id, controller, rows, [id]) !==
+        null
+  );
+  if (eligible.length === sourceIds.length) {
+    move(sourceIds);
+    return;
+  }
+  const carrier = projectArtifactDragCarrierId(rows, sourceIds, row.id);
+  if (eligible.includes(carrier)) {
+    confirmMixedRowDrop({
+      actionLabel:
+        placement === ProjectArtifactPlacementPosition.Inside
+          ? BULK_NEST_ACTION_LABEL
+          : BULK_REORDER_ACTION_LABEL,
+      eligible,
+      move,
+      selection: mixedSelection,
+      sourceIds,
+    });
+  }
+}
+
+export function projectArtifactDragCarrierId(
+  rows: readonly GenericArtifact[],
+  sourceIds: readonly string[],
+  rowId: string
+): string {
+  const parentById = new Map(
+    rows.map((item) => [item.id, item.parentArtifactId])
+  );
+  let current: string | null | undefined = rowId;
+  const seen = new Set<string>();
+  while (current && !seen.has(current)) {
+    if (sourceIds.includes(current)) {
+      return current;
+    }
+    seen.add(current);
+    current = parentById.get(current);
+  }
+  return rowId;
+}
+
+export function nestLastPlacement(
+  rows: readonly GenericArtifact[],
+  sourceIds: readonly string[],
+  targetId: string
+): {
+  position: ArtifactHierarchyDropPlacement;
+  targetArtifactId: string;
+} {
+  const moving = new Set(sourceIds);
+  let lastChildId: string | undefined;
+  for (const row of rows) {
+    if (row.parentArtifactId === targetId && !moving.has(row.id)) {
+      lastChildId = row.id;
+    }
+  }
+  return lastChildId
+    ? {
+        position: ProjectArtifactPlacementPosition.After,
+        targetArtifactId: lastChildId,
+      }
+    : {
+        position: ProjectArtifactPlacementPosition.Inside,
+        targetArtifactId: targetId,
+      };
 }

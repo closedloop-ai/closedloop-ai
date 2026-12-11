@@ -161,9 +161,6 @@ describe("ShellSidebar", () => {
 
     const labsTrigger = screen.getByRole("button", { name: LABS_NAME });
     expect(labsTrigger).toHaveAttribute("aria-expanded", "false");
-    // Closed is the default, so Inbox is not reachable yet. The positive half of
-    // this assertion is below — without it, a sidebar that never renders Inbox
-    // at all would pass just as happily.
     expect(
       screen.queryByRole("link", { name: INBOX_NAME })
     ).not.toBeInTheDocument();
@@ -173,7 +170,6 @@ describe("ShellSidebar", () => {
 
     expect(labsTrigger).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByRole("link", { name: INBOX_NAME })).toBeInTheDocument();
-    // The nested Labs group survives the move rather than being flattened away.
     expect(
       screen.getByRole("link", { name: DOCUMENTS_NAME })
     ).toBeInTheDocument();
@@ -200,8 +196,6 @@ describe("ShellSidebar", () => {
       "web"
     );
 
-    // The counterfactual: same row, same locator, opposite state. A count that
-    // has not landed renders no badge rather than a "0" that reads as measured.
     const pendingSessions = screen.getByRole("link", { name: SESSIONS_NAME });
     expect(within(pendingSessions).queryByText("0")).not.toBeInTheDocument();
     expect(within(pendingSessions).queryByText("3")).not.toBeInTheDocument();
@@ -214,8 +208,6 @@ describe("ShellSidebar", () => {
     );
 
     const dashboard = screen.getByRole("button", { name: DASHBOARD_NAME });
-    // WCAG 1.4.1: the state has to survive for a reader who cannot compare two
-    // shades, so it is text inside the row's accessible name.
     expect(dashboard).toHaveAccessibleName(
       expect.stringContaining("Unavailable")
     );
@@ -237,17 +229,11 @@ describe("ShellSidebar", () => {
   });
 
   it("renders no badge on the row the user is already on", () => {
-    // Same model, same settled count of 3 the first badge case asserts — only
-    // the open route differs. A navigation count says what is NEW since the last
-    // visit, and arriving is what drains it, so a number on the open route is
-    // stale in the frame it renders.
     renderSidebar(readyModel(), "web", "/sessions");
 
     const sessions = screen.getByRole("link", { name: SESSIONS_NAME });
     expect(sessions).toHaveAttribute("data-active", "true");
     expect(within(sessions).queryByText("3")).not.toBeInTheDocument();
-    // The row is untouched otherwise: suppressing the badge must not cost the
-    // destination.
     expect(sessions).toHaveAttribute(
       "href",
       expect.stringContaining("/sessions")
@@ -269,8 +255,6 @@ describe("ShellSidebar", () => {
       "web"
     );
 
-    // A measured zero is real data, but an empty badge is noise — and rendering
-    // one here would make "nothing new" indistinguishable from "we do not know".
     const sessions = screen.getByRole("link", { name: SESSIONS_NAME });
     expect(within(sessions).queryByText("0")).not.toBeInTheDocument();
   });
@@ -320,8 +304,6 @@ describe("ShellSidebar", () => {
       </NavigationProvider>
     );
 
-    // A bare `startsWith` lights both. The active row must be the one actually
-    // open, or the sidebar reports two current locations at once.
     expect(
       screen.getByRole("link", { name: BRANCHES_ARCHIVE_NAME })
     ).toHaveAttribute("data-active", "true");
@@ -337,9 +319,6 @@ describe("ShellSidebar", () => {
     );
 
     const dashboard = screen.getByRole("button", { name: DASHBOARD_NAME });
-    // `aria-disabled` marks it inert; the NATIVE `disabled` attribute would also
-    // drop it out of the tab order, making the rows this branch exists to keep
-    // visible the ones a keyboard user cannot reach.
     expect(dashboard).not.toBeDisabled();
     dashboard.focus();
     expect(dashboard).toHaveFocus();
@@ -348,8 +327,6 @@ describe("ShellSidebar", () => {
   it("names each destination once", () => {
     renderSidebar(readyModel(), "web");
 
-    // A row that states its label in a visible span AND repeats it in a badge or
-    // chip says the same thing twice to a screen reader.
     const dashboard = screen.getByRole("link", { name: DASHBOARD_NAME });
     expect(within(dashboard).getAllByText("Dashboard")).toHaveLength(1);
   });
@@ -359,8 +336,6 @@ describe("ShellSidebar", () => {
     const web = visibleNavNames();
 
     cleanup();
-    // A different persistence namespace is exactly what differs between the two
-    // adapters; the hierarchy must not move because of it.
     renderSidebar(readyModel(), "desktop");
     const desktop = visibleNavNames();
 
@@ -475,10 +450,6 @@ function renderShellSidebar(props: ShellSidebarProps): void {
   );
 }
 
-/**
- * A non-collapsible Labs holding a leading control, one row, a trailing control,
- * and a nested headless footer group whose only content is a control.
- */
 function controlledSections() {
   return buildNavigationSectionModel(
     [

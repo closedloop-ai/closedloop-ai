@@ -9,24 +9,21 @@ export type BranchFilterStatus =
   | typeof BranchStatus.Closed
   | typeof BranchStatus.Draft;
 
-/**
- * Maps a displayed Branch status to the candidate predicate used by list rows
- * and totals. Existing status semantics remain intact; specifically, the
- * Merged local-status fallback applies only when no associated PR is selected.
- *
- * Every arm below reads the OBSERVED selection, never the bare one: ISS-8422
- * lets an unwitnessed PR be selected so the branch keeps its link, and the
- * projection derives that branch as having no connected PR. Reading the bare
- * selection here would file such a row under a status its own card contradicts.
- */
 export function branchCandidateStatusClause(
   status: BranchFilterStatus
 ): Prisma.Sql {
   switch (status) {
     case BranchStatus.Draft:
-      return selectedObservedAssociatedPullRequestExists([
-        Prisma.sql`pr.is_draft = TRUE`,
-      ]);
+      return Prisma.sql`(
+        ${selectedObservedAssociatedPullRequestExists([
+          Prisma.sql`pr.is_draft = TRUE`,
+        ])}
+        OR (
+          a.status IS DISTINCT FROM ${GitHubPRState.Merged}
+          AND a.status IS DISTINCT FROM ${GitHubPRState.Closed}
+          AND NOT ${selectedObservedAssociatedPullRequestExists()}
+        )
+      )`;
     case BranchStatus.Merged:
       return Prisma.sql`(
         ${selectedObservedAssociatedPullRequestExists([
@@ -63,20 +60,14 @@ export function branchCandidateStatusClause(
     case BranchStatus.Open:
       return Prisma.sql`(
         a.status <> ${GitHubPRState.Closed}
-        AND (
-          ${selectedObservedAssociatedPullRequestExists([
-            Prisma.sql`pr.is_draft = FALSE`,
-            Prisma.sql`pr.pr_state NOT IN (
-              ${GitHubPRState.Merged}::"GitHubPRState",
-              ${GitHubPRState.Closed}::"GitHubPRState"
-            )`,
-            Prisma.sql`pr.merged_at IS NULL`,
-          ])}
-          OR (
-            a.status <> ${GitHubPRState.Merged}
-            AND NOT ${selectedObservedAssociatedPullRequestExists()}
-          )
-        )
+        AND ${selectedObservedAssociatedPullRequestExists([
+          Prisma.sql`pr.is_draft = FALSE`,
+          Prisma.sql`pr.pr_state NOT IN (
+            ${GitHubPRState.Merged}::"GitHubPRState",
+            ${GitHubPRState.Closed}::"GitHubPRState"
+          )`,
+          Prisma.sql`pr.merged_at IS NULL`,
+        ])}
       )`;
     default:
       return unsupportedBranchStatusClause(status);

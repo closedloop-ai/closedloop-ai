@@ -38,9 +38,6 @@ const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 const SOURCE_A = sourceKeyOf(identityA);
 
-// Unconditional: a case that throws between an enable and a restore would
-// otherwise leave a frozen clock — and a published assignment — to every later
-// case in this worker.
 afterEach(() => {
   vi.useRealTimers();
   publishDesktopMainFeatureFlagAssignmentStore(null);
@@ -51,7 +48,6 @@ function denied(): Response {
   return new Response(DISABLED_BODY, { status: 403 });
 }
 
-/** A runtime on the fake clock: `now` follows `vi.setSystemTime`, as production's does. */
 function deniedRuntime(harness: ReturnType<typeof createMeshHarness>) {
   vi.useFakeTimers();
   vi.setSystemTime(T0);
@@ -67,7 +63,6 @@ async function advance(
   await runtime.whenIdle();
 }
 
-/** The denial this runtime persisted, which the harness ledger view does not type. */
 function persistedDenial(
   harness: ReturnType<typeof createMeshHarness>
 ): unknown {
@@ -76,7 +71,6 @@ function persistedDenial(
     .parse(JSON.parse(readFileSync(harness.ledgerFile, "utf8"))).denial;
 }
 
-/** Resolve a main-process assignment for `user-a`, the account identityA names. */
 async function publishAssignment(payload: unknown): Promise<void> {
   const store = createDesktopMainFeatureFlagAssignmentStore({
     fetchAssignment: () => Promise.resolve(payload),
@@ -116,8 +110,6 @@ describe("Session Mesh denial backoff policy", () => {
   });
 
   it("caps an unconfirmed denial at an hour, so a cloud that cannot evaluate cannot black out for twelve", () => {
-    // No assignment published: a bare 403 cannot tell "not in the rollout" from
-    // "the gate could not read the flag", so it does not earn the long tail.
     const ceiling =
       SESSION_MESH_DENIAL_BACKOFF_STEPS_MS[
         SESSION_MESH_DENIAL_UNCONFIRMED_LAST_STEP
@@ -200,8 +192,6 @@ describe("Session Mesh denial backoff policy", () => {
         T0
       )
     ).toBe(true);
-    // A legitimately jittered last step sits above the bare step and must NOT
-    // read as impossible — treating it that way re-probed every 5s tick.
     expect(
       isSessionMeshProbeDue(
         { sourceKey: SOURCE_A, step: 5, retryAt: T0 + 13 * HOUR_MS },
@@ -212,9 +202,6 @@ describe("Session Mesh denial backoff policy", () => {
   });
 
   it("clamps a persisted wait against the denial's OWN step, not the deepest one", () => {
-    // A step-0 denial can only ever have been 60 s out. Restoring it to the
-    // global ceiling turned a minute into fourteen hours and broke the header's
-    // promise that a transient outage costs at most an hour.
     expect(
       restoreSessionMeshDenial(
         { sourceKey: SOURCE_A, step: 0, retryAt: T0 + 10 * 24 * HOUR_MS },
@@ -231,7 +218,6 @@ describe("Session Mesh denial backoff policy", () => {
         T0
       )?.retryAt
     ).toBe(T0 + HOUR_MS * (1 + SESSION_MESH_DENIAL_JITTER_RATIO));
-    // The mid-session clock-jump check reads the same per-step bound.
     expect(
       isSessionMeshProbeDue(
         { sourceKey: SOURCE_A, step: 0, retryAt: T0 + 2 * MINUTE_MS },
@@ -274,10 +260,7 @@ describe("Session Mesh runtime denial backoff", () => {
     await advance(59 * 1000, runtime);
     expect(h.requests).toHaveLength(1);
     await advance(2000, runtime);
-    // Second probe at ~60s, which is the wait this runtime always had.
     expect(h.requests).toHaveLength(2);
-    // The escalated wait is 5 min ± 20%, so its floor is 4 min. The pre-change
-    // runtime re-probed every 60s: it would stand at 5 requests here.
     await advance(3 * MINUTE_MS, runtime);
     expect(h.requests).toHaveLength(2);
     await advance(3 * MINUTE_MS + 5000, runtime);
@@ -303,13 +286,9 @@ describe("Session Mesh runtime denial backoff", () => {
     runtime.start();
     await runtime.whenIdle();
     const afterFirstDenial = h.requests.length;
-    // First denial keeps the queue: one flag-service blip must not discard a
-    // live announcement.
     expect(h.ledger().operations.map((row) => row.id)).toEqual(
       queued.map((row) => row.id)
     );
-    // Every queued item's 30s retry window lapses inside this span; a drain
-    // would both spend the attempt and churn `lastError`.
     await advance(45 * 1000, runtime);
     expect(h.requests).toHaveLength(afterFirstDenial);
     expect(h.ledger().operations).toEqual(
@@ -322,12 +301,6 @@ describe("Session Mesh runtime denial backoff", () => {
       )
     );
     await advance(20 * 1000, runtime);
-    // A SECOND 403 with no local verdict behind it still does not spend the
-    // queue. The cloud answers this same body when its PostHog read fails, so
-    // two of them are as consistent with a flag-service outage as with a
-    // rollout verdict, and a claim's drop is permanent. The queue is spent only
-    // where the account's own assignment agrees — pinned by "keeps the queue on
-    // a local verdict alone and spends it once the cloud confirms".
     expect(h.requests.length).toBeGreaterThan(afterFirstDenial);
     expect(h.ledger().operations.map((row) => row.id)).toEqual(
       queued.map((row) => row.id)
@@ -340,10 +313,6 @@ describe("Session Mesh runtime denial backoff", () => {
     runtime.stop();
   });
 
-  // Pins behavior this change did not introduce: `drain` stops at the first
-  // rejection rather than spending the whole queue on one denial. It is the
-  // sibling of the escalation below — a drain that continued past a 403 would
-  // re-open the storm from the outbox side — so it is guarded here.
   it("stops a denied drain at the first rejection instead of spending the queue", async () => {
     const h = createMeshHarness();
     vi.useFakeTimers();
@@ -367,8 +336,6 @@ describe("Session Mesh runtime denial backoff", () => {
         receipts: {},
       })
     );
-    // The production sequence this ticket measured: the probe is allowed (a GET),
-    // and the queued messages behind it are each denied.
     h.state.respond = (request) =>
       request.method === "POST" && request.path === "/session-mesh/messages"
         ? denied()
@@ -431,8 +398,6 @@ describe("Session Mesh runtime denial backoff", () => {
     expect(h.requests).toEqual([]);
     await advance(SESSION_MESH_DENIAL_MAX_WAIT_MS - MINUTE_MS, runtime);
     expect(h.requests).toEqual([]);
-    // Clamped to the longest wait this policy can produce, so an unreachable
-    // persisted wait can never disable Mesh for an account enrolled again.
     await advance(2 * MINUTE_MS, runtime);
     expect(h.requests).toHaveLength(1);
     runtime.stop();
@@ -469,9 +434,6 @@ describe("Session Mesh runtime denial backoff", () => {
     runtime.start();
     await runtime.whenIdle();
     expect(h.requests).toHaveLength(1);
-    // The latch itself, not a request count: `probedSource` is already set
-    // before the probe is awaited, so a body this build failed to recognize
-    // would also leave the count at 1 while leaving the client unlatched.
     expect(persistedDenial(h)).toEqual({
       sourceKey: SOURCE_A,
       step: 0,
@@ -495,7 +457,6 @@ describe("Session Mesh runtime feature-flag assignment", () => {
     const runtime = deniedRuntime(h);
     runtime.start();
     await runtime.whenIdle();
-    // The verdict alone latches the wait: no 403 was needed to discover it.
     expect(h.requests).toEqual([]);
     expect(persistedDenial(h)).toMatchObject({ sourceKey: SOURCE_A, step: 0 });
     expect(h.markerExists()).toBe(false);
@@ -520,8 +481,6 @@ describe("Session Mesh runtime feature-flag assignment", () => {
     runtime.start();
     await runtime.whenIdle();
     expect(h.requests).toEqual([]);
-    // The assignment is resolved once per account and never refreshed, so an
-    // enrollment landing mid-session is only ever found by asking the cloud.
     await advance(MINUTE_MS + 5000, runtime);
     expect(h.requests).toHaveLength(1);
     runtime.stop();
@@ -553,13 +512,9 @@ describe("Session Mesh runtime feature-flag assignment", () => {
     const runtime = deniedRuntime(h);
     runtime.start();
     await runtime.whenIdle();
-    // A verdict resolved at sign-in can be stale against a flag that just
-    // flipped, and a claim is a one-shot event, so the verdict alone — with no
-    // request sent and nothing from the cloud — never spends it.
     expect(h.requests).toEqual([]);
     expect(h.ledger().operations.map((row) => row.id)).toEqual(["claim-1"]);
     await advance(MINUTE_MS + 5000, runtime);
-    // Two independent authorities now agree, so the queue is spent.
     expect(h.requests).toHaveLength(1);
     expect(h.ledger().operations).toEqual([]);
     runtime.stop();
@@ -619,12 +574,8 @@ describe("Session Mesh runtime feature-flag assignment", () => {
     const runtime = h.runtime({ now: () => Date.now() });
     runtime.start();
     await runtime.whenIdle();
-    // The sign-in snapshot latches the wait with no request sent.
     expect(h.requests).toEqual([]);
     expect(persistedDenial(h)).toMatchObject({ sourceKey: SOURCE_A, step: 0 });
-    // The rollout opens. Nothing refreshes the snapshot mid-session, so the
-    // keepalive probe is the only thing that can find it, and the 200 it gets
-    // has to outrank the stale local `false` for every OTHER path too.
     await advance(MINUTE_MS + 5000, runtime);
     expect(h.requests).toHaveLength(1);
     expect(persistedDenial(h)).toBeUndefined();
@@ -633,7 +584,6 @@ describe("Session Mesh runtime feature-flag assignment", () => {
     await runtime.whenIdle();
     expect(h.requests.filter(isPresencePost).length).toBeGreaterThan(0);
     expect(h.ledger().operations).toEqual([]);
-    // And the next tick does not re-latch the denial off the same snapshot.
     await advance(10 * 1000, runtime);
     expect(persistedDenial(h)).toBeUndefined();
     runtime.stop();
@@ -647,9 +597,6 @@ describe("Session Mesh runtime feature-flag assignment", () => {
     await runtime.handle(sessionEvent("SessionStart"));
     await runtime.whenIdle();
     h.state.respond = () => denied();
-    // `start()` queues the tick AHEAD of the publish's serialized callback:
-    // `runCommand`'s gate passes, the tick records the denial, and the callback
-    // then finds Mesh closed. Absence from the ledger must not read as sent.
     runtime.start();
     const publish = runtime.handle(
       sessionEvent("MeshCommand", "session-1", {

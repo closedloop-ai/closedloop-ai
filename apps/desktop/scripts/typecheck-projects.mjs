@@ -1,44 +1,5 @@
 // @ts-check
 
-/**
- * ISS-5375 — the canonical inventory of desktop `tsc` projects.
- *
- * Why this is a module and not a line in `package.json`: the `typecheck` script
- * used to chain the five passes with `&&`, and the ISS-5142 coverage guard
- * asserted that chain by matching `typecheck:tests` / `typecheck:e2e` against the
- * script STRING. That guard exists for a real reason — `apps/desktop/test/**`
- * genuinely went unchecked once, silently, because a project nothing invokes is
- * a file rather than a gate — but a string match is the wrong shape for it, and
- * pinning it froze the serial chain in place.
- *
- * Exporting the inventory instead lets the runner and the guard read the SAME
- * list: the guard asserts coverage of this array (see
- * `test/typecheck-project-coverage.test.ts`), the runner executes it, and a
- * project dropped from the gate fails the guard by construction rather than by
- * a regex that happens to still match. It also keeps the guard off raw-text
- * source scanning, which `scripts/lint/rules/no-raw-text-source-scan.ts` bans.
- *
- * Coverage of this array is necessary but NOT sufficient, and the guard suite
- * says so: an edit that filtered entries out between here and the spawn would
- * satisfy an array-only assertion while quietly checking less. That is why
- * `run-typecheck-passes.mjs` takes its spawn function as an argument, and why
- * `test/run-typecheck-passes.test.ts` runs it over THIS array with a recording
- * double in that slot — every entry must arrive at the spawn boundary, with its
- * own tsconfig, in inventory order.
- *
- * The projects have no `references` and no `composite`, so tsc imposes no
- * build order between them — they are safe to run concurrently. They are not
- * fully DISJOINT, though: `tsconfig.json` and `tsconfig.type-tests.json` share
- * every file under `src/shared/`, so the parallel win is bounded by the largest
- * single project rather than by the sum divided by the project count.
- */
-
-/**
- * A bare run of digits and nothing else — the only accepted spelling of the
- * `DESKTOP_TYPECHECK_CONCURRENCY` override. Declared at module scope because
- * a literal inside the function would be recompiled per call and trips the
- * repo's `useTopLevelRegex` lint rule.
- */
 const WHOLE_POSITIVE_INTEGER_RE = /^\d+$/;
 
 /**
@@ -154,13 +115,8 @@ export const TYPECHECK_PROJECTS = [
  */
 export function resolveTypecheckConcurrency(raw, availableCores) {
   const trimmed = (raw ?? "").trim();
-  // Anchored on both ends, so only a run of digits is accepted: junk, empty,
-  // signs, decimals, exponents, hex and unit suffixes all fall through to the
-  // memory-safe default rather than contributing a prefix.
   if (WHOLE_POSITIVE_INTEGER_RE.test(trimmed)) {
     const parsed = Number.parseInt(trimmed, 10);
-    // "000" matches the pattern but parses to 0; a zero ceiling would spawn zero
-    // workers and green the gate without checking anything.
     if (parsed > 0) {
       return Math.min(parsed, TYPECHECK_PROJECTS.length);
     }

@@ -1,5 +1,5 @@
 import { BranchActivitySource } from "@repo/api/src/types/branch-activity";
-import type { TransactionClient } from "@repo/database";
+import { Prisma, type TransactionClient } from "@repo/database";
 import { chunksOf } from "@/lib/chunks-of";
 import {
   getPrismaDriverAdapterSqlState,
@@ -49,6 +49,7 @@ export type BranchPushLocEvidence = {
   unusableByBranchId: ReadonlyMap<string, readonly UnusableBranchPushLocAtom[]>;
   /** Branches whose chunk filled the remaining budget, or was not read. */
   truncatedBranchIds: ReadonlySet<string>;
+  pushCaptureObserved?: boolean;
 };
 
 /** The answer for a cohort with nothing captured — and for a failed read. */
@@ -221,16 +222,31 @@ export function loadBranchPushLocAtomsFailingOpen(
  * would blame push LOC and buy a second full-corpus attempt for a core failure.
  */
 export async function loadBranchPushLocAtomsInSnapshot(
-  db: BranchPushLocAtomClient,
+  db: BranchPushLocAtomClient & Pick<TransactionClient, "$queryRaw">,
   organizationId: string,
   branchIds: readonly string[],
-  enrichment: BranchListEnrichmentDomain
+  enrichment: BranchListEnrichmentDomain,
+  pushCapturePopulation?: Prisma.Sql
 ): Promise<BranchPushLocEvidence> {
   if (enrichment.skip.has(BranchListEnrichmentRead.PushLoc)) {
     return EMPTY_BRANCH_PUSH_LOC_EVIDENCE;
   }
   try {
-    return await loadBranchPushLocAtoms(db, organizationId, branchIds);
+    const evidence = await loadBranchPushLocAtoms(
+      db,
+      organizationId,
+      branchIds
+    );
+    return pushCapturePopulation
+      ? {
+          ...evidence,
+          pushCaptureObserved: await readPushCaptureObserved(
+            db,
+            organizationId,
+            pushCapturePopulation
+          ),
+        }
+      : evidence;
   } catch (error) {
     const prismaCode = getPrismaErrorCode(error);
     const sqlState = getPrismaDriverAdapterSqlState(error);
@@ -359,4 +375,33 @@ function toBranchPushLocAtom(row: {
     linesAdded: row.linesAdded,
     linesRemoved: row.linesRemoved,
   };
+}
+
+async function readPushCaptureObserved(
+  db: Pick<TransactionClient, "$queryRaw">,
+  organizationId: string,
+  population: Prisma.Sql
+): Promise<boolean> {
+  const [row] = await db.$queryRaw<{ observed: boolean }[]>(Prisma.sql`
+    SELECT EXISTS (
+      SELECT 1
+      FROM (${population}) population
+      CROSS JOIN LATERAL (
+        SELECT 1
+        FROM branch_activity_atoms push
+        WHERE push.organization_id = ${organizationId}::uuid
+          AND push.branch_artifact_id = population.id
+          AND push.source = ${BranchActivitySource.PushLoc}
+          AND push.compatibility_alias_for_source_event_id IS NULL
+          AND push.before_sha IS NOT NULL
+          AND push.after_sha IS NOT NULL
+          AND push.lines_added >= 0
+          AND push.lines_removed >= 0
+          AND isfinite(push.occurred_at)
+          AND isfinite(push.created_at)
+        LIMIT 1
+      ) captured
+    ) AS observed
+  `);
+  return row?.observed === true;
 }

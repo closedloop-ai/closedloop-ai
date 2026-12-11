@@ -15,28 +15,23 @@ import {
   useState,
 } from "react";
 
-/** An optional host-owned selection; otherwise the list owns it for the mount. */
 export type GridRowSelectionController = {
   selectedIds: ReadonlySet<string>;
   onChange: (selectedIds: ReadonlySet<string>) => void;
 };
 
-/** Pointer, keyboard and synthetic range gestures share these modifiers. */
 export type GridRowSelectionEvent = Pick<
   MouseEvent | KeyboardEvent,
   "ctrlKey" | "metaKey" | "shiftKey"
 >;
 
-/** Reconciles against the filtered page; gesture order comes from renderedRows. */
 export function useGridRowSelection<Row extends { id: string }>({
   controller,
   reconcileVisibleRows = true,
   visibleRowIds,
 }: {
   controller?: GridRowSelectionController;
-  /** Reconcile the host row set while no mounted grid can report its own set. */
   reconcileVisibleRows?: boolean;
-  /** The filtered page in host order, including rows inside an open group band. */
   visibleRowIds: readonly string[];
 }) {
   const [uncontrolledIds, setUncontrolledIds] = useState<ReadonlySet<string>>(
@@ -87,10 +82,18 @@ export function useGridRowSelection<Row extends { id: string }>({
   );
 
   const reconcileSelection = useCallback(
-    (rows: readonly Row[]) => {
-      const rowIds = rows.map((row) => row.id);
-      latestReconciliationRowIds.current = rowIds;
+    (rows: readonly Row[], loadedRowIds?: readonly string[]) => {
       const current = currentSelection.current;
+      const rowIds = rows.map((row) => row.id);
+      if (loadedRowIds !== undefined) {
+        const loaded = new Set(loadedRowIds);
+        for (const id of current) {
+          if (!loaded.has(id)) {
+            rowIds.push(id);
+          }
+        }
+      }
+      latestReconciliationRowIds.current = rowIds;
       const reconciled = reconcileGridRowSelection(
         { anchorId: anchorId.current, selectedIds: current },
         rowIds

@@ -29,8 +29,6 @@ describe("traceCommentDraftKindSchema degrades unknown kinds (FEA-4171)", () => 
   });
 
   it("degrades an unknown future kind to Comment instead of rejecting", () => {
-    // A newer client sends a kind this API predates. It must NOT be rejected —
-    // that would 400 the whole POST on a classification-only version skew.
     const result = traceCommentDraftKindSchema.safeParse("triage_needed");
     expect(result.success).toBe(true);
     expect(result.success && result.data).toBe(TraceCommentKind.Comment);

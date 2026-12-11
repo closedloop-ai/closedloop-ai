@@ -11,6 +11,8 @@ import {
 import { relatedSessionsScopeResponseSchema } from "@repo/api/src/types/related-session-schema";
 import { useQuery } from "@tanstack/react-query";
 import { useApiClient } from "../../shared/api/use-api-client";
+import { useIncrementalBatchRead } from "../../shared/hooks/use-incremental-batch-read";
+import { usePagedListIdentity } from "../../shared/hooks/use-paged-list-source";
 
 export const relatedSessionKeys = {
   all: ["related-sessions"] as const,
@@ -18,17 +20,6 @@ export const relatedSessionKeys = {
     [...relatedSessionKeys.all, artifactId] as const,
 };
 
-/**
- * ISS-7235 — the read-only Related Sessions field's data.
- *
- * Reads `GET /artifacts/:id/related-sessions`, the artifact-generic route, so
- * every non-Session type resolves the field the same way. Read-only by
- * construction: the module exports no mutation, and the API exposes only GET on
- * that path, so there is no write for a caller to reach for.
- *
- * `enabled` defers the fetch until the field is actually gated on and revealed,
- * so a document page whose flag is off issues no request at all.
- */
 export function useRelatedSessions(artifactId: string, enabled = true) {
   const apiClient = useApiClient();
 
@@ -47,11 +38,20 @@ export function useRelatedSessionsPage(
   enabled: boolean
 ) {
   const apiClient = useApiClient();
-  const ids = [...new Set(artifactIds)].sort();
-  return useQuery({
-    queryKey: [...relatedSessionKeys.all, "page", ids],
-    enabled: enabled && ids.length > 0,
-    queryFn: async () => {
+  const identity = usePagedListIdentity();
+  return useIncrementalBatchRead<
+    RelatedSessionsResult,
+    RelatedSessionsBatchResponse
+  >({
+    artifactIds,
+    enabled,
+    queryScope: [
+      ...relatedSessionKeys.all,
+      "page",
+      identity.deploymentId,
+      identity.orgId,
+    ],
+    read: async (ids) => {
       const results: RelatedSessionsBatchResponse["results"] = {};
       for (
         let offset = 0;
@@ -69,25 +69,27 @@ export function useRelatedSessionsPage(
         );
         Object.assign(results, response.results);
       }
-      return { results };
+      return new Map(Object.entries(results));
     },
+    fromValues: (values) => ({ results: Object.fromEntries(values) }),
+    toValues: (response) => new Map(Object.entries(response.results)),
   });
 }
 
-/** ISS-12653: filter the full evidence cohort, not the eight visible pills. */
 export function useRelatedSessionsMatches(
   artifactIds: readonly string[],
   sessionArtifactIds: readonly string[],
   enabled: boolean
 ) {
   const apiClient = useApiClient();
-  const ids = [...new Set(artifactIds)].sort();
+  const identity = usePagedListIdentity();
   const selected = [...new Set(sessionArtifactIds)].sort();
-  return useQuery({
-    queryKey: [...relatedSessionKeys.all, "matches", ids, selected],
-    enabled: enabled && ids.length > 0 && selected.length > 0,
-    queryFn: async () => {
-      const matches = new Set<string>();
+  return useIncrementalBatchRead<true, { matchingArtifactIds: string[] }>({
+    artifactIds,
+    enabled: enabled && selected.length > 0,
+    queryScope: [...relatedSessionKeys.all, "matches", identity, selected],
+    read: async (ids) => {
+      const matches = new Map<string, true>();
       for (
         let start = 0;
         start < selected.length;
@@ -111,57 +113,65 @@ export function useRelatedSessionsMatches(
           });
           for (const [id, entry] of Object.entries(result.results)) {
             if (entry.total > 0) {
-              matches.add(id);
+              matches.set(id, true);
             }
           }
         }
       }
-      return { matchingArtifactIds: [...matches] };
+      return matches;
     },
+    fromValues: (values) => ({ matchingArtifactIds: [...values.keys()] }),
+    toValues: (response) =>
+      new Map(response.matchingArtifactIds.map((id) => [id, true])),
   });
 }
 
-/** Search before the display cap so a facet can discover later contributions. */
 export function useRelatedSessionsSearch(
   artifactIds: readonly string[],
   searchText: string,
   enabled: boolean
 ) {
   const apiClient = useApiClient();
-  const ids = [...new Set(artifactIds)].sort();
+  const identity = usePagedListIdentity();
   const search = searchText.trim();
-  return useQuery({
-    queryKey: [...relatedSessionKeys.all, "search", ids, search],
-    enabled: enabled && ids.length > 0 && search.length > 0,
-    queryFn: async () => {
-      const items = new Map<
-        string,
-        Pick<RelatedSessionSummary, "sessionArtifactId" | "name" | "slug">
-      >();
+  return useIncrementalBatchRead<
+    readonly RelatedSessionChoice[],
+    RelatedSessionSearchResults
+  >({
+    artifactIds,
+    enabled: enabled && search.length > 0,
+    queryScope: [...relatedSessionKeys.all, "search", identity, search],
+    read: async (ids) => {
+      const evidence = new Map<string, RelatedSessionChoice[]>();
       for (
         let offset = 0;
         offset < ids.length;
         offset += RELATED_SESSIONS_PAGE_ARTIFACT_CAP
       ) {
+        const artifactIds = ids.slice(
+          offset,
+          offset + RELATED_SESSIONS_PAGE_ARTIFACT_CAP
+        );
         const result = await readRelatedSessionsScope(apiClient, {
-          artifactIds: ids.slice(
-            offset,
-            offset + RELATED_SESSIONS_PAGE_ARTIFACT_CAP
-          ),
+          artifactIds,
           sessionSearch: search,
         });
-        for (const entry of Object.values(result.results)) {
-          for (const item of entry.items) {
-            items.set(item.sessionArtifactId, {
-              sessionArtifactId: item.sessionArtifactId,
-              name: item.name,
-              slug: item.slug,
-            });
-          }
+        for (const id of artifactIds) {
+          const items = result.results[id]?.items ?? [];
+          evidence.set(
+            id,
+            items.map(({ sessionArtifactId, name, slug }) => ({
+              sessionArtifactId,
+              name,
+              slug,
+            }))
+          );
         }
       }
-      return { items: [...items.values()] };
+      return evidence;
     },
+    fromValues: relatedSessionSearchResults,
+    toValues: ({ itemsByArtifact }) => new Map(Object.entries(itemsByArtifact)),
   });
 }
 
@@ -183,4 +193,29 @@ async function readRelatedSessionsScope(
     throw new Error("Invalid Related Sessions filter scope");
   }
   return response;
+}
+
+type RelatedSessionChoice = Pick<
+  RelatedSessionSummary,
+  "sessionArtifactId" | "name" | "slug"
+>;
+
+type RelatedSessionSearchResults = {
+  items: RelatedSessionChoice[];
+  itemsByArtifact: Record<string, readonly RelatedSessionChoice[]>;
+};
+
+function relatedSessionSearchResults(
+  values: ReadonlyMap<string, readonly RelatedSessionChoice[]>
+): RelatedSessionSearchResults {
+  const items = new Map<string, RelatedSessionChoice>();
+  for (const choices of values.values()) {
+    for (const item of choices) {
+      items.set(item.sessionArtifactId, item);
+    }
+  }
+  return {
+    items: [...items.values()],
+    itemsByArtifact: Object.fromEntries(values),
+  };
 }

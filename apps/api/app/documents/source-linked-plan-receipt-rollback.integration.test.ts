@@ -15,7 +15,6 @@ import {
   receiptRouteRequest,
 } from "@/__tests__/support/lib/operation-receipt-route.test-helpers";
 
-// ISS-12552: receipts are recorded only while attribution-evidence-policy is on.
 vi.mock(
   "@/lib/attribution-evidence-policy-feature",
   async (importOriginal) => ({
@@ -47,11 +46,6 @@ import { POST as createDocument } from "@/app/documents/route";
 
 const harness = createReceiptRouteHarness();
 
-/**
- * ISS-12552: reusing a source-linked plan records its no-op receipt on the
- * same locked transaction that decided the reuse, so a receipt that cannot be
- * stored fails the request instead of answering with no receipt.
- */
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 source-linked plan reuse receipt",
   () => {

@@ -1,4 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { sourceVisibleArtifactWhere } from "@/lib/github/source-access";
+
+vi.mock("@/app/artifacts/project-tree-service/enrichment-reads", () => ({
+  readBranchCanonicalStatusesBestEffort: vi.fn(async () => new Map()),
+  readCommentCountsBestEffort: vi.fn(async () => new Map()),
+}));
 
 vi.mock("@repo/database", async () => {
   const { createDatabaseMockModule } = await import(
@@ -23,8 +29,6 @@ vi.mock("@/app/custom-fields/values-service", () => ({
   customFieldValuesService: { getValuesForEntity: vi.fn(async () => []) },
 }));
 
-// The tree reports the placement fence from the placement owner, whose own
-// reads are covered by its tests and the Postgres placement suites.
 vi.mock("@/app/documents/project-artifact-placement-state", () => ({
   readProjectPlacementVersion: vi.fn(async () => "placement-version"),
 }));
@@ -35,14 +39,21 @@ vi.mock("@/lib/db-utils", () => ({
 
 import { BranchProductEligibility } from "@repo/api/src/types/branch-product-eligibility";
 import { DocumentStatus } from "@repo/api/src/types/document";
+import { ProjectArtifactBoardSortDirection } from "@repo/api/src/types/project-artifact-board-page";
 import { ProjectTreeCategory } from "@repo/api/src/types/project-tree";
+import { ProjectTreeRootSort } from "@repo/api/src/types/project-tree-root-order";
 import { ArtifactSubtype, ArtifactType, withDb } from "@repo/database";
 import { makeSequencedProducesLinkFactory } from "@/__tests__/support/artifacts/project-tree.test-fixtures";
+import {
+  readBranchCanonicalStatusesBestEffort,
+  readCommentCountsBestEffort,
+} from "@/app/artifacts/project-tree-service/enrichment-reads";
 import { branchProductEligibilityService } from "@/app/branches/branch-product-eligibility-service";
 import { branchProviderFallbackService } from "@/app/branches/branch-provider-fallback-service";
 import { basicUserSelect } from "@/lib/db-utils";
 import { mockWithDbAll } from "../../__tests__/utils/db-helpers";
 import { projectTreeService } from "./project-tree-service";
+import { decodeProjectHierarchyCursor } from "./project-tree-service/hierarchy-projection";
 
 const projectId = "11111111-1111-7111-8111-111111111111";
 const organizationId = "33333333-3333-7333-8333-333333333333";
@@ -75,7 +86,7 @@ describe("projectTreeService", () => {
       new Set([branchId])
     );
 
-    const result = await projectTreeService.getProjectTree(
+    const result = await projectTreeService.getManuallyOrderedProjectTree(
       projectId,
       organizationId
     );
@@ -90,7 +101,7 @@ describe("projectTreeService", () => {
     ]);
     mockDb.artifactLink.findMany.mockResolvedValue([]);
 
-    const result = await projectTreeService.getProjectTree(
+    const result = await projectTreeService.getManuallyOrderedProjectTree(
       projectId,
       organizationId
     );
@@ -119,7 +130,7 @@ describe("projectTreeService", () => {
       new Map([[branchId, BranchProductEligibility.Eligible]])
     );
 
-    const result = await projectTreeService.getProjectTree(
+    const result = await projectTreeService.getManuallyOrderedProjectTree(
       projectId,
       organizationId
     );
@@ -140,7 +151,7 @@ describe("projectTreeService", () => {
     ]);
     mockDb.artifactLink.findMany.mockResolvedValue([]);
 
-    const result = await projectTreeService.getProjectTree(
+    const result = await projectTreeService.getManuallyOrderedProjectTree(
       projectId,
       organizationId
     );
@@ -152,6 +163,7 @@ describe("projectTreeService", () => {
         where: {
           projectId,
           organizationId,
+          AND: [sourceVisibleArtifactWhere(organizationId)],
         },
       })
     );
@@ -161,36 +173,7 @@ describe("projectTreeService", () => {
     ]);
   });
 
-  it("keeps flag-off child neighborhoods in canonical link order", async () => {
-    const childA = "77777777-7777-7777-8777-777777777771";
-    const childB = "77777777-7777-7777-8777-777777777772";
-    mockDb.artifact.findMany.mockResolvedValue([
-      makeArtifact(documentId, ArtifactType.DOCUMENT, 0),
-      makeArtifact(childA, ArtifactType.DOCUMENT, 2000, {
-        createdAt: new Date("2026-07-05T00:00:00.000Z"),
-      }),
-      makeArtifact(childB, ArtifactType.DOCUMENT, 1000, {
-        createdAt: new Date("2026-07-01T00:00:00.000Z"),
-      }),
-    ]);
-    mockDb.artifactLink.findMany.mockResolvedValue([
-      { ...makeArtifactLink(documentId, childA), sortOrder: 2000 },
-      { ...makeArtifactLink(documentId, childB), sortOrder: 1000 },
-    ]);
-
-    const result = await projectTreeService.getProjectTree(
-      projectId,
-      organizationId
-    );
-
-    expect(result.nodes).toHaveLength(1);
-    expect(result.nodes[0]?.children.map(({ id }) => id)).toEqual([
-      childA,
-      childB,
-    ]);
-  });
-
-  it("AC-007 orders each flag-on child neighborhood by the canonical rank comparator", async () => {
+  it("AC-007 orders each child neighborhood by the canonical rank comparator", async () => {
     const childA = "77777777-7777-7777-8777-777777777771";
     const childB = "77777777-7777-7777-8777-777777777772";
     mockDb.artifact.findMany.mockResolvedValue([
@@ -216,7 +199,7 @@ describe("projectTreeService", () => {
     ]);
   });
 
-  it("orders unplaced flag-on children oldest first after ranked children with a stable tie", async () => {
+  it("orders unplaced children oldest first after ranked children with a stable tie", async () => {
     const ranked = "77777777-7777-7777-8777-777777777770";
     const older = "77777777-7777-7777-8777-777777777771";
     const tiedHigh = "77777777-7777-7777-8777-777777777773";
@@ -271,7 +254,7 @@ describe("projectTreeService", () => {
     ]);
     mockDb.artifactLink.findMany.mockResolvedValue([]);
 
-    const result = await projectTreeService.getProjectTree(
+    const result = await projectTreeService.getManuallyOrderedProjectTree(
       projectId,
       organizationId,
       { contributorUserId }
@@ -287,6 +270,7 @@ describe("projectTreeService", () => {
           ],
           projectId,
           organizationId,
+          AND: [sourceVisibleArtifactWhere(organizationId)],
         },
       })
     );
@@ -304,7 +288,11 @@ describe("projectTreeService", () => {
       .mockResolvedValueOnce([
         hierarchyRow(documentId, branchId, "2026-10-20T02:00:00.000Z"),
       ])
-      .mockResolvedValueOnce([]);
+      .mockResolvedValueOnce([])
+
+      .mockResolvedValueOnce([
+        { all: 2, prds: 1, features: 0, plans: 0, branches: 1 },
+      ]);
     mockDb.artifact.findMany.mockResolvedValue([
       makeArtifact(documentId, ArtifactType.DOCUMENT, 1000, {
         subtype: ArtifactSubtype.PRD,
@@ -321,6 +309,14 @@ describe("projectTreeService", () => {
       { category: ProjectTreeCategory.Prds, hierarchy: true, limit: 1 }
     );
 
+    expect(mockDb.artifactLink.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          targetId: { in: [documentId] },
+          sourceId: { notIn: expect.arrayContaining([documentId, branchId]) },
+        }),
+      })
+    );
     expect(result.nodes).toHaveLength(1);
     expect(result.nodes[0]?.root.id).toBe(documentId);
     expect(result.nodes[0]?.children).toEqual([]);
@@ -334,16 +330,359 @@ describe("projectTreeService", () => {
         parent: expect.objectContaining({ id: branchId }),
       }),
     ]);
+    expect(result.artifactTotals).toEqual({
+      all: 2,
+      [ProjectTreeCategory.Prds]: 1,
+      [ProjectTreeCategory.Features]: 0,
+      [ProjectTreeCategory.Plans]: 0,
+      [ProjectTreeCategory.Branches]: 1,
+    });
   });
 
-  /**
-   * ISS-8857 regression. The detailed read used to select this exact scope
-   * TWICE — once for the tree with its assignee, once again purely to reach
-   * `tagArtifacts` — and re-join the two row sets through a `Map`. Asserting
-   * the returned tree alone stays green when that second pass comes back, so
-   * this test asserts the QUERY COUNT: the artifact scope is read once, and the
-   * tags arrive keyed by the ids that read already returned.
-   */
+  it("carries the first read's population counts on the details response (ISS-14609)", async () => {
+    const totalsRow = { all: 3, prds: 1, features: 1, plans: 0, branches: 1 };
+    mockDb.$queryRaw.mockImplementation((query: { strings?: string[] }) => {
+      const text = (query.strings ?? []).join("");
+      if (text.includes("hierarchy_version")) {
+        return Promise.resolve([
+          { hierarchySeed: "hierarchy", mutationSeed: "mutation" },
+        ]);
+      }
+      if (text.includes("COUNT(*) FILTER")) {
+        return Promise.resolve([totalsRow]);
+      }
+      if (text.includes("a.project_id")) {
+        return Promise.resolve([
+          hierarchyRow(documentId, null, "2026-10-20T02:00:00.000Z"),
+        ]);
+      }
+      return Promise.resolve([]);
+    });
+    mockDb.artifact.findMany.mockResolvedValue([
+      makeArtifact(documentId, ArtifactType.DOCUMENT, 1000, {
+        subtype: ArtifactSubtype.PRD,
+      }),
+    ]);
+    mockDb.artifactLink.findMany.mockResolvedValue([]);
+    mockDb.tagArtifact.findMany.mockResolvedValue([]);
+    mockDb.documentDetail.findMany.mockResolvedValue([]);
+
+    const result = await projectTreeService.getProjectTreeWithDetails(
+      projectId,
+      organizationId,
+      { hierarchy: true, limit: 1 }
+    );
+
+    expect(result.artifactTotals).toEqual({
+      all: 3,
+      [ProjectTreeCategory.Prds]: 1,
+      [ProjectTreeCategory.Features]: 1,
+      [ProjectTreeCategory.Plans]: 0,
+      [ProjectTreeCategory.Branches]: 1,
+    });
+  });
+
+  it("restarts optional Comments ordering in a fresh snapshot and continues its stored order", async () => {
+    const versions = [
+      { hierarchyVersion: "version", mutationVersion: "place" },
+    ];
+    const row = (id: string, rank: number) => ({
+      ...hierarchyRow(id, null, "2026-10-20T02:00:00.000Z"),
+      sortOrder: rank,
+      k0: null,
+      k1: rank,
+      k2: new Date("2026-10-20T02:00:00.000Z"),
+      k3: id,
+    });
+    const leading = row(documentId, 1);
+    const trailing = row(branchId, 2);
+    mockDb.$queryRaw
+      .mockResolvedValueOnce(versions)
+      .mockResolvedValueOnce([])
+      .mockRejectedValueOnce(new Error("optional count is unavailable"))
+      .mockResolvedValueOnce(versions)
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([leading, trailing])
+      .mockResolvedValueOnce([])
+      // ISS-14609: the first read also counts the project's artifact totals.
+      .mockResolvedValueOnce([]);
+    mockDb.artifact.findMany
+      .mockResolvedValueOnce([makeArtifact(documentId, ArtifactType.BRANCH, 1)])
+      .mockResolvedValueOnce([makeArtifact(branchId, ArtifactType.BRANCH, 2)]);
+    mockDb.artifactLink.findMany.mockResolvedValue([]);
+    const options = {
+      category: ProjectTreeCategory.Branches,
+      hierarchy: true,
+      limit: 1,
+      rootOrder: {
+        by: ProjectTreeRootSort.Comments,
+        direction: ProjectArtifactBoardSortDirection.Desc,
+      },
+    };
+    const first = await projectTreeService.getProjectTree(
+      projectId,
+      organizationId,
+      options
+    );
+    expect(withDb.tx).toHaveBeenCalledTimes(2);
+    expect(first.nodes.map((node) => node.root.id)).toEqual([documentId]);
+    const rootCursor = first.hierarchy?.rootNextCursor;
+    expect(
+      decodeProjectHierarchyCursor(rootCursor ?? "").orderedScope
+    ).toMatchObject({
+      storedOrder: true,
+    });
+    mockDb.$queryRaw
+      .mockResolvedValueOnce(versions)
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([leading])
+      .mockResolvedValueOnce([trailing])
+      .mockResolvedValueOnce([]);
+
+    const next = await projectTreeService.getProjectTree(
+      projectId,
+      organizationId,
+      { ...options, rootCursor }
+    );
+    expect(next.nodes.map((node) => node.root.id)).toEqual([branchId]);
+    expect(withDb.tx).toHaveBeenCalledTimes(3);
+  });
+
+  it("carries each counted artifact's comment count on the detailed tree and none for a session (AC-5)", async () => {
+    const sessionId = "77777777-7777-7777-8777-777777777777";
+    vi.mocked(readCommentCountsBestEffort).mockResolvedValueOnce(
+      new Map([
+        [documentId, 2],
+        [branchId, 3],
+      ])
+    );
+    mockDb.artifact.findMany.mockResolvedValue([
+      makeArtifact(documentId, ArtifactType.DOCUMENT, 1000),
+      makeArtifact(branchId, ArtifactType.BRANCH, 2000),
+      makeArtifact(sessionId, ArtifactType.SESSION, 3000),
+    ]);
+    mockDb.artifactLink.findMany.mockResolvedValue([]);
+    mockDb.tagArtifact.findMany.mockResolvedValue([]);
+    mockDb.documentDetail.findMany.mockResolvedValue([]);
+
+    const result =
+      await projectTreeService.getManuallyOrderedProjectTreeWithDetails(
+        projectId,
+        organizationId
+      );
+    const rootOf = (id: string) =>
+      result.nodes.find((node) => node.root.id === id)?.root;
+
+    expect(rootOf(documentId)?.commentCount).toBe(2);
+    expect(rootOf(branchId)?.commentCount).toBe(3);
+    expect(rootOf(sessionId)).not.toHaveProperty("commentCount");
+
+    expect(readCommentCountsBestEffort).toHaveBeenCalledWith(
+      organizationId,
+      expect.not.arrayContaining([sessionId])
+    );
+  });
+
+  it("serializes a successful empty tag read as [] while unenriched trees omit tags (ISS-14100)", async () => {
+    mockDb.artifact.findMany.mockResolvedValue([
+      makeArtifact(documentId, ArtifactType.DOCUMENT, 1000),
+      makeArtifact(branchId, ArtifactType.BRANCH, 2000),
+    ]);
+    mockDb.artifactLink.findMany.mockResolvedValue([]);
+    mockDb.tagArtifact.findMany.mockResolvedValue([]);
+    mockDb.documentDetail.findMany.mockResolvedValue([]);
+
+    const plain = await projectTreeService.getManuallyOrderedProjectTree(
+      projectId,
+      organizationId
+    );
+    for (const node of plain.nodes) {
+      expect(node.root).not.toHaveProperty("tags");
+    }
+    const detailed =
+      await projectTreeService.getManuallyOrderedProjectTreeWithDetails(
+        projectId,
+        organizationId
+      );
+    expect(detailed.nodes).toHaveLength(2);
+    const serialized = JSON.parse(JSON.stringify(detailed));
+    for (const node of serialized.nodes) {
+      expect(node.root.tags).toEqual([]);
+    }
+  });
+
+  it("carries the canonical Branch status on a Branch row only (AC-3)", async () => {
+    vi.mocked(readBranchCanonicalStatusesBestEffort).mockResolvedValueOnce(
+      new Map([[branchId, "draft"]])
+    );
+    mockDb.artifact.findMany.mockResolvedValue([
+      makeArtifact(documentId, ArtifactType.DOCUMENT, 1000),
+      makeArtifact(branchId, ArtifactType.BRANCH, 2000),
+    ]);
+    mockDb.artifactLink.findMany.mockResolvedValue([]);
+    mockDb.tagArtifact.findMany.mockResolvedValue([]);
+    mockDb.documentDetail.findMany.mockResolvedValue([]);
+
+    const result =
+      await projectTreeService.getManuallyOrderedProjectTreeWithDetails(
+        projectId,
+        organizationId
+      );
+    const rootOf = (id: string) =>
+      result.nodes.find((node) => node.root.id === id)?.root;
+
+    expect(rootOf(branchId)?.branchStatus).toBe("draft");
+    expect(rootOf(documentId)).not.toHaveProperty("branchStatus");
+    expect(readBranchCanonicalStatusesBestEffort).toHaveBeenCalledWith(
+      organizationId,
+      [branchId]
+    );
+  });
+
+  it("leaves comment counts and Branch status to addBestEffortViewDetails when deferred (ISS-13742)", async () => {
+    vi.mocked(readCommentCountsBestEffort).mockResolvedValueOnce(
+      new Map([[documentId, 2]])
+    );
+    vi.mocked(readBranchCanonicalStatusesBestEffort).mockResolvedValueOnce(
+      new Map([[branchId, "draft"]])
+    );
+    mockDb.artifact.findMany.mockResolvedValue([
+      makeArtifact(documentId, ArtifactType.DOCUMENT, 1000),
+      makeArtifact(branchId, ArtifactType.BRANCH, 2000),
+    ]);
+    mockDb.artifactLink.findMany.mockResolvedValue([
+      makeArtifactLink(documentId, branchId),
+    ]);
+    mockDb.tagArtifact.findMany.mockResolvedValue([]);
+    mockDb.documentDetail.findMany.mockResolvedValue([]);
+
+    const deferred =
+      await projectTreeService.getManuallyOrderedProjectTreeWithDetails(
+        projectId,
+        organizationId,
+        {},
+        { deferBestEffort: true }
+      );
+    const documentOf = (tree: typeof deferred): Record<string, unknown> =>
+      tree.nodes[0]?.root ?? {};
+    const branchOf = (tree: typeof deferred): Record<string, unknown> =>
+      tree.nodes[0]?.children[0] ?? {};
+
+    expect(deferred.nodes[0]?.children.map(({ id }) => id)).toEqual([branchId]);
+    expect(readCommentCountsBestEffort).not.toHaveBeenCalled();
+    expect(readBranchCanonicalStatusesBestEffort).not.toHaveBeenCalled();
+    expect(documentOf(deferred)).not.toHaveProperty("commentCount");
+    expect(branchOf(deferred)).not.toHaveProperty("branchStatus");
+
+    const completed = await projectTreeService.addBestEffortViewDetails(
+      deferred,
+      organizationId
+    );
+
+    expect(documentOf(completed).commentCount).toBe(2);
+    expect(branchOf(completed).branchStatus).toBe("draft");
+    expect(readCommentCountsBestEffort).toHaveBeenCalledWith(
+      organizationId,
+      expect.arrayContaining([documentId, branchId])
+    );
+  });
+
+  it("leaves comment counts and Branch status out of a deferred manually ordered read (ISS-13742)", async () => {
+    mockDb.artifact.findMany.mockResolvedValue([
+      makeArtifact(documentId, ArtifactType.DOCUMENT, 1000),
+      makeArtifact(branchId, ArtifactType.BRANCH, 2000),
+    ]);
+    mockDb.artifactLink.findMany.mockResolvedValue([]);
+    mockDb.tagArtifact.findMany.mockResolvedValue([]);
+    mockDb.documentDetail.findMany.mockResolvedValue([]);
+
+    await projectTreeService.getManuallyOrderedProjectTreeWithDetails(
+      projectId,
+      organizationId,
+      {},
+      { deferBestEffort: true }
+    );
+
+    expect(readCommentCountsBestEffort).not.toHaveBeenCalled();
+    expect(readBranchCanonicalStatusesBestEffort).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    {
+      name: "the comment-count read failed",
+      counts: new Map<string, number>(),
+      statuses: new Map([[branchId, "draft"]]),
+      expectedCount: undefined,
+      expectedStatus: "draft",
+    },
+    {
+      name: "the branch-status read failed",
+      counts: new Map([[branchId, 3]]),
+      statuses: new Map<string, string>(),
+      expectedCount: 3,
+      expectedStatus: undefined,
+    },
+  ])(
+    "[ISS-13167] still carries the other optional field and the whole tree when $name",
+    async ({ counts, statuses, expectedCount, expectedStatus }) => {
+      vi.mocked(readCommentCountsBestEffort).mockResolvedValueOnce(counts);
+      vi.mocked(readBranchCanonicalStatusesBestEffort).mockResolvedValueOnce(
+        statuses as Map<string, never>
+      );
+      mockDb.artifact.findMany.mockResolvedValue([
+        makeArtifact(documentId, ArtifactType.DOCUMENT, 1000),
+        makeArtifact(branchId, ArtifactType.BRANCH, 2000),
+      ]);
+      mockDb.artifactLink.findMany.mockResolvedValue([]);
+      mockDb.tagArtifact.findMany.mockResolvedValue([]);
+      mockDb.documentDetail.findMany.mockResolvedValue([
+        { artifactId: documentId, latestVersion: 4 },
+      ]);
+
+      const result =
+        await projectTreeService.getManuallyOrderedProjectTreeWithDetails(
+          projectId,
+          organizationId
+        );
+      const rootOf = (id: string) =>
+        result.nodes.find((node) => node.root.id === id)?.root;
+
+      expect(result.nodes).toHaveLength(2);
+      expect(rootOf(documentId)?.currentVersion).toBe(4);
+      expect(rootOf(branchId)?.commentCount).toBe(expectedCount);
+      expect(rootOf(branchId)?.branchStatus).toBe(expectedStatus);
+    }
+  );
+
+  it("still returns the tree, without the optional fields, when the optional reads yield nothing (AC-5)", async () => {
+    vi.mocked(readCommentCountsBestEffort).mockResolvedValueOnce(new Map());
+    vi.mocked(readBranchCanonicalStatusesBestEffort).mockResolvedValueOnce(
+      new Map()
+    );
+    mockDb.artifact.findMany.mockResolvedValue([
+      makeArtifact(documentId, ArtifactType.DOCUMENT, 1000),
+      makeArtifact(branchId, ArtifactType.BRANCH, 2000),
+    ]);
+    mockDb.artifactLink.findMany.mockResolvedValue([]);
+    mockDb.tagArtifact.findMany.mockResolvedValue([]);
+    mockDb.documentDetail.findMany.mockResolvedValue([
+      { artifactId: documentId, latestVersion: 4 },
+    ]);
+
+    const result =
+      await projectTreeService.getManuallyOrderedProjectTreeWithDetails(
+        projectId,
+        organizationId
+      );
+    const document = result.nodes.find(
+      (node) => node.root.id === documentId
+    )?.root;
+
+    expect(result.nodes).toHaveLength(2);
+    expect(document?.currentVersion).toBe(4);
+    expect(document).not.toHaveProperty("commentCount");
+  });
+
   it("selects the project artifact scope exactly once for a detailed read", async () => {
     const contributorScopedWhere = {
       OR: [{ type: { not: ArtifactType.BRANCH } }, { id: { in: [branchId] } }],
@@ -361,11 +700,12 @@ describe("projectTreeService", () => {
       { artifactId: documentId, latestVersion: 7 },
     ]);
 
-    const result = await projectTreeService.getProjectTreeWithDetails(
-      projectId,
-      organizationId,
-      { contributorUserId }
-    );
+    const result =
+      await projectTreeService.getManuallyOrderedProjectTreeWithDetails(
+        projectId,
+        organizationId,
+        { contributorUserId }
+      );
 
     expect(
       result.nodes.find((node) => node.root.id === documentId)?.root
@@ -384,7 +724,10 @@ describe("projectTreeService", () => {
     expect(mockDb.$queryRaw).toHaveBeenCalledTimes(1);
     expect(mockDb.artifact.findMany).toHaveBeenCalledTimes(1);
     expect(mockDb.artifact.findMany).toHaveBeenCalledWith({
-      where: contributorScopedWhere,
+      where: {
+        ...contributorScopedWhere,
+        AND: [sourceVisibleArtifactWhere(organizationId)],
+      },
       include: { assignee: basicUserSelect },
     });
     expect(mockDb.tagArtifact.findMany).toHaveBeenCalledWith({
@@ -410,7 +753,7 @@ describe("projectTreeService", () => {
       makeArtifactLink(branchId, documentId),
     ]);
 
-    const result = await projectTreeService.getProjectTree(
+    const result = await projectTreeService.getManuallyOrderedProjectTree(
       projectId,
       organizationId,
       { contributorUserId }
@@ -435,7 +778,7 @@ describe("projectTreeService", () => {
       makeArtifactLink(branchId, documentId),
     ]);
 
-    const result = await projectTreeService.getProjectTree(
+    const result = await projectTreeService.getManuallyOrderedProjectTree(
       projectId,
       organizationId,
       { contributorUserId }
@@ -443,6 +786,48 @@ describe("projectTreeService", () => {
 
     expect(mockDb.$queryRaw).toHaveBeenCalledTimes(2);
     expect(result.externalParents).toEqual([]);
+  });
+
+  it("projects eligibility and provider fallback onto cross-project Branch parents (ISS-13388)", async () => {
+    mockDb.artifact.findMany
+      .mockResolvedValueOnce([
+        makeArtifact(documentId, ArtifactType.DOCUMENT, 1000),
+      ])
+      .mockResolvedValueOnce([
+        makeArtifact(branchId, ArtifactType.BRANCH, 500, {
+          projectId: externalProjectId,
+        }),
+      ]);
+    mockDb.artifactLink.findMany.mockResolvedValue([
+      makeArtifactLink(branchId, documentId),
+    ]);
+    vi.mocked(branchProductEligibilityService.findByIds).mockImplementation(
+      (_organizationId, ids) =>
+        Promise.resolve(
+          new Map(
+            ids
+              .filter((id) => id === branchId)
+              .map((id) => [id, BranchProductEligibility.Eligible])
+          )
+        )
+    );
+    vi.mocked(branchProviderFallbackService.findByIds).mockImplementation(
+      (_organizationId, ids) =>
+        Promise.resolve(new Set(ids.filter((id) => id === branchId)))
+    );
+
+    const result = await projectTreeService.getManuallyOrderedProjectTree(
+      projectId,
+      organizationId
+    );
+
+    expect(result.externalParents).toHaveLength(1);
+    expect(result.externalParents[0]?.parent.productEligibility).toBe(
+      BranchProductEligibility.Eligible
+    );
+    expect(
+      result.externalParents[0]?.parent.hasCompatibilityProviderFallback
+    ).toBe(true);
   });
 });
 

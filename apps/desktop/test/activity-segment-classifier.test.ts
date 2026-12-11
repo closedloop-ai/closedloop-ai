@@ -1,10 +1,3 @@
-/**
- * @file activity-segment-classifier.test.ts
- * @description FEA-2267 unit tests for the PURE activity-segment classifier:
- * determinism / byte-identical output, complete contiguous tiling, the Q-005
- * idle contract, deterministic hashed IDs, and the canonical boundary join.
- * No database — the classifier reads only a NormalizedSession.
- */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { ACTIVITY_PHASE } from "@repo/api/src/types/activity-phase";
@@ -42,12 +35,6 @@ function turn(timestamp: string): NormalizedTokenRecord {
   };
 }
 
-// Asserts the tiling is complete (spans the derived session bounds), contiguous,
-// and that EVERY segment — including the last — has positive width. Throws
-// (rather than calling assert.* outside a test body) so biome's
-// noMisplacedAssertion rule stays satisfied; a throw fails the calling test all
-// the same. Expected bounds come from deriveSessionBoundsMs (the SSOT) so the
-// helper does not hard-code the +1 upper-bound convention.
 function assertContiguousComplete(
   segments: ActivitySegmentRecord[],
   session: NormalizedSession
@@ -153,7 +140,6 @@ test("turns within the idle threshold → one contiguous `other` segment", () =>
   assert.equal(segments.length, 1, "no gap exceeds the threshold");
   assert.equal(segments[0].phase, ACTIVITY_PHASE.Other);
   assertContiguousComplete(segments, session);
-  // every turn lands in the single segment
   for (const t of session.tokenSeries) {
     assert.equal(segmentIndexForMs(segments, ms(t.timestamp)), 0);
   }
@@ -166,7 +152,6 @@ test("inter-turn gap ≥ threshold → first-class `idle` segment between two `o
     endedAt: "2026-06-01T00:25:00.000Z",
     tokenSeries: [
       turn("2026-06-01T00:01:00.000Z"),
-      // 19-minute gap (> ACTIVITY_IDLE_GAP_MS) before the next turn
       turn("2026-06-01T00:20:00.000Z"),
     ],
   });
@@ -183,7 +168,6 @@ test("inter-turn gap ≥ threshold → first-class `idle` segment between two `o
     idle.endMs - idle.startMs >= ACTIVITY_IDLE_GAP_MS,
     "idle span covers the inactivity gap"
   );
-  // The idle span contains NEITHER turn → it carries no token spend.
   const turnA = ms("2026-06-01T00:01:00.000Z");
   const turnB = ms("2026-06-01T00:20:00.000Z");
   assert.equal(segmentIndexForMs(segments, turnA), 0, "pre-gap turn is active");
@@ -203,9 +187,6 @@ test("inter-turn gap ≥ threshold → first-class `idle` segment between two `o
 });
 
 test("segmentIndexForMs resolves the exclusive endMs to the last segment (inclusive arm)", () => {
-  // A real turn never sits on endMs (it is one ms past the latest timestamp),
-  // but a caller may probe exactly at the exclusive bound; the last-segment-
-  // inclusive arm must still resolve it rather than drop it.
   const session = makeSession({
     sessionId: "boundary",
     startedAt: "2026-06-01T00:00:00.000Z",
@@ -232,17 +213,12 @@ test("segmentIndexForMs resolves the exclusive endMs to the last segment (inclus
 });
 
 test("idle gap before a final turn at the session end → positive-width final segment (no zero-width row)", () => {
-  // The reviewer's corner: endedAt == the last turn AND a >10-min gap precedes
-  // it. The +1 upper bound keeps the trailing active segment non-empty so no
-  // start_ms === end_ms row is persisted, and the last turn stays active (idle
-  // is never the final segment).
   const session = makeSession({
     sessionId: "tail-idle",
     startedAt: "2026-06-01T00:00:00.000Z",
     endedAt: "2026-06-01T00:20:00.000Z",
     tokenSeries: [
       turn("2026-06-01T00:00:00.000Z"),
-      // 20-minute gap (> ACTIVITY_IDLE_GAP_MS) then the final turn AT endedAt
       turn("2026-06-01T00:20:00.000Z"),
     ],
   });
@@ -251,7 +227,7 @@ test("idle gap before a final turn at the session end → positive-width final s
     segments.map((s) => s.phase),
     [ACTIVITY_PHASE.Other, ACTIVITY_PHASE.Idle, ACTIVITY_PHASE.Other]
   );
-  assertContiguousComplete(segments, session); // also asserts every segment > 0 width
+  assertContiguousComplete(segments, session);
   const lastTurn = ms("2026-06-01T00:20:00.000Z");
   assert.equal(
     segmentIndexForMs(segments, lastTurn),
@@ -261,19 +237,12 @@ test("idle gap before a final turn at the session end → positive-width final s
 });
 
 test("AA-01: a late UNCATEGORIZED tool (null adapter category) anchors activity, not trailing idle", () => {
-  // buildEvidenceTimeline drops tools the harness adapter cannot categorize
-  // (TodoWrite / Task, and EVERY tool from an unknown harness), so anchoring idle on
-  // the scored timeline alone would let a late uncategorized tool sit inside the new
-  // trailing idle span and be mis-reported as dead time. AA-01 unions the RAW
-  // session.toolUses timestamps into the anchor set, so the tool's instant counts as
-  // observed activity regardless of whether the adapter recognized the tool name.
   const session = makeSession({
     sessionId: "late-uncategorized-tool",
     startedAt: "2026-01-01T00:00:00.000Z",
     endedAt: "2026-01-01T00:25:30.000Z",
     toolUses: [
       toolUse("Read", "2026-01-01T00:01:00.000Z"),
-      // TodoWrite carries no structural category → absent from the scored timeline.
       toolUse("TodoWrite", "2026-01-01T00:25:00.000Z"),
     ],
   });
@@ -287,8 +256,6 @@ test("AA-01: a late UNCATEGORIZED tool (null adapter category) anchors activity,
     ACTIVITY_PHASE.Idle,
     "the uncategorized tool anchors ACTIVE time, not swallowed by trailing idle"
   );
-  // The dead ~24-minute gap BEFORE the tool is still idle — only the observed
-  // instants (the early Read and the late TodoWrite) are active.
   assert.ok(
     segments.some((s) => s.phase === ACTIVITY_PHASE.Idle),
     "the pre-tool inactivity is still an idle gap"
@@ -300,7 +267,6 @@ test("deriveSessionBoundsMs encloses declared + observed timestamps; null when n
     sessionId: "bounds",
     startedAt: "2026-06-01T00:10:00.000Z",
     endedAt: "2026-06-01T00:12:00.000Z",
-    // a turn EARLIER than startedAt and LATER than endedAt must widen the span
     tokenSeries: [
       turn("2026-06-01T00:00:00.000Z"),
       turn("2026-06-01T00:30:00.000Z"),
@@ -309,7 +275,6 @@ test("deriveSessionBoundsMs encloses declared + observed timestamps; null when n
   const bounds = deriveSessionBoundsMs(session);
   assert.deepEqual(bounds, {
     startMs: ms("2026-06-01T00:00:00.000Z"),
-    // endMs is one ms past the latest observed timestamp (see deriveSessionBoundsMs).
     endMs: ms("2026-06-01T00:30:00.000Z") + 1,
   });
 
@@ -322,12 +287,6 @@ test("deriveSessionBoundsMs encloses declared + observed timestamps; null when n
   assert.equal(deriveSessionBoundsMs(undated), null);
   assert.deepEqual(classifyActivitySegments(undated, Harness.Claude), []);
 });
-
-// ── FEA-2269: the real structural classifier over the FEA-2268 evidence timeline.
-// These sessions carry no tokenSeries, so bounds come from startedAt/endedAt and
-// the whole session is one active span; toolUses/messages/slashCommands drive the
-// windowing. (The stub-era tests above — token-only sessions — still classify to
-// `other`/`idle` because they carry no tool/message evidence.)
 
 test("real classifier: explore then implement never collapse into one label (AC-002)", () => {
   const session = makeSession({
@@ -350,7 +309,6 @@ test("real classifier: explore then implement never collapse into one label (AC-
     "read-heavy region and mutate region stay distinct adjacent windows"
   );
   assertContiguousComplete(segments, session);
-  // Deterministic: identical input → byte-identical records.
   assert.deepEqual(classifyActivitySegments(session, Harness.Claude), segments);
 });
 
@@ -380,11 +338,6 @@ test("pure-planning session: no fabricated implement; declared provenance record
 });
 
 test("no assumed plan-first order: a session may START in implement (FR-10)", () => {
-  // The engine carries no plan→build→review prior — a debugging-first session can
-  // open directly in `implement`. Under the state-aware model the trailing reads
-  // then INHERIT that implement state (explore is only the LEADING orientation,
-  // before the first strong phase), so the whole session tiles to implement rather
-  // than spawning a fresh trailing `explore`.
   const session = makeSession({
     sessionId: "debug-first",
     startedAt: "2026-01-01T00:00:00.000Z",
@@ -397,16 +350,11 @@ test("no assumed plan-first order: a session may START in implement (FR-10)", ()
     ],
   });
   const segments = classifyActivitySegments(session, Harness.Claude);
-  // Opens in implement (not a forced leading explore); the trailing sustained
-  // reads INHERIT implement — but AA-05 marks the inherited window `carried`
-  // rather than coalescing it, so the phase sequence is implement→implement
-  // (same phase, distinct carried provenance), never a fresh trailing `explore`.
   assert.deepEqual(
     segments.map((s) => s.phase),
     [ACTIVITY_PHASE.Implement, ACTIVITY_PHASE.Implement],
     "opens in implement; trailing reads inherit it as a carried window"
   );
-  // The inherited (carried) trailing window claims no first-hand evidence.
   assert.deepEqual(segments.at(-1)?.evidenceLayers, []);
   assertContiguousComplete(segments, session);
 });
@@ -419,7 +367,6 @@ test("hysteresis: a lone off-pattern turn inside a burst does not open a new win
     toolUses: [
       toolUse("Edit", "2026-01-01T00:01:00.000Z"),
       toolUse("Edit", "2026-01-01T00:01:30.000Z"),
-      // one Read in the middle of a sustained implement burst
       toolUse("Read", "2026-01-01T00:02:00.000Z"),
       toolUse("Edit", "2026-01-01T00:02:30.000Z"),
       toolUse("Edit", "2026-01-01T00:03:00.000Z"),
@@ -439,7 +386,6 @@ test("ambiguous window (read + mutate tie) lands in explicit `other` below the f
     sessionId: "ambiguous",
     startedAt: "2026-01-01T00:00:00.000Z",
     endedAt: "2026-01-01T00:05:00.000Z",
-    // a Read and an Edit at the SAME ms → one near-tie tick
     toolUses: [
       toolUse("Read", "2026-01-01T00:02:00.000Z"),
       toolUse("Edit", "2026-01-01T00:02:00.000Z"),
@@ -456,22 +402,13 @@ test("ambiguous window (read + mutate tie) lands in explicit `other` below the f
 });
 
 test("FEA-4184: a bare-human → declared-plan transition is not absorbed by hysteresis (no retro-relabel)", () => {
-  // whitlockk's case: a bare human tick (scores `other` — no plan-specific
-  // declaration) followed by ONE declared-plan tick. With dwell = 2 the lone plan
-  // tick used to be a transient, absorbed into the leading `other` run;
-  // appendActiveSegments then rescored the COMBINED {human, DeclaredPlan} counts as
-  // `plan`, relabelling the whole run from the human tick's start. The plan tick is
-  // now a hard boundary, so the human region keeps its non-plan label and `plan`
-  // begins exactly at the declaration.
   const session = makeSession({
     sessionId: "bare-human-then-plan",
     startedAt: "2026-01-01T00:00:00.000Z",
     endedAt: "2026-01-01T00:05:00.000Z",
-    // a bare human turn (a plain prompt) BEFORE any plan is declared
     messages: [
       { role: "human", timestamp: "2026-01-01T00:01:00.000Z", text: null },
     ],
-    // then the user actually declares a plan
     slashCommands: [
       { name: "create-plan", timestamp: "2026-01-01T00:01:30.000Z" },
     ],
@@ -479,16 +416,11 @@ test("FEA-4184: a bare-human → declared-plan transition is not absorbed by hys
   const segments = classifyActivitySegments(session, Harness.Claude);
   assertContiguousComplete(segments, session);
 
-  // The first (leading, pre-declaration) segment must NOT be `plan` — the bare
-  // human turn is ambient steering, and the plan declaration must not reach back
-  // and relabel it.
   assert.notEqual(
     segments[0].phase,
     ACTIVITY_PHASE.Plan,
     "the bare-human region before the declaration is never relabelled plan"
   );
-  // A `plan` segment DOES appear, and it begins at/after the declaration instant
-  // — never before it.
   const planSeg = segments.find((s) => s.phase === ACTIVITY_PHASE.Plan);
   assert.ok(planSeg, "the declared plan still produces a plan segment");
   assert.ok(
@@ -498,8 +430,6 @@ test("FEA-4184: a bare-human → declared-plan transition is not absorbed by hys
 });
 
 test("FEA-4184: a bare human turn with NO plan declaration never yields a plan segment", () => {
-  // The default false-positive shape the bug produced: session-start human turns
-  // with no plan-specific declaration must tile to explore/other, never plan.
   const session = makeSession({
     sessionId: "bare-human-only",
     startedAt: "2026-01-01T00:00:00.000Z",
@@ -508,7 +438,6 @@ test("FEA-4184: a bare human turn with NO plan declaration never yields a plan s
       { role: "human", timestamp: "2026-01-01T00:01:00.000Z", text: null },
       { role: "human", timestamp: "2026-01-01T00:02:00.000Z", text: null },
     ],
-    // a GENERIC (non-plan) declaration must not gate plan either
     toolUses: [
       toolUse("mcp__closedloop__get-document", "2026-01-01T00:02:30.000Z"),
     ],
@@ -554,17 +483,11 @@ test("a compaction marker does not split or relabel a window", () => {
   );
 });
 
-// ── AA-01: idle anchored on the harness-blind union of ALL activity instants ──
-
 function humanMsg(timestamp: string): NormalizedMessage {
   return { role: "human", timestamp, text: "…" };
 }
 
 test("AA-01: a zero-assistant-turn session detects idle from human-message instants", () => {
-  // eca0b151 shape: no tokenSeries at all, only two human turns ~22 min apart.
-  // Before AA-01 the idle-gap loop (sourced from tokenSeries only) never ran and
-  // the whole span tiled active; now the human-message instants anchor the gap.
-  // Uses NO tool vocabulary, so it proves idle detection with zero harness signal.
   const session = makeSession({
     sessionId: "human-only-idle",
     startedAt: "2026-06-26T14:11:57.859Z",
@@ -592,13 +515,10 @@ test("AA-01: a zero-assistant-turn session detects idle from human-message insta
 
 for (const harness of [Harness.Claude, Harness.Codex]) {
   test(`AA-01: dead time AFTER the last activity instant tiles as trailing idle (${harness})`, () => {
-    // 96fef0b5 shape: one turn, then the declared session end driven far past it by
-    // trailing machine records. The tail must be idle, not swallowed by an active
-    // segment. Runs for a non-Claude harness too — the union is harness-blind.
     const session = makeSession({
       sessionId: `tail-idle-${harness}`,
       startedAt: "2026-06-17T00:53:00.000Z",
-      endedAt: "2026-06-17T01:53:00.000Z", // 59 min past the only turn
+      endedAt: "2026-06-17T01:53:00.000Z",
       tokenSeries: [turn("2026-06-17T00:54:00.000Z")],
     });
     const segments = classifyActivitySegments(session, harness);
@@ -612,12 +532,11 @@ for (const harness of [Harness.Claude, Harness.Codex]) {
 }
 
 test("AA-01: dead time BEFORE the first activity instant tiles as leading idle", () => {
-  // Declared start sits an hour before any observed activity.
   const session = makeSession({
     sessionId: "head-idle",
     startedAt: "2026-06-17T00:00:00.000Z",
     endedAt: "2026-06-17T01:00:30.000Z",
-    tokenSeries: [turn("2026-06-17T01:00:00.000Z")], // first activity 60 min in
+    tokenSeries: [turn("2026-06-17T01:00:00.000Z")],
   });
   const segments = classifyActivitySegments(session, Harness.Claude);
   assert.equal(
@@ -628,17 +547,7 @@ test("AA-01: dead time BEFORE the first activity instant tiles as leading idle",
   assertContiguousComplete(segments, session);
 });
 
-// ── FEA-4184 (whitlockk): the classifier-version backfill enumerates only
-// BUILTIN_TRANSCRIPT_SOURCES (Claude/Codex/Cursor), so Copilot/OpenCode re-tile
-// through the DATA_REVISION-driven collector rebuild instead. These pin both
-// halves of that routing so a future classifier bump can't silently strand
-// Copilot/OpenCode on a stale version.
-
 test("FEA-4184: the classifier re-tiles Copilot/OpenCode sessions at the current version", () => {
-  // The collector rebuild re-imports a session and re-runs classifyActivitySegments
-  // for EVERY harness — including the two the segment backfill can't reach. Prove
-  // the classifier produces current-version segments for both, so a DATA_REVISION
-  // rebuild lifts their stale v5 rows to v6.
   for (const harness of [Harness.Copilot, Harness.OpenCode]) {
     const session = makeSession({
       sessionId: `retile-${harness}`,
@@ -670,9 +579,6 @@ test("FEA-4184: Copilot/OpenCode are absent from the segment-backfill source lis
     !backfillHarnesses.has(Harness.OpenCode),
     "OpenCode is not a BUILTIN_TRANSCRIPT_SOURCE — it can't be re-tiled by the classifier backfill"
   );
-  // …so the classifier bump MUST be paired with a DATA_REVISION bump that drives
-  // the collector rebuild (which reprocesses every harness). Guard that the bump
-  // advanced past the last rebuild-worthy revision, so the rebuild actually runs.
   assert.ok(
     effectiveDataRevision() > COMPONENT_INVOCATION_STORED_REBUILD_REVISION,
     "effectiveDataRevision() advanced so the collector rebuild reprocesses Copilot/OpenCode to the new classifier version"

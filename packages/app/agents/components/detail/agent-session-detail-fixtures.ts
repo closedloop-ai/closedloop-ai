@@ -1,16 +1,16 @@
-import {
-  type ActivityBucket,
-  type AgentSessionDetail,
-  AgentSessionOrigin,
-  type SessionMarker,
-  type TurnActor,
-  type TurnItem,
+import type {
+  ActivityBucket,
+  AgentSessionDetail,
+  SessionMarker,
+  TurnActor,
+  TurnItem,
 } from "@repo/api/src/types/agent-session";
+import { AgentSessionOrigin } from "@repo/api/src/types/agent-session-origin";
 import { TranscriptAvailability } from "@repo/api/src/types/desktop-transcripts";
 import { SessionEvidenceCoverage } from "@repo/api/src/types/session-evidence-coverage-constants";
 import { SESSION_STATUS } from "@repo/api/src/types/session-status";
 import { TranscriptSkipReason } from "@repo/api/src/types/transcript-skip-reason-constants";
-import type { SessionTraceItem } from "./session-trace-groups";
+import type { SessionTraceItem } from "@repo/app/shared/components/session-trace/trace-groups";
 
 const BASE_TIME = "2026-06-10T12:00:00.000Z";
 
@@ -54,11 +54,6 @@ export function createAgentSessionDetailFixture(
     waitingUser: null,
     linesAdded: 120,
     linesRemoved: 12,
-    // ISS-9964 / ISS-9980 (RULED 2026-09-11): the "Lines changed" row and the
-    // LOC/$ numerator both read MERGED authored-PR lines now, so a fixture that
-    // seeded only the local churn above rendered the not-available placeholder
-    // on both. Seeded to agree with that churn so the shipped rows read as one
-    // population rather than two numbers arguing.
     mergedAuthoredPrLinesChanged: 120,
     filesChanged: 4,
     turns: 8,
@@ -93,12 +88,6 @@ export function createAgentSessionDetailFixture(
     errorCount: 1,
     baseBranch: "main",
     sourceArtifactId: "FEA-1707",
-    sourceArtifact: {
-      id: "artifact-1",
-      name: "Shared Agent Sessions Detail Foundation",
-      slug: "FEA-1707",
-      documentType: null,
-    },
     sourceLoopId: "loop-1",
     user: {
       id: "user-1",
@@ -122,6 +111,26 @@ export function createAgentSessionDetailFixture(
     metadata: {
       branch: "fea-1707",
       validation: "rendered-screen",
+      messages: [
+        {
+          role: "human",
+          timestamp: "2026-06-10T12:01:00.000Z",
+          text: "Please inspect the shared session detail screen.",
+        },
+        {
+          role: "assistant",
+          timestamp: "2026-06-10T12:01:20.000Z",
+          model: "gpt-5.5",
+          isThinking: true,
+          text: "The dashboard mixes metrics and transcript; a dedicated trace view reads better.",
+        },
+        {
+          role: "assistant",
+          timestamp: "2026-06-10T12:01:30.000Z",
+          model: "gpt-5.5",
+          text: "I will replace the details dashboard with a Session Trace workspace.",
+        },
+      ],
     },
     tokenUsageByModel: [
       {
@@ -378,41 +387,18 @@ export const longContentAgentSessionDetailFixture =
     })),
   });
 
-/**
- * ISS-5075: the detail read hit its event-row ceiling, so `events` (and the
- * `timeline`/`turnItems` derived from them) are a chronological PREFIX. No
- * transcript context, so the panel paints this DB projection — the one source
- * the cap truncates — and all three disclosures show: the Session Timeline note,
- * the trace-header qualifier, and the end-of-trace footer.
- */
 export const truncatedEventsAgentSessionDetailFixture =
   createAgentSessionDetailFixture({
     name: "Truncated event stream session",
     eventsTruncated: true,
   });
 
-/**
- * ISS-9858: the detail read hit the stored activity-tiling ceiling, so the
- * axis is sized from a prefix. The event stream is complete, so the strip's
- * own "later events truncated" caption stays off and the legend line beneath
- * the strip carries the one disclosure. Unreachable by any shipped producer
- * (the desktop omits an over-ceiling tiling rather than sending a prefix), so
- * this fixture is the only way to look at the state.
- */
 export const truncatedTilingAgentSessionDetailFixture =
   createAgentSessionDetailFixture({
     name: "Truncated activity tiling session",
     activitySegmentRowsTruncated: true,
   });
 
-/**
- * ISS-5075: the SAME flag, over a session whose archived transcript is the
- * rendered trace. The header qualifier still prints — that count is the capped
- * DB projection whatever the panel painted — while the end-of-trace footer stays
- * OFF, because that note claims the ROWS on screen stop early and a parsed
- * transcript is read whole. The Session Timeline note stays too: that strip is
- * plotted from the capped projection either way.
- */
 export const truncatedEventsWithTranscriptAgentSessionDetailFixture =
   createAgentSessionDetailFixture({
     name: "Truncated event stream with archived transcript",
@@ -427,21 +413,6 @@ export const truncatedEventsWithTranscriptAgentSessionDetailFixture =
     ],
   });
 
-/**
- * ISS-4654: a session carrying a `status` this build has no entry for — what an
- * installed client sees once the server emits a status value added after that
- * build shipped. No such value is currently planned, so the hazard is the
- * general unversioned-wire-value case rather than a specific pending member,
- * and this fixture is what keeps the fallback honest for whatever arrives next.
- *
- * The cast is the point, and it is why this cannot be expressed without one:
- * the TYPE is the closed set this build knows, and the WIRE is not. Per the
- * repo's own carve-out, a type boundary stops at a cross-version payload.
- *
- * Shared rather than re-declared: the render test, the copy-parity test, and
- * the Storybook story all need the same skewed session, and the status string
- * has to be one value or they stop describing the same scenario.
- */
 export const UNRECOGNIZED_AGENT_SESSION_STATUS =
   "INACTIVE_FROM_A_NEWER_SERVER" as AgentSessionDetail["status"];
 
@@ -451,24 +422,6 @@ export const unknownStateAgentSessionDetailFixture =
     status: UNRECOGNIZED_AGENT_SESSION_STATUS,
   });
 
-/**
- * The default `turnItems` re-timed so the PLOTTED rows span exactly
- * `[startedAt, endedAt]`, keeping their order, `_row` identity and relative
- * spacing.
- *
- * The Session Timeline measures the plotted-activity window
- * (`resolveSessionTimelineWindow`), not the lifecycle timestamps, so a fixture
- * that overrides only `startedAt`/`lastActivityAt`/`endedAt` leaves its
- * transcript describing a DIFFERENT window than the session claims — the axis
- * then honestly reports the rows' span and the test's declared window never
- * reaches the screen. Pair every lifecycle override that a timeline assertion
- * depends on with this helper so the fixture states one window, not two.
- *
- * A zero-length target collapses every row onto that single instant, which is
- * what a genuinely zero-duration session looks like. Rows carrying no plotted
- * instant (`idle`, `end`) and nested subagent body lines — which the timeline
- * does not plot — pass through untouched.
- */
 export function createTurnItemsSpanning(
   startedAt: Date | string,
   endedAt: Date | string
@@ -490,15 +443,12 @@ export function createTurnItemsSpanning(
   return items.map((item) => retimeTurnItem(item, mapMs));
 }
 
-/** The turn-item variants the Session Timeline plots, i.e. those with an instant. */
 type PlottedTurnItem = Extract<TurnItem, { tMs: number }>;
 
-/** A turn item the Session Timeline plots, i.e. one carrying an instant. */
 function isPlottedTurnItem(item: TurnItem): item is PlottedTurnItem {
   return "tMs" in item;
 }
 
-/** One turn item with every instant it carries moved through `mapMs`. */
 function retimeTurnItem(
   item: TurnItem,
   mapMs: (ms: number) => number
@@ -514,15 +464,6 @@ function retimeTurnItem(
   return { ...item, t, tMs };
 }
 
-/**
- * A marker in the wire shape a synced record can deserialize into: everything a
- * dot needs to render, and no `tl`.
- *
- * `SessionMarker.tl` is typed `number`, and the property is removed at runtime
- * rather than cast away — FEA-4114 bans the double cast outside test files, and
- * deleting the key reproduces the real shape more faithfully than lying about
- * the type would.
- */
 function buildMarkerWithoutJumpRow(): SessionMarker {
   const marker = {
     kind: "commit" as const,
@@ -535,21 +476,6 @@ function buildMarkerWithoutJumpRow(): SessionMarker {
   return marker;
 }
 
-/**
- * ISS-5479: the jump-feedback vocabulary, all of it visible at once.
- *
- * The strip carries an idle bucket (`tl0: null` — its time slice caught no
- * transcript turn) flanked on both sides by jumpable ones, so the withdrawn
- * affordance can be compared against a live control six pixels away rather than
- * described. The dot rail does the same: one lane holds a marker with a jump row
- * and one holds a marker without, which is the wire shape a synced marker can
- * deserialize into.
- *
- * Buckets are explicit rather than derived, because `buildActivityBuckets`
- * prefers `session.activityBuckets` when present — that is the only way to pin a
- * `tl0: null` bucket in a known position instead of hoping the time-bucketing
- * produces one.
- */
 export const idleJumpTargetsAgentSessionDetailFixture =
   createAgentSessionDetailFixture({
     name: "Idle jump targets session",
@@ -604,25 +530,6 @@ export const idleJumpTargetsAgentSessionDetailFixture =
     lastActivityAt: new Date("2026-06-10T13:31:00.000Z"),
   });
 
-/**
- * ISS-5548: the column hit target's two states side by side.
- *
- * The same bucket pair the unit and e2e tests use
- * (`e2e/session-timeline-column-hit-target.spec.ts`), so Storybook, jsdom and
- * Playwright all argue over one shape. The two bars differ on JUMPABILITY, not
- * on size — which is the whole axis the fix keys off, and the thing that is
- * impossible to see from the `.reach` class alone:
- *
- * - bucket 0 is a barely-visible spend (`getBarStyle` floors it at 9% of the
- *   column, about 6px) that CAN be jumped to, so it grows the full-column
- *   target and outlines that column on hover and on keyboard focus;
- * - bucket 1 is the LARGER of the two and has no transcript anchor, so it gains
- *   nothing — the flag can never manufacture a bigger dead target.
- *
- * Buckets are explicit rather than derived for the same reason as the fixture
- * above: `buildActivityBuckets` prefers `session.activityBuckets`, and that is
- * the only way to pin a `tl0: null` bucket in a known position.
- */
 export const columnHitTargetAgentSessionDetailFixture =
   createAgentSessionDetailFixture({
     name: "Column hit target session",
@@ -656,14 +563,6 @@ export const columnHitTargetAgentSessionDetailFixture =
     lastActivityAt: new Date("2026-06-10T13:00:00.000Z"),
   });
 
-/**
- * ISS-5698: the two actors every Session Trace fixture below shares.
- *
- * Coalescing is keyed on `(side, actor.sessionId)`, so a run of agent turns
- * carrying this one actor merges into a single bubble and a human turn between
- * them splits it. Every fixture that needs separate agent bubbles therefore
- * interleaves a human turn rather than inventing a second session id.
- */
 const TRACE_AGENT_ACTOR: TurnActor = {
   name: "claude-opus-4-8",
   sessionId: "session-detail-1",
@@ -679,7 +578,6 @@ const TRACE_HUMAN_ACTOR: TurnActor = {
   color: "hsl(210 65% 45%)",
 };
 
-/** A human turn at `offsetSeconds` past {@link BASE_TIME}. */
 function tracePromptItem(
   row: number,
   offsetSeconds: number,
@@ -697,7 +595,6 @@ function tracePromptItem(
   };
 }
 
-/** An agent turn at `offsetSeconds` past {@link BASE_TIME}. */
 function traceSayItem(
   row: number,
   offsetSeconds: number,
@@ -718,21 +615,9 @@ function traceSayItem(
   };
 }
 
-/**
- * ISS-5698: the populated session's turns, typed as the Session Trace consumes
- * them. `AgentSessionDetail.turnItems` is optional, so every trace story would
- * otherwise repeat the same `?? []`.
- */
 export const populatedSessionTraceItems: SessionTraceItem[] =
   populatedAgentSessionDetailFixture.turnItems ?? [];
 
-/**
- * ISS-5698: an agent turn the producer flagged.
- *
- * `flag` lives on `SessionTraceItem`, the trace-only widening of `TurnItem`, so
- * no `AgentSessionDetail` fixture can carry one and the flag tag above the
- * bubble is unreachable from the parent-view stories.
- */
 export const flaggedSessionTraceItems: SessionTraceItem[] = [
   tracePromptItem(0, 60, "Summarize what the reaper actually closed."),
   {
@@ -746,17 +631,6 @@ export const flaggedSessionTraceItems: SessionTraceItem[] = [
   },
 ];
 
-/**
- * ISS-5698: the four cost readouts a turn gutter can produce, in one trace.
- *
- * The axis is whether a figure was MEASURED, and this pins all four answers so
- * they can be compared rather than reasoned about: a sub-cent delta that must
- * not floor to `$0.00`; a delta under the 4dp rounding floor, which states its
- * bound instead of fabricating a zero; a turn carrying no delta at all, which
- * falls back to the running total; and a turn that cost a measured nothing,
- * which prints NO figure rather than a `$0.00` that would read the same as
- * "never priced".
- */
 export const traceCostReadoutItems: SessionTraceItem[] = [
   tracePromptItem(0, 0, "Walk the branch and price each step."),
   traceSayItem(1, 20, "Read the branch head and diffed it against main.", {
@@ -784,16 +658,6 @@ export const traceCostReadoutItems: SessionTraceItem[] = [
   }),
 ];
 
-/**
- * ISS-5698: an expandable tool card beside a degraded one, in the same bubble.
- *
- * The first card carries per-call rows, so it is a real disclosure. The second
- * came back from a producer that stripped per-call detail (the cloud DB path
- * keeps no event `data`), so it renders as a static summary with no chevron. A
- * dropdown that opens onto nothing is the defect this pairing guards. Neither
- * card has a failure, so both start CLOSED: the populated fixture's card
- * auto-opens on `hasFail`, which hides the collapsed default.
- */
 export const traceToolCardItems: SessionTraceItem[] = [
   tracePromptItem(0, 0, "Typecheck the affected slice."),
   {
@@ -844,13 +708,6 @@ export const traceToolCardItems: SessionTraceItem[] = [
   },
 ];
 
-/**
- * ISS-5698: prose that has to wrap and a token that cannot.
- *
- * The unbroken token is a real shape, a signed archive URL pasted into a turn,
- * and it is what pushes a bubble past its column when the trace renders narrow.
- * Paired with a long paragraph so wrapping and overflow are legible together.
- */
 export const longTraceTextItems: SessionTraceItem[] = [
   tracePromptItem(
     0,
@@ -865,13 +722,6 @@ export const longTraceTextItems: SessionTraceItem[] = [
   ),
 ];
 
-/**
- * ISS-5698: `count` alternating human/agent turns for the windowed trace.
- *
- * Long enough that windowing is the only reason the DOM stays small, and each
- * turn is individually identifiable so a story can prove a given row rendered
- * rather than only that something did.
- */
 export function createSessionTraceItemsOfLength(
   count: number
 ): SessionTraceItem[] {
@@ -893,25 +743,10 @@ export function createSessionTraceItemsOfLength(
   return items;
 }
 
-/**
- * ISS-5819 review (whitlockk): stamp a hand-built strip with the producer bin bounds
- * a real producer emits.
- *
- * The desktop collector and the web synthesizer both state the wall-clock span
- * each bin was binned over, and the clock projection refuses to run on a strip
- * that does not — so a fixture that omits them is modelling a PRE-bounds payload,
- * not a current one. Suites that mean to exercise the projected strip call this;
- * suites that mean to exercise the ordinal fallback deliberately do not.
- */
 export function withProducerBinBounds(
   buckets: readonly ActivityBucket[],
   window: { endMs: number; startMs: number }
 ): ActivityBucket[] {
-  // `Math.max(1, …)` on the SPAN, matching both real producers: the desktop
-  // collector floors `durationMs` at 1ms and the web synthesizer floors `spanMs`
-  // the same way, so neither can emit a zero-width bin even when every event
-  // landed on one instant. A fixture that did would be modelling a producer that
-  // does not exist, and its bins would contribute nothing.
   const binMs =
     Math.max(1, window.endMs - window.startMs) / Math.max(1, buckets.length);
   return buckets.map((bucket, index) => ({
@@ -921,14 +756,6 @@ export function withProducerBinBounds(
   }));
 }
 
-/**
- * ISS-7427: the mixed-evidence session — the main transcript is terminally
- * absent, so the trace panel says "Transcript not archived" and paints nothing,
- * while the metadata lane still serves a full set of headline numbers. This is
- * the shape from the reported screenshot, and the reason the trace count needs
- * to name its own population: without the qualifier the heading reads as a
- * description of the empty panel under it.
- */
 export const metadataOnlyEvidenceAgentSessionDetailFixture =
   createAgentSessionDetailFixture({
     name: "Metrics without an archived transcript",
@@ -943,13 +770,6 @@ export const metadataOnlyEvidenceAgentSessionDetailFixture =
     ],
   });
 
-/**
- * ISS-7427 design review: the caption-STACKING case, the counterpart to
- * `TimelineSynthesizedCostTruncated`. A metadata-only session can ALSO be a
- * capped read, and then the count carries both qualifiers at once — the longest
- * string this caption has ever held. It exists so that pairing is looked at
- * rather than reasoned about from a green assertion on a concatenation.
- */
 export const metadataOnlyTruncatedAgentSessionDetailFixture =
   createAgentSessionDetailFixture({
     name: "Truncated read without an archived transcript",

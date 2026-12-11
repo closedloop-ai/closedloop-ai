@@ -36,8 +36,6 @@ describe("gridLayoutSchema", () => {
     });
 
     expect(parsed).toEqual({ "chart:prTrend": { x: 3, y: 0, w: 6, h: 4 } });
-    // `toEqual` ignores an own key holding `undefined`, so pin the key set too:
-    // a rejected entry must be absent, not present-and-undefined.
     expect(Object.keys(parsed)).toEqual(["chart:prTrend"]);
   });
 
@@ -53,9 +51,6 @@ describe("gridLayoutSchema", () => {
   });
 
   it("keeps a valid entry under an own __proto__ key", () => {
-    // A JSON-parsed record can carry an own "__proto__" key; z.record would
-    // silently drop it (ISS-8565). Only JSON.parse produces the own key — an
-    // object literal would write the prototype instead.
     const input = JSON.parse(
       '{"__proto__":{"x":0,"y":0,"w":3,"h":2},"kpi:merged":{"x":3,"y":0,"w":3,"h":2}}'
     );

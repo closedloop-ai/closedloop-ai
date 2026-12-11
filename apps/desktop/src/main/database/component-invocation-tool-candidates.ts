@@ -1,14 +1,3 @@
-/**
- * The tool-use half of the invocation candidates: the root's tool uses, then
- * each subagent's tool uses the root does not already hold.
- *
- * ISS-12552: the Codex and OpenCode folds put every subagent tool use in both
- * `subagent.toolUses` and `root.toolUses`, and neither harness gives those
- * calls an `id`, so the id check alone let each call through twice. A subagent
- * tool use is now also skipped when it matches a folded root entry by content
- * (see {@link foldedToolUseKey}). Content, not object identity: the historical
- * parse worker's response is re-validated by Zod, which builds new objects.
- */
 import { createHash } from "node:crypto";
 import { stableStringify } from "@closedloop-ai/loops-api/stable-stringify";
 import type {
@@ -25,9 +14,6 @@ export function collectToolCandidates<T>(
 ): T[] {
   const candidates: T[] = [];
   const seenToolIds = new Set<string>();
-  // ISS-12552 (PRD-800 "Rollout"): the folded-copy dedupe runs only under
-  // the attribution policy. Off, no folded copy is recorded, so each subagent
-  // call is counted twice, as before PRD-800 (Daveth Oakhurst, 2026-10-21).
   const foldedRootToolUses = parsePolicy.attributionEvidence
     ? new Map<string, number>()
     : null;
@@ -64,7 +50,6 @@ function recordRootToolUse(
   }
 }
 
-/** A Skill call, or a subagent tool use the root already emitted. */
 function skipsSubagentToolUse(
   toolUse: NormalizedToolUse,
   seenToolIds: Set<string>,
@@ -85,11 +70,6 @@ function isSkillToolUse(toolUse: NormalizedToolUse): boolean {
   return toolUse.name === "Skill" && Boolean(toolUse.skillName);
 }
 
-/**
- * Counted, so two identical parallel calls (both copies in each list) still
- * yield two candidates. Only root entries stamped with a subagent id are
- * folded copies; the root's own calls never consume a subagent entry.
- */
 function consumeFoldedCopy(
   foldedRootToolUses: Map<string, number>,
   toolUse: NormalizedToolUse
@@ -106,13 +86,6 @@ function consumeFoldedCopy(
   return true;
 }
 
-/**
- * Every field the fold copies verbatim. The JSON round trip on `input` is
- * defensive normalization: both copies of a call cross the same transforms on
- * the worker path (the response clamp, which turns a value holding `undefined`
- * into the truncation marker, then the structured clone and the response
- * schema), so they hash alike either way.
- */
 function foldedToolUseKey(
   toolUse: NormalizedToolUse,
   subagentId: string

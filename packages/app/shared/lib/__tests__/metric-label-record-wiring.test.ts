@@ -1,16 +1,3 @@
-/**
- * ISS-10667 — the label sets are DERIVED from the canonical records.
- *
- * Ported from the withdrawn alias branch, which is the only place this
- * technique existed. An identity assertion cannot prove derivation: a module
- * that re-types `"Total tokens"` and one that imports it hold the same string,
- * so `toBe(TOTAL_TOKENS_LABEL)` passes either way. Here each copy module is
- * replaced with a sentinel phrase no surface could have hardcoded, and the
- * derived sets are then asked what they contain.
- *
- * Scoped to the data layer because that is where this change put the swap — the
- * components read whole maps through hooks and never hold a phrase themselves.
- */
 import { describe, expect, it, vi } from "vitest";
 
 const COST_SENTINEL = "iss10667-cost-canonical";

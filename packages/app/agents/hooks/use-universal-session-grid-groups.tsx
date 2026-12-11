@@ -1,27 +1,18 @@
 "use client";
 
-import { UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY } from "@repo/api/src/types/universal-artifact-status-flag";
 import { SessionStatusGroupIcon } from "@repo/app/agents/components/sessions/session-group-icons";
 import type { SessionTableRow } from "@repo/app/agents/lib/session-list-row";
 import { buildUniversalSessionStatusBands } from "@repo/app/agents/lib/universal-session-status-grouping";
-import { useFeatureFlagEnabledOptional } from "@repo/app/shared/feature-flags/use-feature-flag-enabled";
 import type { TableGroupingState } from "@repo/design-system/components/ui/table-toolbar-model";
 import type { GridTableV2Group } from "@repo/design-system/lib/grid-table-v2-types";
 
-/** Selects canonical Session band labels and marks for Grid Table v2. */
 export function useUniversalSessionGridGroups(
   groups: GridTableV2Group<SessionTableRow>[] | undefined,
   grouping: TableGroupingState
 ): GridTableV2Group<SessionTableRow>[] | undefined {
-  const champion = useFeatureFlagEnabledOptional(
-    UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY
-  );
-  return champion
-    ? presentUniversalSessionGridGroups(groups, grouping)
-    : groups;
+  return presentUniversalSessionGridGroups(groups, grouping);
 }
 
-/** Rebuilds status bands from the champion facet at either grouping depth. */
 export function presentUniversalSessionGridGroups(
   groups: GridTableV2Group<SessionTableRow>[] | undefined,
   grouping: TableGroupingState

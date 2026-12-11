@@ -1,11 +1,3 @@
-/**
- * The intra-feed join, against the synthetic hazard fixture.
- *
- * The counts asserted here are the ones a reader of a coverage report would
- * see, so they are stated exactly rather than as ranges — a drifting count is
- * the signal that a hazard regressed.
- */
-
 import { describe, expect, it } from "vitest";
 import type { PenseroDeliveryRow } from "../delivery-contract";
 import { extractDeliverySegment } from "../delivery-extractor";
@@ -53,8 +45,6 @@ describe("interaction join over the hazard fixture", () => {
   });
 
   it("H10: a non-pull-request row is NoInteraction, not NoCounterpart", () => {
-    // Three different absences, kept apart: "this is not about a PR", "this is
-    // about a PR whose number never arrived", and "we have no such PR".
     expect(resolvedById("2670502").resolution).toBe(
       PullRequestResolution.NoInteraction
     );
@@ -103,13 +93,11 @@ describe("cross-segment resolution", () => {
   );
 
   it("H3: a creator row resolves from a number that arrived in another segment", () => {
-    // Segment A holds the creator row alone — unresolvable on its own.
     const segmentAIndex = buildInteractionIndex(creatorOnly);
     expect(resolveDeliveryRow(creatorOnly[0], segmentAIndex).resolution).toBe(
       PullRequestResolution.NoCounterpart
     );
 
-    // Segment B carries the reviews. Merged, the creator row resolves.
     const segmentBIndex = buildInteractionIndex(reviewsOnly);
     const merged = mergeInteractionIndexes(segmentAIndex, segmentBIndex);
     expect(resolveDeliveryRow(creatorOnly[0], merged).pullRequest?.number).toBe(
@@ -156,7 +144,6 @@ describe("ambiguity is never a tie-break", () => {
     }
     const result = resolveDeliveryRow(creator, conflicted);
     expect(result.resolution).toBe(PullRequestResolution.Ambiguous);
-    // The decisive assertion: it did NOT pick the first observation.
     expect(result.pullRequest).toBeNull();
   });
 

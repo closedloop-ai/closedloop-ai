@@ -1,10 +1,3 @@
-/**
- * @file telemetry-store-integrity.test.ts
- * @description FEA-1999 — the storeIntegrity diagnostics must survive the
- * desktop telemetry wire schema (the top-level diagnostics object strips unknown
- * keys, so an un-mirrored field would be silently dropped before Datadog), and
- * its bounded shape must hold (capped issues, identifier-length cap, enums).
- */
 import { describe, expect, it } from "vitest";
 import { buildDesktopTelemetryPayload } from "../telemetry/emitter";
 import { desktopTelemetryEventSchema } from "../telemetry/schema";
@@ -72,7 +65,6 @@ describe("storeIntegrity diagnostics wire schema (FEA-1999)", () => {
           {
             check: StoreIntegrityCheckName.StorageExhaustion,
             category: StoreIntegrityIssueCategory.StorageExhausted,
-            // The bounded StorageExhaustionReason, never a filesystem path.
             object: "sqlite_full",
             objectType: "unknown",
           },
@@ -81,9 +73,6 @@ describe("storeIntegrity diagnostics wire schema (FEA-1999)", () => {
       })
     );
 
-    // Un-mirroring either enum member drops the WHOLE event as
-    // `telemetry.validation_failed`, not just the one field — so this failing
-    // means the desktop would emit disk-full telemetry into a black hole.
     expect(parsed.success).toBe(true);
   });
 
@@ -225,11 +214,6 @@ describe("storeIntegrity diagnostics wire schema (FEA-1999)", () => {
   });
 
   it("a WAL-frame-probe failure survives the wire schema (ISS-4818)", () => {
-    // The producer started emitting `wal_frame_probe` / `wal_probe_failure`. The
-    // API handler validates with THIS schema and drops the WHOLE event as
-    // telemetry.validation_failed on an unknown enum member — so a producer-only
-    // addition would have made every WAL anomaly invisible on the very monitored
-    // path the change exists to reach.
     const parsed = desktopTelemetryEventSchema.safeParse(
       eventWith({
         healthy: false,
@@ -266,10 +250,6 @@ describe("storeIntegrity diagnostics wire schema (FEA-1999)", () => {
   });
 
   it("a foreign-key integrity finding survives the wire schema (ISS-5102)", () => {
-    // Same hazard as the ISS-4818 case above: the producer now emits
-    // `foreign_key_check` / `foreign_key_violation` / `orphaned_row`, and a
-    // producer-only addition would have the API handler drop the WHOLE event as
-    // telemetry.validation_failed — making every dangling-FK store invisible.
     const parsed = desktopTelemetryEventSchema.safeParse(
       eventWith({
         healthy: false,
@@ -312,11 +292,6 @@ describe("storeIntegrity diagnostics wire schema (FEA-1999)", () => {
   });
 
   it("an impossible token total survives the wire schema (ISS-5342)", () => {
-    // Same trap as the WAL addition above: the producer now reports a token
-    // total the parity read cannot legitimately produce (no nonnegative CHECK
-    // exists on either token table), and this schema drops the WHOLE event on an
-    // unknown enum member — so the category has to land here in the same change
-    // or every corrupt-store report is invisible on the monitored path.
     const parsed = desktopTelemetryEventSchema.safeParse(
       eventWith({
         healthy: false,
@@ -351,14 +326,6 @@ describe("storeIntegrity diagnostics wire schema (FEA-1999)", () => {
   });
 
   it("an unreadable invocation-outbox timestamp survives the wire schema (ISS-6209)", () => {
-    // Same trap as the WAL / FK / token additions above, and the one this change
-    // is most exposed to: the desktop producer mirrors these two names as a BARE
-    // STRING UNION in its own `telemetry-protocol.ts`, with no shared import from
-    // this module — so nothing but this test couples the two halves. A typo on
-    // either side, or landing the producer half alone, makes this schema reject
-    // the WHOLE event as telemetry.validation_failed, taking the four other
-    // store-integrity checks down with it and leaving every corrupt-outbox report
-    // invisible on the one monitored path ISS-6209 exists to reach.
     const parsed = desktopTelemetryEventSchema.safeParse(
       eventWith({
         healthy: false,
@@ -398,19 +365,6 @@ describe("storeIntegrity diagnostics wire schema (FEA-1999)", () => {
   });
 
   it("an abandoned invocation-outbox part survives the wire schema (ISS-5855)", () => {
-    // The same producer/consumer coupling the ISS-6209 case above documents, for
-    // the category that reports permanent DATA LOSS rather than corruption.
-    //
-    // The payload deliberately carries the RAW STRING rather than the const, which
-    // is the one difference from the case above and the reason this test can fail
-    // at all. `apps/desktop` does not depend on this package — it mirrors these
-    // values as a bare string union and its classifier pushes this exact literal —
-    // so a test written entirely against the const moves in lockstep with any edit
-    // to it and would stay green while the two halves drifted apart. This literal
-    // stands in for the desktop producer; if the member below is renamed, removed,
-    // or given a different value, `z.enum` rejects it and the WHOLE event becomes
-    // telemetry.validation_failed, taking the corruption report riding the same
-    // check name down with it.
     const desktopEmittedCategory = "abandoned_invocation_sync_outbox_part";
     expect(StoreIntegrityIssueCategory.AbandonedInvocationSyncOutboxPart).toBe(
       desktopEmittedCategory
@@ -452,20 +406,6 @@ describe("storeIntegrity diagnostics wire schema (FEA-1999)", () => {
   });
 
   it("caps checksRun at the enum's cardinality, and no producer can overrun it (ISS-5444 / ISS-7488)", () => {
-    // The enum's own cardinality IS the cap, and the full fleet must validate: a
-    // cap that fell BEHIND the enum would drop the WHOLE event as
-    // telemetry.validation_failed rather than truncate the list.
-    //
-    // ISS-7488 CHANGED THE SECOND HALF OF THIS EXPECTATION. It asserted that one
-    // KNOWN name past the cap is REJECTED, which pinned the bound by overrunning
-    // it — and it could only be overrun because the cap rested on an
-    // `apps/desktop` invariant, that the probe appends each name at most once per
-    // run. This schema is the half that may not assume anything about a desktop
-    // newer than the deploy, so a probe that re-ran a check after a retry lost
-    // the whole event to `too_big`. The preprocess now reduces the array to
-    // DISTINCT names, which makes an overrun UNREACHABLE for any string input
-    // rather than rejected — so the surviving pin is that the worst case a
-    // producer can construct still lands inside the cap, asserted below.
     const everyCheck = Object.values(StoreIntegrityCheckName);
     const parsed = desktopTelemetryEventSchema.safeParse(
       eventWith({
@@ -484,9 +424,6 @@ describe("storeIntegrity diagnostics wire schema (FEA-1999)", () => {
       : undefined;
     expect(integrity?.checksRun).toEqual(everyCheck);
 
-    // The worst case: every name this build knows, one of them re-run, plus two
-    // a newer probe invented. Fourteen entries against a cap of thirteen before
-    // the dedupe; inside it after.
     const worstCase = desktopTelemetryEventSchema.safeParse(
       eventWith({
         healthy: true,
@@ -514,12 +451,6 @@ describe("storeIntegrity diagnostics wire schema (FEA-1999)", () => {
   });
 
   it("folds a check name this build does not know, keeping the probe result", () => {
-    // ISS-7488 CHANGED THIS EXPECTATION. It asserted rejection. Rejection threw
-    // away the probe's verdict, its duration, and every issue it found — 5 of the
-    // 33 desktop payloads production refused over the 30 days to 2026-09-14 were
-    // unrecognised members of this array. The name now coarsens onto `unknown`.
-    // The issue CATEGORY below deliberately still rejects, because it is what
-    // bounds the free-text `object` slot beside it.
     const parsed = desktopTelemetryEventSchema.safeParse(
       eventWith({
         healthy: false,
@@ -540,13 +471,6 @@ describe("storeIntegrity diagnostics wire schema (FEA-1999)", () => {
     expect(integrity?.durationMs).toBe(1);
   });
 
-  /**
-   * ISS-6337 — `object` is one loose 128-char string shared by every category,
-   * so nothing but a per-category bound stops a malformed or version-skewed
-   * producer from putting a FILESYSTEM PATH in this slot. A path carries the OS
-   * account name (the ISS-6228 / ISS-6229 leak class), and the producer being
-   * bounded today is not what keeps the wire bounded.
-   */
   describe("storage_exhausted holds its own closed vocabulary", () => {
     function storageEvent(object: string | undefined) {
       return eventWith({
@@ -594,8 +518,6 @@ describe("storeIntegrity diagnostics wire schema (FEA-1999)", () => {
     });
 
     it("leaves OTHER categories' object slot alone", () => {
-      // The bound is per-category: a table name is still legitimate elsewhere,
-      // so this must not have narrowed the whole issue array.
       expect(
         desktopTelemetryEventSchema.safeParse(
           eventWith({

@@ -11,7 +11,6 @@ import type {
 } from "./schema-name";
 import type { SpanEnvelope, SpanTelemetry } from "./span";
 
-/** Maps each published schema name to its exact attribute object shape. */
 export type SchemaShape<K extends TelemetrySchemaName> =
   K extends typeof TelemetrySchemaNameValue.App
     ? AppTelemetry
@@ -29,7 +28,6 @@ export type SchemaShape<K extends TelemetrySchemaName> =
                 ? IpcTelemetry
                 : never;
 
-/** Rejects attribute keys that are not owned by the selected schema. */
 export type ExactSchemaAttributes<
   K extends TelemetrySchemaName,
   A extends SchemaShape<K>,
@@ -43,7 +41,6 @@ type TelemetryEmitPayload<
   attributes: ExactSchemaAttributes<K, A>;
 };
 
-/** Typed telemetry emit function; it does not runtime-validate attributes. */
 export type TelemetryEmitFunction = <
   K extends TelemetrySchemaName,
   const A extends SchemaShape<K>,
@@ -76,7 +73,6 @@ export type TelemetrySpanEnvelopePayload<
     SpanDurationAttribute<K, DurationMs>;
 };
 
-/** Typed telemetry span emit function; it does not runtime-validate envelopes. */
 export type TelemetrySpanEmitFunction = <
   K extends TelemetrySchemaName,
   const A extends SchemaShape<K>,

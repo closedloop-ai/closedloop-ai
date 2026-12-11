@@ -15,7 +15,6 @@ import type { StoredGitHubComment } from "./apply-external-ordering";
 import type { GitHubReviewThreadPosition } from "./github-projection-contract";
 import { requireRemoteCommentId } from "./github-projection-identity";
 
-/** The thread a stored GitHub comment hangs on, as a thread-level write compares it. */
 export type StoredGitHubThread = GitHubReviewThreadPosition & {
   threadId: string;
   htmlUrl: string | null;
@@ -23,7 +22,6 @@ export type StoredGitHubThread = GitHubReviewThreadPosition & {
   reviewId: string | null;
   legacyState: string | null;
   status: string;
-  /** When the thread row was last written locally. */
   updatedAt: Date;
   deleted: boolean;
 };
@@ -33,7 +31,6 @@ export type StoredGitHubCommentWithThread = StoredGitHubComment & {
   parentCommentId: string | null;
 };
 
-/** Everything one `applyExternal` call shares across its events. */
 export type ApplyExternalContext = {
   tx: TransactionClient;
   organizationId: string;
@@ -46,8 +43,9 @@ export type ApplyExternalContext = {
   now: Date;
   stored: ReadonlyMap<string, StoredGitHubCommentWithThread>;
   changes: Map<string, ThreadChange>;
-  /** Comments the call's list cleanups deleted. */
   retractedComments: number;
+  notificationCommentIds: string[];
+  editedCommentIds: string[];
 };
 
 export function storedCommentKey(
@@ -57,15 +55,6 @@ export function storedCommentKey(
   return `${threadKind}:${requireRemoteCommentId(githubCommentId)}`;
 }
 
-/**
- * Serializes every `applyExternal` call that names the same GitHub comment in
- * one organization, so the ordering rules judge each delivery against what the
- * previous one committed rather than against a snapshot both read (two
- * webhooks, or a webhook and a reconcile chunk). Taken before the stored state
- * is read and held to the end of the transaction. Keys are deduplicated and
- * sorted here, the only sort, so two calls naming overlapping comments lock
- * them in one order (`advisory_xact_lock_text_keys_in_order`, ISS-11608).
- */
 export async function lockGitHubComments(
   tx: Pick<TransactionClient, "$executeRaw">,
   organizationId: string,
@@ -88,12 +77,6 @@ export async function lockGitHubComments(
   await tx.$executeRaw`SELECT advisory_xact_lock_text_keys_in_order(${keys}::text[])`;
 }
 
-/**
- * Step 1 of the plan's pipeline: the stored state of every comment the events
- * name, in one query, scoped to the organization, branch and pull request.
- * Soft-deleted rows are read too: the terminal-delete rule needs to see them.
- * Read under {@link lockGitHubComments}.
- */
 export async function loadStoredGitHubComments(
   tx: TransactionClient,
   scope: {
@@ -208,7 +191,6 @@ export async function loadStoredGitHubComments(
   return stored;
 }
 
-/** Step 4: the comment's inbound GitHub sync state, confirmed at this key. */
 export async function markGitHubCommentSynced(
   ctx: ApplyExternalContext,
   input: {
@@ -243,7 +225,6 @@ export async function markGitHubCommentSynced(
   });
 }
 
-/** One signal per changed thread per call; a creation outranks an update. */
 export function recordThreadChange(
   ctx: ApplyExternalContext,
   change: ThreadChange
@@ -257,11 +238,6 @@ export function recordThreadChange(
 
 const GITHUB_COMMENT_LOCK_PREFIX = "iss-11212:github-comment:";
 
-/**
- * The stored ordering key. The API bundle before this one writes the
- * projection's `githubUpdatedAt` and never the sync row, so while both bundles
- * serve, either can hold the newer key.
- */
 function laterDate(a: Date | null, b: Date | null): Date | null {
   if (!(a && b)) {
     return a ?? b;

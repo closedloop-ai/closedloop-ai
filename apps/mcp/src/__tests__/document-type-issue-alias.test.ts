@@ -20,25 +20,12 @@ import {
 } from "../tools/tool-utils.js";
 import { expectIssue, ZodIssueCode } from "./fixtures/zod-issues.js";
 
-// ISS-4397: the MCP create/list document tools accept `ISSUE` in addition to the
-// legacy `FEATURE`, normalizing the alias to the persisted FEATURE subtype so
-// both resolve to the same artifacts. These tests drive the real registered tool
-// schemas AND handlers rather than asserting on source text, so the suite fails
-// if either tool stops forwarding the normalized FEATURE to the API request.
-
 type RegisteredTool = {
   description?: string;
   inputSchema: Record<string, z.ZodTypeAny>;
   handler: (...args: unknown[]) => Promise<unknown>;
 };
 
-/**
- * Capture the description, input schema AND handler that a tool registers by
- * spying on `McpServer.registerTool`. Runs the given register function and
- * returns all three so tests can assert the registered description, parse raw
- * args through the exact registered schema, and then drive the real handler with
- * the parsed input.
- */
 function captureTool(
   register: (
     server: McpServer,
@@ -80,11 +67,6 @@ function captureTool(
   return captured;
 }
 
-/**
- * Parse raw tool arguments through the exact object schema the SDK builds from
- * the tool's `inputSchema`, then invoke the captured handler — mirroring the
- * SDK's parse-then-dispatch so the assertion covers the full production handoff.
- */
 async function driveTool(
   tool: RegisteredTool,
   rawArgs: Record<string, unknown>
@@ -94,8 +76,6 @@ async function driveTool(
     isError?: boolean;
     content?: { text?: string }[];
   };
-  // withErrorHandling converts handler throws into isError results, so a
-  // silently-broken handler would otherwise leave every drive false-green.
   if (result?.isError) {
     throw new Error(
       `tool handler errored: ${result.content?.[0]?.text ?? "unknown"}`
@@ -189,10 +169,8 @@ describe("list-documents accepts the ISSUE type filter (ISS-4397)", () => {
     const tool = captureTool(registerListDocuments, {
       get: vi.fn(),
     } as unknown as ApiClient);
-    // Reuses the shared help so the two surfaces cannot drift.
     expect(tool.description).toContain(DOCUMENT_DOC_HELP);
     expect(tool.description).toContain("`ISSUE`≡`FEATURE`");
-    // The old copy steered models toward retired user-facing terminology.
     expect(tool.description).not.toContain("features (FEA-*)");
   });
 
@@ -226,9 +204,6 @@ describe("list-documents accepts the ISSUE type filter (ISS-4397)", () => {
     ]) {
       expect(z.object(tool.inputSchema).parse({ type }).type).toBe(type);
     }
-    // list-documents registers the BROADER documentTypeInputSchema, which
-    // accepts TEMPLATE (proved by the loop above) — not create-document's
-    // creatable set.
     expectIssue(
       z.object(tool.inputSchema).safeParse({ type: "EPIC" }),
       ["type"],
@@ -249,7 +224,6 @@ describe("list-documents accepts the ISSUE type filter (ISS-4397)", () => {
       includeParentArtifact: false,
     });
 
-    // First GET is the /documents list; assert its query carries FEATURE.
     const documentsCall = get.mock.calls.find(
       ([path]) => path === "/documents"
     );

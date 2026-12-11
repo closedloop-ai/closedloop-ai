@@ -25,22 +25,6 @@ export type SettingsRouteRootProps = {
   v2: SettingsV2RouteState;
 };
 
-/**
- * The Settings route root (ISS-8370 D1). Mounts the v2 modal shell, EXCEPT for
- * the GitHub OAuth callback no v2 panel can complete, which still renders the
- * legacy page for that request (D3).
- *
- * That legacy fallback is not leftover gate machinery and must not be collapsed
- * with it: `docs/runbooks/settings-v2-legacy-removal-checklist.md` records the
- * legacy Settings surface with no v2 owner. ISS-10316 gave owners to the Google
- * callback, the BYO Anthropic credential and `?tab=integrations`; the GitHub
- * callback's `requires_confirmation` dialog still has none, and routing that
- * callback at a panel that cannot complete it is a dropped OAuth result.
- *
- * The dismissal mode is the host's fact, not the route file's: an intercepted
- * mount is overlay only while the slot host is really holding a surface behind
- * it, which it says by publishing {@link useSettingsSlotOverlay}.
- */
 export function SettingsRouteRoot({
   initialTab,
   isAdmin,
@@ -48,8 +32,6 @@ export function SettingsRouteRoot({
   v2,
 }: Readonly<SettingsRouteRootProps>) {
   const overlay = useSettingsSlotOverlay();
-  // PRD-736 (ISS-10501): one view per mount, covering the full page and its
-  // intercepted overlay twin — both are a Settings navigation entry.
   usePageViewedEvent(OnboardingAnalyticsPageName.Settings);
 
   if (v2.kind === SettingsV2RouteKind.LegacyCallback) {

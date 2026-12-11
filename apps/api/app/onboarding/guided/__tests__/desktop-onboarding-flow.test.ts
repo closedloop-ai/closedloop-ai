@@ -1,19 +1,3 @@
-/**
- * ISS-11036: the Desktop guided flow walked through the REAL snapshot and
- * transition services, as host Desktop, into an organization the server already
- * counts as onboarded.
- *
- * A Desktop guest walks Welcome and Session Discovery on the device, then
- * signs in, and `useGuestGuidedOnboardingHandoff` posts that run
- * as an `account_established` from Account. The settled fold answered that
- * handoff with `Ready`, so neither the organization step nor "Invite people you
- * build with" ever rendered. Every state posted here is the one the Desktop
- * client's machine (`onboarding-transitions.ts`) produces for its event, built
- * on the snapshot the server returned, as the client builds it; the machine is
- * in `packages/app`, which this package cannot import, and
- * `onboarding-cohorts.test.ts` pins its edges.
- */
-
 import { KnownFlag } from "@repo/api/src/types/onboarding-phase";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -99,7 +83,6 @@ const CLERK_PROVIDER: Record<AccountProvider, string[]> = {
   [AccountProvider.Google]: ["oauth_google"],
 };
 
-/** The run a guest leaves on the device when it signs in from Account. */
 const GUEST_ACCOUNT_STATE: PersistedOnboardingState = {
   version: ONBOARDING_STATE_VERSION,
   phase: OnboardingPhase.Account,
@@ -109,7 +92,6 @@ const GUEST_ACCOUNT_STATE: PersistedOnboardingState = {
   organizationEstablished: false,
 };
 
-/** The same guest on an ISS-10624-era build, which asked the sync step first. */
 const LEGACY_GUEST_ACCOUNT_STATE: PersistedOnboardingState = {
   ...GUEST_ACCOUNT_STATE,
   history: [
@@ -126,7 +108,6 @@ const INVITE_EXITS = [
   OnboardingEvent.SkipInvitations,
 ] as const;
 
-/** Desktop's `AfterInitialInvite`: GitHub auth already satisfied the step. */
 const AFTER_INVITE: Record<AccountProvider, OnboardingPhase> = {
   [AccountProvider.Email]: OnboardingPhase.ConnectGitHub,
   [AccountProvider.GitHub]: OnboardingPhase.DashboardAvailable,
@@ -136,8 +117,6 @@ const AFTER_INVITE: Record<AccountProvider, OnboardingPhase> = {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.organizationHasSyncedSessionData.mockResolvedValue(KnownFlag.No);
-  // The fake store stamps a created row's `createdAt` from the clock, and the
-  // fold branches on it; only `Date` is faked so the services' I/O is untouched.
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(LIVE_ATTEMPT_CREATED_AT);
 });
@@ -176,7 +155,6 @@ function readDesktop(): Promise<GuidedOnboardingSnapshot> {
   });
 }
 
-/** The machine's `advance`: leave `from`'s phase on history and move on. */
 function advance(
   from: PersistedOnboardingState,
   phase: OnboardingPhase,
@@ -191,7 +169,6 @@ function advance(
   };
 }
 
-/** The machine's `transitionBack`: pop the tail, keep everything else. */
 function back(from: PersistedOnboardingState): PersistedOnboardingState {
   const previous = from.history.at(-1);
   if (previous === undefined) {
@@ -221,10 +198,6 @@ async function post(
   return expectSnapshot(expectAccepted(result));
 }
 
-/**
- * Sign in from the guest's Account step and continue until the run leaves the
- * organization step, recording the phase the server answers each post with.
- */
 async function signInAndWalkToInvite(
   cohort: Cohort,
   provider: AccountProvider
@@ -272,8 +245,6 @@ describe("Desktop guided onboarding into an already-onboarded organization", () 
 
         const { answered } = await signInAndWalkToInvite(cohort, provider);
 
-        // The first user's organization exists and is onboarded, so its
-        // create step reads as done; the existing member still chooses.
         expect(answered).toEqual(
           cohort === Cohort.FirstUser
             ? [OnboardingPhase.InviteTeam]
@@ -361,8 +332,6 @@ describe("Desktop guided onboarding into an already-onboarded organization", () 
   });
 
   it("still settles a handoff written before the fold shipped", async () => {
-    // The same walk on the other side of the cutoff: the absent-evidence fold
-    // ISS-9916 added still answers it, so the cutoff is what keeps the run.
     vi.setSystemTime(PRE_FOLD_ATTEMPT_CREATED_AT);
     install(Cohort.ExistingMember, AccountProvider.GitHub);
 
@@ -375,9 +344,6 @@ describe("Desktop guided onboarding into an already-onboarded organization", () 
   });
 
   it("keeps a skipped invitation on the Getting started card and resumes it", async () => {
-    // First user: the only cohort whose invitation can still be outstanding,
-    // since an existing member's teammate already counts as invited. GitHub is
-    // connected so the invitation is the step the card offers.
     install(Cohort.FirstUser, AccountProvider.GitHub, [installationRow(ORG_A)]);
     const { atInvite } = await signInAndWalkToInvite(
       Cohort.FirstUser,

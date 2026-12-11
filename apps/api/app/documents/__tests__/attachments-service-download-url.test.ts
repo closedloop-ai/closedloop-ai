@@ -1,13 +1,3 @@
-/**
- * `attachmentsService.getDownloadUrl`: signs the stored key with the original
- * filename, and refuses an artifact outside the caller's org or a missing
- * attachment.
- *
- * Split out of `attachments-service.test.ts`, which owns upload, plain listing
- * and delete, so that grandfathered file shrinks rather than grows. Row
- * builders, identifiers and the `withDb` legs are shared through
- * `__tests__/support/documents/`.
- */
 import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 
 vi.mock("@repo/database", () => {

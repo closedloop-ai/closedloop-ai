@@ -5,8 +5,6 @@ import {
   renderAuthHandoffAssetsModule,
 } from "./generate-auth-handoff-assets-lib.mjs";
 
-// The loopback page runs offline, outside the renderer. Bundle the canonical
-// brand assets and theme tokens rather than fetching them during sign-in.
 const designSystem = new URL(
   "../../../packages/design-system/",
   import.meta.url

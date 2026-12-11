@@ -8,17 +8,12 @@ import {
   CHECKS_STATUS_VARIANT,
 } from "../lib/checks-status-display";
 
-/** The rollup scalars a Branches row and the Branch detail both carry. */
 export type BranchChecksRollup = {
   checksPassed: number | null;
   checksStatus: ChecksStatus | null;
   checksTotal: number | null;
 };
 
-/**
- * Whether the rollup counted anything: both halves, or no count at all. A
- * present total beside a null passed count is never `0/N passing` (FEA-4066).
- */
 export function hasBranchChecksCount(
   rollup: BranchChecksRollup
 ): rollup is BranchChecksRollup & {
@@ -34,12 +29,6 @@ export function hasBranchChecksStatusValue(
   return rollup.checksStatus != null || hasBranchChecksCount(rollup);
 }
 
-/**
- * The CI-check rollup as one value (PLN-2169 M4), shared by the Branches
- * grid's Checks cell and the Branch Details "Checks status" row. A reported
- * `Unknown` keeps its own word, because it is a measured answer, not an
- * absence (`checks-status-display.ts`).
- */
 export function BranchChecksStatusValue(rollup: BranchChecksRollup) {
   const { checksStatus } = rollup;
   const variant = checksStatus

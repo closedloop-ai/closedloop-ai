@@ -1,16 +1,17 @@
 import { AGENTS_NAV_FLAG_KEY } from "@repo/api/src/types/agents-nav-flag";
-import { DIAGNOSTICS_COMPLETE_SURFACE_FLAG_KEY } from "@repo/api/src/types/diagnostics-complete-surface-flag";
 import { HELP_COMPLETE_SURFACE_FLAG_KEY } from "@repo/api/src/types/help-complete-surface-flag";
 import { INSIGHTS_FEATURE_FLAG_KEY } from "@repo/api/src/types/insights";
 import { NAVIGATION_DESTINATION_LIMIT } from "@repo/api/src/types/navigation-view-model";
 import { describe, expect, it } from "vitest";
-import { ArtifactFlag } from "../artifact-flags";
 import {
-  JUDGES_FEATURE_FLAG_KEY,
-  LABS_NAV_SECTION_FEATURE_FLAG_KEY,
+  INBOX_NAV_FEATURE_FLAG_KEY,
   LOST_WORK_NAV_FEATURE_FLAG_KEY,
+  MY_ARTIFACTS_NAV_FEATURE_FLAG_KEY,
+  TOKEN_CAPITALIZATION_FEATURE_FLAG_KEY,
   TOKENOPS_WASTE_NAV_FEATURE_FLAG_KEY,
+  YOUR_TEAMS_NAV_FEATURE_FLAG_KEY,
 } from "../feature-flags";
+import { MY_ARTIFACTS_NAV_LABEL } from "../my-artifacts-nav";
 import {
   resolveShellExtensionProviders,
   SHELL_AGENTS_NAV_GATE_KEY,
@@ -20,11 +21,9 @@ import {
   SHELL_EXTENSION_SLOTS,
   SHELL_EXTENSION_TARGET_IDS,
   SHELL_INSIGHTS_NAV_GATE_KEY,
-  SHELL_JUDGES_NAV_GATE_KEY,
   SHELL_NAVIGATION_GROUPS,
   SHELL_NAVIGATION_ITEMS,
   SHELL_NAVIGATION_ROUTE_IDS,
-  SHELL_WEB_LABS_NAV_GATE_KEY,
   ShellExtensionSlot,
   ShellNavigationGateKind,
   ShellNavigationGroupId,
@@ -94,7 +93,7 @@ describe("shell navigation contract", () => {
       kind: ShellNavigationItemKind.Control,
     });
     expect(itemById.get(ShellNavigationItemId.Inbox)).toMatchObject({
-      groupId: ShellNavigationGroupId.Labs,
+      groupId: ShellNavigationGroupId.Primary,
       routeId: ShellNavigationRouteId.Inbox,
     });
     expect(itemById.get(ShellNavigationItemId.MyIssues)).toMatchObject({
@@ -105,14 +104,6 @@ describe("shell navigation contract", () => {
       groupId: ShellNavigationGroupId.Labs,
       routeId: ShellNavigationRouteId.Insights,
     });
-    expect(itemById.get(ShellNavigationItemId.Approvals)).toMatchObject({
-      groupId: ShellNavigationGroupId.Labs,
-      routeId: ShellNavigationRouteId.Approvals,
-    });
-    expect(itemById.get(ShellNavigationItemId.Requests)).toMatchObject({
-      groupId: ShellNavigationGroupId.Labs,
-      routeId: ShellNavigationRouteId.Requests,
-    });
     expect(itemById.get(ShellNavigationItemId.Documents)).toMatchObject({
       groupId: ShellNavigationGroupId.Artifacts,
       routeId: ShellNavigationRouteId.Documents,
@@ -122,16 +113,18 @@ describe("shell navigation contract", () => {
       routeId: ShellNavigationRouteId.Issues,
     });
     expect(itemById.get(ShellNavigationItemId.Agents)).toMatchObject({
-      groupId: ShellNavigationGroupId.LabsArtifacts,
+      groupId: ShellNavigationGroupId.Artifacts,
       routeId: ShellNavigationRouteId.Agents,
     });
     expect(itemById.get(ShellNavigationItemId.Teams)).toMatchObject({
-      groupId: ShellNavigationGroupId.LabsTeams,
+      groupId: ShellNavigationGroupId.YourTeams,
       kind: ShellNavigationItemKind.DynamicSection,
+      gates: YOUR_TEAMS_GATES,
     });
     expect(itemById.get(ShellNavigationItemId.TeamFavorites)).toMatchObject({
-      groupId: ShellNavigationGroupId.LabsTeams,
+      groupId: ShellNavigationGroupId.YourTeams,
       kind: ShellNavigationItemKind.DynamicSection,
+      gates: YOUR_TEAMS_GATES,
     });
   });
 
@@ -143,16 +136,14 @@ describe("shell navigation contract", () => {
       routeId: ShellNavigationRouteId.MyIssues,
     });
     expect(itemById.get(ShellNavigationItemId.MyTasks)).toMatchObject({
-      label: "My Tasks",
+      label: MY_ARTIFACTS_NAV_LABEL,
       routeId: ShellNavigationRouteId.MyTasks,
     });
   });
 
   it("aligns exported feature-flag gate keys with canonical keys", () => {
-    expect(SHELL_WEB_LABS_NAV_GATE_KEY).toBe(LABS_NAV_SECTION_FEATURE_FLAG_KEY);
     expect(SHELL_INSIGHTS_NAV_GATE_KEY).toBe(INSIGHTS_FEATURE_FLAG_KEY);
     expect(SHELL_AGENTS_NAV_GATE_KEY).toBe(AGENTS_NAV_FLAG_KEY);
-    expect(SHELL_JUDGES_NAV_GATE_KEY).toBe(JUDGES_FEATURE_FLAG_KEY);
   });
 
   it("declares the Web and Desktop Labs container gates separately", () => {
@@ -164,7 +155,7 @@ describe("shell navigation contract", () => {
       groupsById.get(ShellNavigationGroupId.Labs)?.gates?.[
         ShellNavigationSurface.Web
       ]
-    ).toEqual(webFeatureFlagGates(LABS_NAV_SECTION_FEATURE_FLAG_KEY));
+    ).toEqual(webFeatureFlagGates());
     expect(
       groupsById.get(ShellNavigationGroupId.Labs)?.gates?.[
         ShellNavigationSurface.Desktop
@@ -179,77 +170,50 @@ describe("shell navigation contract", () => {
       itemById.get(ShellNavigationItemId.Insights)?.gates?.[
         ShellNavigationSurface.Web
       ]
-    ).toEqual(
-      webFeatureFlagGates(
-        LABS_NAV_SECTION_FEATURE_FLAG_KEY,
-        INSIGHTS_FEATURE_FLAG_KEY
-      )
-    );
+    ).toEqual(webFeatureFlagGates(INSIGHTS_FEATURE_FLAG_KEY));
+    expect(
+      itemById.get(ShellNavigationItemId.Diagnostics)?.gates
+    ).toBeUndefined();
     expect(
       itemById.get(ShellNavigationItemId.Insights)?.gates?.[
         ShellNavigationSurface.Desktop
       ]
     ).toEqual([desktopLabsContainerGate()]);
     expect(
-      itemById.get(ShellNavigationItemId.Judges)?.gates?.[
-        ShellNavigationSurface.Web
-      ]
-    ).toEqual(
-      webFeatureFlagGates(
-        LABS_NAV_SECTION_FEATURE_FLAG_KEY,
-        JUDGES_FEATURE_FLAG_KEY
-      )
-    );
-    expect(
       itemById.get(ShellNavigationItemId.LostWork)?.gates?.[
         ShellNavigationSurface.Web
       ]
-    ).toEqual(
-      webFeatureFlagGates(
-        LABS_NAV_SECTION_FEATURE_FLAG_KEY,
-        LOST_WORK_NAV_FEATURE_FLAG_KEY
-      )
-    );
+    ).toEqual(webFeatureFlagGates(LOST_WORK_NAV_FEATURE_FLAG_KEY));
     expect(
       itemById.get(ShellNavigationItemId.TokenOpsWaste)?.gates?.[
         ShellNavigationSurface.Web
       ]
-    ).toEqual(
-      webFeatureFlagGates(
-        LABS_NAV_SECTION_FEATURE_FLAG_KEY,
-        TOKENOPS_WASTE_NAV_FEATURE_FLAG_KEY
-      )
-    );
+    ).toEqual(webFeatureFlagGates(TOKENOPS_WASTE_NAV_FEATURE_FLAG_KEY));
     expect(
-      itemById.get(ShellNavigationItemId.Packs)?.gates?.[
+      itemById.get(ShellNavigationItemId.TokenCapitalization)?.gates?.[
         ShellNavigationSurface.Web
       ]
-    ).toEqual(webFeatureFlagGates(LABS_NAV_SECTION_FEATURE_FLAG_KEY));
-    expect(
-      itemById.get(ShellNavigationItemId.Packs)?.gates?.[
-        ShellNavigationSurface.Desktop
-      ]
-    ).toEqual([desktopLabsContainerGate()]);
+    ).toEqual(webFeatureFlagGates(TOKEN_CAPITALIZATION_FEATURE_FLAG_KEY));
     expect(
       itemById.get(ShellNavigationItemId.Issues)?.gates?.[
         ShellNavigationSurface.Web
       ]
-    ).toEqual(webFeatureFlagGates(ArtifactFlag.Issues));
+    ).toBeUndefined();
     expect(
       itemById.get(ShellNavigationItemId.Issues)?.gates?.[
         ShellNavigationSurface.Desktop
       ]
-    ).toEqual([desktopLabsItemGate(ArtifactFlag.Issues)]);
+    ).toBeUndefined();
     expect(
       itemById.get(ShellNavigationItemId.Documents)?.gates?.[
         ShellNavigationSurface.Web
       ]
-    ).toEqual(webFeatureFlagGates(ArtifactFlag.Documents));
+    ).toBeUndefined();
     expect(
       itemById.get(ShellNavigationItemId.Documents)?.gates?.[
         ShellNavigationSurface.Desktop
       ]
-    ).toEqual([desktopLabsItemGate(ArtifactFlag.Documents)]);
+    ).toBeUndefined();
     expect(
       itemById.get(ShellNavigationItemId.Agents)?.gates?.[
         ShellNavigationSurface.Web
@@ -259,15 +223,7 @@ describe("shell navigation contract", () => {
       itemById.get(ShellNavigationItemId.Agents)?.gates?.[
         ShellNavigationSurface.Desktop
       ]
-    ).toEqual([
-      desktopLabsContainerGate(),
-      desktopLabsItemGate(AGENTS_NAV_FLAG_KEY),
-    ]);
-    expect(
-      itemById.get(ShellNavigationItemId.Plans)?.gates?.[
-        ShellNavigationSurface.Desktop
-      ]
-    ).toEqual([desktopLabsContainerGate()]);
+    ).toEqual([desktopLabsItemGate(AGENTS_NAV_FLAG_KEY)]);
     expect(
       itemById.get(ShellNavigationItemId.Help)?.gates?.[
         ShellNavigationSurface.Desktop
@@ -323,14 +279,27 @@ describe("shell navigation contract", () => {
     }
   });
 
-  it("places My Tasks and Packs under Labs", () => {
+  it("places My Artifacts in the primary group, outside Labs, behind its own key (ISS-14869)", () => {
     const itemById = itemDescriptorById();
 
-    expect(itemById.get(ShellNavigationItemId.MyTasks)?.groupId).toBe(
-      ShellNavigationGroupId.Labs
-    );
-    expect(itemById.get(ShellNavigationItemId.Packs)?.groupId).toBe(
-      ShellNavigationGroupId.Labs
+    expect(itemById.get(ShellNavigationItemId.MyTasks)).toMatchObject({
+      groupId: ShellNavigationGroupId.Primary,
+      gates: {
+        [ShellNavigationSurface.Web]: webFeatureFlagGates(
+          MY_ARTIFACTS_NAV_FEATURE_FLAG_KEY
+        ),
+        [ShellNavigationSurface.Desktop]: [
+          desktopLabsItemGate(MY_ARTIFACTS_NAV_FEATURE_FLAG_KEY),
+        ],
+      },
+    });
+  });
+
+  it("orders My Artifacts directly after Inbox (ISS-14869)", () => {
+    const ids = SHELL_NAVIGATION_ITEMS.map((item) => item.id);
+
+    expect(ids.indexOf(ShellNavigationItemId.MyTasks)).toBe(
+      ids.indexOf(ShellNavigationItemId.Inbox) + 1
     );
   });
 
@@ -347,16 +316,15 @@ describe("shell navigation contract", () => {
 
     expect(new Set(webKeys)).toEqual(
       new Set([
-        LABS_NAV_SECTION_FEATURE_FLAG_KEY,
         INSIGHTS_FEATURE_FLAG_KEY,
-        ArtifactFlag.Documents,
-        ArtifactFlag.Issues,
+        INBOX_NAV_FEATURE_FLAG_KEY,
         AGENTS_NAV_FLAG_KEY,
-        JUDGES_FEATURE_FLAG_KEY,
         LOST_WORK_NAV_FEATURE_FLAG_KEY,
         TOKENOPS_WASTE_NAV_FEATURE_FLAG_KEY,
-        DIAGNOSTICS_COMPLETE_SURFACE_FLAG_KEY,
+        TOKEN_CAPITALIZATION_FEATURE_FLAG_KEY,
         HELP_COMPLETE_SURFACE_FLAG_KEY,
+        YOUR_TEAMS_NAV_FEATURE_FLAG_KEY,
+        MY_ARTIFACTS_NAV_FEATURE_FLAG_KEY,
       ])
     );
     expect(webKeys).toHaveLength(new Set(webKeys).size);
@@ -365,10 +333,11 @@ describe("shell navigation contract", () => {
     ).toEqual(
       new Set([
         SHELL_DESKTOP_LABS_NAV_GATE_KEY,
-        ArtifactFlag.Documents,
-        ArtifactFlag.Issues,
+        INBOX_NAV_FEATURE_FLAG_KEY,
         AGENTS_NAV_FLAG_KEY,
         SHELL_DESKTOP_DOCS_HELP_NAV_GATE_KEY,
+        YOUR_TEAMS_NAV_FEATURE_FLAG_KEY,
+        MY_ARTIFACTS_NAV_FEATURE_FLAG_KEY,
       ])
     );
   });
@@ -469,3 +438,18 @@ function desktopLabsItemGate(key: string) {
     key,
   };
 }
+
+const YOUR_TEAMS_GATES = {
+  [ShellNavigationSurface.Web]: [
+    {
+      kind: ShellNavigationGateKind.WebFeatureFlag,
+      key: YOUR_TEAMS_NAV_FEATURE_FLAG_KEY,
+    },
+  ],
+  [ShellNavigationSurface.Desktop]: [
+    {
+      kind: ShellNavigationGateKind.DesktopLabsItem,
+      key: YOUR_TEAMS_NAV_FEATURE_FLAG_KEY,
+    },
+  ],
+};

@@ -19,25 +19,6 @@ import { useCallback, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionsListV2Host } from "@/components/agent-sessions/sessions-list-v2-host";
 
-/**
- * FEA-4222 (davetho review cid 3884185733) — custom-field columns SURVIVE the
- * controlled visibility round-trip.
- *
- * The defect this pins is not a rendering bug in the surface. The surface built
- * the column and put its id into `visibleColumnIds` exactly as designed; the
- * host then handed that set to a page whose `visibleColumns` is derived as
- * `SESSIONS_ORDERABLE_COLUMN_IDS.filter(id => !hidden.has(id))` — a closed list
- * of DECLARED ids in which a `custom-field:*` id is unrepresentable — and the
- * next controlled render came back without it. The header therefore never
- * appeared at all, which is what failed `e2e/sessions-custom-fields.spec.ts`
- * identically on its initial attempt and both retries.
- *
- * So the assertions below all run AFTER a full round-trip through a page that
- * stores what this host reports, and the page half is modelled on the real one:
- * it keeps only ids it declares. A page that stored the host's set verbatim
- * would pass these tests while production still dropped every column.
- */
-
 const SESSION_ID = "ses-1";
 const SESSION_NAME = "agent/one";
 const FIELD_ID = "field-priority";
@@ -47,11 +28,6 @@ const HIDDEN_COLUMN_ID = `custom-field:${HIDDEN_FIELD_ID}`;
 const WIDE_CONTAINER_PX = 1440;
 const STATUS_COLUMN_ID = "status";
 
-/**
- * The page's persisted column vocabulary, as `useSessionsViewState` derives it:
- * only ids the table DECLARES survive. Nothing else about the page is modelled,
- * because nothing else is what dropped the column.
- */
 const DECLARED_COLUMN_IDS: readonly string[] = [STATUS_COLUMN_ID];
 
 vi.mock("@repo/app/documents/hooks/use-artifact-favorites", () => ({
@@ -93,8 +69,6 @@ const HOST_VIEW: SessionsHostViewState = {
 
 function HostUnderTest() {
   const [hostView, setHostView] = useState(HOST_VIEW);
-  // The page's half: it stores only ids it declares, which is the whole reason
-  // the custom column used to vanish. Modelled here rather than mocked away.
   const storeHostView = useCallback((next: SessionsHostViewState) => {
     setHostView({
       ...next,
@@ -202,10 +176,6 @@ describe("SessionsListV2Host custom-field column visibility", () => {
 
     renderHost();
 
-    // The positive control for every assertion below, and DELIBERATELY only
-    // about a declared column: a failure here is a surface that never mounted,
-    // not the custom half. It carries no custom-field claim precisely because
-    // it must stay green in both the fixed and the broken build.
     expect(customFieldHeader(STATUS_COLUMN_ID)).not.toBeNull();
   });
 
@@ -213,11 +183,6 @@ describe("SessionsListV2Host custom-field column visibility", () => {
     controller = buildController([buildField(FIELD_ID, "Priority")]);
 
     const { rerender } = renderHost();
-    // One more commit past the mount, so what is asserted is the SETTLED render
-    // rather than the transient one the surface produces before the host has
-    // round-tripped through the page. Under the defect the column exists for
-    // that first commit and is gone by this one — which is exactly why the e2e
-    // failed on its initial attempt and both retries rather than flaking.
     rerender(<HostUnderTest />);
 
     expect(customFieldHeader(CUSTOM_COLUMN_ID)).not.toBeNull();
@@ -258,10 +223,6 @@ describe("SessionsListV2Host custom-field column visibility", () => {
 
     render(<CaptureHost />, { wrapper: AppCoreStoryProviders });
 
-    // The page's `toggleColumn` does NOT filter against its valid-id list, so a
-    // `custom-field:*` id reaching it is persisted into the saved view's
-    // `hiddenColumns` in localStorage — permanently, for a column that set can
-    // never describe. The host must strip it, not rely on the page ignoring it.
     for (const next of reported) {
       expect([...next.visibleColumns]).not.toContain(CUSTOM_COLUMN_ID);
     }
@@ -278,9 +239,6 @@ describe("SessionsListV2Host custom-field column visibility", () => {
     ]);
     rerender(<HostUnderTest />);
 
-    // A field the reader just created, or one an admin attached, is VISIBLE by
-    // default — the host stores the hidden ids, so an id it has never seen
-    // means shown rather than hidden.
     expect(customFieldHeader(HIDDEN_COLUMN_ID)).not.toBeNull();
   });
 });

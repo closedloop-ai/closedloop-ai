@@ -1,11 +1,3 @@
-/**
- * Behavior tests for the arg-driven read states of two Surface story modules
- * — `stories/surfaces/settings.stories.tsx` and
- * `stories/surfaces/dashboard.stories.tsx`. Each module exposes its state
- * matrix as args; the named stories cover some cells, and the ones below are
- * the cells no story names (policy error, frustration loading/error, privacy
- * signals hidden, metrics hidden, sessions loading).
- */
 import { DashboardTourAnchor } from "@repo/app/insights/components/overview/dashboard-tour-anchors";
 import { FRUSTRATION_TOGGLE_LABEL } from "@repo/app/settings/components/session-frustration-card";
 import { composeStory } from "@storybook/react";

@@ -1,19 +1,3 @@
-/**
- * @file session-projection-promotion-gate.test.ts
- * @description ISS-8741 — the substrate driven end to end against the REAL
- * `openSqliteAgentDatabase` and the REAL `runDataRevisionRebuild`, because the
- * claim it makes is about what survives on disk.
- *
- * Before this ticket the rebuild handed whatever the parse produced straight to
- * the teardown-and-reimport transaction. A candidate that parsed but was not a
- * well-formed derived record therefore replaced a good projection with a worse
- * one, permanently: the rebuild only runs on TERMINAL sessions, which never
- * cycle back through ordinary reimport, so nothing would re-derive them until
- * the next revision bump.
- *
- * Each test below is the same sentence from a different angle — the prior
- * projection is still readable.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -50,23 +34,8 @@ const SID = "iss8741-gate";
 const STALE_REVISION = 0;
 const GOOD_NAME = "Known good projection";
 const REPLACEMENT_NAME = "Replacement projection";
-/**
- * A `cwd` far past the canonical short-text bound the derived-session-record
- * schema enforces. Type-legal — this is exactly the shape of a parser regression
- * that emits an unbounded field — so only the validator can catch it. If that
- * bound is ever raised past this length the candidate stops being invalid and
- * these tests go RED on `rebuilt`, which is the right failure: they would be
- * asserting nothing otherwise.
- */
 const OVERLONG_CWD = `/workspace/${"x".repeat(9000)}`;
-/**
- * A stamp no build of this code can produce (`currentSessionProjectionRevision`
- * always names four components). Seeded before an interrupted run so "the stamp
- * did not advance" is an OBSERVABLE non-advance rather than the current
- * build-constant coincidentally already being in the column.
- */
 const SEEDED_PRIOR_REVISION = "data=1";
-/** Any C0/C1 control byte, which includes the ESC that opens an ANSI run. */
 // biome-ignore lint/suspicious/noControlCharactersInRegex: asserting control bytes are absent is the subject
 const CONTROL_OR_ESCAPE_RE = /[\u0000-\u001f\u007f-\u009f]/;
 
@@ -102,13 +71,6 @@ function corruptSession(): NormalizedSession {
   });
 }
 
-/**
- * A candidate the VALIDATOR accepts and the REPLACEMENT declines. `startedAt` is
- * nullable on `NormalizedSession` and therefore on `normalizedSessionSchema`, so
- * the gate has no basis to refuse it — but `rebuildSessionFromParse` returns
- * `{ rebuilt: false }` for it before opening a transaction, so nothing is
- * replaced and nothing is in flight (whitlockk, PR #6507).
- */
 function unreplaceableSession(): NormalizedSession {
   return makeSession({
     sessionId: SID,
@@ -117,8 +79,6 @@ function unreplaceableSession(): NormalizedSession {
   });
 }
 
-// Bound to this suite's session id; the statements themselves are shared so a
-// sibling rebuild suite cannot drift away from what this one asserts on.
 function readMarkers(db: RebuildTestDb): Promise<SessionMarkerRow | undefined> {
   return readSessionProjectionMarkers(db, SID);
 }
@@ -230,8 +190,6 @@ describe("ISS-8741 session projection promotion gate", () => {
       assert.equal(afterFirst?.projection_known_good_revision, revision);
       assert.equal(afterFirst?.projection_candidate_revision, null);
 
-      // Replay the promotion itself, rather than re-reading the stamp: the
-      // durable state has to be identical afterwards.
       await markStale(db);
       const replay = await rebuildWith(db, replacementSession());
       assert.equal(replay.rebuilt, 1);
@@ -245,9 +203,6 @@ describe("ISS-8741 session projection promotion gate", () => {
 
   test("an interrupted promotion leaves the prior projection and a durable claim", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "iss8741-interrupt-"));
-    // The subject IS a replacement transaction that fails part-way, so the
-    // teardown's swallowed-import-failure assertion would fire on the very thing
-    // under test.
     const db = await openTestDb(dir, undefined, { allowImportFailures: true });
     const revision = currentSessionProjectionRevision();
     try {
@@ -258,12 +213,7 @@ describe("ISS-8741 session projection promotion gate", () => {
       const knownEvents = await readEventIds(db);
       assert.equal(known?.projection_known_good_revision, revision);
 
-      // The seam: abort INSIDE the replacement transaction, after the teardown
-      // and part-way through the re-insert — the exact window in which a
-      // non-atomic promotion would leave a session with no derived rows.
       await markStale(db);
-      // Park a stamp this build could never write, so the assertion below sees a
-      // value that FAILED to advance rather than one that was already correct.
       await db.run(
         "UPDATE sessions SET projection_known_good_revision = $1 WHERE id = $2",
         SEEDED_PRIOR_REVISION,
@@ -327,24 +277,11 @@ describe("ISS-8741 session projection promotion gate", () => {
 
   test("a replacement whose stamp cannot land takes its own rows down with it", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "iss8741-stamp-tx-"));
-    // The subject IS a replacement transaction that fails on its final statement.
     const db = await openTestDb(dir, undefined, { allowImportFailures: true });
     try {
       await db.importer.importSession(goodSession(), "claude");
       const beforeEvents = await readEventIds(db);
       await markStale(db);
-      // Abort the STAMP statement specifically, leaving every earlier write in
-      // the replacement free to succeed. The row starts unstamped, so the claim's
-      // own UPDATE (which leaves `projection_known_good_revision` NULL) does not
-      // trip this; only the stamp does.
-      //
-      // This is the case that distinguishes a stamp INSIDE the replacement's
-      // transaction from one committed separately afterwards. Move
-      // `stampProjectionKnownGood` out of `runRebuildSessionTransaction` and the
-      // teardown+reimport commits — `name` becomes the replacement's and
-      // `data_revision` heals — while only the stamp fails. Inside the
-      // transaction, the whole thing rolls back, which is what these assertions
-      // pin.
       await db.run(
         `CREATE TRIGGER iss8741_fail_known_good_stamp
          BEFORE UPDATE ON sessions
@@ -387,10 +324,6 @@ describe("ISS-8741 session projection promotion gate", () => {
   });
 
   test("the stamped revision names all four counters that decide the projection", () => {
-    // The component NAMES are literals and each version is read from its own
-    // canonical owner — never from the function under test. Dropping a component
-    // (the `schema` axis was the tempting one) fails here instead of silently
-    // making a record-schema bump stop invalidating a stamped projection.
     assert.deepEqual(sessionProjectionRevisionComponents(), [
       { name: "data", version: effectiveDataRevision() },
       { name: "classifier", version: ACTIVITY_CLASSIFIER_VERSION },
@@ -465,13 +398,6 @@ describe("ISS-8741 session projection promotion gate", () => {
   });
 
   test("the claim reaches the db host as a plain op, not a detached method", async () => {
-    // The production `db` is the db-host method PROXY, whose `get` trap answers
-    // `call`/`bind`/`apply` with `undefined` so a detach fails loudly rather than
-    // posting the uncloneable proxy over IPC. An earlier draft of the store
-    // adapter used `claimProjectionCandidate.call(db, …)`, which threw on every
-    // real launch and was swallowed by the marker store's tolerant catch — so the
-    // marker silently never persisted while every in-process suite stayed green.
-    // Driving the real proxy is the only thing that can see that.
     const invoked: Array<{ op: string; args: unknown[] }> = [];
     const client = {
       invoke: (op: string, args: unknown[]) => {
@@ -546,11 +472,6 @@ describe("ISS-8741 session projection promotion gate", () => {
       await db.importer.importSession(goodSession(), "claude");
       await markStale(db);
 
-      // `startedAt: null` is type-legal and schema-legal, so the VALIDATOR has
-      // no basis to refuse it. The replacement declines it before opening a
-      // transaction, so no in-transaction release ever runs — the marker is
-      // cleared only because the gate treats an unreplaceable candidate as one
-      // it could not build.
       const result = await rebuildWith(db, unreplaceableSession());
 
       assert.equal(result.rebuilt, 0, "nothing was replaced");
@@ -586,15 +507,12 @@ describe("ISS-8741 session projection promotion gate", () => {
         revision,
         "precondition: the row carries a known-good stamp"
       );
-      // Park an in-flight marker too, as an interrupted attempt would leave it.
       await db.run(
         "UPDATE sessions SET projection_candidate_revision = $1 WHERE id = $2",
         revision,
         SID
       );
 
-      // Ordinary ingestion, NOT the gate. It replaces `metadata` with a
-      // candidate no validator ever saw.
       await db.importer.importSession(replacementSession(), "claude");
 
       const after = await readMarkers(db);
@@ -620,9 +538,6 @@ describe("ISS-8741 session projection promotion gate", () => {
   });
 
   test("a rejection log sanitizes and bounds the identifier it quotes", async () => {
-    // The in-process `collector.parse` fallback never crosses the worker
-    // protocol boundary, so this identifier reaches the log exactly as the parse
-    // spelled it.
     const hostileId = `${SID}\u001b[31m\u0007${"z".repeat(5000)}`;
     const lines: string[] = [];
     const result = await runDataRevisionRebuild({

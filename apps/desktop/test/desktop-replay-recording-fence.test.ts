@@ -1,10 +1,3 @@
-/**
- * ISS-12257: main's sign-in state flips before the renderer hears of it, and a
- * replay batch takes the identity of the moment it leaves. Main refuses replay
- * batches from the flip until the renderer reports the recording that follows
- * it, under the auth generation the flip started, so a batch recorded on one
- * side of a flip never leaves with the identity from the other.
- */
 import assert from "node:assert/strict";
 import { describe, it, vi } from "vitest";
 import {
@@ -14,8 +7,6 @@ import {
 } from "../src/main/auth/desktop-replay-request-auth.js";
 import { registerDesktopReplayRecordingIpcHandler } from "../src/main/ipc/desktop-replay-recording-ipc.js";
 
-// Literals, not the shared constants: the host, path and channel are the
-// contract under test.
 const PROD_API_ORIGIN = "https://api.closedloop.ai";
 const SNAPSHOT_POST: DesktopReplayRequest = {
   url: `${PROD_API_ORIGIN}/r/s?compression=gzip-js&ip=0&_=1759838400000&ver=1.372.6`,
@@ -27,18 +18,12 @@ const REPORT_CHANNEL = "desktop:report-replay-recording";
 const TRUSTED_SENDER = { id: "trusted-renderer" };
 const RECORDING_REPORT = { signedIn: true, authGeneration: 1 };
 
-/**
- * Main's sign-in state, auth generation and token, with the fence reading them
- * as production does. `setSignedIn` is a flip, so it moves the generation on
- * as the desktop session manager does.
- */
 function mainProcess(signedIn: boolean) {
   const main = { signedIn, authGeneration: 0 };
   const setSignedIn = (next: boolean) => {
     main.signedIn = next;
     main.authGeneration += 1;
   };
-  /** The report of a recording that starts now, under main's current state. */
   const recordingNow = () => ({
     signedIn: main.signedIn,
     authGeneration: main.authGeneration,
@@ -99,9 +84,6 @@ describe("createDesktopReplayRecordingFence", () => {
     );
   });
 
-  // A sign-out inside the renderer's wait to report the signed-in recording
-  // (`waitForSentDesktopReplayBatches`) returns main to the state of the old
-  // report while the signed-in recording is still live.
   it("refuses the signed-in recording's batch when a sign-out follows the sign-in before the renderer reports", async () => {
     const { setSignedIn, recordingNow, fence, leave } = mainProcess(false);
     fence.report(recordingNow());
@@ -134,9 +116,6 @@ describe("createDesktopReplayRecordingFence", () => {
     assert.equal((await leave())?.Authorization, `Bearer ${ACCESS_TOKEN}`);
   });
 
-  // The renderer sent the report before it heard either flip: a sign-out and a
-  // sign-in, possibly to another account, that bring main back to the
-  // reported sign-in state with the old recording still live.
   it("refuses a signed-in recording's batch when its report, sent before a sign-out and a sign-in, arrives after them", async () => {
     const { setSignedIn, recordingNow, fence, leave } = mainProcess(false);
     fence.report(recordingNow());

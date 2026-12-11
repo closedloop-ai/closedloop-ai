@@ -1,16 +1,3 @@
-/**
- * @file agent-session-sync-cursor-prefix.test.ts
- * @description ISS-8041 — unit coverage for WHERE the session lane's durable
- * cursor may be recorded. The three refusals in
- * `agent-session-sync-cursor-prefix.ts` are the whole safety argument, so each
- * one is exercised against inputs where the OTHER two would have allowed a
- * write; a test that only proved the happy advance would stay green against a
- * resolver that had dropped any of them.
- *
- * The restart-replay half — that a row left below the boundary is genuinely
- * re-selected by the real cursor scan after a restart — lives in
- * `agent-session-sync-cursor-prefix-restart.test.ts`, over the real service.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import {
@@ -46,8 +33,6 @@ function resolve(input: {
 
 describe("resolveCursorPrefixBoundary — the advance ISS-8041 adds", () => {
   it("records the OLDEST still-owed stamp, not the watermark above it", () => {
-    // The ISS-8041 shape: `stuck` is in bounded retry while newer rows ack, so
-    // the lane may record everything below `stuck` and nothing at or above it.
     const boundary = resolve({
       unackedIds: ["stuck"],
       queuedUpdatedAtById: { stuck: T1 },
@@ -59,9 +44,6 @@ describe("resolveCursorPrefixBoundary — the advance ISS-8041 adds", () => {
   });
 
   it("empties the tied-top set at a prefix boundary so the resume scan re-selects it", () => {
-    // `updated_at > $1 OR (updated_at = $1 AND id NOT IN (<tied>))` collapses to
-    // `>= $1` on an empty set. Serializing the LIVE tied set here would exclude
-    // ids at the boundary stamp from the restart scan — the data-loss shape.
     const boundary = resolve({
       unackedIds: ["stuck"],
       queuedUpdatedAtById: { stuck: T1 },
@@ -73,8 +55,6 @@ describe("resolveCursorPrefixBoundary — the advance ISS-8041 adds", () => {
 
   it("takes the minimum across BOTH lanes, not whichever id came first", () => {
     const boundary = resolve({
-      // Ordered newest-first on purpose: a resolver that sampled the head, or
-      // took the last write, would answer T2.
       unackedIds: ["late", "early", "middle"],
       queuedUpdatedAtById: { late: T3, early: T1, middle: T2 },
       lastPersistedTopUpdatedAt: T0,
@@ -94,9 +74,6 @@ describe("resolveCursorPrefixBoundary — the advance ISS-8041 adds", () => {
 
 describe("resolveCursorPrefixBoundary — the refusals that make it safe", () => {
   it("refuses when ANY still-owed id has no recorded stamp", () => {
-    // A row re-enqueued from the durable outbox, a data-revision inject, or a
-    // recovered dead-letter carries no stamp here, and its outbox row was
-    // written fire-and-forget — so no boundary can be PROVEN to sit below it.
     const boundary = resolve({
       unackedIds: ["stuck", "resumed-from-outbox"],
       queuedUpdatedAtById: { stuck: T2 },
@@ -110,8 +87,6 @@ describe("resolveCursorPrefixBoundary — the refusals that make it safe", () =>
   });
 
   it("refuses a boundary at or below what was already written", () => {
-    // FEA-3473 records the corpus MAXIMUM mid-backfill once the outbox seed
-    // commits. Recomputing a prefix during that walk must not rewind it.
     for (const lastPersisted of [T2, T3]) {
       assert.equal(
         resolve({
@@ -146,9 +121,6 @@ describe("resolveCursorPrefixBoundary — the drained path is unchanged", () => 
   });
 
   it("still writes a drained watermark that equals what was last persisted", () => {
-    // The never-move-backwards refusal is deliberately NOT applied here: the
-    // pre-ISS-8041 lane rewrote the row on every drained ack, and the burn-down
-    // reporter's `durableCursorWrittenAtIso` freshness reads that write.
     const boundary = resolve({
       unackedIds: [],
       observedTopUpdatedAt: T3,

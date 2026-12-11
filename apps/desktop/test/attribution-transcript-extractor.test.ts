@@ -1,8 +1,3 @@
-/**
- * @file attribution-transcript-extractor.test.ts
- * @description transcript.ts live-hook token extractor (FEA-1459 Fixes 1, 5).
- * Split out of the former fea1459-attribution-accuracy.test.ts (FEA-2235 D2).
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -25,10 +20,6 @@ const FIRST_UUID = "00000000-0000-4000-8000-000000000001";
 const SECOND_UUID = "00000000-0000-4000-8000-000000000002";
 const THIRD_UUID = "00000000-0000-4000-8000-000000000003";
 const FOURTH_UUID = "00000000-0000-4000-8000-000000000004";
-
-// ═══════════════════════════════════════════════════════════════════════════
-// AREA 6: transcript.ts live-hook extractor (Fixes 1, 5)
-// ═══════════════════════════════════════════════════════════════════════════
 
 test("extractTranscriptTokens: dedupes by (message.id, requestId)", () => {
   const filePath = writeTranscriptFile([
@@ -88,7 +79,6 @@ test("extractTranscriptTokens: dedupes by (message.id, requestId)", () => {
   const result = extractTranscriptTokens(filePath);
   assert.ok(result);
 
-  // Totals should be deduped: turn 1 (200/100/50/25) + turn 2 (300/150/100/50).
   const counts = result.tokensByModel.get("claude-opus-4-5");
   assert.ok(counts);
   assert.equal(counts.input, 500);
@@ -96,7 +86,6 @@ test("extractTranscriptTokens: dedupes by (message.id, requestId)", () => {
   assert.equal(counts.cacheRead, 150);
   assert.equal(counts.cacheWrite, 75);
 
-  // records: one per turn (dedup key), with timestamps.
   assert.equal(result.records.length, 2);
   assert.equal(result.records[0].timestamp, "2026-06-07T10:00:05.000Z");
   assert.equal(result.records[1].timestamp, "2026-06-07T10:01:00.000Z");

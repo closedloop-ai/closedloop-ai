@@ -1,12 +1,3 @@
-/**
- * The main-process half of the ISS-12423 onboarding-analytics regression, as
- * `app.ts` composes it: the observability lane router fed by the session and
- * socket getters, `Observability` relaying to it, the surface-analytics IPC
- * handler relaying to `Observability`, and the sync-consent IPC's apply chain.
- * A socket restart or stop is modelled by its one effect on this lane: the
- * compute target is unknown until the next hello.
- */
-
 import { DataSyncLevel } from "@repo/api/src/types/data-sync-level";
 import { vi } from "vitest";
 import { z } from "zod";
@@ -122,8 +113,6 @@ export function composeMainProcess() {
     router,
     fetcher,
     accepted,
-    // Cloned, and settled on a later tick, as `ipcRenderer.invoke` delivers
-    // it: a main-side throw reaches the renderer as a rejection.
     captureSurfaceAnalytics: (
       payload: SurfaceAnalyticsIpcPayload
     ): Promise<SurfaceAnalyticsIpcResult> =>
@@ -193,7 +182,6 @@ function consentDeps(
           state.level = next;
         },
         setPersistedCloudConnectionEnabled: () => undefined,
-        setCloudCommandsPaused: () => undefined,
         setCloudConnectionEnabled: (enabled) =>
           setCloudConnectionEnabled(enabled, {
             isGoldenMode: () => false,

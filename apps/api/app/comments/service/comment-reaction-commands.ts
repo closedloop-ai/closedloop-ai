@@ -32,11 +32,6 @@ type ReactionInput<T> = {
   policies?: CommentSourcePolicies;
 };
 
-/**
- * PLN-2187 T-2.2: the viewer reacts to a live comment with `emoji`. A repeat
- * changes nothing, so the thread's revision moves only when a row is added.
- * Reactions send no notification (ISS-11216 Q-002).
- */
 export function addReaction<T>(
   input: ReactionInput<T>,
   recordWrite?: RecordWriteInTransaction<CommentWritten>
@@ -50,7 +45,6 @@ export function addReaction<T>(
   });
 }
 
-/** The viewer's own `emoji` reaction comes off; removing none changes nothing. */
 export function removeReaction<T>(
   input: ReactionInput<T>,
   recordWrite?: RecordWriteInTransaction<CommentWritten>
@@ -71,7 +65,7 @@ function writeReaction<T>(
   const { viewer, target } = input;
   return runCommentCommand({
     target,
-    policyKey: nativeCommentPolicyKey(target.artifactType),
+    policyKey: nativeCommentPolicyKey(target.artifactType, target.surface),
     liveState: input.liveState ?? createCommentLiveState(viewer),
     capability: CommentCapability.React,
     policies: input.policies,

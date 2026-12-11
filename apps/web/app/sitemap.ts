@@ -6,7 +6,6 @@ import { locales, localize } from "@/lib/site";
 export default function sitemap(): MetadataRoute.Sitemap {
   const baseUrl = siteUrl(process.env.VERCEL_PROJECT_PRODUCTION_URL);
 
-  // Every entry is an absolute URL, so with no base there is nothing to list.
   if (!baseUrl) {
     return [];
   }
@@ -15,7 +14,14 @@ export default function sitemap(): MetadataRoute.Sitemap {
   const entries = new Map<string, MetadataRoute.Sitemap[number]>();
 
   for (const locale of locales) {
-    const staticRoutes = ["/", "/blog", "/community", "/pricing", "/resources"];
+    const staticRoutes = [
+      "/",
+      "/blog",
+      "/community",
+      "/contact",
+      "/pricing",
+      "/resources",
+    ];
 
     for (const route of staticRoutes) {
       const url = new URL(localize(locale, route), baseUrl).href;

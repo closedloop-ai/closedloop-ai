@@ -19,10 +19,6 @@ const row = (
   ...overrides,
 });
 
-/**
- * ISS-6232: the provenance of a label-only component — nothing captured at all,
- * so every revision of it resolves to the `unknown` terminal.
- */
 const NO_PROVENANCE: ComponentSourceProvenance = { identityKeys: ["explore"] };
 
 describe("buildComponentVersions", () => {
@@ -48,6 +44,54 @@ describe("buildComponentVersions", () => {
       NO_PROVENANCE
     );
     expect(versions.map((v) => v.isCurrent)).toEqual([true, false]);
+  });
+
+  it("never flags an authored fork as Current, even when it is the newest row and currentHash is outside the page", () => {
+    const versions = buildComponentVersions(
+      [
+        row({ contentHash: "hFork", authored: true }),
+        row({ contentHash: "hB" }),
+        row({ contentHash: "hA" }),
+      ],
+      "hMissing",
+      NO_PROVENANCE
+    );
+    expect(versions.map((v) => v.isCurrent)).toEqual([false, true, false]);
+  });
+
+  it("passes a fork's parent hash through and omits it on observed revisions", () => {
+    const versions = buildComponentVersions(
+      [
+        row({ contentHash: "hFork", authored: true, forkedFromHash: "hA" }),
+        row({ contentHash: "hA" }),
+      ],
+      "hA",
+      NO_PROVENANCE
+    );
+    expect(versions[0]?.forkedFromHash).toBe("hA");
+    expect(Object.hasOwn(versions[1] ?? {}, "forkedFromHash")).toBe(false);
+  });
+
+  it("collapses an authored fork a collector later observed into the observed revision", () => {
+    const versions = buildComponentVersions(
+      [
+        row({ contentHash: "hA", content: "installed fork" }),
+        row({
+          contentHash: "hA",
+          content: "installed fork",
+          authored: true,
+          forkedFromHash: "hB",
+        }),
+        row({ contentHash: "hB" }),
+      ],
+      "hA",
+      NO_PROVENANCE
+    );
+    expect(versions.map((v) => [v.hash, v.isCurrent])).toEqual([
+      ["hA", true],
+      ["hB", false],
+    ]);
+    expect(Object.hasOwn(versions[0] ?? {}, "forkedFromHash")).toBe(false);
   });
 
   it("flags the newest row when currentHash is null", () => {
@@ -87,8 +131,6 @@ describe("buildComponentVersions", () => {
   it("returns an empty array for no rows", () => {
     expect(buildComponentVersions([], "hA", NO_PROVENANCE)).toEqual([]);
   });
-
-  // --- ISS-6232 -----------------------------------------------------------
 
   it("never reports an empty source, whatever the stored sentinel is", () => {
     const stored: (string | null)[] = ["", "   ", null];

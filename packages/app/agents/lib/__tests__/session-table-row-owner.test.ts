@@ -17,7 +17,6 @@ const ASSIGNEE = {
   avatarUrl: "https://example.test/ada.png",
 };
 
-/** ISS-12251 (PLN-2176 T-4.1): the row's Owner is the session's assignee. */
 describe("agentSessionToSessionTableRow owner", () => {
   it("maps owner from the assignee and keeps user as the recording user", () => {
     const row = agentSessionToSessionTableRow(
@@ -48,8 +47,6 @@ describe("agentSessionToSessionTableRow owner", () => {
     );
 
     expect(unassigned.owner).toBeNull();
-    // ISS-12251 T-4.5: the rename gate falls back to `user` only for an
-    // omitted `assignee`, so the row keeps the two apart.
     expect(omitted).not.toHaveProperty("owner");
     expect(omitted.user?.id).toBe(RECORDER.id);
   });

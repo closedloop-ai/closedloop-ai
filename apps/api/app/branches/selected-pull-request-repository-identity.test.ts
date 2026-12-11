@@ -1,11 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { selectedPullRequestRepositoryFullName } from "./selected-pull-request-repository-identity";
 
-/**
- * Each case pins one rung of the precedence chain, so reordering the operands
- * in the single owner fails here rather than silently answering about a
- * different repository on whichever lane was not edited.
- */
 describe("selectedPullRequestRepositoryFullName", () => {
   it("prefers the detail's joined repository over every other source", () => {
     expect(
@@ -85,10 +80,6 @@ describe("selectedPullRequestRepositoryFullName", () => {
   });
 
   it("reports null for an empty detail column rather than an empty key", () => {
-    // `??` skips only null/undefined, so an empty string is a PRESENT value
-    // that ends the chain — the branch fallback is not consulted. Preserved
-    // from all three copies; pinned so the null-vs-fallback answer cannot
-    // change on one lane alone.
     expect(
       selectedPullRequestRepositoryFullName(
         {

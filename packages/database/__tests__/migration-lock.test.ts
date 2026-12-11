@@ -63,10 +63,6 @@ function timeoutError(): Error {
   );
 }
 
-// ---------------------------------------------------------------------------
-// constants / guard
-// ---------------------------------------------------------------------------
-
 describe("MIGRATION_SERIALIZE_LOCK_KEY", () => {
   it("differs from Prisma's migration advisory-lock key", () => {
     expect(MIGRATION_SERIALIZE_LOCK_KEY).not.toBe(
@@ -81,10 +77,6 @@ describe("MIGRATION_SERIALIZE_LOCK_KEY", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// happy path
-// ---------------------------------------------------------------------------
-
 describe("withMigrationSerializeLock — acquired", () => {
   it("acquires, runs fn once, then unlocks and closes", async () => {
     const { client, calls, queryArgs, end } = makeMockClient();
@@ -98,17 +90,14 @@ describe("withMigrationSerializeLock — acquired", () => {
 
     expect(result).toBe("migrated");
     expect(fn).toHaveBeenCalledTimes(1);
-    // set_config (statement_timeout) is issued BEFORE the acquire.
     const setConfigIdx = calls.findIndex((c) => c.includes("set_config"));
     const acquireIdx = calls.findIndex((c) => c.includes("pg_advisory_lock("));
     expect(setConfigIdx).toBeGreaterThanOrEqual(0);
     expect(acquireIdx).toBeGreaterThan(setConfigIdx);
-    // budget passed as the set_config value.
     const setConfigArgs = queryArgs.find((a) => a.text.includes("set_config"));
     expect(setConfigArgs?.values).toEqual([
       String(MIGRATION_SERIALIZE_LOCK_BUDGET_MS),
     ]);
-    // released + closed.
     expect(calls.some((c) => c.includes("pg_advisory_unlock("))).toBe(true);
     expect(end).toHaveBeenCalledTimes(1);
     expect(logs).toContain("[migration-lock] waiting for serialize lock");
@@ -134,17 +123,13 @@ describe("withMigrationSerializeLock — acquired", () => {
     );
 
     await flushMicrotasks();
-    expect(fnStarted).toBe(false); // still blocked in the acquire
+    expect(fnStarted).toBe(false);
 
     release?.();
     await expect(promise).resolves.toBe("ok");
     expect(fnStarted).toBe(true);
   });
 });
-
-// ---------------------------------------------------------------------------
-// fail-open paths (the "no new failure mode" guarantee)
-// ---------------------------------------------------------------------------
 
 describe("withMigrationSerializeLock — fail-open", () => {
   it("statement_timeout cancel (57014) → runs fn unguarded, no unlock, closes, logs reason", async () => {
@@ -187,7 +172,6 @@ describe("withMigrationSerializeLock — fail-open", () => {
 
     expect(result).toBe("migrated");
     expect(fn).toHaveBeenCalledTimes(1);
-    // never got as far as taking the lock
     expect(calls.some((c) => c.includes("pg_advisory_lock("))).toBe(false);
     expect(
       logs.some((l) =>
@@ -216,10 +200,6 @@ describe("withMigrationSerializeLock — fail-open", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// fn error propagation
-// ---------------------------------------------------------------------------
-
 describe("withMigrationSerializeLock — fn throws", () => {
   it("propagates fn's error and still unlocks + closes (finally)", async () => {
     const { client, calls, end } = makeMockClient();
@@ -238,10 +218,6 @@ describe("withMigrationSerializeLock — fn throws", () => {
     expect(end).toHaveBeenCalledTimes(1);
   });
 });
-
-// ---------------------------------------------------------------------------
-// fail-closed path (FEA-3071 Slice 2 migrator walk: onContended: "skip")
-// ---------------------------------------------------------------------------
 
 describe("withMigrationSerializeLock — fail-closed (onContended: skip)", () => {
   it("statement_timeout cancel → throws SerializeLockContendedError, does NOT run fn unguarded, closes", async () => {
@@ -263,7 +239,6 @@ describe("withMigrationSerializeLock — fail-closed (onContended: skip)", () =>
       )
     ).rejects.toBeInstanceOf(SerializeLockContendedError);
 
-    // The whole point: the migrate NEVER ran unguarded.
     expect(fn).not.toHaveBeenCalled();
     expect(calls.some((c) => c.includes("pg_advisory_unlock("))).toBe(false);
     expect(end).toHaveBeenCalledTimes(1);

@@ -242,8 +242,6 @@ describe("reconcileRepo — denials", () => {
 
     expect(result.status).toBe(ReconcileRepoStatus.Deferred);
     expect(result.deferredReason).toBe(GitHubRepoSyncDeferralReason.Contention);
-    // A peer sweep holds the credential: nothing about this repo's tier, its
-    // backlog, or its failure history changed, so none of them may be written.
     expect(mockClassify).not.toHaveBeenCalled();
     const data = lastSyncData();
     expect(data.deferredReason).toBe(GitHubRepoSyncDeferralReason.Contention);
@@ -259,8 +257,6 @@ describe("reconcileRepo — denials", () => {
         tier: GitHubRepoSyncTier.UserToken,
         deferredReason: GitHubRepoSyncDeferralReason.Contention,
         resultReason: GitHubAccessDenialReason.Contention,
-        // Contention is not a budget floor — it must not inflate the deferral
-        // counter the budget monitor reads.
         budgetDeferralCount: 0,
       })
     );
@@ -427,7 +423,6 @@ describe("reconcileRepo — sweep", () => {
       .mockResolvedValueOnce(false);
     const projectionIds: string[] = [];
     const db = makeDb();
-    // ISS-8919: asserts the retired per-PR identity read stays retired.
     const findUnique = vi.fn();
     Object.assign(db.pullRequestDetail, {
       findUnique,
@@ -473,8 +468,8 @@ describe("reconcileRepo — sweep", () => {
   it("writes only PRs changed since the watermark and advances it to the newest", async () => {
     installationRepoId = "repo-row-1";
     wireSuccess([
-      readModelPr({ number: 9, updatedAt: "2026-08-02T10:00:00Z" }), // fresh
-      readModelPr({ number: 3, updatedAt: "2026-07-20T00:00:00Z" }), // stale
+      readModelPr({ number: 9, updatedAt: "2026-08-02T10:00:00Z" }),
+      readModelPr({ number: 3, updatedAt: "2026-07-20T00:00:00Z" }),
     ]);
 
     const result = await reconcileRepo(INPUT, { now: NOW });
@@ -482,7 +477,6 @@ describe("reconcileRepo — sweep", () => {
     expect(result.status).toBe(ReconcileRepoStatus.Swept);
     expect(mockWrite).toHaveBeenCalledTimes(1);
     expect(mockWrite.mock.calls[0][0]).toMatchObject({ number: 9 });
-    // Watermark advances to the newest updatedAt observed this sweep.
     expect(lastSyncData().watermark).toEqual(new Date("2026-08-02T10:00:00Z"));
     expect(lastSyncData().deferredReason).toBeNull();
     expect(lastSyncData().consecutiveFailureCount).toBe(0);
@@ -693,8 +687,8 @@ describe("reconcileRepo — sweep", () => {
   it("does NOT re-drain in steady state: a truncated top page that reaches watermark-old PRs clears the cursor", async () => {
     wireSuccess(
       [
-        readModelPr({ number: 9, updatedAt: "2026-08-02T10:00:00Z" }), // fresh
-        readModelPr({ number: 3, updatedAt: "2026-07-20T00:00:00Z" }), // <= watermark
+        readModelPr({ number: 9, updatedAt: "2026-08-02T10:00:00Z" }),
+        readModelPr({ number: 3, updatedAt: "2026-07-20T00:00:00Z" }),
       ],
       GitHubCredentialKind.Installation,
       { truncated: true, nextCursor: "cursor-page-2" }
@@ -812,13 +806,6 @@ describe("reconcileRepo — repo denial verdicts (ISS-5093)", () => {
   });
 
   it("installation lane: ProviderRepoNotFound persists failure; no capability verdict is stored because recordRepoAccess is a production no-op for installation clients", async () => {
-    // In production, github-sync-client-pool.ts (resolveCoveringInstallation)
-    // wires recordRepoAccess as a hard no-op for installation clients.
-    // Installation reach is governed by the installation's repository list, not
-    // per-credential verdicts. A future implementer must NOT 'fix' this by
-    // wiring real installation verdicts — doing so would conflate two orthogonal
-    // access models and mis-demote repos whose installation simply hasn't listed
-    // them yet.
     const client = wireFailureResult(
       GitHubProviderResultStatus.ProviderRepoNotFound,
       GitHubCredentialKind.Installation
@@ -828,11 +815,6 @@ describe("reconcileRepo — repo denial verdicts (ISS-5093)", () => {
 
     expect(result.status).toBe(ReconcileRepoStatus.Failed);
     expect(lastSyncData().consecutiveFailureCount).toBe(1);
-    // recordNoAccessIfRepoDenied has no client-kind guard — it calls
-    // recordRepoAccess for all clients — but the production installation-lane
-    // implementation is a hard no-op (see resolveCoveringInstallation in
-    // github-sync-client-pool.ts). The mock here resolves silently, matching
-    // that real behavior: the function is called, nothing is stored.
     expect(client.recordRepoAccess).toHaveBeenCalled();
   });
 
@@ -914,9 +896,7 @@ describe("reconcileRepo — nextRetryAt lifecycle", () => {
   });
 
   it("ISS-7875: a failed read names the provider status that caused it", async () => {
-    const warn = vi.spyOn(log, "warn").mockImplementation(() => {
-      // silence
-    });
+    const warn = vi.spyOn(log, "warn").mockImplementation(() => {});
     mockGetClient.mockResolvedValue({
       ok: true,
       value: makeClient(GitHubCredentialKind.Installation),
@@ -940,9 +920,7 @@ describe("reconcileRepo — nextRetryAt lifecycle", () => {
   });
 
   it("ISS-7875: a rate-limited denial names the denial reason, not the read status", async () => {
-    const warn = vi.spyOn(log, "warn").mockImplementation(() => {
-      // silence
-    });
+    const warn = vi.spyOn(log, "warn").mockImplementation(() => {});
     mockGetClient.mockResolvedValue({
       ok: false,
       error: { reason: GitHubAccessDenialReason.RateLimited },

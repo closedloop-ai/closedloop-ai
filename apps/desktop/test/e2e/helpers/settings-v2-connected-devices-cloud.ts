@@ -1,19 +1,3 @@
-/**
- * The authenticated cloud routes Settings v2 → Connected Devices reads, and the
- * flag that registers the panel at all.
- *
- * Extracted from `guided-onboarding-settings-sync.spec.ts` (ISS-10195): once
- * the workspace-experience gate retired, the desktop Settings "Data & Sync" tab
- * stopped being reachable and the same picker's only remaining home is this
- * panel, so the specs that own the picker's contracts need the same stand-in
- * that spec already stood up. One copy, because three specs asserting one panel
- * must not disagree about what the cloud told it.
- *
- * `/settings/view-model` is the load-bearing one: the panel body mounts only on
- * a capability read that RESOLVED, so a spec that forgets this route asserts
- * against the shell's CapabilityError screen instead of the panel.
- */
-
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   BROWSER_SESSION_PAGE_LIMIT_DEFAULT,
@@ -34,15 +18,6 @@ import {
   writeApiResult,
 } from "./branch-details-authenticated-cloud";
 
-/**
- * `SETTINGS_DEVICE_PANELS_FEATURE_FLAG_KEY`, spelled as a literal rather than
- * imported from `@repo/app/shared/lib/feature-flags`: that module's
- * extension-less internal specifiers do not resolve under Playwright's ESM
- * loader, and a spec-level import failure aborts the WHOLE desktop-e2e suite at
- * load time (`apps/desktop/test/AGENTS.md`).
- */
-export const SETTINGS_DEVICE_PANELS_FLAG_KEY = "settings-device-panels";
-
 const DESKTOP_IDENTITY_EMAIL = "desktop-e2e@example.test";
 const DESKTOP_ORGANIZATION_NAME = "Desktop E2E Org";
 
@@ -53,10 +28,6 @@ const CONNECTED_DEVICES_PATHS = new Set([
   "/settings/view-model",
 ]);
 
-/**
- * Serve the Connected Devices reads, or report that this request was not one of
- * them. Shaped for `startAuthenticatedBranchCloudServer`'s `extraRoutes`.
- */
 export function routeConnectedDevicesRequest(
   request: IncomingMessage,
   response: ServerResponse
@@ -90,10 +61,6 @@ export function routeConnectedDevicesRequest(
   return true;
 }
 
-/**
- * A resolved MEMBER actor — the least-privileged role that still resolves — so
- * the panel mounts on a capability answer rather than on a read that failed.
- */
 export function memberSettingsViewModel() {
   return projectSettingsViewModel({
     resolution: {

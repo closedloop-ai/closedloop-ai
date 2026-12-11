@@ -1,16 +1,3 @@
-// FEA SQLite migration — engine-agnostic GOLDEN characterization test.
-//
-// Pins the dialect-sensitive analytics outputs (the riskiest part of the
-// SQLite → SQLite/libSQL port: percentile_cont autonomy, timezone heatmap
-// bucketing, model-usage-over-time, token aggregation) against a fixed,
-// deterministic seed. The golden values are captured on SQLite; after the
-// engine swap, SQLite MUST reproduce the identical numbers or a test fails and
-// points straight at the offending query.
-//
-// Uses ONLY openSqliteAgentDatabase (no direct engine import) so the same file
-// runs unchanged against both engines. Run with DUMP_GOLDEN=1 to print the
-// current outputs when (re)capturing the golden.
-
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
@@ -30,10 +17,6 @@ import { projectTokenAnalyticsByModelRows } from "./fixtures/analytics-golden.js
 import { reconcileAuthorityDeliveryFreeze } from "./golden/golden-layer4-authority-support.js";
 import { makeSession as baseSession } from "./normalized-session-test-utils.js";
 
-// Force a fixed timezone so the timezone-sensitive analytics (the heatmap's
-// per-hour bucketing) are deterministic across machines/CI and identical between
-// the SQLite session-timezone path and the SQLite strftime('localtime') port.
-// Runs at module evaluation, before any test opens a DB or reads a Date.
 process.env.TZ = "UTC";
 
 const NOW = "2026-06-20T12:00:00.000Z";
@@ -66,8 +49,6 @@ function makeSession(overrides: SessionOverrides): NormalizedSession {
   });
 }
 
-// Deterministic seed exercising heatmap (varied days/hours), autonomy/classification
-// (varied user-turn counts → human vs agent), model-over-time, tokens, and delivery.
 const SEED: Array<{ session: NormalizedSession; harness: Harness }> = [
   {
     harness: Harness.Claude,
@@ -76,7 +57,7 @@ const SEED: Array<{ session: NormalizedSession; harness: Harness }> = [
       model: "claude-sonnet-4-5",
       startedAt: "2026-06-16T09:00:00.000Z",
       endedAt: "2026-06-16T09:30:00.000Z",
-      userMessages: 4, // steered → human interactive
+      userMessages: 4,
       assistantMessages: 5,
       tokensByModel: {
         "claude-sonnet-4-5": {
@@ -92,13 +73,6 @@ const SEED: Array<{ session: NormalizedSession; harness: Harness }> = [
         "2026-06-16T09:20:00.000Z",
         "2026-06-16T09:25:00.000Z",
       ],
-      // FEA-2641 Fix 4: the heatmap/autonomy are turn-based over metadata
-      // $.messages — 4 human + 5 assistant turns matching the declared counts,
-      // all inside the 09:00 UTC hour, pinning one mixed Human+Agent cell.
-      // FEA-3597: the AGENT half of that pair now derives from `$.tokenSeries`
-      // (parent-attributed round-trips), so each fixture seeds a round-trip at
-      // the same instant as its assistant message. Human turns still come from
-      // `$.messages` and are untouched.
       tokenSeries: parentRoundTripsAt(
         "claude-sonnet-4-5",
         { input: 1200, output: 800, cacheRead: 300, cacheWrite: 100 },
@@ -152,15 +126,13 @@ const SEED: Array<{ session: NormalizedSession; harness: Harness }> = [
       model: "gpt-5",
       startedAt: "2026-06-17T14:00:00.000Z",
       endedAt: "2026-06-17T14:08:00.000Z",
-      userMessages: 1, // single prompt → agent
+      userMessages: 1,
       assistantMessages: 3,
       tokensByModel: {
         "gpt-5": { input: 500, output: 300, cacheRead: 0, cacheWrite: 0 },
       },
       messageTimestamps: ["2026-06-17T14:00:30.000Z"],
-      // 1 human + 3 assistant turns (headless kickoff) in the 14:00 UTC hour.
       messages: [
-        // FEA-3597: paired tokenSeries below.
         { role: "human", timestamp: "2026-06-17T14:00:30.000Z", text: "go" },
         {
           role: "assistant",
@@ -202,7 +174,7 @@ const SEED: Array<{ session: NormalizedSession; harness: Harness }> = [
       model: "claude-sonnet-4-5",
       startedAt: "2026-06-18T22:00:00.000Z",
       endedAt: "2026-06-18T22:45:00.000Z",
-      userMessages: 6, // steered → human interactive
+      userMessages: 6,
       assistantMessages: 7,
       tokensByModel: {
         "claude-sonnet-4-5": {
@@ -217,7 +189,6 @@ const SEED: Array<{ session: NormalizedSession; harness: Harness }> = [
         "2026-06-18T22:15:00.000Z",
         "2026-06-18T22:25:00.000Z",
       ],
-      // 6 human + 7 assistant turns in the 22:00 UTC hour.
       messages: [
         { role: "human", timestamp: "2026-06-18T22:05:00.000Z", text: "q1" },
         {
@@ -296,9 +267,6 @@ async function captureAnalytics() {
         );
       }
     }
-    // Pin the insights clock to NOW so the date-windowed trend series are
-    // deterministic (otherwise the 90-day window + trend dates drift with
-    // wall-clock time and the golden fails on any day after capture).
     const insightsNow = new Date(NOW);
     const [delivery, utilization, agents, tokenAnalytics] = await Promise.all([
       db.dashboard.getInsights(
@@ -324,9 +292,6 @@ test("SQLite-conversion golden: dialect-sensitive analytics are stable", async (
     process.stderr.write(`GOLDEN_DUMP=${JSON.stringify(out)}\n`);
   }
 
-  // Full golden snapshot captured on SQLite (TZ=UTC). After the engine swap,
-  // SQLite/libSQL must reproduce these exactly — any deepEqual failure is either
-  // a real dialect-port bug (fix the SQL) or an intended difference (recapture).
   const goldenPath = fileURLToPath(
     new URL("./fixtures/sqlite-golden.json", import.meta.url)
   );
@@ -347,21 +312,6 @@ test("SQLite-conversion golden: dialect-sensitive analytics are stable", async (
   );
 });
 
-/**
- * Build PARENT-attributed token round-trips that sum EXACTLY to `totals`
- * (FEA-3597).
- *
- * Agent turn buckets derive from `$.tokenSeries` entries with no `subagentId`,
- * so these dialect-sensitivity fixtures must pair a round-trip with each
- * assistant message they expect to see bucketed.
- *
- * The exact-sum requirement is not cosmetic: model-usage-over-time and the
- * token aggregates prefer `tokenSeries` over `tokensByModel` when a series is
- * present, so a series that does not reconcile with the fixture's declared
- * totals silently rewrites the token half of this golden. Splitting the
- * declared totals across the round-trips — remainder on the first — keeps every
- * token assertion byte-identical and confines the change to bucket/autonomy.
- */
 function parentRoundTripsAt(
   model: string,
   totals: {

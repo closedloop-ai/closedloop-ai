@@ -1,24 +1,3 @@
-/**
- * ISS-6463 — coverage for `20260818120000_iss6463_session_detail_last_activity_at_not_null`.
- *
- * Two halves, because the migration has two statements and only one of them is
- * self-evident.
- *
- * The DDL half is a text assertion against the specific `ALTER` statement. The
- * BEHAVIOUR half is the one that matters: the backfill `UPDATE` is expected to
- * touch zero rows in every environment we know about (the production NULL count
- * was confirmed 0 before this shipped), so nothing else in the tree ever
- * executes it. It exists precisely for the environment we were wrong about, and
- * an unexercised statement is exactly the one that fails when it finally runs.
- *
- * To exercise it we must first put the column back the way the migration found
- * it. `DROP NOT NULL`, seed a NULL row, then run the committed SQL verbatim —
- * all inside a transaction that always rolls back, so the shared local database
- * is unchanged. Postgres DDL is transactional, so the dropped constraint is
- * restored by the rollback even when an assertion fails.
- *
- * Skips when DATABASE_URL is unset (local runs without `docker compose up -d`).
- */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Client as PgClient } from "pg";
@@ -56,12 +35,6 @@ const TARGET_ID = "019f6463-0000-7000-8000-000000000003";
 const NULL_SESSION_ID = "019f6463-0000-7000-8000-000000000004";
 const SET_SESSION_ID = "019f6463-0000-7000-8000-000000000005";
 
-/**
- * `session_detail.last_activity_at` is `TIMESTAMP(3)` WITHOUT time zone, so the
- * driver would reinterpret a returned `Date` in the runner's local zone. Every
- * assertion below reads the column back through `to_char` and compares these
- * naive literals, which is timezone-independent and therefore stable in CI.
- */
 const NAIVE_FORMAT = 'YYYY-MM-DD"T"HH24:MI:SS.MS';
 
 const SET_DEFAULT_RE = /SET DEFAULT/i;
@@ -70,9 +43,8 @@ const BACKFILL_GREATEST_RE =
   /SET "last_activity_at" = GREATEST\("session_started_at", "last_activity_at"\)/;
 const NOT_NULL_VIOLATION_RE = /null value in column "last_activity_at"/i;
 
-/** The start instant of the row seeded with a NULL activity timestamp. */
 const STARTED_AT = "2026-08-01T12:00:00.000";
-/** A LATER activity instant, to prove the backfill cannot lower a set value. */
+
 const ACTIVITY_AT = "2026-08-02T12:00:00.000";
 
 describe(`${MIGRATION_NAME} migration contract`, () => {
@@ -84,15 +56,13 @@ describe(`${MIGRATION_NAME} migration contract`, () => {
     expect(alter).toEqual([
       'ALTER TABLE "session_detail" ALTER COLUMN "last_activity_at" SET NOT NULL;',
     ]);
-    // No DEFAULT is deliberate: the writer names the value explicitly, and a
-    // default would silently paper over a caller that forgot to.
+
     expect(MIGRATION_SQL).not.toMatch(SET_DEFAULT_RE);
   });
 
   it("guards the backfill on the NULL case so a re-run is a no-op", () => {
     expect(MIGRATION_SQL).toMatch(NULL_GUARD_RE);
-    // GREATEST over the start time, so the floored value is the same instant
-    // `persistSessionChildren`'s own GREATEST would have produced.
+
     expect(MIGRATION_SQL).toMatch(BACKFILL_GREATEST_RE);
   });
 });
@@ -113,12 +83,16 @@ describe.skipIf(!DATABASE_URL)(
 
     beforeEach(async () => {
       await client.query("BEGIN");
-      // Put the column back in its pre-migration shape so the committed SQL has
-      // something to do. Rolled back with everything else.
+      // The lock the seed's `users` insert needs, taken before this case locks
+      // `session_detail`: iss12435-loops-data-step-migration.test.ts alters
+      // `users`, then inserts into `session_detail`, in its own transaction on
+      // the same database, so the opposite order deadlocks when the two overlap.
+      await client.query('LOCK TABLE "users" IN ROW EXCLUSIVE MODE');
+
       await client.query(
         'ALTER TABLE "session_detail" ALTER COLUMN "last_activity_at" DROP NOT NULL'
       );
-      // ISS-12585 dropped `user_id` after this migration; the fixture carries it.
+
       await client.query(
         'ALTER TABLE "session_detail" ADD COLUMN "user_id" uuid'
       );
@@ -138,8 +112,6 @@ describe.skipIf(!DATABASE_URL)(
     it("leaves an already-set activity timestamp alone, even when it is later than the start", async () => {
       await client.query(MIGRATION_SQL);
 
-      // The guard is what makes this true: without `WHERE ... IS NULL` the
-      // GREATEST would still hold, but the statement would rewrite every row.
       expect(await readActivityAt(client, SET_SESSION_ID)).toBe(ACTIVITY_AT);
     });
 

@@ -6,11 +6,6 @@ type FailedDayProbeArgs = {
   };
 };
 
-/**
- * A `penseroBackfillDay.findFirst` over ONE failed day for `organizationId`,
- * matched with Prisma's semantics: an absent key or bound constrains nothing,
- * `gte`/`lte` are inclusive.
- */
 export function failedPenseroDayFindFirst(
   organizationId: string,
   failedDay: Date

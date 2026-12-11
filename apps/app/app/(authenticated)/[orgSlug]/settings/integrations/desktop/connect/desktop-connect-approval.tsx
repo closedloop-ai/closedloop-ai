@@ -56,7 +56,6 @@ export function DesktopConnectApproval({
 
   const onCodeChange = (next: string) => {
     setCode(next.toUpperCase());
-    // A new code invalidates any terminal outcome from the previous one.
     setActionOutcome(null);
   };
 
@@ -65,9 +64,6 @@ export function DesktopConnectApproval({
       return;
     }
     setSubmitting(action);
-    // This mutation opts out of the shared global error toast
-    // (`meta.suppressDefaultErrorToast` in `useDesktopDeviceSessionAction`), so
-    // the handlers below own all approve/deny feedback.
     updateSession.mutate(
       { userCode: normalizedCode, action },
       {
@@ -77,8 +73,6 @@ export function DesktopConnectApproval({
             mutationError instanceof ApiError &&
             actionErrorRendersState(mutationError.status)
           ) {
-            // 403/404 map to a dedicated failure state (forbidden / expired /
-            // already used) rendered below.
             setActionOutcome({
               kind: "error",
               status: mutationError.status,
@@ -86,9 +80,6 @@ export function DesktopConnectApproval({
             });
             return;
           }
-          // Transient/unexpected errors (e.g. 401, 5xx, network) leave the
-          // request approvable; the shared default-error toast is suppressed
-          // for this mutation, so surface explicit feedback here.
           toast.error("Couldn't update the Desktop connection request.", {
             description: "Please try again.",
           });
@@ -103,10 +94,6 @@ export function DesktopConnectApproval({
     );
   };
 
-  // Hide the code entry only once the user has settled this request via an
-  // approve/deny action — NOT merely because the queried session is already
-  // denied/approved/expired, so a user who arrives with a stale or wrong code
-  // can still enter a different one.
   const settledByAction =
     actionOutcome?.kind === "approved" || actionOutcome?.kind === "denied";
 
@@ -118,8 +105,6 @@ export function DesktopConnectApproval({
         <Input
           aria-label="Verification code"
           autoCapitalize="characters"
-          // Lock the code while a decision is in flight so a resolving
-          // approve/deny can't apply its outcome to a different code.
           disabled={submitting !== null}
           onChange={(event) => onCodeChange(event.target.value)}
           placeholder="Code"
@@ -221,14 +206,6 @@ function DesktopConnectPending({
 }
 
 function DesktopConnectCompletion(): ReactNode {
-  // ISS-10412: this used to point at `closedloop-desktop://onboarding/complete`
-  // with the code and status on the query string — a scheme no desktop build
-  // has ever registered, so the button did nothing. The scheme the app actually
-  // claims is `closedloop://` (ISS-6109), and it refuses any URL carrying a
-  // host, path, or query, so the link is bare: it asks the OS to activate the
-  // app and nothing more. Nothing is lost by dropping the payload — the desktop
-  // completes the exchange out-of-band from its own device secret and keeps
-  // polling regardless.
   return (
     <div className="flex flex-col items-start gap-3 rounded-lg border p-4 text-sm">
       <p className="text-muted-foreground">

@@ -1,9 +1,3 @@
-/**
- * ISS-11212: a review-comment webhook carries none of its thread's review-thread
- * id or resolution and, for a reply, not the root's review id, URL or position.
- * Those seed a new thread and never rewrite the values the reconcile stores,
- * against a real Postgres.
- */
 import { GitHubLegacyCommentState, ThreadStatus, withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
 import { describe, expect, it } from "vitest";
@@ -73,7 +67,6 @@ describeIfDb("applyExternal — a reply's thread fields", () => {
     });
   }
 
-  /** A reply as the review-comment webhook delivers it: no root in sight. */
   function replyDelivery(
     githubCommentId: number,
     over: Partial<GitHubExternalComment> = {}
@@ -144,7 +137,6 @@ describeIfDb("applyExternal — a reply's thread fields", () => {
 });
 
 describeIfDb("applyExternal — a root comment webhook's thread fields", () => {
-  /** The thread as the reconcile stores it from the review-thread read. */
   async function storeReconciledResolvedThread(scope: GitHubCommentScope) {
     await outcome(scope, {
       ...reviewThreadEvent(1),
@@ -155,7 +147,6 @@ describeIfDb("applyExternal — a root comment webhook's thread fields", () => {
     });
   }
 
-  /** A root comment as the review-comment webhook delivers it. */
   function rootDelivery(over: Partial<GitHubExternalComment> = {}) {
     return {
       ...reviewThreadEvent(1, { comments: [externalComment(1, over)] }),

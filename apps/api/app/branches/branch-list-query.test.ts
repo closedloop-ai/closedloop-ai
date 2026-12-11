@@ -1,4 +1,5 @@
 import {
+  BRANCH_CONTRIBUTOR_USER_ID_PARAM,
   BRANCH_SESSION_PRESENCE_PARAM,
   BranchSessionPresence,
   BranchStatus,
@@ -12,10 +13,17 @@ import {
   BranchListPullRequestPresence,
   BranchListSortDirection,
   BranchListSortKey,
+  RETIRED_BRANCH_LIST_COLLABORATORS_FILTER,
 } from "@repo/api/src/types/branch-list-contract";
 import { CLOUD_BRANCH_LIST_QUERY_CAPABILITY } from "@repo/api/src/types/branch-list-query-capabilities";
 import { BRANCH_LIST_QUERY_VOCABULARY } from "@repo/api/src/types/branch-list-query-registry";
 import { Priority } from "@repo/api/src/types/common";
+import {
+  LIST_QUERY_EXPRESSION_PARAM,
+  LIST_QUERY_EXPRESSION_VERSION,
+  ListFilterOperator,
+  serializeListQueryExpression,
+} from "@repo/api/src/types/list-query-expression";
 import { BranchListField } from "@repo/api/src/types/list-query-fields";
 import { PRIORITY_UNSET_VALUE } from "@repo/api/src/types/search-query";
 import { describe, expect, it } from "vitest";
@@ -43,12 +51,10 @@ describe("branchListQuerySchema priority (ISS-10332)", () => {
       sortKey: BranchListSortKey.Priority,
       priorities: [Priority.High, PRIORITY_UNSET_VALUE],
     });
-    // One repeated-key value arrives as a scalar.
     expect(
       branchListQuerySchema.parse({ ...serverPage, priorities: Priority.Low })
         .priorities
     ).toEqual([Priority.Low]);
-    // Absent stays absent: no key is serialized into the page query.
     expect(
       toBranchServerPageQuery(branchListQuerySchema.parse(serverPage))
     ).not.toHaveProperty("priorities");
@@ -73,7 +79,6 @@ describe("branchListQuerySchema server-page vocabulary", () => {
       offset: 40,
       names: ["feature/x"],
       owners: ["closedloop:user-1"],
-      collaborators: ["github:2"],
       statuses: [BranchStatus.Review, BranchStatus.Blocked],
       pullRequests: [BranchListPullRequestPresence.Linked],
       lastActiveRanges: [BranchListLastActiveRange.WithinLastHour],
@@ -140,20 +145,6 @@ describe("branchListQuerySchema server-page vocabulary", () => {
     ).toBe(false);
   });
 
-  /**
-   * The cloud list keys `branchListCohortKey(snapshotQuery)` — the value THIS
-   * schema parsed to — and the browser rebuilds the key from the wire query it
-   * sent (`buildBranchServerPageFilters`). If a coercion here rewrites a value
-   * the key can see, the two name different requests, `resolveBranchCohortNotice`
-   * rejects the cohort, and the notice silently reverts to the page-scoped
-   * undercount.
-   *
-   * The consumer builder lives in `@repo/app`, which `apps/api` does not (and
-   * must not) depend on, so this pins the PRODUCER half only: the wire shape
-   * below is what that builder emits at full facet coverage, held byte-stable
-   * by the `toEqual` in its own suite. A change here that adds a facet default
-   * or rewrites a facet value reds this; a change to the BUILDER does not.
-   */
   it("parses a full server-page query without rewriting its cohort key", () => {
     const wireQuery = {
       pageMode: BranchListPageMode.Server,
@@ -163,7 +154,6 @@ describe("branchListQuerySchema server-page vocabulary", () => {
       endDate: "2026-08-18T23:59:59.999Z",
       names: ["feature/x", "feature/y"],
       owners: ["closedloop:user-1"],
-      collaborators: ["closedloop:user-2", "closedloop:user-3"],
       statuses: [BranchStatus.Open, BranchStatus.Merged],
       pullRequests: [BranchListPullRequestPresence.Linked],
       lastActiveRanges: [BranchListLastActiveRange.WithinLastHour],
@@ -179,9 +169,6 @@ describe("branchListQuerySchema server-page vocabulary", () => {
       branchListCohortKey(wireQuery)
     );
 
-    // The builder OMITS an empty facet rather than sending `[]`, so a facet
-    // that gained a `.default([])` here would key a filter the browser never
-    // sent. Only a query with no optional facets can catch that.
     const minimalWireQuery = {
       pageMode: BranchListPageMode.Server,
       limit: BRANCH_LIST_SERVER_PAGE_SIZE,
@@ -212,11 +199,112 @@ describe("branchListQuerySchema server-page vocabulary", () => {
   });
 });
 
-// PRD-721: the `listQuery` mixing rule and the client builder read the
-// registry's classification of every list param, so a param this schema
-// admits that the registry does not classify would travel beside an
-// expression unjudged.
+describe("branchListQuerySchema retired parameters", () => {
+  const serverPage = {
+    pageMode: BranchListPageMode.Server,
+    limit: BRANCH_LIST_SERVER_PAGE_SIZE,
+    offset: 0,
+    owners: ["closedloop:user-1"],
+  };
+  const collaborators = RETIRED_BRANCH_LIST_COLLABORATORS_FILTER;
+
+  it("drops collaborators= and parses to the same query as without it", () => {
+    const parsed = branchListQuerySchema.parse({
+      ...serverPage,
+      [collaborators]: ["github:2", "github:3"],
+    });
+    expect(parsed).not.toHaveProperty(collaborators);
+    expect(parsed).toEqual(branchListQuerySchema.parse(serverPage));
+  });
+
+  it("drops collaborators= on the legacy arm and keeps contributorUserId", () => {
+    const contributor = "019c2a66-37e4-7221-9c3b-e159549f4c93";
+    const legacy = { [BRANCH_CONTRIBUTOR_USER_ID_PARAM]: contributor };
+    const parsed = branchListQuerySchema.parse({
+      ...legacy,
+      [collaborators]: "github:2",
+    });
+    expect(parsed).toEqual(branchListQuerySchema.parse(legacy));
+    expect(parsed[BRANCH_CONTRIBUTOR_USER_ID_PARAM]).toBe(contributor);
+  });
+
+  it("drops a listQuery clause on collaborators and keeps the other clauses", () => {
+    const expression = (fields: string[]) =>
+      serializeListQueryExpression({
+        version: LIST_QUERY_EXPRESSION_VERSION,
+        filters: fields.map((field) => ({
+          field,
+          operator: ListFilterOperator.IsAnyOf,
+          values: ["x"],
+        })),
+      });
+    const page = {
+      pageMode: BranchListPageMode.Server,
+      limit: BRANCH_LIST_SERVER_PAGE_SIZE,
+      offset: 0,
+    };
+    const parsed = branchListQuerySchema.parse({
+      ...page,
+      [LIST_QUERY_EXPRESSION_PARAM]: expression([
+        collaborators,
+        BranchListField.Name,
+      ]),
+    });
+    expect(parsed).not.toHaveProperty(collaborators);
+    expect(parsed).toEqual(
+      branchListQuerySchema.parse({
+        ...page,
+        [LIST_QUERY_EXPRESSION_PARAM]: expression([BranchListField.Name]),
+      })
+    );
+    expect(parsed.names).toEqual(["x"]);
+  });
+});
+
 describe("Branches listQuery vocabulary", () => {
+  it("accepts only aligned server cursor requests beside listQuery without changing the cohort", () => {
+    const cursor = `v1:${"a".repeat(64)}:50:1795456800000`;
+    const query = {
+      pageMode: BranchListPageMode.Server,
+      limit: 50,
+      offset: 0,
+      offsetCursor: cursor,
+      [LIST_QUERY_EXPRESSION_PARAM]: serializeListQueryExpression({
+        version: LIST_QUERY_EXPRESSION_VERSION,
+        filters: [
+          {
+            field: BranchListField.Name,
+            operator: ListFilterOperator.IsAnyOf,
+            values: ["feature/example"],
+          },
+        ],
+      }),
+    };
+    const parsed = branchListQuerySchema.parse(query);
+    expect(parsed.offsetCursor).toBe(cursor);
+    expect(parsed.names).toEqual(["feature/example"]);
+    expect(branchListCohortKey(parsed)).toBe(
+      branchListCohortKey(
+        branchListQuerySchema.parse({
+          pageMode: query.pageMode,
+          limit: query.limit,
+          offset: query.offset,
+          [LIST_QUERY_EXPRESSION_PARAM]: query[LIST_QUERY_EXPRESSION_PARAM],
+        })
+      )
+    );
+    expect(
+      branchListQuerySchema.safeParse({ ...query, offset: 50 }).success
+    ).toBe(false);
+    expect(
+      branchListQuerySchema.safeParse({ offsetCursor: cursor }).success
+    ).toBe(false);
+    expect(
+      branchListQuerySchema.safeParse({ ...query, offsetCursor: "invalid" })
+        .success
+    ).toBe(false);
+  });
+
   it("classifies every param the list schema admits", () => {
     const unclassified = BRANCH_LIST_QUERY_PARAM_KEYS.filter(
       (name) =>

@@ -54,16 +54,6 @@ function agents(count: number): SyncedAgentSessionAgent[] {
   );
 }
 
-/**
- * The LIVE session-detail transcript switcher (ISS-4677). It has a real matrix
- * of visual states — collapsed vs expanded, the pinned active file, the
- * reconciliation caption in both directions, and the muted/warning/unreachable
- * chip treatments — and every one of them is painful to reach by driving the
- * real session detail and cheap to hold still on a canvas.
- *
- * ISS-5366 retired the `sessions-subagent-transcript-disclosure` gate, so the
- * disclosure is the switcher's only rendering and no story seeds a flag.
- */
 const meta = {
   title: "Composites v1.0/Agents/Detail/Transcript File Switcher",
   component: TranscriptFileSwitcher,
@@ -79,12 +69,6 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/**
- * The case that motivated the fold: nine sidechains, collapsed by default, with
- * `Main` inline so the reader can always get back. The header count is a count
- * of FILES and reconciles with the Subagents metric, so it may state a bare
- * `(9)` here — the two agree.
- */
 export const Collapsed: Story = {
   args: {
     files: [file("main"), ...sidechains(9)],
@@ -92,11 +76,6 @@ export const Collapsed: Story = {
   },
 };
 
-/**
- * With the session's agent rows in hand, each chip carries its subagent TYPE
- * instead of an opaque id, and the drawer sorts on that rendered text. Nine
- * numbered pills gave the reader nothing to choose between.
- */
 export const NamedSidechains: Story = {
   args: {
     agents: agents(9),
@@ -105,11 +84,6 @@ export const NamedSidechains: Story = {
   },
 };
 
-/**
- * Twelve subagents ran; only nine left a readable transcript. A bare `(9)` beside the
- * word "subagent" would contradict the Subagents MetricCard, so the header
- * states both numbers once and drops the parenthetical.
- */
 export const CountShortfall: Story = {
   args: {
     files: [file("main"), ...sidechains(9)],
@@ -117,11 +91,6 @@ export const CountShortfall: Story = {
   },
 };
 
-/**
- * The same contradiction from the other side. The file lane and the agent-row
- * lane drift independently, so the files can OUTNUMBER the reported subagents —
- * and the bare count is dropped here too.
- */
 export const CountSurplus: Story = {
   args: {
     files: [file("main"), ...sidechains(9)],
@@ -129,12 +98,6 @@ export const CountSurplus: Story = {
   },
 };
 
-/**
- * Every unreadable state at once. The still-uploading chip stays calm and
- * openable — its bytes are on the way — while the three that are never coming
- * are warning-toned, marked in visible text, and not links at all. The caption
- * is toned as a caveat rather than rendered in the calmest color we own.
- */
 export const UnreadableSidechains: Story = {
   args: {
     files: [
@@ -149,11 +112,6 @@ export const UnreadableSidechains: Story = {
   },
 };
 
-/**
- * Arriving at `?file=subagent:agent-4` with the disclosure shut. Collapsing may
- * hide options; it may never hide where you are, so the active file is pinned
- * inline beside `Main`.
- */
 export const DeepLinkedSidechain: Story = {
   args: {
     activeFileKey: "subagent:agent-4",
@@ -162,11 +120,6 @@ export const DeepLinkedSidechain: Story = {
   },
 };
 
-/**
- * One extra chip is not a wall, so the disclosure never mounts — but the
- * reconciliation still renders, because a metric of 5 against one readable
- * sidechain is exactly as misleading below the fold threshold as above it.
- */
 export const SingleSidechainWithShortfall: Story = {
   args: {
     files: [file("main"), ...sidechains(1)],
@@ -174,11 +127,6 @@ export const SingleSidechainWithShortfall: Story = {
   },
 };
 
-/**
- * The producer never reported per-file availability (an older desktop build, or
- * a detail still loading). We know nothing, so we claim nothing — no chips, no
- * confident `0`.
- */
 export const AvailabilityUnknown: Story = {
   args: {
     files: undefined,

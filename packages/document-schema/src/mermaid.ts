@@ -10,10 +10,6 @@ declare module "@tiptap/core" {
   }
 }
 
-/**
- * The `mermaid` block node without a node view. The editor adds its React view
- * with `MermaidNode.extend({ addNodeView })`.
- */
 export const MermaidNode = Node.create({
   name: "mermaid",
 

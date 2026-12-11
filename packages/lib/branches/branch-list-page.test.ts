@@ -132,14 +132,8 @@ describe("Branch server page contract", () => {
   });
 });
 
-/**
- * ISS-9666 — the server page ordered branches by `BRANCH_STATUS_LABELS[status]`
- * with `localeCompare`, so a rename or translation of a label silently reordered
- * every server page. The label map is presentation and still names the FACET
- * OPTIONS; it no longer decides row order.
- */
 describe("Branch server page status ordering", () => {
-  it("orders by the canonical rank, not the label alphabet", () => {
+  it("orders by the visible label A to Z (ISS-13971)", () => {
     const rows = [
       row({ id: "closed", status: BranchStatus.Closed }),
       row({ id: "open", status: BranchStatus.Open }),
@@ -158,32 +152,14 @@ describe("Branch server page status ordering", () => {
       NOW
     );
 
-    // Spelled out as literals, not read back off BRANCH_STATUS_SORT_ORDER. The
-    // label alphabet would have produced blocked ("Changes requested"), closed,
-    // draft, review ("In review"), merged, open.
-    expect(result.items.map((item) => item.id)).toEqual([
-      "open",
-      "review",
-      "merged",
-      "draft",
-      "blocked",
-      "closed",
-    ]);
+    expect(result.items.map((item) => item.id)).toEqual(LABEL_ASCENDING);
   });
 
-  it("sorts in the same order the Status facet menu already lists", () => {
+  it("lists the Status facet menu in its own order, not the sort's", () => {
     const rows = [row({ id: "only", status: BranchStatus.Open })];
 
     const result = buildBranchServerPage(rows, query(), NOW);
 
-    // The claim ISS-9666 rests on: the sort rank is not a new ranking invented
-    // for this change, it is the order readers already see in the Status filter.
-    //
-    // ISS-9437 changed this expectation from `[...BRANCH_STATUS_SORT_ORDER]` to
-    // a LITERAL, and the reason is the point of the change: reading the derived
-    // constant back made this assertion true by construction, so it stayed green
-    // for whatever order the constant happened to hold. A literal is the only
-    // form that fails when the default order moves.
     expect(result.facets.statuses.options.map(({ id }) => id)).toEqual([
       "open",
       "review",
@@ -200,7 +176,6 @@ describe("Branch server page priority (ISS-10332)", () => {
     row({ id: "low", priority: Priority.Low }),
     row({ id: "unset", priority: null }),
     row({ id: "urgent", priority: Priority.Urgent }),
-    // An older or local producer: the key is OMITTED, not null.
     row({ id: "unknown-producer" }),
     row({ id: "high", priority: Priority.High }),
     row({ id: "medium", priority: Priority.Medium }),
@@ -211,7 +186,6 @@ describe("Branch server page priority (ISS-10332)", () => {
     );
 
   it("orders by the wire ordinal, not the enum spelling, with no-priority rows last in BOTH directions", () => {
-    // String order would be HIGH, LOW, MEDIUM, URGENT.
     expect(
       idsFor({
         sortKey: BranchListSortKey.Priority,
@@ -230,8 +204,6 @@ describe("Branch server page priority (ISS-10332)", () => {
     expect(
       idsFor({ priorities: [Priority.High, Priority.Low] }).sort()
     ).toEqual(["high", "low"]);
-    // The omitted row is "unknown to this producer", not "unset": it joins no
-    // arm of an active selection.
     expect(idsFor({ priorities: [PRIORITY_UNSET_VALUE] })).toEqual(["unset"]);
     expect(
       idsFor({ priorities: [Priority.Urgent, PRIORITY_UNSET_VALUE] }).sort()
@@ -245,9 +217,6 @@ describe("Branch server page priority (ISS-10332)", () => {
       query({ priorities: [Priority.Urgent] }),
       NOW
     );
-    // Every row shares one status, and only the URGENT row survives the
-    // priority filter — so the Status facet, which keeps every OTHER filter,
-    // counts exactly one.
     expect(
       page.facets.statuses.options.find(
         (option) => option.id === BranchStatus.Open
@@ -269,15 +238,6 @@ describe("Branch server page priority (ISS-10332)", () => {
   });
 });
 
-/**
- * ISS-9437 — the resolved status ordering decides the Status sort AND the Status
- * facet, and the DEFAULT shape must reproduce today's page exactly.
- *
- * The unranked-status cases are not hypothetical: `BranchRow.status` is typed
- * `BranchStatus`, but rows arrive over a wire from a producer that may be a
- * build ahead of this one, so a value this vocabulary does not name is reachable
- * at runtime and the cast below is how the test reaches it.
- */
 describe("Branch server page status ordering shapes", () => {
   const UNRANKED = "not-a-branch-status" as BranchStatus;
 
@@ -291,50 +251,51 @@ describe("Branch server page status ordering shapes", () => {
     row({ id: "unranked", status: UNRANKED }),
   ];
 
-  it("leaves the default page byte-identical, quirk included", () => {
-    const asc = buildBranchServerPage(
+  it.each([
+    ["default", DEFAULT_BRANCH_STATUS_ORDERING],
+    ["root-first", ROOT_FIRST_BRANCH_STATUS_ORDERING],
+  ])(
+    "sorts the %s page by visible label, unranked last in BOTH directions",
+    (_name, ordering) => {
+      const asc = buildBranchServerPage(
+        statusRows(),
+        query({
+          sortKey: BranchListSortKey.Status,
+          sortDir: BranchListSortDirection.Asc,
+        }),
+        NOW,
+        ordering
+      );
+      const desc = buildBranchServerPage(
+        statusRows(),
+        query({
+          sortKey: BranchListSortKey.Status,
+          sortDir: BranchListSortDirection.Desc,
+        }),
+        NOW,
+        ordering
+      );
+
+      expect(asc.items.map((item) => item.id)).toEqual([
+        ...LABEL_ASCENDING,
+        "unranked",
+      ]);
+      expect(desc.items.map((item) => item.id)).toEqual([
+        ...[...LABEL_ASCENDING].reverse(),
+        "unranked",
+      ]);
+    }
+  );
+
+  it("keeps the default Status facet menu order", () => {
+    const result = buildBranchServerPage(
       statusRows(),
-      query({
-        sortKey: BranchListSortKey.Status,
-        sortDir: BranchListSortDirection.Asc,
-      }),
-      NOW,
-      DEFAULT_BRANCH_STATUS_ORDERING
-    );
-    const desc = buildBranchServerPage(
-      statusRows(),
-      query({
-        sortKey: BranchListSortKey.Status,
-        sortDir: BranchListSortDirection.Desc,
-      }),
+      query(),
       NOW,
       DEFAULT_BRANCH_STATUS_ORDERING
     );
 
-    expect(asc.items.map((item) => item.id)).toEqual([
-      "open",
-      "review",
-      "merged",
-      "draft",
-      "blocked",
-      "closed",
-      "unranked",
-    ]);
-    // The PRE-EXISTING quirk, pinned deliberately: the default rank parks an
-    // unranked status at `BRANCH_STATUS_SORT_ORDER.length`, which is a REAL
-    // number, so descending negates it to the TOP. ISS-9437 corrects that only
-    // under the root-first shape; the flag-off path must not move a single row,
-    // and a test that let this drift would hide exactly that.
-    expect(desc.items.map((item) => item.id)).toEqual([
-      "unranked",
-      "closed",
-      "blocked",
-      "draft",
-      "merged",
-      "review",
-      "open",
-    ]);
-    expect(asc.facets.statuses.options.map(({ id }) => id)).toEqual([
+    expect(result.facets.statuses.options.map(({ id }) => id)).toEqual([
       "open",
       "review",
       "merged",
@@ -344,52 +305,7 @@ describe("Branch server page status ordering shapes", () => {
     ]);
   });
 
-  it("orders root-first and parks an unranked status last in BOTH directions", () => {
-    const asc = buildBranchServerPage(
-      statusRows(),
-      query({
-        sortKey: BranchListSortKey.Status,
-        sortDir: BranchListSortDirection.Asc,
-      }),
-      NOW,
-      ROOT_FIRST_BRANCH_STATUS_ORDERING
-    );
-    const desc = buildBranchServerPage(
-      statusRows(),
-      query({
-        sortKey: BranchListSortKey.Status,
-        sortDir: BranchListSortDirection.Desc,
-      }),
-      NOW,
-      ROOT_FIRST_BRANCH_STATUS_ORDERING
-    );
-
-    // `draft` moves to the front: a draft PR is in progress, and every other
-    // artifact surface bands in-progress work before anything in review.
-    expect(asc.items.map((item) => item.id)).toEqual([
-      "draft",
-      "open",
-      "review",
-      "blocked",
-      "merged",
-      "closed",
-      "unranked",
-    ]);
-    // Reversed, EXCEPT the unranked row, which stays last. `rank` reports null
-    // for it, and null resolves through `compareMissing` before the direction
-    // sign is applied.
-    expect(desc.items.map((item) => item.id)).toEqual([
-      "closed",
-      "merged",
-      "blocked",
-      "review",
-      "open",
-      "draft",
-      "unranked",
-    ]);
-  });
-
-  it("moves the Status facet menu with the sort, not independently", () => {
+  it("moves the Status facet menu with the ordering", () => {
     const result = buildBranchServerPage(
       statusRows(),
       query(),
@@ -397,9 +313,6 @@ describe("Branch server page status ordering shapes", () => {
       ROOT_FIRST_BRANCH_STATUS_ORDERING
     );
 
-    // The facet used to be built inline from `Object.values(BranchStatus)` while
-    // the sort called `branchStatusRank` — two derivations agreeing by
-    // coincidence. Reordering the sort alone would leave this list unchanged.
     expect(result.facets.statuses.options.map(({ id }) => id)).toEqual([
       "draft",
       "open",
@@ -408,8 +321,6 @@ describe("Branch server page status ordering shapes", () => {
       "merged",
       "closed",
     ]);
-    // Only the ORDER moves. The option SET and its LABELS are unchanged, which
-    // ISS-9437 puts explicitly out of scope.
     expect(result.facets.statuses.options.map(({ label }) => label)).toEqual([
       "Draft",
       "Open",
@@ -462,10 +373,6 @@ describe("Branch server page status ordering shapes", () => {
         );
       }
 
-      // Concatenating every page reproduces the ordered cohort exactly — same
-      // rows, same order, nothing dropped between page boundaries and nothing
-      // served twice. The corpus is FIXED across the reads, so a row that moved
-      // could only have moved because the paging is wrong.
       expect(paged).toEqual(whole);
       expect(new Set(paged).size).toBe(corpus.length);
     }
@@ -518,3 +425,12 @@ function facetCounts(
 ): Record<string, number> {
   return Object.fromEntries(options.map((option) => [option.id, option.count]));
 }
+
+const LABEL_ASCENDING = [
+  "closed",
+  "merged",
+  "draft",
+  "blocked",
+  "open",
+  "review",
+];

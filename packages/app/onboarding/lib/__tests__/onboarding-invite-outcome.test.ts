@@ -5,12 +5,6 @@ import {
 import { describe, expect, it } from "vitest";
 import { foldInviteOutcome } from "../onboarding-invite-outcome";
 
-/**
- * ISS-8348. The invitation route answers 200 for every non-throwing send and
- * reports each address separately, so "did it work" has four answers. The step
- * above this fold used to state the number of addresses the user TYPED, which
- * is wrong for three of them.
- */
 describe("foldInviteOutcome", () => {
   it("reports a clean batch as sent, counting the invited rows", () => {
     expect(
@@ -22,8 +16,6 @@ describe("foldInviteOutcome", () => {
   });
 
   it("does NOT call a batch sent when some addresses were already members", () => {
-    // The defect this fold exists for: 5 submitted, 2 invited, 3 already in the
-    // org, ZERO failures. A failed-only check reports "5 emails sent".
     const outcome = foldInviteOutcome({
       invited: 2,
       results: [
@@ -87,10 +79,6 @@ describe("foldInviteOutcome", () => {
   });
 
   it("refuses to settle a batch carrying a status this build does not know", () => {
-    // apps/app and apps/api deploy separately, so a newer peer can add a
-    // per-email status. Absorbing it into whichever bucket happens to be
-    // non-zero is how "No new invitations needed" gets said about a batch that
-    // invited people.
     const outcome = foldInviteOutcome({
       invited: 0,
       results: [
@@ -104,10 +92,6 @@ describe("foldInviteOutcome", () => {
   });
 
   it("refuses a response whose tally claims more invites than it has rows", () => {
-    // The summary and the rows are two accounts of the same send. Trusting the
-    // summary renders "5 invitations sent" over a single invited address —
-    // exactly the overstated count this fold exists to stop, arriving by a
-    // different door than `already_member`.
     const outcome = foldInviteOutcome({
       invited: 5,
       results: [result("a@x.com")],
@@ -118,8 +102,6 @@ describe("foldInviteOutcome", () => {
   });
 
   it("refuses a tally mismatch rather than downgrading it to partial", () => {
-    // A mismatch alongside a real failure must not settle either: `partial`
-    // would still state an invited count no address backs.
     const outcome = foldInviteOutcome({
       invited: 4,
       results: [
@@ -133,8 +115,6 @@ describe("foldInviteOutcome", () => {
   });
 
   it("accepts a tally that agrees with its rows", () => {
-    // The reconciliation must not reject the shipped route, which derives
-    // `invited` from these same rows (apps/api .../invitations/service.ts).
     expect(
       foldInviteOutcome({
         invited: 1,
@@ -163,8 +143,6 @@ describe("foldInviteOutcome", () => {
     if (outcome.status !== "failed") {
       throw new Error("expected a failure");
     }
-    // Without a message the step renders no alert and no error at all — the
-    // Send button just re-enables, which reads as "nothing happened".
     expect(outcome.message).toBeTruthy();
   });
 

@@ -5,6 +5,7 @@ import { expect, type Page, test } from "@playwright/test";
 import { BranchActivityEvidenceCompleteness } from "@repo/api/src/types/branch-activity.ts";
 import { BRANCHES_COHORT_TRANSPARENCY_FLAG_KEY } from "@repo/api/src/types/branches-cohort-transparency-flag.ts";
 import { MonitoredSessionActivityEventKind } from "@repo/api/src/types/session-monitored-activity.ts";
+import { headlineCard } from "./helpers/branches-cloud-fixture";
 import {
   DesktopDateRangeLabel,
   gotoNav,
@@ -18,19 +19,8 @@ import {
 } from "./helpers/seed-branches-db";
 
 const REPOSITORY = "acme/cohort-transparency";
-/**
- * ISS-8909: one row past a FULL page, where a page is the shared
- * `DEFAULT_TABLE_PAGE_SIZE` of 25 now that the v1 Branches host's fixed page of
- * 20 is retired. The claim is unchanged — the cohort spans two pages and the
- * last row on each carries an unavailable Last-active — but 21 rows no longer
- * spans two pages at all, so the corpus is re-based rather than the assertion
- * weakened.
- */
 const BRANCH_COUNT = 26;
-const CARD_SELECTOR = '[data-slot="card"]:visible';
 const CARD_VALUE_SELECTOR = '[data-slot="card-title"]';
-/** `MetricCard`'s dash for a card that keeps its own Unavailable caption. */
-const UNAVAILABLE_VALUE_TEXT = "—";
 
 test("real Desktop IPC retains unavailable Last-active rows without the page warning", async () => {
   test.setTimeout(300_000);
@@ -83,8 +73,8 @@ test("real Desktop IPC retains unavailable Last-active rows without the page war
         launched.page.getByText("26 Branches in Last 7 days", { exact: true })
       ).toHaveCount(0);
       await expect(
-        summaryCardValue(launched.page, "Active branches")
-      ).toHaveText(UNAVAILABLE_VALUE_TEXT);
+        headlineCard(launched.page).locator(CARD_VALUE_SELECTOR)
+      ).toHaveText(String(BRANCH_COUNT));
       await expect(
         visibleBranchName(launched.page, "feature/iss-7090-24")
       ).toBeVisible();
@@ -153,29 +143,10 @@ function canonicalActivityEvidence(occurredAt: string, index: number): string {
   });
 }
 
-function summaryCardValue(page: Page, label: string) {
-  return page
-    .locator(CARD_SELECTOR)
-    .filter({ hasText: label })
-    .locator(CARD_VALUE_SELECTOR);
-}
-
 function branchRow(page: Page, branchName: string) {
   return page.getByRole("row").filter({ hasText: branchName });
 }
 
-/**
- * The branch name as the Branches table shows it, and only there.
- *
- * Visited views stay mounted-but-hidden, and Dashboard — the canonical landing,
- * so always the first view mounted — renders a Recent Sessions grid whose
- * "Linked branches" cell prints these same names in the same
- * `span.truncate.font-mono`. Unscoped, the presence assertions are a strict-mode
- * violation against that hidden copy, and the absence assertion would be
- * satisfied by it for the wrong reason. A hidden view can never match
- * `visible=true`, so paging a branch into view is still the only thing that can
- * flip this one.
- */
 function visibleBranchName(page: Page, branchName: string) {
   return page.getByText(branchName, { exact: true }).locator("visible=true");
 }

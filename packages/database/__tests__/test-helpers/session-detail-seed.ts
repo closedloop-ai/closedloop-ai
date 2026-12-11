@@ -1,21 +1,3 @@
-/**
- * The row chain `session_detail` needs above it before it can exist:
- * organization -> user -> compute target.
- *
- * Extracted on the SECOND copy, which is this repo's rule for a nontrivial test
- * fixture (root AGENTS.md: "When the same helper logic, object shape, protocol
- * type, or nontrivial test fixture appears in multiple files, extract it into the
- * nearest shared module or shared test fixture"). The first copy was ISS-8515's
- * `iss8515-estimated-cost-default-drop.integration.test.ts`; ISS-8517's backfill
- * test needed the identical three inserts a week later. `migration-index-ddl.ts`
- * in this directory was extracted the same way, for the same reason.
- *
- * Deliberately takes a `pg.Client` rather than Prisma: these suites run raw SQL
- * against a real database inside a transaction they roll back, and the point of
- * several of them is to observe what the COLUMN does rather than what the ORM
- * says it does.
- */
-
 import { randomUUID } from "node:crypto";
 import type { Client } from "pg";
 
@@ -24,11 +6,6 @@ export type SessionDetailSeed = {
   computeTargetId: string;
 };
 
-/**
- * Insert the organization / user / compute-target chain and return the ids a
- * `session_detail` row needs. `label` distinguishes rows in a shared database
- * when a suite is debugged without its rollback.
- */
 export async function seedSessionDetailParents(
   client: Client,
   label: string

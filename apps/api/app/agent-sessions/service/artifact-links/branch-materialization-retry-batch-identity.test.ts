@@ -9,10 +9,10 @@ import {
   type SqlLike,
 } from "@/__tests__/support/agent-sessions/service/artifact-links/branch-materialization-retry.test-helpers";
 import {
-  deleteBranchMaterializationRetryForMaterializedAggregateTx,
   enqueueBranchMaterializationRetriesTx,
   lockBranchRetryIdentities,
 } from "./branch-materialization-retry";
+import { deleteBranchMaterializationRetriesForAggregatesTx } from "./branch-materialization-retry-delete";
 import type { BranchRefAggregate } from "./branch-ref-aggregate";
 
 vi.mock("@repo/database", async () => {
@@ -78,8 +78,6 @@ describe("Branch materialization retry batch identity preparation", () => {
       ...RETRY_AGGREGATE,
       observedAt: "2026-08-25T12:34:00.000Z",
     };
-    // Only one distinct identity exists in this batch, so only one row is
-    // ever written — the mock reflects that rather than the two inputs.
     const tx = txForBulkInsert([earlier]);
 
     const results = await enqueueBranchMaterializationRetriesTx(
@@ -106,31 +104,20 @@ describe("Branch materialization retry batch identity preparation", () => {
     const written = parseJsonObject(
       upsertQuery?.values[WRITE_BRANCH_REF_BIND_INDEX] as string
     );
-    // mergeBranchRefAggregates keeps the LATER observedAt, which only holds if
-    // the two same-batch entries were actually folded before being written —
-    // a dedupe that just dropped the second entry would leave the earlier one.
     expect(written?.observedAt).toBe("2026-08-25T12:34:00.000Z");
-    // Only the FIRST-seen entry (`earlier`) carries a priority, and the merge
-    // keeps a base field the later entry doesn't override. A same-key
-    // "dedupe" that just overwrote the batch map with the later, unmerged
-    // aggregate instead of folding the two would lose it.
     expect(written?.priority).toBe(Priority.High);
   });
 
   it("skips the delete entirely for an aggregate without a valid identity", async () => {
     const tx = { $queryRaw: vi.fn(), $executeRaw: vi.fn() };
 
-    const count =
-      await deleteBranchMaterializationRetryForMaterializedAggregateTx(
-        asRetryTx(tx),
-        {
-          organizationId: "org-1",
-          sourceArtifactId: "session-1",
-          aggregate: { ...RETRY_AGGREGATE, repositoryFullName: "  " },
-        }
-      );
+    await deleteBranchMaterializationRetriesForAggregatesTx(asRetryTx(tx), {
+      organizationId: "org-1",
+      sourceArtifactId: "session-1",
+      aggregates: [{ ...RETRY_AGGREGATE, repositoryFullName: "  " }],
+    });
 
-    expect(count).toBe(0);
+    expect(tx.$queryRaw).not.toHaveBeenCalled();
     expect(tx.$executeRaw).not.toHaveBeenCalled();
   });
 

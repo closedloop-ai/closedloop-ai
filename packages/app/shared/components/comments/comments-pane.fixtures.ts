@@ -27,12 +27,6 @@ import {
   type CommentThreadDto,
 } from "@repo/api/src/types/comment-thread-dto";
 
-/**
- * Story and test fixtures in the unified thread shape. Capabilities are read
- * from the shipped source-policy table, so a story per source shows exactly
- * what that source grants a viewer.
- */
-
 export const ALL_PERMISSIONS: ItemPermissions = {
   canDelete: true,
   canEdit: true,
@@ -49,7 +43,6 @@ export const NO_PERMISSIONS: ItemPermissions = {
   canRetrySync: false,
 };
 
-/** A viewer's capabilities under one source policy; `staff` unlocks staff-only kinds. */
 export function capabilitiesFor(
   policyKey: CommentPolicyKey,
   { staff = false }: { staff?: boolean } = {}
@@ -82,7 +75,6 @@ export function capabilitiesFor(
   };
 }
 
-/** Every capability on, for the states that exercise the whole card. */
 export const FULL_CAPABILITIES: CollectionCapabilities = {
   anchorKinds: [
     CommentAnchorKind.Artifact,

@@ -30,9 +30,6 @@ describe("served status ordering — read cache and cancellation", () => {
     const key = uniqueKey();
     const { result } = renderHook(() => useServedStatusOrdering(source, key));
     await advance(1);
-    // pins current behavior; looks odd because the internal state is idle with a null key, so the key mismatch reports pending forever.
-    // Harmless in production: useBranches computes orderingReady from dataSource.listStatusOrdering === undefined
-    // before it reads this status, so no caller waits on this pending.
     expect(result.current).toEqual({
       status: "pending",
       key,

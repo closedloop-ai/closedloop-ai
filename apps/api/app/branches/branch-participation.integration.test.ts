@@ -1,9 +1,3 @@
-/**
- * FEA-3820 real-boundary coverage: desktop branch-link sync persists the
- * participation scalar, then the cloud branch read excludes Reviewed from the
- * qualifying Session/spend population while retaining its identity evidence.
- */
-
 import { randomUUID } from "node:crypto";
 import {
   AGENT_SESSION_SYNC_SCHEMA_VERSION,
@@ -32,6 +26,7 @@ import { ThreadSource, ThreadStatus, withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
 import { afterEach, describe, expect, it } from "vitest";
 import { persistedGitHubRepositoryAuthority } from "@/__tests__/fixtures/repository-default-authority";
+import { drainUntilQuiescent } from "@/__tests__/support/stored-values/drain-until-quiescent";
 import {
   createCommittedTestOrganizationTracker,
   createTestUser,
@@ -39,8 +34,6 @@ import {
 import { agentSessionsService } from "@/app/agent-sessions/service";
 import { branchReadService } from "@/app/branches/branch-read-service";
 
-// ISS-11767: the detail read opens its own RepeatableRead snapshot, which
-// `withDb.tx` refuses inside an ambient transaction, so the rows are committed.
 const committedOrganizations = createCommittedTestOrganizationTracker();
 
 const hasDatabase = Boolean(keys().DATABASE_URL);
@@ -86,12 +79,6 @@ describeIfDb("branch participation real boundary (FEA-3820)", () => {
         sessionCount: 2,
         sessions: [
           buildReviewedBranchSession(repositoryFullName, branchName),
-          // FEA-4225: the Branches surface only includes session-DISCOVERED
-          // branches, and a reviewed-only link is not a valid linked session
-          // (it never enters `sessionIds`). Seed a second session that actually
-          // WROTE the branch so the branch is eligible. The Reviewed link
-          // remains persisted identity evidence, but is not membership or
-          // spend under the approved ISS-10816 policy.
           buildWroteBranchSession(repositoryFullName, branchName),
         ],
       }
@@ -145,7 +132,6 @@ describeIfDb("branch participation real boundary (FEA-3820)", () => {
       branchParticipation: BranchParticipationKind.Reviewed,
       branchParticipationMethod: ArtifactRefMethod.PrReviewFeedbackCommand,
     });
-    // Stamp `session_branch` link-kind on every link so both are branch links.
     await withDb((db) =>
       db.artifactLink.updateMany({
         where: {
@@ -211,13 +197,12 @@ describeIfDb("branch participation real boundary (FEA-3820)", () => {
       })
     );
 
+    await drainUntilQuiescent();
     const detail = await branchReadService.getBranchDetail(
       organizationId,
       branch.artifactId
     );
 
-    // The author is the only qualifying member. The reviewer remains visible
-    // in collaborator identity evidence below, without entering Session cost.
     expect(detail?.sessions).toHaveLength(1);
     expect(detail?.sessions[0]).toMatchObject({
       participation: BranchParticipationKind.Wrote,
@@ -235,7 +220,6 @@ describeIfDb("branch participation real boundary (FEA-3820)", () => {
       }),
     });
     expect(detail?.collaborators).toMatchObject({
-      // ISS-10992 / PLN-2130 v5 AC-007 retains people with incomplete push history.
       availability: BranchIdentityAvailability.Incomplete,
       people: expect.arrayContaining([
         expect.objectContaining({ userId: user.id }),

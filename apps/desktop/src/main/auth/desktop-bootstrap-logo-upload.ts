@@ -10,7 +10,6 @@ import {
   mapDesktopSessionErrorResponse,
 } from "../session/desktop-session-client.js";
 
-/** Only main handles the credential and presigned URL; bytes bypass the API. */
 export async function uploadDesktopBootstrapLogo(input: {
   url: string;
   bootstrapToken: string;

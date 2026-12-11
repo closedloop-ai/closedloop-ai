@@ -1,0 +1,4 @@
+{
+  "status": "skipped",
+  "reason": "Reasoning cache with a 30-60 second lifetime; read only by the Claire lookup service, never by a screen."
+}

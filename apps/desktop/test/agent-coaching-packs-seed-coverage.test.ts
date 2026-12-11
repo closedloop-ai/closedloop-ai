@@ -1,9 +1,3 @@
-/**
- * @file agent-coaching-packs-seed-coverage.test.ts
- * @description ISS-10308: behavior pins for `seedBundledCoachingPacks`, which
- * no other suite calls: the missing-root early return, the per-entry skips,
- * the version-refresh predicate, and the first-seed activation.
- */
 import assert from "node:assert/strict";
 import {
   existsSync,
@@ -112,9 +106,6 @@ describe("seedBundledCoachingPacks first seed", () => {
     assert.equal(getActiveCoachingPack(packsDir), null);
   });
 
-  // Pins current behavior; looks odd because only the first pack by name is
-  // considered: when its name cannot slugify, no pointer is written even
-  // though a valid pack sorts right after it.
   test("writes no pointer when the first-sorted pack name cannot slugify", () => {
     writePack(path.join(packsDir, "odd"), { name: "active", signals: ["x"] });
     writePack(path.join(bundledDir, "z"), { name: "zeta", signals: ["z"] });
@@ -181,9 +172,6 @@ describe("seedBundledCoachingPacks refresh of an installed copy", () => {
 });
 
 describe("seedBundledCoachingPacks broken managed copy", () => {
-  // Pins current behavior; looks odd because a managed slug directory with no
-  // valid manifest is never repaired: it exists, and a broken copy has no
-  // version for the bundled one to differ from.
   test("an existing slug directory with no manifest is not re-copied", () => {
     mkdirSync(path.join(packsDir, "token-coach"), { recursive: true });
     writePack(path.join(bundledDir, "tc"), {

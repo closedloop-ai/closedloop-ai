@@ -49,8 +49,6 @@ function request(query = "") {
   );
 }
 
-// Auth and service are mocked here: these tests prove query validation and
-// forwarding only. Real-database suites own user/organization isolation.
 describe("Session Mesh Insights route query forwarding", () => {
   beforeEach(() => {
     vi.useFakeTimers();

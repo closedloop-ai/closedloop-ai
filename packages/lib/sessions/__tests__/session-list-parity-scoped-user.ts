@@ -1,14 +1,3 @@
-/**
- * ISS-12271 — a scoped `userId` beside `listQuery`, run by both halves of the
- * Sessions list parity harness against the conform scenario's rows
- * (`session-list-parity-conform.ts`). Each host sends `userId`
- * alone, `listQuery` alone, and both, and must return the intersection for the
- * pair (Perrin Upcott, 2026-10-08: "Align cloud to intersect"). Two owners, so
- * the pair answers a strict subset of each half. A User clause beside the
- * scope can only narrow it (FEA-4304, the 2026-09-24 ISS-9479 thread).
- *
- * Pure data: no test runner, no database, no Electron.
- */
 import {
   LIST_QUERY_EXPRESSION_VERSION,
   type ListQueryExpression,
@@ -27,22 +16,11 @@ const B = SessionListParityOwner.B;
 
 export type SessionListParityScopedUserRequest = {
   name: string;
-  /** Sent as `userId`, bound to the host's id for this owner. */
   userId?: SessionListParityOwner;
-  /**
-   * Sent as `listQuery`, its User clause bound like `userId`. Absent, the
-   * request is the legacy one an older client sends, ordered by
-   * {@link SESSION_LIST_PARITY_SCOPED_USER_LEGACY_SORT}.
-   */
   expression?: ListQueryExpression;
   expectedKeys: readonly string[];
 };
 
-/**
- * The legacy spelling of the expressions' sort. Both hosts order an unsorted
- * read differently (`SessionListLegacyParamBehavior.unsortedOrder`), so the
- * request without `listQuery` states its order too.
- */
 export const SESSION_LIST_PARITY_SCOPED_USER_LEGACY_SORT = {
   sortBy: SessionListField.LastActivity,
   sortDir: ListSortDirection.Desc,

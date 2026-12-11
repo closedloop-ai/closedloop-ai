@@ -197,9 +197,6 @@ describe("Session Mesh runtime delivery ledger", () => {
         receipts: {},
       })
     );
-    // An HTML 403 from a proxy in front of the API refuses every queued
-    // operation equally. Reading the status alone as an item rejection would
-    // send and abandon up to twenty of them against one source-wide refusal.
     h.state.respond = (request) =>
       isMessagePost(request)
         ? new Response("<html><body>403 Forbidden</body></html>", {
@@ -249,10 +246,6 @@ describe("Session Mesh runtime delivery ledger", () => {
       )
     ).toEqual([]);
 
-    // Exactly at the deadline the row is due. Without this case a predicate that
-    // regressed to "skip any row with nextAttemptAt set" would leave every row an
-    // older build parked in backoff sitting in the ledger forever, counting
-    // toward the 2,000-item cap, with the suite still green.
     h.state.now += 30_000;
     await runtime.handle(sessionEvent("UserPromptSubmit"));
     await runtime.whenIdle();
@@ -328,7 +321,6 @@ describe("Session Mesh runtime cloud requests", () => {
     const runtime = h.runtime();
     await runtime.handle(sessionEvent("UserPromptSubmit"));
     await runtime.whenIdle();
-    // The follow-up context poll is refused locally, before any fetch.
     expect(h.requests).toHaveLength(1);
     expect(h.count(isPresencePost)).toBe(1);
     expect(h.ledger().operations).toEqual([]);
@@ -473,7 +465,6 @@ describe("Session Mesh runtime poll timer", () => {
     await runtime.whenIdle();
     await vi.advanceTimersByTimeAsync(0);
     await runtime.whenIdle();
-    // The initial tick plus the one interval tick queued behind it.
     expect(h.count(isPresencePost) - before).toBe(2);
     runtime.stop();
   });
@@ -521,7 +512,7 @@ describe("Session Mesh runtime poll timer", () => {
     );
   });
 
-  it("drops a session untouched for five minutes instead of refreshing its presence", async () => {
+  it("keeps refreshing a session untouched for more than five minutes (ISS-14107 AC-5)", async () => {
     const h = createMeshHarness();
     const runtime = h.runtime();
     await runtime.handle(sessionEvent("SessionStart"));
@@ -530,9 +521,9 @@ describe("Session Mesh runtime poll timer", () => {
     h.state.now += 300_001;
     runtime.start();
     await runtime.whenIdle();
-    expect(h.count(isPresencePost)).toBe(before);
-    await expect(runtime.handle(listCommand())).rejects.toThrow(
-      "locally registered"
+    expect(h.count(isPresencePost)).toBe(before + 1);
+    expect((await runtime.handle(listCommand())).commandResult).toHaveProperty(
+      "agents"
     );
   });
 

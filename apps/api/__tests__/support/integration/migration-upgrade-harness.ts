@@ -73,23 +73,11 @@ const pg = require("pg") as {
   Client: new (config: { connectionString: string }) => PgClient;
 };
 
-// Anchored on the `@repo/database` package, not on this file's own depth.
-// Counting `..` up from `import.meta.dirname` re-breaks every time the harness
-// moves — and ISS-8553 moved it, landing `repoRoot` on `apps/` and every schema
-// read on a path that does not exist.
 const databasePackageDir = path.dirname(
   require.resolve("@repo/database/package.json")
 );
 const repoRoot = path.resolve(databasePackageDir, "../..");
 const sourcePrismaDir = path.join(databasePackageDir, "prisma");
-// localhost is always allowed. These destructive migration-upgrade tests must
-// never touch a real/shared DB, hence the host allowlist. Containerized runners
-// (e.g. the Dagger `test` tier, FEA-2294) reach an ephemeral, throwaway Postgres
-// only by a service hostname, never localhost — so honor an explicit opt-in that
-// names that disposable host. The opt-in is the operator asserting that host is
-// disposable; it must point only at a throwaway DB. Default (no env) stays
-// localhost-only. blockedDatabaseNames below is a backstop that rejects known
-// production-like DB names — NOT a guarantee the opted-in host is safe.
 const localDatabaseHosts = new Set(["localhost", "127.0.0.1", "::1"]);
 const disposableHostOptIn =
   process.env.MIGRATION_UPGRADE_DISPOSABLE_HOST?.trim();
@@ -165,15 +153,6 @@ export function canRunMigrationUpgradeScenario(): boolean {
   }
 }
 
-/**
- * Whether `DATABASE_URL` names a database a test may freely write to and throw
- * away: a local host, and not one of the shared or default names.
- *
- * Exported under its own name because the check is not specific to the
- * migration-upgrade scenarios — `DATABASE_URL` being merely PRESENT is not the
- * same question, and any suite invoking an UNSCOPED production routine needs
- * this one instead.
- */
 export function hasDisposableDatabase(): boolean {
   try {
     requireDisposableDatabaseUrl({
@@ -190,17 +169,6 @@ export function canRunMigrationUpgradeScenarioExpectingFailure(): boolean {
   return hasDisposableDatabase();
 }
 
-/**
- * The identity every connection this harness opens uses.
- *
- * All of them create a database, run `prisma migrate deploy`, seed a throwaway
- * schema, or drop it again — the MIGRATOR's work under the ISS-5978 role split,
- * none of it the runtime role's. Only the CREDENTIALS move: host, port and
- * database name stay the ones `requireDisposableDatabaseUrl` already validated,
- * and `requireFixtureDatabaseUrl` refuses a fixture URL naming a different
- * host or database, so pointing `MIGRATE_DATABASE_URL` elsewhere cannot
- * sidestep the disposable-host allowlist above.
- */
 function withFixtureCredentials(baseDatabaseUrl: URL): URL {
   const fixture = new URL(requireFixtureDatabaseUrl("migration-upgrade tests"));
   const url = new URL(baseDatabaseUrl.toString());
@@ -228,7 +196,7 @@ function quoteIdentifier(value: string): string {
   return `"${value.replaceAll('"', '""')}"`;
 }
 
-async function createDatabase(
+export async function createDatabase(
   baseDatabaseUrl: URL,
   databaseName: string,
   templateName?: string
@@ -249,7 +217,7 @@ async function createDatabase(
   }
 }
 
-async function dropDatabase(
+export async function dropDatabase(
   baseDatabaseUrl: URL,
   databaseName: string
 ): Promise<void> {
@@ -378,17 +346,6 @@ function normalizeExpectedMigrationFailure(
   };
 }
 
-/**
- * ISS-8553 — one replay of the base migrations per base, not one per scenario.
- *
- * Replaying 147 migrations through the Prisma CLI costs ~15s, and the suite's
- * scenarios each wanted their own isolated database, so the cost was paid six
- * times inside a single test. Postgres already copies a database far more
- * cheaply than it can be rebuilt, so the replay lands once in a template and
- * every scenario still gets a database of its own via `CREATE DATABASE ...
- * TEMPLATE` — isolation unchanged, the replay amortized. Keyed by base
- * migration because that is the only thing the replay depends on.
- */
 const templateDatabasesByBaseMigration = new Map<
   string,
   { baseDatabaseUrl: URL; databaseName: string }
@@ -466,10 +423,6 @@ async function runMigrationUpgradeLifecycle({
     }
 
     if (mode === "success") {
-      // Nothing was copied in, so the fixture still names exactly the
-      // migrations the template already carries: deploying it applies nothing.
-      // An expected-failure scenario still deploys unconditionally, because a
-      // deploy that unexpectedly succeeds is the outcome it asserts on.
       if (scenario.targetMigrationNames.length > 0) {
         runMigrateDeploy(fixture.configPath, databaseUrl);
       }
@@ -497,13 +450,6 @@ async function runMigrationUpgradeLifecycle({
   }
 }
 
-/**
- * Run a migration-upgrade scenario against a fresh Postgres database.
- *
- * The scenario controls the base migration, legacy seed graph, target
- * migrations, and post-upgrade assertions. This catches drift that a normal
- * latest-schema migration test cannot see.
- */
 export async function runMigrationUpgradeScenario(
   scenario: MigrationUpgradeScenario
 ): Promise<void> {
@@ -516,12 +462,6 @@ export async function runMigrationUpgradeScenarioExpectingFailure(
   await runMigrationUpgradeLifecycle({ mode: "expected-failure", scenario });
 }
 
-/**
- * Replay the base migrations once, before any scenario runs, so the cost lands
- * in a suite-level hook instead of inside the first test that happens to ask
- * for it. Scenarios clone the result; calling this is an optimization, not a
- * precondition.
- */
 export async function prepareMigrationUpgradeTemplate(
   baseMigrationName: string
 ): Promise<void> {
@@ -534,11 +474,25 @@ export async function prepareMigrationUpgradeTemplate(
   );
 }
 
-/** Drop every template database this process provisioned. */
 export async function releaseMigrationUpgradeTemplates(): Promise<void> {
   const templates = [...templateDatabasesByBaseMigration.values()];
   templateDatabasesByBaseMigration.clear();
   for (const template of templates) {
     await dropDatabase(template.baseDatabaseUrl, template.databaseName);
+  }
+}
+
+export async function listDatabases(baseDatabaseUrl: URL): Promise<string[]> {
+  const client = new pg.Client({
+    connectionString: adminDatabaseUrl(baseDatabaseUrl),
+  });
+  await client.connect();
+  try {
+    const result = await client.query<{ datname: string }>(
+      "SELECT datname FROM pg_database"
+    );
+    return result.rows.map((row) => row.datname);
+  } finally {
+    await client.end();
   }
 }

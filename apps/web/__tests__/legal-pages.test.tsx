@@ -11,10 +11,6 @@ import TermsOfServicePage, {
 const H1_TEXT = /<h1[^>]*>([^<]*)<\/h1>/;
 const TAG = /<[^>]*>/g;
 
-// A page under `[locale]` may read its route params, and the terms page does to
-// localize its link to the privacy policy. Each row therefore supplies a thunk
-// rather than the component itself, so a sync and an async page render the same
-// way here and neither signature leaks into the assertions below.
 const localeParams = () => Promise.resolve({ locale: "en" });
 
 async function renderPage(

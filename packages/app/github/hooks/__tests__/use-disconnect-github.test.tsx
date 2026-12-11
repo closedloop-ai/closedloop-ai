@@ -18,10 +18,6 @@ vi.mock("@repo/design-system/components/ui/sonner", () => ({
   toast: { error: mockToastError, success: vi.fn() },
 }));
 
-/**
- * Driven through the PRODUCTION `makeQueryClient()`, whose default
- * `mutations.onError` is live, so a second toast would be counted (ISS-11741).
- */
 beforeEach(() => {
   vi.clearAllMocks();
 });

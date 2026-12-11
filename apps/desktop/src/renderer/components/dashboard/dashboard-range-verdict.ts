@@ -9,12 +9,7 @@ import type { UseQueryResult } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 
 export type LocalWindowSessionVerdict = {
-  /** The selected range's sessions KPI, or `null` while it is not settled. */
   windowSessionCount: number | null;
-  /**
-   * Whether the same windowed cohort holds any session over all time, or `null`
-   * when this hook did not establish it.
-   */
   hasSessionsOutsideWindow: boolean | null;
 };
 
@@ -24,19 +19,6 @@ type SettleCheck = {
   allTimeSessionCount: number | null;
 };
 
-/**
- * ISS-11927 asks for a SETTLED zero, and for sessions established outside the
- * window, before the Dashboard says its range hides sessions. On the local
- * store neither holds by default: the insights queries never go stale on their
- * own and `InsightsLiveBridge` holds and throttles their re-reads (ISS-11611),
- * so a cached zero can be a snapshot of an older store; and the session list
- * counts sessions the windowed cohort cannot place yet (no last activity), so
- * its total is not evidence of a session outside the window.
- *
- * A cached zero therefore reads as `null` until one paired re-read answers for
- * the current session count: the all-time sessions KPI first, then the selected
- * range's, so a session placed between the two reads is counted in the window.
- */
 export function useLocalWindowSessionVerdict({
   enabled,
   period,
@@ -77,7 +59,6 @@ export function useLocalWindowSessionVerdict({
           setCheck({ key, ...result });
         }
       })
-      // Unreachable in practice: a failed read is already folded to null.
       .catch(() => undefined);
     return () => {
       cancelled = true;
@@ -112,26 +93,10 @@ async function settleWindowSessionCount(
         : null,
     };
   } catch {
-    // A failed read settles nothing; the queries' own error state reports it.
     return { allTimeSessionCount: null, windowSessionCount: null };
   }
 }
 
-/**
- * ISS-11927: whether the reader has sessions of their own over all time, in the
- * SAME viewer scope the KPIs read, for the date-range empty's "Show all time".
- *
- * Cloud mode only. The page's session read carries no viewer scope, so there it
- * counts the whole org while the KPIs follow Me: a reader with only a
- * teammate's history was offered a widen that could reveal nothing of theirs
- * (whitlockk, review of #8982). `me` maps to `self` and every other scope to the
- * org view, as the web Dashboard's Recent Sessions read does (FEA-3534). Local
- * mode answers from {@link useLocalWindowSessionVerdict}.
- *
- * Issued only when the verdict needs it: a bounded range whose own sessions KPI
- * is a settled zero. `null` while it has not answered; a failed read is
- * `false`, so it cannot hold the page in loading.
- */
 export function useViewerSessionHistory({
   enabled,
   localHasSessions,

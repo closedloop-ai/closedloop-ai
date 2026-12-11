@@ -32,8 +32,6 @@ vi.mock("../service", () => ({
 
 import { DESTINATION_ID_MAX_LENGTH, GET, parseDestinationIds } from "./route";
 
-/** The wire form the route reads, so a case pins the repeated-parameter shape
- * rather than only the helper's array argument. */
 function idsFromQuery(query: string): readonly string[] {
   return new URL(
     `https://example.test/navigation/view-model${query}`
@@ -85,9 +83,6 @@ describe("parseDestinationIds", () => {
 
     const parsed = parseDestinationIds(ids);
 
-    // Truncating would silently drop real destinations, and the fold reads an
-    // unmentioned destination as unreadable — so the caller would get a column
-    // of inert "Unavailable" rows and no error anywhere naming the cause.
     expect(parsed.ok).toBe(false);
     if (!parsed.ok) {
       expect(parsed.reason).toContain(String(NAVIGATION_DESTINATION_LIMIT));

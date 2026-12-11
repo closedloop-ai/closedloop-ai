@@ -13,18 +13,6 @@ import {
   registerElectronPreloadMock,
 } from "./helpers/electron-module-mock.js";
 
-/**
- * ISS-9491 — the PRELOAD hop of the Desktop local priority write:
- * `window.desktopApi.{agentSessionsApi,branchesApi}.updatePriority` →
- * `ipcRenderer.invoke`. The renderer source and the main handler each have
- * suites; this hop had channel-name coverage only, so a bridge that rebuilt the
- * request and lost `expectedPriority` — or turned its `null` ("holds none")
- * into an absent key (unguarded) — would ship every local edit as a
- * last-write-wins write that no other suite notices. The answer travels back
- * through the same hop: a bridge that dropped the store's `stale` result would
- * leave the renderer source nothing to turn into the 409 the cell rolls back on.
- */
-
 type UpdatePriority = (request: LocalPriorityWriteRequest) => Promise<unknown>;
 
 const GUARDED_UNSET: LocalPriorityWriteRequest = {
@@ -69,8 +57,6 @@ afterAll(() => {
 });
 
 test("ISS-9491: the session bridge forwards the guard as sent — null stays a guard, absent stays absent", () => {
-  // Strict deep equality: `{ expectedPriority: undefined }` does not equal an
-  // absent key, and `undefined` does not equal `null`.
   assert.deepEqual(sessionArgs, [[GUARDED_UNSET], [UNGUARDED]]);
 });
 
@@ -79,8 +65,6 @@ test("ISS-9491: the branch bridge forwards the guard on its own channel", () => 
 });
 
 test("ISS-9491: both bridges resolve the main handler's stale refusal unchanged", async () => {
-  // The stub's own `invoke` answers `undefined` on purpose; this case needs the
-  // main handler's refusal to come back through the real bridge.
   const invoke = vi.spyOn(rendererIpc, "invoke").mockResolvedValue(STALE);
   try {
     assert.deepEqual(

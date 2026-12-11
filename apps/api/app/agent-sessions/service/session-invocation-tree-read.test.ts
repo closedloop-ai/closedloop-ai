@@ -8,8 +8,6 @@ import { loadAgentSessionInvocationTree } from "./session-invocation-tree-read";
 
 const dbState = vi.hoisted((): { db: unknown } => ({ db: undefined }));
 
-// The fake is handed to the code under test through the mocked `withDb`, whose
-// real signature is what types it as a transaction client.
 vi.mock("@repo/database", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@repo/database")>()),
   withDb: (fn: (db: unknown) => unknown) => fn(dbState.db),
@@ -59,7 +57,6 @@ function dbRow(index: number) {
   };
 }
 
-/** Only the parts of the Prisma args these assertions read. */
 type InvocationFindManyArgs = {
   where: {
     generation: {
@@ -146,8 +143,6 @@ describe("loadAgentSessionInvocationTree", () => {
         organizationId: ORGANIZATION_ID,
       })
     ).resolves.toBeUndefined();
-    // `undefined` is not an empty tree: an empty tree is a claim about the
-    // session, and a cross-org read has not established that it may make one.
     expect(findMany).not.toHaveBeenCalled();
   });
 
@@ -161,7 +156,6 @@ describe("loadAgentSessionInvocationTree", () => {
 
     expect(page?.items).toStrictEqual([]);
     expect(page?.total).toBe(0);
-    // No continuation is EXHAUSTION, and it is an omission rather than a null.
     expect(page && "nextCursor" in page).toBe(false);
   });
 
@@ -178,8 +172,6 @@ describe("loadAgentSessionInvocationTree", () => {
     expect(where.generation.session.artifact.organizationId).toBe(
       ORGANIZATION_ID
     );
-    // The count runs on the SAME predicate, which is what makes `droppedCount`
-    // a measurement rather than a guess.
     expect(count.mock.calls[0]?.[0]?.where).toStrictEqual(where);
   });
 
@@ -194,16 +186,12 @@ describe("loadAgentSessionInvocationTree", () => {
     expect(findMany.mock.calls[0]?.[0]?.orderBy?.[0]).toStrictEqual({
       sequence: "asc",
     });
-    // One row past the page, so exhaustion is decided by this page's own result
-    // rather than against a separately-read count.
     expect(findMany.mock.calls[0]?.[0]?.take).toBe(
       AGENT_COMPONENT_INVOCATION_SESSION_TREE_PAGE_ROWS + 1
     );
   });
 
   it("mints a followable cursor when the page bound was reached", async () => {
-    // One row past the page proves there is more; the served page is trimmed
-    // back to the bound and the cursor names the last row it actually served.
     const rows = Array.from(
       { length: AGENT_COMPONENT_INVOCATION_SESSION_TREE_PAGE_ROWS + 1 },
       (_, index) => dbRow(index)
@@ -241,7 +229,6 @@ describe("loadAgentSessionInvocationTree", () => {
   });
 
   it("serves the 516-row reference session whole, on one page, with no continuation", async () => {
-    // The row count that made the component-scoped 500-row read unusable here.
     const rows = Array.from({ length: 516 }, (_, index) => dbRow(index));
     const { db } = fakeDb({ rows, total: 516 });
 

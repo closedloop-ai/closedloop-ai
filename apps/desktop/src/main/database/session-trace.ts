@@ -1,13 +1,3 @@
-/**
- * @file session-trace.ts
- * @description Session-trace presentation builders for the desktop store — the
- * pure functions that derive a session's sync-trace fields, timeline rows,
- * duration/activity buckets, phase/throttle/correction sources, and PR/issue
- * markers from raw event and metadata rows. Extracted verbatim from `sqlite.ts`:
- * these carry no Prisma/database handle and depend only on shared helpers, the
- * row-type shapes, and the cross-runtime session-trace contract.
- */
-
 import {
   clampMarkerLabel,
   deriveSessionTracePresentation,
@@ -69,7 +59,6 @@ type SessionTraceSyncInput = {
   updatedAt: string;
   endedAt: string | null;
   metadata: Record<string, unknown> | null;
-  attribution: { baseBranch?: string | null } | null | undefined;
   artifactLinkBranch: string | null;
   events: readonly {
     event_type: string;
@@ -78,12 +67,6 @@ type SessionTraceSyncInput = {
     summary?: string | null;
     data?: string | null;
   }[];
-  /**
-   * ISS-7830: whether a user ever navigated into this thread. Read from
-   * `session_viewership`, never from `metadata` — the importer rewrites that blob
-   * from the transcript on every re-import. Absent means unviewed, which is the
-   * pre-ISS-7830 classification.
-   */
   viewedByUser?: boolean;
   timelineRows: readonly TraceTimelineRow[];
   tokenEvents: readonly {
@@ -93,7 +76,6 @@ type SessionTraceSyncInput = {
     output_tokens: number;
     cache_read_tokens: number;
     cache_write_tokens: number;
-    /** FEA-3419: optional TTL split for 1h-correct fallback pricing. */
     cache_write_5m_tokens?: number | null;
     cache_write_1h_tokens?: number | null;
     cost_usd_estimated: number | null;
@@ -110,13 +92,6 @@ export type TraceTimelineRow = {
   toolName: string | null;
   createdAt: string;
   label: string;
-  /**
-   * ISS-8659: this row is a Claude `/fork` child's replay of a PARENT message.
-   * It still RENDERS — the inherited conversation is the capability the ticket
-   * chose to keep — but it is not this session's own steering, so it earns no
-   * `prompt` marker and no autonomy prompt. Kept as a flag rather than a distinct
-   * `eventType` so row ordering and `eventRole` classification are untouched.
-   */
   isForkReplayed?: boolean;
 };
 
@@ -136,22 +111,9 @@ function buildSessionTraceSyncFields(
     viewedByUser,
   } = input;
   const diffStats = asRecord(metadata?.diffStats);
-  // FEA-3267: these flat scalars land in int4 SessionDetail columns that the
-  // cloud wire schema bounds, so clamp the harness-supplied metadata.
-  // An out-of-int4 (or negative/fractional) value would otherwise fail the
-  // cloud's single batch parse and reject every session in it — drop the field,
-  // not the sync.
   const flatLinesAdded = boundedLocFromMetadata(diffStats?.linesAdded);
   const flatLinesRemoved = boundedLocFromMetadata(diffStats?.linesRemoved);
   const flatFilesChanged = boundedLocFromMetadata(diffStats?.filesChanged);
-  // FEA-1899: PRs come exclusively from artifact links (relation-aware).
-  // The legacy metadata.artifacts.prs path is intentionally removed — it
-  // carried noise. 'created' and 'workspace' relations surface, plus
-  // FEA-2806: harness pr-link records (method 'harness_pr_link') are
-  // included — those are PRs the session actively worked with. Tool-text
-  // URL matches ('pr_url_in_tool_use') remain excluded as noise.
-  // ISS-9859: emitted whole, like the sibling `prRefs` in `sync-source.ts`. The
-  // two used to share a 100-ref producer cap that kept the EARLIEST PRs.
   const prs = mergeSessionPullRequests([
     ...localPullRequests.flatMap(localPullRequestToSessionPr),
   ]);
@@ -159,11 +121,6 @@ function buildSessionTraceSyncFields(
     metadata?.userMessages,
     metadata?.assistantMessages
   );
-  // FEA-3427 + ISS-5182: one end anchor for both duration and timeline. A
-  // terminal session's `endedAt` is itself `max(event.created_at)` frozen at the
-  // terminal transition (`session-maintenance.ts`, FEA-3580), so it IS the
-  // activity end — and unlike `last_activity_at`, which keeps being recomputed
-  // at ingest afterwards, it cannot drift past the session's real end.
   const startMs = parseIsoMs(startedAt);
   const traceEndInput = { updatedAt, endedAt, timelineRows, tokenEvents };
   const activityEndMs = resolveTraceEndMs(traceEndInput);
@@ -177,10 +134,6 @@ function buildSessionTraceSyncFields(
     endMs: activityEndMs,
     timelineRows,
     tokenEvents,
-    // FEA-3671: gate human prompt markers on the human-turn SSOT — a parsed
-    // transcript's `role:"human"` (UserMessage) rows are authoritative; when one
-    // exists, hook `UserPromptSubmit` events do NOT emit prompt markers (they
-    // aren't counted as human turns either).
     hasTranscript: sessionHasParsedTranscript(metadata),
   });
   const sourceFields = fitSessionTraceSourcesToAggregateLimit({
@@ -198,9 +151,6 @@ function buildSessionTraceSyncFields(
     startedAt,
     updatedAt,
     endedAt,
-    // FEA-3427: anchor correction/throttle marker coordinates to the corrected
-    // end (last real activity), matching the activity buckets/span — not the
-    // days-long re-sync-bumped updated_at window.
     ...(Number.isFinite(activityEndMs) ? { endMs: activityEndMs } : {}),
     ...autonomyInput,
     phaseSources: sourceFields.tracePhaseSources,
@@ -213,8 +163,6 @@ function buildSessionTraceSyncFields(
   ];
 
   return {
-    // Legacy sync field for server skew; modern cloud derives session-to-branch
-    // association from artifact links, like desktop local display.
     branch: artifactLinkBranch ?? null,
     ...(prs.length > 0 ? { prs } : {}),
     ...durationFields,
@@ -278,9 +226,6 @@ function buildTraceTimelineRows(
       label: event.tool_name ?? event.summary ?? event.event_type,
     });
   }
-  // Decorate-sort-undecorate: precompute the sort keys once per row so the
-  // comparator does O(1) work instead of re-running parseIsoMs (a Date.parse)
-  // on both operands for every one of the ~N·log₂N comparisons.
   return rows
     .map((row) => ({
       row,
@@ -518,18 +463,6 @@ function fitSessionTraceSourcesToAggregateLimit(input: {
   return output;
 }
 
-// FEA-3427: resolve the wall-clock END anchor for a session.
-//
-// A genuinely-ended session (ended_at present) anchors to ended_at — unchanged.
-// For an open / long-lived session (ended_at null) we must NOT fall back to the
-// mutable `updated_at`: it is bumped on every touch/re-sync (OTEL ingest,
-// enrichment, sync writes) and can sit days-to-weeks past the last real
-// activity, so wall-clock ends up measuring calendar drift ("~480h" / "20 days")
-// rather than the session's activity span. Instead anchor to the LAST real
-// activity timestamp — the extent of the timeline/token-event stream (the same
-// "genuine activity = latest agent event" principle as PLN-1034 in
-// sync-source.ts). `updated_at` is used only as a last resort when the session
-// carries no activity timestamps at all.
 function resolveTraceEndMs(input: {
   updatedAt: string;
   endedAt: string | null;
@@ -556,15 +489,10 @@ function* traceActivityTimestamps(input: {
 }
 
 function buildTraceActivityFields(input: {
-  // FEA-3427: startMs/endMs are resolved once by buildSessionTraceSyncFields and
-  // shared with buildTraceDurationFields — the corrected wall-clock end anchor
-  // (last real activity extent for an open session, not the re-sync-bumped
-  // updated_at) keeps the buckets/span/markers window consistent.
   startMs: number;
   endMs: number;
   timelineRows: readonly TraceTimelineRow[];
   tokenEvents: SessionTraceSyncInput["tokenEvents"];
-  // FEA-3671: whether a parsed transcript exists (see sessionHasParsedTranscript).
   hasTranscript: boolean;
 }): Pick<SyncedAgentSession, "activityBuckets" | "markers" | "span"> {
   const { startMs, endMs } = input;
@@ -574,18 +502,6 @@ function buildTraceActivityFields(input: {
   ) {
     return {};
   }
-  // FEA-3586: bucket/marker over the REAL activity extent, not the raw
-  // [startedAt, endedAt/updatedAt] window. A stale or overshooting end anchor
-  // (e.g. an `endedAt` set far past the last real event, or an orphan-swept
-  // end) otherwise makes `durationMs` dwarf the active span, so every event's
-  // `floor((eventMs - startMs) / bucketMs)` collapses into the first bucket(s)
-  // — the timeline shows bars only for "the first hour" and renders idle
-  // (cost 0) for everything after, which is exactly the reported symptom.
-  // Tightening the window to [firstActivity, lastActivity] (clamped inside the
-  // resolved [startMs, endMs]) spreads activity across the full bar strip and
-  // keeps the green-dot markers, whose `x`/`tl` derive from this same window,
-  // anchored to their true position. The wall-clock duration shown on the axis
-  // is derived separately (`getDurationScaleMinutes`) and is unaffected.
   const { minMs: activityMinMs, maxMs: activityMaxMs } = activityExtentMs(
     input.timelineRows,
     input.tokenEvents
@@ -650,30 +566,6 @@ function buildTraceActivityFields(input: {
     span: {
       first: formatTraceClockOffset(0),
       last: formatTraceClockOffset(durationMs),
-      /*
-       * ISS-5850: the ABSOLUTE extent the bins above tile, alongside the clock
-       * offsets that describe the same two edges.
-       *
-       * `first`/`last` are offsets from `windowStartMs` and so carry no anchor,
-       * which left every consumer unable to tell an interval this collector
-       * never looked at from one it observed as quiet. The bins are laid down
-       * across exactly `[windowStartMs, windowStartMs + durationMs]` a few lines
-       * up — that is the extent, stated by the producer that measured it rather
-       * than re-inferred downstream from the union of the bins it happened to
-       * emit.
-       *
-       * `windowStartMs + durationMs`, NOT `windowEndMs` (#5921 review). They are
-       * the same number for every session with any span at all, and differ on
-       * exactly one input: a session whose every usable timeline row and token
-       * event carries ONE timestamp. There `windowEndMs === windowStartMs`, but
-       * `durationMs` is floored to 1ms so a strip can exist at all, and the sole
-       * bin emitted therefore ends at `windowStartMs + 1`. Stating `windowEndMs`
-       * would publish an extent one millisecond SHORT of the bin it describes,
-       * so the consumer's overlap test (`resolveTimelineSourceExtent` →
-       * `resolveColumnCoverage`) sees a bin sticking out past the extent that
-       * produced it. The floor is part of the geometry, so the extent has to
-       * carry it.
-       */
       startMs: windowStartMs,
       endMs: windowStartMs + durationMs,
     },
@@ -699,7 +591,6 @@ function buildTraceMarkers(
   });
 }
 
-/** Build one canonical activity marker without retaining its timeline. */
 export function buildTraceMarker(
   row: TraceTimelineRow,
   index: number,
@@ -732,22 +623,6 @@ function traceMarkerKind(
 ): SessionMarker["kind"] | null {
   const eventType = row.eventType.toLowerCase();
   const label = row.label.toLowerCase();
-  // FEA-3671: a `prompt` marker means "human steering" and must agree with the
-  // humanTurns count. When a parsed transcript exists, the human-turn SSOT is the
-  // `role:"human"` message rows — tagged `eventType === "UserMessage"` by
-  // buildTraceTimelineRows (the parser already dropped synthetic `isMeta` `/login`
-  // entries) — MINUS the fork-replayed ones. Hook `UserPromptSubmit` events (also
-  // `event_type` matching user/prompt) are NOT human turns in that regime, so they
-  // must NOT emit a prompt marker — otherwise a meta-only `/login` session shows
-  // prompt markers while humanTurns=0. Only a transcript-less (hook-only live)
-  // session falls back to the broad user/prompt event-name match, exactly as the
-  // human-turn rollup's COALESCE(transcript_human_turns, ht.human_turns) does.
-  //
-  // ISS-8659 narrowed the transcript arm: `$.messages` keeps a fork's replayed
-  // parent prompts so the inherited conversation still renders, while
-  // `transcriptHumanTurnsSql` counts only the fork's own. Without this exclusion
-  // the designated fork dossier renders four prompt markers beside a stored
-  // `human_turns` of 1 — the disagreement this comment exists to forbid.
   if (
     hasTranscript
       ? row.eventType === "UserMessage" && row.isForkReplayed !== true

@@ -94,9 +94,6 @@ describe("DesktopAuthProvider", () => {
       expect(result.current.auth.state.status).toBe("authenticated")
     );
 
-    // The real access token has no renderer IPC path (PLN-1138 D-G): the
-    // snapshot surfaces only the opaque sentinel, and the main-process
-    // cloud-api-fetch bridge attaches the genuine credential itself.
     await expect(result.current.snapshot.getToken()).resolves.toBe(
       DESKTOP_AUTH_TOKEN_SENTINEL
     );

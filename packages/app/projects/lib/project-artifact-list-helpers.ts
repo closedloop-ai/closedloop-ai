@@ -1,29 +1,45 @@
 import { ArtifactSubtype, ArtifactType } from "@repo/api/src/types/artifact";
+import type { BranchStatus } from "@repo/api/src/types/branch";
 import type {
   ProjectArtifactPlacementPosition,
   ProjectArtifactPlacementSource,
 } from "@repo/api/src/types/project-artifact-placement";
-import { PROJECT_TREE_MAX_VISIBLE_LEVELS } from "@repo/api/src/types/project-tree";
+import {
+  type DetailedArtifact,
+  PROJECT_TREE_MAX_VISIBLE_LEVELS,
+} from "@repo/api/src/types/project-tree";
 import type { useRelatedSessionsSearch } from "../../documents/hooks/use-related-sessions";
+import type { ArtifactHierarchySpec } from "../../shared/components/generic-artifact-surface/preview/components/artifact-hierarchy-view";
+import { artifactOwnerFilterOptions } from "../../shared/components/generic-artifact-surface/preview/components/artifact-list-model";
+import type { GenericArtifact } from "../../shared/components/generic-artifact-surface/preview/fixtures";
+import {
+  type ProjectNavOrigin,
+  withProjectNavOrigin,
+} from "../../shared/lib/nav-project-origin";
 import type { useProjectArtifactListMetadata } from "../hooks/use-project-artifact-list-metadata";
+import { PROJECT_DUE_DATE_COLUMN_ID } from "./project-artifact-due-date-column";
 import type { ProjectArtifactReadModel } from "./project-artifact-read-model";
 
-export const PROJECT_COLUMNS = [
+export const PROJECT_COMMON_COLUMNS = [
   "owner",
-  "collaborators",
   "status",
-  "relatedSessions",
   "comments",
+  PROJECT_DUE_DATE_COLUMN_ID,
   "updated",
-  "currentVersion",
   "tags",
 ] as const;
 
-export const PROJECT_HIERARCHY = {
-  maxVisibleLevels: PROJECT_TREE_MAX_VISIBLE_LEVELS,
-} as const;
+export const PROJECT_HIDDEN_COLUMN_IDS = ["currentVersion"] as const;
 
-/** Canonical input for placement writes from the project artifact list. */
+export const PROJECT_INTRODUCED_COLUMN_IDS = [
+  PROJECT_DUE_DATE_COLUMN_ID,
+] as const;
+
+export const PROJECT_HIERARCHY = {
+  layouts: ["list"],
+  maxVisibleLevels: PROJECT_TREE_MAX_VISIBLE_LEVELS,
+} as const satisfies ArtifactHierarchySpec;
+
 export type ProjectArtifactMove = {
   artifactIds: string[];
   targetProjectId?: string;
@@ -54,28 +70,53 @@ export function projectArtifactParents(
 }
 export function projectPeopleLoading(
   metadata: ReturnType<typeof useProjectArtifactListMetadata>,
-  type: ArtifactType
+  type: ArtifactType,
+  artifactId: string
 ) {
+  let read: ReturnType<
+    typeof useProjectArtifactListMetadata
+  >["peopleReads"]["documents"];
   switch (type) {
     case ArtifactType.Document:
-      return metadata.peopleReads.documents.isLoading;
+      read = metadata.peopleReads.documents;
+      break;
     case ArtifactType.Branch:
-      return metadata.peopleReads.branches.isLoading;
+      read = metadata.peopleReads.branches;
+      break;
     case ArtifactType.Session:
-      return metadata.peopleReads.sessions.isLoading;
+      read = metadata.peopleReads.sessions;
+      break;
     case ArtifactType.Deployment:
-      return metadata.peopleReads.deployments.isLoading;
+      read = metadata.peopleReads.deployments;
+      break;
+    case ArtifactType.StorybookStory:
+      return false;
     default: {
       const exhaustive: never = type;
       throw new Error(`Unsupported artifact type: ${exhaustive}`);
     }
   }
+  return (
+    Boolean(read.isFetching ?? read.isLoading) && !read.data?.has(artifactId)
+  );
+}
+
+export function projectRelatedLoading(
+  metadata: ReturnType<typeof useProjectArtifactListMetadata>,
+  artifactId: string
+): boolean {
+  const read = metadata.relatedSessions;
+  return (
+    Boolean(read.isFetching ?? read.isLoading) &&
+    !read.data?.results[artifactId]
+  );
 }
 
 export function projectArtifactHref(
   type: ArtifactType | undefined,
   route: string | null | undefined,
-  orgPath: (path: string) => string
+  orgPath: (path: string) => string,
+  origin?: ProjectNavOrigin | null
 ): string | undefined {
   if (!route) {
     return undefined;
@@ -83,7 +124,7 @@ export function projectArtifactHref(
   if (type === ArtifactType.Deployment) {
     return route;
   }
-  return orgPath(route);
+  return origin ? withProjectNavOrigin(orgPath(route), origin) : orgPath(route);
 }
 
 export function projectArtifactFilterState(input: {
@@ -118,15 +159,6 @@ export function projectRelatedSessionFilterStatus(input: {
         JSON.stringify(input.selectedIds) !== JSON.stringify(input.appliedIds)),
     failed: active && input.isError,
   };
-}
-
-export function statusGroupingActive(controller: {
-  groupBy: string;
-  secondaryGroupBy: string;
-}): boolean {
-  return (
-    controller.groupBy === "status" || controller.secondaryGroupBy === "status"
-  );
 }
 
 export function projectArtifactSessionOptions(
@@ -176,4 +208,46 @@ export function projectArtifactMatchesCategory(
     plans: ArtifactSubtype.ImplementationPlan,
   }[category];
   return source.type === ArtifactType.Document && source.subtype === subtype;
+}
+
+export function groupHasParentRow(
+  groups: readonly { items: readonly GenericArtifact[] }[] | undefined,
+  rowId: string,
+  hasChildren: (item: GenericArtifact) => boolean
+): boolean {
+  return (
+    groups
+      ?.find((group) => group.items.some((item) => item.id === rowId))
+      ?.items.some(hasChildren) === true
+  );
+}
+
+export function projectArtifactCommentCount(
+  artifact: DetailedArtifact,
+  people: { commentCount?: number } | undefined
+): number | undefined {
+  return people?.commentCount ?? artifact.commentCount;
+}
+
+export function projectArtifactBranchStatus(
+  artifact: DetailedArtifact
+): BranchStatus | undefined {
+  return artifact.type === ArtifactType.Branch
+    ? artifact.branchStatus
+    : undefined;
+}
+
+export function projectArtifactOwnerLabels(
+  rows: readonly GenericArtifact[],
+  organizationUsers: readonly { id: string; name: string }[]
+) {
+  const labels = new Map(
+    artifactOwnerFilterOptions(rows).map((option) => [option.id, option])
+  );
+  for (const user of organizationUsers) {
+    if (!labels.has(user.id)) {
+      labels.set(user.id, { id: user.id, label: user.name });
+    }
+  }
+  return [...labels.values()];
 }

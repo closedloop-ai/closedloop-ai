@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 let mockAuthContext: import("@/lib/auth/with-auth").AuthContext;
-const enabledFlags = vi.hoisted(() => new Set<unknown>());
 
 vi.mock("@/lib/auth/with-any-auth", () => ({
   withAnyAuth:
@@ -15,10 +14,6 @@ vi.mock("@/lib/identifier-utils", async () => {
   );
   return { ...actual, resolveProjectId: vi.fn() };
 });
-vi.mock("@/lib/feature-flag-identity", () => ({
-  isFeatureFlagEnabledForAnyIdentity: (flag: unknown) =>
-    Promise.resolve(enabledFlags.has(flag)),
-}));
 vi.mock("@/app/documents/project-artifact-placement-service", () => ({
   projectArtifactPlacementService: { getProjectPlacementState: vi.fn() },
 }));
@@ -42,9 +37,8 @@ import {
   ProjectArtifactPlacementPosition,
   ProjectArtifactPlacementSource,
 } from "@repo/api/src/types/project-artifact-placement";
-import { Result, Status } from "@repo/api/src/types/result";
+import { Result } from "@repo/api/src/types/result";
 import { placeProjectArtifactsWithLanePatch } from "@/app/artifacts/project-artifact-board-placement";
-import { MANUAL_ARTIFACT_ORDERING_SERVER_FLAG } from "@/lib/feature-flags/server-feature-flags";
 import { resolveProjectId } from "@/lib/identifier-utils";
 import {
   createMockRequest,
@@ -59,7 +53,6 @@ const TARGET_ID = "00000000-0000-4000-8000-000000000003";
 
 const placeWithLanePatch = vi.mocked(placeProjectArtifactsWithLanePatch);
 
-/** The request shape the board sends for a drop into another status lane. */
 function boardDrag() {
   return {
     destinationProjectId: PROJECT_ID,
@@ -86,7 +79,6 @@ function postBoardDrag() {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  enabledFlags.clear();
   mockAuthContext = createTestAuthContext();
   vi.mocked(resolveProjectId).mockResolvedValue(PROJECT_ID);
   placeWithLanePatch.mockResolvedValue(
@@ -108,10 +100,8 @@ beforeEach(() => {
   );
 });
 
-describe("board drag through the placement route gate", () => {
-  it("admits a board drag with manual-artifact-ordering on", async () => {
-    enabledFlags.add(MANUAL_ARTIFACT_ORDERING_SERVER_FLAG);
-
+describe("board drag through the placement route", () => {
+  it("admits a board drag", async () => {
     const response = await postBoardDrag();
 
     expect(response.status).toBe(200);
@@ -127,12 +117,5 @@ describe("board drag through the placement route gate", () => {
       expect.objectContaining({ userId: mockAuthContext.user.id }),
       { recordPlaced: undefined }
     );
-  });
-
-  it("refuses the board drag with manual-artifact-ordering off", async () => {
-    const response = await postBoardDrag();
-
-    expect(response.status).toBe(Status.NotFound);
-    expect(placeWithLanePatch).not.toHaveBeenCalled();
   });
 });

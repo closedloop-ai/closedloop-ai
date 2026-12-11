@@ -1,19 +1,3 @@
-/**
- * @file historical-parse-worker-response-support.ts
- * @description Shared support for the historical-parse worker suites — the
- * response-envelope narrowing below, plus the session fixture and diagnostic
- * pattern that both `historical-parse-worker-protocol.test.ts` (schema) and
- * `utility-process-historical-parse-runner.test.ts` (runner lifecycle) assert
- * against, so the split suites cannot drift apart.
- *
- * Two narrowings are folded into one call. The parse result is a
- * `success | failure` union, and the response it carries is itself a
- * `parsed | failed` union whose `sessions` exist on ONE arm — so reaching
- * through either union (or asserting a discriminant with `assert.equal`, which
- * does not narrow) hides the wrong arm behind a downstream `undefined`. Going
- * through this guard makes the suite fail on the response it actually got.
- */
-
 import { ToolResultState } from "@repo/api/src/types/operation-claims";
 import { requestKeyFor } from "@repo/lib/harness/request-key";
 import { claudeTranscriptEntryUuidScheme } from "@repo/lib/harness/usage-dedup";
@@ -30,16 +14,13 @@ import {
 } from "../src/main/collectors/types.js";
 import { makeSession as baseSession } from "./normalized-session-test-utils.js";
 
-/** Nonfatal per-request diagnostic, asserted by both worker suites. */
 export const INVALID_WORKER_RESPONSE_REQUEST_PATTERN =
   /invalid response for historical-parse-1/;
 
-/** The exact result shape `historicalParseWorkerResponseSchema.safeParse` returns. */
 type WorkerResponseParseResult = ReturnType<
   typeof historicalParseWorkerResponseSchema.safeParse
 >;
 
-/** Sessions of a validated `parsed` worker response; throws on any other outcome. */
 export function parsedSessions(
   result: WorkerResponseParseResult
 ): NormalizedSession[] {
@@ -57,7 +38,6 @@ export function parsedSessions(
   return response.sessions;
 }
 
-/** The canonical worker-suite session fixture, keyed only by session id. */
 export function makeSession(sessionId: string): NormalizedSession {
   return baseSession({
     sessionId,

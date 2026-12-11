@@ -1,29 +1,10 @@
-/**
- * @file skill-files.ts — the leaf filesystem, deterministic-id and SKILL.md
- * frontmatter primitives every pack/definition scanner is built out of.
- *
- * Extracted from pack-scanner.ts (ISS-7686) for the reason claude-home.ts was
- * extracted before it: `marketplace-scan.ts` needs these primitives and
- * pack-scanner.ts calls into `marketplace-scan.ts`, so leaving them in
- * pack-scanner.ts would make those two modules import each other. Nothing here
- * knows about packs, marketplaces or a scan sink — it probes and parses.
- *
- * The `fs` calls stay synchronous: this is filesystem probing, not a hot path.
- */
-
 import { createHash } from "node:crypto";
 import { lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { isTccProtectedPath } from "../../shared/sandbox-policy.js";
 
-// Hoisted per Ultracite's `useTopLevelRegex`. Both are stateless (no `g`/`y`
-// flag), so a single shared literal behaves exactly as the per-call ones did.
 const FRONTMATTER_BLOCK_PATTERN = /^---\r?\n([\s\S]*?)\r?\n---/;
 const LINE_BREAK_PATTERN = /\r?\n/;
-
-// ---------------------------------------------------------------------------
-// Filesystem helpers (sync — fine for probing)
-// ---------------------------------------------------------------------------
 
 export function safeStat(p: string) {
   try {
@@ -33,9 +14,6 @@ export function safeStat(p: string) {
   }
 }
 
-// ISS-11914: the two readers below return nothing for a TCC-protected path,
-// where listing or reading raises a macOS permission prompt. The pack scans and
-// the recursive walker read through them.
 export function safeReadDir(p: string) {
   if (isTccProtectedPath(p)) {
     return [];
@@ -71,10 +49,6 @@ export function isSymlink(p: string): boolean {
   return !!st && st.isSymbolicLink();
 }
 
-// ---------------------------------------------------------------------------
-// Deterministic IDs and frontmatter
-// ---------------------------------------------------------------------------
-
 export function deterministicSkillId(
   harness: string,
   installPath: string,
@@ -86,23 +60,6 @@ export function deterministicSkillId(
     .slice(0, 32);
 }
 
-/**
- * Parse YAML frontmatter from a SKILL.md file. Lenient: missing fields are
- * returned as null rather than throwing. Returns null when no frontmatter
- * block is present.
- */
-/**
- * Unquote a YAML scalar value read from frontmatter.
- *
- * A double-quoted value (the form our writers emit via `JSON.stringify`, which
- * is a valid YAML double-quoted flow scalar) must be *unescaped*, not merely
- * stripped of its outer quotes — otherwise a name/description containing a quote
- * or backslash (e.g. `Deploy: production "now"`) round-trips back with literal
- * `\"`/`\\` in it. JSON string-escapes are a subset of YAML double-quote
- * escapes, so `JSON.parse` decodes them faithfully; we fall back to a plain
- * strip if the value is not valid JSON. Single-quoted scalars keep the simple
- * strip (YAML single quotes only escape `''`, which our writers never emit).
- */
 function unquoteScalar(value: string): string {
   if (value.startsWith('"') && value.endsWith('"') && value.length >= 2) {
     try {
@@ -143,15 +100,6 @@ export function parseSkillFrontmatter(
   return fields;
 }
 
-// ---------------------------------------------------------------------------
-// Recursive skill-file walker
-// ---------------------------------------------------------------------------
-
-/**
- * Walk a directory recursively (bounded depth) and yield every SKILL.md path.
- * Symlinks inside a pack are followed once; depth is capped to avoid runaway
- * traversal if a user has a weird layout.
- */
 export function findSkillFiles(root: string, maxDepth = 6): string[] {
   const results: string[] = [];
   const stack: Array<{ dir: string; depth: number }> = [

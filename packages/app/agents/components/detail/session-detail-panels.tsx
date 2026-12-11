@@ -38,27 +38,10 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
-/**
- * ISS-5366: the caption under a Subagents MetricCard with no count.
- *
- * Worded to match `SubagentTypesBody`'s unavailable line — both describe the
- * same missing agent rows, and two different sentences for one cause reads as
- * two different problems. No "yet": the cause can be a producer that will never
- * report them, and "yet" promises data that is on its way.
- */
 const SUBAGENT_COUNT_UNAVAILABLE_DETAIL = "Not available for this session";
 
 export type SessionSummaryMetric = {
   label: string;
-  /**
-   * ISS-4979 (#4291 review): nullable, and passed to `MetricCard` unchanged.
-   * `MetricCard` derives its own no-data state from a nullish `value` and
-   * renders the muted "No data" glyph; a builder that coerces the absence to an
-   * em-dash STRING defeats that path and prints the rule character in the bold
-   * 2xl value slot, which FEA-4236 exists to prevent. Absence belongs in the
-   * type, not in a placeholder string. Pair with a `detail` caption that says
-   * why the value is missing.
-   */
   value: string | null;
   detail?: string;
   info?: { what: string; how?: string };
@@ -139,18 +122,6 @@ export function SessionSummaryMetrics({ metrics }: SessionSummaryMetricsProps) {
   );
 }
 
-/**
- * FEA-3644: a metadata value that never spills outside its column. Long,
- * unbroken values (working directories, branch names, paths) truncate with an
- * ellipsis and surface the full value on hover/focus via the shared tooltip,
- * matching the sessions table's branch/repo chip pattern.
- *
- * The tooltip is opt-in per value: only genuinely clipped text becomes a
- * focusable button with a tooltip. Short values that fit (owner, harness, ids)
- * render as a plain span so a keyboard user doesn't tab through a button on
- * every field and a screen reader doesn't announce "button" on a value that
- * repeats text already fully visible.
- */
 function MetadataValue({
   value,
   className,
@@ -161,17 +132,12 @@ function MetadataValue({
   const textRef = useRef<HTMLSpanElement>(null);
   const [isTruncated, setIsTruncated] = useState(false);
 
-  // Measure after layout and on resize: a value is clipped when its rendered
-  // content is wider than the column track it occupies. `value` is a dependency
-  // so a new string re-measures (its width, and thus whether it overflows, can
-  // differ from the previous render).
   useEffect(() => {
     const element = textRef.current;
     if (!element) {
       return;
     }
     const measure = () => {
-      // Reading textContent ties the measurement to the current `value`.
       const clipped = element.scrollWidth > element.clientWidth;
       setIsTruncated(clipped && element.textContent === value);
     };
@@ -188,7 +154,6 @@ function MetadataValue({
     <span
       className={cn(
         "block min-w-0 truncate",
-        // Only clipped values are focusable, so only they carry a focus ring.
         isTruncated && `rounded-sm ${CHIP_FOCUS_RING_CLASS}`,
         className
       )}
@@ -432,13 +397,6 @@ export function SessionOverviewSection({ stats }: SessionOverviewSectionProps) {
             label="Tool calls"
             value={stats.toolCalls.toLocaleString()}
           />
-          {/* ISS-5366: a null count is UNKNOWN, not zero. Passed through
-              nullish so `MetricCard` renders its own muted no-data slot, with a
-              caption naming the cause — the same treatment the Duration card
-              beside it already uses, and the same vocabulary the "Subagent
-              types" box below uses for the identical gap. Before this, the two
-              panels disagreed: a confident "0" here against "aren't available
-              for this session" there. */}
           <MetricCard
             detail={
               stats.subagents === null
@@ -485,8 +443,6 @@ export function SessionOverviewSection({ stats }: SessionOverviewSectionProps) {
           </div>
 
           <div className="rounded-xl border border-border/80 bg-muted/10 p-4">
-            {/* The h4 renders in EVERY state so the section never drops out of
-                the document outline when a session has no subagents. */}
             <h4 className="font-medium text-sm">Subagent types</h4>
             <SubagentTypesBody stats={stats} />
           </div>
@@ -566,23 +522,7 @@ export function JsonPanel({
   );
 }
 
-/**
- * ISS-4677: three DISTINCT states for the Overview "Subagent types" tally, so
- * the panel cannot say "No subagent activity." about data that never arrived.
- *
- *  - agent rows unavailable → say so, and offer no count;
- *  - rows arrived, no subagents → a real, knowable zero;
- *  - otherwise → the busiest-first, capped tally, which now EXCLUDES the
- *    session's own main agent and therefore reconciles with the Subagents
- *    metric above (it previously counted the root row under a "main" label,
- *    rendering "1" for a session that ran no subagents at all).
- */
 function SubagentTypesBody({ stats }: { stats: SessionOverviewStats }) {
-  // Optional + additive: a producer that predates the flag omits it, and the
-  // pre-ISS-4677 assumption was "available". One vocabulary across all three
-  // states — the heading's, "subagent types" — so the box does not call the same
-  // thing three names. No "yet": the cause can be a desktop build that will
-  // never report it, and "yet" promises data that is on its way.
   if (stats.subagentTypesAvailable === false) {
     return (
       <p className="mt-3 text-muted-foreground text-sm">
@@ -611,12 +551,6 @@ function SubagentTypesBody({ stats }: { stats: SessionOverviewStats }) {
           </Chip>
         ))}
       </div>
-      {/* The list is a capped shortlist, so it is stated as a plain muted line
-          BELOW the chips rather than as another chip: a meta-count wearing the
-          same shape as the real types reads as one of them, and its number would
-          be parsed in the same unit as the agent counts beside it. Both numbers
-          are named, because the reader needs the agent count to reconcile the
-          visible chips against the Subagents metric above. */}
       {omittedTypes > 0 ? (
         <p className="mt-2 text-muted-foreground text-xs">
           {omittedTypes} more {omittedTypes === 1 ? "type" : "types"} not shown

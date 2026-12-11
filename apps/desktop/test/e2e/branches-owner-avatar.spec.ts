@@ -1,4 +1,3 @@
-/** A launched authenticated Desktop Branches list uses the linked Clerk photo. */
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -32,11 +31,8 @@ import {
   OWNER_WITH_PHOTO_NAME,
   OWNER_WITHOUT_PHOTO_NAME,
 } from "../../../../e2e/helpers/branch-owner-avatar-fixture";
-import {
-  branchCardFieldValue,
-  branchCardFor,
-} from "../../../../e2e/helpers/branches-compact-card";
 import { makeAnalytics } from "../../../../e2e/helpers/branches-surface-fixtures";
+import { sessionsListResponseBody } from "../../../../e2e/helpers/sessions-keyset-fixtures.ts";
 import {
   sessionListRow,
   sessionsUsageSummary,
@@ -66,7 +62,6 @@ const COLLABORATORS_CELL = '[data-column-id="collaborators"]';
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 const RECENT_ACTIVITY_AT = new Date(Date.now() - ONE_DAY_MS).toISOString();
 
-// One initial on every avatar (Nerys, 2026-10-22).
 test("Branches Owner photo and initials agree with the web contract", async () => {
   test.setTimeout(180_000);
   const claudeHome = fs.mkdtempSync(path.join(os.tmpdir(), "iss-7397-claude-"));
@@ -92,11 +87,17 @@ test("Branches Owner photo and initials agree with the web contract", async () =
         writeApiResult(response, sessionsUsageSummary({ totalSessions: 2 }));
         return true;
       }
-      writeApiResult(response, {
-        items: sessionOwnerRows(),
-        total: 2,
-        viewerScope: AgentSessionViewerScope.Organization,
-      });
+      writeApiResult(
+        response,
+        sessionsListResponseBody(
+          new URL(request.url ?? "/", "http://127.0.0.1").href,
+          {
+            items: sessionOwnerRows(),
+            total: 2,
+            viewerScope: AgentSessionViewerScope.Organization,
+          }
+        )
+      );
       return true;
     },
     listFactory: branchListResponse,
@@ -118,7 +119,6 @@ test("Branches Owner photo and initials agree with the web contract", async () =
               gatewayId: AUTHENTICATED_GATEWAY_ID,
               id: PROFILE_ID,
               name: "ISS-7397 Owner Avatar E2E",
-              relayOrigin: "http://127.0.0.1:9",
               webAppOrigin: "http://127.0.0.1:3000",
             },
           ],
@@ -228,12 +228,11 @@ test("Branches Owner photo and initials agree with the web contract", async () =
       expect(clerkRequests).toBeGreaterThan(0);
 
       await page.setViewportSize({ width: 768, height: 800 });
-      const card = branchCardFor(page, `#/branches/${OWNER_PHOTO_BRANCH_ID}`);
-      const cardOwner = branchCardFieldValue(card, "Owner");
-      await expect(cardOwner.getByText(OWNER_WITH_PHOTO_NAME)).toBeVisible();
+      await photoOwner.scrollIntoViewIfNeeded();
       await expect(
-        cardOwner.locator('img[data-slot="avatar-image"]')
-      ).toHaveAttribute("src", CLERK_AVATAR_URL);
+        photoOwner.getByText(OWNER_WITH_PHOTO_NAME)
+      ).toBeInViewport();
+      await expect(photo).toHaveAttribute("src", CLERK_AVATAR_URL);
 
       await page.setViewportSize({ width: 1280, height: 800 });
       await gotoHash(page, "/sessions");

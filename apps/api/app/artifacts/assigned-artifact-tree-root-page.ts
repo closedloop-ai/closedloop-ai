@@ -1,9 +1,11 @@
 import { LinkType } from "@repo/api/src/types/artifact";
 import type { AssignedTreeSort } from "@repo/api/src/types/assigned-tree-sort";
-import { ArtifactType, Prisma, withDb } from "@repo/database";
+import { Prisma, withDb } from "@repo/database";
+import { sourceVisibleArtifactSql } from "@/lib/github/source-access";
 import {
   assignedAnchorScopeSql,
   buildAnchorNarrowingSql,
+  nonTaskTypeExclusionSql,
   type TreeAnchorFilters,
 } from "./assigned-artifact-tree-anchors";
 import { MAX_CHAIN_DEPTH } from "./assigned-artifact-tree-graph";
@@ -12,29 +14,8 @@ import {
   assignedTreeRootSortJoinSql,
 } from "./assigned-tree-root-sort";
 
-/**
- * ISS-10472 Phase A: order and count the assignee's ROOT GROUPS in one
- * statement, ids only.
- *
- * The read this replaces fetched at most `MAX_TREE_ANCHORS + 1` anchor ids into
- * Node and climbed to roots there, so a reader with more than 500 assigned
- * artifacts could not reach row 501 by any route. Here the anchor set is an
- * UNCAPPED CTE and `LIMIT`/`OFFSET` apply to the distinct roots instead, which
- * is what makes the later pages reachable at all.
- *
- * It reproduces the Node derivation in `assigned-artifact-tree-service.ts`
- * (`classifyParentEdges` → `adoptCanonicalParent` → `resolveInScopeRootIds`),
- * with one deliberate difference recorded in {@link canonicalParentLateralSql}.
- */
 export type RootPage = {
-  /** Root artifact ids for this page, in the requested order. */
   ids: string[];
-  /**
-   * Total distinct roots behind the same predicate, read in the SAME snapshot
-   * as `ids` via `count(*) OVER ()`. An exact total, not a floor: two
-   * statements could report `50 items, total 49` across a concurrent write,
-   * and one window function cannot.
-   */
   total: number;
 };
 
@@ -45,56 +26,23 @@ export type RootPageInput = {
   limit: number;
   offset: number;
   filters?: TreeAnchorFilters;
-  /** ISS-12636: the requested root column, or stack rank when absent. */
   sort?: AssignedTreeSort;
 };
 
-/** Resolve one page of root groups, plus the exact total behind it. */
 export async function resolveRootPage(input: RootPageInput): Promise<RootPage> {
   const rows = await withDb((db) =>
     db.$queryRaw<Array<{ id: string | null; total: number }>>(
       rootPageSql(input)
     )
   );
-  // The count is aggregated independently of the page, so an OUT-OF-RANGE page
-  // still reports the real total. Reporting 0 there instead would be read as an
-  // empty SET — the caller cannot clamp off a 0, and the grouped read already
-  // returns the real total on the same request (marisolashgrove/tamsinb, PR
-  // #9026).
   return {
     ids: rows.flatMap((row) => (row.id === null ? [] : [row.id])),
     total: Number(rows[0]?.total ?? 0),
   };
 }
 
-/**
- * `PRODUCES` as an inlined enum literal.
- *
- * Built from the enum constant, never from input. Inlined for the same reason
- * `SESSION_TYPE_LITERAL` is in the anchors module: a bound `$n::"LinkType"` is
- * an I/O cast Postgres does not fold, so it proves nothing against the
- * `(organization_id, target_id, link_type)` index the upward climb depends on.
- */
 const PRODUCES_LINK_LITERAL = Prisma.raw(`'${LinkType.Produces}'::"LinkType"`);
 
-/** `BRANCH` inlined from the enum constant, never from input. */
-const BRANCH_TYPE_LITERAL = Prisma.raw(
-  `'${ArtifactType.BRANCH}'::"ArtifactType"`
-);
-
-/**
- * One cursor's canonical parent, or no row.
- *
- * Suppressed edges retain lineage but cannot parent a tree node. An explicit
- * canonical edge wins over legacy edges; ties retain the established creation
- * order and id tiebreak. The same election runs in the downward walk below.
- *
- * `project_id IS NOT NULL AND = ` is `sharesProject`: the per-project tree
- * treats a null on either side as no shared project (FEA-1749 makes
- * `project_id` nullable for every type), so two project-less artifacts must
- * never merge into one component. A bare `=` already yields NULL for a null
- * operand, so the explicit `IS NOT NULL` is documentation rather than logic.
- */
 function canonicalParentLateralSql(organizationId: string): Prisma.Sql {
   return Prisma.sql`
           SELECT l.source_id AS parent_id, parent.project_id AS parent_project_id
@@ -102,6 +50,19 @@ function canonicalParentLateralSql(organizationId: string): Prisma.Sql {
           JOIN artifacts parent
             ON parent.id = l.source_id
            AND parent.organization_id = ${organizationId}::uuid
+           AND ${sourceVisibleArtifactSql(Prisma.sql`parent.id`, organizationId)}
+           -- ISS-12756: the climb does not walk THROUGH a branch or a session
+           -- either, so neither can become a root.
+           --
+           -- This CHANGES what the board shows, in the direction of showing
+           -- MORE. An anchor whose canonical parent is a branch used to climb
+           -- onto that branch, and the branch-typed root was then dropped (by
+           -- the renderable CTE below on the paged read, by pruneBranchSubtrees
+           -- on the unpaged one) taking the assigned anchor down with it, so
+           -- such a task was invisible on My Tasks. Skipping the branch here
+           -- leaves the anchor as its own root, and it renders. Branches are
+           -- not tasks; the task hanging off one still is.
+           ${nonTaskTypeExclusionSql("parent")}
           WHERE l.organization_id = ${organizationId}::uuid
             AND l.target_id = climb.cursor_id
             AND l.link_type = ${PRODUCES_LINK_LITERAL}
@@ -114,46 +75,6 @@ function canonicalParentLateralSql(organizationId: string): Prisma.Sql {
           LIMIT 1`;
 }
 
-/**
- * The root derivation, as a `WITH RECURSIVE` prefix every root read shares.
- *
- * Extracted because ISS-10472 has TWO readers of it — the ungrouped page below
- * and the grouped section read in `assigned-tree-root-sections.ts` — and a
- * second copy of this climb would be a second definition of what a root IS.
- * The consumer appends its own final `SELECT` over `distinct_roots`.
- *
- * `roots` takes the TERMINAL of each anchor's climb (`DISTINCT ON (anchor_id)
- * ... ORDER BY anchor_id, depth DESC`) rather than every node without a
- * canonical parent. The difference is load-bearing and `resolveInScopeRootIds`
- * states it: an artifact reached only as a CROSS-PROJECT parent has no
- * canonical parent of its own, and promoting it to a top-level row would show
- * the viewer someone else's work. Climbing from the anchors yields exactly the
- * component roots that carry one.
- *
- * `artifact_links` is user-writable, so a canonical-parent CYCLE (A→B→A) is
- * representable and has no node without a parent to be the root. Node's
- * `createsCycle` refuses to adopt whichever closing edge it reaches first,
- * which leaves exactly ONE member unparented; the climb cannot copy that,
- * because a climb started from each member terminates on a different one — so
- * with two members of one cycle assigned, BOTH came back as roots and the
- * materializer then emitted each as a root AND as the other's child, repeating
- * one component across pages (whitlockk, PR #9026).
- *
- * `closes_cycle` marks the row whose parent is already on the path, which ends
- * that climb and leaves the cycle's members as the path's tail. The cycle's
- * REPRESENTATIVE is then the member whose canonical parent is the LOWEST id in
- * it — which is where Node's refusal lands when it climbs from that lowest
- * member, and which every member of the cycle computes identically, so the
- * component collapses to one root however many of its members are assigned.
- * The nodes BELOW it keep their canonical parents, so the downward walk renders
- * the component once: its own path guard stops it closing back on the
- * representative. `MAX_CHAIN_DEPTH` bounds the climb a second time, so a guard
- * bug cannot spin.
- *
- * The anchor set is UNCAPPED, which is the fix: the read this replaces took at
- * most `MAX_TREE_ANCHORS + 1` anchors into Node and climbed there, so a reader
- * with more than 500 assigned artifacts could not reach row 501 by any route.
- */
 export function distinctRootsCteSql(input: {
   assigneeId: string;
   organizationId: string;
@@ -251,35 +172,24 @@ export function distinctRootsCteSql(input: {
     )`;
 }
 
-/**
- * Phase A's ungrouped page: the shared root derivation, ordered by the
- * requested column and sliced by row offset. The grouped board slices by
- * SECTION instead, in `assigned-tree-root-sections.ts`.
- *
- * The total is a CTE aggregate joined to the slice rather than
- * `count(*) OVER ()` beside it: a window function has no row to attach to on a
- * page past the end, so an out-of-range request reported 0 and a caller reading
- * that as an empty set could not clamp back into range. One statement either
- * way, so both still observe one snapshot and cannot report `50 items,
- * total 49`.
- *
- * `LEFT JOIN LATERAL` off a single-row source is what keeps the total readable
- * when the slice is empty: the one row survives with a NULL id, which the
- * caller drops.
- */
 function rootPageSql(input: RootPageInput): Prisma.Sql {
   const { limit, offset } = input;
   return Prisma.sql`
     ${distinctRootsCteSql(input)},
     -- Branches are not tasks (ISS-12463), and pruneBranchSubtrees removes a
-    -- BRANCH-typed root on the client. Counting one here would make the total
-    -- promise a row the board is required to drop, so the footer would read
-    -- "10 of 500" over nine rows. The count has to be of what can render.
+    -- the columns the ORDER BY below needs, which distinct_roots carries only
+    -- as ids.
+    --
+    -- It used to also filter out a BRANCH-typed root, because the climb could
+    -- terminate on one and counting it would promise a row the board then
+    -- dropped. ISS-12756 excluded both non-task types from the climb itself, so
+    -- no branch reaches distinct_roots and that predicate could no longer fire.
+    -- One place decides what is on this tree; a second filter that can never
+    -- match is the kind that rots unnoticed.
     renderable AS (
       SELECT a.*
       FROM distinct_roots
       JOIN artifacts a ON a.id = distinct_roots.root_id
-      WHERE a.type <> ${BRANCH_TYPE_LITERAL}
     )
     SELECT (SELECT count(*)::int FROM renderable) AS total, page.id
     FROM (SELECT 1) AS counted
@@ -297,7 +207,6 @@ function rootPageSql(input: RootPageInput): Prisma.Sql {
   `;
 }
 
-/** One flattened descendant of a page root, in depth-first order. */
 export type PageDescendant = {
   rootId: string;
   id: string;
@@ -305,40 +214,6 @@ export type PageDescendant = {
   depth: number;
 };
 
-/**
- * ISS-10472 Phase B: flatten ONLY the subtrees under this page's roots.
- *
- * Depth-first is the contract `flattenCanonicalSubtree` states, not a
- * preference — `TreeNode` promises "flattened children in depth-first order",
- * so a breadth-first walk emits `[child, sibling, grandchild]` where every
- * consumer expects `[child, grandchild, sibling]`. Sibling order is
- * `created_at ASC, id ASC`, which is `compareByCreatedAtThenId`, the order the
- * assignee-scoped tree's `groupChildren` applies.
- *
- * Returns ids and depths; column hydration stays with the caller so this
- * function owns the WALK and nothing else.
- */
-export async function resolvePageDescendants(input: {
-  organizationId: string;
-  rootIds: string[];
-}): Promise<PageDescendant[]> {
-  if (input.rootIds.length === 0) {
-    return [];
-  }
-  const rows = await withDb((db) =>
-    db.$queryRaw<
-      Array<{ root_id: string; id: string; parent_id: string; depth: number }>
-    >(pageDescendantsSql(input.organizationId, input.rootIds))
-  );
-  return rows.map((row) => ({
-    rootId: row.root_id,
-    id: row.id,
-    parentId: row.parent_id,
-    depth: Number(row.depth),
-  }));
-}
-
-/** Resolve rank-ordered descendants without a rollout-mode parameter. */
 export async function resolveManuallyOrderedPageDescendants(input: {
   organizationId: string;
   rootIds: string[];
@@ -359,21 +234,6 @@ export async function resolveManuallyOrderedPageDescendants(input: {
   }));
 }
 
-/**
- * The sibling sort key as ONE fixed-width text element.
- *
- * v1 planned to precompute sibling ordinals because a window function is not
- * allowed in a recursive term. Encoding the key itself sidesteps that: Postgres
- * compares arrays element-wise, and a fixed-width `YYYYMMDDHH24MISSUS` stamp
- * followed by the uuid sorts lexicographically exactly as
- * `(created_at ASC, id ASC)` sorts — so `ORDER BY sort_path` IS the depth-first
- * walk, with no second pass and nothing precomputed over rows this page never
- * touches.
- *
- * Fixed width is load-bearing. A variable-width stamp would let `'9…'` sort
- * after `'10…'`, which is the one way this expression can silently stop
- * matching the comparator.
- */
 const SIBLING_SORT_KEY_SQL = Prisma.raw(
   `to_char(child.created_at, 'YYYYMMDDHH24MISSUS') || child.id::text`
 );
@@ -383,96 +243,6 @@ const MANUAL_CHILD_SORT_KEY_SQL = Prisma.sql`
   lpad((COALESCE(l.sort_order, 0)::bigint + 2147483648)::text, 10, '0') ||
   ${SIBLING_SORT_KEY_SQL}
 `;
-
-/**
- * Descend from the page's roots, keeping only edges whose child names THIS
- * node as its canonical parent.
- *
- * The canonical test is re-derived per candidate child rather than precomputed
- * over the organization: a precomputed edge set would have to resolve every
- * artifact's parent before the walk could start, which is the unbounded work
- * Phase B exists to avoid. The correlated subquery is the same
- * same-project canonical-PRODUCES rule {@link canonicalParentLateralSql} applies
- * on the way up, so a node cannot be a child here without being a descendant
- * there.
- *
- * That one test also carries the cross-project rule, which is why no separate
- * `child.project_id = descend.project_id` filter appears here: the subquery
- * already requires the child's canonical parent to share the CHILD's project,
- * so a parent in another project can never equal `descend.id`, and a null
- * project on either side yields no canonical row at all. Mutation testing is
- * what established that — deleting such a filter changed no result, which made
- * it an unreachable branch rather than a guard. If it ever returns as a
- * pre-filter it comes back with a measurement, not on suspicion.
- *
- * `NOT (… = ANY(descend.path))` guards the same user-writable cycle the upward
- * climb guards, and `MAX_CHAIN_DEPTH` bounds it a second time. Node's `visited`
- * set does this work there.
- */
-function pageDescendantsSql(
-  organizationId: string,
-  rootIds: string[]
-): Prisma.Sql {
-  const org = Prisma.sql`${organizationId}::uuid`;
-  return Prisma.sql`
-    WITH RECURSIVE descend AS (
-      SELECT
-        root.id AS root_id,
-        root.id AS id,
-        NULL::uuid AS parent_id,
-        root.project_id,
-        0 AS depth,
-        ARRAY[]::text[] AS sort_path,
-        ARRAY[root.id] AS path
-      FROM artifacts root
-      WHERE root.organization_id = ${org}
-        AND root.id IN (${Prisma.join(
-          rootIds.map((id) => Prisma.sql`${id}::uuid`)
-        )})
-      UNION ALL
-      SELECT
-        descend.root_id,
-        child.id,
-        descend.id,
-        child.project_id,
-        descend.depth + 1,
-        descend.sort_path || (${SIBLING_SORT_KEY_SQL}),
-        descend.path || child.id
-      FROM descend
-      JOIN artifact_links l
-        ON l.organization_id = ${org}
-       AND l.source_id = descend.id
-       AND l.link_type = ${PRODUCES_LINK_LITERAL}
-       AND l.metadata #> '{hierarchy,suppressed}' IS DISTINCT FROM 'true'::jsonb
-      JOIN artifacts child
-        ON child.id = l.target_id
-       AND child.organization_id = ${org}
-      WHERE descend.depth < ${MAX_CHAIN_DEPTH}
-        AND NOT (child.id = ANY(descend.path))
-        AND descend.id = (
-          SELECT canonical.source_id
-          FROM artifact_links canonical
-          JOIN artifacts canonical_parent
-            ON canonical_parent.id = canonical.source_id
-           AND canonical_parent.organization_id = ${org}
-          WHERE canonical.organization_id = ${org}
-            AND canonical.target_id = child.id
-            AND canonical.link_type = ${PRODUCES_LINK_LITERAL}
-            AND canonical.metadata #> '{hierarchy,suppressed}' IS DISTINCT FROM 'true'::jsonb
-            AND canonical_parent.project_id IS NOT NULL
-            AND canonical_parent.project_id = child.project_id
-          ORDER BY
-            COALESCE(canonical.metadata #> '{hierarchy,canonical}' = 'true'::jsonb, false) DESC,
-            canonical.created_at ASC, canonical.id ASC
-          LIMIT 1
-        )
-    )
-    SELECT descend.root_id, descend.id, descend.parent_id, descend.depth
-    FROM descend
-    WHERE descend.depth > 0
-    ORDER BY descend.root_id, descend.sort_path
-  `;
-}
 
 function manualPageDescendantsSql(
   organizationId: string,
@@ -491,6 +261,7 @@ function manualPageDescendantsSql(
         ARRAY[root.id] AS path
       FROM artifacts root
       WHERE root.organization_id = ${org}
+        AND ${sourceVisibleArtifactSql(Prisma.sql`root.id`, organizationId)}
         AND root.id IN (${Prisma.join(
           rootIds.map((id) => Prisma.sql`${id}::uuid`)
         )})
@@ -512,6 +283,16 @@ function manualPageDescendantsSql(
       JOIN artifacts child
         ON child.id = l.target_id
        AND child.organization_id = ${org}
+       AND ${sourceVisibleArtifactSql(Prisma.sql`child.id`, organizationId)}
+       -- ISS-12756: neither a branch nor a session is on this tree. Excluded
+       -- in the JOIN rather than filtered from the result, so the walk cannot
+       -- descend THROUGH one either, which is the operator's instruction.
+       -- A branch is NOT a leaf: it produces documents, so cutting here drops
+       -- those too. That matches what pruneBranchSubtrees already did in the
+       -- browser, which removed a branch AND its whole subtree, because
+       -- leaving the subtree behind orphans rows whose parent id points at
+       -- nothing.
+       ${nonTaskTypeExclusionSql("child")}
       WHERE descend.depth < ${MAX_CHAIN_DEPTH}
         AND NOT (child.id = ANY(descend.path))
         AND descend.id = (
@@ -520,6 +301,11 @@ function manualPageDescendantsSql(
           JOIN artifacts canonical_parent
             ON canonical_parent.id = canonical.source_id
            AND canonical_parent.organization_id = ${org}
+           AND ${sourceVisibleArtifactSql(Prisma.sql`canonical_parent.id`, organizationId)}
+           -- The election sees the parents the climb sees (ISS-12756): a branch
+           -- or session parent skipped there must not be elected here, or the
+           -- walk rejects the document edge the climb took.
+           ${nonTaskTypeExclusionSql("canonical_parent")}
           WHERE canonical.organization_id = ${org}
             AND canonical.target_id = child.id
             AND canonical.link_type = ${PRODUCES_LINK_LITERAL}
@@ -539,32 +325,12 @@ function manualPageDescendantsSql(
   `;
 }
 
-/** A cross-project PRODUCES edge into one of the page's nodes. */
 export type PageExternalParent = {
   childId: string;
   parentId: string;
   linkType: LinkType;
 };
 
-/**
- * ISS-10472: the cross-project parents of THIS page's nodes.
- *
- * The unpaged read gets these for free — `classifyParentEdges` sorts every edge
- * it loaded into canonical or external — so a paged response that omitted them
- * would drop a field the contract carries and `prune-branch-subtrees` passes
- * through to the client. Scoped to the page's node ids, so the cost follows the
- * page rather than the organization.
- *
- * The predicate is the exact complement of the canonical rule: an edge whose
- * parent does NOT share the child's project, which includes a null project on
- * either side. `sharesProject` treats two nulls as unrelated rather than equal
- * (FEA-1749), so `IS DISTINCT FROM` is wrong here and the null cases are
- * spelled out.
- *
- * Deduped on `(child, parent)` in SQL, matching the `seenExternalKeys` set the
- * Node path keys the same way: two edges of different link types between the
- * same pair are one external parent, not two.
- */
 export async function resolvePageExternalParents(input: {
   organizationId: string;
   nodeIds: string[];
@@ -580,9 +346,16 @@ export async function resolvePageExternalParents(input: {
       JOIN artifacts child
         ON child.id = l.target_id
        AND child.organization_id = ${org}
+       AND ${sourceVisibleArtifactSql(Prisma.sql`child.id`, input.organizationId)}
       JOIN artifacts parent
         ON parent.id = l.source_id
        AND parent.organization_id = ${org}
+       AND ${sourceVisibleArtifactSql(Prisma.sql`parent.id`, input.organizationId)}
+       -- ISS-12756: on the PARENT here, because this query surfaces a
+       -- cross-project parent, so a branch or session reaches the response in
+       -- that position rather than as a child. The walks above already keep
+       -- both out of the nodeIds this reads.
+       ${nonTaskTypeExclusionSql("parent")}
       WHERE l.organization_id = ${org}
         AND l.link_type = ${PRODUCES_LINK_LITERAL}
         -- ONE array parameter, never one bind per id: nodeIds is every
@@ -601,8 +374,6 @@ export async function resolvePageExternalParents(input: {
   return rows.map((row) => ({
     childId: row.child_id,
     parentId: row.parent_id,
-    // Only PRODUCES expresses a parent-child relationship, and the predicate
-    // selects nothing else, so this is the edge's type rather than a default.
     linkType: LinkType.Produces,
   }));
 }

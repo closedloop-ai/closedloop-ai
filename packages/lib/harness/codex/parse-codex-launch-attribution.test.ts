@@ -1,13 +1,3 @@
-/**
- * ISS-7259: Codex launch-attribution capture from `session_meta`, asserted
- * through the production parser entry point.
- *
- * Codex states the spawn block twice — top level and nested under
- * `source.subagent.thread_spawn` — and `source` itself is polymorphic (a bare
- * string for a user thread, an object for a spawned one). Both spellings and the
- * polymorphism are exercised here because all three arrive as transcript JSON,
- * which the type system does not constrain.
- */
 import { describe, expect, it } from "vitest";
 import {
   LaunchThreadSource,
@@ -59,9 +49,6 @@ describe("parseCodexRollout — harnessLaunchAttribution", () => {
       { sessionId: "codex-subagent" }
     );
 
-    // Whole-object equality also pins the DELIBERATE omission of `agent_path`:
-    // it is the one member carrying task-derived free text, and a key-by-key
-    // check would stay green if it started leaking into cloud metadata.
     expect(session?.harnessLaunchAttribution).toEqual({
       threadSource: LaunchThreadSource.Subagent,
       agentRole: "logical-lead-investigator",
@@ -71,9 +58,6 @@ describe("parseCodexRollout — harnessLaunchAttribution", () => {
     });
   });
 
-  // Scoped to the spawn DETAILS on purpose: `thread_source` is read only from
-  // the top level (it is never nested in real rollouts), so this case states
-  // nothing about it and the name must not imply otherwise.
   it("reads the spawn details from nested thread_spawn when the top-level copies are absent", async () => {
     const session = await parseCodexRollout(
       [
@@ -105,8 +89,6 @@ describe("parseCodexRollout — harnessLaunchAttribution", () => {
   });
 
   it("omits the facet for a user-started rollout whose source is a bare string", async () => {
-    // The real shape for a terminal launch: `source: "cli"`, no spawn block. The
-    // polymorphism must not throw, and an unspawned thread must not gain a facet.
     const session = await parseCodexRollout(
       [sessionMeta({ originator: "codex-tui", source: "cli" }), userTurn()],
       { sessionId: "codex-root" }
@@ -145,9 +127,6 @@ describe("parseCodexRollout — harnessLaunchAttribution", () => {
   });
 
   it("keeps the FIRST stated value when a later session_meta contradicts it", async () => {
-    // A rollout can carry several session_meta records. Every member here is
-    // first-wins, and each assertion ends on a DIFFERENT value than it starts
-    // on, so an unconditional last-wins overwrite of any one of them fails.
     const session = await parseCodexRollout(
       [
         sessionMeta({
@@ -185,9 +164,6 @@ describe("parseCodexRollout — harnessLaunchAttribution", () => {
   });
 
   it("takes the first STATED spawn word, not the first record", async () => {
-    // The distinction matters: an earlier record that says nothing must not
-    // block a later one that does, or a rollout whose first session_meta omits
-    // `thread_source` would be permanently recorded as unattributed.
     const session = await parseCodexRollout(
       [
         sessionMeta({ originator: "codex-tui" }),
@@ -240,8 +216,6 @@ describe("parseCodexRollout — harnessLaunchAttribution", () => {
   });
 
   it("drops an over-long agent_role instead of carrying free text to the cloud", async () => {
-    // A value this long is not a role name; capturing it would let a malformed
-    // or hostile rollout smuggle task content through an identifier field.
     const session = await parseCodexRollout(
       [
         sessionMeta({
@@ -254,7 +228,6 @@ describe("parseCodexRollout — harnessLaunchAttribution", () => {
       { sessionId: "codex-overlong-role" }
     );
 
-    // The over-long member is dropped; the rest of the facet still lands.
     expect(session?.harnessLaunchAttribution).toEqual({
       threadSource: LaunchThreadSource.Subagent,
       agentNickname: "Leibniz",
@@ -279,12 +252,6 @@ describe("parseCodexRollout — harnessLaunchAttribution", () => {
   });
 
   it("reads role and nickname from source.subagent, the location the collector and fixtures use", async () => {
-    // The canonical desktop fixture (`codexSubagentMeta` in
-    // test/codex-rollout-fixture.ts) and the collector's
-    // `readCodexRolloutLinkage` both put these on `source.subagent` directly —
-    // NOT at the payload top level and NOT inside `thread_spawn`. Reading only
-    // the other two spellings drops role and nickname while parent and depth
-    // still land, so the facet looks populated and is quietly incomplete.
     const session = await parseCodexRollout(
       [
         sessionMeta({
@@ -315,10 +282,6 @@ describe("parseCodexRollout — harnessLaunchAttribution", () => {
   });
 
   it("drops a negative depth, which would otherwise sync as a real hierarchy level", async () => {
-    // `depth` is JSON-controlled. A non-integer like 1.5 is rejected loudly by
-    // the worker's `z.number().int()` boundary, but a negative integer passes
-    // that schema and reaches the cloud as a genuine hierarchy level — a
-    // plausible-but-wrong value, which is worse than a rejection.
     const session = await parseCodexRollout(
       [
         sessionMeta({

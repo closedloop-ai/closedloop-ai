@@ -1,16 +1,3 @@
-/**
- * ISS-12292 — an OPEN pull-request row with no session link, on a USER-TOKEN
- * repo, is re-read by the reconcile sweep, end to end against Postgres.
- *
- * The rows have the prod rtk-ai/rtk shape: repo-less, OPEN, last observed in
- * July by the retired tier-2 history sweep, and no session link, so the
- * targeted tier's session-linked arm never selects them. The PRs have since
- * closed on GitHub.
- *
- * THE PROVIDER AND THE CLERK TOKEN FETCH ARE THE ONLY MOCKS. The sync pool's
- * org-scoped draw, the tier routing, target selection, the projection write
- * and the attempt stamp are production code on real rows.
- */
 import { BranchStatus } from "@repo/api/src/types/branch";
 import { GitHubPRState } from "@repo/api/src/types/github";
 import {
@@ -168,7 +155,6 @@ function providerAnswer(numbers: readonly number[]) {
   };
 }
 
-/** An org member whose GitHub token the sync pool may draw for this org. */
 async function seedConnectedOrg(): Promise<{
   organizationId: string;
   userId: string;
@@ -190,7 +176,6 @@ async function seedConnectedOrg(): Promise<{
   return { organizationId, userId: user.id };
 }
 
-/** The prod rtk-ai/rtk row: repo-less, OPEN, last read in July. */
 async function seedOpenRow(
   organizationId: string,
   userId: string,
@@ -314,7 +299,6 @@ describeIfDb("ISS-12292 user-token-tier unlinked OPEN rows", () => {
     expect(closedRow.prState).toBe(GitHubPRState.Closed);
     expect(closedRow.closedAt).toEqual(new Date(CLOSED_ON_GITHUB_AT));
     expect(closedRow.mergedAt).toBeNull();
-    // PRD-683 D1: only a session-linked branch's pointer may be set here.
     expect(await readBranchPointer(merged.branchArtifactId)).toEqual({
       currentPullRequestDetailId: null,
     });
@@ -369,8 +353,6 @@ describeIfDb("ISS-12292 user-token-tier unlinked OPEN rows", () => {
   it("selects a row whose session-link evidence is NULL, which the session-linked arm drops", async () => {
     const org = await seedConnectedOrg();
     const row = await seedOpenRow(org.organizationId, org.userId, MERGED_PR);
-    // A session_branch link with no recorded fetch mechanism and no desktop
-    // origin: the desktop-origin disjunct evaluates to NULL, not false.
     await withDb((db) =>
       db.pullRequestDetail.update({
         where: { id: row.detailId },
@@ -416,7 +398,6 @@ describeIfDb("ISS-12292 user-token-tier unlinked OPEN rows", () => {
     const tokenless = await organizations.create();
     const tokenlessUser = await createTestUser(tokenless);
     const row = await seedOpenRow(tokenless, tokenlessUser.id, MERGED_PR);
-    // Another org can read the same repository; its token must not be used.
     await seedConnectedOrg();
 
     await runSweep(tokenless);

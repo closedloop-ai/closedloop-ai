@@ -36,8 +36,6 @@ describe("summarizeLookback", () => {
     expect(metrics.totalInputTokens).toBe(300);
     expect(metrics.totalOutputTokens).toBe(150);
     expect(metrics.totalTokens).toBe(450);
-    // Cost is summed from the per-day window (1.5 + 3), NOT the all-time
-    // byModel spend (9) — a windowed token count must not carry a lifetime cost.
     expect(metrics.estimatedCostUsd).toBeCloseTo(4.5);
     expect(metrics.avgSessionDurationSec).toBe(120);
     expect(metrics.totalSkillInvocations).toBe(4);
@@ -46,10 +44,7 @@ describe("summarizeLookback", () => {
   it("uses the payload windowDays for lookbackDays", () => {
     const metrics = summarizeLookback(makeInput(), 1);
 
-    // FEA-2345: lookbackDays now comes from the payload's windowDays (30),
-    // not the caller's lookbackDays parameter.
     expect(metrics.lookbackDays).toBe(30);
-    // Totals come from the payload directly, not re-sliced from byDay.
     expect(metrics.totalTokens).toBe(450);
     expect(metrics.estimatedCostUsd).toBeCloseTo(4.5);
   });
@@ -68,8 +63,6 @@ describe("summarizeLookback", () => {
       })
     );
 
-    // A windowed token count with no windowable cost reports null rather than
-    // overstating spend with the all-time total.
     expect(metrics.totalTokens).toBe(450);
     expect(metrics.estimatedCostUsd).toBeNull();
   });
@@ -86,7 +79,6 @@ describe("summarizeLookback", () => {
       })
     );
 
-    // 2 of 4 shell commands are unwrapped.
     expect(metrics.unwrappedShellCommandRatio).toBeCloseTo(0.5);
   });
 
@@ -141,10 +133,6 @@ describe("hasSubstantiveCoachingActivity", () => {
 });
 
 describe("groundedMetricsHaveActivity", () => {
-  // The renderer's "wait for the corpus to populate" gate reads this on the
-  // metrics a load already returned — it must agree with the generation gate on
-  // the session/event/token signal and treat null (nothing computed) as "keep
-  // waiting".
   it("is false for null metrics (nothing computed yet)", () => {
     expect(groundedMetricsHaveActivity(null)).toBe(false);
   });
@@ -175,11 +163,8 @@ describe("computePeakFrustration (FEA-3399)", () => {
     ]);
 
     expect(peak).not.toBeNull();
-    // Shouting + multiple frustration words + pleading punctuation + the two
-    // adjacent error events push this turn above the quieter ones.
     expect(peak?.score).toBeGreaterThanOrEqual(2);
     expect(peak?.nearbyErrorCount).toBe(2);
-    // No raw secret leaves the device.
     expect(peak?.excerpt).not.toContain("sk_live_deadbeefsecret");
     expect(peak?.excerpt).toContain("[REDACTED:sk_live]");
     expect(peak?.sessionName).toBe("Session");
@@ -196,7 +181,6 @@ describe("computePeakFrustration (FEA-3399)", () => {
 
   it("ignores non-user events when scoring frustration", () => {
     const peak = computePeakFrustration([
-      // An assistant/tool event with frustration-shaped text must not count.
       shellEvent("STOP WRONG again please!!"),
     ]);
 
@@ -225,13 +209,11 @@ describe("summarizeLookback peakFrustration (FEA-3399)", () => {
   });
 });
 
-// FEA-3397: Paxel fun-fact lookback signals.
 describe("summarizeLookback fun-fact signals", () => {
   describe("modelMix", () => {
     it("derives token share per model, sorted favorite-first", () => {
       const metrics = summarizeLookback(makeInput());
 
-      // The default fixture attributes all 450 tokens to one model.
       expect(metrics.modelMix).toEqual([
         {
           model: "claude-sonnet-4-5",
@@ -284,7 +266,6 @@ describe("summarizeLookback fun-fact signals", () => {
           recentEvents: [shellEvent("git status"), shellEvent("ls")],
         })
       );
-      // Never a false `false`: absence of markers reads as "undetectable".
       expect(metrics.planModeRatio).toBeNull();
     });
 
@@ -298,7 +279,6 @@ describe("summarizeLookback fun-fact signals", () => {
           ],
         })
       );
-      // 1 of 2 sessions (session-a) shows a plan marker.
       expect(metrics.planModeRatio).toBeCloseTo(0.5);
     });
 
@@ -334,7 +314,6 @@ describe("summarizeLookback fun-fact signals", () => {
         text: "Fix the bug",
         count: 2,
       });
-      // (11 + 13 + 11) / 3 = 11.67 → 12.
       expect(metrics.topPrompts?.avgPromptChars).toBe(12);
     });
 
@@ -362,8 +341,6 @@ describe("summarizeLookback fun-fact signals", () => {
       const metrics = summarizeLookback(
         makeInput({
           recentEvents: [
-            // 02:00 and 03:00 LOCAL time (construct from local components so
-            // the histogram is timezone-independent).
             timestampedEvent(localIso(2026, 5, 15, 2)),
             timestampedEvent(localIso(2026, 5, 15, 3)),
             timestampedEvent(localIso(2026, 5, 15, 14)),
@@ -373,7 +350,6 @@ describe("summarizeLookback fun-fact signals", () => {
       expect(metrics.sessionCadence?.byHour[2]).toBe(1);
       expect(metrics.sessionCadence?.byHour[3]).toBe(1);
       expect(metrics.sessionCadence?.byHour[14]).toBe(1);
-      // 2 of 3 events are before 6am → night owl.
       expect(metrics.sessionCadence?.nightOwlRatio).toBeCloseTo(2 / 3);
       expect(metrics.sessionCadence?.label).toContain("night owl");
     });
@@ -417,9 +393,6 @@ describe("renderAgentCoachingPrompt", () => {
     expect(request.excludeTipIds).toEqual(["old-tip"]);
   });
 
-  // FEA-3837: sessions/events/duration/skills are all-time totals, not windowed,
-  // so the prompt must present them as lifetime figures — never inside the
-  // windowed block that only the token/cost/model totals belong to.
   it("labels the all-time session/event/duration/skill totals as lifetime, not windowed", () => {
     const request = buildAgentCoachingLlmRequest(makeInput(), []);
     const prompt = renderAgentCoachingPrompt(request);
@@ -434,8 +407,6 @@ describe("renderAgentCoachingPrompt", () => {
     expect(windowHeaderIndex).toBeGreaterThanOrEqual(0);
     expect(lifetimeHeaderIndex).toBeGreaterThan(windowHeaderIndex);
 
-    // The all-time metrics sit under the lifetime header, not the windowed
-    // header, and are explicitly marked "all time".
     const sessionsIndex = lines.findIndex((line) =>
       line.includes("sessions analyzed (all time): 2")
     );
@@ -453,18 +424,12 @@ describe("renderAgentCoachingPrompt", () => {
     expect(durationIndex).toBeGreaterThan(lifetimeHeaderIndex);
     expect(skillsIndex).toBeGreaterThan(lifetimeHeaderIndex);
 
-    // They no longer appear as bare (windowed-looking) lookback bullets.
     expect(prompt).not.toContain("- sessions analyzed: ");
     expect(prompt).not.toContain("- events analyzed: ");
     expect(prompt).not.toContain("- avg session duration: ");
     expect(prompt).not.toContain("- total skill invocations: ");
   });
 
-  // FEA-3837 (review follow-up): shell ratio, repeats, frustration, plan mode,
-  // prompts, and cadence are derived from recentEvents — the latest ≤200
-  // captured events (getEventFeed, no date cutoff), a recency-capped sample, NOT
-  // a 7d/30d/90d window. They must sit under the recent-sample header, never the
-  // windowed one, so the model can't frame them as within the selected range.
   it("frames the event-derived signals as a recent sample, not windowed metrics", () => {
     const request = buildAgentCoachingLlmRequest(
       makeInput({
@@ -499,9 +464,6 @@ describe("renderAgentCoachingPrompt", () => {
     }
   });
 
-  // FEA-3837 (review follow-up): when analytics is unavailable, eventsAnalyzed
-  // falls back to the recency-capped event feed — a sample, not an all-time
-  // count — so the prompt must NOT label it "all time".
   it("labels eventsAnalyzed as a recent sample when analytics is unavailable", () => {
     const request = buildAgentCoachingLlmRequest(
       makeInput({
@@ -518,9 +480,6 @@ describe("renderAgentCoachingPrompt", () => {
     expect(prompt).not.toContain("events analyzed (all time)");
   });
 
-  // FEA-3722 (review follow-up): an all-time ("All") load reports windowDays 0;
-  // request construction must thread the selected range so the prompt renders
-  // "all time", not the 30-day default framing all-time token totals as a month.
   it("renders the window label as all time when the selected range is null", () => {
     const request = buildAgentCoachingLlmRequest(
       makeInputWithTokens({ windowDays: 0 }),
@@ -532,7 +491,6 @@ describe("renderAgentCoachingPrompt", () => {
 
     expect(request.groundedMetrics.lookbackDays).toBe(0);
     expect(prompt).toContain("Windowed metrics (all time)");
-    // The windowed token totals are still present, just not framed as a month.
     expect(prompt).toContain("- tokens: 450");
     expect(prompt).not.toContain("last 30 days");
     expect(prompt).not.toContain("last 0 days");
@@ -549,7 +507,6 @@ describe("renderAgentCoachingPrompt", () => {
 
     const prompt = renderAgentCoachingPrompt(request);
     expect(prompt).toContain("Cache efficiency is the biggest lever");
-    // The built-in agentic-development signals are replaced, not appended.
     expect(prompt).not.toContain("OpenCode");
   });
 
@@ -559,12 +516,6 @@ describe("renderAgentCoachingPrompt", () => {
   });
 });
 
-// ISS-7336 (review follow-up): the prompt's own token line is a reader-facing
-// figure, because a generated batch REPLACES the seed tips and every tip must
-// restate a quantified figure. The suite's other prompt assertions use the 450
-// fixture total, which is ungrouped and therefore renders identically in every
-// locale — so they stay green under a revert of the pin. These use totals large
-// enough for the group separator to be observable.
 describe("renderAgentCoachingPrompt under a non-US default locale (ISS-7336)", () => {
   afterEach(() => {
     vi.restoreAllMocks();
@@ -572,8 +523,6 @@ describe("renderAgentCoachingPrompt under a non-US default locale (ISS-7336)", (
 
   it("puts the prompt suite on a German-default machine", () => {
     useGermanDefaultLocale();
-    // Guards the harness: if this stub stops biting, the assertions below pass
-    // against the exact bug they exist to catch.
     expect((8_888_888).toLocaleString()).toBe("8.888.888");
     expect((8_888_888).toLocaleString("en-US")).toBe("8,888,888");
   });
@@ -603,7 +552,6 @@ describe("parseGeneratedTips", () => {
 
     const tips = parseGeneratedTips(raw);
 
-    // The malformed second entry is dropped; the valid one survives.
     expect(tips).toHaveLength(1);
     expect(tips[0]?.id).toBe("llm-token-tip");
   });
@@ -612,7 +560,6 @@ describe("parseGeneratedTips", () => {
     expect(parseGeneratedTips("sorry, no tips today")).toEqual([]);
   });
 
-  // FEA-3687 #1: harden parse against blobby fields leaking into prose.
   it("drops a tip whose body carries a raw event-JSON blob", () => {
     const garbled = {
       ...validTip(),
@@ -650,7 +597,6 @@ describe("parseGeneratedTips", () => {
     expect(tips[0]?.proposedArtifact).toContain("session_id");
   });
 
-  // FEA-3687 #4: the recommendation apply `kind` round-trips through parse.
   it("parses a create-new-file / edit-existing action kind", () => {
     const tip = {
       ...validTip(),
@@ -691,8 +637,6 @@ describe("parseGeneratedTips", () => {
   });
 });
 
-// An all-empty corpus: no analytics/workflow (so 0 sessions/events/tokens) and
-// no captured recent events. Nothing to ground a quantified tip in.
 function makeEmptyInput(): AgentCoachingInput {
   return {
     analytics: null,

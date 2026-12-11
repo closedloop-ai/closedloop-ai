@@ -10,7 +10,6 @@ import {
   isAnalyticsCount,
 } from "../../shared/observability/analytics-performance-sample";
 
-/** Classify failures without emitting messages, identifiers, or payload data. */
 export function projectArtifactBoardFailureKind(
   error: unknown
 ): ProjectArtifactBoardAnalyticsFailureKind {
@@ -28,12 +27,10 @@ export function projectArtifactBoardFailureKind(
   return ProjectArtifactBoardAnalyticsFailureKind.Unknown;
 }
 
-/** A move conflict is an authoritative HTTP 409, never a message match. */
 export function isProjectArtifactBoardConflict(error: unknown): boolean {
   return error instanceof ApiError && error.status === 409;
 }
 
-/** Build one bounded performance sample, or refuse invalid measurements. */
 export function projectArtifactBoardPerformanceProperties(input: {
   cardCount: number;
   durationMs: number;

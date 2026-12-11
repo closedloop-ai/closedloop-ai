@@ -95,12 +95,7 @@ type CreatedDocumentInlineImageOutput = {
 
 type CreateDocumentToolInput = {
   title: string;
-  // Post-normalization persisted type (ISS-4397): `createDocumentTypeInputSchema`
-  // transforms `ISSUE` to `FEATURE` before this handler runs, so TEMPLATE and the
-  // alias never reach it.
   type: CreatableDocumentType;
-  // Required for project-bound types and optional for DOC. A raw-shape schema
-  // cannot express that, so the handler enforces the requirement.
   projectId?: string;
   content: string;
   assigneeId?: string | null;
@@ -168,10 +163,6 @@ const dueDateInput = z
   .nullable()
   .optional();
 
-/**
- * Register the create-document tool on the given MCP server.
- * Calls POST /documents to create a new document.
- */
 export function registerCreateDocument(
   server: McpServer,
   apiClient: ApiClient,
@@ -184,8 +175,6 @@ export function registerCreateDocument(
         "Create a document — a PRD, implementation plan, or issue (ISS-*; `ISSUE`≡`FEATURE`, the legacy alias) attached to a project, or an organization-level document (`type: DOC`, DOC-*), which needs no projectId. Templates are not creatable through this tool. The assigned slug (PRD-*, PLN-*, ISS-*, DOC-*; legacy FEA-* slugs still resolve) is returned in the response and is the preferred handle for future calls.\n\nEditable fields (assignee, approver, priority, dueDate, fileName, status, repositorySelection) can be set at creation in the same operation. Issues/features default to TRIAGE when status is omitted; other types default to DRAFT. Repository context is captured as a server-owned snapshot at creation; callers cannot edit it afterwards, though the server corrects a snapshot it only ever guessed once a branch resolves the real repository.",
       inputSchema: {
         title: z.string().describe("Title of the document"),
-        // ISS-4397: accepts `ISSUE` in addition to the canonical types;
-        // `ISSUE` normalizes to `FEATURE` before the create body is built.
         type: createDocumentTypeInputSchema.describe(
           `${DOCUMENT_DOC_HELP} Choose the document type (\`ISSUE\`≡\`FEATURE\`; \`DOC\` for an organization-level document).`
         ),
@@ -373,9 +362,6 @@ function buildCreateDocumentRequestBody(
   if (input.status !== undefined) {
     body.status = input.status;
   }
-  // Agent-created Features land in TRIAGE so a human assesses them before they
-  // enter the delivery flow (PRD-495); an explicit caller status overrides this.
-  // Other document types use the server's DRAFT default.
   if (body.status === undefined && input.type === DocumentType.Feature) {
     body.status = IssueStatus.Triage;
   }
@@ -655,10 +641,6 @@ function readRepositoryRole(value: unknown): RepositoryRole | null {
   return null;
 }
 
-// Parsed through the canonical enum schema rather than a hand-listed
-// disjunction: a member added to SnapshotSource used to fall through here and
-// silently drop the artifact's repository provenance from this tool's output
-// (ISS-8164).
 function readSnapshotSource(value: unknown): SnapshotSource | null {
   const parsed = snapshotSourceSchema.safeParse(readString(value));
   return parsed.success ? parsed.data : null;
@@ -670,10 +652,6 @@ const PROJECT_ID_ARGS = [
   "Use list-projects to find one.",
 ] as const;
 
-// Project-bound types need a projectId; DOC may omit it (FEA-4345) or carry one
-// (ISS-12858). TEMPLATE stays uncreatable here: templates are internal.
-// ISS-10984 added DOC so agents can create org-level documents without a raw
-// POST /documents.
 export const PROJECT_BOUND_DOCUMENT_TYPES = [
   DocumentType.Prd,
   DocumentType.ImplementationPlan,
@@ -684,24 +662,12 @@ type CreatableDocumentType =
   | (typeof PROJECT_BOUND_DOCUMENT_TYPES)[number]
   | typeof DocumentType.Doc;
 
-/**
- * ISS-4397: the accepted *input* document types for create-document — the
- * creatable canonical types plus the `ISSUE` alias, which normalizes to
- * `FEATURE`. The schema ({@link createDocumentTypeInputSchema}) transforms this
- * input superset to a canonical {@link CreatableDocumentType} before the request
- * body is built, so downstream code never sees `ISSUE`.
- */
 export const CREATE_DOCUMENT_TYPE_INPUTS = [
   ...PROJECT_BOUND_DOCUMENT_TYPES,
   DocumentType.Doc,
   DocumentTypeAlias.Issue,
 ] as const;
 
-/**
- * Narrows {@link normalizeDocumentType}'s widened `DocumentType` return: every
- * accepted input normalizes to itself except `ISSUE`→`FEATURE`, so TEMPLATE can
- * never come out of it.
- */
 function normalizeToCreatableType(
   type: (typeof CREATE_DOCUMENT_TYPE_INPUTS)[number]
 ): CreatableDocumentType {

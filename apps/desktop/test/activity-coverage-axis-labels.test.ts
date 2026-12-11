@@ -1,20 +1,3 @@
-/**
- * @file activity-coverage-axis-labels.test.ts
- * @description ISS-6758 — the Diagnostics → Coverage axis labels reconciled with
- * the metric module's own axis set.
- *
- * The label map lives in the shared IPC contract because the renderer must not
- * import `main/telemetry/attribution-metrics.ts` (that would pull the cost-math
- * runtime into the browser bundle), so it is a hand-written copy of
- * `COHORT_AXIS_VALUES` that TypeScript cannot reconcile: the wire field is
- * `axis: string`, and the tab falls back to rendering the raw key. That fallback
- * is right for version skew and wrong as the only guard — a fifth axis added to
- * the module would ship a raw column name as a heading with nothing failing.
- *
- * This file is the reconciliation, and it runs on the node side where both are
- * importable. It is checked in BOTH directions so a label for an axis that no
- * longer exists is reported too.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { COHORT_AXIS_VALUES } from "../src/main/telemetry/attribution-metrics.js";

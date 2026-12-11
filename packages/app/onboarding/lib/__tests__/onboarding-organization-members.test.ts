@@ -8,10 +8,6 @@ import {
 
 const SIGNER_ID = "user-signer";
 
-/**
- * ISS-8348. `GET /users` has no self-filter and returns the whole org, so every
- * distinction the invite step's copy depends on has to be made here.
- */
 describe("foldOnboardingOrganizationMembers", () => {
   it("claims nothing while the roster read is unresolved", () => {
     expect(
@@ -20,8 +16,6 @@ describe("foldOnboardingOrganizationMembers", () => {
   });
 
   it("treats a resolved but EMPTY roster as unknown, not a settled zero", () => {
-    // A viewer scoped to no rows, and a signer whose own User row has not been
-    // synced yet, both land here. Neither has established that the org is empty.
     expect(
       foldOnboardingOrganizationMembers(
         { status: "resolved", users: [] },
@@ -31,8 +25,6 @@ describe("foldOnboardingOrganizationMembers", () => {
   });
 
   it("claims nothing when the signer is unidentified", () => {
-    // Without an identity to subtract, a roster of one cannot be told apart
-    // from a team of one.
     expect(
       foldOnboardingOrganizationMembers(
         { status: "resolved", users: [makeUser({ id: SIGNER_ID })] },
@@ -66,7 +58,6 @@ describe("foldOnboardingOrganizationMembers", () => {
     if (members.status !== "known") {
       throw new Error("expected a known membership");
     }
-    // Without self-exclusion this is 2, and the founder is their own social proof.
     expect(members.count).toBe(1);
     expect(members.preview.map((member) => member.name)).toEqual([
       "Ada Lovelace",
@@ -78,7 +69,6 @@ describe("foldOnboardingOrganizationMembers", () => {
       {
         status: "resolved",
         users: [
-          // Server order is `createdAt: desc`, so the newest arrives first.
           makeUser({ id: "new", firstName: "Newest", createdAt: "2026-08-01" }),
           makeUser({ id: "mid", firstName: "Middle", createdAt: "2026-04-01" }),
           makeUser({ id: "old", firstName: "Oldest", createdAt: "2024-01-01" }),
@@ -140,8 +130,6 @@ describe("foldOnboardingOrganizationMembers", () => {
     }
     const [member] = members.preview;
     expect(member?.name).toBe("quiet@example.com");
-    // `getUserInitials(null, null)` is "", which renders an empty avatar circle
-    // beside a real person.
     expect(member?.initials).not.toBe("");
   });
 

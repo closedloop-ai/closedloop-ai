@@ -3,17 +3,6 @@ import { expect, within } from "storybook/test";
 import { UploadQueueView } from "./upload-queue-view";
 import { UPLOADS_STATE, UploadsPauseControl } from "./uploads-pause-control";
 
-/**
- * ISS-12529 (PRD-806): what is queued, in flight and failed for upload. The
- * desktop host feeds the counts from the existing cloud sync progress hook
- * (`useUploadQueueCounts`), so the stories pass counts directly.
- *
- * Every string below is a neutral placeholder, one per copy slot, named after
- * the slot. None of it is product copy and none of it makes a product claim.
- * Placeholders here are allowed by operator ruling (Nerys, 2026-10-15),
- * ISS-12526 thread th_Dc0RuSiAdyCvLQpC_X2G4, until the owner supplies the
- * wording.
- */
 const PLACEHOLDER = {
   heading: "Placeholder: upload queue heading",
   queuedLabel: "Placeholder: queued label",
@@ -72,7 +61,6 @@ type Story = StoryObj<typeof meta>;
 
 const DARK = { globals: { theme: "dark" } } as const;
 
-/** Uploads under way: each state with its count. In flight pulses its dot. */
 export const Default: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
@@ -81,7 +69,6 @@ export const Default: Story = {
   },
 };
 
-/** Nothing queued, in flight or failed. */
 export const Empty: Story = {
   args: { counts: { queued: 0, inFlight: 0, failed: 0 } },
   play: async ({ canvasElement }) => {
@@ -93,36 +80,18 @@ export const Empty: Story = {
 
 export const EmptyDark: Story = { ...Empty, ...DARK, play: undefined };
 
-/**
- * Only failures left. The list stays: an empty state here would hide the
- * failure.
- */
 export const FailedOnly: Story = {
   args: { counts: { queued: 0, inFlight: 0, failed: 2 } },
 };
 
-/**
- * The lane has not measured its queues yet (first poll, or a device switch).
- * Never shown as empty.
- */
 export const Unmeasured: Story = {
   args: { counts: null },
 };
 
-/**
- * A first-connect backfill: counts in the thousands keep their row. The shape
- * the lane emits (PR #8877 review): in flight is the one batch on the wire,
- * capped at the per-request session limit (25), and the rest of the history
- * waits as queued. Between batches in flight reads 0.
- */
 export const LargeBacklog: Story = {
   args: { counts: { queued: 12_455, inFlight: 25, failed: 0 } },
 };
 
-/**
- * In context: beside the uploads pause control (ISS-12528) in a Data settings
- * section. The surrounding text is placeholder too.
- */
 export const InDataSettings: Story = {
   render: (args) => (
     <div className="space-y-4 rounded-lg border p-4">

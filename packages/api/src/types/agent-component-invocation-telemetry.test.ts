@@ -12,12 +12,6 @@ import {
 
 const COST_PER_FINDING_KEY = /perFinding|findingCost|costPerFinding/i;
 
-/**
- * ISS-10718 (@whitlockk, @tamsinb review): no ONE kind carries every key. The
- * labelled usage rides a kind something measures and `succeeded` a kind
- * something adjudicates, and those populations do not overlap — so the full
- * projection is the union of two sources, not one row.
- */
 const MEASURED_SOURCE = {
   kind: AgentComponentInvocationKind.Subagent,
   model: "claude-opus-4",
@@ -35,7 +29,6 @@ const ADJUDICATED_SOURCE = {
   succeeded: true,
 };
 
-/** A usage-bearing kind, for the cases whose subject is not the kind gate. */
 const MEASURES = { kind: AgentComponentInvocationKind.Subagent } as const;
 
 describe("agentComponentInvocationTelemetryFields", () => {
@@ -49,7 +42,6 @@ describe("agentComponentInvocationTelemetryFields", () => {
       cacheWriteTokens: 64,
       estimatedCost: 0.123_456,
       footprintTokens: 4096,
-      // Literal, not the constant: renaming the wire value must redden here.
       usageMeasurement: "measured",
     });
     const adjudicated =
@@ -61,9 +53,6 @@ describe("agentComponentInvocationTelemetryFields", () => {
   });
 
   it("withholds a value from a kind whose write side calls it corruption", () => {
-    // The desktop store can hold either column on any kind; the wire projection
-    // and the ingest boundary both refuse them off-population, so a read that
-    // published them would put a number on one surface the other never has.
     const hookUsage = agentComponentInvocationTelemetryFields({
       kind: AgentComponentInvocationKind.Hook,
       model: "claude-opus-4",
@@ -72,7 +61,6 @@ describe("agentComponentInvocationTelemetryFields", () => {
       usageMeasurement: AgentComponentInvocationUsageMeasurement.Measured,
       footprintTokens: 4096,
     });
-    // footprintTokens is kind-agnostic by design and survives.
     expect(hookUsage).toEqual({ footprintTokens: 4096 });
 
     const subagentVerdict = agentComponentInvocationTelemetryFields({
@@ -91,7 +79,6 @@ describe("agentComponentInvocationTelemetryFields", () => {
       ).toEqual({ succeeded: false });
     }
 
-    // A source that cannot state its kind gets neither gate's fields.
     expect(
       agentComponentInvocationTelemetryFields({
         inputTokens: 10,
@@ -115,7 +102,6 @@ describe("agentComponentInvocationTelemetryFields", () => {
     });
     expect(fields).toEqual({});
     expect(JSON.stringify(fields)).toBe("{}");
-    // The one that matters most: a confident $0 for a cost nobody computed.
     expect(Object.hasOwn(fields, "estimatedCost")).toBe(false);
     expect(agentComponentInvocationTelemetryFields({})).toEqual({});
   });
@@ -154,8 +140,6 @@ describe("agentComponentInvocationTelemetryFields", () => {
   });
 
   it("drops the counts a label it cannot read would have described", () => {
-    // A measured count and a session-average share must not arrive
-    // indistinguishable, so an unreadable label takes its counts with it.
     const fields = agentComponentInvocationTelemetryFields({
       ...MEASURES,
       model: "claude-opus-4",
@@ -224,7 +208,6 @@ describe("agentComponentInvocationTelemetryFields", () => {
       succeeded: null,
     });
     expect(Object.hasOwn(unknown, "succeeded")).toBe(false);
-    // "not a fact this kind records" and "this failed" are different rows.
     expect(JSON.stringify(unknown)).not.toContain("succeeded");
   });
 
@@ -239,15 +222,8 @@ describe("agentComponentInvocationTelemetryFields", () => {
 
 describe("succeeded protocol gate", () => {
   it("declares a version an older API refuses retryably", () => {
-    // Non-circular literals: a sibling changed a version constant and every
-    // test stayed green because they all read it through the constant.
     expect([
       ...AGENT_COMPONENT_INVOCATION_SYNC_SUPPORTED_PROTOCOL_VERSIONS,
-      // ISS-10726 added v5 for the findings funnel, ISS-10730 added v6 for line
-      // attribution, ISS-10720 added v7 for the OTel evidence class and
-      // attribution source and ISS-11325 added v8 for the findings disposition;
-      // v4 stays `succeeded`.
-      // v10 is `succeeded` on a tool-result kind.
     ]).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
     expect(
       agentComponentInvocationSyncProtocolVersionForItems([{ succeeded: true }])

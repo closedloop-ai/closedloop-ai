@@ -1,15 +1,3 @@
-/**
- * @file queued-prompt-capture.test.ts
- * @description ISS-12625 — a prompt typed while a turn was still running
- * arrives as a `queued_command` attachment rather than a `user` record, so the
- * parser dropped it from both the conversation and `userMessages`.
- *
- * `attachment.commandMode` is the discriminator, and the cases here exist to
- * keep the two modes a transcript carries apart: `prompt` is a person typing,
- * `task-notification` is the harness announcing a finished background task to
- * itself. A test that only proved "a queued_command becomes a turn" would pass
- * just as happily with the notifications counted as typing.
- */
 import { describe, expect, it } from "vitest";
 import { parseClaudeTranscript } from "./parse-claude";
 import { ABSENT_FIELD_VALUE } from "./parse-claude-accumulator";
@@ -25,10 +13,6 @@ const USER_LINE = JSON.stringify({
   message: { role: "user", content: "first" },
 });
 
-/**
- * The anchor turn above is what makes the count assertions mean "added": a
- * suite with no baseline turn cannot tell a captured prompt from a replaced one.
- */
 const queuedLine = (
   attachment: Record<string, unknown>,
   extra: Record<string, unknown> = {}
@@ -150,8 +134,6 @@ describe("a queued prompt is the human turn it was (ISS-12625)", () => {
   });
 
   it("keeps a fork-replayed queued prompt without counting it", async () => {
-    // ISS-8659: the inherited conversation is kept so session detail does not
-    // open mid-thread, but the typing belongs to the parent.
     const session = await parse(
       [
         USER_LINE,
@@ -173,10 +155,6 @@ describe("a queued prompt is the human turn it was (ISS-12625)", () => {
   });
 
   it("keeps the queued prompt where the record sat, not where its clock says", async () => {
-    // The ISS-12625 operator ruling (2026-10-19) is RECORD order: a prompt is
-    // typed mid-turn, so its timestamp can precede the message already ahead of
-    // it. Every other case here has the two orders agreeing, which a
-    // sort-by-timestamp implementation would satisfy just as well.
     const session = await parse(
       [
         USER_LINE,
@@ -200,7 +178,6 @@ describe("a queued prompt is the human turn it was (ISS-12625)", () => {
       "2026-07-09T20:53:10.822Z",
       QUEUED_TIMESTAMP,
     ]);
-    // Stated as the inversion it is, so sorting the array fails here loudly.
     expect(QUEUED_TIMESTAMP < "2026-07-09T20:53:10.822Z").toBe(true);
   });
 
@@ -218,9 +195,6 @@ describe("a queued prompt is the human turn it was (ISS-12625)", () => {
   });
 
   it("reports a queued command with no commandMode at all", async () => {
-    // PR #8942 review (marisolashgrove, tamsinb): the absence has to reach the
-    // drift log too. A renamed discriminator drops every queued prompt, and the
-    // whole point of ISS-12625 is that such a drop must not be silent.
     const { session, log } = await parseWithDiagnostics(
       [USER_LINE, queuedLine({ prompt: "no mode on this one" })],
       "queued-absent-mode-reported"
@@ -231,9 +205,6 @@ describe("a queued prompt is the human turn it was (ISS-12625)", () => {
   });
 
   it("reports a non-string commandMode under the same absent name", async () => {
-    // Unreadable is unreadable: a retyped discriminator and a removed one need
-    // the same remediation, so they share one drift name rather than rendering
-    // an arbitrary transcript value into the log.
     const { session, log } = await parseWithDiagnostics(
       [USER_LINE, queuedLine({ commandMode: 7, prompt: "numeric mode" })],
       "queued-nonstring-mode-reported"
@@ -244,9 +215,6 @@ describe("a queued prompt is the human turn it was (ISS-12625)", () => {
   });
 
   it("records a prompt that arrives as content blocks beside a pasted image", async () => {
-    // PR #8942 review (tamsinb): a queued prompt carries the block-array shape
-    // whenever something was pasted with it. Reading only the string form
-    // dropped those with no turn and no drift line.
     const session = await parse(
       [
         USER_LINE,
@@ -277,7 +245,6 @@ describe("a queued prompt is the human turn it was (ISS-12625)", () => {
   });
 
   it("takes nothing from a queue-operation record carrying the same prompt", async () => {
-    // Both carriers in one session: only the attachment contributes a turn.
     const session = await parse(
       [
         USER_LINE,

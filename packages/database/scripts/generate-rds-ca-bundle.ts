@@ -1,24 +1,3 @@
-/**
- * Generates `rds-ca-bundle.ts` from AWS's published RDS CA truststore.
- *
- * The runtime pg pools verify the RDS server certificate against this bundle
- * (merged with the system roots in `db-utils.ts`), because the Amazon RDS CA is
- * not in the Vercel/Node default trust store. The bundle is embedded as a string
- * constant — never fetched at runtime — so DB connectivity never depends on an
- * external HTTP endpoint. This script is the maintenance path: it fetches the
- * canonical AWS source, validates it, pins a SHA-256, and writes the module, so
- * the embedded blob has provenance instead of being hand-pasted.
- *
- * Usage (run from the package root, e.g. via the pnpm scripts):
- *   pnpm --filter @repo/database generate:rds-ca   # regenerate the module
- *   pnpm --filter @repo/database check:rds-ca       # fail if AWS source drifted
- *
- * To narrow to a single region, swap SOURCE_URL for the regional bundle
- * (e.g. .../us-east-1/us-east-1-bundle.pem) and regenerate. The global bundle is
- * used by default so a cross-region endpoint can never reintroduce the
- * self-signed-cert outage this guards against.
- */
-
 import { createHash, X509Certificate } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -41,8 +20,6 @@ export type RdsCaBundleStatusReport = PackageRdsCaBundleStatusReport;
 const SOURCE_URL =
   "https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem";
 
-// Resolved against cwd; the `generate:rds-ca` / `check:rds-ca` pnpm scripts run
-// with the package root as cwd.
 const OUTPUT_FILE = join(process.cwd(), "scripts", "rds-ca-bundle.ts");
 const MODULE_SPECIFIER = "./rds-ca-bundle";
 
@@ -62,10 +39,6 @@ async function fetchBundle(): Promise<string> {
   return (await res.text()).trim();
 }
 
-/**
- * Asserts the fetched PEM is safe to embed and is genuinely the RDS CA bundle.
- * Returns the certificate count.
- */
 function validateBundle(pem: string): number {
   if (pem.includes(BACKTICK) || pem.includes("${")) {
     throw new Error(
@@ -79,7 +52,6 @@ function validateBundle(pem: string): number {
     );
   }
   for (const cert of certs) {
-    // Throws on parse failure.
     const parsed = new X509Certificate(cert);
     if (!RDS_SUBJECT_PATTERN.test(parsed.subject)) {
       throw new Error(
@@ -215,8 +187,6 @@ async function generate(): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  // `readStatusJsonPath` already throws when the flag is present without a
-  // path, so reaching here with the flag set guarantees a path.
   const statusJsonPath = readStatusJsonPath(process.argv);
   if (statusJsonPath) {
     const status = await writeStatusJson(statusJsonPath);

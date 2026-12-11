@@ -5,10 +5,12 @@ import type {
 } from "@repo/api/src/types/agent-session";
 import { SESSION_STATUS } from "@repo/api/src/types/session-status";
 import {
-  TIMELINE_SCALE_OPTIONS,
-  TimelineScale,
-} from "@repo/app/agents/lib/session-timeline-scale";
+  timelinePeakBucketExplanation,
+  timelinePeakBucketLabel,
+} from "@repo/app/shared/components/timeline-peak-bucket-fact";
 import { formatCostPrecise } from "@repo/app/shared/lib/format-utils";
+import { TimelineScale } from "@repo/app/shared/lib/timeline-column-clock";
+import { TIMELINE_SCALE_OPTIONS } from "@repo/app/shared/lib/timeline-scale";
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
@@ -25,27 +27,12 @@ import {
   createAgentSessionDetailFixture,
   withProducerBinBounds,
 } from "../agent-session-detail-fixtures";
-import { AgentSessionDetailView } from "../agent-session-detail-view";
+import { AgentSessionShellView } from "../agent-session-shell-view";
 import { SESSION_TIMELINE_TOTAL_TOKENS_UNIT } from "../session-property-labels";
-import {
-  timelinePeakBucketExplanation,
-  timelinePeakBucketLabel,
-} from "../timeline-peak-bucket-fact";
 import {
   resetTraceComments,
   withProviders,
 } from "./agent-session-detail-view.test-helpers";
-
-/**
- * ISS-12665 — the Session Timeline header states the costliest column at the
- * strip's current scale, as the generic-artifact prototype's header does.
- *
- * Driven through `AgentSessionDetailView`, the production entry point both
- * shells mount, so the assertions cover the wiring from the scale hook through
- * the heading to the summary, not the leaf alone.
- *
- * UTC is pinned so each 12-hour source bin lands on exactly one `12h` column.
- */
 
 const originalTimezone = process.env.TZ;
 const FIXED_NOW = new Date("2026-07-10T12:00:00.000Z");
@@ -53,7 +40,6 @@ const SESSION_START = new Date("2026-06-10T00:00:00.000Z");
 const HOUR_MS = 3_600_000;
 const BIN_COUNT = 40;
 const SESSION_MS = BIN_COUNT * 12 * HOUR_MS;
-/** Day 17.5 — outside the opening `12h` window, which covers twelve days. */
 const LATE_PEAK_INDEX = 35;
 const PEAK_12H_NAME = `${timelinePeakBucketLabel(TimelineScale.TwelveHours)} ${formatCostPrecise(9)}`;
 const PEAK_1H_NAME = `${timelinePeakBucketLabel(TimelineScale.OneHour)} ${formatCostPrecise(9 / 12)}`;
@@ -156,7 +142,7 @@ describe("the Session Timeline header states its peak column", () => {
 function renderDetail(session: AgentSessionDetail) {
   return render(
     withProviders(
-      <AgentSessionDetailView
+      <AgentSessionShellView
         backHref="/sessions"
         isLoading={false}
         session={session}
@@ -189,11 +175,6 @@ function longSession(): AgentSessionDetail {
   });
 }
 
-/**
- * No persisted buckets and no real total, so the strip is synthesized from the
- * transcript and every figure on it would be the synthesizer's one-cent floor
- * (`hasSynthesizedBucketCosts`).
- */
 function synthesizedSession(): AgentSessionDetail {
   return createAgentSessionDetailFixture({
     activityBuckets: [],

@@ -18,9 +18,6 @@ import {
   s3Client,
 } from "./s3-client";
 
-/**
- * Delete an object from S3.
- */
 export async function deleteArtifact(
   key: string,
   bucket?: string
@@ -38,14 +35,6 @@ export async function deleteArtifact(
   );
 }
 
-/**
- * Delete up to {@link S3_BATCH_DELETE_MAX_KEYS} objects in a single batched
- * `DeleteObjects` request — far cheaper than one round-trip per key for sweeps
- * that prune many objects at once.
- *
- * Throws if S3 reports any per-key error, so callers surface partial failure
- * (and can retry on the next run) rather than silently leaving objects behind.
- */
 export async function deleteObjects(
   keys: string[],
   bucket?: string
@@ -79,28 +68,17 @@ export async function deleteObjects(
   }
 }
 
-/** A single object surfaced by {@link listObjects}. */
 export type ListedObject = {
   key: string;
   lastModified?: Date;
   size?: number;
 };
 
-/** One page of a paginated {@link listObjects} listing. */
 export type ListObjectsPage = {
   objects: ListedObject[];
-  /** Token to fetch the next page; `undefined` when the listing is exhausted. */
   nextContinuationToken?: string;
 };
 
-/**
- * List a single page of objects under an optional key prefix.
- *
- * Returns each object's key (plus `lastModified`/`size`) and a continuation
- * token when the listing is truncated, so callers can enumerate an entire
- * bucket prefix by looping until `nextContinuationToken` is `undefined`. Used by
- * reconcile sweeps that must walk every stored object to detect orphans.
- */
 export async function listObjects(
   options: {
     prefix?: string;
@@ -141,9 +119,6 @@ export async function listObjects(
   };
 }
 
-/**
- * Generate a presigned URL for downloading an artifact.
- */
 export async function getSignedDownloadUrl(
   key: string,
   expiresIn = 3600,
@@ -157,9 +132,6 @@ export async function getSignedDownloadUrl(
   const command = new GetObjectCommand({
     Bucket: resolvedBucket,
     Key: key,
-    // Bound the browser cache by an ABSOLUTE expiry equal to this signed URL's
-    // own deadline, so a cached copy can never outlive the signature that
-    // authorized it (a fetch-relative max-age could, on a delayed first fetch).
     ResponseCacheControl: ATTACHMENT_DOWNLOAD_CACHE_CONTROL,
     ResponseExpires: attachmentCacheExpiresAt(expiresIn),
   });
@@ -167,13 +139,6 @@ export async function getSignedDownloadUrl(
   return await s3GetSignedUrl(s3Client, command, { expiresIn });
 }
 
-/**
- * Generate a presigned URL for uploading an artifact.
- *
- * The presigner signs Content-Length but leaves Content-Type unsigned, so a
- * PUT may store any type. `bindContentType` signs it, and S3 then refuses a
- * PUT whose Content-Type differs from `contentType`.
- */
 export async function getSignedUploadUrl(
   key: string,
   contentType = "application/octet-stream",
@@ -202,9 +167,6 @@ export async function getSignedUploadUrl(
   });
 }
 
-/**
- * Upload document attachment bytes through the server-owned S3 client.
- */
 export async function putAttachmentObject(params: {
   key: string;
   body: Uint8Array;
@@ -228,15 +190,6 @@ export async function putAttachmentObject(params: {
   );
 }
 
-/**
- * Call HeadObject on a document attachment key to confirm the object exists.
- * Returns metadata when found, and `null` ONLY on an authoritative 404 — every
- * other failure (throttle, timeout, credential or permission error, 5xx) throws
- * so callers can distinguish "proven absent" from "could not determine".
- *
- * That distinction is load-bearing for the DB-row reconcile sweep, which
- * deletes rows: a thrown error must never be read as evidence of absence.
- */
 export async function headAttachmentObject(
   key: string,
   bucket?: string
@@ -259,16 +212,6 @@ export async function headAttachmentObject(
   }
 }
 
-/**
- * Probe that the attachments bucket itself exists and is reachable. Resolves on
- * success and throws on any failure, including a missing bucket.
- *
- * Required before any sweep that reads a per-object 404 as proof of absence. A
- * HEAD reply has no body for the SDK to parse an error code from, so a deleted
- * or misconfigured bucket can surface on every key as an indistinguishable 404 —
- * i.e. as a whole table of "orphans". One probe per run turns that into a single
- * run-level failure instead of unbounded per-row misclassification.
- */
 export async function headAttachmentsBucket(bucket?: string): Promise<void> {
   const resolvedBucket = bucket || config.FILE_ATTACHMENTS_BUCKET;
   if (!resolvedBucket) {
@@ -278,10 +221,6 @@ export async function headAttachmentsBucket(bucket?: string): Promise<void> {
   await s3Client.send(new HeadBucketCommand({ Bucket: resolvedBucket }));
 }
 
-/**
- * Generate a presigned URL for downloading a file with a forced download disposition.
- * The browser will prompt the user to save the file using the provided filename.
- */
 export async function getSignedDownloadUrlWithDisposition(
   key: string,
   filename: string,
@@ -293,16 +232,10 @@ export async function getSignedDownloadUrlWithDisposition(
     throw new Error("FILE_ATTACHMENTS_BUCKET is not configured");
   }
 
-  // Sanitize filename to prevent header injection via quotes, backslashes, or CRLF
-  const safeName = filename.replaceAll(/["\\\r\n]/g, "");
-
   const command = new GetObjectCommand({
     Bucket: resolvedBucket,
     Key: key,
-    ResponseContentDisposition: `attachment; filename="${safeName}"`,
-    // Bound the browser cache by an ABSOLUTE expiry equal to this signed URL's
-    // own deadline, so a cached copy can never outlive the signature that
-    // authorized it (a fetch-relative max-age could, on a delayed first fetch).
+    ResponseContentDisposition: attachmentContentDisposition(filename),
     ResponseCacheControl: ATTACHMENT_DOWNLOAD_CACHE_CONTROL,
     ResponseExpires: attachmentCacheExpiresAt(expiresIn),
   });
@@ -310,17 +243,11 @@ export async function getSignedDownloadUrlWithDisposition(
   return await s3GetSignedUrl(s3Client, command, { expiresIn });
 }
 
-/** One page of a {@link listCommonPrefixes} listing. */
 export type CommonPrefixesPage = {
   prefixes: string[];
-  /** Token to fetch the next page; `undefined` when the listing is exhausted. */
   nextContinuationToken?: string;
 };
 
-/**
- * List one page of the distinct "directories" directly under `prefix`: every
- * key prefix that ends at the next `/`, without listing the objects beneath.
- */
 export async function listCommonPrefixes(options: {
   prefix: string;
   bucket: string;
@@ -345,4 +272,36 @@ export async function listCommonPrefixes(options: {
       ? response.NextContinuationToken
       : undefined,
   };
+}
+
+const HEADER_UNSAFE_FILENAME_CHARS = /["\\\r\n]/g;
+const NON_PRINTABLE_ASCII = /[^ -~]/u;
+const NON_PRINTABLE_ASCII_GLOBAL = /[^ -~]/gu;
+const COMBINING_MARKS = /\p{M}/gu;
+const RFC5987_RESERVED = /['()*]/g;
+
+function attachmentContentDisposition(filename: string): string {
+  const safeName = filename.replaceAll(HEADER_UNSAFE_FILENAME_CHARS, "");
+  if (!NON_PRINTABLE_ASCII.test(safeName)) {
+    return `attachment; filename="${safeName}"`;
+  }
+  const asciiFallback = safeName
+    .normalize("NFKD")
+    .replaceAll(COMBINING_MARKS, "")
+    .replaceAll(NON_PRINTABLE_ASCII_GLOBAL, "_")
+    .replaceAll(HEADER_UNSAFE_FILENAME_CHARS, "");
+  const encoded = encodeURIComponent(safeName).replaceAll(
+    RFC5987_RESERVED,
+    (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`
+  );
+  return `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encoded}`;
+}
+
+/**
+ * Resolves the S3 client's memoized credentials ahead of a presign, so a
+ * presign that runs while a database lock is held signs locally and never waits
+ * on a credential exchange (e.g. Vercel OIDC to STS).
+ */
+export async function resolveS3Credentials(): Promise<void> {
+  await s3Client.config.credentials();
 }

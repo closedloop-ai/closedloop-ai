@@ -1,35 +1,3 @@
-/**
- * @file retention-service-walk-exactly-once.test.ts
- * @description ISS-9780 — the incomplete-generation sweep visits every eligible
- * row exactly once, across page boundaries, with ties on the ordering column and
- * a mutation interleaved mid-walk.
- *
- * WHAT THIS SITE ACTUALLY IS. `purgeIncompleteInvocationGenerationsBatch` orders
- * ASCENDING on `updatedAt` — a MUTABLE column that is also its own predicate —
- * while the sweep deletes rows underneath it. That is the shape a keyset walk
- * cannot survive. This one survives it, and not because of the tiebreaker (which
- * this ordering already carried, from FEA-3294):
- *
- *   1. the walk RESTARTS from the beginning on every iteration — there is no
- *      cursor to be invalidated by a row whose key moved;
- *   2. the DELETE repeats the selection predicate, so a row that received a
- *      fresh part between SELECT and DELETE is preserved — and by receiving it,
- *      that row also LEAVES the population (`updatedAt < cutoff` stops holding),
- *      so the next iteration is not serving it again; and
- *   3. the loop stops on `candidateCount`, NOT on `deleted`, so a batch that was
- *      entirely raced still advances instead of reading "nothing deleted" as
- *      "nothing left".
- *
- * Property 3 is the load-bearing one and the one nothing pinned, so it is what
- * this suite is causal for: inverting the stop condition to `deleted` leaves
- * eligible rows unvisited and reddens the multiset assertion below. Removing the
- * tiebreaker does NOT redden it, and this file does not claim it would — under a
- * restart-from-start walk over a monotonically shrinking population, an unstable
- * tie order changes the ORDER rows are deleted in, not WHICH rows are.
- *
- * Multiset equality of the ids actually deleted, never a count or a Set size:
- * both of those pass when one row is skipped and another is served twice.
- */
 import { withDb } from "@repo/database";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -43,20 +11,10 @@ vi.mock("@repo/aws/transcript-storage", () => ({
 
 const SWEEP_NOW = new Date("2026-06-26T00:00:00.000Z");
 
-/**
- * More than two full pages, so the walk crosses more than one boundary — a
- * corpus inside a single page cannot exercise the defect at all.
- */
 const CORPUS = INCOMPLETE_INVOCATION_GENERATION_DELETE_BATCH_SIZE * 2 + 50;
 
-/**
- * Three distinct `updatedAt` values across the whole corpus, so nearly every row
- * is tied with ~83 others on the ordering column. A corpus with distinct values
- * is the vacuous version of this fixture.
- */
 const TIE_BUCKETS = 3;
 
-/** A walk that cannot terminate must fail loudly, not hang out to a timeout. */
 const MAX_SWEEP_ITERATIONS = 50;
 
 type FakeGenerationRow = {
@@ -71,8 +29,6 @@ function buildCorpus(): FakeGenerationRow[] {
   for (let index = 0; index < CORPUS; index++) {
     rows.push({
       id: `gen-${String(index).padStart(4, "0")}`,
-      // Deliberately NOT index-ordered: the tie bucket cycles, so the ordering
-      // column and the insertion order disagree.
       updatedAt: new Date(
         SWEEP_NOW.getTime() -
           (index % TIE_BUCKETS) * 60 * 60 * 1000 -
@@ -85,7 +41,6 @@ function buildCorpus(): FakeGenerationRow[] {
   return rows;
 }
 
-/** Only the parts of the Prisma args the fake table reads. */
 type FakeFindManyArgs = {
   where: { updatedAt: { lt: Date } };
   orderBy: Record<string, "asc" | "desc">[];
@@ -104,12 +59,6 @@ function isEligible(row: FakeGenerationRow, cutoff: Date): boolean {
   );
 }
 
-/**
- * An in-memory table that applies the `orderBy` it is handed, and breaks ties
- * ADVERSARIALLY — the tied run is reversed on alternating calls, standing in for
- * a planner free to return ties in any order it likes. Only a total ordering
- * survives it.
- */
 function createFakeGenerationTable(rows: FakeGenerationRow[]) {
   const served: string[][] = [];
   let call = 0;
@@ -150,8 +99,6 @@ function createFakeGenerationTable(rows: FakeGenerationRow[]) {
       let count = 0;
       for (const id of targets) {
         const index = rows.findIndex((row) => row.id === id);
-        // The guarded DELETE: a row that stopped matching between SELECT and
-        // DELETE is preserved, exactly as the production predicate does.
         if (
           index >= 0 &&
           isEligible(rows[index] as FakeGenerationRow, cutoff)
@@ -171,11 +118,6 @@ describe("ISS-9780 — incomplete-generation sweep walk", () => {
     const initialIds = rows.map((row) => row.id);
     const table = createFakeGenerationTable(rows);
 
-    // The interleaved mutation, at a KNOWN point in the read sequence rather
-    // than on a timer: when the second page is selected, one row that is IN that
-    // page and one row that is NOT yet visited both receive a fresh part. The
-    // first must be preserved by the guarded delete; the second must leave the
-    // population rather than be deleted or re-served forever.
     const racedInPage: string[] = [];
     const racedAhead: string[] = [];
     table.findMany.mockImplementation(
@@ -221,8 +163,6 @@ describe("ISS-9780 — incomplete-generation sweep walk", () => {
         return Promise.resolve(
           callback({
             agentComponentInvocationGeneration: table,
-            // The expired-session half of the sweep is not under test; an empty
-            // first page ends that loop immediately.
             sessionDetail: { findMany: vi.fn().mockResolvedValue([]) },
           } as never)
         );
@@ -238,25 +178,18 @@ describe("ISS-9780 — incomplete-generation sweep walk", () => {
       txSpy.mockRestore();
     }
 
-    // The mutation actually happened, so the assertions below describe a raced
-    // walk rather than a quiet one.
     expect(racedInPage).toHaveLength(1);
     expect(racedAhead).toHaveLength(1);
 
     const survivors = rows.map((row) => row.id);
     const deletedIds = initialIds.filter((id) => !survivors.includes(id));
 
-    // Exactly-once: no id is deleted twice, and every id that stayed eligible
-    // was deleted. Sorted-multiset equality — a count or a Set size passes when
-    // one row is skipped and another duplicated.
     expect([...deletedIds].sort()).toEqual([...new Set(deletedIds)].sort());
     const expectedDeleted = initialIds
       .filter((id) => !(racedInPage.includes(id) || racedAhead.includes(id)))
       .sort();
     expect([...deletedIds].sort()).toEqual(expectedDeleted);
 
-    // The two raced rows survive because they genuinely left the population —
-    // not because the walk lost them.
     expect(survivors.sort()).toEqual([...racedInPage, ...racedAhead].sort());
   });
 });

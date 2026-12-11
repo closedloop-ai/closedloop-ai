@@ -49,15 +49,10 @@ import { useEffect, useEffectEvent, useMemo, useState } from "react";
 
 export type JobRepositoriesSectionProps = {
   resolved: UseResolvedJobReposResult;
-  // A caller that does not need a primary can pass `requirePrimary={false}`
-  // so the user is allowed to omit one at submit time.
   requirePrimary?: boolean;
   onChange: (selection: JobRepoSelection | null) => void;
   onIncompleteChange?: (incomplete: boolean) => void;
-  // Initial collapsed state when only the primary is selected. Set to false
-  // for dialogs that should always start expanded.
   collapseWhenSingleRepo?: boolean;
-  // Disabled by parent (e.g. while another query loads).
   disabled?: boolean;
 };
 
@@ -83,10 +78,6 @@ export function JobRepositoriesSection(
 
   const { primary: seedPrimary, additional: seedAdditional, pool } = resolved;
 
-  // A failed read is not an empty pool. Ordered before the empty branch on
-  // purpose: on failure `pool` is also `[]`, and the empty copy would state as
-  // fact that the team has curated nothing and send the user to a settings page
-  // — for a team a non-member cannot edit anyway (ISS-5095).
   if (resolved.poolError) {
     return (
       <Alert variant="error">
@@ -104,10 +95,6 @@ export function JobRepositoriesSection(
     );
   }
 
-  // Inner is keyed by seed identity. The resolver typically settles once per
-  // modal session, so the inner mounts and owns state for its lifetime. If the
-  // resolver does emit a new seed mid-session, `seedKey` changes and React
-  // remounts with the fresh seed.
   const seedKey = computeSeedKey(seedPrimary, seedAdditional);
 
   return (
@@ -137,8 +124,6 @@ function JobRepositoriesSectionInner({
   seedPrimary,
   seedAdditional,
 }: InnerProps) {
-  // Computed once at mount; the outer's `key` reset re-runs this initializer
-  // when the seed identity changes.
   const [seed] = useState(() =>
     computeSeedState({ seedPrimary, seedAdditional })
   );
@@ -148,8 +133,6 @@ function JobRepositoriesSectionInner({
   const [sourceById, setSourceById] = useState<Record<string, RepoSource>>(
     seed.sources
   );
-  // Per-row branch overrides chosen by the user inside this section. Wins
-  // over the GitHub default in `effectiveBranchByRepoId`.
   const [userBranchById, setUserBranchById] = useState<Record<string, string>>(
     {}
   );
@@ -157,17 +140,11 @@ function JobRepositoriesSectionInner({
     collapseWhenSingleRepo ? seed.ids.size > 1 : true
   );
 
-  // Selected ids in the pool drive the per-repo branch lookups. Repos outside
-  // the pool can't be submitted (AC-002).
   const selectedPoolIds = useMemo(() => {
     const poolIdSet = new Set(pool.map((r) => r.installationRepositoryId));
     return Array.from(selectedIds).filter((id) => poolIdSet.has(id));
   }, [pool, selectedIds]);
 
-  // Fetch branches for every selected pool repo so the per-row override
-  // Select has options to render. Per-row loading is signalled by
-  // `branchesByRepoId[id]` being undefined; submit gating uses the per-id
-  // branch presence check inside `computeIncomplete` (no global flag).
   const { branchByRepoId, branchesByRepoId } = useDefaultBranches({
     repoIds: selectedPoolIds,
   });
@@ -184,7 +161,6 @@ function JobRepositoriesSectionInner({
     }
   );
 
-  // Project the internal state into the parent payload + incomplete signal.
   useEffect(() => {
     const incomplete = computeIncomplete({
       requirePrimary,
@@ -243,15 +219,12 @@ function JobRepositoriesSectionInner({
     if (!selectedIds.has(repoId)) {
       return;
     }
-    // Block deselecting the last remaining repo (AC-005). The click is a
-    // no-op so the user keeps a viable selection.
     if (selectedIds.size <= 1) {
       return;
     }
     const next = new Set(selectedIds);
     next.delete(repoId);
     setSelectedIds(next);
-    // Removing the primary auto-promotes the first remaining row (AC-003).
     if (repoId === primaryId) {
       const promoted = next.values().next().value ?? null;
       setPrimaryId(promoted);
@@ -323,11 +296,7 @@ type RepoRowProps = Readonly<{
   primaryId: string | null;
   source: RepoSource | undefined;
   disabled: boolean;
-  // Currently effective branch for this repo. Empty string until the GitHub
-  // default lookup resolves.
   branch: string;
-  // Full branch list from the GitHub fetch. Undefined while the per-repo
-  // query is still in flight or hasn't been triggered (row not selected).
   branches: GitHubBranch[] | undefined;
   onToggle: (repoId: string, checked: boolean) => void;
   onBranchChange: (repoId: string, branch: string) => void;
@@ -436,14 +405,7 @@ function RepoBranchSelect({
     () => buildBranchOptions(branches, branch),
     [branches, branch]
   );
-  // `branches === undefined` means the per-repo GitHub query is still in
-  // flight (or hasn't been triggered yet). Use that row-local signal
-  // directly instead of a global "any branch loading" flag — submit gating
-  // already lives in `computeIncomplete` via the per-id branch check.
   const isFetching = !branches;
-  // Branch picker drops to its own row beneath the repo metadata. Left
-  // padding aligns it roughly under the repo name (past the Include +
-  // Primary controls) so it visually belongs to its row.
   return (
     <div className="flex items-center gap-2 pl-6">
       <Label className="shrink-0 text-muted-foreground text-xs" htmlFor={id}>
@@ -476,9 +438,6 @@ function RepoBranchSelect({
   );
 }
 
-// Build the branch options list. Always includes the currently effective
-// branch even when the GitHub branches lookup is missing it so the user can
-// still see what's selected.
 function buildBranchOptions(
   branches: GitHubBranch[] | undefined,
   current: string

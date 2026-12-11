@@ -1,17 +1,8 @@
-/**
- * ISS-8422 real-Postgres proof that an UNOBSERVED pull request reads the same
- * way everywhere.
- *
- * `pull_request_detail.pr_state` is NOT NULL with a `@default(OPEN)`, so a row
- * nobody measured still reads Open. These cases pin the three readers that must
- * agree about such a row — cloud eligibility, the rendered branch row, and the
- * status filters and totals — because a disagreement between any two of them is
- * a branch whose card contradicts the list it was found in.
- */
 import { BranchStatus } from "@repo/api/src/types/branch";
 import { GitHubPRState } from "@repo/api/src/types/github";
 import { keys } from "@repo/database/keys";
 import { afterEach, describe, expect, it } from "vitest";
+import { drainUntilQuiescent } from "@/__tests__/support/stored-values/drain-until-quiescent";
 import { branchReadService } from "@/app/branches/branch-read-service";
 import {
   hiddenState,
@@ -51,10 +42,6 @@ describe.skipIf(!hasDatabase)(
       const branchName = "feature/unobserved-pr";
       const branchId =
         (await seedBranches(organization, [branchName])).get(branchName) ?? "";
-      // Installation authority is the branch's authority throughout, and it is
-      // the NEWEST observation in every leg below. That is what isolates the
-      // current-PR arm: no other HAVING conjunct can be the reason for a
-      // hidden verdict here.
       await setAvailableAuthority(
         organization.repositoryId,
         "main",
@@ -64,9 +51,6 @@ describe.skipIf(!hasDatabase)(
         readVisibility(organization.organizationId, branchId)
       ).resolves.toEqual(visibleState(branchId));
 
-      // The desktop lane writes exactly this row the moment a PR is opened —
-      // server-derived identity and not one observed fact. Before the split it
-      // deleted the branch from the list, the count and the cohort.
       const factlessPullRequestId = await seedFactlessCurrentPullRequest(
         organization,
         branchId,
@@ -76,11 +60,6 @@ describe.skipIf(!hasDatabase)(
         readVisibility(organization.organizationId, branchId)
       ).resolves.toEqual(visibleState(branchId));
 
-      // ISS-5827 unchanged: once the PR DOES carry head-repository authority,
-      // it must name the branch's repository. Observed OLDER than the
-      // installation row, so `latest_authorities` still resolves to the
-      // matching installation identity and the current-PR arm is the only
-      // conjunct that can fail.
       await setPullRequestAuthorityGroup(factlessPullRequestId, {
         repositoryFullName: "different-owner/cloud-eligibility",
         providerRepositoryId,
@@ -127,18 +106,14 @@ describe.skipIf(!hasDatabase)(
         8423
       );
 
-      // The TS selector records MultipleActive for two unwitnessed opens and
-      // selects NOTHING, so the row shows no PR and derives Open. The in-DB
-      // twin has to reach the same verdict: without the ambiguity gate it
-      // still resolves the historical merged row, and this branch appears
-      // under a Merged filter while its row renders Open (whitlockk on #6313).
+      await drainUntilQuiescent();
       const detail = await branchReadService.getBranchDetail(
         organization.organizationId,
         branchId
       );
       expect(detail?.prState).toBeNull();
       expect(detail?.associatedPullRequests?.selectedId).toBeNull();
-      expect(detail?.status).toBe(BranchStatus.Open);
+      expect(detail?.status).toBe(BranchStatus.Draft);
 
       const merged = await branchReadService.listBranches(
         organization.organizationId,
@@ -146,11 +121,11 @@ describe.skipIf(!hasDatabase)(
       );
       expect(merged.items.map(({ id }) => id)).not.toContain(branchId);
 
-      const open = await branchReadService.listBranches(
+      const draft = await branchReadService.listBranches(
         organization.organizationId,
-        { limit: 10, offset: 0, status: [BranchStatus.Open] }
+        { limit: 10, offset: 0, status: [BranchStatus.Draft] }
       );
-      expect(open.items.map(({ id }) => id)).toContain(branchId);
+      expect(draft.items.map(({ id }) => id)).toContain(branchId);
     }, 25_000);
 
     it("keeps a merged artifact's row and its status filters in step when its only PR is factless", async () => {
@@ -173,11 +148,7 @@ describe.skipIf(!hasDatabase)(
         "merged-unobserved"
       );
 
-      // The PR observed nothing, so the row falls back to the artifact and
-      // renders Merged. The status filters have to read the same OBSERVED
-      // selection the projection does: keying them on the bare selection put
-      // this branch under Open and dropped it from Merged, while its own card
-      // said Merged (davetho on #6313).
+      await drainUntilQuiescent();
       const detail = await branchReadService.getBranchDetail(
         organization.organizationId,
         branchId
@@ -196,6 +167,12 @@ describe.skipIf(!hasDatabase)(
         { limit: 10, offset: 0, status: [BranchStatus.Open] }
       );
       expect(open.items.map(({ id }) => id)).not.toContain(branchId);
+
+      const draft = await branchReadService.listBranches(
+        organization.organizationId,
+        { limit: 10, offset: 0, status: [BranchStatus.Draft] }
+      );
+      expect(draft.items.map(({ id }) => id)).not.toContain(branchId);
     }, 25_000);
 
     it("still ranks a terminal PR when one unwitnessed PR was written twice", async () => {
@@ -212,10 +189,6 @@ describe.skipIf(!hasDatabase)(
         newestObservedAt
       );
       await seedHistoricalMergedPullRequest(organization, branchId);
-      // ONE pull request, written twice: the desktop lane's row carries no
-      // repository id, the cloud lane's does, and both normalize to the same
-      // canonical identity. The TS selector merges them into a single
-      // unwitnessed candidate and goes on to rank the terminal row.
       await seedFactlessCurrentPullRequest(
         organization,
         branchId,
@@ -230,10 +203,7 @@ describe.skipIf(!hasDatabase)(
         { withRepositoryId: false }
       );
 
-      // Counting raw rows in the ambiguity gate made SQL see two ambiguous
-      // opens where the selector saw one, so it withheld every selected-PR
-      // predicate and this branch vanished from a Merged filter its own row
-      // satisfies (davetho on #6313).
+      await drainUntilQuiescent();
       const detail = await branchReadService.getBranchDetail(
         organization.organizationId,
         branchId
@@ -269,12 +239,6 @@ describe.skipIf(!hasDatabase)(
         readVisibility(organization.organizationId, branchId)
       ).resolves.toEqual(visibleState(branchId));
 
-      // Head identity is provider evidence in its own right, so an EMPTY
-      // authority group does not make this row unobserved. A fork PR names a
-      // head repository the branch does not own, and admitting it would let the
-      // branch answer with the BASE repository's default branch — the ISS-5827
-      // substitution the observed-nothing fallback must not reopen
-      // (davetho on #6313).
       await setPullRequestHeadRepository(
         pullRequestId,
         "different-owner/cloud-eligibility"
@@ -283,8 +247,6 @@ describe.skipIf(!hasDatabase)(
         readVisibility(organization.organizationId, branchId)
       ).resolves.toEqual(hiddenState);
 
-      // Identity that AGREES is not something to refuse: the fallback still
-      // admits it, or every branch whose PR names its own repository goes dark.
       await setPullRequestHeadRepository(pullRequestId, repositoryFullName);
       await expect(
         readVisibility(organization.organizationId, branchId)
@@ -317,10 +279,6 @@ describe.skipIf(!hasDatabase)(
       );
       await pointBranchAtPullRequest(branchId, foreignPullRequestId);
 
-      // Splitting presence from identity would newly admit this row, because a
-      // factless PR trips the "observed nothing" arm whichever branch owns it.
-      // The pointer-integrity conjunct is what keeps it closed. The owning
-      // branch stays visible — it is the pointer that is wrong, not the row.
       await expect(
         readVisibility(organization.organizationId, branchId)
       ).resolves.toEqual({

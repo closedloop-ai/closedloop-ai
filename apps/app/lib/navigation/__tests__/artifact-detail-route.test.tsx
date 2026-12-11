@@ -29,83 +29,18 @@ vi.mock("@repo/auth/client", () => ({
   useOrganization: () => ({ organization: null, isLoaded: true }),
   useAuth: () => ({ isSignedIn: true }),
 }));
-const route = vi.hoisted(() => {
-  let entries = ["/current/path?tab=active"];
-  let index = 0;
-  let delayNextPush = false;
-  let pendingHref: string | null = null;
-  const listeners = new Set<() => void>();
-  const emit = () => {
-    for (const listener of listeners) {
-      listener();
-    }
-  };
-  return {
-    delayPush: () => {
-      delayNextPush = true;
-    },
-    getPendingHref: () => pendingHref,
-    subscribe: (listener: () => void) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    getHref: () => entries[index],
-    getEntries: () => [...entries],
-    reset: (href: string) => {
-      delayNextPush = false;
-      pendingHref = null;
-      entries = [href];
-      index = 0;
-      emit();
-    },
-    actions: {
-      push: (href: string) => {
-        if (delayNextPush) {
-          delayNextPush = false;
-          pendingHref = href;
-          return;
-        }
-        entries = [...entries.slice(0, index + 1), href];
-        index += 1;
-        emit();
-      },
-      replace: (href: string) => {
-        entries[index] = href;
-        emit();
-      },
-      back: () => {
-        if (index > 0) {
-          index -= 1;
-          emit();
-        }
-      },
-      forward: () => {
-        if (index < entries.length - 1) {
-          index += 1;
-          emit();
-        }
-      },
-      refresh: () => undefined,
-    },
-  };
+const route = await vi.hoisted(async () => {
+  const { createNextRouterHistory } = await import(
+    "@/__tests__/helpers/next-router-history"
+  );
+  return createNextRouterHistory("/current/path?tab=active");
 });
 
 vi.mock("next/navigation", async () => {
-  const { useSyncExternalStore } = await import("react");
-  const useHref = () =>
-    useSyncExternalStore(route.subscribe, route.getHref, route.getHref);
-  return {
-    useRouter: () => route.actions,
-    usePathname: () => {
-      const href = useHref();
-      return href.split("?")[0];
-    },
-    useParams: () => ({ orgSlug: "acme" }),
-    useSearchParams: () => {
-      const href = useHref();
-      return new URLSearchParams(href.split("?")[1] ?? "");
-    },
-  };
+  const { nextNavigationModuleFor } = await import(
+    "@/__tests__/helpers/next-router-history"
+  );
+  return nextNavigationModuleFor(route);
 });
 
 describe("artifact detail routing under the Next adapter", () => {
@@ -160,8 +95,6 @@ describe("artifact detail routing under the Next adapter", () => {
     );
     render(<RoutedArtifactShell kind="session" />, { wrapper });
 
-    // ISS-12167: a Session hides the generic Artifact tab; its canvas is the
-    // Sessions tab's body, labelled "Session".
     expect(screen.queryByRole("tab", { name: "Artifact" })).toBeNull();
     const canvas = screen.getByRole("button", { name: "Canvas count 0" });
     await user.click(canvas);
@@ -265,11 +198,6 @@ describe("artifact detail routing under the Next adapter", () => {
     ).toHaveFocus();
   });
 
-  /**
-   * ISS-12167 retired `artifact` as a Session tab key and moved the same body
-   * onto `sessions`. The retired value stays a compatibility alias, so a link
-   * anyone already holds still opens the body it named.
-   */
   it("resolves Session's retired artifact tab key onto its canvas", () => {
     route.reset("/acme/sessions/s-1?tab=artifact&from=agent");
     render(<RoutedArtifactShell kind="session" />, { wrapper });
@@ -309,8 +237,6 @@ describe("artifact detail routing under the Next adapter", () => {
     });
   }
 
-  // An alias resolves to the tab it names; anything unroutable lands on the
-  // type's first tab. Both are that type's canvas here.
   for (const testCase of [
     { kind: "branch" as const, raw: BranchDetailTabParam.BranchDetails },
     { kind: "session" as const, raw: SessionDetailTab.Overview },
@@ -461,10 +387,6 @@ function CanvasCounter({
   );
 }
 
-/**
- * Which tab holds a type's own canvas: the generic Artifact tab for a Branch,
- * and the Sessions tab for a Session, which hides Artifact (ISS-12167).
- */
 const CANVAS_TAB_BY_KIND = {
   branch: ArtifactDetailTab.Artifact,
   session: ArtifactDetailTab.Sessions,

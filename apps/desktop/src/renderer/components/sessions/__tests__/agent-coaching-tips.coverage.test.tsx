@@ -138,9 +138,6 @@ describe("AgentCoachingTips — read_only actions", () => {
     render(<AgentCoachingTips api={api} />);
     await screen.findByText(DRAFT_BODY_PATTERN);
 
-    // First expand details normally so a SECOND read_only click below runs
-    // openDetails() while `expanded` is already true (the `!expanded` skip
-    // branch), instead of the initial-expand branch already covered elsewhere.
     fireEvent.click(screen.getByRole("button", { name: "Details" }));
     await waitFor(() =>
       expect(recordFeedback).toHaveBeenCalledWith(
@@ -151,7 +148,6 @@ describe("AgentCoachingTips — read_only actions", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Inspect cluster" }));
 
-    // read_only never clears the tip or records action_clicked feedback.
     await waitFor(() => expect(recordFeedback).not.toHaveBeenCalled());
     expect(screen.getByText(DRAFT_BODY_PATTERN)).toBeTruthy();
   });
@@ -339,8 +335,6 @@ describe("AgentCoachingTips — activity push after unmount", () => {
     unmount();
     expect(loadTips).toHaveBeenCalledTimes(1);
 
-    // A push firing post-unmount must be a no-op (the `cancelled` guard at the
-    // top of the subscribeToActivity callback), not schedule another load.
     push();
     expect(loadTips).toHaveBeenCalledTimes(1);
   });
@@ -365,20 +359,13 @@ describe("AgentCoachingTips — reentrant load while still in flight", () => {
       render(<AgentCoachingTips api={api} />);
       expect(loadTips).toHaveBeenCalledTimes(1);
 
-      // A DB push arrives; its debounced reload only fires after 400ms.
       subscribeToActivity.mock.calls[0][0]();
 
-      // Advance PAST the debounce window while the first load is STILL
-      // pending — the debounced `load()` re-enters while `inFlight` is true,
-      // hitting the reentrancy guard and marking the corpus dirty rather than
-      // dropping the push.
       await act(async () => {
         await vi.advanceTimersByTimeAsync(500);
       });
       expect(loadTips).toHaveBeenCalledTimes(1);
 
-      // Settling the first load must now schedule exactly one follow-up
-      // reload (the recorded dirty flag), which surfaces the new tip.
       await act(async () => {
         firstLoad.resolve();
         await vi.advanceTimersByTimeAsync(500);
@@ -412,18 +399,12 @@ describe("AgentCoachingTips — rejected load settling after being superseded", 
     );
     expect(loadTips).toHaveBeenCalledTimes(1);
 
-    // Changing `lookbackDays` re-runs the kickoff effect: its cleanup marks
-    // the FIRST kickoff's own `cancelled` flag, then a second kickoff starts
-    // and loads the current tip.
     act(() => {
       rerender(<AgentCoachingTips api={api} lookbackDays={30} />);
     });
     await screen.findByText(DRAFT_BODY_PATTERN);
     expect(loadTips).toHaveBeenCalledTimes(2);
 
-    // The stale first load rejects only now — the cancelled guard in its
-    // `.catch()` must suppress `handlers.onError()` so it cannot clear the
-    // tips the second, current kickoff already committed.
     await act(async () => {
       rejectFirst(new Error("db offline"));
       await Promise.resolve();
@@ -459,11 +440,6 @@ describe("AgentCoachingTips — double-click on Get More Tips", () => {
 
     const button = screen.getByRole("button", { name: GET_MORE_TIPS_PATTERN });
     fireEvent.click(button);
-    // The button disables itself while fetchingMore is true; a disabled
-    // native button does not dispatch a click at all, so this second
-    // fireEvent.click is a no-op through the DOM itself — documenting that
-    // getMoreTips' own `if (fetchingMore) return;` guard is defense-in-depth
-    // behind that disabled state, not reachable as a distinct path here.
     fireEvent.click(button);
 
     await act(async () => {
@@ -505,5 +481,37 @@ describe("AgentCoachingTips — default api construction from window.desktopApi"
 
     await screen.findByText(NO_TIPS_PATTERN);
     expect(getAnalytics).toHaveBeenCalled();
+  });
+});
+
+describe("AgentCoachingTips — held until the lookback settles", () => {
+  it("loads once the lookback settles and keeps its open tip through a re-close", async () => {
+    const loadTips = vi.fn(() => loaded([makeTip()]));
+    const api: AgentCoachingApi = {
+      loadTips,
+      recordFeedback: vi.fn(() => Promise.resolve()),
+    };
+    const mount = (isLookbackSettled: boolean) => (
+      <AgentCoachingTips
+        api={api}
+        isLookbackSettled={isLookbackSettled}
+        lookbackDays={90}
+      />
+    );
+
+    const { rerender } = render(mount(false));
+    await act(async () => undefined);
+    expect(loadTips).not.toHaveBeenCalled();
+
+    rerender(mount(true));
+    await screen.findByText(DRAFT_BODY_PATTERN);
+    expect(loadTips).toHaveBeenCalledTimes(1);
+    expect(loadTips).toHaveBeenCalledWith(90);
+    fireEvent.click(screen.getByRole("button", { name: "Details" }));
+
+    rerender(mount(false));
+    await act(async () => undefined);
+    expect(screen.getByText(APPEARED_FIVE_TIMES_PATTERN)).toBeTruthy();
+    expect(loadTips).toHaveBeenCalledTimes(1);
   });
 });

@@ -15,14 +15,10 @@ import { useMemo } from "react";
 export const RepoSource = {
   ProjectOverride: "project-override",
   TeamDefault: "team-default",
-  // Repo the user manually included in the picker; not seeded by the
-  // resolver. Labeled separately so the row doesn't claim to come from team
-  // defaults when it doesn't.
   UserAdded: "user-added",
 } as const;
 export type RepoSource = (typeof RepoSource)[keyof typeof RepoSource];
 
-// Pool repos identify by `installationRepositoryId`.
 export type ResolvedRepo = {
   id: string;
   fullName: string;
@@ -34,12 +30,6 @@ export type UseResolvedJobReposResult = {
   additional: ResolvedRepo[];
   pool: TeamRepoWithTeamId[];
   isLoading: boolean;
-  // Why the pool is empty, when it is empty because the read FAILED (ISS-5095).
-  // Without this the resolver hands consumers an empty `pool` and they render
-  // "No repositories curated on this project's team" — a claim about the team's
-  // configuration that the code has no evidence for, pointing the user at a
-  // settings page to fix something that isn't broken. `null` when the reads
-  // succeeded, in which case an empty pool really is empty.
   poolError: string | null;
 };
 
@@ -48,10 +38,6 @@ export type UseResolvedJobReposArgs = {
   enabled?: boolean;
 };
 
-// Composes the resolution chain (project override > single-team inheritance)
-// plus per-repo source labels. The result is the seed state for
-// `JobRepositoriesSection`; user edits inside the section override these
-// values without writing them back to the project or team.
 export function useResolvedJobRepos({
   projectId,
   enabled = true,

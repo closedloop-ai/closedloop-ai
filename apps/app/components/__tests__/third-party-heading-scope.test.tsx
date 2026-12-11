@@ -1,14 +1,3 @@
-/**
- * ISS-5151 — the app owns the page outline, so a third-party embed's own `h1`s
- * must not arrive as extra top-level headings. WCAG 2.2 SC 1.3.1.
- *
- * The fixture reproduces what Clerk's embedded account UI actually emits: two
- * `h1`s of its own inside the container the app mounts it into. That shape is
- * taken from the installed `@clerk/ui` 1.6.5 bundle (its heading primitive's
- * call sites pass `as="h1"` as a literal) and from the production DOM the issue
- * recorded — NOT from the component under test, which is what would make this
- * suite agree with itself instead of with the defect.
- */
 import { render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import {
@@ -16,7 +5,6 @@ import {
   ThirdPartyHeadingScope,
 } from "../third-party-heading-scope";
 
-/** What the embed puts in the page: its own navbar title and page title. */
 const EmbeddedAccountUi = () => (
   <div>
     <h1>Account</h1>
@@ -24,7 +12,6 @@ const EmbeddedAccountUi = () => (
   </div>
 );
 
-/** The page around the embed: the app's real, single page heading. */
 const SettingsPageShell = ({ children }: { children: React.ReactNode }) => (
   <div>
     <h1>Settings</h1>
@@ -42,8 +29,6 @@ describe("ThirdPartyHeadingScope", () => {
       </SettingsPageShell>
     );
 
-    // The positive half: the surviving h1 is the RIGHT one. A bare length check
-    // would also pass on a page that rendered no headings at all.
     await waitFor(() => {
       expect(
         screen.getAllByRole("heading", { level: 1 }).map((h) => h.textContent)
@@ -60,8 +45,6 @@ describe("ThirdPartyHeadingScope", () => {
       </SettingsPageShell>
     );
 
-    // Demoted, not deleted: the embed's headings must still be reachable by
-    // heading navigation, or the fix has traded one a11y defect for a worse one.
     await waitFor(() => {
       expect(
         screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)
@@ -70,9 +53,6 @@ describe("ThirdPartyHeadingScope", () => {
   });
 
   it("demotes headings the embed mounts AFTER the scope has mounted", async () => {
-    // The embed renders asynchronously and swaps its whole content on every
-    // inner navigation (Account → Security → …), so a one-shot pass on mount
-    // would demote the first page only.
     const { container } = render(
       <ThirdPartyHeadingScope>
         <div data-testid="embed-root" />
@@ -111,9 +91,6 @@ describe("ThirdPartyHeadingScope", () => {
   });
 
   it("re-exposes already-demoted headings when the requested level changes", async () => {
-    // The marker must record the level demoted TO, not merely that a demotion
-    // happened: a scope re-rendered at a new `level` that skipped every marked
-    // heading would leave the whole embed announcing the OLD level forever.
     const { rerender } = render(
       <ThirdPartyHeadingScope level={2}>
         <EmbeddedAccountUi />
@@ -160,9 +137,6 @@ describe("ThirdPartyHeadingScope", () => {
       </SettingsPageShell>
     );
 
-    // The negative above ("no h1 from the embed") needs this sibling positive:
-    // a scope that demoted the whole document would satisfy the count check and
-    // destroy the page's own outline.
     await waitFor(() =>
       expect(
         screen.getByRole("heading", { level: 1, name: "Settings" })

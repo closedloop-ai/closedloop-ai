@@ -14,22 +14,19 @@
     "test:coverage": "vitest run --coverage --coverage.reporter=json --coverage.reporter=json-summary --coverage.reportOnFailure '--coverage.include=src/**/*.{ts,tsx}'"
   },
   "dependencies": {
-    "@aws-sdk/client-ecs": "^3.989.0",
-    "@aws-sdk/credential-providers": "^3.1004.0",
+    "@aws-sdk/client-ecs": "^3.1176.0",
     "@aws-sdk/rds-signer": "^3.1003.0",
-    "@aws-sdk/util-format-url": "^3.972.7",
     "@opentelemetry/api": "^1.9.1",
     "@repo/http-service": "workspace:*",
     "@repo/observability": "workspace:*",
     "@repo/realtime-contract": "workspace:*",
     "@repo/redis": "workspace:*",
-    "@smithy/hash-node": "^4.2.11",
-    "@smithy/signature-v4": "^5.3.11",
+    "@repo/redis-iam": "workspace:*",
     "hono": "catalog:",
     "jose": "^6.2.12",
     "pg": "^8.20.0",
     "socket.io": "^4.8.1",
-    "tsx": "^4.21.0",
+    "tsx": "^4.23.15",
     "zod": "catalog:"
   },
   "devDependencies": {
@@ -38,8 +35,8 @@
     "@repo/vitest-config": "workspace:*",
     "@types/node": "^25.9.1",
     "@types/pg": "8.20.0",
-    "socket.io-client": "^4.8.1",
+    "socket.io-client": "^4.8.4",
     "typescript": "^7.0.2",
-    "vitest": "^5.0.2"
+    "vitest": "^5.0.5"
   }
 }

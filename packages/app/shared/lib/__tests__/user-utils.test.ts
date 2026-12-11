@@ -53,24 +53,11 @@ describe("getUserNamePart", () => {
   });
 
   it("does NOT trim a whitespace-only name part (byte-for-byte parity with the desktop renderer inline)", () => {
-    // The renderer site never trimmed the joined result — a whitespace-only
-    // firstName was returned as-is. `getUserNamePart` must preserve that so the
-    // consolidation is behavior-preserving (unlike the desktop-main SSOT, which
-    // trims). See user-utils.ts and FEA-3606.
     expect(getUserNamePart({ firstName: "   ", lastName: null })).toBe("   ");
   });
 });
 
-// FEA-3606 — desktop renderer `IdentityDetails`
-// (`settings/desktop-account-identity-details.tsx`) parity. That component
-// previously inlined the name-part collapse, then applied its own divergent
-// fallback chain (`|| email || userId || "—"`) plus a secondary
-// email line. The consolidation only replaces the name-part collapse with the
-// shared `getUserNamePart`; the surrounding derivation is unchanged. These pin
-// the exact renderer outputs so the extraction stays byte-for-byte identical.
 describe("desktop renderer identity derivation (FEA-3606 parity)", () => {
-  // Faithful reproduction of the renderer's derivation, sourcing the name part
-  // from the shared SSOT (the ONLY line the consolidation changed).
   function deriveIdentityRow(
     identity: {
       firstName: string | null;
@@ -117,10 +104,6 @@ describe("desktop renderer identity derivation (FEA-3606 parity)", () => {
   });
 
   it("treats a whitespace-only name as a present primary value (untrimmed) with no secondary line", () => {
-    // Because the renderer never trimmed, a whitespace-only name is truthy and
-    // wins the `fullName || …` fallback — and `fullName && email` makes it the
-    // primary while suppressing the secondary email line. This is the exact
-    // pre-consolidation behavior, preserved via the untrimmed getUserNamePart.
     expect(
       deriveIdentityRow(
         { firstName: "   ", lastName: null, email: "ws@example.com" },
@@ -137,7 +120,6 @@ describe("desktop renderer identity derivation (FEA-3606 parity)", () => {
 });
 
 describe("getUserInitials", () => {
-  // One initial on every avatar (Nerys, 2026-10-22).
   it("uppercases the first name's first character, else the last name's", () => {
     expect(getUserInitials("ada", "lovelace")).toBe("A");
     expect(getUserInitials(null, "lovelace")).toBe("L");
@@ -147,7 +129,6 @@ describe("getUserInitials", () => {
 });
 
 describe("getInitials", () => {
-  // One initial on every avatar (Nerys, 2026-10-22).
   it("takes the name's first letter, uppercased", () => {
     expect(getInitials("John Doe")).toBe("J");
     expect(getInitials("Alice")).toBe("A");

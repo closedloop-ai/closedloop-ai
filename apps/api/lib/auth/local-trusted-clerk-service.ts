@@ -22,26 +22,6 @@ import type {
 import { browserActivityFromUserAgent } from "./local-trusted-browser-activity";
 import { listSeededRoster } from "./seeded-roster";
 
-/**
- * ISS-11468: the Clerk boundary's answers under `AUTH_MODE=local_trusted`.
- *
- * `clerk-service.ts` routes every method here once `isLocalTrustedAuthActive()`
- * has said yes, which is the same guard that throws under production, stage and
- * preview (`packages/auth/auth-mode.ts`). Nothing in this module re-checks the
- * environment, so it must never be imported from anywhere but that boundary.
- *
- * The harness has exactly one user, one organization and one session, all
- * synthetic, so the rules are:
- *   - A read about that identity answers with the synthetic data.
- *   - A read about anything else answers the way Clerk would for a stranger:
- *     `null` where the method has a not-found answer, otherwise a 404-shaped
- *     error that `isClerkNotFound` recognises.
- *   - A write throws {@link LocalTrustedClerkUnsupportedError}. There is no
- *     provider to change, and pretending a write succeeded would let the
- *     database and a (nonexistent) provider disagree without anyone noticing.
- */
-
-/** A Clerk write attempted under `local_trusted`, where there is no Clerk. */
 export class LocalTrustedClerkUnsupportedError extends Error {
   constructor(method: string) {
     super(
@@ -52,7 +32,6 @@ export class LocalTrustedClerkUnsupportedError extends Error {
   }
 }
 
-/** Clerk's not-found, for an id the synthetic harness does not have. */
 class LocalTrustedClerkNotFoundError extends Error {
   readonly status = 404;
 
@@ -62,9 +41,7 @@ class LocalTrustedClerkNotFoundError extends Error {
   }
 }
 
-/** Fixed epoch-millisecond stamp for synthetic provider rows. */
 const SYNTHETIC_TIMESTAMP_MS = 0;
-/** The synthetic session never expires within any run. */
 const SYNTHETIC_SESSION_EXPIRY_MS = 4_102_444_800_000;
 
 function syntheticUser(): ClerkUser {
@@ -187,8 +164,6 @@ export const localTrustedClerkService = {
     if (!isSyntheticOrganization(params.organizationId)) {
       return emptyPage();
     }
-    // ISS-12135: a stack that names its person (`pnpm vibe up`) reports the
-    // seeded people; every other lane keeps the one synthetic member.
     const identity = resolveLocalTrustedIdentity();
     const all = hasLocalTrustedDisplayOverrides(identity)
       ? await listSeededRoster({
@@ -211,7 +186,6 @@ export const localTrustedClerkService = {
     return Promise.resolve(emptyPage());
   },
 
-  /** ISS-12056: the synthetic user is the only one, found by its own email. */
   findUserIdsByEmail(email: string): Promise<string[]> {
     const identity = resolveLocalTrustedIdentity();
     return Promise.resolve(
@@ -221,7 +195,6 @@ export const localTrustedClerkService = {
     );
   },
 
-  /** ISS-12056: the synthetic user belongs to the synthetic org only. */
   listUserOrganizationMemberships(
     userId: string
   ): Promise<ClerkUserOrganizationMembership[]> {
@@ -237,7 +210,6 @@ export const localTrustedClerkService = {
     ]);
   },
 
-  /** ISS-12135: the synthetic session's org is the synthetic org. */
   getLastActiveOrganizationId(userId: string): Promise<string | undefined> {
     return Promise.resolve(
       isSyntheticUser(userId) ? resolveLocalTrustedIdentity().orgId : undefined
@@ -308,16 +280,10 @@ export const localTrustedClerkService = {
   },
 };
 
-/** ISS-12135: the vibe stack's seeded org name when set, else the fixed one. */
 function syntheticOrganizationName(): string {
   return resolveLocalTrustedIdentity().orgName ?? LOCAL_TRUSTED_ORG_NAME;
 }
 
-/**
- * The synthetic browser session. ISS-12135: a stack that names its person
- * (`pnpm vibe up`) reports it as the live session it is, active now on the
- * requesting browser; every other lane keeps the fixed fixture.
- */
 function syntheticBrowserSession(
   userAgent: string | undefined
 ): Omit<BrowserSession, "isCurrentSession"> {

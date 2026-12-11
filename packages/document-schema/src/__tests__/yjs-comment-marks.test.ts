@@ -17,6 +17,7 @@ import { LiveblocksSchemaName } from "../liveblocks";
 import { markdownToDocument } from "../markdown";
 import {
   applyCommentMarkToRange,
+  isMarkableCommentRange,
   readCommentMarks,
   removeCommentMarks,
   renameCommentMarks,
@@ -29,7 +30,6 @@ type Seeded = {
   schemaDoc: ProseMirrorNode;
 };
 
-/** A Yjs fragment written by y-prosemirror from markdown, as the editor and seed-version write one. */
 function seed(markdown: string): Seeded {
   const schemaDoc = markdownToDocument(markdown);
   const fragment = new Doc().getXmlFragment(DOCUMENT_FRAGMENT_FIELD);
@@ -39,7 +39,6 @@ function seed(markdown: string): Seeded {
 
 type TextMark = { text: string; attrs: Record<string, unknown> };
 
-/** Every comment mark y-prosemirror decodes back out of the fragment, per text node. */
 function decodedMarks({ fragment, schemaDoc }: Seeded): TextMark[] {
   const root = yXmlFragmentToProseMirrorRootNode(
     fragment,
@@ -176,11 +175,23 @@ describe("applyCommentMarkToRange and readCommentMarks", () => {
     expect(() =>
       applyCommentMarkToRange(doc.fragment, { start: 3, end: 3 }, "th_a")
     ).toThrow(RangeError);
+    expect(isMarkableCommentRange(doc.fragment, { start: 2, end: 9 })).toBe(
+      false
+    );
+    expect(isMarkableCommentRange(doc.fragment, { start: 3, end: 3 })).toBe(
+      false
+    );
   });
 
   it("refuses a range that covers only a block separator", () => {
     const doc = seed("a\n\nb");
     expect(doc.text).toBe("a\nb");
+    expect(isMarkableCommentRange(doc.fragment, { start: 1, end: 2 })).toBe(
+      false
+    );
+    expect(isMarkableCommentRange(doc.fragment, { start: 1, end: 3 })).toBe(
+      true
+    );
 
     expect(() =>
       applyCommentMarkToRange(doc.fragment, { start: 1, end: 2 }, "th_a")

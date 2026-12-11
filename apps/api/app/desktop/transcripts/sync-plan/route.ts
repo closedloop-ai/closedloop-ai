@@ -14,12 +14,6 @@ import { transcriptPlanReceiptWrite } from "../transcript-plan-receipt";
 import { transcriptErrorResponse } from "../transcript-route-helpers";
 import { TRANSCRIPT_SYNC_PLAN_MAX_BYTES } from "./max-bytes";
 
-/**
- * POST /desktop/transcripts/sync-plan — decide the upload shape (noop / fullPut
- * / multipart) for one transcript file and mint presigned URLs. Desktop session
- * JWT (or API key) via withAnyAuth; ownership + rate limiting in the service.
- * Ships dark until the desktop client (FEA-2715) calls it.
- */
 export const POST = withAnyAuth<
   TranscriptSyncPlanResponse,
   "/desktop/transcripts/sync-plan"
@@ -50,7 +44,6 @@ export const POST = withAnyAuth<
       );
 
       if (result.ok) {
-        // The unlocked fast path answers a no-op plan without a transaction.
         if (!receipts.receipt) {
           await receipts.recordStandalone(
             transcriptPlanReceiptWrite(result.value)

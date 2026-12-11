@@ -1,51 +1,45 @@
 import { render, screen } from "@testing-library/react";
-import type { ReactNode } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { InboxBadge } from "../inbox-badge";
 
-const mockUseLiveblocksAvailability = vi.fn();
-const mockUseUnreadInboxNotificationsCount = vi.fn();
+const mockUseInboxUnreadCount = vi.fn();
+const mockUseInboxFreshness = vi.fn();
 
-vi.mock("@repo/collaboration/client/liveblocks-error-boundary", () => ({
-  useLiveblocksAvailability: () => mockUseLiveblocksAvailability(),
+vi.mock("@repo/app/inbox/hooks/use-inbox-freshness", () => ({
+  useInboxFreshness: () => mockUseInboxFreshness(),
 }));
 
-vi.mock("@repo/collaboration/client/hooks", () => ({
-  useUnreadInboxNotificationsCount: () =>
-    mockUseUnreadInboxNotificationsCount(),
+vi.mock("@repo/app/inbox/hooks/use-inbox-unread-count", () => ({
+  useInboxUnreadCount: () => mockUseInboxUnreadCount(),
 }));
 
-vi.mock("@liveblocks/react/suspense", () => ({
-  ClientSideSuspense: ({ children }: { children: ReactNode }) => (
-    <>{children}</>
-  ),
-}));
+beforeEach(() => {
+  mockUseInboxFreshness.mockClear();
+});
 
 describe("InboxBadge", () => {
-  it("renders nothing when Liveblocks is not available", () => {
-    mockUseLiveblocksAvailability.mockReturnValue({ isAvailable: false });
-    mockUseUnreadInboxNotificationsCount.mockReturnValue({ count: 5 });
-
-    const { container } = render(<InboxBadge />);
-
-    expect(container).toBeEmptyDOMElement();
-  });
-
-  it("renders nothing when the unread count is zero", () => {
-    mockUseLiveblocksAvailability.mockReturnValue({ isAvailable: true });
-    mockUseUnreadInboxNotificationsCount.mockReturnValue({ count: 0 });
-
-    const { container } = render(<InboxBadge />);
-
-    expect(container).toBeEmptyDOMElement();
-  });
-
-  it("renders the count badge when there are unread notifications", () => {
-    mockUseLiveblocksAvailability.mockReturnValue({ isAvailable: true });
-    mockUseUnreadInboxNotificationsCount.mockReturnValue({ count: 5 });
+  it("shows the first-party unread count", () => {
+    mockUseInboxUnreadCount.mockReturnValue({ data: 7 });
 
     render(<InboxBadge />);
 
-    expect(screen.getByText("5")).toBeInTheDocument();
+    expect(screen.getByText("7")).toBeInTheDocument();
+  });
+
+  it("keeps the count live from the sidebar, which is mounted on every route", () => {
+    mockUseInboxUnreadCount.mockReturnValue({ data: 3 });
+
+    render(<InboxBadge />);
+
+    expect(mockUseInboxFreshness).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders nothing while the count is unknown or zero", () => {
+    mockUseInboxUnreadCount.mockReturnValue({ data: undefined });
+    const { container, rerender } = render(<InboxBadge />);
+    expect(container).toBeEmptyDOMElement();
+    mockUseInboxUnreadCount.mockReturnValue({ data: 0 });
+    rerender(<InboxBadge />);
+    expect(container).toBeEmptyDOMElement();
   });
 });

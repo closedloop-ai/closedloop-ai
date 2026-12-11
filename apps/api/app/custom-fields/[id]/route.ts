@@ -1,5 +1,7 @@
 import { OperationKind } from "@repo/api/src/types/attribution-evidence";
 import type { CustomFieldWithOptions } from "@repo/api/src/types/custom-field";
+import { githubNativeProjectFieldService } from "@/app/integrations/github/issue-sync/project-field-mutation-service";
+import { scheduleGitHubIssueSync } from "@/app/integrations/github/issue-sync/schedule";
 import { withAnyAuth } from "@/lib/auth/with-any-auth";
 import {
   machineUpdateReceipt,
@@ -28,9 +30,6 @@ import {
 import { ReservedNameError } from "../utils";
 import { updateCustomFieldValidator } from "../validators";
 
-/**
- * GET /custom-fields/:id - Get a single custom field definition by ID
- */
 export const GET = withAnyAuth<CustomFieldWithOptions, "/custom-fields/[id]">(
   async ({ user }, _, params) => {
     try {
@@ -48,11 +47,8 @@ export const GET = withAnyAuth<CustomFieldWithOptions, "/custom-fields/[id]">(
   }
 );
 
-/**
- * PUT /custom-fields/:id - Update a custom field definition (org admins only)
- */
-export const PUT = withAnyAuth(
-  withOperationReceipts<CustomFieldWithOptions, "/custom-fields/[id]">(
+export const PUT = withAnyAuth<CustomFieldWithOptions, "/custom-fields/[id]">(
+  withOperationReceipts(
     OperationKind.OrganizationWrite,
     async ({ user, clerkOrgId, clerkUserId }, request, params, receipts) => {
       try {
@@ -82,17 +78,23 @@ export const PUT = withAnyAuth(
           id,
           user.organizationId,
           body,
-          receipts.whenRecording((tx, { changedFields }) =>
-            receipts.record(
-              tx,
-              machineUpdateReceipt(
-                OperationKind.OrganizationWrite,
-                changedFields
+          await githubNativeProjectFieldService.recordDefinitionWrite(
+            user.organizationId,
+            user.id,
+            id,
+            receipts.whenRecording((tx, { changedFields }) =>
+              receipts.record(
+                tx,
+                machineUpdateReceipt(
+                  OperationKind.OrganizationWrite,
+                  changedFields
+                )
               )
             )
           )
         );
 
+        scheduleGitHubIssueSync(user.organizationId);
         return successResponse(withOperationReceipt(updated, receipts));
       } catch (error) {
         if (error instanceof DuplicateNameError) {
@@ -114,11 +116,8 @@ export const PUT = withAnyAuth(
   { requiredScopes: ["write"] }
 );
 
-/**
- * DELETE /custom-fields/:id - Delete a custom field definition (org admins only)
- */
-export const DELETE = withAnyAuth(
-  withOperationReceipts<{ deleted: true }, "/custom-fields/[id]">(
+export const DELETE = withAnyAuth<{ deleted: true }, "/custom-fields/[id]">(
+  withOperationReceipts(
     OperationKind.OrganizationWrite,
     async ({ user, clerkOrgId, clerkUserId }, _, params, receipts) => {
       try {
@@ -140,13 +139,19 @@ export const DELETE = withAnyAuth(
         await customFieldsService.deleteField(
           id,
           user.organizationId,
-          receipts.whenRecording((tx) =>
-            receipts.record(
-              tx,
-              machineWriteReceipt(OperationKind.OrganizationWrite, true)
+          await githubNativeProjectFieldService.recordDefinitionWrite(
+            user.organizationId,
+            user.id,
+            id,
+            receipts.whenRecording((tx) =>
+              receipts.record(
+                tx,
+                machineWriteReceipt(OperationKind.OrganizationWrite, true)
+              )
             )
           )
         );
+        scheduleGitHubIssueSync(user.organizationId);
         return deleteResponse(receipts.receipt);
       } catch (error) {
         return errorResponse("Failed to delete custom field", error);

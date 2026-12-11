@@ -26,18 +26,6 @@ import { replayPullRequestWebhooks } from "./pull-request-projection";
 import type { SeededBranch } from "./seeded-branches";
 import type { BranchWork, GitHubPerson, WorkPush } from "./store-work";
 
-/**
- * ISS-12017: replay a golden branch's GitHub side through the producers the
- * GitHub webhooks drive: each push (`branchService.upsertBranchArtifact`, the
- * push's commits through `commitService.recordWebhookCommits`, the pusher
- * through `recordBranchPushContribution`, and its push-LOC activity), the
- * compare-shaped file changes through `persistBranchFileChangeCache`, the head
- * commit's checks through `persistBranchStatusChecksFromRollup`, the pull
- * request's latest `pull_request` webhook projection, and its opened/closed
- * lifecycle activity.
- */
-
-/** Jobs from this repository's own PR workflows (`pr-test.yml`, `e2e-test.yml`, the PR gates). */
 const CHECK_NAMES = [
   "lint",
   "typecheck",
@@ -101,7 +89,6 @@ async function replayPush(
     headSha: push.afterSha,
     headShaSource: BranchHeadShaSource.PushWebhook,
     headShaObservedAt: push.at,
-    activityAt: null,
     beforeSha: push.beforeSha,
     firstPushedAt: push.at,
     pushSource: BranchPushSource.Webhook,
@@ -168,11 +155,6 @@ async function replayPush(
   });
 }
 
-/**
- * The head commit's checks as the GitHub `statusCheckRollup` reports them. An
- * open pull request's head can still be running or red; a settled branch's
- * head passed.
- */
 async function recordHeadChecks(
   context: VibeSeedContext,
   branch: SeededBranch,
@@ -291,7 +273,6 @@ function authorFields(person: GitHubPerson) {
   };
 }
 
-/** Outcome 0 fails `desktop-node`, 1 leaves `e2e-gate` running, 2 and 3 pass. */
 function checkRunResult(
   name: (typeof CHECK_NAMES)[number],
   outcome: number

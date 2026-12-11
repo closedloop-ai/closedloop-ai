@@ -11,18 +11,6 @@ import {
 import { DevModeEligibility, DevModeProvider } from "../dev-mode-provider";
 import { DevModeSidebarItem } from "../dev-mode-sidebar-item";
 
-/**
- * ISS-9891 — the Labs-row presentation of the dev-mode switch.
- *
- * The design-system `Switch` is deliberately NOT stubbed. This component exists
- * because `DropdownMenuCheckboxItem` cannot leave the menu, so "the replacement
- * announces itself as an operable switch and actually flips the choice" is the
- * whole claim being made, and a stub would assert the stub.
- *
- * The name is written out rather than imported from the constant the component
- * renders: a fixture that reads its expectation off the value it polices agrees
- * with any rename, including a wrong one.
- */
 const DEV_MODE_SWITCH_NAME = "Dev mode";
 
 afterEach(() => {
@@ -50,8 +38,6 @@ describe("DevModeSidebarItem (ISS-9891)", () => {
   it("renders nothing for a CUSTOMER even with the rollout flag fully on", () => {
     renderSidebarItem({ isEligible: false, rolloutEnabled: true });
 
-    // Differs from the first case in eligibility ALONE, so it cannot pass for
-    // the flag-off reason the case above covers.
     expect(
       screen.queryByRole("switch", { name: DEV_MODE_SWITCH_NAME })
     ).toBeNull();
@@ -64,9 +50,6 @@ describe("DevModeSidebarItem (ISS-9891)", () => {
       screen.getByRole("switch", { name: DEV_MODE_SWITCH_NAME })
     );
 
-    // The moved control still DOES the thing, it does not merely render: the
-    // reported state flips and the choice reaches the store the provider reads
-    // back on the next load.
     expect(
       screen.getByRole("switch", { name: DEV_MODE_SWITCH_NAME })
     ).toHaveAttribute("aria-checked", "false");
@@ -76,9 +59,6 @@ describe("DevModeSidebarItem (ISS-9891)", () => {
   it("announces the customer-view scope note as the switch's description", () => {
     renderSidebarItem({ isEligible: true, rolloutEnabled: true });
 
-    // ISS-7835 AC4 travels with the control. `aria-describedby` rather than
-    // adjacency, because a paragraph merely next to the switch is routinely
-    // skipped — the note has to be reachable FROM the control.
     const noteId = screen
       .getByRole("switch", { name: DEV_MODE_SWITCH_NAME })
       .getAttribute("aria-describedby");
@@ -112,7 +92,6 @@ function renderSidebarItem({
   );
 }
 
-/** The two RESOLVED verdicts; the unresolved window is covered in apps/app. */
 function eligibilityOf(isEligible: boolean) {
   return isEligible
     ? DevModeEligibility.Eligible

@@ -16,7 +16,6 @@ export type ProjectArtifactBoardArrangement = {
   laneOrder: string[];
   layout: ProjectArtifactBoardLayout;
   manualOrder: boolean;
-  /** Omitted means no secondary lane field; omission survives the wire. */
   secondaryLaneField?: ProjectArtifactBoardGroup;
 };
 

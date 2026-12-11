@@ -1,27 +1,4 @@
-/**
- * Integration-style unit tests for the alert integration in
- * GET /api/cron/cleanup-preview-schemas.
- *
- * Verifies:
- * (a) exitCode: 1 from runDailySweep() triggers notifySlack with route identifier
- *     "cleanup-preview-schemas:daily" and forwards the counters, returning 500
- * (b) a registry-read failure (exitCode: 1) also triggers notifySlack
- * (c) exitCode: 0 (clean sweep) does NOT trigger notifySlack and returns 200
- * (d) Slack-never-throws guarantee — notifySlack rejecting does not prevent the
- *     500 response on a failed sweep
- *
- * NOTE: the route alerts iff `exitCode !== 0`. Because runDailySweep derives
- * exitCode via computeExitCode() — which is 1 whenever any category errored or a
- * registry read errored — there is no reachable "exitCode 0 with errored > 0"
- * state to test, and no "exitCode 0 + alert" path. Tests therefore drive
- * behavior through exitCode alone.
- */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-// ---------------------------------------------------------------------------
-// Hoisted mocks — must precede all imports
-// ---------------------------------------------------------------------------
 
 const { mockRunDailySweep, mockNotifySlack, mockBuildCorrelationId } =
   vi.hoisted(() => ({
@@ -50,26 +27,14 @@ vi.mock("@/lib/slack-notifier", () => ({
   buildCorrelationId: mockBuildCorrelationId,
 }));
 
-// scheduleLogFlush calls waitUntil which is a Vercel function — mock the
-// entire route-utils module to keep tests free of platform dependencies.
 vi.mock("@/lib/route-utils", () => ({
   scheduleLogFlush: vi.fn(),
-  // Failure path schedules the alert in the background. The handler passes an
-  // already-`.catch()`-wrapped promise, so the mock can safely ignore its arg.
   scheduleLogFlushAfter: vi.fn(),
 }));
-
-// ---------------------------------------------------------------------------
-// Imports — after mocks
-// ---------------------------------------------------------------------------
 
 import type { CategoryCounters } from "@repo/database/scripts/cleanup-preview-schemas-lib";
 import { makeCounters as makeZeroedCounters } from "@repo/database/scripts/cleanup-preview-schemas-lib";
 import { GET } from "@/app/cron/cleanup-preview-schemas/route";
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
 
 function makeRequest(token = "test-cron-secret"): Request {
   return new Request("http://localhost/api/cron/cleanup-preview-schemas", {
@@ -80,19 +45,11 @@ function makeRequest(token = "test-cron-secret"): Request {
   });
 }
 
-/**
- * Zeroed counters from the canonical factory, so a field added to
- * `CategoryCounters` reaches this fixture instead of it drifting out of shape.
- */
 function makeCounters(
   overrides: Partial<CategoryCounters> = {}
 ): CategoryCounters {
   return { ...makeZeroedCounters(), ...overrides };
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 describe("GET /api/cron/cleanup-preview-schemas — alert integration", () => {
   beforeEach(() => {
@@ -175,7 +132,6 @@ describe("GET /api/cron/cleanup-preview-schemas — alert integration", () => {
 
     const response = await GET(makeRequest());
 
-    // The alert was attempted (and rejected), yet the handler still returns 500.
     expect(mockNotifySlack).toHaveBeenCalledOnce();
     expect(response.status).toBe(500);
   });

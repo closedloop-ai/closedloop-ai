@@ -97,7 +97,6 @@ describe("Session Mesh Insights card", () => {
         isLoading={false}
       />
     );
-    // "0 useful" and "0 judged of 4,061 delivered" are different sentences.
     expect(screen.queryByText("0")).not.toBeInTheDocument();
     expect(screen.getByText("4,061")).toBeInTheDocument();
     expect(screen.getByText("0 judged of 4,061 delivered")).toBeInTheDocument();
@@ -108,8 +107,6 @@ describe("Session Mesh Insights card", () => {
     render(
       <SessionMeshInsightsCard
         data={report("org", {
-          // `useful` is NOT optional, so an older server still sends it. A zero
-          // here must not render the bare "0 useful" this card exists to stop.
           useful: 0,
           judged: undefined,
           notUseful: undefined,
@@ -138,8 +135,6 @@ describe("Session Mesh Insights card", () => {
         isLoading={false}
       />
     );
-    // judged > 0 proves the producer fired, so "0 not useful of 10 judged" is a
-    // measurement — rendering it as unknown would delete a computed value.
     expect(screen.getByText("0 not useful of 10 judged")).toBeInTheDocument();
     expect(screen.getAllByText("0").length).toBeGreaterThanOrEqual(1);
   });

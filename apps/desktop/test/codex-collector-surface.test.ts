@@ -1,17 +1,3 @@
-/**
- * @file codex-collector-surface.test.ts
- * @description Behavioral coverage for the Codex COLLECTOR's own surface
- * (`createCodexCollector` in `codex-collector.ts`) — its descriptor methods, the
- * persisted linkage cache (version/shape validation, staleness keying, pruning)
- * and the lazy graph lifecycle (ISS-5302).
- *
- * Split from `codex-collector-fold.test.ts`, which owns the descendant-FOLD
- * semantics (token projections, drops, provenance). These are collector
- * lifecycle and cache-durability concerns rather than fold semantics, and
- * keeping them apart keeps both files well clear of the 1,000-logical-line
- * ceiling root `AGENTS.md` sets. Every fixture is synthetic; nothing here reads
- * `packages/golden-sessions`.
- */
 import assert from "node:assert/strict";
 import { readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -36,13 +22,9 @@ import {
   makeTempDir,
 } from "./normalized-session-test-utils.js";
 
-// Rollout ids that are never written to disk (dangling parents). Same length as
-// the real ones, so a fixture rewrite stays byte-stable.
 const ABSENT_PARENT_UUID = "99999999-9999-4999-8999-999999999999";
 const ABSENT_PARENT_ALT_UUID = "88888888-8888-4888-8888-888888888888";
-/** Fixed mtime for the staleness-key test, so two utimesSync calls agree. */
 const PINNED_MTIME = new Date("2026-06-24T12:00:00.000Z");
-/** Persisted linkage-cache format version the collector accepts. */
 const LINKAGE_CACHE_VERSION = 1;
 
 const ORIGINAL_TZ = process.env.TZ;
@@ -60,7 +42,6 @@ afterAll(() => {
   return cleanupTempDirs();
 });
 
-/** Build a collector over an explicit source list rooted at `root`. */
 function collectorOver(
   root: string,
   sources: string[],
@@ -74,12 +55,10 @@ function collectorOver(
   });
 }
 
-/** Token totals the fixtures use unless a test asserts on specific numbers. */
 const PARENT_TOTALS = { input: 100, cached: 0, output: 10 };
 const CHILD_TOTALS = { input: 50, cached: 0, output: 5 };
 const CHILD_TIMESTAMP = "2026-06-24T10:01:00.000Z";
 
-/** A root rollout with one cumulative `token_count`, written under `root`. */
 function writeParent(
   root: string,
   totals = PARENT_TOTALS,
@@ -92,7 +71,6 @@ function writeParent(
   );
 }
 
-/** A depth-1 subagent rollout of {@link writeParent}, written under `root`. */
 function writeChild(
   root: string,
   lines: unknown[],
@@ -101,7 +79,6 @@ function writeChild(
   return writeCodexCollectorRollout(root, CODEX_CHILD_UUID, lines, prefix);
 }
 
-/** The `minimalCodexRollout` lines for a depth-1 subagent of the parent. */
 function childLines(
   timestamp = CHILD_TIMESTAMP,
   totals = CHILD_TOTALS,
@@ -115,7 +92,6 @@ function childLines(
   );
 }
 
-/** A well-formed persisted linkage-cache entry for `sourcePath`. */
 function cacheEntry(
   sourcePath: string,
   linkage: Record<string, unknown>
@@ -136,11 +112,6 @@ function cacheEntry(
   };
 }
 
-/**
- * A structurally VALID entry for a source that is no longer on disk — the shape
- * the prune pass must drop. The stat fields are arbitrary: the file is gone, so
- * they can never be matched.
- */
 function staleCacheEntry(sourcePath: string): Record<string, unknown> {
   return {
     mtimeMs: 1,
@@ -157,7 +128,6 @@ function staleCacheEntry(sourcePath: string): Record<string, unknown> {
   };
 }
 
-/** A linkage-cache port pre-seeded with `entries` at `version`. */
 function seededLinkageStore(
   entries: Record<string, unknown>,
   version = LINKAGE_CACHE_VERSION
@@ -175,8 +145,6 @@ describe("Codex collector — descriptor surface", () => {
   });
 
   test("reports no burst artifacts and no extra mtime when no rollouts exist", () => {
-    // A fresh install: the graph cache never becomes non-empty, so every
-    // accessor re-runs the lazy build rather than serving a stale empty graph.
     const root = makeTempDir("codex-empty-sources-");
     const orphan = codexRolloutPath(root, CODEX_PARENT_UUID);
     const collector = collectorOver(root, []);
@@ -191,8 +159,6 @@ describe("Codex collector — persisted linkage cache", () => {
     const root = makeTempDir("codex-cache-hit-");
     const parentPath = writeParent(root);
     const childPath = writeChild(root, childLines());
-    // The cached nickname deliberately differs from the one on disk
-    // (`child-3333`), so the folded subagent's name proves which side won.
     const store = seededLinkageStore({
       [childPath]: cacheEntry(childPath, {
         rolloutId: CODEX_CHILD_UUID,
@@ -242,8 +208,6 @@ describe("Codex collector — persisted linkage cache", () => {
 
       const [parent] = await collector.parse(parentPath);
 
-      // Rejected, not trusted and not fatal: the graph is rebuilt from disk, so
-      // the child still folds with its real on-disk nickname.
       assert.equal(parent.subagents?.length, 1);
       assert.equal(
         parent.subagents?.[0].name,
@@ -257,9 +221,6 @@ describe("Codex collector — persisted linkage cache", () => {
     LINKAGE_CACHE_VERSION + 1,
   ]) {
     test(`ignores a cached snapshot at version ${version}`, async () => {
-      // ISS-9837 R3: the version discriminates the whole store's FORMAT, so a
-      // snapshot at any other version is discarded wholesale — not partially
-      // retained — and the graph is rebuilt from disk.
       const root = makeTempDir("codex-cache-version-");
       const parentPath = writeParent(root);
       const childPath = writeChild(root, childLines());
@@ -282,15 +243,11 @@ describe("Codex collector — persisted linkage cache", () => {
         parent.subagents?.[0].name,
         `child-${CODEX_CHILD_UUID.slice(0, 4)}`
       );
-      // ...and the collector rewrites the snapshot at the version it does
-      // understand, so the foreign one cannot be re-read next launch either.
       assert.equal(store.peek()?.version, LINKAGE_CACHE_VERSION);
     });
   }
 
   test("ignores an absent cached snapshot rather than failing the scan", async () => {
-    // ISS-9838: an unreadable payload never reaches the collector — the
-    // provider decodes it and hands `hydrated: null`.
     const root = makeTempDir("codex-cache-corrupt-");
     const parentPath = writeParent(root);
     const childPath = writeChild(root, childLines());
@@ -349,7 +306,6 @@ describe("Codex collector — persisted linkage cache", () => {
     const root = makeTempDir("codex-cache-unwritable-");
     const parentPath = writeParent(root);
     const childPath = writeChild(root, childLines());
-    // ISS-9838: the unwritable cache path is now a port that throws on save.
     const store = createFailingIngestStore();
     const collector = collectorOver(root, [parentPath, childPath], store);
 
@@ -385,10 +341,8 @@ describe("Codex collector — graph lifecycle", () => {
     const childPath = writeChild(root, childLines());
     const collector = collectorOver(root, [parentPath, childPath]);
 
-    // First call on a cold collector — nothing has prepared the graph yet.
     assert.equal(collector.isBurstArtifactSource?.(childPath), true);
     assert.equal(collector.isBurstArtifactSource?.(parentPath), false);
-    // The same cold path resolves a watch event to the root that owns it.
     assert.deepEqual(
       collector.sourcePathsForWatchEvent?.(
         path.dirname(childPath),
@@ -440,9 +394,6 @@ describe("Codex collector — graph lifecycle", () => {
     const collector = collectorOver(root, [parentPath, childPath]);
     await collector.prepareSourceBatch?.([parentPath, childPath]);
 
-    // Repoint the child at a parent that does not exist, keeping the byte length
-    // AND the mtime identical — the staleness key (path + mtime + size) is
-    // therefore unchanged, so the second prepare must NOT rebuild.
     const original = readFileSync(childPath, "utf8");
     const rewritten = original.replaceAll(
       CODEX_PARENT_UUID,
@@ -464,24 +415,16 @@ describe("Codex collector — graph lifecycle", () => {
       1,
       "the cached graph still links the child; a rebuild would have orphaned it"
     );
-    // Proof the guard above is meaningful: a cold collector over the SAME files
-    // does rebuild, and drops the link.
     const cold = collectorOver(root, [parentPath, childPath]);
     const [coldParent] = await cold.parse(parentPath);
     assert.equal(coldParent.subagents?.length, 0);
   });
 });
 
-/** Read the persisted linkage cache's entry keys, sorted. */
 function readCacheKeys(store: MemoryIngestStore): string[] {
   return Object.keys(store.peek()?.entries ?? {}).sort();
 }
 
-/**
- * Persisted-cache entries the validator must reject. Each returns an entry for
- * the given source path that is malformed in exactly one dimension. `overrides`
- * are layered over a well-formed linkage; `entry` patches the outer stat fields.
- */
 function rejectedCacheEntryCases(): [string, (path: string) => unknown][] {
   const bad = (
     overrides: Record<string, unknown>,

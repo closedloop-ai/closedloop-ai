@@ -8,14 +8,6 @@ export type SessionMeshAuthTestMocks = {
   organizationId: string;
 };
 
-/**
- * Builds a `withSessionMeshAuth` mock replacement: injects a test auth
- * context carrying the mock's user/org ids, and records each call's
- * `options` for the "session mesh auth wiring" scope-assertion tests.
- * Callers pass `createTestAuthContext` in (rather than this module importing
- * it statically) because each route test's `vi.mock("../auth", ...)` factory
- * loads it via a dynamic `import()` to satisfy Vitest's mock-hoisting order.
- */
 export function buildSessionMeshAuthMock(
   mocks: SessionMeshAuthTestMocks,
   makeAuthContext: typeof createTestAuthContext

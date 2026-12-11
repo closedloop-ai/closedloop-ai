@@ -1,5 +1,8 @@
 import { ArtifactType, LinkType } from "@repo/api/src/types/artifact";
-import type { ProjectTreeDetailsResponse } from "@repo/api/src/types/project-tree";
+import type {
+  ArtifactHierarchyState,
+  ProjectTreeDetailsResponse,
+} from "@repo/api/src/types/project-tree";
 import {
   HierarchyAvailability,
   TreeTruncationReason,
@@ -10,6 +13,7 @@ import {
   makeTreeArtifact,
 } from "../../../documents/lib/__tests__/tree-fixtures";
 import {
+  projectArtifactChildrenComplete,
   projectArtifactReadModel,
   visibleProjectArtifacts,
 } from "../project-artifact-read-model";
@@ -147,3 +151,48 @@ describe("projectArtifactReadModel", () => {
     expect(visibleProjectArtifacts(model, [root.id])).toEqual([]);
   });
 });
+
+describe("projectArtifactChildrenComplete", () => {
+  it("is true for a target with no unread children and false otherwise", () => {
+    const partial: ArtifactHierarchyState = {
+      availability: HierarchyAvailability.Partial,
+      childCount: 3,
+    };
+    const paged: ArtifactHierarchyState = {
+      availability: HierarchyAvailability.Complete,
+      childCount: 3,
+      nextCursor: "next",
+    };
+    const complete: ArtifactHierarchyState = {
+      availability: HierarchyAvailability.Complete,
+      childCount: 1,
+    };
+    const model = (hierarchy: ArtifactHierarchyState | undefined) =>
+      projectArtifactReadModel(
+        tree({ nodes: [{ root, children: [child], hierarchy }] })
+      );
+
+    expect(projectArtifactChildrenComplete(model(undefined), root.id)).toBe(
+      true
+    );
+    expect(projectArtifactChildrenComplete(model(complete), root.id)).toBe(
+      true
+    );
+    expect(projectArtifactChildrenComplete(model(partial), root.id)).toBe(
+      false
+    );
+    expect(projectArtifactChildrenComplete(model(paged), root.id)).toBe(false);
+  });
+
+  it("reads each target's own state when the tree was cut short at its roots", () => {
+    const cut = projectArtifactReadModel(tree({ truncation: TRUNCATION }));
+
+    expect(projectArtifactChildrenComplete(cut, root.id)).toBe(true);
+  });
+});
+
+const TRUNCATION = {
+  anchorsIncluded: 1,
+  anchorsMatchedAtLeast: 2,
+  reasons: [TreeTruncationReason.AnchorCap],
+};

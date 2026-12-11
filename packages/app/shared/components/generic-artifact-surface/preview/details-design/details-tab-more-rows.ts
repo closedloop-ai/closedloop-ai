@@ -24,15 +24,8 @@ import {
 } from "./details-tab-cells";
 import { DetailsTabFieldId } from "./details-tab-model";
 
-/**
- * ISS-12252: the rows Kerensa's Details tab reconciliation (2026-10-07, "See
- * also" on ISS-12197) adds to ISS-12197's list, apart from the fixtures that
- * use them. Every row is left out when its value is absent.
- */
-
 const F = DetailsTabFieldId;
 
-/** Launch attribution, as the Properties panel words it. */
 export type SessionLaunchDetails = {
   thread: string;
   agentRole: string;
@@ -40,14 +33,12 @@ export type SessionLaunchDetails = {
   promptSource: string;
 };
 
-/** A Codex session's runtime rows, as the Properties panel words them. */
 export type SessionCodexRuntimeDetails = {
   contextWindow: string;
   latestTurnTokens: string;
   rateLimits: readonly { label: string; value: string }[];
 };
 
-/** `row` for the ids the Details tab adds, which the shipped `DetailsFieldId` does not have. */
 export const typeRow = (
   id: DetailsTabFieldId,
   label: string,
@@ -57,7 +48,6 @@ export const typeRow = (
 
 export const formatCount = (count: number) => count.toLocaleString("en-US");
 
-/** A shipped Details row under an id the Details tab adds. */
 export const withId = (
   id: DetailsTabFieldId,
   field: DetailsField
@@ -66,7 +56,6 @@ export const withId = (
   id,
 });
 
-/** The rows `make` builds from `value`, or none when it is absent. */
 export function rowsWhen<T>(
   value: T | undefined,
   make: (present: T) => readonly DetailsField[]
@@ -74,7 +63,6 @@ export function rowsWhen<T>(
   return value === undefined ? [] : make(value);
 }
 
-/** Launch attribution, in the Properties panel's order. */
 export const launchRows = (launch: SessionLaunchDetails) => [
   row(F.Thread, "Thread", text(launch.thread), FROM_HARNESS),
   row(F.AgentRole, "Agent role", text(launch.agentRole, true), FROM_HARNESS),
@@ -119,31 +107,25 @@ export const codexRows = (codex: SessionCodexRuntimeDetails) => [
 
 export type BranchDetailsTabMore = {
   baseBranch?: string;
-  /** The branch ref's head, not the pull request's. */
   headSha?: string;
-  /** Human, Agent or Bot, from the branch name. */
   origin?: string;
   filesChanged?: number;
   reviewDecision?: string;
-  /** GitHub reviewers on the pull request, apart from Collaborators. */
   reviewers?: readonly string[];
   prOpenedAt?: string;
   prMergedAt?: string;
   mergeCommit?: string;
-  /** Summed over the branch's sessions. */
   tokens?: {
     input: number;
     output: number;
     cacheRead: number;
     cacheWrite: number;
   };
-  /** The Sessions row's split: sessions that wrote, and that reviewed. */
   participation?: { wrote: number; reviewed: number };
   leadTime?: string;
   idleTime?: string;
 };
 
-/** the shipped Details fixture Branch, with the reconciliation's rows. */
 export const BRANCH_DETAILS_TAB_MORE: BranchDetailsTabMore = {
   baseBranch: "main",
   headSha: "4f2c9e1a7b3d5f60812c4e9a0b7d3f5e1c2a9b8d",
@@ -164,14 +146,12 @@ export const BRANCH_DETAILS_TAB_MORE: BranchDetailsTabMore = {
 };
 
 export const FIXTURE_BRANCH_PULL_REQUEST: DetailsPullRequest = {
-  // The lifecycle chip's In review: `LifecycleBadgeChip`'s accent tone.
   state: createElement(Chip, { size: "sm", variant: "accent" }, "In review"),
   href: null,
   number: 201,
   title: "Fixture: pull request title",
 };
 
-/** The rows `more` has a value for, in their groups' order. */
 export function branchMoreRows(more: BranchDetailsTabMore): DetailsField[] {
   const tokenRow = (
     id: DetailsTabFieldId,
@@ -242,7 +222,6 @@ export function branchMoreRows(more: BranchDetailsTabMore): DetailsField[] {
   ];
 }
 
-/** The Pull request row: number, title and state, with Draft as a state. */
 export const pullRequestRow = (pullRequest: DetailsPullRequest) =>
   readRow(
     F.PullRequests,
@@ -251,7 +230,6 @@ export const pullRequestRow = (pullRequest: DetailsPullRequest) =>
     FROM_GIT
   );
 
-/** Sessions, with how many wrote and how many reviewed when that is known. */
 export function sessionsRow(
   sessions: number,
   participation: BranchDetailsTabMore["participation"]

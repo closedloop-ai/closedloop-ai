@@ -1,17 +1,13 @@
+import { ProjectStatus } from "@repo/api/src/types/project";
 import type {
   ProjectSummaryOwner,
   ProjectSummaryRow,
-} from "@repo/app/projects/lib/project-summary-row"; // Cross-slice: project pages render the shipped project list (ISS-12938).
+} from "@repo/app/projects/lib/project-summary-row";
 import { WEB_MASTER_BASE_PATH } from "../mock";
 
 type Owner = ProjectSummaryOwner;
 type ProjectRow = ProjectSummaryRow;
 
-/**
- * The clock this fixture's relative labels ("4 days ago") were authored
- * against. The portable surface takes its clock as a prop precisely so a
- * prototype can replay a frozen date instead of drifting every day.
- */
 export const WEB_MASTER_PROJECTS_NOW_MS = Date.parse(
   "2026-08-14T12:00:00-05:00"
 );
@@ -329,11 +325,6 @@ function person(name: string, initials: string): Owner {
   return { initials, name };
 }
 
-/**
- * Turn an authored label into the instant the surface sorts and filters by.
- * The prototype's labels are the oracle; this derives the machine value from
- * them rather than keeping a second, drifting list of timestamps.
- */
 function updatedAtMsFor(label: string): number {
   const hours = label.match(HOURS_AGO_PATTERN);
   if (hours) {
@@ -367,6 +358,7 @@ function project(
     name,
     owner,
     priority,
+    status: ProjectStatus.InProgress,
     updatedAtMs: updatedAtMsFor(updated),
     updatedLabel: updated,
   };

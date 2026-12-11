@@ -161,11 +161,6 @@ describe("invocation replay across machine migrations", () => {
   });
 
   it("keeps a generation on the parent it started on when the local parent appears mid-replay", async () => {
-    // whitlockk, #8429: session sync can create the current target's own parent
-    // AFTER part 0 staged on the historical one. Preferring the local parent
-    // from then on starts a SECOND generation, and neither holds every part —
-    // and Desktop drops an accepted part from its retry queue even for a staged
-    // ACK, so the missing parts are never resent and the replay is stranded.
     const fixture = installStatefulDb();
     const historical: VisibleSession[] = [
       {
@@ -191,7 +186,6 @@ describe("invocation replay across machine migrations", () => {
     expect(fixture.generations).toHaveLength(1);
     expect(fixture.generations[0]?.agentSessionId).toBe("historical-session");
 
-    // Session sync lands the sending machine's own parent between deliveries.
     installSessionVisibility(fixture, [
       ...historical,
       {
@@ -220,12 +214,6 @@ describe("invocation replay across machine migrations", () => {
   });
 
   it("rejects a same-org session owned by another person", async () => {
-    // tamsinb, #8429: the historical lookup was org-scoped, so any teammate's
-    // desktop sending a part that carries YOUR externalSessionId replaced the
-    // active generation on your session and resolved its components against
-    // your machine's inventory. A replacement machine is always the same
-    // person, so the probe requires the owning target's user to match the
-    // sender's.
     const fixture = installStatefulDb();
     installSessionVisibility(fixture, [
       {
@@ -248,9 +236,7 @@ describe("invocation replay across machine migrations", () => {
 
 const PREVIOUS_COMPUTE_TARGET_ID = "previous-machine";
 const OTHER_ORGANIZATION_ID = "other-organization";
-/** The signed-in person whose machine is sending. */
 const SENDER_USER_ID = "user-1";
-/** A teammate in the SAME organization. */
 const OTHER_USER_ID = "user-2";
 
 type VisibleSession = {
@@ -258,7 +244,6 @@ type VisibleSession = {
   organizationId: string;
   computeTargetId: string;
   externalSessionId: string;
-  /** Owner of `computeTargetId`; defaults to the sending person. */
   userId?: string;
 };
 
@@ -299,19 +284,12 @@ function installSessionVisibility(
   db.sessionDetail.findFirst.mockImplementation(({ where }: { where: Where }) =>
     Promise.resolve(visible(where)[0] ?? null)
   );
-  // Both raw probes take ONE candidate per call and are scoped to the sending
-  // target's own user. This stand-in models every filter it is handed, so a
-  // lookup that dropped one fails here rather than reading as "no match".
   const senderUserIdFor = (senderTargetId: string) => {
     const senderRow = rows.find(
       (row) => row.computeTargetId === senderTargetId
     );
     return senderRow ? ownerOf(senderRow) : SENDER_USER_ID;
   };
-  // The user filter is applied only when the STATEMENT asks for it, so dropping
-  // `owner.user_id = sender.user_id` from the production SQL fails the
-  // cross-user cases here instead of leaving this stand-in answering the same
-  // rows either way.
   const inScope = (
     sql: string,
     row: VisibleSession,
@@ -327,8 +305,6 @@ function installSessionVisibility(
   db.$queryRaw.mockImplementation(
     (query: { strings: string[]; values: unknown[] }) => {
       const sql = query.strings.join("");
-      // "Where did this generation start?" — no cardinality guard, because it
-      // follows an existing row rather than choosing a parent.
       if (sql.includes("gen.external_generation_id =")) {
         const [
           senderTargetId,

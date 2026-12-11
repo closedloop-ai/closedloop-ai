@@ -1,12 +1,3 @@
-/**
- * ISS-12636: the route accepts the sort it can honor, refuses the rest, and
- * hands the resolved pair to whichever derivation serves the request.
- *
- * Production-wiring coverage, not unit coverage: the services are mocked, so
- * what is under test is the query contract and the dispatch. The ordering's own
- * correctness is `assigned-tree-root-sort-parity`'s job.
- */
-
 import {
   ArtifactGroupByMode,
   ArtifactSectionOrdering,
@@ -20,12 +11,9 @@ import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  getAssignedArtifactTree: vi.fn(),
-  getAssignedArtifactTreePage: vi.fn(),
-  getAssignedArtifactTreeSectionPage: vi.fn(),
+  getManuallyOrderedAssignedArtifactTree: vi.fn(),
   getManuallyOrderedAssignedArtifactTreePage: vi.fn(),
   getManuallyOrderedAssignedArtifactTreeSectionPage: vi.fn(),
-  manualOrderingEnabled: false,
   resolveOrdering: vi.fn(),
   user: {
     clerkId: "user_clerk_abc",
@@ -43,10 +31,8 @@ vi.mock("@/lib/auth/with-any-auth", () => ({
 
 vi.mock("../assigned-artifact-tree-service", () => ({
   assignedArtifactTreeService: {
-    getAssignedArtifactTree: mocks.getAssignedArtifactTree,
-    getAssignedArtifactTreePage: mocks.getAssignedArtifactTreePage,
-    getAssignedArtifactTreeSectionPage:
-      mocks.getAssignedArtifactTreeSectionPage,
+    getManuallyOrderedAssignedArtifactTree:
+      mocks.getManuallyOrderedAssignedArtifactTree,
     getManuallyOrderedAssignedArtifactTreePage:
       mocks.getManuallyOrderedAssignedArtifactTreePage,
     getManuallyOrderedAssignedArtifactTreeSectionPage:
@@ -54,14 +40,8 @@ vi.mock("../assigned-artifact-tree-service", () => ({
   },
 }));
 
-vi.mock("../assigned-tree-section-ordering", () => ({
-  resolveAssignedTreeSectionOrdering: mocks.resolveOrdering,
-}));
-
-vi.mock("@/lib/manual-artifact-ordering-feature", () => ({
-  isManualArtifactOrderingEnabled: vi.fn(
-    async () => mocks.manualOrderingEnabled
-  ),
+vi.mock("@/lib/artifact-section-ordering", () => ({
+  resolveArtifactSectionOrdering: mocks.resolveOrdering,
 }));
 
 import { GET } from "../assigned-tree/route";
@@ -82,10 +62,7 @@ function request(query: string) {
 
 describe("GET /artifacts/assigned-tree root sort (ISS-12636)", () => {
   beforeEach(() => {
-    mocks.manualOrderingEnabled = false;
-    mocks.getAssignedArtifactTree.mockResolvedValue(EMPTY_TREE);
-    mocks.getAssignedArtifactTreePage.mockResolvedValue(EMPTY_TREE);
-    mocks.getAssignedArtifactTreeSectionPage.mockResolvedValue(EMPTY_TREE);
+    mocks.getManuallyOrderedAssignedArtifactTree.mockResolvedValue(EMPTY_TREE);
     mocks.getManuallyOrderedAssignedArtifactTreePage.mockResolvedValue(
       EMPTY_TREE
     );
@@ -103,7 +80,9 @@ describe("GET /artifacts/assigned-tree root sort (ISS-12636)", () => {
       context()
     );
 
-    expect(mocks.getAssignedArtifactTreePage.mock.calls[0][3]).toEqual({
+    expect(
+      mocks.getManuallyOrderedAssignedArtifactTreePage.mock.calls[0][3]
+    ).toEqual({
       limit: 25,
       offset: 50,
       sort: {
@@ -121,7 +100,9 @@ describe("GET /artifacts/assigned-tree root sort (ISS-12636)", () => {
       context()
     );
 
-    expect(mocks.getAssignedArtifactTreeSectionPage.mock.calls[0][3]).toEqual({
+    expect(
+      mocks.getManuallyOrderedAssignedArtifactTreeSectionPage.mock.calls[0][3]
+    ).toEqual({
       groupBy: ArtifactGroupByMode.Status,
       ordering: RESOLVED_ORDERING,
       pageIndex: 1,
@@ -133,9 +114,7 @@ describe("GET /artifacts/assigned-tree root sort (ISS-12636)", () => {
     });
   });
 
-  it("passes it to the manually-ordered reads when that rollout is on", async () => {
-    mocks.manualOrderingEnabled = true;
-
+  it("passes it to the manually-ordered reads", async () => {
     await GET(
       request(`limit=10&sortBy=${AssignedTreeSortKey.Updated}`),
       context()
@@ -149,11 +128,7 @@ describe("GET /artifacts/assigned-tree root sort (ISS-12636)", () => {
     });
   });
 
-  it("passes it to the manually-ordered SECTION read, the fourth dispatch arm", async () => {
-    // The arm a PostHog rollout turns on. Without this case, deleting `sort`
-    // from the manually-ordered grouped call leaves the whole suite green.
-    mocks.manualOrderingEnabled = true;
-
+  it("passes it to the manually-ordered SECTION read", async () => {
     await GET(
       request(
         `limit=10&pageIndex=0&groupBy=${ArtifactGroupByMode.Status}&sortBy=${AssignedTreeSortKey.Title}`
@@ -182,7 +157,8 @@ describe("GET /artifacts/assigned-tree root sort (ISS-12636)", () => {
     );
 
     expect(
-      mocks.getAssignedArtifactTreePage.mock.calls[0][3].sort.direction
+      mocks.getManuallyOrderedAssignedArtifactTreePage.mock.calls[0][3].sort
+        .direction
     ).toBe(AssignedTreeSortDirection.Asc);
   });
 
@@ -190,27 +166,62 @@ describe("GET /artifacts/assigned-tree root sort (ISS-12636)", () => {
     await GET(request("limit=10&offset=0"), context());
 
     expect(
-      mocks.getAssignedArtifactTreePage.mock.calls[0][3].sort
+      mocks.getManuallyOrderedAssignedArtifactTreePage.mock.calls[0][3].sort
     ).toBeUndefined();
   });
 
-  it("rejects a column this read cannot order by", async () => {
-    // `status` is a real client `SortKey` and is deliberately NOT in the
-    // server's vocabulary: which of the three ISS-9437 orderings to reproduce
-    // is unsettled. Accepted, it would serve stack-rank order under a
-    // parameter the caller believes sorted — the failure `.strict()` exists to
-    // refuse.
+  it("accepts the status column it used to refuse (ISS-12756)", async () => {
     const response = await GET(request("limit=10&sortBy=status"), context());
 
+    expect(response.status).toBe(200);
+    expect(
+      mocks.getManuallyOrderedAssignedArtifactTreePage
+    ).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({
+        sort: { direction: "asc", key: "status" },
+      }),
+      expect.anything()
+    );
+  });
+
+  it.each([
+    ["status", "desc"],
+    ["title", "asc"],
+  ])(
+    "resolves NO ordering for an ungrouped %s sort (ISS-13971)",
+    async (key, direction) => {
+      const response = await GET(
+        request(`limit=10&sortBy=${key}&sortDir=${direction}`),
+        context()
+      );
+
+      expect(response.status).toBe(200);
+      const paging =
+        mocks.getManuallyOrderedAssignedArtifactTreePage.mock.calls[0]?.[3];
+      expect(paging).toMatchObject({ sort: { direction, key } });
+      expect(paging).not.toHaveProperty("ordering");
+    }
+  );
+
+  it("still rejects stackRank, which the board applies no sort for", async () => {
+    const response = await GET(request("limit=10&sortBy=stackRank"), context());
+
     expect(response.status).toBe(400);
-    expect(mocks.getAssignedArtifactTreePage).not.toHaveBeenCalled();
+    expect(
+      mocks.getManuallyOrderedAssignedArtifactTreePage
+    ).not.toHaveBeenCalled();
   });
 
   it("rejects an unknown column outright", async () => {
     const response = await GET(request("limit=10&sortBy=whenever"), context());
 
     expect(response.status).toBe(400);
-    expect(mocks.getAssignedArtifactTreePage).not.toHaveBeenCalled();
+    expect(
+      mocks.getManuallyOrderedAssignedArtifactTreePage
+    ).not.toHaveBeenCalled();
   });
 
   it("rejects an unknown direction rather than falling back to ascending", async () => {
@@ -220,7 +231,9 @@ describe("GET /artifacts/assigned-tree root sort (ISS-12636)", () => {
     );
 
     expect(response.status).toBe(400);
-    expect(mocks.getAssignedArtifactTreePage).not.toHaveBeenCalled();
+    expect(
+      mocks.getManuallyOrderedAssignedArtifactTreePage
+    ).not.toHaveBeenCalled();
   });
 
   it("rejects a direction with no column to apply it to", async () => {
@@ -230,29 +243,27 @@ describe("GET /artifacts/assigned-tree root sort (ISS-12636)", () => {
     );
 
     expect(response.status).toBe(400);
-    expect(mocks.getAssignedArtifactTreePage).not.toHaveBeenCalled();
+    expect(
+      mocks.getManuallyOrderedAssignedArtifactTreePage
+    ).not.toHaveBeenCalled();
   });
 
   it("rejects a sort with NO limit rather than serving the whole tree unsorted", async () => {
-    // The unpaged arm resolves roots in Node and orders them by stack rank; it
-    // has no ORDER BY this column can reach. Accepted, `?sortBy=title` would
-    // 200 with the tree in stack-rank order — a sort that reported success and
-    // did nothing.
     const response = await GET(
       request(`sortBy=${AssignedTreeSortKey.Title}`),
       context()
     );
 
     expect(response.status).toBe(400);
-    expect(mocks.getAssignedArtifactTree).not.toHaveBeenCalled();
+    expect(mocks.getManuallyOrderedAssignedArtifactTree).not.toHaveBeenCalled();
   });
 
   it("still serves the unpaged tree when no sort is asked for", async () => {
-    // The parameter is additive: a caller from before it existed must not start
-    // getting a 400.
     const response = await GET(request("status=TODO"), context());
 
     expect(response.status).toBe(200);
-    expect(mocks.getAssignedArtifactTree).toHaveBeenCalledTimes(1);
+    expect(mocks.getManuallyOrderedAssignedArtifactTree).toHaveBeenCalledTimes(
+      1
+    );
   });
 });

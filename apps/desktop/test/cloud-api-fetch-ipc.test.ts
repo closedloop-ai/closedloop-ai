@@ -25,9 +25,6 @@ const GET_BODY_ERROR = /request bodies are not supported for GET/;
 const BODY_READ_ERROR = /body stream aborted/;
 const PLAIN_ROUTE_PATH = /^[a-z0-9/-]+$/;
 
-// A representative allowlisted write target: creating a root trace comment on a
-// session. The id is a single opaque segment, matching the real
-// `traceCommentsPath` shape.
 const TRACE_COMMENTS_PATH = "/agent-sessions/sess-1/trace-comments";
 const TRACE_COMMENT_MEMBER_PATH = `${TRACE_COMMENTS_PATH}/comment-1`;
 const TRACE_COMMENT_REPLIES_PATH = `${TRACE_COMMENT_MEMBER_PATH}/replies`;
@@ -48,7 +45,6 @@ test("executes an authenticated request against the configured origin", async ()
     method: "GET",
     headers: {
       "Content-Type": "application/json",
-      // Renderer-side sentinel and any spoofed headers must be dropped.
       Authorization: "Bearer sentinel-from-renderer",
       "X-Organization-Id": "org-spoofed",
       "X-Evil": "1",
@@ -216,20 +212,15 @@ test("rejects malformed requests and disallowed methods", async () => {
     { path: 42 },
     { path: "/x", headers: { a: 1 } },
     { path: "/x", body: { json: true } },
-    // The request schema is strict: unknown fields are rejected rather than
-    // silently ignored.
     { path: "/x", upstreamUrl: "https://evil.example" },
   ]) {
     const result = await invoke(request);
     assert.equal(result.kind, "network-error");
   }
-  // Methods outside the understood set are rejected regardless of path.
   for (const method of ["TRACE", "OPTIONS", "HEAD"]) {
     const result = await invoke({ path: TRACE_COMMENTS_PATH, method });
     assert.equal(result.kind, "network-error", `${method} must be rejected`);
   }
-  // PUT is understood but has no trace-comment allowlist entry, so it is
-  // rejected here the same way as any other mutation against this path.
   {
     const result = await invoke({
       path: TRACE_COMMENTS_PATH,
@@ -241,8 +232,6 @@ test("rejects malformed requests and disallowed methods", async () => {
       assert.match(result.message, NOT_ALLOWLISTED_ERROR);
     }
   }
-  // The mutating methods ARE understood now, but only against an allowlisted
-  // path: `/x` is not a trace-comment route, so each is rejected before fetch.
   for (const method of ["POST", "PATCH", "PUT", "DELETE"]) {
     const result = await invoke({ path: "/x", method });
     assert.equal(result.kind, "network-error", `${method} /x must be rejected`);
@@ -278,8 +267,6 @@ test("POST to an allowlisted trace-comments path round-trips with body + auth", 
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      // A compromised renderer's spoofed credential/org must still be dropped
-      // on the write path exactly as on the read path.
       Authorization: "Bearer sentinel-from-renderer",
       "X-Organization-Id": "org-spoofed",
     },
@@ -292,7 +279,6 @@ test("POST to an allowlisted trace-comments path round-trips with body + auth", 
   assert.equal(call.init.method, "POST");
   assert.equal(call.init.body, body);
   const headers = call.init.headers as Headers;
-  // Main-injected credential + org, renderer values dropped.
   assert.equal(headers.get("authorization"), "Bearer real-access-token");
   assert.equal(headers.get("x-organization-id"), "org-1");
   assert.equal(headers.get("content-type"), "application/json");
@@ -312,7 +298,6 @@ test("POST reply, PATCH edit, and DELETE reach their allowlisted trace-comment r
     { path: TRACE_COMMENT_REPLIES_PATH, method: "POST" },
     { path: TRACE_COMMENT_MEMBER_PATH, method: "PATCH" },
     { path: TRACE_COMMENT_MEMBER_PATH, method: "DELETE" },
-    // Branch-scoped targets are allowlisted too.
     { path: "/branches/br-1/trace-comments", method: "POST" },
     { path: "/branches/br-1/trace-comments/c-1", method: "DELETE" },
   ]) {
@@ -351,9 +336,6 @@ test("POST and DELETE reach the allowlisted grid preference route", async () => 
 });
 
 test("every route interpolated into an allowlist regex is plain path characters", () => {
-  // The allowlist builds its patterns by interpolating these constants unescaped.
-  // A regex metacharacter in one (`.`, `+`, `?`) would silently widen that entry
-  // instead of failing, so a new route must stay inside this charset.
   for (const route of [
     GRID_PREFERENCE_ROUTE,
     ...Object.values(BatchMutationRoute),
@@ -367,8 +349,6 @@ test("every route interpolated into an allowlist regex is plain path characters"
 });
 
 test("POST reaches each batch-mutation route at its published versions, body byte-identical", async () => {
-  // AC 1 (ISS-9466): the server sees the intended method, URL, and body.
-  // ISS-12916 adds v2-only routes; earlier families retain their v1/v2 pair.
   for (const route of Object.values(BatchMutationRoute)) {
     for (const path of batchMutationPaths(route)) {
       const { invoke, fetchCalls } = createHarness();
@@ -390,8 +370,6 @@ test("POST reaches each batch-mutation route at its published versions, body byt
 });
 
 test("a query on a batch-mutation route is carried, not matched", async () => {
-  // The v1 pathname is what the allowlist sees; the query rides along to the
-  // server unchanged and neither widens nor narrows the match.
   const path = `${BatchMutationRoute.DocumentsMove}?x=/v2`;
   const { invoke, fetchCalls } = createHarness();
   const result = await invoke({ path, method: "POST", body: "{}" });
@@ -401,10 +379,6 @@ test("a query on a batch-mutation route is carried, not matched", async () => {
 });
 
 test("a batch-mutation body is passed through opaque: the bridge never rewrites it", async () => {
-  // AC 2 (ISS-9466): version skew is the server's to answer. An older desktop
-  // sending the v1 shape to the v1 route, and a v1-shaped body aimed at the
-  // /v2 route, both reach fetchImpl untouched, and the server's per-item
-  // answer comes back untouched too.
   const v1Body = JSON.stringify({
     sessionIds: ["s-1"],
     assigneeId: "user-2",
@@ -439,12 +413,8 @@ test("a batch-mutation body is passed through opaque: the bridge never rewrites 
 
 test("rejects batch-mutation lookalikes and non-POST methods without fetching", async () => {
   const cases: { path: string; method: string }[] = [
-    // A version the allowlist does not name.
     { path: `${BatchMutationRoute.DocumentsUpdateStatus}/v3`, method: "POST" },
-    // Trailing characters past the exact route.
     { path: `${BatchMutationRoute.DocumentsUpdateStatus}x`, method: "POST" },
-    // An allowlisted route or suffix smuggled in the query must not widen the
-    // entry: only the pathname is matched.
     {
       path: `/documents/unknown?x=${BatchMutationRoute.DocumentsMove}`,
       method: "POST",
@@ -472,9 +442,6 @@ test("rejects batch-mutation lookalikes and non-POST methods without fetching", 
 });
 
 test("rejects a mutation to a non-allowlisted path with the org token untouched", async () => {
-  // Even valid-looking cloud mutations outside the trace-comment allowlist must
-  // be refused: the renderer must not be able to POST/DELETE arbitrary org
-  // resources with the main-held credential (no blanket mutation proxy).
   for (const { path, method } of [
     { path: "/agent-sessions/sess-1", method: "DELETE" },
     {
@@ -483,9 +450,7 @@ test("rejects a mutation to a non-allowlisted path with the org token untouched"
     },
     { path: "/branches/br-1", method: "POST" },
     { path: "/organizations/org-1/members", method: "POST" },
-    // Trace-comments as a query suffix must not widen the allowlist.
     { path: "/agent-sessions/sess-1?x=/trace-comments", method: "POST" },
-    // A nested/deeper path than the allowlisted member route.
     {
       path: "/agent-sessions/sess-1/trace-comments/c-1/extra",
       method: "DELETE",
@@ -536,7 +501,6 @@ test("a signed-out write short-circuits to 401 without fetching", async () => {
 
 test("a cross-origin write is rejected by the origin guard before the allowlist", async () => {
   const { invoke, fetchCalls } = createHarness();
-  // Protocol-relative path re-targets the host while still starting with "/".
   const result = await invoke({
     path: "//evil.example/agent-sessions/s/trace-comments",
     method: "POST",
@@ -587,10 +551,6 @@ test("maps a transport failure to a network error", async () => {
 });
 
 test("maps a response-body read failure to a network error", async () => {
-  // The upstream connected and returned headers, but reading the body stream
-  // failed (e.g. a mid-stream reset). This is a distinct catch branch from a
-  // transport failure and must still surface as a rejected fetch, not a
-  // half-built response the renderer would try to parse.
   const brokenResponse = {
     status: 200,
     statusText: "OK",
@@ -628,9 +588,6 @@ test("omits the org header when no identity is available, even if the renderer s
   const { invoke, fetchCalls } = createHarness({ getIdentity: () => null });
   await invoke({
     path: "/agent-sessions",
-    // A compromised renderer supplies its own org header. With no main identity
-    // to inject, the allowlist must still drop it — org scoping is main-owned,
-    // so a renderer-chosen org must never reach upstream.
     headers: { "X-Organization-Id": "org-spoofed" },
   });
   const headers = fetchCalls[0].init.headers as Headers;
@@ -639,15 +596,6 @@ test("omits the org header when no identity is available, even if the renderer s
 });
 
 test("a read carrying its own deadline reaches the network with that deadline armed", async () => {
-  // ISS-5082: a call site that raises its deadline used to have that override
-  // dropped here, so the request died at the main-process default no matter
-  // what it asked for — and before that, the strict schema refused the unknown
-  // `timeoutMs` field and the request never reached the network at all. Both
-  // regressions are pinned clock-free: `fetchCalls.length` proves the ask was
-  // not rejected as malformed, and the ARMED value proves the ask itself — not
-  // the main-owned bound and not `DEFAULT_TIMEOUT_MS` — is what
-  // `AbortSignal.timeout()` received. The ask is deliberately distinct from
-  // both fallbacks so neither can satisfy the assertion.
   const readDeadlineMs = 120_000;
   const { invoke, fetchCalls } = createHarness({
     timeoutMs: CLOUD_API_FETCH_MAX_TIMEOUT_MS,
@@ -663,10 +611,6 @@ test("a read carrying its own deadline reaches the network with that deadline ar
 });
 
 test("a request with NO deadline reaches the network on the main-owned default", async () => {
-  // The absent-deadline path is the fallback every unusable deadline degrades
-  // to, so pin what it actually arms rather than inferring it from
-  // `resolveRequestTimeoutMs` alone: this drives the real handler and reads the
-  // number handed to `AbortSignal.timeout()`.
   const { invoke, fetchCalls } = createHarness();
 
   const { result, armedDeadlines } = await captureArmedDeadlines(() =>
@@ -679,11 +623,6 @@ test("a request with NO deadline reaches the network on the main-owned default",
 });
 
 test("an unusable deadline loses only the override, never the request", async () => {
-  // A `null` (or a string, a NaN, a zero) used to sink the WHOLE request: the
-  // `.strict()` schema failed, the call never reached the network, and the
-  // caller was told the PATH was malformed. A deadline is the most degradable
-  // field on this payload — it degrades to absent and main falls back to its
-  // own bound, exactly as if the renderer had sent nothing.
   for (const timeoutMs of [null, 0, -1, Number.NaN, "300000", {}]) {
     const { invoke, fetchCalls } = createHarness();
 
@@ -706,10 +645,6 @@ test("an unusable deadline loses only the override, never the request", async ()
 });
 
 test("a deadline expiry is labeled as a timeout on the way back", async () => {
-  // Main owns the authoritative deadline on desktop, so main is the only side
-  // that can distinguish it from a dropped socket. Without the label the
-  // renderer can only ever produce a generic `ApiError(msg, 0)` and desktop
-  // could never reach the ISS-5013 "we stopped waiting" surface.
   const { invoke } = createHarness({
     fetchImpl: () => Promise.reject(timeoutAbortError()),
   });
@@ -723,8 +658,6 @@ test("a deadline expiry is labeled as a timeout on the way back", async () => {
 });
 
 test("a cause-wrapped timeout abort is still labeled a timeout", async () => {
-  // Which shape arrives depends on the bundled undici: newer versions reject
-  // with the signal's reason directly, older ones wrap it as `cause`.
   const wrapped = new Error("This operation was aborted");
   wrapped.name = "AbortError";
   wrapped.cause = timeoutAbortError();
@@ -741,10 +674,6 @@ test("a cause-wrapped timeout abort is still labeled a timeout", async () => {
 });
 
 test("a deadline that expires during the body read is labeled too", async () => {
-  // The same signal stays armed while the response stream drains, so a slow
-  // body aborts in the body-read arm rather than at the fetch. Both arms must
-  // classify identically — otherwise a timeout's reported reason would depend
-  // on which millisecond it landed in.
   const { invoke } = createHarness(
     {},
     new Response(
@@ -765,9 +694,6 @@ test("a deadline that expires during the body read is labeled too", async () => 
 });
 
 test("an unclassified transport failure carries no reason at all", async () => {
-  // The version-skew half: anything that is not our deadline stays exactly the
-  // shape that shipped before the discriminator existed — the key is OMITTED,
-  // not serialized as an explicit `undefined`.
   const { invoke } = createHarness({
     fetchImpl: () => Promise.reject(new Error("socket hang up")),
   });
@@ -783,26 +709,14 @@ test("an unclassified transport failure carries no reason at all", async () => {
 });
 
 test("resolveRequestTimeoutMs confines the renderer's ask to clamped reads", () => {
-  // A READ's own ask wins over the main-owned default — only the call site
-  // knows how long its endpoint legitimately runs...
   assert.equal(resolveRequestTimeoutMs(120_000, 60_000, false), 120_000);
-  // ...but a WRITE can never be LENGTHENED by it. Every long-running WRITE call
-  // site is a POST that `WRITE_ALLOWLIST` already refuses, so honoring an
-  // extension on a mutation would only lengthen how long a compromised renderer
-  // can hold a credentialed write open.
   assert.equal(resolveRequestTimeoutMs(120_000, 60_000, true), 60_000);
   assert.equal(
     resolveRequestTimeoutMs(CLOUD_API_FETCH_MAX_TIMEOUT_MS, undefined, true),
     DEFAULT_TIMEOUT_MS
   );
-  // A write's SHORTER ask is honored: this transport cannot observe the
-  // renderer's abort signal, so discarding it would pin a 1s trace-comment
-  // write open in main for the full main-owned bound. Same floor and
-  // truncation as a read's.
   assert.equal(resolveRequestTimeoutMs(1000, 60_000, true), 1000);
   assert.equal(resolveRequestTimeoutMs(0.5, 60_000, true), 1);
-  // A read's ask is never trusted: an over-long one degrades to the ceiling
-  // rather than letting a compromised renderer pin the org credential open.
   assert.equal(
     resolveRequestTimeoutMs(
       CLOUD_API_FETCH_MAX_TIMEOUT_MS + 1,
@@ -815,12 +729,8 @@ test("resolveRequestTimeoutMs confines the renderer's ask to clamped reads", () 
     resolveRequestTimeoutMs(Number.POSITIVE_INFINITY, undefined, false),
     CLOUD_API_FETCH_MAX_TIMEOUT_MS
   );
-  // Whole milliseconds and a positive floor are enforced HERE, not inherited
-  // from the schema: `z.number().positive()` admits a fractional value and
-  // `AbortSignal.timeout()` throws `ERR_OUT_OF_RANGE` on one.
   assert.equal(resolveRequestTimeoutMs(1500.5, undefined, false), 1500);
   assert.equal(resolveRequestTimeoutMs(0.5, undefined, false), 1);
-  // A request that asks for nothing keeps the previous behavior exactly.
   assert.equal(resolveRequestTimeoutMs(undefined, 15_000, false), 15_000);
   assert.equal(
     resolveRequestTimeoutMs(undefined, undefined, false),
@@ -829,15 +739,6 @@ test("resolveRequestTimeoutMs confines the renderer's ask to clamped reads", () 
 });
 
 test("an allowlisted write keeps the main-owned bound even when it asks for more", async () => {
-  // The write path is the security-critical one: the credential is main-held,
-  // so any window the renderer can widen is a window it can hold a credentialed
-  // mutation open in. A trace-comment POST asking for the 5-minute ceiling must
-  // still be bounded by main's own value. This is the only END-TO-END guard on
-  // that rule, so it asserts the armed number rather than an abort message: if
-  // the write branch regressed to the read branch the request would arm the
-  // renderer's 5 minutes and still abort with an identical message, just five
-  // minutes later. The bound is distinct from `DEFAULT_TIMEOUT_MS` too, so a
-  // regression that fell back to the default cannot satisfy it either.
   const mainOwnedBoundMs = 30_000;
   const { invoke, fetchCalls } = createHarness({ timeoutMs: mainOwnedBoundMs });
 
@@ -850,20 +751,11 @@ test("an allowlisted write keeps the main-owned bound even when it asks for more
     })
   );
 
-  // It reached the network (so the ask was not a malformed-request rejection),
-  // and was armed on main's own bound rather than the 5 minutes the renderer
-  // asked for.
   assert.equal(fetchCalls.length, 1);
   assert.deepEqual(armedDeadlines, [mainOwnedBoundMs]);
   assert.equal(result.kind, "response");
 });
 
-/**
- * The abort a real `AbortSignal.timeout()` produces. Node rejects the fetch
- * with a `DOMException` under this exact platform-defined name; reproducing it
- * here is what lets the classification be asserted without waiting on a real
- * timer.
- */
 function timeoutAbortError(): Error {
   return new DOMException(
     "The operation was aborted due to timeout",
@@ -871,16 +763,6 @@ function timeoutAbortError(): Error {
   );
 }
 
-/**
- * Run `work` while recording every deadline armed via `AbortSignal.timeout()`.
- *
- * The resolved deadline is otherwise unobservable — an `AbortSignal` does not
- * expose its delay — so a handler-level test could only infer it by waiting for
- * the timer to fire, which is exactly the timing-dependent assertion the
- * desktop `test:node` determinism rule forbids. Capturing the ARGUMENT proves
- * the same fact with no clock involved. The original is restored in a `finally`
- * so a failing assertion cannot leak the patch into a later test.
- */
 async function captureArmedDeadlines<T>(
   work: () => Promise<T>
 ): Promise<{ result: T; armedDeadlines: number[] }> {
@@ -898,11 +780,6 @@ async function captureArmedDeadlines<T>(
 }
 
 test("ISS-9701: a server 401 drops the cached access token", async () => {
-  // The bridge was the one credentialed cloud caller that did not invalidate on
-  // a rejected token — the sync lanes and cloud hydration both do. Without it a
-  // token the server has already refused keeps being re-sent until its LOCAL
-  // expiry passes, so the renderer's refresh-and-retry has nothing fresher to
-  // retry with and a live session renders the session-expired banner.
   let invalidations = 0;
   const { invoke, fetchCalls } = createHarness(
     {
@@ -924,18 +801,10 @@ test("ISS-9701: a server 401 drops the cached access token", async () => {
   if (result.kind === "response") {
     assert.equal(result.status, 401);
   }
-  // Exactly one invalidation, and the bridge does NOT retry here: the single
-  // retry belongs to the renderer's shared API client, and doing it in both
-  // places would turn every rejected request into four upstream calls.
   assert.equal(invalidations, 1);
 });
 
 test("ISS-9701: the 401 report names the token that was actually sent", async () => {
-  // Which token was refused is the whole content of the report. Without it the
-  // session manager can only clear whatever happens to be cached at the moment
-  // the 401 is processed — and a 401 can land after another request has already
-  // replaced that cache, so the unnamed report evicts a credential the server
-  // never refused and buys a second refresh for an expiry already recovered.
   const rejectedTokens: string[] = [];
   const { invoke } = createHarness(
     {
@@ -957,8 +826,6 @@ test("ISS-9701: the 401 report names the token that was actually sent", async ()
 });
 
 test("ISS-9701: a successful response never drops the cached access token", async () => {
-  // The control. An invalidation on every response would force a token refresh
-  // per request — the storm this hook exists to avoid, wearing a fix's clothes.
   let invalidations = 0;
   const { invoke } = createHarness({
     onUnauthorized: () => {
@@ -973,9 +840,6 @@ test("ISS-9701: a successful response never drops the cached access token", asyn
 });
 
 test("ISS-9701: a bare 403 never drops the cached access token", async () => {
-  // A forbidden resource says the caller IS known; refreshing the credential
-  // cannot change the answer, and treating 403 as a stale session is the
-  // conflation ISS-5095 removed from the shell.
   let invalidations = 0;
   const { invoke } = createHarness(
     {

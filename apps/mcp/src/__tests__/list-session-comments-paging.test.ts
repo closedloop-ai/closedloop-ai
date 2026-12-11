@@ -1,8 +1,3 @@
-/**
- * ISS-11212 (PLN-2121 Step 7): `list-session-comments` reads every page of the
- * unified artifact comments route, so `total` and offset paging cover every
- * thread instead of the legacy route's oldest 200.
- */
 import { ThreadStatus } from "@repo/api/src/types/comment";
 import { commentApiPaths } from "@repo/api/src/types/comment-thread-dto";
 import { beforeEach, describe, expect, it, vi } from "vitest";

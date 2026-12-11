@@ -1,14 +1,3 @@
-/**
- * Shared gateway harness for relay Socket.IO suites that mock socket.io and
- * exercise the /desktop-gateway namespace connection handler.
- *
- * Each suite keeps its own vi.hoisted() + vi.mock("socket.io", ...) and passes
- * its mocked namespace into createGatewayHarness so the hoisted mock stays
- * scoped to the importing file.
- *
- * Named without ".test" so vitest does not collect it as a suite.
- */
-
 import { vi } from "vitest";
 
 export type MockRelaySocket = {
@@ -23,18 +12,12 @@ export type MockRelaySocket = {
   conn: { transport: { name: string } };
   connected: boolean;
   on: ReturnType<typeof vi.fn>;
-  /**
-   * Socket.IO's catch-all registrar. Present so a suite can assert it was
-   * never called -- a catch-all is a distinct METHOD, so it can never show up
-   * among the event names passed to `on`.
-   */
   onAny: ReturnType<typeof vi.fn>;
   emit: ReturnType<typeof vi.fn>;
   disconnect: ReturnType<typeof vi.fn>;
   handlers: Map<string, (...args: unknown[]) => Promise<void> | void>;
 };
 
-/** Minimal type covering what the harness reads from the mocked namespace. */
 export type GatewayHarnessNamespace = {
   use: unknown;
   on: { mock: { calls: unknown[][] } };

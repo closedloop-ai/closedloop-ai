@@ -19,14 +19,6 @@ export type VibeDesktopSessionInput = {
   readonly now: Date;
 };
 
-/**
- * Writes the DesktopSession and its first DesktopRefreshToken exactly as
- * `issueDesktopSessionCredentials` (apps/api/app/desktop/session/service.ts)
- * does, except that the refresh token is the one the vibe Desktop profile
- * already holds. That function mints its own random token, so it cannot be
- * called here; the rows, the hash (`hashToken`) and the sliding window
- * (`DESKTOP_REFRESH_TOKEN_TTL_MS`) are the production ones.
- */
 export async function seedVibeDesktopSession(
   input: VibeDesktopSessionInput
 ): Promise<VibeDesktopSessionRows> {

@@ -3,6 +3,8 @@ import {
   ProjectArtifactLanePolicyReason,
 } from "@repo/api/src/types/project-artifact-lane-policy";
 import { MOVE_ARTIFACT_CONFLICT } from "@repo/api/src/types/project-artifact-move";
+import { assertDragChipGripAt } from "@repo/app/shared/storybook/story-drag";
+import { STORY_PEOPLE } from "@repo/app/shared/storybook/story-people";
 import { Button } from "@repo/design-system/components/ui/button";
 import {
   DropdownMenu,
@@ -12,21 +14,18 @@ import {
 } from "@repo/design-system/components/ui/dropdown-menu";
 import {
   TableChoiceCell,
-  TableCountCell,
-  TableDateCell,
   TablePeopleCell,
-  TablePersonCell,
 } from "@repo/design-system/components/ui/table-cell-primitives";
 import {
   type TablePriority,
   TablePriorityCell,
 } from "@repo/design-system/components/ui/table-cell-semantic-primitives";
+import { cn } from "@repo/design-system/lib/utils";
 import type { Meta, StoryObj } from "@storybook/react";
 import {
   CircleDotIcon,
   FileCode2Icon,
   FileTextIcon,
-  MessageSquareIcon,
   MoreHorizontalIcon,
 } from "lucide-react";
 import { type ReactNode, useState } from "react";
@@ -44,6 +43,11 @@ import {
   type ArtifactBoardProps,
 } from "./artifact-board";
 import {
+  ARTIFACT_BOARD_CARD_TITLE_CLASS,
+  ArtifactBoardCardAssignee,
+  ArtifactBoardCardDate,
+} from "./artifact-board-card";
+import {
   ArtifactBoardDropPosition,
   type ArtifactBoardFieldDefinition,
   type ArtifactBoardItem,
@@ -56,6 +60,7 @@ import {
 } from "./artifact-board-model";
 import {
   CHILD_TITLE,
+  DEFAULT_VISIBLE_FIELD_IDS,
   FIELD_OPTIONS,
   OVERFLOW_ITEMS,
   OVERFLOW_LANES,
@@ -85,6 +90,11 @@ const SELECTED_UNIFIED_ARTIFACT_PATTERN =
   /Unified artifact experience, selected$/;
 const ARTIFACT_SLUG_PATTERN = /^(ISS|PRD|PLN)-/;
 const ISSUE_SLUG_PATTERN = /^ISS-/;
+const LONG_TITLE =
+  "Inbox: collapse resolved comment threads and stop counting my own GitHub replies as replies";
+const LONG_TITLE_ITEMS: readonly ArtifactBoardItem[] = STORY_ITEMS.map(
+  (item) => (item.id === ROOT_IDS[0] ? { ...item, title: LONG_TITLE } : item)
+);
 
 const meta = {
   title: "Composites/Shared/Artifact List/Artifact Board",
@@ -104,27 +114,65 @@ const meta = {
   argTypes: {
     groupBy: {
       control: "select",
-      options: FIELD_OPTIONS,
+      options: [
+        "status",
+        "priority",
+        "owner",
+        "collaborators",
+        "tags",
+        "updated",
+        "type",
+      ],
       table: { category: "Grouping" },
     },
     secondaryGroupBy: {
       control: "select",
-      options: [null, ...FIELD_OPTIONS],
+      options: [
+        null,
+        "status",
+        "priority",
+        "owner",
+        "collaborators",
+        "tags",
+        "updated",
+        "type",
+      ],
       table: { category: "Grouping" },
     },
     visibleFieldIds: {
       control: "multi-select",
-      options: FIELD_OPTIONS,
+      options: [
+        "status",
+        "priority",
+        "owner",
+        "collaborators",
+        "tags",
+        "updated",
+        "type",
+      ],
       table: { category: "Options" },
     },
     selectedIds: {
       control: "multi-select",
-      options: ROOT_IDS,
+      options: [
+        "artifact-root-1",
+        "artifact-root-2",
+        "artifact-root-3",
+        "artifact-root-4",
+        "artifact-root-5",
+        "artifact-root-6",
+        "artifact-root-7",
+        "artifact-root-8",
+        "artifact-root-9",
+        "artifact-root-10",
+        "artifact-root-11",
+        "artifact-root-12",
+      ],
       table: { category: "Selection" },
     },
     mutationState: {
       control: "inline-radio",
-      options: Object.values(ArtifactBoardMutationState),
+      options: ["idle", "pending", "error"],
       table: { category: "Mutation" },
     },
     onMove: { control: false, table: { category: "Events" } },
@@ -137,7 +185,7 @@ const meta = {
     onOpen: fn(),
     secondaryGroupBy: null,
     selectedIds: [],
-    visibleFieldIds: ["priority", "owner", "tags", "comments", "updated"],
+    visibleFieldIds: DEFAULT_VISIBLE_FIELD_IDS,
   },
 } satisfies Meta<StoryArgs>;
 
@@ -154,6 +202,20 @@ export const Default: Story = {
     await expect(
       canvasElement.querySelector('[data-artifact-board-field="status"]')
     ).toBeNull();
+    await expect(
+      canvasElement.querySelector('[data-artifact-board-field="tags"]')
+    ).toBeNull();
+    const card = canvasElement.querySelector<HTMLElement>(
+      `[data-artifact-board-card="${ROOT_IDS[0]}"]`
+    );
+    await expect(
+      card?.querySelector('[data-artifact-board-field="type"]')
+    ).not.toBeNull();
+    await expect(
+      [...(card?.querySelectorAll("[data-artifact-board-field]") ?? [])]
+        .map((field) => field.getAttribute("data-artifact-board-field"))
+        .filter((field) => field !== "type")
+    ).toEqual(DEFAULT_VISIBLE_FIELD_IDS);
   },
 };
 
@@ -203,6 +265,20 @@ export const FocusVisible: Story = {
         name: SELECTED_UNIFIED_ARTIFACT_PATTERN,
       })
     ).toHaveFocus();
+  },
+};
+
+export const LongTitle: Story = {
+  render: (args) => <ArtifactBoardStory {...args} items={LONG_TITLE_ITEMS} />,
+  play: async ({ canvasElement }) => {
+    const title = within(canvasElement).getByRole("button", {
+      name: LONG_TITLE,
+    });
+    await expect(title).toHaveClass(
+      ...ARTIFACT_BOARD_CARD_TITLE_CLASS.split(" ")
+    );
+    await expect(title).not.toHaveClass("font-semibold");
+    await expect(title.firstElementChild).toHaveClass("line-clamp-3");
   },
 };
 
@@ -276,18 +352,21 @@ export const MultipleRootsDragging: Story = {
       preview?.querySelector("[data-drag-preview-title]")
     ).toHaveTextContent(STORY_ITEMS[0].title);
     await expect(preview?.querySelectorAll("button, fieldset")).toHaveLength(0);
-    if (source && preview && bounds.height > 0) {
-      await expect(preview.getBoundingClientRect().top).toBeGreaterThanOrEqual(
-        source.getBoundingClientRect().bottom
-      );
-    }
+    await assertDragChipGripAt(preview, {
+      x: bounds.left + 12,
+      y: bounds.top + 12,
+    });
+    const sideways = { x: bounds.left + 76, y: bounds.top + 28 };
+    fireEvent.mouseMove(card.ownerDocument, {
+      clientX: sideways.x,
+      clientY: sideways.y,
+    });
+    await assertDragChipGripAt(preview, sideways);
     await expect(card.getBoundingClientRect().x).toBe(bounds.x);
     await expect(card.getBoundingClientRect().y).toBe(bounds.y);
-    // Release the drag this story started so its sensor and overlay do not
-    // outlive the story.
     fireEvent.mouseUp(card.ownerDocument, {
-      clientX: bounds.left + 28,
-      clientY: bounds.top + 28,
+      clientX: sideways.x,
+      clientY: sideways.y,
     });
     await waitFor(() =>
       expect(
@@ -397,16 +476,46 @@ export const PartialLane: Story = {
       )}
     />
   ),
-  play: async ({ canvasElement }) => {
+  play: async ({ args, canvasElement }) => {
     const firstLane = canvasElement.querySelector("[data-artifact-board-lane]");
     if (!firstLane) {
       throw new Error("expected partial lane");
     }
     const canvas = within(firstLane as HTMLElement);
-    await expect(canvas.getByText("5")).toBeVisible();
+    const loaded = storyLanes(args.groupBy, false)[0]?.rootIds.length ?? 0;
+    await expect(canvas.getByText(String(loaded + 4))).toBeVisible();
     await expect(
       canvas.getAllByRole("group", { name: ARTIFACT_SLUG_PATTERN })
-    ).toHaveLength(1);
+    ).toHaveLength(loaded);
+  },
+};
+
+export const CountedLaneLoading: Story = {
+  render: (args) => (
+    <ArtifactBoardStory
+      {...args}
+      laneLoadingLabel="Loading..."
+      lanes={storyLanes(args.groupBy, true).map((lane) =>
+        lane.id === "blocked" ? { ...lane, count: 12 } : lane
+      )}
+    />
+  ),
+  play: async ({ canvasElement }) => {
+    const lane = canvasElement.querySelector<HTMLElement>(
+      '[data-artifact-board-lane="blocked"]'
+    );
+    if (!lane) {
+      throw new Error("expected the counted lane");
+    }
+    await expect(within(lane).getByText("12")).toBeVisible();
+    await expect(lane.querySelector('[aria-busy="true"]')).toHaveTextContent(
+      "Loading..."
+    );
+    await expect(
+      canvasElement.querySelector(
+        '[data-artifact-board-drop-target="artifact-board-drop:blocked:end:lane"]'
+      )
+    ).not.toHaveClass("border-dashed");
   },
 };
 
@@ -439,7 +548,6 @@ export const MovePending: Story = {
 
 export const MoveError: Story = {
   args: { mutationState: ArtifactBoardMutationState.Error },
-  // Daveth accepted the destructive-token contrast miss; every other axe rule stays active.
   parameters: {
     a11y: { options: { rules: { "color-contrast": { enabled: false } } } },
   },
@@ -522,7 +630,6 @@ export const LargeVirtualized: Story = {
 
 export const LanePolicyDenied: Story = {
   render: (args) => <LanePolicyDeniedArtifactBoardStory {...args} />,
-  // Daveth accepted the destructive-token contrast miss; every other axe rule stays active.
   parameters: {
     a11y: { options: { rules: { "color-contrast": { enabled: false } } } },
   },
@@ -540,6 +647,7 @@ type ArtifactBoardStoryProps = StoryArgs & {
   canMoveItem?: (item: ArtifactBoardItem) => boolean;
   includeEmptyLane?: boolean;
   items?: readonly ArtifactBoardItem[];
+  laneLoadingLabel?: string;
   lanes?: readonly ArtifactBoardLane[];
   renderActions?: ArtifactBoardProps["renderActions"];
   renderTitle?: (item: ArtifactBoardItem, open: () => void) => ReactNode;
@@ -559,6 +667,7 @@ function StatefulArtifactBoardStory({
   groupBy,
   includeEmptyLane = false,
   items = STORY_ITEMS,
+  laneLoadingLabel,
   lanes: laneOverride,
   mutationState,
   onMove,
@@ -579,6 +688,7 @@ function StatefulArtifactBoardStory({
         fields={STORY_FIELDS}
         getDropTargetLabel={dropTargetLabel}
         items={items}
+        laneLoadingLabel={laneLoadingLabel}
         lanes={lanes}
         onMove={onMove}
         onOpen={onOpen}
@@ -609,13 +719,19 @@ function EditingTitleArtifactBoardStory(args: StoryArgs) {
         item.id === ROOT_IDS[0] ? (
           <input
             aria-label="Edit title"
-            className="w-full rounded-sm border bg-background px-1 font-semibold"
+            className={cn(
+              "w-full rounded-sm border bg-background px-1",
+              ARTIFACT_BOARD_CARD_TITLE_CLASS
+            )}
             onChange={(event) => setTitle(event.target.value)}
             value={title}
           />
         ) : (
           <Button
-            className="h-auto min-h-0 w-full justify-start whitespace-normal p-0 text-left font-semibold text-base leading-6 hover:no-underline"
+            className={cn(
+              "h-auto min-h-0 w-full justify-start whitespace-normal p-0 text-left hover:no-underline",
+              ARTIFACT_BOARD_CARD_TITLE_CLASS
+            )}
             onClick={open}
             variant="link"
           >
@@ -752,21 +868,24 @@ function renderStoryField(
   const value = item.fieldValues[field.id];
   switch (field.id) {
     case "owner":
-      return <TablePersonCell person={{ name: String(value) }} />;
+      return <ArtifactBoardCardAssignee person={storyPerson(String(value))} />;
     case "collaborators":
       return (
         <TablePeopleCell
-          people={(Array.isArray(value) ? value : []).map((name) => ({ name }))}
+          people={(Array.isArray(value) ? value : []).map((name) => ({
+            avatarUrl: storyPerson(name)?.avatarUrl ?? undefined,
+            name,
+          }))}
         />
       );
     case "status":
       return <TableChoiceCell label={String(value)} />;
     case "priority":
-      return <TablePriorityCell priority={value as TablePriority} />;
-    case "comments":
-      return <TableCountCell count={Number(value)} icon={MessageSquareIcon} />;
+      return value ? (
+        <TablePriorityCell priority={value as TablePriority} />
+      ) : null;
     case "updated":
-      return <TableDateCell value={String(value)} />;
+      return <ArtifactBoardCardDate value={String(value)} />;
     case "tags":
       return <span>{(Array.isArray(value) ? value : []).join(" · ")}</span>;
     default:
@@ -812,4 +931,10 @@ function nextStorySelection(
 
 function exhaustiveStoryMutationState(state: never): never {
   return state;
+}
+
+function storyPerson(name: string) {
+  return (
+    Object.values(STORY_PEOPLE).find((person) => person.name === name) ?? null
+  );
 }

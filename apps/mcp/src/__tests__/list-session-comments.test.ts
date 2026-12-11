@@ -30,16 +30,8 @@ import {
 
 const OTHER_SESSION_ID = "22222222-2222-4222-8222-222222222222";
 const COMPUTE_TARGET_ID = "33333333-3333-4333-8333-333333333333";
-/**
- * The ISS-6468 shape: a desktop-local `externalSessionId`. Harness session ids
- * are not UUIDs, and `resolveSessionTraceCommentTarget` in
- * `apps/api/app/comments/service/trace-comment-target-lookup.ts` looks one up by
- * `(computeTargetId, externalSessionId)` and again by `externalSessionId` alone
- * scoped to the caller — so both call shapes below must reach the route.
- */
 const EXTERNAL_SESSION_ID = "trace-comments-missing-cloud-session";
 
-/** Every page request names the legacy session route's surface and the largest page. */
 const PAGE_QUERY = {
   surface: CommentSurface.SessionDetail,
   limit: String(MAX_PAGE_LIMIT),
@@ -89,8 +81,6 @@ describe("list-session-comments MCP tool", () => {
   });
 
   it("is exercised with a fixture that is genuinely not a UUID", () => {
-    // Positive control for the two tests below: if this fixture ever parsed as
-    // a UUID they would stay green against the over-narrow schema too.
     expectIssue(
       z.string().uuid().safeParse(EXTERNAL_SESSION_ID),
       [],
@@ -108,8 +98,6 @@ describe("list-session-comments MCP tool", () => {
       computeTargetId: COMPUTE_TARGET_ID,
     });
 
-    // Assert the downstream call SHAPE: the external id has to be the path
-    // segment. A mock that answers any id would satisfy a payload-only check.
     expect(apiClient.get).toHaveBeenCalledTimes(1);
     expect(apiClient.get).toHaveBeenCalledWith(
       commentApiPaths.artifactComments(EXTERNAL_SESSION_ID),
@@ -120,9 +108,6 @@ describe("list-session-comments MCP tool", () => {
   });
 
   it("reaches the API with a bare external session id and no computeTargetId", async () => {
-    // The route's third lookup resolves `externalSessionId` scoped to the
-    // caller's own sessions with no compute target, so gating the external form
-    // on computeTargetId would leave the tool narrower than the route again.
     apiClient.get.mockResolvedValue(singlePage([]));
 
     await callTool({ sessionId: EXTERNAL_SESSION_ID });
@@ -134,9 +119,6 @@ describe("list-session-comments MCP tool", () => {
   });
 
   it("rejects a dot path segment before issuing the request", async () => {
-    // The schema accepts ".." (it is a non-empty string), so the guard in
-    // encodePathSegment is the reachable one — assert BOTH halves, or this
-    // cannot tell "the guard fires" from "the schema made it dead code".
     expect(
       z.object(sessionCommentInputSchema).safeParse({ sessionId: ".." }).success
     ).toBe(true);
@@ -148,8 +130,6 @@ describe("list-session-comments MCP tool", () => {
   });
 
   it("rejects artifact display slugs in any letter case", () => {
-    // Session slugs are the ticket's case, but every typed prefix is equally
-    // unresolvable by the route, and branch-derived slugs are lowercased.
     for (const slug of ["SES-123", "ses-123", "ISS-6468", "PRD-7", "Fea-42"]) {
       expect(() => resolveSessionCommentSessionId({ sessionId: slug })).toThrow(
         "artifact slugs such as SES-123 are not accepted"
@@ -212,7 +192,6 @@ describe("list-session-comments MCP tool", () => {
       ["sessionId"],
       NON_EMPTY_STRING_REJECTION
     );
-    // Both bounds of the shared target-id contract this tool now depends on.
     expectIssue(
       inputSchema.safeParse({
         sessionId: "x".repeat(TRACE_COMMENT_ID_MAX_LENGTH + 1),
@@ -365,7 +344,6 @@ describe("list-session-comments MCP tool", () => {
   });
 
   it("returns empty replies array when the thread's comments field is not an array", async () => {
-    // Covers the false arm of Array.isArray(thread.comments) in shapeSessionComment.
     apiClient.get.mockResolvedValue(
       singlePage([{ ...sampleThread({ id: "no-replies" }), comments: null }])
     );
@@ -377,7 +355,6 @@ describe("list-session-comments MCP tool", () => {
   });
 
   it("rejects a sessionUrl where sessions is the terminal path segment with nothing after", () => {
-    // Covers the true arm of if (!candidate || sessionIndex + 2 !== segments.length).
     expect(() =>
       resolveSessionCommentSessionId({
         sessionUrl: "https://app.closedloop.ai/closedloop-ai/sessions",
@@ -386,7 +363,6 @@ describe("list-session-comments MCP tool", () => {
   });
 
   it("rejects a sessionUrl where the sessions segment is followed by a non-UUID", () => {
-    // Covers the true arm of if (!parsed.success) in extractSessionIdFromUrl.
     expect(() =>
       resolveSessionCommentSessionId({
         sessionUrl:
@@ -396,7 +372,6 @@ describe("list-session-comments MCP tool", () => {
   });
 
   it("returns null actor when anchor.actor is absent from the comment", async () => {
-    // Covers the false arm of actor: anchor.actor ? {...} : null.
     const commentWithNullActor = sampleThread({
       id: "null-actor",
       anchor: {
@@ -421,12 +396,6 @@ describe("list-session-comments MCP tool", () => {
   });
 });
 
-/**
- * Drive the tool the way the MCP SDK does: validate against the registered
- * `inputSchema` FIRST, then invoke the handler. `registeredHandler()` alone
- * bypasses the schema, so a test that only calls it would stay green with the
- * over-narrow `z.string().uuid()` still on `sessionId`.
- */
 async function callTool(input: Record<string, unknown>) {
   const parsed = z.object(sessionCommentInputSchema).safeParse(input);
   if (!parsed.success) {
@@ -439,7 +408,6 @@ async function callTool(input: Record<string, unknown>) {
   return JSON.parse(response?.content?.[0]?.text ?? "{}");
 }
 
-/** Same production path as {@link callTool}, for input the handler refuses. */
 async function callToolExpectingError(
   input: Record<string, unknown>
 ): Promise<string> {

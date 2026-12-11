@@ -1,6 +1,9 @@
 import ts from "typescript6";
 import { describe, expect, it } from "vitest";
-import { sourceResolver } from "../../../../../scripts/analytics/trusted-label-source.mjs";
+import {
+  isProductLabelSource,
+  sourceResolver,
+} from "../../../../../scripts/analytics/trusted-label-source.mjs";
 
 function labelValues(code: string) {
   const resolver = sourceResolver("/virtual");
@@ -105,4 +108,24 @@ describe("trusted label source provenance", () => {
       ITEMS.map(item => customer).map(item => <button>{item.label}</button>);`)
     ).toEqual([null, null]);
   });
+});
+
+describe("product label source classification (ISS-14757)", () => {
+  it.each(["/repo", "/private/var/folders/xx/T/test-cached-123-abc"])(
+    "classifies by the repo-relative path under %s",
+    (root) => {
+      expect(
+        isProductLabelSource(
+          `${root}/apps/web/app/[locale]/components/site-header.tsx`,
+          root
+        )
+      ).toBe(true);
+      expect(
+        isProductLabelSource(
+          `${root}/apps/web/__tests__/site-header.test.tsx`,
+          root
+        )
+      ).toBe(false);
+    }
+  );
 });

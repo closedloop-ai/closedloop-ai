@@ -6,14 +6,6 @@ export const DOC_SYNC_UNHANDLED_REJECTION_EVENT =
   "doc_sync.unhandled_rejection";
 export const DOC_SYNC_UNCAUGHT_EXCEPTION_EVENT = "doc_sync.uncaught_exception";
 
-/**
- * The backstop behind `guardExtension`. An unhandled rejection is logged and
- * the process keeps serving: it unwound no synchronous stack. An uncaught
- * exception may have left state half-written, so it is logged and `onFatal`
- * runs once (the bounded shutdown, which flushes pending stores, then exit
- * 1). Both log the stack frames, because a listener stops Node printing the
- * stack itself. Returns the function that removes both listeners.
- */
 export function installProcessFaultHandlers({
   onFatal,
   target = process,

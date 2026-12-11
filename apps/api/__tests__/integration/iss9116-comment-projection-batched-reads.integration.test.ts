@@ -1,24 +1,9 @@
-/**
- * ISS-9116 findings 2 and 3: two reads in the GitHub comment projection asked a
- * set-shaped question one row at a time, next to a batched read of the same
- * scope in the same file.
- *
- * Both sit under the backfill write path's per-PR loop, so their cost
- * multiplied by the pull request count that finding 1 addresses.
- *
- * The assertions are STATEMENT COUNTS, never elapsed time
- * (`scripts/lint/rules/no-timing-assertions.ts`).
- */
-
 import { randomUUID } from "node:crypto";
 import { CommentBodyFormat } from "@repo/api/src/types/comment-thread-dto";
 import { GitHubPRState } from "@repo/api/src/types/github";
 import { keys } from "@repo/database/keys";
 import { describe, expect, it, vi } from "vitest";
 
-// `vi.mock` is hoisted above every import, so the counter is pulled in HERE
-// rather than referenced from a top-level binding that is still in its temporal
-// dead zone when this factory runs.
 vi.mock("@repo/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@repo/database")>();
   const { countingWithDb } = await import(
@@ -45,10 +30,6 @@ const describeIfDb = hasDatabase ? describe : describe.skip;
 
 const REPOSITORY = "acme/iss9116-comments";
 
-/**
- * One `comment.findMany` answers the external-id scope check for a whole
- * thread, where the per-id `findUnique` loop cost one statement per comment.
- */
 const SCOPE_CHECK_STATEMENTS_PER_UPSERT = 1;
 
 async function seedPullRequestScope() {
@@ -150,11 +131,8 @@ describeIfDb("ISS-9116 comment projection batched reads", () => {
       const issued = collect();
 
       expect(occurrences(issued, "comment.findMany")).toBe(
-        // The scope check, plus the sibling thread-resolution read that already
-        // batched the same id set.
         SCOPE_CHECK_STATEMENTS_PER_UPSERT + 1
       );
-      // The retired per-id loop. Twelve comments used to cost twelve of these.
       expect(occurrences(issued, "comment.findUnique")).toBe(0);
     });
   });
@@ -199,10 +177,6 @@ describeIfDb("ISS-9116 comment projection batched reads", () => {
         );
         threadIds.push(result.threadId);
       }
-      // `github_comment_projections_thread_github_comment_unique` is scoped to
-      // one thread, so the same provider comment id is reachable in several
-      // threads at once — which is the only way this loop ever iterates more
-      // than once, and therefore the state worth counting statements against.
       for (const [index, threadId] of threadIds.entries()) {
         const comment = await withDb((db) =>
           db.comment.create({
@@ -242,12 +216,8 @@ describeIfDb("ISS-9116 comment projection batched reads", () => {
       const issued = collect();
 
       expect(result.commentIds).toHaveLength(threadCount);
-      // One read finds the rows to retire; one answers "does any live comment
-      // remain" for all six affected threads. Before the fix the second was one
-      // `findFirst` per thread.
       expect(occurrences(issued, "gitHubCommentProjection.findMany")).toBe(2);
       expect(occurrences(issued, "gitHubCommentProjection.findFirst")).toBe(0);
-      // Each thread still holds its own root comment, so none is retired.
       expect(result.deletedThreadCount).toBe(0);
     });
   });

@@ -6,6 +6,7 @@ import { DocumentsSelectionBar } from "@repo/app/documents/components/table/docu
 import { computeDeleteDialogCopy } from "@repo/app/documents/components/table/documents-view-helpers";
 import { useDeleteRowItem } from "@repo/app/documents/hooks/use-delete-row-item";
 import { runBulkDelete } from "@repo/app/documents/lib/table-row-actions";
+import { reportRowBulkDelete } from "@repo/app/shared/bulk-actions/bulk-delete-merge-copy";
 import { DeleteConfirmationDialog } from "@repo/app/shared/components/delete-confirmation-dialog";
 import type { User } from "@repo/design-system/components/ui/user-select-popover";
 import { useState } from "react";
@@ -33,16 +34,23 @@ export function DocumentsPrototypeBulkActions({
   });
 
   async function confirmDelete() {
+    if (documents.length === 0) {
+      return false;
+    }
     setDeletePending(true);
     try {
-      const success = await runBulkDelete(
+      const outcome = await runBulkDelete(
         new Set(selectedIds),
         documents,
         performDelete
       );
+      reportRowBulkDelete(outcome);
+      const success = outcome.failedIds.length === 0;
       if (success) {
         setDeleteOpen(false);
         onClear();
+      } else {
+        onRetain(outcome.failedIds);
       }
       return success;
     } finally {

@@ -1,37 +1,38 @@
-/**
- * ISS-11927: the Desktop Dashboard when the selected range hides sessions the
- * install has.
- *
- * The shipped defect: `sessionsTotal` is an ALL-TIME count, so a reader whose
- * sessions all predate the default 7d range never reached the empty branch and
- * got "Ready" with every tile zeroed (0 sessions / $0 / "No data") and no hint
- * that older data existed (onboarding test, 2026-10-01). The page now draws the
- * shared date-range empty (`DashboardRangeEmptyBody`, the Sessions list's
- * ISS-11913 state) with "Show all time", the same body web draws.
- *
- * Mounts the page with the same seams as `dashboard-unsettled-zero.test.tsx`;
- * the decision itself is `dashboard-state.test.ts`'s, this pins the wiring.
- */
-
+import { DataSyncLevel } from "@repo/api/src/types/data-sync-level";
 import {
   InsightsScope,
   InsightsSection,
   type UtilizationInsightsResponse,
 } from "@repo/api/src/types/insights";
 import {
+  type SettingsLocalSyncPolicyProjection,
+  settingsLocalSyncPolicyReady,
+} from "@repo/api/src/types/settings-host-capabilities";
+import {
   type InsightsDataSource,
   InsightsDataSourceProvider,
 } from "@repo/app/insights/data/insights-data-source";
 import { FeatureFlagAdapterProvider } from "@repo/app/shared/feature-flags/provider";
 import { createStaticFeatureFlagAdapter } from "@repo/app/shared/feature-flags/static-feature-flag-adapter";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { SettingsHostAdapterProvider } from "@repo/app/shared/settings-host/provider";
+import { webSettingsHostAdapter } from "@repo/app/shared/settings-host/settings-host-adapter";
+import { createMemoryNavigation } from "@repo/navigation/memory-adapter";
+import { NavigationProvider } from "@repo/navigation/provider";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DesktopAuthStatus } from "../../../../shared/contracts";
+import { LOCAL_SESSION_SOURCE_STATUSES } from "../../../../shared/local-session-source-status";
 import { DesktopAppCoreMode } from "../../../shared-agent-sessions/desktop-app-core-mode";
+import { DASHBOARD_SYNC_OFF_DESCRIPTION } from "../dashboard-sync-off-copy";
 import { FirstLaunchDashboard } from "../first-launch-dashboard";
 
-// The Sessions list's date-range empty (ISS-11913), reused verbatim.
 const RANGE_EMPTY_TITLE = "No matching sessions";
 const SHOW_ALL_TIME = "Show all time";
 const NEVER_SYNCED_TITLE = "No agent sessions yet";
@@ -42,10 +43,14 @@ const hooks = vi.hoisted(() => ({
   useDeliveryInsights: vi.fn(),
   useUtilizationInsights: vi.fn(),
   useAgentsInsights: vi.fn(),
-  // What the local session source reports. Mutable so a test can hold the store
-  // closed, or report it terminally unavailable.
+
   sessionSource: {
-    value: { ready: true, importInProgress: false, unavailable: false },
+    value: {
+      ready: true,
+      importInProgress: false,
+      unavailable: false,
+      localStatus: "ready",
+    },
   },
 }));
 
@@ -61,10 +66,17 @@ vi.mock(
   })
 );
 
-const authState = vi.hoisted(() => ({ status: "" as string }));
+const authState = vi.hoisted(() => ({
+  status: "" as string,
+  userId: null as string | null,
+}));
 vi.mock("../../../shared-agent-sessions/desktop-auth-provider", () => ({
   useDesktopAuth: () => ({
-    state: { status: authState.status, userId: null, organizationId: null },
+    state: {
+      status: authState.status,
+      userId: authState.userId,
+      organizationId: null,
+    },
     beginSignIn: vi.fn(),
     cancelSignIn: vi.fn(),
     signOut: vi.fn(),
@@ -73,11 +85,7 @@ vi.mock("../../../shared-agent-sessions/desktop-auth-provider", () => ({
 vi.mock("@repo/app/agents/hooks/use-agent-sessions", () => ({
   useAgentSessions: hooks.useAgentSessions,
 }));
-// The source probe is the seam, not the subject — it reaches the local
-// agent-monitor over IPC and the app-core mode context. Stub ONLY that hook and
-// keep the real `resolveDashboardState` / `useSessionsCountFresh` /
-// `useBackfillSettleDetection`, so what this suite asserts on is the shipped
-// decision, not a re-statement of it.
+
 vi.mock("../dashboard-state", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../dashboard-state")>()),
   useDashboardSessionSource: () => hooks.sessionSource.value,
@@ -149,9 +157,6 @@ vi.mock("../layout/page-shell", async (importOriginal) => ({
   ),
 }));
 
-// PLN-1875 Step 9: the page now reads the guided-onboarding run to reconcile the
-// two tour-seen records. The real `useGuidedDashboardTour` stays in the render
-// path; only its API client, auth adapter and QueryClient are stubbed out.
 vi.mock("@repo/app/onboarding/hooks/use-guided-onboarding", async () => {
   const { guidedOnboardingStubModule } = await import(
     "./guided-onboarding-stub"
@@ -166,12 +171,11 @@ function insightResult(data: unknown) {
     isFetching: false,
     isPlaceholderData: false,
     data,
-    // The local verdict re-reads a cached zero before trusting it.
+
     refetch: vi.fn(() => Promise.resolve({ isSuccess: true, data })),
   };
 }
 
-/** Every section loaded; utilization carries the selected range's sessions KPI. */
 function insightsWithWindowSessions(windowSessions: number | null) {
   const loaded = { kpis: [], charts: { modelBreakdown: [] } };
   hooks.useDeliveryInsights.mockReturnValue(insightResult(loaded));
@@ -187,7 +191,6 @@ function insightsWithWindowSessions(windowSessions: number | null) {
   );
 }
 
-/** The all-time session read, settled on a proven-up store. */
 function allTimeSessions(total: number) {
   allTimeUtilization.sessions = total;
   hooks.useAgentSessions.mockReturnValue({
@@ -200,9 +203,19 @@ function allTimeSessions(total: number) {
   });
 }
 
+// ISS-15114: this device's recorded sync level, and the local count of the
+// viewer's own in-range sessions.
+const syncPolicy = vi.hoisted(() => ({
+  read: vi.fn<() => Promise<SettingsLocalSyncPolicyProjection>>(),
+}));
+const localSessionsList = vi.fn();
+
 function createInsightsSource(): InsightsDataSource {
   return {
-    availableScopes: [InsightsScope.Me],
+    availableScopes:
+      appCoreMode.value === DesktopAppCoreMode.Cloud
+        ? [InsightsScope.Me, InsightsScope.Org]
+        : [InsightsScope.Me],
     availableSections: [
       InsightsSection.Delivery,
       InsightsSection.Utilization,
@@ -220,8 +233,6 @@ function createInsightsSource(): InsightsDataSource {
 }
 
 function renderDashboard() {
-  // The first read landed before the store proved itself; the second is the
-  // fresh one `useSessionsCountFresh` waits for.
   hooks.useAgentSessions.mockReturnValueOnce({
     data: { total: 0, items: [] },
     isLoading: false,
@@ -232,13 +243,22 @@ function renderDashboard() {
   });
   const result = render(<FirstLaunchDashboard />, {
     wrapper: ({ children }: { children: ReactNode }) => (
-      <FeatureFlagAdapterProvider
-        adapter={createStaticFeatureFlagAdapter({ enabledFlags: [] })}
-      >
-        <InsightsDataSourceProvider value={createInsightsSource()}>
-          {children}
-        </InsightsDataSourceProvider>
-      </FeatureFlagAdapterProvider>
+      <NavigationProvider adapter={createMemoryNavigation().adapter}>
+        <SettingsHostAdapterProvider
+          adapter={{
+            ...webSettingsHostAdapter,
+            localSyncPolicy: { read: syncPolicy.read, write: vi.fn() },
+          }}
+        >
+          <FeatureFlagAdapterProvider
+            adapter={createStaticFeatureFlagAdapter({ enabledFlags: [] })}
+          >
+            <InsightsDataSourceProvider value={createInsightsSource()}>
+              {children}
+            </InsightsDataSourceProvider>
+          </FeatureFlagAdapterProvider>
+        </SettingsHostAdapterProvider>
+      </NavigationProvider>
     ),
   });
   act(() => {
@@ -247,12 +267,26 @@ function renderDashboard() {
   return result;
 }
 
+const originalDesktopApi = Object.getOwnPropertyDescriptor(
+  window,
+  "desktopApi"
+);
+
 describe("FirstLaunchDashboard when the range hides sessions (ISS-11927)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     appCoreMode.value = DesktopAppCoreMode.Local;
     authState.status = DesktopAuthStatus.SignedOut;
+    authState.userId = null;
     range.value = "7d";
+    syncPolicy.read.mockResolvedValue(
+      settingsLocalSyncPolicyReady(DataSyncLevel.Full)
+    );
+    localSessionsList.mockResolvedValue({ items: [], total: 0 });
+    Object.defineProperty(window, "desktopApi", {
+      configurable: true,
+      value: { agentSessionsApi: { list: localSessionsList } },
+    });
     vi.stubGlobal(
       "matchMedia",
       vi.fn().mockReturnValue({
@@ -265,11 +299,17 @@ describe("FirstLaunchDashboard when the range hides sessions (ISS-11927)", () =>
       ready: true,
       importInProgress: false,
       unavailable: false,
+      localStatus: LOCAL_SESSION_SOURCE_STATUSES.ready,
     };
   });
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    if (originalDesktopApi) {
+      Object.defineProperty(window, "desktopApi", originalDesktopApi);
+    } else {
+      Reflect.deleteProperty(window, "desktopApi");
+    }
   });
 
   it("draws the date-range empty instead of zeroed tiles", async () => {
@@ -304,15 +344,9 @@ describe("FirstLaunchDashboard when the range hides sessions (ISS-11927)", () =>
     expect(screen.getAllByTestId("dashboard-row").length).toBeGreaterThan(0);
   });
 
-  /**
-   * whitlockk, review of #8982. Cloud mode: the page's session read has no viewer
-   * scope, so it counts the whole org while the KPIs follow Me. The widen is
-   * only offered on the viewer's OWN all-time history, read in the KPIs' scope.
-   */
   describe("in cloud mode", () => {
     type SessionFilters = { countOnly?: boolean; viewerScope?: string };
 
-    /** The org-wide page read, and the viewer-scoped all-time count. */
     function cloudSessions({
       org,
       viewer,
@@ -348,13 +382,90 @@ describe("FirstLaunchDashboard when the range hides sessions (ISS-11927)", () =>
       expect(screen.queryByRole("button", { name: SHOW_ALL_TIME })).toBeNull();
     });
 
-    it("offers it when the viewer's own sessions predate the range", () => {
+    it("offers it when the viewer's own sessions predate the range", async () => {
       cloudSessions({ org: 29, viewer: 4 });
       insightsWithWindowSessions(0);
 
       renderDashboard();
 
-      expect(screen.getByText(RANGE_EMPTY_TITLE)).toBeDefined();
+      // ISS-15114: held in loading until this device's sync policy answers.
+      expect(await screen.findByText(RANGE_EMPTY_TITLE)).toBeDefined();
+    });
+
+    /**
+     * ISS-15114: with this device's sync Off, the range empty told a reader
+     * whose sessions for the range are on this Mac that none were active.
+     */
+    describe("with this device's sync Off", () => {
+      beforeEach(() => {
+        authState.status = DesktopAuthStatus.Authenticated;
+        authState.userId = "user-viewer";
+        syncPolicy.read.mockResolvedValue(
+          settingsLocalSyncPolicyReady(DataSyncLevel.Off)
+        );
+        localSessionsList.mockResolvedValue({ items: [], total: 5 });
+      });
+
+      it("explains sync Off and links to the Connected Devices sync section", async () => {
+        cloudSessions({ org: 29, viewer: 4 });
+        insightsWithWindowSessions(0);
+
+        renderDashboard();
+
+        expect(
+          await screen.findByText(DASHBOARD_SYNC_OFF_DESCRIPTION)
+        ).toBeDefined();
+        expect(
+          screen
+            .getByRole("link", { name: "Open sync settings" })
+            .getAttribute("href")
+        ).toBe("/settings?panel=connected-devices&intent=sync-policy");
+        expect(
+          screen.queryByRole("button", { name: SHOW_ALL_TIME })
+        ).toBeNull();
+        expect(localSessionsList).toHaveBeenCalledWith(
+          expect.objectContaining({ countOnly: true, userId: "user-viewer" })
+        );
+      });
+
+      it("keeps the range empty when this Mac holds none of the viewer's sessions for the range", async () => {
+        localSessionsList.mockResolvedValue({ items: [], total: 0 });
+        cloudSessions({ org: 29, viewer: 4 });
+        insightsWithWindowSessions(0);
+
+        renderDashboard();
+
+        expect(
+          await screen.findByRole("button", { name: SHOW_ALL_TIME })
+        ).toBeDefined();
+        expect(screen.queryByText(DASHBOARD_SYNC_OFF_DESCRIPTION)).toBeNull();
+      });
+
+      it("does not apply to the Organization scope", async () => {
+        cloudSessions({ org: 29, viewer: 4 });
+        insightsWithWindowSessions(0);
+        renderDashboard();
+        await screen.findByText(DASHBOARD_SYNC_OFF_DESCRIPTION);
+
+        fireEvent.click(screen.getByText("Organization"));
+
+        await waitFor(() =>
+          expect(screen.queryByText(DASHBOARD_SYNC_OFF_DESCRIPTION)).toBeNull()
+        );
+      });
+
+      it("draws the rows when the cloud has the viewer's sessions for the range", () => {
+        cloudSessions({ org: 29, viewer: 4 });
+        insightsWithWindowSessions(3);
+
+        renderDashboard();
+
+        expect(screen.queryByText(DASHBOARD_SYNC_OFF_DESCRIPTION)).toBeNull();
+        expect(screen.getAllByTestId("dashboard-row").length).toBeGreaterThan(
+          0
+        );
+        expect(localSessionsList).not.toHaveBeenCalled();
+      });
     });
   });
 

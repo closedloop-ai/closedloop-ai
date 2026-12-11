@@ -9,20 +9,34 @@ import { withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
 import { NextRequest } from "next/server";
 import { describe, expect, it, vi } from "vitest";
+import { readDocumentListPage } from "@/__tests__/support/documents/document-list-page.test-db";
 import {
   createMockRouteContext,
   createTestAuthContext,
 } from "@/__tests__/utils/auth-helpers";
 import { createTestOrganization } from "@/__tests__/utils/db-helpers";
 import type { AuthContext } from "@/lib/auth/with-auth";
+import type * as OffsetRead from "./document-list-offset-read";
 import { documentListRead } from "./document-list-read";
 import { documentListService } from "./document-list-service";
 
 let mockAuthContext: AuthContext = createTestAuthContext();
+const afterIdRead = vi.fn(async () => undefined);
 
-// Only the credential is replaced. The route, the validator, the service and
-// the database are all real, which is the point of the route-level case below:
-// nothing between the query string and the SQL is stubbed.
+vi.mock("./document-list-offset-read", async (importOriginal) => {
+  const actual = await importOriginal<typeof OffsetRead>();
+  return {
+    ...actual,
+    readDocumentListIds: async (
+      ...args: Parameters<typeof actual.readDocumentListIds>
+    ) => {
+      const ids = await actual.readDocumentListIds(...args);
+      await afterIdRead();
+      return ids;
+    },
+  };
+});
+
 vi.mock("@/lib/auth/with-any-auth", () => ({
   withAnyAuth:
     (handler: (auth: AuthContext, request: Request) => unknown) =>
@@ -32,47 +46,17 @@ vi.mock("@/lib/auth/with-any-auth", () => ({
 
 import { GET } from "./route";
 
-/**
- * ISS-6778 — `GET /documents` narrows by lifecycle status IN THE DATABASE, over
- * the whole matching population.
- *
- * The ticket exists because a post-fetch filter answers a different question:
- * `symphony-nightly-apply` logged "no TODO issues to sweep" on every run while
- * 25 tagged TODOs waited, because the first 100 rows of a 1,144-artifact project
- * held none of them. So the load-bearing case here is the first one — the TODO
- * is seeded where a first page could never reach it, and the assertion is that a
- * page-one request still returns it. A client-side `.filter()` behind the same
- * parameter would fail that case, and a single-page fixture would pass with the
- * predicate deleted and prove nothing.
- *
- * These run against a real Postgres because the claim is about what the DATABASE
- * does with the predicate: that the `IN` bounds the rows the server materializes
- * and the honest `total` counts the narrowed population rather than the whole
- * one. A mocked client would assert only the object this repo already builds —
- * which the unit suite in `__tests__/document-list-query.test.ts` covers.
- *
- * Most cases here call the service directly, which is the right altitude for a
- * claim about SQL. The two route-level cases at the end are the exception and
- * are deliberately different: they compose a real query string through the real
- * `GET` handler, its validator, and the service into the database, with only the
- * credential stubbed. Nothing else in the repo does — the route suite mocks the
- * service — so a parameter that never survived the query string would otherwise
- * be invisible to both halves of the coverage (davetho review).
- */
-
 const hasDatabase = Boolean(keys().DATABASE_URL);
 const describeIfDb = hasDatabase ? describe : describe.skip;
 
-/** Rows per page in the paging cases. Small enough that page 1 cannot cheat. */
 const PAGE_SIZE = 5;
-/** How many non-TODO decoys sit ahead of the planted TODO in newest-first order. */
 const DECOY_COUNT = 11;
 
 describeIfDb("document list status predicate (ISS-6778)", () => {
   it("returns a TODO that lives past the first page", async () => {
     const organizationId = await seedPagedCorpus();
 
-    const page = await documentListService.findPageWithCustomFields({
+    const page = await readDocumentListPage({
       organizationId,
       limit: PAGE_SIZE,
       offset: 0,
@@ -80,20 +64,14 @@ describeIfDb("document list status predicate (ISS-6778)", () => {
     });
 
     expect(page.items.map((item) => item.title)).toEqual(["Buried TODO issue"]);
-    // The total is over the NARROWED population, not the whole one: a client
-    // that paged this read is told there is exactly one TODO anywhere, so it
-    // cannot offer a second page that does not exist.
     expect(page.total).toBe(1);
     expect(page.hasMore).toBe(false);
   });
 
   it("cannot reach that TODO from page one when the same read carries no status", async () => {
-    // The control for the case above, and the reason the first case is not
-    // vacuous: without the predicate the planted TODO is unreachable from page
-    // one, which is the whole defect the ticket describes.
     const organizationId = await seedPagedCorpus();
 
-    const page = await documentListService.findPageWithCustomFields({
+    const page = await readDocumentListPage({
       organizationId,
       limit: PAGE_SIZE,
       offset: 0,
@@ -107,8 +85,6 @@ describeIfDb("document list status predicate (ISS-6778)", () => {
   });
 
   it("excludes a row that exists in the org but carries another status", async () => {
-    // Absence, asserted directly: a filter that only ever narrowed the shape of
-    // what it returned would still have to drop this row.
     const organizationId = await createTestOrganization();
     await createIssue(organizationId, {
       name: "Wanted",
@@ -148,8 +124,6 @@ describeIfDb("document list status predicate (ISS-6778)", () => {
   });
 
   it("applies no narrowing at all when no status is requested", async () => {
-    // The live-endpoint case: every existing consumer sends no `status`, and
-    // must keep getting exactly what it got yesterday.
     const organizationId = await createTestOrganization();
     await createIssue(organizationId, {
       name: "A todo",
@@ -191,8 +165,6 @@ describeIfDb("document list status predicate (ISS-6778)", () => {
       status: DocumentStatus.InReview,
     });
 
-    // IN_REVIEW is the one member both vocabularies share, so a `type` that
-    // stopped being applied would show up here as a second row.
     expect(
       await findTitles(organizationId, [DocumentStatus.InReview], {
         type: DocumentType.Prd,
@@ -201,11 +173,6 @@ describeIfDb("document list status predicate (ISS-6778)", () => {
   });
 
   it("keeps an off-vocabulary row reachable by the status it actually carries", async () => {
-    // The reason `status` is NOT narrowed by `type`: `Artifact.status` is a
-    // freeform column and a FEATURE carrying the Document member OBSOLETE exists
-    // in production. Refusing `type=FEATURE&status=OBSOLETE` at the boundary
-    // would make exactly those rows unreachable through the filter that exists
-    // to find them.
     const organizationId = await createTestOrganization();
     await createIssue(organizationId, {
       name: "Off-vocabulary feature",
@@ -223,16 +190,36 @@ describeIfDb("document list status predicate (ISS-6778)", () => {
     ).toEqual(["Off-vocabulary feature"]);
   });
 
+  it.each([
+    [
+      "bare-array",
+      async (organizationId: string) => {
+        const read = await documentListService.findArrayWithContinuation({
+          organizationId,
+          status: [IssueStatus.Todo],
+        });
+        return read.ok ? read.value.items.map((item) => item.title) : [];
+      },
+    ],
+    ["direct", (id: string) => findTitles(id, [IssueStatus.Todo])],
+  ])("%s read drops a row edited out of its filter", async (_arm, read) => {
+    const organizationId = await createTestOrganization();
+    for (const name of ["Kept", "Moved"]) {
+      await createIssue(organizationId, { name, status: IssueStatus.Todo });
+    }
+    afterIdRead.mockImplementationOnce(async () => {
+      await withDb((db) =>
+        db.artifact.updateMany({
+          where: { organizationId, name: "Moved" },
+          data: { status: IssueStatus.Done },
+        })
+      );
+    });
+
+    expect(await read(organizationId)).toEqual(["Kept"]);
+  });
+
   it("narrows through the real HTTP route, not just the service (ISS-6778)", async () => {
-    // Every other case here calls `documentListService` directly, and the route
-    // suite mocks that service — so until this case nothing composed a query
-    // string through the public handler into the database, and a parameter that
-    // never reached the service would have been invisible to both
-    // (davetho review).
-    //
-    // The corpus is the paged one: the two wanted rows sit past `limit`, behind
-    // more than a page of decoys, so a filter applied after the rows arrived
-    // returns neither of them.
     const organizationId = await seedRouteCorpus();
     mockAuthContext = createTestAuthContext({
       user: { ...createTestAuthContext().user, organizationId },
@@ -254,16 +241,10 @@ describeIfDb("document list status predicate (ISS-6778)", () => {
       "Buried IN_PROGRESS issue",
       "Buried TODO issue",
     ]);
-    // Both requested statuses survived the query string. A shape that kept one
-    // occurrence per key would return the IN_PROGRESS row alone and report a
-    // total of 1, with nothing saying TODO had been dropped.
     expect(body.data.total).toBe(2);
   });
 
   it("rejects a comma-joined status at the route rather than widening the read", async () => {
-    // The wire contract stated end to end: the comma form is not a second
-    // accepted spelling, and it fails loudly instead of returning the
-    // unnarrowed population.
     const organizationId = await seedRouteCorpus();
     mockAuthContext = createTestAuthContext({
       user: { ...createTestAuthContext().user, organizationId },
@@ -281,11 +262,6 @@ describeIfDb("document list status predicate (ISS-6778)", () => {
   });
 });
 
-/**
- * {@link seedPagedCorpus} plus a second buried row, so the route case can prove
- * BOTH requested statuses survived the query string. One wanted row cannot: a
- * shape that kept only the last occurrence would still return it.
- */
 async function seedRouteCorpus(): Promise<string> {
   const organizationId = await seedPagedCorpus();
   await createIssue(organizationId, {
@@ -296,14 +272,6 @@ async function seedRouteCorpus(): Promise<string> {
   return organizationId;
 }
 
-/**
- * A corpus whose single TODO is unreachable from page one.
- *
- * The list orders `createdAt DESC, id DESC`, so the TODO is stamped OLDEST and
- * {@link DECOY_COUNT} newer non-TODO rows sit ahead of it — more than two full
- * pages. Timestamps are explicit rather than insertion-ordered so the planted
- * position is a property of the fixture and not of how fast the inserts ran.
- */
 async function seedPagedCorpus(): Promise<string> {
   const organizationId = await createTestOrganization();
   const base = Date.UTC(2026, 0, 1);
@@ -357,7 +325,6 @@ async function createArtifact(
   );
 }
 
-/** Titles the unbounded org-level list read returns for a status set. */
 async function findTitles(
   organizationId: string,
   status: readonly ArtifactStatus[],

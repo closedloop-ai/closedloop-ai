@@ -1,15 +1,3 @@
-/**
- * FEA-3628 — the compute/write split that moves the heavy pack scan off the
- * db-host so it can no longer starve renderer DB reads.
- *
- * These tests assert the invariant behaviorally: `computePackScan` is pure
- * compute (it takes NO database handle and only fills a sink), and the
- * coordinator drives a normal scan through a bounded db-host read
- * (`packScanner.recentRoots`) + write (`packScanner.apply`) — never the heavy
- * in-db-host `packScanner.run` path — so the db-host JS thread stays free to
- * serve reads while the worker computes.
- */
-
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import type {
@@ -55,9 +43,6 @@ function emptyResult(
 }
 
 test("computePackScan is pure compute: emits a plan from a sink, touches no DB", async () => {
-  // Inject fake scan phases so the test never probes the real filesystem. Each
-  // phase writes to the sink — exactly what the real phases do — proving the
-  // heavy path's only output is a serializable plan.
   const result = await computePackScan(
     { recentProjectRoots: ["/proj/a"] },
     {
@@ -79,7 +64,6 @@ test("computePackScan is pure compute: emits a plan from a sink, touches no DB",
         return { installs: 1, skills: 1 };
       },
       scanBmad: async (sink: PackScanSink) => {
-        // Exercise the injected recent roots (the scanner's single DB read).
         assert.deepEqual(sink.recentProjectRoots(), ["/proj/a"]);
         await sink.association({ project_path: "/proj/a", pack_id: "gstack" });
         return { installs: 0, skills: 0, projects: 1 };
@@ -99,7 +83,6 @@ test("computePackScan is pure compute: emits a plan from a sink, touches no DB",
   assert.equal(result.plan.associations.length, 1);
   assert.equal(result.counts.gstack.installs, 1);
   assert.equal(result.scopes.gstack, true);
-  // The result must be structured-clone safe to cross the utilityProcess IPC.
   assert.doesNotThrow(() => structuredClone(result));
 });
 
@@ -136,7 +119,7 @@ test("CollectingSink dedupes packs/skills/associations by their upsert key", asy
     harness: "claude",
     install_path: "/x",
     install_kind: "directory",
-    version: "2", // same key -> last write wins
+    version: "2",
   });
   await sink.skill({
     skill_id: "s",
@@ -159,8 +142,6 @@ test("CollectingSink dedupes packs/skills/associations by their upsert key", asy
 test("applyPackScan replays a plan through the sole writer and prunes when clean", async () => {
   const { prisma, close } = await openTestPrisma();
   try {
-    // Seed a stale pack that this scan won't observe; a clean scan should
-    // tombstone it.
     await prisma.write((client) =>
       client.agentPack.create({
         data: {
@@ -202,8 +183,8 @@ test("applyPackScan replays a plan through the sole writer and prunes when clean
       { pack_id: string; uninstalled_at: string | null }[]
     >("SELECT pack_id, uninstalled_at FROM agent_packs ORDER BY pack_id ASC");
     const byId = new Map(rows.map((r) => [r.pack_id, r.uninstalled_at]));
-    assert.equal(byId.get("new-pack"), null); // freshly upserted, live
-    assert.notEqual(byId.get("old-pack"), null); // tombstoned by prune
+    assert.equal(byId.get("new-pack"), null);
+    assert.notEqual(byId.get("old-pack"), null);
   } finally {
     await close();
   }
@@ -235,17 +216,12 @@ test("applyPackScan skips prune when a scan scope failed (never tombstones on a 
     const rows = await prisma.client.$queryRawUnsafe<
       { uninstalled_at: string | null }[]
     >(`SELECT uninstalled_at FROM agent_packs WHERE pack_id = 'keep-me'`);
-    assert.equal(rows[0]?.uninstalled_at, null); // not tombstoned
+    assert.equal(rows[0]?.uninstalled_at, null);
   } finally {
     await close();
   }
 });
 
-// ---------------------------------------------------------------------------
-// Coordinator (main-process orchestration)
-// ---------------------------------------------------------------------------
-
-/** The roots `packScanner.definitionRoots` resolves in these tests. */
 const DEFINITION_ROOTS: DefinitionRootsResolution = {
   scanRoots: {
     skillRoots: [{ dir: "/home/u/.claude/skills" }],
@@ -263,8 +239,6 @@ function fakeRunner(
 ): PackScanRunner {
   return {
     computeScan: (roots) => onCompute(roots),
-    // Defaults to a complete (empty) payload so the existing scan-path tests
-    // exercise the whole cycle, definition pass included.
     computeDefinitions: (scanRoots) =>
       onDefinitions
         ? onDefinitions(scanRoots)
@@ -273,7 +247,6 @@ function fakeRunner(
   };
 }
 
-/** A `rawStoreOp` that answers the reads and records every op name. */
 function recordingStoreOp(calls: string[]): (name: string) => Promise<unknown> {
   return (name: string) => {
     calls.push(name);
@@ -300,11 +273,6 @@ test("coordinator drives a scan off the db-host: recentRoots read + apply, never
 
   await coordinator.run();
 
-  // Both heavy filesystem walks ran in the worker (fakeRunner). The db-host only
-  // saw bounded reads then bounded writes — so its thread stayed free for
-  // renderer reads. Crucially, neither in-db-host walk (`packScanner.run`,
-  // `packScanner.collectDefinitions`) fired. Inventory applies BEFORE the
-  // definition pass, which attaches content to the rows it just wrote.
   assert.deepEqual(calls, [
     "packScanner.recentRoots",
     "packScanner.apply",
@@ -337,10 +305,6 @@ test("coordinator forwards the db-host's roots verbatim and applies with the con
 
   await coordinator.run();
 
-  // The db-host owns root and scope-context resolution; the worker reads no
-  // environment. Both halves must therefore travel unchanged — a re-derivation
-  // anywhere in between would silently change the scanned set and, through
-  // `homeDir`, the persisted `agent_components.scope`.
   assert.deepEqual(sentRoots, DEFINITION_ROOTS.scanRoots);
   assert.deepEqual(applyArgs[1], DEFINITION_ROOTS.context);
 });
@@ -359,8 +323,6 @@ test("coordinator falls back to the on-host walk exactly once when the worker om
 
   await coordinator.run();
 
-  // Complete-or-fall-back: an omitted payload must produce the FULL on-host
-  // walk, never a partial apply.
   assert.equal(
     calls.filter((c) => c === "packScanner.collectDefinitions").length,
     1
@@ -383,7 +345,6 @@ test("coordinator falls back to the on-host walk when the definitions worker fai
 
   assert.ok(calls.includes("packScanner.collectDefinitions"));
   assert.ok(!calls.includes("packScanner.applyDefinitions"));
-  // The inventory half already succeeded — it must not be redone.
   assert.ok(!calls.includes("packScanner.run"));
 });
 
@@ -404,7 +365,6 @@ test("coordinator falls back to the on-host walk when definitionRoots itself fai
 
   await coordinator.run();
 
-  // Losing the roots read must not silently skip definitions for this cycle.
   assert.ok(calls.includes("packScanner.collectDefinitions"));
 });
 
@@ -423,8 +383,6 @@ test("an applyDefinitions failure does NOT trigger a re-walk", async () => {
 
   await coordinator.run();
 
-  // The walk already succeeded; re-walking to retry a bounded DB write would
-  // repeat the expensive half. The next trigger retries instead.
   assert.ok(!calls.includes("packScanner.collectDefinitions"));
   assert.ok(!calls.includes("packScanner.run"));
 });
@@ -445,11 +403,8 @@ test("stop() mid-computeDefinitions fires neither applyDefinitions nor collectDe
   });
 
   const scan = coordinator.run();
-  await waitForCondition(() => rejectDefinitions !== null); // let the walk start
+  await waitForCondition(() => rejectDefinitions !== null);
   coordinator.stop();
-  // `PackScanRunner.stop()` rejects pending work as the app tears down. Without
-  // the guard this would queue a full home-tree walk into a closing db-host —
-  // strictly worse than the behavior this ticket replaces.
   (rejectDefinitions as unknown as (error: Error) => void)(
     new Error("pack scan worker stopped")
   );
@@ -516,10 +471,8 @@ test("coordinator does not start the heavy fallback scan when stopped mid-flight
   });
 
   const scan = coordinator.run();
-  await waitForCondition(() => rejectCompute !== null); // let compute start
+  await waitForCondition(() => rejectCompute !== null);
   coordinator.stop();
-  // The worker dies as the app tears down; the coordinator must NOT respond by
-  // launching the heavy in-db-host scan during shutdown.
   (rejectCompute as unknown as (error: Error) => void)(
     new Error("worker died during shutdown")
   );
@@ -543,8 +496,6 @@ test("coordinator coalesces back-to-back triggers into at most one trailing reru
       fakeRunner(() => {
         computeCount += 1;
         if (computeCount === 1) {
-          // Hold the first scan open so the next three triggers pile up while
-          // it is in flight — they must collapse to a single rerun.
           return new Promise<PackScanComputeResult>((resolve) => {
             releaseFirst = () => resolve(emptyResult());
           });
@@ -557,13 +508,10 @@ test("coordinator coalesces back-to-back triggers into at most one trailing reru
   const second = coordinator.run();
   const third = coordinator.run();
   const fourth = coordinator.run();
-  // The first scan reaches computeScan only after its recentRoots read resolves
-  // (a microtask); let that settle before releasing it.
   await waitForCondition(() => releaseFirst !== null);
   assert.ok(releaseFirst, "first scan should be in flight");
   (releaseFirst as unknown as () => void)();
   await Promise.all([first, second, third, fourth]);
 
-  // 1 in-flight + 1 coalesced rerun = 2, no matter how many triggers landed.
   assert.equal(computeCount, 2);
 });

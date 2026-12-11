@@ -1,4 +1,5 @@
 import type { Server as HttpServer } from "node:http";
+import { withDeadline } from "@repo/http-service/deadline";
 import type { Revocations } from "@repo/realtime-contract/revocations";
 import { deliveryClassRuntimes } from "./classes/registry";
 import type { ConnectionAdmitter } from "./edge/admission";
@@ -8,7 +9,6 @@ import {
   type RealtimeServer,
 } from "./edge/socket-server";
 import type { RealtimeEnv } from "./env";
-import { withDeadline } from "./lifecycle/deadline";
 import { createDrain, type Drain, type DrainOptions } from "./lifecycle/drain";
 import type { SignalListener } from "./signal/listener";
 
@@ -22,29 +22,17 @@ export type RealtimeServiceDeps = Pick<
   "random" | "flushTelemetry" | "exit"
 > & {
   admitter?: ConnectionAdmitter;
-  /** The revokes the edge checks a join and a refresh against; the bus records them. */
   revocations: Revocations;
-  /** Started once the edge is attached; the listener it returns is stopped on the way out. */
   startSignals?: (io: RealtimeServer) => SignalListener | undefined;
-  /** Started beside the listener, and stopped with it (PLN-2105 step 5). */
   startBus?: (io: RealtimeServer) => { stop(): Promise<void> };
 };
 
 export type RealtimeService = {
   io: RealtimeServer;
   drain: Drain;
-  /**
-   * Ends the LISTEN connection and the bus subscription, then flushes
-   * telemetry. The drain runs it before exiting; any other exit path runs it
-   * itself.
-   */
   shutdown: () => Promise<void>;
 };
 
-/**
- * The socket server, its drain and the edge, composed as production runs
- * them: the handshake middleware reads the drain the stop triggers start.
- */
 export function composeRealtimeService(
   httpServer: HttpServer,
   config: RealtimeServiceConfig,
@@ -91,5 +79,4 @@ export function composeRealtimeService(
   return { io, drain, shutdown };
 }
 
-/** Within the drain's share of ECS's 30 s stop timeout; see `DEFAULT_DRAIN_WINDOW_MS`. */
 export const LISTENER_STOP_TIMEOUT_MS = 2000;

@@ -497,7 +497,6 @@ function patchedLock(hash: string) {
   };
 }
 
-/** Each case owns a fresh synthetic source/staging tree and unconditional cleanup. */
 async function fixture(
   run: (paths: { root: string; repo: string; stage: string }) => Promise<void>
 ) {

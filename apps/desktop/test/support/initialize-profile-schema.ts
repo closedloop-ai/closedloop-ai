@@ -10,7 +10,6 @@ import { MIGRATIONS } from "../../src/main/database/migration/migrations-manifes
 import { branchesDbPath } from "../e2e/helpers/desktop-seed-core.js";
 import { openMigratedTestDatabase } from "../helpers/open-migrated-test-database.js";
 
-// Executed through desktop-owned tsx, keeping production modules out of the E2E loader.
 const profilePath = process.argv[2];
 if (!(profilePath && path.isAbsolute(profilePath))) {
   throw new Error("a caller-owned absolute desktop profile path is required");
@@ -55,5 +54,4 @@ try {
 } finally {
   await opened.db.close();
 }
-// Publication follows close: the caller may seed only after the child terminates successfully.
 process.stdout.write(`${JSON.stringify(receipt)}\n`);

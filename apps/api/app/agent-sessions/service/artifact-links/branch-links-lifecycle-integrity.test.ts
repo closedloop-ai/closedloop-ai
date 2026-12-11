@@ -1,24 +1,3 @@
-/**
- * @file branch-links-lifecycle-integrity.test.ts
- * @description ISS-7012/ISS-7062 — the WRITE-PATH wiring for
- * `readBranchLifecycleEventsFromMetadata`, the second hand-rolled member-wise
- * JSON-array reader folded onto the canonical `parseJsonArray`.
- *
- * The pure reader is covered directly in `shared.test.ts`. What was covered
- * nowhere is the call site that actually reads PERSISTED data: on a resync,
- * `syncBranchRefs` reads the stored `branchLifecycleEvents` blob, merges the
- * incoming events into it, and writes the result back. Every existing fixture
- * stored a cleanly-parsing blob, so swapping the reader for a raw
- * `existing?.branchLifecycleEvents ?? []` passthrough left the whole suite
- * green — while corrupt members leaked straight into persisted metadata.
- *
- * The discriminating fixture therefore puts a corrupt member in the STORED
- * blob, and asserts the readable history SURVIVES rather than merely that
- * nothing threw.
- *
- * These live in their own file rather than in `branch-links.test.ts` because
- * that file is in the shrink-only grandfather list in `biome.jsonc`.
- */
 import { BranchLifecycleBoundaryKind } from "@repo/api/src/types/branch";
 import {
   ArtifactRefRelation,
@@ -47,11 +26,6 @@ vi.mock("@repo/observability/telemetry/metrics", async () => {
 
 const REPO_FULL_NAME = "acme/web";
 const BRANCH_NAME = "feat/x";
-/**
- * A producer-local method string with no member in the shared
- * `ArtifactRefMethod` const (the wire field is a free-form `z.string()`),
- * exactly as the sibling `branch-links.test.ts` spells it.
- */
 const GIT_PUSH_METHOD = "git_push";
 
 describe("branch lifecycle metadata read integrity (ISS-7012/ISS-7062)", () => {
@@ -73,10 +47,6 @@ describe("branch lifecycle metadata read integrity (ISS-7012/ISS-7062)", () => {
               observedAt: "2026-05-20T17:00:00.000Z",
               evidenceId: "desktop-artifact-link:pr-1",
             },
-            // Fails the event OBJECT shape (`evidenceId` is `min(1)`). Note an
-            // unrecognized `kind` would NOT work here: that field ends in
-            // `.catch(UnknownEvidence)`, so version skew degrades rather than
-            // failing, and such a member is readable by design.
             {
               kind: BranchLifecycleBoundaryKind.BranchWrite,
               observedAt: "2026-05-20T17:01:00.000Z",
@@ -105,10 +75,6 @@ describe("branch lifecycle metadata read integrity (ISS-7012/ISS-7062)", () => {
       },
     ]);
 
-    // The readable STORED event survives beside the incoming one, and only the
-    // corrupt member is dropped. An all-or-nothing read would have lost `pr-1`
-    // entirely and persisted a history that silently began at `l-1`; a raw
-    // passthrough would have written the corrupt member back out.
     const metadata = m.linkRow.mock.calls[0][0].metadata;
     expect(metadata.branchLifecycleEvents).toEqual([
       {

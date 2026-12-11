@@ -1,6 +1,10 @@
 import type { BasicUser, User } from "@repo/api/src/types/user";
 import { ApproverRole } from "@repo/api/src/types/user";
 import type { FixtureRoute } from "@repo/app/shared/storybook/fixture-fetch";
+import {
+  STORY_PEOPLE,
+  type StoryPerson,
+} from "@repo/app/shared/storybook/story-people";
 import { currentUserFixture } from "./live-app-fixtures";
 
 // The workspace's people, for pages that list or assign them (`GET /users`).
@@ -62,3 +66,38 @@ export const noFavoritesRoute: FixtureRoute = {
   path: "/artifacts/favorites",
   respond: () => [],
 };
+
+/**
+ * The board surfaces' people (ISS-14524): the workspace roster, then the
+ * fictional story people, some with an illustrated avatar and some drawn as
+ * initials. Names only, no emails.
+ */
+const orgAndStoryPeopleFixture: User[] = [
+  ...orgUsersFixture,
+  ...Object.values(STORY_PEOPLE).map(storyUser),
+];
+
+export const orgAndStoryPeopleRoute: FixtureRoute = {
+  method: "GET",
+  path: "/users",
+  respond: () => orgAndStoryPeopleFixture,
+};
+
+/** A story person as the `BasicUser` documents embed for assignees. */
+export function storyMember(person: StoryPerson): BasicUser {
+  return basicUser(storyUser(person));
+}
+
+function storyUser(person: StoryPerson): User {
+  return {
+    ...currentUserFixture,
+    avatarUrl: person.avatarUrl,
+    clerkId: person.id,
+    email: "",
+    firstName: person.firstName,
+    githubUsername: null,
+    id: person.id,
+    lastName: person.lastName,
+    role: ApproverRole.Engineer,
+  };
+}

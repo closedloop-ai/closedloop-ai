@@ -9,6 +9,7 @@ import type {
   TraceCommentUpdate,
   TraceTextAnchor,
 } from "@repo/api/src/types/comment";
+import type { TraceCommentItem } from "@repo/app/shared/components/session-trace/trace-comments";
 import { formatRelativeTimeOrFallback } from "@repo/app/shared/lib/date-utils";
 import {
   traceCommentKeys as sharedTraceCommentKeys,
@@ -26,7 +27,6 @@ import { useTraceCommentsDataSource } from "@repo/app/shared/trace-comments/trac
 import { toast } from "@repo/design-system/components/ui/sonner";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useMemo, useRef, useState } from "react";
-import type { TraceCommentItem } from "./trace-comments";
 import {
   markCreatedIds,
   mergeTraceCommentList,
@@ -40,24 +40,6 @@ import {
 import { TRACE_COMMENTS_READ_TIMEOUT_MS } from "./trace-comments-poll-cadence";
 import { useTraceCommentsLiveUpdates } from "./use-trace-comments-live-updates";
 
-/**
- * Shared live-read query defaults for trace comments. Web and desktop both opt
- * this target-scoped query into immediate staleness so a focus or reconnect
- * fetches the lightweight comments payload once rather than waiting for the
- * full session or branch detail payload to refresh.
- *
- * The query also opts out of the shared auth-rejection boundary (FEA-3940) via
- * `meta.ownsAuthRejection`: a 401, or a bare 403, on a target-scoped
- * `/…/trace-comments` read means "you can't see the comments on THIS
- * session/branch," a per-resource authorization state the detail surface handles
- * inline — not "your whole session is dead." Without the opt-out that
- * per-resource 401 would trip the web shell's global `WorkspaceAuthGuard` and
- * blank the entire session detail page (the canonical case is the same as
- * `useBranchView`'s "Access required" panel). A response the server tagged with
- * an `AuthErrorCode` overrides the opt-out (ISS-5095, any tagged code since
- * ISS-5118) — that one is not about this resource, and no inline state can
- * explain it.
- */
 // biome-ignore lint/performance/noBarrelFile: compatibility export for existing direct consumers.
 export {
   traceCommentKeys,
@@ -66,45 +48,14 @@ export {
 
 type UseTraceCommentsOptions = {
   target: TraceCommentTarget;
-  /** Exact Branch comment collection; omission normalizes to Branch detail. */
   collection?: BranchTraceCommentCollectionQuery;
-  /** Consumer-specific row jump implementation, e.g. shared session trace or branch playhead. */
   onJumpToRow: (row: number, flash: boolean) => void;
-  /**
-   * Whether the reader has left the comments surface open (header toggle on and
-   * not collapsed by the reader). When `false`, the fallback poll never runs.
-   * Defaults to `true` for callers that always render the rail.
-   *
-   * Document visibility is deliberately not consulted: a desktop Electron
-   * renderer can report `document.visibilityState === "hidden"` indefinitely (an
-   * offscreen/CI window) and never fire `visibilitychange`, so any dependence on
-   * that signal would stall a reader who is genuinely looking at the comments.
-   */
   active?: boolean;
-  /**
-   * Whether the surface stays expanded while the list is settled empty. The
-   * session rail collapses to its handle until comments exist unless the reader
-   * revealed it (FEA-4233), and a collapsed handle only polls while push is not
-   * live (ISS-12275). Defaults to `true` for callers that always render the rail.
-   */
   expandedWhenEmpty?: boolean;
-  /**
-   * False: no read and no poll at all. The Session shell turns the legacy
-   * collection off when the unified comments pane hosts this Session's
-   * comments instead (PLN-2162 M6).
-   */
   enabled?: boolean;
-  /** Include the addressed thread even when it falls beyond the collection cap. */
   includeThreadId?: string;
 };
 
-/**
- * Owns persisted trace comments for shared trace surfaces. The query reads the
- * lightweight comments endpoint so web and desktop see each other's comments
- * without refreshing the full session or branch detail payload; the comment
- * event stream pushes changes, with a 30s fallback poll (ISS-12275, see
- * `useTraceCommentsLiveUpdates`).
- */
 export function useTraceComments({
   target,
   collection,
@@ -129,40 +80,12 @@ export function useTraceComments({
     ? [...targetQueryKey, { includeThreadId }]
     : targetQueryKey;
 
-  // Short-lived record of ids deleted on this client, keyed by id → expiry ms.
-  // A poll that raced a delete can still return the row; we drop tombstoned ids
-  // from the incoming list until the server stops returning them (or the TTL
-  // backstop fires), so an in-flight poll cannot resurrect a just-deleted
-  // comment. Held in a ref so mutating it never re-renders the hook.
   const deleteTombstonesRef = useRef<Map<string, number>>(new Map());
 
-  // Short-lived record of comment/reply ids this client just created, keyed by
-  // id → expiry ms. A poll that raced the create returns the pre-create list;
-  // we preserve the locally-created row from the cache until the server list
-  // includes the id (or the TTL backstop fires), so an in-flight poll cannot
-  // drop a just-created comment or reply. Held in a ref so mutating it never
-  // re-renders the hook. Mirrors `deleteTombstonesRef` for the create side.
   const createMarkersRef = useRef<Map<string, number>>(new Map());
 
   const commentsQuery = useQuery({
     queryKey,
-    // Merge the server list against the current cache with a recency rule so an
-    // already-in-flight, staler poll cannot clobber a fresher local edit,
-    // preserve just-created comments/replies via create markers so a poll that
-    // raced the create cannot drop them, and apply active delete tombstones so
-    // it cannot resurrect a just-deleted comment.
-    //
-    // FEA-4233: `enabled` is gated on `target.id` alone, NOT on `active`, so the
-    // query performs a one-shot discovery read even while the rail is collapsed.
-    // The session-detail surface defaults a comments rail collapsed only when it
-    // is genuinely empty; that decision needs the comment count, which is only
-    // known once the list resolves.
-    //
-    // ISS-5110: the read is issued with TanStack's own `signal` and a deadline
-    // (`TRACE_COMMENTS_READ_TIMEOUT_MS`), so a wedged request
-    // is cancelled and fails instead of occupying the transport indefinitely.
-    // On desktop the deadline is what crosses the cloud-IPC bridge (a signal
-    // cannot), and the local IPC source honours both itself.
     queryFn: async ({ signal }) => {
       const read = await readTraceCommentCollection(
         dataSource,
@@ -195,17 +118,6 @@ export function useTraceComments({
   });
   const refetchTraceComments = commentsQuery.refetch;
 
-  // FEA-4233: whether THIS mount+target has completed at least one successful
-  // discovery fetch. `commentsQuery.isSuccess` alone is not enough: with
-  // `staleTime: 0` a remount over a cached (possibly empty) list starts in
-  // `isSuccess` from that cache while its own refetch is still in flight — so a
-  // session reopened after another surface added a comment would read as settled
-  // empty, collapse the rail from the cached `[]`, then pop it open when the
-  // refetch returns. Latch on `isFetchedAfterMount` so the settled-empty signal
-  // only fires once this mount's own read lands, and keep it latched across
-  // later poll failures (a transient refetch error must not un-settle a rail
-  // that already loaded). Reset when the target changes (a new session is a new
-  // discovery).
   const loadedTargetRef = useRef<string | null>(null);
   const hasLoadedForTargetRef = useRef(false);
   if (loadedTargetRef.current !== queryKeyString(queryKey)) {
@@ -219,8 +131,6 @@ export function useTraceComments({
 
   const commentCount = commentsQuery.data?.length ?? 0;
   useTraceCommentsLiveUpdates({
-    // A disabled collection joins no channel either: a signal's reload would
-    // otherwise read through `refetch`, which ignores the query's `enabled`.
     targetId: enabled ? target.id : "",
     queryIdentity: queryKeyString(queryKey),
     refetch: refetchTraceComments,
@@ -247,8 +157,6 @@ export function useTraceComments({
     },
     onSuccess: (created) => {
       setActiveAnchor(created.anchor);
-      // Mark the new id so a poll that raced this create cannot drop it before
-      // the server list reflects it.
       markCreatedIds(createMarkersRef.current, [created.id]);
       queryClient.setQueryData<TraceComment[]>(queryKey, (current = []) =>
         mergeTraceComments(current, created)
@@ -306,10 +214,6 @@ export function useTraceComments({
       );
     },
     onSuccess: (updated) => {
-      // Mark the reply ids so a poll that raced this reply create — one whose
-      // list still shows the pre-reply thread, since a reply write does not
-      // bump the root comment's updatedAt server-side — cannot drop the new
-      // reply set before the server reflects it.
       markCreatedIds(
         createMarkersRef.current,
         (updated.replies ?? []).map((reply) => reply.id)
@@ -331,15 +235,10 @@ export function useTraceComments({
       );
     },
     onSuccess: (_deleted, commentId) => {
-      // Tombstone the id first so a poll that resolves between here and the
-      // next render cannot re-add the row we are about to remove.
       deleteTombstonesRef.current.set(
         commentId,
         Date.now() + TRACE_COMMENT_DELETE_TOMBSTONE_TTL_MS
       );
-      // If this id was just created locally, drop its create marker so the
-      // tombstone (which suppresses the row) is not fought by the marker (which
-      // would preserve it) — a delete always wins over a pending local create.
       createMarkersRef.current.delete(commentId);
       queryClient.setQueryData<TraceComment[]>(queryKey, (current = []) =>
         removeTraceCommentOrReply(current, commentId)
@@ -347,10 +246,6 @@ export function useTraceComments({
     },
   });
 
-  // ISS-8597 (PRD-699 §5 D2): the recovery door on a dead-lettered comment. The
-  // source answers with the target's refreshed list rather than one comment,
-  // because re-pending changes the row's sync state and nothing else — there is
-  // no single-comment payload to merge, and the list is what the badge reads.
   const retrySyncMutation = useMutation({
     mutationFn: (commentId: string) => {
       assertTraceCommentWriteSupported(dataSource, target, collection);
@@ -374,9 +269,6 @@ export function useTraceComments({
   const submitTraceComment = useCallback(
     (draft: TraceCommentDraft, options?: { onSuccess?: () => void }) => {
       createMutation.mutate(draft, {
-        // Runs after the create succeeds and in addition to the mutation's own
-        // onSuccess (anchor + cache write), so callers can gate side effects
-        // such as revealing a collapsed rail on the comment actually persisting.
         onSuccess: () => options?.onSuccess?.(),
       });
     },
@@ -414,15 +306,7 @@ export function useTraceComments({
     [deleteMutation]
   );
 
-  // Undefined when the source cannot dead-letter a comment, so the rail has
-  // nothing to render a retry affordance from — the port's SHAPE decides that,
-  // not a surface flag. Since ISS-10382 the cloud HTTP source is no longer such
-  // a source; a version-skewed desktop bridge is.
   const canRetrySync = Boolean(dataSource.retrySync);
-  // Depends on `.mutate`, not on the mutation object: TanStack's `useMutation`
-  // returns a fresh object literal every render, so a dep on it recomputes this
-  // callback every render and hands the rail a new identity per comment card.
-  // `.mutate` is the stable half.
   const retrySyncMutate = retrySyncMutation.mutate;
   const retryTraceCommentSync = useMemo(
     () =>
@@ -437,12 +321,6 @@ export function useTraceComments({
   return {
     activeAnchor,
     comments,
-    // FEA-4233: whether THIS mount+target has settled at least one successful
-    // discovery read, so a consumer can tell "no comments yet, still loading"
-    // apart from "settled empty" before defaulting an empty rail collapsed.
-    // Latched on `isFetchedAfterMount` (not bare `isSuccess`) so a cached empty
-    // list from a prior mount does not read as authoritatively empty while this
-    // mount's own read is still in flight — see the latch above.
     hasLoadedComments,
     isSyncing:
       commentsQuery.isFetching ||
@@ -476,10 +354,6 @@ function toTraceCommentItem(comment: TraceComment): TraceCommentItem {
   };
 }
 
-/**
- * Stable string identity for a trace-comments query key, used to detect a target
- * change so the per-mount "has loaded" latch resets for a new session/branch.
- */
 function queryKeyString(queryKey: readonly unknown[]): string {
   return JSON.stringify(queryKey);
 }

@@ -6,10 +6,8 @@ import {
 import { GitHubActorType } from "@repo/api/src/types/github-actor";
 import { BRANCH_PUSH_METHOD_VALUES } from "@repo/api/src/types/session-artifact-link";
 import { describe, expect, it, vi } from "vitest";
-import {
-  BRANCH_IDENTITY_READ_CHUNK_SIZE,
-  resolveBranchIdentities,
-} from "./identity-attribution";
+import { resolveBranchIdentities } from "./identity-attribution";
+import { BRANCH_IDENTITY_READ_CHUNK_SIZE } from "./verified-github-identity";
 
 const ORGANIZATION_ID = "11111111-1111-4111-8111-111111111111";
 const BRANCH_ID = "55555555-5555-4555-8555-555555555551";
@@ -28,7 +26,6 @@ function mockDb(
 ) {
   return {
     $queryRaw: vi.fn().mockResolvedValue([]),
-    // ISS-12251: the pushing session's creator is the person its push names.
     artifact: {
       findMany: vi
         .fn()
@@ -123,7 +120,6 @@ describe("resolveBranchIdentities collaborator union", () => {
       [
         {
           branchId: BRANCH_ID,
-          // ISS-12463: the Owner is the assignee the pusher was seeded as.
           assigneeId: OWNER_ID,
           firstPushedAt: PUSHED_AT,
           associatedPullRequestCount: 1,

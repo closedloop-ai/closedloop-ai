@@ -1,8 +1,3 @@
-/**
- * Drives the hooks `installAnalyticsUrlRedaction` installs against a stub
- * client, for the input shapes a real posthog-js capture never produces in the
- * integration suite (`./posthog-url-redaction.test.tsx`).
- */
 import { beforeEach, describe, expect, it } from "vitest";
 import { installAnalyticsUrlRedaction } from "./posthog-url-redaction";
 

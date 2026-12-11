@@ -17,9 +17,11 @@
   "dependencies": {
     "@opentelemetry/api": "^1.9.0",
     "@repo/database": "workspace:*",
+    "@repo/http-service": "workspace:*",
     "@repo/observability": "workspace:*",
     "@repo/realtime-contract": "workspace:*",
-    "@vercel/oidc": "^3.8.9",
+    "@vercel/oidc": "^4.0.8",
+    "jose": "^6.2.12",
     "zod": "catalog:"
   },
   "devDependencies": {
@@ -27,6 +29,6 @@
     "@repo/vitest-config": "workspace:*",
     "@types/node": "^25.3.5",
     "typescript": "^7.0.2",
-    "vitest": "^5.0.2"
+    "vitest": "^5.0.5"
   }
 }

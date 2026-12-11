@@ -1,13 +1,3 @@
-/**
- * ISS-4934 — the two silent node:test/Vitest fake-timer differences, pinned.
- *
- * Every assertion here is written so that the NAIVE translation
- * (`vi.useFakeTimers({ toFake: apis })`, i.e. dropping the epoch-0 origin and
- * the implicit clear functions) fails it. That is the whole point: a
- * fake-timer conversion that quietly stops advancing, or quietly stops
- * cancelling, turns 26 suites into tests that cannot fail, and nothing else in
- * the tree would notice.
- */
 import assert from "node:assert/strict";
 import { afterEach, describe, test, vi } from "vitest";
 import {
@@ -73,10 +63,6 @@ describe("nodeTestTimers", () => {
   });
 
   test("hands the real clock back on reset", () => {
-    // Asserted through `vi.isFakeTimers()` rather than by bounding `Date.now()`
-    // against a constant: that would be a real-clock value reaching a bounded
-    // assertion, which `no-timing-assertions` rejects and which would in any
-    // case only prove the clock is not at epoch 0, not that it is real.
     nodeTestTimers.enable(["Date"]);
     assert.equal(vi.isFakeTimers(), true, "enable() must install a fake clock");
     nodeTestTimers.reset();
@@ -98,9 +84,6 @@ describe("nodeTestTimersToFake", () => {
       "setImmediate",
       "clearImmediate",
     ]);
-    // Date has no clear function, and must not pull in unrelated timers —
-    // faking `setTimeout` in a Date-only suite would freeze awaits that the
-    // node:test original ran against the real event loop.
     assert.deepEqual(nodeTestTimersToFake(["Date"]), ["Date"]);
   });
 

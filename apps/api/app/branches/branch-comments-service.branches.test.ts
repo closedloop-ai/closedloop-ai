@@ -120,8 +120,6 @@ describe("branchCommentsService branch coverage", () => {
     const result = await getComments();
 
     expect(result).toBeNull();
-    // The blank repository name short-circuits before ever querying for an
-    // exact-match installation repository.
     expect(mocks.repositoryFindFirst).not.toHaveBeenCalled();
     expect(mocks.commentFindMany).not.toHaveBeenCalled();
   });
@@ -548,14 +546,6 @@ describe("branchCommentsService branch coverage", () => {
   });
 
   it("falls back to an empty comment body when the markdown field isn't a string", async () => {
-    // The AND chain's `typeof value === "object"` check (forced-true mutant)
-    // is equivalent for every legal Prisma.JsonValue: strings return earlier;
-    // null short-circuits at the first `value &&` operand; arrays are
-    // already typeof "object"; and for a truthy non-object primitive
-    // (number/boolean), `value.markdown` autoboxes to `undefined` either
-    // way, so the final `typeof value.markdown === "string"` check still
-    // fails identically. This case instead targets that final check with a
-    // real object whose `markdown` field is a number, not a string.
     mocks.commentFindMany.mockResolvedValue([
       projectionRow({ plainText: null, body: { markdown: 42 } }),
     ]);

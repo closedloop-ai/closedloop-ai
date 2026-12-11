@@ -1,5 +1,4 @@
 import {
-  type BranchAnalytics,
   type BranchUsageSummary,
   BranchViewerScope,
 } from "@repo/api/src/types/branch";
@@ -12,6 +11,7 @@ import { makeBranchAnalytics } from "@repo/app/branches/components/branch-analyt
 import type { BranchesDataSource } from "@repo/app/branches/data-source/branches-data-source";
 import { useBranchViewState } from "@repo/app/branches/hooks/use-branch-view-state";
 import { branchColumnLabel } from "@repo/app/branches/lib/branch-column-view-model";
+import { DEFAULT_BRANCH_FILTERS } from "@repo/app/branches/lib/branch-row";
 import {
   DEFAULT_BRANCH_SORT_DIR,
   DEFAULT_BRANCH_SORT_KEY,
@@ -20,6 +20,7 @@ import { ApiAdapterProvider } from "@repo/app/shared/api/provider";
 import { FeatureFlagAdapterProvider } from "@repo/app/shared/feature-flags/provider";
 import { createStaticFeatureFlagAdapter } from "@repo/app/shared/feature-flags/static-feature-flag-adapter";
 import { renderHookWithAuth } from "@repo/app/shared/hooks/__tests__/persisted-table-view-state.test-support";
+import { sharedWindowRecordKey } from "@repo/app/shared/remembered-view/testing/shared-window-record-key";
 import { createMemoryNavigation } from "@repo/navigation/memory-adapter";
 import { NavigationProvider } from "@repo/navigation/provider";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -28,20 +29,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DesktopAuthProvider } from "../../../shared-agent-sessions/desktop-auth-provider";
 import { BranchesView } from "../branches-view";
 import { inertApiAdapter, wireRow } from "./test-helpers";
-
-/**
- * ISS-9449 — persistence contract for `useBranchViewState("desktop", true)`
- * (the approved Branches surface), exercised only through the hook's public
- * return value and, for the component-wiring case, `BranchesView`'s rendered
- * output. Storage keys per the hook's own composition (`approved` appends
- * `:approved` to the persistKey before the shared hook namespaces it by user):
- * legacy `branches:saved-view:desktop:approved`, per-user
- * `branches:saved-view:desktop:approved:u:<userId>`.
- *
- * Branches stamps no version markers (`resetColumnVersions` is not passed to
- * the shared hook), so the reset case below asserts only the shipped defaults
- * plus dropped carried ids — there is no stamp to assert.
- */
 
 const LEGACY_KEY = "branches:saved-view:desktop:approved";
 const PER_USER_KEY = "branches:saved-view:desktop:approved:u:user-1";
@@ -63,12 +50,10 @@ function readJson(key: string): Record<string, unknown> | null {
   return raw === null ? null : (JSON.parse(raw) as Record<string, unknown>);
 }
 
-// === Case A: component wiring under the real DesktopAuthProvider ===========
-
-function makeCaseADataSource(): BranchesDataSource {
+function makeCaseADataSource(items = [wireRow]): BranchesDataSource {
   const listMock = vi.fn().mockResolvedValue({
-    items: [wireRow],
-    total: 1,
+    items,
+    total: items.length,
     viewerScope: BranchViewerScope.Self,
   });
   return {
@@ -78,12 +63,7 @@ function makeCaseADataSource(): BranchesDataSource {
     comments: () => new Promise<never>(() => undefined),
     trace: () => Promise.resolve(unavailableBranchTraceResult()),
     usage: () => new Promise<BranchUsageSummary>(() => undefined),
-    analytics: () => new Promise<BranchAnalytics>(() => undefined),
-    cohortAnalytics: () => new Promise<never>(() => undefined),
-    pageData: async (filters) => ({
-      list: await listMock(filters),
-      analytics: makeBranchAnalytics(),
-    }),
+    analytics: () => Promise.resolve(makeBranchAnalytics()),
   };
 }
 
@@ -114,46 +94,13 @@ describe("BranchesView view-state persistence (real DesktopAuthProvider)", () =>
       validRecord({ hiddenColumns: ["owner"] })
     );
     localStorage.setItem(LEGACY_KEY, legacyBytes);
-    // The client-side date-window filter reads a SEPARATE store; without
-    // this, `wireRow`'s fixed `lastActivityAt` falls outside the default 7d
-    // window and the table renders its empty state instead of the row.
-    localStorage.setItem("shared:date-range:desktop", JSON.stringify("all"));
-
-    Object.defineProperty(window, "desktopApi", {
-      configurable: true,
-      value: {
-        getDesktopAuthState: vi.fn().mockResolvedValue({
-          status: "authenticated",
-          userId: "user-1",
-          organizationId: "org-1",
-        }),
-        onDesktopAuthStateChanged: vi.fn(() => () => undefined),
-      },
-    });
-
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
-
-    render(
-      <QueryClientProvider client={queryClient}>
-        <DesktopAuthProvider>
-          <ApiAdapterProvider adapter={inertApiAdapter}>
-            <FeatureFlagAdapterProvider
-              adapter={createStaticFeatureFlagAdapter({ enabledFlags: [] })}
-            >
-              <NavigationProvider
-                adapter={
-                  createMemoryNavigation({ initialPath: "/branches" }).adapter
-                }
-              >
-                <BranchesView dataSource={makeCaseADataSource()} />
-              </NavigationProvider>
-            </FeatureFlagAdapterProvider>
-          </ApiAdapterProvider>
-        </DesktopAuthProvider>
-      </QueryClientProvider>
+    localStorage.setItem(
+      sharedWindowRecordKey("desktop", SIGNED_IN.userId),
+      JSON.stringify({ dateRange: "all" })
     );
+
+    stubDesktopAuth();
+    renderBranchesView(makeCaseADataSource());
 
     await screen.findByText("feature/x");
 
@@ -176,9 +123,69 @@ describe("BranchesView view-state persistence (real DesktopAuthProvider)", () =>
 
     expect(localStorage.getItem(LEGACY_KEY)).toBe(legacyBytes);
   });
+
+  it("restores the remembered filters on a reload", async () => {
+    localStorage.setItem(
+      PER_USER_KEY,
+      JSON.stringify(
+        validRecord({
+          filters: { ...DEFAULT_BRANCH_FILTERS, repos: ["owner/repo"] },
+        })
+      )
+    );
+    localStorage.setItem(
+      sharedWindowRecordKey("desktop", SIGNED_IN.userId),
+      JSON.stringify({ dateRange: "all" })
+    );
+    stubDesktopAuth();
+    const dataSource = makeCaseADataSource();
+    renderBranchesView(dataSource);
+
+    await screen.findByText("feature/x");
+    expect(dataSource.list).toHaveBeenLastCalledWith(
+      expect.objectContaining({ repositories: ["owner/repo"] })
+    );
+  });
 });
 
-// === Case B: hook-level cases via useBranchViewState("desktop", true) ======
+function stubDesktopAuth() {
+  Object.defineProperty(window, "desktopApi", {
+    configurable: true,
+    value: {
+      getDesktopAuthState: vi.fn().mockResolvedValue({
+        status: "authenticated",
+        userId: "user-1",
+        organizationId: "org-1",
+      }),
+      onDesktopAuthStateChanged: vi.fn(() => () => undefined),
+    },
+  });
+}
+
+function renderBranchesView(dataSource: BranchesDataSource) {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <DesktopAuthProvider>
+        <ApiAdapterProvider adapter={inertApiAdapter}>
+          <FeatureFlagAdapterProvider
+            adapter={createStaticFeatureFlagAdapter({ enabledFlags: [] })}
+          >
+            <NavigationProvider
+              adapter={
+                createMemoryNavigation({ initialPath: "/branches" }).adapter
+              }
+            >
+              <BranchesView dataSource={dataSource} />
+            </NavigationProvider>
+          </FeatureFlagAdapterProvider>
+        </ApiAdapterProvider>
+      </DesktopAuthProvider>
+    </QueryClientProvider>
+  );
+}
 
 const SIGNED_IN = { isLoaded: true, userId: "user-1" };
 const SIGNED_OUT = { isLoaded: true, userId: null };

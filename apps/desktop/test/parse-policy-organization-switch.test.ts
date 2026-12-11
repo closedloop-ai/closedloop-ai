@@ -1,9 +1,3 @@
-/**
- * ISS-12552 (PRD-800 "Rollout"): an organization switch through the
- * wiring `desktop-services.ts` starts. The account boundary re-resolves the
- * real assignment store, the parse policy controller starts over the persisted
- * verdict, and the policy follows the new organization's own answer.
- */
 import assert from "node:assert/strict";
 import { ATTRIBUTION_EVIDENCE_POLICY_FLAG_KEY } from "@repo/api/src/types/attribution-evidence-policy-flag";
 import { afterEach, describe, test, vi } from "vitest";
@@ -43,10 +37,6 @@ afterEach(() => {
   setEffectiveParsePolicy(PARSE_POLICY_BASE);
 });
 
-/**
- * Signed in to org A, whose answer is on and persisted, with org B answering
- * `orgBAnswer` once the account switches to it.
- */
 async function signedInToOrgAWithItOn(orgBAnswer: boolean) {
   const answers = new Map([
     [ORG_A, true],
@@ -82,6 +72,7 @@ async function signedInToOrgAWithItOn(orgBAnswer: boolean) {
         resolving = store.resolveFor(subject);
         return resolving;
       },
+      refresh: () => store.refresh(),
     },
     devMode: { resolveFor: () => Promise.resolve() },
   });

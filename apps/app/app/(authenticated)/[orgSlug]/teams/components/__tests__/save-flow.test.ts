@@ -1,6 +1,9 @@
+import {
+  TeamModalTab,
+  useTeamModal,
+} from "@repo/app/teams/components/use-team-modal";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { TeamModalTab, useTeamModal } from "../use-team-modal";
 import {
   addMemberMutation,
   addRepoMutation,
@@ -10,7 +13,6 @@ import {
   GITHUB_REPO_B,
   MEMBER_OWNER,
   MEMBER_PLAIN,
-  mockNavigate,
   mockUseCurrentUser,
   mockUseOrganizationUsers,
   mockUseTeamMembers,
@@ -24,14 +26,6 @@ import {
   updateRoleMutation,
   updateTeamMutation,
 } from "./support/use-team-modal-mocks";
-
-vi.mock("@repo/navigation/use-navigation", () => ({
-  useNavigation: () => ({ navigate: mockNavigate }),
-}));
-
-vi.mock("@/hooks/use-org-slug", () => ({
-  useOrgSlug: () => "acme",
-}));
 
 vi.mock("@repo/app/users/hooks/use-users", () => ({
   useCurrentUser: () => mockUseCurrentUser(),
@@ -128,7 +122,6 @@ describe("useTeamModal — edit save flow", () => {
         isPrimary: false,
       },
     });
-    // Member changes are applied before repo changes.
     expect(callOrder).toEqual(["memberRemove", "repoAdd"]);
     expect(onClose).toHaveBeenCalledTimes(1);
   });

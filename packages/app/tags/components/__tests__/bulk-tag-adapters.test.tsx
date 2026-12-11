@@ -6,8 +6,8 @@ import {
   batchItemAppliedWithOutcome,
   batchItemFailed,
 } from "@repo/api/src/types/batch-mutation-result";
-import { SESSIONS_ARTIFACT_TAGS_FLAG_KEY } from "@repo/api/src/types/sessions-artifact-tags-flag";
 import { TagEntityType } from "@repo/api/src/types/tag";
+import { BULK_UNDO_LABEL } from "@repo/app/shared/bulk-actions/bulk-selection-copy";
 import {
   type TableBulkActionDescriptor,
   TableBulkActionLifecycle,
@@ -26,9 +26,9 @@ import { createStaticAuthAdapter } from "../../../shared/auth/static-auth-adapte
 import { FeatureFlagAdapterProvider } from "../../../shared/feature-flags/provider";
 import { createStaticFeatureFlagAdapter } from "../../../shared/feature-flags/static-feature-flag-adapter";
 import { AppCoreStoryProviders } from "../../../shared/storybook/decorators";
+import { createDeferred } from "../../../shared/test-fixtures/deferred";
 import { createWrapper } from "../../../shared/test-utils";
 import { BULK_REMOVE_TAG_ACTION_ID } from "../../lib/bulk-tag-labels";
-import { createDeferred } from "../../test-fixtures/deferred";
 
 const IDS = ["artifact-a", "artifact-b"];
 const SESSIONS = IDS.map((id) =>
@@ -101,7 +101,7 @@ describe("tag adapter eligibility", () => {
               },
             },
           ]}
-          enabledFlags={[SESSIONS_ARTIFACT_TAGS_FLAG_KEY]}
+          enabledFlags={[]}
         >
           {children}
         </AppCoreStoryProviders>
@@ -132,7 +132,7 @@ describe("tag adapter eligibility", () => {
         ).toBe(false);
       });
       expect(
-        removePicker(result.current).render?.({
+        removePicker(result.current).railRender?.({
           rowIds: deniedRowIds,
           selection,
           selectOption: vi.fn(),
@@ -210,7 +210,7 @@ describe("tag adapter eligibility", () => {
               },
             },
           ]}
-          enabledFlags={[SESSIONS_ARTIFACT_TAGS_FLAG_KEY]}
+          enabledFlags={[]}
           queryData={[[key, []]]}
         >
           <AuthAdapterProvider adapter={createStaticAuthAdapter({ orgId })}>
@@ -299,7 +299,7 @@ describe("tag adapter eligibility", () => {
               },
             },
           ]}
-          enabledFlags={[SESSIONS_ARTIFACT_TAGS_FLAG_KEY]}
+          enabledFlags={[]}
           queryData={[[key, []]]}
         >
           <AuthAdapterProvider adapter={createStaticAuthAdapter({ orgId })}>
@@ -386,7 +386,7 @@ describe("tag adapter eligibility", () => {
             },
           },
         ]}
-        enabledFlags={[SESSIONS_ARTIFACT_TAGS_FLAG_KEY]}
+        enabledFlags={[]}
       >
         {children}
       </AppCoreStoryProviders>
@@ -418,8 +418,6 @@ describe("tag adapter eligibility", () => {
       await first;
     });
     expect(writes).toHaveLength(1);
-    // Operator ruling on the ISS-12305 review (Asana precedent): a tag write
-    // keeps the selection.
     expect(selection.clear).not.toHaveBeenCalled();
     expect(selection.retain).not.toHaveBeenCalled();
   });
@@ -439,7 +437,7 @@ describe("tag adapter eligibility", () => {
               },
             },
           ]}
-          enabledFlags={[SESSIONS_ARTIFACT_TAGS_FLAG_KEY]}
+          enabledFlags={[]}
         >
           {children}
         </AppCoreStoryProviders>
@@ -485,7 +483,7 @@ describe("tag adapter eligibility", () => {
         ).toBe(false);
       });
       expect(
-        picker(result.current).render?.({
+        picker(result.current).railRender?.({
           rowIds,
           selection: { clear, retain },
           selectOption: vi.fn(),
@@ -511,7 +509,7 @@ describe("tag adapter eligibility", () => {
             },
           },
         ]}
-        enabledFlags={[SESSIONS_ARTIFACT_TAGS_FLAG_KEY]}
+        enabledFlags={[]}
       >
         {children}
       </AppCoreStoryProviders>
@@ -554,7 +552,11 @@ describe("tag adapter eligibility", () => {
     for (const { actions, rowIds } of cases) {
       expect(actions).toHaveLength(2);
       expect(
-        picker(actions).render?.({ rowIds, selection, selectOption: vi.fn() })
+        picker(actions).railRender?.({
+          rowIds,
+          selection,
+          selectOption: vi.fn(),
+        })
       ).toBeNull();
       await act(async () => {
         expect(await picker(actions).onSelect(rowIds, OPTION, selection)).toBe(
@@ -571,7 +573,7 @@ describe("tag adapter eligibility", () => {
       <QueryWrapper>
         <FeatureFlagAdapterProvider
           adapter={createStaticFeatureFlagAdapter({
-            enabledFlags: [SESSIONS_ARTIFACT_TAGS_FLAG_KEY],
+            enabledFlags: [],
           })}
         >
           {children}
@@ -604,7 +606,7 @@ describe("tag adapter eligibility", () => {
             },
           },
         ]}
-        enabledFlags={[SESSIONS_ARTIFACT_TAGS_FLAG_KEY]}
+        enabledFlags={[]}
       >
         {children}
       </AppCoreStoryProviders>
@@ -675,7 +677,7 @@ describe("tag adapter eligibility", () => {
             },
           },
         ]}
-        enabledFlags={[SESSIONS_ARTIFACT_TAGS_FLAG_KEY]}
+        enabledFlags={[]}
       >
         {children}
       </AppCoreStoryProviders>
@@ -703,7 +705,7 @@ describe("tag adapter eligibility", () => {
     expect(requests.map(({ entityIds }) => entityIds)).toEqual([IDS, [IDS[1]]]);
   });
 
-  it("does not invent success copy for confirmed removals", async () => {
+  it("reports confirmed removals with the ruled Remove Tag sentence", async () => {
     const rows = IDS.map((id) =>
       createSessionTableRowFixture({
         id,
@@ -730,7 +732,7 @@ describe("tag adapter eligibility", () => {
             }),
           },
         ]}
-        enabledFlags={[SESSIONS_ARTIFACT_TAGS_FLAG_KEY]}
+        enabledFlags={[]}
       >
         {children}
       </AppCoreStoryProviders>
@@ -746,10 +748,13 @@ describe("tag adapter eligibility", () => {
       });
     });
 
-    expect(mockToastSuccess).not.toHaveBeenCalled();
+    expect(mockToastSuccess).toHaveBeenCalledExactlyOnceWith(
+      `Removed "${OPTION.label}" from 1 item`,
+      { action: expect.objectContaining({ label: BULK_UNDO_LABEL }) }
+    );
   });
 
-  it("does not invent success copy when every removal is a no-op", async () => {
+  it("reports a run where every removal is a no-op as zero removed, with no Undo", async () => {
     const rows = IDS.map((id) =>
       createSessionTableRowFixture({
         id,
@@ -772,7 +777,7 @@ describe("tag adapter eligibility", () => {
             }),
           },
         ]}
-        enabledFlags={[SESSIONS_ARTIFACT_TAGS_FLAG_KEY]}
+        enabledFlags={[]}
       >
         {children}
       </AppCoreStoryProviders>
@@ -788,7 +793,9 @@ describe("tag adapter eligibility", () => {
       });
     });
 
-    expect(mockToastSuccess).not.toHaveBeenCalled();
+    expect(mockToastSuccess).toHaveBeenCalledExactlyOnceWith(
+      `Removed "${OPTION.label}" from 0 items`
+    );
   });
 });
 

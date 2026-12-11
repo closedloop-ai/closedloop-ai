@@ -26,7 +26,6 @@ import {
 import {
   ActivityArtifactKind,
   ActivityCard,
-  ActivityCardLayout,
 } from "@repo/app/documents/components/feed-sidebar/sources/activity-card";
 import {
   describeActivityParts,
@@ -40,23 +39,6 @@ import type { Meta, StoryObj } from "@storybook/react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useState } from "react";
 import { expect, userEvent, within } from "storybook/test";
-
-// FUTURE (V2) — NOT FOR BUILD (ISS-12117). Explorations of what the Activity
-// timeline may grow into once V1 ships and production shows which groupings
-// are worth having. Nothing here is exported to the app; it is composed in
-// this file from the V1 pieces, so engineering can see the direction without
-// mistaking it for scope. The collapse rules are an open decision with Cosimo
-// and Daveth.
-//
-// - Collapsed Card: the same actor's CONTINUOUS run within one day folds into
-//   "Emily made 4 changes"; another actor breaks the run, and a run never spans
-//   more than a day.
-// - Hidden Items Break: a long middle of the history folds into "46 hidden
-//   items · Load more".
-// - Expanded Detail Card: one row whose summary opens into its detail (the
-//   `detail` slot `ActivityEntry` documents and V1 leaves unused).
-//
-// Controls are disabled: each story is one fixed exploration.
 
 const meta = {
   title: "Composites/Shared/Activity/Future (Not For Build)",
@@ -95,10 +77,6 @@ const EMILY_ACTOR = resolveActivityActor(
   USERS
 );
 
-/**
- * Emily's continuous run (four changes within a day) folded into one row that
- * opens into the V1 rows it stands for.
- */
 export const CollapsedCard: Story = {
   name: "Collapsed Card",
   render: () => (
@@ -123,15 +101,13 @@ function CollapsedRun({
       ? newest.item.createdAt
       : ACTIVITY_FIXTURE_NOW;
   const Chevron = open ? ChevronDown : ChevronRight;
-  // Opened, the run's own rows follow the summary in the same who, what,
-  // when columns, so nothing squeezes into the summary's action column.
   return (
     <div className="flex flex-col">
       <ol className="flex flex-col">
         <li className="group/entry">
           <ActivityEntry
             actor={<ActivityActorName actor={EMILY_ACTOR} />}
-            avatar={<ActivityActorAvatar actor={EMILY_ACTOR} kindGlyph />}
+            avatar={<ActivityActorAvatar actor={EMILY_ACTOR} />}
             createdAt={createdAt}
             now={ACTIVITY_FIXTURE_NOW}
           >
@@ -160,10 +136,6 @@ function CollapsedRun({
   );
 }
 
-/**
- * A long history folded in the middle: the newest and oldest rows stay, the
- * rest waits behind "46 hidden items · Load more".
- */
 export const HiddenItemsBreak: Story = {
   name: "Hidden Items Break",
   render: () => {
@@ -196,10 +168,6 @@ export const HiddenItemsBreak: Story = {
   },
 };
 
-/**
- * One row whose summary opens into its detail: Emily's rename, with the old
- * and new names laid out in full under the line.
- */
 export const ExpandedDetailCard: Story = {
   name: "Expanded Detail Card",
   render: () => <ExpandedDetail />,
@@ -219,7 +187,7 @@ function ExpandedDetail() {
   return (
     <ActivityEntry
       actor={<ActivityActorName actor={EMILY_ACTOR} />}
-      avatar={<ActivityActorAvatar actor={EMILY_ACTOR} kindGlyph />}
+      avatar={<ActivityActorAvatar actor={EMILY_ACTOR} />}
       createdAt={row.item.createdAt}
       detail={
         open ? (

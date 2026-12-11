@@ -1,16 +1,3 @@
-/**
- * Unit tests for GitHub check_run webhook handler.
- *
- * Tests the following functions from check-run-handler.ts:
- * - handleCheckRun: Main entry point for check_run.completed events
- * - mapRollupStateToChecksStatus: Pure mapping function for rollup state to ChecksStatus
- *
- * These are pure unit tests with mocked external dependencies:
- * - @repo/database (Prisma client - withDb + withDb.tx)
- * - @repo/github (queryStatusCheckRollupWithProviderResult)
- * - @repo/observability/log (logging)
- */
-
 import type * as GitHubModule from "@repo/github";
 import {
   afterEach,
@@ -27,7 +14,6 @@ const { mockGetInstallationOctokit, mockOctokit } = vi.hoisted(() => ({
   mockOctokit: { marker: "installation-octokit" },
 }));
 
-// Mock modules before importing
 vi.mock("@repo/database", () => {
   const mockWithDb = Object.assign(vi.fn(), { tx: vi.fn() });
   const sql = (strings: TemplateStringsArray, ...values: unknown[]) => ({
@@ -57,18 +43,10 @@ vi.mock("@repo/github", async (importOriginal) => {
   return {
     GitHubProviderResultStatus: actual.GitHubProviderResultStatus,
     queryStatusCheckRollupWithProviderResult: vi.fn(),
-    // Real classifier (a plain function, immune to restoreAllMocks) so the
-    // mint-failure tests pin the production rate-limit-vs-unavailable
-    // classification instead of a mock's reimplementation.
   };
 });
 
 vi.mock("@repo/github/installation-auth", () => ({
-  // Spy wrapper (not a bare vi.fn implementation) so this suite's
-  // restoreAllMocks pass can never strip the marker client the handler
-  // threads into the rollup query. Mint-failure tests inject a one-shot
-  // rejection through the spy; any non-undefined spy result wins over the
-  // resolved marker client fallback.
   getInstallationOctokit: (installationId: string) =>
     mockGetInstallationOctokit(installationId) ?? Promise.resolve(mockOctokit),
 }));
@@ -91,7 +69,6 @@ vi.mock("@/app/webhooks/github/handlers/branch-activity-producer", () => ({
 }));
 
 import { BranchViewCheckKind } from "@repo/api/src/types/branch-view";
-// Import after mocking
 import { queryStatusCheckRollupWithProviderResult } from "@repo/github";
 import { log } from "@repo/observability/log";
 import {
@@ -108,7 +85,6 @@ import {
 import { handleCheckRun } from "@/app/webhooks/github/handlers/check-run-handler";
 import { providerSuccess, statusRollup } from "../utils/status-check-helpers";
 
-// Type aliases for mocked functions
 type CheckRunDbDoubles = ReturnType<typeof createCheckRunDbDoubles>;
 
 const mockWithDb = getMockWithDb();
@@ -117,7 +93,6 @@ const mockQueryStatusCheckRollupWithProviderResult =
 const mockPersistGitHubBranchActivity =
   persistGitHubBranchActivity as unknown as Mock;
 
-// Mock database clients
 let mockDb: CheckRunDbDoubles["mockDb"];
 let mockTx: CheckRunDbDoubles["mockTx"];
 
@@ -171,7 +146,6 @@ describe("handleCheckRun", () => {
         providerSuccess(statusRollup("SUCCESS"))
       );
 
-      // TOCTOU guard: re-read in tx returns same headSha and different checksStatus
       mockTx.branchDetail.findUnique.mockResolvedValue({
         headSha,
         checksStatus: "UNKNOWN",
@@ -185,8 +159,6 @@ describe("handleCheckRun", () => {
         observedAt: new Date("2026-08-12T14:00:00.000Z"),
       });
 
-      // Verify GraphQL call goes out with the client minted for this event's
-      // installation
       expect(mockGetInstallationOctokit).toHaveBeenCalledWith(
         String(installationId)
       );
@@ -197,10 +169,8 @@ describe("handleCheckRun", () => {
         headSha
       );
 
-      // Verify transaction was opened
       expect(mockWithDb.tx).toHaveBeenCalledTimes(1);
 
-      // Verify TOCTOU re-read on branchDetail
       expect(mockTx.branchDetail.findFirst).toHaveBeenCalledWith({
         where: {
           artifact: { organizationId: "org-1" },
@@ -211,8 +181,6 @@ describe("handleCheckRun", () => {
         select: { artifactId: true, checksStatus: true },
       });
 
-      // Verify checksStatus update on BranchDetail only; PullRequestDetail
-      // keeps review/comment-specific PR state after Migration B.
       expect(mockTx.branchDetail.updateMany).toHaveBeenCalledWith({
         where: {
           artifact: { organizationId: "org-1" },
@@ -507,7 +475,6 @@ describe("handleCheckRun", () => {
         providerSuccess(statusRollup("SUCCESS"))
       );
 
-      // TOCTOU re-read returns same status (PASSING == PASSING after mapping SUCCESS)
       mockTx.branchDetail.findUnique.mockResolvedValue({
         headSha,
         checksStatus: "PASSING",
@@ -517,7 +484,6 @@ describe("handleCheckRun", () => {
 
       const response = await handleCheckRun(event);
 
-      // Detail rows/metadata refresh even when the aggregate status is unchanged.
       expect(mockWithDb.tx).toHaveBeenCalledTimes(1);
       expect(mockTx.branchDetail.updateMany).toHaveBeenCalledWith({
         data: expect.objectContaining({ checksStatus: "PASSING" }),
@@ -572,7 +538,6 @@ describe("handleCheckRun", () => {
         providerSuccess(statusRollup("SUCCESS"))
       );
 
-      // TX re-read returns a different headSha (synchronize event arrived)
       mockTx.branchDetail.findUnique.mockResolvedValue({
         headSha: newHeadSha,
         checksStatus: "UNKNOWN",
@@ -582,7 +547,6 @@ describe("handleCheckRun", () => {
 
       const response = await handleCheckRun(event);
 
-      // Transaction opened but no writes
       expect(mockWithDb.tx).toHaveBeenCalledTimes(1);
       expect(mockTx.branchDetail.updateMany).not.toHaveBeenCalled();
       expect(mockTx.workstreamEvent.create).not.toHaveBeenCalled();
@@ -684,7 +648,6 @@ describe("handleCheckRun", () => {
         providerSuccess(statusRollup("SUCCESS"))
       );
 
-      // TX re-read shows the branch was deleted between initial read and tx.
       mockTx.branchDetail.findUnique.mockResolvedValue({
         headSha,
         checksStatus: "UNKNOWN",
@@ -694,7 +657,6 @@ describe("handleCheckRun", () => {
 
       const response = await handleCheckRun(event);
 
-      // Transaction opened but no writes
       expect(mockWithDb.tx).toHaveBeenCalledTimes(1);
       expect(mockTx.branchDetail.updateMany).not.toHaveBeenCalled();
       expect(mockTx.workstreamEvent.create).not.toHaveBeenCalled();
@@ -730,7 +692,6 @@ describe("handleCheckRun", () => {
         providerSuccess(statusRollup("SUCCESS"))
       );
 
-      // TX re-read: PR was deleted
       mockTx.branchDetail.findUnique.mockResolvedValue(null);
 
       const response = await handleCheckRun(event);
@@ -832,9 +793,7 @@ describe("handleCheckRun", () => {
 
       await handleCheckRun(event);
 
-      // The non-transactional read uses withDb (once)
       expect(mockWithDb).toHaveBeenCalledTimes(1);
-      // The transactional write uses withDb.tx (once)
       expect(mockWithDb.tx).toHaveBeenCalledTimes(1);
     });
   });

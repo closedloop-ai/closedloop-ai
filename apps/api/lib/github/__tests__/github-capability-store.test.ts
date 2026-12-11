@@ -38,8 +38,6 @@ const VERDICT: GitHubCapabilityVerdict = {
   expiresAt: new Date("2026-07-30T12:15:00.000Z"),
 };
 
-// Identity is org-scoped; both update paths carry the freshness guard so a
-// slower older probe can never move the cache backward.
 const GUARDED_IDENTITY = {
   organizationId: "org-1",
   githubUserConnectionId: "connection-1",
@@ -98,7 +96,6 @@ describe("saveCapabilityVerdict", () => {
         targetRepo: null,
         ...DATA,
       },
-      // ISS-6322 narrowed this discarded write's RETURNING to the primary key.
       select: { id: true },
     });
   });
@@ -123,9 +120,6 @@ describe("saveCapabilityVerdict", () => {
   });
 
   it("drops a stale write when the stored verdict is newer", async () => {
-    // Update misses (row exists but is newer), create collides, and the
-    // guarded fallback update also misses — the stale probe writes nothing
-    // and does not throw.
     const db = makeDb();
     db.gitHubAccessCapability.create.mockRejectedValueOnce({ code: "P2002" });
     db.gitHubAccessCapability.updateMany.mockResolvedValue({ count: 0 });
@@ -165,9 +159,6 @@ describe("activeRepoVerdictWhere", () => {
 
 describe("activeRepoVerdictBatchWhere", () => {
   it("emits two top-level IN lists rather than one OR disjunct per target (ISS-6577)", () => {
-    // An OR list costs Postgres the whole expression per scanned row and 2 bind
-    // parameters per target. Two hashed IN checks are flat in the repo count and
-    // cost one parameter per DISTINCT value.
     const result = activeRepoVerdictBatchWhere(
       [
         { owner: "Acme", repo: "Widgets" },
@@ -197,9 +188,6 @@ describe("activeRepoVerdictBatchWhere", () => {
   });
 
   it("agrees exactly with the single-target fragment for one repo", () => {
-    // Same definition of "active" for both carriers — the drift ISS-5093 exists
-    // to remove. A one-element IN list IS an equality, so the batch variant only
-    // over-selects once it holds more than one target.
     const target = { owner: "Acme", repo: "Widgets" };
     expect(activeRepoVerdictBatchWhere([target], NOW)).toEqual(
       activeRepoVerdictWhere(target, NOW)
@@ -214,7 +202,6 @@ describe("activeRepoVerdictBatchWhere", () => {
 });
 
 describe("hasActiveNoAccessVerdict", () => {
-  // scopes [GITHUB_REPO_SCOPE] -> OauthUser; scopes [] -> GithubAppUser
   it("returns true when a row of the matching credential kind carries a non-null denial", () => {
     const oauthScopes = [GITHUB_REPO_SCOPE];
     const row: GitHubRepoVerdictRow = {
@@ -227,9 +214,6 @@ describe("hasActiveNoAccessVerdict", () => {
   });
 
   it("ignores a verdict row from the other credential family", () => {
-    // scopes [GITHUB_REPO_SCOPE] identifies an OAuth connection; an App-family row on
-    // the same connection says nothing about whether the OAuth token can reach
-    // the target.
     const oauthScopes = [GITHUB_REPO_SCOPE];
     const row: GitHubRepoVerdictRow = {
       credentialKind: GitHubCredentialKind.GithubAppUser,
@@ -256,9 +240,6 @@ describe("hasDurableNoAccessVerdict", () => {
   const oauthScopes = [GITHUB_REPO_SCOPE];
 
   it("a 5-minute interactive denial does not demote a repo", () => {
-    // The interactive resolver writes short-lived negatives. Letting one
-    // suppress tier-2 would turn a transient branch-view 403 into a 6+ hour
-    // sync outage. The lifetime MUST be < GITHUB_SYNC_REPO_VERDICT_TTL_MS.
     const row: GitHubRepoVerdictRow = {
       credentialKind: GitHubCredentialKind.OauthUser,
       denialReason: GitHubAccessDenialReason.NoInstallation,

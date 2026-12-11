@@ -9,11 +9,12 @@
 import { useContainerWidth } from "@closedloop-ai/design-system/hooks/use-container-width";
 import { useMediaQuery } from "@closedloop-ai/design-system/hooks/use-media-query";
 import { useGridCellTabStops } from "@closedloop-ai/design-system/hooks/use-grid-cell-tab-stops";
-import { useGridTableV2TouchSelection } from "@closedloop-ai/design-system/hooks/use-grid-table-v2-touch-selection";
+import { useGridTableV2RowPress } from "@closedloop-ai/design-system/hooks/use-grid-table-v2-row-press";
+import { useGridTableV2LeadCollapse } from "@closedloop-ai/design-system/hooks/use-grid-table-v2-lead-collapse";
 import { useSettledValue } from "@closedloop-ai/design-system/hooks/use-settled-value";
-import { hideNativeDragImage } from "@closedloop-ai/design-system/lib/grid-row-drag-image";
 import { resolveGridTableV2ColumnControls } from "@closedloop-ai/design-system/lib/grid-table-v2-column-controls";
 import { GRID_TABLE_V2_NARROW_LEADING_LABEL } from "@closedloop-ai/design-system/lib/grid-table-v2-constants";
+import { canCollapseGridLead } from "@closedloop-ai/design-system/lib/grid-table-v2-lead-collapse";
 import {
   type GridSelectionHandlers,
   handleGridCellKeyDown,
@@ -49,6 +50,7 @@ import {
 } from "@closedloop-ai/design-system/lib/grid-table-v2-chrome-rows";
 import {
   createGroupDropHandlers,
+  GRID_ROW_DRAG_HANDLE_SELECTOR,
   GRID_ROW_DRAG_TYPE,
   startGridRowDrag,
 } from "@closedloop-ai/design-system/lib/grid-table-v2-group-drop";
@@ -58,7 +60,6 @@ import {
 } from "@closedloop-ai/design-system/lib/grid-table-v2-row-drag";
 import type { GridSelectionModifiers } from "@closedloop-ai/design-system/lib/grid-table-v2-selection";
 import {
-  findGridTableV2Row,
   GRID_TABLE_V2_NARROW_VIEWPORT_QUERY,
   hasSelectedGridTableV2Row,
   resolveGridTableV2Layout,
@@ -77,6 +78,7 @@ import {
   createSiblingFlattener,
   type ExpandedRowLookup,
   type GridRenderRow,
+  gridRootItems,
   nextExpandedRowIds,
 } from "@closedloop-ai/design-system/lib/grid-table-v2-tree";
 import { createGridRowExpansionCommands } from "@closedloop-ai/design-system/lib/grid-table-v2-expansion-commands";
@@ -90,13 +92,19 @@ import {
   useRef,
   useState,
 } from "react";
-import { createPortal } from "react-dom";
-import { DragPreviewChip, type DragPreviewChipProps } from "./drag-preview-chip";
+import {
+  buildRowDropProps,
+  DragPreviewHost,
+  type DragPreviewController,
+  showRowDragPreview,
+  useRowDropIndicator,
+} from "./grid-table-v2-drag-feedback";
 import { GridTableV2Cell } from "./grid-table-v2-cell";
 import { GridTableV2Frame } from "./grid-table-v2-frame";
+import { resolveGridRowGestures } from "@closedloop-ai/design-system/lib/grid-table-v2-row-gesture";
+import { renderGridTableV2FlatRows } from "./grid-table-v2-flat-rows";
 import { renderGridTableV2GroupedRows } from "./grid-table-v2-grouped-rows";
 import { renderGridTableV2Row } from "./grid-table-v2-row";
-import { renderGridTableV2WindowedRows } from "./grid-table-v2-windowed-rows";
 import {
   createGridTableV2CardRenderer,
   GridTableV2CardList,
@@ -123,19 +131,6 @@ export type {
   GridTableV2Mode,
 } from "@closedloop-ai/design-system/lib/grid-table-v2-types";
 
-/**
- * Data-agnostic shared grid for web and Desktop. Callers own row data, tracks,
- * cells, sorting, and optional column controls; the host owns overflow.
- *
- * Responsive narrow list (PRD-727): the table follows the viewport width and
- * projects this same grid to its identity column below the existing narrow
- * breakpoint. `expanded` forces every column and `compact` forces the one-column
- * list. Grouping, hierarchy, selection, focus, and keyboard behavior therefore
- * stay on the canonical row path instead of moving into a second renderer.
- *
- * `getChildren` opts into the same rows as a WAI-ARIA treegrid with disclosure
- * state and arrow-key expansion; without it, the component remains a flat grid.
- */
 export function GridTableV2<T>({
   staticTableSemantics = false,
   items,
@@ -147,10 +142,11 @@ export function GridTableV2<T>({
   leadingColumnWidth,
   onLeadingColumnWidthChange,
   renderLead,
+  compactTreeLead = false,
   cardRender,
   getCardSelectionLabel,
   renderLeadingUtility,
-  renderNarrowTrailingAction,
+  renderRowContextMenu,
   renderLeadingUtilityInWide = true,
   leadingUtilityHeader,
   leadingUtilityLabel = DEFAULT_LEADING_UTILITY_LABEL,
@@ -169,12 +165,14 @@ export function GridTableV2<T>({
   groups,
   groupIcon = null,
   onGroupDrop,
-  rowDragHandleOnly, rowDragPreviewLabel, onRowDrop, canDropOnRow,
+  primaryRowGesture,
+  rowDragHandleOnly, rowDragPreviewLabel, rowDragPreviewCount, onRowDrop, canDropOnRow,
   canDragRow,
   canDropOnGroup,
   mode = "auto",
   preserveMeasuredContainer = false,
   pinLeadColumn = false,
+  collapsePinnedLead,
   snapFoldToColumns = false,
   foldFitSettleMs = 0,
   columnOrder,
@@ -186,14 +184,17 @@ export function GridTableV2<T>({
   headerActions,
   trailingHeader,
   renderAfterRows,
+  trailingContent,
   renderAfterItem,
   renderAfterGroup,
+  renderAfterSubgroup,
   virtualizeRows = false,
   suppressCellTabStops = false,
   navigableHeaderCells = false,
   alignValuesToColumn = false,
   enableRowRangeDrag = false,
   onRowRangeDrag,
+  onRowPointerDown,
   preferredActiveCellKey,
   getChildren,
   defaultExpandedRowIds,
@@ -213,29 +214,16 @@ export function GridTableV2<T>({
   const [internalCollapsedGroups, setInternalCollapsedGroups] = useState<
     Set<string>
   >(() => new Set());
-  // ISS-9335: a host-owned port ANSWERS, the internal state REMEMBERS, and
-  // exactly one of them is consulted — so the grid never holds a second copy of
-  // a fact the host is already persisting.
   const collapsedGroups = groupCollapse
     ? collectCollapsedGroupKeys(groups, groupCollapse.isCollapsed)
     : internalCollapsedGroups;
-  // ISS-8921 row lineage. Bounded on every write (see `nextExpandedRowIds`), so
-  // a long session that pages through data cannot accumulate an id per row ever
-  // opened. Seeded once — `defaultExpandedRowIds` is an initial state, not a
-  // controlled value, so a caller re-deriving the array does not reopen rows the
-  // user closed.
   const [internalExpandedRowIds, setInternalExpandedRowIds] = useState<
     Set<string>
   >(() => new Set(defaultExpandedRowIds ?? []));
-  // ISS-9335 / marisolashgrove PR #7325: the host-owned expansion predicate is
-  // read lazily. Materializing a Set walked deep trees twice and added no bound:
-  // the flattener can only ask about rows the mounted hierarchy reaches.
   const expandedRowIds: ExpandedRowLookup =
     rowExpansion && getChildren
       ? { has: (rowId: string) => rowExpansion.isExpanded(rowId) }
       : internalExpandedRowIds;
-  // WAI-ARIA APG roving tabindex keeps one cell, rather than every cell, in the
-  // tab order. `null` means the grid has not been entered yet.
   const [activeCellKey, setActiveCellKey] = useState<string | null>(null);
 
   const { orderedColumns, reorder, resize } =
@@ -254,24 +242,22 @@ export function GridTableV2<T>({
     measured: isContainerMeasured,
   } = useContainerWidth<HTMLDivElement>();
 
-  // ISS-4906: the width the fold fit is DERIVED from, held still through a
-  // continuous resize so the fitted identity track — and therefore every column
-  // after it — stops stepping sideways at each fit threshold. A
-  // `foldFitSettleMs` of 0 (the default) returns the measured width verbatim, so
-  // an un-opted-in caller fits on every measurement exactly as before.
+  // ISS-4906: hold fold fitting steady while a resize is in progress.
   const foldFitWidth = useSettledValue(containerWidth, foldFitSettleMs);
   const isNarrowViewport = useMediaQuery(
     GRID_TABLE_V2_NARROW_VIEWPORT_QUERY
   );
 
-  // whitlockk review / ISS-8921: grouping supplies roots and lineage expands them.
-  // One flattener per pass owns the cycle guard, so an id repeated across bands
-  // cannot paint two rows with the same roving-focus key.
   const beginSiblingWalk = () =>
     createSiblingFlattener<T>({ expandedRowIds, getChildren, getRowId });
   const groupedItemsContext = groups
     ? { expandedRowIds, getChildren, getRowId, groups }
     : null;
+  const treeHasParents =
+    getChildren !== undefined &&
+    gridRootItems(items, groups).some(
+      (item) => (getChildren(item)?.length ?? 0) > 0
+    );
   const ungroupedRows: GridRenderRow<T>[] = groups
     ? []
     : beginSiblingWalk()(items);
@@ -279,8 +265,8 @@ export function GridTableV2<T>({
     ? collectRenderedGroupRows({
         ...groupedItemsContext,
         collapsedGroups,
-      }).map(toRenderedItem)
-    : ungroupedRows.map(toRenderedItem);
+      }).map(({ item }) => item)
+    : ungroupedRows.map(({ item }) => item);
   useGridRenderedItemsChange({
     getRowId,
     onChange: onRenderedItemsChange,
@@ -297,18 +283,13 @@ export function GridTableV2<T>({
   const findRenderedItem = (rowId: string): T | undefined =>
     renderedItems.find((candidate) => getRowId(candidate) === rowId);
 
-  // ISS-12288: only flat, fixed-height rows are windowed. Selection and
-  // navigation still receive the whole population, never the painted slice.
   const virtualizeBody =
     virtualizeRows && groups === undefined && renderAfterItem === undefined;
-  // A ref avoids a second render for the row identity focus already updates.
   const focusedRowId = useRef<string | null>(null);
-  // The leading spacer is the stable row-zero anchor beneath the sticky header.
   const { attachRowsAnchor, rowWindow, scrollRowIntoView } = useGridRowWindow({
     enabled: virtualizeBody,
     rowCount: ungroupedRows.length,
   });
-  // Never parse a row id back out of a cell key; ids may contain its separator.
   const retainedRowIndex = virtualizeBody
     ? ungroupedRows.findIndex((row) => row.rowId === focusedRowId.current)
     : -1;
@@ -317,13 +298,11 @@ export function GridTableV2<T>({
     rowCount: ungroupedRows.length,
     rowWindow,
   });
-  // marisolashgrove review: keys come from painted rows plus the retained focused
-  // row, so ordinary scrolling cannot drop the grid's only tab stop.
   const paintedRows = virtualizeBody
     ? collectPaintedRows(ungroupedRows, rowPaintPlan)
     : ungroupedRows;
   const paintedItems = virtualizeBody
-    ? paintedRows.map(toRenderedItem)
+    ? paintedRows.map(({ item }) => item)
     : renderedItems;
 
   const leadingUtilityFallbackHeader =
@@ -333,6 +312,7 @@ export function GridTableV2<T>({
   const unresolvedLeadingUtilityHeader =
     leadingUtilityHeader || leadingUtilityFallbackHeader;
   const {
+    hasCappedIdentityTrack,
     hasLeadingUtilityTrack,
     isNarrow,
     paintsBodyUtility,
@@ -348,6 +328,7 @@ export function GridTableV2<T>({
     bodyHasLeadingUtility: renderLeadingUtility != null,
     bodyUtilityInWide: renderLeadingUtilityInWide,
     columns: orderedColumns,
+    containerWidth,
     foldFitWidth,
     gridTemplateColumns,
     hasTrailingTrack: Boolean(trailingHeader),
@@ -359,59 +340,29 @@ export function GridTableV2<T>({
     pinLeadColumn,
     snapFoldToColumns,
   });
-  const resolvedLeadingUtilityHeader = paintsHeaderUtility
-    ? unresolvedLeadingUtilityHeader
-    : undefined;
-  // The grid's keyboard entry point before any cell has been focused: the FIRST
-  // cell of the first rendered row, which is the utility cell when the caller
-  // renders one and the lead cell otherwise. Entering at the lead while a
-  // utility cell sits to its left would put the grid's entry point in the
-  // middle of the row.
   const firstRenderedItem = paintedItems[0];
   const firstColumnKey = hasLeadingUtilityTrack
     ? UTILITY_CELL_COLUMN_KEY
     : LEAD_CELL_COLUMN_KEY;
-  // ISS-8219: a row painted into an after-row slot is a real row of THIS grid,
-  // so its cells belong to the same roving tab stop as the data cells. Each slot
-  // is evaluated ONCE here and its node reused at the render site, so what is
-  // registered below is what the slot actually produced.
   const afterRows = resolveAfterRows({
     collapsedGroups,
     getRowId,
     groups,
     renderAfterGroup,
+    renderAfterSubgroup,
     renderAfterItem,
     renderAfterRows,
     renderedItems,
   });
-  // A body whose only row is its create row would otherwise have NO cell in the
-  // tab order at all: every cell compares unequal to a null active key.
   const firstCellKey = buildFirstCellKey(
     firstRenderedItem === undefined ? undefined : getRowId(firstRenderedItem),
     firstColumnKey,
     afterRows.ids[0]
   );
-  // The roving tabindex must never point at a cell that is no longer on screen.
-  // A data change (a page/filter change dropping the focused row) or a group
-  // collapse leaves `activeCellKey` naming a row nothing renders — and because
-  // every OTHER cell then compares unequal, the whole grid goes `tabIndex={-1}`
-  // and drops out of the tab order entirely. Fall back to the first rendered
-  // cell whenever the remembered key is not among the keys this render emits.
-  // Membership is computed against the rendered keys rather than parsed out of
-  // the string, because a row id may itself contain the separator.
-  // ISS-8930: the chrome rows the header and each band paint, when they are in
-  // the roving model. Registered exactly like the data and after-row keys,
-  // because the staleness fallback below is what keeps SOME cell in the tab
-  // order — a group header whose band stopped painting must stop being a
-  // candidate or the grid can settle on a key no cell answers to.
   const headerCellColumnKeys = navigableHeaderCells
     ? buildHeaderCellColumnKeys(
         renderedColumns.map((column) => column.id),
-        Boolean(resolvedLeadingUtilityHeader),
-        // Only a caller that took the seam. A `ReactNode` trailing slot has
-        // nowhere to receive the cell wiring, so registering a key for it would
-        // put a roving candidate in the header that no cell answers to — the
-        // staleness case the fallback below exists to prevent.
+        paintsHeaderUtility,
         rendersTrailingTrack && typeof trailingHeader === "function"
       )
     : [];
@@ -434,13 +385,6 @@ export function GridTableV2<T>({
       buildChromeCellKey(rowId, GROUP_HEADER_COLUMN_KEY)
     ),
   ]);
-  // The grid's whole row sequence, in the document order the DOM walk this
-  // replaces would see it in: the column-header row when it is in the roving
-  // model, then the data rows, then the trailing after-row slot. Both ends are
-  // the same model rather than two edge cases (whitlockk, marisolashgrove review) —
-  // which is what makes `Ctrl+Home` from a session reach the header and
-  // `Ctrl+End` from a data row reach the create row, exactly as they do when
-  // nothing is windowed.
   const { attachRowsSpacer, windowedRows } = useGridWindowedRowNavigation({
     attachRowsAnchor,
     enabled: virtualizeBody,
@@ -453,20 +397,10 @@ export function GridTableV2<T>({
     trailingChromeRowIds:
       afterRows.rowsNode === null ? [] : [AFTER_ROWS_ROW_ID],
   });
-  // Every row the grid would hold with nothing windowed: the column-header row,
-  // the whole data population, and the trailing after-row slot when one paints.
-  // Resolved once rather than at each site that publishes it, so the count on
-  // the grid and the index on its last row cannot disagree.
   const windowedAriaRowCount =
     ARIA_HEADER_ROW_COUNT +
     ungroupedRows.length +
     (afterRows.rowsNode === null ? 0 : 1);
-  // A grid whose body paints no data row and no after-row has no data cell to
-  // enter at. Before ISS-8930 that meant the whole grid left the tab order,
-  // which was survivable only because the header's own controls still had their
-  // native tab stops; once the header is in the roving model and its controls
-  // are suppressed, the same fallback would be a grid with NO tab stop at all —
-  // every control in it unreachable. The header's first cell is that floor.
   const entryCellKey =
     firstCellKey ??
     (headerCellColumnKeys[0] === undefined
@@ -474,12 +408,6 @@ export function GridTableV2<T>({
       : buildChromeCellKey(HEADER_ROW_ID, headerCellColumnKeys[0]));
   const rememberedCellKey =
     activeCellKey && renderedCellKeys.has(activeCellKey) ? activeCellKey : null;
-  // ISS-9555: the caller's resume target, consulted ONLY once the remembered
-  // key is gone — a reader who is still in the grid keeps their cell, and a
-  // caller can never pull the tab stop out from under them. Membership-tested
-  // against this render's own keys for the same reason the remembered key is:
-  // a key naming a row this page does not paint would take the whole grid out
-  // of the tab order.
   const preferredCellKey =
     preferredActiveCellKey && renderedCellKeys.has(preferredActiveCellKey)
       ? preferredActiveCellKey
@@ -487,21 +415,11 @@ export function GridTableV2<T>({
   const effectiveActiveCellKey =
     rememberedCellKey ?? preferredCellKey ?? entryCellKey;
 
-  /**
-   * Per-cell navigation props: the cell becomes focusable with a roving
-   * tabindex, so the active cell (or the first cell before the grid has been
-   * entered) is the table's single tab stop.
-   */
   const buildCellNavigationProps = (
     cellKey: string,
     dataRowId?: string
   ): GridCellNavigationProps => ({
     "data-grid-cell": "",
-    // Only when the CELL ITSELF takes focus. React's `onFocus` is `focusin`,
-    // so it also fires for every descendant — and a v2 cell's descendants
-    // include popover triggers and inline editors. Re-keying the roving
-    // tabindex on those re-renders the table underneath an open popover while
-    // the user is interacting with it.
     onFocus: (event: FocusEvent<HTMLDivElement>) => {
       if (event.target === event.currentTarget) {
         focusedRowId.current = dataRowId ?? null;
@@ -511,18 +429,6 @@ export function GridTableV2<T>({
     tabIndex: cellKey === effectiveActiveCellKey ? 0 : -1,
   });
 
-  /**
-   * The same wiring for a CHROME cell (ISS-8930). No `selectionKeys`: a header
-   * is not one of the caller's selectable rows, so `Space` and `Ctrl/Cmd+A`
-   * keep their native meaning there — the same reason an after-row's cells get
-   * none. `navigateToRow` still runs and finds no item for a chrome row id,
-   * which is what keeps the shared handler off its "selection follows focus"
-   * fallback rather than clicking the header the user merely arrowed onto.
-   *
-   * `windowedRows` reaches here too (whitlockk review): the header is a row of the
-   * same population, so `Ctrl+End` pressed on it has to resolve against that
-   * population rather than walk to the last row the body happened to paint.
-   */
   const buildChromeCellProps = (
     rowId: string,
     columnKey: string
@@ -542,14 +448,27 @@ export function GridTableV2<T>({
     },
   });
 
-  // Auto keeps a stable measured wrapper for viewport transitions; explicit
-  // modes need it only when ISS-4889 whole-column fold fitting needs a width.
+  // Auto layout, pinned tracks, and ISS-4889 fold fitting use the same
+  // measured wrapper as the viewport changes.
   const hasMeasuredContainer =
     mode === "auto" ||
+    pinLeadColumn ||
     preserveMeasuredContainer ||
     snapFoldToColumns ||
     cardRender != null;
   const showCards = cardRender != null && isGridTableV2CardMode(mode, containerWidth);
+  const collapseLead = canCollapseGridLead({
+    collapsedWidth: collapsePinnedLead?.scrollport ? collapsePinnedLead.width : undefined,
+    isNarrowViewport,
+    isNarrowList: isNarrow,
+    pinsLead: pinsLeadColumn,
+    showsCards: showCards,
+  });
+  const collapseLeadRowRef = useGridTableV2LeadCollapse(
+    collapseLead ? collapsePinnedLead : undefined,
+    tracks.leadColumnIndex - 1,
+    renderedGridTemplateColumns
+  );
   const hasSelection =
     isNarrow &&
     hasSelectedGridTableV2Row({
@@ -570,10 +489,6 @@ export function GridTableV2<T>({
     }
   };
 
-  // ISS-8747. The grid decides nothing about the range: it reports the press
-  // row unmodified and each row the pointer reaches carrying `shiftKey`, and
-  // the host resolves both through the same `resolveGridRowSelection` its click
-  // and `Shift`-click already go through.
   const reportRangeDrag = (
     rowId: string,
     modifiers: GridSelectionModifiers
@@ -583,35 +498,30 @@ export function GridTableV2<T>({
       onRowRangeDrag?.(item, modifiers, renderedItems);
     }
   };
-  const nativeRowDragEnabled = onGroupDrop != null || onRowDrop != null;
+  const { nativeRowDragEnabled, rangeDragEnabled, rangeDragNeedsModifier } =
+    resolveGridRowGestures({
+      enableRowRangeDrag,
+      hasDropHandler: onGroupDrop != null || onRowDrop != null,
+      hasRangeHandler: onRowRangeDrag != null,
+      primaryRowGesture,
+      rowDragHandleOnly,
+    });
   const isNativeRowDragEnabled = (item: T) =>
     nativeRowDragEnabled && (canDragRow?.(item) ?? true);
   const rowDragStartX = useRef(0);
-  const [rowDropTarget,setRowDropTarget]=useState<{id:string;placement:"before"|"inside"|"after"}|null>(null);
+  const rowDropIndicator = useRowDropIndicator();
   const draggedItemRef = useRef<T | undefined>(undefined);
   const draggingRowRef = useRef<HTMLElement | null>(null);
-  const [dragPreview, setDragPreview] = useState<DragPreviewChipProps | null>(null);
+  const dragPreview = useRef<DragPreviewController>(null);
   const clearDragPreview = () => {
     if (draggingRowRef.current) {
       delete draggingRowRef.current.dataset.dragging;
       draggingRowRef.current = null;
     }
-    setDragPreview(null);
+    dragPreview.current?.hide();
   };
-  const rangeDragEnabled = enableRowRangeDrag && onRowRangeDrag != null;
-  // Both gestures live on one press, and `dragstart` wins it: it fires at the
-  // browser's own few-pixel threshold and cancels the pointer stream, so a range
-  // started from an unmodified press dies at its first move. `Alt` picks the
-  // range (operator ruling, 2026-09-04); UNMODIFIED stays the native group drag
-  // that ships today, so an existing user's press is unchanged. `Shift` was not
-  // available for this — it is already the range-extend-from-anchor modifier on
-  // these same rows, and splitting two range meanings across click-vs-drag on
-  // one key is worse than either.
-  //
-  // Watched only where the two actually collide; elsewhere `Alt` changes
-  // nothing about `draggable`.
   const rangeDragModifierHeld = useAltKeyHeld(
-    rangeDragEnabled && nativeRowDragEnabled && !rowDragHandleOnly
+    rangeDragEnabled && rangeDragNeedsModifier
   );
   const rowRangeDrag = useGridRowRangeDrag({
     enabled: rangeDragEnabled,
@@ -619,27 +529,19 @@ export function GridTableV2<T>({
     onExtendToRow: (rowId) =>
       reportRangeDrag(rowId, ROW_DRAG_EXTEND_MODIFIERS),
     onStartAtRow: (rowId) => reportRangeDrag(rowId, ROW_DRAG_ANCHOR_MODIFIERS),
-    requireModifier: nativeRowDragEnabled && !rowDragHandleOnly,
+    requireModifier: rangeDragNeedsModifier,
   });
-  const touchSelection = useGridTableV2TouchSelection({
+  const { rowContextMenu, touchSelection } = useGridTableV2RowPress({
     enabled: isNarrow,
-    getCurrentItem: (rowId) =>
-      findGridTableV2Row({
-        getChildren,
-        getRowId,
-        groups,
-        items,
-        rowId,
-      }),
+    getChildren,
     getRowId,
+    groups,
     hasSelection,
+    items,
     onToggle: onRowSelectionToggle,
+    render: renderRowContextMenu,
   });
 
-  // Each half stays `undefined` unless its own prop was wired, because the
-  // shared handler treats a missing callback as "not my key" and leaves it its
-  // native meaning — an object of two `undefined`s would swallow nothing, but a
-  // wrapper that always exists would claim `Space` for a host that never asked.
   const selectionKeys: GridSelectionHandlers | undefined =
     onRowSelectionToggle || onSelectAllRows
       ? {
@@ -669,15 +571,6 @@ export function GridTableV2<T>({
     setInternalExpandedRowIds,
   });
 
-  // The cell wiring an after-row slot needs to render itself as a row of this
-  // grid. No `selectionKeys` — an after-row is not one of the caller's
-  // selectable items, so `Space` keeps its native meaning there.
-  //
-  // Deliberately NOT memoized: `buildCellNavigationProps` closes over
-  // `effectiveActiveCellKey`, so the value MUST change whenever the roving tab
-  // stop moves or the after-row's cells would keep a stale `tabIndex`.
-  // `ariaRowIndex` is supplied only by the windowed body, the one shape where a
-  // reader cannot count the rows above this one for themselves (whitlockk review).
   const renderAfterRow = (
     rowId: string,
     node: ReactNode,
@@ -686,6 +579,7 @@ export function GridTableV2<T>({
     <GridTableAfterRowProvider
       value={{
         ariaRowIndex,
+        columnTracks: tracks,
         gridTemplateColumns: renderedGridTemplateColumns,
         getCellProps: (columnKey: string) => ({
           ...buildCellNavigationProps(buildAfterRowCellKey(rowId, columnKey)),
@@ -699,6 +593,8 @@ export function GridTableV2<T>({
             ),
         }),
         isNarrowList: isNarrow,
+        // ISS-14493 IL-29: the add row's label pins with the identity column.
+        pinnedLead: pinsLeadColumn ? { identityLeft: pinnedIdentityLeft, utilityPinned: utilityColumnPinned } : undefined,
         rowId,
       }}
     >
@@ -706,7 +602,6 @@ export function GridTableV2<T>({
     </GridTableAfterRowProvider>
   );
 
-  /** A band header's roving wiring, or `undefined` while the flag is closed. */
   const buildGroupHeaderNavigation = (bandKey: string) => {
     if (!navigableHeaderCells) {
       return;
@@ -718,25 +613,21 @@ export function GridTableV2<T>({
     };
   };
 
-  /**
-   * The trailing header slot, with its roving cell wiring handed to the caller
-   * when it took the function form (whitlockk review).
-   *
-   * The grid cannot wrap the slot to make it navigable: the caller already gives
-   * that element `role="columnheader"` and its `aria-colindex`, and a generic
-   * wrapper between it and the header row would orphan the `columnheader` from
-   * its `row` parent. So the wiring goes OUT rather than the markup coming in.
-   */
   let resolvedTrailingHeader: ReactNode;
-  if (rendersTrailingTrack) {
+  if (rendersTrailingTrack && tracks.trailingColumnIndex !== undefined) {
     resolvedTrailingHeader =
-      typeof trailingHeader === "function"
-        ? trailingHeader(
-            navigableHeaderCells
-              ? buildChromeCellProps(HEADER_ROW_ID, TRAILING_HEADER_COLUMN_KEY)
-              : undefined
-          )
-        : trailingHeader;
+      typeof trailingHeader === "function" ? (
+        trailingHeader(
+          navigableHeaderCells
+            ? buildChromeCellProps(HEADER_ROW_ID, TRAILING_HEADER_COLUMN_KEY)
+            : undefined,
+          tracks.trailingColumnIndex
+        )
+      ) : (
+        <div aria-colindex={tracks.trailingColumnIndex} role="columnheader">
+          {trailingHeader}
+        </div>
+      );
   }
 
   const renderAfterGroupRow = (groupKey: string): ReactNode => {
@@ -746,7 +637,6 @@ export function GridTableV2<T>({
       : renderAfterRow(buildAfterGroupRowId(groupKey), node);
   };
 
-  // `ariaRowIndex` is supplied only by the windowed body; see `renderAfterRow`.
   const renderRow = (
     row: GridRenderRow<T>,
     ariaRowIndex?: number
@@ -754,40 +644,17 @@ export function GridTableV2<T>({
     renderGridTableV2Row({
       alignValuesToColumn,
       dragHandleOnly:rowDragHandleOnly,
-      rowDropProps:onRowDrop ? {
-        "data-row-drop":rowDropTarget?.id===row.rowId ? rowDropTarget.placement:undefined,
-        onDragOver:(event)=>{
-          const targetElement = event.currentTarget;
-          const pointerY = event.clientY;
-          const dragged=draggedItemRef.current;
-          if(!dragged){
-            setDragPreview((current) => current ? { ...current, dropTarget: undefined, y: pointerY } : null);
-            return;
-          }
-          const rect=targetElement.getBoundingClientRect();
-          const y=event.clientY-rect.top;
-          let placement:"before"|"inside"|"after"=y<rect.height/2?"before":"after";
-          if(event.clientX-rowDragStartX.current>24 && y>rect.height/4 && y<rect.height*3/4) placement="inside";
-          if(dragged===row.item || canDropOnRow?.(dragged,row.item,placement)===false){
-            event.stopPropagation();event.dataTransfer.dropEffect="none";setRowDropTarget(null);
-            setDragPreview((current) => current ? { ...current, dropTarget: undefined, y: pointerY } : null);
-            return;
-          }
-          setDragPreview((current) => current ? {
-            ...current,
-            dropTarget: { element: targetElement, placement },
-            y: pointerY,
-          } : null);
-          event.preventDefault();event.stopPropagation();setRowDropTarget({id:row.rowId,placement});
-        },
-        onDrop:(event)=>{
-          const dragged=draggedItemRef.current;const target=rowDropTarget;
-          if(dragged){event.preventDefault();event.stopPropagation();}
-          if(dragged&&target?.id===row.rowId&&canDropOnRow?.(dragged,row.item,target.placement)!==false){event.preventDefault();event.stopPropagation();onRowDrop(dragged,row.item,target.placement);}
-          setRowDropTarget(null);draggedItemRef.current=undefined;
-          clearDragPreview();
-        }
-      }:undefined,
+      rowDropProps: onRowDrop
+        ? buildRowDropProps({
+            canDropOnRow,
+            clearDragPreview,
+            draggedItemRef,
+            indicator: rowDropIndicator,
+            onRowDrop,
+            row,
+            rowDragStartX,
+          })
+        : undefined,
       ariaRowIndex,
       buildCellNavigationProps,
       collapseRowLabel,
@@ -798,15 +665,17 @@ export function GridTableV2<T>({
       hasTrailingCell: rendersTrailingTrack,
       isNativeRowDragEnabled,
       isNarrowList: isNarrow,
+      compactTreeLead,
+      treeHasParents,
       isRowSelected,
       navigateToRow,
       onDragEndRow: () => {
-        setRowDropTarget(null);
+        rowDropIndicator.clear();
         draggedItemRef.current = undefined;
         clearDragPreview();
       },
       onDragStartRow: (event, dragged) => {
-        if(rowDragHandleOnly && (!(event.target instanceof Element) || !event.target.closest("[data-grid-row-drag-handle]"))) {event.preventDefault();return;}
+        if(rowDragHandleOnly && (!(event.target instanceof Element) || !event.target.closest(GRID_ROW_DRAG_HANDLE_SELECTOR))) {event.preventDefault();return;}
         rowDragStartX.current=event.clientX;
         if (
           isNativeRowDragEnabled(dragged.item) &&
@@ -815,25 +684,13 @@ export function GridTableV2<T>({
           draggedItemRef.current = dragged.item;
           const label = rowDragPreviewLabel?.(dragged.item);
           if (label) {
-            const source = event.currentTarget;
-            const rect = source.getBoundingClientRect();
-            const handle = source.querySelector<HTMLElement>(
-              "[data-grid-row-drag-handle]"
-            );
-            source.dataset.dragging = "true";
-            draggingRowRef.current = source;
-            setDragPreview({
-              label,
-              sourceElement: source,
-              x: handle?.getBoundingClientRect().left ?? rect.left,
-              y: event.clientY,
-            });
-            hideNativeDragImage(event.dataTransfer);
+            draggingRowRef.current = showRowDragPreview(dragPreview.current, event, label, rowDragPreviewCount?.(dragged.item));
           }
         }
       },
       onRowClick,
       pinLeadColumn: pinsLeadColumn,
+      collapseLead,
       pinnedIdentityLeft,
       rangeDragModifierHeld,
       renderCell,
@@ -841,11 +698,12 @@ export function GridTableV2<T>({
       renderLeadingUtility: paintsBodyUtility
         ? renderLeadingUtility
         : undefined,
-      renderNarrowTrailingAction,
       renderedGridTemplateColumns,
       renderedItems,
       row,
+      rowContextMenu,
       rowRangeDragProps: rowRangeDrag.rowProps,
+      onRowPointerDown,
       selectionKeys,
       staticTableSemantics,
       setRowExpanded,
@@ -881,6 +739,7 @@ export function GridTableV2<T>({
     canDropOnGroup,
     findItemByDragEvent,
     onGroupDrop,
+    onGroupTargetOver: rowDropIndicator.markGroup,
   });
 
   const renderCardItem = createGridTableV2CardRenderer({
@@ -897,6 +756,7 @@ export function GridTableV2<T>({
     onToggleExpanded: setRowExpanded,
     render: cardRender,
     renderedItems,
+    rowContextMenu,
   });
   const cardList = cardRender ? (
     <GridTableV2CardList
@@ -929,9 +789,11 @@ export function GridTableV2<T>({
       isTreeGrid={getChildren !== undefined}
       showCards={showCards}
       staticTableSemantics={staticTableSemantics}
+      trailingContent={trailingContent}
     >
       <TableGridHeaderV2
         actions={headerActions}
+        collapseLeadRowRef={collapseLeadRowRef}
         ariaRowIndex={virtualizeBody ? ARIA_HEADER_ROW_COUNT : undefined}
         columnTracks={tracks}
         insideAriaTable
@@ -955,14 +817,13 @@ export function GridTableV2<T>({
           !isNarrow && leadingColumnWidth != null && onLeadingColumnWidthChange
             ? {
                 width: leadingColumnWidth,
+                measureRenderedWidth: hasCappedIdentityTrack || collapseLead,
                 onResize: onLeadingColumnWidthChange,
               }
             : undefined
         }
         allSelected={allSelected}
         leadingSortKey={
-          // Options and a single key are two spellings of one control, and the
-          // header would silently prefer one; hand it only the one in force.
           leadingSortOptions?.length || !onSort ? undefined : leadingSortKey
         }
         leadingSortOptions={onSort ? leadingSortOptions : undefined}
@@ -972,7 +833,7 @@ export function GridTableV2<T>({
         isNarrowList={isNarrow}
         showSelectAll={showSelectAll}
         someSelected={someSelected}
-        leadingUtilityCell={resolvedLeadingUtilityHeader}
+        leadingUtilityCell={paintsHeaderUtility && unresolvedLeadingUtilityHeader}
         navigation={
           navigableHeaderCells
             ? {
@@ -1000,6 +861,9 @@ export function GridTableV2<T>({
           groupIcon,
           groups,
           isNarrowList: isNarrow,
+          pinLabel: pinsLeadColumn,
+          leadReservesDisclosureTrack:
+            treeHasParents && !(isNarrow && compactTreeLead),
           renderAfterGroupRow,
           renderGridItem,
           showGroupCounts,
@@ -1007,48 +871,30 @@ export function GridTableV2<T>({
           toggleGroup,
         })
       ) : (
-        <>
-          {virtualizeBody
-            ? renderGridTableV2WindowedRows({
-                attachRowsSpacer,
+        renderGridTableV2FlatRows({
+          afterRowsNode: afterRows.rowsNode,
+          renderAfterRow,
+          renderGridItem,
+          rows: ungroupedRows,
+          windowed: virtualizeBody
+            ? {
+                ariaRowCount: windowedAriaRowCount,
                 ariaRowIndexOffset: ARIA_HEADER_ROW_COUNT,
+                attachRowsSpacer,
                 plan: rowPaintPlan,
                 renderRow,
-                rows: ungroupedRows,
-              })
-            : ungroupedRows.map(renderGridItem)}
-          {afterRows.rowsNode === null
-            ? null
-            : renderAfterRow(
-                AFTER_ROWS_ROW_ID,
-                afterRows.rowsNode,
-                virtualizeBody ? windowedAriaRowCount : undefined
-              )}
-        </>
+              }
+            : null,
+        })
       )}
     </GridTableV2Frame>
-    {dragPreview
-      ? createPortal(
-          <DragPreviewChip {...dragPreview} />,
-          globalThis.document.body
-        )
-      : null}
+    <DragPreviewHost onDocumentDragOver={(event) => rowDropIndicator.releaseUnlessOver(event.target)} ref={dragPreview} />
+    {rowContextMenu.menu}
     </>
   );
 }
 
-/** Announce a name when the caller omits its utility label. */
 const DEFAULT_LEADING_UTILITY_LABEL = "Actions";
-function noopSort() {
-  // Column sorting is not wired in this view yet.
-}
+function noopSort() {}
 
-function toRenderedItem<T>(row: GridRenderRow<T>): T {
-  return row.item;
-}
-/**
- * `aria-rowindex` of the column-header row, which is also how many rows sit
- * above the data population: one. The header is `role="row"` whenever the grid
- * declares ARIA table semantics, whether or not it is in the roving model.
- */
 const ARIA_HEADER_ROW_COUNT = 1;

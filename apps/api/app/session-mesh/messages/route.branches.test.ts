@@ -78,6 +78,39 @@ describe("POST /session-mesh/messages", () => {
     });
   });
 
+  it("AC-10 maps a Conflict publish result to 409 session_mesh_publish_key_reused", async () => {
+    mocks.publish.mockResolvedValue({ ok: false, error: Status.Conflict });
+
+    const response = await post(publishBody);
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({
+      success: false,
+      code: "session_mesh_publish_key_reused",
+    });
+  });
+
+  it("AC-3 returns the per-recipient outcomes the service reported", async () => {
+    const value = {
+      message: { id: MESSAGE_ID },
+      deliveries: 1,
+      idempotent: false,
+      recipients: [
+        { agentId: "peer-a", outcome: "queued" },
+        { agentId: "peer-b", outcome: "unknown_agent" },
+      ],
+    };
+    mocks.publish.mockResolvedValue({ ok: true, value });
+
+    const response = await post({
+      ...publishBody,
+      recipientAgentIds: ["peer-a", "peer-b"],
+    });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ success: true, data: value });
+  });
+
   it("publishes the validated message and returns the service result", async () => {
     const value = {
       message: { id: MESSAGE_ID },
@@ -98,7 +131,6 @@ describe("POST /session-mesh/messages", () => {
           idempotencyKey: "idem-1",
           recipientAgentIds: [],
           sensitivity: "normal",
-          expiresInSeconds: 3600,
         }),
       },
       undefined

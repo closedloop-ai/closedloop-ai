@@ -73,7 +73,6 @@ describe("agentSessionsService", () => {
 
     expect(m.linkRow).toHaveBeenCalledTimes(1);
     const arg = m.linkRow.mock.calls[0][0];
-    // Idempotent: keyed on the (sourceId,targetId,linkType) unique constraint.
     expect(arg).toMatchObject({
       sourceId: "persisted-session-1",
       targetId: "branch-x",
@@ -103,18 +102,12 @@ describe("agentSessionsService", () => {
     expect(arg.branchParticipationObservedAt).toEqual(
       new Date("2026-05-20T17:03:00.000Z")
     );
-    // The conflict arm writes the same bound metadata and participation.
-    expect(m.authorityExecuteRaw).toHaveBeenCalledWith(
-      expect.objectContaining({
-        sql: expect.stringContaining("metadata = EXCLUDED.metadata"),
-      })
-    );
-    expect(m.authorityExecuteRaw).toHaveBeenCalledWith(
-      expect.objectContaining({
-        sql: expect.stringContaining(
-          "branch_participation = EXCLUDED.branch_participation"
-        ),
-      })
+    const writtenSql = m.authorityExecuteRaw.mock.calls
+      .map(([query]: unknown[]) => (Array.isArray(query) ? query.join("") : ""))
+      .join("\n");
+    expect(writtenSql).toContain("metadata = EXCLUDED.metadata");
+    expect(writtenSql).toContain(
+      "branch_participation = EXCLUDED.branch_participation"
     );
   });
 
@@ -213,11 +206,6 @@ describe("agentSessionsService", () => {
     ]);
   });
   it("stores every boundary of an accepted over-count payload after a successful sync (ISS-8247)", async () => {
-    // The wire schema accepts and ACKNOWLEDGES more than
-    // MAX_SYNCED_BRANCH_LIFECYCLE_EVENTS distinct boundaries (ISS-8070 removed
-    // the parse bound). This asserts the STORED set on the write argument after
-    // the sync returns — the half the 64-event parse test never reached, where a
-    // successful sync used to report success having silently kept only 50.
     const overCount = MAX_SYNCED_BRANCH_LIFECYCLE_EVENTS + 14;
     const m = installBranchIngestDb({
       branches: [
@@ -254,7 +242,6 @@ describe("agentSessionsService", () => {
     );
 
     expect(storedIds).toHaveLength(overCount);
-    // The 14 the window used to drop are the OLDEST, so the first id is the tell.
     expect(storedIds[0]).toBe("desktop-artifact-link:0");
     expect(storedIds.at(-1)).toBe(`desktop-artifact-link:${overCount - 1}`);
   });
@@ -357,10 +344,6 @@ describe("agentSessionsService", () => {
       },
     ]);
 
-    // A synced push-method ref is C1-verified upstream (the desktop extractor
-    // drops failed pushes), so the session lane stamps push state. The
-    // set-once / earliest-wins DB behavior itself is covered by the
-    // branch-artifact-flows integration suite against a real database.
     expect(m.pushRow).toHaveBeenCalledTimes(1);
     const call = m.pushRow.mock.calls[0][0];
     expect(call.artifactId).toBe("branch-x");
@@ -380,8 +363,6 @@ describe("agentSessionsService", () => {
       ],
     });
 
-    // A checkout/workspace touch is "observed", not "pushed" (PRD-510 D3): the
-    // row exists but stays firstPushedAt-null, so no org list surfaces it (FR12).
     await syncBranchRefs([
       {
         kind: ArtifactRefTargetKind.Branch,
@@ -876,7 +857,6 @@ describe("agentSessionsService", () => {
       ],
     });
 
-    // Two pushes on one branch in a session, later delivered before earlier.
     await syncBranchRefs([
       {
         kind: ArtifactRefTargetKind.Branch,
@@ -904,8 +884,6 @@ describe("agentSessionsService", () => {
   it("enriches a created App-repo branch with repositoryId despite a .git/mixed-case ref (PLN-1099 D2 normalization)", async () => {
     const SOURCE_ARTIFACT_ID = "11111111-1111-4111-8111-111111111111";
     const m = installBranchIngestDb({
-      // App repo: the installation repo's stored full_name uses GitHub's
-      // canonical casing and carries no `.git` suffix.
       installation: { id: "install-1" },
       repos: [{ id: "repo-1", fullName: "acme/web" }],
       branches: [],
@@ -916,18 +894,15 @@ describe("agentSessionsService", () => {
       [
         {
           kind: ArtifactRefTargetKind.Branch,
-          // Desktop ref from an SSH remote: `.git` suffix + different casing.
           repositoryFullName: "Acme/Web.git",
           branchName: "feat/x",
-          method: "git_push", // ISS-8148: push evidence isn't this test's subject
+          method: "git_push",
           relation: ArtifactRefRelation.Created,
         },
       ],
       { sourceArtifactId: SOURCE_ARTIFACT_ID }
     );
 
-    // Enrichment resolves through the normalized name, so the branch is created
-    // as an App branch (repositoryId set) rather than misclassified non-App.
     expect(m.artifactCreateMany).toHaveBeenCalledTimes(1);
     expect(m.branchCreateMany.mock.calls[0][0].data[0]).toMatchObject({
       repositoryId: "repo-1",
@@ -936,11 +911,6 @@ describe("agentSessionsService", () => {
     });
   });
   it("creates and links an unparented branch when the session resolves no project (FEA-1749)", async () => {
-    /* Was: "defers a branch ref whose branch artifact has not synced yet
-       (late-target tolerance)". The late target was never the BRANCH — this lane
-       mints those. It was the PROJECT, which the desktop lane never has, so the
-       ref deferred on every sync forever and FR8's non-App producer never fired.
-       Branch identity (PRD-510 D2) is (org, repo, branchName) — no project. */
     const m = installBranchIngestDb({ branches: [] });
 
     await syncBranchRefs([
@@ -948,7 +918,7 @@ describe("agentSessionsService", () => {
         kind: ArtifactRefTargetKind.Branch,
         repositoryFullName: "acme/web",
         branchName: "feat/x",
-        method: "git_push", // ISS-8148: push evidence isn't this test's subject
+        method: "git_push",
         relation: ArtifactRefRelation.Created,
       },
     ]);
@@ -956,15 +926,12 @@ describe("agentSessionsService", () => {
     expect(m.artifactCreateMany).toHaveBeenCalledTimes(1);
     const created = m.artifactCreateMany.mock.calls[0][0].data[0];
     expect(created.type).toBe("BRANCH");
-    // Unparented batch inserts leave the project FK null.
-    expect(created.projectId).toBeNull();
+    expect(created).not.toHaveProperty("projectId");
     expect(m.branchCreateMany.mock.calls[0][0].data[0]).toMatchObject({
       repositoryFullName: "acme/web",
       branchName: "feat/x",
     });
-    // The link is now made rather than deferred...
     expect(m.linkRow).toHaveBeenCalledTimes(1);
-    // ...and nothing is written to the deferral list.
     const deferralUpdate = m.sessionDetailUpdate.mock.calls.find(
       (call) =>
         (call[0] as { data?: { metadata?: Record<string, unknown> } }).data
@@ -993,17 +960,12 @@ describe("agentSessionsService", () => {
       },
     ]);
 
-    // Current authority is locked by organization across every active
-    // installation; it is never selected through an arbitrary first install.
     const authorityQuery = m.authorityQueryRaw.mock.calls.find((call) =>
       call[0]?.sql?.includes("github_installation_repositories")
     )?.[0];
     expect(authorityQuery?.sql).toContain("installation.organization_id");
     expect(authorityQuery?.sql).toContain("installation.status");
     expect(authorityQuery?.sql).toContain("FOR SHARE OF repository");
-    // Branch resolved/created on the org-scoped D2 key (organizationId,
-    // normalized repositoryFullName, branchName) — a same-named branch in
-    // another org is a different organizationId and never matches.
     const branchWhere = m.branchFindMany.mock.calls[0][0].where;
     expect(branchWhere).toEqual({
       organizationId: "org-1",
@@ -1031,8 +993,6 @@ describe("agentSessionsService", () => {
       },
     ]);
 
-    // No branch-kind refs → the branch lane resolves/creates nothing and writes
-    // no link.
     expect(m.branchFindFirst).not.toHaveBeenCalled();
     expect(m.linkRow).not.toHaveBeenCalled();
   });
@@ -1078,9 +1038,6 @@ describe("agentSessionsService", () => {
       }
     );
 
-    // Authority is revalidated inside each per-session write transaction. Each
-    // session issues four locked queries for this chunk — installed, public,
-    // PR-head, and (PLN-1775 M4) verified-observation; no per-ref query added.
     expect(
       m.authorityQueryRaw.mock.calls.filter(([query]) =>
         [
@@ -1091,7 +1048,6 @@ describe("agentSessionsService", () => {
         ].some((table) => query?.sql?.includes(table))
       )
     ).toHaveLength(8);
-    // Branch resolution stays per-session, with one set read per session.
     expect(m.branchFindMany).toHaveBeenCalledTimes(2);
   });
 });

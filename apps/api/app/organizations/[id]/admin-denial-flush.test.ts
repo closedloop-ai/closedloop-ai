@@ -18,7 +18,7 @@
  *   • re-add `scheduleLogFlush()` to `denyNonAdmin` → 2 flushes, red;
  *   • drop `logRequestCompleted` from `withAuth`'s `finally` → 0 flushes, red.
  *
- * The duplicate mattered beyond the redundant log drain: `scheduleLogFlush`
+ * The duplicate mattered beyond the redundant log flush: `scheduleLogFlush`
  * also schedules a span flush, so a second call meant a second span-flush
  * callback on every denial.
  */
@@ -160,11 +160,9 @@ describe("PUT /organizations/[id] admin denial — terminal flush (#5485)", () =
     });
 
     expect(response.status).toBe(403);
-    // The denial really was emitted — without this, a route that logged
-    // nothing would still satisfy the count below.
+
     expect(mocks.logWarn).toHaveBeenCalledTimes(1);
-    // ONE flush. Two means a route-local `scheduleLogFlush` came back; zero
-    // means the wrapper's terminal flush stopped covering this path.
+
     expect(mocks.logFlush).toHaveBeenCalledTimes(1);
   });
 
@@ -185,29 +183,11 @@ describe("PUT /organizations/[id] admin denial — terminal flush (#5485)", () =
       settings: { maxConcurrentLoops: 4 },
     });
 
-    // The flush belongs to the REQUEST, not to the emission, so suppressing
-    // the second denial's line must not suppress its request's flush.
     expect(response.status).toBe(403);
     expect(mocks.logWarn).not.toHaveBeenCalled();
     expect(mocks.logFlush).toHaveBeenCalledTimes(1);
   });
 
-  /**
-   * #5508 review (whitlockk) — the suppressed count is materialised by a TERMINAL
-   * PATH, not by a timer.
-   *
-   * A suppressed count used to reach the monitor only when the same
-   * (org, gate, reason) was hit again after rollover, or when the map
-   * overflowed 10,000 keys. A burst followed by quiet — the shape abuse
-   * actually takes — therefore left its occurrences in process memory until the
-   * instance froze, and the monitor undercounted exactly the volume the
-   * throttle claims to preserve.
-   *
-   * `withAuth`'s `finally` now drains, so ANY later authenticated request
-   * carries the rollup out. This suite mounts the real `withAuth`, so deleting
-   * `drainOrgAdminDenials()` from that `finally` turns this red; a suite that
-   * called the drain directly could not tell wired from unwired.
-   */
   it("drains a quiet gate's suppressed denials on a later request's terminal path", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.setSystemTime(new Date("2026-08-20T00:00:00Z"));
@@ -216,12 +196,9 @@ describe("PUT /organizations/[id] admin denial — terminal flush (#5485)", () =
     await putOrganization(body);
     await putOrganization(body);
     await putOrganization(body);
-    // One line for three denials: two are pending in memory at this point.
+
     expect(monitoredWarns()).toHaveLength(1);
 
-    // Time passes and the gate is never touched again. The next request is an
-    // ADMIN one on the same route, so it emits no denial of its own — anything
-    // that shows up now came from the drain.
     vi.setSystemTime(
       new Date(Date.now() + FIXED_WINDOW_EMISSION_WINDOW_MS * 2)
     );

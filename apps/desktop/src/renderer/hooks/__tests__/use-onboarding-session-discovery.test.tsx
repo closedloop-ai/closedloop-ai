@@ -43,13 +43,9 @@ type UsageStub = {
     | { byHarness: readonly { harness: string; sessionCount: number }[] }
     | undefined;
   isLoading: boolean;
-  // ISS-10584: the hook now takes a read on the settle edge, so the stand-in
-  // owes the same member the real `UseQueryResult` carries — a stub short of the
-  // shape it replaces fails as a TypeError rather than as a wrong answer.
   refetch: () => Promise<unknown>;
 };
 
-/** A usage read stub carrying every member the hook actually touches. */
 function usageStub(fields: Omit<UsageStub, "refetch">): UsageStub {
   return { ...fields, refetch: () => Promise.resolve(undefined) };
 }
@@ -112,10 +108,6 @@ function measuredEta(
   };
 }
 
-/**
- * The estimate's state for the whole window a progress bar matters in: byte
- * progress is moving and there are not yet enough samples to state a TIME.
- */
 function calculatingEta(
   overrides: Partial<AnalysisEtaWireShape> = {}
 ): AnalysisEtaWireShape {
@@ -158,8 +150,6 @@ beforeEach(() => {
   stubs.localState = { state: "loading" };
   stubs.ingest = null;
   stubs.localSource = LOCAL_SESSION_SOURCE_STATUSES.ready;
-  // Unsettled by default: none of these cases care about `sessionsAnalyzed`,
-  // and a settled-but-empty usage read would fold to `0` instead of `null`.
   stubs.usage = usageStub({ data: undefined, isLoading: true });
 });
 
@@ -206,10 +196,6 @@ describe("useOnboardingSessionDiscovery (ISS-8346)", () => {
   });
 
   it("takes a Claude session count from the wire, never from the ingest file total", () => {
-    // The ingest total (99) is a FILE count, not a session count, and it
-    // disagrees with the wire's own measured count (7). Only harnesses in the
-    // desktop hook's one-to-one set may borrow their count from ingest; Claude
-    // is not one of them, so the wire number must be the one that survives.
     stubs.localState = readyState(
       measuredInventory({
         sessionsByHarness: [
@@ -240,10 +226,6 @@ describe("useOnboardingSessionDiscovery (ISS-8346)", () => {
   });
 
   it("counts a harness present in both the wire and the ingest set only once", () => {
-    // A harness string arrives off a process boundary and is not guaranteed to
-    // respect the closed union on either side — the cast below stands in for
-    // that, forcing a legitimate overlap between the wire's own count and the
-    // ingest-only set so the dedup itself is what is under test.
     const overlapping = "cursor" as OnboardingHarness;
     stubs.localState = readyState(
       measuredInventory({
@@ -272,10 +254,6 @@ describe("useOnboardingSessionDiscovery (ISS-8346)", () => {
     ]);
   });
 
-  // The counterfactual for ISS-11591 on the desktop adapter. ISS-11346 had
-  // this same inventory produce five rows, the last two `unknown`; the
-  // operator's 2026-09-29 ruling retires them, so an uncounted Cursor or
-  // Copilot must not reach the list at all.
   it("lists only the sources the sweep counted, never the ones it did not (ISS-11591)", () => {
     stubs.localState = readyState(
       measuredInventory({
@@ -312,7 +290,6 @@ describe("useOnboardingSessionDiscovery (ISS-8346)", () => {
   });
 
   it("lists no sources before the sweep reports, so the awaiting-scan state stays", () => {
-    // What the main process sends until its first sweep lands.
     stubs.localState = readyState(
       { status: OnboardingInventoryStatus.Unavailable },
       {
@@ -367,10 +344,6 @@ describe("useOnboardingSessionDiscovery (ISS-8346)", () => {
   });
 
   it("does not read a non-empty byHarness snapshot alone as settled", () => {
-    // ISS-5281: `byHarness` persists for the whole manager lifetime, so a
-    // settled pass stays in the snapshot long after it finished. Its
-    // non-emptiness is not a liveness claim — only the producer's own
-    // terminal flags are.
     stubs.ingest = ingestProgress({
       byHarness: [{ harness: "claude", processed: 5, total: 5 }],
     });
@@ -404,8 +377,6 @@ describe("useOnboardingSessionDiscovery (ISS-8346)", () => {
     if (discovery.status !== "measured") {
       return;
     }
-    // Exactly one row: proven-absent Claude. Disabled Codex is a different
-    // fact the design has no copy for, so it contributes no row at all.
     expect(discovery.sources).toEqual([
       {
         detection: { status: "not-detected" },
@@ -468,9 +439,6 @@ describe("useOnboardingSessionDiscovery (ISS-8346)", () => {
       data: {
         byHarness: [
           { harness: OnboardingHarness.Claude, sessionCount: 10 },
-          // Neither is a tool the user installed: the bucket merges NULL-harness
-          // rows with rows whose column literally says "unknown", and a zero row
-          // is a harness the store has nothing for.
           { harness: UNKNOWN_HARNESS_BUCKET, sessionCount: 25 },
           { harness: "gemini", sessionCount: 0 },
         ],
@@ -485,8 +453,6 @@ describe("useOnboardingSessionDiscovery (ISS-8346)", () => {
     if (discovery.status !== "measured") {
       return;
     }
-    // 10, not 35: counting the unknown bucket would over-report what we found,
-    // and it would also push the analyzed total past its own population.
     expect(discovery.sessionsAnalyzed).toBe(10);
     expect(discovery.sources).toHaveLength(1);
   });
@@ -496,14 +462,10 @@ describe("useOnboardingSessionDiscovery (ISS-8346)", () => {
       measuredInventory({ inventoryRevision: 5 }),
       measuredEta({ inventoryRevision: 6, remainingBytes: 500 })
     );
-    // No session counts from either source, so the byte lane is the only
-    // possible route to a measured percentage.
     stubs.ingest = ingestProgress();
 
     const { result } = renderHook(() => useOnboardingSessionDiscovery(true));
 
-    // A percent HERE could only come from dividing a numerator and a
-    // denominator that describe two different sweeps.
     expect(result.current.progress).toEqual({
       status: OnboardingAnalysisProgressStatus.Unknown,
     });
@@ -528,10 +490,6 @@ describe("useOnboardingSessionDiscovery (ISS-8346)", () => {
   });
 
   it("still yields a usable discovery from an inventory with no sessionsByHarness field", () => {
-    // The shape an older desktop build sends: contract version 1 predates
-    // ISS-8346's per-harness counts, so the key is absent, not empty. A real v1
-    // payload carries a probe row per harness, and `evidence` is the field that
-    // decides this case — defaulting it to `[]` would exercise the other branch.
     stubs.localState = readyState(
       measuredInventory({
         evidence: [
@@ -553,12 +511,7 @@ describe("useOnboardingSessionDiscovery (ISS-8346)", () => {
       return;
     }
     expect(discovery.logBytes).toBe(4096);
-    // No count was reported for anything, so it is withheld rather than
-    // fabricated as zero.
     expect(discovery.sessionsFound).toBeNull();
-    // The byte fallback still divides: 600 of 1000 eligible bytes are done. A
-    // v1 build cannot count sessions, and that is no reason to withhold the
-    // percentage its bytes support (ISS-8346 ruling, 2026-09-04).
     expect(result.current.progress).toEqual({
       percent: 60,
       status: OnboardingAnalysisProgressStatus.Measured,
@@ -566,10 +519,6 @@ describe("useOnboardingSessionDiscovery (ISS-8346)", () => {
   });
 
   it("derives the percentage from a PARTIAL sweep (ISS-8346 ruling 2026-09-04: an impaired probe does not erase the floor)", () => {
-    // Tamsin's machine: OpenCode's probe reports an impairment, so the sweep
-    // is `partial`, while Claude and Codex were measured whole. An earlier
-    // revision mapped that to a short enumeration and withheld the percentage,
-    // the estimate and the completion title from the approved screen.
     stubs.localState = readyState(
       measuredInventory({
         parseCompleteness: OnboardingInventoryCompleteness.Partial,
@@ -607,7 +556,6 @@ describe("useOnboardingSessionDiscovery (ISS-8346)", () => {
       status: OnboardingAnalysisProgressStatus.Measured,
     });
 
-    // Negative control: a sweep that measured NOTHING still withdraws.
     stubs.localState = readyState(
       measuredInventory({
         parseCompleteness: OnboardingInventoryCompleteness.Unavailable,
@@ -627,10 +575,6 @@ describe("useOnboardingSessionDiscovery (ISS-8346)", () => {
     expect(withdrawn.current.discovery.sessionsFound).toBeNull();
   });
   it("states the parse percentage while the estimate is still CALCULATING (ISS-10624)", () => {
-    // The window the bar exists for. Before this the only byte numerator on the
-    // wire was `AnalysisEtaWire.remainingBytes`, which only a `measured`
-    // estimate carries, so for the whole calculating window the renderer held
-    // `eligibleParseBytes` and nothing to divide into it — and swept forever.
     stubs.localState = readyState(
       measuredInventory({ eligibleParseBytes: 1000, parsedBytes: 360 }),
       calculatingEta()
@@ -645,9 +589,6 @@ describe("useOnboardingSessionDiscovery (ISS-8346)", () => {
   });
 
   it("prefers the transported numerator over the estimate's remainder", () => {
-    // Both routes are available and they disagree, so the assertion can only
-    // pass on one of them: 36 is the parse lane's own position, 90 would be the
-    // estimate's remainder. A fallback-first order reads 90.
     stubs.localState = readyState(
       measuredInventory({ eligibleParseBytes: 1000, parsedBytes: 360 }),
       measuredEta({ remainingBytes: 100 })
@@ -662,10 +603,6 @@ describe("useOnboardingSessionDiscovery (ISS-8346)", () => {
   });
 
   it("degrades exactly as before for a main process that sends no numerator", () => {
-    // VERSION SKEW. An older main omits `parsedBytes` entirely, and the two
-    // cases below are today's behaviour unchanged: a measured estimate still
-    // carries a remainder and still divides; a calculating one carries none and
-    // the percentage is withheld rather than invented.
     stubs.localState = readyState(
       measuredInventory({ eligibleParseBytes: 1000 }),
       measuredEta({ remainingBytes: 400 })
@@ -691,9 +628,6 @@ describe("useOnboardingSessionDiscovery (ISS-8346)", () => {
   });
 
   it("withdraws a numerator larger than its own total rather than clamping it", () => {
-    // A skewed or buggy producer. Clamping would render 100% — a completion
-    // claim — so the older route answers instead, and a build with neither
-    // would state nothing at all.
     stubs.localState = readyState(
       measuredInventory({ eligibleParseBytes: 1000, parsedBytes: 2000 }),
       measuredEta({ remainingBytes: 400 })
@@ -708,11 +642,6 @@ describe("useOnboardingSessionDiscovery (ISS-8346)", () => {
   });
 
   it("reads the store as UNREAD, never as zero, until the local source reports ready", () => {
-    // Seen live on 2026-09-04: for the first seconds after launch the main
-    // process answered the usage read with no rows on a store holding 7,700
-    // analyzed sessions, so the step read "0 analyzed" beside real counts,
-    // put 0% on the bar and disabled Continue. A settled-looking empty answer
-    // before readiness is not a measurement.
     stubs.localSource = LOCAL_SESSION_SOURCE_STATUSES.starting;
     stubs.localState = readyState(
       measuredInventory({
@@ -739,7 +668,6 @@ describe("useOnboardingSessionDiscovery (ISS-8346)", () => {
       status: OnboardingAnalysisProgressStatus.Measured,
     });
 
-    // Positive control: the same empty answer AFTER readiness is a real zero.
     stubs.localSource = LOCAL_SESSION_SOURCE_STATUSES.ready;
     const { result: ready } = renderHook(() =>
       useOnboardingSessionDiscovery(true)
@@ -792,38 +720,15 @@ describe("PRD-689 discovery lifecycle gate", () => {
   });
 });
 
-/**
- * ISS-10892: the approved "Session analysis started." subtext is three
- * sentences, and the middle one states a measured duration. It renders only for
- * an estimate that reached `Measured`, so the question the ticket asks is
- * whether the desktop producer can put one there at all.
- *
- * Driven through the REAL desktop hook into the REAL shared dialog, because the
- * seam is the subject: the ETA arrives as a wire payload, is folded by
- * `toEstimate`, carried through `foldOnboardingSessionDiscovery`, and composed
- * into the sentence by the step. A fixture that handed the step a ready-made
- * `estimate` would prove none of that.
- *
- * The sentences are written out here on purpose, and `getAnalysisDescription`
- * composes them from inline template literals with no constant to import — so
- * these ARE the pin, not a trip-wire over one. That is only safe on the PRESENT
- * case: a reword reddens it, which is the right failure. The ABSENT case must
- * not depend on the same literal, or a reword would make the regression it
- * exists to catch pass silently. So it is carried by `ANY_MINUTES`, which
- * matches a duration in any wording, and it reads the SAME rendered node the
- * present case asserts on, so it cannot pass by matching nothing.
- */
 const FOUND_CLAUSE = "We found";
 const SESSIONS_CLAUSE = "local sessions.";
 const ESTIMATE_SENTENCE = "Full analysis is estimated to take 37 minutes.";
 const BACKGROUND_SENTENCE =
   "You can start using Closedloop while we continue analyzing your logs in the background.";
-/** Any minute count at all, so an absent estimate cannot invent one. */
 const ANY_MINUTES = /\d+\s+minutes?\./;
 
 const THIRTY_SEVEN_MINUTES_MS = 37 * 60_000;
 
-/** Required by the dialog's props; this step renders none of them. */
 const DOWNLOAD_HREFS = {
   linux: "https://downloads.test/Closedloop.AppImage",
   mac: "https://downloads.test/Closedloop-universal.dmg",
@@ -841,7 +746,6 @@ function analysisInventory(): MeasuredInventoryWire {
   });
 }
 
-/** The subtext the desktop analysis step actually renders, as one string. */
 function renderAnalysisSubtext(eta: AnalysisEtaWireShape): string {
   stubs.localState = readyState(analysisInventory(), eta);
   const { result } = renderHook(() => useOnboardingSessionDiscovery(true));
@@ -887,8 +791,6 @@ describe("desktop analysis subtext (ISS-10892)", () => {
   it("invents no duration while the estimate is still calculating", () => {
     const subtext = renderAnalysisSubtext(calculatingEta());
 
-    // The same node the measured case reads, so this cannot pass by matching
-    // nothing: the two flanking sentences are still there.
     expect(subtext).toContain(FOUND_CLAUSE);
     expect(subtext).toContain(BACKGROUND_SENTENCE);
     expect(subtext).not.toContain(ESTIMATE_SENTENCE);

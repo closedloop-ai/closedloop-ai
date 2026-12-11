@@ -410,8 +410,6 @@ describe("GitHub delivery coverage metrics", () => {
   });
 
   it("emits explicit unavailable state when the session-link scan exceeds its cap", async () => {
-    // Synthesized rather than materialized: the stop is a runaway bound, so the
-    // population that trips it is too large to hold in a fixture.
     let issued = 0;
     artifactLinkFindMany.mockImplementation((args: ArtifactLinkQuery) => {
       const page = Array.from({ length: args.take ?? 0 }, (_, index) =>
@@ -459,9 +457,6 @@ describe("GitHub delivery coverage metrics", () => {
   });
 
   it("measures a repo whose session-link population is past the retired 5,000 cap", async () => {
-    // The population `closedloop-ai/closedloop-ai` measured on every tick from
-    // 2026-08-26T23:45Z on (ISS-8263). Under the retired cap this repo emitted
-    // `unavailable` forever and published no ratio at all.
     const measuredPrimaryRepoPopulation = 5001;
     artifactLinkRows = Array.from(
       { length: measuredPrimaryRepoPopulation },

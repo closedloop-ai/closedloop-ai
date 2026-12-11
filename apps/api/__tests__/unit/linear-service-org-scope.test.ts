@@ -1,25 +1,3 @@
-/**
- * FEA-1749 Phase 5 — org-scoping of the Linear export artifact lookup.
- *
- * `exportImplementationPlan` used to authorize the artifact THROUGH the Project
- * relation (`where: { project: { organizationId } }`). That is an implicit inner
- * join: an artifact with no project matches no Project row, so the lookup
- * resolves to null and the route 404s — a silent, authorization-shaped failure
- * for a document that the caller's org legitimately owns.
- *
- * The fix scopes on `Artifact.organizationId`, the org SSOT (PRD-510 FR13),
- * matching every other by-id DOCUMENT read in the codebase (`document-service`
- * uses `where: { id, organizationId }` throughout).
- *
- * These are UNIT tests over a mocked Prisma, so they assert the WHERE CLAUSE the
- * service builds rather than the rows a database would return — the mock cannot
- * evaluate a relation filter, so a "returns the row" assertion here would pass
- * with or without the fix and prove nothing. The query shape IS the fix, so
- * asserting it is red before and green after. The behavioural counterpart (a
- * real cross-org row resolving to not-found against Postgres) lives in
- * `__tests__/integration/linear-export-org-scope.test.ts`.
- */
-
 import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import { mockWithDbCall } from "../utils/db-helpers";
 
@@ -111,8 +89,6 @@ describe("Linear exportImplementationPlan — artifact org-scoping (FEA-1749)", 
   });
 
   it("scopes the artifact lookup on the artifact's own organizationId, never through the Project relation", async () => {
-    // The lookup is the only thing under test; returning null short-circuits the
-    // export immediately after it, which keeps the test focused on the query.
     const mockDb = {
       artifact: { findFirst: vi.fn().mockResolvedValue(null) },
     };
@@ -129,13 +105,8 @@ describe("Linear exportImplementationPlan — artifact org-scoping (FEA-1749)", 
 
     const where = mockDb.artifact.findFirst.mock.calls[0][0].where;
 
-    // Isolation is preserved: the query still constrains the org. This is the
-    // assertion that matters — the fix touches an authorization-adjacent query,
-    // so prove it did not simply drop the org predicate and widen access.
     expect(where.organizationId).toBe(ORG_ID);
 
-    // ...and it does so WITHOUT joining through Project. This is the regression:
-    // a `project` relation filter silently excludes unparented artifacts.
     expect(where.project).toBeUndefined();
 
     expect(where).toEqual({
@@ -146,9 +117,6 @@ describe("Linear exportImplementationPlan — artifact org-scoping (FEA-1749)", 
   });
 
   it("exports an implementation plan whose projectId is null", async () => {
-    // Guards the rest of exportImplementationPlan, not the query: proves nothing
-    // downstream of the lookup reads `projectId`, so an unparented plan exports
-    // exactly like a parented one once FEA-1749 Phase 1 lets the row exist.
     mockResolveEncryptedToken.mockResolvedValue("decrypted-access-token");
     mockExtractTasksWithLLM.mockResolvedValue([
       { title: "Task 1", description: "Do task 1", isCompleted: false },

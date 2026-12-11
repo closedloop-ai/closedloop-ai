@@ -13,15 +13,6 @@ import {
 import { LivePage } from "./live-page";
 import { LiveRoute } from "./live-route";
 
-// ISS-11361 Target sidebar: Search (Search results).
-// `apps/app/.../search/page.tsx` is an async server component that redirects
-// a bare `/search` to My Tasks and otherwise returns the Header and
-// `SearchResults`; this renders that tree at `/search?q=transcript` in the app
-// frame. `SearchResults` mounts `SearchSurfaceV2` behind
-// `portable-search-surface`, whose production rollout is not recorded, so the
-// default here is the flag-off results list and `PortableSurface` shows the
-// flag-on one. Each story is one state the page reaches from `GET /search`.
-
 function searchPage(query: string) {
   return (
     <LiveRoute path={`/search?q=${encodeURIComponent(query)}`}>
@@ -71,27 +62,22 @@ export const Default: Story = {
   },
 };
 
-/** The search read is still in flight. */
 export const Loading: Story = {
   parameters: withSearch({ respond: () => new Promise(() => undefined) }),
 };
 
-/** The query matched nothing. */
 export const NoMatches: Story = {
   parameters: withSearch({ respond: () => searchResponse([]) }),
 };
 
-/** The search read failed. */
 export const Unavailable: Story = {
   parameters: withSearch({ respond: () => null, status: 500 }),
 };
 
-/** A query too short to run, straight from the URL. */
 export const RejectedQuery: Story = {
   render: () => searchPage("t"),
 };
 
-/** `portable-search-surface` on: the page mounts `SearchSurfaceV2`. */
 export const PortableSurface: Story = {
   parameters: {
     appCore: {

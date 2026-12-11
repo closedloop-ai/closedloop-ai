@@ -3,12 +3,6 @@ import type { Meta, StoryObj } from "@storybook/react";
 import { expect, within } from "storybook/test";
 import { BranchCellExamples, branchCellRow } from "./v2-branches-list-cells";
 
-// The Branches list's Repository cell: the repository the branch lives in,
-// linking to it on GitHub. It names a repository by its short name, and adds
-// the owner only when two repositories on the list share that name. A branch
-// whose repository is unknown shows the unavailable value.
-// The finished list is Surfaces/Artifacts/Branches/Branches List.
-
 const EXAMPLES = [
   {
     state: "Unique name",

@@ -44,8 +44,6 @@ afterAll(async () => {
   await stats.end();
 }, 120_000);
 
-// Vitest 5 runs bench files under a 60s-minimum testTimeout; `bench()` in
-// Vitest 4 had none, and a 7500-wide tree can take longer.
 test("two concurrent complete tree readers", { timeout: 0 }, async ({
   bench,
 }) => {

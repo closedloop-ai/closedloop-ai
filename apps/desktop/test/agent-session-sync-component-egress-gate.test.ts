@@ -1,14 +1,3 @@
-/**
- * @file agent-session-sync-component-egress-gate.test.ts
- * @description ISS-4623 (davetho review): the component-inventory sync lane
- * (`syncComponentsOnce` → `runComponentSync`) must re-check the live compute
- * target IMMEDIATELY before every POST — the normal batch send AND the
- * dead-letter recovery send — not only after it.
- *
- * Component synchronization is unconditional for an authenticated Desktop
- * target. The target check remains because a target switch during local reads
- * must never send a batch under the prior account's cursor.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { AgentSessionSyncService } from "../src/main/agent-sync/agent-session-sync-service.js";
@@ -44,8 +33,6 @@ test("component sync continues when session metadata consent is unavailable", as
     isHttpReady: () => true,
     getSource: () => null,
     getSyncComputeTargetId: () => COMPUTE_TARGET,
-    // `deps.isSessionMetadataSyncTierAllowed` is what app.ts wires here; flip it
-    // closed mid-drain.
     isCloudSyncTierAllowed: () => tierAllowed,
     sendBatch: () => Promise.resolve({ accepted: true }),
     listComponentCursorRows: (sinceTs, sinceId) => {
@@ -57,7 +44,6 @@ test("component sync continues when session metadata consent is unavailable", as
       return Promise.resolve(after);
     },
     loadComponentRows: (ids) => {
-      // Session metadata consent can close while component rows load.
       tierAllowed = false;
       return Promise.resolve(
         ids.map((id) => syncedFor(id, rowsById.get(id)?.last_seen_at ?? null))
@@ -104,7 +90,6 @@ test("component egress gate: a compute-target switch during the row load aborts 
       return Promise.resolve(after);
     },
     loadComponentRows: (ids) => {
-      // The online target reconnects to a NEW id mid-drain (account switch).
       target = "target-egress-gate-2";
       return Promise.resolve(
         ids.map((id) => syncedFor(id, rowsById.get(id)?.last_seen_at ?? null))
@@ -168,16 +153,6 @@ test("component egress gate: a permitted, same-target drain still POSTs (no fals
   assert.equal(sendCount, 1, "a permitted drain sends exactly once");
 });
 
-/**
- * tamsinb review on #7707: the case above starts with the tier ALLOWED and only
- * closes it inside `loadComponentRows`, so the service's poll is already armed
- * before consent matters and reverting `refresh()`'s
- * `shouldRun() || isHttpReady()` back to `!this.shouldRun()` leaves it green.
- * THIS is the case the change owes: a Desktop that boots with session-metadata
- * consent already off, for the whole run. It sends 1 with the change and 0
- * without it, because a bare `shouldRun()` stops the poll before the component
- * lane ever ticks.
- */
 test("component sync runs on a Desktop that boots with session-metadata consent already off", async () => {
   gatewayLog.clear();
   const { rows, rowsById } = oneRow();
@@ -188,7 +163,6 @@ test("component sync runs on a Desktop that boots with session-metadata consent 
     isHttpReady: () => true,
     getSource: () => null,
     getSyncComputeTargetId: () => COMPUTE_TARGET,
-    // Consent is off from the first tick and never opens.
     isCloudSyncTierAllowed: () => false,
     sendBatch: () => Promise.resolve({ accepted: true }),
     listComponentCursorRows: (sinceTs, sinceId) => {

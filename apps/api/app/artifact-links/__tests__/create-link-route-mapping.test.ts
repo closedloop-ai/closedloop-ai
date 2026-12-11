@@ -1,11 +1,13 @@
-/**
- * ISS-7536 — proves the POST route actually routes a `createLink` failure
- * through `createArtifactLinkFailureResponse`. Without this the mapper could be
- * correct and unreachable: before ISS-7536 a duplicate link answered 500 from
- * the generic catch, which is exactly the shape a mapper-only unit test cannot
- * see.
- */
-import { LinkType } from "@repo/api/src/types/artifact";
+import {
+  ARTIFACT_LINK_ORIGIN_METADATA_KEY,
+  ArtifactLinkOrigin,
+  LinkType,
+} from "@repo/api/src/types/artifact";
+import {
+  ArtifactLinkErrorCode,
+  DUPLICATE_ARTIFACT_LINK_MESSAGE,
+  SELF_ARTIFACT_LINK_MESSAGE,
+} from "@repo/api/src/types/artifact-link-messages";
 import { ProjectArtifactPlacementErrorReason } from "@repo/api/src/types/project-artifact-placement";
 import { Status } from "@repo/api/src/types/result";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -18,10 +20,6 @@ import {
   PLACEMENT_MAX_DEPTH_MESSAGE,
 } from "@/app/documents/project-artifact-placement-messages";
 import type { AuthContext } from "@/lib/auth/with-auth";
-import {
-  DUPLICATE_ARTIFACT_LINK_MESSAGE,
-  SELF_ARTIFACT_LINK_MESSAGE,
-} from "../link-messages";
 
 let mockAuthContext: AuthContext;
 
@@ -43,8 +41,6 @@ vi.mock("@/lib/auth/with-any-auth", () => ({
       handler(mockAuthContext, request),
 }));
 
-// Partial mock: `uuidOrSlug` from this module backs the real request validator,
-// so replacing the whole module would swap the parser under test for a stub.
 vi.mock("@/lib/identifier-utils", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/identifier-utils")>()),
   resolveArtifactIdentifier: mocks.resolveArtifactIdentifier,
@@ -113,8 +109,10 @@ describe("POST /artifact-links — ISS-7536 failure mapping", () => {
     });
 
     expect(response.status).toBe(400);
-    const json = await response.json();
-    expect(json.error).toBe(SELF_ARTIFACT_LINK_MESSAGE);
+    expect(await response.json()).toMatchObject({
+      code: ArtifactLinkErrorCode.SelfLink,
+      error: SELF_ARTIFACT_LINK_MESSAGE,
+    });
   });
 
   it("answers 400 with the cycle code when the service refuses a PRODUCES cycle", async () => {
@@ -156,8 +154,6 @@ describe("POST /artifact-links — ISS-7536 failure mapping", () => {
   });
 
   it("rejects a slug aliased onto its own UUID, which Zod passes through", async () => {
-    // Distinct strings on the wire, one artifact after resolution — the case
-    // the request validator structurally cannot catch.
     mocks.resolveArtifactIdentifier.mockResolvedValue(SOURCE_UUID);
     mocks.createLink.mockResolvedValue({
       ok: false,
@@ -192,6 +188,19 @@ describe("POST /artifact-links — ISS-7536 failure mapping", () => {
     const json = await response.json();
     expect(json.error).toContain(SELF_ARTIFACT_LINK_MESSAGE);
     expect(json.error).toContain("targetId");
+    expect(json.code).toBe(ArtifactLinkErrorCode.SelfLink);
+    expect(mocks.createLink).not.toHaveBeenCalled();
+  });
+
+  it("leaves any other validation failure without the self-link code", async () => {
+    const response = await postLink({
+      sourceId: SOURCE_UUID,
+      targetId: TARGET_UUID,
+      linkType: "NOT_A_LINK_TYPE",
+    });
+
+    expect(response.status).toBe(400);
+    expect((await response.json()).code).toBeUndefined();
     expect(mocks.createLink).not.toHaveBeenCalled();
   });
 
@@ -218,6 +227,43 @@ describe("POST /artifact-links — ISS-7536 failure mapping", () => {
     expect(response.status).toBe(200);
     const json = await response.json();
     expect(json.data.id).toBe("link-1");
+  });
+});
+
+describe("POST /artifact-links — manual origin stamp (ISS-12860)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockAuthContext = createTestAuthContext();
+    mocks.resolveArtifactIdentifier.mockImplementation(
+      async (id: string) => id
+    );
+    mocks.createLink.mockResolvedValue({ ok: false, error: Status.Conflict });
+  });
+
+  it("stamps the manual origin when the body sends no metadata", async () => {
+    await postLink({
+      sourceId: SOURCE_UUID,
+      targetId: TARGET_UUID,
+      linkType: LinkType.RelatesTo,
+    });
+
+    expect(mocks.createLink.mock.calls[0]?.[1].metadata).toEqual({
+      [ARTIFACT_LINK_ORIGIN_METADATA_KEY]: ArtifactLinkOrigin.Manual,
+    });
+  });
+
+  it("keeps client metadata but overrides a client-supplied origin", async () => {
+    await postLink({
+      sourceId: SOURCE_UUID,
+      targetId: TARGET_UUID,
+      linkType: LinkType.RelatesTo,
+      metadata: { origin: "other", note: "x" },
+    });
+
+    expect(mocks.createLink.mock.calls[0]?.[1].metadata).toEqual({
+      [ARTIFACT_LINK_ORIGIN_METADATA_KEY]: ArtifactLinkOrigin.Manual,
+      note: "x",
+    });
   });
 });
 

@@ -1,9 +1,15 @@
 import { AgentSessionFieldMutationErrorCode } from "@repo/api/src/types/agent-session-field-mutation";
-import { ArtifactType } from "@repo/api/src/types/artifact";
+import {
+  ArtifactType,
+  LinkDirection,
+  LinkType,
+} from "@repo/api/src/types/artifact";
+import { DocumentType } from "@repo/api/src/types/document";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mockWithDbTx } from "../utils/db-helpers";
 
-vi.mock("@repo/database", () => ({
+vi.mock("@repo/database", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@repo/database")>()),
   withDb: Object.assign(vi.fn(), { tx: vi.fn() }),
   Prisma: {
     DbNull: "DbNull",
@@ -15,55 +21,60 @@ vi.mock("@repo/database", () => ({
   },
 }));
 
+const traverseLinkTreeMock = vi.hoisted(() => vi.fn());
+vi.mock("@/app/artifact-links/link-tree-traversal", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("@/app/artifact-links/link-tree-traversal")
+  >()),
+  traverseLinkTree: traverseLinkTreeMock,
+}));
+
+import { MOVE_WRITE_IDS_PER_STATEMENT } from "@/app/artifact-links/batch-move-selection";
 import { artifactLinksService } from "@/app/artifact-links/service";
 
 const ORG_ID = "org-1";
 const TARGET_PROJECT_ID = "project-target";
 
-// findDownstreamArtifactIds is covered in artifact-links-service.test.ts.
-// Here we only exercise batchMoveArtifacts and stub the downstream call.
-
 describe("artifactLinksService.batchMoveArtifacts", () => {
-  let findDownstreamSpy: ReturnType<typeof vi.spyOn>;
-
   beforeEach(() => {
     vi.clearAllMocks();
-    findDownstreamSpy = vi.spyOn(
-      artifactLinksService,
-      "findDownstreamArtifactIds"
-    );
   });
 
   afterEach(() => {
-    findDownstreamSpy.mockRestore();
+    traverseLinkTreeMock.mockReset();
   });
 
-  /**
-   * Compose a single tx mock covering both the validation reads (artifact +
-   * project findFirst/findUnique) and the move writes (findMany/updateMany).
-   * The service now runs all of these inside a single withDb.tx so the
-   * snapshot stays consistent across validation and mutation.
-   */
   function setupTx(options: {
     sourceFound: boolean;
     sourceType?: ArtifactType;
+    sourceSubtype?: DocumentType;
     projectFound: boolean;
     rows?: { id: string; type: ArtifactType; projectId: string | null }[];
   }) {
     const rows = options.rows ?? [];
     const mockTx = {
       artifact: {
-        findFirst: vi.fn().mockResolvedValue(
+        findMany: vi.fn().mockResolvedValue(
           options.sourceFound
-            ? {
-                id: "root-artifact",
-                type: options.sourceType ?? ArtifactType.Document,
-              }
-            : null
+            ? [
+                {
+                  id: "root-artifact",
+                  type: options.sourceType ?? ArtifactType.Document,
+                  ...(options.sourceSubtype
+                    ? { subtype: options.sourceSubtype }
+                    : {}),
+                },
+              ]
+            : []
         ),
-        updateMany: vi.fn().mockResolvedValue({ count: rows.length }),
+        updateMany: vi.fn(
+          (_args: {
+            where: { id: { in: string[] }; organizationId: string };
+            data: { projectId: string | null };
+          }) => Promise.resolve({ count: rows.length })
+        ),
       },
-      // ISS-9158: the rows are read with a locking `$queryRaw`, not findMany.
+
       $queryRaw: vi.fn().mockResolvedValue(rows),
       project: {
         findUnique: vi
@@ -96,7 +107,9 @@ describe("artifactLinksService.batchMoveArtifacts", () => {
       ok: true,
       value: {
         movedArtifacts: [{ id: "root-artifact", type: ArtifactType.Document }],
-        // ISS-9158: the before-projectId read in the same tx as the write.
+
+        priorProjectIds: [{ artifactId: "root-artifact", projectId: "p0" }],
+
         projectChanges: [
           {
             artifactId: "root-artifact",
@@ -106,7 +119,7 @@ describe("artifactLinksService.batchMoveArtifacts", () => {
         ],
       },
     });
-    expect(findDownstreamSpy).not.toHaveBeenCalled();
+    expect(traverseLinkTreeMock).not.toHaveBeenCalled();
   });
 
   it("moves downstream when includeDownstream is true", async () => {
@@ -123,7 +136,9 @@ describe("artifactLinksService.batchMoveArtifacts", () => {
         },
       ],
     });
-    findDownstreamSpy.mockResolvedValueOnce(["child-1", "child-2"]);
+    traverseLinkTreeMock.mockResolvedValueOnce(
+      downstream(["child-1", "child-2"])
+    );
 
     const result = await artifactLinksService.batchMoveArtifacts(ORG_ID, {
       artifactId: "root-artifact",
@@ -131,16 +146,27 @@ describe("artifactLinksService.batchMoveArtifacts", () => {
       includeDownstream: true,
     });
 
-    expect(findDownstreamSpy).toHaveBeenCalledWith(ORG_ID, "root-artifact");
+    expect(traverseLinkTreeMock).toHaveBeenCalledWith(
+      ORG_ID,
+      ["root-artifact"],
+      LinkDirection.Target,
+      50,
+      LinkType.Produces
+    );
+    // ISS-14491 E (Daveth Oakhurst, 2026-11-24): child-2 is already in the
+    // target, a no-op the move neither writes nor reports as moved.
     expect(result).toEqual({
       ok: true,
       value: {
         movedArtifacts: [
           { id: "root-artifact", type: ArtifactType.Document },
           { id: "child-1", type: ArtifactType.Document },
-          { id: "child-2", type: ArtifactType.Branch },
         ],
-        // Unfiltered here: the capture helper owns the before !== after drop.
+        priorProjectIds: [
+          { artifactId: "root-artifact", projectId: "p0" },
+          { artifactId: "child-1", projectId: null },
+        ],
+
         projectChanges: [
           {
             artifactId: "root-artifact",
@@ -182,7 +208,6 @@ describe("artifactLinksService.batchMoveArtifacts", () => {
     expect(result).toEqual({ ok: false, error: 400 });
   });
 
-  // ISS-12858: a `null` target clears the project; no project is looked up.
   it("clears the source's project when targetProjectId is null", async () => {
     const mockTx = setupTx({
       sourceFound: true,
@@ -207,12 +232,13 @@ describe("artifactLinksService.batchMoveArtifacts", () => {
       ok: true,
       value: {
         movedArtifacts: [{ id: "root-artifact", type: ArtifactType.Document }],
+        priorProjectIds: [{ artifactId: "root-artifact", projectId: "p0" }],
         projectChanges: [
           { artifactId: "root-artifact", before: "p0", after: null },
         ],
       },
     });
-    expect(findDownstreamSpy).not.toHaveBeenCalled();
+    expect(traverseLinkTreeMock).not.toHaveBeenCalled();
   });
 
   it("clears the downstream set too when targetProjectId is null and includeDownstream is true", async () => {
@@ -224,7 +250,7 @@ describe("artifactLinksService.batchMoveArtifacts", () => {
         { id: "child-1", type: ArtifactType.Document, projectId: "p0" },
       ],
     });
-    findDownstreamSpy.mockResolvedValueOnce(["child-1"]);
+    traverseLinkTreeMock.mockResolvedValueOnce(downstream(["child-1"]));
 
     const result = await artifactLinksService.batchMoveArtifacts(ORG_ID, {
       artifactId: "root-artifact",
@@ -248,7 +274,7 @@ describe("artifactLinksService.batchMoveArtifacts", () => {
 
   it("returns NotFound when zero rows are actually updated", async () => {
     setupTx({ sourceFound: true, projectFound: true, rows: [] });
-    findDownstreamSpy.mockResolvedValueOnce([]);
+    traverseLinkTreeMock.mockResolvedValueOnce(downstream([]));
 
     const result = await artifactLinksService.batchMoveArtifacts(ORG_ID, {
       artifactId: "root-artifact",
@@ -259,7 +285,34 @@ describe("artifactLinksService.batchMoveArtifacts", () => {
     expect(result).toEqual({ ok: false, error: 404 });
   });
 
-  it("issues a single updateMany covering all artifact ids", async () => {
+  it("answers a template source with a missing target project exactly as a missing source", async () => {
+    const input = {
+      artifactId: "root-artifact",
+      targetProjectId: TARGET_PROJECT_ID,
+      includeDownstream: false,
+    };
+    setupTx({ sourceFound: false, projectFound: false });
+    const missing = await artifactLinksService.batchMoveArtifacts(
+      ORG_ID,
+      input
+    );
+    const mockTx = setupTx({
+      sourceFound: true,
+      sourceSubtype: DocumentType.Template,
+      projectFound: false,
+    });
+
+    const template = await artifactLinksService.batchMoveArtifacts(
+      ORG_ID,
+      input
+    );
+
+    expect(missing).toEqual({ ok: false, error: 404 });
+    expect(template).toEqual(missing);
+    expect(mockTx.artifact.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("issues a single updateMany covering every artifact id that changes project", async () => {
     const mockTx = setupTx({
       sourceFound: true,
       projectFound: true,
@@ -273,7 +326,9 @@ describe("artifactLinksService.batchMoveArtifacts", () => {
         },
       ],
     });
-    findDownstreamSpy.mockResolvedValueOnce(["child-1", "child-2"]);
+    traverseLinkTreeMock.mockResolvedValueOnce(
+      downstream(["child-1", "child-2"])
+    );
 
     await artifactLinksService.batchMoveArtifacts(ORG_ID, {
       artifactId: "root-artifact",
@@ -281,42 +336,66 @@ describe("artifactLinksService.batchMoveArtifacts", () => {
       includeDownstream: true,
     });
 
-    // The before-projectId read locks every target row in canonical id order
-    // (FOR NO KEY UPDATE, ORDER BY "id" ASC — the same lock the status and
-    // priority batches take), so a concurrent move cannot make the recorded
-    // transition untrue.
     expect(mockTx.$queryRaw).toHaveBeenCalledTimes(1);
     const lockSql = String(mockTx.$queryRaw.mock.calls[0][0].sql);
     expect(lockSql).toContain('ORDER BY "id" ASC');
     expect(lockSql).toContain("FOR NO KEY UPDATE");
+
     expect(mockTx.$queryRaw.mock.calls[0][0].values).toEqual([
-      { joined: expect.any(Array) },
+      ["root-artifact", "child-1", "child-2"],
       ORG_ID,
+      ArtifactType.StorybookStory,
+      {
+        sql: expect.stringContaining('"subtype" IS DISTINCT FROM'),
+        values: [DocumentType.Template],
+      },
     ]);
 
-    // All artifacts move in a single updateMany call on the unified table.
+    // The artifacts that change project move in a single updateMany call on
+    // the unified table; child-2, already in the target, is left unwritten
+    // (ISS-14491 E, Daveth Oakhurst, 2026-11-24).
     expect(mockTx.artifact.updateMany).toHaveBeenCalledWith({
       where: {
-        id: { in: ["root-artifact", "child-1", "child-2"] },
+        id: { in: ["root-artifact", "child-1"] },
         organizationId: ORG_ID,
       },
       data: { projectId: TARGET_PROJECT_ID },
     });
   });
+
+  it("writes a move set one past a statement's width in two id-ordered updateMany chunks", async () => {
+    expect(MOVE_WRITE_IDS_PER_STATEMENT).toBe(32_761);
+    const rows = Array.from(
+      { length: MOVE_WRITE_IDS_PER_STATEMENT + 1 },
+      (_, index) => ({
+        id:
+          index === 0
+            ? "root-artifact"
+            : `artifact-${String(index).padStart(6, "0")}`,
+        type: ArtifactType.Document,
+        projectId: "p0",
+      })
+    );
+    const mockTx = setupTx({ sourceFound: true, projectFound: true, rows });
+
+    const result = await artifactLinksService.batchMoveArtifacts(ORG_ID, {
+      artifactId: "root-artifact",
+      targetProjectId: TARGET_PROJECT_ID,
+      includeDownstream: false,
+    });
+
+    expect(result.ok).toBe(true);
+    const writes = mockTx.artifact.updateMany.mock.calls.map(
+      ([args]) => args.where.id.in
+    );
+    expect(writes.map((ids) => ids.length)).toEqual([
+      MOVE_WRITE_IDS_PER_STATEMENT,
+      1,
+    ]);
+    expect(writes.flat()).toEqual(rows.map((row) => row.id));
+  });
 });
 
-/**
- * ISS-10995 — the org boundary on the validation reads, EXECUTED.
- *
- * `setupTx` above answers both reads from booleans and never inspects `where`,
- * so deleting `organizationId` from either one leaves every case above green,
- * the two named for the boundary included. This matters now that `batch-move`
- * is the writer behind a one-click Project picker on every Session and Branch
- * Details tab rather than only the bulk Move dialog. The SOURCE check has a
- * second line of defence in the org-scoped lock and `updateMany`; the
- * DESTINATION check has none, so an unscoped one would let `updateMany` commit
- * the caller's own artifact stamped with a foreign org's project.
- */
 describe("artifactLinksService.batchMoveArtifacts org scoping", () => {
   const OTHER_ORG_ID = "org-2";
   const FOREIGN_PROJECT_ID = "project-other-org";
@@ -329,24 +408,21 @@ describe("artifactLinksService.batchMoveArtifacts org scoping", () => {
     projectId: string | null;
   };
   type StoredProject = { id: string; organizationId: string };
-  /**
-   * `organizationId` is OPTIONAL here on purpose, and an absent one matches
-   * every org, exactly as Prisma reads a `where` that omits the key. A required
-   * one would make the harness refuse a query missing the scope, so dropping
-   * the scope would fail the control case instead of the boundary case — the
-   * refusal would then be the harness's, not the service's.
-   */
+
   type ArtifactWhere = { id: string; organizationId?: string };
+  type ArtifactSelectionWhere = {
+    id: { in: string[] };
+    organizationId?: string;
+  };
   type UpdateManyArgs = {
     where: { id: { in: string[] }; organizationId?: string };
     data: { projectId: string };
   };
-  /** What the `Prisma.sql`/`Prisma.join` doubles at the top of this file build. */
+
   type LockStatement = {
-    values: [{ joined: { values: string[] }[] }, string];
+    values: [string[], string, ...unknown[]];
   };
 
-  /** A tx whose reads and writes answer from `where`, against a tiny store. */
   function setupOrgScopedTx(
     artifacts: StoredArtifact[],
     projects: StoredProject[]
@@ -362,8 +438,16 @@ describe("artifactLinksService.batchMoveArtifacts org scoping", () => {
       ) ?? null;
     const mockTx = {
       artifact: {
-        findFirst: vi.fn(({ where }: { where: ArtifactWhere }) =>
-          Promise.resolve(findInOrg(where))
+        findMany: vi.fn(({ where }: { where: ArtifactSelectionWhere }) =>
+          Promise.resolve(
+            where.id.in.flatMap((id) => {
+              const found = findInOrg({
+                id,
+                organizationId: where.organizationId,
+              });
+              return found ? [found] : [];
+            })
+          )
         ),
         updateMany: vi.fn(({ where, data }: UpdateManyArgs) => {
           const matched = store.filter(
@@ -378,8 +462,7 @@ describe("artifactLinksService.batchMoveArtifacts org scoping", () => {
         }),
       },
       $queryRaw: vi.fn((statement: LockStatement) => {
-        const [idList, organizationId] = statement.values;
-        const ids = idList.joined.map((part) => part.values[0]);
+        const [ids, organizationId] = statement.values;
         return Promise.resolve(
           store
             .filter(
@@ -428,8 +511,6 @@ describe("artifactLinksService.batchMoveArtifacts org scoping", () => {
   });
 
   it("files the caller's own session into its own project", async () => {
-    // The positive control: without it a harness that refuses everything would
-    // satisfy both refusals below.
     const { mockTx, store } = setupOrgScopedTx(
       [session(ORG_ID)],
       [{ id: TARGET_PROJECT_ID, organizationId: ORG_ID }]
@@ -437,12 +518,8 @@ describe("artifactLinksService.batchMoveArtifacts org scoping", () => {
 
     await expect(move(TARGET_PROJECT_ID)).resolves.toMatchObject({ ok: true });
     expect(store[0]?.projectId).toBe(TARGET_PROJECT_ID);
-    // Both reads carry the scope. The SOURCE one is asserted rather than
-    // behaviourally exercised because the org-scoped lock and `updateMany`
-    // already refuse a foreign artifact, so dropping it changes no outcome
-    // this harness can observe — the destination one has no such backstop and
-    // is covered by the refusal below.
-    for (const read of [mockTx.artifact.findFirst, mockTx.project.findUnique]) {
+
+    for (const read of [mockTx.artifact.findMany, mockTx.project.findUnique]) {
       expect(read).toHaveBeenCalledWith(
         expect.objectContaining({
           where: expect.objectContaining({ organizationId: ORG_ID }),
@@ -464,12 +541,6 @@ describe("artifactLinksService.batchMoveArtifacts org scoping", () => {
     expect(store[0]?.projectId).toBe("project-before");
   });
 
-  /**
-   * ISS-10995 (Cosimo Corrigan, 2026-10-12: "I think we want a stale-write
-   * guard"): the Details Project row sends the project it RENDERED, and a write
-   * made against a stale read is refused. Decided against the LOCKED row, so
-   * the guard is not itself a read-then-write.
-   */
   it("refuses a move whose expected project is not the one stored", async () => {
     const { mockTx, store } = setupOrgScopedTx(
       [session(ORG_ID)],
@@ -501,18 +572,12 @@ describe("artifactLinksService.batchMoveArtifacts org scoping", () => {
       },
     });
     expect(store[0]?.projectId).toBe("project-before");
-    // The lock was taken and the write was not: the decision sits between
-    // `lockArtifactRowsForMove` and `updateMany`, in the same transaction, so
-    // it cannot be a second read-then-write. The only `projectId` in scope at
-    // that point is the LOCKED row's — the pre-lock `findFirst` selects
-    // `{ id, type }` alone.
+
     expect(mockTx.$queryRaw).toHaveBeenCalledTimes(1);
     expect(mockTx.artifact.updateMany).not.toHaveBeenCalled();
   });
 
   it("writes unguarded when the caller sends no expected project", async () => {
-    // The bulk Move dialog and the documents batch path send none. An absent
-    // expectation is last-write-wins, never a refusal.
     const { store } = setupOrgScopedTx(
       [session(ORG_ID)],
       [{ id: TARGET_PROJECT_ID, organizationId: ORG_ID }]
@@ -529,8 +594,6 @@ describe("artifactLinksService.batchMoveArtifacts org scoping", () => {
   });
 
   it("accepts a retry whose expectation its own earlier success moved off", async () => {
-    // ISS-9486 ruling 2: a write already at the requested value is not stale,
-    // or a retried commit would 409 against itself.
     const { store } = setupOrgScopedTx(
       [{ ...session(ORG_ID), projectId: TARGET_PROJECT_ID }],
       [{ id: TARGET_PROJECT_ID, organizationId: ORG_ID }]
@@ -560,3 +623,18 @@ describe("artifactLinksService.batchMoveArtifacts org scoping", () => {
     expect(store[0]?.projectId).toBe("project-before");
   });
 });
+
+function downstream(targetIds: string[]) {
+  return targetIds.map((targetId) => ({
+    link: {
+      id: `root-artifact->${targetId}`,
+      organizationId: ORG_ID,
+      sourceId: "root-artifact",
+      targetId,
+      linkType: LinkType.Produces,
+      metadata: null,
+      createdAt: new Date("2026-11-15T00:00:00.000Z"),
+    },
+    fromArtifactId: "root-artifact",
+  }));
+}

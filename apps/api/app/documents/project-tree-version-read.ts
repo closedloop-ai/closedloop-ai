@@ -6,7 +6,6 @@ import { chunksOf } from "@/lib/chunks-of";
 
 const DOCUMENT_VERSION_READ_CHUNK_SIZE = 1000;
 
-/** Optional, batched version enrichment over the tree's already-authorized IDs. */
 export async function fetchDocumentVersionsByArtifact(
   organizationId: string,
   artifactIds: readonly string[]

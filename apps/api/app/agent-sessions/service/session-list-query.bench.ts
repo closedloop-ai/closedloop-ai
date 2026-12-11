@@ -1,20 +1,3 @@
-/**
- * ISS-9483 (PRD-721 R10-S08) — latency and result size of the CLOUD Sessions
- * list read, per parity-corpus query.
- *
- * A measurement, not a gate: nothing here asserts a duration. Each conform
- * query of the parity corpus's conform scenario is sent the way
- * `GET /agent-sessions` receives it (`listQuery` in the query string, parsed
- * by the route's `parseQueryParams`) and read with `findSessions`, against
- * the conform rows replicated to each of `DESKTOP_STORE_SESSIONS`' sizes. The
- * cloud has no measured per-organization size of its own here; the desktop
- * store sizes are reused so both hosts are measured over the same
- * populations. Each query's latency statistics, the `total` and page size it
- * returned, and the bytes of the response are printed as JSON lines.
- *
- * Run against a disposable local database:
- *   pnpm -C apps/api exec vitest bench --run --config vitest.config.integration.mts app/agent-sessions/service/session-list-query.bench.ts
- */
 import {
   LIST_QUERY_EXPRESSION_PARAM,
   serializeListQueryExpression,
@@ -103,10 +86,6 @@ test.for(Object.entries(DESKTOP_STORE_SESSIONS))(
   }
 );
 
-/**
- * One query's measurement, printed as a JSON line as soon as it is taken, so
- * a run stopped part-way still has every query it finished in its output.
- */
 function record(entry: Record<string, unknown>): void {
   console.info(JSON.stringify(entry));
 }

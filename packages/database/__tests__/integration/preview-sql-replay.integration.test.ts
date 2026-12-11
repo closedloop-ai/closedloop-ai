@@ -1,27 +1,3 @@
-/**
- * ISS-8039 — real-Postgres proof that the direct SQL replay is INTERCHANGEABLE
- * with `prisma migrate deploy`, not merely similar to it.
- *
- * WHY THIS EXISTS: every unit test in `preview-sql-replay.test.ts` injects a
- * mock `SqlClient`, so they pin the orchestration — what is sent, in what order,
- * what is recorded, what declines — and can say nothing about whether Postgres
- * accepts it or whether Prisma later agrees the schema is at head. That is the
- * load-bearing claim of the change: the replay bypasses Prisma's migration
- * engine, rewrites `CONCURRENTLY`, relies on `search_path`, and writes
- * `_prisma_migrations` itself. Four independent things a mock cannot see.
- *
- * The history is a synthetic three-migration project in a temp directory rather
- * than the repo's own 344: the property under test belongs to the MECHANISM, so
- * a small history exercises it identically in seconds. It deliberately carries
- * the three constructs `schema.prisma` cannot express — a trigger, a partial
- * unique index, and a `CREATE INDEX CONCURRENTLY` — because those are exactly
- * what the rejected `db push` approach silently dropped.
- *
- * Isolated `preview_iss8039_*` schemas with a per-invocation suffix, created and
- * dropped by name; never `public` and never the repo's own `_prisma_migrations`.
- * Skips when DATABASE_URL is unset.
- */
-
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -32,9 +8,6 @@ import { createSslClient, quoteIdentifier } from "../../scripts/db-utils";
 import { replayPendingMigrationsViaSql } from "../../scripts/preview-sql-replay";
 
 const DATABASE_URL = process.env.DATABASE_URL;
-// Unique per invocation: this repo's Postgres is routinely shared by concurrent
-// worktrees and Dagger lanes (ISS-7143), and a fixed name lets one run drop
-// another's schema mid-test.
 const RUN_ID = randomUUID().replaceAll("-", "").slice(0, 12);
 const DEPLOYED_SCHEMA = `preview_iss8039_deployed_${RUN_ID}`;
 const REPLAYED_SCHEMA = `preview_iss8039_replayed_${RUN_ID}`;
@@ -58,11 +31,6 @@ export default {
 };
 `;
 
-/**
- * A trigger, a partial UNIQUE index, and a CONCURRENTLY build — the three
- * constructs a `schema.prisma`-derived approach cannot express, and therefore
- * the three this mechanism has to carry to be worth preferring.
- */
 const MIGRATIONS: { name: string; sql: string }[] = [
   {
     name: "20260101000000_iss8039_table",
@@ -105,8 +73,6 @@ function requireUrl(): string {
   return DATABASE_URL;
 }
 
-// Isolation from `public` must not be optional, so force the parameter rather
-// than deferring to one the URL may already carry.
 function withSchema(schema: string): string {
   const url = new URL(requireUrl());
   url.searchParams.set("schema", schema);
@@ -159,7 +125,6 @@ async function query<T>(sql: string, values?: unknown[]): Promise<T[]> {
   }
 }
 
-/** The applied history as Prisma records it — name plus the checksum it wrote. */
 async function appliedHistory(
   schema: string
 ): Promise<{ migration_name: string; checksum: string }[]> {
@@ -170,10 +135,6 @@ async function appliedHistory(
   );
 }
 
-/**
- * The structure, schema-qualification normalized away so two schemas built by
- * different mechanisms are directly comparable.
- */
 async function structure(schema: string): Promise<Record<string, string[]>> {
   const rows = await query<{ kind: string; name: string; def: string }>(
     `SELECT 'index' AS kind, indexname AS name, indexdef AS def
@@ -199,9 +160,6 @@ async function structure(schema: string): Promise<Record<string, string[]>> {
     if (row.name.startsWith("_prisma_migrations")) {
       continue;
     }
-    // `pg_get_*def` emits the owning schema, UNQUOTED when it needs no quoting
-    // and quoted when it does; normalize both so the comparison is about
-    // STRUCTURE rather than about which schema it was built in.
     const normalized = row.def
       .replaceAll(quoteIdentifier(schema), "SCHEMA")
       .replaceAll(schema, "SCHEMA");
@@ -262,9 +220,6 @@ describeIfDb("preview SQL replay against a real Postgres (ISS-8039)", () => {
   });
 
   it("builds both arms — the control deploy and the replay", () => {
-    // Asserted here rather than in `beforeAll` (biome's noMisplacedAssertion),
-    // which also makes a setup failure read as a named test rather than as an
-    // unexplained suite abort.
     expect(deployedRun.status, deployedRun.output).toBe(0);
     expect(replayedOk).toBe(true);
   });
@@ -275,8 +230,6 @@ describeIfDb("preview SQL replay against a real Postgres (ISS-8039)", () => {
       structure(REPLAYED_SCHEMA),
     ]);
 
-    // Named explicitly rather than trusting a bare deep-equal to be non-empty:
-    // two empty schemas are also equal, and that would pass vacuously.
     expect(deployed.table).toContain("iss8039_row: iss8039_row");
     expect(deployed.trigger?.length).toBe(1);
     expect(deployed.function?.length).toBe(1);
@@ -293,23 +246,15 @@ describeIfDb("preview SQL replay against a real Postgres (ISS-8039)", () => {
       appliedHistory(REPLAYED_SCHEMA),
     ]);
 
-    // Same names AND same checksums: a later deploy of the same branch matches
-    // an applied row on those, so a mismatch is what would make it re-run the
-    // history against objects that already exist.
     expect(replayed).toEqual(deployed);
     expect(replayed).toHaveLength(MIGRATIONS.length);
 
-    // The decisive compatibility claim: Prisma, run against the replayed schema,
-    // finds nothing left to do.
     const rerun = runPrismaDeploy(project, REPLAYED_SCHEMA);
     expect(rerun.status, rerun.output).toBe(0);
     expect(rerun.output).toContain("No pending migrations");
   });
 
   it("carries a working trigger, which is what a schema.prisma push loses", async () => {
-    // Structural equality above cannot prove the trigger FIRES. This is the
-    // exact defect the rejected `db push` approach shipped: the column exists
-    // with its default, the index serves it, and every row silently reads `''`.
     await query(
       `INSERT INTO ${quoteIdentifier(REPLAYED_SCHEMA)}."iss8039_row" ("id", "key") VALUES ($1, $2)`,
       ["r1", "  MiXeD  "]

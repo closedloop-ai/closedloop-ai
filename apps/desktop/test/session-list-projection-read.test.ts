@@ -12,6 +12,7 @@ import { ArtifactRefMethod } from "@repo/api/src/types/session-artifact-link";
 import { SESSION_STATUS } from "@repo/api/src/types/session-status";
 import { test } from "vitest";
 import { SessionListCursorSortKey } from "../src/main/agent-sync/agent-session-read-model.js";
+import { SESSION_LIST_TRACE_PROJECTION_REVISION } from "../src/main/database/session-list-trace-projection.js";
 import { openSqliteAgentDatabase } from "../src/main/database/sqlite.js";
 import { getSharedAgentSessions } from "../src/main/session/shared-agent-sessions-api.js";
 import {
@@ -309,8 +310,6 @@ test("production list projection never enters sync-session hydration", async () 
     const canonical = await Promise.all(
       cases.map(({ request }) => getSharedAgentSessions(db.syncSource, request))
     );
-    // Remove inputs the list is forbidden to hydrate after capturing the
-    // canonical response. The private sync loader still reads these relations.
     await db.prisma.write(async (writer) => {
       await writer.$executeRawUnsafe("DROP TABLE session_activity_segments");
       await writer.$executeRawUnsafe("DROP TABLE session_analytics");
@@ -405,7 +404,6 @@ test("list omits link evidence while sync hydration still reads it", async () =>
     await assert.rejects(async () => {
       await db.syncSource.loadSyncedSessions(["iss-10574-link-evidence"], {
         attributionByCwd: new Map(),
-        launchMetadataRootByCwd: new Map(),
         repoFullNameByPath: new Map(),
       });
     }, MISSING_LINK_EVIDENCE_COLUMN);
@@ -414,3 +412,233 @@ test("list omits link evidence while sync hydration still reads it", async () =>
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("an active session served from its persisted projection lists like the same inactive history", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "iss-13721-parity-"));
+  const db = await openSqliteAgentDatabase({
+    dataDir: path.join(dir, "store"),
+    detectBillingMode: () => "api",
+  });
+  try {
+    const metadata = JSON.stringify({
+      messages: [
+        { role: "human", timestamp: "2026-09-21T11:00:00.000Z" },
+        { role: "human", timestamp: "2026-09-21T11:20:00.000Z" },
+      ],
+    });
+    for (const [id, status] of [
+      ["parity-active", SESSION_STATUS.ACTIVE],
+      ["parity-inactive", SESSION_STATUS.INACTIVE],
+    ] as const) {
+      await insertSqliteSession(db, id, {
+        status,
+        startedAt: "2026-09-21T11:00:00.000Z",
+        updatedAt: "2026-09-21T11:30:00.000Z",
+        metadata,
+      });
+      await insertSqliteEvent(db, id, "2026-09-21T11:10:00.000Z");
+      await insertSqliteAgent(db, id, `${id}-agent`);
+      await db.run(
+        "UPDATE events SET tool_name = 'Bash' WHERE session_id = $1",
+        id
+      );
+    }
+    const listItem = async (id: string) => {
+      const response = await db.syncSource.projectSessionList?.({
+        request: { ids: [id], quality: "all", limit: 10, offset: 0 },
+        computeTargetId: null,
+        users: [],
+      });
+      return response?.items[0];
+    };
+    await listItem("parity-active");
+    assert.equal(await currentRevisionRowCount(db, "parity-active"), 1);
+    const persisted = await listItem("parity-active");
+    const inactive = await listItem("parity-inactive");
+
+    assert.ok(persisted && inactive);
+    assert.equal(persisted.toolUseCount, 1);
+    for (const key of PROJECTION_PARITY_KEYS) {
+      assert.deepEqual(persisted[key], inactive[key], key);
+    }
+  } finally {
+    await db.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("a malformed stored projection of an inactive session is repaired through the list read", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "iss-13721-repair-"));
+  const db = await openSqliteAgentDatabase({
+    dataDir: path.join(dir, "store"),
+    detectBillingMode: () => "api",
+  });
+  try {
+    const sessionId = "repair-inactive";
+    await insertSqliteSession(db, sessionId, {
+      status: SESSION_STATUS.INACTIVE,
+    });
+    await insertSqliteEvent(db, sessionId, "2026-09-21T11:10:00.000Z");
+    const list = () =>
+      db.syncSource.projectSessionList?.({
+        request: { ids: [sessionId], quality: "all", limit: 10, offset: 0 },
+        computeTargetId: null,
+        users: [],
+      });
+    const first = await list();
+    await db.run(
+      "UPDATE session_list_trace_projection SET payload = $2 WHERE session_id = $1",
+      sessionId,
+      JSON.stringify({ malformed: true })
+    );
+
+    const repaired = await list();
+
+    assert.deepEqual(repaired?.items, first?.items);
+    const rows = await db.prisma.client.$queryRawUnsafe<
+      Array<{ payload: string }>
+    >(
+      "SELECT json(payload) AS payload FROM session_list_trace_projection WHERE session_id = $1",
+      sessionId
+    );
+    assert.equal(rows.length, 1);
+    assert.equal(JSON.parse(rows[0]?.payload ?? "{}").malformed, undefined);
+  } finally {
+    await db.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("an event tying an active session's latest timestamp still reaches the persisted projection", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "iss-13721-tie-"));
+  const db = await openSqliteAgentDatabase({
+    dataDir: path.join(dir, "store"),
+    detectBillingMode: () => "api",
+  });
+  try {
+    const sessionId = "tie-active";
+    const tieAt = "2026-09-21T11:10:00.000Z";
+    await insertSqliteSession(db, sessionId, { status: SESSION_STATUS.ACTIVE });
+    await insertSqliteEvent(db, sessionId, tieAt);
+    const list = () => listSessionItem(db, sessionId);
+    const first = await list();
+    await db.run(
+      `INSERT INTO events (id, session_id, event_type, tool_name, created_at)
+       VALUES ('tie-error', $1, 'tool_error', 'Bash', $2)`,
+      sessionId,
+      tieAt
+    );
+
+    const second = await list();
+
+    assert.equal(first?.errorCount, 0);
+    assert.equal(second?.errorCount, 1);
+    assert.equal(second?.toolUseCount, 1);
+    assert.deepEqual(await list(), second);
+  } finally {
+    await db.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+const LEGACY_PAYLOADS: [string, string][] = [
+  ["a JSON array", "[]"],
+  ["a JSON null", "null"],
+  ["an empty object", "{}"],
+  [
+    "a negative count",
+    JSON.stringify({
+      agentCount: -1,
+      errorCount: 0,
+      fields: {},
+      lastActivityAt: null,
+      toolUseCount: 0,
+    }),
+  ],
+  [
+    "a fractional count",
+    JSON.stringify({
+      agentCount: 0.5,
+      errorCount: 0,
+      fields: {},
+      lastActivityAt: null,
+      toolUseCount: 0,
+    }),
+  ],
+];
+for (const [label, payload] of LEGACY_PAYLOADS) {
+  test(`a current-revision active projection stored as ${label} is rebuilt by the list read`, async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "iss-13721-legacy-"));
+    const db = await openSqliteAgentDatabase({
+      dataDir: path.join(dir, "store"),
+      detectBillingMode: () => "api",
+    });
+    try {
+      const sessionId = "legacy-active";
+      await insertSqliteSession(db, sessionId, {
+        status: SESSION_STATUS.ACTIVE,
+      });
+      await insertSqliteEvent(db, sessionId, "2026-09-21T11:10:00.000Z");
+      const first = await listSessionItem(db, sessionId);
+      await db.run(
+        "UPDATE session_list_trace_projection SET payload = $2 WHERE session_id = $1",
+        sessionId,
+        payload
+      );
+
+      assert.deepEqual(await listSessionItem(db, sessionId), first);
+
+      const rows = await db.prisma.client.$queryRawUnsafe<
+        Array<{ payload: string }>
+      >(
+        "SELECT json(payload) AS payload FROM session_list_trace_projection WHERE session_id = $1 AND revision = $2",
+        sessionId,
+        SESSION_LIST_TRACE_PROJECTION_REVISION
+      );
+      assert.equal(rows.length, 1);
+      assert.notEqual(rows[0]?.payload, payload);
+    } finally {
+      await db.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+}
+
+async function listSessionItem(
+  db: Awaited<ReturnType<typeof openSqliteAgentDatabase>>,
+  sessionId: string
+) {
+  const response = await db.syncSource.projectSessionList?.({
+    request: { ids: [sessionId], quality: "all", limit: 10, offset: 0 },
+    computeTargetId: null,
+    users: [],
+  });
+  return response?.items[0];
+}
+
+async function currentRevisionRowCount(
+  db: Awaited<ReturnType<typeof openSqliteAgentDatabase>>,
+  sessionId: string
+): Promise<number> {
+  const rows = await db.prisma.client.$queryRawUnsafe<
+    Array<{ count: number | bigint }>
+  >(
+    "SELECT COUNT(*) AS count FROM session_list_trace_projection WHERE session_id = $1 AND revision = $2",
+    sessionId,
+    SESSION_LIST_TRACE_PROJECTION_REVISION
+  );
+  return Number(rows[0]?.count ?? 0);
+}
+
+const PROJECTION_PARITY_KEYS = [
+  "activityBuckets",
+  "agentCount",
+  "autonomy",
+  "errorCount",
+  "lastActivityAt",
+  "markers",
+  "phases",
+  "steeringEpisodes",
+  "toolUseCount",
+  "wallClock",
+] as const;

@@ -24,22 +24,8 @@ import {
 import { desktopAgentSessionsSyncService } from "./service";
 import { sessionSyncReceiptWrite } from "./sync-receipt";
 
-/**
- * FEA-3425: explicit function ceiling for the bulk sync upsert. The desktop
- * client aborts at 30s (parity with the socket transport's ack timeout), so the
- * function gets headroom above that: a slow-but-successful upsert commits
- * server-side and the client's retry lands on the idempotent upsert, instead of
- * the platform default killing the transaction mid-flight with a non-JSON
- * response the client cannot taxonomize.
- */
 export const maxDuration = 60;
 
-/**
- * Targeted desktop session sync over the same API-key channel used by
- * local-first trace comments. This lets a desktop comment create the cloud
- * parent SESSION artifact before uploading the comment without waiting behind
- * the bulk relay backfill queue.
- */
 export const POST = withAnyAuth<
   DesktopAgentSessionsSyncResponse,
   "/desktop/agent-sessions/sync"
@@ -83,18 +69,11 @@ export const POST = withAnyAuth<
         ) {
           return badRequestResponse("Invalid agent-session sync payload", {
             code: DesktopAgentSessionsSyncErrorCode.ValidationFailed,
-            // ISS-5090: hand back the stable, value-free field/path summary so the
-            // desktop can log WHY the payload was rejected. Additive and optional —
-            // omitted (never `null`) when the failure carried none, so an older
-            // client that ignores `details` is unaffected.
             ...(result.error.detail
               ? { details: { reason: result.error.detail } }
               : {}),
           });
         }
-        // FEA-3425: an ownership rejection carries its own code — the desktop
-        // must re-resolve its identity on it, since waiting never fixes a wrong
-        // computeTargetId.
         if (result.error.reason === Status.Forbidden) {
           return forbiddenResponse({
             code: DesktopAgentSessionsSyncErrorCode.TargetNotOwned,
@@ -106,9 +85,6 @@ export const POST = withAnyAuth<
             FIXED_WINDOW_RATE_LIMIT_RETRY_AFTER_SECONDS
           );
         }
-        // ISS-7767: hand the span a CLASSIFIABLE cause. A bare `reason` string
-        // names no error class, so this 500 — the route's unclassified fallthrough
-        // — recorded `app.error.source` with no `error.type` at all.
         return errorResponse(
           "Failed to sync agent session",
           new DesktopAgentSessionsSyncError(result.error.reason),

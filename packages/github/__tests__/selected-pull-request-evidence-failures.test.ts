@@ -51,14 +51,6 @@ describe("getSelectedPullRequestEvidence failure, cancellation, and deadlines", 
     expect(mockCompareCommitsWithBasehead).not.toHaveBeenCalled();
   });
 
-  /**
-   * The two placements `normalizeRepoFullName` would otherwise absorb: a
-   * leading or trailing slash folds away and the read would answer about a
-   * repository the caller never named. Every other slash over-segments the
-   * folded name and is refused downstream regardless, so these are the cases
-   * that depend on the entry guard — and a guard that rejected only after
-   * issuing the request would already have leaked the call.
-   */
   it("rejects a slash-carrying repository component before provider I/O", async () => {
     const leading = await getSelectedPullRequestEvidence(
       octokit,

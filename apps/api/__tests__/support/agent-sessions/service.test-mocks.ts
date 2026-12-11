@@ -1,7 +1,3 @@
-// Mock singletons + module-mock factories for the agent-sessions test
-// suites. This file must import nothing but vitest: it is dynamically
-// imported inside vi.mock factories, so any app import here would
-// deadlock the mock registry (factory -> app module -> mocked module).
 import { type Mock, vi } from "vitest";
 
 export const mocks: {
@@ -10,21 +6,12 @@ export const mocks: {
   withDb: Mock & { tx: Mock };
   emitTelemetryMetric: Mock;
 } = {
-  // ISS-9859: distinct from `dbNull`, because a NULL-safe JSON-path filter uses
-  // both and a test that cannot tell them apart proves neither.
   anyNull: Symbol("any-null"),
   dbNull: Symbol("db-null"),
   withDb: Object.assign(vi.fn(), { tx: vi.fn() }),
   emitTelemetryMetric: vi.fn(),
 };
 
-/**
- * A minimal `Prisma.sql` fragment stand-in: exposes `.sql` (composed text with
- * `?` placeholders), `.strings` (the raw template chunks), and `.values` (the
- * flattened bound parameters) so tests can introspect the composed query without
- * a real Postgres driver. Faithful enough for `Prisma.sql`/`Prisma.join`
- * composition and the FEA-4276 reconciled-cost reader's raw aggregate.
- */
 type SqlFragment = { sql: string; strings: string[]; values: unknown[] };
 
 function isSqlFragment(value: unknown): value is SqlFragment {
@@ -44,7 +31,6 @@ function sqlTag(
   const values: unknown[] = [];
   for (const [index, expression] of expressions.entries()) {
     if (isSqlFragment(expression)) {
-      // Splice a nested fragment's text/params inline (e.g. Prisma.join output).
       const merged = `${parts.pop() ?? ""}${expression.sql}${
         strings[index + 1] ?? ""
       }`;
@@ -79,6 +65,7 @@ export function databaseModuleMock(): {
     BRANCH: string;
     SESSION: string;
   };
+  ArtifactSubtype: Record<string, string>;
   GitHubInstallationStatus: { ACTIVE: string };
   Prisma: {
     AnyNull: symbol;
@@ -92,12 +79,18 @@ export function databaseModuleMock(): {
   withDb: Mock & { tx: Mock };
 } {
   return {
-    // Mirrors the Prisma `ArtifactType` enum values used by the session-detail
-    // select (records.ts filters the artifact-link lane by target type).
     ArtifactType: {
       DOCUMENT: "DOCUMENT",
       BRANCH: "BRANCH",
       SESSION: "SESSION",
+    },
+    ArtifactSubtype: {
+      PRD: "PRD",
+      IMPLEMENTATION_PLAN: "IMPLEMENTATION_PLAN",
+      TEMPLATE: "TEMPLATE",
+      FEATURE: "FEATURE",
+      DOC: "DOC",
+      ISSUE: "ISSUE",
     },
     GitHubInstallationStatus: {
       ACTIVE: "ACTIVE",
@@ -107,12 +100,8 @@ export function databaseModuleMock(): {
       DbNull: mocks.dbNull,
       empty: sqlTag([""] as const),
       sql: sqlTag,
-      // Prisma.raw: literal text, no bound values.
       raw: (text: string) => sqlTag([text]),
       join: sqlJoin,
-      // ISS-6892: the sorted list paths open their page read at
-      // `RepeatableRead` so the count and the streamed page share one snapshot
-      // (`withSessionListSnapshot`). Mirrors the Prisma enum member by value.
       TransactionIsolationLevel: { RepeatableRead: "RepeatableRead" },
     },
     withDb: mocks.withDb,
@@ -121,4 +110,46 @@ export function databaseModuleMock(): {
 
 export function telemetryModuleMock(): { emitTelemetryMetric: Mock } {
   return { emitTelemetryMetric: mocks.emitTelemetryMetric };
+}
+
+type SessionListReadWindow = { offset: number; limit: number };
+type InstalledSessionDetailDb = {
+  sessionDetail: {
+    findMany: (args: {
+      skip: number;
+      take: number;
+      omit: { state: true };
+    }) => Promise<unknown[] | undefined>;
+    count: () => Promise<number | undefined>;
+  };
+};
+
+export const readSessionListOffsetPageMock: Mock = vi.fn(
+  async (
+    input: { filters?: { quality?: string } },
+    window: SessionListReadWindow
+  ) => {
+    const read = <T>(
+      run: (db: InstalledSessionDetailDb) => Promise<T>
+    ): Promise<T> => mocks.withDb(run) as Promise<T>;
+    const items = await read((db) =>
+      db.sessionDetail.findMany({
+        skip: window.offset,
+        take: window.limit,
+        omit: { state: true },
+      })
+    );
+    const total = await read((db) => db.sessionDetail.count());
+    const idleCount =
+      input.filters?.quality === "substantive"
+        ? await read((db) => db.sessionDetail.count())
+        : 0;
+    return { items: items ?? [], total: total ?? 0, idleCount: idleCount ?? 0 };
+  }
+);
+
+export function compiledSessionListReadModuleMock(): {
+  readSessionListOffsetPage: Mock;
+} {
+  return { readSessionListOffsetPage: readSessionListOffsetPageMock };
 }

@@ -3,13 +3,14 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { SESSION_MESH_MESSAGE_KIND } from "@repo/api/src/types/session-mesh";
+import { SESSION_MESH_RUNTIME_MARKER } from "@repo/api/src/types/session-mesh-local";
 import { vi } from "vitest";
 import type { SessionMeshHookEvent } from "../src/main/session-mesh/session-mesh-hook-contract.js";
 import {
   SessionMeshRuntime,
   type SessionMeshRuntimeOptions,
 } from "../src/main/session-mesh/session-mesh-runtime.js";
-import { SESSION_MESH_RUNTIME_MARKER } from "../src/main/session-mesh/session-mesh-runtime-marker.js";
+import type { SessionMeshWakeBudget } from "../src/main/session-mesh/session-mesh-wake-budget.js";
 import type { ResolvedSessionMeshWorkspace } from "../src/main/session-mesh/session-mesh-workspace.js";
 
 export const meshToken = "b".repeat(64);
@@ -55,10 +56,8 @@ export function meshDelivery(input: {
   summary: string;
   kind?: MessageKind;
   authorAgentId?: string | null;
-  /** The server's own relevance verdict, as the inbox row carries it. */
   relevance?: Record<string, unknown>;
   paths?: string[];
-  /** When the message stops being delivered — a `claim`'s live window. */
   expiresAt?: string;
 }) {
   return {
@@ -89,7 +88,7 @@ export function meshDelivery(input: {
   };
 }
 
-function rosterView(agentId: string) {
+function rosterView(agentId: string, lineage: Record<string, unknown> = {}) {
   return {
     agentId,
     repository: meshRepository,
@@ -98,7 +97,7 @@ function rosterView(agentId: string) {
     configurationHash: null,
     harness: "codex",
     capabilities: [],
-    lineage: {},
+    lineage,
     context: {},
     paths: [],
     symbols: [],
@@ -134,9 +133,6 @@ type Responder = (
 const createdDirectories: string[] = [];
 const createdRuntimes: SessionMeshRuntime[] = [];
 
-/** One Session Mesh runtime wired to a recording cloud fake and a real
- * on-disk ledger directory. Everything created here is torn down by
- * {@link disposeMeshHarnesses}. */
 export function createMeshHarness(directory?: string) {
   const dir =
     directory ?? mkdtempSync(path.join(os.tmpdir(), "mesh-cov-iss11283-"));
@@ -150,6 +146,7 @@ export function createMeshHarness(directory?: string) {
     now: number;
     inboxFor: (agentId: string) => ReturnType<typeof meshDelivery>[];
     roster: () => string[];
+    rosterLineage?: (agentId: string) => Record<string, unknown>;
     rosterCursor?: string;
     respond: Responder;
   } = {
@@ -199,6 +196,8 @@ export function createMeshHarness(directory?: string) {
     invalidateAccessToken: () => undefined,
     resolveWorkspace,
     fetch: fetchFake,
+    codexWake: null,
+    grokWake: null,
     log: (message) => logs.push(message),
     now: () => state.now,
     monotonicNow: () => 0,
@@ -238,6 +237,8 @@ export function createMeshHarness(directory?: string) {
           evidence?: Record<string, unknown>;
         }
       >;
+      sessions?: Array<{ agentId: string; touched: number }>;
+      wakeBudgets?: Record<string, SessionMeshWakeBudget>;
     } {
       return JSON.parse(readFileSync(ledgerFile, "utf8"));
     },
@@ -252,6 +253,7 @@ function defaultResponse(
   state: {
     inboxFor: (agentId: string) => ReturnType<typeof meshDelivery>[];
     roster: () => string[];
+    rosterLineage?: (agentId: string) => Record<string, unknown>;
     rosterCursor?: string;
   }
 ): Response {
@@ -262,12 +264,20 @@ function defaultResponse(
   }
   if (request.method === "GET" && request.path === "/session-mesh/presence") {
     return envelope({
-      agents: state.roster().map(rosterView),
+      agents: state
+        .roster()
+        .map((agentId) => rosterView(agentId, state.rosterLineage?.(agentId))),
       ...(state.rosterCursor ? { nextCursor: state.rosterCursor } : {}),
     });
   }
   if (request.method === "DELETE") {
     return envelope({ removed: 1 });
+  }
+  if (request.path === "/session-mesh/presence/batch") {
+    return Response.json(
+      { success: false, error: "Not found" },
+      { status: 404 }
+    );
   }
   if (request.path === "/session-mesh/presence") {
     return envelope({ presence: { agentId: request.body?.agentId } });
@@ -289,12 +299,6 @@ export function isInboxGet(request: MeshRequest): boolean {
   return request.method === "GET" && request.path === "/session-mesh/inbox";
 }
 
-/** Resolves to the promise's value if it settled within one macrotask,
- * otherwise to the string "pending". Use it only to observe an IMMEDIATE
- * settlement, such as a refusal the runtime returns as an already-resolved
- * promise. A "pending" result proves only that the promise had not settled
- * after one macrotask, not that it is parked, so no test asserts "pending";
- * parked waiters are proven by releasing them and checking what they get. */
 export function valueAfterOneMacrotask<T>(
   promise: Promise<T>
 ): Promise<T | "pending"> {

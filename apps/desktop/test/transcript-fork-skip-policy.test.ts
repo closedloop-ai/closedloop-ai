@@ -1,9 +1,3 @@
-/**
- * ISS-12552 (PRD-800 "Rollout"): the live-hook token reader skips a
- * fork's inherited history (a stamped `forkedFrom` replay) only under a fork
- * skip, which the hook passes with the attribution policy on. Without one it
- * counts the history, as it did before PRD-800.
- */
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

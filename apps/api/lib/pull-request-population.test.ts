@@ -22,18 +22,12 @@ import { sessionBranchPrPopulationLinkWhere } from "./session-pr-links";
 describe("sessionLinkedPullRequestLinkWhere", () => {
   it("scopes the link to session sources on the RELATES_TO edge, excluding prose kinds", () => {
     const link = sessionLinkedPullRequestLinkWhere("org-1");
-    // Source org check: a foreign-org session must not admit (see the
-    // builder's comment; the schema does not force source org = link org).
     expect(link.source).toEqual({
       type: ArtifactType.Session,
       organizationId: "org-1",
     });
     expect(link.linkType).toBe(LinkType.RelatesTo);
-    // Index reachability: every artifact_links index is org-leading, so the
-    // link filter carries the org even though callers scope the branch.
     expect(link.organizationId).toBe("org-1");
-    // The two strong session→PR kinds plus the non-prose session→branch arm
-    // shared by the Delivery population.
     expect(link.OR).toEqual([
       {
         metadata: {
@@ -65,15 +59,6 @@ describe("sessionLinkedPullRequestLinkWhere", () => {
               },
             ],
           },
-          // A prose-derived branch mention must not admit (ISS-5823): the arm
-          // matches the reconciler's NOT-prose gate, not a push-method
-          // allowlist. ISS-7905: the absent-`method` arm is load-bearing rather
-          // than defensive — a bare `NOT` over this JSON path is SQL NULL when
-          // the key is missing, which is the desktop lane's own shape, so the
-          // arm selected almost nothing. `orgMergedPullRequestMembershipSql`
-          // below spells the same guard with `COALESCE(metadata ? 'method',
-          // FALSE)`, and the Postgres behaviour is pinned in
-          // `agent-session-delivery-metrics.integration.test.ts`.
           {
             OR: [
               { metadata: { path: ["method"], equals: Prisma.AnyNull } },
@@ -108,7 +93,6 @@ describe("orgMergedPullRequestMembershipSql", () => {
     const sql = orgMergedPullRequestMembershipSql("org-1");
     const text = sql.sql;
     expect(text).toContain("p.last_verified_at IS NOT NULL");
-    // Org-leading, so the EXISTS walks the org-leading artifact_links index.
     expect(text).toContain("al.organization_id =");
     expect(text).toContain("sa.organization_id =");
     expect(text).toContain("al.target_id = p.branch_artifact_id");
@@ -127,7 +111,6 @@ describe("orgMergedPullRequestMembershipSql", () => {
     expect(sql.values).toEqual(
       expect.arrayContaining(["^/+", "/+$", "%.git", 4])
     );
-    // No provenance arm survives in the SQL dialect either.
     expect(text).not.toContain("fetch_mechanism");
     expect(text).not.toContain("fetch_credential_type");
     expect(text).not.toContain("github_id");
@@ -146,25 +129,12 @@ describe("orgMergedPullRequestMembershipSql", () => {
     );
   });
 
-  /**
-   * ISS-8424 + ISS-8426: the census's linked probe is this predicate with the
-   * verification clause removed, so it must be this predicate's own text.
-   *
-   * A substring assertion rather than a shape one, because the two used to be
-   * separate spellings that agreed by review alone: the census's half then
-   * stopped at the Metric link kinds while this one went on to require the link
-   * to NAME the row's `repo#number`, so a merged row admitted by neither made
-   * the census report a pending measurement over a population the count had
-   * already measured as 0. Re-forking them fails here.
-   */
   it("is the census linkage predicate plus the verification clause", () => {
     const merged = orgMergedPullRequestMembershipSql("org-1").sql;
     const linked = sessionLinkedPullRequestMembershipSql("org-1").sql;
 
     expect(merged).toContain(linked);
     expect(linked).not.toContain("p.last_verified_at IS NOT NULL");
-    // The identity conjunct is what separates a candidate row from any row on a
-    // session-linked branch, and the census has to apply it too.
     expect(linked).toContain("jsonb_typeof(al.metadata) = 'object'");
     expect(linked).toContain("p.number::text");
   });
@@ -336,25 +306,6 @@ describe("org merged pull request admission helpers", () => {
     ).toEqual([admitted]);
   });
 
-  /**
-   * ISS-8265 review (whitlockk, codex on PR #6246): both arms compose ONE metadata
-   * decision.
-   *
-   * The guard used to be reachable only from the session→PR arm, so a
-   * session→branch link whose `prRefs` is a scalar — which
-   * `parseSessionPrLinkMetadata` and `isNonProseSessionBranchLink` both reject —
-   * was admitted by this dialect alone, and the SQL totals then counted a PR the
-   * Prisma scan and the Delivery rows dropped.
-   *
-   * Asserted per ALIAS rather than on the whole statement, because a guard on
-   * `al.metadata` alone satisfies any assertion that only asks whether the text
-   * appears somewhere: the branch arm reads `branch_link.metadata`, so naming
-   * that alias is what makes the assertion able to fail.
-   *
-   * The behavioural twin runs against real Postgres in
-   * `delivery-cross-surface-reused-branch.integration.test.ts`, which seeds the
-   * malformed link and the well-formed control and reads both dialects.
-   */
   it("guards link metadata on the branch arm, not only the session-to-PR arm", () => {
     const text = sessionLinkedPullRequestMembershipSql("org-1").sql;
 
@@ -364,11 +315,6 @@ describe("org merged pull request admission helpers", () => {
       expect(text).toContain(`jsonb_typeof(${alias}->'prRefs') = 'array'`);
       expect(text).toContain(`jsonb_typeof(${alias}->'prNumber') = 'number'`);
     }
-    // The full link schema's `method` is asserted on the branch arm ONLY: its
-    // mirror parses `sessionPrLinkMetadataSchema`, while the session→PR arms
-    // classify through the identity schema, which passes `method` through
-    // unread. Asserting it on `al` too would narrow this dialect past its own
-    // mirror — the same divergence pointing the other way.
     expect(text).toContain("jsonb_typeof(branch_link.metadata->'method')");
     expect(text).not.toContain("jsonb_typeof(al.metadata->'method')");
   });

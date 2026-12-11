@@ -6,13 +6,6 @@ import {
 } from "@repo/api/src/types/feature-flag-overrides";
 import { recordServerCheckedFeatureFlags } from "./checked-feature-flags-store";
 
-/**
- * ISS-12048: wraps the API client's fetch while Dev Mode is on. Each request
- * carries this browser's overrides in a header (restriction keys already
- * dropped), and the flags the API reports it checked are recorded for the
- * overlay. The API decides for itself whether the caller is in Dev Mode; the
- * header is never trusted as a claim.
- */
 export function withFeatureFlagOverrides(doFetch: typeof fetch): typeof fetch {
   return async (input, init) => {
     const page = readCurrentPagePath();
@@ -27,7 +20,6 @@ export function withFeatureFlagOverrides(doFetch: typeof fetch): typeof fetch {
   };
 }
 
-/** Web uses the pathname; Desktop's hash router owns the path after `#/`. */
 function readCurrentPagePath(): string {
   const hash = globalThis.location?.hash;
   if (hash?.startsWith("#/")) {
@@ -36,7 +28,6 @@ function readCurrentPagePath(): string {
   return globalThis.location?.pathname ?? "/";
 }
 
-/** The stored overrides as the header's JSON; `{}` when there are none. */
 function readStoredOverridesJson(): string {
   let raw: string | null = null;
   try {

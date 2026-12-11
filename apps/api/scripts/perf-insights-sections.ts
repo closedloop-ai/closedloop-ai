@@ -1,41 +1,9 @@
-/**
- * ISS-7513 — per-query wall-time profile of the /insights/* dashboard sections.
- *
- * WHY THIS EXISTS ALONGSIDE THE API LANE. `scripts/perf/api-workload.ts` drives
- * the routes over HTTP, which is the right shape for end-to-end numbers and the
- * wrong one for "which STATEMENT is slow": it cannot see inside a section's
- * `Promise.all`, and it cannot run at all without a PostHog-enrolled bearer
- * (`docs/runbooks/performance-profiling.md` — "Known gap — the Dashboard phase
- * 403s for a seed-minted bearer"). This profiles the service layer directly, so
- * it needs no auth, no flag, and no server, and it attributes wall time to the
- * individual query the section is waiting on.
- *
- * Sections fan their queries out concurrently, so a section's wall time is
- * roughly its SLOWEST query, not the sum. Both are reported: the per-query table
- * names the statement to fix, the section total says whether fixing it moved
- * the number a reader actually waits on.
- *
- * WRITES, so it refuses anything but a local `closedloop_perf` database through
- * the same `checkDatabaseUrl` guard the desktop-snapshot import uses — a
- * mistyped host must never seed rows into a shared database.
- *
- *   docker run -d --name perf-pg -p 5442:5432 \
- *     -e POSTGRES_PASSWORD=password -e POSTGRES_DB=closedloop_perf postgres:16
- *   export DATABASE_URL=postgresql://postgres:password@localhost:5442/closedloop_perf
- *   pnpm -C packages/database exec prisma migrate deploy
- *   pnpm -C apps/api perf:insights-sections -- --sessions 400 --events-per-session 60
- *
- * Re-running reuses the corpus unless `--seed` is passed, so a before/after pair
- * measures the same rows.
- */
-
 import { InsightsPeriod, InsightsScope } from "@repo/api/src/types/insights";
 import { fetchAgentPipelineGraph } from "@/app/insights/agent-pipeline";
 import { fetchAgentsSpendBreakdowns } from "@/app/insights/agents-spend";
 import { fetchActivityHeatmap } from "@/app/insights/lib/activity-heatmap";
 import { insightsService } from "@/app/insights/service";
 import {
-  countEvents,
   fetchEventTypeBuckets,
   fetchEventVolume,
   fetchToolUsageBuckets,
@@ -69,13 +37,6 @@ const DEFAULT_SESSIONS = 400;
 const DEFAULT_EVENTS_PER_SESSION = 60;
 const DEFAULT_REPEATS = 5;
 const WINDOW_DAYS = 90;
-/**
- * How far back the seeded corpus reaches. Deliberately much wider than the
- * 90-day window under test: an index on a timestamp only earns its keep when
- * the window is SELECTIVE, so a corpus that fits entirely inside the window
- * measures a planner correctly choosing a sequential scan and proves nothing
- * about a real org carrying years of history.
- */
 const DEFAULT_HISTORY_DAYS = 730;
 const MS_PER_DAY = 86_400_000;
 
@@ -120,7 +81,6 @@ async function main(): Promise<void> {
   process.stdout.write(`\n## Corpus\n\n${population}\n`);
 
   const perQuery = await measureAll(args.repeats, [
-    ["utilization countEvents", () => countEvents(ctx, start, end)],
     [
       "utilization fetchEventTypeBuckets",
       () => fetchEventTypeBuckets(ctx, start, end),
@@ -231,7 +191,6 @@ async function measureAll(
   return timings;
 }
 
-/** One warmup (planner/cache), then `repeats` timed runs; median and p95. */
 async function measure(
   label: string,
   repeats: number,

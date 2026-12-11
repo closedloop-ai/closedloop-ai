@@ -7,17 +7,9 @@ import {
 import { RealtimeErrorCode } from "@repo/realtime-contract/error-codes";
 
 export type LazyRealtimePort = RealtimeClientPort & {
-  /** Closes the client if one was built; a join after this only polls. */
   close: () => void;
 };
 
-/**
- * PLN-2162 decision 9: the client, and with it the socket and the token
- * fetch, is built on the first join rather than when the port is mounted.
- * Until then the port reads `connecting`, the status a new client starts in.
- * The client is closed when its last join leaves, and a client that closed
- * itself is replaced, so the next join builds a fresh one either way.
- */
 export function createLazyRealtimePort(
   createClient: () => RealtimeClient
 ): LazyRealtimePort {
@@ -60,7 +52,6 @@ export function createLazyRealtimePort(
   return {
     join(channel, listener) {
       if (closed) {
-        // What a closed client tells a late join, so the listener still polls.
         listener.onError?.(RealtimeErrorCode.Internal);
         const poll = startListenerPoll(listener, false);
         return () => poll?.stop();

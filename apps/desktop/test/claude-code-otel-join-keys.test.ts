@@ -1,22 +1,3 @@
-/**
- * ISS-7352 item F (JOIN-KEY half) and ISS-7481 — the per-event keys that join a
- * Claude Code OTel row back to Anthropic's own records, and the collisions they
- * make countable.
- *
- * The collision cases are the point of the file. Every one of these tables keys
- * on a tuple that includes a MILLISECOND instant, so two records the producer
- * genuinely distinguished can land on one key; the persister's upsert REPLACES,
- * so before these keys existed the second silently erased the first while the
- * batch summary reported both accepted. A test with one record per millisecond
- * passes identically with and without the fix and proves nothing — so each case
- * here asserts on a PAIR that collides, and on the `unusable` count that has to
- * announce the truncation.
- *
- * Item F's identity half (`organization.id`, `user.account_uuid`, …) is a
- * different grain — per-SESSION, one row in `claude_code_session_identity` — so
- * it is covered by `claude-code-otel-identity-capture.test.ts` rather than here.
- */
-
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { ClaudeCodeOtelAttributeKey } from "../src/main/otel/claude-code-otel-attributes.js";
@@ -53,14 +34,6 @@ const WORKFLOW_RUN_ID = "run_01HZY";
 const WORKFLOW_NAME = "nightly-review";
 
 test("ISS-7481: two decisions proved distinct by tool_use_id are COUNTED, not silently merged", () => {
-  // The reviewer's named case on PR #5526: several parallel `Read` calls
-  // auto-allowed from config. They agree on session, tool, millisecond,
-  // `decision` AND `source`, so every field the pre-fix comparison looked at
-  // says "one observation reported twice" — and `claude_code_permission_event`
-  // keys on `(session, tool_name, observed_at)`, so only one row can survive.
-  // `tool_use_id` is the harness's own identifier for the invocation, so a
-  // differing one PROVES two calls; it is the only thing that can make the
-  // truncation announce itself.
   const differing = normalizeClaudeCodeOtelExport(
     claudeLogExportOf(
       encodeLogRecords([
@@ -72,10 +45,6 @@ test("ISS-7481: two decisions proved distinct by tool_use_id are COUNTED, not si
   assert.equal(differing.unusable, 1);
   assert.equal(differing.signals.length, 1);
 
-  // The sibling on the same derivation: a byte-identical repeat is a
-  // re-delivered export, not a data problem, and must still collapse WITHOUT
-  // being counted. Asserting only the differing case would leave a guard that
-  // reports every retried batch as corrupt.
   const repeated = normalizeClaudeCodeOtelExport(
     claudeLogExportOf(
       encodeLogRecords([
@@ -89,10 +58,6 @@ test("ISS-7481: two decisions proved distinct by tool_use_id are COUNTED, not si
 });
 
 test("ISS-7352 item F: two failures from different prompts at one instant are COUNTED, not swallowed", () => {
-  // `claude_code_error_event`'s `occurrence_key` is built from the attempt and
-  // request identifiers, so two `api_error` records carrying NEITHER reduce to
-  // one key. `prompt.id` is then the only thing left saying they are two
-  // failures from two prompts.
   const differing = normalizeClaudeCodeOtelExport(
     claudeLogExportOf(
       encodeLogRecords([
@@ -114,11 +79,6 @@ test("ISS-7352 item F: two failures from different prompts at one instant are CO
 });
 
 test("ISS-7352 item F: two api_requests proved distinct by request_id are COUNTED, not swallowed", () => {
-  // This table's natural key is `(session, started_at, model)` and `started_at`
-  // is DERIVED — the completion stamp less the duration, at millisecond
-  // resolution — so two real requests can easily land on one key. Anthropic
-  // issues one `request_id` per request, which makes a differing one proof the
-  // collision is two requests rather than one re-sent export.
   const differing = normalizeClaudeCodeOtelExport(
     claudeLogExportOf(
       encodeLogRecords([
@@ -143,10 +103,6 @@ test("ISS-7352 item F: two api_requests proved distinct by request_id are COUNTE
 });
 
 test("ISS-7352 item F: an event's join keys reach its persisted row", async () => {
-  // Drives the WIRED receiver, so this proves the production path — receiver,
-  // normalizer, db facade, persister, column — and not just the reader under
-  // it. A unit assertion on the signal would stay green if the persister never
-  // learned the new columns.
   const { db, cleanup } = await openTestDatabase();
   try {
     await seedSession(db);
@@ -182,11 +138,6 @@ test("ISS-7352 item F: an event's join keys reach its persisted row", async () =
 });
 
 test("ISS-7352 item F: an absent join key is stored NULL, never an invented value", async () => {
-  // The counterfactual for the column defaults. These four are nullable on
-  // purpose — `workflow.*` exists only for a workflow-launched session — and a
-  // "" or a placeholder here would read as a real observation of an empty
-  // workflow name. NULL is what a reader has to see to know nothing was
-  // stamped.
   const { db, cleanup } = await openTestDatabase();
   try {
     await seedSession(db);
@@ -216,22 +167,6 @@ test("ISS-7352 item F: an absent join key is stored NULL, never an invented valu
   }
 });
 
-/**
- * The collision guard sees ONE export, and that boundary is now pinned.
- *
- * @whitlockk on this PR: two decisions arriving in SEPARATE requests each clear the
- * reducer, so neither batch observes a collision, `unusable` stays zero, and the
- * second upsert replaces the first row. That is real, and it is the documented
- * behaviour rather than a defect this PR introduces — the natural key
- * `(session, tool_name, observed_at)` has always been last-write-wins across
- * exports (ISS-7481), and ISS-7352 item F scopes this change to join keys.
- *
- * Moving the comparison to the persistence boundary would need a read-before-
- * write or a database-level guard on every side table, which is a different
- * change with a different risk. So this covers and narrows instead: the limit is
- * asserted here, so a future reader learns it from a failing test rather than
- * from a comment that might drift.
- */
 test("ISS-7481: the collision guard is per-export, and says so", () => {
   const first = normalizeClaudeCodeOtelExport(
     claudeLogExportOf(
@@ -244,17 +179,11 @@ test("ISS-7481: the collision guard is per-export, and says so", () => {
     )
   );
 
-  // Same session, tool and millisecond, differing `tool_use_id` — the exact pair
-  // that IS counted when it shares one export (the first test in this file).
-  // Split across two, neither batch can see the other, so nothing is counted.
   assert.equal(first.unusable, 0);
   assert.equal(second.unusable, 0);
   assert.equal(first.signals.length, 1);
   assert.equal(second.signals.length, 1);
 
-  // The narrowing, stated as an assertion rather than prose: what the guard
-  // proves is within-export distinctness, so the two signals are indistinguishable
-  // to the persister and the later write wins on the shared natural key.
   const firstDecision = first.signals[0];
   const secondDecision = second.signals[0];
   if (!(firstDecision && "observedAt" in firstDecision)) {
@@ -266,14 +195,6 @@ test("ISS-7481: the collision guard is per-export, and says so", () => {
   assert.equal(firstDecision.observedAt, secondDecision.observedAt);
 });
 
-/**
- * The mixed export's records are well-formed — provable without a receiver.
- *
- * The table assertions below run through the wired receiver, which CI executes
- * and a dev box may not. This case is the part that CAN fail locally: a record
- * whose required attributes are wrong normalizes to nothing, and the eight-row
- * assertion would then be reporting a fixture bug as a persistence bug.
- */
 test("ISS-7352 item F: every record in the mixed export normalizes", () => {
   const normalized = normalizeClaudeCodeOtelExport(
     claudeLogExportOf(encodeLogRecords(mixedCorrelatedExport()))
@@ -281,13 +202,7 @@ test("ISS-7352 item F: every record in the mixed export normalizes", () => {
 
   assert.equal(normalized.unusable, 0);
   assert.equal(normalized.signals.length, 8);
-  // Each carries the join keys, so a row later missing them is the persister's
-  // doing and not the reader's.
   for (const signal of normalized.signals) {
-    // The union has members that carry no correlation at all (cost usage,
-    // lines of code, session start, active time), so this narrows rather than
-    // casts — and a record that normalized to one of those fails HERE, naming
-    // the type, instead of reading `undefined` as a mismatch further down.
     if (!("promptId" in signal)) {
       assert.fail(`${signal.type} carries no event correlation`);
     }
@@ -298,7 +213,6 @@ test("ISS-7352 item F: every record in the mixed export normalizes", () => {
   }
 });
 
-/** One record per table the migration widened, every one correlated. */
 function mixedCorrelatedExport() {
   return [
     toolDecisionRecord({ toolUseId: "toolu_01MIX", correlated: true }),
@@ -329,15 +243,6 @@ function correlatedApiRequestRecord() {
   };
 }
 
-/**
- * ISS-7352 item F — the same join keys, on EVERY table the migration widened.
- *
- * The case above drives one table. Migration 0086 adds the four correlation
- * columns to EIGHT, and each writes through its own `create*Operation`, so a
- * single-table assertion leaves seven upserts free to drop the columns while it
- * stays green — the gap @whitlockk named. One mixed export exercises all eight in
- * the order a real exporter batches them, and every row is read back.
- */
 test("ISS-7352 item F: every event table persists the join keys", async () => {
   const { db, cleanup } = await openTestDatabase();
   try {
@@ -350,14 +255,11 @@ test("ISS-7352 item F: every event table persists the join keys", async () => {
         encodeLogRecords(mixedCorrelatedExport())
       );
       assert.equal(response.status, 200);
-      // ONE batch, not eight: `settled` counts export batches reaching
-      // persistence, and this is a single mixed export.
       await settled(1);
     } finally {
       await receiver.stop();
     }
 
-    // Every table the migration widened, read back from the real store.
     for (const table of [
       ClaudeCodeOtelTableName.PermissionEvent,
       ClaudeCodeOtelTableName.ApiRequest,
@@ -389,7 +291,6 @@ test("ISS-7352 item F: every event table persists the join keys", async () => {
   }
 });
 
-/** The four join keys, on every record the mixed export sends. */
 function correlationAttributes() {
   return {
     [ClaudeCodeOtelAttributeKey.PromptId]: PROMPT_ID,

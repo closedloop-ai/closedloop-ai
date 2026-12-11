@@ -56,11 +56,6 @@ export const VIBE_PROFILE_USAGE = [
   "  and https://app-stage-git-<branch>.preview.stage.example",
 ].join("\n");
 
-/**
- * Parses the CLI's argv (after the script path). Every flag takes exactly one
- * value; unknown flags and missing values are errors, so a typo cannot silently
- * fall back to a default profile location.
- */
 export function parseVibeProfileArgs(argv: readonly string[]): VibeProfileArgs {
   const [command, ...rest] = argv.filter((arg) => arg !== "--");
   const flags = parseFlags(rest);
@@ -134,7 +129,6 @@ function requireFlag(flags: ReadonlyMap<string, string>, name: string): string {
   return value;
 }
 
-/** `decideVibeProfileOrigins` as flag parsing: a refused pair is an error. */
 function allowedOrigins(
   apiOrigin: string,
   webOrigin: string

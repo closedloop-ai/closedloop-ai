@@ -9,30 +9,10 @@ import { AgentSessionSyncService } from "../src/main/agent-sync/agent-session-sy
 import { flushAgentSessionSync } from "./agent-session-sync-service-fixtures.js";
 import { FakeSyncSource, makeSyncedSession } from "./fake-sync-source.js";
 
-/**
- * ISS-7775 — the PRODUCTION WIRING, asserted through the real sync service.
- *
- * `data-sync-tier-egress.test.ts` proves the producer honors a content policy.
- * That is not the same claim as "the service hands it the user's actual level",
- * and the difference is invisible to every other test in this repo: the producer
- * resolves an unstated policy to WITHHOLDING, so a service that stopped
- * forwarding `dataSyncLevel` entirely would keep every metadata-tier assertion
- * green while silently blanking turn previews for `full`-tier users — a
- * capability loss, not a leak, and therefore one no privacy test would catch.
- *
- * So both directions are driven end to end here, from `getDataSyncLevel` through
- * hydration, payload preparation (the in-process preparer this service builds
- * when none is injected) and out to the batch `sendBatch` receives.
- *
- * The sentinel is prose, not a credential.
- */
-
 const TURN_TEXT_SENTINEL = "clsentinel-wiring-user-prompt";
 
 test("the sync service withholds turn text when the machine is on the metadata level", async () => {
   const sent = await sendOneBatchAtLevel(DataSyncLevel.Metadata);
-  // Anti-vacuity: the assertion below is satisfied by an ABSENT string, so a
-  // tick that shipped nothing at all would pass it while observing no payload.
   assert.ok(sent.length > 0, "no batch was sent, so nothing was observed");
   assert.equal(
     JSON.stringify(sent).includes(TURN_TEXT_SENTINEL),
@@ -42,9 +22,6 @@ test("the sync service withholds turn text when the machine is on the metadata l
 });
 
 test("the sync service still ships turn text when the machine is on the full level", async () => {
-  // POSITIVE CONTROL, and the assertion that actually needs the service to
-  // forward the level: the producer's default is to withhold, so this is red
-  // both when the wiring is missing and when it is wrong.
   const sent = await sendOneBatchAtLevel(DataSyncLevel.Full);
   assert.ok(sent.length > 0, "no batch was sent, so nothing was observed");
   assert.equal(
@@ -54,7 +31,6 @@ test("the sync service still ships turn text when the machine is on the full lev
   );
 });
 
-/** Run one real sync tick on a machine reporting `level`, and return the batches. */
 async function sendOneBatchAtLevel(
   level: DataSyncLevel
 ): Promise<AgentSessionSyncBatch[]> {

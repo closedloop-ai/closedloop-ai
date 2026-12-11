@@ -369,8 +369,6 @@ message: "${safeInvariantPrefix} ${SENSITIVE_PASSWORD_URL}"
     );
 
     expect(result).toBe(true);
-    // Order matters: the freshly-reset schema must be pre-stamped BEFORE the
-    // re-deploy, or the re-deploy re-runs the CONCURRENTLY build.
     expect(deps.callOrder).toEqual([
       "resetSchema",
       "prestampSkippableMigrations",
@@ -862,9 +860,6 @@ message: "${safeInvariantPrefix} ${SENSITIVE_PASSWORD_URL}"
 
   it("does not diagnose when a target SQLSTATE token appears only outside the Database error code field", async () => {
     const deps = createDeps();
-    // 42701 appears incidentally as a port number, but the structured
-    // "Database error code:" field is a non-target code. The migration name
-    // matches, so only the SQLSTATE-anchoring gate can reject this.
     const retryError = createDeployError({
       stderr: `
 Error: ${PrismaMigrateDeployErrorCode.MigrationFailedToApply}
@@ -930,12 +925,6 @@ ERROR: connection to server at "db.example.com" port 42701 failed
   });
 
   it("rethrows a P1001 connectivity error unchanged without any recovery side effects", async () => {
-    // Production path for an exhausted transient blip: migrate.ts's withRetry
-    // exhausts the P1001 retries and rethrows the original error, which lands
-    // here. P1001 is connectivity, not a migration-state code (P3005/P3009/
-    // P3018/P0001), so recovery must take the Rethrow branch — no reset, no
-    // rollback resolution, no recovery deploy retry, no re-registration — and
-    // the build fails loud on the original error.
     const deps = createDeps();
     const originalError = createDeployError({
       stderr:

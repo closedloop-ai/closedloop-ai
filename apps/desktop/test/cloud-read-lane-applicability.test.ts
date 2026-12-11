@@ -35,7 +35,6 @@ const snapshot = burndownSnapshot;
 describe("laneReadinessUnattested — finality comes from config (ISS-6206 review)", () => {
   const STRICT_READINESS = { strictLaneReadiness: true };
 
-  /** Everything drained except the transcript lane, which is merely stopped. */
   function stoppedTranscript(
     state: SyncLaneDrainState,
     transcriptSyncEnabled: boolean
@@ -62,8 +61,6 @@ describe("laneReadinessUnattested — finality comes from config (ISS-6206 revie
   }
 
   it("settles when the shortfall is a lane this config switched off", () => {
-    // The shipped default: transcript upload off. The lane is out of play for
-    // as long as the setting says so, so waiting cannot improve on this.
     const backlog = stoppedTranscript(SyncLaneDrainState.NeverStarted, false);
 
     assert.equal(backlog.state, CloudSyncBacklogState.Unknown);
@@ -71,9 +68,6 @@ describe("laneReadinessUnattested — finality comes from config (ISS-6206 revie
   });
 
   it("stays pending when the same lane is stopped with the switch ON", () => {
-    // Identical snapshot, identical drain state — the ONLY difference is the
-    // persisted setting. `never_started` with the feature enabled is a lane that
-    // has not started YET, and the next sample can genuinely change it.
     const backlog = stoppedTranscript(SyncLaneDrainState.NeverStarted, true);
 
     assert.equal(backlog.state, CloudSyncBacklogState.Unknown);
@@ -81,7 +75,6 @@ describe("laneReadinessUnattested — finality comes from config (ISS-6206 revie
   });
 
   it("stays pending on idle_not_running, whose gates reopen on their own", () => {
-    // Connectivity, credential, org policy and compute target all land here.
     assert.equal(
       stoppedTranscript(SyncLaneDrainState.IdleNotRunning, true)
         .laneReadinessUnattested,
@@ -90,8 +83,6 @@ describe("laneReadinessUnattested — finality comes from config (ISS-6206 revie
   });
 
   it("stays pending when a lane with no config answer is the one stopped", () => {
-    // The session lane has no configuration switch at all, so nothing can ever
-    // account for its stoppage and the aggregate must keep waiting on it.
     const backlog = resolveCloudSyncBacklog(
       projectCloudReadReadiness({
         importComplete: true,
@@ -118,10 +109,6 @@ describe("laneReadinessUnattested — finality comes from config (ISS-6206 revie
   });
 
   it("does not dismiss across stopped → outstanding without an intervening settle", () => {
-    // The sequence the review named. A lane whose gate is shut with a measured
-    // empty queue, then the gate reopens and real work appears. At no point in
-    // between may the backlog report a settled verdict, because that is what
-    // lets a startup surface latch shut before the work is ever shown.
     const stopped = stoppedTranscript(SyncLaneDrainState.IdleNotRunning, true);
     assert.equal(stopped.laneReadinessUnattested, false);
 

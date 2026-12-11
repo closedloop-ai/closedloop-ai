@@ -1,14 +1,6 @@
 import type { SVGProps } from "react";
 
-// Third-party brand marks that lucide-react does not ship an accurate glyph for.
-// These are generic, project-agnostic logos (not Closedloop domain concepts), so
-// they belong in the design system and are shared by every sign-in surface
-// (web sign-in, desktop onboarding) plus the prototypes — one canonical SVG each
-// instead of a byte-for-byte copy per file.
 
-// Multi-color Google "G". lucide has no brand-accurate Google logo, so this is
-// the official mark. Defaults to 16px to match the sign-in button icons; pass
-// width/height or className to override.
 export function GoogleGlyph(props: SVGProps<SVGSVGElement>) {
   return (
     <svg
@@ -38,9 +30,6 @@ export function GoogleGlyph(props: SVGProps<SVGSVGElement>) {
   );
 }
 
-// Solid GitHub "invertocat" mark. lucide-react's `Github` is a line-art outline
-// (the octocat silhouette with no filled body), so it reads as hollow on a
-// filled primary button; this is the official filled mark that reads as a logo.
 export function GitHubMark(props: SVGProps<SVGSVGElement>) {
   return (
     <svg

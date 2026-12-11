@@ -1,13 +1,3 @@
-/**
- * @file agent-session-sync-lane-wide-transport-throw.test.ts
- * @description ISS-10602: the mixed-failure fixture for the thrown-send fold,
- * driven through the whole session lane. One pass carries BOTH shapes the fold
- * must tell apart: a row whose own payload prep fails (charged to that row) and
- * a send that fails at the network (the lane's, charging nobody). A lane that
- * let the transport throw decide for the whole pass would either forgive the
- * failing row or charge the healthy one, and only a fixture holding both in the
- * same pass can see either mistake.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { MAX_CONSECUTIVE_TRANSPORT_ERRORS } from "../src/main/agent-sync/agent-session-sync-backoff-policy.js";

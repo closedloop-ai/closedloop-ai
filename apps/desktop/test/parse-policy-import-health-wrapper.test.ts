@@ -1,9 +1,3 @@
-/**
- * ISS-12552 (PRD-800 "Rollout"): in production the collector manager's
- * importer is the import-health wrapper. The policy a source was parsed under
- * must reach the store through it, so the session is imported, gated and
- * stamped under the worker's policy rather than the store's own.
- */
 import "./support/attribution-parse-policy.js";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -29,7 +23,6 @@ test("the import-health wrapper imports under the policy the source was parsed u
     tickMs: NO_AUTOMATIC_TICK_MS,
   });
   try {
-    // The store runs the attribution policy; the worker parsed under base.
     assert.equal(effectiveParsePolicy().attributionEvidence, true);
     const importer = tracker.wrapImporter(db.importer);
 

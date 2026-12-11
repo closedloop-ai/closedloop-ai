@@ -1,15 +1,3 @@
-/**
- * ISS-9842: the cataloged `DonutChart` (`components/ui/donut-chart.tsx`, NOT the
- * deprecated `primitives/donut-chart.tsx`) drawn against a POPULATION its
- * `data` is only a prefix of.
- *
- * Recharts' SVG layout does not measure inside jsdom, so the chart primitives
- * are stubbed the same way `packages/app`'s share-legend suite stubs them.
- * Everything under test stays real: the residual slice, the denominator the
- * shares are allocated over, the key and colour resolution, the `ChartContainer`
- * config, and the real `ChartLegendContent` that reads labels out of it.
- */
-
 import { CHART_OTHER_SERIES_COLOR } from "@closedloop-ai/design-system/components/ui/chart-colors";
 import {
   CHART_OTHER_SERIES_KEY,
@@ -22,7 +10,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 type Slice = { key: string; label: string; value: number };
 
-// Top-level per Ultracite's useTopLevelRegex.
 const SHARE_SUFFIX = /(\d+)%$/;
 const OTHER_LABEL = /^Other/;
 const startsWithDefaultOtherLabel = (content: string) =>
@@ -63,7 +50,6 @@ const { DonutChart } = await import(
   "@closedloop-ai/design-system/components/ui/donut-chart"
 );
 
-// Four of nine tools, 70 of 100 runs: the five omitted tools hold 30 runs.
 const PREFIX: Slice[] = [
   { key: "Bash", label: "Bash", value: 30 },
   { key: "Read", label: "Read", value: 20 },
@@ -107,14 +93,11 @@ describe("DonutChart residual wedge (ISS-9842)", () => {
       label: `Other tools (${OMITTED})`,
       value: POPULATION_TOTAL - PREFIX_SUM,
     });
-    // The share is over the population, not the prefix: 30 of 100, not 30 of 70.
     expect(screen.getByText("Bash 30%")).toBeInTheDocument();
     expect(
       screen.getByText(`Other tools (${OMITTED}) 30%`)
     ).toBeInTheDocument();
     expect(printedShares().reduce((sum, share) => sum + share, 0)).toBe(100);
-    // The one slice that is not an entity takes the neutral, never a palette
-    // slot a real tool could also be painted with.
     expect(sliceFills().at(-1)).toBe(CHART_OTHER_SERIES_COLOR);
     expect(sliceFills().slice(0, -1)).not.toContain(CHART_OTHER_SERIES_COLOR);
   });

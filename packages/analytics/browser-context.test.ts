@@ -68,4 +68,14 @@ describe("deployment attribution", () => {
       }).environment
     ).toBe(AppEnvironment.Preview);
   });
+  it("prioritizes a development deployment over production configuration", () => {
+    expect(
+      resolveBrowserAnalyticsContext({
+        surface: Surface.Marketing,
+        deploymentEnvironment: "development",
+        appEnvironment: "production",
+        siteUrl: "https://www.closedloop.ai",
+      }).environment
+    ).toBe(AppEnvironment.Development);
+  });
 });

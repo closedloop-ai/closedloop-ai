@@ -27,9 +27,6 @@ export function OnboardingChecklist() {
   const { visible, items, completedCount, totalCount } =
     useOnboardingChecklist();
 
-  // PRD-736 (ISS-10500): observed on the CARD, not inside the shared view
-  // hook — the invite spotlight reads the same view, and two observers would
-  // report every flip twice.
   useOnboardingChecklistCompletionEvents(items);
 
   if (!visible) {
@@ -46,11 +43,6 @@ export function OnboardingChecklist() {
     <Card className="mx-4 mt-4 shadow-none">
       <CardHeader>
         <CardTitle>Complete Your Setup</CardTitle>
-        {/*
-          Announced: ticking a step off has no dialog or focus move of its own,
-          so the count is the only thing that tells a screen-reader user the
-          click worked. Carried over from the prototype (#4824).
-        */}
         <CardDescription aria-live="polite">
           {completedCount} of {totalCount} tasks completed
         </CardDescription>
@@ -122,12 +114,6 @@ function ChecklistItem({
           }`}
         >
           {label}
-          {/*
-            The off-app row is otherwise byte-identical to the in-app ones, so
-            nothing warned the user that this one leaves the app and starts a
-            binary download. Same affordance the pack cards and branch panels
-            use.
-          */}
           {external && !completed && (
             <ExternalLink aria-hidden="true" className="size-3.5 shrink-0" />
           )}
@@ -142,8 +128,6 @@ function ChecklistItem({
   );
 
   if (href && !completed) {
-    // An off-app destination cannot go through the navigation Link, which would
-    // try to route an absolute URL inside the SPA.
     if (external) {
       return (
         <a href={href} rel="noreferrer" target="_blank">
@@ -152,10 +136,6 @@ function ChecklistItem({
         </a>
       );
     }
-    // Org-prefixed here rather than left to the proxy's missing-org-prefix
-    // redirect: a redirect never carries the URL fragment (the browser does not
-    // send one), so `/settings?tab=organization#/organization-members` arrived
-    // at the Organization tab with the members deep link stripped.
     return <Link href={buildOrgPath(href)}>{content}</Link>;
   }
 

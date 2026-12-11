@@ -282,7 +282,6 @@ describe("registerGetDocument tool handler", () => {
     const result = await handler({ documentId: "FEA-1" });
 
     expect(result.isError).not.toBe(true);
-    // fetchParentProjection is called with null and returns null immediately without an extra get
     expect(getMock).toHaveBeenCalledTimes(1);
   });
 
@@ -436,8 +435,59 @@ describe("registerGetDocument tool handler", () => {
         reason: "image_block_too_large",
       }),
     ]);
-    // fetch should NOT have been called for the oversized image
     expect(vi.mocked(fetch)).not.toHaveBeenCalled();
     vi.unstubAllGlobals();
+  });
+});
+
+describe("get-document document creator (ISS-14842)", () => {
+  const CREATOR = {
+    id: "019c2991-0bce-76bc-bc7e-a4750929f670",
+    email: "creator@example.com",
+    firstName: "Cara",
+    lastName: null,
+    avatarUrl: null,
+  };
+  const LATEST_AUTHOR_ID = "019c2991-0bce-76bc-bc7e-a4750929f671";
+
+  it("returns the document's creator, not the latest version's author", async () => {
+    const { handler, getMock } = makeGetDocumentHandler();
+    getMock.mockResolvedValue({
+      id: "doc-1",
+      slug: "ISS-1",
+      createdById: CREATOR.id,
+      createdBy: CREATOR,
+      version: { ...baseVersion, version: 3, createdById: LATEST_AUTHOR_ID },
+    });
+
+    const payload = parseToolPayload(
+      await handler({ documentId: "ISS-1", includeParentArtifact: false })
+    ) as Record<string, unknown>;
+
+    expect(payload.createdById).toBe(CREATOR.id);
+    expect(payload.createdBy).toEqual(CREATOR);
+    expect(payload.version).toMatchObject({ createdById: LATEST_AUTHOR_ID });
+  });
+
+  it("reads the API's empty creator id for a deleted user as null", () => {
+    const result = shapeGetDocumentPayload({
+      id: "doc-1",
+      createdById: "",
+      createdBy: null,
+      version: baseVersion,
+    });
+
+    expect(result.createdById).toBeNull();
+    expect(result.createdBy).toBeNull();
+  });
+
+  it("omits both fields when a version-skewed API does not send them", () => {
+    const result = shapeGetDocumentPayload({
+      id: "doc-1",
+      version: baseVersion,
+    });
+
+    expect(result).not.toHaveProperty("createdById");
+    expect(result).not.toHaveProperty("createdBy");
   });
 });

@@ -20,15 +20,9 @@ vi.mock("@/app/(authenticated)/components/header", () => ({
 vi.mock("@repo/app/github/hooks/use-post-connect-backfill", () => ({
   usePostConnectBackfill: () => undefined,
 }));
-vi.mock(
-  "@repo/app/branches/components/branch-detail-page",
-  async (original) => ({
-    ...(await original<
-      typeof import("@repo/app/branches/components/branch-detail-page")
-    >()),
-    BranchDetailPage: () => null,
-  })
-);
+vi.mock("@repo/app/branches/components/branch-shell-view", () => ({
+  BranchShellView: () => null,
+}));
 
 afterEach(() => {
   focusManager.setFocused(undefined);

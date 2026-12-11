@@ -1,11 +1,3 @@
-/**
- * @file agent-dashboard-local-read-ipc.ts
- * @description ISS-4771: the local-SQLite dashboard read channels
- * (`desktop:db:get-*`) — sessions, agents, events, the dashboard rollups,
- * insights, analytics, and diagnostics. Extracted verbatim out of
- * `agent-dashboard-design-system-runtime.ts`; every handler body,
- * coercion, and clamp is unchanged.
- */
 import { ipcMain } from "electron";
 import { AgentDashboardDbIpcChannel } from "../../shared/agent-dashboard-db-ipc-channel.js";
 import { parseBranchListSnapshot } from "../database/branch-list-snapshot-read.js";
@@ -29,10 +21,8 @@ import {
   withLocalBranchCoverage,
 } from "./local-insights-branch-coverage.js";
 
-/** Register the local dashboard read channels. */
 export function registerLocalDashboardReadIpcHandlers(deps: {
   withDb: WithDb;
-  /** ISS-12256: the Branches page's list snapshot, for the Delivery chart. */
   invokeStoreOp: InvokeStoreOp;
 }): void {
   const { withDb, invokeStoreOp } = deps;
@@ -153,35 +143,14 @@ export function registerLocalDashboardReadIpcHandlers(deps: {
         agentDatabase,
         section: unknown,
         period: unknown,
-        // Ignored — see the scope note below.
         _scope: unknown
       ) => {
         const parsedSection = coerceInsightsSection(section);
         const parsedPeriod = coerceInsightsPeriod(period);
-        // PLN-1138 Phase 3: this handler is the LOCAL (own-data) insights read
-        // only. Authenticated cloud reads (`me` and `org`) now flow through the
-        // renderer's shared HTTP insights source over the D-G IPC fetch bridge,
-        // not through a bespoke main-process cloud fetch. The renderer only
-        // dispatches here in Local mode (signed out / offline), which is
-        // personal-scope by construction, so scope no longer reaches this handler.
-        //
-        // Concurrency is bounded on the db-host side: this call dispatches to the
-        // worker's `dashboard.getInsights` op, which runs behind the FEA-2055
-        // `InsightsResultCache` (see insights-cache.ts). That gate caps how many
-        // heavy metadata scans compute at once (default 1) at the compute-miss
-        // boundary — AFTER its fresh/stale-serve fast returns — so a burst of
-        // section widgets can't stampede the worker's heap, while cache hits
-        // during backfill still return immediately.
-        // No fixed clock from this path — the store's own clock is the default
-        // (ISS-9279). ISS-10541 removed the date-basis argument that used to
-        // follow it: the renderer can no longer choose a column.
         const insights = await agentDatabase.dashboard.getInsights(
           parsedSection,
           parsedPeriod
         );
-        // ISS-12256: the Delivery Branch coverage chart counts the local
-        // Branches list's own population for the range, read here in main
-        // where the list's read lives.
         return isDeliveryInsights(insights)
           ? await withLocalBranchCoverage(
               insights,
@@ -214,8 +183,6 @@ export function registerLocalDashboardReadIpcHandlers(deps: {
   ipcMain.handle(
     AgentDashboardDbIpcChannel.GetAnalytics,
     withDb((agentDatabase, lookbackDays: unknown) =>
-      // FEA-3722: forward the renderer's selected date range (or default/all-time
-      // sentinel) so the Coding Wrap windows to the same 7d/30d/90d/All selector.
       agentDatabase.dashboard.getAnalytics(
         undefined,
         coerceLookbackDays(lookbackDays)
@@ -234,11 +201,6 @@ export function registerLocalDashboardReadIpcHandlers(deps: {
   );
 
   ipcMain.handle(
-    AgentDashboardDbIpcChannel.GetPacks,
-    withDb((agentDatabase) => agentDatabase.dashboard.getPacks())
-  );
-
-  ipcMain.handle(
     AgentDashboardDbIpcChannel.GetSkills,
     withDb((agentDatabase) => agentDatabase.dashboard.getSkills())
   );
@@ -253,10 +215,6 @@ export function registerLocalDashboardReadIpcHandlers(deps: {
     withDb((agentDatabase) => agentDatabase.dashboard.getSubAgents())
   );
 
-  // ISS-5631: paged, like the `desktop:db:get-plans-list` sibling. The window is
-  // passed through untrusted and clamped in the query
-  // (`coerceDashboardListWindow`), so a renderer cannot request the whole plan
-  // corpus — every plan's full markdown `content` — in one IPC response.
   ipcMain.handle(
     AgentDashboardDbIpcChannel.GetPlans,
     withDb((agentDatabase, opts: unknown) =>
@@ -264,9 +222,6 @@ export function registerLocalDashboardReadIpcHandlers(deps: {
     )
   );
 
-  // ISS-6451: paged on the same contract. This channel and `getCoreFeatures`
-  // each fired the unwindowed read on one Workflow screen load, so the whole
-  // PR corpus crossed the db-host IPC boundary twice.
   ipcMain.handle(
     AgentDashboardDbIpcChannel.GetPullRequests,
     withDb((agentDatabase, opts: unknown) =>
@@ -276,7 +231,6 @@ export function registerLocalDashboardReadIpcHandlers(deps: {
     )
   );
 
-  // --- Diagnostics (FEA-1959) ---
   ipcMain.handle(
     AgentDashboardDbIpcChannel.GetDiagnostics,
     withDb((agentDatabase, request: unknown) =>

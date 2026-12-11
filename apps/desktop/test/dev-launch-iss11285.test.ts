@@ -1,8 +1,3 @@
-/**
- * ISS-11285: the dev launcher's build-step sequencing, driven end to end with a
- * fake `pnpm` on PATH. Every case passes `--prepare-only`, so the launcher
- * never starts Vite (no port, no shared `node_modules/.vite` cache) or Electron.
- */
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,
@@ -31,10 +26,6 @@ afterEach(() => {
   }
 });
 
-/**
- * A `pnpm` stand-in that logs `<args> bridge=<flag>` per call and exits 7 when
- * its script name equals $FAKE_PNPM_FAIL_ON.
- */
 function fakePnpmBin(): { binDir: string; logFile: string } {
   const binDir = mkdtempSync(path.join(tmpdir(), "dev-launch-iss11285-"));
   scratchDirs.push(binDir);
@@ -107,7 +98,6 @@ describe("dev-launch build steps", () => {
       "run build:main:dev bridge=1",
       "run build:renderer bridge=1",
     ]);
-    // The client URL is printed only after Electron spawns; prepare-only never does.
     expect(result.stdout).not.toContain("Desktop browser URL:");
   });
 

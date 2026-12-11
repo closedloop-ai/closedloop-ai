@@ -1,17 +1,3 @@
-/**
- * ISS-9097 item 1 — the registry READS its owners; it does not re-type them.
- *
- * An identity assertion cannot tell the two apart: a registry that imported
- * `"LOC per $"` and one that typed it out hold the same string, so
- * `toBe(BRANCH_METRIC_DICTIONARY[…].label)` passes either way. Each owner is
- * replaced here with a sentinel no surface could have hardcoded, and the
- * registry is then asked what it holds — the technique
- * `packages/app/shared/lib/__tests__/metric-label-record-wiring.test.ts` uses
- * on the label records.
- *
- * Its own file because `vi.mock` is hoisted per module: the sibling
- * `loc-metric-definitions.test.ts` has to see the real strings.
- */
 import { describe, expect, it, vi } from "vitest";
 
 const MERGED_LABEL_SENTINEL = "iss9097-merged-label";
@@ -73,13 +59,6 @@ describe("ISS-9097 the registry is a join, not a fifth spelling", () => {
     }
   });
 
-  /**
-   * Per-DICTIONARY-ROW sentinels, not one shared stub. A single stub spread over
-   * every row proves only "read from the dictionary" and stays green when an
-   * entry is re-pointed at a sibling row — which would publish the Branches LIST
-   * definition as the branch-LIFETIME formula. The expected row for each member
-   * is written out here rather than read back from the registry.
-   */
   it("reads each Branch formula off its OWN dictionary row", async () => {
     const { LOC_METRIC_DEFINITION, LocMetricDefinitionId } = await import(
       "../loc-metric-definitions.ts"

@@ -10,8 +10,8 @@ import type {
   TableToggleOption,
 } from "@repo/design-system/components/ui/table-toolbar-model";
 import { isListCustomFieldColumnId } from "../../custom-fields/lib/list-custom-field-columns";
+import { ListSurfaceToolbar } from "../../shared/components/list-surface-toolbar";
 import type { ListSurfaceSortGrouping } from "../../shared/components/list-surface-toolbar-parts";
-import { ListSurfaceToolbarV2 } from "../../shared/components/list-surface-toolbar-v2";
 import { TimezoneModeFilter } from "../../shared/components/timezone-mode-filter";
 import type { ColumnViewModel } from "../../shared/lib/column-view-model";
 import {
@@ -35,7 +35,6 @@ import {
   BRANCH_COLUMN_VIEW_MODEL,
   branchSortKeyForColumn,
   branchSortRules,
-  resolveBranchSortColumnId,
   withoutBranchPriorityColumn,
   withoutBranchProjectColumn,
   withoutBranchTagsColumn,
@@ -62,7 +61,7 @@ import {
  * an opaque `ReactNode` and every host injected the V1 toolbar, so there was no
  * canonical v2 toolbar for Sessions' to be consistent WITH. This is that
  * toolbar, and it is not a second implementation — it hands the same
- * `ListSurfaceToolbarV2` Sessions renders the arguments a branch list has.
+ * `ListSurfaceToolbar` Sessions renders the arguments a branch list has.
  *
  * It takes {@link BranchesToolbarProps} verbatim, so every host and this toolbar
  * read ONE contract: a host builds the props once and hands them straight here.
@@ -109,31 +108,20 @@ export function BranchesListToolbarV2({
   trailing,
   visibleColumns,
 }: BranchesToolbarProps & {
-  /** ISS-10332 @see BranchesPriorityColumnOptIn */
   includePriorityColumn?: BranchesPriorityColumnOptIn["includePriorityColumn"];
-  /** ISS-12456 @see BranchesProjectColumnOptIn */
+
   includeProjectColumn?: BranchesProjectColumnOptIn["includeProjectColumn"];
-  /** ISS-12456 @see BranchesTagsColumnOptIn */
+
   includeTagsColumn?: BranchesTagsColumnOptIn["includeTagsColumn"];
-  /** The shared list surface's measured card/grid choice. */
+
   mode?: GridTableListSurfaceMode;
-  /**
-   * The live ordering and optional grouping. The shared Branches surface
-   * supplies this at either flag state; direct callers may omit it.
-   */
+
   columnControls?: BranchesColumnControls;
-  /**
-   * ISS-9317 — the column vocabulary the Sort and Group menus read, supplied by
-   * the surface as DATA so the menus spell the `sessions` column the way the
-   * header does. This toolbar reads no flag itself.
-   */
+
   columnViewModel?: readonly ColumnViewModel[];
-  /** The Columns picker's entries, for the same reason. Defaults to the approved set. */
+
   toggleableColumns?: readonly BranchesToggleableColumn[];
-  /**
-   * ISS-12663: the org's custom-field columns, offered in the Columns picker
-   * after the built-in ones, as the Sessions list offers its own.
-   */
+
   customFieldColumns?: Pick<
     BranchesCustomFieldColumns,
     "onAddField" | "toggleColumn" | "toggleOptions" | "visibleColumnIds"
@@ -181,24 +169,12 @@ export function BranchesListToolbarV2({
     rows,
   });
   return (
-    <ListSurfaceToolbarV2
+    <ListSurfaceToolbar
       columns={columns}
       dateRange={dateRange}
       dateRangeOptions={TABLE_DATE_RANGE_OPTIONS}
-      // `facetGroups` REPLACES the built-in assignee/status/priority categories,
-      // so every other member of this controller is unreachable — the shared
-      // no-op is what the v1 Branches toolbar and the Sessions surface pass for
-      // the same reason.
       filterController={NOOP_TABLE_FILTERS_CONTROLLER}
       filterViewModel={buildFacetOnlyFiltersViewModel(
-        // ISS-9676: which facets the popover offers is now the view model's
-        // answer, not the builder's. It removes NOTHING today — the nine
-        // approved facets are exactly the declared set — and that is the point:
-        // it is the guard that catches a tenth facet arriving with no column to
-        // justify it, which is the drift this ticket exists to close. Gated on
-        // `approved` because the legacy builder speaks a different facet
-        // vocabulary, and admitting THAT set against these columns would
-        // withdraw filters rather than declare them.
         columnControls?.grouping && approved
           ? admitFilterableGroups(columnViewModel, facetGroups)
           : facetGroups
@@ -233,16 +209,11 @@ export function BranchesListToolbarV2({
       optionsTrailing={
         onResetView ? <TableResetViewMenuItem onSelect={onResetView} /> : null
       }
-      search={{
-        onChange: (next) => onFiltersChange({ ...filters, search: next }),
-        value: filters.search ?? "",
-      }}
       sortGrouping={
         columnControls
           ? resolveBranchSortGrouping(columnControls, columnViewModel)
           : undefined
       }
-      sortPlacement="compact"
       trailing={trailing}
       visibleColumnIds={customFieldColumns?.visibleColumnIds ?? visibleColumns}
       visibleMetricKeys={
@@ -255,12 +226,6 @@ export function BranchesListToolbarV2({
   );
 }
 
-/**
- * Report a toggled column by its OWN identifier rather than casting the menu's
- * `string` back to a `BranchColumnId`: the menu can only render the ids this
- * toolbar handed it, so the lookup both narrows the type and refuses an id that
- * is not a branch column.
- */
 function toggleBranchColumn(
   columnId: string,
   onToggleColumn: (id: BranchColumnId) => void
@@ -274,26 +239,17 @@ function toggleBranchColumn(
   }
 }
 
-/** The live ordering and grouping the shared sort/group cluster reads and writes. */
 export type BranchesColumnControls = {
-  /** Grouping stays absent while its closed-by-default flag is off. */
   grouping?: TableGroupingState;
   onGroupingChange?: (grouping: TableGroupingState) => void;
-  /** Reinstate the list's default ordering, which is what "Clear" means here. */
+
   onResetSort: () => void;
   onSortChange: (sortKey: BranchListSortKey, direction: SortDirection) => void;
   sortDir: SortDirection;
-  /** The persisted `BranchListSortKey`, widened because it is restored from storage. */
+
   sortKey: string;
 };
 
-/**
- * The shared sort arguments plus optional grouping arguments.
- *
- * `maxSortRules: 1` is the honest ceiling rather than the menu's default: the
- * Branches view state persists ONE key and one direction, so offering a second
- * clause would accept an ordering `sortBranchRows` never applies.
- */
 function resolveBranchSortGrouping(
   columnControls: BranchesColumnControls,
   columnViewModel: readonly ColumnViewModel[]
@@ -304,11 +260,10 @@ function resolveBranchSortGrouping(
       columnControls.onSortChange(sortKey, direction);
     }
   };
+  const sorts = branchSortRules(columnControls.sortKey, columnControls.sortDir);
   const grouping =
     columnControls.grouping && columnControls.onGroupingChange
       ? {
-          // Every grouping dimension is derived from the rendered rows, so
-          // there is no outside empty band this surface can materialize.
           allowEmptyGroups: false,
           grouping: columnControls.grouping,
           groupOptions: groupableColumnOptions(columnViewModel),
@@ -329,11 +284,10 @@ function resolveBranchSortGrouping(
       }
       columnControls.onResetSort();
     },
-    sortBy: resolveBranchSortColumnId(columnControls.sortKey),
+    sortBy: sorts[0]?.fieldId ?? null,
     sortOptions: sortableColumnOptions(columnViewModel),
-    sorts: branchSortRules(columnControls.sortKey, columnControls.sortDir),
+    sorts,
   };
 }
 
-/** One Columns-picker entry: a branch column id and the label the menu shows for it. */
 export type BranchesToggleableColumn = { id: BranchColumnId; label: string };

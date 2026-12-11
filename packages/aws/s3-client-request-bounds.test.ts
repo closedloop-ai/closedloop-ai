@@ -1,16 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { boundedRequestHandler, STREAMING_BOUNDS } from "./request-handler";
 
-/**
- * ISS-7016 — the shared attachments/transcripts/catalog S3 client must be built
- * with the streaming bound. Without one the SDK waits on a hung socket forever,
- * and every caller of `@repo/aws` inherits that unbounded wait.
- *
- * Asserted as an equality against the shared config rather than "some timeout
- * is set", so a hand-rolled weaker handler here (notably `requestTimeout`
- * without `throwOnRequestTimeout`, which only warns) fails too.
- */
-
 type S3ClientConfig = {
   requestHandler?: unknown;
 };

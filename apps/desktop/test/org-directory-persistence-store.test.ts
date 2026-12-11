@@ -1,17 +1,3 @@
-/**
- * @file org-directory-persistence-store.test.ts
- * @description Unit tests for the electron-store-backed durable org-directory
- * snapshot store (FEA-3457), src/main/session/org-directory-persistence-store.ts.
- *
- * Reviewed invariants: (1) a saved `(identityKey, users)` snapshot round-trips
- * through load(); (2) FEA-3517 — a corrupt on-disk `users` array degrades to
- * "no persisted snapshot" instead of crashing the read path: load() drops any
- * element that is not a well-formed BasicUser (null / non-object / missing id)
- * and returns null when none survive, so the cache's rehydrate `new Map(
- * users.map((u) => [u.id, u]))` never sees a malformed element; (3) a
- * shallowly-invalid record (missing identityKey, non-array users) still yields
- * null. Each test isolates an electron-store in a temp dir.
- */
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -49,8 +35,6 @@ function makeUser(id: string): BasicUser {
   };
 }
 
-/** Write a raw `snapshot` record straight to the on-disk store (simulating a
- * hand-edited / partially-written / corrupted file the store must tolerate). */
 function seedRawSnapshot(dir: string, snapshot: unknown): void {
   const raw = new Store({ name: STORE_NAME, cwd: dir });
   raw.set("snapshot", snapshot);
@@ -81,9 +65,6 @@ test("FEA-3517: load() drops malformed elements and keeps well-formed users", ()
   const dir = makeTempDir();
   seedRawSnapshot(dir, {
     identityKey: "fingerprint",
-    // A null and a non-object element (dereferencing `.id` on either crashes
-    // the cache's rehydrate `new Map(users.map((u) => [u.id, u]))`) alongside
-    // two valid BasicUser rows.
     users: [makeUser("u1"), null, "not-an-object", makeUser("u2")],
   });
 
@@ -98,9 +79,6 @@ test("FEA-3517: load() drops malformed elements and keeps well-formed users", ()
 
 test("FEA-3517: load() drops elements missing a string id", () => {
   const dir = makeTempDir();
-  // These object elements would not crash the rehydrate map (they have an `id`
-  // property), but a numeric/absent id would silently mis-key the owner Map, so
-  // shape-hardening drops them too.
   seedRawSnapshot(dir, {
     identityKey: "fingerprint",
     users: [
@@ -147,8 +125,6 @@ test("FEA-3517: load() reports dropped/kept counts via onCorruptEntriesDropped",
   });
   const loaded = store.load();
 
-  // Valid siblings survive; only the 2 malformed entries are dropped, and the
-  // skip is observable (not a silent swallow).
   assert.deepEqual(loaded, {
     identityKey: "fingerprint",
     users: [makeUser("u1"), makeUser("u2")],
@@ -183,8 +159,6 @@ test("FEA-3517: a throwing observer cannot crash load()", () => {
       throw new Error("boom");
     },
   });
-  // The observer throws, but load() still returns the surviving user rather than
-  // letting observability break the best-effort read path.
   assert.deepEqual(store.load(), {
     identityKey: "fingerprint",
     users: [makeUser("u1")],

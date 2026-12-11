@@ -6,12 +6,14 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@closedloop-ai/design-system/components/ui/tooltip";
+import { FAVORITE_STAR_SELECTED_CLASS } from "@closedloop-ai/design-system/lib/favorite-star";
 import { cn } from "@closedloop-ai/design-system/lib/utils";
 import { StarIcon } from "lucide-react";
 
 type FavoriteButtonProps = {
   isFavorite: boolean;
   isPending?: boolean;
+  disabled?: boolean;
   size?: "sm" | "default";
   onToggle?: (nextIsFavorite: boolean) => void;
   addLabel?: string;
@@ -21,6 +23,7 @@ type FavoriteButtonProps = {
 export function FavoriteButton({
   isFavorite,
   isPending = false,
+  disabled = false,
   size = "sm",
   onToggle,
   addLabel = "Add to favorites",
@@ -33,7 +36,7 @@ export function FavoriteButton({
       <TooltipTrigger asChild>
         <Button
           aria-label={label}
-          disabled={isPending}
+          disabled={isPending || disabled}
           onClick={(e) => {
             e.preventDefault();
             e.stopPropagation();
@@ -45,7 +48,7 @@ export function FavoriteButton({
           <StarIcon
             className={cn(
               "h-4 w-4",
-              isFavorite && "fill-yellow-400 text-yellow-400"
+              isFavorite && FAVORITE_STAR_SELECTED_CLASS
             )}
           />
         </Button>

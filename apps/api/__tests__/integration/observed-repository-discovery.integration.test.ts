@@ -1,18 +1,3 @@
-/**
- * PLN-1775 M1 (ISS-7403) — the discovery handoff, end to end against Postgres.
- *
- * The batch suite mocks BOTH ends of this path (`upsertSessionSlice` and
- * `recordObservedRepositories`), so it proves the fold and the write shape but
- * cannot notice the slice handing back an empty list: every one of its
- * assertions stays green under that mutation. This is the case that fails,
- * because the only producer here is the real ingest and the only sink is the
- * real table.
- *
- * It also pins the filter that decides WHICH names are candidates: a repository
- * the server already has an identity for is not a discovery candidate, and
- * observing it would add a row whose identity we would then have to pick
- * between.
- */
 import {
   AGENT_SESSION_SYNC_SCHEMA_VERSION,
   AgentSessionSyncMode,
@@ -141,12 +126,6 @@ function readObservedRepositories(organizationId: string) {
   );
 }
 
-/**
- * A `github_observed_repository` row in the state M2's verifier leaves behind: a
- * `repos.get` through the org's own credential returned it, so it carries a
- * provider id and the default-branch group. `fullName` is renamed because the
- * observation table keys on `repository_full_name`, not `full_name`.
- */
 async function seedVerifiedObservation(
   organizationId: string,
   repositoryFullName: string
@@ -209,8 +188,6 @@ describeIfDb("desktop sync → observed repository candidates", () => {
         {
           repositoryFullName: UNKNOWN_REPOSITORY,
           verificationState: GitHubObservedRepositoryVerificationState.Pending,
-          // Two sessions worked in it, and that weight is what orders the
-          // verifier's bounded per-cycle draw.
           observedSessionCount: 2,
         },
       ]);
@@ -258,8 +235,6 @@ describeIfDb("desktop sync → observed repository candidates", () => {
 
       const rows = await readObservedRepositories(organizationId);
 
-      // Discovery is for what the server has never heard of. A repo it can
-      // already resolve a provider identity for is not a candidate.
       expect(rows.map((row) => row.repositoryFullName)).toEqual([
         UNKNOWN_REPOSITORY,
       ]);
@@ -267,11 +242,6 @@ describeIfDb("desktop sync → observed repository candidates", () => {
   });
 
   it("materializes a branch from a verified observation, and stops observing that repository (PLN-1775 M4)", async () => {
-    // The M4 query is raw SQL over a table no typechecker sees, so this is the
-    // only place a wrong column name shows up. It also pins the loop closing:
-    // once a repository resolves through the fourth authority source it has a
-    // provider identity, so the M1 collector stops naming it and the observation
-    // counter is self-limiting rather than growing forever.
     await joinAmbientTransactionForSessionSyncWrites(async () => {
       const organizationId = await createTestOrganization();
       const user = await createTestUser(organizationId);
@@ -299,8 +269,6 @@ describeIfDb("desktop sync → observed repository candidates", () => {
         {
           repositoryFullName: VERIFIED_REPOSITORY,
           branchName: "feature/discovery",
-          // An observation row is not an installation repository, so it supplies
-          // authority without a surrogate repository id.
           repositoryId: null,
         },
       ]);
@@ -310,8 +278,6 @@ describeIfDb("desktop sync → observed repository candidates", () => {
         {
           repositoryFullName: VERIFIED_REPOSITORY,
           verificationState: GitHubObservedRepositoryVerificationState.Verified,
-          // Untouched by this ingest: the repository now resolves, so it was
-          // never a candidate on this pass.
           observedSessionCount: 0,
         },
       ]);
@@ -319,10 +285,6 @@ describeIfDb("desktop sync → observed repository candidates", () => {
   });
 });
 
-/**
- * A due (pending, no horizon) observation row, with an explicit attempt stamp so
- * the selector's nulls-first rotation is deterministic.
- */
 async function seedDueObservation(
   organizationId: string,
   repositoryFullName: string,
@@ -360,17 +322,6 @@ async function seedRepoScopedConnection(
 
 describeIfDb("due-org selection under a bounded page", () => {
   it("does not let an org the verifier cannot serve hold a slot", async () => {
-    // The starvation this exists to stop (#5551): an org with no live
-    // `repo`-scoped connection never has its rows handed to the verifier, so
-    // nothing advances their `lastVerificationAttemptAt` and they sit at the head
-    // of the nulls-first ordering on every tick, forever. With the connection
-    // filter applied AFTER the distinct-org cap, one such org empties a
-    // `limit: 1` page and the connected org behind it is never verified — the
-    // same shape at `VERIFY_ORG_BATCH` disconnected orgs starves the whole lane.
-    //
-    // Mocking cannot catch this: the cap and the filter are both the database's
-    // to apply, so only a real ordered read over real rows fails when they are
-    // applied in the wrong order.
     await joinAmbientTransactionForSessionSyncWrites(async () => {
       const starvedOrgId = await createTestOrganization();
       await seedDueObservation(starvedOrgId, "acme/no-credential", null);

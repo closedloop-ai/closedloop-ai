@@ -1,7 +1,3 @@
-// ISS-11827. DD_LOGS_FORWARDER_URL sends the intake batches to a loopback
-// forwarder (the realtime task's collector sidecar), which adds the Datadog key
-// itself, so the app container holds none.
-
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { deleteEnvForTest, importModuleWithFetch } from "./test-helpers";
 
@@ -57,9 +53,7 @@ describe("DD_LOGS_FORWARDER_URL", () => {
   it("closes the sink for a forwarder that is not loopback, key or no key", async () => {
     vi.stubEnv("DD_API_KEY", "dd-api-key-value");
     vi.stubEnv("DD_LOGS_FORWARDER_URL", "http://collector.example:6060");
-    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {
-      // the refusal under assertion
-    });
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 });
     const { log, isLogExportOpen } = await importLogModule(fetchMock);

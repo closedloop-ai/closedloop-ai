@@ -20,35 +20,19 @@ import { cn } from "@repo/design-system/lib/utils";
 import { Link } from "@repo/navigation/link";
 import { useOrgPath } from "@repo/navigation/use-org-path";
 import { User2Icon } from "lucide-react";
-import type { MouseEvent } from "react";
+import type { MouseEvent, ReactNode } from "react";
 
 type AssigneeAvatarProps = {
   assignee?: BasicUser | null;
   className?: string;
-  /**
-   * Removes the avatar from the accessibility tree. Pass it ONLY where an
-   * ancestor already states the identical name, and only where that ancestor
-   * states it unconditionally: this deduplicates an announcement, it does not
-   * relocate one, so a caller that sets it without such an ancestor deletes the
-   * identity outright.
-   */
+
   decorative?: boolean;
-  /** When true, the avatar does NOT link to the user profile. Use when already wrapped in an interactive element (e.g. UserSelectPopover). */
+
   disableLink?: boolean;
-  /**
-   * When true, suppresses the hover tooltip. Not a statement about the
-   * surrounding layout: `AssigneeCell` passes it while rendering the name only
-   * in the assigned branch. Use `decorative` for "an ancestor already says it".
-   */
+
   disableTooltip?: boolean;
 };
 
-/**
- * ISS-7746: the avatar carries its own accessible name, so the identity
- * survives the three ways a `Tooltip` cannot be reached: a screen reader, the
- * keyboard, and touch. `disableTooltip` suppresses only the hover affordance;
- * only `decorative` suppresses the name.
- */
 export function AssigneeAvatar({
   assignee,
   className,
@@ -56,36 +40,52 @@ export function AssigneeAvatar({
   disableLink,
   disableTooltip,
 }: Readonly<AssigneeAvatarProps>) {
-  const buildOrgPath = useOrgPath();
   if (!assignee) {
-    const avatar = (
-      <Avatar
-        className={cn("size-6", className)}
-        key="unassigned"
-        {...nameOrHide(decorative, UNASSIGNED_ASSIGNEE_LABEL)}
-      >
-        <AvatarFallback className="text-[10px]">
-          <User2Icon className="h-5 w-5 text-muted-foreground" />
-        </AvatarFallback>
-      </Avatar>
-    );
-
-    if (disableTooltip) {
-      return avatar;
-    }
-
     return (
-      <Tooltip>
-        <TooltipTrigger asChild>{avatar}</TooltipTrigger>
-        <TooltipContent>{UNASSIGNED_ASSIGNEE_LABEL}</TooltipContent>
-      </Tooltip>
+      <UnassignedAvatar
+        className={className}
+        decorative={decorative}
+        disableTooltip={disableTooltip}
+      />
     );
   }
 
-  const initials = getUserInitials(assignee.firstName, assignee.lastName);
-  const displayName = getUserDisplayName(assignee);
+  const tooltipOnLink = !(disableLink || disableTooltip);
 
   const avatar = (
+    <AssigneePersonAvatar
+      assignee={assignee}
+      className={className}
+      decorative={decorative}
+      nameTooltip={!(disableTooltip || tooltipOnLink)}
+    />
+  );
+
+  if (disableLink) {
+    return avatar;
+  }
+
+  return (
+    <LinkedAssigneeAvatar assignee={assignee} tooltip={tooltipOnLink}>
+      {avatar}
+    </LinkedAssigneeAvatar>
+  );
+}
+
+function AssigneePersonAvatar({
+  assignee,
+  className,
+  decorative,
+  nameTooltip,
+}: Readonly<{
+  assignee: BasicUser;
+  className?: string;
+  decorative?: boolean;
+  nameTooltip: boolean;
+}>) {
+  const initials = getUserInitials(assignee.firstName, assignee.lastName);
+  const displayName = getUserDisplayName(assignee);
+  return (
     <PersonAvatar
       {...(decorative
         ? { decorative: true as const }
@@ -97,22 +97,21 @@ export function AssigneeAvatar({
       initials={initials || "?"}
       key={assignee.id}
       name={displayName}
+      nameTooltip={nameTooltip}
     />
   );
+}
 
-  if (disableTooltip && disableLink) {
-    return avatar;
-  }
-
-  if (disableLink) {
-    return (
-      <Tooltip>
-        <TooltipTrigger asChild>{avatar}</TooltipTrigger>
-        <TooltipContent>{displayName}</TooltipContent>
-      </Tooltip>
-    );
-  }
-
+/**
+ * The profile link. Its own component, so only a linked avatar reads the org
+ * path: an unlinked one renders where no navigation port is mounted (ISS-14863).
+ */
+function LinkedAssigneeAvatar({
+  assignee,
+  children,
+  tooltip,
+}: Readonly<{ assignee: BasicUser; children: ReactNode; tooltip: boolean }>) {
+  const buildOrgPath = useOrgPath();
   const linked = (
     <Link
       href={buildOrgPath(`/users/${assignee.id}`)}
@@ -120,31 +119,22 @@ export function AssigneeAvatar({
         e.stopPropagation();
       }}
     >
-      {avatar}
+      {children}
     </Link>
   );
 
-  if (disableTooltip) {
-    return linked;
+  if (tooltip) {
+    return (
+      <Tooltip>
+        <TooltipTrigger asChild>{linked}</TooltipTrigger>
+        <TooltipContent>{getUserDisplayName(assignee)}</TooltipContent>
+      </Tooltip>
+    );
   }
 
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>{linked}</TooltipTrigger>
-      <TooltipContent>{displayName}</TooltipContent>
-    </Tooltip>
-  );
+  return linked;
 }
 
-/**
- * The avatar's accessibility-tree contribution: one name, or nothing at all.
- *
- * `role="img"` is what makes the label reliably exposed on a bare span, and it
- * prunes the descendants, which is the point: the fallback initials are a
- * derived abbreviation, not information, and a contents-named ancestor such as
- * `GroupSectionHeader` or the assignee picker button would otherwise fold "AL"
- * into its own name.
- */
 function nameOrHide(
   decorative: boolean | undefined,
   name: string
@@ -153,4 +143,73 @@ function nameOrHide(
     return { "aria-hidden": true };
   }
   return { "aria-label": name, role: "img" };
+}
+
+export function UnassignedAvatar({
+  className,
+  decorative,
+  disableTooltip,
+  label = UNASSIGNED_ASSIGNEE_LABEL,
+}: Readonly<{
+  className?: string;
+  decorative?: boolean;
+  disableTooltip?: boolean;
+  label?: string;
+}>) {
+  const avatar = (
+    <Avatar
+      className={cn("size-6", className)}
+      key="unassigned"
+      {...nameOrHide(decorative, label)}
+    >
+      <AvatarFallback className="text-[10px]">
+        <User2Icon className="h-5 w-5 text-muted-foreground" />
+      </AvatarFallback>
+    </Avatar>
+  );
+
+  if (disableTooltip) {
+    return avatar;
+  }
+
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{avatar}</TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+/**
+ * An assignee as a list row reads: the avatar beside the name, or the
+ * unassigned avatar beside "Unassigned". Read-only and unlinked, so it can sit
+ * inside a row that is itself a link. `ArtifactOwnerEditor`'s trigger and the
+ * linked-artifacts table's Assignee column (ISS-14863) draw it.
+ */
+export function AssigneeAvatarName({
+  assignee,
+  label,
+  nameClassName,
+}: Readonly<{
+  assignee: BasicUser | null;
+  /** Replaces the name or "Unassigned", e.g. while the assignee loads. */
+  label?: string;
+  /** Classes for the name, e.g. to hide it visually on a narrow row. */
+  nameClassName?: string;
+}>) {
+  const name =
+    label ??
+    (assignee ? getUserDisplayName(assignee) : UNASSIGNED_ASSIGNEE_LABEL);
+  return (
+    <span className="flex min-w-0 items-center gap-2 text-sm">
+      <AssigneeAvatar
+        assignee={assignee}
+        className="size-5"
+        decorative
+        disableLink
+        disableTooltip={!assignee}
+      />
+      <span className={cn("truncate", nameClassName)}>{name}</span>
+    </span>
+  );
 }

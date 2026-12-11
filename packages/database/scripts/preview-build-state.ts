@@ -17,14 +17,12 @@ const incompletePreviewBuildSchema = z.object({
   }),
 });
 
-/** Separate from the explicit seeded/blank marker; this marks an unfinished public clone. */
 export function formatIncompletePreviewBuild(): string {
   return JSON.stringify({
     closedloopPreviewBuild: { state: PreviewBuildState.Incomplete },
   });
 }
 
-/** Legacy comments omit this additive key. Unknown values of our key remain incomplete. */
 export function hasIncompletePreviewBuild(comment: string | null): boolean {
   if (!comment) {
     return false;
@@ -39,7 +37,6 @@ export function hasIncompletePreviewBuild(comment: string | null): boolean {
   return result.success && Object.hasOwn(result.data, "closedloopPreviewBuild");
 }
 
-/** Reads durable build state using the migration connection, never the app pool. */
 export async function readIncompletePreviewBuild(
   databaseUrl: string,
   schema: string
@@ -53,7 +50,6 @@ export async function readIncompletePreviewBuild(
   }
 }
 
-/** Clear only our successfully completed marker, preserving unrelated comment fields. */
 export async function clearIncompletePreviewBuild(
   databaseUrl: string,
   schema: string

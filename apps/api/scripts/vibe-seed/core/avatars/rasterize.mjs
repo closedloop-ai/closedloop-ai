@@ -2,7 +2,6 @@ import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import sharp from "sharp";
 
-/** ISS-12406: offline conversion only; the seed reads committed portraits. */
 const directory = process.argv[2];
 if (!directory) {
   throw new Error("Pass the avatar directory containing the Lorelei SVGs");

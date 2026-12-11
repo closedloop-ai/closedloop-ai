@@ -1,12 +1,3 @@
-/**
- * ISS-8200: resolving a trace comment's SESSION target under any key that
- * session could be stored under.
- *
- * `target.id` arrives as a raw wire `externalSessionId`, but the ingest stores
- * that column projected (ISS-8069) or under a preserved legacy raw value. An
- * equality match on the wire value resolved neither, so a comment on exactly the
- * sessions ISS-8069 re-keyed reported its target as not found.
- */
 import { CommentTargetType } from "@repo/api/src/types/comment";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -40,14 +31,12 @@ const LEGACY_RAW_SESSION_ID = "s".repeat(INDEX_KEY_MAX_BYTES + 1);
 const PROJECTED_SESSION_ID = projectIndexKey(LEGACY_RAW_SESSION_ID).value;
 const SESSION_ARTIFACT_ID = "0199d0f8-1d4a-7c3e-9b2a-5f6e7d8c9b0a";
 
-/** Every `artifactId` the resolver probed, in order. */
 function probedArtifactIds(): string[] {
   return mocks.db.sessionDetail.findFirst.mock.calls
     .map((call) => call[0].where.artifactId)
     .filter((value: unknown): value is string => typeof value === "string");
 }
 
-/** Every `externalSessionId` the resolver asked for, in order. */
 function probedSessionIds(): string[] {
   return mocks.db.sessionDetail.findFirst.mock.calls
     .map((call) => call[0].where.externalSessionId)
@@ -89,10 +78,6 @@ describe("resolveSessionTraceCommentTarget", () => {
     ]);
   });
 
-  // ISS-11190: `session_detail.artifact_id` is `@db.Uuid`, and Postgres raises
-  // on a non-UUID there instead of matching nothing, so the probe must never be
-  // issued for one. A mock answering `null` to it is the false green this
-  // replaces.
   it("never probes the artifact id for a non-UUID target", async () => {
     mocks.db.sessionDetail.findFirst.mockResolvedValue(null);
 
@@ -155,8 +140,6 @@ describe("resolveSessionTraceCommentTarget", () => {
   });
 
   it("returns null when no candidate holds the session", async () => {
-    // The widening must not invent a target: an id nothing stores is still
-    // unresolvable, and the caller's not-found path depends on it.
     mocks.db.sessionDetail.findFirst.mockResolvedValue(null);
 
     expect(await resolveSessionTraceCommentTarget(input())).toBeNull();

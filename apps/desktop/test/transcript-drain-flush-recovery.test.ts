@@ -1,21 +1,3 @@
-/**
- * @file transcript-drain-flush-recovery.test.ts
- * @description ISS-4849 — the two follow-ups deferred from ISS-4723 PR2 (#4210).
- *
- * 1. IN-PROCESS recovery for a failed batch flush. When the coalesced
- *    `recordBatchSettled` rejects, every file in that batch is left `uploading`
- *    — a status `listReady` excludes — and the only thing that re-armed them
- *    (the sweep recovery) was boot-latched at the time. A transient blip
- *    therefore stranded a whole
- *    batch of already-uploaded transcripts until the operator restarted the app.
- * 2. REAL-executor batch coverage. The ISS-4723 tests drove a fake executor that
- *    hand-invoked `settleCollector`; nothing exercised `makeSettleSink` or a
- *    production terminal branch, so a branch that wrote inline (or forgot to
- *    collect its settle) would not have been caught.
- *
- * Runs against the real libSQL store through the production write queue, so the
- * assertions are observable row transitions — not logs, not timing.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { TranscriptSettle } from "../src/main/database/transcript-sync-settle.js";
@@ -44,9 +26,7 @@ import { openTestPrisma } from "./prisma-test-utils.js";
 
 const NOW = "2026-07-09T00:00:00.000Z";
 const COMPUTE_TARGET = "ct-1";
-/** The simulated batch-flush failure this suite drives. */
 const FLUSH_FAILED = /flush failed/;
-/** Matches `MAX_FLUSH_RECOVERY_ATTEMPTS` in `transcript-uploading-recovery.ts`. */
 const MAX_FLUSH_RECOVERY_ATTEMPTS = 3;
 
 function observeInput(
@@ -97,7 +77,6 @@ function uploadedSettle(fp: TranscriptFingerprint): TranscriptSettle {
   };
 }
 
-/** Claims the row per-file (as production does) then hands its settle to the batch. */
 function batchingFakeExecutor(
   store: TranscriptSyncStore,
   makeSettle: (fp: TranscriptFingerprint) => TranscriptSettle
@@ -134,7 +113,6 @@ test("ISS-4849: a REJECTED batch flush re-queues the stranded rows in-process (n
       fileCount
     );
 
-    // The flush failure is still surfaced — recovery must not swallow it.
     await assert.rejects(() => drain.drainOnce(), FLUSH_FAILED);
 
     for (let index = 0; index < fileCount; index += 1) {
@@ -197,8 +175,6 @@ test("ISS-4849: recovery revives ONLY rows still uploading — a settle that lan
     await store.observe(observeInput("sess-applied"));
     await store.observe(observeInput("sess-stranded"));
 
-    // Model a PARTIALLY applied flush: `recordBatchSettled` autocommits per
-    // statement, so a rejection mid-loop can leave earlier settles written.
     const partialFlushStore: TranscriptSyncStore = {
       ...store,
       recordBatchSettled: async (settles: TranscriptSettle[]) => {
@@ -258,7 +234,6 @@ test("ISS-4849: in-process recovery is BOUNDED — a persistently failing flush 
       (message) => logs.push(message)
     );
 
-    // Each attempt re-queues the row, so the next drain re-picks it.
     for (let attempt = 0; attempt < MAX_FLUSH_RECOVERY_ATTEMPTS; attempt += 1) {
       await assert.rejects(() => drain.drainOnce(), FLUSH_FAILED);
     }
@@ -268,7 +243,6 @@ test("ISS-4849: in-process recovery is BOUNDED — a persistently failing flush 
       "recovery runs up to the cap"
     );
 
-    // One past the cap: the drain gives up rather than spinning re-queue/re-drain.
     await assert.rejects(() => drain.drainOnce(), FLUSH_FAILED);
     assert.equal(
       logs.filter((line) => line.includes("re-queued")).length,
@@ -314,13 +288,11 @@ test("ISS-4849: a flush that LANDS resets the recovery budget (a transient blip 
       (message) => logs.push(message)
     );
 
-    // Fail, recover, succeed — the successful flush clears the counter.
     await assert.rejects(() => drain.drainOnce(), FLUSH_FAILED);
     failNextFlush = false;
     await drain.drainOnce();
     assert.equal((await store.get("sess-0", "main"))?.status, "idle");
 
-    // A LATER blip still gets the full budget rather than the residue of the first.
     await store.observe(observeInput("sess-1"));
     failNextFlush = true;
     for (let attempt = 0; attempt < MAX_FLUSH_RECOVERY_ATTEMPTS; attempt += 1) {
@@ -345,8 +317,6 @@ test("ISS-4849: a batch driven through the REAL executor collects its settle ins
       observeInput("sess-live", { size: bytes.byteLength, mtimeMs: 1000 })
     );
 
-    // A real `createTranscriptSyncExecutor`, so `makeSettleSink` and the
-    // production uploaded/complete terminal branch are what run here.
     const client = recordingClient(
       {
         mode: "fullPut",
@@ -377,7 +347,6 @@ test("ISS-4849: a batch driven through the REAL executor collects its settle ins
 
     await drain.drainOnce();
 
-    // The terminal settle went through the COLLECTOR, not an inline store write.
     assert.equal(
       settles.length,
       1,
@@ -391,9 +360,6 @@ test("ISS-4849: a batch driven through the REAL executor collects its settle ins
       "and the batch flush applied it, settling the row terminal"
     );
     assert.equal(row?.syncedByteOffset, bytes.byteLength);
-    // The real executor stamps the REDACTED-archive cursor identity, which a
-    // hand-rolled fake settle would have gotten wrong — the point of driving
-    // the production terminal branch end-to-end.
     assert.equal(
       row?.syncedComputeTargetId,
       redactedArchiveCursorTargetId(COMPUTE_TARGET)
@@ -413,9 +379,6 @@ test("ISS-4849 (whitlockk review): an EMPTY overlapping flush does NOT reset the
     let emptyTick = false;
     const flakyStore: TranscriptSyncStore = {
       ...store,
-      // Only a flush that actually CARRIES settles fails. An empty batch is the
-      // no-op success production sees on an overlapping tick — and a no-op is no
-      // evidence the settle path recovered.
       recordBatchSettled: (settles: TranscriptSettle[]) =>
         settles.length > 0
           ? Promise.reject(new Error("flush failed"))
@@ -436,19 +399,12 @@ test("ISS-4849 (whitlockk review): an EMPTY overlapping flush does NOT reset the
       (message) => logs.push(message)
     );
 
-    // Attempt 1 fails and re-queues the stranded row in-process.
     await assert.rejects(() => drain.drainOnce(), FLUSH_FAILED);
 
-    // A concurrent tick that finds nothing ready still reaches
-    // `recordBatchSettled([])`. Reading that as "healthy again" would put the
-    // NEXT real flush back at attempt 1 and let a persistent settle failure
-    // re-queue forever instead of handing off to boot recovery.
     emptyTick = true;
     await drain.drainOnce();
     emptyTick = false;
 
-    // The ladder must CONTINUE from attempt 2, so the budget is spent after
-    // MAX_FLUSH_RECOVERY_ATTEMPTS real flushes in total — not 1 + MAX.
     for (let attempt = 1; attempt < MAX_FLUSH_RECOVERY_ATTEMPTS; attempt += 1) {
       await assert.rejects(() => drain.drainOnce(), FLUSH_FAILED);
     }

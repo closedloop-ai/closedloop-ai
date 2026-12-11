@@ -1,7 +1,5 @@
 "use client";
 
-// Prototype-local mention behavior; promotion requires a separate shared-component review.
-
 import { Button } from "@repo/design-system/components/ui/button";
 import { Textarea } from "@repo/design-system/components/ui/textarea";
 import { cn } from "@repo/design-system/lib/utils";

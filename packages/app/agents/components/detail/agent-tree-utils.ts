@@ -25,10 +25,6 @@ export type AgentTreeNode = {
   isFailed: boolean;
 };
 
-/**
- * Builds the canonical session agent tree used by detail rendering and
- * analytics panels. Orphaned agents stay visible as root nodes.
- */
 export function buildAgentTree(
   agents: SyncedAgentSessionAgent[],
   events: SyncedAgentSessionEvent[]
@@ -83,9 +79,6 @@ export function buildAgentTree(
   return roots;
 }
 
-/**
- * Adapts the canonical tree into the design-system session detail tree shape.
- */
 export function buildSessionAgents(
   agents: SyncedAgentSessionAgent[],
   events: SyncedAgentSessionEvent[]
@@ -121,9 +114,6 @@ export function buildSessionAgents(
   return roots.map(buildNode);
 }
 
-/**
- * Flattens a canonical agent tree in display order.
- */
 export function flattenTree(roots: AgentTreeNode[]): AgentTreeNode[] {
   const result: AgentTreeNode[] = [];
   function walk(node: AgentTreeNode) {
@@ -138,9 +128,6 @@ export function flattenTree(roots: AgentTreeNode[]): AgentTreeNode[] {
   return result;
 }
 
-/**
- * Returns the Tailwind background color class for an agent status marker.
- */
 export function getStatusColor(status: string): string {
   const lower = status.toLowerCase();
   if (AGENT_SUCCESS_STATUS_PATTERN.test(status)) {
@@ -158,9 +145,6 @@ export function getStatusColor(status: string): string {
   return "bg-gray-400";
 }
 
-/**
- * Returns the Tailwind border color class for an agent status marker.
- */
 export function getStatusBorderColor(status: string): string {
   const lower = status.toLowerCase();
   if (AGENT_SUCCESS_STATUS_PATTERN.test(status)) {
@@ -178,10 +162,6 @@ export function getStatusBorderColor(status: string): string {
   return "border-gray-400";
 }
 
-/**
- * Returns events that cannot be attributed to a known session agent. Detail
- * analytics use this to keep stale or mixed producer/storage states visible.
- */
 export function getUnattributedEvents(
   agents: SyncedAgentSessionAgent[],
   events: SyncedAgentSessionEvent[]
@@ -196,10 +176,6 @@ export function getUnattributedEvents(
   );
 }
 
-/**
- * Classifies error-like telemetry without assuming the producer used one exact
- * event type string.
- */
 export function isErrorEvent(event: SyncedAgentSessionEvent): boolean {
   return event.eventType.toLowerCase().includes("error");
 }
@@ -238,11 +214,6 @@ function computeDuration(
     return null;
   }
   const duration = end - start;
-  // `Number.isFinite` here is defensive only: past the NaN guard both operands
-  // are finite (JS `Date` is bounded to ±8.64e15 ms), so their difference is
-  // always finite and this branch is unreachable in practice. The `>= 0` clamp
-  // is the real guard — out-of-order timestamps (clock skew) yield a negative
-  // span, which we drop to null rather than propagate a nonsensical duration.
   return Number.isFinite(duration) && duration >= 0 ? duration : null;
 }
 
@@ -253,18 +224,6 @@ function assignDepths(nodes: AgentTreeNode[], depth: number) {
   }
 }
 
-/**
- * FEA-4258: derive the org-level agent-component identity slug
- * (`subagent::<normalizedKey>`) so the session agents section can link a card
- * out to the component inventory detail route. Only a `subagent`-typed agent
- * has a component identity — the `main` agent is the session itself, not a
- * reusable component, so it gets `null` (non-link). The component key mirrors
- * the desktop collector's subagent identity (`subagentType`/`type` → normalized
- * key, `component-invocations.ts`): prefer `subagentType`, fall back to the
- * agent `name`. `routableComponentSlug` returns `null` when neither yields a
- * non-empty key, so a keyless subagent degrades to a non-link rather than a
- * dead `subagent::` anchor.
- */
 function resolveAgentComponentSlug(
   type: SessionAgent["type"],
   agent: SyncedAgentSessionAgent

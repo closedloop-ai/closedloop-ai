@@ -29,7 +29,7 @@ Every query in this document is written for the agentless intake, which is what 
 
 ### Pipeline rule required
 
-Faceted queries like `@category:"command.queued"` only work after Datadog parses the `message` field as JSON. Configure a **Grok Parser** or **JSON Parser** pipeline rule:
+Faceted queries like `@category:"job.started"` only work after Datadog parses the `message` field as JSON. Configure a **Grok Parser** or **JSON Parser** pipeline rule:
 
 | Setting | Value |
 |---|---|
@@ -40,8 +40,6 @@ Faceted queries like `@category:"command.queued"` only work after Datadog parses
 Without the pipeline rule, fall back to **raw-text searches** against the unparsed `message` string:
 
 ```
-*command.queued*
-*command.acknowledged*
 *job.started*
 *electron_update.failed*
 *desktop.shutdown_failed*
@@ -50,7 +48,7 @@ Without the pipeline rule, fall back to **raw-text searches** against the unpars
 
 Raw-text searches are slower and cannot filter by structured facets, but they confirm events are reaching Datadog before the pipeline is configured.
 
-`*telemetry.validation_failed*` is the odd one out: `handleTelemetryEvent()` logs that category as metadata rather than a stringified payload (`apps/api/lib/desktop-telemetry-handler.ts:63`, `:76`), so on the agentless intake or a structured console drain the token is a top-level facet and never enters `message` — query `@category:"telemetry.validation_failed"` instead. It only behaves like the other five on the readable-console drain.
+`*telemetry.validation_failed*` is the odd one out: `handleTelemetryEvent()` logs that category as metadata rather than a stringified payload (`apps/api/lib/desktop-telemetry-handler.ts:63`, `:76`), so on the agentless intake or a structured console drain the token is a top-level facet and never enters `message` — query `@category:"telemetry.validation_failed"` instead. It only behaves like the other three on the readable-console drain.
 
 ## Local Setup
 
@@ -66,24 +64,7 @@ Set the following variables in `apps/api/.env.local`:
 
 ## Trigger Scenarios
 
-All five scenarios require `DD_API_KEY`, `DD_SITE`, and `DD_ENV` to be set. Scenarios (a), (b), (c), and (d) additionally use `$CLOSEDLOOP_API_KEY` — an org-issued API key; replace it with the value from your local env. Scenario (e) needs no credential beyond a connected desktop worker.
-
-### (a) API-native command lifecycle
-
-Post a command to the API's `/compute-targets/<id>/commands` route to trigger `command.queued` → `command.dispatched` telemetry (origin: `api`). Both events are emitted from within this API route — `command.queued` from `desktop-command-store.ts` when the command row is created, and `command.dispatched` from the route handler after the relay HTTP call returns. Hitting the relay's `/dispatch` endpoint directly bypasses these emission sites and produces no telemetry.
-
-```sh
-curl -X POST http://localhost:3002/compute-targets/<your-compute-target-id>/commands \
-  -H "Content-Type: application/json" \
-  -H "Authorization: Bearer $CLOSEDLOOP_API_KEY" \
-  -d '{
-    "operationId": "test-op-001",
-    "method": "GET",
-    "path": "/api/gateway/health-check"
-  }'
-```
-
-Expected: `command.queued` telemetry is emitted once the DB row is created, followed by `command.dispatched` after the API forwards the envelope to the relay. Both are emitted regardless of whether a desktop worker is connected (the relay-delivered/undelivered distinction is captured in `command.dispatched` meta, not in whether it is emitted).
+All four scenarios require `DD_API_KEY`, `DD_SITE`, and `DD_ENV` to be set. Scenarios (b), (c), and (d) additionally use `$CLOSEDLOOP_API_KEY` — an org-issued API key; replace it with the value from your local env. Scenario (e) needs no credential beyond a connected desktop worker.
 
 ### (b) Desktop-forwarded telemetry event
 
@@ -198,12 +179,9 @@ Expected: a 400 response with `code: "validation_failed"`, and a log entry with 
 
 ### (e) Connection lifecycle events
 
-Connection lifecycle events require an actual Socket.IO connection from a desktop worker to the relay. They split by origin:
+Connection lifecycle events require an actual Socket.IO connection from a desktop worker to the relay.
 
-- **Relay-origin** (`connection.socket_accepted`, `connection.reconnecting`, `connection.degraded`, `connection.disconnected`, `connection.stale_heartbeat`) — emitted directly by `apps/relay/src/index.ts`, `apps/relay/src/worker-heartbeat.ts`, and `apps/relay/src/registry-ownership.ts` via `log.*(message, { category, ... })`, bypassing the structured `emitter.ts` pipeline. That call shape matters for how you query them: `stampSeverity()` in `packages/observability/log.ts` spreads the caller's metadata at the TOP LEVEL of the entry (`{ ...meta, message, level, status }`), which both the agentless `buildEntry()` payload and the STRUCTURED console line are built from. On those two sinks `@category:` and `@registryOperation:` are first-class Datadog attributes and are facet-queryable **without** the JSON-message pipeline rule — the opposite of the `emitter.ts` path, where the payload IS the message string and the fields only become facets after parsing. On the READABLE console line — the relay's own default in its Fargate container — none of that holds: `writeConsole()` falls through to `consoleFn(message, ...args)` and the drain sees `util.inspect` text, so use the fallback column. Origin resolves to `relay` via `DD_SERVICE`, but is stamped onto the entry only by `buildEntry()`, so `@origin:"relay"` is an agentless-intake term (see [Which sink you are querying](#which-sink-you-are-querying)). Severity is mixed: `connection.socket_accepted`, `connection.reconnecting`, and `connection.disconnected` use `log.info` and land with `level:"info"`; `connection.degraded` uses `log.warn` and lands with `level:"warn"`. `connection.stale_heartbeat` spans two levels — `log.warn` for the routine stale/heal/rollback signals, and `log.error` for a registry reclaim that FAILED against its backing store (ISS-6213), which leaves a connected target undiscoverable to every other relay instance. Scoping a Datadog query with `level:info` would silently drop the degradation signals, and scoping with `level:warn` would drop the reclaim failure.
-- **API-origin** (`connection.registered`, `connection.resumed`) — emitted from `apps/api/app/internal/relay/socket-event/service.ts` via `emitConnectionStateEvent()` through `emitter.ts`. Origin resolves to `api`.
-
-To trigger them: start the relay (`pnpm turbo dev --filter=relay`) and connect a desktop worker. The relay emits its categories on socket accept, disconnect, heartbeat-stale detection, and reconnect; the API emits its categories when acknowledging the worker's hello.
+- **Relay-origin** (`connection.socket_accepted`) — emitted directly by `apps/relay/src/index.ts` via `log.*(message, { category, ... })`, bypassing the structured `emitter.ts` pipeline. That call shape matters for how you query them: `stampSeverity()` in `packages/observability/log.ts` spreads the caller's metadata at the TOP LEVEL of the entry (`{ ...meta, message, level, status }`), which both the agentless `buildEntry()` payload and the STRUCTURED console line are built from. On those two sinks `@category:` is a first-class Datadog attribute and is facet-queryable **without** the JSON-message pipeline rule — the opposite of the `emitter.ts` path, where the payload IS the message string and the fields only become facets after parsing. On the READABLE console line — the relay's own default in its Fargate container — none of that holds: `writeConsole()` falls through to `consoleFn(message, ...args)` and the drain sees `util.inspect` text, so use the fallback column. Origin resolves to `relay` via `DD_SERVICE`, but is stamped onto the entry only by `buildEntry()`, so `@origin:"relay"` is an agentless-intake term (see [Which sink you are querying](#which-sink-you-are-querying)). `connection.socket_accepted` uses `log.info` and lands with `level:"info"`.
 
 ## Expected Datadog Queries
 
@@ -222,15 +200,6 @@ For desktop target traceability, prefer `@computeTargetId:"<compute-target-id>"`
 
 | Query | Category |
 |---|---|
-| `@category:"command.queued" @origin:"api"` | `TelemetryCategory.CommandQueued` — minted in the commands route |
-| `@category:"command.dispatched" @origin:"api"` | `TelemetryCategory.CommandDispatched` — after relay HTTP call |
-| `@category:"command.acknowledged" @origin:"api"` | `TelemetryCategory.CommandAcknowledged` — desktop ACK received |
-| `@category:"command.completed" @origin:"api"` | `TelemetryCategory.CommandCompleted` |
-| `@category:"command.failed" @origin:"api"` | `TelemetryCategory.CommandFailed` |
-| `@category:"command.timed_out" @origin:"api"` | `TelemetryCategory.CommandTimedOut` |
-| `@category:"command.replayed" @origin:"api"` | `TelemetryCategory.CommandReplayed` |
-| `@category:"connection.registered" @origin:"api"` | `TelemetryCategory.ConnectionRegistered` — emitted from `apps/api/app/internal/relay/socket-event/service.ts` via `emitConnectionStateEvent()` on hello-ACK |
-| `@category:"connection.resumed" @origin:"api"` | `TelemetryCategory.ConnectionResumed` — emitted from `apps/api/app/internal/relay/socket-event/service.ts` via `emitConnectionStateEvent()` on hello-ACK resume |
 | `@category:"telemetry.validation_failed"` | `TelemetryCategory.TelemetryValidationFailed` — any origin |
 
 ### Desktop-origin events (origin: `desktop`)
@@ -244,9 +213,6 @@ These arrive via `handleTelemetryEvent()` which sets `origin = Origin.Desktop`. 
 | `@category:"job.decision_table_verification" @origin:"desktop" @trace.loopId:"<loop-id>"` | `TelemetryCategory.JobDecisionTableVerification` — EXECUTE decision-table verifier status plus safe counters in `diagnostics.decisionTableVerification`; Desktop event prose is exposed as `telemetryMessage` |
 | `@category:"job.completed" @origin:"desktop"` | `TelemetryCategory.JobCompleted` |
 | `@category:"job.failed" @origin:"desktop"` | `TelemetryCategory.JobFailed` |
-| `@category:"command.timeout" @origin:"desktop"` | `TelemetryCategory.CommandTimeout` |
-| `@category:"command.cancelled" @origin:"desktop"` | `TelemetryCategory.CommandCancelled` |
-| `@category:"command.gateway_error" @origin:"desktop"` | `TelemetryCategory.CommandGatewayError` |
 | `@category:"preflight.binary_not_found" @origin:"desktop"` | `TelemetryCategory.PreflightBinaryNotFound` |
 | `@category:"preflight.script_not_found" @origin:"desktop"` | `TelemetryCategory.PreflightScriptNotFound` |
 | `@category:"preflight.spawn_failed" @origin:"desktop"` | `TelemetryCategory.PreflightSpawnFailed` |
@@ -276,15 +242,11 @@ Desktop update and shutdown failure diagnostics are logged under `diagnostics.de
 
 ### Relay connection events (origin: `relay`)
 
-The relay emits the connection lifecycle events below via `log.*(message, { category, ... })` **directly** — not through `emitter.ts`. The structured fields therefore travel as log METADATA, which `stampSeverity()` (`packages/observability/log.ts`) spreads at the top level of the entry, so `@category:` and friends are already Datadog attributes here and do NOT depend on the JSON-message pipeline rule. The hello-ACK categories (`connection.registered`, `connection.resumed`) are NOT emitted from the relay — they are emitted from `apps/api` when the API acknowledges a worker's hello, and are listed in the [API-origin events table](#api-origin-events-origin-api) above.
+The relay emits the connection lifecycle events below via `log.*(message, { category, ... })` **directly** — not through `emitter.ts`. The structured fields therefore travel as log METADATA, which `stampSeverity()` (`packages/observability/log.ts`) spreads at the top level of the entry, so `@category:` and friends are already Datadog attributes here and do NOT depend on the JSON-message pipeline rule.
 
 | Query | Fallback raw query | Category |
 |---|---|---|
 | `@category:"connection.socket_accepted" @origin:"relay"` | `@message:*connection.socket_accepted*` (readable-console drain only) | `TelemetryCategory.ConnectionSocketAccepted` |
-| `@category:"connection.reconnecting" @origin:"relay"` | `@message:*connection.reconnecting*` (readable-console drain only) | `TelemetryCategory.ConnectionReconnecting` |
-| `@category:"connection.degraded" @origin:"relay"` | `@message:*connection.degraded*` (readable-console drain only) | `TelemetryCategory.ConnectionDegraded` — emitted via `log.warn` (`level:"warn"`) |
-| `@category:"connection.disconnected" @origin:"relay"` | `@message:*connection.disconnected*` (readable-console drain only) | `TelemetryCategory.ConnectionDisconnected` |
-| `@category:"connection.stale_heartbeat" @origin:"relay"` | `@message:*connection.stale_heartbeat*` (readable-console drain only) | `TelemetryCategory.ConnectionStaleHeartbeat` — `log.warn` (`level:"warn"`) for stale/heal/rollback; `log.error` (`level:"error"`) when a registry reclaim failed against its store. Isolate that one with `@category:"connection.stale_heartbeat" @origin:"relay" @registryOperation:"reclaim" status:error` |
 
 **Note:** All `emitter.ts`-path events call `log.*(JSON.stringify(payload))` through `logAtSeverity()`, which picks the level from the event's `severity` — the payload IS the message string, so the structured fields land in `message` as stringified JSON and faceted queries require the pipeline rule. The relay-origin connection events above do NOT follow that pattern: they pass their fields as log metadata, which `stampSeverity()` spreads at the top level of the entry.
 
@@ -329,10 +291,10 @@ These fields appear inside the stringified `message` value after the pipeline pa
 
 | Field | Values | Notes |
 |---|---|---|
-| `category` | Any `TelemetryCategory` value | e.g. `"command.queued"`, `"job.started"` |
+| `category` | Any `TelemetryCategory` value | e.g. `"job.started"` |
 | `severity` | `"info"` \| `"warn"` \| `"error"` | From `TelemetrySeverity` |
 | `schemaVersion` | `"1"` | Required field on all events |
-| `trace.commandId` | UUID v7 | Minted by Prisma `@default(uuid(7))` |
+| `trace.commandId` | string | Supplied by the emitter; `""` when the caller passes none (the default in `buildTelemetryTraceContext()` and in the desktop `TelemetryService`) |
 | `trace.computeTargetId` | UUID | Identifies the compute node |
 | `trace.gatewaySessionId` | UUID | Desktop gateway WebSocket session — never log or expose in client responses |
 | `trace.operationId` | string | Relay operation identifier |
@@ -373,11 +335,10 @@ A `.catch()` on a bare `log.flush()` promise without `waitUntil()` is a bug — 
 ## See also
 
 - [packages/observability/README.md](../../../packages/observability/README.md) — naming conventions, `origin` semantics, ddtag contract, and cardinality rules
-- [apps/api/docs/command-correlation.md](./command-correlation.md) — `commandId` minting, propagation, and correlation context contract
 - [`/packages/observability/telemetry/telemetry-category.ts`](/packages/observability/telemetry/telemetry-category.ts) — canonical `TelemetryCategory` and `TelemetrySeverity` definitions
 - [`/packages/observability/telemetry/schema.ts`](/packages/observability/telemetry/schema.ts) — canonical `TelemetryTraceContext` and the event envelope schemas
-- [`/packages/observability/telemetry/emitter.ts`](/packages/observability/telemetry/emitter.ts) — `emitCommandLifecycleEvent()`, `emitConnectionStateEvent()`, and `logAtSeverity()`
+- [`/packages/observability/telemetry/emitter.ts`](/packages/observability/telemetry/emitter.ts) — `logAtSeverity()`
 - [`/packages/observability/log.ts`](/packages/observability/log.ts) — `buildEntry()`, `DatadogLogEntry`, flush behavior
 - [`/packages/observability/telemetry/origin.ts`](/packages/observability/telemetry/origin.ts) — `Origin` const and `ORIGIN` module-load resolution
 - [`/apps/api/lib/desktop-telemetry-handler.ts`](/apps/api/lib/desktop-telemetry-handler.ts) — `handleTelemetryEvent()` which sets `origin = Origin.Desktop`
-- [`/apps/relay/src/index.ts`](/apps/relay/src/index.ts) — relay connection lifecycle event emission and `/dispatch` HTTP handler
+- [`/apps/relay/src/index.ts`](/apps/relay/src/index.ts) — relay connection lifecycle event emission

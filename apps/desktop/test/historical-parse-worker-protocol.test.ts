@@ -35,16 +35,6 @@ test("historical parse worker response accepts normalized sessions", () => {
   assert.equal(result.success, true);
 });
 
-/**
- * ISS-7696 (whitlockk review): `resumeAfter` documents itself as present EXACTLY
- * when the response left sessions behind, and the schema used to accept it
- * alone. That shape reaches `applyParseSideReport` with `truncatedByBudget`
- * false, parks a cursor, and seals in the same pass — a sealed source holding a
- * live continuation into a window it never admitted dropping.
- *
- * All three payloads are WIRE LITERALS rather than a builder, so the expected
- * shape cannot be derived from the schema it is asserting about.
- */
 test("historical parse worker response rejects a continuation with no dropped sessions", () => {
   const result = historicalParseWorkerResponseSchema.safeParse({
     type: HistoricalParseWorkerResponseType.Parsed,
@@ -68,10 +58,6 @@ test("historical parse worker response accepts a continuation beside dropped ses
   assert.equal(result.success, true);
 });
 
-// The guard is ONE-DIRECTIONAL on purpose: a worker too old to continue reports
-// the loss without a resume point, and the runner reads that as the permanent
-// under-import ISS-5854 surfaces. Rejecting it here would drop the whole
-// response and lose the report as well.
 test("historical parse worker response accepts dropped sessions with no continuation", () => {
   const result = historicalParseWorkerResponseSchema.safeParse({
     type: HistoricalParseWorkerResponseType.Parsed,
@@ -97,16 +83,11 @@ test("historical parse worker response preserves the FEA-4376 modelIsFallback fl
 
   assert.equal(result.success, true);
   if (result.success) {
-    // The flag must survive the .strict() boundary so the importer can keep the
-    // model column upgradeable (a fresh real id overwrites a stored label).
     assert.equal(parsedSessions(result)[0]?.modelIsFallback, true);
   }
 });
 
 test("historical parse worker response round-trips a pre-FEA-4376 payload that omits modelIsFallback", () => {
-  // A pre-FEA-4376 cached worker payload never carries `modelIsFallback`; it must
-  // round-trip through the .strict() boundary unchanged (the importer treats an
-  // absent flag as false — a non-fallback model that stays sticky).
   const { modelIsFallback: _omitted, ...withoutFlag } = makeSession(
     "worker-legacy-model-session"
   );
@@ -123,11 +104,6 @@ test("historical parse worker response round-trips a pre-FEA-4376 payload that o
 });
 
 test("historical parse worker response rejects a session whose model exceeds the short-text cap", () => {
-  // PR #3903 review (whitlockk): a /model echo is unbounded transcript text, but the
-  // .strict() boundary caps `model` at 8,192 chars — an over-cap value rejects the
-  // WHOLE source payload (silent whole-source drop, FEA-3701 class). This pins the
-  // cap, which is why the parser must pre-reject an over-length label
-  // (`MAX_MODEL_LABEL_LENGTH`) before assigning `modelSwitchLabel`.
   const result = historicalParseWorkerResponseSchema.safeParse({
     type: HistoricalParseWorkerResponseType.Parsed,
     requestId: "historical-parse-1",
@@ -186,9 +162,6 @@ test("historical parse worker response preserves the FEA-3419 cacheWriteTtl fiel
 });
 
 test("historical parse worker response strips the retired FEA-3496 cache_creation blob from stale payloads", () => {
-  // FEA-3419: an old-shape payload (pre-blob-removal) still carrying the
-  // session-level `cache_creation` blob must validate cleanly — the unknown key
-  // is stripped, never an error, and never resurfaces downstream.
   const result = historicalParseWorkerResponseSchema.safeParse({
     type: HistoricalParseWorkerResponseType.Parsed,
     requestId: "historical-parse-1",
@@ -323,9 +296,6 @@ test("historical parse worker response accepts and preserves FEA-4093 hook firin
 });
 
 test("historical parse worker response round-trips a pre-FEA-4093 payload that omits hooks", () => {
-  // `hooks` defaults to [] so a payload from a build predating FEA-4093 (or a
-  // non-Claude parser) that omits it still validates under the .strict()
-  // boundary and fills an empty list rather than dropping the whole session.
   const { hooks: _omitted, ...withoutHooks } = makeSession(
     "worker-legacy-no-hooks"
   );
@@ -354,7 +324,6 @@ test("historical parse worker response rejects a malformed hook firing", () => {
             name: "PreToolUse:Bash",
             event: "PreToolUse",
             command: null,
-            // Missing `succeeded`; extra unexpected key.
             unexpected: true,
           },
         ],
@@ -411,8 +380,6 @@ test("historical parse worker response preserves the FEA-3526 codexLastTokenUsag
 });
 
 test("historical parse worker response round-trips a pre-FEA-3526 payload that omits codexLastTokenUsage", () => {
-  // The field is optional; a payload from a build predating FEA-3526 (or any
-  // non-Codex parser) simply omits it and must still validate unchanged.
   const result = historicalParseWorkerResponseSchema.safeParse({
     type: HistoricalParseWorkerResponseType.Parsed,
     requestId: "historical-parse-1",
@@ -439,7 +406,6 @@ test("historical parse worker response rejects a malformed codexLastTokenUsage s
           {
             timestamp: "2026-06-07T12:00:03.000Z",
             model: "gpt-5-codex",
-            // Missing derivedDelta + drifted; extra unexpected key.
             lastTokenUsage: {
               input: 80,
               output: 30,
@@ -498,10 +464,6 @@ test("historical parse worker response accepts a parse-quality signal (FEA-2771)
 });
 
 test("historical parse worker response accepts every optional parse-quality counter (FEA-3702/FEA-3713/FEA-3701)", () => {
-  // Regression: FEA-3701's orphaned/ambiguous tool-output counters were added
-  // to NormalizedParseQuality but not to the worker boundary's .strict()
-  // schema, so any source whose session carried a non-zero counter had its
-  // whole worker response rejected and the source silently dropped.
   const result = historicalParseWorkerResponseSchema.safeParse({
     type: HistoricalParseWorkerResponseType.Parsed,
     requestId: "historical-parse-1",
@@ -563,8 +525,6 @@ test("historical parse worker response accepts a model_context_window (FEA-3525)
 });
 
 test("historical parse worker response round-trips a payload that omits model_context_window (FEA-3525)", () => {
-  // A pre-FEA-3525 worker payload never carries the field; the optional schema
-  // must validate it (the base makeSession omits it) so older captures parse.
   const result = historicalParseWorkerResponseSchema.safeParse({
     type: HistoricalParseWorkerResponseType.Parsed,
     requestId: "historical-parse-1",
@@ -631,7 +591,6 @@ test("historical parse worker response rejects a codexProtocolSupport pin with a
           pinnedCommit: "963cda85aa2a4cfb85e52d771d22d9f3069951fa",
           reviewedOn: "2026-07-22",
           supportedRange: "open-ended",
-          // Un-modeled extra — the .strict() inner object must reject it.
           unexpected: "nope",
         },
       },

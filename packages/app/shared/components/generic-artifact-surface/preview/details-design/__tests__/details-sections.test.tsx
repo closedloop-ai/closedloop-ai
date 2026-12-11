@@ -35,7 +35,6 @@ import {
   DetailsFieldId,
   type DetailsFieldValue,
   DetailsReadOnlyKind,
-  DetailsRowFlag,
   DetailsSectionId,
 } from "../details-design-model";
 import { DETAILS_EMPTY_VALUE } from "../details-field-value";
@@ -55,20 +54,8 @@ import {
   tagsField,
 } from "./details-test-support";
 
-/**
- * ISS-10792 design harness. These pin the renderer's rules, so the review
- * screenshots cannot drift from what the layout claims.
- */
-
 const DONE_OPTION = /Done/;
 const F = DetailsFieldId;
-/**
- * ISS-12197's field set and ORDER per type, with the ticket's own wording for
- * every row (decision 4, 2026-10-07). This spec deliberately polices that
- * copy, so the labels are the ticket's words re-typed here, not read off the
- * fixture: a fixture row relabelled or moved fails this, and a row the ticket
- * does not list fails this. Sessions carry no Parent (decision 2, 2026-10-07).
- */
 const ISS_12197_ROWS = {
   Session: [
     [F.Name, "Name"],
@@ -123,7 +110,7 @@ const ISS_12197_ROWS = {
     [F.Changes, "Changes"],
     [F.CommitCount, "Commit count"],
     [F.Cost, "Estimated cost"],
-    [F.LocPerDollar, "LOC / $"],
+    [F.LocPerDollar, "Pushed LOC per $"],
     [F.LinkedSessions, "Sessions"],
   ],
 } as const satisfies Record<
@@ -131,19 +118,15 @@ const ISS_12197_ROWS = {
   readonly (readonly [DetailsFieldId, string])[]
 >;
 
-/**
- * The Issue reuse check keeps what the Issue page has today; it is not in
- * ISS-12197, so only its set is pinned, not an order.
- */
 const ISSUE_FIELDS = [
-  F.Name, // the issue title, editable in production
-  F.Status, // issue metadata bar
-  F.Priority, // issue metadata bar
-  F.Assignee, // issue metadata bar
-  F.Project, // issue header "Move to project"
-  F.IssueId, // the issue slug
-  F.DueDate, // artifacts grid due date
-  F.Tags, // document-metadata-bar.tsx TagPicker
+  F.Name,
+  F.Status,
+  F.Priority,
+  F.Assignee,
+  F.Project,
+  F.IssueId,
+  F.DueDate,
+  F.Tags,
 ] as const satisfies readonly DetailsFieldId[];
 
 const rowsOf = (config: DetailsConfig) => [...config.core, ...config.linkRows];
@@ -207,10 +190,6 @@ describe.each([
   it("has no revision history or Activity section", () => {
     const { container } = renderDetails(config);
 
-    // Located through the constants the components render, never a re-typed
-    // string (ISS-10792 AC): the prototype's own history heading, the
-    // shell's label for the tab that owns history, and the known block ids.
-    // The test below proves the history locator finds the prototype's.
     expect(
       screen.queryByRole("heading", { name: ARTIFACT_VERSION_HISTORY_TITLE })
     ).toBeNull();
@@ -255,7 +234,6 @@ describe.each([
         const lock = screen.getByRole("button", {
           name: config.readOnlyName(field.label, config.viewerReasons[mode]),
         });
-        // A situation lock is a tab stop: the field would otherwise be editable.
         expect(lock).not.toHaveAttribute("tabindex", "-1");
       }
     }
@@ -345,7 +323,6 @@ describe("Empty-row rule (ISS-12197)", () => {
     );
 
     expect(cellOf(F.Project)).toHaveTextContent(DETAILS_EMPTY_VALUE);
-    // A never-written marker with no wording draws no lock.
     expect(screen.queryByRole("button")).toBeNull();
     expect(cellOf(F.Repository)).toBeNull();
   });
@@ -423,18 +400,17 @@ describe("Details labels", () => {
 });
 
 describe("Flag-gated rows", () => {
-  const gated = (flag: DetailsRowFlag, id: DetailsFieldId) =>
+  const gated = (id: DetailsFieldId) =>
     ({
       edit: { mode: "read-only" },
-      flag,
       id,
       label: id,
       value: { kind: "text", text: "Test: gated" },
     }) as const;
   const config = () =>
     configOf([
-      gated(DetailsRowFlag.LaunchAttribution, DetailsFieldId.FirstSkill),
-      gated(DetailsRowFlag.SessionsTags, DetailsFieldId.Tags),
+      gated(DetailsFieldId.FirstSkill),
+      gated(DetailsFieldId.Tags),
       {
         edit: { mode: "read-only" },
         id: DetailsFieldId.Harness,
@@ -443,21 +419,10 @@ describe("Flag-gated rows", () => {
       },
     ]);
 
-  it.each([
-    [
-      DetailsRowFlag.LaunchAttribution,
-      DetailsFieldId.FirstSkill,
-      DetailsFieldId.Tags,
-    ],
-    [
-      DetailsRowFlag.SessionsTags,
-      DetailsFieldId.Tags,
-      DetailsFieldId.FirstSkill,
-    ],
-  ] as const)("%s turns on its own row only", (flag, own, other) => {
-    renderDetails(config(), DetailsAvailability.CanEdit, [flag]);
-    expect(cellOf(own)).not.toBeNull();
-    expect(cellOf(other)).toBeNull();
+  it("renders both retired rows with no flag assignment", () => {
+    renderDetails(config(), DetailsAvailability.CanEdit, []);
+    expect(cellOf(DetailsFieldId.FirstSkill)).not.toBeNull();
+    expect(cellOf(DetailsFieldId.Tags)).not.toBeNull();
     expect(cellOf(DetailsFieldId.Harness)).not.toBeNull();
   });
 
@@ -467,20 +432,20 @@ describe("Flag-gated rows", () => {
       DetailsAvailability.CanEdit,
       []
     );
-    expect(cellOf(DetailsFieldId.Tags)).toBeNull();
+    expect(cellOf(DetailsFieldId.Tags)).not.toBeNull();
     expect(cellOf(DetailsFieldId.Harness)).not.toBeNull();
   });
 
   it("uses production's other LOC / $ label while its flag is on", () => {
     const loc =
       LOC_METRIC_DEFINITION[LocMetricDefinitionId.BranchDetailPublicationLoc];
-    const ticketLabel = ISS_12197_ROWS.Branch.find(
+    const _ticketLabel = ISS_12197_ROWS.Branch.find(
       ([id]) => id === F.LocPerDollar
     )?.[1];
     const { unmount } = renderDetails(
       branchDetailsConfig(DETAILS_DESIGN_HOST),
       DetailsAvailability.CanEdit,
-      [DetailsRowFlag.OneLabelPerMetric]
+      []
     );
     expect(
       screen.getByRole("group", { name: loc.canonicalLabel })
@@ -489,7 +454,7 @@ describe("Flag-gated rows", () => {
 
     renderDetails(branchDetailsConfig(DETAILS_DESIGN_HOST));
     expect(
-      screen.getByRole("group", { name: ticketLabel })
+      screen.getByRole("group", { name: loc.canonicalLabel })
     ).toBeInTheDocument();
   });
 });

@@ -1,17 +1,3 @@
-/**
- * ISS-9555 — `preferredActiveCellKey`, the caller's resume target for the roving
- * tab stop.
- *
- * The subject is the ORDER the three candidates resolve in, so every case here
- * renders the same fixture and changes only which candidates exist: the cell the
- * reader last focused, then the caller's key, then the grid's own entry cell.
- * A case that asserted only "the preferred key wins" would pass equally against
- * a seam that had simply replaced the staleness guard.
- *
- * Assertions read the rendered `tabIndex`, because that IS the roving tab stop —
- * the one thing a keyboard user can reach the grid through.
- */
-
 import { GridTableV2 } from "@closedloop-ai/design-system/components/ui/grid-table-v2";
 import { focusCellFromRowClick } from "@closedloop-ai/design-system/lib/grid-table-navigation";
 import {
@@ -101,25 +87,21 @@ describe("GridTableV2 preferredActiveCellKey", () => {
       />
     );
 
-    // The offer is the THIRD candidate, never the first: a caller cannot move
-    // the tab stop out from under a reader who is already in the grid.
     expect(rovingTabStop()).toBe(focused);
   });
 
   it("falls through to the entry cell when the offered row is not painted", () => {
     renderGrid(buildCellKey("row-gone", LEAD_CELL_COLUMN_KEY));
 
-    // The staleness guard still governs. Without the membership test the grid
-    // would settle on a key no cell answers to and leave the tab order empty.
     expect(rowIdOfTabStop()).toBe("row-0");
   });
 
   it("resumes on the offered lead cell in the compact narrow list", () => {
     render(
       <GridTableV2<Row>
-        columns={COLUMNS}
+        columns={[]}
         getRowId={(row) => row.id}
-        gridTemplateColumns="200px 120px"
+        gridTemplateColumns="200px"
         items={ROWS}
         leadingLabel="Name"
         mode="compact"
@@ -146,9 +128,6 @@ describe("focusCellFromRowClick", () => {
       focusCellFromRowClick(cell);
     });
 
-    // PINNED AS INTENDED (PLN-1950 slice 6). Passing `{ preventScroll: true }`
-    // here would leave a restored cell focused off-screen; changing it is a
-    // behaviour change to click handling, not a tidy-up.
     expect(focus).toHaveBeenCalledWith();
     focus.mockRestore();
   });

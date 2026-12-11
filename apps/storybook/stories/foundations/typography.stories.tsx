@@ -63,12 +63,6 @@ const FamilyTable = () => {
   );
 };
 
-// `token` rows resolve their value out of globals.css at runtime, exactly like
-// every other row on these four pages; `value` rows are the two weights the
-// product uses inline with no token behind them. Hardcoding the bold weight
-// here let this page keep rendering 600 — and keep asserting there is no 700 —
-// after a retune of `--font-weight-bold`, on the one page whose premise is
-// that it cannot drift from globals.css.
 const WEIGHTS = [
   { label: "Normal", value: "400" },
   { label: "Medium", value: "500" },
@@ -135,10 +129,6 @@ const TypographyPage = () => (
   </FoundationsPage>
 );
 
-/**
- * The type scale, font families and weights the product uses, so you reach
- * for a size or weight instead of guessing one that breaks the rhythm.
- */
 const meta = {
   title: "Foundations v1.0/Typography",
   tags: ["deprecated"],

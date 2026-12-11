@@ -7,16 +7,6 @@ import {
 import { describe, expect, it, vi } from "vitest";
 import { getRepositoryPullRequestsWithMetadata } from "../index";
 
-/**
- * #5898 review: the live repository PR list forwards `maxItems`/`maxPages` but
- * never a `pageSize`, so it takes the shared default. While a page held 100 a
- * single page satisfied the default 100-item budget; at 25 it stopped, and a
- * `limit: 30` request quietly returned 25 rows.
- *
- * The list's own limit is applied AFTER the fetch, so nothing downstream can
- * notice the shortfall — the read simply had fewer rows to choose from.
- */
-
 const OWNER = "acme";
 const REPO = "widgets";
 
@@ -65,8 +55,6 @@ describe("live repository PR list page budget", () => {
       { limit: 30 }
     );
 
-    // The failure this pins: one page of 25 satisfies neither the 30 asked for
-    // nor the 100-item default budget, and the caller cannot tell.
     expect(result.pullRequests).toHaveLength(30);
     expect(graphql).toHaveBeenCalledTimes(2);
     expect(graphql).toHaveBeenNthCalledWith(

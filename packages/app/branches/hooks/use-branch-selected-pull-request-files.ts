@@ -15,7 +15,6 @@ import {
   branchSelectedPullRequestQueryKeys,
 } from "./branch-query-keys";
 
-/** Source scope for the cloud selected-PR evidence query keys. */
 export const BRANCH_SELECTED_PULL_REQUEST_HTTP_SCOPE = "http";
 
 export type BranchSelectedPullRequestFilesHookInput = {
@@ -31,7 +30,6 @@ export type BranchSelectedPullRequestDiffHookInput =
     headSha: string;
   };
 
-/** Fetch the exact selected PR's file evidence through the shared cloud API. */
 export function useBranchSelectedPullRequestFiles(
   input: BranchSelectedPullRequestFilesHookInput,
   options?: Omit<
@@ -78,7 +76,6 @@ export function useBranchSelectedPullRequestFiles(
   );
 }
 
-/** Fetch one immutable selected-PR file diff and cancel superseded query work. */
 export function useBranchSelectedPullRequestDiff(
   input: BranchSelectedPullRequestDiffHookInput,
   options?: Omit<
@@ -131,7 +128,6 @@ export function useBranchSelectedPullRequestDiff(
   );
 }
 
-/** Build a Branch selected-PR evidence route path with its validated query. */
 export function selectedPullRequestPath(
   branchId: string,
   operation: "files" | "diff" | "checks",

@@ -107,8 +107,6 @@ describe("GET /agent-sessions/[id]/events", () => {
   });
 
   it("answers 400 for a well-formed cursor whose timestamp is below the Postgres floor", async () => {
-    // `new Date` accepts it; the `timestamp(3)` predicate would not, and the
-    // documented 400 path would have answered 500 from inside Prisma.
     const cursor = encodeSessionEventCursor({
       createdAt: new Date(PG_TIMESTAMP_MIN_MS - 1).toISOString(),
       externalEventId: "e1",
@@ -193,9 +191,6 @@ describe("GET /agent-sessions/[id]/events", () => {
     });
   });
 
-  // ISS-10436: `SessionDetail.artifactId` is `@db.Uuid`, so a non-UUID id used
-  // to reach Prisma, raise P2023, and fall out of `withAuth` as a 500. The id
-  // is checked before the query so the coarser resource check wins.
   it("answers 404 for an id that is not a UUID, before the service is asked", async () => {
     const response = await getAs(NOT_A_UUID);
 

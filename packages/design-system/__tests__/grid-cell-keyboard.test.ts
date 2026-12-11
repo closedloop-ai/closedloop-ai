@@ -6,10 +6,6 @@ import {
 } from "@closedloop-ai/design-system/lib/grid-cell-keyboard";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-/**
- * Builds a synthetic grid body with rows and cells for keyboard testing.
- * Mirrors the DOM shape both GridTable and GridTableV2 produce.
- */
 function buildGrid(rowCount = 3, cellCount = 3) {
   const gridBody = document.createElement("div");
   gridBody.setAttribute("data-grid-body", "");
@@ -150,7 +146,6 @@ describe("handleGridCellEntryKeyDown", () => {
     const event = makeKeyEvent("Escape", cell, { target: input });
     const consumed = handleGridCellEntryKeyDown(event);
 
-    // canExitOnEscape returns false for input — so exitGridCell is not attempted
     expect(consumed).toBe(false);
   });
 
@@ -190,7 +185,6 @@ describe("handleGridCellEntryKeyDown", () => {
 
     button.focus();
     const event = makeKeyEvent("Enter", cell, { target: button });
-    // Inside the cell, Enter belongs to the control — consumed to prevent navigation
     expect(handleGridCellEntryKeyDown(event)).toBe(true);
   });
 
@@ -261,25 +255,6 @@ describe("handleGridCellKeyDown — selection keys", () => {
     expect(selectAll).toHaveBeenCalled();
   });
 
-  /*
-   * ISS-7493 (whitlockk review, PR #7424). `GridCellKeyEvent.key` is typed `string`
-   * and both grids hand this handler a React keydown, but the events that reach
-   * a grid are not all ones this side constructed — a synthetic keydown can
-   * carry no `key`, or a non-string one. The chord matcher lowercases `key`, so
-   * without the guard each case below throws out of the host's keydown handler
-   * instead of falling through.
-   *
-   * The casts are the point rather than a convenience: the type FORBIDS these
-   * inputs and the runtime delivers them anyway, which is the trust-boundary
-   * carve-out AGENTS.md names.
-   *
-   * A NO-OP, spelled out as three separate claims, because "did not crash" is
-   * the weakest of them and the other two are what a user would actually
-   * notice: nothing is selected, and the browser's own Ctrl+A is not
-   * suppressed — `preventDefault` on an unmatched chord would leave a user
-   * unable to select text anywhere the grid is mounted. The handler returns
-   * `void`, so those three are the whole observable surface.
-   */
   const unusableSelectAllKeys: ReadonlyArray<readonly [string, unknown]> = [
     ["absent", undefined],
     ["null", null],
@@ -416,7 +391,6 @@ describe("handleGridCellKeyDown — expansion keys", () => {
     const event = makeKeyEvent("ArrowRight", cell);
     handleGridCellKeyDown(event, undefined, undefined, expansion);
 
-    // Not claimed by expansion — falls through to navigation
     expect(setExpanded).not.toHaveBeenCalled();
   });
 
@@ -495,7 +469,6 @@ describe("handleGridCellKeyDown — navigation + callback", () => {
     const event = makeKeyEvent("ArrowUp", cell);
     handleGridCellKeyDown(event, navigate);
 
-    // At the top edge — no navigation
     expect(navigate).not.toHaveBeenCalled();
     expect(event.preventDefault).not.toHaveBeenCalled();
   });

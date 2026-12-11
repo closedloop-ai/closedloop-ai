@@ -14,12 +14,6 @@ import {
   settingsPanelRoute,
 } from "./settings-live-page";
 
-// ISS-11361 Target sidebar, entry 24 of 62: General (Tool page).
-// The live Settings page at `/<org>/settings?panel=organization`
-// (`apps/app/.../[orgSlug]/settings/page.tsx`): the Settings dialog, with its
-// rail and the General panel, over the app frame. Each story is one state the
-// live page reaches from its reads.
-
 const meta = {
   title: "Surfaces/Workspace Menu/Settings/General",
   tags: ["stable"],
@@ -46,7 +40,6 @@ export const Default: Story = {
   },
 };
 
-/** The Settings authorization read failed. */
 export const ErrorState: Story = {
   name: "Error",
   parameters: {
@@ -56,7 +49,6 @@ export const ErrorState: Story = {
   },
 };
 
-/** A member: the organization URL is not editable. */
 export const MemberCannotEditUrl: Story = {
   parameters: {
     appCore: { apiRoutes: settingsRoutes(SettingsActorRole.Member) },

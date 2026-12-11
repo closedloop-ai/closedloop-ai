@@ -3,14 +3,6 @@ import { describe, expect, it, vi } from "vitest";
 import { createHrefLink } from "../href-link";
 import type { NavigationActions } from "../navigation-adapter";
 
-/**
- * `createHrefLink` backs the routerless adapters (memory + the desktop
- * renderer). `navigation-port.test.tsx` covers it through the memory adapter's
- * identity `renderHref`; this file pins the arms that path cannot reach — the
- * remaining browser-deferral conditions and the non-identity `renderHref`
- * transform the desktop renderer ships (a `#/path` hash Electron's navigation
- * guard will actually resolve).
- */
 function createActions() {
   return {
     navigate: vi.fn(),
@@ -96,13 +88,10 @@ describe("createHrefLink renderHref transform", () => {
     render(<HrefLink href="/agents/foo">go</HrefLink>);
 
     const anchor = screen.getByRole("link", { name: "go" });
-    // The browser-deferred paths (modifier/middle/context-menu) follow this
-    // attribute, so it must be surface-resolvable...
     expect(anchor.getAttribute("href")).toBe("#/agents/foo");
 
     fireEvent.click(anchor);
 
-    // ...while the click handler still navigates the untransformed path.
     expect(actions.navigate).toHaveBeenCalledWith("/agents/foo");
   });
 
@@ -148,8 +137,6 @@ describe("createHrefLink renderHref transform", () => {
 
     const anchor = screen.getByTestId("nav-link");
     expect(anchor.getAttribute("class")).toBe("styled");
-    // `prefetch`/`scroll` are next/link concerns with no anchor equivalent;
-    // leaking them would emit invalid DOM attributes.
     expect(anchor.hasAttribute("prefetch")).toBe(false);
     expect(anchor.hasAttribute("scroll")).toBe(false);
   });

@@ -18,7 +18,6 @@ import {
 } from "@/__tests__/support/integrations/github/backfill-projection-writer.test-fixtures";
 import { pullRequestProviderLockHolderTxOptions } from "@/app/branches/pull-request-provider-lock";
 
-/** The installation lane, which is what every pre-ISS-7721 case exercised. */
 const APP_CREDENTIAL = {
   type: GitHubFetchCredentialType.GitHubApp,
   ownerId: null,
@@ -85,8 +84,6 @@ vi.mock("@/app/branches/branch-detail-signal", () => ({
   emitBranchDetailChanged: vi.fn(),
 }));
 
-// ISS-12463: the branch-owner seed is raw SQL this stubbed database does not
-// model; its wiring is pinned by the real-Postgres seed-wiring suite.
 vi.mock("@/app/branches/branch-owner-seed/branch-owner-seed", () => ({
   seedBranchOwners: vi.fn().mockResolvedValue(0),
 }));
@@ -166,9 +163,6 @@ describe("githubBackfillProjectionWriter", () => {
       checksDetailUpdatedAt: null,
       currentPullRequestDetailId: null,
     };
-    // The write path reads this scope in ONE batched statement now (ISS-9116)
-    // and re-reads per branch only after it has written to that branch, so both
-    // shapes have to answer with the same row.
     txMock.branchDetail.findFirst.mockResolvedValue(projectedBranch);
     txMock.branchDetail.findMany.mockResolvedValue([projectedBranch]);
     txMock.pullRequestDetail.findFirst.mockImplementation(
@@ -400,9 +394,6 @@ describe("githubBackfillProjectionWriter", () => {
     expect(diff.pullRequestProjectionChangeCount).toBe(0);
   });
 
-  // FEA-3552: an existing row from before the createdAt column (null
-  // githubCreatedAt) must re-project when the read model supplies openedAt, so the
-  // rail's "PR opened" dot back-fills.
   it("re-projects a PR row missing the persisted createdAt to back-fill openedAt", async () => {
     dbMock.pullRequestDetail.findMany.mockResolvedValue([
       {
@@ -449,8 +440,6 @@ describe("githubBackfillProjectionWriter", () => {
       reviewProjectionChangeCount: 1,
       statusCheckProjectionChangeCount: 1,
     });
-    // PLN-2122 Step 4: the caller reconciles this pull request's comments
-    // after the transaction commits; nothing here writes a comment table.
     expect(projected).toEqual([
       {
         number: readModelPullRequest().number,
@@ -532,7 +521,6 @@ describe("githubBackfillProjectionWriter", () => {
   });
 
   describe("repo-less (observation) lane", () => {
-    /** Provider casing on the way in; every predicate must normalize it. */
     const REPO_LESS_REPOSITORY = {
       id: null,
       fullName: "CloseDLoop-AI/ClosedLoop-AI",
@@ -581,9 +569,6 @@ describe("githubBackfillProjectionWriter", () => {
           where: expect.objectContaining(REPO_LESS_SELECTOR),
         })
       );
-      // The `(repositoryId, number)` unique is the App lane's identity and has
-      // no repo-less equivalent Prisma can express; reaching for it here would
-      // pass a null through a non-null key.
       expect(txMock.pullRequestDetail.findUnique).not.toHaveBeenCalled();
       expect(txMock.pullRequestDetail.findFirst).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -613,8 +598,6 @@ describe("githubBackfillProjectionWriter", () => {
         fetchCredentialOwnerId: POOL_CREDENTIAL.ownerId,
         fetchMechanism: GitHubFetchMechanism.Backfill,
       });
-      // The regression this milestone exists to prevent: an observation row's
-      // UUID reaching the installation-repo surrogate column.
       expect(detailUpdate?.[0].data).not.toHaveProperty("repositoryId");
       expect(txMock.pullRequestDetail.upsert).not.toHaveBeenCalled();
     });
@@ -650,9 +633,6 @@ describe("githubBackfillProjectionWriter", () => {
         pullRequests: [readModelPullRequest()],
       });
 
-      // Backfill never creates PR rows on this lane. The shared writer's create
-      // path would throw on a null repositoryId, taking the whole repository's
-      // sweep down with it.
       expect(diff.skippedBranchCount).toBe(1);
       expect(txMock.pullRequestDetail.upsert).not.toHaveBeenCalled();
       expect(txMock.pullRequestDetail.updateMany).not.toHaveBeenCalled();
@@ -674,9 +654,6 @@ describe("githubBackfillProjectionWriter", () => {
           where: expect.objectContaining(REPO_LESS_SELECTOR),
         })
       );
-      // #6038 review: the lifecycle predictor used to run against the FULL
-      // branch and PR lists before this skip, so it counted atoms for the very
-      // PR the write drops. It now sees only what survived the loop.
       expect(predictBackfillLifecycleProjectionDiffMock).toHaveBeenCalledWith(
         dbMock,
         expect.objectContaining({ branches: [], existingPullRequests: [] })
@@ -693,11 +670,6 @@ describe("githubBackfillProjectionWriter", () => {
         pullRequests: [readModelPullRequest()],
       });
 
-      // #6038 review: this pre-check decides the skip, and the shared writer
-      // then re-resolves independently. A narrower predicate here found rows
-      // the resolver missed, and the write fell through to a create path that
-      // refuses a null repositoryId and throws. `repositoryId: null` keeps an
-      // installation-backed row for the same (fullName, number) out of both.
       expect(txMock.pullRequestDetail.findFirst).toHaveBeenCalledWith(
         expect.objectContaining({
           where: {

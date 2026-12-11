@@ -6,7 +6,6 @@ import type { RowEditHandlers } from "../../documents/components/table/row-edit-
 import { ArtifactStatusVariant } from "../../shared/lib/artifact-status-view-contract";
 import { ProjectArtifactCell } from "./project-artifact-cells";
 
-/** Keeps the status glyph intrinsic while the narrow project title wraps. */
 export function ProjectArtifactNarrowLead({
   artifact,
   editHandlers,

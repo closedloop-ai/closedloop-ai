@@ -296,8 +296,6 @@ test("redacts unsafe renderer exception optional fields without dropping the eve
       attributes[TelemetryAttribute.ExceptionStacktrace],
       "Error: failed at [redacted-path]"
     );
-    // The sanitizer must OMIT an unsafe attribute, never emit an explicit
-    // `null` — read the values untyped so the runtime check is meaningful.
     const attributeValues: unknown[] = Object.values(attributes);
     assert.equal(attributeValues.includes(null), false);
   }
@@ -584,11 +582,6 @@ test("rejects secret-shaped values in allowlisted renderer attributes", () => {
         [RendererOtelAllowedAttributeKey.Status]: String.raw`..\relative\project.json`,
       },
     },
-    // Google OAuth shapes. Both are written so ONLY the ya29./1// secret
-    // alternatives can match: no path delimiter precedes `1//`, which would
-    // otherwise let the canonical relative-path pattern reject it and leave the
-    // refresh-token alternative untested. ISS-6229 added `=` to that delimiter
-    // set, so the separator here is `:`, which is deliberately not one.
     {
       attributes: {
         [RendererOtelAllowedAttributeKey.Status]:
@@ -643,16 +636,6 @@ test("rejects secret-shaped values in allowlisted renderer attributes", () => {
         ],
       },
     },
-    // ISS-6229: the shapes the bridge's own copies of the path/URL patterns
-    // could not see — a `file://` frame (they had no `file://` arm), a
-    // `(`-wrapped V8 location (no `(` in the delimiter class), a non-http
-    // scheme (http-only URL matching), and an email (no email check at all).
-    //
-    // The `/opt/...` and `bob@...` values are the load-bearing ones: they carry
-    // no substring of SENSITIVE_KEY_PATTERN, so nothing but the canonical
-    // path/URL/email check can reject them. `/Users/...` would be caught
-    // incidentally by that key pattern's bare `user`/`file` alternatives and so
-    // proves nothing on its own.
     {
       attributes: {
         [RendererOtelAllowedAttributeKey.Status]: "file:///opt/acme/build.js",
@@ -714,10 +697,6 @@ test("rejects secret-shaped values in allowlisted renderer attributes", () => {
 });
 
 test("preserves developer-controlled names containing sensitive substrings", () => {
-  // Span names and instrumentation-scope names/versions are
-  // developer-controlled identifiers, not user data. Substrings like
-  // "session", "user", "error", "resource", and "path" must NOT cause the
-  // record (and its whole batch) to be silently dropped.
   const payload: RendererOtelBridgePayload = {
     records: [
       {
@@ -737,10 +716,6 @@ test("preserves developer-controlled names containing sensitive substrings", () 
 });
 
 test("preserves HTTP-route-style and slash-bearing developer span names", () => {
-  // The identifier sanitizer deliberately omits the FILE/RELATIVE path patterns,
-  // so legitimate slash-bearing names (OTel HTTP span names, slashed scope
-  // names) survive. User-supplied data belongs in attribute values, which remain
-  // fully path-filtered. This is the relaxation the HIGH finding prescribed.
   const payload: RendererOtelBridgePayload = {
     records: [
       {
@@ -923,9 +898,6 @@ function makeRuntime() {
       return [];
     },
     resetBuffer() {},
-    // The renderer-export handler only ever reaches `exportExternalRecords`;
-    // the emit surface is stubbed so this double satisfies the whole
-    // DesktopOtelRuntime contract rather than a convenient slice of it.
     emitAppLifecycleEvent() {},
     emitAppExceptionEvent() {},
     emitSanitizedAppExceptionEvent() {},

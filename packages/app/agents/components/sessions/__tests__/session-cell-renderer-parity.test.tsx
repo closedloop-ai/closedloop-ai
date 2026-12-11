@@ -21,37 +21,10 @@ import {
   renderSessionCell as renderSurfaceCell,
 } from "../sessions-list-surface-rows";
 
-/**
- * ISS-7902 / FEA-4206 — the column-divergence class, closed exhaustively.
- *
- * Sessions cells used to be rendered TWICE: `SessionsTable` switched over all 14
- * non-seam columns while `sessions-list-surface-rows.tsx` re-implemented four and
- * dropped the other ten through a generic text cell. Each divergence was then
- * found by hand, one column per ticket — Autonomy (FEA-4206), Harness and Status
- * (ISS-7902) — with ten still queued to be discovered the same way.
- *
- * This iterates `SESSIONS_COLUMN_SPECS` rather than listing columns, so a column
- * ADDED to the canonical geometry is covered the day it is added. A per-column
- * list would have exactly the hole the two renderers had: it covers what
- * somebody remembered.
- */
-
-/**
- * How many columns the shared renderer owns: every `SESSIONS_COLUMN_SPECS` entry
- * that is not a host seam.
- *
- * An independent literal, deliberately — computing it from the same filter the
- * cases iterate would assert `x === x` and pass against an empty geometry. It is
- * an EQUALITY rather than a floor so the number stated in this file's prose, in
- * `session-cell-renderers.tsx`'s docstring, and in the switch there cannot drift
- * apart in silence (whitlockk, ISS-7902): adding a column reddens this, and the
- * per-column case below then proves the shared renderer actually claims it.
- */
-const NON_SEAM_COLUMN_COUNT = 14;
+const NON_SEAM_COLUMN_COUNT = 15;
 
 const NO_SEAMS: ReadonlyMap<string, SessionsSeamCellRenderer> = new Map();
 
-/** Element type + props, which is what "renders the same cell" means here. */
 function shapeOf(node: ReactNode): unknown {
   if (!isValidElement(node)) {
     return { literal: node ?? null };
@@ -75,8 +48,6 @@ describe("Sessions cell rendering is one renderer, not two", () => {
   );
 
   it("covers every non-seam column in the canonical geometry", () => {
-    // Guards the guard: if the specs were empty or every column were a seam,
-    // each case below would vacuously pass.
     expect(shared.length).toBe(NON_SEAM_COLUMN_COUNT);
   });
 
@@ -86,9 +57,6 @@ describe("Sessions cell rendering is one renderer, not two", () => {
       const viaSurface = renderSurfaceCell(columnId, ROW, NO_SEAMS);
       const viaShared = renderSharedCell(columnId, ROW);
 
-      // The shared renderer must CLAIM the column — a `null` here means the v2
-      // surface fell through to its text cell, which is the exact shape every
-      // "column X renders raw" ticket reported.
       expect(
         viaShared,
         `${columnId} is not claimed by the shared renderer, so the v2 surface falls back to a plain text cell`
@@ -98,8 +66,6 @@ describe("Sessions cell rendering is one renderer, not two", () => {
   );
 
   it("still lets a host seam win over the shared renderer", () => {
-    // Seam columns are cloud-only projections a mount may not be able to fill,
-    // so they remain the host's call rather than the column's.
     const seamId = [...SESSIONS_SEAM_REQUIRED_COLUMN_IDS][0] as string;
     const seams = new Map<string, SessionsSeamCellRenderer>([
       [seamId, () => <span data-testid="seam" />],
@@ -152,23 +118,9 @@ describe("Sessions narrow lead status", () => {
   });
 });
 
-/** A producer status this build does not recognize (version skew). */
 const UNRECOGNIZED_RAW_STATUS = "not-a-session-status";
 const UNKNOWN_STATUS_LABEL_RE = /Unknown/;
 
-/**
- * codex-review, ISS-7902: the Cost column's right alignment on the v2 GRID.
- *
- * Routing Cost through the shared renderer took its alignment with it. It used
- * to arrive from `TableNumberCell`'s default `alignEnd`; `SessionCostCell` owns
- * no alignment class, and `GridTableV2` hands `column.className` to the HEADER
- * only — so the figure and the no-usage dash both went flush left under a
- * right-aligned "Cost" header, and the decimals stopped scanning down a column.
- *
- * Driven through `renderSessionGridCell`, the function the surface's `renderCell`
- * actually calls, so deleting the wrapper reddens this rather than leaving a
- * helper nobody reaches under test.
- */
 describe("renderSessionGridCell cost alignment", () => {
   const alignedSpans = (container: HTMLElement) =>
     container.querySelectorAll(".justify-end");
@@ -179,15 +131,11 @@ describe("renderSessionGridCell cost alignment", () => {
     );
 
     expect(alignedSpans(container)).toHaveLength(1);
-    // The figure is INSIDE the alignment wrapper, not merely somewhere on the
-    // page — a wrapper around nothing would satisfy the count alone.
+
     expect(alignedSpans(container)[0]?.textContent).toContain("$4.12");
   });
 
   it("right-aligns the no-usage dash too, not only the figure", () => {
-    // The other half the review named: `GridEmptyValue` carries no `alignEnd`
-    // here, so without the wrapper the dash sits left of the figures it shares
-    // a column with.
     const { container } = render(
       renderGridCell(
         SESSIONS_COST_COLUMN_ID,
@@ -200,36 +148,16 @@ describe("renderSessionGridCell cost alignment", () => {
   });
 
   it("leaves a non-numeric column unaligned", () => {
-    // The positive assertions above pass against a helper that wrapped EVERY
-    // column, which would push each cell's content to the far edge of its track.
-    // `Updated` is unset on the fixture, so this is also the empty glyph on a
-    // NON-cost column: it proves the wrapper is keyed on the COLUMN rather than
-    // on the cell happening to be empty.
     const { container } = render(
       renderGridCell(SESSIONS_UPDATED_COLUMN_ID, ROW, NO_SEAMS)
     );
 
     expect(alignedSpans(container)).toHaveLength(0);
-    // …and the cell still rendered, so the zero above is not a blank render.
+
     expect(container.textContent).not.toBe("");
   });
 });
 
-/**
- * ISS-7902: the Cost dash that EXPLAINS itself, on the v2 grid.
- *
- * `Unavailable` and `NoTokenUsage` both render an em dash, and they are not the
- * same fact as `NoUsage`: the session DID run, and the tooltip names why there
- * is no figure — pricing config, or no usage recorded to price. Routing v2's
- * Cost through a bare numeric cell renders all three as one indistinguishable
- * dash and takes the explanation with it, which is a capability the reader
- * loses without anything on screen saying so.
- *
- * Driven through {@link renderGridCell}, the function the v2 surface's
- * `renderCell` calls, and asserted on the OPENED tooltip rather than on the
- * trigger alone — a button carrying an empty or wrong explanation would satisfy
- * "is a button".
- */
 describe("v2 Cost keeps the explanation on a non-figure row", () => {
   const explained = [
     [CostAvailability.Unavailable, "No pricing data for this model"],
@@ -252,8 +180,6 @@ describe("v2 Cost keeps the explanation on a non-figure row", () => {
         )
       );
 
-      // The chip-era keyboard path, preserved: the explanation is reachable by
-      // focus, not by hover alone.
       const trigger = screen.getByTestId(SESSION_COST_CELL_TEST_ID);
       expect(trigger.tagName).toBe("BUTTON");
 
@@ -264,9 +190,6 @@ describe("v2 Cost keeps the explanation on a non-figure row", () => {
   );
 
   it("gives a priced row no tooltip control to explain away a real figure", () => {
-    // The negative sibling: without it, the cases above pass against a build
-    // that wrapped EVERY Cost cell in a tooltip button, which would put a
-    // focusable control with nothing to say on every priced row in the column.
     render(renderGridCell(SESSIONS_COST_COLUMN_ID, ROW, NO_SEAMS));
 
     const cell = screen.getByTestId(SESSION_COST_CELL_TEST_ID);
@@ -275,10 +198,6 @@ describe("v2 Cost keeps the explanation on a non-figure row", () => {
   });
 
   it("keeps a no-usage row as the shared empty glyph, not an explained dash", () => {
-    // `NoUsage` is the third state, and it is NOT the same claim: the session
-    // recorded nothing to explain, so it renders the shared sentinel and the
-    // card drops the line entirely. Collapsing it into either case above is what
-    // makes "absent", "zero" and "unavailable" one dash.
     const { container } = render(
       renderGridCell(
         SESSIONS_COST_COLUMN_ID,

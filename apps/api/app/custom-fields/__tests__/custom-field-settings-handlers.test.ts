@@ -1,11 +1,3 @@
-/**
- * Route-handler tests for the custom-field settings factory.
- *
- * The factory is shared by the Document and Project settings routes, so the
- * entityType it was built with is what keeps one surface from writing settings
- * against the other. These cover the admin gate, body validation, the
- * service-error → HTTP mapping, and the entityType each real route wires in.
- */
 import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -79,7 +71,6 @@ function routeContext(params: Record<string, string>) {
   return { params: Promise.resolve(params) };
 }
 
-/** Invokes a factory handler the way Next.js does, with a params promise. */
 function callHandler(
   handler: unknown,
   request: NextRequest,
@@ -252,9 +243,6 @@ describe("DELETE /{entity}/:id/custom-field-settings/:settingId", () => {
   });
 
   it("passes the :settingId path param through as the custom field id", async () => {
-    // The param is named settingId but carries a customFieldId — the service
-    // signature takes the field id first, so a rename here silently detaches
-    // nothing.
     const response = await callHandler(
       handlers.DELETE,
       new NextRequest("http://localhost/x", { method: "DELETE" }),
@@ -323,23 +311,6 @@ describe("route wiring", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// ISS-8880 §1 — malformed path segments
-// ---------------------------------------------------------------------------
-
-/**
- * This factory backs EIGHT shipped route files (branches, agent-sessions,
- * documents and projects, each with a bare and a `[settingId]` variant), so one
- * missing guard here is a missing guard on all eight.
- *
- * Both segments reach a `@db.Uuid` column: `id` is the entity's artifact id, and
- * `settingId` is despite its name a `customFieldId`. A non-uuid in either makes
- * Postgres raise, which the handler's catch-all reports as a 500.
- *
- * Every case asserts the 404 AND that the service was never called. The services
- * are wired to SUCCEED in `beforeEach` above, so a missing guard yields 200 and
- * these cannot pass vacuously.
- */
 const MALFORMED_SEGMENTS = [
   "not-a-uuid",
   "PRD-42",
@@ -348,7 +319,6 @@ const MALFORMED_SEGMENTS = [
   "11111111-1111-4111-8111-11111111111z",
 ];
 
-/** Artifact ids are `@default(uuid(7))`, so v7 is the production format. */
 const ENTITY_ID_V7 = "0199a000-0000-7000-8000-00000000000e";
 const FIELD_ID_V7 = "0199a000-0000-7000-8000-00000000000f";
 
@@ -414,8 +384,6 @@ describe("custom-field-settings factory — malformed path segments", () => {
         { id: ENTITY_ID, settingId }
       );
 
-      // `settingId` is a customFieldId on a `@db.Uuid` column, so it needs its
-      // own guard — a valid entity id does not make it safe.
       expect(response.status).toBe(404);
       expect(mocks.valuesService.detachField).not.toHaveBeenCalled();
     }
@@ -465,10 +433,6 @@ describe("custom-field-settings factory — malformed path segments", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// ISS-8880 §3b — sortOrder reaches CustomFieldSetting.sortOrder, a Prisma Int
-// ---------------------------------------------------------------------------
-
 describe("custom-field-settings factory — sortOrder int4 bound", () => {
   it.each([POSTGRES_INT4_MAX + 1, 1e21, POSTGRES_INT4_MIN - 1, -1e21])(
     "refuses sortOrder %d without touching the service",
@@ -484,11 +448,6 @@ describe("custom-field-settings factory — sortOrder int4 bound", () => {
     }
   );
 
-  // `-1` is in the ACCEPT set deliberately, and this expectation was inverted:
-  // it previously asserted 400. A negative is a legal int4 that this route
-  // stores today, so refusing it changed behaviour on VALID input, which
-  // ISS-8880's governing constraint forbids. The bound is the column's range,
-  // not a product rule about what a sort position ought to mean.
   it.each([-1, 0, POSTGRES_INT4_MAX, POSTGRES_INT4_MIN])(
     "still attaches with sortOrder %d",
     async (sortOrder) => {
@@ -499,7 +458,6 @@ describe("custom-field-settings factory — sortOrder int4 bound", () => {
       );
 
       expect(response.status).toBe(200);
-      // `sortOrder` rides in the fifth positional argument's settings object.
       expect(mocks.valuesService.attachField).toHaveBeenCalledWith(
         FIELD_ID,
         CustomFieldEntityType.Document,
@@ -511,22 +469,6 @@ describe("custom-field-settings factory — sortOrder int4 bound", () => {
   );
 });
 
-// ---------------------------------------------------------------------------
-// ISS-8880 §1 — all EIGHT re-export route files, not just the factory
-// ---------------------------------------------------------------------------
-
-/**
- * Testing the factory once proves the guard exists; it does not prove the eight
- * shipped modules re-export the guarded handlers. Existing coverage above
- * imports only two of the eight collection routes and none of the `[settingId]`
- * variants, so a route file that re-exported something else — or nothing —
- * would still have looked covered.
- */
-/**
- * Static importers, not a template-literal specifier: `check:source-gates`
- * cannot fold a computed module path, so it cannot prove the import stays out
- * of the privileged Desktop gateway tree and reports it.
- */
 const COLLECTION_ROUTES = [
   [
     "agent-sessions",

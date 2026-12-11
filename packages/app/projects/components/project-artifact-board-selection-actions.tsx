@@ -5,6 +5,10 @@ import type { DetailedArtifact } from "@repo/api/src/types/project-tree";
 import { useFavoriteArtifacts } from "@repo/app/documents/hooks/use-artifact-favorites";
 import type { DocumentRowData } from "@repo/app/documents/lib/artifact-row-adapter";
 import { projectArtifactListRow } from "@repo/app/projects/lib/project-artifact-list-adapter";
+import {
+  MOVE_TO_PROJECT_BULK_ACTION_LABEL,
+  MoveToProjectBulkActionIcon,
+} from "@repo/app/shared/bulk-actions/move-to-project-presentation";
 import { useFeatureFlagEnabledOptional } from "@repo/app/shared/feature-flags/use-feature-flag-enabled";
 import { ARTIFACT_BULK_ACTION_BAR_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
 import { Button } from "@repo/design-system/components/ui/button";
@@ -15,10 +19,9 @@ import {
   DropdownMenuTrigger,
 } from "@repo/design-system/components/ui/dropdown-menu";
 import type { User } from "@repo/design-system/components/ui/user-select-popover";
-import { FolderInputIcon, XIcon } from "lucide-react";
+import { XIcon } from "lucide-react";
 import { ProjectRegisteredSelectionActions } from "./project-registered-selection-actions";
 
-/** Selection rail shared by pointer, keyboard, menu, and cross-project moves. */
 export function ProjectArtifactBoardSelectionActions({
   currentProjectId,
   onClear,
@@ -29,6 +32,7 @@ export function ProjectArtifactBoardSelectionActions({
   selectedArtifacts,
   selectedCount,
   onRetain,
+  teamId,
   users,
 }: Readonly<{
   currentProjectId: string;
@@ -43,6 +47,7 @@ export function ProjectArtifactBoardSelectionActions({
   projects: readonly ProjectWithDetails[];
   selectedArtifacts: readonly DetailedArtifact[];
   selectedCount: number;
+  teamId?: string;
   users?: readonly User[];
 }>) {
   const enabled = useFeatureFlagEnabledOptional(
@@ -57,12 +62,11 @@ export function ProjectArtifactBoardSelectionActions({
   if (enabled && !pending && selectedArtifacts.length === selectedCount) {
     return (
       <RegisteredBoardSelectionActions
-        destinations={destinations}
         onClear={onClear}
-        onMoveToProject={onMoveToProject}
         onRetain={onRetain}
         project={project}
         selectedArtifacts={selectedArtifacts}
+        teamId={teamId}
         users={users ?? []}
       />
     );
@@ -80,8 +84,8 @@ export function ProjectArtifactBoardSelectionActions({
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button disabled={pending} size="sm" variant="outline">
-              <FolderInputIcon />
-              Move to project
+              <MoveToProjectBulkActionIcon />
+              {MOVE_TO_PROJECT_BULK_ACTION_LABEL}
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start">
@@ -112,23 +116,18 @@ export function ProjectArtifactBoardSelectionActions({
 }
 
 function RegisteredBoardSelectionActions({
-  destinations,
   onClear,
-  onMoveToProject,
   onRetain,
   project,
   selectedArtifacts,
+  teamId,
   users,
 }: {
-  destinations: readonly ProjectWithDetails[];
   onClear: () => void;
-  onMoveToProject: (
-    projectId: string,
-    rowIds?: readonly string[]
-  ) => Promise<void>;
   onRetain: (ids: readonly string[]) => void;
   project: DocumentRowData["project"];
   selectedArtifacts: readonly DetailedArtifact[];
+  teamId?: string;
   users: readonly User[];
 }) {
   const favorites = useFavoriteArtifacts();
@@ -146,13 +145,11 @@ function RegisteredBoardSelectionActions({
       artifactsById={artifactsById}
       favoriteIds={favoriteIds}
       favoritesLoaded={favorites.data !== undefined}
-      moveEnabled={destinations.length > 0}
       onClear={onClear}
-      onMove={onMoveToProject}
       onRetain={onRetain}
       project={project}
-      projects={destinations}
       selectedRows={selectedRows}
+      teamId={teamId}
       users={users}
     />
   );

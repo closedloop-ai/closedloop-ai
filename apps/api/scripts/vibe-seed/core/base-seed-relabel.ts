@@ -25,22 +25,7 @@ import {
 import { loadSeedRoster } from "./base-seed-roster";
 import { resolveHomeTeamId } from "./org-setup";
 import { VIBE_SEED_ORGANIZATION } from "./seed-identity";
-
-/**
- * ISS-12056 (Seed quality), ISS-12135 (bugs 15, 23): turns the base seed's
- * generated projects and documents into a team's real-looking work. Every
- * project, PRD, plan, doc and issue lands where `base-seed-plan.ts` puts it,
- * with its author, owner, status, priority and dates; documents the base seed
- * did not write are created through `documentService.create` (POST
- * /documents). Slugs are minted through the product's counters in creation
- * order, so PRD-1 is the oldest PRD. Projects are found by the base seed's own
- * row ids and documents already placed by their planned title, so a rerun
- * (`--skip-base`) after a run that stopped part way finishes the job without
- * placing anything twice.
- *
- * Dates, authors and statuses are direct writes: no product writer takes a
- * past timestamp or an author other than the caller.
- */
+import { seedDocumentId, seedTemplateSlug } from "./seed-ids";
 
 const BASE_DOCUMENT_NAME =
   /^(Seed Document|Seed Feature|Scaled Seed Document)\b/;
@@ -54,7 +39,6 @@ const BASE_NAME_PREFIXES = [
   "Scaled Seed Document ",
 ] as const;
 
-/** Templates predate the work written from them. */
 const TEMPLATE_AGE_DAYS = 70;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -115,7 +99,6 @@ async function findBaseDocuments(
     .sort(compareBaseDocuments);
 }
 
-/** One-per-status rows first by name, then scaled rows by their number. */
 function compareBaseDocuments(
   left: BaseDocumentRow,
   right: BaseDocumentRow
@@ -128,10 +111,6 @@ function compareBaseDocuments(
   return left.name.localeCompare(right.name) || left.id.localeCompare(right.id);
 }
 
-/**
- * Returns each planned project's id, by its position in the plan. A project
- * that already carries a PRO- slug keeps it, so a rerun mints nothing.
- */
 async function relabelProjects(
   context: VibeSeedContext,
   projects: readonly PlannedProject[]
@@ -185,7 +164,6 @@ async function relabelProjects(
   return ids;
 }
 
-/** Templates are organization-level, so they leave the projects they were dealt into. */
 async function relabelTemplates(
   context: VibeSeedContext,
   roster: SeedRoster
@@ -217,7 +195,7 @@ async function relabelTemplates(
       data: {
         name: title,
         projectId: null,
-        slug: await generateArtifactSlug(organizationId, DocumentType.Template),
+        slug: seedTemplateSlug(organizationId, row.id),
         createdById: author,
         assigneeId: null,
         createdAt,
@@ -239,13 +217,6 @@ type Placement = {
   readonly baseRows: readonly BaseDocumentRow[];
 };
 
-/**
- * Walks the plan oldest first, so slugs number in creation order. A planned
- * document not yet in place takes the next base seed row of its subtype, or is
- * created when the base seed wrote too few; a base row the plan has no place
- * for is an error, because it would land in no project the reader can make
- * sense of. Returns how many documents it placed.
- */
 async function placeDocuments(
   context: VibeSeedContext,
   { planned, alreadyPlaced, projectIds, baseRows }: Placement
@@ -322,7 +293,14 @@ async function createDocument(
       assigneeId: document.assigneeId,
       status: initialStatus(document),
       priority: document.priority,
-    }
+    },
+    undefined,
+    seedDocumentId({
+      organizationId: context.organizationId,
+      projectId,
+      subtype: document.subtype,
+      title: document.title,
+    })
   );
   if (!created) {
     throw new Error(`creating ${document.subtype} "${document.title}" failed`);
@@ -331,6 +309,16 @@ async function createDocument(
     where: { id: created.id },
     data: plannedFields(document),
     select: { id: true },
+  });
+  await context.prisma.documentDetail.update({
+    where: { artifactId: created.id },
+    data: {
+      repositorySnapshot: {
+        ...created.repositorySnapshot,
+        createdAt: document.createdAt.toISOString(),
+      },
+    },
+    select: { artifactId: true },
   });
   await context.prisma.documentVersion.updateMany({
     where: { documentId: created.id },
@@ -341,11 +329,6 @@ async function createDocument(
   });
 }
 
-/**
- * The status a document starts at: `document-activity` replays the rest of
- * its history through the product's edit path, so the activity feed shows how
- * it got to where it is.
- */
 export function initialStatus(document: PlannedDocument): ArtifactStatus {
   return document.history[0] ?? document.status;
 }
@@ -385,7 +368,6 @@ function versionContent(title: string, subtype: string): string {
   return `# ${title}\n\n${DOCUMENT_BODIES[subtype] ?? ""}`;
 }
 
-/** The home team, Slack workspace and custom field values. */
 async function relabelOrgDetails(context: VibeSeedContext): Promise<void> {
   const { prisma, organizationId } = context;
   const teamId = await resolveHomeTeamId(context);
@@ -403,7 +385,5 @@ async function relabelOrgDetails(context: VibeSeedContext): Promise<void> {
       data: { textValue: to, displayValue: to },
     });
   }
-  // The base seed writes the PEOPLE value's cached display name by hand; the
-  // product's refresh recomputes it from the owner's current name.
   await refreshPeopleDisplayValuesForUser(context.userId, organizationId);
 }

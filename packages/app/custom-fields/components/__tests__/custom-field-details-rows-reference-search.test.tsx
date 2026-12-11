@@ -20,11 +20,6 @@ import {
 import { useCustomFieldDetailsRows } from "../custom-field-details-rows";
 import type { CustomFieldTableValue } from "../custom-field-table-cell";
 
-/**
- * ISS-12302: a reference picker's searches on the Details tab, when an older
- * search answers after a newer one.
- */
-
 const get = vi.fn();
 const put = vi.fn();
 

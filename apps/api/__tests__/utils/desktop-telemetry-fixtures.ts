@@ -8,15 +8,6 @@ import type {
   TelemetryHandlerContext,
 } from "@/lib/desktop-telemetry-handler";
 
-/**
- * Shared wire-payload, handler-context and fresh-module-import helpers for the
- * desktop telemetry handler suites. Extracted from
- * `desktop-telemetry-handler.test.ts` (ISS-7429) when the update/shutdown,
- * outbound-network and support-upload suites moved beside the vocabularies they
- * exercise — two suites read these, and a copy per suite would be two fixtures
- * to keep agreeing about what a valid desktop payload is.
- */
-
 export const VALID_UUID_A = "166e7770-fd87-49aa-a09b-a91cd2c404c8";
 export const VALID_UUID_B = "85c4e16f-43d1-4422-b017-e9a2b7073c15";
 export const COMPUTE_TARGET_ID = "target-test-001";
@@ -60,12 +51,6 @@ export const defaultHandlerContext: TelemetryHandlerContext = {
   authenticatedTargetId: COMPUTE_TARGET_ID,
 };
 
-/**
- * Stub global fetch + reset modules + dynamically import the log buffer and
- * handler so each test gets a fresh module-scope state. Callers are
- * responsible for stubbing any env vars (DD_API_KEY, DD_SERVICE, etc.)
- * BEFORE invoking this helper, since module-load reads them once.
- */
 export async function importFreshHandlerWithFetch(
   fetchMock: ReturnType<typeof vi.fn>
 ): Promise<{

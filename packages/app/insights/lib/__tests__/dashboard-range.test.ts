@@ -15,8 +15,6 @@ import {
   rumPeriodForRange,
 } from "../dashboard-range";
 
-// One row per selectable window; asserts the three derived values together so a
-// drift in any single map surfaces here rather than in surface integration.
 const cases: Array<{
   range: DashboardDateRange;
   period: string;
@@ -40,7 +38,6 @@ const cases: Array<{
     range: "all",
     period: "all",
     deltaLabel: "all time",
-    // "all" reflects the 90-day trend/heatmap cap, not an unbounded window.
     periodLabel: "Last 90 days (max)",
   },
 ];
@@ -56,8 +53,6 @@ describe("dashboard-range maps", () => {
   );
 });
 
-// ISS-12660: 60d is a Sessions/Branches range only. The insights engine has no
-// 60-day period, so the dashboard set excludes it and RUM carries no range.
 describe("60d range", () => {
   it("is offered to the lists but not the dashboard", () => {
     expect(DATE_RANGES).toContain("60d");
@@ -69,12 +64,6 @@ describe("60d range", () => {
     expect(dashboardPeriodLabel("60d")).toBe("Last 60 days");
   });
 
-  /**
-   * tamsinb review on #8938: this returned `null`, which `useRumViewRange`
-   * already spends on "window not known yet" — so a 60d pick skipped the write
-   * and left the view carrying the PREVIOUS range. A marker distinct from
-   * `null` is what lets the hook clear the attribute instead.
-   */
   it("marks the RUM range untagged, distinctly from not-yet-known", () => {
     expect(rumPeriodForRange("60d")).toBe(RUM_VIEW_RANGE_UNTAGGED);
     expect(rumPeriodForRange("60d")).not.toBeNull();
@@ -93,10 +82,6 @@ describe("60d range", () => {
   });
 });
 
-// ISS-11915 (operator ruling 2026-10-08): the Dashboard's branch population
-// resolves its period through `insightsPeriodDays` + `stableUtcListWindow`
-// server-side, and the Branches list sends `getStableUtcDateWindowForRange`.
-// One range must name one window on both, at every hour of the UTC day.
 describe("Dashboard and Branches list window bounds", () => {
   const RANGES = DASHBOARD_DATE_RANGES;
   const CLOCKS = [

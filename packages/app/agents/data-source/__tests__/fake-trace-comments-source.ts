@@ -14,7 +14,6 @@ type FakeTraceCommentsSourceOptions = {
   ) => TraceComment;
 };
 
-/** Build a mutable trace-comments data source for component tests. */
 export function createFakeTraceCommentsSource({
   commentsByTarget,
   makeTraceComment,
@@ -97,7 +96,6 @@ export function createFakeTraceCommentsSource({
   };
 }
 
-/** Stable key shared by tests that group comments by trace target. */
 export function traceCommentTargetKey(target: TraceCommentTarget): string {
   return `${target.type}:${target.id}`;
 }

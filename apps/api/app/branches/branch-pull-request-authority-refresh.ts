@@ -6,11 +6,8 @@ import {
   pullRequestHeadRepositoryObservation,
 } from "./pull-request-head-authority";
 import { pullRequestLocData } from "./pull-request-loc-data";
+import { observePullRequestTargetConflict } from "./pull-request-target-conflict-observer";
 
-/**
- * Atomically settles a guarded branch refresh and its PR-head authority, then
- * re-files the PR under the head this read reported (ISS-12344).
- */
 export async function settleActiveBranchPullRequestRefresh(input: {
   organizationId: string;
   branchArtifactId: string;
@@ -79,6 +76,17 @@ export async function settleActiveBranchPullRequestRefresh(input: {
     return true;
   });
   if (settled) {
+    await observePullRequestTargetConflict({
+      organizationId: input.organizationId,
+      pullRequestDetailId: input.pullRequestDetailId,
+      providerPullRequestId: input.freshPr.githubId,
+      prState: input.freshPr.state,
+      observedAt: input.now,
+      targetRef: input.freshPr.baseBranch,
+      headSha: input.freshPr.headSha,
+      targetSha: input.freshPr.baseSha,
+      targetMergeability: input.freshPr.targetMergeability,
+    });
     await refilePullRequestUnderGitHubHead(
       input.organizationId,
       input.pullRequestDetailId,

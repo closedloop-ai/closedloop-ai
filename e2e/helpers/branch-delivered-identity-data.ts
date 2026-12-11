@@ -7,7 +7,6 @@ import {
   REPOSITORY,
 } from "./branch-details-comprehensive-data";
 
-/** Named ISS-5729 states shared by authenticated web and Electron regressions. */
 export const BranchDeliveredIdentityScenario = {
   NoSelected: "no-selected",
   NullBody: "null-body",
@@ -18,26 +17,17 @@ export const BranchDeliveredIdentityScenario = {
 export type BranchDeliveredIdentityScenario =
   (typeof BranchDeliveredIdentityScenario)[keyof typeof BranchDeliveredIdentityScenario];
 
-/** Selected identity used to detect compatibility number leakage. */
 export const SELECTED_PR_NUMBER = 22;
-/** Compatibility identity used to detect selected number leakage. */
 export const COMPATIBILITY_PR_NUMBER = 11;
-/** Selected title paired with pull request #22. */
 export const SELECTED_PR_TITLE = "Selected pull request";
-/** Compatibility title paired with pull request #11. */
 export const COMPATIBILITY_PR_TITLE = "Compatibility pull request";
-/** Selected URL paired with pull request #22. */
 export const SELECTED_PR_URL =
   "https://github.com/closedloop-ai/closedloop-ai/pull/22";
-/** Compatibility URL paired with pull request #11. */
 export const COMPATIBILITY_PR_URL =
   "https://github.com/closedloop-ai/closedloop-ai/pull/11";
-/** Explicit selected description used by non-fallback scenarios. */
 export const SELECTED_PR_BODY = "Selected body";
-/** Legacy compatibility description used by fallback scenarios. */
 export const COMPATIBILITY_PR_BODY = "Compatibility body";
 
-/** Builds the five ISS-5729 projection states without changing API acquisition. */
 export function deliveredIdentityDetail(
   scenario: BranchDeliveredIdentityScenario
 ): BranchPageDetail {

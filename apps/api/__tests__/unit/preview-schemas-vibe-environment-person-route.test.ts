@@ -33,8 +33,6 @@ vi.mock("@repo/database/scripts/db-utils", async () => {
   return { ...actual, createSslClient: mockCreateSslClient };
 });
 
-// The Clerk lookup is driven with synthetic answers by
-// `app/preview-schemas/vibe-environment/service/person-identity.test.ts`.
 vi.mock(
   "@/app/preview-schemas/vibe-environment/service/person-identity",
   () => ({ resolvePersonClerkIdentity: mockResolvePersonClerkIdentity })

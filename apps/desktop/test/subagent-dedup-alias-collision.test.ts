@@ -1,17 +1,3 @@
-/**
- * @file subagent-dedup-alias-collision.test.ts
- * @description ISS-5105 review guard: the delegation alias index must refuse to
- * resolve an id that two DIFFERENT tool uses answer to.
- *
- * `indexDelegationToolUses` registers each delegating tool use under BOTH its
- * transcript `id` and its `providerToolUseId`, so one id can be tool A's
- * provider id and tool B's transcript id. Both fields cross the same
- * parser/sidecar trust boundary, so that shape is corrupt-but-reachable input.
- * Last-write-wins let it resolve to whichever tool was indexed LAST: a sidecar
- * claim on the shared id canonicalized to A's claim key or to B's purely by read
- * order, so the same evidence re-read moved the attribution. These tests build
- * the index over both orders and assert the outcome is identical AND unresolved.
- */
 import assert from "node:assert/strict";
 import { describe, test } from "vitest";
 import type {
@@ -22,11 +8,8 @@ import { buildSubagentDedupIndex } from "../src/main/database/subagent-dedup.js"
 import { makePopulatedSession } from "./normalized-session-test-utils.js";
 
 const SESSION_ID = "aliascollide";
-/** Tool A's transcript id. */
 const A_ID = "toolu_alias_x";
-/** Tool A's provider id AND tool B's transcript id — the collided key. */
 const SHARED_ID = "toolu_alias_y";
-/** Tool B's provider id. */
 const B_PROVIDER_ID = "toolu_alias_z";
 const CHILD = "agent-aliasclaimant";
 const PARSER_AGENT_ID = `${SESSION_ID}-parser-sub-${CHILD}`;
@@ -87,9 +70,6 @@ describe("buildSubagentDedupIndex when one id aliases two delegations", () => {
       delegation(SHARED_ID, B_PROVIDER_ID, "2026-06-07T10:00:20.000Z"),
     ]);
 
-    // Neither A's canonical key (SHARED_ID via its provider field) nor B's
-    // (B_PROVIDER_ID) is adopted: the claim keeps its own raw spelling, which is
-    // what an unresolvable claim has always done.
     assert.deepEqual(forward.claimKeys, [[SHARED_ID, PARSER_AGENT_ID]]);
     assert.deepEqual(forward.resolvedSpawnToolUseIds, [undefined]);
   });
@@ -108,9 +88,6 @@ describe("buildSubagentDedupIndex when one id aliases two delegations", () => {
   });
 
   test("a tool use reachable twice is a duplicate, not a collision", () => {
-    // The same delegation can reach the index from `session.toolUses` and from
-    // a parent subagent's `toolUses`. Dropping the key there would break the
-    // nested-delegation span repair the index exists to feed.
     const duplicated = delegation(A_ID, SHARED_ID, "2026-06-07T10:00:10.000Z");
     const subagents = [
       {
@@ -129,8 +106,6 @@ describe("buildSubagentDedupIndex when one id aliases two delegations", () => {
       new Map([[CHILD, PARSER_AGENT_ID]])
     );
 
-    // The claim canonicalizes onto the tool use's provider id, proving the key
-    // survived both registrations.
     assert.deepEqual(
       [...index.parserAgentIdBySpawnToolUseId.entries()],
       [[SHARED_ID, PARSER_AGENT_ID]]

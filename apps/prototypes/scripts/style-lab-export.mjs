@@ -1,17 +1,7 @@
-// Pure validation/apply core for the Style Lab token export. Kept separate from
-// the `apply-style-lab-export.mjs` CLI so every guard at this boundary is
-// reachable from a test without writing to the real design-system stylesheet.
-// Failures throw StyleLabExportError; the CLI is what turns that into exit 1.
-
 const regexpSpecialCharacterPattern = /[.*+?^${}()|[\]\\]/g;
 const tokenNamePattern = /^[a-z0-9-]+$/;
 const trailingWhitespacePattern = /\s+$/;
 const unsafeCssDelimiterPattern = /[;{}]/;
-// A `/*` in a value would comment out the remainder of globals.css from the
-// injection point to the next `*/`, silently deleting every declaration after
-// it; a stray `*/` closes a comment the file opened. Neither is caught by the
-// delimiter check above, because a bare `/` is legitimate in a CSS value
-// (`oklch(… / 0.5)`) and so cannot be rejected wholesale.
 const cssCommentDelimiterPattern = /\/\*|\*\//;
 
 export const TARGET_FILE = "packages/design-system/styles/globals.css";

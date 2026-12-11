@@ -11,8 +11,6 @@ describe("ReadSourceBadge", () => {
       [ReadSource.Fallback]: "Fallback",
     };
 
-    // Exhaustiveness: every ReadSource is exercised — a new source that lacks a
-    // label falls out of this loop and the map above stops compiling.
     for (const source of readSourceValues) {
       const { unmount } = render(<ReadSourceBadge readSource={source} />);
       const badge = screen.getByTestId("read-source-badge");
@@ -35,18 +33,6 @@ describe("ReadSourceBadge", () => {
     expect(badge).not.toHaveTextContent("Fallback");
   });
 
-  /**
-   * ISS-5714: the tooltip shipped our defect-routing vocabulary to customers —
-   * "a wrong value here is a backend/projection bug, not a local data bug". It
-   * hands a reader triage categories that only mean something to us, and it
-   * pre-emptively tells them the number might be wrong in the very panel that
-   * exists to explain the number.
-   *
-   * The ticket asked for a prohibition, not just a rewrite. A repo-wide gate
-   * over every user-facing string needs its own scoping design (see the ticket);
-   * this is the same ratchet applied where the defect actually shipped, so the
-   * sentence cannot come back to THIS surface unobserved.
-   */
   const ENGINEERING_INTERNAL_TERMS = [
     "bug",
     "backend",
@@ -62,7 +48,6 @@ describe("ReadSourceBadge", () => {
       for (const term of ENGINEERING_INTERNAL_TERMS) {
         expect(copy).not.toContain(term);
       }
-      // Not vacuous: the copy still has to say something about the store.
       expect(copy.length).toBeGreaterThan(20);
     }
   });
@@ -73,14 +58,6 @@ describe("ReadSourceBadge", () => {
     );
   });
 
-  /**
-   * Wiring only. This dispatches a synthetic focus event to open the Radix
-   * tooltip; it is NOT evidence that a keyboard user can reach it. `Badge`
-   * renders a plain `<span>` with no `tabIndex`, so this badge's tooltip is
-   * hover-only today — a pre-existing gap (`KpiDeltaPlaceholder` solved the same
-   * problem with a real `<button>`), tracked on ISS-5714 rather than fixed here.
-   * Do not read this test as a11y coverage.
-   */
   it("renders that same sentence in the tooltip it is written for", async () => {
     render(<ReadSourceBadge readSource={ReadSource.Cloud} />);
     fireEvent.focus(screen.getByTestId("read-source-badge"));

@@ -139,12 +139,6 @@ export const ReadOnly: Story = {
   },
 };
 
-/**
- * An image uploaded with `purpose: inline` that nothing in the document body
- * references. It used to be listed nowhere at all, so the owner had no cue the
- * file existed (ISS-8036). A referenced one still does not appear here — it
- * renders in the body instead.
- */
 export const UnreferencedInlineImage: Story = {
   args: {
     actionVisibility: "always",

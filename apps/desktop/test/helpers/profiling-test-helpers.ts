@@ -1,6 +1,5 @@
 import type { ProfilingClock } from "../../src/shared/profiling.js";
 
-/** Advances only when the test says so, so durations are exact, not timed. */
 export function createTestClock(): ProfilingClock & {
   advance(ms: number): void;
 } {

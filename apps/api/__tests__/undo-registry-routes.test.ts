@@ -1,15 +1,6 @@
-/**
- * ISS-9089 AC2: every registered inverse is a REAL `apps/api` call.
- *
- * The registry lives in `@repo/api` and can only describe a route by path and
- * method. This suite is the half that can check the description is true: it
- * resolves each inverse's path against the App Router tree under `apps/api/app`
- * and parses the resolved `route.ts` with the TypeScript AST to confirm the
- * handler for that method is actually exported. A client-side rollback, or an
- * inverse pointed at a route that does not exist, fails here.
- */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
+import { BULK_UNDO_EXPECTATIONS } from "@repo/api/src/types/__tests__/undo-command-bulk.test-fixtures";
 import { API_KEY_SCOPES, ApiKeyScope } from "@repo/api/src/types/api-key";
 import {
   ARTIFACT_BULK_ACTION_SCOPE,
@@ -32,7 +23,6 @@ import { describe, expect, it } from "vitest";
 
 const APP_ROUTER_ROOT = path.resolve(import.meta.dirname, "../app");
 const DYNAMIC_SEGMENT = /^\[.+\]$/;
-/** A UUID path segment — the only shape allowed to fall back to `[param]`. */
 const ENTITY_ID_SEGMENT =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -51,13 +41,13 @@ const REMOVE_TAG_KINDS: ReadonlySet<UndoMutationKind> = new Set([
   UndoMutationKind.ArtifactBulkTagRemove,
 ]);
 
-/**
- * Tag commands capture a boolean membership; the field-change commands capture
- * a status/priority/assignee string, so one shared fixture cannot serve both.
- * The tag pre-states are chosen so BOTH directions emit a request: an apply
- * inverts the id that was not yet a member, a remove inverts the id that was.
- */
 function contextFor(kind: UndoMutationKind): UndoCommandContext {
+  const typedFixture = BULK_UNDO_EXPECTATIONS.find(
+    (expectation) => expectation.kind === kind
+  );
+  if (typedFixture) {
+    return typedFixture.context;
+  }
   const entity = {
     type: UndoEntityType.Artifact,
     ids: [ARTIFACT_A, ARTIFACT_B],
@@ -85,17 +75,6 @@ function contextFor(kind: UndoMutationKind): UndoCommandContext {
   };
 }
 
-/**
- * Resolve one App Router segment: an exact directory wins, otherwise the single
- * dynamic `[param]` sibling. Returns null when neither exists, which is the
- * "this inverse names a route that is not there" failure.
- *
- * The dynamic fallback is gated on the segment LOOKING like an id. Falling back
- * for any unmatched segment would make the whole guard toothless: a misspelled
- * literal like `/documents/batch-update-statuz` would resolve to
- * `documents/[id]`, whose `route.ts` exports `PUT`, and the check would go green
- * on a route that does not exist.
- */
 function resolveSegment(current: string, segment: string): string | null {
   const exact = path.join(current, segment);
   if (existsSync(exact) && statSync(exact).isDirectory()) {
@@ -145,16 +124,6 @@ function parseRoute(routeFile: string): ts.SourceFile {
   );
 }
 
-/**
- * The HTTP method handlers a route module exports, read off the AST rather than
- * the raw text — a comment mentioning `PUT` must not satisfy this check.
- *
- * Both declaration forms count. `export const POST = withAnyAuth(…)` is what the
- * routes this registry targets happen to use, but `export async function GET(…)`
- * is just as common in this app-router tree, and reading only variable
- * statements would fail a future inverse against a route that genuinely exports
- * its handler.
- */
 function exportedHandlerNames(routeFile: string): Set<string> {
   const source = parseRoute(routeFile);
   const names = new Set<string>();
@@ -178,11 +147,6 @@ function exportedHandlerNames(routeFile: string): Set<string> {
   return names;
 }
 
-/**
- * `withAnyAuth`'s own fallback for a route that passes no `requiredScopes`.
- * Only DELETE differs from the write default across the methods an inverse can
- * use; `withAnyAuth` also maps GET/HEAD to `read`, which no inverse issues.
- */
 const FALLBACK_SCOPE_BY_METHOD: ReadonlyMap<UndoApiMethod, ApiKeyScope> =
   new Map([[UndoApiMethod.Delete, ApiKeyScope.Delete]]);
 
@@ -253,15 +217,6 @@ function scopesFromAuthOptions(
   return null;
 }
 
-/**
- * The scopes `apps/api` actually enforces for one method on one route — read
- * off the route's own `withAnyAuth(…, { requiredScopes })`, falling back to
- * `withAnyAuth`'s method default when the route passes none.
- *
- * Throws on a shape it cannot read rather than returning an empty list: a
- * silent `[]` would make the agreement assertion below pass on every route it
- * failed to parse.
- */
 function enforcedScopes(
   routeFile: string,
   method: UndoApiMethod
@@ -338,12 +293,6 @@ describe("undo registry inverses resolve to real apps/api routes", () => {
   );
 
   it("reads the enforced scope off the route, not off the registry", () => {
-    // The pair that makes the declaration worth carrying: applying a tag is a
-    // `write`, undoing it is a `delete`. A key with write-only scope can run
-    // the forward and gets a 403 on the inverse, so the two must not be read as
-    // one permission. This also proves the reader distinguishes them at all —
-    // a resolver that returned the same list for both would satisfy every
-    // agreement assertion above.
     const entityTags = path.join(APP_ROUTER_ROOT, "entity-tags/route.ts");
     expect(enforcedScopes(entityTags, UndoApiMethod.Post)).toEqual([
       ApiKeyScope.Write,
@@ -367,8 +316,6 @@ describe("undo registry inverses resolve to real apps/api routes", () => {
   });
 
   it("does not let a misspelled literal fall through to a dynamic route", () => {
-    // The positive sibling: the correctly-spelled path DOES resolve, so this
-    // pair pins the spelling rather than the resolver simply refusing both.
     expect(resolveRouteFile("/documents/batch-update-status")).not.toBeNull();
     expect(resolveRouteFile("/documents/batch-update-statuz")).toBeNull();
   });
@@ -376,7 +323,7 @@ describe("undo registry inverses resolve to real apps/api routes", () => {
   it("reads a handler declared as an exported function, not only a const", () => {
     const functionDeclared = path.join(
       APP_ROUTER_ROOT,
-      "documents/by-slug/[slug]/meta/route.ts"
+      "cron/cleanup-session-mesh/route.ts"
     );
     const constDeclared = path.join(APP_ROUTER_ROOT, "documents/[id]/route.ts");
     expect([...exportedHandlerNames(functionDeclared)]).toContain("GET");

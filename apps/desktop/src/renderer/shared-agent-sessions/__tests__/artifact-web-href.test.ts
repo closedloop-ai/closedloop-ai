@@ -3,17 +3,8 @@ import { DocumentType } from "@repo/api/src/types/document";
 import { describe, expect, it } from "vitest";
 import { buildArtifactWebHref } from "../artifact-web-href";
 
-// The origin the caller resolves from the active gateway profile
-// (`useWebAppOrigin`), deliberately NOT the production default: a stage-pointed
-// desktop must build a stage URL for its stage org.
 const WEB_APP_ORIGIN = "https://app.stage.example";
 
-/**
- * ISS-4898: the desktop renderer's only possible destination for a linked
- * artifact is the ABSOLUTE web-app URL — an in-app `/issues/<slug>` href would
- * be dropped by its nav guard. These pin what it builds, and just as
- * importantly what it refuses to build.
- */
 function artifact(
   slug: string,
   documentType: DocumentType | null
@@ -47,9 +38,6 @@ describe("buildArtifactWebHref (ISS-4898)", () => {
       artifact("ISS-4544", DocumentType.Feature)
     );
 
-    // The shared row only renders the external `<a target="_blank">` branch for
-    // an absolute http(s) href; a root-relative one would render an in-app Link
-    // the desktop nav guard silently drops.
     expect(href?.startsWith("https://")).toBe(true);
     expect(new URL(href as string).pathname).toBe("/acme/documents/ISS-4544");
   });
@@ -73,9 +61,6 @@ describe("buildArtifactWebHref (ISS-4898)", () => {
   });
 
   it("honors the configured origin rather than a hardcoded production host", () => {
-    // The slug comes from whichever cloud the active gateway profile names, so
-    // pairing it with a production origin would link a stage user at a
-    // same-named production org — someone else's data.
     expect(
       buildArtifactWebHref(
         "http://localhost:3000",

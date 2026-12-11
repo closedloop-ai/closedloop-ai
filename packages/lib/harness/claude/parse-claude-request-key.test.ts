@@ -4,11 +4,6 @@ import { requestKeyFor } from "../request-key";
 import { claudeTranscriptEntryUuidScheme } from "../usage-dedup";
 import { parseClaudeTranscript } from "./parse-claude";
 
-// ISS-12552 (PRD-800 "Proving usage"): a tool call names the request
-// that issued it, so its receipt can be joined to that request's usage. Claude
-// writes one transcript line per content block of a request; the request's
-// usage identity lists every one of those lines, the tool call's own included.
-
 const USAGE = {
   input_tokens: 10,
   output_tokens: 5,

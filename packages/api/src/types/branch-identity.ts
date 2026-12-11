@@ -3,7 +3,6 @@ import {
   GitHubActorType as GitHubActorTypeValue,
 } from "./github-actor.ts";
 
-/** Availability of a canonical Branch identity projection. */
 export const BranchIdentityAvailability = {
   Complete: "complete",
   Incomplete: "incomplete",
@@ -12,7 +11,6 @@ export const BranchIdentityAvailability = {
 export type BranchIdentityAvailability =
   (typeof BranchIdentityAvailability)[keyof typeof BranchIdentityAvailability];
 
-/** Stable identity namespace for a person in a Branch projection. */
 export const BranchPersonProvider = {
   ClosedLoop: "closedloop",
   GitHub: "github",
@@ -20,7 +18,6 @@ export const BranchPersonProvider = {
 export type BranchPersonProvider =
   (typeof BranchPersonProvider)[keyof typeof BranchPersonProvider];
 
-/** The persisted evidence sources that contribute to Collaborators. */
 export const BranchCollaboratorSource = {
   PullRequestAuthors: "pull_request_authors",
   Pushes: "pushes",
@@ -31,12 +28,9 @@ export const BranchCollaboratorSource = {
 export type BranchCollaboratorSource =
   (typeof BranchCollaboratorSource)[keyof typeof BranchCollaboratorSource];
 
-/** Provider-qualified stable person identity shared by cloud and Desktop. */
 export type BranchPerson = {
   provider: BranchPersonProvider;
-  /** Stable ID in `provider`; never a login or display name. */
   id: string;
-  /** ClosedLoop user ID, when persisted evidence links provider identities. */
   userId?: string;
   login?: string;
   displayName?: string;
@@ -45,13 +39,11 @@ export type BranchPerson = {
   actorType?: GitHubActorType;
 };
 
-/** Canonical Owner plus the availability of the evidence that established it. */
 export type BranchOwnerIdentity = {
   availability: BranchIdentityAvailability;
   person: BranchPerson | null;
 };
 
-/** Canonical Collaborators union plus per-source evidence availability. */
 export type SourceCollaborators<TSource extends string> = {
   availability: BranchIdentityAvailability;
   people: BranchPerson[];
@@ -59,18 +51,11 @@ export type SourceCollaborators<TSource extends string> = {
 };
 export type BranchCollaborators = SourceCollaborators<BranchCollaboratorSource>;
 
-/** Candidate accepted by the deterministic Collaborators projector. */
 export type BranchPersonCandidate = {
   person?: BranchPerson;
   actorType?: GitHubActorType;
 };
 
-/**
- * Produces a stable, non-bot people union. GitHub candidates without a known
- * human actor type are excluded and make the result incomplete; ClosedLoop
- * users are already authenticated people. Linked provider identities dedupe
- * through `userId`, while unlinked identities remain provider-qualified.
- */
 export function projectArtifactPeople<TSource extends string>(
   candidates: readonly BranchPersonCandidate[],
   sources: Record<TSource, BranchIdentityAvailability>
@@ -131,7 +116,6 @@ function compareBranchPeople(left: BranchPerson, right: BranchPerson): number {
   return branchPersonKey(left).localeCompare(branchPersonKey(right));
 }
 
-/** One provider-qualified key for Owner, Collaborator, facet and sort consumers. */
 export function branchPersonKey(person: BranchPerson): string {
   return person.userId
     ? `${BranchPersonProvider.ClosedLoop}:${person.userId}`
@@ -161,5 +145,4 @@ function providerIdentityKey(person: BranchPerson): string {
   return `${person.provider}:${person.id}`;
 }
 
-/** Preserve the established Branch projector name for existing consumers. */
 export const projectBranchPeople = projectArtifactPeople;

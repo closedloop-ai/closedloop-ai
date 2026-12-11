@@ -1,14 +1,3 @@
-/**
- * T-10.1: Cloud service unit tests for agentComponentsService.
- *
- * Tests:
- * - listForOrg: org-scoping, dedup by (componentKind, componentKey), usage
- *   aggregation, keyset cursor, hook kind with usage=0.
- * - getDetailForOrg: provenance[], usageSessions[] with branch attribution,
- *   404 when not found.
- *
- * AC-009, AC-013
- */
 import {
   AGENT_COMPONENT_DETAIL_SESSIONS_TAB_MAX_ROWS,
   AgentComponentSortDir,
@@ -31,20 +20,20 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   withDb: Object.assign(vi.fn(), { tx: vi.fn() }),
   listByArtifactIds: vi.fn(),
-  // ISS-4669: `buildOrgComponentPopulation` reads FK-linked + orphan usage in one
-  // `withDb.tx({ isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead })`
-  // snapshot, so the mocked module must expose that enum value.
+  resolveGitAuthors: vi.fn(),
   Prisma: { TransactionIsolationLevel: { RepeatableRead: "RepeatableRead" } },
+}));
+
+vi.mock("../component-git-authors", () => ({
+  resolveGitAuthorsByDefinitionHash: mocks.resolveGitAuthors,
 }));
 
 vi.mock("@repo/database", () => ({
   withDb: mocks.withDb,
   Prisma: mocks.Prisma,
+  SourceOccurrenceType: { repository: "repository", local: "local" },
 }));
 
-// The detail path reuses the agent-sessions read service to populate
-// `sessionsTab`; mock it so these tests stay isolated from the (heavy) session
-// service and can assert exactly which artifact ids the detail forwarded.
 vi.mock("../../agent-sessions/service", () => ({
   agentSessionsService: {
     listByArtifactIds: mocks.listByArtifactIds,
@@ -54,6 +43,7 @@ vi.mock("../../agent-sessions/service", () => ({
 import {
   buildComputeTarget,
   buildInventoryRow,
+  buildSentinelComputeTarget,
   buildServiceDb,
 } from "@/__tests__/support/agent-components/service-db-double";
 import {
@@ -63,15 +53,6 @@ import {
 } from "@/__tests__/support/agent-components/usage-lane-doubles";
 import { agentComponentsService } from "../service";
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-// [P1] The per-session version/definition attribution read (`attachUsageSessionVersions`)
-// is the ONLY `agentComponentSessionUsage.findMany` that selects both
-// `componentVersionHash` and `definitionVersionId`; every other usage `findMany`
-// (orphan/child fold) does not. Tests discriminate on that select so the single
-// shared mock can return version rows for the attribution read and [] elsewhere.
 type FindManyArgs = { select?: Record<string, unknown> } | undefined;
 function isVersionAttributionRead(args: FindManyArgs): boolean {
   return (
@@ -94,7 +75,6 @@ function installDb(
   return dbWithDefaults;
 }
 
-/** Wrap a bare `groupBy` spy in the delegate shape `orphanGroupByCalls` reads. */
 function usageDelegate(groupBy: unknown): Record<string, unknown> {
   return { groupBy };
 }
@@ -104,8 +84,6 @@ function buildUsageRow(
   invocationCount: number,
   organizationId = "org-1",
   lastInvokedAt: Date | null = null,
-  // FEA-3758: the session harness this usage ran in; null keeps the pre-fix
-  // inventory-harness fallback for cases that don't care about harness.
   harness: string | null = null
 ) {
   return {
@@ -120,13 +98,6 @@ function buildUsageRow(
   };
 }
 
-/**
- * The inventory-row preamble that every `getDetailForOrg` fixture below
- * repeated verbatim. Spread it first and override only what a test actually
- * varies, so the shared shape lives in one place instead of a dozen literals
- * (ISS-5464 — this file is grandfathered over the 1,000-line ceiling, so a
- * change here pays some of that debt down rather than adding to it).
- */
 function detailInventoryDefaults(): Record<string, unknown> {
   return {
     id: "ac-1",
@@ -147,9 +118,13 @@ function detailInventoryDefaults(): Record<string, unknown> {
   };
 }
 
-// ---------------------------------------------------------------------------
-// listForOrg tests
-// ---------------------------------------------------------------------------
+beforeEach(() => {
+  mocks.resolveGitAuthors.mockResolvedValue(new Map());
+});
+
+function gitAuthor(key: string, name: string, evidenceAt: string) {
+  return { key, name, evidenceAt: new Date(evidenceAt) };
+}
 
 describe("agentComponentsService.listForOrg", () => {
   beforeEach(() => {
@@ -176,10 +151,6 @@ describe("agentComponentsService.listForOrg", () => {
     expect(result.items[0].id).toBe("ac-org-1");
   });
 
-  // FEA-4374: the list Install gate needs a Pack `sourceType`, and the Install
-  // action reads the pack id from `source` (via `normalizePackId`). A hardcoded
-  // Repo at the list call site would let both regress silently — assert the
-  // wired `listForOrg` emits Pack + the pack id (not the repo URL) as `source`.
   it("emits Pack sourceType + the pack id as source for a pack-backed row", async () => {
     installDb({
       agentComponent: {
@@ -202,7 +173,6 @@ describe("agentComponentsService.listForOrg", () => {
   });
 
   it("surfaces cloud-authored (sentinel-owned) org-custom agents backfilled from catalog_items (FEA-2923 Gap A)", async () => {
-    // A backfilled row: subagent owned by the per-org "cloud" sentinel target,
     // deterministic external id, slug as key, source_repo as sourceUrl.
     const cloudAgentRow = buildInventoryRow({
       id: "ac-cloud-reviewer",
@@ -213,23 +183,13 @@ describe("agentComponentsService.listForOrg", () => {
       name: "Reviewer",
       componentKey: "reviewer",
       sourceUrl: "github.com/acme/repo",
-      // FEA-4247: a real backfilled cloud row carries `cloudAuthored` in metadata.
       metadata: { cloudAuthored: true, source: "org_custom" },
-      // Sentinel owner: the org's EARLIEST active user, not the creator.
-      computeTarget: buildComputeTarget("sentinel-org-1", "owner-1", {
-        id: "owner-1",
-        firstName: "Org",
-        lastName: "Owner",
-        email: "owner-1@example.com",
-      }),
+      computeTarget: buildSentinelComputeTarget("sentinel-org-1", "owner-1"),
     });
     installDb({
       agentComponent: {
         findMany: vi.fn().mockResolvedValue([cloudAgentRow]),
       },
-      // FEA-4247: even if the sentinel owner were resolvable, a cloud-authored
-      // row must NOT attribute it as the author — this seeds "Org Owner" so the
-      // assertion below fails if the cloud-authored guard were dropped.
       user: {
         findMany: vi.fn().mockResolvedValue([
           {
@@ -252,21 +212,13 @@ describe("agentComponentsService.listForOrg", () => {
       name: "Reviewer",
       kind: "subagent",
       source: "github.com/acme/repo",
-      // FEA-4098 (Slice 3) + FEA-4247: `owner` is gone. This row links no
-      // DefinitionVersion (no lineage), and it is cloud-authored, so the sentinel
-      // owner is NOT used as a fallback author — the authors set is honestly empty
-      // rather than attributing the org's earliest user.
       collaborators: [],
       computeTargetIds: ["sentinel-org-1"],
     });
-    // The wrong-owner leak the guard prevents.
     expect(result.items[0]).not.toHaveProperty("owner");
   });
 
   it("rolls up instance-unique 'Claude subagent <id>' rows into one general-purpose entry (FEA-2923)", async () => {
-    // The Claude parser names every typeless subagent spawn uniquely, so
-    // pre-rollup installs synced one inventory row per spawn. listForOrg must
-    // collapse them to a single 'general-purpose' component at read time.
     const spawnA = buildInventoryRow({
       id: "ac-sub-a",
       computeTargetId: "device-1",
@@ -331,9 +283,6 @@ describe("agentComponentsService.listForOrg", () => {
   });
 
   it("merges a cloud-authored agent and its device-synced twin into one org entry (shared identity, both provenance targets)", async () => {
-    // Same (subagent, reviewer) identity: one backfilled on the sentinel, one
-    // synced from a real device. listForOrg dedups by org identity and unions
-    // provenance — proving desktop sync and the backfill coexist, not collide.
     const cloudRow = buildInventoryRow({
       id: "ac-cloud",
       computeTargetId: "sentinel-org-1",
@@ -371,9 +320,6 @@ describe("agentComponentsService.listForOrg", () => {
   });
 
   it("does not leak another org's cloud-authored agents (cross-org isolation)", async () => {
-    // The service filters agentComponent by organizationId; the sentinel's own
-    // organizationId is what scopes it. A row belonging to org-2 must never be
-    // returned for org-1 — mirror that by returning [] for the org-1 query.
     const findMany = vi.fn().mockResolvedValue([]);
     installDb({ agentComponent: { findMany } });
 
@@ -383,19 +329,12 @@ describe("agentComponentsService.listForOrg", () => {
     });
 
     expect(result.items).toHaveLength(0);
-    // The org filter is applied in the DB query, not post-hoc in JS.
     expect(findMany.mock.calls[0]?.[0]?.where).toMatchObject({
       organizationId: "org-1",
     });
   });
 
   it("bounds memory: both population lanes cap DISTINCT IDENTITIES, ordered deterministically (ISS-4797)", async () => {
-    // FEA-2923 bounded these lanes with a raw-row `take` applied AFTER the
-    // request's facets, which is what let a `?kinds=` request retain components
-    // the unfiltered request had truncated away (ISS-4797/ISS-4799). The bound
-    // now lives on the identity SPINE — a `(componentKind, componentKey)`
-    // groupBy, recency-ordered and capped — so the retained population no longer
-    // depends on which facet was requested.
     const inventoryFindMany = vi.fn().mockResolvedValue([]);
     const db = installDb({
       agentComponent: { findMany: inventoryFindMany },
@@ -406,12 +345,6 @@ describe("agentComponentsService.listForOrg", () => {
       offset: 0,
     });
 
-    // ISS-5516 removed the raw-row ceiling and ISS-6891 removed the identity cap
-    // that had replaced it. Both truncated AFTER the request's facet predicate,
-    // so on an org large enough to reach either one the same component reported a
-    // different total through every facet, and a narrower filter surfaced records
-    // the broader one hid. Pin the ABSENCE of any `take` on both lanes: one
-    // reintroduced here is the defect coming back.
     const invArgs = inventoryFindMany.mock.calls[0]?.[0];
     expect(invArgs?.orderBy).toBeDefined();
     expect(invArgs?.take).toBeUndefined();
@@ -435,19 +368,8 @@ describe("agentComponentsService.listForOrg", () => {
       harness: "codex",
     });
 
-    // The orphan (usage-only) read seeds synthetic "used-only" entries; it
-    // must honor the `search` predicate, or a searched list surfaces components
-    // outside the filter. The usage table has no display `name`, so `search`
-    // matches `componentKey`. With no inventory rows there are no name-matched
-    // keys, so `OR` has the one arm.
-    //
-    // FEA-3758: harness is NOT pre-filtered on the orphan read anymore — the
-    // derived harness needs ALL of a component's usage rows, so harness is
-    // applied post-fold on the derived value (see the dedicated test below), not
-    // as a DB predicate here.
     const orphanWhere = orphanGroupByCalls(db.agentComponentSessionUsage)[0]
       ?.where;
-    // Lane membership: proven by `orphanGroupByCalls`'s own selector, not here.
     expect(orphanWhere).toMatchObject({
       OR: [{ componentKey: { contains: "review", mode: "insensitive" } }],
     });
@@ -455,10 +377,6 @@ describe("agentComponentsService.listForOrg", () => {
   });
 
   it("FEA-3758: filters the list by the DERIVED harness (post-fold), not the inventory column", async () => {
-    // Two subagents: `explorer` ran only in Codex (inventory harness null),
-    // `planner` ran only in Claude. `?harness=codex` must return explorer only —
-    // proving the facet matches the displayed (derived) harness, not the
-    // inventory-row harness.
     const explorer = buildInventoryRow({
       id: "ac-explorer-filter",
       componentKind: "subagent",
@@ -491,17 +409,10 @@ describe("agentComponentsService.listForOrg", () => {
     expect(result.items).toHaveLength(1);
     expect(result.items[0]?.name).toBe("explorer");
     expect(result.items[0]?.harness).toBe("codex");
-    // `total` counts the filtered set.
     expect(result.total).toBe(1);
   });
 
   it("carries the (kind, key) identity of inventory rows that matched `search` on `name` alone into the orphan-usage query, so their usage isn't undercounted (FEA-3215)", async () => {
-    // `name` matches "review"; `componentKey` does not. The usage table has no
-    // `name` column, so without the identity carry-over this component's orphan
-    // usage would be filtered out and its totals would undercount. The arm is
-    // scoped to `componentKind` (identity is (kind, key), so a bare key would
-    // admit an unrelated same-key row of another kind) and compares the key
-    // case-insensitively, mirroring the `encodeComponentSlug` fold.
     const inventoryFindMany = vi.fn().mockResolvedValue([
       buildInventoryRow({
         componentKind: "agent",
@@ -523,16 +434,11 @@ describe("agentComponentsService.listForOrg", () => {
       ?.where;
     expect(orphanWhere?.OR).toEqual([
       { componentKey: { contains: "review", mode: "insensitive" } },
-      // ISS-6756: an IDENTITY equality on the persisted fold, not an ILIKE.
       { componentKind: "agent", componentKeyNormalized: "cr-helper" },
     ]);
   });
 
   it("does not carry a name-matched key into the orphan-usage query for a different componentKind (FEA-3215)", async () => {
-    // Regression guard: an `agent` matched `search` on its name, so its key is
-    // carried. An unrelated `command` sharing that key matches the search on
-    // nothing — the carried arm must not admit it, or the orphan fold mints a
-    // synthetic entry outside the active filter (the leak FEA-3215 closed).
     const inventoryFindMany = vi.fn().mockResolvedValue([
       buildInventoryRow({
         componentKind: "agent",
@@ -552,8 +458,6 @@ describe("agentComponentsService.listForOrg", () => {
 
     const orphanWhere = orphanGroupByCalls(db.agentComponentSessionUsage)[0]
       ?.where;
-    // Every carried arm is kind-scoped; none matches a bare key alone. Assert the
-    // arms exist first, or an orphan read that never ran would pass vacuously.
     const carriedArms = orphanWhere?.OR as
       | { componentKind?: string; componentKey?: Record<string, unknown> }[]
       | undefined;
@@ -603,11 +507,9 @@ describe("agentComponentsService.listForOrg", () => {
       offset: 0,
     });
 
-    // Should be deduplicated to a single org-level entry
     expect(result.items).toHaveLength(1);
     const item = result.items[0];
     expect(item).toBeDefined();
-    // Both compute targets should be listed in provenance
     expect(item?.computeTargetIds).toContain("target-1");
     expect(item?.computeTargetIds).toContain("target-2");
   });
@@ -646,7 +548,6 @@ describe("agentComponentsService.listForOrg", () => {
     });
 
     expect(result.items).toHaveLength(1);
-    // 5 + 10 = 15 total across the org
     expect(result.items[0]?.invocations).toBe(15);
   });
 
@@ -671,7 +572,6 @@ describe("agentComponentsService.listForOrg", () => {
         lastName: null,
         email: "carol@example.com",
       }),
-      // The later invocation must win regardless of row order.
       sessionUsages: [buildUsageRow("sess-2", 10, "org-1", newer)],
     });
 
@@ -687,14 +587,10 @@ describe("agentComponentsService.listForOrg", () => {
     });
 
     expect(result.items).toHaveLength(1);
-    // Real usage recency, NOT the inventory lastSeenAt (which is 2026-01-10).
     expect(result.items[0]?.lastInvokedAt).toBe(newer.toISOString());
   });
 
   it("omits lastInvokedAt for a component with no usage rows (FEA-3179)", async () => {
-    // An installed component that has never been invoked (no usage rows) must
-    // NOT carry a lastInvokedAt — so the "active" dot never lights off the
-    // sync-refreshed lastSeenAt.
     const row = buildInventoryRow({
       id: "ac-never-used",
       componentKind: "config",
@@ -726,7 +622,6 @@ describe("agentComponentsService.listForOrg", () => {
       componentKey: "my-skill",
       name: "My Skill",
       computeTarget: buildComputeTarget("target-1", "user-1"),
-      // FK-linked usage on this inventory row
       sessionUsages: [buildUsageRow("sess-linked", 4)],
     });
 
@@ -736,8 +631,6 @@ describe("agentComponentsService.listForOrg", () => {
           findMany: vi.fn().mockResolvedValue([row]),
         },
       },
-      // A usage row synced before the inventory row was linked (agentComponentId
-      // null). Matched to the entry by (kind, componentKey).
       [
         {
           agentSessionId: "sess-orphan",
@@ -754,15 +647,11 @@ describe("agentComponentsService.listForOrg", () => {
     });
 
     expect(result.items).toHaveLength(1);
-    // 4 (linked) + 6 (orphan) = 10 invocations; two distinct sessions.
     expect(result.items[0]?.invocations).toBe(10);
     expect(result.items[0]?.sessions).toBe(2);
   });
 
   it("surfaces a component that exists only as session usage (no inventory row) — Gap B", async () => {
-    // No inventory rows at all: the component was USED in parsed sessions but
-    // never collected as installed inventory. Session-sync delivered the usage
-    // as an orphan (null-FK) row. It must still appear in the list.
     installDb(
       {
         agentComponent: {
@@ -789,24 +678,17 @@ describe("agentComponentsService.listForOrg", () => {
 
     expect(result.items).toHaveLength(1);
     const item = result.items[0];
-    // Falls back to componentKey for the label (usage row has no name).
     expect(item?.name).toBe("used-only-skill");
     expect(item?.kind).toBe("skill");
     expect(item?.harness).toBe("claude");
     expect(item?.invocations).toBe(9);
     expect(item?.sessions).toBe(1);
-    // No installed inventory ⇒ no compute-target provenance.
     expect(item?.computeTargetIds).toEqual([]);
-    // Timestamps seeded from invocation times.
     expect(item?.firstSeenAt).toBe("2026-03-01T00:00:00.000Z");
     expect(item?.lastSeenAt).toBe("2026-03-05T00:00:00.000Z");
   });
 
   it("FEA-3758: attributes harness from the sessions a subagent ran in, not the (null/defaulted) inventory harness", async () => {
-    // subagent::explorer used ONLY in Codex sessions. Its event-driven inventory
-    // row was minted with NO harness (harness=null), which pre-fix defaulted to
-    // 'claude'. The usage rows carry the real session harness ('codex'), so the
-    // list must report 'codex' — the actual harness it ran in.
     const row = buildInventoryRow({
       id: "ac-explorer",
       componentKind: "subagent",
@@ -829,9 +711,7 @@ describe("agentComponentsService.listForOrg", () => {
     });
 
     expect(result.items).toHaveLength(1);
-    // Harness reflects the Codex sessions it ran in — NOT the defaulted 'claude'.
     expect(result.items[0]?.harness).toBe("codex");
-    // Token/invocation attribution is intact (8 total, 2 sessions).
     expect(result.items[0]?.invocations).toBe(8);
     expect(result.items[0]?.sessions).toBe(2);
   });
@@ -862,8 +742,6 @@ describe("agentComponentsService.listForOrg", () => {
   });
 
   it("FEA-3758: falls back to the inventory harness when no usage carries one", async () => {
-    // A configured-but-unused component (or older desktop builds that left the
-    // usage harness unset) must keep the inventory-row harness — unchanged.
     const row = buildInventoryRow({
       id: "ac-configured",
       componentKind: "skill",
@@ -886,8 +764,6 @@ describe("agentComponentsService.listForOrg", () => {
   });
 
   it("merges (not duplicates) a synthetic orphan entry into a matching inventory row", async () => {
-    // Same (kind, key) exists both as an inventory row and as an orphan usage
-    // row. The list must collapse to ONE entry, summing usage.
     const row = buildInventoryRow({
       id: "ac-inv-1",
       componentKind: "skill",
@@ -921,22 +797,15 @@ describe("agentComponentsService.listForOrg", () => {
       offset: 0,
     });
 
-    // One merged entry (the real inventory row wins as canonical), not two.
     expect(result.items).toHaveLength(1);
     const item = result.items[0];
     expect(item?.id).toBe("ac-inv-1");
     expect(item?.name).toBe("Shared Skill");
-    // 4 (linked) + 6 (orphan) = 10, across two distinct sessions.
     expect(item?.invocations).toBe(10);
     expect(item?.sessions).toBe(2);
   });
 
   it("does not leak another org's orphan usage as a synthetic entry (cross-org isolation)", async () => {
-    // The orphan-usage query is org-scoped through SessionDetail.organizationId,
-    // so another org's usage never reaches this org's list. The seed carries only
-    // org-1 rows to mirror that filter; assert the foreign component is absent
-    // regardless, and assert the org scope from the test body (never inside the
-    // mock, which may never run).
     const db = installDb(
       {
         agentComponent: {
@@ -961,11 +830,8 @@ describe("agentComponentsService.listForOrg", () => {
       offset: 0,
     });
 
-    // Only org-1's component surfaces; no org-2 component leaks in.
     expect(result.items).toHaveLength(1);
     expect(result.items.map((i) => i.name)).toEqual(["org1-skill"]);
-    // Belt-and-suspenders: every orphan read must be org-scoped via the session
-    // relation, else cross-org usage could leak.
     const orphanReads = orphanGroupByCalls(db.agentComponentSessionUsage);
     expect(orphanReads.length).toBeGreaterThan(0);
     for (const args of orphanReads) {
@@ -974,13 +840,11 @@ describe("agentComponentsService.listForOrg", () => {
   });
 
   it("orders equal-sort-key rows deterministically by id (stable paging)", async () => {
-    // Three entries with identical invocation counts (0) and names — the
-    // primary sort ties, so only the id tiebreaker keeps paging stable.
     const rows = ["ac-c", "ac-a", "ac-b"].map((id) =>
       buildInventoryRow({
         id,
         componentKind: "skill",
-        componentKey: id, // distinct keys => distinct entries
+        componentKey: id,
         name: "same-name",
         computeTarget: buildComputeTarget("target-1", "user-1"),
         sessionUsages: [],
@@ -1006,14 +870,11 @@ describe("agentComponentsService.listForOrg", () => {
       sortDir: AgentComponentSortDir.Asc,
     });
 
-    // Ascending id order across the page boundary: no skips or repeats.
     expect(page1.items.map((i) => i.id)).toEqual(["ac-a", "ac-b"]);
     expect(page2.items.map((i) => i.id)).toEqual(["ac-c"]);
   });
 
   it("returns hasMore=true when there are more results beyond the page", async () => {
-    // 3 rows with same kind+key would dedup to 1 org-level entry;
-    // use distinct keys for independent entries to test pagination
     const rows = ["skill-a", "skill-b", "skill-c"].map((key, i) =>
       buildInventoryRow({
         id: `ac-${i}`,
@@ -1048,7 +909,7 @@ describe("agentComponentsService.listForOrg", () => {
       componentKey: "pre-commit",
       name: "pre-commit",
       computeTarget: buildComputeTarget("target-1", "user-1"),
-      sessionUsages: [], // Hooks have zero usage rows — this is correct, not missing
+      sessionUsages: [],
     });
 
     installDb({
@@ -1074,9 +935,7 @@ describe("agentComponentsService.listForOrg", () => {
       componentKey: "test-cmd",
       computeTarget: buildComputeTarget("target-1", "user-1"),
       sessionUsages: [
-        // This usage row belongs to org-2, not org-1
         buildUsageRow("sess-other", 99, "org-2"),
-        // This usage row belongs to org-1
         buildUsageRow("sess-1", 3, "org-1"),
       ],
     });
@@ -1092,7 +951,6 @@ describe("agentComponentsService.listForOrg", () => {
       offset: 0,
     });
 
-    // Only org-1 usage should be counted
     expect(result.items[0]?.invocations).toBe(3);
   });
 
@@ -1114,15 +972,6 @@ describe("agentComponentsService.listForOrg", () => {
   });
 
   it("rolls up ORPHAN-FK child usage into a plugin's invocations/sessions (FEA-4337)", async () => {
-    // FEA-4337 regression: a plugin inventory row (packId = "rtk") with NO usage
-    // rows of its own — the real sync pipeline never materializes plugin-kind
-    // usage. Its invocations/sessions come from its CHILD components' usage,
-    // attributed by the child INVENTORY identity (kind, key) → packId, NOT the
-    // usage row's `agentComponentId` FK. The child usage rows below are ORPHANED
-    // (agentComponentId: null) — the exact case the old FK-based rollup
-    // (`agentComponent.packId in [...]`) dropped, folding every plugin to
-    // invocations=0/sessions=0. The natural-key join recovers them, matching the
-    // desktop reader so both surfaces agree.
     const pluginRow = buildInventoryRow({
       id: "ac-plugin-rtk",
       componentKind: "plugin",
@@ -1132,8 +981,6 @@ describe("agentComponentsService.listForOrg", () => {
       packId: "rtk",
       sessionUsages: [],
     });
-    // The plugin's child inventory row: a `git-status` command belonging to the
-    // rtk pack. This is what maps the orphan child usage (kind, key) to packId.
     const childInventoryRow = buildInventoryRow({
       id: "ac-git-status",
       componentKind: "command",
@@ -1144,11 +991,6 @@ describe("agentComponentsService.listForOrg", () => {
       sessionUsages: [],
     });
 
-    // Child usage rows: 2 sessions, 5 total invocations, carrying their natural
-    // (kind, key) identity and a NULL FK — the orphan case.
-    // ISS-8932: `id` because the child-usage read selects the primary key and
-    // de-duplicates its sliced statements on it — two id-less rows would collapse
-    // onto one key here and understate the rollup.
     const childUsage = [
       { invocations: 3, session: "sess-1" },
       { invocations: 2, session: "sess-2" },
@@ -1164,19 +1006,12 @@ describe("agentComponentsService.listForOrg", () => {
     const usageFindMany = vi
       .fn()
       .mockImplementation(({ where }: { where: Record<string, unknown> }) => {
-        // Plugin child-usage read: child kinds, org-scoped, and — critically —
-        // NO `agentComponentId` filter (attribution is by inventory identity).
         if (where.componentKind && where.agentComponentId === undefined) {
           return Promise.resolve(childUsage);
         }
-        // Orphan-usage fold query (agentComponentId: null) — none for the plugin
-        // itself (plugins carry no own usage rows).
         return Promise.resolve([]);
       });
 
-    // `agentComponent.findMany` serves the main inventory read (no
-    // `componentKind` filter → both rows) and the FEA-4337 child-identity read
-    // (child `componentKind` + `packId in [...]` → the child row only).
     const inventoryFindMany = vi
       .fn()
       .mockImplementation(({ where }: { where?: Record<string, unknown> }) => {
@@ -1203,12 +1038,8 @@ describe("agentComponentsService.listForOrg", () => {
     expect(result.items).toHaveLength(2);
     const plugin = result.items.find((i) => i.kind === "plugin");
     expect(plugin).toBeDefined();
-    // 3 + 2 child invocations rolled up from ORPHAN-FK usage (NOT the plugin's
-    // own 0 usage rows). Zero under the old FK-based rollup.
     expect(plugin?.invocations).toBe(5);
-    // 2 distinct child sessions.
     expect(plugin?.sessions).toBe(2);
-    // The child-usage read must NOT depend on the usage row's FK.
     const childCall = usageFindMany.mock.calls.find(
       ([arg]) =>
         arg?.where?.componentKind && arg?.where?.agentComponentId === undefined
@@ -1217,92 +1048,66 @@ describe("agentComponentsService.listForOrg", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// FEA-4098 (Slice 3): collaborators (authors) people-set from the
-// DefinitionVersionEditor lineage, replacing the single compute-target owner.
-// ---------------------------------------------------------------------------
-
-describe("agentComponentsService.listForOrg — collaborators (authors) lineage (FEA-4098)", () => {
+describe("agentComponentsService.listForOrg — authors (ISS-14298)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.listByArtifactIds.mockResolvedValue([]);
+    mocks.resolveGitAuthors.mockResolvedValue(new Map());
   });
 
-  it("derives collaborators = discoverer + editors of the version's fingerprint, discoverer first", async () => {
-    // The inventory row's contentHash links to a DefinitionVersion fingerprint;
-    // that fingerprint's lineage has two editors. The DB returns them ordered by
-    // firstEditedAt asc (the discoverer leads), and the service must emit that
-    // order deduped by user.
-    const editorFindMany = vi.fn().mockResolvedValue([
-      {
-        userId: "u-discoverer",
-        firstEditedAt: new Date("2026-01-01T00:00:00Z"),
-        definitionVersion: { definitionHash: "fp-1" },
-        user: {
-          id: "u-discoverer",
-          firstName: "Dana",
-          lastName: "Discoverer",
-          email: "dana@example.com",
-        },
-      },
-      {
-        userId: "u-editor",
-        firstEditedAt: new Date("2026-01-05T00:00:00Z"),
-        definitionVersion: { definitionHash: "fp-1" },
-        user: {
-          id: "u-editor",
-          firstName: "Edith",
-          lastName: "Editor",
-          email: "edith@example.com",
-        },
-      },
-    ]);
+  function linkedVersion(kind: string, key: string, hash: string, fp: string) {
+    return {
+      componentKind: kind,
+      componentKey: key,
+      contentHash: hash,
+      definitionVersion: { definitionHash: fp },
+    };
+  }
+
+  it("emits the git authors of the version's fingerprint in evidence order, resolved for the org", async () => {
     installDb({
       agentComponent: {
         findMany: vi
           .fn()
           .mockResolvedValue([buildInventoryRow({ contentHash: "hash-1" })]),
       },
-      // Link the coarse contentHash to the exact fingerprint the lineage keys on.
-      // whitlockk: the identity is keyed on (kind, key, contentHash), so the version
-      // row carries the same kind/key as the inventory row it resolves.
       agentComponentVersion: {
-        findMany: vi.fn().mockResolvedValue([
-          {
-            componentKind: "skill",
-            componentKey: "my-skill",
-            contentHash: "hash-1",
-            definitionVersion: { definitionHash: "fp-1" },
-          },
-        ]),
+        findMany: vi
+          .fn()
+          .mockResolvedValue([
+            linkedVersion("skill", "my-skill", "hash-1", "fp-1"),
+          ]),
       },
-      definitionVersionEditor: { findMany: editorFindMany },
     });
+    mocks.resolveGitAuthors.mockResolvedValue(
+      new Map([
+        [
+          "fp-1",
+          [
+            gitAuthor("github:2", "later", "2026-01-05T00:00:00Z"),
+            gitAuthor("closedloop:u-1", "Dana First", "2026-01-01T00:00:00Z"),
+          ],
+        ],
+      ])
+    );
 
     const result = await agentComponentsService.listForOrg("org-1", {
       limit: 50,
       offset: 0,
     });
 
-    expect(result.items).toHaveLength(1);
-    // Discoverer FIRST, then the later editor — NOT the compute-target user.
-    expect(result.items[0].collaborators).toEqual([
-      "Dana Discoverer",
-      "Edith Editor",
-    ]);
-    // AC-019: the lineage read is org-scoped through the parent version.
-    const where = editorFindMany.mock.calls[0][0].where;
-    expect(where.definitionVersion.organizationId).toBe("org-1");
+    expect(result.items[0].collaborators).toEqual(["Dana First", "later"]);
+    expect(mocks.resolveGitAuthors).toHaveBeenCalledWith(
+      expect.anything(),
+      "org-1",
+      ["fp-1"]
+    );
   });
 
   it("emits an empty collaborators set for a row with no linked DefinitionVersion (skew-safe)", async () => {
-    // No contentHash → no fingerprint → no lineage query match → empty authors.
     installDb({
       agentComponent: {
         findMany: vi.fn().mockResolvedValue([buildInventoryRow()]),
-      },
-      definitionVersionEditor: {
-        findMany: vi.fn().mockResolvedValue([]),
       },
     });
 
@@ -1316,27 +1121,29 @@ describe("agentComponentsService.listForOrg — collaborators (authors) lineage 
     expect(result.items[0]).not.toHaveProperty("owner");
   });
 
-  it("FEA-4247: falls back to the observing compute-target user as Owner when the lineage is empty", async () => {
-    // A legacy/unlinked row (no DefinitionVersion lineage) still carries an
-    // observing compute target whose user is the read-time owner fallback. The
-    // service resolves that user id to a display name via `user.findMany` and
-    // surfaces it as both `collaborators` and the `owner` compat alias, restoring
-    // Owner for the FEA-4098 regression without a backfill.
-    const observerFindMany = vi.fn().mockResolvedValue([
+  it("names no installer: a synced row with no evidence has no author, whoever synced it", async () => {
+    const userFindMany = vi.fn().mockResolvedValue([
       {
         id: "user-1",
         firstName: "Ada",
         lastName: "Lovelace",
-        email: "user-1@example.com",
+        email: "a@x.test",
       },
     ]);
     installDb({
       agentComponent: {
-        findMany: vi.fn().mockResolvedValue([buildInventoryRow()]),
+        findMany: vi
+          .fn()
+          .mockResolvedValue([buildInventoryRow({ contentHash: "hash-1" })]),
       },
-      // No lineage: the row has no linked DefinitionVersion editors.
-      definitionVersionEditor: { findMany: vi.fn().mockResolvedValue([]) },
-      user: { findMany: observerFindMany },
+      agentComponentVersion: {
+        findMany: vi
+          .fn()
+          .mockResolvedValue([
+            linkedVersion("skill", "my-skill", "hash-1", "fp-1"),
+          ]),
+      },
+      user: { findMany: userFindMany },
     });
 
     const result = await agentComponentsService.listForOrg("org-1", {
@@ -1344,100 +1151,45 @@ describe("agentComponentsService.listForOrg — collaborators (authors) lineage 
       offset: 0,
     });
 
-    expect(result.items).toHaveLength(1);
-    // The observing compute-target user, resolved from the empty-lineage fallback.
-    expect(result.items[0].collaborators).toEqual(["Ada Lovelace"]);
-    expect(result.items[0].owner).toBe("Ada Lovelace");
-    // Scoped to the returned page's observing user ids, not the whole working set.
-    expect(observerFindMany.mock.calls[0][0].where.id.in).toEqual(["user-1"]);
-    // whitlockk (FEA-4247): the user lookup is org-scoped — ComputeTarget and User
-    // have independent org FKs, so the fallback must re-filter by org.
-    expect(observerFindMany.mock.calls[0][0].where.organizationId).toBe(
-      "org-1"
-    );
+    expect(result.items[0].collaborators).toEqual([]);
+    expect(result.items[0]).not.toHaveProperty("owner");
+    const filtered = await agentComponentsService.listForOrg("org-1", {
+      limit: 50,
+      offset: 0,
+      collaborator: "Ada",
+    });
+    expect(filtered.total).toBe(0);
   });
 
-  it("FEA-4247: the collaborator filter includes a fallback-only row (matches display, correct total)", async () => {
-    // A lineage-less row whose observing user is Alice DISPLAYS Alice as author.
-    // The `?collaborator=Alice` filter must therefore include it (and count it in
-    // total) — filtering on lineage alone would show Alice yet drop the row.
-    const observerFindMany = vi.fn().mockResolvedValue([
-      {
-        id: "user-1",
-        firstName: "Alice",
-        lastName: "A",
-        email: "a@example.com",
-      },
-    ]);
+  it("lists a plugin-scope definition's git authors like any other component's", async () => {
     installDb({
       agentComponent: {
-        findMany: vi.fn().mockResolvedValue([buildInventoryRow()]),
+        findMany: vi
+          .fn()
+          .mockResolvedValue([
+            buildInventoryRow({ contentHash: "hash-1", scope: "plugin" }),
+          ]),
       },
-      definitionVersionEditor: { findMany: vi.fn().mockResolvedValue([]) },
-      user: { findMany: observerFindMany },
+      agentComponentVersion: {
+        findMany: vi
+          .fn()
+          .mockResolvedValue([
+            linkedVersion("skill", "my-skill", "hash-1", "fp-1"),
+          ]),
+      },
     });
-
-    const result = await agentComponentsService.listForOrg("org-1", {
-      limit: 50,
-      offset: 0,
-      collaborator: "Alice",
-    });
-
-    expect(result.total).toBe(1);
-    expect(result.items).toHaveLength(1);
-    expect(result.items[0].collaborators).toEqual(["Alice A"]);
-    // Org-scoped over the working set (the filter needs every candidate's author).
-    expect(observerFindMany.mock.calls[0][0].where.organizationId).toBe(
-      "org-1"
+    mocks.resolveGitAuthors.mockResolvedValue(
+      new Map([
+        ["fp-1", [gitAuthor("closedloop:u-1", "Ada", "2026-01-01T00:00:00Z")]],
+      ])
     );
-  });
-
-  it("FEA-4247: does not collapse two distinct fallback owners who share a display name", async () => {
-    // Two rows, two DIFFERENT users who happen to share the display name "Sam
-    // Smith", observing the SAME identity. The fallback must keep both (dedup is
-    // by user id, never by name), so a name collision is not silently merged.
-    const rowA = buildInventoryRow({
-      id: "ac-a",
-      computeTargetId: "target-a",
-      computeTarget: buildComputeTarget("target-a", "user-a"),
-    });
-    const rowB = buildInventoryRow({
-      id: "ac-b",
-      computeTargetId: "target-b",
-      computeTarget: buildComputeTarget("target-b", "user-b"),
-    });
-    installDb({
-      agentComponent: {
-        findMany: vi.fn().mockResolvedValue([rowA, rowB]),
-      },
-      definitionVersionEditor: { findMany: vi.fn().mockResolvedValue([]) },
-      user: {
-        findMany: vi.fn().mockResolvedValue([
-          {
-            id: "user-a",
-            firstName: "Sam",
-            lastName: "Smith",
-            email: "a@x.com",
-          },
-          {
-            id: "user-b",
-            firstName: "Sam",
-            lastName: "Smith",
-            email: "b@x.com",
-          },
-        ]),
-      },
-    });
 
     const result = await agentComponentsService.listForOrg("org-1", {
       limit: 50,
       offset: 0,
     });
 
-    // rowA and rowB share the (kind, key) identity, so they merge to one entry
-    // whose fallback authors are BOTH Sams (two ids, one shared name).
-    expect(result.items).toHaveLength(1);
-    expect(result.items[0].collaborators).toEqual(["Sam Smith", "Sam Smith"]);
+    expect(result.items[0].collaborators).toEqual(["Ada"]);
   });
 
   it("filters the list to components authored by a given collaborator", async () => {
@@ -1460,48 +1212,26 @@ describe("agentComponentsService.listForOrg — collaborators (authors) lineage 
         findMany: vi.fn().mockResolvedValue([rowAlice, rowBob]),
       },
       agentComponentVersion: {
-        findMany: vi.fn().mockResolvedValue([
-          {
-            componentKind: "skill",
-            componentKey: "alice-skill",
-            contentHash: "hash-alice",
-            definitionVersion: { definitionHash: "fp-alice" },
-          },
-          {
-            componentKind: "skill",
-            componentKey: "bob-skill",
-            contentHash: "hash-bob",
-            definitionVersion: { definitionHash: "fp-bob" },
-          },
-        ]),
-      },
-      definitionVersionEditor: {
-        findMany: vi.fn().mockResolvedValue([
-          {
-            userId: "u-alice",
-            firstEditedAt: new Date("2026-01-01T00:00:00Z"),
-            definitionVersion: { definitionHash: "fp-alice" },
-            user: {
-              id: "u-alice",
-              firstName: "Alice",
-              lastName: "A",
-              email: "alice@example.com",
-            },
-          },
-          {
-            userId: "u-bob",
-            firstEditedAt: new Date("2026-01-01T00:00:00Z"),
-            definitionVersion: { definitionHash: "fp-bob" },
-            user: {
-              id: "u-bob",
-              firstName: "Bob",
-              lastName: "B",
-              email: "bob@example.com",
-            },
-          },
-        ]),
+        findMany: vi
+          .fn()
+          .mockResolvedValue([
+            linkedVersion("skill", "alice-skill", "hash-alice", "fp-alice"),
+            linkedVersion("skill", "bob-skill", "hash-bob", "fp-bob"),
+          ]),
       },
     });
+    mocks.resolveGitAuthors.mockResolvedValue(
+      new Map([
+        [
+          "fp-alice",
+          [gitAuthor("closedloop:u-a", "Alice A", "2026-01-01T00:00:00Z")],
+        ],
+        [
+          "fp-bob",
+          [gitAuthor("closedloop:u-b", "Bob B", "2026-01-01T00:00:00Z")],
+        ],
+      ])
+    );
 
     const result = await agentComponentsService.listForOrg("org-1", {
       limit: 50,
@@ -1514,75 +1244,59 @@ describe("agentComponentsService.listForOrg — collaborators (authors) lineage 
   });
 
   it("whitlockk (contentHash collision): a skill and a command with identical bytes resolve to their OWN distinct authors", async () => {
-    // Same content bytes ⇒ same coarse contentHash, but definitionHash folds in
-    // the kind, so the skill and the command link to DIFFERENT DefinitionVersions
-    // with DIFFERENT lineage. Keying the resolution on (kind, key, contentHash)
-    // (not the raw contentHash) keeps the two identities' authors distinct; a
-    // contentHash-only key would collapse both onto whichever row sorted first.
-    const skillRow = buildInventoryRow({
-      id: "ac-skill",
-      componentKind: "skill",
-      componentKey: "shared-bytes",
-      externalComponentId: "skill::shared-bytes",
-      name: "Shared Skill",
-      contentHash: "same-bytes",
-    });
-    const commandRow = buildInventoryRow({
-      id: "ac-command",
-      componentKind: "command",
-      componentKey: "shared-bytes",
-      externalComponentId: "command::shared-bytes",
-      name: "Shared Command",
-      contentHash: "same-bytes",
-    });
     installDb({
       agentComponent: {
-        findMany: vi.fn().mockResolvedValue([skillRow, commandRow]),
-      },
-      // ONE coarse contentHash, TWO distinct (kind) version links.
-      agentComponentVersion: {
         findMany: vi.fn().mockResolvedValue([
-          {
+          buildInventoryRow({
+            id: "ac-skill",
             componentKind: "skill",
             componentKey: "shared-bytes",
+            externalComponentId: "skill::shared-bytes",
+            name: "Shared Skill",
             contentHash: "same-bytes",
-            definitionVersion: { definitionHash: "fp-skill" },
-          },
-          {
+          }),
+          buildInventoryRow({
+            id: "ac-command",
             componentKind: "command",
             componentKey: "shared-bytes",
+            externalComponentId: "command::shared-bytes",
+            name: "Shared Command",
             contentHash: "same-bytes",
-            definitionVersion: { definitionHash: "fp-command" },
-          },
+          }),
         ]),
       },
-      definitionVersionEditor: {
-        findMany: vi.fn().mockResolvedValue([
-          {
-            userId: "u-skill",
-            firstEditedAt: new Date("2026-01-01T00:00:00Z"),
-            definitionVersion: { definitionHash: "fp-skill" },
-            user: {
-              id: "u-skill",
-              firstName: "Skill",
-              lastName: "Author",
-              email: "skill@example.com",
-            },
-          },
-          {
-            userId: "u-command",
-            firstEditedAt: new Date("2026-01-01T00:00:00Z"),
-            definitionVersion: { definitionHash: "fp-command" },
-            user: {
-              id: "u-command",
-              firstName: "Command",
-              lastName: "Author",
-              email: "command@example.com",
-            },
-          },
-        ]),
+      agentComponentVersion: {
+        findMany: vi
+          .fn()
+          .mockResolvedValue([
+            linkedVersion("skill", "shared-bytes", "same-bytes", "fp-skill"),
+            linkedVersion(
+              "command",
+              "shared-bytes",
+              "same-bytes",
+              "fp-command"
+            ),
+          ]),
       },
     });
+    mocks.resolveGitAuthors.mockResolvedValue(
+      new Map([
+        [
+          "fp-skill",
+          [gitAuthor("closedloop:u-s", "Skill Author", "2026-01-01T00:00:00Z")],
+        ],
+        [
+          "fp-command",
+          [
+            gitAuthor(
+              "closedloop:u-c",
+              "Command Author",
+              "2026-01-01T00:00:00Z"
+            ),
+          ],
+        ],
+      ])
+    );
 
     const result = await agentComponentsService.listForOrg("org-1", {
       limit: 50,
@@ -1590,16 +1304,11 @@ describe("agentComponentsService.listForOrg — collaborators (authors) lineage 
     });
 
     const byKind = new Map(result.items.map((i) => [i.kind, i]));
-    // Each identity keeps its OWN author — no collision collapse.
     expect(byKind.get("skill")?.collaborators).toEqual(["Skill Author"]);
     expect(byKind.get("command")?.collaborators).toEqual(["Command Author"]);
   });
 
-  it("codex P2 (name collision): two distinct users sharing a display name are NOT deduped into one", async () => {
-    // Two authors of the same version have the SAME display name but DIFFERENT
-    // user ids. Deduping on the display name would collapse them into one
-    // collaborator and undercount authors; deduping on the stable user id keeps
-    // both (rendered as the same name twice — an honest 2-author signal).
+  it("codex P2 (name collision): two distinct identities sharing a display name are NOT deduped into one", async () => {
     installDb({
       agentComponent: {
         findMany: vi
@@ -1607,56 +1316,34 @@ describe("agentComponentsService.listForOrg — collaborators (authors) lineage 
           .mockResolvedValue([buildInventoryRow({ contentHash: "hash-dup" })]),
       },
       agentComponentVersion: {
-        findMany: vi.fn().mockResolvedValue([
-          {
-            componentKind: "skill",
-            componentKey: "my-skill",
-            contentHash: "hash-dup",
-            definitionVersion: { definitionHash: "fp-dup" },
-          },
-        ]),
-      },
-      definitionVersionEditor: {
-        findMany: vi.fn().mockResolvedValue([
-          {
-            userId: "u-jsmith-1",
-            firstEditedAt: new Date("2026-01-01T00:00:00Z"),
-            definitionVersion: { definitionHash: "fp-dup" },
-            user: {
-              id: "u-jsmith-1",
-              firstName: "John",
-              lastName: "Smith",
-              email: "john.smith.1@example.com",
-            },
-          },
-          {
-            userId: "u-jsmith-2",
-            firstEditedAt: new Date("2026-01-05T00:00:00Z"),
-            definitionVersion: { definitionHash: "fp-dup" },
-            user: {
-              id: "u-jsmith-2",
-              firstName: "John",
-              lastName: "Smith",
-              email: "john.smith.2@example.com",
-            },
-          },
-        ]),
+        findMany: vi
+          .fn()
+          .mockResolvedValue([
+            linkedVersion("skill", "my-skill", "hash-dup", "fp-dup"),
+          ]),
       },
     });
+    mocks.resolveGitAuthors.mockResolvedValue(
+      new Map([
+        [
+          "fp-dup",
+          [
+            gitAuthor("closedloop:u-1", "John Smith", "2026-01-01T00:00:00Z"),
+            gitAuthor("closedloop:u-2", "John Smith", "2026-01-05T00:00:00Z"),
+          ],
+        ],
+      ])
+    );
 
     const result = await agentComponentsService.listForOrg("org-1", {
       limit: 50,
       offset: 0,
     });
 
-    // BOTH distinct users are kept — not collapsed by their shared name.
     expect(result.items[0].collaborators).toEqual(["John Smith", "John Smith"]);
   });
 
-  it("whitlockk (N+1 / working-set): the lineage read is scoped to the RETURNED page, not the whole working set", async () => {
-    // 5 inventory rows, each a distinct linked version; limit=2. With no
-    // collaborator filter the lineage read must resolve only the 2 paged
-    // fingerprints, not all 5 — so the read scales with the response limit.
+  it("whitlockk (N+1 / working-set): the author read is scoped to the RETURNED page, not the whole working set", async () => {
     const rows = Array.from({ length: 5 }, (_, i) =>
       buildInventoryRow({
         id: `ac-${i}`,
@@ -1664,49 +1351,30 @@ describe("agentComponentsService.listForOrg — collaborators (authors) lineage 
         externalComponentId: `skill::skill-${i}`,
         name: `Skill ${i}`,
         contentHash: `hash-${i}`,
-        // Descending lastSeenAt so sort order is deterministic (skill-0 first).
         lastSeenAt: new Date(2026, 0, 10 - i),
       })
     );
-    const editorFindMany = vi.fn().mockResolvedValue([]);
     installDb({
       agentComponent: { findMany: vi.fn().mockResolvedValue(rows) },
       agentComponentVersion: {
-        findMany: vi.fn().mockResolvedValue(
-          rows.map((_, i) => ({
-            componentKind: "skill",
-            componentKey: `skill-${i}`,
-            contentHash: `hash-${i}`,
-            definitionVersion: { definitionHash: `fp-${i}` },
-          }))
-        ),
+        findMany: vi
+          .fn()
+          .mockResolvedValue(
+            rows.map((_, i) =>
+              linkedVersion("skill", `skill-${i}`, `hash-${i}`, `fp-${i}`)
+            )
+          ),
       },
-      definitionVersionEditor: { findMany: editorFindMany },
     });
 
     await agentComponentsService.listForOrg("org-1", { limit: 2, offset: 0 });
 
-    // The lineage read ran once, and its `definitionHash IN (...)` predicate
-    // carried only the 2 fingerprints on the returned page — not all 5.
-    expect(editorFindMany).toHaveBeenCalledTimes(1);
-    const inClause =
-      editorFindMany.mock.calls[0][0].where.definitionVersion.definitionHash.in;
-    expect(inClause).toHaveLength(2);
-    expect(new Set(inClause)).toEqual(new Set(["fp-0", "fp-1"]));
+    expect(mocks.resolveGitAuthors).toHaveBeenCalledTimes(1);
+    const hashes = mocks.resolveGitAuthors.mock.calls[0][2];
+    expect(new Set(hashes)).toEqual(new Set(["fp-0", "fp-1"]));
   });
 });
 
-// ---------------------------------------------------------------------------
-// FEA-3160: server-side USAGE time-window (startDate) tests
-// ---------------------------------------------------------------------------
-
-/**
- * A usage row carrying `lastInvokedAt`, the field the FEA-3160 window predicate
- * filters on. The window DB read scopes `sessionUsages` to
- * `lastInvokedAt >= startDate`; these tests supply rows whose usage the mock has
- * ALREADY filtered (mirroring what Prisma would return), plus assert the
- * predicate reaches the query.
- */
 function buildWindowedUsageRow(
   agentSessionId: string,
   invocationCount: number,
@@ -1729,9 +1397,6 @@ describe("agentComponentsService.listForOrg — source filter (FEA-3249)", () =>
   });
 
   // `source` is derived (sourceUrl ?? key), not a column, so it cannot be a
-  // where-clause like `harness` — it is filtered post-dedup. These cases pin the
-  // web behaviour to the desktop `matchesFilters` contract: exact equality
-  // against the SAME label the DTO exposes.
   function installTwoSources() {
     const fromRepo = buildInventoryRow({
       id: "ac-repo",
@@ -1830,12 +1495,8 @@ describe("agentComponentsService.listForOrg — startDate windowing (FEA-3160)",
   const START = "2026-06-01T00:00:00.000Z";
 
   it("threads startDate into every usage-lane where clause", async () => {
-    // At least one inventory row so the usage rollup `groupBy` actually fires
-    // (it is skipped when there are no inventory ids to scope to).
     const inventoryFindMany = vi.fn().mockResolvedValue([buildInventoryRow()]);
     const usageFindMany = vi.fn().mockResolvedValue([]);
-    // FEA-3467: direct usage is now aggregated by a sibling `groupBy`, not a
-    // nested `sessionUsages` relation — assert the window reaches its `where`.
     const usageGroupBy = vi.fn().mockResolvedValue([]);
     installDb({
       agentComponent: { findMany: inventoryFindMany },
@@ -1851,12 +1512,9 @@ describe("agentComponentsService.listForOrg — startDate windowing (FEA-3160)",
       startDate: START,
     });
 
-    // Usage rollup: the groupBy is windowed by lastInvokedAt.
     const groupWhere = usageGroupBy.mock.calls[0]?.[0]?.where;
     expect(groupWhere?.lastInvokedAt).toEqual({ gte: new Date(START) });
 
-    // Orphan-usage fold: also windowed. ISS-4799 moved this lane onto `groupBy`,
-    // so the window has to reach the orphan groupBy's `where`, not a row read.
     const orphanReads = orphanGroupByCalls(usageDelegate(usageGroupBy));
     expect(orphanReads).not.toHaveLength(0);
     for (const read of orphanReads) {
@@ -1888,15 +1546,11 @@ describe("agentComponentsService.listForOrg — startDate windowing (FEA-3160)",
   });
 
   it("with startDate: a component whose only usage is BEFORE the window is dropped (zero in-window)", async () => {
-    // Two components. The mock returns their sessionUsages already filtered by
-    // the window (as Prisma would): the stale one has NO in-window usage rows,
-    // the active one keeps its in-window row.
     const stale = buildInventoryRow({
       id: "ac-stale",
       componentKind: "skill",
       componentKey: "stale-skill",
       name: "Stale Skill",
-      // Simulate DB-side windowing: no rows survive the lastInvokedAt filter.
       sessionUsages: [],
     });
     const active = buildInventoryRow({
@@ -1921,8 +1575,6 @@ describe("agentComponentsService.listForOrg — startDate windowing (FEA-3160)",
       startDate: START,
     });
 
-    // The stale component (zero in-window usage) is dropped; only the active
-    // one survives, with its windowed invocation total.
     expect(result.items).toHaveLength(1);
     expect(result.items[0]?.name).toBe("Active Skill");
     expect(result.items[0]?.invocations).toBe(8);
@@ -1930,16 +1582,11 @@ describe("agentComponentsService.listForOrg — startDate windowing (FEA-3160)",
   });
 
   it("with startDate: hook/config components (no usage-tracking signal) survive the window while a zero-in-window usage-trackable component is dropped", async () => {
-    // hook/config kinds are never materialized into AgentComponentSessionUsage,
-    // so they ALWAYS report zero usage by design. A windowed query must keep
-    // them visible (dropping them would erase the whole kind under any window),
-    // while a usage-trackable skill with no in-window usage is still dropped.
     const hook = buildInventoryRow({
       id: "ac-hook",
       componentKind: "hook",
       componentKey: "pre-commit-hook",
       name: "Pre-commit Hook",
-      // No usage rows exist for hooks (by design).
       sessionUsages: [],
     });
     const config = buildInventoryRow({
@@ -1954,7 +1601,6 @@ describe("agentComponentsService.listForOrg — startDate windowing (FEA-3160)",
       componentKind: "skill",
       componentKey: "stale-skill",
       name: "Stale Skill",
-      // Usage-trackable but no rows survive the window filter.
       sessionUsages: [],
     });
 
@@ -1970,13 +1616,10 @@ describe("agentComponentsService.listForOrg — startDate windowing (FEA-3160)",
       startDate: START,
     });
 
-    // Hook + config survive despite zero windowed usage; the stale skill is
-    // dropped for having zero in-window usage on a usage-trackable kind.
     const names = result.items.map((i) => i.name).sort();
     expect(names).toEqual(["Claude Config", "Pre-commit Hook"]);
     const kinds = result.items.map((i) => i.kind).sort();
     expect(kinds).toEqual(["config", "hook"]);
-    // The surviving zero-usage kinds honestly report zero usage.
     for (const item of result.items) {
       expect(item.invocations).toBe(0);
       expect(item.sessions).toBe(0);
@@ -2003,19 +1646,11 @@ describe("agentComponentsService.listForOrg — startDate windowing (FEA-3160)",
       offset: 0,
     });
 
-    // No window ⇒ the inventory row surfaces even with zero usage.
     expect(result.items).toHaveLength(1);
     expect(result.items[0]?.name).toBe("Zero Usage Skill");
     expect(result.items[0]?.invocations).toBe(0);
   });
 });
-
-// ---------------------------------------------------------------------------
-// FEA-3178: server-side USAGE upper-bound (endDate) windowing tests. Mirrors the
-// startDate suite above — the preceding-period query the summary-card delta uses
-// sends BOTH bounds (startDate=prevStart, endDate=prevEnd) so the two windows do
-// not overlap.
-// ---------------------------------------------------------------------------
 
 describe("agentComponentsService.listForOrg — endDate windowing (FEA-3178)", () => {
   beforeEach(() => {
@@ -2044,14 +1679,12 @@ describe("agentComponentsService.listForOrg — endDate windowing (FEA-3178)", (
       endDate: PREV_END,
     });
 
-    // FEA-3467: the usage rollup groupBy carries BOTH bounds.
     const groupWhere = usageGroupBy.mock.calls[0]?.[0]?.where;
     expect(groupWhere?.lastInvokedAt).toEqual({
       gte: new Date(PREV_START),
       lte: new Date(PREV_END),
     });
 
-    // Orphan-usage fold: also bounded on both sides (ISS-4799: on `groupBy`).
     const orphanReads = orphanGroupByCalls(usageDelegate(usageGroupBy));
     expect(orphanReads).not.toHaveLength(0);
     for (const read of orphanReads) {
@@ -2101,9 +1734,6 @@ describe("agentComponentsService.listForOrg — endDate windowing (FEA-3178)", (
   });
 
   it("with a bounded [start,end] window: a component with zero in-window usage is dropped", async () => {
-    // The mock returns each component's sessionUsages already filtered by the
-    // window (as Prisma would): the stale one has no surviving rows, the active
-    // one keeps its in-window row.
     const stale = buildInventoryRow({
       id: "ac-stale",
       componentKind: "skill",
@@ -2141,10 +1771,6 @@ describe("agentComponentsService.listForOrg — endDate windowing (FEA-3178)", (
   });
 });
 
-// ---------------------------------------------------------------------------
-// KLOC/$ efficiency metric (FEA-2923 follow-up)
-// ---------------------------------------------------------------------------
-
 function buildSessionDetailRow(
   artifactId: string,
   linesAdded: number | null,
@@ -2169,11 +1795,12 @@ describe("agentComponentsService.listForOrg — locPerDollar", () => {
     installDb({
       agentComponent: { findMany: vi.fn().mockResolvedValue([row]) },
       sessionDetail: {
-        findMany: vi.fn().mockResolvedValue([
-          // 900 + 100 = 1000 lines total, $2.00 total cost across two sessions.
-          buildSessionDetailRow("sess-1", 700, 200, 1.5),
-          buildSessionDetailRow("sess-2", 80, 20, 0.5),
-        ]),
+        findMany: vi
+          .fn()
+          .mockResolvedValue([
+            buildSessionDetailRow("sess-1", 700, 200, 1.5),
+            buildSessionDetailRow("sess-2", 80, 20, 0.5),
+          ]),
       },
     });
 
@@ -2183,13 +1810,10 @@ describe("agentComponentsService.listForOrg — locPerDollar", () => {
     });
 
     expect(result.items).toHaveLength(1);
-    // ISS-4667: 1000 LINES / $2.00 = 500 LOC per dollar (no divide-by-1000).
     expect(result.items[0]?.locPerDollar).toBeCloseTo(500, 6);
   });
 
   it("counts a session's LOC + cost exactly once even when it has multiple usage rows (no double-count)", async () => {
-    // Two usage rows for the SAME session (e.g. per-branch buckets) must not
-    // count that session's LOC/cost twice.
     const row = buildInventoryRow({
       id: "ac-dedup",
       componentKind: "subagent",
@@ -2210,7 +1834,6 @@ describe("agentComponentsService.listForOrg — locPerDollar", () => {
       offset: 0,
     });
 
-    // 500 LINES / $1 = 500 — NOT 1000 (which double-counting would produce).
     expect(result.items[0]?.locPerDollar).toBeCloseTo(500, 6);
   });
 
@@ -2271,7 +1894,6 @@ describe("agentComponentsService.listForOrg — locPerDollar", () => {
     });
     installDb({
       agentComponent: { findMany: vi.fn().mockResolvedValue([row]) },
-      // sessionDetail.findMany defaults to [] — no LOC/cost available.
     });
 
     const result = await agentComponentsService.listForOrg("org-1", {
@@ -2282,10 +1904,6 @@ describe("agentComponentsService.listForOrg — locPerDollar", () => {
     expect(result.items[0]?.locPerDollar).toBeNull();
   });
 
-  // FEA-4052: KLOC/$ is gated on the component KIND's per-component attribution
-  // reliability. A non-verifiable kind (mcp/tool/plugin/…) reports null even
-  // when its sessions produced real, measurable LOC at real cost — the surface
-  // must not render a session-level number it can't back to one component.
   it("returns locPerDollar=null for a non-verifiable kind (mcp) despite real LOC + cost", async () => {
     const row = buildInventoryRow({
       id: "ac-mcp",
@@ -2296,7 +1914,6 @@ describe("agentComponentsService.listForOrg — locPerDollar", () => {
     installDb({
       agentComponent: { findMany: vi.fn().mockResolvedValue([row]) },
       sessionDetail: {
-        // 1000 lines at $2.00 — a verifiable kind would report 500 here.
         findMany: vi
           .fn()
           .mockResolvedValue([buildSessionDetailRow("sess-1", 800, 200, 2)]),
@@ -2313,11 +1930,6 @@ describe("agentComponentsService.listForOrg — locPerDollar", () => {
     expect(result.items[0]?.locPerDollar).toBeNull();
   });
 
-  // FEA-4052 (whitlockk, PR #3720): skill and command are NOT verifiable. A single
-  // session gives every co-invoked component its FULL LOC/cost, so a per-component
-  // KLOC/$ for a skill or command would be a misleading session-level number.
-  // Until sessions can be partitioned across co-invoked components, both report
-  // null even with real, measurable LOC at real cost — exactly like mcp above.
   it.each(["skill", "command"] as const)(
     "returns locPerDollar=null for %s (session-level attribution, not component-level) despite real LOC + cost",
     async (componentKind) => {
@@ -2330,7 +1942,6 @@ describe("agentComponentsService.listForOrg — locPerDollar", () => {
       installDb({
         agentComponent: { findMany: vi.fn().mockResolvedValue([row]) },
         sessionDetail: {
-          // 1000 lines at $2.00 — a verifiable kind would report 500 here.
           findMany: vi
             .fn()
             .mockResolvedValue([buildSessionDetailRow("sess-1", 800, 200, 2)]),
@@ -2362,23 +1973,13 @@ describe("agentComponentsService.listForOrg — locPerDollar", () => {
     await agentComponentsService.listForOrg("org-1", { limit: 50, offset: 0 });
 
     const where = sessionDetailFindMany.mock.calls[0]?.[0]?.where;
-    // Org scope must go through the parent artifact (SessionDetail has no
-    // organizationId column of its own).
     expect(where?.artifact).toMatchObject({ organizationId: "org-1" });
   });
 
-  // FEA-3750: agentic (subagent) components must report a real, non-zero KLOC/$
-  // — not 0.0 / null. The subagent usage row's `agentSessionId` is the PARENT
-  // session (which carries the local-git LOC + cost), so the metric is honest
-  // whether that usage is FK-linked to an event-minted inventory row or arrives
-  // as an orphan (null-FK) row. `componentKey` is the RAW subagent type from the
-  // transcript (mixed case, e.g. `Explore`), so these lock in that the LOC/cost
-  // join is not case-sensitive on the identity key.
   it("FEA-3750: a subagent (mixed-case FK-linked usage) reports a real non-zero locPerDollar", async () => {
     const row = buildInventoryRow({
       id: "ac-explore",
       componentKind: "subagent",
-      // Raw transcript-cased key (event-minted inventory rows store it verbatim).
       componentKey: "Explore",
       name: "Explore",
       harness: null,
@@ -2390,11 +1991,12 @@ describe("agentComponentsService.listForOrg — locPerDollar", () => {
     installDb({
       agentComponent: { findMany: vi.fn().mockResolvedValue([row]) },
       sessionDetail: {
-        findMany: vi.fn().mockResolvedValue([
-          // 700+200 + 80+20 = 1000 lines total, $2.00 total cost.
-          buildSessionDetailRow("sess-a", 700, 200, 1.5),
-          buildSessionDetailRow("sess-b", 80, 20, 0.5),
-        ]),
+        findMany: vi
+          .fn()
+          .mockResolvedValue([
+            buildSessionDetailRow("sess-a", 700, 200, 1.5),
+            buildSessionDetailRow("sess-b", 80, 20, 0.5),
+          ]),
       },
     });
 
@@ -2405,7 +2007,6 @@ describe("agentComponentsService.listForOrg — locPerDollar", () => {
 
     expect(result.items).toHaveLength(1);
     expect(result.items[0]?.kind).toBe("subagent");
-    // 1000 LINES / $2.00 = 500 — a real signal, NOT 0.0 / null.
     expect(result.items[0]?.locPerDollar).toBeCloseTo(500, 6);
   });
 
@@ -2439,20 +2040,13 @@ describe("agentComponentsService.listForOrg — locPerDollar", () => {
 
     expect(result.items).toHaveLength(1);
     expect(result.items[0]?.kind).toBe("subagent");
-    // 500 LINES / $1 = 500 — orphan-only subagents are honest too.
     expect(result.items[0]?.locPerDollar).toBeCloseTo(500, 6);
   });
 });
 
-// ---------------------------------------------------------------------------
-// getDetailForOrg tests
-// ---------------------------------------------------------------------------
-
 describe("agentComponentsService.getDetailForOrg", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    // Default: the sessions read service returns no summaries. Individual tests
-    // override this to assert sessionsTab population + the forwarded ids.
     mocks.listByArtifactIds.mockResolvedValue([]);
   });
 
@@ -2899,10 +2493,6 @@ describe("agentComponentsService.getDetailForOrg", () => {
       artifactLink: {
         findMany: vi.fn().mockResolvedValue([]),
       },
-      // Only the stamped session has a per-session version hash; the other has
-      // no usage row → its versionHash must resolve to null. The version/
-      // definition attribution read selects `componentVersionHash`; every other
-      // `agentComponentSessionUsage.findMany` (orphan/child fold) returns [].
       agentComponentSessionUsage: {
         findMany: vi.fn().mockImplementation((args?: FindManyArgs) =>
           isVersionAttributionRead(args)
@@ -2934,10 +2524,6 @@ describe("agentComponentsService.getDetailForOrg", () => {
   });
 
   it("FEA-2990: splits one session's usage per-event branch, overriding the session-level link", async () => {
-    // A single session ran this component on two branches (checkout mid-run).
-    // The desktop materialized one usage row per (component, branch); the cloud
-    // must surface BOTH branches at invocation granularity instead of crediting
-    // the whole session to the single session-level SessionBranch link.
     const sessionId = "session-multi-branch";
     const detailRow = {
       ...detailInventoryDefaults(),
@@ -2967,9 +2553,6 @@ describe("agentComponentsService.getDetailForOrg", () => {
       ],
     };
 
-    // Session-level link points at a THIRD branch — it must NOT win over the
-    // per-event branches. A branch-dropping (session-level-only) implementation
-    // would emit a single row attributed to this stale branch, failing below.
     const branchLinkRow = {
       sourceId: sessionId,
       metadata: {
@@ -2994,23 +2577,17 @@ describe("agentComponentsService.getDetailForOrg", () => {
     );
 
     expect(result).not.toBeNull();
-    // Two entries — one per branch actually run on — not one session-level row.
     expect(result?.usageSessions).toHaveLength(2);
     const byBranch = new Map(
       result?.usageSessions.map((u) => [u.branchName, u.invocationCount])
     );
     expect(byBranch.get("feat/a")).toBe(4);
     expect(byBranch.get("feat/b")).toBe(9);
-    // The stale session-level branch never appears for these precise buckets.
     expect(byBranch.has("session-level-stale")).toBe(false);
-    // Aggregate total still counts every invocation.
     expect(result?.invocations).toBe(13);
   });
 
   it("FEA-2990: a branch-less ('' sentinel) usage bucket falls back to the session-level SessionBranch link", async () => {
-    // Legacy/Codex usage carries no per-event branch (gitBranch ''), so the
-    // session-level SessionBranch link must still supply the attribution — no
-    // regression for pre-column data.
     const sessionId = "session-legacy";
     const detailRow = {
       id: "ac-1",
@@ -3073,11 +2650,6 @@ describe("agentComponentsService.getDetailForOrg", () => {
   });
 
   it("FEA-2990: merges the '' fallback bucket into a real per-event bucket of the same branch (no double-count)", async () => {
-    // A session has BOTH a branch-less ('' sentinel) bucket AND a real per-event
-    // bucket, and the session-level SessionBranch link resolves '' to that SAME
-    // real branch. Naively pushing one row per bucket would emit two rows both
-    // named "feat/x", and the detail/token-trend sum-over-rows would then
-    // double-count. buildUsageSessions must fold by RESOLVED branch and sum.
     const sessionId = "session-collide";
     const detailRow = {
       ...detailInventoryDefaults(),
@@ -3107,8 +2679,6 @@ describe("agentComponentsService.getDetailForOrg", () => {
       ],
     };
 
-    // Session-level link resolves the '' bucket to "feat/x" — the SAME branch as
-    // the real per-event bucket, forcing the collision.
     const branchLinkRow = {
       sourceId: sessionId,
       metadata: {
@@ -3133,7 +2703,6 @@ describe("agentComponentsService.getDetailForOrg", () => {
     );
 
     expect(result).not.toBeNull();
-    // ONE merged row for feat/x, not two — the '' bucket folds into the real one.
     expect(result?.usageSessions).toHaveLength(1);
     expect(result?.usageSessions[0]).toMatchObject({
       sessionId,
@@ -3179,7 +2748,6 @@ describe("agentComponentsService.getDetailForOrg", () => {
     expect(result?.id).toBe("canonical-uuid-1");
     expect(result?.name).toBe("My MCP");
     expect(result?.kind).toBe("mcp");
-    // firstSeenAt and lastSeenAt are ISO strings on the response
     expect(result?.firstSeenAt).toBe("2026-02-01T00:00:00.000Z");
     expect(result?.lastSeenAt).toBe("2026-02-15T00:00:00.000Z");
   });
@@ -3200,8 +2768,6 @@ describe("agentComponentsService.getDetailForOrg", () => {
       ],
     };
 
-    // The agent-sessions read service returns a real list-item summary; the
-    // detail must surface it as sessionsTab (previously hardcoded []).
     const sessionSummary = { id: sessionId, name: "Code Review Session" };
     mocks.listByArtifactIds.mockResolvedValue([sessionSummary]);
 
@@ -3219,8 +2785,6 @@ describe("agentComponentsService.getDetailForOrg", () => {
       "command::code-review"
     );
 
-    // sessionsTab must be populated from the reused session service, org-scoped,
-    // for exactly the session ids that invoked the component.
     expect(mocks.listByArtifactIds).toHaveBeenCalledWith(
       "org-1",
       [sessionId],
@@ -3231,11 +2795,6 @@ describe("agentComponentsService.getDetailForOrg", () => {
   });
 
   it("rolls up ORPHAN-FK child usage into a plugin detail's invocations/sessions/sessionsTab (FEA-4337)", async () => {
-    // FEA-4337 regression (detail parity with the list): a plugin inventory row
-    // (packId="rtk") with NO own usage rows. Its detail invocations/sessions/
-    // sessionsTab are derived from CHILD usage attributed by the child INVENTORY
-    // identity (kind, key) → packId, NOT the usage FK — so ORPHANED (null-FK)
-    // child usage still rolls up, matching the list view and the desktop reader.
     const pluginDetailRow = {
       id: "ac-plugin-rtk",
       computeTargetId: "target-1",
@@ -3253,17 +2812,14 @@ describe("agentComponentsService.getDetailForOrg", () => {
       firstSeenAt: new Date("2026-01-01"),
       lastSeenAt: new Date("2026-01-10"),
       computeTarget: buildComputeTarget("target-1", "user-1"),
-      // Plugins are never invoked directly — no own usage rows.
       sessionUsages: [],
     };
-    // The plugin's child inventory row that maps the orphan child usage to packId.
     const childInventoryRow = {
       componentKind: "command",
       componentKey: "git-status",
       packId: "rtk",
     };
 
-    // Child usage rows carrying their natural identity and a NULL FK (orphan).
     const childUsage = [
       {
         agentSessionId: "sess-a",
@@ -3281,14 +2837,11 @@ describe("agentComponentsService.getDetailForOrg", () => {
     const usageFindMany = vi
       .fn()
       .mockImplementation(({ where }: { where: Record<string, unknown> }) => {
-        // Plugin child-usage read: child kinds, no FK filter (FEA-4337).
         if (where.componentKind && where.agentComponentId === undefined) {
           return Promise.resolve(childUsage);
         }
         return Promise.resolve([]);
       });
-    // `agentComponent.findMany`: the child-identity read (componentKind + packId)
-    // returns the child inventory row; every other read returns the plugin row.
     const inventoryFindMany = vi
       .fn()
       .mockImplementation(({ where }: { where?: Record<string, unknown> }) => {
@@ -3322,10 +2875,8 @@ describe("agentComponentsService.getDetailForOrg", () => {
 
     expect(result).not.toBeNull();
     expect(result?.kind).toBe("plugin");
-    // 4 + 1 child invocations rolled up (NOT the plugin's empty own usage).
     expect(result?.invocations).toBe(5);
     expect(result?.sessions).toBe(2);
-    // sessionsTab is no longer hardcoded []: it lists the child-usage sessions.
     expect(mocks.listByArtifactIds).toHaveBeenCalledWith(
       "org-1",
       ["sess-a", "sess-b"],
@@ -3336,9 +2887,6 @@ describe("agentComponentsService.getDetailForOrg", () => {
 
   it("resolves an orphan-only (used-but-not-inventoried) component to a synthetic detail instead of 404 (#2613)", async () => {
     const sessionId = "session-orphan-only";
-    // No inventory rows for this identity...
-    // ...but usage rows exist (agentComponentId IS NULL). Previously this 404ed
-    // even though the list surfaces the component via the orphan-usage fold.
     mocks.listByArtifactIds.mockResolvedValue([{ id: sessionId }]);
 
     installDb({
@@ -3350,8 +2898,6 @@ describe("agentComponentsService.getDetailForOrg", () => {
           {
             agentSessionId: sessionId,
             invocationCount: 9,
-            // Orphan usage recorded against codex — the synthetic detail must
-            // reflect the actual row harness, NOT a hardcoded "claude".
             harness: "codex",
           },
         ]),
@@ -3366,15 +2912,11 @@ describe("agentComponentsService.getDetailForOrg", () => {
       "skill::used-only-skill"
     );
 
-    // Must NOT 404 — a synthetic detail is built from orphan usage.
     expect(result).not.toBeNull();
     expect(result?.kind).toBe("skill");
-    // id must be built via the encodeComponentSlug SSOT (FEA-3204), not an
-    // inline `${kind}::${key}` literal that could drift from the codec.
     expect(result?.id).toBe(
       encodeComponentSlug("skill", "used-only-skill", null)
     );
-    // Harness is derived from the usage row (codex), not hardcoded claude.
     expect(result?.harness).toBe("codex");
     expect(result?.invocations).toBe(9);
     expect(result?.sessions).toBe(1);
@@ -3383,14 +2925,12 @@ describe("agentComponentsService.getDetailForOrg", () => {
       sessionId,
       invocationCount: 9,
     });
-    // sessionsTab still populated from the reused session service.
     expect(mocks.listByArtifactIds).toHaveBeenCalledWith(
       "org-1",
       [sessionId],
       AGENT_COMPONENT_DETAIL_SESSIONS_TAB_MAX_ROWS
     );
     expect(result?.sessionsTab).toHaveLength(1);
-    // No inventory row => no compute targets / provenance.
     expect(result?.provenance).toHaveLength(0);
     expect(result?.computeTargetIds).toHaveLength(0);
   });
@@ -3400,12 +2940,8 @@ describe("agentComponentsService.getDetailForOrg", () => {
     mocks.listByArtifactIds.mockResolvedValue([{ id: sessionId }]);
 
     installDb({
-      // No inventory row for this identity...
       agentComponent: { findMany: vi.fn().mockResolvedValue([]) },
       agentComponentSessionUsage: {
-        // ...but the orphan usage carries a definitionVersionId (the version it
-        // ran against). The list view already shows authors from this link, so
-        // the detail must resolve them too instead of hardcoding [].
         findMany: vi.fn().mockResolvedValue([
           {
             agentSessionId: sessionId,
@@ -3416,7 +2952,6 @@ describe("agentComponentsService.getDetailForOrg", () => {
           },
         ]),
       },
-      // definitionVersionId → definitionHash resolution.
       definitionVersion: {
         findMany: vi
           .fn()
@@ -3424,24 +2959,17 @@ describe("agentComponentsService.getDetailForOrg", () => {
             { id: "dv-orphan", definitionHash: "fp-orphan" },
           ]),
       },
-      // That fingerprint's lineage names the authors.
-      definitionVersionEditor: {
-        findMany: vi.fn().mockResolvedValue([
-          {
-            userId: "u-orphan-author",
-            firstEditedAt: new Date("2026-01-01T00:00:00Z"),
-            definitionVersion: { definitionHash: "fp-orphan" },
-            user: {
-              id: "u-orphan-author",
-              firstName: "Orin",
-              lastName: "Orphan",
-              email: "orin@example.com",
-            },
-          },
-        ]),
-      },
       artifactLink: { findMany: vi.fn().mockResolvedValue([]) },
     });
+
+    mocks.resolveGitAuthors.mockResolvedValue(
+      new Map([
+        [
+          "fp-orphan",
+          [gitAuthor("closedloop:u-o", "Orin Orphan", "2026-01-01T00:00:00Z")],
+        ],
+      ])
+    );
 
     const result = await agentComponentsService.getDetailForOrg(
       "org-1",
@@ -3449,23 +2977,12 @@ describe("agentComponentsService.getDetailForOrg", () => {
     );
 
     expect(result).not.toBeNull();
-    // Authors resolved from the orphan usage's own version link — NOT empty.
     expect(result?.collaborators).toEqual(["Orin Orphan"]);
-    // Additive skew-compat `owner` alias = the discoverer.
     expect(result?.owner).toBe("Orin Orphan");
   });
 
   it("whitlockk (no 20-row cap): the detail authors set includes an author from a revision beyond the 20-row prompt-history cap", async () => {
-    // The prompt-history DTO is capped at 20 rows. The authors lineage must NOT
-    // be derived from it: an author who only touched revision 21+ must still
-    // appear. Here the dedicated lineage identity read returns 25 fingerprints
-    // (uncapped), and the 25th links the only author — proving the detail's
-    // Collaborators are not truncated by the prompt cap.
     const inventoryRow = buildInventoryRow({ contentHash: "hash-current" });
-    // agentComponentVersion.findMany backs BOTH the version-history (registry)
-    // read and the lineage identity read. Return 25 linked revisions so the
-    // lineage read sees fingerprint fp-24 (the 25th), which the version-history
-    // read would drop past its own 20-cap.
     const versionRows = Array.from({ length: 25 }, (_, i) => ({
       componentKind: "skill",
       componentKey: "my-skill",
@@ -3487,31 +3004,64 @@ describe("agentComponentsService.getDetailForOrg", () => {
       agentComponentVersion: {
         findMany: vi.fn().mockResolvedValue(versionRows),
       },
-      // The ONLY author touched the 25th revision (fp-24) — beyond a 20-cap.
-      definitionVersionEditor: {
-        findMany: vi.fn().mockResolvedValue([
-          {
-            userId: "u-late",
-            firstEditedAt: new Date("2026-02-01T00:00:00Z"),
-            definitionVersion: { definitionHash: "fp-24" },
-            user: {
-              id: "u-late",
-              firstName: "Lena",
-              lastName: "Late",
-              email: "lena@example.com",
-            },
-          },
-        ]),
-      },
     });
+    mocks.resolveGitAuthors.mockResolvedValue(
+      new Map([
+        [
+          "fp-24",
+          [gitAuthor("closedloop:u-late", "Lena Late", "2026-02-01T00:00:00Z")],
+        ],
+      ])
+    );
 
     const result = await agentComponentsService.getDetailForOrg(
       "org-1",
       "skill::my-skill"
     );
 
-    // The late-revision author is present — the authors set was not truncated.
     expect(result?.collaborators).toEqual(["Lena Late"]);
+  });
+
+  it("names a plugin-scope definition's git authors on its detail", async () => {
+    installDb({
+      agentComponent: {
+        findMany: vi
+          .fn()
+          .mockResolvedValue([
+            buildInventoryRow({ contentHash: "hash-1", scope: "plugin" }),
+          ]),
+      },
+      agentComponentVersion: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            componentKind: "skill",
+            componentKey: "my-skill",
+            contentHash: "hash-1",
+            source: "repo",
+            format: "md",
+            firstSeenAt: new Date("2026-01-01T00:00:00Z"),
+            content: "# rev 1",
+            definitionVersion: {
+              definitionHash: "fp-1",
+              normalizerContractVersion: 1,
+              content: "# rev 1",
+            },
+          },
+        ]),
+      },
+    });
+    mocks.resolveGitAuthors.mockResolvedValue(
+      new Map([
+        ["fp-1", [gitAuthor("closedloop:u-1", "Ada", "2026-01-01T00:00:00Z")]],
+      ])
+    );
+
+    const result = await agentComponentsService.getDetailForOrg(
+      "org-1",
+      "skill::my-skill"
+    );
+
+    expect(result?.collaborators).toEqual(["Ada"]);
   });
 
   it("derives harness='both' for an orphan-only detail when usage rows disagree", async () => {
@@ -3543,7 +3093,6 @@ describe("agentComponentsService.getDetailForOrg", () => {
     );
 
     expect(result).not.toBeNull();
-    // Conflicting harnesses across rows collapse to "both".
     expect(result?.harness).toBe("both");
   });
 
@@ -3577,9 +3126,6 @@ describe("agentComponentsService.getDetailForOrg", () => {
   });
 
   it("FEA-3758: inventory-present detail attributes harness from the sessions it ran in (subagent used only in Codex)", async () => {
-    // subagent::explorer has an inventory row whose harness is null (event-driven
-    // mint sets no harness) but ran only in Codex sessions. The detail must
-    // report 'codex' from the usage rows, not the defaulted 'claude'.
     const row = buildInventoryRow({
       id: "ac-explorer-detail",
       componentKind: "subagent",
@@ -3608,7 +3154,6 @@ describe("agentComponentsService.getDetailForOrg", () => {
 
     expect(result).not.toBeNull();
     expect(result?.harness).toBe("codex");
-    // Token/invocation attribution still lands on the subagent identity.
     expect(result?.invocations).toBe(7);
     expect(result?.sessions).toBe(2);
   });
@@ -3678,7 +3223,7 @@ describe("agentComponentsService.getDetailForOrg", () => {
       firstSeenAt: new Date("2026-01-01"),
       lastSeenAt: new Date("2026-01-10"),
       computeTarget: buildComputeTarget("target-1", "user-1"),
-      sessionUsages: [], // config kinds are not materialized into usage
+      sessionUsages: [],
     };
 
     installDb({
@@ -3700,29 +3245,16 @@ describe("agentComponentsService.getDetailForOrg", () => {
     expect(result?.sessions).toBe(0);
     expect(result?.usageSessions).toHaveLength(0);
     expect(result?.sessionsTab).toHaveLength(0);
-    // No session ids to forward => the session service is never queried.
     expect(mocks.listByArtifactIds).not.toHaveBeenCalled();
   });
 
-  // FEA-3750: the detail inventory read matched `componentKey` case-SENSITIVELY
-  // (`{ componentKey: key }`), but the slug `key` is lowercased while an
-  // event-minted subagent inventory row stores the RAW transcript-cased key
-  // (`Explore`). So drilling into a mixed-case-keyed agentic component matched
-  // zero inventory rows and fell through to the orphan-only path — which reads
-  // only null-FK usage. A subagent whose usage is already FK-linked to its
-  // inventory row therefore surfaced NO usage and a null locPerDollar (or 404).
-  // The read now matches case-insensitively (mirroring the list fold + the
-  // version-attribution read), so the inventory row is found and its FK-linked
-  // usage → LOC/cost → KLOC/$ is honest.
   it("FEA-3750: resolves a mixed-case subagent by its lowercased slug and reports its FK-linked locPerDollar", async () => {
     const inventoryRow = {
       id: "ac-explore",
       computeTargetId: "target-1",
       componentKind: "subagent",
-      // Raw transcript-cased key — the exact value an event-minted row stores.
       componentKey: "Explore",
       externalComponentId: "subagent::Explore",
-      // Event-minted rows carry no harness (defaults to claude downstream).
       harness: null,
       name: "Explore",
       sourceUrl: null,
@@ -3737,13 +3269,9 @@ describe("agentComponentsService.getDetailForOrg", () => {
       firstSeenAt: new Date("2026-01-01"),
       lastSeenAt: new Date("2026-01-10"),
       computeTarget: buildComputeTarget("target-1", "user-1"),
-      // FK-linked usage (agentComponentId set); the orphan-only path (null-FK)
-      // would find nothing, so a case-sensitive miss zeroed the detail metric.
       sessionUsages: [buildUsageRow("sess-a", 5, "org-1", null, "claude")],
     };
 
-    // Emulate Prisma applying the detail read's `where.OR` componentKey
-    // predicate so the case-(in)sensitivity of the fix is actually exercised.
     const agentComponentFindMany = vi.fn(
       (args?: {
         where?: {
@@ -3767,8 +3295,6 @@ describe("agentComponentsService.getDetailForOrg", () => {
           ) {
             return [inventoryRow];
           }
-          // A bare case-sensitive `{ componentKey: "explore" }` arm never equals
-          // the stored "Explore" — reproduces the pre-fix drop.
           if (typeof ck === "string" && ck === inventoryRow.componentKey) {
             return [inventoryRow];
           }
@@ -3780,13 +3306,7 @@ describe("agentComponentsService.getDetailForOrg", () => {
     installDb({
       agentComponent: { findMany: agentComponentFindMany },
       sessionDetail: {
-        // The LOC/cost read (`loadSessionLocCost`) selects `estimatedCost`;
-        // `computeCohortPerformance` selects a richer PR shape. Return the
-        // LOC/cost rows only to the former and `[]` to the latter so the cohort
-        // read (unrelated to KLOC) stays a no-op in this focused test.
         findMany: vi.fn(async (args?: { select?: Record<string, unknown> }) =>
-          // The LOC/cost read selects only the KLOC scalars (no `artifact`
-          // relation), unlike the cohort read.
           args?.select?.estimatedCost === true &&
           args?.select?.artifact === undefined
             ? [buildSessionDetailRow("sess-a", 700, 300, 2)]
@@ -3795,7 +3315,6 @@ describe("agentComponentsService.getDetailForOrg", () => {
       },
     });
 
-    // decodeComponentSlug lowercases the key: subagent::explore
     const result = await agentComponentsService.getDetailForOrg(
       "org-1",
       encodeComponentSlug("subagent", "Explore", null)
@@ -3805,14 +3324,9 @@ describe("agentComponentsService.getDetailForOrg", () => {
     expect(result?.kind).toBe("subagent");
     expect(result?.sessions).toBe(1);
     expect(result?.invocations).toBe(5);
-    // 1000 LINES / $2 = 500 — a real signal, NOT null / 0.0.
     expect(result?.locPerDollar).toBeCloseTo(500, 6);
   });
 });
-
-// ---------------------------------------------------------------------------
-// F1 (FEA-3290 / PRD-527, Slice 6) read surface + privacy tests
-// ---------------------------------------------------------------------------
 
 describe("getDetailForOrg — F1 resolvedState (FEA-3290)", () => {
   beforeEach(() => {
@@ -3859,9 +3373,6 @@ describe("getDetailForOrg — F1 resolvedState (FEA-3290)", () => {
   });
 
   it("AC-5: NEVER collapses inaccessible into missing — an inaccessible device row wins over a missing sibling", async () => {
-    // One device could not read the private body (inaccessible); another reports
-    // it gone (missing). The org-level fold must surface `inaccessible`, so a
-    // permission-denied body is never reported as deleted.
     installDb({
       agentComponent: {
         findMany: vi.fn().mockResolvedValue([
@@ -3918,11 +3429,9 @@ describe("getDetailForOrg — F1 resolvedState (FEA-3290)", () => {
 
   it("AC-020: an orphan-only (usage-but-no-inventory) identity is unresolved, never resolved/missing", async () => {
     installDb({
-      // No inventory rows → orphan-only path.
       agentComponent: {
         findMany: vi.fn().mockResolvedValue([]),
       },
-      // But it demonstrably ran (orphan usage rows exist).
       agentComponentSessionUsage: {
         findMany: vi.fn().mockResolvedValue([
           {
@@ -3966,8 +3475,6 @@ describe("getDetailForOrg — F1 version definitionHash (FEA-3290)", () => {
             buildInventoryRow({ contentHash: "hash-current" }),
           ]),
       },
-      // The version history read joins each coarse revision to its exact
-      // DefinitionVersion; the linked row carries the F1 fingerprint.
       agentComponentVersion: {
         findMany: vi.fn().mockResolvedValue([
           {
@@ -4022,7 +3529,6 @@ describe("getDetailForOrg — F1 version definitionHash (FEA-3290)", () => {
             },
           },
           {
-            // Pre-backfill: still-unlinked coarse revision (link is NULL).
             contentHash: "hash-unlinked",
             source: "repo",
             format: "md",
@@ -4039,11 +3545,9 @@ describe("getDetailForOrg — F1 version definitionHash (FEA-3290)", () => {
       "skill::my-skill"
     );
 
-    // BOTH versions present — the unlinked one is not dropped.
     expect(result?.versions).toHaveLength(2);
     const byHash = new Map((result?.versions ?? []).map((v) => [v.hash, v]));
     expect(byHash.get("hash-linked")?.definitionHash).toBe("fp-linked");
-    // Unlinked: definitionHash omitted (wire-identical to pre-F1).
     expect(byHash.has("hash-unlinked")).toBe(true);
     expect(byHash.get("hash-unlinked")?.definitionHash).toBeUndefined();
     expect(
@@ -4095,9 +3599,6 @@ describe("getDetailForOrg — F1 usage definitionHash + cross-org isolation (FEA
         ]),
       },
       agentComponentSessionUsage: {
-        // The winning usage row carries BOTH the legacy hash and the exact
-        // `definitionVersionId` — both are read from this ONE row, so they can
-        // never describe different revisions/branches ([P1]).
         findMany: vi.fn().mockImplementation((args?: FindManyArgs) =>
           isVersionAttributionRead(args)
             ? Promise.resolve([
@@ -4132,14 +3633,6 @@ describe("getDetailForOrg — F1 usage definitionHash + cross-org isolation (FEA
   });
 
   it("[P1] pairs versionHash + definitionHash from ONE row for a multi-branch session (no cross-branch bleed)", async () => {
-    // A session that switched branches mid-run persists one usage row per
-    // (component, branch). Each branch's row carries its OWN
-    // (componentVersionHash, definitionVersionId) pair. The winning row is the
-    // most-recently-invoked (`feat/b` here). The buggy two-independent-`_max`
-    // implementation would surface `feat/b`'s componentVersionHash (lexicographic
-    // max "vh-newer") alongside `feat/a`'s definitionVersionId (whichever id won
-    // its own max) — pairing a versionHash with a definitionHash from a DIFFERENT
-    // revision. This asserts BOTH come from the single winning row.
     const multiBranch = "session-multi-branch";
     installDb({
       agentComponent: {
@@ -4169,9 +3662,6 @@ describe("getDetailForOrg — F1 usage definitionHash + cross-org isolation (FEA
         ]),
       },
       agentComponentSessionUsage: {
-        // Ordered newest-first (as the service's orderBy produces): `feat/b`
-        // wins. Its pair is (vh-newer, dv-b) → fp-b. `feat/a`'s pair
-        // (vh-older, dv-a) → fp-a must NOT bleed into the surfaced result.
         findMany: vi.fn().mockImplementation((args?: FindManyArgs) =>
           isVersionAttributionRead(args)
             ? Promise.resolve([
@@ -4209,17 +3699,12 @@ describe("getDetailForOrg — F1 usage definitionHash + cross-org isolation (FEA
     const usage = (result?.usageSessions ?? []).find(
       (u) => u.sessionId === multiBranch
     );
-    // Both attributes come from the winning (`feat/b`) row — consistent pairing.
     expect(usage?.versionHash).toBe("vh-newer");
     expect(usage?.definitionHash).toBe("fp-b");
-    // The other branch's fingerprint must NOT surface — that would be the bleed.
     expect(usage?.definitionHash).not.toBe("fp-a");
   });
 
   it("[P1] definitionHash of a version linked to a DIFFERENT org is never surfaced", async () => {
-    // Even if a usage row's `definitionVersionId` somehow references a version
-    // owned by another org, the org-scoped DefinitionVersion read returns no
-    // match, so `definitionHash` stays null (never a cross-org fingerprint).
     const s = "session-x";
     installDb({
       agentComponent: {
@@ -4254,7 +3739,6 @@ describe("getDetailForOrg — F1 usage definitionHash + cross-org isolation (FEA
             : Promise.resolve([])
         ),
       },
-      // The org-scoped read excludes the foreign id → empty result.
       definitionVersion: { findMany: vi.fn().mockResolvedValue([]) },
     });
 
@@ -4265,7 +3749,6 @@ describe("getDetailForOrg — F1 usage definitionHash + cross-org isolation (FEA
 
     const usage = (result?.usageSessions ?? []).find((u) => u.sessionId === s);
     expect(usage?.versionHash).toBe("vh");
-    // No same-org DefinitionVersion resolved → definitionHash null, not bled.
     expect(usage?.definitionHash).toBeNull();
   });
 
@@ -4362,13 +3845,11 @@ describe("getSourceOccurrencesForOrg — F1 provenance read (FEA-3290)", () => {
     const [occ] = result;
     expect(occ.accessState).toBe("inaccessible");
     expect(occ.repoFullName).toBe("acme/private");
-    // Provenance only — the DTO carries no body/content field at all.
     expect(occ).not.toHaveProperty("content");
     expect(occ).not.toHaveProperty("body");
   });
 
   it("cross-org: a foreign org returns no occurrences (empty read)", async () => {
-    // The mock DB (org-scoped where) returns nothing for a non-owning org.
     installDb({
       sourceOccurrence: {
         findMany: vi.fn().mockResolvedValue([]),
@@ -4383,20 +3864,6 @@ describe("getSourceOccurrencesForOrg — F1 provenance read (FEA-3290)", () => {
     expect(result).toEqual([]);
   });
 });
-
-// ---------------------------------------------------------------------------
-// ISS-4630: list ⇄ detail usage-total parity (orphan-usage attribution)
-//
-// The same component MUST report the same invocation/session totals on the list
-// row and its detail page. Detail attributes usage by the usage row's OWN
-// case-insensitive `(kind, componentKey)` (`fetchDetailOrphanUsage` + the
-// FK-linked read scoped to the identity's own inventory rows); before the fix the
-// list attributed FK-linked usage by the FK'd inventory row's slug, so usage whose
-// own key differed from — or whose inventory row fell outside — the list working
-// set silently attributed to the wrong family (or nowhere), and the list row read
-// 0 while detail read N. This suite pins both surfaces to the same identity across
-// mcp/tool/skill and guards against double-counting. (FEA-4337/ISS-4456 recurrence.)
-// ---------------------------------------------------------------------------
 
 describe("agentComponentsService — list ⇄ detail usage parity (ISS-4630)", () => {
   beforeEach(() => {
@@ -4420,11 +3887,6 @@ describe("agentComponentsService — list ⇄ detail usage parity (ISS-4630)", (
         gitBranch: "",
       };
 
-      // LIST: no inventory row; the null-FK orphan surfaces as a synthetic row.
-      // The SAME rows back both lanes — the list's identity-capped `groupBy`
-      // (ISS-4799) and the detail's per-identity row read — so the parity this
-      // test asserts is over one population, not two fixtures that happen to
-      // agree.
       installDb(
         { agentComponent: { findMany: vi.fn().mockResolvedValue([]) } },
         [orphanUsage]
@@ -4437,8 +3899,6 @@ describe("agentComponentsService — list ⇄ detail usage parity (ISS-4630)", (
       expect(listRow?.invocations).toBe(3);
       expect(listRow?.sessions).toBe(1);
 
-      // DETAIL for the same identity: same totals. The detail orphan read is
-      // still a row read, so it is served by `findMany`.
       installDb(
         {
           agentComponent: { findMany: vi.fn().mockResolvedValue([]) },
@@ -4458,17 +3918,11 @@ describe("agentComponentsService — list ⇄ detail usage parity (ISS-4630)", (
   }
 
   it("FK usage whose OWN key differs from its inventory row lands on its own family (no double-count)", async () => {
-    // Inventory rows: X (installed `update_workstream`) and Y (installed
-    // `other_tool`). A usage row is FK-linked to X's id but carries its OWN
-    // componentKey `other_tool` (the mismatch the desktop can produce). The list
-    // must credit `other_tool` (matching the detail read for `other_tool`), NOT
-    // `update_workstream`, and must not double-count.
     const rowX = buildInventoryRow({
       id: "ac-x",
       componentKind: "tool",
       componentKey: "update_workstream",
       name: "update_workstream",
-      // The FK-linked usage carries a DIFFERENT own key than this row's.
       sessionUsages: [
         {
           agentSessionId: "sess-mismatch",
@@ -4499,11 +3953,8 @@ describe("agentComponentsService — list ⇄ detail usage parity (ISS-4630)", (
     });
     const updateRow = list.items.find((i) => i.name === "update_workstream");
     const otherRow = list.items.find((i) => i.name === "other_tool");
-    // The mismatched usage credited `other_tool`, its OWN identity.
     expect(otherRow?.invocations).toBe(4);
     expect(otherRow?.sessions).toBe(1);
-    // `update_workstream` (the FK'd inventory row) did NOT absorb the mismatched
-    // usage — no double-count / no mis-attribution.
     expect(updateRow?.invocations ?? 0).toBe(0);
   });
 });

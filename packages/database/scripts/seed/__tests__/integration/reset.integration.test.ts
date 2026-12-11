@@ -5,8 +5,6 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   ArtifactType,
-  LoopCommand,
-  LoopStatus,
   Priority,
   ProjectStatus,
 } from "../../../../generated/client";
@@ -70,7 +68,6 @@ describe.skipIf(!DATABASE_URL_SET)("seed reset integration", () => {
         });
       }
       for (const organizationId of extraOrganizationIds) {
-        await ctx.prisma.loop.deleteMany({ where: { organizationId } });
         await ctx.prisma.project.deleteMany({ where: { organizationId } });
         await ctx.prisma.user.deleteMany({ where: { organizationId } });
         await ctx.prisma.organization.deleteMany({
@@ -84,31 +81,12 @@ describe.skipIf(!DATABASE_URL_SET)("seed reset integration", () => {
   it("resets target org data, preserves unrelated org data, and reseeds", async () => {
     await runSeed(ctx.prisma, baselineContext, MINIMAL_PLAN);
     const unrelated = await createUnrelatedOrg(ctx);
-    const computeTarget = await ctx.prisma.computeTarget.create({
+    await ctx.prisma.computeTarget.create({
       data: {
         organizationId: BASELINE_ORG_ID,
         userId: BASELINE_USER_ID,
         machineName: `reset-target-${randomUUID()}`,
         platform: "darwin",
-      },
-    });
-    const parentLoop = await ctx.prisma.loop.create({
-      data: {
-        organizationId: BASELINE_ORG_ID,
-        userId: BASELINE_USER_ID,
-        command: LoopCommand.PLAN,
-        status: LoopStatus.COMPLETED,
-        computeTargetId: computeTarget.id,
-      },
-    });
-    await ctx.prisma.loop.create({
-      data: {
-        organizationId: BASELINE_ORG_ID,
-        userId: BASELINE_USER_ID,
-        command: LoopCommand.EXECUTE,
-        status: LoopStatus.FAILED,
-        parentLoopId: parentLoop.id,
-        computeTargetId: computeTarget.id,
       },
     });
     const preResetSnapshot = await collectResetVerificationSnapshot(
@@ -129,16 +107,6 @@ describe.skipIf(!DATABASE_URL_SET)("seed reset integration", () => {
         where: { id: unrelated.projectId },
       })
     ).resolves.toMatchObject({ id: unrelated.projectId });
-    await expect(
-      ctx.prisma.loop.findMany({
-        where: { id: { in: unrelated.loopIds } },
-        select: { id: true },
-        orderBy: { createdAt: "asc" },
-      })
-    ).resolves.toHaveLength(2);
-    await expect(
-      ctx.prisma.loop.count({ where: { organizationId: BASELINE_ORG_ID } })
-    ).resolves.toBe(0);
 
     expect(
       await verifyResetComplete(ctx.prisma, BASELINE_ORG_ID, preResetSnapshot)
@@ -150,9 +118,6 @@ describe.skipIf(!DATABASE_URL_SET)("seed reset integration", () => {
     ).resolves.toBeGreaterThan(0);
   }, 120_000);
 
-  // Budget 420s = 3 back-to-back `pnpm seed` spawns at COMMAND_TIMEOUT_MS (120s)
-  // + 60s margin, so a hang fails via the subprocess timeout (captured output),
-  // not a bare Vitest abort. See __tests__/timeouts.ts.
   it("runs the actual reset CLI without SEED_FORCE_OVERWRITE and then blocks no-reset on the non-empty org", async () => {
     await runSeed(ctx.prisma, baselineContext, MINIMAL_PLAN);
     const unrelated = await createUnrelatedOrg(ctx);
@@ -220,12 +185,6 @@ describe.skipIf(!DATABASE_URL_SET)("seed reset integration", () => {
         where: { id: unrelated.projectId },
       })
     ).resolves.toMatchObject({ id: unrelated.projectId });
-    await expect(
-      ctx.prisma.loop.findMany({
-        where: { id: { in: unrelated.loopIds } },
-        select: { id: true },
-      })
-    ).resolves.toHaveLength(2);
 
     const idempotentNoResetResult = spawnSync(
       "pnpm",
@@ -337,18 +296,10 @@ describe.skipIf(!DATABASE_URL_SET)("seed reset integration", () => {
           .map(({ name }) => name)
       ).toEqual([]);
     } finally {
-      // The shared afterEach drops the unrelated org via plain deleteMany. Some
-      // reset-only models reference Organization without ON DELETE CASCADE
-      // (ComputeTarget) or are scalar-keyed without an FK at all (ApiKey,
-      // OAuth*, DesktopOnboarding*). Clean the unrelated-org reset fixture here
-      // so the org delete succeeds and these rows do not leak across tests.
       await cleanupResetOnlyFixture(ctx, unrelatedFixture);
     }
   }, 180_000);
 
-  // Budget 540s = 4 back-to-back `pnpm seed` spawns at COMMAND_TIMEOUT_MS (120s)
-  // + 60s margin, so a hang fails via the subprocess timeout (captured output),
-  // not a bare Vitest abort. See __tests__/timeouts.ts.
   it("fails reset before mutation for non-TTY confirmation and ambiguous targets", async () => {
     await runSeed(ctx.prisma, baselineContext, MINIMAL_PLAN);
     const unrelated = await createUnrelatedOrg(ctx);
@@ -525,7 +476,6 @@ async function createUnrelatedOrg(ctx: EphemeralDbContext): Promise<{
   organizationId: string;
   userId: string;
   projectId: string;
-  loopIds: string[];
 }> {
   const organizationId = randomUUID();
   const userId = randomUUID();
@@ -557,30 +507,8 @@ async function createUnrelatedOrg(ctx: EphemeralDbContext): Promise<{
       createdById: userId,
     },
   });
-  const parentLoop = await ctx.prisma.loop.create({
-    data: {
-      organizationId,
-      userId,
-      command: LoopCommand.PLAN,
-      status: LoopStatus.COMPLETED,
-    },
-  });
-  const childLoop = await ctx.prisma.loop.create({
-    data: {
-      organizationId,
-      userId,
-      command: LoopCommand.EXECUTE,
-      status: LoopStatus.FAILED,
-      parentLoopId: parentLoop.id,
-    },
-  });
   extraOrganizationIds.push(organizationId);
-  return {
-    organizationId,
-    userId,
-    projectId,
-    loopIds: [parentLoop.id, childLoop.id],
-  };
+  return { organizationId, userId, projectId };
 }
 
 async function createExtraBaselineUser(
@@ -630,16 +558,12 @@ type ResetOnlyFixtureInput = {
 
 type ResetOnlyFixture = {
   organizationId: string;
-  userPublicKeyId: string;
   apiKeyId: string;
   oAuthAuthorizationCodeId: string;
   oAuthRefreshTokenId: string;
   desktopOnboardingAttemptId: string;
   desktopOnboardingDeviceSessionId: string;
   computeTargetId: string;
-  desktopCommandId: string;
-  desktopCommandEventKey: { commandId: string; sequence: number };
-  loopExecutionCredentialConsumptionId: string;
   agentSessionId: string;
   agentSessionEventId: string;
   agentSessionTokenUsageId: string;
@@ -652,14 +576,6 @@ async function seedResetOnlyFixture(
   const { organizationId, userId, tag } = input;
   const uniq = `${tag}-${randomUUID()}`;
 
-  const userPublicKey = await ctx.prisma.userPublicKey.create({
-    data: {
-      userId,
-      organizationId,
-      publicKeyBase64: `pubkey-${uniq}`,
-      fingerprint: `fpr-${uniq}`,
-    },
-  });
   const apiKey = await ctx.prisma.apiKey.create({
     data: {
       organizationId,
@@ -734,46 +650,6 @@ async function seedResetOnlyFixture(
       platform: "darwin",
     },
   });
-  const desktopCommand = await ctx.prisma.desktopCommand.create({
-    data: {
-      computeTargetId: computeTarget.id,
-      requestFingerprint: `req-${uniq}`,
-      operationId: `op-${uniq}`,
-      requestPayload: {},
-      status: "queued",
-    },
-  });
-  await ctx.prisma.desktopCommandEvent.create({
-    data: {
-      commandId: desktopCommand.id,
-      sequence: 1,
-      eventType: "queued",
-      eventPayload: {},
-    },
-  });
-  const loop = await ctx.prisma.loop.create({
-    data: {
-      organizationId,
-      userId,
-      command: LoopCommand.PLAN,
-      status: LoopStatus.COMPLETED,
-      computeTargetId: computeTarget.id,
-    },
-  });
-  await ctx.prisma.loopExecutionCredentialConsumption.create({
-    data: {
-      commandId: desktopCommand.id,
-      loopId: loop.id,
-      computeTargetId: computeTarget.id,
-      gatewayId: `gw-${uniq}`,
-      action: "consumed",
-    },
-  });
-  /*
-   * SESSION artifact + its CTI session_detail (FEA-1699). The artifact id is the
-   * session_detail primary key and the FK target for events/token usage.
-   * `lastActivityAt` is NOT NULL since ISS-6463.
-   */
   const sessionArtifact = await ctx.prisma.artifact.create({
     data: {
       organizationId,
@@ -782,6 +658,7 @@ async function seedResetOnlyFixture(
       status: "active",
       session: {
         create: {
+          organizationId,
           computeTargetId: computeTarget.id,
           externalSessionId: `as-${uniq}`,
           sessionStartedAt: new Date(),
@@ -812,16 +689,12 @@ async function seedResetOnlyFixture(
 
   return {
     organizationId,
-    userPublicKeyId: userPublicKey.id,
     apiKeyId: apiKey.id,
     oAuthAuthorizationCodeId: oAuthAuthorizationCode.id,
     oAuthRefreshTokenId: oAuthRefreshToken.id,
     desktopOnboardingAttemptId: desktopOnboardingAttempt.attemptId,
     desktopOnboardingDeviceSessionId: desktopOnboardingDeviceSession.id,
     computeTargetId: computeTarget.id,
-    desktopCommandId: desktopCommand.id,
-    desktopCommandEventKey: { commandId: desktopCommand.id, sequence: 1 },
-    loopExecutionCredentialConsumptionId: desktopCommand.id,
     agentSessionId: agentSession.id,
     agentSessionEventId: agentSessionEvent.id,
     agentSessionTokenUsageId: agentSessionTokenUsage.id,
@@ -833,12 +706,6 @@ async function checkResetOnlyRowsPresent(
   fixture: ResetOnlyFixture
 ): Promise<Array<{ name: string; exists: boolean }>> {
   const probes: Array<{ name: string; lookup: Promise<unknown | null> }> = [
-    {
-      name: "UserPublicKey",
-      lookup: ctx.prisma.userPublicKey.findUnique({
-        where: { id: fixture.userPublicKeyId },
-      }),
-    },
     {
       name: "ApiKey",
       lookup: ctx.prisma.apiKey.findUnique({ where: { id: fixture.apiKeyId } }),
@@ -865,24 +732,6 @@ async function checkResetOnlyRowsPresent(
       name: "DesktopOnboardingDeviceSession",
       lookup: ctx.prisma.desktopOnboardingDeviceSession.findUnique({
         where: { id: fixture.desktopOnboardingDeviceSessionId },
-      }),
-    },
-    {
-      name: "DesktopCommand",
-      lookup: ctx.prisma.desktopCommand.findUnique({
-        where: { id: fixture.desktopCommandId },
-      }),
-    },
-    {
-      name: "DesktopCommandEvent",
-      lookup: ctx.prisma.desktopCommandEvent.findUnique({
-        where: { commandId_sequence: fixture.desktopCommandEventKey },
-      }),
-    },
-    {
-      name: "LoopExecutionCredentialConsumption",
-      lookup: ctx.prisma.loopExecutionCredentialConsumption.findUnique({
-        where: { commandId: fixture.loopExecutionCredentialConsumptionId },
       }),
     },
     {
@@ -934,15 +783,6 @@ async function cleanupResetOnlyFixture(
   await ctx.prisma.artifact.deleteMany({
     where: { id: fixture.agentSessionId },
   });
-  await ctx.prisma.loopExecutionCredentialConsumption.deleteMany({
-    where: { commandId: fixture.loopExecutionCredentialConsumptionId },
-  });
-  await ctx.prisma.desktopCommandEvent.deleteMany({
-    where: { commandId: fixture.desktopCommandEventKey.commandId },
-  });
-  await ctx.prisma.desktopCommand.deleteMany({
-    where: { id: fixture.desktopCommandId },
-  });
   await ctx.prisma.computeTarget.deleteMany({
     where: { id: fixture.computeTargetId },
   });
@@ -959,7 +799,4 @@ async function cleanupResetOnlyFixture(
     where: { id: fixture.oAuthAuthorizationCodeId },
   });
   await ctx.prisma.apiKey.deleteMany({ where: { id: fixture.apiKeyId } });
-  await ctx.prisma.userPublicKey.deleteMany({
-    where: { id: fixture.userPublicKeyId },
-  });
 }

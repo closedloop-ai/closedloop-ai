@@ -1,17 +1,14 @@
-/**
- * Behavior tests for the Document Detail Surface
- * (`stories/surfaces/document-detail.stories.tsx`): its Story header
- * substitute's overflow menu and the historical-version restore path. The
- * stories have no `play`, so the sweep returns before the fixture GET settles
- * and the header never mounts; each case composes a story and waits for the
- * real `VersionedDocumentEditorContainer` to hand the document over.
- */
+import {
+  DOCUMENTS_BREADCRUMB_LABEL,
+  documentPageCrumbLabel,
+} from "@repo/app/documents/lib/document-breadcrumbs";
+import { DocumentDetailActionLabel } from "@repo/app/documents/lib/document-detail-actions";
+import { CommentsPaneToggleLabel } from "@repo/app/shared/components/comments/comments-pane-toggle";
 import type { FixtureRoute } from "@repo/app/shared/storybook/fixture-fetch";
 import { composeStory } from "@storybook/react";
 import { screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "storybook/test";
 import { describe, expect, it, vi } from "vitest";
-import { ORG_SLUG } from "../stories/surfaces/app-shell";
 import documentDetailMeta, {
   Default as defaultStory,
   HistoricalVersion as historicalStory,
@@ -25,8 +22,7 @@ type AppCoreParams = {
 
 const CASE_TIMEOUT_MS = 30_000;
 const MORE_OPTIONS_LABEL = "More options";
-const RESTORE_VERSION = "Restore Version";
-const TOGGLE_PANEL_LABEL = "Toggle side panel";
+const BODY_LINE = "Watch the first deploy.";
 
 const DOCUMENT_HEADING = /Document/;
 const DOCUMENT = documentDetailMeta.args.document;
@@ -45,47 +41,58 @@ async function mountAndOpenOverflow(story: ReturnType<typeof composeStory>) {
 
 describe("Document Detail header", () => {
   it(
-    "links the Documents crumb, offers export/copy/delete, and no restore on the latest version",
+    "links the Documents crumb, offers the four latest-version actions, and no restore",
     async () => {
       await mountAndOpenOverflow(
         composeStory(defaultStory, documentDetailMeta)
       );
 
       expect(
-        screen.getByRole("menuitem", { name: "Export Markdown" })
-      ).toBeVisible();
-      expect(
-        screen.getByRole("menuitem", { name: "Copy Markdown" })
-      ).toBeVisible();
-      expect(
-        screen.getByRole("menuitem", { name: "Delete Document" })
-      ).toBeVisible();
-      expect(
-        screen.queryByRole("menuitem", { name: RESTORE_VERSION })
-      ).toBeNull();
+        screen.getAllByRole("menuitem").map((item) => item.textContent)
+      ).toEqual([
+        DocumentDetailActionLabel.ExportMarkdown,
+        DocumentDetailActionLabel.CopyMarkdown,
+        DocumentDetailActionLabel.MoveToProject,
+        DocumentDetailActionLabel.Delete,
+      ]);
       await userEvent.keyboard("{Escape}");
 
       const crumbs = screen.getByRole("navigation", { name: "breadcrumb" });
       expect(
-        within(crumbs).getByRole("link", { name: "Documents" })
-      ).toHaveAttribute("href", `/${ORG_SLUG}/documents`);
-      expect(within(crumbs).getByText(DOCUMENT.title)).toBeVisible();
+        within(crumbs).getByRole("link", { name: DOCUMENTS_BREADCRUMB_LABEL })
+      ).toHaveAttribute("href", "/documents");
       expect(
-        screen.getByRole("button", { name: TOGGLE_PANEL_LABEL })
+        within(crumbs).getByText(documentPageCrumbLabel(DOCUMENT))
+      ).toBeVisible();
+      expect(
+        screen.getByRole("button", { name: CommentsPaneToggleLabel.Hide })
       ).toBeVisible();
     },
     CASE_TIMEOUT_MS
   );
 
   it(
-    "Delete Document opens the scaffold's delete dialog",
+    "renders the document's body through the editor",
+    async () => {
+      expect(DOCUMENT.version.content).toContain(BODY_LINE);
+      await composeStory(defaultStory, documentDetailMeta).run();
+
+      expect(
+        await screen.findByText(BODY_LINE, undefined, { timeout: 15_000 })
+      ).toBeInTheDocument();
+    },
+    CASE_TIMEOUT_MS
+  );
+
+  it(
+    "Delete opens the scaffold's delete dialog",
     async () => {
       await mountAndOpenOverflow(
         composeStory(defaultStory, documentDetailMeta)
       );
 
       await userEvent.click(
-        screen.getByRole("menuitem", { name: "Delete Document" })
+        screen.getByRole("menuitem", { name: DocumentDetailActionLabel.Delete })
       );
 
       const dialog = await screen.findByRole("dialog");
@@ -129,7 +136,9 @@ describe("Document Detail header", () => {
       await mountAndOpenOverflow(story);
 
       await userEvent.click(
-        screen.getByRole("menuitem", { name: RESTORE_VERSION })
+        screen.getByRole("menuitem", {
+          name: DocumentDetailActionLabel.RestoreVersion,
+        })
       );
 
       await waitFor(() => expect(posted).toHaveBeenCalledTimes(1));
@@ -141,15 +150,14 @@ describe("Document Detail header", () => {
   );
 
   it(
-    "with no flags set: offers the side-panel toggle and reports its expanded state",
+    "with no flags set: offers the comments toggle and reports its expanded state",
     async () => {
       await composeStory(defaultStory, documentDetailMeta).run();
       const toggle = await screen.findByRole(
         "button",
-        { name: TOGGLE_PANEL_LABEL },
+        { name: CommentsPaneToggleLabel.Hide },
         { timeout: 15_000 }
       );
-      // The scaffold opens its side panel by default.
       expect(toggle).toHaveAttribute("aria-expanded", "true");
 
       await userEvent.click(toggle);

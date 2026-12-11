@@ -1,10 +1,3 @@
-// ISS-11284 branch coverage: the stale-async-resolution guards in
-// useDocsHelp. Each effect tracks a local `cancelled` flag and checks it
-// before applying a resolved/rejected promise's result — these tests race a
-// slower first request against a faster second one (rather than unmounting,
-// which is unobservable through this hook's public surface in React 18) to
-// prove the stale result never overwrites the newer one.
-
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
@@ -90,7 +83,6 @@ function installDocsHelp(
   return api;
 }
 
-/** Settle pending promise callbacks (and any timer due) inside `act`. */
 async function flush(ms = 0): Promise<void> {
   await act(async () => {
     await vi.advanceTimersByTimeAsync(ms);
@@ -112,9 +104,7 @@ afterEach(() => {
 
 describe("useDocsHelp — stale getPage resolution/rejection guards", () => {
   it("ignores a stale getPage resolution once a newer selection has resolved", async () => {
-    let resolveFirst: (value: DocsHelpGetPageResult) => void = () => {
-      // assigned synchronously below
-    };
+    let resolveFirst: (value: DocsHelpGetPageResult) => void = () => {};
     const firstPromise = new Promise<DocsHelpGetPageResult>((resolve) => {
       resolveFirst = resolve;
     });
@@ -147,7 +137,6 @@ describe("useDocsHelp — stale getPage resolution/rejection guards", () => {
       await firstPromise;
     });
 
-    // The stale SETTINGS_PAGE resolution must not clobber the newer selection.
     expect(result.current.pageState).toEqual({
       kind: "found",
       page: API_KEYS_PAGE,
@@ -155,9 +144,7 @@ describe("useDocsHelp — stale getPage resolution/rejection guards", () => {
   });
 
   it("ignores a stale getPage rejection once a newer selection has resolved", async () => {
-    let rejectFirst: (reason: Error) => void = () => {
-      // assigned synchronously below
-    };
+    let rejectFirst: (reason: Error) => void = () => {};
     const firstPromise = new Promise<DocsHelpGetPageResult>(
       (_resolve, reject) => {
         rejectFirst = reject;
@@ -188,13 +175,9 @@ describe("useDocsHelp — stale getPage resolution/rejection guards", () => {
 
     await act(async () => {
       rejectFirst(new Error("stale ipc failure"));
-      await firstPromise.catch(() => {
-        // expected: the stale rejection is swallowed by the cancelled guard
-      });
+      await firstPromise.catch(() => {});
     });
 
-    // A late rejection for the abandoned selection must not downgrade the
-    // current, already-resolved page state to `error`.
     expect(result.current.pageState).toEqual({
       kind: "found",
       page: API_KEYS_PAGE,
@@ -220,9 +203,7 @@ describe("useDocsHelp — search bridge unavailable and stale-result guards", ()
   });
 
   it("ignores a stale search resolution once a newer query has resolved", async () => {
-    let resolveFirst: (value: DocsHelpSearchResult) => void = () => {
-      // assigned synchronously below
-    };
+    let resolveFirst: (value: DocsHelpSearchResult) => void = () => {};
     const firstPromise = new Promise<DocsHelpSearchResult>((resolve) => {
       resolveFirst = resolve;
     });
@@ -268,17 +249,13 @@ describe("useDocsHelp — search bridge unavailable and stale-result guards", ()
       await firstPromise;
     });
 
-    // The stale "abc" resolution (empty hits) must not overwrite the newer,
-    // already-settled "xyz" result.
     expect(result.current.searchHits).toEqual([
       expect.objectContaining({ path: API_KEYS_PAGE.path }),
     ]);
   });
 
   it("ignores a stale search rejection once a newer query has resolved", async () => {
-    let rejectFirst: (reason: Error) => void = () => {
-      // assigned synchronously below
-    };
+    let rejectFirst: (reason: Error) => void = () => {};
     const firstPromise = new Promise<DocsHelpSearchResult>(
       (_resolve, reject) => {
         rejectFirst = reject;
@@ -309,13 +286,9 @@ describe("useDocsHelp — search bridge unavailable and stale-result guards", ()
 
     await act(async () => {
       rejectFirst(new Error("stale index failure"));
-      await firstPromise.catch(() => {
-        // expected: the stale rejection is swallowed by the cancelled guard
-      });
+      await firstPromise.catch(() => {});
     });
 
-    // The stale rejection for the abandoned "abc" query must not flip
-    // `searchFailed` for the already-settled "xyz" query.
     expect(result.current.searchFailed).toBe(false);
   });
 });

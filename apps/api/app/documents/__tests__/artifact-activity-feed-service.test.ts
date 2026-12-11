@@ -1,18 +1,3 @@
-/**
- * Unit tests for artifactActivityFeedService (FEA-3864 / FEA-3535 Slice 3).
- *
- * The database is mocked via vi.mock("@repo/database"): withDb is wired to a
- * client whose four delegate reads (artifactActivityEvent, documentVersion,
- * artifactLink, artifactEvaluation) return per-source rows. Tests verify:
- *  - the merged stream is newest-first across all sources;
- *  - actors are normalized (store user/agent/system, version author→human,
- *    derivation/eval→system);
- *  - cursor pagination trims a lookahead and round-trips the opaque cursor;
- *  - KEYSET: each source applies the full `(createdAt, id)` predicate so rows
- *    tied at the cursor's timestamp are never truncated (P2 regression);
- *  - ORG-SCOPE: every underlying query filters on organizationId (no leak);
- *  - comments are never projected (no double-count).
- */
 import {
   ActivityFeedActorKind,
   ActivityFeedItemSource,
@@ -45,28 +30,29 @@ const ORG = "org-1";
 const ARTIFACT = "artifact-1";
 
 type SourceRows = {
+  artifact?: unknown;
   events?: unknown[];
   versions?: unknown[];
   links?: unknown[];
-  evaluations?: unknown[];
 };
 
-/** Captured `where` clause per delegate, for org-scope assertions. */
 type CapturedWheres = {
+  artifact?: Record<string, unknown>;
   events?: Record<string, unknown>;
   versions?: Record<string, unknown>;
   links?: Record<string, unknown>;
-  evaluations?: Record<string, unknown>;
+  comments?: Record<string, unknown>;
 };
 
-/**
- * Wire withDb so each of the four source queries resolves against the supplied
- * rows. The service issues them via Promise.all, each as its own withDb call;
- * we route by which delegate the callback touches.
- */
 function mockSources(rows: SourceRows): CapturedWheres {
   const captured: CapturedWheres = {};
   const client = {
+    artifact: {
+      findFirst: vi.fn((args: { where: Record<string, unknown> }) => {
+        captured.artifact = args.where;
+        return Promise.resolve(rows.artifact ?? null);
+      }),
+    },
     artifactActivityEvent: {
       findMany: vi.fn((args: { where: Record<string, unknown> }) => {
         captured.events = args.where;
@@ -85,10 +71,10 @@ function mockSources(rows: SourceRows): CapturedWheres {
         return Promise.resolve(rows.links ?? []);
       }),
     },
-    artifactEvaluation: {
+    commentThread: {
       findMany: vi.fn((args: { where: Record<string, unknown> }) => {
-        captured.evaluations = args.where;
-        return Promise.resolve(rows.evaluations ?? []);
+        captured.comments = args.where;
+        return Promise.resolve([]);
       }),
     },
   };
@@ -101,7 +87,7 @@ beforeEach(() => {
   mockWithDb.mockReset();
 });
 
-describe("artifactActivityFeedService.listActivityFeed", () => {
+describe("artifactActivityFeedService.listActivityFeedWithComments", () => {
   it("preserves canonical redacted names and legacy raw-name receipts exactly", async () => {
     const canonical = buildArtifactFieldEditSnapshots({
       field: ArtifactFieldEditField.Name,
@@ -131,10 +117,12 @@ describe("artifactActivityFeedService.listActivityFeed", () => {
       ],
     });
 
-    const page = await artifactActivityFeedService.listActivityFeed({
-      organizationId: ORG,
-      artifactId: ARTIFACT,
-    });
+    const page = await artifactActivityFeedService.listActivityFeedWithComments(
+      {
+        organizationId: ORG,
+        artifactId: ARTIFACT,
+      }
+    );
 
     expect(page.items.map(({ before, after }) => ({ before, after }))).toEqual([
       canonical,
@@ -175,31 +163,22 @@ describe("artifactActivityFeedService.listActivityFeed", () => {
           createdAt: new Date("2026-07-22T03:00:00.000Z"),
         },
       ],
-      evaluations: [
-        {
-          id: "eval-1",
-          reportType: "PLAN",
-          createdAt: new Date("2026-07-22T01:00:00.000Z"),
-        },
-      ],
     });
 
-    const result = await artifactActivityFeedService.listActivityFeed({
-      organizationId: ORG,
-      artifactId: ARTIFACT,
-      limit: 50,
-    });
+    const result =
+      await artifactActivityFeedService.listActivityFeedWithComments({
+        organizationId: ORG,
+        artifactId: ARTIFACT,
+        limit: 50,
+      });
 
-    // Newest-first across sources.
     expect(result.items.map((i) => i.source)).toEqual([
       ActivityFeedItemSource.Event,
       ActivityFeedItemSource.VersionCreated,
       ActivityFeedItemSource.Derivation,
-      ActivityFeedItemSource.Evaluation,
     ]);
     expect(result.nextCursor).toBeNull();
 
-    // Normalized actors.
     const byId = Object.fromEntries(result.items.map((i) => [i.source, i]));
     expect(byId[ActivityFeedItemSource.Event].actor).toEqual({
       kind: ActivityFeedActorKind.Agent,
@@ -212,31 +191,24 @@ describe("artifactActivityFeedService.listActivityFeed", () => {
     expect(byId[ActivityFeedItemSource.Derivation].actor.kind).toBe(
       ActivityFeedActorKind.System
     );
-    expect(byId[ActivityFeedItemSource.Evaluation].actor.kind).toBe(
-      ActivityFeedActorKind.System
-    );
 
-    // Derivation direction + payload.
     expect(byId[ActivityFeedItemSource.Derivation].payload).toEqual({
       direction: "produced",
       relatedArtifactId: "other-artifact",
-    });
-    expect(byId[ActivityFeedItemSource.Evaluation].payload).toEqual({
-      reportType: "PLAN",
     });
   });
 
   it("ORG-SCOPE: every source query filters on organizationId (no leak)", async () => {
     const captured = mockSources({});
-    await artifactActivityFeedService.listActivityFeed({
+    await artifactActivityFeedService.listActivityFeedWithComments({
       organizationId: ORG,
       artifactId: ARTIFACT,
     });
 
+    expect(captured.artifact?.organizationId).toBe(ORG);
     expect(captured.events?.organizationId).toBe(ORG);
     expect(captured.links?.organizationId).toBe(ORG);
-    expect(captured.evaluations?.organizationId).toBe(ORG);
-    // document_versions org-scopes through the parent artifact relation.
+    expect(captured.comments?.organizationId).toBe(ORG);
     expect(captured.versions?.documentDetail).toEqual({
       artifact: { organizationId: ORG },
     });
@@ -275,15 +247,15 @@ describe("artifactActivityFeedService.listActivityFeed", () => {
       ],
     });
 
-    const page1 = await artifactActivityFeedService.listActivityFeed({
-      organizationId: ORG,
-      artifactId: ARTIFACT,
-      limit: 2,
-    });
+    const page1 =
+      await artifactActivityFeedService.listActivityFeedWithComments({
+        organizationId: ORG,
+        artifactId: ARTIFACT,
+        limit: 2,
+      });
 
     expect(page1.items.map((i) => i.id)).toEqual(["event:e1", "event:e2"]);
     expect(page1.nextCursor).not.toBeNull();
-    // Opaque cursor decodes to the last returned item's (createdAt,id).
     const decoded = Buffer.from(
       page1.nextCursor as string,
       "base64url"
@@ -294,9 +266,6 @@ describe("artifactActivityFeedService.listActivityFeed", () => {
   });
 
   it("second page skips the cursor row using the encoded keyset", async () => {
-    // The DB returns only rows that already sort AFTER the cursor (the new
-    // per-source keyset predicate is applied in the query). e3 is the only such
-    // row here; e2 (the cursor row) is excluded by the predicate.
     const captured = mockSources({
       events: [
         {
@@ -317,19 +286,16 @@ describe("artifactActivityFeedService.listActivityFeed", () => {
       "utf8"
     ).toString("base64url");
 
-    const page2 = await artifactActivityFeedService.listActivityFeed({
-      organizationId: ORG,
-      artifactId: ARTIFACT,
-      cursor,
-      limit: 2,
-    });
+    const page2 =
+      await artifactActivityFeedService.listActivityFeedWithComments({
+        organizationId: ORG,
+        artifactId: ARTIFACT,
+        cursor,
+        limit: 2,
+      });
 
     expect(page2.items.map((i) => i.id)).toEqual(["event:e3"]);
     expect(page2.nextCursor).toBeNull();
-    // The event source (same prefix as the cursor) applies the full keyset:
-    // `createdAt < cursorTime` OR `createdAt == cursorTime AND id < cursorRaw`.
-    // This is NOT a coarse `createdAt <= cursorTime` bound that would re-fetch
-    // the cursor row and its ties.
     expect(captured.events?.createdAt).toBeUndefined();
     expect(captured.events?.AND).toEqual([
       {
@@ -342,15 +308,7 @@ describe("artifactActivityFeedService.listActivityFeed", () => {
   });
 
   it("KEYSET TIE: paginates past >limit rows sharing the cursor timestamp", async () => {
-    // Regression for the P2 truncation bug: when many rows in one source share
-    // the cursor's exact millisecond, a coarse `createdAt <= cursorTime` fetch
-    // of only `limit + 1` rows filtered in memory could under-fill the page,
-    // null the cursor, and lose the remaining tied rows. With the per-source
-    // keyset predicate applied in the query, the DB only returns rows that sort
-    // after the cursor, so the tied tail keeps paginating.
     const tiedTime = new Date("2026-07-22T04:00:00.000Z");
-    // Page 1: three rows all at the same ms; limit 2 → returns e5,e4 and a
-    // non-null cursor pointing at e4.
     mockSources({
       events: ["e5", "e4", "e3"].map((id) => ({
         id,
@@ -363,16 +321,15 @@ describe("artifactActivityFeedService.listActivityFeed", () => {
       })),
     });
 
-    const page1 = await artifactActivityFeedService.listActivityFeed({
-      organizationId: ORG,
-      artifactId: ARTIFACT,
-      limit: 2,
-    });
+    const page1 =
+      await artifactActivityFeedService.listActivityFeedWithComments({
+        organizationId: ORG,
+        artifactId: ARTIFACT,
+        limit: 2,
+      });
     expect(page1.items.map((i) => i.id)).toEqual(["event:e5", "event:e4"]);
     expect(page1.nextCursor).not.toBeNull();
 
-    // Page 2: the keyset predicate at the same ms is `id < "e4"`, so the DB
-    // returns only e3 — the previously-lost tail row.
     const captured = mockSources({
       events: [
         {
@@ -386,12 +343,13 @@ describe("artifactActivityFeedService.listActivityFeed", () => {
         },
       ],
     });
-    const page2 = await artifactActivityFeedService.listActivityFeed({
-      organizationId: ORG,
-      artifactId: ARTIFACT,
-      cursor: page1.nextCursor,
-      limit: 2,
-    });
+    const page2 =
+      await artifactActivityFeedService.listActivityFeedWithComments({
+        organizationId: ORG,
+        artifactId: ARTIFACT,
+        cursor: page1.nextCursor,
+        limit: 2,
+      });
     expect(page2.items.map((i) => i.id)).toEqual(["event:e3"]);
     expect(captured.events?.AND).toEqual([
       {
@@ -404,19 +362,14 @@ describe("artifactActivityFeedService.listActivityFeed", () => {
   });
 
   it("KEYSET cross-source: a different source contributes all its boundary rows or none by prefix", async () => {
-    // Cursor is on the `evaluation` source at the tied ms. For the
-    // `derivation` source (prefix "derivation" < "evaluation"), all its
-    // boundary-ms rows sort AFTER the cursor, so the fragment includes them
-    // (`createdAt == boundary`, no id bound). For the `version` source (prefix
-    // "version" > "evaluation"), none do, so only `createdAt < boundary`.
     const boundary = new Date("2026-07-22T04:00:00.000Z");
     const captured = mockSources({});
     const cursor = Buffer.from(
-      `${boundary.getTime()}:evaluation:eval-9`,
+      `${boundary.getTime()}:event:e-9`,
       "utf8"
     ).toString("base64url");
 
-    await artifactActivityFeedService.listActivityFeed({
+    await artifactActivityFeedService.listActivityFeedWithComments({
       organizationId: ORG,
       artifactId: ARTIFACT,
       cursor,
@@ -427,21 +380,17 @@ describe("artifactActivityFeedService.listActivityFeed", () => {
       { OR: [{ createdAt: { lt: boundary } }, { createdAt: boundary }] },
     ]);
     expect(captured.versions?.AND).toEqual([{ createdAt: { lt: boundary } }]);
-    // The cursor's own source uses the raw-id tiebreak at the boundary.
-    expect(captured.evaluations?.AND).toEqual([
+    expect(captured.events?.AND).toEqual([
       {
         OR: [
           { createdAt: { lt: boundary } },
-          { createdAt: boundary, id: { lt: "eval-9" } },
+          { createdAt: boundary, id: { lt: "e-9" } },
         ],
       },
     ]);
   });
 
   it("unwraps the Prisma.JsonNull sentinel on an event's before/after", async () => {
-    // Prisma can surface a JSON `null` column as the JsonNull sentinel rather
-    // than plain null; the projected feed item must normalize it (parity with
-    // the store service's fromJsonColumn) so consumers never see the sentinel.
     mockSources({
       events: [
         {
@@ -449,17 +398,18 @@ describe("artifactActivityFeedService.listActivityFeed", () => {
           actorType: "user",
           actorId: "u1",
           action: "assignment",
-          before: "JsonNull", // matches the mocked Prisma.JsonNull sentinel
+          before: "JsonNull",
           after: "JsonNull",
           createdAt: new Date("2026-07-22T05:00:00.000Z"),
         },
       ],
     });
 
-    const result = await artifactActivityFeedService.listActivityFeed({
-      organizationId: ORG,
-      artifactId: ARTIFACT,
-    });
+    const result =
+      await artifactActivityFeedService.listActivityFeedWithComments({
+        organizationId: ORG,
+        artifactId: ARTIFACT,
+      });
 
     expect(result.items[0].before).toBeNull();
     expect(result.items[0].after).toBeNull();
@@ -467,10 +417,11 @@ describe("artifactActivityFeedService.listActivityFeed", () => {
 
   it("returns an empty page (no error) when nothing exists", async () => {
     mockSources({});
-    const result = await artifactActivityFeedService.listActivityFeed({
-      organizationId: ORG,
-      artifactId: ARTIFACT,
-    });
+    const result =
+      await artifactActivityFeedService.listActivityFeedWithComments({
+        organizationId: ORG,
+        artifactId: ARTIFACT,
+      });
     expect(result.items).toEqual([]);
     expect(result.nextCursor).toBeNull();
   });
@@ -478,7 +429,7 @@ describe("artifactActivityFeedService.listActivityFeed", () => {
   it("rejects a missing organizationId before touching the DB", async () => {
     mockSources({});
     await expect(
-      artifactActivityFeedService.listActivityFeed({
+      artifactActivityFeedService.listActivityFeedWithComments({
         organizationId: "",
         artifactId: ARTIFACT,
       })
@@ -501,21 +452,18 @@ describe("artifactActivityFeedService.listActivityFeed", () => {
       ],
     });
 
-    // 9e15 is a safe integer but beyond Date's valid range (8.64e15).
-    // Without the bound, this reaches `new Date(9e15)` → Invalid Date → Prisma throws.
     const badCursor = Buffer.from("9000000000000000:event:e0", "utf8").toString(
       "base64url"
     );
 
-    const result = await artifactActivityFeedService.listActivityFeed({
-      organizationId: ORG,
-      artifactId: ARTIFACT,
-      cursor: badCursor,
-    });
+    const result =
+      await artifactActivityFeedService.listActivityFeedWithComments({
+        organizationId: ORG,
+        artifactId: ARTIFACT,
+        cursor: badCursor,
+      });
 
     expect(result.items).toHaveLength(1);
-    // The malformed cursor is treated as null → unfiltered first page.
-    // No keyset predicate applied — the query sees no createdAt filter from the cursor.
     expect(captured.events?.createdAt).toBeUndefined();
     expect(captured.events?.OR).toBeUndefined();
   });
@@ -528,11 +476,12 @@ describe("artifactActivityFeedService.listActivityFeed", () => {
       "utf8"
     ).toString("base64url");
 
-    const result = await artifactActivityFeedService.listActivityFeed({
-      organizationId: ORG,
-      artifactId: ARTIFACT,
-      cursor: badCursor,
-    });
+    const result =
+      await artifactActivityFeedService.listActivityFeedWithComments({
+        organizationId: ORG,
+        artifactId: ARTIFACT,
+        cursor: badCursor,
+      });
 
     expect(result.items).toHaveLength(0);
   });
@@ -540,19 +489,17 @@ describe("artifactActivityFeedService.listActivityFeed", () => {
   it("accepts a cursor at the exact Date boundary (ISS-9173 S1)", async () => {
     const captured = mockSources({ events: [] });
 
-    // 8_640_000_000_000_000 is exactly the max ms a Date can represent.
     const boundaryCursor = Buffer.from(
       "8640000000000000:event:e0",
       "utf8"
     ).toString("base64url");
 
-    await artifactActivityFeedService.listActivityFeed({
+    await artifactActivityFeedService.listActivityFeedWithComments({
       organizationId: ORG,
       artifactId: ARTIFACT,
       cursor: boundaryCursor,
     });
 
-    // The cursor is valid → keyset predicate IS applied (via AND).
     expect(captured.events?.AND).toBeDefined();
   });
 });

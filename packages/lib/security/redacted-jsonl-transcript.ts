@@ -1,35 +1,23 @@
 import { redactSecrets } from "./redact-secrets";
+import { REDACTED_JSONL_TRANSCRIPT_MAX_LINE_BYTES as transcriptLineLimit } from "./transcript-line-limits";
+import {
+  streamRedactedTranscript,
+  type TranscriptStreamingOptions,
+} from "./transcript-redaction-stream";
 
 const NEWLINE = "\n";
 
-export const REDACTED_JSONL_TRANSCRIPT_MAX_LINE_BYTES = 8 * 1024 * 1024;
+export const REDACTED_JSONL_TRANSCRIPT_MAX_LINE_BYTES = transcriptLineLimit;
 
 export type RedactedJsonlTranscriptByteAdapterOptions = {
-  /**
-   * Maximum UTF-8 byte length for any buffered JSONL line, including its
-   * terminating newline when present.
-   */
   maxLineBytes?: number;
 };
 
 export type RedactedJsonlTranscriptFlushResult = {
-  /**
-   * Redacted chunks produced from any complete lines finalized by the decoder.
-   */
   chunks: Uint8Array[];
-  /**
-   * True when a trailing line fragment without a terminating newline was
-   * dropped instead of emitted. The fragment is not returned because it may
-   * contain raw secrets.
-   */
   droppedPartial: boolean;
 };
 
-/**
- * Error thrown when one JSONL transcript line exceeds the configured byte
- * ceiling. Any `chunks` attached to the error have already been redacted and
- * are safe to emit before stopping on the oversized line.
- */
 export class RedactedJsonlTranscriptLineTooLongError extends RangeError {
   readonly chunks: Uint8Array[];
 
@@ -40,14 +28,6 @@ export class RedactedJsonlTranscriptLineTooLongError extends RangeError {
   }
 }
 
-/**
- * Incrementally redacts raw JSONL transcript bytes at complete-line boundaries.
- *
- * The adapter is intentionally unaware of `main` vs. `subagent:*` file keys: it
- * only sees transcript bytes, decodes them as UTF-8, buffers the current
- * incomplete line, and emits redacted bytes for complete newline-terminated
- * lines. Secret matching remains delegated to `redactSecrets()` as the SSOT.
- */
 export class RedactedJsonlTranscriptByteAdapter {
   private readonly decoder = new TextDecoder();
   private readonly encoder = new TextEncoder();
@@ -63,19 +43,10 @@ export class RedactedJsonlTranscriptByteAdapter {
     }
   }
 
-  /**
-   * Accept one raw transcript byte chunk and return zero or more redacted byte
-   * chunks for complete JSONL lines.
-   */
   write(chunk: Uint8Array): Uint8Array[] {
     return this.consumeText(this.decoder.decode(chunk, { stream: true }));
   }
 
-  /**
-   * Finish the current byte stream. Any unterminated trailing JSONL line remains
-   * deferred and is dropped instead of exposed because it may contain raw
-   * secrets.
-   */
   flush(): RedactedJsonlTranscriptFlushResult {
     const finalText = this.decoder.decode();
     const chunks = finalText ? this.consumeText(finalText) : [];
@@ -121,13 +92,14 @@ export class RedactedJsonlTranscriptByteAdapter {
   }
 }
 
-/**
- * Stream redacted bytes for complete JSONL transcript lines from an iterable
- * source. Any trailing partial line is intentionally deferred and omitted.
- */
 export async function* redactJsonlTranscriptByteChunks(
-  chunks: AsyncIterable<Uint8Array> | Iterable<Uint8Array>
+  chunks: AsyncIterable<Uint8Array> | Iterable<Uint8Array>,
+  streaming?: TranscriptStreamingOptions
 ): AsyncGenerator<Uint8Array> {
+  if (streaming) {
+    yield* streamRedactedTranscript(chunks, streaming);
+    return;
+  }
   const adapter = new RedactedJsonlTranscriptByteAdapter();
   for await (const chunk of chunks) {
     yield* adapter.write(chunk);

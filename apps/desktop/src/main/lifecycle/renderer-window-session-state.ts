@@ -1,4 +1,5 @@
 import type { BrowserWindow } from "electron";
+import { MIN_WINDOW_WIDTH } from "../../shared/window-defaults.js";
 
 export type NativeWindowBounds = {
   x: number;
@@ -14,7 +15,6 @@ export type RendererWindowSessionState = {
   fullScreen: boolean;
 };
 
-/** Capture the renderer-owned state needed by the next BrowserWindow. */
 export function captureRendererWindowSessionState(
   browserWindow: BrowserWindow
 ): RendererWindowSessionState {
@@ -26,7 +26,6 @@ export function captureRendererWindowSessionState(
   };
 }
 
-/** Best-effort capture for a close event whose renderer may already be gone. */
 export function tryCaptureRendererWindowSessionState(
   browserWindow: BrowserWindow
 ): { state: RendererWindowSessionState | null; error: unknown } {
@@ -40,7 +39,6 @@ export function tryCaptureRendererWindowSessionState(
   }
 }
 
-/** Destroy a native window and report only failures that leave it alive. */
 export function tryDestroyRendererWindow(
   browserWindow: BrowserWindow
 ): unknown {
@@ -52,7 +50,6 @@ export function tryDestroyRendererWindow(
   }
 }
 
-/** Apply maximize/full-screen once, before the replacement is presented. */
 export function applyWindowPresentation(
   browserWindow: BrowserWindow,
   state: RendererWindowSessionState | null
@@ -65,12 +62,14 @@ export function applyWindowPresentation(
   }
 }
 
-/** Keep restored bounds fully inside the display Electron selects for them. */
 export function clampWindowBounds(
   bounds: NativeWindowBounds,
   workArea: NativeWindowBounds
 ): NativeWindowBounds {
-  const width = Math.min(Math.max(1, bounds.width), workArea.width);
+  const width = Math.min(
+    Math.max(MIN_WINDOW_WIDTH, bounds.width),
+    workArea.width
+  );
   const height = Math.min(Math.max(1, bounds.height), workArea.height);
   const maxX = workArea.x + workArea.width - width;
   const maxY = workArea.y + workArea.height - height;
@@ -83,20 +82,17 @@ export function clampWindowBounds(
   };
 }
 
-/** Apply a preserved renderer hash without changing the selected asset origin. */
 export function rendererUrlWithHash(url: string, hash: string): string {
   const parsed = new URL(url);
   parsed.hash = hash;
   return parsed.href;
 }
 
-/** Convert the renderer's org-relative navigation payload into its URL hash. */
 export function rendererRouteHash(route: string): string {
   const normalized = route.startsWith("/") ? route : `/${route}`;
   return `#${normalized}`;
 }
 
-/** Choose one routing mechanism so recreation never pushes a duplicate href. */
 export function rendererRouteOpenDecision(
   hasLiveWindow: boolean,
   route: string
@@ -106,7 +102,6 @@ export function rendererRouteOpenDecision(
     : { initialHash: rendererRouteHash(route), queuedRoute: null };
 }
 
-/** Read a valid route hash from the retiring renderer URL. */
 export function rendererHashFromUrl(url: string): string {
   try {
     return new URL(url).hash;

@@ -1,4 +1,8 @@
 import { Priority } from "@repo/api/src/types/common";
+import {
+  formatDateTime,
+  formatMonthDay,
+} from "@repo/app/shared/lib/date-utils";
 import { createEvent, fireEvent, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { render } from "../../../shared/test-fixtures/render-with-nav";
@@ -79,19 +83,51 @@ describe("ProjectBoard cards", () => {
     const apollo = card("Apollo");
     expect(within(apollo).getByText("PRO-1")).toBeInTheDocument();
     expect(within(apollo).getByText("50%")).toBeInTheDocument();
-    expect(within(apollo).getByText(ADA.name)).toBeInTheDocument();
-    // One initial on every avatar (Nerys, 2026-10-22): the stored "AL" draws
-    // "A".
+    expect(
+      within(apollo).getByRole("img", { name: ADA.name })
+    ).toBeInTheDocument();
+    expect(within(apollo).queryByText(ADA.name)).toBeNull();
     expect(within(apollo).getByText("A")).toBeInTheDocument();
     expect(apollo.querySelectorAll(PRIORITY_ICON_SELECTOR)).toHaveLength(1);
 
     const borealis = card("Borealis");
     expect(within(borealis).getByText("Project")).toBeInTheDocument();
     expect(within(borealis).getByText("—")).toBeInTheDocument();
-    expect(within(borealis).getByText("No owner")).toBeInTheDocument();
+    expect(
+      within(borealis).getByRole("img", { name: "No owner" })
+    ).toBeInTheDocument();
   });
 
-  it("still draws a priority glyph for a project with no priority", () => {
+  it("dates a project by month and day, and keeps the label without an instant", () => {
+    const updatedAt = new Date("2026-08-27T15:30:00.000Z");
+    render(
+      <ProjectBoard
+        groupBy="none"
+        groups={ungrouped([
+          { ...APOLLO, updatedAtMs: updatedAt.getTime() },
+          { ...BOREALIS, updatedAtMs: null, updatedLabel: "Unknown" },
+        ])}
+        onGroupDrop={vi.fn()}
+        secondaryGroupBy="none"
+      />
+    );
+    const apollo = card("Apollo");
+    expect(apollo.querySelector("time")).toHaveAttribute(
+      "datetime",
+      updatedAt.toISOString()
+    );
+    expect(
+      within(apollo).getByText(formatMonthDay(updatedAt))
+    ).toBeInTheDocument();
+    expect(within(apollo).getByText(formatDateTime(updatedAt))).toHaveClass(
+      "sr-only"
+    );
+    const borealis = card("Borealis");
+    expect(borealis.querySelector("time")).toBeNull();
+    expect(within(borealis).getByText("Unknown")).toBeInTheDocument();
+  });
+
+  it("draws no priority for a project with no priority", () => {
     render(
       <ProjectBoard
         groupBy="none"
@@ -104,7 +140,7 @@ describe("ProjectBoard cards", () => {
     );
     expect(
       card("Cassini").querySelectorAll(PRIORITY_ICON_SELECTOR)
-    ).toHaveLength(1);
+    ).toHaveLength(0);
   });
 
   it("omits the owner when owner is a grouping dimension and priority when priority is", () => {
@@ -117,7 +153,7 @@ describe("ProjectBoard cards", () => {
       />
     );
     const apollo = card("Apollo");
-    expect(within(apollo).queryByText(ADA.name)).toBeNull();
+    expect(within(apollo).queryByRole("img", { name: ADA.name })).toBeNull();
     expect(apollo.querySelectorAll(PRIORITY_ICON_SELECTOR)).toHaveLength(0);
   });
 
@@ -131,7 +167,7 @@ describe("ProjectBoard cards", () => {
       />
     );
     const apollo = card("Apollo");
-    expect(within(apollo).queryByText(ADA.name)).toBeNull();
+    expect(within(apollo).queryByRole("img", { name: ADA.name })).toBeNull();
     expect(apollo.querySelectorAll(PRIORITY_ICON_SELECTOR)).toHaveLength(0);
   });
 

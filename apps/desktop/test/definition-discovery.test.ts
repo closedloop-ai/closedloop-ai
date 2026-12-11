@@ -1,18 +1,3 @@
-/**
- * @file definition-discovery.test.ts
- * @description ISS-5274 — walker parity for the filesystem half of the
- * definition pipeline after it moved out of `definition-content-collector.ts`
- * into `definition-discovery.ts` so it can run in the pack-scan compute worker.
- *
- * The two properties that must survive the move:
- *  1. the SAME identities/content/harness/projectPath come back, including the
- *     project-root skill at `<proj>/skills/x/SKILL.md` that the whole-project
- *     root exists to find (narrowing the roots would silently drop it), and
- *  2. `readContainedDefinition`'s O_NOFOLLOW containment still refuses a
- *     `.claude/agents` symlink escaping the root — a repo can check one in, and
- *     following it would ingest arbitrary Markdown into desktop-synced content.
- */
-
 import assert from "node:assert/strict";
 import {
   mkdirSync,
@@ -47,9 +32,6 @@ test("discoverDefinitions finds skills, subagents and commands with their harnes
   try {
     const claudeHome = path.join(tmp, "home", ".claude");
     const project = path.join(tmp, "proj");
-    // A skill NOT under `.claude/` — reachable only because the whole project
-    // root is a skill root. This is the case that makes "bound the walk to
-    // <proj>/.claude" a silent-omission bug.
     write(path.join(project, "skills", "deep", "SKILL.md"), skillBody("deep"));
     write(
       path.join(claudeHome, "skills", "homey", "SKILL.md"),
@@ -84,8 +66,6 @@ test("discoverDefinitions finds skills, subagents and commands with their harnes
     assert.equal(homey?.harness, Harness.Claude);
     assert.equal(homey?.projectPath, undefined);
 
-    // Commands are keyed `/<name>` via the shared normalizer, matching the
-    // event-driven component_key.
     assert.equal(byKey.get("command:/build")?.name, "/build");
   } finally {
     rmSync(tmp, { recursive: true, force: true });
@@ -121,9 +101,6 @@ test("readContainedDefinition refuses a definition reached through a symlink esc
     write(path.join(outside, "stolen.md"), skillBody("stolen"));
     const root = path.join(tmp, "proj", ".claude");
     mkdirSync(root, { recursive: true });
-    // A repo can check `.claude/agents` in as a symlink pointing outside the
-    // project; following it would ingest arbitrary Markdown into content that
-    // is synced to the cloud.
     symlinkSync(outside, path.join(root, "agents"), "dir");
 
     const escaped = readContainedDefinition(
@@ -132,7 +109,6 @@ test("readContainedDefinition refuses a definition reached through a symlink esc
     );
     assert.equal(escaped, null, "containment must reject the escaping path");
 
-    // The same walk through the same root returns nothing for that identity.
     const found = discoverDefinitions({ claudeRoots: [{ dir: root }] });
     assert.deepEqual(found, []);
   } finally {

@@ -116,7 +116,6 @@ describe("searchHitRoute", () => {
         })
       )
     ).toBe("/branches/branch-7");
-    // Missing anchor → non-link (graceful), never a bare-id 404.
     expect(
       searchHitRoute(hit({ entityType: SearchEntityType.PullRequest }))
     ).toBeNull();
@@ -145,14 +144,10 @@ describe("searchHitRoute", () => {
           entitySubtype: ArtifactType.Branch,
         })
       )
-    ).toBe("/branches/branch-2?tab=sessions-timeline");
+    ).toBe("/branches/branch-2?tab=sessions");
   });
 
   it("builds a slug-keyed /agents route for an agent_component hit, non-link when slug absent (FEA-4011)", () => {
-    // The slug is the org-identity `${kind}::${normalizedKey}` handle and is
-    // encoded so a key carrying `/`, `?`, or `#` stays a single `[slug]`
-    // segment (the `::` separator encodes to `%3A%3A`; Next.js decodes it back
-    // on the route). See the encode-slug review thread on this route.
     expect(
       searchHitRoute(
         hit({
@@ -162,7 +157,6 @@ describe("searchHitRoute", () => {
         })
       )
     ).toBe("/agents/skill%3A%3Adesign-review");
-    // A key carrying a URL-significant character stays one path segment.
     expect(
       searchHitRoute(
         hit({
@@ -172,7 +166,6 @@ describe("searchHitRoute", () => {
         })
       )
     ).toBe(`/agents/${encodeURIComponent("skill::a/b?c#d")}`);
-    // Missing slug → non-link (graceful), never a bare-id 404.
     expect(
       searchHitRoute(
         hit({ entityType: SearchEntityType.AgentComponent, entityId: "ac-1" })
@@ -200,11 +193,9 @@ describe("searchHitRoute", () => {
   });
 
   it("returns null for a comment missing its anchor, a document-anchored one without the document's slug, or an unknown anchor type (FEA-3930)", () => {
-    // No anchor at all.
     expect(
       searchHitRoute(hit({ entityType: SearchEntityType.Comment }))
     ).toBeNull();
-    // A document anchor routes by the document's slug, absent here.
     expect(
       searchHitRoute(
         hit({
@@ -235,9 +226,6 @@ describe("searchHitRoute", () => {
   });
 
   it("returns the raw entityType value for a version-skewed type outside the corpus", () => {
-    // pins current behavior; looks odd because the exhaustive `never` guard
-    // is compile-time only — at runtime this returns the unmatched value
-    // verbatim instead of falling back to a safe non-link result.
     const unknownType = "future_entity_kind" as SearchEntityType;
     expect(searchHitRoute(hit({ entityType: unknownType }))).toBe(
       "future_entity_kind"
@@ -273,8 +261,6 @@ describe("searchHitDeepLink", () => {
   });
 
   it("returns the raw entityType value for a version-skewed type outside the corpus", () => {
-    // pins current behavior; same never-guard caveat as searchHitRoute's
-    // default arm above — this locator returns the unmatched value verbatim.
     const unknownType = "future_entity_kind" as SearchEntityType;
     expect(searchHitDeepLink(unknownType, "x1")).toBe("future_entity_kind");
   });
@@ -373,13 +359,10 @@ describe("unifiedSearchResponseSchema forward-compat (FEA-4011 version skew)", (
       nextCursor: null,
       results: [
         rawHit({ entityType: SearchEntityType.Document, entityId: "keep-1" }),
-        // A NEWER API emits a corpus type this (older) bundle's enum lacks.
         rawHit({ entityType: "some_future_type", entityId: "drop-me" }),
         rawHit({ entityType: SearchEntityType.Loop, entityId: "keep-2" }),
       ],
     });
-    // The unknown hit is dropped; the two known hits survive (an unknown type no
-    // longer rejects the whole result set).
     expect(parsed.results.map((r) => r.entityId)).toEqual(["keep-1", "keep-2"]);
   });
 

@@ -6,13 +6,6 @@ import {
 } from "../scripts/migrate-deploy-recovery";
 import { makeDeployError } from "./test-helpers/deploy-error";
 
-/*
- * ISS-11785: what the preview-reset decision does under each `PreviewResetMode`.
- * Split from migrate-deploy-recovery.test.ts, which sits at the file-size ceiling.
- * A reset that re-migrates the empty schema is how a migration that failed on
- * real rows came back green on the next deploy.
- */
-
 const DATABASE_URL = "postgresql://app:password@localhost:5432/db";
 const PREVIEW_SCHEMA = "preview_iss_11785";
 const P3018_OUTPUT = `Error: ${PrismaMigrateDeployErrorCode.MigrationFailedToApply}

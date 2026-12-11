@@ -1,22 +1,9 @@
-/**
- * @file branch-cost-evidence.ts
- * @description The Branch cost-evidence layer: what a cost fact IS, how a set of
- * them reconciles, and whether the result may be called complete.
- *
- * Split out of `branch-list-metrics.ts` (ISS-7365) once that kernel approached
- * the 1,000-line ceiling. The seam is a real responsibility boundary, not a line
- * count: everything here answers "what does this cost evidence say", while the
- * kernel answers "what does each tile publish". Every cost-derived reading
- * takes its completeness verdict from {@link costEvidenceIsComplete}, so no two
- * of them can invent different verdicts over the same rows.
- */
 import type { BranchMetricWindow } from "@repo/api/src/types/branch-metrics";
 import {
   isTimestampInBranchMetricWindow,
   timestampIsTrustworthy,
 } from "./branch-metric-windows";
 
-/** The cohort size a coverage flag must match to be called complete. */
 export type BranchCostCoverageInput = {
   cohortSize: number;
   costCompleteBranchIds: readonly string[];
@@ -61,9 +48,6 @@ export function reconcileAllocatedCost(
       continue;
     }
     if (!evidenceFallsInWindow(first.occurredAt, window)) {
-      // Readable evidence the window excluded is never treated as malformed: an
-      // unreadable row outside the range cannot make the in-range answer less
-      // complete than it already is.
       continue;
     }
     if (!allocatedCostGroupIsReadable(group)) {
@@ -82,13 +66,6 @@ export function reconcileAllocatedCost(
   }
   return { total, included, conflicted, malformed };
 }
-/**
- * Group cost rows by their canonical identity, (session, source event).
- *
- * A row missing any of the three identities cannot be placed in a ledger at
- * all, so it is dropped and reported as malformed rather than grouped under an
- * empty key — which would silently merge unrelated rows.
- */
 function groupCostContributionsBySessionEvent(
   contributions: readonly BranchMetricCostContribution[]
 ): {
@@ -113,16 +90,6 @@ function groupCostContributionsBySessionEvent(
   }
   return { groups, malformed };
 }
-/**
- * A cost group every member of which carries a usable cost and divisor.
- *
- * ISS-9970: lifecycle phase is deliberately absent. The dollar is TOTAL
- * ESTIMATED COST — the figure the Sessions listing reads — and phase is not a
- * dimension of it, so a Session whose cost evidence cannot be classified
- * Build/Review/Rework is still money this cohort spent and still belongs in the
- * denominator. Requiring a phase here silently dropped that cost and deflated
- * every ratio built on it.
- */
 type ReadableCostGroup = readonly [
   ReadableCostContribution,
   ...ReadableCostContribution[],
@@ -170,37 +137,6 @@ export function isValidDivisor(value: number | null): value is number {
 export function costCoverageFlagHolds(input: BranchCostCoverageInput): boolean {
   return input.costCompleteBranchIds.length === input.cohortSize;
 }
-/**
- * ISS-7365 — the ONE cost-coverage authority the strip's two cost tiles share.
- *
- * LOC per $ and AI spend both answer "is this cohort's cost evidence complete?",
- * and they used to answer it with two different reconciliations of the SAME
- * rows: {@link reconcileAllocatedCost}, keyed on (session, source event), and a
- * generic identity reconcile keyed on (source event, branch) comparing whole
- * values. A branch whose cost event legitimately spans two phase segments — or
- * two sessions — is one cost fact to the first and a self-contradiction to the
- * second, so a single render could publish "N/A" (coverage complete, total
- * zero) beside "Unavailable" (coverage NOT complete) from one input.
- *
- * (session, source event) is the canonical identity: the producer's own
- * reconciliation, `hasCompleteBranchMetricEventCost` in
- * `branch-phase-cost-contributions.ts`, keys cost events that way and ignores
- * phase entirely. Every cost reading takes completeness from here, so the
- * verdict is a pure function of the coverage flag and one reconciliation —
- * two readings over the same contributions cannot disagree.
- *
- * That last clause is the exact limit of what this fixes, and it is narrower
- * than ISS-7365's own diagnosis. The ticket named the two COVERAGE FLAGS as the
- * root cause (`locPerDollarCostCoverageComplete` versus
- * `costCompleteBranchIds.length === cohortSize`). Those are NOT collapsed here,
- * deliberately: ISS-6543 gave LOC per $ an INDEPENDENT denominator population
- * that includes qualifying Session cost from branches outside the visible
- * cohort, and both the cloud and desktop producers always pass both sets. Where
- * those populations differ the two verdicts may still differ. That residual is
- * a product question — what should the strip mean when its cost readings
- * measure different populations? — not an implementation one, so it is
- * escalated rather than decided here.
- */
 export function costEvidenceIsComplete(
   coverageFlagHolds: boolean,
   evidence: AllocatedCost

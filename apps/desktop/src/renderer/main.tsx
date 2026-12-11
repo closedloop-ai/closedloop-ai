@@ -39,8 +39,6 @@ if (!rootElement) {
 
 rendererOtelRuntime.start().catch(() => undefined);
 
-// ONE exception path: the root boundary's catch and the Settings v2 panel
-// boundary (ISS-8370 D9) report through this same function.
 const reportRendererException: RendererExceptionReporter = (
   error,
   componentStack
@@ -85,10 +83,6 @@ function RendererReadySignal() {
     }
 
     rendererReadyNotified = true;
-    // ISS-5346: the MOUNTED phase — this effect runs after React commits the
-    // first render, so it is the signal the initial window reveal waits for.
-    // `renderer-ready-signal.ts` already sent the pre-mount `Shell` phase, which
-    // only arms the (bounded) wait.
     window.desktopApi.notifyRendererReady(RendererReadyPhase.Mounted);
   }, []);
 

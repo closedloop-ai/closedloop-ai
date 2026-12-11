@@ -44,8 +44,6 @@ describe("redactTraceGatewaySessionId", () => {
   });
 
   it("leaves an absent gatewaySessionId untouched (e.g. before hello-ack)", () => {
-    // Annotate the optional key so the value can stay absent while still
-    // satisfying the helper's `{ gatewaySessionId?: string }` constraint.
     const trace: {
       commandId: string;
       computeTargetId: string;

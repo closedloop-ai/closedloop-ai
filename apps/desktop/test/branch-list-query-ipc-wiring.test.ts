@@ -1,9 +1,3 @@
-/**
- * PRD-721: every Branches read channel compiles `listQuery` before it reads.
- * Drives the REAL registrar and the REAL `withDb` over a store that fails any
- * use, so a channel that stopped compiling would answer a refused expression
- * with the store's failure (or an unfiltered read) instead of the refusal.
- */
 import {
   BRANCH_LIST_SERVER_PAGE_SIZE,
   BranchListPageMode,
@@ -46,7 +40,6 @@ const OPTIONS = {
 const TRUSTED_EVENT = { sender: {} };
 const STORE_PROBE = "prd-721-branches-store-probe";
 
-/** A local server-page read, so no channel warms the cloud org directory. */
 const SERVER_PAGE = {
   ...LOCAL_BRANCH_READ,
   pageMode: BranchListPageMode.Server,
@@ -60,7 +53,6 @@ const SORTS = [
   },
 ];
 
-/** Tags have no legacy spelling for "no tags": an unserved operator. */
 const REFUSED = {
   ...SERVER_PAGE,
   [LIST_QUERY_EXPRESSION_PARAM]: {
@@ -91,7 +83,6 @@ const READ_CHANNELS = [
   SHARED_BRANCHES_IPC_CHANNELS.list,
   SHARED_BRANCHES_IPC_CHANNELS.usage,
   SHARED_BRANCHES_IPC_CHANNELS.analytics,
-  SHARED_BRANCHES_IPC_CHANNELS.pageData,
 ];
 
 let mock: ElectronModuleMock;
@@ -128,8 +119,6 @@ describe("Branches read channels compile listQuery (PRD-721)", () => {
   it.each(READ_CHANNELS)(
     "%s reads a served expression from the store",
     async (channel) => {
-      // The read reaches the store: it rejects with the store's failure, raw or
-      // sanitized to the source error, or a read that degrades on it resolves.
       expect([STORE_PROBE, SHARED_BRANCHES_SOURCE_ERROR_CODE, ""]).toContain(
         await readOutcome(channel, SERVED)
       );
@@ -137,10 +126,6 @@ describe("Branches read channels compile listQuery (PRD-721)", () => {
   );
 });
 
-/**
- * A store whose every member fails. Its handles are copied by reference into
- * the branch sync source, so the coercion runs before any of them is used.
- */
 function failingDatabase(): DbHostAgentDatabase {
   const failing = new Proxy(
     {},
@@ -156,7 +141,6 @@ function failingDatabase(): DbHostAgentDatabase {
   } as unknown as DbHostAgentDatabase;
 }
 
-/** The read's rejection message, or `""` when it resolved. */
 async function readOutcome(channel: string, request: unknown): Promise<string> {
   const withDb = createDbIpcHandlerWrappers({
     getAgentDatabase: () => Promise.resolve(failingDatabase()),

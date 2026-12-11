@@ -1,12 +1,3 @@
-/**
- * Component tests for EnumOptionBuilder's edit mode (ISS-7637).
- *
- * The regression: once a drag-reorder set `orderedIds`, `displayOptions`
- * projected the server list through it and dropped every option whose id was
- * absent — so an option created after the reorder rendered nowhere until the
- * dialog was reopened and the local order reset itself.
- */
-
 import type { DragEndEvent } from "@dnd-kit/core";
 import type { CustomFieldEnumOption } from "@repo/api/src/types/custom-field";
 import { act, fireEvent, render, screen } from "@testing-library/react";
@@ -35,12 +26,6 @@ vi.mock("@repo/app/custom-fields/hooks/use-custom-fields", () => ({
   }),
 }));
 
-// dnd-kit resolves drops through pointer sensors and a collision detector that
-// jsdom cannot drive (no layout, no pointer capture). The code under test is
-// EditModeBuilder's own handleDragEnd and its displayOptions projection, so the
-// provider is doubled purely to hand that callback back to the test. The real
-// DndContext still wraps the tree, so SortableContext and useSortable render
-// exactly as they do in production.
 vi.mock("@repo/app/shared/components/dnd-provider", async () => {
   const { DndContext } = await import("@dnd-kit/core");
   return {
@@ -81,7 +66,6 @@ function buildOption(
   };
 }
 
-/** Option names in DOM order — identity, never a count. */
 function renderedNames(): (string | null)[] {
   return screen.queryAllByText(OPTION_NAME_RE).map((el) => el.textContent);
 }
@@ -127,12 +111,9 @@ describe("EnumOptionBuilder edit mode", () => {
       sortOrder: 2,
     });
 
-    // The create resolves and the enum-options query returns the new row.
     serverOptions = [...serverOptions, buildOption("opt-c", "Gamma", 2)];
     rerender(<EnumOptionBuilder fieldId={FIELD_ID} />);
 
-    // Both halves matter: the new row is visible AND the reorder survived.
-    // Resetting orderedIds to null would satisfy the first and fail the second.
     expect(renderedNames()).toEqual(["Beta", "Alpha", "Gamma"]);
   });
 
@@ -151,7 +132,6 @@ describe("EnumOptionBuilder edit mode", () => {
     serverOptions = serverOptions.filter((o) => o.id !== "opt-a");
     rerender(<EnumOptionBuilder fieldId={FIELD_ID} />);
 
-    // Appending unplaced server options must not resurrect a removed one.
     expect(renderedNames()).toEqual(["Gamma", "Beta"]);
   });
 });

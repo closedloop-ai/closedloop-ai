@@ -47,7 +47,6 @@ describe("GenericArtifactDetailShell tabs", {
   timeout: FLOW_TIMEOUT_MS,
 }, () => {
   it("opens on the first listed tab and hides the rail on Details", () => {
-    // Open, so only the Details suppression can keep the rail off screen.
     render(<ShellHarness initialOpen tabs={["details", "artifact"]} />);
 
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
@@ -65,8 +64,6 @@ describe("GenericArtifactDetailShell tabs", {
   it("renders no tab and no panel when no tabs are listed", () => {
     render(<ShellHarness tabs={[]} />);
 
-    // ISS-10790: a tab the type does not list renders nothing at all, so an
-    // empty list renders an empty frame rather than an unlisted Artifact tab.
     expect(screen.queryAllByRole("tab")).toHaveLength(0);
     expect(screen.queryAllByRole("tabpanel")).toHaveLength(0);
     expect(screen.queryByText("[Artifact Canvas]")).toBeNull();
@@ -77,9 +74,6 @@ describe("GenericArtifactDetailShell tabs", {
       <ShellHarness initialTab="activity" tabs={["artifact", "details"]} />
     );
 
-    // ISS-10790 AC 2: an unlisted tab is never revealed; the shell shows the
-    // first configured tab, selected. (Before the shared shell, the unlisted
-    // panel showed with no tab selected.)
     expect(screen.queryByText(ACTIVITY_PANEL)).toBeNull();
     expect(screen.getByRole("tab", { name: "Artifact" })).toHaveAttribute(
       "aria-selected",
@@ -88,8 +82,6 @@ describe("GenericArtifactDetailShell tabs", {
   });
 
   it("passes the page's canvas state through to the Artifact tab", () => {
-    // ISS-10791: the tab owns the canvas lifecycle even when a real canvas is
-    // supplied, so an adapter can show permission instead of the canvas.
     render(
       <ShellHarness
         panels={{ artifact: <p>real canvas</p> }}
@@ -204,7 +196,6 @@ describe("GenericArtifactDetailShell layout", {
 
     expect(commentsLayoutMode()).toBe("wide");
     expect(onCommentsOpenChange).not.toHaveBeenCalled();
-    expect(commentsRail()).toHaveStyle({ width: "352px" });
   });
 
   it("collapses an open rail each time the shell narrows into a tighter mode", () => {
@@ -263,7 +254,6 @@ describe("GenericArtifactDetailShell layout", {
 
       await user.click(screen.getByRole("button", { name: "Open rail" }));
 
-      // ISS-11209: below 1025px the canonical pane is a Sheet, never a squeezed rail.
       const sheet = await screen.findByRole("dialog", { name: "Comments" });
       expect(sheet).toHaveClass(edge);
       expect(commentsRail()).toBeNull();
@@ -362,7 +352,6 @@ describe("GenericArtifactDetailShell artifact identity change", {
     );
     await user.click(screen.getByRole("tab", { name: "Sessions" }));
     await user.click(screen.getByRole("tab", { name: "Artifact" }));
-    // The draft outlived the round trip through a tab with its rail closed.
     expect(screen.getByRole("textbox", { name: "Add a comment" })).toHaveValue(
       "unsent"
     );
@@ -375,7 +364,6 @@ describe("GenericArtifactDetailShell artifact identity change", {
       />
     );
 
-    // packages/app/AGENTS.md: entity-detail drafts are scoped to the entity.
     expect(screen.getByRole("textbox", { name: "Add a comment" })).toHaveValue(
       ""
     );

@@ -1,11 +1,3 @@
-/**
- * ISS-9483 (PRD-721 R10-S08) — the DESKTOP half of the Sessions list parity
- * harness for unknown and version-skewed requests and for a write landing
- * between reads. The cloud half is
- * apps/api/app/agent-sessions/service/session-list-parity-skew.integration.test.ts;
- * both read the lists in
- * `@repo/lib/sessions/__tests__/session-list-parity-{skew,concurrency}.ts`.
- */
 import { LIST_QUERY_EXPRESSION_PARAM } from "@repo/api/src/types/list-query-expression.js";
 import { SESSION_LIST_PARITY_CONCURRENT_UPDATE } from "@repo/lib/sessions/__tests__/session-list-parity-concurrency.js";
 import { SESSION_LIST_PARITY_CONFORM_SCENARIO } from "@repo/lib/sessions/__tests__/session-list-parity-conform.js";

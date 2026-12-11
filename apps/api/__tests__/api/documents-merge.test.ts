@@ -176,7 +176,6 @@ describe("POST /api/artifacts/merge", () => {
     expect(response.status).toBe(400);
     const json = await response.json();
     expect(json.success).toBe(false);
-    // merge should not have been called — validation rejected it
     expect(documentMergeService.merge).not.toHaveBeenCalled();
   });
 

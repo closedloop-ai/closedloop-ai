@@ -1,4 +1,20 @@
 "use client";
+import type { ProjectArtifactPlacementSource } from "@repo/api/src/types/project-artifact-placement";
+import { formatCreatedArtifactToast } from "@repo/app/shared/components/artifact-creation/creation-copy";
+import { ListSurface } from "@repo/app/shared/components/list-surface/list-surface";
+import { useMobileBottomNavPresent } from "@repo/app/shared/components/mobile-bottom-nav-presence";
+import { AppendLoadingOwner } from "@repo/app/shared/components/product-grid-table-v2";
+import type { PagedListGroupedContinuation } from "@repo/app/shared/hooks/use-paged-list-surface";
+import type { PagedListSource } from "@repo/app/shared/lib/paged-list-source";
+import {
+  GridTableListSurfaceBandChrome,
+  GridTableListSurfaceBulkFlow,
+  GridTableListSurfaceBulkPlacement,
+  GridTableListSurfaceMetricsPlacement,
+  GridTableListSurfaceRootChrome,
+  GridTableListSurfaceScrollChrome,
+} from "@repo/design-system/components/ui/grid-table-list-surface";
+import type { RowContextMenuRenderer } from "@repo/design-system/components/ui/row-context-menu";
 import { toast } from "@repo/design-system/components/ui/sonner";
 import {
   type TableCustomFieldDefinition as CustomFieldDefinition,
@@ -8,51 +24,171 @@ import {
 import { TableSelectionAnnouncer } from "@repo/design-system/components/ui/table-bulk-action-bar";
 import { useIsomorphicLayoutEffect } from "@repo/design-system/hooks/use-isomorphic-layout-effect";
 import type { CountNoun } from "@repo/design-system/lib/count-noun";
-import type { GridTableV2LeadContext } from "@repo/design-system/lib/grid-table-v2-types";
-import { cn } from "@repo/design-system/lib/utils";
+import type {
+  GridTableV2LeadCollapse,
+  GridTableV2LeadContext,
+} from "@repo/design-system/lib/grid-table-v2-types";
 import { Layers2Icon } from "lucide-react";
 import { type ReactNode, type Ref, useRef } from "react";
-import type { ListToolbarSearchControl } from "../../../list-toolbar-search";
 import type { ArtifactStatus, GenericArtifact } from "../fixtures";
+import { AddArtifactDialog } from "./add-artifact-dialog";
 import { buildCreatedArtifact } from "./artifact-creation";
-import { AddArtifactDialog } from "./artifact-creation-dialog";
 import type { ArtifactHierarchyDropPlacement } from "./artifact-hierarchy";
 import { ArtifactTypeIcons } from "./artifact-icons";
 import { clearSelection } from "./artifact-list-bulk-actions";
 import { ArtifactTablePagination } from "./artifact-list-cells";
 import { ArtifactBulkActionBar } from "./artifact-list-control-adapters";
+import type { ArtifactListEmptyStatePort } from "./artifact-list-empty-state";
+import { ARTIFACT_LIST_RESULTS_ATTRIBUTE } from "./artifact-list-results-attribute";
 import type { useGenericArtifactListController } from "./artifact-list-shell-controller";
 import {
-  ArtifactListResults,
-  ArtifactListToolbar,
+  ArtifactListResultsBody,
+  artifactListSummary,
+  useArtifactListResultsRef,
 } from "./artifact-list-shell-sections";
+import { ArtifactListToolbar } from "./artifact-list-toolbar";
 
 export function ArtifactListShellContent(
   props: ArtifactListShellController & { host?: ArtifactListHostRendering }
 ) {
   const {
-    addArtifactOpen,
-    addFieldOpen,
     applyBulkAction,
     applyBulkStatus,
-    artifacts,
-    boardCreationStatus,
     bulkStatusOptions,
-    clampedPage,
-    creationConfig,
-    customFields,
     groupBy,
     moveSelectionToProject,
-    onArtifactsChange,
-    onOpenArtifact,
-    openCreatedArtifactAfterCreate,
     pageSize,
-    pageStart,
-    pagedArtifacts,
     projectMove,
     selectedArtifactIds,
     selectionAnchorId,
     selectionNoun,
+    setPage,
+    setPageSize,
+    setSelectedArtifactIds,
+    tagDefinitions,
+    variant,
+  } = props;
+  const reconcileSelection = useRef(props.reconcileSelection);
+  reconcileSelection.current = props.reconcileSelection;
+  const unmountedVisibleArtifacts = resolveUnmountedVisibleArtifacts(props);
+  const footer = resolveFooterRange(props);
+  useIsomorphicLayoutEffect(() => {
+    if (unmountedVisibleArtifacts !== undefined) {
+      reconcileSelection.current(unmountedVisibleArtifacts);
+    }
+  }, [unmountedVisibleArtifacts]);
+  const resultsRef = useArtifactListResultsRef(props);
+  const isPage = variant === "page";
+  const bottomNavPresent = useMobileBottomNavPresent();
+  const host = props.host;
+  return (
+    <ListSurface
+      capabilities={{
+        bulk: (
+          <div className="contents" data-preserve-artifact-selection="">
+            {}
+            {renderArtifactHostSlot(
+              host,
+              "bulkActions",
+              selectedArtifactIds.size >= 2 ||
+                (selectedArtifactIds.size === 1 && projectMove) ? (
+                <ArtifactBulkActionBar
+                  count={selectedArtifactIds.size}
+                  currentTags={tagDefinitions}
+                  noun={selectionNoun}
+                  onAction={applyBulkAction}
+                  onClear={() =>
+                    clearSelection(setSelectedArtifactIds, selectionAnchorId)
+                  }
+                  onProjectMove={
+                    projectMove ? moveSelectionToProject : undefined
+                  }
+                  onStatusChange={applyBulkStatus}
+                  projectMoveDestinations={projectMove?.destinations}
+                  statusOptions={bulkStatusOptions}
+                />
+              ) : null
+            )}
+          </div>
+        ),
+        frame: {
+          beforeTable: (
+            <TableSelectionAnnouncer
+              count={selectedArtifactIds.size}
+              noun={
+                host?.bulkActionsNoun ?? {
+                  one: selectionNoun.singular,
+                  other: selectionNoun.plural,
+                }
+              }
+            />
+          ),
+          bulkFlow: GridTableListSurfaceBulkFlow.Floating,
+          bulkPlacement: GridTableListSurfaceBulkPlacement.AfterPagination,
+          metricsPlacement: GridTableListSurfaceMetricsPlacement.Scroller,
+          paginationChrome: GridTableListSurfaceBandChrome.Bare,
+          className: artifactListRootClass(isPage, bottomNavPresent),
+          rootChrome: GridTableListSurfaceRootChrome.Plain,
+          scrollChrome: artifactListScrollChrome(isPage, props.layout),
+          tableScrollMarker: ARTIFACT_LIST_RESULTS_ATTRIBUTE,
+          toolbarChrome: GridTableListSurfaceBandChrome.Bare,
+          trailing: renderArtifactListCreation(props),
+        },
+        pagination: {
+          appendLoadingOwner: AppendLoadingOwner.Host,
+          fallback: {
+            onCellNearEnd: host?.onCellNearEnd,
+            onNearEnd: host?.onNearEnd,
+            restoreKey: host?.scrollRestoreKey,
+            rowCount: props.displayedArtifacts.length,
+          },
+          footer: host?.pagedSource
+            ? host.pagedFooter
+            : renderArtifactHostSlot(
+                host,
+                "pagination",
+                groupBy === "none" ? (
+                  <ArtifactTablePagination
+                    isTotalPartial={hierarchyTotalIsPartial(host)}
+                    onPageChange={setPage}
+                    onPageSizeChange={(size) => {
+                      setPageSize(size);
+                      setPage(0);
+                    }}
+                    page={footer.page}
+                    pageSize={pageSize}
+                    rangeEnd={footer.rangeEnd}
+                    rangeStart={footer.rangeStart}
+                    total={footer.total}
+                    totalPages={footer.totalPages}
+                  />
+                ) : null
+              ),
+          grouped: host?.groupedContinuation,
+          paged: host?.pagedSource,
+        },
+        scroll: { ref: resultsRef, testId: null },
+        summary: artifactListSummary(props),
+        table: <ArtifactListResultsBody controller={props} />,
+        toolbar: <ArtifactListToolbar controller={props} />,
+      }}
+    />
+  );
+}
+
+function renderArtifactListCreation(
+  props: ArtifactListShellController & { host?: ArtifactListHostRendering }
+): ReactNode {
+  const {
+    addArtifactOpen,
+    addFieldOpen,
+    artifacts,
+    boardCreationStatus,
+    creationConfig,
+    customFields,
+    onArtifactsChange,
+    onOpenArtifact,
+    openCreatedArtifactAfterCreate,
     setAddArtifactOpen,
     setAddFieldOpen,
     setArtifacts,
@@ -61,151 +197,72 @@ export function ArtifactListShellContent(
     setColumnOrder,
     setCustomFields,
     setPage,
-    setPageSize,
-    setSelectedArtifactIds,
     setVisibleColumnIds,
-    sortedArtifacts,
-    tagDefinitions,
-    totalPages,
-    variant,
   } = props;
-  const reconcileSelection = useRef(props.reconcileSelection);
-  reconcileSelection.current = props.reconcileSelection;
-  const unmountedVisibleArtifacts = resolveUnmountedVisibleArtifacts(props);
-  useIsomorphicLayoutEffect(() => {
-    if (unmountedVisibleArtifacts !== undefined) {
-      reconcileSelection.current(unmountedVisibleArtifacts);
-    }
-  }, [unmountedVisibleArtifacts]);
+  if (props.host && "creation" in props.host) {
+    return props.host.creation;
+  }
   return (
-    <div
-      className={cn(
-        "flex min-h-0 flex-1 flex-col",
-        variant === "page" ? "overflow-hidden max-md:pb-14" : "overflow-visible"
-      )}
-    >
-      <ArtifactListToolbar controller={props} />
-      <TableSelectionAnnouncer
-        count={selectedArtifactIds.size}
-        noun={
-          props.host?.bulkActionsNoun ?? {
-            one: selectionNoun.singular,
-            other: selectionNoun.plural,
-          }
-        }
+    <>
+      <TableAddFieldDialog
+        onCreate={(draft) => {
+          const field: CustomFieldDefinition = {
+            ...draft,
+            id: `custom-${globalThis.crypto.randomUUID()}`,
+          };
+          setCustomFields((current) => [...current, field]);
+          setColumnOrder((current) => [...current, field.id]);
+          setVisibleColumnIds((current) => new Set(current).add(field.id));
+        }}
+        onOpenChange={setAddFieldOpen}
+        open={addFieldOpen}
+        referenceSources={GENERIC_ARTIFACT_REFERENCE_SOURCES}
       />
-
-      <ArtifactListResults controller={props} />
-      {renderArtifactHostSlot(
-        props.host,
-        "pagination",
-        groupBy === "none" ? (
-          <ArtifactTablePagination
-            onPageChange={setPage}
-            onPageSizeChange={(size) => {
-              setPageSize(size);
-              setPage(0);
-            }}
-            page={clampedPage}
-            pageSize={pageSize}
-            rangeEnd={Math.min(
-              pageStart + pagedArtifacts.length,
-              sortedArtifacts.length
-            )}
-            rangeStart={sortedArtifacts.length === 0 ? 0 : pageStart + 1}
-            total={sortedArtifacts.length}
-            totalPages={totalPages}
-          />
-        ) : null
-      )}
-      {/* A single selection reaches the toolbar only when the container supplies
-          a valid single-item action — Move to project is the one that exists.
-          Bulk-only actions still need two. */}
-      {renderArtifactHostSlot(
-        props.host,
-        "bulkActions",
-        selectedArtifactIds.size >= 2 ||
-          (selectedArtifactIds.size === 1 && projectMove) ? (
-          <ArtifactBulkActionBar
-            count={selectedArtifactIds.size}
-            currentTags={tagDefinitions}
-            noun={selectionNoun}
-            onAction={applyBulkAction}
-            onClear={() =>
-              clearSelection(setSelectedArtifactIds, selectionAnchorId)
+      <AddArtifactDialog
+        artifacts={artifacts}
+        config={creationConfig}
+        customFields={customFields}
+        initialStatus={boardCreationStatus}
+        onCreate={(values, options) => {
+          const previousArtifacts = artifacts;
+          const createdArtifact = buildCreatedArtifact({
+            config: creationConfig,
+            nextNumber: artifacts.length + 1,
+            values,
+          });
+          const nextArtifact = createdArtifact;
+          setArtifacts((current) => [nextArtifact, ...current]);
+          setPage(0);
+          if (
+            openCreatedArtifactAfterCreate &&
+            options?.openAfterCreate !== false
+          ) {
+            onOpenArtifact(nextArtifact);
+          }
+          toast.success(
+            options?.draft
+              ? `${nextArtifact.slug} saved as draft`
+              : formatCreatedArtifactToast(nextArtifact.slug),
+            {
+              action: {
+                label: "Undo",
+                onClick: () => {
+                  setArtifactsState(previousArtifacts);
+                  onArtifactsChange?.(previousArtifacts);
+                },
+              },
             }
-            onProjectMove={projectMove ? moveSelectionToProject : undefined}
-            onStatusChange={applyBulkStatus}
-            projectMoveDestinations={projectMove?.destinations}
-            statusOptions={bulkStatusOptions}
-          />
-        ) : null
-      )}
-      {props.host && "creation" in props.host ? (
-        props.host.creation
-      ) : (
-        <>
-          <TableAddFieldDialog
-            onCreate={(draft) => {
-              const field: CustomFieldDefinition = {
-                ...draft,
-                id: `custom-${globalThis.crypto.randomUUID()}`,
-              };
-              setCustomFields((current) => [...current, field]);
-              setColumnOrder((current) => [...current, field.id]);
-              setVisibleColumnIds((current) => new Set(current).add(field.id));
-            }}
-            onOpenChange={setAddFieldOpen}
-            open={addFieldOpen}
-            referenceSources={GENERIC_ARTIFACT_REFERENCE_SOURCES}
-          />
-          <AddArtifactDialog
-            artifacts={artifacts}
-            config={creationConfig}
-            customFields={customFields}
-            initialStatus={boardCreationStatus}
-            onCreate={(values, options) => {
-              const previousArtifacts = artifacts;
-              const createdArtifact = buildCreatedArtifact({
-                config: creationConfig,
-                nextNumber: artifacts.length + 1,
-                values,
-              });
-              const nextArtifact = createdArtifact;
-              setArtifacts((current) => [nextArtifact, ...current]);
-              setPage(0);
-              if (
-                openCreatedArtifactAfterCreate &&
-                options?.openAfterCreate !== false
-              ) {
-                onOpenArtifact(nextArtifact);
-              }
-              toast.success(
-                options?.draft
-                  ? `${nextArtifact.slug} saved as draft`
-                  : `${nextArtifact.slug} created`,
-                {
-                  action: {
-                    label: "Undo",
-                    onClick: () => {
-                      setArtifactsState(previousArtifacts);
-                      onArtifactsChange?.(previousArtifacts);
-                    },
-                  },
-                }
-              );
-            }}
-            onOpenChange={(open) => {
-              setAddArtifactOpen(open);
-              if (!open) {
-                setBoardCreationStatus(null);
-              }
-            }}
-            open={addArtifactOpen}
-          />
-        </>
-      )}
-    </div>
+          );
+        }}
+        onOpenChange={(open) => {
+          setAddArtifactOpen(open);
+          if (!open) {
+            setBoardCreationStatus(null);
+          }
+        }}
+        open={addArtifactOpen}
+      />
+    </>
   );
 }
 
@@ -213,27 +270,52 @@ export type ArtifactListShellController = ReturnType<
   typeof useGenericArtifactListController
 >;
 
-/** Host-owned data and actions retain the exact shared list rendering. */
-export type ArtifactListHostRendering = {
-  /** The page's free-text search, drawn by the toolbar the shell mounts. */
-  search?: ListToolbarSearchControl;
-  /**
-   * A host that has decided to show the shared list toolbar hands the shell
-   * the whole toolbar; omitted, the shell draws its own (ISS-13035). The flag
-   * is read by the host, so the shell never learns it.
-   */
-  renderSharedToolbar?: (controller: ArtifactListShellController) => ReactNode;
-  onHierarchyDrop?: (
+export type ArtifactListRowPlacementPort = {
+  offered: boolean;
+
+  enabled: boolean;
+  canDrop: (
     artifact: GenericArtifact,
     target: GenericArtifact,
-    placement: ArtifactHierarchyDropPlacement
-  ) => void;
-  canHierarchyDrop?: (
-    artifact: GenericArtifact,
-    target: GenericArtifact,
-    placement: ArtifactHierarchyDropPlacement
+    placement: ArtifactHierarchyDropPlacement,
+    selectedIds: ReadonlySet<string>
   ) => boolean;
+  onDrop: (
+    artifact: GenericArtifact,
+    target: GenericArtifact,
+    placement: ArtifactHierarchyDropPlacement,
+    selectedIds: ReadonlySet<string>,
+
+    source?: ArtifactRowDropSource
+  ) => void;
+
+  onRowPointerDown?: (artifactId: string) => void;
+
+  prepareDrop?: (artifactId: string) => Promise<void>;
+
+  canPlaceRow?: (artifact: GenericArtifact) => boolean;
+};
+
+export type ArtifactListHostRendering = {
+  /** The host supplies the collapse target and the actual list scrollport. */
+  collapsePinnedLead?: GridTableV2LeadCollapse;
+
+  hierarchyGrid?: boolean;
+
+  isHierarchyTotalPartial?: boolean;
+
+  compactTreeLead?: boolean;
+
+  renderRowHandle?: (artifact: GenericArtifact) => ReactNode;
+
+  renderSharedToolbar?: (controller: ArtifactListShellController) => ReactNode;
+
+  rowPlacement?: ArtifactListRowPlacementPort;
   onRequestBoardCreate?: (status: ArtifactStatus) => void;
+
+  canGroupDropField?: (field: string) => boolean;
+
+  groupDropWritesOrder?: boolean;
   canGroupDrop?: (
     artifact: GenericArtifact,
     primaryField: string,
@@ -243,19 +325,41 @@ export type ArtifactListHostRendering = {
   ) => boolean;
   summary?: ReactNode;
   resultsState?: ReactNode;
+
+  emptyState?: ArtifactListEmptyStatePort;
   resultsNotice?: ReactNode;
+
+  pagedSource?: PagedListSource<GenericArtifact>;
+  groupedContinuation?: PagedListGroupedContinuation;
+
+  scrollRestoreKey?: string | null;
+
+  appendLoading?: ReactNode;
+
+  loadingRowsLabel?: string;
+
+  loadingRowsSilent?: boolean;
+
+  onNearEnd?: () => void;
+
+  onCellNearEnd?: (cellId: string) => void;
+
+  onColumnFilterOpenChange?: (open: boolean) => void;
+
+  loadBoardLanePagesOnMount?: boolean;
+
+  pagedFooter?: ReactNode;
   pagination?: ReactNode;
   creation?: ReactNode;
   bulkActions?: ReactNode;
-  /**
-   * The noun the host's `bulkActions` rail counts with, so the shell's one
-   * selection announcement says what the visible rail says (ISS-12640).
-   */
+
   bulkActionsNoun?: CountNoun;
   resultsRef?: Ref<HTMLDivElement>;
   renderCell?: (columnId: string, artifact: GenericArtifact) => ReactNode;
   renderBoardTitle?: (artifact: GenericArtifact, href: string) => ReactNode;
   renderBoardStatusMenu?: (artifact: GenericArtifact) => ReactNode;
+  /** A row's right-click context menu items, or `null` for none (ISS-14491). */
+  renderRowContextMenu?: RowContextMenuRenderer<GenericArtifact>;
   renderLead?: (
     artifact: GenericArtifact,
     context: GridTableV2LeadContext
@@ -299,6 +403,18 @@ const GENERIC_ARTIFACT_REFERENCE_SOURCES: readonly TableCustomFieldReferenceSour
     { icon: Layers2Icon, label: "Projects", value: "Projects" },
   ];
 
+function artifactListScrollChrome(
+  isPage: boolean,
+  layout: ArtifactListShellController["layout"]
+): GridTableListSurfaceScrollChrome {
+  if (!isPage) {
+    return GridTableListSurfaceScrollChrome.Visible;
+  }
+  return layout === "board"
+    ? GridTableListSurfaceScrollChrome.ContainedFill
+    : GridTableListSurfaceScrollChrome.Contained;
+}
+
 function resolveUnmountedVisibleArtifacts(
   controller: ArtifactListShellController & { host?: ArtifactListHostRendering }
 ): readonly GenericArtifact[] | undefined {
@@ -311,4 +427,45 @@ function resolveUnmountedVisibleArtifacts(
   return undefined;
 }
 
+function hierarchyTotalIsPartial(
+  host: ArtifactListHostRendering | undefined
+): boolean {
+  return host?.hierarchyGrid === true && host.isHierarchyTotalPartial === true;
+}
+
 const NO_VISIBLE_ARTIFACTS: readonly GenericArtifact[] = [];
+
+function resolveFooterRange(
+  controller: ArtifactListShellController & { host?: ArtifactListHostRendering }
+) {
+  const hierarchyPage = controller.host?.hierarchyGrid
+    ? controller.hierarchyPage
+    : null;
+  const page = hierarchyPage?.safePage ?? controller.clampedPage;
+  const rowCount =
+    hierarchyPage?.matchesOnPage ?? controller.pagedArtifacts.length;
+  const total = hierarchyPage?.total ?? controller.sortedArtifacts.length;
+  const pageStart =
+    hierarchyPage?.matchesBeforePage ?? page * controller.pageSize;
+  return {
+    page,
+    rangeEnd: Math.min(pageStart + rowCount, total),
+    rangeStart: total === 0 ? 0 : pageStart + 1,
+    total,
+    totalPages: hierarchyPage?.totalPages ?? controller.totalPages,
+  };
+}
+
+export function artifactListRootClass(
+  isPage: boolean,
+  bottomNavPresent: boolean
+): string {
+  if (!isPage) {
+    return "overflow-visible";
+  }
+  return bottomNavPresent ? "overflow-hidden max-md:pb-14" : "overflow-hidden";
+}
+
+export type ArtifactRowDropSource =
+  | typeof ProjectArtifactPlacementSource.Keyboard
+  | typeof ProjectArtifactPlacementSource.Pointer;

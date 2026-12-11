@@ -1,21 +1,3 @@
-/**
- * ISS-12309 regression, DESKTOP shell — the launched Branches Active branches
- * card reads the RANGE-SCOPED count, not the unwindowed cohort's.
- *
- * Its own launched spec because `packages/app/AGENTS.md` and
- * `apps/desktop/AGENTS.md` require each shell that mounts a shared surface to
- * carry one, and because no existing Electron Branches spec can tell the two
- * counts apart: `branches-page.spec.ts` asserts the card's LABEL and
- * `branches-cohort-transparency.spec.ts` asserts an unavailable guest count, so
- * the pre-ruling selector passes both. Those guest cases stay where they are —
- * this adds the authenticated-cloud case they cannot express.
- *
- * The web half is `e2e/branches-active-window-agreement.spec.ts`. The two are
- * NOT duplicates: desktop reaches the same `packages/app` component through its
- * own bridge and producer fold, which is the half a renderer vitest render never
- * exercises.
- */
-
 import fs from "node:fs";
 import {
   createServer,
@@ -38,14 +20,13 @@ import {
   BranchPersonProvider,
 } from "../../../../packages/api/src/types/branch-identity";
 import {
-  BRANCH_METRIC_DICTIONARY,
   type BranchListMetricBundle,
   BranchMetricAvailability,
   BranchMetricComparisonLabel,
-  BranchMetricId,
   BranchMetricPeriod,
 } from "../../../../packages/api/src/types/branch-metrics";
 import { GitHubPRState } from "../../../../packages/api/src/types/github";
+import { makeBranchServerPage } from "../../../../packages/app/branches/test-fixtures/branch-server-page-fixture";
 import { DesktopAuthStatus } from "../../src/shared/contracts.js";
 import { launchAuthenticatedDesktopApp } from "./helpers/authenticated-desktop-app";
 import {
@@ -57,8 +38,7 @@ import {
 } from "./helpers/branch-details-authenticated-cloud";
 import {
   closeServer,
-  emptyBranchListFacets,
-  summaryCard,
+  headlineCard,
   unavailableKpi,
   writeJson,
 } from "./helpers/branches-cloud-fixture";
@@ -71,26 +51,16 @@ import {
 
 const PROFILE_ID = "branches-active-window-e2e-profile";
 const CARD_VALUE_SELECTOR = '[data-slot="card-title"]';
-const ACTIVE_BRANCHES_LABEL =
-  BRANCH_METRIC_DICTIONARY[BranchMetricId.ActiveBranches].label;
 const DAY_MS = 24 * 60 * 60 * 1000;
-// The surface defaults to a rolling "Last 7 days" window, so the corpus is
-// anchored to the run clock. Nothing here asserts a literal date.
 const NOW_MS = Date.now();
 const NOW_ISO = new Date(NOW_MS - 60 * 60 * 1000).toISOString();
 const METRIC_WINDOW_START_ISO = new Date(NOW_MS - 7 * DAY_MS).toISOString();
 const METRIC_WINDOW_END_ISO = new Date(NOW_MS).toISOString();
 
-/** The 2026-10-08 capture's count over the unwindowed product cohort. */
 const UNWINDOWED_ACTIVE = 769;
-/**
- * The count the selected window carries. Below the three rows the list serves
- * on purpose — the card counts the in-progress subset of the window, so a value
- * equal to the row count could be satisfied by the list total instead.
- */
 const WINDOWED_ACTIVE = 2;
 
-test("the launched Desktop Active branches card counts the selected window", async () => {
+test("the launched Desktop Branches headline counts the selected window's list", async () => {
   test.setTimeout(180_000);
   expectFixtureInsideDefaultDateWindow(NOW_ISO, "Seeded branch lastActivityAt");
 
@@ -126,7 +96,6 @@ test("the launched Desktop Active branches card counts the selected window", asy
               gatewayId: AUTHENTICATED_GATEWAY_ID,
               id: PROFILE_ID,
               name: "Branches Active Window E2E",
-              relayOrigin: "http://127.0.0.1:9",
               webAppOrigin: "http://127.0.0.1:3000",
             },
           ],
@@ -153,16 +122,15 @@ test("the launched Desktop Active branches card counts the selected window", asy
         timeout: 30_000,
       });
 
-      // Resolve the card before asserting anything absent from it: a negative
-      // against a selector matching nothing passes for the wrong reason.
-      const card = summaryCard(page, ACTIVE_BRANCHES_LABEL);
+      const card = headlineCard(page);
       await expect(card).toHaveCount(1);
       await expect(card.locator(CARD_VALUE_SELECTOR)).toHaveText(
-        String(WINDOWED_ACTIVE),
+        String(WINDOW_BRANCHES.length),
         { timeout: 60_000 }
       );
-      // The figure the pre-ruling selector printed, pinned so the two stay
-      // distinguishable through the Desktop bridge and producer fold.
+      await expect(card.locator(CARD_VALUE_SELECTOR)).not.toHaveText(
+        String(WINDOWED_ACTIVE)
+      );
       await expect(card).not.toContainText(String(UNWINDOWED_ACTIVE));
 
       await page.screenshot({
@@ -186,11 +154,6 @@ type ActiveWindowCloudApiServer = {
   close: () => Promise<void>;
 };
 
-/**
- * Three rows inside the default window, one merged. The merged row is what keeps
- * `WINDOWED_ACTIVE` below the list total, so a card reading the row count rather
- * than the windowed metric cannot pass.
- */
 const WINDOW_BRANCHES: readonly BranchRow[] = [
   makeBranch({
     branchName: "feat/active-window-open-a",
@@ -266,20 +229,13 @@ function routeActiveWindowRequest(
 
 function listResponse(): BranchListResponse {
   return {
-    facets: emptyBranchListFacets(),
-    items: [...WINDOW_BRANCHES],
+    ...makeBranchServerPage([...WINDOW_BRANCHES]),
     lifetimeSessionCostUsd: {},
     sessionBranchCount: {},
     sessionCostUsd: {},
-    total: WINDOW_BRANCHES.length,
-    viewerScope: BranchViewerScope.Organization,
   };
 }
 
-/**
- * Both counts ride in ONE response, so a card reading either field indifferently
- * cannot satisfy the pair the test asserts.
- */
 function analyticsResponse(): BranchAnalytics {
   const kpi = unavailableKpi();
   return {

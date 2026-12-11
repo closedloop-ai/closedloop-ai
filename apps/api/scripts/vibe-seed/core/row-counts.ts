@@ -1,12 +1,6 @@
 import { Prisma, type PrismaClient } from "@repo/database";
 import { z } from "zod";
 
-/**
- * ISS-12017: one row count per Prisma model, every model in `Prisma.ModelName`,
- * so `vibe check` can find a model a screen reads that the seed left empty.
- * Counted sequentially: 200-odd cheap `COUNT(*)` queries, one connection.
- */
-
 export type ModelRowCounts = Record<string, number>;
 
 const countDelegateSchema = z.object({

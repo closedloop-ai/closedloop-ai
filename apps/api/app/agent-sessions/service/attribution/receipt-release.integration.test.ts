@@ -1,7 +1,3 @@
-/**
- * ISS-12552: an evidence row that gives its receipt up keeps nothing
- * the receipt decided, against a real Postgres.
- */
 import { OperationEvidenceOutcome } from "@repo/api/src/types/attribution-evidence";
 import { keys } from "@repo/database/keys";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -20,7 +16,6 @@ import {
 import { createCommittedTestOrganizationTracker } from "@/__tests__/utils/db-helpers";
 import { bindAwaitingClaimForReceipt } from "@/lib/operation-receipts/bind-awaiting-claim";
 
-/** The organization's attribution flag is on. */
 vi.mock("@/lib/attribution-evidence-policy-feature", () => ({
   isAttributionEvidenceEnabledForOrganization: vi.fn(async () => true),
   evaluateAttributionEvidenceForOrganization: vi.fn(async () => true),

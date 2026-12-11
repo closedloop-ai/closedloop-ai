@@ -1,11 +1,3 @@
-/**
- * Real-boundary test harness for the keyless telemetry ingress: a real
- * Socket.IO server with the `/telemetry` namespace registered, a real fake
- * OTLP collector (node http), and a real socket.io-client. No mocks — exercises
- * the production code path end to end. Shared by the ingress + security suites.
- * Named without `.test` so vitest does not collect it as a suite.
- */
-
 import { createServer, type Server as HttpServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Server as IoServer } from "socket.io";
@@ -25,9 +17,7 @@ export type CollectorRecord = {
 export type CollectorResponse = {
   status: number;
   body?: string;
-  /** Never respond (drives the collector timeout path). */
   hang?: boolean;
-  /** Abruptly destroy the socket (drives the network-error path). */
   destroy?: boolean;
 };
 

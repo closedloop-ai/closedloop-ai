@@ -1,13 +1,3 @@
-/**
- * @file db-host-exit-consumer-recovery.test.ts
- * @description ISS-5808 — the CONSUMER half of an unexpected db-host exit.
- *
- * `db-host-exit-work-recovery.test.ts` pins the supervisor and the shared
- * re-drive. This suite pins what each victim from the two live captures does
- * with the classifiable error: the collector import pass, the read IPC
- * boundary, and the Branches translation that laundered one root cause into a
- * second, unrelated-looking one.
- */
 import assert from "node:assert/strict";
 import type { IpcMainInvokeEvent } from "electron";
 import { test } from "vitest";
@@ -34,6 +24,7 @@ import {
   SHARED_BRANCHES_TRANSIENT_ERROR_CODE,
 } from "../src/shared/shared-branches-contract.js";
 import {
+  failAfterTranscriptPlan,
   fakeExecutor,
   fakeScheduler,
   fakeStore,
@@ -42,11 +33,8 @@ import {
 } from "./helpers/transcript-sync-fixtures.js";
 
 const EXIT_MESSAGE = "db-host exited (code: 0)";
-/** The unchanged wire message every db-host exit still carries. */
 const EXIT_MESSAGE_RE = /db-host exited/;
-/** The historical-pass line the manager logs for a codex import. */
 const CODEX_IMPORT_FAILED_RE = /collector codex import failed: db-host exited/;
-/** The live-batch line, in its shutdown-abandonment wording. */
 const CLAUDE_LIVE_ABANDONED_RE = /collector claude live import abandoned:/;
 
 function recoverableExit(): DbHostExitError {
@@ -57,10 +45,9 @@ function wedgedExit(): DbHostExitError {
   return new DbHostExitError(0, false, EXIT_MESSAGE);
 }
 
-/** Run the Branches sanitizer and hand back whatever it threw. */
 function captureBranchSourceError(error: unknown): unknown {
   try {
-    rethrowAsBranchSourceError("getSharedBranchesPageData", error);
+    rethrowAsBranchSourceError("getSharedBranchesServerPage", error);
   } catch (thrown) {
     return thrown;
   }
@@ -135,9 +122,7 @@ test("a shutdown still passes through the Branches boundary untouched", () => {
 function makeWrappers(): ReturnType<typeof createDbIpcHandlerWrappers> {
   const options = {
     isTrustedSender: () => true,
-    log: () => {
-      // no-op
-    },
+    log: () => {},
   } as unknown as AgentDashboardDesignSystemRuntimeOptions;
   return createDbIpcHandlerWrappers({
     getAgentDatabase: () =>
@@ -210,13 +195,11 @@ test("an opted-in read still rejects once its re-drive bound is exhausted", asyn
   assert.equal(calls, 3);
 });
 
-/** One queued row, so a drain actually claims and uploads something. */
 function readyRow(): TranscriptFingerprint {
   return fingerprint({ externalSessionId: "sess-a", fileKey: "main" });
 }
 
 const STRANDED_IDENTITY = "sess-a:main";
-/** Mirrors the bounded host-exit recovery set in `transcript-uploading-recovery.ts`. */
 const MAX_HOST_EXIT_ABANDONED_ROWS = 256;
 
 test("a db-host exit mid-upload leaves the file's retry budget untouched", async () => {
@@ -249,7 +232,7 @@ test("a genuine upload failure still advances the ladder", async () => {
     store,
     scheduler: fakeScheduler().scheduler,
     executor: fakeExecutor({
-      syncFile: () => Promise.reject(new Error("S3 503")),
+      syncFile: failAfterTranscriptPlan(new Error("S3 503")),
     }),
   });
 
@@ -300,9 +283,6 @@ test("the stranded row is re-armed BY IDENTITY, never by the boot-only global re
   });
 
   await assert.rejects(service.drainOnce(), EXIT_MESSAGE_RE);
-  // The replacement host is serving; the next ordinary drain re-arms what the
-  // exit stranded. Nothing is queued for it to upload, so this drain does only
-  // the recovery.
   uploadFails = false;
   store.ready = [];
   await service.drainOnce();
@@ -344,11 +324,9 @@ test("a re-arm that fails against a still-dead host is retried, not dropped", as
 
   await assert.rejects(service.drainOnce(), EXIT_MESSAGE_RE);
   store.ready = [];
-  // The replacement child is not serving yet.
   await service.drainOnce();
   assert.deepEqual(attempted, [[STRANDED_IDENTITY]]);
 
-  // It comes up; the very next ordinary tick lands the re-arm.
   requeueFails = false;
   await service.drainOnce();
   assert.deepEqual(
@@ -357,8 +335,6 @@ test("a re-arm that fails against a still-dead host is retried, not dropped", as
     "a failed re-arm must stay pending — dropping it strands the row until the next launch"
   );
 
-  // And once it lands the identity is retired, so the lane does not re-queue a
-  // healthy row on every tick forever.
   await service.drainOnce();
   assert.equal(attempted.length, 2);
 });

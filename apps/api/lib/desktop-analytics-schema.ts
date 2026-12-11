@@ -63,8 +63,6 @@ const forbiddenIdentityPropertyKeySchema = z.enum(
   FORBIDDEN_IDENTITY_PROPERTY_KEY_VALUES
 );
 
-// Early Desktop analytics builds sent this generic duplicate of
-// desktop_client_version. Accept and drop it for version-skew compatibility.
 const LEGACY_DROPPED_PROPERTY_KEY_VALUES = ["version"] as const;
 const legacyDroppedPropertyKeySchema = z.enum(
   LEGACY_DROPPED_PROPERTY_KEY_VALUES
@@ -77,17 +75,6 @@ const desktopAnalyticsPropertyValueSchema = z.union([
   z.string().max(DESKTOP_ANALYTICS_STRING_MAX_LENGTH),
 ]);
 
-/**
- * ISS-10502 (PRD-736 D3), + `account_mode` (ISS-10913): the array-valued
- * properties (`steps_skipped`, `harnesses_detected`, `account_mode`) accept
- * bounded string arrays — and ONLY those keys do;
- * every other key stays primitive-valued. Elements are bounded strings, not
- * enum members: the vocabularies are closed at the emitters, and server-side
- * membership would reject the WHOLE event from a newer desktop whose
- * vocabulary this API predates (version skew + whole-payload `z.NEVER`).
- * The element cap is the tighter ARRAY one, so a fully-clamped payload
- * composes with DESKTOP_ANALYTICS_PROPERTY_MAX_BYTES (see the const's doc).
- */
 const desktopAnalyticsArrayPropertyValueSchema = z
   .array(z.string().max(DESKTOP_ANALYTICS_ARRAY_ELEMENT_MAX_LENGTH))
   .max(DESKTOP_ANALYTICS_ARRAY_MAX_ITEMS);
@@ -155,11 +142,6 @@ const desktopAnalyticsPayloadSchema = z
     properties: desktopAnalyticsPropertiesSchema
       .optional()
       .default(emptyPayloadProperties),
-    // ISS-10503 (PRD-736 D5, decision #12): the envelope-level client-supplied
-    // distinct id. The v4-UUID shape check is the load-bearing injection
-    // control — no client can put an arbitrary distinct id into PostHog.
-    // Optional: authenticated calls omit it except the one alias-triggering
-    // call after account establishment.
     distinctId: z
       .string()
       .regex(UUID_V4_PATTERN, { message: "distinct_id_invalid" })
@@ -201,11 +183,6 @@ export type DesktopAnalyticsParseResult =
   | { ok: true; payload: ParsedDesktopAnalyticsPayload }
   | { ok: false; reason: string };
 
-/**
- * Parses the Desktop product-analytics wire payload. The schema is intentionally
- * narrow because server-side identity enrichment is authoritative and Electron
- * must not control user/org/target attribution.
- */
 export function parseDesktopAnalyticsPayload(
   payload: unknown
 ): DesktopAnalyticsParseResult {
@@ -223,7 +200,6 @@ export function parseDesktopAnalyticsPayload(
       event: parsed.data.event,
       properties: parsed.data.properties,
       occurredAt: parsed.data.occurredAt,
-      // Preserve omission (Cross-Repo rule): absent stays absent, never null.
       ...(parsed.data.distinctId === undefined
         ? {}
         : { distinctId: parsed.data.distinctId }),

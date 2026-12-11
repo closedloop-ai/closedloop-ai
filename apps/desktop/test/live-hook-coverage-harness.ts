@@ -1,9 +1,3 @@
-/**
- * @file live-hook-coverage-harness.ts
- * @description Shared setup for the live-hook-coverage suites: a migrated test
- * database, a lifecycle with a movable clock and a recorded log, and small
- * row readers for the sessions/agents/events columns those suites assert.
- */
 import type { HookData } from "../src/main/dashboard/agent-dashboard-db-types.js";
 import { createSqliteLifecycle } from "../src/main/database/live-hook.js";
 import { createSqliteTokenUsageStore } from "../src/main/database/read-stores.js";

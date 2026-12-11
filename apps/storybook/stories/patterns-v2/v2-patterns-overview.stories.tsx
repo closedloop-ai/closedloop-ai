@@ -1,8 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react";
 import { V2OverviewPage } from "../v2-overview-page";
 
-// Patterns: page shells and layouts, with no content. The rules are in TAXONOMY.md, "The page tree".
-
 const PatternsOverviewPage = () => (
   <V2OverviewPage
     current="Patterns"
@@ -44,7 +42,6 @@ const meta = {
   title: "Patterns/Overview",
   tags: ["stable"],
   component: PatternsOverviewPage,
-  // No autodocs: this page already IS the documentation.
   parameters: {
     controls: {
       disable: true,

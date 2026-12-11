@@ -1,15 +1,3 @@
-/**
- * ISS-9859: the Merge arm of the session→PR link lane, against real Postgres.
- *
- * A continuation part of a paginated `prRefs` sequence declares ONE SLICE, not
- * the session's whole set. Every assertion here is about the difference that
- * makes: it may add identities, it may not retract them, and it may not re-derive
- * link-level state from its own partial contents.
- *
- * The sibling `pr-links-replace-lock.integration.test.ts` pins the Replace arm
- * this one sits beside. Read together they are the contract: page 0 replaces,
- * the parts after it merge.
- */
 import { LinkType } from "@repo/api/src/types/artifact";
 import {
   BranchLifecycleBoundaryKind,
@@ -54,8 +42,6 @@ describeIfDb("ISS-9859: paginated PR-link Merge arm (real Postgres)", () => {
         SessionPrLinkWriteMode.Merge
       );
 
-      // The core of pagination: page 1 declared only PR 3, and PRs 1-2 survive.
-      // Under Replace this same payload would have deleted them.
       expect(await linkedPrNumbers(fixture)).toEqual([1, 2, 3]);
     });
   });
@@ -75,9 +61,6 @@ describeIfDb("ISS-9859: paginated PR-link Merge arm (real Postgres)", () => {
         SessionPrLinkWriteMode.Merge
       );
 
-      // Both PRs resolve to the SAME branch, so one link carries both. Its
-      // relationTypes must be the union over the folded refs — a slice-only
-      // derivation would write ["REVIEWED"] and lose page 0's CREATED.
       const metadata = await sessionPrLinkMetadata(fixture, "branch-1");
       expect(metadata.relationTypes).toEqual([
         SessionPrRelationType.Created,
@@ -95,9 +78,6 @@ describeIfDb("ISS-9859: paginated PR-link Merge arm (real Postgres)", () => {
         [prRef(1, SessionPrRelationType.Created)],
         SessionPrLinkWriteMode.Replace
       );
-      // `withProseDerivedPrRefs` mints exactly this on a later part: artifactRefs
-      // ride every part whole, so page 1 re-offers PR 1 as a prose mention. Whole
-      // delivery never produces that REFERENCED, so the merge must not either.
       await persistSessionPrLinks(
         fixture,
         [
@@ -142,9 +122,6 @@ describeIfDb("ISS-9859: paginated PR-link Merge arm (real Postgres)", () => {
         SessionPrLinkWriteMode.Merge
       );
 
-      // `buildSessionPrLinkMetadata` re-reads stored events only when the link is
-      // branchLinked, which a PR-only link is not — so the Merge arm seeds them
-      // unconditionally or page 0's evidence is silently dropped.
       const metadata = await sessionPrLinkMetadata(fixture, "branch-1");
       expect(metadata.branchLifecycleEvents).toEqual([
         expect.objectContaining({ kind: BranchLifecycleBoundaryKind.PrRaised }),
@@ -155,8 +132,6 @@ describeIfDb("ISS-9859: paginated PR-link Merge arm (real Postgres)", () => {
   it("preserves a stored branch projection when the later page's ref has no association", () => {
     return autoRollbackTransaction(async () => {
       const fixture = await seedFixture();
-      // Stand in for what an earlier part established: a projection on the link,
-      // written with the participation columns set.
       await withDb((db) =>
         db.artifactLink.create({
           data: {
@@ -186,9 +161,6 @@ describeIfDb("ISS-9859: paginated PR-link Merge arm (real Postgres)", () => {
         })
       );
 
-      // PR 2 resolves through an already-verified detail row, so it carries NO
-      // branchAssociation — the path EVERY later-page ref takes. Under Replace
-      // this nulls the three columns and strips the projection.
       await persistSessionPrLinks(
         fixture,
         [prRef(2)],
@@ -206,17 +178,6 @@ describeIfDb("ISS-9859: paginated PR-link Merge arm (real Postgres)", () => {
   });
 
   it("keeps the session_branch kind, not just the projection, on a PR-head link", () => {
-    // REGRESSION, found by review. The Merge arm preserved the branch
-    // projection and the three participation columns but still deleted
-    // `session_branch` from `linkKinds`, because that delete was gated on
-    // `branchLinked !== true` and a PR-HEAD-derived link never carries that key
-    // (`branchLinkedMetadata` writes it only for INDEPENDENT branch evidence).
-    // The row then asserted `branchParticipation: wrote` while every reader that
-    // gates on `session_branch` skipped it — branch contribution, branch
-    // analytics, LOC attribution and the PR reconcile lane all silently lost the
-    // edge. A row that contradicts itself is worse than one that is merely
-    // incomplete, which is why this is pinned rather than left to the
-    // projection assertions above.
     return autoRollbackTransaction(async () => {
       const fixture = await seedFixture();
       await withDb((db) =>
@@ -230,8 +191,6 @@ describeIfDb("ISS-9859: paginated PR-link Merge arm (real Postgres)", () => {
             branchParticipationMethod: ArtifactRefMethod.PrCreateOutput,
             branchParticipationObservedAt: new Date("2026-05-20T17:01:00.000Z"),
             metadata: {
-              // Exactly the shape the PR-head lane writes: the kind and the
-              // projection, and NO `branchLinked`.
               linkKind: SessionArtifactLinkKind.SessionBranch,
               linkKinds: [
                 SessionArtifactLinkKind.SessionBranch,
@@ -253,8 +212,6 @@ describeIfDb("ISS-9859: paginated PR-link Merge arm (real Postgres)", () => {
         })
       );
 
-      // The ordinary path: a later page carries a prose twin for the page-0 PR
-      // (artifactRefs ride every part whole), resolving to the same branch.
       await persistSessionPrLinks(
         fixture,
         [
@@ -270,22 +227,11 @@ describeIfDb("ISS-9859: paginated PR-link Merge arm (real Postgres)", () => {
       expect(metadata.linkKinds).toContain(
         SessionArtifactLinkKind.SessionBranch
       );
-      // The projection it agrees with must still be there too — the point is
-      // that the two stay consistent, not that either survives alone.
       expect(metadata).toMatchObject({ branchName: "feat/x" });
     });
   });
 
   it("COUNTERFACTUAL: the same later page under Replace writes SLICE-ONLY relationTypes", () => {
-    // Without a counterfactual, every case above would pass just as well if the
-    // mode flag were ignored and both calls took one path.
-    //
-    // Both PRs here resolve to branch-1, so they share one link row and Replace
-    // upserts that row rather than deleting it. `relationTypes` is what
-    // discriminates the two arms: Replace derives them from the incoming slice
-    // alone, Merge from the folded union. Same two payloads as the relationTypes
-    // case above, one flag changed. The deletion counterfactual, across two
-    // branches, is in `pr-links-paginated-association.integration.test.ts`.
     return autoRollbackTransaction(async () => {
       const fixture = await seedFixture();
 
@@ -302,7 +248,6 @@ describeIfDb("ISS-9859: paginated PR-link Merge arm (real Postgres)", () => {
 
       const metadata = await sessionPrLinkMetadata(fixture, "branch-1");
       expect(metadata.relationTypes).toEqual([SessionPrRelationType.Reviewed]);
-      // And the identity set is the slice alone, where Merge held both.
       expect(
         (metadata.prRefs as { prNumber: number }[]).map((ref) => ref.prNumber)
       ).toEqual([2]);
@@ -310,7 +255,6 @@ describeIfDb("ISS-9859: paginated PR-link Merge arm (real Postgres)", () => {
   });
 });
 
-/** PRs 1-2 share branch-1; PR 3 is on branch-2, so cross-link effects show. */
 function seedFixture(): Promise<SessionPrLinkFixture> {
   return seedSessionPrLinkFixture("iss9859-merge", {
     1: "branch-1",

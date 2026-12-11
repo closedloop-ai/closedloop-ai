@@ -13,7 +13,8 @@ import {
   invalidateUserExternalAccountProviders,
 } from "@/lib/auth/clerk-service";
 import { getPrismaErrorCode } from "@/lib/db-utils";
-import { revokeDocSyncAccess } from "../../doc-sync/internal/revoke";
+import { drainRevokeRequests } from "../../doc-sync/internal/revoke-drain";
+import { deactivateAndRecordRevokes } from "../../doc-sync/internal/revoke-queue";
 import { organizationsService } from "../../organizations/service";
 import { usersService } from "../../users/service";
 import {
@@ -48,13 +49,6 @@ export async function handleUserCreated(data: UserJSON): Promise<Response> {
         membership.organization
       );
 
-      // ISS-7132: `user.created` carries its own `updated_at`, so this mirror
-      // write is orderable and goes through the guard (review, whitlockk). A
-      // replayed creation would otherwise revert what a newer `user.updated`
-      // already wrote AND erase the watermark, reopening the stale-update path
-      // the guard closes. A null stamp means the payload carried no usable one,
-      // which this path can express: the write stays ungated, exactly as it was
-      // before the guard, rather than dropping the row.
       await usersService.upsertByClerkIdAndOrg(
         mapClerkUserToInput(data, organization.id),
         clerkMirrorStamp(data.updated_at)
@@ -85,11 +79,6 @@ export async function handleUserUpdated(data: UserJSON): Promise<Response> {
     distinctId: data.id,
   });
 
-  // ISS-10335: linking or unlinking an OAuth account changes the Clerk user, so
-  // this delivery is the signal that a memoized provider list is stale. It runs
-  // ahead of the `updated_at` guard below, which orders the DB mirror write and
-  // says nothing about a cache. Best-effort: this instance is rarely the one
-  // holding the memo, so the memo's TTL is what actually bounds staleness.
   invalidateUserExternalAccountProviders(data.id);
 
   const clerkUpdatedAt = clerkMirrorStamp(data.updated_at);
@@ -108,22 +97,12 @@ export async function handleUserUpdated(data: UserJSON): Promise<Response> {
   );
 
   if (rowsWritten === 0) {
-    // Two causes, indistinguishable from here: the ISS-7132 guard rejected a
-    // replayed or out-of-order delivery, or this Clerk user has no mirrored row
-    // in any organization yet. Neither is worth failing the delivery over — a
-    // non-2xx would only make Svix redeliver the same payload.
     log.info("[webhook/auth] user.updated mirrored no rows", {
       clerkId: data.id,
       clerkUpdatedAt: data.updated_at,
     });
   }
 
-  // Body-less on purpose, here and at every other 204 below: `new Response(body,
-  // { status: 204 })` THROWS in undici, which is the `Response` the Next.js Node
-  // runtime provides. POST awaits these handlers, so that throw became a 500
-  // AFTER the write had landed and Svix redelivered a payload we had already
-  // applied — the exact retry storm this file's guard exists to survive
-  // (review, whitlockk).
   return new Response(null, { status: 204 });
 }
 
@@ -143,10 +122,13 @@ export async function handleUserDeleted(
       distinctId: data.id,
     });
 
-    const deactivated = await usersService.deactivateAllByClerkId(data.id);
-    await Promise.all(
-      deactivated.map(({ id }) => revokeDocSyncAccess({ userId: id }))
+    const clerkId = data.id;
+    const revokes = await deactivateAndRecordRevokes(async () =>
+      (await usersService.deactivateAllByClerkId(clerkId)).map(
+        ({ id, organizationId }) => ({ organizationId, target: { userId: id } })
+      )
     );
+    await drainRevokeRequests(revokes);
   }
 
   return new Response(null, { status: 204 });
@@ -176,7 +158,6 @@ export async function handleOrganizationCreated(
     name: data.name,
     slug: data.slug,
   });
-  // Update name/slug since the organization.created event is the authoritative source
   await syncOrganizationFromClerk(data, "organization.created");
 
   return new Response("Organization created", { status: 201 });
@@ -228,12 +209,20 @@ export async function handleOrganizationDeleted(
   });
 
   if (data.id) {
-    const organization = await organizationsService.deactivateByClerkId(
-      data.id
-    );
-    if (organization) {
-      await revokeDocSyncAccess({ orgId: organization.id });
-    }
+    const clerkId = data.id;
+    const revokes = await deactivateAndRecordRevokes(async () => {
+      const organization =
+        await organizationsService.deactivateByClerkId(clerkId);
+      return organization
+        ? [
+            {
+              organizationId: organization.id,
+              target: { orgId: organization.id },
+            },
+          ]
+        : [];
+    });
+    await drainRevokeRequests(revokes);
   }
 
   return new Response(null, { status: 204 });
@@ -264,11 +253,8 @@ export async function handleOrganizationMembershipCreated(
     const mapped = mapMembershipToInput(data, organization.id);
 
     if (mapped.email) {
-      // Fast path: identifier is email-shaped, use directly (no Clerk API call)
       await usersService.upsertByClerkIdAndOrg(mapped as CreateUserInput);
     } else {
-      // Identifier is not an email (likely phone number).
-      // Fetch full user from Clerk to get the actual email address.
       log.info(
         "Membership identifier is not email-shaped, fetching from Clerk",
         {
@@ -304,8 +290,6 @@ export function handleOrganizationMembershipUpdated(
     distinctId: userId,
   });
 
-  // TODO: eventually we'll need to update the user's role and permissions here.
-
   return new Response(null, { status: 204 });
 }
 
@@ -325,28 +309,24 @@ export async function handleOrganizationMembershipDeleted(
     );
 
     if (organization) {
-      const deactivatedId = await deactivateMember(userId, organization.id);
-      if (deactivatedId !== null) {
-        await revokeDocSyncAccess({ userId: deactivatedId });
-      }
+      const revokes = await deactivateAndRecordRevokes(async () => {
+        const deactivatedId = await deactivateMember(userId, organization.id);
+        return deactivatedId === null
+          ? []
+          : [
+              {
+                organizationId: organization.id,
+                target: { userId: deactivatedId },
+              },
+            ];
+      });
+      await drainRevokeRequests(revokes);
     }
   }
 
   return new Response(null, { status: 204 });
 }
 
-/**
- * Mirror a Clerk organization payload into the DB, gated on the payload's own
- * `updated_at` (ISS-7132). Shared by `organization.created` and
- * `organization.updated` so the two cannot drift into different orderings of
- * the same two columns — a replayed `organization.created` is as capable of
- * reverting a rename as a stale `organization.updated`.
- *
- * The caller runs `findOrCreateByClerkId` first, so the row is known to exist
- * and a zero row count is unambiguously the guard rejecting a replayed or
- * out-of-order delivery. Logged, not raised: a rejected delivery is the guard
- * working, and Svix must still see a 2xx or it will keep redelivering.
- */
 async function syncOrganizationFromClerk(
   data: OrganizationJSON,
   eventType: "organization.created" | "organization.updated"
@@ -375,21 +355,11 @@ async function syncOrganizationFromClerk(
   }
 }
 
-/**
- * The `Date` the ISS-7132 guard orders a delivery by, or null when the payload
- * carries no usable `updated_at`. The route verifies the Svix signature and
- * nothing about the body shape, so the field is typed as a number but not known
- * to be one — and an Invalid Date makes Prisma throw, which POST turns into a
- * 500 and Svix then redelivers forever a payload that can never succeed. That
- * is the retry storm the guard exists to survive, so it is not worth risking to
- * order one delivery Clerk re-emits on the next change.
- */
 function clerkMirrorStamp(updatedAt: number): Date | null {
   const stamp = new Date(updatedAt);
   return Number.isNaN(stamp.getTime()) ? null : stamp;
 }
 
-/** The deactivated row's id, or null when the member has no row in this organization. */
 async function deactivateMember(
   clerkUserId: string,
   organizationId: string
@@ -401,7 +371,6 @@ async function deactivateMember(
     );
     return id;
   } catch (error) {
-    // P2025: user record not found — already gone or never created
     if (getPrismaErrorCode(error) === "P2025") {
       log.info("User not found for deactivation, skipping", {
         clerkId: clerkUserId,

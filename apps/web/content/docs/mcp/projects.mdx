@@ -1,36 +1,43 @@
 ---
-title: Project Management
-description: 'Create, retrieve, update, and reorder projects — the top-level containers for documents'
+title: Projects
+description: 'List, read, create, and update projects, find team ids, and reorder a project stack rank'
 ---
 
 ## Overview
 
-Projects (`PRO-*`) are the top-level containers in Closedloop. Every document — PRD, implementation plan, or feature — belongs to a project. Projects are typically weekly or thematic (e.g. a sprint week or an "Enterprise" theme).
+Projects are the top-level containers for documents. Each project has a `PRO-*` slug, and every project tool that takes a project accepts either its UUID or that slug.
 
-All project tools accept either a UUID or a human-readable slug (e.g. `PRO-7`). Pass the slug verbatim — the API resolves it server-side. Newly created projects return an assigned `PRO-*` slug, which is the preferred handle for follow-up calls.
+| Tool | Scope | Purpose |
+|------|-------|---------|
+| `list-projects` | `read` | List projects |
+| `get-project` | `read` | Fetch one project |
+| `list-teams` | `read` | List the organization's teams, the source of `teamId` |
+| `create-project` | `write` | Create a project |
+| `update-project` | `write` | Update a project's fields or owning teams |
+| `move-artifact` | `write` | Reorder a root artifact in a project's stack rank |
 
-| Field | Values | Description |
-|-------|--------|-------------|
-| `priority` | `LOW`, `MEDIUM`, `HIGH`, `URGENT`, `null` | Project priority. `null` means the project has none — the same field an artifact carries. A project created without one reads back as `null`. |
-| `status` | `NOT_STARTED`, `IN_PROGRESS`, `COMPLETED`, `ARCHIVED` | Project lifecycle status |
+A tool is offered only when your grant carries its scope. Scopes do not imply each other: a `write`-only grant is not offered the `read` tools above.
+
+Every tool returns its result as JSON text. A failure comes back as a tool result with `isError: true` whose text carries a title, a description, any remediation steps, and the error `code`, `message`, and `timestamp` when the API supplied them.
 
 ---
 
-## Listing Projects
-
-Use `list-projects` to retrieve the projects available to the authenticated user. The returned `slug` values (`PRO-*`) are the preferred user-facing handles for follow-up calls.
+## List Projects
 
 **Tool**: `list-projects`
+**Scope**: `read`
 **Underlying API**: `GET /projects`
 
-```
-list-projects(
-  limit?: number,   // 1–100, default 25
-  offset?: number   // Pagination offset, default 0
-)
-```
+| Name | Type | Required | Description |
+|------|------|----------|-------------|
+| `limit` | integer | No | Projects to return, 1–100. Default 25. |
+| `offset` | integer | No | Starting offset, minimum 0. Default 0. |
 
-The response is a paginated envelope. Each item includes `id`, `name`, `slug`, `status`, and `updatedAt`:
+The tool reads the full project list from the API and pages it in the MCP server.
+
+### Returns
+
+A paginated envelope. Each item carries only `id`, `name`, `slug`, `status`, and `updatedAt`.
 
 ```json
 {
@@ -42,48 +49,69 @@ The response is a paginated envelope. Each item includes `id`, `name`, `slug`, `
   "nextOffset": null,
   "items": [
     {
-      "id": "...",
-      "name": "5/11–15",
+      "id": "550e8400-e29b-41d4-a716-446655440000",
+      "name": "Enterprise",
       "slug": "PRO-25",
       "status": "IN_PROGRESS",
-      "updatedAt": "2025-01-15T10:00:00Z"
+      "updatedAt": "2026-10-01T12:00:00.000Z"
     }
   ]
 }
 ```
 
+`nextOffset` is `null` when `hasMore` is `false`. Page until `hasMore` is `false`.
+
+### Example
+
+```
+list-projects(limit: 50)
+```
+
 ---
 
-## Fetching a Single Project
-
-Use `get-project` to read one project by UUID or slug. When the user references a project by its slug (e.g. "tell me about PRO-7"), pass that slug as `projectId` directly.
+## Get Project
 
 **Tool**: `get-project`
-**Underlying API**: `GET /projects/:projectId`
+**Scope**: `read`
+**Underlying API**: `GET /projects/{projectId}`
+
+| Name | Type | Required | Description |
+|------|------|----------|-------------|
+| `projectId` | string | Yes | Project UUID or slug (e.g. `PRO-7`). Pass the slug verbatim; the API resolves it. Blank, `.`, and `..` are rejected. |
+
+### Returns
+
+The project record exactly as the API returns it, unshaped.
+
+### Errors
+
+- A missing or blank `projectId` is rejected with a message pointing you to `list-projects`.
+- A project that is not in your organization returns not found.
+
+### Example
 
 ```
-get-project(
-  projectId: string   // PRO-* slug or UUID
-)
+get-project(projectId: "PRO-25")
 ```
 
 ---
 
-## Listing Teams
-
-Every project belongs to a team, so `list-teams` is where the `teamId` that `create-project` requires comes from. Teams are identified by **UUID only** — there is no slug form.
+## List Teams
 
 **Tool**: `list-teams`
+**Scope**: `read`
 **Underlying API**: `GET /teams`
 
-```
-list-teams(
-  limit?: number,   // 1–100, default 25
-  offset?: number   // Pagination offset, default 0
-)
-```
+Every project must belong to at least one team. Use this tool to find the `teamId` that `create-project` needs and the `teamIds` that `update-project` accepts. Teams are identified by UUID only; there is no slug form.
 
-The response is the same paginated envelope `list-projects` returns. Each item includes `id`, `name`, `slug`, `memberCount`, `projectCount`, and `updatedAt`:
+| Name | Type | Required | Description |
+|------|------|----------|-------------|
+| `limit` | integer | No | Teams to return, 1–100. Default 25. |
+| `offset` | integer | No | Starting offset, minimum 0. Default 0. |
+
+### Returns
+
+The same paginated envelope as `list-projects`. Each item carries `id`, `name`, `slug`, `memberCount`, `projectCount`, and `updatedAt`.
 
 ```json
 {
@@ -98,146 +126,135 @@ The response is the same paginated envelope `list-projects` returns. Each item i
       "id": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
       "name": "Platform",
       "slug": "platform",
-      "memberCount": 6,
-      "projectCount": 12,
-      "updatedAt": "2025-01-15T10:00:00Z"
+      "memberCount": 8,
+      "projectCount": 5,
+      "updatedAt": "2026-09-14T09:30:00.000Z"
     }
   ]
 }
 ```
 
-The organization is resolved from the connection you authenticated with, so a caller only ever sees its own organization's teams.
+### Example
+
+```
+list-teams()
+```
 
 ---
 
-## Creating a Project
-
-Use `create-project` to create a new top-level container for documents. The assigned slug (`PRO-*`) is returned in the response and is the preferred handle for future calls.
-
-**A project must belong to a team.** Pass `teamId`. A project with no team has no
-URL in the web app, so a human cannot open it or see the documents inside it.
+## Create Project
 
 **Tool**: `create-project`
+**Scope**: `write`
 **Underlying API**: `POST /projects`
+
+| Name | Type | Required | Description |
+|------|------|----------|-------------|
+| `name` | string | Yes | Project name. The API rejects an empty name. |
+| `teamId` | string (UUID) | Optional in the schema, required by the API | The team that will own the project, from `list-teams`. Sent to the API as `teamIds: [teamId]`. |
+| `description` | string | No | Project description. |
+| `priority` | `LOW` \| `MEDIUM` \| `HIGH` \| `URGENT` | No | Omit to create the project with no priority. `null` is not accepted. |
+| `status` | `NOT_STARTED` \| `IN_PROGRESS` \| `COMPLETED` \| `ARCHIVED` | No | Initial status. |
+
+### Returns
+
+The created project as the API returns it, including its assigned `PRO-*` slug.
+
+### Errors
+
+- **No `teamId`.** The API returns `400`. Its message names the organization's teams so you can retry with one. When the roster is too long for the message, it says how many teams were left out and points you to `list-teams`.
+- **A `teamId` that is not a UUID** is rejected by the tool schema before any request is made.
+
+### Example
 
 ```
 create-project(
-  name: string,
-  teamId?: string,     // UUID; required in practice — see below
-  description?: string,
-  priority?: "LOW" | "MEDIUM" | "HIGH" | "URGENT",
-  status?: "NOT_STARTED" | "IN_PROGRESS" | "COMPLETED" | "ARCHIVED"
+  name: "Checkout Redesign",
+  teamId: "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+  priority: "HIGH"
 )
-```
-
-Omit `priority` to create the project with no priority. `null` is not accepted
-here — on create there is no existing value to clear, so omission already says
-it.
-
-`teamId` is optional in the tool schema so that a call without one still reaches
-the server, where it is refused with a 400 that lists the teams in this
-organization — so a wrong call self-corrects without a prior lookup. Treat that
-roster as best-effort rather than guaranteed. It is attached only when the
-server can read it, and a failed read returns the refusal sentence on its own
-rather than turning an invalid request into a 500. It is also bounded by a
-character budget; when an organization has more teams than fit, the error says
-how many were omitted and points at `list-teams`, which is the complete set. If
-a retry still names no teams, the id has to come from `list-teams` (or
-`GET /teams`) on a read-scoped connection, or from a human in the web app.
-
-**Example workflow**:
-
-```
-1. create-project(
-     name: "Enterprise Onboarding",
-     teamId: "7c9e6679-7425-40de-944b-e07fc1f90ae7",
-     priority: "HIGH"
-   )
-   → returns { slug: "PRO-26", ... }
-
-   // Don't know the team id? Call list-teams, or call without it and
-   // read the 400: "At least one team is required. Teams in this
-   // organization: Platform (7c9e6679-...), Growth (2b1f...)." Then retry.
-
-2. create-document(
-     title: "Onboarding Revamp",
-     type: "FEATURE",
-     projectId: "PRO-26",
-     content: "..."
-   )
 ```
 
 ---
 
-## Updating a Project
-
-Use `update-project` to change a project's metadata, status, or owning teams by UUID or slug. Only the fields you pass are modified.
+## Update Project
 
 **Tool**: `update-project`
-**Underlying API**: `PUT /projects/:projectId`
+**Scope**: `write`
+**Underlying API**: `PUT /projects/{projectId}`
+
+Only the fields you pass are sent. An omitted field is left unchanged.
+
+| Name | Type | Required | Description |
+|------|------|----------|-------------|
+| `projectId` | string | Yes | Project UUID or slug (e.g. `PRO-7`). |
+| `name` | string | No | New name. The API rejects an empty name. |
+| `teamIds` | string[] (UUIDs) | No | 1–100 team UUIDs. **Replaces** the project's current teams, so pass every team the project should belong to. An empty array is rejected. |
+| `description` | string | No | New description. |
+| `priority` | `LOW` \| `MEDIUM` \| `HIGH` \| `URGENT` \| `null` | No | New priority. Pass `null` to clear it. |
+| `status` | `NOT_STARTED` \| `IN_PROGRESS` \| `COMPLETED` \| `ARCHIVED` | No | New status. |
+
+A project created before teams were required can have no team, which leaves it with no URL in the web app. Setting `teamIds` makes it reachable again.
+
+### Returns
+
+The updated project as the API returns it.
+
+### Errors
+
+- A `teamIds` element that is not a UUID, an empty array, or more than 100 entries is rejected by the tool schema.
+- A team id that does not resolve in your organization returns `400` with a message that names the organization's teams.
+- A project that is not in your organization returns not found.
+
+### Example
 
 ```
 update-project(
-  projectId: string,   // PRO-* slug or UUID
-  name?: string,
-  teamIds?: string[],  // Team UUIDs from list-teams — replaces the current set
-  description?: string,
-  priority?: "LOW" | "MEDIUM" | "HIGH" | "URGENT" | null,
-  status?: "NOT_STARTED" | "IN_PROGRESS" | "COMPLETED" | "ARCHIVED"
+  projectId: "PRO-25",
+  status: "COMPLETED",
+  priority: null
 )
 ```
-
-**`priority` has three states.** Omit it to leave the project's priority alone,
-pass a member to set it, or pass `null` to CLEAR it. Those are three different
-requests: omission is not the same as `null`.
-
-**`teamIds` replaces the project's teams rather than adding to them.** The server
-deletes every existing team link and recreates exactly the set you send, so pass
-every team the project should belong to — not just the new one. Omitting
-`teamIds` leaves the teams untouched. An empty array is refused rather than
-applied, because clearing the last team is what produces the state below.
-
-**Setting `teamIds` is how a teamless project is repaired.** A project created
-before a team was required has no team link, which leaves it with no URL in the
-web app: it does not appear in the project list, and a search hit for it has no
-page to open. Attaching a team makes it reachable again.
-
-As with `create-project`, a team id that does not resolve comes back as a 400
-naming the teams in this organization — on the same best-effort terms described
-there. A write-scoped connection is not offered `list-teams`, which is
-read-scoped, so sending any id and reading the roster off the refusal is that
-caller's only discovery path, and it has no fallback of its own when the roster
-is absent: retry once, and if the refusal still names no teams, the id has to
-come from a read-scoped connection or a human.
 
 ---
 
-## Reordering Project Artifacts
-
-Use `move-artifact` to reorder a root artifact within its project's **stack rank** — the human-curated priority order shown on the project page. This is a write-scope operation.
+## Move Artifact
 
 **Tool**: `move-artifact`
-**Underlying API**: `POST /projects/:projectId/artifacts/move`
+**Scope**: `write`
+**Underlying API**: `POST /projects/{projectId}/artifacts/move`
 
-```
-move-artifact(
-  projectId: string,            // PRO-* slug or UUID
-  artifactId: string,           // Artifact to move (PRD-*, PLN-*, FEA-*, or UUID)
-  position: "top" | "bottom" | "before" | "after",
-  referenceArtifactId?: string  // Required for "before"/"after"; omit for "top"/"bottom"
-)
-```
+Reorders a root artifact within its project's stack rank, the priority order shown on the project page. Only top-level documents take part in the stack rank; nested children do not. Read `sortOrder` from `list-documents` or `get-document` to see the current order (lower sorts first). See [Documents](/docs/mcp/documents).
 
-Stack rank is a project-wide, root-level ordering: only top-level documents and features participate, not nested children. Use `top` / `bottom` to move to the ends, or `before` / `after` with `referenceArtifactId` to position relative to another artifact. Read `sortOrder` from `list-documents` / `get-document` to see the current order (lower sorts first).
+| Name | Type | Required | Description |
+|------|------|----------|-------------|
+| `projectId` | string | Yes | Project UUID or slug (e.g. `PRO-7`). |
+| `artifactId` | string | Yes | The artifact to move: UUID or document slug (e.g. `PRD-7`, `PLN-12`, `ISS-42`). |
+| `position` | `top` \| `bottom` \| `before` \| `after` | Yes | `top` or `bottom` moves to an end of the project. `before` or `after` places it next to `referenceArtifactId`. |
+| `referenceArtifactId` | string | With `before` / `after` | UUID or document slug of the artifact to position against. Must be omitted for `top` / `bottom`. |
 
-The response echoes the move and reports the new sort order:
+### Returns
 
 ```json
 {
   "moved": true,
-  "artifactId": "FEA-42",
-  "position": "before",
-  "referenceArtifactId": "FEA-40",
+  "artifactId": "ISS-42",
+  "position": "after",
+  "referenceArtifactId": "ISS-40",
   "newSortOrder": 3
 }
+```
+
+`artifactId` and `referenceArtifactId` echo what you sent. `referenceArtifactId` is `null` for `top` and `bottom`. `newSortOrder` is `null` if the API response did not carry a number.
+
+### Errors
+
+- `before` or `after` without `referenceArtifactId`, or `top` or `bottom` with one, is refused by the tool before any request is made.
+- The project, the artifact, or the reference artifact not being found returns `404`.
+- An invalid or ambiguous reference returns `400`.
+
+### Example
+
+```
+move-artifact(projectId: "PRO-25", artifactId: "ISS-42", position: "top")
 ```

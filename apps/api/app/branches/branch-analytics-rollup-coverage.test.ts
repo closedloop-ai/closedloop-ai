@@ -19,13 +19,6 @@ import {
   BranchAnalyticsRollupUnavailableReason,
 } from "./branch-analytics-rollup-contract";
 
-// ISS-9713 branch coverage. Mirrors the mocking patterns already established
-// in branch-analytics-rollup.test.ts (SQL-string-dispatched $queryRaw/
-// $executeRaw fakes) and branch-analytics-rollup-due.test.ts (withDb/withDb.tx
-// mocks), targeting branches those suites never reach: the early-return
-// guards, the unexported freshness/lag classifiers driven only through the
-// exported read/write entry points, and the due-refresh defaulting/rollup.
-
 const ORGANIZATION_ID = "11111111-1111-7111-8111-111111111111";
 const SESSION_ID = "22222222-2222-7222-8222-222222222222";
 const EVENT_CREATED_AT = new Date("2026-09-02T14:58:00.000Z");
@@ -317,13 +310,6 @@ function buildRefreshTx(input: {
   };
 }
 
-/**
- * The `$executeRaw` call that writes the rollup state row.
- *
- * Located by its SQL rather than by call index: a batch with no event rows
- * skips the aggregate upsert entirely, so the state write is not always the
- * second call.
- */
 function stateWriteCall(executeRaw: ReturnType<typeof vi.fn>): unknown {
   const call = executeRaw.mock.calls.find((entry) =>
     renderSql(entry[0]).includes("INSERT INTO branch_analytics_rollup_states")

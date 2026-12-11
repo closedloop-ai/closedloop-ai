@@ -108,10 +108,6 @@ test("policy descriptors exclude URL path, query, and credentials", () => {
   assert.equal(serialized.includes("report.txt"), false);
 });
 
-// ISS-5299: cover the 172.16-31 private branch in classifyIpv4 (line 191),
-// the public-IPv4 ip_literal return (line 197), the fea/feb link-local branch
-// in classifyIpv6 (line 208), and the public-IPv6 ip_literal return (line 215).
-
 test("classifyIpv4: 172.16-31 private subnet is denied as private_address_not_allowed", () => {
   const decision = validateOutboundUrlForSurface(
     "loop_attachment_download",

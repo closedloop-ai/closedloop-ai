@@ -10,10 +10,10 @@ import {
   makeRawArtifact,
 } from "@repo/app/shared/test-fixtures/documents";
 import { render } from "@repo/app/shared/test-fixtures/render-with-nav";
-import type { GridSelectionModifiers } from "@repo/design-system/lib/grid-table-v2-selection";
-import { screen, waitFor, within } from "@testing-library/react";
+import { toast } from "@repo/design-system/components/ui/sonner";
+import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { type ReactNode, useState } from "react";
+import { useState } from "react";
 import {
   afterAll,
   beforeAll,
@@ -23,15 +23,7 @@ import {
   it,
   vi,
 } from "vitest";
-
-// Branch-coverage sweep for documents-view.tsx (ISS-9714). Each test drives a
-// real user interaction or a real prop through the production component and
-// asserts an observable outcome that would flip if the covered branch were
-// inverted or removed. Heavy leaf dialogs/rows are replaced with small stubs
-// that still carry the REAL callbacks the view wired to them (same pattern as
-// the sibling stack-rank-wiring / section-counts suites), so clicking a stub
-// control still runs production code (handleRequestMove, handleConfirmDelete,
-// the merge onConfirm closure, etc).
+import { DOCUMENT_TABLE_SKELETON_TEST_ID } from "../document-table-skeleton";
 
 const mocks = vi.hoisted(() => ({
   useProjectTree: vi.fn(),
@@ -40,7 +32,6 @@ const mocks = vi.hoisted(() => ({
   useMergeDocuments: vi.fn(),
   useStackRanking: vi.fn(),
   useContextGroupExpansion: vi.fn(),
-  manualOrderingEnabled: false,
   mergeMutateAsync: vi.fn(),
 }));
 
@@ -52,9 +43,6 @@ vi.mock("@repo/app/shared/hooks/use-sort-params", () => ({
   useSortParams: mocks.useSortParams,
 }));
 vi.mock("@repo/app/shared/hooks/use-group-expansion", async (orig) => ({
-  // Partial, not total: the surface under test reaches through MORE of this
-  // module than the keys overridden below (ISS-9726), and a total factory drops
-  // every export it does not name.
   ...(await orig<Record<string, unknown>>()),
   useGroupExpansion: mocks.useGroupExpansion,
 }));
@@ -67,64 +55,33 @@ vi.mock("@repo/app/documents/hooks/use-stack-ranking", () => ({
 vi.mock("@repo/app/documents/hooks/use-context-group-expansion", () => ({
   useContextGroupExpansion: mocks.useContextGroupExpansion,
 }));
-vi.mock("@repo/app/shared/feature-flags/use-manual-artifact-ordering", () => ({
-  useManualArtifactOrderingEnabled: () => mocks.manualOrderingEnabled,
-}));
 vi.mock("@repo/app/projects/hooks/use-artifact-placement", () => ({
   useArtifactPlacement: () => ({ mutate: vi.fn() }),
 }));
 vi.mock("@repo/navigation/use-org-path", () => ({
   useOrgPath: () => (path: string) => `/acme${path}`,
 }));
+vi.mock("@repo/navigation/use-navigation", () => ({
+  useNavigation: () => ({ navigate: vi.fn() }),
+}));
 
-// The one stub that matters for selection/menu coverage: it keeps
-// `getDocumentTableColumnCount` real (spread from `importOriginal`) and
-// renders `moreMenuContent` — the REAL `DocumentRowActions` instance the view
-// built for this row — so a click on "More actions" still runs production
-// menu wiring (onMove/onDelete → handleRequestMove/actions.requestDelete).
+// The one stub that matters: it keeps `getDocumentTableColumnCount` real and
+// wires the REAL row menu the view built (ISS-14491) onto the stub row, so a
+// right-click runs production menu wiring (onMove/onDelete). No href here.
 vi.mock(
   "@repo/app/documents/components/table/document-row",
   async (importOriginal) => {
+    const { StubDocumentRow } = await import(
+      "./documents-view-stub-row.fixture"
+    );
     const actual =
       await importOriginal<
         typeof import("@repo/app/documents/components/table/document-row")
       >();
     return {
       ...actual,
-      DocumentRow: ({
-        item,
-        isSelected,
-        showCheckbox,
-        onSelectionChange,
-        moreMenuContent,
-      }: {
-        item: { data: { id: string } };
-        isSelected?: boolean;
-        showCheckbox?: boolean;
-        onSelectionChange?: (
-          id: string,
-          checked: boolean,
-          modifiers?: GridSelectionModifiers
-        ) => void;
-        moreMenuContent?: ReactNode;
-      }) => (
-        <div data-testid={`row-${item.data.id}`}>
-          <span data-testid={`row-${item.data.id}-selected`}>
-            {String(Boolean(isSelected))}
-          </span>
-          {showCheckbox && (
-            <button
-              onClick={(event) =>
-                onSelectionChange?.(item.data.id, !isSelected, event)
-              }
-              type="button"
-            >
-              {`toggle-${item.data.id}`}
-            </button>
-          )}
-          {moreMenuContent}
-        </div>
-      ),
+      useDocumentRowHref: () => () => null,
+      DocumentRow: StubDocumentRow,
     };
   }
 );
@@ -277,9 +234,6 @@ import {
   type DocumentsViewProps,
 } from "@repo/app/documents/components/table/documents-view";
 
-// Radix DropdownMenu drives open via pointer-capture APIs jsdom lacks; shim
-// them so the real click-to-open interaction works (matches the sibling
-// overflow-menu / stack-rank-wiring suites).
 const SHIMMED_ELEMENT_METHODS = [
   "hasPointerCapture",
   "setPointerCapture",
@@ -303,24 +257,16 @@ beforeAll(() => {
     Element.prototype.hasPointerCapture = () => false;
   }
   if (!Element.prototype.setPointerCapture) {
-    Element.prototype.setPointerCapture = () => {
-      // no-op
-    };
+    Element.prototype.setPointerCapture = () => {};
   }
   if (!Element.prototype.releasePointerCapture) {
-    Element.prototype.releasePointerCapture = () => {
-      // no-op
-    };
+    Element.prototype.releasePointerCapture = () => {};
   }
   if (!Element.prototype.scrollIntoView) {
-    Element.prototype.scrollIntoView = () => {
-      // no-op
-    };
+    Element.prototype.scrollIntoView = () => {};
   }
 });
 
-// The shims above are installed on a shared prototype, so later tests in this
-// worker would inherit a different DOM if they were left in place.
 afterAll(() => {
   for (const [method, descriptor] of originalElementDescriptors) {
     if (descriptor) {
@@ -361,21 +307,19 @@ async function openRowMenu(
   user: ReturnType<typeof userEvent.setup>,
   id: string
 ) {
-  await user.click(
-    within(screen.getByTestId(`row-${id}`)).getByRole("button", {
-      name: "More actions",
-    })
-  );
+  await user.pointer({
+    keys: "[MouseRight]",
+    target: screen.getByTestId(`row-${id}`),
+  });
 }
 
-const DOC_A = makeArtifact({ id: "doc-a", title: "Alpha doc" });
-const DOC_B = makeArtifact({ id: "doc-b", title: "Beta doc" });
+const DOC_A = makeArtifact({ id: "doc-a", title: "Alpha doc", slug: "PRD-A" });
+const DOC_B = makeArtifact({ id: "doc-b", title: "Beta doc", slug: "PRD-B" });
 const MERGE_BUTTON_NAME = "Merge";
 
 describe("DocumentsView branch coverage (ISS-9714)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.manualOrderingEnabled = false;
     mocks.useProjectTree.mockReturnValue({ data: undefined, isLoading: false });
     mocks.useSortParams.mockReturnValue({
       sortBy: null,
@@ -419,7 +363,6 @@ describe("DocumentsView branch coverage (ISS-9714)", () => {
       projectId: "project-1",
       title: "Child document",
     });
-    mocks.manualOrderingEnabled = true;
     mocks.useStackRanking.mockReturnValue({
       rankInteractionMode: RankInteractionMode.Enabled,
       isDndEnabled: true,
@@ -534,8 +477,6 @@ describe("DocumentsView branch coverage (ISS-9714)", () => {
       storageKey: undefined,
     });
 
-    // Without this fallback the key would be `undefined`; asserting the exact
-    // derived string fails if the `storageKey ?? ...` branch is removed.
     expect(mocks.useGroupExpansion.mock.calls[0][0]).toBe(
       "table:expand:project-artifacts:proj-77"
     );
@@ -555,11 +496,6 @@ describe("DocumentsView branch coverage (ISS-9714)", () => {
   });
 
   it("persists no group expansion when storageKey is null, even with a projectId", () => {
-    // ISS-9726: `null` is the owner saying "my namespaced key has not resolved",
-    // which is NOT the omitted case above. A `??` here would collapse the two
-    // and write this reader's expansion into `project-artifacts:proj-77` — a
-    // bucket every organization viewing that project shares. Both group-level
-    // and section-level reads must carry the null through.
     renderDocumentsView({
       documents: [],
       projectId: "proj-77",
@@ -571,15 +507,17 @@ describe("DocumentsView branch coverage (ISS-9714)", () => {
   });
 
   describe("branches tab", () => {
-    it("shows a loading spinner and renders neither the table nor the empty state while the tree is loading", () => {
+    it("shows the table skeleton, not a spinner or the empty state, while the tree is loading", () => {
       renderDocumentsView({
         filterCategory: "branches",
         isTreeDataLoading: true,
         treeData: null,
       });
 
-      expect(document.querySelector(".animate-spin")).toBeTruthy();
-      expect(screen.queryByTestId("table-header")).toBeNull();
+      expect(document.querySelector(".animate-spin")).toBeNull();
+      expect(
+        screen.getByTestId(DOCUMENT_TABLE_SKELETON_TEST_ID)
+      ).toHaveAttribute("aria-busy", "true");
       expect(screen.queryByText("No branches")).toBeNull();
     });
 
@@ -594,9 +532,6 @@ describe("DocumentsView branch coverage (ISS-9714)", () => {
     });
 
     it("collects branch rows from the tree, filters them by title, and hides selection checkboxes", () => {
-      // Ids are deliberately opaque: an id containing "fix" would keep this
-      // green under a regression that filtered on the id instead of
-      // getItemTitle(item).
       const branchFix = makeRawArtifact(ArtifactType.Branch, {
         id: "branch-a1",
         name: "Fix login bug",
@@ -613,7 +548,7 @@ describe("DocumentsView branch coverage (ISS-9714)", () => {
 
       expect(screen.getByTestId("row-branch-a1")).toBeTruthy();
       expect(screen.queryByTestId("row-branch-b2")).toBeNull();
-      // Branches tab: no bulk operations, so no per-row checkbox.
+
       expect(
         screen.queryByRole("button", { name: "toggle-branch-a1" })
       ).toBeNull();
@@ -656,8 +591,6 @@ describe("DocumentsView branch coverage (ISS-9714)", () => {
       const user = userEvent.setup();
       renderDocumentsView({ documents: [DOC_A, DOC_B] });
 
-      // Checkboxes exist at all: showCheckbox is true off the non-grouped,
-      // non-branches path (line 250's other outcome from the branches tab).
       expect(screen.getByRole("button", { name: "toggle-doc-a" })).toBeTruthy();
       expect(screen.getByTestId("all-selected")).toHaveTextContent("false");
       expect(screen.getByTestId("some-selected")).toHaveTextContent("false");
@@ -852,6 +785,7 @@ describe("DocumentsView branch coverage (ISS-9714)", () => {
 
       expect(screen.getByTestId("merge-dialog")).toBeTruthy();
 
+      const success = vi.spyOn(toast, "success");
       await user.click(screen.getByRole("button", { name: "Confirm merge" }));
 
       await waitFor(() =>
@@ -862,6 +796,10 @@ describe("DocumentsView branch coverage (ISS-9714)", () => {
       );
       await waitFor(() =>
         expect(screen.queryByTestId("merge-dialog")).toBeNull()
+      );
+
+      expect(success).toHaveBeenCalledExactlyOnceWith(
+        "Merged PRD-B into PRD-A"
       );
     });
 
@@ -910,7 +848,7 @@ describe("DocumentsView branch coverage (ISS-9714)", () => {
       expect(screen.getByTestId("delete-item-name")).toHaveTextContent(
         "Alpha doc"
       );
-      // Document rows have no bespoke delete-dialog body copy.
+
       expect(screen.queryByTestId("delete-description")).toBeNull();
 
       await user.click(screen.getByRole("button", { name: "Confirm delete" }));
@@ -986,12 +924,20 @@ describe("DocumentsView branch coverage (ISS-9714)", () => {
 
       await user.click(screen.getByRole("button", { name: "Select all" }));
       await user.click(screen.getByRole("button", { name: "Delete" }));
+      const warning = vi.spyOn(toast, "warning");
       await user.click(screen.getByRole("button", { name: "Confirm delete" }));
 
       await waitFor(() =>
         expect(screen.getByTestId("delete-result")).toHaveTextContent("false")
       );
       expect(screen.getByTestId("delete-dialog")).toBeTruthy();
+
+      expect(warning).toHaveBeenCalledExactlyOnceWith(
+        "Deleted 1 of 2 items. 1 failed."
+      );
+      await user.click(screen.getByRole("button", { name: "Confirm delete" }));
+      await waitFor(() => expect(onDelete).toHaveBeenCalledTimes(3));
+      expect(onDelete.mock.calls[2]?.[0]?.data.id).toBe("doc-b");
     });
 
     it("shows singular wording when exactly one document is bulk-deleted", async () => {
@@ -1020,8 +966,6 @@ describe("DocumentsView branch coverage (ISS-9714)", () => {
         groupBy: GroupByMode.Status,
       });
 
-      // isGroupedView is false on a flat category, so a grouping mode must
-      // retain flat rows inside the shared bands, not nested lineage.
       expect(screen.getByTestId("row-doc-draft")).toBeTruthy();
       expect(screen.getByTestId("row-doc-review")).toBeTruthy();
     });

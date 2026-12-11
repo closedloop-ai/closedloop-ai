@@ -1,21 +1,3 @@
-/**
- * @file iss10332-session-branch-priority.integration.test.ts
- * @description ISS-10332 — Session and Branch priority against a real database.
- *
- * Three things only a database can show:
- *
- *  1. INGEST DOES NOT REVERT IT. A user-set priority on a session and on its
- *     branch survives a re-sync of the same run, because neither ingest update
- *     arm writes `artifacts.priority`.
- *  2. THE WRITE PREDICATE. `updatePriority` carries the organization AND the
- *     artifact type in its lock and its write, so another org's id — or a
- *     same-org artifact of a different type — is a 404 that changes nothing.
- *  3. THE SYNC SEED (PLN-2086 Milestone 3). A desktop-set priority is adopted
- *     only while the cloud artifact holds none, and never overwrites one.
- *
- * Two organizations throughout: a single-org fixture cannot tell a scoped write
- * from an unscoped one.
- */
 import { randomUUID } from "node:crypto";
 import {
   AGENT_SESSION_SYNC_SCHEMA_VERSION,
@@ -56,11 +38,6 @@ const RESYNCED_AT = "2026-09-21T12:30:00.000Z";
 const EXTERNAL_SESSION_ID = "iss-10332-priority-session";
 const RESYNCED_HEAD_SHA = "1033200000000000000000000000000000000002";
 
-/**
- * PLN-2086 Milestone 3: what a desktop payload claims about priority. A key
- * left out is omitted from the payload (an older desktop, or none set); a
- * string outside the vocabulary is what a newer desktop could send.
- */
 type DesktopPriority = { session?: string; branch?: string };
 
 type OrganizationFixture = {
@@ -76,10 +53,6 @@ type SeededOrganization = {
   ingest: (updatedAt: string, desktop?: DesktopPriority) => Promise<void>;
 };
 
-/**
- * The drain and every ingest before it share one transaction per case; the
- * sibling suites' bound, which stays inside the integration tier's 30s.
- */
 const DEFERRED_CASE_TX_OPTIONS = { maxWait: 5000, timeout: 20_000 };
 
 describeIfDb("ISS-10332 session and branch priority", () => {
@@ -93,11 +66,7 @@ describeIfDb("ISS-10332 session and branch priority", () => {
         priority: Priority.Low,
       });
 
-      // A later sync of the SAME run takes the session ingest's update arm...
       await seeded.ingest(RESYNCED_AT);
-      // ...and a later push of the SAME branch takes the branch ingest's. The
-      // session sync only ever CREATES a branch row, so without this the branch
-      // half would pin a write that never ran.
       const pushed = await branchService.upsertBranchArtifact({
         organizationId: seeded.organizationId,
         repositoryFullName: REPOSITORY_FULL_NAME,
@@ -108,7 +77,6 @@ describeIfDb("ISS-10332 session and branch priority", () => {
       });
       expect(pushed.ok ? pushed.value.id : null).toBe(seeded.branchId);
 
-      // Both update arms really ran: each rewrote a column it owns.
       expect(await readArtifactName(seeded.sessionId)).toBe(
         sessionNameAt(RESYNCED_AT)
       );
@@ -139,7 +107,6 @@ describeIfDb("ISS-10332 session and branch priority", () => {
         expect(await readPriority(artifactId)).toBeNull();
       }
 
-      // And the scoped write lands on my row only.
       await setPriority(mine, ArtifactType.SESSION, mine.sessionId, {
         priority: Priority.High,
       });
@@ -166,7 +133,6 @@ describeIfDb("ISS-10332 session and branch priority", () => {
         organizationId: seeded.organizationId,
         priority: Priority.High,
       });
-      // The document batch stays DOCUMENT-only: a session id is an unknown id.
       const asDocument = await artifactBulkPriorityService.batchUpdatePriority(
         [seeded.sessionId],
         Priority.High,
@@ -212,9 +178,6 @@ describeIfDb("ISS-10332 session and branch priority", () => {
   });
 
   it("declares the Postgres Priority enum in the wire ordinal's low-to-high order", async () => {
-    // `ORDER BY artifacts.priority` resolves against `pg_enum.enumsortorder`,
-    // not the Prisma client enum: an `ALTER TYPE ... ADD VALUE ... BEFORE`
-    // would reorder the database while the generated client stayed put.
     const rows = await withDb(
       (db) =>
         db.$queryRaw<{ enumlabel: string }[]>`
@@ -232,7 +195,6 @@ describeIfDb("ISS-10332 session and branch priority", () => {
   it("guards on expectedPriority, where null asserts unset and absent is unguarded", async () => {
     const seeded = await seedOrganization("a");
     try {
-      // Stored: unset. Expecting HIGH is stale and must not write.
       const stale = await artifactBulkPriorityService.updatePriority({
         artifactId: seeded.branchId,
         artifactType: ArtifactType.BRANCH,
@@ -246,14 +208,12 @@ describeIfDb("ISS-10332 session and branch priority", () => {
       expect(stale.ok ? null : stale.error.status).toBe(Status.Conflict);
       expect(await readPriority(seeded.branchId)).toBeNull();
 
-      // `null` asserts "holds none", which is true — so this one writes.
       await setPriority(seeded, ArtifactType.BRANCH, seeded.branchId, {
         priority: Priority.Urgent,
         expectedPriority: null,
       });
       expect(await readPriority(seeded.branchId)).toBe(Priority.Urgent);
 
-      // The same `null` expectation is now stale: the row holds URGENT.
       const staleNull = await artifactBulkPriorityService.updatePriority({
         artifactId: seeded.branchId,
         artifactType: ArtifactType.BRANCH,
@@ -264,7 +224,6 @@ describeIfDb("ISS-10332 session and branch priority", () => {
       expect(staleNull.ok).toBe(false);
       expect(await readPriority(seeded.branchId)).toBe(Priority.Urgent);
 
-      // Absent expectation: last-write-wins, and `null` CLEARS.
       await setPriority(seeded, ArtifactType.BRANCH, seeded.branchId, {
         priority: null,
       });
@@ -274,8 +233,6 @@ describeIfDb("ISS-10332 session and branch priority", () => {
     }
   });
 
-  // ISS-9486 ruling 2: a retried commit still carries the expectation its first
-  // attempt already moved the row off, and must not 409 against that success.
   it.each([ArtifactType.SESSION, ArtifactType.BRANCH] as const)(
     "accepts a same-value retry of a %s priority write whose expectation is stale",
     async (artifactType) => {
@@ -299,7 +256,6 @@ describeIfDb("ISS-10332 session and branch priority", () => {
         expect(retry.ok ? retry.value.changed : retry.error.code).toBe(false);
         expect(await readPriority(artifactId)).toBe(Priority.Urgent);
 
-        // A DIFFERENT value under the same stale expectation is still refused.
         const moved = await artifactBulkPriorityService.updatePriority({
           ...write,
           priority: Priority.Low,
@@ -315,28 +271,19 @@ describeIfDb("ISS-10332 session and branch priority", () => {
   );
 });
 
-// PLN-2086 Milestone 3 (steps 17-19): a priority set on the desktop in local
-// mode travels up on sync and is SEEDED — adopted only while the cloud artifact
-// holds none. Two organizations sync the same run and the same branch identity
-// throughout, so a seed that reached the other org's row would show.
 describeIfDb("ISS-10332 desktop priority seed on sync", () => {
   it("adopts a desktop priority into an artifact holding none, on create and on update, in its own org only", async () => {
-    // The unset org first, so a seed that escaped its own org would land on
-    // this row while it still holds none.
     const updated = await seedOrganization("b");
     const created = await seedOrganization("a", {
       session: Priority.Urgent,
       branch: Priority.High,
     });
     try {
-      // The create arm: the first sync already carried the priorities.
       expect(await readPriority(created.sessionId)).toBe(Priority.Urgent);
       expect(await readPriority(created.branchId)).toBe(Priority.High);
-      // The other org's identical run and branch took nothing from it.
       expect(await readPriority(updated.sessionId)).toBeNull();
       expect(await readPriority(updated.branchId)).toBeNull();
 
-      // The update arm: a later sync of an unset run seeds it.
       await updated.ingest(RESYNCED_AT, {
         session: Priority.Low,
         branch: Priority.Medium,
@@ -380,10 +327,6 @@ describeIfDb("ISS-10332 desktop priority seed on sync", () => {
   });
 
   it("keeps a web clear across a re-sync that no longer carries the desktop's priority", async () => {
-    // PR #7794 review: a desktop priority seeds HIGH, the web clears it, and
-    // the run re-syncs. The desktop stops sending a value once a confirmed sync
-    // has carried it, so the re-sync omits it — and an omission must leave the
-    // clear in place. The other org is seeded identically and never cleared.
     const cleared = await seedOrganization("a", {
       session: Priority.High,
       branch: Priority.High,
@@ -405,7 +348,6 @@ describeIfDb("ISS-10332 desktop priority seed on sync", () => {
       await cleared.ingest(RESYNCED_AT);
       await untouched.ingest(RESYNCED_AT);
 
-      // The re-sync really took the update arm.
       expect(await readArtifactName(cleared.sessionId)).toBe(
         sessionNameAt(RESYNCED_AT)
       );
@@ -414,8 +356,6 @@ describeIfDb("ISS-10332 desktop priority seed on sync", () => {
       expect(await readPriority(untouched.sessionId)).toBe(Priority.High);
       expect(await readPriority(untouched.branchId)).toBe(Priority.High);
 
-      // What the omission protects against: a payload that still carried the
-      // value — the desktop before the fix — re-seeds the cleared artifacts.
       const staleResyncAt = "2026-09-21T13:30:00.000Z";
       await cleared.ingest(staleResyncAt, {
         session: Priority.High,
@@ -436,13 +376,10 @@ describeIfDb("ISS-10332 desktop priority seed on sync", () => {
         priority: Priority.High,
       });
 
-      // An older desktop omits the field: no claim, nothing cleared.
       await seeded.ingest(RESYNCED_AT);
       expect(await readPriority(seeded.sessionId)).toBe(Priority.High);
       expect(await readPriority(seeded.branchId)).toBeNull();
 
-      // A newer desktop's member this cloud cannot read: the session is still
-      // accepted, and the value is dropped rather than seeded or rejected.
       const newerSyncAt = "2026-09-21T13:00:00.000Z";
       await seeded.ingest(newerSyncAt, {
         session: "CRITICAL",
@@ -459,23 +396,15 @@ describeIfDb("ISS-10332 desktop priority seed on sync", () => {
   });
 });
 
-// A branch the first sync cannot materialize (here: no repository authority
-// yet) is created later by the retry drain, from the durable retry row alone —
-// so that row is all that can carry the desktop's claim to it.
 describeIfDb("ISS-10332 desktop priority seed on a deferred branch", () => {
   it("seeds the claim when the retry drain materializes the branch, in its own org only", async () => {
     await joinAmbientTransactionForSessionSyncWrites(async () => {
-      // The unclaimed org first, so a seed that escaped its own org would
-      // land on this branch while it still holds none.
       const unclaimed = await createOrganizationFixture("b");
       const claimed = await createOrganizationFixture("a");
       await unclaimed.ingest(UPDATED_AT);
-      // The claim arrives on a LATER sync of the still-deferred branch, so it
-      // has to merge into the retry row the first sync wrote.
       await claimed.ingest(UPDATED_AT);
       await claimed.ingest(RESYNCED_AT, { branch: Priority.High });
 
-      // Deferred, not dropped: no branch yet, one durable retry row per org.
       expect(await branchCount(claimed.organizationId)).toBe(0);
       expect(await retryRowCount(claimed.organizationId)).toBe(1);
       expect(await retryRowCount(unclaimed.organizationId)).toBe(1);
@@ -484,8 +413,6 @@ describeIfDb("ISS-10332 desktop priority seed on a deferred branch", () => {
       await claimed.grantRepositoryAuthority();
       await drainBranchMaterializationRetries(afterRetryBackoff());
 
-      // Both retries settled by materializing, which the priorities below
-      // are read from.
       expect(await retryRowCount(claimed.organizationId)).toBe(0);
       expect(await retryRowCount(unclaimed.organizationId)).toBe(0);
       expect(
@@ -506,7 +433,6 @@ describeIfDb("ISS-10332 desktop priority seed on a deferred branch", () => {
       const fixture = await createOrganizationFixture("a");
       await fixture.ingest(UPDATED_AT, { branch: Priority.Low });
       await fixture.grantRepositoryAuthority();
-      // Another producer creates the branch first, and a user sets it.
       const pushed = await branchService.upsertBranchArtifact({
         organizationId: fixture.organizationId,
         repositoryFullName: REPOSITORY_FULL_NAME,
@@ -525,7 +451,6 @@ describeIfDb("ISS-10332 desktop priority seed on a deferred branch", () => {
 
       await drainBranchMaterializationRetries(afterRetryBackoff());
 
-      // The retry settled onto the existing row, and left its value alone.
       expect(await retryRowCount(fixture.organizationId)).toBe(0);
       expect(await readPriority(branchId)).toBe(Priority.Urgent);
     }, DEFERRED_CASE_TX_OPTIONS);
@@ -583,7 +508,6 @@ async function readBranchHeadSha(artifactId: string): Promise<string | null> {
   return row.headSha;
 }
 
-/** One org with one ingested session that created one branch. */
 async function seedOrganization(
   label: string,
   firstIngest?: DesktopPriority
@@ -602,10 +526,6 @@ async function seedOrganization(
   };
 }
 
-/**
- * One org that can sync the run, with no repository authority until it is
- * granted — before that, the run's branch cannot materialize.
- */
 async function createOrganizationFixture(
   label: string
 ): Promise<OrganizationFixture> {
@@ -661,7 +581,6 @@ function retryRowCount(organizationId: string): Promise<number> {
   );
 }
 
-/** Past the enqueue's own initial backoff, so the drain claims the row. */
 function afterRetryBackoff(): Date {
   return new Date(
     Date.now() + BranchMaterializationRetryPolicy.BaseDelayMs * 2
@@ -684,11 +603,6 @@ async function readArtifactId(
   return rows[0].id;
 }
 
-/**
- * The payload AS INGESTED: parsed by the route's own boundary schema, so a
- * desktop priority reaches the service exactly as the route would hand it on —
- * an unknown value already dropped rather than passed through.
- */
 function buildPayload(
   updatedAt: string,
   desktop?: DesktopPriority
@@ -714,8 +628,6 @@ function buildSession(
   return {
     ...(desktop.session === undefined ? {} : { priority: desktop.session }),
     externalSessionId: EXTERNAL_SESSION_ID,
-    // The name moves with the sync so the artifact update arm has a real write
-    // to make — a re-ingest that changed nothing would prove less.
     name: sessionNameAt(updatedAt),
     status: "active",
     harness: "claude",

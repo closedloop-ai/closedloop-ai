@@ -7,7 +7,6 @@ import { Result } from "@repo/api/src/types/result";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { POST } from "@/app/documents/[id]/attachments/route";
 import { MAX_FILE_SIZE_BYTES } from "@/app/documents/[id]/attachments/validators";
-import { isMcpAttachmentUploadEnabled } from "@/app/documents/attachment-upload-feature";
 import { attachmentsService } from "@/app/documents/attachments-service";
 import type { AuthContext } from "@/lib/auth/with-auth";
 import { resolveDocumentId } from "@/lib/identifier-utils";
@@ -33,9 +32,6 @@ vi.mock("@/lib/auth/with-any-auth", () => ({
 vi.mock("@/lib/identifier-utils", () => ({
   resolveDocumentId: vi.fn(async (id: string) => id),
 }));
-vi.mock("@/app/documents/attachment-upload-feature", () => ({
-  isMcpAttachmentUploadEnabled: vi.fn(),
-}));
 vi.mock("@/app/documents/attachments-service", () => ({
   AttachmentUploadError: { RateLimited: "rate_limited" },
   DeleteAttachmentErrorCode: {
@@ -54,7 +50,6 @@ vi.mock("@/app/documents/attachments-service", () => ({
     resolveInlineImages: vi.fn(),
   },
 }));
-// Mock @repo/aws with factory to prevent S3Client instantiation (requires AWS_REGION at module level)
 vi.mock("@repo/aws", () => ({
   deleteArtifact: vi.fn(),
   getSignedDownloadUrlWithDisposition: vi.fn(),
@@ -66,15 +61,8 @@ describe("POST /api/artifacts/:id/attachments media ceilings", () => {
     vi.clearAllMocks();
     mockAuthContext = createTestAuthContext();
     vi.mocked(resolveDocumentId).mockImplementation(async (id: string) => id);
-    vi.mocked(isMcpAttachmentUploadEnabled).mockResolvedValue(false);
   });
 
-  // ISS-10415 acceptance 5: one newly accepted type end to end, not just the
-  // validator. Every media type is driven, because a single-format fixture
-  // cannot tell a per-type allowance from a blanket raise of the ceiling — the
-  // "sizeBytes exceeds MAX_FILE_SIZE_BYTES" case in the sibling
-  // documents-attachments suite is its counterpart, proving a NON-media body at
-  // the same size is still rejected.
   it.each(MEDIA_MIME_TYPES)(
     "reaches requestDirectUpload for %s above the document ceiling",
     async (mimeType) => {

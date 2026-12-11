@@ -1,7 +1,3 @@
-/**
- * `reauthorizeHits`: every hit is re-checked against its source of truth for
- * the requester's org; the search projection is not an access boundary.
- */
 import { ArtifactType } from "@repo/api/src/types/artifact";
 import { SearchEntityType } from "@repo/api/src/types/search-entity-kind";
 import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
@@ -40,8 +36,6 @@ describe("reauthorizeHits", () => {
   it("drops a document whose source artifact is not org-visible (stale/deleted projection)", async () => {
     installDb({
       candidates: [],
-      // The projection still carries d-stale, but the source artifact is not
-      // under this org (moved orgs / hard-deleted): re-auth must drop it.
       visible: { [SearchEntityType.Document]: ["d-live"] },
     });
     const authorized = await reauthorizeHits(ORG, [
@@ -88,8 +82,6 @@ describe("reauthorizeHits", () => {
   it("authorizes a comment whose thread is in-org and drops a cross-org one (FEA-3930)", async () => {
     installDb({
       candidates: [],
-      // Only c-in-org exists under this org (via its thread); c-other-org does
-      // not — a cross-org/stale projection row must not leak.
       visible: { [SearchEntityType.Comment]: ["c-in-org"] },
     });
     const authorized = await reauthorizeHits(ORG, [
@@ -169,8 +161,6 @@ describe("reauthorizeHits", () => {
         entity_id: "pr1",
       }),
     ]);
-    // The PR reauth query must require the owning branch to be un-deleted, so a
-    // PR on a soft-deleted branch never resolves to a dead `/branches/…` route.
     const call = (db.pullRequestDetail.findMany as Mock).mock.calls[0][0] as {
       where: {
         branchArtifact: { is: { branch: { is: { deletedAt: unknown } } } };
@@ -187,9 +177,6 @@ describe("reauthorizeHits", () => {
     await reauthorizeHits(ORG, [
       candidate({ entity_type: SearchEntityType.Comment, entity_id: "c1" }),
     ]);
-    // A branch-anchored comment must be excluded when its anchor branch is
-    // soft-deleted (it would otherwise link to a dead branch route); session
-    // anchors are unaffected because the branch relation is absent.
     const call = (db.comment.findMany as Mock).mock.calls[0][0] as {
       where: {
         NOT: {
@@ -230,8 +217,6 @@ describe("reauthorizeHits", () => {
   it("authorizes an agent_component in-org and drops a cross-org one (FEA-4011 Slice A)", async () => {
     installDb({
       candidates: [],
-      // Only ac-in-org exists under this org; ac-other-org does not — a
-      // cross-org/stale projection row must not leak.
       visible: { [SearchEntityType.AgentComponent]: ["ac-in-org"] },
     });
     const authorized = await reauthorizeHits(ORG, [
@@ -263,9 +248,6 @@ describe("reauthorizeHits", () => {
         entity_id: "ac1",
       }),
     ]);
-    // A since-uninstalled component must be excluded so a raced/missed
-    // projection removal cannot keep it searchable (parity with the
-    // branch/PR soft-delete gate).
     const call = (db.agentComponent.findMany as Mock).mock.calls[0][0] as {
       where: { uninstalledAt: unknown };
     };
@@ -290,9 +272,6 @@ describe("reauthorizeHits", () => {
   });
 
   it("drops an agent_session hit when the org transcript gate is OFF (defense-in-depth)", async () => {
-    // Even though the SessionDetail source row exists and belongs to the org,
-    // the gate being off must hide it — a stale projection row from when it was
-    // on cannot leak.
     installDb({
       candidates: [],
       visible: { [SearchEntityType.AgentSession]: ["sess-1"] },
@@ -308,8 +287,6 @@ describe("reauthorizeHits", () => {
   });
 
   it("drops an agent_session hit whose SessionDetail is not in the org even when the gate is ON", async () => {
-    // Gate on, but the source row is not visible under this org (cross-org /
-    // stale projection): still dropped.
     installDb({
       candidates: [],
       visible: { [SearchEntityType.AgentSession]: [] },

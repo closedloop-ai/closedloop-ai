@@ -1,18 +1,3 @@
-/**
- * ISS-4923 — the exact invocation-generation ingest lane must normalize a
- * skill-shadowed phantom `command` POST-HASH.
- *
- * The load-bearing property is that the generation still ACTIVATES: the
- * `externalGenerationId` content hash is re-derived from the stored rows in
- * `completeGenerationIfReady`, and `componentKind`/`componentKey`/
- * `normalizedName` are all in that preimage. A drop-at-ingest or
- * rewrite-at-ingest guard (the shape the other two ISS-4778 lanes use) would
- * make the re-derivation diverge and reject the generation with
- * `GenerationConflict` forever, because the part ledger is already recorded.
- * These tests drive the REAL service so a future guard added on the wrong side
- * of the hash check fails here.
- */
-
 import {
   AgentComponentKind,
   ComponentResolvedState,
@@ -71,7 +56,6 @@ import { agentComponentInvocationsService } from "./component-invocations";
 const SKILL_COMPONENT_ID = "44444444-4444-4444-8444-444444444444";
 const COMMAND_COMPONENT_ID = "55555555-5555-4555-8555-555555555555";
 
-/** The RESOLVED `review` skill a `/review` slash invocation shadows. */
 const reviewSkillComponent = {
   id: SKILL_COMPONENT_ID,
   componentKind: AgentComponentKind.Skill,
@@ -81,7 +65,6 @@ const reviewSkillComponent = {
   content: null,
 };
 
-/** A GENUINE `.claude/commands/deploy.md` command that resolved. */
 const deployCommandComponent = {
   id: COMMAND_COMPONENT_ID,
   componentKind: AgentComponentKind.Command,
@@ -91,11 +74,6 @@ const deployCommandComponent = {
   content: "---\nname: deploy\n---\nShip it.",
 };
 
-/**
- * ISS-4923 (whitlockk review): the SAME genuine `/deploy` command, synced with its
- * definition text but NOT yet promoted to `resolved`. This is the row the old
- * `resolvedCommandKeys`-only predicate could not see.
- */
 const unresolvedDeployCommandWithContent = {
   id: COMMAND_COMPONENT_ID,
   componentKind: AgentComponentKind.Command,
@@ -105,10 +83,6 @@ const unresolvedDeployCommandWithContent = {
   content: "---\nname: deploy\n---\nShip it.",
 };
 
-/**
- * The PHANTOM shape: a slash-keyed command with NO definition text and no
- * resolution — the row a slash-invoked skill mints.
- */
 const unresolvedDeployCommandWithoutContent = {
   id: COMMAND_COMPONENT_ID,
   componentKind: AgentComponentKind.Command,
@@ -141,7 +115,6 @@ function ingest(part: ReturnType<typeof buildPart>) {
   });
 }
 
-/** A slash-keyed `command` invocation — the phantom shape a skill produces. */
 function slashCommandItem(
   overrides: Parameters<typeof buildItem>[0] = {}
 ): ReturnType<typeof buildItem> {
@@ -168,9 +141,6 @@ describe("ISS-4923 — skill-shadowed phantom command invocations", () => {
 
     const result = await ingest(buildPart({ allItems: [phantom] }));
 
-    // The hash check ran against the UNMODIFIED staged rows, so the generation
-    // activates. A drop/rewrite-at-ingest guard would fail this with
-    // `GenerationConflict` and no retry could ever recover it.
     expect(result).toEqual({
       ok: true,
       value: { state: AgentComponentInvocationSyncAckState.Activated },
@@ -192,8 +162,6 @@ describe("ISS-4923 — skill-shadowed phantom command invocations", () => {
       componentKey: "/deploy",
       normalizedName: "/deploy",
     });
-    // A `deploy` skill sits on the SAME target — the carve-out that matters:
-    // the resolved `/deploy` command proves the slash key is genuine.
     const { db } = installStatefulDb({
       components: [deployCommandComponent, deploySkillComponent],
     });
@@ -211,11 +179,6 @@ describe("ISS-4923 — skill-shadowed phantom command invocations", () => {
   });
 
   it("leaves a genuine command untouched when its inventory row carries definition text but has not resolved yet", async () => {
-    // ISS-4923 (whitlockk review): exact command evidence must exclude the row
-    // BEFORE the skill-inventory fallback. Without `definedCommandKeys` this row
-    // is invisible to the lane, the invocation is rewritten to `skill:deploy`,
-    // and the kind-scoped hash check then returns `GenerationConflict` on every
-    // retry until the desktop dead-letters the generation.
     const genuine = slashCommandItem({
       componentKey: "/deploy",
       normalizedName: "/deploy",
@@ -236,9 +199,6 @@ describe("ISS-4923 — skill-shadowed phantom command invocations", () => {
   });
 
   it("still normalizes when the unresolved command row carries NO definition text", async () => {
-    // The other side of the same widening: `definedCommandKeys` keys off real
-    // definition text, so a content-less unresolved row — the phantom a
-    // slash-invoked skill mints — is still folded onto the skill.
     const phantom = slashCommandItem({
       componentKey: "/deploy",
       normalizedName: "/deploy",
@@ -257,12 +217,6 @@ describe("ISS-4923 — skill-shadowed phantom command invocations", () => {
     expect(update.componentKey).toBe("deploy");
   });
 
-  // ISS-5260 (whitlockk review): the ORDERING the inventory cannot cover. A genuine
-  // `/deploy` generation can reach the cloud BEFORE its command inventory row
-  // syncs, so nothing in `vouchedCommandKeys` protects it — but the invocation
-  // carries its own definition, which is the same "this command is genuine"
-  // fact. Only the `deploy` SKILL is in the inventory here, so the inventory
-  // arms alone would fold it; the row-level gate is the whole assertion.
   it("leaves a genuine command untouched when the invocation carries its own definition CONTENT and no command row exists yet", async () => {
     const genuine = slashCommandItem({
       componentKey: "/deploy",
@@ -274,10 +228,6 @@ describe("ISS-4923 — skill-shadowed phantom command invocations", () => {
 
     const result = await ingest(buildPart({ allItems: [genuine] }));
 
-    // Without the gate this rewrites to `skill:deploy`, and
-    // `resolveDefinitionVersion` then hashes the carried content under the SKILL
-    // kind — the generation is rejected with `GenerationConflict` permanently,
-    // because `partLedgerMatches` short-circuits every retry into the same call.
     expect(result.ok).toBe(true);
     const [update] = resolutionUpdatesFrom(
       db.agentComponentInvocation.createMany
@@ -287,8 +237,6 @@ describe("ISS-4923 — skill-shadowed phantom command invocations", () => {
     expect(update.normalizedName).toBe(genuine.normalizedName);
   });
 
-  // The same ordering via the other row-level signal: a stored-row replay that
-  // carries a prior `definitionHash` but no content.
   it("leaves a genuine command untouched when the invocation carries only a definition HASH", async () => {
     const genuine = slashCommandItem({
       componentKey: "/deploy",
@@ -326,8 +274,6 @@ describe("ISS-4923 — skill-shadowed phantom command invocations", () => {
   });
 
   it("preserves a normalized name the producer already resolved past the slash key", async () => {
-    // Mirrors the backfill migration's `CASE WHEN normalized_name = phantom_key`
-    // guard: only a normalized name that IS the slash key is rewritten.
     const phantom = slashCommandItem({ normalizedName: "namespace:review" });
     const { db } = installStatefulDb({ components: [reviewSkillComponent] });
 
@@ -363,8 +309,6 @@ describe("ISS-4923 — skill-shadowed phantom command invocations", () => {
       db.agentComponentInvocation.createMany
     );
     expect(updates).toHaveLength(2);
-    // Only the phantom is re-pointed; the real skill keeps the identity it was
-    // sent with.
     expect(updates).toEqual([
       expect.objectContaining({
         externalInvocationId: phantom.externalInvocationId,
@@ -403,9 +347,6 @@ describe("ISS-4923 — skill-shadowed phantom command invocations", () => {
       ok: true,
       value: { state: AgentComponentInvocationSyncAckState.Staged },
     });
-    // Nothing is rewritten while the generation is still staged — the hash has
-    // not been checked yet, exactly like the migration's `completed_at IS NOT
-    // NULL` exclusion.
     expect(
       resolutionUpdatesFrom(db.agentComponentInvocation.createMany)
     ).toEqual([]);
@@ -435,10 +376,6 @@ describe("ISS-4923 — skill-shadowed phantom command invocations", () => {
   });
 
   it("degrades to a NULL component link when the skill is installed at more than one scope", async () => {
-    // The migration's "an ambiguous install scope stays NULL" rule: the identity
-    // repair still happens (`/review` WAS the skill `review`), but no install is
-    // fabricated. NULL is the same degraded-but-valid state the resolver already
-    // produces, and the next sync re-resolves it.
     const phantom = slashCommandItem();
     const { db } = installStatefulDb({
       components: [
@@ -455,7 +392,6 @@ describe("ISS-4923 — skill-shadowed phantom command invocations", () => {
     ).toEqual([
       expect.objectContaining({
         agentComponentId: null,
-        // The resolver's own honest ambiguity state — nothing is fabricated.
         attributionStatus: AgentComponentInvocationAttributionStatus.Ambiguous,
         componentKey: "review",
         componentKind: AgentComponentKind.Skill,

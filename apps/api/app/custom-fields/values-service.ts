@@ -18,6 +18,10 @@ import {
   type TransactionClient,
   withDb,
 } from "@repo/database";
+import {
+  type RecordWriteInTransaction,
+  writeInShape,
+} from "@/lib/record-write-in-transaction";
 import type { ArtifactCustomFieldValueError } from "./artifact-custom-field-value-contract";
 import { artifactCustomFieldValueResult } from "./artifact-custom-field-value-result";
 import { EntityNotFoundError, FieldNotFoundError } from "./custom-field-errors";
@@ -43,35 +47,14 @@ import {
   VALUE_WITH_ENUM_INCLUDE,
 } from "./value-projections";
 
-/**
- * Custom field values service - handles database operations for field settings and values.
- *
- * No auth checks here — those belong in the route layer.
- */
 export const customFieldValuesService = {
-  /**
-   * Attach a custom field to an entity by creating a CustomFieldSetting.
-   *
-   * For PROJECT entities, also cascades the setting to the project's
-   * feature-typed document artifacts within the same transaction.
-   *
-   * Verifies:
-   * - The entity exists and belongs to the organization.
-   * - The custom field belongs to the organization.
-   *
-   * Must be the outermost transaction: the cascade needs its own isolation
-   * level, and `withDb.tx` fails closed rather than join an ambient
-   * transaction whose level is already fixed at BEGIN.
-   *
-   * @throws EntityNotFoundError if the entity is not found.
-   * @throws FieldNotFoundError if the field is not found in this org.
-   */
   async attachField(
     fieldId: string,
     entityType: (typeof CustomFieldEntityType)[keyof typeof CustomFieldEntityType],
     entityId: string,
     organizationId: string,
-    input: AttachCustomFieldInput
+    input: AttachCustomFieldInput,
+    recordWrite?: RecordWriteInTransaction<{ id: string }>
   ): Promise<CustomFieldSettingWithOptions> {
     await verifyEntityExists(entityType, entityId, organizationId);
     await verifyFieldBelongsToOrg(fieldId, organizationId);
@@ -102,6 +85,7 @@ export const customFieldValuesService = {
           });
         }
 
+        await recordWrite?.(tx, { id: created.id });
         return created;
       }
     );
@@ -109,33 +93,30 @@ export const customFieldValuesService = {
     return toSettingWithOptions(setting);
   },
 
-  /**
-   * Detach a custom field from an entity by deleting its CustomFieldSetting.
-   *
-   * Verifies the entity exists and belongs to the organization before deleting.
-   *
-   * @throws EntityNotFoundError if the entity is not found.
-   */
   async detachField(
     fieldId: string,
     entityType: (typeof CustomFieldEntityType)[keyof typeof CustomFieldEntityType],
     entityId: string,
-    organizationId: string
+    organizationId: string,
+    recordWrite?: RecordWriteInTransaction<{ changed: boolean }>
   ): Promise<void> {
     await verifyEntityExists(entityType, entityId, organizationId);
 
-    await withDb((db) =>
+    const detach = (db: TransactionClient) =>
       db.customFieldSetting.deleteMany({
         where: { customFieldId: fieldId, entityType, entityId, organizationId },
-      })
-    );
+      });
+    await writeInShape(recordWrite, {
+      unrecorded: () => withDb(detach),
+      recorded: (record) =>
+        withDb.tx(async (db) => {
+          const removed = await detach(db);
+          await record(db, { changed: removed.count > 0 });
+          return removed;
+        }),
+    });
   },
 
-  /**
-   * List all custom field settings for a specific entity instance.
-   * Filtered by entityType, entityId, and organizationId.
-   * Ordered by sortOrder ascending.
-   */
   listSettings(
     entityType: (typeof CustomFieldEntityType)[keyof typeof CustomFieldEntityType],
     entityId: string,
@@ -151,25 +132,6 @@ export const customFieldValuesService = {
     });
   },
 
-  /**
-   * Get all custom field values for one entity or a batch of entities.
-   *
-   * Single entity: pass a string entityId.
-   * Batch: pass an array of entityIds — the query uses `entityId: { in: entityIds }`.
-   * Both variants include the resolved enumValue relation.
-   *
-   * PEOPLE users ARE resolved here, and must be: PEOPLE is `ResolvedOnRead`, so
-   * `toValueDetail` derives the rendered `displayValue` from these records
-   * rather than from the stored column (ISS-7215).
-   *
-   * FEA-4222 (davetho review cid 3884188153): rows whose DEFINITION does not
-   * declare this entity type are excluded. `assertFieldAppliesToEntityType`
-   * stops new ones being written; this is the other half — rows already stored
-   * before that guard existed stay quarantined instead of becoming visible the
-   * moment an admin attaches the field to this entity type. One rule enforced at
-   * both ends, including its empty-`entityTypes` legacy carve-out, so the read
-   * and the write cannot come to different answers about the same row.
-   */
   getValuesForEntity(
     entityType: (typeof CustomFieldEntityType)[keyof typeof CustomFieldEntityType],
     entityId: string | string[],
@@ -195,7 +157,6 @@ export const customFieldValuesService = {
         include: VALUE_WITH_ENUM_INCLUDE,
       });
 
-      // One batch across every row, not one per row.
       const allPeopleIds = [
         ...new Set(rows.flatMap((row) => row.peopleValueIds)),
       ];
@@ -205,54 +166,27 @@ export const customFieldValuesService = {
     });
   },
 
-  /**
-   * Set (upsert) a custom field value for a specific entity instance.
-   *
-   * Validation steps:
-   * 1. Verify entity exists and belongs to the organization.
-   * 2. Verify field belongs to the organization (and load it with enum options).
-   * 3. For ENUM fields: verify the option exists and is enabled.
-   * 4. For MULTI_ENUM fields: verify each option exists and is enabled.
-   * 5. For PEOPLE fields: verify all user IDs belong to the organization.
-   * 6. Compute the displayValue string.
-   * 7. Upsert the CustomFieldValue row.
-   *
-   * @throws EntityNotFoundError if the entity is not found.
-   * @throws FieldNotFoundError if the field is not found in this org.
-   * @throws Error for invalid enum option IDs, disabled options, or unknown user IDs.
-   */
   async setValueForEntity(
     fieldId: string,
     entityType: (typeof CustomFieldEntityType)[keyof typeof CustomFieldEntityType],
     entityId: string,
     organizationId: string,
-    rawValue: string | number | string[] | null
+    rawValue: string | number | string[] | null,
+    seedId?: string
   ): Promise<CustomFieldValueDetail> {
     const { field, referenceTargetIds, upsertArgs } = await prepareValueWrite(
       fieldId,
       entityType,
       entityId,
       organizationId,
-      rawValue
+      rawValue,
+      seedId
     );
 
-    // Only a reference write needs a transaction, because only it spans two
-    // tables. Keeping every other field type on the single-statement upsert
-    // avoids paying for an interactive transaction the write does not need.
     if (referenceTargetIds === null) {
       const upserted = await withDb((db) =>
         db.customFieldValue.upsert(upsertArgs)
       );
-      // Re-resolved rather than reusing `prepareValueWrite`'s validation map,
-      // which is one query cheaper but is read BEFORE the upsert: a rename
-      // committing in that window made a successful PUT echo a label already
-      // superseded at the moment it returned, while the very next GET — now
-      // live (ISS-7215) — showed the new one, with no concurrent event between
-      // the two to explain it (whitlockk review cid 3911294127). This makes the
-      // response equal a GET issued immediately after the write; a rename
-      // landing after THAT is ordinary read-snapshot behaviour and is not
-      // closable here. Free for a non-PEOPLE row — `resolvePeopleMap`
-      // short-circuits an empty id list without querying.
       return toValueDetail(
         upserted,
         await resolvePeopleMap(upserted.peopleValueIds, organizationId)
@@ -260,12 +194,6 @@ export const customFieldValuesService = {
     }
 
     const upserted = await withDb.tx(async (tx) => {
-      // Validating inside the transaction narrows the window between the check
-      // and the write, but it does not close it: this is a `findMany`, and at
-      // READ COMMITTED it takes no share lock, so a concurrent DELETE can still
-      // land between the two. `replaceReferenceRows` maps the resulting FK
-      // P2003 to the same 4xx — that mapping, not this ordering, is what makes
-      // a deleted target a caller error rather than a 500.
       await validateReferenceTargets(
         field,
         referenceTargetIds,
@@ -278,30 +206,18 @@ export const customFieldValuesService = {
 
       await replaceReferenceRows(tx, row.id, referenceTargetIds);
 
-      // Re-read so the returned detail carries the rows just written; the
-      // upsert's own include ran before them.
       return tx.customFieldValue.findUniqueOrThrow({
         where: { id: row.id },
         include: VALUE_WITH_ENUM_INCLUDE,
       });
     });
 
-    // Same post-write resolve as the non-transactional arm above, for the same
-    // reason. A reference row carries no people ids, so this costs no query.
     return toValueDetail(
       upserted,
       await resolvePeopleMap(upserted.peopleValueIds, organizationId)
     );
   },
 
-  /**
-   * Set one value through a caller-owned transaction.
-   *
-   * The caller owns commit and rollback so related activity rows can be
-   * persisted atomically with the value mutation. Validation remains shared
-   * with the ordinary entry point; every database write, including reference
-   * replacement, uses the supplied transaction client.
-   */
   async setValueForEntityInTransaction(
     tx: TransactionClient,
     fieldId: string,
@@ -355,18 +271,6 @@ export const customFieldValuesService = {
     };
   },
 
-  /**
-   * Runs every check {@link setValueForEntity} runs, and writes nothing.
-   *
-   * Exists so a composite request that updates an entity AND its custom fields
-   * can reject a bad field value BEFORE it commits the entity — otherwise the
-   * caller gets a 400 describing a write that already happened. It shares
-   * `prepareValueWrite` with the real write rather than restating the checks,
-   * so the two cannot drift apart and pass different payloads.
-   *
-   * Not a substitute for the write path's own validation: nothing holds a lock
-   * between this call and the later write, so the write still validates.
-   */
   async validateValueForEntity(
     fieldId: string,
     entityType: (typeof CustomFieldEntityType)[keyof typeof CustomFieldEntityType],
@@ -392,10 +296,6 @@ export const customFieldValuesService = {
     }
   },
 
-  /**
-   * Clear (delete) a custom field value for a specific entity instance.
-   * Uses deleteMany so it is a no-op if no value exists.
-   */
   clearValue(
     fieldId: string,
     entityType: (typeof CustomFieldEntityType)[keyof typeof CustomFieldEntityType],
@@ -414,7 +314,6 @@ export const customFieldValuesService = {
     });
   },
 
-  /** Delete one value through a caller-owned transaction. */
   async clearValueInTransaction(
     tx: TransactionClient,
     fieldId: string,
@@ -434,10 +333,6 @@ export const customFieldValuesService = {
   },
 };
 
-/**
- * Verifies that an entity exists and belongs to the given organization.
- * Throws EntityNotFoundError if not found.
- */
 async function verifyEntityExists(
   entityType: (typeof CustomFieldEntityType)[keyof typeof CustomFieldEntityType],
   entityId: string,
@@ -468,10 +363,6 @@ async function verifyEntityExists(
   }
 }
 
-/**
- * Verifies that a custom field belongs to the given organization.
- * Throws FieldNotFoundError if not found.
- */
 async function verifyFieldBelongsToOrg(
   fieldId: string,
   organizationId: string
@@ -488,10 +379,6 @@ async function verifyFieldBelongsToOrg(
   }
 }
 
-/**
- * Column payload shape used when building the upsert create/update data.
- * Only one value column should be populated per write; the rest remain null/[].
- */
 type ValueColumnPayload = {
   textValue: string | null;
   numberValue: number | null;
@@ -501,7 +388,6 @@ type ValueColumnPayload = {
   peopleValueIds: string[];
 };
 
-/** Returns a zeroed ValueColumnPayload (all nullable columns null, arrays empty). */
 function buildEmptyPayload(): ValueColumnPayload {
   return {
     textValue: null,
@@ -513,22 +399,10 @@ function buildEmptyPayload(): ValueColumnPayload {
   };
 }
 
-/**
- * Prisma type for a custom field with enum options — used inside setValueForEntity
- * to avoid repeating the inline query type.
- */
 type FieldWithEnumOptions = Prisma.CustomFieldGetPayload<{
   include: { enumOptions: true };
 }>;
 
-/**
- * Validates and builds the typed column payload for a field write.
- * Dispatches to type-specific helpers to keep cognitive complexity low.
- *
- * Returns the users it resolved to validate a PEOPLE value alongside the
- * payload, so the display computation and the response projection can reuse one
- * lookup instead of repeating it (empty for every other type).
- */
 async function buildValuePayload(
   fieldType: string,
   fieldId: string,
@@ -567,10 +441,6 @@ async function buildValuePayload(
   return { payload, peopleById };
 }
 
-/**
- * Validates a single enum option ID exists for the field and is enabled.
- * Returns the option ID on success.
- */
 async function validateEnumOptionExists(
   fieldId: string,
   optionId: string
@@ -594,11 +464,6 @@ async function validateEnumOptionExists(
   return optionId;
 }
 
-/**
- * Validates each option ID in a MULTI_ENUM value exists and is enabled.
- * Uses a single batch query instead of sequential lookups.
- * Returns the validated array.
- */
 async function validateMultiEnumOptions(
   fieldId: string,
   rawValue: string | number | string[]
@@ -630,14 +495,6 @@ async function validateMultiEnumOptions(
   return optionIds;
 }
 
-/**
- * Validates that all user IDs in a PEOPLE value belong to the organization, and
- * returns the records so the caller does not fetch them again.
- *
- * The size comparison is exact because `distinctIds` deduped first: Postgres
- * returns one row per matching id however often the caller repeated it, so
- * without that dedupe a repeated id would fail a valid request.
- */
 async function validatePeopleIds(
   organizationId: string,
   rawValue: string | number | string[]
@@ -652,10 +509,6 @@ async function validatePeopleIds(
   return { userIds, peopleById };
 }
 
-/**
- * Maps a Prisma CustomField+enumOptions record to the CustomFieldWithOptions API shape.
- * Used to call computeDisplayValue without duplicating the mapping logic.
- */
 function toFieldWithOptions(
   field: FieldWithEnumOptions
 ): CustomFieldWithOptions {
@@ -691,35 +544,11 @@ function toFieldWithOptions(
   };
 }
 
-/**
- * Normalizes a multi-valued raw value into a list of distinct IDs.
- *
- * Deduplication is load-bearing, not cosmetic: the MULTI_ENUM and PEOPLE
- * validators above decide "does every requested ID exist?" by comparing this
- * length against the row count of an `id: { in: ... }` query, and Postgres
- * returns one row per matching id regardless of how often the caller repeated
- * it. Without this, a repeated id makes a valid request fail — and fail
- * describing the wrong cause, since the set difference that builds the error
- * message is empty.
- */
 function distinctIds(rawValue: string | number | string[]): string[] {
   const ids = Array.isArray(rawValue) ? rawValue : [String(rawValue)];
   return [...new Set(ids)];
 }
 
-/**
- * Collapses repeats in the ID-list field types before the write is built, so
- * the stored ID columns and the computed displayValue derive from one list.
- *
- * MULTI_ENUM needs it: computeDisplayValue maps the raw value option by
- * option, so a repeat would render twice beside a single stored ID.
- *
- * The PEOPLE arm used to be defensive only, because its display path resolved
- * names through an `id: { in: ... }` query that collapsed repeats on its own.
- * ISS-7215 made it LOAD-BEARING: both the cached sort key and the rendered
- * string now walk the stored id array through a keyed lookup, so a repeat left
- * in place would render that person twice in one of them. Do not drop this arm.
- */
 function normalizeIdListValue(
   fieldType: string,
   rawValue: string | number | string[] | null
@@ -736,15 +565,6 @@ function normalizeIdListValue(
   return rawValue;
 }
 
-/**
- * Canonicalizes a raw input before both the stored columns and the displayValue
- * are derived from it, so the two can never disagree.
- *
- * The DURATION arm is what makes the round trip real: a caller may send
- * `"1h 12m"`, and it is resolved to milliseconds HERE, in the service, rather
- * than in the editor. `computeDisplayValue` therefore renders the same stored
- * number every client will read back, whatever spelling went in.
- */
 function normalizeRawValue(
   fieldType: string,
   numberFormat: NumberFormat | null,
@@ -758,37 +578,11 @@ function normalizeRawValue(
     numberFormat === NumberFormat.Duration &&
     !Array.isArray(rawValue)
   ) {
-    // validateValueType already rejected anything unparseable, so the coercion
-    // cannot be null here; the fallback keeps the type honest rather than
-    // asserting.
     return coerceCustomFieldDurationMs(rawValue) ?? rawValue;
   }
   return normalizeIdListValue(fieldType, rawValue);
 }
 
-/**
- * The `ArtifactType` each artifact-backed entity type resolves to.
- *
- * DOCUMENT, SESSION and BRANCH all address the same `artifacts` table by
- * `Artifact.id`, so an id-only lookup would happily accept a session id
- * presented as a DOCUMENT. Carrying the type into the WHERE is what makes the
- * declared entity type binding (ISS-7209).
- *
- * Exhaustive over every non-PROJECT entity type on purpose: adding DEPLOYMENT
- * to `CustomFieldEntityType` must fail typecheck here rather than silently
- * resolve to `type: undefined`, which Prisma reads as "no type filter". The
- * local annotation is what carries that, so it must not be dropped.
- *
- * Built on FIRST USE, not at module scope. `ArtifactType` is a generated Prisma
- * runtime value, so dereferencing it while this module is being imported made
- * merely importing it — even transitively, through the values-service graph —
- * require a fully-populated `@repo/database`. A suite that mocks that module
- * partially then dies at COLLECTION with an opaque error naming none of the
- * files involved, which is what happened to two unrelated suites in this repo.
- * Deferring the dereference to the one path that needs it narrows the blast
- * radius to a test that actually exercises artifact lookup, where it surfaces
- * as an ordinary assertion failure.
- */
 let artifactTypeByEntityType: Record<
   Exclude<CustomFieldEntityType, typeof CustomFieldEntityType.Project>,
   ArtifactType
@@ -808,22 +602,13 @@ function getArtifactTypeForEntityType(
   return artifactTypeByEntityType[entityType];
 }
 
-/**
- * Resolves and validates everything a value write needs, without writing.
- *
- * Shared by {@link customFieldValuesService.setValueForEntity} and
- * {@link customFieldValuesService.validateValueForEntity} so the dry run and
- * the real write apply the same checks to the same normalized payload. Target
- * EXISTENCE is deliberately NOT checked here: the write path checks it inside
- * its own transaction, and the dry run checks it separately, because the two
- * have different transaction contexts to run it in.
- */
 async function prepareValueWrite(
   fieldId: string,
   entityType: (typeof CustomFieldEntityType)[keyof typeof CustomFieldEntityType],
   entityId: string,
   organizationId: string,
-  rawValue: string | number | string[] | null
+  rawValue: string | number | string[] | null,
+  seedId?: string
 ) {
   await verifyEntityExists(entityType, entityId, organizationId);
 
@@ -855,8 +640,6 @@ async function prepareValueWrite(
     rawValue
   );
 
-  // Shape and cardinality are decided up front so a malformed value never
-  // opens a transaction, and so the dry run rejects it without one either.
   const referenceTargetIds = isReferenceFieldType(fieldType)
     ? normalizeReferenceIds(fieldType, normalizedValue ?? [])
     : null;
@@ -886,6 +669,7 @@ async function prepareValueWrite(
       },
     },
     create: {
+      ...(seedId === undefined ? {} : { id: seedId }),
       customFieldId: fieldId,
       organizationId,
       entityType,
@@ -896,31 +680,9 @@ async function prepareValueWrite(
     include: VALUE_WITH_ENUM_INCLUDE,
   };
 
-  // `peopleById` stays local: it is the map the CACHED `display_value` above is
-  // built from, and the write path deliberately no longer renders its response
-  // from it (see `setValueForEntity`).
   return { field, referenceTargetIds, upsertArgs };
 }
 
-/**
- * FEA-4222 (davetho review cid 3884188153) — a value may only be written for
- * an entity type its DEFINITION declares.
- *
- * The write path verified that the entity and the field each belong to the
- * organization and never that they belong to EACH OTHER, so a
- * `PUT /agent-sessions/{id}/custom-field-values/{fieldId}` naming a
- * Document-only field stored a Session value against it. Nothing rendered that
- * row while the field stayed Document-only, which is what made it quiet: the
- * value surfaced later, as pre-existing data, the moment an admin attached the
- * field to Sessions. Validate at the boundary and store valid-or-absent.
- *
- * An EMPTY `entityTypes` is accepted rather than rejected. The column is
- * `@default([])`, so every field created before entity scoping existed carries
- * one, and rejecting them would turn a hardening fix into a breaking change for
- * writes that work today on Documents and Projects. Empty means "unscoped
- * legacy field", not "applies to nothing" — and no UI offers one anyway, since
- * every consumer filters with `entityTypes.includes(...)`.
- */
 function assertFieldAppliesToEntityType(
   entityTypes: readonly string[],
   entityType: (typeof CustomFieldEntityType)[keyof typeof CustomFieldEntityType],
@@ -934,18 +696,11 @@ function assertFieldAppliesToEntityType(
   );
 }
 
-/** The columns the enum-option validators decide on. */
 type EnumOptionValidationRow = {
   id: string;
   enabled: boolean;
 };
 
-/**
- * One constant for the single-option and batch validators: "exists and is
- * enabled" is one rule, and both paths must answer it from the same columns.
- * `enabled` is the decision; `id` names the offending option in the batch
- * path's error.
- */
 const ENUM_OPTION_VALIDATION_SELECT = {
   id: true,
   enabled: true,

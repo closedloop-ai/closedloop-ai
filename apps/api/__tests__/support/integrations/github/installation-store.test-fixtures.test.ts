@@ -4,18 +4,6 @@ import {
   createInstallationRepositoryDelegate,
 } from "./installation-store.test-fixtures";
 
-/**
- * ISS-6666: the delegates are the oracle every installation-service assertion
- * reads its end state from, so their own filter resolution needs direct
- * coverage. A `where` form the delegate resolves wrongly does not fail loudly —
- * it returns an empty result, and a suite asserting "the row the service must
- * not touch was not touched" passes against nothing.
- *
- * Root `AND`/`OR`/`NOT` are the forms that failure mode actually hit: they were
- * looked up as if they were columns named "OR"/"AND"/"NOT", found absent on
- * every row, and excluded everything.
- */
-
 const LIST_FORM_NOT_ERROR = /list-form NOT/;
 const CLAUSE_LIST_ERROR = /must be an/;
 const MISSING_ROW_ERROR = /P2025/;

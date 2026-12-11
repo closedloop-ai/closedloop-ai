@@ -33,13 +33,6 @@ import { GET as branchByClientIdGet } from "../branches/[id]/trace-comments/by-c
 import { maxDuration as branchCollectionMaxDuration } from "../branches/[id]/trace-comments/route";
 import { traceCommentsService } from "./service";
 
-/**
- * ISS-11113: `GET .../trace-comments/by-client-id/{clientId}` is the collection
- * read narrowed to one create's `clientId`, on both target routes. Route-level
- * only — the narrowing itself is proven against the service in
- * `service.by-client-id.test.ts`.
- */
-
 const SESSION_ID = "session-1";
 const BRANCH_ID = "branch-1";
 const CLIENT_ID = "local-4f1c";
@@ -139,8 +132,6 @@ describe("GET by-client-id (ISS-11113)", () => {
 });
 
 describe("the create route's ceiling (ISS-11113)", () => {
-  // The desktop waits this long before it believes a create never landed, so
-  // the routes that run creates must declare exactly it.
   it("both collection routes declare the shared create ceiling", () => {
     expect(sessionCollectionMaxDuration).toBe(
       TRACE_COMMENT_CREATE_MAX_DURATION_SECONDS

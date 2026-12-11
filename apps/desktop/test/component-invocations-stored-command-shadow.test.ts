@@ -1,18 +1,3 @@
-/**
- * @file component-invocations-stored-command-shadow.test.ts
- * @description ISS-4778: skill-shadow suppression on the STORED-ROW rebuild.
- *
- * Migration `0045_iss4778_phantom_command_backfill` stamps `data_revision = 0`
- * on every phantom-bearing session, which hands it to the boot rebuild. A
- * session whose transcript is gone takes the stored-row fallback, and that
- * fallback re-emits every entry in `sessions.metadata.slashCommands`. Without
- * the same suppression the parse path applies (ISS-4775 Part 1), it re-mints the
- * `/review` component the migration just deleted, re-inserts its invocation, and
- * rebuilds the usage rollup off it — undoing the repair on the next boot.
- *
- * Split out of `component-invocations-materialization.test.ts`, which is a
- * grandfathered shrink-only file (root AGENTS.md → File Size and Organization).
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -41,8 +26,6 @@ describe("ISS-4778 stored-row skill/command shadow suppression", () => {
         slashInvokedSkillSession(sessionId),
         "claude"
       );
-      // The fallback's actual input: the slash entry IS still on the session
-      // metadata, so suppression has to happen on the stored-row path itself.
       assert.deepEqual(await storedSlashCommandNames(db, sessionId), [
         COMMAND_KEY,
       ]);
@@ -53,8 +36,6 @@ describe("ISS-4778 stored-row skill/command shadow suppression", () => {
       assert.deepEqual(await commandInvocationKeys(db, sessionId), []);
       assert.deepEqual(await commandComponentKeys(db), []);
       assert.deepEqual(await commandUsageKeys(db, sessionId), []);
-      // The real skill is still materialized — suppression drops the shadow,
-      // not the invocation evidence.
       assert.deepEqual(await skillInvocationKeys(db, sessionId), [SKILL_KEY]);
     } finally {
       await db.close();
@@ -62,10 +43,6 @@ describe("ISS-4778 stored-row skill/command shadow suppression", () => {
     }
   });
 
-  // The carve-out, on the stored-row path: a `/review` that DID resolve against
-  // a real `.claude/commands/review.md` is a genuine command even though a
-  // `review` skill also ran. The stored path has no `definitionSnapshot`, so it
-  // reads that fact from the durable inventory's `resolved_state` instead.
   test("the stored-row rebuild keeps a RESOLVED command that shares a skill's bare name", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "aci-stored-resolved-"));
     const db = await openDb(dir);
@@ -109,10 +86,6 @@ function openDb(dir: string): Promise<Db> {
   });
 }
 
-/**
- * A session that fired the SKILL `review` by typing `/review` — the exact shape
- * that minted the ISS-4775 phantom: a slash entry AND a `Skill` tool use.
- */
 function slashInvokedSkillSession(
   sessionId: string
 ): ReturnType<typeof makeSession> {

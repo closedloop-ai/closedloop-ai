@@ -16,9 +16,11 @@ vi.mock("./bind-awaiting-claim", () => ({
 }));
 vi.mock("./operation-receipt-writer", () => ({
   recordOperationReceipt: vi.fn(),
+  recordOperationReceipts: vi.fn(),
   recordRejectedOperationReceipt: vi.fn(),
 }));
 
+import { asTx } from "@/__tests__/utils/db-helpers";
 import { bindAwaitingClaimForReceipt } from "./bind-awaiting-claim";
 import {
   createRecorderForRequest,
@@ -26,7 +28,10 @@ import {
   recordRejectionForClientError,
 } from "./operation-receipt-recorder";
 import type { OperationReceiptRequest } from "./operation-receipt-request";
-import { recordOperationReceipt } from "./operation-receipt-writer";
+import {
+  recordOperationReceipt,
+  recordOperationReceipts,
+} from "./operation-receipt-writer";
 
 const COMMITTED_RECEIPT: OperationReceipt = {
   operationId: "clop_receipt-1",
@@ -45,7 +50,24 @@ describe("recordRejectionForClientError", () => {
 
     expect(recorder.rejected).toHaveBeenCalledWith(
       OperationKind.UpdateFields,
-      undefined
+      undefined,
+      400
+    );
+  });
+
+  it("carries the answered status, not a fixed one, so 404 is distinguishable", async () => {
+    const recorder = fakeRecorder(undefined);
+
+    await recordRejectionForClientError(
+      new Response(null, { status: 404 }),
+      recorder,
+      OperationKind.Attach
+    );
+
+    expect(recorder.rejected).toHaveBeenCalledWith(
+      OperationKind.Attach,
+      undefined,
+      404
     );
   });
 
@@ -106,6 +128,35 @@ describe("settle", () => {
     );
   });
 
+  it("late-binds every receipt one recordMany wrote, in order", async () => {
+    const receiptIds = [randomUUID(), randomUUID(), randomUUID()];
+    vi.mocked(recordOperationReceipts).mockResolvedValueOnce(
+      receiptIds.map((receiptId) => ({
+        operationId: formatOperationId(receiptId),
+        outcome: OperationReceiptOutcome.Committed,
+      }))
+    );
+    const recorder = createRecorderForRequest(
+      receiptRequest({ clientCallId: "toolu_batch_move" })
+    );
+
+    await recorder.recordMany(
+      asTx({}),
+      receiptIds.map(() => ({
+        operationKind: OperationKind.Move,
+        outcome: OperationReceiptOutcome.Committed,
+      }))
+    );
+    await recorder.settle();
+
+    expect(vi.mocked(bindAwaitingClaimForReceipt).mock.calls).toEqual(
+      receiptIds.map((receiptId) => [receiptId, ORGANIZATION_ID])
+    );
+    expect(recorder.receipt?.operationId).toBe(
+      formatOperationId(receiptIds[2] ?? "")
+    );
+  });
+
   it("late-binds a receipt that carries only a fingerprint", async () => {
     const receiptId = await recordAndSettle(
       receiptRequest({ requestFingerprint: "fp_settle" })
@@ -138,6 +189,7 @@ function fakeRecorder(
 } {
   return {
     record: vi.fn(),
+    recordMany: vi.fn(),
     recordStandalone: vi.fn(),
     rejected: vi.fn<OperationReceiptRecorder["rejected"]>(
       async () => undefined
@@ -163,7 +215,6 @@ function receiptRequest(
   };
 }
 
-/** Records one committed receipt, settles, and returns its receipt id. */
 async function recordAndSettle(
   request: OperationReceiptRequest
 ): Promise<string> {

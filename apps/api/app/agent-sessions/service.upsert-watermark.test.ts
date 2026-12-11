@@ -1,14 +1,3 @@
-/**
- * ISS-4678: the ingestion watermark (`ComputeTarget.lastAgentSessionSyncAt`)
- * must advance ONLY when a batch actually lands session rows. The pure
- * `stampIngestSyncWatermark` decision is covered by ingest-sync-stamp.test.ts;
- * these tests drive the REAL `upsertSessions` path so the `persistedSessionCount`
- * WIRING between the loop and the stamp cannot silently break while the helper
- * suite stays green (whitlockk review, PR #4187).
- *
- * Asserts the observable `computeTarget.updateMany` write: fired for a batch that
- * persists a row, and NOT fired for an accepted empty batch (zero rows landed).
- */
 import {
   AGENT_SESSION_SYNC_SCHEMA_VERSION,
   AgentSessionSyncMode,
@@ -26,13 +15,21 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@repo/database", () => ({
+  ArtifactSubtype: { FEATURE: "FEATURE", ISSUE: "ISSUE" },
   ArtifactType: {
     DOCUMENT: "DOCUMENT",
     BRANCH: "BRANCH",
     SESSION: "SESSION",
   },
   GitHubInstallationStatus: { ACTIVE: "ACTIVE" },
-  Prisma: { DbNull: mocks.dbNull },
+  Prisma: {
+    DbNull: mocks.dbNull,
+    sql: (strings: TemplateStringsArray, ...values: unknown[]) => ({
+      strings,
+      values,
+    }),
+    join: (values: unknown[]) => ({ values }),
+  },
   withDb: mocks.withDb,
 }));
 
@@ -90,11 +87,6 @@ function buildContext() {
   };
 }
 
-/**
- * Minimal transaction-level DB mock driving upsertSessions to the
- * sessionDetail.upsert call (create arm; no existing row, no refs, no events).
- * Exposes computeTarget.updateMany — the write stampIngestSyncWatermark performs.
- */
 function installDb(
   options: { committedRevisionByExternalId?: Record<string, number> } = {}
 ) {
@@ -114,9 +106,6 @@ function installDb(
       updateMany: computeTargetUpdateMany,
     },
     sessionDetail: {
-      // Goal stage 2: a session listed in `committedRevisionByExternalId`
-      // already exists on the server at that `dataRevision`, which is how a
-      // deterministic FEA-3595 stale-revision (foreign) chunk is staged.
       findUnique: vi.fn(
         (args: {
           where: {
@@ -188,9 +177,13 @@ describe("upsertSessions — ISS-4678/ISS-4827 watermark wiring", () => {
       buildPayload([buildSyncedSession()])
     );
 
-    expect(computeTargetUpdateMany).toHaveBeenCalledTimes(2);
-    const attemptUpdateArg = computeTargetUpdateMany.mock.calls[0][0];
-    const landedUpdateArg = computeTargetUpdateMany.mock.calls[1][0];
+    expect(computeTargetUpdateMany).toHaveBeenCalledTimes(3);
+    expect(
+      computeTargetUpdateMany.mock.calls[0][0].data
+        .lastAgentSessionSyncSucceededAt
+    ).toBeInstanceOf(Date);
+    const attemptUpdateArg = computeTargetUpdateMany.mock.calls[1][0];
+    const landedUpdateArg = computeTargetUpdateMany.mock.calls[2][0];
     expect(attemptUpdateArg.where.id).toBe(COMPUTE_TARGET_ID);
     expect(landedUpdateArg.where.id).toBe(COMPUTE_TARGET_ID);
     expect(attemptUpdateArg.data.lastAgentSessionSyncAttemptAt).toBeInstanceOf(
@@ -199,14 +192,6 @@ describe("upsertSessions — ISS-4678/ISS-4827 watermark wiring", () => {
     expect(landedUpdateArg.data.lastAgentSessionSyncAt).toBeInstanceOf(Date);
   });
 
-  // Goal stage 2 (atomic row-level ack): the desktop clears its durable outbox
-  // rows keyed on the `acceptedSessionIds` the server echoes, and that echo is
-  // built from THIS return value. `upsertSessionSlice` returns false for a
-  // foreign chunk WITHOUT throwing, so an `accepted: true` batch can legally
-  // contain a session the server never stored — if that id were reported as
-  // persisted, the desktop would delete the only durable record of it. A test
-  // against a mocked `upsertBatch` cannot catch a regression here, because the
-  // value under test is computed by the REAL loop below.
   it("goal stage 2: persistedSessionIds reports ONLY the sessions the loop actually wrote", async () => {
     installDb({ committedRevisionByExternalId: { "ext-sess-stale": 41 } });
 
@@ -214,9 +199,7 @@ describe("upsertSessions — ISS-4678/ISS-4827 watermark wiring", () => {
       buildContext(),
       buildPayload([
         buildSyncedSession({ externalSessionId: "ext-sess-written" }),
-        // FEA-3595 stale revision: the server already holds revision 41 and the
-        // desktop re-posts 39, so resolveChunkGating flags it foreign and the
-        // slice is skipped — the batch still succeeds.
+
         buildSyncedSession({
           externalSessionId: "ext-sess-stale",
           dataRevision: 39,
@@ -243,35 +226,27 @@ describe("upsertSessions — ISS-4678/ISS-4827 watermark wiring", () => {
     );
 
     expect(result.persistedSessionIds).toEqual([]);
-    // The same derived count still drives the ISS-4678 landed-data watermark:
-    // zero rows landed, so only the attempt watermark is stamped.
-    expect(computeTargetUpdateMany).toHaveBeenCalledTimes(1);
-    expect(computeTargetUpdateMany.mock.calls[0][0].data).not.toHaveProperty(
+
+    expect(computeTargetUpdateMany).toHaveBeenCalledTimes(2);
+    expect(computeTargetUpdateMany.mock.calls[1][0].data).not.toHaveProperty(
       "lastAgentSessionSyncAt"
     );
   });
 
-  it("does NOT advance the LANDED-DATA watermark for an accepted empty batch (zero rows land)", async () => {
+  it("moves only the SUCCESS watermark for an accepted empty batch (ISS-14953)", async () => {
     const { computeTargetUpdateMany } = installDb();
 
     await agentSessionsService.upsertSessions(buildContext(), buildPayload([]));
 
-    // ISS-4827: the accepted empty batch DOES stamp the attempt watermark — it
-    // is proof the desktop reached the cloud — while the landed-data watermark
-    // the stall detector reads stays untouched.
+    // A batch with no sessions is a successful sync, and not an attempt to land
+    // data: counting it would page an org with older history as stalled.
     expect(computeTargetUpdateMany).toHaveBeenCalledTimes(1);
-    const updateArg = computeTargetUpdateMany.mock.calls[0][0];
-    expect(updateArg.data).not.toHaveProperty("lastAgentSessionSyncAt");
-    expect(updateArg.data.lastAgentSessionSyncAttemptAt).toBeInstanceOf(Date);
+    const { data } = computeTargetUpdateMany.mock.calls[0][0];
+    expect(data.lastAgentSessionSyncSucceededAt).toBeInstanceOf(Date);
+    expect(data).not.toHaveProperty("lastAgentSessionSyncAttemptAt");
+    expect(data).not.toHaveProperty("lastAgentSessionSyncAt");
   });
 
-  // Review, PR #4256: the in-transaction stamp is the LAST statement in the
-  // ingest transaction, so an `AGENT_SESSION_UPSERT_TX_TIMEOUT_MS` timeout or
-  // any mid-transaction throw rolled it back with the data — leaving the attempt
-  // watermark ageing in lockstep with the landed-data one, so a fleet whose
-  // every batch fails read as QUIET ("nothing is even trying") instead of
-  // STALLED. The failure-path stamp records it from outside the rolled-back
-  // transaction.
   it("stamps the ATTEMPT watermark when an ACCEPTED batch fails inside its transaction", async () => {
     const { computeTargetUpdateMany } = installDb();
     const txFailure = new Error("Transaction already closed");
@@ -282,15 +257,12 @@ describe("upsertSessions — ISS-4678/ISS-4827 watermark wiring", () => {
         buildContext(),
         buildPayload([buildSyncedSession()])
       )
-      // The original ingest failure must still reach the caller — the stamp is
-      // best-effort and never replaces it.
     ).rejects.toBe(txFailure);
 
     expect(computeTargetUpdateMany).toHaveBeenCalledTimes(1);
     const updateArg = computeTargetUpdateMany.mock.calls[0][0];
     expect(updateArg.where.id).toBe(COMPUTE_TARGET_ID);
-    // ONLY the attempt watermark: the transaction rolled back, so no session
-    // rows landed and the landed-data watermark must not move.
+
     expect(updateArg.data).not.toHaveProperty("lastAgentSessionSyncAt");
     expect(updateArg.data.lastAgentSessionSyncAttemptAt).toBeInstanceOf(Date);
   });
@@ -298,17 +270,12 @@ describe("upsertSessions — ISS-4678/ISS-4827 watermark wiring", () => {
   it("stamps the LANDED-DATA watermark for partial legacy batch progress", async () => {
     const { computeTargetUpdateMany } = installDb();
     const txFailure = new Error("Transaction already closed");
-    // The slice's own outcome shape (ISS-5648): `persisted` is what the landed-
-    // data watermark counts, and the two fold flags are the per-source tallies
-    // the batch-level telemetry aggregates.
+
     mocks.withDb.tx
-      // The slice's result shape (FEA-1718 + ISS-5648): `persisted` feeds
-      // `persistedSessionCount`, a null `loopBacklink` means this session named
-      // no loop so no back-link write follows the commit, and the two fold flags
-      // feed the batch-level retired-status tally.
+
       .mockResolvedValueOnce({
         persisted: true,
-        // PLN-1775 M1: the post-commit discovery tally this slice contributes.
+
         observedRepositoryFullNames: [],
       })
       .mockRejectedValueOnce(txFailure);
@@ -324,6 +291,10 @@ describe("upsertSessions — ISS-4678/ISS-4827 watermark wiring", () => {
     ).rejects.toBe(txFailure);
 
     expect(computeTargetUpdateMany).toHaveBeenCalledTimes(2);
+    for (const [update] of computeTargetUpdateMany.mock.calls) {
+      // ISS-14953: a batch that failed is not a successful sync.
+      expect(update.data).not.toHaveProperty("lastAgentSessionSyncSucceededAt");
+    }
     const attemptUpdateArg = computeTargetUpdateMany.mock.calls[0][0];
     const landedUpdateArg = computeTargetUpdateMany.mock.calls[1][0];
     expect(attemptUpdateArg.data.lastAgentSessionSyncAttemptAt).toBeInstanceOf(

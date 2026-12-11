@@ -1,26 +1,8 @@
 import type { S3Client } from "@aws-sdk/client-s3";
 import { z } from "zod";
 
-/**
- * ISS-12056: a vibe environment shares stage's buckets, so every key it sends
- * is moved under its own per-schema prefix here, below every caller. Callers
- * keep writing the keys they always wrote; the prefix is added on the way out
- * and stripped from listed keys on the way back, so nothing above the client
- * can see or forget it.
- *
- * Applied as an `initialize` step middleware, which also runs for presigned
- * URLs: `getSignedUrl` resolves the command against a clone of the client's
- * stack, so a URL handed to a browser or Desktop points at the prefixed key.
- */
 export type S3KeyspacePrefixResolver = () => Promise<string>;
 
-/**
- * ISS-12135: on a `Symbol.for` slot rather than a module binding. apps/api
- * installs the resolver from its instrumentation entry, and a route bundle can
- * carry its own copy of this module; a module binding left the route's copy
- * with no resolver, so a vibe preview signed transcript URLs at stage's
- * unprefixed keys.
- */
 const PREFIX_RESOLVER_SLOT = Symbol.for(
   "closedloop.aws.s3KeyspacePrefixResolver"
 );
@@ -29,14 +11,12 @@ type PrefixResolverSlot = {
   [PREFIX_RESOLVER_SLOT]?: S3KeyspacePrefixResolver | null;
 };
 
-/** `null` removes the resolver, and every key is sent as given. */
 export function setKeyspacePrefixResolver(
   resolver: S3KeyspacePrefixResolver | null
 ): void {
   prefixResolverSlot()[PREFIX_RESOLVER_SLOT] = resolver;
 }
 
-/** Idempotent: re-adding replaces the same named middleware. */
 export function installKeyspacePrefixMiddleware(client: S3Client): void {
   client.middlewareStack.add(keyspacePrefixMiddleware, {
     step: "initialize",
@@ -46,7 +26,6 @@ export function installKeyspacePrefixMiddleware(client: S3Client): void {
   });
 }
 
-/** The key-bearing input fields any command this package sends can carry. */
 const keyedInputSchema = z.object({
   Key: z.string().optional(),
   Prefix: z.string().optional(),
@@ -59,7 +38,6 @@ const keyedInputSchema = z.object({
 
 const optionalKeyEntry = z.looseObject({ Key: z.string().optional() });
 
-/** The key-bearing output fields, stripped so callers never see the prefix. */
 const keyedOutputSchema = z.object({
   Key: z.string().optional(),
   Prefix: z.string().optional(),
@@ -74,10 +52,6 @@ const keyedOutputSchema = z.object({
 
 const KEYSPACE_PREFIX_MIDDLEWARE_NAME = "closedloopKeyspacePrefixMiddleware";
 
-/**
- * Listing commands scope to the prefix even when the caller passed none, so an
- * unprefixed listing cannot walk stage's objects.
- */
 const LISTING_COMMANDS: ReadonlySet<string> = new Set([
   "ListObjectsV2Command",
   "ListObjectsCommand",
@@ -109,10 +83,6 @@ function keyspacePrefixMiddleware<I extends object, O extends object>(
   };
 }
 
-/**
- * A resolver failure rejects the S3 call. Falling back to no prefix would put
- * a vibe environment's writes into stage's keyspace.
- */
 async function resolveKeyspacePrefix(): Promise<string> {
   const prefixResolver = prefixResolverSlot()[PREFIX_RESOLVER_SLOT] ?? null;
   if (prefixResolver === null) {
@@ -184,10 +154,6 @@ function stripOutput<O extends object>(output: O, prefix: string): O {
   return { ...output, ...overrides };
 }
 
-/**
- * `CopySource` is `[/]bucket/url-encoded-key[?versionId=...]`; the prefix is
- * inserted after the bucket, encoded the way callers encode their keys.
- */
 function prefixCopySource(copySource: string, prefix: string): string {
   const lead = copySource.startsWith("/") ? "/" : "";
   const rest = copySource.slice(lead.length);

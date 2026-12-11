@@ -30,12 +30,6 @@ const TOGGLE_LABEL = "Score sessions for frustration";
 const ADMIN_REQUIRED_TEXT =
   "That change needs an organization admin. Your setting is unchanged.";
 
-/**
- * The PRODUCTION client factory, not a bare `QueryClient` (#6392, tamsinb).
- * `makeQueryClient` installs the default `mutations.onError` that toasts every
- * rejected mutation; a bare client omits it, so this file could not see the
- * generic toast that used to land on top of each inline save outcome below.
- */
 function renderPanel() {
   const queryClient = makeQueryClient({ gcTime: 0 });
   const wrapper = ({ children }: { children: ReactNode }) => (
@@ -55,9 +49,6 @@ describe("OtherLabsSettingsPanel read states", () => {
   });
 
   it("renders no switch at all until the setting has actually been read", async () => {
-    // AC3: a Labs control must stay default-off. An unread value must never be
-    // painted as a position, in EITHER direction — a switch showing "off" for a
-    // setting that is really on is the same lie as the reverse.
     let resolveRead: ((value: unknown) => void) | undefined;
     mockApiClient.get.mockReturnValue(
       new Promise((resolve) => {
@@ -112,9 +103,6 @@ describe("OtherLabsSettingsPanel save outcomes", () => {
   });
 
   it("says a refused save needs an admin, not that it should be retried", async () => {
-    // The write is admin-gated by the route. Hiding the switch is NOT the
-    // boundary — the server refuses — so the panel must report the refusal
-    // honestly instead of the generic "Try again", which cannot work.
     const user = userEvent.setup();
     mockApiClient.get.mockResolvedValue({ calculateSessionFrustration: false });
     mockApiClient.put.mockRejectedValue(new ApiError("denied", 403));
@@ -126,9 +114,6 @@ describe("OtherLabsSettingsPanel save outcomes", () => {
     expect(
       screen.queryByText(ORG_POLICY_SAVE_FAILED_MESSAGE)
     ).not.toBeInTheDocument();
-    // And ONLY that sentence. The shared client's default mutation handler used
-    // to add a generic "Operation failed" toast beside this alert, so a member
-    // was told both that the change went wrong and that it needs an admin.
     expect(toastCalls).toEqual([]);
   });
 

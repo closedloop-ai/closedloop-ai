@@ -2,18 +2,6 @@
 
 import { useCallback, useState } from "react";
 
-/**
- * Layers filter-context force-expansion on top of the persisted group
- * expansion state.
- *
- * `contextExpandedIds` are nodes retained only as context for a matching
- * descendant when a project filter is active — they default to expanded
- * (overriding stored state) so the matching descendant is visible. An explicit
- * user collapse must still win, so collapses on context nodes are tracked in
- * local state rather than the persisted store: the forced-open default only
- * applies while the filter retains the node as context, and writing it through
- * to localStorage would leak filter-session state into the unfiltered view.
- */
 export function useContextGroupExpansion({
   contextExpandedIds,
   defaultExpanded = false,

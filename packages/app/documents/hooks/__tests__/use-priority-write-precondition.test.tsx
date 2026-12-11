@@ -29,23 +29,6 @@ import { renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-/**
- * ISS-9440 — the priority precondition has to be REACHED, not merely
- * implemented.
- *
- * `apps/api` owns the compare-and-set itself, and its own suites pin it. What
- * those suites cannot see is whether any shipped caller ever sends the field:
- * a guard no client transmits leaves every real priority edit last-write-wins
- * and makes the 409 dead code the moment it merges.
- *
- * So these cases do not assert that a key appears in a payload. They stand a
- * model server in front of the hooks that honours the DOCUMENTED contract —
- * an absent expectation is unguarded, a present one must equal the persisted
- * value — and then assert the OUTCOME: the concurrent value survives and the
- * caller is told `stale_priority`. Drop the guard from either hook's body and
- * the stale write lands instead, which is the whole difference the feature
- * consists of.
- */
 const mockApiClient = {
   get: vi.fn(),
   post: vi.fn(),
@@ -68,12 +51,10 @@ beforeEach(() => {
 describe("useUpdateDocument: the priority precondition reaches the server", () => {
   it("refuses a stale single-artifact priority edit and leaves the concurrent value standing", async () => {
     const queryClient = makeQueryClient();
-    // What the user saw when they opened the menu.
     queryClient.setQueryData(
       documentKeys.detail(ARTIFACT_ID),
       priorityArtifact(Priority.Low)
     );
-    // What somebody else committed in the meantime.
     const server = modelServer({ [ARTIFACT_ID]: Priority.High });
     mockApiClient.put.mockImplementation(server.put);
 
@@ -143,8 +124,6 @@ describe("useUpdateDocument: the priority precondition reaches the server", () =
 
     result.current.mutate({ id: ARTIFACT_ID, priority: Priority.Urgent });
 
-    // Version skew degrades to the legacy behaviour rather than to a wrong
-    // assertion: an old server sends no capability, so nothing is guarded.
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(server.persisted(ARTIFACT_ID)).toBe(Priority.Urgent);
   });
@@ -231,8 +210,6 @@ describe("useBatchUpdatePriority: the batch precondition reaches the server", ()
       `${BatchMutationRoute.DocumentsUpdatePriority}/v2`
     );
     expect(server.persisted(ARTIFACT_ID)).toBe(Priority.Urgent);
-    // The unset row is guarded by an explicit `null`, not by omission — the
-    // whole point of the ISS-9665 unset state being a real value.
     expect(server.persisted(OTHER_ARTIFACT_ID)).toBe(Priority.Urgent);
   });
 
@@ -254,8 +231,6 @@ describe("useBatchUpdatePriority: the batch precondition reaches the server", ()
       priority: Priority.High,
     });
 
-    // The caller's own belief is wrong, and v2 reports that row without
-    // converting the valid request into an envelope error.
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(result.current.data?.results).toEqual([
       batchItemFailed(ARTIFACT_ID, BatchItemFailureCode.StalePriority, {
@@ -268,16 +243,6 @@ describe("useBatchUpdatePriority: the batch precondition reaches the server", ()
   });
 });
 
-/**
- * `POST /documents/batch-update-priority/v2` and `PUT /documents/{id}` reduced to
- * the one behaviour under test: a persisted priority per id, and the
- * compare-and-set the routes perform against it.
- *
- * The three request states are the contract's, not this file's invention — an
- * ABSENT key is unguarded, `null` asserts the row holds no priority, and a
- * member asserts that member — so a caller that omits the field gets the
- * legacy last-write-wins here exactly as it does in production.
- */
 function modelServer(initial: Record<string, Priority | null>) {
   const rows = new Map<string, Priority | null>(Object.entries(initial));
   let lastPutBody: Omit<UpdateDocumentInput, "id"> = {};
@@ -360,7 +325,6 @@ function wrapperFor(queryClient: ReturnType<typeof makeQueryClient>) {
   );
 }
 
-/** Narrowed rather than cast, so a non-ApiError rejection fails loudly here. */
 function expectApiError(error: unknown): ApiError {
   if (!(error instanceof ApiError)) {
     throw new Error(`expected an ApiError, received ${String(error)}`);

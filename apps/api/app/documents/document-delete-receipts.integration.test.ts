@@ -49,10 +49,6 @@ const harness = createReceiptRouteHarness();
 const DELETE_ROUTE = "/documents/[id]";
 const BATCH_DELETE_V2_ROUTE = "/documents/batch-delete/v2";
 
-/**
- * ISS-12552: an API-key document delete records one receipt per
- * deleted document, in the delete's own transaction.
- */
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 document delete receipts",
   () => {

@@ -5,23 +5,10 @@ import {
 } from "../scripts/migrate-deploy-recovery";
 import { makeDeployError } from "./test-helpers/deploy-error";
 
-/*
- * ISS-6558 routed the failing Prisma CLI's own output into the ensure route's
- * 500 body and, through it, a GitHub Actions log. A connection failure names
- * its endpoint in PROSE — never as a `scheme://user:pass@host` URL and never as
- * a `PGHOST=` assignment — so the sanitizer's original patterns passed it
- * straight through (review: whitlockk). These cover each shape Prisma and libpq
- * actually emit, and each asserts BOTH halves of the contract: the endpoint is
- * gone AND the diagnosis is not, because a redaction that eats the error code
- * makes surfacing the output pointless.
- */
 const ENDPOINT_HOST = "stage-db.cluster-c9v1.us-east-1.rds.amazonaws.com";
 const ENDPOINT_PORT = "5432";
 const REDACTION_MARKER = "[redacted sensitive value]";
 const MIGRATION_NAME = "20260101000000_add_widget";
-// No const object owns the connectivity codes: PrismaMigrateDeployErrorCode is
-// deliberately the set `recoverMigrateDeployFailure` classifies on, and these
-// are never classified — only reported.
 const PRISMA_AUTH_FAILED_CODE = "P1000";
 const PRISMA_UNREACHABLE_CODE = "P1001";
 const PRISMA_REACHED_BUT_TIMED_OUT_CODE = "P1002";
@@ -70,15 +57,11 @@ describe("sanitizeOperatorCliOutput endpoint redaction", () => {
 
       expect(sanitized).not.toContain(ENDPOINT_HOST);
       expect(sanitized).toContain(REDACTION_MARKER);
-      // The code is the diagnosis. Redaction, never erasure.
       expect(sanitized).toContain(code);
     }
   );
 
   it("leaves diagnostic text that merely follows the word `at` alone", () => {
-    // The reason the pattern anchors on `server at` rather than sweeping every
-    // host:port-shaped token: both of these carry the diagnosis, and a blanket
-    // sweep eats them.
     const sanitized = sanitizeStderr(
       `Error: ${PrismaMigrateDeployErrorCode.MigrationFailedToApply}\nMigration name: ${MIGRATION_NAME}\nDatabase error:\nERROR: syntax error at or near "SELCT"\n  at schema.prisma:12`
     );
@@ -90,13 +73,6 @@ describe("sanitizeOperatorCliOutput endpoint redaction", () => {
   });
 });
 
-/*
- * The bound is a front slice of `stderr` then `stdout` joined, and the two
- * streams SPLIT the diagnosis: migration-pipeline-prisma-cli.test.ts pins a real
- * run writing `Error: P3009` to stderr while the migration name arrives on
- * stdout as `Applying migration 20260101_add`. Enough stderr therefore dropped
- * stdout — and the migration name with it — entirely (review: whitlockk).
- */
 describe("sanitizeOperatorCliOutput diagnosis extraction", () => {
   const NOISY_STDERR = `Error: ${PrismaMigrateDeployErrorCode.FailedMigration}\n${"connection pool advisory notice ".repeat(30)}`;
 
@@ -110,13 +86,10 @@ describe("sanitizeOperatorCliOutput diagnosis extraction", () => {
 
     expect(captured).toContain(MIGRATION_NAME);
     expect(captured).toContain(PrismaMigrateDeployErrorCode.FailedMigration);
-    // Still BOUNDED — the fix extracts the diagnosis, it does not stop bounding.
     expect(captured?.length).toBeLessThan(NOISY_STDERR.length);
   });
 
   it("sanitizes the diagnosis lines it appends past the bound", () => {
-    // Sanitize-before-bound has to hold for the appended lines too, or the fix
-    // for the truncation would reopen the leak the endpoint pattern just closed.
     const captured = sanitizeOperatorCliOutput(
       makeDeployError({
         stderr: NOISY_STDERR,

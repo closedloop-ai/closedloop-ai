@@ -1,20 +1,3 @@
-/**
- * @file trace-comment-target-lookup.ts
- * @description ISS-8200: resolving a trace comment's legacy target, extracted
- * from the trace-comment service.
- *
- * A real seam rather than a line-count slice: deciding WHICH artifact a comment
- * is about is a separate responsibility from writing, listing and mutating the
- * comments once that artifact is known — and `service.ts` is over the 1,000-line
- * ceiling, so the lane this ticket changes moves out rather than adding to it.
- *
- * The identity rule is the shared one. `target.id` for a session arrives as an
- * `externalSessionId` off the wire, and the session ingest stores that column
- * PROJECTED (ISS-8069) or, for a pre-existing row, under the raw value it
- * deliberately preserves. Matching the wire value by equality resolved neither,
- * so a comment on exactly the sessions ISS-8069 re-keyed reported its target as
- * not found.
- */
 import type { BranchTraceCommentCollectionQuery } from "@repo/api/src/types/comment";
 import {
   CommentSurface,
@@ -42,7 +25,6 @@ export type TraceCommentTargetInput = {
   computeTargetId?: string | null;
 };
 
-/** A legacy target, resolved to its org-scoped artifact and surface. */
 export function resolveTraceCommentTarget(
   input: TraceCommentTargetInput
 ): Promise<TraceCommentTargetRecord | null> {
@@ -80,8 +62,6 @@ export async function resolveSessionTraceCommentTarget(input: {
   target: TraceCommentTarget;
   computeTargetId?: string | null;
 }): Promise<TraceCommentTargetRecord | null> {
-  // ISS-11190: `artifact_id` is `@db.Uuid` and Postgres raises on a non-UUID,
-  // so an external id (`opencode-…`) must skip this probe to reach its fallback.
   const byArtifactId = isUuid(input.target.id)
     ? await withDb((db) =>
         db.sessionDetail.findFirst({
@@ -111,8 +91,7 @@ export async function resolveSessionTraceCommentTarget(input: {
     const ownedTarget = await computeTargetsService.findOwnedById(
       computeTargetId,
       input.organizationId,
-      input.userId,
-      input.clerkUserId ?? null
+      input.userId
     );
     if (!ownedTarget) {
       return null;
@@ -151,7 +130,6 @@ export async function resolveSessionTraceCommentTarget(input: {
       db.sessionDetail.findFirst({
         where: {
           externalSessionId: candidate,
-          // ISS-12251 (PLN-2176 D-4): the caller's own uploads, by Created by.
           artifact: {
             is: {
               organizationId: input.organizationId,

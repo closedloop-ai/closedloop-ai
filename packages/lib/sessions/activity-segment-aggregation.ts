@@ -12,54 +12,20 @@ import type {
 import { SessionTracePhaseSourceType } from "@repo/api/src/types/agent-session";
 import { labelize } from "@repo/api/src/utils/string";
 
-/**
- * FEA-2275 — the single shared aggregation that turns the raw activity-segment
- * tiling (`SyncedActivitySegmentRow[]`, FEA-3568) plus the session's token
- * events into the derived per-phase {@link ActivitySegment} breakdown.
- *
- * It lives in `@repo/lib` (React-free, importable from the desktop main process,
- * `apps/api`, and the renderer) and is called identically by the cloud detail
- * projection (`apps/api`) and the desktop `mapDetail` (`apps/desktop/src/main`),
- * so web and desktop render identical breakdowns by construction — PLN-1198
- * Amendment v3 item 3. It never re-classifies: the raw tiling is authoritative
- * for phase spans/provenance, and per-phase tokens/cost come only from binning
- * the already-priced token events into those spans.
- */
-
-/** The phase key that carries the honest unclassified remainder. */
 export const OTHER_PHASE_KEY = ACTIVITY_PHASE.Other;
-/** The phase key that carries non-working wall-time. */
 export const IDLE_PHASE_KEY = ACTIVITY_PHASE.Idle;
 const EXPLICIT_SOURCE = SessionTracePhaseSourceType.Explicit;
 const INFERRED_SOURCE = SessionTracePhaseSourceType.LoopPerf;
 
-/**
- * A session token event reduced to exactly what the aggregation needs: a
- * timestamp, the already-priced USD cost, and the four token-count components.
- * Both projections map their own token-event shape onto this before calling
- * {@link buildActivitySegments}, so the aggregation itself stays surface-neutral
- * and the two callers cannot drift on how a phase is priced.
- */
 export type ActivitySegmentTokenEvent = {
-  /** Event timestamp in epoch-ms. */
   tMs: number;
-  /** Already-priced per-event cost in USD (0 when unpriced). */
   costUsd: number;
-  /** Uncached input tokens. */
   inputTokens: number;
   outputTokens: number;
   cacheReadTokens: number;
   cacheWriteTokens: number;
 };
 
-/**
- * Map the canonical synced token-event wire rows onto the aggregation input.
- * The desktop detail projection feeds its `session.tokenEvents` through this so
- * the raw wire shape → aggregation-input mapping lives in one place; the cloud
- * projection maps its Prisma rows (Decimal cost / BigInt counts) to the same
- * {@link ActivitySegmentTokenEvent} shape inline. A non-parsable `createdAt`
- * yields a NaN timestamp, which {@link buildActivitySegments} skips.
- */
 export function toActivitySegmentTokenEvents(
   events: readonly SyncedAgentSessionTokenEvent[]
 ): ActivitySegmentTokenEvent[] {
@@ -81,32 +47,13 @@ type PhaseAccumulator = {
   cacheWriteTokens: number;
   costUsd: number;
   durationMs: number;
-  /** Earliest row start; +Infinity for a synthesized remainder with no rows. */
   minStartMs: number;
-  /** Σ(confidence × duration) over confidence-bearing rows, for a weighted mean. */
   weightedConfidence: number;
-  /** Σ(duration) over confidence-bearing rows (the weight denominator). */
   confidenceWeight: number;
-  /** Σ(duration) of rows whose evidence was declared. */
   declaredDurationMs: number;
-  /** Σ(duration) of rows whose evidence was present but not declared. */
   inferredDurationMs: number;
 };
 
-/**
- * Aggregate the raw tiling + token events into per-phase {@link ActivitySegment}
- * rows — one per distinct phase key, ordered chronologically by the phase's
- * earliest span (the synthesized `other` remainder, if any, sorts last).
- *
- * Reconciliation invariant: every token event is assigned to exactly one phase
- * (the phase whose half-open `[startMs, endMs)` span contains its timestamp, or
- * the honest `other` remainder when no span does), so the per-phase `costUsd`
- * and token-count sums equal the totals of `tokenEvents` exactly.
- *
- * Returns `[]` when there is no tiling; the renderer applies the single honest
- * catch-all "= 100%" fallback in that case (it owns the session totals needed to
- * price it).
- */
 export function buildActivitySegments(
   rows: readonly SyncedActivitySegmentRow[],
   tokenEvents: readonly ActivitySegmentTokenEvent[]
@@ -125,9 +72,6 @@ export function buildActivitySegments(
     return accumulator;
   };
 
-  // Fold each row's span + provenance into its phase. Duration and the
-  // declared/inferred + confidence signals are properties of the tiling, not of
-  // the token events, so they are accumulated here.
   const spans = normalizeSpans(rows);
   for (const span of spans) {
     const accumulator = accumulatorFor(span.key);
@@ -144,8 +88,6 @@ export function buildActivitySegments(
     }
   }
 
-  // Bin each token event into the phase whose span contains it; events landing
-  // in a gap (or beyond the tiling) accrue to the honest `other` remainder.
   for (const event of tokenEvents) {
     if (!Number.isFinite(event.tMs)) {
       continue;
@@ -173,12 +115,6 @@ type NormalizedSpan = {
   hasEvidence: boolean;
 };
 
-/**
- * Coerce the raw rows to sane, sorted spans: half-open `[startMs, endMs)` with a
- * non-negative duration, confidence clamped to `[0, 1]`, and the declared /
- * has-evidence flags derived from `evidenceLayers`. Sorted by start so the
- * event→span lookup can binary-search.
- */
 function normalizeSpans(
   rows: readonly SyncedActivitySegmentRow[]
 ): NormalizedSpan[] {
@@ -203,12 +139,6 @@ function normalizeSpans(
     .sort((left, right) => left.startMs - right.startMs);
 }
 
-/**
- * The span whose half-open `[startMs, endMs)` contains `tMs`, or null when the
- * timestamp falls in a gap / outside the tiling. Binary-searches the
- * start-sorted spans for the last span starting at/before `tMs`, then confirms
- * the exclusive upper bound.
- */
 function findContainingSpan(
   spans: readonly NormalizedSpan[],
   tMs: number
@@ -225,16 +155,11 @@ function findContainingSpan(
       high = mid - 1;
     }
   }
-  // Walk back over any equal/overlapping starts to find one that truly contains
-  // the timestamp (non-overlapping tilings resolve on the first check).
   for (let index = candidateIndex; index >= 0; index--) {
     const span = spans[index]!;
     if (tMs < span.endMs && span.startMs <= tMs) {
       return span;
     }
-    // Once a span starts strictly after nothing can contain tMs earlier by
-    // start order — but overlapping spans may still qualify, so keep scanning
-    // only while starts remain ≤ tMs.
     if (span.startMs > tMs) {
       break;
     }
@@ -262,13 +187,6 @@ function toActivitySegment(accumulator: PhaseAccumulator): ActivitySegment {
   };
 }
 
-/**
- * Fold a phase's declared vs inferred span-duration into the single
- * inferred-vs-declared discriminator: whichever provenance covers more of the
- * phase's wall-time wins (declared breaks ties as the stronger signal); `null`
- * when the phase carries no evidence at all (e.g. `idle`, or a synthesized
- * `other` remainder).
- */
 function resolveSource(
   accumulator: PhaseAccumulator
 ): SessionTracePhaseSourceType | null {
@@ -283,24 +201,6 @@ function resolveSource(
     : INFERRED_SOURCE;
 }
 
-/**
- * Display label for a phase key, serialized onto the wire as
- * {@link ActivitySegment.label}.
- *
- * ISS-4790: known keys resolve through the canonical
- * {@link ACTIVITY_PHASE_LABEL} map — the SAME map the renderer's two display
- * maps read — so the wire label and the UI label are one string rather than two
- * that merely happen to agree. Before this the aggregator hardcoded
- * "Other / unclassified" here while the UI said "Other", so an API consumer
- * rendering the documented `label` field named the bucket differently from the
- * product UI.
- *
- * Unknown/future keys (the classifier taxonomy can grow via a version bump) are
- * titleized through the SAME shared `labelize` the two display maps use, so a
- * compound key like `auto-review` reads "Auto Review" on the wire and on both
- * surfaces rather than three spellings of one key. A key with no word in it
- * (empty, or only separators) takes the canonical unnameable label.
- */
 function phaseLabel(key: string): string {
   const canonical = getCanonicalPhaseLabel(key);
   if (canonical !== undefined) {
@@ -356,19 +256,9 @@ function clamp01(value: number): number {
   return value;
 }
 
-/**
- * The canonical label map widened to a string index so an arbitrary wire phase
- * key can be looked up without a cast.
- */
 const CANONICAL_PHASE_LABELS: Readonly<Record<string, string>> =
   ACTIVITY_PHASE_LABEL;
 
-/**
- * The canonical label for `key`, or `undefined` when the key is outside the
- * known taxonomy. Guarded with `Object.hasOwn` so an inherited
- * `Object.prototype` member (`constructor`, `toString`, …) arriving as a phase
- * key from the wire cannot resolve to a non-label value.
- */
 function getCanonicalPhaseLabel(key: string): string | undefined {
   if (Object.hasOwn(CANONICAL_PHASE_LABELS, key)) {
     return CANONICAL_PHASE_LABELS[key];

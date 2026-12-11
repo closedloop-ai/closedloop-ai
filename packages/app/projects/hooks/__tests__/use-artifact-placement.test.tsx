@@ -12,6 +12,8 @@ import {
   ProjectArtifactPlacementSource,
 } from "@repo/api/src/types/project-artifact-placement";
 import type { ProjectTreeResponse } from "@repo/api/src/types/project-tree";
+import { HierarchyAvailability } from "@repo/api/src/types/project-tree";
+import { hierarchyExpansionParentIds } from "@repo/app/documents/lib/project-hierarchy-child-pages";
 import { projectTreeKeys } from "@repo/app/projects/hooks/project-tree-keys";
 import {
   projectArtifactPlacementCapabilityKey,
@@ -22,23 +24,18 @@ import { projectArtifactBoardPageKeys } from "@repo/app/projects/hooks/use-proje
 import { makeQueryClient } from "@repo/app/shared/query/query-client";
 import { makeRawArtifact } from "@repo/app/shared/test-fixtures/documents";
 import { createWrapperWithClient } from "@repo/app/shared/test-utils";
+import { QueryObserver } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { apiClient, manualOrdering, toastError, toastSuccess } = vi.hoisted(
-  () => ({
-    apiClient: { get: vi.fn(), post: vi.fn() },
-    manualOrdering: { enabled: true },
-    toastError: vi.fn(),
-    toastSuccess: vi.fn(),
-  })
-);
+const { apiClient, toastError, toastSuccess } = vi.hoisted(() => ({
+  apiClient: { get: vi.fn(), post: vi.fn() },
+  toastError: vi.fn(),
+  toastSuccess: vi.fn(),
+}));
 
 vi.mock("@repo/app/shared/api/use-api-client-optional", () => ({
   useApiClientOptional: () => apiClient,
-}));
-vi.mock("@repo/app/shared/feature-flags/use-manual-artifact-ordering", () => ({
-  useManualArtifactOrderingEnabled: () => manualOrdering.enabled,
 }));
 vi.mock("@repo/design-system/components/ui/sonner", () => ({
   toast: { success: toastSuccess, error: toastError },
@@ -46,6 +43,7 @@ vi.mock("@repo/design-system/components/ui/sonner", () => ({
 
 const PROJECT_ID = "00000000-0000-4000-8000-000000000010";
 const DESTINATION_ID = "00000000-0000-4000-8000-000000000020";
+const OWNER_ID = "00000000-0000-4000-8000-000000000040";
 
 function node(id: string) {
   return {
@@ -200,6 +198,237 @@ describe("useArtifactPlacement", () => {
     );
   });
 
+  it("ISS-13043 puts a cross-group drop in its target group before the server answers", async () => {
+    const pending = deferred<never>();
+    apiClient.post.mockReturnValue(pending.promise);
+    const queryClient = makeQueryClient({ gcTime: Number.POSITIVE_INFINITY });
+    const owner = {
+      id: OWNER_ID,
+      firstName: "Ann",
+      lastName: "Tester",
+      email: "ann@example.test",
+      avatarUrl: null,
+    };
+    const original: ProjectTreeResponse = {
+      ...tree("source", "target", "ownedByAnn"),
+      nodes: tree("source", "target", "ownedByAnn").nodes.map((entry) =>
+        entry.root.id === "ownedByAnn"
+          ? {
+              ...entry,
+              root: { ...entry.root, assigneeId: OWNER_ID, assignee: owner },
+            }
+          : entry
+      ),
+    };
+    queryClient.setQueryData(projectTreeKeys.detail(PROJECT_ID), original);
+    const { result } = renderHook(() => useArtifactPlacement(PROJECT_ID), {
+      wrapper: createWrapperWithClient(queryClient),
+    });
+
+    act(() =>
+      result.current.mutate({
+        ...intent(),
+        rootUpdates: { assigneeId: OWNER_ID, status: IssueStatus.InReview },
+      })
+    );
+
+    await waitFor(() => expect(apiClient.post).toHaveBeenCalledTimes(1));
+    const moved = queryClient
+      .getQueryData<ProjectTreeResponse>(projectTreeKeys.detail(PROJECT_ID))
+      ?.nodes.map(({ root }) => root);
+    expect(moved?.map((root) => root.id)).toEqual([
+      "source",
+      "target",
+      "ownedByAnn",
+    ]);
+    expect(moved?.[0]).toMatchObject({
+      assignee: owner,
+      assigneeId: OWNER_ID,
+      status: IssueStatus.InReview,
+    });
+    expect(result.current.isPending).toBe(true);
+  });
+
+  it("ISS-13043 puts a cross-group drop back in its original group when the request fails", async () => {
+    const pending = deferred<never>();
+    apiClient.post.mockReturnValue(pending.promise);
+    const queryClient = makeQueryClient({ gcTime: Number.POSITIVE_INFINITY });
+    const original = tree("source", "target");
+    queryClient.setQueryData(projectTreeKeys.detail(PROJECT_ID), original);
+    const { result } = renderHook(() => useArtifactPlacement(PROJECT_ID), {
+      wrapper: createWrapperWithClient(queryClient),
+    });
+
+    act(() =>
+      result.current.mutate({
+        ...intent(),
+        rootUpdates: { status: IssueStatus.InReview },
+      })
+    );
+    await waitFor(() => expect(apiClient.post).toHaveBeenCalledTimes(1));
+    expect(
+      queryClient
+        .getQueryData<ProjectTreeResponse>(projectTreeKeys.detail(PROJECT_ID))
+        ?.nodes.find(({ root }) => root.id === "source")?.root.status
+    ).toBe(IssueStatus.InReview);
+
+    pending.reject(new Error("refused"));
+
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(
+      queryClient.getQueryData(projectTreeKeys.detail(PROJECT_ID))
+    ).toEqual(original);
+    expect(toastError).toHaveBeenCalled();
+  });
+
+  describe("on the root pages the grouped grid renders from (ISS-13043)", () => {
+    const rootPagesKey = [
+      ...projectTreeKeys.withDetails(PROJECT_ID),
+      "root-pages",
+    ] as const;
+    const pagesOf = (...pageIds: string[][]) => ({
+      pages: pageIds.map((ids) => tree(...ids)),
+      pageParams: pageIds.map(() => undefined),
+    });
+    const acted = { expectedProjectVersions: { [PROJECT_ID]: "source-v1" } };
+    const rootsOf = (queryClient: ReturnType<typeof makeQueryClient>) =>
+      queryClient
+        .getQueryData<ReturnType<typeof pagesOf>>(rootPagesKey)
+        ?.pages.map((page) => page.nodes.map(({ root }) => root));
+
+    it("moves the row to its drop position and group before the request resolves", async () => {
+      const pending = deferred<never>();
+      apiClient.post.mockReturnValue(pending.promise);
+      const queryClient = makeQueryClient({ gcTime: Number.POSITIVE_INFINITY });
+      queryClient.setQueryData(rootPagesKey, pagesOf(["target"], ["source"]));
+      const { result } = renderHook(() => useArtifactPlacement(PROJECT_ID), {
+        wrapper: createWrapperWithClient(queryClient),
+      });
+
+      act(() =>
+        result.current.mutate({
+          ...intent(),
+          ...acted,
+          rootUpdates: { status: IssueStatus.InReview },
+        })
+      );
+
+      await waitFor(() => expect(apiClient.post).toHaveBeenCalledTimes(1));
+      const pages = rootsOf(queryClient);
+      expect(pages?.map((page) => page.map((root) => root.id))).toEqual([
+        ["source"],
+        ["target"],
+      ]);
+      expect(pages?.[0]?.[0]?.status).toBe(IssueStatus.InReview);
+      expect(result.current.isPending).toBe(true);
+    });
+
+    it("keeps an expanded paginated parent in the expansion set while the move is pending", async () => {
+      const pending = deferred<never>();
+      apiClient.post.mockReturnValue(pending.promise);
+      const queryClient = makeQueryClient({ gcTime: Number.POSITIVE_INFINITY });
+      const base = pagesOf(["target", "source"]);
+      const paged = {
+        ...base,
+        pages: base.pages.map((page) => ({
+          ...page,
+          hierarchy: {
+            capabilities: {
+              childPaging: true,
+              exactPlacement: true,
+              maxVisibleLevels: 4,
+              mutationVersion: "v1",
+            },
+            contractVersion: 1,
+            diagnostics: [],
+            diagnosticsComplete: true,
+          },
+          nodes: page.nodes.map((node) => ({
+            ...node,
+            hierarchy: {
+              availability: HierarchyAvailability.Partial,
+              childCount: node.root.id === "target" ? 4 : 0,
+            },
+          })),
+        })),
+      };
+      queryClient.setQueryData(rootPagesKey, paged);
+      const { result } = renderHook(() => useArtifactPlacement(PROJECT_ID), {
+        wrapper: createWrapperWithClient(queryClient),
+      });
+
+      act(() => result.current.mutate({ ...intent(), ...acted }));
+      await waitFor(() => expect(apiClient.post).toHaveBeenCalledTimes(1));
+
+      const [page] = queryClient.getQueryData<typeof paged>(rootPagesKey)
+        ?.pages ?? [undefined];
+      expect(page?.nodes.map(({ root }) => root.id)).toEqual([
+        "source",
+        "target",
+      ]);
+      expect(hierarchyExpansionParentIds(page as never, () => true)).toContain(
+        "target"
+      );
+    });
+
+    it("restores the pages when the request fails", async () => {
+      const pending = deferred<never>();
+      apiClient.post.mockReturnValue(pending.promise);
+      const queryClient = makeQueryClient({ gcTime: Number.POSITIVE_INFINITY });
+      const original = pagesOf(["target"], ["source"]);
+      queryClient.setQueryData(rootPagesKey, original);
+      const { result } = renderHook(() => useArtifactPlacement(PROJECT_ID), {
+        wrapper: createWrapperWithClient(queryClient),
+      });
+
+      act(() =>
+        result.current.mutate({
+          ...intent(),
+          ...acted,
+          rootUpdates: { status: IssueStatus.InReview },
+        })
+      );
+      await waitFor(() => expect(apiClient.post).toHaveBeenCalledTimes(1));
+      pending.reject(new Error("refused"));
+
+      await waitFor(() => expect(result.current.isError).toBe(true));
+      expect(queryClient.getQueryData(rootPagesKey)).toEqual(original);
+      expect(toastError).toHaveBeenCalled();
+    });
+
+    it("does not let a stale read already in flight put the row back before the server answers", async () => {
+      const pending = deferred<never>();
+      apiClient.post.mockReturnValue(pending.promise);
+      const stale = deferred<ReturnType<typeof pagesOf>>();
+      const queryClient = makeQueryClient({ gcTime: Number.POSITIVE_INFINITY });
+      queryClient.setQueryData(rootPagesKey, pagesOf(["target"], ["source"]));
+      const observer = new QueryObserver(queryClient, {
+        queryFn: () => stale.promise,
+        queryKey: rootPagesKey,
+        staleTime: 0,
+      });
+      const unsubscribe = observer.subscribe(() => undefined);
+      const { result } = renderHook(() => useArtifactPlacement(PROJECT_ID), {
+        wrapper: createWrapperWithClient(queryClient),
+      });
+      await waitFor(() =>
+        expect(observer.getCurrentResult().isFetching).toBe(true)
+      );
+
+      act(() => result.current.mutate({ ...intent(), ...acted }));
+      await waitFor(() => expect(apiClient.post).toHaveBeenCalledTimes(1));
+      stale.resolve(pagesOf(["target"], ["source"]));
+      await act(async () => {
+        await stale.promise;
+      });
+
+      expect(
+        rootsOf(queryClient)?.map((page) => page.map((root) => root.id))
+      ).toEqual([["source"], ["target"]]);
+      unsubscribe();
+    });
+  });
+
   it("AC-010 rolls back only the optimistic value owned by the failed mutation", async () => {
     const pending = deferred<never>();
     apiClient.post.mockReturnValue(pending.promise);
@@ -305,7 +534,6 @@ describe("useArtifactPlacement", () => {
     act(() =>
       result.current.mutate({
         ...intent(),
-        // A lane drop always targets a loaded root or the lane end (Root).
         position: ProjectArtifactPlacementPosition.Root,
         targetArtifactId: undefined,
         sourceArtifactIds: ["source", "second"],
@@ -551,7 +779,7 @@ describe("useArtifactPlacement", () => {
     );
   });
 
-  it("skips infinite root pages while previewing and restoring a placement", async () => {
+  it("previews and restores infinite root pages alongside the plain tree", async () => {
     const pending = deferred<never>();
     apiClient.post.mockReturnValue(pending.promise);
     const queryClient = makeQueryClient({ gcTime: Number.POSITIVE_INFINITY });
@@ -575,21 +803,24 @@ describe("useArtifactPlacement", () => {
         .getQueryData<ProjectTreeResponse>(projectTreeKeys.detail(PROJECT_ID))
         ?.nodes.map(({ root }) => root.id)
     ).toEqual(["source", "target"]);
-    expect(queryClient.getQueryData(rootPagesKey)).toBe(rootPages);
+    expect(
+      queryClient
+        .getQueryData<typeof rootPages>(rootPagesKey)
+        ?.pages[0]?.nodes.map(({ root }) => root.id)
+    ).toEqual(["source", "target"]);
 
     pending.reject(new Error("offline"));
     await waitFor(() => expect(result.current.isError).toBe(true));
     expect(
       queryClient.getQueryData(projectTreeKeys.detail(PROJECT_ID))
     ).toStrictEqual(original);
-    expect(queryClient.getQueryData(rootPagesKey)).toBe(rootPages);
+    expect(queryClient.getQueryData(rootPagesKey)).toStrictEqual(rootPages);
   });
 });
 
 describe("useArtifactPlacementCapability", () => {
   beforeEach(() => {
     apiClient.get.mockReset();
-    manualOrdering.enabled = true;
   });
 
   it.each([
@@ -643,18 +874,6 @@ describe("useArtifactPlacementCapability", () => {
       ).toBe("error")
     );
     expect(result.current).toBe(false);
-  });
-
-  it("does not read placement capability while manual ordering is disabled", () => {
-    manualOrdering.enabled = false;
-    const queryClient = makeQueryClient({ gcTime: Number.POSITIVE_INFINITY });
-    const { result } = renderHook(
-      () => useArtifactPlacementCapability(PROJECT_ID),
-      { wrapper: createWrapperWithClient(queryClient) }
-    );
-
-    expect(result.current).toBe(false);
-    expect(apiClient.get).not.toHaveBeenCalled();
   });
 });
 

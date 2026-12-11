@@ -18,37 +18,14 @@ import {
 import { DashboardRowContent } from "../overview/dashboard-rows";
 import { DASHBOARD_ROWS } from "../overview/dashboard-tiles";
 
-/**
- * ISS-10660: the render half of the session-count site guard, for the web
- * dashboard Sessions tile's host.
- *
- * `../../../shared/counts/__tests__/session-count-site-wiring.test.ts` proves
- * this module NAMES `DashboardKpiTileOrg`; only a mount can show the count still
- * REACHES the screen through it. The shared tile renders whatever value it is
- * handed, so what this host owns is the read that hands it one: mount the
- * provider over a stubbed transport, read the Utilization section through the
- * same hook the dashboard uses, hand it to the dashboard's real headline-KPI
- * row, and observe the count inside the rendered Sessions card. A
- * provider that stopped serving `getUtilization`, or served it from another
- * section, draws no number and reddens here — with no JSX element or host
- * symbol named.
- *
- * Org scope on purpose, read from `SESSION_COUNT_MODELED_READ`: it is the scope
- * the registry models for this site, and the request assertion below pins it to
- * `scope=org` on the wire, so the registry's statement and this read cannot
- * drift apart.
- */
-
 const HOST_MODULE =
   "packages/app/insights/components/insights-data-source-provider.tsx";
-/** Under 1,000 so no grouping separator, and distinct from every other figure in the row. */
 const ORG_SESSION_COUNT = 397;
 const PERIOD = "30";
 
 const apiGet = vi.fn(async (path: string) =>
   path.includes("/insights/utilization")
     ? {
-        // The Sessions card draws its sparkline from this series.
         charts: { eventActivity: { points: [] } },
         kpis: [
           {
@@ -64,8 +41,6 @@ const apiGet = vi.fn(async (path: string) =>
     : { charts: {}, kpis: [] }
 );
 
-// The factory defers to `apiGet` inside a closure, so it is read at render
-// time, after this module's top level has run.
 vi.mock("@repo/app/github/hooks/use-github-integration", () => ({
   useGitHubIntegrationStatus: () => ({ data: { connected: true } }),
 }));
@@ -80,13 +55,6 @@ vi.mock("@repo/app/shared/api/use-api-client", () => ({
 
 const statsRow = DASHBOARD_ROWS.find((row) => row.tour === "stats");
 
-/**
- * Reads the section through the dashboard's own hook and hands it to the
- * dashboard's own headline-KPI row (`DASHBOARD_ROWS`' stats row through
- * `DashboardRowContent`, the path both shells render). The number on screen is
- * drawn by the real Sessions tile, so pulling its catalog entry or its row id
- * reddens here too (review, tamsinb).
- */
 function SessionsKpiRow() {
   const utilization = useUtilizationInsights(
     PERIOD,
@@ -99,7 +67,6 @@ function SessionsKpiRow() {
     <FeatureFlagAdapterProvider adapter={createStaticFeatureFlagAdapter()}>
       <DashboardRowContent
         autonomySeries={undefined}
-        gates={{ agentCollaborationNetwork: true }}
         getTileAvailability={undefined}
         heatmap={undefined}
         modelSeries={undefined}
@@ -110,7 +77,6 @@ function SessionsKpiRow() {
   );
 }
 
-/** The rendered Sessions card: its title's nearest design-system card. */
 async function findSessionsCard(): Promise<HTMLElement> {
   const title = await screen.findByText("Sessions");
   const card = title.closest<HTMLElement>('[data-slot="card"]');

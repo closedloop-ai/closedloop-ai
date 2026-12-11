@@ -1,10 +1,3 @@
-/**
- * ISS-11212 (PLN-2122 Step 5, acceptance criterion 7): the reconcile applies
- * every row of complete provider lists past any page boundary, deletes what a
- * complete list no longer holds, never cleans up after an incomplete list, and
- * keeps its lease and reconciled marker honest. Lists are handed in as the
- * listers return them, or read through mocked listers for the fetch path.
- */
 import {
   GitHubAccessDenialReason,
   GitHubCredentialKind,
@@ -63,8 +56,6 @@ const describeIfDb = hasDatabase ? describe : describe.skip;
 const joinAmbientTransaction = autoRollbackTransactionJoining(
   "every case asserts the reconcile's outcome and stored rows, not the per-chunk transaction boundary; the chunk cap is pinned by the chunking unit test"
 );
-// Under the integration tier's 30s testTimeout, which the tier budget guard
-// (`__tests__/integration-suite-timeout-budget.test.ts`) holds every bound to.
 const HEAVY = { timeout: 25_000 };
 
 function range(from: number, count: number): number[] {

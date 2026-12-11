@@ -63,10 +63,6 @@ vi.mock("@/app/commits/commit-service", () => ({
   },
 }));
 
-vi.mock("@/app/webhooks/github/handlers/dirty-scope-publisher", () => ({
-  publishGitHubDirtyScopes: vi.fn(),
-}));
-
 vi.mock("@/app/webhooks/github/handlers/push-loc-evidence", () => ({
   capturePushBranchActivity: vi.fn().mockResolvedValue(undefined),
 }));
@@ -78,7 +74,6 @@ import { waitUntil } from "@vercel/functions";
 import { branchService } from "@/app/branches/branch-service";
 import { refreshBranchFileChangeCache } from "@/app/branches/file-cache-service";
 import { commitService } from "@/app/commits/commit-service";
-import { publishGitHubDirtyScopes } from "@/app/webhooks/github/handlers/dirty-scope-publisher";
 import {
   handlePush,
   PushSourceSkipReason,
@@ -94,8 +89,6 @@ const mockUpsertBranchArtifact =
   branchService.upsertBranchArtifact as unknown as Mock;
 const mockRefreshBranchFileChangeCache =
   refreshBranchFileChangeCache as unknown as Mock;
-const mockPublishGitHubDirtyScopes =
-  publishGitHubDirtyScopes as unknown as Mock;
 const mockRecordWebhookCommits =
   commitService.recordWebhookCommits as unknown as Mock;
 const mockLogDebug = log.debug as unknown as Mock;
@@ -270,7 +263,6 @@ describe("handlePush", () => {
       ok: true,
       value: { fileCount: 1, patchBytes: 10 },
     });
-    mockPublishGitHubDirtyScopes.mockResolvedValue(undefined);
     mockRecordWebhookCommits.mockResolvedValue({ written: 1 });
     mockWaitUntil.mockImplementation((promise) => promise);
   });
@@ -304,7 +296,7 @@ describe("handlePush", () => {
         authorName: "Test User",
         authorEmail: "test@example.com",
         authorLogin: "testuser",
-        filesChanged: 3, // added(2) + modified(1) + removed(0)
+        filesChanged: 3,
       });
       expect(arg.commits[0].committedAt).toEqual(
         new Date("2021-01-01T00:00:00Z")
@@ -341,7 +333,6 @@ describe("handlePush", () => {
       });
       const response = await handlePush(event);
       expect(response.status).toBe(200);
-      expect(mockPublishGitHubDirtyScopes).toHaveBeenCalled();
     });
   });
 
@@ -395,9 +386,6 @@ describe("handlePush", () => {
           isCreate: false,
         })
       );
-      // ISS-10009: the handler no longer calls the producer itself. It schedules
-      // the capture, which resolves the push's own line delta first and then
-      // writes through the same producer.
       expect(mockCapturePushBranchActivity).toHaveBeenCalledWith({
         branchArtifactId: "branch-artifact-1",
         deliveryId: "push-delivery-1",
@@ -496,8 +484,6 @@ describe("handlePush", () => {
         })
       );
       expect(mockWaitUntil).not.toHaveBeenCalled();
-      // ISS-10009 AC2: a branch delete has no commits, so no occurrence time and
-      // no range to measure — no capture is even scheduled.
       expect(mockCapturePushBranchActivity).not.toHaveBeenCalled();
     });
 
@@ -892,7 +878,7 @@ describe("handlePush", () => {
       );
     });
 
-    it("does not persist commits or publish dirty scopes for a skipped no-slug branch", async () => {
+    it("does not persist commits for a skipped no-slug branch", async () => {
       const event = createPushEvent({
         repositoryId: 123,
         repositoryFullName: "owner/repo",
@@ -905,7 +891,6 @@ describe("handlePush", () => {
       await handlePush(event);
 
       expect(mockRecordWebhookCommits).not.toHaveBeenCalled();
-      expect(mockPublishGitHubDirtyScopes).not.toHaveBeenCalled();
     });
 
     it("resolves a repo-less desktop-first branch row by the D2 identity key", async () => {

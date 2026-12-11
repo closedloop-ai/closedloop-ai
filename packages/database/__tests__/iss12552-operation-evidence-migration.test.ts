@@ -7,13 +7,6 @@ import {
   scanCreateIndexStatements,
 } from "./test-helpers/migration-index-ddl";
 
-/**
- * ISS-12552: the operation evidence a session synced and the
- * snapshot that records its digest. An index changes plan choice, never
- * results, so the reconcile suites stay green on a missing or reordered index;
- * this file pins each index on its own statement. Reads declarative
- * migration.sql only.
- */
 const MIGRATION = "20261023030101_iss12552_operation_evidence";
 const EVIDENCE = "agent_session_operation_evidence";
 const SNAPSHOT = "agent_session_operation_evidence_snapshots";

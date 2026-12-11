@@ -19,9 +19,7 @@ const { IntegrationTokenOwner } = await import(
   "./integration-token-plaintext-telemetry"
 );
 
-/** The label bound is 64 characters; this is one over. */
 const OVERLONG_MODEL = "m".repeat(65);
-/** Same bound, exercised on the other gauge's caller-influenced label. */
 const OVERLONG_STATUS = "s".repeat(65);
 
 function emittedModels(): Array<{ model: string; sessionCount: number }> {
@@ -79,8 +77,6 @@ describe("emitUnpricedTokenSessions model label bounding", () => {
       { model: "gpt 5\n(preview)", sessionCount: 2 },
     ]);
 
-    // Still legible as a model name — the gauge exists to name what it could not
-    // price, so an unrecognised id must survive to the label.
     expect(emittedModels()).toEqual([
       { model: "gpt_5__preview_", sessionCount: 2 },
     ]);
@@ -93,14 +89,6 @@ describe("emitUnpricedTokenSessions model label bounding", () => {
   });
 });
 
-/**
- * The audit cron's own tests mock this module, so nothing exercised the second
- * gauge's real payload: a wrong FilterToken, a dropped field, or a regression in
- * status-label bounding would have shipped green. `status` is the only
- * caller-influenced label of the three — `type` and `subtype` are Postgres enums
- * — and it is read straight off the freeform column this gauge audits, so it is
- * the one that has to be bounded and the one that has to stay legible.
- */
 describe("emitOffVocabularyArtifactStatuses status label bounding", () => {
   beforeEach(() => {
     mocks.emitTelemetryMetric.mockClear();
@@ -157,8 +145,6 @@ describe("emitOffVocabularyArtifactStatuses status label bounding", () => {
       },
     ]);
 
-    // The gauge exists to NAME the word it could not place, so a corrupt status
-    // must survive to the label rather than be erased.
     expect(emittedStatuses()).toEqual([
       {
         type: "SESSION",
@@ -188,11 +174,6 @@ describe("emitOffVocabularyArtifactStatuses status label bounding", () => {
   });
 });
 
-/**
- * ISS-7781: the audit cron's own tests mock this module, so nothing else
- * exercises the gauge's real payload. `owners` is a closed enum set rather
- * than a producer string, so there is no label bounding here to cover.
- */
 describe("integration token encryption backlog gauge", () => {
   beforeEach(() => {
     mocks.emitTelemetryMetric.mockClear();
@@ -215,8 +196,6 @@ describe("integration token encryption backlog gauge", () => {
   });
 
   it("emits the gauge at zero rather than falling silent", () => {
-    // A monitor cannot tell a stopped cron from a healthy table if a zero
-    // backlog stops emitting, which is the whole reason this is a gauge.
     emitIntegrationTokensUnencrypted(0, []);
 
     expect(mocks.emitTelemetryMetric).toHaveBeenCalledWith({

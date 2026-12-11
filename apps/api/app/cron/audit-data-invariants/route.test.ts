@@ -48,6 +48,7 @@ vi.mock("@repo/observability/error", () => ({
 import { GET, maxDuration } from "./route";
 
 const cleanResults: AuditResults = {
+  sessionMeshImpactEvidence: { count: 0, sampleIds: [] },
   zeroCostSessions: { count: 0, sampleIds: [] },
   zeroCostBranches: { count: 0, sampleIds: [] },
   unbranchedPrs: { count: 0, sampleIds: [] },
@@ -68,6 +69,7 @@ const cleanResults: AuditResults = {
 };
 
 const violationResults: AuditResults = {
+  sessionMeshImpactEvidence: { count: 0, sampleIds: [] },
   zeroCostSessions: { count: 3, sampleIds: ["s1", "s2", "s3"] },
   zeroCostBranches: { count: 1, sampleIds: ["b1"] },
   unbranchedPrs: { count: 0, sampleIds: [] },
@@ -140,7 +142,6 @@ describe("audit-data-invariants cron route", () => {
     expect(slackMessage).toContain("zeroCostSessions=3");
     expect(slackMessage).toContain("linesFilesMismatch=2");
     expect(slackMessage).toContain("zeroEstimateWithReportedCost=4");
-    // Gauges stay out of the alert even when non-zero.
     expect(slackMessage).not.toContain("costEstimateDivergence");
     expect(slackMessage).not.toContain("dualLedgerBranches");
   });
@@ -152,16 +153,10 @@ describe("audit-data-invariants cron route", () => {
       costEstimateDivergence: 25,
       enrichmentPendingSessions: 500,
       enrichmentPendingPrs: 50,
-      // ISS-8515: gauge 9 is non-paging too — a non-zero value here must not
-      // reach Slack, which is the whole reason it is absent from
-      // VIOLATION_CHECK_KEYS.
       unpricedTokenSessions: {
         count: 12,
         byModel: [{ model: "claude-opus-5", sessionCount: 12 }],
       },
-      // ISS-9434: gauge 10 is non-paging for the same reason — its steady state
-      // is unmeasured across orgs and a live legacy `waiting` population is
-      // deliberately still in place, so a threshold alert would fire daily.
       offVocabularyArtifactStatuses: {
         count: 4,
         byStatus: [
@@ -179,7 +174,6 @@ describe("audit-data-invariants cron route", () => {
     const response = await GET(new Request("http://localhost/cron"));
 
     expect(mockNotifySlack).not.toHaveBeenCalled();
-    // Reported in the response summary even though it never pages.
     await expect(response.text()).resolves.toContain(
       "offVocabularyArtifactStatuses=4"
     );

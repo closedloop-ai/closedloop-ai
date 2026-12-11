@@ -37,8 +37,6 @@ vi.mock("@repo/github", () => ({
 }));
 
 vi.mock("@repo/github/installation-auth", () => ({
-  // Spy wrapper (not a bare vi.fn implementation) so restore/reset passes can
-  // never strip the marker client the drain threads into the rollup query.
   getInstallationOctokit: (installationId: string) => {
     mockGetInstallationOctokit(installationId);
     return Promise.resolve(mockOctokit);

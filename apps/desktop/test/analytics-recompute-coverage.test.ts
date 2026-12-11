@@ -1,25 +1,3 @@
-/**
- * @file analytics-recompute-coverage.test.ts
- * @description ISS-8730 coverage for analytics-recompute.ts:
- * `recomputeAnalyticsRollupsFor`, the re-derivation of `session_analytics` (+
- * FEA-2273 activity-metrics) rollups for an explicit set of session ids.
- *
- * `recomputeAnalyticsRollupsFor` and the private `refreshMetricsAfterRecompute`
- * it calls each drive exactly ONE outcome through `DesktopPrisma.write` per
- * concern (the PRIMARY analytics transaction, then a SEPARATE best-effort
- * metrics transaction) and never inspect what the callback returns — only
- * whether the returned promise resolves or rejects. That makes `write` the
- * single seam this suite needs: a scripted recording mock controls each
- * write's outcome in call order, without needing to fake the real SQL those
- * transactions run (`upsertSessionAnalyticsRollupBatch` /
- * `upsertActivityMetricsRollupBatch`), which would need a real SQLite store to
- * execute meaningfully. `chunkSessionIdsByMetadataBudget`'s own metadata-size
- * lookup is stubbed to report every id as 0 bytes, so chunking is driven
- * purely by the documented 25-id count cap (`SESSION_ANALYTICS_BACKFILL_CHUNK`),
- * which this file treats as a known constant rather than re-deriving.
- *
- * Pins CURRENT behavior only; does not change apps/desktop source.
- */
 import assert from "node:assert/strict";
 import { describe, test } from "vitest";
 import { recomputeAnalyticsRollupsFor } from "../src/main/database/analytics-recompute.js";
@@ -27,13 +5,6 @@ import type { DesktopPrisma } from "../src/main/database/prisma-client.js";
 
 type WriteOutcome = "ok" | "fail";
 
-/**
- * A `DesktopPrisma` double whose `write()` calls are scripted by call order —
- * `outcomes[i]` decides whether the i-th `write()` call (across the whole
- * `recomputeAnalyticsRollupsFor` run, not per chunk) resolves or rejects. Any
- * call past the end of `outcomes` resolves. The passed callback is
- * deliberately never invoked: `write()`'s caller only observes settle/reject.
- */
 function createScriptedPrisma(
   outcomes: WriteOutcome[],
   failureMessage: (callIndex: number) => string = (i) => `boom-${i}`
@@ -70,8 +41,6 @@ function createScriptedPrisma(
   return { prisma, writeCallCount: () => callIndex };
 }
 
-/** A prisma double every method of which throws — proves a code path never
- * touches the database at all. */
 function untouchablePrisma(): DesktopPrisma {
   const fail = (name: string) => (): never => {
     throw new Error(`unexpected ${name}() call`);
@@ -178,11 +147,6 @@ describe("recomputeAnalyticsRollupsFor", () => {
       failed: 2,
       failedSessionIds: ["a", "b"],
     });
-    // ISS-5071: `committed` and `failed` are independent axes and deliberately
-    // overlap on a metrics-only failure — the analytics rows really did commit
-    // (so caches must invalidate) even though the pass is not fully repaired
-    // (so the data-revision stamp must still be withheld). Per the type's own
-    // doc comment, `committed + failed` may exceed `attempted`.
     assert.ok(result.committed + result.failed > result.attempted);
     assert.equal(writeCallCount(), 2);
     assert.equal(log.length, 1);
@@ -190,8 +154,6 @@ describe("recomputeAnalyticsRollupsFor", () => {
   });
 
   test("continues past a failed chunk and still repairs the remaining ones", async () => {
-    // 30 ids, all reporting 0 metadata bytes, pack purely by the 25-id count
-    // cap: chunk1 = ids[0..24] (25), chunk2 = ids[25..29] (5).
     const ids = Array.from({ length: 30 }, (_, i) => `sess-${i}`);
     const { prisma, writeCallCount } = createScriptedPrisma(
       ["ok", "ok", "fail"],

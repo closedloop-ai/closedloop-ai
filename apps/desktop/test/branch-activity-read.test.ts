@@ -379,7 +379,8 @@ test("ISS-9860: 100 and 101 events across regular and private carriers in one Se
   });
 });
 
-test("ISS-6061: the private ref overflow sentinel remains attributable", async () => {
+// ISS-14597: the 101st private ref was cut and the branch read Partial.
+test("a branch named only by the 101st private ref reads its activity Complete", async () => {
   await withActivityDatabase(async (db) => {
     await seedBranch(db, "branch-first", REPOSITORY, FIRST_BRANCH);
     await seedSession(
@@ -398,12 +399,7 @@ test("ISS-6061: the private ref overflow sentinel remains attributable", async (
     );
 
     assert.deepEqual(await readActivity(db, [FIRST_BRANCH]), [
-      activityRow(
-        FIRST_BRANCH,
-        "carrier-cap:private-ref-overflow",
-        null,
-        BranchActivityEvidenceCompleteness.Partial
-      ),
+      activityRow(FIRST_BRANCH, "overflow-100", timestamp(100)),
     ]);
   });
 });

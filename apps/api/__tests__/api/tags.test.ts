@@ -6,28 +6,6 @@ import {
   createMockRouteContext,
 } from "@/__tests__/utils/auth-helpers";
 
-/**
- * ISS-7538: pins what the `/tags` handlers themselves own and nothing else did — the
- * error-to-status mapping (`DuplicateNameError` -> 409) and the API-key scope each verb
- * demands. `__tests__/unit/tags-service.test.ts` drives `tagService` directly and never
- * the route; `POST` had no route-layer coverage at all.
- *
- * `GET` branch dispatch is NOT re-pinned here. `app/tags/route.test.ts` (ISS-7461) is its
- * canonical owner and covers all four branches plus the 400s; duplicating those cases
- * would give the same contract two owners and let them drift. What remains below is the
- * one GET behaviour that file does not asserts — the 500 mapping — while the GET path
- * through the real `withAnyAuth` dispatch is proven once, in the scope-gate block.
- *
- * The three auth primitives are mocked here rather than `withAnyAuth` itself, so the
- * real dispatch in `lib/auth/with-any-auth.ts` runs on every case below. Stubbing
- * `withAnyAuth` (the `teams.test.ts` shape) answers "which wrapper, under which scopes"
- * by assumption, and that is half of what this suite exists to prove.
- *
- * The hoisted mock block is duplicated in `tags-id.test.ts` rather than shared: Vitest
- * module mocks are file-scoped and `vi.hoisted` runs before every import, so a shared
- * helper module cannot be reached from inside it.
- */
-
 const {
   API_KEY_ORG_ID,
   API_KEY_USER_ID,
@@ -82,10 +60,6 @@ vi.mock("@repo/auth/desktop-session-jwt", () => ({
   isDesktopSessionToken: () => false,
 }));
 
-// `importOriginal` below executes the real `app/tags/service.ts` so the handlers'
-// `instanceof DuplicateNameError` checks match the class this file throws. These two
-// mocks keep that import from reaching Prisma and the GitHub App, exactly as
-// `tags-service.test.ts` does.
 vi.mock("@repo/database", () => ({
   withDb: Object.assign(vi.fn(), { tx: vi.fn() }),
 }));
@@ -214,16 +188,6 @@ describe("POST /tags", () => {
   });
 });
 
-/**
- * What these cases can and cannot catch.
- *
- * `withAnyAuth` derives a fallback scope from the HTTP method when a route passes no
- * options, and for `/tags` those fallbacks happen to equal what the routes declare —
- * GET/read, POST/write. So a case here cannot tell "the route declared its scope" from
- * "the route declared nothing and inherited the method default"; the two are the same
- * behaviour today. What it does catch is the mapping being WIDENED — a POST that only
- * demands `read` would let any read-only API key create tags, and that fails here.
- */
 describe("/tags API-key scope gate", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -268,9 +232,6 @@ describe("/tags API-key scope gate", () => {
       createMockRouteContext({})
     );
 
-    // The service is mocked, so this proves only that the handler forwards the
-    // API key's own org — NOT that the query filters by it. Org-scoping itself
-    // stays proven in `__tests__/unit/tags-service.test.ts` (the ISS-6748 shape).
     expect(tagService.create).toHaveBeenCalledWith(
       API_KEY_ORG_ID,
       API_KEY_USER_ID,

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   CustomFieldType,
   REFERENCE_SEARCH_MAX_LIMIT,
@@ -17,22 +18,6 @@ import {
   referenceSearchService,
 } from "@/app/custom-fields/reference-search-service";
 
-/**
- * DB-backed coverage for the reference search + batch resolution API (ISS-7212).
- *
- * A real database is the point rather than incidental. The sibling unit suite
- * can prove which `where` fragment the service EMITS, but not that the fragment
- * selects the right rows — and "returns only artifacts of the field's permitted
- * type" is a claim about rows. The two spellings of the source contract
- * (`isTargetAllowed` on the write path, `referenceSourceScope` on the read path)
- * are likewise only provably in agreement when Postgres evaluates the second
- * one against the same corpus the first one judges.
- *
- * The cross-organization cases matter for the same reason. A reference picker
- * is a search over the whole artifact table, so a scoping mistake shows up as
- * another tenant's titles in a dropdown, which no mocked `findMany` can catch.
- */
-
 const hasDatabase = Boolean(keys().DATABASE_URL);
 const describeIfDb = hasDatabase ? describe : describe.skip;
 
@@ -51,13 +36,12 @@ type Corpus = {
   foreignIssueId: string;
 };
 
-/**
- * One artifact of every population a source can name, all sharing the search
- * term. A corpus where only the wanted row matches the text would let a broken
- * type filter pass, because the text filter alone would already have removed
- * everything else.
- */
 const SHARED_TERM = "zumbrella";
+const UUID_SHAPED_LABEL = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+// Generated per run: it becomes an artifact's PRIMARY KEY below, so a fixed
+// value leaves a row behind that fails the next run, or a concurrent one,
+// against the same database on `artifacts_pkey` (ISS-14840).
+const UUID_ID_COLLISION = randomUUID();
 
 async function seedCorpus(): Promise<Corpus> {
   const organizationId = await createTestOrganization();
@@ -196,8 +180,6 @@ describeIfDb("reference target search (real Postgres)", () => {
   }
 
   it("returns only the field's permitted population", async () => {
-    // Every artifact in the corpus matches the query text, so anything other
-    // than the two issues here is the type filter having failed.
     expect(await searchIds(corpus.issueFieldId)).toEqual(
       [corpus.issueId, corpus.legacyIssueId].sort()
     );
@@ -206,8 +188,6 @@ describeIfDb("reference target search (real Postgres)", () => {
   it("matches both persisted spellings of an issue subtype", async () => {
     const ids = await searchIds(corpus.issueFieldId);
 
-    // FEA-3956 left rows on both spellings; a filter that named one would drop
-    // half the org's issues from the picker and look like a search bug.
     expect(ids).toContain(corpus.issueId);
     expect(ids).toContain(corpus.legacyIssueId);
   });
@@ -235,8 +215,6 @@ describeIfDb("reference target search (real Postgres)", () => {
   });
 
   it("never returns another organization's artifacts", async () => {
-    // The widest field in the corpus, so nothing but the org predicate is
-    // standing between this caller and the other tenant's issue.
     expect(await searchIds(corpus.artifactSourceFieldId)).not.toContain(
       corpus.foreignIssueId
     );
@@ -255,7 +233,6 @@ describeIfDb("reference target search (real Postgres)", () => {
   });
 
   it("treats a typed wildcard as a literal character", async () => {
-    // Unescaped, `%` would match every issue in the org rather than none.
     expect(await searchIds(corpus.issueFieldId, { query: "%" })).toEqual([]);
   });
 
@@ -286,10 +263,6 @@ describeIfDb("reference target search (real Postgres)", () => {
   });
 
   it("narrows an ARTIFACT-sourced field to a single population", async () => {
-    // ARTIFACT is a superset, so ISSUE is inside what this field permits even
-    // though the literal string is not in its source list. The write path
-    // accepts an issue target here, so the search must let the picker ask for
-    // one rather than 400.
     const ids = await searchIds(corpus.artifactSourceFieldId, {
       sources: [ReferenceTargetSource.Issue],
     });
@@ -298,10 +271,6 @@ describeIfDb("reference target search (real Postgres)", () => {
   });
 
   it("returns candidates when the picker opens with nothing typed", async () => {
-    // The widest field with no query and no exclusion is the only path that
-    // reaches the query with an EMPTY `AND` list. Prisma treats that as a no-op,
-    // but a builder change that made it match nothing would open the picker on
-    // an empty list that reads as "no artifacts exist".
     const ids = await searchIds(corpus.artifactSourceFieldId, {
       query: undefined,
       limit: REFERENCE_SEARCH_MAX_LIMIT,
@@ -331,11 +300,6 @@ describeIfDb("reference target search (real Postgres)", () => {
   });
 
   it("reports a field in another organization as not found", async () => {
-    // The concrete class, not a bare `.rejects.toThrow()`: an unmatched throw
-    // assertion also passes on a connection error or a bad fixture, so it would
-    // stay green if the org predicate on the field lookup degraded into some
-    // other failure. It must be NOT-FOUND specifically — anything that
-    // distinguished "exists but not yours" would confirm the field's existence.
     await expect(
       referenceSearchService.searchTargets({
         fieldId: corpus.issueFieldId,
@@ -401,8 +365,6 @@ describeIfDb("reference target batch resolution (real Postgres)", () => {
       corpus.organizationId
     );
 
-    // Indistinguishable from the out-of-organization case above, on purpose:
-    // telling them apart would confirm the id exists somewhere.
     expect(result).toEqual({ targets: [], unresolvable: [doomed.id] });
   });
 
@@ -418,5 +380,166 @@ describeIfDb("reference target batch resolution (real Postgres)", () => {
       corpus.prdId,
     ]);
     expect(result.unresolvable).toEqual([]);
+  });
+});
+
+describeIfDb("exact saved Reference labels (real Postgres)", () => {
+  let corpus: Corpus;
+  let uuidNamedId: string;
+  let collisionNamedId: string;
+
+  beforeAll(async () => {
+    corpus = await seedCorpus();
+    await withDb(async (db) => {
+      await db.artifact.update({
+        where: { id: corpus.issueId },
+        data: { name: `${SHARED_TERM} unique saved label` },
+        select: { id: true },
+      });
+      await db.artifact.update({
+        where: { id: corpus.prdId },
+        data: { name: `${SHARED_TERM} unique saved label` },
+        select: { id: true },
+      });
+      const owner = await db.artifact.findUniqueOrThrow({
+        where: { id: corpus.issueId },
+        select: { createdById: true },
+      });
+      await db.artifact.createMany({
+        data: Array.from(
+          { length: REFERENCE_SEARCH_MAX_LIMIT + 1 },
+          (_, index) => ({
+            organizationId: corpus.organizationId,
+            createdById: owner.createdById,
+            name: `${SHARED_TERM} other candidate ${index}`,
+            type: ArtifactType.DOCUMENT,
+            subtype: ArtifactSubtype.ISSUE,
+            status: "TODO",
+          })
+        ),
+      });
+      await db.artifact.updateMany({
+        where: {
+          organizationId: corpus.organizationId,
+          name: `${SHARED_TERM} other candidate 0`,
+        },
+        data: { name: `${SHARED_TERM} candidate` },
+      });
+      const uuidNamed = await db.artifact.create({
+        data: {
+          organizationId: corpus.organizationId,
+          createdById: owner.createdById,
+          name: UUID_SHAPED_LABEL,
+          type: ArtifactType.DOCUMENT,
+          subtype: ArtifactSubtype.ISSUE,
+          status: "TODO",
+        },
+        select: { id: true },
+      });
+      const collisionNamed = await db.artifact.create({
+        data: {
+          organizationId: corpus.organizationId,
+          createdById: owner.createdById,
+          name: UUID_ID_COLLISION,
+          type: ArtifactType.DOCUMENT,
+          subtype: ArtifactSubtype.ISSUE,
+          status: "TODO",
+        },
+        select: { id: true },
+      });
+      await db.artifact.create({
+        data: {
+          id: UUID_ID_COLLISION,
+          organizationId: corpus.organizationId,
+          createdById: owner.createdById,
+          name: "ID collision target",
+          type: ArtifactType.DOCUMENT,
+          subtype: ArtifactSubtype.ISSUE,
+          status: "TODO",
+        },
+        select: { id: true },
+      });
+      uuidNamedId = uuidNamed.id;
+      collisionNamedId = collisionNamed.id;
+    });
+  });
+
+  it("finds the exact saved label past 50 substring matches, independent of list filters", async () => {
+    expect(
+      await referenceSearchService.resolveLabels(
+        corpus.issueFieldId,
+        [`${SHARED_TERM} unique saved label`],
+        corpus.organizationId
+      )
+    ).toEqual({
+      labelMatches: [
+        { label: `${SHARED_TERM} unique saved label`, id: corpus.issueId },
+      ],
+      ambiguousLabels: [],
+    });
+  });
+
+  it("fails closed for missing and ambiguous labels", async () => {
+    expect(
+      await referenceSearchService.resolveLabels(
+        corpus.issueFieldId,
+        ["missing", `${SHARED_TERM} candidate`],
+        corpus.organizationId
+      )
+    ).toEqual({
+      labelMatches: [],
+      ambiguousLabels: [`${SHARED_TERM} candidate`],
+    });
+    expect(
+      await referenceSearchService.resolveLabels(
+        corpus.artifactSourceFieldId,
+        [`${SHARED_TERM} unique saved label`],
+        corpus.organizationId
+      )
+    ).toEqual({
+      labelMatches: [],
+      ambiguousLabels: [`${SHARED_TERM} unique saved label`],
+    });
+  });
+
+  it("scopes both the field and targets to the authenticated organization", async () => {
+    expect(
+      await referenceSearchService.resolveLabels(
+        corpus.issueFieldId,
+        [`${SHARED_TERM} another tenant's issue`],
+        corpus.organizationId
+      )
+    ).toEqual({ labelMatches: [], ambiguousLabels: [] });
+    await expect(
+      referenceSearchService.resolveLabels(
+        corpus.issueFieldId,
+        [`${SHARED_TERM} unique saved label`],
+        corpus.otherOrganizationId
+      )
+    ).rejects.toBeInstanceOf(ReferenceFieldNotFoundError);
+  });
+
+  it("resolves UUID-shaped names and exposes a different-ID collision", async () => {
+    expect(
+      await referenceSearchService.resolveLabels(
+        corpus.issueFieldId,
+        [UUID_SHAPED_LABEL, UUID_ID_COLLISION],
+        corpus.organizationId
+      )
+    ).toEqual({
+      labelMatches: [
+        { label: UUID_SHAPED_LABEL, id: uuidNamedId },
+        { label: UUID_ID_COLLISION, id: collisionNamedId },
+      ],
+      ambiguousLabels: [],
+    });
+    expect(
+      (
+        await referenceSearchService.resolveTargets(
+          [UUID_ID_COLLISION],
+          corpus.organizationId
+        )
+      ).targets.map((target) => target.id)
+    ).toEqual([UUID_ID_COLLISION]);
   });
 });

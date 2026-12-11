@@ -5,7 +5,6 @@ import { Button } from "@repo/design-system/components/ui/button";
 import { DataSyncLevelPicker } from "./data-sync-level-picker";
 import { DataSyncPolicySummary } from "./data-sync-policy-summary";
 
-/** Portable ready state of Settings' existing device policy control (ISS-12523). */
 export function DataSyncPolicyChoice({
   currentLevel,
   selectedLevel,

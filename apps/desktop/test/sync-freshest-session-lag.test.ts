@@ -1,16 +1,3 @@
-/**
- * @file sync-freshest-session-lag.test.ts
- * @description ISS-7496 — `sync.freshest_session_lag_ms`: how stale the freshest
- * session the cloud CONFIRMED was at the moment it confirmed it.
- *
- * Every expected lag below is a HAND-WRITTEN literal, never `PINNED_NOW -
- * Date.parse(...)`. Re-deriving the expectation with the implementation's own
- * expression would make the assertion survive the mutations it exists to catch,
- * and the fixture timestamps are chosen so three of those mutations produce a
- * DIFFERENT number rather than merely a different code path: the batch carries
- * an older session (so min-instead-of-max reads 1_800_000), and the fixture's
- * `startedAt` is 12:00:00Z (so startedAt-instead-of-updatedAt reads 1_200_000).
- */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   FreshestSessionLagAnomaly,
@@ -33,13 +20,9 @@ import {
 } from "./agent-session-sync-service-fixtures.js";
 import { FakeSyncSource, makeSyncedSession } from "./fake-sync-source.js";
 
-/** 2026-06-08T12:20:00.000Z — the moment every ack below is processed. */
 const PINNED_NOW_MS = Date.parse("2026-06-08T12:20:00.000Z");
-/** 15m30s before {@link PINNED_NOW_MS}. */
 const FRESHEST_UPDATED_AT = "2026-06-08T12:04:30.000Z";
-/** 30m before {@link PINNED_NOW_MS} — present so max-vs-min is discriminated. */
 const STALEST_UPDATED_AT = "2026-06-08T11:50:00.000Z";
-/** 15m30s, written out rather than computed from the two constants above. */
 const EXPECTED_LAG_MS = 930_000;
 
 describe("resolveFreshestUpdatedAtMs", () => {
@@ -134,16 +117,9 @@ describe("processAcceptedAck freshness attribute", () => {
         payloadBytes: 4096,
         latencyMs: 120,
         freshestSessionLagMs: EXPECTED_LAG_MS,
-        // ISS-7401: both sent rows reached here through a COMMITTED
-        // `clearOutboxDurably`, so both left the outbox.
         durablyClearedRows: 2,
       },
     ]);
-    // Pins the `if (anomaly)` guard. Without this, dropping that guard would
-    // report `undefined` on every healthy batch — an `error`-severity event with
-    // no message, on an install with nothing wrong with it — and every other case
-    // in this file would stay green, because they all assert POSITIVELY on an
-    // anomaly they expect or return before the reporter is ever reached.
     expect(anomalies).toEqual([]);
   });
 
@@ -152,9 +128,6 @@ describe("processAcceptedAck freshness attribute", () => {
       acceptedSessionIds: ["fresh"],
     });
 
-    // Two events: the `ack_omitted` fold for the dropped row, then the Success
-    // for the confirmed one. The fold never carries the attribute, so asserting
-    // on it would pass under any mutation — the Success is the one under test.
     expect(events).toHaveLength(2);
     expect(successEvent(events)).not.toHaveProperty("freshestSessionLagMs");
   });
@@ -172,10 +145,6 @@ describe("processAcceptedAck freshness attribute", () => {
         outcome: DesktopSyncBatchOutcome.Success,
         payloadBytes: 4096,
         latencyMs: 120,
-        // ISS-7401: a non-final chunk spends bytes and dequeues NOTHING — the
-        // session only leaves the outbox on its final chunk. Reporting the
-        // chunk's acked id here would credit the burn-down with a durable
-        // clear that did not happen and suppress a real stall.
         durablyClearedRows: 0,
       },
     ]);
@@ -223,18 +192,11 @@ describe("agent-session sync lane freshness wiring", () => {
     const success = capture.sync.filter(
       (event) => event.outcome === DesktopSyncBatchOutcome.Success
     );
-    // Positive control: the lane really ran and really acked, so an absent
-    // attribute below would mean the wiring is gone rather than that nothing
-    // was sent.
     expect(success).toHaveLength(1);
     expect(success[0]?.freshestSessionLagMs).toBe(EXPECTED_LAG_MS);
   });
 });
 
-/**
- * Drive the real accepted-ack path with a whole-batch echo by default, so each
- * case above overrides exactly the one input it is about.
- */
 async function driveAcceptedAck(
   overrides: Partial<AcceptedAckInput> = {}
 ): Promise<{ events: SessionSyncBatchEvent[]; anomalies: string[] }> {
@@ -260,7 +222,6 @@ async function driveAcceptedAck(
   return { events, anomalies };
 }
 
-/** The inert half of the ack deps: everything this suite does not assert on. */
 function acceptedAckDeps(): AcceptedAckDeps {
   return {
     rowState: {
@@ -280,16 +241,10 @@ function acceptedAckDeps(): AcceptedAckDeps {
       ackOmittedCycleById: new Map(),
       deadLetteredIds: new Map(),
     },
-    // ISS-7957: models a store in which every acked id still HAD a row, which
-    // is what `deleteMany` would report for these fixtures. The absent-row
-    // case — where the count and the ack length diverge — is the subject of
-    // `agent-session-outbox-cleared-rows.test.ts`.
     clearOutboxDurably: (ids) =>
       Promise.resolve({ cleared: true, deletedRowCount: ids.length }),
     sourceStateGeneration: () => 0,
     isStarted: () => true,
-    // ISS-8116: these bags exercise ack folding, not identity; the pass-level
-    // switch has its own suite (agent-session-sync-pass-identity-guards).
     isCurrentSourceIdentity: () => true,
     dequeue: () => undefined,
     clearLaneGiveUp: () => undefined,
@@ -307,11 +262,6 @@ function acceptedAckDeps(): AcceptedAckDeps {
   };
 }
 
-/**
- * The Success event, which is the only one this suite's negative assertions may
- * target: an `ack_omitted` fold event never carries the attribute, so asserting
- * its absence there would stay green under every mutation.
- */
 function successEvent(events: SessionSyncBatchEvent[]): SessionSyncBatchEvent {
   const success = events.filter(
     (event) => event.outcome === DesktopSyncBatchOutcome.Success

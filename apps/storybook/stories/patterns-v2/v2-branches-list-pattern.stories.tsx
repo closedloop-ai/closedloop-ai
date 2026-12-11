@@ -8,17 +8,6 @@ import {
   artifactListPatternMeta,
 } from "./artifact-list-pattern-stories";
 
-/**
- * Patterns: the Branches list page's layout, the artifact list layout
- * `BranchesListSurfaceV2` renders (`artifact-list-layout.tsx`), with the
- * selection rail band its bulk actions use (ISS-12305).
- *
- * The finished page, built from this layout and the Composites sections
- * under Composites/Artifacts/Branches/Branches List, is
- * Surfaces/Artifacts/Branches/Branches List.
- *
- * Controls are disabled: every story is a fixed layout state.
- */
 const meta = {
   ...artifactListPatternMeta,
   render: () => <ArtifactListLayout selectionRail />,

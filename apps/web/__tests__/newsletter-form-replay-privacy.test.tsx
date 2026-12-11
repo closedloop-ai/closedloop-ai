@@ -10,12 +10,6 @@ afterEach(() => {
   cleanup();
 });
 
-/**
- * ISS-12558: marketing session replay masks form INPUTS only
- * (`maskAllInputs`); rendered page text is recorded. This pins only
- * `NewsletterForm`: it must never echo what a visitor typed into the page
- * text, or the replay would carry it unmasked.
- */
 describe("the newsletter form under session replay", () => {
   test("does not render the submitted email as page text", () => {
     const { container } = render(<NewsletterForm />);

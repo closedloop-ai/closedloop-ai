@@ -1,23 +1,4 @@
-/**
- * FEA-3001: unit tests for GET /api/cron/reconcile-attachment-rows.
- *
- * The sweep behind this route deletes rows, so the load-bearing assertion here
- * is the arming gate: the scheduled path carries no `?apply=1`, and the route
- * must therefore run dry. Verified in both directions so a regression that
- * hard-coded `apply: true` cannot pass.
- *
- * Also mirrors the sibling cron-route shape:
- * (a) exitCode 0 returns 200 and does NOT alert
- * (b) exitCode 1 returns 500 and alerts with the route identifier
- * (c) a rejecting notifySlack still yields the 500
- * (d) a missing/invalid CRON_SECRET short-circuits before the sweep
- */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-// ---------------------------------------------------------------------------
-// Hoisted mocks — must precede all imports
-// ---------------------------------------------------------------------------
 
 const { mockRunSweep, mockNotifySlack, mockBuildCorrelationId } = vi.hoisted(
   () => ({
@@ -52,13 +33,8 @@ vi.mock("@/lib/route-utils", () => ({
   scheduleLogFlushAfter: vi.fn(),
 }));
 
-// ---------------------------------------------------------------------------
-// Imports — after mocks
-// ---------------------------------------------------------------------------
-
 import { GET } from "@/app/cron/reconcile-attachment-rows/route";
 
-/** The scheduled path exactly as it appears in `apps/api/vercel.json`. */
 const SCHEDULED_PATH = "http://localhost/api/cron/reconcile-attachment-rows";
 
 function makeRequest(

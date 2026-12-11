@@ -1,15 +1,6 @@
-/**
- * Shared HS256 secret validation for the Desktop session and bootstrap JWT
- * helpers. Each helper names its own env var.
- */
-
 export const MIN_SECRET_LENGTH = 32;
 export const MIN_UNIQUE_SECRET_CHARS = 8;
 
-/**
- * Load and validate a runner JWT secret from the environment. Throws when
- * the env var is unset, too short, or has insufficient character diversity.
- */
 export function getRunnerSecret(envVar: string): Uint8Array {
   const secret = process.env[envVar];
   if (!secret) {

@@ -103,8 +103,6 @@ describe("GET /api/integrations/github/callback", () => {
     });
 
     const response = await GET(
-      // GitHub still appends `code` while OAuth-during-install stays enabled
-      // on the App; the callback must ignore it (PLN-1742 M5).
       callbackRequest({
         code: "code-1",
         installation_id: "42",
@@ -313,8 +311,6 @@ describe("GET /api/integrations/github/callback", () => {
     expect(setCookieHeader(response)).toContain("github_oauth_return_to=");
   });
   it("routes a link-required refusal to the linking page with the pending installation", async () => {
-    // The App is installed by now, so a generic "try again" would be a dead
-    // end: linking is the one action that completes this claim.
     vi.mocked(fetch).mockResolvedValueOnce({
       ok: false,
       status: 400,

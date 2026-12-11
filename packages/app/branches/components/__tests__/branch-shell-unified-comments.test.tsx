@@ -13,17 +13,11 @@ import {
   makeDetail,
 } from "./branch-detail-page.fixtures";
 
-/** The pane's heading carries its count, so it is matched by its leading word. */
 const COMMENTS_HEADING = /^Comments/;
 
 const BRANCH_ARTIFACT_ID = "branch-artifact-1";
 const DETAIL = makeDetail({ artifactId: BRANCH_ARTIFACT_ID, id: "b-1" });
 
-/**
- * PLN-2162 M6: the Branch shell, through the pane it mounts, reads the Branch
- * artifact's comments from the unified API. It mounts the shell directly; the
- * `artifact-detail-shell` swap at each host is not exercised here.
- */
 describe("Branch shell unified comments read", () => {
   it("reads the Branch artifact's unified comments under the shell", async () => {
     const requested = renderBody(

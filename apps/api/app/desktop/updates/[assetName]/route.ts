@@ -49,11 +49,6 @@ async function handleGet(
   const ring = await desktopUpdaterRingService.resolveRing(request);
 
   try {
-    // NOT the ring's channel list, deliberately: the desktop strips the
-    // compute-target id before this request is sent, so `ring` here is always
-    // `general` and ringing this leg 404s the internal ring's own candidate
-    // download. `DesktopReleaseAssetChannels` owns why, and the feed leg is what
-    // keeps a candidate off a customer's machine.
     const redirectUrl = await getElectronUpdaterAssetRedirectUrl(
       assetName,
       DesktopReleaseAssetChannels
@@ -65,9 +60,6 @@ async function handleGet(
     return NextResponse.redirect(redirectUrl, {
       status: 302,
       headers: {
-        // Only the per-install answer gains a Cache-Control it did not have; an
-        // unattributed request keeps today's headers so an older build is
-        // unaffected.
         ...(ring.perInstall && {
           "Cache-Control": DesktopUpdaterPerInstallCacheControl,
         }),
@@ -75,10 +67,6 @@ async function handleGet(
       },
     });
   } catch (error) {
-    // ISS-10424: electron-updater answers ANY failed blockmap fetch by falling
-    // back to a full download, so a blockmap it cannot have is a 404, never a
-    // 5xx. The failure is not hidden: the release selector logged it before
-    // rethrowing, and the ZIP request that follows still 5xxes if GitHub is down.
     if (isDesktopReleaseUpdaterBlockmapAssetName(assetName)) {
       return notFoundResponse("Desktop updater asset");
     }

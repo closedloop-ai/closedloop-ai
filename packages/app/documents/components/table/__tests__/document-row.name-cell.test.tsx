@@ -1,13 +1,14 @@
 import { ArtifactType } from "@repo/api/src/types/artifact";
+import { UNKNOWN_ARTIFACT_STATUS_DISPLAY } from "@repo/api/src/types/artifact-status-display";
 import { BranchProductEligibility } from "@repo/api/src/types/branch-product-eligibility";
 import {
   DOCUMENT_ROUTE_PREFIX,
+  DocumentStatus,
   DocumentType,
 } from "@repo/api/src/types/document";
 import { SlugPrefix } from "@repo/api/src/types/slug-prefix";
-import { UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY } from "@repo/api/src/types/universal-artifact-status-flag";
 import { render } from "@repo/app/shared/test-fixtures/render-with-nav";
-import { fireEvent, screen } from "@testing-library/react";
+import { createEvent, fireEvent, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock(
@@ -18,21 +19,19 @@ vi.mock(
 import { NameCell } from "@repo/app/documents/components/table/cells/name-cell";
 import type { DocumentRowItem } from "@repo/app/documents/components/table/document-row";
 import { DocumentRow } from "@repo/app/documents/components/table/document-row";
+import { artifactStatusFullLabel } from "@repo/app/shared/components/artifact-status/artifact-status-presentation";
 import { FeatureFlagAdapterProvider } from "@repo/app/shared/feature-flags/provider";
 import { createStaticFeatureFlagAdapter } from "@repo/app/shared/feature-flags/static-feature-flag-adapter";
+import { documentStatusFacet } from "@repo/app/shared/lib/artifact-status-adapter";
 import { ELIGIBLE_BRANCH_NAVIGATION_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
 import {
   makeArtifact,
   makeRawArtifact,
 } from "@repo/app/shared/test-fixtures/documents";
-// Import after mocks
 import { makeProject } from "@repo/app/shared/test-fixtures/project";
 import { formatGridCardSelectionLabel } from "@repo/design-system/lib/grid-table-aria";
 
-// Tests
-
 describe("NameCell — Link vs div rendering", () => {
-  // ISS-12959 (2026-10-19 operator Asana observation): one line, ellipsis.
   it("keeps status plus a one-line truncated title in the PRD-727 narrow projection", () => {
     const title = "A deliberately long narrow document title";
     const item: DocumentRowItem = {
@@ -53,7 +52,13 @@ describe("NameCell — Link vs div rendering", () => {
       />
     );
 
-    expect(screen.getByRole("img", { name: "Draft" })).toBeVisible();
+    expect(
+      screen.getByRole("img", {
+        name: artifactStatusFullLabel(
+          documentStatusFacet(DocumentType.Prd, DocumentStatus.Draft)
+        ),
+      })
+    ).toBeVisible();
     expect(screen.getByText(title)).toHaveClass("truncate");
     expect(screen.getByText(title)).not.toHaveClass("whitespace-normal");
     expect(screen.queryByText(`${SlugPrefix.Prd}-727`)).toBeNull();
@@ -98,12 +103,17 @@ describe("NameCell — Link vs div rendering", () => {
       />
     );
 
-    fireEvent.click(
-      screen.getByRole("checkbox", {
-        name: formatGridCardSelectionLabel("Chord title", false),
-      }),
-      { shiftKey: true }
-    );
+    const checkbox = screen.getByRole("checkbox", {
+      name: formatGridCardSelectionLabel("Chord title", false),
+    });
+    const press = createEvent.mouseDown(checkbox, {
+      shiftKey: true,
+      button: 0,
+    });
+    fireEvent(checkbox, press);
+    expect(press.defaultPrevented).toBe(true);
+    expect(checkbox).toHaveFocus();
+    fireEvent.click(checkbox, { shiftKey: true });
 
     expect(onSelectionChange).toHaveBeenCalledOnce();
     expect(onSelectionChange).toHaveBeenCalledWith(
@@ -142,7 +152,6 @@ describe("NameCell — Link vs div rendering", () => {
   });
 
   it("renders artifact NameCell as <a> when href is resolvable", () => {
-    // getDocumentRoute returns a path for PRD type with a slug
     const item: DocumentRowItem = { kind: "document", data: makeArtifact() };
     const { container } = render(
       <DocumentRow item={item} visibleColumns={[]} />
@@ -202,7 +211,7 @@ describe("NameCell — Link vs div rendering", () => {
     render(
       <FeatureFlagAdapterProvider
         adapter={createStaticFeatureFlagAdapter({
-          enabledFlags: [UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY],
+          enabledFlags: [],
         })}
       >
         <DocumentRow item={item} visibleColumns={[]} />
@@ -210,7 +219,11 @@ describe("NameCell — Link vs div rendering", () => {
     );
 
     expect(screen.getByRole("link", { name: title })).toBeVisible();
-    expect(screen.getByRole("img", { name: "Unknown" })).toBeVisible();
+    expect(
+      screen.getByRole("img", {
+        name: UNKNOWN_ARTIFACT_STATUS_DISPLAY.accessibleName,
+      })
+    ).toBeVisible();
     expect(screen.queryByText("AWAITING_PRODUCT_COUNCIL")).toBeNull();
   });
 
@@ -243,12 +256,10 @@ describe("NameCell — Link vs div rendering", () => {
       <DocumentRow item={item} visibleColumns={[]} />
     );
 
-    // No <a> tag should be rendered in the NameCell when href cannot be resolved
     expect(container.querySelector("a")).not.toBeInTheDocument();
   });
 
   it("renders artifact NameCell as div when document type is non-navigable", () => {
-    // getDocumentRoute returns null for document types outside the navigable set
     const item: DocumentRowItem = {
       kind: "document",
       data: makeArtifact({ type: DocumentType.Template }),
@@ -257,7 +268,6 @@ describe("NameCell — Link vs div rendering", () => {
       <DocumentRow item={item} visibleColumns={[]} />
     );
 
-    // Non-navigable type → getDocumentRoute returns null → NameCell renders <div>
     expect(container.querySelector("a")).not.toBeInTheDocument();
   });
 
@@ -345,8 +355,6 @@ describe("NameCell slug spacing", () => {
       kind: "branch",
       item: {
         kind: "branch",
-        // Branches and sessions normally have untyped slugs; these inputs
-        // prove the shared cell still displays any slug the canonical guard accepts.
         data: makeRawArtifact(ArtifactType.Branch, {
           name: "Seed Branch",
           slug: "seed-branch",

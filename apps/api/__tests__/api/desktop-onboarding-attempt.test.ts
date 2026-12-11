@@ -1,9 +1,3 @@
-/**
- * Endpoint tests for POST /desktop/onboarding-attempt.
- *
- * Covers the exact request/response contract, session gating, origin checks,
- * and persistence failures required by PLN-319 v8.
- */
 import { DesktopProvisioningPlatform } from "@repo/api/src/types/electron";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -153,7 +147,6 @@ describe("POST /desktop/onboarding-attempt", () => {
   });
 
   it("returns 403 without persisting when the request origin mismatches webAppOrigin", async () => {
-    // Both origins are allowlisted, so only the mismatch branch can 403 here.
     const response = await POST(
       createMockRequest({
         method: "POST",
@@ -174,10 +167,6 @@ describe("POST /desktop/onboarding-attempt", () => {
   });
 
   it("returns 403 without persisting a self-consistent non-allowlisted origin", async () => {
-    // The Origin header and webAppOrigin are identical, so the mismatch branch
-    // cannot fire: only the allowlist can reject this. Drop the
-    // canonicalizeTrustedOrigin calls from the route and this returns 200 and
-    // persists `https://evil.example.com` as the attempt's redirect origin.
     const response = await POST(
       createMockRequest({
         method: "POST",

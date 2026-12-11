@@ -1,14 +1,3 @@
-/**
- * @file collector-manager-pass-settle.test.ts
- * @description ISS-8346 — the persisted-store teardown of one import pass,
- * extracted from `collector-manager.ts` and pinned here.
- *
- * The gating is what matters, and the two halves fail in opposite directions.
- * PRUNING a population the pass did not fully enumerate drops entries for
- * sources it never looked at, so the next launch re-parses them. FLUSHING is
- * unconditional for the mirror reason: a pass that ended early still wrote
- * entries, and dropping them is what makes the next launch redo its work.
- */
 import assert from "node:assert/strict";
 import { describe, test } from "vitest";
 import type { CatchupCache } from "../src/main/collectors/engine/catchup-cache.js";
@@ -78,8 +67,6 @@ describe("import-pass store teardown (ISS-8346)", () => {
   });
 
   test("a superseded generation flushes but never prunes", () => {
-    // The pass was stopped or replaced mid-flight, so its source list is not
-    // the live population — but what it already wrote is still worth keeping.
     const { cache, quarantine } = settle({ isActive: false });
 
     assert.deepEqual(cache.pruned, []);
@@ -89,8 +76,6 @@ describe("import-pass store teardown (ISS-8346)", () => {
   });
 
   test("a batch collector's catchup cache is left alone, quarantine is not", () => {
-    // A batch collector runs with no catchup cache at all; the quarantine store
-    // exists for every collector, because a batch source IS its whole DB file.
     const { cache, quarantine } = settle({ batch: true });
 
     assert.deepEqual(cache.pruned, []);

@@ -98,8 +98,6 @@ describe("collector allow-list drift guard", () => {
     const message = messagesOf(findings);
     expect(message).toContain("app.brand_new");
     expect(message).toContain("silently dropped");
-    // Both the manifest and the fragment are missing the new key, and both are
-    // stale against a fresh render.
     expect(findings.length).toBeGreaterThanOrEqual(2);
   });
 
@@ -187,8 +185,6 @@ describe("collector allow-list drift guard", () => {
   });
 
   it("fails when the committed allow-list carries a key the contract dropped", () => {
-    // Contract shrank (first key removed) but the committed artifacts still
-    // carry it — the "stale" extra-key branch of the diff must fire.
     const [dropped, ...remaining] = CollectorAllowedAttributeKeys;
 
     const findings = evaluateCollectorAllowlist({
@@ -203,17 +199,6 @@ describe("collector allow-list drift guard", () => {
   });
 });
 
-/**
- * ISS-6313: the wire names of the routine/audit group, written out as literals
- * rather than projected from `TelemetryAttribute`.
- *
- * The duplication IS the test. Every other assertion in this file derives its
- * expectation from the same const the artifacts are generated from, so renaming
- * an attribute's VALUE — the string Datadog dashboards and the collector
- * allow-list key off — keeps them all green as long as the TypeScript key is
- * untouched. Pinning the strings here is what makes a rename, a deletion, or a
- * regenerate this PR forgot fail in CI instead of in a customer's pipeline.
- */
 const ROUTINE_AUDIT_WIRE_KEYS = [
   "audit.actor_kind",
   "audit.decision",
@@ -243,9 +228,6 @@ describe("routine/audit attribute group reaches the collector allow-list", () =>
       parsed.redaction.allowed_keys.filter(isRoutineAuditKey);
 
     expect(published).toEqual([...ROUTINE_AUDIT_WIRE_KEYS]);
-    // Positive control for the deny-by-default claim below: the same fragment
-    // this filter read really does carry keys, so an empty routine/audit slice
-    // would mean the group is missing, not that the parse produced nothing.
     expect(parsed.redaction.allowed_keys.length).toBeGreaterThan(
       ROUTINE_AUDIT_WIRE_KEYS.length
     );

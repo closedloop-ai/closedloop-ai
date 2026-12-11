@@ -1,5 +1,4 @@
 import {
-  type BranchPrototypeListMetricBundle,
   BranchPrototypeMetricComparisonLabel,
   type BranchPrototypeMetricEvidence,
   BranchPrototypeMetricPeriod,
@@ -19,13 +18,6 @@ export type ComparisonLabel = BranchPrototypeMetricComparisonLabel;
 export const MetricPeriod = BranchPrototypeMetricPeriod;
 export type MetricPeriod = BranchPrototypeMetricPeriod;
 
-export type BranchMetricBundle = BranchPrototypeListMetricBundle;
-
-/**
- * The adapter's own snapshot shape. `priorActiveByRange` is keyed by metric
- * PERIOD, not by the toolbar's `DateRange`, so a new period reaches the fixture
- * through the canonical union instead of a second hand-maintained key set.
- */
 export type StatusSnapshot =
   BranchPrototypeMetricEvidence["statusSnapshots"][number];
 
@@ -49,7 +41,6 @@ export type CostContribution = {
   qualifyingBranchCount: number | null;
 };
 
-/** A Session/Branch cost link whose value is unavailable or invalid. */
 export type IncompleteCostContribution = {
   sourceEventId: string;
   branchId: string;
@@ -71,16 +62,14 @@ export type BranchMetricEvidence = {
   locContributions: readonly LocContribution[];
   locCompleteBranchIds: readonly string[];
   costContributions: readonly CostContribution[];
-  /** Unavailable Session cost links retained so completeness can follow time windows. */
+
   costIncompleteContributions: readonly IncompleteCostContribution[];
-  /** Branches with complete lifetime Session cost coverage. */
+
   costCompleteBranchIds: readonly string[];
   pullRequests: readonly PullRequestEvidence[];
   pullRequestCoverageComplete: boolean;
-  /** Pre-publication Branch scope used only by the LOC/$ denominator. */
+
   locPerDollarDenominatorBranchIds?: readonly string[];
   locPerDollarQualifyingSessionIds?: readonly string[];
   locPerDollarCostCoverageComplete?: boolean;
 };
-
-export type MetricWindow = { startAt: number | null; endAt: number };

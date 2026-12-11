@@ -8,9 +8,7 @@ import { StyleLabLivePreviewBridge } from "./style-browser-live-preview-bridge";
 import "./styles.css";
 
 export const metadata: Metadata = {
-  title: "Closedloop Prototypes",
-  description:
-    "Design-system prototype sandbox. Mock data only, not production code.",
+  title: "Closedloop UX Library",
   icons: {
     icon: brandMarkSrc,
   },

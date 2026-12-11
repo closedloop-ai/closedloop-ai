@@ -6,48 +6,15 @@ import {
 } from "../navigation/detail-title-context";
 import { renderDesktopApp, setupAppShellSuite } from "./app-shell-harness";
 
-/**
- * ISS-4838 + ISS-4839: the desktop shell's DETAIL-route loading presentation,
- * which ships unconditionally as of ISS-5366 (the `detail-route-loading-state`
- * Labs flag retired to its enabled state).
- *
- * ISS-4772 switched detail routing to the LIVE route ids, so a route change
- * always commits — and a cold open therefore blanked the body to the shared
- * centered "Loading..." and parked a generic "Session" noun in the breadcrumb's
- * name slot for the whole chunk load. Both are the UI claiming something it does
- * not know yet.
- *
- * The guarantee these tests hold is that a detail route's LOADING state stays
- * distinguishable from its empty/not-found one: a detail-shaped skeleton that
- * NAMES what is loading (never the anonymous centered "Loading..."), a
- * breadcrumb that HOLDS its trailing slot as a pending segment (never a
- * placeholder noun), and — the other side of the same rule — a read that SETTLES
- * without a name dropping back to the static noun rather than skeletoning
- * against a body that already says "not found".
- *
- * The detail view is mocked as a marker that SUSPENDS on a controllable gate, so
- * the loading window is held open deterministically — the same technique
- * `branches-route-loading-skeleton` uses for the branches chunk. Topbar is
- * mocked to a marker that prints its breadcrumb labels, so the breadcrumb model
- * is asserted through the real `buildBreadcrumbs` wiring without standing up the
- * chrome's provider stack.
- */
-
 const BREADCRUMB_SEPARATOR = " / ";
 
-// The gate the mocked detail suspends on, plus the title it publishes once it
-// renders. `reset()` re-arms a fresh pending promise per test.
 const detailGate = vi.hoisted(() => {
   const gate = {
     settled: false,
     title: null as string | null,
-    // Whether the detail's own READ has settled, published alongside the title.
-    // A not-found / errored detail settles with no name at all.
     titleSettled: false,
     promise: Promise.resolve<void>(undefined),
-    release: () => {
-      // Replaced by reset() with the resolver for the current promise.
-    },
+    release: () => {},
     reset() {
       gate.settled = false;
       gate.title = null;
@@ -61,15 +28,8 @@ const detailGate = vi.hoisted(() => {
   return gate;
 });
 
-// The shell still reads unrelated Labs flags (Labs nav, startup readiness); this
-// suite exercises none of them, so they resolve off without standing up the
-// desktop flag provider.
 vi.mock("@repo/app/shared/feature-flags/use-feature-flag-enabled", () => ({
   useFeatureFlagEnabled: () => false,
-  // ISS-9092: the shell now also mounts `UndoKeybindingLayer`, which reads the
-  // OPTIONAL variant from this same module. A partial mock naming only
-  // `useFeatureFlagEnabled` leaves that export `undefined` at every mount site
-  // below, so the whole suite fails on a hook this suite does not test.
   useFeatureFlagEnabledOptional: () => false,
 }));
 
@@ -84,9 +44,6 @@ vi.mock("../components/desktop-session-expired-banner", () => ({
 vi.mock("../components/desktop-sync-prompt", () => ({
   DesktopSyncPrompt: () => null,
 }));
-vi.mock("../components/opt-in-distributions-banner", () => ({
-  OptInDistributionsBanner: () => null,
-}));
 vi.mock("../components/command-palette/command-palette", () => ({
   CommandPalette: () => null,
 }));
@@ -97,8 +54,6 @@ vi.mock("../components/layout/mac-window-controls-underlay", () => ({
   MacWindowControlsUnderlay: () => null,
 }));
 
-// Print the breadcrumb labels the shell computed, so the trail is observable
-// without the real Topbar's provider stack.
 vi.mock("../components/layout/Topbar", () => ({
   Topbar: ({
     breadcrumbs,
@@ -109,9 +64,6 @@ vi.mock("../components/layout/Topbar", () => ({
       <div data-testid="breadcrumb-marker">
         {breadcrumbs.map((crumb) => crumb.label).join(BREADCRUMB_SEPARATOR)}
       </div>
-      {/* How many segments are flagged pending, and whether the PARENT still
-          carries its href — the two properties `buildBreadcrumbs` controls that
-          the label join alone cannot show. */}
       <div data-testid="breadcrumb-pending-marker">
         {breadcrumbs.filter((crumb) => crumb.pending).length}
       </div>
@@ -126,9 +78,6 @@ vi.mock("../components/sessions/SessionDetailView", () => ({
 }));
 
 describe("Desktop detail-route loading state (ISS-4838 / ISS-4839)", () => {
-  // ISS-8118: adopt the shared harness for timeout budgets and lifecycle —
-  // asyncUtilTimeout (15 s) < testTimeout (30 s), matchMedia, ResizeObserver,
-  // localStorage, desktopApi, and afterEach cleanup.
   setupAppShellSuite();
 
   beforeEach(() => {
@@ -138,12 +87,10 @@ describe("Desktop detail-route loading state (ISS-4838 / ISS-4839)", () => {
   it("shows a detail-shaped skeleton naming what is loading, not a bare Loading…, while the detail chunk resolves", async () => {
     await renderShell("#/sessions/s-1");
 
-    // The fallback is a detail-shaped skeleton that says WHICH page is opening.
     expect(
       screen.getByRole("status", { name: "Loading session" })
     ).toBeTruthy();
     expect(screen.getByTestId("detail-route-fallback")).toBeTruthy();
-    // …and the anonymous centered "Loading..." canvas is gone.
     expect(screen.queryByText("Loading...")).toBeNull();
     expect(screen.queryByTestId("session-detail-marker")).toBeNull();
   });
@@ -151,12 +98,9 @@ describe("Desktop detail-route loading state (ISS-4838 / ISS-4839)", () => {
   it("marks the trailing crumb pending, not a placeholder noun, while the detail name is unresolved", async () => {
     await renderShell("#/sessions/s-1");
 
-    // The name slot is HELD as a pending segment rather than filled with a
-    // placeholder noun the user would have to re-read when it settles.
     expect(screen.getByTestId("breadcrumb-marker").textContent).toBe(
       `Sessions${BREADCRUMB_SEPARATOR}Loading session`
     );
-    // …and it is flagged `pending` so Topbar renders a skeleton in the slot.
     expect(screen.getByTestId("breadcrumb-pending-marker").textContent).toBe(
       "1"
     );
@@ -165,11 +109,6 @@ describe("Desktop detail-route loading state (ISS-4838 / ISS-4839)", () => {
   it("keeps the parent crumb a LINK while the name resolves, so the detail never presents as its own list", async () => {
     await renderShell("#/sessions/s-1");
 
-    // Regression guard: dropping the trailing slot entirely would make
-    // "Sessions" the FINAL crumb, which Topbar renders as `aria-current="page"`
-    // with its link suppressed — a loading session detail would announce itself
-    // as the Sessions LIST and lose the breadcrumb back affordance for the whole
-    // load. The parent must still carry its href.
     expect(screen.getByTestId("breadcrumb-parent-href").textContent).toBe(
       "/sessions"
     );
@@ -181,8 +120,6 @@ describe("Desktop detail-route loading state (ISS-4838 / ISS-4839)", () => {
       `Sessions${BREADCRUMB_SEPARATOR}Loading session`
     );
 
-    // The detail chunk resolves and publishes the session's name — the hold is
-    // for an UNRESOLVED name, not a permanent suppression of the segment.
     detailGate.settled = true;
     detailGate.title = "Nightly regression sweep";
     await act(async () => {
@@ -194,23 +131,15 @@ describe("Desktop detail-route loading state (ISS-4838 / ISS-4839)", () => {
     expect(screen.getByTestId("breadcrumb-marker").textContent).toBe(
       `Sessions${BREADCRUMB_SEPARATOR}Nightly regression sweep`
     );
-    // The skeleton is gone once real content is on screen.
     expect(screen.queryByTestId("detail-route-fallback")).toBeNull();
   });
 
   it("drops the pending crumb back to the static noun once a nameless detail SETTLES", async () => {
-    // codex review on PR #4266: a detail that settles as not-found or a provider
-    // error publishes `title: null` exactly like one still loading. Keyed on the
-    // title alone, the trail would skeleton FOREVER while the body renders
-    // "Session not found" — the shell contradicting the settled page. The
-    // published `settled` flag bounds the hold to the loading window it names,
-    // which is what keeps LOADING and NOT-FOUND two different states.
     await renderShell("#/sessions/s-1");
     expect(screen.getByTestId("breadcrumb-marker").textContent).toBe(
       `Sessions${BREADCRUMB_SEPARATOR}Loading session`
     );
 
-    // The read settles with NO name — the not-found / provider-error case.
     detailGate.settled = true;
     detailGate.title = null;
     detailGate.titleSettled = true;
@@ -220,8 +149,6 @@ describe("Desktop detail-route loading state (ISS-4838 / ISS-4839)", () => {
     });
     expect(await screen.findByTestId("session-detail-marker")).toBeTruthy();
 
-    // The trail agrees with the settled body: a static noun, no live region
-    // still claiming the name is on its way.
     expect(screen.getByTestId("breadcrumb-marker").textContent).toBe(
       `Sessions${BREADCRUMB_SEPARATOR}Session`
     );
@@ -231,12 +158,6 @@ describe("Desktop detail-route loading state (ISS-4838 / ISS-4839)", () => {
   });
 });
 
-/**
- * The mocked session detail: suspends on {@link detailGate} until the test
- * releases it (standing in for the lazy chunk + first data read), then renders a
- * marker and publishes `detailGate.title` to the breadcrumb exactly as the real
- * `SessionDetailView` publishes the loaded session's name.
- */
 function MockSessionDetail({ sessionId }: { sessionId: string }) {
   if (!detailGate.settled) {
     throw detailGate.promise;

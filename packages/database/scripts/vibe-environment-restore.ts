@@ -10,28 +10,8 @@ import {
 import { quoteIdentifier } from "./db-utils";
 import { isPreviewSchema } from "./preview-schema";
 
-/**
- * ISS-12056: loading a seeded vibe environment into its preview schema.
- *
- * The vibe seed runs on a GitHub runner against a throwaway local database
- * (its guard accepts nothing else), and the runner cannot reach the stage
- * database. So the seeded rows travel as JSON through the preview API, in
- * batches small enough for a request, into a staging table INSIDE the preview
- * schema. One transaction then moves them into the real tables with the same
- * deferred-constraint, triggers-off load the `public` clone uses, so batch
- * order never has to follow the foreign keys.
- *
- * Nothing here can reach another schema: every statement names the target
- * schema explicitly, the schema must be a preview schema, and every table and
- * column is checked against that schema's own catalog before it is used.
- */
-
 export const VIBE_SEED_STAGING_TABLE = "_vibe_seed_rows";
 
-/**
- * Infrastructure tables that are never seeded, and the staging table itself.
- * The runner's export skips the same set, so both ends agree.
- */
 export const NEVER_RESTORED_TABLES: ReadonlySet<string> = new Set([
   "_prisma_migrations",
   "preview_schemas",
@@ -48,11 +28,6 @@ export class VibeSeedRestoreError extends Error {
 
 type QueryClient = Pick<pg.Client, "query">;
 
-/**
- * Stages one batch of rows for `table`. The key is stable for an exact retry
- * after a lost response, while `rowsJson` reaches Postgres without any value
- * round-tripping through a JavaScript number.
- */
 export async function stageVibeSeedRows(
   client: QueryClient,
   schema: string,
@@ -119,13 +94,6 @@ export type VibeSeedRestoreSummary = {
   rows: number;
 };
 
-/**
- * Moves every staged row into its table in one transaction, resets the
- * schema's sequences past the loaded ids, drops the staging table, and runs
- * `inTransaction` (the caller's organization binding) inside the same
- * transaction. Throws, leaving the schema as it was, when a staged table or
- * column does not exist here.
- */
 export async function restoreStagedVibeSeedRows(
   client: pg.Client,
   schema: string,
@@ -163,9 +131,7 @@ export async function restoreStagedVibeSeedRows(
     );
     return { tables: stagedTables.size, rows: restoredRows };
   } catch (error) {
-    await client.query("ROLLBACK").catch(() => {
-      // Keep the restore's own failure, which is the one the caller reports.
-    });
+    await client.query("ROLLBACK").catch(() => {});
     throw error;
   }
 }
@@ -232,11 +198,6 @@ async function restoreTable(
   return rowCount ?? 0;
 }
 
-/**
- * Explicit ids were inserted, so every sequence a column owns is moved past
- * the largest value now in that column; otherwise the first insert the app
- * makes collides with a seeded row.
- */
 async function resetSequences(
   client: QueryClient,
   schema: string

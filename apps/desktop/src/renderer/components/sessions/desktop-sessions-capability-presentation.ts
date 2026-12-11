@@ -1,7 +1,6 @@
 import type { AgentSessionListItem } from "@repo/api/src/types/agent-session";
 import { everySessionHasCustomFieldProjection } from "@repo/app/agents/lib/session-custom-field-operands";
 
-/** Resolves source defaults and row operands for the Desktop Sessions seams. */
 export function resolveDesktopSessionsCapabilityPresentation({
   isCloudMode,
   items,

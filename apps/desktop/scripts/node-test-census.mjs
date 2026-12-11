@@ -1,42 +1,5 @@
 // @ts-check
 
-/**
- * ISS-4933 — split `apps/desktop/test/*.test.ts` into the files that can run
- * under Vitest and the ones that still need `node:test`.
- *
- * Why a census instead of a hand-maintained list: this directory grew 616 →
- * 744 → 901 files in nine days. Any list committed here is stale before it
- * merges, and the failure mode of a stale list is silent — a file nobody
- * classified is a file nobody runs. Deriving the split at runtime means a new
- * test file is always executed by one runner or the other, and the only thing
- * a mis-census can cost is which of the two.
- *
- * The split is by AST, not text scan (multi-line imports, and the repo's
- * no-raw-text-source-scan gate). A module is Vitest-eligible when ALL hold:
- *
- *   1. it imports nothing from `node:test`. Suites import `vitest` directly
- *      (ISS-11262 converted the tree and retired the alias shim that let
- *      node:test's lifecycle names run under Vitest), so a node:test import
- *      now means the file needs the real `tsx --test` runner;
- *   2. it does not install a Node ESM loader hook (see
- *      {@link installsLoaderHook}); and
- *   3. it is not in {@link VITEST_INCOMPATIBLE_FILES}, the short, reasoned list
- *      of files that depend on `tsx --test`'s RUNTIME rather than on
- *      node:test's API.
- *
- * A test file must ALSO import no `test/` helper that fails those same rules —
- * the golden suites' `describe`/`it` live in `test/golden/*.ts`, not in the
- * `.test.ts` files, so a rule reading only the test file's own imports would
- * pass judgement on nothing at all for nine of them.
- *
- * Rules 1 and 2 route no file today. What the legacy lane runs is exactly the
- * {@link VITEST_INCOMPATIBLE_FILES} entries, which need `tsx --test`'s
- * runtime, so it never disappears. `node-test-census.test.ts` ratchets its
- * size so the rules cannot refill it unnoticed, and the repo-wide
- * `no-node-test-import` source gate rejects a new node:test import anywhere
- * else.
- */
-
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -46,42 +9,17 @@ const desktopDir = dirname(
   fileURLToPath(new URL("../package.json", import.meta.url))
 );
 
-/** Repo-root-relative-to-apps/desktop test directory. */
 export const TEST_DIR = join(desktopDir, "test");
 
-/**
- * Files another script runs, deliberately not collected here. Each entry must
- * name that script — an excluded file with no runner is a file nobody executes.
- *
- * - `no-token-surface-dist.test.ts` → `test:dist-token-surface`, run by the
- *   `desktop-build` job right after `Build desktop` (ISS-6367). It REQUIRES
- *   `apps/desktop/dist`, and no lane that runs this suite compiles one since
- *   `desktop-node` / `desktop-renderer` moved to `build:prereqs`.
- */
-export const EXCLUDED_TEST_FILES = new Set(["no-token-surface-dist.test.ts"]);
+export const EXCLUDED_TEST_FILES = new Set([
+  "attribution-dist.test.ts",
+  "no-token-surface-dist.test.ts",
+]);
 
-/**
- * Glob metacharacters. `vitest.node.config.ts` feeds the Vitest set to
- * `include`, which is matched as PATTERNS, not opened as paths — so unlike the
- * legacy lane (where `tsx --test` errors on a file it cannot open) a name that
- * looks like a pattern is silently dropped from the run, and Vitest only fails
- * when the total reaches zero. No file in this tree contains one, and
- * `node-test-census.test.ts` keeps it that way rather than adding an escaping
- * layer for a case that does not exist.
- */
 export const GLOB_METACHARACTERS = /[*?[\]{}()!+@]/;
 
 const TS_EXTENSION = /\.ts$/;
 
-/**
- * Files that cannot be routed by any rule about imports, because what they
- * depend on is not an import: they need `tsx --test`'s RUNTIME rather than
- * node:test's API. Each entry is a specific, verified incompatibility with a
- * reason, never "this one failed, park it".
- *
- * `node-test-census.test.ts` asserts every entry still exists on disk, so a
- * deleted or renamed file cannot leave a silent no-op sitting here.
- */
 export const VITEST_INCOMPATIBLE_FILES = new Map([
   [
     "agent-sync-poll-timer-lifecycle.test.ts",
@@ -282,7 +220,6 @@ export function censusTestFiles(testDir = TEST_DIR) {
     return computeCensus(testDir);
   }
   defaultCensus ??= computeCensus(TEST_DIR);
-  // Copied so a caller cannot mutate the memo other callers will read.
   return {
     vitest: [...defaultCensus.vitest],
     nodeTest: [...defaultCensus.nodeTest],
@@ -374,7 +311,6 @@ export function vitestReachingHelperSpecifiers(testDir = TEST_DIR) {
   defaultVitestReachingHelpers ??= helperClosure(TEST_DIR, (sourceFile) =>
     sourceFileImportsVitest(sourceFile)
   );
-  // Copied so a caller cannot mutate the memo other callers will read.
   return new Set(defaultVitestReachingHelpers);
 }
 
@@ -504,12 +440,7 @@ function helperClosure(testDir, isSeed) {
  * @returns {ts.SourceFile}
  */
 function parseModule(source, fileName) {
-  return ts.createSourceFile(
-    fileName,
-    source,
-    ts.ScriptTarget.Latest,
-    /* setParentNodes */ false
-  );
+  return ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, false);
 }
 
 /**
@@ -559,20 +490,6 @@ function computeDisqualifyingHelperSpecifiers(testDir) {
   );
 }
 
-/**
- * Memos for {@link TEST_DIR} — the one directory whose contents cannot change
- * while a run is in flight, and the one every production caller asks about.
- *
- * A single census parses every file under `test/` and costs seconds; the runner
- * takes one, `vitest.node.config.ts` takes one, and the suites that guard this
- * machinery take one per case and one more per runner they spawn. Uncached,
- * every test file added to the tree is paid for by all of them, which is how a
- * 3% growth in file count bought a 48% slower lane (ISS-9275).
- *
- * Only the default directory is memoised. A caller that passes an explicit
- * `testDir` is driving the derivation over a fixture it just built, and must
- * see that fixture rather than a cached answer about a different tree.
- */
 /** @type {Census | undefined} */
 let defaultCensus;
 /** @type {Set<string> | undefined} */

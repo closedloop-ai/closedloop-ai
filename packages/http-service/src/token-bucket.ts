@@ -1,5 +1,4 @@
 export type TokenBucket = {
-  /** Spends one token; false when none is left. */
   take(): boolean;
 };
 
@@ -8,7 +7,6 @@ export type TokenBucketLimit = {
   refillPerSecond: number;
 };
 
-/** Starts full, so a fresh bucket may spend its whole burst at once. */
 export function createTokenBucket(
   limit: TokenBucketLimit,
   now: () => number

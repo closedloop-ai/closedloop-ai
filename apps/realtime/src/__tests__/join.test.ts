@@ -4,10 +4,10 @@ import {
   type ErrorPayload,
   joinAckSchema,
   RealtimeEvent,
+  SIGNAL_MAX_CHANNELS_PER_CONNECTION,
 } from "@repo/realtime-contract/protocol";
 import type { Socket as ClientSocket } from "socket.io-client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { SIGNAL_MAX_CHANNELS_PER_CONNECTION } from "../classes/signal";
 import {
   type EdgeHarness,
   emitWithAck,
@@ -23,7 +23,6 @@ import {
 
 const DOC_1 = `comments:${ORG_A}:doc-1`;
 const DOC_2 = `comments:${ORG_A}:doc-2`;
-/** A kind this service has never seen, and no code here names. */
 const PROBE = `probe:${ORG_A}:x`;
 const ORG_A_COMMENTS: Grant = {
   pattern: `comments:${ORG_A}:*`,

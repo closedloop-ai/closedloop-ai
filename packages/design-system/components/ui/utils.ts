@@ -152,11 +152,6 @@ export function formatLocalTime(iso: string) {
   });
 }
 
-/**
- * Return the last segment of a filesystem-style path, handling both POSIX (`/`)
- * and Windows (`\`) separators. Null-safe: returns null for null/empty input,
- * and falls back to the original string when it contains no separators.
- */
 export function lastPathSegment(path: string | null): string | null {
   if (!path) {
     return null;

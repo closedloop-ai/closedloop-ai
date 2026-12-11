@@ -15,22 +15,6 @@ import { customFieldsService } from "@/app/custom-fields/service";
 import { CUSTOM_FIELD_UNREADABLE_OMITTED_EVENT } from "@/app/custom-fields/unreadable-field-telemetry";
 import { getPrismaErrorCode, isUnknownEnumValueError } from "@/lib/db-utils";
 
-/**
- * ISS-11071 AC3: the unknown-enum read against the real Prisma runtime and a
- * real Postgres, not a hand-built error.
- *
- * A rolling deploy is simulated by renaming one `CustomFieldType` label in the
- * database, so a row stored under it holds a value this build's generated
- * client has no member for. The rename runs inside the rolled-back
- * transaction every `withDb` call joins, so it never outlives the case.
- *
- * Needs a single-role database, which is what CI and a developer box run
- * today. The `ALTER TYPE` and `ALTER TABLE` below are owner DDL on the runtime
- * connection. Under the ISS-5978 split (`MIGRATE_DATABASE_URL` set, see
- * `__tests__/utils/fixture-db.ts`) the runtime role owns nothing, so every case
- * fails with 42501. The DDL cannot move to `withFixtureClient`: it has to sit
- * inside the rolled-back transaction the service under test joins.
- */
 const hasDatabase = Boolean(keys().DATABASE_URL);
 
 const UNKNOWN_LABEL = "ISS11071_FUTURE_TYPE";
@@ -76,8 +60,6 @@ describe.skipIf(!hasDatabase)(
         const { readable } = await seedFields(organizationId);
         await renameDateLabel();
 
-        // The runtime behaviour the fix is keyed on: the plain list read
-        // rejects as a whole with P2023 and the enum message.
         const raw = await withDb((db) =>
           db.customField.findMany({ where: { organizationId } })
         ).then(
@@ -144,8 +126,6 @@ describe.skipIf(!hasDatabase)(
       await autoRollbackTransaction(async () => {
         const organizationId = await createTestOrganization();
         await seedFields(organizationId);
-        // The same data mapper, the same P2023, a different message: an
-        // integer column holding text.
         await withDb(async (db) => {
           await db.$executeRawUnsafe(
             "ALTER TABLE custom_fields ALTER COLUMN precision TYPE text"

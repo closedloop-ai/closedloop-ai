@@ -117,6 +117,7 @@ vi.mock("./branch-candidate-read", async (importOriginal) => {
   };
 });
 
+import { drainUntilQuiescent } from "@/__tests__/support/stored-values/drain-until-quiescent";
 import { branchReadService } from "./branch-read-service";
 
 const ACTIVITY_AT = new Date("2026-07-01T00:00:00.000Z");
@@ -183,6 +184,7 @@ describeIfDb("Product Branch read snapshots (ISS-6557)", () => {
         seedCanonicalPagingCorpus(db, organizationId, user.id)
       );
 
+      await drainUntilQuiescent();
       const first = await branchReadService.listBranches(organizationId, {
         limit: 100,
         offset: 0,
@@ -221,6 +223,7 @@ describeIfDb("Product Branch read snapshots (ISS-6557)", () => {
         seedIneligibleBoundaryNoise(db, organizationId, user.id, "wrote-101")
       );
 
+      await drainUntilQuiescent();
       const inFlight = await readAcrossProductRevocation(
         organizationId,
         finalPageId,
@@ -237,7 +240,9 @@ describeIfDb("Product Branch read snapshots (ISS-6557)", () => {
       );
       expect(inFlight.total).toBe(101);
       expect(inFlight.hasMore).toBe(true);
+      expect(Object.values(inFlight.sessionBranchCount ?? {})).toContain(101);
 
+      await drainUntilQuiescent();
       const next = await branchReadService.listBranches(organizationId, {
         limit: 100,
         offset: 0,
@@ -250,7 +255,7 @@ describeIfDb("Product Branch read snapshots (ISS-6557)", () => {
     });
   });
 
-  it("keeps a 100-candidate page stable across a post-selection publication revocation", async () => {
+  it("keeps a publication-revoked Branch on a 100-candidate page until the drain recomputes the gate", async () => {
     await committedOrganizations.run(async () => {
       const organizationId = await committedOrganizations.create();
       const user = await createTestUser(organizationId);
@@ -270,21 +275,22 @@ describeIfDb("Product Branch read snapshots (ISS-6557)", () => {
         throw new Error("Expected a Branch at the 100-candidate boundary");
       }
 
-      const inFlight = await readAcrossProductRevocation(
+      await drainUntilQuiescent();
+      await revokeProductEvidence(
         organizationId,
         revokedBranchId,
-        PRODUCT_EVIDENCE_REVOCATION.Publication,
-        () =>
-          branchReadService.listBranches(organizationId, {
-            limit: 100,
-            offset: 0,
-          })
+        PRODUCT_EVIDENCE_REVOCATION.Publication
       );
+      const held = await branchReadService.listBranches(organizationId, {
+        limit: 100,
+        offset: 0,
+      });
 
-      expect(inFlight.items.map((item) => item.id)).toEqual(expectedIds);
-      expect(inFlight.total).toBe(100);
-      expect(inFlight.hasMore).toBe(false);
+      expect(held.items.map((item) => item.id)).toEqual(expectedIds);
+      expect(held.total).toBe(100);
+      expect(held.hasMore).toBe(false);
 
+      await drainUntilQuiescent();
       const next = await branchReadService.listBranches(organizationId, {
         limit: 100,
         offset: 0,
@@ -312,6 +318,7 @@ describeIfDb("Product Branch read snapshots (ISS-6557)", () => {
         sortDir: BranchListSortDirection.Asc,
       } as const;
 
+      await drainUntilQuiescent();
       const inFlight = await readAcrossProductRevocation(
         organizationId,
         targetBranchId,
@@ -320,6 +327,9 @@ describeIfDb("Product Branch read snapshots (ISS-6557)", () => {
       );
 
       expect(inFlight.items).toHaveLength(2);
+      expect(
+        inFlight.items.find((item) => item.id === targetBranchId)?.sessionIds
+      ).toHaveLength(1);
       expect(inFlight.total).toBe(2);
       expect(inFlight.lastActiveCohort?.total).toBe(2);
       expect(inFlight.lastActiveCohort?.evaluationNow).toBe(
@@ -342,6 +352,7 @@ describeIfDb("Product Branch read snapshots (ISS-6557)", () => {
         BranchListFacetAvailability.Complete
       );
 
+      await drainUntilQuiescent();
       const next = await branchReadService.listBranches(organizationId, query);
       expect(next.items).toHaveLength(1);
       expect(next.total).toBe(1);
@@ -355,7 +366,7 @@ describeIfDb("Product Branch read snapshots (ISS-6557)", () => {
     PRODUCT_EVIDENCE_REVOCATION.Wrote,
     PRODUCT_EVIDENCE_REVOCATION.Publication,
   ])(
-    "keeps usage on its opening snapshot across a post-selection %s revocation",
+    "keeps a %s-revoked Branch in usage until the drain recomputes the gate",
     async (revocation) => {
       await committedOrganizations.run(async () => {
         const organizationId = await committedOrganizations.create();
@@ -364,18 +375,15 @@ describeIfDb("Product Branch read snapshots (ISS-6557)", () => {
           seedRacePair(db, organizationId, user.id, `usage-${revocation}`)
         );
 
-        const inFlight = await readAcrossProductRevocation(
-          organizationId,
-          targetBranchId,
-          revocation,
-          () =>
-            branchReadService.getBranchUsage(organizationId, {
-              limit: 50,
-              offset: 0,
-            })
-        );
-        expect(inFlight.totalBranches).toBe(2);
+        await drainUntilQuiescent();
+        await revokeProductEvidence(organizationId, targetBranchId, revocation);
+        const held = await branchReadService.getBranchUsage(organizationId, {
+          limit: 50,
+          offset: 0,
+        });
+        expect(held.totalBranches).toBe(2);
 
+        await drainUntilQuiescent();
         const next = await branchReadService.getBranchUsage(organizationId, {
           limit: 50,
           offset: 0,
@@ -389,7 +397,7 @@ describeIfDb("Product Branch read snapshots (ISS-6557)", () => {
     PRODUCT_EVIDENCE_REVOCATION.Wrote,
     PRODUCT_EVIDENCE_REVOCATION.Publication,
   ])(
-    "keeps analytics on its opening snapshot across a post-selection %s revocation",
+    "keeps a %s-revoked Branch in analytics until the drain recomputes the gate",
     async (revocation) => {
       await committedOrganizations.run(async () => {
         const organizationId = await committedOrganizations.create();
@@ -398,18 +406,18 @@ describeIfDb("Product Branch read snapshots (ISS-6557)", () => {
           seedRacePair(db, organizationId, user.id, `analytics-${revocation}`)
         );
 
-        const inFlight = await readAcrossProductRevocation(
+        await drainUntilQuiescent();
+        await revokeProductEvidence(organizationId, targetBranchId, revocation);
+        const held = await branchReadService.getBranchAnalytics(
           organizationId,
-          targetBranchId,
-          revocation,
-          () =>
-            branchReadService.getBranchAnalytics(organizationId, {
-              limit: 50,
-              offset: 0,
-            })
+          {
+            limit: 50,
+            offset: 0,
+          }
         );
-        expect(inFlight.activeBranchCount.value).toBe(2);
+        expect(held.activeBranchCount.value).toBe(2);
 
+        await drainUntilQuiescent();
         const next = await branchReadService.getBranchAnalytics(
           organizationId,
           {
@@ -418,42 +426,6 @@ describeIfDb("Product Branch read snapshots (ISS-6557)", () => {
           }
         );
         expect(next.activeBranchCount.value).toBe(1);
-      });
-    }
-  );
-
-  it.each([
-    PRODUCT_EVIDENCE_REVOCATION.Wrote,
-    PRODUCT_EVIDENCE_REVOCATION.Publication,
-  ])(
-    "keeps cohorts on their opening snapshot across a post-selection %s revocation",
-    async (revocation) => {
-      await committedOrganizations.run(async () => {
-        const organizationId = await committedOrganizations.create();
-        const user = await createTestUser(organizationId);
-        const { targetBranchId, controlBranchId } = await withDb((db) =>
-          seedRacePair(db, organizationId, user.id, `cohort-${revocation}`)
-        );
-        const branchIds = [targetBranchId, controlBranchId];
-
-        const inFlight = await readAcrossProductRevocation(
-          organizationId,
-          targetBranchId,
-          revocation,
-          () =>
-            branchReadService.getBranchCohortAnalytics(organizationId, {
-              branchIds,
-            })
-        );
-        expect(inFlight.matchedBranchIds).toEqual(branchIds);
-        expect(inFlight.canonicalMetrics.cohortSize).toBe(2);
-
-        const next = await branchReadService.getBranchCohortAnalytics(
-          organizationId,
-          { branchIds }
-        );
-        expect(next.matchedBranchIds).toEqual([controlBranchId]);
-        expect(next.canonicalMetrics.cohortSize).toBe(1);
       });
     }
   );
@@ -478,6 +450,7 @@ describeIfDb("Product Branch read snapshots (ISS-6557)", () => {
           type: CommentTargetType.Branch,
           id: targetBranchId,
         } as const;
+        await drainUntilQuiescent();
         await expect(
           traceCommentsService.list({ organizationId, userId: user.id, target })
         ).resolves.toHaveLength(1);
@@ -494,6 +467,7 @@ describeIfDb("Product Branch read snapshots (ISS-6557)", () => {
 
         await revokeProductEvidence(organizationId, targetBranchId, revocation);
 
+        await drainUntilQuiescent();
         await expect(
           traceCommentsService.list({ organizationId, userId: user.id, target })
         ).resolves.toBeNull();
@@ -656,6 +630,7 @@ async function seedCanonicalPagingCorpus(
   });
   await db.sessionDetail.create({
     data: {
+      organizationId,
       artifactId: session.id,
       computeTargetId: computeTarget.id,
       externalSessionId: "ext-canonical-paging",
@@ -867,6 +842,7 @@ async function linkValidSession(
   });
   await db.sessionDetail.create({
     data: {
+      organizationId,
       artifactId: session.id,
       computeTargetId: computeTarget.id,
       externalSessionId: `ext-${branchName}`,
@@ -915,6 +891,7 @@ async function readAcrossProductRevocation<Result>(
       );
     }
     await revokeProductEvidence(organizationId, branchId, revocation);
+    await drainUntilQuiescent();
     barrier.release();
     return await readPromise;
   } catch (error) {

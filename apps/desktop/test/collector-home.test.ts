@@ -1,13 +1,3 @@
-/**
- * @file collector-home.test.ts
- * @description Path-discovery coverage for the per-harness `*-home` modules
- * (FEA-2235 coverage gap). These resolve collector roots (honoring env
- * overrides), derive session ids from paths, and enumerate transcript/rollout
- * files. Previously only exercised indirectly through the parsers (which are
- * handed explicit paths), so the resolution + enumeration surface was untested.
- * Every test pins the home via an env override pointed at a temp dir, so nothing
- * depends on the real home directory; env vars are snapshotted and restored.
- */
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -44,6 +34,7 @@ import {
   getOpenCodeDbWatchFiles,
   getOpenCodeHome,
 } from "../src/main/collectors/opencode/opencode-home.js";
+import { getGrokHome } from "../src/main/util/grok-home-paths.js";
 import { isolatedHarnessHomes } from "./helpers/isolated-harness-homes.js";
 import {
   cleanupTempDirs,
@@ -52,31 +43,17 @@ import {
 
 const ENV_KEYS = [
   "CLAUDE_HOME",
-  // Review (#5717, tamsinb): the Claude DESKTOP sidecar root, a home distinct
-  // from `CLAUDE_HOME`, which `getClaudeDesktopSessionsDir()` otherwise resolves
-  // under `os.homedir()` on macOS. Snapshotted here because the isolation
-  // helper now sets it, and the guard below fails on any key it sets that this
-  // list does not restore.
   "CLAUDE_DESKTOP_SESSIONS_HOME",
   "CODEX_HOME",
   "CURSOR_HOME",
   "COPILOT_HOME",
-  // ISS-4527 review: the Copilot-Chat (VS Code) workspace-storage root override,
-  // isolated + restored so a real local Copilot Chat history cannot leak into
-  // the default-path assertion and so the seeded all-views smoke can pin it.
   "COPILOT_VSCODE_STORAGE_DIR",
-  // ISS-5302: the win32 arm of the VS Code workspace-storage default reads
-  // `%APPDATA%`. Snapshotted here so the platform-default case can pin it (and
-  // clear it) without leaking either state out of the test.
   "APPDATA",
   "OPENCODE_DATA_DIR",
-  // ISS-4386: the OpenCode CONFIG home (agents/commands live here, not in the
-  // data home). Isolated + restored so a real local `$OPENCODE_CONFIG_DIR` /
-  // `$OPENCODE_CONFIG` / `$XDG_CONFIG_HOME` cannot leak into the default-path
-  // assertions.
   "OPENCODE_CONFIG_DIR",
   "OPENCODE_CONFIG",
   "XDG_CONFIG_HOME",
+  "GROK_HOME",
 ] as const;
 const originalEnv: Record<string, string | undefined> = {};
 for (const key of ENV_KEYS) {
@@ -107,11 +84,6 @@ function touch(filePath: string): string {
   return filePath;
 }
 
-/**
- * Run `fn` with `process.platform` stubbed, then restore the ORIGINAL property
- * descriptor — assigning the saved value back would leave a plain data property
- * where Node had its own, which every later test in the process would inherit.
- */
 function withPlatform(platform: typeof process.platform, fn: () => void): void {
   const original = Object.getOwnPropertyDescriptor(process, "platform");
   Object.defineProperty(process, "platform", {
@@ -149,7 +121,6 @@ describe("claude-home", () => {
     setEnv("CLAUDE_HOME", home);
     const projects = path.join(home, "projects", "proj-1");
     const top = touch(path.join(projects, "ses-1.jsonl"));
-    // Subagent transcript is nested one level deeper and must be excluded.
     touch(path.join(projects, "ses-1", "subagents", "agent-x.jsonl"));
     assert.deepEqual(listClaudeTranscripts(), [top]);
   });
@@ -173,9 +144,6 @@ describe("claude-home", () => {
   });
 
   test("walkSubagentTranscripts RECURSES into nested workflow agents (FEA-3420)", () => {
-    // Direct sidecar sits at depth 0; a Claude workflow agent lives one level
-    // deeper under workflows/<workflow-id>/agent-*.jsonl. The old one-level
-    // readdir skipped the nested file entirely.
     const subagents = path.join(
       makeTempDir("claude-walk-nested-"),
       "subagents"
@@ -186,16 +154,11 @@ describe("claude-home", () => {
     );
     assert.deepEqual(walkSubagentTranscripts(subagents), [
       { filePath: direct, relId: "agent-direct" },
-      // Nested id is the subagents/-relative path with separators folded to __,
-      // so the parent fold keeps it distinct from a same-named direct sidecar.
       { filePath: nested, relId: "workflows__wf-1__agent-nested" },
     ]);
   });
 
   test("walkSubagentTranscripts gives identically named agents in different workflows collision-free ids (no double-count)", () => {
-    // Two workflows each own an `agent-x.jsonl`. A bare-basename identity would
-    // collapse them into one subagent row (dropping one agent's tokens/tools);
-    // the workflow-qualified relId keeps both, folded exactly once each.
     const subagents = path.join(
       makeTempDir("claude-walk-collide-"),
       "subagents"
@@ -209,13 +172,6 @@ describe("claude-home", () => {
   });
 
   test("walkSubagentTranscripts keeps ids injective when a path segment contains the __ delimiter (FEA-3420 review)", () => {
-    // Two DIFFERENT nested paths that would fold to the SAME bare-`__`-joined
-    // relId (`workflows__wf__1__agent-x`) and collapse one agent's transcript
-    // onto the other's row — the exact token-loss the walk exists to prevent:
-    //   workflows/wf__1/agent-x    (a segment literally contains `__`)
-    //   workflows__wf/1/agent-x    (a different split of the same characters)
-    // Per-segment `%`/`_` escaping makes the join injective, so the two survive
-    // as distinct relIds.
     const subagents = path.join(makeTempDir("claude-walk-delim-"), "subagents");
     const a = touch(
       path.join(subagents, "workflows", "wf__1", "agent-x.jsonl")
@@ -230,8 +186,6 @@ describe("claude-home", () => {
       2,
       "distinct nested paths must not collide onto one relId"
     );
-    // Sorted by relId (hermetic order): `%` (0x25) sorts before `_` (0x5F), so
-    // the `workflows__wf`-parent path (b) precedes the `wf__1`-child path (a).
     assert.deepEqual(results, [
       { filePath: b, relId: "workflows%5F%5Fwf__1__agent-x" },
       { filePath: a, relId: "workflows__wf%5F%5F1__agent-x" },
@@ -246,7 +200,6 @@ describe("claude-home", () => {
     const agent = touch(
       path.join(subagents, "workflows", "wf-1", "agent-keep.jsonl")
     );
-    // Non-agent transcript siblings must be ignored.
     touch(path.join(subagents, "workflows", "wf-1", "journal.jsonl"));
     touch(path.join(subagents, "workflows", "wf-1", "index.json"));
     touch(path.join(subagents, "agent-keep.txt"));
@@ -256,8 +209,6 @@ describe("claude-home", () => {
   });
 
   test("walkSubagentTranscripts is deterministically sorted by relId across machines", () => {
-    // Discovery order is filesystem-dependent; the fold appends order-sensitive
-    // arrays, so the walk must return a stable relId-sorted list.
     const subagents = path.join(makeTempDir("claude-walk-sort-"), "subagents");
     touch(path.join(subagents, "agent-z.jsonl"));
     touch(path.join(subagents, "agent-a.jsonl"));
@@ -368,9 +319,6 @@ describe("copilot-home", () => {
   });
 
   test("getVscodeWorkspaceStorageDir honors COPILOT_VSCODE_STORAGE_DIR (~ expanded), else the platform default (ISS-4527)", () => {
-    // The override lets the seeded all-views smoke point Copilot-Chat discovery
-    // at an empty dir so it never scans the operator's real VS Code workspace
-    // storage (which COPILOT_HOME does NOT isolate — that only covers the CLI).
     setEnv("COPILOT_VSCODE_STORAGE_DIR", "/custom/vscode-ws");
     assert.equal(getVscodeWorkspaceStorageDir(), "/custom/vscode-ws");
     setEnv("COPILOT_VSCODE_STORAGE_DIR", "~/vscode-ws");
@@ -378,8 +326,6 @@ describe("copilot-home", () => {
       getVscodeWorkspaceStorageDir(),
       path.join(os.homedir(), "vscode-ws")
     );
-    // Cleared → falls back to the real, unisolated os.homedir()-rooted default,
-    // so the default path is still under the home directory.
     setEnv("COPILOT_VSCODE_STORAGE_DIR", undefined);
     assert.ok(
       getVscodeWorkspaceStorageDir().startsWith(os.homedir()),
@@ -388,10 +334,6 @@ describe("copilot-home", () => {
   });
 
   test("getVscodeWorkspaceStorageDir resolves a DIFFERENT real root per platform (ISS-5302)", () => {
-    // With the override cleared the platform switch is what answers, and the
-    // three arms are three genuinely different locations. A wrong arm does not
-    // fail loudly — it scans a directory that does not exist on that OS, so
-    // Copilot Chat silently reads as "never used" for every user on it.
     setEnv("COPILOT_VSCODE_STORAGE_DIR", undefined);
     const home = os.homedir();
     withPlatform("darwin", () => {
@@ -421,9 +363,6 @@ describe("copilot-home", () => {
           "workspaceStorage"
         )
       );
-      // A stripped environment with no %APPDATA% must still resolve ABSOLUTELY,
-      // under the home directory — a relative "Code/User/…" would be scanned
-      // against whatever cwd the app happened to launch from.
       setEnv("APPDATA", undefined);
       assert.equal(
         getVscodeWorkspaceStorageDir(),
@@ -446,28 +385,18 @@ describe("copilot-home", () => {
   });
 
   test("workspacePathFromUri converts only a file: URI, and never loses the workspace to one it cannot convert (ISS-5302)", () => {
-    // The result is stored as the session's `cwd`, so an empty string would
-    // present the workspace as the filesystem ROOT and group every unattributed
-    // Copilot Chat session under it. Absent stays absent.
     assert.equal(workspacePathFromUri(undefined), null);
     assert.equal(workspacePathFromUri(""), null);
     assert.equal(workspacePathFromUri(42), null);
-    // Already a plain path: returned verbatim, never re-encoded.
     assert.equal(workspacePathFromUri("/home/dev/proj"), "/home/dev/proj");
-    // A convertible file: URI is percent-decoded into a real path.
     assert.equal(
       workspacePathFromUri("file:///home/dev/my%20proj"),
       "/home/dev/my proj"
     );
-    // A file: URI carrying a HOST cannot be converted on POSIX
-    // (ERR_INVALID_FILE_URL_HOST). The fallback still yields a readable path
-    // rather than dropping the workspace over a URL-shape problem.
     assert.equal(
       workspacePathFromUri("file://server/share/my%20proj"),
       "server/share/my proj"
     );
-    // ...and when the decode ALSO throws (a truncated escape), the raw
-    // remainder is kept, so no input can make this return null-by-accident.
     assert.equal(
       workspacePathFromUri("file://server/%E0%A4%A"),
       "server/%E0%A4%A"
@@ -500,14 +429,10 @@ describe("opencode-home", () => {
   });
 
   test("getOpenCodeConfigHome uses OPENCODE_CONFIG_DIR verbatim as the config home (P1 review, ISS-4386)", () => {
-    // OPENCODE_CONFIG_DIR is the DIRECTORY override — it already IS the config
-    // home that holds agents/ + commands/, so it is used as-is (no dirname).
     setEnv("OPENCODE_CONFIG_DIR", "/custom/oc-dir");
     assert.equal(getOpenCodeConfigHome(), "/custom/oc-dir");
-    // `~` is expanded.
     setEnv("OPENCODE_CONFIG_DIR", "~/oc-dir");
     assert.equal(getOpenCodeConfigHome(), path.join(os.homedir(), "oc-dir"));
-    // Precedence: OPENCODE_CONFIG_DIR wins over OPENCODE_CONFIG.
     setEnv("OPENCODE_CONFIG_DIR", "/custom/oc-dir");
     setEnv("OPENCODE_CONFIG", "/other/opencode.json");
     assert.equal(getOpenCodeConfigHome(), "/custom/oc-dir");
@@ -517,21 +442,16 @@ describe("opencode-home", () => {
     setEnv("OPENCODE_CONFIG_DIR", undefined);
     const ocRoot = makeTempDir("oc-config-file-");
     const configFile = touch(path.join(ocRoot, "opencode.json"));
-    // A real config FILE → its containing dir is the config home so sibling
-    // agents/ + commands/ are discovered.
     setEnv("OPENCODE_CONFIG", configFile);
     assert.equal(getOpenCodeConfigHome(), ocRoot);
   });
 
   test("getOpenCodeConfigHome ignores an OPENCODE_CONFIG that points at a DIRECTORY (P1 review)", () => {
     if (process.platform === "win32") {
-      return; // win32 resolves to %APPDATA%/opencode below.
+      return;
     }
     setEnv("OPENCODE_CONFIG_DIR", undefined);
     setEnv("XDG_CONFIG_HOME", undefined);
-    // OPENCODE_CONFIG set to a config DIRECTORY (a plausible misread) must NOT
-    // repoint the scan root to that directory's PARENT — falls through to the
-    // XDG/default home instead of scanning `<parent>/agents`.
     const dir = makeTempDir("oc-config-as-dir-");
     setEnv("OPENCODE_CONFIG", dir);
     assert.equal(
@@ -546,8 +466,6 @@ describe("opencode-home", () => {
     }
     setEnv("OPENCODE_CONFIG_DIR", undefined);
     setEnv("XDG_CONFIG_HOME", undefined);
-    // dirname("opencode.json") === "." would scan cwd-relative `./agents`;
-    // reject it and fall through to the default home.
     setEnv("OPENCODE_CONFIG", "opencode.json");
     assert.equal(
       getOpenCodeConfigHome(),
@@ -557,10 +475,8 @@ describe("opencode-home", () => {
 
   test("getOpenCodeConfigHome honors XDG_CONFIG_HOME over the default (ISS-4386)", () => {
     if (process.platform === "win32") {
-      return; // win32 resolves to %APPDATA%/opencode, not XDG.
+      return;
     }
-    // Clear the higher-precedence OPENCODE_CONFIG_DIR / OPENCODE_CONFIG so XDG is
-    // the winning branch.
     setEnv("OPENCODE_CONFIG_DIR", undefined);
     setEnv("OPENCODE_CONFIG", undefined);
     setEnv("XDG_CONFIG_HOME", "/xdg/config");
@@ -569,9 +485,8 @@ describe("opencode-home", () => {
 
   test("getOpenCodeConfigHome defaults to ~/.config/opencode (ISS-4386)", () => {
     if (process.platform === "win32") {
-      return; // win32 resolves to %APPDATA%/opencode, not ~/.config.
+      return;
     }
-    // Clear ALL higher-precedence inputs so the ~/.config default is exercised.
     setEnv("OPENCODE_CONFIG_DIR", undefined);
     setEnv("OPENCODE_CONFIG", undefined);
     setEnv("XDG_CONFIG_HOME", undefined);
@@ -582,34 +497,11 @@ describe("opencode-home", () => {
   });
 });
 
-/**
- * ISS-7697 — the isolation helper must redirect every collector, executed.
- *
- * The sibling assertion in `e2e/seeded-sessions-harness-isolation.spec.ts` only
- * compares `isolatedHarnessHomes`'s own key set against a hand-written literal,
- * so it fires when a variable is DROPPED from the set and stays green when a
- * COLLECTOR is added that was never in it — which is the direction the defect
- * actually runs in. This case closes that: it applies the helper's environment
- * and then asks each harness's REAL resolver, the same function the shipped
- * collector calls, where it now points. A resolver that ignores its override,
- * has its variable misspelled in the helper, or belongs to a harness the helper
- * never heard of answers with a path under the operator's home, and fails here.
- *
- * The resolver list is the coverage boundary and is stated deliberately: it is
- * every entry point the five shipped collectors use to reach disk. A SIXTH
- * collector still has to be added here — no runtime check can enumerate
- * functions nobody imported — but it is added beside its siblings in the file
- * that already owns per-harness path discovery, rather than inferred from a
- * list of environment variable names.
- */
 describe("isolated-harness-homes", () => {
   test("redirects every collector's REAL home resolver away from the operator's", () => {
     const root = makeTempDir("iss7697-isolated-homes-");
     const env = isolatedHarnessHomes(root);
     for (const key of Object.keys(env)) {
-      // This file's `afterEach` restores only `ENV_KEYS`. A variable the helper
-      // sets but that list does not know would survive into every later test in
-      // the process, pointing a collector at a deleted temp dir.
       assert.ok(
         (ENV_KEYS as readonly string[]).includes(key),
         `${key} is set by isolatedHarnessHomes but missing from ENV_KEYS, so this test would leak it`
@@ -618,20 +510,9 @@ describe("isolated-harness-homes", () => {
     for (const [key, value] of Object.entries(env)) {
       process.env[key] = value;
     }
-    // OpenCode's config home has two LOWER-precedence fallbacks
-    // (`OPENCODE_CONFIG`, `XDG_CONFIG_HOME`). They are cleared so this asserts
-    // that `OPENCODE_CONFIG_DIR` — the only one the helper sets — is the branch
-    // that actually wins, rather than passing because an ambient XDG value
-    // happened to agree.
     setEnv("OPENCODE_CONFIG", undefined);
     setEnv("XDG_CONFIG_HOME", undefined);
 
-    // The sidecar resolver is the one that can decline to read at all: it
-    // answers `null` off macOS, where Claude Desktop has no verified layout.
-    // The override branch runs on EVERY platform though, and the helper just
-    // pinned it — so `null` here means the helper's variable name no longer
-    // matches the one the resolver reads, which is the misspelling case this
-    // whole test exists to catch. Graded before the map so it says that.
     const claudeDesktopSidecar = getClaudeDesktopSessionsDir();
     assert.notEqual(
       claudeDesktopSidecar,
@@ -646,6 +527,7 @@ describe("isolated-harness-homes", () => {
       copilotCli: getCopilotCliHome(),
       copilotVscode: getVscodeWorkspaceStorageDir(),
       cursor: getCursorHome(),
+      grok: getGrokHome(),
       openCodeConfig: getOpenCodeConfigHome(),
       openCodeData: getOpenCodeHome(),
     };

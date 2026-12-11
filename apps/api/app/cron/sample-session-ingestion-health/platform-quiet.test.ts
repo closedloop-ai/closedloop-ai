@@ -1,11 +1,3 @@
-/**
- * ISS-4829: the zero-active-org page and the platform-quiet withholding.
- *
- * Split out of `service.test.ts` (which crossed the 1,000-line ceiling) as its
- * own responsibility: everything here is about WHEN `session.ingestion.active_orgs`
- * is emitted at all, not about how an individual org is classified. The shared
- * fixtures live in `service.test-fixtures.ts` so the two suites cannot drift.
- */
 import { FilterToken } from "@repo/observability/telemetry/filter-tokens";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -87,11 +79,6 @@ afterEach(() => {
 
 describe("sampleSessionIngestionHealth — platform-quiet withholding (ISS-4829)", () => {
   it("ISS-4829: a platform-wide quiet period does NOT fire the zero-active page", async () => {
-    // A weekend. Every org is past the freshness window, none is attempting, and
-    // none is stalled — but the fleet is still checking in, so the platform is
-    // demonstrably reachable and this is a lull, not an outage. Emitting a `0`
-    // active-org gauge here pages on ordinary inactivity, exactly the failure
-    // ISS-4678 fixed for `stalled_orgs` and never applied to `active_orgs`.
     const quietAge = SESSION_INGESTION_STALL_THRESHOLD_HOURS + 30;
     pinGroups(
       [
@@ -116,8 +103,6 @@ describe("sampleSessionIngestionHealth — platform-quiet withholding (ISS-4829)
     expect(summary.fleetPresentOrgCount).toBe(2);
     expect(summary.platformQuiet).toBe(true);
     expect(emittedMetrics(FilterToken.SessionIngestionActiveOrgs)).toEqual([]);
-    // The stalled gauge still reports every run — only the zero-active page is
-    // withheld, and only for this shape.
     expect(emittedMetrics(FilterToken.SessionIngestionStalledOrgs)).toEqual([
       {
         metric: FilterToken.SessionIngestionStalledOrgs,
@@ -128,10 +113,6 @@ describe("sampleSessionIngestionHealth — platform-quiet withholding (ISS-4829)
   });
 
   it("ISS-4829: a genuinely dark platform (nothing ingesting, no fleet reachable) STILL fires the zero-active page", async () => {
-    // The negative case that keeps the suppression honest. Same zero-active,
-    // zero-stalled, all-quiet shape as above — but NO org's fleet is checking
-    // in. Nothing can reach us, which is the platform outage `active_orgs`
-    // exists to catch, so the `0` must still be emitted.
     const quietAge = SESSION_INGESTION_STALL_THRESHOLD_HOURS + 30;
     pinGroups(
       [
@@ -164,8 +145,6 @@ describe("sampleSessionIngestionHealth — platform-quiet withholding (ISS-4829)
   });
 
   it("ISS-4829: a stalled platform with zero active orgs STILL fires the zero-active page", async () => {
-    // The second negative case: zero active, but the orgs are STALLED, not
-    // quiet. That is a real outage and must never be suppressed.
     pinGroups([
       group(ORG_STALLED, hoursAgo(SESSION_INGESTION_STALL_THRESHOLD_HOURS + 3)),
     ]);

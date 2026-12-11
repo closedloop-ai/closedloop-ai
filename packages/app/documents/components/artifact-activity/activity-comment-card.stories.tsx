@@ -1,7 +1,4 @@
-import {
-  ActivityCardLayout,
-  ActivityCommentCard,
-} from "@repo/app/documents/components/feed-sidebar/sources/activity-card";
+import { ActivityCommentCard } from "@repo/app/documents/components/feed-sidebar/sources/activity-card";
 import type { Meta, StoryObj } from "@storybook/react";
 import { expect, userEvent, within } from "storybook/test";
 import {
@@ -16,28 +13,6 @@ import {
   ActivityTimelineRowKind,
 } from "./activity-timeline";
 
-/**
- * A comment on the Activity tab (ISS-12117, catalog row CM): a read-only box
- * with the author's avatar on the timeline's line, "Name commented · time",
- * the body clamped to three lines and "View comment →" pointing at where the
- * comment really lives. The tab is an audit trail, so the only action is Copy
- * link — no reply, reaction or edit.
- *
- * Comments are not activity events (ISS-10994): Documents supply them from
- * Liveblocks; Session and Branch hosts supply their own. Story docs only.
- *
- * Controls table:
- * | Prop | Control | Why |
- * |---|---|---|
- * | body | text | the comment text; long text clamps to three lines |
- * | unavailable | boolean | the comment was deleted or cannot be read |
- * No-control table:
- * | Prop | Reason |
- * |---|---|
- * | authorId, createdAt, href | fixture comment; the author resolves through the seeded directory |
- * | layout | fixed to the timeline look; the rail look is the v1.0 Activity Card View story |
- * | now | pinned to the fixtures' clock so relative times are deterministic |
- */
 const meta = {
   title: "Composites/Shared/Activity/Activity Comment Card",
   component: ActivityCommentCard,
@@ -59,12 +34,10 @@ const meta = {
     authorId: { control: false },
     createdAt: { control: false },
     href: { control: false },
-    layout: { control: false },
     now: { control: false },
   },
   args: {
     ...commentArgs(COMMENT_SHORT),
-    layout: ActivityCardLayout.Timeline,
     now: ACTIVITY_FIXTURE_NOW,
   },
 } satisfies Meta<typeof ActivityCommentCard>;
@@ -85,7 +58,6 @@ function commentArgs(row: ActivityTimelineRow) {
   };
 }
 
-/** A short comment, the link out, and the one menu action. */
 export const Short: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
@@ -101,7 +73,6 @@ export const Short: Story = {
   },
 };
 
-/** A deleted or unreadable comment: said plainly, with nothing to open. */
 export const Unavailable: Story = {
   args: commentArgs(COMMENT_UNAVAILABLE),
   play: async ({ canvasElement }) => {
@@ -118,12 +89,10 @@ export const Unavailable: Story = {
   },
 };
 
-/** A long comment, clamped to three lines; the link opens the rest. */
 export const Long: Story = {
   args: commentArgs(COMMENT_LONG),
 };
 
-/** The comment box in the dark theme. */
 export const Dark: Story = {
   args: commentArgs(COMMENT_LONG),
   globals: { theme: "dark" },

@@ -1,18 +1,3 @@
-/**
- * @file pack-scanner-catalog-detectors.test.ts
- * @description ISS-10308 coverage for the catalog-detection adapters in
- * `packs/pack-scanner.ts` — VoltAgent, alirezarezvani, SuperClaude, the
- * official plugins marketplace, binary CLIs (`detectBinaryTool` / rtk),
- * claude-code-router, and the bundled Closedloop web command pack under an
- * Electron `resourcesPath` — plus `runCatalogDetectorAdapters`, the per-phase
- * failure isolation and cooperative pauses of `computePackScan`, and the
- * best-effort failure paths of `getRecentProjectRoots` / `pruneStaleRows`.
- *
- * Detectors read real directory trees under a temp `CLAUDE_HOME`; the binary
- * lookups (`execFileNonBlocking`, `resolveBinaryFromLoginShellSync`) are faked so the
- * probe argv is pinned and no process spawns. Pins current behavior; no
- * source changes.
- */
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -38,9 +23,6 @@ import { createTempDirManager } from "./helpers/temp-dir.js";
 const execFileSyncMock = vi.hoisted(() => vi.fn());
 const resolveBinaryMock = vi.hoisted(() => vi.fn());
 
-// The probes run through `execFileNonBlocking` (ISS-11414), which takes
-// `execFileSync`'s arguments and fails the way it throws; this mock keeps the
-// sync-shaped scripts below and turns a throw into the matching rejection.
 vi.mock("../src/server/non-blocking-exec.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   execFileNonBlocking: async (...args: unknown[]) => execFileSyncMock(...args),
@@ -99,9 +81,6 @@ describe("detectVoltagentSubagents", () => {
     assert.deepEqual(plan, { packs: [], skills: [], associations: [] });
   });
 
-  // Pins current behavior; looks odd because a symlinked category dir is
-  // skipped (Dirent.isDirectory() is false for a symlink) even though it points
-  // at a directory of agents, while the skill walkers elsewhere follow symlinks.
   test("registers the pack and one skill per category agent .md, skipping READMEs, non-.md files and symlinked category dirs", async () => {
     const claudeHome = setClaudeHome();
     const root = path.join(claudeHome, "skills", "voltagent-subagents");
@@ -535,7 +514,6 @@ describe("runCatalogDetectorAdapters", () => {
         "adapter claude-code-router failed: ccr lookup exploded",
       ],
     ]);
-    // rtk ran after the throwing adapter.
     assert.deepEqual(resolveBinaryMock.mock.calls, [["ccr"], ["rtk"]]);
   });
 });

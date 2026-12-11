@@ -10,9 +10,6 @@ const ORG = "org_a";
 
 describe("orgScopedViewStateKey", () => {
   it("appends the signed-in identity to the base key", () => {
-    // Pinned as an independent literal, not rebuilt from the separator const:
-    // deriving the expectation from the value under test would keep this green
-    // through a separator change that splits every reader's stored view.
     expect(orgScopedViewStateKey(BASE_KEY, USER, ORG)).toBe(
       "table:filters:my-tasks::id:user_a:org_a"
     );
@@ -25,8 +22,6 @@ describe("orgScopedViewStateKey", () => {
   });
 
   it("gives two users two different keys for the same organization", () => {
-    // Two accounts sharing one browser profile and one organization must not
-    // share persisted filters — those name teammates by UUID.
     expect(orgScopedViewStateKey(BASE_KEY, "user_a", ORG)).not.toBe(
       orgScopedViewStateKey(BASE_KEY, "user_b", ORG)
     );
@@ -61,9 +56,6 @@ describe("orgScopedViewStateKey", () => {
   );
 
   it("keeps a base key that already carries an entity id distinguishable from the identity suffix", () => {
-    // `table:sort:project-artifacts:<projectId>` already ends in a `:`-joined
-    // id. A bare `:` separator would make this key and a base whose last
-    // segment happened to be that identity the same string.
     expect(
       orgScopedViewStateKey("table:sort:project-artifacts:proj_1", USER, ORG)
     ).toBe("table:sort:project-artifacts:proj_1::id:user_a:org_a");

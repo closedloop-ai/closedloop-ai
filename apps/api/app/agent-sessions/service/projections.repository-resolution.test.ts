@@ -18,6 +18,13 @@ vi.mock("@repo/database", async () => {
   return databaseModuleMock();
 });
 
+vi.mock("./session-list-compiled-read", async () => {
+  const { compiledSessionListReadModuleMock } = await import(
+    "@/__tests__/support/agent-sessions/service.test-mocks"
+  );
+  return compiledSessionListReadModuleMock();
+});
+
 vi.mock("@repo/observability/telemetry/metrics", async () => {
   const { telemetryModuleMock } = await import(
     "@/__tests__/support/agent-sessions/service.test-mocks"

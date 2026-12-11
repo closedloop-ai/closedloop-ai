@@ -2,27 +2,9 @@ import type { TranscriptArchiveProgress } from "@repo/api/src/types/session-acti
 import type { SessionTranscript } from "@repo/database";
 import { isPermanentlyUnrecoverableTranscript } from "./transcript-availability";
 
-/**
- * ISS-10721 — byte-level completeness of a session's archived transcripts.
- *
- * The desktop's `transcript_sync_state.synced_byte_offset` had no cloud reader,
- * although its twin `session_transcript.synced_byte_offset` has been written all
- * along. This derives the session-scoped figure from those rows so a web surface
- * can say how much of the evidence behind a view has actually landed, rather
- * than only whether it is expected to (`TranscriptDisposition`).
- */
-
-/** The fields the derivation reads — a structural subset of `SessionTranscript`. */
 export type TranscriptArchiveProgressInput = Pick<
   SessionTranscript,
-  | "syncedByteOffset"
-  | "rawByteSize"
-  // ISS-11089: the two fields that separate a size that is still coming from
-  // one that never is. A retry count or an elapsed time would be a heuristic;
-  // this is the desktop's own terminal verdict. It changes no byte figure — it
-  // is what `unrecoverableFileCount` is counted from.
-  | "uploadStatus"
-  | "permanentFailureReason"
+  "syncedByteOffset" | "rawByteSize" | "uploadStatus" | "permanentFailureReason"
 >;
 
 /**
@@ -126,11 +108,6 @@ export function deriveTranscriptArchiveProgress(
     if (isPermanentlyUnrecoverableTranscript(row)) {
       unrecoverableFileCount += 1;
     }
-    // A row that did not report a READABLE size withholds the denominator and
-    // is not counted as reporting, whatever its status says. Absent (`null`,
-    // still coming or never coming) and corrupt (a stored value that is not a
-    // measurement) are one case here: neither may fabricate an operand, and
-    // `asByteCount` already answers `null` for both.
     const observed = asByteCount(row.rawByteSize);
     if (observed === null) {
       observedTotal = null;
@@ -148,17 +125,6 @@ export function deriveTranscriptArchiveProgress(
   };
 }
 
-/**
- * One stored byte figure as a non-negative `bigint`, else null.
- *
- * Accepts the `bigint` the column holds AND the `number` a boundary that lost
- * the BigInt can hand over, because both are reachable and neither may become a
- * `TypeError`. The number arm covers the whole impossible set rather than the
- * two everyone remembers: non-finite, fractional (half a byte is not a
- * measurement), negative, and past the safe-integer range where the value is
- * already wrong before it is converted. Every other type, `null` and `undefined`
- * included, is "not a readable byte figure".
- */
 function asByteCount(value: unknown): bigint | null {
   if (typeof value === "bigint") {
     return value < 0n ? null : value;
@@ -169,7 +135,6 @@ function asByteCount(value: unknown): bigint | null {
   return BigInt(value);
 }
 
-/** A non-negative BigInt byte total as a safe `number`, else null. */
 function toSafeByteCount(total: bigint | null): number | null {
   if (total === null || total < 0n || total > BigInt(Number.MAX_SAFE_INTEGER)) {
     return null;

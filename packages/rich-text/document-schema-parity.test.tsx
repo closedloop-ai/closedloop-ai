@@ -64,6 +64,11 @@ const CORPUS: ReadonlyArray<{ name: string; markdown: string }> = [
     markdown: `Before\n\n<img src="${ATTACHMENT_SRC}">\n\nAfter`,
   },
   { name: "empty input", markdown: "" },
+  { name: "empty first bullet", markdown: "- \n- x" },
+  { name: "link inside link text", markdown: "[a [b](c) d](e)" },
+  { name: "link ending link text", markdown: "[outer [inner](i)](o)" },
+  { name: "spaces and a tab after >", markdown: ">  \tq" },
+  { name: "a space and a tab after >", markdown: "> \tcode?" },
 ];
 
 async function renderEditor(): Promise<TiptapEditor> {
@@ -85,7 +90,6 @@ async function renderEditor(): Promise<TiptapEditor> {
   return editor;
 }
 
-/** The `setEditorMarkdown` path the Liveblocks room seed takes. */
 async function seed(editor: TiptapEditor, markdown: string) {
   await act(async () => {
     editor.resetContent?.(markdown);

@@ -1,11 +1,3 @@
-/**
- * ISS-9713 branch coverage for GET /integrations/google/files.
- *
- * The route had no suite at all — every branch (the two folderId rejections,
- * the not-connected and token-refresh arms, and the three-way Drive error
- * classification) was unexercised. Everything here pins what `main` does today.
- */
-
 import type { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 

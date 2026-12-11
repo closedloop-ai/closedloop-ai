@@ -30,7 +30,6 @@ const state = vi.hoisted(() => ({
   scheduled: [] as Promise<unknown>[],
 }));
 
-// ISS-12552: receipts are recorded only while attribution-evidence-policy is on.
 vi.mock(
   "@/lib/attribution-evidence-policy-feature",
   async (importOriginal) => ({
@@ -61,10 +60,6 @@ const organizationIds: string[] = [];
 const customFieldIds = new Set<string>();
 const API_KEY_ID = randomUUID();
 
-/**
- * ISS-12552: a document update and the custom fields it sets commit together,
- * with one receipt whose changed fields are read inside that transaction.
- */
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 document update receipt with custom fields",
   () => {
@@ -92,9 +87,6 @@ describe.skipIf(!keys().DATABASE_URL)(
       const world = await seedWorld();
       const textFieldId = await seedField(world, CustomFieldType.Text);
       const enumFieldId = await seedField(world, CustomFieldType.Enum);
-      // A value can turn invalid between the preflight and the write (a
-      // reference target deleted meanwhile); skipping the preflight puts the
-      // refusal on the write path.
       vi.spyOn(
         customFieldValuesService,
         "validateValueForEntity"
@@ -260,7 +252,6 @@ async function seedTextValue(
   return row.id;
 }
 
-/** Another request's write, committed while this one is in flight. */
 async function commitOnSeparateConnection(
   valueId: string,
   value: string

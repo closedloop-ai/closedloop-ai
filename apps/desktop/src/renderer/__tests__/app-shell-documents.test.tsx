@@ -1,5 +1,5 @@
-import { ArtifactFlag } from "@repo/app/shared/lib/artifact-flags";
-import { act, screen, within } from "@testing-library/react";
+import { withProjectNavOrigin } from "@repo/app/shared/lib/nav-project-origin";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { navEntryFor } from "../navigation/nav-config";
 import { NavId } from "../navigation/route-table";
@@ -11,15 +11,16 @@ import {
 } from "./app-shell-harness";
 
 vi.mock("../components/UpdateBanner", () => ({ UpdateBanner: () => null }));
-// The real Sidebar hides Documents from a signed-out shell; the stub exposes
-// the highlight the shell hands it.
 vi.mock("../components/layout/Sidebar", () => ({
-  Sidebar: ({ activeNav }: { activeNav: string }) => (
+  Sidebar: ({ activeNav }: { activeNav: string | null }) => (
     <div data-testid="sidebar-active-nav">{activeNav}</div>
   ),
 }));
 vi.mock("../components/documents/documents-view", () => ({
   DocumentsView: () => <div>Native shared Documents list</div>,
+}));
+vi.mock("../components/issues/issues-view", () => ({
+  IssuesView: () => <div>Native shared Issues list</div>,
 }));
 vi.mock("../components/documents/desktop-document-detail-view", () => ({
   DesktopDocumentDetailView: ({ slug }: { slug: string }) => (
@@ -28,7 +29,7 @@ vi.mock("../components/documents/desktop-document-detail-view", () => ({
 }));
 describe("document routes in the native shell", () => {
   setupAppShellSuite();
-  it("mounts Documents behind its own flag", async () => {
+  it("mounts Documents without feature flag assignments", async () => {
     installDesktopApi({ assignmentFlags: DOCUMENTS_ON });
     renderDesktopApp("#/documents");
     expect(
@@ -64,56 +65,75 @@ describe("document routes in the native shell", () => {
       await screen.findByText("Native shared Documents list")
     ).toBeDefined();
   });
-  // Kerensa Whitlock, 2026-10-21 (PLN-2217 Q-003; PRD-799 G-02/G-10): "Documents
-  // everywhere" — a legacy issue deep link opens under Documents.
-  it("gates a legacy issue deep link on the Documents flag", async () => {
+  it("mounts Issues without feature flag assignments", async () => {
+    installDesktopApi({ assignmentFlags: {} });
+    renderDesktopApp("#/issues");
+    expect(await screen.findByText("Native shared Issues list")).toBeDefined();
+    expect(
+      await findTopbarCurrentPage(navEntryFor(NavId.Issues)?.label ?? "")
+    ).toBeDefined();
+  });
+  it("opens a legacy issue deep link under Issues without flag assignments", async () => {
     installDesktopApi({ assignmentFlags: DOCUMENTS_ON });
     renderDesktopApp("#/issues/ISS-1");
     expect(
       (await screen.findByTestId("native-document-detail")).textContent
     ).toBe("ISS-1");
-    const documentsLabel = navEntryFor(NavId.Documents)?.label;
+    await waitFor(() =>
+      expect(screen.getByTestId("sidebar-active-nav").textContent).toBe(
+        NavId.Issues
+      )
+    );
     expect(
       within(screen.getByRole("navigation", { name: "breadcrumb" })).getByRole(
         "link",
-        { name: documentsLabel }
+        { name: navEntryFor(NavId.Issues)?.label }
       )
     ).toBeDefined();
-    expect(screen.getByTestId("sidebar-active-nav").textContent).toBe(
-      NavId.Documents
-    );
   });
-  // Counterfactual for the same ruling: the Issues flag alone must not open it.
-  it("withdraws a legacy issue deep link when only the Issues flag is on", async () => {
-    installDesktopApi({ assignmentFlags: ISSUES_ON });
-    renderDesktopApp("#/issues/ISS-1");
-    expect(await screen.findByText(LABS_TURNED_OFF)).toBeDefined();
-    expect(screen.queryByTestId("native-document-detail")).toBeNull();
-  });
-  // Kerensa Whitlock, 2026-10-21 (PLN-2217 Q-001; PRD-799 G-02/G-10): an issue the
-  // shared builders link to at `/documents/ISS-*` opens under Documents.
-  it("opens an issue at /documents/:slug under the Documents flag", async () => {
+  it("opens an issue at /documents/:slug without Documents flag assignments", async () => {
     installDesktopApi({ assignmentFlags: DOCUMENTS_ON });
     renderDesktopApp("#/documents/ISS-1");
     expect(
       (await screen.findByTestId("native-document-detail")).textContent
     ).toContain("ISS-1");
   });
-  // Counterfactual for the same ruling: the Issues flag alone must not open it.
-  it("withdraws an issue at /documents/:slug when only the Issues flag is on", async () => {
-    installDesktopApi({ assignmentFlags: ISSUES_ON });
+  it("highlights Issues for an issue detail with no flag assignment", async () => {
+    installDesktopApi({ assignmentFlags: DOCUMENTS_ON });
     renderDesktopApp("#/documents/ISS-1");
-    expect(await screen.findByText(LABS_TURNED_OFF)).toBeDefined();
-    expect(screen.queryByTestId("native-document-detail")).toBeNull();
+    expect(
+      (await screen.findByTestId("native-document-detail")).textContent
+    ).toContain("ISS-1");
+    await waitFor(() =>
+      expect(screen.getByTestId("sidebar-active-nav").textContent).toBe(
+        NavId.Issues
+      )
+    );
+    expect(
+      within(screen.getByRole("navigation", { name: "breadcrumb" })).getByRole(
+        "link",
+        { name: navEntryFor(NavId.Issues)?.label }
+      )
+    ).toBeDefined();
   });
-  it("keeps a document deep link gated by the Documents flag", async () => {
+  it("ISS-14520: selects no nav row for an issue opened from a project", async () => {
+    installDesktopApi({ assignmentFlags: DOCUMENTS_ON });
+    renderDesktopApp(
+      `#${withProjectNavOrigin("/documents/ISS-1", {
+        teamId: "team-1",
+        projectId: "project-1",
+      })}`
+    );
+    expect(
+      (await screen.findByTestId("native-document-detail")).textContent
+    ).toContain("ISS-1");
+    expect(screen.getByTestId("sidebar-active-nav").textContent).toBe("");
+  });
+  it("opens a document deep link without a Documents flag", async () => {
     installDesktopApi({ labsNav: true });
     renderDesktopApp("#/documents/DOC-1?tab=sessions");
-    expect(await screen.findByText(LABS_TURNED_OFF)).toBeDefined();
-    expect(screen.queryByTestId("native-document-detail")).toBeNull();
+    expect(await screen.findByTestId("native-document-detail")).toBeDefined();
   });
 });
 
-const LABS_TURNED_OFF = /turned off/;
-const DOCUMENTS_ON = { [ArtifactFlag.Documents]: true };
-const ISSUES_ON = { [ArtifactFlag.Issues]: true };
+const DOCUMENTS_ON = {};

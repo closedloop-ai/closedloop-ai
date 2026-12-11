@@ -15,7 +15,7 @@ const ON_ECS = { ecsMetadataUri: "http://169.254.170.2/v4/task" };
 const TRACING_ON: TracingConfig = {
   enabled: true,
   endpoint: "http://localhost:4318/v1/traces",
-  apiKey: undefined,
+  headers: {},
   service: "cl-realtime",
   env: "stage",
   sampleRate: 1,
@@ -85,9 +85,7 @@ describe("requireTelemetryExportOrExit", () => {
     "counts tracing disabled as %s as traces with no way out",
     async (reason) => {
       const { deps } = fatalDeps(true);
-      const error = vi.spyOn(log, "error").mockImplementation(() => {
-        // asserted below
-      });
+      const error = vi.spyOn(log, "error").mockImplementation(() => {});
 
       expect(
         await requireTelemetryExportOrExit(
@@ -142,8 +140,6 @@ describe("requireTelemetryExportOrExit", () => {
   });
 });
 
-// The task definition's two shapes, through the real env resolution and the
-// production defaults: the sidecar path with no key, and no path at all.
 describe("requireTelemetryExportOrExit against the task environment", () => {
   async function bootWithEnv(env: Record<string, string>) {
     for (const key of [
@@ -152,6 +148,9 @@ describe("requireTelemetryExportOrExit against the task environment", () => {
       "DD_LOGS_FORWARDER_URL",
       "DD_OTLP_TRACES_ENDPOINT",
       "DD_TRACING_DISABLED",
+      "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+      "OTEL_EXPORTER_OTLP_TRACES_HEADERS",
+      "OTEL_EXPORTER_OTLP_HEADERS",
       "VERCEL",
     ]) {
       vi.stubEnv(key, "");
@@ -164,9 +163,9 @@ describe("requireTelemetryExportOrExit against the task environment", () => {
       "fetch",
       vi.fn().mockResolvedValue({ ok: true, status: 200 })
     );
-    const exit = vi.spyOn(process, "exit").mockImplementation((() => {
-      // asserted by the caller
-    }) as never);
+    const exit = vi
+      .spyOn(process, "exit")
+      .mockImplementation((() => {}) as never);
     vi.resetModules();
     const fresh = await import("../telemetry/tracing");
     const { resolveTracingConfig } = await import(
@@ -227,6 +226,23 @@ describe("requireTelemetryExportOrExit against the task environment", () => {
       );
     }
   );
+
+  it("refuses to boot when the generic traces destination is malformed", async () => {
+    const { booted, exit, error } = await bootWithEnv({
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: "localhost:4318/v1/traces",
+      // A working sidecar path, so only the malformed generic variable can
+      // stop the boot.
+      DD_OTLP_TRACES_ENDPOINT: "http://localhost:4318/v1/traces",
+      DD_LOGS_FORWARDER_URL: "http://localhost:6060",
+    });
+
+    expect(booted).toBe(false);
+    expect(exit).toHaveBeenCalledWith(1);
+    expect(error).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ signals: [TelemetrySignal.Traces] })
+    );
+  });
 
   it("refuses to boot with no DD_API_KEY and no sidecar path", async () => {
     const { booted, exit, error } = await bootWithEnv({

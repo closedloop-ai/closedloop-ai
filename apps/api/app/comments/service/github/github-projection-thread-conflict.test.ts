@@ -1,10 +1,3 @@
-/**
- * Branch coverage for the thread-identity paths in `findOrCreateGitHubThread`
- * / `updateGitHubThread`: the ambiguous-projection guards, the reuse of a
- * soft-deleted projection, the external id a write keeps, and that a write
- * failure propagates (the caller retries the whole transaction).
- */
-
 import { describe, expect, it, vi } from "vitest";
 import {
   upsertGitHubIssueCommentThread,
@@ -214,7 +207,6 @@ function makeReviewInput() {
   };
 }
 
-/** A complete reconcile list's write: the one allowed to reuse a soft-deleted projection. */
 function makeRevivalInput() {
   return { ...makeReviewInput(), revive: true };
 }
@@ -233,14 +225,6 @@ function makeIssueInput() {
   };
 }
 
-/**
- * A hand-rolled `GitHubProjectionDb` that exercises the real
- * `findOrCreateGitHubThread` / `updateGitHubThread` control flow. Every
- * caller configures only the fields relevant to the branch under test; the
- * rest default to a normal "brand-new thread, single comment, no reply"
- * happy path so the downstream comment-upsert code the function calls into
- * afterward does not blow up on an unconfigured mock.
- */
 function makeConflictTx(options: {
   activeProjections?: { threadId: string; reviewThreadId?: string | null }[];
   reusableProjections?: { threadId: string; reviewThreadId?: string | null }[];
@@ -281,10 +265,6 @@ function makeConflictTx(options: {
     comment: {
       findMany: vi.fn().mockResolvedValue([]),
       findFirst: vi.fn().mockResolvedValue(null),
-      // The issue-thread entry point runs a scoped externalId preflight
-      // (`assertScopedGitHubCommentExternalIdAvailable`) before it ever
-      // reaches `findOrCreateGitHubThread`; default to "no existing row" so
-      // that preflight always clears for these thread-identity tests.
       findUnique: vi.fn().mockResolvedValue(null),
       create: vi
         .fn()

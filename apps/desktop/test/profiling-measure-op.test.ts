@@ -12,9 +12,7 @@ function createRecordingSink(): {
   return { rows, append: (row) => rows.push(row) };
 }
 
-const noopLog = () => {
-  // measureOp only logs on heap-pressure thresholds these tests never cross.
-};
+const noopLog = () => {};
 
 describe("measureOp profiling extension", () => {
   test("records the op's wall time and returns its value unchanged", async () => {

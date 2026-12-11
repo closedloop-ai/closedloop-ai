@@ -1,10 +1,4 @@
-/**
- * Real-database fixture for the project board page suites (ISS-12929): one
- * project with two members, committed roots, and a full cursor walk.
- */
-
 import { ArtifactSubtype, ArtifactType } from "@repo/api/src/types/artifact";
-import { ArtifactSectionOrdering } from "@repo/api/src/types/artifact-group-by-mode";
 import type { Priority } from "@repo/api/src/types/common";
 import {
   type ProjectArtifactBoardFilters,
@@ -87,7 +81,6 @@ export async function readBoardRoots(
       },
       {
         statusEvidence,
-        statusOrdering: ArtifactSectionOrdering.Vocabulary,
         userId: fixture.userId,
       }
     );

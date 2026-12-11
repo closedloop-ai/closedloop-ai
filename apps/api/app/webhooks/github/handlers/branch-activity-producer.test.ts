@@ -352,19 +352,12 @@ describe("GitHub Branch activity mapping", () => {
     );
   });
 
-  // ISS-10009 replaces the previous expectation that every push is a no-write
-  // for a missing authoritative timestamp. Operator ruling 1 names the newest
-  // `commits[].timestamp` as a push's occurrence time, so a push carrying one
-  // now writes an atom; a push carrying none still writes nothing.
   it("maps a push to a non-canonical push_loc atom at its newest commit time", () => {
     expect(
       mapGitHubBranchActivity(
         input({
           attribution: branchAttribution(),
           eventName: GitHubBranchActivityEventName.Push,
-          // Push order, NOT timestamp order, and the newest carries a local
-          // offset: a positional read returns the 10:00Z entry and an offset
-          // read that ignores the zone returns 13:00.
           payload: pushPayload({
             commits: [
               { timestamp: CREATED_AT },
@@ -394,10 +387,6 @@ describe("GitHub Branch activity mapping", () => {
     });
   });
 
-  // GitHub truncates `commits[]` at 20 and sends the push's last commit
-  // separately as `head_commit` (measured in webhook-body-caps.test.ts: a
-  // 400-commit push arrives with 20 entries). Reading the array alone computes a
-  // confident occurrence time from a capped set.
   it("folds head_commit into the newest time, so a capped commits[] cannot understate it", () => {
     expect(
       mapGitHubBranchActivity(
@@ -417,10 +406,6 @@ describe("GitHub Branch activity mapping", () => {
     });
   });
 
-  // The payload's `before` is the branch's previous TIP, not the base the
-  // caller's compare measured against: on a branch create it is the all-zero
-  // sha and on a force-push it is a commit the diff never saw. Storing it beside
-  // totals computed over another range is what part 2 would then attribute by.
   it("persists the caller's compared base over the payload's before sha", () => {
     expect(
       mapGitHubBranchActivity(
@@ -469,10 +454,6 @@ describe("GitHub Branch activity mapping", () => {
       reason: GitHubBranchActivityNoWriteReason.MissingAuthoritativeTimestamp,
     },
     {
-      // A branch delete and a force-push to an existing sha both send zero
-      // commits WITH a populated `head_commit` — the branch's prior tip. Reading
-      // the timestamp fold first would time a row by a commit this push never
-      // carried, against the stated zero-commit no-write rule.
       name: "a zero-commit push whose head_commit is still populated",
       payload: pushPayload({
         commits: [],
@@ -849,11 +830,6 @@ describe("ISS-7018 PR lifecycle identity is shared across producer lanes", () =>
   });
 });
 
-/**
- * `sourceEventId` and `completeness` are stated only where the lane departs
- * from the delivery-keyed partial default, so the PR lifecycle rows read as
- * the deliberate exception they are.
- */
 type MappingCase = {
   name: string;
   eventName: GitHubBranchActivityEventName;
@@ -925,10 +901,6 @@ function noWrite(reason: GitHubBranchActivityNoWriteReason): {
   return { status: GitHubBranchActivityMappingStatus.NoWrite, reason };
 }
 
-/**
- * Derived rather than hand-listed so a new non-terminal writer outcome fails
- * `tsc` here instead of silently losing its producer coverage.
- */
 const PERSISTENCE_NO_WRITE_REASONS = {
   [BranchActivityPersistStatus.Conflict]:
     GitHubBranchActivityNoWriteReason.PersistenceConflict,

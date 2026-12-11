@@ -1,10 +1,3 @@
-/**
- * ISS-11285 — run-node-tests.mjs refusals that happen before any lane spawns.
- *
- * The runner executes the suite on import, so these cases spawn the real
- * entrypoint with a stub `pnpm` first on PATH. The stub records that it ran;
- * both refusals must exit before it is ever reached.
- */
 import { spawnSync } from "node:child_process";
 import {
   existsSync,
@@ -73,17 +66,12 @@ describe("run-node-tests.mjs pre-spawn refusals", () => {
   }, () => {
     const census = censusTestFiles();
     const totalFiles = census.vitest.length + census.nodeTest.length;
-    // A shard count far above the census size leaves this index empty in
-    // both lanes.
     const shardTotal = totalFiles + 1000;
     const spec = `${shardTotal}/${shardTotal}`;
 
     const { result, pnpmSpawned } = runRunnerWithShard(spec);
 
     expect(result.status).toBe(1);
-    // The count is re-read by the child, so a test file added concurrently
-    // can move it by one; the refusal wording and a non-zero total are the
-    // contract.
     const refusal = EMPTY_SHARD_MESSAGE.exec(result.stderr);
     expect(refusal?.[1]).toBe(spec);
     expect(Number(refusal?.[2])).toBeGreaterThan(0);

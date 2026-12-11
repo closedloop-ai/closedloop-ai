@@ -5,13 +5,6 @@ import type {
 import { describe, expect, it } from "vitest";
 import { categoryPopulation } from "../category-population";
 
-/**
- * ISS-9842: the reader of the `population` a capped breakdown carries. Every
- * rejection below is a payload the desktop producer cannot emit today; they are
- * pinned because the field crosses IPC and a wire boundary, where the type
- * does not constrain what arrives.
- */
-
 const POPULATION: CategoryPopulation = { total: 100, categories: 9 };
 
 function bucket(
@@ -22,13 +15,10 @@ function bucket(
   return { key, label: key, value, population };
 }
 
-/** A bucket as an uncapped producer emits it: no population at all. */
 function bareBucket(key: string, value: number): CategoryBucket {
   return { key, label: key, value };
 }
 
-// Four of nine categories, summing to 70 of 100: five omitted categories with
-// 30 units between them, so the population is consistent with the prefix.
 const PREFIX = [
   bucket("bash", 30),
   bucket("read", 20),
@@ -96,8 +86,6 @@ describe("categoryPopulation (ISS-9842)", () => {
   );
 
   it("returns undefined when impossible bucket values offset to a plausible slice sum", () => {
-    // 80 + -10 = 70 leaves 30 units for seven omitted categories, so every
-    // prefix check passes; only the per-value check can reject it.
     const buckets = [bucket("bash", 80), bucket("read", -10)];
     expect(categoryPopulation(buckets)).toBeUndefined();
   });
@@ -110,8 +98,6 @@ describe("categoryPopulation (ISS-9842)", () => {
   });
 
   it("returns undefined when every category is present but the total is not the slice sum", () => {
-    // The shape that would render an "Other tools (0)" wedge: nothing is
-    // omitted, yet the total claims units the slices do not account for.
     const buckets = PREFIX.map((entry) =>
       bucket(entry.key, entry.value, { total: PREFIX_SUM + 1, categories: 4 })
     );
@@ -127,7 +113,6 @@ describe("categoryPopulation (ISS-9842)", () => {
   });
 
   it("returns undefined when the omitted categories cannot fit in the remainder", () => {
-    // Five omitted categories need at least five units; 74 leaves four.
     const buckets = PREFIX.map((entry) =>
       bucket(entry.key, entry.value, { total: PREFIX_SUM + 4, categories: 9 })
     );

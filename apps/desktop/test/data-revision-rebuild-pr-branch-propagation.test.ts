@@ -1,14 +1,3 @@
-/**
- * @file data-revision-rebuild-pr-branch-propagation.test.ts
- * @description PLN-1535 M5 — what the rebuild may copy from a PR artifact onto
- * the rebuilt `pull_requests` row, now that `enrichment_state` is gone.
- *
- * `runRebuildSessionTransaction` DELETEs the session's `pull_requests` rows and
- * re-imports them, then back-fills `branch_name` from the PR artifact. The
- * branch name is retained as raw observation regardless of product eligibility;
- * authoritative repository metadata owns that later decision.
- */
-
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -32,11 +21,6 @@ type Outcome = {
   readonly artifactBranch: string | null;
 };
 
-/**
- * Import a session that REFERENCES a PR (so both branch columns start NULL),
- * stamp `artifactBranch` onto the PR artifact, then run the real rebuild and
- * report what each column holds afterwards.
- */
 async function rebuildWithArtifactBranch(
   artifactBranch: string
 ): Promise<Outcome> {

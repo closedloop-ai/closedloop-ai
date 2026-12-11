@@ -18,15 +18,6 @@ const REVIEW_QUEUE_LABELS: Record<ReviewDecision | "PENDING", string> = {
   [ReviewDecision.DISMISSED]: "Dismissed",
 };
 
-// ONE `groupBy` snapshot feeds both the review-queue chart and the "Review
-// backlog" KPI (ISS-4629), so they can't skew across reads and break the
-// `backlog <= PENDING` reconciliation: the chart collapses the grid across
-// `prState`, the backlog is the OPEN + null-decision cell (a provable subset of
-// PENDING). `mergedAt: null` drops the stale OPEN-but-merged shape that
-// `mapProviderPullRequestState` treats as MERGED when state projection trails
-// the merge timestamp; the denormalized `organizationId` lets the planner lead
-// with the `(organizationId, prState)` index prefix the join-reached
-// `branchArtifact` scope alone cannot (see the schema note on that index).
 export async function fetchReviewQueue(
   ctx: InsightsScopeContext
 ): Promise<ReviewQueueSnapshot> {
@@ -51,12 +42,6 @@ export async function fetchReviewQueue(
       backlog += row._count._all;
     }
   }
-  // ISS-8052: emitted in REVIEW_QUEUE_LABELS' own declared order rather than in
-  // `byDecision` insertion order, which is the arrival order of an unordered
-  // `groupBy` — so two reads of the same data could serialize this chart's bars
-  // differently, and this array reaches the byte-compared Layer 5.3 fixture. A
-  // decision with no rows is still omitted, exactly as before; only the order of
-  // the ones present is now decided here instead of by the planner.
   const orderedDecisions = Object.keys(REVIEW_QUEUE_LABELS) as (
     | ReviewDecision
     | "PENDING"

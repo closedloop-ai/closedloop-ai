@@ -1,16 +1,3 @@
-/**
- * The graduated data-sync level's application, testable for the first time
- * because ISS-10950 lifted it out of `DesktopApplication` (shrink-only
- * grandfather rule). Behavior is unchanged by that move; these pin it so the
- * next move is judged against something.
- *
- * The ISS-10950 case is the last one: a level write is the sync-policy step's
- * own commit path, so it also releases the boot import — the release a device
- * without a recorded Welcome Start agreement (ISS-10890) still waits on.
- * Without an assertion here, deleting that call leaves every other suite in the
- * repo green.
- */
-
 import assert from "node:assert/strict";
 import { DataSyncLevel } from "@repo/api/src/types/data-sync-level";
 import { describe, it } from "vitest";
@@ -21,7 +8,6 @@ import {
 
 type Recorded = {
   deps: ApplyDataSyncLevelDeps;
-  cloudCommandsPaused: boolean[];
   cloudConnectionEnabled: boolean[];
   levels: DataSyncLevel[];
   levelRecorded: number;
@@ -36,7 +22,6 @@ describe("applyDataSyncLevel", () => {
     applyDataSyncLevel(DataSyncLevel.Full, recorded.deps);
 
     assert.deepEqual(recorded.levels, [DataSyncLevel.Full]);
-    assert.deepEqual(recorded.cloudCommandsPaused, [false]);
     assert.deepEqual(recorded.cloudConnectionEnabled, [true]);
   });
 
@@ -64,8 +49,6 @@ describe("applyDataSyncLevel", () => {
     assert.equal(recorded.transcriptLaneStarts, 0);
   });
 
-  // `metadata` derives `transcriptSyncEnabled: false`, so the lane must not be
-  // constructed at all — the level that allows transcripts is the only one.
   it("never starts the transcript lane on a level that excludes transcripts", () => {
     const recorded = recorder();
 
@@ -87,7 +70,6 @@ describe("applyDataSyncLevel", () => {
 
 function recorder(overrides: Partial<ApplyDataSyncLevelDeps> = {}): Recorded {
   const recorded: Recorded = {
-    cloudCommandsPaused: [],
     cloudConnectionEnabled: [],
     deps: {} as ApplyDataSyncLevelDeps,
     levelRecorded: 0,
@@ -101,9 +83,6 @@ function recorder(overrides: Partial<ApplyDataSyncLevelDeps> = {}): Recorded {
     isShuttingDown: () => false,
     onLevelRecorded: () => {
       recorded.levelRecorded += 1;
-    },
-    setCloudCommandsPaused: (paused) => {
-      recorded.cloudCommandsPaused.push(paused);
     },
     setCloudConnectionEnabled: (enabled) => {
       recorded.cloudConnectionEnabled.push(enabled);

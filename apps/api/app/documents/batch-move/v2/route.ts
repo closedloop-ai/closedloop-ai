@@ -30,17 +30,6 @@ import {
 } from "@/lib/route-utils";
 import { batchMoveDocumentsValidator } from "../../validators";
 
-/**
- * POST /documents/batch-move/v2 — the v1 request body, answered with one result
- * per distinct requested document id (ISS-9464). v1 is unchanged.
- *
- * A missing id no longer refuses the batch: the documents that were found move,
- * and the rest come back `artifacts_not_found`. A target project outside the
- * caller's org fails every item the same way, so it stays a 400 envelope.
- *
- * Same credentials and scope as v1: a Clerk session, a Desktop session, or an
- * API key with the DOC-36 R16 change-project scope (ISS-11409).
- */
 export const POST = withAnyAuth<
   BatchMutationResponse,
   "/documents/batch-move/v2"
@@ -57,18 +46,16 @@ export const POST = withAnyAuth<
           return parseError;
         }
 
-        const plan = await resolveBatchSelection(body, user.organizationId);
+        const plan = await resolveBatchSelection(body, {
+          organizationId: user.organizationId,
+          viewerUserId: user.id,
+        });
         if (!plan.ok) {
           return batchSelectionErrorResponse(plan.error);
         }
 
         const transactionId = newBulkTransactionId();
         const recordReceipts = batchMoveReceiptRecorder(receipts);
-        // ISS-10993: the move and its activity receipt share ONE transaction.
-        // `withDb.tx` joins an ambient transaction, so the service's own
-        // `withDb.tx` runs on this one and a receipt that cannot be written rolls
-        // the move back with it. ISS-9579 puts the selection lock on that same
-        // transaction, ahead of the service call.
         const outcome = await withLockedBatchSelection(
           plan.value,
           user.organizationId,
@@ -96,7 +83,6 @@ export const POST = withAnyAuth<
         const { documentIds, moved: result } = outcome.value;
 
         if (result.ok) {
-          // As v1, and only the rows that committed are in `projectChanges`.
           emitBatchMoveSideEffects({
             user,
             authMethod,

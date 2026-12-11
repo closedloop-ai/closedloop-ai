@@ -9,6 +9,7 @@ import {
   type AgentSessionDetailProjectionInput,
   projectAgentSessionDetail,
 } from "./session-detail-read";
+import { toDetailTurnSource } from "./synced-payload";
 
 vi.mock("@repo/database", async () => {
   const actual =
@@ -25,13 +26,15 @@ function projectionInput(
   overrides: Record<string, unknown>,
   transcriptRows: AgentSessionDetailProjectionInput["transcriptRows"] = []
 ): AgentSessionDetailProjectionInput {
+  const record = buildSessionDetailRecord(
+    overrides
+  ) as unknown as AgentSessionDetailProjectionInput["record"];
   return {
     organizationId: ORGANIZATION_ID,
-    record: buildSessionDetailRecord(
-      overrides
-    ) as unknown as AgentSessionDetailProjectionInput["record"],
-    sourceArtifactsById: new Map(),
+    record,
     transcriptRows,
+    turnSource: toDetailTurnSource(record),
+    tokenEventBuckets: [],
     authoritativeCostUsd: null,
   };
 }
@@ -49,7 +52,6 @@ const transcriptRow = (syncedByteOffset: bigint, rawByteSize: bigint | null) =>
     rawByteSize,
   }) as unknown as AgentSessionDetailProjectionInput["transcriptRows"][number];
 
-/** A file the desktop terminally skipped: its size is never coming (ISS-11089). */
 const skippedTranscriptRow = (permanentFailureReason: string) =>
   ({
     computeTargetId: "ct-1",
@@ -68,8 +70,6 @@ describe("session detail activity-metrics projection", () => {
     const detail = projectAgentSessionDetail(
       projectionInput({ activityMetrics: null })
     );
-    // Absence, not an all-null object and emphatically not zeroes: a client must
-    // be unable to read "no rollup" as "the rollup ran and measured nothing".
     expect(detail).not.toHaveProperty("activityMetrics");
   });
 
@@ -103,9 +103,6 @@ describe("session detail activity-metrics projection", () => {
   });
 
   it("re-checks a stored row on the way out: an impossible band reads unknown", () => {
-    // The row predates the current validity predicate, or a producer wrote a
-    // vocabulary this build does not know. Either way it must not leave as a
-    // measurement — while the measures beside it still publish.
     const detail = projectAgentSessionDetail(
       projectionInput({
         activityMetrics: {
@@ -149,9 +146,6 @@ describe("session detail transcript archive progress", () => {
   });
 
   it("carries BOTH new counts out on the RESPONSE, beside a withheld denominator (ISS-11089)", () => {
-    // A disclosure that exists only inside the fold reaches no reader. This is
-    // the production entry point the session-detail route serves, so it pins
-    // that the counts leave with the figures they explain.
     const detail = projectAgentSessionDetail(
       projectionInput({}, [
         transcriptRow(400n, 400n),
@@ -160,9 +154,6 @@ describe("session detail transcript archive progress", () => {
     );
     expect(detail.transcriptArchiveProgress).toEqual({
       archivedByteOffset: 400,
-      // Unchanged by ISS-11089: one row never reported a size, so the
-      // denominator is withheld rather than re-based onto the other (400/400
-      // would have read as complete). The counts say why it is withheld.
       observedByteSize: null,
       fileCount: 2,
       reportingFileCount: 1,
@@ -173,9 +164,6 @@ describe("session detail transcript archive progress", () => {
 
 describe("activity-segment tiling read (ISS-10721 AC4)", () => {
   it("selects workItemRef and subagentId, so the tiling read is not lossy", () => {
-    // These two carry the work-item attribution and the subagent split; the
-    // sibling Branch reader deliberately drops them, so nothing else pins that
-    // the SESSION detail read carries them out of the existing cloud table.
     const segmentSelect = agentSessionDetailSelect.activitySegmentRows.select;
     expect(segmentSelect.workItemRef).toBe(true);
     expect(segmentSelect.subagentId).toBe(true);

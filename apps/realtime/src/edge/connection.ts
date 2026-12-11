@@ -32,11 +32,8 @@ import {
 export type EdgeOptions = {
   tokenKeys: RealtimeTokenVerifyOptions;
   now?: Clock;
-  /** Unset never drains. */
   isDraining?: () => boolean;
-  /** Unset admits every authenticated connection uncounted. */
   admitter?: ConnectionAdmitter;
-  /** The revokes a join and a refresh are checked against. */
   revocations: Revocations;
 };
 
@@ -73,9 +70,6 @@ function onConnection(
 ): void {
   const state: ConnectionState = { expiryTimer: undefined };
   const endConnectionSpan = startConnectionSpan(socket);
-  // socket.io emits `error` for a malformed inbound packet (and a client may
-  // emit one itself); with no listener the EventEmitter throws and the
-  // process dies.
   socket.on("error", (error: unknown) => {
     log.error("Realtime socket error", {
       event: SOCKET_ERROR_EVENT,

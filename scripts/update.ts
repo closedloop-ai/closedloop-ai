@@ -9,10 +9,13 @@ import {
   select,
   spinner,
 } from "@clack/prompts";
+import { GIT_MAX_BUFFER_BYTES } from "./exec-git.ts";
+import { splitGitNulPaths } from "./git-nul-paths.ts";
 import {
   allInternalContent,
   cleanFileName,
   exec,
+  execSyncOpts,
   getAvailableVersions,
   tempDirName,
   url,
@@ -39,15 +42,15 @@ const createTemporaryDirectory = async (name: string) => {
 };
 
 const cloneRepository = async (name: string) =>
-  await exec(`git clone ${url} ${name}`);
+  await exec(`git clone ${url} ${name}`, execSyncOpts);
 
-const getFiles = async (version: string) => {
-  await exec(`git checkout ${version}`);
+export const getFiles = async (version: string) => {
+  await exec(`git checkout ${version}`, execSyncOpts);
 
-  const response = await exec("git ls-files");
-  const files = response.stdout.toString().trim().split("\n");
-
-  return files;
+  const response = await exec("git ls-files -z", {
+    maxBuffer: GIT_MAX_BUFFER_BYTES,
+  });
+  return splitGitNulPaths(response.stdout.toString());
 };
 
 const updateFiles = async (files: string[]) => {
@@ -58,7 +61,6 @@ const updateFiles = async (files: string[]) => {
     const sourcePath = join(tempDir, file);
     const destPath = join(cwd, file);
 
-    // Ensure destination directory exists
     await mkdir(dirname(destPath), { recursive: true });
 
     await copyFile(sourcePath, destPath);
@@ -103,7 +105,6 @@ const getDiff = async (
   const filesToUpdate: string[] = [];
 
   for (const file of to.files) {
-    // Skip internal content that is meant to be deleted during init
     if (allInternalContent.some((ic) => file.startsWith(ic))) {
       continue;
     }
@@ -113,7 +114,7 @@ const getDiff = async (
       (
         await exec(
           `git diff ${from.version} ${to.version} -- "${cleanFileName(file)}"`,
-          { maxBuffer: 1024 * 1024 * 1024 }
+          { maxBuffer: GIT_MAX_BUFFER_BYTES }
         )
       )
         .toString()
@@ -129,13 +130,12 @@ const getDiff = async (
 
 export const update = async (options: { from?: string; to?: string }) => {
   try {
-    intro("Let's update your closedloop project!");
+    intro("Let's update your closedloop-ai project!");
 
     const cwd = process.cwd();
     const availableVersions = await getAvailableVersions();
     let currentVersion = await getCurrentVersion();
 
-    // Ditch the project version if it is not in the available versions
     if (currentVersion && !availableVersions.includes(currentVersion)) {
       currentVersion = undefined;
     }
@@ -169,7 +169,7 @@ export const update = async (options: { from?: string; to?: string }) => {
     s.message("Creating temporary directory...");
     await createTemporaryDirectory(tempDirName);
 
-    s.message("Cloning closedloop...");
+    s.message("Cloning closedloop-ai...");
     await cloneRepository(tempDirName);
 
     s.message("Moving into repository...");

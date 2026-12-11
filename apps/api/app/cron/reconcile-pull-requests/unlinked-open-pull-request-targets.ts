@@ -8,34 +8,6 @@ import {
   sessionLinkEvidenceSql,
 } from "./session-linked-targets";
 
-/**
- * ISS-12292 (Perrin's ruling, 2026-10-09): OPEN rows on a USER-TOKEN-tier repo
- * that carry no session link, for the targeted tier's by-number read.
- *
- * The targeted tier reads only `selectSessionLinkedPullRequestTargets`
- * (PRD-683 Ruling 1), so once the tier-2 history sweep retired nothing re-read
- * an OPEN row outside `sessionLinkEvidenceSql`: prod held 10 on rtk-ai/rtk,
- * closed on GitHub between 2026-09-06 and 10-05. This arm only refreshes rows
- * that exist; it creates none and promotes none. The complement is
- * `IS NOT TRUE`, not `NOT`: the evidence predicate can be NULL when
- * `fetch_mechanism` is NULL, and `NOT` of NULL is NULL, which would drop that
- * row from both arms.
- *
- * Scoped like the write (`readReconcileTargetRows`), or a row the write cannot
- * reach is re-selected every sweep. The caller's token was drawn by
- * `getGitHubSyncClient` for this same `organizationId`, so a row is only read
- * with its own org's credential.
- *
- * Batch (`limit`): the caller passes the room the session-linked targets
- * leave in one point-read request (`GITHUB_PULL_REQUEST_BY_NUMBER_BATCH_SIZE`),
- * so this arm never adds a request. Prod, read-only, 2026-10-09 03:33Z: 17
- * such rows, one org, 8 repos, at most 10 on one repo (rtk-ai/rtk, whose only
- * rows are these, so its room is the full 25); none on a branch created after
- * the week of 2026-07-20 (0/day for ~75 days); each of the 188 user_token repos
- * is swept every <= 4.55 h. One sweep reads a repo's whole backlog. A repo
- * whose session-linked batch is full on every sweep leaves no room, and its
- * unlinked rows wait. The debounce is the 24 h every by-number arm uses.
- */
 export async function selectUnlinkedOpenPullRequestTargets(input: {
   organizationId: string;
   repositoryId: string | null;
@@ -68,7 +40,6 @@ export async function selectUnlinkedOpenPullRequestTargets(input: {
     `)
   );
   if (rows.length > 0) {
-    // ISS-12292 AC3: the post-deploy evidence that the arm reached its rows.
     log.info("[reconcile-pull-requests] unlinked open pull requests selected", {
       organizationId: input.organizationId,
       repositoryFullName: input.repositoryFullName,

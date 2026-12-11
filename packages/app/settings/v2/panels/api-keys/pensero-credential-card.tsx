@@ -27,37 +27,12 @@ import {
   SettingsPanelDataState,
 } from "../../lib/settings-panel-data-state";
 
-/**
- * Per-org Pensero credential card (ISS-8007, layer 2).
- *
- * SECURITY: the token field is write-only and is NEVER prefilled. The server
- * does not return the stored token, so there is nothing to prefill with — the
- * card shows presence, a last-four fingerprint, and when it was set. Replacing
- * a credential means typing a new one, which is the point: a masked value a
- * client could read back is a recoverable secret with extra steps.
- *
- * No logging of any kind here. This is a browser-bundled module, and a
- * `console.*` on the failure path is exactly where a submitted credential would
- * end up.
- */
-
 const CARD_TITLE = "Pensero";
 const CARD_DESCRIPTION = "Store this organization's Pensero API credential.";
 const PENSERO_SUBJECT = "your Pensero credentials";
 const PENSERO_FORBIDDEN_MESSAGE =
   "That change needs an organization admin. The Pensero credential is unchanged.";
 
-/**
- * The status words are deliberately about STORAGE, not about being "connected".
- *
- * ISS-8761 gave the credential its first reader — the daily
- * `/cron/backfill-pensero-delivery` sweep — so it is no longer true that
- * nothing uses it. The wording still does not promise "connected", because this
- * card cannot see whether the last sweep actually authenticated: it knows a
- * credential is stored, and that is what it says. Reporting a live connection
- * from the presence of a row would be the card asserting a fact it has no
- * evidence for.
- */
 const STORED_TITLE = "Credential stored";
 const NOT_STORED_TITLE = "No credential stored";
 
@@ -65,14 +40,6 @@ const TOKEN_FIELD_ID = "pensero-api-token";
 const BASE_URL_FIELD_ID = "pensero-base-url";
 const TEAM_IDENTIFIERS_FIELD_ID = "pensero-team-identifiers";
 
-/**
- * Parse the comma-separated field into the wire list.
- *
- * Blank entries are dropped rather than sent, so a trailing comma cannot store
- * an empty identifier that would be joined into the provider query as `,,` and
- * narrow the poll to a team that does not exist. The route applies the same
- * rule, because this is one client of that contract and not its owner.
- */
 function parseTeamIdentifiers(value: string): string[] {
   return value
     .split(",")
@@ -80,18 +47,10 @@ function parseTeamIdentifiers(value: string): string[] {
     .filter((entry) => entry.length > 0);
 }
 
-/**
- * A refusal or an unreachable service gets the shared Settings alert, returned
- * here for the caller to show. Any other failure keeps the server's own
- * message as a toast, which is the actionable sentence for a malformed token
- * or endpoint, and returns `null`.
- */
 function reportWriteFailure(
   error: unknown,
   fallback: string
 ): SettingsPanelDataState | null {
-  // A rollout refusal reaches real admins too, so the admin sentence would be
-  // false there. The server's own message is the true one.
   const state = isRolloutRefusal(error)
     ? SettingsPanelDataState.Failed
     : classifySettingsPanelError(error);
@@ -102,12 +61,6 @@ function reportWriteFailure(
   return state;
 }
 
-/**
- * Fall back to a generic sentence only when the server gave us nothing usable.
- * Where it DID explain the rejection (a malformed token, a non-https base URL),
- * that message is what the admin needs, so it is shown verbatim rather than
- * replaced with a vaguer one.
- */
 function isRolloutRefusal(error: unknown): boolean {
   return (
     error instanceof ApiError &&
@@ -122,12 +75,6 @@ function toErrorMessage(error: unknown, fallback: string): string {
 
 type PenseroCredentialCardProps = {
   isAdmin: boolean;
-  /**
-   * The admin question's own read (ISS-10316). Anything but `Ready` replaces
-   * the card body, so the form and Disconnect are never drawn while it is
-   * unknown whether this actor is an admin. Omitted by the legacy page, which
-   * already holds a settled `isAdmin`.
-   */
   accessState?: SettingsPanelDataState;
   onAccessRetry?: () => void;
 };
@@ -144,49 +91,20 @@ export function PenseroCredentialCard({
 
   const [token, setToken] = useState("");
   const [baseUrl, setBaseUrl] = useState("");
-  /**
-   * `null` means UNTOUCHED, and is not the same as an empty string (whitlockk,
-   * #6492). The field previously started blank and never hydrated, so an admin
-   * who opened the card to rotate a token and submitted without going near this
-   * input sent `[]` and cleared a narrowing they never saw — the same silent
-   * widening the server-side omission rule closes from the other side.
-   *
-   * A draft-or-stored pair rather than an effect that copies `info` into state:
-   * an effect has to decide when NOT to overwrite what the admin is typing, and
-   * that decision is exactly this `null`.
-   */
   const [teamIdentifiersDraft, setTeamIdentifiersDraft] = useState<
     string | null
   >(null);
   const [disconnectOpen, setDisconnectOpen] = useState(false);
   const [writeOutcome, setWriteOutcome] =
     useState<SettingsPanelDataState | null>(null);
-  // The OPTIONAL variant: this card is mounted in test and story contexts that
-  // do not wrap a `FeatureFlagAdapterProvider`, and a purely-additive gated
-  // field must resolve closed there rather than crash the subtree. Real product
-  // surfaces mount the provider and resolve the flag normally.
   const isTeamIdentifiersEnabled = useFeatureFlagEnabledOptional(
     PENSERO_TEAM_IDENTIFIERS_FEATURE_FLAG_KEY
   );
 
   const isConnected = info?.isSet ?? false;
-  // `?? []` because the field is optional across the deploy boundary — an older
-  // API omits it entirely, which reads as "not narrowed" exactly like an empty
-  // list does.
   const storedTeamIdentifiers = (info?.teamIdentifiers ?? []).join(", ");
   const teamIdentifiers = teamIdentifiersDraft ?? storedTeamIdentifiers;
 
-  /**
-   * Save and Disconnect write the SAME row in opposite directions, so both are
-   * blocked while either is in flight (#6030, tamsinb).
-   *
-   * Disabling each on only its own `isPending` let the two overlap: with a slow
-   * KMS encrypt on the PUT, an admin could open the disconnect dialog and
-   * confirm it, the DELETE could win the race, and the delayed upsert would then
-   * recreate the credential the admin had just revoked — leaving a live
-   * credential behind a screen that said it was gone. Last-write-wins is not a
-   * safe ordering when one of the writes is a revocation.
-   */
   const isMutating = setCredential.isPending || removeCredential.isPending;
 
   const handleSave = async () => {
@@ -194,22 +112,13 @@ export function PenseroCredentialCard({
     try {
       await setCredential.mutateAsync({
         token,
-        // `type="url"` inputs are whitespace-sanitized by the platform, so this
-        // is only distinguishing empty from set. The route trims and validates
-        // whatever actually arrives, for this client and any other.
         baseUrl: baseUrl === "" ? null : baseUrl,
-        // OMITTED, not sent as an empty array, while the field is gated off:
-        // with the input hidden the admin stated no intent about narrowing, and
-        // sending `[]` would silently clear a list they configured earlier and
-        // cannot currently see.
         ...(isTeamIdentifiersEnabled
           ? { teamIdentifiers: parseTeamIdentifiers(teamIdentifiers) }
           : {}),
       });
       setToken("");
       setBaseUrl("");
-      // Back to UNTOUCHED, not to blank: the refetched `info` is now the truth,
-      // and blanking would re-arm the very clear-on-rotate this draft closes.
       setTeamIdentifiersDraft(null);
       toast.success("Pensero credential saved");
     } catch (error) {
@@ -231,7 +140,6 @@ export function PenseroCredentialCard({
         "Failed to disconnect Pensero."
       );
       setWriteOutcome(outcome);
-      // Closed so the alert is not hidden behind the dialog it came from.
       if (outcome !== null) {
         setDisconnectOpen(false);
       }
@@ -248,10 +156,6 @@ export function PenseroCredentialCard({
   const dataState = resolveGatedSettingsPanelState(accessState, readState);
   const retryRead = accessSettled ? () => infoQuery.refetch() : onAccessRetry;
 
-  // An unreadable status is its own state, and so is an unknown admin rung.
-  // Rendering either as "no credential" would tell an admin whose org HAS one
-  // that none is stored, and would hide Disconnect — leaving a live credential
-  // they cannot revoke.
   if (dataState !== SettingsPanelDataState.Ready) {
     return <PenseroUnreadCard onRetry={retryRead} state={dataState} />;
   }
@@ -357,11 +261,6 @@ function PenseroUnreadCard({
   );
 }
 
-/**
- * What the client is allowed to know about a stored credential: that it exists,
- * a fingerprint to tell it apart from another, where it points, and when it was
- * set. Never the token.
- */
 function PenseroConnectedStatus({
   lastFour,
   baseUrl,
@@ -371,7 +270,6 @@ function PenseroConnectedStatus({
   lastFour: string | null;
   baseUrl: string | null;
   setAt: string | null;
-  /** `null` while the field is gated off — not the same as a configured empty list. */
   teamIdentifiers: readonly string[] | null;
 }>) {
   return (
@@ -412,11 +310,8 @@ function PenseroCredentialForm({
   baseUrl: string;
   teamIdentifiers: string;
   isConnected: boolean;
-  /** Any write is in flight — including the sibling disconnect. */
   isBlocked: boolean;
-  /** THIS write is in flight, which is what the button's label reports. */
   isSaving: boolean;
-  /** ISS-8761 rollout gate, closed by default. */
   showTeamIdentifiers: boolean;
   onTokenChange: (value: string) => void;
   onBaseUrlChange: (value: string) => void;

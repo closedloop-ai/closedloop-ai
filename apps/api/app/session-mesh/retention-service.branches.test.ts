@@ -90,8 +90,6 @@ describe("sessionMeshRetentionService.sweep", () => {
       metrics: 3,
       hasMore: false,
     });
-    // Each OR entry carries both id and organizationId, so a deletion can
-    // never cross the tenant the row was selected from.
     expect(db.sessionMeshPresence.deleteMany).toHaveBeenCalledWith({
       where: { OR: presences, expiresAt: { lt: PRESENCE_CUTOFF } },
     });

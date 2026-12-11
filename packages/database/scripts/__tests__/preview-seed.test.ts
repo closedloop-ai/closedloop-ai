@@ -43,11 +43,6 @@ describe("buildPreviewSeedInvocation", () => {
     expect(invocation.env.DATABASE_URL).toContain("sslmode=require");
     expect(invocation.env.PGSCHEMA).toBe(PREVIEW_SCHEMA);
     expect(invocation.env.SEED_ALLOW_REMOTE).toBe("1");
-    // The seed carries an IAM database token, so it must reach RDS over
-    // VERIFIED TLS. FEA-1786 forced ALLOW_INSECURE_SSL=1 here; PR #2084 put the
-    // RDS CA bundle on the verified path, so forcing it now only disables
-    // certificate verification for the token. A localhost integration test
-    // can't exercise the RDS-TLS path, so guard it at the invocation-env level.
     expect(invocation.env.ALLOW_INSECURE_SSL).toBeUndefined();
     expect(invocation.command).toBe("pnpm");
     expect(invocation.args).toEqual([...PREVIEW_SEED_ARGS]);
@@ -65,7 +60,6 @@ describe("buildPreviewSeedInvocation", () => {
       }).timeoutMs
     ).toBe(1000);
 
-    // Invalid override falls back to the default rather than 0/NaN.
     expect(
       buildPreviewSeedInvocation(DATABASE_URL_WITH_SCHEMA, PREVIEW_SCHEMA, {
         PREVIEW_SEED_TIMEOUT_MS: "not-a-number",

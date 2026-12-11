@@ -6,12 +6,6 @@ import {
   LegalSection,
 } from "../_components/legal-document";
 
-// ISS-11397: NOINDEX while the page still carries TO CONFIRM BEFORE PUBLICATION
-// blocks. A pre-publication draft indexed under our name is worse than no result,
-// and a crawler that takes it now may keep serving it after the final language
-// lands. `follow` stays true: the directive is about THIS page, not its links.
-//
-// DELETE THIS BLOCK when the confirmations below are resolved.
 export const generateMetadata = (): Metadata => ({
   ...createPageMetadata(
     "Terms of Service",

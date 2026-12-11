@@ -1,13 +1,3 @@
-/**
- * ISS-10237 — the icon-size child swap, held against the args a viewer can
- * actually reach.
- *
- * The sweep runs every Button story with `meta.args` applied, so it only ever
- * sees `size: "default"` and the swap never fires there. Each case below
- * composes a story against a meta whose `size` is an icon size, which is what
- * picking one in the Storybook control leaves behind — the exact state the
- * clipped-label bug lived in.
- */
 import { composeStory } from "@storybook/react";
 import { within } from "storybook/test";
 import { describe, expect, it } from "vitest";
@@ -20,7 +10,6 @@ import buttonMeta, {
 const DEFAULT_LABEL = "Button";
 const TYPED_LABEL = "Save changes";
 
-/** The meta as it stands after a viewer picks an icon size in the control. */
 function metaAtSize(size: string, children?: string) {
   return {
     ...buttonMeta,
@@ -55,9 +44,6 @@ describe("button icon-size child swap", () => {
     expect(button()).toBeDisabled();
   });
 
-  // The swap used to live on Default and Disabled only, so every text-child
-  // variant that renders through the meta's renderer kept the clipped label
-  // when its size was changed. Outline stands in for that whole set.
   it("swaps the label on a variant that declares no render of its own", async () => {
     const Outline = composeStory(outlineStory, metaAtSize("icon"));
 

@@ -1,13 +1,9 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
 import {
   type VibeCorpusTimeMap,
   vibeCorpusTimeMapPath,
 } from "@repo/api/src/vibe-seed-corpus-time";
-import { CollectorManager } from "../../src/main/collectors/engine/collector-manager.js";
-import { createGoldenCollectors } from "../../src/main/collectors/golden/golden-collectors.js";
 import {
   type StaleSessionSweepResult,
   sweepOrphanedSessions,
@@ -16,6 +12,7 @@ import type { SqliteAgentDatabase } from "../../src/main/database/sqlite.js";
 import { openSqliteAgentDatabase } from "../../src/main/database/sqlite.js";
 import {
   assertBackfillsClean,
+  runBootImport,
   runRehearsalBackfills,
   stageCorpusIntoTemp,
 } from "../rehearsal-build-store";
@@ -36,28 +33,8 @@ export type GoldenStoreBuild = {
   readonly sessionCount: number;
 };
 
-/**
- * The frozen corpus spans more than the 90-day retention window, so the import
- * open keeps everything; the shifted store is then reopened on the production
- * default, which applies the same sweep the launched app would.
- */
 const IMPORT_RETENTION_DAYS = 36_500;
 
-/**
- * Builds the golden corpus into `storePath` with the same importer and
- * post-import backfills the DATA_REVISION rehearsal uses
- * (`scripts/rehearsal-build-store.ts`), then moves corpus time so the newest
- * session lands on `nowIso` (see `corpus-time-shift.ts`), records that shift
- * beside the store (`vibeCorpusTimeMapPath`) for the transcripts the web seed
- * uploads, rewrites the corpus to
- * Acme Co's work (`corpus-rewrite.ts`), closes the sessions idle past Desktop's
- * own threshold, and re-derives the
- * analytics rollups from the shifted rows through the store's own recompute.
- *
- * Unlike the rehearsal it injects no missing-source fixture and claims no
- * owner identity: the signed-in Desktop claims the corpus for the real account
- * on its first launch.
- */
 export async function buildShiftedGoldenStore(
   storePath: string,
   nowIso: string,
@@ -72,7 +49,7 @@ export async function buildShiftedGoldenStore(
     log,
   });
   try {
-    await runGoldenBootImport(db, stagingDir, log);
+    await runBootImport(db, stagingDir, log);
     assertBackfillsClean(await runRehearsalBackfills(db, stagingDir, log));
     await db.whenBootMaintenanceSettled();
     const newestCorpusInstant = await readNewestCorpusInstant(db);
@@ -139,45 +116,6 @@ export async function buildShiftedGoldenStore(
   }
 }
 
-/**
- * The rehearsal's boot import (`runBootImport` there is module-private and
- * that file must stay copy-in self-contained, so it cannot export it): one
- * collector boot pass over the staged corpus, with collection disabled so no
- * live capture starts.
- */
-async function runGoldenBootImport(
-  db: SqliteAgentDatabase,
-  stagingDir: string,
-  log: (message: string) => void
-): Promise<void> {
-  const collectors = createGoldenCollectors(stagingDir);
-  if (collectors.length === 0) {
-    throw new Error("golden corpus produced no collectors: empty staging dir");
-  }
-  const stateDir = mkdtempSync(path.join(os.tmpdir(), "vibe-profile-state-"));
-  let resolveBootComplete: () => void = () => undefined;
-  const bootComplete = new Promise<void>((resolve) => {
-    resolveBootComplete = resolve;
-  });
-  const manager = new CollectorManager({
-    importer: db.importer,
-    stateDir,
-    emit: () => undefined,
-    getCollectionMode: () => "disabled",
-    onBootImportComplete: () => resolveBootComplete(),
-    collectors,
-    catchupPollMs: null,
-  });
-  try {
-    manager.start();
-    await bootComplete;
-    await manager.stop();
-  } finally {
-    await rm(stateDir, { recursive: true, force: true });
-  }
-  log("golden boot import complete");
-}
-
 async function readNewestCorpusInstant(
   db: SqliteAgentDatabase
 ): Promise<string> {
@@ -198,15 +136,6 @@ async function readSessionIds(db: SqliteAgentDatabase): Promise<string[]> {
   return rows.map((row) => row.id);
 }
 
-/**
- * ISS-12135: the importer stamps `sessions.updated_at` with its own clock, so
- * every corpus session looked freshly updated and Desktop's idle sweep
- * (`sweepOrphanedSessions`, the one a launched Desktop runs at boot) left them
- * all active: months-old runs showed as live with an ever-growing duration. A
- * corpus session was last updated when it was last active; with that restored,
- * the product's own sweep closes every session idle past its threshold at its
- * last activity, and only the recent ones stay active.
- */
 export async function closeIdleSessions(
   db: SqliteAgentDatabase,
   nowIso: string

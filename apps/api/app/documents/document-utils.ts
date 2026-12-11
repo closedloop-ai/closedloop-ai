@@ -11,8 +11,11 @@ import {
   SnapshotSource,
   type SourceLinkedPlanPolicy,
 } from "@repo/api/src/types/document";
+import { GitHubInstallationStatus } from "@repo/api/src/types/github";
+import { gitHubIssueSourceSchema } from "@repo/api/src/types/github-issue-sync";
 import type { BasicUser } from "@repo/api/src/types/user";
 import type {
+  GitHubIssueMirror,
   Prisma,
   Artifact as PrismaArtifact,
   DocumentDetail as PrismaDocumentDetail,
@@ -24,6 +27,7 @@ import {
   TAG_RELATION_INCLUDE,
 } from "@/app/tags/tag-projection-select";
 import { basicUserSelect } from "@/lib/db-utils";
+import { sourceVisibleProjectWhere } from "@/lib/github/source-access";
 import { buildDocumentStatusMutation } from "./document-status-mutation-capability";
 import { parseStoredSnapshot } from "./repository-snapshot-helpers";
 
@@ -36,42 +40,45 @@ export function generateSlug(): string {
   return nanoid(14);
 }
 
-/**
- * Shape returned by findUnique/findMany on `artifact` with
- * `include: documentIncludeWithUser` (assignee + document → approver).
- */
 export type ArtifactWithDocumentDetail = PrismaArtifact & {
   assignee: BasicUser | null;
   createdBy: BasicUser | null;
   document: (PrismaDocumentDetail & { approver: BasicUser | null }) | null;
+  githubIssueMirror?:
+    | (Omit<
+        GitHubIssueMirror,
+        "source" | "relations" | "confirmed" | "conflict"
+      > &
+        Partial<
+          Pick<
+            GitHubIssueMirror,
+            "source" | "relations" | "confirmed" | "conflict"
+          >
+        > & {
+          repository: { fullName: string };
+          projects: {
+            projectId: string;
+            project: { name: string; teams: { teamId: string }[] };
+          }[];
+        })
+    | null;
 };
 
-/**
- * Convert an Artifact row (with DocumentDetail included) into the legacy
- * `Document` API shape. Callers that used to read from the `Document` Prisma
- * model now get the same wire shape via this adapter.
- */
 export function toDocument(artifact: ArtifactWithDocumentDetail): Document {
   const detail = artifact.document;
   const repositorySnapshot =
     parseStoredSnapshot(detail?.repositorySnapshot) ??
     EMPTY_REPOSITORY_SNAPSHOT;
   return {
+    ...sourceMetadata(artifact),
     id: artifact.id,
     organizationId: artifact.organizationId,
     projectId: artifact.projectId,
-    // FEA-3956: normalize the persisted subtype to the canonical DocumentType.
-    // Rows never store the canonical `ISSUE` (map-in-code, PRD-560 dec. 2), but
-    // the generated Prisma enum now includes it; mapping keeps a skewed value
-    // resolving to `FEATURE` instead of leaking `ISSUE` into the wire contract.
     type: normalizeArtifactSubtype(artifact.subtype!),
     title: artifact.name,
     slug: artifact.slug!,
     fileName: detail?.fileName ?? null,
     status: artifact.status as DocumentStatus,
-    // ISS-9665: the stored value, unfolded. A null here is "no priority", which
-    // `/search`, `/artifact-links/resolved` and the project tree already report
-    // as null — folding it to MEDIUM made one artifact serialize two priorities.
     priority: artifact.priority,
     latestVersion: detail?.latestVersion ?? 1,
     createdById: artifact.createdById ?? "",
@@ -91,53 +98,29 @@ export function toDocument(artifact: ArtifactWithDocumentDetail): Document {
   };
 }
 
-/**
- * Input shape accepted by `splitDocumentPayload`. Fields are optional to
- * support both the create and update paths; callers compose the required
- * fields (organizationId, createdById, etc.) on top of the returned
- * artifact payload.
- */
 export type DocumentPayloadInput = {
-  // Artifact columns — NOT NULL in schema; disallow null here so the
-  // returned Prisma update input stays valid.
   type?: DocumentType;
   title?: string;
   slug?: string;
   status?: string;
-  // Artifact columns — nullable in schema.
   projectId?: string | null;
   priority?: PrismaPriority | null;
   assigneeId?: string | null;
   dueDate?: Date | null;
   sortOrder?: number | null;
   sourceLinkedPlanPolicy?: SourceLinkedPlanPolicy;
-  // DocumentDetail columns.
   fileName?: string | null;
   approverId?: string | null;
   templateForType?: DocumentType | null;
   latestVersion?: number;
-  // DocumentDetail.repositorySnapshot — NOT NULL in schema. Set only on
-  // create paths by trusted internal callers (PLN-602). Update paths leave
-  // it undefined so Prisma doesn't touch the column.
   repositorySnapshot?: ArtifactRepositorySnapshot;
 };
 
-/**
- * Output shape: split into the Artifact row fields and the DocumentDetail
- * row fields, each typed as Prisma's unchecked update input. This preserves
- * the shared helper's create/update flexibility while eliminating the
- * `Record<string, unknown>` escape hatch at call sites — the Prisma client
- * will now refuse unknown keys at compile time.
- */
 export type SplitDocumentPayload = {
   artifact: Prisma.ArtifactUncheckedUpdateInput;
   detail: Prisma.DocumentDetailUncheckedUpdateInput;
 };
 
-/**
- * Splits a CreateDocumentInput-style payload into the Artifact columns and
- * DocumentDetail columns, for writes that used to target the Document model.
- */
 export function splitDocumentPayload(
   data: DocumentPayloadInput
 ): SplitDocumentPayload {
@@ -179,11 +162,24 @@ export function splitDocumentPayload(
   return { artifact, detail };
 }
 
-/**
- * Artifact include that loads DocumentDetail + approver + assignee. Use for
- * document-typed artifact queries that need the full legacy Document shape.
- */
 export const documentIncludeWithUser = {
+  githubIssueMirror: {
+    include: {
+      repository: { select: { fullName: true } },
+      projects: {
+        where: { installation: { status: GitHubInstallationStatus.Active } },
+        select: {
+          projectId: true,
+          project: {
+            select: {
+              name: true,
+              teams: { select: { teamId: true }, take: 1 },
+            },
+          },
+        },
+      },
+    },
+  },
   assignee: basicUserSelect,
   createdBy: basicUserSelect,
   document: {
@@ -195,6 +191,7 @@ export const documentIncludeWithUser = {
 
 export const documentIncludeWithContext = {
   project: {
+    where: sourceVisibleProjectWhere(),
     select: {
       id: true,
       organizationId: true,
@@ -218,10 +215,14 @@ export const documentIncludeWithContext = {
   ...documentIncludeWithUser,
 } as const;
 
-/**
- * Raw Prisma artifact shape returned by queries that use
- * `documentIncludeWithContext`. Must stay in sync with that include shape.
- */
+export const documentListIncludeWithContext = {
+  ...documentIncludeWithContext,
+  githubIssueMirror: {
+    ...documentIncludeWithUser.githubIssueMirror,
+    omit: { source: true, relations: true, confirmed: true, conflict: true },
+  },
+} as const;
+
 export type RawDocumentWithContext = PrismaArtifact & {
   assignee: BasicUser | null;
   createdBy: BasicUser | null;
@@ -240,13 +241,6 @@ export type RawDocumentWithContext = PrismaArtifact & {
   tagArtifacts?: Array<{ tag: { id: string; name: string; color: string } }>;
 };
 
-/**
- * Transform Artifact + detail into the DocumentWithProject wire shape.
- *
- * Lives here with `toDocument` and the include shape it consumes rather than in
- * `document-service.ts`, so the list-read path can build a document row without
- * importing the CRUD service (ISS-7211).
- */
 export function toDocumentWithProject(
   artifact: RawDocumentWithContext
 ): DocumentWithProject {
@@ -265,5 +259,47 @@ export function toDocumentWithProject(
         }
       : null,
     tags: mapTagRelations(artifact.tagArtifacts ?? []),
+  };
+}
+
+function sourceMetadata(artifact: ArtifactWithDocumentDetail) {
+  const mirror = artifact.githubIssueMirror;
+  if (!mirror) {
+    return {};
+  }
+  return {
+    githubSource: gitHubIssueSourceSchema.parse({
+      host: mirror.host,
+      nodeId: mirror.nodeId,
+      repositoryId: mirror.repositoryId,
+      repositoryFullName: mirror.repository.fullName,
+      number: mirror.number,
+      providerMetadata: mirror.source,
+      providerRelations: mirror.relations,
+      ...sourceIssueState(mirror.source),
+      url: mirror.url,
+      projectIds: mirror.projects.map((project) => project.projectId),
+      projects: mirror.projects.map((project) => ({
+        id: project.projectId,
+        name: project.project.name,
+        ...(project.project.teams[0]
+          ? { teamId: project.project.teams[0].teamId }
+          : {}),
+      })),
+      projectsComplete: mirror.projectsComplete,
+      state: mirror.state,
+    }),
+  };
+}
+
+function sourceIssueState(source: Prisma.JsonValue | undefined) {
+  if (!(source && typeof source === "object" && !Array.isArray(source))) {
+    return {};
+  }
+  return {
+    ...(typeof source.state === "string" ? { issueState: source.state } : {}),
+    ...(source.state_reason === null || typeof source.state_reason === "string"
+      ? { stateReason: source.state_reason }
+      : {}),
   };
 }

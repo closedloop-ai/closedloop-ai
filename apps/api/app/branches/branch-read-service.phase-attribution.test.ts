@@ -18,6 +18,7 @@ vi.mock("@/app/agent-sessions/service", () => ({
   agentSessionsService: { findSessionDetail: vi.fn() },
 }));
 
+import { mockActivityAttributionEvents } from "@/__tests__/support/branches/activity-attribution-mock";
 import {
   branchId,
   createMockDb,
@@ -30,8 +31,6 @@ import {
 import { mockWithDbCall, mockWithDbTx } from "../../__tests__/utils/db-helpers";
 import { branchReadService } from "./branch-read-service";
 
-// Split out of branch-read-service.test.ts, which is over the file-size ceiling
-// and shrink-only (ISS-8422).
 describe("branchReadService phase attribution", () => {
   let mockDb: ReturnType<typeof createMockDb>;
 
@@ -45,17 +44,10 @@ describe("branchReadService phase attribution", () => {
     mockDb.commitDetail.findMany.mockResolvedValue([]);
   });
 
-  // Unconditional, never the last line of a case: a throwing assertion would
-  // otherwise leak the frozen clock into every later test in this worker.
   afterEach(() => {
     vi.useRealTimers();
   });
 
-  // Renamed from "degrades malformed lifecycle evidence...": the event below is
-  // rejected by `normalizeEvents` for its MISSING TIMESTAMP, and an unknown kind
-  // carrying a valid timestamp never reaches that path at all — it is dropped
-  // upstream while parsing the link metadata, so nothing reports it. Naming the
-  // case for the unknown kind claimed coverage this does not have.
   it("degrades an untimestamped lifecycle event without emitting an unknown phase", async () => {
     mockDb.artifact.findFirst.mockResolvedValue(makeBranchRow());
     mockDb.artifactLink.findMany
@@ -66,9 +58,6 @@ describe("branchReadService phase attribution", () => {
         }),
       ])
       .mockResolvedValueOnce([{ sourceId: "s1", targetId: branchId }]);
-    // Without a segment, projectSessionSegments returns before normalizeEvents
-    // ever reads `branchLifecycleEvents`, and the case passes on whatever the PR
-    // fixture happens to be rather than on the unknown boundary kind.
     mockDb.agentSessionActivitySegment.findMany.mockResolvedValue([
       {
         agentSessionId: "s1",
@@ -91,9 +80,6 @@ describe("branchReadService phase attribution", () => {
     });
   });
   it("compacts event evidence only after computing the detail cost metrics", async () => {
-    // The branch write must precede the PR opening to place the segment in
-    // Build. With the default PR opened at `now`, the later write has no phase
-    // and attribution withholds every segment as lifecycle_incomplete.
     const pullRequest = makeCurrentPullRequestDetail({
       githubCreatedAt: new Date("2026-07-03T05:02:00.000Z"),
     });
@@ -127,7 +113,7 @@ describe("branchReadService phase attribution", () => {
         confidence: 0.9,
       },
     ]);
-    mockDb.agentSessionTokenEvent.findMany.mockResolvedValue([
+    mockActivityAttributionEvents(mockDb, [
       {
         agentSessionId: "s1",
         externalEventId: "priced-event",

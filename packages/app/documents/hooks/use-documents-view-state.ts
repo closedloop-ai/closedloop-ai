@@ -12,8 +12,7 @@ import { useMemo, useReducer } from "react";
  * Phase 3): row selection and the delete / move / merge dialogs. Extracted
  * from `documents-view.tsx`'s many useState calls into one reducer so the
  * orchestrator component is composition-only and every state transition is a
- * named action. The row overflow menu is per-row and self-contained
- * (FEA-4242 — see `DocumentRowActions`), so no menu state lives here.
+ * named action.
  */
 
 export type DocumentsViewState = {
@@ -51,6 +50,7 @@ type DocumentsViewAction =
   | { type: "deletePendingChanged"; pending: boolean }
   | { type: "deleteSucceeded"; deletedId: string }
   | { type: "bulkDeleteSucceeded" }
+  | { type: "bulkDeletePartiallyFailed"; failedIds: Set<string> }
   | { type: "moveRequested"; resolution: MoveResolution }
   | { type: "bulkMoveRequested"; entities: MovableEntity[] }
   | { type: "moveDialogClosed" }
@@ -122,15 +122,12 @@ function applyDeleteAction(
         | "deleteDialogOpenChanged"
         | "deletePendingChanged"
         | "deleteSucceeded"
-        | "bulkDeleteSucceeded";
+        | "bulkDeleteSucceeded"
+        | "bulkDeletePartiallyFailed";
     }
   >
 ): DocumentsViewState {
   switch (action.type) {
-    // Single and bulk delete are mutually exclusive modes sharing one dialog;
-    // the confirm handler dispatches on `pendingBulkIds.size`. Each entry point
-    // clears the other mode's marker, and closing the dialog clears both, so a
-    // cancelled bulk delete can never bleed into a later single-row delete.
     case "deleteRequested":
       return {
         ...state,
@@ -173,6 +170,13 @@ function applyDeleteAction(
         deleteDialogOpen: false,
         pendingBulkIds: new Set(),
         selectedIds: new Set(),
+      };
+
+    case "bulkDeletePartiallyFailed":
+      return {
+        ...state,
+        pendingBulkIds: action.failedIds,
+        selectedIds: action.failedIds,
       };
     default: {
       const unhandled: never = action;
@@ -257,6 +261,7 @@ function documentsViewReducer(
     case "deletePendingChanged":
     case "deleteSucceeded":
     case "bulkDeleteSucceeded":
+    case "bulkDeletePartiallyFailed":
       return applyDeleteAction(state, action);
     default:
       return applyMoveMergeAction(state, action);
@@ -285,6 +290,11 @@ export function useDocumentsViewState() {
       markDeleteSucceeded: (deletedId: string) =>
         dispatch({ type: "deleteSucceeded", deletedId }),
       markBulkDeleteSucceeded: () => dispatch({ type: "bulkDeleteSucceeded" }),
+      markBulkDeletePartiallyFailed: (failedIds: readonly string[]) =>
+        dispatch({
+          type: "bulkDeletePartiallyFailed",
+          failedIds: new Set(failedIds),
+        }),
       requestMove: (resolution: MoveResolution) =>
         dispatch({ type: "moveRequested", resolution }),
       requestBulkMove: (entities: MovableEntity[]) =>

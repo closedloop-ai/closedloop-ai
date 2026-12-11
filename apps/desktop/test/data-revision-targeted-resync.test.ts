@@ -1,21 +1,3 @@
-/**
- * @file data-revision-targeted-resync.test.ts
- * @description FEA-3659 — targeted re-sync on a DATA_REVISION bump. Proves the
- * split change-gate (write-core) and the explicit rebuilt-and-changed enqueue
- * (data-revision-rebuild) make a revision bump propagate ONLY genuinely-changed
- * sessions to the cloud instead of re-uploading the whole corpus:
- *
- *  (a) a revision-only bump with a byte-identical payload does NOT bump
- *      updated_at and does NOT land in the changed set (no re-enqueue);
- *  (b) a genuine content change DOES bump updated_at and IS in the changed set;
- *  (c) the rebuilt-and-changed ids are explicitly enqueued into the durable sync
- *      outbox (no stranding), and only those ids;
- *  (d) the durable cursor survives a revision bump (loadSyncState no longer
- *      discards it);
- *  (e) the enqueue is crash-safe / idempotent (re-enqueue of the same id is a
- *      no-op upsert that never resurrects a dead-lettered row).
- */
-
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -34,15 +16,6 @@ import {
 } from "./normalized-session-test-utils.js";
 
 const STALE_REVISION = 1;
-// ISS-5086: the import stamps updated_at = the injected import clock (the
-// local→cloud sync watermark), NOT session.endedAt. The rebuild content-change
-// path also stamps updated_at = now(), so a row imported under the rebuild clock
-// would leave "did the watermark advance?" undecidable. Each test therefore
-// stamps the watermark back to STALE_WATERMARK alongside the stale revision —
-// exactly how a row imported on an earlier boot looks — so a bump is an
-// unambiguous move to REBUILD_CLOCK and a true no-op leaves STALE_WATERMARK in
-// place. IMPORT_ENDED_AT remains the session's ACTIVITY time (it flows into
-// ended_at / last_activity_at) and never reaches the watermark.
 const IMPORT_ENDED_AT = "2026-06-07T10:05:00.000Z";
 const STALE_WATERMARK = "2026-06-07T11:00:00.000Z";
 const REBUILD_CLOCK = "2026-06-07T12:00:00.000Z";
@@ -77,9 +50,6 @@ describe("FEA-3659 Part 1 — split change-gate (rebuild is a true no-op when un
       assert.equal(before.data_revision, STALE_REVISION);
       assert.equal(before.updated_at, STALE_WATERMARK);
 
-      // Rebuild (now() = REBUILD_CLOCK) parses to the IDENTICAL session →
-      // byte-identical metadata blob. A spurious updated_at bump would move it to
-      // REBUILD_CLOCK, which the assert catches.
       const collector = fakeCollector("claude", {
         sources: ["/fake/noop.jsonl"],
         parse: () => Promise.resolve([session]),
@@ -91,13 +61,10 @@ describe("FEA-3659 Part 1 — split change-gate (rebuild is a true no-op when un
       });
 
       assert.equal(summary.rebuilt, 1, "row was re-derived");
-      // The changed set is empty — nothing to (re-)sync.
       assert.deepEqual(summary.changedSessionIds, []);
 
       const after = await readSessionRow(db, "noop-session");
-      // data_revision was healed to current (so it is not re-rebuilt next boot)...
       assert.equal(after.data_revision, effectiveDataRevision());
-      // ...but the sync watermark (updated_at) was NOT bumped.
       assert.equal(after.updated_at, before.updated_at);
       assert.equal(after.updated_at, STALE_WATERMARK);
     } finally {
@@ -125,8 +92,6 @@ describe("FEA-3659 Part 1 — split change-gate (rebuild is a true no-op when un
       const before = await readSessionRow(db, "changed-session");
       assert.equal(before.updated_at, STALE_WATERMARK);
 
-      // Rebuild parses to a session whose DERIVED payload differs (userMessages is
-      // part of the metadata blob), so buildImportMetadata differs → contentChanged.
       const rederived = makeSession({
         sessionId: "changed-session",
         endedAt: IMPORT_ENDED_AT,
@@ -147,7 +112,6 @@ describe("FEA-3659 Part 1 — split change-gate (rebuild is a true no-op when un
 
       const after = await readSessionRow(db, "changed-session");
       assert.equal(after.data_revision, effectiveDataRevision());
-      // updated_at advanced to the rebuild clock — the row must re-sync.
       assert.notEqual(after.updated_at, before.updated_at);
       assert.equal(after.updated_at, REBUILD_CLOCK);
     } finally {
@@ -157,15 +121,6 @@ describe("FEA-3659 Part 1 — split change-gate (rebuild is a true no-op when un
   });
 
   test("(f) a child-projection change with a byte-identical metadata blob bumps updated_at and IS in the changed set", async () => {
-    // Guards the metadata-blob-completeness gap: the synced payload includes
-    // child-table projections (agents/subagents, events, token_events, links,
-    // PRs, component-usage) that `sessions.metadata` does NOT fingerprint. A
-    // DATA_REVISION bump that re-derives a DIFFERENT child projection from an
-    // unchanged transcript (e.g. a subagent-classification / tool-ownership fix)
-    // must reach the cloud even though the metadata blob is byte-identical.
-    // Simulated by tampering a synced child row after import so the rebuild's
-    // clean re-derivation differs from it while the parsed session (hence the
-    // metadata blob) is unchanged.
     const dir = await mkdtemp(path.join(os.tmpdir(), "fea3659-childchg-"));
     const db = await openTestDb(dir, { now: () => REBUILD_CLOCK });
     try {
@@ -175,10 +130,6 @@ describe("FEA-3659 Part 1 — split change-gate (rebuild is a true no-op when un
         userMessages: 1,
       });
       await db.importer.importSession(session, "claude");
-      // Tamper a synced child row (the main agent's metadata) so the CURRENT
-      // stored projection differs from what a clean re-parse re-derives. The
-      // metadata BLOB on `sessions` is untouched, so contentChanged from the
-      // metadata gate alone would be false.
       await db.run(
         "UPDATE agents SET metadata = $1 WHERE session_id = $2",
         JSON.stringify({ tamperedProjection: true }),
@@ -193,8 +144,6 @@ describe("FEA-3659 Part 1 — split change-gate (rebuild is a true no-op when un
       const before = await readSessionRow(db, "child-changed-session");
       assert.equal(before.updated_at, STALE_WATERMARK);
 
-      // Rebuild parses to the IDENTICAL session → byte-identical metadata blob,
-      // but its clean child rows differ from the tampered ones.
       const collector = fakeCollector("claude", {
         sources: ["/fake/child.jsonl"],
         parse: () => Promise.resolve([session]),
@@ -206,8 +155,6 @@ describe("FEA-3659 Part 1 — split change-gate (rebuild is a true no-op when un
       });
 
       assert.equal(summary.rebuilt, 1);
-      // The child-projection change is detected even though metadata is stable —
-      // the row is enqueued and its watermark advances so it re-syncs.
       assert.deepEqual(summary.changedSessionIds, ["child-changed-session"]);
 
       const after = await readSessionRow(db, "child-changed-session");
@@ -220,11 +167,6 @@ describe("FEA-3659 Part 1 — split change-gate (rebuild is a true no-op when un
   });
 
   test("(g) a re-tiled activity segment with a byte-identical metadata blob bumps updated_at and IS in the changed set", async () => {
-    // FEA-4010: the activity tiling rides in the synced payload but was missing
-    // from the child-row fingerprint, so an ACTIVITY_CLASSIFIER_VERSION bump —
-    // which re-tiles and changes NOTHING else — produced an identical
-    // fingerprint and stranded the corrected tiling under the preserved cursor.
-    // Same tampering strategy as (f), applied to the segment projection.
     const dir = await mkdtemp(path.join(os.tmpdir(), "fea4010-segchg-"));
     const db = await openTestDb(dir, { now: () => REBUILD_CLOCK });
     try {
@@ -234,8 +176,6 @@ describe("FEA-3659 Part 1 — split change-gate (rebuild is a true no-op when un
         userMessages: 1,
       });
       await db.importer.importSession(session, "claude");
-      // Tamper the stored tiling so a clean re-derivation differs from it, while
-      // the parsed session — hence the metadata blob — is unchanged.
       await db.run(
         "UPDATE session_activity_segments SET phase = $1, version = $2 WHERE session_id = $3",
         ACTIVITY_PHASE.Implement,
@@ -274,23 +214,10 @@ describe("FEA-3659 Part 1 — split change-gate (rebuild is a true no-op when un
   });
 
   test("(h) an EQUAL-LENGTH work_item_ref swap bumps updated_at and IS in the changed set", async () => {
-    // FEA-4010 (AA-10): the child-row fingerprint sums row LENGTHS and samples
-    // only the first character of the concatenation (which belongs to `phase`),
-    // so a same-width slug substitution was invisible to it — and AA-10 makes
-    // those its normal output. Golden `ea05d76f` moves PLN-1095 → FEA-2108 on
-    // both segments with the fingerprint frozen at `128:2:212`. The
-    // activity-segment backfill cannot rescue it (gated on
-    // ACTIVITY_CLASSIFIER_VERSION, which AA-10 does not bump), so this rebuild is
-    // the only path that re-stamps such a session. Both refs below are 8
-    // characters, so ONLY the ref checksum can tell them apart.
     const dir = await mkdtemp(path.join(os.tmpdir(), "fea4010-refswap-"));
     const db = await openTestDb(dir, { now: () => REBUILD_CLOCK });
     const sessionId = "ref-swap-session";
     try {
-      // The mention gives the linker a candidate, so the rebuild re-derives a
-      // NON-NULL ref. That matters: a ref reverting to NULL changes the summed
-      // row length and the old fingerprint already caught it — only a non-null
-      // to non-null swap of the same width is invisible.
       const session = makeSession({
         sessionId,
         endedAt: IMPORT_ENDED_AT,
@@ -315,9 +242,6 @@ describe("FEA-3659 Part 1 — split change-gate (rebuild is a true no-op when un
         "FEA-2108",
         "precondition: the import must resolve a non-null ref"
       );
-      // Tamper ONLY the ref, to a value of identical width. Every other synced
-      // column — phase, span, confidence, layers, version, subagent — is
-      // untouched, so the pre-AA-10 fingerprint is byte-identical across it.
       await db.run(
         "UPDATE session_activity_segments SET work_item_ref = $1 WHERE session_id = $2",
         "PLN-1095",
@@ -364,15 +288,6 @@ describe("FEA-3659 Part 1 — split change-gate (rebuild is a true no-op when un
   });
 
   test("(i) an EQUAL-LENGTH segment-boundary change bumps updated_at and IS in the changed set", async () => {
-    // ISS-4591: AA-10 patched the equal-length blind spot for ONE column
-    // (`work_item_ref`, via the ref checksum). It was never the only one — a
-    // spike over the frozen golden corpus recorded 971 BLIND observations across
-    // 53 of 56 synced columns. `end_ms` is the sharpest case the point fix does
-    // not cover: epoch-millisecond boundaries are uniformly 13 digits, so a
-    // re-tile that MOVES a boundary leaves the summed row length, the row count,
-    // and the first sampled character (which belongs to `phase`) all identical,
-    // and the ref checksum reads a different column entirely. The row digest is
-    // what makes this visible.
     const dir = await mkdtemp(path.join(os.tmpdir(), "iss4591-boundary-"));
     const db = await openTestDb(dir, { now: () => REBUILD_CLOCK });
     const sessionId = "boundary-swap-session";
@@ -391,8 +306,6 @@ describe("FEA-3659 Part 1 — split change-gate (rebuild is a true no-op when un
       );
       assert.ok(imported, "precondition: the import produced a segment");
       const originalEndMs = String(imported.end_ms);
-      // Move the boundary by exactly one digit so the value's WIDTH is unchanged
-      // — the whole point is that only a content-sensitive digest can see it.
       const tamperedEndMs = `${originalEndMs.slice(0, -1)}${
         originalEndMs.endsWith("7") ? "3" : "7"
       }`;
@@ -491,8 +404,6 @@ describe("FEA-3659 Part 1 — split change-gate (rebuild is a true no-op when un
       });
 
     try {
-      // Simulate the pre-FEA-3419 row: the aggregate exists, provenance is
-      // absent, and the library's five-minute rate is persisted.
       await db.importer.importSession(session(false), "claude");
       const before = await readUsage();
       assert.equal(before.cache_write_5m_tokens, null);
@@ -532,11 +443,13 @@ describe("FEA-3659 Part 1 — split change-gate (rebuild is a true no-op when un
         []
       );
       assert.deepEqual(visibleToSync, [
-        { id: sessionId, updated_at: REBUILD_CLOCK },
+        {
+          id: sessionId,
+          updated_at: REBUILD_CLOCK,
+          created_at: session(true).startedAt,
+        },
       ]);
 
-      // A second pass has no stale candidate and cannot rewrite the ISO cursor
-      // or accumulate the premium.
       const second = await runDataRevisionRebuild({
         collectors: [collector],
         db,
@@ -553,15 +466,6 @@ describe("FEA-3659 Part 1 — split change-gate (rebuild is a true no-op when un
   });
 
   test("(j) a corrected last_activity_at with a byte-identical metadata blob bumps updated_at and IS in the changed set", async () => {
-    // ISS-5497 (review): `sessions.last_activity_at` is in NEITHER fingerprint —
-    // it is not a `buildImportMetadata` key and it is not a child row — and until
-    // this ticket it could not change on its own during a rebuild, so its absence
-    // cost nothing. Revision 75 re-derives exactly that column and nothing else
-    // for a session whose events fold to a different winner, so without folding
-    // it into the change signal the rebuild would score the correction as
-    // unchanged, skip the watermark bump, and strand the corrected sort key
-    // locally under the preserved cursor. Same tampering strategy as (f)/(g),
-    // applied to the `sessions` column itself.
     const dir = await mkdtemp(path.join(os.tmpdir(), "iss5497-lastact-"));
     const db = await openTestDb(dir, { now: () => REBUILD_CLOCK });
     const sessionId = "last-activity-changed-session";
@@ -572,9 +476,6 @@ describe("FEA-3659 Part 1 — split change-gate (rebuild is a true no-op when un
         userMessages: 1,
       });
       await db.importer.importSession(session, "claude");
-      // Tamper the stored cursor so the clean re-derivation differs from it,
-      // while the parsed session — hence the metadata blob AND every child row —
-      // is unchanged.
       await db.run(
         "UPDATE sessions SET last_activity_at = $1 WHERE id = $2",
         "2026-06-01T00:00:00.000Z",
@@ -623,7 +524,6 @@ describe("FEA-3659 Part 2 — targeted enqueue + cursor survival (no stranding, 
     const computeTargetId = "org:user:target-e2e";
     const sourceKey = buildAgentSessionSyncSourceKey(computeTargetId);
     try {
-      // Seed 4 sessions, all stamped at the stale revision.
       const ids = [
         "s-unchanged-1",
         "s-unchanged-2",
@@ -647,8 +547,6 @@ describe("FEA-3659 Part 2 — targeted enqueue + cursor survival (no stranding, 
         ...ids
       );
 
-      // Persist a durable cursor stamped under the STALE revision — the FEA-3659
-      // relaxation must load it (not discard it) despite the revision mismatch.
       const persistedState = {
         observedTopUpdatedAt: "2026-06-07T09:00:00.000Z",
         observedIdsAtTopUpdatedAt: ["s-unchanged-1"],
@@ -661,12 +559,9 @@ describe("FEA-3659 Part 2 — targeted enqueue + cursor survival (no stranding, 
         sourceKey
       );
 
-      // (d) cursor survives the bump.
       const loaded = await db.syncSource.loadSyncState?.(sourceKey);
       assert.deepEqual(loaded, persistedState, "cursor survives revision bump");
 
-      // Two sessions re-derive to an identical payload (no-op), two to a changed
-      // payload (userMessages differs).
       const collector = fakeCollector("claude", {
         sources: ids.map((id) => `/fake/${id}.jsonl`),
         parse: (source) => {
@@ -688,14 +583,11 @@ describe("FEA-3659 Part 2 — targeted enqueue + cursor survival (no stranding, 
       });
 
       assert.equal(summary.rebuilt, 4, "all four re-derived");
-      // (c) exactly the two changed ids are in the changed set; none stranded, no
-      // over-collection of the byte-identical rows.
       assert.deepEqual(summary.changedSessionIds.toSorted(), [
         "s-changed-1",
         "s-changed-2",
       ]);
 
-      // Simulate the runtime's explicit enqueue of the changed set into the outbox.
       await db.syncSource.enqueueOutboxEntries?.(
         sourceKey,
         summary.changedSessionIds.map((externalSessionId) => ({
@@ -711,7 +603,6 @@ describe("FEA-3659 Part 2 — targeted enqueue + cursor survival (no stranding, 
         "only the changed ids are durably enqueued for sync"
       );
 
-      // The unchanged rows kept their original watermark; the changed rows advanced.
       for (const id of ids) {
         const row = await readSessionRow(db, id);
         assert.equal(row.data_revision, effectiveDataRevision());
@@ -738,9 +629,7 @@ describe("FEA-3659 Part 2 — targeted enqueue + cursor survival (no stranding, 
         syncClass: "backfill" as const,
       }));
 
-      // First enqueue.
       await db.syncSource.enqueueOutboxEntries?.(sourceKey, entries);
-      // Mark one row dead_lettered (simulating an abandoned session).
       await db.run(
         "UPDATE agent_session_sync_outbox SET status = $1 WHERE source_key = $2 AND external_session_id = $3",
         OutboxStatus.DeadLettered,
@@ -748,10 +637,8 @@ describe("FEA-3659 Part 2 — targeted enqueue + cursor survival (no stranding, 
         "c-1"
       );
 
-      // Re-enqueue the SAME set (a crash/retry after rebuild re-runs the enqueue).
       await db.syncSource.enqueueOutboxEntries?.(sourceKey, entries);
 
-      // c-2 is still pending exactly once; c-1 stays dead_lettered (not resurrected).
       const pending = await db.syncSource.loadPendingOutboxIds?.(sourceKey);
       assert.deepEqual(
         pending,
@@ -775,17 +662,9 @@ describe("FEA-3659 Part 2 — targeted enqueue + cursor survival (no stranding, 
 });
 
 describe("FEA-3659 Part 3 — offline → no enqueue (honor the offline/no-op contract)", () => {
-  // Fix 1: the runtime's data-revision enqueue must use the ONLINE-AWARE compute
-  // target. `resolveRebuildSyncComputeTargetId` is the extracted decision the
-  // enqueue guard keys on: null (offline/unauthenticated) → the guard no-ops, so
-  // no outbox rows are written under a stale `lastComputeTargetId` that would
-  // strand them under the wrong source key across an account switch.
   test("offline (getSyncComputeTargetId → null) resolves to null even when the stale getComputeTargetId still has a value", () => {
     const resolved = resolveRebuildSyncComputeTargetId({
-      // ONLINE-AWARE getter: null while offline.
       getSyncComputeTargetId: () => null,
-      // Stale fallback still carries the last-known target (offline
-      // trace-comment/component reads need it) — but it must NOT be used here.
       getComputeTargetId: () => "org:user:stale-last-known",
     });
     assert.equal(
@@ -801,8 +680,6 @@ describe("FEA-3659 Part 3 — offline → no enqueue (honor the offline/no-op co
       getComputeTargetId: () => "org:user:stale-last-known",
     });
     assert.equal(resolved, "org:user:live-target");
-    // Same source key the sync service's resolveSyncSourceKey builds, so the
-    // enqueued rows are actually read back when online.
     assert.equal(
       buildAgentSessionSyncSourceKey(resolved as string),
       buildAgentSessionSyncSourceKey("org:user:live-target")

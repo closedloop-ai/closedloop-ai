@@ -34,25 +34,15 @@ vi.mock("../cron/backfill-pensero-delivery/ledger", () => ({
   hasFailedPenseroBackfillDay: mocks.hasFailedPenseroBackfillDay,
 }));
 
-/**
- * ISS-9814 — folding a delivery attribution into one branch's numerator.
- *
- * Every attribution here is built by the PRODUCTION fold
- * (`attributeDeliveryPoints`) rather than hand-assembled, so a change to how
- * rows resolve is exercised too instead of being mocked past.
- */
 const BRANCH = "branch-artifact-1";
 const OTHER_BRANCH = "branch-artifact-2";
 
 describe("ISS-9814 branch Pensero numerator", () => {
   it("returns null when the read refused — outside the rollout, nothing read", () => {
-    // Not a zero. Nothing was measured, so the card must keep showing LOC/$.
     expect(branchPenseroNumerator(null, BRANCH)).toBeNull();
   });
 
   it("returns null for an EMPTY delivery table", () => {
-    // The likely production state today: the rollout has never been on for any
-    // org, so `delivery_points` holds nothing and every branch reads no-data.
     const attribution = attributeDeliveryPoints([], [BRANCH]);
 
     expect(attribution.attributedPoints).toBeNull();
@@ -60,9 +50,6 @@ describe("ISS-9814 branch Pensero numerator", () => {
   });
 
   it("AC3: a MEASURED zero folds to 0, not to null", () => {
-    // This is the assertion the whole feature most plausibly gets wrong. A
-    // `?? 0` would break the empty case above; a `|| null`, a falsy test, or a
-    // truthiness check on the Decimal would break this one.
     const attribution = attributeDeliveryPoints(
       [row("r1", "0", BRANCH, "interaction-1")],
       [BRANCH]
@@ -76,9 +63,6 @@ describe("ISS-9814 branch Pensero numerator", () => {
   });
 
   it("sums every role's share of an interaction exactly once", () => {
-    // Operator ruling: `points` is a per-row SHARE, not a per-row total, so all
-    // four role rows sum to the interaction's one value. 12 + 5 + 2 + 1 = 20 —
-    // the worked "one PR worth 20 points" example, reconstructed once.
     const attribution = attributeDeliveryPoints(
       [
         row("creator", "12", null, "interaction-1"),
@@ -97,8 +81,6 @@ describe("ISS-9814 branch Pensero numerator", () => {
   });
 
   it("preserves the tenths the provider emits", () => {
-    // `DECIMAL(12,4)` summed in Decimal upstream; 0.1 + 0.2 through a float
-    // accumulator is 0.30000000000000004.
     const attribution = attributeDeliveryPoints(
       [
         row("r1", "0.1", BRANCH, "interaction-1"),
@@ -111,11 +93,6 @@ describe("ISS-9814 branch Pensero numerator", () => {
   });
 
   it("keeps a branch's own total when a sibling interaction is refused", () => {
-    // An interaction whose rows name two branches is refused, never arbitrated,
-    // so this branch keeps its own 4 and none of the refused 9. The `false`
-    // coverage verdict this case also asserted is retired by ISS-9930's ruling —
-    // the kernel no longer withholds on any coverage verdict, so there is no
-    // longer a boolean here to be wrong.
     const attribution = attributeDeliveryPoints(
       [
         row("r1", "4", BRANCH, "interaction-1"),
@@ -127,8 +104,6 @@ describe("ISS-9814 branch Pensero numerator", () => {
 
     const numerator = branchPenseroNumerator(attribution, BRANCH);
     expect(numerator?.points).toBe(4);
-    // ISS-9930: the refusal no longer withholds the number, but it IS the
-    // ambiguity the disclosure names — 4 published of a possible 13.
     expect(numerator?.hasAmbiguousPoints).toBe(true);
     expect(numerator?.hasUnreadablePointValues).toBe(false);
   });
@@ -144,13 +119,6 @@ describe("ISS-9814 branch Pensero numerator", () => {
   });
 });
 
-/**
- * ISS-9930 AC4 — the case the ticket was filed about, end to end.
- *
- * The attribution is built by the PRODUCTION fold and EVERY stored row resolves
- * to a branch, which is the state that used to publish `Complete`. The stored
- * rows were never the question: acquisition may not have stored the days at all.
- */
 describe("ISS-9930 an all-attributable branch still reads Partial", () => {
   const COST: BranchMetricResult<number> = {
     state: BranchMetricAvailability.Complete,
@@ -171,9 +139,6 @@ describe("ISS-9930 an all-attributable branch still reads Partial", () => {
   });
 
   it("AC1/AC3: with no failed day it is still Partial, naming unswept history", () => {
-    // `PenseroBackfillCursor`'s schema doc: the backward walk has "no historical
-    // cutoff and no total cap", so history below the cursor always remains —
-    // there is no ledger state that makes this one Complete.
     const numerator = numeratorFor(allAttributable(), false);
 
     expect(calculateDetailPenseroPointsPerDollar(numerator, COST)).toEqual({
@@ -184,10 +149,6 @@ describe("ISS-9930 an all-attributable branch still reads Partial", () => {
   });
 
   it("ISS-9930: a branch short of its OWN rows says so, and still publishes", () => {
-    // The ambiguity path, end to end through the production fold. `r2`/`r3`
-    // name two branches for one interaction, so `attributeDeliveryPoints`
-    // refuses it whole: BRANCH keeps 4 of a possible 13. Before the ruling that
-    // refusal withheld the number; now it publishes 4 and NAMES the cause.
     const attribution = ambiguous();
     expect(attribution.unattributed.unresolvedBranchRowCount).toBeGreaterThan(
       0
@@ -197,7 +158,6 @@ describe("ISS-9930 an all-attributable branch still reads Partial", () => {
 
     expect(calculateDetailPenseroPointsPerDollar(numerator, COST)).toEqual({
       state: BranchMetricAvailability.Partial,
-      // 4 points over $10 — the number the reader keeps, not a refusal.
       value: 0.4,
       disclosure: BranchMetricDisclosure.PenseroAttributionAmbiguous,
     });
@@ -220,10 +180,6 @@ describe("ISS-9930 an all-attributable branch still reads Partial", () => {
   });
 
   it("ISS-10608: a CORRUPT stored share names unreadable values, not ambiguity", () => {
-    // `attributeDeliveryPoints` refuses `interaction-corrupt` because `dp-bad`
-    // holds a negative share, NOT because its rows named two branches — they
-    // all named BRANCH. The reader is owed that cause, and not the ambiguity
-    // one (tamsinb, PR #7539).
     const attribution = corrupt();
     expect(attribution.unattributed.rowCount).toBe(2);
     expect(attribution.unattributed.unresolvedBranchRowCount).toBe(0);
@@ -234,8 +190,6 @@ describe("ISS-9930 an all-attributable branch still reads Partial", () => {
     expect(numerator?.hasUnreadablePointValues).toBe(true);
     expect(calculateDetailPenseroPointsPerDollar(numerator, COST)).toEqual({
       state: BranchMetricAvailability.Partial,
-      // The 20 points that DID attribute still publish — the corrupt rows cost
-      // the reader their share, never the number.
       value: 2,
       disclosure: BranchMetricDisclosure.PenseroPointValuesUnreadable,
     });
@@ -283,11 +237,6 @@ describe("ISS-9930 an all-attributable branch still reads Partial", () => {
     });
   });
 
-  /**
-   * The production composition: the fold states what the attribution shows and
-   * the ledger's day flag is added by the caller, exactly as
-   * {@link readBranchPenseroNumerator} does it.
-   */
   function numeratorFor(
     attribution: ReturnType<typeof attributeDeliveryPoints>,
     hasFailedAcquisitionDay: boolean
@@ -298,7 +247,6 @@ describe("ISS-9930 an all-attributable branch still reads Partial", () => {
       : { ...numerator, hasFailedAcquisitionDay };
   }
 
-  /** Two rows, one interaction each, both resolving to BRANCH: 20 points. */
   function allAttributable() {
     return attributeDeliveryPoints(
       [
@@ -309,7 +257,6 @@ describe("ISS-9930 an all-attributable branch still reads Partial", () => {
     );
   }
 
-  /** One interaction carries a negative share and is refused: BRANCH keeps 20. */
   function corrupt() {
     return attributeDeliveryPoints(
       [
@@ -321,7 +268,6 @@ describe("ISS-9930 an all-attributable branch still reads Partial", () => {
     );
   }
 
-  /** One interaction naming two branches is refused whole: BRANCH keeps 4/13. */
   function ambiguous() {
     return attributeDeliveryPoints(
       [
@@ -342,10 +288,6 @@ describe("ISS-9814 readBranchPenseroNumerator is never fatal and never eager", (
   });
 
   it("degrades to null when the delivery read throws, instead of propagating", () => {
-    // apps/api/app/branches/AGENTS.md: "An optional analytics read on a required
-    // path takes the whole surface down when it times out." The read opens a
-    // RepeatableRead transaction, which can fail with a serialization error
-    // under a concurrent backfill. That must not 500 the branch-detail page.
     mocks.isFeatureFlagEnabledForAnyIdentity.mockResolvedValue(true);
     mocks.readPenseroBranchDeliveryPoints.mockRejectedValue(
       new Error("could not serialize access due to concurrent update")
@@ -357,9 +299,6 @@ describe("ISS-9814 readBranchPenseroNumerator is never fatal and never eager", (
   });
 
   it("skips the database entirely when the display flag is off", async () => {
-    // The gate is checked BEFORE the transaction, so an org in the write
-    // rollout does not pay for a second interactive transaction per request
-    // whose result nothing will render.
     mocks.isFeatureFlagEnabledForAnyIdentity.mockResolvedValue(false);
 
     await expect(
@@ -389,8 +328,6 @@ describe("ISS-9814 readBranchPenseroNumerator is never fatal and never eager", (
       "org-1",
       [BRANCH]
     );
-    // ISS-10653: the window the probe needs is projected later, by the detail
-    // read, so asking the ledger here could only be the org-wide question.
     expect(mocks.hasFailedPenseroBackfillDay).not.toHaveBeenCalled();
   });
 
@@ -419,9 +356,6 @@ describe("withBranchFailedAcquisitionDay", () => {
   });
 
   it("ISS-9930: the failed-day probe is read for the CALLER'S org", async () => {
-    // Two orgs with different ledger states. A probe that ignored its argument,
-    // or read a global one, would hand org-2's branch org-1's shortfall and
-    // print the wrong disclosure under its number.
     mocks.hasFailedPenseroBackfillDay.mockImplementation(
       (organizationId: string) => Promise.resolve(organizationId === "org-1")
     );
@@ -436,8 +370,6 @@ describe("withBranchFailedAcquisitionDay", () => {
   });
 
   it("ISS-9930: a failing ledger probe costs the DISCLOSURE, never the NUMBER", async () => {
-    // The probe picks which sentence prints; it is not an operand of the ratio.
-    // Root `AGENTS.md`, "Never Delete a Capability You Cannot Compute".
     mocks.hasFailedPenseroBackfillDay.mockRejectedValue(
       new Error("statement timeout")
     );
@@ -506,9 +438,6 @@ function row(
   points: string,
   branchArtifactId: string | null,
   providerInteractionId: string | null,
-  /** ISS-11117: the day the provider dated this share. Defaults inside the
-   *  windows these cases use, so a case that does not exercise windowing keeps
-   *  reading as a lifetime fold. */
   deliveredOn: Date = ROW_DELIVERED_ON
 ): DeliveryPointAttributionRow {
   return {
@@ -520,5 +449,4 @@ function row(
   };
 }
 
-/** The default `delivered_on` for a case that says nothing about windows. */
 const ROW_DELIVERED_ON = new Date("2026-03-15T00:00:00.000Z");

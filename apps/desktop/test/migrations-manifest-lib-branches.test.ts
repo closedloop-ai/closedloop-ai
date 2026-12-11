@@ -1,9 +1,3 @@
-/**
- * ISS-11105: the legacy-manifest heal's diagnostic when `rmSync` throws a
- * value that is not an `Error`. migrations-manifest-lib.test.ts covers the
- * `Error` arm through a real filesystem refusal; no real refusal throws a
- * non-Error, so this arm needs `rmSync` replaced.
- */
 import type * as NodeFs from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";

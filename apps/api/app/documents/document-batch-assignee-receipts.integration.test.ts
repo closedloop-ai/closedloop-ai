@@ -46,11 +46,6 @@ import { POST as batchAssigneeV2 } from "@/app/documents/batch-update-assignee/v
 const harness = createReceiptRouteHarness();
 const ROUTE = "/documents/batch-update-assignee/v2";
 
-/**
- * ISS-12552: an API-key batch owner change records one
- * UpdateFields receipt per document it applied to, in the batch's own
- * transaction. A document that already had that owner is a no-op.
- */
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 document batch owner receipts",
   () => {

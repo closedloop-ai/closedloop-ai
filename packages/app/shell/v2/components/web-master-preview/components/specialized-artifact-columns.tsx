@@ -1,7 +1,7 @@
 "use client";
 
-import { branchSlug } from "@repo/app/branches/components/prototype-preview/generic-adapter"; // Cross-slice: preview shell hosts the Branches preview (ISS-12938).
-import { branchRows } from "@repo/app/branches/components/prototype-preview/mock"; // Cross-slice: preview shell hosts the Branches preview (ISS-12938).
+import { branchSlug } from "@repo/app/branches/components/prototype-preview/generic-adapter";
+import { branchRows } from "@repo/app/branches/components/prototype-preview/mock";
 import { ResponsiveReferenceList } from "@repo/app/shared/components/generic-artifact-surface/preview/components/artifact-list-custom-cells";
 import { columnWidthBounds } from "@repo/app/shared/components/generic-artifact-surface/preview/components/artifact-list-model";
 import type { ReferenceOption } from "@repo/app/shared/components/generic-artifact-surface/preview/components/artifact-list-related-sessions";
@@ -10,21 +10,21 @@ import {
   ArtifactStatus,
   type GenericArtifact,
 } from "@repo/app/shared/components/generic-artifact-surface/preview/fixtures";
+import { formatElapsedMs } from "@repo/app/shared/lib/format-utils";
 import { Chip } from "@repo/design-system/components/ui/chip";
 import {
   ColumnAlignment,
   ColumnFieldKind,
 } from "@repo/design-system/lib/column-registry";
 import { cn } from "@repo/design-system/lib/utils";
-import { AutonomyCell } from "../../../../../agents/components/sessions/web-master-legacy-preview/components/session-cells"; // Cross-slice: preview shell hosts the Sessions preview (ISS-12938).
+import { AutonomyCell } from "../../../../../agents/components/sessions/web-master-legacy-preview/components/session-cells";
 import {
   AUTONOMY_TIER_CONFIG,
   autonomyTier,
-  formatDuration,
   HARNESS_CONFIG,
   type SessionRow,
   sessionRows,
-} from "../../../../../agents/components/sessions/web-master-legacy-preview/mock"; // Cross-slice: preview shell hosts the Sessions preview (ISS-12938).
+} from "../../../../../agents/components/sessions/web-master-legacy-preview/mock";
 import { ArtifactTypeIcons } from "../shared/artifact-icons";
 import {
   sessionCostValues,
@@ -62,13 +62,7 @@ export function columnsForKind(
         "Duration",
         110,
         (artifact) =>
-          formatDuration(sessionsById.get(artifact.id)?.durationMs ?? 0),
-        // marisolashgrove review: this was declared `Custom` so the registry would
-        // not refuse `groupable` on it. That routed around the guard instead of
-        // answering it — a formatted span is near-unique per row, so grouping
-        // by it gives one band per row, the exact broken table the policy
-        // refuses `Text` and `Number` to prevent. The kind is now the honest
-        // one and the column simply does not group.
+          formatElapsedMs(sessionsById.get(artifact.id)?.durationMs ?? 0),
         ColumnFieldKind.Text,
         false,
         { groupable: false }
@@ -131,26 +125,10 @@ export function columnsForKind(
         ColumnFieldKind.Choice
       ),
       textColumn(
-        "sprint",
-        "Sprint",
-        130,
-        (artifact) => createdString(artifact, "sprint") ?? "August strategic",
-        ColumnFieldKind.Choice
-      ),
-      textColumn(
-        "estimate",
-        "Estimate",
-        100,
-        (artifact) => createdString(artifact, "estimate") ?? "8 points",
-        ColumnFieldKind.Choice
-      ),
-      textColumn(
         "dependencies",
         "Dependencies",
         116,
         (artifact) => String(artifact.relationshipCount),
-        // A count the host renders as text and groups by — `Number` refuses
-        // groupable and `Text` cannot group either.
         ColumnFieldKind.Custom
       ),
     ];
@@ -304,8 +282,6 @@ function moneyColumn(
   tooltip?: string
 ): ArtifactListColumnExtension {
   return {
-    // `Number`'s kind default would right-align headers the preserved baseline
-    // renders start-aligned; re-aligning currency belongs to the design owner.
     align: ColumnAlignment.Start,
     filterRange: value,
     filterable: true,
@@ -325,13 +301,6 @@ function moneyColumn(
   };
 }
 
-/**
- * `groupable` is an option rather than a constant because the registry refuses
- * the capability to kinds whose values are effectively unique per row —
- * grouping those yields one band per row, which is the broken table
- * `COLUMN_KIND_POLICY` exists to prevent. A column that should not group says
- * so here instead of being re-declared `Custom` to get past the guard.
- */
 function textColumn(
   id: string,
   label: string,

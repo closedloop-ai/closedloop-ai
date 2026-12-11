@@ -1,4 +1,5 @@
 import { Priority } from "@repo/api/src/types/common";
+import { ProjectStatus } from "@repo/api/src/types/project";
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { ProjectSummaryRow } from "../../lib/project-summary-row";
@@ -13,19 +14,6 @@ vi.mock("@repo/navigation/use-navigation", () => ({
   useNavigation: () => ({ navigate: vi.fn() }),
 }));
 
-/**
- * ISS-10478: `ProjectsTable` computes a SECOND grouping dimension and hands it to
- * `GridTable` as nested bands. Before the adapter landed, list mode rendered each
- * primary band's rows and dropped the nesting entirely — so the secondary
- * grouping the toolbar offers had no effect in this view while the board honored
- * it. This is the two-level LIST group the ticket requires be covered.
- *
- * Rows are read through their own band, in order, rather than spot-checked for a
- * label somewhere in the DOM: a nested band dropped, the two levels rendered as
- * peers, or the primary band's pre-split rows painted instead would all survive a
- * `getByText`.
- */
-
 function row(
   overrides: Partial<ProjectSummaryRow> & Pick<ProjectSummaryRow, "id" | "name">
 ): ProjectSummaryRow {
@@ -37,6 +25,7 @@ function row(
     dueDateMs: null,
     owner: null,
     priority: null,
+    status: ProjectStatus.InProgress,
     updatedAtMs: 0,
     updatedLabel: "just now",
     ...overrides,
@@ -79,7 +68,6 @@ function renderOwnerGroupedTable(showEmptySubgroups: boolean) {
   render(<ProjectsTable groups={groups} rows={ROWS} />);
 }
 
-/** The band header button whose label this is — primary or nested alike. */
 function bandHeader(label: string): HTMLElement {
   const header = screen
     .getAllByRole("button")
@@ -90,17 +78,7 @@ function bandHeader(label: string): HTMLElement {
   return header;
 }
 
-/**
- * Every band header and data row the table painted, in document order: a header
- * as `band:<label>` and a data row as its project name. Pinning the SEQUENCE is
- * what proves nesting rather than two flat levels.
- *
- * The champion grid's data cells are `gridcell`s (it is an ARIA grid widget,
- * not a static table) while a band header is one spanning `cell`, so the two
- * are told apart by their own role rather than by a count.
- */
 const CELL_SELECTOR = '[role="gridcell"]';
-/** A band header is one cell spanning every track; a data row's cells span one. */
 const SPANNING_CELL_SELECTOR = '[role="gridcell"][aria-colspan]';
 
 function paintedOutline(): string[] {
@@ -144,10 +122,6 @@ describe("ProjectsTable secondary grouping in list mode", () => {
   });
 
   it("keeps an empty nested band when the host asks to show empty subgroups", () => {
-    // Priority as the SECOND dimension has a fixed vocabulary, so a band with no
-    // project at that priority is a real empty subgroup. Showing it is the
-    // behavior the flattening dropped — a reader could not see the dimension was
-    // complete — and hiding it must still drop it.
     renderOwnerGroupedTable(true);
 
     expect(paintedOutline()).toContain("band:Urgent0");
@@ -157,8 +131,6 @@ describe("ProjectsTable secondary grouping in list mode", () => {
     renderOwnerGroupedTable(false);
 
     expect(paintedOutline()).not.toContain("band:Urgent0");
-    // The sibling that DOES hold a row is still there, so the case above is not
-    // passing merely because nothing rendered.
     expect(paintedOutline()).toContain("band:High1");
   });
 

@@ -16,8 +16,6 @@ const SQL_LINE_COMMENT_G = /--[^\n]*/g;
 const SQL_BLOCK_COMMENT_G = /\/\*[\s\S]*?\*\//g;
 const DROP_OR_ALTER_INDEX_RE = /\b(?:drop|alter)\s+index\b/i;
 
-// Every migration directory that ships a migration.sql, paired with its raw SQL.
-// Read once at collection time so the drift guard can scan the whole history.
 const MIGRATION_SQL_BY_DIR: ReadonlyArray<readonly [string, string]> =
   readdirSync(MIGRATIONS_DIR, { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
@@ -37,8 +35,6 @@ describe("migrationsToPrestampForPreview", () => {
     ]);
   });
 
-  // ISS-6814: a fresh schema is empty during migrate, so the plain-build
-  // (unique, FK-referenced) entries run natively and only perf entries stamp.
   it("returns only the perf-skip list for a FRESH preview_ schema", () => {
     expect(
       migrationsToPrestampForPreview("preview_my_branch_abc123", {
@@ -72,6 +68,33 @@ describe("migrationsToPrestampForPreview", () => {
     ).toContain("20261021150200_iss12650_artifact_link_child_order_index");
   });
 
+  it("prestamps both Inbox V2 owner indexes on a brand-new preview", () => {
+    expect(
+      migrationsToPrestampForPreview("preview_iss13954", { freshSchema: true })
+    ).toEqual(
+      expect.arrayContaining([
+        "20261111230001_iss13954_artifacts_owner_status_index",
+        "20261111230002_iss13954_artifacts_owner_project_index",
+      ])
+    );
+  });
+
+  it("prestamps the notification thread lookup index on a fresh preview", () => {
+    expect(
+      migrationsToPrestampForPreview("preview_iss13954_threads", {
+        freshSchema: true,
+      })
+    ).toContain("20261111230003_iss13954_notifications_org_thread_index");
+  });
+
+  it("prestamps the notification comment cleanup index on a fresh preview", () => {
+    expect(
+      migrationsToPrestampForPreview("preview_iss13954_comments", {
+        freshSchema: true,
+      })
+    ).toContain("20261111230004_iss13954_notifications_org_comment_index");
+  });
+
   it("returns nothing for the public (non-preview) schema", () => {
     expect(migrationsToPrestampForPreview("public")).toEqual([]);
   });
@@ -86,10 +109,6 @@ describe("migrationsToPrestampForPreview", () => {
 });
 
 describe("PREVIEW_SKIPPABLE_CONCURRENT_INDEX_MIGRATIONS", () => {
-  // Config guard: every skip entry must name a real migration directory, so a
-  // rename/typo fails CI instead of silently skipping nothing (or skipping the
-  // wrong migration). Reads directory NAMES only — a declarative-artifact check,
-  // not a source-text assertion over implementation .ts.
   it.each(PREVIEW_SKIPPABLE_CONCURRENT_INDEX_MIGRATIONS)(
     "%s names an existing migration directory",
     (migrationName) => {
@@ -119,7 +138,6 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS "b_idx" ON "t"("b");`;
   });
 
   it("does NOT flag a CREATE UNIQUE INDEX CONCURRENTLY (correctness constraint)", () => {
-    // FEA-3857 shape: perf indexes bundled with a unique upsert key.
     const sql = `CREATE INDEX CONCURRENTLY "s_gin_idx" ON "s" USING GIN ("tsv");
 CREATE UNIQUE INDEX CONCURRENTLY "s_org_type_id_key" ON "s"("org","type","id");`;
     expect(isPreviewSkippableConcurrentIndexSql(sql)).toBe(false);
@@ -132,9 +150,6 @@ CREATE INDEX CONCURRENTLY "s_id_idx" ON "s"("id");`;
   });
 
   it("does NOT flag a migration that DROPs an index alongside CREATE INDEX CONCURRENTLY", () => {
-    // A DROP/ALTER INDEX is subtractive/mutating, not additive — skipping it on
-    // preview would leave an index public no longer has, breaking the "sole
-    // effect is additive perf indexes" contract.
     const sql = `CREATE INDEX CONCURRENTLY "t_new_idx" ON "t"("a");
 DROP INDEX "t_old_idx";`;
     expect(isPreviewSkippableConcurrentIndexSql(sql)).toBe(false);
@@ -147,8 +162,6 @@ ALTER INDEX "t_old_idx" RENAME TO "t_renamed_idx";`;
   });
 
   it("does NOT flag a DROP INDEX migration that only MENTIONS CONCURRENTLY in comments", () => {
-    // PRD-536 G7 drop-redundant shape: the DDL is a plain DROP; CONCURRENTLY
-    // appears only in the explanatory comment, which must be stripped first.
     const sql = `-- This is deliberately a plain DROP, not CREATE INDEX CONCURRENTLY,
 -- because DROP INDEX CONCURRENTLY defeats Prisma's statement splitter.
 DROP INDEX IF EXISTS "t_org_idx";`;
@@ -222,12 +235,6 @@ DROP INDEX IF EXISTS "t_idx";`;
 });
 
 describe("preview CONCURRENTLY universe drift guard (ISS-4437)", () => {
-  // The load-bearing guard: EVERY migration that builds a `CREATE [UNIQUE] INDEX
-  // CONCURRENTLY` must be accounted for on preview — pre-stamped as perf-skip,
-  // listed for plain-build, or explicitly opted out. Without this a mixed
-  // unique+perf bundle (the FEA-3857 shape, which the perf-only classifier
-  // deliberately ignores) silently re-arms the P1002 CONCURRENTLY amplifier on
-  // every preview deploy. Reads declarative migration.sql DDL only.
   const concurrentIndexMigrations = MIGRATION_SQL_BY_DIR.filter(([, sql]) =>
     containsConcurrentIndexBuild(sql)
   );
@@ -239,11 +246,6 @@ describe("preview CONCURRENTLY universe drift guard (ISS-4437)", () => {
   it.each(concurrentIndexMigrations)(
     "%s is perf-skipped or plain-built on preview (no opt-out escape)",
     (name) => {
-      // ISS-4437 requires ZERO CONCURRENTLY builds on any preview schema, so the
-      // `preview-skip: no` opt-out is NOT a valid pass here — it would leave the
-      // migration to run CREATE INDEX CONCURRENTLY on every preview, re-arming the
-      // storm. Every match MUST be perf-skipped (skipped) or plain-built (rebuilt
-      // plain). (davetho)
       const perfSkipped = PREVIEW_SKIPPABLE_CONCURRENT_INDEX_MIGRATIONS.some(
         (m) => m === name
       );
@@ -267,13 +269,6 @@ describe("preview CONCURRENTLY universe drift guard (ISS-4437)", () => {
 });
 
 describe("preview CONCURRENTLY skip-list drift guard", () => {
-  // Behavioral guard over the real migration history: any migration whose SQL is
-  // a pure non-unique CREATE INDEX CONCURRENTLY body (the only safely-skippable
-  // shape) MUST be pre-stamped on preview. Without this,
-  // a forgotten perf-index migration silently re-arms the stage P1002 amplifier
-  // on every preview deploy (PRD-536 G7's identity index did exactly this on
-  // 2026-07-22). Reads declarative migration.sql DDL only — not implementation
-  // .ts source.
   const skippableByShape = MIGRATION_SQL_BY_DIR.filter(([, sql]) =>
     isPreviewSkippableConcurrentIndexSql(sql)
   );
@@ -294,10 +289,6 @@ describe("preview CONCURRENTLY skip-list drift guard", () => {
 });
 
 describe("preview plain-build index lifecycle guard (ISS-4437)", () => {
-  // The plain-build path REPLAYS each entry's index DDL on every preview deploy.
-  // If a LATER migration DROPs/ALTERs one of those indexes, the replay would undo
-  // it → preview diverges from public. Fail CI so the plain-build list is
-  // reconciled (see the RETIREMENT note on PREVIEW_PLAIN_BUILD_*).
   const cases = PREVIEW_PLAIN_BUILD_CONCURRENT_INDEX_MIGRATIONS.flatMap(
     (migrationName) => {
       const sql =

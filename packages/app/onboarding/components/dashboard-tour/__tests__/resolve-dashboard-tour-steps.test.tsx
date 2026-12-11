@@ -1,19 +1,3 @@
-/**
- * ISS-8351 / PLN-1875 Step 3: the run list a tour actually shows.
- *
- * Two halves of one contract. The resolver decides WHICH canonical steps run,
- * and the callout's progress dots have to agree with that decision — a fixed
- * six-step list that skips missing anchors at render is exactly the dot row
- * that lies about progress, which is the defect this unit exists to prevent.
- * So the rendered indicator is asserted here beside the function's return
- * value, not in place of it.
- *
- * The presence rule is the load-bearing decision. `spotlightHole` refuses a
- * zero-area rect and dims the whole viewport instead of ringing the top-left
- * corner; if presence meant "in the document" the resolver would hand such an
- * anchor a step and a dot anyway, putting that same lie one layer up.
- */
-
 import { render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DashboardTourAnchor } from "../../../../insights/components/overview/dashboard-tour-anchors";
@@ -36,12 +20,6 @@ import {
   stubMeasuredSize,
 } from "./dashboard-tour.test-helpers";
 
-/**
- * The semantic order ISS-8351 specifies, written out rather than derived from
- * the module under test — a spec the implementation is held to, not a copy of
- * it. `Prs` last is the deliberate half: the normative prototype the copy came
- * from names that target `pull-requests`, and the production key is `prs`.
- */
 const CANONICAL_ANCHOR_ORDER = [
   DashboardTourAnchor.Stats,
   DashboardTourAnchor.Impact,
@@ -95,9 +73,6 @@ describe("resolveDashboardTourSteps", () => {
   });
 
   it("measures the document by default rather than trusting every anchor", () => {
-    // Only `stats` is mounted AND measurable, so a default that answered `true`
-    // for everything — or read the document without the area rule — resolves a
-    // different list than this.
     stubMeasuredSize(mountAnchor(DashboardTourAnchor.Stats), {
       width: 200,
       height: 50,
@@ -110,12 +85,6 @@ describe("resolveDashboardTourSteps", () => {
   });
 
   it("never runs the empty page's own beat as part of the canonical run", () => {
-    // ISS-9727's separation, from the canonical side. `getting-started` exists
-    // only on a page that drew no row, so a canonical run that picked it up
-    // would ring the empty state on a dashboard full of data — which is exactly
-    // what a single filtered list over both step sets would do the moment a row
-    // learned to render beside the empty branch. `isAnchorPresent` answers TRUE
-    // for everything here, so nothing but the list separation can exclude it.
     const steps = resolveDashboardTourSteps({ isAnchorPresent: () => true });
 
     expect(anchorsOf(steps)).not.toContain(DashboardTourAnchor.GettingStarted);
@@ -132,10 +101,6 @@ describe("resolveReducedDesktopDownloadDashboardTourSteps", () => {
   });
 
   it("resolves to nothing when the empty page's own anchor is absent", () => {
-    // The host's fallback depends on this answer, and it is the half that keeps
-    // ISS-8351's deferral guarantee alive: an empty page whose anchor did not
-    // measure must resolve to `[]` so the host defers rather than opening a run
-    // that renders nothing and gives the reader no control to end it with.
     const steps = resolveReducedDesktopDownloadDashboardTourSteps({
       isAnchorPresent: () => false,
     });
@@ -144,9 +109,6 @@ describe("resolveReducedDesktopDownloadDashboardTourSteps", () => {
   });
 
   it("never runs a canonical beat, even on a page that could show all six", () => {
-    // The sibling of the canonical exclusion above, from the reduced side. The
-    // predicate accepts every anchor, so a reduced resolver that filtered the
-    // canonical list — or concatenated the two — answers with six steps here.
     const steps = resolveReducedDesktopDownloadDashboardTourSteps({
       isAnchorPresent: () => true,
     });
@@ -156,9 +118,6 @@ describe("resolveReducedDesktopDownloadDashboardTourSteps", () => {
   });
 
   it("measures the document by default rather than trusting the anchor", () => {
-    // Same default as the canonical resolver, and the same trap: an anchor in
-    // the document with no area gets no spotlight hole, so counting it present
-    // hands the reduced run its one dot and rings nothing.
     mountAnchor(DashboardTourAnchor.GettingStarted);
 
     expect(resolveReducedDesktopDownloadDashboardTourSteps()).toEqual([]);
@@ -176,8 +135,6 @@ describe("resolveReducedDesktopDownloadDashboardTourSteps", () => {
   });
 
   it("says the download offer's approved words", () => {
-    // PLN-2216 R5: the card under the scrim always offers the Desktop download,
-    // so the beat ringing it carries that offer's own copy.
     const [beat] = resolveReducedDesktopDownloadDashboardTourSteps({
       isAnchorPresent: () => true,
     });
@@ -201,10 +158,6 @@ describe("isDashboardTourAnchorPresent", () => {
   });
 
   it("rejects an anchor that is in the document but measures no area", () => {
-    // The case that decides the whole unit: `display: none`, a collapsed
-    // section, or a row already detached all measure 0x0, and `spotlightHole`
-    // refuses to ring them. Calling this present would give the step a dot and
-    // a number for a section nobody is ever shown.
     stubMeasuredSize(mountAnchor(DashboardTourAnchor.Prs), {
       width: 0,
       height: 0,

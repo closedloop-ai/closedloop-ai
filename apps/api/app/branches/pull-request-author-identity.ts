@@ -8,7 +8,6 @@ import {
 
 const PROVIDER_USER_ID_RE = /^\d+$/;
 
-/** Reuse the org-scoped GitHub commenter identity for a measured PR author. */
 export async function ensurePullRequestAuthorIdentity(
   tx: TransactionClient,
   input: {

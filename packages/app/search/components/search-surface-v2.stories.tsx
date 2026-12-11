@@ -41,7 +41,6 @@ const results: SearchSurfaceResult[] = [
   },
 ];
 
-/** The desktop palette's corpus: docs pages, with no updated-at to show. */
 const docsResults: SearchSurfaceResult[] = [
   {
     key: "getting-started/api-keys#create-a-key",
@@ -84,15 +83,8 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** A settled query with hits, on the `/search` route body. */
 export const PageReady: Story = {};
 
-/**
- * The query has NOT run — below the 2-char floor, or never submitted. The page
- * lands its designed on-ramp. Placed beside {@link PageNoResults} because the
- * whole of AC2 is that these two must never look the same: this one claims
- * nothing about the corpus, that one claims the corpus is empty.
- */
 export const PageNotRun: Story = {
   args: {
     query: "",
@@ -107,7 +99,6 @@ export const PageNotRun: Story = {
   },
 };
 
-/** A query that ran and matched nothing. The query is echoed back. */
 export const PageNoResults: Story = {
   args: {
     read: {
@@ -121,7 +112,6 @@ export const PageNoResults: Story = {
   },
 };
 
-/** First load: skeleton rows on the result rhythm, so nothing jumps. */
 export const PageLoading: Story = {
   args: {
     read: {
@@ -135,7 +125,6 @@ export const PageLoading: Story = {
   },
 };
 
-/** The transport failed. An honest message plus a retry — never a dead spinner. */
 export const PageUnavailable: Story = {
   args: {
     read: {
@@ -149,12 +138,6 @@ export const PageUnavailable: Story = {
   },
 };
 
-/**
- * The server REFUSED the query (the malformed-filter 400). Its own reason is
- * the whole story and there is no retry, because retrying an unchanged bad
- * query cannot fix it. Rendered beside {@link PageUnavailable} so the two
- * failures are visibly different on sight.
- */
 export const PageRejectedQuery: Story = {
   args: {
     query: "priority>=huge",
@@ -169,7 +152,6 @@ export const PageRejectedQuery: Story = {
   },
 };
 
-/** A result the host could not build a safe route for renders as a plain row. */
 export const PageRouteless: Story = {
   args: {
     results: [{ ...results[0], destination: null }, results[1], results[2]],
@@ -182,12 +164,6 @@ const OVERLAY_MODE = {
   notRunPrompt: "Type to search the documentation.",
 } as const;
 
-/**
- * The palette chrome the product actually ships — `CommandDialog`, not a bare
- * `Command`. The dialog is where the per-item padding and icon sizing live, so
- * a story that skipped it would render a palette nobody ever sees and hide any
- * density problem the overlay rows have.
- */
 function paletteDecorator(value: string) {
   return (Story: () => ReactNode) => (
     <CommandDialog
@@ -205,11 +181,6 @@ function paletteDecorator(value: string) {
   );
 }
 
-/**
- * The desktop ⌘K palette. Same model, same rows, same destinations — a denser
- * container, inside the shell's own `cmdk` dialog, whose arrow keys drive the
- * selection. The shell owns the input and Escape; the surface owns the list.
- */
 export const OverlayReady: Story = {
   args: {
     mode: OVERLAY_MODE,
@@ -226,7 +197,6 @@ export const OverlayReady: Story = {
   decorators: [paletteDecorator("api key")],
 };
 
-/** The palette before anything is typed: one line, not a page's on-ramp. */
 export const OverlayNotRun: Story = {
   args: {
     mode: OVERLAY_MODE,
@@ -243,7 +213,6 @@ export const OverlayNotRun: Story = {
   decorators: [paletteDecorator("")],
 };
 
-/** The palette's own no-results line, distinct from its empty-query prompt. */
 export const OverlayNoResults: Story = {
   args: {
     mode: OVERLAY_MODE,
@@ -260,7 +229,6 @@ export const OverlayNoResults: Story = {
   decorators: [paletteDecorator("zzz")],
 };
 
-/** The docs index could not answer at all — a retry, not a "no matches" line. */
 export const OverlayUnavailable: Story = {
   args: {
     mode: OVERLAY_MODE,
@@ -277,7 +245,6 @@ export const OverlayUnavailable: Story = {
   decorators: [paletteDecorator("api key")],
 };
 
-/** The palette mid-search: a spinner that actually spins, not a frozen glyph. */
 export const OverlayLoading: Story = {
   args: {
     mode: OVERLAY_MODE,
@@ -294,11 +261,6 @@ export const OverlayLoading: Story = {
   decorators: [paletteDecorator("api key")],
 };
 
-/**
- * The palette's rejected-query line. Beside {@link OverlayUnavailable} because
- * the two failures must look different at a glance here too, and this is the
- * one that joins a title and a server sentence on a single truncating line.
- */
 export const OverlayRejectedQuery: Story = {
   args: {
     mode: OVERLAY_MODE,

@@ -71,12 +71,12 @@
               "label": "claude-opus-5-5"
             },
             {
-              "key": "gpt-6.1-sol",
-              "label": "gpt-6.1-sol"
-            },
-            {
               "key": "gpt-5.5",
               "label": "gpt-5.5"
+            },
+            {
+              "key": "gpt-6.1-sol",
+              "label": "gpt-6.1-sol"
             },
             {
               "key": "big-pickle",
@@ -463,7 +463,7 @@
               "date": "2026-10-19",
               "values": {
                 "claude-opus-5-5": 1.47,
-                "gpt-6.1-sol": 1.29
+                "gpt-6.1-sol": 0.41
               }
             }
           ]
@@ -479,12 +479,12 @@
               "label": "claude-opus-5-5"
             },
             {
-              "key": "gpt-6.1-sol",
-              "label": "gpt-6.1-sol"
-            },
-            {
               "key": "gpt-5.5",
               "label": "gpt-5.5"
+            },
+            {
+              "key": "gpt-6.1-sol",
+              "label": "gpt-6.1-sol"
             },
             {
               "key": "big-pickle",
@@ -1438,14 +1438,14 @@
             "value": 1.47
           },
           {
-            "key": "gpt-6.1-sol",
-            "label": "gpt-6.1-sol",
-            "value": 1.29
-          },
-          {
             "key": "gpt-5.5",
             "label": "gpt-5.5",
             "value": 0.5
+          },
+          {
+            "key": "gpt-6.1-sol",
+            "label": "gpt-6.1-sol",
+            "value": 0.41
           },
           {
             "key": "big-pickle",
@@ -2311,7 +2311,7 @@
           {
             "key": "clean",
             "label": "Ended clean",
-            "value": 183.75
+            "value": 182.87
           },
           {
             "key": "errored",
@@ -3886,10 +3886,10 @@
         {
           "key": "cost",
           "label": "Cost",
-          "value": 183.7537518,
+          "value": 182.87242179999998,
           "format": "currency",
           "sub": "estimated cost in range, including subscription-covered usage",
-          "deltaPct": -56,
+          "deltaPct": -57,
           "deltaBasis": "computed"
         },
         {

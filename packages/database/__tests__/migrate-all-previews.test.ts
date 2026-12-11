@@ -22,12 +22,10 @@ function makeLogger() {
   return { log: vi.fn(), warn: vi.fn() };
 }
 
-/** Enumeration stub: entries with no registry branch (the common case). */
 function previews(...schemaNames: string[]) {
   return schemaNames.map((schemaName) => ({ schemaName, branch: undefined }));
 }
 
-/** signDatabaseUrl stub: records the schemas it was asked to sign, in order. */
 function makeSigner() {
   const signed: string[] = [];
   const sign = vi.fn((schema: string) => {
@@ -100,7 +98,6 @@ describe("migrateAllPreviewSchemas — serial walk (FEA-3071 Slice 2)", () => {
       logger: makeLogger(),
     });
 
-    // Contended is counted separately from a real failure, and the walk continues.
     expect(summary).toMatchObject({
       succeeded: 2,
       skippedContended: 1,
@@ -109,7 +106,6 @@ describe("migrateAllPreviewSchemas — serial walk (FEA-3071 Slice 2)", () => {
   });
 
   it("stops at the wall-clock budget and reports the un-walked remainder", async () => {
-    // Clock: start=0, then jumps past the 100ms budget before the 2nd schema.
     const times = [0, 0, 500, 500, 500];
     let i = 0;
     const now = () => times[Math.min(i++, times.length - 1)];
@@ -123,7 +119,6 @@ describe("migrateAllPreviewSchemas — serial walk (FEA-3071 Slice 2)", () => {
       logger: makeLogger(),
     });
 
-    // Only the first schema ran before the budget check tripped on the second.
     expect(applyToSchema).toHaveBeenCalledTimes(1);
     expect(summary).toMatchObject({ succeeded: 1, skippedBudget: 2 });
   });
@@ -170,7 +165,6 @@ describe("migrateAllPreviewSchemas — serial walk (FEA-3071 Slice 2)", () => {
 
   it("counts a reset with a failed clone as failed and does NOT seed it", async () => {
     const seed = vi.fn();
-    // ISS-11785: a failed clone throws out of the shared core.
     const applyToSchema = vi.fn(() =>
       Promise.reject(new Error("The data clone from public failed"))
     );
@@ -182,7 +176,6 @@ describe("migrateAllPreviewSchemas — serial walk (FEA-3071 Slice 2)", () => {
       logger: makeLogger(),
     });
 
-    // A reset that couldn't restore data must not be a silent success.
     expect(seed).not.toHaveBeenCalled();
     expect(summary).toMatchObject({ succeeded: 0, failed: 1 });
   });
@@ -195,8 +188,6 @@ describe("migrateAllPreviewSchemas — serial walk (FEA-3071 Slice 2)", () => {
         return Promise.resolve({ didReset: false });
       }
     );
-    // Clock advances 10ms per read; budget 1000ms → both schemas get a positive,
-    // decreasing remaining deadline.
     let t = 0;
     const now = () => {
       t += 10;
@@ -258,7 +249,6 @@ describe("migrateAllPreviewSchemas — serial walk (FEA-3071 Slice 2)", () => {
       logger: makeLogger(),
     });
 
-    // preview_b never reached applyToSchema; a and c did.
     expect(applyToSchema).toHaveBeenCalledTimes(2);
     expect(summary).toMatchObject({ succeeded: 2, failed: 1 });
   });
@@ -295,12 +285,6 @@ describe("migrateAllPreviewSchemas — serial walk (FEA-3071 Slice 2)", () => {
 });
 
 describe("defaultApplyToSchema — queue-ref clone skip via the walk (ISS-5285)", () => {
-  /**
-   * Pipeline overrides for the PRODUCTION walk adapter: the gate invokes its
-   * callback (as production does) and runMigrate reports a reset, so the
-   * adapter's own branch-forwarding into the shared core is what decides
-   * whether the clone runs.
-   */
   function makePipelineOverrides(opts: {
     reset: boolean;
     marker?: VibeEnvironmentMarker | null;
@@ -344,8 +328,6 @@ describe("defaultApplyToSchema — queue-ref clone skip via the walk (ISS-5285)"
 
     expect(overrides.runMigrate).toHaveBeenCalledTimes(1);
     expect(overrides.cloneDataFromPublic).not.toHaveBeenCalled();
-    // The fail-closed correctness-index build (ISS-4437) is not part of the
-    // skip — same pin as the direct-call pipeline test.
     expect(overrides.plainBuildPreviewConcurrentIndexes).toHaveBeenCalledTimes(
       1
     );
@@ -420,10 +402,10 @@ describe("defaultEnumeratePreviewSchemas", () => {
       return Promise.resolve({
         rows: [
           { schema_name: "preview_alpha", branch: MERGE_QUEUE_REF },
-          { schema_name: "public", branch: "main" }, // must be filtered out
-          { schema_name: "previewXnot" }, // no underscore — not a preview schema
-          { schema_name: 123 }, // malformed — dropped
-          { schema_name: "preview_beta", branch: null }, // unregistered → undefined
+          { schema_name: "public", branch: "main" },
+          { schema_name: "previewXnot" },
+          { schema_name: 123 },
+          { schema_name: "preview_beta", branch: null },
         ],
       });
     });
@@ -431,9 +413,6 @@ describe("defaultEnumeratePreviewSchemas", () => {
       BASE_URL,
       () => client
     );
-    // Pin the projection: the fake returns `branch` regardless, so without this
-    // the production query could drop `r.branch AS branch` and stay green —
-    // silently sending queue resets back through the full clone (ISS-5285).
     expect(capturedSql).toContain("r.branch AS branch");
     expect(entries).toEqual([
       { schemaName: "preview_alpha", branch: MERGE_QUEUE_REF },
@@ -442,9 +421,6 @@ describe("defaultEnumeratePreviewSchemas", () => {
   });
 
   it("drops a non-canonical name whose seed target would normalize to a different schema", async () => {
-    // `preview_foo-bar` is a valid quoted identifier, but the seed path would
-    // normalize PGSCHEMA to `preview_foo_bar` and write into the wrong schema if
-    // both exist. Only canonical (normalizer fixed-point) names are walkable.
     const client = makeClient(() =>
       Promise.resolve({
         rows: [
@@ -485,7 +461,6 @@ describe("defaultEnumeratePreviewSchemas", () => {
     expect(entries).toEqual([
       { schemaName: "preview_only", branch: undefined },
     ]);
-    // First tried the registry join, then the plain fallback.
     expect(seen).toHaveLength(2);
     expect(seen[0]).toContain("preview_schemas");
     expect(seen[1]).not.toContain("preview_schemas");

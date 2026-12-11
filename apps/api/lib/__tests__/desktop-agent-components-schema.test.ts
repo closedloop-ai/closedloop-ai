@@ -1,13 +1,3 @@
-/**
- * FEA-2923 (T-10.9): Negative-input tests for the desktop component-inventory
- * sync Zod schemas.
- *
- * The `POST /desktop/components/sync` route test bypasses schema validation
- * with a stub, so the real rejection behavior of these schemas is exercised
- * only here. Covers: wrong schemaVersion literal, non-UUID batchId, a
- * components array exceeding the 200 cap, an externalId that is empty after
- * trim, an invalid ISO date, plus a valid minimal round-trip.
- */
 import {
   SYNCED_COMPONENT_VARIANTS_MAX,
   SyncedComponentVariantsTruncatedReason,
@@ -18,10 +8,6 @@ import {
   desktopAgentComponentsPayloadSchema,
   syncedComponentSchema,
 } from "../desktop-agent-sessions-schema";
-
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
 
 const VALID_BATCH_ID = "11111111-1111-4111-8111-111111111111";
 
@@ -43,10 +29,6 @@ function validPayload(overrides: Record<string, unknown> = {}) {
     ...overrides,
   };
 }
-
-// ---------------------------------------------------------------------------
-// syncedComponentSchema
-// ---------------------------------------------------------------------------
 
 describe("syncedComponentSchema", () => {
   it("accepts a minimal component (externalId + componentKind)", () => {
@@ -114,10 +96,6 @@ describe("syncedComponentSchema", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// desktopAgentComponentsPayloadSchema
-// ---------------------------------------------------------------------------
-
 describe("desktopAgentComponentsPayloadSchema", () => {
   it("accepts a valid minimal payload (round-trip)", () => {
     const result = desktopAgentComponentsPayloadSchema.safeParse(
@@ -161,11 +139,6 @@ describe("desktopAgentComponentsPayloadSchema", () => {
     expect(result.success).toBe(false);
   });
 
-  // ISS-8051 deleted the companion "rejects a components array exceeding 200
-  // entries" case with the `.max(200)` it asserted — an over-length batch is now
-  // accepted whole rather than refused whole. The 201-component acceptance lives
-  // in `desktop-agent-sessions-array-cardinality-schema.test.ts`; this case keeps
-  // pinning that a batch at the old boundary still round-trips.
   it("accepts exactly 200 components (the retired boundary)", () => {
     const exactly200 = Array.from({ length: 200 }, (_, i) =>
       validComponent({ externalId: `skill::c-${i}` })
@@ -183,10 +156,6 @@ describe("desktopAgentComponentsPayloadSchema", () => {
     expect(result.success).toBe(false);
   });
 });
-
-// ---------------------------------------------------------------------------
-// ISS-4662: retained per-content-hash variants
-// ---------------------------------------------------------------------------
 
 describe("syncedComponentSchema — ISS-4662 variants", () => {
   it("preserves OMISSION of `variants` (an older desktop) rather than defaulting it", () => {
@@ -218,9 +187,6 @@ describe("syncedComponentSchema — ISS-4662 variants", () => {
   });
 
   it("STRIPS an unknown variant field instead of rejecting the whole component", () => {
-    // The boundary is deliberately non-strict: a strict schema here would make a
-    // newer desktop's extra field reject the entire 200-component batch, and
-    // re-reject it on every retry, silently dropping all of them.
     const result = syncedComponentSchema.safeParse(
       validComponent({
         variants: [
@@ -252,16 +218,9 @@ describe("syncedComponentSchema — ISS-4662 variants", () => {
       validComponent({ variants: tooMany })
     );
 
-    // A `.max()` here would 400 the WHOLE batch of up to 200 components — the
-    // route safeParses the entire payload with no per-component salvage — and
-    // keep 400ing it on every retry, stalling every existence row in the batch
-    // over one over-eager producer. The cap still bounds what is stored; it just
-    // degrades instead of blocking (closedloop-ai-stage, #4295).
     expect(result.success).toBe(true);
     const variants = result.success ? result.data.variants : undefined;
     expect(variants).toHaveLength(SYNCED_COMPONENT_VARIANTS_MAX);
-    // Newest-first prefix preserved: the desktop packer orders by recency, so
-    // truncation must keep the head, not an arbitrary slice.
     expect(variants?.[0]?.contentHash).toBe("h-0");
     expect(variants?.at(-1)?.contentHash).toBe(
       `h-${SYNCED_COMPONENT_VARIANTS_MAX - 1}`
@@ -269,11 +228,6 @@ describe("syncedComponentSchema — ISS-4662 variants", () => {
   });
 
   it("MARKS the component truncated in the same pass, so the drop is never stored as complete", () => {
-    // whitlockk, #4391. The slice used to live on the `variants` field alone, where
-    // it could not reach the sibling marker — so the API knowingly dropped
-    // revisions and then persisted the result as a whole history. That is this
-    // ticket's own bug reproduced one layer below the desktop packer, which is
-    // why the cap and the marker now happen in one object-level transform.
     const tooMany = Array.from(
       { length: SYNCED_COMPONENT_VARIANTS_MAX + 3 },
       (_, i) => ({ contentHash: `h-${i}`, content: "BODY" })
@@ -285,8 +239,6 @@ describe("syncedComponentSchema — ISS-4662 variants", () => {
     expect(result.success).toBe(true);
     if (result.success) {
       expect(result.data.variantsTruncated).toBe(true);
-      // An entry cap that bound is precisely what `family_cap` denotes, and it
-      // is the reason the detail read can reconcile into a proof.
       expect(result.data.variantsTruncatedReason).toBe(
         SyncedComponentVariantsTruncatedReason.FamilyCap
       );
@@ -294,9 +246,6 @@ describe("syncedComponentSchema — ISS-4662 variants", () => {
   });
 
   it("OVERRIDES a sender's `false` when THIS cap is the one that dropped revisions", () => {
-    // Whatever the sender believed about its own packing, the API just dropped
-    // revisions the sender did ship. Deferring to the incoming `false` would
-    // store the shortened set as complete.
     const tooMany = Array.from(
       { length: SYNCED_COMPONENT_VARIANTS_MAX + 1 },
       (_, i) => ({ contentHash: `h-${i}`, content: "BODY" })
@@ -312,8 +261,6 @@ describe("syncedComponentSchema — ISS-4662 variants", () => {
   });
 
   it("leaves the sender's marker untouched when the array FITS", () => {
-    // The common path: the cap did not bind, so the transform must not invent a
-    // claim — nor erase the packer's own one.
     const atCap = Array.from(
       { length: SYNCED_COMPONENT_VARIANTS_MAX },
       (_, i) => ({ contentHash: `h-${i}`, content: "BODY" })
@@ -330,15 +277,8 @@ describe("syncedComponentSchema — ISS-4662 variants", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// ISS-5029: the variant-truncation marker
-// ---------------------------------------------------------------------------
-
 describe("syncedComponentSchema — ISS-5029 variantsTruncated", () => {
   it("preserves OMISSION of `variantsTruncated` (an older desktop) rather than defaulting it", () => {
-    // The compatibility path: a desktop that predates the marker sends nothing,
-    // the payload still parses, and the key is absent — the writer reads that as
-    // "no evidence of truncation", i.e. exactly today's behaviour.
     const result = syncedComponentSchema.safeParse(validComponent());
     expect(result.success).toBe(true);
     if (result.success) {
@@ -390,9 +330,6 @@ describe("syncedComponentSchema — ISS-5029 variantsTruncated", () => {
   });
 
   it("ACCEPTS an unrecognized cap reason instead of rejecting the whole batch", () => {
-    // whitlockk, #4391 + the root cross-repo rule. A `z.enum` here would let ONE
-    // component carrying a future reason 400 up to 200 components, on every
-    // retry. The reader is what maps unknown to "no proof".
     const result = syncedComponentSchema.safeParse(
       validComponent({
         variantsTruncated: true,

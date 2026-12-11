@@ -1,19 +1,9 @@
-/**
- * Per-session usage-row reads shared by every sync-source hydration path.
- *
- * ISS-5801: extracted from `sync-source.ts` (a shrink-only grandfathered file)
- * so the token-usage and invocation-count aggregates live in one leaf module;
- * `sync-source.ts` imports FROM here, never the other way round.
- */
 import type { SqliteTokenUsageRow } from "./db-row-types.js";
-import type {
-  DesktopPrismaReadClient,
-  DesktopPrismaReader,
-} from "./prisma-client.js";
+import type { DesktopPrismaReader } from "./prisma-client.js";
 import { selectRowsByIds } from "./session-detail-mappers.js";
 
 export function selectTokenUsageRows(
-  reader: DesktopPrismaReadClient,
+  reader: DesktopPrismaReader,
   ids: string[]
 ): Promise<SqliteTokenUsageRow[]> {
   return selectRowsByIds<SqliteTokenUsageRow>(
@@ -42,10 +32,6 @@ export function selectTokenUsageRows(
   );
 }
 
-/**
- * Compact list token projection: one row per session/model with pre-compaction
- * baselines folded into the effective counts the list has always rendered.
- */
 export function selectListTokenUsageRows(
   reader: DesktopPrismaReader,
   ids: string[]
@@ -77,15 +63,6 @@ export function selectListTokenUsageRows(
   );
 }
 
-/**
- * ISS-5801: per-session count of locally materialized component invocations —
- * the SAME store the invocation sync lane builds parts from — so the sync gate
- * (`syncedSessionIsSubstantive`) and the local list classify substantive work by
- * the signal that actually queues invocation children. Runs unconditionally on
- * every hydration path (one indexed aggregate over `idx_aci_session_sequence`):
- * a path without the count would silently re-open the withheld-parent orphan
- * class this signal exists to close.
- */
 export async function selectInvocationCountRows(
   reader: DesktopPrismaReader,
   ids: string[]

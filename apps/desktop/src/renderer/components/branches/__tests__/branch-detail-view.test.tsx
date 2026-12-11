@@ -35,7 +35,10 @@ import { createStaticAuthAdapter } from "@repo/app/shared/auth/static-auth-adapt
 import { GatedMetricIndicatorVariant } from "@repo/app/shared/components/gated-metric-indicator";
 import { FeatureFlagAdapterProvider } from "@repo/app/shared/feature-flags/provider";
 import { createStaticFeatureFlagAdapter } from "@repo/app/shared/feature-flags/static-feature-flag-adapter";
-import { RELATED_SESSIONS_FIELD_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
+import {
+  ARTIFACT_DETAIL_TAB_LABELS,
+  ArtifactDetailTab,
+} from "@repo/app/shared/lib/artifact-detail-tab";
 import { createMemoryNavigation } from "@repo/navigation/memory-adapter";
 import { NavigationProvider } from "@repo/navigation/provider";
 import {
@@ -70,27 +73,17 @@ const inertApiAdapter: ApiAdapter = {
   resolveApiOrigin: () => "http://test.local",
   fetch: () => Promise.reject(new Error("no remote REST API in tests")),
 };
-/**
- * The real control's accessible name. The first ISS-11274 case below renders
- * `ConnectGitHubIndicator` on its own through this exact pattern, so the absence
- * assertions cannot pass on a locator that matches nothing.
- */
 const CONNECT_GITHUB_BUTTON_NAME_PATTERN = /connect (?:to )?github/i;
-/**
- * The sentence the retired Branches connect ask carried (`variant: Notice`,
- * metric scope). Asserted ALONGSIDE the control's accessible name because the
- * control renders as a button on desktop (`onConnect`), a link on web
- * (`actionHref`), and as neither when the host resolves no target — so a
- * button-only absence check would pass on a rendered informational ask.
- */
 const CONNECT_EXPLANATION =
   GITHUB_CONNECT_COPY[GitHubConnectAction.Connect].gatedMetricExplanation;
 
 const OPEN_DIFF_BUTTON_NAME_PATTERN = /Open diff for/;
 const PENDING_FILE_LIST_PATTERN =
   /File evidence is unavailable for pull request #\d+/i;
-// FEA-4259: the Sessions tab trigger label ("Sessions & timeline").
-const SESSIONS_TAB_NAME_PATTERN = /sessions & timeline/i;
+const SESSIONS_TAB_NAME =
+  ARTIFACT_DETAIL_TAB_LABELS[ArtifactDetailTab.Sessions];
+const BRANCH_DETAILS_TAB_NAME =
+  ARTIFACT_DETAIL_TAB_LABELS[ArtifactDetailTab.Artifact];
 
 let commentsStateForTest: BranchCommentsState =
   BranchCommentsState.UnsyncedUnknown;
@@ -213,9 +206,6 @@ function installDesktopApi(detail: () => Promise<BranchPageDetail | null>): {
           Promise.resolve({ items: [], total: 0, viewerScope: "self" })
         ),
         detail: detailMock,
-        // PLN-1148 Phase 2: trace is a required branchesApi method; stub it so a
-        // test that opens the timeline tab gets an empty trace rather than a
-        // swallowed TypeError on an undefined method.
         trace: vi.fn(() => Promise.resolve([])),
         usage: vi.fn(() => Promise.resolve({})),
         analytics: vi.fn(() => Promise.resolve({})),
@@ -323,10 +313,8 @@ describe("BranchDetailView", () => {
     renderView();
 
     expect(
-      await screen.findByRole("tab", { name: "Branch details" })
+      await screen.findByRole("tab", { name: BRANCH_DETAILS_TAB_NAME })
     ).toBeDefined();
-    // The populated page no longer renders an in-page "Back to Branches" control
-    // — the Topbar breadcrumb ("Branches / <name>") is the back affordance.
     await waitFor(() =>
       expect(detail).toHaveBeenCalledWith({ id: "b-1", ...LOCAL_BRANCH_READ })
     );
@@ -367,76 +355,59 @@ describe("BranchDetailView", () => {
   });
 
   it("honors a ?tab=sessions-timeline deep-link and opens the Sessions tab (FEA-4259)", async () => {
-    // The Linked Sessions count on the branches list links here with
-    // `?tab=sessions-timeline`; the desktop view must seed that as the initial
-    // tab (mirroring the web route) instead of the default Branch details tab.
     installDesktopApi(() => Promise.resolve(makeDetail()));
     renderView("/branches/b-1?tab=sessions-timeline");
 
     const sessionsTab = await screen.findByRole("tab", {
-      name: SESSIONS_TAB_NAME_PATTERN,
+      name: SESSIONS_TAB_NAME,
     });
     expect(sessionsTab.getAttribute("aria-selected")).toBe("true");
     expect(
       screen
-        .getByRole("tab", { name: "Branch details" })
+        .getByRole("tab", { name: BRANCH_DETAILS_TAB_NAME })
         .getAttribute("aria-selected")
     ).toBe("false");
   });
 
   it("syncs the tab when the ?tab= deep-link changes on a same-branch navigation after mount (FEA-4259)", async () => {
-    // Unlike the web App-Router page (which remounts per navigation), the
-    // desktop AppShell keeps this view mounted while only the branch-detail
-    // query changes (the mounted branchId derives from the path, not the
-    // query). `BranchDetailPage` seeds `activeTab` from `initialTab` once, so
-    // without the tab-keyed remount a same-branch nav to
-    // `?tab=sessions-timeline` — and the clear back to no query — would leave
-    // the previously-selected tab on screen. This is whitlockk's review case: drive
-    // the store through `navigate` (no remount by the test) and assert the tab
-    // follows the query in both directions.
     installDesktopApi(() => Promise.resolve(makeDetail()));
     const { navigation } = renderView("/branches/b-1");
 
-    // Lands on the default Branch details tab.
     const branchDetailsTab = await screen.findByRole("tab", {
-      name: "Branch details",
+      name: BRANCH_DETAILS_TAB_NAME,
     });
     expect(branchDetailsTab.getAttribute("aria-selected")).toBe("true");
 
-    // Same-branch navigation to the Sessions deep-link: the mounted view must
-    // follow the query and select the Sessions tab.
     navigation.navigate("/branches/b-1?tab=sessions-timeline");
     await waitFor(() =>
       expect(
         screen
-          .getByRole("tab", { name: SESSIONS_TAB_NAME_PATTERN })
+          .getByRole("tab", { name: SESSIONS_TAB_NAME })
           .getAttribute("aria-selected")
       ).toBe("true")
     );
     expect(
       screen
-        .getByRole("tab", { name: "Branch details" })
+        .getByRole("tab", { name: BRANCH_DETAILS_TAB_NAME })
         .getAttribute("aria-selected")
     ).toBe("false");
 
-    // Clearing the query back to the bare branch path must restore the default
-    // Branch details tab, not leave Sessions selected.
     navigation.navigate("/branches/b-1");
     await waitFor(() =>
       expect(
         screen
-          .getByRole("tab", { name: "Branch details" })
+          .getByRole("tab", { name: BRANCH_DETAILS_TAB_NAME })
           .getAttribute("aria-selected")
       ).toBe("true")
     );
     expect(
       screen
-        .getByRole("tab", { name: SESSIONS_TAB_NAME_PATTERN })
+        .getByRole("tab", { name: SESSIONS_TAB_NAME })
         .getAttribute("aria-selected")
     ).toBe("false");
   });
 
-  it("stays within two reads through two idle minutes and one focus event", async () => {
+  it("stays within one read through two idle minutes and one focus event", async () => {
     vi.useFakeTimers();
     focusManager.setFocused(true);
     const api = installDesktopApi(() => Promise.resolve(makeDetail()));
@@ -444,8 +415,7 @@ describe("BranchDetailView", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(20);
     });
-    // Local comments resolve PR identity through one additional IPC detail read.
-    expect(api.detail).toHaveBeenCalledTimes(2);
+    expect(api.detail).toHaveBeenCalledTimes(1);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(120_000);
     });
@@ -454,7 +424,7 @@ describe("BranchDetailView", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(20);
     });
-    expect(api.detail).toHaveBeenCalledTimes(2);
+    expect(api.detail).toHaveBeenCalledTimes(1);
     view.unmount();
   });
 
@@ -463,7 +433,7 @@ describe("BranchDetailView", () => {
     const { queryClient } = renderView();
 
     expect(
-      await screen.findByRole("tab", { name: "Branch details" })
+      await screen.findByRole("tab", { name: BRANCH_DETAILS_TAB_NAME })
     ).toBeDefined();
 
     const query = queryClient
@@ -493,19 +463,13 @@ describe("BranchDetailView", () => {
   });
 
   it("offers no connect-GitHub control on a branch with no repo identity (ISS-11274)", async () => {
-    // The exact fixture that used to raise the standalone connect bar: no repo
-    // identity, so the retired resolver answered "connect-github". The approved
-    // Branch detail design places no connect control here, so the page renders
-    // without one and nothing can open the desktop connect handoff.
     installDesktopApi(() =>
       Promise.resolve(makeDetail({ repoFullName: null }))
     );
     renderView();
 
-    // The detail body itself rendered — without this the absence checks could
-    // pass on a page that never painted.
     expect(
-      await screen.findByRole("tab", { name: "Branch details" })
+      await screen.findByRole("tab", { name: BRANCH_DETAILS_TAB_NAME })
     ).toBeDefined();
 
     expect(screen.queryByText(CONNECT_EXPLANATION)).toBeNull();
@@ -570,7 +534,6 @@ describe("BranchDetailView", () => {
   });
 
   it("shows a skeleton while the detail read is pending", async () => {
-    // A never-resolving detail keeps useBranchDetail in its loading state.
     installDesktopApi(() => new Promise<BranchPageDetail>(() => undefined));
     const { container } = renderView();
 
@@ -588,14 +551,14 @@ describe("BranchDetailView", () => {
     expect(screen.queryByText("Branch provider unavailable")).toBeNull();
   });
 
-  it("renders desktop comments as unsynced instead of calling the local gh gateway", async () => {
+  it("renders desktop comments as unavailable instead of calling the local gh gateway", async () => {
     installDesktopApi(() => Promise.resolve(makeDetail()));
 
     renderView();
 
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Show comments rail" })
-    );
+    expect(
+      await screen.findByRole("button", { name: "Hide comments rail" })
+    ).toBeDefined();
     expect(await screen.findByText(BRANCH_COMMENTS_READ_FAILED)).toBeDefined();
     expect(
       vi
@@ -609,9 +572,6 @@ describe("BranchDetailView", () => {
 
     renderView();
 
-    // PLN-1535 M5.3 replaced the "Live file overlays unavailable" block with the
-    // files panel itself, which states that the per-file list is not available
-    // on this screen yet (ISS-4473) and renders no file rows or diff triggers.
     expect(await screen.findByText(FILES_CHANGED_PATTERN)).toBeDefined();
     expect(await screen.findByText(PENDING_FILE_LIST_PATTERN)).toBeDefined();
     expect(screen.queryByLabelText(OPEN_DIFF_BUTTON_NAME_PATTERN)).toBeNull();
@@ -624,41 +584,17 @@ describe("BranchDetailView", () => {
     ).toBe(false);
   });
 
-  /**
-   * ISS-7235 AC1 — the desktop half of the web-only gate, asserted rather than
-   * asserted-in-a-comment.
-   *
-   * The web route injects `relatedSessionsSlot` into the shared
-   * `BranchDetailPage`; this shell deliberately injects nothing. That omission
-   * is what keeps `related-sessions-field` off the desktop renderer: the slot
-   * is the whole mechanism, not a gate this shell resolves differently — both
-   * shells read the same PostHog key, so nothing about the flag itself would
-   * hold the section back here.
-   *
-   * The flag is turned ON for this test, and that is the whole point. With the
-   * suite's default `enabledFlags: []`, `RelatedSessionsSection` returns null on
-   * its own gate, so an absence assertion would pass whether or not this shell
-   * wired the slot — it would be green against the mutation it claims to
-   * prevent. Enabling the flag is what makes the omission the only remaining
-   * reason the section is absent.
-   */
-  it("never composes Related Sessions, even with the web-only flag enabled (ISS-7235 AC1)", async () => {
+  it("never composes Related Sessions (ISS-7235 AC1)", async () => {
     installDesktopApi(() =>
       Promise.resolve(
         makeDetail({ artifactId: "01a01b91-2d88-755a-9864-39e82e304b20" })
       )
     );
 
-    const { unmount } = renderView("/branches/b-1", [
-      RELATED_SESSIONS_FIELD_FEATURE_FLAG_KEY,
-    ]);
+    const { unmount } = renderView("/branches/b-1", []);
 
-    // Positive sibling FIRST: with this exact provider stack and this exact
-    // flag state, the section DOES render its title. Without this, the negative
-    // below could pass because the flag never took, the providers were wrong,
-    // or the title string drifted — none of which are the claim.
     expect(
-      await screen.findByRole("tab", { name: "Branch details" })
+      await screen.findByRole("tab", { name: BRANCH_DETAILS_TAB_NAME })
     ).toBeDefined();
     expect(screen.queryByText(RELATED_SESSIONS_SECTION_TITLE)).toBeNull();
     unmount();
@@ -669,7 +605,7 @@ describe("BranchDetailView", () => {
           <ApiAdapterProvider adapter={inertApiAdapter}>
             <FeatureFlagAdapterProvider
               adapter={createStaticFeatureFlagAdapter({
-                enabledFlags: [RELATED_SESSIONS_FIELD_FEATURE_FLAG_KEY],
+                enabledFlags: [],
               })}
             >
               <RelatedSessionsSection artifactId="01a01b91-2d88-755a-9864-39e82e304b20" />

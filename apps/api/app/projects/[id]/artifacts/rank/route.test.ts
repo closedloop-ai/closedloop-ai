@@ -1,12 +1,3 @@
-/**
- * Route tests for `GET`/`POST /projects/[id]/artifacts/rank` (ISS-8999).
- *
- * The service is mocked; what is under test here is the boundary — auth and
- * org-scoped project resolution, Zod rejection of a malformed body, and the
- * mapping from a service `Result` to a status code and wire shape (notably the
- * typed 409 body that carries the added / removed / reparented breakdown).
- */
-
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 let mockAuthContext: import("@/lib/auth/with-auth").AuthContext;
@@ -213,8 +204,6 @@ describe("POST /projects/[id]/artifacts/rank", () => {
     expect(mockBulkRank).not.toHaveBeenCalled();
   });
 
-  // ISS-10436: the key is looked up in a `text` column, which Postgres refuses
-  // a NUL in (22021); before the boundary refused it the route answered 500.
   it("400s an idempotency key carrying a NUL without calling the service", async () => {
     const response = await postRequest(
       validBody({ idempotencyKey: `rank-run${NUL_CHARACTER}1` })

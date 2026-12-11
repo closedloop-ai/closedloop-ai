@@ -8,8 +8,11 @@ import {
 import { DocumentStatusMutationErrorCode } from "@repo/api/src/types/document-status-mutation";
 import { Status } from "@repo/api/src/types/result";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { sourceVisibleArtifactWhere } from "@/lib/github/source-access";
 
 const mocks = vi.hoisted(() => ({
+  mappedStatus: vi.fn(),
+  mappedBatch: vi.fn(),
   artifactFindUnique: vi.fn(),
   artifactUpdate: vi.fn(),
   artifactUpdateMany: vi.fn(),
@@ -20,6 +23,12 @@ const mocks = vi.hoisted(() => ({
   withDb: Object.assign(vi.fn(), { tx: vi.fn() }),
 }));
 
+vi.mock("@/app/integrations/github/issue-sync/status-mapping-service", () => ({
+  githubIssueStatusMappingService: {
+    enqueueNative: mocks.mappedStatus,
+    enqueueNativeBatch: mocks.mappedBatch,
+  },
+}));
 vi.mock("@repo/database", () => ({
   ArtifactType: { DOCUMENT: "DOCUMENT" },
   Prisma: {
@@ -54,6 +63,8 @@ const TARGET_PROJECT_ID = "00000000-0000-0000-0000-000000000014";
 describe("documentStatusMutationService", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.mappedStatus.mockResolvedValue({ ok: true, value: undefined });
+    mocks.mappedBatch.mockResolvedValue({ ok: true, value: undefined });
     mocks.withDb.tx.mockImplementation((handler: (tx: unknown) => unknown) =>
       handler(makeTx(mocks))
     );
@@ -112,6 +123,7 @@ describe("documentStatusMutationService", () => {
         id: { in: [DOC_ID] },
         organizationId: ORG_ID,
         type: "DOCUMENT",
+        AND: [sourceVisibleArtifactWhere(ORG_ID)],
       },
     });
     if (result.ok) {
@@ -154,9 +166,6 @@ describe("documentStatusMutationService", () => {
     );
 
     expect(result.ok).toBe(true);
-    // Guarded, not merely empty: without the guard this path sends
-    // `updateMany` with `id: { in: [] }`. The per-item sibling pins the same
-    // guard from the other caller.
     expect(tx.artifact.updateMany).not.toHaveBeenCalled();
     if (result.ok) {
       expect(result.value).toEqual({
@@ -279,8 +288,6 @@ describe("documentStatusMutationService", () => {
 
     expect(result.ok).toBe(false);
     expect(tx.artifact.update).not.toHaveBeenCalled();
-    // ISS-9486: a guarded write reads and writes under the row lock, so two
-    // racing copies of one write cannot both see the old value.
     expect(mocks.withDb.tx).toHaveBeenCalledTimes(1);
     expect(mocks.queryRaw.mock.calls[0][0].sql).toContain("FOR NO KEY UPDATE");
     if (!result.ok) {
@@ -320,8 +327,6 @@ describe("documentStatusMutationService", () => {
           name: "Done ticket",
           status: IssueStatus.Done,
         }),
-        // ISS-9486 ruling 2: the guard also admits the target, so a retry of
-        // a committed write is not refused by its own result.
         where: expect.objectContaining({
           id: DOC_ID,
           organizationId: ORG_ID,
@@ -333,8 +338,6 @@ describe("documentStatusMutationService", () => {
     expect(tx.artifact.update.mock.calls[0][0].data).not.toHaveProperty(
       "expectedStatus"
     );
-    // ISS-9486: a guarded write reads and writes under the row lock, so two
-    // racing copies of one write cannot both see the old value.
     expect(mocks.withDb.tx).toHaveBeenCalledTimes(1);
     expect(mocks.queryRaw.mock.calls[0][0].sql).toContain("FOR NO KEY UPDATE");
     expect(mocks.indexDocumentProjection).not.toHaveBeenCalled();
@@ -390,9 +393,6 @@ describe("documentStatusMutationService", () => {
     expect(result.ok).toBe(true);
     expect(mocks.withDb.tx).toHaveBeenCalledTimes(1);
     expect(mocks.queryRaw.mock.calls[0][0].sql).toContain("FOR NO KEY UPDATE");
-    // ISS-10993: the mutation service owns the row lock and transaction facts,
-    // while `PUT /documents/[id]` still owns post-commit projection ordering.
-    // Indexing from this service again is the regression this case guards.
     expect(mocks.indexDocumentProjection).not.toHaveBeenCalled();
   });
 
@@ -462,8 +462,6 @@ describe("documentStatusMutationService", () => {
         data: expect.objectContaining({
           document: { update: { fileName: "missing-detail.md" } },
         }),
-        // ISS-9486 ruling 2: the guard also admits the target, so a retry of
-        // a committed write is not refused by its own result.
         where: expect.objectContaining({
           id: DOC_ID,
           organizationId: ORG_ID,
@@ -472,15 +470,11 @@ describe("documentStatusMutationService", () => {
         }),
       })
     );
-    // ISS-9486: a guarded write reads and writes under the row lock, so two
-    // racing copies of one write cannot both see the old value.
     expect(mocks.withDb.tx).toHaveBeenCalledTimes(1);
     expect(mocks.queryRaw.mock.calls[0][0].sql).toContain("FOR NO KEY UPDATE");
     expect(mocks.indexDocumentProjection).not.toHaveBeenCalled();
   });
 
-  // ISS-9440. The status guard already existed; this is the priority twin, and
-  // the two report separately so a caller that sent both is told which moved.
   it("rejects a stale single-document priority update before writing", async () => {
     const tx = makeTx(mocks);
     mocks.withDb.mockImplementation((handler: (db: typeof tx) => unknown) =>
@@ -515,9 +509,6 @@ describe("documentStatusMutationService", () => {
     }
   });
 
-  // `null` is an assertion about the stored value, not an absent guard: it must
-  // reach the predicate as `priority: null` (SQL `IS NULL`), and an artifact
-  // that DOES hold a priority must fail it.
   it("guards an expectation of no priority, and refuses when one is set", async () => {
     const tx = makeTx(mocks);
     mocks.withDb.mockImplementation((handler: (db: typeof tx) => unknown) =>
@@ -539,7 +530,6 @@ describe("documentStatusMutationService", () => {
     expect(honored.ok).toBe(true);
     expect(tx.artifact.update).toHaveBeenCalledWith(
       expect.objectContaining({
-        // ISS-9486 ruling 2: unset OR already the target.
         where: expect.objectContaining({
           id: DOC_ID,
           organizationId: ORG_ID,
@@ -548,7 +538,6 @@ describe("documentStatusMutationService", () => {
         }),
       })
     );
-    // The guard is a predicate, never a column write.
     expect(tx.artifact.update.mock.calls[0][0].data).not.toHaveProperty(
       "expectedPriority"
     );
@@ -571,9 +560,6 @@ describe("documentStatusMutationService", () => {
     expect(tx.artifact.update).not.toHaveBeenCalled();
   });
 
-  // The pre-write comparison reports a row that had ALREADY moved; only the
-  // predicate catches one that moves between that read and the write. This is
-  // that second case, and it is why the guard is in the `where` at all.
   it("maps a compare-and-set miss on priority to stale_priority", async () => {
     const tx = makeTx(mocks);
     mocks.withDb.mockImplementation((handler: (db: typeof tx) => unknown) =>
@@ -616,10 +602,6 @@ describe("documentStatusMutationService", () => {
     }
   });
 
-  // Version skew, old client -> new server: no guard key at all leaves the
-  // predicate exactly as it was before ISS-9440, so an unguarded write still
-  // lands. Asserting the ABSENCE of the key, because a `priority: undefined`
-  // spread into a Prisma `where` is not the same statement.
   it("adds no priority predicate when the caller sends no expectation", async () => {
     const tx = makeTx(mocks);
     mocks.withDb.mockImplementation((handler: (db: typeof tx) => unknown) =>
@@ -671,8 +653,6 @@ describe("documentStatusMutationService", () => {
     expect(mocks.queryRaw.mock.calls[0][0].sql).toContain("FOR NO KEY UPDATE");
   });
 
-  // ISS-9486 ruling 2: a write whose target is already stored is never stale,
-  // so a retry of a committed write does not refuse its own result.
   it("accepts a batch row that already holds the target despite a stale expectation", async () => {
     const tx = makeTx(mocks);
     mocks.withDb.tx.mockImplementation((handler: (db: typeof tx) => unknown) =>
@@ -720,10 +700,7 @@ describe("documentStatusMutationService", () => {
       "previous",
       "written",
     ]);
-    // `written` travels to `PUT /documents/[id]`, which owns the indexing since
-    // ISS-10993, so the no-op is what the ROUTE gates its reindex on.
     expect(result.ok ? result.value.written : null).toBe(false);
-    // No `updatedAt` bump and no reindex: the retry is a no-op.
     expect(tx.artifact.update).not.toHaveBeenCalled();
     expect(mocks.indexDocumentProjection).not.toHaveBeenCalled();
   });
@@ -747,5 +724,82 @@ describe("documentStatusMutationService", () => {
         status: IssueStatus.Done,
       })
     ).rejects.toThrow(unrelated);
+  });
+  it("refuses an unsupported mapped status before the native write", async () => {
+    mocks.artifactFindUnique.mockResolvedValue(
+      artifactRow({ status: IssueStatus.InProgress })
+    );
+    mocks.mappedStatus.mockResolvedValue({
+      ok: false,
+      error: Status.BadRequest,
+    });
+    const result = await documentStatusMutationService.updateDocument(
+      DOC_ID,
+      ORG_ID,
+      { status: IssueStatus.Blocked },
+      "original-actor"
+    );
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        code: DocumentStatusMutationErrorCode.GitHubStatusMappingUnavailable,
+      },
+    });
+    expect(mocks.artifactUpdate).not.toHaveBeenCalled();
+    expect(mocks.mappedStatus).toHaveBeenCalledWith(
+      ORG_ID,
+      DOC_ID,
+      "original-actor",
+      IssueStatus.Blocked
+    );
+  });
+  it("does not block an unrelated edit carrying an unchanged richer native status", async () => {
+    mocks.artifactFindUnique.mockResolvedValue(
+      artifactRow({ status: IssueStatus.Blocked })
+    );
+    mocks.artifactUpdate.mockResolvedValue(
+      artifactRow({ status: IssueStatus.Blocked, name: "Retitled" })
+    );
+    const result = await documentStatusMutationService.updateDocument(
+      DOC_ID,
+      ORG_ID,
+      { status: IssueStatus.Blocked, title: "Retitled" },
+      "original-actor"
+    );
+    expect(result.ok).toBe(true);
+    expect(mocks.mappedStatus).not.toHaveBeenCalled();
+  });
+  it("preflights a native status batch once before writing any native rows", async () => {
+    mocks.queryRaw.mockResolvedValue([
+      {
+        id: DOC_ID,
+        status: IssueStatus.InProgress,
+        subtype: DocumentType.Feature,
+      },
+      {
+        id: OTHER_DOC_ID,
+        status: IssueStatus.Todo,
+        subtype: DocumentType.Feature,
+      },
+    ]);
+    mocks.mappedBatch.mockResolvedValue({
+      ok: false,
+      error: Status.BadRequest,
+    });
+    const result = await documentStatusMutationService.batchUpdateStatus(
+      [DOC_ID, OTHER_DOC_ID],
+      IssueStatus.Blocked,
+      ORG_ID,
+      undefined,
+      "original-actor"
+    );
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        code: DocumentStatusMutationErrorCode.GitHubStatusMappingUnavailable,
+      },
+    });
+    expect(mocks.artifactUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.mappedBatch).toHaveBeenCalledTimes(1);
   });
 });

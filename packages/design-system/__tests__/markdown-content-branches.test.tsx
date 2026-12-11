@@ -13,9 +13,6 @@ type MdNode = {
   data?: Record<string, unknown>;
 };
 
-// Replaces every inlineCode node's hast children with a mixed element/text
-// list, so the `code` renderer receives an array holding a React element and
-// a string instead of the plain string react-markdown normally passes.
 function remarkMixedInlineCode() {
   return (tree: MdNode) => {
     const visit = (node: MdNode) => {
@@ -46,7 +43,6 @@ describe("MarkdownContent code renderer branches", () => {
       <MarkdownContent text={"```\nline one\nline two\n```"} />
     );
 
-    // CodeBlock chrome: the default "code" label and a <pre> with the raw text.
     expect(screen.getByText(CODE_BLOCK_LABEL)).toBeInTheDocument();
     const pre = container.querySelector("pre");
     expect(pre?.textContent).toBe("line one\nline two");
@@ -70,10 +66,6 @@ describe("MarkdownContent code renderer branches", () => {
       />
     );
 
-    // getTextContent walks [<span>first</span>, "\nsecond"] to "first\nsecond";
-    // the newline routes the inline code to CodeBlock. Pins current behavior;
-    // looks odd because a block <div> lands inside the paragraph <p> (React
-    // logs a nesting warning).
     const pre = container.querySelector("pre");
     expect(pre?.textContent).toBe("first\nsecond");
     expect(screen.getByText(CODE_BLOCK_LABEL)).toBeInTheDocument();

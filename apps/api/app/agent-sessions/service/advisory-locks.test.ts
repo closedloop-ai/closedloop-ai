@@ -17,19 +17,10 @@ function lockTx() {
   return { $executeRaw: vi.fn().mockResolvedValue(1) };
 }
 
-/**
- * The interpolated identity of each `$executeRaw` call, in call order: a tagged
- * template, so `calls[i][1]` is the first interpolated value.
- */
 function lockedIdentities(tx: ReturnType<typeof lockTx>): string[] {
   return tx.$executeRaw.mock.calls.map((call) => call[1] as string);
 }
 
-/**
- * ISS-11608: one Session key per transaction. The ingest reaches this lock from
- * the branch lane, the PR-link lane and the per-PR-branch writer in ONE
- * transaction, so a repeat must cost no statement.
- */
 describe("acquireSessionArtifactLinksAdvisoryLock", () => {
   it("issues one statement for the first call in a transaction", async () => {
     const tx = lockTx();
@@ -94,8 +85,6 @@ describe("acquireSessionArtifactLinksAdvisoryLock", () => {
   });
 
   it("scopes the Session identity to the organization", async () => {
-    // Two sessions with the same artifact id in different orgs must not share a
-    // lock identity, or one org's writer would serialize against another's.
     const tx = lockTx();
 
     await acquireSessionArtifactLinksAdvisoryLock(tx, {
@@ -113,15 +102,6 @@ describe("acquireSessionArtifactLinksAdvisoryLock", () => {
   });
 });
 
-/**
- * ISS-8200: the per-SESSION locks, which must serialize the ingest against the
- * stale reaper for the sessions ISS-8069 re-keyed.
- *
- * The two callers hold DIFFERENT strings for one identity — the ingest has the
- * RAW wire id (`session-slice-identity.ts`), the reaper has the DB-read one
- * (`stale-session-reaper-service.ts`) — and `hashtext` of two different strings
- * is two different lock slots, so they stopped excluding each other entirely.
- */
 const OVER_BUDGET_SESSION_ID = "s".repeat(INDEX_KEY_MAX_BYTES + 1);
 const PROJECTED_SESSION_ID = projectIndexKey(OVER_BUDGET_SESSION_ID).value;
 const IN_BUDGET_SESSION_ID = "019ff900-1000-7000-8000-000000000003";
@@ -136,12 +116,9 @@ describe("acquireSessionAdvisoryLocks", () => {
       IndexKeyOrigin.Wire
     );
 
-    // Two keys x two lock flavours. Dropping the candidate set makes this 2.
     expect(tx.$executeRaw).toHaveBeenCalledTimes(4);
     const identities = lockedIdentities(tx);
     const expectedOrder = [PROJECTED_SESSION_ID, OVER_BUDGET_SESSION_ID].sort();
-    // Sorted, not candidate order: a GLOBAL total order over the keys is what
-    // keeps two transactions holding overlapping sets from deadlocking.
     expect(identities).toEqual([
       expectedOrder[0],
       expectedOrder[0],
@@ -154,11 +131,6 @@ describe("acquireSessionAdvisoryLocks", () => {
   });
 
   it("gives the ingest and the reaper OVERLAPPING lock sets for one identity", async () => {
-    // THE DEFECT. The ingest locks on the raw wire id; the reaper locks on what
-    // the column stores, which for this session is the projected key. Before
-    // this change those were disjoint slots and both writers held the row at
-    // once. Locking the candidate set makes the two sets intersect whichever
-    // value each side happens to hold.
     const ingest = lockTx();
     const reaper = lockTx();
 
@@ -180,7 +152,6 @@ describe("acquireSessionAdvisoryLocks", () => {
   });
 
   it("still takes exactly the two locks for an id inside the byte budget", async () => {
-    // Every real session id, so the common path must not have gained a lock.
     const tx = lockTx();
 
     await acquireSessionAdvisoryLocks(

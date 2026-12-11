@@ -17,8 +17,6 @@ import {
   isSupportedSearchType,
   type SearchEntityType,
 } from "@repo/api/src/types/search-entity-kind";
-import { ARTIFACT_PRIORITY_UNSET_FLAG_KEY } from "@repo/app/documents/lib/artifact-priority-unset-flag";
-import { priorityDisplayFallback } from "@repo/app/documents/lib/priority-display-fallback";
 import {
   DOCUMENT_TYPE_LABELS,
   PROJECT_STATUS_LABELS,
@@ -46,12 +44,10 @@ import {
   IssuePriorityBadge,
   IssueStatusBadge,
 } from "@repo/app/shared/components/status-badge";
-import {
-  useFeatureFlagEnabled,
-  useFeatureFlagEnabledOptional,
-} from "@repo/app/shared/feature-flags/use-feature-flag-enabled";
+import { useFeatureFlagEnabled } from "@repo/app/shared/feature-flags/use-feature-flag-enabled";
 import { formatDate } from "@repo/app/shared/lib/date-utils";
 import { PORTABLE_SEARCH_SURFACE_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
+import { MY_ARTIFACTS_NAV_PATH } from "@repo/app/shared/lib/my-artifacts-nav";
 import { Button } from "@repo/design-system/components/ui/button";
 import { GridEmptyValue } from "@repo/design-system/components/ui/grid-table-card";
 import {
@@ -74,12 +70,6 @@ export function SearchResults() {
   const searchParams = useSearchParamsValue();
   const tagId = searchParams.get("tagId") ?? "";
 
-  // TRANSITIONAL DIVERGENCE (FEA-3873): tag search still renders the legacy
-  // grouped sections-with-badges table, while free-text search renders the new
-  // unified FTS flat list with type chips. This is intentional for the FTS
-  // rollout, not the target state, the two treatments should converge on the
-  // single unified result UI once tag search is migrated onto the projection.
-  // Do not add a third treatment here; fold tag search into the unified list.
   if (tagId) {
     return <TagSearchResults tagId={tagId} />;
   }
@@ -87,45 +77,18 @@ export function SearchResults() {
   return <UnifiedSearchPanel />;
 }
 
-/**
- * FEA-4134 — the redesigned `/search` results surface. The editable query bar
- * ({@link SearchTypeahead}, reusing the FEA-3930/4011 intellisense) is the
- * single source of truth for the whole query, INCLUDING the entity-kind filter:
- * the mouse-first {@link SearchTypeControl} writes inline `type:` tokens into
- * the same string (so the two never disagree), which the parser lifts into the
- * corpus predicate. The URL `q` param holds the full query; a submit syncs it.
- * Faithful to the FEA-4031 prototype: an empty on-ramp, loading skeletons, a
- * load-error retry, an inline filter-error banner, a no-results state, and an
- * honest result-count strip.
- */
 function UnifiedSearchPanel() {
   const orgSlug = useOrgSlug();
-  // ONE read, HERE, choosing between two whole result bodies. Neither branch
-  // knows the gate exists. The same PostHog key gates the Desktop command
-  // palette, which resolves the signed-in account's assignment from the same
-  // key space, so there is no second key and no Labs toggle beside it.
   const portableSearchSurface = useFeatureFlagEnabled(
     PORTABLE_SEARCH_SURFACE_FEATURE_FLAG_KEY
   );
   const navigation = useNavigation();
   const searchParams = useSearchParamsValue();
-  // BACKWARD COMPAT (FEA-4134): the previous `/search` UI expressed the entity
-  // filter as repeated `?types=<kind>` params. A bookmark, shared link, or
-  // history entry from that UI must not silently lose its filter, so fold any
-  // legacy `types=` into inline `type:` tokens on the effective query.
   const rawUrlQuery = searchParams.get("q") ?? "";
   const legacyTypes = searchParams.getAll("types");
   const urlQuery = foldLegacyTypes(rawUrlQuery, legacyTypes);
 
-  // Local editable query, seeded from the URL. The bar edits this live; a submit
-  // (Enter / example / Type-control toggle) commits it back to the URL `q` so
-  // the query is shareable and survives a refresh. Keyed by the URL value so a
-  // back/forward navigation reseeds the bar.
   const [query, setQuery] = useState(urlQuery);
-  // Reseed the editable bar when the URL query changes from OUTSIDE this panel
-  // (a back/forward navigation, or the sidebar search landing here) without
-  // clobbering the value the panel itself just committed. Tracking the last URL
-  // value it reflected distinguishes an external change from its own commit.
   const lastUrlQuery = useRef(urlQuery);
   useEffect(() => {
     if (urlQuery !== lastUrlQuery.current) {
@@ -134,8 +97,6 @@ function UnifiedSearchPanel() {
     }
   }, [urlQuery]);
 
-  // Normalize a legacy `?types=` URL to the folded `type:`-token `q` form once,
-  // so the shareable URL, the query key, and the bar all speak the new grammar.
   const hasLegacyTypes = legacyTypes.length > 0;
   useEffect(() => {
     if (!hasLegacyTypes) {
@@ -151,10 +112,6 @@ function UnifiedSearchPanel() {
 
   const activeKinds = activeTypeKinds(query);
 
-  // Runs the unified query off the COMMITTED URL query (not every keystroke), so
-  // typing in the bar does not fire a request per character — the FTS query
-  // reruns on submit. Shares the 400-filter-error classification with the mobile
-  // sheet via useSearchPanelState.
   const {
     results,
     isLoading,
@@ -168,9 +125,6 @@ function UnifiedSearchPanel() {
   const commitQuery = useCallback(
     (next: string) => {
       const trimmed = next.trim();
-      // Record the value we are about to push so the reseed effect recognizes
-      // this URL change as our own commit, not an external back/forward, and
-      // does not clobber a newer in-flight edit once the async URL update lands.
       lastUrlQuery.current = trimmed;
       if (trimmed.length === 0) {
         setQuery("");
@@ -185,17 +139,12 @@ function UnifiedSearchPanel() {
     [navigation, orgSlug]
   );
 
-  // The Type control writes a `type:` token into the query AND commits it, so a
-  // toggle immediately reruns the filtered query (the bar stays the SSOT).
   const handleToggleKind = (kind: SearchEntityType) => {
     const next = toggleTypeToken(query, kind);
     setQuery(next);
     commitQuery(next);
   };
 
-  // Clear lands the empty on-ramp (the right home for a cleared search), the
-  // same place the query bar's own clear goes, so the two clears on this screen
-  // do ONE thing. commitQuery("") empties the bar and drops `q` from the URL.
   const handleClearSearch = () => {
     setQuery("");
     commitQuery("");
@@ -203,17 +152,11 @@ function UnifiedSearchPanel() {
 
   const showResults = urlQuery.trim().length >= MIN_UNIFIED_QUERY_LENGTH;
 
-  // Runs an on-ramp example: seeds the bar and commits it, exactly as the
-  // pre-ISS-9414 inline handler did. Named because both branches wire it now.
   const runExample = (example: string) => {
     setQuery(example);
     commitQuery(example);
   };
 
-  // The pre-ISS-9414 body, kept whole behind the flag. Bound to a name rather
-  // than nested in the branch below because the two questions — which surface,
-  // and has the query run — are separate, and only the legacy branch still asks
-  // the second one for itself.
   const legacyResultsBody = showResults ? (
     <UnifiedSearchResults
       activeTypes={activeKinds}
@@ -222,8 +165,6 @@ function UnifiedSearchPanel() {
       isError={isError}
       isLoading={isLoading}
       onRetry={refetch}
-      // Kind filtering is owned by the query bar's `type:` tokens, so the
-      // in-list facet toggle routes through the same token writer.
       onToggleType={handleToggleKind}
       results={results}
     />
@@ -253,10 +194,6 @@ function UnifiedSearchPanel() {
         />
       </div>
 
-      {/* The count strip must not assert a result count next to an error —
-          a failed query returned no set, so a "0 results" line beside the
-          error banner would lie about state. Suppress it while either the
-          load error or the inline filter error is active. */}
       {showResults && !(isError || filterErrorMessage) && (
         <SearchResultCountStrip
           hasMore={Boolean(nextCursor)}
@@ -276,18 +213,9 @@ function UnifiedSearchPanel() {
           onRetry={refetch}
           query={urlQuery}
           read={{
-            // `showResults` IS "the query ran": the hook fires at the same
-            // 2-char floor, so below it nothing was asked and the surface must
-            // not claim an empty corpus.
             hasRun: showResults,
-            // A retry in flight is a load, not the failure it is fixing: the
-            // ladder puts Loading above Unavailable, so this is what moves the
-            // surface off the settled error while the refetch runs.
             isLoading: isLoading || isRetrying,
             isUnavailable: isError,
-            // A malformed inline filter is a 400 whose body is safe to show, so
-            // the surface names the query as the thing that failed and offers
-            // no retry. Any other failure has no such sentence and gets one.
             unavailableReason: filterErrorMessage ?? null,
             resultCount: results.length,
           }}
@@ -324,7 +252,9 @@ function TagSearchResults({ tagId }: Readonly<{ tagId: string }>) {
   );
 
   const handleClearSearch = () => {
-    navigation.replace(`/${orgSlug}/my-tasks`, { scroll: false });
+    navigation.replace(`/${orgSlug}${MY_ARTIFACTS_NAV_PATH}`, {
+      scroll: false,
+    });
   };
 
   return (
@@ -422,7 +352,6 @@ function ArtifactsSection({
                     artifact.type}
                 </TableCell>
                 <TableCell>
-                  {/* This list holds non-Feature documents, so status is a DocumentStatus (PRD-495). */}
                   <DocumentStatusBadge
                     artifactId={artifact.id}
                     status={artifact.status as DocumentStatus}
@@ -475,7 +404,6 @@ function FeaturesSection({
                 </TitleCell>
               </TableCell>
               <TableCell>
-                {/* This list holds Features, so status is a IssueStatus (PRD-495). */}
                 <IssueStatusBadge
                   artifactId={feature.id}
                   status={feature.status as IssueStatus}
@@ -504,11 +432,7 @@ function ProjectsSection({
   projects,
 }: Readonly<{ projects: ProjectSearchResult[] }>) {
   const orgSlug = useOrgSlug();
-  // ISS-9441: flag OFF folds an unset project priority to Medium, which is what
-  // this table showed before a project could hold none.
-  const unsetPriorityEnabled = useFeatureFlagEnabledOptional(
-    ARTIFACT_PRIORITY_UNSET_FLAG_KEY
-  );
+
   return (
     <section>
       <SectionHeader count={projects.length} title="Projects" />
@@ -537,13 +461,7 @@ function ProjectsSection({
                   {PROJECT_STATUS_LABELS[project.status] ?? project.status}
                 </TableCell>
                 <TableCell>
-                  <ProjectPriorityCell
-                    priority={
-                      unsetPriorityEnabled
-                        ? project.priority
-                        : priorityDisplayFallback(project).priority
-                    }
-                  />
+                  <ProjectPriorityCell priority={project.priority} />
                 </TableCell>
                 <TableCell className="text-muted-foreground">
                   {project.teamName ?? "-"}
@@ -560,13 +478,6 @@ function ProjectsSection({
   );
 }
 
-/**
- * Fold legacy `?types=<kind>` params (the previous UI's entity-filter contract)
- * into the query's inline `type:` tokens so an old bookmark or shared link keeps
- * its filter. Unknown/invalid legacy values are ignored, matching the parser,
- * and `addTypeToken` skips a kind already present in `q`, so re-folding is
- * idempotent and never double-adds a token.
- */
 function foldLegacyTypes(
   query: string,
   legacyTypes: readonly string[]
@@ -581,10 +492,6 @@ function foldLegacyTypes(
   return next;
 }
 
-/**
- * An unset project priority is named beside the empty-value mark, as the project
- * overview names it, so the cell is not mistaken for a value that failed to load.
- */
 function ProjectPriorityCell({
   priority,
 }: Readonly<{ priority: Priority | null }>) {

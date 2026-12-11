@@ -1,11 +1,3 @@
-/**
- * @file claude-sidecar-inline-reconcile.test.ts
- * @description ISS-11281: pins how the Claude parser reconciles a tool call
- * recorded BOTH inline (an `isSidechain` entry in the parent transcript) and in
- * the agent's `subagents/agent-*.jsonl` sidecar — which completion evidence
- * wins, which disagreements turn the call into a conflict that is removed from
- * the subagent row and the session alike.
- */
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -89,7 +81,6 @@ async function parse(
   return await parseSessionFile(filePath);
 }
 
-/** Throws rather than asserting so the helper stays assertion-free. */
 function agentToolUses(parsed: NormalizedSession | null) {
   const agent = parsed?.subagents?.find((subagent) => subagent.id === AGENT);
   if (!agent) {
@@ -147,7 +138,6 @@ describe("inline vs sidecar completion evidence", () => {
 describe("inline vs sidecar conflicts", () => {
   const T2_CALL = toolUse("t2", "b.ts");
 
-  /** Tool-use ids on the agent row and on the session, for the two projections a conflict must leave. */
   function projections(parsed: NormalizedSession | null) {
     return {
       agent: agentToolUses(parsed).map((t) => t.id),

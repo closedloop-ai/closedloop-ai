@@ -6,10 +6,6 @@ import {
   UNKNOWN_ACTOR_COLOR_PAIR,
 } from "../actor-color-domain";
 
-// Written out rather than read back from the authority: a fixture that derives
-// its expectation from the module it guards stays green when that module's
-// tokens are retired or reseated, which is the whole failure this file exists to
-// catch. The duplication IS the test.
 const PRIMARY_ACTOR_BASE = "var(--chart-2)";
 const NEUTRAL_ACTOR_BASE =
   "color-mix(in oklch, var(--muted-foreground) 70%, var(--card))";

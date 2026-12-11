@@ -61,9 +61,6 @@ describe("IndexKeyProjectionEmissionGate", () => {
     let emitted = 0;
 
     for (let index = 0; index < attempts; index += 1) {
-      // A fresh compute target each pass: the resource churn that would evict
-      // the finer key and make every request a first occurrence if the coarse
-      // org budget did not exist.
       if (
         instance.record(
           { organizationId: ORG, computeTargetId: `${TARGET}-${index}` },
@@ -84,8 +81,6 @@ describe("IndexKeyProjectionEmissionGate", () => {
 
     expect(transcripts.instance.record(scope, NOW)).toBe(true);
     expect(transcripts.instance.record(scope, NOW + 1)).toBe(false);
-    // The same tenant and target on the OTHER lane is a first occurrence, not a
-    // replay: one lane's over-long identity says nothing about the other's.
     expect(invocations.instance.record(scope, NOW + 1)).toBe(true);
   });
 
@@ -100,8 +95,6 @@ describe("IndexKeyProjectionEmissionGate", () => {
 
     instance.record(scope, NOW + FIXED_WINDOW_EMISSION_WINDOW_MS + 1);
 
-    // Two suppressed occurrences, carried rather than dropped: the total across
-    // first occurrences and rollups still tracks every projection.
     expect(rollups).toEqual([
       {
         organizationId: ORG,
@@ -130,8 +123,6 @@ describe("IndexKeyProjectionEmissionGate", () => {
     const orgRollups = rollups.filter(
       (rollup) => rollup.computeTargetId === undefined
     );
-    // The budget key spans every target the org owns, so stamping one would
-    // attribute the whole total to whichever target happened to be last.
     expect(orgRollups).toEqual([
       {
         organizationId: ORG,
@@ -156,8 +147,6 @@ describe("IndexKeyProjectionEmissionGate", () => {
       );
     }
 
-    // One coarse key and one fine key per tenant, and nothing a caller sends
-    // adds a third: the keyspace grows with tenants served, never with payload.
     expect(instance.size).toBe(before + 100);
     instance.clear();
     expect(instance.size).toBe(0);
@@ -179,8 +168,6 @@ describe("IndexKeyProjectionEmissionGate", () => {
     const noisy = { organizationId: ORG, computeTargetId: `${TARGET}-noisy` };
 
     expect(instance.record(noisy, NOW)).toBe(true);
-    // Twice the whole org budget, every one of them a replay the FINE tier
-    // suppresses. None may reach the coarse budget.
     for (
       let index = 0;
       index < INDEX_KEY_PROJECTION_ORG_BUDGET * 2;
@@ -189,10 +176,6 @@ describe("IndexKeyProjectionEmissionGate", () => {
       expect(instance.record(noisy, NOW + index + 1)).toBe(false);
     }
 
-    // #7213 review (davetho): the distinct-caller signal this gate exists to
-    // keep. Debiting the budget per OCCURRENCE let one target's replays spend
-    // every slot, and this second target's genuinely first projection — the one
-    // an operator most needs named — returned unreported.
     expect(
       instance.record(
         { organizationId: ORG, computeTargetId: `${TARGET}-second` },
@@ -217,14 +200,7 @@ describe("IndexKeyProjectionEmissionGate", () => {
       }
     }
 
-    // The cost of consulting the fine tier FIRST, stated rather than hidden: a
-    // churning caller now grows the finer keyspace past the budget, where the
-    // old order short-circuited before touching it. That growth is bounded by
-    // the throttle's own LRU cap, not by this budget.
     expect(instance.size).toBe(attempts + 1);
-    // What the order does NOT cost is emission volume, which is the property
-    // the abuse-control rule actually asks for: every emission still debits the
-    // coarse budget, so churn buys the caller no extra events.
     expect(emitted).toBe(INDEX_KEY_PROJECTION_ORG_BUDGET);
   });
 });

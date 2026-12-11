@@ -2,13 +2,6 @@ import { screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { renderDesktopApp, setupAppShellSuite } from "./app-shell-harness";
 
-/**
- * ISS-12048 — the desktop renderer mounts the shared Dev Tools overlay once.
- *
- * The real overlay renders nothing unless Dev Mode is on, and the desktop shell
- * mounts no Dev Mode provider today, so without this marker the mount is
- * invisible: deleting it from `App.tsx` would leave every other suite green.
- */
 vi.mock("@repo/app/shared/dev-tools/components/dev-tools-overlay", () => ({
   DevToolsOverlay: () => <div data-testid="dev-tools-overlay-marker" />,
 }));
@@ -18,9 +11,6 @@ vi.mock("../components/desktop-session-expired-banner", () => ({
 }));
 vi.mock("../components/desktop-sync-prompt", () => ({
   DesktopSyncPrompt: () => null,
-}));
-vi.mock("../components/opt-in-distributions-banner", () => ({
-  OptInDistributionsBanner: () => null,
 }));
 vi.mock("../components/command-palette/command-palette", () => ({
   CommandPalette: () => null,

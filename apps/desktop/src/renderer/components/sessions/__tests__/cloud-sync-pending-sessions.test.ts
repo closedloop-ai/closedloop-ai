@@ -9,10 +9,6 @@ import {
   uploadQueueCounts,
 } from "../cloud-sync-pending-sessions";
 
-// ISS-10696: pins the renderer's "measured or unknown" fold over the cloud sync
-// snapshot. Every refusal here is a `null`, never a `0` — a queue the lane has
-// not measured must not render as an empty one.
-
 const IDENTIFIED: CloudSyncProgress = {
   identified: true,
   pendingBackfillSessions: 3,
@@ -47,9 +43,6 @@ describe("pendingSessions", () => {
     ).toBeNull();
   });
 
-  // pins current behavior (ISS-10702); looks odd because a fractional queue
-  // size is not a count, yet it is floored into one instead of discarding the
-  // sample.
   it("floors fractional queue sizes rather than rounding them up", () => {
     expect(
       pendingSessions({
@@ -101,8 +94,6 @@ describe("deliveredSessions / inFlightTotalSessions", () => {
     ).toBeNull();
   });
 
-  // pins current behavior (ISS-10702); looks odd because the fractional
-  // in-flight total is floored while the negative delivered count is refused.
   it("refuses a negative delivered count and floors a fractional in-flight total", () => {
     expect(
       deliveredSessions({ ...IDENTIFIED, deliveredSessions: -3 })
@@ -131,8 +122,6 @@ describe("resolveSyncCounter", () => {
   });
 });
 
-// ISS-12529: the upload queue view's three disjoint counts, split out of the
-// same snapshot. Unmeasured is `null`, never an empty queue.
 describe("uploadQueueCounts", () => {
   const MEASURED: CloudSyncProgress = {
     ...IDENTIFIED,
@@ -172,10 +161,7 @@ describe("uploadQueueCounts", () => {
   });
 
   it("answers null when the sending count is absent or not yet measured (whitlockk review)", () => {
-    // Absent: a main process that predates the field.
     expect(uploadQueueCounts(IDENTIFIED)).toBeNull();
-    // Null: before the initial history walk has enumerated anything, the empty
-    // queues are not an empty upload queue.
     expect(
       uploadQueueCounts({
         ...MEASURED,

@@ -57,7 +57,6 @@ import {
   normalizeRepositoryPullRequestListLimit,
   type RepositoryPullRequestListItem as RepositoryPullRequestListItemShape,
   repositoryPullRequestMatchesState,
-  selectRepositoryPullRequestsForList,
 } from "./repository-pull-request-list";
 import {
   fetchReviewThreadMetadataByCommentId,
@@ -89,17 +88,14 @@ export {
 export {
   type GitHubPullRequestRestAuthorityObservation,
   type GitHubSinglePullRequestResult,
-  getSinglePullRequest,
   getSinglePullRequestWithProviderResult,
 } from "./pull-request-rest";
 export { queryPullRequestsByNumberWithProviderResult } from "./pull-requests-by-number";
 
-// Top-level regex for performance
 const COMMIT_SHA_REGEX = /^[0-9a-f]{40}$/i;
 const CHECK_RUN_DEDUPE_PRIORITY = 0;
 const STATUS_CONTEXT_DEDUPE_PRIORITY = 1;
 
-// Lazy config getter - only validates when actually called at runtime
 let _config: ReturnType<typeof keys> | null = null;
 function getConfig() {
   if (!_config) {
@@ -108,12 +104,6 @@ function getConfig() {
   return _config;
 }
 
-/**
- * Create an authenticated Octokit instance using the GitHub App installation token.
- * Resolves the installation for the configured app-installation repo
- * (`GITHUB_APP_DISPATCH_REPO`) and mints a fresh installation token. Used for
- * app-owned reads such as the Desktop release lookup.
- */
 export async function getAuthenticatedOctokit(): Promise<Octokit> {
   const config = getConfig();
   const { owner: dispatchOwner, repo: dispatchRepo } = parseDispatchRepo(
@@ -125,7 +115,6 @@ export async function getAuthenticatedOctokit(): Promise<Octokit> {
     privateKey: config.GITHUB_APP_PRIVATE_KEY,
   });
 
-  // Get installation ID for the dispatch repo
   const appOctokit = new Octokit({
     authStrategy: createAppAuth,
     auth: {
@@ -139,7 +128,6 @@ export async function getAuthenticatedOctokit(): Promise<Octokit> {
     repo: dispatchRepo,
   });
 
-  // Create installation-authenticated Octokit
   const installationAuth = await auth({
     type: "installation",
     installationId: installation.id,
@@ -150,16 +138,6 @@ export async function getAuthenticatedOctokit(): Promise<Octokit> {
   });
 }
 
-/**
- * Verify GitHub webhook signature using HMAC SHA-256.
- *
- * Resolves the webhook secret through the scoped `webhookSecretKeys()`
- * validator rather than the full `keys()` schema, so verification depends only
- * on the webhook secret and does not transitively require unrelated GitHub App
- * config (OAuth client id/secret, the App installation repo) in partial-config
- * environments. The webhook route gates on `isGitHubConfigured()` before
- * calling this, so the secret is present on the live path.
- */
 export function verifyWebhookSignature(
   payload: string,
   signature: string
@@ -173,9 +151,8 @@ export function verifyWebhookSignature(
     .update(payload)
     .digest("hex");
 
-  const providedSignature = signature.slice(7); // Remove "sha256=" prefix
+  const providedSignature = signature.slice(7);
 
-  // Use timing-safe comparison to prevent timing attacks
   try {
     return timingSafeEqual(
       Buffer.from(expectedSignature, "hex"),
@@ -186,18 +163,12 @@ export function verifyWebhookSignature(
   }
 }
 
-/**
- * Delete (uninstall) a GitHub App installation.
- * This requires JWT authentication (app-level), not installation token.
- * @see https://docs.github.com/en/rest/apps/apps#delete-an-installation-for-the-authenticated-app
- */
 export async function deleteInstallation(
   installationId: string
 ): Promise<{ success: boolean; error?: string }> {
   const config = getConfig();
 
   try {
-    // Create app-level authenticated Octokit (JWT, not installation token)
     const appOctokit = new Octokit({
       authStrategy: createAppAuth,
       auth: {
@@ -242,8 +213,6 @@ export async function getRepositoryBranches(
   limit = 20
 ): Promise<Array<{ name: string; committedDate: string; isDefault: boolean }>> {
   try {
-    // GitHub GraphQL query to fetch branches with committedDate
-    // We fetch up to 100 branches (GitHub's default page size) and sort/limit server-side
     const query = `
       query($owner: String!, $name: String!) {
         repository(owner: $owner, name: $name) {
@@ -293,13 +262,11 @@ export async function getRepositoryBranches(
           new Date(a.committedDate).getTime()
       );
 
-    // Pin default branch at position 0
     const defaultBranchIndex = branches.findIndex((b) => b.isDefault);
     if (defaultBranchIndex > 0) {
       const [defaultBranchObj] = branches.splice(defaultBranchIndex, 1);
       branches.unshift(defaultBranchObj);
     } else if (defaultBranchIndex === -1 && defaultBranch !== undefined) {
-      // Default branch wasn't in the top 100 by commit date — add it explicitly
       branches.unshift({
         name: defaultBranch,
         committedDate: new Date(0).toISOString(),
@@ -307,7 +274,6 @@ export async function getRepositoryBranches(
       });
     }
 
-    // Return top `limit` branches
     return branches.slice(0, limit);
   } catch (error) {
     const errorMessage =
@@ -330,7 +296,6 @@ export type RepositoryPullRequestListResult = {
   truncated: boolean;
   pageInfo: NonNullable<GitHubBundledPullRequestsResult["pageInfo"]>;
   stopReason: NonNullable<GitHubBundledPullRequestsResult["stopReason"]>;
-  missingTargetNumbers: number[];
 };
 
 export async function getRepositoryPullRequestsWithMetadata(
@@ -340,15 +305,8 @@ export async function getRepositoryPullRequestsWithMetadata(
   options?: {
     state?: "open" | "closed" | "all";
     limit?: number;
-    targetNumbers?: readonly number[];
-    maxPages?: number;
-    maxItems?: number;
   },
-  // PLN-1535 M0: optional per-page rate-limit-cost observer. Omitted by callers
-  // that do not measure GraphQL spend; the read behaves identically either way.
   observer?: GitHubBundledPullRequestsObserver,
-  // ISS-5826: caller-owned, attempt-stable provenance for optional fork-head
-  // repository authority. Omission preserves behavior for older callers.
   repositoryDefaultContext?: GitHubRepositoryDefaultObservationContext
 ): Promise<RepositoryPullRequestListResult> {
   const limit = normalizeRepositoryPullRequestListLimit(options?.limit);
@@ -359,12 +317,8 @@ export async function getRepositoryPullRequestsWithMetadata(
       octokit,
       owner,
       name,
-      options?.targetNumbers ?? [],
-      {
-        maxItems: options?.maxItems,
-        maxPages: options?.maxPages,
-        targetNumbers: options?.targetNumbers,
-      },
+      [],
+      {},
       observer,
       repositoryDefaultContext
     );
@@ -372,13 +326,10 @@ export async function getRepositoryPullRequestsWithMetadata(
       throw new Error(result.status);
     }
 
-    const pullRequests = selectRepositoryPullRequestsForList(
-      result.value.pullRequests.filter((pr) =>
-        repositoryPullRequestMatchesState(pr, state)
-      ),
-      limit,
-      options?.targetNumbers ?? []
-    ).map((pr) => mapRepositoryPullRequest(pr, `${owner}/${name}`));
+    const pullRequests = result.value.pullRequests
+      .filter((pr) => repositoryPullRequestMatchesState(pr, state))
+      .slice(0, limit)
+      .map((pr) => mapRepositoryPullRequest(pr, `${owner}/${name}`));
     return {
       pullRequests,
       hasMore: result.value.hasMore === true,
@@ -389,7 +340,6 @@ export async function getRepositoryPullRequestsWithMetadata(
       },
       stopReason:
         result.value.stopReason ?? GitHubBundledPullRequestsStopReason.Complete,
-      missingTargetNumbers: result.value.missingTargetNumbers ?? [],
     };
   } catch (error) {
     const errorMessage =
@@ -468,11 +418,6 @@ type StatusCheckRollupQueryContext = {
   commitSha: string;
 };
 
-/**
- * Query aggregate and bounded per-context status-check data for a commit SHA
- * with the caller's client. Provider failures return exact reason values
- * without throwing expected errors.
- */
 export async function queryStatusCheckRollupWithProviderResult(
   octokit: Octokit,
   owner: string,
@@ -795,26 +740,14 @@ function shouldReplaceStatusCheckCandidate(
 }
 
 const MAX_PR_METADATA_ROWS = 500;
-/** GitHub REST caps `per_page` at 100 on every paginated endpoint. */
 const MAX_PAGE_SIZE = 100;
 
 export type GitHubPullRequestMetadataListOptions = {
-  /** Maximum rows to fetch before returning a bounded result. */
   limit?: number;
-  /** Provider page size for each request, clamped to GitHub's REST bounds. */
   pageSize?: number;
-  /** Whether to enrich review comments with review-thread id/resolution metadata. */
   includeReviewThreadMetadata?: boolean;
 };
 
-// getMergeBaseSha / getBoundedFileContentAtRef moved to the credential-agnostic
-// `@repo/github/file-content` subpath (PLN-1525 step 3) — they take an Octokit
-// client from the apps/api resolver layer instead of an installationId.
-
-/**
- * Fetch all review comments (inline code comments) for a pull request with
- * the caller's client.
- */
 export async function listPullRequestReviewCommentsWithProviderResult(
   octokit: Octokit,
   owner: string,
@@ -856,9 +789,6 @@ export async function listPullRequestReviewCommentsWithProviderResult(
   }
 }
 
-/**
- * Fetch all reviews for a pull request with the caller's client.
- */
 export async function listPullRequestReviewsWithProviderResult(
   octokit: Octokit,
   owner: string,
@@ -883,11 +813,6 @@ export async function listPullRequestReviewsWithProviderResult(
   }
 }
 
-/**
- * Fetch all general PR conversation comments (issue comments on a PR) with
- * the caller's client. These are non-inline comments posted in the PR
- * conversation tab.
- */
 export async function listPullRequestIssueCommentsWithProviderResult(
   octokit: Octokit,
   owner: string,
@@ -912,11 +837,6 @@ export async function listPullRequestIssueCommentsWithProviderResult(
   }
 }
 
-/**
- * Verify that a branch exists in a repository.
- * Returns true if the branch exists, false if it does not (404).
- * Throws a descriptive error for any other failure (permission denied, network error, etc.).
- */
 export async function verifyBranchExists(
   octokit: Octokit,
   owner: string,
@@ -990,7 +910,6 @@ export async function listAllBranchNames(
   }
 }
 
-/** Clamp a caller-supplied count into [1, cap]; non-finite uses fallback. */
 function normalizeBoundedCount(
   value: number | undefined,
   cap: number,

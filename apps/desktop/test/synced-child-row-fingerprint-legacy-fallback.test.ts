@@ -1,28 +1,3 @@
-/**
- * @file synced-child-row-fingerprint-legacy-fallback.test.ts
- * @description ISS-8757 (review: davetho): the `hasRowDigest === false` branch
- * must see an EQUAL-LENGTH substitution in a synced event column.
- *
- * ISS-8757 puts the incremental import's events phase on this fold
- * (`computeSyncedEventRowFingerprint`), so the branch a build without `sha3()`
- * lands on is no longer confined to the DATA_REVISION rebuild. The pre-ISS-8757
- * fallback folded `SUM(LENGTH(row))`, `COUNT(*)` and the FIRST character of the
- * row concatenation only, so an equal-length rewrite past character one folded
- * identical — which would have left `eventsChanged` false, the watermark
- * unmoved, and the corrected row stranded under the sync cursor: the exact gap
- * this ticket exists to close, reinstated on the degraded build.
- *
- * The substitution below is chosen so EVERY term of that old fold is preserved:
- * the row count is untouched, the replacement is byte-for-byte the same LENGTH,
- * and it lands on `agent_id` — not the first column — so the sampled first
- * character of the concatenation is unchanged too. A fold that still reports
- * "unchanged" here is blind in precisely the way the review names.
- *
- * `agent_id` deliberately, not `data`: it is the column FEA-2718 leaves ON the
- * sync wire (`agentExternalId`), and the ISS-4592 delegation re-point is the
- * reachable production case that moves it while the row id and the event count
- * both stay put.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -36,7 +11,6 @@ import {
 import { openTestDb } from "./agent-db-test-utils.js";
 import { makePopulatedSession } from "./normalized-session-test-utils.js";
 
-/** The probe's answer on a libSQL build without `sha3()` — the branch under test. */
 const FORCED_FALLBACK = false;
 const SESSION_ID = "legacy-fallback-equal-length";
 
@@ -84,9 +58,6 @@ test("ISS-8757: the forced fallback sees an equal-length synced-column substitut
       "precondition: the fallback produced a fingerprint, not an empty read"
     );
 
-    // Same width, different bytes, and NOT the projection's first column — so
-    // the pre-ISS-8757 fold's three terms (summed length, row count, sampled
-    // first character) are all preserved and it cannot see this.
     const substituted = `${target.agent_id.slice(0, -4)}${flipTail(target.agent_id)}`;
     assert.equal(
       substituted.length,
@@ -151,8 +122,6 @@ test("ISS-8757: the forced fallback is stable when nothing changed", async () =>
       FORCED_FALLBACK
     );
     assert.notEqual(first, "");
-    // A fold that reported "changed" on every read would satisfy the assertion
-    // above while re-syncing the whole corpus forever.
     assert.equal(
       await computeSyncedEventRowFingerprint(
         db.prisma.client,
@@ -168,7 +137,6 @@ test("ISS-8757: the forced fallback is stable when nothing changed", async () =>
   }
 });
 
-/** Four replacement characters, each guaranteed different from the byte it replaces. */
 function flipTail(value: string): string {
   return value
     .slice(-4)

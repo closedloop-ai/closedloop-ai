@@ -1,8 +1,3 @@
-/**
- * @file attribution-synthetic-fixtures.test.ts
- * @description Synthetic copilot/cursor/opencode smoke fixtures (FEA-1459).
- * Split out of the former fea1459-attribution-accuracy.test.ts (FEA-2235 D2).
- */
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -12,10 +7,6 @@ import { test } from "vitest";
 import { parseChatSessionFile } from "../src/main/collectors/copilot/copilot-parser.js";
 import { parseTranscriptFile as parseCursorFile } from "../src/main/collectors/cursor/cursor-parser.js";
 import { loadSessionsFromDb } from "../src/main/collectors/opencode/opencode-parser.js";
-
-// ═══════════════════════════════════════════════════════════════════════════
-// AREA 8: Synthetic copilot/cursor/opencode smoke fixtures
-// ═══════════════════════════════════════════════════════════════════════════
 
 test("Copilot Chat: minimal fixture with timestamps — startedAt, tokens, tokenSeries", () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "copilot-smoke-"));
@@ -53,8 +44,6 @@ test("Copilot Chat: minimal fixture with timestamps — startedAt, tokens, token
 });
 
 test("Copilot Chat: no timestamps in data — mtime fallback produces a session", () => {
-  // Copilot fixture with messages that have no timestamp fields.
-  // The parser falls back to file mtime for startedAt.
   const dir = mkdtempSync(path.join(os.tmpdir(), "copilot-mtime-"));
   const filePath = path.join(dir, "session.json");
   writeFileSync(
@@ -73,15 +62,11 @@ test("Copilot Chat: no timestamps in data — mtime fallback produces a session"
   );
 
   const parsed = parseChatSessionFile(filePath, "/workspace/proj");
-  // Known caveat: mtime-fallback means startedAt will be the test file's
-  // creation time, not the actual conversation time. This is acceptable for
-  // copilot sessions that lack timestamps in their JSON data.
   assert.ok(parsed, "mtime fallback produces a session");
   assert.ok(parsed.startedAt, "startedAt is set via mtime fallback");
 });
 
 test("Cursor: minimal fixture with token_count — startedAt, tokensByModel, tokenSeries", async () => {
-  // Cursor parser requires a token_count/usage type event for tokensByModel.
   const dir = mkdtempSync(path.join(os.tmpdir(), "cursor-smoke-"));
   const sessionDir = path.join(dir, "session-cursor-1");
   mkdirSync(sessionDir, { recursive: true });
@@ -132,10 +117,6 @@ test("Cursor: minimal fixture with token_count — startedAt, tokensByModel, tok
 });
 
 test("OpenCode: minimal fixture — startedAt, tokensByModel populated", () => {
-  // OpenCode builds tokenSeries from per-message tokens in the `data` column.
-  // The session table carries aggregate tokens (tokens_input, etc.).
-  // tokenSeries requires per-message token data (data.tokens) which the
-  // minimal fixture omits. tokensByModel is derived from the session row.
   const dir = mkdtempSync(path.join(os.tmpdir(), "opencode-smoke-"));
   const dbPath = path.join(dir, "opencode.db");
   const db = new DatabaseSync(dbPath);
@@ -211,12 +192,9 @@ test("OpenCode: minimal fixture — startedAt, tokensByModel populated", () => {
     Object.keys(parsed.tokensByModel).length > 0,
     "tokensByModel populated"
   );
-  // tokenSeries is populated from per-message tokens. Without tokens in the
-  // message data columns, the session-level fallback uses the aggregate row
-  // from the session table. Verify the aggregate values are correct.
   assert.deepEqual(parsed.tokensByModel["gpt-5"], {
     input: 200,
-    output: 90, // output 80 + reasoning 10
+    output: 90,
     cacheRead: 60,
     cacheWrite: 0,
   });

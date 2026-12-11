@@ -1,10 +1,3 @@
-/**
- * ISS-11480: a guest run published through the REAL run-override store, the way
- * `DesktopGuidedOnboardingDialogHost` publishes one, whose poster records what
- * it was asked to apply. Shared by the entry-point wiring suites so each can
- * assert its press reaches the published run rather than some other seam.
- */
-
 import { OnboardingEvent } from "@repo/api/src/types/onboarding-events";
 import type { GuidedOnboardingSnapshot } from "@repo/api/src/types/onboarding-guided";
 import {
@@ -28,14 +21,11 @@ import {
 type PostedTransition = Parameters<GuidedOnboardingRun["postTransition"]>;
 
 export type RecordingGuestRun = {
-  /** Every `postTransition` call, oldest first. */
   posted: PostedTransition[];
   snapshot: GuidedOnboardingSnapshot;
-  /** Clears the store, only if this run is still the published one. */
   withdraw: () => void;
 };
 
-/** The one event every guest "Create account" entry point posts. */
 export const RESUME_CREATE_ACCOUNT = {
   step: PendingOnboardingStep.CreateAccount,
   type: OnboardingEvent.ResumePendingStep,

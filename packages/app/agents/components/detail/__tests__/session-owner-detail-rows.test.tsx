@@ -24,23 +24,10 @@ import {
   createAgentSessionDetailFixture,
   withProducerBinBounds,
 } from "../agent-session-detail-fixtures";
-import { AgentSessionDetailView } from "../agent-session-detail-view";
-import { SessionPropertiesPanel } from "../session-properties-panel";
+import { AgentSessionShellView } from "../agent-session-shell-view";
 import { sessionShellDetailsConfig } from "../session-shell-details";
 import { withProviders } from "./agent-session-detail-view.test-helpers";
 
-/**
- * ISS-12251 (PLN-2176 T-4.4): the session detail's Owner readers — the
- * Properties panel row, the Details tab row and the timeline's "Session Owner"
- * grouping — read the assignee (D-1; operator ruling 2026-10-13). Assignee,
- * recording user and creator are three different people, so a reader still on
- * `user` or `createdBy` fails.
- *
- * AC-012: a producer that OMITS `assignee` (an older API)
- * renders as before, on `user`; a present `null` is unassigned.
- */
-
-const PROPERTIES_DISCLOSURE_NAME = /Properties/i;
 const GROUP_BY_NAME = /group by/i;
 const OWNER_GROUPING_LABEL =
   TIMELINE_STACK_GROUPINGS.find(
@@ -68,7 +55,6 @@ const omitted = createAgentSessionDetailFixture({
 const SESSION_START_MS = Date.parse("2026-06-10T00:00:00.000Z");
 const SESSION_END_MS = SESSION_START_MS + 40 * 60_000;
 
-/** Bins that state their clock, so the strip resolves and offers "Group by". */
 const timelineSession = createAgentSessionDetailFixture({
   activityBuckets: withProducerBinBounds(
     Array.from({ length: 8 }, (_, index) => ({
@@ -106,13 +92,15 @@ const timelineSession = createAgentSessionDetailFixture({
 async function propertiesOwnerRow(session: AgentSessionDetail) {
   render(
     <AppCoreStoryProviders>
-      <SessionPropertiesPanel session={session} />
+      <AgentSessionShellView
+        backHref="/sessions"
+        isLoading={false}
+        session={session}
+      />
     </AppCoreStoryProviders>
   );
-  await userEvent.click(
-    screen.getByRole("button", { name: PROPERTIES_DISCLOSURE_NAME })
-  );
-  return screen.getByText("Owner", { exact: true }).closest(".prd-prop");
+  await userEvent.click(screen.getByRole("tab", { name: "Details" }));
+  return screen.queryByRole("group", { name: "Owner" });
 }
 
 function detailsOwnerValue(session: AgentSessionDetail) {
@@ -123,7 +111,7 @@ function detailsOwnerValue(session: AgentSessionDetail) {
   return config.core.find((field) => field.id === DetailsFieldId.Owner)?.value;
 }
 
-describe("Properties panel Owner reads the assignee (ISS-12251 T-4.4)", () => {
+describe("Mounted Details Owner reads the assignee (ISS-12251 T-4.4)", () => {
   it("shows the assignee, not the recording user", async () => {
     const row = await propertiesOwnerRow(assigned);
     expect(row).toHaveTextContent(ASSIGNEE_NAME);
@@ -138,7 +126,7 @@ describe("Properties panel Owner reads the assignee (ISS-12251 T-4.4)", () => {
   it("shows the empty value for an unassigned session", async () => {
     const row = await propertiesOwnerRow(unassigned);
     expect(row).not.toHaveTextContent(UPLOADER_NAME);
-    expect(row?.querySelector('[data-slot="grid-empty-value"]')).not.toBeNull();
+    expect(row).toHaveTextContent("Owner—");
   });
 });
 
@@ -160,7 +148,7 @@ describe("timeline Session Owner grouping reads the assignee (ISS-12251)", () =>
     const user = userEvent.setup();
     render(
       withProviders(
-        <AgentSessionDetailView
+        <AgentSessionShellView
           backHref="/sessions"
           isLoading={false}
           session={timelineSession}
@@ -173,7 +161,6 @@ describe("timeline Session Owner grouping reads the assignee (ISS-12251)", () =>
       await screen.findByRole("option", { name: OWNER_GROUPING_LABEL })
     );
 
-    // A bar's accessible name folds in its segment labels (ISS-5819).
     expect(
       screen.getAllByRole("button", {
         name: (name) => name.includes(ASSIGNEE_NAME),

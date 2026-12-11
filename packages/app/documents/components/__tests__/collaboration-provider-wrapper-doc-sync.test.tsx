@@ -4,24 +4,14 @@ import {
   type DocSyncConfig,
   DocSyncConfigContext,
 } from "@repo/collaboration/client/doc-sync-config";
-import { generateDocumentRoomId } from "@repo/collaboration/shared/room-utils";
 import { getConsistentColor } from "@repo/collaboration/shared/user-colors";
+import { generateDocumentRoomId } from "@repo/realtime-contract/document-room";
 import { DOC_SYNC_TOKEN_PATH } from "@repo/realtime-contract/protocol";
-import { render, screen, within } from "@testing-library/react";
-import { type ReactNode, useContext } from "react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { useContext } from "react";
 import { beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 
-/**
- * PLN-2189 T-3.1: the wrapper that mounts on web (`layout.tsx`) and desktop
- * (`desktop-document-detail-view.tsx`) hands every `DocSyncRoom` its token
- * minting and identity.
- */
 const postMock = vi.fn();
-
-vi.mock("@repo/collaboration/client/top-level-collaboration-provider", () => ({
-  TopLevelCollaborationProvider: ({ children }: { children: ReactNode }) =>
-    children,
-}));
 
 vi.mock("@repo/app/users/hooks/use-users", () => ({
   useCurrentUser: () => ({
@@ -51,7 +41,7 @@ vi.mock("@repo/app/users/hooks/use-users", () => ({
 }));
 
 vi.mock("@repo/app/shared/api/use-api-client", () => ({
-  useApiClient: () => ({ post: postMock, postRaw: vi.fn() }),
+  useApiClient: () => ({ post: postMock }),
 }));
 
 const ROOM = generateDocumentRoomId("org-1", "PRD-1");
@@ -75,8 +65,6 @@ describe("CollaborationProviderWrapper doc-sync config", () => {
     expect(postMock).toHaveBeenCalledWith(DOC_SYNC_TOKEN_PATH, { room: ROOM });
   });
 
-  // DocSyncRoom validates the body and stops on a malformed one
-  // (doc-sync-room.test.tsx); the hook hands it over unparsed.
   test("passes a malformed token body through to the room", async () => {
     const malformed = { token: 42, expiresAt: "soon" };
     postMock.mockResolvedValue(malformed);
@@ -106,14 +94,12 @@ describe("CollaborationProviderWrapper doc-sync config", () => {
     ]);
   });
 
-  // PLN-2189 T-2.8: the body picker shows the comment composer's list and cap.
   test("hands the body mention picker the composer's suggestion list and cap", () => {
     const config = renderConfig();
     const [first, second] = config.mentionCandidates;
     if (!(first && second)) {
       throw new Error("expected two candidates");
     }
-    // jsdom has no `scrollIntoView`, which the list calls on the active row.
     const scrollIntoView = Object.getOwnPropertyDescriptor(
       Element.prototype,
       "scrollIntoView"
@@ -137,10 +123,12 @@ describe("CollaborationProviderWrapper doc-sync config", () => {
     document.body.append(container);
     onTestFinished(() => container.remove());
 
+    const onActiveIndexChange = vi.fn();
     render(
       config.renderMentionSuggestions({
         suggestions: [first, second],
         activeIndex: 1,
+        onActiveIndexChange,
         anchorRect: new DOMRect(40, 100, 0, 16),
         onSelect: vi.fn(),
         container,
@@ -156,8 +144,11 @@ describe("CollaborationProviderWrapper doc-sync config", () => {
     expect(
       within(list).getByRole("option", { name: NAMELESS_ROW })
     ).toHaveAttribute("aria-selected", "true");
-    // A caret has no width: the menu keeps its own instead of collapsing.
     expect(list.style.width).toBe("288px");
+    fireEvent.pointerMove(
+      within(list).getByRole("option", { name: GRACE_ROW })
+    );
+    expect(onActiveIndexChange).toHaveBeenCalledWith(0);
   });
 });
 

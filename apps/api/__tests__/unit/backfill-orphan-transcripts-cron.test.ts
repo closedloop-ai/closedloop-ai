@@ -1,20 +1,4 @@
-/**
- * FEA-3789: unit tests for GET /api/cron/backfill-orphan-transcripts.
- *
- * Verifies the route's auth gate and the alert integration (mirrors the
- * cleanup-phantom-sessions cron shape):
- * (a) exitCode: 0 (clean sweep) returns 200 and does NOT alert
- * (b) exitCode: 1 (sweep error) returns 500 and alerts notifySlack with route
- *     identifier "backfill-orphan-transcripts:daily"
- * (c) Slack-never-throws — notifySlack rejecting does not prevent the 500
- * (d) a missing/invalid CRON_SECRET bearer short-circuits before the sweep
- */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-// ---------------------------------------------------------------------------
-// Hoisted mocks — must precede all imports
-// ---------------------------------------------------------------------------
 
 const { mockRunBackfill, mockNotifySlack, mockBuildCorrelationId } = vi.hoisted(
   () => ({
@@ -48,10 +32,6 @@ vi.mock("@/lib/route-utils", () => ({
   scheduleLogFlush: vi.fn(),
   scheduleLogFlushAfter: vi.fn(),
 }));
-
-// ---------------------------------------------------------------------------
-// Imports — after mocks
-// ---------------------------------------------------------------------------
 
 import { GET } from "@/app/cron/backfill-orphan-transcripts/route";
 

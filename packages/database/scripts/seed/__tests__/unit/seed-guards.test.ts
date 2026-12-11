@@ -7,17 +7,6 @@ import {
 } from "../../cli";
 import { SeedProfileName } from "../../profiles";
 
-/**
- * The production-seed guards — the code that stands between `pnpm seed` and
- * someone's real database.
- *
- * `scripts/seed/__tests__/unit/cli.test.ts` already covers the happy paths and
- * the common refusals. This file closes the remaining branches, which are the
- * ones a reviewer would most want pinned: host canonicalization (the step every
- * later comparison depends on), the PGHOST-vs-DATABASE_URL mismatch, and the
- * two-key opt-in that a destructive `--reset` needs on a remote target.
- */
-
 const LOCAL_URL = "postgresql://user:pass@localhost:5432/db";
 const REMOTE_URL = "postgresql://user:pass@db.internal.example:5432/db";
 
@@ -38,14 +27,10 @@ describe("canonicalizeSeedHost", () => {
   });
 
   it("unwraps a bracketed IPv6 literal", () => {
-    // A URL hostname keeps the brackets; every later comparison is against a
-    // bare host, so they have to come off or nothing matches.
     expect(canonicalizeSeedHost("[::1]")).toBe("::1");
   });
 
   it("strips trailing dots from a fully-qualified name", () => {
-    // "db.example.com." and "db.example.com" are the same host; leaving the
-    // root dot on would defeat the production-pattern match.
     expect(canonicalizeSeedHost("db.example.com.")).toBe("db.example.com");
     expect(canonicalizeSeedHost("db.example.com...")).toBe("db.example.com");
   });
@@ -102,8 +87,6 @@ describe("evaluateSeedGuards — connection preconditions", () => {
 
 describe("evaluateSeedGuards — PGHOST must agree with DATABASE_URL", () => {
   it("refuses when PGHOST names a different host", () => {
-    // The two are separate inputs, and disagreeing means the operator's intent
-    // is ambiguous — which host would you be wiping?
     expect(
       guards({ databaseUrl: LOCAL_URL, pgHost: "elsewhere.example" })
     ).toMatchObject({
@@ -113,7 +96,6 @@ describe("evaluateSeedGuards — PGHOST must agree with DATABASE_URL", () => {
   });
 
   it("accepts a PGHOST that matches once canonicalized", () => {
-    // Trailing dot and case differ, but it is the same host.
     expect(
       guards({ databaseUrl: LOCAL_URL, pgHost: "LOCALHOST." })
     ).toMatchObject({ ok: true });
@@ -148,9 +130,6 @@ describe("evaluateSeedGuards — remote targets", () => {
 
 describe("evaluateSeedGuards — destructive reset needs its OWN opt-in", () => {
   it("refuses a remote --reset even when SEED_ALLOW_REMOTE is set", () => {
-    // This is the whole point of the second key: `--reset --force` skips the
-    // only interactive confirmation, so the flag that merely permits seeding a
-    // remote host must not also permit wiping it.
     expect(
       guards({
         databaseUrl: REMOTE_URL,
@@ -195,9 +174,6 @@ describe("evaluateSeedGuards — destructive reset needs its OWN opt-in", () => 
 
 describe("evaluateSeedGuards — perf profile and shared stage", () => {
   it("needs no STAGE_PGHOST for a localhost target — a local DB cannot be stage (ISS-5288)", () => {
-    // The tripwire exists to stop a perf seed aimed at shared stage. A
-    // localhost target cannot be that, so demanding the deployed DB's hostname
-    // here would only make a local flow depend on production secrets.
     expect(
       guards({
         profile: SeedProfileName.Perf,
@@ -258,8 +234,6 @@ describe("evaluateSeedGuards — perf profile and shared stage", () => {
   });
 
   it("compares the stage host canonically, not literally", () => {
-    // A trailing dot or different case in STAGE_PGHOST must not let a perf seed
-    // slip past the shared-stage block.
     expect(
       guards({
         profile: SeedProfileName.Perf,

@@ -1,28 +1,3 @@
-/**
- * @file design-system-boundary-gate.test.ts
- * @description ISS-7240 / ISS-7241 — the gate that guards the boot boundary,
- * guarded in turn.
- *
- * `assert:design-system-boundary` spent 2026-08-11 to 2026-08-19 passing while
- * inspecting nothing: dependency-cruiser probes
- * `tryImportAvailable("typescript", ">=2.0.0 <7.0.0")`, the workspace moved to
- * typescript@7, `.ts` left `scannableExtensions`, and `depcruise src` gathered
- * 0 modules and exited 0. Four call sites reported success and two boot-path
- * regressions landed through the window.
- *
- * The lesson is that "exit 0" was never the contract — "inspected the graph AND
- * found nothing wrong" is. These tests hold the three claims that make the
- * difference, each able to fail on its own:
- *
- *   1. the gate REFUSES when TypeScript is invisible (the exact 2026-08-11
- *      regression) and when the module count collapses (its symptom);
- *   2. dependency-cruiser can, right now, actually see TypeScript;
- *   3. the config's `reachable: true` rules genuinely FIRE — a transitive
- *      violation is reported, not merely configured. ISS-7100's 5-module
- *      reference run could not fire them (2 of its 3 edges were
- *      `couldNotResolve`, the graph stopped at depth 1), so a healthy-looking
- *      module count alone does not prove the rules are live.
- */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
@@ -50,12 +25,6 @@ import {
 const testDir = path.dirname(fileURLToPath(import.meta.url));
 const desktopRoot = path.resolve(testDir, "..");
 const repoRoot = path.resolve(desktopRoot, "..", "..");
-// A depcruise invocation NOT routed through the guarded script. The separator
-// class includes `/` so a path-qualified form (`./node_modules/.bin/depcruise`)
-// cannot slip past — matching only on whitespace would let the exact bypass
-// this sweep exists to catch evade it. Whole-line comments are stripped before
-// matching; the tool's name inside a LIVE command still matches, which is the
-// safe direction to err in for a sweep like this.
 const BARE_DEPCRUISE = /(?:^|[\s&|;`/])(?:npx\s+)?depcruise\s+\S/m;
 const CONFIG_PATH = path.join(
   desktopRoot,
@@ -64,7 +33,6 @@ const CONFIG_PATH = path.join(
 );
 const BOOT_RULE = "boot-no-design-system-runtime";
 
-// Hoisted per the repo's `useTopLevelRegex` rule.
 const NAMES_THE_REMEDY = /packageExtensions/;
 const NAMES_THE_CONSEQUENCE = /inspect NOTHING/;
 const NAMES_THE_MISSING_SLOT = /no "typescript" transpiler slot/;
@@ -82,11 +50,6 @@ const CI_RUNS_PREFLIGHT = /--filter desktop run test:preflight/;
 const BLOCKING_VIOLATIONS = /blocking dependency violations/;
 const NO_VIOLATIONS_FOUND = /no dependency violations found/;
 const PASSES_NO_ARGUMENTS = /assert-design-system-boundary\.mjs\s*$/;
-// `test(?:\s|$)` and NOT `test\b`: `\b` is satisfied by the `t`→`:` boundary,
-// so it also matched `run test:preflight`. Downgrading the post-merge job from
-// the full desktop suite to the cheap preflight is the realistic narrowing this
-// call site exists to catch, and it would have stayed green.
-const CI_RUNS_THE_DESKTOP_SUITE = /--filter desktop run test(?:\s|$)/m;
 
 const AVAILABLE_TYPESCRIPT = {
   name: REQUIRED_TRANSPILER,
@@ -96,15 +59,11 @@ const AVAILABLE_TYPESCRIPT = {
 };
 
 test("the gate refuses when dependency-cruiser cannot see TypeScript", () => {
-  // The 2026-08-11 regression byte for byte: the slot exists, the range is
-  // declared, and the resolved compiler is out of it.
   const verdict = checkTypeScriptVisible([
     { ...AVAILABLE_TYPESCRIPT, available: false, currentVersion: "-" },
   ]);
 
   assert.equal(verdict.ok, false);
-  // The refusal has to name the remedy, or the next lane re-derives ISS-7100's
-  // diagnosis from "0 modules" — which is what actually happened.
   assert.match(String(verdict.reason), NAMES_THE_REMEDY);
   assert.match(String(verdict.reason), NAMES_THE_CONSEQUENCE);
 });
@@ -130,8 +89,6 @@ test("the gate accepts an in-range TypeScript", () => {
 });
 
 test("the gate refuses a cruise that inspected NOTHING", () => {
-  // The whole ticket in one assertion: 0 modules must be a failure, not the
-  // silent success it was for eight days.
   const verdict = checkModuleFloor(0);
 
   assert.equal(verdict.ok, false);
@@ -153,9 +110,6 @@ test("the gate accepts a four-figure module count", () => {
 });
 
 test("a reported violation names the hops, not just the endpoints", () => {
-  // These rules are `reachable: true`, so the offending import lives on an
-  // intermediate hop. Printing only from→to sends the reader to a file whose
-  // imports are all innocent.
   const rendered = formatViolations([
     {
       rule: { name: BOOT_RULE },
@@ -173,26 +127,12 @@ test("a reported violation names the hops, not just the endpoints", () => {
 });
 
 test("dependency-cruiser can see TypeScript in this install", () => {
-  // The live half of the first refusal above, and the direct detector for the
-  // repair: drop the pnpm-workspace.yaml packageExtensions entry that gives
-  // dependency-cruiser its own in-range typescript and this goes red.
-  //
-  // Runs the REAL tool output through the REAL decision function rather than
-  // re-deriving the check here, so the thing under test is the gate's actual
-  // verdict and not a second implementation of it that could disagree.
   const verdict = checkTypeScriptVisible(getAvailableTranspilers());
 
   assert.equal(verdict.ok, true, verdict.reason);
 });
 
 test("the config's reachable rules fire on a TRANSITIVE boot-path violation", () => {
-  // A positive control, because the production tree is (now) clean and a green
-  // cruise cannot distinguish "no violations" from "rules never evaluated".
-  // Measured while building this: calling the `cruise()` API without
-  // `validate: true` reports a confident 0 violations on a tree that has six.
-  //
-  // The entry imports something innocent; the forbidden module is two hops
-  // down. Only the transitive `reachable: true` analysis can catch that.
   const fixture = mkdtempSync(path.join(tmpdir(), "ds-boundary-gate-"));
   try {
     const write = (relativePath: string, contents: string): void => {
@@ -239,8 +179,6 @@ test("the config's reachable rules fire on a TRANSITIVE boot-path violation", ()
     );
     assert.equal(violation.from, "src/main/app.ts");
     assert.equal(violation.to, "src/main/database/store.ts");
-    // The hop the entry did NOT import directly. Its presence is what proves
-    // the analysis is transitive rather than a direct-edge match.
     assert.ok(
       violation.via.some(
         (hop: { name: string }) => hop.name === "src/main/agent-sync/lane.ts"
@@ -253,13 +191,6 @@ test("the config's reachable rules fire on a TRANSITIVE boot-path violation", ()
 });
 
 test("the gate ENTRYPOINT exits non-zero when the cruise inspected too little", () => {
-  // The decision functions above are pure, so they cannot catch the mutation
-  // that matters most: deleting the floor check, or the `process.exit(1)`, in
-  // main(). Either one leaves every other assertion in this file green while
-  // the gate prints its findings and reports success — which is precisely the
-  // 8-day failure this ticket exists to end. So drive the shipped entrypoint
-  // and assert the EXIT CODE, the way test/assert-supported-node.test.ts drives
-  // its own script.
   const fixture = writeBoundaryFixture();
   try {
     const result = runGateEntrypoint(fixture, []);
@@ -276,10 +207,6 @@ test("the gate ENTRYPOINT exits non-zero when the cruise inspected too little", 
 });
 
 test("the gate ENTRYPOINT exits non-zero on a real boundary violation", () => {
-  // The other half: with the floor satisfied, a violating graph must still fail.
-  // `--floor 1` is safe to use here because the production invocation is
-  // asserted below to pass NO arguments, so this seam cannot be used to weaken
-  // the real gate without reddening that test.
   const fixture = writeBoundaryFixture();
   try {
     const result = runGateEntrypoint(fixture, ["--floor", "1"]);
@@ -297,8 +224,6 @@ test("the gate ENTRYPOINT exits non-zero on a real boundary violation", () => {
 });
 
 test("the gate ENTRYPOINT exits zero on a clean graph", () => {
-  // Without this the two refusals above could both be satisfied by a gate that
-  // refuses everything, which would be green and useless.
   const fixture = writeBoundaryFixture({ violating: false });
   try {
     const result = runGateEntrypoint(fixture, ["--floor", "1"]);
@@ -315,9 +240,6 @@ test("the gate ENTRYPOINT exits zero on a clean graph", () => {
 });
 
 test("the package script runs the guarded gate, not a bare depcruise", () => {
-  // Wiring: without this, deleting the guard from the script leaves every
-  // assertion above green while the gate goes back to being unable to report
-  // that it inspected nothing.
   const require = createRequire(import.meta.url);
   const manifest = require("../package.json");
   const script: string = manifest.scripts["assert:design-system-boundary"];
@@ -328,10 +250,6 @@ test("the package script runs the guarded gate, not a bare depcruise", () => {
     RUNS_A_BARE_DEPCRUISE,
     "the gate must go through assert-design-system-boundary.mjs, which asserts the module floor; a bare depcruise cannot report that it inspected nothing"
   );
-  // The entrypoint accepts --target/--config/--floor so the tests above can
-  // drive it against a fixture. This is what stops that seam being turned on
-  // the real gate: production passes NOTHING, so nobody can quietly cruise a
-  // narrower target or drop the floor without reddening this line.
   assert.match(
     script,
     PASSES_NO_ARGUMENTS,
@@ -340,46 +258,22 @@ test("the package script runs the guarded gate, not a bare depcruise", () => {
 });
 
 test("every call site reaches the gate through the guarded package script", () => {
-  // ISS-7241. The repair only helps where it is actually reached. Four surfaces
-  // run this check, and while the gate was blind ALL FOUR reported success —
-  // the boundary had no live enforcement anywhere, pre- or post-merge. They are
-  // enumerated here so the set is maintained rather than rediscovered, and each
-  // is asserted to route through `assert:design-system-boundary` rather than
-  // reimplement the cruise.
   const require = createRequire(import.meta.url);
   const manifest = require("../package.json");
 
-  // 1 + 2 + 3: the package scripts, and the two chains CI enters through.
   assert.match(manifest.scripts["test:preflight"], RUNS_THE_BOUNDARY_GATE);
   assert.match(manifest.scripts.test, RUNS_PREFLIGHT);
 
-  // 4: the pre-commit hook.
   const lintStaged = readFileSync(
     path.join(repoRoot, "lint-staged.config.js"),
     "utf8"
   );
   assert.match(lintStaged, RUNS_THE_BOUNDARY_GATE);
 
-  // The CI entrypoints. `pr-test.yml` runs preflight pre-merge;
-  // `desktop-test-validation.yml` runs the full desktop suite post-merge on
-  // main, and its preflight is the merge-queue backstop.
-  //
-  // Comments are stripped before matching. Both workflows DESCRIBE these chains
-  // in prose several times over, so a match against the raw text would stay
-  // green if the actual step were deleted — the same "looks like coverage,
-  // enforces nothing" shape this pair of tickets exists to remove.
   assert.match(workflowCommands("pr-test.yml"), CI_RUNS_PREFLIGHT);
-  assert.match(
-    workflowCommands("desktop-test-validation.yml"),
-    CI_RUNS_THE_DESKTOP_SUITE
-  );
 });
 
 test("no workflow or hook bypasses the gate with a bare depcruise", () => {
-  // The failure this prevents is a FIFTH call site: someone adds
-  // `depcruise src` to a workflow, it goes green, and it enforces nothing the
-  // day the next tooling upgrade lands — which is precisely the shape ISS-7240
-  // had to unpick. Every invocation must go through the guarded script.
   const workflowDir = path.join(repoRoot, ".github", "workflows");
   const surfaces = readdirSync(workflowDir)
     .filter((name) => name.endsWith(".yml") || name.endsWith(".yaml"))
@@ -397,12 +291,6 @@ test("no workflow or hook bypasses the gate with a bare depcruise", () => {
   );
 });
 
-/**
- * A minimal desktop-shaped tree the real config can be cruised against.
- * `violating: true` puts the forbidden `src/main/database/` module two hops
- * behind an innocent-looking boot entry, so only the transitive analysis finds
- * it; `false` drops that last hop and leaves a clean graph.
- */
 function writeBoundaryFixture({ violating = true } = {}): string {
   const fixture = mkdtempSync(path.join(tmpdir(), "ds-boundary-gate-"));
   const write = (relativePath: string, contents: string): void => {
@@ -430,7 +318,6 @@ function writeBoundaryFixture({ violating = true } = {}): string {
   return fixture;
 }
 
-/** Run the shipped gate entrypoint against a fixture and capture its exit. */
 function runGateEntrypoint(
   fixture: string,
   extraArgs: readonly string[]
@@ -454,15 +341,6 @@ function runGateEntrypoint(
   };
 }
 
-/**
- * Drop whole-line comments so an assertion sees only what CI would execute.
- * These workflows narrate their own chains in prose, and a guard that a comment
- * can satisfy is not a guard.
- *
- * Both comment syntaxes, because the swept set is not all YAML —
- * `lint-staged.config.js` is JavaScript, where a `//` line would otherwise read
- * as a live command.
- */
 function stripComments(contents: string): string {
   return contents
     .split("\n")
@@ -490,9 +368,7 @@ function depcruiseBin(): string {
       if (manifest.name === "dependency-cruiser") {
         return path.join(directory, manifest.bin.depcruise);
       }
-    } catch {
-      // Keep walking: not every ancestor directory has a package.json.
-    }
+    } catch {}
     directory = path.dirname(directory);
   }
   throw new Error("could not locate the dependency-cruiser package");

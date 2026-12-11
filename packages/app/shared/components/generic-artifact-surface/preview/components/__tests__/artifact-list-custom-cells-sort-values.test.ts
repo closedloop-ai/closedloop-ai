@@ -102,18 +102,15 @@ describe("genericArtifactCompare", () => {
   });
 
   it("compares a number against text as strings", () => {
-    // "10" sorts before "9" as text, the opposite of numeric order.
     expect(genericArtifactCompare(10, "9", "comments")).toBeLessThan(0);
     expect(genericArtifactCompare("10", 9, "comments")).toBeLessThan(0);
   });
 
   it("stringifies a null operand", () => {
-    // pins current behavior; looks odd because a missing value compares equal to the literal text "null" instead of sorting apart
     expect(genericArtifactCompare(null, "null", "owner")).toBe(0);
   });
 
   it("orders the version column by digit runs, not character by character", () => {
-    // Character order puts "v1.9" after "v1.10"; only the mono-id branch reverses it.
     expect(
       genericArtifactCompare("v1.9", "v1.10", "currentVersion")
     ).toBeLessThan(0);
@@ -135,9 +132,7 @@ describe("compareGenericArtifactStatus ties", () => {
 });
 
 describe("compareGenericArtifactStatus across vocabularies", () => {
-  it("decides on the root before the raw rank", () => {
-    // Triage's root sorts before Draft's, while the two vocabularies' raw ranks
-    // order them the other way round.
+  it("decides on the visible label (ISS-13971)", () => {
     const triage: GenericArtifact = {
       ...ROW,
       kind: ArtifactKind.Agent,
@@ -149,6 +144,7 @@ describe("compareGenericArtifactStatus across vocabularies", () => {
       status: ArtifactStatus.Draft,
     };
 
-    expect(compareGenericArtifactStatus(triage, draft, "asc")).toBeLessThan(0);
+    expect(compareGenericArtifactStatus(draft, triage, "asc")).toBeLessThan(0);
+    expect(compareGenericArtifactStatus(triage, draft, "desc")).toBeLessThan(0);
   });
 });

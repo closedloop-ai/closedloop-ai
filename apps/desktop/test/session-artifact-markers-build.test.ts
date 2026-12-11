@@ -1,12 +1,3 @@
-/**
- * @file session-artifact-markers-build.test.ts
- * @description ISS-7570 unit coverage for the two exports of
- * `src/main/session/session-artifact-markers.ts` — the commit/PR timeline dots.
- *
- * Deliberately NOT named `session-artifact-markers.test.ts`: that name is
- * already taken by a real-boundary suite for `artifact-link-backfill.ts` which
- * never imports this module.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import type { SessionMarker } from "../src/main/agent-sync/agent-session-sync-contract.js";
@@ -216,10 +207,6 @@ describe("buildArtifactSessionMarkers — PR gating", () => {
     assert.deepEqual(markers, []);
   });
 
-  // The gate is `pr_number == null`, mirroring the projection's
-  // `pr_number IS NOT NULL` (database/sync-source.ts). Pinned so a refactor to
-  // a truthiness check cannot silently start dropping rows. Not a claim that
-  // `#0` is a legitimate PR number — rejecting that belongs upstream.
   it("gates pr_number on presence, not truthiness", () => {
     const markers = build({
       links: [
@@ -496,11 +483,6 @@ describe("buildArtifactSessionMarkers — dedup and ordering", () => {
     assert.equal(markers.length, 2);
   });
 
-  // ISS-7570: an ASYMMETRY, pinned as the shipped behavior rather than endorsed.
-  // The commit identity is built from the trimmed repo; the PR identity is built
-  // from the raw column even though the PR gate validates the trimmed value, so
-  // one padded row splits into a second PR dot. Changing that is a production
-  // fix, not a test edit — this case is the tripwire that will surface it.
   it("normalizes the repo for the commit identity but not for the PR identity", () => {
     const commits = build({
       links: [
@@ -556,10 +538,6 @@ describe("buildArtifactSessionMarkers — dedup and ordering", () => {
     );
   });
 
-  // The contract is that the builder's internal bookkeeping does not leak, not
-  // that `SessionMarker` has exactly five keys — it already carries an optional
-  // `illustrative`, so an exact key list would break on a future public field
-  // for the wrong reason.
   it("strips the internal candidate fields from every emitted marker", () => {
     const [marker] = build({
       links: [commitLink({ sha: SHA, artifact_committed_at: SESSION_MID })],

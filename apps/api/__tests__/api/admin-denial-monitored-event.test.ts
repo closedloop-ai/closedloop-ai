@@ -1,7 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// Assigned after the imports below; the mocked middlewares read it lazily, at
-// handler-invocation time, so the hoisted factories never see the TDZ.
 let mockAuthContext: import("@/lib/auth/with-auth").AuthContext;
 
 const mocks = vi.hoisted(() => ({
@@ -40,8 +38,6 @@ vi.mock("@/lib/auth/with-auth", () => ({
       handler(mockAuthContext, request, context?.params),
 }));
 
-// Isolation only: `settings/frustration/route.ts` also imports `withAnyAuth`
-// for its ungated GET, which this suite never invokes.
 vi.mock("@/lib/auth/with-any-auth", () => ({
   withAnyAuth:
     (handler: (...args: unknown[]) => Promise<Response>) =>
@@ -86,19 +82,6 @@ mockAuthContext = createTestAuthContext({
   clerkUserId: ADMIN_GATE_CLERK_USER_ID,
 });
 
-/**
- * The `gate` / `route` / `method` each site must stamp on its emitted line,
- * keyed by the shared invocation name. This is the ONLY part of the table that
- * is specific to this suite — the requests themselves come from
- * `buildAdminGateInvocations`, so the "does the gate admit an admin" suite and
- * this "does the gate report its refusal" suite drive byte-identical requests.
- *
- * Three, not two: the organization route refuses from more than one gate, and
- * a `route`/`method` pair alone would claim route scope for gate scope.
- *
- * This table is also what makes a one-route wiring fail: implementing the event
- * on `/settings/frustration` alone leaves two of these three red.
- */
 const GATE_EXPECTATIONS: Record<
   string,
   { gate: string; method: string; route: string }
@@ -139,9 +122,6 @@ function monitoredCalls(): [string, Record<string, unknown>][] {
 describe("admin-denial monitored event (ISS-7350)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    // Process-level state: without this, the second case for a given
-    // (org, gate, reason) would be suppressed by its predecessor's window and
-    // the assertion would fail for a reason that is not the contract.
     orgAdminDenialThrottle.clear();
     mocks.organizationsService.findById.mockResolvedValue(ADMIN_GATE_ORG_ROW);
     mocks.organizationsService.findDetailById.mockResolvedValue(
@@ -168,9 +148,6 @@ describe("admin-denial monitored event (ISS-7350)", () => {
       const response = await invoke();
 
       expect(response.status).toBe(403);
-      // The event name must be the log MESSAGE, not a field: the monitor
-      // queries Datadog's reserved `message:` attribute, which metadata cannot
-      // spoof.
       expect(monitoredCalls()).toHaveLength(1);
       const [, payload] = monitoredCalls()[0];
       expect(payload).toMatchObject({
@@ -184,11 +161,6 @@ describe("admin-denial monitored event (ISS-7350)", () => {
     }
   );
 
-  /**
-   * The over-emission guard. Without it, a `reportOrgAdminDenial` call placed
-   * above the `isAdmin` branch — or one that ignores the verdict — satisfies
-   * every positive case above while paging on ordinary admin traffic.
-   */
   it.each(denialSites)(
     "stays silent when the caller IS an admin at $name",
     async ({ invoke }) => {
@@ -203,12 +175,6 @@ describe("admin-denial monitored event (ISS-7350)", () => {
     }
   );
 
-  /**
-   * A Clerk outage refuses real admins. Folding that into "non-admin" would
-   * make "no denials" and "the provider is down" read identically in the
-   * monitored stream, so `reason` must stay separable at every gate — the same
-   * property ISS-6692 pins at the route layer.
-   */
   it.each(denialSites)(
     "distinguishes a provider outage from a refusal at $name",
     async ({ invoke, gate }) => {
@@ -218,8 +184,6 @@ describe("admin-denial monitored event (ISS-7350)", () => {
 
       const response = await invoke();
 
-      // ISS-8661 gave the outage its own status; the monitored `reason` this
-      // case exists for is unchanged, and both must stay separable.
       expect(response.status).toBe(503);
       expect(monitoredCalls()).toHaveLength(1);
       const [, payload] = monitoredCalls()[0];
@@ -227,17 +191,6 @@ describe("admin-denial monitored event (ISS-7350)", () => {
     }
   );
 
-  /**
-   * #5508 review (whitlockk). Every other case in this suite clears the throttle in
-   * `beforeEach`, so none of them can observe a key COLLISION — the suite stays
-   * green with `reason` removed from `buildKey`, and a member's routine denial
-   * would then suppress the first signal of a real Clerk outage at the same
-   * gate. That is the failure the monitored stream exists to catch, and it is
-   * the one the suite could not see.
-   *
-   * This case therefore deliberately does NOT reset process state between the
-   * two denials: same org, same gate, one window, only `reason` differing.
-   */
   it("does not let a member denial suppress a provider outage at the same gate", async () => {
     const site = denialSites[0];
 
@@ -246,7 +199,6 @@ describe("admin-denial monitored event (ISS-7350)", () => {
     );
     expect((await site.invoke()).status).toBe(403);
 
-    // No `orgAdminDenialThrottle.clear()` here, on purpose.
     mocks.getOrganizationMembershipRole.mockReset();
     mocks.getOrganizationMembershipRole.mockRejectedValue(
       new Error("clerk is unreachable")
@@ -260,11 +212,6 @@ describe("admin-denial monitored event (ISS-7350)", () => {
     }
   });
 
-  /**
-   * The other half of that key: with `reason` in it, a REPEAT of the same
-   * reason at the same gate must still be suppressed. Without this, "add
-   * `reason`" and "throttle nothing at all" are indistinguishable.
-   */
   it("still suppresses a repeat of the same reason at the same gate", async () => {
     const site = denialSites[0];
 
@@ -277,13 +224,6 @@ describe("admin-denial monitored event (ISS-7350)", () => {
     expect(monitoredCalls()).toHaveLength(1);
   });
 
-  /**
-   * #5508 review (whitlockk): a suppressed count is materialised by an event, not a
-   * clock, so before the terminal drain a burst followed by quiet left its
-   * occurrences in process memory. `withAuth`'s `finally` now drains, and this
-   * pins the drain's own contract — the rollup carries the suppressed total and
-   * is marked `aggregated` so a query can tell it from a first occurrence.
-   */
   it("drains a closed window's suppressed denials as one aggregate rollup", async () => {
     const site = denialSites[0];
     mocks.getOrganizationMembershipRole.mockResolvedValue(
@@ -295,8 +235,6 @@ describe("admin-denial monitored event (ISS-7350)", () => {
     await site.invoke();
     expect(monitoredCalls()).toHaveLength(1);
 
-    // The gate is never touched again — only time passes and some other
-    // request reaches the terminal path.
     drainOrgAdminDenials(Date.now() + FIXED_WINDOW_EMISSION_WINDOW_MS * 2);
 
     expect(monitoredCalls()).toHaveLength(2);
@@ -311,8 +249,6 @@ describe("admin-denial monitored event (ISS-7350)", () => {
   });
 
   it("keeps every gate discriminator distinct across the routes", () => {
-    // `gate` is a throttle key part as well as a query facet, so two routes
-    // sharing a value would silently suppress one another's first denial.
     const gates = denialSites.map((site) => site.gate);
     expect(new Set(gates).size).toBe(gates.length);
   });
@@ -321,8 +257,6 @@ describe("admin-denial monitored event (ISS-7350)", () => {
     expect(Object.values(OrgAdminGate).sort()).toEqual(
       ["admin_only_field", "frustration_setting", "slug_change"].sort()
     );
-    // Every gate in the enum must be driven by a case above, so the population
-    // this suite proves and the population the monitor sees cannot diverge.
     expect(denialSites.map((site) => site.gate).sort()).toEqual(
       Object.values(OrgAdminGate).sort()
     );

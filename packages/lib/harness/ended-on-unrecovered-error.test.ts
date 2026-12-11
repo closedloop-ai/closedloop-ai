@@ -77,8 +77,6 @@ describe("deriveEndedOnUnrecoveredError (FEA-4187)", () => {
   });
 
   it("scans the max error timestamp, not the last array element (survives reordering/truncation)", () => {
-    // A trailing error can appear before an earlier one in the array; the derivation
-    // must use the maximum timestamp, not the last element.
     const session = createNormalizedSession({
       sessionId: "s7",
       messages: [{ role: "assistant", timestamp: ASSISTANT_LATE, text: "ok" }],

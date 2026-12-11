@@ -6,20 +6,9 @@ import {
   toLogCorrelationFields,
 } from "../trace-context";
 
-// ---------------------------------------------------------------------------
-// trace-context.ts — the no-OTel indirection the logger reads the active trace
-// through (ISS-4659).
-//
-// The contract that matters: with nothing registered this is inert, and a
-// misbehaving provider can never break a log call. Both are what keep the
-// logger safe to import from client components.
-// ---------------------------------------------------------------------------
-
 const SAMPLE_TRACE_ID = "4bf92f3577b34da6a3ce929d0e0e4736";
 const SAMPLE_SPAN_ID = "00f067aa0ba902b7";
 
-// The slot is process-wide since ISS-5857, so the unregistered state these
-// cases assert against has to be established, not assumed from a fresh module.
 beforeEach(() => {
   resetTraceContextProvider();
 });
@@ -74,12 +63,6 @@ describe("getTraceContext", () => {
 });
 
 describe("browser runtimes (ISS-5857)", () => {
-  /**
-   * The registered-symbol key is discoverable by anything sharing the realm, so
-   * this is the write a third-party script or an XSS payload can make. Spelling
-   * it out literally is the point of the test: it is the attacker's view of the
-   * key, not a second declaration of ours.
-   */
   function plantProviderOnGlobalThis(): void {
     (globalThis as Record<symbol, unknown>)[
       Symbol.for("closedloop.observability.traceContextProvider")
@@ -115,16 +98,9 @@ describe("browser runtimes (ISS-5857)", () => {
       spanId: SAMPLE_SPAN_ID,
     }));
 
-    // Read back through the SERVER module: a browser write must not become
-    // visible to the server copy sharing the same realm.
     expect(getTraceContext()).toBeUndefined();
   });
 
-  // ISS-6817 (review davetho) found this gap on the `tracing/hooks` sibling,
-  // where it was the same defect: a DELETE is a write too, and the reset was the
-  // one slot-touching function with no gate. The two slots are cleared by the
-  // same line of `resetTracingForTest`, so fixing only one would have re-opened
-  // the drift between these siblings.
   it("does not clear the slot from a browser runtime", async () => {
     plantProviderOnGlobalThis();
     vi.stubGlobal("window", {});
@@ -133,8 +109,6 @@ describe("browser runtimes (ISS-5857)", () => {
 
     browserModule.resetTraceContextProvider();
 
-    // Read back through the SERVER module: the planted value has to have
-    // survived the browser copy's reset.
     expect(getTraceContext()).toEqual({
       traceId: SAMPLE_TRACE_ID,
       spanId: SAMPLE_SPAN_ID,

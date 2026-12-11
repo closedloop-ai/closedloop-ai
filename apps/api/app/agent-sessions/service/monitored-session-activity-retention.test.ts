@@ -31,30 +31,17 @@ import {
   sessionPullRequestDetailKey,
 } from "./artifact-links/pull-request-details";
 import { PullRequestLaneDeferral } from "./artifact-links/pull-request-lane-deferral";
-import type { SessionRepositoryIdentityProbe } from "./artifact-links/shared";
+import type { SessionRepositoryIdentityProbe } from "./artifact-links/repository-authority";
 import { persistMonitoredSessionActivity } from "./monitored-session-activity";
 import { MonitoredActivityOutcome } from "./monitored-session-activity-persistence";
 import { toSessionUntrackedRepositoryTargets } from "./session-untracked-repositories";
 
 const SESSION_ARTIFACT_ID = "019ff900-0000-7000-8000-000000000004";
-/**
- * ISS-11427: inside the monitored-activity hold ceiling — the shared fixture,
- * derived from `EVENT.occurredAt` and the ceiling itself. A delivery clock PAST
- * it makes every held case here expire, which is a different contract with its
- * own cases in `monitored-activity-hold-ceiling.test.ts`.
- */
 const RECEIVED_AT = WITHIN_HOLD_CEILING;
-/**
- * ISS-10628's production shape, confirmed against the prod DB on 2026-09-18: a
- * pull request on a repository the organization holds exactly one verified
- * `github_observed_repository` row for and no installation.
- */
 const UNTRACKED_REPOSITORY = "prisma/prisma-engines";
 const UNTRACKED_PR_NUMBER = 5860;
-/** Past the 24h trusted-future skew from `RECEIVED_AT`. */
 const FUTURE_EVENT = { ...EVENT, occurredAt: "2026-08-14T13:00:00.000Z" };
 
-/** Identity known (a verified observed row), authority absent. */
 const OBSERVED_ONLY_REPOSITORY: SessionRepositoryIdentityProbe = {
   authorities: new Map([
     [
@@ -70,13 +57,11 @@ const OBSERVED_ONLY_REPOSITORY: SessionRepositoryIdentityProbe = {
   probedNames: new Set([UNTRACKED_REPOSITORY]),
 };
 
-/** The repository WAS read for and nothing at all came back. */
 const NO_IDENTITY_AT_ALL: SessionRepositoryIdentityProbe = {
   authorities: new Map(),
   probedNames: new Set([UNTRACKED_REPOSITORY]),
 };
 
-/** The organization now holds a server identity for the repository. */
 const INSTALLED_REPOSITORY: SessionRepositoryIdentityProbe = {
   authorities: new Map([
     [
@@ -92,7 +77,6 @@ const INSTALLED_REPOSITORY: SessionRepositoryIdentityProbe = {
   probedNames: new Set([UNTRACKED_REPOSITORY]),
 };
 
-/** The PR lane's output once the target finally materializes. */
 const INSTALLED_PR_DETAILS: SessionPullRequestDetailMap = new Map([
   [
     sessionPullRequestDetailKey(UNTRACKED_REPOSITORY, UNTRACKED_PR_NUMBER),
@@ -100,16 +84,11 @@ const INSTALLED_PR_DETAILS: SessionPullRequestDetailMap = new Map([
   ],
 ]);
 
-/** Both repositories read for, neither holding an identity. */
 const NO_IDENTITY_FOR_EITHER: SessionRepositoryIdentityProbe = {
   authorities: new Map(),
   probedNames: new Set([UNTRACKED_REPOSITORY, REPOSITORY]),
 };
 
-/**
- * A repository name the URL parser erases — `https://github.com/../pull/5`
- * resolves to `/pull/5`. Read for, out of scope, so it settles and is retained.
- */
 const ERASED_REPOSITORY = "..";
 const NO_IDENTITY_FOR_ERASED: SessionRepositoryIdentityProbe = {
   authorities: new Map(),
@@ -124,14 +103,6 @@ function untrackedPullRequestRef() {
   };
 }
 
-/**
- * What the PR lane reports for this suite's PR ref: it carries no head branch
- * name, so the lane recorded it before consulting repository authority and the
- * next delivery writes the row from the desktop's own facts. Stated here
- * rather than derived from `artifactRefs` — a fixture that re-derived the
- * lane's verdict could not catch the two disagreeing, which is the defect the
- * report exists to remove.
- */
 function headlessDeferrals(
   ...targets: readonly { repositoryFullName: string; prNumber: number }[]
 ) {
@@ -171,11 +142,6 @@ describe("persistMonitoredSessionActivity retention (ISS-9182)", () => {
       receivedAt: RECEIVED_AT,
     });
 
-    // The HELD side of the pair. A retained row says "no evidence could be
-    // written for this" and nothing can retract it, so filing one for a target
-    // the desktop is still re-offering would be false the moment the retry
-    // lands the atom. `retryRequired` is what keeps the evidence in play, so it
-    // is asserted here and not left to the sibling case alone.
     expect(result.retryRequired).toBe(true);
     expect(result.persistedCount).toBe(0);
     expect(tx.branchActivityAtom.createMany).not.toHaveBeenCalled();
@@ -188,9 +154,6 @@ describe("persistMonitoredSessionActivity retention (ISS-9182)", () => {
     const input = {
       organizationId: ORGANIZATION_ID,
       sessionArtifactId: SESSION_ARTIFACT_ID,
-      // A settled target beside a retry-owned sibling — the shape that makes a
-      // redelivery reachable at all. The acknowledgement is withheld per
-      // DELIVERY, so the held sibling re-offers the settled target too.
       artifactRefs: [untrackedPullRequestRef(), pullRequestRef()],
       pullRequestLane: {
         details: NO_PR_DETAILS,
@@ -210,8 +173,6 @@ describe("persistMonitoredSessionActivity retention (ISS-9182)", () => {
     await persistMonitoredSessionActivity(tx as never, input);
 
     expect(first.retryRequired).toBe(true);
-    // The writer DID run twice — the row count is held by the id it derives,
-    // not by the second delivery skipping the write.
     expect(tx.artifactActivityEvent.createMany).toHaveBeenCalledTimes(2);
     expect(retained().map((row) => row.after.repositoryFullName)).toEqual([
       UNTRACKED_REPOSITORY,
@@ -233,10 +194,6 @@ describe("persistMonitoredSessionActivity retention (ISS-9182)", () => {
       receivedAt: RECEIVED_AT,
     });
 
-    // The ACKNOWLEDGED side of the pair, and the whole point of the ordering:
-    // the delivery that stops holding a target is the delivery that files its
-    // evidence. ISS-9181's fetch-authority gate moves the production population
-    // onto this side, so what is pinned here is what it will produce.
     expect(result.retryRequired).toBe(false);
     expect(result.persistedCount).toBe(0);
     expect(retained()).toHaveLength(1);
@@ -260,18 +217,6 @@ describe("persistMonitoredSessionActivity retention (ISS-9182)", () => {
     });
   });
 
-  /**
-   * ISS-9181 and ISS-9182 on ONE delivery — the composition neither chunk
-   * could pin on its own, because they were built in separate worktrees.
-   * Before ISS-9181 an observation-only PR target was held forever, so the
-   * retention every other case here asserts had no way to reach this
-   * population at all; after it, the delivery that finally acknowledges the
-   * target is the same delivery that files its evidence.
-   *
-   * `observedOnlyAlongside` names the unfetchable repository beside an
-   * installation-backed one, so a gate that answered globally rather than per
-   * repository would take the other name's authority and fail here.
-   */
   it("acknowledges and retains an observation-only PR target on one delivery", async () => {
     const { tx, retained } = unresolvableTx();
 
@@ -281,8 +226,6 @@ describe("persistMonitoredSessionActivity retention (ISS-9182)", () => {
       artifactRefs: [{ ...untrackedPullRequestRef(), branchName: "feat/head" }],
       pullRequestLane: {
         details: NO_PR_DETAILS,
-        // NAMED, so the lane attempted the head branch and it would not
-        // materialize — the one deferral the fetch-authority gate reaches.
         deferrals: laneDeferrals({
           repositoryFullName: UNTRACKED_REPOSITORY,
           prNumber: UNTRACKED_PR_NUMBER,
@@ -293,8 +236,6 @@ describe("persistMonitoredSessionActivity retention (ISS-9182)", () => {
       receivedAt: RECEIVED_AT,
     });
 
-    // The acknowledgement half: not retry-owned, and counted under the member
-    // ISS-9181 split out rather than folded into a provider absence.
     expect(result).toMatchObject({
       retryRequired: false,
       persistedCount: 0,
@@ -303,7 +244,6 @@ describe("persistMonitoredSessionActivity retention (ISS-9182)", () => {
         1
       ),
     });
-    // The retention half, on that same delivery.
     expect(tx.branchActivityAtom.createMany).not.toHaveBeenCalled();
     expect(retained()).toHaveLength(1);
     expect(retained()[0]?.after).toMatchObject({
@@ -326,8 +266,6 @@ describe("persistMonitoredSessionActivity retention (ISS-9182)", () => {
       ],
       pullRequestLane: {
         details: NO_PR_DETAILS,
-        // `monitoredActivityOnly`, so `collectPullRequestRefs` excludes it and
-        // the lane never ran over this identity at all.
         deferrals: NO_PR_LANE_DEFERRALS,
       },
       repositoryIdentity: OBSERVED_ONLY_REPOSITORY,
@@ -364,10 +302,6 @@ describe("persistMonitoredSessionActivity retention (ISS-9182)", () => {
       receivedAt: RECEIVED_AT,
     });
 
-    // The sibling case above is this one with an in-boundary `occurredAt`, and
-    // it retains. A transport-only ref is the one candidate the pipeline used
-    // to settle without the trust partition ever seeing its timestamp, so the
-    // producer's clock alone decided the date on a row nothing can retract.
     expect(result.futureRejectedCount).toBe(1);
     expect(result.retryRequired).toBe(true);
     expect(
@@ -400,8 +334,6 @@ describe("persistMonitoredSessionActivity retention (ISS-9182)", () => {
 
     expect(settled.retryRequired).toBe(false);
     expect(retained()).toHaveLength(1);
-    // The untracked-repository reader parses the row this retraction later
-    // matches, through the same schema, so it must accept it too.
     expect(toSessionUntrackedRepositoryTargets(retained())).toEqual({
       targets: [
         {
@@ -414,16 +346,12 @@ describe("persistMonitoredSessionActivity retention (ISS-9182)", () => {
       unreadableRowCount: 0,
     });
 
-    // The org state changes, not the delivery: the repository is now one this
-    // organization holds an identity for and the PR lane materializes the row.
-    // No retry was owed, so nothing but this reconciliation is watching.
     await persistMonitoredSessionActivity(tx as never, {
       organizationId: ORGANIZATION_ID,
       sessionArtifactId: SESSION_ARTIFACT_ID,
       artifactRefs: refs,
       pullRequestLane: {
         details: INSTALLED_PR_DETAILS,
-        // The lane materialized the row this time, so it defers nothing.
         deferrals: NO_PR_LANE_DEFERRALS,
       },
       repositoryIdentity: INSTALLED_REPOSITORY,
@@ -485,9 +413,6 @@ describe("persistMonitoredSessionActivity retention (ISS-9182)", () => {
       receivedAt: RECEIVED_AT,
     });
 
-    // The evidence still lands, carrying the name the producer claimed — only
-    // the LINK is absent, because no path segment can hold `..`. Omitted, not
-    // null: `MonitoredActivityRetainedSnapshot` declares absence by omission.
     expect(retained()).toHaveLength(1);
     expect(retained()[0]?.after.repositoryFullName).toBe(ERASED_REPOSITORY);
     expect(retained()[0]?.after).not.toHaveProperty("url");
@@ -539,8 +464,6 @@ describe("persistMonitoredSessionActivity retention (ISS-9182)", () => {
 
   it("fails the delivery when a candidate reaches the end of the pipeline unaccounted", async () => {
     const { tx, retained } = unresolvableTx();
-    // The store silently keeps nothing. The guard reads what the DATABASE
-    // holds, so this is the shape a dropped candidate actually has.
     tx.artifactActivityEvent.createMany.mockResolvedValue({ count: 0 });
 
     await expect(
@@ -585,8 +508,6 @@ describe("persistMonitoredSessionActivity retention (ISS-9182)", () => {
       receivedAt: RECEIVED_AT,
     });
 
-    // One fixture repository cannot tell a per-target key from a per-session
-    // one, so the delivery names two.
     expect(
       retained()
         .map((row) => row.after.repositoryFullName)

@@ -1,4 +1,5 @@
 import { FEATURE_FLAG_OVERRIDES_STORAGE_KEY } from "@repo/api/src/types/feature-flag-overrides";
+import { WEB_GUIDED_ONBOARDING_REQUIRED_PHASES_FLAG_KEY } from "@repo/api/src/types/web-guided-onboarding-required-phases-flag";
 import { createMemoryNavigation } from "@repo/navigation/memory-adapter";
 import { NavigationProvider } from "@repo/navigation/provider";
 import { act, cleanup, render, screen, within } from "@testing-library/react";
@@ -32,10 +33,10 @@ import { FEATURE_FLAGS_DEV_TOOLS_SECTION } from "../../lib/feature-flags-dev-too
 import { DevToolsOverlay } from "../dev-tools-overlay";
 
 const CHECKED_FLAG = "session-trace-tab";
-const OTHER_CHECKED_FLAG = "artifact-tags";
+const OTHER_CHECKED_FLAG = "agentsNav";
 const UNSET_FLAG = SESSIONS_PROJECT_FACET_FEATURE_FLAG_KEY;
 const UNKNOWN_FLAG = GOOGLE_DRIVE_FEATURE_FLAG_KEY;
-const RESTRICTION_FLAG = "compute-target-signing";
+const RESTRICTION_FLAG = WEB_GUIDED_ONBOARDING_REQUIRED_PHASES_FLAG_KEY;
 const REGISTRY = createDevToolsRegistry([FEATURE_FLAGS_DEV_TOOLS_SECTION]);
 const ON = DEV_TOOLS_SETTING_LABELS[DevToolsSetting.On];
 const OFF = DEV_TOOLS_SETTING_LABELS[DevToolsSetting.Off];
@@ -46,12 +47,6 @@ afterEach(() => {
   localStorage.removeItem(FEATURE_FLAG_OVERRIDES_STORAGE_KEY);
 });
 
-/**
- * Mounts the real feature-flags section with an adapter whose production values
- * are known: the checked flag is ON in production, the other checked flag OFF,
- * the unset flag reported `false` as both shells' adapters report a flag unset
- * in production, and every other flag not answered yet (`undefined`).
- */
 function renderFlagsOverlay() {
   const navigation = createMemoryNavigation({ initialPath: "/sessions" });
   render(

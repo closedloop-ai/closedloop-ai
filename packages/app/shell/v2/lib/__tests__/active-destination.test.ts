@@ -10,9 +10,6 @@ describe("isActiveDestination", () => {
   });
 
   it("is not active on a sibling whose path the destination prefixes", () => {
-    // The whole reason the rule is not a bare `startsWith`: a manifest holding
-    // both lights two rows at once, and the component renders whatever manifest
-    // it is handed.
     expect(isActiveDestination("/acme/issues-archive", "/acme/issues")).toBe(
       false
     );

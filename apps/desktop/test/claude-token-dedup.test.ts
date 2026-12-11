@@ -1,20 +1,9 @@
-/**
- * @file claude-token-dedup.test.ts
- * @description Claude parser token dedup (FEA-1459 Fix 1).
- * Split out of the former fea1459-attribution-accuracy.test.ts (FEA-2235 D2).
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { parseSessionFile as parseClaudeFile } from "../src/main/collectors/claude/claude-parser.js";
 import { writeClaudeTranscript } from "./normalized-session-test-utils.js";
 
-// ═══════════════════════════════════════════════════════════════════════════
-// AREA 1: Claude parser token dedup (Fix 1)
-// ═══════════════════════════════════════════════════════════════════════════
-
 test("Claude dedup: one API turn spanning N lines counts usage ONCE", async () => {
-  // 3 lines sharing the same message.id + requestId with identical usage.
-  // Only content blocks differ (thinking, text, tool_use).
   const filePath = writeClaudeTranscript("dedup-single-turn", [
     {
       type: "user",
@@ -85,7 +74,6 @@ test("Claude dedup: one API turn spanning N lines counts usage ONCE", async () =
   const parsed = await parseClaudeFile(filePath);
   assert.ok(parsed);
 
-  // tokensByModel counts usage ONCE (not 3x).
   assert.deepEqual(parsed.tokensByModel["claude-opus-4-5"], {
     input: 200,
     output: 100,
@@ -93,23 +81,15 @@ test("Claude dedup: one API turn spanning N lines counts usage ONCE", async () =
     cacheWrite: 25,
   });
 
-  // tokenSeries has ONE record with the FIRST line's timestamp.
   assert.equal(parsed.tokenSeries.length, 1);
   assert.equal(parsed.tokenSeries[0].timestamp, "2026-06-07T10:00:05.000Z");
 
-  // messageTimestamps has one entry per turn.
   assert.equal(parsed.messageTimestamps.length, 1);
 
-  // assistantMessages == number of turns (1, not 3).
   assert.equal(parsed.assistantMessages, 1);
 });
 
 test("Claude parser drops an unsafe token snapshot and keeps parsing (no abort)", async () => {
-  // A single assistant turn whose `cache_read` counter exceeds the JS-safe
-  // storage contract (`InvalidTokenCountError`). Before FEA-2717's graceful
-  // degradation this aborted the whole transcript; now that ONE event's usage is
-  // dropped and the message text/model still render — a small token-total gap,
-  // not a lost conversation.
   const badTokenLine = {
     type: "assistant",
     timestamp: "2026-06-07T10:00:05.000Z",
@@ -127,7 +107,6 @@ test("Claude parser drops an unsafe token snapshot and keeps parsing (no abort)"
       content: [{ type: "text", text: "response text" }],
     },
   };
-  // A LATER good assistant turn whose usage must still be counted.
   const goodTokenLine = {
     type: "assistant",
     timestamp: "2026-06-07T10:00:08.000Z",
@@ -157,14 +136,11 @@ test("Claude parser drops an unsafe token snapshot and keeps parsing (no abort)"
 
   const parsed = await parseClaudeFile(filePath);
   assert.ok(parsed);
-  // The transcript renders (was previously blanked by the abort).
   const texts = parsed.messages
     .map((m) => m.text)
     .filter((t): t is string => t != null);
   assert.ok(texts.includes("response text"));
   assert.ok(texts.includes("safe response"));
-  // Only the good event's usage is counted; the bad snapshot is dropped
-  // (not rounded, not zeroed, not aborted).
   assert.deepEqual(parsed.tokensByModel["claude-opus-4-5"], {
     input: 20,
     output: 7,
@@ -174,7 +150,6 @@ test("Claude parser drops an unsafe token snapshot and keeps parsing (no abort)"
 });
 
 test("Claude dedup: progressive-snapshot — last-occurrence-wins", async () => {
-  // Same key but usage values GROW across lines.
   const filePath = writeClaudeTranscript("dedup-progressive", [
     {
       type: "user",
@@ -220,7 +195,6 @@ test("Claude dedup: progressive-snapshot — last-occurrence-wins", async () => 
   const parsed = await parseClaudeFile(filePath);
   assert.ok(parsed);
 
-  // Last-occurrence-wins: final values (200/150/30/15), not first or sum.
   assert.deepEqual(parsed.tokensByModel["claude-opus-4-5"], {
     input: 200,
     output: 150,
@@ -228,14 +202,11 @@ test("Claude dedup: progressive-snapshot — last-occurrence-wins", async () => 
     cacheWrite: 15,
   });
 
-  // tokenSeries uses firstTs (the first line's timestamp).
   assert.equal(parsed.tokenSeries[0].timestamp, "2026-06-07T10:00:05.000Z");
-  // But carries the last-wins values.
   assert.equal(parsed.tokenSeries[0].output, 150);
 });
 
 test("Claude dedup: lines with no message.id use uuid fallback, never collapse together", async () => {
-  // Two distinct id-less usage lines must NOT collapse together.
   const filePath = writeClaudeTranscript("dedup-no-msgid", [
     {
       type: "user",
@@ -277,7 +248,6 @@ test("Claude dedup: lines with no message.id use uuid fallback, never collapse t
   const parsed = await parseClaudeFile(filePath);
   assert.ok(parsed);
 
-  // Two separate turns -> both counted.
   assert.deepEqual(parsed.tokensByModel["claude-opus-4-5"], {
     input: 400,
     output: 250,
@@ -310,8 +280,6 @@ test("Claude dedup: <synthetic> model lines are ignored", async () => {
         content: [{ type: "text", text: "synthetic" }],
       },
     },
-    // The positive control: a genuine turn the parser MUST count, so the
-    // assertion below distinguishes "skipped `<synthetic>`" from "parsed nothing".
     {
       type: "assistant",
       timestamp: "2026-06-07T10:00:10.000Z",
@@ -334,10 +302,6 @@ test("Claude dedup: <synthetic> model lines are ignored", async () => {
   const parsed = await parseClaudeFile(filePath);
   assert.ok(parsed);
 
-  // No tokens attributed to the synthetic line — and the real-model turn beside
-  // it IS attributed. Without that second turn this asserts only an absence, so
-  // a parser that read nothing at all would satisfy it just as well as one that
-  // correctly skipped `<synthetic>`.
   assert.deepEqual(parsed.tokensByModel, {
     "claude-opus-4-5": { input: 100, output: 50, cacheRead: 0, cacheWrite: 0 },
   });

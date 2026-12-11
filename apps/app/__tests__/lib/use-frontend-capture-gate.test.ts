@@ -19,7 +19,6 @@ const STAFF_USER: MockUser = {
 };
 let mockUser: MockUser = STAFF_USER;
 let mockIsLoaded = true;
-let mockFlagEnabled = true;
 let mockFlagsSettledForUser = true;
 
 vi.mock("@repo/analytics/client", () => ({
@@ -36,7 +35,7 @@ vi.mock("@repo/analytics/client", () => ({
   }),
   useFeatureFlag: (flag: string) => ({
     key: flag,
-    enabled: mockFlagEnabled,
+    enabled: false,
     variant: undefined,
     payload: undefined,
   }),
@@ -63,7 +62,6 @@ async function loadHook() {
 beforeEach(() => {
   mockUser = STAFF_USER;
   mockIsLoaded = true;
-  mockFlagEnabled = true;
   mockFlagsSettledForUser = true;
   mockPostHogConfigured.value = true;
 });
@@ -73,7 +71,7 @@ afterEach(() => {
 });
 
 describe("useFrontendCaptureGate", () => {
-  it("starts PostHog and Datadog capture for flagged staff users", async () => {
+  it("starts PostHog and Datadog capture for staff users", async () => {
     const useFrontendCaptureGate = await loadHook();
 
     renderHook(() => useFrontendCaptureGate(), {
@@ -85,24 +83,11 @@ describe("useFrontendCaptureGate", () => {
     expect(mockEnableDatadog).toHaveBeenCalledWith("user-123");
   });
 
-  it("does nothing when the flag is disabled", async () => {
-    mockFlagEnabled = false;
-    const useFrontendCaptureGate = await loadHook();
-
-    renderHook(() => useFrontendCaptureGate(), {
-      wrapper: WebFeatureFlagProvider,
-    });
-
-    expect(mockStartSessionRecording).not.toHaveBeenCalled();
-    expect(mockEnableDatadog).not.toHaveBeenCalled();
-  });
-
-  it("starts PostHog but keeps Datadog staff-scoped for flagged customers", async () => {
+  it("starts PostHog but keeps Datadog staff-scoped for customers", async () => {
     mockUser = {
       id: "user-999",
       primaryEmailAddress: { emailAddress: "customer@acme.com" },
     };
-    mockFlagEnabled = true;
     const useFrontendCaptureGate = await loadHook();
 
     renderHook(() => useFrontendCaptureGate(), {
@@ -137,9 +122,8 @@ describe("useFrontendCaptureGate", () => {
     expect(mockEnableDatadog).not.toHaveBeenCalled();
   });
 
-  it("does not record from an anonymous flag before the user's flags settle", async () => {
+  it("does not record before the user's flags settle", async () => {
     mockFlagsSettledForUser = false;
-    mockFlagEnabled = true;
     const useFrontendCaptureGate = await loadHook();
 
     const { rerender } = renderHook(() => useFrontendCaptureGate(), {
@@ -147,13 +131,12 @@ describe("useFrontendCaptureGate", () => {
     });
 
     expect(mockStartSessionRecording).not.toHaveBeenCalled();
+    expect(mockEnableDatadog).not.toHaveBeenCalled();
 
     mockFlagsSettledForUser = true;
-    mockFlagEnabled = false;
     rerender();
 
-    expect(mockStartSessionRecording).not.toHaveBeenCalled();
-    expect(mockEnableDatadog).not.toHaveBeenCalled();
+    expect(mockStartSessionRecording).toHaveBeenCalledTimes(1);
   });
 
   it("stops all added capture when unmounted", async () => {

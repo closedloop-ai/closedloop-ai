@@ -8,16 +8,11 @@ import { SESSIONS_NOUN } from "../../lib/sessions-noun";
 import { sessionsFavoriteBulkActions } from "./sessions-bulk-favorite-action";
 import type { SessionsFavoriteController } from "./sessions-list-interactions";
 
-/**
- * The Sessions rail's operations over selected rows. A registry builder owns
- * its full composition; legacy descriptor arrays still prepend favouriting.
- */
 export function sessionsListBulkActions({
   actions,
   favorites,
   selectedRows,
 }: {
-  /** Legacy descriptors or the registry's selected-row action builder. */
   actions?:
     | readonly TableBulkActionDescriptor[]
     | ((
@@ -35,17 +30,14 @@ export function sessionsListBulkActions({
   ];
 }
 
-/**
- * The Sessions list on the shared selection owner. ISS-9107: selection exists
- * to feed a bulk OPERATION, so a host with neither favourites nor a bulk action
- * gets none, and no rail whose only control undoes itself.
- */
 export function useSessionsListBulkSelection({
   bulkActions,
   controller,
   favorites,
   reconcileVisibleRows,
   rows,
+  rowsIncomplete,
+  rowsLoading,
 }: {
   bulkActions?:
     | readonly TableBulkActionDescriptor[]
@@ -56,6 +48,8 @@ export function useSessionsListBulkSelection({
   favorites?: SessionsFavoriteController;
   reconcileVisibleRows: boolean;
   rows: readonly SessionTableRow[];
+  rowsIncomplete: boolean;
+  rowsLoading: boolean;
 }) {
   return useListBulkSelection({
     actions: (selectedRows) =>
@@ -69,9 +63,10 @@ export function useSessionsListBulkSelection({
       Boolean(favorites) ||
       typeof bulkActions === "function" ||
       (bulkActions?.length ?? 0) > 0,
-    getRowLabel: (row) => row.name,
     noun: SESSIONS_NOUN,
     reconcileVisibleRows,
     rows,
+    rowsIncomplete,
+    rowsLoading,
   });
 }

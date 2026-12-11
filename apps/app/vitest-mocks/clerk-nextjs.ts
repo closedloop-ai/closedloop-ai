@@ -1,4 +1,3 @@
-// Mock for @clerk/nextjs in tests
 import type { ReactNode } from "react";
 
 export const useAuth = () => ({

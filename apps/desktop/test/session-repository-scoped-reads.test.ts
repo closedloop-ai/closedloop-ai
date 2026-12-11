@@ -1,23 +1,3 @@
-/**
- * @file session-repository-scoped-reads.test.ts
- * @description ISS-5625: the Repository facet's pre-hydration id read resolves
- * identity per DISTINCT `(cwd, repo_full_name)` pair and selects the ids in SQL.
- *
- * Two things the rewrite must not break, and one it adds:
- *
- * - Distinct worktrees of ONE repo must still all match. The pair-key grouping
- *   is the seam where a repo represented by several cwds could silently lose
- *   every cwd but one, so the fixture gives `acme/app` two.
- * - A row with no resolvable identity (null/empty/whitespace `repo_full_name`
- *   with no cwd to live-resolve) renders "Unknown" and must stay out — the
- *   NULL→`''` collapse the pair key performs is only safe because
- *   `resolveRepositoryFullNameStoredFirst` cannot tell those apart either.
- * - `options.limit` bounds the id read itself, in the same order the caller's
- *   own cap is measured in.
- *
- * Every fixture cwd is deliberately absent from disk, so identity comes from
- * the stored name alone and the read never touches git.
- */
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -37,7 +17,6 @@ const SESSION_ROWS: {
   repoFullName: string | null;
   updatedAt: string;
 }[] = [
-  // Newest first — three rows with no resolvable identity, then the two repos.
   {
     id: "s-blank",
     cwd: null,
@@ -155,11 +134,6 @@ test("ISS-5625: a blank stored name is keyed as absent, so the live-resolved row
       now: () => "2026-07-10T00:00:00.000Z",
     });
     try {
-      // A whitespace-only stored name is what `resolveRepositoryFullNameStoredFirst`
-      // treats as ABSENT and what `applyRepoFullNameFillBacks` is entitled to
-      // overwrite — so the pair key must normalize it away, or this row keys as
-      // its own private worktree and the fill-back silently re-keys it away
-      // again on the very next page read.
       await db.run(
         "INSERT INTO sessions (id, status, started_at, updated_at, cwd, repo_full_name) VALUES ('s-blank-stored','inactive',?,?,?,'   ')",
         "2026-07-01T00:00:00.000Z",
@@ -185,19 +159,6 @@ test("ISS-5625: a blank stored name is keyed as absent, so the live-resolved row
 const GROUPED_RESOLUTION_SQL = /GROUP BY pair_key/;
 const MATCHED_PAIR_SQL = /json_each/;
 
-/**
- * The once-per-distinct-pair property is not observable from the returned ids —
- * resolving per row and resolving per pair select the SAME sessions, which is
- * the whole point of the change — and it must not be measured by timing. What
- * is observable at the store boundary is the shape of the reads the function
- * issues, so this pins that: one grouped statement carrying no session id, then
- * the id selection. A revert to the per-row loop collapses both into a single
- * `s.id`-bearing statement and fails here.
- *
- * The pair keys are opaque to the code under test — it echoes whatever the
- * grouped read returned into the second statement — so the fixture uses plain
- * readable strings rather than reproducing the SQL key encoding.
- */
 test("ISS-5625: identity resolves from one grouped read, ids from a second", async () => {
   const statements: string[] = [];
   const reader = {

@@ -1,10 +1,3 @@
-/**
- * `credentialFailure` and `providerFailure` translate a GitHub credential
- * denial or a thrown provider error into the wire-shaped
- * `DesktopGithubPullRequestServiceFailure` the desktop client renders. No
- * existing test covered this file; these pin every reason/stage/status
- * combination the two functions branch on.
- */
 import {
   DesktopGithubPullRequestErrorCode,
   DesktopGithubPullRequestReason,
@@ -110,9 +103,6 @@ describe("credentialFailure", () => {
   });
 
   it("falls back to a retryable 503 transient failure for every other denial reason", () => {
-    // Covers the implicit else of all three denial checks at once: Unavailable
-    // matches none of NotConnected/Revoked, InsufficientScope/OrgRestricted/
-    // NoInstallation, or RateLimited.
     const result = credentialFailure(GitHubAccessDenialReason.Unavailable);
 
     expect(result).toEqual({
@@ -147,12 +137,6 @@ describe("providerFailure", () => {
       burnRetryBudget: false,
       status: 401,
     });
-    // `toEqual` alone treats a `denial: undefined` / `retryAfterSeconds:
-    // undefined` own property as equal to the key being absent, so it cannot
-    // tell "the optional-field spread was skipped" apart from "the spread ran
-    // and produced undefined". `providerFailure` never passes either field to
-    // `serviceFailure`, so both keys must be genuinely absent, not merely
-    // undefined-valued.
     expect(result).not.toHaveProperty("denial");
     expect(result).not.toHaveProperty("retryAfterSeconds");
   });
@@ -235,9 +219,6 @@ describe("providerFailure", () => {
   });
 
   it("maps a 422 at the create stage with a usable provider message to pull-request-already-exists", () => {
-    // pins current behavior; looks odd because a 422 is reported to the
-    // caller as HTTP 409 — this branch treats "unprocessable" as the same
-    // ambiguous-conflict signal as an actual 409 on pull request creation.
     const result = providerFailure(
       {
         status: 422,
@@ -285,8 +266,6 @@ describe("providerFailure", () => {
 
   it("falls back to the default rejection message when the provider payload does not match the expected error shape", () => {
     const result = providerFailure(
-      // `response` is not an object, so the outer provider-error schema fails
-      // to parse and no message can be extracted from it.
       { status: 422, response: "not-an-object" },
       DesktopGithubPullRequestStage.ApiUpdate,
       NOW
@@ -325,14 +304,6 @@ describe("providerFailure", () => {
   });
 
   it("treats a whitespace-only provider message as absent and falls back to the default rejection message", () => {
-    // pins current behavior: `sanitizeProviderText` is not exported, and its
-    // only caller only ever branches on the TRUTHINESS of its return value
-    // (`if (sanitized) { return sanitized; }`), never on whether that value is
-    // `null` versus `""`. A whitespace-only message sanitizes to `""` either
-    // way it is produced, so there is no test reachable through the exported
-    // functions that can tell "returned null early" apart from "fell through
-    // and returned the empty string" for this input — both are falsy and both
-    // fall back to the same default message.
     const result = providerFailure(
       { status: 422, response: { data: { message: "   " } } },
       DesktopGithubPullRequestStage.ApiUpdate,
@@ -367,8 +338,6 @@ describe("providerFailure", () => {
 
   it("falls back to the default rejection message when the provider payload's message field is not a string", () => {
     const result = providerFailure(
-      // The outer shape parses (an unknown `data` is always accepted), but the
-      // inner error-data schema rejects a non-string `message`.
       { status: 422, response: { data: { message: 123 } } },
       DesktopGithubPullRequestStage.ApiUpdate,
       NOW
@@ -409,9 +378,6 @@ describe("providerFailure", () => {
   });
 
   it("passes a message of exactly 300 characters through whole, with no truncation marker", () => {
-    // The boundary itself: 300 is the max length that must NOT be truncated.
-    // A test at 310 characters cannot distinguish `<=` from `<` here, since
-    // both reject a message that far over the limit the same way.
     const exactLengthMessage = "x".repeat(300);
 
     const result = providerFailure(

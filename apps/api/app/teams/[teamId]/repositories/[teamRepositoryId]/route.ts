@@ -12,10 +12,6 @@ import { requireTeamRole } from "../../../require-team-role";
 import { teamsService } from "../../../service";
 import { updateTeamRepositoryValidator } from "../../../validators";
 
-/**
- * PUT /teams/:teamId/repositories/:teamRepositoryId - Update default/primary flags
- * for a team repository. Requires team admin role.
- */
 export const PUT = withAuth<
   TeamRepository,
   "/teams/[teamId]/repositories/[teamRepositoryId]"
@@ -52,10 +48,6 @@ export const PUT = withAuth<
   }
 });
 
-/**
- * DELETE /teams/:teamId/repositories/:teamRepositoryId - Remove a repository
- * from a team's curated list. Requires team admin role.
- */
 export const DELETE = withAuth<
   { deleted: true },
   "/teams/[teamId]/repositories/[teamRepositoryId]"

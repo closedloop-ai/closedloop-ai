@@ -10,36 +10,11 @@ import { GitHubLogo } from "../../shared/feature-flags/github-logo";
 export type AuthMethod = "github" | "google" | "email";
 
 type AuthMethodsProps = {
-  /**
-   * Fired when the user picks a method. The host runs the real Clerk / loopback
-   * OAuth flow and reflects progress via `pendingMethod` — this component never
-   * simulates the round-trip.
-   */
   onSelect: (method: AuthMethod, email?: string) => void;
-  /**
-   * Controlled in-flight method (host-owned): drives the spinner and disables
-   * the actions while the real flow runs.
-   */
   pendingMethod?: AuthMethod | null;
-  /** Email submit label, e.g. "Create account with email" vs "Continue with email". */
   emailCtaLabel?: string;
 };
 
-/**
- * Canonical GitHub-first sign-in hierarchy (PRD-532 §5.2; matches the
- * `desktop-onboarding` and `sign-in` prototypes): GitHub is the single filled
- * primary above the divider, Google is de-emphasized to outline, and email is a
- * secondary Continue — so no two actions compete as primary. Surface-agnostic:
- * the host wires `onSelect` to the real auth flow and owns the in-flight state
- * via `pendingMethod`.
- *
- * ISS-5954: the method set is fixed — GitHub, Google, AND email, always. The
- * retired per-host `showEmail` opt-out is how the desktop surfaces drifted into
- * offering different products; a capability prop that does not exist cannot be
- * forgotten. Desktop reaches this through the shared guided-onboarding account
- * step, the same mount web uses — ISS-10246 deleted the `DesktopAuthMethods`
- * wrapper with the legacy Settings → Account tab that was its last consumer.
- */
 export function AuthMethods({
   onSelect,
   pendingMethod = null,

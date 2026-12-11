@@ -19,12 +19,6 @@ import {
   VibeEnvironmentState,
 } from "../scripts/vibe-environment";
 
-/*
- * ISS-11785: the ORDER an empty preview schema is built in. Every collaborator is
- * injected and appends to one step log, so each case asserts the whole sequence:
- * a step that moved, vanished or ran twice changes the log.
- */
-
 const URL = "postgres://x";
 const PREVIEW_SCHEMA = "preview_feat_iss_11785_abc12345";
 const BRANCH = "feat/iss-11785";
@@ -317,7 +311,6 @@ describe("an empty preview schema is built around a clone of public (ISS-11785)"
 });
 
 describe("one pipeline at a time per clone-first preview (ISS-11785, review: tamsinb)", () => {
-  /** A gate that serializes per lock key, as Postgres advisory locks do. */
   function keyedLockGate() {
     const tails = new Map<number | undefined, Promise<unknown>>();
     return vi.fn(

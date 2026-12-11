@@ -2,7 +2,6 @@ import type { User } from "@repo/api/src/types/user";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AuthContext } from "@/lib/auth/with-auth";
 
-// Create a mock authContext that tests can configure
 let mockAuthContext: AuthContext = {
   user: makeUser({ id: "test-user", organizationId: "test-org" }),
   clerkUserId: "clerk_test",
@@ -11,7 +10,6 @@ let mockAuthContext: AuthContext = {
   apiKeyScopes: undefined,
 };
 
-// Module-level mocks
 vi.mock("@/lib/auth/with-auth", () => ({
   withAuth:
     (handler: (...args: unknown[]) => Promise<Response>) =>
@@ -32,7 +30,6 @@ import {
 beforeEach(() => {
   vi.clearAllMocks();
 
-  // Configure mock auth context
   mockAuthContext = createTestAuthContext({
     user: makeUser({ organizationId: "test-org-id" }),
   });
@@ -113,7 +110,6 @@ describe("GET /api/users", () => {
   });
 
   it("excludes inactive users", async () => {
-    // Mock service returns only active users (inactive users not included)
     const mockActiveUsers = [
       makeUser({
         id: "1",
@@ -136,7 +132,6 @@ describe("GET /api/users", () => {
     expect(response.status).toBe(200);
     const json = await response.json();
     expect(json.success).toBe(true);
-    // Should not include inactive users
     expect(json.data.length).toBe(1);
     expect(json.data[0].active).toBe(true);
   });

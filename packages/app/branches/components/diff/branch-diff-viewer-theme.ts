@@ -1,12 +1,5 @@
 import type { ReactDiffViewerStylesOverride } from "react-diff-viewer-continued";
 
-/**
- * Shared react-diff-viewer-continued theme for branch file diffs.
- *
- * The values are expressed with design-system CSS variables so the same
- * presentational viewer works in the web app and the desktop renderer.
- */
-
 type DiffViewerVars = {
   diffViewerBackground: string;
   diffViewerColor: string;
@@ -53,7 +46,6 @@ const sharedLineStyles = {
   },
 } as const;
 
-/** Diff viewer styles used by branch review and desktop branch-file previews. */
 export const branchDiffViewerStyles = {
   variables: {
     light: makeDiffVars(),

@@ -1,21 +1,5 @@
-/**
- * ISS-12454, marisolashgrove review: filing one row from the grid must not throw
- * away the rest of a bulk selection.
- *
- * A `CommandItem` renders as `div role=option`, which
- * `INTERACTIVE_CELL_CONTENT_SELECTOR` does not list, and the picker's content is
- * portaled — but React bubbles the synthetic click out of the portal to the
- * row's own `onClick`, so `isInteractiveRowClickTarget` answered false and
- * `resolveGridRowSelection` replaced the whole selection with this one row. The
- * trigger was never the problem; it is a `button`.
- *
- * Driven through the REAL seam and the REAL surface, which is the only shape
- * that can see this: the sibling write suite mounts `SyncedSessionsTable`, which
- * has no selection model, and a stand-in `renderProjects` would not contain the
- * popover whose markup is the defect.
- */
-
 import { ArtifactType } from "@repo/api/src/types/artifact";
+import { ArtifactStatusEditSurface } from "@repo/api/src/types/artifact-status-contract";
 import { DEFAULT_SESSION_FACET_FILTERS } from "@repo/app/agents/lib/session-filter-adapter";
 import type { SessionTableRow } from "@repo/app/agents/lib/session-list-row";
 import { SESSIONS_PROJECTS_COLUMN_ID } from "@repo/app/agents/lib/sessions-table-columns";
@@ -23,7 +7,7 @@ import { DEFAULT_DATE_RANGE } from "@repo/app/shared/lib/format-utils";
 import type { FixtureRequestContext } from "@repo/app/shared/storybook/fixture-fetch";
 import { stubContainerWidthPx } from "@repo/app/test/mocks/container-width";
 import { EMPTY_TABLE_GROUPING } from "@repo/design-system/components/ui/table-toolbar-model";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
@@ -50,8 +34,8 @@ const PROJECT_B = {
   name: "Developer Tooling",
   slug: "PRO-2",
 };
-/** Comfortably above `CARD_FALLBACK_BREAKPOINT` (768), so the grid path renders. */
 const GRID_CONTAINER_WIDTH_PX = 1440;
+const NARROW_CONTAINER_WIDTH_PX = 600;
 
 const VIEW: SessionsListViewState = {
   dateRange: DEFAULT_DATE_RANGE,
@@ -70,7 +54,6 @@ const ROWS: readonly SessionTableRow[] = [
   createSessionTableRowFixture({ id: ROW_TWO_ID, name: ROW_TWO_NAME }),
 ];
 
-/** Both rows filed into the same project, which is what the seam reads. */
 const ITEM_BY_ID = new Map(
   ROWS.map((row) => [
     row.id,
@@ -82,15 +65,10 @@ const ITEM_BY_ID = new Map(
   ])
 );
 
-/** A host capability, so the list keeps its selection model. */
 const FAVORITES = {
   favoriteIds: new Set<string>(),
-  onChange: () => {
-    // not under test
-  },
-  onToggleFavorite: () => {
-    // not under test
-  },
+  onChange: () => {},
+  onToggleFavorite: () => {},
 };
 
 let restoreContainerWidth: (() => void) | null = null;
@@ -115,19 +93,63 @@ describe("Sessions list — filing one row out of a bulk selection (ISS-12454)",
       })
     );
 
-    // The pick LANDED. Without this the case below passes against a popover
-    // that never opened, which is the one way "the selection did not move"
-    // is true for the wrong reason.
     expect(moves).toHaveLength(1);
-    // And moved no selection AT ALL — every set the controller was handed,
-    // because an intact selection is one the surface never reported a change to.
-    // Before the fix this held `[{ROW_ONE_ID}]`: the plain click replaced the
-    // pair with the row that was filed.
+
     expect(selections.map((ids) => [...ids].sort())).toEqual([]);
   });
 });
 
-/** The owning-project picker's trigger inside one named row. */
+describe("Sessions list — clearing a row's owning project (ISS-13570)", () => {
+  it("ISS-13570 AC-1 moves a filed session back to no project from the Owning project cell", async () => {
+    const selections: ReadonlySet<string>[] = [];
+    const moves: unknown[] = [];
+    renderSelectedPair(selections, moves);
+
+    const user = userEvent.setup();
+    await user.click(projectTrigger(ROW_ONE_NAME));
+    await user.click(
+      await screen.findByRole("option", { name: "Clear selection" })
+    );
+
+    await waitFor(() =>
+      expect(moves).toEqual([
+        {
+          artifactId: ROW_ONE_ID,
+          targetProjectId: null,
+          includeDownstream: false,
+          expectedProjectId: PROJECT_A.id,
+          surface: ArtifactStatusEditSurface.InlineCell,
+        },
+      ])
+    );
+    expect(selections).toEqual([]);
+  });
+
+  it("ISS-13570 AC-1 moves a filed session back to no project in the narrow grid", async () => {
+    const selections: ReadonlySet<string>[] = [];
+    const moves: unknown[] = [];
+    renderSelectedPair(selections, moves, NARROW_CONTAINER_WIDTH_PX);
+
+    const user = userEvent.setup();
+    await user.click(projectTrigger(ROW_ONE_NAME));
+    await user.click(
+      await screen.findByRole("option", { name: "Clear selection" })
+    );
+
+    await waitFor(() =>
+      expect(moves).toEqual([
+        {
+          artifactId: ROW_ONE_ID,
+          targetProjectId: null,
+          includeDownstream: false,
+          expectedProjectId: PROJECT_A.id,
+          surface: ArtifactStatusEditSurface.InlineCell,
+        },
+      ])
+    );
+  });
+});
+
 function projectTrigger(rowName: string): HTMLElement {
   const row = screen.getByText(rowName).closest(".group.grid");
   if (!(row instanceof HTMLElement)) {
@@ -142,15 +164,12 @@ function projectTrigger(rowName: string): HTMLElement {
   return trigger;
 }
 
-/**
- * The surface with BOTH rows already selected and a live selection controller,
- * recording every set it is handed.
- */
 function renderSelectedPair(
   selections: ReadonlySet<string>[],
-  moves: unknown[]
+  moves: unknown[],
+  containerWidthPx: number = GRID_CONTAINER_WIDTH_PX
 ): void {
-  restoreContainerWidth = stubContainerWidthPx(GRID_CONTAINER_WIDTH_PX);
+  restoreContainerWidth = stubContainerWidthPx(containerWidthPx);
   render(
     <AppCoreStoryProviders
       apiRoutes={[
@@ -190,9 +209,7 @@ function SelectedPairSurface({
   return (
     <SessionsListSurfaceV2
       controlledView={{
-        onChange: () => {
-          // not under test
-        },
+        onChange: () => {},
         totalRows: ROWS.length,
         value: VIEW,
       }}

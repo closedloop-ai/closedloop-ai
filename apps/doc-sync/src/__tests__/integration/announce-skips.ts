@@ -1,6 +1,5 @@
 import { integrationPg, MISSING_PG_KEYS } from "./integration-env";
 
-/** Vitest global setup: a skipped integration suite is announced, never silent. */
 export default function announceSkips(): void {
   if (integrationPg) {
     return;

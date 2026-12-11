@@ -2,7 +2,6 @@ import type { TimelineColumn } from "./mock";
 import type { BranchScenario } from "./mock-detail";
 import { idleTimelineColumn } from "./timeline-fixtures";
 
-/** Keeps a Detail scenario's lanes, legend, bars, and event anchors aligned. */
 export function reconcileBranchScenario(
   scenario: BranchScenario,
   requestedSessionCount: number

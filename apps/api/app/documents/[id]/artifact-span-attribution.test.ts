@@ -1,15 +1,3 @@
-/**
- * ISS-7224: the artifact routes must stamp the span from the PERSISTED ROW.
- *
- * `/documents/{id}` carries no type, so the only wrong-but-plausible
- * implementations are a path/slug-derived guess and a request-body-derived one.
- * Both are ruled out here by making the row disagree with the URL and with the
- * body, and requiring the ROW to be what reaches the recorder.
- *
- * The wrapper-level half of this contract — that what the recorder is handed
- * actually reaches the emitted span — lives in
- * `__tests__/unit/request-span-attribution.test.ts`.
- */
 import type { ApiKeyScope } from "@repo/api/src/types/api-key";
 import {
   DocumentStatus,
@@ -31,9 +19,12 @@ const mockRecordRequestArtifact = vi.hoisted(() => vi.fn());
 const mockResolveBlocks = vi.hoisted(() => vi.fn());
 const mockGetLatest = vi.hoisted(() => vi.fn());
 
-// ISS-10993: the route opens ONE transaction for the mutation and its activity
-// receipt. Every store this suite reaches is mocked, so the real `withDb` would
-// only add a Postgres the unit lane does not have.
+vi.mock("@/app/documents/document-frozen-template-service", () => ({
+  documentFrozenTemplateService: {
+    isFrozenTemplateTarget: vi.fn(() => Promise.resolve(false)),
+  },
+}));
+
 vi.mock("@repo/database", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   withDb: (await import("@/__tests__/utils/mock-with-db")).mockWithDb(),
@@ -61,8 +52,6 @@ vi.mock("@/lib/identifier-utils", async (importOriginal) => {
 
 vi.mock("@/app/documents/document-service", () => ({
   documentService: { findById: mockFindById },
-  // ISS-10993: the route indexes the search projection itself, once its own
-  // transaction has resolved.
   indexDocumentProjection: vi.fn(),
 }));
 
@@ -85,9 +74,6 @@ vi.mock("@/app/documents/blocked-dependent-unblock-service", () => ({
   },
 }));
 
-// Spread the real module: `route-utils` imports the error-cause recorder and
-// the emitter's reader from here too, so a wholesale replacement would leave
-// those undefined and break any path that returns an `errorResponse`.
 vi.mock(
   "@/lib/observability/request-span-attribution",
   async (importOriginal) => ({
@@ -118,24 +104,31 @@ vi.mock("@/app/audit/audit-emit-service", () => ({
   userAuditActor: (userId: string) => ({ actorType: "user", actorId: userId }),
 }));
 
-vi.mock("@/lib/assignment-notifications", () => ({
-  dispatchAssignmentNotification: vi.fn(),
+vi.mock("@/app/integrations/github/issue-sync/issue-mutation-service", () => ({
+  githubIssueMutationService: { enqueue: vi.fn(async () => undefined) },
 }));
 
-// Null from both custom-field helpers is their "nothing to report" contract, so
-// the route proceeds to the write and this file stays about span attribution.
+vi.mock(
+  "@/app/integrations/github/issue-sync/native-project-membership-service",
+  () => ({
+    githubNativeProjectMembershipService: {
+      enqueue: vi.fn(async () => undefined),
+    },
+  })
+);
+
+vi.mock("@/app/integrations/github/issue-sync/schedule", () => ({
+  scheduleGitHubIssueSync: vi.fn(),
+}));
+
 vi.mock("../../custom-fields/route-helpers", () => ({
+  customFieldWriteErrorResponse: vi.fn(() => null),
   customFieldsPreflightResponse: vi.fn(async () => null),
   mergeCustomFieldsIntoResponse: vi.fn(async (doc: unknown) => doc),
 }));
 
 import { GET, PUT } from "./route";
 
-/**
- * The row is an IMPLEMENTATION_PLAN, but the request path is `/documents/ISS-9`
- * — an `ISS-` slug, which is the Feature/Issue prefix. A path- or slug-derived
- * implementation reads FEATURE here; the row reads IMPLEMENTATION_PLAN.
- */
 const ARTIFACT_ID = "ISS-9";
 const REQUEST_URL = `http://localhost/documents/${ARTIFACT_ID}`;
 const PERSISTED = {
@@ -177,7 +170,6 @@ describe("GET /documents/[id] artifact span attribution", () => {
         status: DocumentStatus.Approved,
       })
     );
-    // The `ISS-` slug in the path is the plausible wrong answer.
     expect(mockRecordRequestArtifact).not.toHaveBeenCalledWith(
       expect.objectContaining({ type: DocumentType.Feature })
     );
@@ -189,15 +181,12 @@ describe("GET /documents/[id] artifact span attribution", () => {
     const response = await GET(new NextRequest(REQUEST_URL), ctx());
 
     expect(response.status).toBe(404);
-    // Absent stays absent: there is no artifact to attribute a 404 to.
     expect(mockRecordRequestArtifact).not.toHaveBeenCalled();
   });
 });
 
 describe("PUT /documents/[id] artifact span attribution", () => {
   it("stamps the post-update row rather than the value the caller sent", async () => {
-    // The caller ASKS for a status the row will not end up with — a
-    // body-derived implementation would record `IN_REVIEW`.
     mockUpdateDocument.mockResolvedValue(
       Result.ok({
         document: { ...PERSISTED, status: DocumentStatus.Executed },
@@ -224,11 +213,6 @@ describe("PUT /documents/[id] artifact span attribution", () => {
   });
 
   it("still stamps the subtype when the update itself throws", async () => {
-    // The 5xx this produces is the population that most needs to be findable
-    // by `artifact.type:IMPLEMENTATION_PLAN`. Stamping only after the write
-    // means a Prisma failure carries an error cause and no artifact type at
-    // all, so the very failures the attribute exists to group are the ones
-    // missing from it.
     mockUpdateDocument.mockRejectedValue(new Error("db exploded"));
 
     const response = await PUT(
@@ -242,9 +226,6 @@ describe("PUT /documents/[id] artifact span attribution", () => {
 
     expect(response.status).toBe(500);
     expect(mockUpdateDocument).toHaveBeenCalled();
-    // The pre-write row is a sound source for the subtype: an update never
-    // changes it. Only the status can move, which is why the success path
-    // overwrites this with the post-update row.
     expect(mockRecordRequestArtifact).toHaveBeenCalledWith(
       expect.objectContaining({ type: DocumentType.ImplementationPlan })
     );

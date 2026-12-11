@@ -20,28 +20,6 @@ import {
 import { UnavailableValue } from "@/lib/analytics/unavailable";
 import { WidgetState } from "./widget-state";
 
-/**
- * The judgment half of the screen. Everything here is an estimate, and the
- * design says so three ways rather than trusting a caption to do it:
- *
- *   1. The headline is a RANGE. A point value reads as a measurement, and this
- *      is not one.
- *   2. The bar draws the uncertainty as its own segment, so the band between
- *      the low and high assumption is a visible part of the picture instead of
- *      being averaged away.
- *   3. The basis, the assumption, and what was deliberately EXCLUDED are all on
- *      screen, because an estimate a reader cannot audit is just a number with
- *      confidence attached.
- *
- * The excluded row matters most: outcome-unknown cost never enters the
- * estimate, because we cannot claim a session wasted money when we never
- * observed that it failed.
- *
- * The assumption is read off the response (`lowRate` / `highRate`) rather than
- * restated here, so the rate on screen is always the rate the number was built
- * with.
- */
-
 const PERCENT = 100;
 
 const UNAVAILABLE_REASON =
@@ -75,9 +53,6 @@ function renderEstimate({
   if (state === WidgetState.Loading) {
     return <Skeleton className="h-40 w-full rounded-md" />;
   }
-  // The most tempting number on the page to fabricate. When the read behind it
-  // does not land, the estimate settles as unavailable and says so. It never
-  // falls back to $0, which on a waste screen reads as "nothing was wasted".
   if (!(state === WidgetState.Ready && waste)) {
     return <UnavailableValue reason={UNAVAILABLE_REASON} />;
   }
@@ -89,9 +64,6 @@ function ReadyEstimate({
 }: {
   readonly waste: RecoverableWasteEstimate;
 }) {
-  // Clamped at zero: a high estimate above the basis it is drawn from would be
-  // a server-side contradiction, and a negative segment would make the bar
-  // describe a composition that does not exist.
   const uncertaintyUsd = Math.max(0, waste.highUsd - waste.lowUsd);
   const unlikelyUsd = Math.max(0, waste.errorOutcomeUsd - waste.highUsd);
   const segments = [
@@ -102,8 +74,6 @@ function ReadyEstimate({
       value: Math.round(waste.lowUsd),
     },
     {
-      // The band between the two assumptions, drawn rather than averaged into
-      // a single confident number.
       colorClassName: "bg-chart-1/40",
       key: "uncertain",
       label: "Depends on the assumption",
@@ -116,8 +86,6 @@ function ReadyEstimate({
       value: Math.round(unlikelyUsd),
     },
   ];
-  // The parts define the whole, so the bar cannot disagree with the segments
-  // drawn inside it.
   const barTotal = segments.reduce((sum, segment) => sum + segment.value, 0);
   return (
     <div className="space-y-5">

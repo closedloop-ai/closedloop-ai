@@ -18,14 +18,6 @@ import { settingsViewModelKeys } from "../hooks/use-settings-view-model";
 import { ApiKeysSettingsPanel } from "../panels/api-keys-settings-panel";
 import { PluginsSettingsPanel } from "../panels/plugins-settings-panel";
 
-/**
- * ISS-10316. The API Keys and Plugins panel bodies with the credential and
- * connection cards the legacy Integrations tab used to hold, over the REAL
- * hooks — each story only seeds the query cache.
- *
- * Lives in `components/` for the same reason as the governance stories:
- * Storybook's globs do not reach a story co-located beside a panel.
- */
 const PLATFORM_KEY: ApiKey = {
   createdAt: new Date("2026-08-01T00:00:00.000Z"),
   expiresAt: null,
@@ -88,13 +80,8 @@ export default meta;
 
 type Story = StoryObj<typeof ApiKeysSettingsPanel>;
 
-/** An org admin: platform keys, then the Pensero credential. */
 export const ApiKeysAdmin: Story = {};
 
-/**
- * A member: the Pensero form is not offered, because its write is admin-gated
- * on the server.
- */
 export const ApiKeysMember: Story = {
   parameters: {
     appCore: {
@@ -104,7 +91,6 @@ export const ApiKeysMember: Story = {
   },
 };
 
-/** The Plugins panel with Google Drive not connected. */
 export const PluginsWithGoogleDrive: Story = {
   render: () => <PluginsSettingsPanel />,
 };

@@ -30,9 +30,7 @@ import {
  *
  * ISS-11737: that agreement is the whole point of the suite — the JS moved
  * `first_pushed_at` from a precondition to a tiebreak and the SQL twin did not,
- * so the branch row named a person the Owner facet counted as Unattributed. The
- * collaborator half of the oracle lives in
- * `branch-list-identity-collaborators.integration.test.ts`.
+ * so the branch row named a person the Owner facet counted as Unattributed.
  *
  * ISS-12463: both sides now read the Owner from the branch's assignee, which the
  * oracle seeds from the case's evidence first. The cases therefore pin which
@@ -177,8 +175,7 @@ describeIfDb("branch list owner identity SQL (ISS-10298)", () => {
       if (!(winner && loser)) {
         throw new Error("expected two seeded users");
       }
-      // The smallest KEY deliberately carries the largest LABEL, so a
-      // `MIN(label)` in place of the argmin returns the wrong person's name.
+
       await renameUser(winner.id, "Zoe", "Zulu");
       await renameUser(loser.id, "Ada", "Adams");
       const branchId = await seedBranch(organizationId, "tied-push", {
@@ -231,8 +228,7 @@ describeIfDb("branch list owner identity SQL (ISS-10298)", () => {
         method: GIT_PUSH_METHOD,
         observedAt: FIRST_PUSHED_AT,
       });
-      // The person behind a push is the pushing session's creator (ISS-12251),
-      // so a session with no creator is the push link that resolves to nobody.
+
       await withDb((db) =>
         db.artifact.update({
           where: { id: anonymous },
@@ -269,7 +265,7 @@ describeIfDb("branch list owner identity SQL (ISS-10298)", () => {
         method: GIT_PUSH_METHOD,
         observedAt: FIRST_PUSHED_AT,
       });
-      // ISS-12251: reassignment moves the session's Owner, not who pushed.
+
       await withDb((db) =>
         db.artifact.update({
           where: { id: sessionId },
@@ -303,7 +299,7 @@ describeIfDb("branch list owner identity SQL (ISS-10298)", () => {
         userId: user.id,
         label: "unpushed-evidence",
         method: GIT_PUSH_METHOD,
-        // No `observed_at`: this arm is a wider set than the owner push links.
+
         observedAt: null,
       });
 
@@ -368,10 +364,6 @@ describeIfDb("branch list owner identity SQL (ISS-10298)", () => {
         branchId
       );
 
-      // ISS-11737 (tamsinb review): the JS moved the column from a
-      // precondition to a tiebreak and the SQL twin did not, so this fixture is
-      // where the row and the Owner facet disagreed — the SQL nulled the owner
-      // and reported Incomplete while the JS named the person.
       expect(sql).toEqual(expected);
 
       expect(sql.ownerKey).toBe(closedloopKey(user.id));
@@ -409,8 +401,6 @@ describeIfDb("branch list owner identity SQL (ISS-10298)", () => {
         branchId
       );
 
-      // With no column to pin against, both halves must read the links' own
-      // earliest instant, or they disagree on which push spoke for the branch.
       expect(sql).toEqual(expected);
 
       expect(sql.ownerKey).toBe(closedloopKey(earliest.id));
@@ -448,9 +438,6 @@ describeIfDb("branch list owner identity SQL (ISS-10298)", () => {
         branchId
       );
 
-      // ISS-11737 (whitlockk review): the undated push may be the earlier one and
-      // its owner is unseen, so the dated push's owner is the fallback
-      // candidate and the corpus is partial — not a confident Complete.
       expect(sql).toEqual(expected);
 
       expect(sql.ownerKey).toBe(closedloopKey(dated.id));

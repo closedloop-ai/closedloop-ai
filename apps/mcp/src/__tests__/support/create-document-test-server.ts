@@ -1,9 +1,3 @@
-/**
- * ISS-12552: a server with one write tool shaped like a real one, so a receipt
- * can reach the tool's JSON body only through the tool-call evidence wrapper,
- * never by echoing the API response. Shared by the connect-path tests.
- * Modules load lazily so a caller's `vi.resetModules()` and env take effect.
- */
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { vi } from "vitest";
 import { z } from "zod";

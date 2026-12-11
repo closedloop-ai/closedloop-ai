@@ -1,10 +1,8 @@
-import { useCanFlagParsingBug } from "@repo/app/agents/data-source/parsing-bug-flag-provider";
+import { useCanFlagParsingBug } from "@repo/app/shared/components/session-trace/parsing-bug-flag-provider";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import StaffParsingBugFlagProvider from "../staff-parsing-bug-flag-provider";
 
-// FEA-4347: the web surface adapter resolves staff-ness from the Clerk user's
-// email and injects it into the shared parsing-bug-flag context.
 const mockUseUser = vi.fn();
 vi.mock("@repo/auth/client", () => ({
   useUser: () => mockUseUser(),

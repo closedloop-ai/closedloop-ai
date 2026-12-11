@@ -19,10 +19,6 @@ const LATER_EMAIL = "c@example.com";
 const ACCOUNT_A = "user-a:org-a";
 const ACCOUNT_B = "user-b:org-b";
 
-/**
- * ISS-8348. The step above this hook renders its confirmation from the outcome,
- * so anything this misclassifies becomes a claim on screen.
- */
 describe("useOnboardingInviteTeam", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -54,7 +50,6 @@ describe("useOnboardingInviteTeam", () => {
       await result.current.invite(EMAILS);
     });
 
-    // The production call really happened, with the addresses given.
     expect(mockApiClient.post).toHaveBeenCalledWith(
       "/organizations/invitations",
       expect.objectContaining({ emailAddresses: EMAILS })
@@ -128,11 +123,6 @@ describe("useOnboardingInviteTeam", () => {
       status: "failed",
     });
   });
-  /**
-   * ISS-11670: the step lists these as the addresses this run invited, so only
-   * rows the server reported `invited` may enter — never a typed address that
-   * was already a member or failed — and a later send adds to the earlier one.
-   */
   it("keeps only the addresses each send actually invited", async () => {
     mockApiClient.post
       .mockResolvedValueOnce({
@@ -167,10 +157,6 @@ describe("useOnboardingInviteTeam", () => {
     expect(result.current.invitedEmails).toEqual([EMAILS[0], LATER_EMAIL]);
   });
 
-  /**
-   * ISS-11670 review: Desktop keeps the host mounted across sign-out and
-   * organization switches, so this run's evidence must not follow the account.
-   */
   it("drops the sent evidence when the identity changes", async () => {
     mockApiClient.post.mockResolvedValue({
       invited: 1,
@@ -220,7 +206,6 @@ describe("useOnboardingInviteTeam", () => {
     expect(result.current.invitedEmails).toEqual([]);
     expect(result.current.outcome).toEqual({ status: "idle" });
 
-    // Nor is it waiting to reappear if the first account comes back.
     rerender({ identity: ACCOUNT_A });
     expect(result.current.invitedEmails).toEqual([]);
     expect(result.current.outcome).toEqual({ status: "idle" });

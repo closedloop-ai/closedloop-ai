@@ -44,16 +44,6 @@ describe("monitoredActivityTargetKey", () => {
   });
 });
 
-/**
- * The producer controls every character of `repositoryFullName` and
- * `branchName` — the wire schemas bound only their length — so these pin the
- * derivation's anti-forgery claim rather than its formatting.
- *
- * Every case that expects a link RESOLVES it through `new URL`, because the
- * whole defect class here is a string that reads correctly and a resolver that
- * disagrees: `".."` produced the perfectly ordinary-looking
- * `https://github.com/../pull/5`, whose pathname is `/pull/5`.
- */
 describe("monitoredActivityTargetUrl", () => {
   it("leaves an ordinary owner/repo target unescaped", () => {
     const pullRequest = monitoredActivityTargetUrl({
@@ -76,8 +66,6 @@ describe("monitoredActivityTargetUrl", () => {
   });
 
   it("escapes a repository name that would otherwise end the path", () => {
-    // Resolved, not compared as a string: an unescaped `?` or `#` would move
-    // those characters OUT of the pathname, which only the parser can show.
     expect(
       resolvedUrl(
         monitoredActivityTargetUrl({
@@ -135,11 +123,6 @@ describe("monitoredActivityTargetUrl", () => {
   it.each([".", ".."])(
     "gives a repository name that is ENTIRELY the dot segment %j no link at all",
     (repositoryFullName) => {
-      // The collapse the case above relies on buys nothing here: there is no
-      // boundary left to deny, so the parser erases the only segment and
-      // promotes `/pull/5` to the front — a link naming the repository
-      // `pull/5`, which the target never mentioned. No escaping survives that,
-      // so the derivation reports no location rather than the wrong one.
       expect(
         monitoredActivityTargetUrl({
           kind: ArtifactRefTargetKind.PullRequest,
@@ -163,10 +146,6 @@ describe("monitoredActivityTargetUrl", () => {
   it.each(["...", "%2e%2e"])(
     "still links a repository name the parser does NOT erase: %j",
     (repositoryFullName) => {
-      // The counterfactual for the two cases above. Three dots is not a dot
-      // segment, and a literal `%2e%2e` is escaped to `%252e%252e` before the
-      // parser ever sees it — both 404 while naming what the target claimed, so
-      // refusing them would withhold a link the inputs fully support.
       const url = monitoredActivityTargetUrl({
         kind: ArtifactRefTargetKind.PullRequest,
         repositoryFullName,
@@ -190,10 +169,6 @@ describe("monitoredActivityTargetUrl", () => {
   });
 
   it("answers rather than throws for a name UTF-8 cannot encode", () => {
-    // `encodeURIComponent` raises `URIError` on a LONE surrogate, and JSON
-    // admits one. This runs inside the sync write transaction, so a throw here
-    // is a poison pill that rolls back the delivery and repeats on every
-    // redelivery — the failure class ISS-9182 exists to remove.
     const pullRequest = () =>
       monitoredActivityTargetUrl({
         kind: ArtifactRefTargetKind.PullRequest,
@@ -223,21 +198,10 @@ describe("monitoredActivityTargetUrl", () => {
     );
 
     expect(resolved.origin).toBe("https://github.com");
-    // The whole name lands in ONE segment: the `//` never becomes an authority
-    // and the scheme never becomes a scheme.
     expect(resolved.pathname).toBe("/https%3A%2F%2Fevil.example%2Fx/pull/5");
   });
 });
 
-/**
- * The href a browser would actually resolve. Every assertion about a link goes
- * through this rather than comparing the returned string, because the returned
- * string is exactly what looked right while the resolver disagreed: `".."`
- * produced `https://github.com/../pull/5`, whose pathname is `/pull/5`.
- *
- * Throws rather than asserting, so a case that expects a link and gets none
- * fails on this line instead of on an opaque parse error further down.
- */
 function resolvedUrl(url: string | undefined): URL {
   if (url === undefined) {
     throw new Error("expected a resolvable link, got none");
@@ -245,5 +209,4 @@ function resolvedUrl(url: string | undefined): URL {
   return new URL(url);
 }
 
-/** An unpaired high surrogate: valid JSON, no UTF-8 encoding. */
 const LONE_SURROGATE = "\uD800";

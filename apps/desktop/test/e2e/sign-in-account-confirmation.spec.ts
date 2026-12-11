@@ -1,22 +1,3 @@
-/**
- * ISS-11345 launched-app regression: a signed-out Dashboard card's GitHub ask
- * must not sign Desktop in as whoever the browser holds. The click asks main to
- * hold the returned account, the user is shown who it is, and only their answer
- * decides — Cancel leaves them a guest, with no failure banner (Perrin Upcott's
- * ruling, 2026-10-02).
- *
- * Main's own half (nothing adopted before a confirm, a revoke on cancel) is
- * pinned by `test/desktop-session-manager-sign-in-confirmation.test.ts`. This
- * spec covers what that cannot: the real built app, the real preload bridge,
- * the real `DesktopAuthProvider`, and the real mounted Dashboard card, with
- * main's sign-in channels stood in by
- * `helpers/sign-in-account-confirmation-gate-preload.cjs` so no browser opens.
- *
- * Prerequisites:
- *   - The app must be built first: `pnpm -C apps/desktop build`
- *   - Run via: npx playwright test --config apps/desktop/playwright.config.ts
- */
-
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -33,19 +14,12 @@ import {
 } from "./helpers/seed-branches-db";
 import { readSignInAccountConfirmationCounter } from "./helpers/sign-in-account-confirmation-gate";
 
-/** Re-typed as a trip-wire, like `github-connect-leg-outcome.spec.ts`. */
 const CONNECT_GITHUB_LABEL = "Connect to GitHub";
-/** Mirrors the preload's `HELD_ACCOUNT`. */
 const HELD_EMAIL = "someone-else@iss-11345.test";
 const HELD_ORGANIZATION = "Their Org";
 
 const MOUNT_TIMEOUT_MS = 45_000;
 
-/**
- * The Dashboard banner for a sign-in that did not complete. Re-typed, not
- * imported, for the reason `github-connect-leg-outcome.spec.ts` gives; the
- * Confirm step's presence assertion keeps this Cancel absence check honest.
- */
 const SIGN_IN_REQUIRED_BANNER = "GitHub sign-up was not completed. Try again.";
 
 const SEED = {
@@ -89,7 +63,6 @@ test.describe("Desktop sign-in account confirmation (ISS-11345)", () => {
         await first.cleanup();
       }
 
-      // A merged branch so the Dashboard renders its gated KPI cards.
       await seedClosedAtOnlySinglePrBranch(userDataDir, SEED);
 
       const { app, page, pageErrors, cleanup } = await launchDesktopApp({
@@ -106,7 +79,6 @@ test.describe("Desktop sign-in account confirmation (ISS-11345)", () => {
           .first();
         await expect(connect).toBeVisible({ timeout: MOUNT_TIMEOUT_MS });
 
-        // Cancel.
         await connect.click();
         const dialog = await expectHeldAccount(page);
         await recordBanner(page);
@@ -124,12 +96,8 @@ test.describe("Desktop sign-in account confirmation (ISS-11345)", () => {
           await readSignInAccountConfirmationCounter(app, "confirms")
         ).toBe(0);
 
-        // Confirm. The gate settles it as not signed in, a sign-in that did not
-        // complete, so the banner a Cancel must not show appears here.
         await connect.click();
         const second = await expectHeldAccount(page);
-        // This dialog is pushed after the Cancel's sign-in result, so the page
-        // has handled that result by now.
         expect(await bannerRendered(page)).toBe(false);
         await second
           .getByRole("button", {
@@ -174,14 +142,8 @@ async function expectHeldAccount(page: Page) {
   return dialog;
 }
 
-/** Where the page records whether the banner has rendered since `recordBanner`. */
 const BANNER_RECORD_KEY = "__clE2eSignInRequiredBannerRendered";
 
-/**
- * Starts recording, in the page, whether the sign-in banner ever renders. A
- * Cancel's banner would be replaced as soon as the next click goes pending, so
- * an absence check at any single instant could miss it.
- */
 async function recordBanner(page: Page): Promise<void> {
   await page.evaluate(
     ([key, text]) => {

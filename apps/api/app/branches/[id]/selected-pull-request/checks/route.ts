@@ -10,15 +10,8 @@ import {
   successResponse,
 } from "@/lib/route-utils";
 
-/** Match the shared client's long-running ceiling for bounded GitHub evidence. */
 export const maxDuration = 300;
 
-/**
- * Read live checks evidence for one organization-visible Branch's selected PR
- * at the head the client's detail rendered. ISS-12278 (Marisol Ashgrove ruling,
- * 2026-10-08, PRD-792 open question 2): checks load lazily, off
- * `GET /branches/[id]`.
- */
 export const GET = withAnyAuth<
   BranchSelectedPullRequestChecksResponse,
   "/branches/[id]/selected-pull-request/checks"

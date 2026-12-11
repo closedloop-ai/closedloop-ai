@@ -9,6 +9,7 @@ import {
   SourceLinkedPlanPolicy,
   type SourceLinkedPlanResult,
 } from "@repo/api/src/types/document";
+import { NotificationActorKind } from "@repo/api/src/types/notification";
 import {
   Result,
   type Result as ServiceResult,
@@ -20,14 +21,13 @@ import { isUuid } from "@/lib/is-uuid";
 import type { RecordWriteInTransaction } from "@/lib/record-write-in-transaction";
 import {
   createDocumentRecord,
-  indexDocumentProjection,
+  publishCreatedDocument,
 } from "./document-service";
 import {
   type ArtifactWithDocumentDetail,
   documentIncludeWithUser,
   toDocument,
 } from "./document-utils";
-import { createDocumentRoom } from "./room-utils";
 import { acquireSourceLinkedPlanLockInTransaction } from "./source-linked-plan-lock";
 
 export type CreateOrReuseSourceLinkedPlanInput = CreateDocumentInput & {
@@ -52,18 +52,13 @@ export type SourceLinkedPlanCreateError =
     };
 
 export const sourceLinkedPlanService = {
-  /**
-   * Opt-in server transaction contract for POST /documents callers that want a
-   * source-linked Implementation Plan without racing another opt-in writer.
-   */
   async createOrReuse(
     organizationId: string,
     userId: string,
     input: CreateOrReuseSourceLinkedPlanInput,
-    /** {@link RecordCreatedArtifact} (ISS-10993). */
     recordCreated?: RecordCreatedArtifact,
-    /** Runs on the same transaction when an existing plan is reused (ISS-12552). */
-    recordReused?: RecordWriteInTransaction<Document>
+    recordReused?: RecordWriteInTransaction<Document>,
+    actorKind: NotificationActorKind = NotificationActorKind.User
   ): Promise<SourceLinkedPlanCreateResult> {
     const inputError = validateCreateOrReuseInput(input);
     if (inputError) {
@@ -81,8 +76,11 @@ export const sourceLinkedPlanService = {
       result.value.sourceLinkedPlanResult.outcome ===
         SourceLinkedPlanOutcome.Created
     ) {
-      await createDocumentRoom(result.value.document);
-      indexDocumentProjection(result.value.document, input.content ?? null);
+      publishCreatedDocument(
+        result.value.document,
+        input.content ?? null,
+        actorKind
+      );
     }
 
     return result;
@@ -156,8 +154,6 @@ async function createOrReuseInTransaction(
     });
   }
 
-  // The receipt for a REUSE is deliberately absent: nothing was created, so a
-  // creation row would record an event that never happened.
   await recordCreated?.(tx, createdDocument);
 
   return Result.ok({

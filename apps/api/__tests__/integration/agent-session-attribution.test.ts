@@ -11,11 +11,11 @@ import {
   withDb,
 } from "@repo/database";
 import { keys } from "@repo/database/keys";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { agentSessionsService } from "@/app/agent-sessions/service";
 import {
   autoRollbackTransaction,
-  createTestOrganization,
+  createCommittedTestOrganizationTracker,
   createTestProject,
   createTestUser,
 } from "../utils/db-helpers";
@@ -23,92 +23,94 @@ import {
 const env = keys();
 const hasDatabase = !!env.DATABASE_URL;
 
+const committed = createCommittedTestOrganizationTracker();
+
+afterEach(() => committed.cleanup());
+
 describe.skipIf(!hasDatabase)("agent-session attribution integration", () => {
   it("splits multi-branch sessions and excludes stale or cross-org PR evidence", async () => {
-    await autoRollbackTransaction(async () => {
-      const fixture = await seedAttributionFixture();
+    const fixture = await seedAttributionFixture();
 
-      const usage = await agentSessionsService.getUsageSummary({
-        organizationId: fixture.organizationId,
-        filters: {},
-      });
-      const branchOne = usage.byBranch?.find(
-        (row) => row.branchArtifactId === fixture.branchOneArtifactId
-      );
-      const branchTwo = usage.byBranch?.find(
-        (row) => row.branchArtifactId === fixture.branchTwoArtifactId
-      );
-      const branchThree = usage.byBranch?.find(
-        (row) => row.branchArtifactId === fixture.branchThreeArtifactId
-      );
+    const usage = await agentSessionsService.getUsageSummary({
+      organizationId: fixture.organizationId,
+      filters: {},
+    });
+    const branchOne = usage.byBranch?.find(
+      (row) => row.branchArtifactId === fixture.branchOneArtifactId
+    );
+    const branchTwo = usage.byBranch?.find(
+      (row) => row.branchArtifactId === fixture.branchTwoArtifactId
+    );
+    const branchThree = usage.byBranch?.find(
+      (row) => row.branchArtifactId === fixture.branchThreeArtifactId
+    );
 
-      expect(usage.byUser).toEqual([
-        expect.objectContaining({
-          estimatedCost: 4,
-          inputTokens: 400,
-          userId: fixture.userId,
-        }),
-      ]);
-      expect(branchOne).toEqual(
-        expect.objectContaining({
-          estimatedCost: 1.333_333,
-          inputTokens: 133,
-          sessionCount: 1,
-        })
-      );
-      expect(branchTwo).toEqual(
-        expect.objectContaining({
-          estimatedCost: 1.333_333,
-          inputTokens: 133,
-          sessionCount: 1,
-        })
-      );
-      expect(branchThree).toEqual(
-        expect.objectContaining({
-          estimatedCost: 1.333_333,
-          inputTokens: 133,
-          sessionCount: 1,
-        })
-      );
-      expect(
-        usage.byBranch?.some(
-          (row) => row.branchArtifactId === fixture.crossOrgBranchArtifactId
-        )
-      ).toBe(false);
-      expect(usage.byPr).toEqual([
-        expect.objectContaining({
-          branchArtifactId: fixture.branchOneArtifactId,
-          estimatedCost: 1.333_333,
-          inputTokens: 133,
-          prNumber: 101,
-        }),
-      ]);
-
-      const artifactUsage = await agentSessionsService.getArtifactSessionUsage(
-        fixture.organizationId,
-        fixture.branchOneArtifactId
-      );
-
-      expect(artifactUsage).toEqual({
-        artifactId: fixture.branchOneArtifactId,
-        artifactSlug: null,
-        byModel: [
-          {
-            cacheReadTokens: 13,
-            cacheWriteTokens: 7,
-            estimatedCostUsd: 1.333_333,
-            inputTokens: 133,
-            model: "gpt-5.5",
-            outputTokens: 67,
-          },
-        ],
-        cacheReadTokens: 13,
-        cacheWriteTokens: 7,
-        estimatedCostUsd: 1.333_333,
+    expect(usage.byUser).toEqual([
+      expect.objectContaining({
+        estimatedCost: 4,
+        inputTokens: 400,
+        userId: fixture.userId,
+      }),
+    ]);
+    expect(branchOne).toEqual(
+      expect.objectContaining({
+        estimatedCost: 1.333_333,
         inputTokens: 133,
-        outputTokens: 67,
         sessionCount: 1,
-      });
+      })
+    );
+    expect(branchTwo).toEqual(
+      expect.objectContaining({
+        estimatedCost: 1.333_333,
+        inputTokens: 133,
+        sessionCount: 1,
+      })
+    );
+    expect(branchThree).toEqual(
+      expect.objectContaining({
+        estimatedCost: 1.333_333,
+        inputTokens: 133,
+        sessionCount: 1,
+      })
+    );
+    expect(
+      usage.byBranch?.some(
+        (row) => row.branchArtifactId === fixture.crossOrgBranchArtifactId
+      )
+    ).toBe(false);
+    expect(usage.byPr).toEqual([
+      expect.objectContaining({
+        branchArtifactId: fixture.branchOneArtifactId,
+        estimatedCost: 1.333_333,
+        inputTokens: 133,
+        prNumber: 101,
+      }),
+    ]);
+
+    const artifactUsage = await agentSessionsService.getArtifactSessionUsage(
+      fixture.organizationId,
+      fixture.branchOneArtifactId
+    );
+
+    expect(artifactUsage).toEqual({
+      artifactId: fixture.branchOneArtifactId,
+      artifactSlug: null,
+      byModel: [
+        {
+          cacheReadTokens: 13,
+          cacheWriteTokens: 7,
+          estimatedCostUsd: 1.333_333,
+          inputTokens: 133,
+          model: "gpt-5.5",
+          outputTokens: 67,
+        },
+      ],
+      cacheReadTokens: 13,
+      cacheWriteTokens: 7,
+      estimatedCostUsd: 1.333_333,
+      inputTokens: 133,
+      outputTokens: 67,
+      sessionCount: 1,
     });
   });
 
@@ -125,93 +127,58 @@ describe.skipIf(!hasDatabase)("agent-session attribution integration", () => {
     });
   });
 
-  // FEA-3119 (PRD-525 P3, DoD #7/#8): the branch cost/usage numerator must
-  // include implementation + code-review + VQA + rework sessions from EVERY
-  // contributor who touched the branch id (first push → merge/production), with
-  // NO session dropped and NONE double-counted. Attribution keys on the
-  // branch-id write-evidence link (linkKind = session_pr), not on the session's
-  // semantic role, so a review/VQA/rework session that references the branch's
-  // PR is attributed exactly like the first implementation session. This proves
-  // the invariant end-to-end against a real DB (the where predicate is applied,
-  // not mocked).
   it("rolls up every attributed session across roles and contributors with no drop or double-count", async () => {
-    await autoRollbackTransaction(async () => {
-      const fixture = await seedMultiSessionBranchFixture();
+    const fixture = await seedMultiSessionBranchFixture();
 
-      const usage = await agentSessionsService.getUsageSummary({
-        organizationId: fixture.organizationId,
-        filters: {},
-      });
-      const branchRow = usage.byBranch?.find(
-        (row) => row.branchArtifactId === fixture.branchArtifactId
-      );
-
-      // Invariant #1 + #2: the branch total equals the sum over EVERY attributed
-      // session (implementation + review + VQA + rework, both contributors), so
-      // none is dropped and none is double-counted. Each session links to this
-      // single branch only, so its whole cost/usage attributes here (denominator
-      // 1). Four sessions of 1.000000 / 100 input each ⇒ 4 / 400.
-      expect(branchRow).toEqual(
-        expect.objectContaining({
-          branchArtifactId: fixture.branchArtifactId,
-          estimatedCost: 4,
-          inputTokens: 400,
-          outputTokens: 200,
-          cacheReadTokens: 40,
-          cacheWriteTokens: 20,
-          // sessionCount counts every distinct attributed session, not just the
-          // first implementation one.
-          sessionCount: 4,
-        })
-      );
-
-      // Invariant #3: attribution follows the branch-id write-evidence link. The
-      // artifact-level rollup (getArtifactSessionUsage) resolves the same four
-      // sessions via that link and must agree with the by-branch lens.
-      const artifactUsage = await agentSessionsService.getArtifactSessionUsage(
-        fixture.organizationId,
-        fixture.branchArtifactId
-      );
-      expect(artifactUsage).toEqual(
-        expect.objectContaining({
-          artifactId: fixture.branchArtifactId,
-          sessionCount: 4,
-          estimatedCostUsd: 4,
-          inputTokens: 400,
-          outputTokens: 200,
-          cacheReadTokens: 40,
-          cacheWriteTokens: 20,
-        })
-      );
-
-      // Invariant #4: the display predicate (the Branches list's push/PR
-      // visibility gate) does NOT alter the attribution predicate. Every
-      // contributor's spend is present in the rollup regardless of who pushed;
-      // the per-user lens over the same corpus sums to the same total and names
-      // both contributors.
-      const totalByUser = (usage.byUser ?? []).reduce(
-        (sum, row) => sum + row.estimatedCost,
-        0
-      );
-      expect(totalByUser).toBe(4);
-      expect((usage.byUser ?? []).map((row) => row.userId).sort()).toEqual(
-        [fixture.contributorOneId, fixture.contributorTwoId].sort()
-      );
+    const usage = await agentSessionsService.getUsageSummary({
+      organizationId: fixture.organizationId,
+      filters: {},
     });
+    const branchRow = usage.byBranch?.find(
+      (row) => row.branchArtifactId === fixture.branchArtifactId
+    );
+
+    expect(branchRow).toEqual(
+      expect.objectContaining({
+        branchArtifactId: fixture.branchArtifactId,
+        estimatedCost: 4,
+        inputTokens: 400,
+        outputTokens: 200,
+        cacheReadTokens: 40,
+        cacheWriteTokens: 20,
+        sessionCount: 4,
+      })
+    );
+
+    const artifactUsage = await agentSessionsService.getArtifactSessionUsage(
+      fixture.organizationId,
+      fixture.branchArtifactId
+    );
+    expect(artifactUsage).toEqual(
+      expect.objectContaining({
+        artifactId: fixture.branchArtifactId,
+        sessionCount: 4,
+        estimatedCostUsd: 4,
+        inputTokens: 400,
+        outputTokens: 200,
+        cacheReadTokens: 40,
+        cacheWriteTokens: 20,
+      })
+    );
+
+    const totalByUser = (usage.byUser ?? []).reduce(
+      (sum, row) => sum + row.estimatedCost,
+      0
+    );
+    expect(totalByUser).toBe(4);
+    expect((usage.byUser ?? []).map((row) => row.userId).sort()).toEqual(
+      [fixture.contributorOneId, fixture.contributorTwoId].sort()
+    );
   });
 });
 
-/**
- * FEA-3119 fixture: one branch with a current, verified PR, touched by four
- * sessions — implementation and VQA by contributor one, code-review and rework
- * by contributor two. Each session references the branch's PR (a session_pr
- * write-evidence link), mirroring how the desktop sync attributes any session
- * that touched the branch id regardless of its role. Per-session usage is a
- * flat 1.000000 / 100-input so the expected rollup is an exact, drop/double-
- * count-sensitive sum (4 / 400).
- */
 async function seedMultiSessionBranchFixture() {
-  const organizationId = await createTestOrganization();
+  const organizationId = await committed.create();
   const contributorOne = await createTestUser(organizationId);
   const contributorTwo = await createTestUser(organizationId);
   const projectId = await createTestProject(organizationId, contributorOne.id);
@@ -263,7 +230,6 @@ async function seedMultiSessionBranchFixture() {
       cacheReadTokens: 10n,
       cacheWriteTokens: 5n,
       computeTargetId,
-      // Flat per-session usage so the four-session sum is exact.
       estimatedCost: "1.000000",
       inputTokens: 100n,
       organizationId,
@@ -288,7 +254,7 @@ async function seedMultiSessionBranchFixture() {
 }
 
 async function seedAttributionFixture() {
-  const organizationId = await createTestOrganization();
+  const organizationId = await committed.create();
   const user = await createTestUser(organizationId);
   const projectId = await createTestProject(organizationId, user.id);
   const repository = await createRepository(organizationId, "owner/repo");
@@ -323,7 +289,7 @@ async function seedAttributionFixture() {
     prState: GitHubPRState.MERGED,
     verified: false,
   });
-  const crossOrgId = await createTestOrganization();
+  const crossOrgId = await committed.create();
   const crossOrgUser = await createTestUser(crossOrgId);
   const crossOrgProjectId = await createTestProject(
     crossOrgId,
@@ -420,10 +386,6 @@ async function createComputeTarget(organizationId: string, userId: string) {
   const target = await withDb((db) =>
     db.computeTarget.create({
       data: {
-        // Unique per target: the same contributor recurs across roles, and
-        // computeTarget has a unique (userId, machineName) — a name derived
-        // from the (shared) org would collide on a repeated contributor's
-        // second session.
         machineName: `machine-${randomUUID().slice(0, 8)}`,
         organizationId,
         platform: "darwin",
@@ -497,8 +459,6 @@ async function createSession(input: {
   organizationId: string;
   projectId: string;
   userId: string;
-  // Per-session usage overrides (FEA-3119). Default to the original single-
-  // session fixture values so existing expectations stay unchanged.
   estimatedCost?: string;
   inputTokens?: bigint;
   outputTokens?: bigint;
@@ -514,7 +474,6 @@ async function createSession(input: {
     db.artifact.create({
       data: {
         createdById: input.userId,
-        // ISS-12251: ingest's create arm makes the uploader the Owner too.
         assigneeId: input.userId,
         name: "Shared session",
         organizationId: input.organizationId,
@@ -528,6 +487,7 @@ async function createSession(input: {
   await withDb((db) =>
     db.sessionDetail.create({
       data: {
+        organizationId: input.organizationId,
         artifactId: artifact.id,
         cacheReadTokens,
         cacheWriteTokens,

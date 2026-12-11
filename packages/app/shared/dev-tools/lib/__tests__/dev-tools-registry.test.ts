@@ -1,10 +1,9 @@
 import { FEATURE_FLAG_OVERRIDES_STORAGE_KEY } from "@repo/api/src/types/feature-flag-overrides";
+import { INBOX_DELETE_FLAG_KEY } from "@repo/api/src/types/inbox-delete-flag";
+import { WEB_GUIDED_ONBOARDING_REQUIRED_PHASES_FLAG_KEY } from "@repo/api/src/types/web-guided-onboarding-required-phases-flag";
 import { describe, expect, it } from "vitest";
 import { ArtifactFlag } from "../../../lib/artifact-flags";
-import {
-  SESSION_TRACE_TAB_FEATURE_FLAG_KEY,
-  SHELL_SIDEBAR_V2_FEATURE_FLAG_KEY,
-} from "../../../lib/feature-flags";
+import { SESSION_TRACE_TAB_FEATURE_FLAG_KEY } from "../../../lib/feature-flags";
 import {
   createDevToolsRegistry,
   type DevToolsSection,
@@ -62,7 +61,8 @@ describe("collectFeatureFlagKeys", () => {
       ALPHA_FEATURE_FLAG_KEY: "alpha-flag",
       ALPHA_ALIAS_FEATURE_FLAG_KEY: "alpha-flag",
       NOT_A_FLAG: "not-a-flag",
-      RESTRICTION_FEATURE_FLAG_KEY: "compute-target-signing",
+      RESTRICTION_FEATURE_FLAG_KEY:
+        WEB_GUIDED_ONBOARDING_REQUIRED_PHASES_FLAG_KEY,
       OBJECT_FEATURE_FLAG_KEY: { nested: "nested-flag" },
     });
 
@@ -79,8 +79,8 @@ describe("the feature flags section", () => {
     const ids = FEATURE_FLAGS_DEV_TOOLS_SECTION.controls.map(({ id }) => id);
 
     expect(ids).toContain(SESSION_TRACE_TAB_FEATURE_FLAG_KEY);
-    expect(ids).toContain(SHELL_SIDEBAR_V2_FEATURE_FLAG_KEY);
-    expect(ids).toContain(ArtifactFlag.Issues);
+    expect(ids).toContain(ArtifactFlag.BranchDetail);
+    expect(ids).toContain(INBOX_DELETE_FLAG_KEY);
     expect(new Set(ids).size).toBe(ids.length);
     for (const control of FEATURE_FLAGS_DEV_TOOLS_SECTION.controls) {
       expect(control.label).toBe(control.id);

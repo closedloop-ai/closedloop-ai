@@ -19,20 +19,16 @@ const CONTROL_CHARACTER_MAX_CODE_POINT = 0x1f;
 const DELETE_CHARACTER_CODE_POINT = 0x7f;
 const SPAN_ENVELOPE_SCHEMA_NAME = "span_envelope";
 
-/** Validation issue codes added by the telemetry contract wrapper. */
 export const TelemetryValidationIssueCode = {
   UnknownSchemaName: "unknown_schema_name",
   UnrecognizedKeys: "unrecognized_keys",
 } as const;
 
-/** Literal union of telemetry contract validation wrapper issue codes. */
 export type TelemetryValidationIssueCode =
   (typeof TelemetryValidationIssueCode)[keyof typeof TelemetryValidationIssueCode];
 
-/** Attribute path segments returned in safe validation failures. */
 export type TelemetryValidationPathSegment = string | number;
 
-/** Safe validation error envelope; raw received values are never included. */
 export type TelemetryValidationError = {
   schemaName: string;
   path: TelemetryValidationPathSegment[];
@@ -41,7 +37,6 @@ export type TelemetryValidationError = {
   message: string;
 };
 
-/** Successful validation result with the parsed schema-specific value. */
 export type TelemetryValidationSuccess<
   K extends TelemetrySchemaName = TelemetrySchemaName,
 > = {
@@ -49,24 +44,20 @@ export type TelemetryValidationSuccess<
   value: SchemaShape<K>;
 };
 
-/** Failed validation result containing safe, structured errors. */
 export type TelemetryValidationFailure = {
   ok: false;
   errors: TelemetryValidationError[];
 };
 
-/** Result envelope returned by validate(); callers should branch on ok. */
 export type TelemetryValidationResult<
   K extends TelemetrySchemaName = TelemetrySchemaName,
 > = TelemetryValidationSuccess<K> | TelemetryValidationFailure;
 
-/** Successful validation result with the parsed span envelope. */
 export type SpanEnvelopeValidationSuccess = {
   ok: true;
   value: SpanEnvelope;
 };
 
-/** Result envelope returned by validateSpanEnvelope(). */
 export type SpanEnvelopeValidationResult =
   | SpanEnvelopeValidationSuccess
   | TelemetryValidationFailure;
@@ -90,7 +81,6 @@ const TelemetrySchemaByName = {
   | typeof GenAiTelemetrySchema
 >;
 
-/** Validates a payload against the selected telemetry schema without throwing. */
 export function validate<K extends TelemetrySchemaName>(
   payload: unknown,
   schemaName: K
@@ -134,7 +124,6 @@ export function validate(
   };
 }
 
-/** Validates a strict span envelope and its schema-selected attributes. */
 export function validateSpanEnvelope(
   payload: unknown
 ): SpanEnvelopeValidationResult {

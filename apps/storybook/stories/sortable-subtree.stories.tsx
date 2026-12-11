@@ -111,7 +111,6 @@ export const KeyboardReorder: Story = {
     await expect(handle).toHaveAttribute("aria-pressed", "true");
     await userEvent.keyboard("[ArrowDown][Space]");
     await expect(handle).not.toHaveAttribute("aria-pressed");
-    // The dropped root carries its whole subtree past the next root.
     await waitFor(() => expect(rowOrder(canvas)).toEqual(REORDERED_ROW_ORDER));
   },
 };
@@ -120,7 +119,6 @@ export const RealisticUse: Story = {
   render: (args) => <SortableSubtreeDemo {...args} editable />,
 };
 
-// Identity, root render and descendants come from the owning composition, so they have no controls.
 function SortableSubtreeDemo({
   editable = false,
   handleLabel,
@@ -239,14 +237,8 @@ function rowOrder(canvas: { getAllByText: (text: RegExp) => HTMLElement[] }) {
   return canvas.getAllByText(ROW_LABEL).map((row) => row.textContent);
 }
 
-/** Row band height used only where the environment lays nothing out. */
 const SYNTHETIC_ROW_HEIGHT_PX = 44;
 
-/**
- * The keyboard sensor moves to the next subtree by its measured box, and jsdom
- * measures every box as zero. Give each subtree a stacked synthetic box ONLY
- * when the environment reported no height; a real browser keeps its own.
- */
 function layOutSubtrees(handles: readonly HTMLElement[]) {
   const subtrees = handles.map((handle) =>
     handle.closest("[data-sortable-subtree-id]")

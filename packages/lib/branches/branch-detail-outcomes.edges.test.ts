@@ -19,14 +19,6 @@ import {
   calculateBranchDetailMetrics,
 } from "./branch-detail-outcomes";
 
-// Each call passes the fixture's own rollup total, which keeps these lead-time,
-// idle and LOC cases on the reconciled path. Divergence between attributed and
-// rollup cost is exercised in `branch-detail-cost-reconciliation.test.ts`.
-
-// ---------------------------------------------------------------------------
-// Inline helpers — NO default parameters, NO ternaries, ZERO denominator branches.
-// ---------------------------------------------------------------------------
-
 const OPENED = "2026-08-01T10:00:00.000Z";
 const PUSH = "2026-08-01T11:00:00.000Z";
 const TERMINAL = "2026-08-01T13:00:00.000Z";
@@ -104,10 +96,6 @@ function mergedCycle() {
   };
 }
 
-// ---------------------------------------------------------------------------
-// branchMetricCycleFromPullRequest
-// ---------------------------------------------------------------------------
-
 describe("branchMetricCycleFromPullRequest", () => {
   it("returns null when pullRequest is null", () => {
     const result = branchMetricCycleFromPullRequest(null, null);
@@ -131,18 +119,10 @@ describe("branchMetricCycleFromPullRequest", () => {
       null
     );
     expect(result?.outcome).toBe(BranchMetricPullRequestOutcome.ClosedUnmerged);
-    expect(result?.terminalAt).toBe(TERMINAL); // closedAt
+    expect(result?.terminalAt).toBe(TERMINAL);
     expect(result?.successfulPushes).toHaveLength(0);
   });
 
-  // ISS-8422. The counterfactual is the point: the SAME row with the flag
-  // absent still yields a cycle whose outcome is Open, so this pair fails the
-  // moment the guard is removed rather than passing on the null-PR arm above.
-  // Downstream, a null cycle is what `calculateBranchDetailMetrics with null
-  // selectedCycle` below pins to Unavailable; an `Open` cycle would instead take
-  // `calculateOutcome`'s Open early return and render "N/A — Not applicable to
-  // the selected pull request's latest cycle", a positive claim about a pull
-  // request nobody observed.
   it("returns null for an unobserved pull request, and a cycle without the flag", () => {
     const unobserved = branchMetricCycleFromPullRequest(
       {
@@ -197,10 +177,6 @@ describe("branchMetricCycleFromPullRequest", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// calculateBranchDetailMetrics — selectedCycle: null
-// ---------------------------------------------------------------------------
-
 describe("calculateBranchDetailMetrics with null selectedCycle", () => {
   it("returns Unavailable lead, abandonment, and idle when selectedCycle is null", () => {
     const metrics = calculateBranchDetailMetrics({
@@ -220,10 +196,6 @@ describe("calculateBranchDetailMetrics with null selectedCycle", () => {
     );
   });
 });
-
-// ---------------------------------------------------------------------------
-// calculateBranchDetailMetrics — selectedPrAdditions / selectedPrDeletions
-// ---------------------------------------------------------------------------
 
 describe("calculateBranchDetailMetrics — locPerDollar edge cases", () => {
   it("returns Unavailable locPerDollar when selectedPrAdditions is null", () => {
@@ -255,13 +227,12 @@ describe("calculateBranchDetailMetrics — locPerDollar edge cases", () => {
   });
 
   it("returns NotApplicable locPerDollar when cost is complete zero (non-partial)", () => {
-    // totalCost.value === 0 but Complete (not Partial) → locPerDollar ≤ 0 → notApplicable
     const metrics = calculateBranchDetailMetrics({
       selectedPrAdditions: 10,
       selectedPrDeletions: 5,
       selectedPrLocComplete: true,
       attributedCostUsd: rollupTotalUsd(emptyAttribution()),
-      phaseAttribution: emptyAttribution(), // no segments → totalCost = complete(0)
+      phaseAttribution: emptyAttribution(),
       selectedCycle: mergedCycle(),
     });
     expect(metrics.locPerDollar.state).toBe(
@@ -312,23 +283,17 @@ describe("calculateBranchDetailMetrics — locPerDollar edge cases", () => {
     const metrics = calculateBranchDetailMetrics({
       selectedPrAdditions: 50,
       selectedPrDeletions: 0,
-      selectedPrLocComplete: false, // loc is INCOMPLETE
+      selectedPrLocComplete: false,
       attributedCostUsd: rollupTotalUsd(attribution),
       phaseAttribution: attribution,
       selectedCycle: mergedCycle(),
     });
     expect(metrics.locPerDollar.state).toBe(BranchMetricAvailability.Partial);
-    // ISS-6543 gives incomplete publication LOC its own exact disclosure rather
-    // than the generic fallback used by the retired selected-PR-only formula.
     expect(expectPartialMetric(metrics.locPerDollar).disclosure).toBe(
       BranchMetricDisclosure.LocIncomplete
     );
   });
 });
-
-// ---------------------------------------------------------------------------
-// calculateOutcome edge cases (exercised through calculateBranchDetailMetrics)
-// ---------------------------------------------------------------------------
 
 describe("calculateBranchDetailMetrics — calculateOutcome edge cases", () => {
   it("returns Unavailable lead time for a Merged cycle with null terminalAt", () => {
@@ -341,7 +306,7 @@ describe("calculateBranchDetailMetrics — calculateOutcome edge cases", () => {
       selectedCycle: {
         cycleId: "c1",
         openedAt: OPENED,
-        terminalAt: null, // ← Merged but null terminalAt → unavailableOutcome
+        terminalAt: null,
         outcome: BranchMetricPullRequestOutcome.Merged,
         successfulPushes: [],
       },
@@ -350,7 +315,6 @@ describe("calculateBranchDetailMetrics — calculateOutcome edge cases", () => {
     expect(metrics.abandonmentTimeMs.state).toBe(
       BranchMetricAvailability.NotApplicable
     );
-    // span = null, idleApplicable = true → unavailable idle
     expect(metrics.idleTimeMs.state).toBe(BranchMetricAvailability.Unavailable);
   });
 
@@ -366,12 +330,9 @@ describe("calculateBranchDetailMetrics — calculateOutcome edge cases", () => {
         openedAt: OPENED,
         terminalAt: TERMINAL,
         outcome: BranchMetricPullRequestOutcome.Merged,
-        successfulPushes: [
-          { cycleId: "c1", occurredAt: null }, // null occurredAt → dropped
-        ],
+        successfulPushes: [{ cycleId: "c1", occurredAt: null }],
       },
     });
-    // No valid anchor → startMs = Infinity → unavailableOutcome
     expect(metrics.leadTimeMs.state).toBe(BranchMetricAvailability.Unavailable);
   });
 
@@ -388,18 +349,12 @@ describe("calculateBranchDetailMetrics — calculateOutcome edge cases", () => {
         openedAt: OPENED,
         terminalAt: TERMINAL,
         outcome: BranchMetricPullRequestOutcome.Merged,
-        successfulPushes: [
-          { cycleId: "c1", occurredAt: afterTerminal }, // > terminalAtMs → dropped
-        ],
+        successfulPushes: [{ cycleId: "c1", occurredAt: afterTerminal }],
       },
     });
     expect(metrics.leadTimeMs.state).toBe(BranchMetricAvailability.Unavailable);
   });
 });
-
-// ---------------------------------------------------------------------------
-// calculateIdle edge cases
-// ---------------------------------------------------------------------------
 
 describe("calculateBranchDetailMetrics — calculateIdle edge cases", () => {
   it("returns Unavailable idle when attribution coverage is Unavailable and span is non-null", () => {
@@ -417,7 +372,7 @@ describe("calculateBranchDetailMetrics — calculateIdle edge cases", () => {
       selectedPrLocComplete: true,
       attributedCostUsd: rollupTotalUsd(unavailableAttrib),
       phaseAttribution: unavailableAttrib,
-      selectedCycle: mergedCycle(), // has valid push → span is non-null
+      selectedCycle: mergedCycle(),
     });
     expect(metrics.idleTimeMs.state).toBe(BranchMetricAvailability.Unavailable);
   });
@@ -459,7 +414,7 @@ describe("calculateBranchDetailMetrics — calculateIdle edge cases", () => {
       ],
       coverage: {
         completeness: BranchPhaseAttributionCompleteness.Partial,
-        reason: BranchPhaseAttributionCompletenessReason.CoverageCapped, // ← NOT PricingIncomplete
+        reason: BranchPhaseAttributionCompletenessReason.CoverageCapped,
         subtotalUsd: 2,
       },
     };
@@ -474,10 +429,6 @@ describe("calculateBranchDetailMetrics — calculateIdle edge cases", () => {
     expect(metrics.idleTimeMs.state).toBe(BranchMetricAvailability.Unavailable);
   });
 
-  // Which Partial reason a Branch carries decides whether it keeps an idle
-  // number, so the reason value is a contract, not a label. The
-  // PricingIncomplete control is load-bearing: without it this passes under a
-  // blanket "Partial means unavailable" rule that calculateIdle does not have.
   it("loses idle availability for Partial/LifecycleIncomplete but keeps it for Partial/PricingIncomplete", () => {
     const lifecycleIncomplete: BranchPhaseAttributionResult = {
       ...emptyAttribution(),
@@ -493,7 +444,7 @@ describe("calculateBranchDetailMetrics — calculateIdle edge cases", () => {
       selectedPrLocComplete: true,
       attributedCostUsd: rollupTotalUsd(lifecycleIncomplete),
       phaseAttribution: lifecycleIncomplete,
-      selectedCycle: mergedCycle(), // valid push → non-null span
+      selectedCycle: mergedCycle(),
     });
     expect(lifecycleIncompleteMetrics.idleTimeMs.state).toBe(
       BranchMetricAvailability.Unavailable
@@ -592,7 +543,7 @@ describe("calculateBranchDetailMetrics — calculateIdle edge cases", () => {
           sequence: 0,
           phase: BranchVisibleLifecyclePhase.Build,
           startMs: t + 1000,
-          endMs: t, // inverted
+          endMs: t,
           estimatedCostUsd: 0,
           inputTokens: 0,
           outputTokens: 0,
@@ -646,15 +597,8 @@ describe("calculateBranchDetailMetrics — calculateIdle edge cases", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// parseTimestamp — NaN arm (Number.isNaN(timestamp) → null)
-// ---------------------------------------------------------------------------
-
 describe("calculateBranchDetailMetrics — parseTimestamp NaN arm (non-null unparseable terminalAt)", () => {
   it("returns Unavailable lead time for a Merged cycle with a non-null, unparseable terminalAt", () => {
-    // "bad-date" is non-null → parseTimestamp does NOT return early at the null check.
-    // Date.parse("bad-date") = NaN → Number.isNaN(timestamp) → true → returns null.
-    // terminalAtMs === null → unavailableOutcome covers the NaN arm (branch 46[0]).
     const metrics = calculateBranchDetailMetrics({
       selectedPrAdditions: 1,
       selectedPrDeletions: 0,

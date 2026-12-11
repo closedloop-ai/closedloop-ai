@@ -60,11 +60,6 @@ type BranchStatusCheckRow = {
   position: number;
 };
 
-/**
- * Persist a current-head provider rollup into BranchDetail metadata and bounded
- * BranchStatusCheck rows. The transaction re-reads the branch by org and head
- * so stale webhook/sync writers cannot publish previous-commit details.
- */
 export async function persistBranchStatusChecksFromRollup(
   tx: TransactionClient,
   input: PersistBranchStatusChecksInput
@@ -165,10 +160,6 @@ function guardedCurrentHeadWhere(input: PersistBranchStatusChecksInput) {
   };
 }
 
-/**
- * Clear current-head check details when an accepted branch head transition
- * occurs. Callers should run this in the same transaction as the head update.
- */
 export async function invalidateBranchStatusChecksForHeadChange(
   tx: TransactionClient,
   branchArtifactId: string
@@ -177,15 +168,10 @@ export async function invalidateBranchStatusChecksForHeadChange(
   await tx.branchDetail.update({
     where: { artifactId: branchArtifactId },
     data: getBranchStatusChecksResetData(),
-    // `BranchDetail` is keyed on `artifactId`; it has no `id` column.
     select: { artifactId: true },
   });
 }
 
-/**
- * Return the metadata reset patch for callers already updating BranchDetail in
- * the same write statement.
- */
 export function getBranchStatusChecksResetData() {
   return {
     checksDetailHeadSha: null,
@@ -198,10 +184,35 @@ export function getBranchStatusChecksResetData() {
   };
 }
 
-/** Project persisted current-head check details into the Branch View API. */
 export function projectBranchStatusChecks(
   branch: BranchStatusChecksProjectionInput
 ): BranchViewCheckProjection | undefined {
+  const gate = projectBranchStatusChecksGate(branch);
+  if (!gate) {
+    return undefined;
+  }
+  return {
+    ...gate,
+    items:
+      gate.providerState === BranchViewChecksProviderState.ProviderUnavailable
+        ? []
+        : (branch.statusChecks ?? [])
+            .filter(
+              (row) =>
+                row.headSha === branch.checksDetailHeadSha &&
+                isServedStatusCheckRow({
+                  hasProviderKey: Boolean(row.providerKey),
+                  kind: row.kind,
+                })
+            )
+            .sort((left, right) => left.position - right.position)
+            .map(projectStatusCheckRow),
+  };
+}
+
+export function projectBranchStatusChecksGate(
+  branch: Omit<BranchStatusChecksProjectionInput, "statusChecks">
+): Omit<BranchViewCheckProjection, "items"> | undefined {
   if (
     !(
       branch.headSha &&
@@ -220,12 +231,6 @@ export function projectBranchStatusChecks(
     return undefined;
   }
 
-  // ISS-8241: a FAILED read leaves every count where the last SUCCESSFUL read
-  // put it — `persistBranchStatusChecksFromRollup` writes only the head, the
-  // provider state, the reason and the timestamp on that path. Serving those
-  // counts beside `provider_unavailable` hands a consumer an earlier read's
-  // population as this one's, so the failure carries no counts at all, matching
-  // the empty `items` below.
   const unavailable =
     providerState === BranchViewChecksProviderState.ProviderUnavailable;
 
@@ -237,18 +242,14 @@ export function projectBranchStatusChecks(
       : null,
     totalCount: unavailable ? 0 : branch.checksDetailTotalCount,
     truncated: unavailable ? false : branch.checksDetailTruncated,
-    items: unavailable
-      ? []
-      : (branch.statusChecks ?? [])
-          .filter(
-            (row) =>
-              row.headSha === branch.checksDetailHeadSha &&
-              row.providerKey &&
-              isKnownCheckKind(row.kind)
-          )
-          .sort((left, right) => left.position - right.position)
-          .map(projectStatusCheckRow),
   };
+}
+
+export function isServedStatusCheckRow(row: {
+  hasProviderKey: boolean;
+  kind: string;
+}): boolean {
+  return row.hasProviderKey && isKnownCheckKind(row.kind);
 }
 
 async function upsertStatusChecks(

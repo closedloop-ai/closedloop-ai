@@ -8,5 +8,3 @@ export const submitRatingSchema = z.object({
     .optional()
     .transform((val) => val?.trim() || undefined),
 });
-
-export type SubmitRatingInput = z.infer<typeof submitRatingSchema>;

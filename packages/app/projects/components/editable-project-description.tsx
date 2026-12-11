@@ -31,8 +31,6 @@ export function EditableProjectDescription({
   } = useInlineEdit<HTMLTextAreaElement>({
     scopeKey: projectId,
     initialValue: initialDescription,
-    // Clearing writes `""`: sending nothing while the field shows empty would
-    // leave every later guarded save expecting a value the server never held.
     onSave: (description, expectedDescription, recoverableErrorOwner) =>
       updateProject.mutateAsync({
         id: projectId,
@@ -46,7 +44,6 @@ export function EditableProjectDescription({
   });
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    // Enter to save (without Shift)
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       handleSave();
@@ -54,7 +51,6 @@ export function EditableProjectDescription({
       e.preventDefault();
       handleCancel();
     }
-    // Shift+Enter allows newlines (default textarea behavior)
   };
 
   return (

@@ -50,7 +50,12 @@ function invokeHandler(
       process.execPath,
       [handler, hookType, harness, ...(asyncNative ? ["async"] : [])],
       {
-        env: { ...process.env, CLAUDE_DASHBOARD_PORT: port },
+        env: {
+          ...process.env,
+          CLAUDE_DASHBOARD_PORT: port,
+          CLAUDE_CODE_SESSION_ID: "",
+          CODEX_THREAD_ID: "",
+        },
       }
     );
     let stdout = "";
@@ -97,6 +102,8 @@ function fixture(
     invalidateAccessToken: () => undefined,
     resolveWorkspace: async () => workspace,
     log: () => undefined,
+    codexWake: null,
+    grokWake: null,
     fetch: (input: string | URL | Request, init?: RequestInit) => {
       const url = new URL(String(input));
       const body = init?.body ? JSON.parse(String(init.body)) : null;
@@ -109,6 +116,9 @@ function fixture(
       });
       if (offline && url.pathname.endsWith("/messages")) {
         throw new Error("offline");
+      }
+      if (url.pathname.endsWith("/presence/batch")) {
+        return Promise.resolve(new Response("{}", { status: 404 }));
       }
       let data: unknown = {
         updated: 1,
@@ -499,7 +509,6 @@ describe("Session Mesh native runtime", () => {
       });
     const runtime = new SessionMeshRuntime(test.options);
     expect(await runtime.handle(event)).toEqual({});
-    // This completes while workspace inspection is still explicitly suspended.
     expect(release).toBeTypeOf("function");
     expect(test.requests).toEqual([]);
     release?.(workspace);
@@ -952,11 +961,16 @@ describe("Session Mesh native runtime", () => {
         .async
     ).toBe(true);
     const hooks = JSON.parse(readFileSync(claude, "utf8")).hooks;
-    expect(hooks.PostToolUse).toBeUndefined();
     const matcher = new RegExp(hooks.PreToolUse[0].matcher);
     expect(matcher.test("Edit")).toBe(true);
     expect(matcher.test("Read")).toBe(false);
     expect(matcher.test("Bash")).toBe(false);
+    expect(hooks.PostToolUse).toHaveLength(1);
+    const post = new RegExp(hooks.PostToolUse[0].matcher);
+    expect(post.test("Bash")).toBe(true);
+    expect(post.test("mcp__closedloop__update-document")).toBe(true);
+    expect(post.test("mcp__closedloop__get-document")).toBe(false);
+    expect(post.test("Edit")).toBe(false);
     expect(
       JSON.parse(readFileSync(path.join(directory, "hooks.json"), "utf8")).hooks
         .UserPromptSubmit[0].hooks[0].async

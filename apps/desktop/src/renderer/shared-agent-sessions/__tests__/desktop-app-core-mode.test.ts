@@ -1,5 +1,15 @@
-import { describe, expect, it } from "vitest";
+import { AgentSessionViewerScope } from "@repo/api/src/types/agent-session";
+import { LIST_PAGE_CAPABILITY } from "@repo/api/src/types/list-page-contract";
+import { useAgentSessionsDataSource } from "@repo/app/agents/data-source/provider";
+import { onlineManager } from "@tanstack/react-query";
+import { renderHook, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { DesktopAuthStatus } from "../../../shared/contracts";
+import {
+  decodeLocalSessionsCursor,
+  readLocalSessionsListPage,
+} from "../../../shared/local-sessions-list-page";
+import type { DesktopAuthState } from "../../types/desktop-api";
 import {
   DesktopAppCoreMode,
   type DesktopAppCoreModeInput,
@@ -7,8 +17,11 @@ import {
   resolveDesktopAppCoreMode,
   resolveDesktopLocalReadReason,
 } from "../desktop-app-core-mode";
+import {
+  DesktopAppCoreProvider,
+  useDesktopLocalReadReason,
+} from "../desktop-app-core-provider";
 
-/** Authenticated and online — the one state that reads cloud. */
 function cloudInput(
   overrides: Partial<DesktopAppCoreModeInput> = {}
 ): DesktopAppCoreModeInput {
@@ -20,9 +33,6 @@ function cloudInput(
 }
 
 describe("resolveDesktopAppCoreMode", () => {
-  // PRD-522 R1.3 mutation-sanity guard: an authenticated, online desktop must
-  // resolve to the cloud (http) read. Forcing scope:"local" here (regressing the
-  // PLN-1138 cutover) would flip this to Local and fail.
   it("reads cloud when authenticated and online", () => {
     expect(resolveDesktopAppCoreMode(cloudInput())).toBe(
       DesktopAppCoreMode.Cloud
@@ -39,8 +49,6 @@ describe("resolveDesktopAppCoreMode", () => {
     const nonAuthenticated = Object.values(DesktopAuthStatus).filter(
       (status) => status !== DesktopAuthStatus.Authenticated
     );
-    // Guards the enum itself: if a status is added, it must be considered here
-    // rather than silently defaulting one way.
     expect(nonAuthenticated).toEqual([
       DesktopAuthStatus.Loading,
       DesktopAuthStatus.SignedOut,
@@ -61,25 +69,8 @@ describe("resolveDesktopAppCoreMode", () => {
   });
 });
 
-/**
- * The consent carve-out this block used to pin is GONE, deliberately (operator
- * ruling, 2026-09-25). Those cases asserted that a device whose user chose a
- * tier sending nothing — or had not chosen one yet — was held on local reads.
- * That answered "may you read your workspace" with "may we upload your
- * sessions", and during onboarding, when nobody has elected a level, it held
- * every reader out of the org data the delivery cards are computed from.
- *
- * What replaces them is the split itself: consent decides EGRESS, in main
- * (`agent-sync/sync-egress-gate.ts`), and nothing about the read source.
- */
 describe("resolveDesktopAppCoreMode — ingress is not gated on egress", () => {
   it("takes no consent term at all", () => {
-    // Keyed off `keyof` rather than the keys of a literal typed here: a literal
-    // only reproduces what the author wrote, and `tsc` on a total literal only
-    // catches a new REQUIRED field — an optional `syncConsent?:` would slip past
-    // both. `Record<keyof T, true>` cannot be written without naming every key,
-    // optional ones included, so re-adding the term in any form fails to compile
-    // until someone edits this line.
     const modeInputKeys: Record<keyof DesktopAppCoreModeInput, true> = {
       isOnline: true,
       status: true,
@@ -87,17 +78,6 @@ describe("resolveDesktopAppCoreMode — ingress is not gated on egress", () => {
     expect(Object.keys(modeInputKeys).sort()).toEqual(["isOnline", "status"]);
   });
 });
-
-/**
- * "A reader who elected nothing still reads the workspace" is NOT pinned here.
- * The input type can no longer express an elected tier, so a resolver-level case
- * would be the cloud case above retyped, green under the exact regression it
- * claims to prevent. It is pinned where the consent record still physically
- * reaches the decision — at the provider, in
- * `shared-branches/__tests__/read-source-cross-surface-parity.test.tsx`, which
- * mounts with a withholding record and with no elected tier and asserts Cloud on
- * both surfaces.
- */
 
 describe("resolveDesktopLocalReadReason", () => {
   it("says nothing when the reader is on the cloud", () => {
@@ -116,9 +96,6 @@ describe("resolveDesktopLocalReadReason", () => {
   });
 
   it("always names one, because the mode has only these two ways to be local", () => {
-    // Totality, not a third case: `sync_off` was a reason and is gone with the
-    // term it reported on, so a Local reader can no longer be handed a badge
-    // with no sentence beside it.
     expect(Object.values(DesktopLocalReadReason).sort()).toEqual([
       DesktopLocalReadReason.Offline,
       DesktopLocalReadReason.SignedOut,
@@ -135,5 +112,112 @@ describe("resolveDesktopLocalReadReason", () => {
         ).toBe(isLocal);
       }
     }
+  });
+});
+
+describe("Authenticated + offline reads the local keyset walk (PLN-2230 T-6.10)", () => {
+  const AUTHENTICATED: DesktopAuthState = {
+    status: DesktopAuthStatus.Authenticated,
+    userId: "user-1",
+    organizationId: "org-1",
+  };
+  const originalDesktopApi = Object.getOwnPropertyDescriptor(
+    window,
+    "desktopApi"
+  );
+  const originalOnLine = Object.getOwnPropertyDescriptor(
+    window.navigator,
+    "onLine"
+  );
+
+  afterEach(() => {
+    onlineManager.setOnline(true);
+    if (originalOnLine) {
+      Object.defineProperty(window.navigator, "onLine", originalOnLine);
+    } else {
+      Reflect.deleteProperty(window.navigator, "onLine");
+    }
+    if (originalDesktopApi) {
+      Object.defineProperty(window, "desktopApi", originalDesktopApi);
+    } else {
+      Reflect.deleteProperty(window, "desktopApi");
+    }
+  });
+
+  it("selects the local source, which serves the ListPage envelope", async () => {
+    expect(resolveDesktopAppCoreMode(cloudInput({ isOnline: false }))).toBe(
+      DesktopAppCoreMode.Local
+    );
+    Object.defineProperty(window.navigator, "onLine", {
+      configurable: true,
+      value: false,
+    });
+    onlineManager.setOnline(false);
+    const rows = ["session-0", "session-1", "session-2"].map((id) => ({ id }));
+    const list = vi.fn((filters: { limit?: number; offset?: number }) => {
+      const offset = filters.offset ?? 0;
+      return Promise.resolve({
+        items: rows.slice(offset, offset + (filters.limit ?? rows.length)),
+        total: rows.length,
+        viewerScope: AgentSessionViewerScope.Self,
+      });
+    });
+    Object.defineProperty(window, "desktopApi", {
+      configurable: true,
+      value: {
+        getDesktopAuthState: vi.fn(() => Promise.resolve(AUTHENTICATED)),
+        onDesktopAuthStateChanged: vi.fn(() => () => undefined),
+        agentSessionsApi: {
+          list,
+          listPage: vi.fn(
+            ({ cursor, ...filters }: { cursor?: string; limit?: number }) =>
+              readLocalSessionsListPage(
+                {
+                  filters,
+                  limit: filters.limit ?? rows.length,
+                  ...(cursor === undefined ? {} : { cursor }),
+                },
+                list
+              )
+          ),
+        },
+      },
+    });
+
+    const { result } = renderHook(
+      () => ({
+        reason: useDesktopLocalReadReason(),
+        source: useAgentSessionsDataSource(),
+      }),
+      { wrapper: DesktopAppCoreProvider }
+    );
+
+    await waitFor(() => {
+      expect(result.current.reason).toBe(DesktopLocalReadReason.Offline);
+    });
+    const listPage = result.current.source.listPage;
+    if (!listPage) {
+      throw new Error("the selected Sessions source serves no keyset page");
+    }
+    const page = await listPage({ filters: {}, limit: 2 });
+
+    expect(result.current.source.scope).toBe("local");
+    expect(page.items.map((item) => item.id)).toEqual([
+      "session-0",
+      "session-1",
+    ]);
+    expect(page.total).toBe(3);
+    expect(page.hasMore).toBe(true);
+    expect(page.pageInfo).toMatchObject({
+      capability: LIST_PAGE_CAPABILITY,
+      limit: 2,
+    });
+    expect(decodeLocalSessionsCursor(page.nextCursor ?? "")).toMatchObject({
+      local: true,
+      offset: 2,
+    });
+    expect(list).toHaveBeenCalledWith(
+      expect.objectContaining({ limit: 2, offset: 0 })
+    );
   });
 });

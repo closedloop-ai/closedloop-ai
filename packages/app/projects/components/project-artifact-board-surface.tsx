@@ -5,6 +5,7 @@ import { IssueStatus } from "@repo/api/src/types/document";
 import {
   type ProjectArtifactBoardFilters,
   ProjectArtifactBoardGroup,
+  type ProjectArtifactBoardLanePage,
 } from "@repo/api/src/types/project-artifact-board-page";
 import type { ProjectArtifactBoardView } from "@repo/api/src/types/project-artifact-board-view";
 import {
@@ -21,7 +22,7 @@ import type {
   DetailedArtifact,
   ProjectTreeDetailsResponse,
 } from "@repo/api/src/types/project-tree";
-import { UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY } from "@repo/api/src/types/universal-artifact-status-flag";
+import { Status } from "@repo/api/src/types/result";
 import type { RowEditHandlers } from "@repo/app/documents/components/table/row-edit-context";
 import type { TableFilters } from "@repo/app/documents/hooks/use-table-filters";
 import {
@@ -36,17 +37,24 @@ import {
   resolveBoardPlacementVersions,
   useArtifactPlacement,
 } from "@repo/app/projects/hooks/use-artifact-placement";
+import { useLoadCountedBoardLanes } from "@repo/app/projects/hooks/use-load-counted-board-lanes";
 import { useProjectArtifactBoardAnalytics } from "@repo/app/projects/hooks/use-project-artifact-board-analytics";
 import {
   type ProjectArtifactBoardPageSort,
   useProjectArtifactBoardPage,
 } from "@repo/app/projects/hooks/use-project-artifact-board-page";
 import { useProjectArtifactMetadata } from "@repo/app/projects/hooks/use-project-artifact-list-metadata";
+import { useProjectNavOrigin } from "@repo/app/projects/hooks/use-project-nav-origin";
 import { useProjects } from "@repo/app/projects/hooks/use-projects";
 import { useProjectBoardFilters } from "@repo/app/projects/lib/project-artifact-board-filters";
 import { projectArtifactHref } from "@repo/app/projects/lib/project-artifact-list-helpers";
+import { ApiError } from "@repo/app/shared/api/api-error";
 import { useApiClientOptional } from "@repo/app/shared/api/use-api-client-optional";
 import type { ArtifactBoardFeedback } from "@repo/app/shared/components/generic-artifact-surface/artifact-board/artifact-board";
+import {
+  ARTIFACT_BOARD_CARD_TITLE_CLASS,
+  ArtifactBoardCardTitleButton,
+} from "@repo/app/shared/components/generic-artifact-surface/artifact-board/artifact-board-card";
 import type {
   ArtifactBoardItem,
   ArtifactBoardMove,
@@ -62,7 +70,7 @@ import {
   genericArtifactStatusDefaultForRoot,
   genericArtifactStatusRaw,
 } from "@repo/app/shared/components/generic-artifact-surface/generic-artifact-status";
-import { useFeatureFlagEnabledOptional } from "@repo/app/shared/feature-flags/use-feature-flag-enabled";
+import { isUnknownStatusRoot } from "@repo/app/shared/components/generic-artifact-surface/preview/components/artifact-list-grouping";
 import { Button } from "@repo/design-system/components/ui/button";
 import {
   DropdownMenu,
@@ -74,7 +82,11 @@ import { InlineNameCell } from "@repo/design-system/components/ui/inline-name-ce
 import { useNavigation } from "@repo/navigation/use-navigation";
 import { useOrgPath } from "@repo/navigation/use-org-path";
 import { MoreHorizontalIcon, PlusIcon } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  projectBoardLaneHeaderCount,
+  projectBoardSharedStatusLaneCounts,
+} from "../lib/project-board-lane-header-count";
 import {
   ProjectArtifactBoard,
   ProjectArtifactBoardField,
@@ -102,7 +114,6 @@ import {
   projectBoardSelection,
   projectBoardSharedStatusItems,
   projectBoardSharedStatusLanes,
-  projectBoardSharedStatusRootFromRaw,
   projectBoardSharedStatusTargets,
 } from "./project-artifact-board-model";
 import { ProjectArtifactBoardSelectionActions } from "./project-artifact-board-selection-actions";
@@ -111,31 +122,24 @@ import { openProjectArtifactTarget } from "./project-artifact-list-actions";
 export type ProjectArtifactBoardSurfaceProps = {
   boardView: ProjectArtifactBoardView;
   editHandlers: RowEditHandlers;
-  filterText: string;
-  /** The project table's filters; the board route applies them (724-F5). */
   filters?: TableFilters;
-  /**
-   * The portable project list's resolved toolbar filters (ISS-12929), used
-   * in place of the table's filters when given.
-   */
   listFilters?: ProjectArtifactBoardFilters;
   groupBy: GroupByModeValue;
+  customFieldGroup?: {
+    fieldId: string;
+    laneLabel: (laneId: string, serverLabel: string) => string;
+  };
   onAddIssue?: (status: IssueStatus) => void;
   project: DocumentRowData["project"];
   projectId: string;
-  /**
-   * The project table's column sort (724-F5). A derived order turns off
-   * in-lane manual reordering, as the table hides its rank handle.
-   */
   sort?: ProjectArtifactBoardPageSort;
   teamId: string;
 };
 
-/** Production Projects adapter for the shared root-only Artifact Board. */
 export function ProjectArtifactBoardSurface({
   boardView,
+  customFieldGroup: requestedCustomFieldGroup,
   editHandlers,
-  filterText,
   filters,
   groupBy,
   listFilters,
@@ -149,12 +153,27 @@ export function ProjectArtifactBoardSurface({
   const apiClient = useApiClientOptional();
   const navigation = useNavigation();
   const buildOrgPath = useOrgPath();
-  const tableFilters = useProjectBoardFilters(filters, filterText);
+  const navOrigin = useProjectNavOrigin();
+  const tableFilters = useProjectBoardFilters(filters);
   const boardFilters = listFilters ?? tableFilters;
+  const [requestedFieldGroup, setGroupFieldRefusal] = useActiveCustomFieldGroup(
+    requestedCustomFieldGroup
+  );
   const boardQuery = useProjectArtifactBoardPage(
     projectId,
     projectBoardQueryGroup(groupBy),
-    { filters: boardFilters, sort }
+    {
+      filters: boardFilters,
+      sort,
+      ...(requestedFieldGroup
+        ? { groupFieldId: requestedFieldGroup.fieldId }
+        : {}),
+    }
+  );
+  useRefusedGroupField(requestedFieldGroup, boardQuery, setGroupFieldRefusal);
+  const customFieldGroup = appliedCustomFieldGroup(
+    requestedFieldGroup,
+    boardQuery.data?.appliedGroupFieldId
   );
   const manualOrder = boardView.arrangement.manualOrder && !sort;
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -189,6 +208,9 @@ export function ProjectArtifactBoardSurface({
     [groupBy, treeData]
   );
   const items = useMemo(() => {
+    if (customFieldGroup) {
+      return projectBoardServerLaneItems(rawItems, boardQuery.data?.lanes);
+    }
     if (!sharedStatusEnabled) {
       return rawItems;
     }
@@ -202,7 +224,13 @@ export function ProjectArtifactBoardSurface({
       ...item,
       laneId: rootById.get(item.id) ?? item.laneId,
     }));
-  }, [rawItems, sharedStatusEnabled, treeData]);
+  }, [
+    boardQuery.data?.lanes,
+    customFieldGroup,
+    rawItems,
+    sharedStatusEnabled,
+    treeData,
+  ]);
   const visibleFieldIds = useMemo(
     () =>
       sharedStatusEnabled
@@ -219,10 +247,8 @@ export function ProjectArtifactBoardSurface({
   );
   const metadata = useProjectArtifactMetadata({
     artifacts: cardArtifacts,
-    includePeople: visibleFieldIds.some(
-      (field) =>
-        field === ProjectArtifactBoardField.Collaborators ||
-        field === ProjectArtifactBoardField.Comments
+    includePeople: visibleFieldIds.includes(
+      ProjectArtifactBoardField.Collaborators
     ),
     includeRelatedSessions: visibleFieldIds.includes(
       ProjectArtifactBoardField.RelatedSessions
@@ -234,17 +260,35 @@ export function ProjectArtifactBoardSurface({
   });
   const lanes = useMemo(() => {
     const counts = new Map(
-      boardQuery.data?.lanes.map((lane) => [lane.id, lane.count]) ?? []
+      boardQuery.data?.lanes.map((lane) => [
+        lane.id,
+        projectBoardLaneHeaderCount(lane),
+      ]) ?? []
     );
     const sharedCounts = projectBoardSharedStatusLaneCounts(
       boardQuery.data?.lanes ?? []
     );
-    const derivedLanes = sharedStatusEnabled
-      ? projectBoardSharedStatusLanes(items, boardQuery.data?.rootIds ?? [])
+    let derivedLanes = sharedStatusEnabled
+      ? projectBoardSharedStatusLanes(
+          items,
+          boardQuery.data?.rootIds ?? [],
+          sharedCounts
+        )
       : orderProjectBoardLanes(
-          projectBoardLanes(items, groupBy),
+          projectBoardLanes(items, groupBy, {
+            laneIds: boardQuery.data?.lanes.map((lane) => lane.id) ?? [],
+            ownerLabel: (ownerId) =>
+              editHandlers.teamMembers?.find((user) => user.id === ownerId)
+                ?.name,
+          }),
           boardView.arrangement.laneOrder
         );
+    if (customFieldGroup) {
+      derivedLanes = projectBoardServerLanes(
+        boardQuery.data?.lanes,
+        customFieldGroup.laneLabel
+      );
+    }
     return derivedLanes.map((lane) => ({
       ...lane,
       collapsed: boardView.arrangement.collapsedLaneIds.includes(lane.id),
@@ -254,10 +298,13 @@ export function ProjectArtifactBoardSurface({
   }, [
     boardQuery.data,
     boardView.arrangement,
+    customFieldGroup,
+    editHandlers.teamMembers,
     groupBy,
     items,
     sharedStatusEnabled,
   ]);
+  const countedLanesLoading = useLoadCountedBoardLanes(lanes, boardQuery);
   const renderedLanes = useMemo(
     () =>
       lanes.map((lane) => {
@@ -452,7 +499,7 @@ export function ProjectArtifactBoardSurface({
   };
   if (boardQuery.isLoading || mutation.isPending) {
     feedback = {
-      label: "Loading...",
+      label: PROJECT_BOARD_LOADING_LABEL,
       state: ArtifactBoardMutationState.Pending,
     };
   } else if (
@@ -485,10 +532,13 @@ export function ProjectArtifactBoardSurface({
         projects={projects.data ?? []}
         selectedArtifacts={selectedRootArtifacts}
         selectedCount={selectedIds.length}
+        teamId={teamId}
         users={editHandlers.teamMembers}
       />
       <ProjectArtifactBoard
-        canMoveItem={(item) => projectBoardCanMove(item.id, groupBy, treeData)}
+        canMoveItem={(item) =>
+          !customFieldGroup && projectBoardCanMove(item.id, groupBy, treeData)
+        }
         canMoveItemToTarget={(item, target) =>
           moveAdmission(item, target).allowed
         }
@@ -496,6 +546,7 @@ export function ProjectArtifactBoardSurface({
         getDropTargetLabel={dropTargetLabel}
         groupBy={sharedStatusEnabled ? null : projectBoardGroupField(groupBy)}
         items={items}
+        laneLoadingLabel={countedLaneLoadingLabel(countedLanesLoading)}
         lanes={renderedLanes}
         onMove={(move) => handleMove(move)}
         onMoveRejected={(item, target) => {
@@ -510,7 +561,8 @@ export function ProjectArtifactBoardSurface({
             projectArtifactHref(
               artifact?.type,
               artifact ? projectBoardRoute(artifact) : null,
-              buildOrgPath
+              buildOrgPath,
+              navOrigin
             ),
             artifact?.type === ArtifactType.Deployment,
             navigation.navigate
@@ -528,6 +580,7 @@ export function ProjectArtifactBoardSurface({
           );
         }}
         renderActions={(item) =>
+          !customFieldGroup &&
           projectBoardCanMove(item.id, groupBy, treeData) ? (
             <ProjectBoardActions
               item={item}
@@ -552,53 +605,44 @@ export function ProjectArtifactBoardSurface({
           ) : null
         }
         renderField={(item, field) =>
-          renderProjectBoardField(item, field, {
-            documentById,
-            editHandlers,
-            metadata,
-            treeData,
-          })
+          sharedStatusEnabled &&
+          !customFieldGroup &&
+          field.id === ProjectArtifactBoardField.Status &&
+          !isUnknownStatusRoot(item.laneId)
+            ? null
+            : renderProjectBoardField(item, field, {
+                documentById,
+                editHandlers,
+                metadata,
+                treeData,
+              })
         }
         renderTitle={(item, open) => {
           const document = documentById.get(item.id);
           if (!(document && editHandlers.onUpdateTitle)) {
             return (
-              <Button
-                className="h-auto min-h-0 w-full justify-start whitespace-normal p-0 text-left font-semibold text-base leading-6 hover:no-underline"
-                onClick={open}
-                variant="link"
-              >
+              <ArtifactBoardCardTitleButton onClick={open}>
                 {item.title}
-              </Button>
+              </ArtifactBoardCardTitleButton>
             );
           }
           return (
             <InlineNameCell
-              className="font-semibold text-base leading-6"
+              className={ARTIFACT_BOARD_CARD_TITLE_CLASS}
               label="Edit title"
               onCommit={(title, expectedTitle) =>
                 editHandlers.onUpdateTitle?.(item.id, title, expectedTitle)
               }
               renderValue={(shown) => (
-                <Button
-                  className="h-auto min-h-0 w-full justify-start whitespace-normal p-0 text-left font-semibold text-base leading-6 hover:no-underline"
-                  onClick={open}
-                  variant="link"
-                >
+                <ArtifactBoardCardTitleButton onClick={open}>
                   {shown}
-                </Button>
+                </ArtifactBoardCardTitleButton>
               )}
               value={document.title}
             />
           );
         }}
-        renderTypeIcon={
-          boardView.arrangement.cardFieldIds.includes(
-            ProjectArtifactBoardField.Type
-          )
-            ? (item) => projectBoardTypeIcon(item, treeData)
-            : undefined
-        }
+        renderTypeIcon={(item) => projectBoardTypeIcon(item, treeData)}
         selectedIds={selectedIds}
         visibleFieldIds={visibleFieldIds}
       />
@@ -701,22 +745,8 @@ function issueStatusFromLane(laneId: string): IssueStatus | null {
   return Object.values(IssueStatus).find((value) => value === raw) ?? null;
 }
 
-function projectBoardSharedStatusLaneCounts(
-  lanes: readonly { id: string; count: number }[]
-): Map<string, number> {
-  const counts = new Map<string, number>();
-  for (const lane of lanes) {
-    const root = projectBoardSharedStatusRootFromRaw(lane.id);
-    counts.set(root, (counts.get(root) ?? 0) + lane.count);
-  }
-  return counts;
-}
-
 function useSharedStatusBoardEnabled(groupBy: GroupByModeValue): boolean {
-  const enabled = useFeatureFlagEnabledOptional(
-    UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY
-  );
-  return enabled && groupBy === GroupByMode.Status;
+  return groupBy === GroupByMode.Status;
 }
 
 function projectBoardQueryGroup(
@@ -736,4 +766,85 @@ function projectBoardQueryGroup(
       return exhaustive;
     }
   }
+}
+
+function projectBoardServerLaneItems(
+  items: readonly ArtifactBoardItem[],
+  lanes: readonly ProjectArtifactBoardLanePage[] | undefined
+): ArtifactBoardItem[] {
+  const laneByRoot = new Map(
+    (lanes ?? []).flatMap((lane) =>
+      lane.cards.map((card) => [card.artifact.id, lane.id] as const)
+    )
+  );
+  return items.map((item) => ({
+    ...item,
+    laneId: laneByRoot.get(item.rootId) ?? item.laneId,
+  }));
+}
+
+function projectBoardServerLanes(
+  lanes: readonly ProjectArtifactBoardLanePage[] | undefined,
+  laneLabel: (laneId: string, serverLabel: string) => string
+) {
+  return (lanes ?? []).map((lane) => ({
+    id: lane.id,
+    label: laneLabel(lane.id, lane.label),
+    rootIds: lane.cards.map((card) => card.artifact.id),
+  }));
+}
+
+function appliedCustomFieldGroup<T extends { fieldId: string }>(
+  requested: T | undefined,
+  appliedFieldId: string | null | undefined
+) {
+  if (appliedFieldId === undefined) {
+    return requested;
+  }
+  return requested?.fieldId === appliedFieldId ? requested : undefined;
+}
+
+type GroupFieldRefusal = {
+  requestedFieldId: string | undefined;
+  refused: boolean;
+};
+
+function useActiveCustomFieldGroup<T extends { fieldId: string }>(
+  requested: T | undefined
+) {
+  const [refusal, setRefusal] = useState<GroupFieldRefusal>({
+    requestedFieldId: requested?.fieldId,
+    refused: false,
+  });
+  if (refusal.requestedFieldId !== requested?.fieldId) {
+    setRefusal({ requestedFieldId: requested?.fieldId, refused: false });
+  }
+  const refused =
+    refusal.refused && refusal.requestedFieldId === requested?.fieldId;
+  return [refused ? undefined : requested, setRefusal] as const;
+}
+
+function useRefusedGroupField(
+  group: { fieldId: string } | undefined,
+  query: { error: unknown; isLoadingError: boolean },
+  setRefusal: (refusal: GroupFieldRefusal) => void
+) {
+  const requestedFieldId = group?.fieldId;
+  const firstPageError = query.isLoadingError ? query.error : null;
+  useEffect(() => {
+    if (
+      requestedFieldId &&
+      firstPageError instanceof ApiError &&
+      firstPageError.status === Status.BadRequest &&
+      firstPageError.code === undefined
+    ) {
+      setRefusal({ requestedFieldId, refused: true });
+    }
+  }, [firstPageError, requestedFieldId, setRefusal]);
+}
+
+const PROJECT_BOARD_LOADING_LABEL = "Loading...";
+
+function countedLaneLoadingLabel(loading: boolean): string | undefined {
+  return loading ? PROJECT_BOARD_LOADING_LABEL : undefined;
 }

@@ -1,16 +1,9 @@
 "use client";
-
-import { SESSIONS_ARTIFACT_TAGS_FLAG_KEY } from "@repo/api/src/types/sessions-artifact-tags-flag";
 import { ArtifactDetailShell } from "@repo/app/shared/components/artifact-detail-shell/artifact-detail-shell";
 import { FeatureFlagAdapterProvider } from "@repo/app/shared/feature-flags/provider";
 import { createStaticFeatureFlagAdapter } from "@repo/app/shared/feature-flags/static-feature-flag-adapter";
-import type { ArtifactDetailTab } from "@repo/app/shared/lib/artifact-detail-tab";
-import {
-  SESSION_CLAUDE_REPORTED_COST_FEATURE_FLAG_KEY,
-  SESSION_LAUNCH_ATTRIBUTION_FEATURE_FLAG_KEY,
-  SESSION_METRIC_POPULATION_DISCLOSURE_FEATURE_FLAG_KEY,
-  SESSION_TIMELINE_COVERAGE_DISCLOSURE_FEATURE_FLAG_KEY,
-} from "@repo/app/shared/lib/feature-flags";
+import type { SharedArtifactDetailTab } from "@repo/app/shared/lib/artifact-detail-tab";
+import { SESSION_METRIC_POPULATION_DISCLOSURE_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
 import { ModeToggle } from "@repo/design-system/components/ui/mode-toggle";
 import {
   ToggleGroup,
@@ -32,18 +25,6 @@ import {
 } from "./details-design-model";
 import { DetailsSections } from "./details-sections";
 
-/**
- * ISS-10792 design-review harness, for Ottilie's approval, NOT the Details tab
- * implementation: nothing in production imports it, and it is deleted once
- * the approved layout is built for real.
- *
- * It renders the v1 Details tab inside the real ISS-10790 shell
- * for a Session and a Branch (the two PRD-751 types), plus an Issue as a
- * reuse check. The other tabs are intentionally empty here. The priority
- * control and the href builders are injected by the documents-slice host,
- * because `shared/` may not import a feature slice.
- */
-
 const DesignType = {
   Session: "session",
   Branch: "branch",
@@ -57,7 +38,7 @@ const TYPE_SETUP: Readonly<
     {
       config: (host: DetailsDesignHost) => DetailsConfig;
       label: string;
-      tabs: readonly ArtifactDetailTab[];
+      tabs: readonly SharedArtifactDetailTab[];
       title: string;
     }
   >
@@ -83,19 +64,8 @@ const TYPE_SETUP: Readonly<
   },
 };
 
-/**
- * Production gates some Session rows and disclosures behind these flags,
- * read at the leaf; the harness turns them on so every row can be reviewed.
- * A bare render is the flag-off case.
- */
 const DISCLOSURE_FLAGS_ON = createStaticFeatureFlagAdapter({
-  enabledFlags: [
-    SESSION_CLAUDE_REPORTED_COST_FEATURE_FLAG_KEY,
-    SESSION_METRIC_POPULATION_DISCLOSURE_FEATURE_FLAG_KEY,
-    SESSION_TIMELINE_COVERAGE_DISCLOSURE_FEATURE_FLAG_KEY,
-    SESSION_LAUNCH_ATTRIBUTION_FEATURE_FLAG_KEY,
-    SESSIONS_ARTIFACT_TAGS_FLAG_KEY,
-  ],
+  enabledFlags: [SESSION_METRIC_POPULATION_DISCLOSURE_FEATURE_FLAG_KEY],
 });
 
 const OUT_OF_SCOPE = (
@@ -115,7 +85,8 @@ export function DetailsDesignPreview({
   const [availability, setAvailability] = useState<DetailsAvailability>(
     DetailsAvailability.CanEdit
   );
-  const [activeTab, setActiveTab] = useState<ArtifactDetailTab>("details");
+  const [activeTab, setActiveTab] =
+    useState<SharedArtifactDetailTab>("details");
   const setup = TYPE_SETUP[type];
 
   return (

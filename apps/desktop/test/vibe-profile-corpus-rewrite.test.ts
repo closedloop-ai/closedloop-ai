@@ -2,7 +2,14 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { computeDefinitionHash } from "@repo/api/src/definition-fingerprint";
+import { AgentComponentKind } from "@repo/api/src/types/agent-component";
 import {
+  AgentComponentInvocationAttributionStatus,
+  AgentComponentInvocationEvidenceClass,
+} from "@repo/api/src/types/agent-component-invocation";
+import {
+  rewriteVibeCorpusText,
   VIBE_SEED_BRANCH_NAMES,
   VIBE_SEED_SESSION_TITLES,
   VIBE_SEED_SIGNED_IN_LOGIN,
@@ -17,6 +24,9 @@ const dirs: string[] = [];
 const CORPUS_TOOL = "mcp__closedloop-graph__ticket_detail";
 const ACME_TOOL = "mcp__acme-graph__ticket_detail";
 const TOOL_SESSION_ID = "session-with-tools";
+const DEFINITION_SESSION_ID = "session-with-definitions";
+const CORPUS_DEFINITION = "# Run\n\nLaunch the branch for FEA-2180.\n";
+const PLAIN_DEFINITION = "# Prune\n\nDelete tests nobody reads.\n";
 
 afterEach(async () => {
   for (const dir of dirs.splice(0)) {
@@ -85,6 +95,7 @@ describe("rewriteStoreCorpus", () => {
       detectBillingMode: () => "api",
     });
     try {
+      await db.whenBootMaintenanceSettled();
       await insertSqliteSession(db, TOOL_SESSION_ID, {});
       await db.run(
         `INSERT INTO agent_components (id, component_kind, external_id, component_key)
@@ -142,4 +153,89 @@ describe("rewriteStoreCorpus", () => {
       await db.close();
     }
   });
+
+  it("keeps each invocation's definition hash the fingerprint of its rewritten content (ISS-13319)", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "vibe-corpus-rewrite-"));
+    dirs.push(dir);
+    const db = await openSqliteAgentDatabase({
+      dataDir: path.join(dir, "store"),
+      detectBillingMode: () => "api",
+    });
+    try {
+      await db.whenBootMaintenanceSettled();
+      await insertSqliteSession(db, DEFINITION_SESSION_ID, {});
+      const staleHash = "0".repeat(64);
+      for (const [id, content, hash] of [
+        ["rewritten", CORPUS_DEFINITION, skillHash(CORPUS_DEFINITION)],
+        ["plain", PLAIN_DEFINITION, skillHash(PLAIN_DEFINITION)],
+        ["unpaired", CORPUS_DEFINITION, staleHash],
+      ]) {
+        await insertDefinitionInvocation(db, id, content, hash);
+      }
+
+      await rewriteStoreCorpus(db);
+
+      const rows = await db.prisma.client.$queryRawUnsafe<
+        { id: string; definitionContent: string; definitionHash: string }[]
+      >(
+        `SELECT id, definition_content AS "definitionContent",
+                definition_hash AS "definitionHash"
+           FROM agent_component_invocations ORDER BY id`
+      );
+      const rewritten = rewriteVibeCorpusText(CORPUS_DEFINITION);
+      assert.notEqual(rewritten, CORPUS_DEFINITION);
+      assert.deepEqual(rows, [
+        {
+          id: "plain",
+          definitionContent: PLAIN_DEFINITION,
+          definitionHash: skillHash(PLAIN_DEFINITION),
+        },
+        {
+          id: "rewritten",
+          definitionContent: rewritten,
+          definitionHash: skillHash(rewritten),
+        },
+        {
+          id: "unpaired",
+          definitionContent: rewritten,
+          definitionHash: staleHash,
+        },
+      ]);
+    } finally {
+      await db.close();
+    }
+  });
 });
+
+function skillHash(body: string): string {
+  return computeDefinitionHash({
+    frontmatter: "",
+    body,
+    kind: AgentComponentKind.Skill,
+  }).definitionHash;
+}
+
+async function insertDefinitionInvocation(
+  db: Awaited<ReturnType<typeof openSqliteAgentDatabase>>,
+  id: string,
+  content: string,
+  hash: string
+): Promise<void> {
+  await db.run(
+    `INSERT INTO agent_component_invocations
+       (id, session_id, external_invocation_id, component_kind, component_key,
+        relationship, sequence, anchor_kind, anchor_value, attribution_status,
+        evidence_class, definition_hash, normalizer_contract_version,
+        definition_content, created_at, updated_at)
+     VALUES ($1, $2, $1, $3, 'run', 'direct', 0, 'timestamp',
+       '2026-08-01T10:00:00.000Z', $4, $5, $6, 1, $7,
+       '2026-08-01T10:00:00.000Z', '2026-08-01T10:00:00.000Z')`,
+    id,
+    DEFINITION_SESSION_ID,
+    AgentComponentKind.Skill,
+    AgentComponentInvocationAttributionStatus.Matched,
+    AgentComponentInvocationEvidenceClass.TranscriptSnapshot,
+    hash,
+    content
+  );
+}

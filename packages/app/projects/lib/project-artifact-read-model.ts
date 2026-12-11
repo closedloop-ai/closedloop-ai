@@ -1,25 +1,23 @@
 import type { Artifact } from "@repo/api/src/types/artifact";
-import type {
-  ArtifactHierarchyState,
-  DetailedArtifact,
-  ExternalParentLink,
-  ProjectTreeDetailsResponse,
+import {
+  type ArtifactHierarchyState,
+  type DetailedArtifact,
+  type ExternalParentLink,
+  HierarchyAvailability,
+  type ProjectTreeDetailsResponse,
 } from "@repo/api/src/types/project-tree";
 
-/** Source records and relationships stay separate from the four-level viewport. */
 export type ProjectArtifactReadModel = {
   artifactsById: ReadonlyMap<string, DetailedArtifact>;
   orderedArtifactIds: readonly string[];
   parentByArtifactId: ReadonlyMap<string, string>;
   parentContextByArtifactId: ReadonlyMap<string, readonly ExternalParentLink[]>;
   hierarchyByArtifactId: ReadonlyMap<string, ArtifactHierarchyState>;
+  rootNextCursor?: string;
   truncation: ProjectTreeDetailsResponse["truncation"];
+  artifactTotals?: ProjectTreeDetailsResponse["artifactTotals"];
 };
 
-/**
- * Keep the complete source graph. The shared hierarchy renderer limits visible
- * depth; pruning here would lose descendants during filtering and selection.
- */
 export function projectArtifactReadModel(
   tree: ProjectTreeDetailsResponse | undefined
 ): ProjectArtifactReadModel {
@@ -60,11 +58,12 @@ export function projectArtifactReadModel(
     parentByArtifactId,
     parentContextByArtifactId,
     hierarchyByArtifactId,
+    rootNextCursor: tree?.hierarchy?.rootNextCursor,
     truncation: tree?.truncation,
+    artifactTotals: tree?.artifactTotals,
   };
 }
 
-/** The metadata cohort is the visible page, never the whole project graph. */
 export function visibleProjectArtifacts(
   model: ProjectArtifactReadModel,
   visibleArtifactIds: readonly string[]
@@ -73,4 +72,24 @@ export function visibleProjectArtifacts(
     const artifact = model.artifactsById.get(id);
     return artifact ? [artifact] : [];
   });
+}
+
+export function projectArtifactHierarchyComplete(
+  model: ProjectArtifactReadModel
+): boolean {
+  return [...model.hierarchyByArtifactId.values()].every(childPagesComplete);
+}
+
+export function projectArtifactChildrenComplete(
+  model: ProjectArtifactReadModel,
+  artifactId: string
+): boolean {
+  const state = model.hierarchyByArtifactId.get(artifactId);
+  return state === undefined || childPagesComplete(state);
+}
+
+function childPagesComplete(state: ArtifactHierarchyState): boolean {
+  return (
+    state.availability === HierarchyAvailability.Complete && !state.nextCursor
+  );
 }

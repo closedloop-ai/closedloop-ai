@@ -14,19 +14,6 @@ import {
 } from "@/lib/github/github-access";
 import { getGitHubClient } from "@/lib/github/github-client-resolver";
 
-/**
- * PLN-1525: read-credential resolution for Branch View render reads. Reads run
- * as the requesting user (`read-as-user`) or not at all — a denial is returned
- * for the route to surface as remediation UX.
- *
- * There is deliberately no installation-credential fallback. The installation
- * can reach every repository the GitHub App was installed on, while an org
- * member's own GitHub account may reach none of them; serving a denied user
- * through the installation credential let Closedloop org membership stand in
- * for GitHub repository access. Removing it (the PRD-562 strictness decision)
- * makes what a user can read here exactly what they can read on GitHub.
- */
-
 export type BranchViewReadClient = {
   octokit: Octokit;
   kind: GitHubCredentialKind;
@@ -56,26 +43,6 @@ export async function resolveBranchViewReadClient(
   });
 }
 
-/**
- * Resolve the Branch View read client and run `read` through it.
- *
- * A client that passed resolution can still be denied by GitHub at request
- * time, because resolution may have been served from a cached positive verdict
- * that went stale inside its freshness window (access revoked, repo unshared).
- * Two shapes of that:
- *
- * - a thrown 401/403, classified by the shared reader-failure mapping; and
- * - a result the caller flags via `looksCloaked`. GitHub answers 404 — not 403
- *   — for a private repo a credential cannot see, so a lost-access read is
- *   indistinguishable from a genuinely absent file at this layer. Only the
- *   caller knows which outcomes are implausible enough to distrust.
- *
- * Both surface as `no_installation` rather than an empty diff, so the UI can
- * say "you don't have access" instead of quietly rendering nothing. The stale
- * positive verdict is left to expire on its own short TTL; re-probing it from
- * here would need resolver-internal connection identity that this module has
- * no other reason to hold.
- */
 export async function runBranchViewRead<T>(
   input: ResolveBranchViewReadClientInput,
   read: (octokit: Octokit) => Promise<T>,

@@ -36,8 +36,6 @@ describe("deriveLinkedArtifactsFromBranchName", () => {
   });
 
   it("matches a slug whose number is wider than five digits", () => {
-    // The family prefix is the gate, not the number's width — capping it would
-    // silently stop linking branches once slug numbering outgrows the cap.
     expect(deriveLinkedArtifactsFromBranchName("fea-123456-wide")).toEqual([
       { slug: "FEA-123456" },
     ]);

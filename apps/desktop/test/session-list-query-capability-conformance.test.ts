@@ -1,10 +1,3 @@
-/**
- * ISS-9476 — the desktop Sessions capability declaration in `@repo/api`
- * against the desktop read it describes. `packages/api` cannot import
- * `apps/desktop`, so the declaration is written out there and held to the
- * desktop code here: its sort half against `LocalSessionSortColumn`, and its
- * filter half against the keys the IPC query schema lets through.
- */
 import { ListFieldValueFormat } from "@repo/api/src/types/list-query-capability";
 import { listFieldLegacyParams } from "@repo/api/src/types/list-query-expression";
 import { SessionListField } from "@repo/api/src/types/list-query-fields";

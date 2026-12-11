@@ -11,13 +11,6 @@ import { isValidElement, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AgentRowActionsMenu } from "../agent-row-actions-menu";
 
-// Render the Radix DropdownMenu inline so its items are queryable without
-// driving the open interaction (which is flaky under jsdom), and wire
-// `onSelect` to a click so the copy handler runs. The `asChild` "Open detail"
-// item passes a `Link` child (a real anchor) with no `onSelect`, so it must
-// render the child directly (the anchor) rather than wrapping it in a <button>.
-// Mirrors the house mock precedent in
-// branches/components/__tests__/branch-row-actions-menu.test.tsx.
 vi.mock("@repo/design-system/components/ui/dropdown-menu", () => ({
   DropdownMenu: ({ children }: { children: ReactNode }) => <>{children}</>,
   DropdownMenuTrigger: ({ children }: { children: ReactNode }) => (
@@ -121,7 +114,6 @@ describe("AgentRowActionsMenu", () => {
   it("omits Open detail when no href factory is supplied", () => {
     render(<AgentRowActionsMenu item={makeComponent()} />);
     expect(screen.queryByText("Open detail")).not.toBeInTheDocument();
-    // Copy is always offered.
     expect(screen.getByText("Copy component name")).toBeInTheDocument();
   });
 
@@ -143,12 +135,6 @@ describe("AgentRowActionsMenu", () => {
     expect(link).toHaveAttribute("href", "/agents/uuid-open-1");
   });
 
-  // Regression for the desktop no-op: a raw `<a>` reaches the Electron
-  // navigation guard, which blocks the document navigation before the hash-store
-  // adapter can honor it. Routing through the surface-agnostic `Link` drives the
-  // active navigation adapter on a plain left-click, so "Open detail" actually
-  // navigates on both surfaces. Assert the adapter's real state changed, not
-  // just the rendered href string.
   it("drives the navigation adapter when Open detail is clicked (not a raw anchor)", () => {
     const item = makeComponent({ id: "uuid-open-2", name: "My Agent" });
     const nav = createMemoryNavigation({ initialPath: "/agents" });

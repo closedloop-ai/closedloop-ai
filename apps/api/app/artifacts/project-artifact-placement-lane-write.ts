@@ -32,6 +32,7 @@ import {
 } from "@repo/database";
 import { z } from "zod";
 import type { PlacementState } from "@/app/documents/project-artifact-placement-service-support";
+import type { OwnershipChangedInput } from "@/app/notifications/service/events";
 import {
   type ActivityActor,
   type CapturedArtifactFields,
@@ -79,7 +80,6 @@ export type PreparedPlacementLaneWrite =
       undoOfTransactionId: string;
     };
 
-/** Prepare the board-only lane write against the placement owner's locked state. */
 export async function prepareProjectArtifactPlacementLaneWrite(input: {
   actor: ActivityActor;
   destinationProjectId: string;
@@ -124,7 +124,6 @@ export async function prepareProjectArtifactPlacementLaneWrite(input: {
   });
 }
 
-/** Apply only status/priority/assignee after the canonical placement write. */
 export async function applyPreparedProjectArtifactPlacementLaneWrite(input: {
   organizationId: string;
   prepared: PreparedPlacementLaneWrite;
@@ -163,11 +162,6 @@ export async function applyPreparedProjectArtifactPlacementLaneWrite(input: {
   }
 }
 
-/**
- * The status transitions a prepared lane write commits, for the post-commit
- * status side effects every other status write emits. A row already at the
- * target status did not transition and is left out.
- */
 export function preparedLaneStatusTransitions(
   prepared: PreparedPlacementLaneWrite
 ): DocumentStatusTransition[] {
@@ -453,15 +447,20 @@ function laneActivityValue(
   field: "assigneeId" | "priority" | "status"
 ) {
   if (field === "status") {
-    const parsed = z.string().safeParse(value);
-    return parsed.success
-      ? Result.ok(parsed.data)
-      : Result.err<never, null>(null);
+    const bare = z.string().safeParse(value);
+    if (bare.success) {
+      return Result.ok(bare.data);
+    }
   }
   const parsed = LANE_ACTIVITY_ENVELOPE.safeParse(value);
-  return parsed.success && parsed.data.field === field
-    ? Result.ok(parsed.data.value)
-    : Result.err<never, null>(null);
+  if (
+    !parsed.success ||
+    parsed.data.field !== field ||
+    (field === "status" && parsed.data.value === null)
+  ) {
+    return Result.err<never, null>(null);
+  }
+  return Result.ok(parsed.data.value);
 }
 
 function laneRestoreMatchesCurrent(
@@ -706,12 +705,10 @@ function laneWriteFailure<T>(
   return Result.err({ detail: { reason }, message, status });
 }
 
-const LANE_ACTIVITY_ENVELOPE = z
-  .object({
-    field: z.string(),
-    value: z.string().nullable(),
-  })
-  .strict();
+const LANE_ACTIVITY_ENVELOPE = z.object({
+  field: z.string(),
+  value: z.string().nullable(),
+});
 
 const CAPTURED_LANE_ARTIFACT_SELECT = {
   assigneeId: true,
@@ -724,3 +721,33 @@ const CAPTURED_LANE_ARTIFACT_SELECT = {
   subtype: true,
   type: true,
 } as const;
+
+export function preparedLaneOwnershipChanges(
+  prepared: PreparedPlacementLaneWrite
+): Pick<
+  OwnershipChangedInput,
+  "artifactId" | "previousAssigneeId" | "assigneeId"
+>[] {
+  if (prepared.kind === "none") {
+    return [];
+  }
+  return prepared.beforeRows.flatMap((before) => {
+    const data =
+      prepared.kind === "patch"
+        ? patchData(prepared.patch, before.id)
+        : prepared.restoreById.get(before.id);
+    if (
+      data?.assigneeId === undefined ||
+      data.assigneeId === before.assigneeId
+    ) {
+      return [];
+    }
+    return [
+      {
+        artifactId: before.id,
+        previousAssigneeId: before.assigneeId,
+        assigneeId: data.assigneeId,
+      },
+    ];
+  });
+}

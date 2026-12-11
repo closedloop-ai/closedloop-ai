@@ -12,7 +12,6 @@ describe("parseClaudeTranscript", () => {
     expect(session?.sessionId).toBe("test-session");
     expect(session?.model).toBe("claude-opus-4");
     expect(session?.userMessages).toBe(1);
-    // One deduped API turn.
     expect(session?.assistantMessages).toBe(1);
     expect(session?.tokensByModel["claude-opus-4"]).toEqual({
       input: 10,
@@ -25,7 +24,6 @@ describe("parseClaudeTranscript", () => {
       "assistant",
     ]);
     expect(session?.startedAt).toBe("2026-07-09T12:00:00.000Z");
-    // The core never touches the filesystem; the desktop shell stamps mtime.
     expect(session?.fileModifiedAt).toBeNull();
     expect(session?.subagents).toEqual([]);
   });
@@ -45,9 +43,7 @@ describe("parseClaudeTranscript", () => {
             input: {
               file_path: "src/foo.ts",
               edits: [
-                // computeLineDelta: +2 / -1
                 { old_string: "old1", new_string: "new1a\nnew1b" },
-                // computeLineDelta:  0 / -1
                 { old_string: "keep\ndrop", new_string: "keep" },
               ],
             },
@@ -66,8 +62,6 @@ describe("parseClaudeTranscript", () => {
       sessionId: "s",
     });
 
-    // Two edits summed on one distinct file — before FEA-3942 MultiEdit was
-    // ignored and diffStats would have been null.
     expect(session?.diffStats).toEqual({
       filesChanged: 1,
       linesAdded: 2,
@@ -76,8 +70,6 @@ describe("parseClaudeTranscript", () => {
   });
 
   it("FEA-3668: ignores a leading cwd of `/`, attributing to the first real cwd", async () => {
-    // Automated launches record `/` on the first turn before the agent cd's into
-    // the real worktree; the session cwd must be the real dir, not `/`.
     const rootLine = JSON.stringify({
       type: "user",
       timestamp: "2026-07-09T12:00:00.000Z",
@@ -131,7 +123,6 @@ describe("parseClaudeTranscript", () => {
   });
 
   it("accepts an async iterable of lines", async () => {
-    // Mimics a streamed fetch: each line arrives across an await boundary.
     async function* gen(): AsyncGenerator<string> {
       for (const line of [USER_LINE, ASSISTANT_LINE]) {
         await Promise.resolve();
@@ -181,9 +172,6 @@ describe("parseClaudeTranscript", () => {
   });
 
   it("dedups resume/compaction-replayed entries by uuid (FEA-3453)", async () => {
-    // Claude Code re-writes earlier entries verbatim (same uuid + timestamp)
-    // into the continued log on resume/compaction. The replayed human/assistant
-    // turns must NOT render twice.
     const humanUuid = "0199a000-0000-7000-8000-000000000001";
     const assistantUuid = "0199a000-0000-7000-8000-000000000002";
     const compactionUuid = "0199a000-0000-7000-8000-000000000003";
@@ -212,7 +200,6 @@ describe("parseClaudeTranscript", () => {
         },
       },
     });
-    // Auto-compaction summary — replayed verbatim after resume like the turns.
     const compaction = JSON.stringify({
       type: "user",
       uuid: compactionUuid,
@@ -220,7 +207,6 @@ describe("parseClaudeTranscript", () => {
       timestamp: "2026-07-09T12:00:02.000Z",
       message: { role: "user", content: "summary of the conversation so far" },
     });
-    // API-error marker — also replayed verbatim; must not inflate apiErrors.
     const apiError = JSON.stringify({
       type: "user",
       uuid: apiErrorUuid,
@@ -229,7 +215,6 @@ describe("parseClaudeTranscript", () => {
       timestamp: "2026-07-09T12:00:03.000Z",
       message: { role: "user", content: [{ type: "text", text: "429" }] },
     });
-    // turn_duration system entry — replayed too; must not inflate turnDurations.
     const turnDuration = JSON.stringify({
       type: "system",
       uuid: turnDurationUuid,
@@ -237,7 +222,6 @@ describe("parseClaudeTranscript", () => {
       durationMs: 1234,
       timestamp: "2026-07-09T12:00:04.000Z",
     });
-    // Post-resume: the exact same lines are replayed verbatim.
     const originalSegment = [
       human,
       assistant,
@@ -251,10 +235,6 @@ describe("parseClaudeTranscript", () => {
     );
 
     expect(session).not.toBeNull();
-    // Each original turn appears exactly once despite the verbatim replay: the
-    // steering prompt (human), the assistant reply, and the api-error turn
-    // (a `user`-role entry that renders once). The compaction summary is
-    // synthetic and never becomes a human message.
     expect(session?.messages.map((m) => m.role)).toEqual([
       "human",
       "assistant",
@@ -262,24 +242,18 @@ describe("parseClaudeTranscript", () => {
     ]);
     expect(session?.userMessages).toBe(2);
     expect(session?.assistantMessages).toBe(1);
-    // Token usage is deduped independently (FEA-1459) and stays single-counted.
     expect(session?.tokensByModel["claude-opus-4"]).toEqual({
       input: 10,
       output: 5,
       cacheRead: 2,
       cacheWrite: 0,
     });
-    // Metadata aggregates captured before entry dispatch are deduped too: the
-    // replayed compaction / api-error / turn-duration markers are each counted
-    // exactly once, not twice.
     expect(session?.compactions).toHaveLength(1);
     expect(session?.apiErrors).toHaveLength(1);
     expect(session?.turnDurations).toHaveLength(1);
   });
 
   it("does not dedup distinct entries that omit a uuid", async () => {
-    // Fallback safety: entries without a uuid cannot be replay-matched, so two
-    // genuinely distinct uuid-less human turns are both preserved.
     const session = await parseClaudeTranscript([USER_LINE, USER_LINE], {
       sessionId: "no-uuid",
     });
@@ -295,10 +269,6 @@ describe("parseClaudeTranscript", () => {
   });
 
   it("drops one bad token value and keeps parsing the rest of the transcript", async () => {
-    // A well-formed assistant line whose fractional token counter trips the
-    // parser's safe-integer guard (`InvalidTokenCountError`). Before the fix this
-    // aborted the whole transcript (blank messages + zero tokens); now its usage
-    // is dropped and parsing continues.
     const badTokenLine = JSON.stringify({
       type: "assistant",
       timestamp: "2026-07-09T12:00:02.000Z",
@@ -310,7 +280,6 @@ describe("parseClaudeTranscript", () => {
         usage: { input_tokens: 10.5, output_tokens: 5 },
       },
     });
-    // A LATER good assistant turn whose usage must still be counted.
     const goodTokenLine = JSON.stringify({
       type: "assistant",
       timestamp: "2026-07-09T12:00:03.000Z",
@@ -333,20 +302,16 @@ describe("parseClaudeTranscript", () => {
       { sessionId: "s" }
     );
 
-    // The transcript renders (was previously blanked by the abort).
     expect(session).not.toBeNull();
     expect(
       session?.messages.map((m) => m.text).filter((t): t is string => t != null)
     ).toEqual(expect.arrayContaining(["bad token turn", "good token turn"]));
-    // Only the NEXT good event's usage is counted; the bad snapshot is dropped
-    // (not zeroed and not aborted).
     expect(session?.tokensByModel["claude-opus-4"]).toEqual({
       input: 20,
       output: 7,
       cacheRead: 3,
       cacheWrite: 1,
     });
-    // The bad turn's message has no token block; the good turn is deduped to one.
     expect(session?.assistantMessages).toBe(1);
   });
 

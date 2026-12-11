@@ -71,15 +71,10 @@ describe("relatedSessionsBatchResponseSchema (ISS-9317)", () => {
       },
     });
 
-    // A known-kind row with a malformed field is a broken entry, not a newer
-    // one; the cell renders its absent key as the count chip while every other
-    // artifact on the page keeps its chips.
     expect(Object.keys(parsed.results)).toEqual([ARTIFACT_ID]);
   });
 
   it("never lets a server-supplied __proto__ key become the results' prototype", () => {
-    // JSON.parse is the only fixture that puts an OWN `__proto__` key on the
-    // input — a quoted literal in source would set the fixture's prototype.
     const body: unknown = JSON.parse(
       `{"results":{"__proto__":{"items":[],"total":3},"${ARTIFACT_ID}":{"items":[],"total":0}}}`
     );
@@ -160,8 +155,6 @@ describe("relatedSessionsResultSchema total fold", () => {
       total: 2,
     });
 
-    // The unknown row is a session not shown here, not a broken page: the
-    // overflow reads it as withheld rather than the whole cell falling back.
     expect(parsed.items).toEqual([CONTRIBUTION]);
     expect(parsed.total).toBe(2);
   });

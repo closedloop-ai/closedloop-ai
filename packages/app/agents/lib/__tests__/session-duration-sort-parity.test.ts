@@ -8,35 +8,8 @@ import { agentSessionToSessionTableRow } from "@repo/app/agents/lib/session-tabl
 import { formatDuration } from "@repo/app/shared/lib/format-utils";
 import { describe, expect, it } from "vitest";
 
-/**
- * ISS-6270: this file is what makes `DURATION_SORT_PARITY_CASES` an ORACLE
- * rather than a third hand-written constant.
- *
- * The two comparator suites (`apps/api`, `apps/desktop`) derive their expected
- * ORDER from `displayedSpanMs`, and neither of them can reach the browser mapper
- * that actually renders the cell. This one can, so it pins every case's
- * `displayedSpanMs` against the real `agentSessionToSessionTableRow` output — the
- * production path behind the Duration cell on BOTH Sessions surfaces. If a case
- * ever claims a span the cell does not render, the sort suites are asserting
- * against a fiction and this test reds first.
- *
- * Each case is checked against EVERY spelling a producer can serve for that
- * shape (`servedStatuses`), because the cloud folds staleness server-side while
- * a version-skewed producer can still serve the raw canonical status. The cell
- * must answer identically for both, or the two surfaces do not share one oracle.
- */
-
 const NOW = new Date("2026-08-14T12:00:00.000Z");
 
-/**
- * Built through the package's canonical list-item factory — the same one the
- * sibling `session-table-row.test.ts` uses on this very mapper — rather than a
- * cast object literal. This file is the ANCHOR that makes the shared oracle an
- * oracle, so it is exactly the wrong place to switch type checking off: a cast
- * would keep it green after a rename or a newly-required field while the two
- * comparator suites went on asserting against a shape the list can no longer
- * produce (bug_hunter_a, this PR's review).
- */
 function listItem(
   testCase: DurationSortParityCase,
   servedStatus: string
@@ -58,11 +31,6 @@ function listItem(
   });
 }
 
-/**
- * The label the cell renders for a span, derived through the SAME formatter the
- * mapper uses, so this expectation states the SPAN and never a hand-typed
- * duration string.
- */
 function expectedLabel(spanMs: number): string {
   return formatDuration(new Date(0), new Date(spanMs));
 }
@@ -86,8 +54,6 @@ describe("DURATION_SORT_PARITY_CASES is the Duration cell's own answer (ISS-6270
   }
 
   it("covers both a blank-rendering and a measured population", () => {
-    // A table of all-blank or all-measured cases would let a comparator fix that
-    // over- or under-applied the fold stay green on every order assertion.
     const blanks = DURATION_SORT_PARITY_CASES.filter(
       (c) => c.displayedSpanMs === null
     );

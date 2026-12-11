@@ -1,5 +1,9 @@
 import type { AgentSessionUsageSummary } from "@repo/api/src/types/agent-session";
 import { AgentSessionViewerScope } from "@repo/api/src/types/agent-session";
+import {
+  ONE_LABEL_PER_METRIC_SESSIONS_SUMMARY_CARD_LABELS,
+  SessionsSummaryCardId,
+} from "@repo/app/agents/components/sessions/sessions-summary-card-visibility";
 import { render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
@@ -9,29 +13,14 @@ import {
 import SessionsPage from "../page";
 import { SessionsPageTestProviders } from "./sessions-page-test-providers";
 
-/**
- * ISS-9897 — the metric row behaves like the Sessions listing: a scope this
- * page load has not settled renders the skeleton, never the scope before it.
- *
- * The defect this closes could not be caught by a single-key test. The summary
- * read is mounted with `keepPreviousData`, so the moment ONE cache-key dimension
- * changes — the date window here — the observer is still holding the PREVIOUS
- * key's payload and reports it as `isPlaceholderData`. A page that renders
- * `data` without consulting that flag paints the old window's figures under the
- * new window's heading, and every single-scope test stays green because there
- * is no previous key for the observer to hold.
- *
- * `useAgentSessionUsage` is the mocked seam, so these cases state that observer
- * state directly. What the exact-key hit and the per-dimension key coverage are
- * pinned against is the real TanStack cache, in
- * `packages/app/agents/hooks/__tests__/use-agent-session-usage-cache-keys.test.tsx`.
- */
-
-const PREVIOUS_SCOPE_SESSIONS = 565;
-const SESSIONS_CARD_LABEL = "Sessions";
+const PREVIOUS_SCOPE_TOKENS = 565;
+const TOKENS_CARD_LABEL =
+  ONE_LABEL_PER_METRIC_SESSIONS_SUMMARY_CARD_LABELS[
+    SessionsSummaryCardId.Tokens
+  ];
 const LOADING_DETAIL = "Loading…";
 
-function usageFixture(totalSessions: number): AgentSessionUsageSummary {
+function usageFixture(totalInputTokens: number): AgentSessionUsageSummary {
   return {
     apiEstimatedCost: 0,
     byHarness: [],
@@ -45,17 +34,16 @@ function usageFixture(totalSessions: number): AgentSessionUsageSummary {
     totalCacheReadTokens: 0,
     totalCacheWriteTokens: 0,
     totalEstimatedCost: 0,
-    totalInputTokens: 0,
+    totalInputTokens,
     totalOutputTokens: 0,
-    totalSessions,
+    totalSessions: 1,
     viewerScope: AgentSessionViewerScope.Organization,
   };
 }
 
-/** The settled read for the scope on screen. */
 function settledRead() {
   return {
-    data: usageFixture(PREVIOUS_SCOPE_SESSIONS),
+    data: usageFixture(PREVIOUS_SCOPE_TOKENS),
     isError: false,
     isFetching: false,
     isLoading: false,
@@ -65,12 +53,6 @@ function settledRead() {
   };
 }
 
-/**
- * ONE cache-key dimension changed. `keepPreviousData` is serving the PREVIOUS
- * key's payload while the new key's read runs, which is exactly what
- * `isPlaceholderData` reports — `isPending` is false, because the observer has
- * a payload in hand; it simply is not this scope's.
- */
 function previousScopeHeldRead() {
   return {
     ...settledRead(),
@@ -79,12 +61,12 @@ function previousScopeHeldRead() {
   };
 }
 
-function sessionsCard(): HTMLElement {
+function tokensCard(): HTMLElement {
   const card = screen
-    .getAllByText(SESSIONS_CARD_LABEL)[0]
+    .getAllByText(TOKENS_CARD_LABEL)[0]
     ?.closest('[data-slot="card"]');
   if (!(card instanceof HTMLElement)) {
-    throw new Error("No Sessions metric card found");
+    throw new Error("No Total Tokens metric card found");
   }
   return card;
 }
@@ -100,11 +82,8 @@ describe("sessions summary row across a cache-key change (ISS-9897)", () => {
 
     render(<SessionsPage />, { wrapper: SessionsPageTestProviders });
 
-    // The counterfactual half of the case below: this fixture DOES put the
-    // figure on screen, so its absence there is the key change and not a
-    // fixture that never rendered anything.
     expect(
-      within(sessionsCard()).getByText(String(PREVIOUS_SCOPE_SESSIONS))
+      within(tokensCard()).getByText(String(PREVIOUS_SCOPE_TOKENS))
     ).toBeVisible();
     expect(screen.queryByText(LOADING_DETAIL)).toBeNull();
   });
@@ -114,14 +93,10 @@ describe("sessions summary row across a cache-key change (ISS-9897)", () => {
 
     render(<SessionsPage />, { wrapper: SessionsPageTestProviders });
 
-    // The whole deliverable: the payload in hand is the PREVIOUS window's, so
-    // it must not paint under this one.
     expect(
-      within(sessionsCard()).queryByText(String(PREVIOUS_SCOPE_SESSIONS))
+      within(tokensCard()).queryByText(String(PREVIOUS_SCOPE_TOKENS))
     ).toBeNull();
-    // …and a never-settled scope must not read as a settled zero either.
-    expect(within(sessionsCard()).queryByText("0")).toBeNull();
-    // The Sessions listing's own treatment: the shell, saying it is loading.
+    expect(within(tokensCard()).queryByText("0")).toBeNull();
     expect(screen.getAllByText(LOADING_DETAIL).length).toBeGreaterThan(0);
   });
 });

@@ -8,12 +8,6 @@ import {
 } from "@/lib/route-utils";
 import { guidedOnboardingSnapshotService } from "../snapshot-service";
 
-/**
- * GET /onboarding/guided/snapshot - the caller's guided onboarding run.
- *
- * Read-only: a caller with no run gets a first-run snapshot, not a row. The
- * first accepted transition is what materializes one.
- */
 export const GET = withAnyAuth<
   GuidedOnboardingSnapshot,
   "/onboarding/guided/snapshot"

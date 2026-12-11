@@ -79,11 +79,6 @@ describe("GET /agent-sessions/[id]/transcript", () => {
     });
   });
 
-  // FEA-4155 (whitlockk review #3789): the transcript read dropped the winding-down
-  // `DESKTOP_AGENT_SESSION_SYNC` monitoring gate in lockstep with the detail
-  // route, so a transcript for an in-org session resolves for any caller and
-  // never 403s as the flag winds down. Org-scoping still gates cross-org access
-  // (the next case proves the 404-no-leak path, AC10).
   it("returns descriptors without a monitoring-flag gate (FEA-4155)", async () => {
     const response = await getAs(SESSION_ID);
 
@@ -94,8 +89,6 @@ describe("GET /agent-sessions/[id]/transcript", () => {
     });
   });
 
-  // ISS-10436: the transcript read looks the id up as `@db.Uuid`, so a
-  // non-UUID id used to raise P2023 and fall out of `withAuth` as a 500.
   it("answers 404 for an id that is not a UUID, before the service is asked", async () => {
     const response = await getAs(NOT_A_UUID);
 
@@ -124,8 +117,6 @@ describe("GET /agent-sessions/[id]/transcript", () => {
     expect(response.status).toBe(404);
   });
 
-  // ISS-12276: the client names the file it is about to read so only that
-  // file's URL is presigned.
   it("forwards a requested fileKey to the service", async () => {
     const response = await getAs(SESSION_ID, "?fileKey=subagent%3Aabc");
 
@@ -137,8 +128,6 @@ describe("GET /agent-sessions/[id]/transcript", () => {
     });
   });
 
-  // ISS-12276 (version skew): a fileKey this server cannot parse degrades to
-  // the unscoped read instead of refusing the request.
   it("drops a malformed fileKey instead of refusing the request", async () => {
     const response = await getAs(SESSION_ID, "?fileKey=subagent%3Aa%2Fb");
 

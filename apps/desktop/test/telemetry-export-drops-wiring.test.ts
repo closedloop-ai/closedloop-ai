@@ -1,13 +1,3 @@
-/**
- * ISS-11866 (R4): the composition root must give the lifecycle heartbeat the
- * export counters of the transport the runtime exports through.
- *
- * `getTelemetryExportCounts` is optional, so deleting it from
- * `desktop-services.ts` leaves every behavior test in
- * `telemetry-export-drops-heartbeat.test.ts` green while no packaged heartbeat
- * carries a count. The composition root statically imports `electron`, so this
- * link is read off the AST (see `desktop-services-ast-helpers.ts`).
- */
 import assert from "node:assert/strict";
 import {
   isArrowFunction,

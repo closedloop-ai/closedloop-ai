@@ -1,13 +1,3 @@
-/**
- * The move batch's service contract, both versions (ISS-9464).
- *
- * v1 is here because the per-item work pulled its write half into `applyMove`
- * and its target-project check and lock into `authorizeMoveAndLockRows`: the
- * three v1 cases pin that those extractions kept one lock, the request-order
- * sort sequence, the all-or-nothing refusal, and the target-project refusal
- * still landing before the lock. The v2 cases pin the partition.
- */
-
 import { ArtifactType } from "@repo/api/src/types/artifact";
 import {
   BATCH_ITEM_APPLIED_STATUS,
@@ -47,21 +37,14 @@ import { documentBatchMoveService } from "@/app/documents/document-batch-move-se
 const ORG_ID = "00000000-0000-4000-8000-000000000010";
 const TARGET_PROJECT_ID = "00000000-0000-4000-8000-000000000011";
 const SOURCE_PROJECT_ID = "00000000-0000-4000-8000-000000000012";
-// Lock (id ASC) order is A then B; every case sends B first, so neither order
-// can pass against the other: the UPDATE tuples are pinned in REQUEST order,
-// and `projectChanges` in LOCK order — the order v1 emitted activity events in
-// before the shared extraction, and must keep emitting them in.
 const DOC_A = "11111111-1111-4111-8111-111111111111";
 const DOC_B = "22222222-2222-4222-8222-222222222222";
 const MISSING_DOC = "99999999-9999-4999-8999-999999999999";
-// A project that EXISTS and belongs to someone else, distinct from one that is
-// absent entirely: the org predicate is the only thing that separates them.
 const OTHER_ORG_ID = "00000000-0000-4000-8000-000000000020";
 const FOREIGN_PROJECT_ID = "00000000-0000-4000-8000-000000000021";
 const UNKNOWN_PROJECT_ID = "00000000-0000-4000-8000-000000000022";
 const DEST_MAX_SORT_ORDER = 5000;
 
-/** The projects this fake knows, by id, with the org that owns each. */
 const PROJECT_OWNER: Record<string, string> = {
   [TARGET_PROJECT_ID]: ORG_ID,
   [FOREIGN_PROJECT_ID]: OTHER_ORG_ID,
@@ -73,13 +56,6 @@ function lockedRow(id: string, projectId: string | null) {
   return { id, projectId };
 }
 
-/**
- * Prisma's `where` semantics, modelled on purpose: an omitted key is not a
- * filter. A query that drops `organizationId` therefore matches on id alone and
- * resolves the foreign project, which is what makes the out-of-org cases below
- * able to fail. A fake that answered `null` regardless of its arguments would
- * stay green with the tenant predicate deleted.
- */
 function findProject(where: { id: string; organizationId?: string }) {
   const owner = PROJECT_OWNER[where.id];
   if (!owner) {
@@ -91,7 +67,6 @@ function findProject(where: { id: string; organizationId?: string }) {
   return { id: where.id };
 }
 
-/** The `UPDATE … FROM (VALUES …)` the write issued, read off the fake `Prisma`. */
 function writtenUpdate() {
   const [statement] = mocks.executeRaw.mock.calls[0] as [FakeSql];
   const [targetProjectId, joined, organizationId] = statement.values as [
@@ -116,9 +91,6 @@ beforeEach(() => {
     _max: { sortOrder: DEST_MAX_SORT_ORDER },
   });
   mocks.executeRaw.mockResolvedValue(1);
-  // The lock's default: cases that care set their own rows. Without it, a case
-  // that reaches the lock when it should not have fails on an undefined read
-  // rather than on the assertion that says so.
   mocks.queryRaw.mockResolvedValue([]);
   mocks.withDb.tx.mockImplementation((handler: (tx: unknown) => unknown) =>
     handler({
@@ -240,9 +212,6 @@ describe("documentBatchMoveService.batchMovePerItem (ISS-9464)", () => {
   });
 
   it("reports a transition only for the ids it wrote, never for every locked row", async () => {
-    // The lock read is the one seam where the rows written and the rows
-    // reported can diverge. A locked row the write never covered must not
-    // reach the activity feed as a move that happened.
     mocks.queryRaw.mockResolvedValue([
       lockedRow(DOC_A, SOURCE_PROJECT_ID),
       lockedRow(DOC_B, SOURCE_PROJECT_ID),
@@ -326,9 +295,6 @@ describe("documentBatchMoveService.batchMovePerItem (ISS-9464)", () => {
   });
 });
 
-// ISS-12858: a `null` target files the documents into no project and clears
-// their rank in one org- and type-scoped `updateMany`; no project is looked up
-// and no destination rank is computed.
 describe("documentBatchMoveService with a null target (ISS-12858)", () => {
   const clearWrite = {
     where: {

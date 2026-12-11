@@ -24,7 +24,6 @@ describe("toHex (Foundations colour readout)", () => {
   });
 
   it("clips a colour outside sRGB instead of overflowing a channel", () => {
-    // Red and blue fall below 0 for this green, so both clip to 00.
     expect(toHex("oklch(0.7 0.4 150)")).toBe("#00d600");
   });
 

@@ -6,14 +6,6 @@ import { cleanup, render } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-/**
- * Recharts derives click state and on-bar labels from laid-out geometry that
- * jsdom never produces (see category-bar-chart.test.tsx). These tests replace
- * the Recharts leaf components with prop-capturing stubs so the chart's own
- * click-resolution and formatting logic can be driven with explicit inputs.
- * The assertions are on what that logic returns, not on the stubs.
- */
-
 type Props = Record<string, unknown> & { children?: ReactNode };
 
 const captured: {
@@ -116,7 +108,6 @@ describe("CategoryBarChart click resolution", () => {
         { payload: { key: "codex" } },
       ],
     });
-    // activePayload wins even when activeTooltipIndex would resolve a datum.
     clickChart({ activePayload: [], activeTooltipIndex: 0 });
     expect(onDatumClick).not.toHaveBeenCalled();
   });

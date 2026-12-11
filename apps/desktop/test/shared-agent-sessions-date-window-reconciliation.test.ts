@@ -1,37 +1,3 @@
-/**
- * @file shared-agent-sessions-date-window-reconciliation.test.ts
- * @description ISS-5443 — the desktop Sessions date window is ONE cohort.
- *
- * The KPI ("Sessions" summary card) sits directly above the list it summarizes,
- * so for a given `startDate`/`endDate` the two must describe the same
- * population. They did not: the list clause bounded on `last_activity_at`, the
- * usage/KPI aggregate bounded on `started_at`, and the hydrated
- * `matchesDateBounds` fold bounded on `startedAt` — so a session that STARTED
- * before the window but was ACTIVE inside it appeared in the list and was
- * missing from the KPI. Measured on a 3,154-session local corpus at the time of
- * the fix: a 1-day window listed 4 sessions and counted 2.
- *
- * These tests reconcile the two reads DIRECTLY — same seeded population, same
- * request, `usage.totalSessions === list.total` — rather than asserting each
- * against a constant, and they exercise both SQL and hydrated implementations
- * selected by the filters:
- *
- *   | filters              | list         | usage        |
- *   | -------------------- | ------------ | ------------ |
- *   | (none)               | SQL cursor   | SQL aggregate|
- *   | search               | hydrated fold| hydrated fold|
- *   | statuses             | SQL cursor   | SQL aggregate|
- *   | search + statuses    | hydrated fold| hydrated fold|
- *
- * A basis that reverts on either path breaks at least one row of that table.
- * Everything runs against the real production `db.syncSource` over a
- * real migrated SQLite database, so the SQL under test is the SQL that ships.
- *
- * Every case pins an explicit `sortBy`, and keeps doing so after goal stage 1b.
- * The original reason was that `canUseListCursorPage` required a cursor sort
- * column. Stage 1b removed that condition, but pinning the sort still keeps
- * each case's order explicit rather than inheriting a default.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -53,7 +19,6 @@ import type { SharedAgentSessionsListRequest } from "../src/shared/shared-agent-
 
 type SqliteDb = Awaited<ReturnType<typeof openSqliteAgentDatabase>>;
 
-// The window under test. `IN_WINDOW_*` bracket it; `BEFORE_WINDOW` is outside.
 const WINDOW_START = "2026-06-10T00:00:00.000Z";
 const WINDOW_END = "2026-06-17T00:00:00.000Z";
 const BEFORE_WINDOW = "2026-06-01T09:00:00.000Z";
@@ -61,14 +26,10 @@ const IN_WINDOW_EARLY = "2026-06-11T09:00:00.000Z";
 const IN_WINDOW_LATE = "2026-06-16T09:00:00.000Z";
 const AFTER_WINDOW = "2026-07-01T09:00:00.000Z";
 
-// Shared token so a `search` filter selects the whole seeded population and
-// changes only WHICH implementation answers, never which rows qualify.
 const SEARCH_TOKEN = "reconcile";
 
-/** The session the defect hid: started before the window, active inside it. */
 const STRADDLING_SESSION_ID = "s-straddles-window-start";
 
-/** Every seeded id, for the explicit-id request shape. */
 const ALL_SESSION_IDS = [
   STRADDLING_SESSION_ID,
   "s-inside-early",
@@ -84,16 +45,6 @@ type SeedSession = {
   status?: string;
 };
 
-/**
- * Seed one session in the shape the write path actually produces: an `events`
- * row at the activity instant AND the denormalized `last_activity_at` column set
- * to it. `recomputeSessionLastActivityAt` maintains the column as
- * `MAX(started_at floor, MAX(events.created_at))` inside the same ingest
- * transaction, so a row whose activity is later than its start MUST have an
- * event there — a fixture that sets only the column describes a store that
- * cannot exist, and would let the full-hydration path (which re-derives from
- * events) and the SQL path disagree for a reason production never has.
- */
 async function insertSession(db: SqliteDb, seed: SeedSession): Promise<void> {
   await db.run(
     `INSERT INTO sessions
@@ -115,11 +66,6 @@ async function insertSession(db: SqliteDb, seed: SeedSession): Promise<void> {
   );
 }
 
-/**
- * The population. Two rows are inside the window on BOTH bases, one straddles
- * the window start (the defect), and two are outside on both bases — so a basis
- * regression changes the total rather than merely reordering it.
- */
 async function seedPopulation(db: SqliteDb): Promise<void> {
   await insertSession(db, {
     id: STRADDLING_SESSION_ID,
@@ -161,12 +107,6 @@ async function openDb(label: string): Promise<{
   return { db, dir };
 }
 
-/**
- * Read the list and the usage summary for ONE request and return both totals
- * plus the ids the list rendered. Deliberately a single request object: the
- * reconciliation claim is about one query answered twice, not two queries that
- * happen to agree.
- */
 async function readBoth(
   source: AgentSessionSyncSource,
   request: SharedAgentSessionsListRequest
@@ -187,14 +127,12 @@ test("desktop Sessions KPI reconciles with its own list on every path combinatio
   try {
     await seedPopulation(db);
     const source = db.syncSource as AgentSessionSyncSource;
-    // Keep order explicit while the filters choose SQL or hydration.
     const window = {
       startDate: WINDOW_START,
       endDate: WINDOW_END,
       sortBy: SessionListCursorSortKey.LastActivity,
     };
 
-    // Search needs hydrated repository context; Status can ride compact SQL.
     const cases: { name: string; request: SharedAgentSessionsListRequest }[] = [
       { name: "SQL list / SQL usage", request: { ...window } },
       {
@@ -210,11 +148,6 @@ test("desktop Sessions KPI reconciles with its own list on every path combinatio
         request: { ...window, search: SEARCH_TOKEN, statuses: ["inactive"] },
       },
       {
-        // An explicit id set is the ONE request shape that routes usage through
-        // `loadUsageSessions` — the lightweight load that fetches no event rows.
-        // Without it, every "hydrated usage" case above still goes through the
-        // full hydration path, and the event-less load's own last-activity read
-        // is never exercised.
         name: "hydrated list / lightweight usage (explicit ids)",
         request: { ...window, ids: ALL_SESSION_IDS },
       },
@@ -223,16 +156,12 @@ test("desktop Sessions KPI reconciles with its own list on every path combinatio
     for (const { name, request } of cases) {
       const { listTotal, kpiTotal, listIds } = await readBoth(source, request);
 
-      // The reconciliation itself: one population, one instant, one number.
       assert.equal(
         kpiTotal,
         listTotal,
         `${name}: KPI (${kpiTotal}) must equal the list total (${listTotal})`
       );
-      // ...and it must be the RIGHT number. Equality alone would also hold if
-      // both paths regressed onto `started_at` together.
       assert.equal(listTotal, 3, `${name}: expected the 3 in-window sessions`);
-      // The specific defect: started before the window, active inside it.
       assert.ok(
         listIds.includes(STRADDLING_SESSION_ID),
         `${name}: the session that started before the window but was active inside it must be listed`
@@ -249,8 +178,6 @@ test("a window with no activity still reads a genuine zero on both halves (ISS-5
   try {
     await seedPopulation(db);
     const source = db.syncSource as AgentSessionSyncSource;
-    // A window between the seeded clusters: no session started in it and none
-    // was active in it, so widening the basis must not manufacture a row.
     const { listTotal, kpiTotal } = await readBoth(source, {
       startDate: "2026-06-18T00:00:00.000Z",
       endDate: "2026-06-20T00:00:00.000Z",
@@ -270,7 +197,6 @@ test("the analytics read shares the surface activity window (ISS-9525/9526)", as
     await seedPopulation(db);
     const inner = db.syncSource as AgentSessionSyncSource;
     const seen: AgentSessionUsageAggregateFilters[] = [];
-    // Record that analytics and usage hand the same activity basis to SQL.
     const recording: AgentSessionSyncSource = {
       ...inner,
       aggregateAnalytics: (filters, cache) => {

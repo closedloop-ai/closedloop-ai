@@ -5,11 +5,6 @@ import {
   ProjectSelectPopover,
 } from "./project-select-popover";
 
-/**
- * The searchable project typeahead behind the desktop audit surface's project
- * picker (FEA-4008) — `audit-character-picker.tsx` and `file-findings-dialog.tsx`
- * both render this directly rather than a private copy.
- */
 const PROJECTS: ProjectOption[] = [
   {
     id: "proj_closedloop_ai",
@@ -29,10 +24,41 @@ const PROJECTS: ProjectOption[] = [
 ];
 
 const meta = {
-  title: "Composites v1.0/Projects/Project Select Popover",
+  title: "Composites/Shared/Artifact List/Project Select Popover",
   component: ProjectSelectPopover,
-  tags: ["deprecated", "autodocs"],
+  tags: ["stable", "autodocs"],
   parameters: { layout: "centered" },
+  argTypes: {
+    allowClear: { control: "boolean" },
+    ariaLabel: { control: "text" },
+    className: { control: false },
+    disabled: { control: "boolean" },
+    emptyMark: { control: false },
+    id: { control: false },
+    isError: { control: "boolean" },
+    isLoading: { control: "boolean" },
+    leadingIcon: { control: "boolean" },
+    onOpenChange: { control: false },
+    onSelect: { control: false },
+    placeholder: { control: "text" },
+    projects: { control: false },
+    value: {
+      control: "select",
+      options: [
+        "No selection",
+        "ClosedLoop AI",
+        "ClosedLoop Electron",
+        "Design System Migration",
+      ],
+      mapping: {
+        "ClosedLoop Electron": PROJECTS[1],
+        "Design System Migration": PROJECTS[2],
+        "No selection": null,
+        "ClosedLoop AI": PROJECTS[0],
+      },
+    },
+    variant: { control: "inline-radio", options: ["outline", "ghost"] },
+  },
   args: {
     onSelect: fn(),
     projects: PROJECTS,
@@ -44,7 +70,6 @@ export default meta;
 
 type Story = StoryObj<typeof meta>;
 
-/** Nothing chosen yet: the trigger shows the placeholder and no clear row. */
 export const NoSelection: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
@@ -60,73 +85,6 @@ export const NoSelection: Story = {
   },
 };
 
-/** A project already chosen: the trigger shows its name, not the placeholder. */
-export const Selected: Story = {
-  args: {
-    value: PROJECTS[1],
-  },
-  play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
-
-    await expect(canvas.getByRole("combobox")).toHaveTextContent(
-      "ClosedLoop Electron"
-    );
-  },
-};
-
-/** Clearing a selection back to null via the popover's own "Clear selection" row. */
-export const ClearingSelection: Story = {
-  args: {
-    value: PROJECTS[1],
-  },
-  play: async ({ args, canvasElement }) => {
-    const canvas = within(canvasElement);
-
-    await userEvent.click(canvas.getByRole("combobox"));
-    const body = within(canvasElement.ownerDocument.body);
-    await userEvent.click(await body.findByText("Clear selection"));
-
-    await expect(args.onSelect).toHaveBeenCalledWith(null);
-  },
-};
-
-/**
- * `allowClear={false}` — the Branch Details Project row (ISS-10995). Its
- * `batch-move` write accepts a clear since ISS-12858, but the row does not offer
- * one yet (ISS-12859). A chosen project is changeable but not clearable.
- */
-export const NoClear: Story = {
-  args: {
-    allowClear: false,
-    value: PROJECTS[1],
-  },
-  play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
-
-    await userEvent.click(canvas.getByRole("combobox"));
-    const body = within(canvasElement.ownerDocument.body);
-    await expect(await body.findByText("ClosedLoop AI")).toBeVisible();
-    await expect(body.queryByText("Clear selection")).not.toBeInTheDocument();
-  },
-};
-
-/**
- * `variant="ghost"` — the inline form an inline table cell or a Details row
- * wants, where editability is hover and cursor rather than a border
- * (ISS-12252). The boxed `outline` default belongs to a dialog field.
- */
-export const GhostTrigger: Story = {
-  args: {
-    value: PROJECTS[0],
-    variant: "ghost",
-  },
-};
-
-/**
- * The project list is still fetching. `isLoading` must read as "fetching",
- * not "no projects" — the picker never presents an in-flight load as an
- * empty org.
- */
 export const Loading: Story = {
   args: {
     isLoading: true,
@@ -141,11 +99,19 @@ export const Loading: Story = {
   },
 };
 
-/**
- * The project list failed to load. `isError` must read as a failed fetch,
- * not "no projects" — a false empty state would disable creation on a
- * premise the picker can't actually confirm.
- */
+export const Empty: Story = {
+  args: {
+    projects: [],
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+
+    await userEvent.click(canvas.getByRole("combobox"));
+    const body = within(canvasElement.ownerDocument.body);
+    await expect(await body.findByText("No projects found.")).toBeVisible();
+  },
+};
+
 export const ErrorState: Story = {
   args: {
     isError: true,
@@ -164,21 +130,56 @@ export const ErrorState: Story = {
   },
 };
 
-/** A genuinely empty org: loaded successfully, with zero projects to choose from. */
-export const Empty: Story = {
+export const Selected: Story = {
   args: {
-    projects: [],
+    value: PROJECTS[1],
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+
+    await expect(canvas.getByRole("combobox")).toHaveTextContent(
+      "ClosedLoop Electron"
+    );
+  },
+};
+
+export const ClearingSelection: Story = {
+  args: {
+    value: PROJECTS[1],
+  },
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement);
+
+    await userEvent.click(canvas.getByRole("combobox"));
+    const body = within(canvasElement.ownerDocument.body);
+    await userEvent.click(await body.findByText("Clear selection"));
+
+    await expect(args.onSelect).toHaveBeenCalledWith(null);
+  },
+};
+
+export const NoClear: Story = {
+  args: {
+    allowClear: false,
+    value: PROJECTS[1],
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
 
     await userEvent.click(canvas.getByRole("combobox"));
     const body = within(canvasElement.ownerDocument.body);
-    await expect(await body.findByText("No projects found.")).toBeVisible();
+    await expect(await body.findByText("ClosedLoop AI")).toBeVisible();
+    await expect(body.queryByText("Clear selection")).not.toBeInTheDocument();
   },
 };
 
-/** The whole control disabled, such as while its host form is submitting. */
+export const GhostTrigger: Story = {
+  args: {
+    value: PROJECTS[0],
+    variant: "ghost",
+  },
+};
+
 export const Disabled: Story = {
   args: {
     disabled: true,

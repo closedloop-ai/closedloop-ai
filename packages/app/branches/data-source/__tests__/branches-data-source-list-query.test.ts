@@ -1,4 +1,3 @@
-import { BranchViewerScope } from "@repo/api/src/types/branch";
 import {
   BRANCH_LIST_SERVER_PAGE_SIZE,
   BranchListLastActiveRange,
@@ -15,12 +14,11 @@ import {
 import { parseListQueryExpression } from "@repo/api/src/types/list-query-expression-schema";
 import { BranchListField } from "@repo/api/src/types/list-query-fields";
 import { describe, expect, it } from "vitest";
+import { makeBranchServerPage } from "../../test-fixtures/branch-server-page-fixture";
 import { createHttpBranchesDataSource } from "../branches-data-source";
 
 const WINDOW_START = "2026-10-01T00:00:00.000Z";
 
-// PRD-721 / ISS-9346: the Branches grid sends its filter and sort as the
-// canonical `listQuery` expression; paging stays a legacy param beside it.
 describe("HTTP Branches list read sends listQuery", () => {
   it("sends a server page's filters and sort as one expression", async () => {
     const api = recordingApi();
@@ -95,8 +93,6 @@ describe("HTTP Branches list read sends listQuery", () => {
     });
   });
 
-  // One clause per field: recency buckets and a date window are two lowerings
-  // of Last active, which no v1 expression states at once.
   it("keeps the legacy params when no expression says the same thing", async () => {
     const api = recordingApi();
 
@@ -140,14 +136,9 @@ function serverPage() {
   };
 }
 
-/** An HTTP client that records each path and answers with an empty page. */
 function recordingApi() {
   const paths: string[] = [];
-  const page: unknown = {
-    items: [],
-    total: 0,
-    viewerScope: BranchViewerScope.Organization,
-  };
+  const page = makeBranchServerPage();
   return {
     paths,
     get: <T>(path: string): Promise<T> => {
@@ -157,7 +148,6 @@ function recordingApi() {
   };
 }
 
-/** One recorded path as its parsed `listQuery` and the params beside it. */
 function requestOf(path: string | undefined) {
   const url = new URL(`https://cloud.invalid${path ?? ""}`);
   const raw = url.searchParams.get(LIST_QUERY_EXPRESSION_PARAM);

@@ -1,24 +1,4 @@
-/**
- * ISS-12929 (724-F5): the SHARED oracle for the project board's sort.
- *
- * The board sorts in Postgres (`apps/api/app/artifacts/project-artifact-board-sort.ts`)
- * while the project table sorts in the browser (`ITEM_SORT_CONFIGS` and
- * `rootFirstStatusComparator` in `packages/app/documents/lib/table-view-pipeline.ts`),
- * and `apps/api` may not import `@repo/app`. Both are asserted against this one
- * table, so a divergence reddens whichever side moved.
- *
- * Consumers:
- *  - `apps/api/__tests__/integration/project-artifact-board-sort.test.ts`
- *  - `packages/app/projects/lib/__tests__/project-artifact-board-sort-parity.test.ts`
- *
- * Rows are listed in stack-rank order, which is the order the board serves
- * them unsorted and the order every tie must keep. The names are ASCII and
- * distinct once lowercased except where a tie is the point, because ICU
- * `localeCompare` and Postgres byte order agree on nothing else.
- */
-
 import { ArtifactSubtype, ArtifactType } from "./types/artifact.ts";
-import { ArtifactSectionOrdering } from "./types/artifact-group-by-mode.ts";
 import { BranchStatus } from "./types/branch.ts";
 import { Priority } from "./types/common.ts";
 import { DocumentStatus, IssueStatus } from "./types/document.ts";
@@ -43,7 +23,6 @@ export type BoardSortParityRow = {
   status: string;
   subtype: ArtifactSubtype | null;
   type: ArtifactType;
-  /** Minutes after the fixture epoch. */
   updatedMinutes: number;
 };
 
@@ -149,12 +128,10 @@ export type BoardSortParityCase = {
   by: ProjectArtifactBoardSort;
   direction: ProjectArtifactBoardSortDirection;
   expected: readonly string[];
-  statusOrdering: ArtifactSectionOrdering;
 };
 
 const Asc = ProjectArtifactBoardSortDirection.Asc;
 const Desc = ProjectArtifactBoardSortDirection.Desc;
-const Vocabulary = ArtifactSectionOrdering.Vocabulary;
 
 export const BOARD_SORT_PARITY_CASES: readonly BoardSortParityCase[] = [
   {
@@ -169,7 +146,6 @@ export const BOARD_SORT_PARITY_CASES: readonly BoardSortParityCase[] = [
       "branch-merged",
       "plan-draft",
     ],
-    statusOrdering: Vocabulary,
   },
   {
     by: ProjectArtifactBoardSort.Assignee,
@@ -183,7 +159,6 @@ export const BOARD_SORT_PARITY_CASES: readonly BoardSortParityCase[] = [
       "issue-beta",
       "issue-off-vocabulary",
     ],
-    statusOrdering: Vocabulary,
   },
   {
     by: ProjectArtifactBoardSort.Priority,
@@ -197,7 +172,6 @@ export const BOARD_SORT_PARITY_CASES: readonly BoardSortParityCase[] = [
       "issue-alpha",
       "branch-merged",
     ],
-    statusOrdering: Vocabulary,
   },
   {
     by: ProjectArtifactBoardSort.Priority,
@@ -211,7 +185,6 @@ export const BOARD_SORT_PARITY_CASES: readonly BoardSortParityCase[] = [
       "issue-alpha",
       "branch-merged",
     ],
-    statusOrdering: Vocabulary,
   },
   {
     by: ProjectArtifactBoardSort.Slug,
@@ -225,7 +198,6 @@ export const BOARD_SORT_PARITY_CASES: readonly BoardSortParityCase[] = [
       "branch-merged",
       "session-active",
     ],
-    statusOrdering: Vocabulary,
   },
   {
     by: ProjectArtifactBoardSort.Slug,
@@ -239,63 +211,32 @@ export const BOARD_SORT_PARITY_CASES: readonly BoardSortParityCase[] = [
       "issue-beta",
       "issue-alpha",
     ],
-    statusOrdering: Vocabulary,
   },
   {
     by: ProjectArtifactBoardSort.Status,
     direction: Asc,
     expected: [
-      "plan-draft",
-      "issue-off-vocabulary",
-      "issue-beta",
-      "prd-alpha",
       "issue-alpha",
+      "prd-alpha",
       "branch-merged",
-      "session-active",
-    ],
-    statusOrdering: Vocabulary,
-  },
-  {
-    by: ProjectArtifactBoardSort.Status,
-    direction: Asc,
-    expected: [
-      "issue-beta",
       "plan-draft",
       "session-active",
-      "prd-alpha",
-      "issue-alpha",
-      "branch-merged",
+      "issue-beta",
       "issue-off-vocabulary",
     ],
-    statusOrdering: ArtifactSectionOrdering.RootFirst,
   },
   {
     by: ProjectArtifactBoardSort.Status,
     direction: Desc,
     expected: [
-      "branch-merged",
-      "session-active",
-      "issue-alpha",
-      "prd-alpha",
       "issue-beta",
-      "issue-off-vocabulary",
-      "plan-draft",
-    ],
-    statusOrdering: Vocabulary,
-  },
-  {
-    by: ProjectArtifactBoardSort.Status,
-    direction: Desc,
-    expected: [
-      "issue-alpha",
-      "prd-alpha",
-      "branch-merged",
-      "plan-draft",
       "session-active",
-      "issue-beta",
+      "plan-draft",
+      "branch-merged",
+      "prd-alpha",
+      "issue-alpha",
       "issue-off-vocabulary",
     ],
-    statusOrdering: ArtifactSectionOrdering.RootFirst,
   },
   {
     by: ProjectArtifactBoardSort.Title,
@@ -309,7 +250,6 @@ export const BOARD_SORT_PARITY_CASES: readonly BoardSortParityCase[] = [
       "issue-off-vocabulary",
       "plan-draft",
     ],
-    statusOrdering: Vocabulary,
   },
   {
     by: ProjectArtifactBoardSort.Title,
@@ -323,7 +263,6 @@ export const BOARD_SORT_PARITY_CASES: readonly BoardSortParityCase[] = [
       "issue-alpha",
       "prd-alpha",
     ],
-    statusOrdering: Vocabulary,
   },
   {
     by: ProjectArtifactBoardSort.Type,
@@ -337,7 +276,6 @@ export const BOARD_SORT_PARITY_CASES: readonly BoardSortParityCase[] = [
       "prd-alpha",
       "session-active",
     ],
-    statusOrdering: Vocabulary,
   },
   {
     by: ProjectArtifactBoardSort.Type,
@@ -351,7 +289,6 @@ export const BOARD_SORT_PARITY_CASES: readonly BoardSortParityCase[] = [
       "issue-off-vocabulary",
       "branch-merged",
     ],
-    statusOrdering: Vocabulary,
   },
   {
     by: ProjectArtifactBoardSort.Updated,
@@ -365,7 +302,6 @@ export const BOARD_SORT_PARITY_CASES: readonly BoardSortParityCase[] = [
       "issue-off-vocabulary",
       "branch-merged",
     ],
-    statusOrdering: Vocabulary,
   },
   {
     by: ProjectArtifactBoardSort.Updated,
@@ -379,6 +315,5 @@ export const BOARD_SORT_PARITY_CASES: readonly BoardSortParityCase[] = [
       "plan-draft",
       "session-active",
     ],
-    statusOrdering: Vocabulary,
   },
 ];

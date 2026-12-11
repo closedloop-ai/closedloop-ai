@@ -2,22 +2,17 @@ import { normalizeRepoFullName } from "@repo/api/src/types/branch";
 import type { GitHubReadModelPullRequest } from "@repo/api/src/types/github-read-model";
 import { gitHubConfirmedHeadBranch } from "@repo/api/src/types/pull-request-github-head";
 
-/** The head a GitHub read reported for one PR. */
 export type PullRequestGitHubHead = {
   branchName: string;
-  /** GitHub's head repository. Absent when the read could not report one. */
   repositoryFullName: string | null | undefined;
-  /** GitHub's `updated_at` on that read; null when the read reported none. */
   updatedAt: Date | null;
 };
 
-/** The head fields every GitHub PR read (GraphQL or REST) reports. */
 export type GitHubPullRequestHeadRead = Pick<
   GitHubReadModelPullRequest,
   "headBranch" | "headRepository"
 > & { updatedAt?: string | null };
 
-/** Where a PR is filed: its own repository and the Branch it sits under. */
 export type PullRequestFiling = {
   repositoryFullName: string | null;
   branch: { branchName: string; repositoryFullName: string } | null;
@@ -35,12 +30,6 @@ export function pullRequestGitHubHead(
   };
 }
 
-/**
- * ISS-12344 decision record (thread th_1__bTDiF9jNPx9ebLHmn0): a PR moves when
- * GitHub confirmed a head in the PR's own repository (a fork head is skipped)
- * and the Branch it sits under has another name or belongs to another
- * repository.
- */
 export function needsGitHubHeadRefile(
   filing: PullRequestFiling,
   head: PullRequestGitHubHead

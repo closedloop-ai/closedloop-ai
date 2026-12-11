@@ -3,7 +3,11 @@ import type {
   DeploymentStatusEvent,
   InstallationLite,
 } from "@octokit/webhooks-types";
-import { LinkType } from "@repo/api/src/types/artifact";
+import {
+  ARTIFACT_LINK_ORIGIN_METADATA_KEY,
+  ArtifactLinkOrigin,
+  LinkType,
+} from "@repo/api/src/types/artifact";
 import { Result } from "@repo/api/src/types/result";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -12,8 +16,6 @@ const { mockWithDb, nextHeaders } = vi.hoisted(() => ({
   nextHeaders: vi.fn(),
 }));
 
-// The real enums: the old-payload-shape and unknown-state cases go through the
-// route, whose import graph reaches every handler's enums.
 vi.mock("@repo/database", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   withDb: mockWithDb,
@@ -38,6 +40,10 @@ vi.mock("@/app/deployments/deployment-service", () => ({
   recordDeploymentTxOptions: { timeout: 15_000 },
 }));
 
+vi.mock("@/app/artifact-links/link-origin-stamp", () => ({
+  stampArtifactLinkOrigin: vi.fn(),
+}));
+
 vi.mock("@/app/webhooks/github/handlers/branch-activity-producer", () => ({
   GitHubBranchActivityEventName: { DeploymentStatus: "deployment_status" },
   persistGitHubBranchActivity: vi.fn().mockResolvedValue({
@@ -53,6 +59,7 @@ import {
   createUser,
 } from "@/__tests__/fixtures/github-webhook-fixtures";
 import { deliverGitHubWebhook } from "@/__tests__/support/webhooks/github/github-webhook-route-delivery.test-helpers";
+import { stampArtifactLinkOrigin } from "@/app/artifact-links/link-origin-stamp";
 import { deploymentService } from "@/app/deployments/deployment-service";
 import {
   GitHubBranchActivityEventName,
@@ -69,7 +76,6 @@ const mockPersistGitHubBranchActivity =
 type DeploymentStatusOverrides = {
   deployment?: Partial<Deployment>;
   deploymentStatus?: Partial<DeploymentStatusEvent["deployment_status"]>;
-  /** `null` sends the delivery without an `installation` block. */
   installation?: InstallationLite | null;
 };
 
@@ -136,12 +142,6 @@ function buildDeploymentStatusEvent(
   };
 }
 
-/**
- * The pre-ISS-4975 fixture shape: no provider ids, no timestamps. Old deliveries
- * (and any provider that omits them) must still drive the current-state path.
- * The Octokit type requires those fields, so this shape is sent through the
- * route's raw body rather than typed.
- */
 function buildLegacyDeploymentStatusPayload() {
   return {
     deployment: {
@@ -308,6 +308,10 @@ describe("handleDeploymentStatus", () => {
         targetId: "deployment-artifact-1",
         linkType: LinkType.Produces,
         sortOrder: 0,
+        metadata: {
+          [ARTIFACT_LINK_ORIGIN_METADATA_KEY]:
+            ArtifactLinkOrigin.GithubDeployment,
+        },
       },
       select: { id: true },
     });
@@ -346,10 +350,44 @@ describe("handleDeploymentStatus", () => {
         targetId: "deployment-artifact-1",
         linkType: LinkType.Produces,
         sortOrder: 0,
+        metadata: {
+          [ARTIFACT_LINK_ORIGIN_METADATA_KEY]:
+            ArtifactLinkOrigin.GithubDeployment,
+        },
       },
       select: { id: true },
     });
     expect(await response.json()).toMatchObject({ ok: true });
+  });
+
+  it("re-stamps an existing branch-to-deployment link instead of creating one", async () => {
+    withTrackedRepoAndBranch();
+    mockRecordDeployment.mockResolvedValue(
+      Result.ok({ id: "deployment-artifact-1" })
+    );
+    mockTx.artifactLink.findFirst.mockResolvedValue({ id: "existing-link" });
+
+    await handleDeploymentStatus(buildDeploymentStatusEvent());
+
+    expect(mockTx.artifactLink.create).not.toHaveBeenCalled();
+    expect(stampArtifactLinkOrigin).toHaveBeenCalledWith(
+      mockTx,
+      "org-1",
+      "existing-link",
+      ArtifactLinkOrigin.GithubDeployment
+    );
+  });
+
+  it("does not stamp separately when it creates the link", async () => {
+    withTrackedRepoAndBranch();
+    mockRecordDeployment.mockResolvedValue(
+      Result.ok({ id: "deployment-artifact-1" })
+    );
+    mockTx.artifactLink.findFirst.mockResolvedValue(null);
+
+    await handleDeploymentStatus(buildDeploymentStatusEvent());
+
+    expect(stampArtifactLinkOrigin).not.toHaveBeenCalled();
   });
 
   describe("deployment_events writes (ISS-12780)", () => {
@@ -372,7 +410,6 @@ describe("handleDeploymentStatus", () => {
       );
 
       expect(mockDb.deploymentEvent.createMany).not.toHaveBeenCalled();
-      // Current state still records the success, and only the success.
       expect(mockRecordDeployment).toHaveBeenCalledTimes(1);
     });
 
@@ -385,7 +422,6 @@ describe("handleDeploymentStatus", () => {
             id: 99_002,
             state: "failure",
             url: "https://api.github.com/status",
-            // A failed deployment reports no environment URL.
             environment_url: undefined,
             created_at: "2026-08-03T11:59:30.000Z",
           },
@@ -399,8 +435,6 @@ describe("handleDeploymentStatus", () => {
     it("accepts an unknown provider state without writing current state", async () => {
       withTrackedRepoAndBranch();
 
-      // A state outside the Octokit union, so it arrives through the route's
-      // raw body.
       const event = buildDeploymentStatusEvent({
         deploymentStatus: {
           id: 99_003,
@@ -454,9 +488,6 @@ describe("handleDeploymentStatus", () => {
 
       await handleDeploymentStatus(buildDeploymentStatusEvent());
 
-      // github_installation_repositories is unique only by
-      // (installation_id, github_repo_id), so an unscoped findFirst can resolve
-      // a row belonging to a different installation — and a different org.
       expect(
         mockDb.gitHubInstallationRepository.findFirst
       ).toHaveBeenCalledWith(
@@ -496,7 +527,6 @@ describe("handleDeploymentStatus", () => {
       mockDb.branchDetail.findFirst.mockResolvedValue({
         artifactId: "branch-artifact-1",
         branchName: "feature-branch",
-        // A push landed after this deployment started.
         headSha: `${deploymentSha}-superseded`,
         artifact: { organizationId: "org-1", projectId: "project-1" },
       });
@@ -537,7 +567,6 @@ describe("handleDeploymentStatus", () => {
           branchArtifactId: "branch-artifact-1",
         },
       });
-      // Current state is mutable, so the stale SHA must NOT overwrite it.
       expect(mockRecordDeployment).not.toHaveBeenCalled();
       expect(await response.json()).toMatchObject({ ok: true });
     });
@@ -574,8 +603,6 @@ describe("handleDeploymentStatus", () => {
 
       await handleDeploymentStatus(buildDeploymentStatusEvent());
 
-      // Preserves the pre-ISS-4975 `OR: [{ headSha: sha }, { headSha: null }]`
-      // semantics the query used to express.
       expect(mockRecordDeployment).toHaveBeenCalled();
     });
   });

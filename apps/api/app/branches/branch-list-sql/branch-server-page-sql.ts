@@ -6,17 +6,14 @@ import {
 import type { BranchStatusOrdering } from "@repo/api/src/types/branch-status-order";
 import { Prisma } from "@repo/database";
 import type { BranchListOperationQuery } from "../branch-list-query";
-import { branchListDimensionCteSql } from "./branch-list-dimension-sql";
 import {
   branchListAllPassSql,
-  branchListDateWindowSql,
-  branchListFilterFlagsSql,
+  branchListFlaggedCtesSql,
   branchListOrderBySql,
   branchListPassSql,
-  branchListSearchSql,
 } from "./branch-list-filter-sql";
+import { branchListStoredDimensionCteSql } from "./branch-list-stored-dimension-sql";
 
-/** The discriminator on the single result set the page read returns. */
 export const BranchListSqlRowKind = {
   Page: "page",
   Total: "total",
@@ -28,7 +25,6 @@ export const BranchListSqlRowKind = {
 export type BranchListSqlRowKind =
   (typeof BranchListSqlRowKind)[keyof typeof BranchListSqlRowKind];
 
-/** The availability tallies one facet's `identityFacetAvailability` fold needs. */
 export const BranchListSqlAvailabilityMeasure = {
   Rows: "rows",
   NonComplete: "non_complete",
@@ -46,36 +42,21 @@ export type BranchListSqlRow = {
   ord: bigint | number | null;
 };
 
-/**
- * The whole Branch list page — ordering, pagination and all eight
- * cross-filtered facet counts — in ONE statement over the eligible corpus.
- *
- * ISS-10298. The facets describe the corpus, the page names 25 ids, and only
- * those ids are hydrated and projected afterwards. The eight facets are counted
- * with their OWN predicate dropped and the other eight kept, which is what
- * `buildFacets` does by passing `omittedFacet` — get that wrong and every count
- * is plausibly off by a little.
- */
 export function branchServerPageSql(
   organizationId: string,
   operationQuery: BranchListOperationQuery,
   query: BranchServerPageQuery,
   evaluationNow: Date,
-  ordering: BranchStatusOrdering,
-  identityResolved = true
+  ordering: BranchStatusOrdering
 ): Prisma.Sql {
+  const dims = branchListStoredDimensionCteSql(
+    organizationId,
+    operationQuery,
+    evaluationNow,
+    query
+  );
   return Prisma.sql`
-    WITH dims AS (
-      ${branchListDimensionCteSql(organizationId, operationQuery, evaluationNow, identityResolved, query)}
-    ),
-    flagged AS (
-      SELECT
-        dims.*,
-        ${branchListFilterFlagsSql(query)}
-      FROM dims
-      WHERE ${branchListDateWindowSql(query)}
-        AND ${branchListSearchSql(query)}
-    ),
+    WITH ${branchListFlaggedCtesSql(dims, query)},
     cohort AS (
       SELECT
         flagged.id,
@@ -140,12 +121,6 @@ export function branchServerPageSql(
   `;
 }
 
-/**
- * `repairOffset` (`packages/api/src/utils/math.ts`) as one expression, so the
- * slice and the `pageInfo.offset` the response states are the same number.
- * `branch-list-sql-parity.integration.test.ts` holds it to that helper's own
- * answer, including the offsets that repair to a non-zero last full page.
- */
 function branchListRepairedOffsetSql(query: BranchServerPageQuery): Prisma.Sql {
   return Prisma.sql`CASE
     WHEN cohort_total.total = 0 THEN 0
@@ -156,14 +131,6 @@ function branchListRepairedOffsetSql(query: BranchServerPageQuery): Prisma.Sql {
   END`;
 }
 
-/**
- * One row per (branch, facet, value) over the whole date-windowed corpus, with
- * `counted` marking the rows that survive the OTHER eight filters.
- *
- * `row_ord` is the candidate order the JavaScript fold sees, and it decides
- * which of several spellings of a label a facet option shows —
- * `collectLabels` keeps the FIRST label it meets for an id.
- */
 function branchListFacetValuesCteSql(): Prisma.Sql {
   const arms = [
     branchListScalarFacetArmSql(
@@ -177,11 +144,6 @@ function branchListFacetValuesCteSql(): Prisma.Sql {
       Prisma.sql`flagged.owner_key`,
       Prisma.sql`flagged.owner_label`,
       BranchListFilterFacet.Owner
-    ),
-    branchListUnnestFacetArmSql(
-      "collaborators",
-      Prisma.sql`unnest(flagged.collaborator_keys, flagged.collaborator_labels)`,
-      BranchListFilterFacet.Collaborators
     ),
     branchListScalarFacetArmSql(
       "statuses",
@@ -250,24 +212,9 @@ function branchListUnnestFacetArmSql(
     WHERE exploded.value IS NOT NULL`;
 }
 
-/**
- * `identityFacetAvailability` and `tagFacetAvailability` both fold per-row
- * availability over the WHOLE date-windowed corpus, so the three tallies are
- * counted there rather than over a facet's counted population.
- */
 function branchListAvailabilityCteSql(): Prisma.Sql {
-  const arms = [
-    branchListAvailabilityArmSql(
-      "owners",
-      Prisma.sql`flagged.owner_availability`
-    ),
-    branchListAvailabilityArmSql(
-      "collaborators",
-      Prisma.sql`flagged.collaborator_availability`
-    ),
-  ];
   return Prisma.sql`facet_availability AS (
-    ${Prisma.join(arms, "\n    UNION ALL\n    ")}
+    ${branchListAvailabilityArmSql("owners", Prisma.sql`flagged.owner_availability`)}
   )`;
 }
 

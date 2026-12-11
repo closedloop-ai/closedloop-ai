@@ -1,41 +1,9 @@
-/**
- * Branch coverage for `computeDisplayValue` and `validateValueType` cases that
- * `utils.test.ts` does not exercise: the REFERENCE/REFERENCE_MULTI switch
- * arms, the PEOPLE array-coercion and empty-ids paths, the
- * REFERENCE/REFERENCE_MULTI shape guards, a non-string DATE input, and the
- * REFERENCE/REFERENCE_MULTI shape guards' error messages.
- *
- * Kept in a separate file (not appended to `utils.test.ts`) per the lane split
- * for ISS-10513; the sibling file is read-only for this change.
- *
- * No "unknown CustomFieldType" / "unknown CustomFieldEntityType" cases here:
- * both are native Postgres enums (`schema.prisma`), so a DB row — and every
- * caller of `computeDisplayValue`, `validateValueType`, and
- * `validateFieldNameNotReserved`, all of which pass a Prisma-typed value —
- * cannot carry a value outside the enum. Reaching the default/fallback arms
- * for those types requires an in-process `as` cast the real call sites never
- * perform, which is exactly the type-forbidden input the repo's test-practice
- * rule says not to test. Likewise no "MULTI_ENUM array with a non-string
- * element" case: the one write-path caller (`prepareValueWrite` in
- * `values-service.ts`) only ever receives a value already validated by
- * `z.array(z.string())` (`custom-field-values-handlers.ts`), and the
- * underlying `multi_enum_value_ids` column is a native Postgres `text[]`, not
- * JSON — so a non-string element can reach neither the wire boundary nor a
- * persisted row.
- */
-
 import type { CustomFieldWithOptions } from "@repo/api/src/types/custom-field";
 import { CustomFieldType } from "@repo/api/src/types/custom-field";
 import type { BasicUser } from "@repo/api/src/types/user";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { InvalidReferenceTargetError } from "./reference-targets";
 
-// `computeDisplayValue`'s empty-ids PEOPLE branch returns "" before ever
-// reaching `resolvePeopleMap`. Both `resolvePeopleMap` (empty-ids short
-// circuit) and `orderRowsByIdFrom` (empty `orderedIds` loop) ALSO produce ""
-// for an empty ids array, so the early return and "no early return" paths are
-// output-equivalent — the mock below is what makes the early return itself
-// (never touching the resolver) an observable, killable behavior.
 const peopleResolutionMocks = vi.hoisted(() => ({
   resolvePeopleMap: vi.fn(async () => new Map<string, BasicUser>()),
 }));
@@ -115,11 +83,6 @@ describe("computeDisplayValue — PEOPLE", () => {
     );
 
     expect(result).toBe("");
-    // The output alone cannot distinguish the early return from falling
-    // through to `resolvePeopleMap([], …)`, since that call also short-
-    // circuits to an empty map for zero ids — see the comment on the mock
-    // above. Asserting the collaborator was never reached is what pins the
-    // early return itself.
     expect(peopleResolutionMocks.resolvePeopleMap).not.toHaveBeenCalled();
   });
 

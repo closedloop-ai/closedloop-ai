@@ -18,7 +18,6 @@ function makeProfileRegistrarHandlers(
   const savedConfig = {
     id: "profile-1",
     name: "Production",
-    relayOrigin: "https://relay.example.test",
     apiOrigin: "https://api.example.test",
     webAppOrigin: "https://app.example.test",
   };
@@ -33,7 +32,6 @@ function makeProfileRegistrarHandlers(
       settingsStore: {
         getSignOutCleanupState: () => ({ isPending: () => false }),
         findConfigByOrigins: () => savedConfig,
-        getRelayOrigin: () => savedConfig.relayOrigin,
         getApiOrigin: () => savedConfig.apiOrigin,
         getWebAppOrigin: () => savedConfig.webAppOrigin,
         getActiveConfigId: () => null,
@@ -49,9 +47,6 @@ function makeProfileRegistrarHandlers(
           ...savedConfig,
           gatewayId: "gateway-1",
         }),
-        // FEA-4005: the SaveConfig/ApplyConfig handlers read the pre-change
-        // sandbox to decide whether to re-seed repos.json for the new scope root.
-        getSandboxBaseDirectory: () => "",
       } as unknown as Parameters<
         typeof registerProfileConfigIpcHandlers
       >[1]["settingsStore"],
@@ -75,10 +70,8 @@ function makeProfileRegistrarHandlers(
       cancelManagedOnboardingForUserChange: () => {},
       onActiveConfigDeleted: () => {},
       onConfigDeleted: () => {},
-      restartCloudSocket: () => {},
+      restartCloudRegistration: () => {},
       isEncryptionAvailable: () => true,
-      // FEA-4005: re-seed repos for a changed sandbox scope root (best-effort).
-      seedReposConfig: () => Promise.resolve(),
     }
   );
   return handlers;
@@ -106,7 +99,6 @@ describe("profile config IPC registrar", () => {
       hasCloudApiKey: boolean;
       id: string;
       name: string;
-      relayOrigin: string;
       webAppOrigin: string;
     }>;
     const saved = handlers.get(ProfileConfigIpcChannel.SaveConfig)?.(null, {
@@ -123,7 +115,6 @@ describe("profile config IPC registrar", () => {
       apiOrigin: configs[0].apiOrigin,
       id: configs[0].id,
       name: configs[0].name,
-      relayOrigin: configs[0].relayOrigin,
       webAppOrigin: configs[0].webAppOrigin,
     });
     assert.deepEqual(
@@ -197,7 +188,6 @@ describe("profile config preload bridge", () => {
     await desktopApi.saveConfig({
       id: "profile-1",
       name: "Staging",
-      relayOrigin: "https://relay.staging.test",
       apiOrigin: "https://api.staging.test",
       webAppOrigin: "https://app.staging.test",
       apiKey: "sk_live_staging",
@@ -219,7 +209,6 @@ describe("profile config preload bridge", () => {
           {
             id: "profile-1",
             name: "Staging",
-            relayOrigin: "https://relay.staging.test",
             apiOrigin: "https://api.staging.test",
             webAppOrigin: "https://app.staging.test",
             apiKey: "sk_live_staging",

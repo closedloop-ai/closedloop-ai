@@ -124,8 +124,6 @@ describe("deleteRetiredHomeFiles (ISS-12784)", () => {
 });
 
 describe("app boot wiring (ISS-12435)", () => {
-  // app.ts statically imports electron, so the boot call is pinned on the AST
-  // (support/app-module-ast.ts explains why).
   test("DesktopApplication.boot deletes the retired store files from userData", () => {
     const sourceFile = parseAppModule();
 

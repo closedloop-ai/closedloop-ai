@@ -1,10 +1,3 @@
-/**
- * ISS-12552: the stateless fallback (a task restart, a TTL expiry, an eviction,
- * a non-sticky load balancer) serves tool calls with the same evidence as a
- * session: the harness call id reaches the API and the write's receipt comes
- * back in the tool's JSON body. Driven over real HTTP through
- * `handleMcpStatelessRequest`, not through the wrapper directly.
- */
 import {
   createServer,
   type IncomingMessage,

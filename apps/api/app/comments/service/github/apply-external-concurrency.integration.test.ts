@@ -1,11 +1,3 @@
-/**
- * ISS-11212 (PLN-2122 decision 1) against a real Postgres: two `applyExternal`
- * calls for the same comment overlap, and the older delivery's transaction
- * reads the stored state before the newer one commits. The ordering rule must
- * still leave the newer body, which needs the calls serialized; an ambient
- * rollback transaction would put both on one connection and prove nothing, so
- * this suite commits and cleans up its organizations.
- */
 import { keys } from "@repo/database/keys";
 import { afterEach, describe, expect, it, vi } from "vitest";
 

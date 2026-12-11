@@ -1,11 +1,3 @@
-/**
- * Branch coverage for `mapCreateInlineImageAttachmentFailure` — the HTTP
- * translation for every `CreateInlineImageAttachmentError` the inline-image
- * create flow can return. Each case's optional-detail branches (additional
- * details present/absent, byte counters present/absent, unmapped code
- * fallback) are exercised individually against the real response shape.
- */
-
 import { CreateInlineImageAttachmentErrorCode } from "@repo/api/src/types/attachment";
 import { describe, expect, it } from "vitest";
 import { mapCreateInlineImageAttachmentFailure } from "../attachment-route-responses";
@@ -135,10 +127,6 @@ describe("mapCreateInlineImageAttachmentFailure", () => {
   });
 
   it("falls back to a generic 400 message with details for an unmapped error code", async () => {
-    // pins current behavior: the switch's `default:` arm is unreachable
-    // through the closed `CreateInlineImageAttachmentErrorCode` union today,
-    // but it exists as a defensive fallback for a future/version-skewed code
-    // this module doesn't know about yet — hence the cast.
     const unknownError = {
       code: "unmapped_inline_image_error",
     } as unknown as CreateInlineImageAttachmentError;

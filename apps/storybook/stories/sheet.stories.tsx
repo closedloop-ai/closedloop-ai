@@ -10,10 +10,6 @@ import {
 } from "@repo/design-system/components/ui/sheet";
 import type { Meta, StoryObj } from "@storybook/react";
 
-/**
- * Extends the Dialog component to display content that complements the main
- * content of the screen.
- */
 const meta: Meta<typeof SheetContent> = {
   title: "Primitives v1.0/Overlays/Sheet",
   component: Sheet,
@@ -65,7 +61,4 @@ export default meta;
 
 type Story = StoryObj<typeof meta>;
 
-/**
- * The default form of the sheet.
- */
 export const Default: Story = {};

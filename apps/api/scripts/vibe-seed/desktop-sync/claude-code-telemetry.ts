@@ -18,37 +18,16 @@ import {
   resolveDesktopSyncTargets,
 } from "./sync-target";
 
-/**
- * ISS-12017: fill the Claude Code OTel telemetry lane through
- * `desktopClaudeCodeTelemetrySyncService`, the service behind `POST
- * /desktop/claude-code-telemetry/sync`.
- *
- * The golden corpus carries no OTel export (its `claude_code_*` tables are
- * empty), so each Claude session's delivery is built from what the cloud
- * already holds for it: the usage rollup the golden ingest wrote (turns, tool
- * calls, errors, cost), its component usage, and the line counts the
- * invocation lane just delivered. Families with no such source are omitted,
- * which the contract reads as "never recorded", not as zero.
- */
-
 export const CLAUDE_CODE_TELEMETRY_STAGE = "claude-code-telemetry";
 
-/**
- * Per-turn and per-prompt active seconds. OTel `active_time.total` counts CLI
- * work and keyboard time, not wall clock, so a multi-day session must not read
- * as days of activity; both are capped by the session's runtime.
- */
 const CLI_SECONDS_PER_AGENT_TURN = 9.5;
 const USER_SECONDS_PER_HUMAN_TURN = 38;
 const USD_DECIMALS = 6;
 const SECONDS_DECIMALS = 3;
 const MCP_TOOL_SEPARATOR = "__";
 
-/** Desktop's `ClaudeCodeActivityType` (`claude-code-otel-signal-contract.ts`). */
 const ActivityType = { User: "user", Cli: "cli" } as const;
-/** The `type` attribute of `claude_code.lines_of_code.count`. */
 const LinesChangeType = { Added: "added", Removed: "removed" } as const;
-/** Desktop's `ClaudeCodeAttributionSource` (`claude-code-otel-attribution.ts`). */
 const HARNESS_OTEL_ATTRIBUTION = "harness_otel";
 
 export type TelemetrySession = Awaited<
@@ -162,10 +141,6 @@ export function buildSessionTelemetry(
   };
 }
 
-/**
- * Invocations without a model of their own (the main agent's tool calls) ran
- * on the session's model, so they fold into that model's row.
- */
 function linesForSession(
   session: TelemetrySession,
   lines: readonly LinesByModel[]
@@ -193,10 +168,6 @@ function linesForSession(
   ]);
 }
 
-/**
- * One OTel attribution per skill, subagent, and MCP tool the session used,
- * with the session's cost apportioned by invocation share.
- */
 function toComponents(
   session: TelemetrySession,
   cost: number
@@ -252,11 +223,6 @@ function attributionNames(kind: string, key: string): AttributionNames | null {
   return null;
 }
 
-/**
- * Desktop's `attributionKeyOf` (`claude-code-otel-attribution.ts`): each
- * identity field, in its fixed order, length-prefixed so no two attributions
- * collide. The app cannot import Desktop's module, so the encoding is restated.
- */
 function attributionKeyOf(names: AttributionNames): string {
   return [
     names.agentName,
@@ -272,10 +238,6 @@ function attributionKeyOf(names: AttributionNames): string {
     .join("");
 }
 
-/**
- * One machine-level receiver-backpressure counter spanning the sessions, so
- * the session screen's completeness signal has a recorded loss to report.
- */
 function dropCounters(sessions: readonly TelemetrySession[]) {
   const starts = sessions.map((session) => session.sessionStartedAt.getTime());
   const ends = sessions.map((session) => session.lastActivityAt.getTime());
@@ -344,7 +306,6 @@ export type LinesByModel = {
   removed: number;
 };
 
-/** Lines changed per model in the session's active invocation generation. */
 async function readLinesByModel(artifactId: string): Promise<LinesByModel[]> {
   const rows = await withDb((db) =>
     db.agentComponentInvocation.groupBy({

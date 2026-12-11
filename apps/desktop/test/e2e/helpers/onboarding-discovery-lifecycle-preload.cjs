@@ -1,7 +1,5 @@
 "use strict";
 
-// ISS-10539: hold the zero-progress boot window at the main-process IPC boundary.
-// Real handlers run first; preload, polling, dialog, and guest machine stay real.
 const { ipcMain } = require("electron");
 const gate = { started: false };
 globalThis.__clE2eOnboardingDiscovery = gate;

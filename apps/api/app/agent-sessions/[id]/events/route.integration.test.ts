@@ -1,12 +1,3 @@
-/**
- * ISS-9857: the events page walked against real Postgres, through the REAL
- * route and service. What only a planner can prove: the `externalEventId`
- * tiebreak on a same-timestamp pair that straddles a page boundary, and that
- * the keyset never repeats or skips a row across the whole 10,001-row stream —
- * one past the detail prefix's ceiling, so the walk reaches the event the
- * detail read cannot. Self-skips without `DATABASE_URL`.
- */
-
 import type { SyncedAgentSessionEvent } from "@repo/api/src/types/agent-session";
 import { SESSION_DETAIL_EVENT_MAX_ROWS } from "@repo/api/src/types/agent-session-detail-limits";
 import { SESSION_EVENTS_PAGE_LIMIT_BOUNDS } from "@repo/api/src/types/agent-session-events-page";
@@ -42,17 +33,9 @@ const describeIfDb = hasDatabase ? describe : describe.skip;
 
 const TOTAL_EVENTS = SESSION_DETAIL_EVENT_MAX_ROWS + 1;
 const PAGE_LIMIT = SESSION_EVENTS_PAGE_LIMIT_BOUNDS.defaultLimit;
-/** The last row of page 1 and the first row of page 2 share a timestamp. */
 const TIE_INDEX = PAGE_LIMIT - 1;
 const T0 = Date.UTC(2026, 5, 10, 10, 0, 0);
 const CREATE_MANY_CHUNK = 2500;
-/**
- * Spent twice per test — as `maxWait` and again as `timeout` — so the pair has
- * to fit the tier's 30 s `testTimeout`, or Vitest reaps the test first and
- * leaves the transaction running detached (ISS-8553). The tier owns the test
- * budget itself, so no trailing timeout is declared here. Worst measured on
- * one box, three back-to-back runs: 7.24 s (seed + walk + foreign-org 404).
- */
 const TX_MAX_WAIT_MS = 5000;
 const TX_TIMEOUT_MS = 20_000;
 
@@ -65,7 +48,6 @@ function eventId(index: number): string {
   return `evt-${String(index).padStart(5, "0")}`;
 }
 
-/** 1 ms apart, except the pair at the page boundary, which shares an instant. */
 function eventCreatedAt(index: number): Date {
   return new Date(index > TIE_INDEX ? T0 + index - 1 : T0 + index);
 }

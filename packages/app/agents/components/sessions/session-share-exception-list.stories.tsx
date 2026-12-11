@@ -18,26 +18,6 @@ import { Section } from "@repo/design-system/components/ui/layout/section";
 import type { Meta, StoryObj } from "@storybook/react";
 import { expect, fn, userEvent, within } from "storybook/test";
 
-/**
- * ISS-12535 (PRD-807): the sessions shared as one-off exceptions, listed in
- * the policy view apart from the default policy. Design-only: nothing records
- * exceptions yet, so the desktop Data & Sync tab does not render it; the
- * In Policy View story shows where it sits.
- *
- * Precedence against directory exclusions is a PRD-796 open decision. The
- * prototype takes "exception wins" (ISS-12535 thread th_wpRwGGsAXdk-RIqbzgatA,
- * open to Marisol / Kaito overruling it); the Exclusion Wins story is the other
- * answer, the same rows with one prop flipped.
- *
- * Copy: the retry control reuses `TRANSCRIPT_RETRY_LABEL`
- * (`session-transcript-panel.tsx:958`), as the upload badge does. "Current
- * level" and the level names in In Policy View are ISS-12523's shipped copy;
- * its "Data & Sync" section title is the tab's own (`data-sync-tab.tsx:135`).
- * Every other string is a placeholder named after its slot, allowed by
- * operator ruling (Nerys, 2026-10-15), ISS-12526 thread
- * th_Dc0RuSiAdyCvLQpC_X2G4, until the owner supplies the wording. Proposed
- * wording is on ISS-12535. Sessions and directories are fictional.
- */
 const COPY: SessionShareExceptionListCopy = {
   heading: "Placeholder: exceptions heading",
   emptyText: "Placeholder: no exceptions text",
@@ -138,10 +118,6 @@ function rowFor(canvasElement: HTMLElement, name: string): HTMLElement {
   return row;
 }
 
-/**
- * The decided rule: the session in an excluded directory is shared anyway,
- * and its row says which excluded directory it comes from.
- */
 export const Default: Story = {
   play: async ({ canvasElement, args }) => {
     const canvas = within(canvasElement);
@@ -161,7 +137,6 @@ export const Default: Story = {
   },
 };
 
-/** No session shared as an exception. */
 export const Empty: Story = {
   args: { exceptions: [] },
   play: async ({ canvasElement }) => {
@@ -173,11 +148,6 @@ export const Empty: Story = {
 
 export const DefaultDark: Story = { ...Default, ...DARK };
 
-/**
- * The other answer to the open decision: exclusion wins. The same rows, with
- * only `precedence` flipped; the session in the excluded directory shows as
- * blocked instead of its upload state.
- */
 export const ExclusionWins: Story = {
   args: { precedence: ShareExceptionPrecedence.ExclusionWins },
   play: async ({ canvasElement }) => {
@@ -193,7 +163,6 @@ export const ExclusionWins: Story = {
 
 export const ExclusionWinsDark: Story = { ...ExclusionWins, ...DARK };
 
-/** Every upload state once, each with both audiences across the rows. */
 export const AllUploadStates: Story = {
   args: {
     exceptions: [
@@ -210,7 +179,6 @@ export const AllUploadStates: Story = {
   },
 };
 
-/** A failed row's retry in flight: the retry control is disabled. */
 export const Retrying: Story = {
   args: { exceptions: [FAILED_UPLOAD], retryingIds: [FAILED_UPLOAD.id] },
   play: async ({ canvasElement }) => {
@@ -222,7 +190,6 @@ export const Retrying: Story = {
   },
 };
 
-/** A session name too long for the row end-truncates. */
 export const LongNames: Story = {
   args: {
     exceptions: [
@@ -256,13 +223,6 @@ const DIRECTORY_ENTRIES = [
   { id: EXCLUDED_DIRECTORY.id, label: EXCLUDED_DIRECTORY.label },
 ];
 
-/**
- * In place: the policy view as the desktop Data & Sync tab would hold it once
- * exceptions exist. The default policy (the shipped summary and the directory
- * scope list, with lumen-sandbox left out) comes first, and the exceptions
- * follow as their own list. The tab itself is not changed: it has no
- * exception data to pass.
- */
 export const InPolicyView: Story = {
   parameters: { layout: "fullscreen" },
   render: (args) => (

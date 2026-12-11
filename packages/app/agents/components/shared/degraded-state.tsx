@@ -1,6 +1,3 @@
-/**
- * Shared fallback copy container for transient agent telemetry read failures.
- */
 export function DegradedState({
   message,
 }: Readonly<{

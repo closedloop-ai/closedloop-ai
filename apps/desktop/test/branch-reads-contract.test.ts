@@ -43,29 +43,6 @@ import {
   withAcDb,
 } from "./branch-reads-ac-test-helpers.js";
 
-/**
- * Contract test for the branch-reads layer on the single `DesktopPrisma` client.
- * The assertions below run every read against a real libSQL DB:
- *
- * - `readLocalBranchLinkRows` — RAW since ISS-10324 (a nested select binds one
- *   host parameter per parent row and overflowed SQLite's variable limit). The
- *   `activityAt` COALESCE is still folded in JS, so this proves the join, the
- *   COALESCE precedence, and that the absent LOC reads as null.
- * - `readDistinctBranchKeyRows` — RAW since ISS-10324 for the same reason; its
- *   `SELECT DISTINCT` replaces the delegate's `distinct`.
- * - `readBranchUsageTokenRows` (`tokenUsage.findMany` filtered through the
- *   `TokenUsage.session` relation) — the remaining TYPED delegate on this path;
- *   proves the relation resolves and the bigint token columns coerce to numbers.
- *
- * It also seeds a non-branch (`kind='commit'`) artifact linked to the SAME
- * session to prove the `kind='branch'` filters actually exclude non-branch
- * artifacts.
- *
- * `readBranchTokenAggregateRows` is raw too (SUM…GROUP BY over a fan-out join);
- * its assertion proves the raw path runs on the Prisma client and Number()-
- * coerces the aggregate totals the raw path can surface as bigint.
- */
-
 test("FEA-1791: branch reads run on the single Prisma client against real libSQL", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "branch-reads-contract-"));
   const db = await openSqliteAgentDatabase({
@@ -94,8 +71,6 @@ test("FEA-1791: branch reads run on the single Prisma client against real libSQL
       "feature/x",
       "2026-06-01T00:00:00.000Z"
     );
-    // FEA-2531: a `git_push` link is both a write method AND push evidence, so
-    // the branch passes the display gate and the row-level write filter.
     await db.run(
       `INSERT INTO session_artifact_links
          (id, session_id, artifact_id, relation, method, evidence,
@@ -104,10 +79,6 @@ test("FEA-1791: branch reads run on the single Prisma client against real libSQL
       "lnk-1",
       "2026-06-01T00:30:00.000Z"
     );
-    // A non-branch (commit) artifact linked to the SAME session. The branch reads
-    // must NOT surface it: their `kind='branch'` where-filters exclude it. It
-    // carries a WRITE method (`git_commit`) so the kind filter — not the FEA-2531
-    // method filter — is what excludes it.
     await db.run(
       `INSERT INTO artifacts
          (id, identity_key, kind, repo_full_name, sha, committed_at, title,
@@ -137,8 +108,6 @@ test("FEA-1791: branch reads run on the single Prisma client against real libSQL
       "claude-sonnet-4-5"
     );
 
-    // Link read (raw since ISS-10324): branch artifact join + COALESCE(ended_at, started_at,
-    // observed_at). The commit artifact's link must NOT add a row.
     const links = await readLocalBranchLinkRows(db.prisma);
     assert.equal(links.length, 1);
     const link = links[0];
@@ -147,13 +116,11 @@ test("FEA-1791: branch reads run on the single Prisma client against real libSQL
     assert.equal(link.sessionId, "bs1");
     assert.equal(link.isPrimary, true);
     assert.equal(link.successfulPushAt, "2026-06-01T00:30:00.000Z");
-    // ended_at wins the COALESCE over started_at / observed_at.
     assert.equal(link.activityAt, "2026-06-01T01:00:00.000Z");
     assert.equal(link.linesAdded, null);
     assert.equal(link.linesRemoved, null);
     assert.equal(link.filesChanged, null);
 
-    // Distinct (repo, branch) key read (raw since ISS-10324) — commit excluded.
     const keys = await readDistinctBranchKeyRows(db.prisma);
     assert.deepEqual(keys, [
       {
@@ -163,9 +130,6 @@ test("FEA-1791: branch reads run on the single Prisma client against real libSQL
       },
     ]);
 
-    // Usage-token read (typed, via the TokenUsage.session relation): bs1 is in
-    // scope because it has a branch link; billing_mode flows through the nested
-    // session select; bigint token columns coerce to JS numbers.
     const usage = await readBranchUsageTokenRows(db.prisma);
     assert.equal(usage.length, 1);
     const usageRow = usage[0];
@@ -178,16 +142,9 @@ test("FEA-1791: branch reads run on the single Prisma client against real libSQL
     assert.equal(usageRow.cacheWriteTokens, 5);
     assert.equal(usageRow.cacheWrite5mTokens, 3);
     assert.equal(usageRow.cacheWrite1hTokens, 2);
-    // A stored, DEFINITE mode is preserved as-is by the resolver.
     assert.equal(usageRow.billingMode, "api");
-    // FEA-4270: the sessions JOIN surfaces the owning session's start instant so
-    // branch AI spend can be windowed by when the session ran (not by its
-    // branch's lastActivityAt). Proves the `s.started_at` column reaches the row.
     assert.equal(usageRow.sessionStartedAt, "2026-06-01T00:00:00.000Z");
 
-    // SUM(...) GROUP BY (branch, model) token aggregate (raw) — totals as JS
-    // numbers. Single-branch session: 100% attribution (FEA-2032 fractional
-    // attribution is N/A when N=1).
     const agg = await readBranchTokenAggregateRows(db.prisma);
     assert.equal(agg.length, 1);
     const row = agg[0];
@@ -232,8 +189,6 @@ test("readLocalBranchPrRows returns lifecycle rows with state, draft, merge time
       "feature/pr-enriched",
       "2026-06-01T00:00:00.000Z"
     );
-    // FEA-2531: push evidence (`git_push`) so the branch passes the display gate
-    // and its PR is surfaced.
     await db.run(
       `INSERT INTO session_artifact_links
          (id, session_id, artifact_id, relation, method, evidence,
@@ -267,10 +222,6 @@ test("readLocalBranchPrRows returns lifecycle rows with state, draft, merge time
       "2026-06-12T10:00:00.000Z"
     );
     const prs = await readLocalBranchPrRows(db.prisma);
-    // `prNumber` is nullable on `BranchPrRow` (the read does not filter
-    // unenriched rows out). Order a null LAST rather than coercing it to 0, so
-    // an unexpected null stays visible in the deepEqual instead of sorting into
-    // the 7/8 window and reading as a real PR number.
     const prNumbers = prs
       .map(({ prNumber }) => prNumber)
       .sort(
@@ -336,8 +287,6 @@ test("FEA-2032: multi-branch session splits tokens evenly across branches", asyn
       "feature/beta",
       "2026-06-01T00:00:00.000Z"
     );
-    // FEA-2531: the session PUSHED both branches (`git_push` = write + push
-    // evidence), so both are active-write links and the divisor is 2.
     await db.run(
       `INSERT INTO session_artifact_links
          (id, session_id, artifact_id, relation, method, evidence,
@@ -660,9 +609,6 @@ test("FEA-3805: session token read uses the global active-write branch denominat
 });
 
 test("FEA-4270: readBranchUsageEventRows surfaces per-event created_at + captured cost", async () => {
-  // The per-event read must carry each token_events row's own created_at AND its
-  // cost_usd_estimated so the windowed branch-spend path can sum only in-window
-  // events by their real timestamps (not the session-level aggregate instant).
   await withAcDb(async (db) => {
     const s = seeder(db);
     const x = await s.branch({ branch: "feature/x" });
@@ -673,7 +619,6 @@ test("FEA-4270: readBranchUsageEventRows surfaces per-event created_at + capture
       method: "git_push",
       relation: ArtifactRefRelation.Created,
     });
-    // Two per-event turns at DIFFERENT instants — one costed, one un-priced.
     const sourceIdentity = {
       availability: TokenSourceIdentityAvailability.Available,
       scheme: "claude-jsonl",
@@ -703,7 +648,6 @@ test("FEA-4270: readBranchUsageEventRows surfaces per-event created_at + capture
     const events = await readBranchUsageEventRows(db.prisma);
     assert.equal(events.length, 2);
     const byTime = new Map(events.map((event) => [event.createdAt, event]));
-    // First turn carries its real per-event created_at + captured cost.
     const first = byTime.get("2026-06-20T10:00:00.000Z");
     assert.ok(first);
     assert.equal(first?.inputTokens, 5);
@@ -743,8 +687,6 @@ test("FEA-4270: readBranchUsageEventRows surfaces per-event created_at + capture
         lanes: { subscriptionEquivalentCost: 0, apiEstimatedCost: 0.4 },
       }
     );
-    // Second turn is un-priced → null cost (never re-derived list price), but its
-    // own created_at is preserved so it buckets/windows at its real instant.
     const second = byTime.get("2026-06-21T11:00:00.000Z");
     assert.equal(second?.inputTokens, 3);
     assert.equal(second?.costUsdEstimated, null);
@@ -754,10 +696,6 @@ test("FEA-4270: readBranchUsageEventRows surfaces per-event created_at + capture
 test("FEA-2531 AC1: start-on-main read link + pushed feat/x → 100% feat/x, main absent (legacy + new read methods)", async () => {
   await withAcDb(async (db) => {
     const s = seeder(db);
-    // Shared `main` artifact, read-only from BOTH sessions — sA via the legacy
-    // `slug_in_branch` method, sB via the renamed `start_branch`. Neither is a
-    // write method and main has no push evidence, so main never displays and
-    // never attributes.
     const main = await s.branch({ branch: "main" });
     const featA = await s.branch({ branch: "feature/a" });
     const featB = await s.branch({ branch: "feature/b" });
@@ -781,7 +719,6 @@ test("FEA-2531 AC1: start-on-main read link + pushed feat/x → 100% feat/x, mai
 
     const agg = await readBranchTokenAggregateRows(db.prisma);
     const byBranch = new Map(agg.map((r) => [r.branchName, r]));
-    // branch_count = 1 per session (main is read-only, not active-write) → 100%.
     assert.equal(byBranch.get("feature/a")?.inputTokens, 100);
     assert.equal(byBranch.get("feature/b")?.inputTokens, 100);
     assert.equal(byBranch.has("main"), false, "main not attributed");
@@ -865,11 +802,6 @@ test("FEA-4311: a commit-only (session-only, unpushed) branch is visible BEFORE 
     await s.link({ session: "s1", artifactId: y, method: "git_commit" });
     await s.tokens("s1", 200);
 
-    // FEA-4311 flips FEA-2531 AC5: a write-linked branch is a corpus member the
-    // moment a session touches it — remote/push evidence no longer gates. So the
-    // commit-only Y surfaces immediately, and s1's divisor is 2 from the start
-    // (X + Y), splitting 200 → 100/100 with no push required. (Pre-FEA-4311, Y
-    // was hidden and X carried the full 200 until Y was pushed.)
     const before = await readBranchTokenAggregateRows(db.prisma);
     assert.deepEqual(branchNames(before), ["commit/y", "push/x"]);
     const byBranchBefore = new Map(before.map((r) => [r.branchName, r]));
@@ -884,9 +816,6 @@ test("FEA-4311: a commit-only (session-only, unpushed) branch is visible BEFORE 
       "push/x",
     ]);
 
-    // A later push on Y is pure enrichment — it does NOT change membership or the
-    // split (Y was already visible and already counted in the divisor). No
-    // double-count: Y stays a single divisor slot before and after the push.
     await s.markPushed(y, "2026-06-01T02:00:00.000Z");
     const after = await readBranchTokenAggregateRows(db.prisma);
     assert.deepEqual(branchNames(after), ["commit/y", "push/x"]);
@@ -904,9 +833,6 @@ test("FEA-4311: scoped detail read surfaces a commit-only branch before any push
     await s.link({ session: "s1", artifactId: y, method: "git_commit" });
     await s.tokens("s1", 100);
 
-    // The single-branch detail reader (`readLocalBranchLinkRowsForBranch`) must
-    // apply the SAME widened membership as the list — a URL straight to an
-    // unpushed, session-only branch resolves rather than reading empty.
     const detailRows = await readLocalBranchLinkRowsForBranch(db.prisma, {
       repoFullName: "acme/web",
       branchName: "commit/y",
@@ -925,7 +851,6 @@ test("ISS-5828: raw default evidence survives while the eligible divisor exclude
     await s.link({ session: "s1", artifactId: feat, method: "git_push" });
     await s.tokens("s1", 200);
 
-    // Raw evidence retains both branches for diagnostics and default changes.
     assert.deepEqual(branchNames(await readLocalBranchLinkRows(db.prisma)), [
       "feature/x",
       "main",
@@ -935,8 +860,6 @@ test("ISS-5828: raw default evidence survives while the eligible divisor exclude
       "main",
     ]);
 
-    // Product aggregation receives the authoritative eligible corpus before
-    // computing its divisor, so the feature receives the full session total.
     const agg = await readBranchTokenAggregateRows(db.prisma, [
       { repoFullName: "acme/web", branchName: "feature/x" },
     ]);
@@ -952,8 +875,6 @@ test("ISS-5828: raw default evidence survives while the eligible divisor exclude
 test("FEA-2531 AC9: workspace-relation (pre-reparse) and created-relation rows read identically", async () => {
   await withAcDb(async (db) => {
     const s = seeder(db);
-    // Two independent sessions running the SAME active-write scenario, differing
-    // only in `relation`. The method-based predicates must not distinguish them.
     const ws = await s.branch({ branch: "rel/workspace" });
     const cr = await s.branch({ branch: "rel/created" });
     await s.session("sWs");

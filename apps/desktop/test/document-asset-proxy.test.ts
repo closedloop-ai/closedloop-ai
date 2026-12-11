@@ -54,6 +54,22 @@ describe("native document attachment capabilities", () => {
     expect(new TextDecoder().decode(init.body)).toBe("bytes");
   });
 
+  it("gives an upload no deadline, as the web's direct PUT has none, and keeps one on a download", async () => {
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValue(new Response(null, { status: 200 }));
+
+    await serveDocumentAsset(
+      new Request(mint("uploadUrl"), { method: "PUT", body: "bytes" }),
+      {},
+      fetchImpl
+    );
+    await serveDocumentAsset(new Request(mint("downloadUrl")), {}, fetchImpl);
+
+    expect(fetchImpl.mock.calls[0][1]).not.toHaveProperty("signal");
+    expect(fetchImpl.mock.calls[1][1].signal).toBeInstanceOf(AbortSignal);
+  });
+
   it("preserves a download filename and admits only minted downloads", async () => {
     const url = mint("downloadUrl");
     const download = vi.fn();

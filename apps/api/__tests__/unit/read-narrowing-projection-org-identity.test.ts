@@ -62,12 +62,6 @@ const PAYLOAD_COLUMNS = [
   "updatedAt",
 ];
 
-/**
- * Every column `organizations` has, credential columns included. They carry
- * non-null values on purpose: with `claudeApiKeyEncrypted: null` an ABSENT
- * column and a null one serialize identically and no assertion below could
- * redden on a widened select.
- */
 function organizationRow(overrides: Row = {}): Row {
   return {
     id: ORG_ID,
@@ -97,9 +91,6 @@ describe("organization identity reads on the authenticated path", () => {
 
     const result = await organizationsService.findById(ORG_ID);
 
-    // Row-level: every authenticated request runs this lookup, so the object it
-    // hands back is the whole reason the encrypted key never enters memory.
-    // Exact, so a widened select reddens here as well as on the query shape.
     expect(result).toEqual({ id: ORG_ID, clerkId: "org_clerk_1" });
     expect(organization.returnedColumns).toEqual([IDENTITY_COLUMNS]);
   });
@@ -140,8 +131,6 @@ describe("organization payload read", () => {
 
     const result = await organizationsService.findDetailById(ORG_ID);
 
-    // The full `Organization` contract survives the narrowing field for field —
-    // dropping any one of them from the select reddens here.
     expect(result).toEqual({
       id: ORG_ID,
       clerkId: "org_clerk_1",
@@ -166,9 +155,6 @@ describe("organization payload read", () => {
     );
     const body = await response.json();
 
-    // This route serializes the service's object straight to the caller, so a
-    // column on the row is a field in the response. Asserting the key set —
-    // not just the absence of one name — reddens on any re-widening.
     expect(Object.keys(body.data).sort()).toEqual([...PAYLOAD_COLUMNS].sort());
     expect(organization.returnedColumns).toEqual([PAYLOAD_COLUMNS]);
   });
@@ -186,10 +172,6 @@ describe("organization payload read", () => {
     );
     const body = await response.json();
 
-    // The write's RETURNING is the response body on every PUT branch, so the
-    // write select needs the same pin the read select has. Dropping
-    // `ORGANIZATION_PAYLOAD_SELECT` from `update()` reddens here and nowhere
-    // else.
     expect(body.data.name).toBe("Acme Two");
     expect(Object.keys(body.data).sort()).toEqual([...PAYLOAD_COLUMNS].sort());
     expect(organization.returnedColumns).toEqual([PAYLOAD_COLUMNS]);

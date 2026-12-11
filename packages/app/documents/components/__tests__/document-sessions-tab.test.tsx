@@ -1,13 +1,16 @@
 import type { DocumentSessionsResponse } from "@repo/api/src/types/document-sessions";
-import { render, screen } from "@testing-library/react";
+import { costStat } from "@repo/app/shared/components/sessions-timeline/__tests__/pr-activity-timeline-header-stats.test-helpers";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-// Reuse the exact shared Sessions fixtures to verify the document adapter.
+import { formatCostPrecise } from "../../../shared/lib/format-utils";
+import { AppCoreStoryProviders } from "../../../shared/storybook/decorators";
 import {
   completeSessionsTrace,
   partialSessionsTrace,
   sessionsPanelDetail,
-} from "../../../branches/components/detail/branch-sessions-panel-fixtures";
+} from "../../../test/fixtures/sessions-timeline/panel-fixtures";
+import { DOCUMENT_SESSION_GROUP_LABELS } from "../../lib/document-session-contribution";
 import {
   RELATED_SESSIONS_EMPTY_MESSAGE,
   RELATED_SESSIONS_ERROR_MESSAGE,
@@ -24,6 +27,30 @@ const response: DocumentSessionsResponse = {
     attributedCostUsd: sessionsPanelDetail.estimatedCostUsd,
   },
   trace: completeSessionsTrace,
+};
+
+const allocatedResponse: DocumentSessionsResponse = {
+  ...response,
+  detail: {
+    ...response.detail,
+    sessions: sessionsPanelDetail.sessions.map((session, index) => ({
+      ...session,
+      evenSplitCostUsd: index === 0 ? 1 : 0.5,
+    })),
+    attributedCostUsd: 1.5,
+  },
+};
+
+const mixedResponse: DocumentSessionsResponse = {
+  ...allocatedResponse,
+  detail: {
+    ...allocatedResponse.detail,
+    sessions: sessionsPanelDetail.sessions.map((session, index) => ({
+      ...session,
+      evenSplitCostUsd: index === 0 ? 1.5 : null,
+    })),
+    attributedCostUsd: null,
+  },
 };
 
 function panel(
@@ -148,6 +175,32 @@ describe("DocumentSessionsPanel", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("shows each session's allocated cost and the allocated total", () => {
+    render(panel(allocatedResponse));
+    expect(
+      within(costStat()).getByText(formatCostPrecise(1.5), { exact: true })
+    ).toBeVisible();
+    expect(
+      within(costStat()).queryByText(formatCostPrecise(4), { exact: true })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByTitle(`Fixture A · ${formatCostPrecise(1)}`)
+    ).toBeInTheDocument();
+    expect(
+      screen.getByTitle(`Fixture B · ${formatCostPrecise(0.5)}`)
+    ).toBeInTheDocument();
+  });
+
+  it("keeps a known session's allocated cost when the total is unknown", () => {
+    render(panel(mixedResponse));
+    expect(
+      screen.getByTitle(`Fixture A · ${formatCostPrecise(1.5)}`)
+    ).toBeInTheDocument();
+    expect(
+      within(costStat()).queryByText(formatCostPrecise(1.5), { exact: true })
+    ).not.toBeInTheDocument();
+  });
+
   it("shows a failed read and retries rather than exposing cached success", async () => {
     const retry = vi.fn();
     render(panel(response, true, retry));
@@ -159,5 +212,163 @@ describe("DocumentSessionsPanel", () => {
     ).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(retry).toHaveBeenCalledOnce();
+  });
+
+  it("draws no session table above the timeline when the server names contributing sessions (ISS-14441)", () => {
+    const [contributing] = sessionsPanelDetail.sessions;
+    const { container } = render(
+      <AppCoreStoryProviders>
+        {panel({
+          ...response,
+          contributingSessionIds: contributing ? [contributing.sessionId] : [],
+        })}
+      </AppCoreStoryProviders>
+    );
+    expect(
+      container.querySelector(".bq-sessions-main > div")?.firstElementChild
+    ).toHaveClass("bq-timeline-sticky");
+    expect(screen.queryByRole("columnheader")).not.toBeInTheDocument();
+    expect(
+      screen.getByText("Combined session trace", { exact: false })
+    ).toHaveTextContent("2 sessions");
+  });
+
+  describe("group toggle (ISS-14403)", () => {
+    const [first, second] = sessionsPanelDetail.sessions;
+    const grouped: DocumentSessionsResponse = {
+      ...response,
+      contributingSessionIds: first ? [first.sessionId] : [],
+    };
+
+    function toggle() {
+      return screen.getByRole("radiogroup", { name: "Sessions" });
+    }
+
+    it("offers All, Contributing only and Related only with their counts", () => {
+      render(<AppCoreStoryProviders>{panel(grouped)}</AppCoreStoryProviders>);
+      const options = within(toggle()).getAllByRole("radio");
+      expect(options.map((option) => option.textContent)).toEqual([
+        "All 2",
+        "Contributing only 1",
+        "Related only 1",
+      ]);
+      expect(
+        within(toggle()).getByRole("radio", { name: "All 2" })
+      ).toBeChecked();
+    });
+
+    it("names both groups in the bar legend, so colour is not the only cue", () => {
+      render(<AppCoreStoryProviders>{panel(grouped)}</AppCoreStoryProviders>);
+      expect(
+        screen.getByText(DOCUMENT_SESSION_GROUP_LABELS.contributing, {
+          selector: ".bq-lg-name",
+        })
+      ).toBeVisible();
+      expect(
+        screen.getByText(DOCUMENT_SESSION_GROUP_LABELS.related, {
+          selector: ".bq-lg-name",
+        })
+      ).toBeVisible();
+    });
+
+    it("narrows the timeline and combined trace to the picked group", async () => {
+      render(<AppCoreStoryProviders>{panel(grouped)}</AppCoreStoryProviders>);
+      await userEvent.click(
+        within(toggle()).getByRole("radio", { name: "Contributing only 1" })
+      );
+      expect(
+        screen.getByText("Combined session trace", { exact: false })
+      ).toHaveTextContent("1 session");
+      expect(
+        screen.queryByText(DOCUMENT_SESSION_GROUP_LABELS.related, {
+          selector: ".bq-lg-name",
+        })
+      ).not.toBeInTheDocument();
+      await userEvent.click(
+        within(toggle()).getByRole("radio", { name: "All 2" })
+      );
+      expect(
+        screen.getByText("Combined session trace", { exact: false })
+      ).toHaveTextContent("2 sessions");
+    });
+
+    it("keeps an empty group in the toggle with its 0, not pickable", () => {
+      render(
+        <AppCoreStoryProviders>
+          {panel({
+            ...response,
+            contributingSessionIds: [
+              first?.sessionId ?? "",
+              second?.sessionId ?? "",
+            ],
+          })}
+        </AppCoreStoryProviders>
+      );
+      expect(
+        within(toggle()).getByRole("radio", { name: "Related only 0" })
+      ).toBeDisabled();
+    });
+
+    it("counts and discloses a group's session that failed to load", async () => {
+      const partial: DocumentSessionsResponse = {
+        ...grouped,
+        detail: {
+          ...grouped.detail,
+          sessions: grouped.detail.sessions.filter(
+            (session) => session.sessionId === first?.sessionId
+          ),
+        },
+        trace: partialSessionsTrace,
+      };
+      render(<AppCoreStoryProviders>{panel(partial)}</AppCoreStoryProviders>);
+      expect(
+        within(toggle()).getByRole("radio", { name: "All 2" })
+      ).toBeChecked();
+      const related = within(toggle()).getByRole("radio", {
+        name: "Related only 1",
+      });
+      expect(related).toBeEnabled();
+      await userEvent.click(related);
+      expect(
+        screen.getByText("Combined session trace", { exact: false })
+      ).toHaveTextContent("0 of 1");
+    });
+
+    it("stays on All after an emptied group is refilled by a refetch", async () => {
+      const { rerender } = render(
+        <AppCoreStoryProviders>{panel(grouped)}</AppCoreStoryProviders>
+      );
+      await userEvent.click(
+        within(toggle()).getByRole("radio", { name: "Related only 1" })
+      );
+      rerender(
+        <AppCoreStoryProviders>
+          {panel({
+            ...response,
+            contributingSessionIds: [
+              first?.sessionId ?? "",
+              second?.sessionId ?? "",
+            ],
+          })}
+        </AppCoreStoryProviders>
+      );
+      expect(
+        within(toggle()).getByRole("radio", { name: "All 2" })
+      ).toBeChecked();
+      rerender(<AppCoreStoryProviders>{panel(grouped)}</AppCoreStoryProviders>);
+      expect(
+        within(toggle()).getByRole("radio", { name: "All 2" })
+      ).toBeChecked();
+      expect(
+        screen.getByText("Combined session trace", { exact: false })
+      ).toHaveTextContent("2 sessions");
+    });
+
+    it("draws no toggle for a server that names no groups", () => {
+      render(<AppCoreStoryProviders>{panel(response)}</AppCoreStoryProviders>);
+      expect(
+        screen.queryByRole("radiogroup", { name: "Sessions" })
+      ).not.toBeInTheDocument();
+    });
   });
 });

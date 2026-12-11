@@ -3,29 +3,11 @@
 import type { DataSyncLevel } from "@repo/api/src/types/data-sync-level";
 import { findDataSyncLevelCopy } from "../lib/data-sync-copy";
 
-/**
- * ISS-12525 AC-001: how many directories the policy covers. The count and its
- * label both come from the host: this component authors no new copy (PRD-806
- * ground rules), so pluralisation stays with whoever supplies the label.
- *
- * No desktop host passes it yet: there is no persisted per-directory scope
- * model to count (ISS-12688).
- *
- * `count` must be a non-negative safe integer. Anything else (NaN, Infinity,
- * -1, 2.5) is bad data from the host, and the row is dropped rather than
- * rendering it (packages/design-system/AGENTS.md: reject non-finite values at
- * a shared boundary before formatting). A host that has not computed the count
- * omits the prop: 0 reads as a real zero.
- */
 export type DataSyncPolicySummaryDirectoryScope = {
   label: string;
   count: number;
 };
 
-/**
- * ISS-12525 AC-001: the machine and/or organization the policy applies to.
- * Either name may be absent; the row is dropped when both are.
- */
 export type DataSyncPolicySummaryAppliesTo = {
   label: string;
   machineName?: string;
@@ -38,16 +20,6 @@ export type DataSyncPolicySummaryProps = {
   appliesTo?: DataSyncPolicySummaryAppliesTo;
 };
 
-/**
- * The active policy summary (ISS-12523, extended by ISS-12525).
- *
- * With only `level`, it renders exactly what ISS-12523 shipped: the unset
- * message, or "Current level" and the level's badge label. `directoryScope`
- * and `appliesTo` each add one row beneath a saved level; hosts that pass
- * neither render unchanged. While the level is unset only the ISS-12523 unset
- * message renders, scope rows included: whether they show before a choice is
- * saved is an open product question on ISS-12525.
- */
 export function DataSyncPolicySummary({
   level,
   directoryScope,
@@ -94,7 +66,6 @@ function isDirectoryCount(count: number): boolean {
   return Number.isSafeInteger(count) && count >= 0;
 }
 
-/** ISS-12523 AC-002: an unanswered policy is not an explicit Off choice. */
 function LevelRow({ level }: { level: DataSyncLevel | null }) {
   if (level === null) {
     return (

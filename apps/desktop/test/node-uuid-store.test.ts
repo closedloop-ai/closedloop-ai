@@ -119,14 +119,7 @@ describe("NodeUuidStore", () => {
 });
 
 describe("DesktopApplication node UUID ownership", () => {
-  // Structural ownership invariant, asserted on the parsed AST rather than on
-  // raw source text (AGENTS.md → "Test Practices"). The text version of this
-  // test also pinned an explanatory COMMENT next to the getter, which is the
-  // textbook "satisfied by a comment" failure — a comment is not a contract, so
-  // that assertion is gone rather than ported.
   test("retains the node UUID store and exposes a main-process telemetry getter", () => {
-    // Anchored to the class: a whole-file scan would be satisfied by a matching
-    // field or getter on ANY class in app.ts, which is not the invariant.
     const applicationClass = classNamed(
       parseTypeScriptFile(APP_SOURCE_PATH),
       APPLICATION_CLASS
@@ -144,8 +137,6 @@ describe("DesktopApplication node UUID ownership", () => {
       applicationClass.members.some(isTelemetryGetterReturningStoreValue),
       `${APPLICATION_CLASS}.${TELEMETRY_GETTER}() must return this.${NODE_UUID_STORE_FIELD}.${STORE_ACCESSOR}()`
     );
-    // The application must not build its own store — it receives the single
-    // owned instance from the composition root.
     assert.ok(
       !hasAppNode(applicationClass, isThrowawayNodeUuidStoreConstruction),
       `${APPLICATION_CLASS} must not construct its own ${NODE_UUID_STORE_TYPE}; it receives the owned instance`
@@ -169,7 +160,6 @@ function readPersistedStore(name = TEST_STORE_NAME): Record<string, unknown> {
   return JSON.parse(raw) as Record<string, unknown>;
 }
 
-/** Does any node under `root` satisfy `predicate`? */
 function hasAppNode(
   root: ts.Node,
   predicate: (node: ts.Node) => boolean
@@ -181,7 +171,6 @@ function hasAppNode(
   return found;
 }
 
-/** The `class <name> { … }` declaration in `app`, if it has one. */
 function classNamed(
   app: ts.SourceFile,
   name: string
@@ -192,7 +181,6 @@ function classNamed(
   );
 }
 
-/** `private readonly nodeUuidStore: NodeUuidStore;`. */
 function isOwnedNodeUuidStoreField(node: ts.Node): boolean {
   if (!(ts.isPropertyDeclaration(node) && ts.isIdentifier(node.name))) {
     return false;
@@ -211,14 +199,6 @@ function isOwnedNodeUuidStoreField(node: ts.Node): boolean {
   );
 }
 
-/**
- * `getNodeUuidForTelemetry() { return this.nodeUuidStore.getOrCreateNodeUuid(); }`.
- *
- * The method's OWN return statement, not any return in its subtree: a subtree
- * walk is satisfied by a nested closure that never runs — `const unused = () =>
- * this.nodeUuidStore.getOrCreateNodeUuid(); return "";` — while telemetry ships
- * an empty node UUID.
- */
 function isTelemetryGetterReturningStoreValue(
   member: ts.ClassElement
 ): boolean {
@@ -239,7 +219,6 @@ function isTelemetryGetterReturningStoreValue(
   );
 }
 
-/** `this.nodeUuidStore.getOrCreateNodeUuid()`. */
 function isOwnedStoreAccessorCall(node: ts.Expression): boolean {
   if (
     !(
@@ -258,7 +237,6 @@ function isOwnedStoreAccessorCall(node: ts.Expression): boolean {
   );
 }
 
-/** `new NodeUuidStore()` built locally instead of injected. */
 function isThrowawayNodeUuidStoreConstruction(node: ts.Node): boolean {
   return (
     ts.isNewExpression(node) &&

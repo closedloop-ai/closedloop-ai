@@ -32,7 +32,6 @@ import {
 } from "recharts";
 import { expect, userEvent, within } from "storybook/test";
 
-// Rendered by the interactive legend only while at least one series is hidden.
 const SHOW_ALL_LABEL = "Show all";
 
 const multiSeriesConfig = {
@@ -64,18 +63,6 @@ const singleSeriesConfig = {
   },
 } satisfies ChartConfig;
 
-/**
- * ISS-5362 (#4514 review): the same `swatchTexture` field, on the INTERACTIVE
- * legend renderer.
- *
- * `ChartLegendContent` has two renderings — the static one the donut uses and
- * this click-to-toggle one — and both read `swatchTexture` so a shared config
- * field is never silently dropped by one of them. That second branch is only
- * reviewable if a story mounts it, which is what
- * {@link InteractiveLegendTexturedSwatches} is for: the swatches here must show
- * the SAME textures the donut's legend does, and the hidden state must still
- * hollow out to a ring rather than keeping a filled texture.
- */
 const texturedSeriesConfig = {
   desktop: {
     label: "Desktop",
@@ -97,9 +84,6 @@ const texturedSeriesConfig = {
   },
 } satisfies ChartConfig;
 
-/**
- * Beautiful charts. Built using Recharts. Copy and paste into your apps.
- */
 const meta = {
   title: "Primitives v1.0/Charts/Chart",
   component: ChartContainer,
@@ -114,9 +98,6 @@ export default meta;
 
 type Story = StoryObj<typeof meta>;
 
-/**
- * Combine multiple Area components to create a stacked area chart.
- */
 export const StackedAreaChart: Story = {
   args: {
     config: multiSeriesConfig,
@@ -164,9 +145,6 @@ export const StackedAreaChart: Story = {
   ),
 };
 
-/**
- * Combine multiple Bar components to create a stacked bar chart.
- */
 export const StackedBarChart: Story = {
   args: {
     config: multiSeriesConfig,
@@ -193,9 +171,6 @@ export const StackedBarChart: Story = {
   ),
 };
 
-/**
- * Combine multiple Line components to create a single line chart.
- */
 export const MultiLineChart: Story = {
   args: {
     config: multiSeriesConfig,
@@ -241,15 +216,6 @@ export const MultiLineChart: Story = {
   ),
 };
 
-/**
- * The interactive legend carrying the redundant non-colour channel.
- *
- * Click an entry to hide its series: the swatch hollows to a ring in the
- * series' own colour, which is the state to check — a hidden entry must drop
- * the texture along with the fill, or "off" would read as "a different
- * category". Shown entries must draw the same textures the donut's static
- * legend draws, since the two renderers share one config field.
- */
 export const InteractiveLegendTexturedSwatches: Story = {
   args: {
     config: texturedSeriesConfig,
@@ -279,9 +245,6 @@ export const InteractiveLegendTexturedSwatches: Story = {
     const canvas = within(canvasElement);
     const entry = (name: string) => canvas.getByRole("button", { name });
 
-    // `aria-pressed` is what carries visibility — true means SHOWN. A hidden
-    // entry keeps its label at full contrast by design, so the text cannot
-    // reveal the state and this attribute is the only honest signal.
     await expect(entry("Desktop")).toHaveAttribute("aria-pressed", "true");
     await expect(entry("Mobile")).toHaveAttribute("aria-pressed", "true");
     await expect(
@@ -293,8 +256,6 @@ export const InteractiveLegendTexturedSwatches: Story = {
     await expect(entry("Mobile")).toHaveAttribute("aria-pressed", "true");
     await expect(entry(SHOW_ALL_LABEL)).toBeVisible();
 
-    // The last visible series cannot be hidden: an empty plot is not a state
-    // the legend is allowed to reach.
     await userEvent.click(entry("Mobile"));
     await expect(entry("Mobile")).toHaveAttribute("aria-pressed", "true");
 
@@ -306,9 +267,6 @@ export const InteractiveLegendTexturedSwatches: Story = {
   },
 };
 
-/**
- * Combine Pie and Label components to create a donut chart example on the shared chart foundation.
- */
 export const DonutExample: Story = {
   args: {
     config: singleSeriesConfig,

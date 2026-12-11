@@ -1,18 +1,3 @@
-/**
- * @file dev-launch-bridge-handoff.test.ts
- * @description ISS-8412 — the host launch token must not reach Electron's argv.
- *
- * Process arguments are world-readable on macOS and Linux, so a host token on
- * the `--closedloop-renderer-url=` argument handed every local process a
- * credential that mints an authorized bridge host. These cases pin the two
- * places that could put it back: the URL builder that used to set the parameter,
- * and the launch-options builder that turns that URL into argv.
- *
- * The production wiring beyond this seam — main reading the environment and
- * appending the parameter to the URL it loads — is proven end to end by
- * `test/e2e/browser-bridge-sidecar.spec.ts`, which cannot mount its tab unless
- * the real Electron renderer authenticated as the host.
- */
 import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "vitest";
@@ -21,6 +6,8 @@ import {
   buildElectronLaunchOptions,
   RENDERER_URL_ARG_PREFIX,
 } from "../scripts/dev-launch-bridge-handoff.mjs";
+import { MOCK_KEYCHAIN_ARG } from "../scripts/vibe-profile/keychain-mode";
+import { vibeProfileLaunchEnv } from "../scripts/vibe-profile/launch-env";
 import { E2E_EPHEMERAL_LOOPBACK_PORTS_ARG } from "../src/main/lifecycle/loopback-port-isolation.js";
 import {
   desktopBrowserBridgeHostTokenEnvVar,
@@ -50,8 +37,6 @@ test("the Electron entry URL carries no launch token at all", () => {
   );
   assert.equal(rendererUrl.search, "");
 
-  // The reader's own entry still carries its own token: that URL is printed for
-  // the operator and never becomes anyone's process argument.
   assert.equal(
     new URL(urls.browserUrl).searchParams.get(desktopBrowserBridgeTokenParam),
     CLIENT_TOKEN
@@ -125,8 +110,6 @@ test("a static-renderer launch passes no renderer URL and still carries the toke
   assert.equal(launch.env[desktopBrowserBridgeHostTokenEnvVar], HOST_TOKEN);
 });
 
-// The seam's own guard, so reintroducing the parameter anywhere upstream fails
-// at launch instead of quietly republishing the credential to `ps`.
 test("a renderer URL carrying a bridge token is refused rather than launched", () => {
   const leaking = new URL(`${BASE_URL}design-system/index.html`);
   leaking.searchParams.set(desktopBrowserBridgeTokenParam, HOST_TOKEN);
@@ -210,4 +193,32 @@ test("an incomplete preload pair does not consume a following switch or move a b
     useStaticRenderer: true,
   });
   assert.deepEqual(launch.args, [".", "-r", "--no-sandbox", "--require"]);
+});
+
+test("AC-1 the bridge launcher hands the vibe profile's mock keychain switch to the Electron window, after the app entry", () => {
+  const profile = vibeProfileLaunchEnv(
+    "profile",
+    { apiOrigin: "http://127.0.0.1:3002", webOrigin: "http://127.0.0.1:3000" },
+    "darwin"
+  );
+  const launch = buildElectronLaunchOptions({
+    argv: ["node", "dev-launch.mjs", "--browser-bridge", "--", ...profile.args],
+    baseEnv: {},
+    hostToken: "",
+    rendererUrl: "http://127.0.0.1:1",
+    useStaticRenderer: false,
+  });
+  assert.ok(launch.args.includes(MOCK_KEYCHAIN_ARG));
+  assert.ok(launch.args.indexOf(MOCK_KEYCHAIN_ARG) > launch.args.indexOf("."));
+});
+
+test("an ordinary launch without extra args keeps the real keychain", () => {
+  const launch = buildElectronLaunchOptions({
+    argv: ["node", "dev-launch.mjs", "--browser-bridge"],
+    baseEnv: {},
+    hostToken: "",
+    rendererUrl: "http://127.0.0.1:1",
+    useStaticRenderer: false,
+  });
+  assert.equal(launch.args.includes(MOCK_KEYCHAIN_ARG), false);
 });

@@ -1,11 +1,3 @@
-/**
- * @file desktop-sync-lane-composition-burndown-identity.test.ts
- * @description The production burn-down reporter reads the signed-in identity
- * into its store query, so the invocation lane's owed remainder can leave out
- * template sessions another identity owns (ISS-7096 parity; the store half is
- * `sync-burndown-invocation-ownership.test.ts`). Without the wiring the store
- * filter never runs and the frozen remainder returns.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { AgentSessionSyncSource } from "../src/main/agent-sync/agent-session-sync-source.js";

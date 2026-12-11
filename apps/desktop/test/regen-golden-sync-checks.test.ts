@@ -1,16 +1,3 @@
-/**
- * @file regen-golden-sync-checks.test.ts
- * @description ISS-4754 (Golden Layer 5.1) — unit coverage for the pure decision
- * logic of the golden sync-payload producer (`scripts/regen-golden-sync-checks.ts`).
- *
- * This test is the other half of the tooling-reach bargain: the regen SHELL stays
- * ledger-exempt (its `main()` runs at module scope and does real filesystem work)
- * only because the decisions it makes are executed here.
- *
- * The cases that matter are the ones where a green run would otherwise be
- * worthless: a second dossier going null-normalized, a corpus that shrank, and a
- * fixture set with no chunked member at all.
- */
 import assert from "node:assert/strict";
 import { describe, test } from "vitest";
 import {
@@ -26,8 +13,6 @@ import {
 
 const EXPECTED = { dossiers: 3, syncable: 2 };
 
-// Top-level per useTopLevelRegex: a literal inside a frequently-called test body
-// is recompiled on every invocation.
 const DROP_CASE = /empty-session DROP case/;
 const NO_SHRINK = /must not silently shrink the golden corpus/;
 const DOSSIERS_TOTAL = /corpus\.dossiers_total=3/;
@@ -95,9 +80,6 @@ describe("classifyDossier", () => {
   });
 
   test("ANY OTHER null-normalized dossier THROWS rather than shrinking the corpus", () => {
-    // The population hole this closes: a swallowed second null would be written
-    // to neither the manifest nor the fixture dir, so a manifest<->directory
-    // check still reconciles while Layer 5 quietly asserts against fewer sessions.
     assert.throws(
       () => classifyDossier({ sessionId: "dossier-new", normalized: null }),
       NO_SHRINK
@@ -200,10 +182,6 @@ describe("fixtureFilesToPrune", () => {
   });
 
   test("leaves the Layer 5.3 cloud snapshots and the manifest alone", () => {
-    // The regression this guards: the fixtures directory is SHARED. Pruning
-    // every `.json` the sync manifest does not name deleted both frozen cloud
-    // responses on each routine Layer 5.1 regen, and this producer cannot
-    // recreate either — only the Layer 5.3 writer can.
     assert.deepEqual(
       fixtureFilesToPrune(
         [

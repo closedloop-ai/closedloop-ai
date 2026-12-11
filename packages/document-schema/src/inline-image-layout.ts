@@ -1,7 +1,3 @@
-/**
- * How an inline image sits relative to the surrounding text. `Inline` is the
- * pre-existing behavior and is what a node with no stored layout renders as.
- */
 export const InlineImageLayout = {
   Inline: "inline",
   WrapLeft: "wrap-left",
@@ -19,12 +15,6 @@ export type InlineImageLayoutAttrs = {
   layout: InlineImageLayout | null;
 };
 
-/**
- * Layout is persisted in the Markdown image title (`![alt](attachment://id
- * "width=480 align=left")`) because documents are stored as Markdown and the
- * shared ref regex in `@repo/loops-api/attachment` already accepts an optional
- * title, so MCP rewriting and attachment-visibility keep matching the token.
- */
 const ALIGN_BY_LAYOUT: Record<InlineImageLayout, string | null> = {
   [InlineImageLayout.Inline]: null,
   [InlineImageLayout.WrapLeft]: "left",

@@ -1,23 +1,3 @@
-/**
- * ISS-10436: the two scripts below used to decide "am I the entrypoint" by
- * comparing `import.meta.url` against a raw `file://${process.argv[1]}` string.
- * `import.meta.url` percent-encodes a space and the template literal does not,
- * and a symlinked argv[1] never equals the real module URL, so from a spaced or
- * symlinked checkout `main()` never ran and the process exited 0 with no output.
- *
- * Every child here runs with a minimal env and NO `DATABASE_URL`, so each
- * script reaches `main()` and fails loudly inside `withDb` before any socket is
- * opened; that failure line is the proof the guard fired. Measured on the old
- * guard: the spaced and symlinked runs exit 0 with an empty stderr.
- *
- * Nothing this suite materializes lands in a scanned source directory: the
- * source gates walk the tree while other lanes run, and a file that appears in
- * `apps/api/scripts/` mid-scan crashed one. The links live under the package's
- * own `.cache/`, which git ignores, which is on the same filesystem as the
- * scripts (a hard link cannot cross one), and which is NOT `node_modules`,
- * where tsx stops applying the tsconfig path aliases the scripts import by.
- */
-
 import { execFile } from "node:child_process";
 import {
   linkSync,
@@ -40,10 +20,6 @@ const SCRATCH_ROOT = join(API_DIR, ".cache/direct-run-guard");
 const IMPORT_SENTINEL = "direct-run-guard: imported without running main";
 const SPAWN_TIMEOUT_MS = 60_000;
 
-/**
- * `siblings` are the modules a script imports by relative path; a hard link of
- * the script only resolves them when they sit beside it, so they are linked too.
- */
 const SCRIPTS = [
   {
     file: "backfill-transcript-search.ts",
@@ -130,10 +106,6 @@ describe.each(SCRIPTS)(
       SPAWN_TIMEOUT_MS
     );
 
-    // A symlink is canonicalized by `realpathSync`, so it proves symlink safety
-    // and nothing about URL encoding. A hard link is not canonicalized: the
-    // path with the space is the one that gets encoded, which is the case the
-    // old string comparison fails.
     it(
       "runs main() through a hard link inside a directory whose name has a space",
       async () => {

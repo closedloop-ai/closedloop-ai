@@ -33,7 +33,6 @@ import {
   TranscriptSourceHarness,
 } from "../../src/main/transcript-sync/transcript-sync-types.js";
 
-/** The frozen golden corpus the vibe store is built from. */
 export const VIBE_GOLDEN_CORPUS_DIR = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
   "..",
@@ -46,28 +45,9 @@ export const VIBE_GOLDEN_CORPUS_DIR = path.join(
 
 export type WrittenTranscripts = {
   readonly written: number;
-  /** Rows dropped because the corpus holds no main transcript for them. */
   readonly dropped: number;
 };
 
-/**
- * ISS-12135 bug 55: put each kept session's main transcript where its
- * transcript sync row says it lives (`seedTranscriptSyncRows` in
- * `seed-local-activity.ts`), so Desktop's local trace reads it. The content is
- * the corpus file relabeled and moved onto the store's clock, exactly what the
- * web seed uploads (`vibeCorpusTranscriptText`). A row whose session has no
- * corpus JSONL is deleted rather than left pointing at a file that cannot
- * exist. Run after `keepSessionsOf`, so no teammate's transcript is written.
- *
- * The store's sessions, links and segments were derived from the corpus file
- * and then shifted and relabeled in place; the file written here is that same
- * corpus file, shifted and relabeled. So each written file is recorded where
- * the boot passes check for an unchanged source: its collector's catchup cache
- * (otherwise the first launch re-imports it and reopens the sessions
- * `closeIdleSessions` closed) and the artifact-link and activity-segment
- * backfill markers (otherwise the first launch re-derives the kept sessions'
- * links and segments from the relabeled text, which does not reproduce them).
- */
 export async function writeSeededTranscripts(
   storePath: string,
   corpusDir: string,
@@ -143,11 +123,6 @@ function readTimeMap(storePath: string): VibeCorpusTimeMap {
   );
 }
 
-/**
- * The importer's own cache, written through its own constructor and the
- * app's own store provider, keyed by the collector's `cacheName`, which is
- * its harness (`claude`, `codex`).
- */
 async function recordInCatchupCaches(
   db: SqliteAgentDatabase,
   written: readonly WrittenFile[],
@@ -183,16 +158,6 @@ async function recordInCatchupCaches(
   }
 }
 
-/**
- * Mark each written session as derived from the written file in both boot
- * backfills (`artifact-link-backfill.ts`, `activity-segment-backfill.ts`),
- * which skip a session whose marker holds the file's floored mtime at a
- * current version, keyed by the id the collector derives from the path. The
- * marker is created when the build left none: the link pass leaves a session
- * unmarked while its repo is not in `repos`, which never happens for the
- * corpus's relabeled repos, so it would re-derive that session's links from
- * the relabeled text on every launch and replace what the build derived.
- */
 async function markWrittenFilesSeen(
   db: SqliteAgentDatabase,
   written: readonly WrittenFile[]
@@ -257,7 +222,6 @@ type WrittenFile = {
   readonly filePath: string;
 };
 
-/** The harnesses whose collectors read the profile's harness homes. */
 const SESSION_ID_FROM_PATH: ReadonlyMap<string, (filePath: string) => string> =
   new Map([
     [TranscriptSourceHarness.Claude, sessionIdFromTranscriptPath],

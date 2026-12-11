@@ -1,13 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setSchemaBootstrapHook, withDb } from "../index";
 
-/**
- * ISS-5984: the seam that lets `apps/api` create a Vercel preview's schema
- * before anything queries it. The property under test is ORDERING — the hook
- * must settle before the Prisma client exists, because a client pointed at a
- * schema that does not exist fails every query it is handed.
- */
-
 const ENV_KEYS = [
   "DATABASE_URL",
   "PGHOST",
@@ -28,6 +21,13 @@ const mocks = vi.hoisted(() => {
     idleCount = 0;
 
     waitingCount = 0;
+
+    // pg-pool's client class, which the unreachable retry extends (ISS-10819).
+    Client = class {
+      connect(): void {
+        // This mock hands out clients from `connect` without a handshake.
+      }
+    };
 
     on() {
       return this;

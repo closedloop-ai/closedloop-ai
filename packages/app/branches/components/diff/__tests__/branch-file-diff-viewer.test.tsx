@@ -58,7 +58,10 @@ describe("BranchFileDiffViewer", () => {
       />
     );
 
-    expect(document.querySelectorAll(".h-28")).toHaveLength(2);
+    expect(screen.getByRole("status")).toHaveTextContent("Loading diff…");
+    const busy = document.querySelector("[aria-busy='true']");
+    expect(busy).toHaveClass("list-loading-shimmer");
+    expect(busy?.querySelectorAll("[data-slot='skeleton']")).toHaveLength(10);
   });
 
   it("renders an error state", () => {

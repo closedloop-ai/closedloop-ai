@@ -7,7 +7,6 @@ import {
   createDefaultBranchesListSurfaceV2PreviewState,
 } from "@repo/app/branches/components/branches-list-surface-v2-demo";
 import { BranchRowStatus } from "@repo/app/branches/lib/branch-row";
-import { GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
@@ -15,7 +14,6 @@ import { describe, expect, it, vi } from "vitest";
 import { AppCoreStoryProviders } from "../../../shared/storybook/decorators";
 
 const PREVIEW_NOW = new Date("2026-07-29T00:00:00.000Z");
-const BRANCHES_ROLLOUT_FLAGS = [GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY] as const;
 
 describe("Branches prototype list adapter", () => {
   it("projects source rows, preserves canceled copy, and opens the source row", async () => {
@@ -24,7 +22,7 @@ describe("Branches prototype list adapter", () => {
     const onOpenDetail = vi.fn();
 
     render(
-      <AppCoreStoryProviders enabledFlags={BRANCHES_ROLLOUT_FLAGS}>
+      <AppCoreStoryProviders>
         <BranchesListSurfaceV2PreviewAdapter
           now={PREVIEW_NOW}
           onOpenDetail={onOpenDetail}
@@ -59,7 +57,7 @@ describe("Branches prototype list adapter", () => {
     }));
 
     render(
-      <AppCoreStoryProviders enabledFlags={BRANCHES_ROLLOUT_FLAGS}>
+      <AppCoreStoryProviders>
         <PrototypeRouteHarness rows={rows} />
       </AppCoreStoryProviders>
     );

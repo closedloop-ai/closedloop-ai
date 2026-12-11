@@ -4,6 +4,7 @@ import {
 } from "@repo/api/src/types/agent-session";
 import { AgentSessionListCapability } from "@repo/api/src/types/agent-session-list-contract";
 import { createAgentSessionListItemFixture } from "@repo/app/agents/components/sessions/session-list-fixtures";
+import { inertAgentSessionsDataSource } from "@repo/app/agents/data-source/__tests__/inert-agent-sessions-data-source";
 import type {
   AgentSessionCapabilities,
   AgentSessionQueryFilters,
@@ -75,11 +76,9 @@ function source(
 ): AgentSessionsDataSource {
   const empty = response([]);
   return {
-    scope,
+    ...inertAgentSessionsDataSource(scope),
     list: vi.fn(async () => empty),
     detail: vi.fn(() => Promise.reject(new Error(`${scope} detail`))),
-    usage: vi.fn(() => Promise.reject(new Error(`${scope} usage`))),
-    analytics: vi.fn(() => Promise.reject(new Error(`${scope} analytics`))),
     pageData: vi.fn(async () => ({ list: empty })),
     ...overrides,
   };

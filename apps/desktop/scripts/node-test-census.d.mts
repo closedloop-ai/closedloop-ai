@@ -1,7 +1,5 @@
 export type Census = {
-  /** Files the Vitest node config runs, `test/`-prefixed and sorted. */
   vitest: string[];
-  /** Files the temporary node:test runner runs, same shape. */
   nodeTest: string[];
 };
 
@@ -11,7 +9,6 @@ export declare const EXCLUDED_TEST_FILES: Set<string>;
 
 export declare const GLOB_METACHARACTERS: RegExp;
 
-/** File name → why `tsx --test`'s runtime, not node:test's API, keeps it there. */
 export declare const VITEST_INCOMPATIBLE_FILES: Map<string, string>;
 
 export declare function importsVitest(

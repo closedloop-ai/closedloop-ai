@@ -20,11 +20,6 @@ const installationOctokitCache = new Map<
 >();
 let appAuth: ReturnType<typeof createAppAuth> | null = null;
 
-/**
- * Create an installation-authenticated Octokit for app-owned GitHub reads and
- * sync operations. A user-authored write must use a user Octokit from
- * `getUserTokenOctokit` (`./user-token-auth`), never this client.
- */
 export async function getInstallationOctokit(
   installationId: string,
   options?: UserTokenOctokitOptions
@@ -84,10 +79,6 @@ function getAppAuth() {
   appAuth = createAppAuth({
     appId: config.GITHUB_APP_ID,
     privateKey: config.GITHUB_APP_PRIVATE_KEY,
-    // The token exchange must be bounded too. Wiring `boundedFetch` into the
-    // minted Octokit only covers reads made *with* the token; without this the
-    // POST that obtains it inherits fetch's absent default timeout, so a hung
-    // token endpoint stalls the caller past its own deadline.
     request: new Octokit({ request: { fetch: boundedFetch } }).request,
   });
   return appAuth;

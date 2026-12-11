@@ -1,17 +1,3 @@
-/**
- * ISS-9842: what the two capped donut tiles hand `DonutChart` once their
- * buckets carry a population, and what they hand it when they do not.
- *
- * `DonutChart` is mocked to capture its props — the component's own behavior is
- * pinned in `@repo/design-system`'s residual-wedge suite. What is under test
- * here is the WIRING: the population is read off the buckets, the omitted count
- * is derived from it, and the tile's own noun names the residual. The two
- * payload shapes are paired against the SAME tile descriptor on purpose: the
- * desktop in Cloud mode (signed in and online) receives the cloud producer's
- * shape, which does not cap and carries no population, so the residual is a
- * Local-mode-only render and a reader must not assume otherwise.
- */
-
 import { SpendOutcome } from "@closedloop-ai/loops-api/insights";
 import type { CategoryBucket } from "@repo/api/src/types/insights";
 import { InsightsSection } from "@repo/api/src/types/insights";
@@ -54,7 +40,6 @@ const spendDonut = getTile("chart:spendByOutcome:donut") as TileDescriptor;
 
 const POPULATION = { total: 100, categories: 9 };
 
-/** The desktop Local-mode producer's shape: a capped prefix carrying the population. */
 const LOCAL_TOOLS: CategoryBucket[] = [
   { key: "Bash", label: "Bash", value: 30, population: POPULATION },
   { key: "Read", label: "Read", value: 20, population: POPULATION },
@@ -62,10 +47,6 @@ const LOCAL_TOOLS: CategoryBucket[] = [
   { key: "Grep", label: "Grep", value: 8, population: POPULATION },
 ];
 
-/**
- * The cloud producer's shape (`fetchToolUsageBuckets`): every category, no
- * population — what a signed-in desktop in Cloud mode and the web app receive.
- */
 const CLOUD_TOOLS: CategoryBucket[] = LOCAL_TOOLS.map(
   ({ key, label, value }) => ({ key, label, value })
 );
@@ -189,7 +170,6 @@ describe("capped donut tiles forward the population (ISS-9842)", () => {
   });
 
   it("drops an inconsistent population instead of forwarding it", () => {
-    // Every category present, yet the total claims more than the slices hold.
     const inconsistent = LOCAL_TOOLS.map((bucket) => ({
       ...bucket,
       population: { total: 71, categories: 4 },

@@ -1,14 +1,8 @@
 import { EventEmitter } from "node:events";
 import type { BusPublisherClient, BusSubscriberClient } from "../bus/bus";
 
-/**
- * An in-memory Redis pub/sub: every subscriber made from one hub hears what
- * any publisher made from it sends, delivered on a later tick as Redis would.
- * The hub also holds one sorted set per key, for the revocation log.
- */
 export class FakeBusHub {
   readonly subscribers = new Set<FakeBusSubscriber>();
-  /** Key to member to score. */
   readonly sortedSets = new Map<string, Map<string, number>>();
 
   publisher(): BusPublisherClient {
@@ -78,7 +72,6 @@ export class FakeBusSubscriber
     return this.status === "ready" && this.channels.has(channel);
   }
 
-  /** A dropped connection: the subscription is gone until it reconnects. */
   disconnect(): void {
     this.status = "end";
     this.channels.clear();

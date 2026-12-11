@@ -1,29 +1,3 @@
-/**
- * ISS-11596 guard: no Desktop main-process or gateway code calls a synchronous
- * binary resolver except the callers that run off the main thread or never run
- * in production (Daveth Oakhurst, 2026-10-06: ticket decision 3 and PLN-2165
- * Q-003 option b).
- *
- * `getResolvedGitPath`, `getResolvedClaudePath`, `getShellPathSync` and
- * `resolveBinaryFromLoginShellSync` all reach `getShellPathSync`, which on a
- * cold PATH cache runs the login shell with `execFileSync` for up to 10 s and
- * freezes every window (the ISS-6132 class). The `no-desktop-main-sync-exec`
- * gate cannot see these callers, because the blocking child lives in
- * `shell-path.ts`, whose one counted call is allowlisted as the documented
- * synchronous twin. Main-thread code awaits the async twins instead:
- * `getResolvedGitPathAsync`, `getResolvedClaudePathAsync`, `getShellPath`,
- * `resolveBinaryFromLoginShell`.
- *
- * The walk is AST-based (`no-raw-text-source-scan`, shared with the ISS-12120
- * Keychain guard in `helpers/main-thread-symbol-guard.ts`) and binds imports the way
- * `scripts/lint/rules/no-desktop-main-sync-exec.ts` does: a named import,
- * aliased or not, a member call on a namespace import, and, inside a defining
- * module, a call of the local declaration. Known blind spots, as in that gate:
- * a resolver passed around as a value and called elsewhere, and a future
- * production caller of `isHarnessInstalled`, `pickSingleInstallCommand` or
- * `resolveAutoCommand` that omits `childEnv` and so reaches the allowed
- * `defaultResolvedChildEnv` default.
- */
 import assert from "node:assert/strict";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -53,13 +27,11 @@ const SyncResolver = {
 } as const;
 type SyncResolver = (typeof SyncResolver)[keyof typeof SyncResolver];
 
-/** Module basename that exports each resolver. */
 const RESOLVER_MODULES: GuardedModules = {
   "binary-path-overrides.js": [SyncResolver.GitPath, SyncResolver.ClaudePath],
   "shell-path.js": [SyncResolver.ShellPathSync, SyncResolver.LoginShellSync],
 };
 
-/** The modules that declare resolvers, keyed by their path under `src`. */
 const DEFINING_MODULES: Readonly<Record<string, readonly SyncResolver[]>> = {
   "server/operations/binary-path-overrides.ts": [
     SyncResolver.GitPath,
@@ -78,25 +50,7 @@ type AllowedCall = {
   reason: string;
 };
 
-/**
- * Every synchronous resolver call that may remain. Keyed by file, enclosing
- * function and resolver, so a new call in an allowed file still fails.
- */
 const ALLOWED_CALLS: readonly AllowedCall[] = [
-  {
-    file: "server/operations/git-helpers.ts",
-    enclosing: "resolveRepoFullName",
-    resolver: SyncResolver.GitPath,
-    reason:
-      "db-host utilityProcess: its one caller is the session import (ISS-11414 retained call)",
-  },
-  {
-    file: "main/packs/install-child-env.ts",
-    enclosing: "defaultResolvedChildEnv",
-    resolver: SyncResolver.ShellPathSync,
-    reason:
-      "a default parameter value only; every production caller passes childEnv",
-  },
   {
     file: "main/packs/pack-scanner.ts",
     enclosing: "detectBinaryTool",
@@ -114,12 +68,6 @@ const ALLOWED_CALLS: readonly AllowedCall[] = [
     enclosing: "resolveCachedBinaryPath",
     resolver: SyncResolver.LoginShellSync,
     reason: "db-host store worker",
-  },
-  {
-    file: "server/operations/binary-path-overrides.ts",
-    enclosing: "getResolvedGitPath",
-    resolver: SyncResolver.LoginShellSync,
-    reason: "the synchronous git resolver's own definition",
   },
   {
     file: "server/operations/binary-path-overrides.ts",
@@ -142,7 +90,6 @@ type FoundCall = {
   line: number;
 };
 
-/** Collect resolver calls in one parsed file; `relativeFile` is its path under `src`. */
 function collectResolverCalls(
   source: ts.SourceFile,
   relativeFile: string

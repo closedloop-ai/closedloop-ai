@@ -1,37 +1,3 @@
-/**
- * ISS-9788 (PRD-666): the last uncovered cell of the end-to-end lattice — the
- * COMPONENT-INVENTORY and INVOCATION-PARTS sync lanes crossing the wire.
- *
- * ISS-9625 (#6863) mapped the lattice and closed the render cells; ISS-9624
- * (`local-cloud-session-reconciliation.integration.test.ts`) closed the
- * SESSION lane's wire crossing. This is the same arm for the two lanes that
- * carry components: what the desktop ships is put through the REAL cloud
- * ingress (the wire parser plus the route's service, never a row written to
- * the tables), and the cloud's rollup is reconciled against the desktop-side
- * fold over the SAME records — so a row dropped in sync or ingest reddens
- * here, which a cloud-vs-cloud comparison structurally cannot see.
- *
- * Two independently maintained halves are under test:
- *
- *   • the desktop's `prepareAgentComponentInvocationSyncParts` (the producer's
- *     own byte-bounded partition of one complete generation) against
- *     `agentComponentInvocationsService.ingestPart` plus the detail page's
- *     `loadAgentComponentInvocationReadPage`;
- *   • `parseDesktopAgentComponentsPayload` + `desktopComponentsSyncService.sync`
- *     against `agentComponentsService.listForOrg`, keyed by the org-level slug
- *     both surfaces build with the shared `encodeComponentSlug`.
- *
- * Populations are NON-EMPTY and UNEQUAL (an empty population reconciles with an
- * empty population trivially), every count is written from the seeded
- * constants below rather than read back off the fixture, and a second
- * organization is the org-scoping control.
- *
- * Seeds are COMMITTED and torn down by `createCommittedTestOrganizationTracker`
- * for the reason the sibling arms state: every read reaches the database
- * through `withDb`'s pooled client, so rows inside an uncommitted fixture
- * transaction would be invisible to it.
- */
-
 import { AgentComponentKind } from "@repo/api/src/types/agent-component";
 import { encodeComponentSlug } from "@repo/api/src/types/agent-component-analytics";
 import {
@@ -85,23 +51,10 @@ const SESSION_UPDATED_AT = "2026-06-12T11:00:00.000Z";
 const INVOKED_AT = "2026-06-12T10:15:00.000Z";
 const SOURCE_UPDATED_AT = "2026-06-12T11:05:00.000Z";
 const ALPHA_SESSION_ID = "iss9788-lanes-alpha";
-/**
- * A command is keyed by its slash form on BOTH sides — the desktop's own
- * candidate producers run `normalizeCommandComponentKey`, and the cloud's
- * `admitSyncedCommandComponents` folds a bare name to the same shape — so the
- * fixture ships what a real desktop ships rather than asserting that fold.
- */
 const DEPLOY_COMMAND_KEY = normalizeCommandComponentKey("deploy");
-/** NUL: no kind or key can contain it, so joined keys cannot collide. */
 const KEY_SEPARATOR = String.fromCharCode(0);
 const BETA_SESSION_ID = "iss9788-lanes-beta";
 
-/**
- * Written from {@link buildTargetComponents} / {@link buildTargetGenerations},
- * never read back off them: agreement alone cannot catch a change that moves
- * the desktop fold and the cloud fold TOGETHER. No two values coincide, so a
- * count landing in the wrong bucket cannot satisfy its neighbour.
- */
 const TARGET_COMPONENT_COUNT = 3;
 const TARGET_INVOCATION_COUNT = 4;
 const TARGET_CODE_REVIEW_INVOCATIONS = 3;
@@ -109,7 +62,6 @@ const TARGET_DEPLOY_INVOCATIONS = 1;
 const TARGET_ALPHA_INVOCATIONS = 3;
 const TARGET_BETA_INVOCATIONS = 1;
 
-/** Carried ONLY by the foreign organization; a read that lost its org scope folds it in. */
 const FOREIGN_COMPONENT_KEY = "foreign-skill";
 const FOREIGN_INVOCATION_COUNT = 1;
 
@@ -227,9 +179,6 @@ describeIfDb(
     });
 
     it("reconciles the desktop's shipped inventory against the cloud's component list", async () => {
-      // Both surfaces build the org-level identity with the SHARED slug encoder —
-      // the desktop's Agents view resolves detail hrefs by it — so identity is
-      // the unit of reconciliation and a dropped row is a missing slug.
       const local = corpus.target.components.map((component) =>
         encodeComponentSlug(
           component.componentKind,
@@ -247,11 +196,8 @@ describeIfDb(
         "every component the desktop shipped must be listed once, and nothing else"
       ).toEqual([...local].sort());
       expect(cloud.total).toBe(local.length);
-      // Neither side alone: a fixture that shipped nothing would agree with an
-      // empty list.
       expect(local).toHaveLength(TARGET_COMPONENT_COUNT);
 
-      // ORG SCOPING. The control must EXIST before its exclusion means anything.
       const foreign = await agentComponentsService.listForOrg(
         corpus.foreign.organizationId,
         agentComponentListQuerySchema.parse({})
@@ -265,10 +211,6 @@ describeIfDb(
     });
 
     it("reconciles the desktop's prepared invocation parts against the cloud's per-component read", async () => {
-      // The desktop fold: the items the producer's own partition put on the wire,
-      // counted per (kind, key) and per source session. A part the cloud refused
-      // or a row ingest lost shows up ONLY here — every per-part ack below was
-      // `accepted`, which is exactly why the acks alone prove nothing.
       const localByComponent = new Map<string, number>();
       const localBySession = new Map<string, number>();
       for (const generation of corpus.target.generations) {
@@ -302,9 +244,6 @@ describeIfDb(
             organizationId: corpus.target.organizationId,
             kind,
             key: componentKey,
-            // Both arms of the read's `OR`: the attributed rows through the
-            // inventory ids and the unattributed ones through the key fold, so
-            // whether `relinkActiveForComputeTarget` has run cannot move the count.
             inventoryIds: inventory.items
               .filter(
                 (item) =>
@@ -326,12 +265,9 @@ describeIfDb(
         }
       }
 
-      // Whole-object, per session: an equal grand total can hide a row that
-      // landed on the wrong session's generation.
       expect(Object.fromEntries(cloudBySession)).toEqual(
         Object.fromEntries(localBySession)
       );
-      // Neither side alone, and the populations are unequal by construction.
       expect(cloudTotal).toBe(TARGET_INVOCATION_COUNT);
       expect(
         localByComponent.get(
@@ -348,16 +284,6 @@ describeIfDb(
       );
       expect(localBySession.get(BETA_SESSION_ID)).toBe(TARGET_BETA_INVOCATIONS);
 
-      // KNOWN-LEGITIMATE DIVERGENCE, not asserted: `AgentComponent.invocations`
-      // on the list row is the SESSION lane's `componentUsage` rollup, a
-      // different population from the invocation-parts lane, so it is not
-      // compared against this count. And the cloud folds `componentKey` through
-      // `normalizeAgentComponentInvocationKey` (lower-case) before it reads, so a
-      // mixed-case key would count once here and twice locally; every key seeded
-      // below is already lower-case.
-
-      // ORG SCOPING. Assert the control exists before reading anything into its
-      // absence.
       const foreignInventory = await agentComponentsService.listForOrg(
         corpus.foreign.organizationId,
         agentComponentListQuerySchema.parse({})
@@ -367,8 +293,6 @@ describeIfDb(
           organizationId: corpus.foreign.organizationId,
           kind: AgentComponentInvocationKind.Skill,
           key: FOREIGN_COMPONENT_KEY,
-          // Attributed to its own inventory row, so the same both-arms read the
-          // target uses; `[]` here would read only the unattributed arm.
           inventoryIds: foreignInventory.items.map((item) => item.id),
         })
       );
@@ -378,8 +302,6 @@ describeIfDb(
           organizationId: corpus.target.organizationId,
           kind: AgentComponentInvocationKind.Skill,
           key: FOREIGN_COMPONENT_KEY,
-          // The FOREIGN inventory ids on purpose: a read that lost its org scope
-          // would find the foreign rows through them.
           inventoryIds: foreignInventory.items.map((item) => item.id),
         })
       );
@@ -391,12 +313,6 @@ describeIfDb(
   }
 );
 
-/**
- * The three inventory rows the target organization receives over the wire —
- * one of each kind the invocation corpus below names, plus a hook nothing
- * invokes, so the inventory population is not a restatement of the invocation
- * population.
- */
 function buildTargetComponents(): SyncedComponent[] {
   return [
     component(AgentComponentKind.Skill, "code-review"),
@@ -405,15 +321,6 @@ function buildTargetComponents(): SyncedComponent[] {
   ];
 }
 
-/**
- * | session | invocations                                   |
- * |---------|-----------------------------------------------|
- * | alpha   | skill code-review ×2, command deploy ×1       |
- * | beta    | skill code-review ×1                          |
- *
- * `code-review` spans BOTH sessions so the per-session split is not a
- * restatement of the per-component one.
- */
 function buildTargetGenerations(): AgentComponentInvocationCompleteGeneration[] {
   return [
     generation(ALPHA_SESSION_ID, [
@@ -478,15 +385,6 @@ async function seedCorpus(): Promise<SeededCorpus> {
   return { target, foreign };
 }
 
-/**
- * Ingest one organization's corpus through the REAL cloud ingress of each lane:
- * the session lane first (an invocation generation hangs off its parent
- * session row), then the component lane's parser + service, then the
- * invocation lane's service over the desktop's own prepared parts.
- *
- * A rejected payload is a thrown fixture-build error, never an assertion: the
- * suites own the behavioural expectations.
- */
 async function seedOrganization(input: {
   machineName: string;
   sessionIds: string[];
@@ -589,8 +487,6 @@ async function ingestGenerations(
         clerkUserId: null,
         ...scope,
         part,
-        // The invocation lane keeps its server-owned org-policy gate; this
-        // fixture never writes the organization settings row it reads.
       });
       if (
         !(
@@ -628,8 +524,6 @@ function generation(
 ): AgentComponentInvocationCompleteGeneration {
   return {
     externalSessionId,
-    // The identity the producer stamps and the preparer re-checks — computed
-    // by the desktop's own helper so the fixture cannot drift from it.
     externalGenerationId: computeAgentComponentInvocationGenerationId(
       externalSessionId,
       items

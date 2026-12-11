@@ -1,14 +1,7 @@
 import type { TransactionClient } from "@repo/database";
 
-/**
- * The comment that opened a thread and the thread's author, whether or not
- * that comment is still live. A synced thread keeps its replies when the
- * provider deletes its first comment, so the first live comment is not the
- * root, and its author is not the thread's.
- */
 export type ThreadOrigin = {
   rootCommentId: string;
-  /** The stored creator, else the opening comment's author. */
   authorId: string;
 };
 

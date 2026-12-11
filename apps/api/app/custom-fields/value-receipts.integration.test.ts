@@ -60,17 +60,11 @@ const organizationIds: string[] = [];
 const SESSION_VALUE_ROUTE =
   "/agent-sessions/[id]/custom-field-values/[fieldId]";
 
-/**
- * ISS-12552: an API-key custom field value write on a session or
- * branch records a field-update receipt on that artifact, in the value
- * write's own transaction.
- */
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 custom field value receipts",
   () => {
     afterEach(async () => {
       const orgIds = organizationIds.splice(0);
-      // Custom fields do not cascade from their organization.
       await withDb((db) =>
         db.customField.deleteMany({
           where: { organizationId: { in: orgIds } },
@@ -207,7 +201,6 @@ describe.skipIf(!keys().DATABASE_URL)(
   }
 );
 
-/** A session, a branch, and a TEXT field that applies to both. */
 async function seed() {
   const world = await harness.seedWorld();
   organizationIds.push(world.organizationId);

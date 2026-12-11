@@ -269,7 +269,6 @@ describe("DEFAULT_BRANCH_FILTERS", () => {
       names: [],
       statuses: [],
       owners: [],
-      collaborators: [],
       repos: [],
       pullRequests: [],
       lastActiveRanges: [],
@@ -359,24 +358,6 @@ describe("filterBranchRows — owner facet and approved mode", () => {
       { approved: true }
     );
     expect(result).toHaveLength(1);
-  });
-});
-
-describe("filterBranchRows — collaborators facet", () => {
-  it("matches a row with any selected collaborator key", () => {
-    const rows = [
-      makeRow({
-        id: "a",
-        collaborators: [{ key: "c1", name: "Cara" }],
-      }),
-      makeRow({ id: "b", collaborators: [{ key: "c2", name: "Cosimo" }] }),
-      makeRow({ id: "c" }),
-    ];
-    const result = filterBranchRows(rows, {
-      ...NONE,
-      collaborators: ["c1"],
-    });
-    expect(result.map((r) => r.id)).toEqual(["a"]);
   });
 });
 
@@ -522,17 +503,6 @@ describe("filterBranchRows — omitFacet bypasses one facet at a time", () => {
     expect(filterBranchRows([row], filters)).toHaveLength(0);
     expect(
       filterBranchRows([row], filters, { omitFacet: BranchFilterFacet.Owner })
-    ).toHaveLength(1);
-  });
-
-  it("Collaborators", () => {
-    const row = makeRow({ collaborators: [{ key: "c1", name: "Cara" }] });
-    const filters: BranchFilters = { ...NONE, collaborators: ["nobody"] };
-    expect(filterBranchRows([row], filters)).toHaveLength(0);
-    expect(
-      filterBranchRows([row], filters, {
-        omitFacet: BranchFilterFacet.Collaborators,
-      })
     ).toHaveLength(1);
   });
 

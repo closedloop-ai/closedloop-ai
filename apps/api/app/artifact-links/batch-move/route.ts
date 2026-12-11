@@ -22,10 +22,8 @@ import { batchMoveReceiptRecorder } from "../batch-move-receipts";
 import { artifactLinksService } from "../service";
 import { batchMoveArtifactsValidator } from "../validators";
 
-/**
- * POST /artifact-links/batch-move
- * Move an artifact and optionally all its downstream artifacts to a target project.
- */
+const BATCH_MOVE_TX_OPTIONS = { timeout: 30_000, maxWait: 5000 } as const;
+
 export const POST = withAnyAuth<
   BatchMoveArtifactsResult,
   typeof BatchMutationRoute.ArtifactLinksMove
@@ -44,10 +42,6 @@ export const POST = withAnyAuth<
 
         const transactionId = newBulkTransactionId();
         const recordReceipts = batchMoveReceiptRecorder(receipts);
-        // ISS-10993: the move and its activity receipt share ONE transaction.
-        // `withDb.tx` joins an ambient transaction, so the service's own
-        // `withDb.tx` runs on this one and a receipt that cannot be written rolls
-        // the move back with it.
         const result = await withDb.tx(async (tx) => {
           const moved = await artifactLinksService.batchMoveArtifacts(
             user.organizationId,
@@ -64,7 +58,7 @@ export const POST = withAnyAuth<
             await recordReceipts?.(tx, moved.value.projectChanges);
           }
           return moved;
-        });
+        }, BATCH_MOVE_TX_OPTIONS);
 
         if (result.ok) {
           emitBatchMoveSideEffects({
@@ -74,21 +68,24 @@ export const POST = withAnyAuth<
             transactionId,
             surface: body.surface,
           });
-          // `projectChanges` is internal; the wire shape is unchanged.
+          const {
+            movedArtifacts,
+            movedRootIds,
+            notFoundArtifactIds,
+            priorProjectIds,
+          } = result.value;
           return successResponse({
-            movedArtifacts: result.value.movedArtifacts,
+            movedArtifacts,
+            ...(priorProjectIds === undefined ? {} : { priorProjectIds }),
+            ...(movedRootIds === undefined
+              ? {}
+              : { movedRootIds, notFoundArtifactIds }),
           });
         }
 
-        // ISS-10995: a refused optimistic guard carries its own envelope —
-        // `stale_project_id` plus `details.staleProjectIds`, the same one
-        // `PATCH /agent-sessions/{id}` answers with.
         if (typeof result.error === "object") {
           return statusMutationErrorResponse(result.error);
         }
-        // The service distinguishes between "source artifact missing"
-        // (NotFound) and "target project missing" (BadRequest). Mirror that
-        // in the HTTP response instead of flattening both to 400.
         if (result.error === Status.NotFound) {
           return notFoundResponse("Artifact");
         }

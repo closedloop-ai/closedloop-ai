@@ -17,11 +17,6 @@ import {
 import { realtimeTokenSigning } from "./token-signing";
 import { withPublicUrl } from "./with-public-url";
 
-/**
- * Mints a short-lived realtime grant token for the caller's own organization
- * (PLN-2103 Step 5). Accepts a Clerk session, a desktop session bearer, or an
- * `sk_live_*` key with the `read` scope.
- */
 export const POST = withAnyAuth<IssuedRealtimeToken, "/realtime/token">(
   async ({ user, authMethod }) => {
     const signing = realtimeTokenSigning();
@@ -30,8 +25,6 @@ export const POST = withAnyAuth<IssuedRealtimeToken, "/realtime/token">(
         code: RealtimeTokenErrorCode.NotConfigured,
       });
     }
-    // A grant naming an org the address grammar rejects can never match a
-    // channel, so the client would be refused on every join with a valid token.
     if (!isChannelOrgId(user.organizationId)) {
       return errorResponse(
         UNADDRESSABLE_ORG_MESSAGE,
@@ -42,27 +35,34 @@ export const POST = withAnyAuth<IssuedRealtimeToken, "/realtime/token">(
       organizationId: user.organizationId,
       userId: user.id,
     });
-    try {
-      const issued = await issueRealtimeToken(
-        { sub: user.id, org: user.organizationId, grants },
-        signing
-      );
-      // Clients re-mint about every TTL, so a success is routine: debug, per
-      // apps/api/AGENTS.md. The 503 and the unaddressable-org path log louder.
-      log.debug(REALTIME_TOKEN_ISSUED_EVENT, {
-        userId: user.id,
-        organizationId: user.organizationId,
-        authMethod,
-        grantCount: grants.length,
-        expiresAt: issued.expiresAt,
-      });
-      return successResponse(withPublicUrl(issued, env.REALTIME_PUBLIC_URL));
-    } catch (error) {
-      return errorResponse("Unable to issue realtime token", error);
-    }
+    return await issueToken(signing, user, authMethod, grants);
   },
   { requiredScopes: ["read"] }
 );
+
+async function issueToken(
+  signing: NonNullable<ReturnType<typeof realtimeTokenSigning>>,
+  user: { id: string; organizationId: string },
+  authMethod: string,
+  grants: ReturnType<typeof buildRealtimeGrants>
+) {
+  try {
+    const issued = await issueRealtimeToken(
+      { sub: user.id, org: user.organizationId, grants },
+      signing
+    );
+    log.debug(REALTIME_TOKEN_ISSUED_EVENT, {
+      userId: user.id,
+      organizationId: user.organizationId,
+      authMethod,
+      grantCount: grants.length,
+      expiresAt: issued.expiresAt,
+    });
+    return successResponse(withPublicUrl(issued, env.REALTIME_PUBLIC_URL));
+  } catch (error) {
+    return errorResponse("Unable to issue realtime token", error);
+  }
+}
 
 const REALTIME_NOT_CONFIGURED_MESSAGE = "Realtime is not configured";
 const UNADDRESSABLE_ORG_MESSAGE =

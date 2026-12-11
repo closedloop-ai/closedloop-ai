@@ -41,26 +41,12 @@ export type TableViewMode = SharedTableViewMode;
 type TableViewMenuProps = Readonly<{
   visibility?: ColumnVisibility;
   onToggle?: (column: DocumentColumn) => void;
-  /** Override the list of columns shown in the panel. Defaults to ALL_ARTIFACT_COLUMNS. */
   columns?: DocumentColumn[];
-  /** Active group-by mode (none | status | assignee | priority). */
   groupBy?: GroupByMode;
-  /** Change the active group-by mode. */
   onChangeGroupBy?: (mode: GroupByMode) => void;
-  /** Active view mode (list | card). When provided with onChangeView, renders a view toggle at the top. */
   view?: TableViewMode;
-  /** Change the active view mode. */
   onChangeView?: (view: TableViewMode) => void;
-  /** Reset all persisted view state (filters, sort, search, scroll). */
   onResetView?: () => void;
-  /**
-   * Restore stack-rank ordering by clearing the active sort + group state.
-   * Surfaces a dedicated menu item alongside "Reset view" so a user who has
-   * picked a column sort can revert to the canonical project order without
-   * also losing their column visibility / search / filter state (PRD-421 /
-   * PLN-755 Phase D). Omit when the stack-rank page is not in scope so the
-   * item is hidden.
-   */
   onResetToStackRank?: () => void;
 }>;
 

@@ -1,9 +1,3 @@
-/**
- * ISS-12394 — branch coverage for `resolveTypecheckConcurrency` in
- * `scripts/typecheck-projects.mjs`. The calls run in a plain Node child,
- * because the node lane's c8 only credits code that runs outside a
- * Vite-transformed worker.
- */
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { TYPECHECK_PROJECTS } from "../scripts/typecheck-projects.mjs";
@@ -16,9 +10,7 @@ const MODULE_URL = new URL("../scripts/typecheck-projects.mjs", import.meta.url)
   .href;
 const DESKTOP_DIR = fileURLToPath(new URL("..", import.meta.url));
 
-/** `resolveTypecheckConcurrency(raw, cores)` for each pair, in one child. */
 function resolve(cases: [string | null | undefined, number][]): number[] {
-  // JSON has no undefined, so it travels as the marker "<undefined>".
   const encoded = cases.map(([raw, cores]) => [raw ?? `<${raw}>`, cores]);
   return runModuleInChild<number[]>({
     body: `const decode = (raw) => raw === "<undefined>" ? undefined : raw === "<null>" ? null : raw;

@@ -9,9 +9,6 @@ import { log } from "@repo/observability/log";
 import { clerkService } from "@/lib/auth/clerk-service";
 import { getPrismaErrorCode } from "@/lib/db-utils";
 
-/**
- * Organizations service - handles database operations for organization management
- */
 export const organizationsService = {
   toOrganization(
     organization: OrganizationPayloadRow | null
@@ -23,14 +20,6 @@ export const organizationsService = {
         }
       : null;
   },
-  /**
-   * Resolve an organization's identity by ID.
-   *
-   * Identity, not the row: this is the lookup every authenticated request makes
-   * to turn a credential into an org, so it reads the two columns those callers
-   * consume and leaves the credential columns and the settings blob in Postgres.
-   * A caller that renders the organization wants `findDetailById`.
-   */
   findById(id: string): Promise<OrganizationIdentity | null> {
     return withDb((db) =>
       db.organization.findUnique({
@@ -40,10 +29,6 @@ export const organizationsService = {
     );
   },
 
-  /**
-   * Resolve an organization's identity by Clerk ID. Same narrowing, and the
-   * same reason, as `findById`.
-   */
   findByClerkId(clerkId: string): Promise<OrganizationIdentity | null> {
     return withDb((db) =>
       db.organization.findUnique({
@@ -53,10 +38,6 @@ export const organizationsService = {
     );
   },
 
-  /**
-   * Resolve an organization's identity by slug. Its one caller is the slug
-   * uniqueness check, which compares ids.
-   */
   findBySlug(slug: string): Promise<OrganizationIdentity | null> {
     return withDb((db) =>
       db.organization.findUnique({
@@ -66,10 +47,6 @@ export const organizationsService = {
     );
   },
 
-  /**
-   * Read the full organization payload by ID, for the routes that serialize an
-   * organization to the caller rather than just resolving one.
-   */
   findDetailById(id: string): Promise<Organization | null> {
     return withDb((db) =>
       db.organization.findUnique({
@@ -79,9 +56,6 @@ export const organizationsService = {
     ).then(this.toOrganization);
   },
 
-  /**
-   * Create a new organization
-   */
   create(input: CreateOrganizationInput): Promise<Organization> {
     return withDb((db) =>
       db.organization.create({
@@ -95,9 +69,6 @@ export const organizationsService = {
     ).then((organization) => this.toOrganization(organization)!);
   },
 
-  /**
-   * Update an existing organization by ID
-   */
   update(
     id: string,
     input: Omit<UpdateOrganizationInput, "id">
@@ -157,9 +128,6 @@ export const organizationsService = {
     ).then(({ count }) => count);
   },
 
-  /**
-   * Deactivate an organization by Clerk ID (soft delete)
-   */
   deactivateByClerkId(clerkId: string): Promise<Organization | null> {
     return withDb((db) =>
       db.organization.update({
@@ -170,13 +138,6 @@ export const organizationsService = {
     ).then(this.toOrganization);
   },
 
-  /**
-   * Find an organization by Clerk ID, or create it by fetching details from Clerk.
-   * Handles webhook ordering where a membership/user event arrives before the org creation event.
-   *
-   * When called from webhook handlers, pass the payload to avoid a Clerk API call.
-   * The Clerk API is only used as a fallback when no payload is provided (e.g., from auth middleware).
-   */
   async findOrCreateByClerkId(
     clerkOrgId: string,
     payload?: { name: string; slug: string | null }
@@ -215,14 +176,8 @@ export const organizationsService = {
         clerkOrgId,
       });
 
-      // Returned as identity, not as the created row: `create` resolves the
-      // whole payload, and handing that back would make the declared return
-      // type narrower than the object callers actually receive.
       return { id: organization.id, clerkId: organization.clerkId };
     } catch (error) {
-      // Handle race condition: concurrent requests may both attempt to create
-      // the same org. If a unique constraint violation occurs (P2002), the org
-      // was created by another request — just fetch it.
       if (getPrismaErrorCode(error) === "P2002") {
         const retried = await organizationsService.findByClerkId(clerkOrgId);
         if (retried) {
@@ -233,11 +188,6 @@ export const organizationsService = {
     }
   },
 
-  /**
-   * Whether the organization exists and is active. `organization.deleted`
-   * deactivates the row rather than removing it, so the row existing is not
-   * the org being live.
-   */
   async isActive(id: string): Promise<boolean> {
     const row = await withDb((db) =>
       db.organization.findUnique({
@@ -249,18 +199,8 @@ export const organizationsService = {
   },
 };
 
-/**
- * What an organization lookup on the authenticated path resolves to: the
- * internal id every org-scoped query keys on, and the Clerk id the membership
- * and admin checks key on. Nothing else — a caller needing more asks for the
- * payload read by name.
- */
 export type OrganizationIdentity = Pick<Organization, "id" | "clerkId">;
 
-/**
- * Derived from the select clause rather than restated, so the row type cannot
- * drift from the columns the query actually asks for.
- */
 type OrganizationPayloadRow = Prisma.OrganizationGetPayload<{
   select: typeof ORGANIZATION_PAYLOAD_SELECT;
 }>;
@@ -270,15 +210,6 @@ const ORGANIZATION_IDENTITY_SELECT = {
   clerkId: true,
 } satisfies Record<keyof OrganizationIdentity, true>;
 
-/**
- * The columns the `Organization` payload is made of, and only those.
- *
- * `GET`/`PUT /organizations/:id` serialize this object straight back to the
- * caller, so a column present on the row is a column present in the HTTP
- * response. The `satisfies` guard is bidirectional — a new
- * `Organization` field fails typecheck here until it is selected, and a column
- * that is not part of the payload cannot be added.
- */
 const ORGANIZATION_PAYLOAD_SELECT = {
   id: true,
   clerkId: true,

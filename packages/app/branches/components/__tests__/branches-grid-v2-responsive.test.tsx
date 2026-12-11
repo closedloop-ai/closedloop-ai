@@ -1,18 +1,16 @@
+import { ArtifactStatusVocabulary } from "@repo/api/src/types/artifact-status-contract";
 import {
   BranchDataState,
   BranchTagAvailability,
 } from "@repo/api/src/types/branch";
 import { TagColor } from "@repo/api/src/types/tag";
 import { ApiAdapterProvider } from "@repo/app/shared/api/provider";
+import { artifactStatusFullLabel } from "@repo/app/shared/components/artifact-status/artifact-status-presentation";
 import type { ProductGridFavoriteController } from "@repo/app/shared/components/product-grid-table-v2";
 import { FeatureFlagAdapterProvider } from "@repo/app/shared/feature-flags/provider";
 import { createStaticFeatureFlagAdapter } from "@repo/app/shared/feature-flags/static-feature-flag-adapter";
-import {
-  BRANCHES_COLUMN_REGISTRY_FEATURE_FLAG_KEY,
-  GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY,
-} from "@repo/app/shared/lib/feature-flags";
+import { artifactStatusView } from "@repo/app/shared/lib/artifact-status-adapter";
 import { PRODUCT_GRID_FAVORITE_COLUMN_LABEL } from "@repo/app/shared/lib/product-grid-favorites";
-import { stubContainerWidthPx } from "@repo/app/test/mocks/container-width";
 import {
   type ResponsiveNarrowViewportStub,
   stubResponsiveNarrowViewport,
@@ -25,10 +23,13 @@ import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { branchColumnLabel } from "../../lib/branch-column-view-model";
-import { type BranchRow, BranchRowStatus } from "../../lib/branch-row";
+import {
+  type BranchRow,
+  BranchRowStatus,
+  branchStatusEvidence,
+} from "../../lib/branch-row";
 import { APPROVED_BRANCH_COLUMN_SPECS } from "../approved-branches-grid-adapter";
-import { BranchesGridV2 } from "../branches-grid-v2";
+import { BranchesGridV2WithRowActions } from "../branches-grid-v2";
 
 const ROW: BranchRow = {
   additions: null,
@@ -63,19 +64,12 @@ vi.mock("../../hooks/use-branch-favorites-controller", () => ({
 const ALL_VISIBLE_COLUMNS = new Set(
   APPROVED_BRANCH_COLUMN_SPECS.map((column) => column.id)
 );
+function nameOnlyColumns(): Set<string> {
+  return new Set();
+}
 const RE_ROW_LINK = /feature\/responsive-card$/;
 const RE_REFRESHED_ROW_LINK = /feature\/refreshed$/;
 const RE_SYNCING_ROW_LINK = /Syncing branch data\.\s*feature\/responsive-card/;
-const CARD_WIDTH_PX = 767;
-const STATUS_LABEL = "Open";
-const EMPTY_FIELD_COLUMNS = new Set([
-  "owner",
-  "collaborators",
-  "sessions",
-  "status",
-  "pr",
-  "tags",
-]);
 
 let viewportStub: ResponsiveNarrowViewportStub | null = null;
 let restoreContainerWidth: (() => void) | null = null;
@@ -91,13 +85,22 @@ afterEach(() => {
 
 describe.each([
   ["hand-built layout", []],
-  ["registry layout", [BRANCHES_COLUMN_REGISTRY_FEATURE_FLAG_KEY]],
+  ["registry layout", []],
 ])(
   "[DT-01][DT-16] BranchesGridV2 responsive projection on the %s",
   (_label, enabledFlags) => {
-    it("renders the one-column narrow list below 768px and preserves the wide grid at 768px", () => {
+    it("ISS-14200 keeps every selected column header and the wide lattice below 768px", () => {
       viewportStub = stubResponsiveNarrowViewport(true);
       renderGrid({ enabledFlags });
+
+      expect(screen.getByRole("grid")).toHaveClass("min-w-fit");
+      expect(screen.getAllByRole("columnheader").length).toBeGreaterThan(1);
+      expect(document.querySelectorAll("dl")).toHaveLength(0);
+    });
+
+    it("renders the Name-only one-column list below 768px and the wide grid at 768px", () => {
+      viewportStub = stubResponsiveNarrowViewport(true);
+      renderGrid({ enabledFlags, visibleColumns: nameOnlyColumns() });
 
       expect(screen.getByRole("grid")).toHaveClass("min-w-0");
       expect(screen.getAllByRole("columnheader")).toHaveLength(1);
@@ -115,7 +118,6 @@ describe.each([
       });
 
       expect(screen.getByRole("grid")).toHaveClass("min-w-fit");
-      expect(screen.getAllByRole("columnheader").length).toBeGreaterThan(1);
       expect(document.querySelectorAll("dl")).toHaveLength(0);
       expect(
         screen
@@ -264,7 +266,7 @@ describe("[DT-02][DT-07][DT-16] BranchesGridV2 narrow list", () => {
 
     cleanup();
     viewportStub.setNarrow(false);
-    renderGrid({ mode: "compact" });
+    renderGrid({ mode: "compact", visibleColumns: nameOnlyColumns() });
     expect(screen.getByRole("grid")).toHaveClass("min-w-0");
     expect(screen.getAllByRole("columnheader")).toHaveLength(1);
     expect(document.querySelectorAll("dl")).toHaveLength(0);
@@ -272,7 +274,7 @@ describe("[DT-02][DT-07][DT-16] BranchesGridV2 narrow list", () => {
 
   it("keeps the narrow projection through a data refresh", () => {
     viewportStub = stubResponsiveNarrowViewport(true);
-    const view = renderGrid();
+    const view = renderGrid({ visibleColumns: nameOnlyColumns() });
 
     view.rerender(
       withFlags(
@@ -284,6 +286,7 @@ describe("[DT-02][DT-07][DT-16] BranchesGridV2 narrow list", () => {
               id: "acme%2Fapp::feature-refreshed",
             },
           ]}
+          visibleColumns={nameOnlyColumns()}
         />
       )
     );
@@ -295,124 +298,13 @@ describe("[DT-02][DT-07][DT-16] BranchesGridV2 narrow list", () => {
     expect(screen.getAllByRole("columnheader")).toHaveLength(1);
   });
 
-  it("keeps selected empty fields in saved order and states Status once with the rollout off", () => {
-    restoreContainerWidth = stubContainerWidthPx(CARD_WIDTH_PX);
-    render(
-      withFlags(
-        <Grid
-          columnOrder={[
-            "pr",
-            "owner",
-            "collaborators",
-            "sessions",
-            "status",
-            "tags",
-          ]}
-          mode="compact"
-          visibleColumns={EMPTY_FIELD_COLUMNS}
-        />,
-        [],
-        false
-      )
-    );
-
-    const terms = Array.from(document.querySelectorAll("dt")).map(
-      (term) => term.textContent
-    );
-    expect(terms).toEqual([
-      "Pull request",
-      "Owner",
-      "Collaborators",
-      "Linked sessions",
-      "Tags",
-    ]);
-    expect(
-      document.querySelectorAll('[data-slot="grid-empty-value"]')
-    ).toHaveLength(4);
-    expect(screen.getAllByText(STATUS_LABEL)).toHaveLength(1);
-    expect(
-      screen.queryByText(branchColumnLabel("status"))
-    ).not.toBeInTheDocument();
-  });
-
-  it("does not resurrect Status when the reader hides it with the rollout off", () => {
-    restoreContainerWidth = stubContainerWidthPx(CARD_WIDTH_PX);
-    render(
-      withFlags(
-        <Grid
-          mode="compact"
-          visibleColumns={new Set(["owner", "collaborators", "sessions", "pr"])}
-        />,
-        [],
-        false
-      )
-    );
-
-    expect(screen.queryByText(STATUS_LABEL)).not.toBeInTheDocument();
-    expect(
-      screen.queryByText(branchColumnLabel("status"))
-    ).not.toBeInTheDocument();
-  });
-
-  it("preserves the original flags-off card header structure and spacing", () => {
-    restoreContainerWidth = stubContainerWidthPx(CARD_WIDTH_PX);
-    const view = render(withFlags(<Grid mode="compact" />, [], false));
-
-    const visibleStatusHeader = document.querySelector(
-      '[data-slot="card-header"] > div'
-    );
-    expect(visibleStatusHeader?.children).toHaveLength(2);
-    expect(visibleStatusHeader?.lastElementChild).toHaveClass("shrink-0");
-    expect(visibleStatusHeader?.lastElementChild).not.toHaveClass("flex");
-
-    view.rerender(
-      withFlags(
-        <Grid mode="compact" visibleColumns={new Set(["owner", "pr"])} />,
-        [],
-        false
-      )
-    );
-
-    const hiddenStatusHeader = document.querySelector(
-      '[data-slot="card-header"] > div'
-    );
-    expect(hiddenStatusHeader?.children).toHaveLength(1);
-  });
-
-  it("keeps cards through a data refresh without mounting the grid when rollout off", () => {
-    restoreContainerWidth = stubContainerWidthPx(CARD_WIDTH_PX);
-    const view = render(withFlags(<Grid mode="compact" />, [], false));
-
-    view.rerender(
-      withFlags(
-        <Grid
-          items={[
-            {
-              ...ROW,
-              branchName: "feature/refreshed",
-              id: "acme%2Fapp::feature-refreshed",
-            },
-          ]}
-          mode="compact"
-        />,
-        [],
-        false
-      )
-    );
-
-    expect(
-      screen.getByRole("link", { name: RE_REFRESHED_ROW_LINK })
-    ).toBeVisible();
-    expect(screen.queryByRole("grid")).toBeNull();
-    expect(document.querySelectorAll("dl")).toHaveLength(1);
-  });
-
   it("preserves grouped disclosure and collapse behavior", async () => {
     viewportStub = stubResponsiveNarrowViewport(true);
     const user = userEvent.setup();
     renderGrid({
       groups: [{ key: "ada", label: "Ada", items: [ROW] }],
       items: [],
+      visibleColumns: nameOnlyColumns(),
     });
 
     const disclosure = screen.getByRole("button", {
@@ -455,31 +347,13 @@ describe("[DT-02][DT-07][DT-16] BranchesGridV2 narrow list", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("keeps the mainline wide layout while the rollout flag is off", () => {
-    viewportStub = stubResponsiveNarrowViewport(true);
-    render(withFlags(<Grid mode="compact" />, [], false));
-
-    expect(screen.queryByRole("grid")).toBeNull();
-    expect(document.querySelectorAll("[data-grid-card-id]")).toHaveLength(1);
-    expect(document.querySelectorAll("dl")).toHaveLength(1);
-  });
-
-  it("keeps the captured-main cards without a feature-flag provider", () => {
-    viewportStub = stubResponsiveNarrowViewport(true);
-    render(withNavigation(<Grid mode="compact" />));
-
-    expect(screen.queryByRole("grid")).toBeNull();
-    expect(document.querySelectorAll("[data-grid-card-id]")).toHaveLength(1);
-    expect(screen.getByRole("link", { name: RE_ROW_LINK })).toBeVisible();
-  });
-
   it("keeps the AwaitingSync spinner ahead of lifecycle status in the flag-on narrow row", () => {
     viewportStub = stubResponsiveNarrowViewport(true);
     const awaiting = {
       ...ROW,
       dataState: BranchDataState.AwaitingSync,
     };
-    renderGrid({ items: [awaiting] });
+    renderGrid({ items: [awaiting], visibleColumns: nameOnlyColumns() });
 
     const link = screen.getByRole("link", {
       name: RE_SYNCING_ROW_LINK,
@@ -492,8 +366,22 @@ describe("[DT-02][DT-07][DT-16] BranchesGridV2 narrow list", () => {
     expect(screen.getAllByRole("columnheader")).toHaveLength(1);
   });
 
-  // ISS-12959 (2026-10-19 operator Asana observation): the narrow row is the
-  // status icon and title; Tags stay in the wide view only.
+  it("shows the canonical status icon and truncated title in the Name-only narrow row", () => {
+    viewportStub = stubResponsiveNarrowViewport(true);
+    renderGrid({ visibleColumns: nameOnlyColumns() });
+
+    expect(screen.getAllByRole("columnheader")).toHaveLength(1);
+    const statusLabel = artifactStatusFullLabel(
+      artifactStatusView(
+        ROW.artifactId ?? ROW.id,
+        ArtifactStatusVocabulary.Branch,
+        branchStatusEvidence(ROW)
+      )
+    );
+    expect(screen.getAllByLabelText(statusLabel)).toHaveLength(1);
+    expect(screen.getByText(ROW.branchName)).toHaveClass("truncate");
+  });
+
   it("renders no tag text in the flag-on narrow row", () => {
     viewportStub = stubResponsiveNarrowViewport(true);
     renderGrid({
@@ -504,6 +392,7 @@ describe("[DT-02][DT-07][DT-16] BranchesGridV2 narrow list", () => {
           tags: [{ color: TagColor.Blue, id: "tag-1", name: "compact-tag" }],
         },
       ],
+      visibleColumns: nameOnlyColumns(),
     });
 
     expect(screen.queryByText("compact-tag")).toBeNull();
@@ -548,9 +437,7 @@ function withFlags(
   enabledFlags: readonly string[] = [],
   responsiveNarrowEnabled = true
 ) {
-  const flags = responsiveNarrowEnabled
-    ? [GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY, ...enabledFlags]
-    : [...enabledFlags];
+  const flags = responsiveNarrowEnabled ? [...enabledFlags] : [...enabledFlags];
   return (
     <NavigationProvider adapter={createMemoryNavigation().adapter}>
       <FeatureFlagAdapterProvider
@@ -560,14 +447,6 @@ function withFlags(
       >
         {child}
       </FeatureFlagAdapterProvider>
-    </NavigationProvider>
-  );
-}
-
-function withNavigation(child: ReactNode) {
-  return (
-    <NavigationProvider adapter={createMemoryNavigation().adapter}>
-      {child}
     </NavigationProvider>
   );
 }
@@ -588,7 +467,7 @@ function Grid({
   visibleColumns?: Set<string>;
 }) {
   return (
-    <BranchesGridV2
+    <BranchesGridV2WithRowActions
       allRows={groups ? groups.flatMap((group) => group.items) : items}
       columnOrder={columnOrder}
       columnSpecs={APPROVED_BRANCH_COLUMN_SPECS}

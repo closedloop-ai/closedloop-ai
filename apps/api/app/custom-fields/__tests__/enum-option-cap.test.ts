@@ -1,17 +1,3 @@
-/**
- * ISS-8880 §4 — the 100-enum-option cap applies to BOTH write paths.
- *
- * `MAX_ENUM_OPTIONS_PER_FIELD` was enforced only by the incremental route
- * (`POST /custom-fields/:id/enum-options`, via `checkOptionLimit`). `createField`
- * nested-created every element and never consulted it, so one request could
- * exceed the documented cap ~50x, and a large enough array hit Prisma's default
- * transaction timeout as a P2028 → 500.
- *
- * The bound now lives in two places on purpose, and both are covered here:
- * the request schema (which is what returns 400) and `createField` itself
- * (which is an exported service method, so its own contract is reachable
- * without the route).
- */
 import { CustomFieldType } from "@repo/api/src/types/custom-field";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -89,8 +75,6 @@ describe("§4 request schema bound", () => {
 
 describe("§4 createField service bound", () => {
   it(`rejects ${MAX_ENUM_OPTIONS_PER_FIELD + 1} options and writes no row`, async () => {
-    // Called DIRECTLY, bypassing the route schema — this is what makes the
-    // service-side guard a live contract rather than a branch nothing enters.
     await expect(
       customFieldsService.createField(ORG_ID, USER_ID, {
         name: "field",
@@ -111,8 +95,6 @@ describe("§4 createField service bound", () => {
       })
     ).rejects.toThrow();
 
-    // The count is known from the argument alone, so there is no TOCTOU to
-    // close and no reason to pay a BEGIN/ROLLBACK to refuse.
     expect(mocks.tx).not.toHaveBeenCalled();
   });
 

@@ -2,7 +2,6 @@
 
 import { ArtifactStatusEditSurface } from "@repo/api/src/types/artifact-status-contract";
 import { ArtifactStatus } from "@repo/app/shared/components/artifact-status/artifact-status";
-import { useFeatureFlagEnabledOptional } from "@repo/app/shared/feature-flags/use-feature-flag-enabled";
 import { artifactStatusView } from "@repo/app/shared/lib/artifact-status-adapter";
 import { ArtifactStatusVariant } from "@repo/app/shared/lib/artifact-status-view-contract";
 import { DatePickerPopover } from "@repo/design-system/components/ui/date-picker-popover";
@@ -32,29 +31,12 @@ import {
   type DetailsPriorityEditor,
   DetailsReadOnlyKind,
   type DetailsReadOnlyReason,
-  DetailsRowFlag,
   type DetailsRowValue,
   DetailsSectionId,
   isDetailsValueEmpty,
 } from "./details-design-model";
 import { DETAILS_EMPTY_VALUE, FieldValue } from "./details-field-value";
 
-/**
- * ISS-10792 -- the one renderer every artifact type's Details tab would
- * share, drawn as the web-master generic-artifact prototype's Details tab:
- * one bordered label / value table, then "Custom fields" and "Linked
- * artifacts" under the prototype's section headings. Editable values are the
- * prototype's controls (popover text editor with a hover pencil, Enter /
- * Escape, the owner menu, the tags picker) and the design-system date
- * picker; status and priority are the canonical components. A read-only row
- * shows a lock where the pencil would be, on hover or focus, and it opens the
- * host's reason on click or tap; the reason is also in the lock's accessible
- * name. A host's custom cell draws its own value. A row with a `flag` reads
- * it here, at the leaf. A read-only row whose value is empty is not drawn
- * (ISS-12197; `isDetailsValueEmpty`), an editable one always is, and a block
- * left with no rows is left out. Revision history is never drawn here
- * (ISS-10792 AC).
- */
 export function DetailsSections({
   config,
   priorityEditor,
@@ -62,8 +44,6 @@ export function DetailsSections({
   config: DetailsConfig;
   priorityEditor: DetailsPriorityEditor;
 }) {
-  // Accepted values outlive the editor, so switching the viewer situation
-  // and back does not repaint the fixture over a saved edit.
   const [accepted, setAccepted] = useState<
     Readonly<Record<string, DetailsFieldValue>>
   >({});
@@ -127,20 +107,6 @@ export function DetailsSections({
   );
 }
 
-/**
- * ISS-12197's empty-row rule ("has a value or is editable"), at the one place
- * rows are chosen. Only the host knows which fields production writes, and it
- * says so by marking the ones it never writes `NotEditable`: those are left
- * out when empty. Every other read-only row is a field production writes that
- * this tab does not (ISS-10796 ships Details read-only) or the viewer cannot
- * right now (offline, no permission), so it stays drawn like the editable row
- * it is — a session's Priority, Owner and Owning project are PATCH fields and
- * must not vanish for being unset (PR #8555 review).
- *
- * A self-saving row (a custom field) follows its own rule (ISS-12302, Kerensa
- * 2026-10-08): drawn while the viewer can edit it, and once locked, drawn only
- * when it has a value, whatever the lock's reason.
- */
 export function isDetailsFieldDrawn(field: DetailsField): boolean {
   if (field.edit.mode !== "read-only") {
     return true;
@@ -164,40 +130,11 @@ export type DetailsRowProps = {
 };
 
 function DetailsRow(props: DetailsRowProps) {
-  return props.field.flag ? (
-    <FlaggedRow flag={props.field.flag} {...props} />
-  ) : (
-    <UngatedRow {...props} />
-  );
+  return <UngatedRow {...props} />;
 }
 
-/** Production's own flag, read at the row; off renders nothing, as production does. */
-function FlaggedRow({
-  flag,
-  ...props
-}: DetailsRowProps & { flag: DetailsRowFlag }) {
-  return useFeatureFlagEnabledOptional(flag) === true ? (
-    <UngatedRow {...props} />
-  ) : null;
-}
-
-/**
- * Production's other label for the row, read at the row while its flag is on.
- * A host cell that names itself after its row (`PartialValueCell`) reads it
- * here too, so the two never resolve the flag differently.
- */
-export function useDetailsRowLabel(
-  field: Pick<DetailsField, "flaggedLabel" | "label">
-) {
-  // The flag scanner (scripts/lint/posthog-flag-module-index.ts) reads a
-  // literal or a constant-object member, so the key is named here, not
-  // computed: ONE_LABEL_PER_METRIC is the only flag that swaps a row's label.
-  const flagged = useFeatureFlagEnabledOptional(
-    DetailsRowFlag.OneLabelPerMetric
-  );
-  return field.flaggedLabel && flagged === true
-    ? field.flaggedLabel.label
-    : field.label;
+export function useDetailsRowLabel(field: Pick<DetailsField, "label">) {
+  return field.label;
 }
 
 function UngatedRow(props: DetailsRowProps) {
@@ -254,9 +191,6 @@ function SavingFieldCell({
   value,
 }: DetailsRowProps & { value: DetailsFieldValue }) {
   const [failed, setFailed] = useState(false);
-  // Optimistic writes, newest last. Only the newest write's refusal rolls
-  // back, and it rolls back to the last value a write CONFIRMED, never to a
-  // choice that was itself refused.
   const writes = useRef({ confirmed: 0, latest: 0, pending: 0 });
   const confirmedValue = useRef(value);
   const indicator = useDetailsEditIndicator();
@@ -264,19 +198,16 @@ function SavingFieldCell({
     return <FieldValue value={value} />;
   }
   const { onSave } = field.edit;
-  /** Waits for the write; a rejection leaves the accepted value in place. */
   const save = async (next: DetailsFieldValue) => {
     setFailed(false);
     await onSave(next);
     onAccepted(next);
   };
-  /** Priority and status editors close on select; a refusal still shows. */
   const saveOrSay = (next: DetailsFieldValue) =>
     save(next).catch((error: unknown) => {
       setFailed(true);
       throw error;
     });
-  /** Menus close on select, so they show the choice and undo a refused write. */
   const saveOptimistically = (next: DetailsFieldValue) => {
     const track = writes.current;
     if (track.pending === 0) {
@@ -404,13 +335,10 @@ function SavingFieldCell({
         </>
       );
     default:
-      // A kind with no canonical editor stays read-only rather than falling
-      // back to free text.
       return <FieldValue value={value} />;
   }
 }
 
-/** The picked calendar day, in local time, as `yyyy-mm-dd`. */
 function isoDay(date: Date) {
   const pad = (part: number) => String(part).padStart(2, "0");
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
@@ -437,7 +365,6 @@ function EditablePriority({
         try {
           await onSave({ ...value, priority: next });
         } catch {
-          // A refused save leaves the accepted value in place.
         } finally {
           setSaving(false);
         }
@@ -472,9 +399,7 @@ function EditableStatus({
             value.view.vocabulary,
             commit.to
           ),
-        }).catch(() => {
-          // A refused save leaves the accepted value in place.
-        });
+        }).catch(() => {});
       }}
       surface={ArtifactStatusEditSurface.Detail}
       variant={ArtifactStatusVariant.Editor}
@@ -483,18 +408,11 @@ function EditableStatus({
   );
 }
 
-/**
- * The lock in the pencil's place. A situation lock (offline, no permission)
- * is a tab stop, because the field would otherwise be editable. A
- * never-editable field's lock stays clickable and tappable but out of the tab
- * order; its reason is the row's accessible description instead.
- */
 export type DetailsReadOnlyWording = Extract<
   DetailsReadOnlyReason,
   { text: string }
 >;
 
-/** A lock is drawn only where the host supplied wording for it. */
 export function detailsReadOnlyWording(
   field: DetailsField
 ): DetailsReadOnlyWording | null {

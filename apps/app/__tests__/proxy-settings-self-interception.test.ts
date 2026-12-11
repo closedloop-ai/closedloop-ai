@@ -5,18 +5,6 @@ import { NextRequest, type NextResponse } from "next/server";
 import { describe, expect, it, vi } from "vitest";
 import proxy from "@/proxy";
 
-/**
- * ISS-10323: a soft navigation from the full Settings page to another Settings
- * panel must reach the server without `Next-Url`, or `@settings/(.)settings`
- * intercepts it and Next ends up reloading the document. Every other soft
- * navigation keeps the header, so opening Settings over a page is still the
- * intercepted overlay.
- *
- * Drives the exported proxy with only Clerk's wrapper replaced, and reads the
- * request headers Next forwards from the override headers `NextResponse.next`
- * writes, so removing the call from `proxy.ts` fails here.
- */
-
 vi.mock("@repo/auth/proxy", () => ({
   authMiddleware: (handler: ProxyHandler) => handler,
 }));
@@ -30,7 +18,6 @@ const runProxy = proxy as unknown as ProxyHandler;
 
 const ORG = "acme";
 const ORG_SETTINGS_PATH = `/${ORG}${SETTINGS_ROUTE}`;
-// Next's own wire headers, spelled as Next spells them.
 const NEXT_URL = "next-url";
 const OVERRIDE_HEADERS = "x-middleware-override-headers";
 const RSC = "rsc";
@@ -43,7 +30,6 @@ function softNavigation(target: string, from: string): NextRequest {
   });
 }
 
-/** The request header names Next forwards, or `null` when it forwards all. */
 async function forwardedHeaderNames(
   request: NextRequest
 ): Promise<string[] | null> {

@@ -1,11 +1,15 @@
 #!/usr/bin/env node
 
 import { spawn } from "node:child_process";
+import { createRequire } from "node:module";
 import net from "node:net";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import {
   branchesListPlayResult,
+  EXPECTED_BRANCHES_LIST_STORIES,
+  launchPlaysBrowser,
   verifyBranchesListStories,
 } from "./branches-list-play-result.mjs";
 
@@ -15,7 +19,6 @@ const narrowStoryIds = new Set([
   "surfaces-artifacts-branches-branches-list--narrow",
   "surfaces-artifacts-branches-branches-list--preview-adapter-narrow",
 ]);
-const expectedStories = 25;
 const startupTimeoutMs = 120_000;
 const playTimeoutMs = 45_000;
 
@@ -49,9 +52,7 @@ async function waitForIndex(url, child, output) {
       if (response.ok) {
         return await response.json();
       }
-    } catch {
-      // Storybook is still starting.
-    }
+    } catch {}
     await new Promise((resolve) => setTimeout(resolve, 1000));
   }
   throw new Error(`Storybook index timed out: ${output.value}`);
@@ -166,21 +167,34 @@ async function main() {
       output.value = `${output.value}${chunk}`.slice(-4000);
     });
   }
-  let browser;
+  let plays;
   try {
     const index = await waitForIndex(url, child, output);
     const stories = Object.values(index.entries).filter(
       (entry) => entry.type === "story" && entry.importPath.endsWith(storyFile)
     );
-    if (stories.length !== expectedStories) {
+    if (stories.length !== EXPECTED_BRANCHES_LIST_STORIES) {
       throw new Error(
-        `Expected ${expectedStories} Branches list stories; index has ${stories.length}`
+        `Expected ${EXPECTED_BRANCHES_LIST_STORIES} Branches list stories; index has ${stories.length}`
       );
     }
-    browser = await chromium.launch({ headless: true });
+    const playable = stories.filter((story) => story.tags?.includes("test"));
+    for (const story of stories) {
+      if (!playable.includes(story)) {
+        process.stdout.write(`SKIP ${story.id}: tagged !test\n`);
+      }
+    }
+    plays = await launchPlaysBrowser({
+      platform: process.platform,
+      chromium,
+      spawn,
+      port: await availablePort(),
+      playwrightCore: installedPlaywrightCore(),
+      timeoutMs: startupTimeoutMs,
+    });
     const failures = await verifyBranchesListStories(
-      stories,
-      (story) => verifyStory(browser, url, story),
+      playable,
+      (story) => verifyStory(plays.browser, url, story),
       (story, result) => {
         process.stdout.write(
           `${result.passed ? "PASS" : "FAIL"} ${story.id}${result.reason ? `: ${result.reason}` : ""}\n`
@@ -188,13 +202,20 @@ async function main() {
       }
     );
     if (failures.length > 0) {
-      throw new Error(`${failures.length}/${stories.length} plays failed`);
+      throw new Error(`${failures.length}/${playable.length} plays failed`);
     }
     process.stdout.write(
-      `PASS ${stories.length} exception-free Branches list plays\n`
+      `PASS ${playable.length} exception-free Branches list plays\n`
     );
   } finally {
-    await browser?.close();
+    await plays?.browser.close().catch((error) => {
+      process.stderr.write(`Could not close the browser: ${error}\n`);
+      process.exitCode = 1;
+    });
+    await plays?.stop().catch((error) => {
+      process.stderr.write(`${error.message}\n`);
+      process.exitCode = 1;
+    });
     if (child.pid > 1) {
       try {
         process.kill(-child.pid, "SIGTERM");
@@ -212,3 +233,16 @@ main().catch((error) => {
   process.stderr.write(`${error.stack ?? error}\n`);
   process.exitCode = 1;
 });
+
+function installedPlaywrightCore() {
+  const requireFromPlaywright = createRequire(
+    createRequire(import.meta.url).resolve("playwright")
+  );
+  const packageJson = requireFromPlaywright.resolve(
+    "playwright-core/package.json"
+  );
+  return {
+    dir: path.dirname(packageJson),
+    version: requireFromPlaywright(packageJson).version,
+  };
+}

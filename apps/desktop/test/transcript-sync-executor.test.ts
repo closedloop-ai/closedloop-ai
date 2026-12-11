@@ -1,26 +1,15 @@
-/**
- * @file transcript-sync-executor.test.ts
- * @description FEA-2715 per-file executor with an injected fake client + fake
- * filesystem. Covers the noop / fullPut / multipart plans, delta byte ranges,
- * newline-cut skips, the prefix-hash compute-target guard, the redacted
- * line-length terminal, and the not-caught-up (growth) result.
- *
- * Two policy clusters have their own owners: the file-size cap lives in
- * `transcript-sync-executor-size-cap.test.ts` (#4150) and the missing-source
- * recovery ladder in `transcript-sync-executor-missing-source.test.ts` (#4195).
- */
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readdirSync } from "node:fs";
+import { basename, dirname } from "node:path";
+import type { Readable } from "node:stream";
 import { TranscriptUploadStatus } from "@repo/api/src/types/desktop-transcripts";
 import { TranscriptSkipReason } from "@repo/api/src/types/transcript-skip-reason-constants";
-import { RedactedJsonlTranscriptLineTooLongError } from "@repo/lib/security/redacted-jsonl-transcript";
 import { test } from "vitest";
 import type { TranscriptUploadedInput } from "../src/main/database/transcript-sync-settle.js";
 import { createTranscriptSyncExecutor } from "../src/main/transcript-sync/transcript-sync-executor.js";
 import { redactedArchiveCursorTargetId } from "../src/main/transcript-sync/transcript-sync-types.js";
-// #4150 (davetho review): the executor fakes (recording store/client, fake fs
-// deps, fingerprint + temp-transcript builders) moved to a focused sibling so
-// this test file finishes smaller rather than growing
-// with the ISS-4647 source-recovery cluster. Shared with the parity suite.
+import { prepareRedactedTranscriptUploadWindow } from "../src/main/transcript-sync/transcript-upload-window.js";
 import {
   A32,
   fakeFsDeps,
@@ -58,7 +47,6 @@ test("fullPut uploads the whole window with the checksum header and completes", 
   assert.equal(store.uploadingMarks.length, 1);
   assert.equal(client.puts.length, 1);
   assert.equal(client.puts[0].length, 500);
-  // The declared Content-Length matches what was actually streamed (not buffered).
   assert.equal(client.puts[0].body.length, 500);
   assert.equal(client.puts[0].crc, "crc-500");
   assert.equal(client.completeRequests.length, 1);
@@ -125,6 +113,120 @@ test("fullPut uploads redacted archive bytes and reports their object identity",
   );
 });
 
+test("ISS-15266: a fullPut that fails before reading its body has the staged read closed when the window is disposed", async () => {
+  const rawLine = `${JSON.stringify({ message: "safe" })}\n`;
+  const length = Buffer.byteLength(rawLine);
+
+  await withTempTranscript("unread-body.jsonl", rawLine, async (sourcePath) => {
+    const client = recordingClient(
+      {
+        mode: "fullPut",
+        url: "https://s3/put-unread",
+        planEndOffset: length,
+        syncedByteOffset: 0,
+        storedEtag: null,
+      },
+      length
+    );
+    const bodies: Readable[] = [];
+    client.uploadPut = (_url, body) => {
+      bodies.push(body);
+      return Promise.reject(new Error("upload failed"));
+    };
+    const executor = createTranscriptSyncExecutor({
+      store: recordingStore(),
+      client,
+      getComputeTargetId: () => "ct-1",
+      now: () => NOW,
+    });
+
+    await assert.rejects(
+      () => executor.syncFile(fingerprint({ sourcePath })),
+      UPLOAD_FAILED_PATTERN
+    );
+
+    assert.equal(bodies.length, 1);
+    assert.equal(bodies[0].closed, true);
+  });
+});
+
+test("ISS-15266: a staged read that errors before it closes during dispose still disposes cleanly", async () => {
+  const rawLine = `${JSON.stringify({ message: "safe" })}\n`;
+  const length = Buffer.byteLength(rawLine);
+
+  await withTempTranscript(
+    "errored-body.jsonl",
+    rawLine,
+    async (sourcePath) => {
+      const stagingRoot = dirname(sourcePath);
+      const previousTmpDir = process.env.TMPDIR;
+      process.env.TMPDIR = stagingRoot;
+
+      try {
+        const client = recordingClient(
+          {
+            mode: "fullPut",
+            url: "https://s3/put-errored",
+            planEndOffset: length,
+            syncedByteOffset: 0,
+            storedEtag: null,
+          },
+          length
+        );
+        const bodies: Readable[] = [];
+        client.uploadPut = (_url, body) => {
+          bodies.push(body);
+          return Promise.reject(new Error("upload failed"));
+        };
+        const logs: string[] = [];
+        const disposals: Promise<void>[] = [];
+        const executor = createTranscriptSyncExecutor({
+          store: recordingStore(),
+          client,
+          getComputeTargetId: () => "ct-1",
+          now: () => NOW,
+          log: (message) => logs.push(message),
+          prepareUploadWindow: async (...args) => {
+            const uploadWindow = await prepareRedactedTranscriptUploadWindow(
+              ...args
+            );
+            return {
+              ...uploadWindow,
+              dispose: () => {
+                for (const body of bodies) {
+                  body.destroy(new Error("staged read failed"));
+                }
+                const disposal = uploadWindow.dispose();
+                disposals.push(disposal);
+                return disposal;
+              },
+            };
+          },
+        });
+
+        await assert.rejects(
+          () => executor.syncFile(fingerprint({ sourcePath })),
+          UPLOAD_FAILED_PATTERN
+        );
+
+        assert.equal(disposals.length, 1);
+        await assert.doesNotReject(disposals[0]);
+        assert.deepEqual(readdirSync(stagingRoot), [basename(sourcePath)]);
+        assert.equal(
+          logs.some((message) => message.includes(CLEANUP_FAILED_LOG)),
+          false
+        );
+      } finally {
+        if (previousTmpDir === undefined) {
+          Reflect.deleteProperty(process.env, "TMPDIR");
+        } else {
+          process.env.TMPDIR = previousTmpDir;
+        }
+      }
+    }
+  );
+});
+
 test("multipart PUTs each delta part's byte range then completes with uploadId", async () => {
   const store = recordingStore();
   const client = recordingClient(
@@ -155,7 +257,6 @@ test("multipart PUTs each delta part's byte range then completes with uploadId",
     client.parts.map((p) => p.length),
     [300, 200]
   );
-  // Each part's declared Content-Length matches the streamed delta byte range.
   assert.deepEqual(
     client.parts.map((p) => p.body.length),
     [300, 200]
@@ -272,7 +373,11 @@ test("no complete line yet is skipped and idled", async () => {
     getComputeTargetId: () => "ct-1",
     now: () => NOW,
     ...fakeFsDeps(Buffer.alloc(100, 4)),
-    findNewlineBoundary: () => Promise.resolve(0),
+    prepareUploadWindow: () =>
+      Promise.resolve({
+        ...fakeUploadWindow(Buffer.alloc(0)),
+        rawBytesPrepared: 0,
+      }),
   });
 
   const result = await executor.syncFile(fingerprint());
@@ -294,7 +399,6 @@ test("prefixSha256 is sent only for redacted-domain cursors on the current compu
     ...fakeFsDeps(Buffer.alloc(500, 5)),
   });
 
-  // Cached prefix belongs to a DIFFERENT compute target -> omit prefixSha256.
   await executor.syncFile(
     fingerprint({
       syncedByteOffset: 200,
@@ -302,8 +406,6 @@ test("prefixSha256 is sent only for redacted-domain cursors on the current compu
       syncedComputeTargetId: "ct-OTHER",
     })
   );
-  // Legacy raw-domain cursor for this target -> omit prefixSha256 so the API
-  // cannot copy raw S3 bytes into a new redacted archive object.
   await executor.syncFile(
     fingerprint({
       syncedByteOffset: 200,
@@ -311,7 +413,6 @@ test("prefixSha256 is sent only for redacted-domain cursors on the current compu
       syncedComputeTargetId: "ct-1",
     })
   );
-  // Cached prefix belongs to the CURRENT compute target -> include it.
   await executor.syncFile(
     fingerprint({
       syncedByteOffset: 200,
@@ -330,7 +431,6 @@ test("prefixSha256 is sent only for redacted-domain cursors on the current compu
 
 test("a still-growing file reports not caught up (stays queued for the next tick)", async () => {
   const store = recordingStore();
-  // Server acked only 300 of the 500-byte window (more appended concurrently).
   const client = recordingClient(
     {
       mode: "fullPut",
@@ -357,11 +457,6 @@ test("a still-growing file reports not caught up (stays queued for the next tick
     })
   );
   assert.deepEqual(result, { kind: "uploaded", caughtUp: false });
-  // Not caught up: the recorded cursor advances to the server offset but the
-  // prefix hash must NOT become the full `[0, planEndOffset)` window hash
-  // (`sha-500`) — that would make the next sync send a `prefixSha256` for the
-  // wrong range and force a full re-upload. Keep the prior prefix hash
-  // (mirroring the noop branch).
   assert.equal(store.uploaded.length, 1);
   const recorded = store.uploaded[0] as TranscriptUploadedInput;
   assert.equal(recorded.syncedByteOffset, 300);
@@ -398,7 +493,6 @@ test("a caught-up upload records the fresh window hash as the prefix", async () 
   );
   assert.deepEqual(result, { kind: "uploaded", caughtUp: true });
   const recorded = store.uploaded[0] as { syncedSha256: string | null };
-  // Caught up -> adopt the just-computed `[0, planEndOffset)` window hash.
   assert.equal(recorded.syncedSha256, "sha-500");
 });
 
@@ -435,12 +529,12 @@ test("successful sync is not failed when redacted temp cleanup fails", async () 
   assert.equal(store.uploaded.length, 1);
   assert.equal(store.failures.length, 0);
   assert.equal(
-    logs.some((message) => message.includes("cleanup failed")),
+    logs.some((message) => message.includes(CLEANUP_FAILED_LOG)),
     true
   );
 });
 
-test("redaction line-length overflow is terminally skipped, not retried", async () => {
+test("a failed upload window sends no plan, skip or completion", async () => {
   const store = recordingStore();
   const client = recordingClient(
     { mode: "noop", syncedByteOffset: 0, storedEtag: null },
@@ -452,81 +546,16 @@ test("redaction line-length overflow is terminally skipped, not retried", async 
     getComputeTargetId: () => "ct-1",
     now: () => NOW,
     ...fakeFsDeps(Buffer.from("complete\n")),
-    prepareUploadWindow: () =>
-      Promise.reject(new RedactedJsonlTranscriptLineTooLongError()),
+    prepareUploadWindow: () => Promise.reject(new Error("scratch read failed")),
   });
 
-  const result = await executor.syncFile(fingerprint());
-
-  // Terminal skip: a single redacted line over the per-line wire limit can never
-  // be fixed by re-uploading, so `permanent` marks it non-retryable (FEA-3489).
-  assert.deepEqual(result, {
-    kind: "skipped",
-    reason: "redacted line too large",
-    permanent: true,
-    permanentCause: TranscriptSkipReason.TooLarge,
+  await assert.rejects(() => executor.syncFile(fingerprint()), {
+    name: "TranscriptPreparationError",
   });
-  assert.equal(store.dead.length, 1);
-  assert.equal(store.failures.length, 0);
+  assert.equal(store.uploaded.length, 0);
   assert.equal(client.planRequests.length, 0);
-  assert.deepEqual(client.skipRequests[0], {
-    computeTargetId: "ct-1",
-    externalSessionId: "sess-1",
-    fileKey: "main",
-    sourceHarness: "claude",
-    reason: "too_large",
-  });
-});
-
-test("ISS-4621: a line-length overflow stays retryable when the cloud skip is NOT acknowledged", async () => {
-  const store = recordingStore();
-  const client = recordingClient(
-    { mode: "noop", syncedByteOffset: 0, storedEtag: null },
-    0
-  );
-  client.skip = () => Promise.reject(new Error("relay 502"));
-  const executor = createTranscriptSyncExecutor({
-    store,
-    client,
-    getComputeTargetId: () => "ct-1",
-    now: () => NOW,
-    ...fakeFsDeps(Buffer.from("complete\n")),
-    prepareUploadWindow: () =>
-      Promise.reject(new RedactedJsonlTranscriptLineTooLongError()),
-  });
-
-  const result = await executor.syncFile(fingerprint());
-
-  // The overflow is deterministic, so a dead row would never re-observe and a
-  // lost skip POST would strand the cloud on `syncing`. Back off and re-run the
-  // whole terminal transition next drain; `permanent` is only reported once the
-  // cloud acknowledged.
-  assert.deepEqual(result, {
-    kind: "skipped",
-    reason: "redacted line too large",
-  });
-  assert.equal(store.dead.length, 0);
-  assert.equal(store.failures.length, 1);
-  assert.equal(store.failures[0].dead, false);
-
-  // The transition converges: once the cloud comes back, the same file
-  // dead-letters with the ack in hand.
-  client.skip = (request: unknown) => {
-    client.skipRequests.push(request);
-    return Promise.resolve({
-      status: "skipped" as const,
-      permanentFailureReason: "too_large" as const,
-      sessionDetailId: null,
-    });
-  };
-  const retried = await executor.syncFile(fingerprint({ retryCount: 1 }));
-  assert.deepEqual(retried, {
-    kind: "skipped",
-    reason: "redacted line too large",
-    permanent: true,
-    permanentCause: TranscriptSkipReason.TooLarge,
-  });
-  assert.equal(store.dead.length, 1);
+  assert.equal(client.skipRequests.length, 0);
+  assert.equal(client.completeRequests.length, 0);
 });
 
 test("ISS-4621/ISS-4695: notifyPermanentSkip reports the cloud ack + status (acked skipped / transport-fail / offline)", async () => {
@@ -543,15 +572,6 @@ test("ISS-4621/ISS-4695: notifyPermanentSkip reports the cloud ack + status (ack
     ...fakeFsDeps(null),
   });
 
-  // ISS-4695: the ack now carries the server's authoritative terminal status
-  // (the default recordingClient answers `skipped`).
-  //
-  // ISS-9884 (review): and its authoritative REASON. This assertion said
-  // `retries_exhausted` — the reason REQUESTED — while the fake answers
-  // `too_large`, and it passed only because the emit result echoed the request
-  // back. It reports what the server said it PERSISTED now, which is the value
-  // both callers write to the local column, so the desktop cannot render
-  // "Upload paused" for a row the cloud settled `failedPermanent`.
   assert.deepEqual(
     await executor.notifyPermanentSkip(
       fingerprint(),
@@ -571,10 +591,6 @@ test("ISS-4621/ISS-4695: notifyPermanentSkip reports the cloud ack + status (ack
     reason: "retries_exhausted",
   });
 
-  // A caller-pinned target (the one the failed attempt ran against) wins over
-  // the live target, so a reconnect between attempt and skip cannot split the
-  // record across two target identities. The reason is the fake server's
-  // `too_large` for the same ISS-9884 reason as above.
   assert.deepEqual(
     await executor.notifyPermanentSkip(
       fingerprint(),
@@ -592,9 +608,6 @@ test("ISS-4621/ISS-4695: notifyPermanentSkip reports the cloud ack + status (ack
     "ct-attempt"
   );
 
-  // ISS-9884: a null snapshot pins too. The attempt ran under no target, so no
-  // cloud is told — never the live `ct-1`, whose acknowledgement the caller
-  // could not record against the row it dead-letters.
   assert.deepEqual(
     await executor.notifyPermanentSkip(
       fingerprint(),
@@ -605,8 +618,8 @@ test("ISS-4621/ISS-4695: notifyPermanentSkip reports the cloud ack + status (ack
   );
   assert.equal(client.skipRequests.length, 2, "no skip request was sent");
 
-  // ISS-4695: an `uploaded` answer is still acked, but carries the status the
-  // drain-queue reads to AVOID dead-lettering (the cloud holds the bytes).
+  // drain-queue reads to AVOID dead-lettering (the cloud holds the bytes),
+  // unless that archive is behind this file (ISS-14763).
   client.skip = () =>
     Promise.resolve({
       status: TranscriptUploadStatus.Uploaded,
@@ -651,10 +664,6 @@ test("ISS-4621/ISS-4695: notifyPermanentSkip reports the cloud ack + status (ack
 });
 
 test("marks the row uploading before any stat/checksum read (FEA-2827 race guard)", async () => {
-  // The row must be claimed as `uploading` BEFORE the multi-second stat + newline
-  // scan + checksum window, so a concurrent `observe` on a file that just grew
-  // preserves the growth signal instead of advancing lastMtimeMs past the
-  // appended bytes and dropping them permanently at session end.
   const order: string[] = [];
   const store = recordingStore();
   store.markUploading = () => {
@@ -682,25 +691,16 @@ test("marks the row uploading before any stat/checksum read (FEA-2827 race guard
       order.push("statFile");
       return fs.statFile();
     },
-    findNewlineBoundary: (path: string, maxOffset: number) => {
-      order.push("findNewlineBoundary");
-      return fs.findNewlineBoundary(path, maxOffset);
-    },
     prepareUploadWindow: (path: string, rawEndOffset: number) => {
       order.push("prepareUploadWindow");
+      assert.equal(rawEndOffset, 500);
       return fs.prepareUploadWindow(path, rawEndOffset);
     },
   });
 
   await executor.syncFile(fingerprint());
-  // markUploading first proves it precedes every recorded read below it.
   assert.equal(order[0], "markUploading");
-  assert.deepEqual(order, [
-    "markUploading",
-    "statFile",
-    "findNewlineBoundary",
-    "prepareUploadWindow",
-  ]);
+  assert.deepEqual(order, ["markUploading", "statFile", "prepareUploadWindow"]);
 });
 
 test("syncing while offline throws", async () => {
@@ -719,3 +719,149 @@ test("syncing while offline throws", async () => {
 
   await assert.rejects(() => executor.syncFile(fingerprint()));
 });
+
+test("uploads an oversized line with redaction across each source read boundary", {
+  timeout: 120_000,
+}, async () => {
+  const sourceLength = 8_403_134;
+  const sourceReadSize = 64 * 1024;
+  const secret = ` sk_live_${A32} `;
+  const raw = Buffer.alloc(sourceLength, "x");
+  raw.write('{"message":"');
+  raw.write('"}\n', raw.length - 3);
+  for (
+    let boundary = sourceReadSize;
+    boundary < raw.length;
+    boundary += sourceReadSize
+  ) {
+    raw.write(secret, boundary - Math.floor(secret.length / 2));
+  }
+  const source = raw.toString("utf8");
+  const expected = Buffer.from(
+    source.replaceAll(secret, " [REDACTED:sk_live] ")
+  );
+  const expectedSha =
+    "a2e8e2d67d475fcc95da40228777c2d16c6b4bc8d59bc2679bbe9b1033ea1cc8";
+
+  assert.equal(raw.length, sourceLength);
+  assert.equal(
+    createHash("sha256").update(expected).digest("hex"),
+    expectedSha
+  );
+  assert.equal(expected.includes(secret), false);
+  assert.ok(expected.length < raw.length);
+
+  await withTempTranscript(
+    "oversized-line.jsonl",
+    source,
+    async (sourcePath) => {
+      const store = recordingStore();
+      const client = recordingClient(
+        {
+          mode: "fullPut",
+          url: "https://s3/oversized-line",
+          planEndOffset: expected.length,
+          syncedByteOffset: 0,
+          storedEtag: null,
+        },
+        expected.length
+      );
+      const executor = createTranscriptSyncExecutor({
+        store,
+        client,
+        getComputeTargetId: () => "ct-1",
+        now: () => NOW,
+      });
+
+      assert.deepEqual(await executor.syncFile(fingerprint({ sourcePath })), {
+        kind: "uploaded",
+        caughtUp: true,
+      });
+      assert.equal(client.puts.length, 1);
+      assert.ok(client.puts[0].body.equals(expected));
+      assert.equal(client.planRequests.length, 1);
+      assert.partialDeepStrictEqual(client.planRequests[0], {
+        planEndOffset: expected.length,
+        sha256: expectedSha,
+      });
+      assert.equal(client.completeRequests.length, 1);
+      assert.partialDeepStrictEqual(client.completeRequests[0], {
+        planEndOffset: expected.length,
+        sha256: expectedSha,
+        crc64nvme: client.puts[0].crc,
+      });
+    }
+  );
+});
+
+test("append is offered only when the staged source matches the committed redacted prefix", async () => {
+  const head = '{"first":true}\n';
+  const length = Buffer.byteLength(head);
+  const expectedSha = createHash("sha256").update(head).digest("hex");
+  await withTempTranscript(
+    "resume-prefix.jsonl",
+    `${head}{"next":true}\n`,
+    async (sourcePath) => {
+      const store = recordingStore();
+      const client = recordingClient(
+        { mode: "noop", syncedByteOffset: 0, storedEtag: null },
+        0
+      );
+      const executor = createTranscriptSyncExecutor({
+        store,
+        client,
+        getComputeTargetId: () => "ct-1",
+        now: () => NOW,
+      });
+      for (const syncedSha256 of [expectedSha, "changed-prefix"]) {
+        await executor.syncFile(
+          fingerprint({
+            sourcePath,
+            syncedByteOffset: length,
+            syncedSha256,
+            syncedComputeTargetId: redactedArchiveCursorTargetId("ct-1"),
+          })
+        );
+      }
+      assert.equal(client.planRequests.length, 2);
+      assert.partialDeepStrictEqual(client.planRequests[0], {
+        prefixSha256: expectedSha,
+      });
+      assert.partialDeepStrictEqual(client.planRequests[1], {
+        prefixSha256: undefined,
+      });
+    }
+  );
+});
+
+test("a source truncated after stat never produces a plan or a completion", async () => {
+  const line = '{"message":"after truncation"}\n';
+  await withTempTranscript("truncated.jsonl", line, async (sourcePath) => {
+    const store = recordingStore();
+    const client = recordingClient(
+      { mode: "noop", syncedByteOffset: 0, storedEtag: null },
+      0
+    );
+    const executor = createTranscriptSyncExecutor({
+      store,
+      client,
+      getComputeTargetId: () => "ct-1",
+      now: () => NOW,
+      statFile: () =>
+        Promise.resolve({
+          size: Buffer.byteLength(line) * 2,
+          birthtimeMs: 0,
+          mtimeMs: 0,
+        }),
+    });
+    await assert.rejects(() => executor.syncFile(fingerprint({ sourcePath })), {
+      name: "TranscriptPreparationError",
+    });
+    assert.deepEqual(client.planRequests, []);
+    assert.deepEqual(client.completeRequests, []);
+    assert.deepEqual(store.uploaded, []);
+  });
+});
+
+const UPLOAD_FAILED_PATTERN = /upload failed/;
+const CLEANUP_FAILED_LOG = "cleanup failed";

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import {
   countScheduledJobs,
   listPullRequestCommentPage,
@@ -8,8 +9,6 @@ import {
   type QueuedRunsReadResult,
   QueuedRunsReadStatus,
 } from "../never-scheduled-runs";
-// The PR-node and page shapes are shared with
-// `open-pull-requests-partial-read.test.ts`; see that module's header.
 import {
   createOctokitMock,
   expectOkPullRequests,
@@ -21,8 +20,6 @@ import {
   readPullRequests as readHeads,
 } from "./never-scheduled-runs-fixtures";
 
-// Credential-agnostic by construction (the Octokit is injected), so these tests
-// need no App env and no auth mocking.
 const {
   request: mockRequest,
   graphql: mockGraphql,
@@ -102,8 +99,6 @@ describe("listQueuedWorkflowRuns", () => {
   });
 
   it("keeps a run whose workflow was deleted rather than dropping it", async () => {
-    // A nameless run still blocks, and dropping it would leave the tick blind to
-    // the one run whose metadata is already odd.
     mockRequest.mockResolvedValue(runsResponse([workflowRun({ name: null })]));
 
     expect(expectOkRuns(await readRuns()).runs[0]?.workflow).toBe(
@@ -119,16 +114,78 @@ describe("listQueuedWorkflowRuns", () => {
     expect(expectOkRuns(await readRuns()).runs[0]?.runStartedAt).toBeNull();
   });
 
-  it("reports a full page as truncated, so a bigger population is not read as complete", async () => {
-    mockRequest.mockResolvedValue(
-      runsResponse(
-        Array.from({ length: RUNS_PAGE_SIZE }, (_, index) =>
-          workflowRun({ id: index })
+  it("follows a full page to the next one, so runs past the first hundred are read", async () => {
+    servePages({ 1: idRange(1, RUNS_PAGE_SIZE), 2: [STUCK_RUN_ID] });
+
+    const result = expectOkRuns(await readRuns());
+
+    expect(result.truncated).toBe(false);
+    expect(result.runs).toHaveLength(RUNS_PAGE_SIZE + 1);
+    expect(result.runs.at(-1)?.id).toBe(STUCK_RUN_ID);
+    expect(requestedPages()).toEqual([1, 2]);
+  });
+
+  it("keeps a run once when a new arrival pushes it onto the next page", async () => {
+    // Offsets move with the list: a run queued between the two requests shifts
+    // the last run of page 1 to the top of page 2.
+    servePages({
+      1: idRange(1, RUNS_PAGE_SIZE),
+      2: [RUNS_PAGE_SIZE, RUNS_PAGE_SIZE + 1],
+    });
+
+    const ids = expectOkRuns(await readRuns()).runs.map((run) => run.id);
+
+    expect(ids).toEqual(idRange(1, RUNS_PAGE_SIZE + 1));
+  });
+
+  it("reports truncation only once every page GitHub serves for the search came back full", async () => {
+    // GitHub lists at most 1,000 runs for a `status` search, so a tenth full
+    // page is the end of what any request can reach, not the end of the queue.
+    servePages(
+      Object.fromEntries(
+        Array.from(
+          { length: MAX_SEARCH_RESULTS / RUNS_PAGE_SIZE },
+          (_, index) => [
+            index + 1,
+            idRange(index * RUNS_PAGE_SIZE + 1, (index + 1) * RUNS_PAGE_SIZE),
+          ]
         )
       )
     );
 
-    expect(expectOkRuns(await readRuns()).truncated).toBe(true);
+    const result = expectOkRuns(await readRuns());
+
+    expect(result.truncated).toBe(true);
+    expect(result.runs).toHaveLength(MAX_SEARCH_RESULTS);
+    expect(requestedPages()).toEqual(
+      idRange(1, MAX_SEARCH_RESULTS / RUNS_PAGE_SIZE)
+    );
+  });
+
+  it("fails the whole read when a later page fails, keeping the error", async () => {
+    servePages({
+      1: idRange(1, RUNS_PAGE_SIZE),
+      2: new Error("secondary rate limit"),
+    });
+
+    expect(await readRuns()).toEqual({
+      status: QueuedRunsReadStatus.Failed,
+      detail: "secondary rate limit",
+    });
+  });
+
+  it("fails the whole read when a later page is unreadable", async () => {
+    mockRequest.mockImplementation((_route: string, params: { page: number }) =>
+      Promise.resolve(
+        runsResponse(
+          params.page === 1
+            ? idRange(1, RUNS_PAGE_SIZE).map((id) => workflowRun({ id }))
+            : [workflowRun({ id: "not-a-number" })]
+        )
+      )
+    );
+
+    expect((await readRuns()).status).toBe(QueuedRunsReadStatus.Malformed);
   });
 
   it("does not report truncation one run below the page size", async () => {
@@ -144,9 +201,6 @@ describe("listQueuedWorkflowRuns", () => {
   });
 
   it("fails the WHOLE page when one run is unreadable", async () => {
-    // Deliberately unlike the rollup nodes, which degrade to holes. A silently
-    // dropped run is a run that never gets probed, so the tick would publish a
-    // confident "nothing is stuck" over the very run that was.
     mockRequest.mockResolvedValue(
       runsResponse([workflowRun(), workflowRun({ id: "not-a-number" })])
     );
@@ -177,8 +231,6 @@ describe("listOpenPullRequestHeads", () => {
       number: 4711,
       headSha: HEAD_SHA,
       headBranch: "feat/thing",
-      // ISS-6018 — the readiness sweep answers per BRANCH ruleset and must not
-      // answer for a draft, so both have to survive the mapping.
       baseBranch: "main",
       isDraft: false,
     });
@@ -188,8 +240,6 @@ describe("listOpenPullRequestHeads", () => {
   });
 
   it("orders by most recently updated, so a cut page keeps the live PRs", async () => {
-    // GitHub's default for this connection is oldest-first, which would cut the
-    // PRs most likely to be carrying a stuck run.
     mockGraphql.mockResolvedValue(pullRequestsResponse([]));
 
     await readPullRequests();
@@ -200,26 +250,6 @@ describe("listOpenPullRequestHeads", () => {
   });
 
   it("asks for a page GitHub can actually answer, with the rollup left whole", async () => {
-    // Both halves are load-bearing and they pull in opposite directions
-    // (ISS-6012). Measured against closedloop-ai/closedloop-ai on 2026-09-15
-    // at 93 open PRs: `first: 100` with this rollup nested under it made GitHub
-    // abort the query server-side at ~11.5s, 3 samples of 3, so the read could
-    // never succeed — the stall cron then omitted
-    // `symphony.ci.workflow_run.never_scheduled` on every tick for 34 days and
-    // `ready-to-enqueue` wrote an empty plan. `first: 25` completes the whole
-    // walk in 14.2s.
-    //
-    // The tempting other fix is shrinking the rollup instead, and it silently
-    // does nothing: open PRs here carry 50-66 rollup contexts (min/max over 25
-    // PRs), so a 20- or 50-node rollup page marks every PR truncated and leaves
-    // the gauge exactly as dark. Hence an EXACT pin on one and a floor on the
-    // other, not a single "make it smaller".
-    //
-    // Exact, not a `<= 25` ceiling: a ceiling also accepts 1, and against
-    // `MAX_OPEN_PR_PAGES` that reads 40 of the repository's open PRs and marks
-    // the rest truncated — the cron resolves that to Unknown and omits the
-    // gauge again, which is the bug this test is here to prevent. Both
-    // directions are measured, so both are pinned.
     mockGraphql.mockResolvedValue(pullRequestsResponse([]));
 
     await readPullRequests();
@@ -233,10 +263,6 @@ describe("listOpenPullRequestHeads", () => {
   });
 
   it("carries each comment's node id, which no comment id can outgrow", async () => {
-    // NOT `databaseId`: that is the legacy 32-bit projection and GitHub returns
-    // null for it on comments whose id has already outgrown it. The readiness
-    // sweep keys its own marker comment on this, and a null id there means it
-    // POSTs a duplicate every tick instead of updating what it owns.
     const commentId = "IC_kwDOQ4gDpM6ZAZWy";
     mockGraphql.mockResolvedValue(
       pullRequestsResponse([
@@ -260,8 +286,6 @@ describe("listOpenPullRequestHeads", () => {
   });
 
   it("hands back the cursor when the comments run past one page", async () => {
-    // The marker only stays on page one while the sweep keeps touching it, and
-    // an unchanged verdict costs no write — so on a busy PR it drifts off.
     mockGraphql.mockResolvedValue(
       pullRequestsResponse([
         pullRequestNode({
@@ -280,10 +304,6 @@ describe("listOpenPullRequestHeads", () => {
   });
 
   it("degrades a rollup claiming fewer contexts than it returned to truncated", async () => {
-    // totalCount is the population and nodes the page drawn from it, so the page
-    // can never be larger. Reading the inverted shape through would report the
-    // rollup COMPLETE, and the readiness consumer would then take a surviving
-    // stale SUCCESS for the live attempt and answer "Ready to enqueue".
     mockGraphql.mockResolvedValue(
       pullRequestsResponse([
         pullRequestNode({
@@ -326,14 +346,10 @@ describe("listOpenPullRequestHeads", () => {
       .pullRequests[0];
 
     expect(pullRequest?.rollupTruncated).toBe(true);
-    // Caught into the unreadable sentinel rather than passed through, so the
-    // surviving nodes cannot be mistaken for the live set.
     expect(pullRequest?.rollupContexts).toEqual([]);
   });
 
   it("treats a commit with no rollup as nothing reported", async () => {
-    // The legitimate state for a young PR, and the one that makes every required
-    // context unreported — which is the safe direction for this signal.
     mockGraphql.mockResolvedValue(
       pullRequestsResponse([
         pullRequestNode({
@@ -373,14 +389,10 @@ describe("listOpenPullRequestHeads", () => {
     const head = expectOkPullRequests(await readPullRequests()).pullRequests[0];
 
     expect(head?.rollupContexts).toEqual([null]);
-    // ISS-6018 — the dropped node leaves `totalCount` above the READABLE count,
-    // which is exactly the gap a consumer needs to refuse to derive from.
     expect(head?.rollupTruncated).toBe(true);
   });
 
   it("rejects a totalCount smaller than the page it returned", async () => {
-    // Accepting it would compute `truncated: false` for a page that WAS cut, and
-    // an unseen open PR head silently demotes a stuck run to debris.
     mockGraphql.mockResolvedValue(
       pullRequestsResponse([pullRequestNode(), pullRequestNode()], 1)
     );
@@ -407,9 +419,6 @@ describe("listOpenPullRequestHeads", () => {
   });
 
   it("follows the connection instead of stopping at the first page", async () => {
-    // The page is ordered most-recently-updated first and the ordering is
-    // stable, so the SAME tail is cut every tick: those PRs would not get a late
-    // verdict, they would get none, and keep whatever stale one they carry.
     mockGraphql
       .mockResolvedValueOnce(
         pullRequestsResponse([pullRequestNode({ number: 1 })], 2, {
@@ -431,13 +440,6 @@ describe("listOpenPullRequestHeads", () => {
   });
 
   it("stops at the page cap and reports the population as incomplete", async () => {
-    // A connection that always claims another page would otherwise spin inside
-    // a five-minute tick. Exact, not a ceiling: the cap is stated in OPEN PRs,
-    // not in pages, so `OPEN_PR_PAGE_SIZE` coming down must be paid for here.
-    // At 25 per page, 40 pages is the 1,000-PR ceiling the walk had when the
-    // page was 100 — and `scripts/ci/ready-to-enqueue.ts` has no deadline, so
-    // for that caller this cap IS the bound and a low one silently stops
-    // refreshing every PR past it.
     mockGraphql.mockResolvedValue(
       pullRequestsResponse([pullRequestNode()], 9999, {
         hasNextPage: true,
@@ -452,8 +454,6 @@ describe("listOpenPullRequestHeads", () => {
   });
 
   it("fails rather than reporting an empty set when the repository is invisible", async () => {
-    // An empty set would read as "no open PR is blocked", which is a confident
-    // answer over a repository the token could not see.
     mockGraphql.mockResolvedValue({ repository: null });
 
     expect((await readPullRequests()).status).toBe(
@@ -467,9 +467,6 @@ describe("listOpenPullRequestHeads", () => {
     const result = await readPullRequests();
 
     expect(result.status).toBe(OpenPullRequestsReadStatus.Failed);
-    // Carries the page even when the error names no selection at all
-    // (ISS-10438): the walk is paged, so WHICH read failed belongs in every
-    // failure detail, not only in the ones that carry a GraphQL path.
     expect(result).toMatchObject({ detail: "page 0: boom" });
   });
 });
@@ -501,7 +498,6 @@ describe("listPullRequestCommentPage", () => {
   });
 
   it("reports a null cursor once the connection is exhausted", async () => {
-    // The signal that licenses a POST: the walk finished and found nothing.
     mockGraphql.mockResolvedValue(
       commentPageResponse([], { hasNextPage: false, endCursor: "cursor-9" })
     );
@@ -512,9 +508,6 @@ describe("listPullRequestCommentPage", () => {
   });
 
   it("returns null, NOT an empty page, when the read fails", async () => {
-    // An empty page means "your comment is not here" and licenses a POST. A
-    // failed read means "not known" and must not — collapsing the two is how a
-    // duplicate lands beside the comment the sweep already owns.
     mockGraphql.mockRejectedValue(new Error("boom"));
 
     expect(
@@ -523,8 +516,6 @@ describe("listPullRequestCommentPage", () => {
   });
 
   it("returns null when the connection claims another page it gives no cursor for", async () => {
-    // Unreachable, and `cursor: null` downstream means "done" — so accepting it
-    // would read unreachable as complete.
     mockGraphql.mockResolvedValue(
       commentPageResponse([], { hasNextPage: true, endCursor: null })
     );
@@ -560,8 +551,6 @@ describe("countScheduledJobs", () => {
   });
 
   it("returns null, NOT zero, when the response cannot be read", async () => {
-    // Zero is the stall verdict. Reporting an unreadable probe as zero would
-    // manufacture the exact failure this signal detects.
     mockRequest.mockResolvedValue({ data: { total_count: "lots" } });
 
     expect(await countScheduledJobs(octokit, OWNER, REPO, 1)).toBeNull();
@@ -573,3 +562,31 @@ describe("countScheduledJobs", () => {
     expect(await countScheduledJobs(octokit, OWNER, REPO, 1)).toBeNull();
   });
 });
+
+/** GitHub's ceiling on one `status` search of the runs list. */
+const MAX_SEARCH_RESULTS = 1000;
+const STUCK_RUN_ID = 31_121_510_117;
+
+/** `from` through `to`, inclusive. */
+function idRange(from: number, to: number): number[] {
+  return Array.from({ length: to - from + 1 }, (_, index) => from + index);
+}
+
+/** Answers each `page` with runs carrying those ids, or rejects with the error. */
+function servePages(pages: Record<number, number[] | Error>) {
+  mockRequest.mockImplementation((_route: string, params: { page: number }) => {
+    const page = pages[params.page] ?? [];
+    return page instanceof Error
+      ? Promise.reject(page)
+      : Promise.resolve(runsResponse(page.map((id) => workflowRun({ id }))));
+  });
+}
+
+const RunsRequestSchema = z.tuple([z.string(), z.object({ page: z.number() })]);
+
+/** The `page` of every runs request, in the order they were made. */
+function requestedPages(): number[] {
+  return mockRequest.mock.calls.map(
+    (call) => RunsRequestSchema.parse(call)[1].page
+  );
+}

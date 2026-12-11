@@ -6,9 +6,13 @@ import pg from "pg";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_DOC_SYNC_SHUTDOWN_DEADLINE_MS } from "../env";
 import { HealthPath } from "../http/health";
+import {
+  DOC_SYNC_DEPENDENCY_LOST_EVENT,
+  DOC_SYNC_DEPENDENCY_RESTORED_EVENT,
+} from "../http/health-probe";
 import { createDocSyncServer } from "../server";
 import { pgDocumentStorage } from "../storage/document-storage";
-import { PUBLIC_KEYS } from "./auth/test-tokens";
+import { PUBLIC_KEYS } from "../test-support/test-tokens";
 import { integrationPg } from "./integration/integration-env";
 import { createTestSchema, type TestSchema } from "./integration/test-schema";
 
@@ -39,7 +43,6 @@ async function healthStatus(
   return response.status;
 }
 
-/** A port nothing listens on: bound once, then released. */
 function unusedPort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const probe = createServer();
@@ -75,10 +78,12 @@ describe.skipIf(!integrationPg)("GET /health against Postgres", () => {
     await expect(healthStatus(schema.connect())).resolves.toBe(200);
   });
 
-  it("answers 200 while every store connection is checked out", async () => {
+  it("checks the database apart from the stores, so a store pool with every connection checked out is not reported lost", async () => {
     if (!schema) {
       throw new Error("no schema");
     }
+    const error = vi.spyOn(log, "error").mockImplementation(() => undefined);
+    const info = vi.spyOn(log, "info").mockImplementation(() => undefined);
     const stores = schema.connect();
     const held = await Promise.all(
       Array.from({ length: stores.options.max }, () => stores.connect())
@@ -86,6 +91,16 @@ describe.skipIf(!integrationPg)("GET /health against Postgres", () => {
 
     try {
       await expect(healthStatus(stores, schema.connect())).resolves.toBe(200);
+      await vi.waitFor(() =>
+        expect(info).toHaveBeenCalledWith(
+          "Doc sync dependency restored",
+          expect.objectContaining({ event: DOC_SYNC_DEPENDENCY_RESTORED_EVENT })
+        )
+      );
+      expect(error).not.toHaveBeenCalledWith(
+        "Doc sync dependency lost",
+        expect.objectContaining({ event: DOC_SYNC_DEPENDENCY_LOST_EVENT })
+      );
     } finally {
       for (const client of held) {
         client.release();
@@ -93,8 +108,8 @@ describe.skipIf(!integrationPg)("GET /health against Postgres", () => {
     }
   });
 
-  it("answers 503 when the document database is unreachable", async () => {
-    vi.spyOn(log, "error").mockImplementation(() => undefined);
+  it("answers 200 while the document database is unreachable, and logs the loss", async () => {
+    const error = vi.spyOn(log, "error").mockImplementation(() => undefined);
     const unreachable = new pg.Pool({
       host: "127.0.0.1",
       port: await unusedPort(),
@@ -103,6 +118,12 @@ describe.skipIf(!integrationPg)("GET /health against Postgres", () => {
       connectionTimeoutMillis: UNREACHABLE_CONNECT_TIMEOUT_MS,
     });
 
-    await expect(healthStatus(unreachable)).resolves.toBe(503);
+    await expect(healthStatus(unreachable)).resolves.toBe(200);
+    await vi.waitFor(() =>
+      expect(error).toHaveBeenCalledWith(
+        "Doc sync dependency lost",
+        expect.objectContaining({ event: DOC_SYNC_DEPENDENCY_LOST_EVENT })
+      )
+    );
   });
 });

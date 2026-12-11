@@ -19,16 +19,16 @@ import { parseJsonObject } from "@/lib/json-schema";
 import { acquireSessionArtifactLinksAdvisoryLock } from "../advisory-locks";
 import type { AgentSessionUpsertTx } from "../records";
 import {
+  mergeBranchLifecycleEvents,
+  readBranchLifecycleEventsFromMetadata,
+} from "./branch-lifecycle-events";
+import {
   type BranchRefAggregate,
   hasPullRequestHeadPrIdentity,
   mergePersistedSessionPrRefs,
 } from "./branch-ref-aggregate";
 import { relationTypesFromPrRefs } from "./session-pr-link-merge";
 import { SESSION_PR_LINK_SOURCE } from "./session-pr-link-source";
-import {
-  mergeBranchLifecycleEvents,
-  readBranchLifecycleEventsFromMetadata,
-} from "./shared";
 
 const SESSION_BRANCH_LINK_EXTRACTOR_VERSION = 1;
 
@@ -54,10 +54,6 @@ type SessionBranchLinkWriteData = {
   branchParticipationObservedAt: Date | null;
 };
 
-/**
- * Merge-upsert one SESSION->BRANCH edge shared by direct Branch evidence and
- * PR-derived head-Branch evidence.
- */
 export async function upsertSessionBranchLink(
   tx: AgentSessionUpsertTx,
   input: {
@@ -138,6 +134,9 @@ export function buildSessionBranchLinkWriteData(input: {
     : emptyAggregateBranchParticipationEvidence();
   const incomingBranchParticipation =
     incomingBranchParticipationEvidence.branchParticipation;
+  const unprojectedIncomingEvidence = projectIncomingBranchEvidence
+    ? emptyAggregateBranchParticipationEvidence()
+    : branchParticipationEvidenceFromAggregate(input.aggregate);
   const preservesPriorBranchProjection =
     writesIndependentBranchEvidence || preservesIndependentBranchEvidence;
   const existingBranchParticipation = preservesPriorBranchProjection
@@ -205,6 +204,9 @@ export function buildSessionBranchLinkWriteData(input: {
       existingObservedAt: input.existing?.branchParticipationObservedAt ?? null,
       metadataBranchParticipation,
       metadataObservedAt: metadataBranchParticipationEvidence.observedAt,
+      unprojectedIncomingBranchParticipation:
+        unprojectedIncomingEvidence.branchParticipation,
+      unprojectedIncomingObservedAt: unprojectedIncomingEvidence.observedAt,
     }),
   });
 
@@ -413,6 +415,31 @@ function branchParticipationMethod(input: {
 }
 
 function branchParticipationObservedAt(input: {
+  branchParticipation: BranchParticipationKind | undefined;
+  incomingBranchParticipation: BranchParticipationKind | undefined;
+  incomingObservedAt: Date | null;
+  existingBranchParticipation: BranchParticipationKind | undefined;
+  existingObservedAt: Date | null;
+  metadataBranchParticipation: BranchParticipationKind | undefined;
+  metadataObservedAt: string | null;
+  unprojectedIncomingBranchParticipation: BranchParticipationKind | undefined;
+  unprojectedIncomingObservedAt: Date | null;
+}): Date | null {
+  const stored = storedBranchParticipationObservedAt(input);
+  if (
+    input.branchParticipation &&
+    input.branchParticipation ===
+      input.unprojectedIncomingBranchParticipation &&
+    input.unprojectedIncomingObservedAt &&
+    (!stored ||
+      input.unprojectedIncomingObservedAt.getTime() > stored.getTime())
+  ) {
+    return input.unprojectedIncomingObservedAt;
+  }
+  return stored;
+}
+
+function storedBranchParticipationObservedAt(input: {
   branchParticipation: BranchParticipationKind | undefined;
   incomingBranchParticipation: BranchParticipationKind | undefined;
   incomingObservedAt: Date | null;
@@ -629,7 +656,6 @@ function hasSessionBranchProjectionFields(metadata: JsonObject): boolean {
   );
 }
 
-/** The PR-lane kind this link's `linkKinds` set should carry. */
 export function prLinkKind(isProseOnly: boolean, isMultiPr: boolean): string {
   if (isProseOnly) {
     return SessionArtifactLinkKind.SessionPrProse;
@@ -639,9 +665,6 @@ export function prLinkKind(isProseOnly: boolean, isMultiPr: boolean): string {
     : SessionArtifactLinkKind.SessionPr;
 }
 
-/**
- * The scalar `linkKind`. Branch evidence keeps precedence over the PR tier.
- */
 export function topLevelLinkKind(
   isProseOnly: boolean,
   isMultiPr: boolean,

@@ -21,11 +21,6 @@ export type GitHubConnectOpenResult =
 export type GitHubConnectOpenRequest = {
   install?: boolean;
   returnTo?: string;
-  /**
-   * Bring Desktop back to the front once the connect lands. Additive: a
-   * renderer that predates it never asks, and a main process that predates it
-   * ignores it, so either side of a skew opens the browser exactly as before.
-   */
   returnToDesktop?: boolean;
 };
 
@@ -33,7 +28,6 @@ export type GitHubConnectOpenerDeps = {
   isTrustedSender: (sender: unknown) => boolean;
   getWebAppOrigin: () => string;
   openExternal: (url: string) => Promise<unknown>;
-  /** Absent in hosts that cannot read the connection; no watch then. */
   returnWatch?: GitHubConnectReturnWatch;
 };
 
@@ -46,17 +40,10 @@ type IpcMainLike = {
 
 const BRANCH_DETAIL_RETURN_PATH_PATTERN = /^\/branches\/[^/]+$/;
 const DEFAULT_RETURN_PATH = "/branches";
-/**
- * The exact post-connect destinations the desktop may hand the web app, derived
- * from the one cross-process list so this side and the web app's own validator
- * cannot drift (ISS-5958). Still an allowlist, never a passthrough: this value
- * becomes a navigation target in the user's browser after an OAuth round trip.
- */
 const EXACT_RETURN_PATHS: ReadonlySet<string> = new Set(
   Object.values(GitHubConnectReturnSegment).map((segment) => `/${segment}`)
 );
 
-/** Register the desktop GitHub App connect opener IPC handler. */
 export function registerGitHubConnectOpenerIpcHandlers(
   ipcMain: IpcMainLike,
   deps: GitHubConnectOpenerDeps
@@ -100,10 +87,6 @@ function buildGitHubConnectUrl(
   webAppOrigin: string,
   request: GitHubConnectOpenRequest | undefined
 ): string {
-  // PLN-1742 M5: authorize opens land on the web Clerk linking page,
-  // unconditionally (the `github-clerk-credentials` Labs toggle was retired
-  // with the in-house authorize flow). Install-mode opens stay on the app
-  // route — the App-install entry point survives the OAuth-client retirement.
   const url = new URL(
     request?.install === true
       ? "/api/integrations/github"

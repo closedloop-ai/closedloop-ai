@@ -1,10 +1,3 @@
-/**
- * ISS-4905: the internal verification response is the only place this server
- * can learn WHY apps/api refused a key. This pins that boundary — including the
- * version-skew case, where an API that predates the reason code must still read
- * as a plain refusal rather than crashing or inventing one.
- */
-
 import { API_KEY_SCOPES_UNRESOLVABLE_CODE } from "@repo/api/src/utils/api-key-scope-resolution.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiKeyVerificationStatus } from "../api-key-contract.js";
@@ -61,8 +54,6 @@ describe("verifyApiKeyDetailed", () => {
     });
   });
 
-  // Version skew: an apps/api that predates the code omits it entirely, and the
-  // refusal must degrade to the behavior that existed before this change.
   it("treats a refusal with no code as a plain invalid key", async () => {
     const { verifyApiKeyDetailed } = await import("../api-client.js");
     fetchMock.mockResolvedValue(
@@ -116,8 +107,6 @@ describe("verifyApiKeyDetailed", () => {
     });
   });
 
-  // A 5xx is the API being broken, not a verdict on the key. It must throw so
-  // callers reach their local-verification fallback instead of refusing.
   it("throws on a server error rather than reporting a refusal", async () => {
     const { verifyApiKeyDetailed } = await import("../api-client.js");
     fetchMock.mockResolvedValue(

@@ -49,17 +49,6 @@ describe("Branch aggregate-only windowed priced cost", () => {
   });
 
   it("keeps an unwindowed worked subscription UNPRICED when nothing priced it", async () => {
-    // ISS-7813. Identical to the case above except the stored cost is null
-    // rather than 0 — the distinction the nullable column exists for. That
-    // pairing is the point: 0 must stay a measured $0.00 and null must not
-    // become one.
-    //
-    // `numberFromDecimal` folds null to 0, which is right for the token-event
-    // field it was written for and wrong for this one. Unguarded, the fold
-    // reaches `sessionCostIsNumeric`, which returns true unconditionally for a
-    // subscription session that did real work — so a session nobody priced
-    // would report a confident, measured-looking $0.00 and flip the branch to
-    // priced.
     const { db } = makeAggregateOnlyClient(null, {
       billingMode: "max_20x",
       sessionEstimatedCost: null,
@@ -111,9 +100,6 @@ function makeAggregateOnlyClient(
   options: {
     billingMode?: string | null;
     inputTokens?: bigint | number;
-    // ISS-7813: `null` is a distinct CASE here, not an unset option — it is the
-    // never-priced session. `?? 99` on the value below would swallow it, so the
-    // default keys on `undefined` instead.
     sessionEstimatedCost?: number | null;
     turns?: number | null;
   } = {}

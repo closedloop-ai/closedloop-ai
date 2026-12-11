@@ -7,12 +7,14 @@ import { ArtifactRefTargetKind } from "@repo/api/src/types/session-artifact-link
 import { MonitoredSessionActivityEventKind } from "@repo/api/src/types/session-monitored-activity";
 import { test } from "vitest";
 import { openSqliteAgentDatabase } from "../src/main/database/sqlite.js";
-import { downgradeMonitoredSessionActivity } from "../src/main/database/synced-monitored-session-activity.js";
+import {
+  MONITORED_ACTIVITY_ONLY_METADATA_KEY,
+  monitoredActivityOnlyRefsFromMetadata,
+} from "../src/main/database/synced-monitored-session-activity.js";
 
 function emptyAttributionCache() {
   return {
     attributionByCwd: new Map(),
-    launchMetadataRootByCwd: new Map(),
     repoFullNameByPath: new Map(),
   };
 }
@@ -96,33 +98,32 @@ test("ISS-6060: SQLite retains activity while sync projection follows negotiated
   }
 });
 
-test("ISS-6060: parent ref truncation marks carrier and retained events partial", () => {
-  const downgraded = downgradeMonitoredSessionActivity({
+// ISS-14597: more than 100 stored activity-only refs failed the read whole.
+test("reads every retained activity-only ref past 100", () => {
+  const refs = Array.from({ length: 101 }, (_, index) => ({
     kind: ArtifactRefTargetKind.Branch,
     repositoryFullName: "closedloop-ai/closedloop-ai",
-    branchName: "feat/iss-6060",
+    branchName: `feat/iss-14597-${index}`,
     method: "git_push",
     relation: "created",
+    monitoredActivityOnly: true,
     monitoredSessionActivity: {
       completeness: BranchActivityEvidenceCompleteness.Complete,
       events: [
         {
           kind: MonitoredSessionActivityEventKind.AgentAction,
-          sourceEventId: "monitored_session_v1:stable-event",
+          sourceEventId: `monitored_session_v1:event-${index}`,
           occurredAt: "2026-08-12T12:05:00.000Z",
           completeness: BranchActivityEvidenceCompleteness.Complete,
         },
       ],
     },
-  });
+  }));
 
-  assert.ok(downgraded.kind === ArtifactRefTargetKind.Branch);
   assert.equal(
-    downgraded.monitoredSessionActivity?.completeness,
-    BranchActivityEvidenceCompleteness.Partial
-  );
-  assert.equal(
-    downgraded.monitoredSessionActivity?.events[0].completeness,
-    BranchActivityEvidenceCompleteness.Partial
+    monitoredActivityOnlyRefsFromMetadata({
+      [MONITORED_ACTIVITY_ONLY_METADATA_KEY]: refs,
+    }).length,
+    101
   );
 });

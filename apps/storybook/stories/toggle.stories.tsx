@@ -2,9 +2,6 @@ import { Toggle } from "@repo/design-system/components/ui/toggle";
 import type { Meta, StoryObj } from "@storybook/react";
 import { Bold, Italic } from "lucide-react";
 
-/**
- * A two-state button that can be either on or off.
- */
 const meta: Meta<typeof Toggle> = {
   title: "Primitives v1.0/Inputs/Toggle",
   component: Toggle,
@@ -26,12 +23,6 @@ export default meta;
 
 type Story = StoryObj<typeof Toggle>;
 
-/**
- * The default form of the toggle: `variant="default"`, `size="default"`.
- * Explicit here (rather than left to render implicitly with no props) so
- * both a human and any static-analysis tooling reading this file can see the
- * default values are genuinely exercised, not just visually correct by luck.
- */
 export const Default: Story = {
   args: {
     size: "default",
@@ -39,10 +30,6 @@ export const Default: Story = {
   },
 };
 
-/**
- * Use the `outline` variant for a distinct outline, emphasizing the boundary
- * of the selection circle for clearer visibility
- */
 export const Outline: Story = {
   args: {
     variant: "outline",
@@ -51,9 +38,6 @@ export const Outline: Story = {
   },
 };
 
-/**
- * Use the text element to add a label to the toggle.
- */
 export const WithText: Story = {
   render: (args) => (
     <Toggle {...args}>
@@ -64,29 +48,18 @@ export const WithText: Story = {
   args: { ...Outline.args },
 };
 
-/**
- * Use the `sm` size for a smaller toggle, suitable for interfaces needing
- * compact elements without sacrificing usability.
- */
 export const Small: Story = {
   args: {
     size: "sm",
   },
 };
 
-/**
- * Use the `lg` size for a larger toggle, offering better visibility and
- * easier interaction for users.
- */
 export const Large: Story = {
   args: {
     size: "lg",
   },
 };
 
-/**
- * Add the `disabled` prop to prevent interactions with the toggle.
- */
 export const Disabled: Story = {
   args: {
     disabled: true,

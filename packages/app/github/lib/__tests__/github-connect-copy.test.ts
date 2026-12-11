@@ -60,10 +60,6 @@ describe("GITHUB_CONNECT_COPY", () => {
   });
 
   it("supplies no card wording for the repair the prototype never drew", () => {
-    // The prototype is the ONLY authority for this placement's words, and it
-    // draws first-time connect alone. A card wording for a repair would be one
-    // this repo wrote itself, so the entry carries none and the placement falls
-    // back to the approved verb (tamsinb + Codex review on #8169).
     const reconnect = GITHUB_CONNECT_COPY[GitHubConnectAction.Reconnect];
     expect(reconnect.cardCtaLabel).toBeUndefined();
     expect(reconnect.cardSupportingCopy).toBeUndefined();

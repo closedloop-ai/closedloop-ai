@@ -18,10 +18,8 @@ import {
   FixedWindowEmissionThrottle,
 } from "./observability/fixed-window-emission-throttle";
 
-/** Stable aggregate event for server-authoritative field-edit outcomes. */
 export const ARTIFACT_FIELD_EDIT_RESULT_EVENT = "artifact_field_edit_result";
 
-/** Whether the server can join an outcome to a grouped or reversing commit. */
 export const ArtifactFieldEditLineage = {
   Single: "single",
   Grouped: "grouped",
@@ -30,7 +28,6 @@ export const ArtifactFieldEditLineage = {
 export type ArtifactFieldEditLineage =
   (typeof ArtifactFieldEditLineage)[keyof typeof ArtifactFieldEditLineage];
 
-/** Value-safe facts needed to emit one edit result. */
 export type ArtifactFieldEditAnalyticsInput = {
   organizationId: string;
   userId?: string;
@@ -45,7 +42,6 @@ export type ArtifactFieldEditAnalyticsInput = {
   undoOfCommitGroupId?: string;
 };
 
-/** Schedule one value-safe result; analytics can never change the mutation. */
 export function captureArtifactFieldEditAnalytics(
   input: ArtifactFieldEditAnalyticsInput
 ): void {
@@ -73,7 +69,6 @@ export function captureArtifactFieldEditAnalytics(
   }
 }
 
-/** Send one result through the same delivery and diagnostic boundary. */
 export async function emitArtifactFieldEditAnalytics(
   input: ArtifactFieldEditAnalyticsInput
 ): Promise<void> {
@@ -219,9 +214,7 @@ function reportAnalyticsDeliveryFailure(
       occurrences: 1,
       error: parseError(error),
     });
-  } catch {
-    // Analytics diagnostics are best-effort and cannot affect the mutation.
-  }
+  } catch {}
 }
 
 function emitAnalyticsDeliveryFailureRollup(
@@ -237,9 +230,7 @@ function emitAnalyticsDeliveryFailureRollup(
       occurrences,
       rollupCause,
     });
-  } catch {
-    // Analytics diagnostics are best-effort and cannot affect the mutation.
-  }
+  } catch {}
 }
 
 function resolveLineage(input: {

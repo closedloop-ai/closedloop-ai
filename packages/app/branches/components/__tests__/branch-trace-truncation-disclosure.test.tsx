@@ -14,7 +14,7 @@ import { describe, expect, it } from "vitest";
 import { AppCoreStoryProviders } from "../../../shared/storybook/decorators";
 import type { BranchesDataSource } from "../../data-source/branches-data-source";
 import { BranchesDataSourceProvider } from "../../data-source/provider";
-import { BranchDetailPage } from "../branch-detail-page";
+import { BranchShellView } from "../branch-shell-view";
 import {
   baseProps,
   makeCommentsResponse,
@@ -22,16 +22,7 @@ import {
   makeTraceComment,
 } from "./branch-detail-page.fixtures";
 
-/*
- * ISS-5075 (stage review): the API flips the merged trace to `incomplete` when a
- * hydrated Session contributed only a capped PREFIX of its turns — and until
- * this, nothing rendered that. The Branch fan-out is the surface where the cap
- * is most likely to bite in the first place, so a merged trace drawn over a cut
- * session with no disclosure is the same lie the session-detail header
- * qualifier exists to prevent.
- */
-
-const SESSIONS_TIMELINE_TAB_RE = /sessions & timeline/i;
+const SESSIONS_TIMELINE_TAB_RE = /^Sessions$/i;
 const TRUNCATION_SUB_RE = new RegExp(TRACE_BRANCH_EVENTS_TRUNCATED_NOTE, "i");
 const PARTIAL_UNAVAILABLE_TITLE_RE = /^Some Session traces are unavailable$/;
 const TRACE_FIXTURE: MergedTraceItem[] = [
@@ -65,7 +56,6 @@ describe("Branch merged-trace truncation disclosure (ISS-5075)", () => {
   });
 });
 
-/** A hydrated trace result, optionally carrying the truncation signal. */
 function traceResult(
   overrides: { eventsTruncated?: true; sessionUnavailable?: true } = {}
 ): BranchTraceResult {
@@ -110,7 +100,6 @@ async function renderSessionsTab(result: BranchTraceResult): Promise<void> {
     trace: () => Promise.resolve(result),
     usage: () => Promise.reject(new Error("usage unused")),
     analytics: () => Promise.reject(new Error("analytics unused")),
-    pageData: () => Promise.reject(new Error("pageData unused")),
   };
   render(
     <AppCoreStoryProviders>
@@ -121,7 +110,7 @@ async function renderSessionsTab(result: BranchTraceResult): Promise<void> {
             makeTraceComment,
           })}
         >
-          <BranchDetailPage {...baseProps({ detail: makeDetail() })} />
+          <BranchShellView {...baseProps({ detail: makeDetail() })} />
         </TraceCommentsDataSourceProvider>
       </BranchesDataSourceProvider>
     </AppCoreStoryProviders>

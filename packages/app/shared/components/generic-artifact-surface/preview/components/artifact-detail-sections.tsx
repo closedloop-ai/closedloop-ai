@@ -61,7 +61,6 @@ import {
 
 const FIRST_INTEGER_PATTERN = /\d+/;
 
-/** The prototype's history heading; Details must never render it (ISS-10792). */
 export const ARTIFACT_VERSION_HISTORY_TITLE = "Version history";
 
 export type {
@@ -69,18 +68,8 @@ export type {
   ArtifactVersionRecord,
 } from "./artifact-history";
 
-/**
- * Whether an editable value shows the hover pencil. On by default (the
- * shipped Details tab). The Details tab design turns it off (ISS-12252, Kerensa 2026-10-07): as in
- * Asana, every value is assumed editable, and the hover background and the
- * pointer cursor are the only cues.
- */
 export const DetailsEditIndicatorContext = createContext(true);
 
-/**
- * Whether the editors draw their hover pencil. The hover background and the
- * pointer cursor (every enabled button, `globals.css`) are always there.
- */
 export function useDetailsEditIndicator() {
   return { pencil: useContext(DetailsEditIndicatorContext) };
 }
@@ -114,10 +103,6 @@ export function CommonArtifactDetails({
   presentation,
 }: {
   artifact: GenericArtifact;
-  /**
-   * A detail page's one tab width, padding included, left-aligned. Absent:
-   * the default centered 6xl content width with the padding outside it.
-   */
   contentWidthClass?: string;
   initialVersion?: string | null;
   onVersionChange?: (version: string) => void;
@@ -144,7 +129,6 @@ export function CommonArtifactDetails({
       aria-label="Artifact details"
       className={cn(
         "min-h-0 flex-1 overflow-auto py-5",
-        // A page's width holds its padding, as its other tabs' bodies do.
         contentWidthClass ? undefined : "px-5"
       )}
       role="tabpanel"
@@ -331,14 +315,12 @@ export function InlineFieldTextEditor({
   value,
 }: {
   emptyLabel?: string;
-  /** Shown in the popover when a returned promise rejects. */
   errorLabel?: string;
   icon?: LucideIcon;
   label: string;
   multiline?: boolean;
   monospace?: boolean;
   normalize?: (value: string) => string;
-  /** A returned promise keeps the editor open until it settles; a rejection keeps the draft. */
   onChange: (value: string) => void | Promise<void>;
   value: string;
 }) {
@@ -347,7 +329,6 @@ export function InlineFieldTextEditor({
   const [failed, setFailed] = useState(false);
   const [draft, setDraft] = useState(value);
   const indicator = useDetailsEditIndicator();
-  // A pending write cannot be dismissed, so a refusal is never hidden.
   const changeOpen = (next: boolean) => {
     if (!saving) {
       setFailed(false);
@@ -938,7 +919,6 @@ export function DetailTagsEditor({
   onChange,
   tags,
 }: {
-  /** Drawn with a plus, so an empty row still reads as editable. */
   emptyLabel?: ReactNode;
   onChange: (tags: string[]) => void;
   tags: readonly string[];
@@ -1031,10 +1011,6 @@ export function DetailTagsEditor({
   );
 }
 
-/**
- * The design reference's people, moved here from `artifact-people.tsx` when
- * ISS-12273 deleted that module: this is its only consumer.
- */
 const ARTIFACT_PEOPLE_FIXTURE = [
   "Ottilie Eastwick",
   "Pascoe Birchall",

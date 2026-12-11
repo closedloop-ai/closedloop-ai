@@ -1,19 +1,3 @@
-/**
- * @file parse-claude-drift-bounds.test.ts
- * @description The drift collector's inputs are TRANSCRIPT-CONTROLLED, which
- * makes it the one diagnostic in this parser that a hostile or merely broken file
- * can turn into a resource problem. Both keys it retains — the record `type` and
- * every unconsumed object key — come straight from the file, so a transcript with
- * a unique type per line makes a streaming parse hold one map entry per line.
- *
- * Three contracts, each raised in review against this branch:
- *   - a parse with no reporter retains NOTHING, rather than collecting and
- *     discarding (the cloud renderer has no logger by design, so it would have
- *     paid the whole cost for no signal);
- *   - retention is capped, and the report says when a cap truncated it;
- *   - names are escaped and bounded before they reach a log line, because JSON
- *     permits a newline inside a key and an unescaped one forges a second entry.
- */
 import { describe, expect, it } from "vitest";
 import { scanTranscriptLines } from "./parse-claude";
 import { createSessionAccumulator } from "./parse-claude-accumulator";
@@ -57,8 +41,6 @@ describe("the drift collector retains nothing without a reporter", () => {
     expect(off.typeCount).toBe(0);
     expect(off.messages).toEqual([]);
 
-    // The paired control: the same input WITH a sink does retain and report, so
-    // the zero above is the opt-out working rather than the scan being broken.
     const on = await reportFor(lines, true);
     expect(on.typeCount).toBeGreaterThan(0);
     expect(on.messages.length).toBeGreaterThan(0);
@@ -84,8 +66,6 @@ describe("retention is capped and the report admits it", () => {
 
     expect(typeCount).toBe(50);
     const line = messages.find((m) => m.startsWith("Unknown record types:"));
-    // 200 records, 50 distinct retained — the rest are refused and counted, so
-    // the operator can tell a truncated report from a complete one.
     expect(line).toContain("150 record(s) past the 50-type cap");
   });
 
@@ -104,16 +84,10 @@ describe("retention is capped and the report admits it", () => {
   it("says nothing about a cap when nothing was refused", async () => {
     const { messages } = await reportFor([unknownRecord("just-one")], true);
     const line = messages.find((m) => m.startsWith("Unknown record types:"));
-    // ISS-6576: names are quoted so a delimiter inside one cannot read as
-    // structure. Was `Unknown record types: just-one (1)`.
     expect(line).toBe('Unknown record types: "just-one" (1)');
   });
 
   it("does not count a repeat of an already-retained attribute as refused", async () => {
-    // The overflow tally must increment only where its precondition held. Sixty
-    // distinct fields means ten are genuinely refused; repeating one that was
-    // already retained must not inflate that to thirty, or the operator reads a
-    // truncation that never happened.
     const distinct = Array.from({ length: 60 }, (_, i) =>
       unknownRecord("ai-title", { aiTitle: "t", [`novelField${i}`]: 1 })
     );
@@ -128,8 +102,6 @@ describe("retention is capped and the report admits it", () => {
   });
 
   it("bounds the whole report line, not only each name", async () => {
-    // Fifty retained names, each under the per-name ceiling, still compose a
-    // message far past the line ceiling — the two caps are independent.
     const lines = Array.from({ length: 50 }, (_, i) =>
       unknownRecord("ai-title", {
         aiTitle: "t",
@@ -173,16 +145,11 @@ describe("transcript-controlled names cannot forge a log entry", () => {
     const { messages } = await reportFor([unknownRecord(huge)], true);
 
     const line = messages.find((m) => m.startsWith("Unknown record types:"));
-    // 501 characters, 120 kept — the remainder is stated rather than approximated,
-    // so a wrong ceiling or a sign error cannot pass as "some truncation happened".
     expect(line).toContain("(+381 chars)");
     expect(line).toContain(`x${"y".repeat(119)}…`);
   });
 
   it("still reports when the caller collected but passes no logger", async () => {
-    // Collection and reporting are separate switches: a caller may retain
-    // diagnostics and then hand `reportUnknownRecords` no sink. That must be a
-    // silent no-op rather than a call through an undefined logger.
     const accumulator = createSessionAccumulator({ collectDiagnostics: true });
     await scanTranscriptLines([USER_LINE, unknownRecord("novel")], accumulator);
 
@@ -191,10 +158,6 @@ describe("transcript-controlled names cannot forge a log entry", () => {
 });
 
 describe("retention is bounded in BYTES, not only in entry count (ISS-6576)", () => {
-  // The caps above bound how MANY names are retained. Each one was stored raw
-  // and only bounded when the report rendered it, so 50 distinct multi-megabyte
-  // `type` values stayed pinned for the whole scan — in the desktop main
-  // process, where a logger is always attached.
   const HUGE = "t".repeat(50_000);
 
   it("stores a record type already bounded, not the raw megabyte", async () => {
@@ -230,13 +193,6 @@ describe("retention is bounded in BYTES, not only in entry count (ISS-6576)", ()
 });
 
 describe("the attribute-overflow suffix is per type (ISS-6576)", () => {
-  // `droppedUnknownAttributes` was one session-wide counter, and the suffix was
-  // computed once outside the loop, so a type that dropped nothing still
-  // reported as truncated. Both pre-existing cap tests used a single record
-  // type and could not catch it.
-  // `ai-title` overflows its 50-attribute cap; `last-prompt` carries one extra
-  // field and overflows nothing. Both are KNOWN record types, which is what
-  // routes their unconsumed keys through the attribute collector at all.
   const overflowingLines = Array.from({ length: 60 }, (_, i) =>
     unknownRecord("ai-title", { aiTitle: "t", [`novelField${i}`]: 1 })
   );
@@ -276,8 +232,6 @@ describe("the attribute-overflow suffix is per type (ISS-6576)", () => {
 
 describe("the report's own list grammar cannot be forged (ISS-6576)", () => {
   it("quotes a name that impersonates a second list member", async () => {
-    // No newline needed: the list is `name (count), name (count)`, so a name
-    // carrying that delimiter used to read as another entry entirely.
     const forged = "x (1), aws_secret_access_key";
 
     const { messages } = await reportFor([unknownRecord(forged)], true);

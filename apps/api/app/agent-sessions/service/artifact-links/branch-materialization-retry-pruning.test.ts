@@ -468,13 +468,10 @@ function findAllExecute(
     .filter((query) => query.sql.includes(marker));
 }
 
-// DELETE binds the page's ids first, then organization and session.
 function deletedIdsOf(query: SqlLike): unknown[] {
   return query.values.slice(0, -2);
 }
 
-// UPDATE binds now first, then four values per rewritten row, then
-// organization and session.
 function rewrittenRows(query: SqlLike | undefined): RewrittenRow[] {
   const rowValues = query?.values.slice(1, -2) ?? [];
   const rows: RewrittenRow[] = [];

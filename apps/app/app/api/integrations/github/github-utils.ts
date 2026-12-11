@@ -11,7 +11,6 @@ import { z } from "zod";
 import { getCompatibleGitHubReturnPath } from "@/app/api/integrations/github/github-return-path";
 import { env } from "@/env";
 
-// Cookie name for OAuth state (CSRF protection)
 export const GITHUB_OAUTH_STATE_COOKIE = "github_oauth_state";
 export const GITHUB_OAUTH_RETURN_TO_COOKIE = "github_oauth_return_to";
 export const GITHUB_OAUTH_RETURN_TO_COOKIE_PATH = "/api/integrations/github";
@@ -19,7 +18,6 @@ export const GITHUB_OAUTH_RETURN_TO_COOKIE_PATH = "/api/integrations/github";
 const GITHUB_OAUTH_RETURN_TO_COOKIE_VERSION = 1;
 const GITHUB_OAUTH_RETURN_TO_COOKIE_MAX_AGE_MS = 10 * 60 * 1000;
 const GITHUB_OAUTH_RETURN_TO_STATE_HASH_PREFIX = "github_oauth_return_to:v1:";
-/** GitHub installation ids are positive integers; anything else is not ours. */
 const NUMERIC_INSTALLATION_ID_PATTERN = /^\d{1,20}$/u;
 const returnToPayloadSchema = z
   .object({
@@ -31,10 +29,6 @@ const returnToPayloadSchema = z
   .strict();
 type ReturnToPayload = z.infer<typeof returnToPayloadSchema>;
 
-/**
- * Timing-safe string comparison.
- * Pads strings to equal length to prevent timing attacks based on string length.
- */
 export function timingSafeCompare(a: string, b: string): boolean {
   const bufferA = Buffer.from(a, "utf8");
   const bufferB = Buffer.from(b, "utf8");
@@ -46,7 +40,6 @@ export function timingSafeCompare(a: string, b: string): boolean {
   return timingSafeEqual(bufferA, bufferB);
 }
 
-/** Serialize a state-bound return cookie for GitHub OAuth. */
 export function createGitHubOAuthReturnToCookie(input: {
   issuedAt: number;
   returnTo: string;
@@ -63,7 +56,6 @@ export function createGitHubOAuthReturnToCookie(input: {
   return `v1.${payloadB64}.${macB64}`;
 }
 
-/** Verify a GitHub OAuth return cookie after OAuth state passes. */
 export function verifyGitHubOAuthReturnToCookie(input: {
   cookieValue: string | undefined;
   now: number;
@@ -94,10 +86,6 @@ export function verifyGitHubOAuthReturnToCookie(input: {
   return getCompatibleGitHubReturnPath(parsed.payload.returnTo);
 }
 
-/**
- * Get the error redirect URL for OAuth failures.
- * Uses error codes instead of free-form strings to prevent open redirect attacks.
- */
 export function getErrorRedirectUrl(
   errorCode: GitHubErrorCode,
   returnTo?: string
@@ -109,14 +97,6 @@ export function getErrorRedirectUrl(
   return url.toString();
 }
 
-/**
- * Redirect target when a claim was refused only because the caller has no
- * usable Clerk GitHub grant (PLN-1742 M5). The App is already installed at
- * this point, so the generic "Failed to connect" error would be a dead end:
- * linking is the one action that fixes it, and `resumeInstallationId` lets
- * the linking page finish the claim instead of making the user re-install.
- * The id is echoed only after a digits check — it arrives on a query string.
- */
 export function getGitHubLinkRedirectUrl(
   installationId: string,
   returnTo?: string
@@ -131,9 +111,6 @@ export function getGitHubLinkRedirectUrl(
   return url.toString();
 }
 
-/**
- * Get the success redirect URL after OAuth completion.
- */
 export function getSuccessRedirectUrl(returnTo?: string): string {
   const base = returnTo ?? "/settings";
   const url = new URL(base, env.NEXT_PUBLIC_APP_URL);
@@ -141,12 +118,6 @@ export function getSuccessRedirectUrl(returnTo?: string): string {
   return url.toString();
 }
 
-/**
- * Redirect target when the OAuth callback detects that the org is being
- * reconnected to a different GitHub account than was previously linked
- * (PLN-634). Always routes to /settings because the confirmation dialog
- * lives there — onboarding has no surface that can handle this state.
- */
 export function getRequiresConfirmationRedirectUrl(input: {
   priorAccountId: string;
   priorAccountLogin: string;

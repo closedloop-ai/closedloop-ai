@@ -1,6 +1,7 @@
 import { ArtifactFieldEditField } from "@repo/api/src/types/artifact-field-edit-receipt";
 import { OperationKind } from "@repo/api/src/types/attribution-evidence";
 import type { BatchMutationResponse } from "@repo/api/src/types/batch-mutation-result";
+import { ArtifactType, type TransactionClient } from "@repo/database";
 import {
   batchSelectionErrorResponse,
   resolveBatchSelection,
@@ -14,7 +15,11 @@ import {
 import { newBulkTransactionId } from "@/lib/bulk-mutation-transaction";
 import { withOperationReceipts } from "@/lib/operation-receipts/operation-receipt-recorder";
 import { errorResponse, parseBody } from "@/lib/route-utils";
-import { artifactBulkPriorityService } from "../../artifact-bulk-priority-service";
+import {
+  artifactBulkPriorityService,
+  type BulkPriorityPerItemSuccess,
+  PRIORITY_ARTIFACT_TYPE_BY_BATCH_KIND,
+} from "../../artifact-bulk-priority-service";
 import {
   emitBatchItemFieldEditRefusalAnalytics,
   hasBatchItemFieldEditRefusal,
@@ -29,14 +34,6 @@ import {
 } from "../../document-batch-field-receipts";
 import { batchUpdatePriorityValidator } from "../../validators";
 
-/**
- * POST /documents/batch-update-priority/v2 — the v1 request body, answered with
- * one result per distinct requested document id (ISS-9464). v1 is unchanged.
- *
- * v1 refuses the whole batch when any id is missing from the org or any guarded
- * row moved under it. This commits the eligible items and reports the rest item
- * by item.
- */
 export const POST = withAnyAuth<
   BatchMutationResponse,
   "/documents/batch-update-priority/v2"
@@ -53,10 +50,12 @@ export const POST = withAnyAuth<
           return parseError;
         }
 
-        const plan = await resolveBatchSelection(body, user.organizationId);
-        if (!plan.ok) {
-          return batchSelectionErrorResponse(plan.error);
-        }
+        const kindType =
+          body.kind === undefined
+            ? ArtifactType.DOCUMENT
+            : PRIORITY_ARTIFACT_TYPE_BY_BATCH_KIND[body.kind];
+        const sessionOrBranchType =
+          kindType === ArtifactType.DOCUMENT ? undefined : kindType;
 
         const transactionId = newBulkTransactionId();
 
@@ -64,46 +63,70 @@ export const POST = withAnyAuth<
           receipts,
           ArtifactFieldEditField.Priority
         );
-        // ISS-10993: the per-item write and its activity receipt share ONE
-        // transaction. `withDb.tx` joins an ambient transaction, so the service's
-        // own transaction runs on this one and a receipt that cannot be written
-        // rolls the committed subset back with it. ISS-9579 puts the selection
-        // lock on that same transaction, ahead of the service call.
-        const outcome = await withLockedBatchSelection(
-          plan.value,
-          user.organizationId,
-          async (tx, documentIds) => {
-            const written =
-              await artifactBulkPriorityService.batchUpdatePriorityPerItem(
-                documentIds,
-                body.priority,
-                user.organizationId,
-                body.expectedPriorityById
-              );
-            await captureBatchPriorityActivity(tx, {
-              user,
-              authMethod,
-              priority: body.priority,
-              surface: body.surface,
-              changedIds: written.changedIds,
-              beforePriorities: written.beforePriorities,
-              transactionId,
-            });
-            await recordReceipts?.(tx, {
-              appliedIds: appliedBatchItemIds(written.resultsById),
-              changedIds: written.changedIds,
-            });
-            return { documentIds, written };
+        const recordWrite = async (
+          tx: TransactionClient,
+          written: BulkPriorityPerItemSuccess
+        ) => {
+          await captureBatchPriorityActivity(tx, {
+            user,
+            authMethod,
+            priority: body.priority,
+            surface: body.surface,
+            changedIds: written.changedIds,
+            beforePriorities: written.beforePriorities,
+            transactionId,
+          });
+          await recordReceipts?.(tx, {
+            appliedIds: appliedBatchItemIds(written.resultsById),
+            changedIds: written.changedIds,
+          });
+        };
+
+        let documentIds: string[];
+        let written: BulkPriorityPerItemSuccess;
+        if (sessionOrBranchType === undefined) {
+          const plan = await resolveBatchSelection(body, {
+            organizationId: user.organizationId,
+            viewerUserId: user.id,
+          });
+          if (!plan.ok) {
+            return batchSelectionErrorResponse(plan.error);
           }
-        );
-        if (!outcome.ok) {
-          return batchSelectionErrorResponse(outcome.error);
+          const outcome = await withLockedBatchSelection(
+            plan.value,
+            user.organizationId,
+            async (tx, lockedIds) => {
+              const result =
+                await artifactBulkPriorityService.batchUpdatePriorityPerItem(
+                  lockedIds,
+                  body.priority,
+                  user.organizationId,
+                  body.expectedPriorityById
+                );
+              await recordWrite(tx, result);
+              return { documentIds: lockedIds, written: result };
+            }
+          );
+          if (!outcome.ok) {
+            return batchSelectionErrorResponse(outcome.error);
+          }
+          ({ documentIds, written } = outcome.value);
+        } else {
+          documentIds = body.documentIds ?? [];
+          written =
+            await artifactBulkPriorityService.batchUpdatePriorityPerItemRecorded(
+              {
+                artifactIds: documentIds,
+                artifactType: sessionOrBranchType,
+                priority: body.priority,
+                organizationId: user.organizationId,
+                expectedPriorityById: body.expectedPriorityById,
+                recordWrite,
+              }
+            );
         }
-        const { documentIds, written } = outcome.value;
         const { beforePriorities, changedIds, resultsById } = written;
 
-        // The committed subset, never the requested set: `changedIds` holds only
-        // the ids this batch actually moved.
         emitBatchPrioritySideEffects({
           user,
           authMethod,
@@ -113,6 +136,9 @@ export const POST = withAnyAuth<
           beforePriorities,
           transactionId,
           reportNoChange: !hasBatchItemFieldEditRefusal(resultsById.values()),
+          ...(sessionOrBranchType === undefined
+            ? {}
+            : { artifactType: sessionOrBranchType }),
         });
         emitBatchItemFieldEditRefusalAnalytics({
           organizationId: user.organizationId,

@@ -17,7 +17,7 @@ import {
 import type { Control, FieldValues, Path } from "react-hook-form";
 import { Controller, useFormContext, useWatch } from "react-hook-form";
 import { useFeatureFlagEnabledOptional } from "../../shared/feature-flags/use-feature-flag-enabled";
-import { CUSTOM_FIELD_DURATION_FORMAT_FEATURE_FLAG_KEY } from "../../shared/lib/feature-flags";
+import { CUSTOM_FIELD_DURATION_FORMAT_FEATURE_FLAG_KEY } from "../../shared/lib/custom-field-feature-flags";
 
 const PRECISION_OPTIONS = [0, 1, 2, 3, 4, 5, 6] as const;
 

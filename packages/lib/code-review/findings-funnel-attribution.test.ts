@@ -26,7 +26,6 @@ function attributeRaw(value: unknown) {
 }
 
 describe("attributeCodeReviewFindings — against a real envelope", () => {
-  // A verbatim `review_result.json` the plugin wrote for a real review run.
   const attribution = attributeRaw(realReviewResult);
 
   it("joins each reviewer to the subagent it is spawned as", () => {
@@ -73,7 +72,6 @@ describe("attributeCodeReviewFindings — against a real envelope", () => {
   });
 
   it("reports the two findings that never reached a verdict", () => {
-    // auditor_f0 and bhb_f0 sit in `verified[]` with `verifier_verdict: null`.
     expect(attribution.unadjudicatedFindings).toBe(2);
     expect(attribution.fullyAdjudicated).toBe(false);
     expect(attribution.unattributedFindings).toBe(0);
@@ -109,8 +107,6 @@ describe("attributeCodeReviewFindings — bucket to count mapping", () => {
     expect(entry.funnel).toEqual({
       findingsEmitted: 5,
       findingsInvalidated: 2,
-      // ISS-10739: this join reads the plugin's own envelope, so the funnel it
-      // produces states that route rather than leaving a reader to guess.
       findingsProvenance: AgentComponentFindingsProvenance.PluginEmitted,
     });
     expect(entry.unadjudicatedFindings).toBe(2);
@@ -121,9 +117,6 @@ describe("attributeCodeReviewFindings — bucket to count mapping", () => {
   });
 
   it("does not read bucket membership as a verdict", () => {
-    // The finalizer lands tier-skipped and unkeyed findings in `verified[]`
-    // with `verifier_verdict` null. Counting them would claim a verdict
-    // nobody reached — the precise thing excluding pending exists to stop.
     const attribution = attributeRaw({
       verified: [
         { reviewer: "bhb", verifier_verdict: CONFIRMED },
@@ -135,8 +128,6 @@ describe("attributeCodeReviewFindings — bucket to count mapping", () => {
     expect(entry.funnel).toEqual({
       findingsEmitted: 1,
       findingsInvalidated: 0,
-      // ISS-10739: this join reads the plugin's own envelope, so the funnel it
-      // produces states that route rather than leaving a reader to guess.
       findingsProvenance: AgentComponentFindingsProvenance.PluginEmitted,
     });
     expect(entry.unadjudicatedFindings).toBe(2);
@@ -208,8 +199,6 @@ describe("the reviewer join counts its own failures", () => {
   });
 
   it("accepts the SCHEMA.md role names an agent writes for itself", () => {
-    // `_coerce_reviewer_id` keeps whatever the agent wrote; only the filename
-    // fallback produces `bhb` / `auditor` / `bha_p0`.
     for (const [reviewerId, componentKeys] of [
       ["bug_hunter_a", ["code-review:code-review-worker"]],
       ["unified_auditor", ["code-review:code-review-worker"]],

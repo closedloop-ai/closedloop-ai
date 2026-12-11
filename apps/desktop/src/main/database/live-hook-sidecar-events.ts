@@ -7,11 +7,6 @@ import { deterministicEventId } from "./deterministic-event-id.js";
 import type { Prisma } from "./generated/client.js";
 import { importToolPayloadWithinCap } from "./import-metadata-builders.js";
 
-/**
- * Make one sidecar rescan authoritative for its deterministic tool events.
- * Later completion evidence replaces the partial row, while a later identity
- * conflict removes the row that the now-contradictory evidence had produced.
- */
 export async function reconcileLiveHookSidecarEvents(
   tx: Prisma.TransactionClient,
   input: {
@@ -92,44 +87,10 @@ function parseScannedToolValue(value: string | null): unknown | undefined {
   }
 }
 
-/**
- * ISS-6480: the scanner carries `input` raw, so it needs no re-parse. This lane
- * had the same defect as the boot importer — an over-bound input threw in
- * `JSON.parse` and was persisted as nothing. `null` is the scanner's absent
- * sentinel; `output` keeps its bounded-JSON form and still parses.
- */
 function scannedToolInput(value: unknown): unknown {
   return value === null ? undefined : value;
 }
 
-/**
- * ISS-6480: serialize one sidecar tool event within `MAX_EVENT_DATA_BYTES` the
- * same way the boot importer does, keeping the small identity keys and dropping
- * only the heavy `tool_input`/`tool_response` detail when the row will not fit.
- *
- * This lane used bare `importEventData`, which replaces the WHOLE blob with the
- * `{truncated}` sentinel past the cap. That was survivable only while the scanner
- * bounded each input to 1000 characters; carrying the raw input made an oversized
- * row reachable, and a nuked row loses `tool_use_id` — which the conflict cleanup
- * at the top of this file matches on, and which anchors `storedProviderToolUseId`.
- * Preserving it is what this buys.
- *
- * Three limits, stated because the obvious readings are wrong:
- *
- *  • The overwrite is NOT removed. The insert still upserts `data`
- *    unconditionally, so an over-cap rescan strips detail from a row that had
- *    it. That is a downgrade from a total nuke, not an elimination. The writer
- *    it can clobber is the boot/parser import lane in `write-core.ts`, which
- *    mints the SAME deterministic id off the transcript timestamp and inserts
- *    with DO NOTHING. `live-hook.ts` is not that peer — it mints from the wall
- *    clock, so its ids do not collide with these.
- *  • Base preservation is conditional. If `base` alone exceeded the cap it would
- *    still nuke; unreachable in practice, since only `tool_name` is unbounded.
- *  • This lane's ONLY skill signal is `tool_input.skill`, which is exactly what
- *    the cap drops. Unlike the import lane, whose base carries `skillName`,
- *    `kind`, and `mcpServer`, an over-cap row here still loses its component
- *    classification. The two lanes do not degrade identically.
- */
 export function sidecarToolEventData(
   toolUse: Pick<
     SubagentToolUseRecord,

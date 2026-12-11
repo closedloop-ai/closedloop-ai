@@ -20,58 +20,27 @@ import {
   writeRecorded,
 } from "@/lib/record-write-in-transaction";
 
-/**
- * PLN-1742 M1: the `GitHubUserConnection` row as a token-less REGISTRY.
- *
- * With Clerk holding the credential, the row stops being a credential store
- * and keeps only what nothing else can carry: the connection identity the
- * `GitHubAccessCapability` verdict rows hang off, the sync pool's health,
- * backoff and spend state, and the `scopes` array the three tier-2 Prisma
- * filters (`scopes: { has: "repo" }`) select on. Mirroring Clerk's scopes into
- * that array is what finally makes those filters match a real row.
- */
-
 export type ClerkRegistryConnection = {
   connectionId: string;
   githubUserId: string;
   login: string;
   rateLimitTier: number | null;
-  /** Unexpired verdict rows for the requested target; empty when unscoped. */
   capabilities: GitHubCapabilityRecord[];
 };
 
 export type SyncClerkRegistryInput = {
   organizationId: string;
   userId: string;
-  /** Mirrored onto the row so tier-2's `scopes: { has: "repo" }` can match. */
   scopes: string[];
-  /** Used only when the row must be created, for the one `GET /user`. */
   octokit: Octokit;
   now: Date;
-  /**
-   * Folds the unexpired capability read into the same registry query, exactly
-   * as the stored-credential read does. Omitted by lanes with no target in
-   * hand (comment writes, the webhook sync lane), which never read verdicts.
-   */
   capabilityScope?: {
     normalizedTargetOwner: string;
     normalizedTargetRepo: string | null;
   };
-  /**
-   * ISS-12552: runs on the registry row's create or refresh transaction, so
-   * the caller's record of the write commits or rolls back with it. Unlike a
-   * registry hiccup, which stays best-effort, its own failure is rethrown.
-   * Omitted by every lane except the Clerk link route.
-   */
   recordWrite?: RecordWriteInTransaction<OrganizationWriteOutcome>;
 };
 
-/**
- * Identity for a Clerk-sourced credential, plus the registry row backing it
- * when one could be established. `connection` is null when the registry write
- * lost a race it could not recover from — the credential still works, it just
- * has no row to cache capability verdicts against.
- */
 export type ClerkRegistrySyncResult = {
   githubUserId: string;
   login: string;
@@ -80,19 +49,6 @@ export type ClerkRegistrySyncResult = {
 
 const REGISTRY_LOG_PREFIX = "[github/clerk-registry]";
 
-/**
- * Read the registry row for this user, creating it from GitHub's own identity
- * when absent, and refresh the mirrored `scopes` on the same sampled cadence
- * `lastUsedAt` already uses.
- *
- * Sampling is the point: this runs on every Clerk-sourced resolution, and an
- * unsampled write would put a Postgres write in front of every GitHub call
- * (PLN-1525 pool-protection rule 3). The cost is that a scope change can take
- * up to one sample interval to reach the tier-2 filters; the resolving lane
- * itself always uses Clerk's live scopes, so only the tier-2 gate lags.
- *
- * Returns null only when identity could not be established at all.
- */
 export async function syncClerkRegistryConnection(
   input: SyncClerkRegistryInput
 ): Promise<ClerkRegistrySyncResult | null> {
@@ -107,8 +63,6 @@ export async function syncClerkRegistryConnection(
         githubUserId: identity.githubUserId,
         login: identity.login,
         rateLimitTier: existing.rateLimitTier,
-        // A verdict earned by the PREVIOUS GitHub account says nothing about
-        // the one now behind the Clerk link.
         capabilities: identity.rebound ? [] : existing.capabilities,
       },
     };
@@ -136,7 +90,6 @@ type RegistryRow = {
   capabilities: GitHubCapabilityRecord[];
 };
 
-/** The row's identity after refresh, and whether it moved to a new account. */
 type RefreshedIdentity = {
   githubUserId: string;
   login: string;
@@ -200,25 +153,6 @@ const REGISTRY_SELECT = {
   revokedAt: true,
 } as const;
 
-/**
- * Re-anchor the row to the account Clerk is actually handing us a token for,
- * on the `lastUsedAt` sample cadence.
- *
- * The identity is NOT write-once. A user can unlink and relink a different
- * GitHub account in Clerk under the same Clerk id, and the row would otherwise
- * keep reporting the old account forever. `actingAs` and the credential's
- * `login` are built from it, so every read and every user-attributed write
- * would be attributed to an account that did not make it. When the account moves,
- * its capability verdicts move with it: they described the old account's
- * access.
- *
- * `scopes` are mirrored unconditionally. That used to be conditional on the row
- * being token-less: `storedGitHubCredentialKind` derives a STORED token's family
- * from the array (App user-to-server tokens report no scopes), so writing
- * Clerk's `repo` grant onto a row holding an App token would have relabelled
- * it `oauth_user` and handed it verdicts earned by the Clerk credential. The M5
- * tail removed the stored tokens, so there is no other family left to protect.
- */
 async function refreshRegistryConnection(
   input: SyncClerkRegistryInput,
   row: RegistryRow
@@ -228,8 +162,6 @@ async function refreshRegistryConnection(
     login: row.login,
     rebound: false,
   };
-  // A revoked row is never fresh: this resolution proves the link is back, and
-  // the sampled write below is what clears the marker.
   const isFresh =
     row.revokedAt === null &&
     row.lastUsedAt !== null &&
@@ -252,10 +184,6 @@ async function refreshRegistryConnection(
           userId: input.userId,
         },
         data: {
-          // Clerk's grant is the only scope source now, so it is mirrored
-          // unconditionally. This used to skip a row that still held a stored
-          // token, so that `storedGitHubCredentialKind` could not relabel an
-          // App token as OAuth — there are no stored tokens left to protect.
           scopes: input.scopes,
           ...(rebound
             ? {
@@ -264,8 +192,6 @@ async function refreshRegistryConnection(
                 normalizedLogin: identity.login.toLowerCase(),
               }
             : {}),
-          // Only on the way back from revoked. Resetting health on every
-          // sampled write would stomp the backoff the pool observer sets.
           ...(row.revokedAt === null
             ? {}
             : { revokedAt: null, healthState: GitHubSyncHealthState.Healthy }),
@@ -284,8 +210,6 @@ async function refreshRegistryConnection(
     });
   } catch (error) {
     recorder.rethrowIfItFailed(error);
-    // Best-effort: the credential is already resolved, and a registry write
-    // hiccup must not turn a usable client into a failed read.
     log.warn(`${REGISTRY_LOG_PREFIX} failed to refresh registry row`, {
       organizationId: input.organizationId,
       userId: input.userId,
@@ -344,10 +268,6 @@ async function createRegistryConnection(
       });
       return null;
     }
-    // Either a concurrent resolution won the (org, user) race — re-read and
-    // use the winner — or this GitHub account is already registered to a
-    // DIFFERENT user in the org, which no re-read can resolve. The second case
-    // leaves the credential usable without a row to cache verdicts against.
     const winner = await readRegistryConnection(input);
     if (!winner) {
       log.warn(`${REGISTRY_LOG_PREFIX} GitHub account already registered`, {
@@ -366,13 +286,6 @@ async function createRegistryConnection(
   }
 }
 
-/**
- * ISS-12463 (PLN-2192 T-1.8): a new or re-bound login can resolve the Owner
- * chain of branches no branch write will revisit. Best-effort and off the
- * response path: the credential does not depend on the seed, which walks every
- * page of the org's candidates. Outside a request context `waitUntil` is a
- * no-op and the seed still runs.
- */
 function scheduleBranchOwnerSeedForLogin(
   input: SyncClerkRegistryInput,
   login: string
@@ -398,10 +311,6 @@ function scheduleBranchOwnerSeedForLogin(
   );
 }
 
-/**
- * One `GET /user`, and only on first write. Every later resolution reads the
- * identity back off the registry row.
- */
 async function readGitHubIdentity(
   input: SyncClerkRegistryInput
 ): Promise<{ githubUserId: string; login: string } | null> {
@@ -417,35 +326,10 @@ async function readGitHubIdentity(
   }
 }
 
-/**
- * Clerk says this user has no GitHub link at all — retire the registry row.
- *
- * The marker moved here from the resolver's 401 hook (PLN-1525), which died
- * with the stored cipher it compare-and-set on. `revokedAt` is what the
- * integration status card, the insights provenance badge and the sync pool's
- * `Unhealthy` exclusion all read to say "reconnect GitHub", so without a
- * writer a user who unlinks is reported connected forever.
- *
- * Only a DEFINITIVE denial may call this. A Clerk outage resolves to
- * `unavailable` and must never carve a transient failure into a persistent
- * reconnect prompt for the whole org. Verdicts earned by the departed grant go
- * with it, in the same transaction, exactly as the 401 hook did.
- *
- * `now` is the resolution's clock, and the write is compare-and-set against it:
- * a row USED since this resolution began belongs to a link that came back while
- * this denial was in flight (unlink → relink → a later resolution refreshes the
- * row), and retiring it would drop a working user out of the sync pool until
- * something interactive healed the row. That is the guard the old 401 hook got
- * for free from its CAS on the stored cipher.
- */
 export async function markClerkRegistryUnlinked(input: {
   organizationId: string;
   userId: string;
   now: Date;
-  /**
-   * ISS-12552: runs on the marker's transaction; a no-op when there is no
-   * row or the marker is already set. Only the Clerk link route passes it.
-   */
   recordWrite?: RecordWriteInTransaction<OrganizationWriteOutcome>;
 }): Promise<void> {
   const recorder = registryWriteRecorder(input);
@@ -469,8 +353,6 @@ export async function markClerkRegistryUnlinked(input: {
           id: row.id,
           organizationId: input.organizationId,
           revokedAt: null,
-          // A row never drawn or never refreshed carries no evidence either
-          // way, so it stays eligible.
           OR: [{ lastUsedAt: null }, { lastUsedAt: { lt: input.now } }],
         },
         data: {
@@ -492,7 +374,6 @@ export async function markClerkRegistryUnlinked(input: {
     });
   } catch (error) {
     recorder.rethrowIfItFailed(error);
-    // Best-effort bookkeeping on a path that is already denying the caller.
     log.warn(`${REGISTRY_LOG_PREFIX} failed to mark registry row unlinked`, {
       organizationId: input.organizationId,
       userId: input.userId,
@@ -500,13 +381,6 @@ export async function markClerkRegistryUnlinked(input: {
   }
 }
 
-/**
- * ISS-12552: runs the caller's `recordWrite` on a registry transaction and
- * remembers whether it was the part that failed, so the best-effort catch
- * around the registry write can rethrow that failure and swallow only its
- * own. `record` is undefined when the caller records nothing, so the registry
- * write keeps its pre-receipt shape.
- */
 function registryWriteRecorder(input: {
   recordWrite?: RecordWriteInTransaction<OrganizationWriteOutcome>;
 }): {

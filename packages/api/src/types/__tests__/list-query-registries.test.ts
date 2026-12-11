@@ -21,17 +21,11 @@ import {
 import { PRIORITY_ORDINAL } from "../search-query.ts";
 import { SESSION_LIST_QUERY_FIELDS } from "../session-list-query-registry.ts";
 
-/**
- * Which field claims each `BranchServerPageQuery` filter param. A literal
- * `Record` keyed by the param union, so a new filter axis on the Branches
- * server-page query fails `tsc` here until a field claims it.
- */
 const BRANCH_FIELD_BY_FILTER_PARAM = {
   startDate: BranchListField.LastActivity,
   endDate: BranchListField.LastActivity,
   names: BranchListField.Name,
   owners: BranchListField.Owner,
-  collaborators: BranchListField.Collaborators,
   statuses: BranchListField.Status,
   pullRequests: BranchListField.PullRequest,
   lastActiveRanges: BranchListField.LastActivity,
@@ -42,7 +36,6 @@ const BRANCH_FIELD_BY_FILTER_PARAM = {
   locMax: BranchListField.Changes,
 } satisfies Record<BranchListLegacyFilterParam, BranchListField>;
 
-/** Every (param, field) claim in a registry, duplicates kept. */
 function claimedParams(
   registry: Readonly<Record<string, ListFieldSpec<string>>>
 ): [string, string][] {
@@ -113,8 +106,6 @@ describe("Branches field registry", () => {
 });
 
 describe("Sessions field registry", () => {
-  // Coverage of the AgentSessionListQuery keys is pinned in apps/api
-  // (list-query-session-registry.test.ts), which can see that schema.
   it("claims no legacy filter param twice", () => {
     const params = claimedParams(SESSION_LIST_QUERY_FIELDS).map(
       ([param]) => param

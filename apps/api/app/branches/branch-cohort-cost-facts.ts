@@ -4,14 +4,14 @@ import {
   branchMetricFactWindows,
   branchMetricWindowKey,
 } from "@repo/lib/branches/branch-pull-request-metrics";
+import {
+  branchAnalyticsCohortWindow,
+  branchAnalyticsCohortWindowSql,
+} from "./branch-analytics-cohort-window";
 import { branchMetricDenominatorIdsSql } from "./branch-candidate-read";
 import { readCostMetricFacts } from "./branch-cost-window-metrics";
 import { branchListQuerySchema } from "./branch-list-query";
 
-/**
- * AI spend for an exact branch cohort over every window the metric fold asks
- * about. The even-split divisor is the org-wide eligible set, not the cohort.
- */
 export function readCohortCostFacts(
   organizationId: string,
   branchIds: readonly string[],
@@ -21,13 +21,17 @@ export function readCohortCostFacts(
   const windows = branchMetricFactWindows(
     resolveCanonicalBranchMetricWindows({ ...query, now })
   );
+  const cohortWindow = branchAnalyticsCohortWindow(query, now);
   return readCostMetricFacts(
     organizationId,
     branchIds,
     branchMetricDenominatorIdsSql(
       organizationId,
       branchListQuerySchema.parse({}),
-      now
+      now,
+      cohortWindow
+        ? branchAnalyticsCohortWindowSql(cohortWindow, now)
+        : undefined
     ),
     windows.map((window) => ({ key: branchMetricWindowKey(window), ...window }))
   );

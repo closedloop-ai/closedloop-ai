@@ -3,11 +3,6 @@ import { Code2Icon, MonitorIcon, UsersIcon } from "lucide-react";
 import { expect, userEvent, within } from "storybook/test";
 import { PrototypeScenarioPanel } from "./prototype-scenario-panel";
 
-/**
- * ISS-12518: the declarative conditions list every prototype's reviewer
- * controls are built from. `web-master`'s developer menu is the first
- * caller; see `packages/app/shell/v2/components/web-master-preview/components/prototype-developer-menu.tsx`.
- */
 const meta = {
   title: "Composites/Shared/Prototype Tools/Prototype Scenario Panel",
   component: PrototypeScenarioPanel,
@@ -57,12 +52,10 @@ type Story = StoryObj<typeof meta>;
 
 export const Default: Story = {};
 
-/** A single condition: the panel's first row doubles as the drag handle. */
 export const SingleCondition: Story = {
   args: { conditions: meta.args.conditions.slice(0, 1) },
 };
 
-/** Caller-supplied footer actions render after the built-in Reset control. */
 export const WithActions: Story = {
   args: {
     actions: [

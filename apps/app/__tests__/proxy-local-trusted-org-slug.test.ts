@@ -11,25 +11,6 @@ import type { NextFetchEvent, NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-/**
- * ISS-10335 — the middleware runs on the synthetic `local_trusted` session.
- *
- * `@repo/auth/proxy` is deliberately NOT mocked here (every sibling
- * `proxy-*.test.ts` mocks it away): the wrapper it now owns is the code under
- * test, so only Clerk's own `clerkMiddleware` is replaced, with one that runs
- * the handler on a SIGNED-OUT Clerk session and counts its requests.
- *
- * Signed out is what the Clerk-free lane really has. So a redirect can only
- * come from the synthetic session, and the flag-off cases prove the wrapper is
- * inert without it. ISS-12054: the synthetic session no longer passes through
- * Clerk at all, so the local cases also assert Clerk saw no request.
- *
- * `routeRedirect` builds the `/{orgSlug}` prefix off the substituted `auth()`
- * CALLBACK. Measured, not assumed: in CI run
- * 35096156804, 27 of the lane's 62 first-attempt failures ended on "Page not
- * found" because `/documents/DOC-1` and friends reached `[orgSlug]` unprefixed.
- */
-
 const clerkCalls = vi.hoisted(() => ({ requests: 0 }));
 
 vi.mock("@clerk/nextjs/server", () => ({
@@ -58,8 +39,8 @@ vi.mock("@/lib/content-security-policy", () => ({
   shouldEnableContentSecurityPolicy: () => false,
 }));
 
-vi.mock("@/lib/engineer/electron-probe", () => ({
-  getPossibleElectronHostnames: () => [],
+vi.mock("@repo/shared-platform/gateway-probe", () => ({
+  getPossibleGatewayHostnames: () => [],
 }));
 
 vi.mock("@/env", () => ({
@@ -72,7 +53,6 @@ vi.mock("@/env", () => ({
   },
 }));
 
-// Imported after the mocks are registered.
 import { RedirectStatus } from "@/lib/app-route-redirects";
 import proxyMiddleware from "@/proxy";
 
@@ -89,9 +69,7 @@ function runProxy(request: NextRequest): Promise<NextResponse> {
 
 const ORIGIN = "http://localhost:3000";
 const LOCALHOST = "localhost:3000";
-/** The seeded-sandbox binding: the lane names the org its fixtures live in. */
 const BOUND_ORG_SLUG = "seed-sandbox";
-/** The unscoped entries the failing specs actually entered by. */
 const LANE_ENTRY_PATHS = ["/dashboard", "/settings", "/documents/DOC-1"];
 
 function signedOutAuth(): Promise<{
@@ -106,7 +84,6 @@ function signedOutAuth(): Promise<{
   });
 }
 
-/** Every key these cases write, so `afterEach` restores the exact prior state. */
 const ENV_KEYS = [
   "AUTH_MODE",
   E2E_LOCAL_TRUSTED_AUTH_ENV,
@@ -164,13 +141,6 @@ describe("ISS-10335 — the middleware sees the synthetic session", () => {
   });
 });
 
-/**
- * Turn the synthetic session on, optionally bound to `orgSlug`.
- *
- * `NODE_ENV` is set to a non-production value and `VERCEL_ENV` removed
- * explicitly, so an inherited deploy signal cannot make these cases throw for a
- * reason unrelated to the identity under test.
- */
 function activateLocalTrusted(orgSlug?: string): void {
   setEnv("AUTH_MODE", AuthMode.LocalTrusted);
   setEnv(E2E_LOCAL_TRUSTED_AUTH_ENV, E2E_LOCAL_TRUSTED_AUTH_ENABLED);
@@ -183,15 +153,10 @@ function activateLocalTrusted(orgSlug?: string): void {
   setEnv(E2E_LOCAL_TRUSTED_ORG_SLUG_ENV, orgSlug);
 }
 
-/** `Reflect.set`, because `process.env.NODE_ENV` is typed read-only here. */
 function setEnv(key: string, value: string): void {
   Reflect.set(process.env, key, value);
 }
 
-/**
- * `proxy.ts` reads `nextUrl.pathname`/`searchParams`, clones `nextUrl`, and
- * reads the PLN-2118 desktop run cookie (these requests carry none).
- */
 function makeRequest(pathname: string): NextRequest {
   const parsed = new URL(pathname, ORIGIN);
   return {
@@ -207,7 +172,6 @@ function makeRequest(pathname: string): NextRequest {
   } as unknown as NextRequest;
 }
 
-/** The redirect target's path, or `null` when the proxy let the request through. */
 function redirectPathname(response: NextResponse): string | null {
   const header = response.headers.get("location");
   return header ? new URL(header, ORIGIN).pathname : null;

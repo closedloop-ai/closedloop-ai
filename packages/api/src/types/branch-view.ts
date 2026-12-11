@@ -1,13 +1,5 @@
-/**
- * Branch View API types: the Branch sync, file-cache, check and file-diff
- * contract shared by apps/api (backend) and packages/app (frontend).
- */
-
 import { PrCommentAuthorKind as SharedPrCommentAuthorKind } from "@closedloop-ai/loops-api/branch-view";
 
-// ISS-8241: the check-detail projection moved to `./branch-check-projection`
-// for the same nodenext reason, and is re-exported so every existing
-// `branch-view` consumer keeps its import path.
 // biome-ignore lint/performance/noBarrelFile: targeted re-exports preserving branch-view's public surface; the canonical definitions live in ./branch-check-projection and ./branch-checks so branch-view.ts stays out of the desktop nodenext program. The rule reports once per file, on this first re-export, so the sibling below carries no second suppression.
 export {
   type BranchViewCheck,
@@ -15,12 +7,7 @@ export {
   type BranchViewCheckProjection,
   BranchViewChecksProviderState,
 } from "./branch-check-projection";
-// `ChecksStatus`/`ReviewDecision` are defined in `./branch-checks` (see that
-// file for why they cannot live here) and re-exported so existing `branch-view`
-// consumers keep importing them from this module.
 export { ChecksStatus, ReviewDecision } from "./branch-checks";
-
-// --- Const objects mirroring Prisma enums for frontend use ---
 
 export const FileChangeStatus = {
   Added: "added",
@@ -39,7 +26,6 @@ export type PrCommentAuthorKind =
 export const GitHubCommentThreadKind = {
   ReviewThread: "REVIEW_THREAD",
   IssueComment: "ISSUE_COMMENT",
-  /** Reserved for the PLN-2122 review-summary thread producer and its readers. */
   ReviewSummary: "REVIEW_SUMMARY",
 } as const;
 export type GitHubCommentThreadKind =
@@ -81,8 +67,6 @@ export type BranchViewSyncThrottleReason =
 export const BRANCH_VIEW_LOCAL_DEDUPE_MS = 5000;
 export const BRANCH_VIEW_IN_FLIGHT_STALE_MS = 60_000;
 export const BRANCH_VIEW_PROVIDER_RETRY_FALLBACK_SECONDS = 60;
-
-// --- Data types ---
 
 export type BranchViewFileDiff = {
   path: string;

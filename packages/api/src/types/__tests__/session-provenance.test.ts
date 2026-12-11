@@ -10,7 +10,6 @@ describe("classifySessionProvenance (FEA-3575)", () => {
         worktreePath: null,
       })
     ).toBe(BranchProvenance.Bot);
-    // Case/whitespace-insensitive harness match.
     expect(classifySessionProvenance({ harness: " CI " })).toBe(
       BranchProvenance.Bot
     );
@@ -46,14 +45,12 @@ describe("classifySessionProvenance (FEA-3575)", () => {
   });
 
   it("keeps bot precedence over an agent worktree path", () => {
-    // A CI run inside a worktree path is still a bot (automation wins).
     expect(
       classifySessionProvenance({
         harness: "ci",
         worktreePath: "/repo/.claude/worktrees/agent-x",
       })
     ).toBe(BranchProvenance.Bot);
-    // A bot-named branch beats an agent worktree path.
     expect(
       classifySessionProvenance({
         branchName: "dependabot/npm/foo",

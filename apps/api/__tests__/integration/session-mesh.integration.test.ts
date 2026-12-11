@@ -688,9 +688,6 @@ describe.skipIf(!process.env.DATABASE_URL)(
     it("deduplicates concurrent recipient feedback attribution", async () => {
       await startPair();
       const published = await publish("feedback-source");
-      // ISS-11435 counts `useful` over the DELIVERED cohort — a rated delivery,
-      // not a rated event — so the delivery has to be marked delivered the way
-      // the native hook marks it in production before it can be counted.
       await sessionMeshService.disposition({
         organizationId: peer.organizationId,
         userId: peer.id,

@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseCodexRollout } from "./parse-codex";
 
-// ── Shared builders ─────────────────────────────────────────────────────────
-
 const SESSION_META = (ts = "2026-08-22T12:00:00.000Z") =>
   JSON.stringify({
     type: "session_meta",
@@ -30,8 +28,6 @@ function tokenCountLine(ts: string, input: number, output: number): string {
   });
 }
 
-// ── ISS-7959: tokensByModel __proto__ prototype pollution guard ──────────────
-
 describe("buildTokensByModel prototype-pollution guard (ISS-7959)", () => {
   it("folds a __proto__ model as a visible own property with correct totals", async () => {
     const lines = [
@@ -53,16 +49,10 @@ describe("buildTokensByModel prototype-pollution guard (ISS-7959)", () => {
     expect(protoEntry.input).toBe(120);
     expect(protoEntry.output).toBe(55);
 
-    // The prototype must be the ordinary one -- NOT the injected token object.
-    // The fold builds on a null-prototype object and spreads at the return, so
-    // `__proto__` lands as a real own key while consumers still get a plain
-    // object (apps/desktop/test/codex-collector-fold.test.ts deep-equals it).
     expect(Object.getPrototypeOf(tbm)).toBe(Object.prototype);
     expect(Object.getOwnPropertyNames(tbm)).toContain("__proto__");
   });
 });
-
-// ── ISS-7621: dispatch registry safety ──────────────────────────────────────
 
 describe("parseCodexRollout dispatch safety", () => {
   it.each([

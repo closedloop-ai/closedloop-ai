@@ -3,6 +3,7 @@ import { useTranscriptBytesTransport } from "@repo/app/agents/data-source/transc
 import { renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { TranscriptSaveResult } from "../../../shared/transcript-read-contract";
 import { DesktopTranscriptTransportProvider } from "../desktop-transcript-transport";
 
 const MAIN_FILE: TranscriptFileDescriptor = {
@@ -50,6 +51,126 @@ function DesktopWrapper({ children }: { children: ReactNode }) {
 }
 
 describe("transcript bytes transport", () => {
+  it.each(["cloud", "local"] as const)(
+    "saves the exact prepared %s copy through the native bridge",
+    async (source) => {
+      const prepareTranscript = vi
+        .fn()
+        .mockResolvedValue({ kind: "ready", url: APP_URL, source });
+      const saveTranscript = vi
+        .fn()
+        .mockResolvedValue(TranscriptSaveResult.Finished);
+      Object.defineProperty(window, "desktopApi", {
+        configurable: true,
+        value: { prepareTranscript, saveTranscript },
+      });
+      const { result } = renderHook(() => useTranscriptBytesTransport(), {
+        wrapper: DesktopWrapper,
+      });
+      const resolved = await result.current.resolveFetchUrl({
+        sessionId: "s1",
+        file: MAIN_FILE,
+      });
+      expect(resolved).toMatchObject({ source });
+      if (resolved.kind !== "ready") {
+        throw new Error(
+          "The production transport did not resolve a transcript"
+        );
+      }
+      await result.current.saveTranscript?.(
+        { ...resolved, filename: "transcript.jsonl" },
+        { sessionId: "s1", fileKey: MAIN_FILE.fileKey }
+      );
+      expect(saveTranscript).toHaveBeenCalledWith({ url: APP_URL });
+      expect(prepareTranscript).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it.each(["cloud", "local"] as const)(
+    "re-prepares the same %s copy when save encounters an evicted cache entry",
+    async (source) => {
+      const prepareTranscript = vi
+        .fn()
+        .mockResolvedValue({ kind: "ready", url: APP_URL, source });
+      const saveTranscript = vi
+        .fn()
+        .mockResolvedValueOnce(TranscriptSaveResult.CacheMiss)
+        .mockResolvedValueOnce(TranscriptSaveResult.Finished);
+      Object.defineProperty(window, "desktopApi", {
+        configurable: true,
+        value: { prepareTranscript, saveTranscript },
+      });
+      const { result } = renderHook(() => useTranscriptBytesTransport(), {
+        wrapper: DesktopWrapper,
+      });
+      await result.current.saveTranscript?.(
+        { kind: "ready", url: APP_URL, source, filename: "transcript.jsonl" },
+        {
+          sessionId: "s1",
+          externalSessionId: "local-s1",
+          fileKey: MAIN_FILE.fileKey,
+        }
+      );
+      expect(prepareTranscript).toHaveBeenCalledWith({
+        sessionId: "s1",
+        externalSessionId: "local-s1",
+        fileKey: MAIN_FILE.fileKey,
+        allowOversized: true,
+        requestId: expect.any(String),
+        ...(source === "local" ? { restoreLocalUrl: APP_URL } : {}),
+      });
+      expect(saveTranscript.mock.calls).toEqual([
+        [{ url: APP_URL }],
+        [{ url: APP_URL }],
+      ]);
+    }
+  );
+
+  it.each([
+    {
+      restoredUrl: `app://renderer/transcripts/${"b".repeat(64)}.jsonl`,
+      calls: 1,
+    },
+    { restoredUrl: APP_URL, calls: 2 },
+  ])(
+    "surfaces a failed cache recovery after $calls save call(s)",
+    async ({ restoredUrl, calls }) => {
+      const prepareTranscript = vi.fn().mockResolvedValue({
+        kind: "ready",
+        url: restoredUrl,
+        source: "local",
+      });
+      const saveTranscript = vi
+        .fn()
+        .mockResolvedValue(TranscriptSaveResult.CacheMiss);
+      Object.defineProperty(window, "desktopApi", {
+        configurable: true,
+        value: { prepareTranscript, saveTranscript },
+      });
+      const { result } = renderHook(() => useTranscriptBytesTransport(), {
+        wrapper: DesktopWrapper,
+      });
+      await expect(
+        result.current.saveTranscript?.(
+          {
+            kind: "ready",
+            url: APP_URL,
+            source: "local",
+            filename: "transcript.jsonl",
+          },
+          {
+            sessionId: "s1",
+            externalSessionId: "local-s1",
+            fileKey: MAIN_FILE.fileKey,
+          }
+        )
+      ).rejects.toThrow("Transcript is not available for reading.");
+      expect(prepareTranscript).toHaveBeenCalledTimes(1);
+      expect(saveTranscript).toHaveBeenCalledTimes(calls);
+      expect(saveTranscript).toHaveBeenLastCalledWith({ url: APP_URL });
+    }
+  );
+
   it("web default resolves to the descriptor's signed S3 URL (cloud source)", async () => {
     const { result } = renderHook(() => useTranscriptBytesTransport());
     expect(result.current.supportsLocalFallback).toBe(false);
@@ -94,8 +215,6 @@ describe("transcript bytes transport", () => {
       file: MAIN_FILE,
     });
     expect(resolved).toEqual({ kind: "ready", url: APP_URL, source: "cloud" });
-    // Only ids cross the bridge — never the signed URL (SSRF prevention). A
-    // per-call `requestId` correlates a later Cancel to this download (FEA-3678).
     expect(prepare).toHaveBeenCalledWith({
       sessionId: "s1",
       fileKey: "main",
@@ -119,8 +238,6 @@ describe("transcript bytes transport", () => {
       externalSessionId: "ext-harness-1",
       file: MAIN_FILE,
     });
-    // The cloud id keys the read route; the harness id keys the LOCAL fallback —
-    // both cross the bridge so main can distinguish them.
     expect(prepare).toHaveBeenCalledWith({
       sessionId: "cloud-artifact-1",
       externalSessionId: "ext-harness-1",
@@ -163,7 +280,6 @@ describe("transcript bytes transport", () => {
       byteSize: 40 * 1024 * 1024,
       source: "local",
     });
-    // The cap crosses the bridge; the opt-in flag is omitted when false.
     expect(prepare).toHaveBeenCalledWith({
       sessionId: "s1",
       fileKey: "main",
@@ -222,13 +338,9 @@ describe("transcript bytes transport", () => {
   it("aborting the query cancels the in-flight main-process download (FEA-3678)", () => {
     const controller = new AbortController();
     let capturedRequestId: string | undefined;
-    // The S3 download runs in main and this prepare never resolves on its own —
-    // it stands in for an in-flight transfer until the user cancels.
     const prepare = vi.fn((request: { requestId?: string }) => {
       capturedRequestId = request.requestId;
-      return new Promise(() => {
-        // never resolves
-      });
+      return new Promise(() => {});
     });
     const cancel = vi.fn(() => Promise.resolve());
     Object.defineProperty(window, "desktopApi", {
@@ -239,7 +351,6 @@ describe("transcript bytes transport", () => {
       wrapper: DesktopWrapper,
     });
 
-    // Kick off the resolve; it stays pending (the "download" is in flight).
     result.current
       .resolveFetchUrl({
         sessionId: "s1",
@@ -250,8 +361,6 @@ describe("transcript bytes transport", () => {
     expect(capturedRequestId).toEqual(expect.any(String));
     expect(cancel).not.toHaveBeenCalled();
 
-    // The user clicks Cancel → the query signal aborts → main is told to abort
-    // the matching download by its requestId (so the S3 egress stops).
     controller.abort();
     expect(cancel).toHaveBeenCalledWith({ requestId: capturedRequestId });
   });
@@ -266,9 +375,6 @@ describe("transcript bytes transport", () => {
     const { result } = renderHook(() => useTranscriptBytesTransport(), {
       wrapper: DesktopWrapper,
     });
-    // An already-cancelled read must NOT kick off a main-process download (a
-    // fire-and-forget cancel here would race its own prepare and leave the
-    // download running uncancelled — the exact FEA-3678 egress waste).
     await expect(
       result.current.resolveFetchUrl({
         sessionId: "s1",

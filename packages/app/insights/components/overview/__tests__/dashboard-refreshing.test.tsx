@@ -10,9 +10,6 @@ import {
 
 const REFRESHING_RE = new RegExp(REFRESHING_LABEL, "i");
 
-// A tiny harness that renders the indicator driven by the hook, so the test
-// exercises the real production path (hook → indicator) and asserts the visible
-// effect rather than the hook's return value in isolation.
 function Harness(props: {
   requestKey: string;
   anyFetching: boolean;
@@ -47,10 +44,8 @@ describe("useDashboardRefreshing + DashboardRefreshingIndicator", () => {
     const { rerender } = render(
       <Harness anyFetching={false} requestKey="90:me" settled={true} />
     );
-    // User changes the range → new key, now fetching.
     rerender(<Harness anyFetching={true} requestKey="7:me" settled={true} />);
 
-    // Nothing yet — the onset delay suppresses sub-perceptual refetches.
     expect(screen.queryByText(REFRESHING_RE)).not.toBeInTheDocument();
     advance(REFRESHING_ONSET_MS + 10);
     expect(screen.getByText(REFRESHING_RE)).toBeInTheDocument();
@@ -60,7 +55,6 @@ describe("useDashboardRefreshing + DashboardRefreshingIndicator", () => {
     const { rerender } = render(
       <Harness anyFetching={false} requestKey="90:me" settled={true} />
     );
-    // Same key, but fetching flips true (a background poll).
     rerender(<Harness anyFetching={true} requestKey="90:me" settled={true} />);
     advance(REFRESHING_ONSET_MS + 50);
 
@@ -79,7 +73,6 @@ describe("useDashboardRefreshing + DashboardRefreshingIndicator", () => {
       <Harness anyFetching={false} requestKey="90:me" settled={true} />
     );
     rerender(<Harness anyFetching={true} requestKey="7:me" settled={true} />);
-    // Resolves quickly — fetching clears before the onset fires.
     advance(REFRESHING_ONSET_MS - 100);
     rerender(<Harness anyFetching={false} requestKey="7:me" settled={true} />);
     advance(500);
@@ -95,12 +88,9 @@ describe("useDashboardRefreshing + DashboardRefreshingIndicator", () => {
     advance(REFRESHING_ONSET_MS + 10);
     expect(screen.getByText(REFRESHING_RE)).toBeInTheDocument();
 
-    // Fetch resolves almost immediately after the indicator appeared.
     rerender(<Harness anyFetching={false} requestKey="7:me" settled={true} />);
-    // Still up mid-floor (no stutter-off a frame later)...
     advance(REFRESHING_MIN_VISIBLE_MS - 100);
     expect(screen.getByText(REFRESHING_RE)).toBeInTheDocument();
-    // ...and clears once the floor elapses.
     advance(200);
     expect(screen.queryByText(REFRESHING_RE)).not.toBeInTheDocument();
   });

@@ -1,27 +1,3 @@
-/**
- * @file write-core-import-phases-session-coverage.test.ts
- * @description ISS-8730 coverage for `importPhaseSessionAndMainAgent`
- * (`write-core-import-phases-session.ts`) — the gating record-group-1 write.
- *
- * `import-reimport-idempotent.test.ts` already covers the new-session
- * `agents.id` collision recovery (same-session and cross-session), and
- * `session-terminal-end-advance.test.ts` already covers the ALREADY-terminal
- * reconciliation (`reconcileTerminalSession`, a sibling module this phase
- * delegates to). Neither exercises what this file pins: the existing-row
- * content-change gate itself (FEA-3578 name fresh-wins vs cwd first-wins-sticky,
- * FEA-4376 model-upgrade-is-content), the revision-only heal branch that stamps
- * `data_revision` WITHOUT bumping the sync watermark, the reactivation branch
- * (terminal → active), the standalone `ends_with_error` refresh on an
- * already-live re-import, the new-session branch's status/ends_with_error/
- * awaiting_input_since derivation, and the raw
- * `{existed, reactivated, sessionDataChanged, revisionStamped}` contract the
- * function returns to its caller.
- *
- * Driven against a real SQLite store (matching the sibling
- * `write-core-import-phases.test.ts` pattern), not a mocked transaction: this
- * phase IS a sequence of raw conditional SQL UPDATE/INSERT statements, which a
- * hand-rolled recording mock cannot faithfully evaluate.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -40,15 +16,12 @@ import type { SqliteAgentDatabase } from "../src/main/database/sqlite.js";
 import { importPhaseSessionAndMainAgent } from "../src/main/database/write-core-import-phases-session.js";
 import { effectiveParsePolicy } from "../src/main/parse-policy/effective-parse-policy.js";
 import { openTestDb } from "./agent-db-test-utils.js";
-import { emptyAttributionCache } from "./attribution-test-helpers.js";
 import { makeSession } from "./normalized-session-test-utils.js";
 
 const NOW = "2026-06-07T12:00:00.000Z";
 const STARTED_AT = "2026-06-07T10:00:00.000Z";
 const ENDED_AT = "2026-06-07T10:30:00.000Z";
-/** Inside RECENT_ACTIVITY_MS of NOW, so a session carrying it reads as live. */
 const RECENT_FILE_MTIME_MS = Date.parse(NOW) - RECENT_ACTIVITY_MS / 2;
-/** Outside RECENT_ACTIVITY_MS of NOW. */
 const STALE_FILE_MTIME_MS = Date.parse(NOW) - RECENT_ACTIVITY_MS * 10;
 
 async function withDb(
@@ -65,10 +38,6 @@ async function withDb(
   }
 }
 
-/**
- * Call `importPhaseSessionAndMainAgent` directly against a real transaction,
- * mirroring the `runDerivedRollups` helper in `write-core-import-phases.test.ts`.
- */
 async function runSessionPhase(
   db: SqliteAgentDatabase,
   session: NormalizedSession,
@@ -81,7 +50,6 @@ async function runSessionPhase(
     session,
     Harness.Claude,
     now,
-    emptyAttributionCache(),
     effectiveParsePolicy()
   );
   return await db.prisma.write((client) =>
@@ -218,9 +186,6 @@ describe("ISS-8730 importPhaseSessionAndMainAgent coverage", () => {
       const afterCreate = await querySessionRow(db, sessionId);
       assert.equal(afterCreate?.data_revision, staleRevision);
 
-      // Reimport the BYTE-IDENTICAL session at the current DATA_REVISION (the
-      // default `revisionToStamp`). Content is unchanged, so this must take the
-      // revision-only heal branch, not the content-changed branch.
       const healed = await runSessionPhase(
         db,
         session,
@@ -264,8 +229,6 @@ describe("ISS-8730 importPhaseSessionAndMainAgent coverage", () => {
         SESSION_STATUS.INACTIVE,
         "precondition: the first import must land terminal"
       );
-      // Leave the main agent mid-tool, matching the ISS-4476 orphan shape, so
-      // clearing it below is an observed effect and not a vacuous null check.
       await db.prisma.write((client) =>
         client.$executeRawUnsafe(
           "UPDATE agents SET current_tool = $1 WHERE id = $2",

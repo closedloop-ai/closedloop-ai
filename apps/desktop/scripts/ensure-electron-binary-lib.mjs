@@ -1,24 +1,5 @@
 // @ts-check
 
-/**
- * ISS-5303 — the pure half of `ensure-electron-binary.mjs`.
- *
- * The entrypoint cannot be imported by a test: at module scope it resolves the
- * installed `electron` package, reads its `package.json`, and then runs the
- * whole verify/repair sequence — which, on a broken install, downloads a ~100 MB
- * zip from GitHub. The two decisions inside it that are pure logic live here
- * instead:
- *
- *   - which relative path inside Electron's `dist/` holds the executable for a
- *     given platform (the value that gets written into `path.txt`);
- *   - which CPU architecture's release artifact to fetch, including the Rosetta
- *     case where an x64 Node on Apple silicon must fetch the arm64 build.
- *
- * Both take the environment they read as arguments. That is what makes every
- * branch reachable from a test without mutating `process.env`, without spawning
- * `sysctl`, and on a Linux CI runner where the macOS-only branches can never be
- * taken by the real host.
- */
 import { spawnSync } from "node:child_process";
 
 /**
@@ -142,10 +123,6 @@ export function getArch(platform, env = process.env, host = defaultArchHost()) {
   return host.isRosettaTranslated() ? "arm64" : host.arch;
 }
 
-/**
- * ISS-6110 — the GitHub-releases degradation this download is sized to ride
- * out. Both blips seen on 2026-08-12 cleared well inside three minutes.
- */
 export const TARGET_OUTAGE_SECONDS = 180;
 
 /**
@@ -198,7 +175,6 @@ export const TARGET_OUTAGE_SECONDS = 180;
 export const DOWNLOAD_RETRY = Object.freeze({
   attempts: 12,
   delaySeconds: 15,
-  /** 0 disables curl's retry ceiling — see the note above; not a placeholder. */
   retryMaxTimeSeconds: 0,
   connectTimeoutSeconds: 20,
 });

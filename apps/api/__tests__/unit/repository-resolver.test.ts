@@ -1,10 +1,3 @@
-/**
- * Unit tests for `loadProjectRepoDefaults` — the apps/api
- * composition that pairs the pure resolver in `@repo/api/src/types/project`
- * with `teamsService.getRepositoriesByProject` to produce a primary repo's
- * installation id + fullName for downstream callers.
- */
-
 import type { TeamRepository } from "@repo/api/src/types/teams";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -127,10 +120,6 @@ describe("loadProjectRepoDefaults", () => {
   });
 
   it("returns null when only one of several teams has curated repos", async () => {
-    // Project belongs to team-1 (one repo) and team-2 (no repos). The repo
-    // query returns only team-1's row, so deriving teamCount from that set
-    // would be 1. countTeamsForProject still reports 2, forcing the user to
-    // pick at job launch (per AC-005).
     getRepositoriesByProject.mockResolvedValueOnce([
       teamRepoRow("repo-a", "acme/a", {
         teamId: "team-1",

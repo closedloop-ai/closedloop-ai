@@ -84,8 +84,6 @@ describe("agentSessionsService", () => {
           lastSeenAt: SESSION_UPDATED_AT,
         },
         artifact: {
-          // Org SSOT — the simulated persisted projection carries the owning org
-          // so the by-id read's resolveOrgScopeVia() sees it (FEA-2734).
           organizationId: "org-1",
           name: artifactData.name ?? "Session One",
           status: artifactData.status ?? "active",
@@ -137,8 +135,6 @@ describe("agentSessionsService", () => {
             ? {
                 artifactId: "persisted-session-1",
                 agents: persistedRecord.agents,
-                // ISS-4946: the upsert reads the persisted time columns as its
-                // freshness watermark, so the simulated row must carry them.
                 sessionStartedAt: persistedRecord.sessionStartedAt,
                 sessionUpdatedAt: persistedRecord.sessionUpdatedAt,
                 sessionEndedAt: persistedRecord.sessionEndedAt,
@@ -219,18 +215,12 @@ describe("agentSessionsService", () => {
     );
     expect(detail).toMatchObject({
       id: "persisted-session-1",
-      // ISS-5648: the resync's retired `completed` spelling is accepted but
-      // folded to the canonical `inactive` on the way to the column. The point
-      // of this case is the persisted `state` surviving the resync, which the
-      // fold does not touch.
       status: SESSION_STATUS.INACTIVE,
       linesAdded: 20,
       linesRemoved: 4,
     });
   });
   it("ignores the legacy branch payload on the session detail update arm", async () => {
-    // ISS-4742: the cloud accepts the desktop `branch` key for version skew, but
-    // no longer writes a `session_detail.branch` scalar.
     const sessionUpsert = vi
       .fn()
       .mockResolvedValue(persistedSessionDetail("persisted-session-1"));
@@ -242,13 +232,10 @@ describe("agentSessionsService", () => {
       },
       slugCounter: buildSlugCounterMock(),
       sessionDetail: buildDefaultAgentSessionMocks({
-        // An existing detail row so the sync takes the update arm.
         findUnique: vi.fn().mockResolvedValue({
           artifactId: "persisted-session-1",
           agents: [],
           dataRevision: null,
-          // ISS-4946: the upsert reads the persisted time columns as its
-          // freshness watermark, so a persisted-row stub must carry them.
           sessionStartedAt: SESSION_STARTED_AT,
           sessionUpdatedAt: SESSION_UPDATED_AT,
           sessionEndedAt: null,

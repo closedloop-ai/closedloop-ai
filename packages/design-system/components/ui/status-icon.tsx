@@ -20,11 +20,8 @@ type StatusIconStatus =
 
 interface StatusIconProps
   extends React.SVGAttributes<SVGSVGElement> {
-  /** Named phase status */
   status: StatusIconStatus;
-  /** Icon size in pixels (default 16) */
   size?: 16 | 20;
-  /** Show spinning arc for AI/agent processing. Only applies to non-terminal statuses (backlog, todo, in-progress, in-review); ignored for complete, wont-do, and failed. */
   thinking?: boolean;
 }
 
@@ -41,10 +38,6 @@ const STATUS_LABELS: Record<StatusIconStatus, string> = {
   decorative: "Status",
 };
 
-/**
- * This generic phase vocabulary's mapping onto the shared appearance names. The
- * tuple each name resolves to belongs to `status-icon-primitives`.
- */
 const STATUS_APPEARANCE: Record<StatusIconStatus, StatusAppearance> = {
   backlog: "dashed-ring",
   todo: "empty-ring",
@@ -55,8 +48,6 @@ const STATUS_APPEARANCE: Record<StatusIconStatus, StatusAppearance> = {
   complete: "success-check",
   "wont-do": "foreground-x",
   failed: "destructive-bolt",
-  // Also the unknown-status fallback below: an unrecognized status renders as a
-  // muted marker rather than an empty "todo" circle.
   decorative: "muted-half-ring",
 };
 

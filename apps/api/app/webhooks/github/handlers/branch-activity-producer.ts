@@ -18,7 +18,6 @@ import {
 } from "@/app/branches/pull-request-lifecycle-activity";
 import { isRecord } from "@/lib/type-guards";
 
-/** GitHub webhook event names considered by the Branch activity producer. */
 export const GitHubBranchActivityEventName = {
   CheckRun: "check_run",
   DeploymentStatus: "deployment_status",
@@ -32,7 +31,6 @@ export const GitHubBranchActivityEventName = {
 export type GitHubBranchActivityEventName =
   (typeof GitHubBranchActivityEventName)[keyof typeof GitHubBranchActivityEventName];
 
-/** GitHub action literals used by the bounded producer decision table. */
 export const GitHubBranchActivityAction = {
   Closed: "closed",
   Completed: "completed",
@@ -48,7 +46,6 @@ export const GitHubBranchActivityAction = {
 export type GitHubBranchActivityAction =
   (typeof GitHubBranchActivityAction)[keyof typeof GitHubBranchActivityAction];
 
-/** Discriminator returned by the pure webhook-to-atom mapping boundary. */
 export const GitHubBranchActivityMappingStatus = {
   Mapped: "mapped",
   NoWrite: "no_write",
@@ -56,7 +53,6 @@ export const GitHubBranchActivityMappingStatus = {
 export type GitHubBranchActivityMappingStatus =
   (typeof GitHubBranchActivityMappingStatus)[keyof typeof GitHubBranchActivityMappingStatus];
 
-/** Terminal result discriminator returned by the persistence boundary. */
 export const GitHubBranchActivityProductionStatus = {
   NoWrite: GitHubBranchActivityMappingStatus.NoWrite,
   Persisted: "persisted",
@@ -64,7 +60,6 @@ export const GitHubBranchActivityProductionStatus = {
 export type GitHubBranchActivityProductionStatus =
   (typeof GitHubBranchActivityProductionStatus)[keyof typeof GitHubBranchActivityProductionStatus];
 
-/** Exact reasons a GitHub delivery can terminate without an activity write. */
 export const GitHubBranchActivityNoWriteReason = {
   InvalidAttribution: "invalid_attribution",
   InvalidAuthoritativeTimestamp: "invalid_authoritative_timestamp",
@@ -84,51 +79,32 @@ export const GitHubBranchActivityNoWriteReason = {
 export type GitHubBranchActivityNoWriteReason =
   (typeof GitHubBranchActivityNoWriteReason)[keyof typeof GitHubBranchActivityNoWriteReason];
 
-/** Unknown-at-runtime inputs required to map one authenticated GitHub delivery. */
 export type GitHubBranchActivityProducerInput = {
   eventName: unknown;
   deliveryId: unknown;
   payload: unknown;
   attribution: unknown;
-  /**
-   * ISS-10009: the push's own line delta, resolved by the caller against the
-   * provider compare. Absent or unparseable means UNKNOWN and is written as
-   * null — this mapper never derives a count from the payload, because the push
-   * payload carries none.
-   */
   pushLineDelta?: unknown;
-  /**
-   * ISS-10009: the immutable base the delta above was measured against, when
-   * the caller read one. It WINS over the payload's `before`, which names the
-   * branch's previous tip rather than the compared range: on a branch create it
-   * is the all-zero sha, and on a force-push it is a tip the diff never saw.
-   * Absent means no compare was read, and the payload's `before` stands.
-   */
   pushBaseSha?: unknown;
 };
 
-/** Typed fail-closed outcome for an unmappable or rejected delivery. */
 export type GitHubBranchActivityNoWrite = {
   status: typeof GitHubBranchActivityMappingStatus.NoWrite;
   reason: GitHubBranchActivityNoWriteReason;
 };
 
-/** Canonical atom plus its already-resolved organization and Branch scope. */
 export type GitHubBranchActivityMapped = {
   status: typeof GitHubBranchActivityMappingStatus.Mapped;
   organizationId: string;
   branchArtifactId: string;
   atom: BranchActivityAtom;
-  /** Set only for push deliveries; written to the atom's additive columns. */
   pushEvidence?: BranchActivityPushEvidence;
 };
 
-/** Pure mapping result before any database access occurs. */
 export type GitHubBranchActivityMappingResult =
   | GitHubBranchActivityMapped
   | GitHubBranchActivityNoWrite;
 
-/** Terminal persistence result for one authenticated GitHub delivery. */
 export type GitHubBranchActivityProductionResult =
   | GitHubBranchActivityNoWrite
   | {
@@ -138,14 +114,6 @@ export type GitHubBranchActivityProductionResult =
         | typeof BranchActivityPersistStatus.Replayed;
     };
 
-/**
- * Map one authenticated GitHub delivery to a canonical Branch activity atom.
- *
- * The mapper accepts runtime-unknown payloads deliberately and fails closed.
- * Only event/action-specific provider occurrence times are eligible; request
- * receipt time, generic resource update time, repository push time, and commit
- * time are never consulted.
- */
 export function mapGitHubBranchActivity(
   input: GitHubBranchActivityProducerInput
 ): GitHubBranchActivityMappingResult {
@@ -180,23 +148,6 @@ export function mapGitHubBranchActivity(
   };
 }
 
-/**
- * Build the atom for one mapped delivery.
- *
- * PR lifecycle deliveries are keyed by the occurrence they report rather than
- * by the delivery that carried it, so the same opened/merged/closed event
- * observed again — by a redelivery, or by the non-webhook backfill and
- * settlement writers — replays the one immutable row instead of adding a
- * second copy under a second identity space. Every other lane keeps the
- * delivery identity, which is the only occurrence key those events have.
- *
- * This lane deliberately does not run the batch writer's legacy `:closed`
- * reconciliation. That reconciliation exists for rows keyed without the close
- * time, a form that never reached `main` — the timestamped key and the
- * reconciliation landed in the same commit (ISS-6421) — and a close webhook
- * only ever reports a close happening now, so it cannot carry an occurrence
- * old enough to have one.
- */
 function mappedAtom(
   deliveryId: string,
   selection: ActivitySelection,
@@ -223,12 +174,6 @@ function mappedAtom(
   };
 }
 
-/**
- * Map and persist one delivery through the canonical Branch writer.
- *
- * The writer joins an ambient `withDb.tx` when the handler already owns one;
- * otherwise it opens the single Branch-owned transaction itself.
- */
 export function persistGitHubBranchActivity(
   input: GitHubBranchActivityProducerInput
 ): Promise<GitHubBranchActivityProductionResult> {
@@ -605,15 +550,12 @@ type ActivitySelection = {
   source: ActivitySource;
   attributionKind: BranchActivityAttributionKind;
   occurredAt: string;
-  /** Set only for PR lifecycle events, which key by occurrence not delivery. */
   occurrence?: PullRequestLifecycleOccurrence;
-  /** Set only for push deliveries (ISS-10009). */
   pushEvidence?: BranchActivityPushEvidence;
 };
 
 type ActivitySelectionResult = ActivitySelection | GitHubBranchActivityNoWrite;
 
-/** The caller's push compare, still unknown-at-runtime (ISS-10009). */
 type RawPushCompare = { baseSha: unknown; lineDelta: unknown };
 
 type DeliveryParseResult =
@@ -624,12 +566,6 @@ type TimestampParseResult =
   | { ok: true; value: string }
   | { ok: false; reason: GitHubBranchActivityNoWriteReason };
 
-/**
- * The success arm carries the atom attribution already built, because this is
- * the only place `pullRequestDetailId` is narrowed to a string for the
- * PullRequest kind. Returning the raw id instead would hand the caller an
- * invariant the compiler could not check.
- */
 type AttributionParseResult =
   | {
       ok: true;
@@ -653,19 +589,6 @@ const eventNames = new Set<string>(
   Object.values(GitHubBranchActivityEventName)
 );
 
-/**
- * Select the per-push atom (ISS-10009, operator ruling 1).
- *
- * `occurredAt` is the NEWEST `commits[].timestamp`, the only occurrence time a
- * push has. A ZERO-COMMIT push — a branch delete, or a force-push to an already
- * existing sha — carries none, so it writes no row rather than adopting receipt
- * time. That rule is enforced HERE and not left to the timestamp fold: the fold
- * also reads `head_commit`, which a zero-commit delivery still populates with
- * the branch's prior tip, so folding first would time a row by a commit this
- * push did not carry. The lane is `push_loc`, excluded from
- * `canonicalBranchActivitySources` so it cannot reach the Last-active aggregate
- * the Branches list sorts on.
- */
 function selectPushActivity(
   root: UnknownRecord | undefined,
   pushCompare: RawPushCompare
@@ -697,19 +620,6 @@ function selectPushActivity(
   };
 }
 
-/**
- * The newest parseable commit timestamp in the payload, normalized to UTC.
- *
- * Commits arrive in push order, which is NOT timestamp order — a rebase, a
- * cherry-pick, or a skewed client clock reorders them — so the newest is
- * computed, never taken positionally. `head_commit` is folded in beside the
- * array because `commits[]` is TRUNCATED: `webhook-body-caps.test.ts` records a
- * 400-commit push arriving with 20 entries plus a separate `head_commit`, so
- * reading the array alone would compute a confident time from a capped set.
- * A payload carrying no timestamp at all is a different failure from one whose
- * every timestamp is unparseable, and the two reasons are kept apart so the
- * second is visibly a provider defect.
- */
 function newestCommitTimestamp(
   commits: readonly unknown[],
   headCommit: unknown
@@ -739,5 +649,4 @@ function newestCommitTimestamp(
   return { ok: true, value: new Date(newest).toISOString() };
 }
 
-/** Push commit times carry a local offset; every other lane's time is UTC. */
 const pushCommitTimestampSchema = z.iso.datetime({ offset: true });

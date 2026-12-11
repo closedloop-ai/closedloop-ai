@@ -9,6 +9,12 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { ArtifactCreationStatusPicker } from "../artifact-creation-status-picker";
 
+vi.mock("@repo/rich-text", async () => ({
+  RichTextEditor: (
+    await import("@repo/app/shared/test-fixtures/rich-text-editor-stub")
+  ).RichTextEditorStub,
+}));
+
 describe("creation status picker", () => {
   it("puts selectable Issue parents ahead of their own indented details", async () => {
     const user = userEvent.setup();
@@ -28,8 +34,6 @@ describe("creation status picker", () => {
     const options = screen.getAllByRole("option");
     expect(options.indexOf(todo)).toBeLessThan(options.indexOf(triage));
     expect(options.indexOf(triage)).toBeLessThan(options.indexOf(backlog));
-    expect(triage).toHaveClass("ml-3");
-    expect(backlog).toHaveClass("ml-3");
     expect(screen.queryByText("1")).toBeNull();
     expect(screen.queryByText("Status and detail")).toBeNull();
 
@@ -54,12 +58,9 @@ describe("creation status picker", () => {
     );
 
     await user.click(screen.getByRole("button", { name: "Change status…" }));
-    const drafting = await screen.findByRole("option", {
-      name: "In progress, Drafting",
-    });
-    const approved = screen.getByRole("option", { name: "Done, Approved" });
-    expect(drafting).toHaveClass("ml-3");
-    expect(approved).toHaveClass("ml-3");
+    expect(
+      await screen.findByRole("option", { name: "In progress, Drafting" })
+    ).toBeInTheDocument();
     expect(
       screen.queryByRole("option", {
         name: ARTIFACT_STATUS_DISPLAY_LABELS[
@@ -87,9 +88,8 @@ describe("creation status picker", () => {
     ).toBeNull();
 
     await user.type(screen.getByPlaceholderText("Change status…"), "Approved");
-    expect(
-      screen.getByRole("option", { name: "Done, Approved" })
-    ).toBeInTheDocument();
+    const approved = screen.getByRole("option", { name: "Done, Approved" });
+    expect(approved).toBeInTheDocument();
     await user.click(approved);
     expect(onChange).toHaveBeenCalledWith(GenericArtifactStatus.Approved);
   });

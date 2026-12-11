@@ -47,9 +47,6 @@ describe("organizationIdentityDraftState", () => {
   });
 
   it("does not open dirty against a STORED name that carries whitespace", () => {
-    // Only the draft used to be trimmed, so a stored "  Acme  " differed from
-    // the trimmed draft the moment the form mounted: Save came up enabled and
-    // submitted a rename nobody typed.
     const stored = { name: "  Acme  ", slug: "acme" };
     const state = draft({ name: stored.name, organization: stored });
 

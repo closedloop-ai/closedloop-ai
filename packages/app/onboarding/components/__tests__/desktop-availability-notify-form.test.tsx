@@ -9,16 +9,6 @@ import {
   DesktopAvailabilityNotifyStatus,
 } from "../desktop-availability-notify-form";
 
-/**
- * ISS-12364: the five states the ticket names — initial, invalid email,
- * submitting, success, submission error with a retry — and the accessibility
- * contract each one owes: a labelled field, a message the field is described by
- * and that is announced, and a submit control that is busy and disabled while
- * the host's request is in flight.
- *
- * The copy is marker strings, not product words: the component takes every
- * word as a prop, and these cases are about which slot renders when.
- */
 const COPY = {
   emailLabel: "slot:emailLabel",
   explanation: "slot:explanation",
@@ -59,7 +49,6 @@ function renderForm(
   };
 }
 
-/** Clicks and lets the host's promise settle inside `act`. */
 async function press(element: HTMLElement) {
   await act(async () => {
     fireEvent.click(element);
@@ -81,8 +70,6 @@ describe("DesktopAvailabilityNotifyForm (ISS-12364)", () => {
     expect(field.getAttribute("type")).toBe("email");
     expect(field.getAttribute("autocomplete")).toBe("email");
     expect(field.getAttribute("aria-invalid")).toBeNull();
-    // The explanation is what the field is described by, so the purpose is
-    // read out before the reader submits.
     const describedBy = field.getAttribute("aria-describedby") ?? "";
     const explanation = screen.getByText(COPY.explanation);
     expect(describedBy.split(" ")).toContain(explanation.id);
@@ -149,7 +136,6 @@ describe("DesktopAvailabilityNotifyForm (ISS-12364)", () => {
     expect(button.hasAttribute("disabled")).toBe(true);
     expect(field.hasAttribute("readonly")).toBe(true);
 
-    // A second submit while in flight does not send a second request.
     fireEvent.submit(form() as HTMLFormElement);
     expect(onSubmit).toHaveBeenCalledTimes(1);
 
@@ -190,12 +176,6 @@ describe("DesktopAvailabilityNotifyForm (ISS-12364)", () => {
     expect(screen.getByRole("status").textContent).toContain(COPY.successTitle);
   });
 
-  /**
-   * marisolashgrove, review of #8983: success used to live only in the form's own
-   * state, so a reader who signed up, went Back and returned to the step got
-   * an empty form and could sign up again. The host now passes the recorded
-   * address back in.
-   */
   describe("when the host has already recorded an address", () => {
     it("opens on the confirmation, with no field and no call to action", () => {
       const onSubmit = vi.fn<(email: string) => Promise<void>>();
@@ -220,7 +200,6 @@ describe("DesktopAvailabilityNotifyForm (ISS-12364)", () => {
     });
 
     it("shows the confirmation again after Back then forward", async () => {
-      // The download step unmounts the form when the reader goes Back.
       function Host() {
         const [onStep, setOnStep] = useState(true);
         const [submittedEmail, setSubmittedEmail] = useState<string>();

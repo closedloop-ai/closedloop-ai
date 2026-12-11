@@ -1,31 +1,3 @@
-/**
- * @file db-host-insights-epoch-wiring.test.ts
- * @description ISS-7110 — a committed write must still advance the FEA-2055
- * insights epoch, now that the write and the cache are on different threads.
- *
- * `insights-epoch-committed-writes.test.ts` proves the store-side seam fires on
- * every committed write, but nothing there stops the wiring from simply not
- * being passed — which recreates the ISS-7110 bug exactly (an epoch that only
- * live-hook events advance, and a dashboard that re-serves pre-backfill empties
- * forever).
- *
- * ISS-8246 M1 split that wiring in two. `openSqliteAgentDatabase` now runs on
- * the store thread, where `insightsCache` does not exist, so `onCommittedWrite`
- * posts a message; the dispatcher owns the cache and applies the bump. BOTH ends
- * are pinned here, because either one alone is a green suite over a dead epoch:
- * a store that stops posting leaves the dispatcher's handler correct and never
- * called, and a dispatcher that stops bumping leaves the store's post correct
- * and ignored.
- *
- * The ORDERING half of the contract — that the bump is applied before the write's
- * own result reaches main — is executed, not scanned, in
- * `db-host-store-relay.test.ts`. This file only pins that the two ends are
- * connected at all, which no executed test can cover: neither module can be
- * imported (one registers a `process.parentPort` listener at load, the other
- * opens SQLite), so the connection is read from the AST — the same guard
- * `db-host-close-wiring.test.ts` applies to this exact file for this exact
- * reason.
- */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -61,7 +33,6 @@ function parse(file: string): SourceFile {
   );
 }
 
-/** Dotted method calls (`a.b(...)`) anywhere under `root`. */
 function methodCallsUnder(root: Node, source: SourceFile): string[] {
   const calls: string[] = [];
   const visit = (node: Node): void => {
@@ -74,7 +45,6 @@ function methodCallsUnder(root: Node, source: SourceFile): string[] {
   return calls;
 }
 
-/** Initializer source text of every `<name>:` property assignment in `source`. */
 function propertyInitializers(source: SourceFile, name: string): string[] {
   const initializers: string[] = [];
   forEachChild(source, function visit(node: Node): void {
@@ -86,7 +56,6 @@ function propertyInitializers(source: SourceFile, name: string): string[] {
   return initializers;
 }
 
-/** Dotted method calls inside every `<name>:` property initializer in `source`. */
 function callsUnderProperty(source: SourceFile, name: string): string[] {
   const calls: string[] = [];
   forEachChild(source, function visit(node: Node): void {

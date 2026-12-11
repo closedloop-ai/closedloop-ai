@@ -22,18 +22,7 @@ import {
 
 export { EMPTY_RING_TRACK_COLOR } from "./internal/status-icon-shared";
 
-/**
- * Generic, domain-agnostic building blocks for status icons: a progress ring
- * (`StatusRing`), a filled glyph circle (`FilledStatusCircle`), and a
- * no-measure dash (`StatusDash`).
- *
- * These render only from visual props — they know nothing about Documents,
- * Features, or any other domain vocabulary. Domain status-icon components
- * (`@repo/app/documents/components/*-status-icon`) map a domain status to one
- * of these primitives. Keep this file free of domain concepts.
- */
 
-/** Glyph rendered inside a filled status circle. */
 export type StatusGlyph = "check" | "x" | "swap" | "exclamation" | "bolt";
 
 const STATUS_GLYPHS: Record<StatusGlyph, (fill: string) => React.ReactNode> = {
@@ -46,31 +35,16 @@ const STATUS_GLYPHS: Record<StatusGlyph, (fill: string) => React.ReactNode> = {
 
 interface StatusRingProps
   extends Omit<React.SVGAttributes<SVGSVGElement>, "color"> {
-  /** Fill amount, 0–100. 0 renders an empty (or dashed) track. */
   percentage: number;
-  /** Arc + inner-pie color (e.g. "var(--progress-foreground)"). */
   color: string;
-  /** Accessible label for the icon. */
   label: string;
-  /** Dashed track — the "backlog" look. */
   dashed?: boolean;
-  /**
-   * Spinning arc for AI/agent processing. Replaces the progress arc; the inner
-   * pie stays visible. Intended for non-terminal states only.
-   */
   thinking?: boolean;
-  /** Icon size in pixels (default 16). */
   size?: 16 | 20;
-  /** Override the track (background circle) color. Defaults to var(--progress). */
   trackColor?: string;
-  /** Override the ring track/arc stroke width. Defaults to 2. */
   ringStrokeWidth?: number;
 }
 
-/**
- * Circular progress ring: an outer track, an outer progress arc, and an inner
- * pie that together read as a percentage-complete marker.
- */
 export function StatusRing({
   percentage,
   color,
@@ -102,7 +76,6 @@ export function StatusRing({
       width={size}
       {...props}
     >
-      {/* Outer track circle */}
       <circle
         cx={CENTER}
         cy={CENTER}
@@ -112,7 +85,6 @@ export function StatusRing({
         strokeDasharray={dashed ? "3 3" : undefined}
         strokeWidth={sw}
       />
-      {/* Outer progress arc — hidden when thinking (replaced by spinner) */}
       {!thinking && hasArc && (
         <circle
           className="transition-all duration-300 ease-in-out"
@@ -128,7 +100,6 @@ export function StatusRing({
           transform={`rotate(-90 ${CENTER} ${CENTER})`}
         />
       )}
-      {/* Thinking spinner — replaces outer progress arc */}
       {thinking && (
         <circle
           className="origin-center animate-spin"
@@ -142,7 +113,6 @@ export function StatusRing({
           strokeWidth={sw}
         />
       )}
-      {/* Inner filled pie — always visible for arc states */}
       {hasArc && (
         <circle
           className="transition-all duration-300 ease-in-out"
@@ -162,17 +132,12 @@ export function StatusRing({
 }
 
 interface FilledStatusCircleProps extends React.SVGAttributes<SVGSVGElement> {
-  /** Which glyph to render inside the filled circle. */
   glyph: StatusGlyph;
-  /** Circle fill color. The glyph is drawn in var(--background). */
   fill: string;
-  /** Accessible label for the icon. */
   label: string;
-  /** Icon size in pixels (default 16). */
   size?: 16 | 20;
 }
 
-/** Solid-filled circle with a centered white glyph — used for terminal states. */
 export function FilledStatusCircle({
   glyph,
   fill,
@@ -200,35 +165,11 @@ export function FilledStatusCircle({
 
 interface StatusDashProps
   extends Omit<React.SVGAttributes<SVGSVGElement>, "color"> {
-  /** Accessible label for the icon. Names what has nothing to measure. */
   label: string;
-  /** Icon size in pixels (default 16). */
   size?: 16 | 20;
-  /**
-   * Dash color. Defaults to the muted no-measure tone — the only tone this mark
-   * has needed so far. Exposed like `StatusRing.color` / `FilledStatusCircle.fill`
-   * so a caller that needs a different tone tunes THIS primitive instead of
-   * hand-rolling a second `<line>` next to it.
-   */
   color?: string;
 }
 
-/**
- * A single muted dash, centered in the same box a `StatusRing` occupies - the
- * mark for a population with nothing to measure (a zero denominator), as
- * opposed to a real zero.
- *
- * Why a dash and not another ring variant: every ring on this surface, dashed
- * or solid, faint or muted, is the same silhouette. At 16px a dashed-vs-solid
- * or faint-vs-muted delta is a texture difference the eye loses in a dense
- * table, which leaves the tooltip carrying the meaning and the glyph as
- * decoration. A dash reads as a different SHAPE at any size, in either theme,
- * so it cannot be mistaken for a backlog ring or a 0% ring. It is also the more
- * honest mark: a ring implies a measurable denominator, and there isn't one.
- *
- * Same viewBox and box size as the ring, so it drops into a ring's slot without
- * reflowing the row.
- */
 export function StatusDash({
   label,
   size = 16,
@@ -261,41 +202,23 @@ export function StatusDash({
   );
 }
 
-/**
- * A single visual treatment for a status mark: which primitive draws it and the
- * visual props that primitive needs. Purely visual — no member names a domain
- * status, so this stays inside the package's domain-free scope rule.
- */
 type StatusIconTreatment =
   | {
       readonly kind: "glyph";
       readonly glyph: StatusGlyph;
-      /** CSS-var fill token for the circle. */
       readonly fill: string;
     }
   | {
       readonly kind: "ring";
-      /** CSS-var arc/inner-pie token. Inert where `percentage` is 0. */
       readonly color: string;
-      /** Fill amount, 0-100. Stated on every arm, like `StatusRing` requires. */
       readonly percentage: number;
-      /** Dashed track — the lowest-commitment ring. */
       readonly dashed?: boolean;
-      /** Track (background circle) color override. */
       readonly trackColor?: string;
-      /** Ring track/arc stroke width override. */
       readonly ringStrokeWidth?: number;
     };
 
-/** Arc/inner-pie tone every measurable ring in this family draws. */
 export const PROGRESS_RING_COLOR = "var(--progress-foreground)";
 
-/**
- * The named visual vocabulary a status mark can take, keyed by what it DRAWS
- * rather than by what any one domain calls it. This layer owns the tuple; a
- * domain adapter owns which name each of its statuses maps to and that status's
- * label. A glyph name states the token it paints, so the two cannot drift.
- */
 export type StatusAppearance =
   | "dashed-ring"
   | "blank-ring"
@@ -318,10 +241,6 @@ const STATUS_APPEARANCES: Record<StatusAppearance, StatusIconTreatment> = {
     percentage: 0,
     dashed: true,
   },
-  // Parts from `empty-ring` on track tone alone — about 1.5:1 between two
-  // identical silhouettes, so the pair does NOT separate at 16px and nothing
-  // here claims it does. Only a domain adapter's unknown-status fallback
-  // reaches it, and their maps exclude it by type.
   "blank-ring": { kind: "ring", color: PROGRESS_RING_COLOR, percentage: 0 },
   "empty-ring": {
     kind: "ring",
@@ -329,10 +248,6 @@ const STATUS_APPEARANCES: Record<StatusAppearance, StatusIconTreatment> = {
     percentage: 0,
     trackColor: SHARED_EMPTY_RING_TRACK_COLOR,
   },
-  // Half and three-quarter stops use 48.5 and 73.5, not 50 and 75: the
-  // arc's round `strokeLinecap` overshoots by half a stroke at each end.
-  // Quarter stays at 25 because the small arc needs the named stop more than
-  // the optical correction. One edit here repoints every family drawing it.
   "quarter-ring": {
     kind: "ring",
     color: PROGRESS_RING_COLOR,
@@ -345,8 +260,6 @@ const STATUS_APPEARANCES: Record<StatusAppearance, StatusIconTreatment> = {
     percentage: 73.5,
   },
   "full-ring": { kind: "ring", color: PROGRESS_RING_COLOR, percentage: 100 },
-  // Muted tone, thinner stroke, and the same 48.5% geometry as `half-ring` —
-  // so it does read as a position, which is why the name says `half`.
   "muted-half-ring": {
     kind: "ring",
     color: "var(--muted-foreground)",
@@ -362,10 +275,6 @@ const STATUS_APPEARANCES: Record<StatusAppearance, StatusIconTreatment> = {
   },
   "foreground-x": { kind: "glyph", glyph: "x", fill: "var(--foreground)" },
   "ai-swap": { kind: "glyph", glyph: "swap", fill: "var(--ai)" },
-  // Within the artifact status families, the only mark for
-  // terminal-and-went-wrong — so it parts from `foreground-x` and
-  // `warning-exclamation` on SHAPE, not hue alone (WCAG 1.4.1). Other
-  // vocabularies pair differently; see the ledger.
   "destructive-bolt": {
     kind: "glyph",
     glyph: "bolt",
@@ -373,38 +282,18 @@ const STATUS_APPEARANCES: Record<StatusAppearance, StatusIconTreatment> = {
   },
 };
 
-/**
- * Every appearance name, at runtime. A `Record<StatusAppearance, …>` is checked
- * by `tsc`, which a vitest run does not invoke — so a consumer covering the
- * whole vocabulary derives its list here instead of hand-copying the union and
- * silently going one short.
- */
 export const STATUS_APPEARANCE_NAMES = Object.keys(
   STATUS_APPEARANCES
 ) as readonly StatusAppearance[];
 
 interface StatusAppearanceIconProps
   extends Omit<React.SVGAttributes<SVGSVGElement>, "color" | "fill"> {
-  /** Which named visual treatment to draw. */
   appearance: StatusAppearance;
-  /** Accessible label for the icon. The caller's vocabulary, not this layer's. */
   label: string;
-  /** Icon size in pixels (default 16). */
   size?: 16 | 20;
-  /** Spinning arc for AI/agent processing. Ignored by glyph appearances. */
   thinking?: boolean;
 }
 
-/**
- * Draws one named {@link StatusAppearance}. This is the single seam every
- * status-icon family renders through, so a change to what an appearance draws
- * lands on all of them at once instead of on whichever copy was edited.
- *
- * The registry supplies defaults, then `props` spreads last to preserve the
- * public wrapper API's historical escape hatch for deliberate SVG overrides.
- * Omitting `color` and `fill` still rejects the literal form; a spread of a
- * wider object can override visual props by design.
- */
 export function StatusAppearanceIcon({
   appearance,
   label,

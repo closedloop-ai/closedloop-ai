@@ -176,7 +176,6 @@ describe("portable telemetry interval owner admission", () => {
   });
 });
 
-/** Synthetic artifacts exercise the executed AST decision without scanning production source. */
 function builtFixture(source: string) {
   const root = realpathSync(
     mkdtempSync(path.join(tmpdir(), "telemetry-owner-"))

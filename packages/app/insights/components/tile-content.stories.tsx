@@ -74,10 +74,6 @@ const prByRepoTile: TileDescriptor = {
   grid: { w: 6, h: 4 },
 };
 
-/**
- * FEA-2993 first slice: with the `emergent` flag on, the "Merged PRs by
- * repository" bars become selectable and reveal a per-repo segment summary.
- */
 export const RepoSegmentDrilldown: Story = {
   args: {
     sections: makeRepoSections([

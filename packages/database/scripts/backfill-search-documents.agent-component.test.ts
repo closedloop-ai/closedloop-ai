@@ -1,9 +1,3 @@
-/**
- * FEA-4011 Slice A — DB-free unit tests for the agent-component corpus of the
- * `search_document` backfill. Shares the in-memory `SearchBackfillClient` fake
- * and record factories with the other corpus suites via the fixtures module.
- */
-
 import {
   encodeComponentSlug,
   routableComponentSlug,
@@ -45,7 +39,6 @@ describe("runSearchDocumentBackfill — agent-component corpus (FEA-4011 Slice A
       entityId: "ac1",
       title: "Design Review",
       body: "runs a design review pass",
-      // slug is built via the shared SSOT codec.
       slug: encodeComponentSlug("skill", "design-review", "Design Review"),
       entitySubtype: "skill",
       projectId: null,
@@ -62,14 +55,12 @@ describe("runSearchDocumentBackfill — agent-component corpus (FEA-4011 Slice A
       artifacts: [],
       projects: [],
       agentComponents: [
-        // name null → falls to componentKey.
         agentComponent({
           id: "byKey",
           name: null,
           componentKey: "my-command",
           externalComponentId: "ext-byKey",
         }),
-        // name + componentKey null → falls to externalComponentId.
         agentComponent({
           id: "byExt",
           name: null,
@@ -126,7 +117,6 @@ describe("runSearchDocumentBackfill — agent-component corpus (FEA-4011 Slice A
 
     await runSearchDocumentBackfill(fake.client);
 
-    // Two orgs → two distinct rows; re-run is a no-op on contents.
     expect(sizeAfterFirst).toBe(2);
     expect(fake.store.size).toBe(2);
     for (const [key, row] of fake.store) {
@@ -159,11 +149,8 @@ describe("runSearchDocumentBackfill — agent-component corpus (FEA-4011 Slice A
     const row = store.get(
       `${ORG_A}|${SearchEntityType.AgentComponent}|noIdentity`
     );
-    // An empty identity encodes to `tool::`, which cannot route — the codec
-    // returns null so the projection stores SQL NULL and the hit is a non-link.
     expect(routableComponentSlug("tool", null, null)).toBeNull();
     expect(row?.slug).toBeNull();
-    // Title still falls back to the external id so the row is searchable.
     expect(row?.title).toBe("ext-noIdentity");
   });
 
@@ -175,16 +162,12 @@ describe("runSearchDocumentBackfill — agent-component corpus (FEA-4011 Slice A
       agentComponents: [record],
     });
 
-    // First run indexes the live component.
     const first = await runSearchDocumentBackfill(fake.client);
     expect(first.staleAgentComponentsRemoved).toBe(0);
     expect(
       fake.store.has(`${ORG_A}|${SearchEntityType.AgentComponent}|wasLive`)
     ).toBe(true);
 
-    // The component is uninstalled between runs. The upsert path no longer
-    // touches it (filtered by uninstalledAt), so only the anti-join cleanup can
-    // prune the now-stale projection row it left behind.
     record.uninstalledAt = AT;
 
     const second = await runSearchDocumentBackfill(fake.client);

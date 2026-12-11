@@ -6,29 +6,10 @@ import type { Client } from "pg";
 import type { ArtifactType } from "../../generated/enums";
 import { LoopCommand } from "../../generated/enums";
 
-/**
- * Fixtures shared by the `search_document` one-time-repair integration suites
- * (ISS-9665, ISS-9938), which all execute a SHIPPED migration file against real
- * Postgres rather than a transcription of it.
- *
- * The harness half is what makes that possible: reading the file off disk and
- * handing it to the server verbatim means a copy of the statement inside a test
- * would keep passing after someone edited the migration, which is the one
- * regression those suites exist to prevent.
- */
-
-/**
- * The shipped ceiling and the declaration it lives on. Named here so a
- * guard-abort case can lower it with ONE substitution off the shipped bytes
- * rather than transcribing a predicate. Every repair migration in this family
- * declares the constant identically.
- */
 export const CEILING_DECLARATION = "max_inline_rows CONSTANT bigint";
 export const SHIPPED_CEILING = "250000";
-/** Small enough to seed past, large enough that `+ 1` is not the only margin. */
 export const TEST_CEILING = 2;
 
-/** `updated_at` mirrors the source's own timestamp, so the fixture pins it. */
 export const PROJECTED_UPDATED_AT = "2026-01-01T00:00:00Z";
 
 export type ProjectionRow = {
@@ -52,12 +33,6 @@ export function shippedMigrationSql(migration: string): string {
   );
 }
 
-/**
- * The shipped file with only the ceiling constant replaced. Everything else —
- * the candidate CTE, the write, the re-check, the RAISE — is shipped text.
- * Seeding 250,001 real rows to cross the real ceiling would take minutes and
- * prove the same thing.
- */
 export function migrationWithCeiling(
   migration: string,
   ceiling: number
@@ -67,8 +42,6 @@ export function migrationWithCeiling(
     `${CEILING_DECLARATION} := ${SHIPPED_CEILING}`,
     `${CEILING_DECLARATION} := ${ceiling}`
   );
-  // A substitution that silently matched nothing would make the caller assert
-  // the ordinary success path while claiming to test the abort.
   if (lowered === shipped) {
     throw new Error(`${migration}: ceiling declaration not found to lower`);
   }
@@ -128,7 +101,6 @@ export async function seedArtifact(
   return artifactId;
 }
 
-/** `userId` is optional so a caller can put two loops under the same user. */
 export async function seedLoop(
   client: Client,
   organizationId: string,

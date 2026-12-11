@@ -190,8 +190,6 @@ describe("readWithInstallationClient", () => {
     const defect = new Error("mapper bug");
     const read = vi.fn().mockRejectedValue(defect);
 
-    // A throw from the read is a bug, not a provider outage; misreporting it as
-    // ProviderUnavailable would hide it behind a retry.
     await expect(readWithInstallationClient("install-1", read)).rejects.toBe(
       defect
     );

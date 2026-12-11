@@ -1,8 +1,3 @@
-/**
- * ISS-11212 (PLN-2122 Step 5): which pull requests one cron run reconciles,
- * in what order, and that one pull request's failure does not stop the rest.
- * The reconcile itself is stubbed; its own suite covers what it writes.
- */
 import { GitHubPRState, withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -66,14 +61,6 @@ async function setPullRequest(
   );
 }
 
-/**
- * The due scan is global and takes `RECONCILE_PR_COMMENTS_BATCH` rows, so open
- * pull requests other suites committed to the shared integration database
- * (never attempted, so they sort first) can fill the batch ahead of this
- * case's own. Leasing every other org's open pull request inside the case's
- * rolled-back transaction leaves the scan only this case's rows to order.
- * A lease, not an attempt stamp, so the overdue count is unchanged.
- */
 async function leaseOtherOrgsPullRequests(
   organizationId: string
 ): Promise<void> {
@@ -99,10 +86,6 @@ async function seedScopes(
   return scopes;
 }
 
-/**
- * One pull request per side of each due-scan condition. Overdue: `never`,
- * `older`, `newer`, `leased`, `failedRecently`.
- */
 async function seedFloorScopes(organizationId: string) {
   const [never, older, newer, recent, failedRecently, closed, leased] =
     await seedScopes(organizationId, 7);
@@ -215,8 +198,6 @@ describeIfDb("runPullRequestCommentReconcile", () => {
         commentsReconciledAt: new Date(Date.now() - 2 * HOUR),
       });
       await leaseOtherOrgsPullRequests(organizationId);
-      // What a failed reconcile leaves behind: no reconciled marker, a
-      // released lease, and the attempt stamped on release.
       reconcileMock.mockImplementation(
         async (input: { pullRequestDetailId: string }) => {
           await withDb((db) =>
@@ -251,8 +232,6 @@ describeIfDb("runPullRequestCommentReconcile", () => {
       const first = await takenBy();
       const second = await takenBy();
 
-      // More of ours are due than one batch holds, so some wait for the second
-      // run; they and the long-reconciled one go before any that just failed.
       const leftOut = failing
         .map((scope) => scope.pullRequestDetailId)
         .filter((id) => !first.includes(id))

@@ -1,16 +1,6 @@
 import { Result } from "@repo/api/src/types/result";
 import ConnectionParameters from "pg/lib/connection-parameters";
 
-/**
- * ISS-12017: the refusals the vibe seed decides before it creates any database
- * client. The seed writes thousands of rows into whatever `--database-url`
- * names, so it only ever accepts a local throwaway database carrying the
- * `control_` prefix that control's isolated stacks create and drop
- * (`.claude/skills/control/scripts/stack-db.ts`). The shared developer database
- * and the perf lane's `closedloop_perf` both fail the prefix check.
- */
-
-/** The prefix every throwaway database control creates; the vibe seed accepts nothing else. */
 export const VIBE_DATABASE_PREFIX = "control_";
 
 const LOCAL_DATABASE_HOSTS: ReadonlySet<string> = new Set([
@@ -18,12 +8,6 @@ const LOCAL_DATABASE_HOSTS: ReadonlySet<string> = new Set([
   "127.0.0.1",
 ]);
 
-/**
- * ISS-12043: connection-string query parameters that move the connection off
- * the URL's own host. `pg` copies every query parameter into its config, so
- * `?host=` replaces the host the URL names and `?port=` its port; libpq-based
- * tools also honor `hostaddr`. Any of them is refused rather than resolved.
- */
 const REDIRECTING_PARAMETERS: readonly string[] = ["host", "hostaddr", "port"];
 
 const POSTGRES_PROTOCOLS: ReadonlySet<string> = new Set([
@@ -50,12 +34,6 @@ export type VibeSeedDatabaseTarget = {
   databaseName: string;
 };
 
-/**
- * Accept only `localhost`/`127.0.0.1` and a database name starting with
- * {@link VIBE_DATABASE_PREFIX}, both as `pg` resolves them, with no query
- * parameter that can redirect the connection. Pure: it opens nothing, so a
- * refusal is decided before any pool or Prisma client exists.
- */
 export function checkVibeDatabaseUrl(
   databaseUrl: string | undefined
 ): Result<VibeSeedDatabaseTarget, VibeSeedRefusal> {
@@ -118,11 +96,6 @@ export function refuse<T>(
   return Result.err({ code, message });
 }
 
-/**
- * The host and database `pg` itself would connect to, from the same parser the
- * seed's pool uses (`pg.Pool({ connectionString })` in `@repo/database`).
- * Constructing the parameters opens nothing; `null` when pg cannot parse it.
- */
 function resolveConnectionTarget(
   databaseUrl: string
 ): { host: string | undefined; database: string | undefined } | null {

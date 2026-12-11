@@ -48,10 +48,6 @@ import { DELETE as deleteProject } from "@/app/projects/[id]/route";
 
 const harness = createReceiptRouteHarness();
 
-/**
- * ISS-12552: an API-key project delete or project favorite
- * records its receipt in the write's own transaction.
- */
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 project delete and favorite receipts",
   () => {

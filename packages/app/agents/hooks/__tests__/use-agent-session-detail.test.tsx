@@ -1,12 +1,14 @@
 import type { AgentSessionDetail } from "@repo/api/src/types/agent-session";
 import { render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import { artifactCommentKeys } from "../../../shared/comments/artifact-comments-cache";
+import { NO_COLLECTION_CAPABILITIES } from "../../../shared/comments/use-artifact-comments";
 import { AppCoreStoryProviders } from "../../../shared/storybook/decorators";
 import {
   createAgentSessionDetailFixture,
   populatedAgentSessionDetailFixture,
 } from "../../components/detail/agent-session-detail-fixtures";
-import { AgentSessionDetailView } from "../../components/detail/agent-session-detail-view";
+import { AgentSessionShellView } from "../../components/detail/agent-session-shell-view";
 import type { AgentSessionsDataSource } from "../../data-source/agent-sessions-data-source";
 import { AgentSessionsDataSourceProvider } from "../../data-source/provider";
 import { agentSessionKeys } from "../agent-session-keys";
@@ -117,6 +119,16 @@ describe("useAgentSessionDetail", () => {
             agentSessionKeys.detail("http", "session-detail-1"),
             populatedAgentSessionDetailFixture,
           ],
+          [
+            artifactCommentKeys.target({
+              id: populatedAgentSessionDetailFixture.id,
+            }),
+            {
+              artifactId: null,
+              capabilities: NO_COLLECTION_CAPABILITIES,
+              threads: [],
+            },
+          ],
         ]}
       >
         <DetailProbe id="session-detail-1" options={{ staleTime: 0 }} />
@@ -218,7 +230,7 @@ function DetailProbe({ id, options }: DetailProbeProps) {
   const query = useAgentSessionDetail(id, options);
 
   return (
-    <AgentSessionDetailView
+    <AgentSessionShellView
       backHref="/sessions"
       isLoading={query.isLoading}
       session={query.data}
@@ -241,6 +253,8 @@ function detailOnlySource(
 ): AgentSessionsDataSource {
   return {
     scope,
+    listPage: () => Promise.reject(new Error("listPage unused")),
+    listGroups: () => Promise.reject(new Error("listGroups unused")),
     list: () => Promise.reject(new Error("list unused")),
     detail: () => Promise.resolve(detail),
     usage: () => Promise.reject(new Error("usage unused")),

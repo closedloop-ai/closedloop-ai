@@ -10,12 +10,6 @@ import { branchActivityQueryKey } from "./branch-query-keys";
 
 type ActivityCursor = string | null;
 
-/**
- * ISS-10980: one branch's Activity feed through the active source. A source
- * without `activityPage` (desktop Local mode) never queries and reports
- * `supported: false`, which the Activity tab renders as its empty state — the
- * same contract `useSessionActivityFeed` holds for the Session tab.
- */
 export function useBranchActivityFeed(branchId: string) {
   const source = useBranchesDataSource();
   const queryContext = useBranchesQueryContext();
@@ -42,9 +36,6 @@ export function useBranchActivityFeed(branchId: string) {
       select: (data) => data.pages.flatMap((page) => page.items),
       enabled: activityPage !== undefined && branchId.length > 0,
       staleTime: 30_000,
-      // Edits invalidate only the bare detail row, so revisit the Activity tab
-      // with a fresh read even while its cached pages are fresh (PR #8506
-      // review, carried from the Session feed).
       refetchOnMount: "always",
     },
     queryContext.queryClient

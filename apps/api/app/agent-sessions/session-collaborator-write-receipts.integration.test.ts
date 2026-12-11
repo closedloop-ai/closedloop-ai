@@ -101,7 +101,7 @@ describe.skipIf(!keys().DATABASE_URL)(
       await tracker.cleanup();
     });
 
-    it("qualifies the account that committed each of the six fields and suppresses duplicate saves", async () => {
+    it("qualifies the account that committed each of the five fields and suppresses duplicate saves", async () => {
       const fixture = await seedFixture();
       const fields = [
         {
@@ -123,22 +123,6 @@ describe.skipIf(!keys().DATABASE_URL)(
           after: {
             field: ArtifactFieldEditField.ProjectId,
             value: fixture.projectId,
-            valueClassification: ArtifactFieldEditValueClassification.Reference,
-            result: ArtifactFieldEditReceiptResult.Committed,
-          },
-        },
-        {
-          field: SessionMetadataActivityField.AssigneeId,
-          body: { ownerUserId: fixture.nextOwner.id },
-          action: ArtifactActivityAction.Assignment,
-          before: {
-            field: ArtifactFieldEditField.AssigneeId,
-            value: fixture.owner.id,
-            valueClassification: ArtifactFieldEditValueClassification.Reference,
-          },
-          after: {
-            field: ArtifactFieldEditField.AssigneeId,
-            value: fixture.nextOwner.id,
             valueClassification: ArtifactFieldEditValueClassification.Reference,
             result: ArtifactFieldEditReceiptResult.Committed,
           },
@@ -246,7 +230,7 @@ describe.skipIf(!keys().DATABASE_URL)(
         fixture.organizationId,
         fixture.sessionId
       );
-      expect(receipts).toHaveLength(7);
+      expect(receipts).toHaveLength(6);
       expect(
         receipts.filter((event) => event.actorId === tagEditor.id)
       ).toEqual([
@@ -283,9 +267,6 @@ describe.skipIf(!keys().DATABASE_URL)(
           },
         },
       ]);
-      // The collaborator evidence's owner source is the session's Created by
-      // (`artifacts.created_by_id`, ISS-12251 D-4), which a reassignment does
-      // not move.
       expect(new Set(await readCollaboratorIds(fixture.sessionId))).toEqual(
         new Set([fixture.owner.id, ...editors, tagEditor.id])
       );
@@ -309,7 +290,6 @@ describe.skipIf(!keys().DATABASE_URL)(
       const before = await readState(fixture.organizationId, fixture.sessionId);
       const response = await patch(fixture.sessionId, {
         projectId: fixture.projectId.toUpperCase(),
-        ownerUserId: fixture.owner.id.toUpperCase(),
       });
       expect(response.status).toBe(200);
       expect(
@@ -333,7 +313,6 @@ describe.skipIf(!keys().DATABASE_URL)(
     it.each([
       AgentSessionPatchField.Status,
       SessionMetadataActivityField.ProjectId,
-      SessionMetadataActivityField.AssigneeId,
       SessionMetadataActivityField.Priority,
       SessionMetadataActivityField.Name,
     ])("rolls the real %s write back if its receipt fails", async (field) => {
@@ -348,9 +327,6 @@ describe.skipIf(!keys().DATABASE_URL)(
         },
         [SessionMetadataActivityField.ProjectId]: {
           projectId: fixture.projectId,
-        },
-        [SessionMetadataActivityField.AssigneeId]: {
-          ownerUserId: fixture.nextOwner.id,
         },
         [SessionMetadataActivityField.Priority]: { priority: Priority.High },
         [SessionMetadataActivityField.Name]: { name: RENAMED_NAME },
@@ -460,7 +436,7 @@ describe.skipIf(!keys().DATABASE_URL)(
     });
 
     it.each([bulkAssign, bulkAssignV2])(
-      "records only committed bulk project and owner transitions across both route versions",
+      "records only committed bulk project transitions across both route versions",
       async (route) => {
         const fixture = await seedFixture();
         const secondId = await createOwnedSession(fixture, {
@@ -471,42 +447,29 @@ describe.skipIf(!keys().DATABASE_URL)(
         auth.user = { id: editor.id, organizationId: fixture.organizationId };
         auth.authMethod = "api_key";
         const sessionIds = [fixture.sessionId, secondId];
-        for (const assignment of [
-          {
-            field: AgentSessionBulkAssignField.Project,
-            value: fixture.projectId,
-            activityField: SessionMetadataActivityField.ProjectId,
-            action: ArtifactActivityAction.FieldChange,
-          },
-          {
-            field: AgentSessionBulkAssignField.Owner,
-            value: fixture.nextOwner.id,
-            activityField: SessionMetadataActivityField.AssigneeId,
-            action: ArtifactActivityAction.Assignment,
-          },
-        ]) {
-          const body = {
-            sessionIds,
-            field: assignment.field,
-            value: assignment.value,
-          };
-          expect((await postBatch(route, body)).status).toBe(200);
-          expect((await postBatch(route, body)).status).toBe(200);
-          for (const id of sessionIds) {
-            const receipts = await readReceipts(fixture.organizationId, id);
-            expect(
-              receipts.filter((event) => event.action === assignment.action)
-            ).toEqual([
-              expect.objectContaining({
-                actorType: ArtifactActivityActorType.Agent,
-                actorId: editor.id,
-                after: expect.objectContaining({
-                  field: assignment.activityField,
-                  value: assignment.value,
-                }),
+        const body = {
+          sessionIds,
+          field: AgentSessionBulkAssignField.Project,
+          value: fixture.projectId,
+        };
+        expect((await postBatch(route, body)).status).toBe(200);
+        expect((await postBatch(route, body)).status).toBe(200);
+        for (const id of sessionIds) {
+          const receipts = await readReceipts(fixture.organizationId, id);
+          expect(
+            receipts.filter(
+              (event) => event.action === ArtifactActivityAction.FieldChange
+            )
+          ).toEqual([
+            expect.objectContaining({
+              actorType: ArtifactActivityActorType.Agent,
+              actorId: editor.id,
+              after: expect.objectContaining({
+                field: SessionMetadataActivityField.ProjectId,
+                value: fixture.projectId,
               }),
-            ]);
-          }
+            }),
+          ]);
         }
         const result = await artifactCollaboratorsService.readBatch(
           fixture.organizationId,
@@ -517,13 +480,12 @@ describe.skipIf(!keys().DATABASE_URL)(
         );
         expect(result.results).toHaveLength(2);
         for (const item of result.results) {
-          // Owner-source evidence is the session's Created by; see the first case.
           expect(
             new Set(item.collaborators.people.map((person) => person.userId))
           ).toEqual(new Set([fixture.owner.id, editor.id]));
           expect(
             await readReceipts(fixture.organizationId, item.artifactId)
-          ).toHaveLength(2);
+          ).toHaveLength(1);
         }
       }
     );
@@ -547,15 +509,15 @@ describe.skipIf(!keys().DATABASE_URL)(
           (
             await postBatch(route, {
               sessionIds: [fixture.sessionId, secondId],
-              field: AgentSessionBulkAssignField.Owner,
-              value: fixture.nextOwner.id,
+              field: AgentSessionBulkAssignField.Project,
+              value: fixture.projectId,
             })
           ).status
         ).toBe(500);
         for (const id of [fixture.sessionId, secondId]) {
-          expect((await readState(fixture.organizationId, id)).assigneeId).toBe(
-            fixture.owner.id
-          );
+          expect(
+            (await readState(fixture.organizationId, id)).projectId
+          ).toBeNull();
           expect(await readReceipts(fixture.organizationId, id)).toEqual([]);
         }
       }
@@ -644,7 +606,6 @@ async function seedFixture() {
         status: SESSION_STATUS.ACTIVE,
         priority: null,
         projectId: null,
-        // The Owner every synced session carries (ISS-12251 D-1).
         assigneeId: owner.id,
       },
     })
@@ -652,7 +613,6 @@ async function seedFixture() {
   return { organizationId, owner, nextOwner, projectId, sessionId };
 }
 
-/** A second session of the fixture's owner, assigned to them as ingest does. */
 async function createOwnedSession(
   fixture: { organizationId: string; owner: { id: string } },
   params: { label: string; metadataActivityCoverageStartedAt?: Date }
@@ -753,7 +713,6 @@ function postBatch(
   );
 }
 
-/** Actual bounded GET after real PATCH/tag writes, with a fresh non-owner actor. */
 async function readCollaboratorIds(sessionId: string) {
   const url = new URL("https://api.example.test/artifacts/collaborators");
   url.searchParams.set("artifactType", CollaboratorArtifactType.Session);
@@ -765,7 +724,7 @@ async function readCollaboratorIds(sessionId: string) {
     throw new Error(`Collaborators GET returned HTTP ${response.status}`);
   }
   const body = z
-    .object({ success: z.literal(true), data: z.unknown() })
+    .object({ success: z.literal(true), data: z.unknown().optional() })
     .parse(await response.json());
   const batch = normalizeArtifactCollaboratorBatchResponse(
     body.data,

@@ -42,8 +42,6 @@ describe("comparePriorityValues", () => {
     expect(comparePriorityValues(Priority.Medium, Priority.Medium)).toBe(0);
   });
 
-  // Seeded in lexicographic order — what a comparator reading the value
-  // spelling rather than its rank would hand back untouched.
   it("orders the raw persisted values most urgent first", () => {
     const alphabetical = ["HIGH", "LOW", "MEDIUM", "URGENT"] as const;
 
@@ -75,10 +73,6 @@ describe("comparePriorityValues", () => {
     ]);
   });
 
-  // The design system cannot import `Priority`, so it re-spells the vocabulary
-  // and no annotation catches the two sets diverging. Compare them directly:
-  // a value ranked but not persisted becomes selectable in the priority editor
-  // and is written through an API that never declared it.
   it("ranks exactly the values the persisted enum declares", () => {
     expect([...PRIORITY_VALUES_HIGHEST_FIRST].sort()).toEqual(
       Object.values(Priority).sort()

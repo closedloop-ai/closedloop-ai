@@ -24,24 +24,6 @@ import {
   ActivityTimelineRowKind,
 } from "./activity-timeline";
 
-/**
- * The Activity catalog fixtures (ISS-12117): one row per item the ISS-10994
- * activity capture inventory lists (C01–C31, the three Document projections
- * P1, P2 and P4, and a host-supplied comment CM), plus the Document, Session and
- * Branch example timelines from Nerys's brief.
- *
- * Every row is a feed item in the exact shape the write path stores and the
- * read API returns, copied from the inventory's synthetic JSON. The ids are
- * the inventory's fake UUIDs (`00000000-0000-7000-8000-…`); no real data.
- * The people (Emily Carter, Jake Morrison, Ryan Brooks), projects (Atlas,
- * Orion) and tags are invented for the stories.
- *
- * Timestamps are fixed relative to {@link ACTIVITY_FIXTURE_NOW}, and every
- * story passes that clock to the timeline, so "2 hours ago" stays "2 hours
- * ago" and dates older than a week show as dates.
- */
-
-/** The fixtures' clock: stories pass it as the timeline's `now`. */
 export const ACTIVITY_FIXTURE_NOW = new Date("2026-10-07T15:00:00.000Z");
 
 export const MINUTE = 60_000;
@@ -82,7 +64,6 @@ export const RYAN = person(
   "ryan@example.com"
 );
 
-/** An id no directory knows: the "Missing user" story's member who left. */
 export const DEPARTED_USER_ID = fakeId("000000000199");
 
 export const ATLAS = {
@@ -104,7 +85,6 @@ export const BACKEND_TAG = tag("000000000132", "backend", TagColor.Green);
 export const AUTH_TAG = tag("000000000133", "auth", TagColor.Amber);
 export const RELEASE_TAG = tag("000000000134", "release", TagColor.Teal);
 
-/** The org's tag catalog the fixture rows name. */
 export const ACTIVITY_TAGS: readonly Tag[] = [
   FRONTEND_TAG,
   DESIGN_TAG,
@@ -113,35 +93,18 @@ export const ACTIVITY_TAGS: readonly Tag[] = [
   RELEASE_TAG,
 ];
 
-/**
- * Seeds the org-user, project and tag directories the production card
- * resolves ids against, through the Storybook app-core harness
- * (`parameters.appCore.queryData`).
- */
 export const ACTIVITY_QUERY_DATA = [
   [userKeys.organizationUsers(), [EMILY, JAKE, RYAN]],
   [projectKeys.list({}), [ATLAS, ORION]],
   [tagKeys.list({}), ACTIVITY_TAGS],
 ] as const;
 
-/**
- * Portraits for the timeline's photo stories, by person (ISS-12330): copies
- * of the repo's seed portraits (DiceBear Lorelei illustrations, CC0) in
- * `apps/storybook/public/seed-avatars/` (see its README), served by the
- * Storybook at `seed-avatars/`.
- * Illustrations, not photos of real people. Relative, so they resolve under
- * the hosted Storybook's `/storybook/` path too.
- */
 export const ACTIVITY_FIXTURE_PHOTOS: Readonly<Record<string, string>> = {
   [EMILY.id]: "seed-avatars/elenamorales.svg",
   [JAKE.id]: "seed-avatars/dreyes.svg",
   [RYAN.id]: "seed-avatars/tlindqvist.svg",
 };
 
-/**
- * `ACTIVITY_QUERY_DATA` with a photo for each of `withPhotos`; everyone else
- * keeps no photo and reads as initials.
- */
 export function activityQueryDataWithPhotos(withPhotos: readonly User[]) {
   const photoIds = new Set(withPhotos.map((user) => user.id));
   const users = [EMILY, JAKE, RYAN].map((user) => ({
@@ -157,10 +120,6 @@ export function activityQueryDataWithPhotos(withPhotos: readonly User[]) {
 export const PRD_751 = fakeId("000000000150");
 const ISS_10843 = fakeId("000000000151");
 
-/**
- * The host links the stories supply (`ActivityTimeline`'s `links`). Story
- * hrefs are fragments: they show a link without leaving Storybook.
- */
 export const ACTIVITY_FIXTURE_LINKS: ActivityLinkLookups = {
   relatedArtifact: (id) => {
     if (id === PRD_751) {
@@ -180,14 +139,8 @@ export const ACTIVITY_FIXTURE_LINKS: ActivityLinkLookups = {
     return null;
   },
   versionHref: (version) => `#version-${version}`,
-  reportHref: ({ reportType }) => `#report-${reportType.toLowerCase()}`,
 };
 
-// ---------------------------------------------------------------------------
-// Row builders
-// ---------------------------------------------------------------------------
-
-/** Who wrote a row: a person, an API key owned by a person, or the system. */
 export type FixtureActor = User | "system" | { apiKeyOwner: User };
 
 function feedActor(actor: FixtureActor): ActivityFeedActor {
@@ -257,7 +210,6 @@ export function field(name: string, value: string | null) {
   return { field: name, value };
 }
 
-/** The receipt shape a bulk write leaves. */
 export function bulk(name: string, value: string | null) {
   return {
     field: name,
@@ -296,20 +248,6 @@ export function derivationRow(
   });
 }
 
-export function evaluationRow(at: Date) {
-  return activity("system", at, {
-    source: ActivityFeedItemSource.Evaluation,
-    action: null,
-    before: null,
-    after: null,
-    payload: { reportType: "PLAN" },
-  });
-}
-
-// ---------------------------------------------------------------------------
-// The catalog: one entry per inventory row
-// ---------------------------------------------------------------------------
-
 export const ActivityCatalogId = {
   C01: "C01",
   C02: "C02",
@@ -344,12 +282,10 @@ export const ActivityCatalogId = {
   C31: "C31",
   P1: "P1",
   P2: "P2",
-  P4: "P4",
 } as const;
 export type ActivityCatalogId =
   (typeof ActivityCatalogId)[keyof typeof ActivityCatalogId];
 
-/** Where a captured item can be read today (ISS-10994; story docs only). */
 export const ActivityAvailability = {
   DocumentFeed:
     "On main through GET /documents/[id]/activity (the Document feed).",
@@ -364,24 +300,17 @@ export const ActivityAvailability = {
 
 export type ActivityCatalogEntry = {
   id: ActivityCatalogId;
-  /** The inventory's name for the item. */
   name: string;
   artifactKind: ActivityArtifactKind;
   documentType?: DocumentType;
   availability: string;
-  /** Anything else a reader of the story docs needs to know about the row. */
   note?: string;
   row: ActivityTimelineRow;
 };
 
-/**
- * C06 and C07 store identical rows (System, `status_change`, bare strings), so
- * the card cannot say which writer it was.
- */
 const SESSION_SYSTEM_STATUS_NOTE =
   "The source (desktop ingest or the stale-session reaper) is not recorded on the row yet, so the card states no cause. Engineering follow-up: record the source.";
 
-/** Catalog cards sit two hours back, so the time reads relative. */
 const CARD_AT = ago(2 * HOUR);
 
 function entry(
@@ -797,20 +726,8 @@ export const ACTIVITY_CATALOG: Readonly<
     A.DocumentFeed,
     derivationRow(CARD_AT, "produced", PRD_751)
   ),
-  P4: entry(
-    "P4",
-    "evaluation (projection)",
-    DOC,
-    A.DocumentFeed,
-    evaluationRow(CARD_AT)
-  ),
 };
 
-// ---------------------------------------------------------------------------
-// Variants: one item, every actor kind, and the edge cases
-// ---------------------------------------------------------------------------
-
-/** C02 by a person, through Emily's API key, and by the system. */
 export const C02_ACTOR_VARIANTS = {
   human: activity(EMILY, CARD_AT, {
     action: status,
@@ -829,7 +746,6 @@ export const C02_ACTOR_VARIANTS = {
   }),
 } as const;
 
-/** A title change long enough to truncate on both sides. */
 export const LONG_VALUE_ROW = activity(EMILY, CARD_AT, {
   action: fieldChange,
   before: field("title", "Activity tab design for every artifact detail page"),
@@ -839,7 +755,6 @@ export const LONG_VALUE_ROW = activity(EMILY, CARD_AT, {
   ),
 });
 
-/** An assignment by, and to, a member who has since left the org. */
 export const MISSING_USER_ROW = activity(
   { id: DEPARTED_USER_ID } as User,
   CARD_AT,
@@ -849,10 +764,6 @@ export const MISSING_USER_ROW = activity(
     after: field("assigneeId", DEPARTED_USER_ID),
   }
 );
-
-// ---------------------------------------------------------------------------
-// Comments (CM)
-// ---------------------------------------------------------------------------
 
 export const COMMENT_SHORT = comment(
   JAKE,
@@ -877,7 +788,6 @@ export const COMMENT_UNAVAILABLE = comment(EMILY, CARD_AT, "cm-gone", null, {
   unavailable: true,
 });
 
-/** The read API pages newest first; a host renders rows in that order. */
 export function newestFirst(
   rows: readonly ActivityTimelineRow[]
 ): readonly ActivityTimelineRow[] {

@@ -18,13 +18,11 @@ import {
   formatBranchCommentTime,
 } from "./branch-comments-model";
 
-/** Selection-verified provider threads and independent availability evidence. */
 export type BranchProviderCommentsView = {
   availability: BranchProviderCommentsAvailability;
   threads: BranchCommentThread[];
 };
 
-/** Maps one exact selected-PR response into the shared read-only comment view. */
 export function mapSelectedProviderComments(
   response: BranchPrCommentsResponse | undefined,
   branchId: string,

@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { extractTranscriptSearchText } from "./transcript-search-text";
 
-/** Build a JSONL blob from turn objects. */
 function jsonl(...turns: unknown[]): string {
   return turns.map((t) => JSON.stringify(t)).join("\n");
 }
@@ -15,7 +14,6 @@ const assistantTurn = (content: unknown) => ({
   message: { role: "assistant", content },
 });
 
-/** A Codex rollout `response_item` message record (`{type,payload}` shape). */
 const codexMessage = (
   role: "user" | "assistant" | "developer",
   content: unknown[]

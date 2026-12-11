@@ -7,24 +7,6 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { findBranchArtifact } from "./persisted-row-read";
 
-/**
- * ISS-9111: `findBranchArtifact` reads the candidate snapshot, reads the artifact
- * row, then reads the snapshot again to CONFIRM it. The confirmation is what
- * fails closed on an interleaving write — `branchWhere` proves only that the row
- * still exists and is owned, so eligibility revoked, or a canonical atom
- * superseded, while the artifact read ran would otherwise be served as admitted
- * state.
- *
- * Both reads are pinned to ONE `evaluationNow`. Left to default their own, the
- * confirmation would evaluate the candidate against a later instant than the read
- * that admitted it, and a disagreement between them could mean either revocation
- * or merely a moved clock.
- *
- * The counts below are literals for what ONE detail read may issue, written from
- * that contract rather than derived from the implementation: two candidate
- * snapshot reads and one artifact read.
- */
-
 const ORGANIZATION_ID = "org-1";
 const BRANCH_ID = "branch-1";
 const OCCURRED_AT = new Date("2026-08-20T12:00:00.000Z");
@@ -40,8 +22,6 @@ describe("findBranchArtifact", () => {
   it("confirms the candidate after the artifact read, under one pinned clock", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(EVALUATION_START);
-    // Time moves while the reads run, so a call that mints its own clock cannot
-    // land on the same instant as the one that admitted the candidate.
     const queryRaw = vi.fn().mockImplementation(() => {
       vi.advanceTimersByTime(READ_ELAPSED_MS);
       return Promise.resolve([candidateRawRow()]);
@@ -131,10 +111,6 @@ describe("findBranchArtifact", () => {
     expect(row).toBeNull();
   });
 
-  // ISS-10298: the detail row's LOC no longer comes out of the artifact read —
-  // `getBranchFileChangeTotals` is its only source. Without this, deleting that
-  // attach leaves the whole branches suite green while every branch detail
-  // reports unknown LOC and the Value-per-$ card silently falls back.
   it("carries the folded file-cache totals, which its own select cannot return", async () => {
     const queryRaw = vi.fn().mockResolvedValue([candidateRawRow()]);
     const findFirst = vi.fn().mockResolvedValue(branchRow());
@@ -169,11 +145,6 @@ describe("findBranchArtifact", () => {
   });
 });
 
-/**
- * The distinct `evaluationNow` each candidate read interpolated, one entry per
- * read. `Prisma.sql` carries its interpolations on `values`, and the evaluation
- * clock is the only Date this statement binds.
- */
 function evaluationInstantsOf(queryRaw: ReturnType<typeof vi.fn>): string[] {
   return queryRaw.mock.calls.map(([statement]) => {
     const dates = (statement as { values: unknown[] }).values.filter(
@@ -212,12 +183,6 @@ function branchRow(overrides: { organizationId?: string } = {}) {
   };
 }
 
-/**
- * The detail read's client. ISS-10298 added the grouped file-change fold that
- * replaced the per-file relation this select used to load, so the stub answers
- * it too — with no group, which is the no-cached-files case every fixture here
- * already modelled.
- */
 function detailReadClient(
   queryRaw: ReturnType<typeof vi.fn>,
   findFirst: ReturnType<typeof vi.fn>

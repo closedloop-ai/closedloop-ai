@@ -230,8 +230,6 @@ describe("collector PostHog routing drift guard", () => {
   });
 
   it("fails when the contract marker set diverges from the committed artifacts", () => {
-    // Contract now designates a different marker; the committed artifacts still
-    // carry the old one — both the missing-marker and stale-marker branches fire.
     const findings = evaluateCollectorPosthogRouting({
       expectedKeys: ["gen_ai.other.model"],
       manifestSource: committedManifest,
@@ -321,8 +319,6 @@ describe("collector PostHog routing drift guard", () => {
   });
 
   it("flags a structurally-valid manifest that differs only in formatting", () => {
-    // Same markerKeys, reserialized compactly: the structural set-comparison
-    // passes, so only the byte-identity ("not up to date") branch fires.
     const reformatted = `${JSON.stringify(JSON.parse(committedManifest))}\n`;
 
     const findings = evaluateCollectorPosthogRouting({
@@ -339,8 +335,6 @@ describe("collector PostHog routing drift guard", () => {
   });
 
   it("returns a finding (does not throw) when expectedKeys is empty", () => {
-    // A zero-marker contract would make the fresh-render comparison throw; the
-    // guard must surface it as a finding instead so the build fails cleanly.
     expect(() =>
       evaluateCollectorPosthogRouting({
         expectedKeys: [],

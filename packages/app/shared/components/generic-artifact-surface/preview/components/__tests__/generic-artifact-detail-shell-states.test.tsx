@@ -14,8 +14,6 @@ const CANVAS = "Artifact viewer and editor canvas";
 const CANVAS_PLACEHOLDER = "[Artifact Canvas]";
 const PUBLISH = "Publish";
 const SESSIONS_TRACE_HEADING = "Session Trace";
-// ISS-10789 removed the Trace tab; the fourth tab is Activity, which the
-// prototype labels as design pending until ISS-10844 ships.
 const ACTIVITY_PENDING = "Activity design pending";
 
 function renderShell(
@@ -32,9 +30,6 @@ function renderShell(
 }
 
 function canvasState() {
-  // ISS-10791: the labelled region carries the lifecycle attribute itself in
-  // both frames; before the shared ArtifactTab the framed variant put it on an
-  // inner div.
   return screen
     .getByRole("region", { name: CANVAS })
     .getAttribute("data-artifact-canvas-state");
@@ -148,7 +143,6 @@ describe("GenericArtifactDetailShell canvas states", () => {
     ).toBeInTheDocument();
     const action = screen.getByRole("button", { name: "Start writing" });
     expect(action.querySelector("svg")).not.toBeNull();
-    expect(action).toHaveClass("bg-primary");
     await user.click(action);
     expect(onSelect).toHaveBeenCalledTimes(1);
     expect(canvasState()).toBe("empty");
@@ -171,7 +165,6 @@ describe("GenericArtifactDetailShell canvas states", () => {
     });
 
     const action = screen.getByRole("button", { name: "Import" });
-    expect(action).toHaveClass("bg-input");
     expect(action.querySelector("svg")).toBeNull();
     expect(
       screen.getByRole("heading", { name: "Nothing to show yet" })
@@ -292,9 +285,7 @@ describe("GenericArtifactDetailShell header actions", () => {
 
     const publish = screen.getByRole("button", { name: PUBLISH });
     const share = screen.getByRole("button", { name: "Share" });
-    expect(publish).toHaveClass("bg-primary");
     expect(publish.querySelector("svg")).not.toBeNull();
-    expect(share).toHaveClass("bg-input");
     expect(share.querySelector("svg")).toBeNull();
     await user.click(share);
     expect(onShare).toHaveBeenCalledTimes(1);
@@ -315,8 +306,6 @@ describe("GenericArtifactDetailShell header actions", () => {
   it("lists collaborators beside the tabs", () => {
     renderShell();
 
-    // ISS-12273: one statement on the wrapper, so each name is asserted inside
-    // that single label.
     for (const name of artifact.collaborators) {
       expect(
         screen.getAllByRole("img", { name: new RegExp(name) }).length

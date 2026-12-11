@@ -32,11 +32,6 @@ export type CheckRunRetryClaim = CheckRunRetryKey & {
   repo: string;
 };
 
-/**
- * Persist a credential-agnostic retry marker for a check_run provider read. The
- * durable identity is resource keyed only: branch artifact, repository, head
- * SHA, check-run resource id, and idempotency key.
- */
 export async function scheduleCheckRunRetry(
   tx: TransactionClient,
   key: CheckRunRetryKey,
@@ -76,10 +71,6 @@ export async function scheduleCheckRunRetry(
   return result.count > 0 ? "scheduled" : "skipped_stale_branch";
 }
 
-/**
- * Atomically claim due retry rows. Provider calls must run after this function
- * returns, outside the transaction that claimed the rows.
- */
 export async function claimDueCheckRunRetries(
   tx: TransactionClient,
   now: Date,
@@ -232,7 +223,6 @@ export async function settleRetryableCheckRunFailure(
   return retry.count > 0 ? "retry_scheduled" : "skipped_stale_branch";
 }
 
-/** Reset patch for accepted branch head transitions and successful retries. */
 export function getCheckRunRetryResetData() {
   return {
     checkRunRetryState: null,

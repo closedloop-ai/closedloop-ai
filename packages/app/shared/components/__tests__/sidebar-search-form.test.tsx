@@ -176,9 +176,6 @@ describe("SidebarSearchForm", () => {
   });
 
   it("keeps the return-key hint visible alongside the clear affordance", () => {
-    // Both web and desktop adapters flip showClear true as soon as any text is
-    // typed, so the visible hint has to coexist with the clear button rather
-    // than yield the slot — otherwise it would never render on a real surface.
     render(
       <SidebarSearchForm
         onClear={vi.fn()}

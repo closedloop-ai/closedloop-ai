@@ -1,11 +1,3 @@
-/**
- * ISS-12552 (PRD-800 "Proving usage"): the cloud dedupes copies of
- * one session (the same transcript synced from two machines) by the token
- * event's external id. That id must not depend on the machine: the same
- * transcript imported into two separate stores yields the same ids, for a
- * Claude session id and for OpenCode's `opencode-` prefixed one, whether the
- * second machine imported the series whole or appended it from the live hook.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -46,7 +38,6 @@ describe("token event ids across machines (ISS-12552)", () => {
   }
 });
 
-/** The ids one fresh store gives the series, in insertion order. */
 async function transportIdsOnMachine(
   sessionId: string,
   harness: Harness,
@@ -92,7 +83,6 @@ async function readTransportIds(db: Db, sessionId: string): Promise<string[]> {
   return rows.map((row) => row.transport_id);
 }
 
-/** Two turns of one model, the second repeating the first's counts. */
 function records(): NormalizedTokenRecord[] {
   const turn = {
     model: "claude-opus-4-5",

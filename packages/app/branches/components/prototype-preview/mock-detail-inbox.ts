@@ -4,7 +4,6 @@ import { idleTimelineColumn, timelineColumn } from "./timeline-fixtures";
 
 const ACTOR_COLORS = Array.from({ length: 2 }, (_, index) => chartColor(index));
 
-/** Canonical Inbox branch detail fixture. */
 export const INBOX_SCENARIO: BranchScenario = {
   prBody: `Rebuilds the Inbox on the realtime channel so notifications update without a manual refresh.
 

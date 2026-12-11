@@ -16,7 +16,6 @@ import {
 
 const ORG_ID = "11111111-1111-4111-8111-111111111111";
 const PROJECT_ID = "33333333-3333-4333-8333-333333333331";
-// Lock (id) order is A before B; the order cases send B first.
 const SESSION_A = "55555555-5555-4555-8555-555555555551";
 const SESSION_B = "55555555-5555-4555-8555-555555555552";
 
@@ -29,9 +28,6 @@ const mocks = vi.hoisted(() => ({
   bulkAssign: vi.fn(),
 }));
 
-// ISS-10993: the route opens ONE transaction for the mutation and its activity
-// receipt. Every store this suite reaches is mocked, so the real `withDb` would
-// only add a Postgres the unit lane does not have.
 vi.mock("@repo/database", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   withDb: (await import("@/__tests__/utils/mock-with-db")).mockWithDb(),
@@ -109,7 +105,7 @@ describe("POST /agent-sessions/bulk-assign/v2 (ISS-9464)", () => {
     expect(mocks.bulkAssign).not.toHaveBeenCalled();
   });
 
-  it("maps an unknown target project or owner to a 400 envelope", async () => {
+  it("maps an unknown target project to a 400 envelope", async () => {
     mocks.bulkAssign.mockResolvedValue({
       ok: false,
       error: Status.BadRequest,
@@ -135,8 +131,6 @@ describe("POST /agent-sessions/bulk-assign/v2 (ISS-9464)", () => {
           { id: SESSION_A, status: BATCH_ITEM_APPLIED_STATUS },
           { id: SESSION_B, status: BATCH_ITEM_APPLIED_STATUS },
         ],
-        // ISS-9465 ruling 4: the id grouping this commit's receipts, additive
-        // and read-through — a client that does not know it ignores it.
         transactionId: expect.any(String),
       },
     });
@@ -147,9 +141,6 @@ describe("POST /agent-sessions/bulk-assign/v2 (ISS-9464)", () => {
         field: AgentSessionBulkAssignField.Project,
         value: PROJECT_ID,
       },
-      // ISS-10993: the receipt writer the route hands the WRITE, so the write
-      // owns the transaction both commit on. Its behaviour is pinned DB-backed
-      // in `__tests__/integration/bulk-assign-refusal-rollback.integration.test.ts`.
       expect.any(Function)
     );
   });

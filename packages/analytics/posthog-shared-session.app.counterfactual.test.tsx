@@ -1,11 +1,4 @@
 // @vitest-environment-options {"url":"https://app.closedloop.ai/acme/sessions"}
-/**
- * ISS-12559 counterfactual: the browser state of the sibling
- * `.app.integration` suite with the guard removed. posthog-js's
- * `cookieStore._get` returns the first `ph_<token>_posthog` in
- * `document.cookie`, which is the middleware's older host-only seed, so the
- * session marketing wrote to the shared cookie is never seen.
- */
 import { Surface } from "@repo/api/src/types/surface-analytics";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppEnvironment } from "./environment";

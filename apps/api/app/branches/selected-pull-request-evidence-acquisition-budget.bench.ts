@@ -1,4 +1,3 @@
-/** Focused ISS-9541 measurement of one maximum-size selected-PR acquisition batch. */
 import { SelectedPullRequestEvidenceAvailability } from "@repo/api/src/types/selected-pull-request-evidence";
 import type { SelectedPullRequestOctokit } from "@repo/github/selected-pull-request-client";
 import { getSelectedPullRequestEvidence } from "@repo/github/selected-pull-request-evidence";

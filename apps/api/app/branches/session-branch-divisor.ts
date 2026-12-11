@@ -9,41 +9,11 @@ import {
 } from "./branch-read-service/session-usage-link-read";
 import { branchParticipationForLink } from "./branch-read-service/session-usage-window";
 
-/**
- * The FEA-2032 even-split DIVISOR read: how many distinct branches each session
- * wrote to, org-wide and unfiltered.
- *
- * Extracted from `branch-read-service.ts` (ISS-4689) because it is its own
- * responsibility — the one query that answers "what does this session's cost get
- * divided by", consumed by the list path's `attributedCostUsd`, the branch-detail
- * header, and the wire `sessionBranchCount` the client's Value-per-$ card divides
- * by. Its siblings are the pure even-split math in `branch-cost-attribution.ts`;
- * this module owns the read those helpers consume, keeping the DB access out of
- * that pure module while still splitting it off the read service.
- */
+type SessionBranchDivisorClient = Pick<
+  PrismaClient,
+  "artifactLink" | "branchDetail" | "sessionDetail"
+>;
 
-/** The narrow Prisma surface the divisor read needs — one `artifactLink` scan. */
-type SessionBranchDivisorClient = Pick<PrismaClient, "artifactLink">;
-
-/**
- * How many DISTINCT branches each of `sessionIds` wrote to, org-wide and
- * UNFILTERED — the FEA-2032 even-split divisor. Keyed on the same session→branch
- * usage links as `getSessionUsageByBranch`, but WITHOUT the
- * single-branch `targetId` filter, so it counts every branch a session touched
- * regardless of the branch in view. Mirrors the desktop producer's GLOBAL
- * `branch_count` subquery (apps/desktop/src/main/database/branch-reads.ts
- * `readBranchTokenAggregateRowsForBranch`), so the per-branch even-split cost
- * matches on both surfaces — since ISS-8148 (PRD-683 D7) both sides restrict
- * the divisor population to publication-gated branches. Sessions absent from
- * the result retain a missing divisor and degrade canonical metrics through
- * typed completeness.
- *
- * Callers must bound `sessionIds` — this scans one chunk per
- * SESSION_USAGE_BRANCH_ID_CHUNK_SIZE ids, so an unbounded corpus-wide id list
- * makes it an unbounded sequential scan (whitlockk, ISS-4689). The list path passes
- * one page's session ids; the canonical analytics path applies its own fixed
- * request-wide admission cap before calling this helper.
- */
 export async function getSessionBranchCounts(
   db: SessionBranchDivisorClient,
   organizationId: string,
@@ -66,32 +36,22 @@ export async function getSessionBranchCounts(
       start,
       start + SESSION_USAGE_BRANCH_ID_CHUNK_SIZE
     );
+    const requested = new Set(idChunk);
+    const copies = await db.sessionDetail.findMany({
+      where: { organizationId, canonicalCopyId: { in: idChunk } },
+      select: { artifactId: true },
+    });
     const links = await db.artifactLink.findMany({
       where: {
         organizationId,
         linkType: LinkType.RelatesTo,
+        sourceId: {
+          in: [...idChunk, ...copies.map((copy) => copy.artifactId)],
+        },
         AND: [
           { OR: sessionBranchUsageLinkKindWhere() },
           { OR: sessionBranchParticipationWhere() },
         ],
-        sourceId: { in: idChunk },
-        // FEA-3826: use the same persisted-session membership relation as the
-        // branch corpus and usage fold. A raw SESSION artifact/link without a
-        // SessionDetail row is not a canonical session and cannot inflate the
-        // global, filter-independent even-split divisor.
-        source: {
-          organizationId,
-          type: ArtifactType.SESSION,
-          session: { isNot: null },
-        },
-        // Canonical metric callers also pass the global pre-publication
-        // authority set, preserving unpublished Branches while excluding
-        // default/authority-unknown targets from N.
-        target: {
-          organizationId,
-          type: ArtifactType.BRANCH,
-          branch: { isNot: null },
-        },
       },
       select: {
         sourceId: true,
@@ -100,19 +60,42 @@ export async function getSessionBranchCounts(
         metadata: true,
       },
     });
-    for (const link of links) {
-      if (eligibleBranchIdSet && !eligibleBranchIdSet.has(link.targetId)) {
-        continue;
-      }
+    const candidates = links.filter(
+      (link) =>
+        (!eligibleBranchIdSet || eligibleBranchIdSet.has(link.targetId)) &&
+        branchParticipationForLink(link) !== BranchParticipationKind.Reviewed
+    );
+    if (candidates.length === 0) {
+      continue;
+    }
+    const [canonicalCopyIdBySource, branchIds] = await Promise.all([
+      readSessionSources(
+        db,
+        organizationId,
+        candidates.map((link) => link.sourceId)
+      ),
+      readBranchTargets(
+        db,
+        organizationId,
+        candidates.map((link) => link.targetId)
+      ),
+    ]);
+    for (const link of candidates) {
       if (
-        branchParticipationForLink(link) === BranchParticipationKind.Reviewed
+        !(
+          canonicalCopyIdBySource.has(link.sourceId) &&
+          branchIds.has(link.targetId)
+        )
       ) {
         continue;
       }
-      let branches = branchesBySession.get(link.sourceId);
+      const canonicalId = canonicalCopyIdBySource.get(link.sourceId);
+      const sessionId =
+        canonicalId && requested.has(canonicalId) ? canonicalId : link.sourceId;
+      let branches = branchesBySession.get(sessionId);
       if (!branches) {
         branches = new Set<string>();
-        branchesBySession.set(link.sourceId, branches);
+        branchesBySession.set(sessionId, branches);
       }
       branches.add(link.targetId);
     }
@@ -124,25 +107,6 @@ export async function getSessionBranchCounts(
   return counts;
 }
 
-/**
- * ISS-4689 (review) — flag a divisor that came back BELOW the in-set count.
- *
- * The wire divisor and the client's in-set count are drawn from two different
- * link bases: the client counts branches off `row.sessionIds` (the windowed usage
- * fold) while the divisor comes from {@link getSessionBranchCounts}' own scan. The
- * kernel's `Math.max(inSetTouched, globalCount)` floor is the right RENDER
- * behavior — dividing by less than the branches actually in the set would
- * attribute more than 100% of a session's cost — but on its own it absorbs the
- * disagreement silently: that one session quietly falls back to the pre-ISS-4689
- * divisor while every other session in the same denominator uses the global one,
- * and the card shows a blended number nobody can trace.
- *
- * Per the repo's bad-data rule the mismatch is a corrupt-source signal, not
- * something to coerce away, and this is the server-side layer that holds both
- * numbers — so it warns here rather than in the browser-shared kernel, where
- * logging is banned. Detection only: the value is left untouched and the floor
- * still renders an honest ratio.
- */
 export function warnOnDivisorBelowInSetCount(
   branchCounts: ReadonlyMap<string, number>,
   usageByBranch: ReadonlyMap<string, { sessionIds: readonly string[] }>,
@@ -171,5 +135,75 @@ export function warnOnDivisorBelowInSetCount(
   });
 }
 
-/** Cap the ids carried on the drift warning so one bad corpus cannot flood logs. */
 const DRIFT_LOG_SAMPLE_SIZE = 10;
+
+async function readSessionSources(
+  db: SessionBranchDivisorClient,
+  organizationId: string,
+  sourceIds: readonly string[]
+): Promise<Map<string, string | null>> {
+  const sessions = await db.sessionDetail.findMany({
+    where: { artifactId: { in: [...new Set(sourceIds)] } },
+    select: {
+      artifactId: true,
+      canonicalCopyId: true,
+      artifact: { select: { organizationId: true, type: true } },
+    },
+  });
+  return new Map(
+    sessions
+      .filter(({ artifact }) =>
+        isOrganizationArtifact(artifact, organizationId, ArtifactType.SESSION)
+      )
+      .map((session) => [session.artifactId, session.canonicalCopyId])
+  );
+}
+
+async function readBranchTargets(
+  db: SessionBranchDivisorClient,
+  organizationId: string,
+  linkTargetIds: readonly string[]
+): Promise<Set<string>> {
+  const targetIds = [...new Set(linkTargetIds)];
+  const branchIds = new Set<string>();
+  for (
+    let start = 0;
+    start < targetIds.length;
+    start += SESSION_USAGE_BRANCH_ID_CHUNK_SIZE
+  ) {
+    const branches = await db.branchDetail.findMany({
+      where: {
+        artifactId: {
+          in: targetIds.slice(
+            start,
+            start + SESSION_USAGE_BRANCH_ID_CHUNK_SIZE
+          ),
+        },
+      },
+      select: {
+        artifactId: true,
+        artifact: { select: { organizationId: true, type: true } },
+      },
+    });
+    for (const branch of branches) {
+      if (
+        isOrganizationArtifact(
+          branch.artifact,
+          organizationId,
+          ArtifactType.BRANCH
+        )
+      ) {
+        branchIds.add(branch.artifactId);
+      }
+    }
+  }
+  return branchIds;
+}
+
+function isOrganizationArtifact(
+  artifact: { organizationId: string; type: ArtifactType },
+  organizationId: string,
+  type: ArtifactType
+): boolean {
+  return artifact.organizationId === organizationId && artifact.type === type;
+}

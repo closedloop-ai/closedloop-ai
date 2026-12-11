@@ -1,17 +1,8 @@
-/**
- * ISS-4677: the `buildOverviewStats` subagent-type tally — kept in its own file
- * because `detail-content.test.ts` is at the 1,000-line ceiling.
- *
- * The tally must reconcile with the Subagents metric rendered beside it, and it
- * must never state a confident zero for agent rows that have not arrived.
- */
-
 import type { AgentSessionDetail } from "@repo/api/src/types/agent-session";
 import { describe, expect, it } from "vitest";
 import { createAgentSessionDetailFixture } from "../agent-session-detail-fixtures";
 import { buildSessionDetailContent } from "../detail-content";
 
-/** 3 rows of one type, 2 of a second, then singletons — a deliberate count tie. */
 function tiedSubagentType(index: number): string {
   if (index < 3) {
     return "busiest";
@@ -43,15 +34,10 @@ describe("buildOverviewStats subagent types (ISS-4677)", () => {
     type: "main",
   });
 
-  // ISS-5366 retired `sessions-subagent-transcript-disclosure`, so the builder
-  // has no tally switch left: every session takes this shape.
   function overview(session: AgentSessionDetail) {
     return buildSessionDetailContent(session).overview;
   }
 
-  // The bug: the desktop writer inserts a root row (`type='main'`,
-  // `subagent_type=NULL`, `parent_agent_id=NULL`). Tallying it under a "main"
-  // label made the list disagree with the Subagents metric beside it.
   it("excludes the session's own main agent so the tally reconciles with the Subagents metric", () => {
     const stats = overview(
       createAgentSessionDetailFixture({
@@ -86,11 +72,9 @@ describe("buildOverviewStats subagent types (ISS-4677)", () => {
 
     expect(stats.subagentTypes).toEqual([]);
     expect(stats.subagents).toBe(0);
-    // Rows arrived and there are genuinely none — a knowable zero.
     expect(stats.subagentTypesAvailable).toBe(true);
   });
 
-  // The state the panel used to mislabel as "No subagent activity."
   it("marks the tally unavailable when the agent rows have not arrived", () => {
     const stats = overview(
       createAgentSessionDetailFixture({ agentCount: 0, agents: [] })
@@ -98,18 +82,9 @@ describe("buildOverviewStats subagent types (ISS-4677)", () => {
 
     expect(stats.subagentTypes).toEqual([]);
     expect(stats.subagentTypesAvailable).toBe(false);
-    // ISS-5366 (#4579 stage review): and the METRIC agrees. This used to be
-    // `resolveSubagentCount(session) ?? 0`, so one panel rendered a confident
-    // "Subagents 0" beside "Subagent types aren't available for this session." —
-    // two claims about the same unknown, and a reader believes the number. Both
-    // producers set `agentCount = agents.length`, so this fixture is the real
-    // not-yet-loaded shape, not a contrived one.
     expect(stats.subagents).toBeNull();
   });
 
-  // The two fields answer ONE question, so they must never disagree — that
-  // divergence is the whole defect. Pinned as an invariant rather than as two
-  // independent expectations, so a future edit to either derivation trips here.
   it.each([
     ["rows absent", { agentCount: 0, agents: [] }],
     ["main agent only", { agentCount: 1, agents: [mainAgent] }],
@@ -125,8 +100,6 @@ describe("buildOverviewStats subagent types (ISS-4677)", () => {
     (_label, overrides) => {
       const stats = overview(createAgentSessionDetailFixture(overrides));
 
-      // A null count and an "unavailable" tally are the same statement; a
-      // non-null count and an available tally are the other one.
       expect(stats.subagents === null).toBe(
         stats.subagentTypesAvailable === false
       );
@@ -143,8 +116,6 @@ describe("buildOverviewStats subagent types (ISS-4677)", () => {
             agent({
               externalAgentId: `agent-${index}`,
               parentExternalAgentId: "agent-main",
-              // One type with 3 rows, one with 2, then ten singletons whose
-              // labels must break the tie alphabetically.
               subagentType: tiedSubagentType(index),
             })
           ),
@@ -165,15 +136,8 @@ describe("buildOverviewStats subagent types (ISS-4677)", () => {
       "type-7",
       "type-8",
     ]);
-    // The cap truncates, so the visible chips no longer sum to `subagents`.
-    // Reporting the remainder is what keeps that a shortlist rather than a
-    // contradiction of the metric rendered directly above it.
     const omitted = stats.subagentTypesOmitted ?? 0;
     expect(omitted).toBe(1);
-    // ISS-5366: `subagents` is `number | null` — null is "the agent rows never
-    // arrived", never zero. This fixture supplies rows, so the reconciliation
-    // below is only meaningful once we have asserted a real count to reconcile
-    // AGAINST; a nullish bound would make `toBeLessThanOrEqual` vacuous.
     expect(stats.subagents).not.toBeNull();
     expect(
       stats.subagentTypes.reduce((total, entry) => total + entry.count, 0) +
@@ -181,9 +145,6 @@ describe("buildOverviewStats subagent types (ISS-4677)", () => {
     ).toBeLessThanOrEqual(stats.subagents as number);
   });
 
-  // The exclusion must match the writer's ROOT row exactly. An unparented
-  // non-main row is still a subagent — `agentCount - 1` counts it — so dropping
-  // it from the tally would re-open the reconciliation gap from the other side.
   it("keeps an unparented non-main agent in the tally", () => {
     const stats = overview(
       createAgentSessionDetailFixture({
@@ -201,8 +162,6 @@ describe("buildOverviewStats subagent types (ISS-4677)", () => {
       })
     );
 
-    // Labelled by its OWN type (it used to be filed under "main"), and its
-    // compaction tone now follows from that honest label.
     expect(stats.subagentTypes).toEqual([
       { count: 1, isCompaction: true, label: "compaction" },
     ]);
@@ -211,10 +170,6 @@ describe("buildOverviewStats subagent types (ISS-4677)", () => {
     ).toBe(stats.subagents);
   });
 
-  // The metric is derived from the agent ROWS, not from a blind `agentCount - 1`.
-  // A session whose root row was deleted and not healed has no main agent to
-  // subtract, and the blind subtraction reported one fewer subagent than the
-  // tally rendered chips for — the two must partition the same population.
   it("derives the Subagents metric from the agent rows, not agentCount - 1", () => {
     const noRootRow = createAgentSessionDetailFixture({
       agentCount: 2,

@@ -1,9 +1,3 @@
-/**
- * @file agent-session-sync-outbox-engine-state-store.test.ts
- * @description ISS-8617 store coverage for the session outbox engine columns:
- * volatile attempts, row-attributable permanent attempts, and the recovery
- * ladder must stay distinct across retry, dead-letter, and recovery writes.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";

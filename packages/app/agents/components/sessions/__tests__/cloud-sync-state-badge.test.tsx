@@ -25,7 +25,6 @@ describe("CloudSyncStateBadge (PRD-536 E6, #3449)", () => {
     );
 
     const badge = screen.getByTestId("cloud-sync-state-badge");
-    // Visible label states the state, not a bare "Local".
     expect(badge).toHaveTextContent("Local only");
     expect(badge).toHaveAttribute(
       "data-cloud-sync-state",
@@ -57,8 +56,6 @@ describe("CloudSyncStateBadge (PRD-536 E6, #3449)", () => {
 
     const tooltip = screen.getByTestId("tooltip-content");
     expect(tooltip).toHaveTextContent(STILL_UPLOADING);
-    // The hover starts where the label ran out — it no longer opens with a
-    // "Local only:" prefix that repeats the chip word for word.
     expect(tooltip.textContent).not.toMatch(LOCAL_ONLY_PREFIX);
   });
 
@@ -69,8 +66,6 @@ describe("CloudSyncStateBadge (PRD-536 E6, #3449)", () => {
       />
     );
 
-    // A support query auditing provenance by `read-source-badge` must not scoop
-    // up this sync chip.
     expect(screen.queryByTestId("read-source-badge")).not.toBeInTheDocument();
   });
 
@@ -103,9 +98,7 @@ describe("CloudSyncStateBadge transcript-scoped copy (ISS-4647)", () => {
     );
 
     const badge = screen.getByTestId("cloud-sync-state-badge");
-    // Matches session-transcript-panel.tsx's "Transcript still syncing" title.
     expect(badge).toHaveTextContent("Transcript still syncing");
-    // "Local only" would be a lie here — the row was served FROM the cloud.
     expect(badge).not.toHaveTextContent("Local only");
     expect(badge.getAttribute("aria-label")).toContain(
       "Transcript still syncing"
@@ -125,8 +118,6 @@ describe("CloudSyncStateBadge transcript-scoped copy (ISS-4647)", () => {
     );
 
     const badge = screen.getByTestId("cloud-sync-state-badge");
-    // The detail panel shows "Transcript upload failed" with a Retry; the list
-    // must not tell the user "syncs automatically" and contradict it.
     expect(badge).toHaveTextContent("Transcript sync failed");
     expect(badge).not.toHaveTextContent("Local only");
     expect(badge.getAttribute("aria-label")).toContain("failed");
@@ -145,8 +136,6 @@ describe("CloudSyncStateBadge transcript-scoped copy (ISS-4647)", () => {
   ])(
     "keeps the Local only copy when the transcript is settled (%s)",
     (transcriptDisposition) => {
-      // A settled transcript cannot be the reason this row is pending, so the gap
-      // is the session itself — the broader statement is the honest one.
       render(
         <CloudSyncStateBadge
           cloudSyncState={AgentSessionCloudSyncState.Pending}
@@ -161,8 +150,6 @@ describe("CloudSyncStateBadge transcript-scoped copy (ISS-4647)", () => {
   );
 
   it("keeps the Local only copy when no transcript verdict was published", () => {
-    // The desktop-outbox case, and any version-skewed producer that omits the
-    // field: an unknown gap must not be narrowed to "just the transcript".
     render(
       <CloudSyncStateBadge
         cloudSyncState={AgentSessionCloudSyncState.Pending}
@@ -177,9 +164,6 @@ describe("CloudSyncStateBadge transcript-scoped copy (ISS-4647)", () => {
 
 describe("CloudSyncStateBadge paused copy (ISS-9884)", () => {
   it("says the upload is paused, and does not promise a retry", () => {
-    // Inherited finding 2 from C1's review: this chip rendered "Transcript sync
-    // failed / It retries automatically" for a lane that had STOPPED
-    // attempting. Both halves were false of it.
     render(
       <CloudSyncStateBadge
         cloudSyncState={AgentSessionCloudSyncState.Pending}
@@ -202,8 +186,6 @@ describe("CloudSyncStateBadge paused copy (ISS-9884)", () => {
   });
 
   it("keeps the retrying copy for the OTHER failedTransient producer", () => {
-    // The control: same disposition, no reason. The desktop really is
-    // re-queueing this one, so "It retries automatically" is honest.
     render(
       <CloudSyncStateBadge
         cloudSyncState={AgentSessionCloudSyncState.Pending}

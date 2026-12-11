@@ -35,7 +35,7 @@ describe("Grid Table V2 Generic Artifact model (extended)", () => {
     it("sorts by status", () => {
       expect(
         sortArtifacts(initialArtifactRows, "status", "asc").map((row) => row.id)
-      ).toEqual(["artifact-3", "artifact-1", "artifact-2"]);
+      ).toEqual(["artifact-2", "artifact-3", "artifact-1"]);
     });
 
     it("keeps an unrecognized status last in both directions", () => {

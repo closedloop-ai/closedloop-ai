@@ -8,12 +8,9 @@ const SERIES = [3, 5, 4, 8, 9, 12];
 function sparklineMarks(
   container: HTMLElement
 ): NodeListOf<SVGPolylineElement> {
-  // The sparkline is the only `polyline` this card can draw — the directional
-  // fallbacks are lucide `path` glyphs — so this counts marks, not shapes.
   return container.querySelectorAll("svg polyline");
 }
 
-/** An isolated measured bucket, drawn as its own round line cap. */
 function sparklineDots(container: HTMLElement): NodeListOf<SVGCircleElement> {
   return container.querySelectorAll("svg circle");
 }
@@ -29,7 +26,6 @@ function standaloneCard(series: readonly (number | null)[]) {
   );
 }
 
-/** The card's own mark width (`SPARKLINE_WIDTH`), spanned by every slot. */
 const MARK_WIDTH = 26;
 
 describe("MetricCard standalone sparkline (ISS-10363)", () => {
@@ -47,9 +43,6 @@ describe("MetricCard standalone sparkline (ISS-10363)", () => {
   });
 
   it("draws nothing extra for a consumer that has not opted in", () => {
-    // The shipped render, and the reason the opt-in exists: this primitive's
-    // other surfaces pass a series on their no-comparison arm too, and they get
-    // no pixel of movement from this change.
     const { container } = render(
       <MetricCard label="AI spend" sparkline={SERIES} value="$1,204" />
     );
@@ -58,8 +51,6 @@ describe("MetricCard standalone sparkline (ISS-10363)", () => {
   });
 
   it("keeps the no-comparison placeholder beside the mark", () => {
-    // Both operands are absent-or-present independently, so the card states both
-    // rather than letting the mark stand in for a comparison it is not.
     const { container } = render(
       <MetricCard
         deltaPlaceholder={<span>No comparison</span>}
@@ -74,8 +65,6 @@ describe("MetricCard standalone sparkline (ISS-10363)", () => {
   });
 
   it("draws one mark, not two, when a numeric delta is present", () => {
-    // With a chip the mark belongs INSIDE it; the standalone slot must not add
-    // a second line for the same series.
     const { container } = render(
       <MetricCard
         delta={12}
@@ -91,11 +80,6 @@ describe("MetricCard standalone sparkline (ISS-10363)", () => {
   });
 
   it("holds an uncomputable bucket's slot instead of closing the line over it", () => {
-    // ISS-10363 (whitlockk review on #7448): `null` is the contract for a bucket the
-    // producer could not compute. Filtering it out drew [10, null, 30] as one
-    // uninterrupted full-width rise — a claim about the period we did not
-    // measure, built from the two we did. The two measured buckets keep their
-    // own x slots and nothing is drawn across the gap.
     const { container } = standaloneCard([10, null, 30]);
     expect(sparklineMarks(container)).toHaveLength(0);
     const dots = sparklineDots(container);
@@ -107,8 +91,6 @@ describe("MetricCard standalone sparkline (ISS-10363)", () => {
   });
 
   it("spaces a run by its slots, not by its rank among the known buckets", () => {
-    // Four slots, the last unmeasured: the drawn run must end at the THIRD
-    // slot's x, not be re-spread across the full width as if it were the series.
     const { container } = standaloneCard([10, 20, 30, null]);
     const marks = sparklineMarks(container);
     expect(marks).toHaveLength(1);
@@ -120,8 +102,6 @@ describe("MetricCard standalone sparkline (ISS-10363)", () => {
   });
 
   it("draws nothing for a series with one finite point", () => {
-    // One point is a dot, not a trend, and a gap-only series is an absent
-    // series — neither may be dressed up as a line.
     const { container } = render(
       <MetricCard
         label="AI spend"
@@ -134,3 +114,96 @@ describe("MetricCard standalone sparkline (ISS-10363)", () => {
     expect(screen.queryByText("Trend across the period")).toBeNull();
   });
 });
+
+describe("MetricCard loading trend row (ISS-14493 IL-19)", () => {
+  it("holds the trend row while loading, so the card keeps its settled height", () => {
+    const { rerender } = render(
+      <MetricCard
+        label="AI spend"
+        loading
+        reserveLoadingTrend
+        sparklineWithoutDelta
+        value=""
+      />
+    );
+    const placeholder = screen.getByTestId("metric-card-trend-placeholder");
+    expect(placeholder).toHaveStyle({
+      height: "11px",
+      width: `${MARK_WIDTH}px`,
+    });
+
+    rerender(
+      <MetricCard
+        label="AI spend"
+        sparkline={SERIES}
+        sparklineWithoutDelta
+        value="$1,204"
+      />
+    );
+    expect(screen.queryByTestId("metric-card-trend-placeholder")).toBeNull();
+  });
+
+  it("reserves nothing for a loading card that draws no standalone trend", () => {
+    render(<MetricCard label="AI spend" loading value="" />);
+    expect(screen.getByText("AI spend")).toBeInTheDocument();
+    expect(screen.queryByTestId("metric-card-trend-placeholder")).toBeNull();
+  });
+
+  it("keeps the footer and its row height when a requested reserve gives way to the trend", () => {
+    const { container, rerender } = render(
+      <MetricCard
+        label="AI spend"
+        loading
+        reserveLoadingTrend
+        sparklineWithoutDelta
+        value=""
+      />
+    );
+    expect(cardHeader(container)).toHaveClass("pb-3");
+    expect(cardFooter(container)).not.toBeNull();
+    expect(screen.getByTestId("metric-card-trend-placeholder")).toHaveStyle({
+      height: "11px",
+    });
+
+    rerender(
+      <MetricCard
+        label="AI spend"
+        reserveLoadingTrend
+        sparkline={SERIES}
+        sparklineWithoutDelta
+        value="$1,204"
+      />
+    );
+    expect(cardHeader(container)).toHaveClass("pb-3");
+    expect(cardFooter(container)).not.toBeNull();
+    expect(screen.queryByTestId("metric-card-trend-placeholder")).toBeNull();
+    const marks = sparklineMarks(container);
+    expect(marks).toHaveLength(1);
+    expect(marks[0].closest("svg")).toHaveAttribute("height", "11");
+  });
+
+  it("draws the shipped footerless card, loading and loaded, when no reserve is requested", () => {
+    const { container, rerender } = render(
+      <MetricCard label="AI spend" loading sparklineWithoutDelta value="" />
+    );
+    expect(screen.getByText("AI spend")).toBeInTheDocument();
+    expect(screen.queryByTestId("metric-card-trend-placeholder")).toBeNull();
+    expect(cardFooter(container)).toBeNull();
+    expect(cardHeader(container)).toHaveClass("pb-0");
+
+    rerender(
+      <MetricCard label="AI spend" sparklineWithoutDelta value="$1,204" />
+    );
+    expect(screen.getByText("$1,204")).toBeInTheDocument();
+    expect(cardFooter(container)).toBeNull();
+    expect(cardHeader(container)).toHaveClass("pb-0");
+  });
+});
+
+function cardHeader(container: HTMLElement): Element | null {
+  return container.querySelector('[data-slot="card-header"]');
+}
+
+function cardFooter(container: HTMLElement): Element | null {
+  return container.querySelector('[data-slot="card-content"]');
+}

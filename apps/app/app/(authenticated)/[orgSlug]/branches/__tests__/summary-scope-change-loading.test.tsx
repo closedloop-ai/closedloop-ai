@@ -1,10 +1,10 @@
-import { BRANCHES_SUMMARY_HONEST_LOADING_FLAG_KEY } from "@repo/api/src/types/branches-summary-honest-loading-flag";
-import { LIST_SUMMARY_LOADING_DETAIL } from "@repo/app/shared/lib/list-summary-loading-detail";
+import { BRANCHES_SUMMARY_HONEST_LOADING_FLAG_KEY } from "@repo/api/src/__tests__/support/retired-feature-flag-keys";
+
 import React, { type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import BranchesPage from "../page";
 import {
-  cardText,
+  headlineCardText,
   makeBranchRow,
   makeListResponse,
   pageDataResult,
@@ -12,28 +12,6 @@ import {
   renderHeaderMock,
 } from "./branches-page-fixtures";
 
-/**
- * ISS-9887 — the Branches metric strip must not state the previous window's
- * figures as current while the read for the new one is in flight.
- *
- * WHAT THESE CASES PIN, exactly: the rendered outcome on the shipped web path.
- * They do NOT pin the `summaryIsReloading` prop this page threads — measured by
- * counterfactual, replacing it with `{false}` leaves all three green, because
- * `selectPresentedBranchPageData` withholds a previous-key payload, so
- * `summaryAnalyticsPending` is already true and reaches the skeleton first. The
- * prop is pinned where it is the deciding input, in
- * `apps/desktop/src/renderer/components/branches/__tests__/branches-view-placeholder-data.test.tsx`
- * (that one does fail under the same mutation), and the fold itself is unit-
- * pinned in `packages/app/shared/lib/__tests__/summary-metrics-loading.test.ts`.
- *
- * Kept as its own file because this suite mocks the auth port, and that mock
- * would change the persisted-view keys `page.test.tsx` already pins. It
- * replaces the reload cases ISS-9897 (#7350) deleted along with the metric-card
- * snapshot mechanism; the snapshot-branch case is genuinely retired and is not
- * carried forward.
- */
-
-const ACTIVE_BRANCHES_LABEL = "Active branches";
 const FROZEN_NOW = new Date("2026-07-05T12:00:00.000Z");
 
 const {
@@ -41,7 +19,6 @@ const {
   headerMock,
   navigationReplaceMock,
   searchParamsMock,
-  useBranchCohortAnalyticsMock,
   useBranchesPageDataMock,
   featureFlagEnabledMock,
 } = vi.hoisted(() => ({
@@ -49,20 +26,26 @@ const {
   headerMock: vi.fn(),
   navigationReplaceMock: vi.fn(),
   searchParamsMock: vi.fn(),
-  useBranchCohortAnalyticsMock: vi.fn(),
   useBranchesPageDataMock: vi.fn(),
   featureFlagEnabledMock: vi.fn<(flag: string) => boolean>(() => false),
 }));
 
+vi.mock("@repo/app/branches/hooks/use-update-branch-priority", () => ({
+  useUpdateBranchPriority: () => ({ mutateAsync: vi.fn() }),
+}));
 vi.mock("@repo/app/branches/hooks/use-branches", () => ({
   branchesKeys: {
     all: ["branches"],
     analyticsRoot: () => ["branches", "analytics"],
-    cohortAnalyticsRoot: () => ["branches", "cohort-analytics"],
-    pageDataRoot: () => ["branches", "page-data"],
   },
-  useBranchCohortAnalytics: useBranchCohortAnalyticsMock,
   useBranchesPageData: useBranchesPageDataMock,
+}));
+
+vi.mock("@repo/app/branches/hooks/use-branches-server-groups", () => ({
+  useBranchesServerGroups: () => ({
+    isPending: false,
+    serverGroups: undefined,
+  }),
 }));
 
 vi.mock("@repo/app/shared/auth/use-auth-snapshot", () => {
@@ -79,17 +62,12 @@ vi.mock("@repo/app/shared/auth/use-auth-snapshot", () => {
 });
 
 vi.mock("@repo/app/shared/feature-flags/use-feature-flag-enabled", () => ({
-  // ISS-9692: `useTablePageSizeOptions` reads the ladder gate through the
-  // provider-optional port. Ready by default, so suites written before the gate
-  // keep their synchronous behaviour.
   useFeatureFlagGateOptional: (flag: string) => ({
     enabled: featureFlagEnabledMock(flag),
     isReady: true,
   }),
   useFeatureFlagEnabled: (flag: string) => featureFlagEnabledMock(flag),
   useFeatureFlagEnabledOptional: (flag: string) => featureFlagEnabledMock(flag),
-  // The server-pagination gate stays closed here; this suite is about the
-  // summary row, and the client-paged path is the shipped default.
   useFeatureFlagGate: () => ({ enabled: false, isReady: true }),
 }));
 
@@ -151,12 +129,6 @@ describe("branches summary scope-change loading (ISS-9887)", () => {
     featureFlagEnabledMock.mockImplementation(() => false);
     headerMock.mockImplementation(renderHeaderMock);
     searchParamsMock.mockReturnValue(new URLSearchParams());
-    useBranchCohortAnalyticsMock.mockReturnValue({
-      data: undefined,
-      isError: false,
-      isPending: false,
-      refetch: vi.fn(),
-    });
   });
 
   afterEach(() => {
@@ -186,28 +158,16 @@ describe("branches summary scope-change loading (ISS-9887)", () => {
 
     const { container } = renderHoldingPreviousScope(true);
 
-    expect(cardText(ACTIVE_BRANCHES_LABEL)).not.toContain("1");
+    expect(headlineCardText()).not.toContain("1");
     expect(container.querySelector('[data-slot="skeleton"]')).not.toBeNull();
   });
 
   it("states them again once the read is serving this window", () => {
-    // The positive control: identical props with the placeholder flag cleared
-    // DO print the figure, so its absence above is the reload treatment and
-    // not a fixture that renders nothing.
     enableHonestLoading();
 
     const { container } = renderHoldingPreviousScope(false);
 
-    expect(cardText(ACTIVE_BRANCHES_LABEL)).toContain("1");
-    expect(container.querySelector('[data-slot="skeleton"]')).toBeNull();
-  });
-
-  it("leaves the reload window unskeletoned while the gate is closed", () => {
-    const { container } = renderHoldingPreviousScope(true);
-
-    expect(cardText(ACTIVE_BRANCHES_LABEL)).not.toContain(
-      LIST_SUMMARY_LOADING_DETAIL
-    );
+    expect(headlineCardText()).toContain("1");
     expect(container.querySelector('[data-slot="skeleton"]')).toBeNull();
   });
 });

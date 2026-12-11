@@ -5,20 +5,6 @@ import { TeamRole } from "@repo/api/src/types/teams";
 import { withDb } from "@repo/database";
 import type { ClerkOrganizationMembership } from "./clerk-service";
 
-/**
- * ISS-12135: the organization roster of a seeded vibe stack, read from its
- * rows. A `pnpm vibe up` stack has no Clerk, and a seeded Vercel vibe preview
- * binds a real Clerk organization whose members are not the seeded people, so
- * on both the people exist only as rows.
- *
- * Organization roles are not team roles, so a team someone creates later never
- * changes them. Each person takes the role the seed gave them on the
- * organization's FIRST team, the home team the seed sets up
- * (`apps/api/scripts/vibe-seed/core/org-people.ts`): its owner is the
- * organization's owner. `signedIn`, when given, holds the role their session
- * reports instead. Every active user is a member; the list is ordered oldest
- * first with the id breaking ties.
- */
 export async function listSeededRoster(params: {
   clerkOrgId: string;
   signedIn?: { clerkUserId: string; role: string };
@@ -41,7 +27,6 @@ export async function listSeededRoster(params: {
         createdAt: true,
         updatedAt: true,
         teamMemberships: {
-          // No team means no home-team role: match nothing.
           where: team ? { teamId: team.id } : { id: { in: [] } },
           select: { role: true },
         },

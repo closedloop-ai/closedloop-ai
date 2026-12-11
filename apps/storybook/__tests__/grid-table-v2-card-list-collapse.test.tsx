@@ -1,17 +1,3 @@
-/**
- * Behavior tests for the collapse state `CardListStory`
- * (`stories/grid-table-v2-card-list.stories.tsx`) owns.
- *
- * Both of that file's plays stop one step into a round trip: `Grouped`
- * collapses a band and never reopens it, and `NestedRows` expands a row and
- * never closes it. So each toggle's REMOVAL arm — the `delete` half of the
- * `Set` both handlers rebuild — was never reached, and a handler that only
- * ever added would pass every existing assertion while making the control
- * one-way.
- *
- * The disclosure renames itself as it flips, so each step re-queries by the
- * name the control carries in the state it is now in.
- */
 import { composeStory } from "@storybook/react";
 import { screen } from "@testing-library/react";
 import { userEvent } from "storybook/test";
@@ -54,8 +40,6 @@ describe("GridTableV2 card list collapse round trips", () => {
     ).toHaveAttribute("aria-expanded", "false");
     expect(canvas.queryByText("Alpha")).toBeNull();
 
-    // The removal arm: collapsing twice has to REOPEN the band, not keep it
-    // shut. The cards coming back is the proof the key left the set.
     await userEvent.click(canvas.getByRole("button", { name: ACTIVE_PATTERN }));
     expect(
       canvas.getByRole("button", { name: ACTIVE_PATTERN })
@@ -69,8 +53,6 @@ describe("GridTableV2 card list collapse round trips", () => {
     await userEvent.click(canvas.getByRole("button", { name: EXPAND_ROW }));
     expect(canvas.getByText(CHILD_TITLE)).toBeInTheDocument();
 
-    // The removal arm: the child is GONE, not merely hidden, so a handler that
-    // never deleted the row id would fail here.
     await userEvent.click(canvas.getByRole("button", { name: COLLAPSE_ROW }));
     expect(canvas.getByRole("button", { name: EXPAND_ROW })).toHaveAttribute(
       "aria-expanded",

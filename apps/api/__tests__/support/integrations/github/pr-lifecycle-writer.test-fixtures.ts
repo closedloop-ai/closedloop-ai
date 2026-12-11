@@ -31,36 +31,13 @@ import {
   linkValidSessionToBranch,
 } from "../../../utils/db-helpers";
 
-/**
- * The real-Postgres seed and provider fixtures for the non-webhook PR lifecycle
- * writers, shared by `non-webhook-pr-lifecycle-writers-realdb.test.ts` (which
- * asserts what each writer persists) and
- * `pr-projection-producer-roundtrip-realdb.test.ts` (which asserts what the
- * projection READ then serves from those same rows). They live here so the two
- * cannot drift into disagreeing about what a seeded repository, branch, or
- * provider response looks like.
- *
- * Every helper that touches `vi` — `wireClerkGitHubToken`, `mockProviderSuccess`
- * — reads the mock the IMPORTING suite installed, so a consumer owes the
- * matching `vi.mock` for `@repo/auth/server` and `@repo/github`.
- */
-
 export const OPENED_AT = "2026-08-10T12:00:00.000Z";
 export const MERGED_AT = "2026-08-11T12:00:00.000Z";
 
-/**
- * The base ref `seedWriterFixture` writes on the owning BRANCH, deliberately
- * different from the base every provider fixture reports for the PR
- * (`PROVIDER_BASE_BRANCH`). It is the retargeted / multi-PR branch: reading the
- * Branch row reported THIS value on every historical PR of that branch, which is
- * the confident wrong answer ISS-8155 removed.
- */
 export const SEEDED_BRANCH_BASE = "legacy-base";
 
-/** The base ref GitHub reports for the PR in every provider fixture below. */
 export const PROVIDER_BASE_BRANCH = "main";
 
-/** The author GitHub reports for the PR in every provider fixture below. */
 export const PROVIDER_AUTHOR_LOGIN = "octocat";
 export const PROVIDER_AUTHOR_ID = "123";
 
@@ -156,8 +133,6 @@ export async function seedWriterFixture(
           repositoryId,
           repositoryFullName,
           githubId: pullRequestGithubId,
-          // The projection read excludes a row it cannot identify, so a seeded
-          // row needs the link target the live contract always carried.
           htmlUrl: pullRequestHtmlUrl,
           number: pullRequestNumber,
           title: "Legacy title",
@@ -205,9 +180,6 @@ export async function seedWriterFixture(
           login: `iss-6421-${suffix}`,
           normalizedLogin: `iss-6421-${suffix}`,
           scopes: ["repo"],
-          // Inside the registry's sample interval relative to the pinned clock,
-          // so the identity refresh short-circuits and the row keeps the
-          // fixture's GitHub account instead of rebinding to the stub's.
           lastUsedAt: new Date("2026-08-12T01:00:00.000Z"),
         },
         select: { id: true },
@@ -360,12 +332,6 @@ export function deleteFixture(organizationId: string): Promise<void> {
   });
 }
 
-/**
- * The user lane reads its token from Clerk (PLN-1742 M5 tail), so a suite that
- * drives it stands up a Clerk that serves one — without it every write under
- * test denies with `no_credential` before reaching the writer it is meant to
- * exercise.
- */
 export function wireClerkGitHubToken(): void {
   vi.mocked(clerkClient).mockResolvedValue({
     users: {
@@ -415,11 +381,6 @@ function headRepositoryAuthority(
   });
 }
 
-/**
- * The PR's provider id: the seeded row's when the fixture created one, and
- * otherwise a stable id for the row a writer is about to CREATE — the shape the
- * backfill lane is driven in.
- */
 function seededOrCreatedGithubId(fixture: WriterFixture): string {
   return (
     fixture.pullRequestGithubId ??

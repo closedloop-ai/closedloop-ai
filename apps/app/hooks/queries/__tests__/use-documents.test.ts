@@ -13,7 +13,6 @@ import { renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { createWrapper } from "./test-utils";
 
-// Mock useApiClient
 const mockApiClient = {
   get: vi.fn(),
   post: vi.fn(),
@@ -58,10 +57,6 @@ describe("Artifact Query Hooks", () => {
     });
 
     test("the bare-array hook rejects the includeTotal discriminator at compile time (davetho)", () => {
-      // includeTotal selects the ENVELOPE response arm; a caller that passed it
-      // to useDocuments (which promises DocumentWithProject[]) would get the
-      // envelope back and fail on .map. It lives on DocumentListPageParams, not
-      // FindDocumentsOptions, so this must not type-check.
       renderHook(
         () =>
           useDocuments({
@@ -98,8 +93,6 @@ describe("Artifact Query Hooks", () => {
       expect(mockApiClient.get).toHaveBeenCalledWith(
         "/documents?assigneeId=user-1&limit=50&offset=0&includeTotal=true"
       );
-      // The adapter must NOT collapse the envelope to `items` — the continuation
-      // metadata is what keeps a paging surface from truncating silently.
       expect(result.current.data?.total).toBe(1204);
       expect(result.current.data?.hasMore).toBe(true);
     });
@@ -111,18 +104,12 @@ describe("Artifact Query Hooks", () => {
         wrapper: createWrapper(),
       });
 
-      // A shared key would let an array response satisfy an envelope reader.
       expect(documentKeys.list(filters)).not.toEqual(
         documentKeys.list({ ...filters, includeTotal: true })
       );
     });
 
     test("normalizes an older API's legacy bare array into an honest one-page envelope (version skew, davetho)", async () => {
-      // An API that predates `includeTotal` strips the unknown param and returns
-      // the legacy `DocumentWithProject[]` — and it ignored the `limit` too, so
-      // the array is the WHOLE matching set. Without normalization the board read
-      // missing `.items`/`.total` as an empty queue. It must instead fold to
-      // "everything on one unbounded page".
       const legacyArray = [
         createMockDocument({ id: "1" }),
         createMockDocument({ id: "2" }),
@@ -318,7 +305,6 @@ describe("Artifact Mutation Hooks", () => {
 
       await waitFor(() => expect(result.current.isSuccess).toBe(true));
 
-      // Verify id is in URL, not body
       expect(mockApiClient.put).toHaveBeenCalledWith(
         "/documents/artifact-123",
         {

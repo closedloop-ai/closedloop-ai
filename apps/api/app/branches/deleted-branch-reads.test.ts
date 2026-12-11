@@ -9,12 +9,6 @@ import { readPushContributionWindow } from "./branch-read-service/contributor-so
 const ORGANIZATION_ID = "11111111-1111-4111-8111-111111111111";
 const BRANCH_ID = "22222222-2222-4222-8222-222222222222";
 
-/**
- * ISS-11589: a branch's deletion decides only whether it is active. Each read
- * below feeds a list row or a collaborator header, so a `b.deleted_at` filter
- * here would drop a deleted branch's owner, comments or collaborators while
- * the branch itself is listed.
- */
 describe("Branch reads that must not filter on deleted_at", () => {
   it("reads owner and comment evidence for a deleted Branch", async () => {
     const queryRaw = vi.fn().mockResolvedValue([]);
@@ -74,8 +68,6 @@ describe("Branch reads that must not filter on deleted_at", () => {
     );
 
     expect(queryRaw).toHaveBeenCalledOnce();
-    // `readBatch`'s Branch arm drops any entry this read omits, so screening
-    // here takes the row's whole collaborator set with it.
     expect(renderSql(queryRaw.mock.calls[0]?.[0])).not.toContain(
       "b.deleted_at"
     );

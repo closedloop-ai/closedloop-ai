@@ -4,18 +4,12 @@ import type { Meta, StoryObj } from "@storybook/react";
 import { expect, within } from "storybook/test";
 import { BranchCellExamples, branchCellRow } from "./v2-branches-list-cells";
 
-// The Branches list's Last active cell: when the branch last had genuine
-// activity (a push, a pull request event, a linked session), as a relative
-// time. A branch with no recorded activity shows the unavailable value.
-// The finished list is Surfaces/Artifacts/Branches/Branches List.
-
 const MINUTE_MS = 60 * 1000;
-const NOW_MS = Date.now();
+// Pinned to a mid-June noon: the formatter counts local calendar days, so a
+// real clock on a daylight-saving change day reads 72 hours as "2 days ago"
+// (ISS-13510).
+const NOW_MS = Date.UTC(2026, 5, 17, 12);
 
-/**
- * A row active `minutesAgo` before now, labelled the way the production
- * wire-to-row adapter labels it (`branch-row-adapter.ts`: `formatRelativeTime`).
- */
 function activeRow(id: string, minutesAgo: number) {
   const at = new Date(NOW_MS - minutesAgo * MINUTE_MS);
   return branchCellRow(id, {
@@ -29,7 +23,6 @@ const EXAMPLES = [
   { state: "Hours ago", row: activeRow("active-hours", 2 * 60) },
   { state: "Days ago", row: activeRow("active-days", 3 * 24 * 60) },
   {
-    // The adapter's value for a branch with no activity timestamp.
     state: "No recorded activity",
     row: branchCellRow("active-unavailable", {
       lastActivityAt: undefined,
@@ -55,7 +48,6 @@ export const Default: Story = {
     await expect(canvas.getByTestId("branch-cell-header")).toHaveTextContent(
       "Last active"
     );
-    // The production wording, spelled out so a change to it shows up here.
     await expect(
       canvas.getByTestId("branch-cell-active-recent")
     ).toHaveTextContent("30 min ago");

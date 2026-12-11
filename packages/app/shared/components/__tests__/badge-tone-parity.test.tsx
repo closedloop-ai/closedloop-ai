@@ -5,19 +5,6 @@ import { TONE } from "@repo/design-system/components/ui/types";
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-/**
- * FEA-4035: there were THREE hand-maintained tone→color maps in the repo —
- * `badgeVariants`, `ToneBadge`'s own `toneClasses`, and `ToneLabel`'s
- * `TONE_TEXT_CLASS` — all named some version of "tone", and `ToneBadge` had
- * already drifted from `badgeVariants` on its `default` row.
- *
- * The consolidation routes `ToneBadge` through the shared variant vocabulary. That is only a safe refactor if nothing on screen moves,
- * so these pin the RESOLVED utilities each tone renders — as literals, which are
- * the frozen pre-consolidation contract. If a mapping row is repointed at a
- * different variant, the utility changes and one of these fails.
- */
-
-/** What each `Tone` rendered BEFORE the consolidation, class for class. */
 const SHIPPED_TONE_UTILITIES: Record<string, string[]> = {
   [TONE.DEFAULT]: ["border-input-border", "bg-input", "text-foreground"],
   [TONE.SUCCESS]: ["border-success/25", "bg-success/12", "text-success"],
@@ -48,8 +35,6 @@ describe("ToneBadge routed through badgeVariants (FEA-4035)", () => {
   }
 
   it("keeps the geometry the component owns, not the variant", () => {
-    // The pill shape is `ToneBadge`'s, not a tone's — repointing the color
-    // source must not have taken the geometry with it.
     render(<ToneBadge label="geometry" tone={TONE.SUCCESS} />);
     const badge = screen.getByText("geometry");
     for (const utility of ["h-6", "rounded-full", "px-2.5", "font-semibold"]) {
@@ -60,9 +45,6 @@ describe("ToneBadge routed through badgeVariants (FEA-4035)", () => {
 
 describe("the ai badge variant (FEA-4035)", () => {
   it("reads the theme's --ai pair, matching the literal it replaces", () => {
-    // `status-badge.tsx` maintained `COLOR_AI` as
-    // "bg-ai/10 text-ai-foreground border-ai/30". The variant has to be that
-    // exact treatment or every AI-toned badge in the product shifts.
     const resolved = badgeVariants({ variant: "ai" });
     for (const utility of ["border-ai/30", "bg-ai/10", "text-ai-foreground"]) {
       expect(resolved).toContain(utility);
@@ -70,8 +52,6 @@ describe("the ai badge variant (FEA-4035)", () => {
   });
 
   it("gives ToneLabel an ai tone that reads the on-surface token", () => {
-    // `--ai` is tuned to sit under a chip's wash; as plain text on `--card` it
-    // fails AA, which is why `success`/`info` already reach for `-foreground`.
     render(<ToneLabel variant="ai">Plan</ToneLabel>);
     expect(screen.getByText("Plan").className).toContain("text-ai-foreground");
   });

@@ -46,7 +46,7 @@ function session(
     startedAt: "2026-07-01T00:00:00.000Z",
     endedAt: "2026-07-01T01:00:00.000Z",
     isPrimary: true,
-    ownerUserName: null, // not consumed by the rollup
+    ownerUserName: null,
     estimatedCostUsd,
     inputTokens: tokens.inputTokens ?? 0,
     outputTokens: tokens.outputTokens ?? 0,
@@ -104,7 +104,6 @@ describe("rollupBranchActivity", () => {
   });
 
   it("reconciles: Σ(activities) + unattributed == branch total", () => {
-    // Session total is 3 but only 2.5 is attributed to segments (0.5 gap).
     const d = detail(
       [session("s1", 3, [seg("implement", 2, 100, 50), seg("review", 0.5)])],
       3
@@ -185,7 +184,6 @@ describe("rollupBranchActivity", () => {
           inputTokens: 100,
           outputTokens: 50,
         }),
-        // Pre-backfill session: no tiling, whole spend is unattributed.
         session("s2", 1.5, undefined, { inputTokens: 60, outputTokens: 30 }),
       ],
       3.5
@@ -196,7 +194,6 @@ describe("rollupBranchActivity", () => {
     ).toBe(2);
     expect(rollup.unattributed.costUsd).toBeCloseTo(1.5, 9);
     expect(rollup.unattributed.sessionCount).toBe(1);
-    // Unattributed tokens = the no-segment session's tokens.
     expect(rollup.unattributed.inputTokens).toBe(60);
     expect(rollup.unattributed.outputTokens).toBe(30);
   });
@@ -226,7 +223,6 @@ describe("rollupBranchActivity", () => {
     const implement = rollup.activities.find((a) => a.phase === "implement");
     expect(implement?.costUsd).toBeNull();
     expect(implement?.inputTokens).toBe(100);
-    // No priced branch total → unattributed cost is null, not 0.
     expect(rollup.unattributed.costUsd).toBeNull();
   });
 
@@ -286,10 +282,6 @@ describe("rollupBranchActivity", () => {
   });
 
   it("even-splits a shared session's attributed cost by its branchCount, reconciling to the even-split total", () => {
-    // A $10 Implement session shared across 2 branches (branchCount 2) + a
-    // branch-local $10 Review session (branchCount 1). The even-split branch total
-    // is $5 (shared half) + $10 = $15, so Implement must read $5, not the raw $10 —
-    // and the reconciliation must not clamp a phantom residual.
     const d = detail(
       [
         session("shared", 10, [seg("implement", 10, 100, 200)], {
@@ -306,17 +298,13 @@ describe("rollupBranchActivity", () => {
     expect(rollup.activities.find((a) => a.phase === "review")?.costUsd).toBe(
       10
     );
-    // Tokens are NOT divided — raw on both surfaces.
     expect(
       rollup.activities.find((a) => a.phase === "implement")?.inputTokens
     ).toBe(100);
-    // Fully attributed after the split → no unattributed residual.
     expect(rollup.unattributed.costUsd).toBe(0);
   });
 
   it("does not double-count a session that appears more than once in detail.sessions", () => {
-    // The cloud producer can push the same session onto `detail.sessions` once per
-    // `session_pr` link row; folding both copies would inflate the activity $.
     const dup = session("s1", 2, [seg("implement", 2, 100, 50)], {
       inputTokens: 100,
       outputTokens: 50,
@@ -324,12 +312,11 @@ describe("rollupBranchActivity", () => {
     const rollup = rollupBranchActivity(detail([dup, { ...dup }], 2));
     const implement = rollup.activities.find((a) => a.phase === "implement");
     expect(implement).toMatchObject({
-      costUsd: 2, // NOT 4
-      inputTokens: 100, // NOT 200
-      segmentCount: 1, // NOT 2
+      costUsd: 2,
+      inputTokens: 100,
+      segmentCount: 1,
       sessionCount: 1,
     });
-    // Token totals are deduped too, so the residual doesn't go negative/clamp.
     expect(rollup.unattributed.costUsd).toBe(0);
   });
 

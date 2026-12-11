@@ -1,14 +1,3 @@
-/**
- * FEA-3917: the desktop PR upsert must reconcile on the DB-enforced
- * producer-independent identity — `(repositoryId, number)` for App rows and the
- * partial `(organizationId, repositoryFullName, number) WHERE repository_id IS
- * NULL` for repo-less rows — NOT on branchArtifactId. When the same
- * (repo, number) is synced under a SECOND branch artifact, the old
- * branchArtifactId-keyed lookup missed the existing row and the artifact-first
- * create collided on the real unique index (P2002), rolling back the whole sync
- * batch and 500ing every ~30s retry forever. These run against real Postgres
- * because the guarantee is DB-level (the mock harness does not enforce uniques).
- */
 import { normalizeRepoFullName } from "@repo/api/src/types/branch";
 import { GitHubPRState } from "@repo/api/src/types/github-status";
 import { GitHubInstallationStatus, withDb } from "@repo/database";
@@ -36,8 +25,6 @@ describeIfDb("desktop PR sync cross-branch identity (FEA-3917)", () => {
       const normalized = normalizeRepoFullName(REPO);
       const seeded = await seedRepo(fx.organizationId, REPO);
 
-      // Sync #1 materializes the PR row under branch artifact A (App repo, so the
-      // row carries repositoryId; the (repositoryId, number) unique applies).
       await syncSession({
         ...fx,
         externalSessionId: "sess-a",
@@ -51,8 +38,6 @@ describeIfDb("desktop PR sync cross-branch identity (FEA-3917)", () => {
           }),
         ],
       });
-      // Sync #2 resolves a DIFFERENT branch artifact B for the same (repo, 42).
-      // Before the fix this threw P2002 on @@unique([repositoryId, number]).
       await syncSession({
         ...fx,
         externalSessionId: "sess-b",
@@ -88,8 +73,6 @@ describeIfDb("desktop PR sync cross-branch identity (FEA-3917)", () => {
         normalized,
         "feature/b"
       );
-      // Leave-attached (OQ1): the row stays nested under its first branch (A),
-      // and the desktop does NOT point the second branch (B) at it.
       expect(rows[0]?.branchArtifactId).toBe(branchA?.artifactId);
       expect(branchA?.currentPullRequestDetailId).toBe(rows[0]?.id);
       expect(branchB?.currentPullRequestDetailId).toBeNull();
@@ -101,8 +84,6 @@ describeIfDb("desktop PR sync cross-branch identity (FEA-3917)", () => {
       const fx = await baseFixture();
       const normalized = normalizeRepoFullName(REPO);
 
-      // No App install → repo-less rows, keyed by the partial
-      // (organization_id, repository_full_name, number) WHERE repository_id IS NULL.
       await syncSession({
         ...fx,
         externalSessionId: "sess-a",
@@ -155,7 +136,6 @@ describeIfDb("desktop PR sync cross-branch identity (FEA-3917)", () => {
       const fx = await baseFixture();
       const normalized = normalizeRepoFullName(REPO);
 
-      // Branch A: repo-less PR observed OPEN → row + branch A both OPEN.
       await syncSession({
         ...fx,
         externalSessionId: "sess-a",
@@ -181,12 +161,6 @@ describeIfDb("desktop PR sync cross-branch identity (FEA-3917)", () => {
       );
       expect(before?.prState).toBe(GitHubPRState.Open);
 
-      // The dev stops syncing A; the SAME PR is later synced (now MERGED, with a
-      // strictly NEWER observation so the monotonic guard would not skip it) under
-      // a DIFFERENT branch artifact B. The identity lookup finds A's row, but a
-      // cross-branch sync must NOT overwrite its facts: doing so would set
-      // prState=MERGED + newer freshness stamps while leaving branch A's
-      // Artifact.status OPEN, a terminal-but-unadvanced branch A.
       await syncSession({
         ...fx,
         externalSessionId: "sess-b",
@@ -212,14 +186,11 @@ describeIfDb("desktop PR sync cross-branch identity (FEA-3917)", () => {
         })
       );
       expect(rows).toHaveLength(1);
-      // Row stays under A and is NOT freshened by branch B's merged observation.
       expect(rows[0]?.branchArtifactId).toBe(branchA?.artifactId);
       expect(rows[0]?.prState).toBe(GitHubPRState.Open);
       expect(rows[0]?.fetchObservedAt?.toISOString()).toBe(
         before?.fetchObservedAt?.toISOString()
       );
-      // Branch A stays OPEN — PR row and branch status remain consistent (no
-      // terminal-but-unadvanced divergence).
       const artifactA = await withDb((db) =>
         db.artifact.findUnique({
           where: { id: branchA?.artifactId },
@@ -235,7 +206,6 @@ describeIfDb("desktop PR sync cross-branch identity (FEA-3917)", () => {
       const fx = await baseFixture();
       const normalized = normalizeRepoFullName(REPO);
 
-      // Repo-less row under branch A.
       await syncSession({
         ...fx,
         externalSessionId: "sess-a",
@@ -249,8 +219,6 @@ describeIfDb("desktop PR sync cross-branch identity (FEA-3917)", () => {
           }),
         ],
       });
-      // App installs; webhook adopts the repo-less row by repo identity (fills
-      // repositoryId + githubId), moving it under (repositoryId, number).
       const seeded = await seedRepo(fx.organizationId, REPO);
       await withDb((db) =>
         reconcilePullRequestProviderIdentityInTransaction(db, {
@@ -262,8 +230,6 @@ describeIfDb("desktop PR sync cross-branch identity (FEA-3917)", () => {
         })
       );
 
-      // Later desktop sync under a DIFFERENT branch artifact B, now resolving the
-      // repositoryId. Must find the adopted row (repositoryId prong) — one row.
       await syncSession({
         ...fx,
         externalSessionId: "sess-b",
@@ -298,7 +264,6 @@ describeIfDb("desktop PR sync cross-branch identity (FEA-3917)", () => {
       const fx = await baseFixture();
       const normalized = normalizeRepoFullName(REPO);
 
-      // Repo-less row under branch A, then App-adopted (repositoryId + githubId).
       await syncSession({
         ...fx,
         externalSessionId: "sess-a",
@@ -323,11 +288,6 @@ describeIfDb("desktop PR sync cross-branch identity (FEA-3917)", () => {
         })
       );
 
-      // The App install goes non-ACTIVE, so resolveSessionRepositoryIdentity can no longer
-      // resolve the repositoryId — the later sync arrives with repositoryId=null
-      // even though the stored row is already adopted (repositoryId set). A lookup
-      // gated on `repositoryId: null` would miss it and create a second repo-less
-      // row; the always-on repositoryFullName prong reconciles instead.
       await withDb((db) =>
         db.gitHubInstallation.updateMany({
           where: { organizationId: fx.organizationId },

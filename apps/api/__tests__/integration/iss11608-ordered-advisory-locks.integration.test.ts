@@ -1,19 +1,3 @@
-/**
- * ISS-11608 against a real Postgres.
- *
- * `advisory_xact_lock_text_keys_in_order` is what lets the PR provider locks go
- * out in one statement without reordering them, so its contract is proven
- * through `pg_locks` rather than timing: a waiter stopped part-way through the
- * array shows exactly which keys it holds, which it waits on, and which it has
- * not reached.
- *
- * The ingest x relink cases drive the production writers in both orders and
- * assert which key the waiter is queued on. On one PR the shared PR provider
- * lock serializes them. On two PRs of one Session no provider key is shared, so
- * the waiter queues on the Session-link key: with the per-edge locks gone, that
- * key alone serializes the two Session-edge writers, and both orders still
- * converge with no deadlock.
- */
 import { randomUUID } from "node:crypto";
 import { LinkType } from "@repo/api/src/types/artifact";
 import { GitHubPRState } from "@repo/api/src/types/github-status";
@@ -47,8 +31,6 @@ describe.skipIf(!keys().DATABASE_URL)(
   () => {
     it("acquires keys sequentially in array order, without re-sorting", async () => {
       const prefix = `iss-11608:order:${randomUUID()}`;
-      // Deliberately unsorted: a function that re-sorted would take `second`
-      // (the `a` key) first and block holding nothing.
       const [first, second, third] = ["b", "a", "c"].map(
         (suffix) => `${prefix}:${suffix}`
       );
@@ -180,13 +162,6 @@ describe.skipIf(!keys().DATABASE_URL)(
   }
 );
 
-/**
- * Run `holderWork` to completion inside a transaction that stays open, start
- * `waiterWork` in a second transaction, and release the first only once the
- * second is observed queued on a lock. Returns the waiter's state on
- * `waiterLockKey` at that moment. Both must commit: a `40P01` rejects one of
- * them.
- */
 async function runInterleaved(
   holderWork: (tx: TransactionClient) => Promise<unknown>,
   waiterWork: (tx: TransactionClient) => Promise<unknown>,
@@ -289,11 +264,8 @@ async function seedRelinkFixture() {
       mode
     );
   };
-  // Both PRs' locks, the relinked one included.
   const ingestBothPrs = (tx: TransactionClient) =>
     ingest(tx, [relinkedPrRef, siblingPrRef], SessionPrLinkWriteMode.Replace);
-  // A continuation slice naming only the sibling PR: it shares no provider key
-  // with the relink, and Merge does not retract the relinked PR's contribution.
   const ingestSiblingPr = (tx: TransactionClient) =>
     ingest(tx, [siblingPrRef], SessionPrLinkWriteMode.Merge);
   const relink = (tx: TransactionClient) =>
@@ -304,8 +276,6 @@ async function seedRelinkFixture() {
       repositoryFullName: REPOSITORY_FULL_NAME,
       pullRequestNumber: RELINKED_PULL_REQUEST_NUMBER,
     });
-  // An existing Session->source edge carrying both PRs, so the relink has a
-  // contribution to move whichever side commits first.
   await withDb.tx(ingestBothPrs);
   return {
     ingestBothPrs,
@@ -316,8 +286,6 @@ async function seedRelinkFixture() {
       repositoryFullName: REPOSITORY_FULL_NAME,
       number: RELINKED_PULL_REQUEST_NUMBER,
     }),
-    // Written out rather than derived: it must stay the string pods on the old
-    // per-edge code still take.
     sessionLinkLockKey: `iss-6980:session-artifact-links:${organizationId}:${sessionArtifactId}`,
     links: async () => {
       const links = await withDb((db) =>
@@ -439,7 +407,6 @@ async function backendPid(tx: TransactionClient): Promise<number> {
   return row.pid;
 }
 
-/** Whether `pid` holds, waits on, or has not requested each key's lock. */
 function advisoryLockStates(
   pid: number,
   lockKeys: string[]

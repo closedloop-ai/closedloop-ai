@@ -9,6 +9,7 @@ import {
 } from "@repo/api/src/types/comment-capabilities";
 import {
   type CommentDto,
+  type CommentProviderDto,
   CommentSyncProvider,
   CommentSyncStatus,
   type CommentThreadDto,
@@ -30,13 +31,10 @@ import {
   formatAuthorName,
   type TraceCommentAuthor,
 } from "../trace-comment-reply-mapper";
+import { githubCommentKind } from "./github-comment-kind";
 import { readPullRequestsWithFailedLatestAttempt } from "./github-comment-reconcile-marker";
 import { hasUnconfirmedGitHubSync } from "./github-comment-sync-state";
 
-/**
- * The live GitHub threads on a branch and their live comments, with each
- * comment's external author read in the viewer's organization only.
- */
 function githubThreadRowSelect(organizationId: string) {
   return {
     id: true,
@@ -53,6 +51,7 @@ function githubThreadRowSelect(organizationId: string) {
     githubProjection: {
       select: {
         htmlUrl: true,
+        threadKind: true,
         pullRequestDetailId: true,
         pullRequestDetail: {
           select: {
@@ -92,6 +91,7 @@ function githubThreadRowSelect(organizationId: string) {
         githubProjection: {
           select: {
             githubHtmlUrl: true,
+            githubInReplyToCommentId: true,
             githubUpdatedAt: true,
             externalAuthor: githubCommentExternalAuthorSelect(organizationId),
           },
@@ -118,7 +118,6 @@ type GitHubThreadScope = {
   artifactId: string;
 };
 
-/** The branch's live GitHub threads, oldest first, as the native list pages. */
 export function findArtifactGitHubThreadRows(
   db: GitHubThreadClient,
   query: GitHubThreadScope & {
@@ -149,11 +148,6 @@ export function findArtifactGitHubThreadRow(
   });
 }
 
-/**
- * PLN-2122 Step 7: GitHub threads as the unified DTO, under the
- * `github_branch` policy, in row order. A thread with no live comment or an
- * anchor this build cannot read is left out, as a native thread is.
- */
 export async function mapGitHubThreadDtos(
   db: Pick<TransactionClient, "user" | "$queryRaw">,
   viewer: CommentViewer,
@@ -265,6 +259,11 @@ function mapGitHubThreadDto(
         ).toISOString(),
         editedAt: comment.editedAt?.toISOString() ?? null,
         permissions: permissionsFor(comment.authorId),
+        provider: githubCommentProvider(
+          row,
+          comment,
+          context.failedPullRequestIds
+        ),
       })
     ),
   };
@@ -289,7 +288,6 @@ function githubThreadProvider(
   const linkOut =
     root.githubProjection?.githubHtmlUrl ?? row.githubProjection?.htmlUrl;
   const author = root.githubProjection?.externalAuthor;
-  const pullRequestDetailId = row.githubProjection?.pullRequestDetailId;
   const pullRequest = row.githubProjection?.pullRequestDetail;
   const pullRequestNumber = pullRequest?.number;
   const repositoryFullName = pullRequest
@@ -303,18 +301,37 @@ function githubThreadProvider(
     ...(author ? { author: toBranchPrCommentAuthor(author) } : {}),
     ...(pullRequestNumber === undefined ? {} : { pullRequestNumber }),
     ...(repositoryFullName ? { repositoryFullName } : {}),
-    // The Branch PR comments read's `stale` rule (Kerensa, 2026-10-05), per thread.
     stale:
-      Boolean(
-        pullRequestDetailId && failedPullRequestIds.has(pullRequestDetailId)
-      ) || row.comments.some(hasUnconfirmedGitHubSync),
+      latestReconcileFailed(row, failedPullRequestIds) ||
+      row.comments.some(hasUnconfirmedGitHubSync),
   };
 }
 
 /**
- * The thread's GitHub sync as its comments' stored sync states show it: one
- * that is not SYNCED wins, and a thread with none has no sync to show.
+ * ISS-14517: the comment's own kind, link, author and staleness, by the rules
+ * the Branch PR comments read applied to each comment.
  */
+function githubCommentProvider(
+  row: GitHubThreadRow,
+  comment: GitHubCommentRow,
+  failedPullRequestIds: ReadonlySet<string>
+): CommentProviderDto {
+  const projection = comment.githubProjection;
+  const linkOut = projection?.githubHtmlUrl;
+  const author = projection?.externalAuthor;
+  return {
+    kind: githubCommentKind(
+      row.githubProjection?.threadKind,
+      projection?.githubInReplyToCommentId ?? null
+    ),
+    ...(linkOut ? { linkOut } : {}),
+    ...(author ? { author: toBranchPrCommentAuthor(author) } : {}),
+    stale:
+      latestReconcileFailed(row, failedPullRequestIds) ||
+      hasUnconfirmedGitHubSync(comment),
+  };
+}
+
 function githubThreadSync(
   comments: readonly GitHubCommentRow[]
 ): CommentThreadSyncDto | null {
@@ -329,4 +346,14 @@ function githubThreadSync(
         state: shown.state,
       }
     : null;
+}
+
+function latestReconcileFailed(
+  row: GitHubThreadRow,
+  failedPullRequestIds: ReadonlySet<string>
+): boolean {
+  const pullRequestDetailId = row.githubProjection?.pullRequestDetailId;
+  return Boolean(
+    pullRequestDetailId && failedPullRequestIds.has(pullRequestDetailId)
+  );
 }

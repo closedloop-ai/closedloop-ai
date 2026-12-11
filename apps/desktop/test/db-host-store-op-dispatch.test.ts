@@ -17,7 +17,7 @@ test("production store IPC dispatch reaches branches.listSnapshot against real S
       {},
       db,
       `${DB_HOST_STORE_OP_PREFIX}branches.listSnapshot`,
-      [{ eligibleBranchIds: [], denominatorEligibleBranchIds: [] }]
+      [{}]
     );
 
     assert.deepEqual(parseBranchListSnapshot(snapshot), {

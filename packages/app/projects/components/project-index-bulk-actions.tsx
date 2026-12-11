@@ -1,29 +1,38 @@
 "use client";
 
-import {
-  ArtifactBulkAction,
-  ArtifactBulkKind,
-} from "@repo/api/src/types/artifact-bulk-action";
+import { ArtifactBulkAction } from "@repo/api/src/types/artifact-bulk-action";
 import {
   BatchItemFailureCode,
   batchItemApplied,
   batchItemFailed,
 } from "@repo/api/src/types/batch-mutation-result";
+import { isPriority } from "@repo/api/src/types/priority-contract";
 import {
-  type ProjectStatus,
+  isProjectStatus,
   ProjectStatus as ProjectStatusValue,
   type ProjectWithDetails,
 } from "@repo/api/src/types/project";
+import { useBulkPriorityAction } from "@repo/app/documents/components/table/bulk-priority-picker";
+import { projectKeys } from "@repo/app/projects/hooks/project-keys";
 import {
   useFavoriteProject,
   useFavoriteProjects,
   useUnfavoriteProject,
   useUpdateProjectAssignee,
+  useUpdateProjectPriority,
   useUpdateProjectStatus,
 } from "@repo/app/projects/hooks/use-projects";
+import { projectBulkRow } from "@repo/app/projects/lib/project-bulk-row";
 import { PROJECT_STATUS_LABELS } from "@repo/app/projects/lib/project-constants";
+import { BULK_STATUS_ACTION_LABEL } from "@repo/app/shared/bulk-actions/bulk-selection-copy";
+import {
+  BULK_FIELD_UNDO_KIND,
+  useRunBulkUndo,
+} from "@repo/app/shared/bulk-actions/bulk-undo";
+import { fieldCompletion } from "@repo/app/shared/bulk-actions/registered-action-completion";
 import {
   registeredArtifactDescriptors,
+  registeredUndoSupport,
   settleRegisteredArtifactAction,
 } from "@repo/app/shared/bulk-actions/registered-artifact-actions";
 import type {
@@ -39,40 +48,54 @@ import {
   getUserInitials,
 } from "@repo/app/shared/lib/user-utils";
 import { useOrganizationUsers } from "@repo/app/users/hooks/use-users";
-import type { TableBulkActionDescriptor } from "@repo/design-system/components/ui/table-bulk-actions";
+import type {
+  TableBulkActionDescriptor,
+  TableBulkSelectionControls,
+} from "@repo/design-system/components/ui/table-bulk-actions";
 import { TableBulkActionUndo } from "@repo/design-system/components/ui/table-bulk-actions";
 import type { User } from "@repo/design-system/components/ui/user-select-popover";
+import { useQueryClient } from "@tanstack/react-query";
 import { ArrowRightLeftIcon } from "lucide-react";
 
 export type ProjectIndexBulkSelection = {
   actions: readonly TableBulkActionDescriptor[];
+  markComplete?: (
+    ids: readonly string[],
+    selection: TableBulkSelectionControls
+  ) => Promise<boolean>;
   enabled: boolean;
   onChange: (selectedIds: ReadonlySet<string>) => void;
   selectedIds: ReadonlySet<string>;
 };
 
-/** Registry-backed bulk actions for selected Project rows on the team index. */
 export function useProjectIndexBulkActions(input: {
   projects: readonly ProjectWithDetails[];
   selectedIds: ReadonlySet<string>;
-}): Pick<ProjectIndexBulkSelection, "actions" | "enabled"> {
+}): Pick<ProjectIndexBulkSelection, "actions" | "enabled" | "markComplete"> {
   const enabled = useFeatureFlagEnabledOptional(
     ARTIFACT_BULK_ACTION_BAR_FEATURE_FLAG_KEY
   );
   const favorites = useFavoriteProjects();
-  const favorite = useFavoriteProject();
-  const unfavorite = useUnfavoriteProject();
-  const updateOwner = useUpdateProjectAssignee();
-  const updateStatus = useUpdateProjectStatus();
+  const queryClient = useQueryClient();
+  const runUndo = useRunBulkUndo();
+  const favorite = useFavoriteProject(SILENT);
+  const unfavorite = useUnfavoriteProject(SILENT);
+  const updateOwner = useUpdateProjectAssignee(SILENT);
+  const updateStatus = useUpdateProjectStatus(SILENT);
+  const writeStatus = (
+    projects: readonly Pick<ProjectWithDetails, "id">[],
+    status: ProjectStatusValue
+  ) =>
+    executeProjectItems(projects, (project) =>
+      updateStatus.mutateAsync({ projectId: project.id, status })
+    );
+  const updatePriority = useUpdateProjectPriority(SILENT);
+  const priority = useBulkPriorityAction(true);
   const { data: organizationUsers } = useOrganizationUsers();
   const selectedProjects = input.projects.filter((project) =>
     input.selectedIds.has(project.id)
   );
-  const rows = selectedProjects.map((project) => ({
-    id: project.id,
-    kind: ArtifactBulkKind.Project,
-    label: project.name,
-  }));
+  const rows = selectedProjects.map(projectBulkRow);
   const favoriteIds = new Set(
     favorites.data?.map((project) => project.id) ?? []
   );
@@ -114,8 +137,14 @@ export function useProjectIndexBulkActions(input: {
       if (!isProjectStatus(value)) {
         throw new TypeError("Status bulk action requires a Project status");
       }
+      return writeStatus(selectedProjects, value);
+    },
+    [ArtifactBulkAction.ChangePriority]: (_rows, value) => {
+      if (value !== null && !isPriority(value)) {
+        throw new TypeError("Priority bulk action requires a priority or null");
+      }
       return executeProjectItems(selectedProjects, (project) =>
-        updateStatus.mutateAsync({ projectId: project.id, status: value })
+        updatePriority.mutateAsync({ projectId: project.id, priority: value })
       );
     },
   };
@@ -137,20 +166,47 @@ export function useProjectIndexBulkActions(input: {
     [ArtifactBulkAction.ChangeStatus]: statusEntry
       ? projectStatusDescriptor(statusEntry)
       : undefined,
+    [ArtifactBulkAction.ChangePriority]: {
+      ...priority,
+      undo: TableBulkActionUndo.Supported,
+    },
   };
   return {
     enabled,
+    markComplete: (ids, selection) =>
+      settleRegisteredArtifactAction(
+        {
+          id: ArtifactBulkAction.ChangeStatus,
+          supportedIds: [...ids],
+          execute: () =>
+            writeStatus(
+              ids.map((id) => ({ id })),
+              ProjectStatusValue.Completed
+            ),
+        },
+        ProjectStatusValue.Completed,
+        selection,
+        () => undefined,
+        fieldCompletion(
+          PROJECT_STATUS_LABELS[ProjectStatusValue.Completed],
+          BULK_FIELD_UNDO_KIND.status
+        )
+      ),
     actions: registeredArtifactDescriptors({
       entries,
       presentations,
       favoriteIds,
       users,
       onCommitted: () => undefined,
+      undo: {
+        run: runUndo,
+        refresh: () =>
+          queryClient.invalidateQueries({ queryKey: projectKeys.all }),
+      },
     }),
   };
 }
 
-/** Preserve an outcome for every Project even when sibling writes reject. */
 export async function executeProjectItems(
   projects: readonly Pick<ProjectWithDetails, "id">[],
   execute: (
@@ -176,7 +232,7 @@ function projectStatusDescriptor(
     icon: <ArrowRightLeftIcon />,
     id: ArtifactBulkAction.ChangeStatus,
     kind: "picker",
-    label: "Change Status",
+    label: BULK_STATUS_ACTION_LABEL,
     onSelect: (_ids, option, selection) =>
       settleRegisteredArtifactAction(
         entry,
@@ -188,13 +244,8 @@ function projectStatusDescriptor(
       id: status,
       label: PROJECT_STATUS_LABELS[status],
     })),
-    undo: TableBulkActionUndo.NotImplemented,
+    undo: registeredUndoSupport(entry, ArtifactBulkAction.ChangeStatus),
   };
 }
 
-function isProjectStatus(value: unknown): value is ProjectStatus {
-  return (
-    typeof value === "string" &&
-    Object.values(ProjectStatusValue).some((status) => status === value)
-  );
-}
+const SILENT = { suppressDefaultErrorToast: true } as const;

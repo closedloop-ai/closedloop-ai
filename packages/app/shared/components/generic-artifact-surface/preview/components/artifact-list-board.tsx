@@ -5,6 +5,13 @@ import {
   ArtifactBoard,
   type ArtifactBoardFeedback,
 } from "@repo/app/shared/components/generic-artifact-surface/artifact-board/artifact-board";
+import {
+  ARTIFACT_BOARD_CARD_TITLE_CLASS,
+  ArtifactBoardCardAssignee,
+  ArtifactBoardCardDate,
+  ArtifactBoardCardTitleButton,
+  ArtifactBoardCardTitleText,
+} from "@repo/app/shared/components/generic-artifact-surface/artifact-board/artifact-board-card";
 import type {
   ArtifactBoardFieldDefinition,
   ArtifactBoardItem,
@@ -14,15 +21,11 @@ import type {
 } from "@repo/app/shared/components/generic-artifact-surface/artifact-board/artifact-board-model";
 import {
   ArtifactBoardDropPosition,
+  ArtifactBoardFieldSlot,
   ArtifactBoardMutationState,
   ArtifactBoardSelectionIntent,
 } from "@repo/app/shared/components/generic-artifact-surface/artifact-board/artifact-board-model";
 import { GenericArtifactStatusMark } from "@repo/app/shared/components/generic-artifact-surface/generic-artifact-status-mark";
-import {
-  Avatar,
-  AvatarFallback,
-  avatarInitial,
-} from "@repo/design-system/components/ui/avatar";
 import { Button } from "@repo/design-system/components/ui/button";
 import {
   DropdownMenu,
@@ -31,8 +34,13 @@ import {
   DropdownMenuTrigger,
 } from "@repo/design-system/components/ui/dropdown-menu";
 import type { GridTableV2Group as GridTableGroup } from "@repo/design-system/components/ui/grid-table-v2";
+import { TablePriorityCell } from "@repo/design-system/components/ui/table-cell-semantic-primitives";
+import {
+  isPriorityValue,
+  type PriorityValue,
+} from "@repo/design-system/lib/priority-order";
 import { Link } from "@repo/navigation/link";
-import { MessageSquareIcon, MoreHorizontalIcon, PlusIcon } from "lucide-react";
+import { MoreHorizontalIcon, PlusIcon } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
 import {
   genericArtifactRootFacet,
@@ -52,17 +60,33 @@ import { resolveArtifactGroupDestination } from "./artifact-list-group-drop";
 import type { ArtifactBoardConfig } from "./artifact-list-model";
 
 const LegacyBoardField = {
-  Comments: "comments",
   Owner: "owner",
+  Priority: "priority",
   Status: "status",
   Updated: "updated",
 } as const;
 
 const LEGACY_BOARD_FIELDS = [
-  { id: LegacyBoardField.Status, label: "Status", tier: "primary" },
-  { id: LegacyBoardField.Owner, label: "Owner", tier: "secondary" },
-  { id: LegacyBoardField.Comments, label: "Comments", tier: "secondary" },
-  { id: LegacyBoardField.Updated, label: "Updated", tier: "secondary" },
+  {
+    id: LegacyBoardField.Owner,
+    label: "Owner",
+    slot: ArtifactBoardFieldSlot.Start,
+  },
+  {
+    id: LegacyBoardField.Updated,
+    label: "Updated",
+    slot: ArtifactBoardFieldSlot.Start,
+  },
+  {
+    id: LegacyBoardField.Priority,
+    label: "Priority",
+    slot: ArtifactBoardFieldSlot.End,
+  },
+  {
+    id: LegacyBoardField.Status,
+    label: "Status",
+    slot: ArtifactBoardFieldSlot.Detail,
+  },
 ] as const satisfies readonly ArtifactBoardFieldDefinition[];
 
 type ArtifactListBoardViewProps = {
@@ -78,8 +102,10 @@ type ArtifactListBoardViewProps = {
   feedback?: ArtifactBoardFeedback;
   groups: GridTableGroup<GenericArtifact>[];
   groupBy: string;
+  loadLanePagesOnMount?: boolean;
   noun: { plural: string; singular: string };
   onAdd?: (status: ArtifactStatus) => void;
+  onLaneNearEnd?: (laneId: string) => void;
   onGroupDrop: (
     artifactId: string,
     primaryFieldId: string,
@@ -100,7 +126,6 @@ type ArtifactListBoardViewProps = {
   selectedIds?: ReadonlySet<string>;
 };
 
-/** Compatibility adapter from the preview shell grouping model to the champion board. */
 export function ArtifactListBoardView(props: ArtifactListBoardViewProps) {
   const [localSelectedIds, setLocalSelectedIds] = useState<string[]>([]);
   const model = useMemo(() => legacyBoardModel(props), [props]);
@@ -125,6 +150,8 @@ export function ArtifactListBoardView(props: ArtifactListBoardViewProps) {
       getDropTargetLabel={(target) => legacyDropTargetLabel(target, model)}
       items={model.items}
       lanes={model.lanes}
+      loadLanePagesOnMount={props.loadLanePagesOnMount}
+      onLaneNearEnd={props.onLaneNearEnd}
       onMove={(move) => applyLegacyBoardMove(move, model, props)}
       onOpen={(item) => {
         const artifact = model.artifactById.get(item.id);
@@ -201,8 +228,8 @@ function legacyBoardModel(props: ArtifactListBoardViewProps): LegacyBoardModel {
     const rootId = legacyRootId(artifact, artifactById);
     return {
       fieldValues: {
-        [LegacyBoardField.Comments]: artifact.commentCount ?? null,
         [LegacyBoardField.Owner]: artifact.owner,
+        [LegacyBoardField.Priority]: legacyPriority(artifact),
         [LegacyBoardField.Status]: artifact.status,
         [LegacyBoardField.Updated]: artifact.updated,
       },
@@ -233,7 +260,7 @@ function legacyBoardLanes(
     }
     const subgroups =
       props.secondaryGroupBy === "none"
-        ? [{ key: "", label: "", items: group.items }]
+        ? [{ key: "", label: "", items: group.items, count: group.count }]
         : (group.subgroups ?? []);
     for (const subgroup of subgroups) {
       const laneId = JSON.stringify([group.key, subgroup.key]);
@@ -249,6 +276,7 @@ function legacyBoardLanes(
         )
         .map((artifact) => artifact.id);
       lanes.push({
+        count: subgroup.count,
         header: renderLegacyAdd(props, group.key),
         id: laneId,
         label:
@@ -380,24 +408,24 @@ function renderLegacyField(
       return <GenericArtifactStatusMark artifact={artifact} />;
     case LegacyBoardField.Owner:
       return (
-        <span className="flex items-center gap-2">
-          <Avatar className="size-5">
-            <AvatarFallback>
-              {avatarInitial(artifact.ownerInitials)}
-            </AvatarFallback>
-          </Avatar>
-          <span>{artifact.owner}</span>
-        </span>
+        <ArtifactBoardCardAssignee
+          person={
+            artifact.ownerId === null
+              ? null
+              : {
+                  avatarUrl: artifact.ownerAvatarUrl,
+                  initials: artifact.ownerInitials,
+                  name: artifact.owner,
+                }
+          }
+        />
       );
-    case LegacyBoardField.Comments:
-      return artifact.commentCount ? (
-        <span className="flex items-center gap-1">
-          <MessageSquareIcon className="size-3" />
-          {artifact.commentCount}
-        </span>
-      ) : null;
+    case LegacyBoardField.Priority: {
+      const priority = legacyPriority(artifact);
+      return priority ? <TablePriorityCell priority={priority} /> : null;
+    }
     case LegacyBoardField.Updated:
-      return <span>{artifact.updated}</span>;
+      return <ArtifactBoardCardDate value={legacyUpdatedAt(artifact)} />;
     default:
       return null;
   }
@@ -419,19 +447,17 @@ function renderLegacyTitle(
   }
   if (href) {
     return (
-      <Link className="font-semibold text-base leading-6" href={href}>
-        {artifact.title}
+      <Link className={ARTIFACT_BOARD_CARD_TITLE_CLASS} href={href}>
+        <ArtifactBoardCardTitleText>
+          {artifact.title}
+        </ArtifactBoardCardTitleText>
       </Link>
     );
   }
   return (
-    <Button
-      className="h-auto min-h-0 justify-start whitespace-normal p-0 text-left font-semibold text-base leading-6"
-      onClick={open}
-      variant="link"
-    >
+    <ArtifactBoardCardTitleButton onClick={open}>
       {artifact.title}
-    </Button>
+    </ArtifactBoardCardTitleButton>
   );
 }
 
@@ -521,4 +547,16 @@ function legacyDropTargetLabel(
 ) {
   const lane = model.lanes.find((candidate) => candidate.id === target.laneId);
   return `Move to ${lane?.label ?? target.laneId}`;
+}
+
+function legacyPriority(artifact: GenericArtifact): PriorityValue | null {
+  const value = artifact.creationValues?.priority;
+  return typeof value === "string" && isPriorityValue(value) ? value : null;
+}
+
+function legacyUpdatedAt(artifact: GenericArtifact): Date | string {
+  return (
+    artifact.updatedAt ??
+    new Date(Date.now() - artifact.updatedAgoMinutes * 60_000)
+  );
 }

@@ -1,19 +1,3 @@
-/**
- * PLN-1775 M0-M5 (ISS-7403) — the whole installation-free lane, end to end
- * against Postgres.
- *
- * Every unit suite behind this chain mocks its neighbours, so each one stays
- * green while the HANDOFF between two of them is broken — which is exactly the
- * shape of the bug this plan exists to fix: each half worked, and the org still
- * saw zeroes. Only GitHub itself is faked here. Ingest, observation, credential
- * verification, tier discovery, branch authority, targeted PR enrichment, and
- * the delivery KPI read are all the real thing, against the real schema.
- *
- * Reverting ANY of M0-M5 fails this: no table (M0), no observation (M1), no
- * verified identity (M2), no tier-2 target candidate (M3), no branch to hang
- * the PR on (M4), no session-linked PullRequestDetail row for targeted
- * enrichment (M5).
- */
 import {
   AGENT_SESSION_SYNC_SCHEMA_VERSION,
   AgentSessionSyncMode,
@@ -69,6 +53,7 @@ import {
   queryBundledPullRequestsWithProviderResult,
 } from "@repo/github";
 import { getRepositoryPullRequestsByNumberWithProviderResult } from "@repo/github/pull-request-point-read";
+import { drainUntilQuiescent } from "@/__tests__/support/stored-values/drain-until-quiescent";
 import { agentSessionsService } from "@/app/agent-sessions/service";
 import { branchProductEligibilityService } from "@/app/branches/branch-product-eligibility-service";
 import { branchReadService } from "@/app/branches/branch-read-service";
@@ -310,7 +295,6 @@ describeIfDb(
         );
         await seedRepoScopedConnection(organizationId, user.id);
 
-        // M1 — the desktop names a repository the server has no record of.
         await agentSessionsService.upsertSessions(
           {
             organizationId,
@@ -320,19 +304,11 @@ describeIfDb(
           desktopPayload()
         );
 
-        // M2 + M3 — the cron verifies it with the org's own credential and
-        // turns the verified row into a tier-2 targeted-sync candidate.
         const verification = await runObservedRepositoryVerification({
           now: NOW,
         });
         expect(verification.repositoriesVerified).toBeGreaterThan(0);
 
-        // The desktop syncs again, which is what actually happens: the first
-        // sync above named a repository nothing had verified yet, so the
-        // branch ref could not materialize and no session contribution was
-        // recorded. Verification is what unblocks it, and only a sync AFTER
-        // verification carries the session's authorship onto the branch —
-        // which is what every Product surface's "Wrote" gate reads (#5551).
         await agentSessionsService.upsertSessions(
           {
             organizationId,
@@ -373,8 +349,6 @@ describeIfDb(
           }),
         ]);
 
-        // M4 + M5 — the targeted sweep fetches the session-linked stub by PR
-        // number, without falling back to repository history.
         const sweep =
           await githubPullRequestReconcilerService.runForOrganization(
             organizationId,
@@ -417,16 +391,12 @@ describeIfDb(
         expect(pullRequests).toEqual([
           {
             number: 7,
-            // No installation exists, so there is no surrogate repository id —
-            // the row lives under the partial repo-less unique.
             repositoryId: null,
             repositoryFullName: REPOSITORY,
             prState: "MERGED",
             additions: 900,
             deletions: 100,
             mergedAt: MERGED_AT,
-            // The targeted reconciler verifies the session-linked stub and
-            // leaves the branch pointing at verified provider truth.
             isCurrent: true,
             lastVerifiedAt: NOW,
           },
@@ -450,14 +420,6 @@ describeIfDb(
           },
         ]);
 
-        // A row in `branch_detail` is not a visible branch. Every Product
-        // surface gates on `cloudBranchProductEligibilitySql`, the SQL twin of
-        // the write-side `isCloudBranchEligible`, and the raw table read above
-        // bypasses it entirely — so the two gates can read different authority
-        // source sets and nothing here would notice.
-        //
-        // For THIS org the verified observation is the only authority that
-        // exists: no active installation and no `public_repositories` row.
         const [branchArtifact] = await withDb((db) =>
           db.branchDetail.findMany({
             where: { organizationId },
@@ -465,6 +427,7 @@ describeIfDb(
           })
         );
         const branchArtifactId = branchArtifact?.artifactId ?? "";
+        await drainUntilQuiescent();
         const eligibility = await branchProductEligibilityService.findByIds(
           organizationId,
           [branchArtifactId]
@@ -485,7 +448,6 @@ describeIfDb(
           }),
         ]);
 
-        // The acceptance criterion the whole plan exists for.
         const delivery = await insightsService.getDelivery(
           {
             organizationId,
@@ -500,8 +462,6 @@ describeIfDb(
         );
         const kloc = delivery.kpis.find((kpi) => kpi.key === "kloc");
         expect(mergedCount?.value).toBe(1);
-        // 900 + 100 lines over one merged PR — a real number, not the null the
-        // org saw for every one of these before the lane existed.
         expect(kloc?.value).toBe(1);
       });
     });
@@ -584,10 +544,6 @@ describeIfDb(
             select: { id: true },
           });
         });
-        // ISS-12292 (Perrin's ruling, 2026-10-09): the reconcile sweep now
-        // point-reads an OPEN row with no qualifying session link through the
-        // unlinked-open arm, so this row IS read. What stays pinned is that a
-        // prose mention does not make it a session-linked target.
         const targets = await selectSessionLinkedPullRequestTargets({
           organizationId,
           repositoryId: null,

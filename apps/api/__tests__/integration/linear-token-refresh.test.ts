@@ -8,11 +8,9 @@ import {
   createTestOrganization,
 } from "../utils/db-helpers";
 
-// Skip integration tests if no DATABASE_URL is configured
 const env = keys();
 const hasDatabase = !!env.DATABASE_URL;
 
-// Mock Linear API functions
 vi.mock("@repo/linear", async () => {
   const actual = await vi.importActual("@repo/linear");
   return {
@@ -22,13 +20,11 @@ vi.mock("@repo/linear", async () => {
   };
 });
 
-// Mock encryption to avoid requiring AWS_REGION / KMS in CI
 vi.mock("@/lib/integration-encryption", () => ({
   encryptIntegrationToken: vi.fn().mockResolvedValue("mock-encrypted-token"),
   decryptIntegrationToken: vi
     .fn()
     .mockImplementation((token: string) => Promise.resolve(token)),
-  // Identity "decryption": a row's stored ciphertext IS its token here.
   resolveEncryptedIntegrationToken: vi
     .fn()
     .mockImplementation((encrypted: string | null) =>
@@ -38,9 +34,6 @@ vi.mock("@/lib/integration-encryption", () => ({
     encryptedAccessToken: "mock-encrypted-access",
     encryptedRefreshToken: "mock-encrypted-refresh",
   }),
-  // Mirrors the real helper's encrypt-succeeded path: ciphertext stored, and
-  // the refresh half omitted entirely when the caller has no refresh token to
-  // store.
   buildIntegrationTokenColumns: vi
     .fn()
     .mockImplementation(
@@ -67,7 +60,6 @@ describe.skipIf(!hasDatabase)("Linear Token Refresh Integration", () => {
     await autoRollbackTransaction(async () => {
       const orgId = await createTestOrganization();
 
-      // Create integration with non-expired token
       const accessToken = "valid_access_token";
 
       await withDb((db) =>
@@ -79,21 +71,18 @@ describe.skipIf(!hasDatabase)("Linear Token Refresh Integration", () => {
             linearOrgId: "org_123",
             linearOrgName: "Test Org",
             defaultTeamId: "team_1",
-            tokenExpiresAt: new Date(Date.now() + 3_600_000), // Expires in 1 hour
+            tokenExpiresAt: new Date(Date.now() + 3_600_000),
           },
         })
       );
 
-      // Get integration status (which calls ensureValidAccessToken internally)
       const result = await linearService.getIntegrationStatus(orgId);
 
       expect(result.success).toBe(true);
       expect(result.connected).toBe(true);
 
-      // Verify refresh was NOT called
       expect(mockRefreshAccessToken).not.toHaveBeenCalled();
 
-      // Verify token was not updated in database
       const integration = await withDb((db) =>
         db.linearIntegration.findUnique({
           where: { organizationId: orgId },
@@ -108,7 +97,6 @@ describe.skipIf(!hasDatabase)("Linear Token Refresh Integration", () => {
     await autoRollbackTransaction(async () => {
       const orgId = await createTestOrganization();
 
-      // Create integration with expired token
       const oldAccessToken = "expired_access_token";
       const oldRefreshToken = "valid_refresh_token";
 
@@ -121,12 +109,11 @@ describe.skipIf(!hasDatabase)("Linear Token Refresh Integration", () => {
             linearOrgId: "org_123",
             linearOrgName: "Test Org",
             defaultTeamId: "team_1",
-            tokenExpiresAt: new Date(Date.now() - 3_600_000), // Expired 1 hour ago
+            tokenExpiresAt: new Date(Date.now() - 3_600_000),
           },
         })
       );
 
-      // Mock successful token refresh
       mockRefreshAccessToken.mockResolvedValue({
         accessToken: "new_access_token",
         refreshToken: "new_refresh_token",
@@ -135,9 +122,6 @@ describe.skipIf(!hasDatabase)("Linear Token Refresh Integration", () => {
         scope: ["read", "write", "issues:create"],
       });
 
-      // Try to get integration status (will trigger refresh). `Date.now` is
-      // pinned across the call so the refreshed expiry is exact rather than
-      // merely "in the future" — see the sibling expiry test.
       const nowSpy = vi.spyOn(Date, "now").mockReturnValue(PINNED_NOW_MS);
       let result: Awaited<
         ReturnType<typeof linearService.getIntegrationStatus>
@@ -151,22 +135,17 @@ describe.skipIf(!hasDatabase)("Linear Token Refresh Integration", () => {
       expect(result.success).toBe(true);
       expect(result.connected).toBe(true);
 
-      // Verify refresh was called with the old refresh token
       expect(mockRefreshAccessToken).toHaveBeenCalledWith(oldRefreshToken);
 
-      // Verify tokens were updated in database
       const integration = await withDb((db) =>
         db.linearIntegration.findUnique({
           where: { organizationId: orgId },
         })
       );
 
-      // The refreshed credential lands as ciphertext.
       expect(integration?.accessTokenEncrypted).toBe("mock-encrypted-access");
       expect(integration?.refreshTokenEncrypted).toBe("mock-encrypted-refresh");
 
-      // Token expiry should be updated to exactly the refresh TTL past the
-      // pinned clock.
       expect(integration?.tokenExpiresAt?.getTime()).toBe(
         PINNED_NOW_MS + 7200 * 1000
       );
@@ -177,7 +156,6 @@ describe.skipIf(!hasDatabase)("Linear Token Refresh Integration", () => {
     await autoRollbackTransaction(async () => {
       const orgId = await createTestOrganization();
 
-      // Create integration with expired token
       await withDb((db) =>
         db.linearIntegration.create({
           data: {
@@ -187,24 +165,20 @@ describe.skipIf(!hasDatabase)("Linear Token Refresh Integration", () => {
             linearOrgId: "org_123",
             linearOrgName: "Test Org",
             defaultTeamId: "team_1",
-            tokenExpiresAt: new Date(Date.now() - 3_600_000), // Expired
+            tokenExpiresAt: new Date(Date.now() - 3_600_000),
           },
         })
       );
 
-      // Mock refresh failure
       mockRefreshAccessToken.mockRejectedValue(
         new Error("Token refresh failed: 401")
       );
 
-      // Try to get integration status
       const result = await linearService.getIntegrationStatus(orgId);
 
-      // Should return disconnected when refresh fails
       expect(result.success).toBe(true);
       expect(result.connected).toBe(false);
 
-      // Verify refresh was called
       expect(mockRefreshAccessToken).toHaveBeenCalled();
     });
   });
@@ -213,38 +187,31 @@ describe.skipIf(!hasDatabase)("Linear Token Refresh Integration", () => {
     await autoRollbackTransaction(async () => {
       const orgId = await createTestOrganization();
 
-      // Create integration with expired token but no refresh token
       await withDb((db) =>
         db.linearIntegration.create({
           data: {
             organizationId: orgId,
             accessTokenEncrypted: "expired_access_token",
-            refreshTokenEncrypted: null, // No refresh token
+            refreshTokenEncrypted: null,
             linearOrgId: "org_123",
             linearOrgName: "Test Org",
             defaultTeamId: "team_1",
-            tokenExpiresAt: new Date(Date.now() - 3_600_000), // Expired
+            tokenExpiresAt: new Date(Date.now() - 3_600_000),
           },
         })
       );
 
-      // getTeams would succeed, so a status that reads connected could only
-      // come from serving the expired access token.
       mockGetTeams.mockResolvedValue([
         { id: "team_1", name: "Team", key: "TM" },
       ]);
 
       const result = await linearService.getIntegrationStatus(orgId);
 
-      // ISS-11096: an expired row with nothing to refresh with fails the read
-      // rather than serving its expired access token.
       expect(result.success).toBe(true);
       expect(result.connected).toBe(false);
 
-      // Verify refresh was NOT called (no token to refresh with)
       expect(mockRefreshAccessToken).not.toHaveBeenCalled();
 
-      // The expired token was never used
       expect(mockGetTeams).not.toHaveBeenCalled();
     });
   });
@@ -253,7 +220,6 @@ describe.skipIf(!hasDatabase)("Linear Token Refresh Integration", () => {
     await autoRollbackTransaction(async () => {
       const orgId = await createTestOrganization();
 
-      // Create integration with null expiry
       const accessToken = "access_token";
 
       await withDb((db) =>
@@ -265,21 +231,18 @@ describe.skipIf(!hasDatabase)("Linear Token Refresh Integration", () => {
             linearOrgId: "org_123",
             linearOrgName: "Test Org",
             defaultTeamId: "team_1",
-            tokenExpiresAt: null, // No expiry set
+            tokenExpiresAt: null,
           },
         })
       );
 
-      // Try to get integration status
       const result = await linearService.getIntegrationStatus(orgId);
 
       expect(result.success).toBe(true);
       expect(result.connected).toBe(true);
 
-      // Should NOT attempt refresh when expiry is null (treats as valid)
       expect(mockRefreshAccessToken).not.toHaveBeenCalled();
 
-      // Token should remain unchanged
       const integration = await withDb((db) =>
         db.linearIntegration.findUnique({
           where: { organizationId: orgId },
@@ -294,7 +257,6 @@ describe.skipIf(!hasDatabase)("Linear Token Refresh Integration", () => {
     await autoRollbackTransaction(async () => {
       const orgId = await createTestOrganization();
 
-      // Create integration with expired token
       await withDb((db) =>
         db.linearIntegration.create({
           data: {
@@ -304,23 +266,19 @@ describe.skipIf(!hasDatabase)("Linear Token Refresh Integration", () => {
             linearOrgId: "org_123",
             linearOrgName: "Test Org",
             defaultTeamId: "team_1",
-            tokenExpiresAt: new Date(Date.now() - 1000), // Just expired
+            tokenExpiresAt: new Date(Date.now() - 1000),
           },
         })
       );
 
-      // Mock refresh with specific expiry
       mockRefreshAccessToken.mockResolvedValue({
         accessToken: "new_token",
         refreshToken: "new_refresh",
-        expiresIn: 7200, // 2 hours
+        expiresIn: 7200,
         tokenType: "Bearer",
         scope: ["read"],
       });
 
-      // Pin only `Date.now` — not the timers a live pg pool depends on — so the
-      // stored expiry can be asserted exactly instead of inside a ±5 s window
-      // that a slow round-trip on a loaded runner can breach.
       const nowSpy = vi.spyOn(Date, "now").mockReturnValue(PINNED_NOW_MS);
       try {
         await linearService.getIntegrationStatus(orgId);

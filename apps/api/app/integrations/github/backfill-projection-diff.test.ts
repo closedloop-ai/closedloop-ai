@@ -21,24 +21,6 @@ import {
   readModelPullRequest,
 } from "@/__tests__/support/integrations/github/backfill-projection-writer.test-fixtures";
 
-/**
- * ISS-5291: the DRY-RUN half of the GitHub backfill projection writer.
- *
- * `githubBackfillProjectionWriter.diff()` is what an operator reads before
- * authorizing a backfill: it reports how many rows the write WOULD touch. The
- * write path is covered by `backfill-projection-writer.test.ts`; this file
- * covers the counters, whose whole contract is that the predicted number equals
- * the number of rows the write actually changes.
- *
- * Both failure directions are real and neither is loud. An OVER-count makes a
- * no-op backfill look destructive and gets it cancelled; an UNDER-count — the
- * dangerous one — tells the operator a large rewrite is a handful of rows. So
- * every case below pins a count against a specific persisted-vs-incoming
- * disagreement, and each `*WouldChange` field is driven one at a time: a
- * predicate that dropped a field from its comparison would still return true
- * for the others, and only a per-field case catches it.
- */
-
 const dbMock = {
   branchActivityAtom: { findMany: vi.fn() },
   branchDetail: { findMany: vi.fn() },
@@ -100,7 +82,6 @@ const REPOSITORY = {
   fullName: "closedloop-ai/closedloop-ai",
 };
 
-/** A branch row already fully reconciled against {@link existingPullRequest}. */
 function reconciledBranchRow() {
   const pullRequest = existingPullRequest();
   return {
@@ -127,11 +108,6 @@ function runDiff(
   } as never);
 }
 
-/**
- * Seed the store so that NOTHING would change: the branch, the PR, and every
- * child projection already match the incoming payload. Each test then perturbs
- * exactly one input and asserts the single counter that must move.
- */
 function seedFullyReconciled() {
   const pullRequest = existingPullRequest();
   dbMock.branchDetail.findMany.mockResolvedValue([reconciledBranchRow()]);
@@ -169,8 +145,6 @@ describe("githubBackfillProjectionWriter.diff — reconciled baseline", () => {
       pullRequestMetadata: [pullRequestMetadata()],
     });
 
-    // The baseline every other case in this file perturbs. If this drifts to a
-    // non-zero, every "+1" assertion below stops meaning what it says.
     expect(diff.reviewThreadProjectionChangeCount).toBe(0);
     expect(diff.reviewProjectionChangeCount).toBe(0);
     expect(diff.statusCheckProjectionChangeCount).toBe(0);
@@ -222,9 +196,6 @@ describe("githubBackfillProjectionWriter.diff — reconciled baseline", () => {
   it("does not read child projections at all when no metadata is supplied", async () => {
     const diff = await runDiff();
 
-    // Metadata is optional: a PR-only backfill must not pay for comment,
-    // review, or check queries, and must not report child-row changes it never
-    // looked for.
     expect(diff.reviewThreadProjectionChangeCount).toBe(0);
     expect(diff.reviewProjectionChangeCount).toBe(0);
     expect(
@@ -259,8 +230,6 @@ describe("githubBackfillProjectionWriter.diff — review-thread drift", () => {
       pullRequestMetadata: [pullRequestMetadata()],
     });
 
-    // A row that exists but is deleted is NOT "already correct" — treating it
-    // as unchanged would under-report the resurrection the write performs.
     expect(diff.reviewThreadProjectionChangeCount).toBe(1);
   });
 
@@ -285,8 +254,6 @@ describe("githubBackfillProjectionWriter.diff — review-thread drift", () => {
       pullRequestMetadata: [pullRequestMetadata()],
     });
 
-    // One case per compared field: a predicate that stopped comparing a field
-    // would still answer true on the others, so only this shape catches it.
     expect(diff.reviewThreadProjectionChangeCount).toBe(1);
   });
 
@@ -303,9 +270,6 @@ describe("githubBackfillProjectionWriter.diff — review-thread drift", () => {
 
     const diff = await runDiff({ pullRequestMetadata: [metadata] });
 
-    // A reply belongs to the thread it answers. Keying on the reply's own id
-    // would make every reply look like a brand-new thread and inflate the
-    // predicted blast radius on any PR with a conversation.
     expect(diff.reviewThreadProjectionChangeCount).toBe(0);
   });
 
@@ -321,8 +285,6 @@ describe("githubBackfillProjectionWriter.diff — review-thread drift", () => {
 
     const diff = await runDiff({ pullRequestMetadata: [metadata] });
 
-    // Threads are counted per THREAD, not per comment. All three share
-    // `thread-node-2001`, so the write touches one thread row.
     expect(diff.reviewThreadProjectionChangeCount).toBe(1);
   });
 });
@@ -369,9 +331,6 @@ describe("githubBackfillProjectionWriter.diff — review drift", () => {
       pullRequestMetadata: [pullRequestMetadata()],
     });
 
-    // Same instant as the fixture's 2026-07-05T00:04:00Z, constructed a
-    // different way. A textual comparison here would repredict every review on
-    // every backfill forever.
     expect(diff.reviewProjectionChangeCount).toBe(0);
   });
 
@@ -387,8 +346,6 @@ describe("githubBackfillProjectionWriter.diff — review drift", () => {
 
     const diff = await runDiff({ pullRequestMetadata: [metadata] });
 
-    // The projection stores one row per author, so three reviews by the same
-    // reviewer are one row — and the one it keeps already matches.
     expect(diff.reviewProjectionChangeCount).toBe(0);
   });
 });
@@ -438,10 +395,6 @@ describe("githubBackfillProjectionWriter.diff — status-check drift", () => {
 
     const diff = await runDiff({ pullRequestMetadata: [metadata] });
 
-    // A failed rollup short-circuits BEFORE the stored rows are read: the write
-    // will record the unavailability, which is one change, and it cannot know
-    // how many check rows that touches. Deliberately not 0 (the write is not a
-    // no-op) and deliberately not a per-row count (it has no rows to count).
     expect(diff.statusCheckProjectionChangeCount).toBe(1);
     expect(txMock.branchStatusCheck.findMany).not.toHaveBeenCalled();
   });
@@ -456,9 +409,6 @@ describe("githubBackfillProjectionWriter.diff — status-check drift", () => {
       pullRequestMetadata: [pullRequestMetadata()],
     });
 
-    // The reverse sweep: a row whose provider key is absent from the live
-    // rollup will be deleted, and the operator needs that in the predicted
-    // total or a destructive backfill reads as a no-op.
     expect(diff.statusCheckProjectionChangeCount).toBe(1);
   });
 });
@@ -482,8 +432,6 @@ describe("githubBackfillProjectionWriter.diff — a PR with no persisted row", (
       pullRequestMetadata: [pullRequestMetadata()],
     });
 
-    // With no existing PR there is nothing to diff against, so every incoming
-    // child row is a write. The counts come from the PAYLOAD, not from queries.
     expect(diff.issueCommentProjectionChangeCount).toBe(1);
     expect(diff.reviewCommentProjectionChangeCount).toBe(1);
     expect(diff.reviewThreadProjectionChangeCount).toBe(1);
@@ -495,8 +443,6 @@ describe("githubBackfillProjectionWriter.diff — a PR with no persisted row", (
   it("does not query child projections for a PR it cannot diff", async () => {
     await runDiff({ pullRequestMetadata: [pullRequestMetadata()] });
 
-    // The blast-radius path is pure arithmetic over the payload; issuing the
-    // per-child queries anyway would cost a full round of reads per new PR.
     expect(
       txMock.gitHubCommentThreadProjection.findMany
     ).not.toHaveBeenCalled();
@@ -518,8 +464,6 @@ describe("githubBackfillProjectionWriter.diff — unmatched branches", () => {
       pullRequestMetadata: [pullRequestMetadata()],
     });
 
-    // A branch the org never synced is out of scope entirely — it must be
-    // reported as skipped rather than silently counted as a PR to write.
     expect(diff.skippedBranchCount).toBe(1);
     expect(diff.pullRequestProjectionChangeCount).toBe(0);
     expect(diff.branchProjectionChangeCount).toBe(0);

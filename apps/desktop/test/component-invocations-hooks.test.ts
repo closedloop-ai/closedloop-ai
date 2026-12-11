@@ -4,15 +4,8 @@ import { describe, test } from "vitest";
 import { deriveAgentComponentInvocationCandidates } from "../src/main/database/component-invocations.js";
 import { makeSession } from "./normalized-session-test-utils.js";
 
-// FEA-4093: a hook firing captured by the parser (`session.hooks`) must
-// materialize into a Hook invocation candidate so the usage rollup attributes
-// non-zero usage to the Hook inventory row. Before this, hooks produced no
-// candidates and Hook rows always aggregated to zero.
-
 const NOW = "2026-07-24T17:00:00.000Z";
 const MAIN_AGENT = "main-agent";
-// The literal `${CLAUDE_PLUGIN_ROOT}` placeholder, assembled from parts so the
-// source has no `${…}` sequence Biome flags as a mistaken template string.
 const PLUGIN_ROOT = `$${"{CLAUDE_PLUGIN_ROOT}"}`;
 
 describe("deriveAgentComponentInvocationCandidates hook firings (FEA-4093)", () => {
@@ -41,8 +34,6 @@ describe("deriveAgentComponentInvocationCandidates hook firings (FEA-4093)", () 
     );
     assert.equal(hookCandidates.length, 1);
     const hook = hookCandidates[0];
-    // componentKey is the normalized per-handler identity (hookName + the
-    // machine-independent normalized command), not hookName alone.
     assert.equal(hook?.componentKey, 'PreToolUse:Bash node "hook-handler.js"');
     assert.equal(hook?.rawName, "PreToolUse:Bash");
     assert.equal(hook?.agentId, MAIN_AGENT);
@@ -51,8 +42,6 @@ describe("deriveAgentComponentInvocationCandidates hook firings (FEA-4093)", () 
       hook?.externalInvocationId,
       `hook:0:${timestamp}:PreToolUse:Bash node "hook-handler.js"`
     );
-    // A hook attachment has no transcript turn, so it anchors to the Session
-    // rather than a Timestamp ordinal that could collide onto an unrelated row.
     assert.equal(hook?.anchorKind, "session");
     assert.equal(hook?.anchorValue, "hooks-session");
   });
@@ -137,8 +126,6 @@ describe("deriveAgentComponentInvocationCandidates hook firings (FEA-4093)", () 
       (candidate) =>
         candidate.componentKind === AgentComponentInvocationKind.Hook
     )?.componentKey;
-    // The same logical hook on two machines resolves to one host-independent
-    // identity; no absolute home path leaks into the key.
     assert.equal(
       linuxKey,
       "PostToolUse:Bash python3 ~/.claude/scripts/track-tokens.py"
@@ -177,7 +164,6 @@ describe("deriveAgentComponentInvocationCandidates hook firings (FEA-4093)", () 
         candidate.componentKind === AgentComponentInvocationKind.Hook
     );
     assert.equal(hookCandidates.length, 2);
-    // command is null here, so the identity is hookName alone.
     assert.deepEqual(
       hookCandidates.map((candidate) => candidate.externalInvocationId),
       [`hook:0:${first}:PostToolUse:Edit`, `hook:1:${second}:PostToolUse:Edit`]

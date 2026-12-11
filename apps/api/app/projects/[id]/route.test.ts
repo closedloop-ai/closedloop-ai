@@ -1,25 +1,3 @@
-/**
- * Route tests for PUT /projects/[id] — team-requirement enforcement (ISS-6966).
- *
- * Verifies:
- * - teamIds: [] is rejected before the DB existence check runs
- * - teamIds omitted leaves teams unchanged and succeeds
- * - service-layer Unresolved rejection attaches the org's team roster
- * - slug-based ids get a 404 before body parsing when the slug doesn't resolve
- * - UUID-based ids get a 400 from the team check because body parsing runs
- *   before the findById existence check
- * - ISS-9688: a project status/priority transition reaches the audit ledger,
- *   and a no-op re-save does not
- * - ISS-9688 (#7225 review): the receipt is built from the transactionally
- *   captured before/after pair, and is dispatched before the custom-field step
- *   that can 400 an already-committed update
- * - ISS-9441: an explicit `priority: null` clears; an omitted key does not; a
- *   non-member value is refused; a clear outside the caller's org 404s; and the
- *   clear reaches the audit ledger with `to: null`
- * - ISS-9487: a cross-org assignee refusal from the service reaches the caller
- *   as a 400 rather than the catch-all 500
- */
-
 import { AuditAction, AuditObjectType } from "@repo/api/src/types/audit";
 import { Priority } from "@repo/api/src/types/common";
 import { NUL_CHARACTER as NUL } from "@repo/api/src/types/postgres-text";
@@ -31,19 +9,11 @@ import {
 import { Result, Status } from "@repo/api/src/types/result";
 import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-
-// ---------------------------------------------------------------------------
-// Shared fixtures
-// ---------------------------------------------------------------------------
+import { dispatchOwnershipNotification } from "@/lib/ownership-notifications";
 
 const PROJECT_UUID = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
 const VALID_TEAM_UUID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-/** A syntactically valid assignee id that the service refuses (ISS-9487). */
 const FOREIGN_USER_UUID = "ffffffff-ffff-4fff-8fff-ffffffffffff";
-/**
- * Deliberately NOT the shipped org-membership string, so the 400 case can only
- * pass if the route answers with the message the service result carries.
- */
 const SERVICE_REFUSAL_MESSAGE = "refusal carried by the service result";
 const ORG_TEAM_A = {
   id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
@@ -66,33 +36,24 @@ const MOCK_PROJECT = {
   priority: Priority.Medium,
 } as const;
 
-/** `MOCK_PROJECT` with the audited fields moved, for the post-update read. */
 function movedProject(
   over: Partial<{ status: ProjectStatus; priority: Priority | null }>
 ) {
   return { ...MOCK_PROJECT, ...over };
 }
 
-/** The audited fields as they stood before the write, as the service returns them. */
 const PREVIOUS_FIELDS = {
+  assigneeId: null,
   status: MOCK_PROJECT.status,
   priority: MOCK_PROJECT.priority,
 };
 
-/**
- * What `projectsService.update` now resolves with: the written row plus the
- * `FOR UPDATE`-locked before-image, both from the one transaction.
- */
 function updateResult(project: {
   status: ProjectStatus;
   priority: Priority | null;
 }) {
   return Result.ok({ project, previous: PREVIOUS_FIELDS });
 }
-
-// ---------------------------------------------------------------------------
-// Hoisted mock functions
-// ---------------------------------------------------------------------------
 
 const mocks = vi.hoisted(() => ({
   resolveProjectId: vi.fn(),
@@ -101,13 +62,8 @@ const mocks = vi.hoisted(() => ({
   listTeamOptions: vi.fn(),
   customFieldsPreflightResponse: vi.fn(() => Promise.resolve(null)),
   mergeCustomFieldsIntoResponse: vi.fn(),
-  dispatchAssignmentNotification: vi.fn(),
   dispatchAuditEvents: vi.fn(),
 }));
-
-// ---------------------------------------------------------------------------
-// Module mocks
-// ---------------------------------------------------------------------------
 
 vi.mock("@/lib/auth/with-any-auth", () => ({
   withAnyAuth:
@@ -120,8 +76,6 @@ vi.mock("@/lib/auth/with-any-auth", () => ({
       ),
 }));
 
-// importOriginal spreads the real module so InvalidProjectTeamsError and
-// InvalidProjectTeamsReason are the real class/const for instanceof checks.
 vi.mock("../service", async (importOriginal) => {
   const real = await importOriginal<typeof import("../service")>();
   return {
@@ -149,19 +103,17 @@ vi.mock("../../custom-fields/route-helpers", async (importOriginal) => ({
   mergeCustomFieldsIntoResponse: mocks.mergeCustomFieldsIntoResponse,
 }));
 
-vi.mock("@/lib/assignment-notifications", () => ({
-  dispatchAssignmentNotification: mocks.dispatchAssignmentNotification,
+vi.mock("@/lib/ownership-notifications", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/ownership-notifications")>()),
+  dispatchOwnershipNotification: vi.fn(),
 }));
 
-// `userAuditActor` stays REAL so the asserted actor is the one production
-// builds; only the outbox enqueue is spied.
 vi.mock("@/app/audit/audit-emit-service", async (importOriginal) => {
   const real =
     await importOriginal<typeof import("@/app/audit/audit-emit-service")>();
   return { ...real, dispatchAuditEvents: mocks.dispatchAuditEvents };
 });
 
-// team-requirement.ts imports teamsService from this path alias.
 vi.mock("@/app/teams/service", () => ({
   teamsService: {
     listTeamOptions: mocks.listTeamOptions,
@@ -176,10 +128,6 @@ import {
 } from "../service";
 import { PUT } from "./route";
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
 function routeCtx(id: string) {
   return { params: Promise.resolve({ id }) };
 }
@@ -191,10 +139,6 @@ function putRequest(body: unknown) {
     body: JSON.stringify(body),
   });
 }
-
-// ---------------------------------------------------------------------------
-// PUT /projects/[id]
-// ---------------------------------------------------------------------------
 
 describe("PUT /projects/[id]", () => {
   beforeEach(() => {
@@ -208,7 +152,22 @@ describe("PUT /projects/[id]", () => {
     );
   });
 
-  // Case 1: teamIds: [] → 400 + team list; update NOT called
+  it("dispatches ownership for a teamless project after its update succeeds", async () => {
+    mocks.findById.mockResolvedValue({ ...MOCK_PROJECT, teams: [] });
+    const response = await PUT(
+      putRequest({ assigneeId: VALID_TEAM_UUID }),
+      routeCtx(PROJECT_UUID)
+    );
+    expect(response.status).toBe(200);
+    expect(dispatchOwnershipNotification).toHaveBeenCalledWith(
+      expect.objectContaining({
+        projectId: PROJECT_UUID,
+        previousAssigneeId: null,
+        assigneeId: VALID_TEAM_UUID,
+      })
+    );
+  });
+
   it("returns 400 with team list when teamIds is an empty array", async () => {
     const response = await PUT(
       putRequest({ teamIds: [] }),
@@ -223,7 +182,6 @@ describe("PUT /projects/[id]", () => {
     expect(mocks.update).not.toHaveBeenCalled();
   });
 
-  // Case 2: teamIds omitted → succeeds, update called with no teamIds key
   it("succeeds and omits teamIds from the update call when teamIds is not in the body", async () => {
     const response = await PUT(
       putRequest({ name: "Updated Name" }),
@@ -236,7 +194,6 @@ describe("PUT /projects/[id]", () => {
     expect("teamIds" in updateArg).toBe(false);
   });
 
-  // Case 3: valid teamIds → succeeds
   it("succeeds when teamIds contains a valid UUID", async () => {
     const response = await PUT(
       putRequest({ name: "Updated Name", teamIds: [VALID_TEAM_UUID] }),
@@ -248,11 +205,11 @@ describe("PUT /projects/[id]", () => {
       PROJECT_UUID,
       "org-1",
       expect.objectContaining({ teamIds: [VALID_TEAM_UUID] }),
-      undefined
+      undefined,
+      "user-1"
     );
   });
 
-  // Case 4: service rejects with Unresolved → 400 + team list (symmetric with POST)
   it("returns 400 with team list when the service rejects because a team id does not resolve", async () => {
     mocks.update.mockRejectedValueOnce(
       new InvalidProjectTeamsError(
@@ -272,8 +229,6 @@ describe("PUT /projects/[id]", () => {
     expect(body.details.teams).toEqual(ORG_TEAMS);
   });
 
-  // Case 4b (ISS-9487): the service's assignee refusal reaches the caller as a
-  // 400 carrying the message the refusal itself carries.
   it("maps a refused update to 400 with the service's message", async () => {
     mocks.update.mockResolvedValueOnce(
       Result.err({
@@ -292,8 +247,6 @@ describe("PUT /projects/[id]", () => {
     expect(body.error).toBe(SERVICE_REFUSAL_MESSAGE);
   });
 
-  // ISS-11198: a stale guard is a 409 carrying its code and details, not the
-  // 400 every other refused write gets.
   it("maps a stale field guard to 409 with its code and details", async () => {
     const stale = staleProjectNameConflict({
       projectId: PROJECT_UUID,
@@ -321,11 +274,11 @@ describe("PUT /projects/[id]", () => {
         name: "Mine",
         expectedName: MOCK_PROJECT.name,
       },
-      undefined
+      undefined,
+      "user-1"
     );
   });
 
-  // Case 5: unknown slug → resolveProjectId returns null → 404 before body parsing
   it("returns 404 when the project slug does not resolve, before reading the body", async () => {
     mocks.resolveProjectId.mockResolvedValueOnce(null);
 
@@ -337,18 +290,9 @@ describe("PUT /projects/[id]", () => {
 
     expect(response.status).toBe(404);
     expect(body.error).toContain("not found");
-    // Body parsing (which would produce the team error) never ran
     expect(mocks.listTeamOptions).not.toHaveBeenCalled();
   });
 
-  // Case 6: a UUID that DOES resolve, with teamIds: [] → 400
-  //
-  // The PUT route runs: resolveProjectId → parseBody → findById. The resolver
-  // answers with the id, so body parsing runs next; teamIds: [] fails validation
-  // and the route returns the team-required 400 before findById is ever called.
-  // ISS-7447: the UUID branch is no longer a passthrough — it is an org-scoped
-  // lookup like the slug branch — so what this case pins is the route's ORDER,
-  // not a resolver that skipped the database.
   it("returns 400 from the team check when the id is UUID-shaped but teamIds is empty, before the existence check", async () => {
     mocks.resolveProjectId.mockResolvedValueOnce(PROJECT_UUID);
 
@@ -358,17 +302,11 @@ describe("PUT /projects/[id]", () => {
     );
     const body = await response.json();
 
-    // Team check ran (body parsing step), not the existence check (findById step)
     expect(response.status).toBe(400);
     expect(body.code).toBe(ProjectErrorCode.ProjectTeamRequired);
-    // findById was NOT called — the route returned before reaching it
     expect(mocks.findById).not.toHaveBeenCalled();
   });
 });
-
-// ---------------------------------------------------------------------------
-// ISS-9688 — the project audit receipt, at the route
-// ---------------------------------------------------------------------------
 
 describe("PUT /projects/[id] audit receipt", () => {
   beforeEach(() => {
@@ -382,14 +320,6 @@ describe("PUT /projects/[id] audit receipt", () => {
     );
   });
 
-  /**
-   * BOTH halves of the receipt now come from `projectsService.update` — the
-   * locked before-image and that same transaction's written row (#7225 review).
-   * The `findById` reads around the write feed the response, not the ledger, so
-   * this deliberately leaves them at the pre-update value: if the route ever
-   * goes back to diffing them, the transition under test disappears and these
-   * cases fail.
-   */
   function stageTransition(after: ReturnType<typeof movedProject>) {
     mocks.update.mockResolvedValue(updateResult(after));
   }
@@ -420,8 +350,6 @@ describe("PUT /projects/[id] audit receipt", () => {
   });
 
   it("emits project.priority_changed when a project priority moves", async () => {
-    // The ticket's headline case: `useUpdateProjectPriority` is live on three
-    // surfaces and produced no ledger entry at all.
     stageTransition(movedProject({ priority: Priority.Urgent }));
 
     const response = await PUT(
@@ -454,12 +382,6 @@ describe("PUT /projects/[id] audit receipt", () => {
     expect(mocks.dispatchAuditEvents).not.toHaveBeenCalled();
   });
 
-  /**
-   * ISS-12552: the custom fields apply on the project write's own
-   * transaction, so a refused value rolls the transition back with it. The
-   * caller gets the 400 and the ledger gets nothing, because nothing
-   * committed.
-   */
   it("answers 400 and records no transition when a custom field is refused inside the write", async () => {
     mocks.update.mockRejectedValueOnce(
       new CustomFieldsRefusedError({
@@ -478,8 +400,6 @@ describe("PUT /projects/[id] audit receipt", () => {
   });
 
   it("404s and records nothing when the locked row yielded no before-image", async () => {
-    // No row to lock is the same answer as no project. It must not silently
-    // become "nothing changed" — that would 200 a write that never happened.
     mocks.update.mockResolvedValue(
       Result.ok({ project: MOCK_PROJECT, previous: null })
     );
@@ -494,14 +414,8 @@ describe("PUT /projects/[id] audit receipt", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// ISS-9441 — the three-state priority write contract
-// ---------------------------------------------------------------------------
-
-/** The project as it stands once the clear has committed. */
 const CLEARED_PROJECT = movedProject({ priority: null });
 
-/** Not members of `Priority`, one shape per way a caller gets it wrong. */
 const REFUSED_PRIORITIES = [
   ["the search grammar's unset token", "NONE"],
   ["an empty string", ""],
@@ -533,14 +447,12 @@ describe("PUT /projects/[id] priority", () => {
     const body = await response.json();
 
     expect(response.status).toBe(200);
-    // The `null` has to survive validation as a null, not be dropped on the way
-    // to the service — a stripped key would leave the priority standing and
-    // still answer 200.
     expect(mocks.update).toHaveBeenCalledWith(
       PROJECT_UUID,
       "org-1",
       expect.objectContaining({ priority: null }),
-      undefined
+      undefined,
+      "user-1"
     );
     expect(body.data.priority).toBeNull();
   });
@@ -570,10 +482,6 @@ describe("PUT /projects/[id] priority", () => {
   );
 
   it("404s a clear on a project outside the caller's organization", async () => {
-    // `resolveProjectId` is org-scoped, so another org's project does not
-    // resolve. Asserted here rather than left to the generic PUT cases because
-    // a clear is the one write this ticket adds, and an unscoped one would
-    // silently erase another tenant's priority.
     mocks.resolveProjectId.mockResolvedValueOnce(null);
 
     const response = await PUT(
@@ -614,8 +522,6 @@ describe("PUT /projects/[id] priority", () => {
   });
 });
 
-// ISS-11195: a NUL in the name cleared the schema and failed the write at the
-// `text` column as a 500.
 describe("PUT /projects/[id] NUL in text fields", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -640,7 +546,8 @@ describe("PUT /projects/[id] NUL in text fields", () => {
       {
         name: "ab",
       },
-      undefined
+      undefined,
+      "user-1"
     );
   });
 
@@ -654,7 +561,8 @@ describe("PUT /projects/[id] NUL in text fields", () => {
       PROJECT_UUID,
       "org-1",
       { name },
-      undefined
+      undefined,
+      "user-1"
     );
   });
 });

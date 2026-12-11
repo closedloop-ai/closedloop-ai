@@ -87,7 +87,6 @@ describe("move-artifact MCP tool", () => {
       position: "bottom",
     });
 
-    // No client-side resolution: the slug is forwarded as-is.
     expect(apiClient.get).not.toHaveBeenCalled();
     expect(apiClient.post).toHaveBeenCalledWith(
       "/projects/PRO-7/artifacts/move",
@@ -125,7 +124,6 @@ describe("move-artifact MCP tool", () => {
 
     expect(result).toMatchObject({ isError: true });
     expect(result?.content[0]?.text).toMatch(MISSING_REFERENCE_ERROR);
-    // Pairing is validated before any resolution: no slug round-trip, no move.
     expect(apiClient.get).not.toHaveBeenCalled();
     expect(apiClient.post).not.toHaveBeenCalled();
   });

@@ -1,15 +1,3 @@
-/**
- * @file agent-dashboard-local-read-ipc-coverage.test.ts
- * @description ISS-10514: the argument guards of the local dashboard read
- * channels, driven through the production registration pass
- * (`registerDesignSystemDbIpcHandlers`) over a real migrated SQLite store.
- *
- * Every id-taking channel has two arms: a malformed id (non-string, empty, or
- * over the length cap) answers the empty value, and a valid id forwards to the
- * store. The seeded session makes the valid arm observable — it returns real
- * rows. The malformed arm is pinned only by its return value: none of those ids
- * could match a row, so these cases do not prove the guard skips the read.
- */
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -236,8 +224,6 @@ describe("local dashboard read IPC through the production registration pass", ()
     expect(
       await invoke("desktop:db:get-insights", "future-section", "decade")
     ).toEqual(
-      // ISS-12256: the handler's own Delivery answer, which adds the local
-      // Branch coverage chart to the store's payload.
       await invoke(
         "desktop:db:get-insights",
         InsightsSection.Delivery,

@@ -17,7 +17,6 @@ import {
 } from "@repo/lib/branches/branch-phase-attribution";
 import { branchPhaseLifecycleFromAssociatedPullRequests } from "@repo/lib/branches/branch-phase-lifecycle";
 
-/** Thin cloud adapter over the shared Branch phase-attribution policy. */
 export function buildBranchPhaseAttribution(input: {
   sessions: readonly BranchPageDetail["sessions"][number][];
   lifecycleEventsBySession: ReadonlyMap<
@@ -51,7 +50,6 @@ export function buildBranchPhaseAttribution(input: {
   });
 }
 
-/** Keep the legacy stack field as a visible-only projection of the new owner. */
 export function lifecycleStacksFromPhaseAttribution(
   result: BranchPhaseAttributionResult
 ): BranchLifecyclePhaseCostRollup[] {

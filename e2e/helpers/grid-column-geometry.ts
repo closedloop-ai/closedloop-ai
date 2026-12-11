@@ -1,6 +1,5 @@
 import type { Locator } from "@playwright/test";
 
-/** Read the rendered track, which a resize changes even when its label does not. */
 export async function headerWidth(header: Locator): Promise<number> {
   const box = await header.boundingBox();
   if (!box) {
@@ -9,7 +8,6 @@ export async function headerWidth(header: Locator): Promise<number> {
   return box.width;
 }
 
-/** Compare a pinned cell with a neighboring track through a real scroll. */
 export async function leftEdge(locator: Locator): Promise<number> {
   const box = await locator.first().boundingBox();
   if (!box) {
@@ -18,7 +16,6 @@ export async function leftEdge(locator: Locator): Promise<number> {
   return box.x;
 }
 
-/** Read the painted background alpha so an opaque pin cannot become translucent on hover. */
 export function backgroundAlpha(
   cell: Locator,
   pseudoElement?: "::before"
@@ -39,7 +36,6 @@ export function backgroundAlpha(
   }, pseudoElement);
 }
 
-/** Test whether the pin owns a point where another grid cell lies beneath it. */
 export async function pinnedCellIsTopmost(
   pinned: Locator,
   covered: Locator,
@@ -72,11 +68,6 @@ export async function pinnedCellIsTopmost(
   return outcome.value;
 }
 
-/**
- * Sample both grid cells and their hit target in one browser task. Rectangles
- * and elementFromPoint use the same document viewport;
- * no main-frame boundingBox coordinates cross the evaluation boundary.
- */
 export function measurePinnedCellSample(
   element: Element,
   {
@@ -119,11 +110,20 @@ export function measurePinnedCellSample(
   return topmost === element || element.contains(topmost);
 }
 
-/** Hover the painted cell without locator hover scrolling away its overlap. */
 export async function hoverCellInPlace(cell: Locator): Promise<void> {
   const box = await cell.boundingBox();
   if (!box) {
     throw new Error("The grid cell has no measurable bounds");
   }
   await cell.page().mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+}
+
+export async function centreOf(
+  locator: Locator
+): Promise<{ x: number; y: number }> {
+  const box = await locator.boundingBox();
+  if (!box) {
+    throw new Error("The grid element has no measurable bounds");
+  }
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 }

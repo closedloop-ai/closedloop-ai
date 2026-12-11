@@ -1,33 +1,12 @@
 import type { BranchPageDetail } from "@repo/api/src/types/branch";
 
-/**
- * Per-branch cost attribution helpers (FEA-3576 / FEA-2276 / FEA-4331), split out
- * of `branch-read-service.ts` so the cost-split concern lives in its own co-located
- * module instead of growing the service. These are pure functions
- * over the service's usage/detail shapes — no database access — imported back by
- * the list, detail, and refresh read paths.
- *
- * The single shared invariant: a session touching N branches contributes only its
- * 1/N share to each branch, so the per-branch costs across a session sum back to
- * the session's captured cost ONCE — never the full-replication a shared session's
- * whole cost added to every branch it links to would produce. The even-split
- * divisor is always the session's GLOBAL active-write branch count, so the list
- * row, the detail header, and the per-session timeline bars all reconcile.
- */
-
-/** The distinct-session cost view a branch's usage exposes to these helpers. */
 type BranchSessionCostUsage = {
   estimatedCostUsd: number;
-  /** True when any linked session reports priced cost, including a real zero. */
   hasPricedCost: boolean;
   sessionIds: string[];
   sessions: BranchPageDetail["sessions"];
 };
 
-/**
- * The session's global active-write branch count used as the even-split divisor,
- * Missing or invalid authority remains unknown; callers must not invent N=1.
- */
 function sessionBranchCount(
   branchCounts: ReadonlyMap<string, number>,
   sessionId: string
@@ -36,12 +15,6 @@ function sessionBranchCount(
   return count && Number.isSafeInteger(count) && count > 0 ? count : null;
 }
 
-/**
- * Distinct captured cost per session id — a session repeats across its branch
- * links, so its cost must be counted ONCE. Prefers a priced (`!== null`) value
- * over a null placeholder for the same session id. Shared by both even-split cost
- * paths (`evenSplitBranchCost` and the LOC-enriched spend rollup).
- */
 function distinctSessionCosts(
   sessions: Iterable<BranchPageDetail["sessions"][number]>
 ): Map<string, number> {
@@ -57,16 +30,6 @@ function distinctSessionCosts(
   return costBySession;
 }
 
-/**
- * The branch's EVEN-SPLIT total cost: each linked session's captured cost divided
- * by its global active-write branch count, so a session shared with other
- * branches contributes only this branch's share. This is the per-branch cost the
- * branch-detail cost caption and Value-per-$ cards render; even-splitting matches
- * the desktop producer, where full per-branch attribution counted a shared
- * session's whole cost against every branch it touched and diverged from web.
- * Each session's cost is taken ONCE (the same session repeats across links).
- * `null` (never 0) when nothing prices — the existing detail cost contract.
- */
 function evenSplitBranchCost(
   usage: BranchSessionCostUsage,
   branchCounts: Map<string, number>
@@ -83,34 +46,10 @@ function evenSplitBranchCost(
   return usage.hasPricedCost ? total : null;
 }
 
-/**
- * FEA-4331 — the raw per-branch cost accumulator (`usage.estimatedCostUsd`): a
- * session's FULL captured cost added once per branch it links to. This is a
- * SHARED-SESSION OVER-COUNT across branches (a session on N branches reports its
- * whole cost on each). It is the value `toBranchRow` surfaces on the STABLE
- * `estimatedCostUsd` wire field — deliberately kept at this replicated semantics
- * so pre-FEA-4331 clients (desktop ≤ v0.16.627 cloud mode) that infer filtered
- * spend from it are not skewed (review: whitlockk). The corrected even-split share is
- * carried additively on `attributedCostUsd` (`evenSplitBranchCostByBranch`);
- * upgraded consumers prefer that, and everyone prefers the deduped `sessionCostUsd`
- * map for filtered spend.
- */
 function rawBranchCost(usage: BranchSessionCostUsage): number | null {
   return usage.hasPricedCost ? usage.estimatedCostUsd : null;
 }
 
-/**
- * FEA-4331 — the LIST path's per-branch EVEN-SPLIT cost, one entry per branch on
- * the page. Each linked session's captured cost is divided by its GLOBAL
- * active-write branch count (`getSessionBranchCounts`, the same unfiltered divisor
- * the branch-detail cost uses), so a session shared across branches contributes
- * only each branch's 1/N share — the per-branch costs across a session sum back to
- * its cost once, never N times. Mirrors the desktop producer's list projection,
- * whose `readBranchTokenAggregateRows` divides `cost_usd_estimated` by
- * `branch_count` per branch (apps/desktop/src/main/database/branch-reads.ts), so
- * the two surfaces show the same per-branch cost. A branch with nothing priced
- * maps to null.
- */
 function evenSplitBranchCostByBranch(
   usageByBranch: Map<string, BranchSessionCostUsage>,
   branchCounts: Map<string, number>
@@ -122,11 +61,6 @@ function evenSplitBranchCostByBranch(
   return costByBranch;
 }
 
-/**
- * FEA-4331 — the DISTINCT session ids across a page's branch usage, so the list
- * path can fetch each session's GLOBAL branch count once (the even-split divisor).
- * A session shared by several branches is collected once.
- */
 function collectDistinctSessionIds(
   usageByBranch: Map<string, BranchSessionCostUsage>
 ): string[] {
@@ -139,18 +73,6 @@ function collectDistinctSessionIds(
   return [...sessionIds];
 }
 
-/**
- * FEA-3576 — stamp each `detail.sessions[]` row with its OWN even-split cost share
- * (`estimatedCostUsd ÷ its global active-write branch count`), the SAME per-session
- * division `evenSplitBranchCost` sums. Because both use one branch count per
- * session, `Σ session.evenSplitCostUsd` over the branch's DISTINCT sessions equals
- * `evenSplitBranchCost(usage, branchCounts)` (i.e. `detail.attributedCostUsd`) to
- * the cent — so the timeline's per-user bars reconcile with the header cost stat
- * without a lossy branch-wide scale. Duplicate session rows all receive the same
- * per-session share (idempotent); the timeline dedups before summing so a repeated
- * row is not double-counted. An un-priced session keeps a null share (mirrors
- * `estimatedCostUsd`). Mutates `detail.sessions` in place.
- */
 function attachSessionEvenSplitCosts(
   detail: BranchPageDetail,
   branchCounts: Map<string, number>
@@ -169,9 +91,7 @@ function attachSessionEvenSplitCosts(
   }
 }
 
-/** The LOC-enrichment view of one branch the Value-per-$ denominator reads. */
 type BranchLocEnrichmentMetrics = {
-  /** Branch artifact id — keys this branch's sessions in `usageByBranch`. */
   id: string;
   additions: number | null;
   deletions: number | null;

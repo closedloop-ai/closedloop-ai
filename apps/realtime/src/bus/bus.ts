@@ -1,3 +1,4 @@
+import { withDeadline } from "@repo/http-service/deadline";
 import { describeCause } from "@repo/http-service/describe-cause";
 import { log } from "@repo/observability/log";
 import {
@@ -8,8 +9,10 @@ import {
 } from "@repo/realtime-contract/internal";
 import type { Revocations } from "@repo/realtime-contract/revocations";
 import type { RealtimeServer } from "../edge/socket-server";
-import { withDeadline } from "../lifecycle/deadline";
 import { Dependency, type Readiness } from "../lifecycle/readiness";
+import { LISTEN_STABLE_MS } from "../signal/listener";
+import { resyncAllRecorded } from "../signal/runtime";
+import { ResyncCause } from "../telemetry/spans";
 import { applyBusMessage, applyRevocation } from "./apply";
 import {
   appendRevocation,
@@ -18,16 +21,10 @@ import {
 } from "./revocation-log";
 import { joinRevokeRooms } from "./revoke-rooms";
 
-/**
- * The commands the bus publishes and keeps its revocation log with, on a
- * connection that fails a command while it is down instead of queueing it: a
- * publish the caller was told failed must not go out after a reconnect.
- */
 export type BusPublisherClient = RevocationLogClient & {
   publish(channel: string, message: string): Promise<number>;
 };
 
-/** A dedicated client: a subscribed ioredis connection can run nothing else. */
 export type BusSubscriberClient = {
   readonly status: string;
   subscribe(channel: string): Promise<unknown>;
@@ -40,19 +37,7 @@ export type BusSubscriberClient = {
 };
 
 export type RealtimeBus = {
-  /**
-   * Rejects when Redis does not take the message within the deadline. A
-   * message already written to Redis when the deadline passes can still be
-   * delivered. Publishes while this instance's own subscription is down: every
-   * other instance applies it, and a revoke reaches this instance's sockets
-   * from the log when it subscribes again; a publish misses them.
-   */
   publish(message: BusMessage): Promise<void>;
-  /**
-   * Subscribes and applies every message to `io`'s local sockets. On every
-   * subscribe, the first included, it first applies the revokes the log holds,
-   * so one taken while this subscription was down still lands.
-   */
   start(io: RealtimeServer): { stop(): Promise<void> };
 };
 
@@ -64,19 +49,11 @@ export type RealtimeBusOptions = {
   now?: () => number;
 };
 
-/**
- * PLN-2105 decision 4 and step 5: our own Redis pub/sub on one channel, not
- * socket.io's adapter, because signals already reach every instance through
- * LISTEN. The subscriber is a readiness dependency: losing it after readiness
- * degrades the instance and never fails `/health`, and signals keep flowing
- * because they never use the bus.
- */
 export function createRealtimeBus(options: RealtimeBusOptions): RealtimeBus {
   const { publisher, subscriber, readiness, revocations } = options;
   const now = options.now ?? Date.now;
   return {
     async publish(message) {
-      // In cluster mode (ElastiCache Serverless Valkey) PUBLISH counts only the receiving node's subscribers, so its count says nothing about delivery.
       const sent =
         message.op === BusOp.Revoke
           ? appendRevocation(publisher, {
@@ -88,16 +65,28 @@ export function createRealtimeBus(options: RealtimeBusOptions): RealtimeBus {
     },
     start(io) {
       let stopped = false;
-      // Bumped on every subscribe and close, so work begun under an earlier
-      // subscription never marks a later one up.
       let generation = 0;
+      let everSubscribed = false;
+      let resyncOwed = false;
       let replayTimer: ReturnType<typeof setTimeout> | undefined;
+      let resyncWindow: ReturnType<typeof setTimeout> | undefined;
       const cancelReplay = (): void => {
         clearTimeout(replayTimer);
         replayTimer = undefined;
       };
       const isCurrent = (started: number): boolean =>
         !stopped && started === generation;
+      const sendResync = (): void => {
+        resyncOwed = false;
+        resyncAllRecorded(io, ResyncCause.BusResumed);
+        resyncWindow = setTimeout(endResyncWindow, LISTEN_STABLE_MS);
+      };
+      const endResyncWindow = (): void => {
+        resyncWindow = undefined;
+        if (resyncOwed) {
+          sendResync();
+        }
+      };
       const replay = (started: number): void => {
         cancelReplay();
         withDeadline(
@@ -110,6 +99,9 @@ export function createRealtimeBus(options: RealtimeBusOptions): RealtimeBus {
             }
             for (const revocation of missed) {
               applyRevocation(io, revocations, revocation);
+            }
+            if (resyncOwed && resyncWindow === undefined) {
+              sendResync();
             }
             readiness.markUp(Dependency.Bus);
           },
@@ -130,6 +122,8 @@ export function createRealtimeBus(options: RealtimeBusOptions): RealtimeBus {
         const started = generation;
         subscriber.subscribe(REALTIME_BUS_CHANNEL).then(
           () => {
+            resyncOwed ||= everSubscribed;
+            everSubscribed = true;
             if (isCurrent(started)) {
               replay(started);
             }
@@ -160,6 +154,8 @@ export function createRealtimeBus(options: RealtimeBusOptions): RealtimeBus {
         stop: () => {
           stopped = true;
           cancelReplay();
+          clearTimeout(resyncWindow);
+          resyncWindow = undefined;
           subscriber.disconnect();
           return Promise.resolve();
         },
@@ -201,7 +197,6 @@ function applyRawBusMessage(
 const REDIS_READY_STATUS = "ready";
 const BUS_CONNECTION_CLOSED = "connection_closed";
 export const BUS_PUBLISH_TIMEOUT_MS = 2000;
-/** How soon a subscribe whose revocation log read failed tries the read again. */
 export const BUS_REPLAY_RETRY_MS = 500;
 
 export const BUS_MESSAGE_DROPPED_EVENT = "realtime.bus_message_dropped";

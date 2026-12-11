@@ -2,7 +2,6 @@ import { useIsMobile } from "@closedloop-ai/design-system/hooks/use-mobile";
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-// Mirrors the private MOBILE_BREAKPOINT in the hook source.
 const MOBILE_BREAKPOINT = 768;
 
 function stubViewport(widthPx: number, addEventListener = vi.fn()) {

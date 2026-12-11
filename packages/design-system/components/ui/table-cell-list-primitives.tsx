@@ -29,12 +29,6 @@ export type TableChoice = {
   label: string;
 };
 
-/**
- * A chip carries at most ONE interaction arm. `ReferenceChip` tests `onSelect`
- * before `href`, so a reference naming both would render the action and drop
- * the destination out of the DOM entirely — the union makes that value
- * unconstructible instead of leaving the precedence to be discovered.
- */
 export type TableReferenceInteraction =
   | { href?: string; onSelect?: never }
   | { href?: never; onSelect?: () => void };
@@ -139,13 +133,6 @@ export function TableReferenceListCell({
 }: {
   references: readonly TableReference[];
   emptyTitle?: string;
-  /**
-   * References the caller withheld (a server-side cap) that still count
-   * toward the `+N` overflow pill, alongside any references dropped for
-   * width. Read only when `references` is non-empty — the empty sentinel
-   * above returns before this count matters, so a withheld count paired with
-   * zero references renders nothing.
-   */
   hiddenReferenceCount?: number;
 } & TableCellPrimitiveStateProps) {
   const stateValue = getTableCellPrimitiveStateValue({
@@ -156,8 +143,6 @@ export function TableReferenceListCell({
     selected,
     state,
   });
-  // A public prop is not a runtime guard: `NaN`, `Infinity` or a fraction would
-  // render as a `+NaN` pill or reserve width for nothing.
   const withheldCount = toWithheldCount(hiddenReferenceCount);
   const fit = useMeasuredCellItems(
     references.map((reference) => reference.id),
@@ -187,13 +172,6 @@ export function TableReferenceListCell({
   return (
     <span
       className={cn(
-        // `pl-1` exactly counters the leftmost ReferenceChip's own avatar
-        // `-ml-1` pull (see ReferenceChip below): with zero left padding here,
-        // the first avatar's negative margin lands it flush against this
-        // container's own edge, right where an inset focus ring is drawn —
-        // the ring's square-ish corner then peeks out past the avatar's round
-        // edge. ChoiceChip (the sibling list above) has no avatar and no such
-        // collision, so this padding is scoped to this function only.
         "relative flex w-full min-w-0 items-center gap-1 overflow-hidden pl-1",
         getTableCellPrimitiveStateClassName({
           disabled,
@@ -267,18 +245,6 @@ function ReferenceChip({
     <>
       {reference.initials || reference.avatarUrl ? (
         <Avatar className="-ml-1 size-5 shrink-0 border border-current/15 ring-2 ring-background">
-          {/*
-           * Always mounted, `src` possibly undefined — never conditionally
-           * removed from the tree. Radix's `Avatar.Root` context caches
-           * `imageLoadingStatus`, and `AvatarImage` only reports a status
-           * change while it is mounted; unmounting it after a real picture
-           * loaded leaves the Root believing "loaded" forever, so
-           * `AvatarFallback` (which renders only while status !== "loaded")
-           * never comes back — the avatar goes empty instead of falling back
-           * to initials. Keeping `AvatarImage` mounted lets its own
-           * `src`-keyed effect report the correct "error" status the moment
-           * `avatarUrl` disappears, which is what un-hides the fallback.
-           */}
           <AvatarImage alt="" src={reference.avatarUrl} />
           <AvatarFallback className="text-[9px]">
             {avatarInitial(reference.initials ?? "")}
@@ -326,13 +292,6 @@ function ReferenceChip({
     );
   }
   if (reference.href && !measureRef && !disabled) {
-    // The navigation PORT, not a raw anchor: `reference.href` is an internal
-    // org-relative path, and the desktop renderer has no router — a bare
-    // `/sessions/x` there is a document navigation Electron's guard blocks, so
-    // the click lands and then hangs instead of routing (FEA-4051). The port's
-    // adapter navigates in-app and renders the anchor href its surface can
-    // resolve (desktop: a `#/sessions/x` hash), which also keeps
-    // modifier/middle-click working on both shells.
     return (
       <Link
         aria-label={referenceTooltipLabel(reference)}
@@ -358,12 +317,6 @@ function ReferenceChip({
   );
 }
 
-/**
- * The `+N` pill and its tooltip, shared by every width-aware list cell —
- * including `InlineSelectCell`'s multi-select trigger, which collapses the
- * same way a read-only choice list does. Exported so a second cell cannot grow
- * its own overflow vocabulary beside this one.
- */
 export function CellOverflow({
   disabled,
   hiddenCount = 0,
@@ -373,10 +326,6 @@ export function CellOverflow({
   disabled?: boolean;
   hiddenCount?: number;
   labels?: readonly string[];
-  /**
-   * References dropped for width. Each keeps its interaction arm inside the
-   * tooltip, so a chip that no longer fits is still reachable from the cell.
-   */
   references?: readonly TableReference[];
 }) {
   const overflowCount = labels.length + references.length + hiddenCount;
@@ -403,9 +352,6 @@ export function CellOverflow({
             />
           ))}
           {hiddenCount > 0 ? (
-            // Copy authored for ISS-9317 (PLN-2060, Fable): no noun, so the
-            // primitive stays generic; "not shown" matches the sibling
-            // documents cell's overflow suffix.
             <span>{hiddenCount} more not shown here</span>
           ) : null}
         </span>
@@ -414,11 +360,6 @@ export function CellOverflow({
   );
 }
 
-/**
- * How many of `ids` fit the container at its measured width, re-measured on
- * resize. The caller renders the visible slice plus a {@link CellOverflow} and
- * mirrors the full list into an `aria-hidden` measurement layer.
- */
 export function useMeasuredCellItems(
   ids: readonly string[],
   enabled: boolean,
@@ -474,7 +415,6 @@ function referenceTooltipLabel(reference: TableReference): string {
   return reference.tooltip ?? reference.label;
 }
 
-/** A withheld count is a non-negative safe integer or it is zero. */
 function toWithheldCount(count: number): number {
   return Number.isSafeInteger(count) && count > 0 ? count : 0;
 }

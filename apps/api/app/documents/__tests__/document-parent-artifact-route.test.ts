@@ -101,11 +101,6 @@ describe("GET /documents/:id artifact type boundary", () => {
     expect(mocks.getLatest).toHaveBeenCalledWith("document-1");
   });
 
-  // `2147483648` and the overlong digit string are the int4-overflow half:
-  // `DocumentVersion.version` is a Prisma `Int`, so both clear a lower-bound-only
-  // guard and then make Prisma throw, which the route's catch returns as the very
-  // 500 this suite pins to 400. `parseVersionParam` is unmocked here, so this
-  // covers the guard for the by-slug route that shares it too.
   it.each(["0", "-1", "abc", "1.5", "2147483648", "9".repeat(400)])(
     "rejects the malformed version %s as a 400, not a 500",
     async (versionParam) => {

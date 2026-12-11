@@ -1,6 +1,7 @@
 "use client";
 
 import { Button } from "@repo/design-system/components/ui/button";
+import { Input } from "@repo/design-system/components/ui/input";
 import {
   Popover,
   PopoverContent,
@@ -14,14 +15,16 @@ import {
   TooltipTrigger,
 } from "@repo/design-system/components/ui/tooltip";
 import { Loader2Icon, TagIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { LIST_SUMMARY_LOADING_DETAIL } from "../../shared/lib/list-summary-loading-detail";
 import {
   BULK_TAG_ACTION_LABEL,
   BULK_TAG_EMPTY_LABEL,
+  TAG_SEARCH_EMPTY_LABEL,
+  TAG_SEARCH_LABEL,
+  TAG_SEARCH_PLACEHOLDER,
 } from "../lib/bulk-tag-labels";
 
-/** Shared picker chrome; callers retain identity mapping, permissions and mutations. */
 export function BulkTagPicker({
   actionLabel = BULK_TAG_ACTION_LABEL,
   errorMessage,
@@ -36,13 +39,10 @@ export function BulkTagPicker({
   options,
   presentation = "button",
 }: {
-  /** Accessible action name and visible button copy for the host operation. */
   actionLabel?: string;
   errorMessage?: string;
   catalogError?: string;
-  /** Empty-catalog copy supplied by the operation owner. */
   emptyLabel?: string;
-  /** Operation icon; decorative because the action label names the control. */
   icon?: ReactNode;
   isLoading?: boolean;
   isPending: boolean;
@@ -52,6 +52,17 @@ export function BulkTagPicker({
   options: readonly TableBulkActionOption[];
   presentation?: "button" | "rail";
 }) {
+  const [search, setSearch] = useState("");
+  const [wasOpen, setWasOpen] = useState(open);
+  const optionsRef = useRef<HTMLDivElement>(null);
+  if (wasOpen !== open) {
+    setWasOpen(open);
+    setSearch("");
+  }
+  const term = search.trim().toLowerCase();
+  const filtered = options.filter((option) =>
+    option.label.toLowerCase().includes(term)
+  );
   return (
     <Popover onOpenChange={onOpenChange} open={open}>
       {presentation === "rail" ? (
@@ -86,9 +97,9 @@ export function BulkTagPicker({
       <PopoverContent
         align="center"
         className="w-56 p-2"
+        data-preserve-artifact-selection=""
         onInteractOutside={(event) => {
           if (errorMessage) {
-            // Keep failed-row retry reachable while the reader narrows selection.
             event.preventDefault();
           }
         }}
@@ -98,14 +109,41 @@ export function BulkTagPicker({
             {errorMessage}
           </p>
         ) : null}
-        <BulkTagCatalog
-          catalogError={catalogError}
-          emptyLabel={emptyLabel}
-          isLoading={isLoading}
-          isPending={isPending}
-          onSelect={onSelect}
-          options={options}
+        <Input
+          aria-label={TAG_SEARCH_LABEL}
+          autoFocus
+          className="mb-2 h-8 text-sm"
+          onChange={(event) => setSearch(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "ArrowDown") {
+              event.preventDefault();
+              optionsRef.current
+                ?.querySelector<HTMLButtonElement>("button:not(:disabled)")
+                ?.focus();
+            } else if (
+              event.key === "Enter" &&
+              !isPending &&
+              !isLoading &&
+              !catalogError &&
+              filtered[0]
+            ) {
+              event.preventDefault();
+              onSelect(filtered[0]);
+            }
+          }}
+          placeholder={TAG_SEARCH_PLACEHOLDER}
+          value={search}
         />
+        <div ref={optionsRef}>
+          <BulkTagCatalog
+            catalogError={catalogError}
+            emptyLabel={term ? TAG_SEARCH_EMPTY_LABEL : emptyLabel}
+            isLoading={isLoading}
+            isPending={isPending}
+            onSelect={onSelect}
+            options={filtered}
+          />
+        </div>
       </PopoverContent>
     </Popover>
   );
@@ -132,8 +170,6 @@ function BulkTagCatalog({
     );
   }
   if (isLoading) {
-    // The accessible loading status `TableCellValue` uses: a polite, busy
-    // status named by the shared loading caption, the spinner itself hidden.
     return (
       <div
         aria-busy="true"

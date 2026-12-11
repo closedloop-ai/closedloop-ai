@@ -55,13 +55,6 @@ vi.mock(
       await import("@/__tests__/support/lib/operation-receipt-route.test-mocks")
     ).failingReceiptWriterMock(await importOriginal())
 );
-vi.mock("@/lib/manual-artifact-ordering-feature", () => ({
-  isManualArtifactOrderingEnabled: vi.fn(async () => true),
-  withProjectArtifactPlacementGate: (
-    _auth: unknown,
-    onEnabled: () => unknown
-  ) => onEnabled(),
-}));
 
 import { POST as hierarchyTransaction } from "@/app/projects/[id]/artifacts/hierarchy-transactions/route";
 import { POST as recoverPlacement } from "@/app/projects/[id]/artifacts/placement/[transactionId]/verification/route";
@@ -72,11 +65,6 @@ const harness = createReceiptRouteHarness();
 const callerApiKeySchema = z.object({ apiKeyId: z.string() });
 type World = Awaited<ReturnType<typeof harness.seedWorld>>;
 
-/**
- * ISS-12552: an API-key rank, placement, hierarchy transaction
- * or placement recovery records one move receipt per artifact in the write's
- * own transaction.
- */
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 project artifact order receipts",
   () => {
@@ -97,7 +85,6 @@ describe.skipIf(!keys().DATABASE_URL)(
 
     it("rank records one move per root, a root already in its slot as a no-op", async () => {
       const { world, first, second } = await seedTwoRoots();
-      // Ascending sort order lists `first` on top, already at grid slot 0.
       await setSortOrder(first, 0);
       await setSortOrder(second, 5);
 
@@ -378,10 +365,6 @@ function clearReceipts(world: World) {
   );
 }
 
-/**
- * Placement re-checks that the caller's API key is live and holds the write
- * scope, so the key the harness put on the request needs its row.
- */
 async function seedCallerApiKey(world: World) {
   const { apiKeyId } = callerApiKeySchema.parse(receiptRouteState.context);
   await withDb((db) =>

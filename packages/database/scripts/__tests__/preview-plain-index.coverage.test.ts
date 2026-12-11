@@ -54,13 +54,8 @@ function validityRow(
   };
 }
 
-/**
- * A fake SqlClient that classifies queries by shape and lets each test control
- * the pg_index validity snapshot returned on every `SELECT ... pg_index` call.
- */
 function makeClient(
   opts: {
-    /** Rows returned by pg_index queries, in call order (last one repeats). */
     validityRowsSequence?: ReturnType<typeof validityRow>[][];
     failOn?: string;
   } = {}
@@ -87,7 +82,6 @@ function makeClient(
   return { client, statements };
 }
 
-/** A single validity snapshot returned identically pre- and post-build. */
 function fixedValidity(rows: ReturnType<typeof validityRow>[]) {
   return { validityRowsSequence: [rows] };
 }
@@ -120,7 +114,6 @@ describe("parsePlainIndexBuilds", () => {
     });
     expect(builds[0]?.sql).not.toMatch(CONCURRENTLY_CASE_INSENSITIVE_REGEX);
     expect(builds[0]?.sql).toContain("IF NOT EXISTS");
-    // Already had IF NOT EXISTS, so it must not be duplicated.
     expect(builds[0]?.sql.match(/IF NOT EXISTS/gi)?.length).toBe(1);
   });
 
@@ -236,7 +229,6 @@ describe("plainBuildPreviewConcurrentIndexes — dropUnusablePreviewIndexes", ()
     const { client, statements } = makeClient({
       validityRowsSequence: [
         [
-          // Definition matches, so invalidity is the only failing term.
           validityRow("idx_a_unique", {
             valid: false,
             unique: true,
@@ -328,10 +320,7 @@ describe("plainBuildPreviewConcurrentIndexes — dropUnusablePreviewIndexes", ()
 describe("plainBuildPreviewConcurrentIndexes — fail-closed verification", () => {
   it("throws when a built index is missing from the post-build validity check", async () => {
     const { client } = makeClient(
-      fixedValidity([
-        // idx_a_unique never shows up post-build.
-        validityRow("idx_b_perf", { def: "USING btree (col3)" }),
-      ])
+      fixedValidity([validityRow("idx_b_perf", { def: "USING btree (col3)" })])
     );
 
     await expect(
@@ -469,16 +458,11 @@ describe("plainBuildPreviewConcurrentIndexes — default deps", () => {
       logger: SILENT,
     });
 
-    // The mocked db-utils createSqlClient stands in for the real default,
-    // proving `deps.createClient ?? createSqlClient` took the default branch.
     expect(createSqlClientMock).toHaveBeenCalledWith(URL);
     expect(client.connect).toHaveBeenCalledTimes(1);
   });
 
   it("propagates a throw from the default readMigrationSql when omitted", async () => {
-    // pins current behavior; looks odd because "mig_a" is a fake migration
-    // name from this file's mocked migrations list, so the real on-disk
-    // reader throws before any client is ever created.
     await expect(
       plainBuildPreviewConcurrentIndexes(URL, SCHEMA, {
         createClient: () => {
@@ -501,12 +485,9 @@ describe("plainBuildPreviewConcurrentIndexes — malformed pg_index result", () 
         statements.push(text);
         if (text.includes("FROM pg_index")) {
           queryCount += 1;
-          // First call (pre-build drop check): malformed result, no `rows`.
           if (queryCount === 1) {
             return Promise.resolve({});
           }
-          // Second call (post-build verify): a non-string name is present
-          // alongside the two real, valid rows.
           return Promise.resolve({
             rows: [
               { name: 42, valid: true, ready: true, unique: false, def: "" },
@@ -528,8 +509,6 @@ describe("plainBuildPreviewConcurrentIndexes — malformed pg_index result", () 
       logger: SILENT,
     });
 
-    // No DROP INDEX: the malformed pre-check result fell back to an empty
-    // map, so every build looked like it had no existing index to compare.
     expect(statements.some((s) => s.includes("DROP INDEX"))).toBe(false);
   });
 
@@ -542,7 +521,6 @@ describe("plainBuildPreviewConcurrentIndexes — malformed pg_index result", () 
         if (text.includes("FROM pg_index")) {
           queryCount += 1;
           if (queryCount === 1) {
-            // Pre-build: nothing exists yet, so no drop is attempted.
             return Promise.resolve({ rows: [] });
           }
           return Promise.resolve({

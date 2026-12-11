@@ -12,12 +12,6 @@ import {
   WORKER_STDERR_WARNING_PATTERN,
 } from "./historical-parse-worker-response-support.js";
 
-/**
- * The accumulator is the ONLY production entry point — the runner's stderr pipe
- * calls it, and a lone `data` event is not a record boundary. The trailing
- * newline makes each fixture one complete run, so what is asserted here is what
- * the runner would log rather than a shape no caller produces.
- */
 function summarizeStderr(text: string): string | null {
   return createHistoricalWorkerStderrSummarizer().push(
     Buffer.from(`${text}\n`)

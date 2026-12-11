@@ -1,12 +1,3 @@
-/**
- * Branch coverage for this route's own logic that
- * `__tests__/api/documents-attachments.test.ts` (a shared file covering
- * several sibling attachment routes owned by other lanes) does not reach:
- * the inline-attempt diagnostics parser, the inline-attempt logging arm on a
- * missing document, the thrown-error classification in POST's catch block,
- * and GET's own document-resolution and error-classification arms.
- */
-
 import type { ApiKeyScope } from "@repo/api/src/types/api-key";
 import { AttachmentPurpose } from "@repo/api/src/types/attachment";
 import { NextRequest } from "next/server";
@@ -61,10 +52,6 @@ vi.mock("@/lib/identifier-utils", async (importOriginal) => {
   };
 });
 
-vi.mock("@/app/documents/attachment-upload-feature", () => ({
-  isMcpAttachmentUploadEnabled: vi.fn(),
-}));
-
 vi.mock("@/app/documents/attachments-service", () => ({
   DOCUMENT_NOT_FOUND_ERROR: "Document not found",
   INVALID_INLINE_ATTACHMENT_UPLOAD_ERROR: "Invalid inline attachment upload",
@@ -74,24 +61,23 @@ vi.mock("@/app/documents/attachments-service", () => ({
   },
 }));
 
-import { isMcpAttachmentUploadEnabled } from "@/app/documents/attachment-upload-feature";
 import {
   attachmentsService,
   DOCUMENT_NOT_FOUND_ERROR,
   INVALID_INLINE_ATTACHMENT_UPLOAD_ERROR,
 } from "@/app/documents/attachments-service";
 import { resolveDocumentId } from "@/lib/identifier-utils";
+import { DEFAULT_REQUEST_MAX_BYTES } from "@/lib/route-utils";
 import { GET, POST } from "./route";
 
-describe("POST /documents/:id/attachments — inline-attempt diagnostics", () => {
+describe("POST /documents/:id/attachments — rejection diagnostics", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockAuthContext = createTestAuthContext();
     vi.mocked(resolveDocumentId).mockImplementation(async (id: string) => id);
-    vi.mocked(isMcpAttachmentUploadEnabled).mockResolvedValue(false);
   });
 
-  it("does not log an inline warning for a plain context attachment on an unresolved document", async () => {
+  it("logs the reason for a plain context attachment on an unresolved document", async () => {
     vi.mocked(resolveDocumentId).mockResolvedValue(null);
 
     const response = await POST(
@@ -108,7 +94,14 @@ describe("POST /documents/:id/attachments — inline-attempt diagnostics", () =>
     );
 
     expect(response.status).toBe(404);
-    expect(mockLog.warn).not.toHaveBeenCalled();
+    expect(mockLog.warn).toHaveBeenCalledWith(
+      "[documents/attachments] Attachment upload document not found",
+      expect.objectContaining({
+        documentId: "missing",
+        mimeType: "application/pdf",
+        reason: "document_not_found",
+      })
+    );
     const json = await response.json();
     expect(json.error).toBe("Document not found");
   });
@@ -132,7 +125,7 @@ describe("POST /documents/:id/attachments — inline-attempt diagnostics", () =>
 
     expect(response.status).toBe(404);
     expect(mockLog.warn).toHaveBeenCalledWith(
-      "[documents/attachments] Inline attachment upload document not found",
+      "[documents/attachments] Attachment upload document not found",
       expect.objectContaining({
         documentId: "missing",
         mimeType: "image/png",
@@ -143,22 +136,22 @@ describe("POST /documents/:id/attachments — inline-attempt diagnostics", () =>
     );
   });
 
-  it("does not treat an unparsable body as an inline attempt, and reads no diagnostics from it", async () => {
+  it("logs the reason with no diagnostics when the body is unparsable", async () => {
     vi.mocked(resolveDocumentId).mockResolvedValue(null);
     const request = createMockRequest({
       method: "POST",
       url: "http://localhost:3002/documents/missing/attachments",
     });
-    // No body was set (createMockRequest omits Content-Type/body when none is
-    // passed), so `request.clone().json()` rejects and diagnostics fall back
-    // to `{}` — never an inline attempt.
     const response = await POST(
       request,
       createMockRouteContext({ id: "missing" })
     );
 
     expect(response.status).toBe(404);
-    expect(mockLog.warn).not.toHaveBeenCalled();
+    expect(mockLog.warn).toHaveBeenCalledWith(
+      "[documents/attachments] Attachment upload document not found",
+      { documentId: "missing", reason: "document_not_found" }
+    );
   });
 
   it("drops non-string mimeType and non-number sizeBytes from the logged diagnostics", async () => {
@@ -180,7 +173,7 @@ describe("POST /documents/:id/attachments — inline-attempt diagnostics", () =>
 
     expect(response.status).toBe(404);
     expect(mockLog.warn).toHaveBeenCalledWith(
-      "[documents/attachments] Inline attachment upload document not found",
+      "[documents/attachments] Attachment upload document not found",
       expect.objectContaining({
         documentId: "missing",
         purpose: AttachmentPurpose.Inline,
@@ -192,7 +185,7 @@ describe("POST /documents/:id/attachments — inline-attempt diagnostics", () =>
     expect(loggedDiagnostics.sizeBytes).toBeUndefined();
   });
 
-  it("does not treat a non-object JSON body as an inline attempt", async () => {
+  it("logs the reason with no diagnostics for a non-object JSON body", async () => {
     vi.mocked(resolveDocumentId).mockResolvedValue(null);
     const request = new NextRequest(
       "http://localhost:3002/documents/missing/attachments",
@@ -209,7 +202,10 @@ describe("POST /documents/:id/attachments — inline-attempt diagnostics", () =>
     );
 
     expect(response.status).toBe(404);
-    expect(mockLog.warn).not.toHaveBeenCalled();
+    expect(mockLog.warn).toHaveBeenCalledWith(
+      "[documents/attachments] Attachment upload document not found",
+      { documentId: "missing", reason: "document_not_found" }
+    );
   });
 
   it("logs a warning when an inline attachment attempt fails body validation", async () => {
@@ -229,7 +225,7 @@ describe("POST /documents/:id/attachments — inline-attempt diagnostics", () =>
 
     expect(response.status).toBe(400);
     expect(mockLog.warn).toHaveBeenCalledWith(
-      "[documents/attachments] Inline attachment upload validation rejected",
+      "[documents/attachments] Attachment upload validation rejected",
       expect.objectContaining({
         documentId: "FEA-42",
         mimeType: "application/pdf",
@@ -240,7 +236,7 @@ describe("POST /documents/:id/attachments — inline-attempt diagnostics", () =>
     );
   });
 
-  it("does not log a validation-rejection warning for a plain context attachment that fails body validation", async () => {
+  it("logs the failing field paths and codes, without their values, when body validation rejects", async () => {
     const response = await POST(
       createMockRequest({
         body: {
@@ -255,7 +251,69 @@ describe("POST /documents/:id/attachments — inline-attempt diagnostics", () =>
     );
 
     expect(response.status).toBe(400);
-    expect(mockLog.warn).not.toHaveBeenCalled();
+    expect(mockLog.warn).toHaveBeenCalledWith(
+      "[documents/attachments] Attachment upload validation rejected",
+      {
+        documentId: "FEA-42",
+        mimeType: "application/x-invalid",
+        sizeBytes: 10,
+        reason: "validation_rejected",
+        issues: [{ path: "mimeType", code: "invalid_value" }],
+      }
+    );
+  });
+
+  it("logs payload_too_large, not validation_rejected, when the body exceeds the request cap", async () => {
+    const response = await POST(
+      rawBodyRequest(
+        JSON.stringify({ filename: "a".repeat(DEFAULT_REQUEST_MAX_BYTES) })
+      ),
+      createMockRouteContext({ id: "FEA-42" })
+    );
+
+    expect(response.status).toBe(413);
+    expect(mockLog.warn).toHaveBeenCalledWith(
+      "[documents/attachments] Attachment upload validation rejected",
+      { documentId: "FEA-42", reason: "payload_too_large" }
+    );
+  });
+
+  it("logs malformed_json, not validation_rejected, when the body is not JSON", async () => {
+    const response = await POST(
+      rawBodyRequest("{not json"),
+      createMockRouteContext({ id: "FEA-42" })
+    );
+
+    expect(response.status).toBe(400);
+    expect(mockLog.warn).toHaveBeenCalledWith(
+      "[documents/attachments] Attachment upload validation rejected",
+      { documentId: "FEA-42", reason: "malformed_json" }
+    );
+  });
+
+  it("logs the reason for a plain context attachment that fails body validation", async () => {
+    const response = await POST(
+      createMockRequest({
+        body: {
+          filename: "report.exe",
+          mimeType: "application/x-invalid",
+          sizeBytes: 10,
+        },
+        method: "POST",
+        url: "http://localhost:3002/documents/FEA-42/attachments",
+      }),
+      createMockRouteContext({ id: "FEA-42" })
+    );
+
+    expect(response.status).toBe(400);
+    expect(mockLog.warn).toHaveBeenCalledWith(
+      "[documents/attachments] Attachment upload validation rejected",
+      expect.objectContaining({
+        documentId: "FEA-42",
+        mimeType: "application/x-invalid",
+        reason: "validation_rejected",
+      })
+    );
   });
 });
 
@@ -264,7 +322,6 @@ describe("POST /documents/:id/attachments — thrown-error classification", () =
     vi.clearAllMocks();
     mockAuthContext = createTestAuthContext();
     vi.mocked(resolveDocumentId).mockImplementation(async (id: string) => id);
-    vi.mocked(isMcpAttachmentUploadEnabled).mockResolvedValue(false);
   });
 
   it("maps a thrown document-not-found error from the service to a 404", async () => {
@@ -394,3 +451,11 @@ describe("GET /documents/:id/attachments — query and resolution branches", () 
     expect(json.error).toBe("Failed to list attachments");
   });
 });
+
+function rawBodyRequest(body: string): NextRequest {
+  return new NextRequest("http://localhost:3002/documents/FEA-42/attachments", {
+    body,
+    headers: { "content-type": "application/json" },
+    method: "POST",
+  });
+}

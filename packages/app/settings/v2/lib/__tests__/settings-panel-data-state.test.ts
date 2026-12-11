@@ -50,9 +50,6 @@ describe("classifySettingsPanelRead", () => {
   });
 
   it("reads a settled body-less response as failed, never as empty", () => {
-    // The defect this classifier exists to prevent: the legacy panels leave
-    // `data` undefined on a failed list read and render "No API keys yet" /
-    // "Not connected" — a failed read shown as a completed one.
     expect(
       classifySettingsPanelRead({
         error: null,
@@ -64,8 +61,6 @@ describe("classifySettingsPanelRead", () => {
   });
 
   it("does not let a held body mask a failing read", () => {
-    // A query keeps its last successful body after a later read fails. Showing
-    // it would present stale keys and stale connection statuses as live.
     expect(
       classifySettingsPanelRead({
         error: new ApiError("gone away", 500),
@@ -90,10 +85,6 @@ describe("classifySettingsPanelRead", () => {
 
 describe("classifySettingsPanelError", () => {
   it("does not fold an unresolved role read into a denial", () => {
-    // The API reserves 503 for "nothing about your access was decided"
-    // (`AuthErrorCode.OrgUnverifiable` ships that way; an unresolved
-    // organization role is the same shape). Rendering it as 403 would send a
-    // user to ask an admin for a permission they may already hold.
     const unresolved = classifySettingsPanelError(
       new ApiError("role unresolved", 503)
     );

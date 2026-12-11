@@ -7,23 +7,6 @@ import { createSqliteDashboardQueries } from "../src/main/database/dashboard-que
 import type { DesktopPrisma } from "../src/main/database/prisma-client.js";
 import { openSqliteAgentDatabase } from "../src/main/database/sqlite.js";
 
-/**
- * `getTokenAnalytics` must read its three facets from ONE committed snapshot
- * (whitlockk, PR #4835).
- *
- * The headline totals, the byModel breakdown, and the byDay series are rendered
- * side by side from a single response and are expected to reconcile — byDay sums
- * to the totals, byModel sums to the totals. Dispatched as three separate
- * `prisma.read` calls they land on INDEPENDENT round-robin reader connections,
- * each taking its own WAL snapshot, so a `token_events` commit landing between
- * them (the live hook writer is always running) is counted by some facets and
- * not others, and the card stops adding up. `DesktopPrismaReadClient` documents
- * this exact case as the reason its read-scoped `$transaction` exists.
- *
- * This asserts the DISPATCH SHAPE rather than the values, because the values are
- * identical either way on a quiescent store — which is precisely why the torn
- * read would never show up in the byte-for-byte golden suite.
- */
 test("FEA-2345/PR#4835: getTokenAnalytics reads all three facets in ONE read-scoped transaction", async () => {
   const dir = await mkdtemp(
     path.join(os.tmpdir(), "token-analytics-snapshot-")
@@ -60,9 +43,6 @@ test("FEA-2345/PR#4835: getTokenAnalytics reads all three facets in ONE read-sco
       "2026-06-21T14:00:00.000Z"
     );
 
-    // One entry per `prisma.read` dispatch; each records how many
-    // `$queryRawUnsafe` statements ran on that connection, and whether they ran
-    // inside a read-scoped `$transaction`.
     const dispatches: { statements: number; transactional: boolean }[] = [];
     const spyReader = (
       reader: Parameters<Parameters<DesktopPrisma["read"]>[0]>[0]
@@ -111,7 +91,6 @@ test("FEA-2345/PR#4835: getTokenAnalytics reads all three facets in ONE read-sco
 
     const analytics = await dashboard.getTokenAnalytics(new Date(REF));
 
-    // The facets still reconcile — the read is correct, not just co-located.
     assert.equal(analytics.totalInputTokens, 3000);
     assert.equal(
       analytics.byDay.reduce((sum, day) => sum + day.inputTokens, 0),
@@ -122,8 +101,6 @@ test("FEA-2345/PR#4835: getTokenAnalytics reads all three facets in ONE read-sco
       analytics.totalInputTokens
     );
 
-    // ONE dispatch, carrying all three token_events statements, inside a
-    // transaction. Three dispatches of one statement each is the torn read.
     const reads = dispatches.filter((entry) => entry.statements > 0);
     assert.equal(
       reads.length,

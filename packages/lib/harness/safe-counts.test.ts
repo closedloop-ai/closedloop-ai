@@ -1,14 +1,3 @@
-/**
- * @file safe-counts.test.ts
- * @description ISS-9047 — the shared count validator refuses the WHOLE
- * impossible set, not the two members everyone remembers.
- *
- * Each rejected case is a value a bare `z.number()` admits, and each would read
- * downstream as a measurement rather than as the corrupt parse it is. The
- * fractional and the past-safe-integer cases are the ones `.int().nonnegative()`
- * alone would still let through (`Number.isInteger(1e300)` is `true`), so they
- * are what this file exists to pin.
- */
 import { describe, expect, it } from "vitest";
 import {
   safeStorageCountSchema,

@@ -1,9 +1,3 @@
-/**
- * ISS-11427: the ceiling on the ISS-8131 `sequence_assembling` hold, driven
- * through the real `resolveSessionSliceGate` and the real chunk gate, so a hold
- * that never expires — or one that expires by letting the staged sequence seal
- * a union — fails here.
- */
 import type { SyncedAgentSession } from "@repo/api/src/types/agent-session";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -22,7 +16,6 @@ import { SessionGateHoldReason } from "./wire-data-revision";
 const LAST_CHUNK_AT = new Date("2026-10-05T10:00:00.000Z");
 const MINUTE_MS = 60 * 1000;
 
-/** An instant `offsetMs` after the staged sequence's last write. */
 function at(offsetMs: number): Date {
   return new Date(LAST_CHUNK_AT.getTime() + offsetMs);
 }
@@ -116,8 +109,6 @@ describe("resolveSessionSliceGate — sequence_assembling hold ceiling", () => {
       pendingChunkAckContract: null,
       dataRevisionDiverged: true,
     });
-    // The ISS-8131 hazard was the staged sequence SEALING a union. Nothing
-    // commits a revision here and nothing replaces the children.
     expect(outcome.gate?.shouldCommitRevision).toBe(false);
     expect(outcome.gate?.shouldReplace).toBe(false);
     expect(mocks.emitTelemetryMetric).toHaveBeenCalledWith({
@@ -171,14 +162,6 @@ describe("resolveSessionSliceGate — sequence_assembling hold ceiling", () => {
   });
 });
 
-/**
- * ISS-11427 review (whitlockk): a sequence staged AT the committed revision — an
- * ISS-6167 re-send, which stages without replacing — is the case where freeing
- * it let the extra events survive. The next chunk 0 at that revision also
- * staged without replacing, so the final chunk committed the union. Driven
- * through the expiry, the restart and the final chunk, applying each patch to
- * the stored row as the write phase does.
- */
 describe("resolveSessionSliceGate — after the ceiling frees a re-sent revision", () => {
   function gateRevision(
     existing: StoredRow,

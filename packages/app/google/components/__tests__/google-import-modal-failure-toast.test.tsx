@@ -48,8 +48,6 @@ vi.mock("@repo/design-system/components/ui/sonner", () => ({
   },
 }));
 
-// Radix Select does not open its portal-rendered options under jsdom, so mock
-// it as a native <select> that still drives onValueChange.
 vi.mock("@repo/design-system/components/ui/select", () => ({
   Select: ({
     children,
@@ -77,11 +75,6 @@ vi.mock("@repo/design-system/components/ui/select", () => ({
   SelectValue: () => null,
 }));
 
-/**
- * The real import hook under the PRODUCTION client factory, so the shared
- * default `mutations.onError` is live and a second, generic toast would be
- * counted (ISS-11741 decision 3).
- */
 function renderModal() {
   const client = makeQueryClient({ gcTime: 0 });
   const view = render(
@@ -109,7 +102,6 @@ function pendingRequest() {
   return { promise, reject };
 }
 
-/** An `ApiError` shaped as the API client builds it from a `{ error }` body. */
 function serverRejection(status: number, message: string) {
   return new ApiError(message, status, {
     data: { error: message, success: false },
@@ -146,8 +138,6 @@ describe("GoogleImportModal failure toast", () => {
   });
 
   it("omits the description when the server sent no message", async () => {
-    // What the API client throws for a failed response with no `error` field:
-    // its own fallback message, which is not the server's.
     mockApiClient.post.mockRejectedValue(
       new ApiError("API request failed", 500, { data: { success: false } })
     );
@@ -162,9 +152,6 @@ describe("GoogleImportModal failure toast", () => {
   });
 
   it("keeps the shared timeout copy when the client stopped waiting", async () => {
-    // ISS-11741, Daveth's ruling on PR 8262: the import creates documents as
-    // it goes, so a client deadline must not read as a failed import; it keeps
-    // ISS-5013's "we stopped waiting" toast instead of the fixed title.
     const timeout = new ApiError(
       API_TIMEOUT_ERROR_MESSAGE,
       API_NO_RESPONSE_STATUS,
@@ -193,8 +180,6 @@ describe("GoogleImportModal failure toast", () => {
 
     await fillAndImport();
     await waitFor(() => expect(client.isMutating()).toBe(1));
-    // Closing runs the modal's reset effect (`importMutation.reset()`), which
-    // drops any per-call callback but not the hook-level `onError`.
     view.rerender(<GoogleImportModal onOpenChange={vi.fn()} open={false} />);
     request.reject(serverRejection(429, "Drive quota exceeded"));
 

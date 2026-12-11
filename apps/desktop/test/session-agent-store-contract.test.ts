@@ -5,15 +5,6 @@ import path from "node:path";
 import { test } from "vitest";
 import { openSqliteAgentDatabase } from "../src/main/database/sqlite.js";
 
-/**
- * Contract test for the session + agent store reads on typed Prisma delegates.
- * Seeds rows with raw SQL (independent of the typed write path) and asserts the
- * reads preserve ordering, the `status NOT IN (terminal)` active filter, and the
- * in-memory parent/child agent hierarchy. The CTE-backed detail reads
- * (getPage/getActiveWithDetails/...) stay covered by
- * sqlite-agent-dashboard-database.test.ts.
- */
-
 async function openDb() {
   const dir = await mkdtemp(path.join(os.tmpdir(), "session-agent-contract-"));
   const db = await openSqliteAgentDatabase({
@@ -84,22 +75,18 @@ test("FEA-1791: session store reads convert onto typed Prisma delegates", async 
       startedAt: "2026-06-01T00:00:05.000Z",
     });
 
-    // getById: hydrates a SessionRow; missing -> undefined.
     const active = await db.sessions.getById("s-active");
     assert.equal(active?.id, "s-active");
     assert.equal(active?.name, "Active");
     assert.equal(active?.status, "active");
     assert.equal(await db.sessions.getById("ghost"), undefined);
 
-    // getAll: every session, newest first by started_at.
     const all = await db.sessions.getAll();
     assert.deepEqual(
       all.map((s) => s.id),
       ["s-error", "s-active", "s-waiting", "s-done"]
     );
 
-    // getActive: excludes terminal statuses (completed/abandoned/error), newest
-    // first.
     const activeSessions = await db.sessions.getActive();
     assert.deepEqual(
       activeSessions.map((s) => s.id),
@@ -144,7 +131,6 @@ test("FEA-1791: agent store reads convert onto typed Prisma delegates and build 
       parentAgentId: "a-child1",
       startedAt: "2026-06-01T00:00:04.000Z",
     });
-    // An event attributed to a-child1 must surface on that node.
     await db.run(
       "INSERT INTO events (id, session_id, agent_id, event_type, created_at) VALUES ($1, $2, $3, $4, $5)",
       "e1",
@@ -154,7 +140,6 @@ test("FEA-1791: agent store reads convert onto typed Prisma delegates and build 
       "2026-06-01T00:00:05.000Z"
     );
 
-    // getBySession: ascending by started_at.
     const agents = await db.agents.getBySession("sess");
     assert.deepEqual(
       agents.map((a) => a.id),
@@ -162,7 +147,6 @@ test("FEA-1791: agent store reads convert onto typed Prisma delegates and build 
     );
     assert.equal(agents[1].parentAgentId, "a-root");
 
-    // getBySessionWithChildren: parent/child tree from parentAgentId.
     const roots = await db.agents.getBySessionWithChildren("sess");
     assert.deepEqual(
       roots.map((n) => n.agentId),
@@ -178,7 +162,6 @@ test("FEA-1791: agent store reads convert onto typed Prisma delegates and build 
       child1.children.map((c) => c.agentId),
       ["a-grandchild"]
     );
-    // Event attached to the right node.
     assert.deepEqual(
       child1.events.map((e) => e.eventType),
       ["PreToolUse"]

@@ -277,12 +277,6 @@ const loopErrorMessages = {
       "Start a new loop if the work still needs to run.",
     ],
   },
-  // LAUNCH_FAILED covers everything that can throw while a run is being
-  // prepared and handed off -- resolving the Anthropic key and the GitHub
-  // token, building the run context, pinning the runner token, and the dispatch
-  // itself. The copy therefore stays generic across that whole scope; naming
-  // compute-target reachability as *the* remediation would be wrong advice for
-  // the credential and context-construction failures it also covers.
   [LoopErrorCode.LaunchFailed]: {
     title: "The run could not be started",
     description:

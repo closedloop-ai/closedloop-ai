@@ -34,17 +34,11 @@ import {
   joinAmbientTransactionForSessionSyncWrites,
 } from "../utils/db-helpers";
 
-/**
- * ISS-12463 / PLN-2192 T-3.2a: each production entry point C2 hooks stamps the
- * branch assignee. Session ingest (T-1.3), the retry drain (T-1.4) and
- * `upsertBranchArtifactOnce` (T-1.7).
- */
 const hasDatabase = Boolean(keys().DATABASE_URL);
 
 const REPOSITORY_FULL_NAME = "closedloop-ai/closedloop-ai";
 const BRANCH_NAME = "feat/iss-12463-owner-seed";
 const SECOND_BRANCH_NAME = "feat/iss-12463-owner-seed-second";
-/** The SQL that only `seedBranchOwners` issues. */
 const SEED_STATEMENT_MARKER = "FOR NO KEY UPDATE SKIP LOCKED";
 const STARTED_AT = "2026-10-16T12:00:00.000Z";
 const UPDATED_AT = "2026-10-16T12:05:00.000Z";
@@ -168,7 +162,6 @@ type SyncFixture = {
   grantRepositoryAuthority: () => Promise<void>;
 };
 
-/** One org that syncs one pushing run; the branch cannot materialize until authority is granted. */
 async function createSyncFixture(
   label: string,
   branchNames: readonly string[] = [BRANCH_NAME]
@@ -263,14 +256,12 @@ async function setAssignee(
   );
 }
 
-/** The branch ids each observed `seedBranchOwners` statement was bound with. */
 function seedStatementIds(statements: readonly ObservedStatement[]): unknown[] {
   return statements
     .filter((statement) => statement.sql.includes(SEED_STATEMENT_MARKER))
     .map((statement) => statement.values.find(Array.isArray));
 }
 
-/** Past the enqueue's own initial backoff, so the drain claims the row. */
 function afterRetryBackoff(): Date {
   return new Date(
     Date.now() + BranchMaterializationRetryPolicy.BaseDelayMs * 2

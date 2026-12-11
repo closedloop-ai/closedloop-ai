@@ -8,13 +8,8 @@ import {
   isPriority,
 } from "./priority-contract";
 
-// Spelled literally, not read from `Priority`: an expectation taken from the
-// vocabulary it polices still passes when a member is dropped from it.
 const EXPECTED_MEMBERS = ["LOW", "MEDIUM", "HIGH", "URGENT"];
 
-// Every shape that can reach a boundary: a value only a newer peer knows, the
-// wrong casing, the search grammar's unset sentinel, a prototype key, and the
-// non-string forms JSON can deliver.
 const NON_MEMBERS = [
   "CRITICAL",
   "urgent",
@@ -50,9 +45,6 @@ describe("priority contract", () => {
   });
 
   it("does not accept the casing of a near-miss", () => {
-    // The sharp case, with its positive sibling: were this a case-insensitive
-    // compare, a skewed peer's spelling would silently rank as a real member
-    // and reorder a work queue.
     expect(isPriority("urgent")).toBe(false);
     expect(isPriority(Priority.Urgent)).toBe(true);
   });
@@ -64,15 +56,6 @@ describe("priority contract", () => {
   });
 });
 
-/**
- * ISS-9443 — which surfaces can have written a priority.
- *
- * The applicability table these are derived from is the only hand-written
- * statement in the module; the type, the predicate and the value list all come
- * out of it. So the cases that matter are the two REFUSALS — a member of the
- * shared edit-surface taxonomy that priority does not have — because an
- * over-wide set is what puts a real number on a bar nobody can click.
- */
 describe("artifact priority edit surfaces", () => {
   it("accepts the three surfaces that write a priority", () => {
     expect(
@@ -99,8 +82,6 @@ describe("artifact priority edit surfaces", () => {
   });
 
   it("derives its value list from the same table, with nothing extra in it", () => {
-    // Set equality, not a count: a list holding three WRONG members passes a
-    // length check.
     expect([...ARTIFACT_PRIORITY_EDIT_SURFACE_VALUES].sort()).toEqual(
       [
         ArtifactStatusEditSurface.Bulk,
@@ -111,9 +92,6 @@ describe("artifact priority edit surfaces", () => {
   });
 
   it("has exactly one commit result, and it is `committed`", () => {
-    // Whether a REFUSED attempt earns a receipt is an open PRODUCT question,
-    // filed as ISS-10176. A second member appearing here before that question
-    // is answered is the drift this pins.
     expect(Object.values(ArtifactPriorityCommitResult)).toEqual(["committed"]);
   });
 });

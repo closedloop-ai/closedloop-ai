@@ -14,13 +14,6 @@ import {
 } from "@closedloop-ai/design-system/components/ui/dropdown-menu";
 import { ListFilterIcon } from "lucide-react";
 
-/**
- * Generic table filter menu — a `Filter` button opening a dropdown of submenus.
- * Each group renders as a single-select radio submenu; selecting a value calls
- * `onValueChange` immediately. Data-agnostic and shared across surfaces (web
- * `apps/app`, desktop renderer): callers build the `groups` from their own
- * filter state.
- */
 
 export type TableFilterOption = { value: string; label: string };
 

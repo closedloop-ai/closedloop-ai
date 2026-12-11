@@ -1,12 +1,10 @@
 # Webhook Handlers — Agent Instructions
 
-> Also see: `apps/api/AGENTS.md` for general API conventions.
-
-Webhook handlers for all third-party integrations: `auth/` (Clerk), `github/` (GitHub App), `liveblocks/` (Liveblocks), and `slack/` (Slack slash commands). Route files are thin HTTP entry points; provider-specific business logic belongs in co-located handler modules such as `github/handlers/*`.
+Webhook handlers for all third-party integrations: `auth/` (Clerk), `github/` (GitHub App), and `slack/` (Slack slash commands). Route files are thin HTTP entry points; provider-specific business logic belongs in co-located handler modules such as `github/handlers/*`.
 
 ## Critical Rules (Never Violate)
 
-- **Read raw body as text before parsing.** Signature verification requires raw bytes. Parsing JSON first causes HMAC verification to fail. For HMAC providers that parse manually, `await request.text()` first, verify, then `JSON.parse(body)`. For SDK-managed providers such as Clerk/Svix and Liveblocks, preserve the SDK's verified event flow instead of adding a separate JSON parse. GitHub's `github/webhook-service.ts` (`isGitHubConfigured()`, `validateRequest()`) is the worked example — `validateRequest()` calls `request.text()` before any JSON parsing.
+- **Read the raw body before parsing,** via `readVerifiableWebhookBody` (`webhooks/webhook-body.ts`) under the provider's cap, never bare `request.text()`. HMAC providers: read, verify, then `JSON.parse`. SDK-verified providers (Clerk/Svix): keep the SDK flow. Example: `github/webhook-service.ts#validateRequest`.
 - **Use timing-safe comparison** (`timingSafeEqual` from `node:crypto`) when comparing HMAC values. See `slack/webhook-utils.ts` for the canonical example.
 - **Never leak internal error details** in HTTP responses. Log server-side; return generic `{ message: "Something went wrong", ok: false }` to callers.
 - **Call `scheduleLogFlush()`** (from `@/lib/route-utils`) before every return path — success, validation failure, and the catch block. Omitting this drops structured logs when the serverless function freezes. Use `try/finally` when there is a single success exit; use an explicit call before each `return` when there are multiple early-exit paths.
@@ -15,11 +13,26 @@ Webhook handlers for all third-party integrations: `auth/` (Clerk), `github/` (G
 
 ## Route Structure
 
-`route.ts` order: config check → signature verify → dispatch → `try/catch` around the whole handler body → `scheduleLogFlush()` before every return path. Business logic lives in `handlers/<event>-handler.ts`, not in `route.ts`.
+`route.ts` order: config check → signature verify → dispatch → `try/catch` around the whole handler body. Business logic lives in `handlers/<event>-handler.ts`, not in `route.ts`.
+
+Export `POST` through `withRequestCompleted` (`@/lib/observability/with-request-completed`); receivers have no auth wrapper, so without it no `request_completed` record reaches the `cl-api` monitors.
+
+## GitHub App Event Subscription
+
+Subscribed events are set in GitHub App settings (Permissions & events → Subscribe to events), not in any repo; read them live:
+
+```sh
+gh api /apps/closedloop-ai --jq .events        # prod
+gh api /apps/closedloop-ai-stage --jq .events  # stage
+```
+
+The route handles exactly <!-- handled-events:start -->`installation` · `installation_repositories` · `pull_request` · `check_run` · `deployment_status` · `pull_request_review` · `pull_request_review_comment` · `pull_request_review_thread` · `issue_comment` · `issues` · `projects_v2` · `projects_v2_item` · `push`<!-- handled-events:end --> (kept in sync with `route.ts` and `docs/github-app-setup.md` Step 7 by `scripts/lint/webhook-subscribed-events.test.ts`). `installation*` events need no subscription.
+
+Subscribed-but-unhandled is harmless waste (lands as `outcome: "unsupported_event"`). Handled-but-unsubscribed is a silent outage — compare the list above with the `gh api` output (ignoring `installation*`).
 
 ## Auth Patterns
 
-**Unconfigured integration.** Return `200 OK` for auto-disabling providers (GitHub App, Liveblocks, Clerk/Svix); `401` for Slack, which is not retried or auto-disabled.
+**Unconfigured integration.** Return `200 OK` for auto-disabling providers (GitHub App, Clerk/Svix); `401` for Slack, which is not retried or auto-disabled.
 
 **Signature verification.** Per-provider headers and algorithms: `docs/runbooks/webhook-signature-verification.md`.
 

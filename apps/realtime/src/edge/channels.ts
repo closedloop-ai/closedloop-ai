@@ -20,18 +20,9 @@ import type { RealtimeSocket } from "./socket-server";
 
 export type JoinOutcome = {
   ack: JoinAck;
-  /** Read from the parsed address; absent when the address did not parse. */
   kind: string | undefined;
 };
 
-/**
- * PLN-2104 step 4, in the plan's order: the generic address grammar
- * (`bad_scope`), a grant for the class's subscribe access in the token's own
- * org that no revoke binds (`forbidden`), then the class's
- * channels-per-connection limit (`rate_limited`). No kind is checked: any kind
- * a grant covers is joinable. The ack's `channelId` is the channel address,
- * which is also the room name.
- */
 export function admitJoin(
   socket: RealtimeSocket,
   channel: string,
@@ -65,7 +56,6 @@ export function admitJoin(
   return { ack: { ok: true, channelId: channel }, kind };
 }
 
-/** Only a channel address is left, so a client cannot drop its own socket-id room. */
 export function leaveChannel(socket: RealtimeSocket, channel: string): void {
   const address = parseChannelAddress(channel);
   if (address !== null && socket.rooms.has(channel)) {
@@ -73,11 +63,6 @@ export function leaveChannel(socket: RealtimeSocket, channel: string): void {
   }
 }
 
-/**
- * After a refresh swaps the claims, every joined channel the new grants no
- * longer cover, or a revoke binds, is left and reported
- * `rt:error { channel, code: "forbidden" }`.
- */
 export function leaveUngrantedChannels(
   socket: RealtimeSocket,
   revocations: Revocations
@@ -96,11 +81,6 @@ export function leaveUngrantedChannels(
   }
 }
 
-/**
- * PLN-2105 step 5: a revoke leaves `channel` and reports it
- * `rt:error { channel, code: "forbidden" }`. Returns false when the socket is
- * not in that channel; any room that is not a channel address is left alone.
- */
 export function revokeChannel(
   socket: RealtimeSocket,
   channel: string

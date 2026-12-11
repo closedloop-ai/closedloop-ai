@@ -1,19 +1,3 @@
-/**
- * Which route accepts `paginated` / `cursor`, at the route layer.
- *
- * `/artifact-links` and `/artifact-links/resolved` shared ONE query validator
- * until #7368. Only the resolved route pages, so the raw route would have
- * accepted `?paginated=true&cursor=1000`, let Zod strip both, and answer 200
- * with the entire unbounded match set as a bare array — which a caller that
- * asked for a page reads as page one of an envelope it never received (#7368
- * review, whitlockk). The split is only real if the raw route REFUSES them, so that
- * refusal is pinned here rather than inferred from two schema objects existing.
- *
- * The resolved route's own half is the cursor's page alignment: every cursor it
- * emits is a whole number of `ARTIFACT_LINK_PAGE_SIZE` pages, so an arbitrary
- * offset is one a caller invented.
- */
-
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@repo/database", () => ({
@@ -52,7 +36,6 @@ vi.mock("@/app/artifact-links/service", () => ({
 
 import { GET as GET_RESOLVED } from "@/app/artifact-links/resolved/route";
 import { ARTIFACT_LINK_PAGE_SIZE } from "@/app/artifact-links/resolved-page";
-// Imports after mocks
 import { GET as GET_RAW } from "@/app/artifact-links/route";
 import { artifactLinksService } from "@/app/artifact-links/service";
 import { resolveArtifactIdentifier } from "@/lib/identifier-utils";

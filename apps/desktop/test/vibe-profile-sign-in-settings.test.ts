@@ -4,7 +4,6 @@ import os from "node:os";
 import path from "node:path";
 import { DataSyncLevel } from "@repo/api/src/types/data-sync-level";
 import { afterEach, describe, it } from "vitest";
-import { VIBE_UNROUTABLE_RELAY_ORIGIN } from "../scripts/vibe-profile/launch-env";
 import { VibeOriginKind } from "../scripts/vibe-profile/origin-policy";
 import { vibeDesktopSettings } from "../scripts/vibe-profile/sign-in";
 import { SettingsStore } from "../src/main/settings/settings-store.js";
@@ -26,11 +25,9 @@ describe("vibeDesktopSettings", () => {
         ...E2E_DESKTOP_SETTINGS_SEED,
         activeConfigId: "vibe-local-stack",
         apiOrigin: origins.apiOrigin,
-        cloudCommandsPaused: true,
         cloudConnectionEnabled: false,
         dataSyncLevel: DataSyncLevel.Off,
         inviteSpotlightAnsweredOrganizationIds: [ORGANIZATION_ID],
-        relayOrigin: VIBE_UNROUTABLE_RELAY_ORIGIN,
         transcriptSyncEnabled: false,
         savedConfigs: [
           {
@@ -38,7 +35,6 @@ describe("vibeDesktopSettings", () => {
             gatewayId: GATEWAY_ID,
             id: "vibe-local-stack",
             name: "Vibe local stack",
-            relayOrigin: VIBE_UNROUTABLE_RELAY_ORIGIN,
             webAppOrigin: origins.webOrigin,
           },
         ],
@@ -46,7 +42,7 @@ describe("vibeDesktopSettings", () => {
     );
   });
 
-  it("saves a branch preview under its own config, relay still unroutable", () => {
+  it("saves a branch preview under its own config", () => {
     const origins = {
       apiOrigin: "https://api-stage-git-feat-x.preview.stage.example",
       webOrigin: "https://app-stage-git-feat-x.preview.stage.example",
@@ -58,11 +54,9 @@ describe("vibeDesktopSettings", () => {
         ...E2E_DESKTOP_SETTINGS_SEED,
         activeConfigId: "vibe-branch-preview",
         apiOrigin: origins.apiOrigin,
-        cloudCommandsPaused: true,
         cloudConnectionEnabled: false,
         dataSyncLevel: DataSyncLevel.Off,
         inviteSpotlightAnsweredOrganizationIds: [ORGANIZATION_ID],
-        relayOrigin: VIBE_UNROUTABLE_RELAY_ORIGIN,
         transcriptSyncEnabled: false,
         savedConfigs: [
           {
@@ -70,7 +64,6 @@ describe("vibeDesktopSettings", () => {
             gatewayId: GATEWAY_ID,
             id: "vibe-branch-preview",
             name: origins.apiOrigin,
-            relayOrigin: VIBE_UNROUTABLE_RELAY_ORIGIN,
             webAppOrigin: origins.webOrigin,
           },
         ],
@@ -79,13 +72,6 @@ describe("vibeDesktopSettings", () => {
   });
 });
 
-/**
- * ISS-12135 bug 48: the patch through the REAL boot migrations, the way the
- * vibe Desktop starts. Before, the patch carried no top-level `relayOrigin`, so
- * the legacy origin-rename migration moved the preview's API origin into
- * `relayOrigin` and the cloud socket dialled the API (a Vercel function, which
- * holds no socket): the startup banner sat on a degraded cloud for good.
- */
 describe("a vibe profile booted through the settings migrations", () => {
   const tempDirs: string[] = [];
   afterEach(() => {
@@ -98,7 +84,7 @@ describe("a vibe profile booted through the settings migrations", () => {
     return new SettingsStore({ cwd: userDataDir, name: "desktop-settings" });
   }
 
-  it("keeps the preview's API origin, points the relay nowhere, and leaves sync Off", () => {
+  it("keeps the preview's API origin and leaves sync Off", () => {
     const userDataDir = fs.mkdtempSync(
       path.join(os.tmpdir(), "vibe-settings-")
     );
@@ -115,7 +101,6 @@ describe("a vibe profile booted through the settings migrations", () => {
 
     for (const store of [boot(userDataDir), boot(userDataDir)]) {
       assert.equal(store.getApiOrigin(), origins.apiOrigin);
-      assert.equal(store.getRelayOrigin(), VIBE_UNROUTABLE_RELAY_ORIGIN);
       assert.equal(store.getDataSyncLevel(), DataSyncLevel.Off);
       assert.equal(store.getFlag("cloudConnectionEnabled"), false);
       assert.equal(store.getSyncConsentRecord().tier, "full");

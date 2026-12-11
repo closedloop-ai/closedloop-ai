@@ -1,17 +1,3 @@
-/**
- * ISS-8730 — pins the CURRENT behavior of `aggregateCounterSignals` and
- * `refuseLogSignalCollisions` (`../src/main/otel/claude-code-otel-signal-reduction.ts`)
- * directly, without going through the OTLP receiver/normalizer pipeline the
- * sibling `claude-code-otel-normalization-integrity.test.ts` drives.
- *
- * Two of the eight collision guards (`mcp_server_connection`, `plugin_event`)
- * use `neverProvablyOneRecord`, which refuses EVERY colliding pair, including
- * two byte-identical records — unlike every other guard, where an identical
- * repeat collapses silently. That asymmetry is intentional per the source's
- * own doc comments (the only real discriminator on those two tables can be
- * redacted by the producer), so it is pinned here rather than "fixed".
- */
-
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import {
@@ -234,10 +220,6 @@ function toolResultSignal(
   };
 }
 
-// ---------------------------------------------------------------------------
-// aggregateCounterSignals
-// ---------------------------------------------------------------------------
-
 test("aggregateCounterSignals: sums cost signals that share the natural key", () => {
   const first = costSignal({ costUsd: 1.25 });
   const second = costSignal({ costUsd: 2.75 });
@@ -250,9 +232,6 @@ test("aggregateCounterSignals: sums cost signals that share the natural key", ()
 });
 
 test("aggregateCounterSignals: keeps cost signals with different component attribution as separate rows", () => {
-  // ISS-7352 item E: agent.name is identity-bearing on this table, so two
-  // points differing only in attribution are two components' spend, not one
-  // series reported twice — they must NOT be summed.
   const first = costSignal({ agentName: "agent-a", costUsd: 1 });
   const second = costSignal({ agentName: "agent-b", costUsd: 2 });
 
@@ -309,9 +288,6 @@ test("aggregateCounterSignals: sums active-time signals sharing sessionId/date/a
 });
 
 test("aggregateCounterSignals: passes non-counter signals through untouched, even when they collide on their OWN key", () => {
-  // api_request is a LOG signal, not one of the four delta counters this
-  // function reduces, so two colliding api_request signals are NOT deduped or
-  // merged here — that is refuseLogSignalCollisions's job on a separate pass.
   const first = apiRequestSignal({ durationMs: 100 });
   const second = apiRequestSignal({ durationMs: 200 });
   const errorEvent = errorEventSignal();
@@ -362,10 +338,6 @@ test("aggregateCounterSignals: aggregates each counter family independently in o
   assert.equal(result[5], errorEvent);
 });
 
-// ---------------------------------------------------------------------------
-// refuseLogSignalCollisions
-// ---------------------------------------------------------------------------
-
 test("refuseLogSignalCollisions: identical repeated api_request collapses silently; a measurement-differing collision is refused", () => {
   const original = apiRequestSignal({ durationMs: 100 });
   const identicalRepeat = apiRequestSignal({ durationMs: 100 });
@@ -407,7 +379,6 @@ test("refuseLogSignalCollisions: identical repeated error_event collapses silent
   assert.equal(collapsed.signals.length, 1);
   assert.equal(collapsed.refused, 0);
 
-  // Same occurrence key (attempt/requestId unchanged), different statusCode.
   const differing = errorEventSignal({ statusCode: 503 });
   const refused = refuseLogSignalCollisions([original, differing]);
   assert.equal(refused.signals.length, 1);
@@ -416,10 +387,6 @@ test("refuseLogSignalCollisions: identical repeated error_event collapses silent
 });
 
 test("refuseLogSignalCollisions: identical repeated permission_mode_change collapses silently; a trigger-differing collision on the SAME transition is refused", () => {
-  // trigger is deliberately excluded from the natural key (nullable columns
-  // break the SQLite UNIQUE index), so two transitions that agree on
-  // fromMode/toMode/observedAt but differ on trigger are two distinct facts
-  // reported in one millisecond — the exact bug ISS-7352 review caught.
   const original = permissionModeChangeSignal({ trigger: "hook" });
   const identicalRepeat = permissionModeChangeSignal({ trigger: "hook" });
   const collapsed = refuseLogSignalCollisions([original, identicalRepeat]);
@@ -434,10 +401,6 @@ test("refuseLogSignalCollisions: identical repeated permission_mode_change colla
 });
 
 test("refuseLogSignalCollisions: always refuses a colliding mcp_server_connection, even a byte-identical one", () => {
-  // Pinning current behavior, not endorsing it: mcp_server_connection's only
-  // real discriminator (server_name) can be redacted by the producer, so
-  // neverProvablyOneRecord treats EVERY collision as unprovable — unlike the
-  // guards above, an identical repeat does NOT collapse silently here.
   const first = mcpConnectionSignal();
   const identicalRepeat = mcpConnectionSignal();
 
@@ -452,9 +415,6 @@ test("refuseLogSignalCollisions: always refuses a colliding mcp_server_connectio
 });
 
 test("refuseLogSignalCollisions: always refuses a colliding plugin_event, even a byte-identical one", () => {
-  // Same posture as mcp_server_connection above: plugin.name is redacted to
-  // "third-party" (or omitted) by default, so a collision here is never
-  // provably one plugin reported twice.
   const first = pluginEventSignal();
   const identicalRepeat = pluginEventSignal();
 
@@ -469,11 +429,6 @@ test("refuseLogSignalCollisions: always refuses a colliding plugin_event, even a
 });
 
 test("refuseLogSignalCollisions: identical repeated auth_event collapses silently", () => {
-  // auth_event's key already folds in every other attribute the event
-  // carries (authOccurrenceKeyOf), so two signals that collide on the key
-  // agree on everything by construction — the guard's isSame is `() => true`
-  // and a differing collision is structurally unreachable, unlike the other
-  // guards with real comparators above.
   const first = authEventSignal();
   const identicalRepeat = authEventSignal();
 
@@ -536,11 +491,6 @@ test("refuseLogSignalCollisions: preserves survivor order and accumulates the re
   const deny = permissionDecisionSignal({
     decision: ClaudeCodePermissionDecision.Deny,
   });
-  // Deliberately OUTCOME-DIFFERING, not a byte-identical repeat. A repeat
-  // collapses silently at `refused: 0`, so a batch whose only refusal comes
-  // from the permission guard totals 1 either way — and `refused` swapped for
-  // `Math.max(refused, result.refused)` would still report 1. Two refusals
-  // from two DIFFERENT guards is what makes the total say "accumulated".
   const toolResultDup = toolResultSignal({
     success: false,
     errorType: "timeout",
@@ -558,6 +508,5 @@ test("refuseLogSignalCollisions: preserves survivor order and accumulates the re
   ]);
 
   assert.deepEqual(signals, [apiReq, allow, toolResult, errorEvent]);
-  // 1 from the permission guard (allow vs deny) + 1 from the tool-result guard.
   assert.equal(refused, 2);
 });

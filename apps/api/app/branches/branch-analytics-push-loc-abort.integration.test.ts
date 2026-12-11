@@ -15,6 +15,7 @@ import { keys } from "@repo/database/keys";
 import { log } from "@repo/observability/log";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { persistedGitHubRepositoryAuthority } from "@/__tests__/fixtures/repository-default-authority";
+import { drainUntilQuiescent } from "@/__tests__/support/stored-values/drain-until-quiescent";
 import {
   createCommittedTestOrganizationTracker,
   createTestUser,
@@ -23,20 +24,6 @@ import {
 import { getPrismaDriverAdapterSqlState } from "@/lib/db-utils";
 import { BranchListEnrichmentRead } from "./branch-list-enrichment";
 import { branchReadService } from "./branch-read-service";
-
-/**
- * ISS-10804: both analytics reads run on ONE RepeatableRead snapshot. When
- * PostgreSQL aborts it on the push-LOC statement, every sibling read in it is
- * refused (25P02), so the read must be retried on a fresh snapshot without it.
- *
- * The abort is PostgreSQL's own: while armed, every push-LOC statement is
- * replaced on the SAME transaction by one that raises SQLSTATE 57014 (what a
- * `statement_timeout` cancellation raises). Unlike a 1ms deadline it cannot
- * finish in time by luck, and unlike `SET LOCAL` it cannot leak onto a sibling
- * statement. Aborting EVERY push-LOC statement also pins that the recovery
- * skips the read rather than re-issuing it: a retry that read again would
- * abort again.
- */
 
 const hasDatabase = Boolean(keys().DATABASE_URL);
 const describeIfDb = hasDatabase ? describe : describe.skip;
@@ -49,7 +36,6 @@ const SESSION_COST_USD = 2;
 const RECOVERED_EVENT =
   "[branches-list] enrichment failure aborted the snapshot; retried without it";
 
-/** Every LOC per $ card divides pushed LOC by AI spend (ISS-12346). */
 const PUSH_LOC_RATIOS = [
   "locPerDollar",
   "canonicalLocPerDollar",
@@ -67,13 +53,11 @@ afterEach(async () => {
 
 type AnalyticsRead = {
   canonicalMetrics?: BranchListMetricBundle;
-  /** Fed by the population read that shares the snapshot with push LOC. */
   totalSpendUsd?: BranchKpi;
 };
 
 type AnalyticsEntryPoint = {
   name: string;
-  /** The population read's spend, where the entry point publishes it. */
   expectedSpendUsd?: number;
   read: (organizationId: string, branchId: string) => Promise<AnalyticsRead>;
 };
@@ -93,24 +77,11 @@ const ENTRY_POINTS: AnalyticsEntryPoint[] = [
       };
     },
   },
-  {
-    name: "getBranchCohortAnalytics",
-    read: async (organizationId, branchId) => ({
-      canonicalMetrics: (
-        await branchReadService.getBranchCohortAnalytics(organizationId, {
-          branchIds: [branchId],
-        })
-      ).canonicalMetrics,
-    }),
-  },
 ];
 
 describeIfDb(
   "Branch analytics survive a push-LOC snapshot abort (ISS-10804)",
   () => {
-    // Positive control for the harness: its push-LOC abort is PostgreSQL's, so
-    // the next read on that snapshot is refused with 25P02, in the envelope the
-    // production code reads it through.
     it("aborts the snapshot the push-LOC statement runs on", async () => {
       const nextRead = await withDb.tx(async (tx) => {
         await expect(abortSnapshot(tx)).rejects.toThrow("57014");
@@ -131,12 +102,11 @@ describeIfDb(
         abortPushLocStatementsWhenArmed();
         const errorLog = vi.spyOn(log, "error");
 
+        await drainUntilQuiescent();
         const healthy = await read(organizationId, branchId);
         pushLocAbort.armed = true;
         const degraded = await read(organizationId, branchId);
 
-        // Control: the captured push is what the healthy read publishes, over
-        // the session's real spend.
         expect(healthy.canonicalMetrics?.totalLocPushed?.current).toEqual({
           state: BranchMetricAvailability.Complete,
           value: 17,
@@ -148,7 +118,6 @@ describeIfDb(
           });
         }
         expect(healthy.totalSpendUsd?.value).toBe(expectedSpendUsd);
-        // One abort: the retry skipped the read instead of re-issuing it.
         expect(pushLocAbort.fired).toBe(1);
         const recovered = errorLog.mock.calls.filter(
           ([message]) => message === RECOVERED_EVENT
@@ -158,8 +127,6 @@ describeIfDb(
           organizationId,
           unavailableReads: [BranchListEnrichmentRead.PushLoc],
         });
-        // The two push-LOC metrics have no answer and say so through their
-        // shipped state, rather than publishing a figure built on nothing.
         expect(degraded.canonicalMetrics?.totalLocPushed?.current).toEqual({
           state: BranchMetricAvailability.Unavailable,
           value: null,
@@ -170,7 +137,6 @@ describeIfDb(
             value: null,
           });
         }
-        // Everything else renders exactly as the healthy read did.
         expect(withoutPushLoc(degraded.canonicalMetrics)).toEqual(
           withoutPushLoc(healthy.canonicalMetrics)
         );
@@ -180,7 +146,6 @@ describeIfDb(
   }
 );
 
-/** The bundle minus the push-LOC metrics and the read's own evaluation instant. */
 function withoutPushLoc(bundle: BranchListMetricBundle | undefined) {
   if (!bundle) {
     return bundle;
@@ -196,10 +161,6 @@ function withoutPushLoc(bundle: BranchListMetricBundle | undefined) {
   return { ...rest, window: { ...window, endAt: undefined } };
 }
 
-/**
- * Hand every read snapshot a client whose armed push-LOC statement PostgreSQL
- * aborts. Every other call reaches the real transaction.
- */
 function abortPushLocStatementsWhenArmed(): void {
   const openTransaction = withDb.tx;
   vi.spyOn(withDb, "tx").mockImplementation((fn, options) =>
@@ -235,10 +196,6 @@ function abortSnapshot(tx: TransactionClient): Promise<number> {
   return tx.$executeRaw`DO $$ BEGIN RAISE EXCEPTION 'canceling statement due to statement timeout' USING ERRCODE = 'query_canceled'; END $$`;
 }
 
-/**
- * One Product-visible branch (Wrote session + verified push) carrying one
- * captured push of 13 + 4 lines that post-dates nothing it should disclose.
- */
 async function seedPushedBranch(organizationId: string): Promise<string> {
   const user = await createTestUser(organizationId);
   const branchId = await withDb(async (db) => {

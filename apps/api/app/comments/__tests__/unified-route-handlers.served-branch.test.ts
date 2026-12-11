@@ -1,9 +1,3 @@
-/**
- * ISS-11212 review: every unified write on a Branch the product no longer
- * serves answers not_found before its command runs, as the Branch read and the
- * legacy branch routes do. The commands, target resolvers and eligibility check
- * are mocked; the routes, handlers and adapter are real.
- */
 import { ThreadSource } from "@repo/api/src/types/comment";
 import { CommentAnchorKind } from "@repo/api/src/types/comment-anchor-kind";
 import { CommentErrorCode } from "@repo/api/src/types/comment-error-code";
@@ -27,7 +21,7 @@ vi.mock("@repo/database", async () => {
   return createDatabaseMockModule();
 });
 
-vi.mock("@/app/branches/cloud-branch-eligibility", () => ({
+vi.mock("@/app/branches/branch-stored-gate-sql", () => ({
   branchHasCloudEligibility: vi.fn(),
 }));
 
@@ -68,7 +62,7 @@ import {
   createTestAuthContext,
 } from "@/__tests__/utils/auth-helpers";
 import { POST as createThreadRoute } from "@/app/artifacts/[id]/comments/threads/route";
-import { branchHasCloudEligibility } from "@/app/branches/cloud-branch-eligibility";
+import { branchHasCloudEligibility } from "@/app/branches/branch-stored-gate-sql";
 import {
   DELETE as deleteCommentRoute,
   PATCH as editCommentRoute,

@@ -1,50 +1,19 @@
+import {
+  type DotColor,
+  getDotShapeClassName,
+} from "@repo/app/shared/components/session-trace/activity-dot-rendering";
+import type { ActivityMarker } from "@repo/app/shared/components/session-trace/timeline-axis";
 import type { Meta, StoryObj } from "@storybook/react";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
-import { type DotColor, getDotShapeClassName } from "./activity-dot-rendering";
-import type { ActivityMarker } from "./session-timeline-axis";
 import { EventDotTooltip } from "./session-timeline-strip-parts";
 import { getTooltipAnchor, type TooltipAnchor } from "./viewport-tooltip";
 
-/**
- * The Session Timeline's PER-DOT event card.
- *
- * ISS-5819 (#4753 review, kerensaw-story-reviewer): `EventDotTooltip` was promoted
- * to an exported module in this PR, and its opposite number two files over
- * (`ActivityBucketTooltip`) has carried its own story file since ISS-5563 for
- * exactly the reasons that apply here — the card is reachable in the real strip
- * only by hovering one 6px dot, and the populated parent-view story documents
- * the rail's hover STATE without ever rendering the card's contents.
- *
- * What each story is for:
- *
- * - {@link SingleEvent} — the common case, and the one that pins the ABSENCE of
- *   the count line: "N events" appears only past one, so a card that always
- *   printed it would read "1 events" and go unnoticed in a screenshot.
- * - {@link MultipleEvents} — the count line present, and the list's own rhythm
- *   with several rows in one lane.
- * - {@link LongMixedList} — the wrapping and overflow question, which is the
- *   only thing here that cannot be judged from the markup: long labels of mixed
- *   kinds in one card, at the width the real surface gives it.
- *
- * No `autodocs` tag, matching `activity-bucket-tooltip.stories.tsx`: this card
- * portals to `document.body` at `position: fixed`, so a docs page rendering
- * every story at once would stack them all on the same viewport coordinates.
- */
 const meta = {
   title: "Composites v1.0/Agents/Detail/Session Timeline Strip Parts",
   tags: ["deprecated"],
   component: EventDotTooltip,
   parameters: { layout: "fullscreen" },
   argTypes: {
-    // `color` is `DotColor` (`"b" | "g" | "r"`, a lane code — never an actual
-    // CSS color), but this preview's global `controls.matchers.color`
-    // (`.storybook/preview.tsx`) matches any arg literally named "color"
-    // regardless of type, so left un-overridden it got auto-assigned a
-    // `color` swatch control that cannot render or accept a one-letter lane
-    // code. `DotColor` is a genuine 3-value enum though, so — per the
-    // controls guidance (2-5 exclusive options → `inline-radio`) — the right
-    // fix is a real enum control, not `control: false`; the labels spell out
-    // what "b"/"g"/"r" mean, mirroring this file's own lane commentary above.
     color: {
       control: { type: "inline-radio" },
       options: ["b", "g", "r"],
@@ -60,12 +29,6 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/**
- * The `anchor` arg's starting value: a zero rect, used for the single render
- * before {@link EventDotStage} has measured the stand-in dot. The card renders
- * hidden until it has measured itself, so this is the same pre-measurement state
- * the real strip passes through rather than a placeholder anyone sees.
- */
 const UNMEASURED_ANCHOR: TooltipAnchor = {
   bottom: 0,
   height: 0,
@@ -75,11 +38,6 @@ const UNMEASURED_ANCHOR: TooltipAnchor = {
   width: 0,
 };
 
-/**
- * One event in the blue "human steering" lane. The head names the LANE, not the
- * event — the card is opened from a lane's dot, and the rows below it are what
- * the lane actually holds — and with a single event there is no count line.
- */
 export const SingleEvent: Story = {
   args: {
     anchor: UNMEASURED_ANCHOR,
@@ -96,11 +54,6 @@ export const SingleEvent: Story = {
   ),
 };
 
-/**
- * Several events behind one dot, which is the ordinary state at a coarse scale:
- * the rail draws ONE dot per lane per column however many events fell in it, so
- * the card is where the reader finds out it was four rather than one.
- */
 export const MultipleEvents: Story = {
   args: {
     anchor: UNMEASURED_ANCHOR,
@@ -120,11 +73,6 @@ export const MultipleEvents: Story = {
   ),
 };
 
-/**
- * The wrapping and overflow case, which is the only question here the markup
- * cannot answer on its own: long labels, mixed kinds, in one card. A transcript
- * summary is free text and routinely runs past the card's width.
- */
 export const LongMixedList: Story = {
   args: {
     anchor: UNMEASURED_ANCHOR,
@@ -153,14 +101,6 @@ export const LongMixedList: Story = {
   ),
 };
 
-/**
- * The card is anchored to a viewport rect, not to a parent box, so a story that
- * rendered it bare would float it against the canvas origin with nothing to read
- * it against. This stage puts a stand-in DOT on screen, measures it with the
- * same {@link getTooltipAnchor} the real rail uses, and hands the rect over — so
- * each story shows the card where a hover would put it, and the flip/clamp logic
- * runs for real. Mirrors `activity-bucket-tooltip.stories.tsx`'s stage.
- */
 function EventDotStage({
   anchor: initialAnchor,
   caption,
@@ -194,7 +134,6 @@ function EventDotStage({
       <p style={{ fontSize: 13, margin: 0, maxWidth: "48rem", opacity: 0.75 }}>
         {caption}
       </p>
-      {/* A stand-in for one dot, at the size the rail actually draws. */}
       <div
         className={`sd3-dot d-${color} ${getDotShapeClassName(color)}`}
         ref={dotRef}

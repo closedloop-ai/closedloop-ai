@@ -1,9 +1,3 @@
-/**
- * @file guided-onboarding.test-fixtures.ts
- * @description Shared identities, seed rows and command builders for the
- * guided onboarding suites (ISS-8375).
- */
-
 import { randomUUID } from "node:crypto";
 import { OnboardingEvent } from "@repo/api/src/types/onboarding-events";
 import type { GuidedOnboardingTransitionRequest } from "@repo/api/src/types/onboarding-guided";
@@ -31,17 +25,13 @@ import type {
 
 export const ORG_A = "org-a";
 export const ORG_B = "org-b";
-/** The caller in {@link ORG_A}. */
 export const USER_A = "user-a";
-/** {@link USER_A}'s teammate in the SAME organization. */
 export const USER_A_TEAMMATE = "user-a-teammate";
-/** A member of {@link ORG_B}. */
 export const USER_B = "user-b";
 export const CLERK_USER_A = "clerk_user_a";
 
 export const EXPERIENCE_VARIANT = "web-master-v2";
 
-/** A run that has advanced past Welcome, so a Back or a resume is expressible. */
 export function persistedAccountState(): PersistedOnboardingState {
   return {
     version: ONBOARDING_STATE_VERSION,
@@ -53,16 +43,10 @@ export function persistedAccountState(): PersistedOnboardingState {
   };
 }
 
-/** The state a fresh run starts from. */
 export function initialPersistedState(): PersistedOnboardingState {
   return serializeOnboardingState(createInitialOnboardingState());
 }
 
-/**
- * A step resumed from the completion card: the shape `ResumePendingStep` writes
- * out of `Ready`, history rewritten to the Dashboard so Back returns to the app
- * rather than into the finished blocking run.
- */
 export function persistedResumedConnectGitHubState(): PersistedOnboardingState {
   return {
     version: ONBOARDING_STATE_VERSION,
@@ -74,12 +58,6 @@ export function persistedResumedConnectGitHubState(): PersistedOnboardingState {
   };
 }
 
-/**
- * The state a FINISHED resumed step writes: `resolvePostInvitePhase` sends a
- * resumed invite to the Dashboard and `advance` clears `resuming`, leaving the
- * left phase on history. It is what the transition response carries, and the
- * host reads `DashboardAvailable` from it to run its dashboard handoff.
- */
 export function persistedPostResumeDashboardState(): PersistedOnboardingState {
   return {
     version: ONBOARDING_STATE_VERSION,
@@ -91,7 +69,6 @@ export function persistedPostResumeDashboardState(): PersistedOnboardingState {
   };
 }
 
-/** A Web-only phase, used to prove the host reachability fallback fires. */
 export function persistedDownloadDesktopState(): PersistedOnboardingState {
   return {
     version: ONBOARDING_STATE_VERSION,
@@ -107,15 +84,6 @@ export function persistedDownloadDesktopState(): PersistedOnboardingState {
   };
 }
 
-/**
- * `Ready` with an empty history: shape-valid, drawable on either host, and
- * producible by no run of the machine — nothing can occupy `Ready` without
- * having walked there.
- *
- * The exact payload the write boundary has to refuse: the read path recovers it
- * to a fresh run, but the `completedAt` a transition stamps on the way in is
- * durable and does not heal.
- */
 export function unreachableReadyState(): PersistedOnboardingState {
   return {
     version: ONBOARDING_STATE_VERSION,
@@ -127,8 +95,6 @@ export function unreachableReadyState(): PersistedOnboardingState {
   };
 }
 
-/** The resting state; arriving here stamps `completedAt` unless the arrival was
- * a deferred tour, which the server cannot tell from a failed dashboard. */
 export function persistedReadyState(): PersistedOnboardingState {
   return {
     version: ONBOARDING_STATE_VERSION,
@@ -143,6 +109,15 @@ export function persistedReadyState(): PersistedOnboardingState {
     accountProvider: null,
     resuming: false,
     organizationEstablished: true,
+  };
+}
+
+export function persistedDashboardTourState(): PersistedOnboardingState {
+  const ready = persistedReadyState();
+  return {
+    ...ready,
+    phase: OnboardingPhase.DashboardTour,
+    history: ready.history.slice(0, -1),
   };
 }
 
@@ -167,13 +142,8 @@ export function attemptRow(
   };
 }
 
-/** A run started after the snapshot's settled fold reached production. */
 export const LIVE_ATTEMPT_CREATED_AT = new Date("2026-09-20T00:00:00.000Z");
 
-/**
- * A run started before the settled fold reached production, when an
- * already-onboarded account could still be shown the takeover (ISS-9916).
- */
 export const PRE_FOLD_ATTEMPT_CREATED_AT = new Date("2026-09-05T00:00:00.000Z");
 
 export function userRow(
@@ -191,11 +161,6 @@ export function installationRow(
   return { id: `installation-${organizationId}`, organizationId, status };
 }
 
-/**
- * One member's personal GitHub OAuth grant — the fact the onboarding GitHub
- * step's own CTA actually creates (ISS-11246). `scopes` carries the repo scope
- * the data-connection resolver requires for an ACTIVE grant.
- */
 export function githubUserConnectionRow(
   organizationId: string,
   userId: string,
@@ -210,13 +175,15 @@ export function githubUserConnectionRow(
 export function computeTargetRow(
   organizationId: string,
   userId: string,
-  isCloudSentinel = false
+  isCloudSentinel = false,
+  lastAgentSessionSyncSucceededAt: Date | null = null
 ): FakeComputeTargetRow {
   return {
     id: `compute-target-${organizationId}-${userId}`,
     organizationId,
     userId,
     isCloudSentinel,
+    lastAgentSessionSyncSucceededAt,
   };
 }
 
@@ -232,10 +199,6 @@ export function organizationRow(
   };
 }
 
-/**
- * A well-formed transition command. Every field is overridable so a case can
- * make exactly one thing wrong.
- */
 export function transitionCommand(
   overrides: Partial<GuidedOnboardingTransitionRequest> = {}
 ): GuidedOnboardingTransitionRequest {
@@ -250,17 +213,8 @@ export function transitionCommand(
   };
 }
 
-/** When the legacy onboarding wizard was completed, for an onboarded org. */
 export const WIZARD_COMPLETED_AT = "2026-06-01T00:00:00.000Z";
 
-/**
- * An organization that recorded a completed legacy onboarding wizard.
- *
- * The sibling shape — no marker, but teams and projects already exist — is
- * seeded with {@link teamRow} and {@link projectRow} against a plain
- * {@link organizationRow}, and is the arm that covers organizations predating
- * the wizard record.
- */
 export function onboardedOrganizationRow(id: string): FakeOrganizationRow {
   return {
     createdAt: LEGACY_ORGANIZATION_CREATED_AT,
@@ -269,10 +223,6 @@ export function onboardedOrganizationRow(id: string): FakeOrganizationRow {
   };
 }
 
-/**
- * An organization created AFTER guided onboarding could record a completion,
- * so the teams-and-projects inference does not speak for it (ISS-10339).
- */
 export function currentEraOrganizationRow(id: string): FakeOrganizationRow {
   return {
     createdAt: CURRENT_ERA_ORGANIZATION_CREATED_AT,
@@ -281,12 +231,10 @@ export function currentEraOrganizationRow(id: string): FakeOrganizationRow {
   };
 }
 
-/** Comfortably before the `iss8375_onboarding_attempts` migration. */
 export const LEGACY_ORGANIZATION_CREATED_AT = new Date(
   "2026-06-01T00:00:00.000Z"
 );
 
-/** Comfortably after it. */
 export const CURRENT_ERA_ORGANIZATION_CREATED_AT = new Date(
   "2026-09-10T00:00:00.000Z"
 );
@@ -299,13 +247,6 @@ export function projectRow(organizationId: string): FakeOrganizationScopedRow {
   return { id: `project-${organizationId}`, organizationId };
 }
 
-/**
- * A post-cutoff organization that DID record a completion.
- *
- * The other post-cutoff arm: {@link currentEraOrganizationRow} is refused the
- * teams-and-projects inference, and this one is admitted on the marker alone,
- * with no team or project row seeded beside it (ISS-10339).
- */
 export function currentEraOnboardedOrganizationRow(
   id: string
 ): FakeOrganizationRow {
@@ -316,7 +257,6 @@ export function currentEraOnboardedOrganizationRow(
   };
 }
 
-/** The sync step reached after the organization step, in the ISS-10890 order. */
 export function persistedSyncPolicyAfterOrganizationState(): PersistedOnboardingState {
   return {
     version: ONBOARDING_STATE_VERSION,

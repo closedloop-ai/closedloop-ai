@@ -1,13 +1,14 @@
 "use client";
 
 import { ArtifactStatus as UniversalArtifactStatus } from "@repo/app/shared/components/artifact-status/artifact-status";
-import { ARTIFACT_STATUS_INLINE_COLUMN_WIDTH_PX } from "@repo/app/shared/components/artifact-status/artifact-status-layout";
 import type { TagColor } from "@repo/app/shared/components/tag-chip";
 import { TAG_COLOR_PALETTE } from "@repo/app/shared/components/tag-color-picker";
 import { ArtifactStatusVariant } from "@repo/app/shared/lib/artifact-status-view-contract";
 import { formatCost } from "@repo/app/shared/lib/format-utils";
+import { UNASSIGNED_ASSIGNEE_LABEL } from "@repo/app/shared/lib/user-utils";
 import type { FilterMenuGroup } from "@repo/design-system/components/ui/filter-popover";
 import {
+  TABLE_FILTER_DEFAULT_LABELS,
   TableDateFilterField,
   TableDatePreset,
   type TableFilterCategory,
@@ -18,6 +19,7 @@ import {
   type MetricPolarity,
   MetricPolarity as MetricPolarityValue,
 } from "@repo/design-system/components/ui/primitives/metric-polarity";
+import type { SortDirection } from "@repo/design-system/components/ui/sortable-column-header";
 import type { TableCustomFieldDefinition as CustomFieldDefinition } from "@repo/design-system/components/ui/table-add-field-dialog";
 import {
   ColumnAlignment,
@@ -49,6 +51,8 @@ import type {
   ArtifactProjectMoveConfig,
 } from "./artifact-hierarchy-view";
 import { ArtifactTypeIcons } from "./artifact-icons";
+import { ARTIFACT_GROUP_NO_VALUE } from "./artifact-list-grouping";
+import type { ArtifactListRememberedViewOptions } from "./artifact-list-remembered-view";
 
 export type ArtifactListSummaryMetric = {
   delta: number;
@@ -59,22 +63,12 @@ export type ArtifactListSummaryMetric = {
   value: string;
 };
 
-/**
- * A column on this surface: the canonical {@link ColumnDefinition}, with `width`
- * narrowed to required. Every prototype column states its own width, and an
- * omitted bound would silently resolve to the shared 60px floor instead.
- */
 export type ArtifactListColumn = ColumnDefinition & {
   width: ColumnWidthBounds;
 };
 
-/**
- * An {@link ArtifactListColumn} plus the fixture accessors this prototype
- * renders, sorts, filters and groups with. The accessors stay on THIS side of
- * the boundary — the design system's column API knows nothing about
- * `GenericArtifact`.
- */
 export type ArtifactListColumnExtension = ArtifactListColumn & {
+  insertBefore?: string;
   filterOptions?: { id: string; label: string }[];
   onFilterSearchChange?: (search: string) => void;
   matchesFilter?: (
@@ -83,55 +77,48 @@ export type ArtifactListColumnExtension = ArtifactListColumn & {
   ) => boolean;
   filterRange?: (artifact: GenericArtifact) => number;
   filterValues?: (artifact: GenericArtifact) => string[];
+  emptyFilterOption?: { id: string; label: string };
   valueLabel?: (value: string, artifacts: readonly GenericArtifact[]) => string;
   groupValue?: (artifact: GenericArtifact) => string;
   renderCell: (artifact: GenericArtifact) => ReactNode;
   sortValue?: (artifact: GenericArtifact) => number | string;
+  compare?: (
+    left: GenericArtifact,
+    right: GenericArtifact,
+    direction: SortDirection
+  ) => number;
 };
 
-/** A pixel width from a fixture declaration as the registry's width bounds. */
 export function columnWidthBounds(defaultWidthPx: number): ColumnWidthBounds {
   return { default: defaultWidthPx };
 }
 
-/**
- * Hierarchy and manual ordering are one pairing, not two independent props:
- * the reorder handle renders inside the shell's hierarchy row and
- * `useArtifactHierarchyView` yields no rows without a spec, so `manualOrdering`
- * is a silent no-op until the shell grows a flat row source (ISS-10480).
- * `false` rather than `never` so a flat surface may still state the default.
- */
 type ArtifactListHierarchyProps =
   | {
-      /**
-       * Parent/child rendering for project collections (ISS-6560). Omitted by
-       * single-artifact-type views, whose homogeneous column assumptions a
-       * mixed descendant set would break.
-       */
       hierarchy: ArtifactHierarchySpec;
-      /** Explicit user-ordered rows, honoured only while sorting is cleared. */
       manualOrdering?: boolean;
     }
-  | { hierarchy?: undefined; manualOrdering?: false };
+  | {
+      hierarchy?: undefined;
+      manualOrdering?: false;
+    };
 
 export type GenericArtifactListShellProps = ArtifactListHierarchyProps & {
+  /** A host already fetches bounded pages and appends them to its rows. */
+  showAllLoadedRows?: boolean;
+  /** The sort already applied across the host's whole list result. */
+  sourceSort?: { by: string; direction: SortDirection };
   addArtifactOpen?: boolean;
   additionalColumns?: readonly ArtifactListColumnExtension[];
   artifacts: readonly GenericArtifact[];
-  /** Show only parentless artifacts as Board cards and in lane counts. */
   boardRootOnly?: boolean;
-  /** Production identity replaces the sandbox fixture's current person. */
   currentUser?: { id: string; name: string };
   controlledFavoriteIds?: ReadonlySet<string>;
-  /** The host's favorites read is pending, errored or malformed. */
   controlledFavoritesUnavailable?: boolean;
-  /** Artifact ids whose favorite toggle the host has in flight. */
   controlledPendingFavoriteIds?: ReadonlySet<string>;
-  /** Read from the host's authoritative API result, without a local row cache. */
   controlledArtifacts?: boolean;
-  textFilter?: string;
-  routeState?: { search: string; replace: (query: string) => void };
   persistenceKey?: string | null;
+  rememberedView?: ArtifactListRememberedViewOptions;
   columnCapabilities?: Readonly<
     Record<
       string,
@@ -143,35 +130,31 @@ export type GenericArtifactListShellProps = ArtifactListHierarchyProps & {
   ) => ArtifactListSummaryMetric[];
   creationConfig?: ArtifactCreationConfig;
   dateFilterLabel?: string;
-  /** Grouping the surface opens with. Defaults to ungrouped. */
   defaultGroupBy?: string;
+  defaultIdentityColumnWidth?: number;
+  growIdentityColumn?: boolean;
   defaultVisibleColumnIds?: readonly string[];
   excludedColumnIds?: readonly string[];
-  /**
-   * Cross-project moves offered from the selection toolbar. A moved subtree
-   * travels whole; a moved child is promoted to a destination root.
-   */
+  allowedExtensionFilterIds?: readonly string[];
+  allowedVisibleColumnIds?: readonly string[];
+  allowedSortColumnIds?: readonly string[];
+  allowedGroupColumnIds?: readonly string[];
+  filterStateMask?: (filters: ArtifactFilters) => ArtifactFilters;
+  hiddenColumnIds?: readonly string[];
+  retiredColumnIds?: readonly string[];
+  columnTooltips?: Readonly<Record<string, string | null>>;
   projectMove?: ArtifactProjectMoveConfig;
-  /**
-   * Lightweight, keyboard-first creation that lives inside the table. Drafts
-   * stay transient until a non-empty title is committed; the full creation
-   * dialog remains the canonical path for richer initial metadata.
-   */
   inlineCreate?: {
     onActivate?: () => void;
     enabled?: boolean;
     label?: string;
   };
+  introducedColumnIds?: readonly string[];
   legacyColumnAliases?: Readonly<Record<string, readonly string[]>>;
   legacyMetricAliases?: Readonly<Record<string, readonly string[]>>;
   onAddArtifactOpenChange?: (open: boolean) => void;
   onArtifactsChange?: (artifacts: readonly GenericArtifact[]) => void;
   onOpenArtifact: (artifact: GenericArtifact) => void;
-  /**
-   * Whether creating an artifact navigates straight to it. Defaults to true; a
-   * surface that files several in a row (a project backlog) turns it off and
-   * keeps the creator on the list.
-   */
   openCreatedArtifactAfterCreate?: boolean;
   onOpenArtifactHref?: (artifact: GenericArtifact) => string | undefined;
   relatedSessionsColumn?: ArtifactListColumnExtension;
@@ -181,20 +164,17 @@ export type GenericArtifactListShellProps = ArtifactListHierarchyProps & {
   selectionNoun?: { plural: string; singular: string };
   statusBoard?: ArtifactBoardConfig;
   showAddArtifactButton?: boolean;
-  /** Exposes status-scoped creation in editable board columns. */
   showBoardAddButton?: boolean;
   showAddFieldButton?: boolean;
-  /**
-   * Whether this surface has a date dimension at all. Absent means the shell
-   * never initializes, applies, persists or serializes a range, and a URL
-   * carrying one is ignored (ISS-10479). Defaults to `showDateRangeControl`,
-   * the presentational predecessor it subsumes.
-   */
   hasDateDimension?: boolean;
   defaultDateRange?: string;
+  namesFirstWindow?: boolean;
   /** @deprecated Alias of `hasDateDimension`; prefer the capability. */
   showDateRangeControl?: boolean;
   showSummaryCards?: boolean;
+  tableQuickFilters?: boolean;
+  ownerChipLabels?: TableFiltersViewModel<string, ArtifactKind>["teamMembers"];
+  hideCompletedByDefault?: boolean;
   variant?: "embedded" | "page";
   summaryMetricDefinitions?: readonly Omit<
     ArtifactListSummaryMetric,
@@ -207,7 +187,6 @@ export type ArtifactListLayout = "board" | "list";
 export type ArtifactGroupOrder = "asc" | "custom" | "desc";
 
 export type ArtifactBoardConfig = {
-  /** May narrow per-row capability for a surface; never widens canonical authority. */
   editable: boolean;
   sourceLabel?: string;
 };
@@ -215,6 +194,7 @@ export type ArtifactBoardConfig = {
 export type ArtifactFilters = {
   mineOnly: boolean;
   favoritesOnly: boolean;
+  hideCompleted?: boolean;
   owners: string[];
   statuses: string[];
   kinds: ArtifactKind[];
@@ -252,7 +232,6 @@ export const DATE_RANGES = [
   { value: "all", label: "All time" },
 ] as const;
 
-export const PAGE_SIZES = [25, 50, 100] as const;
 export const EDITABLE_TAGS = [
   "Brief",
   "Design",
@@ -275,21 +254,11 @@ export const REFERENCE_SOURCE_KINDS: Record<string, ArtifactKind | undefined> =
     Branches: ArtifactKind.Branch,
     Documents: ArtifactKind.Document,
     Issues: ArtifactKind.Issue,
-    // Projects are not artifact rows in this prototype fixture. Keep the source
-    // explicit and empty instead of leaking Document records into a Project
-    // reference picker.
     Projects: undefined,
     Prototypes: ArtifactKind.Prototype,
     Sessions: ArtifactKind.Session,
   };
 
-/**
- * ISS-6385: the prototype used to declare its own 16-value `TagColor` union and
- * a `TAG_COLOR_OPTIONS` palette beside it — a THIRD vocabulary next to the
- * canonical `TagColor` and the `TAG_COLOR_STYLES` that render it, sharing only
- * eight names with either. Both are deleted; the definition now carries the
- * canonical colour and every swatch and chip below reads the canonical palette.
- */
 export type TagDefinition = {
   label: string;
   color: TagColor;
@@ -400,16 +369,9 @@ export const genericArtifactColumns: readonly ArtifactListColumn[] = [
     kind: ColumnFieldKind.Choice,
     label: "Status",
     sortable: true,
-    width: {
-      default: ARTIFACT_STATUS_INLINE_COLUMN_WIDTH_PX,
-      min: ARTIFACT_STATUS_INLINE_COLUMN_WIDTH_PX,
-    },
+    width: {},
   },
   {
-    // A count, so `Number` is the honest kind — but its kind default would
-    // right-align a header the preserved baseline renders start-aligned, and
-    // re-aligning the product's numeric columns is the responsive-layout
-    // owner's call (see `column-layout.ts`), not this recompose's.
     align: ColumnAlignment.Start,
     id: "comments",
     kind: ColumnFieldKind.Number,
@@ -442,6 +404,7 @@ export const genericArtifactColumns: readonly ArtifactListColumn[] = [
 ];
 
 export const RELATED_SESSIONS_COLUMN_ID = "relatedSessions";
+export const COLLABORATORS_COLUMN_ID = "collaborators";
 
 export function isCustomFieldSortable(field: CustomFieldDefinition): boolean {
   return !["Multi-select", "Reference (multi)"].includes(field.type);
@@ -464,19 +427,37 @@ export function toggleArrayValue<T>(values: T[], value: T): T[] {
 
 export function buildFilterController(
   filters: ArtifactFilters,
-  setFilters: Dispatch<SetStateAction<ArtifactFilters>>
+  setFilters: Dispatch<SetStateAction<ArtifactFilters>>,
+  tableQuickFilters = false,
+  teamMembers: TableFiltersViewModel<string, ArtifactKind>["teamMembers"] = []
 ): ArtifactFilterController {
+  const quickLabels = artifactQuickFilterLabels(tableQuickFilters);
+  const ownerLabels = new Map(
+    teamMembers.map((member) => [member.id, member.label])
+  );
+  ownerLabels.set(ARTIFACT_GROUP_NO_VALUE, UNASSIGNED_ASSIGNEE_LABEL);
   const activeChips: ArtifactFilterController["activeChips"] = [];
   if (filters.mineOnly) {
-    activeChips.push({ category: "assignee", label: "Created by me" });
+    activeChips.push({ category: "assignee", label: quickLabels.assignToMe });
   } else if (filters.owners.length > 0) {
     activeChips.push({
       category: "assignee",
-      label: `Owner: ${filters.owners.join(", ")}`,
+      label: `Owner: ${filters.owners
+        .map((ownerId) => ownerLabels.get(ownerId) ?? ownerId)
+        .join(", ")}`,
+    });
+  }
+  if (filters.hideCompleted) {
+    activeChips.push({
+      category: "hideCompleted",
+      label: TABLE_FILTER_DEFAULT_LABELS.hideCompletedItems,
     });
   }
   if (filters.favoritesOnly) {
-    activeChips.push({ category: "favorites", label: "Favorites" });
+    activeChips.push({
+      category: "favorites",
+      label: quickLabels.favoritesOnly,
+    });
   }
   if (filters.statuses.length > 0) {
     activeChips.push({
@@ -507,7 +488,7 @@ export function buildFilterController(
     filters: {
       assigneeIds: filters.owners,
       assignToMe: filters.mineOnly,
-      hideCompletedItems: false,
+      hideCompletedItems: filters.hideCompleted === true,
       favoritesOnly: filters.favoritesOnly,
       statuses: filters.statuses,
       priorities: filters.kinds,
@@ -531,7 +512,14 @@ export function buildFilterController(
         mineOnly: !current.mineOnly,
         owners: [],
       })),
-    toggleHideCompletedItems: () => undefined,
+    toggleHideCompletedItems: () => {
+      if (tableQuickFilters) {
+        setFilters((current) => ({
+          ...current,
+          hideCompleted: !current.hideCompleted,
+        }));
+      }
+    },
     toggleFavoritesOnly: () =>
       setFilters((current) => ({
         ...current,
@@ -559,7 +547,8 @@ export function buildFilterController(
       })),
     clearCategoryFilter: (category) =>
       setFilters((current) => clearFilterCategory(current, category)),
-    clearAllFilters: () => setFilters(initialArtifactFilters),
+    clearAllFilters: () =>
+      setFilters({ ...initialArtifactFilters, hideCompleted: false }),
     activeChips,
   };
 }
@@ -573,6 +562,10 @@ export function clearFilterCategory(
       return { ...filters, mineOnly: false, owners: [] };
     case "favorites":
       return { ...filters, favoritesOnly: false };
+    case "hideCompleted":
+      return filters.hideCompleted
+        ? { ...filters, hideCompleted: false }
+        : filters;
     case "status":
       return { ...filters, statuses: [] };
     case "priority":
@@ -588,7 +581,8 @@ export function clearFilterCategory(
 
 export function buildFilterViewModel(
   artifacts: readonly GenericArtifact[],
-  currentUser = { id: "Ottilie Eastwick", name: "Ottilie Eastwick" }
+  currentUser = { id: "Ottilie Eastwick", name: "Ottilie Eastwick" },
+  tableQuickFilters = false
 ): TableFiltersViewModel<string, ArtifactKind> {
   const representedKinds = [
     ...new Set(artifacts.map((artifact) => artifact.kind)),
@@ -597,53 +591,20 @@ export function buildFilterViewModel(
     representedKinds,
     artifacts.some((artifact) => genericArtifactStatusRank(artifact) === null)
   ).flatMap((id) => {
-    const facet = genericArtifactFacetForKey(representedKinds, id);
-    if (!facet) {
-      return [];
-    }
-    const label = genericArtifactStatusKeyLabel(id);
-    return [
-      {
-        content: (
-          <span
-            className={
-              facet.normalized.detail ? "ml-3 border-l pl-3" : undefined
-            }
-          >
-            <UniversalArtifactStatus
-              facet={facet}
-              variant={ArtifactStatusVariant.FilterOption}
-            />
-          </span>
-        ),
-        count: artifacts.filter((artifact) =>
-          genericArtifactStatusMatchesKey(artifact, id)
-        ).length,
-        id,
-        label,
-        searchText: label,
-      },
-    ];
+    const count = artifacts.filter((artifact) =>
+      genericArtifactStatusMatchesKey(artifact, id)
+    ).length;
+    const option = artifactStatusFilterOption(representedKinds, id, count);
+    return option ? [option] : [];
   });
   return {
     currentUser,
-    teamMembers: [
-      ...new Map(
-        artifacts.map((item) => [
-          item.ownerId ?? item.owner,
-          { id: item.ownerId ?? item.owner, label: item.owner },
-        ])
-      ).values(),
-    ],
+    teamMembers: artifactOwnerFilterOptions(artifacts),
     statusOptions,
-    // Only the kinds these rows carry, in the canonical kind order.
     priorityOptions: Object.values(ArtifactKind)
       .filter((kind) => representedKinds.includes(kind))
       .map((kind) => ({ id: kind, label: kind })),
-    // Completed work remains visible by default and there is intentionally no
-    // separate "Hide completed" quick toggle on artifact list surfaces. Status
-    // is the canonical way to include or exclude completed artifacts.
-    hideCompletedToggle: true,
+    hideCompletedToggle: !tableQuickFilters,
     tagOptions: [
       ...new Map(
         artifacts.flatMap((item) =>
@@ -656,8 +617,7 @@ export function buildFilterViewModel(
     ],
     labels: {
       filterButton: "Filters",
-      assignToMe: "Created by me",
-      favoritesOnly: "Favorites",
+      ...artifactQuickFilterLabels(tableQuickFilters),
       assignee: "Owner",
       priority: "Type",
       updatedDate: "Updated",
@@ -711,7 +671,6 @@ export function median(values: number[]): number {
 export function buildSummaryMetrics(artifacts: readonly GenericArtifact[]) {
   const values = [
     String(artifacts.length),
-    // ISS-6385: money is the shared `formatCost`, not a local `$${…toFixed(2)}`.
     formatCost(
       artifacts.reduce((total, artifact) => total + artifact.aiSpend, 0)
     ),
@@ -760,6 +719,13 @@ export function buildExtensionFilterGroups(
         artifacts.flatMap((artifact) => column.filterValues?.(artifact) ?? [])
       ),
     ].filter(Boolean);
+    const emptyOption =
+      column.emptyFilterOption &&
+      artifacts.some(
+        (artifact) => !column.filterValues?.(artifact).some(Boolean)
+      )
+        ? [column.emptyFilterOption]
+        : [];
     groups.push({
       id: column.id,
       label: column.label,
@@ -775,12 +741,13 @@ export function buildExtensionFilterGroups(
           },
         })),
       onSearchChange: column.onFilterSearchChange,
-      options:
-        column.filterOptions ??
-        options.map((value) => ({
+      options: column.filterOptions ?? [
+        ...options.map((value) => ({
           id: value,
           label: column.valueLabel?.(value, artifacts) ?? value,
         })),
+        ...emptyOption,
+      ],
       selectedValues: filter.selectedValues ?? [],
     });
   }
@@ -811,4 +778,54 @@ export function matchesExtensionFilters(
     const values = column.filterValues(artifact);
     return selected.some((value) => values.includes(value));
   });
+}
+
+function artifactQuickFilterLabels(tableQuickFilters: boolean) {
+  return tableQuickFilters
+    ? {
+        assignToMe: TABLE_FILTER_DEFAULT_LABELS.assignToMe,
+        favoritesOnly: TABLE_FILTER_DEFAULT_LABELS.favoritesOnly,
+      }
+    : { assignToMe: "Created by me", favoritesOnly: "Favorites" };
+}
+
+export function artifactStatusFilterOption(
+  representedKinds: readonly ArtifactKind[],
+  id: string,
+  count: number
+) {
+  const facet = genericArtifactFacetForKey(representedKinds, id);
+  if (!facet) {
+    return null;
+  }
+  const label = genericArtifactStatusKeyLabel(id);
+  return {
+    content: (
+      <span
+        className={facet.normalized.detail ? "ml-3 border-l pl-3" : undefined}
+      >
+        <UniversalArtifactStatus
+          facet={facet}
+          variant={ArtifactStatusVariant.FilterOption}
+        />
+      </span>
+    ),
+    count,
+    id,
+    label,
+    searchText: label,
+  };
+}
+
+export function artifactOwnerFilterOptions(
+  artifacts: readonly GenericArtifact[]
+): TableFiltersViewModel<string, ArtifactKind>["teamMembers"] {
+  return [
+    ...new Map(
+      artifacts.map((item) => [
+        item.ownerId ?? item.owner,
+        { id: item.ownerId ?? item.owner, label: item.owner },
+      ])
+    ).values(),
+  ];
 }

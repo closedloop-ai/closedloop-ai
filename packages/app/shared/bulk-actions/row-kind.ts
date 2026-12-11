@@ -1,22 +1,32 @@
 import { ArtifactBulkKind } from "@repo/api/src/types/artifact-bulk-action";
 import { DocumentType } from "@repo/api/src/types/document";
 import { GenericArtifactKind } from "../components/generic-artifact-surface/generic-artifact-status";
+import type { ArtifactBulkRow } from "./registry";
 
-/** A FEATURE document is an Issue action row, not a generic Document row. */
 export function documentBulkKind(type: DocumentType): ArtifactBulkKind {
   return type === DocumentType.Feature
     ? ArtifactBulkKind.Issue
     : ArtifactBulkKind.Document;
 }
 
-/** The portable list's display kind has one canonical capability kind. */
 export function genericBulkKind(
   kind: GenericArtifactKind
 ): ArtifactBulkKind | null {
   return GENERIC_BULK_KIND[kind];
 }
 
-/** Page capability kinds derived from the exhaustive display-kind adapter. */
+export function genericArtifactBulkRow(row: {
+  id: string;
+  kind: GenericArtifactKind;
+  slug: string;
+  title: string;
+}): ArtifactBulkRow | null {
+  const kind = genericBulkKind(row.kind);
+  return kind
+    ? { id: row.id, kind, label: row.title || row.slug || row.id }
+    : null;
+}
+
 export function genericBulkPageKinds(): ArtifactBulkKind[] {
   return Object.values(GENERIC_BULK_KIND).flatMap((kind) =>
     kind === null ? [] : [kind]

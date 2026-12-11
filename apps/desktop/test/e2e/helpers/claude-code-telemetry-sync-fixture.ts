@@ -20,7 +20,6 @@ export type ClaudeTelemetryUpload = {
   externalSessionId: string | null;
 };
 
-/** Answers only the bounded synthetic Claude telemetry endpoint. */
 export function routeClaudeTelemetrySync(
   request: IncomingMessage,
   response: ServerResponse,
@@ -80,7 +79,6 @@ export function routeClaudeTelemetrySync(
   return true;
 }
 
-/** Seeds one local session-data obligation while the disposable app is down. */
 export async function seedClaudeSessionSignal(
   userDataDir: string,
   sessionId: string
@@ -100,7 +98,6 @@ export async function seedClaudeSessionSignal(
   }
 }
 
-/** Creates an independent counters-only obligation after the session ack. */
 export async function seedClaudeDropCounter(
   userDataDir: string
 ): Promise<void> {
@@ -120,7 +117,6 @@ export async function seedClaudeDropCounter(
   }
 }
 
-/** Reads only the cursor facts needed to prove ack-only delivery. */
 export async function readClaudeTelemetryWatermarks(
   userDataDir: string,
   sessionId: string

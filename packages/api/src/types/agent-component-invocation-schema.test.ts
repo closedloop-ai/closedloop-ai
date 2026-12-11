@@ -228,13 +228,6 @@ describe("agentComponentInvocationSyncItemSchema", () => {
     expect(result.success).toBe(true);
   });
 
-  it("accepts an item with neither findings field", () => {
-    const result = agentComponentInvocationSyncItemSchema.safeParse(
-      item("inv-1")
-    );
-    expect(result.success).toBe(true);
-  });
-
   it("rejects a matched status missing definitionHash/normalizerContractVersion", () => {
     const result = agentComponentInvocationSyncItemSchema.safeParse({
       ...item("inv-1"),

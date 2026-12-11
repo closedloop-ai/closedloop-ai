@@ -9,8 +9,6 @@ import { RendererExceptionReporterProvider } from "../../renderer-exception-repo
 import { DesktopSettingsModal } from "../desktop-settings-modal";
 import type { DesktopSettingsV2RootProps } from "../desktop-settings-v2-root";
 
-// The root's own composition is pinned by `desktop-settings-v2-root.test.tsx`;
-// here it records what the modal hands it, which is the whole subject.
 const rootProps = vi.hoisted(() => ({
   last: null as DesktopSettingsV2RootProps | null,
 }));
@@ -38,11 +36,6 @@ function renderModal(
   return rootProps.last;
 }
 
-/**
- * ISS-8370 D6 and D9 — what the desktop shell's modal mount hands the
- * composition root: Cold dismissal, the route's own query with `returnTo`
- * defaulted to the shell's last page href, and the renderer's exception path.
- */
 describe("DesktopSettingsModal", () => {
   it("mounts the root cold, with the route's panel and returnTo defaulted to the shell's last page href", () => {
     const props = renderModal(`/settings?panel=${SettingsPanelId.Tags}`);

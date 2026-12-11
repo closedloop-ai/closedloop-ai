@@ -4,13 +4,10 @@ import type { DocSyncPgConfig } from "../../env";
 import { poolConfig, watchPoolErrors } from "../../storage/pool";
 
 export type TestSchema = {
-  /** A new pool whose sessions resolve unqualified names in this schema. */
   connect: () => pg.Pool;
-  /** Ends every pool `connect` made and drops the schema. */
   drop: () => Promise<void>;
 };
 
-/** A fresh schema per test, so suites never see each other's rows or migrations. */
 export async function createTestSchema(
   config: DocSyncPgConfig
 ): Promise<TestSchema> {
@@ -39,7 +36,6 @@ export async function createTestSchema(
   };
 }
 
-/** Polls `check` until it holds, or fails after `timeoutMs`. */
 export async function waitFor(
   check: () => boolean | Promise<boolean>,
   description: string,

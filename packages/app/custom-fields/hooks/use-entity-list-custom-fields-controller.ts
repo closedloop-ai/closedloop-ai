@@ -26,20 +26,8 @@ import {
 } from "@tanstack/react-query";
 import { useMemo, useRef } from "react";
 
-/**
- * ISS-12663 — one list surface's custom-field columns: the org's field
- * definitions for `entityType`, each row's values, and the writes behind Add
- * field and a cell edit.
- *
- * Extracted from the Sessions list's controller so the Branches list attaches
- * custom fields through the same definitions, permissions, editors and
- * persistence rather than a parallel path. Sessions keeps its own row-shaped
- * controller as a thin adapter over this one.
- */
 export type EntityListCustomFieldsController = {
-  /** Org fields that apply to this entity type and show in the table. */
   fields: readonly CustomFieldWithOptions[];
-  /** Org fields the reader may attach to this list through Add field. */
   availableFields?: readonly CustomFieldWithOptions[];
   valuesByEntityId: ReadonlyMap<string, readonly CustomFieldValueDetail[]>;
   peopleOptions?: readonly BasicUser[];
@@ -59,12 +47,6 @@ export type EntityListCustomFieldsController = {
   ) => Promise<CustomFieldReferenceSearchResponse>;
 };
 
-/**
- * One list row as this controller reads it. `customFields` is OPTIONAL and its
- * absence is meaningful: a version-skewed or local producer that did not load
- * the projection omits it, and the controller is then withheld rather than
- * presenting every row as having no values.
- */
 export type EntityListCustomFieldsItem = Readonly<{
   entityId: string;
   customFields?: readonly CustomFieldValueDetail[];
@@ -79,19 +61,10 @@ export function useEntityListCustomFieldsController({
 }: {
   enabled?: boolean;
   entityType: CustomFieldEntityType;
-  /** The list reads a value write has to refresh. */
   invalidateQueryKeys: readonly QueryKey[];
   items: readonly EntityListCustomFieldsItem[];
-  /**
-   * The client the list's reads live in, when the list owns one (the Branches
-   * list can inject a Branch-only client); defaults to the ambient client.
-   */
   queryClient?: QueryClient;
 }): EntityListCustomFieldsController | undefined {
-  // `items.length === 0` is otherwise vacuously true, which would fire
-  // `useCustomFields` on an empty list regardless of `enabled` — the case a
-  // host gating this hook on its own mode (ISS-12455's desktop local mode) is
-  // relying on this flag to prevent.
   const valuesAvailable =
     enabled &&
     (items.length === 0 ||
@@ -128,19 +101,6 @@ export function useEntityListCustomFieldsController({
     ArtifactStatusEditSurface.InlineCell
   );
   const searchReferenceTargets = useCustomFieldReferenceTargetSearch();
-  /**
-   * codex review cid 3884184666: the tail of the value-write chain.
-   *
-   * Each cell edit is a WHOLE-VALUE `PUT`, so two of them in flight at once are
-   * decided by arrival order rather than by click order — a multi-enum cell
-   * clicked twice quickly could commit the earlier selection last and leave the
-   * table showing a value the reader never chose. Chaining makes click order the
-   * commit order.
-   *
-   * The stored promise is the SETTLED one, so a rejected write does not wedge
-   * the queue for the rest of the mount; the rejection itself still propagates
-   * to the caller through the promise this handler returns.
-   */
   const valueWriteChain = useRef<Promise<unknown>>(Promise.resolve());
   const needsPeopleOptions = fields.some(
     (field) => field.fieldType === CustomFieldType.People

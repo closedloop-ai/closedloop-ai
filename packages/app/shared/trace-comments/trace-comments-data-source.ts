@@ -25,36 +25,18 @@ import { z } from "zod";
 import type { ApiRequestOptions } from "../api/api-timeout";
 
 export type TraceCommentsDataSourceCapabilities = {
-  /** Explicit opt-in for the additive Branch-timeline write contract. */
   branchTimelineWrites: true;
 };
 
-/**
- * Cancellation and deadline for ONE read (ISS-5110).
- *
- * Additive and optional so an older source that ignores it keeps working: a
- * source that drops it is no worse than before this existed, and no caller
- * depends on cancellation being honored for correctness.
- *
- * `signal` is the query's own signal (TanStack hands one to every `queryFn`), so
- * a superseded or unmounted read stops occupying the transport instead of being
- * merely un-joined. `timeoutMs` is the read's deadline, expressed as the shared
- * API client's per-call override — the ONLY thing the desktop cloud-IPC bridge
- * can act on, since an `AbortSignal` does not survive structured cloning (see
- * the surface caveat in `../api/api-timeout.ts`).
- */
 export type TraceCommentReadOptions = Pick<
   ApiRequestOptions,
   "signal" | "timeoutMs"
 > & {
-  /** ISS-11004: one thread to return even when it falls past the cap. */
   includeThreadId?: string;
 };
 
-/** Portable trace-comments persistence port shared by Sessions and Branches. */
 export type TraceCommentsDataSource = {
   scope: string;
-  /** ISS-12282: null means an older API does not support the additive batch read. */
   listBranchSessions?(
     branchId: string,
     options?: TraceCommentReadOptions
@@ -87,22 +69,6 @@ export type TraceCommentsDataSource = {
     commentId: string,
     collection?: BranchTraceCommentCollectionQuery
   ): Promise<TraceCommentDeleteResult>;
-  /**
-   * ISS-8597 (PRD-699 §5 D2): re-pend one comment this source dead-lettered, and
-   * answer with the collection's refreshed list.
-   *
-   * OPTIONAL, and absence is still the answer rather than a gap: only a source
-   * that can represent an ABANDONED comment can un-abandon one. A surface offers
-   * the retry affordance exactly when this is present, so the port's shape
-   * decides it instead of a per-surface flag.
-   *
-   * ISS-10382 made the cloud HTTP source one of those sources. It used to opt
-   * out on the grounds that "a comment it returns has been delivered by
-   * definition", which stopped being true when the API gained a dead-letter
-   * representation of its own: the cloud can now hold a comment whose delivery
-   * was permanently rejected, so it has something real to re-pend and the web
-   * shell has the same door desktop has.
-   */
   retrySync?(
     target: TraceCommentTarget,
     commentId: string,
@@ -122,7 +88,6 @@ type TraceCommentsHttpClient = {
   delete<T>(path: string): Promise<T>;
 };
 
-/** HTTP-backed source for the current trace-comments wire contract. */
 export function createHttpTraceCommentsDataSource(
   api: TraceCommentsHttpClient
 ): TraceCommentsDataSource {
@@ -139,8 +104,6 @@ export function createHttpTraceCommentsDataSource(
         );
         return z.array(traceCommentResponseSchema).parse(incoming);
       } catch (error) {
-        // The previous API rejects this unknown query parameter. Preserve its
-        // exact collection reads until the server is upgraded (ISS-12282).
         if (z.object({ status: z.literal(400) }).safeParse(error).success) {
           return null;
         }
@@ -193,9 +156,6 @@ export function createHttpTraceCommentsDataSource(
           collection
         )
       ),
-    // ISS-10382: the web recovery door. Answers with the refreshed collection,
-    // normalized exactly like `list` does — the response is the same list shape
-    // and a caller must not get an un-normalized `kind` only on this path.
     retrySync: async (target, commentId, collection) =>
       (
         await api.post<TraceComment[]>(
@@ -210,7 +170,6 @@ export function createHttpTraceCommentsDataSource(
   };
 }
 
-/** Canonical collection surface for cache, transport, and validation. */
 export function normalizedCommentSurface(
   target: TraceCommentTarget,
   collection?: BranchTraceCommentCollectionQuery
@@ -221,10 +180,6 @@ export function normalizedCommentSurface(
   return collection?.surface ?? CommentSurface.BranchDetail;
 }
 
-/**
- * Reads one exact collection and rejects version-skewed/misrouted rows without
- * silently presenting them in another comments surface.
- */
 export async function readTraceCommentCollection(
   dataSource: TraceCommentsDataSource,
   target: TraceCommentTarget,
@@ -241,15 +196,6 @@ export async function readTraceCommentCollection(
   };
 }
 
-/**
- * Whether this source can accept a write to this collection at all.
- *
- * Exported beside the assert because a SURFACE has to ask the question before
- * rendering the control, not only before sending the write: a button that throws
- * on click is the dead affordance the port's optional-method contract exists to
- * avoid (ISS-10383). One rule, two callers — the assert below is the fail-closed
- * backstop for anything that reaches the write without asking.
- */
 export function isTraceCommentWriteSupported(
   dataSource: TraceCommentsDataSource,
   target: TraceCommentTarget,
@@ -263,7 +209,6 @@ export function isTraceCommentWriteSupported(
   );
 }
 
-/** Fail closed before an additive Branch-timeline write reaches an old port. */
 export function assertTraceCommentWriteSupported(
   dataSource: TraceCommentsDataSource,
   target: TraceCommentTarget,
@@ -274,16 +219,6 @@ export function assertTraceCommentWriteSupported(
   }
 }
 
-/**
- * Re-pend one dead-lettered comment through the port (ISS-8597).
- *
- * The collection argument is OMITTED rather than passed as `undefined` for a
- * session target, because a source may distinguish "no collection" from "an
- * undefined collection". ISS-10383 moved this beside the port it calls: the
- * Sessions rail and the Branches surface were each about to declare that
- * convention themselves, and two copies of one calling convention drift in
- * silence — a surface keeps the old arity and addresses the wrong collection.
- */
 export function executeTraceCommentRetrySync(
   dataSource: TraceCommentsDataSource,
   target: TraceCommentTarget,
@@ -299,7 +234,6 @@ export function executeTraceCommentRetrySync(
     : retrySync.call(dataSource, target, commentId, collection);
 }
 
-/** Reject a mutation response that came back for another target or surface. */
 export function assertTraceCommentMutationResult(
   comment: TraceComment,
   target: TraceCommentTarget,

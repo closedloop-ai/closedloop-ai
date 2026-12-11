@@ -17,7 +17,6 @@ import {
   type GitHubReviewThreadUpsertEvent,
 } from "@/app/comments/service/github/apply-external-events";
 
-/** One branch with its current pull request, in one organization. */
 export type GitHubCommentScope = {
   organizationId: string;
   branchArtifactId: string;
@@ -36,15 +35,10 @@ export const GITHUB_TEST_AUTHOR = {
 
 const T0 = Date.parse("2026-09-01T00:00:00.000Z");
 
-/** A timestamp `minutes` after a fixed origin, so keys order by construction. */
 export function at(minutes: number): Date {
   return new Date(T0 + minutes * 60_000);
 }
 
-/**
- * A branch artifact, its branch detail and a current open pull request in
- * `organizationId`. The PR is current: the branch's pointer names it.
- */
 export async function seedGitHubCommentScope(
   organizationId: string,
   options: { number?: number; current?: boolean } = {}
@@ -166,7 +160,6 @@ export function reviewThreadEvent(
   };
 }
 
-/** A provider review comment, as the complete review-comment lister returns it. */
 export function providerReviewComment(
   id: number,
   over: Partial<GitHubPullRequestReviewComment> = {}
@@ -199,7 +192,6 @@ export function providerReviewComment(
   };
 }
 
-/** A provider issue comment, as the complete issue-comment lister returns it. */
 export function providerIssueComment(
   id: number,
   over: Partial<GitHubPullRequestIssueComment> = {}
@@ -220,7 +212,6 @@ export function providerIssueComment(
   };
 }
 
-/** A provider review, as the complete review lister returns it. */
 export function providerReview(
   id: number,
   body: string | null,

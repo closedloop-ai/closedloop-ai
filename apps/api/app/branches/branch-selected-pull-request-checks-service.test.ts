@@ -44,7 +44,7 @@ vi.mock("@/lib/github/github-branch-view-read-client", () => ({
   runBranchViewRead: mocks.runBranchViewRead,
 }));
 
-vi.mock("./cloud-branch-eligibility", () => {
+vi.mock("./branch-stored-gate-sql", () => {
   return { branchHasCloudEligibility: mocks.branchHasCloudEligibility };
 });
 
@@ -343,10 +343,6 @@ describe("branchSelectedPullRequestChecksService.getChecks", () => {
   it.each([`${REPOSITORY_FULL_NAME}/extra`, "closedloop-ai"])(
     "does not match the structurally invalid identity %s onto its first two segments (ISS-7548)",
     async (repositoryFullName) => {
-      // The row and the expected selection agree on the name, so the identity
-      // comparison passes and the parse is what rejects. Truncating
-      // `owner/repo/extra` to `owner/repo` would read a DIFFERENT repository's
-      // check runs and report them as this branch's.
       mocks.artifactFindFirst.mockResolvedValueOnce(
         branchRow(repositoryFullName)
       );

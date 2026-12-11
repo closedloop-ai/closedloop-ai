@@ -30,6 +30,7 @@ import {
   type GitHubSinglePullRequestResult,
   getSinglePullRequestWithProviderResult,
 } from "@repo/github";
+import { GitHubTargetMergeability } from "@repo/github/pull-request-target-mergeability";
 import { getUserTokenOctokit } from "@repo/github/user-token-auth";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { pullRequestInput } from "@/__tests__/support/branches/github-projection-writer.test-fixtures";
@@ -50,14 +51,14 @@ const {
   invalidateBranchStatusChecksForHeadChangeMock,
   persistPullRequestLifecycleActivityMock,
   refilePullRequestUnderGitHubHeadMock,
+  observePullRequestTargetConflictMock,
 } = vi.hoisted(() => ({
   invalidateBranchStatusChecksForHeadChangeMock: vi.fn(),
   persistPullRequestLifecycleActivityMock: vi.fn(),
   refilePullRequestUnderGitHubHeadMock: vi.fn(),
+  observePullRequestTargetConflictMock: vi.fn(),
 }));
 
-// ISS-12463: the branch-owner seed is raw SQL this stubbed database does not
-// model; its wiring is pinned by the real-Postgres seed-wiring suite.
 vi.mock("@/app/branches/branch-owner-seed/branch-owner-seed", () => ({
   seedBranchOwners: vi.fn().mockResolvedValue(0),
 }));
@@ -87,6 +88,10 @@ vi.mock("./pull-request-author-identity", () => ({
 
 vi.mock("./pull-request-github-head-refile", () => ({
   refilePullRequestUnderGitHubHead: refilePullRequestUnderGitHubHeadMock,
+}));
+
+vi.mock("./pull-request-target-conflict-observer", () => ({
+  observePullRequestTargetConflict: observePullRequestTargetConflictMock,
 }));
 
 vi.mock("@repo/github", async () => {
@@ -418,6 +423,17 @@ describe("settleActiveBranchPullRequestRefresh", () => {
       });
 
       expect(wrote).toBe(true);
+      expect(observePullRequestTargetConflictMock).toHaveBeenCalledWith({
+        organizationId: "org-1",
+        pullRequestDetailId: "pr-detail-1",
+        providerPullRequestId: providerPullRequest().githubId,
+        prState: providerPullRequest().state,
+        observedAt: new Date("2026-08-10T20:00:00.000Z"),
+        targetRef: providerPullRequest().baseBranch,
+        headSha: providerPullRequest().headSha,
+        targetSha: providerPullRequest().baseSha,
+        targetMergeability: providerPullRequest().targetMergeability,
+      });
       expect(dbMock.pullRequestDetail.updateMany).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({
@@ -426,7 +442,6 @@ describe("settleActiveBranchPullRequestRefresh", () => {
           }),
         })
       );
-      // ISS-12344: the settled read then re-files the PR under its head.
       expect(refilePullRequestUnderGitHubHeadMock).toHaveBeenCalledWith(
         "org-1",
         "pr-detail-1",
@@ -454,6 +469,7 @@ describe("settleActiveBranchPullRequestRefresh", () => {
       });
 
       expect(wrote).toBe(false);
+      expect(observePullRequestTargetConflictMock).not.toHaveBeenCalled();
       expect(refilePullRequestUnderGitHubHeadMock).not.toHaveBeenCalled();
     } finally {
       txMock.mockReset();
@@ -470,7 +486,6 @@ describe("githubServerSyncService", () => {
     const userTokenOctokit = { kind: "user-token-octokit" };
     withDbMock.mockImplementation((callback) => callback(tx as never));
     txMock.mockImplementation((callback) => callback(tx as never));
-    // PLN-1742 M5 tail: the user credential comes from Clerk alone.
     vi.mocked(clerkClient).mockResolvedValue({
       users: {
         getUserOauthAccessToken: vi.fn().mockResolvedValue({
@@ -526,7 +541,6 @@ describe("githubServerSyncService", () => {
           }),
         })
       );
-      // ISS-12344: the settled read then re-files the PR under its head.
       expect(refilePullRequestUnderGitHubHeadMock).toHaveBeenCalledWith(
         "org-1",
         "pr-detail-1",
@@ -583,8 +597,6 @@ describe("branchService PR projection", () => {
 describe("writeReconciledPullRequest", () => {
   it("passes the GraphQL head pair through the reconciliation authority write", async () => {
     vi.clearAllMocks();
-    // ISS-8919: identity is one batched read keyed on `number: { in: [...] }`,
-    // not a per-PR findUnique.
     dbMock.pullRequestDetail.findMany.mockImplementation(
       (args: { where?: { number?: { in?: number[] } } }) =>
         Promise.resolve(
@@ -665,13 +677,18 @@ function emptyStoredAuthority() {
   };
 }
 
-function providerPullRequest() {
+function providerPullRequest(): GitHubSinglePullRequestResult {
   return {
     ...pullRequestInput(),
     headBranch: "feature/provider-head",
     headSha: "provider-head-oid",
+    baseSha: "actual-target-sha",
+    state: GitHubPRState.Open,
+    createdAt: null,
+    authorLogin: null,
+    targetMergeability: GitHubTargetMergeability.Conflicting,
     headRepository: providerHeadAuthority("fork-owner/repo"),
-  } as never;
+  };
 }
 
 function providerHeadAuthority(fullName: string) {
@@ -759,18 +776,12 @@ function tombstonedSyncTransaction() {
       findFirst: vi.fn().mockResolvedValue({
         id: "branch-artifact-1",
         organizationId: "org-1",
-        // ISS-8522: the lane derives its target from the branch's own rows, so
-        // the fixture carries the row rather than a pointer join.
         pullRequestDetails: [
           {
             id: "pr-detail-1",
             branchArtifactId: "branch-artifact-1",
             repositoryId: "repo-1",
             repositoryFullName: "acme/app",
-            // ISS-8901: the lane now gates on the PR's OWN repository being
-            // tombstoned (`syncTargetCanonicalPullRequest`), and the production
-            // select fetches `removedAt` alongside `fullName` for exactly that
-            // read, so the double has to carry it too.
             repository: {
               fullName: "acme/app",
               removedAt: new Date("2026-08-10T18:00:00.000Z"),
@@ -832,8 +843,6 @@ function tombstonedSyncTransaction() {
         tokenExpiresAt: null,
         scopes: ["repo"],
         rateLimitTier: null,
-        // PLN-1742 M2: this lane shares the resolver's connection read, which
-        // samples `lastUsedAt` — so the row it selects carries it.
         lastUsedAt: null,
       }),
       updateMany: vi.fn().mockResolvedValue({ count: 1 }),
@@ -843,7 +852,6 @@ function tombstonedSyncTransaction() {
       updateMany: vi.fn().mockResolvedValue({ count: 1 }),
     },
     repositoryDefaultObservationReceipt: { createMany: vi.fn() },
-    // PLN-1742: the Clerk lane reads the caller's Clerk id off the user row.
     user: {
       findUnique: vi.fn().mockResolvedValue({ clerkId: "c_1" }),
     },

@@ -17,32 +17,12 @@ import {
   useDefaultLayout,
 } from "react-resizable-panels";
 
-/**
- * react-resizable-panels@4 renamed `PanelGroup` to `Group` and
- * `PanelResizeHandle` to `Separator`, replaced `direction` with `orientation`,
- * dropped `autoSaveId` in favour of the `useDefaultLayout` hook, and — the
- * change with no compile error behind it — reinterpreted NUMERIC size props as
- * PIXELS where v3 read them as percentages.
- *
- * This wrapper keeps the v3-shaped public API (`direction`, `autoSaveId`,
- * numeric percentage sizes) so the surfaces that consume it do not each have to
- * carry the migration, and so an existing user's saved panel layout still
- * loads. Strings pass through to v4 untouched, so an explicit unit ("240px",
- * "50%", "20rem") remains available.
- */
 const ResizableOrientationContext =
   React.createContext<Orientation>("horizontal");
 
 type ResizablePanelGroupProps = Omit<GroupProps, "orientation"> & {
-  /** v3-compatible alias for v4's `orientation`. */
   direction?: Orientation;
-  /** Persists this group's layout, under the key v3 used. Needs `panelIds`. */
   autoSaveId?: string;
-  /**
-   * Ids of this group's `ResizablePanel`s, in render order. Required alongside
-   * `autoSaveId`: v4 keys a persisted layout by panel id, so a panel that lets
-   * its id default to `useId()` cannot have its size restored at all.
-   */
   panelIds?: readonly string[];
 };
 
@@ -58,8 +38,6 @@ function BaseResizablePanelGroup({
           "flex h-full w-full data-[panel-group-direction=vertical]:flex-col",
           className
         )}
-        // v3 emitted this attribute itself and the styles here key off it; v4
-        // emits only `data-group`, so the wrapper restates the orientation.
         data-panel-group-direction={direction}
         data-slot="resizable-panel-group"
         orientation={direction}
@@ -126,11 +104,6 @@ function ResizablePanelGroup({
   return <BaseResizablePanelGroup direction={direction} {...props} />;
 }
 
-/**
- * v3 read a bare number as a percentage of the group; v4 reads it as pixels and
- * a unitless STRING as a percentage. Numbers keep their v3 meaning here so
- * every existing call site stays correct.
- */
 function asPercentageSize(
   size: number | string | undefined
 ): number | string | undefined {

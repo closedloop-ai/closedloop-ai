@@ -11,16 +11,11 @@ import {
 import { isStaffEmail } from "@repo/api/src/types/staff-email";
 import { withDb } from "@repo/database";
 
-/** Who is acting: the signed-in user, or the owner of the calling API key. */
 export type CommentViewer = {
   organizationId: string;
   userId: string;
 };
 
-/**
- * The live state capabilities narrow on, each read at most once per request
- * and only when a decision depends on it.
- */
 export type CommentLiveState = {
   isStaff(): Promise<boolean>;
 };
@@ -41,11 +36,6 @@ export function createCommentLiveState(
   };
 }
 
-/**
- * Whether the viewer can use `capability` on this source at all, before any
- * item is known. `own`, `author` and `participant` grants pass here and are
- * decided per item by {@link itemPermissions}.
- */
 export function isCapabilityAvailable(
   policyKey: CommentPolicyKey,
   capability: CommentCapability,
@@ -58,7 +48,6 @@ export function isCapabilityAvailable(
   );
 }
 
-/** PLN-2121 decision 5: the staff-only `parsing_bug` kind is decided here. */
 export function isCommentKindAvailable(
   policyKey: CommentPolicyKey,
   kind: TraceCommentKind,
@@ -101,11 +90,6 @@ export async function collectionCapabilities(
   };
 }
 
-/**
- * What the viewer can do to one comment, from the collection-level answer:
- * `own` is the comment's author, `author` the thread root's author, and
- * `participant` anyone who has commented on the thread.
- */
 export function itemPermissions(
   policyKey: CommentPolicyKey,
   collection: Record<CommentCapability, boolean>,
@@ -151,7 +135,6 @@ export type CommentSourcePolicies = Record<
   CommentSourcePolicy
 >;
 
-/** The viewer and the authorship an item-scoped grant is decided against. */
 export type CommentItemActor = {
   viewerUserId: string;
   commentAuthorId: string;
@@ -159,10 +142,6 @@ export type CommentItemActor = {
   threadParticipantIds: ReadonlySet<string>;
 };
 
-/**
- * `mirrored` is a provider's own state shown read-only, so no viewer writes it;
- * `staff` needs the viewer's email; the item-scoped grants pass here.
- */
 async function isGrantAvailable(
   grant: CapabilityGrant,
   liveState: CommentLiveState

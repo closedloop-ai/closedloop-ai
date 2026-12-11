@@ -1,6 +1,7 @@
 import { encodeBranchId } from "@repo/api/src/types/branch";
 import { BRANCH_LIST_COMPLETE_COHORT_MAX_ROWS } from "@repo/api/src/types/branch-list-work-budget";
 import { z } from "zod";
+import { resolveBranchProductEligibilitySnapshot } from "../branch/shared-branches-default-eligibility.js";
 import { normalizeBranchActivityScopes } from "./branch-activity-identity.js";
 import { queryBranchActivityRowsWithReader } from "./branch-activity-query.js";
 import type { BranchCanonicalActivityRow } from "./branch-activity-read.js";
@@ -18,19 +19,16 @@ import type { BranchTokenAggregateRow } from "./branch-token-aggregate-reads.js"
 import type { DesktopPrisma } from "./prisma-client.js";
 
 export const branchListSnapshotRequestSchema = z
-  .object({
-    eligibleBranchIds: z
-      .array(z.string().min(1))
-      .max(BRANCH_LIST_COMPLETE_COHORT_MAX_ROWS),
-    denominatorEligibleBranchIds: z
-      .array(z.string().min(1))
-      .max(BRANCH_LIST_COMPLETE_COHORT_MAX_ROWS),
-  })
+  .object({ facetsOnly: z.boolean().optional() })
   .strict();
 
 export type BranchListSnapshotRequest = z.infer<
   typeof branchListSnapshotRequestSchema
 >;
+
+const eligibleBranchIdsSchema = z
+  .array(z.string().min(1))
+  .max(BRANCH_LIST_COMPLETE_COHORT_MAX_ROWS);
 
 export type BranchListSnapshot = {
   linkRows: BranchLinkRow[];
@@ -54,12 +52,10 @@ const branchListSnapshotEnvelopeSchema = z
   })
   .strict();
 
-/** Validate the strict cross-process envelope after row-level DB mapping. */
 export function parseBranchListSnapshot(value: unknown): BranchListSnapshot {
   return branchListSnapshotEnvelopeSchema.parse(value) as BranchListSnapshot;
 }
 
-/** Read every list-envelope input from one committed SQLite snapshot. */
 export function readBranchListSnapshot(
   prisma: DesktopPrisma,
   request: BranchListSnapshotRequest
@@ -69,36 +65,44 @@ export function readBranchListSnapshot(
     reader.$transaction(async (transaction) => {
       const scopedPrisma = { client: transaction };
       const linkRows = await readLocalBranchLinkRows(scopedPrisma);
-      const eligibleKeys = selectAllowedBranchKeys(
-        linkRows,
-        parsed.eligibleBranchIds
-      );
+      const eligibility = resolveBranchProductEligibilitySnapshot(linkRows);
+      const eligibleBranchIds = eligibleBranchIdsSchema.parse([
+        ...eligibility.eligibleBranchIds,
+      ]);
+      const denominatorEligibleBranchIds = eligibleBranchIdsSchema.parse([
+        ...eligibility.denominatorEligibleBranchIds,
+      ]);
+      const eligibleKeys = selectAllowedBranchKeys(linkRows, eligibleBranchIds);
       const denominatorKeys = selectAllowedBranchKeys(
         linkRows,
-        parsed.denominatorEligibleBranchIds
+        denominatorEligibleBranchIds
       );
       const eligibleSessionIds = selectAllowedSessionIds(
         linkRows,
-        parsed.eligibleBranchIds
+        eligibleBranchIds
       );
       const [prRows, commitRows, tokenRows, activityRows, sessionBranchCounts] =
         await Promise.all([
           readLocalBranchPrRows(scopedPrisma),
           readLocalBranchCommitRows(scopedPrisma),
-          readBranchTokenAggregateRows(
-            scopedPrisma,
-            eligibleKeys,
-            denominatorKeys
-          ),
+          parsed.facetsOnly
+            ? []
+            : readBranchTokenAggregateRows(
+                scopedPrisma,
+                eligibleKeys,
+                denominatorKeys
+              ),
           queryBranchActivityRowsWithReader(
             transaction,
             normalizeBranchActivityScopes(eligibleKeys)
           ),
-          readSessionBranchCounts(
-            scopedPrisma,
-            eligibleSessionIds,
-            denominatorKeys
-          ),
+          parsed.facetsOnly
+            ? new Map<string, number>()
+            : readSessionBranchCounts(
+                scopedPrisma,
+                eligibleSessionIds,
+                denominatorKeys
+              ),
         ]);
       return {
         linkRows,

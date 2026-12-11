@@ -6,23 +6,6 @@ import {
 } from "@repo/api/src/vibe-seed-corpus-time";
 import type { DesktopPrisma } from "../../src/main/database/prisma-client.js";
 
-/**
- * The one time-shift rule the vibe environment (ISS-12017) applies to the
- * frozen golden corpus, on the Desktop store and the web seed alike:
- *
- *   corpusShiftMs = Date.parse(now) - Date.parse(newestCorpusInstant)
- *
- * where `newestCorpusInstant` is `MAX(sessions.last_activity_at)` of the
- * Desktop store the golden importer builds, before anything is shifted, and
- * `now` is the single instant the vibe CLI hands to both sides. Adding the
- * shift to a corpus timestamp moves the newest session to exactly `now` and
- * keeps every gap between corpus events intact, so date-windowed screens (last
- * 7 and 30 days) are populated.
- *
- * The store `prepare` writes is ALREADY shifted: re-applying the formula to it
- * yields 0, so a consumer that reads sessions out of that store must not shift
- * them a second time.
- */
 export function computeCorpusShiftMs(
   newestCorpusInstantIso: string,
   nowIso: string
@@ -32,7 +15,6 @@ export function computeCorpusShiftMs(
   return now - newest;
 }
 
-/** Shifts one ISO-8601 instant, keeping the store's `…T…Z` millisecond form. */
 export function shiftIsoInstant(iso: string, shiftMs: number): string {
   return new Date(parseIsoInstant(iso, "timestamp") + shiftMs).toISOString();
 }
@@ -51,10 +33,6 @@ export function parseIsoInstant(value: string, label: string): number {
 export const NEWEST_CORPUS_INSTANT_SQL =
   "SELECT MAX(last_activity_at) AS newest FROM sessions WHERE last_activity_at > '2000'";
 
-/**
- * Columns that hold corpus time without the `_at` suffix. Epoch-millisecond
- * columns are shifted numerically, ISO columns textually.
- */
 export const EXTRA_ISO_TIME_COLUMNS: Readonly<
   Record<string, readonly string[]>
 > = {
@@ -66,7 +44,6 @@ export const EPOCH_MS_TIME_COLUMNS: Readonly<
   session_activity_segments: ["start_ms", "end_ms"],
 };
 
-/** Tables whose rows are bookkeeping about the store, not corpus data. */
 const SKIPPED_TABLES = new Set(["_desktop_migrations"]);
 
 export type StoreShiftResult = {
@@ -74,19 +51,6 @@ export type StoreShiftResult = {
   readonly startedDayTablesRederived: number;
 };
 
-/**
- * Applies `shiftMs` to every corpus-derived time column in the store.
- *
- * Only values older than `importStartedAt` move: the importer runs on the real
- * clock, so a value at or after the moment the import began was stamped by the
- * import itself (an `updated_at`, a `created_at` default) and already reads as
- * "now". `started_day` columns are re-derived from the shifted
- * `sessions.started_at` (they are its UTC day); the rollups that own them are
- * recomputed by the caller through the store's own recompute.
- *
- * Timestamps embedded in JSON payloads (`events.data`, `sessions.metadata`) are
- * left as the corpus wrote them.
- */
 export async function shiftStoreTimestamps(
   prisma: DesktopPrisma,
   shiftMs: number,
@@ -180,28 +144,15 @@ async function listTableColumns(
 const ISO_INSTANT_RE =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/;
 
-/**
- * ISS-12135: a stretch of corpus time with no session in it, which the shift
- * closes. The corpus was recorded in bursts weeks apart, the last one about
- * ten days after the rest, so shifting the newest session onto `now` left
- * every branch, merge and team session at least ten days old and the last 7
- * days nearly empty. Every instant before `beforeIso` (the start of the session
- * that ends the gap) moves `closeMs` further forward for each gap after it, so
- * each gap shrinks to {@link KEPT_IDLE_GAP_MS}; the order of the sessions and
- * every span inside a session are unchanged.
- */
 export type CorpusIdleGap = VibeCorpusIdleGap;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-/** A gap longer than this between one session's last activity and the next start is closed. */
 export const MAX_IDLE_GAP_MS = 2 * DAY_MS;
-/** What a closed gap shrinks to. */
 export const KEPT_IDLE_GAP_MS = DAY_MS;
 
 export const CORPUS_SESSION_SPANS_SQL =
   "SELECT started_at AS startedAt, last_activity_at AS lastActivityAt FROM sessions WHERE started_at > '2000' AND last_activity_at > '2000'";
 
-/** Every idle gap longer than {@link MAX_IDLE_GAP_MS} among the sessions' spans, oldest first. */
 export function findCorpusIdleGaps(
   sessions: readonly { startedAt: string; lastActivityAt: string }[]
 ): CorpusIdleGap[] {
@@ -246,13 +197,6 @@ function caseByBoundary(
 
 const JSON_START = /^\s*[[{]/;
 
-/**
- * ISS-12135: the instants a session's JSON columns carry (`metadata`'s
- * per-message timestamps, the trace sources) move with the same idle-gap
- * closing shift as the columns, so the session timeline reads the session's
- * own dates instead of the corpus's. Instants at or after `importStartedAt`
- * were stamped by the import and stay.
- */
 export async function shiftEmbeddedSessionInstants(
   prisma: DesktopPrisma,
   shiftMs: number,

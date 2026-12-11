@@ -1,25 +1,3 @@
-/**
- * Unit tests for seed/non-empty-org-guard.ts (detectOrgConflicts)
- *
- * Covers:
- *   (1) Guard aborts when any integration/entity conflict is detected and
- *       SEED_FORCE_OVERWRITE is unset — verified by asserting that
- *       detectOrgConflicts returns a non-empty conflicts array (the seed.ts
- *       caller calls process.exit when conflicts.length > 0 and the env var
- *       is absent).
- *   (2) Guard proceeds with a warning when conflicts exist and
- *       SEED_FORCE_OVERWRITE=1 — verified by asserting detectOrgConflicts
- *       returns the same non-empty conflicts array regardless of the env var
- *       (the env-var check lives in seed.ts, not in detectOrgConflicts).
- *   (3) Guard passes through cleanly when the org has no existing data —
- *       detectOrgConflicts returns an empty conflicts array.
- *   (4) Individual conflict detection for each of the 5 checked models:
- *       GitHubInstallation, LinearIntegration, SlackIntegration,
- *       Project, Team.
- *
- * All Prisma calls are mocked; no database connection is required.
- */
-
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { deterministicUuid } from "../../helpers";
 import {
@@ -39,10 +17,6 @@ import {
   projectRow,
   slackIntegrationRow,
 } from "../fixtures/org-guard-rows";
-
-// ---------------------------------------------------------------------------
-// Suite: clean org → no conflicts
-// ---------------------------------------------------------------------------
 
 describe("detectOrgConflicts — clean org (no existing data)", () => {
   it("returns an empty conflicts array when no integrations or entities exist", async () => {
@@ -76,9 +50,6 @@ describe("detectOrgConflicts — clean org (no existing data)", () => {
     expect(prisma.team.count).toHaveBeenCalledWith({
       where: { organizationId: BASELINE_ORG_ID },
     });
-    expect(prisma.loop.count).toHaveBeenCalledWith({
-      where: { organizationId: BASELINE_ORG_ID },
-    });
     expect(prisma.comment.findMany).toHaveBeenCalledWith({
       where: { thread: { organizationId: BASELINE_ORG_ID } },
       select: { id: true, plainText: true },
@@ -94,16 +65,13 @@ describe("detectOrgConflicts — seed-owned idempotent org", () => {
 
     expect(result.conflicts).toHaveLength(0);
     expect(result.seedOwnedRows).toEqual([
-      // No LinearIntegration entry: the seed never creates one, so a seeded
-      // org has no such row for the guard to recognise.
       "GitHubInstallation (seed-owned)",
       "SlackIntegration (seed-owned)",
       "Project (2 rows)",
       "Team (1 row)",
-      "Artifact (4 rows)",
+      "Artifact (5 rows)",
       "Comment (5 rows)",
       "CustomField (1 row)",
-      "ArtifactEvaluation (1 row)",
     ]);
     expect(result.status).toBe(SeedOrgPreflightStatus.SeedOwned);
   });
@@ -163,13 +131,8 @@ describe("detectOrgConflicts — seed-owned idempotent org", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Suite: non-empty org → conflicts detected, no SEED_FORCE_OVERWRITE
-// ---------------------------------------------------------------------------
-
 describe("detectOrgConflicts — non-empty org without SEED_FORCE_OVERWRITE", () => {
   beforeEach(() => {
-    // Ensure the env var is unset for these tests
     delete process.env.SEED_FORCE_OVERWRITE;
   });
 
@@ -186,15 +149,10 @@ describe("detectOrgConflicts — non-empty org without SEED_FORCE_OVERWRITE", ()
     expect(conflicts).toContain("GitHubInstallation (one per org)");
     expect(conflicts).toContain("LinearIntegration (one per org)");
     expect(conflicts).toContain("SlackIntegration (one per org)");
-    // Project/Team include the row count
     expect(conflicts.some((c) => c.startsWith("Project ("))).toBe(true);
     expect(conflicts.some((c) => c.startsWith("Team ("))).toBe(true);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Suite: non-empty org WITH SEED_FORCE_OVERWRITE=1 — same conflicts returned
-// ---------------------------------------------------------------------------
 
 describe("detectOrgConflicts — non-empty org WITH SEED_FORCE_OVERWRITE=1", () => {
   beforeEach(() => {
@@ -208,15 +166,9 @@ describe("detectOrgConflicts — non-empty org WITH SEED_FORCE_OVERWRITE=1", () 
   it("still returns the non-empty conflicts array (env-var handling is in caller)", async () => {
     const prisma = buildFullyConflictedOrgMock();
     const { conflicts } = await detectOrgConflicts(prisma, BASELINE_ORG_ID);
-    // detectOrgConflicts is a pure detection function; SEED_FORCE_OVERWRITE
-    // does not suppress the conflict list — seed.ts decides what to do with it.
     expect(conflicts.length).toBeGreaterThan(0);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Suite: individual conflict detection — one model at a time
-// ---------------------------------------------------------------------------
 
 describe("detectOrgConflicts — individual model conflict detection", () => {
   it("detects only GitHubInstallation when it is the sole conflict", async () => {
@@ -288,10 +240,6 @@ describe("detectOrgConflicts — individual model conflict detection", () => {
     expect(conflicts).toContain("Team (3 rows)");
   });
 });
-
-// ---------------------------------------------------------------------------
-// Suite: conflict ordering
-// ---------------------------------------------------------------------------
 
 describe("detectOrgConflicts — conflict list ordering", () => {
   it("lists conflicts in the canonical order: GitHub, Linear, Slack, Project, Team", async () => {

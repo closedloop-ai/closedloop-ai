@@ -1,24 +1,7 @@
 // @ts-check
 
-/**
- * ISS-5303 — the testable half of `write-build-info.mjs`.
- *
- * The entrypoint is a shell: it resolves the desktop paths from
- * `import.meta.url`, shells out to `git rev-parse HEAD`, and reads
- * `package.json`. Everything that makes a DECISION lives here — the source
- * render and the content-aware write — so the behaviour can be driven directly
- * instead of only through a subprocess that needs a real git checkout.
- *
- * This module is import-safe: no subprocess, no path derivation and no
- * filesystem access at module scope. Every path it touches is injected.
- */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
-/**
- * What the content-aware write actually did. The entrypoint prints one line per
- * outcome, and `pnpm prebuild` runs on every local launch, so "unchanged" is the
- * common case and it must not churn the file's mtime.
- */
 export const BuildInfoWriteOutcome = {
   Unchanged: "unchanged",
   Wrote: "wrote",

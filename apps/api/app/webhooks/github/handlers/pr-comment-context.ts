@@ -19,10 +19,6 @@ type LoadPrContextInput = {
   logPrefix: string;
 };
 
-/**
- * Loads the persisted PR context shared by issue-comment and review-comment
- * webhooks after owner resolution has already authenticated the delivery.
- */
 export async function loadPrContextForCommentWebhook(
   tx: TransactionClient,
   input: LoadPrContextInput
@@ -35,8 +31,6 @@ export async function loadPrContextForCommentWebhook(
       branchArtifactId: true,
       artifact: {
         select: {
-          // PR is the TARGET of a DOCUMENT -> produces -> PR link. Query
-          // targetLinks, not sourceLinks, to follow that persisted direction.
           targetLinks: {
             where: {
               linkType: LinkType.Produces,
@@ -116,26 +110,12 @@ export async function loadPrContextForCommentWebhook(
   return context;
 }
 
-/**
- * Whether a comment webhook's delivery reached the projection, which gates its
- * branch activity and dirty-scope publication. Parity with the handlers before
- * `applyExternal`: every delivery the writer accepted recorded activity, and
- * the ordering guard's drops are deliveries the writer used to accept; a
- * refused write or a missing row did not, and neither does a bad timestamp.
- */
 export function webhookDeliveryReachedProjection(
   outcome: ApplyExternalOutcome
 ): boolean {
   return WEBHOOK_DELIVERY_REACHED_PROJECTION[outcome];
 }
 
-/**
- * The current-PR rule the comment webhooks and the review-summary write check
- * before they hand a pull request's comments to `applyExternal`: only the
- * branch's current pull request is written, and a branch with no current-PR
- * pointer accepts its pull requests. The reconcile cron's due-PR scan states
- * the same rule in SQL. `applyExternal` itself does not check it.
- */
 export function isBranchCurrentPullRequest(
   currentPullRequestDetailId: string | null,
   pullRequestDetailId: string

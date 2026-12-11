@@ -1,21 +1,3 @@
-/**
- * @file rehearsal-verify-checks.test.ts
- * @description ISS-5104 (widened by ISS-5466 and ISS-9284) — unit coverage for
- * the pure Phase B decision logic of the DATA_REVISION rebuild rehearsal
- * (`scripts/rehearsal-verify-checks.ts`): the tolerant manifest schema and every
- * violation class the verify script can report, including the ISS-5466
- * stored-row-bridge positive control and the ISS-9284 per-view classification.
- * Synthetic revision numbers are used throughout so this test does not pin the
- * live DATA_REVISION value.
- *
- * THE VIEW NAMES BELOW ARE WRITTEN OUT AS LITERALS, NOT IMPORTED. This file
- * guards the claim that the manifest carries one count per view a rebuild can
- * destroy; a fixture that built its expectation from `ProjectionTarget` (or from
- * the builder's own copy of that list) would agree with any mutation of it and
- * could never fail. The duplication IS the test. Same reason, and same shape, as
- * `derived-projection-revision.test.ts`'s "names every projection a bad
- * replacement can destroy".
- */
 import assert from "node:assert/strict";
 import { describe, test } from "vitest";
 import {
@@ -29,13 +11,10 @@ import {
 const CURRENT_REVISION = 7;
 const PENDING_SENTINEL = -1;
 
-/** The default manifest's missing-source fixture (ISS-5466). */
 const FIXTURE_ID = "fx1";
 
-/** The four consuming views, spelled out (see the file header). */
 type ViewKey = "sessions" | "branches" | "owner" | "aggregate";
 
-// Hoisted per ultracite's useTopLevelRegex.
 const RE_SUMMARY_FAILURE = /errors=2 parseErrors=1/;
 const RE_MISSING_SOURCE_POPULATION = /missing-source population is not the one/;
 const RE_MISSING_SOURCE = /missingSource=3/;
@@ -54,7 +33,6 @@ const RE_SESSION_S2 = /s2/;
 const RE_STALE_REVISION = /stale data_revision/;
 const RE_DISAPPEARED = /are gone after it/;
 const RE_ZERO_SESSIONS = /zero sessions/;
-// ISS-9284: one "loss in view X" matcher per view, written as literals.
 const RE_LOSS_IN_SESSIONS = /projection loss in view "sessions"/;
 const RE_LOSS_IN_BRANCHES = /projection loss in view "branches"/;
 const RE_LOSS_IN_OWNER = /projection loss in view "owner"/;
@@ -76,22 +54,16 @@ const RE_VACUOUS_AGGREGATE =
 const RE_INTACT_FOR_THE_OTHER_THREE = /intact for sessions, owner, aggregate/;
 const RE_INTACT_FOR_ALL_BUT_OWNER = /intact for sessions, branches, aggregate/;
 const RE_INTACT_FOR_ALL_BUT_SESSIONS = /intact for branches, owner, aggregate/;
-// PR #6728 (whitlockk): the reattribution arm of the Owner projection.
 const RE_OWNER_REATTRIBUTION = /owner reattribution/;
 const RE_REATTRIBUTED_USER = /userId: user-a→user-b/;
 const RE_REATTRIBUTED_ORG = /organizationId: org-a→org-b/;
 
-/**
- * Per-view counts with every view populated by default, so a test that breaks
- * ONE view is measuring that view and not an ambient zero.
- */
 function projections(
   overrides: Partial<Record<ViewKey, number>> = {}
 ): Record<ViewKey, number> {
   return { sessions: 3, branches: 2, owner: 2, aggregate: 1, ...overrides };
 }
 
-/** The owner pair a healthy session carries on both sides of the rebuild. */
 const OWNER_USER_ID = "owner-user";
 const OWNER_ORGANIZATION_ID = "owner-org";
 
@@ -116,12 +88,6 @@ function session(
   };
 }
 
-/**
- * Every manifest carries the ISS-5466 missing-source fixture, because the schema
- * requires at least one — a manifest without it is a shape production cannot
- * produce, so building the non-fixture cases on one would test an unreachable
- * state. `fixturePre` overrides the fixture's pre-rebuild row.
- */
 function manifestOf(
   sessions: RehearsalSessionState[],
   fixturePre?: Partial<Record<ViewKey, number>>
@@ -142,12 +108,6 @@ function manifestOf(
   };
 }
 
-/**
- * `fixturePost` defaults to the row a HEALTHY bridge run leaves behind (rows
- * gained from a zero pre-state); pass overrides to break it, or `null` to drop
- * the fixture from the post-state entirely. `missingSource` defaults to the
- * staged fixture count, which is what a healthy run reports.
- */
 function violationsFor(options: {
   manifest?: RehearsalManifest;
   postSessions?: RehearsalSessionState[];
@@ -205,10 +165,6 @@ describe("rehearsalManifestSchema", () => {
   });
 
   test("ISS-9284: carries one count per view a rebuild can destroy — exactly these four", () => {
-    // The keys are written out, not derived from ProjectionTarget: this is the
-    // assertion that fails when a view is dropped from the manifest schema
-    // (which is how Branches and Owner went unwatched in the first place). Zod
-    // strips unknown keys, so what comes back IS the schema's own key set.
     const parsed = rehearsalManifestSchema.parse({
       rehearsalManifestVersion: 4,
       sessions: [
@@ -245,8 +201,6 @@ describe("rehearsalManifestSchema", () => {
   });
 
   test("ISS-9284: rejects a session with no projections block at all", () => {
-    // The pre-ISS-9284 shape. Accepting it would mean a Phase A that never
-    // snapshotted a view handed Phase B a manifest it could not fail on.
     assert.throws(() =>
       rehearsalManifestSchema.parse({
         rehearsalManifestVersion: 4,
@@ -345,14 +299,12 @@ describe("rehearsalManifestSchema", () => {
         projections: { sessions: 2, branches: 1, owner: 2, aggregate: 1 },
       },
     ];
-    // Absent: a Phase A that predates or silently stopped injecting.
     assert.throws(() =>
       rehearsalManifestSchema.parse({
         rehearsalManifestVersion: 4,
         sessions,
       })
     );
-    // Empty: injected nothing. Both must fail rather than pass vacuously.
     assert.throws(() =>
       rehearsalManifestSchema.parse({
         rehearsalManifestVersion: 4,
@@ -381,9 +333,6 @@ describe("collectRehearsalViolations", () => {
   });
 
   test("ISS-5466: a missingSource above the staged fixture count is flagged", () => {
-    // Corpus sources are all present by construction, so 3 missing where one
-    // fixture was staged means a real source-mapping regression took the
-    // stored-row fallback and stamped corpus sessions anyway.
     const violations = violationsFor({ missingSource: 3 });
     assert.equal(violations.length, 1);
     assert.match(violations[0], RE_MISSING_SOURCE_POPULATION);
@@ -392,8 +341,6 @@ describe("collectRehearsalViolations", () => {
   });
 
   test("ISS-5466: a missingSource BELOW the staged fixture count is flagged too", () => {
-    // The direction that matters most: zero means the fixture never reached the
-    // repair tail, so the bridge was never exercised and the lane proved nothing.
     const violations = violationsFor({ missingSource: 0 });
     assert.equal(violations.length, 1);
     assert.match(violations[0], RE_MISSING_SOURCE_POPULATION);
@@ -486,8 +433,6 @@ describe("collectRehearsalViolations", () => {
     });
     assert.equal(violations.length, 1);
     assert.match(violations[0], RE_DISAPPEARED);
-    // A disappearance is the absence of the record for every view at once, not
-    // four per-view verdicts — it must not also be reported as four losses.
     assert.doesNotMatch(violations[0], RE_LOSS_IN_SESSIONS);
   });
 
@@ -526,8 +471,6 @@ describe("collectRehearsalViolations", () => {
   });
 
   test("an empty post-rebuild store is flagged", () => {
-    // `fixturePost: null` too — otherwise the ambient healthy fixture makes the
-    // post-state non-empty and this asserts nothing about the empty-store branch.
     const violations = violationsFor({ postSessions: [], fixturePost: null });
     assert.match(violations.join("\n"), RE_ZERO_SESSIONS);
   });
@@ -535,9 +478,6 @@ describe("collectRehearsalViolations", () => {
 
 describe("ISS-9284 per-view projection loss", () => {
   test("a rebuild that REMOVES A BRANCH is flagged, naming the branches view", () => {
-    // The defect this ticket exists for: before per-view state, the manifest
-    // carried no branch count at all, so this rebuild was indistinguishable
-    // from a clean one.
     const manifest = manifestOf([
       session({ id: "s1", dataRevision: 6, branches: 2 }),
     ]);
@@ -553,8 +493,6 @@ describe("ISS-9284 per-view projection loss", () => {
   });
 
   test("a rebuild that keeps every branch link is not a branch loss", () => {
-    // The sibling positive for the assertion above: the same view, the opposite
-    // state. Without it, a check that flagged EVERY session would also pass.
     const manifest = manifestOf([
       session({ id: "s1", dataRevision: 6, branches: 2 }),
     ]);
@@ -581,8 +519,6 @@ describe("ISS-9284 per-view projection loss", () => {
   });
 
   test("a rebuild that REMOVES AN OWNER is flagged, naming the owner view", () => {
-    // A session blanked back to unowned falls out of every owner facet. The
-    // pre-ISS-9284 manifest had no owner state, so this too read as clean.
     const manifest = manifestOf([
       session({ id: "s1", dataRevision: 6, owner: 2 }),
     ]);
@@ -598,8 +534,6 @@ describe("ISS-9284 per-view projection loss", () => {
   });
 
   test("losing ONE of the two owner identity columns is flagged too", () => {
-    // Partial owner loss: user_id survives, organization_id is blanked. A
-    // boolean "is owned" probe would call this preserved.
     const manifest = manifestOf([
       session({ id: "s1", dataRevision: 6, owner: 2 }),
     ]);
@@ -612,7 +546,6 @@ describe("ISS-9284 per-view projection loss", () => {
   });
 
   test("a rebuild that keeps both owner identity columns is not an owner loss", () => {
-    // Sibling positive for the two owner assertions above.
     const manifest = manifestOf([
       session({ id: "s1", dataRevision: 6, owner: 2 }),
     ]);
@@ -626,8 +559,6 @@ describe("ISS-9284 per-view projection loss", () => {
   });
 
   test("a record VALID for sessions and BROKEN for branches is reported as exactly that", () => {
-    // AC 2, literally. The record must not be collapsed into one pass/fail, and
-    // the views it came through intact must be named rather than left implied.
     const manifest = manifestOf([
       session({ id: "s1", dataRevision: 6, sessions: 9, branches: 2 }),
     ]);
@@ -642,9 +573,6 @@ describe("ISS-9284 per-view projection loss", () => {
   });
 
   test("a record BROKEN for sessions and valid elsewhere names the other three too", () => {
-    // The mirror of the branches case above, so the "intact for" wording is
-    // asserted as a positive literal for a second view rather than only for the
-    // one the ticket happened to name.
     const manifest = manifestOf([
       session({ id: "s1", dataRevision: 6, sessions: 9 }),
     ]);
@@ -659,9 +587,6 @@ describe("ISS-9284 per-view projection loss", () => {
   });
 
   test("a disappearance and a per-view loss on DIFFERENT sessions both surface", () => {
-    // The two violation classes share one loop, with a `continue` for the
-    // disappeared branch. Neither test in isolation proves they coexist without
-    // the `continue` swallowing the other session's per-view verdict.
     const manifest = manifestOf([
       session({ id: "s1", dataRevision: 6, branches: 2 }),
       session({ id: "deleted-session", dataRevision: 6 }),
@@ -677,7 +602,6 @@ describe("ISS-9284 per-view projection loss", () => {
   });
 
   test("two views broken on the SAME session yield two violations, one per view", () => {
-    // Never one merged verdict: each view has to be able to name its own loss.
     const manifest = manifestOf([
       session({ id: "s1", dataRevision: 6, branches: 3, owner: 2 }),
     ]);
@@ -688,7 +612,6 @@ describe("ISS-9284 per-view projection loss", () => {
     assert.equal(violations.length, 2);
     assert.match(violations[0], RE_LOSS_IN_BRANCHES);
     assert.match(violations[1], RE_LOSS_IN_OWNER);
-    // Each names only the views that actually held for this record.
     assert.doesNotMatch(violations[0], RE_INTACT_FOR_THE_OTHER_THREE);
   });
 
@@ -715,7 +638,6 @@ describe("ISS-9284 per-view projection loss", () => {
 
   test("a store with no branch links at all flags ONLY the branches view as vacuous", () => {
     // Per-view vacuity: three populated views must not license a fourth that
-    // can never fail. This is the state the frozen corpus was in for Owner.
     const manifest = manifestOf(
       [session({ id: "s1", dataRevision: 6, branches: 0 })],
       { branches: 0 }
@@ -757,7 +679,6 @@ describe("ISS-5466 stored-row bridge positive control", () => {
   });
 
   test("a fixture that already had invocation rows is flagged as vacuous", () => {
-    // Otherwise "has rows after" is true without the bridge doing anything.
     const violations = violationsFor({
       manifest: manifestOf([session({ id: "s1", dataRevision: 6 })], {
         sessions: 2,
@@ -786,11 +707,6 @@ describe("ISS-5466 stored-row bridge positive control", () => {
   });
 });
 
-/**
- * PR #6728 review (whitlockk): a non-null COUNT cannot detect a SUBSTITUTION. Every
- * case here holds `projections.owner` at 2 on BOTH sides, so the count arm is
- * silent throughout and anything reported is the reattribution arm's doing.
- */
 describe("PR #6728 owner reattribution", () => {
   test("a DIFFERENT non-null pair is flagged, though the count never moves", () => {
     const violations = violationsFor({
@@ -806,8 +722,6 @@ describe("PR #6728 owner reattribution", () => {
     assert.match(violations[0], RE_OWNER_REATTRIBUTION);
     assert.match(violations[0], RE_REATTRIBUTED_USER);
     assert.match(violations[0], RE_REATTRIBUTED_ORG);
-    // The count arm stayed silent — 2 non-null columns before and after — so
-    // this violation is the pair's and not a relabelled loss.
     assert.doesNotMatch(violations[0], RE_LOSS_IN_OWNER);
   });
 
@@ -833,8 +747,6 @@ describe("PR #6728 owner reattribution", () => {
   });
 
   test("blanking stays the COUNT arm's verdict, reported once and not twice", () => {
-    // A nulled column is already `projection loss in view "owner"`. Reporting it
-    // here too would make one regression read as two.
     const violations = violationsFor({
       manifest: manifestOf([session({ id: "s1", owner: 2 })]),
       postSessions: [
@@ -848,8 +760,6 @@ describe("PR #6728 owner reattribution", () => {
   });
 
   test("a null→non-null gain is not a loss", () => {
-    // Nothing in the rebuild should invent an owner, but a gain costs the reader
-    // nothing and is not what this arm adjudicates.
     assert.deepEqual(
       violationsFor({
         manifest: manifestOf([
@@ -898,9 +808,6 @@ describe("ISS-5466 agentReferenceViolations", () => {
   });
 
   test("no retained reference is flagged: the nulled check can no longer prove anything", () => {
-    // The decay this exists to catch — a builder that stopped copying
-    // `events.agent_id` nulls every reference, which would otherwise read as the
-    // guard working perfectly.
     const violations = agentReferenceViolations([
       { id: FIXTURE_ID, invocationsWithNullAgent: 2, invocationsWithAgent: 0 },
     ]);

@@ -1,16 +1,3 @@
-/**
- * @file transcript-analysis-eta-fixtures.ts
- * @description ISS-8507 — shared setup for the estimate's two suites.
- *
- * The suites split by responsibility (lifecycle and liveness in one, revisions
- * and the published number in the other) and both need the same inventory, the
- * same controllable clock, and the same warm-up, so it lives here rather than
- * being written twice.
- *
- * Nothing here asserts. A precondition that fails throws with the state it saw,
- * so a broken fixture reads as a broken fixture rather than as a failed case.
- */
-
 import {
   type AnalysisEtaFold,
   createAnalysisEta,
@@ -38,16 +25,12 @@ import {
 } from "../src/shared/transcript-analysis-eta-contract.js";
 
 export const BOUND_REVISION = 5;
-/** Bytes each warm-up report consumes, and the span it covers. */
 export const WARM_BYTES = 200_000;
 export const WARM_MS = 500;
-/** 400 B/ms — the rate every warm-up in these suites establishes. */
 export const WARM_RATE = WARM_BYTES / WARM_MS;
-/** Large enough that the remainder barely moves while the rate changes. */
 export const LARGE_TOTAL = 1_000_000_000_000;
 export const MODEST_TOTAL = 10_000_000;
 
-/** How a {@link TestClock} can stop being readable partway through a fold. */
 export const BrokenClockMode = {
   Throws: "throws",
   NonFinite: "non-finite",
@@ -61,15 +44,6 @@ export const BROKEN_CLOCK_MODES: readonly BrokenClockMode[] =
 export type TestClock = {
   clock: ProfilingClock;
   advance: (ms: number) => void;
-  /**
-   * Break the SAME clock object the fold already holds.
-   *
-   * A fold captures its clock at construction, so a separately-built broken
-   * clock can only ever be given to a fold that has never read a usable one -
-   * and such a fold has no stall mark, which short-circuits the staleness
-   * comparison on its own. Breaking in place is the only way to reach the
-   * unreadable-clock branches of a fold that is actually running.
-   */
   breakWith: (mode: BrokenClockMode) => void;
 };
 
@@ -89,11 +63,6 @@ function emptyTallies(): Readonly<
   return tallies;
 }
 
-/**
- * A byte inventory carrying only what the estimate reads: its revision, whether
- * the PARSE lane may state a total, and that total. Everything else is a valid
- * but inert shape, because this fold never looks at it.
- */
 export function inventory(
   overrides: {
     revision?: number;
@@ -175,7 +144,6 @@ export function nonFiniteClock(): ProfilingClock {
   return { nowEpochMs: () => 0, nowMs: () => Number.NaN };
 }
 
-/** Drives `sampleCount` running reports plus the anchor-only one before them. */
 export function drive(
   fold: AnalysisEtaFold,
   clock: TestClock,
@@ -200,13 +168,6 @@ export function drive(
   return { processedBytes, state };
 }
 
-/**
- * One report over a MEASURED parse lane.
- *
- * The three exported wrappers below carry the defaults and are what cases call.
- * A parse lane that is empty or indeterminate is not this shape, so those cases
- * still build their own observation.
- */
 function reportActivity(
   fold: AnalysisEtaFold,
   activity: AnalysisParserActivity,
@@ -266,7 +227,6 @@ export function reportFailed(
   );
 }
 
-/** Seven samples at 400 B/ms over 2500 ms and 1.4 MB — past all three floors. */
 export function warmToMeasured(totalBytes: number = MODEST_TOTAL): WarmRun {
   const clock = testClock();
   const fold = createAnalysisEta(
@@ -281,7 +241,6 @@ export function warmToMeasured(totalBytes: number = MODEST_TOTAL): WarmRun {
   return { clock, fold, processedBytes };
 }
 
-/** Narrows to a measured estimate, throwing with what it actually saw. */
 export function expectMeasured(
   state: TranscriptAnalysisEta
 ): MeasuredAnalysisEta {
@@ -291,7 +250,6 @@ export function expectMeasured(
   return state;
 }
 
-/** The reason an estimate is unavailable, or `null` when it is not. */
 export function reasonOf(
   state: TranscriptAnalysisEta
 ): AnalysisEtaUnavailableReason | null {

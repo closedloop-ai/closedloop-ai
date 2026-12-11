@@ -1,10 +1,3 @@
-/**
- * ISS-9477 — `includeEmpty: true` on a field with no legacy empty spelling.
- * The cloud capability refuses it before lowering today, so the resolver is
- * stubbed to pass: this pins the lowering's own refusal for when the
- * capability and the registry drift, instead of a plain set that drops the
- * "keep empty rows" half.
- */
 import {
   LIST_QUERY_EXPRESSION_VERSION,
   type ListFilterClause,

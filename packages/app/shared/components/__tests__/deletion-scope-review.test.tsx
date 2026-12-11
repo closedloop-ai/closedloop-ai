@@ -11,10 +11,6 @@ import {
 const SESSION_ONE_NAME = /fixture-session-one/;
 const SESSION_TWO_NAME = /fixture-session-two/;
 
-/**
- * ISS-12537. Every string here is a test fixture, not product copy: the review
- * takes all its text from the host.
- */
 const ITEMS: DeletionScopeItem[] = [
   {
     id: "dir-1",
@@ -44,7 +40,6 @@ const EFFECTS: DeletionEffects = {
   },
 };
 
-/** What a host refresh can leave: new items, none of the selected ids. */
 const REFRESHED_ITEMS: DeletionScopeItem[] = [
   {
     id: "ses-3",
@@ -66,7 +61,6 @@ function Harness({
   onSelectedIdsChange?: (ids: string[]) => void;
   initialSelectedIds?: string[];
   items?: DeletionScopeItem[];
-  /** Keys a host could put on `scopeReview` beyond its declared props. */
   extraScopeReviewProps?: Record<string, unknown>;
 }) {
   const [selectedIds, setSelectedIds] = useState(initialSelectedIds);
@@ -186,7 +180,6 @@ describe("DeleteConfirmationDialog with a deletion scope review", () => {
     const dialog = screen.getByRole("dialog");
     const deleteButton = within(dialog).getByRole("button", { name: "Delete" });
     expect(deleteButton).toBeEnabled();
-    // The host refreshes `items`; its `selectedIds` still names the old ids.
     rerender(<Harness items={REFRESHED_ITEMS} onConfirm={onConfirm} />);
     expect(screen.getByRole("checkbox")).not.toBeChecked();
     expect(deleteButton).toBeDisabled();
@@ -240,7 +233,6 @@ describe("DeleteConfirmationDialog with a deletion scope review", () => {
       const part = dialog.querySelector(`[data-slot="${slot}"]`);
       expect(part).toHaveClass("shrink-0");
     }
-    // The buttons sit in the fixed footer, outside the scrolling review.
     const footer = dialog.querySelector('[data-slot="dialog-footer"]');
     expect(
       within(footer as HTMLElement).getByRole("button", { name: "Delete" })

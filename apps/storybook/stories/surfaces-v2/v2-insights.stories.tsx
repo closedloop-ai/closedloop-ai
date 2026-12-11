@@ -1,23 +1,14 @@
+import { LABS_NAV_SECTION_FEATURE_FLAG_KEY } from "@repo/api/src/__tests__/support/retired-feature-flag-keys";
+
 import { INSIGHTS_FEATURE_FLAG_KEY } from "@repo/api/src/types/insights";
-import { LABS_NAV_SECTION_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
 import type { FixtureRoute } from "@repo/app/shared/storybook/fixture-fetch";
 import type { Meta, StoryObj } from "@storybook/react";
 import { expect, within } from "storybook/test";
 import InsightsPage from "@/app/(authenticated)/[orgSlug]/insights/page";
 import { insightsApiRoutes } from "./fixtures/insights-fixtures";
 import { LivePage } from "./live-page";
-import { expectActiveNavItem } from "./live-route";
 
-// ISS-11361 Target sidebar, entry 13 of 62: Insights (Analytics dashboard).
-// The live route's own page (`apps/app/.../insights/page.tsx`: the
-// `labs-nav-section` and Insights route gates and `InsightsPageClient`) in the
-// app frame, with both gates on as in the live app. Each story is one state the
-// page reaches from its three section reads.
-
-const LIVE_FLAGS = [
-  LABS_NAV_SECTION_FEATURE_FLAG_KEY,
-  INSIGHTS_FEATURE_FLAG_KEY,
-];
+const LIVE_FLAGS = [INSIGHTS_FEATURE_FLAG_KEY];
 
 function withRoutes(overrides: FixtureRoute[]) {
   return {
@@ -35,8 +26,8 @@ const SECTIONS = [
 ];
 
 const meta = {
-  title: "Surfaces/Labs/Insights",
-  tags: ["preview"],
+  title: "Surfaces/Other Pages/Insights",
+  tags: ["stable"],
   render: () => (
     <LivePage activePath="/insights">
       <InsightsPage />
@@ -57,11 +48,12 @@ export const Default: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await expect(await canvas.findByRole("main")).toBeVisible();
-    await expectActiveNavItem(canvas, "Insights");
+    await expect(
+      canvasElement.querySelectorAll('a[data-active="true"]')
+    ).toHaveLength(0);
   },
 };
 
-/** The section reads are still in flight. */
 export const Loading: Story = {
   parameters: withRoutes(
     SECTIONS.map((path) => ({
@@ -72,7 +64,6 @@ export const Loading: Story = {
   ),
 };
 
-/** Every section read failed. */
 export const Unavailable: Story = {
   parameters: withRoutes(
     SECTIONS.map((path) => ({

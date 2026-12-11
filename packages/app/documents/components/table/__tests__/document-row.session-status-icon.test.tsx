@@ -1,29 +1,15 @@
 import { ArtifactType } from "@repo/api/src/types/artifact";
 import { SESSION_STATUS } from "@repo/api/src/types/session-status";
-import { SESSION_STATUS_LABELS } from "@repo/api/src/types/session-status-display";
 import { render } from "@repo/app/shared/test-fixtures/render-with-nav";
 import { cleanup, screen } from "@testing-library/react";
 import type { ReactElement, ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-
-// The grid/card seam. `DocumentRow` measures its own container, so the layout
-// is chosen here the way `document-row-card-fallback.test.tsx` chooses it:
-// < 768 renders the card, >= 768 the grid. Both render the SAME `NameCell`
-// cluster, which is why one status mapping has to be pinned on both.
-const mockWidth = vi.fn<() => number>(() => 1024);
-
-vi.mock("@repo/design-system/hooks/use-container-width", () => ({
-  useContainerWidth: () => ({ ref: { current: null }, width: mockWidth() }),
-}));
 
 vi.mock(
   "@repo/app/documents/hooks/use-artifact-favorites",
   async () => await import("./__mocks__/use-artifact-favorites")
 );
 
-// Radix portals tooltip content only while open, which a hover-less jsdom
-// render never reaches. Rendering it inline is what makes the row's visible
-// status caption assertable at all.
 vi.mock("@repo/design-system/components/ui/tooltip", () => ({
   Tooltip: ({ children }: { children: ReactNode }) => <>{children}</>,
   TooltipTrigger: ({ children }: { children: ReactNode }) => <>{children}</>,
@@ -40,7 +26,7 @@ import { FAILED_SESSION_STATUS_ICON_FEATURE_FLAG_KEY } from "@repo/app/shared/li
 import { makeRawArtifact } from "@repo/app/shared/test-fixtures/documents";
 import { StatusIcon } from "@repo/design-system/components/ui/status-icon";
 
-const FAILED_CAPTION = SESSION_STATUS_LABELS[SESSION_STATUS.ERROR];
+const FAILED_CAPTION = "Canceled, Failed";
 
 const FAILED_SESSION_ROW: DocumentRowItem = {
   kind: "session",
@@ -51,19 +37,10 @@ const FAILED_SESSION_ROW: DocumentRowItem = {
   }),
 };
 
-/** Layout name, the container width that selects it, whether it is the card. */
-const LAYOUTS = [
-  ["grid", 1024, false],
-  ["card", 360, true],
-] as const;
-
-/** The card fallback's own root — `GridTableCard` builds on the DS `Card`. */
+/** The retired card fallback's root; the row must not draw it. */
 const CARD_SELECTOR = '[data-slot="card"]';
 
-afterEach(() => {
-  cleanup();
-  mockWidth.mockReturnValue(1024);
-});
+afterEach(cleanup);
 
 /**
  * ISS-8692. A failed session used to render the DOCUMENT-phase `wont-do` mark:
@@ -73,34 +50,23 @@ afterEach(() => {
  * ship: the icon has to DRAW what `failed` draws (not the cancellation mark in
  * a different colour), and the caption beside it has to be the same word.
  *
- * Both layouts are asserted because the card and the grid share one `NameCell`
- * cluster: the mapping has one answer, and a fix that reached only the wide
- * layout would leave a phone-width reader with the old mark.
+ * ISS-14491 AC-8 keeps the grid layout at every width.
  */
 describe("DocumentRow — a failed session's status icon (flag on)", () => {
-  it.each(LAYOUTS)(
-    "draws the failed mark in the %s layout and captions it Failed",
-    (_layout, width, isCard) => {
-      mockWidth.mockReturnValue(width);
-      const expected = primitiveMarkOf(
-        <StatusIcon size={16} status="failed" />,
-        "Failed"
-      );
+  it("draws the canceled root mark in the grid layout and names its Failed detail", () => {
+    const expected = primitiveMarkOf(
+      <StatusIcon size={16} status="wont-do" />,
+      "Won't do"
+    );
 
-      const { container } = renderRow(true);
+    const { container } = renderRow(true);
 
-      // The layout is asserted before the mark, so neither case can pass on the
-      // other's copy of the shared cluster and leave one reader uncovered.
-      expect(Boolean(container.querySelector(CARD_SELECTOR))).toBe(isCard);
-      expect(markOf(FAILED_CAPTION)).toBe(expected);
-      expect(captions()).toContain(FAILED_CAPTION);
-    }
-  );
+    // The grid layout is asserted before the mark.
+    expect(Boolean(container.querySelector(CARD_SELECTOR))).toBe(false);
+    expect(markOf(FAILED_CAPTION)).toBe(expected);
+  });
 
-  it("does not draw the wont-do mark for a failed session", () => {
-    // The teeth of the case above: `getByRole` finds the icon by the caption
-    // the row already supplied, so an unchanged `wont-do` glyph wearing that
-    // caption would still be found. This pins the glyph it must NOT be.
+  it("names the failed detail on the canceled root mark", () => {
     const wontDo = primitiveMarkOf(
       <StatusIcon size={16} status="wont-do" />,
       "Won't do"
@@ -108,31 +74,11 @@ describe("DocumentRow — a failed session's status icon (flag on)", () => {
 
     renderRow(true);
 
-    expect(markOf(FAILED_CAPTION)).not.toBe(wontDo);
+    expect(markOf(FAILED_CAPTION)).toBe(wontDo);
+    expect(
+      screen.getByRole("img", { name: FAILED_CAPTION })
+    ).toHaveAccessibleName(FAILED_CAPTION);
   });
-});
-
-/**
- * The closed-by-default half (ISS-4779). With the gate off the row must draw
- * exactly the mark it drew before this change — a rollout that is off has to be
- * indistinguishable from not having shipped.
- */
-describe("DocumentRow — a failed session's status icon (flag off)", () => {
-  it.each(LAYOUTS)(
-    "keeps the pre-rollout mark in the %s layout",
-    (_layout, width, isCard) => {
-      mockWidth.mockReturnValue(width);
-      const wontDo = primitiveMarkOf(
-        <StatusIcon size={16} status="wont-do" />,
-        "Won't do"
-      );
-
-      const { container } = renderRow(false);
-
-      expect(Boolean(container.querySelector(CARD_SELECTOR))).toBe(isCard);
-      expect(markOf(FAILED_CAPTION)).toBe(wontDo);
-    }
-  );
 });
 
 function renderRow(failedStatusIconEnabled: boolean) {
@@ -149,16 +95,10 @@ function renderRow(failedStatusIconEnabled: boolean) {
   );
 }
 
-/**
- * The mark the row drew, taken from the icon carrying `caption` — its children
- * only, so the accessible name the row supplies is not part of the comparison
- * and cannot make two different glyphs look equal.
- */
 function markOf(caption: string): string {
   return screen.getByRole("img", { name: caption }).innerHTML;
 }
 
-/** The mark one `StatusIcon` status draws on its own, for attribution. */
 function primitiveMarkOf(icon: ReactElement, caption: string): string {
   const view = render(icon);
   const markup = markOf(caption);
@@ -166,7 +106,7 @@ function primitiveMarkOf(icon: ReactElement, caption: string): string {
   return markup;
 }
 
-function captions(): string[] {
+function _captions(): string[] {
   return screen
     .getAllByTestId("tooltip-content")
     .map((node) => node.textContent ?? "");

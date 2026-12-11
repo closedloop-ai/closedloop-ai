@@ -33,7 +33,6 @@ vi.mock("../../hooks/use-users", () => ({
 
 const THREAD = makeThread({ id: "thread-1" });
 
-/** A host that keeps the drafts above a pane it can unmount, as both shells do. */
 function Host({
   onCreateThread,
   onReply,
@@ -93,6 +92,7 @@ describe("renderOrgMentionPaneComposer (PLN-2162 decision 4)", () => {
         expect.objectContaining({
           body: "@Ada Lovelace look",
           mentions: ["u-ada"],
+          mentionRanges: [{ userId: "u-ada", start: 0, end: 13 }],
         })
       )
     );
@@ -116,6 +116,7 @@ describe("renderOrgMentionPaneComposer (PLN-2162 decision 4)", () => {
       expect(onReply).toHaveBeenCalledExactlyOnceWith(THREAD.id, {
         body: "@Ada Lovelace look",
         mentions: ["u-ada"],
+        mentionRanges: [{ userId: "u-ada", start: 0, end: 13 }],
       })
     );
   });

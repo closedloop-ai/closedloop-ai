@@ -79,13 +79,6 @@ describe("upload-attachment tool registration gating", () => {
 
 describe("upload-attachment input schema", () => {
   it("admits a media-sized upload and rejects anything above the media ceiling", () => {
-    // ISS-10415 / operator ruling 2026-09-17: the schema used to cap at
-    // MAX_ATTACHMENT_FILE_SIZE_BYTES, which made the media path unreachable
-    // through MCP — a `.mov` the API accepts could not even be declared. The
-    // per-type narrowing (a non-media file is still limited to the document
-    // ceiling) belongs to the API validator, which can see `mimeType`; a Zod
-    // raw shape cannot. The document ceiling is asserted here only as the floor
-    // this bound must clear.
     const localRegisterTool = vi.fn();
     const localApiClient = { post: vi.fn() };
 
@@ -140,7 +133,6 @@ describe("upload-attachment input schema", () => {
 
 describe("upload-attachment handler — purpose field omission", () => {
   it("omits purpose from the POST body when purpose is not supplied", async () => {
-    // Covers the false arm of ...(purpose ? { purpose } : {}) in the handler.
     const localRegisterTool = vi.fn();
     const localApiClient = { post: vi.fn() };
 

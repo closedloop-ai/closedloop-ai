@@ -1,7 +1,3 @@
-/**
- * A comment hit anchored on a document routes to that document: the search
- * service gives the hit the document's slug, read from the requester's org.
- */
 import { ArtifactType } from "@repo/api/src/types/artifact";
 import { DOCUMENT_ROUTE_PREFIX } from "@repo/api/src/types/document";
 import { searchHitRoute } from "@repo/api/src/types/search";
@@ -32,7 +28,6 @@ import { searchFtsService } from "./search-fts-service";
 const DOCUMENT_ID = "dddddddd-0000-0000-0000-000000000001";
 const COMMENT_ID = "cccccccc-0000-0000-0000-000000000001";
 
-/** Prisma's semantics: an absent `where` key constrains nothing. */
 type ArtifactWhere = {
   id: { in: string[] };
   organizationId?: string;

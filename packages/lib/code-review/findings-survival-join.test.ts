@@ -16,14 +16,8 @@ import { renderAgentFindingsSurvivalReport } from "./findings-survival-report.ts
 
 const ANCHOR = "cca6649cee0000000000000000000000000000ab";
 
-/**
- * Confirmed-findings counts, and a net-new-lines series that varies
- * INDEPENDENTLY of them — without variance in the control there is no partial
- * correlation to take, and a control that tracks findings exactly is collinear.
- */
 const CONFIRMED_FINDINGS = [0, 2, 4, 6, 8];
 const NET_NEW_LINES = [400, 900, 500, 1000, 600];
-/** The default correlation window, which every operand span must match. */
 const DEFAULT_SPAN_DAYS = 21;
 const WINDOW_LABEL = /\d+d /;
 const NO_WINDOW_SET = /at least one window/;
@@ -49,13 +43,6 @@ function directionalCohort(
   );
 }
 
-/**
- * A cohort large enough for a null to be a MEASURED null. Survival is symmetric
- * about the middle of the findings series and volume cycles on a coprime
- * period, so both coefficients are zero by construction — and at this
- * population the interval is narrow enough to say so, which five agents can
- * never do.
- */
 function nullCohort(): AgentFindingsSurvivalInput[] {
   return Array.from({ length: 150 }, (_unused, index) => {
     const confirmed = index % 10;
@@ -122,7 +109,6 @@ function agent(
   };
 }
 
-/** Every reason at zero, with the named ones raised — so a new reason cannot be forgotten. */
 function exclusionCounts(
   raised: Partial<Record<FindingsSurvivalExclusion, number>>
 ): Record<FindingsSurvivalExclusion, number> {
@@ -148,7 +134,6 @@ describe("agentLineSurvivalFigure", () => {
     });
     expect(positional?.survivalRate).toBeCloseTo(0.6);
     expect(positional?.realChurnedLines).toBe(400);
-    // Same positional survival, 300 of the churn relocated: real churn is 100.
     expect(relocated?.survivalRate).toBeCloseTo(0.9);
     expect(relocated?.realChurnedLines).toBe(100);
     expect(relocated?.realSurvivedLines).toBe(900);
@@ -190,8 +175,6 @@ describe("buildAgentFindingsSurvivalJoin", () => {
     });
     expect(join.anchorCommit).toBe(ANCHOR);
     expect(join.windowDays).toEqual([14, 21]);
-    // Two agents with DIFFERENT funnels: a single-agent fixture cannot tell a
-    // per-agent join from one that reuses the whole population's totals.
     expect(join.rows[0]).toMatchObject({
       agentId: "agent-a",
       netNewLines: 400,
@@ -208,8 +191,6 @@ describe("buildAgentFindingsSurvivalJoin", () => {
   });
 
   it("keys each window's figure by windowDays, not by array position", () => {
-    // The 21d observation is supplied FIRST. A positional lookup would publish
-    // 21d's numbers under the 14d label and pass every other assertion here.
     const join = buildAgentFindingsSurvivalJoin({
       anchorCommit: ANCHOR,
       inputs: [
@@ -275,8 +256,6 @@ describe("buildAgentFindingsSurvivalJoin", () => {
         },
         { ...agent("bad-lines"), linesAdded: -5 },
         agent("bad-window", { windows: [14] }),
-        // base 0 with 0 survivors is ADMISSIBLE and simply has no rate; the
-        // impossible fixture below is what separates the two reasons.
         agent("no-base", { base: 0, survived14: 0, survived21: 0 }),
         agent("impossible-survival", {
           base: 100,
@@ -295,9 +274,6 @@ describe("buildAgentFindingsSurvivalJoin", () => {
     expect(join.cohortAgents).toBe(1);
     expect(join.populationAgents).toBe(8);
     expect(join.excludedAgents).toBe(7);
-    // Each impossible input gets its OWN reason: a missing figure and a
-    // malformed one are different facts, and so are a reviewer that went silent
-    // and one that could never have spoken.
     expect(findingsSurvivalExclusionCounts(join)).toEqual(
       exclusionCounts({
         [FindingsSurvivalExclusion.UnattributableLines]: 1,
@@ -349,9 +325,6 @@ describe("buildAgentFindingsSurvivalJoin", () => {
   });
 
   it("takes the correlations at the longest requested window by default", () => {
-    // 21d survival RISES with findings while 14d FALLS, so only the window the
-    // default actually selects can decide the verdict. Identical series at both
-    // windows would let any window choice pass.
     const divergent: [readonly number[], readonly number[]] = [
       [700, 740, 780, 820, 860],
       [900, 860, 820, 780, 740],
@@ -419,9 +392,6 @@ describe("buildAgentFindingsSurvivalJoin", () => {
   });
 
   it("reports unknown rather than a coefficient when volume is collinear with findings", () => {
-    // Volume tracks findings exactly, so no association between findings and
-    // survival survives holding volume constant — there is nothing left to
-    // vary. The raw figure is published beside it rather than instead of it.
     const inputs = [1, 2, 3, 4, 5, 6].map((step, index) =>
       agent(`agent-${index}`, {
         reviewers: [measured(step, 0)],
@@ -444,9 +414,6 @@ describe("buildAgentFindingsSurvivalJoin", () => {
   });
 
   it("does not call a five-agent cohort a direction on the coefficient alone", () => {
-    // Survival rises with findings but not monotonically, so |r| clears the
-    // 0.2 threshold while five points cannot say the association is not zero.
-    // Reading the verdict off |r| alone printed this as a POSITIVE finding.
     const join = buildAgentFindingsSurvivalJoin({
       anchorCommit: ANCHOR,
       inputs: directionalCohort([820, 800, 850, 830, 870]),
@@ -457,7 +424,6 @@ describe("buildAgentFindingsSurvivalJoin", () => {
     expect(join.rawCorrelation.verdict).toBe(
       FindingsSurvivalCorrelationVerdict.Unknown
     );
-    // The coefficient it could not decide is still published.
     expect(join.rawCorrelation.interval).toBeDefined();
   });
 
@@ -494,8 +460,6 @@ describe("buildAgentFindingsSurvivalJoin", () => {
   });
 
   it("excludes an agent whose confirmed-findings total is no longer exact", () => {
-    // Each reading is individually a safe integer; the SUM is not, so the
-    // aggregate would be silently rounded and then correlated as a measurement.
     const half = Math.floor(Number.MAX_SAFE_INTEGER / 2);
     const join = buildAgentFindingsSurvivalJoin({
       anchorCommit: ANCHOR,
@@ -514,8 +478,6 @@ describe("buildAgentFindingsSurvivalJoin", () => {
   });
 
   it("refuses a window set it cannot take a correlation at", () => {
-    // An empty set made the default window -Infinity, which no row carries:
-    // every verdict read unknown and the report printed "at -Infinityd".
     expect(() =>
       buildAgentFindingsSurvivalJoin({
         anchorCommit: ANCHOR,
@@ -588,8 +550,6 @@ describe("renderAgentFindingsSurvivalReport", () => {
 
   it("gives a null and a negative result the same prominence as a positive one", () => {
     const shapes = [
-      // A null is a MEASURED null, so it needs a cohort whose interval fits
-      // inside the threshold; five agents can never supply one.
       {
         inputs: nullCohort(),
         verdict: FindingsSurvivalCorrelationVerdict.Null,

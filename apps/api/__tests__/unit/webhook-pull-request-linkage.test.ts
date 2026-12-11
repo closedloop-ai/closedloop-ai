@@ -1,11 +1,3 @@
-/**
- * The artifact-reference linkage half of `handlePullRequest`: title/body slugs
- * resolve a Document → produces → PR link, with prefix/unknown/duplicate and
- * terminal refusal cases. Lifecycle, isolation and transaction behavior live in
- * `webhook-pull-request.test.ts`; settling a PR without rewriting its Document
- * lives in `webhook-pull-request-upstream-propagation.test.ts`.
- */
-
 import {
   afterEach,
   beforeEach,
@@ -18,13 +10,10 @@ import {
 
 const { mockWithDbTx } = vi.hoisted(() => ({ mockWithDbTx: vi.fn() }));
 
-// Mock modules before importing
 vi.mock("@/app/branches/branch-detail-signal", () => ({
   emitBranchDetailChanged: vi.fn(),
 }));
 
-// ISS-12463: the branch-owner seed is raw SQL this stubbed transaction does not
-// model; its wiring is pinned by the real-Postgres seed-wiring suite.
 vi.mock(
   "@/app/webhooks/github/handlers/pull-request-branch-owner-seed",
   () => ({
@@ -62,6 +51,10 @@ vi.mock("@repo/database", async (importOriginal) => {
   };
 });
 
+vi.mock("@/app/artifact-links/link-origin-stamp", () => ({
+  stampArtifactLinkOrigin: vi.fn(),
+}));
+
 vi.mock("@repo/github/artifact-reference-parser", () => ({
   parseArtifactReferences: vi.fn().mockReturnValue([]),
 }));
@@ -81,17 +74,12 @@ vi.mock("@/app/branches/branch-service", () => ({
       value: { id: "new-branch-artifact-id" },
     }),
   },
-  // PLN-1034: PR-lifecycle actions bump branch_detail.last_activity_at.
-  bumpBranchActivity: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock("@/app/branches/pull-request-author-identity", () => ({
   ensurePullRequestAuthorIdentity: vi.fn(),
 }));
 
-// ISS-4664: the handler calls this AFTER the transaction commits, for the
-// linkage actions exercised here. Mocked so linkage assertions are not mixed
-// with real label reconciliation.
 vi.mock(
   "@/app/webhooks/github/handlers/pull-request-label-reconciliation",
   () => ({
@@ -107,8 +95,11 @@ vi.mock("@/app/webhooks/github/handlers/branch-activity-producer", () => ({
   }),
 }));
 
-// Import after mocking
-import { LinkType } from "@repo/api/src/types/artifact";
+import {
+  ARTIFACT_LINK_ORIGIN_METADATA_KEY,
+  ArtifactLinkOrigin,
+  LinkType,
+} from "@repo/api/src/types/artifact";
 import { DocumentType } from "@repo/api/src/types/document";
 import { SlugPrefix } from "@repo/api/src/types/slug-prefix";
 import { parseArtifactReferences } from "@repo/github/artifact-reference-parser";
@@ -116,6 +107,7 @@ import {
   createPullRequestWebhookTx,
   pullRequestWebhookWriteMocks,
 } from "@/__tests__/support/webhooks/github/pull-request-handler.test-mocks";
+import { stampArtifactLinkOrigin } from "@/app/artifact-links/link-origin-stamp";
 import { branchService } from "@/app/branches/branch-service";
 import {
   GitHubBranchActivityEventName,
@@ -137,7 +129,6 @@ const mockParseArtifactReferences = parseArtifactReferences as Mock;
 const mockUpsertBranchArtifact = branchService.upsertBranchArtifact as Mock;
 const mockPersistGitHubBranchActivity = persistGitHubBranchActivity as Mock;
 
-// Mock database transaction client
 let mockTx: ReturnType<typeof createPullRequestWebhookTx>;
 
 function webhookWriteMocks() {
@@ -210,11 +201,6 @@ describe("handlePullRequest", () => {
       pullRequestRepositoryId: REPO_ID,
     };
 
-    // FEA-4137: the handler resolves the artifact-ref slug via
-    // `tx.artifact.findFirst({ where: { slug: { in: expandSlugAliases(...) } } })`
-    // (alias-aware) instead of the old `findUnique(organizationId_slug)`. This
-    // installs a shape-aware implementation: the `slug`-keyed artifact-ref lookup
-    // returns the Document, and any other shape returns null.
     function setupArtifactMock(
       overrides?: Partial<{
         id: string;
@@ -240,7 +226,6 @@ describe("handlePullRequest", () => {
       mockTx.artifact.findFirst.mockImplementation((args: unknown) => {
         const where = (args as { where?: { slug?: unknown } } | undefined)
           ?.where;
-        // The alias-aware artifact-ref lookup keys on `slug` (an `{ in: [...] }`).
         if (where && "slug" in where) {
           return Promise.resolve(documentRow);
         }
@@ -273,10 +258,6 @@ describe("handlePullRequest", () => {
     }
 
     function setupLinkageMocks() {
-      // No existing artifact link; link create is a no-op. The `artifact.findFirst`
-      // delegate is owned by `setupArtifactMock`'s shape-aware implementation (it
-      // must keep returning the Document for the slug-keyed ref lookup), so we do
-      // NOT reset it to null here.
       mockTx.artifactLink.findFirst.mockResolvedValue(null);
       mockTx.artifactLink.create.mockResolvedValue({});
     }
@@ -286,17 +267,10 @@ describe("handlePullRequest", () => {
       setupPlanRef();
       setupArtifactMock();
       setupLinkageMocks();
-      // First findUnique call (repositoryId_number lookup) returns null (no PR yet).
-      // Second findUnique call (githubId dedup) returns null.
       mockTx.pullRequestDetail.findUnique.mockResolvedValue(null);
-      // Simulate create returning a new PR artifact
       mockTx.artifact.create.mockResolvedValue({
         id: "new-pr-artifact-id",
       });
-      // NOTE: `artifact.findFirst` is owned by setupArtifactMock's shape-aware
-      // implementation (slug-keyed → Document, any other shape → null). Do not
-      // override it with a flat resolved value here or the alias-aware slug lookup
-      // (the artifact-ref resolution) would return a shapeless row and skip linkage.
 
       const event = createPullRequestOpenedEvent(
         createPullRequest({
@@ -308,17 +282,15 @@ describe("handlePullRequest", () => {
       );
       await handleAuthoritativePullRequest(event);
 
-      // Should materialize a branch artifact with current PR detail.
       expect(mockUpsertBranchArtifact).toHaveBeenCalledWith(
         expect.objectContaining({
           organizationId: ORG_ID,
           repositoryId: null,
           pullRequestRepositoryId: REPO_ID,
           branchName: "feature-branch",
-          // ISS-10995: the source document's project is lineage, so a FILL —
-          // a PR webhook cannot re-file a branch a user filed by hand.
           projectFillOnly: true,
           sourceArtifactId: ARTIFACT_ID,
+          sourceLinkOrigin: ArtifactLinkOrigin.GithubPullRequestReference,
           createdById: "user-uuid-link",
           pullRequest: expect.objectContaining({
             githubId: "9001",
@@ -327,7 +299,6 @@ describe("handlePullRequest", () => {
         })
       );
 
-      // Should create an ArtifactLink (DOCUMENT → BRANCH via Produces)
       expect(mockTx.artifactLink.create).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({
@@ -335,6 +306,10 @@ describe("handlePullRequest", () => {
             sourceId: ARTIFACT_ID,
             linkType: LinkType.Produces,
             sortOrder: 0,
+            metadata: {
+              [ARTIFACT_LINK_ORIGIN_METADATA_KEY]:
+                ArtifactLinkOrigin.GithubPullRequestReference,
+            },
           }),
         })
       );
@@ -379,7 +354,6 @@ describe("handlePullRequest", () => {
 
       await handleAuthoritativePullRequest(event);
 
-      // Should update PR artifact (via createLinkageRecords) and create linkage
       expect(mockTx.artifactLink.create).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({
@@ -465,8 +439,6 @@ describe("handlePullRequest", () => {
     it("does not fail for invalid slug (returns 200)", async () => {
       setupRepoMock();
       setupPlanRef("PLAN-999");
-      // FEA-4137: the artifact-ref lookup is the alias-aware `findFirst`; an
-      // unknown slug resolves to no artifact.
       mockTx.artifact.findFirst.mockResolvedValue(null);
       mockTx.pullRequestDetail.findUnique.mockResolvedValue(null);
 
@@ -490,7 +462,6 @@ describe("handlePullRequest", () => {
     it("does not link when docType mismatches ref prefix (prefix collision)", async () => {
       setupRepoMock();
       setupPlanRef("PLN-42");
-      // Artifact is a PRD (not ImplementationPlan, which is what the ref claims)
       setupArtifactMock({ subtype: "PRD" });
       mockTx.pullRequestDetail.findUnique.mockResolvedValue(null);
 
@@ -513,7 +484,6 @@ describe("handlePullRequest", () => {
       setupRepoMock();
       setupPlanRef("PLAN-42");
 
-      // PR already linked to a different document
       mockTx.pullRequestDetail.findUnique.mockResolvedValue(
         makePrDetailRow({
           artifactId: "artifact-pr-linked",
@@ -533,7 +503,6 @@ describe("handlePullRequest", () => {
 
       await handleAuthoritativePullRequest(event);
 
-      // Should NOT look up artifact or create linkage
       expect(mockTx.artifact.findUnique).not.toHaveBeenCalled();
       expect(mockTx.artifactLink.create).not.toHaveBeenCalled();
     });
@@ -565,7 +534,6 @@ describe("handlePullRequest", () => {
         value: { id: "artifact-pr-dup" },
       });
 
-      // ArtifactLink already exists
       mockTx.artifactLink.findFirst.mockResolvedValue({
         id: "existing-artifact-link",
       });
@@ -581,8 +549,13 @@ describe("handlePullRequest", () => {
 
       await handleAuthoritativePullRequest(event);
 
-      // Should NOT create duplicate ArtifactLink
       expect(mockTx.artifactLink.create).not.toHaveBeenCalled();
+      expect(stampArtifactLinkOrigin).toHaveBeenCalledWith(
+        mockTx,
+        ORG_ID,
+        "existing-artifact-link",
+        ArtifactLinkOrigin.GithubPullRequestReference
+      );
 
       expect(mockTx.artifact.update).toHaveBeenCalledTimes(1);
       expect(mockTx.pullRequestDetail.update).toHaveBeenCalledTimes(1);
@@ -667,8 +640,6 @@ describe("handlePullRequest", () => {
         )
       );
 
-      // ISS-12552: the one parse gates the pre-transaction attribution read;
-      // the linkage itself never parses.
       expect(mockParseArtifactReferences).toHaveBeenCalledTimes(1);
       expect(providerIdentityWriteSnapshot()).toEqual(
         expectedProviderIdentityWriteSnapshot
@@ -700,8 +671,6 @@ describe("handlePullRequest", () => {
         )
       );
 
-      // ISS-12552: the one parse gates the pre-transaction attribution read;
-      // the linkage itself never parses.
       expect(mockParseArtifactReferences).toHaveBeenCalledTimes(1);
       expect(providerIdentityWriteSnapshot()).toEqual(
         expectedProviderIdentityWriteSnapshot
@@ -733,8 +702,6 @@ describe("handlePullRequest", () => {
         )
       );
 
-      // ISS-12552: the one parse gates the pre-transaction attribution read;
-      // the linkage itself never parses.
       expect(mockParseArtifactReferences).toHaveBeenCalledTimes(1);
       expect(providerIdentityWriteSnapshot()).toEqual(
         expectedProviderIdentityWriteSnapshot
@@ -751,7 +718,6 @@ describe("handlePullRequest", () => {
       setupLinkageMocks();
       mockTx.pullRequestDetail.findUnique.mockResolvedValue(null);
       mockTx.artifact.create.mockResolvedValue({ id: "new-pr-id-feature" });
-      // artifact.findFirst is owned by setupArtifactMock's shape-aware impl.
 
       const event = createPullRequestOpenedEvent(
         createPullRequest({
@@ -763,7 +729,6 @@ describe("handlePullRequest", () => {
       );
       await handleAuthoritativePullRequest(event);
 
-      // Branch artifact created with nested current PR detail through service.
       expect(mockUpsertBranchArtifact).toHaveBeenCalledWith(
         expect.objectContaining({
           branchName: "feature-branch",
@@ -771,7 +736,6 @@ describe("handlePullRequest", () => {
           createdById: "user-uuid-link",
         })
       );
-      // ArtifactLink created with FEATURE document as source
       expect(mockTx.artifactLink.create).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({
@@ -785,7 +749,6 @@ describe("handlePullRequest", () => {
     it("skips linkage when FEA slug resolves to non-Feature document (prefix collision)", async () => {
       setupRepoMock();
       setupFeatureRef("FEA-42");
-      // Document exists but is an ImplementationPlan (simulated collision)
       setupArtifactMock({
         subtype: "IMPLEMENTATION_PLAN",
         slug: "FEA-42",
@@ -809,7 +772,6 @@ describe("handlePullRequest", () => {
 
     it("when PR references both PLN and FEA, plan wins and only one link is created", async () => {
       setupRepoMock();
-      // Parser returns both refs — plan first (matches real behaviour for same-source refs)
       mockParseArtifactReferences.mockReturnValue([
         {
           slug: "PLN-17",
@@ -830,7 +792,6 @@ describe("handlePullRequest", () => {
       setupLinkageMocks();
       mockTx.pullRequestDetail.findUnique.mockResolvedValue(null);
       mockTx.artifact.create.mockResolvedValue({ id: "new-pr-id-both" });
-      // artifact.findFirst is owned by setupArtifactMock's shape-aware impl.
 
       const event = createPullRequestOpenedEvent(
         createPullRequest({
@@ -842,9 +803,6 @@ describe("handlePullRequest", () => {
       );
       await handleAuthoritativePullRequest(event);
 
-      // Only the plan was looked up by slug. FEA-4137: the artifact-ref lookup is
-      // now the alias-aware `findFirst({ slug: { in: expandSlugAliases(slug) } })`
-      // (a PLN slug has no cross-prefix alias, so the candidate set is ["PLN-17"]).
       const slugLookups = mockTx.artifact.findFirst.mock.calls.filter(
         (call: unknown[]) =>
           Boolean((call[0] as { where?: { slug?: unknown } })?.where?.slug)
@@ -861,24 +819,11 @@ describe("handlePullRequest", () => {
       expect(mockTx.artifactLink.create).toHaveBeenCalledTimes(1);
     });
 
-    // ISS-7973: `createAndLinkPr` abandons linkage when
-    // `materializeWebhookPullRequestBranch` yields no branch artifact. Driven
-    // for real rather than by mocking that module — the PR arrives with
-    // `head.repo: null` (GitHub's shape when the head repository is gone), so
-    // the head-repository observation is `unavailable` and materialization
-    // returns null before the branch service is consulted. The positive control is "links PR opened with valid PLAN
-    // slug to artifact" above: the same create path with an authoritative head
-    // repo installed, where the branch upsert runs and the link is created.
     it("does not link a newly seen PR when head repository authority is unavailable", async () => {
       setupRepoMock();
       setupPlanRef();
       setupArtifactMock();
       setupLinkageMocks();
-      // The `repositoryId_number` lookup misses, so the handler takes the
-      // create path; the separate `githubId` re-read inside
-      // `createLinkageRecords` resolves a live branch artifact. That row keeps
-      // the assertions below non-vacuous — without the guard the produces link
-      // lands on it.
       mockTx.pullRequestDetail.findUnique.mockImplementation(
         ({ where }: { where: Record<string, unknown> }) =>
           Promise.resolve(
@@ -910,12 +855,6 @@ describe("handlePullRequest", () => {
       expect(mockTx.artifactLink.create).not.toHaveBeenCalled();
     });
 
-    // ISS-7973: `createLinkageRecords` drops the produces link outright when
-    // the detail row it re-reads by `githubId` names neither a branch nor a
-    // legacy artifact — there is no target to point the link at. The positive
-    // control is "links PR edited to add plan reference retroactively" above:
-    // the same existing-PR edited path built from the same helpers, differing
-    // only in that its `githubId` row names an artifact.
     it("drops the produces link when the PR detail row names no branch or legacy artifact", async () => {
       setupRepoMock();
       setupPlanRef();

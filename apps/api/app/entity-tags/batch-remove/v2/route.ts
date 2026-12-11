@@ -21,12 +21,11 @@ import { newBulkTransactionId } from "@/lib/bulk-mutation-transaction";
 import { withOperationReceipts } from "@/lib/operation-receipts/operation-receipt-recorder";
 import { errorResponse, notFoundResponse, parseBody } from "@/lib/route-utils";
 
-/**
- * Removes one tag from a bounded artifact batch. An absent membership is a
- * successful no-op; an unresolved artifact refuses the whole batch.
- */
-export const POST = withAnyAuth(
-  withOperationReceipts<BatchMutationResponse, "/entity-tags/batch-remove/v2">(
+export const POST = withAnyAuth<
+  BatchMutationResponse,
+  "/entity-tags/batch-remove/v2"
+>(
+  withOperationReceipts(
     OperationKind.Untag,
     async ({ authMethod, user }, request, _params, receipts) => {
       try {

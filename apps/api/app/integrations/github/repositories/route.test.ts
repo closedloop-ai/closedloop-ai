@@ -20,7 +20,6 @@ const getDesktopManagedPopRequestFailureMock = vi.fn();
 const getObservedRepositoriesMock = vi.fn();
 const getPublicRepositoriesMock = vi.fn();
 const getRepositoriesMock = vi.fn();
-const isPublicGithubReposEnabledMock = vi.fn();
 const organizationFindByIdMock = vi.fn();
 const resolveOrgHeaderMock = vi.fn();
 const touchLastUsedAtMock = vi.fn();
@@ -64,10 +63,6 @@ vi.mock("@/lib/auth/find-or-create-user", () => ({
 
 vi.mock("@/lib/auth/resolve-org-header", () => ({
   resolveOrgHeader: resolveOrgHeaderMock,
-}));
-
-vi.mock("@/lib/public-github-repos-feature", () => ({
-  isPublicGithubReposEnabled: isPublicGithubReposEnabledMock,
 }));
 
 vi.mock("../public-repositories/service", () => ({
@@ -114,7 +109,6 @@ describe("GET /integrations/github/repositories", () => {
     });
     getDesktopManagedPopRequestFailureMock.mockResolvedValue(null);
     getObservedRepositoriesMock.mockResolvedValue([]);
-    isPublicGithubReposEnabledMock.mockResolvedValue(true);
     getRepositoriesMock.mockResolvedValue([
       {
         id: "repo-1",
@@ -416,30 +410,7 @@ describe("GET /integrations/github/repositories", () => {
     expect(getPublicRepositoriesMock).toHaveBeenCalledWith("wrong-org");
   });
 
-  it("omits public repositories when the feature flag is disabled", async () => {
-    isPublicGithubReposEnabledMock.mockResolvedValue(false);
-
-    const response = await GET(
-      request({ token: "clerk-session" }),
-      EMPTY_CONTEXT
-    );
-    const body = await response.json();
-
-    expect(response.status).toBe(200);
-    expect(getRepositoriesMock).toHaveBeenCalledWith("org-1");
-    expect(getPublicRepositoriesMock).not.toHaveBeenCalled();
-    expect(body.data).toEqual([
-      expect.objectContaining({
-        id: "repo-1",
-        source: GitHubRepositorySource.Installation,
-      }),
-    ]);
-  });
-
   it("serves verified observed repositories under their own source", async () => {
-    // PLN-1775 M7. `observed` is NOT reported as `installation`: the id resolves
-    // through a user credential, not an App installation, and a consumer that
-    // routes on `source` has to be able to tell the two lanes apart.
     getRepositoriesMock.mockResolvedValue([]);
     getPublicRepositoriesMock.mockResolvedValue([]);
     getObservedRepositoriesMock.mockResolvedValue([

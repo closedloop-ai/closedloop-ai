@@ -1,12 +1,3 @@
-/**
- * reset-counts.ts — the org-scoped row census behind reset verification.
- *
- * Split out of `reset.ts` (ISS-6317). Counting what a reset WOULD remove, and
- * what survived it, is a distinct responsibility from performing the deletes:
- * it issues only `count` reads, is safe to run at any time, and its per-model
- * list changes whenever the schema gains an org-scoped table.
- */
-
 import type { ResetClient, ResetModelCount, ResetScope } from "./reset";
 
 export async function getResetModelCounts(
@@ -26,40 +17,6 @@ export async function getResetModelCounts(
     {
       name: "OAuthRefreshToken",
       query: prisma.oAuthRefreshToken.count({ where: { organizationId } }),
-    },
-    {
-      name: "UserPublicKey",
-      query: prisma.userPublicKey.count({ where: { organizationId } }),
-    },
-    {
-      name: "ComputeTargetHealthCheck",
-      query: prisma.computeTargetHealthCheck.count({
-        where: { organizationId },
-      }),
-    },
-    {
-      name: "DesktopCommandEvent",
-      query: prisma.desktopCommandEvent.count({
-        where: { commandId: { in: scope.desktopCommandIds } },
-      }),
-    },
-    {
-      name: "LoopExecutionCredentialConsumption",
-      query: prisma.loopExecutionCredentialConsumption.count({
-        where: {
-          OR: [
-            { commandId: { in: scope.desktopCommandIds } },
-            { loopId: { in: scope.loopIds } },
-            { computeTargetId: { in: scope.computeTargetIds } },
-          ],
-        },
-      }),
-    },
-    {
-      name: "DesktopCommand",
-      query: prisma.desktopCommand.count({
-        where: { id: { in: scope.desktopCommandIds } },
-      }),
     },
     {
       name: "AgentSessionEvent",
@@ -161,24 +118,6 @@ export async function getResetModelCounts(
       }),
     },
     {
-      name: "TagLoop",
-      query: prisma.tagLoop.count({ where: { tagId: { in: scope.tagIds } } }),
-    },
-    {
-      name: "JudgeHumanScore",
-      query: prisma.judgeHumanScore.count({ where: { organizationId } }),
-    },
-    {
-      name: "JudgeScore",
-      query: prisma.judgeScore.count({
-        where: { evaluation: { organizationId } },
-      }),
-    },
-    {
-      name: "ArtifactEvaluation",
-      query: prisma.artifactEvaluation.count({ where: { organizationId } }),
-    },
-    {
       name: "ArtifactRating",
       query: prisma.artifactRating.count({ where: { organizationId } }),
     },
@@ -203,12 +142,6 @@ export async function getResetModelCounts(
     {
       name: "ArtifactLink",
       query: prisma.artifactLink.count({ where: { organizationId } }),
-    },
-    {
-      name: "DocumentGenerationStatusDismissal",
-      query: prisma.documentGenerationStatusDismissal.count({
-        where: { artifactId: { in: scope.artifactIds } },
-      }),
     },
     {
       name: "DocumentVersion",
@@ -256,19 +189,6 @@ export async function getResetModelCounts(
       name: "DocumentDetail",
       query: prisma.documentDetail.count({
         where: { artifactId: { in: scope.documentDetailIds } },
-      }),
-    },
-    { name: "Loop", query: prisma.loop.count({ where: { organizationId } }) },
-    {
-      name: "LoopEvent",
-      query: prisma.loopEvent.count({
-        where: { loopId: { in: scope.loopIds } },
-      }),
-    },
-    {
-      name: "LoopTokenRefresh",
-      query: prisma.loopTokenRefresh.count({
-        where: { loopId: { in: scope.loopIds } },
       }),
     },
     {
@@ -344,23 +264,6 @@ export async function getResetModelCounts(
       }),
     },
     { name: "Agent", query: prisma.agent.count({ where: { organizationId } }) },
-    // CatalogItem supersedes Agent (T-21.1): count org-custom items for this org.
-    {
-      name: "CatalogItemVersion",
-      query: prisma.catalogItemVersion.count({
-        where: { catalogItemId: { in: scope.catalogItemIds } },
-      }),
-    },
-    {
-      name: "CatalogItem",
-      query: prisma.catalogItem.count({
-        where: { id: { in: scope.catalogItemIds } },
-      }),
-    },
-    {
-      name: "RepoBootstrapConfig",
-      query: prisma.repoBootstrapConfig.count({ where: { organizationId } }),
-    },
     {
       name: "SlugCounter",
       query: prisma.slugCounter.count({ where: { organizationId } }),

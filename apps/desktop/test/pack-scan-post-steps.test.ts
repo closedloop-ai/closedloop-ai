@@ -1,17 +1,3 @@
-/**
- * @file pack-scan-post-steps.test.ts
- * @description Pins the wiring that BOTH db-host store ops (`packScanner.run`
- * and `packScanner.apply`) share: after a pack scan settles, the post-steps run
- * harness-native installed-plugin discovery (FEA-4094) and, since ISS-6094, the
- * pack→plugin projection plus the `agent_components.pack_id` backfill. Those
- * units are covered directly in component-scanner-installed-plugins.test.ts and
- * plugin-child-kind-parity.test.ts; this test guards that the settle path
- * actually invokes them, so a wiring regression that leaves a step dead in
- * production is caught (PR #3693 review — whitlockk; PR #4916 review — codex).
- *
- * Both store ops call `runPackScanPostSteps(db.prisma)`, so exercising that one
- * helper against a real test store proves the registered paths reach discovery.
- */
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -86,10 +72,6 @@ test("runPackScanPostSteps: settle path discovers installed MCP servers", async 
   const prev = process.env.CLAUDE_HOME;
   const hadCodexHome = Object.hasOwn(process.env, "CODEX_HOME");
   const prevCodexHome = process.env.CODEX_HOME;
-  // `discoverMcpServersFromDefaults` reads `~/.claude.json` beside `~/.claude`,
-  // so point CLAUDE_HOME at `<tmp>/.claude` and seed the sibling config. It also
-  // scans the Codex config — isolate CODEX_HOME to an empty temp dir so the
-  // operator's real Codex MCP config can't leak rows into this assertion.
   const home = await mkdtemp(path.join(os.tmpdir(), "cl-post-steps-mcp-"));
   process.env.CLAUDE_HOME = path.join(home, ".claude");
   process.env.CODEX_HOME = path.join(home, ".codex");
@@ -133,16 +115,6 @@ test("runPackScanPostSteps: settle path discovers installed MCP servers", async 
   }
 });
 
-// ---------------------------------------------------------------------------
-// ISS-5274 — `skipDefinitionContent` drops the recursive walk, nothing else.
-// ---------------------------------------------------------------------------
-
-/**
- * Seed a Claude home holding a skill that a walk WOULD find, and return a
- * cleanup. The proof that the walk did or did not run is DB state alone — an
- * `agent_components` row for that skill — so no module spy is needed and the
- * test cannot pass by asserting on scaffolding.
- */
 async function seedWalkableSkill(): Promise<{
   restore: () => Promise<void>;
 }> {
@@ -220,14 +192,8 @@ test("runPackScanPostSteps: skipDefinitionContent writes no definition rows but 
 
     await runPackScanPostSteps(prisma, { skipDefinitionContent: true });
 
-    // The walk is what `packScanner.apply` must NOT do — the coordinator drives
-    // it in the compute worker instead. A row here would mean the recursive
-    // readdirSync sweep ran on the db-host after all, which is the entire cost
-    // ISS-5274 removes.
     assert.deepEqual(await skillRows(prisma), []);
 
-    // …and only that step is dropped. MCP discovery is a bounded config read,
-    // not a recursive walk, so it must still run on this path.
     const mcp = await prisma.client.$queryRawUnsafe<
       Array<{ componentKey: string | null }>
     >(
@@ -246,15 +212,6 @@ test("runPackScanPostSteps: skipDefinitionContent writes no definition rows but 
   }
 });
 
-// ---------------------------------------------------------------------------
-// ISS-6094 — the settle path must reach the plugin projection + pack_id backfill.
-// ---------------------------------------------------------------------------
-
-/**
- * Point CLAUDE_HOME/CODEX_HOME at empty temp dirs so the operator's real
- * registry and MCP config cannot write rows into these assertions, and so the
- * only `agent_components` rows are the ones this test seeds.
- */
 async function isolateHarnessHomes(): Promise<{
   restore: () => Promise<void>;
 }> {
@@ -282,14 +239,6 @@ async function isolateHarnessHomes(): Promise<{
   };
 }
 
-/**
- * ISS-6094 wiring guard. `projectPacksToComponents` — the ONLY writer of
- * `agent_components.pack_id` on a child row, and therefore the only thing that
- * makes a plugin usage rollup non-zero — had no production caller at all: it was
- * invoked solely by its own unit test, so widening its kind list changed nothing
- * a user could see. Delete the call from `runPackScanPostSteps` and this test
- * fails on the NULL `pack_id`, exactly as production did.
- */
 test("runPackScanPostSteps: settle path projects packs and stamps child pack_id", async () => {
   const { restore } = await isolateHarnessHomes();
   const { prisma, close } = await openTestPrisma();

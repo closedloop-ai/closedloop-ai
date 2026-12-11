@@ -54,9 +54,6 @@ const authCodeStore = new Map<
     createdAt: Date;
   }
 >();
-// Keys the API reports as having an unresolvable stored scope set. The
-// remote refusal is the only way this server can learn that reason, so
-// tests opt a key in rather than the mock guessing it (ISS-4905).
 const unresolvableScopeKeys = new Set<string>();
 const refreshTokenStore = new Map<
   string,
@@ -96,10 +93,6 @@ let forceNextRefreshCreateFailure = false;
 vi.mock("../api-client.js", () => {
   return {
     verifyApiKey: verifyApiKeyMock,
-    // Mirror the real module: `verifyApiKeyDetailed` is the source of truth and
-    // `verifyApiKey` collapses it, so deriving one from the other keeps the
-    // mock from producing a pair the production module never could. Throwing
-    // still propagates, which is what drives the local-verification fallback.
     verifyApiKeyDetailed: async (plaintextKey: string) => {
       if (unresolvableScopeKeys.has(plaintextKey)) {
         return { status: ApiKeyVerificationStatus.UnresolvableScopes };
@@ -114,12 +107,6 @@ vi.mock("../api-client.js", () => {
   };
 });
 
-// index.ts routes structured diagnostic logs (logMcpEvent → log.info) and
-// warnings (log.warn) through @repo/observability/log (FEA-3661). The logger
-// captures console refs at module-init, so a console spy installed later can't
-// observe them — assert on the mocked logger. logMcpEvent passes its formatted
-// "[mcp] <event> …" string as the first arg, so the same `.mock.calls[i][0]`
-// content filters used against console still apply.
 const { logInfo, logWarn } = vi.hoisted(() => ({
   logInfo: vi.fn(),
   logWarn: vi.fn(),
@@ -134,8 +121,6 @@ vi.mock("@repo/observability/log", () => ({
   },
 }));
 
-// Return the shared logger mock after clearing it, so per-test call filters see
-// only calls made during that test (drop-in for the old vi.spyOn(console, …)).
 function logInfoSpy(): typeof logInfo {
   logInfo.mockClear();
   return logInfo;
@@ -144,6 +129,23 @@ function logWarnSpy(): typeof logWarn {
   logWarn.mockClear();
   return logWarn;
 }
+
+vi.mock("@repo/database/api-key-authorization", async (importOriginal) => {
+  const actual =
+    await importOriginal<
+      typeof import("@repo/database/api-key-authorization")
+    >();
+  const { storedKeyAuthorization } = await import(
+    "./fixtures/stored-key-authorization.js"
+  );
+  return {
+    ...actual,
+    readApiKeyAuthorization: storedKeyAuthorization(
+      actual.ApiKeyAuthorizationStatus,
+      () => apiKeyStore.values()
+    ),
+  };
+});
 
 vi.mock("@repo/database", () => {
   const dbMock = {
@@ -493,38 +495,7 @@ vi.mock("@repo/database", () => {
       ),
     },
     apiKey: {
-      findFirst: vi.fn(
-        ({
-          where,
-        }: {
-          where: {
-            keyHash: string;
-            revokedAt: null;
-            OR: Array<{ expiresAt: null } | { expiresAt: { gt: Date } }>;
-          };
-        }) => {
-          const now = new Date();
-          for (const record of apiKeyStore.values()) {
-            if (record.keyHash !== where.keyHash) {
-              continue;
-            }
-            if (record.revokedAt !== null) {
-              continue;
-            }
-            if (record.expiresAt !== null && record.expiresAt <= now) {
-              continue;
-            }
-            return {
-              id: record.id,
-              userId: record.userId,
-              organizationId: record.organizationId,
-              scopes: record.scopes,
-            };
-          }
-          return null;
-        }
-      ),
-      update: vi.fn(() => ({})),
+      updateMany: vi.fn(() => ({ count: 1 })),
     },
   };
 
@@ -587,8 +558,6 @@ function codeChallengeFor(verifier: string): string {
     .replace(/=+$/g, "");
 }
 
-// Mirrors getTokenFingerprint() in ../index.ts: authorization codes are stored
-// and looked up by their SHA-256 hex fingerprint, not the raw value.
 function fingerprintOf(code: string): string {
   return createHash("sha256").update(code, "utf8").digest("hex");
 }
@@ -659,10 +628,6 @@ beforeEach(() => {
 });
 
 describe("OAuth endpoints", () => {
-  /**
-   * Helper: issue an auth code and exchange it for tokens.
-   * Returns the refresh_token for use in subsequent refresh tests.
-   */
   async function obtainRefreshToken(): Promise<string> {
     const verifier = `pkce-${Math.random().toString(36).slice(2, 10)}`;
     const challenge = codeChallengeFor(verifier);
@@ -845,11 +810,6 @@ describe("OAuth endpoints", () => {
     expect(retryRes.statusCode).toBe(200);
   });
 
-  // ISS-4905: an unresolvable stored scope set is the KEY OWNER's problem, not
-  // the client's. Revoking the refresh-token family here would destroy working
-  // credentials on every device without touching the row that is actually
-  // broken, and it is exactly what happened while the refusal arrived as a
-  // generic 401.
   it("refuses a refresh rotation for an unresolvable key without revoking the family", async () => {
     const refreshToken = await obtainRefreshToken();
     const familyIds = new Set(
@@ -881,7 +841,6 @@ describe("OAuth endpoints", () => {
     expect(json.error_description).toBe(UNRESOLVABLE_KEY_SCOPES_DESCRIPTION);
     expect(refreshRes.body).not.toContain("access_token");
 
-    // The family survives: fix the key, and the same refresh token still works.
     for (const record of refreshTokenStore.values()) {
       expect(record.revokedAt).toBeNull();
     }
@@ -1019,8 +978,6 @@ describe("OAuth endpoints", () => {
     expect(rotateRes.statusCode).toBe(200);
     const second = JSON.parse(rotateRes.body) as { refresh_token: string };
 
-    // Push the revoked token's revokedAt outside the grace period so the
-    // replay triggers family revocation rather than the grace-period path.
     const firstFingerprint = createHash("sha256")
       .update(first.refresh_token, "utf8")
       .digest("hex");
@@ -1103,7 +1060,6 @@ describe("OAuth endpoints", () => {
     expect(tokenRes.statusCode).toBe(200);
     const first = JSON.parse(tokenRes.body) as { refresh_token: string };
 
-    // Rotate the first refresh token (simulates the first concurrent caller)
     const rotateBody = new URLSearchParams({
       grant_type: "refresh_token",
       client_id: "closedloop-mcp",
@@ -1119,8 +1075,6 @@ describe("OAuth endpoints", () => {
     await handleOAuthToken(rotateReq, asServerResponse(rotateRes));
     expect(rotateRes.statusCode).toBe(200);
 
-    // Replay the original token immediately (within grace period).
-    // This simulates the second concurrent caller.
     const consoleSpy = logInfoSpy();
     const replayReq = createMockRequest({
       method: "POST",
@@ -1131,7 +1085,6 @@ describe("OAuth endpoints", () => {
     const replayRes = createMockResponse();
     await handleOAuthToken(replayReq, asServerResponse(replayRes));
 
-    // Grace period: should succeed with a new access token and refresh token
     expect(replayRes.statusCode).toBe(200);
     const graceJson = JSON.parse(replayRes.body) as {
       access_token: string;
@@ -1148,7 +1101,6 @@ describe("OAuth endpoints", () => {
     expect(graceJson.refresh_token_expires_in).toBeGreaterThan(0);
     expect(graceJson.scope).toBe("read");
 
-    // Verify that the concurrent refresh event was logged
     const concurrentLogs = consoleSpy.mock.calls.filter(
       (call) =>
         typeof call[0] === "string" &&
@@ -2043,9 +1995,6 @@ describe("OAuth endpoints", () => {
     const res = createMockResponse();
     const handled = await dispatchHttpRequestFn(req, asServerResponse(res));
     expect(handled).toBe(true);
-    // In this mocked HTTP harness, MCP transport returns 400 for protocol-level
-    // handshake semantics. This assertion verifies auth/body-limit checks pass and
-    // request reaches transport handling.
     expect(res.statusCode).not.toBe(401);
     expect(res.statusCode).not.toBe(413);
   });
@@ -2163,7 +2112,6 @@ describe("OAuth endpoints", () => {
     it("produces exactly one structured failure log with reason=expired for expired token", async () => {
       const refreshToken = await obtainRefreshToken();
 
-      // Expire the token by setting its expiresAt in the past
       const fingerprint = createHash("sha256")
         .update(refreshToken, "utf8")
         .digest("hex");
@@ -2204,7 +2152,6 @@ describe("OAuth endpoints", () => {
     it("produces exactly one structured failure log with reason=reuse_detected for token reuse", async () => {
       const refreshToken = await obtainRefreshToken();
 
-      // Rotate once so the original becomes revoked
       const rotateBody = new URLSearchParams({
         grant_type: "refresh_token",
         client_id: "closedloop-mcp",
@@ -2220,8 +2167,6 @@ describe("OAuth endpoints", () => {
       await handleOAuthToken(rotateReq, asServerResponse(rotateRes));
       expect(rotateRes.statusCode).toBe(200);
 
-      // Push revokedAt outside the grace period so the replay triggers
-      // family revocation instead of the concurrent-refresh grace path.
       const fingerprint = createHash("sha256")
         .update(refreshToken, "utf8")
         .digest("hex");
@@ -2230,7 +2175,6 @@ describe("OAuth endpoints", () => {
         revokedEntry.revokedAt = new Date(Date.now() - 15_000);
       }
 
-      // Now replay the original token -- reuse detection
       const consoleSpy = logInfoSpy();
 
       const replayReq = createMockRequest({
@@ -2289,7 +2233,6 @@ describe("OAuth endpoints", () => {
       const refreshToken = await obtainRefreshToken();
       const consoleSpy = logInfoSpy();
 
-      // Successful refresh
       const refreshBody = new URLSearchParams({
         grant_type: "refresh_token",
         client_id: "closedloop-mcp",
@@ -2311,7 +2254,6 @@ describe("OAuth endpoints", () => {
         refresh_token: string;
       };
 
-      // Collect all logged strings during the refresh
       const allLoggedText = consoleSpy.mock.calls
         .filter(
           (call) =>
@@ -2320,7 +2262,6 @@ describe("OAuth endpoints", () => {
         .map((call) => call[0] as string)
         .join("\n");
 
-      // Verify no raw token or API key values appear in log output
       expect(allLoggedText).not.toContain(refreshToken);
       expect(allLoggedText).not.toContain(refreshJson.access_token);
       expect(allLoggedText).not.toContain(refreshJson.refresh_token);
@@ -2333,10 +2274,6 @@ describe("OAuth endpoints", () => {
   });
 
   describe("non-fatal API verification during refresh", () => {
-    /**
-     * Helper: populate the apiKeyStore so that `verifyApiKeyLocally` can
-     * resolve "sk_live_valid" without hitting the upstream API.
-     */
     function seedLocalApiKeyStore(): void {
       const keyHash = createHash("sha256")
         .update("sk_live_valid", "utf8")
@@ -2356,10 +2293,8 @@ describe("OAuth endpoints", () => {
     it("refresh succeeds when verifyApiKey throws a network error (falls back to local verification)", async () => {
       const refreshToken = await obtainRefreshToken();
 
-      // Seed the local API key store so verifyApiKeyLocally can resolve the key
       seedLocalApiKeyStore();
 
-      // Make verifyApiKey throw (simulating a network error) for all subsequent calls
       verifyApiKeyMock.mockImplementation(() => {
         throw new Error("ECONNREFUSED: upstream API unreachable");
       });
@@ -2379,7 +2314,6 @@ describe("OAuth endpoints", () => {
       const refreshRes = createMockResponse();
       await handleOAuthToken(refreshReq, asServerResponse(refreshRes));
 
-      // The refresh should succeed because the local fallback resolves the key
       expect(refreshRes.statusCode).toBe(200);
       const refreshJson = JSON.parse(refreshRes.body) as {
         access_token: string;
@@ -2394,7 +2328,6 @@ describe("OAuth endpoints", () => {
     it("refresh fails and revokes the token family when verifyApiKey returns null (explicit rejection)", async () => {
       const refreshToken = await obtainRefreshToken();
 
-      // Make verifyApiKey return null (API key explicitly rejected/revoked)
       verifyApiKeyMock.mockReturnValue(null);
 
       const consoleSpy = logInfoSpy();
@@ -2413,12 +2346,10 @@ describe("OAuth endpoints", () => {
       const refreshRes = createMockResponse();
       await handleOAuthToken(refreshReq, asServerResponse(refreshRes));
 
-      // The refresh should fail
       expect(refreshRes.statusCode).toBe(400);
       const refreshJson = JSON.parse(refreshRes.body) as { error: string };
       expect(refreshJson.error).toBe("invalid_grant");
 
-      // Verify the failure log has reason=api_rejected
       const failureLogs = consoleSpy.mock.calls.filter(
         (call) =>
           typeof call[0] === "string" &&
@@ -2427,16 +2358,12 @@ describe("OAuth endpoints", () => {
       expect(failureLogs).toHaveLength(1);
       expect(failureLogs[0][0]).toContain("reason=api_rejected");
 
-      // Verify the token family was revoked: attempting to use any token in
-      // the same family should also fail. Obtain the familyId from the
-      // refresh token record in our store.
       const fingerprint = createHash("sha256")
         .update(refreshToken, "utf8")
         .digest("hex");
       const record = refreshTokenStore.get(fingerprint);
       expect(record).toBeTruthy();
 
-      // All tokens in the family should be revoked
       const familyTokens = [...refreshTokenStore.values()].filter(
         (entry) => entry.familyId === record?.familyId
       );
@@ -2450,10 +2377,8 @@ describe("OAuth endpoints", () => {
     it("transient API verification failures produce warning-level logs", async () => {
       const refreshToken = await obtainRefreshToken();
 
-      // Seed the local API key store so the fallback succeeds
       seedLocalApiKeyStore();
 
-      // Make verifyApiKey throw (simulating a transient network failure)
       verifyApiKeyMock.mockImplementation(() => {
         throw new Error("ETIMEDOUT: upstream API timed out");
       });
@@ -2477,7 +2402,6 @@ describe("OAuth endpoints", () => {
       await handleOAuthToken(refreshReq, asServerResponse(refreshRes));
       expect(refreshRes.statusCode).toBe(200);
 
-      // Verify console.warn was called with the fallback warning
       const warnCalls = consoleWarnSpy.mock.calls.filter(
         (call) =>
           typeof call[0] === "string" &&
@@ -2487,7 +2411,6 @@ describe("OAuth endpoints", () => {
       );
       expect(warnCalls.length).toBeGreaterThanOrEqual(1);
 
-      // Verify the structured "oauth-refresh-api-fallback" event was logged
       const fallbackLogs = consoleLogSpy.mock.calls.filter(
         (call) =>
           typeof call[0] === "string" &&

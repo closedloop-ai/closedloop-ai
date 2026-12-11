@@ -59,9 +59,6 @@ describe("isValidBranchName", () => {
   });
 
   describe("ISS-8751: git check-ref-format slash rules", () => {
-    // A ref can neither begin nor end with `/`, nor hold consecutive slashes.
-    // Only the trailing case was covered, so an absolute path passed as a branch
-    // name and `git worktree add --detach /tmp/x` minted `branch::/tmp/x`.
     const invalid = [
       "/tmp/nrev-emergent-emma-1-93305",
       "/main",
@@ -103,8 +100,6 @@ describe("isValidBranchName", () => {
   });
 
   describe("FEA-2531 hardening: shell/quoting debris and git-invalid names", () => {
-    // The first three are literal phantom branches minted from real desktop
-    // data before the quote-aware extractor fix; validation is the backstop.
     const debris = [
       "feat/x'",
       "feat/x','git",

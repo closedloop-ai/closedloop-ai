@@ -56,24 +56,10 @@ describe("list-tags MCP tool", () => {
 
     expect(description).toContain("tag-artifact");
     expect(description).toContain("untag-artifact");
-    // list-tags is the discovery entry point, so it must also disclose that
-    // writing a tag reaches GitHub and that removing it does not undo that.
     expect(description).toContain("GitHub");
     expect(description).toContain("does NOT retract");
   });
 
-  // ISS-6967 exists because an agent concluded from a tool surface that tags
-  // were not a concept. A description that calls a 25-item slice "every tag"
-  // invites the same wrong conclusion one level down — "no DSP tag exists" —
-  // so the description must name itself a page and say how to exhaust it.
-  //
-  // TAG_LIST_DEFAULT_LIMIT/TAG_LIST_MAX_LIMIT (25/100) are the constants
-  // list-tags.ts actually reads. They currently equal the old tool-utils
-  // DEFAULT_PAGE_LIMIT/MAX_PAGE_LIMIT (also 25/100) they replaced, so this
-  // assertion is honest about the constant it names but cannot, by itself,
-  // distinguish "reads TAG_LIST_*" from "still reads the retired pair and got
-  // lucky" while the two happen to coincide — it becomes meaningful the
-  // moment either pair's values diverge.
   it("calls itself a page and tells the caller to exhaust hasMore", () => {
     const { registerTool } = harness(apiClient);
     const { description } = registeredToolConfig(registerTool);
@@ -101,10 +87,6 @@ describe("list-tags MCP tool", () => {
     });
   });
 
-  // ISS-7461: the whole point of the rewrite is that this tool no longer
-  // fetches the org's entire tag catalogue and slices it in memory — the
-  // bounds travel to the server as query params. If a revert dropped the
-  // params, `get` would go back to being called with just "/tags".
   it("forwards limit, offset, includeTotal, and search as the query argument", async () => {
     get.mockResolvedValue({ items: [], total: 0, hasMore: false });
     const { handler } = harness(apiClient);
@@ -119,11 +101,6 @@ describe("list-tags MCP tool", () => {
     });
   });
 
-  // Regression pin for buildPaginatedPayload's `page` mode: a server that
-  // already sliced the page must not be re-sliced. Re-applying
-  // `.slice(offset, offset + limit)` to a 2-row page requested at offset=25
-  // yields an empty array, which would silently truncate every page after
-  // the first.
   it("returns a middle page from the envelope without re-slicing", async () => {
     get.mockResolvedValue({
       items: [
@@ -143,12 +120,6 @@ describe("list-tags MCP tool", () => {
     expect(payload.items).toHaveLength(2);
     expect(payload.total).toBe(57);
     expect(payload.hasMore).toBe(true);
-    // Advances by the requested PAGE SIZE, not by how many rows survived
-    // shaping. The server skipped `limit` rows to build this page, so a short
-    // page means rows were dropped locally, not that the window was smaller —
-    // advancing by 2 would re-read 23 rows the caller already has, and a
-    // fully-dropped page would leave nextOffset === offset with hasMore true,
-    // which never terminates for an agent paging until hasMore is false.
     expect(payload.nextOffset).toBe(50);
   });
 
@@ -168,9 +139,6 @@ describe("list-tags MCP tool", () => {
     expect(payload.nextOffset).toBeNull();
   });
 
-  // Legacy skew: an old API ignores every query param and answers with the
-  // whole catalogue as a bare array. Without a local filter this would hand
-  // an agent an unfiltered page presented as search results.
   it("filters a legacy bare-array response by search locally", async () => {
     get.mockResolvedValue([
       { id: TAG_ID, name: "dsp-rollout", color: TagColor.Green },
@@ -208,10 +176,6 @@ describe("list-tags MCP tool", () => {
     expect(payload.nextOffset).toBe(2);
   });
 
-  // The catalogue must not hide a tag whose colour is outside the palette:
-  // `readTagSummaries` would drop it, which would make the tag unmatchable by
-  // name and therefore impossible to apply. This case fails if someone swaps
-  // the bespoke shaper for that helper.
   it("keeps a tag whose color is outside the palette", async () => {
     get.mockResolvedValue([
       { id: TAG_ID, name: "legacy", color: "chartreuse" },

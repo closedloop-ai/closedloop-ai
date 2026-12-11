@@ -1,10 +1,5 @@
 import { afterEach, beforeEach } from "vitest";
 
-// Radix dropdown/select primitives drive open state through pointer-capture
-// APIs jsdom does not implement, so a real click-to-open interaction throws
-// without these. They are installed per-test and removed afterwards: leaving
-// them on `Element.prototype` would let a later suite depend on an API jsdom
-// lacks and still pass (AGENTS.md — restore mutated browser globals).
 const POINTER_CAPTURE_SHIMS = {
   hasPointerCapture: () => false,
   setPointerCapture: () => undefined,

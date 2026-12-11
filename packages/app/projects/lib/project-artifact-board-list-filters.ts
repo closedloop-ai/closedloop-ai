@@ -4,6 +4,7 @@ import { ArtifactDateField } from "@repo/api/src/types/artifact-date-filter";
 import { BranchStatus } from "@repo/api/src/types/branch";
 import { Priority } from "@repo/api/src/types/common";
 import { DocumentStatus, IssueStatus } from "@repo/api/src/types/document";
+import type { PriorityFilterValue } from "@repo/api/src/types/priority-filter";
 import {
   PROJECT_ARTIFACT_BOARD_UNASSIGNED_FILTER,
   type ProjectArtifactBoardCustomFieldRange,
@@ -13,6 +14,7 @@ import {
   type ProjectArtifactBoardKindStatus,
   ProjectArtifactBoardStatusMatch,
 } from "@repo/api/src/types/project-artifact-board-page";
+import { PRIORITY_UNSET_VALUE } from "@repo/api/src/types/search-query";
 import {
   LEGACY_WAITING_WIRE_STATUS,
   SESSION_STATUS,
@@ -28,37 +30,39 @@ import {
   type ArtifactDateDimension,
   withinArtifactDateDimension,
 } from "@repo/app/shared/components/generic-artifact-surface/preview/components/artifact-date-dimension";
+import { ARTIFACT_GROUP_NO_VALUE } from "@repo/app/shared/components/generic-artifact-surface/preview/components/artifact-list-grouping";
 import {
   type ArtifactFilters,
+  type ArtifactListColumnExtension,
   type CustomFieldFilter,
   RELATED_SESSIONS_COLUMN_ID,
   updatedPresetMinutes,
 } from "@repo/app/shared/components/generic-artifact-surface/preview/components/artifact-list-model";
+
 import { UNASSIGNED_ASSIGNEE_LABEL } from "@repo/app/shared/lib/user-utils";
 import { useRef } from "react";
 
-/** The portable project list's toolbar state the board reads. */
+export function projectArtifactRangeColumnIds(
+  columns: readonly ArtifactListColumnExtension[]
+): ReadonlySet<string> {
+  return new Set(
+    columns
+      .filter((column) => column.filterRange !== undefined)
+      .map((column) => column.id)
+  );
+}
+
 export type ProjectBoardListToolbar = {
-  /** Custom-field columns the list filters by range rather than by label. */
   customFieldRangeColumnIds: ReadonlySet<string>;
   dateDimension: ArtifactDateDimension;
   extensionFilters: Readonly<Record<string, CustomFieldFilter>>;
   filters: ArtifactFilters;
-  search: string;
 };
 
-/** The list's priority column id, whose filter the board applies. */
 export const PROJECT_LIST_PRIORITY_COLUMN_ID = "priority";
 
-/** The list's Parent column id. */
 export const PROJECT_LIST_PARENT_COLUMN_ID = "parent";
 
-/**
- * ISS-12929: the portable project list's toolbar filters and search as the
- * board route's filters, so its board shows what its list shows. Each facet
- * keeps the list predicate's meaning (`useArtifactListShellDerived`).
- * Undefined when nothing narrows.
- */
 export function projectBoardListFilters(
   toolbar: ProjectBoardListToolbar,
   now: Date
@@ -70,9 +74,6 @@ export function projectBoardListFilters(
     const boardKind = BOARD_KIND_BY_GENERIC_KIND[kind];
     return boardKind ? [boardKind] : [];
   });
-  const search = toolbar.search.trim();
-  // A kind selection the board cannot express keeps nothing, as it does in
-  // the list, rather than narrowing nothing.
   let kindStatuses: ProjectArtifactBoardKindStatus[] | undefined;
   if (filters.kinds.length > 0 && kinds.length === 0) {
     kindStatuses = [];
@@ -91,18 +92,17 @@ export function projectBoardListFilters(
       : {}),
     ...(dateWindow ? { dateWindow } : {}),
     ...(filters.favoritesOnly ? { favoritesOnly: true } : {}),
+    ...(filters.hideCompleted ? { hideCompletedItems: true } : {}),
     ...(priorities.length > 0 ? { anyKindPriorities: priorities } : {}),
     ...(filters.tags.length > 0 ? { anyKindTagIds: filters.tags } : {}),
     ...(kinds.length > 0 ? { kinds } : {}),
     ...(kindStatuses ? { kindStatuses } : {}),
     ...(filters.mineOnly ? { mineOnly: true } : {}),
-    ...(search ? { slugOrTitle: search } : {}),
     ...columnFilters(toolbar),
   };
   return Object.keys(board).length > 0 ? board : undefined;
 }
 
-/** {@link projectBoardListFilters} resolved once per toolbar selection. */
 export function useProjectBoardListFilters(
   toolbar: ProjectBoardListToolbar | undefined
 ): ProjectArtifactBoardFilters | undefined {
@@ -112,7 +112,6 @@ export function useProjectBoardListFilters(
         toolbar.filters,
         toolbar.extensionFilters,
         toolbar.dateDimension.present ? toolbar.dateDimension.range : null,
-        toolbar.search.trim(),
       ])
     : "";
   const resolved = useRef<{
@@ -128,12 +127,6 @@ export function useProjectBoardListFilters(
   return resolved.current.value;
 }
 
-/**
- * The selected status keys as stored statuses per kind, decided by the list's
- * own matcher over each kind's vocabulary. An off-vocabulary status is tested
- * through a sentinel no row stores: when it matches, the kind keeps every
- * status except the known ones that do not.
- */
 export function boardKindStatuses(
   keys: readonly string[]
 ): ProjectArtifactBoardKindStatus[] {
@@ -177,11 +170,6 @@ export function boardKindStatuses(
   );
 }
 
-/**
- * The Parent, Related Sessions and custom-field column filters, each as
- * `matchesExtensionFilters` reads it: a range column by its bounds only, any
- * other column by its selected values.
- */
 function columnFilters(
   toolbar: ProjectBoardListToolbar
 ): Pick<
@@ -217,7 +205,6 @@ function columnFilters(
   };
 }
 
-/** A range column's bounds, or null when neither is set. */
 function customFieldRange(
   fieldId: string,
   filter: CustomFieldFilter
@@ -232,7 +219,6 @@ function customFieldRange(
   };
 }
 
-/** The stricter of the Updated filter and the date range control. */
 function updatedWindow(toolbar: ProjectBoardListToolbar, now: Date) {
   const windows = [
     updatedPresetMinutes(toolbar.filters.updatedPreset),
@@ -248,7 +234,6 @@ function updatedWindow(toolbar: ProjectBoardListToolbar, now: Date) {
   };
 }
 
-/** The range control's window in minutes, or null when it narrows nothing. */
 function dateDimensionMinutes(dimension: ArtifactDateDimension): number | null {
   if (
     !dimension.present ||
@@ -261,15 +246,15 @@ function dateDimensionMinutes(dimension: ArtifactDateDimension): number | null {
 
 function selectedPriorities(
   extensionFilters: Readonly<Record<string, CustomFieldFilter>>
-): Priority[] {
+): PriorityFilterValue[] {
   const values =
     extensionFilters[PROJECT_LIST_PRIORITY_COLUMN_ID]?.selectedValues ?? [];
-  return Object.values(Priority).filter((priority) =>
-    values.includes(priority)
-  );
+  return [
+    ...Object.values(Priority).filter((priority) => values.includes(priority)),
+    ...(values.includes(ARTIFACT_GROUP_NO_VALUE) ? [PRIORITY_UNSET_VALUE] : []),
+  ];
 }
 
-/** Never a stored status: stands in for every off-vocabulary value. */
 const OFF_VOCABULARY_STATUS = "\u0000off-vocabulary";
 
 const BOARD_KIND_BY_GENERIC_KIND: Record<
@@ -316,3 +301,20 @@ const BOARD_STATUS_VOCABULARIES: readonly {
     statuses: [],
   },
 ];
+
+/** The list controller's toolbar state as the board and the cost read take it. */
+export function projectBoardListToolbar(
+  controller: Pick<
+    ProjectBoardListToolbar,
+    "dateDimension" | "extensionFilters" | "filters"
+  >,
+  customFieldColumns: readonly ArtifactListColumnExtension[]
+): ProjectBoardListToolbar {
+  return {
+    customFieldRangeColumnIds:
+      projectArtifactRangeColumnIds(customFieldColumns),
+    dateDimension: controller.dateDimension,
+    extensionFilters: controller.extensionFilters,
+    filters: controller.filters,
+  };
+}

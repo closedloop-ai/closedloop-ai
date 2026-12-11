@@ -1,24 +1,3 @@
-/**
- * ISS-10731 — render the findings/survival join as the result a human reads.
- *
- * EVERY VERDICT IS RENDERED ON THE SAME LINES. A positive association, a
- * negative one, a null one and an unmeasurable one all print the same three
- * fields in the same place, because a null or negative result is a successful
- * outcome of this analysis and a renderer that handled the positive case more
- * fully would quietly demote the others.
- *
- * NO BARE RATE. Every percentage printed here is followed by the population it
- * was measured over and the window it was taken at, and the cohort line states
- * how many agents were excluded and why. A reader must never be able to lift a
- * percentage out of this text without its denominator.
- *
- * NO BARE COEFFICIENT EITHER. Every `r` is printed with the confidence interval
- * the verdict was read off, so a direction drawn through five points cannot be
- * quoted as one drawn through five hundred.
- *
- * The anchor is printed first because it is what makes two runs comparable.
- */
-
 import {
   type FindingsSurvivalCorrelation,
   FindingsSurvivalCorrelationVerdict,
@@ -48,10 +27,6 @@ const FINDINGS_SURVIVAL_EXCLUSION_LABEL: Record<
   span_mismatch: "operands gathered over a different span than the window",
 };
 
-/**
- * Name the reviewers that could never report, so the shortfall between
- * reporting and population is not read as silence they are part of.
- */
 function notApplicableNote(notApplicableReviewers: number): string {
   return notApplicableReviewers === 0
     ? ""
@@ -76,24 +51,14 @@ function correlationLine(
   return `${label}: ${correlation.verdict.toUpperCase()} (${coefficient}, ${intervalText(correlation)}, across ${correlation.pairs} agents, null threshold |r| < ${correlation.nullThreshold})`;
 }
 
-/**
- * The interval beside every coefficient, because `r` without it cannot say
- * whether a direction was measured or merely drawn through too few points.
- */
 function intervalText(correlation: FindingsSurvivalCorrelation): string {
   const { interval } = correlation;
   if (interval === undefined) {
     return "no interval at this cohort size";
   }
-  // Written without a percent sign on purpose: a confidence level is not a rate
-  // over a population, and every percentage in this report carries one.
   return `CI [${interval.low.toFixed(3)}, ${interval.high.toFixed(3)}] at ${interval.confidence} confidence`;
 }
 
-/**
- * The question this analysis was built to answer, answered in one sentence
- * whichever way it came out.
- */
 function headline(join: AgentFindingsSurvivalJoin): string {
   const { verdict } = join.volumeControlledCorrelation;
   const scope = `at ${join.correlationWindowDays}d, across ${join.volumeControlledCorrelation.pairs} agents, holding net new lines constant`;
@@ -107,15 +72,12 @@ function headline(join: AgentFindingsSurvivalJoin): string {
     case FindingsSurvivalCorrelationVerdict.Positive:
       return `${FINDINGS_SURVIVAL_QUESTION} POSITIVE association ${scope}. An association is not a cause; the confounds below are why.`;
     default: {
-      // A verdict added later must be given its own sentence here rather than
-      // inheriting whichever arm happened to be last.
       const unhandled: never = verdict;
       throw new Error(`Unhandled correlation verdict: ${String(unhandled)}`);
     }
   }
 }
 
-/** The whole result as text: anchor, cohort, rows, verdict, confounds. */
 export function renderAgentFindingsSurvivalReport(
   join: AgentFindingsSurvivalJoin
 ): string {

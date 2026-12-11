@@ -1,16 +1,3 @@
-/**
- * Unit tests for matchesProductionHostPattern (db-utils.ts)
- *
- * Matching is a plain substring check against PRODUCTION_HOST_PATTERNS
- * (fail-closed: over-reject rather than under-reject). Covers:
- *   - Known production hostnames returning the matched pattern string
- *   - Local / safe hostnames returning null
- *   - DATABASE_URL-only detection (via extracted hostname)
- *   - Production-shaped hosts where the pattern is a leading segment or an
- *     embedded substring (regression coverage for over-narrow matching)
- *   - Edge cases: empty string, bare pattern words, malformed host-like strings
- */
-
 import tls from "node:tls";
 import {
   DbHealthAuthMode,
@@ -29,23 +16,10 @@ import {
 } from "../../../db-utils";
 import { AWS_RDS_CA_BUNDLE } from "../../../rds-ca-bundle";
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-/**
- * Simulates the DATABASE_URL guard path: extract hostname from a URL string
- * then pass it to matchesProductionHostPattern, matching what seed.ts does via
- * `new URL(databaseUrl).hostname`.
- */
 function matchesDatabaseUrl(rawUrl: string): string | null {
   const url = new URL(rawUrl);
   return matchesProductionHostPattern(url.hostname);
 }
-
-// ---------------------------------------------------------------------------
-// 1. Known production hostnames
-// ---------------------------------------------------------------------------
 
 describe("matchesProductionHostPattern — production hostnames", () => {
   it("matches a example-prod hostname", () => {
@@ -96,14 +70,11 @@ describe("matchesProductionHostPattern — production hostnames", () => {
   });
 
   it("returns the first matched pattern when multiple patterns would match", () => {
-    // A hostname with both example-prod (first in list) and .prod. should return example-prod
     const result = matchesProductionHostPattern("db.prod.example-prod");
-    // example-prod is at index 0 in PRODUCTION_HOST_PATTERNS, so it wins
     expect(result).toBe("example-prod");
   });
 
   it("covers all patterns defined in PRODUCTION_HOST_PATTERNS", () => {
-    // Assert every pattern in the constant can actually trigger a match
     const hostPerPattern: Record<string, string> = {
       "example-prod": "db.example-prod",
       ".prod.": "host.prod.example.com",
@@ -121,10 +92,6 @@ describe("matchesProductionHostPattern — production hostnames", () => {
     }
   });
 });
-
-// ---------------------------------------------------------------------------
-// 2. Local / safe hostnames → null
-// ---------------------------------------------------------------------------
 
 describe("matchesProductionHostPattern — local / safe hostnames", () => {
   it("returns null for 'localhost'", () => {
@@ -148,12 +115,6 @@ describe("matchesProductionHostPattern — local / safe hostnames", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Regression: fail-closed substring matching must catch production-shaped
-// hosts where the pattern is a leading segment or an embedded substring. An
-// earlier segment-aware refactor narrowed the denylist and let these through.
-// ---------------------------------------------------------------------------
-
 describe("matchesProductionHostPattern — fail-closed over-rejection", () => {
   it("matches a leading-segment production host (production.rds.amazonaws.com)", () => {
     expect(matchesProductionHostPattern("production.rds.amazonaws.com")).toBe(
@@ -168,7 +129,6 @@ describe("matchesProductionHostPattern — fail-closed over-rejection", () => {
   });
 
   it("matches an embedded 'production' substring (example-production-db.aws.com)", () => {
-    // Contains both 'example-prod' and 'production'; 'example-prod' is first in the list.
     expect(matchesProductionHostPattern("example-production-db.aws.com")).toBe(
       "example-prod"
     );
@@ -180,10 +140,6 @@ describe("matchesProductionHostPattern — fail-closed over-rejection", () => {
     );
   });
 });
-
-// ---------------------------------------------------------------------------
-// 3. DATABASE_URL-only detection
-// ---------------------------------------------------------------------------
 
 describe("matchesProductionHostPattern — DATABASE_URL hostname extraction", () => {
   it("detects a production host extracted from a DATABASE_URL", () => {
@@ -215,10 +171,6 @@ describe("matchesProductionHostPattern — DATABASE_URL hostname extraction", ()
   });
 });
 
-// ---------------------------------------------------------------------------
-// 4. Edge cases
-// ---------------------------------------------------------------------------
-
 describe("matchesProductionHostPattern — edge cases", () => {
   it("returns null for an empty string", () => {
     expect(matchesProductionHostPattern("")).toBeNull();
@@ -238,7 +190,6 @@ describe("matchesProductionHostPattern — edge cases", () => {
   });
 
   it("does not match 'prod' without a dash suffix or dot prefix when it's an infix", () => {
-    // 'myproddb' contains 'prod' but not 'prod-' or '.prod.'
     expect(matchesProductionHostPattern("myproddb.example.com")).toBeNull();
   });
 
@@ -247,17 +198,6 @@ describe("matchesProductionHostPattern — edge cases", () => {
     expect(matchesProductionHostPattern(hostname)).toBe("example-prod");
   });
 });
-
-// ---------------------------------------------------------------------------
-// 5. resolveSslOption — SSL verification policy
-//
-// This is the shared SSOT used by the seed scripts AND the runtime pool's
-// IAM/production path (packages/database/index.ts getPool). The production
-// path passes { isLocalhost: false, sslmode: null } and must default to
-// verified TLS so short-lived IAM tokens and queries can't be MITM'd; the
-// ALLOW_INSECURE_SSL escape hatch (allowInsecure: true) restores the legacy
-// unverified behavior for endpoints whose RDS CA chain isn't yet trusted.
-// ---------------------------------------------------------------------------
 
 describe("resolveSslOption — verification policy", () => {
   it("disables TLS for localhost regardless of other options", () => {
@@ -281,7 +221,6 @@ describe("resolveSslOption — verification policy", () => {
   });
 
   it("verifies the server cert by default on the IAM/production path", () => {
-    // Mirrors getPool's IAM branch: non-localhost, no sslmode, not opted out.
     const ssl = resolveSslOption({
       isLocalhost: false,
       sslmode: null,
@@ -292,10 +231,6 @@ describe("resolveSslOption — verification policy", () => {
       throw new Error("expected verifying SSL option");
     }
     expect(ssl.rejectUnauthorized).toBe(true);
-    // Trust anchors must include the RDS CA bundle (absent from some runtimes'
-    // default store — the prod-down cause) AND the system roots (so publicly
-    // trusted hosts like Neon still verify). `ca` REPLACES the default store,
-    // so both must be present in the union.
     expect(Array.isArray(ssl.ca)).toBe(true);
     expect(ssl.ca).toContain(AWS_RDS_CA_BUNDLE);
     for (const root of tls.rootCertificates) {
@@ -392,10 +327,6 @@ describe("classifyDatabaseTransport — runtime health posture", () => {
     });
   });
 
-  // ISS-8410. The IAM pool defaults `database: env.PGDATABASE || "app"`, so it
-  // CONNECTS on this configuration — and degrades TLS on it under
-  // ALLOW_INSECURE_SSL. Demanding PGDATABASE here reported that live connection
-  // as `unknown` posture, which /health/db then had no way to fail on.
   it("classifies PGHOST/IAM without PGDATABASE, which the pool defaults", () => {
     expect(
       classifyDatabaseTransport({

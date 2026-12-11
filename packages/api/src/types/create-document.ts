@@ -62,41 +62,14 @@ export type SourceLinkedPlanAmbiguousResponse = {
   plans: SourceLinkedPlanAmbiguousPlan[];
 };
 
-/**
- * Client-supplied repository selection used to build the document's
- * `repositorySnapshot` at creation time (PLN-602). When present, the server
- * assembles a `loop_selection` snapshot from this input. When absent the
- * snapshot falls through to project defaults. Branch/ref are optional —
- * projects do not pin branches by default.
- */
 export type RepositorySelectionInput = {
   primary: { fullName: string; branch?: string | null };
   additional?: Array<{ fullName: string; branch?: string | null }>;
 };
 
 export type CreateDocumentInput = {
-  /**
-   * Owning project. Optional for org-level artifacts — a generic Document
-   * (DOC) or a Template (FEA-1749/FEA-4345); a DOC may carry one and a
-   * Template may not (ISS-12858). Required for project-bound subtypes (PRD/IMPLEMENTATION_PLAN/FEATURE). Because this
-   * shared type serves both org-level and project-bound creates it is typed
-   * optional; the "required for project-bound types" rule is enforced at
-   * runtime by BOTH the create validator refine AND the service-layer guard in
-   * `createDocumentRecord` (via `isProjectOptionalDocumentType`), so a direct
-   * service caller cannot bypass the check the validator would apply on the
-   * HTTP path.
-   */
   projectId?: string;
   sourceId?: string;
-  /**
-   * Accepted request-side document type: the persisted `DocumentType` superset
-   * plus the `ISSUE` alias (`DocumentTypeInput`, ISS-4397). A typed caller
-   * (e.g. `useCreateDocument`) may pass `ISSUE` or `FEATURE`; both create
-   * FEATURE-typed artifacts. Normalized to a persisted `DocumentType` at the
-   * API/MCP boundary (`normalizeDocumentType`) — and defensively re-normalized
-   * in `createDocumentRecord` for the in-code service callers — so the alias
-   * never persists as `Artifact.subtype`.
-   */
   type: DocumentTypeInput;
   title: string;
   fileName?: string;
@@ -107,18 +80,7 @@ export type CreateDocumentInput = {
   content: string;
   assigneeId?: string | null;
   templateForType?: DocumentType | null;
-  /**
-   * Explicit per-document repository selection (e.g. the user picked these in
-   * the Create-Document modal). Accepted by the client validator; the server
-   * builds a `loop_selection` snapshot from it. See PLN-602.
-   */
   repositorySelection?: RepositorySelectionInput;
-  /**
-   * Opt-in race-safe source-linked Implementation Plan creation. When set to
-   * `reuse_or_create`, the server serializes writers for the source artifact,
-   * reuses a single existing linked Implementation Plan, or creates one.
-   * Omission preserves legacy normal-create behavior.
-   */
   sourceLinkedPlanPolicy?: SourceLinkedPlanPolicy;
 };
 
@@ -163,6 +125,5 @@ export type CreateDocumentResponse = Document & {
   inlineImages?: CreatedDocumentInlineImage[];
   sourceLinkedPlanResult?: SourceLinkedPlanResult;
   versionContent?: string;
-  /** ISS-12552: present on API-key writes only; absent on browser writes. */
   operationReceipt?: OperationReceipt;
 };

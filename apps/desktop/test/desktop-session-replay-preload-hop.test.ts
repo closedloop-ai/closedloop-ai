@@ -1,12 +1,3 @@
-/**
- * ISS-12257: the one link the fence and renderer suites do not cover, the
- * `createDesktopSessionReplayDesktopApi` spread in `preload-common.ts`. Drop it,
- * or aim it at a channel main does not register, and main refuses every replay
- * batch while both suites stay green.
- *
- * The chain runs in one pass: the REAL `createDesktopApi`, an `ipcRenderer`
- * stand-in wired to the REAL registered handler, and the REAL fence it feeds.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { createDesktopReplayRecordingFence } from "../src/main/auth/desktop-replay-request-auth.js";
@@ -55,8 +46,6 @@ describe("desktop session replay preload hop (ISS-12257)", () => {
       authGeneration: AUTH_GENERATION,
     });
 
-    // Independent literal, not the exported constant: a channel renamed on
-    // the preload side only must fail here rather than pass by construction.
     assert.deepEqual(invokedChannels, ["desktop:report-replay-recording"]);
     assert.equal(fence.isCurrent(), true);
   });

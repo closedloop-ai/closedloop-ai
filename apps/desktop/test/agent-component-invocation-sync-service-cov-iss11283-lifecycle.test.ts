@@ -1,10 +1,3 @@
-/**
- * ISS-11283: branch coverage for `AgentComponentInvocationSyncService` edges the
- * focused suites do not reach — the start/refresh/schedule lifecycle guards,
- * the syncOnce single-flight and readiness gates, a rejecting transport (Error
- * and non-Error), and `resolveAgentComponentInvocationSyncSource`'s narrowing
- * and fallbacks.
- */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   AGENT_COMPONENT_INVOCATION_SYNC_SOURCE_KEY,
@@ -46,7 +39,6 @@ function serviceFor(
   });
 }
 
-/** A FakeSource with nothing ready whose prepare parks until released. */
 function parkedPrepareSource(): { source: FakeSource; release: () => void } {
   const source = new FakeSource(part());
   source.entries = [];
@@ -351,8 +343,6 @@ describe("resolveAgentComponentInvocationSyncSource", () => {
   });
 
   it("substitutes a safe default when an underlying method yields nothing", async () => {
-    // vi.fn() with no implementation returns undefined — a db-host method that
-    // resolved to nothing instead of a promise.
     const resolved = resolveAgentComponentInvocationSyncSource(
       Object.assign(new FakeSyncSource([]), {
         prepareInvocationSyncTarget:

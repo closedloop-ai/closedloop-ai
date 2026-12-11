@@ -1,12 +1,3 @@
-/**
- * ISS-9164 — the updater routes' ring behaviour, driven through the real
- * resolver.
- *
- * Only the database and the GitHub helper are doubled: the routes call the real
- * `desktopUpdaterRingService`, so this covers route → resolver → lookup as one
- * chain. Stubbing the resolver would have proved only that the routes copy a
- * value they were handed.
- */
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -63,15 +54,9 @@ import {
 } from "../updater-abuse-control";
 import { resetDesktopUpdaterRingCacheForTests } from "../updater-ring-service";
 
-/**
- * The wire spellings and the exact cache policies, written out rather than read
- * off the modules under test. A rename or a policy edit has to fail here.
- */
 const COMPUTE_TARGET_ID_HEADER = "x-desktop-compute-target-id";
 const RING_HEADER = "x-desktop-ring";
 const PER_INSTALL_CACHE_CONTROL = "private, max-age=60";
-// Written out rather than imported: a channel rename must fail here, because
-// these two strings are the whole of what separates the rings.
 const CANDIDATE_CHANNEL = "desktop-candidate";
 const PROMOTED_CHANNEL = "desktop-latest";
 const SHARED_CACHE_CONTROL = "public, s-maxage=60, stale-while-revalidate=300";
@@ -153,10 +138,6 @@ describe("GET /desktop/updates/latest-mac.yml ring answer", () => {
     );
   });
 
-  /**
-   * The cross-repo case: a build that predates ISS-9164 sends no header, and its
-   * response must be the one it gets today — shared-cache policy, no lookup.
-   */
   it("leaves an unattributed request on the shared-cache policy, reading no row", async () => {
     const response = await feedGET(feedRequest());
 
@@ -189,12 +170,6 @@ describe("GET /desktop/updates/latest-mac.yml ring answer", () => {
     });
   });
 
-  /**
-   * The half that makes the facet answer D0's own question. Without
-   * `perInstall`, a fleet that never stamps the header logs the same `general`
-   * as one that stamps it perfectly while nobody is allow-listed — so the
-   * unattributed case has to be pinned separately, not inferred.
-   */
   it("distinguishes an unattributed general answer from an attributed one", async () => {
     await feedGET(feedRequest());
     await feedGET(feedRequest(attributedHeaders()));
@@ -293,15 +268,6 @@ describe("GET /desktop/updates/[assetName] ring answer", () => {
   });
 });
 
-/**
- * ISS-9165 — the ring now picks a CHANNEL, and that is the only thing separating
- * an internal install from a customer's.
- *
- * Asserted on the downstream call shape, not on the response body: both channels
- * return a feed, so a route that resolved the ring correctly and then fetched the
- * wrong channel would pass every ISS-9164 assertion above while shipping
- * candidates to customers.
- */
 describe("updater channel selection by ring", () => {
   function internalRing(): void {
     mocks.env.DESKTOP_INTERNAL_RING_ORGANIZATIONS = INTERNAL_ORGANIZATION_ID;
@@ -332,8 +298,6 @@ describe("updater channel selection by ring", () => {
   });
 
   it("offers an unattributed install the promoted channel and nothing else", async () => {
-    // The cross-repo case: a build predating ISS-9164 sends no header at all and
-    // must keep receiving exactly the channel it receives today.
     await feedGET(feedRequest());
 
     expect(mocks.getLatestElectronUpdaterFeed).toHaveBeenCalledWith([
@@ -341,12 +305,6 @@ describe("updater channel selection by ring", () => {
     ]);
   });
 
-  /**
-   * The real helper's shape, narrowed to what these cases turn on: a
-   * candidate-only asset exists on `desktop-candidate` and NOWHERE else, so the
-   * redirect comes back only when the route asked for that channel. A mock that
-   * answered the same way for either list would pass whatever the route did.
-   */
   function candidateOnlyAsset(): void {
     mocks.getElectronUpdaterAssetRedirectUrl.mockImplementation(
       (_assetName: string, channels: readonly string[]) =>
@@ -356,15 +314,6 @@ describe("updater channel selection by ring", () => {
     );
   }
 
-  /**
-   * whitlockk, #7121: the shape the desktop ACTUALLY sends. The updater takes the
-   * compute-target id back off `autoUpdater.requestHeaders` on `update-available`
-   * — synchronously, before `downloadUpdate()` recomputes the download's headers
-   * — so the ZIP request that follows a candidate feed carries no attribution at
-   * all. Driven with no header for exactly that reason: ringing this leg resolved
-   * the internal ring's own download to `general`, where the candidate asset does
-   * not exist, and 404'd the update it had just been offered.
-   */
   it("serves a candidate-only asset to the unattributed download the desktop actually sends", async () => {
     candidateOnlyAsset();
 
@@ -380,20 +329,12 @@ describe("updater channel selection by ring", () => {
     await assetGET(assetRequest(attributedHeaders()), assetContext());
     await assetGET(assetRequest(), assetContext());
 
-    // Identical for both, which is the point: the asset leg carries no ring to
-    // resolve, so it must not pretend to. Promoted first keeps the ordinary
-    // download on one GitHub call.
     expect(mocks.getElectronUpdaterAssetRedirectUrl.mock.calls).toEqual([
       [ZIP_ASSET, [PROMOTED_CHANNEL, CANDIDATE_CHANNEL]],
       [ZIP_ASSET, [PROMOTED_CHANNEL, CANDIDATE_CHANNEL]],
     ]);
   });
 
-  /**
-   * What still keeps a candidate away from a customer, now that the asset leg
-   * cannot: the FEED is ringed, so a general install is never told a candidate
-   * version exists and never asks for its ZIP.
-   */
   it("still never offers a general-ring install a candidate feed", async () => {
     await assetGET(assetRequest(), assetContext());
     await feedGET(feedRequest(attributedHeaders()));

@@ -14,14 +14,11 @@ import {
 } from "./__tests__/coverage-narrowing";
 import { projectBranchPhaseAttribution } from "./branch-phase-attribution";
 
-// Epoch anchor for all tests in this file.
 const T = 1_700_000_000_000;
 
 function iso(offsetMs: number): string {
   return new Date(T + offsetMs).toISOString();
 }
-
-// Helpers with NO default parameters so they add zero branches to the denominator.
 
 function seg(startMs: number, endMs: number, costUsd: number) {
   return {
@@ -94,7 +91,6 @@ describe("projectBranchPhaseAttribution edge cases — malformed inputs", () => 
         { pullRequestId: "", openedAt: iso(0), terminalAt: null },
       ],
     });
-    // Empty pullRequestId → MalformedEvidence reason set; no sessions → Unavailable
     expect(result.coverage.completeness).toBe(
       BranchPhaseAttributionCompleteness.Unavailable
     );
@@ -110,7 +106,6 @@ describe("projectBranchPhaseAttribution edge cases — malformed inputs", () => 
         { pullRequestId: "pr-1", openedAt: null, terminalAt: null },
       ],
     });
-    // Null openedAt → MalformedEvidence reason set; no sessions → Unavailable
     expect(result.coverage.completeness).toBe(
       BranchPhaseAttributionCompleteness.Unavailable
     );
@@ -139,8 +134,6 @@ describe("projectBranchPhaseAttribution edge cases — malformed inputs", () => 
         },
       ],
     });
-    // Malformed cycle dropped → write event falls before no cycle → Build
-    // MalformedEvidence reason is set → Partial since we have a segment
     expect(result.coverage.completeness).toBe(
       BranchPhaseAttributionCompleteness.Partial
     );
@@ -160,7 +153,6 @@ describe("projectBranchPhaseAttribution edge cases — malformed inputs", () => 
         },
       ],
     });
-    // terminalAt < openedAt → MalformedEvidence reason set; no sessions → Unavailable
     expect(result.coverage.completeness).toBe(
       BranchPhaseAttributionCompleteness.Unavailable
     );
@@ -175,7 +167,6 @@ describe("projectBranchPhaseAttribution edge cases — malformed inputs", () => 
       pullRequestCycles: [],
       ambiguousWriteAfter: ["not-a-timestamp"],
     });
-    // Invalid boundary timestamp → MalformedEvidence reason set; no sessions → Unavailable
     expect(result.coverage.completeness).toBe(
       BranchPhaseAttributionCompleteness.Unavailable
     );
@@ -198,7 +189,6 @@ describe("projectBranchPhaseAttribution edge cases — malformed inputs", () => 
       ],
       pullRequestCycles: [],
     });
-    // Empty sessionId → MalformedEvidence reason set; session dropped → no segments → Unavailable
     expect(result.coverage.completeness).toBe(
       BranchPhaseAttributionCompleteness.Unavailable
     );
@@ -226,8 +216,6 @@ describe("projectBranchPhaseAttribution edge cases — malformed inputs", () => 
       ],
       pullRequestCycles: [],
     });
-    // Null observedAt → MalformedEvidence reason takes priority over LifecycleIncomplete.
-    // The event is malformed → normalizeEvents adds MalformedEvidence → highest-priority reason wins.
     expect(expectIncompleteCoverage(result.coverage).reason).toBe(
       BranchPhaseAttributionCompletenessReason.MalformedEvidence
     );
@@ -244,12 +232,10 @@ describe("projectBranchPhaseAttribution edge cases — session merging", () => {
       activitySegments: [seg(T, T + 10_000, 2)],
       lifecycleEvents: [writeEvent(5000)],
     };
-    // Sending same session twice with same branchCount=1 should not conflict.
     const result = projectBranchPhaseAttribution({
       sessions: [sessionInput, { ...sessionInput, lifecycleEvents: [] }],
       pullRequestCycles: [],
     });
-    // No AmbiguousEvidence → Complete
     expect(result.coverage.completeness).toBe(
       BranchPhaseAttributionCompleteness.Complete
     );
@@ -257,8 +243,6 @@ describe("projectBranchPhaseAttribution edge cases — session merging", () => {
   });
 
   it("resolves merged cost when existing is null and next provides a value", () => {
-    // First occurrence: estimatedCostUsd null → existing.estimatedCostUsd = null
-    // Second occurrence: estimatedCostUsd 3 → normalized = 3 → returns 3
     const base = {
       sessionId: "s1",
       participation: BranchParticipationKind.Wrote,
@@ -277,7 +261,6 @@ describe("projectBranchPhaseAttribution edge cases — session merging", () => {
       sessions: [base, second],
       pullRequestCycles: [],
     });
-    // No conflict, segment is projected correctly
     expect(result.coverage.completeness).toBe(
       BranchPhaseAttributionCompleteness.Complete
     );
@@ -328,7 +311,6 @@ describe("projectBranchPhaseAttribution edge cases — session merging", () => {
       sessions: [s1, s1b],
       pullRequestCycles: [],
     });
-    // Both segments should be projected
     expect(result.segments).toHaveLength(2);
   });
 
@@ -349,13 +331,10 @@ describe("projectBranchPhaseAttribution edge cases — session merging", () => {
       activitySegments: [],
       lifecycleEvents: [],
     };
-    // Wrote first, then Reviewed → still Wrote (not filtered by Reviewed guard)
     const result = projectBranchPhaseAttribution({
       sessions: [wrote, reviewed],
       pullRequestCycles: [],
     });
-    // Wrote participation means the Reviewed-only guard does not apply;
-    // the session IS projected (has a write event → Build).
     expect(result.segments[0].phase).toBe(BranchVisibleLifecyclePhase.Build);
   });
 
@@ -441,8 +420,6 @@ describe("projectBranchPhaseAttribution edge cases — participation and segment
         { pullRequestId: "pr-1", openedAt: iso(10_000), terminalAt: null },
       ],
     });
-    // The session is filtered out and its $3 of priced evidence goes with it,
-    // so coverage cannot claim to be Complete.
     expect(result.segments).toHaveLength(0);
     expect(result.coverage).toEqual({
       completeness: BranchPhaseAttributionCompleteness.Unavailable,
@@ -541,11 +518,6 @@ describe("projectBranchPhaseAttribution edge cases — participation and segment
       ],
       pullRequestCycles: [],
     });
-    // A null-cost segment with no spend evidence is not "missing" pricing —
-    // there was nothing to price — so coverage stays Complete and carries no
-    // reason at all. Asserted on `completeness` rather than
-    // `reason !== PricingIncomplete`, which every non-pricing state (including
-    // this one, where `reason` is absent) would satisfy vacuously.
     expect(result.coverage.completeness).toBe(
       BranchPhaseAttributionCompleteness.Complete
     );
@@ -554,9 +526,6 @@ describe("projectBranchPhaseAttribution edge cases — participation and segment
 });
 
 describe("projectBranchPhaseAttribution — evidence dropped at the Reviewed guard", () => {
-  // The guard discards the session's whole segment array, so the reason it
-  // records here stands in for everything projectSegment never got to say.
-
   it("records LifecycleIncomplete when the session cost is null but a dropped segment is priced", () => {
     const result = projectBranchPhaseAttribution({
       sessions: [
@@ -564,8 +533,6 @@ describe("projectBranchPhaseAttribution — evidence dropped at the Reviewed gua
           sessionId: "s1",
           participation: BranchParticipationKind.Reviewed,
           branchCount: 1,
-          // Session-level cost absent while the segment IS priced. A gate reading
-          // session.estimatedCostUsd would miss this and reproduce the defect.
           estimatedCostUsd: null,
           activitySegments: [seg(T + 20_000, T + 30_000, 3)],
           lifecycleEvents: [writeEvent(25_000)],
@@ -589,10 +556,6 @@ describe("projectBranchPhaseAttribution — evidence dropped at the Reviewed gua
           participation: BranchParticipationKind.Reviewed,
           branchCount: 1,
           estimatedCostUsd: null,
-          // Unpriced, but sourceEventIds make segmentHasSpendEvidence() true.
-          // A gate reading only costUsd would let this drop silently; a gate that
-          // called it LifecycleIncomplete would overstate what was lost and cost
-          // the Branch its idle-time metric.
           activitySegments: [
             {
               ...segWithId(T, T + 10_000, 0, "src-1"),
@@ -620,8 +583,6 @@ describe("projectBranchPhaseAttribution — evidence dropped at the Reviewed gua
           participation: BranchParticipationKind.Reviewed,
           branchCount: 1,
           estimatedCostUsd: null,
-          // seg(), not segWithId(), because segWithId always injects
-          // sourceEventIds and that alone would count as spend evidence.
           activitySegments: [
             {
               ...seg(T, T + 10_000, 0),
@@ -663,8 +624,6 @@ describe("projectBranchPhaseAttribution — evidence dropped at the Reviewed gua
       ],
       pullRequestCycles: [],
     });
-    // Partial renders a number with an asterisk rather than the unavailable
-    // hedge, so the subtotal it carries is part of the contract.
     const coverage = expectPartialCoverage(result.coverage);
     expect(coverage.subtotalUsd).toBe(4);
     expect(coverage.reason).toBe(
@@ -726,10 +685,6 @@ describe("projectBranchPhaseAttribution — evidence dropped at the Reviewed gua
       ],
       pullRequestCycles: [],
     });
-    // distinctSegments now runs ahead of the drop, so the conflict it detects is
-    // named directly instead of being flattened into the priced-evidence reason.
-    // It also withholds the conflicting pair, so no priced segment survives to
-    // raise LifecycleIncomplete.
     expect(expectIncompleteCoverage(result.coverage).reason).toBe(
       BranchPhaseAttributionCompletenessReason.AmbiguousEvidence
     );
@@ -743,9 +698,6 @@ describe("projectBranchPhaseAttribution — evidence dropped at the Reviewed gua
           participation: BranchParticipationKind.Reviewed,
           branchCount: 1,
           estimatedCostUsd: null,
-          // endMs precedes startMs, so validSegment() rejects it. Unpriced with
-          // no spend evidence, so neither reason arm below the drop fires: a
-          // scan of the RAW array records nothing here and reports Complete.
           activitySegments: [
             {
               ...seg(T + 10_000, T, 0),
@@ -773,9 +725,6 @@ describe("projectBranchPhaseAttribution — evidence dropped at the Reviewed gua
           participation: BranchParticipationKind.Reviewed,
           branchCount: 1,
           estimatedCostUsd: 3,
-          // A negative cost is not a price, it is corrupt evidence. A raw scan
-          // reads costUsd !== null and calls this LifecycleIncomplete, which
-          // claims the segment was priced and merely unplaceable.
           activitySegments: [seg(T, T + 10_000, -5)],
           lifecycleEvents: [writeEvent(5000)],
         },

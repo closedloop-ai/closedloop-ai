@@ -24,8 +24,12 @@ import {
 import type {
   SessionBranchRepositoryAuthorityMap,
   SessionRepositoryIdentityProbe,
-} from "./artifact-links/shared";
+} from "./artifact-links/repository-authority";
 import { resolveMonitoredActivityHoldExpiry } from "./monitored-activity-hold-ceiling";
+import {
+  monitoredActivityCollisionReport,
+  persistMonitoredEventIdCollisions,
+} from "./monitored-session-activity-collisions";
 import {
   canonicalMonitoredSourceEventId,
   claimLegacyMonitoredActivityAliases,
@@ -63,43 +67,15 @@ import {
 import type { AgentSessionUpsertTx } from "./records";
 import { bindParameterChunkSize } from "./write-chunking";
 
-/**
- * Persist capability-gated monitored-session activity after Branch and PR rows
- * have materialized. Activity-only Branch targets may materialize their
- * internal Artifact/BranchDetail data plane, while unresolved PRs suppress the
- * Desktop acknowledgement so a later retry can converge without losing valid
- * siblings committed by this attempt.
- *
- * `pullRequestLane` is the PR lane's own output for the SAME `artifactRefs`
- * (ISS-6450) — attribution reads it rather than re-deriving every row from an
- * `(organizationId, repositoryFullName, number)` lookup. Only targets that lane
- * never saw reach the strict indexed compatibility lookup here.
- *
- * Its two halves arrive as ONE value, never as sibling arguments: the rows and
- * the deferral report only mean anything about the same lane run, and reading
- * one run's verdict against another's rows is the drift ISS-9181 exists to
- * kill. As one parameter the seam cannot be handed a mismatched pair.
- */
 export async function persistMonitoredSessionActivity(
   tx: AgentSessionUpsertTx,
   input: {
     organizationId: string;
-    projectId?: string | null;
     sessionArtifactId: string;
     artifactRefs: SyncedArtifactRef[] | undefined;
-    /**
-     * The materialized rows AND the lane's own report of what it deferred, for
-     * the SAME `artifactRefs`, so the classifier can tell a target that lane is
-     * still going to write from one the provider says is absent — see
-     * `pullRequestLaneVerdict`.
-     */
     pullRequestLane: SessionPullRequestLaneResult;
     repositoryIdentity: SessionRepositoryIdentityProbe;
     receivedAt?: Date;
-    /**
-     * ISS-11427: when the CLOUD first stored this session. Absent or `null` means
-     * this delivery is the first, so no hold can have elapsed yet.
-     */
     monitoredActivityHeldSince?: Date | null;
   }
 ): Promise<PersistMonitoredSessionActivityResult> {
@@ -123,12 +99,6 @@ export async function persistMonitoredSessionActivity(
       pullRequestLaneDeferrals: input.pullRequestLane.deferrals,
     }
   );
-  // ISS-9182: the transport skip is applied AFTER the trust partition, never
-  // before it. A transport-only ref is TERMINAL now — retained and then
-  // acknowledged — and skipping the partition first left its `occurredAt` the
-  // one value on this path no future boundary ever saw, so a producer's clock
-  // alone decided the date on a persisted row. A future-dated one is
-  // quarantined here with every other future candidate and stays retry-owned.
   const trust = await partitionMonitoredCandidatesByTrust(
     tx,
     { ...input, receivedAt },
@@ -155,7 +125,6 @@ export async function persistMonitoredSessionActivity(
     tx,
     {
       organizationId: input.organizationId,
-      projectId: input.projectId ?? null,
       repositoryAuthorityByFullName: input.repositoryIdentity.authorities,
     },
     pipelineCandidates,
@@ -172,15 +141,6 @@ export async function persistMonitoredSessionActivity(
       !resolvedTargets.has(monitoredActivityTargetKey(candidate.target))
   );
   const transportSkippedCount = transportSkippedCandidates.length;
-  // ISS-9181: an unresolved target used to hold the acknowledgement whatever
-  // its reason, which withheld an already-committed Session forever whenever
-  // the reason could never change. Only the retry-owned remainder holds now.
-  // ISS-11427: one pass over the HELD candidates — unresolved and retry-owned —
-  // before either gate reads it. #8064 review (whitlockk, tamsinb): a resolved or
-  // already-terminal ref must not be in scope, because the whole-session
-  // escalation inside would then let one stale ref expire a fresh sibling's
-  // hold. See `collectExpiredMonitoredActivityHolds` for why it is a set and
-  // not a predicate each gate calls.
   const heldCandidates = unresolvedCandidates.filter((candidate) =>
     isRetryOwnedMonitoredDisposition(
       targetDispositions.get(monitoredActivityTargetKey(candidate.target))
@@ -269,7 +229,7 @@ export async function persistMonitoredSessionActivity(
       completeness: candidate.event.completeness,
     },
   }));
-  const results =
+  const canonicalResults =
     records.length === 0
       ? []
       : await persistBranchActivityAtomsInTransaction(tx, {
@@ -277,13 +237,28 @@ export async function persistMonitoredSessionActivity(
           records,
           receivedAt,
         });
-  await claimLegacyMonitoredActivityAliases(
+  const collisions = await persistMonitoredEventIdCollisions(
     tx,
-    input,
-    pending,
-    results,
-    receivedAt
+    { organizationId: input.organizationId, receivedAt },
+    records,
+    canonicalResults
   );
+  const results = collisions.results;
+  const insertedNow = new Set(
+    pending.filter(
+      (_, index) =>
+        canonicalResults[index]?.status === BranchActivityPersistStatus.Inserted
+    )
+  );
+  const aliasSkipped = (
+    await claimLegacyMonitoredActivityAliases(
+      tx,
+      input,
+      pending,
+      canonicalResults,
+      receivedAt
+    )
+  ).filter((resolved) => insertedNow.has(resolved));
   const batchFutureCount = results.filter(
     (result) => result.status === BranchActivityPersistStatus.FutureTimestamp
   ).length;
@@ -300,6 +275,10 @@ export async function persistMonitoredSessionActivity(
     unresolvedPartition.retryOwnedCount;
   outcomeCounts[MonitoredActivityOutcome.FutureRetryRequired] =
     trust.futureCandidates.length + legacyReplays.futureCandidates.length;
+  outcomeCounts[MonitoredActivityOutcome.EventIdCollisionStored] =
+    collisions.collided.length;
+  outcomeCounts[MonitoredActivityOutcome.LegacyAliasSkipped] =
+    aliasSkipped.length;
   for (const [index, result] of results.entries()) {
     if (result.status === BranchActivityPersistStatus.FutureTimestamp) {
       outcomeCounts[MonitoredActivityOutcome.FutureRetryRequired] += 1;
@@ -320,11 +299,6 @@ export async function persistMonitoredSessionActivity(
       );
     }
   }
-  // ISS-9182: a candidate the pipeline wrote nothing for used to be counted and
-  // then dropped. One this delivery SETTLED is now filed on the session
-  // artifact instead; one a retry still owns is left to the delivery that
-  // settles it, which is also the delivery that files it. The guard below
-  // refuses a delivery that lost a candidate to neither.
   const writtenIdentities = writtenMonitoredActivityIdentities({
     sessionArtifactId: input.sessionArtifactId,
     resolvedCandidates,
@@ -369,16 +343,27 @@ export async function persistMonitoredSessionActivity(
   return {
     retryRequired:
       unresolvedPartition.retryOwnedCount > 0 || futureRejectedCount > 0,
-    // ISS-11427: the MONITORED-ACTIVITY hold specifically, which is the one the
-    // ceiling bounds and therefore the one whose start `monitoredActivityHeldSince`
-    // records. `retryRequired` above is wider — a quarantined future candidate
-    // withholds the ack too — and keying the clock on it would let an arm the
-    // ceiling never expires pin the hold's start instant forever.
     holdRetained: unresolvedPartition.retryOwnedCount > 0,
     persistedCount:
       legacyReplays.matchingKeys.size + results.length - batchFutureCount,
     outcomeCounts,
     futureRejectedCount,
+    collisionReports: [
+      ...collisions.collided.map((index) =>
+        monitoredActivityCollisionReport(
+          input.sessionArtifactId,
+          pending[index],
+          MonitoredActivityOutcome.EventIdCollisionStored
+        )
+      ),
+      ...aliasSkipped.map((resolved) =>
+        monitoredActivityCollisionReport(
+          input.sessionArtifactId,
+          resolved,
+          MonitoredActivityOutcome.LegacyAliasSkipped
+        )
+      ),
+    ],
   };
 }
 
@@ -386,7 +371,6 @@ async function materializeInternalBranchTargets(
   tx: AgentSessionUpsertTx,
   input: {
     organizationId: string;
-    projectId: string | null;
     repositoryAuthorityByFullName: SessionBranchRepositoryAuthorityMap;
   },
   candidates: readonly MonitoredActivityCandidate[],
@@ -403,7 +387,6 @@ async function materializeInternalBranchTargets(
   );
   const materialized = await ensureInternalBranchActivityTargets(tx, {
     organizationId: input.organizationId,
-    projectId: input.projectId,
     targets: branchTargets.map((target) => ({
       repositoryAuthority: input.repositoryAuthorityByFullName.get(
         target.repositoryFullName
@@ -760,16 +743,6 @@ type ResidualPullRequestRow = {
   number: number;
 };
 
-/**
- * Nothing bounds how many distinct targets one Session's activity may name
- * (ISS-9860), so every per-target `OR` list is sliced at the bind budget like
- * the per-event statements are; `organizationId` is the one fixed bind on each.
- */
 const BRANCH_TARGET_LOOKUP_CHUNK_SIZE = bindParameterChunkSize(2, 1);
-/**
- * A target whose repository identity is known spends two arms — `(repositoryId,
- * number)` and `(repositoryFullName, number)` — for four binds; the
- * `repositoryId: null` on the second arm renders `IS NULL` and binds nothing.
- */
 const RESIDUAL_PULL_REQUEST_LOOKUP_CHUNK_SIZE = bindParameterChunkSize(4, 1);
 const ADOPTABLE_PULL_REQUEST_LOOKUP_CHUNK_SIZE = bindParameterChunkSize(2, 1);

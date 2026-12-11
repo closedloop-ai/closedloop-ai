@@ -19,10 +19,6 @@ vi.mock("@repo/observability/log", () => ({
 }));
 
 describe("startDevCronScheduler (ISS-8152)", () => {
-  // Every tick here calls `resolveCronSecret`, which MINTS into the real
-  // `process.env` when the variable is unset — so this suite mutates it
-  // indirectly, through the module under test, and owes the same exact
-  // restoration a direct mutation would (#6048 review).
   let previousCronSecret: string | undefined;
 
   beforeEach(() => {
@@ -34,7 +30,6 @@ describe("startDevCronScheduler (ISS-8152)", () => {
 
   afterEach(() => {
     if (previousCronSecret === undefined) {
-      // Assigning `undefined` would store the STRING "undefined".
       Reflect.deleteProperty(process.env, "CRON_SECRET");
     } else {
       process.env.CRON_SECRET = previousCronSecret;
@@ -81,6 +76,28 @@ describe("startDevCronScheduler (ISS-8152)", () => {
     handle.stop();
   });
 
+  it("runs only the jobs that need no opt-in when CL_DEV_CRON is unset (ISS-13964)", async () => {
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockImplementation(() => Promise.resolve(okResponse()));
+    const withoutOptIn = env();
+    Reflect.deleteProperty(withoutOptIn, DEV_CRON_ENABLE_ENV_VAR);
+
+    const handle = startDevCronScheduler({
+      address: null,
+      fallbackPort: 3002,
+      env: withoutOptIn,
+      jobs: [BOOT_JOB, { ...INTERVAL_JOB, runsWithoutOptIn: true }],
+      fetchImpl,
+    });
+    await vi.advanceTimersByTimeAsync(1000);
+
+    expect(new Set(calledPaths(fetchImpl))).toEqual(
+      new Set([INTERVAL_JOB.path])
+    );
+    handle.stop();
+  });
+
   it("calls the route over loopback on the port it was given", async () => {
     const fetchImpl = vi
       .fn<typeof fetch>()
@@ -102,15 +119,10 @@ describe("startDevCronScheduler (ISS-8152)", () => {
   });
 
   it("does not arm the next tick until the previous one settles", async () => {
-    // Both routes declare `maxDuration = 300`, so an interval shorter than a
-    // slow sweep would stack concurrent sweeps against one credential pool.
     let release: (() => void) | undefined;
     const inFlight = new Promise<Response>((resolve) => {
       release = () => resolve(okResponse());
     });
-    // Only the FIRST tick hangs; later ticks get their own Response, because
-    // production consumes the body and a shared instance would make tick 2 throw
-    // "Body is unusable" and silently take the error path (#6048 review).
     const fetchImpl = vi
       .fn<typeof fetch>()
       .mockImplementationOnce(() => inFlight)
@@ -126,7 +138,6 @@ describe("startDevCronScheduler (ISS-8152)", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
 
-    // Far past the interval, with the first tick still open.
     await vi.advanceTimersByTimeAsync(BOOT_JOB.intervalMs * 5);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
 
@@ -138,10 +149,6 @@ describe("startDevCronScheduler (ISS-8152)", () => {
   });
 
   it("bounds every tick with an abort signal, so a stalled request cannot stop the job", async () => {
-    // davetho, #6048: the re-arm fires from `finally`, which is what makes
-    // non-overlap structural — and also means a tick that never settles stops
-    // that job forever. The local `node:http` server enforces none of Vercel's
-    // `maxDuration`, so the signal is the only thing that ends it.
     const fetchImpl = vi
       .fn<typeof fetch>()
       .mockImplementation(() => Promise.resolve(okResponse()));
@@ -157,12 +164,6 @@ describe("startDevCronScheduler (ISS-8152)", () => {
 
     const init = fetchImpl.mock.calls[0]?.[1] as RequestInit | undefined;
     expect(init?.signal).toBeInstanceOf(AbortSignal);
-    // Presence alone passed under a mutant setting the timeout to 0, to 1ms, or
-    // to a controller that never fires, while the constant is documented as
-    // load-bearing for liveness (#6048 review). The deadline itself cannot be
-    // driven here — `AbortSignal.timeout` runs on a native timer that vitest's
-    // fake clock does not intercept — so the VALUE is pinned instead, against
-    // the `maxDuration = 300` both cron routes declare.
     expect(TICK_TIMEOUT_MS).toBe(300 * 1000);
     handle.stop();
   });
@@ -226,9 +227,6 @@ describe("startDevCronScheduler (ISS-8152)", () => {
     });
     await vi.advanceTimersByTimeAsync(0);
 
-    // The summary the route returned is what a developer reads to know the
-    // stack is ingesting; a scheduler that logged every tick as a warning would
-    // be as unreadable as one that logged nothing.
     expect(
       vi
         .mocked(log.info)
@@ -241,9 +239,6 @@ describe("startDevCronScheduler (ISS-8152)", () => {
   });
 
   it("offers no remedy for a 401, because the per-tick read makes one impossible", async () => {
-    // The earlier "restart the API" advice described a failure this design
-    // cannot produce: the header and the route read the same `process.env`
-    // value per tick / per request, in one process (#6048 review).
     const fetchImpl = vi
       .fn<typeof fetch>()
       .mockImplementation(() =>
@@ -288,8 +283,6 @@ describe("startDevCronScheduler (ISS-8152)", () => {
   });
 
   it("says why a tick failed, not just that the schedule survived it", async () => {
-    // The re-arm test proves liveness but passes with an empty catch, which
-    // would leave a developer watching a silent scheduler do nothing.
     const fetchImpl = vi
       .fn<typeof fetch>()
       .mockRejectedValue(new Error("connect ECONNREFUSED 127.0.0.1:3002"));
@@ -310,15 +303,10 @@ describe("startDevCronScheduler (ISS-8152)", () => {
   });
 
   it("does not re-arm when stopped while a tick is still in flight", async () => {
-    // `stop` clears armed timers, so the `stopped` flag only matters in this
-    // window — which every earlier stop test skipped by stopping between ticks.
     let release: (() => void) | undefined;
     const inFlight = new Promise<Response>((resolve) => {
       release = () => resolve(okResponse());
     });
-    // Only the FIRST tick hangs; later ticks get their own Response, because
-    // production consumes the body and a shared instance would make tick 2 throw
-    // "Body is unusable" and silently take the error path (#6048 review).
     const fetchImpl = vi
       .fn<typeof fetch>()
       .mockImplementationOnce(() => inFlight)
@@ -342,9 +330,6 @@ describe("startDevCronScheduler (ISS-8152)", () => {
   });
 
   it("does not blame the secret for a 500 that is some other failure", async () => {
-    // Every unhandled exception in these routes is also a 500. Sending someone
-    // to edit local.env when a service threw wastes the one diagnostic the tick
-    // line carries, so the remedy matches on the body (#6048 review).
     const fetchImpl = vi
       .fn<typeof fetch>()
       .mockImplementation(() =>
@@ -412,8 +397,6 @@ describe("startDevCronScheduler (ISS-8152)", () => {
   });
 
   it("unrefs every armed timer so a tick cannot hold the process open", async () => {
-    // Without this a Ctrl-C or a `tsx watch` restart waits on the scheduler,
-    // which a developer will attribute to anything but this module.
     const unrefCalls: number[] = [];
     stubUnrefRecordingSetTimeout(unrefCalls);
     const fetchImpl = vi
@@ -428,10 +411,8 @@ describe("startDevCronScheduler (ISS-8152)", () => {
       fetchImpl,
     });
 
-    // One per job, armed at start.
     expect(unrefCalls).toHaveLength(2);
 
-    // And the re-armed timer too, not just the first pair.
     await vi.advanceTimersByTimeAsync(0);
     expect(unrefCalls.length).toBeGreaterThan(2);
 
@@ -470,16 +451,11 @@ describe("startDevCronScheduler (ISS-8152)", () => {
     });
   });
 
-  it("says nothing at all when nobody opted in", () => {
-    // Every production container boot takes this path. A permanent
-    // "dev-cron disabled" line in production logs would be pure noise.
-    const withoutOptIn = env();
-    Reflect.deleteProperty(withoutOptIn, DEV_CRON_ENABLE_ENV_VAR);
-
+  it("says nothing at all when the developer opted out", () => {
     startDevCronScheduler({
       address: null,
       fallbackPort: 3002,
-      env: withoutOptIn,
+      env: env({ [DEV_CRON_ENABLE_ENV_VAR]: "0" }),
       jobs: [BOOT_JOB],
       fetchImpl: vi.fn<typeof fetch>(),
     }).stop();
@@ -499,7 +475,6 @@ describe("the loopback bearer (ISS-8152)", () => {
 
   afterEach(() => {
     if (previousCronSecret === undefined) {
-      // Assigning `undefined` would store the STRING "undefined".
       Reflect.deleteProperty(process.env, "CRON_SECRET");
     } else {
       process.env.CRON_SECRET = previousCronSecret;
@@ -545,8 +520,6 @@ describe("the loopback bearer (ISS-8152)", () => {
 
     const minted = process.env.CRON_SECRET;
     expect(minted).toMatch(MINTED_SECRET_PATTERN);
-    // The route reads `process.env.CRON_SECRET` per request, so the header and
-    // the environment must carry the same value or every tick 401s.
     expect(authorizationOf(fetchImpl)).toBe(`Bearer ${minted}`);
     handle.stop();
   });
@@ -563,12 +536,6 @@ function authorizationOf(
   return (init?.headers as Record<string, string> | undefined)?.authorization;
 }
 
-/**
- * Wrap `setTimeout` so each armed timer records whether `unref` was called on
- * it. Defines `unref` when the fake-timer implementation omits it, so the
- * recorder is what the module's optional call reaches either way — the
- * assertion still fails if the module stops calling it.
- */
 function stubUnrefRecordingSetTimeout(unrefCalls: number[]): void {
   const inner = globalThis.setTimeout;
   vi.stubGlobal("setTimeout", ((...args: Parameters<typeof setTimeout>) => {

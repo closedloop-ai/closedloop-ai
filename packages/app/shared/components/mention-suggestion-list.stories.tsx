@@ -6,11 +6,6 @@ import {
   type MentionSuggestionListProps,
 } from "./mention-suggestion-list";
 
-/**
- * The @-mention member menu the comment composer and the document editor's
- * body picker share (PLN-2189 T-2.8). Each story outlines the anchor the menu
- * opens against, because placement and width are what the stories pin.
- */
 const MEMBERS: MentionUser[] = [
   {
     id: "u1",
@@ -46,6 +41,8 @@ const meta = {
   args: {
     suggestions: MEMBERS,
     anchorRect: TEXTAREA_ANCHOR,
+    activeIndex: 0,
+    onActiveIndexChange: fn(),
     onSelect: fn(),
   },
   argTypes: {
@@ -60,13 +57,13 @@ const meta = {
     },
     activeIndex: {
       control: { type: "number", min: 0 },
-      description:
-        "The keyboard-highlighted row. Set, the menu is a listbox; unset, the rows are plain buttons.",
+      description: "The keyboard-highlighted row.",
     },
     matchAnchorWidth: {
       control: "boolean",
       description: "Size the menu to the anchor's width; off for a caret.",
     },
+    onActiveIndexChange: { control: false },
     onSelect: { control: false },
   },
   render: (args) => <AnchoredMenu {...args} />,
@@ -76,10 +73,8 @@ export default meta;
 
 type Story = StoryObj<typeof meta>;
 
-/** The comment composer: plain button rows, as wide as the textarea. */
 export const Default: Story = {};
 
-/** The document editor's body picker: a listbox at the caret, row 2 active. */
 export const CaretListbox: Story = {
   args: {
     anchorRect: CARET_ANCHOR,
@@ -88,7 +83,6 @@ export const CaretListbox: Story = {
   },
 };
 
-/** Too little room below the anchor, so the menu flips above it. */
 export const OpensAbove: Story = {
   render: (args) => (
     <AnchoredMenu
@@ -98,7 +92,6 @@ export const OpensAbove: Story = {
   ),
 };
 
-/** Long names and emails truncate inside the caret menu's fixed width. */
 export const LongText: Story = {
   args: {
     anchorRect: CARET_ANCHOR,

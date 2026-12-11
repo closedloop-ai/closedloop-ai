@@ -1,9 +1,3 @@
-/**
- * FEA-3628 — the db-host-side runner that drives the pure-compute pack-scan
- * utilityProcess. Uses a fake fork (no real Electron process) to exercise the
- * request/response, failure, invalid-payload, and timeout paths.
- */
-
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { Harness } from "@repo/api/src/types/agent-component";
@@ -119,7 +113,6 @@ test("runner rejects and kills the child on an invalid response payload", async 
   });
   const promise = runner.computeScan([]);
   const child = children[0]!;
-  // Missing `result` for a "computed" response — fails schema validation.
   child.emit("message", {
     type: "computed",
     requestId: child.messages[0]!.requestId,
@@ -160,10 +153,6 @@ test("runner times out a hung worker", async () => {
   runner.stop();
 });
 
-// ---------------------------------------------------------------------------
-// ISS-5274 — the definitions request rides the same child and protocol.
-// ---------------------------------------------------------------------------
-
 test("runner round-trips a definitions request and resolves the walked payload", async () => {
   const children: FakeUtilityProcess[] = [];
   const runner = createUtilityProcessPackScanRunner({
@@ -183,8 +172,6 @@ test("runner round-trips a definitions request and resolves the walked payload",
     requestId: string;
     scanRoots: { skillRoots: { dir: string }[] };
   };
-  // The roots the db-host resolved must reach the worker unchanged — the worker
-  // reads no environment of its own and cannot re-derive them.
   assert.equal(sent.type, "definitions");
   assert.deepEqual(sent.scanRoots.skillRoots, [
     { dir: "/home/u/.claude/skills", harness: Harness.Claude },
@@ -233,9 +220,6 @@ test("an omitted response resolves normally and does not kill the child", async 
   });
 
   const outcome = await promise;
-  // Omission is a healthy answer — the walk ran, the payload was too big to
-  // ship — so it must NOT be treated as a worker failure. Killing the child
-  // here would make an over-budget machine re-fork a worker on every scan.
   assert.equal(outcome.omitted, true);
   assert.equal(
     outcome.omitted === true && outcome.reason,
@@ -263,8 +247,6 @@ test("a computed reply to a definitions request rejects instead of resolving the
     result: computeResult(),
   });
 
-  // A scan plan is not a definition set; resolving it here would hand the
-  // db-host a payload of the wrong shape to apply.
   await assert.rejects(promise, MISMATCHED_REPLY);
   runner.stop();
 });

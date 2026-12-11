@@ -184,10 +184,6 @@ describe("handleDesktopAgentSessionsEvent", () => {
     const nul = String.fromCharCode(0);
     const loneHigh = String.fromCharCode(0xd8_3d);
     const replacement = String.fromCharCode(0xff_fd);
-    // FEA-2718: summary/data are stripped from synced events on ingest, but the
-    // pre-Zod sanitizer still walks the whole raw payload (including the doomed
-    // `data` blob) — so it must strip NUL/surrogates from retained fields and
-    // must never pollute Object.prototype via the `__proto__` key in that blob.
     const dirtyData: unknown = JSON.parse(
       '{"out":"x\\u0000y","keep":"\\ud83d","__proto__":{"polluted":true}}'
     );
@@ -220,12 +216,9 @@ describe("handleDesktopAgentSessionsEvent", () => {
 
     const persisted = upsertBatch.mock.calls[0]?.[1]?.sessions[0];
     expect(persisted.name).toBe("cleanname");
-    // A retained event string field is still sanitized.
     expect(persisted.events[0].toolName).toBe(`Read${replacement}`);
-    // The dropped turn-text fields never reach persistence.
     expect(Object.hasOwn(persisted.events[0], "summary")).toBe(false);
     expect(Object.hasOwn(persisted.events[0], "data")).toBe(false);
-    // The ingest path must never pollute Object.prototype via a __proto__ key.
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
   });
 
@@ -237,8 +230,6 @@ describe("handleDesktopAgentSessionsEvent", () => {
     };
     const payload = { ...validPayload, sessions: [nulIdSession] };
 
-    // Sanitize-before-validate: "\0" strips to "" and fails the required
-    // min(1), so the batch is rejected rather than persisted with an empty key.
     await expect(
       handleDesktopAgentSessionsEvent(payload, baseContext, {
         upsertBatch,
@@ -285,14 +276,9 @@ describe("handleDesktopAgentSessionsEvent", () => {
 });
 
 describe("parseDesktopAgentSessionsPayload — sanitized-key collisions (FEA-2691)", () => {
-  // Built via char code so no literal NUL byte lives in this source.
   const nul = String.fromCharCode(0);
 
   it("does NOT reject a collision in the discarded event.data blob (FEA-2718)", () => {
-    // Two keys that differ only by a NUL collapse to the same jsonb key. Before
-    // FEA-2718 this rejected the batch (event `data` was persisted verbatim);
-    // now the schema strips event `data` before any DB write, so the collision
-    // loses no persisted data and the batch must still be accepted.
     const collidingData: unknown = JSON.parse(
       '{"dup\\u0000":"first","dup":"second"}'
     );
@@ -339,8 +325,6 @@ describe("parseDesktopAgentSessionsPayload — sanitized-key collisions (FEA-269
   });
 
   it("rejects a collision in a persisted agents[].metadata blob", () => {
-    // Two keys that differ only by a NUL collapse to the same jsonb key; the
-    // later value would silently overwrite the earlier one, losing data.
     const payload = {
       ...validPayload,
       sessions: [
@@ -374,9 +358,6 @@ describe("parseDesktopAgentSessionsPayload — sanitized-key collisions (FEA-269
   });
 
   it("does NOT reject a collision inside a stripped/ignored session field", () => {
-    // `traceCommentSyncResults` is a desktop-local field the schema drops before
-    // any DB write (see the handler test above). A sanitized-key collision inside
-    // it must not fail an otherwise-valid payload — no persisted JSON loses data.
     const payload = {
       ...validPayload,
       sessions: [
@@ -440,7 +421,6 @@ describe("parseDesktopAgentSessionsPayload — activitySegmentRows (FEA-3568)", 
       expect(rows?.[0]?.phase).toBe("implement");
       expect(rows?.[0]?.evidenceLayers).toEqual(["declared", "structural"]);
       expect(rows?.[0]?.workItemRef).toBe("FEA-3568");
-      // an omitted subagentId normalizes to null (nullable-trimmed convention)
       expect(rows?.[1]?.subagentId ?? null).toBeNull();
       expect(rows?.[1]?.evidenceLayers).toEqual([]);
     }
@@ -476,15 +456,6 @@ describe("parseDesktopAgentSessionsPayload — activitySegmentRows (FEA-3568)", 
     ).toBe(false);
   });
 
-  // ISS-8051 deleted the companion "rejects a tiling past the cap" case with the
-  // contract it tested: the cloud no longer bounds `activitySegmentRows`, so
-  // there is no rejection left to assert. Acceptance past the cap is covered in
-  // `desktop-agent-sessions-array-cardinality-schema.test.ts`.
-
-  // FEA-3779: the raised cap must cover observed p95+ so a real ~1051-segment
-  // session syncs its FULL tiling instead of being truncated to the first 500.
-  // A 1051-row tiling would have been rejected outright at the old cap of 500;
-  // it must now round-trip untruncated.
   const OBSERVED_LARGE_SESSION_SEGMENTS = 1051;
   it("accepts a real large-session tiling (1051 segments) that the old cap of 500 truncated", () => {
     expect(MAX_SYNCED_ACTIVITY_SEGMENTS).toBeGreaterThan(
@@ -501,7 +472,6 @@ describe("parseDesktopAgentSessionsPayload — activitySegmentRows (FEA-3568)", 
     const result = parseDesktopAgentSessionsPayload(withSegments(largeTiling));
     expect(result.ok).toBe(true);
     if (result.ok) {
-      // full tiling preserved — no truncation to 500
       expect(result.payload.sessions[0].activitySegmentRows).toHaveLength(
         OBSERVED_LARGE_SESSION_SEGMENTS
       );
@@ -832,7 +802,6 @@ describe("parseDesktopAgentSessionsPayload — artifactRefs and prRefs (FEA-1684
           ...validPayload.sessions[0],
           artifactRefs: [
             validArtifactRef,
-            // A future/unknown kind must not fail the whole payload.
             {
               kind: "some_future_kind",
               repositoryFullName: "closedloop-ai/closedloop-ai",
@@ -897,20 +866,10 @@ describe("parseDesktopAgentSessionsPayload — artifactRefs and prRefs (FEA-1684
     const result = parseDesktopAgentSessionsPayload(payload);
     expect(result.ok).toBe(true);
     if (result.ok) {
-      // Not [] — an explicit empty array means "remove all links", which must
-      // not be inferred from dropping forward-compat kinds.
       expect(result.payload.sessions[0].artifactRefs).toBeUndefined();
     }
   });
 
-  // ISS-8051 deleted the companion "rejects an oversized raw artifactRefs array
-  // even when padded with unknown kinds" case, and the smuggling guard it tested,
-  // with the `.max()` they both existed to serve. An over-length all-unknown-kind
-  // array now takes the no-op path asserted directly above (undefined, never an
-  // explicit `[]`), which is the behavior that actually protects existing links.
-
-  // ISS-4448+4449: an array AT the raised cap (500) must be accepted. This is the
-  // boundary the cap raise exists to admit — a payload the old 100-cap rejected.
   it("accepts an artifactRefs array at the raised cap (ISS-4448+4449)", () => {
     const atCap = Array.from({ length: MAX_SYNCED_ARTIFACT_REFS }, () => ({
       kind: ArtifactRefTargetKind.ClosedloopArtifact,
@@ -996,8 +955,6 @@ describe("parseDesktopAgentSessionsPayload — Session Trace source arrays", () 
     }
   });
 
-  // ISS-8051 removed the over-the-max half of this case with the cardinality
-  // bound it asserted; the invalid-date half is a live contract and stays.
   it("rejects an invalid date on a trace source", () => {
     expect(
       parseDesktopAgentSessionsPayload({
@@ -1109,10 +1066,6 @@ describe("parseDesktopAgentSessionsPayload — Session Trace source arrays", () 
     });
   });
 
-  // FEA-2563 raised this bound from 50 after a phase-cycling session dropped a
-  // whole batch; ISS-8051 removed it entirely, so the over-the-limit rejection
-  // this case used to also assert is gone. What survives is the half that still
-  // holds and is worth pinning: a hundred phases and loopbacks round-trip intact.
   it("carries a hundred derived phases and phaseLoopbacks through intact (FEA-2563)", () => {
     const phase = (index: number) => ({
       key: `phase-${index}`,

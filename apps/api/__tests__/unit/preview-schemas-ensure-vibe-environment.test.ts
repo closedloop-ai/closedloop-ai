@@ -69,12 +69,6 @@ const SEEDED_PENDING = {
   state: VibeEnvironmentState.Pending,
 };
 
-/*
- * ISS-12056. `vibe-environment.yml` builds a vibe environment's schema through
- * the ensure route with `vibeEnvironment`. The pipeline is mocked; what it does
- * with the request is driven for real by
- * `packages/database/__tests__/preview-clone-first.test.ts`.
- */
 describe("ensure route: vibe environment requests", () => {
   beforeEach(() => {
     mockValidateGitHubOidcToken.mockResolvedValue(null);

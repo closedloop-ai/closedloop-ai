@@ -1,9 +1,3 @@
-/**
- * ISS-12552: an organization with an owner, a document and sessions, the
- * receipts the API records for the owner's writes, and a sync of a session's
- * operation claims that commits and then runs the ingest's post-commit phase,
- * as `upsertSessionsBatch` does.
- */
 import { randomUUID } from "node:crypto";
 import {
   OperationKind,
@@ -33,7 +27,6 @@ import { generateSlug } from "@/app/documents/document-utils";
 export const EVIDENCE_INVOKED = "2026-10-16T12:00:00.000Z";
 export const EVIDENCE_RESULT = "2026-10-16T12:00:05.000Z";
 export const EVIDENCE_REQUESTED = new Date("2026-10-16T12:00:01.000Z");
-/** Cold-start headroom; the ingest transaction sets its own budget. */
 export const TRANSACTION_OPTIONS = { maxWait: 5000, timeout: 20_000 };
 
 export type EvidenceFixture = {
@@ -77,7 +70,6 @@ export async function seedEvidenceFixture(
   };
 }
 
-/** Receipts and backfill runs are not in the graph the tracker deletes. */
 export async function deleteReceipts(
   organizationIds: readonly string[]
 ): Promise<void> {
@@ -102,6 +94,8 @@ export async function writeReceipt(
     versionNumber?: number;
     changedFields?: string[];
     createdArtifactId?: string;
+    source?: OperationSource;
+    outcome?: OperationReceiptOutcome;
   }
 ): Promise<string> {
   const row = await withDb((db) =>
@@ -110,11 +104,11 @@ export async function writeReceipt(
         id: randomUUID(),
         organizationId: fixture.organizationId,
         principalUserId: extra.principalUserId ?? fixture.userId,
-        source: OperationSource.Mcp,
+        source: extra.source ?? OperationSource.Mcp,
         operationKind: extra.operationKind ?? OperationKind.UpdateFields,
         targetArtifactId: fixture.documentId,
         createdArtifactId: extra.createdArtifactId ?? null,
-        outcome: OperationReceiptOutcome.Committed,
+        outcome: extra.outcome ?? OperationReceiptOutcome.Committed,
         changedFields: extra.changedFields ?? ["fileName"],
         versionNumber: extra.versionNumber ?? null,
         clientCallId: extra.clientCallId ?? null,
@@ -147,7 +141,6 @@ export function updateClaim(
   };
 }
 
-/** Another session of the fixture's owner, started at `startedAt`. */
 export function ownerSession(
   fixture: EvidenceFixture,
   label: string,
@@ -161,7 +154,6 @@ export function ownerSession(
   });
 }
 
-/** Commits the session's evidence, then runs the ingest's post-commit phase. */
 export async function syncClaims(
   sessionId: string,
   organizationId: string,
@@ -185,7 +177,6 @@ export async function syncClaims(
   );
 }
 
-/** A Desktop's evidence payload for the claims; the digest follows them. */
 export function operationEvidence(
   claims: readonly OperationClaim[],
   digest?: string
@@ -233,10 +224,6 @@ export function evidenceRows(sessionId: string) {
   );
 }
 
-/**
- * Two records of the fixture's session synced from two machines: the same
- * harness and external session id, ordered by compute target id.
- */
 export async function copiesOfFixtureSession(
   fixture: EvidenceFixture
 ): Promise<{ canonical: string; other: string }> {
@@ -265,7 +252,6 @@ export async function copiesOfFixtureSession(
   return { canonical: canonical.artifactId, other: other.artifactId };
 }
 
-/** A document of the fixture's owner, for a create receipt to name. */
 export async function ownerDocument(fixture: EvidenceFixture): Promise<string> {
   const document = await withDb((db) =>
     db.artifact.create({

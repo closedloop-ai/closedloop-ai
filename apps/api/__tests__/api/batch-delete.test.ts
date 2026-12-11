@@ -118,20 +118,11 @@ describe("POST /documents/batch-delete", () => {
 
       await POST(request, createMockRouteContext({}));
 
-      // The actor is what every entry the batch enqueues is attributed to, so
-      // the route dropping it would leave a whole batch of deletes unattributed
-      // (ISS-10029).
       expect(documentService.batchDelete).toHaveBeenCalledWith(
         ids,
         mockAuthContext.user.organizationId,
         { actorType: AuditActorType.User, actorId: mockAuthContext.user.id },
-        // ISS-9465: the id that groups the batch's ledger entries. Minted per
-        // request, so the value is not predictable here — only that one reached
-        // the service, since a delete that reached it WITHOUT one would leave
-        // its entries ungroupable in an append-only table.
         expect.any(String),
-        // ISS-12552: a session request records nothing, so the service gets
-        // no recorder and deletes exactly as it did before receipts.
         undefined
       );
     });

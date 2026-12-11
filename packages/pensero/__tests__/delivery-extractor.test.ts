@@ -1,11 +1,3 @@
-/**
- * Extractor hazard suite, driven by the synthetic hazard fixture.
- *
- * The fixture is not a volume sample — every row in it was selected because it
- * demonstrates a named extraction hazard (`_hazards` in the file itself). These
- * tests assert against it by hazard, so a regression names what broke.
- */
-
 import { describe, expect, it } from "vitest";
 import {
   PenseroDeliveryItemType,
@@ -35,9 +27,6 @@ describe("extractDeliverySegment over the hazard fixture", () => {
   });
 
   it("H12: counts a person with an empty deliveries array as present", () => {
-    // `deliveries: []` is a PRESENT person with no rows. Skipping them would
-    // make "this person delivered nothing" indistinguishable from "this person
-    // was not in the response".
     expect(segment.peopleSeen).toBe(7);
     const emails = new Set(segment.rows.map((row) => row.person.email));
     expect(emails.has("jory.hollingsworth@closedloop.ai")).toBe(false);
@@ -69,7 +58,6 @@ describe("extractDeliverySegment over the hazard fixture", () => {
   it("H8: a measured zero is extracted as zero, not dropped", () => {
     const zeroCreator = rowById("2428735");
     expect(zeroCreator.points).toBe(0);
-    // And it is a real row, so it is distinguishable from a PR with no row.
     expect(zeroCreator.itemType).toBe(PenseroDeliveryItemType.PullRequest);
   });
 
@@ -113,15 +101,11 @@ describe("extractDeliverySegment over the hazard fixture", () => {
         row.itemType === PenseroDeliveryItemType.PullRequest
     );
     expect(shared).toHaveLength(2);
-    // Same title, different interactions — which is why the title is never a key.
     expect(new Set(shared.map((row) => row.interaction?.id)).size).toBe(2);
     expect(new Set(shared.map((row) => row.points))).toEqual(new Set([0, 8]));
   });
 
   it("H13: a window returns rows dated inside it for much older pull requests", () => {
-    // Every row's date sits in the requested window even though `2428735`
-    // belongs to a PR from a far earlier interaction id — which is why the
-    // upsert key is the provider row id and nothing ever sums on re-read.
     for (const row of segment.rows) {
       expect(row.deliveredOn >= segment.startDate).toBe(true);
       expect(row.deliveredOn <= segment.endDate).toBe(true);
@@ -147,8 +131,6 @@ describe("extractDeliverySegment boundary behaviour", () => {
   });
 
   it("rejects one bad row without taking the segment with it", () => {
-    // The lesson a strict boundary schema taught this repo the hard way: one
-    // unknown-shaped row must not silently drop the whole payload.
     const result = extractDeliverySegment(
       envelope([
         {
@@ -266,10 +248,6 @@ describe("extractDeliverySegment boundary behaviour", () => {
   });
 
   it("counts EVERY row a malformed person hid, not the person as one row", () => {
-    // The person envelope fails the schema (no `username`) while carrying three
-    // otherwise-valid rows. One rejection per person would report this segment
-    // as short by one row when it is short by three, understating the missing
-    // population by exactly the rows nobody can see.
     const result = extractDeliverySegment({
       start_date: "2026-08-01",
       end_date: "2026-08-04",
@@ -313,19 +291,12 @@ describe("extractDeliverySegment boundary behaviour", () => {
         null,
       ],
     });
-    // Four malformed people, zero rows demonstrably lost. Pushing a placeholder
-    // row rejection for each would report a row count nobody measured.
     expect(result.peopleRejected).toBe(4);
     expect(result.rowsRejected).toEqual([]);
     expect(result.peopleSeen).toBe(0);
   });
 
   it("reads a pull-request reference only out of a row type that carries one", () => {
-    // The same title text on four item types. Only a review row legitimately
-    // carries the reference; on a creator, messaging or ticket row it is title
-    // text that happens to look like one, and honouring it would hand that row —
-    // and, through the interaction index, its whole interaction — an identity
-    // nothing established.
     const title =
       "Review pull_request: closedloop-ai/closedloop-ai#4228 with title 'x'";
     const result = extractDeliverySegment(
@@ -357,13 +328,6 @@ describe("extractDeliverySegment boundary behaviour", () => {
   });
 
   it("reads the reference for an unrecognized type only on POSITIVE evidence", () => {
-    // Both fold to `Other` — that bucket is every unknown spelling, not just a
-    // renamed review. `pull_request_review_v2` names a pull-request review and
-    // is admitted, so the day the provider renames the type we do not silently
-    // stop resolving every review row. `messaging_v2` does not, and admitting it
-    // on the strength of `Other` alone would reopen the exact false-identity
-    // path the item-type gate closes: its title's reference would enter the
-    // interaction index and lend every sibling row a borrowed identity.
     const title =
       "Review pull_request: closedloop-ai/closedloop-ai#4228 with title 'x'";
     const result = extractDeliverySegment(
@@ -380,8 +344,6 @@ describe("extractDeliverySegment boundary behaviour", () => {
       )
     );
     const byItemId = new Map(result.rows.map((row) => [row.itemId, row]));
-    // Both rows are PRESERVED — forward compatibility is about keeping the row,
-    // not about trusting its title.
     expect(byItemId.get("310")?.itemType).toBe(PenseroDeliveryItemType.Other);
     expect(byItemId.get("311")?.itemType).toBe(PenseroDeliveryItemType.Other);
     expect(byItemId.get("310")?.pullRequest?.number).toBe(4228);
@@ -389,9 +351,6 @@ describe("extractDeliverySegment boundary behaviour", () => {
   });
 
   it("rejects a blank item_id rather than upserting two rows under one key", () => {
-    // `item_id` IS the idempotency key. A blank one makes two distinct rows
-    // collide on the unique index — one silently overwriting the other while
-    // both still counted as extracted.
     const result = extractDeliverySegment(
       envelope([
         {
@@ -412,9 +371,6 @@ describe("extractDeliverySegment boundary behaviour", () => {
   });
 
   it("rejects points outside the stored decimal domain at the boundary", () => {
-    // Both are measurable and neither is storable AS MEASURED: the first would
-    // raise a numeric overflow after every segment was already fetched, and the
-    // second would round to a fabricated measured zero.
     const result = extractDeliverySegment(
       envelope([
         {

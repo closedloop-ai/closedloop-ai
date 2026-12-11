@@ -68,7 +68,6 @@ const REMOVE = { threadIds: ["th_1", "th_2"] };
 const bearer = { authorization: `Bearer ${OIDC_TOKEN}` };
 const jsonHeaders = { ...bearer, "content-type": "application/json" };
 
-/** Each comment-anchor method, called with a valid request for `name`. */
 const CALLS = {
   readCommentAnchors: (client: DocSyncInternalClient, name: string) =>
     client.readCommentAnchors(name),
@@ -338,6 +337,18 @@ describe("comment-anchor timeouts", () => {
       expect(DOC_SYNC_COMMENT_ANCHOR_TIMEOUT_MS).toBe(10_000);
     }
   );
+
+  it("readCommentAnchors waits a deadline its caller names instead", async () => {
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    const client = createDocSyncInternalClient({
+      config: CONFIG,
+      fetch: answering(json(503, { code: "unavailable" })),
+    });
+
+    await client.readCommentAnchors(ROOM_ID, { timeoutMs: 1234 });
+
+    expect(timeout.mock.calls).toEqual([[1234]]);
+  });
 
   it(
     "maps a stalled service to unreachable at the deadline",

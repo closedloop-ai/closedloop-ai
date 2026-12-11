@@ -48,13 +48,6 @@ const gitHubIntegrationStatusSchema = z.discriminatedUnion("connected", [
     .passthrough(),
 ]);
 
-/**
- * Fetches the cloud GitHub integration status for Desktop Insights. Transport,
- * response, and schema failures return null so the renderer can keep a
- * backward-compatible authorize fallback instead of trusting malformed data.
- * Auth uses the current first-party Desktop session, not the configured API
- * key, because GitHub user-grant recovery is evaluated for the request user.
- */
 export function fetchGitHubIntegrationStatus(
   options: DesktopGitHubIntegrationStatusFetchOptions
 ): Promise<GitHubIntegrationStatus | null> {

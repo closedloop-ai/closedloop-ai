@@ -1,12 +1,8 @@
 import { vi } from "vitest";
 import { deleteEnvForTest } from "../../__tests__/test-helpers";
 
-// Shared env setup for the tracing suites. A case that stubs only the three
-// keys it cares about still inherits whatever the runner started with — hence
-// the clear is part of the contract rather than the caller's job to remember.
-
 /**
- * The six keys that decide `resolveTracingConfig`'s enabled/disabled outcome,
+ * The nine keys that decide `resolveTracingConfig`'s enabled/disabled outcome,
  * cleared so no ambient value leaks in.
  *
  * NOT every key it reads: `loadDatadogIdentity` also reads DD_SERVICE, DD_ENV
@@ -23,11 +19,13 @@ export function clearTracingEnv(): void {
     "DD_API_KEY",
     "DD_OTLP_TRACES_ENDPOINT",
     "DD_TRACE_SAMPLE_RATE",
+    "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+    "OTEL_EXPORTER_OTLP_TRACES_HEADERS",
+    "OTEL_EXPORTER_OTLP_HEADERS",
     "VERCEL"
   );
 }
 
-/** Clears the tracing env, then stubs the minimum that resolves to `enabled: true`. */
 export function stubEnabledTracingEnv(): void {
   clearTracingEnv();
   vi.stubEnv("DD_TRACING_ENABLED", "1");

@@ -14,7 +14,6 @@ import { PROJECT_TREE_MAX_VISIBLE_LEVELS } from "@repo/api/src/types/project-tre
 import { compareStackRankKeys } from "@/app/artifacts/artifact-tree-shared";
 import type { PlacementState } from "@/app/documents/project-artifact-placement-service-support";
 
-/** Map each requested source to the independent subtree root actually moved. */
 export function mapRequestedSourcesToRoots(
   requestedSourceIds: string[],
   normalizedRootIds: string[],
@@ -62,13 +61,6 @@ type PlacementTree = {
   childrenByParent: ReadonlyMap<string, string[]>;
 };
 
-type SnapshotRow = {
-  artifactId: string;
-  sortOrder: number | null;
-  createdAt?: string;
-};
-
-/** Build the opaque version used to reject placement against stale hierarchy state. */
 export function computeProjectVersion(
   artifacts: RankedArtifact[],
   canonicalParents: ReadonlyMap<string, ParentEdge>
@@ -85,7 +77,6 @@ export function computeProjectVersion(
   return hash.digest("hex").slice(0, PROJECT_VERSION_HEX_LENGTH);
 }
 
-/** Hash a normalized request for idempotent replay collision detection. */
 export function hashPlacementRequest(
   routeProjectId: string,
   input: ProjectArtifactPlacementRequest
@@ -106,7 +97,6 @@ export function hashPlacementRequest(
     .digest("hex");
 }
 
-/** Remove selected descendants because moving an ancestor already moves its subtree. */
 export function normalizeSourceRoots(
   sourceIds: string[],
   parents: ReadonlyMap<string, ParentEdge>
@@ -126,7 +116,6 @@ export function normalizeSourceRoots(
   });
 }
 
-/** Expand independent roots into every artifact moved with their subtrees. */
 export function collectSubtrees(
   rootIds: string[],
   childrenByParent: ReadonlyMap<string, string[]>
@@ -144,7 +133,6 @@ export function collectSubtrees(
   return result;
 }
 
-/** Resolve the canonical destination parent for all placement positions. */
 export function resolveDestinationParentId(
   input: PlaceProjectArtifactsRequest,
   parents: ReadonlyMap<string, ParentEdge>
@@ -160,7 +148,6 @@ export function resolveDestinationParentId(
     : null;
 }
 
-/** Enforce the four visible levels across the complete moved subtree. */
 export function fitsDepthLimit(
   sourceIds: string[],
   destinationParentId: string | null,
@@ -190,7 +177,6 @@ export function parseNeighborhoodKey(key: string): [string, string | null] {
   return [projectId, parentId === "root" ? null : parentId];
 }
 
-/** Total order matching project-tree stack-rank ordering. */
 export function compareArtifactRows(
   left: RankedArtifact | undefined,
   right: RankedArtifact | undefined
@@ -204,20 +190,6 @@ export function compareArtifactRows(
   return compareStackRankKeys(left, right);
 }
 
-export function compareSnapshotRows(
-  left: SnapshotRow | undefined,
-  right: SnapshotRow | undefined
-): number {
-  if (!left) {
-    return right ? 1 : 0;
-  }
-  if (!right) {
-    return -1;
-  }
-  return compareStackRankKeys(snapshotRankKeys(left), snapshotRankKeys(right));
-}
-
-/** Reject a destination reachable beneath any selected root across every parent edge. */
 export function placementWouldCreateCycle(
   sourceIds: ReadonlySet<string>,
   destinationParentId: string | null,
@@ -262,7 +234,6 @@ export function sortedUnique(values: string[]): string[] {
   return [...new Set(values)].sort((left, right) => left.localeCompare(right));
 }
 
-/** Resolve a stable-id placement to its destination neighborhood index. */
 export function resolvePlacementInsertionIndex(
   destinationOrder: readonly string[],
   input: PlaceProjectArtifactsRequest
@@ -284,7 +255,6 @@ export function resolvePlacementInsertionIndex(
     : targetIndex;
 }
 
-/** Honor the existing flag-off start edge without changing manual root placement. */
 export function resolveHierarchyInsertionIndex(
   destinationOrder: readonly string[],
   input: PlaceProjectArtifactsRequest,
@@ -297,14 +267,6 @@ export function resolveHierarchyInsertionIndex(
     return 0;
   }
   return resolvePlacementInsertionIndex(destinationOrder, input);
-}
-
-function snapshotRankKeys(row: SnapshotRow) {
-  return {
-    id: row.artifactId,
-    sortOrder: row.sortOrder,
-    createdAt: row.createdAt ? new Date(row.createdAt) : new Date(0),
-  };
 }
 
 function artifactDepth(

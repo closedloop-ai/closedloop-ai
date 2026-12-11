@@ -25,34 +25,11 @@ export type ResolvedActivityCandidate = {
   target: ResolvedActivityTarget;
 };
 
-/**
- * Stable diagnostics for acknowledgement decisions made per candidate.
- *
- * `TransportTargetSkipped` counts the transport-only lane;
- * `TargetIntentionallyAbsent`, `TargetRepositoryUnfetchable` and
- * `TargetRepositoryOutOfScope` count the TRUSTED population ISS-9181 stopped
- * holding forever. The two populations are
- * disjoint by construction — a transport-only skip is filtered out before the
- * trust partition — and each acknowledged skip gets its own member so
- * acknowledging it cannot make it invisible, which is exactly what ISS-6476 ->
- * ISS-6980 did to this population once already.
- *
- * ISS-9182 gives each HELD disposition a member for the same reason, but as a
- * BREAKDOWN and never a narrowing: `TargetRetryRequired` still counts every
- * held candidate, so a held candidate lands in two members and only the ones
- * {@link monitoredActivityCandidateCount} admits sum to a candidate count.
- */
 export const MonitoredActivityOutcome = {
   Inserted: "inserted",
   Replayed: "replayed",
   TransportTargetSkipped: "transport_target_skipped",
   TargetIntentionallyAbsent: "target_intentionally_absent",
-  /**
-   * Acknowledged on the same terms as `TargetIntentionallyAbsent` and split
-   * out of it so the two causes are not one bucket: that one is the provider
-   * saying no such PR exists, this one is a PR behind a read the organization
-   * cannot perform (ISS-9182 review r4053480710).
-   */
   TargetRepositoryUnfetchable: "target_repository_unfetchable",
   TargetRepositoryOutOfScope: "target_repository_out_of_scope",
   TargetRetryRequired: "target_retry_required",
@@ -61,26 +38,10 @@ export const MonitoredActivityOutcome = {
   TargetProviderIdentityAmbiguous: "target_provider_identity_ambiguous",
   TargetNotMaterialized: "target_not_materialized",
   FutureRetryRequired: "future_retry_required",
-  /**
-   * ISS-11427: a held candidate the server RESOLVED at the wall-clock ceiling
-   * rather than leaving the desktop to exhaust its bounded `ack_omitted` budget
-   * and abandon the row. Its evidence is retained, so this counts an
-   * acknowledgement, never a discard.
-   *
-   * A candidate of its OWN (unlike the four ISS-9182 breakdown members): an
-   * expired candidate leaves `TargetRetryRequired`, so nothing else counts it.
-   * Its classified disposition is still tallied in that disposition's own
-   * breakdown member, so the two together say "classified X, abandoned at the
-   * ceiling".
-   */
   TargetHoldExpired: "target_hold_expired",
-  /**
-   * A held candidate on a target an EARLIER delivery's ceiling already
-   * settled: acknowledged and retained like `TargetHoldExpired`, but counted
-   * apart so the abandonment warn fires once per target rather than once per
-   * re-offer. A candidate of its own, so the population stays in the total.
-   */
   TargetHoldSettled: "target_hold_settled",
+  EventIdCollisionStored: "event_id_collision_stored",
+  LegacyAliasSkipped: "legacy_alias_skipped",
 } as const;
 export type MonitoredActivityOutcome =
   (typeof MonitoredActivityOutcome)[keyof typeof MonitoredActivityOutcome];
@@ -89,17 +50,22 @@ export type MonitoredActivityOutcomeCounts = Record<
   number
 >;
 
+export type MonitoredActivityCollisionReport = {
+  reason:
+    | typeof MonitoredActivityOutcome.EventIdCollisionStored
+    | typeof MonitoredActivityOutcome.LegacyAliasSkipped;
+  sessionArtifactId: string;
+  branchArtifactId: string;
+  target: string;
+};
+
 export type PersistMonitoredSessionActivityResult = {
   retryRequired: boolean;
-  /**
-   * ISS-11427: whether a MONITORED-ACTIVITY hold survived this delivery — the
-   * narrow half of `retryRequired`, and the only half the hold ceiling bounds.
-   * `SessionDetail.monitoredActivityHeldSince` is opened and closed from it.
-   */
   holdRetained: boolean;
   persistedCount: number;
   outcomeCounts: MonitoredActivityOutcomeCounts;
   futureRejectedCount: number;
+  collisionReports: MonitoredActivityCollisionReport[];
 };
 
 export async function classifyLegacyMonitoredActivityReplays(
@@ -203,8 +169,8 @@ export async function claimLegacyMonitoredActivityAliases(
   pending: readonly ResolvedActivityCandidate[],
   results: readonly { status: BranchActivityPersistStatus }[],
   receivedAt: Date
-): Promise<void> {
-  const aliases = pending.flatMap(({ candidate, target }, index) => {
+): Promise<ResolvedActivityCandidate[]> {
+  const claimed = pending.flatMap((resolved, index) => {
     const status = results[index]?.status;
     if (
       status !== BranchActivityPersistStatus.Inserted &&
@@ -212,36 +178,40 @@ export async function claimLegacyMonitoredActivityAliases(
     ) {
       return [];
     }
-    const sourceEventId = canonicalMonitoredSourceEventId(
-      input.sessionArtifactId,
-      candidate.target,
-      candidate.event
-    );
+    const { candidate, target } = resolved;
     return [
       {
-        version: BranchActivityAtomVersion.V1,
-        organizationId: input.organizationId,
-        branchArtifactId: target.branchArtifactId,
-        source: BranchActivitySource.MonitoredSession,
-        sourceEventId: canonicalLegacyMonitoredSourceEventId(
-          input.sessionArtifactId,
-          candidate.event
-        ),
-        compatibilityAliasForSourceEventId: sourceEventId,
-        occurredAt: new Date(candidate.event.occurredAt),
-        activityKind: candidate.event.kind,
-        attributionKind: target.pullRequestDetailId
-          ? BranchActivityAttributionKind.PullRequest
-          : BranchActivityAttributionKind.Branch,
-        pullRequestDetailId: target.pullRequestDetailId,
-        completeness: candidate.event.completeness,
-        createdAt: receivedAt,
+        resolved,
+        alias: {
+          version: BranchActivityAtomVersion.V1,
+          organizationId: input.organizationId,
+          branchArtifactId: target.branchArtifactId,
+          source: BranchActivitySource.MonitoredSession,
+          sourceEventId: canonicalLegacyMonitoredSourceEventId(
+            input.sessionArtifactId,
+            candidate.event
+          ),
+          compatibilityAliasForSourceEventId: canonicalMonitoredSourceEventId(
+            input.sessionArtifactId,
+            candidate.target,
+            candidate.event
+          ),
+          occurredAt: new Date(candidate.event.occurredAt),
+          activityKind: candidate.event.kind,
+          attributionKind: target.pullRequestDetailId
+            ? BranchActivityAttributionKind.PullRequest
+            : BranchActivityAttributionKind.Branch,
+          pullRequestDetailId: target.pullRequestDetailId,
+          completeness: candidate.event.completeness,
+          createdAt: receivedAt,
+        },
       },
     ];
   });
-  if (aliases.length === 0) {
-    return;
+  if (claimed.length === 0) {
+    return [];
   }
+  const aliases = claimed.map(({ alias }) => alias);
   for (const chunk of chunksOf(aliases, ALIAS_INSERT_CHUNK_SIZE)) {
     await tx.branchActivityAtom.createMany({
       data: chunk,
@@ -270,9 +240,9 @@ export async function claimLegacyMonitoredActivityAliases(
       claims.add(aliasClaimIdentity(row));
     }
   }
-  if (aliases.some((alias) => !claims.has(aliasClaimIdentity(alias)))) {
-    throw new Error("monitored activity rollback identity conflict");
-  }
+  return claimed.flatMap(({ resolved, alias }) =>
+    claims.has(aliasClaimIdentity(alias)) ? [] : [resolved]
+  );
 }
 
 export function canonicalMonitoredSourceEventId(
@@ -306,6 +276,7 @@ export function emptyPersistMonitoredSessionActivityResult(): PersistMonitoredSe
     persistedCount: 0,
     outcomeCounts: emptyMonitoredActivityOutcomeCounts(),
     futureRejectedCount: 0,
+    collisionReports: [],
   };
 }
 
@@ -325,6 +296,8 @@ export function emptyMonitoredActivityOutcomeCounts(): MonitoredActivityOutcomeC
     [MonitoredActivityOutcome.FutureRetryRequired]: 0,
     [MonitoredActivityOutcome.TargetHoldExpired]: 0,
     [MonitoredActivityOutcome.TargetHoldSettled]: 0,
+    [MonitoredActivityOutcome.EventIdCollisionStored]: 0,
+    [MonitoredActivityOutcome.LegacyAliasSkipped]: 0,
   };
 }
 
@@ -376,27 +349,13 @@ type LegacyActivityRow = {
   createdAt: Date;
 };
 
-/** `OR` of `{branchArtifactId, sourceEventId}` beside the fixed org and source binds. */
 const LEGACY_REPLAY_READ_CHUNK_SIZE = bindParameterChunkSize(2, 2);
-/** Rows per alias `createMany`: every `BranchActivityAtom` column is bound. */
 const ALIAS_INSERT_CHUNK_SIZE = bindParameterChunkSize(
   BRANCH_ACTIVITY_ATOM_COLUMN_COUNT,
   0
 );
-/** `OR` of `{branchArtifactId, source, sourceEventId}` beside the fixed org bind. */
 const ALIAS_VERIFY_READ_CHUNK_SIZE = bindParameterChunkSize(3, 1);
 
-/**
- * Whether an outcome counts a candidate of its own, or breaks down a member
- * that already counted it.
- *
- * ISS-9182 split the held lump per disposition WITHOUT narrowing
- * `TargetRetryRequired`, so a held candidate is tallied twice on purpose and
- * summing every member would report one candidate as two. An exhaustive
- * `Record` rather than a list of the breakdown members: a list widens to
- * `string`, so a member added later would be summed silently; here it fails
- * `tsc` until someone says which kind it is.
- */
 const MONITORED_ACTIVITY_OUTCOME_COUNTS_ONE_CANDIDATE: Record<
   MonitoredActivityOutcome,
   boolean
@@ -405,8 +364,6 @@ const MONITORED_ACTIVITY_OUTCOME_COUNTS_ONE_CANDIDATE: Record<
   [MonitoredActivityOutcome.Replayed]: true,
   [MonitoredActivityOutcome.TransportTargetSkipped]: true,
   [MonitoredActivityOutcome.TargetIntentionallyAbsent]: true,
-  // Counts a candidate of its own: it is a split of the acknowledged
-  // population, never a breakdown of `TargetRetryRequired`.
   [MonitoredActivityOutcome.TargetRepositoryUnfetchable]: true,
   [MonitoredActivityOutcome.TargetRepositoryOutOfScope]: true,
   [MonitoredActivityOutcome.TargetRetryRequired]: true,
@@ -415,15 +372,12 @@ const MONITORED_ACTIVITY_OUTCOME_COUNTS_ONE_CANDIDATE: Record<
   [MonitoredActivityOutcome.TargetProviderIdentityAmbiguous]: false,
   [MonitoredActivityOutcome.TargetNotMaterialized]: false,
   [MonitoredActivityOutcome.FutureRetryRequired]: true,
-  // ISS-11427: counts a candidate of its own — see the member's docstring.
   [MonitoredActivityOutcome.TargetHoldExpired]: true,
   [MonitoredActivityOutcome.TargetHoldSettled]: true,
+  [MonitoredActivityOutcome.EventIdCollisionStored]: false,
+  [MonitoredActivityOutcome.LegacyAliasSkipped]: false,
 };
 
-/**
- * How many candidates a batch's counts describe, the per-disposition breakdown
- * excluded because `TargetRetryRequired` already counted those candidates.
- */
 export function monitoredActivityCandidateCount(
   counts: MonitoredActivityOutcomeCounts
 ): number {

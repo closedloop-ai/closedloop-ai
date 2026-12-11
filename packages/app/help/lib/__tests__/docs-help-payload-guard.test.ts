@@ -1,13 +1,3 @@
-/**
- * ISS-10005 AC2 — the guard refuses exactly what would throw during render, and
- * refuses nothing else.
- *
- * Fixtures are written as literals rather than derived from the payload types:
- * a fixture built from the thing it polices cannot fail when that thing changes.
- * The malformed shapes below are the ones a real older/newer bundle produces —
- * a group that predates `pages`, a page that predates `body` — not type-impossible
- * in-process values.
- */
 import { describe, expect, it } from "vitest";
 import type { DocsHelpNavGroup, DocsHelpPage } from "../docs-help-payload";
 import {
@@ -39,7 +29,6 @@ const CONCEPTS = {
   pages: [{ path: "concepts/loops", title: "Loops", group: "Concepts" }],
 };
 
-/** What the renderer indexes into: `group.pages.map(...)`. */
 const GROUP_WITHOUT_PAGES = { group: "Reference" };
 
 const OVERVIEW_PAGE = {
@@ -76,11 +65,6 @@ describe("readSearchHits", () => {
     expect(readSearchHits(asHits([HIT]))).toStrictEqual([HIT]);
   });
 
-  /**
-   * davetho review: a reply that lost its `hits` array threw on
-   * `hits.length` before the pane reached a single row — the Help route, not
-   * just the search pane.
-   */
   it.each([
     ["a reply with no hits array", undefined],
     ["a non-array hits field", "nope"],
@@ -89,7 +73,6 @@ describe("readSearchHits", () => {
     expect(readSearchHits(asHits(hits))).toStrictEqual([]);
   });
 
-  /** One corrupt row costs the reader that row, never the results beside it. */
   it.each([
     ["a title React would throw on", { title: { text: "Loops" } }],
     ["an excerpt React would throw on", { excerpt: { text: "…" } }],
@@ -102,12 +85,6 @@ describe("readSearchHits", () => {
     ).toStrictEqual([HIT]);
   });
 
-  /**
-   * ISS-10044 (whitlockk review) — the two ways of being empty, told apart.
-   *
-   * Both answer `[]`, and the surface renders them as opposite sentences, so
-   * the caller needs this to know which one it is holding.
-   */
   it.each([
     ["a reply with no hits array", undefined],
     ["a non-array hits field", "nope"],
@@ -133,8 +110,6 @@ describe("readNavGroups", () => {
   });
 
   it("drops only the group that lost its pages array, and counts it", () => {
-    // The surviving groups are asserted POSITIVELY: a guard that returned
-    // nothing at all would satisfy "the bad group is gone".
     expect(
       readNavGroups(
         asNavGroups([GETTING_STARTED, GROUP_WITHOUT_PAGES, CONCEPTS])
@@ -147,8 +122,6 @@ describe("readNavGroups", () => {
   });
 
   it("drops a whole group when one of its page rows is unrenderable", () => {
-    // React throws on a non-primitive child, so a row whose title is an object
-    // takes the tree down exactly as a missing `pages` array does.
     const objectTitle = {
       group: "Reference",
       pages: [{ path: "reference/cli", title: { text: "CLI" } }],
@@ -174,13 +147,6 @@ describe("readNavGroups", () => {
     });
   });
 
-  /**
-   * marisolashgrove review: this used to answer `refusedGroups: 1`, which the pane
-   * printed as "1 section of the docs index couldn't be read" — the most
-   * reassuring sentence available for the case where NOTHING could be read. The
-   * whole-tree failure is its own fact now, and the count is honestly zero
-   * because no group survived long enough to be refused.
-   */
   it("reports a non-array tree as UNREADABLE, not as one refused section", () => {
     expect(readNavGroups(asNavGroups(null))).toStrictEqual({
       groups: [],
@@ -190,8 +156,6 @@ describe("readNavGroups", () => {
   });
 
   it("reports a genuinely empty tree as refusing nothing", () => {
-    // The pair that makes `refusedGroups` mean something: same empty `groups`,
-    // different claim about why.
     expect(readNavGroups([])).toStrictEqual({
       groups: [],
       refusedGroups: 0,
@@ -208,8 +172,6 @@ describe("firstNavigablePath", () => {
   });
 
   it("skips an unreadable FIRST group instead of throwing on it", () => {
-    // The host indexed `groups[0]?.pages[0]` and threw here, then caught it and
-    // reported the whole bundle unavailable — losing both intact groups.
     expect(
       firstNavigablePath(asNavGroups([GROUP_WITHOUT_PAGES, CONCEPTS]))
     ).toBe("concepts/loops");
@@ -234,8 +196,6 @@ describe("readReaderPage", () => {
   });
 
   it("keeps a page that ships only the flattened body", () => {
-    // An older generator shipped no `renderBody`; the reader falls back to
-    // `body`, so this must NOT be read as malformed.
     const olderBundlePage = {
       path: "concepts/loops",
       title: "Loops",
@@ -249,25 +209,18 @@ describe("readReaderPage", () => {
   });
 
   it("refuses a page whose body is missing rather than drawing it blank", () => {
-    // react-markdown ACCEPTS a nullish body and renders an empty document, so
-    // this one never throws — it just tells the reader the page has nothing in
-    // it. That is the failure worth refusing.
     const { body: _body, ...withoutBody } = OVERVIEW_PAGE;
 
     expect(readReaderPage(asPage(withoutBody))).toBeNull();
   });
 
   it("refuses a page whose renderBody is present but not markdown text", () => {
-    // `renderBody` WINS over `body`, and react-markdown throws on a non-nullish
-    // non-string: "Unexpected value `[object Object]` for `children` prop".
     expect(
       readReaderPage(asPage({ ...OVERVIEW_PAGE, renderBody: { mdx: "…" } }))
     ).toBeNull();
   });
 
   it("refuses a page whose title React would throw on", () => {
-    // Rendered as `<h1>{page.title}</h1>`, so a non-primitive unwinds the shell
-    // exactly as a bad `renderBody` does.
     expect(
       readReaderPage(asPage({ ...OVERVIEW_PAGE, title: { text: "Loops" } }))
     ).toBeNull();
@@ -280,7 +233,6 @@ describe("readReaderPage", () => {
   });
 
   it("keeps a page that simply omits its optional description", () => {
-    // The positive sibling: an ABSENT description is a claim, not a defect.
     const { description: _description, ...withoutDescription } = OVERVIEW_PAGE;
 
     expect(readReaderPage(asPage(withoutDescription))).toStrictEqual(

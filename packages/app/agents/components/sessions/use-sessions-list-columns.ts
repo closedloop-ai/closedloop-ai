@@ -1,8 +1,6 @@
 "use client";
 
 import type { SessionsSeamCellRenderer } from "@repo/app/agents/lib/session-list-row";
-import { useFeatureFlagEnabledOptional } from "@repo/app/shared/feature-flags/use-feature-flag-enabled";
-import { SESSIONS_ARTIFACT_TAGS_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
 import {
   GRID_TABLE_V2_ADD_FIELD_TRACK,
   GRID_TABLE_V2_FAVORITE_TRACK,
@@ -66,33 +64,16 @@ export function useSessionsListColumns({
   statusColumnWidth?: number;
   visibleColumnIds: ReadonlySet<string>;
 }) {
-  // ISS-8712 / ISS-9550: the gate is read where the column surface is chosen,
-  // and both the menu toggles and grid specs derive from the same offerable set.
-  const artifactTagsEnabled = useFeatureFlagEnabledOptional(
-    SESSIONS_ARTIFACT_TAGS_FEATURE_FLAG_KEY
-  );
-  // The HEADER takes the one dollar phrase; the MENU keeps the spec's own word.
-  // They differ for exactly one column, and deliberately: the Options menu also
-  // carries a SUMMARY-CARD row under the dollar phrase, so resolving the column
-  // toggle to it too would put two rows under one accessible name. Which of the
-  // two should be renamed is a product question (raised on ISS-10636), and this
-  // split is what the legacy toolbar already ships via `sessionsToggleableColumns`.
   const columnLabels = TOTAL_ESTIMATED_COST_SESSIONS_COLUMN_LABELS;
   const menuLabels = SESSIONS_COLUMN_LABELS;
   const seedColumnWidths = TOTAL_ESTIMATED_COST_SESSIONS_COLUMN_WIDTH_PX;
-  const hostGates = useMemo(
-    () => ({
-      [SESSIONS_ARTIFACT_TAGS_FEATURE_FLAG_KEY]: Boolean(artifactTagsEnabled),
-    }),
-    [artifactTagsEnabled]
-  );
   const customColumnIds = useMemo(
     () => customFieldColumns.map((column) => column.id),
     [customFieldColumns]
   );
   const baseColumnSpecs = useMemo(
-    () => offerableColumnSpecs(seamRenderers, hostGates),
-    [seamRenderers, hostGates]
+    () => offerableColumnSpecs(seamRenderers),
+    [seamRenderers]
   );
   const toggleableColumns: readonly TableToggleOption[] = useMemo(
     () => [
@@ -148,12 +129,6 @@ export function useSessionsListColumns({
     setUncontrolledColumnOrder((current) => [...current, ...nextIds]);
   }, [customColumnIds, onCustomColumnsAdded]);
 
-  // ISS-9567. The seed carries a declared width for EVERY column; the persisted
-  // record carries only the ones a reader actually dragged, so it lays OVER the
-  // seed rather than replacing it — a column the reader never touched keeps its
-  // declared track instead of losing one. That order is the point: the reader's
-  // choice wins the collision, and a custom field added mid-session still gets
-  // its default from the seed underneath.
   const columnWidths = useMemo(() => {
     const resolved = { ...seededColumnWidths, ...persistedColumnWidths };
     resolved[SESSIONS_STATUS_COLUMN_ID] = Math.max(
@@ -164,11 +139,6 @@ export function useSessionsListColumns({
   }, [persistedColumnWidths, seededColumnWidths, statusColumnWidth]);
   const handleColumnWidthChange = useCallback(
     (columnId: string, widthPx: number) => {
-      // ISS-10356: EVERY id, `custom-field:*` included. A host that supplies the
-      // setter owns the whole axis — `useSessionsViewState` holds custom-field
-      // widths as width-only ids — and with it supplied this branch is the only
-      // one, so a setter that dropped an id would stop that column resizing at
-      // all (whitlockk, PR #7320).
       if (onColumnWidthChange) {
         onColumnWidthChange(columnId, widthPx);
         return;

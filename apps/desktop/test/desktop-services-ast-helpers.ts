@@ -1,16 +1,3 @@
-/**
- * AST readers for `src/main/composition/desktop-services.ts`.
- *
- * The composition root statically imports `electron`, so it cannot be
- * constructed in a node test at all — which is why the links it owns are
- * guarded through `ts.createSourceFile` rather than by loading the module. This
- * is the sanctioned alternative to a raw text scan
- * (`scripts/lint/rules/no-raw-text-source-scan.ts`).
- *
- * Shared rather than re-declared per suite (ISS-9082): a second copy of these
- * readers is a second definition of what "the composition root passes X" means,
- * and two guards that disagree about that are worse than one.
- */
 import { readFileSync } from "node:fs";
 import type {
   CallExpression,
@@ -23,11 +10,14 @@ import {
   forEachChild,
   isArrowFunction,
   isCallExpression,
+  isFunctionDeclaration,
   isIdentifier,
+  isNewExpression,
   isObjectLiteralExpression,
   isParenthesizedExpression,
   isPropertyAccessExpression,
   isPropertyAssignment,
+  isReturnStatement,
   ScriptKind,
   ScriptTarget,
 } from "typescript6";
@@ -47,7 +37,6 @@ export function desktopServicesSource(): SourceFile {
   );
 }
 
-/** The object literal the first argument of the first `callee(...)` denotes. */
 export function calleeArgument(
   callee: string
 ): ObjectLiteralExpression | undefined {
@@ -68,7 +57,6 @@ export function calleeArgument(
   return found;
 }
 
-/** The first `callee(...)` call with a bare identifier callee. */
 export function calleeCall(callee: string): CallExpression | undefined {
   let found: CallExpression | undefined;
   const visit = (node: Node): void => {
@@ -86,13 +74,6 @@ export function calleeCall(callee: string): CallExpression | undefined {
   return found;
 }
 
-/**
- * The object literal the first argument of the first `object.method(...)`
- * denotes.
- *
- * {@link calleeArgument} matches a bare identifier callee only, so it cannot
- * reach a static-class entry point such as `Observability.init(...)`.
- */
 export function memberCalleeArgument(
   object: string,
   method: string
@@ -139,10 +120,6 @@ export function propertyInitializerText(
   return propertyInitializer(literal, name)?.getText();
 }
 
-/**
- * The object literal an argument denotes: the argument itself, or the body of
- * the `() => ({ ... })` resolver the composition root passes.
- */
 function objectLiteralArgument(
   argument: Node
 ): ObjectLiteralExpression | undefined {
@@ -157,24 +134,12 @@ function objectLiteralArgument(
   return undefined;
 }
 
-/**
- * What an initializer CALLS, read off the AST.
- *
- * ISS-9082 review: the alternative is `initializer.getText().includes(name)`,
- * and `getText()` carries the comments, so a comment naming the callee keeps
- * such an assertion green while the body returns something else entirely.
- * Nothing below can be satisfied by a comment.
- */
 export type InitializerCall = {
-  /** Whether the call is deferred behind `() => …` rather than evaluated once. */
   readonly deferred: boolean;
-  /** The called function's own name — `a.b.c()` reports `c`. */
   readonly callee: string;
-  /** Each argument's own name — `this.x` reports `x`; unnamed arguments drop. */
   readonly argumentNames: readonly string[];
 };
 
-/** The {@link InitializerCall} an initializer denotes, or undefined if it calls nothing. */
 export function initializerCall(
   initializer: Node
 ): InitializerCall | undefined {
@@ -197,7 +162,6 @@ export function initializerCall(
   return { deferred, callee, argumentNames };
 }
 
-/** An expression's own trailing name: `x` for `x`, and `c` for `a.b.c`. */
 function ownName(node: Node): string | undefined {
   if (isIdentifier(node)) {
     return node.text;
@@ -206,4 +170,53 @@ function ownName(node: Node): string | undefined {
     return node.name.text;
   }
   return undefined;
+}
+
+export function functionReturnCall(name: string): CallExpression | undefined {
+  for (const statement of desktopServicesSource().statements) {
+    if (isFunctionDeclaration(statement) && statement.name?.text === name) {
+      const [only] = statement.body?.statements ?? [];
+      return only && isReturnStatement(only) && only.expression
+        ? asCall(only.expression)
+        : undefined;
+    }
+  }
+  return undefined;
+}
+
+function asCall(node: Node): CallExpression | undefined {
+  return isCallExpression(node) ? node : undefined;
+}
+
+export function callReceiver(initializer: Node): string | undefined {
+  const call = isArrowFunction(initializer) ? initializer.body : initializer;
+  if (
+    isCallExpression(call) &&
+    isPropertyAccessExpression(call.expression) &&
+    isIdentifier(call.expression.expression)
+  ) {
+    return call.expression.expression.text;
+  }
+  return undefined;
+}
+
+export function constructorArgument(
+  className: string
+): ObjectLiteralExpression | undefined {
+  let found: ObjectLiteralExpression | undefined;
+  const visit = (node: Node): void => {
+    if (
+      !found &&
+      isNewExpression(node) &&
+      isIdentifier(node.expression) &&
+      node.expression.text === className &&
+      node.arguments &&
+      node.arguments.length > 0
+    ) {
+      found = objectLiteralArgument(node.arguments[0]);
+    }
+    forEachChild(node, visit);
+  };
+  forEachChild(desktopServicesSource(), visit);
+  return found;
 }

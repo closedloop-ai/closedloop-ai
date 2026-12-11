@@ -1,0 +1,84 @@
+-- ISS-13293: statistics for the two `source_identity` keys the fork-eligibility
+-- filter extracts, because nothing on this table gives ANALYZE any statistics
+-- about an extracted JSONB key.
+--
+-- `source_identity ->> 'availability'` and `source_identity ->> 'scheme'` are
+-- expressions, not columns, so each equality falls back to the 0.005 default
+-- selectivity and an AND of the two to 0.005 squared.
+--
+-- Production, read-only, 2026-11-24: 6,442,074 rows, in only four key pairs.
+--   available      claude.transcript.entry.uuid   3,661,226
+--   unavailable    (no scheme)                    1,618,749
+--   available      codex.response.id                687,004
+--   (no identity)                                    475,095
+-- The filter selects 56.8% of the table and EXPLAIN sizes it at 166 rows,
+-- 22,000x low. The scheme is a strict SUBSET of available, so the two keys are
+-- correlated but NOT equal. (ISS-13293's own 2026-10-28 numbers differ:
+-- 9,688,551 rows, the two keys equal at 7,712,916. Duplicate token events were
+-- removed between the readings, so re-derive from a fresh reading rather than
+-- from the ticket. Any ANALYZE of this table re-collects this object, a
+-- column-list one included, so a later shift in the mix needs no edit here.)
+--
+-- Measured on a throwaway database at that distribution, 1,000,000 rows,
+-- PostgreSQL 16.14 (EXPLAIN's estimate; actual for rows one and three is
+-- 568,300). The three shapes are the ones this repo actually issues:
+--
+--   predicate shape                     nothing   two objs   this object
+--   two constants ANDed                      25    387,095       568,533
+--   the same AND inside a CASE          500,000    500,000       500,000
+--   availability const, scheme JOINED    25,000  2,301,133     2,276,775
+--
+-- Read that table before changing this DDL. The PER-EXPRESSION statistics are
+-- the half that pays: they size the `availability` restriction every caller
+-- carries. On a two-constant AND the multivariate MCV then sizes the pair
+-- exactly, where independent per-key estimates land 32% low -- but no live
+-- caller issues that shape. `sameRecordSql`
+-- (apps/api/app/agent-sessions/service/token-event-source-identity.ts, reached
+-- from session-allocation-owned-usage.ts, session-allocation-statement.ts,
+-- token-event-persistence.ts and attribution-comparison.ts) JOINS `scheme`
+-- rather than comparing it to a constant, and PostgreSQL 16 has no
+-- multivariate JOIN selectivity, so row three is a tie. The one two-constant
+-- site, `countDuplicateTokenEvents` in attribution-comparison.ts, puts the
+-- pair in the ELSE arm of its `CASE WHEN relation.is_copy`, where no
+-- extended statistics are consulted at all (row two). So both expressions
+-- share one object because that is never worse and is exact on the restriction
+-- form -- NOT because the live paths need them paired. Separately,
+-- session-allocation-statement.ts filters availability through jsonb `->`, a
+-- different expression this object cannot serve.
+--
+-- Neither existing index informs the estimate. ISS-12552's hash index is on
+-- the WHOLE source_identity, which says nothing about a key inside it, and
+-- ISS-14053's holds the first source record id and carries ONE of these keys
+-- only in its PREDICATE, which is not a statistics source.
+--
+-- Hand-written because schema.prisma cannot declare extended statistics and
+-- the differ does not read them (ISS-13719, 20261118040000).
+--
+-- CREATE STATISTICS only writes the catalog: the object is inert until an
+-- ANALYZE collects it. ISS-14474's ANALYZE of this same table
+-- (20261124230000) cannot serve: it ran before this migration created the
+-- object. Autoanalyze would need ~663,000 modifications here, against the
+-- ~290,000 of the six days before the reading.
+--
+-- WHOLE TABLE, NOT A COLUMN LIST, and that is forced rather than chosen. A
+-- column list collects this object perfectly well -- measured on a 200,000-row
+-- probe, one naming only an UNRELATED column still built all four parts,
+-- stxdexpr included -- but `ANALYZE "t" (col)` makes check:destructive-
+-- migrations' lexer read `"t" (...)` as a function call, which voids the file's
+-- create-based exemptions and fails the gate closed. That is what stopped
+-- ISS-14474's first attempt (#10151) from reaching production; it re-landed as
+-- 20261124230000 with a full ANALYZE for this reason. Do not narrow this
+-- without re-running that gate.
+--
+-- Both statements take SHARE UPDATE EXCLUSIVE, which reads and writes do not
+-- wait on, and ANALYZE may run inside the transaction Prisma wraps this file
+-- in. No data change and no result change.
+--
+-- Rollback: DROP STATISTICS "agent_session_token_events_identity_keys_stat".
+-- That removes the object; it does not restore the ordinary statistics this
+-- ANALYZE refreshed.
+CREATE STATISTICS "agent_session_token_events_identity_keys_stat"
+  ON ("source_identity" ->> 'availability'), ("source_identity" ->> 'scheme')
+  FROM "agent_session_token_events";
+
+ANALYZE "agent_session_token_events";

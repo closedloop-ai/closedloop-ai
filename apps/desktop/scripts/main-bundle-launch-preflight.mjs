@@ -1,14 +1,6 @@
 #!/usr/bin/env node
 // @ts-check
 
-/**
- * ISS-12135: exit 1, with the reason on stderr, when the Desktop main bundle
- * would not load under Electron. Defaults to the package's `main`, so
- * `pnpm start` can run it ahead of `electron .`. Re-executes itself with
- * `--experimental-import-meta-resolve` when started without it, since the walk
- * resolves against each chunk's own URL.
- */
-
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -27,8 +19,6 @@ if (process.execArgv.includes(IMPORT_META_RESOLVE_FLAG)) {
   const problem = launchProblem(entry);
   if (problem !== undefined) {
     console.error(problem);
-    // Not `process.exit()`: stderr is a pipe under the harness and an
-    // immediate exit can truncate the message.
     process.exitCode = 1;
   }
 } else {

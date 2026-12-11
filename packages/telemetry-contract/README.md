@@ -176,8 +176,9 @@ Worked versioning examples:
 ## Collector tail-sampling fragment
 
 The keyless-telemetry OTel Collector (PRD-481 C2 / FEA-1990, deployed from
-infrastructure) controls Datadog trace-ingest cost with a `tail_sampling` processor.
-That policy is a single source of truth here (FEA-1992):
+example-infrastructure) controls Datadog trace-ingest cost with a `tail_sampling` processor.
+Its traces pipeline has exported to `debug`, not Datadog, since ISS-12796
+(2026-10-20). That policy is a single source of truth here (FEA-1992):
 
 - `collector-tail-sampling-policy.ts` holds the typed
   `CollectorTailSamplingPolicy` SSOT (decision window, whole-trace latency
@@ -284,8 +285,9 @@ Two guards turn silent telemetry-drop into a red build:
 
 ## Collector PostHog routing (generated SSOT + drift guard)
 
-The same Collector fans *product signals* out to PostHog alongside the Datadog
-ops leg (PRD-481 C3 / FEA-1991). PostHog's OTLP ingestion is traces-only and
+The same Collector fans *product signals* out to PostHog (PRD-481 C3 /
+FEA-1991). Its ops leg exported to Datadog until ISS-12796 (2026-10-20) switched
+it to `debug`. PostHog's OTLP ingestion is traces-only and
 AI-observability-shaped, so the product signal is the GenAI span, marked by the
 `gen_ai.request.model` discriminator. Which markers designate a product signal
 is a build-artifact of this contract — a projection of
@@ -536,7 +538,7 @@ The package pins `@opentelemetry/semantic-conventions` to `1.39.0`. Attributes c
   `gen_ai.permission.source` map from harness cost/permission events ingested
   by the desktop in-process OTLP receiver (PRD-468 FEA-1843).
 - `harness.name` is the runtime-tool discriminator emitted by every harness
-  (`claude`/`codex`/`cursor`/`copilot`/`opencode`). It is distinct from the
+  (`claude`/`codex`/`cursor`/`copilot`/`opencode`/`grok`). It is distinct from the
   CLOTS `agent.name` logical-actor attribute and is not owned by the pinned
   OTel package.
 - `ipc.operation`, `ipc.payload_bytes`, `ipc.result_count`, and

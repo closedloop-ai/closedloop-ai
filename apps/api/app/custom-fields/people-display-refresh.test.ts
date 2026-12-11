@@ -36,7 +36,6 @@ function makeDb(pages: unknown[][]) {
     user: { findMany: userFindMany },
     $queryRaw: queryRaw,
   } as unknown as TransactionClient;
-  // `resolvePeopleMap` opens its own `withDb`; hand it the same fake client.
   databaseMocks.withDb.mockImplementation((fn: (client: unknown) => unknown) =>
     fn(db)
   );
@@ -62,18 +61,12 @@ const ADA_AND_BOB = [
 
 const STALE_ROWS_MESSAGE = /1 row\(s\) stale/;
 
-/**
- * The real rewrite is pinned against Postgres in the integration suite; this
- * file covers the two bounds no fixture can reach cheaply: the person-id
- * chunking under the bind ceiling and the keyset paging over value rows.
- */
 describe("refreshPeopleDisplayValuesForUser — bounds", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
   it("chunks a page's distinct person ids under the bind ceiling before the user lookup", async () => {
-    // 40,000 distinct ids on ONE value row: past 32,767 in a single `IN (...)`.
     const ids = Array.from({ length: 40_000 }, (_, i) => `u-${i}`);
     const { db, userFindMany } = makeDb([
       [{ id: "v-1", peopleValueIds: ids, displayValue: "" }],
@@ -126,8 +119,6 @@ describe("refreshPeopleDisplayValuesForUser — bounds", () => {
       [{ id: "v-1", peopleValueIds: ["u-0"], displayValue: null }],
     ]);
 
-    // No users resolve, so the recomputed key is "" — the same nothing the
-    // NULL column already says.
     const rewritten = await refreshPeopleDisplayValuesForUserWithDb(
       db,
       "u-0",
@@ -190,8 +181,6 @@ describe("refreshPeopleDisplayValuesForUser — bounds", () => {
     expect(rewritten).toBe(2);
     expect(queryRaw).toHaveBeenCalledTimes(1);
     const { values } = queryRaw.mock.calls[0][0];
-    // updatedAt, ids, idsKeys, previous, displays, organizationId — v-2
-    // already matches and is left out.
     expect(values[1]).toEqual(["v-1", "v-3"]);
     expect(values[2]).toEqual(["u-0,u-1", "u-1,u-0"]);
     expect(values[3]).toEqual(["stale", "old"]);
@@ -207,8 +196,6 @@ describe("refreshPeopleDisplayValuesForUser — bounds", () => {
       ],
     ]);
     userFindMany.mockResolvedValue(ADA_AND_BOB);
-    // v-2 was moved by another writer between the read and the UPDATE; the
-    // re-read finds it already holding the key this refresh would write.
     queryRaw.mockResolvedValueOnce([{ id: "v-1" }]);
     findMany.mockReset();
     findMany

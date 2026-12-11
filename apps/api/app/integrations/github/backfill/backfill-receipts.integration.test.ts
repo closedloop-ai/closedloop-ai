@@ -52,10 +52,6 @@ import { isRecord } from "@/lib/type-guards";
 const harness = createReceiptRouteHarness();
 const ROUTE = "/integrations/github/backfill";
 
-/**
- * ISS-12552: an API-key backfill apply records an organization
- * write receipt in the lease claim's transaction; a dry run records none.
- */
 describe.skipIf(!keys().DATABASE_URL)("ISS-12552 backfill receipts", () => {
   afterEach(() => harness.cleanup());
 
@@ -79,7 +75,6 @@ describe.skipIf(!keys().DATABASE_URL)("ISS-12552 backfill receipts", () => {
         route: ROUTE,
       },
     ]);
-    // The claimed sweep runs and persists its summary, and adds no receipt.
     await Promise.all(receiptRouteState.scheduled);
     expect(
       await readSetting(world.organizationId, BACKFILL_SETTINGS_KEY)
@@ -101,8 +96,6 @@ describe.skipIf(!keys().DATABASE_URL)("ISS-12552 backfill receipts", () => {
     expect(
       await readSetting(world.organizationId, BACKFILL_RUN_GATE_SETTINGS_KEY)
     ).toBeUndefined();
-    // The sweep persists its summary when it finishes; with no claim it
-    // never runs, so after any scheduled work settles there is none.
     await Promise.all(receiptRouteState.scheduled);
     expect(
       await readSetting(world.organizationId, BACKFILL_SETTINGS_KEY)

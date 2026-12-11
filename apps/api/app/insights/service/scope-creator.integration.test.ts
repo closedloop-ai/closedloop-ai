@@ -18,17 +18,6 @@ import {
   fetchSessionRollup,
 } from "@/app/insights/service/session-queries";
 
-/**
- * ISS-12251 D-4 (PLN-2176 T-3.3): Insights' Me and Team scopes, and the
- * Lost-work per-engineer grid, credit a session to its creator
- * (`artifacts.created_by_id`), not to the user who recorded it
- * (`compute_targets.user_id`) nor to its Owner (`artifacts.assignee_id`).
- *
- * The corpus keeps three people apart: one session created by C, recorded by
- * R and owned by O, and one created and recorded by R. Each read answers
- * differently on each of the three columns.
- */
-
 const describeIfDb = keys().DATABASE_URL ? describe : describe.skip;
 
 const WINDOW_START = new Date("2026-06-01T00:00:00.000Z");
@@ -170,6 +159,7 @@ async function seedCorpus(): Promise<Corpus> {
       });
       await db.sessionDetail.create({
         data: {
+          organizationId,
           artifactId: artifact.id,
           computeTargetId: computeTarget.id,
           externalSessionId: `insights-scope-creator-${artifact.id}`,

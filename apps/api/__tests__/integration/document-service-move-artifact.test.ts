@@ -1,11 +1,3 @@
-/**
- * Integration tests for `documentService.moveArtifact` — single-item stack
- * rank primitive backing drag-drop, keyboard reorder, and the row-menu
- * Move-to-top / Move-to-bottom actions (PRD-421).
- *
- * Runs against a real Postgres because `moveArtifact` delegates into
- * `reorder` which executes raw SQL via `tx.$executeRaw`.
- */
 import { DocumentStatus } from "@repo/api/src/types/document";
 import { MovePosition } from "@repo/api/src/types/project-artifact-move";
 import { Status } from "@repo/api/src/types/result";
@@ -67,7 +59,6 @@ function readOrdering(
   );
 }
 
-/** Seed a deterministic three-row fixture used by most tests in this suite. */
 function seedArtifactsAbc(
   orgId: string,
   projectId: string,
@@ -139,7 +130,6 @@ describe.skipIf(!hasDatabase)("documentService.moveArtifact", () => {
 
       const [a, _b, c] = await seedArtifactsAbc(orgId, projectId, user.id);
 
-      // Move C to position immediately before A → C, A, B
       const result = await documentService.moveArtifact(projectId, orgId, {
         artifactId: c!.id,
         position: MovePosition.Before,
@@ -163,7 +153,6 @@ describe.skipIf(!hasDatabase)("documentService.moveArtifact", () => {
 
       const [a, b, _c] = await seedArtifactsAbc(orgId, projectId, user.id);
 
-      // Move A to position immediately after B → B, A, C
       const result = await documentService.moveArtifact(projectId, orgId, {
         artifactId: a!.id,
         position: MovePosition.After,
@@ -288,7 +277,6 @@ describe.skipIf(!hasDatabase)("documentService.moveArtifact", () => {
 
       const [a, _b, _c] = await seedArtifactsAbc(orgId, projectId, user.id);
 
-      // Move A to top — already at top.
       const result = await documentService.moveArtifact(projectId, orgId, {
         artifactId: a!.id,
         position: MovePosition.Top,

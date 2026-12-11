@@ -1,44 +1,106 @@
-/**
- * @file session-trace-branch-resolution.ts
- * @description Which BRANCH a session delivered on, resolved from its artifact
- * links. Extracted from `session-trace.ts` (ISS-7830), which is over the size
- * ceiling and shrink-only.
- *
- * A distinct responsibility from building trace sync fields — it reads
- * `session_artifact_links`, not the trace — and it already had its own named
- * suite (`test/session-trace-branch-resolution.test.ts`) before it had its own
- * module. Both consumers (`session-trace.ts` and `sync-source.ts`) import it from
- * here.
- */
-
-import { BRANCH_WRITE_METHOD_VALUES } from "./db-constants.js";
+import {
+  pullRequestRaisedObservedAt,
+  type SessionLinkedBranchCandidate,
+  selectSessionLinkedBranch,
+} from "@repo/api/src/session-linked-branch";
+import { BRANCH_NAME_MAX_LENGTH } from "@repo/api/src/types/artifact";
+import {
+  ArtifactRefTargetKind,
+  deriveSessionPrPurposeFromRelationTypes,
+  REPOSITORY_FULL_NAME_MAX_LENGTH,
+  SessionPrPurpose,
+  SYNCED_PR_HEAD_BRANCH_MAX_LENGTH,
+} from "@repo/api/src/types/session-artifact-link";
+import {
+  persistedBranchLinkSyncEvidence,
+  persistedPullRequestLinkSyncEvidence,
+} from "./branch-link-sync-evidence.js";
 import type { SqliteArtifactLinkRow } from "./db-row-types.js";
+import { buildSyncedSessionPrRef } from "./synced-pull-request-ref.js";
 
-// Write evidence only — a read-only session resolves to no branch.
-const BRANCH_WRITE_METHODS: ReadonlySet<string> = new Set(
-  BRANCH_WRITE_METHOD_VALUES
-);
+type DesktopLinkedBranchCandidate = SessionLinkedBranchCandidate & {
+  cloudEligible: boolean;
+};
 
 export function resolveArtifactLinkBranch(
   linkRows: SqliteArtifactLinkRow[]
 ): string | null {
-  let best: SqliteArtifactLinkRow | null = null;
-  for (const link of linkRows) {
-    if (link.target_kind !== "branch" || !link.branch_name) {
-      continue;
-    }
-    if (!BRANCH_WRITE_METHODS.has(link.method)) {
-      continue;
-    }
-    const observedAt = Date.parse(link.link_observed_at ?? "");
-    const bestObservedAt = Date.parse(best?.link_observed_at ?? "");
-    if (
-      !best ||
-      (Number.isFinite(observedAt) &&
-        (!Number.isFinite(bestObservedAt) || observedAt > bestObservedAt))
-    ) {
-      best = link;
-    }
+  const candidates = linkRows.flatMap(toLinkedBranchCandidate);
+  return (
+    selectSessionLinkedBranch(
+      candidates.filter((candidate) => candidate.cloudEligible)
+    ).headBranch ?? selectSessionLinkedBranch(candidates).headBranch
+  );
+}
+
+function toLinkedBranchCandidate(
+  link: SqliteArtifactLinkRow
+): DesktopLinkedBranchCandidate[] {
+  if (!link.branch_name) {
+    return [];
   }
-  return best?.branch_name ?? null;
+  const identity = {
+    branchName: link.branch_name,
+    createdAt: link.link_created_at,
+    linkId: link.link_id,
+    cloudEligible: isCloudEligibleBranch(link, link.branch_name),
+  };
+  if (link.target_kind === ArtifactRefTargetKind.Branch) {
+    const evidence = persistedBranchLinkSyncEvidence(link);
+    return [
+      {
+        ...identity,
+        authoredPullRequest: false,
+        participation: evidence.branchParticipation,
+        participationObservedAt: evidence.observedAt,
+      },
+    ];
+  }
+  if (link.target_kind === ArtifactRefTargetKind.PullRequest) {
+    const evidence = persistedPullRequestLinkSyncEvidence(link);
+    return [
+      {
+        ...identity,
+        authoredPullRequest: isAuthoredPullRequestLink(link),
+        authoredPullRequestObservedAt: pullRequestRaisedObservedAt(
+          evidence.branchLifecycleEvents
+        ),
+        participation: evidence.branchParticipation,
+        participationObservedAt: evidence.observedAt,
+      },
+    ];
+  }
+  return [];
+}
+
+function isCloudEligibleBranch(
+  link: SqliteArtifactLinkRow,
+  branchName: string
+): boolean {
+  if (
+    link.repo_full_name == null ||
+    link.repo_full_name.length > REPOSITORY_FULL_NAME_MAX_LENGTH ||
+    link.branch_is_repo_default
+  ) {
+    return false;
+  }
+  if (link.target_kind === ArtifactRefTargetKind.PullRequest) {
+    return (
+      link.pr_number != null &&
+      branchName.length <= SYNCED_PR_HEAD_BRANCH_MAX_LENGTH
+    );
+  }
+  return (
+    branchName.length <= BRANCH_NAME_MAX_LENGTH &&
+    Boolean(link.branch_published)
+  );
+}
+
+function isAuthoredPullRequestLink(link: SqliteArtifactLinkRow): boolean {
+  const prRef = buildSyncedSessionPrRef(link);
+  return (
+    prRef !== null &&
+    deriveSessionPrPurposeFromRelationTypes([prRef.relationType]) ===
+      SessionPrPurpose.Authored
+  );
 }

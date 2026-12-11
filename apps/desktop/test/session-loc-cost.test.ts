@@ -65,8 +65,6 @@ describe("session LOC cost projection", () => {
     );
   });
 
-  // ISS-11226: the three states the old `estimatedCost: number` collapsed into a
-  // single `0`, and which `costMeasured: true` then published as measured.
   test("reports a session with no token-usage rows as UNMEASURED, not $0", () => {
     const entry = locCostFor(makeSession());
 
@@ -105,10 +103,6 @@ describe("session LOC cost projection", () => {
     assert.equal(entry.costMeasured, false);
   });
 
-  // ISS-11226 review (whitlockk, codex): the measured states the token-row counters
-  // cannot see. `sessionAnalytics.estimatedCostUsd` is the validated output of
-  // `resolveSyncedSessionCostUsd`, the same figure the cloud persists to
-  // `SessionDetail.estimatedCost` and reads back as `estimatedCost !== null`.
   test("reports a web-search-only session as MEASURED at its real cost", () => {
     const entry = locCostFor(
       makeSession({ sessionAnalytics: analytics(0.42) })
@@ -242,17 +236,10 @@ describe("session totals cost coverage", () => {
   });
 });
 
-/**
- * The production wiring, verbatim: `shared-agent-sessions-api.ts` projects every
- * entry as `sessionLocCost(session, sumTokenUsage(session))`, so the tests below
- * exercise the same pair rather than hand-building a totals object that cannot
- * occur.
- */
 function locCostFor(session: SyncedAgentSession) {
   return sessionLocCost(session, sumTokenUsage(session));
 }
 
-/** A priced row. `estimatedCostUsd` omitted = the producer reported no cost. */
 function usageRow(estimatedCostUsd?: number): SyncedAgentSessionTokenUsage {
   return {
     model: "claude-sonnet-4-5",
@@ -264,15 +251,7 @@ function usageRow(estimatedCostUsd?: number): SyncedAgentSessionTokenUsage {
   };
 }
 
-/**
- * The wire shape the TYPE forbids but a version-skewed desktop can still send:
- * `estimatedCostUsd` present and explicitly null. `tokenUsageByModel` crosses
- * the sync boundary, so this input is reachable at runtime and is covered here
- * as well as the omitted-key shape above.
- */
 function nullCostUsageRow(): SyncedAgentSessionTokenUsage {
-  // Test-file double cast (FEA-4114 exempts test code): the point of the case is
-  // a value the in-process type forbids and the wire can still deliver.
   return {
     ...usageRow(),
     estimatedCostUsd: null,
@@ -299,11 +278,6 @@ function makeSession(
   } as SyncedAgentSession;
 }
 
-/**
- * The desktop `session_analytics` rollup as `sync-source.ts` hydrates it, carrying
- * the validated whole-session cost `resolveSyncedSessionCostUsd` chose. Only
- * `estimatedCostUsd` is read here; the rest is the rollup's required shape.
- */
 function analytics(
   estimatedCostUsd: number | null
 ): NonNullable<SyncedAgentSession["sessionAnalytics"]> {

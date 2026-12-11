@@ -7,7 +7,6 @@ import {
 import { type ComponentProps, useState } from "react";
 import { DocumentsView } from "./documents-view";
 
-/** The board's linked collapse, held in story state so the band still toggles. */
 export function ClosedBandDocumentsView({
   initialCollapsedGroups,
   ...props
@@ -26,7 +25,6 @@ export function ClosedBandDocumentsView({
   );
 }
 
-/** The persisted collapse shape used by the closed-band story fixture. */
 export function closedBandGroups(bandKey: string): TableCollapsedGroups {
   const axis = tableGroupingAxisKey(documentsGroupingState(GroupByMode.Status));
   return axis === null ? {} : { [axis]: [bandKey] };

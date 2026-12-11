@@ -1,9 +1,3 @@
-/**
- * @file opencode-materialized-discovery.test.ts
- * @description FEA-3932: enumerate materialized OpenCode files under the state
- * dir and map them to `(externalSessionId, fileKey)` refs, plus the discovery
- * composition that appends OpenCode refs after Claude + Codex.
- */
 import assert from "node:assert/strict";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -23,7 +17,6 @@ test("listOpencodeMaterializedFiles maps main + subagent files to refs", () => {
   mkdirSync(sessionDir, { recursive: true });
   writeFileSync(join(sessionDir, "main.jsonl"), "{}\n");
   writeFileSync(join(sessionDir, "subagent:child.jsonl"), "{}\n");
-  // A non-jsonl sibling must be ignored.
   writeFileSync(join(sessionDir, "notes.txt"), "ignore me");
 
   const files = listOpencodeMaterializedFiles(stateDir);

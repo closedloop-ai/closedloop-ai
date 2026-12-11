@@ -11,17 +11,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DesktopAppCoreMode } from "../../../shared-agent-sessions/desktop-app-core-mode";
 import { DashboardPage } from "../DashboardPage";
 
-// PLN-1138: the desktop Dashboard exposes a me/org scope toggle in Cloud mode
-// (authenticated + online) and is personal-scope only in Local mode. This
-// renders the REAL DesktopInsightsProvider so availableScopes is derived from
-// the mocked app-core mode; only the leaf insights/session hooks are stubbed so
-// the dashboard reaches a ready state without a live backend.
-//
-// Restored with the toggle (operator instruction, 2026-09-30). The read-source
-// pill and the Tour control this spec also used to assert stay retired by
-// ISS-10929, so those two assertions are gone rather than relocated: the pill's
-// contract went with the pill, and the range filter is what the Local case now
-// waits on for the actions row to have mounted.
 const hooks = vi.hoisted(() => ({
   useAgentSessions: vi.fn(),
   useDeliveryInsights: vi.fn(),
@@ -33,8 +22,6 @@ const hooks = vi.hoisted(() => ({
   useDesktopLocalReadReason: vi.fn(),
 }));
 
-// Partial: ISS-5112's harness read keys its query off the real
-// `agentSessionKeys`, so only the hook is replaced.
 vi.mock("@repo/app/agents/hooks/use-agent-sessions", async (importOriginal) => {
   const actual =
     await importOriginal<
@@ -42,9 +29,6 @@ vi.mock("@repo/app/agents/hooks/use-agent-sessions", async (importOriginal) => {
     >();
   return { ...actual, useAgentSessions: hooks.useAgentSessions };
 });
-// ISS-6002: the local-store readiness probe reaches the agent-monitor over IPC,
-// which this suite's partial `window.desktopApi` stub does not provide. Stub ONLY
-// that hook; the real dashboard state machine still runs.
 vi.mock("../dashboard-state", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../dashboard-state")>()),
   useDashboardSessionSource: () => ({
@@ -52,9 +36,6 @@ vi.mock("../dashboard-state", async (importOriginal) => ({
     importInProgress: false,
     unavailable: false,
   }),
-  // ISS-6002 (review): a zero only counts once a read has landed WITH the
-  // store up. This suite drives a single static query fixture, so stub the
-  // freshness verdict too — it is subject-tested in dashboard-state.test.ts.
   useSessionsCountFresh: () => true,
 }));
 vi.mock("@repo/app/insights/hooks/use-insights", async (importOriginal) => {
@@ -86,9 +67,6 @@ vi.mock("@repo/app/shared/api/use-api-client", () => ({
 }));
 vi.mock("../../../shared-agent-sessions/desktop-app-core-provider", () => ({
   useDesktopAppCoreMode: hooks.useDesktopAppCoreMode,
-  // ISS-5477: the read-source badge under this tree also asks WHY the active
-  // source is in play. Neither suite exercises that, so it gets the drained
-  // decision (no explanatory detail rendered).
   useDesktopLocalReadReason: hooks.useDesktopLocalReadReason,
 }));
 
@@ -138,7 +116,6 @@ describe("desktop Dashboard scope toggle (PLN-1138 Phase 3)", () => {
     renderDashboard();
 
     const orgToggle = await screen.findByText("Organization");
-    // Initial reads are personal scope.
     expect(scopeArgsFor(hooks.useDeliveryInsights)).toContain(InsightsScope.Me);
     expect(scopeArgsFor(hooks.useDeliveryInsights)).not.toContain(
       InsightsScope.Org
@@ -151,7 +128,6 @@ describe("desktop Dashboard scope toggle (PLN-1138 Phase 3)", () => {
         InsightsScope.Org
       )
     );
-    // All three sections follow the selected scope.
     expect(scopeArgsFor(hooks.useUtilizationInsights)).toContain(
       InsightsScope.Org
     );
@@ -163,9 +139,6 @@ describe("desktop Dashboard scope toggle (PLN-1138 Phase 3)", () => {
 
     renderDashboard();
 
-    // Wait for the actions row (the always-present range filter) before
-    // asserting the toggle's absence, so the absence is the row's and not a
-    // row that has not mounted yet.
     await screen.findByRole("radiogroup", {
       name: DATE_RANGE_FILTER_ARIA_LABEL,
     });
@@ -196,8 +169,6 @@ function stubAnalyticsLoaded() {
   hooks.useAgentSessions.mockReturnValue({
     data: { total: 12, items: [] },
     isLoading: false,
-    // ISS-6002: the page reads the session query's own status, so a resolved
-    // mock has to report one — an absent `isSuccess` now means "not settled".
     isSuccess: true,
     isError: false,
     dataUpdatedAt: 1,

@@ -18,7 +18,13 @@ import { AgentSessionViewerScope } from "@repo/api/src/types/agent-session.ts";
 import { listRequestUrl } from "@repo/api/src/types/list-query-request-params.ts";
 import { SESSION_STATUS } from "@repo/api/src/types/session-status.ts";
 import { SESSION_STATUS_LABELS } from "@repo/api/src/types/session-status-display.ts";
+import { LIST_TOOLBAR_FILTER_LABEL } from "@repo/app/shared/components/list-toolbar-copy.ts";
 import { sessionDetailFixture } from "../../../../e2e/helpers/session-detail-fixtures";
+import {
+  closeFilterPanel,
+  openFilterFieldMenu,
+} from "../../../../e2e/helpers/table-toolbar-popover.ts";
+import { MIN_WINDOW_WIDTH } from "../../src/shared/window-defaults.js";
 import { launchAuthenticatedDesktopApp } from "./helpers/authenticated-desktop-app";
 import {
   AUTHENTICATED_ACCESS_TOKEN,
@@ -72,16 +78,16 @@ test("Agent detail preserves Artifact, Details and Sessions with scoped grid and
         page.getByRole("heading", { name: component.name, exact: true })
       ).toBeVisible({ timeout: 30_000 });
       await expect(
-        page.getByText(currentDefinition, { exact: true })
-      ).toBeVisible();
+        page.getByRole("textbox", { name: "Definition" })
+      ).toHaveValue(currentDefinition);
       const revisions = page
         .getByRole("combobox")
         .filter({ hasText: "Current" });
       await revisions.click();
       await page.getByRole("option", { name: revisionPattern }).click();
       await expect(
-        page.getByText(previousDefinition, { exact: true })
-      ).toBeVisible();
+        page.getByRole("textbox", { name: "Definition" })
+      ).toHaveValue(previousDefinition);
       await page
         .getByRole("heading", { name: "Usage over time", exact: true })
         .scrollIntoViewIfNeeded();
@@ -139,16 +145,17 @@ test("Agent detail preserves Artifact, Details and Sessions with scoped grid and
           )
         )
         .toBe(true);
-      await page.getByRole("button", { name: "Filter", exact: true }).click();
-      await page.getByRole("menuitem", { name: "Status", exact: true }).hover();
+      const fields = await openFilterFieldMenu(page, LIST_TOOLBAR_FILTER_LABEL);
+      await fields
+        .getByRole("menuitem", { name: "Status", exact: true })
+        .hover();
       await page
         .getByRole("menuitem", {
           name: SESSION_STATUS_LABELS[SESSION_STATUS.ERROR],
           exact: true,
         })
         .click();
-      await page.keyboard.press("Escape");
-      await page.keyboard.press("Escape");
+      await closeFilterPanel(page, LIST_TOOLBAR_FILTER_LABEL);
       await expect
         .poll(() =>
           fixture.reads.some((read) =>
@@ -183,7 +190,7 @@ test("Agent detail preserves Artifact, Details and Sessions with scoped grid and
         page.getByRole("link", { name: "Review session 1", exact: true })
       ).toHaveAttribute("href", sessionHrefPattern);
 
-      await page.setViewportSize({ width: 390, height: 844 });
+      await page.setViewportSize({ width: MIN_WINDOW_WIDTH, height: 844 });
       await page.screenshot({
         path: test.info().outputPath("agent-sessions-narrow.png"),
       });
@@ -204,8 +211,6 @@ test("Agent detail preserves Artifact, Details and Sessions with scoped grid and
       await page.evaluate((href) => {
         globalThis.location.hash = href;
       }, `${agentRoute}?tab=branches`);
-      // An in-panel EmptyState title is not a heading (empty-state.tsx), so
-      // the state is read as text inside the Branches panel.
       await expect(
         page
           .getByRole("tabpanel", { name: "Branches", exact: true })
@@ -388,8 +393,6 @@ const rows = Array.from({ length: 51 }, (_, index) => {
   return {
     ...baseSession,
     id,
-    // Each session carries its own harness id, as real sessions do; inheriting
-    // the base row's would make 50 rows claim session 1's identity.
     externalSessionId: index === 0 ? baseSession.externalSessionId : id,
     name: `Review session ${index + 1}`,
     status: index === 0 ? SESSION_STATUS.ERROR : SESSION_STATUS.INACTIVE,
@@ -455,8 +458,6 @@ const component: AgentComponentDetail = {
   branchesTab: [],
   branchesTabTruncated: false,
   provenance: [],
-  // Branch-attributed usage with no hydrated branch rows: the state the
-  // legacy ?tab=branches assertion reads ("Branch details unavailable").
   usageSessions: rows.map((row) => ({
     sessionId: row.id,
     branchName: "feat/design-review",
@@ -494,8 +495,6 @@ const component: AgentComponentDetail = {
   tokenEfficiencyDelta: null,
   efficiencyTrend: [],
   mergedPrs: null,
-  qualityScore: null,
-  qualityDelta: null,
 };
 const agentRoute = `/agents/${encodeURIComponent(component.slug)}`;
 const referenceMetrics =

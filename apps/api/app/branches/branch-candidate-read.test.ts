@@ -6,10 +6,9 @@ import {
 } from "@repo/api/src/types/branch-activity";
 import { describe, expect, it, vi } from "vitest";
 import { renderSql } from "@/__tests__/support/branches/branch-read-service.test-helpers";
+import { BranchCandidateActivity } from "./branch-candidate-activity-sql";
 import {
   BRANCH_CANDIDATE_READ_BATCH_SIZE,
-  BRANCH_METRIC_DENOMINATOR_CANDIDATE_MAX,
-  getAllBranchCandidateSnapshots,
   getBranchCandidatePage,
   getBranchCandidateSnapshots,
   getGlobalBranchMetricDivisorCandidates,
@@ -40,7 +39,7 @@ describe("getBranchCandidatePage", () => {
     );
 
     const sql = renderSql(queryRaw.mock.calls[0]?.[0]);
-    expect(sql).toContain(`canonical_occurred_at > ${evaluationNow}`);
+    expect(sql).toContain(`"lastActivityAt" > ${evaluationNow}`);
     expect(page).toMatchObject({
       total: 1,
       retainedUnavailableCount: 1,
@@ -48,7 +47,7 @@ describe("getBranchCandidatePage", () => {
     });
   });
 
-  it("returns ordered ids and their canonical atom from one snapshot", async () => {
+  it("returns ordered ids and their stored Last-active instant from one snapshot", async () => {
     const occurredAt = new Date("2026-08-01T00:00:00.000Z");
     const evaluationNow = new Date("2026-08-18T12:00:00.000Z");
     const queryRaw = vi
@@ -70,30 +69,16 @@ describe("getBranchCandidatePage", () => {
     expect(queryRaw).toHaveBeenCalledOnce();
     const sql = renderSql(queryRaw.mock.calls[0]?.[0]);
     expect(sql).toContain("WITH candidates AS");
-    expect(sql).toContain("facts AS MATERIALIZED");
-    expect(sql).toContain("LEFT JOIN LATERAL");
-    expect(sql).toContain("FROM branch_activity_atoms atom");
-    expect(sql).toContain("atom.version = 1");
-    expect(sql).toContain("atom.source_event_id = btrim(atom.source_event_id)");
-    expect(sql).toContain("length(atom.source_event_id) BETWEEN 1 AND 512");
-    expect(sql).toContain("isfinite(atom.occurred_at)");
-    expect(sql).toContain("atom.occurred_at <= atom.created_at");
-    expect(sql).toContain("FROM pull_request_detail activity_pr");
     expect(sql).toContain(
-      "ORDER BY atom.occurred_at DESC, atom.source ASC, atom.source_event_id ASC"
+      "(b.has_wrote_session AND b.verified_publication AND b.repository_authority_eligible)"
     );
-    expect(sql).toContain("latest_activity_atom.occurred_at");
-    expect(sql).toContain("AS canonical_occurred_at");
-    expect(sql).toContain("candidate.canonical_occurred_at >");
-    // ISS-11915: the only last-activity column read is the linked sessions'
-    // own fallback, and only for a branch with no eligible atom.
-    expect(sql).toContain("MAX(sd.last_activity_at)");
-    expect(sql).toContain("WHERE latest_activity_atom.occurred_at IS NULL");
+    expect(sql).toContain('b.last_activity_at AS "lastActivityAt"');
+    expect(sql).not.toContain("branch_activity_atoms");
+    expect(sql).toContain('candidate."lastActivityAt" >');
     expect(sql).toContain('candidate."repositorySortKey" ASC');
     expect(sql).toContain('candidate."branchSortKey" ASC');
     expect(sql).toContain("candidate.id ASC");
     expect(sql).toContain("regexp_replace");
-    expect(sql).not.toContain("b.last_activity_at");
     expect(sql).toContain("COUNT(*)::bigint AS count");
     expect(sql).toContain("retained_unavailable_count");
     expect(page).toEqual({
@@ -102,23 +87,17 @@ describe("getBranchCandidatePage", () => {
           id: "branch-2",
           repositorySortKey: "acme/repo",
           branchSortKey: "alpha",
-          activityAtom: {
-            version: BranchActivityAtomVersion.V1,
-            source: BranchActivitySource.GitHead,
-            sourceEventId: "event-branch-2",
-            occurredAt,
-            activityKind: null,
-            attributionKind: BranchActivityAttributionKind.Branch,
-            pullRequestDetailId: null,
-            completeness: BranchActivityEvidenceCompleteness.Complete,
-            createdAt: occurredAt,
-          },
+          lastActivityAt: occurredAt,
+          activityAtom: null,
+          linkedSessionActivityAt: null,
         },
         {
           id: "branch-3",
           repositorySortKey: "acme/repo",
           branchSortKey: "beta",
+          lastActivityAt: null,
           activityAtom: null,
+          linkedSessionActivityAt: null,
         },
       ],
       ids: ["branch-2", "branch-3"],
@@ -145,6 +124,77 @@ describe("getBranchCandidatePage", () => {
   });
 });
 
+describe("getBranchCandidateSnapshots Live read", () => {
+  it("returns requested ids and their canonical atom from one snapshot", async () => {
+    const occurredAt = new Date("2026-08-01T00:00:00.000Z");
+    const evaluationNow = new Date("2026-08-18T12:00:00.000Z");
+    const queryRaw = vi
+      .fn()
+      .mockResolvedValue([
+        liveCandidateRow("branch-2", "acme/repo", "alpha", occurredAt),
+        liveCandidateRow("branch-3", "acme/repo", "beta", null),
+      ]);
+
+    const candidates = await getBranchCandidateSnapshots(
+      { $queryRaw: queryRaw },
+      "11111111-1111-4111-8111-111111111111",
+      { limit: 2, offset: 0, evaluationNow },
+      BranchCandidateActivity.Live,
+      ["branch-2", "branch-3"]
+    );
+
+    expect(queryRaw).toHaveBeenCalledOnce();
+    const sql = renderSql(queryRaw.mock.calls[0]?.[0]);
+    expect(sql).toContain(
+      "(b.has_wrote_session AND b.verified_publication AND b.repository_authority_eligible)"
+    );
+    expect(sql).toContain("LEFT JOIN LATERAL");
+    expect(sql).toContain("FROM branch_activity_atoms atom");
+    expect(sql).toContain("atom.version = 1");
+    expect(sql).toContain("atom.source_event_id = btrim(atom.source_event_id)");
+    expect(sql).toContain("length(atom.source_event_id) BETWEEN 1 AND 512");
+    expect(sql).toContain("isfinite(atom.occurred_at)");
+    expect(sql).toContain("atom.occurred_at <= atom.created_at");
+    expect(sql).toContain("FROM pull_request_detail activity_pr");
+    expect(sql).toContain(
+      "ORDER BY atom.occurred_at DESC, atom.source ASC, atom.source_event_id ASC"
+    );
+    expect(sql).toContain("latest_activity_atom.occurred_at");
+    expect(sql).toContain("MAX(sd.last_activity_at)");
+    expect(sql).toContain("WHERE latest_activity_atom.occurred_at IS NULL");
+    expect(sql).toContain("regexp_replace");
+    expect(sql).not.toContain("b.last_activity_at");
+    expect(candidates).toEqual([
+      {
+        id: "branch-2",
+        repositorySortKey: "acme/repo",
+        branchSortKey: "alpha",
+        lastActivityAt: occurredAt,
+        activityAtom: {
+          version: BranchActivityAtomVersion.V1,
+          source: BranchActivitySource.GitHead,
+          sourceEventId: "event-branch-2",
+          occurredAt,
+          activityKind: null,
+          attributionKind: BranchActivityAttributionKind.Branch,
+          pullRequestDetailId: null,
+          completeness: BranchActivityEvidenceCompleteness.Complete,
+          createdAt: occurredAt,
+        },
+        linkedSessionActivityAt: null,
+      },
+      {
+        id: "branch-3",
+        repositorySortKey: "acme/repo",
+        branchSortKey: "beta",
+        lastActivityAt: null,
+        activityAtom: null,
+        linkedSessionActivityAt: null,
+      },
+    ]);
+  });
+});
+
 describe("getAllBranchCandidateSnapshots", () => {
   it("reads a full corpus with bounded keyset pages instead of offset paging", async () => {
     const fullCorpusBatchSize = 5000;
@@ -166,10 +216,11 @@ describe("getAllBranchCandidateSnapshots", () => {
         candidateRow(candidateId(5001), "acme/repo", "branch-5001", null, 0),
       ]);
 
-    const candidates = await getAllBranchCandidateSnapshots(
+    const candidates = await getBranchCandidateSnapshots(
       { $queryRaw: queryRaw },
       "11111111-1111-4111-8111-111111111111",
-      { limit: 50, offset: 0 }
+      { limit: 50, offset: 0 },
+      BranchCandidateActivity.Stored
     );
 
     expect(candidates.map((candidate) => candidate.id)).toEqual([
@@ -201,6 +252,7 @@ describe("getAllBranchCandidateSnapshots", () => {
       { $queryRaw: queryRaw },
       "11111111-1111-4111-8111-111111111111",
       { limit: 50, offset: 0 },
+      BranchCandidateActivity.Live,
       requestedIds
     );
 
@@ -209,7 +261,7 @@ describe("getAllBranchCandidateSnapshots", () => {
 });
 
 describe("getGlobalBranchMetricDivisorCandidates", () => {
-  it("selects only bounded ids while preserving non-date denominator authority", async () => {
+  it("selects ids while preserving non-date denominator authority", async () => {
     const queryRaw = vi
       .fn()
       .mockResolvedValue([{ id: "branch-a" }, { id: "branch-b" }]);
@@ -228,27 +280,24 @@ describe("getGlobalBranchMetricDivisorCandidates", () => {
     const sql = renderSql(queryRaw.mock.calls[0]?.[0]);
     expect(sql).toContain("SELECT a.id");
     expect(sql).toContain("FROM artifacts a");
-    expect(sql).toContain("FROM artifact_links al");
-    expect(sql).toContain("facts AS MATERIALIZED");
-    expect(sql).toContain("ORDER BY a.id ASC");
     expect(sql).toContain(
-      `LIMIT ${BRANCH_METRIC_DENOMINATOR_CANDIDATE_MAX + 1}`
+      "(b.has_wrote_session AND b.verified_publication AND b.repository_authority_eligible)"
     );
+    expect(sql).not.toContain("FROM artifact_links al");
+    expect(sql).not.toContain("ORDER BY");
+    expect(sql).not.toContain("LIMIT");
     expect(sql).not.toContain("LEFT JOIN LATERAL");
     expect(sql).not.toContain("branch_activity_atoms atom");
-    expect(sql).not.toContain("canonical_occurred_at");
+    expect(sql).not.toContain("last_activity_at");
     expect(sql).not.toContain("2026-08-01");
     expect(sql).not.toContain("2026-08-08");
     expect(sql).not.toContain("OFFSET");
-    expect(result).toEqual({
-      ids: ["branch-a", "branch-b"],
-      coverageComplete: true,
-    });
+    expect(result).toEqual(["branch-a", "branch-b"]);
   });
 
-  it("caps global divisors before usage hydration", async () => {
+  it("returns every eligible id for an organization past 5,000 branches", async () => {
     const rows = Array.from(
-      { length: BRANCH_METRIC_DENOMINATOR_CANDIDATE_MAX + 1 },
+      { length: ORGANIZATION_BRANCH_COUNT_PAST_FORMER_CAP },
       (_, index) => ({ id: `branch-${index}` })
     );
     const queryRaw = vi.fn().mockResolvedValue(rows);
@@ -259,8 +308,7 @@ describe("getGlobalBranchMetricDivisorCandidates", () => {
       { limit: 50, offset: 0 }
     );
 
-    expect(result.ids).toHaveLength(BRANCH_METRIC_DENOMINATOR_CANDIDATE_MAX);
-    expect(result.coverageComplete).toBe(false);
+    expect(result).toEqual(rows.map(({ id }) => id));
     expect(queryRaw).toHaveBeenCalledOnce();
   });
 });
@@ -277,6 +325,27 @@ function candidateRow(
     id,
     repositorySortKey,
     branchSortKey,
+    lastActivityAt: occurredAt,
+    count: BigInt(count),
+    retainedUnavailableCount: BigInt(retainedUnavailableCount),
+  };
+}
+
+function candidateId(index: number): string {
+  return `00000000-0000-4000-8000-${index.toString().padStart(12, "0")}`;
+}
+
+function liveCandidateRow(
+  id: string,
+  repositorySortKey: string,
+  branchSortKey: string,
+  occurredAt: Date | null
+) {
+  return {
+    id,
+    repositorySortKey,
+    branchSortKey,
+    lastActivityAt: occurredAt,
     atomVersion: occurredAt ? BranchActivityAtomVersion.V1 : null,
     atomSource: occurredAt ? BranchActivitySource.GitHead : null,
     atomSourceEventId: occurredAt ? `event-${id}` : null,
@@ -290,11 +359,8 @@ function candidateRow(
       ? BranchActivityEvidenceCompleteness.Complete
       : null,
     atomCreatedAt: occurredAt,
-    count: BigInt(count),
-    retainedUnavailableCount: BigInt(retainedUnavailableCount),
+    linkedSessionActivityAt: null,
   };
 }
 
-function candidateId(index: number): string {
-  return `00000000-0000-4000-8000-${index.toString().padStart(12, "0")}`;
-}
+const ORGANIZATION_BRANCH_COUNT_PAST_FORMER_CAP = 5001;

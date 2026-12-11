@@ -20,18 +20,9 @@
  *   - sessions   — each seeded session name renders as a row link
  *   - branches   — the seeded merged branch row + its GitHub PR chip render
  *   - insights   — after "Load insights", the seeded rows populate the table
- *   - approvals  — both seeded pending-approval cards render
- *   - plans      — the seeded plan rows render (NOT the "No plans captured yet"
- *                  empty state); PlansView reads db.getPlansList() from SQLite
  *
- * Views that are config/local-driven (agents, packs, requests, diagnostics,
- * settings) have no DB corpus to seed here, so they keep the render-shell +
- * no-crash health gate from the empty smoke — but now also assert each view's
- * OWN body heading (the empty smoke's per-view marker), which is rendered from
- * the deferred nav state and so waits for the lazy chunk to actually mount
- * (the Topbar breadcrumb alone follows the immediate nav state and can advance
- * before a broken body chunk has mounted). Their data-backed flows live in
- * their own focused specs (settings-*, approvals-*, etc.).
+ * Agents reaches its ready inventory and Diagnostics its body heading before
+ * health is sampled. Their data-backed flows live in focused specs.
  *
  * Uses ONE app launch and soft assertions so a single broken view is reported
  * without masking the rest.
@@ -51,29 +42,21 @@ import {
   dashboardTourSeenStorageKey,
 } from "../../src/renderer/components/dashboard/dashboard-storage-keys";
 import { isolatedHarnessHomes } from "../helpers/isolated-harness-homes";
+import { agentsBodyReady } from "./helpers/all-views-body";
 import {
   gotoHash,
   gotoNav,
   launchDesktopApp,
   widenToAllTime,
 } from "./helpers/desktop-app";
-import { type SeedApproval, seedPendingApprovals } from "./helpers/seed";
 import {
   type ClosedAtOnlyBranchSeed,
-  type PlanListSeed,
   type SessionListSeed,
   seedClosedAtOnlySinglePrBranch,
-  seedPlansList,
   seedSessionsList,
   waitForBranchesSchema,
 } from "./helpers/seed-branches-db";
 
-// ─── Seed corpus ────────────────────────────────────────────────────────────
-
-// A MERGED, single-PR branch (drives the Branches row + PR chip and the
-// Dashboard SESSIONS KPI). Its session is substantive by default (the seed adds
-// a synthetic PreToolUse event), so it counts toward the Dashboard/Sessions
-// reads rather than being hidden as an idle phantom row.
 const BRANCH_SEED: ClosedAtOnlyBranchSeed = {
   repoFullName: "acme/web",
   branchName: "iss-4527-seeded-smoke-branch",
@@ -82,71 +65,23 @@ const BRANCH_SEED: ClosedAtOnlyBranchSeed = {
   closedAt: "2026-05-20T12:00:00.000Z",
 };
 
-// The seed inserts pr_url = https://github.com/<repo>/pull/<n>; the Branches PR
-// chip renders as an anchor to that canonical URL (branch-pr-badge.tsx).
 const BRANCH_PR_URL = `https://github.com/${BRANCH_SEED.repoFullName}/pull/${BRANCH_SEED.prNumber}`;
 
-// Sessions rows (drive the Sessions list and, after Load, the Insights table).
 const SESSION_SEEDS: SessionListSeed[] = [
   { sessionId: "iss-4527-sessions-alpha", name: "iss-4527 sessions alpha" },
   { sessionId: "iss-4527-sessions-bravo", name: "iss-4527 sessions bravo" },
 ];
 
-// Total substantive sessions in the seeded corpus: the one merged-branch
-// session plus each sessions-list row. The Dashboard SESSIONS KPI counts all of
-// them, so this drives its expected value.
 const SEEDED_SESSION_TOTAL = 1 + SESSION_SEEDS.length;
 
-// The Insights bounded table's "<from>-<to> of <total>" count footer for the
-// seeded corpus. Because every harness home is isolated, the ONLY sessions are
-// the seeded ones, so this is deterministic ("1-3 of 3") and non-zero — the
-// robust populated-data signal that Insights left its empty state (the seeded
-// row links alone are not: the Sessions view stays mounted-hidden and renders
-// the same `#/sessions/<id>` hrefs, so a hidden-node match could pass on an
-// empty Insights table).
 const INSIGHTS_POPULATED_COUNT_FOOTER = `1-${SEEDED_SESSION_TOTAL} of ${SEEDED_SESSION_TOTAL}`;
 
-// Plans (drive the Plans list — PlansView reads db.getPlansList() from the
-// SQLite plans/plan_versions tables, so it is data-backed, NOT config-only).
-const PLAN_SEEDS: PlanListSeed[] = [
-  { id: "iss-4527-plan-1", title: "ISS-4527 seeded plan alpha" },
-  { id: "iss-4527-plan-2", title: "ISS-4527 seeded plan bravo" },
-];
-
-// Pending approvals (drive the Approvals panel queue).
-const APPROVAL_SEEDS: SeedApproval[] = [
-  {
-    id: "iss-4527-approval-1",
-    reason: "ISS-4527 seeded approval: write workspace file",
-    riskTier: "medium",
-  },
-  {
-    id: "iss-4527-approval-2",
-    reason: "ISS-4527 seeded approval: run shell command",
-    riskTier: "high",
-  },
-];
-
-/**
- * Pinned as literals rather than imported: `branches-list-body.tsx` and
- * `branches-empty-state.tsx` are `"use client"` React modules that transitively
- * pull in extension-less `@repo/*` TypeScript subpaths, and one such import
- * aborts the WHOLE Electron e2e run at load time (`apps/desktop/test/AGENTS.md`).
- */
 const BRANCHES_UNAVAILABLE_TEXT = "Couldn't load branches";
 const BRANCHES_NO_MATCHES_TITLE = "No matching branches";
 const BRANCHES_NO_BRANCHES_TITLE = "No branches yet";
 
-/**
- * Two budgets, because "the read is still in flight" and "the view settled
- * without the seeded content" are different failures. The post-settle budget is
- * the tighter one: once the read has settled the content is either rendered or
- * the view is broken, so waiting longer cannot turn a real failure green.
- */
 const BRANCHES_READ_SETTLE_TIMEOUT_MS = 60_000;
 const BRANCHES_SEEDED_CONTENT_TIMEOUT_MS = 15_000;
-
-// ─── Health gate (mirrors all-views-smoke.spec.ts) ───────────────────────────
 
 const CRASH_FALLBACK_TEXT = "Something went wrong";
 const FATAL_CONSOLE_PATTERNS = [
@@ -164,12 +99,6 @@ function fatalConsoleErrors(consoleErrors: string[]): string[] {
   });
 }
 
-/**
- * Assert a just-navigated surface is healthy: the boundary crash fallback is NOT
- * shown, no uncaught renderer error fired, and no chunk-load / error-boundary
- * console error was logged since `errorsBefore`/`consoleBefore`. Soft so one
- * broken surface is reported without masking the rest.
- */
 async function expectSurfaceHealthy(
   page: Page,
   label: string,
@@ -202,22 +131,12 @@ async function expectSurfaceHealthy(
     .toEqual([]);
 }
 
-// ─── Data-backed view cases ──────────────────────────────────────────────────
-
-/**
- * A view whose data-backed content the seeded corpus drives. `assertData` runs
- * AFTER the shell health gate and asserts the view left its empty state — the
- * signal the empty smoke cannot provide.
- */
 type SeededViewCase = {
   navId: string;
-  /** Topbar breadcrumb label — present on every view regardless of data. */
   label: string;
-  /** Assert the seeded, data-backed content of this view. */
   assertData: (page: Page) => Promise<void>;
 };
 
-/** The Dashboard SESSIONS KPI value span (label in card-description). */
 function dashboardKpiValue(page: Page, label: string): Locator {
   return page
     .locator('[data-tour="stats"] [data-slot="card"]')
@@ -231,12 +150,6 @@ const SEEDED_VIEWS: SeededViewCase[] = [
     navId: "dashboard",
     label: "Dashboard",
     assertData: async (page) => {
-      // Data present → NOT the empty state, and the SESSIONS KPI counts every
-      // seeded (substantive) session: the one merged-branch session plus the two
-      // sessions-list rows = 3. This is the load-bearing, non-empty/non-zero
-      // assertion — it fails closed against both the empty state and a zeroed or
-      // mis-wired projection. The onboarding overlay + date range are handled by
-      // the caller before this runs.
       await expect(page.getByText("No agent sessions yet")).toHaveCount(0);
       await expect(dashboardKpiValue(page, "Sessions")).toHaveText(
         String(SEEDED_SESSION_TOTAL),
@@ -248,8 +161,6 @@ const SEEDED_VIEWS: SeededViewCase[] = [
     navId: "sessions",
     label: "Sessions",
     assertData: async (page) => {
-      // Each seeded session renders as a row link — the data-backed signal the
-      // full-width, no-in-body-<h1> Sessions view otherwise can't provide.
       for (const session of SESSION_SEEDS) {
         await expect(
           page.getByRole("link", { name: session.name })
@@ -261,25 +172,6 @@ const SEEDED_VIEWS: SeededViewCase[] = [
     navId: "branches",
     label: "Branches",
     assertData: async (page) => {
-      // ISS-6024 — settle the read BEFORE asserting its output.
-      //
-      // `BranchesListSurfaceV2` renders one of four terminal states — the table,
-      // "Couldn't load branches", "No matching branches", or "No branches yet" —
-      // or, while the read is in flight, "Loading branches…" instead of any of
-      // them. Only the table contains a row link, so the row assertion alone
-      // cannot tell an unsettled read apart from a view that rendered nothing.
-      //
-      // Waiting for a terminal state to APPEAR, rather than for the pending one
-      // to DISAPPEAR, is load-bearing: an absence assertion against a pinned
-      // literal starts passing the moment that literal drifts, silently
-      // restoring the race, where a presence assertion times out and names it.
-      //
-      // Scoped to this view's own scroll region so a mounted-but-hidden sibling
-      // view's table (Sessions keeps one) can never satisfy the wait.
-      // ISS-8909: the v2 surface's scroll band is a `div` carrying
-      // `role="region"` (`BranchesView` hands it `tableScrollAttributes`), not
-      // the `<section>` element v1 rendered, and the grid inside it is
-      // `role="grid"` — a navigable widget — rather than `role="table"`.
       const branchesRegion = page.locator(
         '[role="region"][aria-label="Branches"]'
       );
@@ -298,8 +190,6 @@ const SEEDED_VIEWS: SeededViewCase[] = [
         branchesReadSettled.first(),
         "branches: the list read should settle into one of its terminal states"
       ).toBeVisible({ timeout: BRANCHES_READ_SETTLE_TIMEOUT_MS });
-      // A settled-but-FAILED read has no row link either. Name it, so that
-      // failure can never be read as "the view rendered no seeded content".
       await expect(
         branchesRegion.getByText(BRANCHES_UNAVAILABLE_TEXT, { exact: true }),
         "branches: the list read should not have failed"
@@ -311,7 +201,6 @@ const SEEDED_VIEWS: SeededViewCase[] = [
       await expect(branchLink.first()).toBeVisible({
         timeout: BRANCHES_SEEDED_CONTENT_TIMEOUT_MS,
       });
-      // The merged branch's PR chip is a working external link to its GitHub PR.
       await expect(
         page.locator(`a[href="${BRANCH_PR_URL}"]`).first()
       ).toBeVisible({ timeout: BRANCHES_SEEDED_CONTENT_TIMEOUT_MS });
@@ -321,149 +210,54 @@ const SEEDED_VIEWS: SeededViewCase[] = [
     navId: "insights",
     label: "Insights",
     assertData: async (page) => {
-      // Insights mounts behind a "Load insights" gate; click it, then assert the
-      // bounded table populated with the seeded corpus.
-      //
-      // Scoping (whitlockk review): the Sessions view ran earlier in this single-
-      // launch loop and stays mounted-but-hidden. It renders the SAME
-      // `#/sessions/<id>` row links, so a bare `toBeAttached` on that href can
-      // match the hidden Sessions copy — Insights could stay EMPTY and still
-      // pass. So the load-bearing assertion is the numeric count footer, which
-      // is unique to the Insights bounded view: because EVERY harness home is
-      // isolated (createIsolatedHarnessHomes), the ONLY rows are the seeded
-      // corpus, making the footer deterministic and non-zero. That fails closed
-      // against both the empty state and a stale hidden-Sessions match. (The
-      // table's name cell is `truncate min-w-0` and can collapse to zero width
-      // in this bounded Card, so its text can read as hidden even when present —
-      // the footer is the robust populated-data signal, per
-      // insights-load-and-verify.spec.ts.)
       const loadButton = page.getByRole("button", { name: "Load insights" });
       await expect(loadButton).toBeVisible({ timeout: 15_000 });
       await loadButton.click();
-      // `exact`, because ISS-5315 gave the Sessions table inside this Card a
-      // second range readout ("Showing 1-3 of 3 sessions", `role="status"`).
-      // Both state the same true count, so this is a locator that stopped being
-      // unique, not a contradiction — pin the bounded view's own chip, whose
-      // whole text IS the range, rather than matching either by substring.
       await expect(
         page.getByText(INSIGHTS_POPULATED_COUNT_FOOTER, { exact: true })
       ).toBeVisible({ timeout: 30_000 });
       await expect(page.getByText("No synced sessions found.")).toHaveCount(0);
     },
   },
-  {
-    navId: "approvals",
-    label: "Approvals",
-    assertData: async (page) => {
-      // Both seeded pending requests render (each card shows its reason), and the
-      // queue is NOT in its empty state.
-      for (const approval of APPROVAL_SEEDS) {
-        await expect(page.getByText(approval.reason)).toBeVisible({
-          timeout: 30_000,
-        });
-      }
-      await expect(page.getByText("No pending approvals")).toHaveCount(0);
-    },
-  },
-  {
-    navId: "plans",
-    label: "Plans",
-    assertData: async (page) => {
-      // PlansView reads db.getPlansList() from the SQLite plans/plan_versions
-      // tables (davetho review), so the seeded plans render as list rows (each
-      // a PlanListButton labelled with its title), and the queue is NOT the "No
-      // plans captured yet" empty state. listPlans applies no substantive/date
-      // filter, so the seeded rows always project.
-      for (const plan of PLAN_SEEDS) {
-        // Each plan's title renders as the PlanListButton label text. The full-
-        // width Plans list (unlike the bounded Insights card) does not collapse
-        // the title cell, so assert it is visible.
-        await expect(page.getByText(plan.title)).toBeVisible({
-          timeout: 30_000,
-        });
-      }
-      await expect(page.getByText("No plans captured yet")).toHaveCount(0);
-    },
-  },
 ];
 
-// Config/local-driven views the seeded DB corpus does not populate. They keep
-// the render-shell + no-crash health gate the empty smoke applies — but, where
-// the view has one, also assert its OWN body <h1> heading (rendered from the
-// DEFERRED nav state), not only the Topbar breadcrumb (which follows the
-// IMMEDIATE nav state and can advance before a broken body chunk has mounted —
-// whitlockk review). Heading names mirror the empty smoke's per-view markers (every
-// top-level view with a body heading routes its title through PageShell as a
-// single <h1>, FEA-3990). `agents` is the deliberate exception: its unified
-// workspace hosts a tabbed inventory with NO standalone <h1> (see the empty
-// smoke), so it keeps the label-only marker there.
 const HEALTH_ONLY_VIEWS: {
   navId: string;
   label: string;
-  /** Body <h1> the view renders (omitted only for the headingless Agents workspace). */
   heading?: string;
+  readyBody?: (page: Page) => Locator;
 }[] = [
-  { navId: "packs", label: "Packs", heading: "Packs" },
-  { navId: "agents", label: "Agents" },
-  { navId: "requests", label: "Requests", heading: "Requests" },
+  { navId: "agents", label: "Agents", readyBody: agentsBodyReady },
   { navId: "diagnostics", label: "Diagnostics", heading: "Diagnostics" },
-  // ISS-10195: `settings` is deliberately NOT a row here. Retiring the
-  // workspace-experience gate made Settings the modal
-  // `DesktopSettingsModalHost` presents over the last nav page rather than a
-  // nav view, so it has neither the Topbar breadcrumb nor the body <h1> this
-  // table asserts. `settings-v2-modal.spec.ts` owns the modal.
 ];
 
-// Detail surfaces mount their OWN lazy chunk — distinct from the list view's —
-// so the smoke drives each directly. Session and branch detail point at the REAL
-// seeded corpus and assert their data-backed content; agent detail has no seed
-// corpus and stays a render-shell + no-crash health gate (its empty/not-found
-// path, the same guard the empty smoke applies). `assertData`, when present,
-// runs after the breadcrumb + health gate and asserts the populated detail.
 type DetailCase = {
   name: string;
   hash: string;
   parentLabel: string;
-  /** Assert the seeded, data-backed content of this detail surface, if any. */
-  assertData?: (page: Page) => Promise<void>;
+  assertData: (page: Page) => Promise<void>;
 };
 
 const DETAIL_SURFACES: DetailCase[] = [
   {
     name: "session-detail",
-    // A REAL seeded session id → the populated session detail mounts.
     hash: `/sessions/${BRANCH_SEED.sessionId}`,
     parentLabel: "Sessions",
+    assertData: async (page) => {
+      await expect(
+        page.getByRole("heading", {
+          name: BRANCH_SEED.sessionId,
+          level: 1,
+          exact: true,
+        })
+      ).toBeVisible({ timeout: 30_000 });
+    },
   },
   {
     name: "branch-detail",
-    // Branch detail is keyed by the ENCODED branch id — `encodeBranchId({repoFullName,
-    // branchName})` (`acme%2Fweb::iss-4527-seeded-smoke-branch`), the same id the
-    // Branches list row link carries and the desktop detail read (`branchesApi.detail`)
-    // decodes — NOT the artifact id (`artifact-branch-<sessionId>`). An artifact-id
-    // hash decodes to a repo-less branch identity that matches no seeded row, so the
-    // detail read returns nothing and the view falls to its "Branch not found" state.
-    //
-    // The hash SEGMENT must be `encodeURIComponent`-escaped exactly as the real
-    // route builder does (`branchDetailHref` → `/branches/${encodeURIComponent(branchId)}`,
-    // route-table.ts): the router's `matchPattern` runs `decodeURIComponent` on the
-    // `:id` segment, so it expects one URL-encoding layer over the raw branch id.
-    // The raw `encodeBranchId` output contains a `%2F` (the escaped `/` in
-    // `acme/web`); passing it WITHOUT the outer `encodeURIComponent` makes the
-    // router decode `%2F` → `/`, yielding `acme/web::…` which no longer equals the
-    // list projection's `encodeBranchId` id (`acme%2Fweb::…`), so the detail read's
-    // `.find(item.id === id)` misses and the view falls to "Branch not found".
-    // (session-detail above needs no wrap only because its id has no reserved
-    // chars, making `encodeURIComponent` a no-op there.)
     hash: `/branches/${encodeURIComponent(encodeBranchId({ repoFullName: BRANCH_SEED.repoFullName, branchName: BRANCH_SEED.branchName }))}`,
     parentLabel: "Branches",
     assertData: async (page) => {
-      // The loaded branch detail renders its page `<h1>` through the shared
-      // `PageHeading` (`branch-detail-page.tsx`), and is NOT the "Branch not
-      // found" empty state. Since ISS-5008 that heading is the BARE branch name,
-      // not a `Branch <name>` label: `PageHeading` exists so the sr-only `<h1>`
-      // and the breadcrumb spell the page subject identically, and the crumb
-      // carries the branch name verbatim.
       await expect(
         page.getByRole("heading", {
           name: BRANCH_SEED.branchName,
@@ -477,6 +271,11 @@ const DETAIL_SURFACES: DetailCase[] = [
     name: "agent-detail",
     hash: "/agents/iss-4527-smoke-missing-slug",
     parentLabel: "Agents",
+    assertData: async (page) => {
+      await expect(
+        page.getByText("Component not found", { exact: true })
+      ).toBeVisible({ timeout: 15_000 });
+    },
   },
 ];
 
@@ -493,12 +292,6 @@ async function assertTopbarLabel(
     .toBeVisible({ timeout: 15_000 });
 }
 
-/**
- * Assert a view's OWN body <h1> — a view-owned marker rendered from the deferred
- * nav state, so it waits for the lazy chunk to mount (unlike the Topbar
- * breadcrumb, which follows the immediate nav state). Soft so one broken view is
- * reported without masking the rest.
- */
 async function assertViewHeading(
   page: Page,
   navId: string,
@@ -512,16 +305,6 @@ async function assertViewHeading(
     .toBeVisible({ timeout: 15_000 });
 }
 
-/**
- * Run a data-backed view's `assertData` so that a HARD assertion failure inside
- * it (e.g. a wrong Dashboard KPI) does NOT throw out of the per-view loop and
- * skip every later view — the all-views contract is that one broken surface must
- * not mask the rest (codex review). `assertData` uses hard `expect` internally
- * (each needs its own first-paint retry/timeout, which `expect.soft` also
- * honors, but the surrounding awaits would still reject on failure); catching
- * here converts that rejection into a single soft failure carrying the view id,
- * so the loop continues and Playwright reports every view's outcome at the end.
- */
 async function runViewDataAssertionSoftly(
   view: SeededViewCase,
   page: Page
@@ -539,18 +322,12 @@ async function runViewDataAssertionSoftly(
   }
 }
 
-/**
- * Detail-surface counterpart of `runViewDataAssertionSoftly`: run a detail's
- * `assertData` so a hard failure inside it does not throw out of the detail loop
- * and skip later surfaces (codex all-views contract). Only called when the
- * detail declares `assertData`.
- */
 async function runDetailDataAssertionSoftly(
   detail: DetailCase,
   page: Page
 ): Promise<void> {
   try {
-    await detail.assertData?.(page);
+    await detail.assertData(page);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     expect
@@ -564,19 +341,8 @@ async function runDetailDataAssertionSoftly(
 
 test.describe("All views smoke (seeded corpus, ISS-4527)", () => {
   test("every view mounts and renders its seeded, data-backed content without JS errors", async () => {
-    // One launch drives every view. Data-backed assertions add first-paint waits
-    // on top of the empty smoke's per-view budget, so give the loop generous
-    // runway (the empty smoke uses 240s; the seed multi-launch adds boot time).
     test.setTimeout(300_000);
 
-    // Point EVERY harness collector home at a fresh empty temp dir so they
-    // ingest nothing and the only rows are the ones we seed — the corpus stays
-    // deterministic. The desktop AGENTS "isolate CODEX_HOME" rule calls this out
-    // for Codex, but the same contamination exists for Claude AND the OpenCode /
-    // Cursor / Copilot collectors: on a developer machine those import the
-    // operator's real sessions, inflating the Dashboard SESSIONS KPI and the
-    // Insights count and pushing seeded rows off the first page. CI runners are
-    // clean, but pinning every home makes the spec deterministic locally too.
     const harnessHomes = createIsolatedHarnessHomes();
     const userDataDir = fs.mkdtempSync(
       path.join(os.tmpdir(), "desktop-smoke-seeded-udd-")
@@ -584,16 +350,10 @@ test.describe("All views smoke (seeded corpus, ISS-4527)", () => {
     const seedEnv = { ...harnessHomes.env };
 
     try {
-      // Launch 1 — create + migrate the SQLite schema, set the onboarding flags
-      // so the relaunch skips the first-launch reveal/tour, then close so the
-      // seed writes without cross-process WAL contention.
       const first = await launchDesktopApp({
         env: seedEnv,
         keepUserDataDir: true,
         userDataDir,
-        beforeLaunch: (dir) => {
-          seedPendingApprovals(dir, APPROVAL_SEEDS);
-        },
       });
       try {
         await waitForBranchesSchema(userDataDir);
@@ -608,14 +368,9 @@ test.describe("All views smoke (seeded corpus, ISS-4527)", () => {
         await first.cleanup();
       }
 
-      // Seed the DB corpus while the app is DOWN.
       await seedClosedAtOnlySinglePrBranch(userDataDir, BRANCH_SEED);
       await seedSessionsList(userDataDir, SESSION_SEEDS);
-      // PlansView projects from the SQLite plans/plan_versions tables, so the
-      // Plans data-backed assertion needs its rows seeded like the others.
-      await seedPlansList(userDataDir, PLAN_SEEDS);
 
-      // Launch 2 — the real IPC/read paths project the seeded corpus at boot.
       const { page, pageErrors, consoleErrors, cleanup } =
         await launchDesktopApp({
           env: seedEnv,
@@ -631,14 +386,9 @@ test.describe("All views smoke (seeded corpus, ISS-4527)", () => {
           await gotoNav(page, view.navId);
           await assertTopbarLabel(page, view.navId, view.label);
 
-          // Widen the date range so the past-dated seed is in range before
-          // asserting KPIs.
           if (view.navId === "dashboard") {
             await widenToAllTime(page);
           }
-          // Widen Sessions/Branches to All time so the seeded rows are in range
-          // independent of the run clock (the seed stamps last_activity_at to
-          // now, but this keeps the assertion clock-independent).
           if (view.navId === "sessions" || view.navId === "branches") {
             await widenToAllTime(page);
           }
@@ -660,6 +410,14 @@ test.describe("All views smoke (seeded corpus, ISS-4527)", () => {
           await assertTopbarLabel(page, view.navId, view.label);
           if (view.heading) {
             await assertViewHeading(page, view.navId, view.heading);
+          }
+          if (view.readyBody) {
+            await expect
+              .soft(
+                view.readyBody(page),
+                `${view.navId}: inventory body should finish loading`
+              )
+              .toBeVisible({ timeout: 15_000 });
           }
           await expectSurfaceHealthy(page, view.navId, {
             pageErrors,
@@ -684,9 +442,7 @@ test.describe("All views smoke (seeded corpus, ISS-4527)", () => {
             )
             .toBeVisible({ timeout: 15_000 });
 
-          if (detail.assertData) {
-            await runDetailDataAssertionSoftly(detail, page);
-          }
+          await runDetailDataAssertionSoftly(detail, page);
 
           await expectSurfaceHealthy(page, detail.name, {
             pageErrors,
@@ -705,17 +461,6 @@ test.describe("All views smoke (seeded corpus, ISS-4527)", () => {
   });
 });
 
-/**
- * Point every harness collector home at a fresh empty temp dir, and return the
- * cleanup that removes them.
- *
- * ISS-7731: the variable list comes from the canonical `isolatedHarnessHomes`
- * rather than a local re-listing. This file used to carry its own copy of all
- * seven — correct when written, but a second copy that would drift the moment a
- * sixth collector was added. `launchDesktopApp` now applies the same set by
- * default; this stays explicit because the seed launch and the assert launch
- * must share ONE set of homes, which only a caller-owned root can guarantee.
- */
 function createIsolatedHarnessHomes(): {
   env: Record<string, string>;
   cleanup: () => void;

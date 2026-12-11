@@ -8,32 +8,20 @@ import {
   CustomFieldFilterOperator,
   type CustomFieldFilter as CustomFieldQueryFilter,
 } from "@repo/api/src/types/custom-field-list-query";
-import { DocumentType } from "@repo/api/src/types/document";
-// The custom-field column ids are owned by the documents slice that builds them.
+import { DocumentListField } from "@repo/api/src/types/document-list-query-registry";
+import {
+  type ListFilterClause,
+  ListFilterOperator,
+} from "@repo/api/src/types/list-query-expression";
+import { isPriority } from "@repo/api/src/types/priority-contract";
+import { ISSUE_PRIORITY_COLUMN_ID } from "@repo/app/artifacts/components/artifact-list-model";
 import { documentCustomFieldColumnId } from "@repo/app/documents/components/documents-prototype-custom-fields";
-import { getDocumentTypeLabel } from "@repo/app/documents/lib/document-navigation";
+import { ARTIFACT_GROUP_NO_VALUE } from "@repo/app/shared/components/generic-artifact-surface/preview/components/artifact-list-grouping";
 import type {
   ArtifactListColumnExtension,
   CustomFieldFilter,
 } from "@repo/app/shared/components/generic-artifact-surface/preview/components/artifact-list-model";
 
-/** The extension-column id the Documents index renders its Type facet under. */
-export const DOCUMENT_TYPE_EXTENSION_COLUMN_ID = "document-type";
-
-/**
- * ISS-12600: the extension-column filters the Documents index applies, as a
- * server scope — or `expressible: false` when one has no server predicate that
- * matches the list's client predicate (`matchesExtensionFilters`).
- *
- * The list compares DISPLAY LABELS, so only labels with an exact operand map:
- * the Type facet's labels map back through `getDocumentTypeLabel`; TEXT labels
- * are the stored text; ENUM and MULTI_ENUM labels are option names, mapped to
- * every option id carrying that name in the field definition. PEOPLE and
- * REFERENCE labels are resolved-on-read names with no id on the definition, and
- * NUMBER and DATE filter by a range the server facet vocabulary does not have,
- * so those stay unscoped. A filter on a column the list does not render is
- * ignored, exactly as `matchesExtensionFilters` ignores it.
- */
 export function artifactExtensionFilterScope(
   extensionFilters: Readonly<Record<string, CustomFieldFilter>>,
   extensionColumns: readonly ArtifactListColumnExtension[],
@@ -42,6 +30,7 @@ export function artifactExtensionFilterScope(
   const scope: ExtensionFilterScope = {
     expressible: true,
     customFieldFilters: [],
+    listQueryFilters: [],
   };
   for (const [columnId, filter] of Object.entries(extensionFilters)) {
     if (
@@ -52,9 +41,13 @@ export function artifactExtensionFilterScope(
     ) {
       continue;
     }
-    if (columnId === DOCUMENT_TYPE_EXTENSION_COLUMN_ID) {
-      scope.types = documentTypesForLabels(filter);
-      scope.expressible &&= scope.types !== undefined;
+    if (columnId === ISSUE_PRIORITY_COLUMN_ID) {
+      const clause = priorityClause(filter);
+      if (clause) {
+        scope.listQueryFilters.push(clause);
+      } else {
+        scope.expressible = false;
+      }
       continue;
     }
     const field = customFields.find(
@@ -75,10 +68,36 @@ export function artifactExtensionFilterScope(
 
 export type ExtensionFilterScope = {
   expressible: boolean;
-  /** The Type facet's selection as persisted subtypes, when it is active. */
-  types?: DocumentType[];
   customFieldFilters: CustomFieldQueryFilter[];
+  listQueryFilters: ListFilterClause[];
 };
+
+function priorityClause(
+  filter: CustomFieldFilter
+): ListFilterClause | undefined {
+  const selected = filter.selectedValues ?? [];
+  const members = [
+    ...new Set(selected.filter((value) => value !== ARTIFACT_GROUP_NO_VALUE)),
+  ].sort();
+  const includeEmpty = members.length !== selected.length;
+  if (hasRange(filter) || !members.every(isPriority)) {
+    return undefined;
+  }
+  if (members.length === 0) {
+    return includeEmpty
+      ? {
+          field: DocumentListField.Priority,
+          operator: ListFilterOperator.IsEmpty,
+        }
+      : undefined;
+  }
+  return {
+    field: DocumentListField.Priority,
+    operator: ListFilterOperator.IsAnyOf,
+    values: members,
+    ...(includeEmpty ? { includeEmpty: true } : {}),
+  };
+}
 
 function isActive(filter: CustomFieldFilter): boolean {
   return Boolean(
@@ -90,19 +109,6 @@ function isActive(filter: CustomFieldFilter): boolean {
 
 function hasRange(filter: CustomFieldFilter): boolean {
   return filter.min !== undefined || filter.max !== undefined;
-}
-
-function documentTypesForLabels(
-  filter: CustomFieldFilter
-): DocumentType[] | undefined {
-  const selected = filter.selectedValues ?? [];
-  if (hasRange(filter) || selected.length === 0) {
-    return undefined;
-  }
-  return Object.values(DocumentType).filter((type) => {
-    const label = getDocumentTypeLabel(type);
-    return label !== null && selected.includes(label);
-  });
 }
 
 function customFieldFacet(

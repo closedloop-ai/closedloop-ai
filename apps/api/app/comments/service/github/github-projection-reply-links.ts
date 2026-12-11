@@ -1,11 +1,5 @@
 import type { GitHubProjectionDb } from "./github-projection-contract";
 
-/**
- * Links every live reply in the thread that has no parent yet to the comment
- * it answers, once that comment is stored: a reply written before its root
- * stays unlinked until then, and a later write of the thread fills it in
- * whether or not that write changed a comment. Returns how many it linked.
- */
 export async function linkUnparentedGitHubReplies(
   tx: GitHubProjectionDb,
   threadId: string

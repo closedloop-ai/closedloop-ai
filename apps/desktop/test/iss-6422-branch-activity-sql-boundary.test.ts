@@ -277,7 +277,8 @@ test("ISS-7522: carrier preflight is true for private metadata activity", async 
   });
 });
 
-test("ISS-6422: session caps span requested-scope sub-batches", async () => {
+// ISS-14597: a session's carriers past 100 read Partial under a carrier-cap id.
+test("a session's carriers across requested-scope sub-batches all read Complete", async () => {
   const branchCount = BRANCH_ACTIVITY_SCOPE_BATCH_SIZE + 1;
   await withActivityDatabase(async (db) => {
     await seedCrossBatchSession(db, branchCount);
@@ -289,22 +290,17 @@ test("ISS-6422: session caps span requested-scope sub-batches", async () => {
     const rows = await db.readBranchCanonicalActivityRows({ branchKeys });
 
     assert.equal(rows.length, branchCount);
-    assert.ok(
-      rows.every(
-        (row) => row.completeness === BranchActivityEvidenceCompleteness.Partial
-      )
-    );
-    assert.deepEqual(rows.at(-1), {
-      repoFullName: REPOSITORY,
-      branchName: crossBatchBranch(branchCount - 1),
-      sourceEventId: "carrier-cap:cross-batch-session",
-      occurredAt: null,
-      completeness: BranchActivityEvidenceCompleteness.Partial,
-    });
+    for (const row of rows) {
+      assert.equal(
+        row.completeness,
+        BranchActivityEvidenceCompleteness.Complete
+      );
+      assert.ok(row.occurredAt !== null);
+    }
   });
 });
 
-test("ISS-6422: payload-free ordinary links do not consume carrier rank", async () => {
+test("ISS-6422: a carrier behind 100 payload-free ordinary links reads Complete", async () => {
   const branchCount = BRANCH_ACTIVITY_SCOPE_BATCH_SIZE + 2;
   await withActivityDatabase(async (db) => {
     await db.run(

@@ -180,13 +180,6 @@ describe("TableAddFieldDialog", () => {
     expect(screen.getByRole("dialog")).toBeVisible();
   });
 
-  /**
-   * The tuple is a published contract now, not an implementation detail: a
-   * consumer keys its persisted-colour map by this element type, so adding,
-   * removing or respelling a swatch changes what that consumer can store. Pinned
-   * with independent literals in declaration order — the dialog seeds a new
-   * option's colour by index, so the ORDER is as load-bearing as the members.
-   */
   it("publishes its option swatch classes in a stable order", () => {
     expect([...TABLE_FIELD_OPTION_COLORS]).toEqual([
       "bg-success",

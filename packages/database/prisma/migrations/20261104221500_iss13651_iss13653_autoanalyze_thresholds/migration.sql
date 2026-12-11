@@ -1,0 +1,43 @@
+-- ISS-13651 / ISS-13653: autoanalyze search_document and
+-- agent_component_session_usage after about a day of row modifications instead
+-- of after 5% of the table, so autovacuum stops re-reading them every few minutes.
+--
+-- Production, read-only. Modification and autoanalyze counts are
+-- pg_stat_user_tables deltas from 2026-11-03T22:03:31Z to 2026-11-04T22:06:27Z
+-- (24.05 h, no counter reset); page counts and analyze costs are from 2026-11-03.
+-- - agent_component_session_usage: 597,441 live rows on 42,532 heap pages.
+--   4,956,692 modifications (4,905,790 updates), 4,946,629 a day. The
+--   session-sync upsert rewrites every usage row of each synced session. The
+--   trigger, 50 + 0.05 x reltuples, fired 148 analyses in the window.
+--   Each samples 30,000 of the 42,532 heap pages (300 x
+--   default_statistics_target 100); the 105 logged over 10 s between
+--   2026-10-28T17Z and 2026-11-03T16Z missed 28,478 buffers each on average.
+-- - search_document: 68,478 live rows on 12,609 heap pages and 8,278 TOAST pages.
+--   329,457 modifications (329,250 updates), 328,788 a day, from the search
+--   projection upsert. The trigger, 50 + 0.05 x reltuples, fired 88 analyses
+--   in the window. The heap is smaller than
+--   the 30,000-row sample, so each analysis reads every heap page and detoasts
+--   every sampled tsv; the 90 logged over 10 s missed 21,174 buffers each.
+--
+-- Each scale factor is that measured day of modifications divided by the live
+-- row count: 4,946,629 / 597,441 = 8.28 and 328,788 / 68,478 = 4.80.
+-- agent_component_session_usage's 8.28 is sized to the upsert-rewrite rate that
+-- ISS-13675 exists to remove, so re-derive it and bring it back down when
+-- ISS-13675 lands.
+-- The trigger (50 + scale factor x reltuples) follows reltuples, which VACUUM
+-- and ANALYZE set to different estimates (913,742 and 589,878 on 2026-11-03),
+-- so at today's table sizes and write rates autoanalyze runs every 1.0 to 1.5
+-- days of weekday writes, and less often on quieter days. The trigger grows
+-- with reltuples, so at the same write rate the interval grows as the table
+-- grows. A scale factor rather than a fixed count keeps smaller and
+-- fresh databases analyzing: stage's 5,277 search_document rows trigger at
+-- 25,380 modifications, and an empty table at 50.
+-- VACUUM keeps its own trigger (5 runs on each table in 1.57 h on 2026-11-03),
+-- so relpages and reltuples stay current, and VACUUM also flushes the GIN
+-- pending list that autoanalyze flushes today.
+-- Storage parameters only: no data change, no result change, and Prisma's
+-- schema does not model them. Changing autovacuum parameters takes SHARE UPDATE
+-- EXCLUSIVE (PostgreSQL ALTER TABLE docs), which reads and writes do not wait on.
+
+ALTER TABLE "agent_component_session_usage" SET (autovacuum_analyze_scale_factor = 8.28);
+ALTER TABLE "search_document" SET (autovacuum_analyze_scale_factor = 4.80);

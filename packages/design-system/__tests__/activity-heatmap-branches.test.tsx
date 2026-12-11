@@ -15,9 +15,6 @@ function days(dates: string[]): AnalyticsHeatmapWeek {
   return dates.map((date) => ({ date, count: 1 }));
 }
 
-// Column 0: Wed-Sat (2026-01-07 is a Wednesday) -> days 3..6.
-// Column 1: Sun-Wed -> days 0..3.
-// Column 2: Sun-Thu -> days 0..4.
 const NAV_WEEKS: AnalyticsHeatmapWeek[] = [
   days(["2026-01-07", "2026-01-08", "2026-01-09", "2026-01-10"]),
   days(["2026-01-11", "2026-01-12", "2026-01-13", "2026-01-14"]),
@@ -64,7 +61,6 @@ describe("ActivityHeatmap keyboard navigation", () => {
 
   it("skips empty padding positions to land on the next real day", () => {
     const { container } = render(<ActivityHeatmap weeks={NAV_WEEKS} />);
-    // (1,4) is empty padding; (2,4) is Thu 2026-01-22.
     const { active } = press(container, [0, 4], "ArrowRight");
     expect(active).toBe(cellAt(container, 2, 4));
   });
@@ -119,7 +115,6 @@ describe("ActivityHeatmap grid layout edge cases", () => {
   });
 
   it("opens a new column when a week's cells wrap past Saturday", () => {
-    // 2026-01-09 is a Friday; the third cell wraps to Sunday.
     const { container } = render(
       <ActivityHeatmap
         weeks={[days(["2026-01-09", "2026-01-10", "2026-01-11"])]}
@@ -131,7 +126,6 @@ describe("ActivityHeatmap grid layout edge cases", () => {
     expect(cellAt(container, 1, 0).getAttribute("aria-label")).toBe(
       "Jan 11, 2026: 1 events"
     );
-    // Two columns total: the wrap opened column 1 and nothing else was added.
     expect(
       screen.getAllByRole("row")[0]?.querySelectorAll(":scope > *")
     ).toHaveLength(2);

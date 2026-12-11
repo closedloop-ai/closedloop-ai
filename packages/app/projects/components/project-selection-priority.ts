@@ -15,7 +15,6 @@ import type {
   ArtifactBulkRow,
 } from "@repo/app/shared/bulk-actions/registry";
 
-/** Dispatch each applicable priority row through its existing kind-owned API path. */
 export async function executeProjectSelectionPriority(
   rows: readonly ArtifactBulkRow[],
   value: string | boolean | null,
@@ -27,7 +26,7 @@ export async function executeProjectSelectionPriority(
   if (rows.length === 0 || rows.length > BATCH_MUTATION_ENTITY_LIMIT) {
     throw new RangeError("Bulk priority selection is outside the entity limit");
   }
-  if (!isPriority(value)) {
+  if (value !== null && !isPriority(value)) {
     throw new TypeError("Bulk priority requires a priority");
   }
   const documentIds = rows
@@ -76,10 +75,7 @@ export async function executeProjectSelectionPriority(
         ? `/agent-sessions/${encodeURIComponent(row.id)}`
         : `/branches/${encodeURIComponent(row.id)}`;
     try {
-      await api.patch(path, {
-        priority: value,
-        surface: ArtifactStatusEditSurface.Bulk,
-      });
+      await api.patch(path, { priority: value });
       return batchItemApplied(row.id);
     } catch {
       return batchItemFailed(row.id, BatchItemFailureCode.OutcomeUnknown);

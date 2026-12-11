@@ -66,7 +66,6 @@ export type ProjectArtifactPlacementLanePatch = {
   field: ProjectArtifactPlacementGroupField;
   value: string | null;
   expectedPolicyRevision?: string;
-  /** Status targets keyed by every selected root when a shared lane spans raw statuses. */
   valuesByRootId?: Record<string, string>;
 };
 
@@ -125,15 +124,12 @@ export type ProjectArtifactPlacementSourceRoot = {
 
 export type ProjectArtifactPlacementResponse = {
   placed: true;
-  /** Desktop accepted the change locally and still owes cloud reconciliation. */
   transactionId: string;
   affectedArtifactIds: string[];
   affectedProjectIds: string[];
-  /** Number of descendants moved with the independent selected roots. */
   descendantCount?: number;
   projectVersions: Record<string, string>;
   placement: CommittedProjectArtifactPlacement;
-  /** Authoritative pre-normalization source-to-root lineage for receipt validation. */
   sourceRootMappings?: ProjectArtifactPlacementSourceRoot[];
   replayed: boolean;
   undoAvailable: boolean;
@@ -142,7 +138,6 @@ export type ProjectArtifactPlacementResponse = {
 export type ProjectArtifactPlacementStateResponse = {
   projectId: string;
   projectVersion: string;
-  /** Authoritative write capability when the server can evaluate this caller. */
   canPlaceArtifacts?: boolean;
 };
 
@@ -186,7 +181,6 @@ const sourceRootMappingSchema = z.object({
   rootArtifactId: z.uuid(),
 });
 
-/** Runtime validator for a committed or Desktop-pending placement receipt. */
 export const projectArtifactPlacementResponseValidator = z.object({
   placed: z.literal(true),
   transactionId: z.uuid(),
@@ -323,7 +317,6 @@ const undoProjectArtifactPlacementValidator = z
   .object(undoProjectArtifactPlacementShape)
   .strict();
 
-/** Strict wire validator for atomic manual hierarchy placement and undo. */
 export const projectArtifactPlacementValidator = z.discriminatedUnion("kind", [
   placeProjectArtifactsValidator,
   undoProjectArtifactPlacementValidator,

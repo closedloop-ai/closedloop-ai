@@ -1,11 +1,3 @@
-/**
- * Edge-case coverage for the Claude Code OTel env provider
- * (`src/server/otel/claude-code-env.ts`) that `test/claude-code-otel-env.test.ts`
- * does not exercise: the `getReceiverStatus` throw path, every known
- * `normalizeUnavailableReason` branch, `warnOnce`'s no-diagnostics and
- * repeated-key dedup paths, the conflict-warning dedup across repeated calls,
- * and the exact `buildReadyDefaults` values.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import {
@@ -17,9 +9,6 @@ import {
 
 const TARGET_ENV_KEYS = Object.values(ClaudeCodeOtelEnvVar);
 
-// Every reason string `normalizeUnavailableReason` recognizes and passes
-// through unchanged — mirrors the private `ClaudeCodeOtelUnavailableReason`
-// const object in the source, which is not exported.
 const KNOWN_UNAVAILABLE_REASONS = [
   "otlp_receiver_not_started",
   "otlp_receiver_bind_failed",

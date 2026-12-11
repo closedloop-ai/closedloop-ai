@@ -1,17 +1,15 @@
 "use client";
 
+import { ARTIFACT_STATUS_UNKNOWN_LABEL } from "@repo/api/src/types/artifact-status-display";
 import {
   ProductGridTableV2,
+  type ProductGridTableV2Props,
   type ProductGridTableV2SelectionProps,
 } from "@repo/app/shared/components/product-grid-table-v2";
-import {
-  Avatar,
-  AvatarFallback,
-  AvatarImage,
-  avatarInitial,
-} from "@repo/design-system/components/ui/avatar";
 import { EmptyState } from "@repo/design-system/components/ui/empty-state";
+import { PersonAvatar } from "@repo/design-system/components/ui/person-avatar";
 import { PriorityIcon } from "@repo/design-system/components/ui/priority-icon";
+import type { RowContextMenuRenderer } from "@repo/design-system/components/ui/row-context-menu";
 import type { SortDirection } from "@repo/design-system/components/ui/sortable-column-header";
 import { StatusPercentageIcon } from "@repo/design-system/components/ui/status-percentage-icon";
 import type { TableGridHeaderActions } from "@repo/design-system/components/ui/table-grid-column-menu";
@@ -24,14 +22,17 @@ import {
   MIN_COLUMN_WIDTH_PX,
   orderColumns,
 } from "@repo/design-system/lib/column-order";
+import { GRID_TABLE_V2_FAVORITE_TRACK } from "@repo/design-system/lib/grid-table-v2-constants";
+import { LEAD_CELL_COLUMN_KEY } from "@repo/design-system/lib/grid-table-v2-rows";
 import { priorityLabel } from "@repo/design-system/lib/priority-order";
 import { Link } from "@repo/navigation/link";
 import { useNavigation } from "@repo/navigation/use-navigation";
 import { CalendarIcon, FolderKanbanIcon } from "lucide-react";
 import type { ReactNode } from "react";
+import { LIST_LEAD_COLUMN_LABEL } from "../../shared/components/list-lead-column-label";
+import { PagedListLoading } from "../../shared/components/paged-list-loading";
+import { PROJECT_STATUS_LABELS } from "../lib/project-constants";
 import {
-  PROJECT_ROW_ACTIONS_COLUMN_ID,
-  PROJECT_ROW_ACTIONS_COLUMN_WIDTH_PX,
   PROJECT_SUMMARY_COLUMN_IDS,
   PROJECT_SUMMARY_COLUMNS,
   PROJECT_SUMMARY_LEADING_COLUMN_WIDTH_PX,
@@ -54,53 +55,40 @@ const DEFAULT_COLUMN_WIDTHS: Readonly<Record<string, number>> =
 const DEFAULT_VISIBLE_COLUMN_IDS: ReadonlySet<string> = new Set(
   PROJECT_SUMMARY_COLUMN_IDS
 );
-const PROJECT_ROW_ACTIONS_COLUMN = {
-  id: PROJECT_ROW_ACTIONS_COLUMN_ID,
-  label: "",
-  ariaLabel: "Row actions",
-  width: { default: PROJECT_ROW_ACTIONS_COLUMN_WIDTH_PX },
-} as const;
 
 export type ProjectsTableProps = {
   readonly columnOrder?: readonly string[];
   readonly columnWidths?: Readonly<Record<string, number>>;
-  /**
-   * Whether the caller narrowed the rows it passed. This component receives
-   * already-filtered rows, so it cannot tell "this team has no projects" from
-   * "your filters matched none" — only the caller holds both facts.
-   */
+
   readonly filtersActive?: boolean;
-  /**
-   * The host's own "there are none yet, make one" control. Optional because a
-   * read-only host (the prototype) has no mutation to offer — but a host that
-   * does must be able to put it here, or a team's very first view of Projects
-   * is passive copy where the surface it replaced offered Create.
-   */
+
   readonly emptyStateAction?: ReactNode;
-  /** Words for the no-rows state; omitted, the shared default wording. */
+
   readonly emptyStateCopy?: ProjectsEmptyStateCopy;
   readonly getRowHref?: (row: ProjectSummaryRow) => string;
   readonly groups?: readonly ProjectSummaryGroup[];
+
+  readonly groupCollapse?: ProductGridTableV2Props<ProjectSummaryRow>["groupCollapse"];
   readonly headerActions?: TableGridHeaderActions;
   readonly leadingColumnWidth?: number;
   readonly onColumnOrderChange?: (nextOrder: string[]) => void;
   readonly onColumnWidthChange?: (columnId: string, widthPx: number) => void;
+  readonly onGroupDrop?: ProductGridTableV2Props<ProjectSummaryRow>["onGroupDrop"];
+  readonly canDropOnGroup?: ProductGridTableV2Props<ProjectSummaryRow>["canDropOnGroup"];
+
+  readonly rowDrag?: ProductGridTableV2Props<ProjectSummaryRow>["rowDrag"];
   readonly onSort?: (column: string, direction: SortDirection) => void;
   /**
    * The host's own per-row project-management menu (archive, delete, favorite),
-   * rendered into a trailing actions column. ABSENT MEANS NO COLUMN — a
-   * read-only host has no mutations to offer, and a host that owns them must
-   * pass them or its rows lose every write the surface they replace offered.
+   * opened by a right-click (ISS-14491). ABSENT MEANS NO MENU — a read-only
+   * host has no mutations to offer, and a host that owns them must pass them
+   * or its rows lose every write the surface they replace offered.
    */
-  readonly rowActions?: (row: ProjectSummaryRow) => ReactNode;
-  /**
-   * The host's own inline editors for the Priority, Owner and Due Date columns.
-   * A column with no editor renders the read-only value, which is the whole
-   * contract for a read-only host; a host that owns the mutations passes one per
-   * column and the cell becomes the control, the way the surface this one
-   * replaces already offered.
-   */
+  readonly renderRowContextMenu?: RowContextMenuRenderer<ProjectSummaryRow>;
+
   readonly cellEditors?: ProjectCellEditors;
+
+  readonly loadingRowsLabel?: string;
   readonly rows: readonly ProjectSummaryRow[];
   readonly selection?: ProductGridTableV2SelectionProps<ProjectSummaryRow>;
   readonly sortBy?: string;
@@ -116,13 +104,18 @@ export function ProjectsTable({
   emptyStateCopy,
   filtersActive = false,
   getRowHref,
+  groupCollapse,
   groups,
   headerActions,
   leadingColumnWidth = PROJECT_SUMMARY_LEADING_COLUMN_WIDTH_PX,
+  loadingRowsLabel,
   onColumnOrderChange,
   onColumnWidthChange,
+  onGroupDrop,
+  canDropOnGroup,
+  rowDrag,
   onSort = () => undefined,
-  rowActions,
+  renderRowContextMenu,
   rows,
   selection,
   sortBy = "name",
@@ -134,14 +127,13 @@ export function ProjectsTable({
     visibleColumnIds.has(column.id)
   );
   const orderedVisibleColumns = orderColumns(visibleColumns, columnOrder);
-  // The actions column is appended rather than declared in
-  // `PROJECT_SUMMARY_COLUMNS`, because that inventory is also what the sort,
-  // group and options menus read: a menu offering "Row actions" as something to
-  // sort or hide by is not a column the user has any business reordering.
-  const renderedColumns = rowActions
-    ? [...orderedVisibleColumns, PROJECT_ROW_ACTIONS_COLUMN]
-    : orderedVisibleColumns;
-  const gridTemplateColumns = `minmax(${leadingColumnWidth}px, 1fr) ${renderedColumns
+
+  // column's minimum, so a grouped list keeps main's right edge. The rail is the 36px grip column only
+
+  const leadingMinWidth = rowDrag
+    ? Math.max(MIN_COLUMN_WIDTH_PX, leadingColumnWidth - HANDLE_RAIL_WIDTH_PX)
+    : leadingColumnWidth;
+  const gridTemplateColumns = `minmax(${leadingMinWidth}px, 1fr) ${orderedVisibleColumns
     .map(
       (column) =>
         `${columnWidths[column.id] ?? column.width.default ?? MIN_COLUMN_WIDTH_PX}px`
@@ -156,7 +148,6 @@ export function ProjectsTable({
     : rows;
   const {
     enableRowRangeDrag,
-    getCompatibilityCardSelectionLabel,
     isRowSelected,
     onRenderedItemsChange,
     onRowClick: onSelectionRowClick,
@@ -166,7 +157,7 @@ export function ProjectsTable({
     onSelectAllRows,
   } = selection ?? {};
 
-  if (displayedRows.length === 0) {
+  if (displayedRows.length === 0 && loadingRowsLabel === undefined) {
     return (
       <ProjectsEmptyState
         emptyStateAction={emptyStateAction}
@@ -176,10 +167,6 @@ export function ProjectsTable({
     );
   }
 
-  // `GridTableV2.onRowClick` hands back the row only, so a modifier-click on the
-  // row BACKGROUND cannot be distinguished here. New-tab activation lives on the
-  // lead cell's real `Link` (which GridTableV2 leaves alone as an interactive
-  // target), so cmd/ctrl-click on the project name still opens a new tab.
   const openProject = (row: ProjectSummaryRow) => {
     const href = getRowHref?.(row);
     if (!href) {
@@ -190,38 +177,45 @@ export function ProjectsTable({
 
   return (
     <ProductGridTableV2
-      cardCompatibility={{
-        getSelectionLabel: getCompatibilityCardSelectionLabel,
-        render: (row) => <ProjectCard getRowHref={getRowHref} row={row} />,
-      }}
+      canDropOnGroup={canDropOnGroup}
       columnOrder={columnOrder}
-      columns={renderedColumns}
+      columns={orderedVisibleColumns}
       columnWidths={columnWidths}
       enableRowRangeDrag={enableRowRangeDrag}
       getRowId={(row) => row.id}
       gridTemplateColumns={gridTemplateColumns}
+      groupCollapse={groupCollapse}
       groups={groups ? [...groups] : undefined}
       headerActions={headerActions}
       isRowSelected={isRowSelected}
       items={[...rows]}
-      leadingLabel="Project"
+      leadingLabel={LIST_LEAD_COLUMN_LABEL}
       leadingSortKey="name"
       onColumnOrderChange={onColumnOrderChange}
       onColumnWidthChange={onColumnWidthChange}
+      onGroupDrop={onGroupDrop}
       onRenderedItemsChange={onRenderedItemsChange}
       onRowClick={onSelectionRowClick ?? (getRowHref ? openProject : undefined)}
       onRowKeyboardNavigate={onRowKeyboardNavigate}
       onRowRangeDrag={onRowRangeDrag}
       onRowSelectionToggle={onRowSelectionToggle}
-      // ISS-13007: header select-all is intentionally absent; this preserves Cmd/Ctrl+A.
       onSelectAllRows={onSelectAllRows}
       onSort={onSort}
-      renderCell={(columnId, row) => {
-        if (columnId === PROJECT_ROW_ACTIONS_COLUMN_ID) {
-          return rowActions?.(row) ?? null;
-        }
-        return renderProjectCell(columnId, row, cellEditors);
-      }}
+      pinLeadColumn
+      renderAfterRows={
+        loadingRowsLabel === undefined ? undefined : (
+          <PagedListLoading
+            columnIds={[
+              LEAD_CELL_COLUMN_KEY,
+              ...orderedVisibleColumns.map((column) => column.id),
+            ]}
+            label={loadingRowsLabel}
+          />
+        )
+      }
+      renderCell={(columnId, row) =>
+        renderProjectCell(columnId, row, cellEditors)
+      }
       renderLead={(row) => (
         <div className="flex min-w-0 items-center gap-1">
           <div className="min-w-0 flex-1">
@@ -229,56 +223,14 @@ export function ProjectsTable({
           </div>
         </div>
       )}
-      renderNarrowTrailingAction={rowActions}
+      renderRowContextMenu={renderRowContextMenu}
+      rowDrag={rowDrag}
       sortBy={sortBy}
       sortDir={sortDir}
     />
   );
 }
 
-/** Captured-main Projects card, retained only behind the closed rollout flag. */
-function ProjectCard({
-  getRowHref,
-  row,
-}: {
-  getRowHref?: (row: ProjectSummaryRow) => string;
-  row: ProjectSummaryRow;
-}) {
-  const content = (
-    <>
-      <div className="flex items-center gap-2">
-        <ProjectCompletionIcon row={row} />
-        <span className="font-mono text-muted-foreground text-xs">
-          {row.code ?? "Project"}
-        </span>
-      </div>
-      <div className="mt-2 font-medium text-sm">{row.name}</div>
-      <div className="mt-3 flex items-center justify-between gap-3">
-        <ProjectOwnerValue row={row} />
-        <span className="text-muted-foreground text-xs">
-          {priorityLabel(row.priority)}
-        </span>
-      </div>
-    </>
-  );
-  const className =
-    "block rounded-lg border bg-card p-3 shadow-sm transition-colors hover:bg-muted/30";
-  const href = getRowHref?.(row);
-
-  return href ? (
-    <Link className={className} href={href}>
-      {content}
-    </Link>
-  ) : (
-    <div className={className}>{content}</div>
-  );
-}
-
-/**
- * The completion ring plus its tooltip. `null` is the empty population — no
- * child tasks, or a host that does not hold the count — and the ring renders
- * its own dash for that rather than a 0% arc.
- */
 export function ProjectCompletionIcon({ row }: { row: ProjectSummaryRow }) {
   const value = projectCompletionValue(row);
   const label = projectCompletionLabel(row);
@@ -301,9 +253,7 @@ function ProjectLead({
       <span className="inline-block min-w-[7ch] shrink-0 font-mono text-muted-foreground text-xs">
         {row.code ?? ""}
       </span>
-      {/* The ring states its own name (`StatusPercentageIcon` renders the
-          `role="img"` + `aria-label`), so this span is the sizing box only —
-          repeating the label here announced the same sentence twice. */}
+      {}
       <Tooltip>
         <TooltipTrigger asChild>
           <span className="flex size-6 shrink-0 items-center justify-center">
@@ -358,6 +308,15 @@ function renderProjectCell(
       <ProjectDueDateValue row={row} />
     );
   }
+  if (columnId === "status") {
+    return (
+      <span className="truncate text-muted-foreground text-xs">
+        {row.status
+          ? PROJECT_STATUS_LABELS[row.status]
+          : ARTIFACT_STATUS_UNKNOWN_LABEL}
+      </span>
+    );
+  }
   if (columnId === "updated") {
     return (
       <span className="text-muted-foreground text-xs">{row.updatedLabel}</span>
@@ -366,7 +325,6 @@ function renderProjectCell(
   return null;
 }
 
-/** The read-only Priority cell, and the value an editor's trigger wraps. */
 export function ProjectPriorityValue({ row }: { row: ProjectSummaryRow }) {
   return (
     <div className="flex items-center gap-2 text-muted-foreground text-xs">
@@ -376,7 +334,6 @@ export function ProjectPriorityValue({ row }: { row: ProjectSummaryRow }) {
   );
 }
 
-/** The read-only Due Date cell, and the value an editor's trigger wraps. */
 export function ProjectDueDateValue({ row }: { row: ProjectSummaryRow }) {
   return (
     <div className="flex items-center gap-2 text-muted-foreground text-xs">
@@ -386,7 +343,6 @@ export function ProjectDueDateValue({ row }: { row: ProjectSummaryRow }) {
   );
 }
 
-/** The read-only Owner cell, and the value an editor's trigger wraps. */
 export function ProjectOwnerValue({ row }: { row: ProjectSummaryRow }) {
   return (
     <div className="flex items-center gap-2">
@@ -402,27 +358,19 @@ export function ProjectOwnerValue({ row }: { row: ProjectSummaryRow }) {
   );
 }
 
-/**
- * The owner's photo when the host holds one, one initial otherwise, on the
- * shared avatar colours: an owner's accent no longer tints the avatar (Nerys,
- * 2026-10-22).
- */
 export function ProjectOwnerAvatar({ owner }: { owner: ProjectSummaryOwner }) {
   return (
-    <Avatar className="size-5">
-      <AvatarImage alt={owner.name} src={owner.avatarUrl} />
-      <AvatarFallback className="text-[9px]">
-        {avatarInitial(owner.initials)}
-      </AvatarFallback>
-    </Avatar>
+    <PersonAvatar
+      avatarUrl={owner.avatarUrl}
+      className="size-5"
+      decorative
+      fallbackClassName="text-[9px]"
+      initials={owner.initials}
+      name={owner.name}
+    />
   );
 }
 
-/**
- * The no-rows state for the Projects surface, shared by every layout. The board
- * has no rows of its own to hang it off, so it cannot own a copy: a new team on
- * the board would otherwise get a blank grid where the list offers Create.
- */
 export function ProjectsEmptyState({
   emptyStateAction,
   emptyStateCopy,
@@ -454,12 +402,6 @@ export function ProjectsEmptyState({
   );
 }
 
-/**
- * Per-column inline editors a host supplies for the three value columns it can
- * write. One render prop per column rather than one keyed by id, so a host
- * cannot supply an editor for a column that cannot be edited and a new editable
- * column has to be named here before a cell can reach it.
- */
 export type ProjectCellEditors = {
   readonly dueDate?: (row: ProjectSummaryRow) => ReactNode;
   readonly owner?: (row: ProjectSummaryRow) => ReactNode;
@@ -470,3 +412,5 @@ export type ProjectsEmptyStateCopy = {
   readonly description: string;
   readonly title: string;
 };
+
+const HANDLE_RAIL_WIDTH_PX = Number.parseFloat(GRID_TABLE_V2_FAVORITE_TRACK);

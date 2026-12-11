@@ -11,17 +11,6 @@ import {
   setCredentialEnv,
 } from "./google-test-fixtures";
 
-/**
- * The two calls that mint credentials: `exchangeCodeForTokens` and
- * `refreshAccessToken`. They share a request shape, a response schema, and a
- * failure path, so they are pinned side by side — a change that lands on one
- * and not the other shows up here as a single failing pair.
- *
- * The redaction assertions are the ISS-5291 contract, not log trivia: the
- * error body Google returns on a failed exchange can carry the submitted
- * token, and this is the only place that stops it reaching the log sink.
- */
-
 const { logMock } = vi.hoisted(() => ({
   logMock: { error: vi.fn(), info: vi.fn(), warn: vi.fn() },
 }));
@@ -157,7 +146,6 @@ describe("exchangeCodeForTokens", () => {
     const logged = loggedErrorText();
     expect(logged).not.toContain(LEAKED_TOKEN);
     expect(logged).toContain("[REDACTED]");
-    // Short diagnostics stay readable — that is why the floor is 40 and not 20.
     expect(logged).toContain(DIAGNOSTIC_ERROR_CODE);
 
     const allLogged = allLoggedErrorText(logMock);
@@ -168,8 +156,6 @@ describe("exchangeCodeForTokens", () => {
     fetchMock.mockResolvedValue(okJsonResponse({ token_type: "Bearer" }));
     const { exchangeCodeForTokens } = await loadGoogleModule();
 
-    // A missing access_token must fail loudly rather than resolve to a
-    // GoogleTokens whose accessToken is undefined.
     await expect(
       exchangeCodeForTokens(CODE, VERIFIER, REDIRECT_URI)
     ).rejects.toThrowError();
@@ -237,8 +223,6 @@ describe("refreshAccessToken", () => {
     fetchMock.mockResolvedValue(okJsonResponse(MINIMAL_TOKEN_PAYLOAD));
     const { refreshAccessToken } = await loadGoogleModule();
 
-    // Google routinely omits scope on refresh; an empty list, not a crash, is
-    // what the callers that persist `scope` are written against.
     await expect(refreshAccessToken(REFRESH_TOKEN)).resolves.toMatchObject({
       scope: [],
     });

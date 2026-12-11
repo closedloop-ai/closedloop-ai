@@ -1,5 +1,5 @@
 import { ArtifactType, LinkType } from "@repo/api/src/types/artifact";
-import { DocumentStatus } from "@repo/api/src/types/document";
+import { DocumentStatus, DocumentType } from "@repo/api/src/types/document";
 import { GitHubPRState } from "@repo/api/src/types/github";
 import type {
   ProjectTreeResponse,
@@ -11,8 +11,9 @@ import {
   buildTableViewPagePlan,
   pageTableView,
 } from "@repo/app/documents/lib/table-view-pagination";
-import { ARTIFACT_STATUS_LABELS } from "@repo/app/projects/lib/project-constants";
+import { artifactStatusLabel } from "@repo/app/shared/components/artifact-status/artifact-status-presentation";
 import { DocumentColumn } from "@repo/app/shared/hooks/use-column-visibility";
+import { documentStatusFacet } from "@repo/app/shared/lib/artifact-status-adapter";
 import {
   makeArtifact,
   makeRawArtifact,
@@ -20,19 +21,6 @@ import {
 import { render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-/**
- * PRD-720 acceptance: "A group count and the rows it heads always describe the
- * same population, proven by a test over a windowed server response."
- *
- * The window here is not hand-written. A full population is paged by the same
- * section-aware plan the paged callers use (`buildTableViewPagePlan` +
- * `pageTableView`), and each page is rendered with the plan's own section
- * totals and continued keys. On every page, each band header must state the
- * size of its status over the FULL population, and every row under that header
- * must carry that status — the count and the rows are cut from one population,
- * never the count from the whole corpus and the rows from somewhere else, nor
- * the count from the page's own slice.
- */
 const mocks = vi.hoisted(() => ({
   useProjectTree: vi.fn(),
   useFeatureFlagEnabled: vi.fn(),
@@ -78,8 +66,6 @@ vi.mock("@repo/navigation/use-org-path", () => ({
 vi.mock("@repo/app/documents/components/favorite-button", () => ({
   FavoriteButton: () => null,
 }));
-// The subject is which band each row sits under, so the lead cell reports the
-// row's own status; the cell's link and checkbox need app-root providers.
 vi.mock("@repo/app/documents/components/table/cells/name-cell", () => ({
   NameCell: ({ item }: { item: { data: { id: string; status: string } } }) => (
     <span data-status={item.data.status} data-testid="grid-lead">
@@ -102,7 +88,6 @@ import { DocumentsView } from "@repo/app/documents/components/table/documents-vi
 const DIGITS_ONLY = /^\d+$/;
 const PAGE_SIZE = 4;
 
-/** Uneven populations, so a page-local count can never equal a section total by accident. */
 const POPULATION_SIZES: readonly (readonly [DocumentStatus, number])[] = [
   [DocumentStatus.Draft, 6],
   [DocumentStatus.InReview, 3],
@@ -132,11 +117,6 @@ function emptyTree(): ProjectTreeResponse {
   return { externalParents: [], nodes: [] };
 }
 
-/**
- * The tree case: every document root parents one branch, so the painted rows
- * outnumber the paged roots. Paging, totals and the band count are all in
- * ROOTS; the branch rides along under its root's band.
- */
 const TREE_PAGING_INPUT = {
   ...PAGING_INPUT,
   treeData: {
@@ -166,7 +146,6 @@ function documentRootWithBranch(document: DocumentRowData): TreeNode {
   };
 }
 
-/** One page of the windowed response, exactly as a paged caller receives it. */
 function windowedPage(pageIndex: number, input = PAGING_INPUT) {
   const plan = buildTableViewPagePlan(input, PAGE_SIZE);
   if (plan === null) {
@@ -201,14 +180,9 @@ type RenderedBand = {
   rowStatuses: string[];
 };
 
-/**
- * Walk the grid's rows in order: a band header opens a band, and each data row
- * after it belongs to that band until the next header.
- */
 function renderedBands(): RenderedBand[] {
   const bands: RenderedBand[] = [];
   for (const row of screen.getAllByRole("row")) {
-    // The column header row carries menu triggers of its own.
     if (within(row).queryAllByRole("columnheader").length > 0) {
       continue;
     }
@@ -232,7 +206,9 @@ function renderedBands(): RenderedBand[] {
 
 function statusOfBand(band: RenderedBand): string {
   const status = Object.keys(POPULATION).find((candidate) =>
-    band.label.includes(ARTIFACT_STATUS_LABELS[candidate] ?? candidate)
+    band.label.includes(
+      artifactStatusLabel(documentStatusFacet(DocumentType.Prd, candidate))
+    )
   );
   if (status === undefined) {
     throw new Error(`band "${band.label}" names no status in the population`);
@@ -282,8 +258,6 @@ describe("DocumentsView band counts over a windowed server response (PRD-720)", 
   });
 
   it("windows the population across several pages, so a page holds only part of a band", () => {
-    // The premise every case below rests on: without it a page-local count
-    // would equal the total and the cases could not tell the two apart.
     expect(pageCount()).toBeGreaterThan(1);
     expect(windowedPage(1).continuedSectionKeys.size).toBeGreaterThan(0);
   });
@@ -315,8 +289,6 @@ describe("DocumentsView band counts over a windowed server response (PRD-720)", 
       }
       unmount();
     }
-    // At least one band was windowed, so a header falling back to the rows on
-    // the page would have stated a different number somewhere above.
     expect(sawPartialBand).toBe(true);
   });
 
@@ -349,8 +321,6 @@ describe("DocumentsView band counts over a windowed server response (PRD-720)", 
         const descendants = band.rowStatuses.filter(
           (row) => row === branchStatus
         );
-        // The header states its ROOT population; the painted descendants
-        // never inflate it, and nothing else lands in the band.
         expect(band.count).toBe(POPULATION[status]);
         expect(roots.length).toBeGreaterThan(0);
         expect(descendants).toHaveLength(roots.length);
@@ -363,8 +333,6 @@ describe("DocumentsView band counts over a windowed server response (PRD-720)", 
       unmount();
     }
     expect(sawPartialBand).toBe(true);
-    // Across the pages, the roots under each header add up to the number it
-    // stated: every root painted once, none dropped between pages.
     expect(Object.fromEntries(rootsSeen)).toEqual(POPULATION);
   });
 
@@ -388,8 +356,6 @@ describe("DocumentsView band counts over a windowed server response (PRD-720)", 
       (band) => statusOfBand(band) === uncoveredKey
     );
     expect(uncovered).toBeDefined();
-    // The rows are on screen; their page-local tally must not stand in for
-    // the population the caller withheld.
     expect(uncovered?.rowStatuses.length).toBeGreaterThan(0);
     expect(uncovered?.count).toBeNull();
   });

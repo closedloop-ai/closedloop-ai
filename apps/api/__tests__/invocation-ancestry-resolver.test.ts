@@ -1,12 +1,3 @@
-/**
- * @file invocation-ancestry-resolver.test.ts
- * @description ISS-10714: pins the batched ancestor walk the invocation read
- * uses — the part that has to leave the page, because an invocation's ancestors
- * belong to its SESSION while the read is scoped to a COMPONENT.
- *
- * The fake database records every query it is asked, so the assertions cover
- * the hop batching and the generation scoping, not just the returned depths.
- */
 import { AgentComponentInvocationKind } from "@repo/api/src/types/agent-component-invocation";
 import { describe, expect, it } from "vitest";
 import {
@@ -67,8 +58,6 @@ function seed(
 
 describe("loadInvocationAncestries", () => {
   it("walks off-page ancestors one batched hop at a time", async () => {
-    // Only the leaf is on the page; `mid` and `root` are two hops away and must
-    // be fetched, one query per hop.
     const { db, queries } = fakeDb([
       {
         generationId: "gen-1",
@@ -118,9 +107,6 @@ describe("loadInvocationAncestries", () => {
   });
 
   it("keeps two generations apart when they reuse one invocation id", async () => {
-    // Both generations hold `shared`, with different parents. A
-    // generation-agnostic index would resolve one session's chain through the
-    // other's row.
     const { db } = fakeDb([
       {
         generationId: "gen-1",
@@ -173,7 +159,6 @@ describe("loadInvocationAncestries", () => {
     ]);
 
     expect(resolved.has("row-dangling")).toBe(false);
-    // Asked once and not retried: an absent parent stays absent.
     expect(queries).toHaveLength(1);
   });
 
@@ -199,10 +184,6 @@ describe("loadInvocationAncestries", () => {
   });
 
   it("degrades to no ancestry when the ancestor read rejects, rather than failing the page", async () => {
-    // The read row declares `ancestry` optional and absent means "we could not
-    // tell", so an ancestry read that rejects must cost the page its ancestry
-    // and nothing else. A resolver that let the rejection unwind would discard
-    // the rows, counts and occurrences that already succeeded.
     const db = {
       agentComponentInvocation: {
         findMany: () => Promise.reject(new Error("ancestor read exploded")),
@@ -233,8 +214,6 @@ describe("loadInvocationAncestries", () => {
   ])(
     "states no ancestry for a %s row, whose kind no parent linker ever runs for",
     async (kind) => {
-      // The stored parent EXISTS, so a walk would have resolved and published
-      // a chain. The refusal has to come from the kind, not from a missing row.
       const { db, queries } = fakeDb([
         {
           generationId: "gen-1",
@@ -252,9 +231,6 @@ describe("loadInvocationAncestries", () => {
   );
 
   it("refuses a depth of 0 for an unlinked kind whose parent column is null", async () => {
-    // The exact page a component-scoped skill read serves: every row's parent
-    // column is null because nothing links that kind. `{ chain: [], depth: 0 }`
-    // would call all of them roots.
     const { db } = fakeDb([]);
     const resolved = await loadInvocationAncestries(db as never, [
       seed(

@@ -3,31 +3,164 @@ import {
   ArtifactBulkKind,
 } from "@repo/api/src/types/artifact-bulk-action";
 import {
+  BATCH_ITEM_FAILURE_MESSAGE,
   BatchItemFailureCode,
   batchItemApplied,
   batchItemFailed,
 } from "@repo/api/src/types/batch-mutation-result";
+import { Priority } from "@repo/api/src/types/common";
+import { DocumentStatus } from "@repo/api/src/types/document";
 import { toast } from "@repo/design-system/components/ui/sonner";
 import {
   type TableBulkActionOption,
   TableBulkActionUndo,
   type TableBulkSelectionControls,
 } from "@repo/design-system/components/ui/table-bulk-actions";
+import { FAVORITE_STAR_SELECTED_CLASS } from "@repo/design-system/lib/favorite-star";
+import { isValidElement } from "react";
 import { describe, expect, it, vi } from "vitest";
+import { createDeferred } from "../test-fixtures/deferred";
 import { BULK_SELECTION_CHANGED_MESSAGE } from "./bulk-selection-copy";
 import type { MixedBulkActionRequest } from "./mixed-action-confirmation";
 import {
   descriptorBulkExecutor,
   registeredArtifactDescriptors,
+  settleRegisteredArtifactAction,
 } from "./registered-artifact-actions";
 
 const FIRST = "11111111-1111-4111-8111-111111111111";
 const SECOND = "22222222-2222-4222-8222-222222222222";
 vi.mock("@repo/design-system/components/ui/sonner", () => ({
-  toast: { error: vi.fn() },
+  toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn() },
 }));
 
 describe("registered favorite and owner presentations", () => {
+  it("fills the default Favorite star gold only when every selected row is a favorite (ISS-14510)", () => {
+    const favoriteIcon = (favoriteIds: ReadonlySet<string>) => {
+      const favorite = registeredArtifactDescriptors({
+        entries: [
+          {
+            id: ArtifactBulkAction.ChangeFavorite,
+            supportedIds: [FIRST, SECOND],
+            execute: vi.fn(),
+          },
+        ],
+        presentations: {},
+        favoriteIds,
+        users: [],
+        onCommitted: vi.fn(),
+      })[0];
+      if (favorite?.kind !== "command" || !isValidElement(favorite.icon)) {
+        throw new Error("Expected favorite command with an icon element");
+      }
+      return favorite.icon.props as { className?: string; fill?: string };
+    };
+    const all = favoriteIcon(new Set([FIRST, SECOND]));
+    expect(all.className).toBe(FAVORITE_STAR_SELECTED_CLASS);
+    expect(all.fill).toBe("currentColor");
+    const some = favoriteIcon(new Set([FIRST]));
+    expect(some.className).toBeUndefined();
+    expect(some.fill).toBe("none");
+  });
+
+  it("refreshes a committed priority after selection changes without clearing the new selection", async () => {
+    const write = createDeferred<{
+      results: ReturnType<typeof batchItemApplied>[];
+      transactionIds: string[];
+    }>();
+    const execute = vi.fn(() => write.promise);
+    const onCommitted = vi.fn();
+    const clear = vi.fn();
+    const retain = vi.fn();
+    let generation = 1;
+    const result = settleRegisteredArtifactAction(
+      {
+        id: ArtifactBulkAction.ChangePriority,
+        supportedIds: [FIRST],
+        execute,
+      },
+      Priority.High,
+      { clear, retain, getGeneration: () => generation },
+      onCommitted
+    );
+    await vi.waitFor(() => expect(execute).toHaveBeenCalledWith(Priority.High));
+    generation = 2;
+    write.resolve({ results: [batchItemApplied(FIRST)], transactionIds: [] });
+
+    expect(await result).toBe(false);
+    expect(onCommitted).toHaveBeenCalledWith(
+      [FIRST],
+      ArtifactBulkAction.ChangePriority
+    );
+    expect(clear).not.toHaveBeenCalled();
+    expect(retain).not.toHaveBeenCalled();
+  });
+
+  it("reports a failed status write after selection changes", async () => {
+    vi.mocked(toast.error).mockClear();
+    const write = createDeferred<void>();
+    const execute = vi.fn(async () => {
+      await write.promise;
+      throw new Error("batch write failed");
+    });
+    let generation = 1;
+    const result = settleRegisteredArtifactAction(
+      {
+        id: ArtifactBulkAction.ChangeStatus,
+        supportedIds: [FIRST],
+        execute,
+      },
+      DocumentStatus.Draft,
+      { clear: vi.fn(), retain: vi.fn(), getGeneration: () => generation },
+      vi.fn()
+    );
+    await vi.waitFor(() => expect(execute).toHaveBeenCalled());
+    generation = 2;
+    write.resolve(undefined);
+
+    expect(await result).toBe(false);
+    expect(toast.error).toHaveBeenCalledWith(
+      BATCH_ITEM_FAILURE_MESSAGE[BatchItemFailureCode.OutcomeUnknown]
+    );
+  });
+
+  it("reports a failed status receipt after selection changes", async () => {
+    vi.mocked(toast.error).mockClear();
+    const write = createDeferred<{
+      results: ReturnType<typeof batchItemFailed>[];
+      transactionIds: string[];
+      failureMessage: string;
+    }>();
+    const clear = vi.fn();
+    const retain = vi.fn();
+    const execute = vi.fn(() => write.promise);
+    let generation = 1;
+    const result = settleRegisteredArtifactAction(
+      {
+        id: ArtifactBulkAction.ChangeStatus,
+        supportedIds: [FIRST],
+        execute,
+      },
+      DocumentStatus.Draft,
+      { clear, retain, getGeneration: () => generation },
+      vi.fn()
+    );
+    await vi.waitFor(() => expect(execute).toHaveBeenCalled());
+    generation = 2;
+    write.resolve({
+      results: [batchItemFailed(FIRST, BatchItemFailureCode.OutcomeUnknown)],
+      transactionIds: [],
+      failureMessage: "TEST ONLY: status request failed",
+    });
+
+    expect(await result).toBe(false);
+    expect(toast.error).toHaveBeenCalledWith(
+      "TEST ONLY: status request failed"
+    );
+    expect(clear).not.toHaveBeenCalled();
+    expect(retain).not.toHaveBeenCalled();
+  });
+
   it("sets one favorite target for the whole mixed-state selection and retains only refused IDs", async () => {
     const execute = vi.fn().mockResolvedValue({
       results: [
@@ -145,6 +278,9 @@ describe("registered favorite and owner presentations", () => {
 
       expect(execute).toHaveBeenCalledWith("target");
       expect(presentationOnSelect).not.toHaveBeenCalled();
+      expect(toast.success).toHaveBeenLastCalledWith(
+        `Updated 2 items to ${option.label}`
+      );
     }
   );
 

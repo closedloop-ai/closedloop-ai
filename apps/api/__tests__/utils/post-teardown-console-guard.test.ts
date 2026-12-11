@@ -7,15 +7,6 @@ import {
   writePostTeardownReport,
 } from "./post-teardown-console-guard";
 
-/**
- * ISS-10749. The defect the guard exists to stop is a console write leaving the
- * worker on Vitest's RPC channel after the file is done, so the case that
- * matters is the DIVERT branch: a green run with the guard removed is the
- * regression, because the write goes back onto that channel.
- *
- * Spelled out rather than derived from the module's own list, so dropping a
- * method from the guard fails here instead of quietly narrowing both sides.
- */
 const INTERCEPTED_METHODS = [
   "assert",
   "count",
@@ -53,8 +44,6 @@ function fakeConsole(): FakeConsole {
 describe("guardPostTeardownConsole", () => {
   it("passes a write through to the real console while the file is running", () => {
     const target = fakeConsole();
-    // Captured before guarding: the guard REPLACES the property, so reading it
-    // back afterwards reads the wrapper and not the spy underneath it.
     const warn = target.warn;
     const diverted: PostTeardownWrite[] = [];
     guardPostTeardownConsole({
@@ -83,8 +72,6 @@ describe("guardPostTeardownConsole", () => {
     finished = true;
     target.error("Failed to record audit events", { artifactId: "doc-1" });
 
-    // The real console is never reached, which is what keeps the write off the
-    // `onUserConsoleLog` RPC the worker is closing.
     expect(error).not.toHaveBeenCalled();
     expect(diverted.map((write) => write.method)).toEqual(["error"]);
     expect(diverted[0]?.text).toBe(
@@ -167,8 +154,6 @@ describe("postTeardownWriteReport", () => {
     expect(plain.some((line) => line.startsWith("::error file="))).toBe(false);
   });
 
-  // GitHub resolves an annotation path from the repo root, so an absolute
-  // worker path would annotate a file GitHub cannot find.
   it("annotates a path relative to the workspace root", () => {
     vi.stubEnv("GITHUB_ACTIONS", "true");
     vi.stubEnv("GITHUB_WORKSPACE", "/home/runner/work/repo/repo");
@@ -202,9 +187,6 @@ describe("writePostTeardownReport", () => {
 });
 
 describe("production wiring", () => {
-  // This file runs under `__tests__/setup.ts`, so a guard installed on this
-  // worker is proof the setup file CALLED the installer. Deleting that call
-  // reddens this test; an assertion on the import alone would not notice.
   it("is installed by the apps/api vitest setup file", () => {
     expect(isPostTeardownConsoleGuardInstalled()).toBe(true);
   });

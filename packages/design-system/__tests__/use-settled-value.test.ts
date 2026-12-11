@@ -51,7 +51,7 @@ describe("useSettledValue", () => {
       ({ value }) => useSettledValue(value, SETTLE_MS),
       { initialProps: { value: 1024 } }
     );
-    rerender({ value: 1108 }); // leading edge — applied
+    rerender({ value: 1108 });
     expect(result.current).toBe(1108);
 
     for (const width of [1140, 1180, 1220, 1260]) {
@@ -76,7 +76,6 @@ describe("useSettledValue", () => {
       vi.advanceTimersByTime(SETTLE_MS);
     });
 
-    // The intermediate 1180 is never observed — only the value the run ended on.
     expect(result.current).toBe(1260);
   });
 
@@ -93,7 +92,6 @@ describe("useSettledValue", () => {
     });
     rerender({ value: 1260 });
     act(() => {
-      // The 1180 timer would have fired here if it had not been cleared.
       vi.advanceTimersByTime(10);
     });
     expect(result.current).toBe(1108);
@@ -129,7 +127,6 @@ describe("useSettledValue", () => {
 
     rerender({ settleMs: SETTLE_MS, value: 1108 });
 
-    // Not 1024, the mount-time value the state still held.
     expect(result.current).toBe(1108);
   });
 
@@ -159,15 +156,10 @@ describe("useSettledValue", () => {
     );
     rerender({ value: 1108 });
     rerender({ value: 1260 });
-    // The trailing timer is armed by the second rerender above.
     expect(vi.getTimerCount()).toBe(1);
 
     unmount();
 
-    // Assert the timer is GONE, not that advancing it fails to throw:
-    // advancing a live timer whose hook has unmounted throws nothing either, so
-    // the negative form stayed green with `clearTimeout` deleted. Same shape as
-    // the useCopyToClipboard cleanup case in `shared-primitives.test.tsx`.
     expect(vi.getTimerCount()).toBe(0);
     expect(result.current).toBe(1108);
   });
@@ -177,8 +169,8 @@ describe("useSettledValue", () => {
       ({ value, settleMs }) => useSettledValue(value, settleMs),
       { initialProps: { settleMs: SETTLE_MS, value: 1024 } }
     );
-    rerender({ settleMs: SETTLE_MS, value: 1108 }); // leading edge — applied
-    rerender({ settleMs: SETTLE_MS, value: 1180 }); // queued, not yet applied
+    rerender({ settleMs: SETTLE_MS, value: 1108 });
+    rerender({ settleMs: SETTLE_MS, value: 1180 });
 
     rerender({ settleMs: 0, value: 1260 });
 

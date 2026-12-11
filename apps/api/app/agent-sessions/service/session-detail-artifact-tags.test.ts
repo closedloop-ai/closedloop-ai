@@ -1,15 +1,3 @@
-// ISS-10995: the Session DETAIL read projects the org tag vocabulary, as the
-// list read has since ISS-8712. The Details tab's Tags row is the surface, and
-// before this the detail passed no `tagContext` at all — so the response
-// carried neither `tags` nor `tagAvailability`, and the row's
-// availability-and-array guard dropped it on every real response (whitlockk, #8697).
-//
-// Driven through `agentSessionsService.findSessionDetail` rather than the
-// projection helper alone, for the reason its list sibling
-// (`projections.artifact-tags.test.ts`) gives: the SELECT joining
-// `tagArtifacts`, the route-supplied capabilities, and the projection's scoping
-// can each be right alone and wrong together.
-
 import { ArtifactTagAvailability, TagColor } from "@repo/api/src/types/tag";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -59,9 +47,6 @@ describe("findSessionDetail — artifact tags (ISS-10995)", () => {
 
     const detail = await findDetail(PERMISSIONS);
 
-    // `Available` + `[]` is the computed "this session has no tags", which the
-    // Details row renders as an empty picker. It must stay unreachable from the
-    // no-capabilities path below, which never asked.
     expect(detail?.tagAvailability).toBe(ArtifactTagAvailability.Available);
     expect(detail?.tags).toEqual([]);
   });
@@ -84,10 +69,6 @@ describe("findSessionDetail — artifact tags (ISS-10995)", () => {
 
     const detail = await findDetail(undefined);
 
-    // The branch merged-trace fan-out's shape: the KEYS are absent, so an
-    // in-process consumer reading `"tags" in detail` sees "this read never
-    // established who is asking" rather than a computed claim. Not
-    // `Unavailable`, and not an empty array.
     expect(detail).toBeDefined();
     expect(Object.hasOwn(detail as object, "tags")).toBe(false);
     expect(Object.hasOwn(detail as object, "tagAvailability")).toBe(false);

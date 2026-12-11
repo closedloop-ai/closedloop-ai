@@ -130,11 +130,6 @@ describe("InlineImageExtension node view", () => {
     expect(screen.queryByRole("img")).toBeNull();
   });
 
-  // ISS-9805. The fetch is keyed on the resolver's IDENTITY, which makes
-  // referential stability a real obligation on the host rather than a
-  // preference — see the `resolveInlineImages` prop doc in ./types. Both halves
-  // are asserted together because either alone is satisfiable by a node view
-  // that never re-fetches or by one that always does.
   it("re-fetches only when the host swaps the resolver identity", async () => {
     const stableResolver = vi
       .fn()
@@ -211,7 +206,6 @@ describe("InlineImageExtension node view layout controls", () => {
   );
 
   beforeEach(() => {
-    // jsdom does not implement pointer capture.
     Object.defineProperty(HTMLElement.prototype, "setPointerCapture", {
       configurable: true,
       value: vi.fn(),
@@ -365,12 +359,6 @@ describe("InlineImageExtension node view layout controls", () => {
   });
 
   it("commits a clamped width for a press and release with no movement", async () => {
-    // tamsinb, #8432: `width` started as the raw
-    // `getBoundingClientRect` width and only passed through
-    // `clampInlineImageWidth` on pointermove, so a press with no move committed
-    // the unrounded rect width. `parseInlineImageWidth` rejects a fractional
-    // value, so the node held a width nothing renders and the stored one was
-    // gone from the markdown on the next save.
     const updateAttributes = vi.fn();
     renderNodeView({
       editable: true,
@@ -393,15 +381,10 @@ describe("InlineImageExtension node view layout controls", () => {
 
     expect(updateAttributes).toHaveBeenCalledTimes(1);
     const committed = updateAttributes.mock.calls[0]?.[0]?.width as number;
-    // Whatever the clamp's rounding rule is, the committed value has to be one
-    // the parser accepts — that is the contract this case exists for.
     expect(parseInlineImageWidth(committed)).toBe(committed);
   });
 
   it("releases a preview width when the handle unmounts mid-drag", async () => {
-    // whitlockk, #8432: a key press that moves the selection unmounts the handle
-    // before `endDrag` can clear the preview. The parent stays mounted, so the
-    // image kept rendering the unsaved width and masked later width updates.
     const updateAttributes = vi.fn();
     const editor = createFakeEditor(true);
     const view = renderNodeView({
@@ -424,7 +407,6 @@ describe("InlineImageExtension node view layout controls", () => {
     fireEvent.pointerMove(handle, { clientX: 320, pointerId: 1 });
     expect(image.style.width).not.toBe("200px");
 
-    // Leaving edit mode unmounts the controls without an up or cancel event.
     act(() => {
       editor.setEditable(false);
     });
@@ -536,10 +518,6 @@ describe("InlineImageExtension node view layout controls", () => {
   });
 
   it("hides the controls when the editor stops being editable", async () => {
-    // tamsinb, #8432: `editor.isEditable` was read once per node-view render,
-    // and `setEditable` does not re-render node views. The toolbar and handle
-    // stayed up after the host left edit mode, and a click still ran
-    // `updateAttributes` against a read-only document.
     const editor = createFakeEditor(true);
     renderNodeView({
       editable: true,
@@ -584,18 +562,10 @@ type NodeViewOptions = NodeViewAttrs & {
   resolveInlineImages?: InlineImageResolver;
   selected?: boolean;
   editable?: boolean;
-  /** Supply one to drive `setEditable` mid-render; otherwise one is built. */
   editor?: FakeEditor;
   updateAttributes?: (attrs: Record<string, unknown>) => void;
 };
 
-/**
- * The editor surface the node view actually consumes. It carries `on`/`off`
- * because the view SUBSCRIBES to editability rather than reading the getter
- * once: `setEditable` emits `update` and `ReactNodeViewRenderer` does not
- * re-render a node view for it, so a stub without the emitter could not tell a
- * live subscription from a stale read.
- */
 type FakeEditor = {
   isEditable: boolean;
   on: (event: string, handler: () => void) => void;
@@ -650,8 +620,6 @@ function getNodeViewComponent(): ComponentType<NodeViewTestProps> {
 
 function createNodeViewElement(options: NodeViewOptions) {
   const NodeView = getNodeViewComponent();
-  // The resolver reaches the node view through context, not through extension
-  // options — see `InlineImageResolverContext` (ISS-9795).
   return (
     <InlineImageResolverContext.Provider value={options.resolveInlineImages}>
       <NodeView

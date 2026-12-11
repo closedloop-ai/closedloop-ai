@@ -1,13 +1,3 @@
-/**
- * `withMigratorClient` — the connection the preview-schema DROP runs on since
- * ISS-5978 moved it off the runtime pool.
- *
- * The contract is WHICH identity it connects as. On Vercel that is the IAM
- * migrator user (`MIGRATE_PGUSER`, falling back to `PGUSER`), so token signing
- * is the only thing stubbed: the env read that picks the user is the real one
- * the DROP uses in production.
- */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { mockCreateSqlClient, mockMintedFor } = vi.hoisted(() => ({
@@ -15,8 +5,6 @@ const { mockCreateSqlClient, mockMintedFor } = vi.hoisted(() => ({
   mockMintedFor: vi.fn(),
 }));
 
-// Only the token SIGNING is stubbed (it needs live AWS credentials); the env
-// read that decides the user, `readIamAuthConfig`, is the real one.
 vi.mock("@repo/database/scripts/iam-database-url", async (importOriginal) => {
   const actual =
     await importOriginal<
@@ -24,9 +12,6 @@ vi.mock("@repo/database/scripts/iam-database-url", async (importOriginal) => {
     >();
   return {
     ...actual,
-    // The signed URL resolves THROUGH `mockMintedFor`, so a test can stall the
-    // mint the way a hung STS resolution would; returning nothing (the default)
-    // mints immediately.
     createSchemaUrlMinter:
       (config: { user: string; host: string; database: string }) =>
       (schema: string | null) =>
@@ -59,7 +44,6 @@ const IAM_ENV = {
 
 const LOCAL_DATABASE_URL = "postgresql://dev:dev@localhost:5432/app";
 
-/** `withTimeout`'s message, whatever the ceiling is set to. */
 const TIMED_OUT_MESSAGE = /timed out after \d+ms/;
 
 type FakeClient = {
@@ -80,8 +64,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  // Unconditional: a case that throws between `useFakeTimers` and its own
-  // restore would otherwise leak a frozen clock into every later test here.
   vi.useRealTimers();
   vi.clearAllMocks();
 });
@@ -96,7 +78,6 @@ describe("withMigratorClient", () => {
     expect(opts).toEqual(expect.objectContaining({ allowInsecure: false }));
   });
 
-  // The ceiling `withDb.tx`'s 40 s transaction timeout used to give the DROP.
   it("bounds every query on the connection from the client side", async () => {
     await withMigratorClient(() => Promise.resolve(), { ...IAM_ENV });
 
@@ -122,8 +103,6 @@ describe("withMigratorClient", () => {
     );
   });
 
-  // ISS-9122: an ECS task sets neither AWS_ROLE_ARN nor VERCEL_ENV, and signs
-  // through its task role. The DROP must connect there, not refuse.
   it("connects as MIGRATE_PGUSER on the ECS task-role shape, with no AWS_ROLE_ARN", async () => {
     const { AWS_ROLE_ARN: _unset, ...ecsTaskEnv } = IAM_ENV;
 
@@ -166,10 +145,6 @@ describe("withMigratorClient", () => {
     expect(client.end).toHaveBeenCalledOnce();
   });
 
-  // On Vercel `DATABASE_URL` is the RUNTIME pool's URL — the `vercel_iam` role
-  // ISS-5978 demotes — so one missing IAM variable has to name itself rather
-  // than connect on the role that can no longer drop (42501 on every schema,
-  // which reads as a privilege regression instead of a missing env var).
   it("refuses instead of falling back to DATABASE_URL on a Vercel deployment", async () => {
     const { PGHOST: _unset, ...incompleteIam } = IAM_ENV;
 
@@ -183,17 +158,9 @@ describe("withMigratorClient", () => {
     expect(mockCreateSqlClient).not.toHaveBeenCalled();
   });
 
-  // The whole call, not each step: the sweep's headroom under `maxDuration` is
-  // sized against ONE bound on the in-flight drop, and the IAM token mint — a
-  // fresh STS resolution per call — carries none of its own, so a stalled mint
-  // must still be what the deadline fires on.
   it("bounds the whole call, mint included, not just the queries", async () => {
     vi.useFakeTimers();
-    mockMintedFor.mockReturnValueOnce(
-      new Promise(() => {
-        // Never settles — a signing call that hangs.
-      })
-    );
+    mockMintedFor.mockReturnValueOnce(new Promise(() => {}));
     const fn = vi.fn();
 
     const settled = expect(

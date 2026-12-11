@@ -1,36 +1,3 @@
-/**
- * @file retention-service-expired-walk-exactly-once.test.ts
- * @description ISS-10164 — the expired-session sweep visits every eligible row
- * exactly once across page boundaries, with ties on the ordering column and rows
- * vanishing underneath it mid-walk.
- *
- * WHAT THIS SITE IS. `purgeExpiredSessionsBatch` restarts from the beginning on
- * every iteration (there is no cursor), so what it needs to survive a shrinking
- * population is not a stable cursor but two properties this suite is causal for:
- *
- *   1. the page is TOTALLY ordered — `lastActivityAt asc` is non-unique, so the
- *      terminal `artifactId` (the `@id`) is what makes two batches agree on
- *      which rows a page contains rather than leaving it to the planner; and
- *   2. the loop stops on `candidateCount`, NOT on `deleted`, so a batch whose
- *      rows were removed by a concurrent writer between SELECT and DELETE still
- *      advances instead of reading "deleted fewer than a full page" as
- *      "the population is exhausted".
- *
- * Property 2 is the ISS-10164 defect: inverting the stop condition back to
- * `batch.deleted < SESSION_DELETE_BATCH_SIZE` leaves the whole tail of the
- * population unswept and reddens the multiset assertion below.
- *
- * The shortfall modelled here is a CONCURRENT DELETE, not a refresh spared by
- * the guarded delete. Both reach the loop the same way — the delete count comes
- * back under the page that was really consumed — and it is that understatement
- * the stop condition must not be read off. The refresh half of the guard is
- * pinned by `retention-service.test.ts`, where a survivor can be modelled
- * directly; here every candidate that survives does so because it is already
- * gone.
- *
- * Multiset equality of the ids actually deleted, never a count or a Set size:
- * both of those pass when one row is skipped and another is served twice.
- */
 import { SessionOrigin, withDb } from "@repo/database";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -45,20 +12,12 @@ vi.mock("@repo/aws/transcript-storage", () => ({
 const SWEEP_NOW = new Date("2026-06-26T00:00:00.000Z");
 const RETENTION_DAYS = 365;
 
-/** More than two full pages, so the walk crosses more than one boundary. */
 const CORPUS = SESSION_DELETE_BATCH_SIZE * 2 + 50;
 
-/**
- * Three distinct `lastActivityAt` values across the whole corpus, so nearly
- * every row is tied with hundreds of others on the leading ordering key. A
- * corpus with distinct values is the vacuous version of this fixture.
- */
 const TIE_BUCKETS = 3;
 
-/** How many rows a concurrent writer removes out from under the first page. */
 const CONCURRENTLY_REMOVED = 7;
 
-/** A walk that cannot terminate must fail loudly, not hang out to a timeout. */
 const MAX_SWEEP_ITERATIONS = 50;
 
 type FakeSessionRow = {
@@ -78,8 +37,6 @@ function buildCorpus(): FakeSessionRow[] {
       artifactId: `artifact-${String(index).padStart(4, "0")}`,
       computeTargetId: `ct-${index % 5}`,
       externalSessionId: `session-${index}`,
-      // Deliberately NOT index-ordered: the tie bucket cycles, so the ordering
-      // column and the insertion order disagree.
       lastActivityAt: new Date(
         SWEEP_NOW.getTime() -
           (RETENTION_DAYS + 1) * 24 * 60 * 60 * 1000 -
@@ -127,21 +84,6 @@ function compareByTerms(
   return 0;
 }
 
-/**
- * An in-memory `session_detail` that APPLIES the `orderBy` it is handed and
- * breaks ties ADVERSARIALLY — the eligible set is reversed on alternating calls,
- * standing in for a planner free to return a tied run in any order. Only a total
- * ordering survives it.
- *
- * `sessionDetail.findMany` serves the TWO read shapes the sweep issues per
- * batch, and they are not interchangeable: the CANDIDATE page carries the
- * expiry predicate and an `orderBy`, while the SURVIVORS probe added with the
- * ISS-10164 guarded delete carries only `artifactId: { in }` and asks which of
- * the ids it just tried to delete still have a row. Only the candidate page
- * advances the adversarial tie-break and fires the concurrent writer below;
- * treating the probe as a page would reorder the walk and re-run the race on
- * every batch.
- */
 function createFakeSessionTable(rows: FakeSessionRow[]) {
   const served: string[][] = [];
   const shortfalls: Array<{ candidateCount: number; deleted: number }> = [];
@@ -161,10 +103,6 @@ function createFakeSessionTable(rows: FakeSessionRow[]) {
         }) => {
           const probedIds = args.where.artifactId?.in;
           if (probedIds) {
-            // The survivors probe. A row is spliced out of `rows` the moment
-            // something deletes it, so an id still present here is one the
-            // guarded delete did not take — exactly what "it still has a
-            // `SessionDetail`" means on the real table.
             return Promise.resolve(
               rows
                 .filter((row) => probedIds.includes(row.artifactId))
@@ -185,10 +123,6 @@ function createFakeSessionTable(rows: FakeSessionRow[]) {
           );
           const page = sorted.slice(0, args.take);
           served.push(page.map((row) => row.artifactId));
-          // The concurrent writer: immediately after the FIRST page is selected,
-          // another transaction deletes some of the rows that page is about to
-          // delete. Those ids are gone before this batch's DELETE runs, so the
-          // delete count comes back short of the page that was really consumed.
           if (served.length === 1) {
             for (const victim of page.slice(0, CONCURRENTLY_REMOVED)) {
               const index = rows.findIndex(
@@ -230,8 +164,6 @@ function createFakeSessionTable(rows: FakeSessionRow[]) {
         return Promise.resolve({ count });
       }),
     },
-    // The incomplete-generation half of the sweep is not under test; an empty
-    // first page ends that loop immediately.
     agentComponentInvocationGeneration: {
       findMany: vi.fn().mockResolvedValue([]),
       deleteMany: vi.fn(),
@@ -264,8 +196,6 @@ describe("ISS-10164 — expired-session sweep walk", () => {
         RETENTION_DAYS
       );
       expect(result.exitCode).toBe(0);
-      // The sweep reports the shortfall rather than leaving an operator to infer
-      // it from a small delete count.
       expect(result.summary).toContain(
         `${CONCURRENTLY_REMOVED} expired session candidate(s) vanished between select and delete`
       );
@@ -273,8 +203,6 @@ describe("ISS-10164 — expired-session sweep walk", () => {
       txSpy.mockRestore();
     }
 
-    // The race actually happened on a FULL page, so the assertions below
-    // describe the raced walk this suite exists for rather than a quiet one.
     expect(table.shortfalls).toEqual([
       {
         candidateCount: SESSION_DELETE_BATCH_SIZE,
@@ -282,9 +210,6 @@ describe("ISS-10164 — expired-session sweep walk", () => {
       },
     ]);
 
-    // Exactly-once: the store is empty, so every expired row was consumed, and
-    // no id was served-and-deleted twice. Sorted-multiset equality — a count or
-    // a Set size passes when one row is skipped and another is duplicated.
     expect(rows).toEqual([]);
     const servedIds = table.served.flat();
     expect([...servedIds].sort()).toEqual([...new Set(servedIds)].sort());

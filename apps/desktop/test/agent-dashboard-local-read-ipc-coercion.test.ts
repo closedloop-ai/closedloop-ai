@@ -1,15 +1,3 @@
-/**
- * @file agent-dashboard-local-read-ipc-coercion.test.ts
- * @description ISS-7979: diagnostics IPC compatibility coverage, including a
- * real diagnostics-store proof that activity coverage is read only on explicit
- * true.
- *
- * ISS-7037 adds the connection-seam proof: every diagnostics raw read dispatches
- * through `prisma.read` onto the reader pool, and NOTHING in the payload touches
- * the PRIMARY/writer client. The fake's writer raw hatch therefore throws rather
- * than returning `[]`, so a read that regresses back onto `prisma.client` fails
- * here instead of silently re-contending with the backfill's write queue.
- */
 import assert from "node:assert/strict";
 import { afterEach, describe, test, vi } from "vitest";
 import type { WithDb } from "../src/main/dashboard/agent-dashboard-ipc-handler-wrappers.js";
@@ -115,9 +103,6 @@ describe("diagnostics local-read IPC coercion", () => {
       includeActivityCoverage: true,
     });
 
-    // Both directions of the seam. Zero writer reads is the half that regresses
-    // silently — a `prisma.client.$queryRawUnsafe` still returns rows, just from
-    // the connection that owns sync durability.
     assert.equal(writerReads(), 0);
     assert.deepEqual(pooledSql().map(sqlTarget).sort(), [
       "artifact_link_backfill_seen",
@@ -126,8 +111,6 @@ describe("diagnostics local-read IPC coercion", () => {
       "session_artifact_links",
       "session_artifact_links",
     ]);
-    // Every routed read still maps into its own field — the routing change is
-    // not paid for with a dropped, crossed, or zeroed one.
     assert.deepEqual(data.repos, [
       {
         id: "repo-1",
@@ -153,21 +136,12 @@ describe("diagnostics local-read IPC coercion", () => {
       linkedSessions: 4,
       linkedArtifacts: 2,
     });
-    // Per-aggregate dispatch, not one reader held for the batch: the five raw
-    // statements above plus the two typed withheld reads that were already
-    // pooled, each on its own `prisma.read`. Collapsing them onto one dispatch
-    // would pin a pool slot for the whole poll — see `queryLinkStats`.
     assert.equal(dispatches(), 7);
   });
 });
 
 const SQL_FROM_TABLE = /FROM\s+([a-z_]+)/;
 
-/**
- * The first table a diagnostics statement reads, as its routing fingerprint.
- * A statement with no recognizable `FROM` falls back to the whole SQL so the
- * caller's assertion reports it rather than this helper swallowing it.
- */
 function sqlTarget(sql: string): string {
   return SQL_FROM_TABLE.exec(sql)?.[1] ?? sql;
 }
@@ -192,17 +166,11 @@ const ACTIVITY_COVERAGE_ROW = {
   session_count: 1,
 };
 
-/**
- * One row per pooled diagnostics statement, keyed by {@link sqlTarget}. The two
- * `session_artifact_links` statements share a key, so their rows are told apart
- * by column shape — which is also what proves each one's mapping.
- */
 const DIAGNOSTICS_ROWS: Record<string, unknown[]> = {
   repos: [
     {
       id: "repo-1",
       git_dir: "/tmp/repo/.git",
-      // The credentials must not survive into the payload — `sanitizeRemoteUrl`.
       remote_url: "https://user:secret@github.com/acme/repo.git?token=t#frag",
       repo_full_name: "acme/repo",
       default_branch: "main",
@@ -243,8 +211,6 @@ function recordingDiagnosticsPrisma(): {
         activityReadCount += 1;
         return Promise.resolve([ACTIVITY_COVERAGE_ROW]);
       }
-      // A non-empty row per statement, so an assertion on the mapped payload
-      // pins the mapping rather than agreeing with an empty result by default.
       const isStats = sql.includes("GROUP BY relation, method");
       const rows = DIAGNOSTICS_ROWS[sqlTarget(sql)] ?? [];
       return Promise.resolve(
@@ -273,7 +239,6 @@ function recordingDiagnosticsPrisma(): {
   };
 }
 
-/** The diagnostics channel driven here never reaches a store op. */
 function noStoreOp(): Promise<unknown> {
   return Promise.reject(new Error("no store op on this channel"));
 }

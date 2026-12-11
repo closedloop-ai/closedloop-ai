@@ -20,7 +20,6 @@ import { projectArtifactPlacementVerificationService } from "@/app/documents/pro
 const hasDatabase = Boolean(keys().DATABASE_URL);
 const organizations = createCommittedTestOrganizationTracker();
 
-/** ISS-12929 (725-F4): flag-on placement, its receipts and its fence cover every kind. */
 describe.skipIf(!hasDatabase)("all-kind project placement (Postgres)", () => {
   afterEach(async () => {
     await organizations.cleanup();

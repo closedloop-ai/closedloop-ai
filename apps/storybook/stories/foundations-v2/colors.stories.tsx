@@ -81,9 +81,6 @@ const CHART_TOKENS = [
   "chart-axis-label",
 ] as const;
 
-// Derived from the module rather than retyped, so the order shown here is the
-// order charts actually draw. `CHART_SERIES_TOKEN_INDEXES` is 0-based; the
-// tokens are 1-based.
 const CHART_SERIES_ORDER = CHART_SERIES_TOKEN_INDEXES.map(
   (index) => `chart-${index + 1}`
 );
@@ -160,14 +157,6 @@ const ColorsPage = () => (
   </FoundationsPage>
 );
 
-// The primary colour library (Nerys, 2026-10-06): the Tailwind palette plus
-// the brand colours, from Figma's Primitives collection
-// (tailwindcss-colors.json). It is curated rather than kept as exported: the
-// families run Base, Brand, Zinc, then the hues in Tailwind's order (the
-// export put Lime before Yellow), and Zinc is the only grey, so Slate, Gray,
-// Neutral and Stone are removed. The page renders the families in the file's
-// order. Nothing reads these colours yet; the semantic tokens above will be
-// drawn from them later.
 type PrimitiveColor = { readonly $value: string };
 
 const PRIMITIVE_FAMILIES = Object.entries(tailwindColors.Colors).map(
@@ -184,8 +173,6 @@ const PRIMITIVE_COUNT = PRIMITIVE_FAMILIES.reduce(
   0
 );
 
-// A Tailwind ramp has eleven steps (50 to 950) and reads best as one row;
-// Base and Brand are short named sets and use the normal swatch grid.
 const RAMP_STEP_COUNT = 11;
 
 function PrimitiveSwatch({
@@ -232,10 +219,7 @@ const PrimitiveColorsPage = () => (
   </FoundationsPage>
 );
 
-/**
- * The full set of colour tokens the product draws from, read live from the
- * running theme, so you can check a token's value before hardcoding a hex.
- */
+// No controls: the page takes no props; it reads every token from the theme.
 const meta = {
   title: "Foundations/Colors",
   tags: ["stable"],
@@ -252,7 +236,6 @@ type Story = StoryObj<typeof meta>;
 
 export const Default: Story = {};
 
-/** Colors › Primitives: the colour library the semantic tokens draw from. */
 export const Primitives: Story = {
   render: () => <PrimitiveColorsPage />,
 };

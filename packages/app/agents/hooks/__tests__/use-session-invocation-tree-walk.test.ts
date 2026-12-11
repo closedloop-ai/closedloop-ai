@@ -23,9 +23,6 @@ function page(
 
 describe("walkSessionInvocationTree", () => {
   it("follows every continuation, so the tree is whole rather than a first page", async () => {
-    // The defect this exists to prevent: rendering page 1 orphans every
-    // descendant whose parent sits on page 2, so the ancestry chain — the whole
-    // point of the surface — comes back WRONG rather than short.
     const read = vi
       .fn<
         (request: {
@@ -54,8 +51,6 @@ describe("walkSessionInvocationTree", () => {
   });
 
   it("discloses what it does not hold when it stops at its own page ceiling", async () => {
-    // A producer that never exhausts must not become an unbounded client loop —
-    // and must not be reported as a complete tree either.
     const read = vi.fn(() => Promise.resolve(page(["a"], 10, "always-more")));
 
     const tree = await walkSessionInvocationTree(read, SESSION_ID, 3);
@@ -68,8 +63,6 @@ describe("walkSessionInvocationTree", () => {
   });
 
   it("never reports a negative shortfall when the count trails the rows", async () => {
-    // `total` and the rows are separate reads: a delete landing between them
-    // must not be published as rows this walk dropped.
     const read = vi.fn(() => Promise.resolve(page(["a", "b"], 1)));
 
     const tree = await walkSessionInvocationTree(read, SESSION_ID);

@@ -1,10 +1,4 @@
 // @vitest-environment-options {"url":"https://www.closedloop.ai/pricing"}
-/**
- * ISS-12559, against the REAL `ClientPostHogProvider` and posthog-js: marketing
- * sat in a background tab until `SessionIdManager._resetIdleTimer` cleared its
- * `$sesid` to `[null, null, null]`, while the app tab stayed active. Reloading
- * marketing must continue the app's session, not start a new one.
- */
 import { Surface } from "@repo/api/src/types/surface-analytics";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppEnvironment } from "./environment";

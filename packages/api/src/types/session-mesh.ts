@@ -1,8 +1,10 @@
 import { z } from "zod";
+import { AGENT_SESSION_NAME_MAX_CHARS } from "./agent-session-rename.ts";
+import { claireInsightsValidator } from "./claire-insights.ts";
 import { InsightsPeriod, InsightsScope } from "./insights.ts";
+import { SessionMeshHarness } from "./session-mesh-harness.ts";
 import { sessionMeshSavingsValidator } from "./session-mesh-savings.ts";
 
-/** A durable, organization-scoped message is the unit of Mesh coordination. */
 export const SESSION_MESH_MESSAGE_KIND = [
   "work_started",
   "claim",
@@ -28,7 +30,6 @@ export const SESSION_MESH_DELIVERY_STATUS = [
   "failed",
 ] as const;
 
-/** Every recorded feedback outcome. The first three are the forced value ternary. */
 export const SESSION_MESH_FEEDBACK_KIND = [
   "useful",
   "not_useful",
@@ -38,13 +39,6 @@ export const SESSION_MESH_FEEDBACK_KIND = [
 ] as const;
 export type SessionMeshFeedbackKind =
   (typeof SESSION_MESH_FEEDBACK_KIND)[number];
-/**
- * The subset a recipient answers the one engagement prompt with.
- *
- * Load-bearing, not documentation: the desktop context block composes the prompt
- * text from this list, so the prompt cannot name a kind `sessionMeshFeedbackValidator`
- * would reject.
- */
 export const SESSION_MESH_VALUE_JUDGEMENT_KIND = [
   "useful",
   "not_useful",
@@ -52,6 +46,24 @@ export const SESSION_MESH_VALUE_JUDGEMENT_KIND = [
 ] as const satisfies readonly SessionMeshFeedbackKind[];
 
 export const SESSION_MESH_SCHEMA_VERSION = 1;
+
+export const SessionMeshPublishOrigin = {
+  Command: "command",
+  Automatic: "automatic",
+  Person: "person",
+} as const;
+export type SessionMeshPublishOrigin =
+  (typeof SessionMeshPublishOrigin)[keyof typeof SessionMeshPublishOrigin];
+const SESSION_MESH_PUBLISH_ORIGINS = [
+  SessionMeshPublishOrigin.Command,
+  SessionMeshPublishOrigin.Automatic,
+  SessionMeshPublishOrigin.Person,
+] as const;
+
+export const SESSION_MESH_ROUTED_LIFETIME_SECONDS = 3600;
+export const SESSION_MESH_DIRECT_LIFETIME_SECONDS = 86_400;
+
+export const SESSION_MESH_NO_REPOSITORY = "unversioned";
 
 export const sessionMeshWorkspaceValidator = z.object({
   repository: z.string().trim().min(1).max(500),
@@ -96,7 +108,7 @@ function isBoundedJson(value: unknown, depth = 0): boolean {
   }
   return false;
 }
-const boundedRecord = z
+export const sessionMeshBoundedRecordValidator = z
   .record(z.string().max(200), z.unknown())
   .refine(
     (value) =>
@@ -111,9 +123,9 @@ export const sessionMeshLineageValidator = z
     threadId: z.string().trim().min(1).max(500).optional(),
     loopId: z.string().uuid().optional(),
     artifactIds: z.array(z.string().uuid()).max(100).default([]),
-    /** Explicit dependency evidence; unlike shared artifact membership it may interrupt peers. */
     blocksArtifactIds: z.array(z.string().uuid()).max(100).default([]),
     branch: z.string().trim().min(1).max(500).optional(),
+    defaultBranch: z.string().trim().min(1).max(500).optional(),
     pullRequest: z.string().trim().min(1).max(500).optional(),
   })
   .default({ artifactIds: [], blocksArtifactIds: [] });
@@ -127,15 +139,29 @@ export const sessionMeshContextValidator = z
       .max(100)
       .default([]),
     sensitivity: z.enum(["normal", "restricted"]).default("normal"),
+    betweenTurns: z.boolean().optional(),
+    wakeable: z.boolean().optional(),
   })
   .default({ artifactRefs: [], sensitivity: "normal" });
 
+export const sessionMeshLabelValidator = z
+  .string()
+  .trim()
+  .min(1)
+  .max(AGENT_SESSION_NAME_MAX_CHARS)
+  .refine(
+    (value) => !LABEL_FORBIDDEN_CHARACTER.test(value),
+    "Label must not contain control characters"
+  );
+
 export const sessionMeshPresenceValidator = z
   .object({
-    /** Canonical agent/session identity, never a scheduler slot alias. */
     agentId: z.string().trim().min(1).max(500),
+    label: z.unknown().optional(),
     workspace: sessionMeshWorkspaceValidator,
-    harness: z.enum(["claude", "codex", "unknown"]).default("unknown"),
+    harness: z
+      .union([z.enum(SessionMeshHarness), z.literal("unknown")])
+      .default("unknown"),
     capabilities: z
       .array(
         z.enum([
@@ -151,7 +177,59 @@ export const sessionMeshPresenceValidator = z
     context: sessionMeshContextValidator,
     expiresInSeconds: z.number().int().min(15).max(300).default(90),
   })
-  .refine(fitsWireRecord, "Presence must fit the 128 KiB wire record budget");
+  .refine(fitsWireRecord, "Presence must fit the 128 KiB wire record budget")
+  .transform(
+    ({
+      label,
+      ...presence
+    }): typeof presence & {
+      label?: string;
+      labelRejected?: true;
+    } => {
+      if (label === undefined) {
+        return presence;
+      }
+      const usable = sessionMeshLabelValidator.safeParse(label);
+      return usable.success
+        ? { ...presence, label: usable.data }
+        : { ...presence, labelRejected: true };
+    }
+  );
+export const SESSION_MESH_WAKES_PER_AGENT = 20;
+export const SESSION_MESH_PRESENCE_BATCH_MAX = 50;
+export const sessionMeshPresenceBatchValidator = z.object({
+  presences: z.array(z.unknown()).min(1).max(SESSION_MESH_PRESENCE_BATCH_MAX),
+});
+export const SESSION_MESH_PRESENCE_UNREADABLE_CODE =
+  "session_mesh_presence_unreadable";
+export const SESSION_MESH_PRESENCE_WRITE_FAILED_CODE =
+  "session_mesh_presence_write_failed";
+export const sessionMeshPresenceAgentIdValidator = z.object({
+  agentId: z.string().trim().min(1).max(500),
+});
+export const sessionMeshPresenceBatchResponseValidator = z.object({
+  results: z
+    .array(
+      z.object({
+        agentId: z.string(),
+        ok: z.boolean(),
+        code: z.string().optional(),
+      })
+    )
+    .max(SESSION_MESH_PRESENCE_BATCH_MAX),
+  wakes: z
+    .array(
+      z.object({
+        agentId: z.string(),
+        messageIds: z
+          .array(z.string().uuid())
+          .max(SESSION_MESH_WAKES_PER_AGENT),
+      })
+    )
+    .max(SESSION_MESH_PRESENCE_BATCH_MAX)
+    .optional()
+    .catch(undefined),
+});
 export const sessionMeshUnregisterValidator = z.object({
   agentId: z.string().trim().min(1).max(500),
 });
@@ -170,9 +248,11 @@ export const sessionMeshPublishValidator = z
     workspace: sessionMeshWorkspaceValidator,
     lineage: sessionMeshLineageValidator,
     summary: z.string().trim().min(1).max(4000),
-    context: boundedRecord.default({}),
+    context: sessionMeshBoundedRecordValidator.default({}),
     sensitivity: z.enum(["normal", "restricted"]).default("normal"),
-    expiresInSeconds: z.number().int().min(60).max(86_400).default(3600),
+    expiresInSeconds: z.number().int().min(60).max(86_400).optional(),
+    strictReplay: z.boolean().optional(),
+    origin: z.enum(SESSION_MESH_PUBLISH_ORIGINS).optional().catch(undefined),
   })
   .refine(fitsWireRecord, "Message must fit the 128 KiB wire record budget");
 
@@ -197,14 +277,6 @@ export const sessionMeshFeedbackValidator = z
     idempotencyKey: z.string().trim().min(1).max(500),
     messageId: z.string().uuid().optional(),
     agentId: z.string().trim().min(1).max(500).optional(),
-    /**
-     * `not_useful` and `cant_tell` are FIRST-CLASS outcomes, not padding
-     * (ISS-11435): with only `useful` available, a recipient who read a message
-     * and got nothing from it had no way to say so, and its silence was
-     * indistinguishable from an unread inbox — which is what made "the Mesh
-     * produces no value" unfalsifiable. Additive to the enum, so an older client
-     * that never sends them is unaffected.
-     */
     kind: z.enum(SESSION_MESH_FEEDBACK_KIND),
     estimatedTimeSavedMinutes: z.number().nonnegative().max(10_000).optional(),
     estimatedCostSavedUsd: z.number().nonnegative().max(1_000_000).optional(),
@@ -226,12 +298,6 @@ export const sessionMeshFeedbackValidator = z
         message: "coordinationOverheadMs is required",
       });
     }
-    // A verdict with no message identity cannot be ownership-checked against a
-    // delivery and cannot be counted as "a delivery a recipient rated". Required
-    // only for the two kinds ISS-11435 ADDS: tightening it on `useful` would
-    // reject an older client that has always been allowed to omit it, and the
-    // insights rollup already joins on message identity so a message-less
-    // `useful` is excluded from `judged` rather than inflating it.
     if (
       (value.kind === "not_useful" || value.kind === "cant_tell") &&
       value.messageId === undefined
@@ -295,50 +361,23 @@ export const sessionMeshInsightsValidator = z.object({
   deliveries: z.object({
     attempted: z.number().int().nonnegative(),
     delivered: z.number().int().nonnegative(),
-    /**
-     * Engagement: a recipient acted on the delivery. Rendered as "Engaged"; the
-     * name stays `acknowledged` because it is the delivery status that backs it.
-     */
     acknowledged: z.number().int().nonnegative(),
     useful: z.number().int().nonnegative(),
     conflictsResolved: z.number().int().nonnegative(),
-    /**
-     * ISS-11435, all OPTIONAL so a newer client reading an OLDER server gets
-     * `undefined` — which the card renders as unknown — rather than a parse
-     * failure or a fabricated zero.
-     *
-     * `judged` is the denominator for the value ternary; `recipientActions`
-     * counts the held/refused/dismissed dispositions a recipient issued, which
-     * is a recipient decision the card never surfaced.
-     */
     judged: z.number().int().nonnegative().optional(),
     notUseful: z.number().int().nonnegative().optional(),
     cantTell: z.number().int().nonnegative().optional(),
     recipientActions: z.number().int().nonnegative().optional(),
   }),
-  /**
-   * ISS-11756: round-trip savings. OPTIONAL and additive, so an older client
-   * reading a newer server ignores it and a newer client reading an older
-   * server sees `undefined` — unknown — rather than a fabricated zero.
-   */
   savings: sessionMeshSavingsValidator.optional(),
-  /**
-   * ISS-11755: detected collisions per UTC day with that day's active-agent
-   * pair count. Optional and additive — an older client ignores it, a newer one
-   * reading an older server sees `undefined` rather than an invented empty
-   * series.
-   */
+  claire: claireInsightsValidator.optional(),
   collisionDensity: z
     .array(
       z.object({
         day: z.string(),
-        /** Delivery rows queued that day — the cohort detection ran over. */
         queued: z.number().int().nonnegative(),
-        /** Collisions DETECTED at publish: non-empty path or symbol overlap. */
         detected: z.number().int().nonnegative(),
-        /** Detected collisions that actually reached a live peer. */
         surfaced: z.number().int().nonnegative(),
-        /** Overlap kinds kept separate — a shared branch is not a shared file. */
         pathCollisions: z.number().int().nonnegative(),
         symbolCollisions: z.number().int().nonnegative(),
         branchCollisions: z.number().int().nonnegative(),
@@ -368,67 +407,83 @@ export type SessionMeshSubscriptionInput = z.infer<
 
 export const sessionMeshPresenceViewValidator = z.object({
   agentId: z.string(),
+  label: z.string().optional().catch(undefined),
   repository: z.string(),
   revision: z.string(),
   dirtyStateHash: z.string().nullable(),
   configurationHash: z.string().nullable(),
   harness: z.string(),
-  capabilities: z.unknown(),
-  lineage: z.unknown(),
-  context: z.unknown(),
-  paths: z.unknown(),
-  symbols: z.unknown(),
+  capabilities: z.unknown().optional(),
+  lineage: z.unknown().optional(),
+  context: z.unknown().optional(),
+  paths: z.unknown().optional(),
+  symbols: z.unknown().optional(),
   expiresAt: z.string().or(z.date()),
   user: z.object({
     id: z.string(),
     firstName: z.string().nullable(),
     lastName: z.string().nullable(),
   }),
+  subagents: z.number().int().positive().optional(),
 });
 export const sessionMeshRosterResponseValidator = z.object({
   agents: z.array(sessionMeshPresenceViewValidator).max(500),
   nextCursor: z.string().optional(),
 });
-export const sessionMeshInboxResponseValidator = z.object({
-  messages: z
-    .array(
-      z.object({
-        id: z.string(),
-        messageId: z.string().uuid(),
-        recipientAgentId: z.string(),
-        status: z.enum(SESSION_MESH_DELIVERY_STATUS),
-        relevance: z.unknown(),
-        queuedAt: z.string().or(z.date()),
-        deliveredAt: z.string().or(z.date()).nullable(),
-        acknowledgedAt: z.string().or(z.date()).nullable(),
-        failureReason: z.string().nullable(),
-        message: z.object({
-          id: z.string().uuid(),
-          kind: z.enum(SESSION_MESH_MESSAGE_KIND),
-          summary: z.string(),
-          authorAgentId: z.string().nullable(),
-          repository: z.string(),
-          revision: z.string(),
-          paths: z.unknown(),
-          symbols: z.unknown(),
-          context: z.unknown(),
-          sensitivity: z.string(),
-          replyToMessageId: z.string().uuid().nullable(),
-          /**
-           * When this message stops being delivered — the window during which a
-           * `claim` is still current.
-           *
-           * Additive and optional (ISS-11755): the inbox query already selects
-           * the whole message row, so every live server sends it; a response
-           * from one that does not simply carries none, and a reader that needs
-           * a claim window treats that as unknown rather than as expired.
-           */
-          expiresAt: z.string().or(z.date()).nullish(),
-        }),
-      })
-    )
-    .max(200),
+const sessionMeshInboxRowValidator = z.object({
+  id: z.string(),
+  messageId: z.string().uuid(),
+  recipientAgentId: z.string(),
+  status: z.enum(SESSION_MESH_DELIVERY_STATUS),
+  relevance: z.unknown().optional(),
+  queuedAt: z.string().or(z.date()),
+  deliveredAt: z.string().or(z.date()).nullable(),
+  acknowledgedAt: z.string().or(z.date()).nullable(),
+  failureReason: z.string().nullable(),
+  message: z.object({
+    id: z.string().uuid(),
+    kind: z.enum(SESSION_MESH_MESSAGE_KIND),
+    summary: z.string(),
+    authorAgentId: z.string().nullable(),
+    repository: z.string(),
+    revision: z.string(),
+    paths: z.unknown().optional(),
+    symbols: z.unknown().optional(),
+    context: z.unknown().optional(),
+    sensitivity: z.string(),
+    replyToMessageId: z.string().uuid().nullable(),
+    expiresAt: z.string().or(z.date()).nullish(),
+  }),
 });
+export const sessionMeshInboxResponseValidator = z.object({
+  messages: z.array(sessionMeshInboxRowValidator).max(200),
+  nextCursor: z.string().optional(),
+});
+
+export function parseSessionMeshInboxRows(page: unknown): {
+  messages: z.infer<typeof sessionMeshInboxRowValidator>[];
+  skipped: number;
+  nextCursor?: string;
+} {
+  const { messages: rows, nextCursor } = z
+    .object({
+      messages: z.array(z.unknown()).max(200),
+      nextCursor: z.string().optional().catch(undefined),
+    })
+    .parse(page);
+  const messages: z.infer<typeof sessionMeshInboxRowValidator>[] = [];
+  for (const row of rows) {
+    const parsed = sessionMeshInboxRowValidator.safeParse(row);
+    if (parsed.success) {
+      messages.push(parsed.data);
+    }
+  }
+  return {
+    messages,
+    skipped: rows.length - messages.length,
+    ...(nextCursor ? { nextCursor } : {}),
+  };
+}
 export type SessionMeshRosterResponse = z.infer<
   typeof sessionMeshRosterResponseValidator
 >;
@@ -466,17 +521,7 @@ export type SessionMeshDeliveryDispositionInput = z.infer<
   typeof sessionMeshDeliveryDispositionValidator
 >;
 
-/**
- * The `code` a Session Mesh route puts in a `403` body.
- *
- * Shared because the DESKTOP has to tell these apart, not just emit them: its
- * outbox drain continues past a refusal that is about ONE operation and stops on
- * one that is about the whole source, and an HTML `403` from a proxy carries no
- * code at all. See `isItemScopedSessionMeshRejection` in
- * `apps/desktop/src/main/session-mesh/session-mesh-outbox-policy.ts`.
- */
 export const SessionMeshForbiddenCode = {
-  /** The account is not in the rollout, or the flag service could not be read. */
   Disabled: "session_mesh_disabled",
   AgentForbidden: "session_mesh_agent_forbidden",
   PublishForbidden: "session_mesh_publish_forbidden",
@@ -485,13 +530,6 @@ export const SessionMeshForbiddenCode = {
 export type SessionMeshForbiddenCode =
   (typeof SessionMeshForbiddenCode)[keyof typeof SessionMeshForbiddenCode];
 
-/**
- * Whether each code refuses ONE operation rather than every queued one.
- *
- * An exhaustive `Record` rather than a hand-kept list, so a new code fails
- * `tsc` here until someone decides which side it is on. `Disabled` is the
- * source-wide one: it answers the same for every row behind it.
- */
 const SESSION_MESH_FORBIDDEN_CODE_IS_ITEM_SCOPED: Record<
   SessionMeshForbiddenCode,
   boolean
@@ -502,11 +540,6 @@ const SESSION_MESH_FORBIDDEN_CODE_IS_ITEM_SCOPED: Record<
   [SessionMeshForbiddenCode.FeedbackForbidden]: true,
 };
 
-/**
- * Whether a parsed `403` code names a refusal of one operation. Anything this
- * build cannot name answers `false`, which is the direction that stops a drain
- * rather than the one that burns every queued row against a source-wide refusal.
- */
 export function isItemScopedSessionMeshForbiddenCode(
   code: string | null
 ): boolean {
@@ -520,8 +553,78 @@ export function isItemScopedSessionMeshForbiddenCode(
   );
 }
 
-/** The `403` body shape every Session Mesh route answers with. */
 export const sessionMeshForbiddenBodyValidator = z.object({
   success: z.literal(false),
   code: z.string(),
 });
+
+export const sessionMeshClaimWithdrawalValidator = z.object({
+  agentId: z.string().trim().min(1).max(500),
+  messageIds: z.array(z.string().uuid()).min(1).max(100),
+});
+export type SessionMeshClaimWithdrawalInput = z.infer<
+  typeof sessionMeshClaimWithdrawalValidator
+>;
+
+export const SessionMeshRecipientOutcome = {
+  Queued: "queued",
+  Held: "held",
+  UnknownAgent: "unknown_agent",
+  Author: "author",
+} as const;
+export type SessionMeshRecipientOutcome =
+  (typeof SessionMeshRecipientOutcome)[keyof typeof SessionMeshRecipientOutcome];
+
+export const SessionMeshRecipientPresence = {
+  Live: "live",
+  Expired: "expired",
+} as const;
+export type SessionMeshRecipientPresence =
+  (typeof SessionMeshRecipientPresence)[keyof typeof SessionMeshRecipientPresence];
+
+export const SessionMeshRecipientWake = {
+  IdleWake: "idle_wake",
+  NextTurn: "next_turn",
+} as const;
+export type SessionMeshRecipientWake =
+  (typeof SessionMeshRecipientWake)[keyof typeof SessionMeshRecipientWake];
+
+export const SESSION_MESH_DELIVERED_RECIPIENT_OUTCOMES: readonly string[] = [
+  SessionMeshRecipientOutcome.Queued,
+  SessionMeshRecipientOutcome.Held,
+];
+
+export const sessionMeshRecipientOutcomeValidator = z.object({
+  agentId: z.string(),
+  outcome: z.string(),
+  presence: z.string().optional(),
+  expiresAt: z.string().optional(),
+  lastSeenAt: z.string().optional(),
+  wake: z.string().optional(),
+});
+export type SessionMeshRecipientOutcomeView = z.infer<
+  typeof sessionMeshRecipientOutcomeValidator
+>;
+
+export const sessionMeshPublishResponseValidator = z.object({
+  message: z.object({ id: z.string().uuid() }),
+  deliveries: z.number().int().nonnegative().optional(),
+  idempotent: z.boolean().optional(),
+  recipients: z.array(sessionMeshRecipientOutcomeValidator).max(100).optional(),
+});
+export type SessionMeshPublishResponse = z.infer<
+  typeof sessionMeshPublishResponseValidator
+>;
+
+export const SESSION_MESH_PUBLISH_KEY_REUSED_CODE =
+  "session_mesh_publish_key_reused";
+export const SESSION_MESH_PUBLISH_KEY_REUSED_MESSAGE =
+  "Session Mesh idempotency key was already used for a different message";
+
+export const SESSION_MESH_FALLBACK_DEFAULT_BRANCHES: readonly string[] = [
+  "main",
+  "master",
+];
+
+const LABEL_FORBIDDEN_CHARACTER =
+  /[\p{Cc}\u2028\u2029\u202a-\u202e\u2066-\u2069]/u;

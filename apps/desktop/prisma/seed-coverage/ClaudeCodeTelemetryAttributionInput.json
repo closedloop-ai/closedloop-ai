@@ -1,0 +1,4 @@
+{
+  "status": "skipped",
+  "reason": "Per-session digest of the invocations the Claude Code telemetry verdict reads (ISS-14312); lane bookkeeping, no view reads it."
+}

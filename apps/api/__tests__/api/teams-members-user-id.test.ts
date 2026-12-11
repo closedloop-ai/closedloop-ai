@@ -29,8 +29,6 @@ describe("PUT /teams/:teamId/members/:userId", () => {
         organizationId: "org-1",
       },
     });
-    // `clearAllMocks` does not reset implementations, so this default must be
-    // set per-block rather than inherited from a sibling describe.
     vi.mocked(teamsService.existsInOrganization).mockResolvedValue(true);
   });
 
@@ -233,8 +231,6 @@ describe("DELETE /teams/:teamId/members/:userId", () => {
         organizationId: "org-1",
       },
     });
-    // `clearAllMocks` does not reset implementations, so this default must be
-    // set per-block rather than inherited from a sibling describe.
     vi.mocked(teamsService.existsInOrganization).mockResolvedValue(true);
   });
 
@@ -332,7 +328,7 @@ describe("DELETE /teams/:teamId/members/:userId", () => {
 
   it("returns 400 when removing last owner", async () => {
     const mockOwnerMember = makeMember({ role: TeamRole.Owner });
-    const mockAllMembers = [makeMember({ role: TeamRole.Owner })]; // Only one owner
+    const mockAllMembers = [makeMember({ role: TeamRole.Owner })];
 
     vi.mocked(teamsService.hasRole).mockResolvedValue(true);
     vi.mocked(teamsService.getMember).mockResolvedValue(mockOwnerMember);
@@ -355,7 +351,7 @@ describe("DELETE /teams/:teamId/members/:userId", () => {
     const mockOwnerMember = makeMember({ role: TeamRole.Owner });
     const mockAllMembers = [
       makeMember({ role: TeamRole.Owner }),
-      makeMember({ id: "member-2", role: TeamRole.Owner }), // Another owner exists
+      makeMember({ id: "member-2", role: TeamRole.Owner }),
     ];
 
     vi.mocked(teamsService.hasRole).mockResolvedValue(true);
@@ -392,7 +388,6 @@ describe("DELETE /teams/:teamId/members/:userId", () => {
     const response = await DELETE(request, routeContext);
 
     expect(response.status).toBe(200);
-    // getMembers should not be called for non-owner
     expect(teamsService.getMembers).not.toHaveBeenCalled();
   });
 

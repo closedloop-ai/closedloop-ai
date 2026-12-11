@@ -1,13 +1,3 @@
-/**
- * Fetch doubles shared by the two worker-lifecycle suites.
- *
- * `worker-registration-lifecycle.test.ts` and
- * `worker-hello-heartbeat-lifecycle.test.ts` drive the same
- * `POST /internal/relay/socket-event` boundary, but each keeps its own hoisted
- * socket.io mock and its own API URL (see gateway-harness.ts), so the doubles
- * are bound per suite rather than exported as free functions.
- */
-
 import { vi } from "vitest";
 import type {
   createGatewayHarness,
@@ -32,7 +22,6 @@ export function createWorkerLifecycleFetchFixtures(
     } as unknown as Response;
   }
 
-  /** A non-2xx reply, as the API returns when a hello stage blows up. */
   function makeErrorResponse(
     status: number,
     body = "upstream failure"
@@ -46,10 +35,6 @@ export function createWorkerLifecycleFetchFixtures(
     } as unknown as Response;
   }
 
-  /**
-   * Stubs fetch so hello resolves with the targetId in the request payload
-   * and all other events (presence, disconnect) resolve with an empty response.
-   */
   function stubSmartFetch(extraResponses: Record<string, unknown> = {}) {
     vi.stubGlobal(
       "fetch",

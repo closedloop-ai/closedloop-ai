@@ -1,21 +1,3 @@
-/**
- * ISS-7813 / ISS-7818: the nullable whole-session cost resolution, asserted at
- * the real SQLite -> payload boundary.
- *
- * `sync-source-session-analytics.test.ts` covers the mapper, which takes the cost
- * as a parameter — so it can prove what the mapper does with a value and nothing
- * about where that value came from. The call site
- * (`sync-source.ts`, `mapSyncedSessionAnalytics(sessionAnalyticsRow, ...)`) was
- * the entire subject of this ticket and had no coverage at all: swapping it
- * between `session_analytics.est_cost` and `sessions.cost_usd_estimated` left
- * every desktop suite green in both directions.
- *
- * ISS-7818 deliberately turns unknown into an explicit `null` after the nullable
- * cloud contract shipped with ISS-7813. The fixtures keep the candidates
- * distinguishable so the valid-analytics preference, fully-priced fallback,
- * partial-window refusal, explicit-null ownership, and real-zero behavior are
- * all observable rather than passing accidentally.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -23,23 +5,14 @@ import path from "node:path";
 import { test } from "vitest";
 import { openSqliteAgentDatabase } from "../src/main/database/sqlite.js";
 
-/** `session_analytics.est_cost` — the current nullable analytics rollup. */
 const ROLLUP_EST_COST = 4.44;
-/** `sessions.cost_usd_estimated` — nullable, the authoritative figure. */
 const AUTHORITATIVE_COST = 9.99;
-/**
- * The same column after the UNGUARDED `updateSessionCostRollup` that
- * `persistImportedTokenCosts` runs: `Σ(priced) + web` over a window that is only
- * partly priced, so a real number that is simply low.
- */
 const PARTIAL_AUTHORITATIVE_COST = 4.2;
-/** A `REAL` column has no CHECK behind it; the wire contract is `nonnegative()`. */
 const CORRUPT_NEGATIVE_COST = -1;
 
 function emptyAttributionCache() {
   return {
     attributionByCwd: new Map(),
-    launchMetadataRootByCwd: new Map(),
     repoFullNameByPath: new Map(),
   };
 }
@@ -88,12 +61,6 @@ async function seedSession(
   );
 }
 
-/**
- * ISS-7820 review (whitlockk): one `token_usage` row per entry, priced when `costUsd`
- * is a number. A NULL is the unpriced row `COUNT(cost_usd_estimated)` skips, and
- * a session carrying one is exactly the window whose stored totals cannot be
- * trusted.
- */
 async function seedTokenUsage(
   db: Awaited<ReturnType<typeof openSqliteAgentDatabase>>,
   id: string,
@@ -116,13 +83,7 @@ async function seedTokenUsage(
 async function withSeededDb<T>(
   costUsdEstimated: number | null,
   run: (db: Awaited<ReturnType<typeof openSqliteAgentDatabase>>) => Promise<T>,
-  // ISS-7820 made this column nullable, so the fixture has to be able to seed
-  // the unknown it can now hold. Defaulted, so the ISS-7813 cases below read
-  // exactly as they did.
   estCost: number | null = ROLLUP_EST_COST,
-  // ISS-7820 review: the session's `token_usage` window. Empty by default, which
-  // is FULLY PRICED by the same edge `fullyPricedTokenUsageSql` takes — a session
-  // with no token spend is not half-priced — so the cases above read unchanged.
   tokenUsage: { model: string; costUsd: number | null }[] = []
 ): Promise<T> {
   const dir = await mkdtemp(path.join(os.tmpdir(), "iss7813-wiring-"));
@@ -164,9 +125,6 @@ async function syncedCostUsd(
 }
 
 test("a valid analytics cost wins before the pricing-window guard", async () => {
-  // The candidates disagree and the token window is partial on purpose. A
-  // resolver that consulted the guard or authoritative fallback first would
-  // yield null or 9.99 instead of the valid current analytics total.
   await withSeededDb(
     AUTHORITATIVE_COST,
     async (db) => {
@@ -188,16 +146,6 @@ test("a valid analytics cost still syncs when the authoritative cost is null", a
 });
 
 test("an UNKNOWN est_cost falls back to the authoritative total, not to zero", async () => {
-  // ISS-7820: `est_cost` is nullable now, and NULL means "this window could not
-  // be priced". The `?? 0` that used to be dead code is therefore reachable, and
-  // folding straight to it would swap one false-completeness for another at the
-  // same seam — a fresh, confident $0.00 for a session we know cost $9.99.
-  //
-  // The authoritative column is the right second reach WHEN the window is fully
-  // priced (here it has no `token_usage` rows at all): the guard that nulls
-  // est_cost (`requireFullyPricedTokenUsage`) DECLINES the authoritative write
-  // rather than clearing it, so in that state that column still holds the last
-  // figure this store could stand behind and is safe as the second candidate.
   await withSeededDb(
     AUTHORITATIVE_COST,
     async (db) => {
@@ -228,15 +176,6 @@ test("both totals unknown syncs an explicit null", async () => {
   );
 });
 
-/**
- * ISS-7820 review (whitlockk): the second link is NOT unconditionally "the last
- * known total". `persistImportedTokenCosts` ends every import with the
- * UNGUARDED `updateSessionCostRollup`, which writes `Σ(priced) + web` even when
- * part of the window is unpriced — so a mixed import leaves a PARTIAL number in
- * `sessions.cost_usd_estimated` at the same moment `est_cost` goes NULL. Reaching
- * for it there would send a confident, low figure: the very defect this ticket
- * removes, relocated one column over.
- */
 test("a partial authoritative total is not reached for when the window is unpriced", async () => {
   await withSeededDb(
     PARTIAL_AUTHORITATIVE_COST,
@@ -257,12 +196,6 @@ test("a partial authoritative total is not reached for when the window is unpric
   );
 });
 
-/**
- * The other half of the same guard, so it is a COMPLETENESS test and not a
- * blanket "always 0": with every `token_usage` row priced, the authoritative
- * column IS a total the store can stand behind, and a stale `est_cost` NULL
- * still falls through to it.
- */
 test("a fully priced window still falls back to the authoritative total", async () => {
   await withSeededDb(
     AUTHORITATIVE_COST,
@@ -300,15 +233,6 @@ test("a real zero remains zero and is not confused with unknown", async () => {
   );
 });
 
-/**
- * ISS-7820 review (davetho): `est_cost` is a SQLite `REAL` with no CHECK
- * behind it, and the receiving contract is
- * `z.number().finite().nonnegative().nullable().optional()` — whose own comment
- * in `desktop-agent-sessions-schema.ts` states the blast radius: a bad value
- * would "fail THIS field, fail its session, and fail
- * `parseDesktopAgentSessionsPayload` for the WHOLE batch", on every retry. A
- * corrupt candidate is therefore skipped, not forwarded.
- */
 test("a negative stored est_cost is skipped for the next valid candidate", async () => {
   await withSeededDb(
     AUTHORITATIVE_COST,
@@ -323,8 +247,6 @@ test("a non-finite stored est_cost never reaches the wire", async () => {
   await withSeededDb(
     null,
     async (db) => {
-      // SQLite stores the overflowing literal as +Inf; binding a JS Infinity is
-      // not how a corrupt row would arrive, so the fixture writes it as SQL.
       await db.run(
         "UPDATE session_analytics SET est_cost = 9e999 WHERE session_id = ?",
         "sess-1"
@@ -336,20 +258,10 @@ test("a non-finite stored est_cost never reaches the wire", async () => {
   );
 });
 
-/**
- * ISS-7818 review (whitlockk): `REAL` is an AFFINITY, not a constraint — SQLite
- * stores a non-numeric TEXT value in the column verbatim. `Number("")` is 0, so
- * a blank cell reaches the wire as a confident $0.00 unless the resolver
- * requires a number before it range-checks. Asserted here, at the real store,
- * because the affinity is the thing under test and a hand-built row cannot
- * exhibit it.
- */
 test("a blank stored cost syncs as unknown, not as a measured zero", async () => {
   await withSeededDb(
     null,
     async (db) => {
-      // Written as SQL for the same reason the +Inf case above is: binding a JS
-      // "" is not how a corrupt row arrives.
       await db.run(
         "UPDATE session_analytics SET est_cost = '' WHERE session_id = ?",
         "sess-1"
@@ -366,12 +278,6 @@ test("a blank stored cost syncs as unknown, not as a measured zero", async () =>
   );
 });
 
-/**
- * ISS-7818 review (whitlockk): the ingress schema is
- * `z.number().finite().nonnegative()` with no upper bound, so a corrupt figure
- * past `Decimal(14, 6)` validates and then fails the WRITE — taking every other
- * session in the batch down with it, on every retry.
- */
 test("a stored cost past the destination column's range syncs as unknown", async () => {
   await withSeededDb(
     null,
@@ -380,7 +286,6 @@ test("a stored cost past the destination column's range syncs as unknown", async
         "UPDATE session_analytics SET est_cost = 100000000 WHERE session_id = ?",
         "sess-1"
       );
-      // A resolver without the ceiling forwards 100000000 here.
       assert.equal(await syncedCostUsd(db), null);
     },
     null

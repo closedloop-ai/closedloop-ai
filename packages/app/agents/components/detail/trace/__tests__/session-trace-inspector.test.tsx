@@ -100,7 +100,6 @@ describe("SessionTraceInspector", () => {
     );
     render(<SessionTraceInspector onFocusSubtree={vi.fn()} span={span} />);
 
-    // pins current behavior; looks odd because the unrecorded input count renders as a measured 0 (ISS-11401)
     expect(fieldValue("Turn tokens in / out")).toBe("0 / 9");
   });
 

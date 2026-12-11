@@ -2,12 +2,6 @@ import { AddRepositoryError, teamsService } from "@/app/teams/service";
 import type { VibeSeedContext } from "../stage";
 import { SYMPHONY_REPOSITORY } from "./repositories";
 
-/**
- * ISS-12017: give every team of the vibe org its repositories through
- * `teamsService.addRepository`, the write behind POST
- * /teams/:teamId/repositories. The repository the golden sessions worked in
- * is each team's primary; the org's other installed repositories follow it.
- */
 export async function linkTeamRepositories(
   context: VibeSeedContext
 ): Promise<void> {

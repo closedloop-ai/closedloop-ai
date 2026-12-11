@@ -236,8 +236,6 @@ describe("github read model", () => {
     expect(buildBundledPullRequestsVariables("acme", "repo", [])).toEqual({
       owner: "acme",
       repo: "repo",
-      // ISS-7891: asserted through the constant, because the default moved off
-      // GitHub's 100-node ceiling to stay inside its ~10s execution budget.
       pageSize: GITHUB_BUNDLED_PULL_REQUESTS_DEFAULT_PAGE_SIZE,
     });
     expect(
@@ -248,8 +246,6 @@ describe("github read model", () => {
     ).toEqual({
       owner: "acme",
       repo: "repo",
-      // An over-large explicit request still clamps to GitHub's own ceiling,
-      // which the smaller default did not change.
       pageSize: GITHUB_BUNDLED_PULL_REQUESTS_MAX_PAGE_SIZE,
       after: "cursor-1",
     });
@@ -838,10 +834,6 @@ describe("mapGraphqlHeadRepository zod validation edge cases", () => {
       }
     );
 
-    // pins current behavior; looks odd because an unknown fetch mechanism in
-    // the caller-supplied context makes the unavailable observation fail its
-    // own zod validation, so the PR silently loses both headRepository and
-    // headRepositoryUnavailable instead of surfacing the acquisition error.
     expect(result.pullRequests[0]).not.toHaveProperty("headRepository");
     expect(result.pullRequests[0]).not.toHaveProperty(
       "headRepositoryUnavailable"
@@ -904,8 +896,6 @@ describe("bundledPullRequestsReachedWatermark", () => {
   });
 
   it("never stops on a row whose position it cannot establish", () => {
-    // Truncating a gap-repair read on an unplaceable row would silently drop
-    // every PR behind it.
     expect(
       bundledPullRequestsReachedWatermark(
         [pr(null), pr("not-a-date")],

@@ -1,13 +1,3 @@
-/**
- * ISS-12135 bug 50: a seeded profile's answer to the invite spotlight.
- *
- * A vibe renderer is served from a new origin on each launch, so its own
- * `localStorage` answer never survives one; the profile carries the seeded
- * organization's answer in its settings instead
- * (`DesktopSettings.inviteSpotlightAnsweredOrganizationIds`). These cases drive
- * the real provider over a stubbed bridge and read the open state it publishes.
- */
-
 import { SidebarProvider } from "@closedloop-ai/design-system/components/ui/sidebar";
 import { FeatureFlagAdapterProvider } from "@repo/app/shared/feature-flags/provider";
 import { createStaticFeatureFlagAdapter } from "@repo/app/shared/feature-flags/static-feature-flag-adapter";
@@ -70,9 +60,7 @@ function stubBridge(readSettings: () => Promise<unknown>) {
   );
   bridge.getSettings = vi.fn(readSettings);
   bridge.getSyncConsentRecord = vi.fn(() => Promise.resolve(CONSENTED));
-  bridge.onDesktopAuthStateChanged = vi.fn(() => () => {
-    // no-op unsubscribe
-  });
+  bridge.onDesktopAuthStateChanged = vi.fn(() => () => {});
   Object.defineProperty(window, "desktopApi", {
     configurable: true,
     value: bridge,
@@ -101,7 +89,6 @@ function renderProvider() {
   );
 }
 
-/** Every bridge read the decision waits on has been made and has settled. */
 async function settleReads() {
   await waitFor(() => {
     expect(bridge.getSettings).toHaveBeenCalled();

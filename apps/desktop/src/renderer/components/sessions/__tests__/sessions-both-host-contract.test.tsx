@@ -1,19 +1,3 @@
-/**
- * ISS-9544 — the DESKTOP half of the Sessions both-host contract.
- *
- * The states live once in
- * `@repo/app/agents/components/sessions/__tests__/sessions-both-host-contract`;
- * `apps/app/components/agent-sessions/__tests__/sessions-both-host-contract.test.tsx`
- * runs the identical cases over the identical fixture against the web host.
- * This file owns only the Electron adapter — the SQLite-backed read hooks, the
- * desktop provider stack, and its read of the SAME PostHog key web resolves
- * (ISS-8753); there is no desktop Labs gate to mock beside it.
- *
- * The star's absence here is the contract's one divergence, and it is CHECKED:
- * the day this shell starts rendering it, the entry reddens instead of excusing
- * the shell forever.
- */
-
 import {
   SESSIONS_BOTH_HOST_CONTRACT,
   type SessionsBothHostFixture,
@@ -24,6 +8,10 @@ import {
 } from "@repo/app/shared/testing/both-host-render-contract";
 import { afterEach, beforeEach, vi } from "vitest";
 import { LOCAL_SESSION_SOURCE_STATUSES } from "../../../../shared/local-session-source-status";
+import {
+  EMPTY_SESSIONS_REMEMBERED_STORE,
+  sessionsListRoute,
+} from "./fixtures/sessions-remembered-store";
 import {
   applyDefaultSessionsViewHooks,
   installDesktopApiStub,
@@ -41,6 +29,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   applyDefaultSessionsViewHooks();
   sessionsViewHookMocks().useSessionsViewState.mockReturnValue({
+    rememberedStore: EMPTY_SESSIONS_REMEMBERED_STORE,
     columnOrder: undefined,
     groupBy: "none",
     hiddenSummaryCards: new Set<string>(),
@@ -89,6 +78,13 @@ runBothHostContract<SessionsBothHostFixture>({
       isPlaceholderData: false,
       refetch: vi.fn(),
     });
-    await renderSessionsView();
+    await renderSessionsView(
+      {},
+      {
+        wrapWith: sessionsListRoute(
+          fixture.statusFilter ? `status=${fixture.statusFilter}` : ""
+        ),
+      }
+    );
   },
 });

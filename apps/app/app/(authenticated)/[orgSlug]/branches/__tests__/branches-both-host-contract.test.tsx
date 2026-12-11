@@ -1,28 +1,13 @@
-/**
- * ISS-9544 — the WEB half of the Branches both-host contract.
- *
- * The states asserted here are not written here: they live once in
- * `@repo/app/branches/__tests__/branches-both-host-contract`, and
- * `apps/desktop/src/renderer/components/branches/__tests__/branches-both-host-contract.test.tsx`
- * runs the identical cases over identical fixtures against the Electron shell.
- * This file owns only the web ADAPTER: this app's providers, its PostHog gates,
- * and the org-slug route the desktop shell has no analogue for.
- *
- * A shared-surface change that holds here and not there is the defect class
- * PRD-711 keeps re-finding; the pair is what makes "does it hold on both?"
- * answerable without running the whole desktop suite.
- */
-
 import {
   BRANCHES_BOTH_HOST_CONTRACT,
   type BranchesBothHostFixture,
   CONTRACT_ORG_SLUG,
 } from "@repo/app/branches/__tests__/branches-both-host-contract";
-import { GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
 import {
   runBothHostContract,
   WEB_HOST,
 } from "@repo/app/shared/testing/both-host-render-contract";
+import { fireEvent } from "@testing-library/react";
 import React, { type ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import BranchesPage from "../page";
@@ -38,7 +23,6 @@ const {
   headerMock,
   navigationReplaceMock,
   searchParamsMock,
-  useBranchCohortAnalyticsMock,
   useBranchesPageDataMock,
   useGitHubIntegrationStatusMock,
 } = vi.hoisted(() => ({
@@ -46,30 +30,35 @@ const {
   headerMock: vi.fn(),
   navigationReplaceMock: vi.fn(),
   searchParamsMock: vi.fn(),
-  useBranchCohortAnalyticsMock: vi.fn(),
   useBranchesPageDataMock: vi.fn(),
   useGitHubIntegrationStatusMock: vi.fn(),
 }));
 const { enabledFlags } = vi.hoisted(() => ({
   enabledFlags: new Set<string>(),
 }));
-const { cohortRefetchMock, invalidateQueriesMock } = vi.hoisted(() => ({
-  cohortRefetchMock: vi.fn(),
+const { invalidateQueriesMock } = vi.hoisted(() => ({
   invalidateQueriesMock: vi.fn(),
 }));
 vi.mock("@datadog/browser-rum", () => ({
   datadogRum: { setViewContextProperty: vi.fn() },
 }));
 
+vi.mock("@repo/app/branches/hooks/use-update-branch-priority", () => ({
+  useUpdateBranchPriority: () => ({ mutateAsync: vi.fn() }),
+}));
 vi.mock("@repo/app/branches/hooks/use-branches", () => ({
   branchesKeys: {
     all: ["branches"],
     analyticsRoot: () => ["branches", "analytics"],
-    cohortAnalyticsRoot: () => ["branches", "cohort-analytics"],
-    pageDataRoot: () => ["branches", "page-data"],
   },
-  useBranchCohortAnalytics: useBranchCohortAnalyticsMock,
   useBranchesPageData: useBranchesPageDataMock,
+}));
+
+vi.mock("@repo/app/branches/hooks/use-branches-server-groups", () => ({
+  useBranchesServerGroups: () => ({
+    isPending: false,
+    serverGroups: undefined,
+  }),
 }));
 
 vi.mock("@repo/navigation/link", () => ({
@@ -94,8 +83,6 @@ vi.mock("@repo/navigation/use-path", () => ({
   usePath: () => `/${CONTRACT_ORG_SLUG}/branches`,
 }));
 
-// Stable identity, matching production: the page's backfill effect lists the
-// client in its deps, so a fresh object per render would re-run it every render.
 vi.mock("@repo/app/shared/api/use-api-client", () => {
   const client = { post: apiPostMock };
   return { useApiClient: () => client };
@@ -135,7 +122,6 @@ vi.mock("@/hooks/use-org-slug", () => ({
   useOrgSlug: () => CONTRACT_ORG_SLUG,
 }));
 
-// Radix's dropdown reads the pointer-capture API jsdom does not implement.
 Element.prototype.hasPointerCapture ??= () => false;
 Element.prototype.setPointerCapture ??= () => undefined;
 Element.prototype.releasePointerCapture ??= () => undefined;
@@ -149,14 +135,6 @@ beforeEach(() => {
   searchParamsMock.mockReturnValue(new URLSearchParams());
   navigationReplaceMock.mockReset();
   invalidateQueriesMock.mockReset();
-  cohortRefetchMock.mockReset();
-  useBranchCohortAnalyticsMock.mockReset();
-  useBranchCohortAnalyticsMock.mockReturnValue({
-    data: null,
-    isError: false,
-    isPending: false,
-    refetch: cohortRefetchMock,
-  });
   useBranchesPageDataMock.mockReset();
   useGitHubIntegrationStatusMock.mockReset();
   useGitHubIntegrationStatusMock.mockReturnValue({
@@ -164,7 +142,6 @@ beforeEach(() => {
     isPending: false,
   });
   enabledFlags.clear();
-  enabledFlags.add(GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY);
   localStorage.clear();
 });
 
@@ -199,7 +176,8 @@ it("keeps shared adoption active while GitHub status is unresolved", async () =>
   expect(
     result.container.querySelector('[data-grid-row-id="__grid-chrome__header"]')
   ).not.toBeNull();
+  fireEvent.contextMenu(await result.findByText(fixture.rows[0]!.branchName));
   expect(
-    await result.findAllByRole("button", { name: "Branch actions" })
-  ).not.toHaveLength(0);
+    await result.findByRole("menuitem", { name: "Copy branch name" })
+  ).toBeVisible();
 });

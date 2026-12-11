@@ -1,18 +1,10 @@
-/**
- * ISS-7235 — the Related Sessions field on the shared non-Session detail stack.
- *
- * Every negative here is paired with a positive, because an empty Related
- * Sessions list satisfies almost any negative assertion this field can make: a
- * section that rendered nothing at all would pass "no editor", "no other org's
- * session", and "no overflow" simultaneously. The pairing is what turns those
- * into coverage.
- */
+import { ARTIFACT_STATUS_DETAIL } from "@repo/api/src/types/artifact-status";
+import { ARTIFACT_STATUS_DETAIL_LABELS } from "@repo/api/src/types/artifact-status-display";
 import {
   PROVENANCE_RELATIONSHIP_KIND_LABELS,
   ProvenanceRelationshipKind,
 } from "@repo/api/src/types/provenance-relationship";
 import type { RelatedSessionSummary } from "@repo/api/src/types/related-session";
-import { RELATED_SESSIONS_FIELD_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -25,13 +17,6 @@ import { FeatureFlagAdapterProvider } from "../../../shared/feature-flags/provid
 import { createStaticFeatureFlagAdapter } from "../../../shared/feature-flags/static-feature-flag-adapter";
 
 const mocks = vi.hoisted(() => ({ useRelatedSessions: vi.fn() }));
-
-// The Comments section is flag-gated by its own long-lived `the-one-flag`
-// primitive; passing it through keeps the placement assertion about ORDER
-// rather than about that unrelated gate.
-vi.mock("@repo/app/shared/feature-flags/feature-flagged", () => ({
-  FeatureFlagged: ({ children }: { children: unknown }) => children,
-}));
 
 vi.mock("../../hooks/use-related-sessions", () => ({
   useRelatedSessions: mocks.useRelatedSessions,
@@ -52,11 +37,9 @@ import {
 } from "../related-sessions-section";
 
 const ARTIFACT = "artifact-a";
-/** The artifact the reader navigates TO, without the stack unmounting. */
 const OTHER_ARTIFACT = "artifact-b";
 const TIME_OF_DAY = /\d{1,2}:\d{2}\s?(AM|PM)/;
 const SECTION_TOGGLE = new RegExp(RELATED_SESSIONS_SECTION_TITLE, "i");
-/** The newest fixture row, matched on the label inside its accessible name. */
 const NEWEST_TRIGGER_NAME = /Refactor the ingest fold/;
 const ADA_CONTRIBUTION = /by Ada Lovelace, Aug 21, 2026/;
 const UNKNOWN_OWNER_CONTRIBUTION = /by Unknown owner, Aug 2, 2026/;
@@ -143,7 +126,6 @@ function sectionToggle() {
   return screen.getByRole("button", { name: SECTION_TOGGLE });
 }
 
-/** The newest row's disclosure trigger, addressed by its accessible name. */
 function newestTrigger() {
   return screen.getByRole("button", { name: NEWEST_TRIGGER_NAME });
 }
@@ -152,10 +134,9 @@ function expand() {
   fireEvent.click(sectionToggle());
 }
 
-/** The shared non-Session detail stack, addressing one artifact. */
 function detailStack(documentId: string) {
   return (
-    <DocumentEditorDetails documentId={documentId}>
+    <DocumentEditorDetails>
       <div>per-type sections</div>
       <RelatedSessionsSection artifactId={documentId} key={documentId} />
     </DocumentEditorDetails>
@@ -167,29 +148,15 @@ beforeEach(() => {
   seed({ data: { items: [NEWEST, MIDDLE, OLDEST], total: 3 } });
 });
 
-describe("Related Sessions gate (ISS-7235, ISS-4779 closed-by-default)", () => {
-  test("renders nothing and issues no read when the flag is off", () => {
+describe("Related Sessions section (ISS-7235)", () => {
+  test("renders the section", () => {
     renderField(<RelatedSessionsSection artifactId={ARTIFACT} />, []);
-
-    expect(
-      screen.queryByText(RELATED_SESSIONS_SECTION_TITLE)
-    ).not.toBeInTheDocument();
-    const [, enabled] = mocks.useRelatedSessions.mock.calls[0];
-    expect(enabled).toBe(false);
-  });
-
-  test("renders the section when the flag is on", () => {
-    renderField(<RelatedSessionsSection artifactId={ARTIFACT} />, [
-      RELATED_SESSIONS_FIELD_FEATURE_FLAG_KEY,
-    ]);
 
     expect(screen.getByText(RELATED_SESSIONS_SECTION_TITLE)).toBeVisible();
   });
 
   test("defers the read until the section is opened", () => {
-    renderField(<RelatedSessionsSection artifactId={ARTIFACT} />, [
-      RELATED_SESSIONS_FIELD_FEATURE_FLAG_KEY,
-    ]);
+    renderField(<RelatedSessionsSection artifactId={ARTIFACT} />, []);
     expect(mocks.useRelatedSessions).toHaveBeenLastCalledWith(ARTIFACT, false);
 
     expand();
@@ -200,9 +167,7 @@ describe("Related Sessions gate (ISS-7235, ISS-4779 closed-by-default)", () => {
 
 describe("Related Sessions presentation (ISS-7235 AC2, AC3, AC4)", () => {
   beforeEach(() => {
-    renderField(<RelatedSessionsSection artifactId={ARTIFACT} now={NOW} />, [
-      RELATED_SESSIONS_FIELD_FEATURE_FLAG_KEY,
-    ]);
+    renderField(<RelatedSessionsSection artifactId={ARTIFACT} now={NOW} />, []);
     expand();
   });
 
@@ -226,13 +191,17 @@ describe("Related Sessions presentation (ISS-7235 AC2, AC3, AC4)", () => {
   });
 
   test("states active and inactive in words, not hue alone", () => {
-    expect(screen.getByText("Active")).toBeVisible();
-    expect(screen.getAllByText("Inactive").length).toBeGreaterThan(0);
+    const [newest, middle] = screen.getAllByRole("listitem");
+
+    expect(newest).toHaveTextContent(
+      ARTIFACT_STATUS_DETAIL_LABELS[ARTIFACT_STATUS_DETAIL.SessionRunning]
+    );
+    expect(middle).toHaveTextContent(
+      ARTIFACT_STATUS_DETAIL_LABELS[ARTIFACT_STATUS_DETAIL.SessionCompleted]
+    );
   });
 
   test("states the relationship visibly, not only on hover", () => {
-    // The one fact this field exists to state. A tooltip on a non-focusable
-    // span never reaches touch or keyboard readers, so the word must render.
     expect(screen.getAllByText("Contributed").length).toBeGreaterThan(0);
     expect(screen.getByText("Commented")).toBeVisible();
   });
@@ -253,24 +222,9 @@ describe("Related Sessions presentation (ISS-7235 AC2, AC3, AC4)", () => {
   });
 });
 
-/**
- * The owner and the full timestamp are the two facts the row does not print,
- * so the disclosure that carries them has to be operable without a mouse
- * (whitlockk review). The screen-reader path was never the gap — the `sr-only`
- * sentence covered that and is asserted above — so these assert the SIGHTED
- * keyboard and touch path: a real focusable control, in the tab order, that
- * opens on keyboard activation.
- *
- * Asserting the accessible NAME alone would not have caught this: the name was
- * already correct on the non-focusable span that shipped.
- *
- * WCAG 2.1 §2.1.1 (Keyboard).
- */
 describe("Related Sessions disclosure reachability", () => {
   beforeEach(() => {
-    renderField(<RelatedSessionsSection artifactId={ARTIFACT} now={NOW} />, [
-      RELATED_SESSIONS_FIELD_FEATURE_FLAG_KEY,
-    ]);
+    renderField(<RelatedSessionsSection artifactId={ARTIFACT} now={NOW} />, []);
     expand();
   });
 
@@ -283,9 +237,6 @@ describe("Related Sessions disclosure reachability", () => {
   });
 
   test("advertises itself as a disclosure, not a bare control", () => {
-    // What tells assistive tech there is something behind this control, and
-    // what the read-only story matches on to distinguish a disclosure from an
-    // editor.
     expect(newestTrigger()).toHaveAttribute("aria-haspopup", "dialog");
     expect(newestTrigger()).toHaveAttribute("aria-expanded", "false");
   });
@@ -305,8 +256,6 @@ describe("Related Sessions disclosure reachability", () => {
 
     await user.keyboard("{Enter}");
 
-    // Scoped to the popover, so the `sr-only` sentence inside the trigger
-    // cannot satisfy this: the assertion is that a SIGHTED user got it.
     expect(await screen.findByRole("dialog")).toHaveTextContent(
       ADA_CONTRIBUTION
     );
@@ -326,9 +275,7 @@ describe("Related Sessions disclosure reachability", () => {
 describe("Related Sessions honest states (ISS-7235)", () => {
   test("says it is loading rather than claiming there are none", () => {
     seed({ isLoading: true });
-    renderField(<RelatedSessionsSection artifactId={ARTIFACT} />, [
-      RELATED_SESSIONS_FIELD_FEATURE_FLAG_KEY,
-    ]);
+    renderField(<RelatedSessionsSection artifactId={ARTIFACT} />, []);
     expand();
 
     expect(screen.getByText(LOADING_MESSAGE)).toBeVisible();
@@ -339,9 +286,7 @@ describe("Related Sessions honest states (ISS-7235)", () => {
 
   test("says the read failed rather than claiming there are none", () => {
     seed({ isError: true });
-    renderField(<RelatedSessionsSection artifactId={ARTIFACT} />, [
-      RELATED_SESSIONS_FIELD_FEATURE_FLAG_KEY,
-    ]);
+    renderField(<RelatedSessionsSection artifactId={ARTIFACT} />, []);
     expand();
 
     expect(screen.getByRole("alert")).toHaveTextContent(
@@ -354,9 +299,7 @@ describe("Related Sessions honest states (ISS-7235)", () => {
 
   test("says there are none only when the read succeeded and was empty", () => {
     seed({ data: { items: [], total: 0 } });
-    renderField(<RelatedSessionsSection artifactId={ARTIFACT} />, [
-      RELATED_SESSIONS_FIELD_FEATURE_FLAG_KEY,
-    ]);
+    renderField(<RelatedSessionsSection artifactId={ARTIFACT} />, []);
     expand();
 
     expect(screen.getByText(RELATED_SESSIONS_EMPTY_MESSAGE)).toBeVisible();
@@ -364,9 +307,7 @@ describe("Related Sessions honest states (ISS-7235)", () => {
 
   test("reports the sessions the cap hid, not the ones it kept", () => {
     seed({ data: { items: [NEWEST, MIDDLE, OLDEST], total: 11 } });
-    renderField(<RelatedSessionsSection artifactId={ARTIFACT} />, [
-      RELATED_SESSIONS_FIELD_FEATURE_FLAG_KEY,
-    ]);
+    renderField(<RelatedSessionsSection artifactId={ARTIFACT} />, []);
     expand();
 
     expect(screen.getByText("+8 more")).toBeVisible();
@@ -375,23 +316,15 @@ describe("Related Sessions honest states (ISS-7235)", () => {
 
 describe("toRelatedSessionsCellItem", () => {
   test("reads the relationship label from the canonical vocabulary", () => {
-    // Pinned as a literal, NOT re-indexed from the same map the mapper reads:
-    // indexing it would let a wrong label drift on both sides and stay green.
     expect(toRelatedSessionsCellItem(MIDDLE).relationshipLabel).toBe(
       "Commented"
     );
-    // ...and the canonical map is still the source, so a mapper that hardcoded
-    // its own copy of the word would diverge from it here.
     expect(
       PROVENANCE_RELATIONSHIP_KIND_LABELS[ProvenanceRelationshipKind.Comment]
     ).toBe("Commented");
   });
 
   test("carries a real avatar URL through, and null when there is none", () => {
-    // The branch every other fixture leaves unexercised. Radix renders no
-    // <img> in jsdom (the image never loads), so the RENDERED image is covered
-    // by the Storybook story, which runs in a real browser; what is falsifiable
-    // here is the mapper choosing the URL over null.
     expect(
       toRelatedSessionsCellItem({ ...NEWEST, owner: OWNER_WITH_AVATAR })
         .ownerAvatarUrl
@@ -409,23 +342,9 @@ describe("toRelatedSessionsCellItem", () => {
   });
 });
 
-/**
- * Same-component navigation (whitlockk review). The document route swaps which
- * artifact the stack addresses WITHOUT unmounting it, so a section that owns
- * open state and is not keyed by the artifact carries that state to the next
- * one — which is why the fixture has to rerender a second artifactId. A
- * single-artifact fixture cannot express this and would pass either way.
- */
 describe("Related Sessions across same-component navigation", () => {
-  /**
-   * Open the field on the first artifact and hand back the rerender that
-   * navigates to the second. Each test asserts its own BEFORE state on the same
-   * axis it asserts after, so neither passes against a field that never opened.
-   */
   function expandOnFirstArtifact() {
-    const { rerender } = renderField(detailStack(ARTIFACT), [
-      RELATED_SESSIONS_FIELD_FEATURE_FLAG_KEY,
-    ]);
+    const { rerender } = renderField(detailStack(ARTIFACT), []);
     expand();
     return rerender;
   }
@@ -439,11 +358,6 @@ describe("Related Sessions across same-component navigation", () => {
     expect(sectionToggle()).toHaveAttribute("aria-expanded", "false");
   });
 
-  // Split from the case above deliberately: the two are separate failures and
-  // asserting them together lets the first mask the second. This is the half a
-  // visual check would miss — `open` also gates the READ, so an unkeyed section
-  // does not merely LOOK expanded on the next artifact, it fetches that
-  // artifact's provenance the reader never asked to see.
   test("does not read the next artifact's provenance unasked", () => {
     const navigate = expandOnFirstArtifact();
     expect(mocks.useRelatedSessions).toHaveBeenLastCalledWith(ARTIFACT, true);
@@ -460,15 +374,14 @@ describe("Related Sessions across same-component navigation", () => {
 describe("Related Sessions placement", () => {
   test("is no longer duplicated in the Details tab", () => {
     renderField(
-      <DocumentEditorDetails documentId={ARTIFACT}>
+      <DocumentEditorDetails>
         <div>per-type sections</div>
       </DocumentEditorDetails>,
-      [RELATED_SESSIONS_FIELD_FEATURE_FLAG_KEY]
+      []
     );
     expect(
       screen.getByTestId(DOCUMENT_EDITOR_DETAILS_TEST_ID)
     ).toBeInTheDocument();
-    expect(screen.getByText("Comments")).toBeVisible();
     expect(
       screen.queryByText(RELATED_SESSIONS_SECTION_TITLE)
     ).not.toBeInTheDocument();

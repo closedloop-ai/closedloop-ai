@@ -19,11 +19,6 @@ import {
 
 const fieldIdSchema = z.string().min(1);
 
-/**
- * A flat scalar. An array or object here is the "unbounded depth" the
- * expression refuses: v1 has no nesting anywhere, so nothing below a clause's
- * value list is ever a container.
- */
 const scalarSchema = z.union([z.string().min(1), z.number().finite()]);
 
 const isAnyOfClauseShape = {
@@ -96,15 +91,6 @@ const listQueryExpressionShape = {
     .optional(),
 } satisfies Record<keyof ListQueryExpression, z.ZodTypeAny>;
 
-/**
- * Strict boundary validation for a v1 expression. Also enforces the two
- * one-per-field rules: a second clause on a field would make AND-across-clauses
- * ambiguous with OR-within-a-clause, and a second sort rule on a field would
- * order by it twice.
- *
- * It reports every rejection as a zod issue. A caller that needs the refusal
- * codes reads through {@link parseListQueryExpressionValue} instead.
- */
 export const listQueryExpressionSchema: z.ZodType<ListQueryExpression> = z
   .object(listQueryExpressionShape)
   .strict()
@@ -117,14 +103,6 @@ export type ListQueryParseResult =
   | { ok: true; expression: ListQueryExpression }
   | { ok: false; refused: ListQueryRefused };
 
-/**
- * Read one {@link LIST_QUERY_EXPRESSION_PARAM} value, or say why not: the
- * length cap and JSON decode, then {@link parseListQueryExpressionValue}. This
- * never throws.
- *
- * Read by the cloud list routes (Sessions ISS-9477, Branches PRD-721), which
- * receive the param in the query string.
- */
 export function parseListQueryExpression(raw: string): ListQueryParseResult {
   if (raw.length > LIST_QUERY_EXPRESSION_MAX_LENGTH) {
     return refused(ListQueryRefusal.Malformed, {});
@@ -132,17 +110,6 @@ export function parseListQueryExpression(raw: string): ListQueryParseResult {
   return parseListQueryExpressionValue(parseJson(raw));
 }
 
-/**
- * Read an expression that is already a structured value, or say why not.
- *
- * The specific refusals are checked BEFORE the strict schema so a caller learns
- * what to change: a newer client's version or operator is not "malformed", and
- * a cap is not a shape error. Everything the schema rejects after that is
- * {@link ListQueryRefusal.Malformed}. This never throws.
- *
- * Read by the desktop compilers (Sessions ISS-9479, Branches PRD-721), which
- * receive the expression as a structured IPC value.
- */
 export function parseListQueryExpressionValue(
   json: unknown
 ): ListQueryParseResult {
@@ -158,9 +125,6 @@ export function parseListQueryExpressionValue(
   if (specificRefusal) {
     return { ok: false, refused: specificRefusal };
   }
-  // The strict schema reads the JSON exactly as parsed, never a probe's
-  // output: a probe rebuilds the object, which turns an own `__proto__` key
-  // into a prototype the strict key check cannot see.
   const parsed = listQueryExpressionSchema.safeParse(json);
   if (parsed.success) {
     return { ok: true, expression: parsed.data };
@@ -171,11 +135,6 @@ export function parseListQueryExpressionValue(
   );
 }
 
-/**
- * Loose probes over input the strict schema has not accepted yet. Each is a
- * gate or a reader for one specific refusal; anything it cannot read is left
- * for the strict schema to report as Malformed.
- */
 const recordProbe = z.record(z.string(), z.unknown());
 const envelopeProbe = z.looseObject({
   version: z.number(),
@@ -204,12 +163,6 @@ function refuseEnvelope(
   return null;
 }
 
-/**
- * Every clause's operator is checked before any clause's value count, so a
- * newer client's operator is reported wherever it sits in the list. Only an
- * `isAnyOf` clause carries values; a `values` key on any other clause is a
- * shape error the strict schema reports as Malformed.
- */
 function refuseClauses(
   filters: readonly unknown[] | undefined
 ): ListQueryRefused | null {
@@ -234,7 +187,6 @@ function refuseClauses(
     : null;
 }
 
-/** Name the offending clause's field when the issue sits inside one. */
 function malformedDetails(
   envelope: z.infer<typeof envelopeProbe>,
   path: readonly PropertyKey[]
@@ -268,7 +220,6 @@ function addDuplicateFieldIssues(
   }
 }
 
-/** An absent field or operator is omitted from `details`, never `undefined`. */
 function detailsOf({ field, operator }: EntryProbe): ListQueryRefusalDetails {
   return {
     ...(field === undefined ? {} : { field }),

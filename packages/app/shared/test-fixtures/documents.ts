@@ -4,16 +4,11 @@ import type { DocumentWithProject } from "@repo/api/src/types/document";
 import {
   DocumentStatus,
   DocumentType,
-  IssueStatus,
   SnapshotSource,
 } from "@repo/api/src/types/document";
 import { GitHubPRState } from "@repo/api/src/types/github";
 import { SESSION_STATUS } from "@repo/api/src/types/session-status";
 
-/**
- * Factory for creating mock DocumentWithProject objects.
- * Use this across all test files that need artifact test data.
- */
 export const createMockDocument = (
   overrides?: Partial<DocumentWithProject>
 ): DocumentWithProject => ({
@@ -43,10 +38,6 @@ export const createMockDocument = (
   ...overrides,
 });
 
-/**
- * Shared fixture user constant reused by document-table test files.
- * Matches the "Ada Lovelace" test user used across cell tests.
- */
 export const TEST_USER = {
   id: "user-1",
   email: "ada@example.com",
@@ -55,11 +46,6 @@ export const TEST_USER = {
   avatarUrl: null,
 } as const;
 
-/**
- * Thin wrapper over createMockDocument with document-table defaults
- * (a PRD attached to a project). Use the type-specific helpers below when a
- * Feature or ImplementationPlan is needed as the default.
- */
 export const makeArtifact = (
   overrides?: Partial<DocumentWithProject>
 ): DocumentWithProject =>
@@ -73,9 +59,6 @@ export const makeArtifact = (
     ...overrides,
   });
 
-/**
- * Factory for a Feature-type DocumentWithProject.
- */
 export const makeFeatureArtifact = (
   overrides?: Partial<DocumentWithProject>
 ): DocumentWithProject =>
@@ -87,9 +70,6 @@ export const makeFeatureArtifact = (
     ...overrides,
   });
 
-/**
- * Factory for an ImplementationPlan-type DocumentWithProject.
- */
 export const makePlanArtifact = (
   overrides?: Partial<DocumentWithProject>
 ): DocumentWithProject =>
@@ -101,11 +81,6 @@ export const makePlanArtifact = (
     ...overrides,
   });
 
-/**
- * Factory for raw non-document artifacts rendered by document-table rows.
- * Branch/session rows use the free-form Artifact shape instead of
- * DocumentWithProject, so keep their defaults close to the table fixtures.
- */
 export function makeRawArtifact(
   type: ArtifactType,
   overrides: Partial<Artifact> = {}
@@ -133,30 +108,3 @@ export function makeRawArtifact(
     ...overrides,
   };
 }
-
-/**
- * The words a status icon must show a reader — the hand-written oracle for the
- * artifact-table status suites, declared literally rather than read back out of
- * `ARTIFACT_STATUS_LABELS`, so a wrong entry in that map is a test failure and
- * not a shared tautology. Exhaustive `Record`s: a new status member fails
- * typecheck here until it is given the caption every surface must show.
- */
-export const DOCUMENT_STATUS_CAPTION: Record<DocumentStatus, string> = {
-  [DocumentStatus.Draft]: "Draft",
-  [DocumentStatus.InReview]: "In Review",
-  [DocumentStatus.ChangesRequested]: "Changes Requested",
-  [DocumentStatus.Approved]: "Approved",
-  [DocumentStatus.Executed]: "Executed",
-  [DocumentStatus.Obsolete]: "Obsolete",
-};
-
-export const ISSUE_STATUS_CAPTION: Record<IssueStatus, string> = {
-  [IssueStatus.Triage]: "Triage",
-  [IssueStatus.Backlog]: "Backlog",
-  [IssueStatus.Todo]: "Todo",
-  [IssueStatus.InProgress]: "In Progress",
-  [IssueStatus.InReview]: "In Review",
-  [IssueStatus.Blocked]: "Blocked",
-  [IssueStatus.Done]: "Done",
-  [IssueStatus.Canceled]: "Canceled",
-};

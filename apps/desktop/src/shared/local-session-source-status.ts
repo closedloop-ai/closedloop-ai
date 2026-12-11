@@ -12,10 +12,6 @@ export type AgentMonitorLocalSessionSourcePayload = {
   localSessionSourceStatus?: unknown;
 };
 
-/**
- * Normalizes the additive Agent Monitor readiness status while preserving
- * compatibility with older preload/test fixtures that only expose booleans.
- */
 export function normalizeAgentMonitorLocalSessionSourceStatus(
   payload: AgentMonitorLocalSessionSourcePayload | null | undefined
 ): LocalSessionSourceStatus {

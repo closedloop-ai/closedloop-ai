@@ -4,10 +4,7 @@ import {
   type ArtifactStatusCapability,
   ArtifactStatusEditSurface,
 } from "@repo/api/src/types/artifact-status-contract";
-import {
-  BATCH_ITEM_FAILURE_MESSAGE,
-  type BatchMutationResponse,
-} from "@repo/api/src/types/batch-mutation-result";
+import type { BatchMutationResponse } from "@repo/api/src/types/batch-mutation-result";
 import {
   type ArtifactStatus,
   DOCUMENT_STATUS_OPTIONS,
@@ -18,21 +15,22 @@ import {
   DocumentStatusMutationErrorCode,
   DocumentStatusMutationOperation,
 } from "@repo/api/src/types/document-status-mutation";
-import { UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY } from "@repo/api/src/types/universal-artifact-status-flag";
-import { ArtifactStatusIcon } from "@repo/app/documents/components/artifact-status-icon";
 import { useBatchUpdateStatus } from "@repo/app/documents/hooks/use-documents";
 import {
   type DocumentRowData,
   documentRowStatusEvidence,
 } from "@repo/app/documents/lib/artifact-row-adapter";
 import { documentArtifactStatusCapability } from "@repo/app/documents/lib/artifact-status-capability";
-import { ARTIFACT_STATUS_LABELS } from "@repo/app/projects/lib/project-constants";
 import { ApiError } from "@repo/app/shared/api/api-error";
-import { batchMutationSelectionOutcome } from "@repo/app/shared/bulk-actions/batch-mutation-selection";
-import { BULK_SELECTION_CHANGED_MESSAGE } from "@repo/app/shared/bulk-actions/bulk-selection-copy";
+import {
+  BULK_SELECTION_CHANGED_MESSAGE,
+  BULK_STATUS_ACTION_LABEL,
+  bulkFieldPartialMessage,
+  bulkFieldUpdatedMessage,
+} from "@repo/app/shared/bulk-actions/bulk-selection-copy";
+import { BULK_FIELD_UNDO_KIND } from "@repo/app/shared/bulk-actions/bulk-undo";
 import { ArtifactStatus as UniversalArtifactStatus } from "@repo/app/shared/components/artifact-status/artifact-status";
 import { artifactStatusLabel } from "@repo/app/shared/components/artifact-status/artifact-status-presentation";
-import { useFeatureFlagEnabledOptional } from "@repo/app/shared/feature-flags/use-feature-flag-enabled";
 import { documentStatusFacet } from "@repo/app/shared/lib/artifact-status-adapter";
 import { ArtifactStatusVariant } from "@repo/app/shared/lib/artifact-status-view-contract";
 import { Button } from "@repo/design-system/components/ui/button";
@@ -42,25 +40,18 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@repo/design-system/components/ui/dropdown-menu";
-import { toast } from "@repo/design-system/components/ui/sonner";
 import type {
   TableBulkActionOption,
   TableBulkPickerDescriptor,
   TableBulkSelectionControls,
 } from "@repo/design-system/components/ui/table-bulk-actions";
-import { TableBulkActionUndo } from "@repo/design-system/components/ui/table-bulk-actions";
+import {
+  TableBulkActionMenu,
+  TableBulkActionUndo,
+} from "@repo/design-system/components/ui/table-bulk-actions";
 import { ArrowRightLeftIcon } from "lucide-react";
+import { useBulkFieldCommit } from "./use-bulk-field-commit";
 
-/**
- * Setting a status on the selection, as a bulk-action descriptor (ISS-8942).
- * This used to be a component wired straight into the project table's selection
- * bar — beside the rail's contract rather than inside it.
- *
- * It carries its own `render` because that bar is not the Sessions rail: its
- * controls are outline buttons on a light surface and this one opens a menu.
- * The chrome is all that is local — the options and the handler under it are
- * the descriptor's own, so the rail would render the identical action.
- */
 export function useBulkStatusAction(
   selectedRows: readonly DocumentRowData[],
   selectedRowIds: readonly string[],
@@ -75,70 +66,54 @@ export function useBulkStatusAction(
       ) => Promise<BatchMutationResponse>;
     })
   | null {
-  const batchUpdateStatus = useBatchUpdateStatus(
-    config?.preservePageAction ? { suppressDefaultErrorToast: true } : undefined
-  );
-  const champion = useFeatureFlagEnabledOptional(
-    UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY
-  );
-  const capabilities = champion
-    ? selectedRows.map(resolveBulkStatusCapability)
-    : [];
+  const batchUpdateStatus = useBatchUpdateStatus({
+    suppressDefaultErrorToast: true,
+  });
+  const commit = useBulkFieldCommit();
+  const capabilities = selectedRows.map(resolveBulkStatusCapability);
   const applicableRows = selectedRows.filter(
-    (_row, index) => !champion || capabilities[index]?.editable
+    (_row, index) => capabilities[index]?.editable
   );
   const applicableIds = applicableRows.map((row) => row.id);
   const applicableCapabilities = capabilities.filter(
     (capability) => capability.editable
   );
-  // A mixed selection can include Branch/Session IDs. Never offer a Document
-  // mutation that would silently act on only the subset found in selectedRows.
-  const selectionEditable = config?.preservePageAction
-    ? true
-    : !champion ||
-      (selectedRows.length === selectedRowIds.length &&
-        capabilities.every((capability) => capability.editable));
+  const selectionEditable =
+    config?.preservePageAction ||
+    (selectedRows.length === selectedRowIds.length &&
+      capabilities.every((capability) => capability.editable));
 
-  // The selection can mix Documents and Features, which have disjoint status
-  // vocabularies (PRD-495). Offer both (IN_REVIEW is shared — dedupe); the
-  // server rejects the batch if the chosen status is invalid for any selected
-  // artifact's subtype.
-  const allStatuses = [
-    ...new Set<ArtifactStatus>([
-      ...DOCUMENT_STATUS_OPTIONS,
-      ...ISSUE_STATUS_OPTIONS,
-    ]),
-  ];
-  const statuses = champion
-    ? allowedBulkStatuses(applicableRows, applicableCapabilities, allStatuses)
-    : allStatuses;
+  const allIssues =
+    applicableRows.length > 0 &&
+    applicableRows.every((row) => row.type === DocumentType.Feature);
+  const allStatuses = allIssues
+    ? [...ISSUE_STATUS_OPTIONS]
+    : [
+        ...new Set<ArtifactStatus>([
+          ...DOCUMENT_STATUS_OPTIONS,
+          ...ISSUE_STATUS_OPTIONS,
+        ]),
+      ];
+  const statuses = allowedBulkStatuses(
+    applicableRows,
+    applicableCapabilities,
+    allStatuses
+  );
   const options: readonly TableBulkActionOption[] = statuses.map((status) => {
-    if (champion) {
-      const facet = documentStatusFacet(
-        ISSUE_STATUSES.has(status) ? DocumentType.Feature : DocumentType.Prd,
-        status
-      );
-      const label = artifactStatusLabel(facet);
-      return {
-        content: (
-          <UniversalArtifactStatus
-            facet={facet}
-            variant={ArtifactStatusVariant.BulkOption}
-          />
-        ),
-        id: status,
-        label,
-      };
-    }
+    const facet = documentStatusFacet(
+      ISSUE_STATUSES.has(status) ? DocumentType.Feature : DocumentType.Prd,
+      status
+    );
+    const label = artifactStatusLabel(facet);
     return {
       content: (
-        <>
-          <ArtifactStatusIcon size={16} status={status} />
-          {ARTIFACT_STATUS_LABELS[status]}
-        </>
+        <UniversalArtifactStatus
+          facet={facet}
+          variant={ArtifactStatusVariant.BulkOption}
+        />
       ),
       id: status,
-      label: ARTIFACT_STATUS_LABELS[status],
+      label,
     };
   });
   const statusById = new Map(
@@ -173,37 +148,26 @@ export function useBulkStatusAction(
       return false;
     }
     const count = rowIds.length;
-    return new Promise<boolean>((resolve) => {
-      batchUpdateStatus.mutate(
-        {
+    return commit({
+      rowIds,
+      selection,
+      mutation: () =>
+        batchUpdateStatus.mutateAsync({
           documentIds: [...rowIds],
           status,
           surface: ArtifactStatusEditSurface.Bulk,
-        },
-        {
-          onSuccess: (response: BatchMutationResponse) => {
-            const outcome = batchMutationSelectionOutcome(
-              response.results,
-              rowIds
-            );
-            if (outcome.failureCode) {
-              selection.retain(outcome.failedIds);
-              toast.error(BATCH_ITEM_FAILURE_MESSAGE[outcome.failureCode]);
-              resolve(false);
-              return;
-            }
-            toast.success(
-              `Updated ${count} ${count === 1 ? "item" : "items"} to ${option.label}`
-            );
-            selection.clear();
-            resolve(true);
-          },
-          onError: (error) => {
-            toast.error(statusUpdateErrorMessage(error, count, option.label));
-            resolve(false);
-          },
-        }
-      );
+        }),
+      successMessage: (applied) =>
+        bulkFieldUpdatedMessage(applied, option.label),
+      partialMessage: (applied, failed) =>
+        bulkFieldPartialMessage(applied, failed, option.label),
+      errorMessage: (error) =>
+        statusUpdateErrorMessage(error, count, option.label),
+      undo: {
+        kind: BULK_FIELD_UNDO_KIND.status,
+        priorById: new Map(selectedRows.map((row) => [row.id, row.status])),
+        value: status,
+      },
     });
   }
 
@@ -219,13 +183,19 @@ export function useBulkStatusAction(
     id: BULK_STATUS_ACTION_ID,
     isPending: batchUpdateStatus.isPending,
     kind: "picker",
-    // ISS-10161: bulk status is non-destructive and so IS undoable under the
-    // 2026-09-16 ruling — the undo is simply not built yet. Declared as the gap
-    // it is rather than sharing a value with a destructive action.
-    undo: TableBulkActionUndo.NotImplemented,
+    undo: TableBulkActionUndo.Supported,
     label: BULK_STATUS_ACTION_LABEL,
     onSelect: select,
     options,
+    railRender: ({ selectOption }) => (
+      <TableBulkActionMenu
+        disabled={batchUpdateStatus.isPending}
+        icon={<ArrowRightLeftIcon className="h-4 w-4" />}
+        label={BULK_STATUS_ACTION_LABEL}
+        options={options}
+        selectOption={selectOption}
+      />
+    ),
     render: ({ selectOption }) => (
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
@@ -239,7 +209,7 @@ export function useBulkStatusAction(
             {BULK_STATUS_ACTION_LABEL}
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="center">
+        <DropdownMenuContent align="center" data-preserve-artifact-selection="">
           {options.map((option) => (
             <DropdownMenuItem
               key={option.id}
@@ -284,7 +254,6 @@ function allowedBulkStatuses(
 }
 
 export const BULK_STATUS_ACTION_ID = "bulk-status";
-const BULK_STATUS_ACTION_LABEL = "Change Status";
 
 export function statusUpdateErrorMessage(
   error: unknown,

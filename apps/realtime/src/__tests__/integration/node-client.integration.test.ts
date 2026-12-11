@@ -35,7 +35,6 @@ const TYPE = "comment.created";
 const GRANTS: Grant[] = [
   { pattern: `comments:${ORG_A}:*`, access: GrantAccess.Read },
 ];
-/** Short, so the drain hint's `afterMs` stays inside the test timeout. */
 const DRAIN_WINDOW_MS = "2000";
 
 const clients: RealtimeClient[] = [];
@@ -45,11 +44,6 @@ let api: pg.Client | undefined;
 let a: HarnessInstance;
 let b: HarnessInstance;
 
-/**
- * PLN-2106 step 7 (ISS-11211 AC 6): `@repo/realtime-client` as the desktop
- * main process hosts it, under Node with the real socket.io-client, against
- * two real instances on a real Postgres and Redis.
- */
 describe.skipIf(!(integrationListener && integrationRedisUrl))(
   "the realtime client under Node against real instances",
   () => {
@@ -137,7 +131,6 @@ describe.skipIf(!(integrationListener && integrationRedisUrl))(
   }
 );
 
-/** A Node client on `url`, joined to `DOC`. */
 function startConsumer(url: string) {
   const client = createSocketIoRealtimeClient({
     url,
@@ -175,10 +168,6 @@ function startConsumer(url: string) {
   };
 }
 
-/**
- * Plays the load balancer in front of the service: one URL, each new TCP
- * connection forwarded to whichever instance `target()` names then.
- */
 async function startBalancer(target: () => HarnessInstance): Promise<string> {
   const open = new Set<Socket>();
   const server = createServer((inbound) => {

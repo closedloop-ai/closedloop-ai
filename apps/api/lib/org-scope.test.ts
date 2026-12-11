@@ -15,7 +15,6 @@ describe("resolveOrgScope", () => {
     const result = resolveOrgScope(ORG_A, entity);
 
     expect(result.outcome).toBe(OrgScopeOutcome.Owned);
-    // Narrowed non-null on the Owned branch — no re-check needed.
     if (isOrgScopeOwned(result)) {
       expect(result.value).toBe(entity);
       expect(result.value.id).toBe("branch-1");

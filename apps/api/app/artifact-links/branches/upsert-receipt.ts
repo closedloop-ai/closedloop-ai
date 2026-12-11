@@ -5,13 +5,6 @@ import {
 import type { BranchUpsertWrite } from "@/app/branches/branch-service";
 import type { OperationReceiptWrite } from "@/lib/operation-receipts/operation-receipt-writer";
 
-/**
- * ISS-12552 (PRD-800 "An update or saved version that changes no
- * content and no persisted field is a no-op"): a new branch is a committed
- * create naming it; an upsert that moved a persisted field is a committed
- * field update naming those fields; only an upsert that moved nothing is a
- * no-op.
- */
 export function branchUpsertReceiptWrite(
   branch: Pick<BranchUpsertWrite, "id" | "created" | "changedFields">
 ): OperationReceiptWrite {

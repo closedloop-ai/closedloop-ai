@@ -1,12 +1,3 @@
-/**
- * @file sqlite-cov-iss11283-facade.test.ts
- * @description ISS-11283: facade closures on the object `openSqliteAgentDatabase`
- * returns that no other suite drives through the facade itself —
- *   - `claudeCodeOtel.persistSignals` naming a rejected signal that carries no
- *     `type` at all (a process-boundary payload the parameter type forbids);
- *   - the importer's `onPostImport` hook, which captures repo identity for a
- *     session whose cwd is a git work tree, and logs a capture that fails.
- */
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -55,8 +46,6 @@ describe("SqliteAgentDatabase facade closures (ISS-11283)", () => {
       observedAt: BOOT_NOW,
       costUsd: 0.25,
     };
-    // An IPC payload is not bound by the parameter type: drop the
-    // discriminant the persister's warning reads the signal type from.
     Reflect.deleteProperty(signal, "type");
 
     const summary = await database.claudeCodeOtel.persistSignals([signal]);

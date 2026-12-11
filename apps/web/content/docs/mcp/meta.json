@@ -3,14 +3,18 @@
   "pages": [
     "introduction",
     "documents",
-    "artifact-links",
+    "versions",
+    "attachments",
+    "threads",
     "projects",
+    "artifact-links",
+    "branch-artifacts",
     "tags",
     "search",
-    "agent-sessions",
-    "agent-components",
-    "threads",
     "users",
-    "status"
+    "status",
+    "audit-ledger",
+    "agent-sessions",
+    "agent-components"
   ]
 }

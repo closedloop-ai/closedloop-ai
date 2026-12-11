@@ -15,12 +15,6 @@ import {
   withErrorHandling,
 } from "./tool-utils.js";
 
-/**
- * Build the move request body, enforcing the position/reference pairing the
- * API expects: `before` / `after` require a reference artifact; `top` /
- * `bottom` must not carry one. Artifact identifiers pass through as-is —
- * slug-or-UUID resolution is the move endpoint's responsibility.
- */
 function buildMoveRequest(input: {
   artifactId: string;
   position: MovePosition;
@@ -49,11 +43,6 @@ function buildMoveRequest(input: {
   return { artifactId, position, referenceArtifactId };
 }
 
-/**
- * Register the move-artifact tool: reorder a root artifact within its
- * project's stack rank (PRD-421 / PLN-755). Calls
- * `POST /projects/:id/artifacts/move`. Requires write scope.
- */
 export function registerMoveArtifact(
   server: McpServer,
   apiClient: ApiClient

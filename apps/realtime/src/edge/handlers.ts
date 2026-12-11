@@ -36,7 +36,6 @@ import {
 
 type FailureAck = { ok: false; code: RealtimeErrorCodeValue };
 
-/** The contract declares no leave ack; a leave only ever succeeds or is malformed. */
 export type LeaveAck = { ok: true } | FailureAck;
 
 export type HandlerOptions = {
@@ -45,12 +44,6 @@ export type HandlerOptions = {
   revocations: Revocations;
 };
 
-/**
- * `rt:join`, `rt:leave` and `rt:refresh`. Each validates its payload against
- * the contract schema and always acknowledges; a malformed payload is acked
- * `internal`, and a client that sent no ack callback is tolerated. Any other
- * event has no listener and is ignored, socket.io's default.
- */
 export function registerHandlers(
   socket: RealtimeSocket,
   state: ConnectionState,
@@ -62,9 +55,6 @@ export function registerHandlers(
   onAckedEvent(socket, RealtimeEvent.Leave, (payload) =>
     handleLeave(socket, payload)
   );
-  // Verification is asynchronous, so a later refresh can finish first.
-  // Applying refreshes in arrival order keeps the newest token's claims and
-  // expiry in force.
   let refreshes: Promise<unknown> = Promise.resolve();
   onAckedEvent(socket, RealtimeEvent.Refresh, (payload) => {
     const refreshed = refreshes.then(() =>
@@ -102,12 +92,6 @@ function handleLeave(socket: RealtimeSocket, payload: unknown): LeaveAck {
   leaveChannel(socket, parsed.data.channel);
   return { ok: true };
 }
-/**
- * Swaps the socket's claims for a freshly verified token, then leaves every
- * joined channel the new grants no longer cover. A token for a different
- * organization or user is refused `forbidden`: a refresh renews a session, it
- * never changes whose session it is.
- */
 async function handleRefresh(
   socket: RealtimeSocket,
   state: ConnectionState,
@@ -139,11 +123,6 @@ async function handleRefresh(
 
 type Ack = (response: unknown) => void;
 
-/**
- * socket.io passes the ack callback last. A client that sends a callback and
- * no payload makes the callback the only argument, which reads as a missing
- * payload rather than a payload.
- */
 function onAckedEvent(
   socket: RealtimeSocket,
   event: string,
@@ -170,7 +149,6 @@ function onAckedEvent(
   });
 }
 
-/** Also the answer to a handler that throws: `internal` is the only honest code. */
 const MALFORMED_PAYLOAD_ACK: FailureAck = {
   ok: false,
   code: RealtimeErrorCode.Internal,

@@ -1,0 +1,250 @@
+import { RetiredFeatureFlag } from "../../types/retired-feature-flags.ts";
+
+export const INBOX_ACTOR_FLAG = RetiredFeatureFlag.InboxNotificationActor;
+export const INBOX_COMPLETE_SURFACE_FLAG =
+  RetiredFeatureFlag.InboxCompleteSurface;
+export const DOCUMENTS_INDEX_SUMMARY_CARDS_FLAG_KEY =
+  RetiredFeatureFlag.DocumentsIndexSummaryCards;
+export const PROJECTS_FILTER_SORT_MODEL_FLAG_KEY =
+  RetiredFeatureFlag.ProjectsFilterSortModel;
+export const SESSION_TIMELINE_LEGEND_FLAG_KEY =
+  RetiredFeatureFlag.SessionTimelineLegend;
+export const BRANCHES_LINKED_SESSION_CHIPS_FLAG_KEY =
+  RetiredFeatureFlag.BranchesLinkedSessionChips;
+export const INSIGHTS_LOC_TERMINOLOGY_FLAG_KEY =
+  RetiredFeatureFlag.InsightsLocTerminology;
+export const GUIDED_ONBOARDING_FIRST_RUN_FLAG_KEY =
+  RetiredFeatureFlag.GuidedOnboardingFirstRun;
+export const WEB_FRONTEND_CAPTURE_FLAG_KEY =
+  RetiredFeatureFlag.WebFrontendCapture;
+export const UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY =
+  RetiredFeatureFlag.UniversalArtifactStatus;
+export const DOCUMENTS_CREATE_FAILURE_RECOVERY_FLAG_KEY =
+  RetiredFeatureFlag.DocumentsCreateFailureRecovery;
+export const SESSION_TRANSCRIPT_LOAD_MORE_EVENTS_FLAG_KEY =
+  RetiredFeatureFlag.SessionTranscriptLoadMoreEvents;
+export const PUBLIC_GITHUB_REPOS_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.PublicGithubRepos;
+export const BRANCHES_PINNED_NAME_COLUMN_FLAG_KEY =
+  RetiredFeatureFlag.BranchesPinnedNameColumn;
+export const SESSIONS_ARTIFACT_TAGS_FLAG_KEY =
+  RetiredFeatureFlag.SessionsArtifactTags;
+export const AGENTS_INVOCATIONS_DEDUPE_FLAG_KEY =
+  RetiredFeatureFlag.AgentsInvocationsDedupe;
+export const BRANCHES_COLUMN_REGISTRY_FLAG_KEY =
+  RetiredFeatureFlag.BranchesColumnRegistry;
+export const ARTIFACT_STATUS_LABEL_HONESTY_FLAG_KEY =
+  RetiredFeatureFlag.ArtifactStatusLabelHonesty;
+export const SESSION_TIMELINE_COVERAGE_DISCLOSURE_FLAG_KEY =
+  RetiredFeatureFlag.SessionTimelineCoverageDisclosure;
+export const AGENTS_DEFAULT_SORT_USAGE_FLAG_KEY =
+  RetiredFeatureFlag.AgentsDefaultSortUsage;
+export const BRANCH_TRACE_PARTIAL_SESSION_FLAG_KEY =
+  RetiredFeatureFlag.BranchTracePartialSession;
+export const GITHUB_BRAND_MARK_FILLED_FLAG_KEY =
+  RetiredFeatureFlag.GithubBrandMarkFilled;
+export const WORKSPACE_MENU_INVITE_ENTRY_FLAG_KEY =
+  RetiredFeatureFlag.WorkspaceMenuInviteEntry;
+export const AGENT_OPS_COMPLETE_SURFACE_FLAG_KEY =
+  RetiredFeatureFlag.AgentOpsCompleteSurface;
+export const SESSION_TOUCHED_BRANCHES_FLAG_KEY =
+  RetiredFeatureFlag.SessionTouchedBranches;
+export const BRANCHES_PARTIAL_COHORT_METRICS_FLAG_KEY =
+  RetiredFeatureFlag.BranchesPartialCohortMetrics;
+export const SESSIONS_COMMENT_COUNT_TAG_FLAG_KEY =
+  RetiredFeatureFlag.SessionsCommentCountTag;
+export const DESKTOP_SESSION_REPLAY_FLAG_KEY =
+  RetiredFeatureFlag.DesktopSessionReplay;
+export const AGENTS_BRANCH_USAGE_SIGNAL_STATES_FLAG_KEY =
+  RetiredFeatureFlag.AgentsBranchUsageSignalStates;
+export const SESSIONS_FOCUS_RESTORATION_FLAG_KEY =
+  RetiredFeatureFlag.SessionsFocusRestoration;
+export const ONE_LABEL_PER_METRIC_FLAG_KEY =
+  RetiredFeatureFlag.OneLabelPerMetric;
+export const SESSIONS_SUMMARY_HONEST_LOADING_FLAG_KEY =
+  RetiredFeatureFlag.SessionsSummaryHonestLoading;
+export const BRANCHES_LISTING_LOADING_PARITY_FLAG_KEY =
+  RetiredFeatureFlag.BranchesListingLoadingParity;
+export const BRANCHES_SUMMARY_HONEST_LOADING_FLAG_KEY =
+  RetiredFeatureFlag.BranchesSummaryHonestLoading;
+export const ARTIFACT_PRIORITY_UNSET_FLAG_KEY =
+  RetiredFeatureFlag.ArtifactPriorityUnset;
+export const BRANCHES_PARTIAL_COHORT_METRICS_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.BranchesPartialCohortMetrics;
+export const BRANCHES_LISTING_LOADING_PARITY_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.BranchesListingLoadingParity;
+export const BRANCHES_SUMMARY_HONEST_LOADING_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.BranchesSummaryHonestLoading;
+export const TRANSCRIPT_DOWNLOAD_PROGRESS_FLAG =
+  RetiredFeatureFlag.TranscriptDownloadProgress;
+export const OTHER_CHECKED_FLAG = RetiredFeatureFlag.ArtifactTags;
+export const BRANCHES_PINNED_NAME_COLUMN_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.BranchesPinnedNameColumn;
+export const SESSIONS_COMMENT_COUNT_TAG_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.SessionsCommentCountTag;
+export const SESSIONS_ARTIFACT_TAGS_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.SessionsArtifactTags;
+export const SESSIONS_FOCUS_RESTORATION_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.SessionsFocusRestoration;
+export const DOCUMENTS_CREATE_FAILURE_RECOVERY_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.DocumentsCreateFailureRecovery;
+export const SESSIONS_OWNER_SCOPE_CHIP_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.SessionsOwnerScopeChip;
+export const AGENTS_DEFAULT_SORT_USAGE_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.AgentsDefaultSortUsage;
+export const METRIC_DELTA_NEUTRAL_PILL_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.MetricDeltaNeutralPill;
+export const METRIC_CARD_HIDE_UNAVAILABLE_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.MetricCardHideUnavailable;
+export const LABS_NAV_SECTION_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.LabsNavSection;
+export const SESSIONS_SUMMARY_HONEST_LOADING_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.SessionsSummaryHonestLoading;
+export const SESSION_TIMELINE_LEGEND_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.SessionTimelineLegend;
+export const ARTIFACT_STATUS_LABEL_HONESTY_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.ArtifactStatusLabelHonesty;
+export const AGENTS_INVOCATIONS_DEDUPE_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.AgentsInvocationsDedupe;
+export const SESSION_TIMELINE_COVERAGE_DISCLOSURE_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.SessionTimelineCoverageDisclosure;
+export const BRANCHES_LINKED_SESSION_CHIPS_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.BranchesLinkedSessionChips;
+export const SESSIONS_ACTIVE_ROW_REFETCH_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.SessionsActiveRowRefetch;
+export const SESSION_TOUCHED_BRANCHES_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.SessionTouchedBranches;
+export const GRID_TABLE_V2_NUMBER_CELL_ALIGN_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.GridTableV2NumberCellAlign;
+export const ARTIFACT_TAGS_FEATURE_FLAG_KEY = RetiredFeatureFlag.ArtifactTags;
+export const ARTIFACT_PRIORITY_SURFACES_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.ArtifactPrioritySurfaces;
+export const AGENT_OPS_COMPLETE_SURFACE_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.AgentOpsCompleteSurface;
+export const BRANCH_TRACE_PARTIAL_SESSION_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.BranchTracePartialSession;
+export const AGENTS_BRANCH_USAGE_SIGNAL_STATES_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.AgentsBranchUsageSignalStates;
+export const SESSION_TRANSCRIPT_LOAD_MORE_EVENTS_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.SessionTranscriptLoadMoreEvents;
+export const GRID_PREFERENCE_SERVER_PERSISTENCE_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.GridPreferencesServerPersistence;
+export const INBOX_NOTIFICATION_ACTOR_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.InboxNotificationActor;
+export const INBOX_COMPLETE_SURFACE_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.InboxCompleteSurface;
+export const PACKS_DETAIL_ROUTE_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.PacksDetailRoute;
+export const GITHUB_BRAND_MARK_FILLED_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.GithubBrandMarkFilled;
+export const BRANCHES_COLUMN_REGISTRY_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.BranchesColumnRegistry;
+export const DOCUMENTS_INDEX_SUMMARY_CARDS_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.DocumentsIndexSummaryCards;
+export const ARTIFACT_DETAIL_SHELL_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.ArtifactDetailShell;
+export const EXPECTED_TAGS_FLAG_KEY = RetiredFeatureFlag.ArtifactTags;
+export const ARTIFACT_TAGS_FLAG = RetiredFeatureFlag.ArtifactTags;
+export const DESKTOP_SESSIONS_COMMENT_COUNT_TAG_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.SessionsCommentCountTag;
+export const DESKTOP_BRANCHES_PINNED_NAME_COLUMN_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.BranchesPinnedNameColumn;
+export const DESKTOP_AGENTS_INVOCATIONS_DEDUPE_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.AgentsInvocationsDedupe;
+export const DESKTOP_SESSIONS_SUMMARY_HONEST_LOADING_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.SessionsSummaryHonestLoading;
+export const DESKTOP_BRANCHES_SUMMARY_HONEST_LOADING_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.BranchesSummaryHonestLoading;
+export const DESKTOP_SESSION_TIMELINE_COVERAGE_DISCLOSURE_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.SessionTimelineCoverageDisclosure;
+export const DESKTOP_SESSION_TOUCHED_BRANCHES_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.SessionTouchedBranches;
+export const DESKTOP_METRIC_DELTA_NEUTRAL_PILL_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.MetricDeltaNeutralPill;
+export const DESKTOP_AGENTS_DEFAULT_SORT_USAGE_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.AgentsDefaultSortUsage;
+export const LEGEND_FLAG_KEY = RetiredFeatureFlag.SessionTimelineLegend;
+export const INVOCATIONS_DEDUPE_FLAG_KEY =
+  RetiredFeatureFlag.AgentsInvocationsDedupe;
+export const TOUCHED_BRANCHES_FLAG_KEY =
+  RetiredFeatureFlag.SessionTouchedBranches;
+export const SECOND_FLAG = RetiredFeatureFlag.ArtifactTags;
+export const CHART_DISTINGUISHABLE_SERIES_FLAG =
+  RetiredFeatureFlag.ChartDistinguishableSeries;
+export const AGENTS_DETAIL_HONESTY_FLAG_KEY =
+  RetiredFeatureFlag.AgentsDetailHonesty;
+export const DOCUMENTS_INDEX_SERVER_SEARCH_FLAG_KEY =
+  RetiredFeatureFlag.DocumentsIndexServerSearch;
+export const SESSION_TOKENS_RECORDED_HONESTY_FLAG_KEY =
+  RetiredFeatureFlag.SessionTokensRecordedHonesty;
+export const SESSION_TRANSCRIPT_NEVER_EXPECTED_FLAG_KEY =
+  RetiredFeatureFlag.SessionTranscriptNeverExpected;
+export const CUSTOM_FIELD_EDITOR_CONTRACTS_FLAG_KEY =
+  RetiredFeatureFlag.CustomFieldEditorContracts;
+export const INSIGHTS_SPEND_OUTCOME_FLAG_KEY =
+  RetiredFeatureFlag.InsightsSpendOutcome;
+export const SESSION_TRACE_IDLE_ROWS_FLAG_KEY =
+  RetiredFeatureFlag.SessionTraceIdleRows;
+export const CHART_DISTINGUISHABLE_SERIES_FLAG_KEY =
+  RetiredFeatureFlag.ChartDistinguishableSeries;
+export const SESSION_LAUNCH_ATTRIBUTION_FLAG_KEY =
+  RetiredFeatureFlag.SessionLaunchAttribution;
+export const ARTIFACT_CELL_PRIMITIVES_FLAG_KEY =
+  RetiredFeatureFlag.ArtifactCellPrimitives;
+export const SESSION_CLAUDE_REPORTED_COST_FLAG_KEY =
+  RetiredFeatureFlag.SessionClaudeReportedCost;
+export const CUSTOM_FIELD_SESSION_BRANCH_ENTITY_TYPES_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.CustomFieldSessionBranchEntityTypes;
+export const DOCUMENTS_INDEX_SERVER_SEARCH_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.DocumentsIndexServerSearch;
+export const INSIGHTS_SPEND_OUTCOME_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.InsightsSpendOutcome;
+export const METRIC_DELTA_UNIFIED_PILL_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.MetricDeltaUnifiedPill;
+export const CHART_DISTINGUISHABLE_SERIES_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.ChartDistinguishableSeries;
+export const AGENTS_DETAIL_HONESTY_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.AgentsDetailHonesty;
+export const SESSION_CLAUDE_REPORTED_COST_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.SessionClaudeReportedCost;
+export const SESSION_LAUNCH_ATTRIBUTION_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.SessionLaunchAttribution;
+export const SESSION_TOKENS_RECORDED_HONESTY_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.SessionTokensRecordedHonesty;
+export const SESSION_TRACE_IDLE_ROWS_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.SessionTraceIdleRows;
+export const SESSION_TRANSCRIPT_NEVER_EXPECTED_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.SessionTranscriptNeverExpected;
+export const ARTIFACT_CELL_PRIMITIVES_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.ArtifactCellPrimitives;
+export const RELATED_SESSIONS_FIELD_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.RelatedSessionsField;
+export const DASHBOARD_DEFERRED_FIRST_PAINT_READS_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.DashboardDeferredFirstPaintReads;
+export const CUSTOM_FIELD_EDITOR_CONTRACTS_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.CustomFieldEditorContracts;
+export const DESKTOP_ARTIFACT_CELL_PRIMITIVES_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.ArtifactCellPrimitives;
+export const DESKTOP_CUSTOM_FIELD_EDITOR_CONTRACTS_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.CustomFieldEditorContracts;
+export const DESKTOP_SESSION_CLAUDE_REPORTED_COST_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.SessionClaudeReportedCost;
+export const DESKTOP_SESSION_LAUNCH_ATTRIBUTION_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.SessionLaunchAttribution;
+export const DESKTOP_SESSION_TOKENS_RECORDED_HONESTY_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.SessionTokensRecordedHonesty;
+export const DESKTOP_SESSION_TRACE_IDLE_ROWS_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.SessionTraceIdleRows;
+export const DESKTOP_SESSION_TRANSCRIPT_NEVER_EXPECTED_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.SessionTranscriptNeverExpected;
+export const DESKTOP_METRIC_DELTA_UNIFIED_PILL_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.MetricDeltaUnifiedPill;
+export const DESKTOP_INSIGHTS_SPEND_OUTCOME_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.InsightsSpendOutcome;
+export const DESKTOP_CHART_DISTINGUISHABLE_SERIES_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.ChartDistinguishableSeries;
+export const DESKTOP_AGENTS_DETAIL_HONESTY_FEATURE_FLAG_KEY =
+  RetiredFeatureFlag.AgentsDetailHonesty;
+export const DETAIL_HONESTY_FLAG_KEY = RetiredFeatureFlag.AgentsDetailHonesty;
+export const TOKENS_HONESTY_FLAG_KEY =
+  RetiredFeatureFlag.SessionTokensRecordedHonesty;

@@ -1,20 +1,3 @@
-/**
- * PRD-532 §5.5 (PR-K / M8) security coverage for the session-authenticated
- * DESKTOP_MANAGED key provisioning service.
- *
- * Only the auth boundary and the external collaborators (session lookup, PoP
- * verification, the shared mint) are mocked — the handler's own org-scoping,
- * device-key binding, and error mapping run for real. Verifies:
- *  - authenticated desktop session → mints a DESKTOP_MANAGED key bound to the
- *    session's device key, scoped to the session's org (never the request body)
- *  - a mismatched device pubkey, missing live session, or rejected PoP → 403
- *    (fails closed, no mint)
- *  - a non-desktop-session identity → 403
- *  - input validation (bad gateway id / missing pubkey) → 400
- *  - rotation conflict → 409; underlying failure → 500
- *  - the shared rotateDesktopManagedKey is reused (no parallel mint) with the
- *    org/user taken from the session
- */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -90,8 +73,6 @@ async function bodyOf(response: Response): Promise<Record<string, unknown>> {
 describe("handleManagedKeyProvision", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    // Default happy path: the supplied PEM normalizes to a stable value that
-    // matches the session's bound key, PoP passes, and the mint succeeds.
     mocks.normalizeEd25519SpkiPublicKeyPem.mockImplementation((pem: string) =>
       pem === DEVICE_PEM || pem === NORMALIZED_PEM ? NORMALIZED_PEM : null
     );
@@ -125,7 +106,6 @@ describe("handleManagedKeyProvision", () => {
       gatewayId: GATEWAY_ID,
     });
 
-    // Reuses the shared mint with org/user from the SESSION, not the body.
     expect(mocks.rotateDesktopManagedKey).toHaveBeenCalledTimes(1);
     expect(mocks.rotateDesktopManagedKey).toHaveBeenCalledWith({
       organizationId: "org-1",
@@ -133,7 +113,6 @@ describe("handleManagedKeyProvision", () => {
       gatewayId: GATEWAY_ID,
       boundPublicKey: NORMALIZED_PEM,
     });
-    // Session lookup is org-scoped to the authenticated identity.
     expect(mocks.findActiveDeviceSession).toHaveBeenCalledWith({
       userId: "user-1",
       organizationId: "org-1",
@@ -170,7 +149,6 @@ describe("handleManagedKeyProvision", () => {
       gatewayId: GATEWAY_ID,
       boundPublicKey: "a-different-bound-key",
     });
-    // The different bound key normalizes to something other than NORMALIZED_PEM.
     mocks.normalizeEd25519SpkiPublicKeyPem.mockImplementation((pem: string) => {
       if (pem === DEVICE_PEM) {
         return NORMALIZED_PEM;

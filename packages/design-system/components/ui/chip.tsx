@@ -4,10 +4,6 @@ import { cva, type VariantProps } from "class-variance-authority";
 
 import { cn } from "@closedloop-ai/design-system/lib/utils";
 
-// The focus treatment every chip-shaped control shares. Exported because a few
-// hand-rolled pills outside this component need to match it exactly (the
-// Insights "No comparison" delta chip is one), and a focus ring copied by hand
-// drifts the first time this one changes. Import it rather than retyping it.
 const CHIP_FOCUS_RING_CLASS =
   "focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] outline-none"
 

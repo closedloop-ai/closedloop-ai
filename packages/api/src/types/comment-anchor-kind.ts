@@ -3,7 +3,6 @@ export const CommentAnchorKind = {
   Text: "text",
   Trace: "trace",
   Code: "code",
-  /** Reserved for prototype annotations: it validates, but no source policy allows it yet. */
   Prototype: "prototype",
 } as const;
 export type CommentAnchorKind =

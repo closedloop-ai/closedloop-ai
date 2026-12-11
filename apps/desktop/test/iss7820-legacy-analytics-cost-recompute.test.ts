@@ -1,18 +1,3 @@
-/**
- * @file iss7820-legacy-analytics-cost-recompute.test.ts
- * @description ISS-7820 review (davetho): the boot pass that converges an
- * UPGRADED install onto the widened `session_analytics.est_cost`.
- *
- * Migration 0072 copies every legacy value across verbatim on purpose — it
- * cannot know which zeros were real — so an install that upgrades keeps its
- * pre-fix confident numbers. `backfillSessionAnalytics` cannot heal them: it
- * anti-joins on a MISSING analytics row, and an upgraded store has one for every
- * session. Without this pass a completed session keeps the wrong figure forever.
- *
- * The fixture seeds the three states directly into `session_analytics`, exactly
- * as the migration would leave them, and asserts the pass moves the two the new
- * derivation calls "unknown" while leaving the real total alone.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -26,11 +11,8 @@ import { openTestPrisma } from "./prisma-test-utils.js";
 type SqliteDb = Awaited<ReturnType<typeof openSqliteAgentDatabase>>;
 
 const NOW = "2026-08-20T12:00:00.000Z";
-/** The web-search line item ALONE, which the ticket measured on a $0.04753625 session. */
 const LEGACY_PARTIAL_COST = 0.03;
-/** "$0.00 with nothing priced and no web search" — indistinguishable from a real zero. */
 const LEGACY_AMBIGUOUS_ZERO = 0;
-/** A fully priced window's real total; this one must not move. */
 const PRICED_COST = 1.25;
 
 test("the pass nulls the legacy costs the new derivation calls unknown", async () => {
@@ -47,12 +29,8 @@ test("the pass nulls the legacy costs the new derivation calls unknown", async (
     await recomputeLegacySessionAnalyticsCost(db.prisma, (m) => logs.push(m));
 
     assert.deepEqual(await readEstCosts(db), {
-      // Half its token_usage window is unpriced — the stored 0.03 was the web
-      // search line item alone, and the column can now say so.
       "sess-ambiguous-zero": null,
       "sess-partly-priced": null,
-      // Fully priced with a real total: untouched, which is what keeps a genuine
-      // figure distinguishable from an absent one.
       "sess-priced": PRICED_COST,
     });
     assert.ok(
@@ -87,16 +65,6 @@ test("the pass is convergent — a second run selects nothing", async () => {
   }
 });
 
-/*
- * The pass is only a repair if the boot chain actually runs it — a pass nobody
- * calls heals nothing, and deleting its `.then(...)` would leave both tests above
- * green. The fixture here is a session with NO `token_usage` at all and no web
- * search: nothing was measured, so the derivation says "unknown", and no other
- * boot pass selects it (the analytics backfill anti-joins on a MISSING rollup
- * row, the headless recompute needs `is_human = 1`, the imported agent-turn heal
- * needs transcript metadata). Reprice has nothing to price, so the state cannot
- * be reached by any other pass in the chain.
- */
 test("the boot maintenance chain runs the pass", async () => {
   const { db, prisma, close } = await openTestPrisma();
   try {
@@ -178,10 +146,6 @@ const SESSIONS: SeedSession[] = [
   },
 ];
 
-/**
- * An install as migration 0072 leaves it: an analytics row for every session,
- * carrying the value the pre-fix rollup wrote.
- */
 async function seedUpgradedStore(db: SqliteDb): Promise<void> {
   await db.run("DELETE FROM session_analytics");
   for (const session of SESSIONS) {

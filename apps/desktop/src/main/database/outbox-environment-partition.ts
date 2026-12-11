@@ -1,18 +1,3 @@
-/**
- * @file outbox-environment-partition.ts
- * @description ISS-7096: hydration-time maintenance that keeps a
- * multi-environment device's session outbox partitioned by owning environment
- * (successor to ISS-7007's adoption pass). The oracle is the SESSION's stamped
- * identity pair — row ownership proves where a ROW may sync, never which
- * environment a KEY belongs to (pre-M3 pollution makes a key's rows a mixed
- * population). One pass, three moves, nothing hard-dropped: owned rows ADOPT
- * onto the live key (budget restarts), foreign-owned rows PARK under
- * `<lanePrefix>:parked:<owner org>` (inert until their owner signs in),
- * NULL-owner/absent rows are LEFT for the ISS-6168 boot claim. A parked key
- * parses with `:parked` folded into its lane prefix, which keeps it out of the
- * retired-key walk; only the M5 legacy sweep strips the segment so a revision
- * bump re-dispositions old parked partitions instead of stranding them.
- */
 import { OutboxStatus } from "../../shared/sync-lane-contract.js";
 import type { AgentSessionOutboxAdoption } from "../agent-sync/agent-session-sync-source.js";
 import { splitAgentSessionSyncSourceKey } from "../agent-sync/agent-session-sync-source.js";
@@ -24,10 +9,8 @@ import { recordComputeTargetEnvironment } from "./compute-target-environment-sto
 import type { DesktopPrisma } from "./prisma-client.js";
 import { WriteQueueClass } from "./write-queue.js";
 
-/** The key segment that marks a parked partition. */
 export const PARKED_OUTBOX_KEY_SEGMENT = "parked" as const;
 
-/** The parked partition for one owning org under one lane prefix. */
 export function buildParkedOutboxKey(
   lanePrefix: string,
   organizationId: string
@@ -35,7 +18,6 @@ export function buildParkedOutboxKey(
   return `${lanePrefix}:${PARKED_OUTBOX_KEY_SEGMENT}:${organizationId}`;
 }
 
-/** The lane-prefix suffix a parked key parses with (the split folds `:parked` in). */
 const PARKED_LANE_PREFIX_SUFFIX = `:${PARKED_OUTBOX_KEY_SEGMENT}`;
 
 type OutboxRowRef = {
@@ -45,13 +27,6 @@ type OutboxRowRef = {
   attemptCount: number;
   nextAttemptAt: string | null;
   lastError: string | null;
-  /**
-   * ISS-7730: the lane-wide stall clock. Carried because PARKING is storage,
-   * not a verdict — a row mid-stall that is re-keyed must not restart the only
-   * bound its lane-wide failures have, or a repartition silently doubles the
-   * effective ceiling. Adoption deliberately does NOT carry it: that path is a
-   * full budget reset, so a fresh clock is the correct answer there.
-   */
   laneStalledSince: string | null;
   pendingSince: string | null;
   createdAt: string;
@@ -63,17 +38,6 @@ type SessionOwnerRow = {
   organizationId: string | null;
 };
 
-/**
- * The one hydration-time maintenance entry point for the session lane's durable
- * outbox. See the file doc for the three moves. `environmentKey` is the
- * normalized apiOrigin of the ACTIVE saved config (null when unknown — nothing
- * is recorded, everything else still runs).
- *
- * Never throws through to the caller's hydration — the renderer-side
- * orchestrator (`adopt-stranded-outbox-rows.ts`) wraps it — but it also never
- * swallows internally: a failed write aborts the pass with rows still owed, and
- * the next hydration re-attempts.
- */
 export async function sqliteMaintainOutboxEnvironmentPartition(
   prisma: DesktopPrisma,
   sourceKey: string,
@@ -102,18 +66,8 @@ export async function sqliteMaintainOutboxEnvironmentPartition(
     lane.lanePrefix,
     identity.organizationId
   );
-  // cr-81036: ONE distinct-key scan feeds both classifications below — the
-  // retired and legacy walks used to issue the identical query back to back.
   const nonLiveKeys = await readNonLivePendingSourceKeys(prisma, sourceKey);
   const retiredKeys = filterRetiredSourceKeys(nonLiveKeys, lane);
-  // ISS-7096 M5: keys of a SUPERSEDED payload revision — the active lane
-  // prefix extends theirs (`agent_sessions` →
-  // `agent_sessions:monitored_activity_v2`). Their pending rows predate the
-  // revision bump; the first-capable-connection replay re-covers the same
-  // sessions, so a row whose session already has ANY row in the active
-  // revision's keyspace is a superseded duplicate to delete, and the rest
-  // disposition exactly like retired-key rows (the payload is rebuilt from
-  // source at send time, so an adopted legacy enqueue is still deliverable).
   const legacyKeys = filterLegacyRevisionKeys(nonLiveKeys, lane);
   const candidateKeys = [...retiredKeys, ...legacyKeys, parkedKey, sourceKey];
   const candidates = await prisma.client.agentSessionSyncOutbox.findMany({
@@ -175,10 +129,6 @@ export async function sqliteMaintainOutboxEnvironmentPartition(
   };
 }
 
-/**
- * The one classification pass: every candidate row lands in exactly one of
- * adopt / park / superseded-delete / leave. See the file doc for the rules.
- */
 function partitionCandidateRows(input: {
   candidates: OutboxRowRef[];
   owners: Map<string, SessionOwnerRow>;
@@ -202,9 +152,6 @@ function partitionCandidateRows(input: {
       input.legacyKeySet.has(row.sourceKey) &&
       input.supersededIds.has(row.externalSessionId)
     ) {
-      // The active revision already accounts for this session — whatever its
-      // verdict there (pending, parked, dead-lettered, or acked-and-cleared
-      // covered by a newer row), the legacy copy is a duplicate, not owed work.
       superseded.push(row);
       continue;
     }
@@ -217,7 +164,6 @@ function partitionCandidateRows(input: {
       if (row.sourceKey !== input.sourceKey) {
         adoptable.push(row);
       }
-      // Owned rows already under the live key are the lane's normal work.
       continue;
     }
     if (isForeignOwnedSession(owner, input.identity)) {
@@ -232,9 +178,6 @@ function partitionCandidateRows(input: {
       }
       continue;
     }
-    // Locally-absent session or NULL-owner pair: leave in place. Only rows
-    // OUTSIDE the live key are "owed but unmovable" — the live key's own
-    // unstamped rows are normal work, not a decline.
     if (row.sourceKey !== input.sourceKey) {
       declined += 1;
     }
@@ -242,11 +185,6 @@ function partitionCandidateRows(input: {
   return { adoptable, parkable, superseded, declined };
 }
 
-/**
- * Session-lane keys for a device/registration that is no longer the live one.
- * Parked keys never match: their parsed lane prefix carries the `:parked`
- * segment, so the equality below excludes them by construction.
- */
 function filterRetiredSourceKeys(
   keys: readonly string[],
   lane: { lanePrefix: string; computeTargetId: string }
@@ -261,10 +199,6 @@ function filterRetiredSourceKeys(
   });
 }
 
-/**
- * cr-81036: the single distinct-key scan behind both key classifications —
- * every OTHER source key that still holds pending rows.
- */
 async function readNonLivePendingSourceKeys(
   prisma: DesktopPrisma,
   sourceKey: string
@@ -277,17 +211,6 @@ async function readNonLivePendingSourceKeys(
   return rows.map((row) => row.sourceKey);
 }
 
-/**
- * ISS-7096 M5: keys whose lane prefix the ACTIVE lane prefix properly extends
- * — a superseded payload revision of the same source kind. A parked key
- * parses with `:parked` folded into its lane prefix, so the comparison strips
- * that segment first: a superseded revision's parked partition is swept
- * forward on the revision bump — adopted, re-parked under the active prefix,
- * or deleted as superseded — rather than stranded forever (cr-81036). A
- * CURRENT-revision parked key strips back to the active prefix itself and
- * stays excluded. When the active lane IS the base revision there is nothing
- * to match.
- */
 function filterLegacyRevisionKeys(
   keys: readonly string[],
   lane: { lanePrefix: string; computeTargetId: string }
@@ -307,11 +230,6 @@ function filterLegacyRevisionKeys(
   });
 }
 
-/**
- * Which of `sessionIds` already have ANY outbox row (any status) in the ACTIVE
- * revision's keyspace — a live/retired target key or a parked partition, all of
- * which start with the active lane prefix.
- */
 async function readActiveRevisionCoverage(
   prisma: DesktopPrisma,
   activeLanePrefix: string,
@@ -332,12 +250,6 @@ async function readActiveRevisionCoverage(
   return covered;
 }
 
-/**
- * ISS-7096 M5: the one deliberate deletion this module performs, scoped to the
- * exact `(key, id)` pairs proved superseded, `pending` only. Everything else
- * in this module re-keys; nothing is ever deleted without active-revision
- * coverage standing in for it.
- */
 async function deleteSupersededRows(
   prisma: DesktopPrisma,
   superseded: OutboxRowRef[]
@@ -370,22 +282,10 @@ async function deleteSupersededRows(
   );
 }
 
-/**
- * cr-81036: every unbounded id list that reaches an `IN (...)` in this module
- * is chunked — a first-launch backfill can put thousands of pending rows under
- * the live key, and an unchunked list risks libSQL's bind-variable ceiling.
- * The pass degrades to more queries, never to a bind-parameter error.
- */
 const ID_CHUNK_SIZE = 400;
 
-/** The serialized-write-turn client `DesktopPrisma.write` hands its callback. */
 type OutboxWriteClient = Parameters<Parameters<DesktopPrisma["write"]>[0]>[0];
 
-/**
- * Delete every source copy of every parked id — batched per origin key,
- * `pending` only, so an in-flight transition or a dead-letter verdict is
- * never swept.
- */
 async function deletePendingSourceCopies(
   client: OutboxWriteClient,
   rows: OutboxRowRef[]
@@ -417,7 +317,6 @@ function chunkForBind<T>(items: readonly T[]): T[][] {
   return chunks;
 }
 
-/** Owner pairs for `ids`; an absent session simply has no entry. */
 async function readSessionOwners(
   prisma: DesktopPrisma,
   ids: string[]
@@ -435,7 +334,6 @@ async function readSessionOwners(
   return owners;
 }
 
-/** ONE row per session id, oldest `createdAt` first — ISS-7007's tie-break. */
 function dedupeOldestPerSession(
   rows: OutboxRowRef[]
 ): Map<string, OutboxRowRef> {
@@ -448,13 +346,6 @@ function dedupeOldestPerSession(
   return byId;
 }
 
-/**
- * ISS-7007's adoption write, verbatim in shape: read the live key INSIDE the
- * serialized write callback, insert only ids it does not already know (a
- * dead-letter there stays decided), then delete every source copy — including
- * the `alreadyLive` duplicates, whose retired copy duplicates a decision the
- * live lane already made. Budget restarts on adoption.
- */
 async function adoptRows(
   prisma: DesktopPrisma,
   sourceKey: string,
@@ -508,8 +399,6 @@ async function adoptRows(
           },
         });
       }
-      // After BOTH statements: a throw above must report nothing rather than a
-      // move that did not happen.
       adoptedIds = inserts.map((row) => row.externalSessionId);
     },
     undefined,
@@ -518,12 +407,6 @@ async function adoptRows(
   return adoptedIds;
 }
 
-/**
- * Re-key foreign-owned rows into their owning org's parked partition. Same
- * insert-then-delete crash discipline as adoption; a crash between the two
- * leaves a duplicate the NEXT pass deletes at its `alreadyParked` skip. The
- * row's budget and history travel with it — parking is storage, not a verdict.
- */
 async function parkRows(
   prisma: DesktopPrisma,
   parkable: Map<string, OutboxRowRef[]>
@@ -561,9 +444,6 @@ async function parkRows(
               attemptCount: row.attemptCount,
               nextAttemptAt: row.nextAttemptAt,
               lastError: row.lastError,
-              // ISS-7730: history travels with the row, per this function's
-              // contract; dropping it would hand the parked copy a fresh 24h
-              // ceiling it has not earned.
               laneStalledSince: row.laneStalledSince,
               pendingSince: row.pendingSince,
               createdAt: row.createdAt,

@@ -1,4 +1,3 @@
-// Mock for @clerk/nextjs/server in tests
 export const auth = () =>
   Promise.resolve({ userId: null as string | null, getToken: () => null });
 

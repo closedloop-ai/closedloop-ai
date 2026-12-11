@@ -1,29 +1,15 @@
-// @vitest-environment jsdom
-
 import { DOCUMENT_FRAGMENT_FIELD } from "@repo/document-schema/collaboration-field";
-import { describe, expect, it, vi } from "vitest";
-import {
-  findExtension,
-  resolveLiveblocksExtensions,
-} from "./support/liveblocks-extension-harness";
+import { describe, expect, it } from "vitest";
 
-vi.mock("@liveblocks/react", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  ...(await import("./support/liveblocks-extension-harness"))
-    .liveblocksReactOverrides,
-}));
-
-vi.mock("@liveblocks/react/_private", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  ...(await import("./support/liveblocks-extension-harness"))
-    .liveblocksReactPrivateOverrides,
-}));
+/**
+ * The `XmlFragment` `@liveblocks/react-tiptap` 3.24.5 bound the editor to by
+ * default, read from the SDK before it was removed (ISS-14087). Stored
+ * documents live under it, so the literal is the contract.
+ */
+const STORED_FRAGMENT_FIELD = "default";
 
 describe("DOCUMENT_FRAGMENT_FIELD", () => {
-  it("is the fragment Liveblocks binds the editor to by default", async () => {
-    const extensions = await resolveLiveblocksExtensions();
-    const collaboration = findExtension(extensions, "collaboration");
-
-    expect(collaboration.options.field).toBe(DOCUMENT_FRAGMENT_FIELD);
+  it("is the fragment stored documents were written under", () => {
+    expect(DOCUMENT_FRAGMENT_FIELD).toBe(STORED_FRAGMENT_FIELD);
   });
 });

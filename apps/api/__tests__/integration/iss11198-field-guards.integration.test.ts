@@ -1,12 +1,3 @@
-/**
- * ISS-11198 on real Postgres: the title guard on `PUT /documents/{id}` and the
- * name guard on `PUT /projects/{id}`.
- *
- * Two renames that both expect "Seed" race behind a held lock: the row lock
- * serializes them, so the second reads the first's result and is refused as
- * stale while exactly one lands. The org cases use two organizations, since
- * one cannot tell a scoped guard from an unscoped one.
- */
 import { IssueStatus } from "@repo/api/src/types/document";
 import { DocumentFieldMutationErrorCode } from "@repo/api/src/types/document-field-mutation";
 import { DocumentStatusMutationErrorCode } from "@repo/api/src/types/document-status-mutation";
@@ -135,8 +126,6 @@ describe.skipIf(!hasDatabase)(
       const own = await seedProject();
       const other = await seedProject();
 
-      // The org-scoped update matches no row. The route 404s before reaching
-      // the service, on its own org-scoped read.
       await expect(
         projectsService.update(own.projectId, other.organizationId, {
           expectedName: SEED,

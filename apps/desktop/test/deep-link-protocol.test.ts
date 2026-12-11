@@ -15,14 +15,6 @@ import {
   shouldRegisterProtocolClient,
 } from "../src/main/lifecycle/deep-link.js";
 
-/**
- * ISS-6109. A registered protocol handler is a remotely reachable entry point:
- * any web page can navigate a user to `closedloop://<anything>`, and the OS
- * hands that string to this process. These tests drive the real handler with the
- * payloads an attacker controls and assert the effect — that an accepted link
- * activates the app and a refused one does nothing at all.
- */
-
 const RE_UNEXPECTED_PAYLOAD = /unexpected-payload/;
 const RE_ACTIVATION_ERROR = /window gone/;
 const RE_UNPACKAGED_MACOS = /unpackaged macOS/;
@@ -69,11 +61,6 @@ describe("deep-link URL policy", () => {
   });
 
   test("accepts the three-slash spelling, which carries no payload either", () => {
-    // `closedloop:///` normalizes to pathname "/" and zero bytes of data.
-    // Refusing it would be indistinguishable from an unregistered scheme (a
-    // refusal is deliberately silent), so a launcher that hands back this
-    // spelling would make the feature look dead and make the web fallback tell
-    // a current build it is out of date.
     assert.equal(classifyDeepLink("closedloop:///"), null);
     assert.equal(isAllowedDeepLink("closedloop:///"), true);
   });
@@ -84,7 +71,6 @@ describe("deep-link URL policy", () => {
   });
 
   test("still refuses a path with actual bytes in it", () => {
-    // The `/` relaxation above must widen the policy by zero bytes.
     for (const url of [
       "closedloop:///etc/passwd",
       "closedloop:///a",
@@ -99,9 +85,6 @@ describe("deep-link URL policy", () => {
   });
 
   test("refuses a payload the URL parser would normalize away", () => {
-    // `new URL` percent-decodes and collapses dot segments before `pathname` is
-    // read, so every one of these lands on "/" and a parsed-only policy accepts
-    // it. Payload-free has to hold for the spelling the OS actually delivered.
     for (const url of [
       "closedloop:///%2e",
       "closedloop:///%2e%2e",
@@ -120,8 +103,6 @@ describe("deep-link URL policy", () => {
 
   test("refuses every hostile payload shape, by reason", () => {
     const cases: [string, DeepLinkRejection][] = [
-      // A host is the shape that would matter most if it ever reached a fetch,
-      // a navigation, or openExternal.
       ["closedloop://evil.example/steal", DeepLinkRejection.UnexpectedPayload],
       ["closedloop:///etc/passwd", DeepLinkRejection.UnexpectedPayload],
       [
@@ -203,8 +184,6 @@ describe("deep-link argv delivery", () => {
   });
 
   test("surfaces a hostile link so the policy can refuse it explicitly", () => {
-    // Matching on the scheme prefix alone (rather than pre-validating here) is
-    // what keeps a malformed payload from being mistaken for "no link arrived".
     const hostile = "closedloop://evil.example/steal";
     assert.equal(findDeepLinkInArgv(["/usr/bin/closedloop", hostile]), hostile);
     assert.equal(isAllowedDeepLink(hostile), false);
@@ -261,13 +240,10 @@ describe("deep-link listener wiring", () => {
       "closedloop://evil.example/steal"
     );
     assert.equal(run.activateCalls, 0);
-    // Still marked handled: the OS must not fall through to another client.
     assert.equal(run.preventDefaultCalls, 1);
   });
 
   test("open-url before ready drops the link instead of driving a window", async () => {
-    // `handleActivate` builds a BrowserWindow, which Electron cannot create
-    // before `ready`; the cold launch this link triggered already serves it.
     const { listeners, run } = makeListeners({ isReady: false });
     await listeners.onOpenUrl(openUrlEvent(run), DESKTOP_DEEP_LINK_URL);
     assert.equal(run.activateCalls, 0);
@@ -276,9 +252,6 @@ describe("deep-link listener wiring", () => {
   });
 
   test("open-url before ready still classifies a hostile link", async () => {
-    // The pre-ready branch is the one delivery path with no activation to
-    // suppress, which is exactly why it must not become the one path that skips
-    // the deny policy and leaves an operator with no record of the refusal.
     const { listeners, run } = makeListeners({ isReady: false });
     await listeners.onOpenUrl(
       openUrlEvent(run),
@@ -287,7 +260,6 @@ describe("deep-link listener wiring", () => {
     assert.equal(run.activateCalls, 0);
     assert.equal(run.preventDefaultCalls, 1);
     assert.match(run.deepLinkLogs.join("\n"), RE_UNEXPECTED_PAYLOAD);
-    // The reason, never the payload.
     assert.doesNotMatch(run.deepLinkLogs.join("\n"), RE_EVIL_HOST);
   });
 
@@ -298,9 +270,6 @@ describe("deep-link listener wiring", () => {
   });
 
   test("second-instance focuses through the SAME activate path, never a new boot", async () => {
-    // AC-5: a deep link into a running app must not start a competing db-host.
-    // Both argv shapes route to the one injected `activate`, which startup.ts
-    // binds to the existing DesktopApplication.
     const { listeners, run } = makeListeners();
     await listeners.onSecondInstance({}, ["/usr/bin/closedloop"]);
     await listeners.onSecondInstance({}, [
@@ -345,8 +314,6 @@ describe("initial (cold-start) deep link", () => {
   });
 
   test("the first instance classifies the argv link `second-instance` never sees", () => {
-    // `second-instance` only ever fires on a LATER launch, so without this the
-    // cold start is the one delivery path whose link nothing classifies.
     assert.deepEqual(
       classifyInitialDeepLink(["/usr/bin/closedloop", DESKTOP_DEEP_LINK_URL]),
       { rejection: null }
@@ -360,10 +327,6 @@ describe("initial (cold-start) deep link", () => {
   });
 
   test("a hostile cold-start link is reported by reason, never by payload", () => {
-    // The OS starts this process for ANY `closedloop://…` string before a line
-    // of our code runs, so a cold start can only be reported, not refused. What
-    // the policy still guarantees is what it guarantees everywhere: no handler
-    // sees the payload, and no log line carries it.
     assert.deepEqual(
       classifyInitialDeepLink([
         "/usr/bin/closedloop",
@@ -393,9 +356,6 @@ describe("protocol-client registration", () => {
   });
 
   test("an unpackaged macOS build does NOT claim the scheme", () => {
-    // Registering from a dev build would point LaunchServices at the generic
-    // Electron binary and steal `closedloop://` from an installed Closedloop.app
-    // — worse than the dead button this ticket fixes.
     assert.equal(
       shouldRegisterProtocolClient({ isPackaged: false, platform: "darwin" }),
       false
@@ -430,16 +390,11 @@ describe("protocol-client registration", () => {
       isPackaged: false,
     });
     assert.equal(registration.path, "/node_modules/electron/dist/electron");
-    // Resolved, because the OS re-launches from an arbitrary working directory.
     assert.equal(registration.args?.length, 1);
     assert.ok(registration.args?.[0].startsWith("/"), registration.args?.[0]);
   });
 
   test("never resolves an incoming deep link into the persisted app path", () => {
-    // `args` is persisted by the OS (Windows registry command line, Linux
-    // .desktop Exec). After a bare-form re-launch the OS-appended URL is itself
-    // argv[1], so without this guard an attacker-supplied string would be
-    // resolved into that durable registration.
     const registration = resolveProtocolClientRegistration({
       argv: ["/electron", "closedloop://evil.example/steal"],
       execPath: "/electron",

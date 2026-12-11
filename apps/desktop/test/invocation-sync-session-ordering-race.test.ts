@@ -1,15 +1,3 @@
-/**
- * @file invocation-sync-session-ordering-race.test.ts
- * @description ISS-10912 — an invocation part that reaches the cloud before its
- * parent session, through the real lane over a real store: the raced part is
- * retried to acceptance, a part whose parent never arrives reaches a terminal
- * state, and the live harness's tally counts the retries as deferred, not
- * rejected. It runs on the PR lane; the live harness runs only in the scheduled
- * candidate cut.
- *
- * The cloud is the only fake. Each send goes through the production batch mapper
- * into the harness tally, the tee `desktop-sync-lane-composition.ts` makes.
- */
 import { rm } from "node:fs/promises";
 import { SyncLane } from "@closedloop-ai/telemetry-contract/sync";
 import {
@@ -76,8 +64,6 @@ describe("ISS-10912 a part that outran its parent session", () => {
       syncFailures: [],
       rejectedDetails: [],
     };
-    // Real time, not the fixture's July `NOW`: promotion stamps `created_at` from
-    // the wall clock, and the horizon is measured from that stamp.
     const startMs = Date.now();
     let clockMs = startMs;
     const service = new AgentComponentInvocationSyncService({
@@ -135,10 +121,6 @@ describe("ISS-10912 a part that outran its parent session", () => {
   });
 });
 
-/**
- * The cloud's half of the race: `ingestPartInTx` answers `session_missing` until
- * the parent session row exists, which here is until the case lands it.
- */
 class SessionGatedCloud {
   readonly accepted: string[] = [];
   private readonly landed = new Set<string>();

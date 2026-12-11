@@ -152,9 +152,7 @@ describe.skipIf(!keys().DATABASE_URL)(
       await withDb((db) =>
         db.artifactActivityEvent.createMany({
           data: [
-            // ISS-12251: what an owner write records now.
             assignment(reassigner.id, SessionMetadataActivityField.AssigneeId),
-            // A receipt stored before ISS-12251.
             assignment(
               legacyReassigner.id,
               SessionMetadataActivityField.OwnerUserId

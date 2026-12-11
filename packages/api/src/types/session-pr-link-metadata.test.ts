@@ -41,9 +41,6 @@ describe("classifySessionPrMetadata", () => {
   });
 
   it("defaults refs to empty when prRefs key is present but explicitly undefined", () => {
-    // pins current behavior; Object.hasOwn treats an explicit `undefined`
-    // value as key-present, so this counts as canonical with no refs rather
-    // than falling through to the linkKind-based classification below it.
     expect(classifySessionPrMetadata({ prRefs: undefined })).toEqual({
       kind: SessionPrMetadataClassificationKind.Canonical,
       refs: [],
@@ -310,10 +307,6 @@ describe("sessionPrIdentityKey", () => {
   });
 });
 
-/**
- * One more identity than the retired 500-ref ceiling. Written out: ISS-9859
- * deleted the constant, and nothing enforces a count any more.
- */
 const OVER_RETIRED_CAP_REF_COUNT = 501;
 
 function buildPersistedPrRefs(count: number) {
@@ -328,11 +321,6 @@ describe("ISS-8051: persisted prRefs readback past the retired receive-side cap"
   it("reads back every ref from metadata holding more than the retired cap", () => {
     const refs = buildPersistedPrRefs(OVER_RETIRED_CAP_REF_COUNT);
 
-    // The regression this guards is TOTAL loss, not truncation: a `.max()` on
-    // this read schema made `safeParse` fail, which `classifySessionPrMetadata`
-    // maps to `invalid` -> `refs: []`. So the assertion that matters is the full
-    // count surviving, and `Invalid` never being the classification of a row the
-    // cloud already accepted and wrote.
     expect(sessionPrRefsFromMetadata({ prRefs: refs })).toHaveLength(
       OVER_RETIRED_CAP_REF_COUNT
     );
@@ -348,24 +336,11 @@ describe("ISS-8051: persisted prRefs readback past the retired receive-side cap"
       prRefs: buildPersistedPrRefs(OVER_RETIRED_CAP_REF_COUNT),
     };
 
-    // Downstream PR attribution gates on this predicate, so a re-added cap
-    // would not merely empty the set — it would stop the link counting as a PR
-    // link at all.
     expect(hasSessionPrLinkKind(metadata)).toBe(true);
   });
 });
 
-// ISS-8064 / ISS-8070: this module is the PERSISTED shape, parsed on the way
-// OUT of `artifact_links.metadata`. A `.max()` here can never protect a write —
-// the row is already stored — so it can only fail the read closed and take
-// every ref with it: no thrown error a caller sees, no log, no truncation
-// marker. The counts and lengths below are deliberate LITERALS, never derived
-// from the retired constants, so restoring a bound cannot silently re-satisfy
-// the assertion.
-
-/** Past the retired 500-ref read bound, and not adjacent to it. */
 const REFS_PAST_RETIRED_READ_BOUND = 640;
-/** Past the retired 200-char read bound on repositoryFullName / method. */
 const CHARS_PAST_RETIRED_STRING_BOUND = 512;
 
 function buildPersistedRefs(count: number) {
@@ -378,9 +353,6 @@ function buildPersistedRefs(count: number) {
 
 describe("persisted read path returns every stored ref (ISS-8064)", () => {
   it("keeps the fixture above the retired bounds it is written to defeat", () => {
-    // Assert the property the fixtures are assumed to have rather than trusting
-    // it: a fixture that silently fell under the old bound would turn every
-    // test below into a false green.
     expect(REFS_PAST_RETIRED_READ_BOUND).toBeGreaterThan(500);
     expect(buildPersistedRefs(REFS_PAST_RETIRED_READ_BOUND)).toHaveLength(
       REFS_PAST_RETIRED_READ_BOUND
@@ -407,17 +379,14 @@ describe("persisted read path returns every stored ref (ISS-8064)", () => {
 
     const classification = classifySessionPrMetadata({ prRefs: refs });
 
-    // Count: the defect dropped every ref, so the count is the primary claim.
     expect(classification.kind).toBe(
       SessionPrMetadataClassificationKind.Canonical
     );
     expect(classification.refs).toHaveLength(REFS_PAST_RETIRED_READ_BOUND);
-    // Identity: a count alone would pass on a truncated-but-refilled array.
     expect(classification.refs.map((ref) => ref.prNumber)).toEqual(
       refs.map((ref) => ref.prNumber)
     );
     expect(classification.refs.at(-1)).toEqual(refs.at(-1));
-    // Byte-identical round trip of the whole persisted array.
     expect(classification.refs).toEqual(refs);
   });
 
@@ -428,8 +397,6 @@ describe("persisted read path returns every stored ref (ISS-8064)", () => {
   });
 
   it("does not let ONE over-long repositoryFullName drop its sibling refs", () => {
-    // The read schema validated each element, so a single over-long value
-    // failed the whole object and every sibling ref vanished with it.
     const refs = buildPersistedRefs(3);
     const poisoned = [
       ...refs,

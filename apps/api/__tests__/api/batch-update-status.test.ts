@@ -24,10 +24,8 @@ const mockCaptureArtifactFieldEditAnalytics = vi.fn();
 const mockCaptureBatchStatusChange = vi.fn();
 const mockResolveBlocks = vi.fn();
 const mockEmitBatchFieldEditRefusalAnalytics = vi.fn();
+const mockEnqueueGitHubIssuePublication = vi.fn();
 
-// ISS-10993: the route opens ONE transaction for the mutation and its activity
-// receipt. Every store this suite reaches is mocked, so the real `withDb` would
-// only add a Postgres the unit lane does not have.
 vi.mock("@repo/database", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   withDb: (await import("@/__tests__/utils/mock-with-db")).mockWithDb(),
@@ -39,11 +37,6 @@ vi.mock("@/lib/auth/with-any-auth", () => ({
     async (request: unknown, context?: { params: Promise<unknown> }) =>
       handler(mockAuthContext, request, context?.params),
 }));
-// PARTIAL, not a bare automock: the module also exports
-// `validateUndoTransactionReference`, which both routes call before writing
-// (ISS-10458). Automocking it to `undefined` 500s every case here. Kept REAL —
-// no request in this suite names an `undoOfTransactionId`, so it short-circuits
-// without a query, which is also the proof that the field is optional.
 vi.mock(
   "@/app/documents/document-status-mutation-service",
   async (importOriginal) => ({
@@ -58,6 +51,12 @@ vi.mock("@/app/documents/blocked-dependent-unblock-service", () => ({
   blockedDependentUnblockService: {
     resolveBlocksForChangedArtifacts: (...args: unknown[]) =>
       mockResolveBlocks(...args),
+  },
+}));
+vi.mock("@/app/integrations/github/issue-sync/issue-mutation-service", () => ({
+  githubIssueMutationService: {
+    enqueueMany: (...args: unknown[]) =>
+      mockEnqueueGitHubIssuePublication(...args),
   },
 }));
 vi.mock("@/app/audit/audit-emit-service", () => ({
@@ -175,8 +174,6 @@ describe("POST /documents/batch-update-status", () => {
       expect(json.data).toEqual(ids);
     });
 
-    // ISS-9436: the route is what carries the bulk surface onto the receipt, so
-    // the assertion is on the capture call's shape, not on the response.
     it("forwards the bulk surface and one shared commitGroupId to the capture", async () => {
       const ids = [randomUUID(), randomUUID()];
       vi.mocked(
@@ -287,8 +284,6 @@ describe("POST /documents/batch-update-status", () => {
       expect(capturedAnalytics).not.toHaveProperty("provenance");
     });
 
-    // ISS-9436 — the analytics half. One event per COMMIT, and an origin that
-    // is a measurement rather than a blanket null.
     it("emits ONE analytics event for the whole commit, naming the shared origin", async () => {
       const ids = [randomUUID(), randomUUID(), randomUUID()];
       vi.mocked(
@@ -369,8 +364,6 @@ describe("POST /documents/batch-update-status", () => {
         createMockRouteContext({})
       );
 
-      // Absent, never null: `null` would report this mixed commit as
-      // absent-status → IN_REVIEW and corrupt the transition funnel.
       const emitted = mockCaptureArtifactFieldEditAnalytics.mock.calls[0][0];
       expect(emitted.before).toBeUndefined();
       expect(emitted.artifactCount).toBe(2);
@@ -434,7 +427,6 @@ describe("POST /documents/batch-update-status", () => {
         createMockRouteContext({})
       );
 
-      // The write still succeeds — only the claimed provenance is refused.
       expect(response.status).toBe(200);
       expect(
         mockCaptureBatchStatusChange.mock.calls[0][0].provenance
@@ -477,7 +469,8 @@ describe("POST /documents/batch-update-status", () => {
         ids,
         DocumentStatus.Approved,
         mockAuthContext.user.organizationId,
-        undefined
+        undefined,
+        mockAuthContext.user.id
       );
     });
 
@@ -518,15 +511,14 @@ describe("POST /documents/batch-update-status", () => {
         [id],
         DocumentStatus.InReview,
         mockAuthContext.user.organizationId,
-        expectedStatusById
+        expectedStatusById,
+        mockAuthContext.user.id
       );
     });
 
     it("audits and captures activity ONLY for documents that actually changed status", async () => {
       const changed = randomUUID();
       const unchanged = randomUUID();
-      // The service reports both as valid (returned to the client) but only
-      // `changed` as a real transition.
       vi.mocked(
         documentStatusMutationService.batchUpdateStatus
       ).mockResolvedValue(
@@ -554,10 +546,7 @@ describe("POST /documents/batch-update-status", () => {
 
       const response = await POST(request, createMockRouteContext({}));
 
-      // Client still receives every valid id.
       expect((await response.json()).data).toEqual([changed, unchanged]);
-      // A SINGLE bulk emit call, carrying only the changed id — no forged
-      // DocumentStatusChanged event for the no-op re-apply.
       expect(mockDispatchAuditEvents).toHaveBeenCalledTimes(1);
       const emitted = mockDispatchAuditEvents.mock.calls[0][0];
       expect(emitted).toHaveLength(1);
@@ -565,8 +554,6 @@ describe("POST /documents/batch-update-status", () => {
         objectId: changed,
         action: AuditAction.DocumentStatusChanged,
       });
-      // The activity feed hook fires on the SAME changed-only set — one change
-      // entry for `changed`, none for the no-op `unchanged` (no double-count).
       expect(mockCaptureBatchStatusChange).toHaveBeenCalledTimes(1);
       expect(mockCaptureBatchStatusChange.mock.calls[0][0].changes).toEqual([
         {
@@ -575,6 +562,11 @@ describe("POST /documents/batch-update-status", () => {
           after: DocumentStatus.Approved,
         },
       ]);
+      expect(mockEnqueueGitHubIssuePublication).toHaveBeenCalledWith(
+        mockAuthContext.user.organizationId,
+        [changed],
+        mockAuthContext.user.id
+      );
     });
   });
 

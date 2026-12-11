@@ -20,18 +20,9 @@ type DesktopAgentComponentInvocationsSyncInput = {
   organizationId: string;
   part: AgentComponentInvocationSyncPart;
   userId: string;
-  /** ISS-11426 telemetry only: which credential authenticated the request. */
   authMethod?: AuthContext["authMethod"];
 };
 
-/**
- * Verifies target ownership, then ingests one independently acknowledged part.
- *
- * ISS-11449: ownership is now the ONLY refusal here, so the route's single
- * `Forbidden` has a single cause. Whether a session's data may egress at all is
- * the user's own `DataSyncLevel` election, decided on the device before the
- * part is ever sent — there is no org-level override above it.
- */
 export const desktopAgentComponentInvocationsSyncService = {
   async sync(
     input: DesktopAgentComponentInvocationsSyncInput,
@@ -42,11 +33,10 @@ export const desktopAgentComponentInvocationsSyncService = {
       typeof DesktopAgentComponentInvocationSyncRestErrorCode.TargetNotOwned
     >
   > {
-    const target = await computeTargetsService.findOwnedById(
+    const target = await computeTargetsService.findOwnedDeviceById(
       input.computeTargetId,
       input.organizationId,
-      input.userId,
-      input.clerkUserId
+      input.userId
     );
     if (!target) {
       await reportComputeTargetOwnershipRefusal({

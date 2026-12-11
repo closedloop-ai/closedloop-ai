@@ -1,14 +1,3 @@
-/**
- * ISS-11090: the Desktop path the report came from. A guest who signs up is
- * handed to the server run by `account_established`, and by then Clerk's
- * session task has already made their organization. The handoff used to land
- * that first user on CreateOrganization, which Desktop cannot submit.
- *
- * The REAL transition hook runs the machine, so the phase asserted here is the
- * one the production resolver chose; only the transport and the auth snapshot
- * are stubbed.
- */
-
 import {
   OnboardingAccountMode,
   OnboardingAnalyticsEvent,
@@ -53,8 +42,6 @@ vi.mock("@repo/app/shared/api/use-api-client", () => ({
   useApiClient: () => ({ get: mocks.get, post: mocks.post }),
 }));
 
-// What `DesktopAuthProvider` reports for an authenticated session: the
-// organization is part of the desktop identity, never absent beside a user.
 vi.mock("@repo/app/shared/auth/use-auth-snapshot", () => ({
   useAuthSnapshot: () => authSnapshot(),
   useOptionalAuthSnapshot: () => authSnapshot(),
@@ -95,7 +82,7 @@ describe("the guest handoff for a first user already in an organization", () => 
     expect(command.event.type).toBe(OnboardingEvent.OrganizationReady);
     expect(command.state.phase).toBe(OnboardingPhase.SyncPolicy);
   });
-  it("lands on the choose step, not the create step Desktop cannot submit", async () => {
+  it("skips the choose step and the create step Desktop cannot submit (ISS-12476)", async () => {
     seedGuestRecord();
 
     renderHandoff();
@@ -103,23 +90,15 @@ describe("the guest handoff for a first user already in an organization", () => 
     await waitFor(() => expect(mocks.post).toHaveBeenCalledTimes(1));
     const [, body] = mocks.post.mock.calls[0] ?? [];
     const command = guidedOnboardingTransitionRequestSchema.parse(body);
-    // The fixture's server context is a first user; this is the resolver's
-    // answer for one whose session is in an organization.
     expect(firstRunServerSnapshot().context.membership).toBe(
       OrganizationMembership.FirstUser
     );
     expect(
       restoreOnboardingState(command.state, OnboardingHost.Desktop).state.phase
-    ).toBe(OnboardingPhase.ChooseOrganization);
+    ).toBe(OnboardingPhase.SyncPolicy);
   });
 });
 
-/**
- * ISS-12423 (PRD-793 AC-001.4): main pushes the new organization's session
- * before the create-organization bridge call returns, so the handoff reads the
- * record still on CreateOrganization, and the guest run then accepts and
- * captures that same OrganizationReady. One click is one capture.
- */
 describe("the bootstrap organization handoff's funnel capture", () => {
   it("does not capture the step again once the guest run has accepted it", async () => {
     const record = seedRecordOnCreateOrganization();
@@ -127,8 +106,6 @@ describe("the bootstrap organization handoff's funnel capture", () => {
     renderBootstrapHandoff();
     await waitFor(() => expect(mocks.get).toHaveBeenCalledOnce());
 
-    // The guest run's own acceptance of the same click, written while the
-    // handoff's snapshot read is in flight.
     localStorage.setItem(
       desktopGuestGuidedOnboardingStorageKey,
       JSON.stringify({
@@ -169,12 +146,8 @@ describe("the bootstrap organization handoff's funnel capture", () => {
   });
 });
 
-/**
- * ISS-11480: a guest who reopened the Account step from the dashboard and signs
- * up there still owes the organization tail their first run never reached.
- */
 describe("the guest handoff from a resumed Account step", () => {
-  it("continues into the organization step rather than the dashboard", async () => {
+  it("continues past the organization step rather than to the dashboard (ISS-12476)", async () => {
     seedResumedAccountRecord();
 
     renderHandoff();
@@ -184,7 +157,7 @@ describe("the guest handoff from a resumed Account step", () => {
     const command = guidedOnboardingTransitionRequestSchema.parse(body);
     expect(
       restoreOnboardingState(command.state, OnboardingHost.Desktop).state.phase
-    ).toBe(OnboardingPhase.ChooseOrganization);
+    ).toBe(OnboardingPhase.SyncPolicy);
   });
 });
 
@@ -233,7 +206,6 @@ function withQueryClient({ children }: { children: ReactNode }) {
   );
 }
 
-/** A guest record parked on CreateOrganization, as the bootstrap flow leaves it. */
 function seedRecordOnCreateOrganization() {
   seedGuestRecord();
   const record = JSON.parse(
@@ -248,7 +220,6 @@ function seedRecordOnCreateOrganization() {
   return record;
 }
 
-/** Holds the handoff's snapshot read open until the case releases it. */
 function deferServerSnapshot() {
   let release: () => void = () => undefined;
   mocks.get.mockReturnValue(
@@ -259,7 +230,6 @@ function deferServerSnapshot() {
   return { resolve: () => release() };
 }
 
-/** The handoff the moment the bootstrap organization's session settles. */
 function renderBootstrapHandoff() {
   const { rerender } = renderHook(
     ({ active }) =>

@@ -1,15 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Origin } from "../telemetry/origin";
 
-// ---------------------------------------------------------------------------
-// ORIGIN — module-load-time resolution from DD_SERVICE
-// ---------------------------------------------------------------------------
-//
-// Origin is a pure const object safe to import statically; ORIGIN requires
-// dynamic re-import after vi.resetModules() so each test gets a fresh
-// module evaluation with the stubbed env.
-// ---------------------------------------------------------------------------
-
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
@@ -135,9 +126,6 @@ describe("ORIGIN — cl-* prefixed DD_SERVICE fallback/edge cases", () => {
     );
   });
 
-  // Cross-PR composition guard: PLN-384's "cl-unknown" sentinel must NOT
-  // promote to a known origin via prefix-stripping. "unknown" is filtered
-  // out of KNOWN_ORIGINS (origin.ts:21), so it correctly falls through.
   it("resolves cl-unknown to Origin.Unknown and warns", async () => {
     vi.resetModules();
     vi.stubEnv("DD_SERVICE", "cl-unknown");
@@ -159,21 +147,13 @@ describe("ORIGIN — immutability after module load", () => {
     const mod = await import("../telemetry/origin");
     const capturedOrigin = mod.ORIGIN;
 
-    // Mutate the env after the module has already been evaluated
     vi.stubEnv("DD_SERVICE", "desktop");
 
-    // ORIGIN is a module-level const — mutation after load must have no effect
     expect(mod.ORIGIN).toBe(capturedOrigin);
     expect(mod.ORIGIN).toBe(Origin.Api);
   });
 });
 
-/**
- * The platform drain JSON-parses this line into attributes, so the fields are
- * asserted on the parsed object rather than by scanning the raw string:
- * `status` is Datadog's reserved severity attribute and `level` is not, and
- * only a parse proves the line carries both at the same severity (ISS-6341).
- */
 const ORIGIN_FALLBACK_LINE = {
   event: "telemetry.origin_fallback",
   level: "warn",

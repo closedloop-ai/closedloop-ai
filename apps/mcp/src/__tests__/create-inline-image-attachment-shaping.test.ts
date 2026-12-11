@@ -1,23 +1,3 @@
-/**
- * Branch coverage for the private shaping functions inside
- * create-inline-image-attachment.ts.  All shaping logic is private, so we
- * drive it through the public `registerCreateInlineImageAttachment` handler
- * using the shared tool-harness fixture.
- *
- * Covered arms:
- *   - attachmentId: primary top-level field used when present
- *   - attachmentId: fallback to attachment.id via ?? operator
- *   - filename: from API attachment.filename when present
- *   - filename: fallback to input.filename when absent
- *   - mimeType: from API when it is a valid ImageMimeType
- *   - mimeType: fallback to input.mimeType when API value is unsupported
- *   - attachment.id: from API attachment record when present
- *   - attachment.id: fallback to attachmentId when absent in record
- *   - resolveAttachmentRef: retains API ref that already has the prefix
- *   - resolveAttachmentRef: builds ref via buildInlineAttachmentRef when prefix absent
- *   - readAttachmentPurpose: returns AttachmentPurpose.Inline as default for unknown value
- */
-
 import {
   AttachmentPurpose,
   INLINE_ATTACHMENT_REF_PREFIX,
@@ -69,10 +49,6 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
-// ---------------------------------------------------------------------------
-// attachmentId resolution — primary field vs ?? fallback
-// ---------------------------------------------------------------------------
-
 describe("attachmentId resolution", () => {
   it("uses resultRecord.attachmentId when it is present (primary field)", async () => {
     mockPost.mockResolvedValueOnce({
@@ -90,7 +66,6 @@ describe("attachmentId resolution", () => {
   });
 
   it("falls back to attachment.id when resultRecord.attachmentId is absent", async () => {
-    // No top-level `attachmentId` → fallback via ?? to attachment.id
     mockPost.mockResolvedValueOnce({
       attachmentRef: `${INLINE_ATTACHMENT_REF_PREFIX}record-id`,
       attachment: { ...BASE_ATTACHMENT, id: "record-id" },
@@ -104,10 +79,6 @@ describe("attachmentId resolution", () => {
     expect(output.attachmentId).toBe("record-id");
   });
 });
-
-// ---------------------------------------------------------------------------
-// attachment.id — record id vs attachmentId fallback
-// ---------------------------------------------------------------------------
 
 describe("attachment.id resolution", () => {
   it("uses attachment.id from the API record when present", async () => {
@@ -140,14 +111,9 @@ describe("attachment.id resolution", () => {
     >;
 
     const attachment = output.attachment as Record<string, unknown>;
-    // readString(undefined) → null; null ?? attachmentId → attachmentId
     expect(attachment.id).toBe("fallback-id");
   });
 });
-
-// ---------------------------------------------------------------------------
-// filename — API value vs input fallback
-// ---------------------------------------------------------------------------
 
 describe("filename resolution", () => {
   it("uses attachment.filename from the API when present", async () => {
@@ -184,10 +150,6 @@ describe("filename resolution", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// mimeType — API value vs input fallback
-// ---------------------------------------------------------------------------
-
 describe("mimeType resolution", () => {
   it("uses attachment.mimeType from the API when it is a supported image type", async () => {
     mockPost.mockResolvedValueOnce({
@@ -218,14 +180,9 @@ describe("mimeType resolution", () => {
     >;
 
     const attachment = output.attachment as Record<string, unknown>;
-    // input.mimeType is "image/png" (from BASE_INPUT)
     expect(attachment.mimeType).toBe(BASE_INPUT.mimeType);
   });
 });
-
-// ---------------------------------------------------------------------------
-// resolveAttachmentRef — prefix present vs absent
-// ---------------------------------------------------------------------------
 
 describe("resolveAttachmentRef", () => {
   it("retains the API attachmentRef when it already starts with attachment://", async () => {
@@ -261,10 +218,6 @@ describe("resolveAttachmentRef", () => {
     );
   });
 });
-
-// ---------------------------------------------------------------------------
-// readAttachmentPurpose — default arm
-// ---------------------------------------------------------------------------
 
 it("returns AttachmentPurpose.Inline as default when the API purpose is unrecognised", async () => {
   mockPost.mockResolvedValueOnce({

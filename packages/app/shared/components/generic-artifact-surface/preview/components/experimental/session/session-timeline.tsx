@@ -1,7 +1,6 @@
 "use client";
 
-// Prototype-local session presentation pending a separate Sessions review.
-
+import { formatMinutesOfDayClock } from "@repo/app/shared/lib/date-utils";
 import { formatCostPrecise } from "@repo/app/shared/lib/format-utils";
 import {
   Select,
@@ -33,7 +32,6 @@ import {
 import {
   bucketCost,
   CostBarCell,
-  clockLabel,
   DOT_GROUP_ORDER,
   type DotGroup,
   MarkerGroupDot,
@@ -41,9 +39,11 @@ import {
   type TimelineBucket,
 } from "./session-timeline-cells";
 import {
+  type ChartNavigationState,
   continuousTimelineWindowStart,
   defaultTimelineScale,
   SCALE_MINUTES,
+  startChartNavigation,
   TimelineScale,
   type TimelineScale as TimelineScaleType,
 } from "./timeline-model";
@@ -92,12 +92,12 @@ function axisLabel(
       )
     );
     const dateLabel = `${String(date.getUTCMonth() + 1).padStart(2, "0")}/${String(date.getUTCDate()).padStart(2, "0")}`;
-    return `${dateLabel} ${clockLabel(totalMinutes)}`;
+    return `${dateLabel} ${formatMinutesOfDayClock(totalMinutes)}`;
   }
   const day = Math.floor(totalMinutes / 1440) + 1;
   return includeDay
-    ? `Day ${day} · ${clockLabel(totalMinutes)}`
-    : clockLabel(totalMinutes);
+    ? `Day ${day} · ${formatMinutesOfDayClock(totalMinutes)}`
+    : formatMinutesOfDayClock(totalMinutes);
 }
 
 function elapsedMinutes(label: string): number {
@@ -138,9 +138,9 @@ function createTimelineBuckets({
     const relativeBucketStart = bucketStart - sessionStartOffsetMinutes;
     return {
       key: `${scale}-${timelineOriginMinutes + bucketStart}`,
-      label: `${clockLabel(
+      label: `${formatMinutesOfDayClock(
         timelineOriginMinutes + bucketStart
-      )}–${clockLabel(timelineOriginMinutes + bucketStart + scaleMinutes)}`,
+      )}–${formatMinutesOfDayClock(timelineOriginMinutes + bucketStart + scaleMinutes)}`,
       atMinutes: Math.max(
         0,
         Math.min(
@@ -401,12 +401,8 @@ export function SessionTimeline({
   );
   const [stackGrouping, setStackGrouping] =
     useState<SessionTimelineGrouping>(defaultGrouping);
-  const [chartNavigation, setChartNavigation] = useState<{
-    cursorPercent: number | null;
-    settled: boolean;
-    targetMinutes: number;
-    windowStart: number;
-  } | null>(null);
+  const [chartNavigation, setChartNavigation] =
+    useState<ChartNavigationState | null>(null);
   const plotRef = useRef<HTMLDivElement>(null);
   const wheelMinutesRef = useRef(activeMinutes);
   const scaleMinutes = SCALE_MINUTES[scale];
@@ -442,9 +438,6 @@ export function SessionTimeline({
   const timelineSpanMinutes =
     sessionStartOffsetMinutes + detail.durationMinutes;
   const totalBars = Math.max(1, Math.ceil(timelineSpanMinutes / scaleMinutes));
-  // The chart always presents a stable 24-column clock window. Sessions that
-  // occupy fewer buckets leave the remaining columns empty; longer sessions
-  // use the scrubber to move that same 24-column window through time.
   const visibleBars = MAX_VISIBLE_BARS;
   const maxWindowStart = Math.max(0, totalBars - visibleBars);
   const playbackWindowStart = continuousTimelineWindowStart(
@@ -454,9 +447,6 @@ export function SessionTimeline({
     totalBars,
     MAX_VISIBLE_BARS
   );
-  // Direct chart navigation is target-state UI: keep the plotted clock window
-  // fixed and snap only the blue cursor to the exact clicked minute. The
-  // scrubber and transcript remain playback-state UI and catch up smoothly.
   const continuousWindowStart =
     chartNavigation?.windowStart ?? playbackWindowStart;
   const renderWindowStart = Math.floor(continuousWindowStart);
@@ -556,37 +546,19 @@ export function SessionTimeline({
       );
       return;
     }
-    // Once the animated navigation has converged, a subsequent scrubber or
-    // transcript movement releases the pinned chart window back to playback.
     if (chartNavigation.settled && distance > 1) {
       setChartNavigation(null);
     }
   }, [activeMinutes, chartNavigation]);
 
-  const beginChartNavigation = (atMinutes: number, clientX?: number) => {
-    const targetMinutes = Math.max(
-      0,
-      Math.min(detail.durationMinutes, atMinutes)
-    );
-    const plotBounds = plotRef.current?.getBoundingClientRect();
-    const cursorPercent =
-      clientX == null || !plotBounds || plotBounds.width <= 0
-        ? null
-        : Math.max(
-            0,
-            Math.min(
-              100,
-              ((clientX - plotBounds.left) / plotBounds.width) * 100
-            )
-          );
-    setChartNavigation({
-      cursorPercent,
-      settled: false,
-      targetMinutes,
+  const beginChartNavigation = (atMinutes: number, clientX?: number) =>
+    startChartNavigation(setChartNavigation, {
+      atMinutes,
+      clientX,
+      durationMinutes: detail.durationMinutes,
+      plotBounds: plotRef.current?.getBoundingClientRect(),
       windowStart: continuousWindowStart,
     });
-    return targetMinutes;
-  };
 
   const jumpToTimelineMinutes = (atMinutes: number, clientX: number) => {
     const targetMinutes = beginChartNavigation(atMinutes, clientX);

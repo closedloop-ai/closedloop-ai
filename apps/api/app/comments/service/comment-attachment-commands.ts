@@ -1,4 +1,5 @@
 import type { AttachmentUploadError } from "@repo/api/src/types/attachment";
+import type { CommentAttachmentUpload } from "@repo/api/src/types/comment-attachment-transfer";
 import { CommentCapability } from "@repo/api/src/types/comment-capabilities";
 import { CommentErrorCode } from "@repo/api/src/types/comment-error-code";
 import { Result } from "@repo/api/src/types/result";
@@ -41,35 +42,21 @@ import {
 } from "./comment-target";
 import { ThreadChangeKind } from "./comment-thread-signal";
 
-/** PLN-2187 DD-7: every comment file lives under this key prefix. */
 export const COMMENT_ATTACHMENT_KEY_PREFIX = "comment-attachments";
 
 const COMMENT_ATTACHMENT_DOWNLOAD_EXPIRY_SECONDS = 3600;
-
-/** Where a client PUTs the file before confirming it. */
-export type CommentAttachmentUpload = {
-  attachmentId: string;
-  uploadUrl: string;
-};
 
 export type CommentAttachmentUploadError =
   | CommentErrorCode
   | AttachmentUploadError;
 
-type AttachActor = {
+export type AttachActor = {
   viewer: CommentViewer;
   target: CommentTarget;
   liveState?: CommentLiveState;
   policies?: CommentSourcePolicies;
 };
 
-/**
- * PLN-2187 T-2.3: the author of a live comment starts an upload to it. The
- * row is written with `uploadedAt` null, so no read shows it until
- * {@link completeUpload}; nothing a reader sees changes, so no revision moves.
- * The grant and authorship are checked before the artifact's upload budget is
- * spent, and again inside the write.
- */
 export async function createUpload(
   input: AttachActor & {
     commentId: string;
@@ -102,8 +89,6 @@ export async function createUpload(
     commentId: input.commentId,
     attachmentId,
   });
-  // Signed before the row is written, so a signing failure leaves no row. The
-  // type is bound so the stored object keeps the MIME type the row records.
   const uploadUrl = await getSignedUploadUrl(
     key,
     request.mimeType,
@@ -114,7 +99,7 @@ export async function createUpload(
   );
   return runCommentCommand({
     target,
-    policyKey: nativeCommentPolicyKey(target.artifactType),
+    policyKey: nativeCommentPolicyKey(target.artifactType, target.surface),
     liveState,
     capability: CommentCapability.Attach,
     policies: input.policies,
@@ -124,9 +109,6 @@ export async function createUpload(
     ): Promise<
       Result<CommentWrite<CommentAttachmentUpload>, CommentErrorCode>
     > => {
-      // The row's foreign key takes only KEY SHARE, which a soft delete does
-      // not wait on. Without this lock a delete that commits before the insert
-      // misses the new row, and it outlives its comment.
       await tx.$queryRaw`SELECT 1 FROM "comments" WHERE "id" = ${input.commentId}::uuid FOR SHARE`;
       const found = await findAuthoredComment(tx, input);
       if (!found.ok) {
@@ -154,11 +136,6 @@ export async function createUpload(
   });
 }
 
-/**
- * The uploader confirms the object landed: it must exist in the bucket, then
- * the attachment shows and the thread's revision moves. A repeat changes
- * nothing.
- */
 export async function completeUpload<T>(
   input: AttachActor & { attachmentId: string; present: CommentPresenter<T> },
   recordWrite?: RecordWriteInTransaction<CommentWritten>
@@ -172,13 +149,12 @@ export async function completeUpload<T>(
     return authorized;
   }
   const { uploadedAt, bucket, key } = authorized.value;
-  // The object is checked outside the transaction, so S3 holds no connection.
   if (uploadedAt === null && !(await headAttachmentObject(key, bucket))) {
     return Result.err(CommentErrorCode.NotFound);
   }
   return runCommentCommand({
     target,
-    policyKey: nativeCommentPolicyKey(target.artifactType),
+    policyKey: nativeCommentPolicyKey(target.artifactType, target.surface),
     liveState,
     capability: CommentCapability.Attach,
     policies: input.policies,
@@ -203,12 +179,6 @@ export async function completeUpload<T>(
   });
 }
 
-/**
- * Where an attachment the viewer may read is fetched from, after the same
- * org-scoped, served-target check a thread read makes: a confirmed upload's
- * signed URL, or the stored URL of a row a provider sync wrote with no file of
- * ours (PR #8851 review). An upload still pending is `not_found`.
- */
 export async function attachmentDownloadUrl(input: {
   viewer: CommentViewer;
   attachmentId: string;
@@ -223,10 +193,10 @@ export async function attachmentDownloadUrl(input: {
       select: { comment: { select: { threadId: true } } },
     })
   );
-  if (!owner) {
+  const threadId = owner?.comment?.threadId;
+  if (!threadId) {
     return Result.err(CommentErrorCode.NotFound);
   }
-  const { threadId } = owner.comment;
   const located = await resolveThreadCommentTarget({
     organizationId,
     threadId,
@@ -278,11 +248,6 @@ export async function attachmentDownloadUrl(input: {
 
 export type StoredAttachmentObject = { bucket: string; key: string };
 
-/**
- * PLN-2187 T-2.4: inside a delete's transaction, every attachment row of the
- * deleted comments goes. The objects of ours they named are returned for
- * {@link deleteAttachmentObjects}; url-only rows name none.
- */
 export async function removeCommentAttachmentRows(
   tx: TransactionClient,
   commentIds: readonly string[]
@@ -304,11 +269,6 @@ export async function removeCommentAttachmentRows(
   );
 }
 
-/**
- * After the delete commits. A batch S3 refuses is logged and the delete
- * stands; its objects are left in place under `comment-attachments/` with no
- * row.
- */
 export async function deleteAttachmentObjects(
   organizationId: string,
   objects: readonly StoredAttachmentObject[]
@@ -354,16 +314,12 @@ export function commentAttachmentKey(input: {
   return `${COMMENT_ATTACHMENT_KEY_PREFIX}/${input.organizationId}/${input.commentId}/${input.attachmentId}`;
 }
 
-/**
- * The Attach grant, then the item, before anything outside the database is
- * touched; the command re-checks both inside its transaction.
- */
-async function authorizeAttach<Item>(
+export async function authorizeAttach<Item>(
   input: AttachActor & { liveState: CommentLiveState },
   locate: (db: TransactionClient) => Promise<Result<Item, CommentErrorCode>>
 ): Promise<Result<Item, CommentErrorCode>> {
   const available = await isCapabilityAvailable(
-    nativeCommentPolicyKey(input.target.artifactType),
+    nativeCommentPolicyKey(input.target.artifactType, input.target.surface),
     CommentCapability.Attach,
     input.liveState,
     input.policies
@@ -374,7 +330,6 @@ async function authorizeAttach<Item>(
   return withDb((db) => locate(db));
 }
 
-/** A live comment on the target, `capability_denied` unless the viewer wrote it. */
 async function findAuthoredComment(
   db: TransactionClient,
   input: { target: CommentTarget; viewer: CommentViewer; commentId: string }
@@ -388,8 +343,7 @@ async function findAuthoredComment(
     : Result.err(CommentErrorCode.CapabilityDenied);
 }
 
-/** One of our uploads on a live comment the viewer wrote; url-only rows have none. */
-async function findAuthoredUpload(
+export async function findAuthoredUpload(
   db: TransactionClient,
   input: { target: CommentTarget; viewer: CommentViewer; attachmentId: string }
 ): Promise<
@@ -408,7 +362,7 @@ async function findAuthoredUpload(
     where: { id: input.attachmentId },
     select: { commentId: true, bucket: true, key: true, uploadedAt: true },
   });
-  if (!(row?.bucket && row.key)) {
+  if (!(row?.bucket && row.key && row.commentId)) {
     return Result.err(CommentErrorCode.NotFound);
   }
   const comment = await findAuthoredComment(db, {

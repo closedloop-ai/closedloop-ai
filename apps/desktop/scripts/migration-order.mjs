@@ -6,82 +6,20 @@ export const legacyMigrationSortKeys = new Map([
     "20260619220000_add_genai_prices_pricing_source",
     "0004_add_genai_prices_pricing_source",
   ],
-  // FEA-2267 (#2157) merged with a stale base and re-used the 0011 prefix
-  // already taken by 0011_clear_default_branch_pr_poison (which landed first),
-  // producing two committed `0011_` migrations on main. Both are immutable, so
-  // neither can be renamed. clear_default_branch_pr_poison keeps slot 0011 (it
-  // landed first); session_activity_segments is logically the 12th migration,
-  // so map it to a 0012 sort key. This exempts it from the canonical-name check
-  // and orders it after 0011_clear — matching the existing application order
-  // ("clear" < "session"), so runtime migration order is unchanged.
   ["0011_session_activity_segments", "0012_session_activity_segments"],
 ]);
 
-/**
- * ISS-10416. The LAST desktop migration committed under the historical
- * contiguous `000N_` scheme. Everything at or before it keeps the name it
- * merged with; everything after it is named `YYYYMMDDHHMMSS_<snake_case>`.
- *
- * This constant IS the boundary between the two schemes — the one place it is
- * stated, so neither the guard nor the docs infers it from the directory list.
- *
- * Why the scheme changed: a contiguous prefix is a property of the MERGED tree,
- * not of a PR, so two PRs cut from the same base both pick the same next number
- * and whichever merges second reddens the merge group. On 2026-09-16 that
- * ejected seven merge groups from three PRs, and 13 desktop migrations merged
- * in the preceding seven days, so two concurrent migration PRs is the common
- * case.
- *
- * What a UTC timestamp buys, stated exactly, because the overclaim is easy to
- * write: two branches can never CLAIM THE SAME SLOT, so no PR is ever renumbered
- * because someone else took its number, and nothing cascades to the PRs behind
- * it. It does NOT make every merge order free. `findOutOfOrderMigrations`
- * (`scripts/lint/destructive-migrations/migration-order.ts`) still refuses a new migration
- * sorting below the tip on `main`, so of two same-base PRs the one that MINTED
- * EARLIER must also MERGE earlier; minted-earlier-merging-second re-mints its
- * own timestamp once, against a tip that is not moving under it. That refusal is
- * load-bearing, not incidental — a build shipped between the two merges leaves
- * stores with the later migration applied, and the earlier one slotting in
- * behind it is the runner's `HistoryGap`. Pinned in
- * `scripts/lint/desktop-migration-same-base-pair.test.ts`.
- *
- * Why the history is NOT renamed: the runner keys `_desktop_migrations` on the
- * directory NAME (`src/main/database/migration/migration-runner.ts`), so a
- * rename reads back on an already-migrated store as a name the bundle does not
- * ship and refuses the boot with `MigrationRefusalKind.Downgrade`.
- *
- * Why a fixed name here is not the old trap wearing a new label: the rule it
- * feeds is "sorts after THIS name ⇒ must be timestamped", whose verdict for a
- * given branch does not change when somebody else's migration merges — unlike
- * "prefix equals the count of everything ahead of you", which changed with
- * every merge and is what ejected the groups. It is also self-freezing: the
- * only thing that could make this constant stale is a new `000N_` directory,
- * and that is precisely what the rule refuses.
- */
 export const lastContiguousMigrationDirName =
   "0094_iss8617_session_outbox_engine_state";
 
-/** `000N_snake_case` — the historical scheme, closed to new entries. */
 const CONTIGUOUS_MIGRATION_DIR_RE = /^\d{4}_[a-z0-9][a-z0-9_]*$/;
 
-/** `YYYYMMDDHHMMSS_snake_case` — the scheme every new migration uses. */
 const TIMESTAMP_MIGRATION_DIR_RE = /^(\d{14})_[a-z0-9][a-z0-9_]*$/;
 
 const TIMESTAMP_PARTS_RE = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})$/;
 
-/**
- * The first year a minted prefix may carry — when the scheme starts. The past
- * side is the cheap one: a far-past prefix sorts below the tip and
- * `findOutOfOrderMigrations` already refuses it as backdated, so this only moves
- * the refusal to the naming gate, where the message names the real rule.
- */
 const MIN_MIGRATION_YEAR = 2026;
 
-/**
- * How far past the reading clock a prefix may sit. A prefix is minted with
- * `date -u` on the author's machine and read back on another one, so this covers
- * the skew between those two clocks and nothing else.
- */
 const MAX_MINT_SKEW_MS = 24 * 60 * 60 * 1000;
 
 /**
@@ -150,10 +88,6 @@ function isTimestampMigrationDirName(name) {
   return match !== null && isUtcTimestampPrefix(match[1] ?? "");
 }
 
-/**
- * The remedy sentence, so the guard, the docs and a failing CI log hand a new
- * author the same instruction.
- */
 export function describeNewMigrationDirNameRule() {
   return (
     "run `date -u +%Y%m%d%H%M%S` and use its output as the prefix, e.g. " +

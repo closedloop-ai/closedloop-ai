@@ -28,7 +28,7 @@ describe("usePersistedTableViewState org-scoped namespacing (ISS-10091)", () => 
     expect(stored.columnWidths).toEqual({ b: 260 });
   });
 
-  it("restores a per-user view as the first migration fallback", () => {
+  it("does not adopt a per-user view under the org scope", () => {
     localStorage.setItem(
       userScopedKey("user_alice"),
       JSON.stringify({
@@ -42,15 +42,33 @@ describe("usePersistedTableViewState org-scoped namespacing (ISS-10091)", () => 
 
     const { result } = renderOrgScopedTableView();
 
-    expect(result.current.sortKey).toBe("date");
-    expect(result.current.sortDir).toBe("desc");
-    expect(result.current.visibleColumns.has("a")).toBe(false);
-    const migrated = JSON.parse(localStorage.getItem(orgScopedKey()) ?? "null");
-    expect(migrated).toMatchObject({ sortKey: "date", sortDir: "desc" });
+    expect(result.current.sortKey).toBe("name");
+    expect(result.current.sortDir).toBe("asc");
+    expect(result.current.visibleColumns.has("a")).toBe(true);
+    const stored = JSON.parse(localStorage.getItem(orgScopedKey()) ?? "null");
+    expect(stored).not.toMatchObject({ sortKey: "date" });
     expect(localStorage.getItem(userScopedKey("user_alice"))).not.toBeNull();
   });
 
-  it("prefers the org-scoped view over per-user and legacy fallbacks", () => {
+  it("does not adopt the bare legacy view under the org scope", () => {
+    localStorage.setItem(
+      "test:view:web",
+      JSON.stringify({
+        sortKey: "date",
+        sortDir: "desc",
+        hiddenColumns: ["a"],
+        window: "30d",
+        revealed: true,
+      })
+    );
+
+    const { result } = renderOrgScopedTableView();
+
+    expect(result.current.sortKey).toBe("name");
+    expect(result.current.visibleColumns.has("a")).toBe(true);
+  });
+
+  it("reads the org-scoped view over conflicting per-user and legacy views", () => {
     localStorage.setItem(
       "test:view:web",
       JSON.stringify({

@@ -5,7 +5,6 @@ import {
 import { z } from "zod";
 import { isGithubPrUrl } from "./branch-pr-url";
 
-/** Branch actions governed by route, identity, host, and permission facts. */
 export const BranchRowPolicyAction = {
   OpenDetail: "open_detail",
   CopyBranchName: "copy_branch_name",
@@ -16,13 +15,11 @@ export const BranchRowPolicyAction = {
 export type BranchRowPolicyAction =
   (typeof BranchRowPolicyAction)[keyof typeof BranchRowPolicyAction];
 
-/** Validated availability for every governed row action. */
 export type BranchRowActionApplicability = Record<
   BranchRowPolicyAction,
   boolean
 >;
 
-/** Raw production facts used to derive Branch action applicability. */
 export type BranchRowActionPolicyInput = {
   hasArtifactIdentity: boolean;
   hasDetailRoute: boolean;
@@ -54,7 +51,6 @@ const branchRowActionPolicyInputSchema = z
   })
   .strict();
 
-/** Validates production facts and derives the complete action matrix. */
 export function resolveBranchRowActionApplicability(
   input: unknown
 ): BranchRowActionApplicability {

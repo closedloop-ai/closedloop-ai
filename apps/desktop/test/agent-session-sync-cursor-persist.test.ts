@@ -1,17 +1,3 @@
-/**
- * @file agent-session-sync-cursor-persist.test.ts
- * @description ISS-8041 — the durable-cursor WRITES, and the one piece of state
- * that spans them (`lastPersistedTopUpdatedAt`, held in the persister's closure).
- *
- * Every case here is about that tracker rather than the boundary arithmetic —
- * `agent-session-sync-cursor-prefix.test.ts` owns the arithmetic. It matters on
- * its own because the never-move-backwards refusal READS this value: a tracker
- * that claims a position the disk never took silently refuses the lane's own
- * retry, and a tracker that inherits another identity's position refuses that
- * identity's boundaries until it climbs past a watermark it never wrote. Both
- * failures are quiet — the lane simply stops recording a cursor — so neither
- * shows up in a test that only asserts what was written.
- */
 import assert from "node:assert/strict";
 import { describe, it, test } from "vitest";
 import { AgentSessionSyncClass } from "../src/main/agent-sync/agent-session-sync-contract.js";
@@ -34,9 +20,7 @@ const T3 = "2026-08-25T21:15:00.000Z";
 type Harness = {
   writes: PersistedSyncState[];
   seeds: string[][];
-  /** Settle the pending `advanceSyncState` call, in call order. */
   settleWrite: (index: number, outcome: "ok" | "reject") => void;
-  /** Make the NEXT `advanceSyncState` throw before it returns a promise. */
   armSynchronousWriteThrow: () => void;
   settleSeed: (index: number, outcome: "ok" | "reject") => void;
   state: SessionCursorPersistState;
@@ -112,7 +96,6 @@ function buildHarness(): Harness {
   };
 }
 
-/** Let every already-queued microtask (and the `.catch` chained off it) run. */
 async function settle(): Promise<void> {
   for (let turn = 0; turn < 4; turn += 1) {
     await Promise.resolve();
@@ -136,8 +119,6 @@ describe("createSessionCursorPersister — the rejected-write rollback", () => {
     harness.settleWrite(0, "reject");
     await settle();
 
-    // Without the rollback the tracker would still claim T2, and the
-    // never-move-backwards refusal would drop this retry on the floor.
     cursor.persistIfAdvanced();
     assert.equal(harness.writes.length, 2);
     assert.equal(harness.writes[1]?.observedTopUpdatedAt, T2);
@@ -147,12 +128,6 @@ describe("createSessionCursorPersister — the rejected-write rollback", () => {
     const harness = buildHarness();
     const cursor = persisterFor(harness);
 
-    // `advanceSyncState` is declared `void | Promise<void>`, so a synchronous
-    // implementation is in-contract, and the production source is the DB-host
-    // method proxy whose `apply` can throw before any promise exists. Evaluated
-    // as the argument to `Promise.resolve`, such a throw escaped with no
-    // `.catch` attached and the tracker already advanced — so the
-    // never-move-backwards refusal dropped every later write until restart.
     harness.armSynchronousWriteThrow();
     assert.doesNotThrow(() => {
       cursor.persistIfAdvanced();
@@ -176,17 +151,10 @@ describe("createSessionCursorPersister — the rejected-write rollback", () => {
     const harness = buildHarness();
     const cursor = persisterFor(harness);
 
-    // Identity A claims T2, then the account switches and B resumes at T2 as
-    // well — two identities can land on the same stamp.
     cursor.persistIfAdvanced();
     cursor.reset();
     cursor.noteResumedFrom(T2);
 
-    // B now owes a row BELOW its resumed position, which is the state that tells
-    // the two trackers apart: a boundary at T1 is refused against T2 and allowed
-    // against the `null` A's rollback would have restored. (A drained lane would
-    // NOT discriminate — that path deliberately rewrites the watermark every
-    // time, exactly as it did before ISS-8041.)
     harness.state.unackedIds = ["owed"];
     harness.state.queuedUpdatedAtById = new Map([["owed", T1]]);
     harness.settleWrite(0, "reject");
@@ -282,8 +250,6 @@ describe("createSessionCursorPersister — the initial backfill seed", () => {
     const cursor = persisterFor(harness);
 
     const pending = cursor.seedThenPersistInitialBackfill(SOURCE_KEY, ["a"]);
-    // The account flips and the next identity establishes its own watermark
-    // before the previous identity's seed comes back.
     cursor.reset();
     harness.state.observedTopUpdatedAt = T3;
     harness.settleSeed(0, "ok");
@@ -297,14 +263,6 @@ describe("createSessionCursorPersister — the initial backfill seed", () => {
   });
 });
 
-/**
- * The production source is the DB-host METHOD PROXY, not a plain object, and its
- * `get` trap deliberately answers `call`/`bind`/`apply` with `undefined` — that
- * detach idiom crashed the app twice, once as `syncSource.advanceSyncState.bind`
- * (ISS-4620) and again in the ISS-4818 probe. Every write in this module must
- * therefore dispatch as a MEMBER expression. The harness above is an ordinary
- * object literal, so it cannot see that; this case drives the real proxy.
- */
 test("dispatches its writes through the real DB-host proxy, not a detached function", async () => {
   const calls: Array<{ op: string; args: unknown[] }> = [];
   const client = {
@@ -335,9 +293,6 @@ test("dispatches its writes through the real DB-host proxy, not a detached funct
   cursor.persistIfAdvanced();
   await settle();
 
-  // A `.call`/`.bind` dispatch reads `undefined` off the proxy: the seed would
-  // throw into its own catch and report a FAILED seed, so no cursor write would
-  // follow it at all, and `persistIfAdvanced` would throw outright.
   assert.deepEqual(
     calls.map((entry) => entry.op),
     [

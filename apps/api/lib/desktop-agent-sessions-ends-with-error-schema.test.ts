@@ -1,17 +1,3 @@
-/**
- * ISS-4586: the desktop sync wire contract accepts the optional `endsWithError`
- * boolean the desktop stamps at import, and round-trips it intact so the cloud
- * upsert can persist it into `SessionDetail.ends_with_error` (which the stale-
- * session reaper reads to declare an orphan ERROR vs INACTIVE). Also pins that
- * omission is preserved (older desktop builds send nothing → the parsed session
- * carries neither, so the upsert never nulls a stored value).
- *
- * DB-free: exercises only `parseDesktopAgentSessionsPayload` (the pure ingress
- * contract). The compile-time keys-covered guard in the schema module
- * (`endsWithErrorSyncKeyCovered`) is proven by `tsc`, not here — this test proves
- * the runtime round-trip, and that the plain (non-strict) session object does not
- * silently strip the field.
- */
 import { AgentSessionSyncMode } from "@repo/api/src/types/agent-session";
 import { describe, expect, it } from "vitest";
 import { parseDesktopAgentSessionsPayload } from "./desktop-agent-sessions-schema";
@@ -74,8 +60,6 @@ describe("desktop sync schema — endsWithError (ISS-4586)", () => {
     const parsed = parseDesktopAgentSessionsPayload(buildPayload({}));
     expect(parsed.ok).toBe(true);
     if (parsed.ok) {
-      // Absent (undefined), NOT null — so the cloud upsert leaves any stored
-      // value untouched rather than clearing it.
       expect(parsed.payload.sessions[0].endsWithError).toBeUndefined();
     }
   });

@@ -2,18 +2,21 @@ import {
   ArtifactRefTargetKind,
   isKnownArtifactRefKind,
   PR_INT_MAX,
+  storybookStoryArtifactRefSchema,
   syncedArtifactRefSchema,
   syncedSessionPrRefSchema,
 } from "@repo/api/src/types/session-artifact-link";
 import { z } from "zod";
 
 const artifactRefKindProbeSchema = z
-  .object({ kind: z.unknown() })
+  .object({ kind: z.unknown().optional() })
   .passthrough();
 const payloadSessionsProbeSchema = z
-  .object({ sessions: z.unknown() })
+  .object({ sessions: z.unknown().optional() })
   .passthrough();
-const prNumberProbeSchema = z.object({ prNumber: z.unknown() }).passthrough();
+const prNumberProbeSchema = z
+  .object({ prNumber: z.unknown().optional() })
+  .passthrough();
 const repositoryFullNameProbeSchema = z
   .object({ repositoryFullName: z.unknown().optional() })
   .passthrough();
@@ -27,7 +30,6 @@ const sessionRefsProbeSchema = z
 
 const OVERSIZED_PR_REF_DROP_SAMPLE_LIMIT = 5;
 
-/** Parse diagnostic reason for int4-unsafe PR refs that were gracefully dropped. */
 export const DesktopAgentSessionsPayloadDiagnosticCode = {
   OversizedPullRequestRefDropped: "oversized_pull_request_ref_dropped",
 } as const;
@@ -48,7 +50,6 @@ export type DesktopAgentSessionsDroppedPrRefSample = {
   sessionExternalId?: string;
 };
 
-/** Bounded context returned with a successful parse when lossy PR-ref degradation occurred. */
 export type DesktopAgentSessionsPayloadDiagnostic = {
   artifactRefCount: number;
   code: typeof DesktopAgentSessionsPayloadDiagnosticCode.OversizedPullRequestRefDropped;
@@ -59,8 +60,9 @@ export type DesktopAgentSessionsPayloadDiagnostic = {
 };
 
 /**
- * Drop forward-compatible unknown artifact refs and otherwise-valid oversized
- * PR refs without turning an all-dropped payload into an explicit clear.
+ * Drop forward-compatible unknown artifact refs, otherwise-valid oversized PR
+ * refs, and malformed Storybook story refs without turning an all-dropped
+ * payload into an explicit clear.
  */
 export function filterForwardCompatibleArtifactRefs(value: unknown): unknown {
   if (!Array.isArray(value)) {
@@ -71,12 +73,15 @@ export function filterForwardCompatibleArtifactRefs(value: unknown): unknown {
     return undefined;
   }
   const filtered = known.filter(
-    (entry) => !isOversizedPullRequestArtifactRef(entry)
+    (entry) =>
+      !(
+        isOversizedPullRequestArtifactRef(entry) ||
+        isMalformedStorybookStoryArtifactRef(entry)
+      )
   );
   return value.length > 0 && filtered.length === 0 ? undefined : filtered;
 }
 
-/** Drop otherwise-valid oversized legacy `prRefs` entries before int4 storage. */
 export function dropOversizedSessionPrRefs(value: unknown): unknown {
   if (!Array.isArray(value)) {
     return value;
@@ -85,7 +90,6 @@ export function dropOversizedSessionPrRefs(value: unknown): unknown {
   return value.length > 0 && filtered.length === 0 ? undefined : filtered;
 }
 
-/** Collect bounded diagnostics for otherwise-valid PR refs discarded for int4 safety. */
 export function collectOversizedPullRequestRefDrops(
   payload: unknown
 ): DesktopAgentSessionsPayloadDiagnostic[] {
@@ -131,6 +135,19 @@ function isUnknownArtifactRefKind(value: unknown): boolean {
     parsed.success &&
     Object.hasOwn(parsed.data, "kind") &&
     !isKnownArtifactRefKind(parsed.data.kind)
+  );
+}
+
+/**
+ * ISS-14805: a story ref is a weak, additive reference, so one malformed
+ * story id or build URL is dropped rather than rejecting the whole batch.
+ */
+function isMalformedStorybookStoryArtifactRef(value: unknown): boolean {
+  const parsed = artifactRefKindProbeSchema.safeParse(value);
+  return (
+    parsed.success &&
+    parsed.data.kind === ArtifactRefTargetKind.StorybookStory &&
+    !storybookStoryArtifactRefSchema.safeParse(value).success
   );
 }
 

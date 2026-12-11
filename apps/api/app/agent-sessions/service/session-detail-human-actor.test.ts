@@ -29,11 +29,6 @@ function person(id: string, firstName: string) {
   };
 }
 
-/**
- * ISS-12251 D-4 (PLN-2176 T-3.3): the detail timeline's human turns are
- * credited to the session's creator — not to the user who recorded it
- * (`session_detail.user_id`) nor to its Owner (the assignee).
- */
 describe("session detail timeline human actor", () => {
   beforeEach(() => {
     vi.clearAllMocks();

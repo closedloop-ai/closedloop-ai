@@ -1,21 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// Mock @repo/aws/credentials before any imports that transitively load it
 vi.mock("@repo/aws/credentials", () => ({
   getAwsCredentials: vi.fn().mockReturnValue(undefined),
 }));
 
-// The monitored plaintext-read event is asserted through the logger it is
-// emitted on, not through the telemetry module — mocking the module under
-// assertion would prove only that the test mocked it.
 vi.mock("@repo/observability/log", () => ({
   log: { warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
-// mockSend is the single shared send function injected into the KMSClient mock.
-// Because integration-encryption.ts uses a module-level singleton for the KMS
-// client, we cannot replace it per-test. Instead we reset mockSend before each
-// test via vi.clearAllMocks() and control its return value with mockResolvedValueOnce.
 const mockSend = vi.fn();
 
 vi.mock("@aws-sdk/client-kms", () => {
@@ -59,8 +51,6 @@ function setupEnv() {
 }
 
 function clearEnv() {
-  // Set to empty string — env vars are always strings; "" is falsy and triggers
-  // the requireKmsKeyArn() guard without using the delete operator
   process.env.KMS_KEY_ARN = "";
 }
 
@@ -238,7 +228,6 @@ describe("encrypt/decrypt round-trip", () => {
       calls[1][0] as { input: { EncryptionContext: unknown } }
     ).input.EncryptionContext;
 
-    // Both encrypt and decrypt must use the same context so KMS can validate the AEAD
     expect(encryptContext).toEqual(decryptContext);
   });
 });
@@ -256,9 +245,6 @@ describe("distinct encryption contexts per integration type", () => {
     await encryptIntegrationToken(PLAINTEXT_TOKEN);
 
     const [[encryptCmd]] = mockSend.mock.calls;
-    // The encryption context must include a 'purpose' key that scopes this
-    // ciphertext to integration tokens — a token encrypted with a different
-    // context (e.g., api-key context) cannot be decrypted by this utility
     const context = (
       encryptCmd as { input: { EncryptionContext: Record<string, string> } }
     ).input.EncryptionContext;
@@ -305,8 +291,6 @@ describe("encryptTokenPair", () => {
   });
 
   it("issues exactly two KMS encrypt calls when both tokens are present", async () => {
-    // encryptTokenPair uses Promise.all — both calls are issued before either
-    // resolves. Asserting call count of 2 is the observable evidence of this.
     mockSend
       .mockResolvedValueOnce({ CiphertextBlob: Buffer.from("a") })
       .mockResolvedValueOnce({ CiphertextBlob: Buffer.from("b") });
@@ -339,11 +323,6 @@ describe("encryptTokenPair", () => {
   });
 });
 
-/**
- * The write-path half of the encryption migration. ISS-11096: the columns are
- * ciphertext only, with no legacy plaintext key. ISS-5081: a failed encrypt
- * throws instead of returning plaintext columns to store.
- */
 describe("buildIntegrationTokenColumns", () => {
   const REFRESH_TOKEN = "1//0g-test-refresh-token";
 
@@ -386,11 +365,6 @@ describe("buildIntegrationTokenColumns", () => {
     ).rejects.toThrow("kms unavailable");
   });
 
-  /**
-   * Google ordinarily reissues NO refresh token on a refresh. Writing `null`
-   * there would delete the organization's only means of refreshing, so the
-   * refresh key must be ABSENT — Prisma leaves an omitted column alone.
-   */
   it("omits the refresh column when there is no refresh token to store", async () => {
     mockSend.mockResolvedValue({
       CiphertextBlob: Buffer.from("fake-ciphertext-bytes"),
@@ -405,10 +379,6 @@ describe("buildIntegrationTokenColumns", () => {
   });
 });
 
-/**
- * ISS-11096: the Google and Linear read path. Ciphertext only — a row without
- * one resolves to null, so its caller fails the read instead of falling back.
- */
 describe("resolveEncryptedIntegrationToken", () => {
   beforeEach(() => {
     vi.resetAllMocks();

@@ -2,6 +2,7 @@ import type {
   BranchLifecyclePhaseSegment,
   BranchSession,
 } from "@repo/api/src/types/branch";
+import { normalizeSessionStatus } from "@repo/api/src/types/session-status";
 import {
   type ActivitySegmentSpan,
   type ActivitySpendEvent,
@@ -12,7 +13,6 @@ import type { SyncedAgentSession } from "../agent-sync/agent-session-sync-contra
 import type { BranchSessionTokenRow } from "../database/branch-reads.js";
 import { priceSyncedBranchSession } from "./branch-session-pricing.js";
 
-/** Project one hydrated local session into canonical Branch detail usage. */
 export function toEnrichedBranchSession(
   session: SyncedAgentSession,
   isPrimary: boolean,
@@ -38,6 +38,7 @@ export function toEnrichedBranchSession(
     harness: session.harness ?? "",
     startedAt: session.startedAt,
     endedAt: session.endedAt ?? null,
+    status: normalizeSessionStatus(session.status),
     isPrimary,
     branchCount,
     estimatedCostUsd: priceSyncedBranchSession(session),
@@ -48,11 +49,11 @@ export function toEnrichedBranchSession(
     cacheWriteTokens,
     ...(phaseSegments && phaseSegments.length > 0 ? { phaseSegments } : {}),
     ownerUserName: DESKTOP_LOCAL_SESSION_AUTHOR_LABEL,
+    ...(session.model ? { primaryModel: session.model } : {}),
     ...(activitySegments === undefined ? {} : { activitySegments }),
   };
 }
 
-/** Attribute persisted event spend to the session's classifier spans. */
 function buildBranchActivitySegments(
   session: SyncedAgentSession
 ): BranchSession["activitySegments"] {

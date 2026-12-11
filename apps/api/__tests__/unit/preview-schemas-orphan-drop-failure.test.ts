@@ -1,12 +1,3 @@
-/**
- * Branch-coverage pin for app/preview-schemas/service.ts's orphan-drop error
- * fold (ISS-11280): `preview-schemas-queue-ttl.test.ts` already covers every
- * CONTENTION shape (`isDropContentionError(dropErr)` true, folded to
- * `orphan.kept`) across all six SQLSTATE/envelope combinations, but no
- * existing test drives a GENERIC (non-contention) failure through this same
- * catch block, so the `isDropContentionError(dropErr)` false arm — the one
- * that actually increments `orphan.errored` — has never run.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const {
@@ -81,15 +72,14 @@ describe("previewSchemaCleanupService.runDailySweep — orphan drop generic fail
     const schemaName = "preview_orphan_drop_boom";
     const firstObserved = new Date(
       now.getTime() - 49 * 60 * 60 * 1000
-    ).toISOString(); // past the 48h grace fallback, so a drop is attempted.
+    ).toISOString();
 
     mockListSchemas([schemaName]);
-    mockRegistryRow(null); // orphaned at classification
+    mockRegistryRow(null);
     mockObservationsBatch([
       { schema_name: schemaName, first_observed_at: firstObserved },
     ]);
     mockUpsertObservationsBatch();
-    // isStillDroppable re-check: still no registry row, so the drop proceeds.
     mockQueryRawOnce(null);
     mockWithMigratorClient.mockImplementationOnce(() =>
       Promise.reject(new Error("connection reset"))

@@ -1,23 +1,3 @@
-/**
- * @file db-host-exit-redrive-wiring.test.ts
- * @description ISS-5808 — the PRODUCTION WIRING of the db-host-exit re-drive.
- *
- * `db-host-exit-work-recovery.test.ts` proves the primitive
- * (`redriveOnDbHostExit`) and `db-host-exit-consumer-recovery.test.ts` proves
- * each classifier. Neither proves the re-drive is INSTALLED anywhere, and the
- * installation IS the fix: deleting the `DB_HOST_EXIT_REDRIVE_READ` argument
- * from an `ipcMain.handle` registration, or the `redriveOnDbHostExit(...)`
- * wrapper from the DATA_REVISION rebuild, left both of those suites green.
- *
- * So this suite drives the REAL registrars and the REAL maintenance chain, and
- * observes the re-drive by COUNTING how many times the underlying db access is
- * attempted — never by elapsed time.
- *
- * The Branches case is the load-bearing one: its handler sanitizes the failure
- * through `rethrowAsBranchSourceError` before `withDb` ever sees it, so it only
- * re-drives if the `cause` link this ticket added survives that boundary. It is
- * the end-to-end proof of the classification, not just of the wrapper.
- */
 import assert from "node:assert/strict";
 import { afterAll, afterEach, beforeAll, describe, it } from "vitest";
 import type {
@@ -55,11 +35,6 @@ import {
   makePopulatedSession,
 } from "./normalized-session-test-utils.js";
 
-/**
- * Thrown by the probe on every attempt AFTER the first, so a handler abandons
- * the instant it has proven the re-drive reached it. Distinct text so an
- * unrelated failure can never be mistaken for the probe running.
- */
 const PROBE_SENTINEL = "iss-5808-redrive-probe";
 
 const STUB_OPTIONS = {
@@ -79,8 +54,6 @@ let registerSharedSessionAndBranchIpcHandlers: (deps: {
 
 beforeAll(async () => {
   mock = registerElectronModuleMock();
-  // Dynamic, because the redirect must be installed before each registrar
-  // evaluates its module-scope `import { ipcMain } from "electron"`.
   const local = await import(
     "../src/main/dashboard/agent-dashboard-local-read-ipc.js"
   );
@@ -101,15 +74,6 @@ afterEach(() => {
   resetElectronModuleStub();
 });
 
-/**
- * An `agentDatabase` whose FIRST touch of the probed property fails with a
- * recoverable db-host exit and whose later touches throw {@link PROBE_SENTINEL}.
- *
- * Counting touches is what makes the assertion behavioural: a handler that
- * re-drives touches twice, a handler that does not touches once. The first
- * failure must be the recoverable exit specifically — a plain error would let a
- * re-driving handler pass for the wrong reason.
- */
 function makeProbeDatabase(property: string): {
   agentDatabase: DbHostAgentDatabase;
   touches: () => number;
@@ -130,7 +94,6 @@ function makeProbeDatabase(property: string): {
   };
 }
 
-/** The real `withDb`, over the probe — not a stub that drops its options. */
 function makeRealWithDb(agentDatabase: DbHostAgentDatabase): WithDb {
   return createDbIpcHandlerWrappers({
     getAgentDatabase: () => Promise.resolve(agentDatabase),
@@ -138,11 +101,6 @@ function makeRealWithDb(agentDatabase: DbHostAgentDatabase): WithDb {
   }).withDb;
 }
 
-/**
- * Settle whatever an `ipcMain.handle` callback returned (it is typed `unknown`,
- * since the registrar's fake accepts any handler) and hand back the rejection,
- * or `null` when it resolved. Assertions stay in the test body.
- */
 async function settledError(work: unknown): Promise<unknown> {
   return await Promise.resolve(work).then(
     () => null,
@@ -208,11 +166,6 @@ describe("the db-host-exit re-drive is installed on the read IPC channels (ISS-5
   });
 
   it("re-drives the Sessions usage channel", async () => {
-    // ISS-8773. This is the channel whose raw rejection printed
-    // `Error occurred in handler for 'desktop:shared-agent-sessions:usage'`
-    // three times when the db-host died under it. It is a pure read, so it
-    // belongs in the opted-in set; before this it was in the un-opted-in one
-    // the case above pins.
     const { agentDatabase, touches } = makeProbeDatabase("syncSource");
     registerSharedSessionAndBranchIpcHandlers({
       withDb: makeRealWithDb(agentDatabase),
@@ -229,32 +182,29 @@ describe("the db-host-exit re-drive is installed on the read IPC channels (ISS-5
     assert.equal(touches(), 2);
   });
 
-  it("re-drives the Branches page-data channel THROUGH its sanitizing boundary", async () => {
-    const { agentDatabase, touches } = makeProbeDatabase("syncSource");
-    registerSharedSessionAndBranchIpcHandlers({
-      withDb: makeRealWithDb(agentDatabase),
-      options: STUB_OPTIONS,
-    });
+  it.each([
+    SHARED_BRANCHES_IPC_CHANNELS.list,
+    SHARED_BRANCHES_IPC_CHANNELS.analytics,
+  ])(
+    "re-drives the Branches %s channel THROUGH its sanitizing boundary",
+    async (channel) => {
+      const { agentDatabase, touches } = makeProbeDatabase("syncSource");
+      registerSharedSessionAndBranchIpcHandlers({
+        withDb: makeRealWithDb(agentDatabase),
+        options: STUB_OPTIONS,
+      });
 
-    await settledError(
-      registeredInvokeHandler(SHARED_BRANCHES_IPC_CHANNELS.pageData)(
-        TRUSTED_EVENT,
-        {}
-      )
-    );
+      await settledError(registeredInvokeHandler(channel)(TRUSTED_EVENT, {}));
 
-    assert.equal(
-      touches(),
-      2,
-      "rethrowAsBranchSourceError discards the message, so this only re-drives if the `cause` link survives"
-    );
-  });
+      assert.equal(
+        touches(),
+        2,
+        "rethrowAsBranchSourceError discards the message, so this only re-drives if the `cause` link survives"
+      );
+    }
+  );
 });
 
-/**
- * Optional seams for the committed-work cases. Absent by default so every
- * pre-existing case keeps the minimal `agentDatabase` it had.
- */
 type MaintenanceDepsOverrides = {
   collectors?: readonly HarnessCollector[];
   rebuildSessionFromParse?: (
@@ -269,29 +219,12 @@ type MaintenanceDepsOverrides = {
     sourceKey: string,
     entries: readonly { externalSessionId: string }[]
   ) => Promise<void>;
-  /**
-   * ISS-8776 — returns `unknown`, not `void`. Through the db-host proxy this
-   * method is an IPC invoke that returns a rejectable promise even though its
-   * `SqliteAgentDatabase` contract type declares `(): void`, and a case has to
-   * be able to reproduce that.
-   */
   onInvalidate?: () => unknown;
   onStoreOp?: (name: string) => void;
   computeTargetId?: string;
-  /**
-   * ISS-6241: the REAL published maintenance state, so a case can assert what
-   * the renderer would actually read rather than what the chain intended to
-   * publish.
-   */
   maintenanceProgress?: MaintenanceProgressState;
 };
 
-/**
- * The DATA_REVISION rebuild's first db touch is
- * `db.listStaleRevisionSessions(DATA_REVISION)` (`data-revision-rebuild.ts`), so
- * failing exactly that call is how a case makes the whole pass fail at its
- * cheapest point without a SQLite store.
- */
 function makeMaintenanceDeps(
   listStaleRevisionSessions: () => Promise<unknown[]>,
   logs: string[],
@@ -319,8 +252,6 @@ function makeMaintenanceDeps(
     } as unknown as DbHostAgentDatabase,
     getCollectors: () => overrides.collectors ?? [],
     getHistoricalParseRunner: () => null,
-    // Every other pass in the chain runs through `invokeStoreOp`; resolving it
-    // to `null` keeps the case about the rebuild.
     invokeStoreOp: (name: string) => {
       overrides.onStoreOp?.(name);
       return Promise.resolve(null);
@@ -377,18 +308,11 @@ describe("the db-host-exit re-drive is installed on the DATA_REVISION rebuild (I
   });
 });
 
-/** The captured compute target the outbox enqueue is keyed under. */
 const COMPUTE_TARGET_ID = "compute-target-1";
-/** A stale row the rebuild will treat as terminal and therefore rebuildable. */
 function staleRow(id: string): { id: string; harness: string; status: string } {
   return { id, harness: "claude", status: "inactive" };
 }
 
-/**
- * A file collector whose sources map 1:1 to session ids, so `rebuildHarness`
- * reaches `applyRebuild` (and therefore `rebuildSessionFromParse`) for each id
- * without touching the filesystem.
- */
 function sessionCollector(ids: readonly string[]): HarnessCollector {
   return fakeCollector("claude", {
     sources: ids.map((id) => `/transcripts/${id}.jsonl`),
@@ -414,10 +338,6 @@ describe("committed rebuild results survive a db-host-exit re-drive (ISS-5808)",
     const deps = makeMaintenanceDeps(
       () => {
         staleCalls++;
-        // Attempt 1 sees both stale rows. By attempt 2, `a` has COMMITTED and
-        // carries the current stamp, so the cursored rebuild correctly excludes
-        // it — which is exactly why the last attempt's summary cannot be
-        // authoritative.
         return Promise.resolve(
           staleCalls === 1 ? [staleRow("a"), staleRow("b")] : [staleRow("b")]
         );
@@ -435,8 +355,6 @@ describe("committed rebuild results survive a db-host-exit re-drive (ISS-5808)",
         },
         rebuildSessionFromParse: (session) => {
           rebuiltIds.push(session.sessionId);
-          // `a` commits. Then the child dies under `b` — the first attempt's
-          // counters and `changedSessionIds` live only in its in-memory summary.
           if (session.sessionId === "b" && rebuiltIds.length === 2) {
             return Promise.reject(
               new DbHostExitError(0, true, "db-host exited (code: 0)")
@@ -474,9 +392,6 @@ describe("committed rebuild results survive a db-host-exit re-drive (ISS-5808)",
     const deps = makeMaintenanceDeps(
       () => {
         staleCalls++;
-        // The narrow race the summary can never name: the write committed, the
-        // child died before answering, so attempt 2 finds nothing stale and every
-        // counter is zero — yet the row on disk HAS changed.
         return Promise.resolve(staleCalls === 1 ? [staleRow("only")] : []);
       },
       logs,
@@ -527,10 +442,6 @@ describe("committed rebuild results survive a db-host-exit re-drive (ISS-5808)",
         collectors: [sessionCollector(["only"])],
         computeTargetId: COMPUTE_TARGET_ID,
         onStoreOp: (name) => storeOps.push(name),
-        // The hand-off now runs on the FAILURE path too, so it can meet the same
-        // disposed host the rebuild just died on. It must degrade to a log: the
-        // artifact-link and activity-segment passes behind it are independent
-        // work and must still get their turn.
         onInvalidate: () => {
           throw new DbHostExitError(0, true, "db-host exited (code: 0)");
         },
@@ -572,9 +483,6 @@ describe("committed rebuild results survive a db-host-exit re-drive (ISS-5808)",
         computeTargetId: COMPUTE_TARGET_ID,
         onStoreOp: (name) => storeOps.push(name),
         onInvalidate: () => {
-          // Shutdown/restart superseded this generation while the hand-off was
-          // running, and the same teardown is what made the call throw. A
-          // cancelled generation must not report a failure or keep working.
           active = false;
           throw new DbHostExitError(0, true, "db-host exited (code: 0)");
         },
@@ -601,13 +509,6 @@ describe("committed rebuild results survive a db-host-exit re-drive (ISS-5808)",
   });
 
   it("does not let a REJECTED invalidation escape to the process handler (ISS-8776)", async () => {
-    // `sessions.invalidateHistoricalDetails()` is declared `(): void` on the
-    // `SqliteAgentDatabase` contract, but through the db-host proxy it is an IPC
-    // invoke that returns a rejectable promise — the only method on that
-    // contract where the type hides one. Discarded bare, its rejection when the
-    // child died under it reached `handleUnhandledRejection`, which shows the
-    // crash dialog and calls `app.exit(1)`. The case above covers a THROW; this
-    // one covers the rejection, which the surrounding try/catch cannot see.
     const logs: string[] = [];
     const escaped: unknown[] = [];
     const capture = (reason: unknown): void => {
@@ -673,14 +574,7 @@ describe("an abandoned attempt's count does not survive the re-drive (ISS-6241)"
   it("clears the previous attempt's counts before the replacement attempt runs", async () => {
     const logs: string[] = [];
     let staleCalls = 0;
-    // The real published state, generation-guarded exactly as the runtime wires
-    // it — this is what `getRuntimeStatus` hands the renderer.
     const maintenanceProgress = createMaintenanceProgressState(() => true);
-    // Sampled at the ONE instant that discriminates: attempt 2 has started and
-    // has not yet learned its own population. Asserting after the whole chain
-    // would prove nothing — the artifact-link phase publish clears the counts on
-    // its way past, so a stale count that was on screen for the entire re-drive
-    // would still read as absent by then.
     let retrySampleTaken = false;
     let phaseAtRetry: MaintenancePhase | null = null;
     let processedAtRetry: number | undefined;
@@ -693,18 +587,11 @@ describe("an abandoned attempt's count does not survive the re-drive (ISS-6241)"
           const sample = maintenanceProgress.read();
           retrySampleTaken = true;
           phaseAtRetry = sample.phase;
-          // `rebuild` is the only member of the wire union that carries counts,
-          // so this is the discriminant, not a defensive check: on any other
-          // member there are no count fields to read at all.
           if (sample.active && sample.phase === MaintenancePhase.Rebuild) {
             processedAtRetry = sample.processed;
             totalAtRetry = sample.total;
           }
         }
-        // Attempt 1 works a population of two. `a` commits, then the host dies
-        // under `b` — whose write may itself have committed, so attempt 2
-        // correctly finds nothing stale and returns before it can build a
-        // reporter of its own. Nothing would overwrite attempt 1's numbers.
         return Promise.resolve(
           staleCalls === 1 ? [staleRow("a"), staleRow("b")] : []
         );
@@ -728,9 +615,6 @@ describe("an abandoned attempt's count does not survive the re-drive (ISS-6241)"
 
     assert.equal(staleCalls, 2, "the rebuild must have been re-driven once");
     assert.ok(retrySampleTaken, "the retry sample must have been taken");
-    // Without this the counts-absent claims below could pass vacuously: any
-    // member other than `rebuild` has no count fields at all, so a sample taken
-    // off the wrong phase would read as "cleared" while proving nothing.
     assert.equal(
       phaseAtRetry,
       MaintenancePhase.Rebuild,

@@ -27,15 +27,6 @@ import {
   useDesktopGitHubConnect,
 } from "../use-desktop-github-connect";
 
-/**
- * ISS-11345, Perrin Upcott's ruling (2026-10-02): a Cancel in the account
- * confirmation leaves Desktop signed out with no failure banner, while a sign-in
- * that really failed still shows one. Driven through the real
- * `DesktopAuthProvider`, its confirmation dialog, `useDesktopGitHubConnect` and
- * `DesktopConnectStatus`, over a stubbed preload bridge whose begin settles the
- * way main settles it.
- */
-
 vi.mock("@repo/app/github/hooks/use-github-integration", async (actual) => ({
   ...(await actual<
     typeof import("@repo/app/github/hooks/use-github-integration")
@@ -74,7 +65,6 @@ const originalDesktopApi = Object.getOwnPropertyDescriptor(
   "desktopApi"
 );
 
-/** Begin parks until `settle`; cancel and a failed confirm settle it as main does. */
 function installBridge({ confirmFails = false } = {}) {
   const listeners = new Set<(state: DesktopAuthState) => void>();
   const push = (state: DesktopAuthState) => {
@@ -197,7 +187,6 @@ describe("useDesktopGitHubConnect account decline (ISS-11345)", () => {
 
     await waitFor(() => expect(api.cancelDesktopSignIn).toHaveBeenCalled());
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-    // Let the settled begin reach the hook before asserting nothing rendered.
     await act(() => Promise.resolve());
     expect(screen.getByRole("button", { name: CONNECT })).toBeTruthy();
     expect(screen.queryByText(SIGN_IN_REQUIRED_BANNER)).toBeNull();

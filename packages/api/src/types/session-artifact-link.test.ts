@@ -46,8 +46,12 @@ describe("isKnownArtifactRefKind / KNOWN_ARTIFACT_REF_KINDS (FEA-2729)", () => {
     expect(isKnownArtifactRefKind(42)).toBe(false);
   });
 
-  it("KNOWN_ARTIFACT_REF_KINDS holds exactly the four persistable/forwardable kinds", () => {
-    expect(KNOWN_ARTIFACT_REF_KINDS.size).toBe(4);
+  // ISS-14805 added `storybook_story` as the fifth.
+  it("KNOWN_ARTIFACT_REF_KINDS holds exactly the five persistable/forwardable kinds", () => {
+    expect(KNOWN_ARTIFACT_REF_KINDS.size).toBe(5);
+    expect(
+      KNOWN_ARTIFACT_REF_KINDS.has(ArtifactRefTargetKind.StorybookStory)
+    ).toBe(true);
     expect(KNOWN_ARTIFACT_REF_KINDS.has(ArtifactRefTargetKind.Branch)).toBe(
       true
     );
@@ -73,12 +77,6 @@ describe("session PR purpose metadata", () => {
       prNumber: 99,
       prRefs: [],
     };
-    // ISS-8051 retired a third shape here: an over-500 `prRefs` array, which
-    // this case asserted was `Invalid`. That classification was the defect —
-    // it discarded the whole stored PR set of a link the cloud had already
-    // accepted — so the expectation itself changed rather than being weakened.
-    // Its replacement is the readback coverage in
-    // `session-pr-link-metadata.test.ts`, which asserts all 501 survive.
     const invalidShapes = [
       { ...legacy, prRefs: "invalid" },
       {
@@ -103,10 +101,6 @@ describe("session PR purpose metadata", () => {
   });
 
   it("classifies a large persisted prRefs array as canonical, not invalid (ISS-8064)", () => {
-    // This shape used to sit in `invalidShapes` above, because the persisted
-    // read schema carried `.max(500)`. That was the defect, not the contract:
-    // a stored link past the bound read back as Invalid with zero refs, so its
-    // PRs vanished with no error and no log. Count and identity, not silence.
     const prRefs = Array.from({ length: 501 }, (_, index) => ({
       repositoryFullName: "acme/web",
       prNumber: index + 1,
@@ -282,7 +276,6 @@ describe("session PR purpose metadata", () => {
       ],
       confidence: 1,
     });
-    // A PR both reviewed and mentioned surfaces as Reviewed, not Referenced.
     expect(deriveSessionPrPurposeFromMetadata(reviewedAndReferenced)).toBe(
       SessionPrPurpose.Reviewed
     );
@@ -295,7 +288,6 @@ describe("session PR purpose metadata", () => {
       ],
       confidence: 1,
     });
-    // Authoring still wins — a review must never mask authored output (FEA-3584).
     expect(deriveSessionPrPurposeFromMetadata(authoredAndReviewed)).toBe(
       SessionPrPurpose.Authored
     );
@@ -470,18 +462,6 @@ describe("const-object enum values", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// ISS-8070. The branch writer stores the widened ref `method` verbatim into
-// `artifact_links.metadata.method`, and `parseSessionPrLinkMetadata` is the
-// READER for that stored JSON. A `.max()` there is not a wire guard — it
-// rejects a value this repo already accepted and persisted. The parse is
-// whole-object, so the failure returns `null` and takes every sibling field
-// with it for all six consumers of the parser (attribution, session-pr-status,
-// provenance-eligibility, session-usage-window, loc-branch-identity,
-// branch-links).
-// ---------------------------------------------------------------------------
-
-/** Past the retired 200-char `method` bound, and not adjacent to it. */
 const PERSISTED_METHOD_CHARS_PAST_RETIRED_BOUND = 512;
 
 describe("parseSessionPrLinkMetadata reads back a widened persisted method (ISS-8070)", () => {

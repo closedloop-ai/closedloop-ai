@@ -7,18 +7,6 @@ import {
   registeredToolConfig,
 } from "./fixtures/tool-harness.js";
 
-/**
- * The two shipped consumers (download-attachment, delete-attachment) are
- * covered in attachment-tools.test.ts. This suite drives the shared factory
- * directly with synthetic options, so the wiring from an option to the
- * registered tool is pinned independently of either wrapper's current values.
- *
- * Deliberately NOT repeated here: path encoding of slash-bearing ids and
- * withErrorHandling's rejection path. Both run through this same factory on
- * every call attachment-tools.test.ts already makes, so asserting them again
- * would be a second copy of one contract rather than new coverage.
- */
-
 const ENTITY_ID = "PRD-7";
 const ATTACHMENT_ID = "019fab70-1b64-700a-9f59-e5ed36b238c4";
 const SUFFIX = "Required for org-scoped verification.";
@@ -56,8 +44,6 @@ describe("registerAttachmentActionTool registration", () => {
     );
   });
 
-  // The suffix is how download-attachment states its org-scoping requirement;
-  // dropping it would silently strip that warning from the tool's schema.
   it("appends entityIdDescriptionSuffix to the shared entity-id description", () => {
     const withoutSuffix = registerAction({
       description: "Do the attachment thing.",
@@ -140,9 +126,6 @@ describe("registerAttachmentActionTool handler", () => {
     );
   });
 
-  // entityId is a bare z.string(), so a dot segment passes the registered
-  // schema and reaches the handler — unlike the uuid-validated tools, this
-  // traversal guard is genuinely reachable in production.
   it.each([
     ["entityId", { attachmentId: ATTACHMENT_ID, entityId: ".." }],
     ["attachmentId", { attachmentId: ".", entityId: ENTITY_ID }],

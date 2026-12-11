@@ -1,20 +1,3 @@
-/**
- * E2E proof: Desktop renders local session cost data while safely omitting
- * cloud-only PR/branch attribution lenses.
- *
- * Desktop consumes the shared agent-session components through a local IPC data
- * source backed by SQLite. It intentionally remains `viewerScope=self` and may
- * omit the optional `byPr` / `byBranch` usage fields that cloud responses expose.
- * This spec seeds the real SQLite file while the app is down, relaunches the
- * real Electron app, and verifies the Sessions and bounded Insights views render
- * the local rows, cost, tokens, branch, and PR chip without requiring those
- * optional cloud attribution arrays.
- *
- * Prerequisites:
- *   - The app must be built first: `pnpm -C apps/desktop build`
- *   - Run via: npx playwright test --config apps/desktop/playwright.config.ts
- */
-
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -43,15 +26,6 @@ const SEEDED_SESSION = {
   name: "Desktop attribution compatibility session",
   prNumber: 2384,
   repoFullName: "closedloop-ai/closedloop-ai",
-  // FEA-3937: the shared summary bar abbreviates token counts with
-  // `formatTokenCount`, matching every other token display in the product,
-  // instead of the old inline card's raw `.toLocaleString()` grouping.
-  //
-  // ISS-7175: 1.75k, not the 1.65k this asserted before. The tile summed
-  // `input + output` (1200 + 450 = 1650) while calling itself "Total"; the
-  // COMPUTATION moved to match the label, so it now sums all four counters the
-  // seed writes — 1200 + 450 + 80 cache-read + 20 cache-write = 1750. The
-  // expectation changed because the measured quantity did, not to go green.
   tokenTotal: "1.75k",
 } as const;
 
@@ -87,29 +61,9 @@ test.describe("Desktop local attribution compatibility", () => {
       });
 
       try {
-        // The COMMITTED Sessions panel. Every element query below is scoped to
-        // it, because the shell's keep-alive leaves Dashboard mounted (it is the
-        // canonical landing, so always the first view mounted) and Dashboard
-        // renders its own `SessionsSummaryCards` — the same `[data-slot="card"]`
-        // with the same "Sessions" and "Total Tokens" descriptions. Page-global,
-        // every card assertion below is a strict-mode violation against that
-        // hidden twin. The old `header` check does not substitute: the Topbar
-        // follows the IMMEDIATE nav id, so it says "Sessions" while the body is
-        // still the outgoing view.
         const sessions = await gotoNavSettled(page, "sessions");
-        // The shared helper, not a hand-rolled locator: it chooses and clicks
-        // inside ONE browser task, which is the only shape that survives the
-        // deferred route commit. Its docstring carries the full reasoning and
-        // the ISS-7995 history — every bare
-        // `page.locator('[aria-label="…"]:visible').click()` in this suite has
-        // failed this way, including in the Date range group Dashboard now
-        // always renders alongside this one.
         await clickDesktopDateRange(page, DesktopDateRangeLabel.AllTime);
 
-        // Page-rooted on purpose: a `filter({ has })` locator is re-rooted at
-        // each candidate row, so it must NOT already be scoped to the panel —
-        // that would look for the panel INSIDE a row. The row locator carries
-        // the scoping instead, which is what keeps this off Dashboard's grid.
         const sessionLink = page.getByRole("link", {
           name: SEEDED_SESSION.name,
         });
@@ -117,10 +71,6 @@ test.describe("Desktop local attribution compatibility", () => {
           has: sessionLink,
         });
         await expect(sessionRow).toBeVisible({ timeout: 30_000 });
-        // FEA-3937: the shared `SessionsSummaryCards` composite labels this card
-        // "Sessions" (was "Total Sessions" on the old desktop inline bar). Anchor
-        // on the exact card-description label so the substring "Sessions" can't
-        // also catch a sibling card whose copy mentions "sessions".
         await expect(
           sessions
             .locator('[data-slot="card"]')
@@ -143,18 +93,6 @@ test.describe("Desktop local attribution compatibility", () => {
         ).toHaveText(SEEDED_SESSION.tokenTotal, { timeout: 30_000 });
         await expect(sessionRow.getByText(SEEDED_SESSION.cost)).toBeVisible();
 
-        // ISS-5315 made PR one of `SESSIONS_DEFAULT_HIDDEN_COLUMN_IDS`, so the
-        // PR chip is no longer in the default view — the column is one View-menu
-        // switch away, exactly as a user reaches it. The claim under test is
-        // unchanged (the seeded local session still attributes its PR number
-        // with no PR/branch usage arrays), so the spec drives the
-        // column back on rather than dropping the assertion.
-        // ISS-8909: the column switches moved. The retired v1 toolbar carried a
-        // always-visible "View" menu; the shared v2 toolbar folds that control
-        // into "Options" → "Show / hide columns" at `md` and up, and the "View"
-        // button that remains belongs to the COMPACT row, which is
-        // `display:none` at this width. The claim is unchanged — the spec still
-        // drives the PR column back on exactly as a user reaches it.
         await sessions
           .getByRole("button", { exact: true, name: "Options" })
           .click();
@@ -163,9 +101,6 @@ test.describe("Desktop local attribution compatibility", () => {
           .getByRole("menuitem", { exact: true, name: "PR" })
           .click();
         await page.keyboard.press("Escape");
-        // ISS-12709 (#8970): Desktop stores no GitHub PR state, so the seed no
-        // longer writes one and the merge state is no longer local evidence;
-        // the PR number attribution is the claim that remains.
         await expect(
           sessionRow.getByText(`#${SEEDED_SESSION.prNumber}`)
         ).toBeVisible();
@@ -189,9 +124,6 @@ test.describe("Desktop local attribution compatibility", () => {
           })
         ).toBeVisible({ timeout: 30_000 });
         await page.getByRole("button", { name: "Load insights" }).click();
-        // FEA-3989: the loaded bounded view no longer carries a "Recent session
-        // activity" card heading; the seeded session link appearing is the
-        // populated-load signal.
         await expect(
           page.locator("a:visible", { hasText: SEEDED_SESSION.name })
         ).toBeVisible({ timeout: 30_000 });

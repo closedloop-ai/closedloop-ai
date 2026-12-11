@@ -1,9 +1,9 @@
 import { GRID_TABLE_SCROLL_BAND_TEST_ID } from "@closedloop-ai/design-system/components/ui/grid-table-list-surface";
 import { SESSION_STATUS } from "@repo/api/src/types/session-status";
-import { SESSION_STATUS_LABELS } from "@repo/api/src/types/session-status-display";
-import { SESSIONS_ARTIFACT_TAGS_FLAG_KEY } from "@repo/api/src/types/sessions-artifact-tags-flag";
 import { ArtifactTagAvailability } from "@repo/api/src/types/tag";
 import { createAgentSessionListItemFixture } from "@repo/app/agents/components/sessions/session-list-fixtures";
+import { artifactStatusLabel } from "@repo/app/shared/components/artifact-status/artifact-status-presentation";
+import { sessionStatusView } from "@repo/app/shared/lib/artifact-status-adapter";
 import { stubContainerWidthPx } from "@repo/app/test/mocks/container-width";
 import {
   act,
@@ -19,6 +19,7 @@ import { RouteScrollerProvider } from "../../../navigation/route-scroller-contex
 import { NavId } from "../../../navigation/route-table";
 import { useContentScrollRestoration } from "../../../navigation/use-content-scroll-restoration";
 import { DesktopAppCoreMode } from "../../../shared-agent-sessions/desktop-app-core-mode";
+import { EMPTY_SESSIONS_REMEMBERED_STORE } from "./fixtures/sessions-remembered-store";
 import {
   applyDefaultSessionsViewHooks,
   createLegacySessionsViewTestDataSource,
@@ -69,10 +70,8 @@ beforeEach(() => {
   sessionsViewHookMocks().useDesktopAppCoreMode.mockReturnValue(
     DesktopAppCoreMode.Cloud
   );
-  sessionsViewHookMocks().useFeatureFlagEnabledOptional.mockImplementation(
-    (key: string) => key === SESSIONS_ARTIFACT_TAGS_FLAG_KEY
-  );
   sessionsViewHookMocks().useSessionsViewState.mockReturnValue({
+    rememberedStore: EMPTY_SESSIONS_REMEMBERED_STORE,
     isViewReady: true,
     sortKey: null,
     sortDir: "desc",
@@ -151,7 +150,7 @@ describe("Desktop Sessions revision refresh", () => {
     });
     await rerenderSessionsView(view);
     expect(
-      within(row).getByText(SESSION_STATUS_LABELS[SESSION_STATUS.INACTIVE])
+      within(row).getByText(INACTIVE_STATUS_LABEL, { exact: false })
     ).toBeTruthy();
     expect(row.isConnected).toBe(true);
     expect(row.getAttribute("aria-selected")).toBe("true");
@@ -235,7 +234,7 @@ describe("Desktop Sessions revision refresh", () => {
     });
     await rerenderSessionsView(view);
     expect(
-      within(band).getByText(SESSION_STATUS_LABELS[SESSION_STATUS.INACTIVE])
+      within(band).getByText(INACTIVE_STATUS_LABEL, { exact: false })
     ).toBeTruthy();
     expect(band.isConnected).toBe(true);
     expect(band.scrollTop).toBe(180);
@@ -246,3 +245,7 @@ describe("Desktop Sessions revision refresh", () => {
     expect(band.scrollTop).toBe(180);
   });
 });
+
+const INACTIVE_STATUS_LABEL = artifactStatusLabel(
+  sessionStatusView("status-label", SESSION_STATUS.INACTIVE)
+);

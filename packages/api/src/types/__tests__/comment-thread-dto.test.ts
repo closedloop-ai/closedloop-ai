@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { MAX_INLINE_IMAGE_RESOLVE_BATCH_SIZE } from "../attachment";
 import { CommentSurface, ThreadStatus, TraceCommentKind } from "../comment";
 import { CommentAnchorKind } from "../comment-anchor-kind";
 import {
@@ -78,6 +79,49 @@ describe("editCommentRequestSchema", () => {
   });
 });
 
+const DRAFT_ID = "0193a1b2-0000-7000-8000-000000000001";
+
+describe("attachmentIds on comment writes (ISS-14804)", () => {
+  it.each([
+    ["create", createCommentThreadRequestSchema, CREATE],
+    ["reply", replyToCommentThreadRequestSchema, { body: "ok", clientId: "c" }],
+    ["edit", editCommentRequestSchema, { body: "b", expectedRevision: 0 }],
+  ] as const)("keeps a %s's attachment ids", (_label, schema, base) => {
+    expect(schema.parse({ ...base, attachmentIds: [DRAFT_ID] })).toEqual({
+      ...base,
+      attachmentIds: [DRAFT_ID],
+    });
+  });
+
+  it("keeps an edit's empty list", () => {
+    expect(
+      editCommentRequestSchema.parse({
+        body: "b",
+        expectedRevision: 0,
+        attachmentIds: [],
+      }).attachmentIds
+    ).toEqual([]);
+  });
+
+  it.each([
+    ["a non-uuid id", ["draft-1"]],
+    [
+      "more ids than one resolve batch",
+      Array.from({ length: MAX_INLINE_IMAGE_RESOLVE_BATCH_SIZE + 1 }, () =>
+        crypto.randomUUID()
+      ),
+    ],
+  ])("rejects %s", (_label, attachmentIds) => {
+    expect(
+      replyToCommentThreadRequestSchema.safeParse({
+        body: "ok",
+        clientId: "c",
+        attachmentIds,
+      }).success
+    ).toBe(false);
+  });
+});
+
 describe("commentApiPaths", () => {
   it.each([".", ".."])("refuses %j, which a URL would resolve away", (id) => {
     for (const build of Object.values(commentApiPaths)) {
@@ -101,6 +145,18 @@ describe("commentApiPaths", () => {
     expect(commentApiPaths.attachment("a1")).toBe("/comments/attachments/a1");
     expect(commentApiPaths.attachmentComplete("a1")).toBe(
       "/comments/attachments/a1/complete"
+    );
+  });
+
+  it("builds the draft attachment routes (ISS-14804)", () => {
+    expect(commentApiPaths.artifactDraftAttachments("art1")).toBe(
+      "/artifacts/art1/comments/attachments/drafts"
+    );
+    expect(commentApiPaths.draftAttachmentComplete("a1")).toBe(
+      "/comments/attachments/drafts/a1/complete"
+    );
+    expect(commentApiPaths.artifactAttachmentsResolve("art1")).toBe(
+      "/artifacts/art1/comments/attachments/resolve"
     );
   });
 

@@ -6,16 +6,6 @@ import {
 import { Button } from "@repo/design-system/components/ui/button";
 import { Link } from "@repo/navigation/link";
 
-/**
- * Bare (no org slug) Desktop connect route.
- *
- * The desktop opens `/settings/integrations/desktop/connect?code=…`. The Clerk
- * middleware (`apps/app/proxy.ts`) rewrites that to `/{orgSlug}/settings/…`
- * whenever the session has an active org. A signed-in user with no active org
- * therefore falls through to this bare path — the `org_required` failure state
- * (FEA-2218): we cannot resolve exactly one internal org, so approval is
- * blocked until the user creates or selects one and reopens the link.
- */
 export default function DesktopConnectOrgRequiredPage() {
   const copy = getDesktopConnectStateCopy(DesktopConnectStateKind.OrgRequired);
 

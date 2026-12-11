@@ -1,12 +1,3 @@
-/**
- * @file session-created-at-sync-payload.test.ts
- * @description ISS-12251 (PLN-2176 T-6.6): the upload carries
- * `sessions.created_at` as `createdAt`, and omits the key for a NULL column —
- * never `null`. Both upload paths that read the session row are covered: the
- * sync drain (`hydrateSyncCandidates` → `prepareAgentSessionPayload`, the egress
- * sanitizer included) and the oversize probe, which must size the same field
- * the drain ships. Drives the real SQLite source.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -24,7 +15,6 @@ type Db = Awaited<ReturnType<typeof openSqliteAgentDatabase>>;
 const NOW = "2026-10-14T12:00:00.000Z";
 const STARTED_AT = "2026-10-14T10:00:00.000Z";
 const CREATED_AT = "2026-10-13T08:30:00.000Z";
-/** Same length, so the two payloads differ only by the `createdAt` member. */
 const WITH_CREATED_AT = "ses-created-at-1";
 const WITHOUT_CREATED_AT = "ses-created-at-0";
 const IDS = [WITH_CREATED_AT, WITHOUT_CREATED_AT];
@@ -54,11 +44,9 @@ async function withSeededStore(run: (db: Db) => Promise<void>): Promise<void> {
   }
 }
 
-/** Each session exactly as the sync lane would send it. */
 async function wirePayloads(db: Db): Promise<Map<string, SyncedAgentSession>> {
   const { sessions } = await hydrateSyncCandidates(db.syncSource, IDS, {
     attributionByCwd: new Map(),
-    launchMetadataRootByCwd: new Map(),
     repoFullNameByPath: new Map(),
   });
   const byId = new Map<string, SyncedAgentSession>();
@@ -86,7 +74,6 @@ describe("ISS-12251: the sync payload carries createdAt", () => {
 
   it("the oversize probe sizes the createdAt member the drain ships", async () => {
     await withSeededStore(async (db) => {
-      // A 1-byte cap reports every session with the size it measured.
       const sized = await findSqliteLocallyOversizedSessions(db.prisma, IDS, 1);
       const bytes = new Map(sized.map((row) => [row.id, row.payloadBytes]));
       const withBytes = bytes.get(WITH_CREATED_AT);

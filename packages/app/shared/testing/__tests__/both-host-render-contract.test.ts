@@ -1,17 +1,3 @@
-/**
- * ISS-9544 — the harness's own counterfactual.
- *
- * A both-host harness that cannot fail is the defect it exists to prevent, so
- * every branch that decides "this shell is fine" is driven here against a
- * synthetic host rather than only against whatever the two real shells happen
- * to render today.
- *
- * The expected sentences are written out by hand rather than composed from the
- * module under test: a fixture that built them from the same template could not
- * fail when the message stops naming the host, the surface, or the case, and
- * the message IS the whole product of a failed run.
- */
-
 import {
   type BothHostRenderContract,
   caseOutcomeProblem,
@@ -34,14 +20,12 @@ function contractOf(
   return { cases, surface: SURFACE };
 }
 
-/** A case whose shared state this host does render. */
 const RENDERED = {
   fixture: FIXTURE,
   name: "lists every widget",
   renderProblem: () => Promise.resolve(undefined),
 } as const;
 
-/** The same case against a shell that does not render it. */
 const MISSING = {
   fixture: FIXTURE,
   name: "lists every widget",
@@ -51,9 +35,7 @@ const MISSING = {
 const FOUND = "Unable to find an element with the text: Widget A";
 const AMBIGUOUS = "Found multiple elements with the role region";
 
-const noopMount = () => {
-  // The synthetic host renders nothing; each case decides its own outcome.
-};
+const noopMount = () => {};
 
 describe("caseOutcomeProblem", () => {
   it("passes a host that renders the shared state", async () => {
@@ -94,8 +76,6 @@ describe("caseOutcomeProblem", () => {
     ).toBeUndefined();
   });
 
-  // The claim expires on its own. Without this the ledger would be free text
-  // again: a shell could start rendering the state and keep the excuse forever.
   it("rejects a divergence claim the host has stopped needing", async () => {
     expect(
       await caseOutcomeProblem({
@@ -128,8 +108,6 @@ describe("caseOutcomeProblem", () => {
     );
   });
 
-  // A shell whose provider stack has rotted throws from the mount, and a
-  // divergence entry must not launder that into "this shell is excused".
   it("lets a broken mount throw instead of satisfying a divergence claim", async () => {
     await expect(
       caseOutcomeProblem({
@@ -146,8 +124,6 @@ describe("caseOutcomeProblem", () => {
     ).rejects.toThrow("no QueryClient set");
   });
 
-  // Same laundering risk one step later: a reader that blew up mid-query is not
-  // evidence that this shell legitimately withholds the state.
   it("lets a thrown reader escape instead of satisfying a divergence claim", async () => {
     await expect(
       caseOutcomeProblem({
@@ -163,10 +139,6 @@ describe("caseOutcomeProblem", () => {
     ).rejects.toThrow("jsdom torn down");
   });
 
-  // The ORDER is the contract, not merely that both ran: a reader that runs
-  // first sees whatever the previous case left in `document.body`, so every
-  // case would assert against a stale or empty DOM and the whole harness would
-  // report on the wrong render.
   it("mounts the fixture before reading the host's DOM", async () => {
     const mount = vi.fn();
     const renderProblem = vi.fn(() => Promise.resolve(undefined));
@@ -182,9 +154,6 @@ describe("caseOutcomeProblem", () => {
     );
   });
 
-  // Without this the reader could assert over a module constant while a
-  // different fixture was mounted — green today, silently wrong on the first
-  // case that does not share the default fixture.
   it("hands the reader the fixture that was mounted", async () => {
     const renderProblem = vi.fn(() => Promise.resolve(undefined));
     const other: Fixture = { rows: 9 };
@@ -205,8 +174,6 @@ describe("foundOrAbsent", () => {
     ).toBeUndefined();
   });
 
-  // The laundering guard: an ambiguous match is a regression, not an absence,
-  // and swallowing it here would satisfy a divergence entry with it.
   it("rethrows an ambiguous match instead of calling it absent", async () => {
     await expect(
       foundOrAbsent(() => Promise.reject(new Error(AMBIGUOUS)))
@@ -235,8 +202,6 @@ describe("contractShapeProblems", () => {
     ]);
   });
 
-  // Otherwise a shell could be excused case by case until the suite only ever
-  // asserted that it renders nothing.
   it("refuses a host every case excuses", () => {
     expect(
       contractShapeProblems({

@@ -1,18 +1,3 @@
-/**
- * ISS-12552: re-reconcile one session's stored evidence.
- * Binds unbound MCP claims to receipts written since (by call id, else a
- * unique fingerprint inside the call window), settled among the owner's other
- * sessions' claims for the same call by the copy and fork rules sync and the
- * late binder apply (receipt-claimants.ts),
- * corroborates pre-receipt document writes only from a document version the
- * session owner created on the claim's observed target inside its window, and
- * reclassifies rows an older policy wrote. The runner syncs the session's
- * evidence links under its organization's flag answer once this commits. Every
- * change is an in-place update, and a row already bound or corroborated is left
- * alone, so a second run changes nothing.
- * Missing proof is never inferred: a session with no synced evidence is
- * counted, not given evidence.
- */
 import {
   OperationEvidenceOutcome,
   OperationKind,
@@ -37,6 +22,7 @@ import {
   releasedReceiptUpdate,
 } from "@/lib/operation-receipts/receipt-binding-update";
 import type { AgentSessionUpsertTx } from "../records";
+import { recordSessionAllocationInvalidation } from "./allocation-invalidation-sink";
 import {
   applyClaimantResolution,
   claimWindowEnd,
@@ -54,40 +40,22 @@ export type SessionBackfillResult = {
   bound: number;
   corroborated: number;
   reclassified: number;
-  /** Writes still awaiting a receipt a day later, finalized as missing. */
   finalized: number;
-  /**
-   * Other sessions whose receipt binding the run changed: a canonical copy or
-   * fork parent that took a receipt, or a displaced holder. Their links are
-   * synced with this session's once the run's transaction commits.
-   */
   bindingChangedSessionIds: string[];
 };
 
-/**
- * The rows the backfill reads. Only MCP claims bind or are corroborated; a
- * shell claim binds only at sync, inside its own call window, and is read here
- * to be finalized.
- */
 const BACKFILLED_SOURCES = [
   OperationSource.Mcp,
   OperationSource.HistoricalRecord,
   OperationSource.Shell,
 ] as const;
 
-/** How long a write may wait for its receipt. */
 const AWAITING_RECEIPT_FINALIZE_MS = 24 * 60 * 60 * 1000;
 
-/** Writes that leave a document version a backfill can corroborate. */
 const VERSIONED_KINDS: ReadonlySet<string> = new Set([
   OperationKind.Create,
   OperationKind.CreateVersion,
 ]);
-/**
- * A later copy in a lineage, and a claim tied with another session's for one
- * receipt, are settled by sync reconciliation; the backfill never hands either
- * a receipt or a version.
- */
 const UNBINDABLE_OUTCOMES: ReadonlySet<string> = new Set([
   OperationEvidenceOutcome.DuplicateInLineage,
   OperationEvidenceOutcome.Ambiguous,
@@ -188,15 +156,15 @@ export async function backfillSessionEvidence(
   );
   result.reclassified = await reclassifyBound(tx, session.organizationId, rows);
   result.finalized = await finalizeUnreceipted(tx, session, rows, now);
+  if (changedAnyEvidence(result)) {
+    await recordSessionAllocationInvalidation({
+      organizationId: session.organizationId,
+      sessionIds: [session.agentSessionId, ...changed],
+    });
+  }
   return result;
 }
 
-/**
- * A write still awaiting its receipt a day after the call is
- * finalized as having no result. A shell claim whose printed operation id
- * never bound is finalized the same way, so a resync with the same
- * digest finds nothing waiting and changes nothing.
- */
 async function finalizeUnreceipted(
   tx: AgentSessionUpsertTx,
   session: { organizationId: string; agentSessionId: string },
@@ -270,8 +238,6 @@ async function bindReceipts(
       ? [
           {
             requestFingerprint: { in: fingerprints },
-            // A fingerprint repeats for the same write; only receipts inside
-            // some claim's window can bind.
             requestedAt: {
               gte: new Date(Math.min(...starts)),
               lte: new Date(Math.max(...ends)),
@@ -312,9 +278,6 @@ async function bindReceipts(
   );
   let bound = 0;
   for (const row of bindable) {
-    // A receipt another session holds is still this claim's to settle under
-    // the copy and fork rules; a tie, or this session's own other claim,
-    // keeps it.
     const free = receipts.filter(
       (receipt) =>
         (!held.has(receipt.id) ||
@@ -348,22 +311,13 @@ async function bindReceipts(
 }
 
 const RowSettlement = {
-  /** This row binds the receipt. */
   Bound: "bound",
-  /** Another session's waiting claim for the same call binds it. */
   BoundElsewhere: "boundElsewhere",
-  /** The receipt stays with its holder, or every claim contests it. */
   Yielded: "yielded",
   Unsettled: "unsettled",
 } as const;
 type RowSettlement = (typeof RowSettlement)[keyof typeof RowSettlement];
 
-/**
- * Settles one unbound row's receipt among the row, the receipt's holder in
- * another session and the owner's other waiting claims for the same call.
- * Another member's holder is displaced first: a receipt proves only its
- * principal's session.
- */
 async function settleRow(
   tx: AgentSessionUpsertTx,
   input: {
@@ -372,7 +326,6 @@ async function settleRow(
     receipt: ReceiptRow;
     holder: ReceiptHolder | undefined;
     rivals: SettledClaimant[];
-    /** Collects the sessions whose binding changed. */
     changed: Set<string>;
   }
 ): Promise<RowSettlement> {
@@ -454,7 +407,6 @@ function candidatesFor(
   );
 }
 
-/** A holder the rules can weigh: any other session's, unless it is a tie. */
 function isSettleable(holder: ReceiptHolder | undefined): boolean {
   return holder !== undefined && !holder.tied;
 }
@@ -485,7 +437,6 @@ async function corroborateVersions(
   const documentIds = [
     ...new Set(open.flatMap((row) => row.targetArtifactId ?? [])),
   ];
-  // Only versions inside some open claim's window can corroborate one.
   const starts = open.flatMap((row) => row.invokedAt?.getTime() ?? []);
   const ends = open
     .map((row) => claimWindowEnd(row) + FINGERPRINT_WINDOW_MS)
@@ -507,8 +458,6 @@ async function corroborateVersions(
     select: { documentId: true, version: true, content: true, createdAt: true },
   });
   const previous = await previousContents(tx, organizationId, versions);
-  // A version any session already proves, by a bound receipt or an earlier
-  // corroboration, credits no second session in its lineage.
   const proven = await tx.agentSessionOperationEvidence.findMany({
     where: {
       organizationId,
@@ -577,7 +526,6 @@ async function corroborateVersions(
   return corroborated;
 }
 
-/** The content of each version before a candidate, to tell a no-op apart. */
 async function previousContents(
   tx: AgentSessionUpsertTx,
   organizationId: string,
@@ -636,4 +584,14 @@ async function reclassifyBound(
     reclassified += 1;
   }
   return reclassified;
+}
+
+function changedAnyEvidence(result: SessionBackfillResult): boolean {
+  return (
+    result.bound +
+      result.corroborated +
+      result.reclassified +
+      result.finalized >
+    0
+  );
 }

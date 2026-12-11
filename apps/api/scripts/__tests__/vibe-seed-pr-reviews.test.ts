@@ -1,6 +1,3 @@
-/**
- * ISS-12135: who reviews each seeded pull request, with what verdict, and when.
- */
 import { ReviewDecision } from "@repo/api/src/types/branch-checks";
 import { GitHubPRState } from "@repo/api/src/types/github-status";
 import { describe, expect, it } from "vitest";

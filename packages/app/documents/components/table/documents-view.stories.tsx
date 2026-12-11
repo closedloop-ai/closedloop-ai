@@ -5,7 +5,6 @@ import {
 } from "@repo/api/src/types/artifact";
 import { Priority } from "@repo/api/src/types/common";
 import { DocumentStatus } from "@repo/api/src/types/document";
-import { MANUAL_ARTIFACT_ORDERING_FLAG_KEY } from "@repo/api/src/types/manual-artifact-ordering-flag";
 import { MovePosition } from "@repo/api/src/types/project-artifact-move";
 import type { ProjectArtifactPlacementResponse } from "@repo/api/src/types/project-artifact-placement";
 import {
@@ -28,12 +27,13 @@ import { projectArtifactPlacementCapabilityKey } from "@repo/app/projects/hooks/
 import { applyMoveToTree } from "@repo/app/projects/hooks/use-project-tree";
 import { DocumentColumn } from "@repo/app/shared/hooks/use-column-visibility";
 import { groupExpansionKey } from "@repo/app/shared/hooks/use-group-expansion";
-import { GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
+import { manualReorderHandleLabel } from "@repo/app/shared/lib/manual-reorder-handle-label";
 import {
   type TableCollapsedGroups,
   tableGroupingAxisKey,
 } from "@repo/app/shared/lib/table-collapsed-groups";
 import type { FixtureRoute } from "@repo/app/shared/storybook/fixture-fetch";
+import { NARROW_STORY_VIEWPORT } from "@repo/app/shared/storybook/narrow-story-viewport";
 import {
   createStoryDataTransfer,
   fireStoryDrag,
@@ -64,7 +64,7 @@ import {
   hierarchyState,
 } from "./documents-view-story-hierarchy-fixtures";
 import {
-  assertNarrowCardLayout,
+  assertNarrowHierarchyGrid,
   assertPlacementAnnounced,
   assertPlacementControlsHidden,
   columnDividerCount,
@@ -79,8 +79,6 @@ import {
   playPriorityEditing,
 } from "./documents-view-story-priority-editing";
 
-// The root carries a non-default priority: a page where every row holds the
-// default collapses the Priority column (FEA-3946), and these stories show it.
 const documents = [
   makeArtifact({
     id: "root",
@@ -250,7 +248,6 @@ const MANUAL_ORDERING_ARGS = {
   groupBy: GroupByMode.None,
   filterCategory: "all" as const,
 };
-const MANUAL_ORDERING_PARAMETERS = { manualOrdering: true } as const;
 
 const meta = {
   title: "Composites/Shared/Artifact List/Documents View",
@@ -269,7 +266,6 @@ const meta = {
   },
   beforeEach: ({ parameters }) => {
     const fixture = createDocumentsStoryFixture({
-      manualOrdering: parameters.manualOrdering === true,
       partialHierarchy: parameters.partialHierarchy === true,
       placementWritable: parameters.placementWritable !== false,
       selectableHierarchy: parameters.selectableHierarchy === true,
@@ -279,16 +275,7 @@ const meta = {
           : undefined,
       undoFailure: parameters.undoFailure === true,
     });
-    parameters.appCore = {
-      ...parameters.appCore,
-      ...fixture,
-      enabledFlags: [
-        ...new Set([
-          ...(parameters.appCore?.enabledFlags ?? []),
-          ...fixture.enabledFlags,
-        ]),
-      ],
-    };
+    parameters.appCore = { ...parameters.appCore, ...fixture };
     const key = groupExpansionKey(expansionStorageKey, "");
     if (key === null) {
       return;
@@ -317,11 +304,18 @@ type Story = StoryObj<typeof meta>;
 
 // No controls: these examples configure the production parent with the existing mixed-kind tree fixture and its real ports.
 export const Default: Story = {
-  // A desktop canvas: below 768px the grid renders cards and has no header row
-  // for the play below to measure against.
   globals: { viewport: { value: "1512-900" } },
-  // Every grouped data row draws its column dividers on the header's tracks:
-  // a cell that drew its own frame inside the grid's doubled them.
+  parameters: {
+    viewport: {
+      options: {
+        "1512-900": {
+          name: "1512-900",
+          styles: { width: "1512px", height: "900px" },
+        },
+      },
+    },
+  },
+
   play: async ({ canvasElement }) => {
     const rows = [...canvasElement.querySelectorAll<HTMLElement>("[role=row]")];
     const header = rows.find((row) => row.querySelector("[role=columnheader]"));
@@ -350,7 +344,6 @@ export const ManualOrderingError: Story = {
   name: "Error",
   args: MANUAL_ORDERING_ARGS,
   parameters: {
-    ...MANUAL_ORDERING_PARAMETERS,
     placementFailureStatus: 409,
   },
   play: showPlacementFailure,
@@ -358,7 +351,6 @@ export const ManualOrderingError: Story = {
 export const NoPermission: Story = {
   args: { ...MANUAL_ORDERING_ARGS, canReorderArtifacts: false },
   parameters: {
-    ...MANUAL_ORDERING_PARAMETERS,
     placementWritable: false,
   },
   play: assertPlacementControlsHidden,
@@ -366,7 +358,6 @@ export const NoPermission: Story = {
 export const UndoFailure: Story = {
   args: MANUAL_ORDERING_ARGS,
   parameters: {
-    ...MANUAL_ORDERING_PARAMETERS,
     undoFailure: true,
   },
   play: async ({ canvasElement }) => {
@@ -385,7 +376,7 @@ export const UndoFailure: Story = {
     );
   },
 };
-/** The owning surface holds the In Review band closed on the Status axis. */
+
 export const ClosedBand: Story = {
   render: (args) => (
     <ClosedBandDocumentsView
@@ -399,7 +390,7 @@ export const ClosedBand: Story = {
     await expect(canvas.getByText(plan?.title ?? "")).toBeVisible();
   },
 };
-/** One page of a windowed response, paged by the production section-aware plan. */
+
 export const WindowedPopulation: Story = {
   args: {
     continuedSectionKeys: WINDOWED_PAGE.continuedSectionKeys,
@@ -408,7 +399,7 @@ export const WindowedPopulation: Story = {
     treeData: WINDOWED_PAGE.treeData,
   },
 };
-/** The caller pages the list but supplies no section totals, so no band states a number. */
+
 export const UnknownPopulation: Story = {
   args: {
     documents: WINDOWED_PAGE.documents,
@@ -439,10 +430,6 @@ export const StackRank: Story = {
 export const StackRankGridViewAdoption: Story = {
   name: "Stack Rank GridView Adoption",
   args: StackRank.args,
-  tags: ["!stable", "preview"],
-  parameters: {
-    appCore: { enabledFlags: [GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY] },
-  },
   play: async ({ canvasElement }) => {
     const contract = canvasElement.querySelector(
       '[data-grid-interaction-contract="pointer-hover"]'
@@ -455,7 +442,7 @@ export const StackRankGridViewAdoption: Story = {
       throw new Error("root artifact did not render as a grid row or card");
     }
     const rankHandle = rootSurface.querySelector(
-      'button[aria-label="Reorder row"][data-grid-contextual-action]'
+      `button[aria-label^="${manualReorderHandleLabel("")}"][data-grid-contextual-action]`
     );
     if (rootSurface.hasAttribute("data-grid-row-id")) {
       await expect(rootSurface).toHaveAttribute("role", "row");
@@ -480,11 +467,10 @@ export const StackRankGridViewAdoption: Story = {
 
 export const ManualOrdering: Story = {
   args: MANUAL_ORDERING_ARGS,
-  parameters: MANUAL_ORDERING_PARAMETERS,
 };
 export const ManualDefaultExpanded: Story = {
   args: MANUAL_ORDERING_ARGS,
-  parameters: { ...MANUAL_ORDERING_PARAMETERS, closedTree: true },
+  parameters: { closedTree: true },
   play: async ({ canvas }) => {
     await expect(
       canvas.findByText(documents[1]?.title ?? "")
@@ -492,13 +478,6 @@ export const ManualDefaultExpanded: Story = {
     await expect(
       canvas.getByRole("button", { name: "Collapse" })
     ).toBeVisible();
-  },
-};
-export const ManualFlagOffCollapsed: Story = {
-  args: MANUAL_ORDERING_ARGS,
-  parameters: { closedTree: true, manualOrdering: false },
-  play: async ({ canvas }) => {
-    await expect(canvas.queryByText(documents[1]?.title ?? "")).toBeNull();
   },
 };
 export const FourLevelHierarchy: Story = {
@@ -561,8 +540,7 @@ export const FourLevelHierarchy: Story = {
 export const Hover: Story = {
   ...ManualOrdering,
   parameters: {
-    ...MANUAL_ORDERING_PARAMETERS,
-    pseudo: { hover: '[aria-label^="Drag to reorder "]' },
+    pseudo: { hover: `[aria-label^="${manualReorderHandleLabel("")}"]` },
   },
 };
 export const FocusVisible: Story = {
@@ -578,7 +556,6 @@ export const FocusVisible: Story = {
 export const Selected: Story = {
   ...ManualOrdering,
   parameters: {
-    ...MANUAL_ORDERING_PARAMETERS,
     selectableHierarchy: true,
   },
   play: async ({ canvas }) => {
@@ -609,7 +586,6 @@ export const Dragging: Story = {
 export const DragOver: Story = {
   ...ManualOrdering,
   parameters: {
-    ...MANUAL_ORDERING_PARAMETERS,
     selectableHierarchy: true,
   },
   play: ({ canvasElement }) =>
@@ -622,7 +598,6 @@ export const Partial: Story = {
     documents: [...documents, continuationDocument],
   },
   parameters: {
-    ...MANUAL_ORDERING_PARAMETERS,
     expandedRows: [],
     partialHierarchy: true,
   },
@@ -661,14 +636,13 @@ export const ReadOnly: Story = {
     canReorderArtifacts: false,
   },
   parameters: {
-    ...MANUAL_ORDERING_PARAMETERS,
     placementWritable: false,
   },
   play: assertPlacementControlsHidden,
 };
 export const Narrow: Story = {
   ...ManualOrdering,
-  // The grid measures its container, so the phone width is set on it.
+
   decorators: [
     (StoryComponent) => (
       <div
@@ -680,7 +654,14 @@ export const Narrow: Story = {
     ),
   ],
   globals: { viewport: { value: "390-844" } },
-  play: ({ canvasElement }) => assertNarrowCardLayout(canvasElement),
+  parameters: { viewport: { options: { "390-844": NARROW_STORY_VIEWPORT } } },
+  play: ({ canvasElement }) =>
+    assertNarrowHierarchyGrid(
+      canvasElement,
+      canvasElement.querySelector<HTMLElement>(
+        "[data-testid='narrow-scroll-container']"
+      )
+    ),
 };
 export const Overflow: Story = {
   ...ManualOrdering,
@@ -696,15 +677,7 @@ export const Overflow: Story = {
     if ((container?.clientWidth ?? 0) === 0) {
       return;
     }
-    await waitFor(() => {
-      expect(within(canvasElement).queryByRole("columnheader")).toBeNull();
-      expect(
-        canvasElement.querySelectorAll('[data-slot="card"]').length
-      ).toBeGreaterThan(0);
-      expect(container?.scrollWidth ?? 0).toBeLessThanOrEqual(
-        container?.clientWidth ?? 0
-      );
-    });
+    await waitFor(() => assertNarrowHierarchyGrid(canvasElement, container));
   },
 };
 export const Dark: Story = {
@@ -714,7 +687,6 @@ export const Dark: Story = {
 export const PointerPlacement: Story = {
   ...ManualOrdering,
   parameters: {
-    ...MANUAL_ORDERING_PARAMETERS,
     expandedRows: [root.id, plan.id],
     selectableHierarchy: true,
   },
@@ -804,16 +776,13 @@ export const KeyboardIntoCollapsedParent: Story = {
   },
 };
 
-/** The production rank hook owns the optimistic splice; the transport retains the same ordering for its settle/refetch. */
 function createDocumentsStoryFixture({
-  manualOrdering = false,
   partialHierarchy = false,
   placementWritable = true,
   placementFailureStatus,
   selectableHierarchy = false,
   undoFailure = false,
 }: {
-  manualOrdering?: boolean;
   partialHierarchy?: boolean;
   placementWritable?: boolean;
   placementFailureStatus?: number;
@@ -924,7 +893,6 @@ function createDocumentsStoryFixture({
     : [[projectTreeKeys.detail(projectId), currentTree] as const];
   return {
     apiRoutes,
-    enabledFlags: manualOrdering ? [MANUAL_ARTIFACT_ORDERING_FLAG_KEY] : [],
     queryData: [
       ...projectTreeQueryData,
       [tagKeys.list({}), []],

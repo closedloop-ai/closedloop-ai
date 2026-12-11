@@ -5,19 +5,10 @@ import * as d3 from "d3";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { GRAPH_RESET_EVENT } from "./graph-events";
 
-// Fallback dimensions used before the ResizeObserver reports the real container
-// box (and in non-DOM environments). The graph sizes to its parent so it stays
-// inside the enclosing card instead of computing an unbounded height (FEA-3622).
 const FALLBACK_WIDTH = 640;
 const FALLBACK_HEIGHT = 340;
 const MIN_GRAPH_HEIGHT = 180;
 
-/**
- * Resolve the graph's box from an observed container `contentRect`, keeping it
- * bounded by that container (FEA-3622). A non-positive dimension (observer fired
- * before layout) falls back to the current size; a positive height is floored at
- * `MIN_GRAPH_HEIGHT` so a very short card still renders a usable canvas.
- */
 export function resolveGraphSize(
   observed: { width: number; height: number },
   current: { width: number; height: number }
@@ -202,15 +193,7 @@ export function Graph({
   const simulationRef = useRef<d3.Simulation<SimulationNode, SimulationLink> | null>(
     null
   );
-  // Clears the bespoke tooltip + hover highlight back to their resting state.
-  // Populated by the d3 effect (which owns the selections) and invoked when a
-  // `GRAPH_RESET_EVENT` fires — i.e. when this graph's DOM node is relocated or
-  // moved without a `mouseleave` (widget expand/collapse, keyboard-driven), so a
-  // frozen tooltip/highlight cannot survive the transition. See `graph-events`.
   const resetInteractionRef = useRef<(() => void) | null>(null);
-  // The rendered SVG box, tracked from the flex-1 container so the force layout
-  // fills its card without overflowing it. Both dimensions come from the parent;
-  // the graph never derives its own height (FEA-3622).
   const [size, setSize] = useState({
     width: FALLBACK_WIDTH,
     height: FALLBACK_HEIGHT,
@@ -255,10 +238,6 @@ export function Graph({
     };
   }, [links, nodes]);
 
-  // Track the flex-1 container box so the graph fills its card without
-  // overflowing it (FEA-3622). Keyed on `isEmpty` so the observer (re)attaches
-  // once the graph DOM mounts — the empty state early-returns before the
-  // container ref exists, so a `[]`-deps effect would never observe it.
   useEffect(() => {
     const element = containerRef.current;
     if (
@@ -283,12 +262,6 @@ export function Graph({
     return () => observer.disconnect();
   }, [graphData.isEmpty]);
 
-  // Reset the tooltip + hover highlight when a host relocates this graph (widget
-  // expand/collapse) or moves it via a keyboard action that never crosses the
-  // pointer out of the SVG, since neither fires the `mouseleave` that would
-  // otherwise clear them. `resetInteractionRef` is populated by the d3 effect;
-  // the `?.()` guard makes this a no-op while the graph is empty or not yet
-  // built. Mounted once and torn down on unmount so no listener leaks.
   useEffect(() => {
     if (globalThis.document === undefined) {
       return;
@@ -312,9 +285,6 @@ export function Graph({
 
     simulationRef.current?.stop();
 
-    // Size to the observed container box so the graph is bounded by its card
-    // (FEA-3622) — no width-derived height that can exceed the card and overlap
-    // the widget below it.
     const width = size.width;
     const height = size.height;
     svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
@@ -431,12 +401,6 @@ export function Graph({
         return label.length > 16 ? `${label.slice(0, 14)}...` : label;
       });
 
-    // Full return to the resting state: hide the tooltip AND clear every hover
-    // highlight (link stroke-opacity/width, edge-label opacity, node
-    // stroke-width). This is the shared body of both `mouseleave` handlers, and
-    // is also what a `GRAPH_RESET_EVENT` invokes when the graph is relocated or
-    // moved with no `mouseleave` (widget expand/collapse, keyboard-driven), so a
-    // frozen tooltip/highlight can't survive that transition.
     const resetInteraction = () => {
       linkElements
         .attr("stroke-opacity", 0.55)
@@ -605,9 +569,6 @@ export function Graph({
     simulationRef.current = simulation;
     return () => {
       simulation.stop();
-      // Drop the reset closure so a `GRAPH_RESET_EVENT` between this teardown and
-      // the next rebuild (e.g. the graph going empty) doesn't touch detached d3
-      // selections; the effect reassigns it on every rebuild.
       resetInteractionRef.current = null;
     };
   }, [
@@ -631,8 +592,6 @@ export function Graph({
 
   return (
     <div className="relative flex h-full w-full flex-col overflow-hidden">
-      {/* The SVG fills the flexible region; the ResizeObserver on this box
-          drives `size`, keeping the graph inside its card (FEA-3622). */}
       <div className="relative min-h-0 flex-1 overflow-hidden" ref={containerRef}>
         <svg
           aria-label={ariaLabel}

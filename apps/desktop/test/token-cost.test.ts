@@ -1,15 +1,3 @@
-/**
- * @file token-cost.test.ts
- * @description Correctness tests for the first-party token-cost engine
- * (`src/shared/token-cost.ts`). FEA-1503 removed the vendor CJS twin
- * (`scripts/agent-monitor-cost/cost-pricing.js`); the first-party engine is now
- * the single source of truth, so this exercises it directly.
- *
- * It pins a handful of known dollar values (against the pinned
- * @pydantic/genai-prices version) and verifies the engine ALWAYS reconstructs
- * the genai-prices grand total additively (input + cacheRead + cacheWrite) —
- * the canonical fresh shape every parser emits (see NormalizedTokenCounts).
- */
 import assert from "node:assert/strict";
 import { describe, it, test } from "vitest";
 import {
@@ -20,14 +8,6 @@ import {
   TokenCostNotPricedReason,
 } from "../src/shared/token-cost.js";
 
-// VALID inputs: a recognized model the genai-prices library can price. Each row
-// pins the EXACT costUsd the engine returns against the pinned
-// @pydantic/genai-prices version — values captured from the engine itself, so
-// the literals are representation-clean and safe for assert.equal. A library
-// bump that drops or reprices a model fails CI here instead of silently zeroing
-// a session's cost. The four gpt-5.* rows are the models Datadog flagged as
-// token_cost.pricing_miss in production (FEA-2082); pinning them turns a
-// would-be silent miss into a red test.
 const VALID_INPUT_FIXTURE: Array<{
   name: string;
   input: TokenCostInput;
@@ -83,8 +63,6 @@ const VALID_INPUT_FIXTURE: Array<{
     expectedCostUsd: 0.002,
   },
   {
-    // `inputTokens: 1025` is the uncached fresh input count. Cache read/write
-    // tokens stay separate and are always added into the pricing usage.
     name: "openai fresh input with cache + output (always additive)",
     input: {
       model: "gpt-4.1",
@@ -96,9 +74,6 @@ const VALID_INPUT_FIXTURE: Array<{
     expectedProvider: "openai",
     expectedCostUsd: 0.006_457_5,
   },
-  // FEA-2082 — OpenAI models reported by Datadog (token_cost.pricing_miss) as
-  // unpriced in production. Stored in the canonical fresh shape (input uncached,
-  // cache separate); the engine sums them to the grand total before pricing.
   {
     name: "gpt-5.4 input + output + cache subset",
     input: {
@@ -174,11 +149,6 @@ const VALID_INPUT_FIXTURE: Array<{
   },
 ];
 
-// INVALID inputs: the engine cannot price the model, so it must refuse cleanly
-// and never invent a number. `expectedReason` distinguishes the two refusal
-// paths, which map 1:1 to the Datadog token_cost.pricing_miss `reason` enum:
-//   • unknown_model — empty model string, short-circuited before the library.
-//   • no_match      — non-empty model the library has no pricing entry for.
 const INVALID_INPUT_FIXTURE: Array<{
   name: string;
   input: TokenCostInput;
@@ -208,11 +178,6 @@ const INVALID_INPUT_FIXTURE: Array<{
   },
 ];
 
-// HARNESS 1 — valid inputs must price: priced=true, expected provider, and the
-// exact expected costUsd. One parameterized `it` per fixture row so each model
-// passes/fails independently. Any model that
-// silently stops pricing (library bump, model-id variant) flips priced to false
-// and fails only its own case.
 describe("valid inputs price to the expected costUsd with priced=true", () => {
   for (const {
     name,
@@ -230,9 +195,6 @@ describe("valid inputs price to the expected costUsd with priced=true", () => {
   }
 });
 
-// HARNESS 2 — invalid inputs must refuse cleanly: priced=false, costUsd null,
-// and a non-empty typed reason matching the expected refusal path. One
-// parameterized `it` per fixture row.
 describe("invalid inputs refuse cleanly: priced=false, null cost, typed reason", () => {
   for (const { name, input, expectedReason } of INVALID_INPUT_FIXTURE) {
     it(name, () => {
@@ -279,10 +241,6 @@ test("unpriced models surface a typed reason, never a wrong number", () => {
 });
 
 test("FEA-2085: gpt-5-codex prices; the bare gpt-codex placeholder does not", () => {
-  // The Codex parser's CODEX_FALLBACK_MODEL is "gpt-5-codex" precisely because
-  // the engine CAN price it. genai-prices resolves the OpenAI provider loosely
-  // (starts_with "gpt-") but prices strictly via exact `equals`, so the bare
-  // "gpt-codex" id resolves a provider yet matches no price entry → no_match.
   const codex = computeTokenCostTwin({
     model: "gpt-5-codex",
     inputTokens: 1000,
@@ -294,8 +252,6 @@ test("FEA-2085: gpt-5-codex prices; the bare gpt-codex placeholder does not", ()
   assert.equal(codex.provider, "openai");
   assert.ok((codex.costUsd ?? 0) > 0, "gpt-5-codex cost must be > 0");
 
-  // If this ever flips to priced=true, genai-prices added a bare "gpt-codex"
-  // entry — revisit CODEX_FALLBACK_MODEL. The parser must never emit it either.
   const placeholder = computeTokenCostTwin({
     model: "gpt-codex",
     inputTokens: 1000,
@@ -308,9 +264,6 @@ test("FEA-2085: gpt-5-codex prices; the bare gpt-codex placeholder does not", ()
 });
 
 test("buildUsage always sums to the genai-prices grand total (no per-provider branch)", () => {
-  // Counts are ALWAYS the canonical fresh shape (input uncached; cache separate),
-  // so input_tokens is always input + cacheRead + cacheWrite — regardless of
-  // provider. There is no provider argument anymore.
   const counts = { input: 1000, output: 0, cacheRead: 500, cacheWrite: 300 };
   assert.equal(
     (buildUsageTwin(counts) as { input_tokens: number }).input_tokens,
@@ -319,10 +272,6 @@ test("buildUsage always sums to the genai-prices grand total (no per-provider br
 });
 
 test("a Codex-shaped fresh row with cacheRead > input prices without compute_error (FEA-2082 regression)", () => {
-  // Real Codex steady state: cache-hit rate > 50%, so cacheRead exceeds the
-  // uncached input. Under the old openai pass-through the library re-subtracted
-  // cache and threw → compute_error. With always-additive the grand total is
-  // reconstructed (input + cacheRead + cacheWrite) and uncached = input ≥ 0.
   const result = computeTokenCostTwin({
     model: "gpt-5.5",
     inputTokens: 149_588,
@@ -336,10 +285,6 @@ test("a Codex-shaped fresh row with cacheRead > input prices without compute_err
 });
 
 test("refuses corrupt token counts (negative / non-finite) with invalid_count, not a lying $0", () => {
-  // A negative or non-finite count is corrupt input. The engine refuses with a
-  // typed reason and a null "unknown" cost instead of coercing to 0 and pricing
-  // as if the component were absent. Ingest keeps such values out of the DB; this
-  // is the defensive floor for anything that slips through.
   const valid = {
     model: "claude-opus-4-5",
     inputTokens: 1000,
@@ -363,11 +308,6 @@ test("refuses corrupt token counts (negative / non-finite) with invalid_count, n
   }
 });
 
-// `estimateTokenCost` is the compat wrapper the desktop sync/branch-cost
-// paths call (agent-session-sync-service, branch-usage-projection,
-// shared-branches-api) when a row has no stored cost. FEA-2344 replaced the
-// residual `cacheCostUsd` with per-component `cacheReadCostUsd` and
-// `cacheWriteCostUsd` derived via library-differencing isolation calls.
 const LEGACY_COST_FIXTURES: Array<{
   name: string;
   model: string;
@@ -415,13 +355,6 @@ test("estimateTokenCost prices a non-zero costUsd for current flagship models", 
 });
 
 test("FEA-3546: estimateTokenCost prices an unknown Codex model at the Opus-standard fallback (never $0)", () => {
-  // SES-57401: a COMPLETED codex/DESKTOP_SYNC session on gpt-5.6-sol with heavy
-  // token usage reported cost=null / estimatedCost=$0 because genai-prices had
-  // no price entry for it (no_match). gpt-5.6-sol is priced since 0.1.6
-  // (ISS-7361), so the fixture is a version-suffixed id the table will not
-  // learn. The pure engine still refuses, but the estimate wrapper applies the
-  // Opus-standard unknown-model fallback so the session is priced instead of
-  // collapsing to $0.
   const pure = computeTokenCostTwin({
     model: "gpt-5.9-zzz-unknown",
     inputTokens: 346_789,
@@ -444,7 +377,6 @@ test("FEA-3546: estimateTokenCost prices an unknown Codex model at the Opus-stan
     cacheWriteTokens: 0,
   });
   assert.ok(estimate !== undefined, "estimate is priced via the fallback");
-  // Opus-standard tier: input 5, output 25, cacheRead 0.5 (per 1M tokens).
   const expected =
     (346_789 / 1e6) * 5 + (12_366 / 1e6) * 25 + (2_560_256 / 1e6) * 0.5;
   assert.ok(
@@ -457,16 +389,9 @@ test("FEA-3546: estimateTokenCost prices an unknown Codex model at the Opus-stan
   );
 });
 
-// `estimateTokenCost` accepts the NULLABLE column shapes its desktop callers
-// read straight off a row (`model`/`*_tokens` are all nullable in SQLite), so
-// the wrapper's own input fallbacks are the contract these pin — not the
-// engine's.
 const NULLABLE_ROW_MODEL = "claude-opus-4-5";
 
 test("estimateTokenCost coerces absent counts to zero rather than refusing the row", () => {
-  // A row whose counts were never recorded is a $0 row, not an unpriceable one:
-  // every component is genuinely zero, so the honest answer is zero — not
-  // `undefined` (which callers render as "unknown").
   const estimate = estimateTokenCost({
     model: NULLABLE_ROW_MODEL,
     inputTokens: null,
@@ -475,10 +400,6 @@ test("estimateTokenCost coerces absent counts to zero rather than refusing the r
     cacheWriteTokens: undefined,
   });
   assert.ok(estimate !== undefined, "a countless row is still priceable");
-  // ISS-7762 added `unknownModelFallbackApplied` to the result contract. This
-  // whole-shape deepEqual is where that contract is pinned: a field added to
-  // `EstimateTokenCostResult` and never populated fails HERE rather than
-  // silently reaching the cost_source writers as a dropped signal.
   assert.deepEqual(estimate, {
     costUsd: 0,
     inputCostUsd: 0,
@@ -486,16 +407,11 @@ test("estimateTokenCost coerces absent counts to zero rather than refusing the r
     cacheReadCostUsd: 0,
     cacheWriteCostUsd: 0,
     cacheWriteTtlPremiumUsd: 0,
-    // `claude-opus-4-5` IS in the pinned table, so this is a library rate.
     unknownModelFallbackApplied: false,
   });
 });
 
 test("estimateTokenCost returns undefined for a row with no model, never a fabricated $0", () => {
-  // A null/absent model degrades to the empty model id, which the engine
-  // refuses as `unknown_model` — a DATA DEFECT, deliberately excluded from the
-  // FEA-3546 unknown-model fallback. The wrapper must hand back `undefined`
-  // ("unknown"), and the caller renders "—".
   for (const model of [null, undefined, ""]) {
     assert.equal(
       estimateTokenCost({
@@ -509,8 +425,6 @@ test("estimateTokenCost returns undefined for a row with no model, never a fabri
       `no model (${JSON.stringify(model)}) must not be priced`
     );
   }
-  // The contrast that keeps the above non-vacuous: a NON-empty model the
-  // library simply has no entry for (`no_match`) IS fallback-priced.
   assert.ok(
     estimateTokenCost({
       model: "gpt-5.9-zzz-unknown",
@@ -532,11 +446,6 @@ const OBSERVED_AT_ROW = {
 };
 
 test("estimateTokenCost degrades an unusable observedAt to unstamped pricing", () => {
-  // `observedAt` is a persisted/wire value: an invalid `Date` (the shape
-  // `new Date(<garbage column>)` produces) and an unparseable string both have
-  // to fall back to unstamped pricing. Forwarding an invalid Date onward is the
-  // regression this guards — a NaN-timestamped Date throws from `toISOString()`
-  // and silently mis-selects a price window everywhere else.
   const unstamped = estimateTokenCost(OBSERVED_AT_ROW);
   assert.ok(unstamped !== undefined, "baseline row prices");
   for (const observedAt of [
@@ -560,8 +469,6 @@ test("estimateTokenCost degrades an unusable observedAt to unstamped pricing", (
 });
 
 test("estimateTokenCost accepts observedAt as an ISO string exactly as it accepts a Date", () => {
-  // The sync path hands this an ISO string off a row; the write-core path hands
-  // it a Date. Both must reach the engine as the same instant.
   const iso = "2026-01-15T00:00:00.000Z";
   const fromString = estimateTokenCost({ ...OBSERVED_AT_ROW, observedAt: iso });
   assert.ok(fromString !== undefined, "an ISO-string observedAt prices");

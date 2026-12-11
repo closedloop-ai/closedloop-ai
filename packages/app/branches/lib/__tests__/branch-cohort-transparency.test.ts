@@ -17,7 +17,6 @@ import {
 import { type BranchRow, BranchRowStatus } from "../branch-row";
 
 const NOW = "2026-08-18T12:00:00.000Z";
-/** The filter set the list is rendering, keyed exactly as both producers key it. */
 const ACTIVE_FILTERS = {
   repositories: ["acme/web"],
   statuses: [BranchStatus.Open],
@@ -97,10 +96,6 @@ describe("resolveBranchCohortNotice", () => {
     ).toBe(BranchCohortNoticeKind.Updating);
   });
 
-  // ISS-7125: a bounded corpus is the case the producer cohort exists for — the
-  // rendered page cannot see the other 20 rows, so a page-derived reading would
-  // undercount. The cohort is built by the producers' own helper under the
-  // producers' own scope const, so a scope rename on either side fails here.
   it("reports the producer's exact counts for a bounded page", () => {
     expect(
       resolveBranchCohortNotice({
@@ -144,10 +139,6 @@ describe("resolveBranchCohortNotice", () => {
     expect(
       resolveBranchCohortNotice({
         rows: [row({ lastActivityAt: "2026-08-18T10:00:00.000Z" })],
-        // A cohort that counted a larger population than the list reports. No
-        // caller produces this divergence today (`completeCorpus` short-circuits
-        // the complete-list path, and the server page reports the producer's own
-        // `total`), so this pins the reject-by-default floor directly.
         total: 4,
         hasData: true,
         hasFiniteWindow: true,
@@ -182,10 +173,6 @@ describe("resolveBranchCohortNotice", () => {
     ).toBe(BranchCohortNoticeKind.Unavailable);
   });
 
-  // `scope` only says the producer counted the request's own filters — not that
-  // it counted THIS request's. A response for a different filter set can carry
-  // the same in-scope `total`, so `total` and `scope` together still admit
-  // another population's counts; only the key rules it out.
   it("fails closed for an in-scope cohort answering a different filter set", () => {
     expect(
       resolveBranchCohortNotice({
@@ -210,9 +197,6 @@ describe("resolveBranchCohortNotice", () => {
     ).toBe(BranchCohortNoticeKind.Unavailable);
   });
 
-  // The two keys are built from the same helper on both sides, so a filter that
-  // only reorders — the shape a stale-response check must NOT reject — still
-  // reads the producer's counts.
   it("reads a cohort whose key normalizes to the rendered filter set", () => {
     expect(
       resolveBranchCohortNotice({
@@ -244,14 +228,6 @@ describe("resolveBranchCohortNotice", () => {
     });
   });
 
-  // The wire schema admits partial and unavailable counts, so an in-scope,
-  // size-matched cohort can still arrive without an exact breakdown. Reporting
-  // a number then would invent one; the notice reports unavailable instead.
-  // The visible row is deliberately RETAINED-UNAVAILABLE (its activity settles
-  // after the evaluation clock), so the row-derived fallback would report
-  // `Partial` here. That is what separates this case from the fallback:
-  // replacing the inexact-counts arm with `return null` reads as Partial and
-  // reds, instead of coinciding with the same `Unavailable` a clean row gives.
   it("declines to report a producer cohort whose counts are not exact", () => {
     expect(
       resolveBranchCohortNotice({
@@ -293,7 +269,6 @@ describe("resolveBranchCohortNotice", () => {
   });
 });
 
-/** Build the wire cohort exactly as both producers do, via their own helper. */
 function producerCohort(input: {
   scope?: BranchListCohortScope;
   cohortKey?: string;

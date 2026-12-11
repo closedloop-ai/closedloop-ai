@@ -29,20 +29,23 @@ import {
 import {
   BRANCH_OUTCOME_EVIDENCE_CAPPED_FOOTNOTE,
   BRANCH_OUTCOME_EVIDENCE_INCOMPLETE_FOOTNOTE,
+  BRANCH_OUTCOME_IDLE_UNAVAILABLE_FOOTNOTE,
+  BRANCH_OUTCOME_IDLE_UNAVAILABLE_SUMMARY,
 } from "../../lib/branch-outcome-copy";
 import { BranchLeadTimeWaterfall } from "../branch-lead-time-waterfall";
+import { BRANCH_UNAVAILABLE_LABEL } from "../branch-unavailable-value";
 
 const OPENED = "2026-08-01T10:30:00.000Z";
 const TERMINAL = "2026-08-01T12:00:00.000Z";
 const PARTIAL_TOTAL_RE = /120m 0s\*/;
+const IDLE_PERCENT_RE = /% idle/;
+const ZERO_DURATION_RE = /^0(ms|s)$/;
 const CYCLE_START_MS = Date.parse("2026-08-01T10:00:00.000Z");
 const CYCLE_END_MS = Date.parse(TERMINAL);
 const LADDER_SEGMENT_COUNT = 400;
 const LADDER_STRIDE_MS = (CYCLE_END_MS - CYCLE_START_MS) / LADDER_SEGMENT_COUNT;
 const LADDER_ACTIVE_MS = LADDER_STRIDE_MS / 2;
-/** The sweep dispatches no scanning predicate at all; N is generous headroom. */
 const LADDER_PREDICATE_CEILING = LADDER_SEGMENT_COUNT;
-/** Four source-field reads per segment is the sweep; 8N leaves it headroom. */
 const LADDER_FIELD_READ_CEILING = LADDER_SEGMENT_COUNT * 8;
 const MERGED_END_LABEL = "Merged";
 
@@ -152,25 +155,6 @@ describe("BranchLeadTimeWaterfall", () => {
     expect(screen.getByText("0ms", { selector: "b" })).toBeInTheDocument();
   });
 
-  /**
-   * ISS-7039: the same bound as the helper suite's, asserted through the
-   * production wiring. That suite pins `visibleOutcomeSegments` in isolation,
-   * and the memo test below counts `segments` reads — but a memo read is one
-   * read whether the sweep behind it is linear or quadratic, so neither covers
-   * `BranchLeadTimeWaterfall` still handing a real branch's attribution to a
-   * bounded resolver.
-   *
-   * Both counters run over one render because each catches a rescan the other
-   * cannot see, and both were measured against the mutation they claim to kill.
-   * The resolver this replaced clipped into a derived array and rescanned THAT
-   * with `find`/`some`, which reads each source field only once — invisible to
-   * the field counter, 722,601 predicates to the other. A rescan that walked
-   * the source segments again with a bare `for` loop is the mirror image: zero
-   * predicates, 642,000 field reads. The sweep that ships reads 0 and 1,600
-   * (four fields per segment), so React itself dispatches none of these four
-   * methods during this render and the predicate floor here is a true zero
-   * rather than a noise budget.
-   */
   it("resolves a large branch's attribution with bounded work when rendered", () => {
     const tally = { reads: 0 };
     const source = ladderSegments(LADDER_SEGMENT_COUNT).map((segment) =>
@@ -209,19 +193,6 @@ describe("BranchLeadTimeWaterfall", () => {
     ).toBeInTheDocument();
   });
 
-  /**
-   * ISS-7039: the derivation sweeps every attributed phase segment on the
-   * branch, so it must not re-run for a render that changed something else on
-   * `detail` and left the attribution inputs at the same references — the
-   * second render here — and it must still re-run once the attribution itself
-   * moves — the third, which holds every other input at its first-render
-   * reference so only `phaseAttribution` can be what re-ran it. Counting reads
-   * of `phaseAttribution.segments` is what proves both halves: the waterfall
-   * renders identically across the second render either way, so re-asserting it
-   * would stay green with the memo removed, and only the third render catches a
-   * memo that dropped the attribution key, which would freeze the shipped track
-   * on the stale sweep.
-   */
   it("re-derives the track only when its attribution inputs change", () => {
     let segmentReads = 0;
     const countedAttribution = (
@@ -259,12 +230,7 @@ describe("BranchLeadTimeWaterfall", () => {
                 phaseSegment(
                   BranchVisibleLifecyclePhase.Build,
                   "10:00",
-                  "11:00"
-                ),
-                phaseSegment(
-                  BranchVisibleLifecyclePhase.Review,
-                  "11:00",
-                  "12:00"
+                  "11:30"
                 ),
               ],
             })
@@ -274,16 +240,9 @@ describe("BranchLeadTimeWaterfall", () => {
     );
 
     expect(segmentReads).toBe(2);
-    expect(screen.getByText("120m 0s · 0% idle")).toBeInTheDocument();
+    expect(screen.getByText("90m 0s", { selector: "b" })).toBeInTheDocument();
   });
 
-  /**
-   * ISS-9862: `CoverageCapped` means the read hit its row limit, which is a
-   * different fact from unusable evidence. The two cases below pin each
-   * sentence against the reason that selects it (capped on the shipped arm,
-   * malformed on the honest arm) and assert the OTHER sentence is absent, so a
-   * render that always printed one of them fails.
-   */
   it("names the read limit when phase coverage is capped", () => {
     render(
       <BranchLeadTimeWaterfall
@@ -299,6 +258,100 @@ describe("BranchLeadTimeWaterfall", () => {
     ).toBeInTheDocument();
     expect(
       screen.queryByText(BRANCH_OUTCOME_EVIDENCE_INCOMPLETE_FOOTNOTE)
+    ).not.toBeInTheDocument();
+  });
+
+  /**
+   * ISS-14540: production Branch 01a1f0ce-90aa-74a2-ad5e-26ba90e2c158 (PR
+   * #10034) rendered "1377m 5s* · 100% idle" with every phase at 0ms. The detail
+   * divisor read was capped, so phase attribution dropped every session and
+   * held no segment in the cycle, and the canonical idle metric was
+   * unavailable. The flag-off track painted the whole uncovered cycle as idle.
+   */
+  it.each([false, true])(
+    "does not report a capped cycle with no phase evidence as idle (honesty flag: %s)",
+    (enabled) => {
+      render(
+        <FeatureFlagAdapterProvider
+          adapter={createStaticFeatureFlagAdapter({
+            enabledFlags: enabled
+              ? [BRANCH_DETAIL_METRIC_HONESTY_FLAG_KEY]
+              : [],
+          })}
+        >
+          <BranchLeadTimeWaterfall
+            detail={outcomeDetail("merged", {
+              completeness: BranchPhaseAttributionCompleteness.Partial,
+              idleTimeMs: unavailable(),
+              reason: BranchPhaseAttributionCompletenessReason.CoverageCapped,
+              segments: [],
+            })}
+          />
+        </FeatureFlagAdapterProvider>
+      );
+
+      expect(
+        screen.getByText(
+          `${enabled ? "2h" : "120m 0s*"} · ${BRANCH_OUTCOME_IDLE_UNAVAILABLE_SUMMARY}`
+        )
+      ).toBeInTheDocument();
+      expect(screen.queryByText(IDLE_PERCENT_RE)).not.toBeInTheDocument();
+      expect(
+        screen.queryByText(ZERO_DURATION_RE, { selector: "b" })
+      ).not.toBeInTheDocument();
+      expect(
+        screen.getByText(BRANCH_OUTCOME_EVIDENCE_CAPPED_FOOTNOTE)
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(BRANCH_OUTCOME_IDLE_UNAVAILABLE_FOOTNOTE)
+      ).toBeInTheDocument();
+    }
+  );
+
+  it("keeps the measured outcome and milestones of a capped flag-off cycle", () => {
+    const { container } = render(
+      <BranchLeadTimeWaterfall
+        detail={outcomeDetail("merged", {
+          completeness: BranchPhaseAttributionCompleteness.Partial,
+          idleTimeMs: unavailable(),
+          reason: BranchPhaseAttributionCompletenessReason.CoverageCapped,
+          segments: [
+            phaseSegment(BranchVisibleLifecyclePhase.Build, "10:00", "10:30"),
+          ],
+        })}
+      />
+    );
+    const gaps = Array.from(
+      container.querySelectorAll<HTMLElement>(".bq-lead-gap")
+    );
+
+    expect(screen.getByText("First code pushed")).toBeInTheDocument();
+    expect(screen.getByText("PR opened")).toBeInTheDocument();
+    expect(screen.getByText(MERGED_END_LABEL)).toBeInTheDocument();
+    expect(screen.getByText("30m 0s", { selector: "b" })).toBeInTheDocument();
+    expect(
+      screen.getAllByText(BRANCH_UNAVAILABLE_LABEL, { selector: "b" })
+    ).toHaveLength(3);
+    expect(
+      screen.queryByText("0ms", { selector: "b" })
+    ).not.toBeInTheDocument();
+    expect(gaps).toHaveLength(1);
+    expect(gaps[0]?.title).toBe(`Idle / waiting · ${BRANCH_UNAVAILABLE_LABEL}`);
+  });
+
+  it("still reports a cycle measured as wholly idle when the idle metric agrees", () => {
+    render(
+      <BranchLeadTimeWaterfall
+        detail={outcomeDetail("merged", {
+          idleTimeMs: complete(2 * 60 * 60 * 1000),
+          segments: [],
+        })}
+      />
+    );
+
+    expect(screen.getByText("120m 0s · 100% idle")).toBeInTheDocument();
+    expect(
+      screen.queryByText(BRANCH_OUTCOME_IDLE_UNAVAILABLE_FOOTNOTE)
     ).not.toBeInTheDocument();
   });
 
@@ -592,7 +645,6 @@ function phaseSegment(
   };
 }
 
-/** `count` short phases separated by idle gaps, filling the selected cycle. */
 function ladderSegments(
   count: number
 ): BranchPhaseAttributionResult["segments"] {

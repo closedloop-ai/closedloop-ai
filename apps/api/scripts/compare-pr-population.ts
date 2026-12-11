@@ -1,26 +1,3 @@
-/**
- * ISS-8153 (PRD-683 D3): read-only, per-org comparison of the LEGACY pull
- * request populations against the sanctioned ones, run before the release
- * note ships so the announced number shifts are grounded in real deltas.
- *
- *   cd apps/api
- *   DATABASE_URL=<url> pnpm tsx scripts/compare-pr-population.ts
- *   DATABASE_URL=<url> pnpm tsx scripts/compare-pr-population.ts --org <uuid>
- *
- * Columns, per organization:
- *   mergedOld  — every stored MERGED PR row (the pre-ISS-8153 Insights basis)
- *   mergedNew  — the org-merged population (session-linked AND verified
- *                only, no provenance bypass, exact PR identity admission —
- *                the D1 ruling; `orgMergedPullRequestMembershipSql`)
- *   withPrOld  — non-deleted branches whose current-PR POINTER is set
- *   withPrNew  — non-deleted branches owning any PR row (canonical numerator)
- *   landedOld  — branches whose POINTER is a merged PR (pre-ISS-8153 profile)
- *   landedNew  — branches with an admitted session-linked verified merged PR
- *                (`orgMergedPullRequestMembershipSql` — Kerensa's one-rule ruling)
- *
- * Purely reads; issues no writes. The predicates are imported from the
- * population SSOT modules, never restated here.
- */
 import { fileURLToPath } from "node:url";
 import { GitHubPRState } from "@repo/api/src/types/github-status";
 import { Prisma, withDb } from "@repo/database";
@@ -54,7 +31,6 @@ export async function comparePullRequestPopulations(
       deletedAt: null,
       artifact: { is: { organizationId } },
     } as const;
-    // Sequential per org (six parallel counts inside) keeps pool pressure bounded.
     const [mergedOld, mergedNew, withPrOld, withPrNew, landedOld, landedNew] =
       await withDb((db) =>
         Promise.all([

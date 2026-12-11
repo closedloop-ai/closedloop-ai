@@ -1,21 +1,3 @@
-/**
- * @file ttl-conservation-parity.test.ts
- * @description FEA-3419 round-3 blocker regressions.
- *
- * 1. Conservation TTL parity: token_usage and token_events commit in SEPARATE
- *    tolerant transactions, so a partial re-import can pair a TTL-priced usage
- *    row with STALE events whose four counters still match but whose TTL
- *    provenance differs. Without the parity guard the conservation heal would
- *    adopt the stale premium-free event sum and silently erase the premium —
- *    with it, the mismatch disqualifies and the aggregate is kept (fail
- *    closed).
- *
- * 2. Cost-locator collision: token_events has no primary key; the cost-update
- *    WHERE used to match only (session, model, created_at, four counters), so
- *    two events differing ONLY in their TTL split would both take the last
- *    price. The null-safe TTL pair in the locator keeps each row's price its
- *    own.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -87,9 +69,6 @@ test("conservation stays fail-closed when stale events lack the usage row's TTL 
     const premiumCost = await usageCost(db, "parity");
     assert.ok(premiumCost > 0);
 
-    // Simulate the partial re-import: the events regress to a STALE pre-TTL
-    // state — same four counters, NULL provenance, repriced at the 5m-only
-    // rate — while the usage row keeps its TTL columns and premium cost.
     const staleEstimate = estimateTokenCost({
       model: "claude-opus-4-5",
       inputTokens: 0,
@@ -111,9 +90,6 @@ test("conservation stays fail-closed when stale events lack the usage row's TTL 
       )
     );
 
-    // Four-counter sums still match the usage row exactly, the series is fully
-    // priced, and the costs diverge — the ONLY thing standing between the
-    // premium and its silent erasure is the TTL-parity clause.
     await healTokenUsageEventConservation(db.prisma, () => undefined);
     assert.equal(await usageCost(db, "parity"), premiumCost);
   } finally {
@@ -129,9 +105,6 @@ test("conservation still converges when the event series carries matching TTL pr
     const conservedCost = await usageCost(db, "parity-ok");
     assert.ok(conservedCost > 0);
 
-    // Perturb ONLY the usage cost. Counts match, the series is fully priced,
-    // and TTL parity holds (usage columns == event sums) — the heal must
-    // converge the aggregate back to Σ(event costs).
     await db.prisma.write((client) =>
       client.$executeRawUnsafe(
         "UPDATE token_usage SET cost_usd_estimated = $1 WHERE session_id = $2",
@@ -153,10 +126,6 @@ test("partially timestamp-less event attribution fails conservation closed", asy
   try {
     const timestamped = ttlSession("partial-timestamp").tokenSeries[0];
     assert.ok(timestamped);
-    // The aggregate represents two equal calls. Only the first had a usable
-    // timestamp, so tokenSeries can retain one event while tokensByModel still
-    // carries both calls. Conservation must keep the aggregate price because
-    // the event series is structurally incomplete.
     await db.importer.importSession(
       makeSession({
         sessionId: "partial-timestamp",
@@ -254,7 +223,6 @@ test("empty tokenSeries synthesis persists the exact FEA-3419 evidence premium",
 test("cost-update locator distinguishes two events identical except their TTL split", async () => {
   const { db, dir } = await openTempDb();
   try {
-    // Anchor session so the boot reprice has a session to chunk over.
     await db.importer.importSession(
       makeSession({
         sessionId: "collide",
@@ -272,9 +240,6 @@ test("cost-update locator distinguishes two events identical except their TTL sp
       }),
       "claude"
     );
-    // Two UNPRICED events identical in (model, created_at, four counters) but
-    // differing ONLY in the split: one all-1h, one absent. Inserted raw —
-    // exactly the keyless-table shape the locator must disambiguate.
     await db.prisma.write(async (client) => {
       await client.$executeRawUnsafe(
         "DELETE FROM token_events WHERE session_id = $1",
@@ -287,7 +252,6 @@ test("cost-update locator distinguishes two events identical except their TTL sp
         "claude-opus-4-5",
         "2026-01-01T00:00:30.000Z"
       );
-      // The usage row must be unpriced so the boot pass picks the session up.
       await client.$executeRawUnsafe(
         "UPDATE token_usage SET cost_usd_estimated = NULL WHERE session_id = $1",
         "collide"
@@ -312,9 +276,6 @@ test("cost-update locator distinguishes two events identical except their TTL sp
     assert.equal(absentRow.cache_write_1h_tokens, null);
     assert.ok(oneHourRow.cost_usd_estimated !== null);
     assert.ok(absentRow.cost_usd_estimated !== null);
-    // The 1h row carries the 2x premium; the absent row prices at the 5m rate.
-    // Without the null-safe TTL pair in the WHERE, both rows would have taken
-    // the LAST computed price and these would be equal.
     assert.ok(
       (oneHourRow.cost_usd_estimated ?? 0) > (absentRow.cost_usd_estimated ?? 0)
     );

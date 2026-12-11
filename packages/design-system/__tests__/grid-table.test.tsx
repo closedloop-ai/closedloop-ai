@@ -5,27 +5,6 @@ import {
 import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-/**
- * ISS-6631: the first test this package has ever been able to run in its OWN
- * lane. `GridTable` is the shared table behind Sessions and Branches on both
- * surfaces and the highest fix-density file here.
- *
- * It is not the component's only coverage, and this is not the place to add a
- * fourth copy of what exists. `packages/app/shared/lib/__tests__/` owns its ARIA
- * semantics, reorder, and resize; `apps/storybook/stories/grid-table.stories.tsx`
- * is executed by `apps/storybook/__tests__/story-sweep.test.tsx`, and its
- * `playColumnOrderAlignment` helper already pins header/body column alignment by
- * `data-column-id`. What had no home was the plainest thing of all — that the
- * rows and cells a caller passes come out as the text a reader sees — because
- * this package had no runner at all. That is what this covers.
- *
- * The assertion is the whole rendered text MATRIX, not a spot check for a string
- * somewhere in the DOM: a `getByText("Alpha")` would still pass with a row
- * dropped, a column dropped, the two data columns swapped, or `renderCell`
- * ignoring its `columnId` and painting one value into every track. Reading each
- * cell through its own row pins all four.
- */
-
 type Row = { id: string; name: string; owner: string; status: string };
 
 const ROWS: Row[] = [
@@ -39,13 +18,10 @@ const COLUMNS: GridTableColumn[] = [
   { id: "status", label: "Status" },
 ];
 
-// One CSS grid track per rendered column (lead + each data column), so a cell
-// cannot wrap onto an implicit grid row and quietly change what the row reads.
 const GRID_TEMPLATE = "minmax(200px, 1fr) 120px 120px";
 
 const HEADER_ROW_COUNT = 1;
 
-// Lead column + the two data columns above.
 const EXPECTED_HEADERS = ["Name", "Owner", "Status"];
 
 const EXPECTED_CELLS = [
@@ -92,5 +68,105 @@ describe("GridTable", () => {
           .map((cell) => cell.textContent)
       )
     ).toEqual(EXPECTED_CELLS);
+  });
+});
+
+const REPLAY_BLOCK = "data-replay-block";
+const REPLAY_BLOCK_SELECTOR = `[${REPLAY_BLOCK}]`;
+
+describe("GridTable replay block (ISS-13467 DT-26)", () => {
+  it("marks every body row and leaves the column header row unmarked", () => {
+    renderGridTable();
+
+    const [headerRow, ...bodyRows] = within(
+      screen.getByRole("table")
+    ).getAllByRole("row");
+    expect(bodyRows).toHaveLength(ROWS.length);
+    for (const row of bodyRows) {
+      expect(row).toHaveAttribute(REPLAY_BLOCK);
+    }
+    expect(headerRow).not.toHaveAttribute(REPLAY_BLOCK);
+    expect(headerRow?.querySelector(REPLAY_BLOCK_SELECTOR)).toBeNull();
+  });
+
+  it("leaves the group header row unmarked and marks its body rows in a grouped table", () => {
+    render(
+      <GridTable<Row>
+        columns={COLUMNS}
+        getRowId={(row) => row.id}
+        gridTemplateColumns={GRID_TEMPLATE}
+        groups={[{ key: "g", label: "Group one", items: ROWS }]}
+        items={[]}
+        leadingLabel="Name"
+        renderCell={(columnId, row) =>
+          columnId === "owner" ? row.owner : row.status
+        }
+        renderLead={(row) => <span>{row.name}</span>}
+      />
+    );
+
+    const groupHeader = screen.getByText("Group one").closest('[role="row"]');
+    expect(groupHeader).not.toBeNull();
+    expect(groupHeader?.closest(REPLAY_BLOCK_SELECTOR)).toBeNull();
+    expect(groupHeader?.querySelector(REPLAY_BLOCK_SELECTOR)).toBeNull();
+    for (const row of ROWS) {
+      expect(
+        screen.getByText(row.name).closest('[role="row"]')
+      ).toHaveAttribute(REPLAY_BLOCK);
+    }
+  });
+
+  it("leaves the group header out of the marked cards in a grouped compact list", () => {
+    const { container } = render(
+      <GridTable<Row>
+        cardRender={(row) => <span>{`card ${row.name}`}</span>}
+        columns={COLUMNS}
+        getRowId={(row) => row.id}
+        gridTemplateColumns={GRID_TEMPLATE}
+        groups={[{ key: "g", label: "Group one", items: ROWS }]}
+        items={[]}
+        leadingLabel="Name"
+        mode="compact"
+        renderCell={(columnId, row) =>
+          columnId === "owner" ? row.owner : row.status
+        }
+        renderLead={(row) => <span>{row.name}</span>}
+      />
+    );
+
+    expect(screen.getByText("Group one")).toBeInTheDocument();
+    expect(
+      screen.getByText("Group one").closest(REPLAY_BLOCK_SELECTOR)
+    ).toBeNull();
+    const cards = screen.getByText("card Alpha").closest(REPLAY_BLOCK_SELECTOR);
+    expect(cards).not.toBeNull();
+    expect(screen.getByText("card Gamma").closest(REPLAY_BLOCK_SELECTOR)).toBe(
+      cards
+    );
+    expect(container.querySelectorAll(REPLAY_BLOCK_SELECTOR)).toHaveLength(1);
+  });
+
+  it("marks the card list as a whole in compact mode", () => {
+    render(
+      <GridTable<Row>
+        cardRender={(row) => <span>{`card ${row.name}`}</span>}
+        columns={COLUMNS}
+        getRowId={(row) => row.id}
+        gridTemplateColumns={GRID_TEMPLATE}
+        items={ROWS}
+        leadingLabel="Name"
+        mode="compact"
+        renderCell={(columnId, row) =>
+          columnId === "owner" ? row.owner : row.status
+        }
+        renderLead={(row) => <span>{row.name}</span>}
+      />
+    );
+
+    const list = screen.getByText("card Alpha").closest(REPLAY_BLOCK_SELECTOR);
+    expect(list).not.toBeNull();
+    expect(screen.getByText("card Gamma").closest(REPLAY_BLOCK_SELECTOR)).toBe(
+      list
+    );
   });
 });

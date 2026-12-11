@@ -1,15 +1,3 @@
-/**
- * ISS-9158 vertical: a real batch-move POST through each route leaves the
- * persisted `projectId` receipt in `artifact_activity_events`.
- *
- * The route suites mock `captureBatchProjectChange`, the capture suite mocks
- * persistence, and the service suite never touches the route — each seam is
- * green on its own while a wiring break between them would drop the receipt
- * this ticket adds. Only the auth wrapper and `waitUntil` are replaced here:
- * the route, the service, the locking read, the capture helper, and the
- * activity store all run for real against Postgres inside one rolled-back
- * transaction.
- */
 import {
   ArtifactActivityAction,
   ArtifactActivityActorType,
@@ -25,6 +13,7 @@ import { POST as postDocumentsBatchMove } from "@/app/documents/batch-move/route
 import { generateSlug } from "@/app/documents/document-utils";
 import {
   autoRollbackTransaction,
+  autoRollbackTransactionJoining,
   createCommittedTestOrganizationTracker,
   createTestOrganization,
   createTestProject,
@@ -67,9 +56,7 @@ type Fixture = {
   userId: string;
   sourceProjectId: string;
   targetProjectId: string;
-  /** In the source project; the move must leave its receipt. */
   movingId: string;
-  /** Already in the target project; the move must leave nothing (AC 3). */
   settledId: string;
 };
 
@@ -150,6 +137,10 @@ function readProjectId(artifactId: string) {
   );
 }
 
+const joinAmbientTransaction = autoRollbackTransactionJoining(
+  "these cases assert the activity receipt rows a batch move writes; the route's own committed transaction is driven by batch-move-scale.integration.test.ts and batch-move-receipts.integration.test.ts, not here"
+);
+
 describe.skipIf(!hasDatabase)("ISS-9158 batch-move activity receipt", () => {
   beforeEach(() => {
     waitUntilState.promises.length = 0;
@@ -192,7 +183,7 @@ describe.skipIf(!hasDatabase)("ISS-9158 batch-move activity receipt", () => {
   });
 
   it("POST /artifact-links/batch-move persists the projectId receipt and attributes an API-key caller as agent", async () => {
-    await autoRollbackTransaction(async () => {
+    await joinAmbientTransaction(async () => {
       const fixture = await seedFixture();
       authState.authMethod = "api_key";
 
@@ -207,6 +198,9 @@ describe.skipIf(!hasDatabase)("ISS-9158 batch-move activity receipt", () => {
       expect(response.status).toBe(200);
       expect((await response.json()).data).toEqual({
         movedArtifacts: [{ id: fixture.movingId, type: ArtifactType.DOCUMENT }],
+        priorProjectIds: [
+          { artifactId: fixture.movingId, projectId: fixture.sourceProjectId },
+        ],
       });
       await flushCapture();
 
@@ -226,7 +220,7 @@ describe.skipIf(!hasDatabase)("ISS-9158 batch-move activity receipt", () => {
   });
 
   it("POST /artifact-links/batch-move leaves no receipt for an artifact already in the target project", async () => {
-    await autoRollbackTransaction(async () => {
+    await joinAmbientTransaction(async () => {
       const fixture = await seedFixture();
 
       const response = await postArtifactLinksBatchMove(
@@ -245,18 +239,6 @@ describe.skipIf(!hasDatabase)("ISS-9158 batch-move activity receipt", () => {
   });
 });
 
-/**
- * ISS-10993, operator ruling (Cosimo Corrigan, 2026-09-23). The receipt is
- * written on the MUTATION'S OWN transaction, so the two commit or roll back
- * together and a capture failure refuses the user's write.
- *
- * These cases cannot use `autoRollbackTransaction` the way the suite above
- * does: `withDb.tx` JOINS an ambient transaction, so the route would run inside
- * the test's rollback and there would be no separate boundary left to observe
- * rolling back. The organization is therefore committed and torn down by the
- * tracker built for exactly this ("when the production entry point must open
- * its own transaction boundary").
- */
 describe.skipIf(!hasDatabase)("ISS-10993 receipt atomicity", () => {
   const committedOrganizations = createCommittedTestOrganizationTracker();
 
@@ -286,8 +268,6 @@ describe.skipIf(!hasDatabase)("ISS-10993 receipt atomicity", () => {
 
     expect(response.status).toBe(500);
     expect(record).toHaveBeenCalledTimes(1);
-    // The move itself is gone, not merely unreceipted. Restore a `catch {}`
-    // around the capture and this reads `targetProjectId` instead.
     expect((await readProjectId(fixture.movingId)).projectId).toBe(
       fixture.sourceProjectId
     );

@@ -10,10 +10,6 @@ import type { ReactNode } from "react";
 import { describe, expect, it } from "vitest";
 import { keepSamePageSizePlaceholder } from "../use-my-tasks-card-page";
 
-// Mirrors the two windows the My Tasks board asks for: the list view requests a
-// wide window, the card view one screen page. The bug this guards is switching
-// list → card while the 500-row list page is still successful placeholder data,
-// which would transiently mount all 500 rows as draggable cards.
 const LIST_LIMIT = 500;
 const CARD_LIMIT = 50;
 
@@ -29,9 +25,6 @@ function buildPage(limit: number, itemCount: number): DocumentListPage {
   };
 }
 
-// Drives a single paged query the way the My Tasks board does: the query key and
-// the requested limit both move when the view switches, and `placeholderData`
-// is the scoped helper under test. Returns the rows the render would mount.
 function usePagedBoard(view: "list" | "card") {
   const limit = view === "list" ? LIST_LIMIT : CARD_LIMIT;
   const query = useQuery({
@@ -56,16 +49,11 @@ describe("keepSamePageSizePlaceholder — real QueryClient list → card transit
       wrapper,
     });
 
-    // The list view settles on its wide page.
     await waitFor(() => expect(result.current).toHaveLength(LIST_LIMIT));
 
-    // Switch to the card view. While the 50-row read is in flight, the render
-    // must NOT inherit the 500-row list page as placeholder — that is the
-    // transient full-set mount this PR removes.
     rerender({ view: "card" });
     expect(result.current.length).toBeLessThanOrEqual(CARD_LIMIT);
 
-    // And it settles on exactly the card page.
     await waitFor(() => expect(result.current).toHaveLength(CARD_LIMIT));
   });
 
@@ -73,8 +61,6 @@ describe("keepSamePageSizePlaceholder — real QueryClient list → card transit
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
-    // Seed a landed first card page so the placeholder has a same-size previous
-    // page to hold when the offset advances.
     queryClient.setQueryData(
       ["my-tasks-page", { limit: CARD_LIMIT, offset: 0 }],
       buildPage(CARD_LIMIT, CARD_LIMIT)
@@ -87,8 +73,6 @@ describe("keepSamePageSizePlaceholder — real QueryClient list → card transit
       );
     }
 
-    // A never-resolving second page proves the placeholder holds the first page
-    // rather than blanking while the next read is pending.
     const { result } = renderHook(
       () =>
         useQuery({
@@ -98,9 +82,6 @@ describe("keepSamePageSizePlaceholder — real QueryClient list → card transit
           ],
           queryFn: () => new Promise<DocumentListPage>(() => undefined),
           placeholderData: (previous: DocumentListPage | undefined) => {
-            // Reuse the just-landed first page (offset 0) as the placeholder for
-            // the offset-50 read, exactly as `keepSamePageSizePlaceholder` does
-            // when the size matches.
             const holder = keepSamePageSizePlaceholder(CARD_LIMIT);
             return (
               holder(previous) ??
@@ -116,8 +97,6 @@ describe("keepSamePageSizePlaceholder — real QueryClient list → card transit
       { wrapper: Wrapper }
     );
 
-    // The control-under-cursor stays mounted: a full page of rows is present
-    // while the next page is still pending.
     expect(result.current.data?.items).toHaveLength(CARD_LIMIT);
     expect(result.current.data?.limit).toBe(CARD_LIMIT);
   });

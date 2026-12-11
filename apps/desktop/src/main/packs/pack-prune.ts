@@ -1,24 +1,7 @@
-/**
- * @file pack-prune.ts — tombstone the pack-scanner rows a scan did not
- * re-stamp. Moved out of pack-scanner.ts (ISS-11914) so that grandfathered file
- * does not grow.
- */
-
 import { isTccProtectedPath } from "../../shared/sandbox-policy.js";
 import type { DesktopPrisma } from "../database/prisma-client.js";
 import { gatewayLog } from "../logging/gateway-logger.js";
 
-/**
- * Tombstone rows the current scan didn't observe. Packs/skills that USED to
- * be installed are kept around with `uninstalled_at` set so the catalog can
- * surface "previously installed, used N times" badges.
- * project_pack_associations is still pruned (associations are observational).
- *
- * ISS-11914 (Perrin Upcott's ruling, 2026-10-07): a row inside a TCC-protected
- * folder keeps its last-scanned state, because the scan no longer reads there.
- * Each write reads its stale rows and leaves out the protected ones inside the
- * same queued write, so the check and the update see the same rows.
- */
 export async function pruneStaleRows(
   db: DesktopPrisma,
   scanStartedAt: string
@@ -92,9 +75,4 @@ export async function pruneStaleRows(
   }
 }
 
-/**
- * Packs whose project association comes from a bare `stat` of a marker file
- * (`scanProjectGStackAssociations`). That still runs inside protected folders,
- * so a missing marker there is a real removal.
- */
 const STAT_ONLY_ASSOCIATION_PACKS: ReadonlySet<string> = new Set(["gstack"]);

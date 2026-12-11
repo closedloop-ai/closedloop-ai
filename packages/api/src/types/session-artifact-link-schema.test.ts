@@ -17,12 +17,8 @@ import {
 import { MonitoredSessionActivityEventKind } from "./session-monitored-activity.js";
 import { findIssue } from "./zod-issue.test-helpers.js";
 
-// Postgres int4 max, spelled out rather than read back out of the schema: these
-// two tests exist to hold the schema to the int4 bound their names claim, and a
-// test that takes that bound from the module under test cannot see it move.
 const INT4_MAX = 2_147_483_647;
 
-/** The retired per-target cap (ISS-9860); a carrier past it used to be cut here. */
 const RETIRED_MONITORED_EVENT_CAP = 50;
 
 const MONITORED_EVENT = {
@@ -40,8 +36,6 @@ describe("syncedArtifactRefSchema", () => {
     ["SES-999", "SES-999"],
     ["PLN-100", "PLN-100"],
     ["PRO-99999", "PRO-99999"],
-    // Unbounded digit run: the contract gates the family prefix, not the width,
-    // so numbering that outgrows five digits does not start failing sync.
     ["FEA-123456", "FEA-123456"],
   ])("accepts valid slug %s", (_label, slug) => {
     const result = syncedArtifactRefSchema.safeParse({
@@ -67,10 +61,6 @@ describe("syncedArtifactRefSchema", () => {
     });
     expect(result.success).toBe(false);
     if (!result.success) {
-      // All six break the same rule, so the assertion that carries weight is
-      // that the slug field is what rejected: a ref malformed enough to fall out
-      // of the discriminated union entirely, or to trip a sibling field, would
-      // also fail bare and prove nothing about the slug pattern.
       const issue = findIssue(result.error.issues, ["slug"]);
       expect(issue?.code).toBe("invalid_format");
     }
@@ -337,10 +327,6 @@ describe("syncedArtifactRefSchema — kind-discriminated union (FEA-2729)", () =
     });
     expect(result.success).toBe(false);
     if (!result.success) {
-      // An absent enum reads as an invalid OPTION, not an invalid type — the
-      // same code an unknown relation string raises below, and the reason this
-      // asserts the path rather than treating the code as the distinguishing
-      // fact.
       const issue = findIssue(result.error.issues, ["relation"]);
       expect(issue?.code).toBe("invalid_value");
     }
@@ -370,9 +356,6 @@ describe("syncedArtifactRefSchema — kind-discriminated union (FEA-2729)", () =
     });
     expect(result.success).toBe(false);
     if (!result.success) {
-      // "merged" must be turned away by the relation enum, NOT by falling out of
-      // the discriminated union — a union-level rejection would mean the branch
-      // arm was never reached and this case proved nothing about relation.
       const issue = findIssue(result.error.issues, ["relation"]);
       expect(issue?.code).toBe("invalid_value");
     }
@@ -389,11 +372,6 @@ describe("syncedArtifactRefSchema — kind-discriminated union (FEA-2729)", () =
     expect(result.success).toBe(true);
   });
 
-  // ISS-8175 review: `baseRef` outranks McpInput on the branch's own base, so a
-  // whitespace-only value would pin the branch to a ref no git command can
-  // resolve until a stronger source arrived. `.trim()` ahead of `.min(1)` routes
-  // it into the same absent path every other invalid optional value takes —
-  // absent, never `null`, and never a rejected batch.
   it.each([
     ["   ", undefined],
     ["\t\n ", undefined],
@@ -409,8 +387,6 @@ describe("syncedArtifactRefSchema — kind-discriminated union (FEA-2729)", () =
     });
     expect(result.success).toBe(true);
     if (result.success) {
-      // `undefined`, never `null` and never the blank string: the cloud's write
-      // maps `!== undefined` onto the column, so this is the absent path.
       expect((result.data as { baseRef?: string }).baseRef).toStrictEqual(
         expected
       );
@@ -472,9 +448,6 @@ describe("syncedArtifactRefSchema — kind-discriminated union (FEA-2729)", () =
       });
       expect(result.success).toBe(false);
       if (!result.success) {
-        // Each field must reject for exceeding the int4 bound, on its OWN path —
-        // a bare failure would stay green if the overflow value instead tripped
-        // the int/nonnegative check or knocked the ref out of the union.
         const issue = findIssue(result.error.issues, [field]);
         expect(issue?.code).toBe("too_big");
       }
@@ -505,11 +478,6 @@ describe("syncedArtifactRefSchema — kind-discriminated union (FEA-2729)", () =
     });
     expect(result.success).toBe(false);
     if (!result.success) {
-      // The forward-compat contract is that an unknown kind is turned away by
-      // the DISCRIMINATOR, so ingest can drop the one ref. This payload also
-      // omits fields the known arms require, so a bare failure would read as
-      // proven even if the discriminator had silently matched an arm and the
-      // rejection had come from a missing field instead.
       const issue = findIssue(result.error.issues, ["kind"]);
       expect(issue?.code).toBe("invalid_union");
     }
@@ -538,12 +506,6 @@ describe("pull_request ref mergedAt/closedAt range bound (ISS-8547)", () => {
       result.success &&
       result.data.kind === ArtifactRefTargetKind.PullRequest
     ) {
-      // Zod's `.catch()` fires because the field was PRESENT with an invalid
-      // value, so the key still exists on the parsed object — just holding
-      // `undefined` — rather than being absent the way an omitted field would
-      // be. Asserting `"mergedAt" in result.data` would therefore be `true` and
-      // prove nothing; the value itself is the only honest check that the bad
-      // timestamp was dropped rather than kept or rejected.
       expect(result.data.mergedAt).toBeUndefined();
       expect(result.data.repositoryFullName).toBe(
         "closedloop-ai/closedloop-ai"
@@ -562,17 +524,11 @@ describe("pull_request ref mergedAt/closedAt range bound (ISS-8547)", () => {
       result.success &&
       result.data.kind === ArtifactRefTargetKind.PullRequest
     ) {
-      // Catches a `.catch(undefined)` broad enough to also swallow good values.
       expect(result.data.mergedAt).toBe("2026-08-01T00:00:00.000Z");
     }
   });
 
   it("does not let one ref's out-of-range mergedAt sink the rest of an artifactRefs batch", () => {
-    // Mirrors the production shape: `desktop-agent-sessions-schema.ts` parses
-    // `artifactRefs` as `z.array(syncedArtifactRefSchema)`, one `safeParse` over
-    // the whole array. A REJECTING bound here would 400 the entire batch on one
-    // bad ref; `.catch(undefined)` on the field is what keeps the other two refs
-    // — and this ref's own valid fields — landing.
     const result = z.array(syncedArtifactRefSchema).safeParse([
       pullRequestRef({ prNumber: 1, mergedAt: "2026-08-01T00:00:00.000Z" }),
       pullRequestRef({
@@ -664,9 +620,6 @@ describe("syncedSessionPrRefSchema", () => {
     });
     expect(result.success).toBe(false);
     if (!result.success) {
-      // Distinct from the fractional case below: a non-positive integer breaks
-      // the lower bound, whereas 1.5 is turned away as a non-integer. Bare
-      // failures made the two indistinguishable.
       const issue = findIssue(result.error.issues, ["prNumber"]);
       expect(issue?.code).toBe("too_small");
     }
@@ -697,9 +650,6 @@ describe("syncedSessionPrRefSchema", () => {
   });
 
   it("degrades a malformed prUrl to absent instead of rejecting the ref (ISS-8882)", () => {
-    // Before ISS-8882 this REJECTED with `invalid_format`. The server ignores
-    // `prUrl` and derives its own, so a rejecting validator on a discarded field
-    // could only ever cost a batch; the ref itself must survive.
     const result = syncedSessionPrRefSchema.safeParse({
       ...validPrRef,
       prUrl: "not-a-url",
@@ -716,9 +666,6 @@ describe("syncedSessionPrRefSchema", () => {
     expect(syncedSessionPrRefSchema.safeParse(withoutUrl).success).toBe(true);
   });
 
-  // ISS-8882: `prUrl` is accepted-and-ignored, so a bound on it must DEGRADE
-  // to absent rather than reject — the batch is one parse, and a rejecting
-  // bound on a discarded field would 400 up to 200 sessions on every retry.
   describe("prUrl length bound degrades to absent (ISS-8882)", () => {
     const REPO_184 = `org/${"r".repeat(180)}`;
     const OVER_LONG_URL = `https://github.com/${REPO_184}/pull/12`;

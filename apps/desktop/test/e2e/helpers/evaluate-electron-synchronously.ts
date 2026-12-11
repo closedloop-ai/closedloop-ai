@@ -49,15 +49,9 @@ const responseSchema = z.object({
     .optional(),
 });
 const require = createRequire(import.meta.url);
-const playwrightPackageSchema = z.object({ version: z.literal("1.60.0") });
+const playwrightPackageSchema = z.object({ version: z.literal("1.65.0") });
 const asyncFunctionPrefix = /^\s*async(?:\s|\()/;
 
-/**
- * Run a synchronous fixture callback once on Playwright's existing Node session.
- * Pinned Playwright 1.60 always awaits inspector results, whose temporary promise
- * can be collected even when this callback returns synchronously. No new handle
- * is created; the ElectronModule handle remains owned by Playwright.
- */
 export async function evaluateElectronSynchronously<Payload, Result>(
   app: unknown,
   callback: (electronModule: typeof Electron, payload: Payload) => unknown,

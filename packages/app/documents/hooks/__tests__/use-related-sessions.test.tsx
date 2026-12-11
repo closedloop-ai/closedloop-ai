@@ -1,18 +1,8 @@
+import { ProvenanceRelationshipKind } from "@repo/api/src/types/provenance-relationship";
 import {
   RELATED_SESSIONS_BATCH_ROUTE,
   RELATED_SESSIONS_PAGE_ARTIFACT_CAP,
 } from "@repo/api/src/types/related-session";
-/**
- * ISS-7235 — the Related Sessions read hook.
- *
- * This file exists because the section's own suite mocks this module wholesale.
- * That made two claims unfalsifiable there: "issues no read when the flag is
- * off" (which asserted the ARGUMENT the section passes, not that a request was
- * withheld) and the request path itself (which nothing executed, since the
- * route test drives the server handler directly). Deleting `enabled` from
- * `useQuery`, or changing the URL, left the whole suite green. Both mutations
- * fail here.
- */
 import { renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
@@ -74,6 +64,61 @@ describe("Related Sessions collection facets", () => {
     expect(result.current.data).toEqual({ matchingArtifactIds: ["a"] });
   });
 
+  test("matches only new rows on append and reads every row for a new selection", async () => {
+    const nextSessionId = "11111111-1111-7111-8111-111111111112";
+    mocks.post.mockImplementation(
+      (
+        _path: string,
+        request: { artifactIds: string[]; sessionArtifactIds: string[] }
+      ) =>
+        Promise.resolve({
+          results: Object.fromEntries(
+            request.artifactIds.map((id) => [
+              id,
+              { items: [], total: Number(id !== "b") },
+            ])
+          ),
+          appliedSessionArtifactIds: request.sessionArtifactIds,
+        })
+    );
+    const { result, rerender } = renderHook(
+      ({ artifactIds, selection }) =>
+        useRelatedSessionsMatches(artifactIds, selection, true),
+      {
+        initialProps: { artifactIds: ["a", "b"], selection: [sessionId] },
+        wrapper: wrapper(),
+      }
+    );
+    await waitFor(() =>
+      expect(result.current.data?.matchingArtifactIds).toEqual(["a"])
+    );
+
+    rerender({ artifactIds: ["a", "b", "c"], selection: [sessionId] });
+    await waitFor(() =>
+      expect(result.current.data?.matchingArtifactIds).toEqual(["a", "c"])
+    );
+    expect(mocks.post).toHaveBeenNthCalledWith(
+      2,
+      RELATED_SESSIONS_BATCH_ROUTE,
+      {
+        artifactIds: ["c"],
+        sessionArtifactIds: [sessionId],
+      }
+    );
+
+    rerender({ artifactIds: ["a", "b", "c"], selection: [nextSessionId] });
+    await waitFor(() => expect(result.current.isFetching).toBe(false));
+    expect(mocks.post).toHaveBeenNthCalledWith(
+      3,
+      RELATED_SESSIONS_BATCH_ROUTE,
+      {
+        artifactIds: ["a", "b", "c"],
+        sessionArtifactIds: [nextSessionId],
+      }
+    );
+    expect(mocks.post).toHaveBeenCalledTimes(3);
+  });
+
   test("fails safely when an older server silently ignores the filter", async () => {
     mocks.post.mockResolvedValue({ results: { a: { items: [], total: 5 } } });
     const { result } = renderHook(
@@ -114,7 +159,94 @@ describe("Related Sessions collection facets", () => {
       artifactIds: ["a"],
       sessionSearch: "review",
     });
-    expect(result.current.data).toEqual({ items: [] });
+    expect(result.current.data?.items).toEqual([]);
+  });
+
+  test("searches only each appended page and refreshes the cohort when the search changes", async () => {
+    mocks.post.mockImplementation(
+      (
+        _path: string,
+        request: { artifactIds: string[]; sessionSearch: string }
+      ) =>
+        Promise.resolve({
+          results: Object.fromEntries(
+            request.artifactIds.map((id) => [
+              id,
+              {
+                items: [
+                  {
+                    sessionArtifactId:
+                      id === "c" ? "session-a" : `session-${id}`,
+                    name: `${request.sessionSearch} from ${id}`,
+                    slug: null,
+                    status: "completed",
+                    owner: null,
+                    kind: ProvenanceRelationshipKind.Contribution,
+                    contributedAt: "2026-11-20T10:00:00Z",
+                  },
+                ],
+                total: 1,
+              },
+            ])
+          ),
+          appliedSessionSearch: request.sessionSearch,
+        })
+    );
+    const { result, rerender } = renderHook(
+      ({ artifactIds, search }) =>
+        useRelatedSessionsSearch(artifactIds, search, true),
+      {
+        initialProps: { artifactIds: ["a"], search: "review" },
+        wrapper: wrapper(),
+      }
+    );
+    await waitFor(() =>
+      expect(result.current.data?.items.map((item) => item.name)).toEqual([
+        "review from a",
+      ])
+    );
+
+    rerender({ artifactIds: ["a", "b"], search: "review" });
+    await waitFor(() =>
+      expect(result.current.data?.items.map((item) => item.name)).toEqual([
+        "review from a",
+        "review from b",
+      ])
+    );
+
+    rerender({ artifactIds: ["a", "b", "c"], search: "review" });
+    await waitFor(() =>
+      expect(result.current.data?.items.map((item) => item.name)).toEqual([
+        "review from c",
+        "review from b",
+      ])
+    );
+    expect(mocks.post.mock.calls).toEqual([
+      [
+        RELATED_SESSIONS_BATCH_ROUTE,
+        { artifactIds: ["a"], sessionSearch: "review" },
+      ],
+      [
+        RELATED_SESSIONS_BATCH_ROUTE,
+        { artifactIds: ["b"], sessionSearch: "review" },
+      ],
+      [
+        RELATED_SESSIONS_BATCH_ROUTE,
+        { artifactIds: ["c"], sessionSearch: "review" },
+      ],
+    ]);
+
+    rerender({ artifactIds: ["a", "b", "c"], search: "release" });
+    await waitFor(() =>
+      expect(result.current.data?.items.map((item) => item.name)).toEqual([
+        "release from c",
+        "release from b",
+      ])
+    );
+    expect(mocks.post).toHaveBeenLastCalledWith(RELATED_SESSIONS_BATCH_ROUTE, {
+      artifactIds: ["a", "b", "c"],
+      sessionSearch: "release",
+    });
   });
 });
 
@@ -124,7 +256,6 @@ describe("useRelatedSessions", () => {
       wrapper: wrapper(),
     });
 
-    // Give react-query a tick to do the thing we are asserting it does NOT do.
     await waitFor(() => expect(mocks.get).not.toHaveBeenCalled());
   });
 
@@ -134,8 +265,6 @@ describe("useRelatedSessions", () => {
     });
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    // Pinned as a hand-written literal, not rebuilt from the same template the
-    // hook uses, so a changed path fails rather than following along.
     expect(mocks.get).toHaveBeenCalledWith(
       "/artifacts/artifact-a/related-sessions"
     );
@@ -170,6 +299,55 @@ describe("useRelatedSessions", () => {
 });
 
 describe("useRelatedSessionsPage", () => {
+  test("keeps loaded sessions while an appended row alone is requested, including an overlapping ID", async () => {
+    let finishSecond:
+      | ((value: { results: Record<string, typeof RESULT> }) => void)
+      | undefined;
+    mocks.post.mockResolvedValueOnce({
+      results: { a: { items: [], total: 2 } },
+    });
+    mocks.post.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishSecond = resolve;
+        })
+    );
+    const mounted = renderHook(({ ids }) => useRelatedSessionsPage(ids, true), {
+      wrapper: wrapper(),
+      initialProps: { ids: ["a"] },
+    });
+    await waitFor(() =>
+      expect(mounted.result.current.data?.results.a?.total).toBe(2)
+    );
+    mounted.rerender({ ids: ["a", "b", "a"] });
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledTimes(2));
+    expect(mocks.post).toHaveBeenLastCalledWith(RELATED_SESSIONS_BATCH_ROUTE, {
+      artifactIds: ["b"],
+    });
+    expect(mounted.result.current.data?.results.a?.total).toBe(2);
+    finishSecond?.({ results: { b: { items: [], total: 3 } } });
+    await waitFor(() =>
+      expect(mounted.result.current.data?.results.b?.total).toBe(3)
+    );
+    expect(mounted.result.current.data?.results.a?.total).toBe(2);
+  });
+
+  test("keeps earlier sessions when an appended read fails", async () => {
+    mocks.post.mockResolvedValueOnce({
+      results: { a: { items: [], total: 2 } },
+    });
+    mocks.post.mockRejectedValueOnce(new Error("later page failed"));
+    const mounted = renderHook(({ ids }) => useRelatedSessionsPage(ids, true), {
+      wrapper: wrapper(),
+      initialProps: { ids: ["a"] },
+    });
+    await waitFor(() =>
+      expect(mounted.result.current.data?.results.a?.total).toBe(2)
+    );
+    mounted.rerender({ ids: ["a", "b"] });
+    await waitFor(() => expect(mounted.result.current.isError).toBe(true));
+    expect(mounted.result.current.data?.results.a?.total).toBe(2);
+  });
   test("does not read a hidden field and batches only distinct visible rows", async () => {
     mocks.post.mockResolvedValue({ results: { a: { items: [], total: 0 } } });
     const disabled = renderHook(

@@ -50,9 +50,7 @@ class FakeIntersectionObserver implements IntersectionObserver {
     return [];
   }
 
-  unobserve() {
-    // Not exercised by SessionTrace.
-  }
+  unobserve() {}
 }
 
 const detail = buildTestSessionDetail({

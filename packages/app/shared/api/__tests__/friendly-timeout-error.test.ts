@@ -1,15 +1,3 @@
-/**
- * ISS-5013: a request the CLIENT abandoned must not be told as an assertion
- * about what the SERVER did.
- *
- * `client_request_timeout` is not in the server-owned `LoopErrorCode`
- * vocabulary, so `resolveFriendlyError` falls through to its generic
- * "Operation failed / The operation did not complete." template. That copy
- * reaches the user verbatim through the shared `mutations.onError` toast — and
- * several of the endpoints behind this deadline are idempotent and commit under
- * a lock, so the operation may well have completed. These pin the split.
- */
-
 import { describe, expect, it } from "vitest";
 import { ApiError, getFriendlyError } from "../api-error";
 import {
@@ -54,7 +42,6 @@ describe("getFriendlyError for a client-deadline timeout", () => {
   });
 
   it("leaves a server-answered failure on the canonical resolver", () => {
-    // The timeout branch must not swallow errors the server actually answered.
     const friendly = getFriendlyError(
       new ApiError("Catalog is unavailable", 500)
     );

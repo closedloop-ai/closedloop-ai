@@ -1,76 +1,109 @@
 ---
-title: Users and Identity
-description: 'Look up the authenticated user and list organization members for assignment'
+title: Users
+description: 'Read the authenticated user and list the organization users available for assignment'
 ---
 
 ## Overview
 
-These tools resolve who the caller is and which users are available for assignment or lookup. Users are identified by **UUID only** — there is no slug form. Use `list-users` to discover a user's UUID, then pass it to tools such as `update-document(assigneeId: ...)`.
+Two read tools identify people: `get-me` returns the user the credential belongs to, and `list-users` lists the users in that user's organization. Users have no slug. Every tool that takes a user, such as the `assigneeId` filter on `list-documents`, takes a user UUID from one of these tools.
 
-<Callout>
-  Both tools resolve the caller and org from your authenticated connection — complete the OAuth flow with your `sk_live_...` API key first (see the [MCP Server Overview](./introduction#connecting-an-ai-agent)). `get-me` returns the user whose key made the request; `list-users` returns members of that user's organization.
-</Callout>
+| Tool | Scope | Purpose |
+|------|-------|---------|
+| `get-me` | `read` | The authenticated user's profile |
+| `list-users` | `read` | Organization users |
+
+Every tool returns its result as JSON text. A failure comes back as a tool result with `isError: true` whose text carries a title, a description, any remediation steps, and the error `code`, `message`, and `timestamp` when the API supplied them.
 
 ---
 
-## Fetching the Authenticated User
-
-Use `get-me` to read the profile and identity of the user whose API key made the request. This is the fastest way to confirm authentication and discover the caller's own UUID.
+## Get Me
 
 **Tool**: `get-me`
+**Scope**: `read`
 **Underlying API**: `GET /me`
+
+Takes no parameters.
+
+### Returns
+
+The user record as the API returns it:
+
+```json
+{
+  "id": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+  "clerkId": "user_...",
+  "organizationId": "f0e1d2c3-b4a5-4968-8776-655443322110",
+  "email": "dana@example.com",
+  "firstName": "Dana",
+  "lastName": "Kim",
+  "avatarUrl": null,
+  "phoneNumber": null,
+  "role": "ENGINEER",
+  "linearId": null,
+  "slackId": null,
+  "githubUsername": "dkim",
+  "active": true,
+  "createdAt": "2026-03-01T10:00:00.000Z",
+  "updatedAt": "2026-10-20T08:15:00.000Z"
+}
+```
+
+`role` is one of `PM`, `DESIGNER`, `TECH_LEAD`, `ENGINEER`, or `STAKEHOLDER`.
+
+### Errors
+
+- A user record that cannot be found for the credential returns `404`.
+
+### Example
 
 ```
 get-me()
 ```
 
-The response includes the authenticated user's profile — `id`, `firstName`, `lastName`, `email`, and `role`.
-
 ---
 
-## Listing Users
-
-Use `list-users` to retrieve organization users available for assignment or lookup.
+## List Users
 
 **Tool**: `list-users`
+**Scope**: `read`
 **Underlying API**: `GET /users`
 
-```
-list-users(
-  limit?: number,   // 1–100, default 25
-  offset?: number   // Pagination offset, default 0
-)
-```
+| Name | Type | Required | Description |
+|------|------|----------|-------------|
+| `limit` | integer | No | Users to return, 1–100. Default 25. |
+| `offset` | integer | No | Starting offset, minimum 0. Default 0. |
 
-The response is a paginated envelope. Each item includes `id`, `firstName`, `lastName`, `email`, `role`, and `updatedAt`:
+The tool reads the user list from the API and pages it in the MCP server.
+
+### Returns
+
+A paginated envelope. Each item carries only `id`, `firstName`, `lastName`, `email`, `role`, and `updatedAt`.
 
 ```json
 {
-  "total": 8,
+  "total": 14,
   "offset": 0,
   "limit": 25,
-  "returned": 8,
+  "returned": 14,
   "hasMore": false,
   "nextOffset": null,
   "items": [
     {
-      "id": "...",
-      "firstName": "Alice",
-      "lastName": "Nguyen",
-      "email": "alice@example.com",
+      "id": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+      "firstName": "Dana",
+      "lastName": "Kim",
+      "email": "dana@example.com",
       "role": "ENGINEER",
-      "updatedAt": "2025-01-15T10:00:00Z"
+      "updatedAt": "2026-10-20T08:15:00.000Z"
     }
   ]
 }
 ```
 
-**Example — assign a document to a user**:
+`nextOffset` is `null` when `hasMore` is `false`.
+
+### Example
 
 ```
-1. list-users() → find Alice's id
-2. update-document(
-     documentId: "FEA-1035",
-     assigneeId: "<alice-uuid>"
-   )
+list-users(limit: 100)
 ```

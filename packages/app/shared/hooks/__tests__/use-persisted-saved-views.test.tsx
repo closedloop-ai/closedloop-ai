@@ -20,8 +20,6 @@ type Arrangement = { sortKey: string; hidden: string[] };
 
 const KEY_PREFIX = "test:saved-views:";
 
-// A permissive parser: keep any object with a `views` array + `activeViewId`,
-// else the empty collection. Enough to exercise the store's persistence.
 function parse(raw: unknown): SavedViewCollection<Arrangement> | null {
   if (raw === null || typeof raw !== "object") {
     return null;
@@ -160,7 +158,6 @@ describe("usePersistedSavedViews", () => {
   });
 
   it("re-restores the new key's collection on an A→B identity transition without leaking A into B", () => {
-    // Seed distinct collections for two identities (e.g. two orgs).
     const seededB: SavedViewCollection<Arrangement> = {
       views: [
         {
@@ -174,7 +171,6 @@ describe("usePersistedSavedViews", () => {
     localStorage.setItem(`${KEY_PREFIX}orgB`, JSON.stringify(seededB));
 
     const { result, rerender } = renderWithKey("orgA");
-    // Create a view under identity A.
     act(() => {
       result.current.createView("Org A View", {
         sortKey: "name",
@@ -184,20 +180,16 @@ describe("usePersistedSavedViews", () => {
     expect(result.current.views).toHaveLength(1);
     expect(result.current.views[0].name).toBe("Org A View");
 
-    // Switch identity WITHOUT a remount (org switch keeps the component mounted).
     act(() => rerender({ persistKey: "orgB" }));
 
-    // The store must now reflect B's persisted collection, not A's in-memory one.
     expect(result.current.views).toHaveLength(1);
     expect(result.current.views[0].name).toBe("Org B View");
 
-    // And A's key must be untouched — B's collection was NOT written over A.
     const storedA = JSON.parse(
       localStorage.getItem(`${KEY_PREFIX}orgA`) ?? "{}"
     );
     expect(storedA.views).toHaveLength(1);
     expect(storedA.views[0].name).toBe("Org A View");
-    // B's key must not have been clobbered by A's in-memory collection.
     const storedB = JSON.parse(
       localStorage.getItem(`${KEY_PREFIX}orgB`) ?? "{}"
     );
@@ -212,7 +204,6 @@ describe("usePersistedSavedViews", () => {
     expect(result.current.views).toHaveLength(1);
 
     act(() => rerender({ persistKey: "orgFresh" }));
-    // A fresh identity starts empty; A's view must not carry over.
     expect(result.current.views).toHaveLength(0);
     expect(result.current.activeViewId).toBeNull();
   });
@@ -227,10 +218,6 @@ describe("usePersistedSavedViews", () => {
 
   it("rolls the mutation back and reports when the write fails (quota / private mode)", () => {
     const onPersistError = vi.fn();
-    // First render restores (nothing on disk) and seeds the rollback baseline;
-    // only the mutation's write should hit the throwing setItem. Spy on the
-    // localStorage INSTANCE — jsdom gives it an own `setItem`, so a prototype
-    // spy would not intercept it.
     const setItemSpy = vi
       .spyOn(localStorage, "setItem")
       .mockImplementation(() => {
@@ -250,13 +237,9 @@ describe("usePersistedSavedViews", () => {
       result.current.createView("Mine", { sortKey: "name", hidden: [] });
     });
 
-    // The write failed, so the in-memory collection is rolled back to the
-    // last-persisted (empty) value — no phantom "saved" row survives — and the
-    // failure is surfaced to the feature layer exactly once.
     expect(result.current.views).toHaveLength(0);
     expect(result.current.activeViewId).toBeNull();
     expect(onPersistError).toHaveBeenCalledTimes(1);
-    // Nothing durable landed on disk for this key.
     expect(setItemSpy).toHaveBeenCalled();
     setItemSpy.mockRestore();
     expect(localStorage.getItem(`${KEY_PREFIX}surface`)).toBeNull();
@@ -337,11 +320,6 @@ describe("usePersistedSavedViews", () => {
       captured.current?.createView("Mine", { hidden: [], sortKey: "name" });
     });
 
-    // The remote write fired in the same flush that carried "Mine", before the
-    // persist effect wrote it. Adopting there would have replaced "Mine" in
-    // memory and seeded the write-back baseline to the adopted collection, so
-    // the pending flush would have found nothing to do: gone from memory and
-    // never on disk. Both assertions fail without the guard.
     expect(captured.current?.views.map((view) => view.name)).toEqual(["Mine"]);
     const stored = JSON.parse(localStorage.getItem(key) ?? "{}");
     expect(stored.views.map((view: { name: string }) => view.name)).toEqual([
@@ -655,13 +633,6 @@ describe("usePersistedSavedViews", () => {
   });
 });
 
-/**
- * Dispatches ONE remote `storage` write on the first commit where `when` is
- * true, from a CHILD of the hook host. React flushes a child's passive effect
- * before its parent's, so the write lands after the mutation's render has
- * committed but before the parent's persist effect has run — the same gap a
- * real browser opens between a commit and the passive flush that writes it.
- */
 function RemoteWriteOnCommit({
   when,
   storageKey,

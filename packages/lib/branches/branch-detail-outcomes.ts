@@ -43,44 +43,19 @@ export type BranchDetailMetricInput = {
   selectedPrAdditions: number | null;
   selectedPrDeletions: number | null;
   selectedPrLocComplete: boolean;
-  /** Canonical lifetime publication LOC; selected PR does not scope this set. */
   lifetimeLocContributions?: readonly BranchMetricLocContribution[];
   lifetimeLocCoverageComplete?: boolean;
-  /** Distinct qualifying Branch-attributed Sessions before cost availability. */
   qualifyingSessionCount?: number;
-  /**
-   * ISS-6949 — the branch's canonical attributed cost from the SAME payload
-   * (`resolveAttributedBranchCost`), which is the figure the Sessions & timeline
-   * tab takes as authoritative. Required, not optional: an optional field lets a
-   * new producer silently reintroduce the phase-rollup residue as the branch
-   * total, which is the defect this exists to close. `null` means the payload
-   * carries no attributed cost.
-   */
   attributedCostUsd: number | null;
   phaseAttribution: BranchPhaseAttributionResult;
   selectedCycle: BranchMetricSelectedCycle | null;
-  /** ISS-9814 — see {@link BranchPenseroPointsInput} for the state contract. */
   penseroPoints?: BranchPenseroPointsInput | null;
 };
 
-/** Normalize the selected persisted PR cycle without consulting live GitHub. */
 export function branchMetricCycleFromPullRequest(
   pullRequest: BranchAssociatedPullRequest | null,
   successfulPushAt: string | null
 ): BranchMetricSelectedCycle | null {
-  // ISS-8422: an unobserved pull request has no cycle, and the fallthrough was
-  // not merely a null-shaped one. `outcomeWithoutMerge` reads the placeholder
-  // OPEN its column default produced beside a falsy `isDraft` and answers
-  // `Open`; `calculateOutcome` takes the Open/Draft early return and hands back
-  // `notApplicable()` for leadTimeMs and abandonmentTimeMs; `metricPresentation`
-  // renders that as "N/A" plus "Not applicable to the selected pull request's
-  // latest cycle". So Cycle Time and Abandonment Duration each printed a
-  // POSITIVE claim that the cycle is open, about a pull request nobody looked
-  // at, on both surfaces. `branchPullRequestCycleAbsence` cannot rescue it
-  // either: `selectedId` is set, so it returns null. Returning null here reaches
-  // `calculateOutcome(null)` and its `unavailable()` instead — "Unavailable /
-  // Evidence is unavailable", which is the same ruling the phase-lifecycle guard
-  // in `branch-phase-lifecycle.ts` already applies to the rollup.
   if (pullRequest === null || isUnobservedPullRequest(pullRequest)) {
     return null;
   }
@@ -104,11 +79,6 @@ export function branchMetricCycleFromPullRequest(
   };
 }
 
-/**
- * Resolve the earliest persisted successful push in the selected PR's sequential
- * cycle. This consumes existing provider-neutral lifecycle evidence only; it
- * never fetches or refreshes GitHub data.
- */
 export function selectedCycleSuccessfulPushAt(
   collection: BranchAssociatedPullRequestCollection | undefined,
   lifecycleEvents: readonly BranchPhaseLifecycleEvent[],
@@ -177,16 +147,10 @@ export function selectedCycleSuccessfulPushAt(
   return candidates[0]?.occurredAt ?? null;
 }
 
-/** Calculate lifetime selected-Branch metrics and latest-cycle outcomes. */
 export function calculateBranchDetailMetrics(
   input: BranchDetailMetricInput
 ): BranchDetailMetricBundle {
   const costs = phaseCosts(input.phaseAttribution, input.attributedCostUsd);
-  // ISS-9732: ONE denominator for LOC/$ everywhere — the attributed cost the
-  // Sessions listing shows. The phase breakdown reads that same figure as its
-  // total and sums its per-phase rows separately; neither may decide whether
-  // the ratio can be computed. The Pensero companion takes the SAME
-  // denominator (ISS-9814 AC4), so the two ratios describe one population.
   const denominator = locPerDollarDenominator(input.attributedCostUsd);
   const penseroPointsPerDollar = calculateDetailPenseroPointsPerDollar(
     input.penseroPoints,
@@ -194,11 +158,6 @@ export function calculateBranchDetailMetrics(
   );
   return {
     locPerDollar: calculateDetailLocPerDollar(input, denominator),
-    // OMITTED, not set to `undefined`: a branch with no Pensero numerator must
-    // produce the same object a producer predating the field produced, key set
-    // included. `JSON.stringify` would hide the difference on the wire, but a
-    // structural comparison in a test or a `hasOwn` check in a consumer would
-    // not, and "absent" is the state the whole AC2 fallback keys on.
     ...(penseroPointsPerDollar ? { penseroPointsPerDollar } : {}),
     phaseCostUsd: costs.byPhase,
     totalCostUsd: costs.total,
@@ -233,9 +192,6 @@ function phaseCosts(
     values[BranchVisibleLifecyclePhase.Build] +
     values[BranchVisibleLifecyclePhase.Review] +
     values[BranchVisibleLifecyclePhase.Rework];
-  // Each operand was checked, but the accumulation can still overflow to
-  // Infinity, which would make the display-precision comparison NaN and never
-  // reconcile instead of declining.
   if (
     !isValidNonnegative(rollupTotalUsd) ||
     attribution.coverage.completeness ===
@@ -253,18 +209,6 @@ function phaseCosts(
     : buildPhaseCosts(values, resolved);
 }
 
-/**
- * The one LOC/$ denominator: attributed cost, straight from the same field the
- * Sessions listing renders. `null` is Unavailable and NOT NoData — ISS-6949
- * settled that a branch whose attributed cost could not be established has no
- * presentable total, so the ratio declines rather than claiming there was
- * nothing to divide by. A `0` is a priced zero, which
- * {@link calculateDetailLocPerDollar} answers NotApplicable.
- *
- * Phase attribution is deliberately absent: `phaseCosts` reads this same figure
- * as the breakdown's total and sums its per-phase rows independently, and
- * neither of those answers may decide whether the ratio can be computed.
- */
 function locPerDollarDenominator(
   attributedCostUsd: number | null
 ): BranchMetricResult<number> {
@@ -278,10 +222,6 @@ function calculateDetailLocPerDollar(
   input: BranchDetailMetricInput,
   totalCost: BranchMetricResult<number>
 ): BranchMetricResult<number> {
-  // ISS-9732: the denominator answers FIRST, so no phase-attribution state can
-  // reach the ratio. The zero-qualifying-Session arm below used to read
-  // `phaseAttribution.coverage` — which is how attribution still decided LOC/$
-  // on a branch with no qualifying Sessions, in both cloud and desktop.
   if (
     totalCost.state === BranchMetricAvailability.Unavailable ||
     totalCost.value === null
@@ -307,9 +247,6 @@ function calculateDetailLocPerDollar(
   if (value === null) {
     return unavailable();
   }
-  // ISS-9732: `locPerDollarDenominator` returns only Unavailable or a Complete
-  // number, so the denominator can no longer arrive Partial and LOC coverage is
-  // the sole remaining source of incompleteness here.
   if (!loc.coverageComplete) {
     return partial(value, 1, 2, BranchMetricDisclosure.LocIncomplete);
   }
@@ -600,16 +537,6 @@ function buildPhaseCosts(
   };
 }
 
-/**
- * `CostIncomplete` asserts that activity with unavailable cost was excluded, so
- * it may only be attached where cost evidence really is short. Rows whose
- * evidence is whole and merely disagrees with the canonical total exclude no
- * unpriced activity, and take the cause-neutral sentence instead — a selection
- * between two approved sentences, never a new one (tamsinb review, PR #7912).
- *
- * The total's only failing arm is an incomplete-coverage settled zero, which is
- * always the evidence shortfall, so it does not go through here.
- */
 function rowShortfallDisclosure(
   resolved: ResolvedPhaseTotal
 ): BranchMetricDisclosure {
@@ -628,7 +555,6 @@ function costResult(
     : partial(value, undefined, undefined, disclosure);
 }
 
-/** Derive selected-cycle outcomes against the branch evidence actually rendered. */
 export function calculateBranchSelectedCycleMetrics(
   attribution: BranchPhaseAttributionResult | undefined,
   cycle: BranchMetricSelectedCycle | null

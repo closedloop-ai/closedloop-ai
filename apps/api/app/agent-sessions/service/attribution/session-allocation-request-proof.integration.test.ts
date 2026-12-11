@@ -1,8 +1,3 @@
-/**
- * ISS-12552 (PRD-800 "Proving usage"): which requests a session's
- * synced claims prove, from claims persisted and bound by sync ingest through
- * to the allocation, against a real Postgres.
- */
 import { ACTIVITY_PHASE } from "@repo/api/src/types/activity-phase";
 import { LinkType } from "@repo/api/src/types/artifact";
 import {
@@ -27,6 +22,7 @@ import { ArtifactSubtype, ArtifactType, Prisma, withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
 import { requestKeyFor } from "@repo/lib/harness/request-key";
 import { afterEach, describe, expect, it } from "vitest";
+import { sessionAllocationProofs } from "@/__tests__/support/agent-sessions/attribution/session-allocation-proofs.test-db";
 import {
   createCommittedTestOrganizationTracker,
   createTestProject,
@@ -105,7 +101,7 @@ describe.skipIf(!keys().DATABASE_URL)(
       }
 
       expect(
-        result.value.proofs
+        (await sessionAllocationProofs(fixture))
           .map((proof) => [proof.sourceKey, proof.recipientKey, proof.method])
           .sort()
       ).toEqual(
@@ -135,7 +131,6 @@ describe.skipIf(!keys().DATABASE_URL)(
         ["beside-unresolved", 10],
         ["beside-older-desktop", 110],
       ]);
-      // An implement segment between them keeps the two plan runs apart.
       await segments(fixture, [
         [ACTIVITY_PHASE.Plan, 0, 50],
         [ACTIVITY_PHASE.Implement, 50, 100],
@@ -158,7 +153,7 @@ describe.skipIf(!keys().DATABASE_URL)(
       }
 
       expect(
-        result.value.proofs.map((proof) => [
+        (await sessionAllocationProofs(fixture)).map((proof) => [
           proof.sourceKey,
           proof.recipientKey,
           proof.method,
@@ -290,7 +285,6 @@ function writeClaim(
   };
 }
 
-/** The receipt the claim's write committed, for sync to bind by call id. */
 async function receipt(fixture: Fixture, claim: OperationClaim) {
   const target = claim.inputTargets?.[0]?.uuid;
   const at = new Date(claim.invokedAt ?? START);
@@ -313,7 +307,6 @@ async function receipt(fixture: Fixture, claim: OperationClaim) {
   );
 }
 
-/** Sync ingest's persist step, then the implementation derive it runs after. */
 async function sync(fixture: Fixture, claims: OperationClaim[]) {
   await withDb.tx(async (tx) => {
     await persistSessionOperationEvidence(tx, {

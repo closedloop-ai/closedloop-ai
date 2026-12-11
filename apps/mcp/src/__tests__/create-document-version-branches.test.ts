@@ -4,6 +4,7 @@ import {
 } from "@repo/api/src/types/attachment.js";
 import { DocumentStatus, DocumentType } from "@repo/api/src/types/document.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { McpApiError } from "../api-error.js";
 import { registerCreateDocumentVersion } from "../tools/create-document-version.js";
 import { createUrlBuilder } from "../tools/tool-utils.js";
 import {
@@ -88,9 +89,6 @@ describe("create-document-version inline image shaping", () => {
   });
 
   it("fills every missing string with an empty string and defaults the mime type", async () => {
-    // pins current behavior; looks odd because an image row with no id at all
-    // is shaped into an empty attachmentId and a ref built from "" instead of
-    // being rejected, unlike create-document which throws on the same input.
     const output = await run({ inlineImages: [{}] });
 
     expect(output.inlineImages).toEqual([
@@ -162,5 +160,19 @@ describe("create-document-version structured output keys", () => {
     const output = await runStructured({ version: { id: "ver-1" } });
 
     expect(output).toStrictEqual({ webUrl: null, version: { id: "ver-1" } });
+  });
+});
+
+describe("create-document-version API 404 pass-through", () => {
+  it("surfaces an API 404 as an error result, not a created version", async () => {
+    post.mockRejectedValueOnce(
+      new McpApiError("Artifact not found", { status: 404 })
+    );
+
+    const result = await handler(BASE_INPUT);
+
+    expect(result.isError).toBe(true);
+    expect(result.content[0]?.text).toContain("Artifact not found");
+    expect(post).toHaveBeenCalledTimes(1);
   });
 });

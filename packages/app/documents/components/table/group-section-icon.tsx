@@ -30,12 +30,6 @@ export function sectionIcon(descriptor: GroupSectionDescriptor): ReactNode {
       return <CircleHelpIcon className="h-4 w-4 text-muted-foreground" />;
     }
     const { status, artifactType } = descriptor;
-    // Render the icon for the group's artifact type — Documents and Issues
-    // diverge on IN_REVIEW (PRD-495). IN_REVIEW is shared, so render the same
-    // canonical Issue form used by ArtifactStatusIcon instead of depending on
-    // whichever artifact type was encountered first in the group. Fall back to
-    // the status-dispatched icon for branch/session groups (whose statuses
-    // aren't Document/Issue values).
     if (status === IssueStatus.InReview) {
       return <IssueStatusIcon size={16} status={IssueStatus.InReview} />;
     }
@@ -56,17 +50,13 @@ export function sectionIcon(descriptor: GroupSectionDescriptor): ReactNode {
     }
     return <CircleDashedIcon className="h-4 w-4 text-muted-foreground" />;
   }
-  // Decorative: `GroupSectionHeader` is a button whose accessible name folds
-  // in this icon's, and its own `label` is `assigneeDescriptor`'s, which is
-  // the byte-identical string on both branches. A named avatar here makes the
-  // collapse control announce the person twice.
   return (
     <AssigneeAvatar
       assignee={descriptor.assignee ?? null}
       className="size-4"
       decorative
       disableLink
-      disableTooltip
+      disableTooltip={!descriptor.assignee}
     />
   );
 }

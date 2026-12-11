@@ -3,7 +3,6 @@ import type { CostSegment, WaterfallSeg } from "./mock";
 const HOURS_PATTERN = /(\d+)h/;
 const MINUTES_PATTERN = /(\d+)m/;
 
-/** Derive phase legend durations from the waterfall's wall-clock shares. */
 export function alignPhaseDurations(
   costSegments: readonly CostSegment[],
   waterfall: readonly WaterfallSeg[],

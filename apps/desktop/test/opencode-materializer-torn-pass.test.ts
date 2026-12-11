@@ -1,20 +1,3 @@
-/**
- * @file opencode-materializer-torn-pass.test.ts
- * @description ISS-5337 (review): the materialize pass now runs inside a
- * utilityProcess that a timeout or `stop()` can kill at any instruction, so the
- * pass has to be safe to CUT ANYWHERE rather than merely safe to complete.
- *
- * These pin the two consequences of that:
- *  - the prune must precede the writes, so a reparented child is never on disk
- *    under BOTH its old and its new `(externalSessionId, fileKey)` — nothing
- *    downstream filters that duplicate (`listOpencodeMaterializedFiles` has no
- *    expected-set, and the sweep swallows a materialize rejection and walks
- *    straight into `discover()`), so a cut in the old order double-published the
- *    same turns and tokens under two external session ids;
- *  - the projection revision must invalidate an existing checkpoint whenever a
- *    re-file is what the upgrade delivers, since the fingerprint gate is the
- *    only thing that would otherwise re-derive an untouched `opencode.db`.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import {
@@ -33,10 +16,8 @@ import {
   STATE_DIR,
 } from "./opencode-materializer-test-utils.js";
 
-/** The `rev:<n>|` component the checkpoint fingerprint leads with. */
 const PROJECTION_REVISION_PREFIX_RE = /^rev:\d+\|/;
 
-/** Published projections only — `.tmp` publish files are in-flight, not visible. */
 const PROJECTION_FILE_RE = /\.jsonl$/;
 
 test("ISS-5337: a reparented child is never on disk under BOTH roots, at any instant of the pass", () => {
@@ -50,7 +31,6 @@ test("ISS-5337: a reparented child is never on disk under BOTH roots, at any ins
   });
   const sessions = [...parents, child];
 
-  // Sweep 1: `kid` belongs to `alpha`.
   materializeOpencodeTranscripts(STATE_DIR, {
     loadSessions: () => loaded(sessions),
     readParentLinks: () =>
@@ -66,10 +46,6 @@ test("ISS-5337: a reparented child is never on disk under BOTH roots, at any ins
   const newPath = `${ROOT}/opencode-beta/subagent:kid.jsonl`;
   assert.ok(fs.files.has(oldPath), "sweep 1 filed the child under alpha");
 
-  // Sweep 2: the DB changed and `kid` now belongs to `beta`. Snapshot the
-  // published set after EVERY mutation, so a kill landing at any of them is
-  // represented — the utilityProcess host makes every one of these instants
-  // reachable.
   fs.stats.set(`${HOME}/opencode.db`, { mtimeMs: 2000, size: 11 });
   const snapshots = recordProjectionSnapshots(fs);
   materializeOpencodeTranscripts(STATE_DIR, {
@@ -119,10 +95,6 @@ test("ISS-5337: a checkpoint from the pre-re-root revision does not gate the re-
   const current = fs.files.get(fingerprintPath);
   assert.ok(current, "sweep 1 wrote a checkpoint");
 
-  // The checkpoint a build predating the cycle re-root wrote for this very same
-  // untouched store. The re-root moves WHERE such a store's children are filed
-  // without changing a byte of their bodies, so only the revision can force the
-  // one re-derive that converges the archive with the collector's fold.
   fs.files.set(
     fingerprintPath,
     current.replace(PROJECTION_REVISION_PREFIX_RE, "rev:1|")
@@ -141,11 +113,6 @@ test("ISS-5337: a checkpoint from the pre-re-root revision does not gate the re-
   );
 });
 
-/**
- * Snapshot the set of PUBLISHED projections after every mutating `fsImpl` call,
- * so an assertion can quantify over "the state a kill would leave behind" rather
- * than over the final state only.
- */
 function recordProjectionSnapshots(fs: FakeFs): Set<string>[] {
   const snapshots: Set<string>[] = [];
   const capture = (): void => {

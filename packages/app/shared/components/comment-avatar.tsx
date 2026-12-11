@@ -33,30 +33,10 @@ const AVATAR_FALLBACK_CLASS_NAME: Record<CommentAvatarSize, string> = {
   xs: "text-[9px]",
 };
 
-/** One initial on every avatar (Nerys, 2026-10-22): the author's first letter. */
 export function getCommentAuthorInitials(author: string): string {
   return avatarInitial(author);
 }
 
-/**
- * The avatar beside a comment/owner row. Decorative by design: every consumer
- * renders `author` as visible text right next to it, so the photo carrying the
- * same string made a screen reader announce the person twice on every row that
- * had one (WCAG 1.1.1 / H67). ISS-5955 settled that for the sibling
- * `ActivityActor` in the same feed rail; ISS-7441 is the same correction here,
- * and it also makes the two branches of this component agree — the bot branch
- * has always been silent, its glyph `aria-hidden`.
- *
- * So the caller owns the name. Do not mount this where nothing else states the
- * author: `alt=""` deduplicates an announcement, it does not relocate one. The
- * avatar that carries its own name on every branch is
- * `shared/components/assignee-avatar.tsx`, whose consumers opt OUT through its
- * `decorative` prop — the same rule spelled as an argument.
- *
- * The `AvatarFallback` initials stay in the accessibility tree, as they do in
- * `ActivityActor`: a derived abbreviation is not the name, and hiding it was
- * the other half of ISS-6174, which was canceled.
- */
 export function CommentAvatar({
   author,
   authorAvatar,

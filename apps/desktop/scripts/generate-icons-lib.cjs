@@ -1,38 +1,12 @@
 // @ts-check
 "use strict";
 
-/**
- * ISS-5303 — the pure, testable half of `scripts/generate-icons.cjs`.
- *
- * The entrypoint keeps everything that touches the world: locating
- * `app-icon.svg` / `resources/trayIconTemplate.svg`, resolving `sharp`, and
- * rasterizing. What is left here is string in, string out — the tray mark's
- * geometry — which is the part that can silently produce a wrong icon.
- *
- * CommonJS on purpose. `generate-icons.cjs` is a `.cjs` entrypoint that
- * `require()`s its dependencies, so a sibling `.cjs` keeps the module system
- * consistent and needs no `require(esm)` interop. The TypeScript surface is
- * declared in `generate-icons-lib.d.cts`.
- */
-
-/**
- * Every `<path .../>` element in the tray source SVG.
- *
- * Global on purpose — `String#match` with a global pattern returns ALL matches
- * (and resets `lastIndex` itself), which is what "take every path" needs.
- */
 const TRAY_PATH_PATTERN = /<path[\s\S]*?\/>/g;
 
-/** The tray source SVG's own square viewBox extent. */
 const TRAY_VIEWBOX_EXTENT = 121;
 
-/**
- * Width of the tray mark inside that viewBox. It is narrower than the extent,
- * which is why the mark has to be re-centred horizontally after scaling.
- */
 const TRAY_MARK_WIDTH = 112;
 
-/** Indentation the extracted paths are re-joined at inside the `<g>`. */
 const TRAY_PATH_JOIN = "\n    ";
 
 /**

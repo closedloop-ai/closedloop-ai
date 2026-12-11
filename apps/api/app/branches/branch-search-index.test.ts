@@ -95,7 +95,6 @@ describe("indexBranchArtifactAfterCommit (FEA-3930 write hook)", () => {
     });
 
     expect(indexAfterCommit).toHaveBeenCalledTimes(2);
-    // The PR row routes to its owning branch via anchorEntityId.
     expect(indexAfterCommit).toHaveBeenCalledWith(
       expect.objectContaining({
         entityType: SearchEntityType.PullRequest,
@@ -121,9 +120,6 @@ describe("indexBranchArtifactAfterCommit (FEA-3930 write hook)", () => {
   });
 
   it("indexes a partial branch shape (no repositoryFullName) with the base branch as its body", () => {
-    // A legacy/partial branch row can surface `repositoryFullName` as undefined
-    // even though the type declares it `string`; the body degrades to the base
-    // branch rather than throwing.
     const partial = {
       id: "branch-artifact-4",
       organizationId: "org-1",

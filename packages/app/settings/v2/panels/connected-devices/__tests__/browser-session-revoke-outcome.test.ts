@@ -34,8 +34,6 @@ describe("classifyBrowserSessionRevokeError", () => {
       code: BrowserSessionErrorCode.SessionNotFound,
       kind: "coded",
     });
-    // Two coded refusals, two different sentences. Collapsing them would tell a
-    // user to sign out of a session that no longer exists.
     expect(notFound).not.toEqual(current);
   });
 
@@ -53,9 +51,6 @@ describe("classifyBrowserSessionRevokeError", () => {
   });
 
   it("keeps canonical-code precedence over a category override", () => {
-    // A 403 stays a refusal whatever code travelled with it. Letting a coded
-    // override reach a real authorization answer is how a denial gets demoted
-    // into a domain sentence that says nothing about access.
     const outcome = classifyBrowserSessionRevokeError(
       new ApiError("forbidden", 403, {
         code: BrowserSessionErrorCode.SessionNotFound,
@@ -69,8 +64,6 @@ describe("classifyBrowserSessionRevokeError", () => {
   });
 
   it("falls back to Failed for an unknown code and for a non-ApiError throw", () => {
-    // A version-skewed route answering with a code this build has never heard
-    // of must degrade to the generic failure, never to a denial.
     expect(
       classifyBrowserSessionRevokeError(
         new ApiError("weird", 500, { code: "some_future_code" })
@@ -83,8 +76,6 @@ describe("classifyBrowserSessionRevokeError", () => {
   });
 
   it("does not answer from a prototype key supplied as the code", () => {
-    // The code is server-supplied. A plain-object lookup on `__proto__` would
-    // answer with something that is not a message.
     expect(
       classifyBrowserSessionRevokeError(
         new ApiError("weird", 500, { code: "__proto__" })

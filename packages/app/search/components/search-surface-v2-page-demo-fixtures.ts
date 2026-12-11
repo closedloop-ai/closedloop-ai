@@ -17,28 +17,8 @@ import {
 } from "../lib/search-display";
 import type { SearchSurfaceResult } from "../lib/search-surface-model";
 
-/**
- * ISS-10345 — static, believable fixtures for `SearchSurfaceV2PageDemo`.
- * Presentational only (no DB/API/auth), but every `type:` value below is the
- * REAL wire kind the parser accepts (`type:agent_session`, not a
- * prototype-only shorthand like the old local mock's `type:session`) — the
- * same honesty bar `SearchEmptyOnRamp`'s own example queries hold themselves
- * to, and one the prior local mock in this prototype did not clear.
- */
-
-/** A demo hit: the real `SearchSurfaceResult` shape, plus the entity kind the
- * demo's Type control filters on (the real shape carries no kind field of its
- * own — a host's `key`/`kindLabel`/`icon` are already resolved by the time
- * they reach the surface). */
 export type SearchDemoHit = SearchSurfaceResult & {
   readonly entityType: OfferedSearchEntityType;
-  /**
-   * The projected `status`/`priority` the real `search_document` row carries,
-   * so a committed `status:`/`priority` filter narrows THIS corpus instead of
-   * being parsed and then ignored. Required rather than optional: a hit added
-   * without them fails `tsc` here instead of silently matching every filter.
-   * `priority: null` is the unset artifact `priority:none` finds.
-   */
   readonly status: string;
   readonly priority: Priority | null;
 };
@@ -55,9 +35,6 @@ function demoHit(
   };
 }
 
-// Several hits per type for the busiest kinds (Document, Pull Request, Agent
-// Session) so toggling the Type control visibly narrows a long list instead
-// of leaving a single row.
 export const SEARCH_DEMO_HITS: readonly SearchDemoHit[] = [
   demoHit(SearchEntityType.Document, {
     key: "document:prd-512",
@@ -106,9 +83,6 @@ export const SEARCH_DEMO_HITS: readonly SearchDemoHit[] = [
     title: "FEA-3877: VCS neutrality provider registry",
     snippet:
       "Introduces a provider registry so the <b>agent</b> runner resolves git vs. non-git backends at spawn time…",
-    // A PR is a GitHub artifact this app has no in-app detail route for — a
-    // real host would resolve the branch/document it is attached to, not
-    // invent a route the product does not have.
     destination: null,
     meta: "Updated 5 hours ago",
   }),
@@ -194,13 +168,6 @@ export const SEARCH_DEMO_HITS: readonly SearchDemoHit[] = [
   }),
 ];
 
-// ---------------------------------------------------------------------------
-// Demo state switcher — lets a reviewer see every `SearchSurfaceReadState`
-// the real surface renders without a backend. This control is prototype-only
-// and has no counterpart in the real `/search` page, where the ladder is
-// derived from a real query result rather than picked.
-// ---------------------------------------------------------------------------
-
 export const SearchDemoState = {
   Results: "results",
   Empty: "empty",
@@ -216,7 +183,6 @@ export type SearchDemoState =
 export type SearchDemoStateMeta = {
   state: SearchDemoState;
   label: string;
-  /** The query the bar shows when this state is selected. */
   query: string;
 };
 
@@ -246,25 +212,6 @@ export const SEARCH_DEMO_STATES: readonly SearchDemoStateMeta[] = [
   { label: "Too many", query: "agent", state: SearchDemoState.TooMany },
 ];
 
-// ---------------------------------------------------------------------------
-// Query evaluation over the fixture corpus
-// ---------------------------------------------------------------------------
-
-/**
- * Whether one fixture hit satisfies a COMMITTED query, evaluated against the
- * canonical {@link parseSearchQuery} output rather than a second grammar of the
- * demo's own — so the Type control, the on-ramp's example queries and anything
- * hand-typed into the bar all narrow this corpus the way the real route
- * narrows the real one. Without this the bar parsed a query and then showed
- * the whole corpus regardless, which is the control not driving the data it
- * presents (#7344 review).
- *
- * `project`, `updated` and `@owner` are parsed by the canonical grammar and do
- * NOT narrow here: these fixtures project no such column, and a predicate over
- * a field the corpus does not carry would decide by invention. A query using
- * one is still parsed (and still errors if malformed) — it simply adds no
- * constraint this mock can honor.
- */
 export function matchesSearchDemoQuery(
   hit: SearchDemoHit,
   parsed: ParsedSearchQuery
@@ -314,9 +261,6 @@ function matchesPriorityFilter(
     return filter.operator === SearchFilterOperator.Neq ? !isUnset : isUnset;
   }
 
-  // An artifact with no priority is not a point on the LOW<…<URGENT line, so
-  // every ordinal comparison excludes it — the same NULL semantics the query
-  // service's SQL has, and the reason `priority:none` exists as its own arm.
   if (hit.priority === null) {
     return false;
   }
@@ -328,8 +272,6 @@ function matchesPriorityFilter(
   return compareOrdinal(left, filter.operator, right);
 }
 
-// Exhaustive by construction: an operator added to SearchFilterOperator fails
-// `tsc` here instead of silently falling through to a default that matches.
 const ORDINAL_COMPARATORS: Readonly<
   Record<SearchFilterOperator, (left: number, right: number) => boolean>
 > = {
@@ -352,11 +294,6 @@ function compareOrdinal(
 const DEMO_TEXT_SEPARATOR = /\s+/;
 const DEMO_SNIPPET_MARKUP = /<[^>]+>/g;
 
-/**
- * The mock stand-in for the projection's full-text match: every term in the
- * parsed free text must appear in the hit's title or snippet, case-insensitively
- * and AND-ed, which is the dimension `zzzz` has to fail on.
- */
 function matchesFreeText(hit: SearchDemoHit, text: string): boolean {
   const terms = text
     .toLowerCase()

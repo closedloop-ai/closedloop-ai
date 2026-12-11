@@ -49,11 +49,9 @@ const harness = createReceiptRouteHarness();
 const SKIP_ROUTE = "/desktop/transcripts/skip";
 const SESSION_ID = "iss12552-skip-session";
 const FILE_KEY = "main";
+const ARCHIVE_END_OFFSET = 4096n;
+const ARCHIVE_SHA256 = "c".repeat(64);
 
-/**
- * ISS-12552: an API-key transcript skip records one Desktop sync
- * receipt in the skip's own transaction.
- */
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 transcript skip receipts",
   () => {
@@ -69,7 +67,6 @@ describe.skipIf(!keys().DATABASE_URL)(
         receiptRouteParams({})
       );
 
-      // The lane answers a transaction that threw with its retryable 503.
       expect(response.status).toBe(503);
       expect(forcedReceiptFailures()).toBe(1);
       expect(await readTranscriptStatus(computeTargetId)).toBeNull();
@@ -107,6 +104,31 @@ describe.skipIf(!keys().DATABASE_URL)(
           })
         )
       );
+    });
+
+    it("PLN-2317 AC-3 answers a skip over a verified upload with where its archive ends and its sha256, and a committed skip without either", async () => {
+      const world = await harness.seedWorld();
+      const computeTargetId = await seedOwnedComputeTarget(world);
+      const skipped = await skipTranscript(
+        skipRequest(computeTargetId),
+        receiptRouteParams({})
+      );
+      await markUploaded(computeTargetId, ARCHIVE_END_OFFSET, ARCHIVE_SHA256);
+      const overUpload = await skipTranscript(
+        skipRequest(computeTargetId),
+        receiptRouteParams({})
+      );
+
+      expect([skipped.status, overUpload.status]).toEqual([200, 200]);
+      const skippedData = (await skipped.json()).data;
+      expect(skippedData.status).toBe(TranscriptUploadStatus.Skipped);
+      expect(skippedData).not.toHaveProperty("syncedByteOffset");
+      expect(skippedData).not.toHaveProperty("rawSha256");
+      expect((await overUpload.json()).data).toMatchObject({
+        status: TranscriptUploadStatus.Uploaded,
+        syncedByteOffset: Number(ARCHIVE_END_OFFSET),
+        rawSha256: ARCHIVE_SHA256,
+      });
     });
 
     it("writes no receipt with attribution-evidence-policy off", async () => {
@@ -156,7 +178,11 @@ async function readTranscriptStatus(
   return row?.uploadStatus ?? null;
 }
 
-async function markUploaded(computeTargetId: string): Promise<void> {
+async function markUploaded(
+  computeTargetId: string,
+  syncedByteOffset?: bigint,
+  rawSha256?: string
+): Promise<void> {
   await withDb((db) =>
     db.sessionTranscript.update({
       where: {
@@ -166,7 +192,11 @@ async function markUploaded(computeTargetId: string): Promise<void> {
           fileKey: FILE_KEY,
         },
       },
-      data: { uploadStatus: TranscriptUploadStatus.Uploaded },
+      data: {
+        uploadStatus: TranscriptUploadStatus.Uploaded,
+        ...(syncedByteOffset === undefined ? {} : { syncedByteOffset }),
+        ...(rawSha256 === undefined ? {} : { rawSha256 }),
+      },
       select: { id: true },
     })
   );

@@ -8,13 +8,6 @@ import {
   TranscriptParseError,
 } from "../parse-transcript";
 
-// The Claude/Codex parser cores now degrade gracefully on a bad token snapshot
-// (they drop that event's usage and keep parsing — FEA-2717), so no realistic
-// transcript makes them throw. To exercise `parseTranscriptText`'s re-tag
-// contract (a parser throw must surface as a distinct `TranscriptParseError`,
-// not the generic combined error) we drive a throw from the core directly. The
-// default export is the real implementation; individual tests override it with
-// `mockImplementationOnce` to throw.
 vi.mock("@repo/lib/harness/claude/parse-claude", async (importActual) => {
   const actual =
     await importActual<
@@ -56,7 +49,6 @@ describe("isCloudParseableHarness", () => {
   it("accepts the extracted harnesses and rejects the rest", () => {
     expect(isCloudParseableHarness("claude")).toBe(true);
     expect(isCloudParseableHarness("Codex")).toBe(true);
-    // FEA-3932: OpenCode's materialized projection is cloud-parseable.
     expect(isCloudParseableHarness("opencode")).toBe(true);
     expect(isCloudParseableHarness("OpenCode")).toBe(true);
     expect(isCloudParseableHarness("cursor")).toBe(false);
@@ -66,9 +58,6 @@ describe("isCloudParseableHarness", () => {
 
 describe("parseTranscriptText", () => {
   it("splits the string into lines and dispatches to the claude core", async () => {
-    // Our wrapper's job: iterate lines — including a blank line and a final line
-    // with no trailing newline — and hand them to the right harness core. Parser
-    // internals (token/parse-quality accounting) are covered in @repo/lib.
     const text = `\n${USER_LINE}\n${ASSISTANT_LINE}`;
     const session = await parseTranscriptText({
       harness: "claude",
@@ -183,9 +172,6 @@ describe("parseTranscriptText", () => {
   });
 
   it("re-tags a parser throw as TranscriptParseError (distinct from a fetch failure)", async () => {
-    // A parser throw must surface as a PARSE error, not the generic combined
-    // error — so the UI can tell "bytes present but unparseable" from "archive
-    // missing". Drive the throw from the core (see the module mock above).
     parseClaudeTranscriptMock.mockImplementationOnce(() => {
       throw new Error("core parser blew up");
     });
@@ -216,11 +202,6 @@ describe("parseTranscriptText", () => {
   });
 });
 
-/**
- * A streaming `Response` that emits `body` in chunks with a Content-Length.
- * Defaults to a two-chunk (halves) split; pass `chunkSize` to emit fixed-size
- * byte chunks instead, exercising arbitrary chunk boundaries.
- */
 function streamingResponse(
   body: string,
   options: {
@@ -231,17 +212,12 @@ function streamingResponse(
   } = {}
 ): Response {
   const bytes = new TextEncoder().encode(body);
-  // Default: exactly two chunks split at the midpoint. With an explicit
-  // `chunkSize`: fixed-size byte chunks, so a single builder covers both the
-  // two-way-split progress tests and the arbitrary-boundary streaming tests.
   const chunkSize = options.chunkSize ?? Math.ceil(bytes.length / 2);
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
       for (let offset = 0; offset < bytes.length; offset += chunkSize) {
         controller.enqueue(bytes.slice(offset, offset + chunkSize));
       }
-      // A whole-body emit (chunkSize >= length, including an empty body) still
-      // yields one chunk so the stream is never silently empty.
       if (bytes.length === 0) {
         controller.enqueue(bytes);
       }
@@ -282,12 +258,10 @@ describe("fetchAndParseTranscript download progress", () => {
       onProgress: (progress) => events.push(progress),
     });
 
-    // Parsing is unaffected by streaming — same normalized session.
     expect(session?.messages.map((m) => m.role)).toEqual([
       "human",
       "assistant",
     ]);
-    // Progress carries the total and lands exactly on it (monotonic, non-empty).
     expect(events.length).toBeGreaterThan(1);
     expect(events.every((event) => event.total === total)).toBe(true);
     expect(events.at(-1)).toEqual({ loaded: total, total });
@@ -314,19 +288,13 @@ describe("fetchAndParseTranscript download progress", () => {
     });
 
     expect(events.length).toBeGreaterThan(1);
-    // Intermediate events cannot know the total (indeterminate download)...
     expect(events.slice(0, -1).every((event) => event.total === null)).toBe(
       true
     );
-    // ...but the terminal event carries the now-known size for a determinate 100%.
     expect(events.at(-1)).toEqual({ loaded: size, total: size });
   });
 
   it("treats a compressed response as indeterminate (Content-Length is the compressed size, not the decoded bytes)", async () => {
-    // A gzip'd archive: the browser inflates it, so the reader yields MORE bytes
-    // than Content-Length. Measuring against that header would overshoot 100% and
-    // defeat the throttle, so total must be null (bytes-only) until the terminal
-    // event reports the true decoded size.
     const body = `${USER_LINE}\n${ASSISTANT_LINE}\n`;
     const decodedSize = new TextEncoder().encode(body).length;
     vi.stubGlobal(
@@ -334,7 +302,6 @@ describe("fetchAndParseTranscript download progress", () => {
       vi.fn(() =>
         Promise.resolve(
           streamingResponse(body, {
-            // Pretend the compressed size is far smaller than the decoded stream.
             contentLength: Math.floor(decodedSize / 3),
             contentEncoding: "gzip",
           })
@@ -354,11 +321,9 @@ describe("fetchAndParseTranscript download progress", () => {
       "human",
       "assistant",
     ]);
-    // Never measured against the (wrong) compressed Content-Length.
     expect(events.slice(0, -1).every((event) => event.total === null)).toBe(
       true
     );
-    // Terminal event carries the true decoded size, so the bar can reach 100%.
     expect(events.at(-1)).toEqual({ loaded: decodedSize, total: decodedSize });
   });
 
@@ -368,7 +333,6 @@ describe("fetchAndParseTranscript download progress", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(() =>
-        // Claim more bytes than the stream will actually deliver.
         Promise.resolve(
           streamingResponse(body, { contentLength: actualSize + 500 })
         )
@@ -383,8 +347,6 @@ describe("fetchAndParseTranscript download progress", () => {
       onProgress: (progress) => events.push(progress),
     });
 
-    // The terminal event normalizes total to the real byte count → determinate
-    // 100%, rather than stalling the bar at the inflated Content-Length.
     expect(events.at(-1)).toEqual({ loaded: actualSize, total: actualSize });
   });
 
@@ -407,11 +369,6 @@ describe("fetchAndParseTranscript download progress", () => {
   });
 });
 
-/**
- * A `Response` that emits `body` as fixed-size byte chunks with a Content-Length
- * — a thin alias for `streamingResponse` with an explicit `chunkSize`, so the
- * chunk-boundary streaming tests and the progress tests share one builder.
- */
 function chunkedResponse(body: string, chunkSize: number): Response {
   return streamingResponse(body, { chunkSize });
 }
@@ -441,21 +398,11 @@ const claudeAssistant = (text: string, timestamp: string): string =>
     },
   });
 
-/**
- * FEA-3714: the streaming download path feeds decoded lines straight into the
- * parser core instead of buffering the whole file. These guard the two contracts
- * that keep that safe: byte-identical output to batch parsing across ANY chunk
- * boundary (the canonical-digest equality), and that stream/abort failures stay
- * distinct from parse failures.
- */
 describe("fetchAndParseTranscript incremental streaming (FEA-3714)", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
 
-  // A transcript with a leading blank line, a multi-byte-heavy line, and a final
-  // line WITHOUT a trailing newline (partial tail) — the awkward shapes a naive
-  // chunk splitter gets wrong.
   const richTranscript = [
     "",
     claudeUser("hello", "2026-07-09T12:00:00.000Z"),
@@ -484,11 +431,9 @@ describe("fetchAndParseTranscript incremental streaming (FEA-3714)", () => {
 
   it("produces output identical to batch parsing across arbitrary chunk boundaries", async () => {
     const batch = await batchDigest(richTranscript);
-    expect(batch?.messages.length).toBeGreaterThan(0); // guard: a real session
+    expect(batch?.messages.length).toBeGreaterThan(0);
 
     const byteLength = new TextEncoder().encode(richTranscript).length;
-    // Sizes that split inside records, inside the multi-byte codepoints, on
-    // newlines, and exactly at / past the end.
     for (const chunkSize of [
       1,
       2,
@@ -605,8 +550,6 @@ describe("fetchAndParseTranscript incremental streaming (FEA-3714)", () => {
   });
 
   it("matches batch parsing when the final line is a truncated partial tail", async () => {
-    // A live/interrupted transcript: the last line stops mid-record with no
-    // trailing newline. Both paths drop it and yield the same session.
     const withPartialTail = `${claudeUser(
       "hello",
       "2026-07-09T12:00:00.000Z"
@@ -637,8 +580,6 @@ describe("fetchAndParseTranscript incremental streaming (FEA-3714)", () => {
     const batch = await batchDigest(largeTranscript);
 
     const response = chunkedResponse(largeTranscript, 64);
-    // The whole-file `response.text()` buffer must never be taken on this path —
-    // proof the lines are consumed incrementally (bounded memory).
     const textSpy = vi.spyOn(response, "text");
     vi.stubGlobal(
       "fetch",
@@ -669,7 +610,6 @@ describe("fetchAndParseTranscript incremental streaming (FEA-3714)", () => {
     const stream = new ReadableStream<Uint8Array>({
       pull(controller) {
         if (emitted) {
-          // Second read models the fetch abort erroring the body mid-stream.
           controller.error(abortError);
           return;
         }
@@ -690,20 +630,11 @@ describe("fetchAndParseTranscript incremental streaming (FEA-3714)", () => {
       onProgress: () => undefined,
     }).catch((error: unknown) => error);
 
-    // The original abort error propagates untouched (a clean cancel), NOT wrapped
-    // as a parse failure.
     expect(caught).toBe(abortError);
     expect(caught).not.toBeInstanceOf(TranscriptParseError);
   });
 });
 
-/**
- * ISS-8565: `redactRecordStrings` rebuilt every parsed tool payload on a plain
- * `{}`, so a `__proto__` key — which `JSON.parse` DOES deliver as a real own
- * key — was silently dropped from the redacted copy. It is mutually recursive,
- * so the restore has to sit at the return or a null-prototype object escapes
- * into the parsed session.
- */
 describe("transcript redaction keeps a __proto__ key (ISS-8565)", () => {
   it("keeps it as an own key on a redacted tool payload", async () => {
     const text = [

@@ -1,11 +1,3 @@
-/**
- * Spec-side controls for the sign-in account confirmation gate (ISS-11345).
- * The gate itself is a main-process `-r` preload — see
- * `sign-in-account-confirmation-gate-preload.cjs` for why and what it stands in
- * for. Electron-free and `@repo/*`-free, like `github-connect-leg-gate.ts`, so
- * it cannot abort the suite at load (`apps/desktop/test/AGENTS.md`).
- */
-
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ElectronApplication } from "@playwright/test";

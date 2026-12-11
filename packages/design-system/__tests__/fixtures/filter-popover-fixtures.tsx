@@ -91,13 +91,17 @@ export function builtInViewModel(
 
 /** Open the Filter menu itself, without stepping into a submenu. */
 export function openFilterMenu(): void {
-  fireEvent.pointerDown(
-    screen.getByRole("button", { name: FILTER_BUTTON_NAME }),
-    {
-      button: 0,
-      ctrlKey: false,
-    }
-  );
+  const trigger = screen.getByRole("button", { name: FILTER_BUTTON_NAME });
+  // ISS-14519: the champion opens a popover panel whose field submenus sit
+  // under Add filter; the superseded `-v2` fork is still a dropdown menu.
+  if (trigger.getAttribute("aria-haspopup") === "dialog") {
+    openFilterFields();
+    return;
+  }
+  fireEvent.pointerDown(trigger, {
+    button: 0,
+    ctrlKey: false,
+  });
 }
 
 /** Open the Filter menu, then the named submenu inside it. */
@@ -108,6 +112,56 @@ export function openFacet(name: string | RegExp): void {
   });
 }
 
+/**
+ * ISS-14519: the champion `FilterPopover` is a popover panel (quick filters,
+ * search, Clear) whose field submenus sit under Add filter. The superseded
+ * `-v2` fork is still a dropdown and keeps {@link openFilterMenu}.
+ */
+export function openFilterPanel(): void {
+  const trigger = screen.getByRole("button", {
+    hidden: true,
+    name: FILTER_BUTTON_NAME,
+  });
+  // The trigger toggles, so a panel a previous step left open stays open.
+  if (trigger.getAttribute("aria-expanded") !== "true") {
+    fireEvent.click(trigger);
+  }
+}
+
+/** Open the champion's panel, then its Add filter menu of field submenus. */
+export function openFilterFields(): void {
+  openFilterPanel();
+  const addFilter = screen.getByRole("button", {
+    hidden: true,
+    name: ADD_FILTER_NAME,
+  });
+  if (addFilter.getAttribute("aria-expanded") !== "true") {
+    fireEvent.pointerDown(addFilter, { button: 0, ctrlKey: false });
+  }
+}
+
+/**
+ * Open where a filter model's quick toggles live: the champion's panel (as
+ * chips) or the `-v2` fork's dropdown (as menu items).
+ */
+export function openQuickFilters(): void {
+  const trigger = screen.getByRole("button", { name: FILTER_BUTTON_NAME });
+  if (trigger.getAttribute("aria-haspopup") === "dialog") {
+    openFilterPanel();
+    return;
+  }
+  fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
+}
+
+/** Open the champion's Add filter menu, then the named field submenu. */
+export function openFilterFieldFacet(name: string | RegExp): void {
+  openFilterFields();
+  fireEvent.keyDown(screen.getByRole("menuitem", { name }), {
+    key: "ArrowRight",
+  });
+}
+
+export const ADD_FILTER_NAME = "Add filter";
 export const FILTER_BUTTON_NAME = "Filter";
 export const DEFAULT_SEARCH_PLACEHOLDER = "Filter...";
 export const ASSIGNED_TO_ME = /Assigned to me$/;

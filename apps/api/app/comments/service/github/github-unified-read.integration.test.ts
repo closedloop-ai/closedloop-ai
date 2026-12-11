@@ -1,8 +1,4 @@
-/**
- * ISS-11212 (PLN-2122 Step 7): a Branch's GitHub threads in the unified read,
- * beside its native threads, with typed anchors, link-out, the GitHub author
- * and the `github_branch` policy's per-item permissions.
- */
+import { BranchPrCommentKind } from "@repo/api/src/types/branch";
 import {
   CommentSurface,
   ThreadSource,
@@ -23,10 +19,6 @@ import {
 import { GitHubCommentThreadKind, withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-
-vi.mock("@/lib/mention-notifications", () => ({
-  dispatchMentionNotifications: vi.fn(),
-}));
 
 vi.mock("@/app/search/search-index-service", async (importOriginal) => {
   const actual =
@@ -144,8 +136,6 @@ describeIfDb("unified read: GitHub threads on a Branch", () => {
       throw new Error(`seed native thread failed: ${native.error}`);
     }
     nativeThreadId = native.value.id;
-    // Older than the GitHub threads, but with the newest id: only an order on
-    // `createdAt` first puts it first.
     await withDb((db) =>
       db.commentThread.update({
         where: { id: nativeThreadId },
@@ -437,6 +427,94 @@ describeIfDb("unified read: GitHub threads on a Branch", () => {
 
     expect(bySource(wire.threads, ThreadSource.Github)).toHaveLength(2);
     expect(artifactCommentsResponseSchema.parse(wire)).toEqual(wire);
+  });
+
+  it("carries each GitHub comment's own kind, link, author and staleness (ISS-14517)", async () => {
+    const provenance = async () =>
+      bySource(await threads(), ThreadSource.Github).flatMap((thread) =>
+        thread.comments.map((comment) => ({
+          body: comment.body,
+          ...comment.provider,
+        }))
+      );
+    const fresh = await provenance();
+    const reply = await withDb((db) =>
+      db.commentSyncState.findFirstOrThrow({
+        where: { comment: { plainText: "body 502" } },
+        select: { id: true },
+      })
+    );
+    await withDb((db) =>
+      db.commentSyncState.update({
+        where: { id: reply.id },
+        data: { state: CommentSyncStatus.Pending },
+        select: { id: true },
+      })
+    );
+    const unconfirmed = await provenance();
+    await withDb((db) =>
+      db.commentSyncState.update({
+        where: { id: reply.id },
+        data: { state: CommentSyncStatus.Synced },
+        select: { id: true },
+      })
+    );
+    await withDb((db) =>
+      db.pullRequestDetail.update({
+        where: { id: pullRequestDetailId },
+        data: {
+          commentsReconcileAttemptedAt: new Date(),
+          commentsReconciledAt: null,
+          commentsReconcileClaimedAt: null,
+        },
+        select: { id: true },
+      })
+    );
+    const failedAttempt = await provenance();
+    await withDb((db) =>
+      db.pullRequestDetail.update({
+        where: { id: pullRequestDetailId },
+        data: { commentsReconcileAttemptedAt: null },
+        select: { id: true },
+      })
+    );
+
+    const link = (id: number) =>
+      `https://github.com/${GITHUB_TEST_REPOSITORY}/pull/42#c${id}`;
+    const author = expect.objectContaining({ login: GITHUB_TEST_AUTHOR.login });
+    expect(fresh).toEqual([
+      {
+        body: "body 11",
+        kind: BranchPrCommentKind.Issue,
+        linkOut: link(11),
+        author,
+        stale: false,
+      },
+      {
+        body: "body 501",
+        kind: BranchPrCommentKind.Review,
+        linkOut: link(501),
+        author,
+        stale: false,
+      },
+      {
+        body: "body 502",
+        kind: BranchPrCommentKind.ReviewReply,
+        linkOut: link(502),
+        author,
+        stale: false,
+      },
+    ]);
+    expect(unconfirmed.map(({ body, stale }) => ({ body, stale }))).toEqual([
+      { body: "body 11", stale: false },
+      { body: "body 501", stale: false },
+      { body: "body 502", stale: true },
+    ]);
+    expect(failedAttempt.map(({ body, stale }) => ({ body, stale }))).toEqual([
+      { body: "body 11", stale: true },
+      { body: "body 501", stale: true },
+      { body: "body 502", stale: true },
+    ]);
   });
 
   it("marks a GitHub thread stale for an unconfirmed comment sync, or its PR's failed latest reconcile", async () => {

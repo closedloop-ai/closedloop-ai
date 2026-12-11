@@ -70,11 +70,6 @@ export const Empty: Story = {
   },
 };
 
-// Several version-lifecycle events crowded into a short window, including
-// created/first-used pairs that land on the same day. The chart merges same-day
-// markers onto one line (label joined with " · ") so the tags never overpaint
-// each other — the case the token-trend usage graph hits with multiple
-// revisions in range (FEA-4027).
 export const CrowdedMarkers: Story = {
   args: {
     comparison: undefined,
@@ -104,12 +99,6 @@ export const CrowdedMarkers: Story = {
   },
 };
 
-// ISS-5523: the state matrix for the series cap. The chart's categorical
-// palette holds ten mutually distinguishable colours; handed more series than
-// that it used to wrap, so unrelated series drew in the SAME fill and the
-// legend could not resolve which band was which. These two stories sit side by
-// side deliberately — the defect is only visible by comparison.
-
 const MANY_SERIES_COUNT = 17;
 
 const manySeries = Array.from(
@@ -130,8 +119,6 @@ const manyPoints = points.map((point, pointIndex) => ({
   ),
 }));
 
-// Uncapped — the pre-ISS-5523 rendering, kept as the reference for what the
-// gate turns off. Series 11 through 17 repeat the colours of series 1 through 7.
 export const ManySeriesUncapped: Story = {
   args: {
     comparison: undefined,
@@ -140,9 +127,6 @@ export const ManySeriesUncapped: Story = {
   },
 };
 
-// Capped — ten series keep a distinct colour and the remaining seven collapse
-// into one neutral band that names how many it stands for ("Other models (7)"),
-// so no reader mistakes the aggregate for a model.
 export const ManySeriesCapped: Story = {
   args: {
     comparison: undefined,

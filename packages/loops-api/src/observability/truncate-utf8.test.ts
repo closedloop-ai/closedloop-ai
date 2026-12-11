@@ -12,16 +12,13 @@ describe("truncateUtf8", () => {
   });
 
   it("never splits a multi-byte codepoint", () => {
-    // "é" is 2 bytes (0xC3 0xA9); a 1-byte budget must drop it entirely.
     expect(truncateUtf8("é", 1)).toBe("");
     expect(truncateUtf8("é", 2)).toBe("é");
-    // "😀" is 4 bytes; budgets of 1-3 yield empty, 4 keeps it.
     expect(truncateUtf8("😀", 3)).toBe("");
     expect(truncateUtf8("😀", 4)).toBe("😀");
   });
 
   it("keeps complete leading codepoints and drops a trailing partial one", () => {
-    // "aé" = 0x61 0xC3 0xA9 (3 bytes). Budget 2 keeps "a", drops partial "é".
     expect(truncateUtf8("aé", 2)).toBe("a");
     expect(truncateUtf8("aé", 3)).toBe("aé");
   });

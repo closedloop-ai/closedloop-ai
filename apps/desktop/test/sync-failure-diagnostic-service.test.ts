@@ -1,13 +1,3 @@
-/**
- * ISS-7248 — the acceptance tests for the failed-sync diagnostic, driven through
- * the real `AgentSessionSyncService`.
- *
- * These assert on the DURABLE sink (`gatewayLog`'s entries, which is what
- * `writeGatewayLogEntry` persists into the rotating `main.log`) rather than on
- * incidental log lines. That sink IS the contract under test: the whole point of
- * the ticket is that a record exists after the failure, on a path with no shared
- * fate with the send that just failed.
- */
 import assert from "node:assert/strict";
 import { SyncPayloadShaping } from "@closedloop-ai/telemetry-contract/sync";
 import { test } from "vitest";
@@ -35,7 +25,6 @@ import {
 } from "./agent-session-sync-service-fixtures.js";
 import { FakeSyncSource, makeSyncedSession } from "./fake-sync-source.js";
 
-/** Drain the durable sink and return the diagnostics it received, in order. */
 function drainDiagnostics(): SyncFailureDiagnostic[] {
   const records = gatewayLog
     .getEntries()
@@ -88,17 +77,6 @@ test("ISS-7248: a poisoned record is identifiable from the diagnostics alone", a
     reason: DesktopAgentSessionsAckReason.IngestionFailed,
   }));
 
-  // ISS-7730: `ingestion_failed` is lane-wide and burns no per-row budget, so
-  // the dead-letter is reached by the WALL CLOCK, not by an attempt count.
-  // Three attempts inside the stall ceiling, then one past it. The attempt
-  // TALLY still rises across all four — that is what keeps this diagnostic able
-  // to say how hard the lane tried, and it is a tally precisely because no
-  // terminal path reads it.
-  //
-  // ISS-8610 CHANGED HOW FAR EACH ATTEMPT ADVANCES, deliberately: the defer now
-  // stages off the run's age, so one class floor no longer clears a rung past
-  // the first. Advancing past the ladder's per-delay cap keeps this case driving
-  // the same four attempts it was written to drive.
   const ATTEMPTS_INSIDE_CEILING = 3;
   await runWithMockedNow(async ({ advance }) => {
     service.start();
@@ -236,8 +214,6 @@ test("ISS-7248: an auth-loss deferral inherits no other class's retry count", as
   let sends = 0;
   const service = makeService(source, () => {
     sends += 1;
-    // Burn a real ingestion_failed charge first, then lose auth. The second
-    // failure spends nothing, so it must report no attempt at all.
     return Promise.resolve({
       accepted: false,
       reason:
@@ -270,7 +246,6 @@ test("ISS-7248: an auth-loss deferral inherits no other class's retry count", as
   );
 });
 
-/** Drain a chunked session to completion, returning how many chunks it took. */
 async function countChunksToSync(sessionId: string): Promise<number> {
   const source = new FakeSyncSource([makeOversizedSession(sessionId)]);
   let sends = 0;
@@ -343,8 +318,6 @@ test("ISS-7248: a thrown transport error is recorded, not only logged", async ()
 
 test("ISS-7265: a failed sync of a tiling-stripped batch reports the strip, not a whole payload", async () => {
   gatewayLog.clear();
-  // Multi-part tiling support is OFF by default on the fixture service, so an
-  // oversized tiling takes the ISS-4578 bounded fallback and ships stripped.
   const source = new FakeSyncSource([makeSessionWithLargeTiling("strip-lane")]);
   const service = makeService(source, async () => ({
     accepted: false,

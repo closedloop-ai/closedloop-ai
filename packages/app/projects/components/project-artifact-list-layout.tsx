@@ -1,14 +1,18 @@
 "use client";
 
+import {
+  GridTableListSurfaceBandChrome,
+  GridTableListSurfaceRootChrome,
+  GridTableListSurfaceScrollChrome,
+} from "@repo/design-system/components/ui/grid-table-list-surface";
 import type { ReactNode } from "react";
 import type {
   ArtifactListHostRendering,
   ArtifactListShellController,
 } from "../../shared/components/generic-artifact-surface/preview/components/artifact-list-shell-content";
-import { ArtifactListToolbar } from "../../shared/components/generic-artifact-surface/preview/components/artifact-list-shell-sections";
-import { useManualArtifactOrderingEnabled } from "../../shared/feature-flags/use-manual-artifact-ordering";
+import { ArtifactListToolbar } from "../../shared/components/generic-artifact-surface/preview/components/artifact-list-toolbar";
+import { ListSurface } from "../../shared/components/list-surface/list-surface";
 
-/** Mount the shared board while retaining the portable list's flag-off path. */
 export function ProjectListLayout({
   board,
   controller,
@@ -20,14 +24,23 @@ export function ProjectListLayout({
   host: ArtifactListHostRendering;
   list: ReactNode;
 }>) {
-  const manualOrderingEnabled = useManualArtifactOrderingEnabled();
-  if (!manualOrderingEnabled || controller.layout !== "board") {
+  if (controller.layout !== "board") {
     return list;
   }
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-auto">
-      <ArtifactListToolbar controller={{ ...controller, host }} />
-      {board}
-    </div>
+    <ListSurface
+      capabilities={{
+        board: { active: true, content: board },
+        frame: {
+          className: "overflow-auto",
+          rootChrome: GridTableListSurfaceRootChrome.Plain,
+          scrollChrome: GridTableListSurfaceScrollChrome.Contents,
+          toolbarChrome: GridTableListSurfaceBandChrome.Bare,
+        },
+        scroll: { testId: null },
+        table: null,
+        toolbar: <ArtifactListToolbar controller={{ ...controller, host }} />,
+      }}
+    />
   );
 }

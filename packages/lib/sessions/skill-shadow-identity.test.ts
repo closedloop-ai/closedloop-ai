@@ -44,8 +44,6 @@ describe("isSkillInvokedSlashKey", () => {
     ).toBe(true);
   });
 
-  // The guard that stops name equality from merging two genuinely different
-  // components: a command that vouches for itself is a second entity.
   it("keeps a command that vouches for itself even when a skill shares its name", () => {
     expect(
       isSkillInvokedSlashKey(
@@ -62,16 +60,12 @@ describe("isSkillInvokedSlashKey", () => {
     );
   });
 
-  // An unresolved skill row never reaches `resolvedSkillNames`, so a name merely
-  // observed in passing cannot absorb a real command.
   it("is false when the bare name is absent", () => {
     expect(
       isSkillInvokedSlashKey(evidence(["prune-tests"]), null, "/prune-tests")
     ).toBe(false);
   });
 
-  // Vouching is keyed on the SLASH key, not the bare name — a `deploy` skill
-  // plus a vouched `/deploy` must not accidentally read as unvouched.
   it("matches vouching on the slash key rather than the bare name", () => {
     expect(
       isSkillInvokedSlashKey(
@@ -83,9 +77,6 @@ describe("isSkillInvokedSlashKey", () => {
   });
 });
 
-// ISS-5260 (whitlockk review): the per-row exclusion both sides must apply before
-// the inventory predicate runs, so a genuine command carrying its own
-// definition is never folded — including when its inventory row has not synced.
 describe("carriesOwnDefinitionEvidence", () => {
   it("excludes a row carrying a definition hash", () => {
     expect(
@@ -105,8 +96,6 @@ describe("carriesOwnDefinitionEvidence", () => {
     );
   });
 
-  // Absence is NOT proof of a phantom — the leading-slash-run population has
-  // neither field and is protected by the collector's own witness instead.
   it("is false for a row carrying neither signal", () => {
     expect(
       carriesOwnDefinitionEvidence({

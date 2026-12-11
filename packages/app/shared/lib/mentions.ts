@@ -1,27 +1,13 @@
-/**
- * Pure helpers for @-mentioning organization members in any inline comment
- * composer (FEA-3490). The "First Last / email" name derivation and the
- * name-or-email substring match are shared with the Liveblocks mention resolvers
- * (`packages/collaboration/client/user-resolvers.ts`) via the SDK-free
- * `@repo/collaboration/shared/mention-matching` module, so every surface applies
- * identical rules without maintaining two copies and without pulling in the
- * collaboration SDK.
- *
- * Canonical home for the mention text model (FEA-3490 follow-up): consumed by the
- * shared `MentionComposer` and by every comment rail that renders @-chips. Shared
- * by web and desktop via `@repo/app`; kept dependency-free and framework-agnostic
- * so it is trivially unit-testable on both surfaces.
- */
-
+import type { MentionRange } from "@repo/api/src/types/comment-mention-range";
 import {
+  locateMentionTokens,
   mentionMatchDisplayName,
   mentionQueryMatchesUser,
+  WORD_CHAR_PATTERN,
 } from "@repo/collaboration/shared/mention-matching";
 
-/** Matches any whitespace char; used to close/validate an "@query" token. */
 const WHITESPACE_PATTERN = /\s/;
 
-/** Minimal member shape the mention helpers need (a subset of `User`). */
 export type MentionUser = {
   id: string;
   firstName: string | null;
@@ -31,11 +17,6 @@ export type MentionUser = {
   active: boolean;
 };
 
-/**
- * Display name for a member: "First Last", falling back to email when no name
- * parts are set. Delegates to the shared, SDK-free name derivation so it stays
- * identical to the Liveblocks `createResolveUsers` behavior.
- */
 export function mentionDisplayName(user: {
   firstName: string | null;
   lastName: string | null;
@@ -44,11 +25,6 @@ export function mentionDisplayName(user: {
   return mentionMatchDisplayName(user);
 }
 
-/**
- * Filters active org members by a mention query, matching name or email
- * (case-insensitive). Empty query returns all active members. Uses the shared
- * matching rule so it stays identical to `createResolveMentionSuggestions`.
- */
 export function filterMentionCandidates<T extends MentionUser>(
   users: readonly T[],
   query: string
@@ -58,11 +34,6 @@ export function filterMentionCandidates<T extends MentionUser>(
   );
 }
 
-/**
- * Resolves a persisted mention user-ID to a display label. Unknown IDs (e.g. a
- * removed member, or a stale cached mention) resolve to a short generic label
- * so the chip still renders honestly rather than leaking a raw id.
- */
 export function resolveMentionLabel(
   userId: string,
   usersById: ReadonlyMap<string, MentionUser>
@@ -71,13 +42,6 @@ export function resolveMentionLabel(
   return user ? mentionDisplayName(user) : "Unknown user";
 }
 
-/**
- * Detects an in-progress "@query" token immediately before the caret. Returns
- * the token's start index and the query text (the run of non-whitespace chars
- * after the "@"), or null when the caret is not inside a mention token. The "@"
- * must start the input or follow whitespace so mid-word "@" (emails, handles in
- * prose) does not trigger the picker.
- */
 export function findActiveMentionQuery(
   value: string,
   caret: number
@@ -88,7 +52,6 @@ export function findActiveMentionQuery(
     return null;
   }
   const query = upToCaret.slice(at + 1);
-  // The query is the contiguous run after "@"; whitespace closes the token.
   if (WHITESPACE_PATTERN.test(query)) {
     return null;
   }
@@ -99,12 +62,6 @@ export function findActiveMentionQuery(
   return { start: at, query };
 }
 
-/**
- * Replaces the active "@query" token at `start..caret` with "@Display Name "
- * (trailing space) and returns the new text plus the caret position after the
- * inserted mention. The label is the resolved display name so the textarea shows
- * a human-readable token; the stable user ID is tracked separately as a mention.
- */
 export function applyMentionSelection(input: {
   value: string;
   caret: number;
@@ -121,13 +78,6 @@ export function applyMentionSelection(input: {
   };
 }
 
-/**
- * Given the mention IDs already persisted on a comment plus a directory of known
- * members, returns the subset of members to seed an editing composer with, so an
- * edit preserves existing @-mentions instead of silently clearing them. Unknown
- * IDs (removed/stale members) are dropped — they can no longer be re-inserted as
- * a live token, and the server re-scopes on write regardless.
- */
 export function seedMentionsFromIds(
   userIds: readonly string[],
   usersById: ReadonlyMap<string, MentionUser>
@@ -140,4 +90,217 @@ export function seedMentionsFromIds(
     }
   }
   return seeded;
+}
+
+export type CommentBodySegment =
+  | { kind: "text"; text: string }
+  | {
+      kind: "mention";
+      userId: string;
+      text?: string;
+    };
+
+export function segmentCommentMentions(
+  body: string,
+  mentionIds: readonly string[],
+  usersById: ReadonlyMap<string, MentionUser>
+): CommentBodySegment[] {
+  const candidates = mentionIds.map((userId) => {
+    const user = usersById.get(userId);
+    return {
+      userId,
+      texts: user ? [userId, mentionDisplayName(user), user.email] : [userId],
+    };
+  });
+  const segments: CommentBodySegment[] = [];
+  let textStart = 0;
+  for (const match of locateMentionTokens(body, candidates)) {
+    if (match.start > textStart) {
+      segments.push({ kind: "text", text: body.slice(textStart, match.start) });
+    }
+    segments.push({ kind: "mention", userId: match.userIds[0] });
+    textStart = match.end;
+  }
+  if (textStart < body.length) {
+    segments.push({ kind: "text", text: body.slice(textStart) });
+  }
+  return segments;
+}
+
+export function segmentCommentMentionRanges(
+  body: string,
+  ranges: readonly MentionRange[]
+): CommentBodySegment[] {
+  const segments: CommentBodySegment[] = [];
+  let textStart = 0;
+  for (const range of placedMentionRanges(body, ranges)) {
+    if (range.start > textStart) {
+      segments.push({ kind: "text", text: body.slice(textStart, range.start) });
+    }
+    segments.push({
+      kind: "mention",
+      userId: range.userId,
+      text: body.slice(range.start + 1, range.end),
+    });
+    textStart = range.end;
+  }
+  if (textStart < body.length) {
+    segments.push({ kind: "text", text: body.slice(textStart) });
+  }
+  return segments;
+}
+
+export function rebaseMentionRanges(
+  prevValue: string,
+  nextValue: string,
+  ranges: readonly MentionRange[],
+  caret?: number
+): MentionRange[] {
+  if (prevValue === nextValue) {
+    return [...ranges];
+  }
+  const { prefix, suffix } = editBounds(prevValue, nextValue, caret);
+  const prevEditEnd = prevValue.length - suffix;
+  const shift = nextValue.length - prevValue.length;
+  const rebased: MentionRange[] = [];
+  for (const range of ranges) {
+    if (range.end <= prefix) {
+      const glued =
+        range.end === prefix &&
+        WORD_CHAR_PATTERN.test(nextValue[range.end] ?? "");
+      if (!glued) {
+        rebased.push(range);
+      }
+    } else if (range.start >= prevEditEnd) {
+      const start = range.start + shift;
+      const glued =
+        range.start === prevEditEnd &&
+        WORD_CHAR_PATTERN.test(nextValue[start - 1] ?? "");
+      if (!glued) {
+        rebased.push({ ...range, start, end: range.end + shift });
+      }
+    }
+  }
+  return rebased;
+}
+
+export function seedMentionRanges(
+  text: string,
+  ranges: readonly MentionRange[] | undefined,
+  mentionedUsers: readonly MentionUser[]
+): MentionRange[] {
+  if (ranges) {
+    return placedMentionRanges(text, ranges);
+  }
+  const candidates = mentionedUsers.map((user) => ({
+    userId: user.id,
+    texts: [mentionDisplayName(user), user.email],
+  }));
+  return locateMentionTokens(text, candidates).flatMap((match) =>
+    match.userIds.length === 1
+      ? [{ userId: match.userIds[0], start: match.start, end: match.end }]
+      : []
+  );
+}
+
+export function restoreMentionRanges(
+  text: string,
+  ranges: readonly MentionRange[],
+  picked: readonly MentionUser[]
+): MentionRange[] {
+  const ranged = new Set(ranges.map((range) => range.userId));
+  const candidates = picked
+    .filter((user) => !ranged.has(user.id))
+    .map((user) => ({
+      userId: user.id,
+      texts: [mentionDisplayName(user), user.email],
+    }));
+  if (candidates.length === 0) {
+    return [...ranges];
+  }
+  const restored = locateMentionTokens(text, candidates).flatMap((match) =>
+    match.userIds.length === 1 &&
+    !ranges.some((range) => range.start < match.end && match.start < range.end)
+      ? [{ userId: match.userIds[0], start: match.start, end: match.end }]
+      : []
+  );
+  if (restored.length === 0) {
+    return [...ranges];
+  }
+  return [...ranges, ...restored].sort((a, b) => a.start - b.start);
+}
+
+export function mentionRangesField(
+  ranges: readonly MentionRange[] | undefined
+): { mentionRanges?: MentionRange[] } {
+  return ranges?.length ? { mentionRanges: [...ranges] } : {};
+}
+
+function editBounds(
+  prev: string,
+  next: string,
+  caret: number | undefined
+): { prefix: number; suffix: number } {
+  const maxShared = Math.min(prev.length, next.length);
+  if (caret === undefined || !Number.isFinite(caret)) {
+    const prefix = sharedPrefixLength(prev, next, maxShared);
+    return {
+      prefix,
+      suffix: sharedSuffixLength(prev, next, maxShared - prefix),
+    };
+  }
+  const anchor = Math.min(Math.max(0, caret), next.length);
+  const suffix = sharedSuffixLength(
+    prev,
+    next,
+    Math.min(maxShared, next.length - anchor)
+  );
+  return {
+    prefix: sharedPrefixLength(
+      prev,
+      next,
+      Math.min(maxShared - suffix, anchor)
+    ),
+    suffix,
+  };
+}
+
+function sharedPrefixLength(prev: string, next: string, limit: number): number {
+  let length = 0;
+  while (length < limit && prev[length] === next[length]) {
+    length += 1;
+  }
+  return length;
+}
+
+function sharedSuffixLength(prev: string, next: string, limit: number): number {
+  let length = 0;
+  while (length < limit && prev.at(-1 - length) === next.at(-1 - length)) {
+    length += 1;
+  }
+  return length;
+}
+
+function placedMentionRanges(
+  body: string,
+  ranges: readonly MentionRange[]
+): MentionRange[] {
+  const ordered = [...ranges].sort(
+    (a, b) => a.start - b.start || a.end - b.end
+  );
+  const placed: MentionRange[] = [];
+  let placedEnd = 0;
+  for (const range of ordered) {
+    if (
+      range.start < placedEnd ||
+      range.end <= range.start + 1 ||
+      range.end > body.length ||
+      body[range.start] !== "@"
+    ) {
+      continue;
+    }
+    placed.push(range);
+    placedEnd = range.end;
+  }
+  return placed;
 }

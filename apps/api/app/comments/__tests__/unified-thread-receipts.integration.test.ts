@@ -41,9 +41,6 @@ vi.mock(
       await import("@/__tests__/support/lib/operation-receipt-route.test-mocks")
     ).failingReceiptWriterMock(await importOriginal())
 );
-vi.mock("@/lib/mention-notifications", () => ({
-  dispatchMentionNotifications: vi.fn(),
-}));
 vi.mock("@/app/search/search-index-service", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("@/app/search/search-index-service")>();
@@ -70,12 +67,6 @@ import { POST as resolveThread } from "@/app/comments/threads/[threadId]/resolve
 const harness = createReceiptRouteHarness();
 const CREATE_THREAD_ROUTE = "/artifacts/[id]/comments/threads";
 
-/**
- * ISS-12552: an API-key comment thread, reply, resolve or
- * reopen records its receipt in the comment command's own transaction. These
- * routes have no catch of their own, so a failed receipt rejects the handler,
- * which `withAnyAuth` answers with 500 in production.
- */
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 unified comment thread receipts",
   () => {

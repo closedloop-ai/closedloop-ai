@@ -1,12 +1,3 @@
-/**
- * ISS-10913 production wiring: `account_mode` is folded at THIS host, the one
- * renderer boundary that reads the main-process auth state, and handed to both
- * desktop paths that can complete the Account step — the shared dialog host's
- * own completion and the converting guest's handoff. Dropping either prop
- * would leave the property missing from a live funnel event while every other
- * suite stayed green.
- */
-
 import {
   OnboardingAccountMode,
   OnboardingAccountOutcome,
@@ -138,8 +129,6 @@ describe("DesktopGuidedOnboardingDialogHost account_mode wiring", () => {
   });
 
   it("folds an ABSENT outcome — an older gateway's payload — to unknown, never to nothing", () => {
-    // The whole reason the property is a set with an explicit unknown: a
-    // version-skewed gateway must still produce a non-empty `account_mode`.
     render(<DesktopGuidedOnboardingDialogHost />);
 
     expect(stubs.hostProps.at(-1)?.accountMode).toEqual([

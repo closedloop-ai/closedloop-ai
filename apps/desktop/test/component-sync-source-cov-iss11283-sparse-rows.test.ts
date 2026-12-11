@@ -1,11 +1,3 @@
-/**
- * ISS-11283: branch coverage for `component-sync-source.ts` over a REAL
- * migrated store — the legacy/sparse `agent_components` row shapes (NULL
- * component_key, NULL dates, an out-of-enum resolved_state, bad metadata
- * text, no primary content hash), variant rows with NULL format and dates, a
- * component already over the per-component byte ceiling on its own, and the
- * empty-id short-circuit of the usage loader.
- */
 import {
   SYNCED_COMPONENT_MAX_SERIALIZED_BYTES,
   SyncedComponentVariantsTruncatedReason,
@@ -135,7 +127,6 @@ describe("loadSyncedComponentRows over sparse legacy rows", () => {
       packId: null,
       scope: null,
       projectPath: null,
-      // A JSON string is not an object, so the wire field degrades to null.
       metadata: null,
       content: "LEGACY BODY",
       contentHash: null,
@@ -154,14 +145,10 @@ describe("loadSyncedComponentRows over sparse legacy rows", () => {
         },
       ],
     });
-    // No primary hash means no primary revision to take a first-seen date from.
     expect(Object.hasOwn(component ?? {}, "contentFirstSeenAt")).toBe(false);
   });
 
   it("rejects when a row carries a JSON-object metadata value", async () => {
-    // pins current behavior; looks odd because the libSQL adapter decodes the
-    // JSONB `metadata` column to an object, and `parseJsonObjectText` then calls
-    // `.trim()` on it. No production writer sets agent_components.metadata today.
     await seedComponent({
       id: "cmp-object-meta",
       componentKind: "hook",

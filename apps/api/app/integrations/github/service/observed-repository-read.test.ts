@@ -1,27 +1,19 @@
-import {
-  GitHubAccessDenialReason,
-  GitHubPullRequestTrackingScope,
-} from "@repo/api/src/types/github";
-import { GitHubFetchCredentialType } from "@repo/api/src/types/github-read-model";
+import { GitHubAccessDenialReason } from "@repo/api/src/types/github";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mockWithDbCall } from "../../../../__tests__/utils/db-helpers";
 
 const getGitHubClientMock = vi.fn();
 const getRepositoryBranchesMock = vi.fn();
-const getRepositoryPullRequestsWithMetadataMock = vi.fn();
 const logErrorMock = vi.fn();
 const logWarnMock = vi.fn();
 
 vi.mock("@repo/database", () => ({
   withDb: Object.assign(vi.fn(), { tx: vi.fn() }),
   GitHubInstallationStatus: { ACTIVE: "ACTIVE" },
-  ArtifactType: { BRANCH: "BRANCH" },
 }));
 
 vi.mock("@repo/github", () => ({
   getRepositoryBranches: getRepositoryBranchesMock,
-  getRepositoryPullRequestsWithMetadata:
-    getRepositoryPullRequestsWithMetadataMock,
 }));
 
 vi.mock("@repo/observability/log", () => ({
@@ -32,16 +24,10 @@ vi.mock("@/lib/github/github-client-resolver", () => ({
   getGitHubClient: getGitHubClientMock,
 }));
 
-vi.mock("@/lib/github/github-read-cost-log", () => ({
-  createGitHubReadCostObserver: vi.fn(() => undefined),
-  GitHubReadCostRoute: { RepositoryPullRequests: "repository_pull_requests" },
-}));
-
 const {
   findVerifiedObservedRepository,
   listVerifiedObservedRepositories,
   readObservedRepositoryBranches,
-  readObservedRepositoryPullRequests,
 } = await import("./observed-repository-read");
 
 const ORG = "org-1";
@@ -209,66 +195,6 @@ describe("readObservedRepositoryBranches", () => {
   });
 });
 
-describe("readObservedRepositoryPullRequests", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    getGitHubClientMock.mockResolvedValue({
-      ok: true,
-      value: { octokit: OCTOKIT },
-    });
-    getRepositoryPullRequestsWithMetadataMock.mockResolvedValue({
-      pullRequests: [],
-      hasMore: false,
-      truncated: false,
-    });
-  });
-
-  it("tracks against the repo-less selector, keyed on the normalized identity", async () => {
-    const db = makeDb({});
-
-    await readObservedRepositoryPullRequests({
-      repository: verified({ owner: "Closedloop-AI", name: "ClosedLoop-AI" }),
-      organizationId: ORG,
-      userId: USER,
-      projectId: null,
-      options: { trackingScope: GitHubPullRequestTrackingScope.Organization },
-    });
-
-    expect(db.pullRequestDetail.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: {
-          organizationId: ORG,
-          repositoryId: null,
-          repositoryFullName: "closedloop-ai/closedloop-ai",
-        },
-      })
-    );
-  });
-
-  it("records the read as a user-OAuth observation, and whose token made it", async () => {
-    // `credentialType` says which LANE read the authority; `credentialOwnerId`
-    // says which user's grant did. A `user_oauth` row with a null owner cannot
-    // be told apart from any other member's, which is the whole provenance
-    // difference between this row and a desktop-reported claim.
-    makeDb({});
-
-    await readObservedRepositoryPullRequests({
-      repository: verified(),
-      organizationId: ORG,
-      userId: USER,
-      projectId: null,
-      options: { trackingScope: GitHubPullRequestTrackingScope.Organization },
-    });
-
-    const observationContext =
-      getRepositoryPullRequestsWithMetadataMock.mock.calls[0]?.[5];
-    expect(observationContext?.credentialType).toBe(
-      GitHubFetchCredentialType.UserOAuth
-    );
-    expect(observationContext?.credentialOwnerId).toBe(USER);
-  });
-});
-
 function makeDb({
   activeInstallation = null,
   observed = [],
@@ -285,12 +211,6 @@ function makeDb({
     gitHubObservedRepository: {
       findMany: vi.fn().mockResolvedValue(observed),
       findFirst: vi.fn().mockResolvedValue(observedOne),
-    },
-    pullRequestDetail: {
-      findMany: vi.fn().mockResolvedValue([]),
-    },
-    artifact: {
-      findMany: vi.fn().mockResolvedValue([]),
     },
   };
   mockWithDbCall(db);

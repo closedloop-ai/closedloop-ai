@@ -10,7 +10,6 @@ import {
 const TraceCommentsDataSourceContext =
   createContext<TraceCommentsDataSource | null>(null);
 
-/** Injects a surface-specific trace-comments source, currently used by Desktop. */
 export function TraceCommentsDataSourceProvider({
   dataSource,
   children,
@@ -25,7 +24,6 @@ export function TraceCommentsDataSourceProvider({
   );
 }
 
-/** Returns the injected source or the shared HTTP implementation. */
 export function useTraceCommentsDataSource(): TraceCommentsDataSource {
   const injected = useContext(TraceCommentsDataSourceContext);
   const apiClient = useApiClient();

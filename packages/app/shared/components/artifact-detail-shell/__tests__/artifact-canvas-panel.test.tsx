@@ -2,12 +2,6 @@ import { ArtifactCanvasPanel } from "@repo/app/shared/components/artifact-detail
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-/**
- * ISS-12412. jsdom lays nothing out, so the canvas wrapper's classes are the
- * observable contract: a padded body scrolls inside the card, while a `fill`
- * body (the Session workspace, which owns its scroller and pinned timeline)
- * is sized by the card and brings its own inset.
- */
 function canvasWrapper(label: string): HTMLElement {
   const wrapper = screen.getByRole("region", { name: label }).firstElementChild;
   if (!(wrapper instanceof HTMLElement)) {

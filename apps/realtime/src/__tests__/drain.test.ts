@@ -47,16 +47,10 @@ afterEach(() => {
 type FakeSocket = {
   emit: ReturnType<typeof vi.fn>;
   once: (event: string, listener: () => void) => void;
-  /** Disconnects: leaves the namespace, then fires `disconnect`. */
   leave: () => void;
-  /** The engine.io connection; closing it is a transport close. */
   conn: { close: ReturnType<typeof vi.fn> };
 };
 
-/**
- * The slice of the socket.io server the drain touches. `close()` disconnects
- * whatever is still connected, as the real one does.
- */
 function fakeServer(socketCount: number) {
   const sockets = new Map<string, FakeSocket>();
   const onConnection: Array<(socket: FakeSocket) => void> = [];
@@ -87,7 +81,6 @@ function fakeServer(socketCount: number) {
   for (let index = 0; index < socketCount; index += 1) {
     add(`socket-${index}`);
   }
-  /** A handshake that finishes after the drain started. */
   const connectLate = (id: string): FakeSocket => {
     const socket = add(id);
     for (const listener of onConnection) {
@@ -137,7 +130,6 @@ describe("createDrain", () => {
 
     drain.start(DrainTrigger.TaskStopping);
 
-    // The window is short, so the floor is half of it.
     expect(sockets.map((socket) => socket.emit.mock.calls)).toEqual(
       [500, 625, 750, WINDOW_MS - 1].map((afterMs) => [
         [RealtimeEvent.Drain, { afterMs }],
@@ -170,8 +162,6 @@ describe("createDrain", () => {
 
     drain.start(DrainTrigger.TaskStopping);
 
-    // The lowest draw. Stage, ISS-12194: DeregisterTargets landed 9-11 s
-    // after ECS marked the task STOPPED, and the drain starts no earlier.
     expect(sockets[0]?.emit).toHaveBeenCalledWith(RealtimeEvent.Drain, {
       afterMs: 11_000,
     });
@@ -412,8 +402,6 @@ describe("draining a live instance", () => {
     expect(await connectError(refused)).toEqual({
       code: RealtimeErrorCode.RateLimited,
     });
-    // The load balancer's and the container's health check (both /health)
-    // must keep passing while the target drains.
     expect((await fetch(edge.url + HealthPath.Health)).status).toBe(200);
     expect(exitCodes).toEqual([]);
 

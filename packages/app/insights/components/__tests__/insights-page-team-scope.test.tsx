@@ -25,6 +25,7 @@ const { dashboardGridProps } = vi.hoisted(() => ({
   dashboardGridProps: {
     current: null as {
       getTileAvailability?: (tile: TileDescriptor) => { state: BranchKpiState };
+      loadingSections?: ReadonlySet<InsightsSection>;
     } | null,
   },
 }));
@@ -32,6 +33,7 @@ const { dashboardGridProps } = vi.hoisted(() => ({
 vi.mock("../dashboard-grid", () => ({
   DashboardGrid: (props: {
     getTileAvailability?: (tile: TileDescriptor) => { state: BranchKpiState };
+    loadingSections?: ReadonlySet<InsightsSection>;
   }) => {
     dashboardGridProps.current = props;
     return <div data-testid="dashboard-grid" />;
@@ -75,6 +77,35 @@ describe("InsightsPage team scope", () => {
         InsightsScope.Team,
         TEAM_ID
       )
+    );
+  });
+
+  it("ISS-14567 marks a section loading until its first read settles", async () => {
+    let resolveDelivery: (value: unknown) => void = () => undefined;
+    const source = createSource({
+      getDelivery: vi.fn().mockReturnValue(
+        new Promise((resolve) => {
+          resolveDelivery = resolve;
+        })
+      ),
+    });
+
+    renderInsightsPage(source);
+
+    await waitFor(() =>
+      expect(
+        dashboardGridProps.current?.loadingSections?.has(
+          InsightsSection.Delivery
+        )
+      ).toBe(true)
+    );
+    resolveDelivery({ charts: {}, kpis: [] });
+    await waitFor(() =>
+      expect(
+        dashboardGridProps.current?.loadingSections?.has(
+          InsightsSection.Delivery
+        )
+      ).toBe(false)
     );
   });
 

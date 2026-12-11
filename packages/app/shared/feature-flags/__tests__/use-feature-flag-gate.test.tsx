@@ -7,13 +7,6 @@ import {
   useFeatureFlagGate,
 } from "../use-feature-flag-enabled";
 
-// FEA-1626 (whitlockk): `useFeatureFlagEnabled` collapses "not loaded yet" into
-// `false`, which is right for rendering and wrong for a data read — a surface
-// that keys its REQUEST off a flag would fetch on the closed default and refetch
-// once the flag landed. `useFeatureFlagGate` exposes the difference, bounded so a
-// flag service that never answers degrades to the closed default instead of an
-// endless skeleton.
-
 const FLAG = "some-flag";
 
 function Probe() {
@@ -81,10 +74,6 @@ describe("useFeatureFlagGate", () => {
   });
 
   it("is ready immediately for an adapter with no async resolution to report", () => {
-    // An adapter reading no asynchronous source omits the hook, so the gate
-    // must read it as resolved rather than block its surface forever. Which
-    // adapters those are is the port's contract — see
-    // {@link FeatureFlagAdapter.useFeatureFlagResolved}.
     renderWithAdapter({ useFeatureFlagEnabled: () => false });
 
     expect(readProbe()).toEqual({
@@ -106,7 +95,6 @@ describe("useFeatureFlagGate", () => {
       vi.advanceTimersByTime(FEATURE_FLAG_RESOLUTION_DEADLINE_MS);
     });
 
-    // A PostHog outage must degrade to the pre-flag screen, never to no screen.
     expect(readProbe()).toEqual({
       enabled: "false",
       ready: "true",

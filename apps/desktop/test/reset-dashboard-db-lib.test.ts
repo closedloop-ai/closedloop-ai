@@ -1,18 +1,3 @@
-/**
- * ISS-5303 — `scripts/reset-dashboard-db-lib.mjs`.
- *
- * `reset-dashboard-db.mjs` is a destructive FTUE tool: it resolves the Agent
- * Dashboard database directory and deletes it recursively. It calls `main()` at
- * module scope, so it can never be imported here — and driving it as a
- * subprocess would either wipe the operator's real database or trip its
- * app-is-running interlock, depending on whether the desktop app happens to be
- * open. So the two pure halves are tested directly, and the shell's wiring
- * (including that the interlock is still there) is pinned structurally.
- *
- * Every filesystem assertion runs inside a `mkdtemp` sandbox. Nothing in this
- * file resolves, reads, or removes anything under the real `~/.config`,
- * `~/Library/Application Support`, or `%APPDATA%`.
- */
 import assert from "node:assert/strict";
 import {
   existsSync,
@@ -64,8 +49,6 @@ describe("ISS-5303: dashboardDbPath mirrors app.getPath('userData')", () => {
   });
 
   test("win32 treats an empty APPDATA as unset", () => {
-    // An empty string would otherwise join to a relative path and the script
-    // would delete a directory under the CWD.
     assert.equal(
       dashboardDbPath("win32", { APPDATA: "" }, FAKE_HOME),
       path.join(FAKE_HOME, "AppData", "Roaming", APP_NAME, DB_DIR)
@@ -87,13 +70,6 @@ describe("ISS-5303: dashboardDbPath mirrors app.getPath('userData')", () => {
   });
 
   test("XDG_CONFIG_HOME is IGNORED — the documented divergence", () => {
-    // Electron honours XDG_CONFIG_HOME, and so does
-    // `perf-prepare-dataset.mjs`'s `defaultSourceUserDataDir`. This script does
-    // not, so on a box that sets it the reset targets a directory the app never
-    // used and reports "nothing to do". ISS-5303 is a behaviour-preserving
-    // extraction, so the gap is pinned here rather than quietly closed:
-    // changing which directory a destructive script deletes needs its own
-    // ticket, and this assertion is what makes that change visible.
     assert.equal(
       dashboardDbPath(
         "linux",
@@ -128,9 +104,6 @@ describe("ISS-5303: removeAll wipes the database directory", () => {
 
   function seedDatabase(): string[] {
     mkdirSync(path.join(dbPath, "base"), { recursive: true });
-    // The store leaves SQLite sidecars beside its main file; a non-recursive
-    // unlink would strip the database and leave a -wal that the next launch
-    // replays into a half-restored state.
     const files = [
       path.join(dbPath, "agent-dashboard.db"),
       path.join(dbPath, "agent-dashboard.db-wal"),
@@ -156,9 +129,6 @@ describe("ISS-5303: removeAll wipes the database directory", () => {
   });
 
   test("leaves the rest of userData alone", () => {
-    // The wipe is scoped to the database directory. Settings, the gateway
-    // keypair and the log directory are siblings, and losing them would turn a
-    // data reset into a full re-onboarding.
     seedDatabase();
     const settings = path.join(userData, "settings.json");
     writeFileSync(settings, "{}");
@@ -170,8 +140,6 @@ describe("ISS-5303: removeAll wipes the database directory", () => {
   });
 
   test("a missing path is a no-op, not an error", () => {
-    // A machine that has never launched the app has nothing to wipe, and the
-    // reset has to stay idempotent.
     const absent = path.join(sandbox, "never-launched", DB_DIR);
 
     removeAll(absent, (message) => logged.push(message));
@@ -205,11 +173,6 @@ describe("ISS-5303: reset-dashboard-db.mjs is wired to the lib", () => {
   });
 
   test("keeps the app-is-running interlock in the entrypoint", () => {
-    // The script refuses to run while the desktop app holds 127.0.0.1:4820,
-    // because SQLite owns the data directory it is about to delete. That guard
-    // is deliberately NOT part of the extracted lib, and nothing in ISS-5303
-    // may weaken it — deleting it would make an extraction that was supposed to
-    // be behaviour-preserving into a data-corruption bug.
     const entrypoint = parseDesktopScript("reset-dashboard-db.mjs");
 
     assert.equal(

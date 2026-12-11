@@ -1,27 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * ISS-11147 — the retired register entries reach the SCREEN, not just a fold.
- *
- * `../../lib/__tests__/guided-onboarding-unwired-register.test.ts` proves each
- * retired field has a production producer that yields a value. tamsinb's review
- * caught what that leaves open: every probe there calls a fold function on
- * inputs the file builds, and none of them touches the host, so deleting
- * `members={members}` from `guided-onboarding-dialog-host.tsx` costs a field its
- * only route to the user and that suite stays green.
- *
- * This is the other end of the same claim. It renders the REAL shared host and
- * stubs only the reads below it — the roster query for `members.*`, the phase
- * snapshot for the run — so the host's own prop hop, the dialog's, and the
- * step's rendering are all production code. Delete the prop and the sentence
- * the roster produced stops appearing.
- *
- * `discovery.*` is covered here for the SHARED host's hop only. The desktop
- * host's `discovery={discovery.discovery}` is a second hop in `apps/desktop`
- * and is not reachable from this package, exactly as `account.email` is not;
- * the register test names both absences rather than implying coverage.
- */
-
 import { DataSyncLevel } from "@repo/api/src/types/data-sync-level";
 import type { GuidedOnboardingSnapshot } from "@repo/api/src/types/onboarding-guided";
 import {
@@ -63,22 +41,10 @@ const ANALYZED_SESSIONS = 17;
 const LOG_BYTES = 1_234_567;
 const REMAINING_MINUTES = 9;
 
-/**
- * Deliberate copies of the step's own words rather than imports of the strings
- * under test: importing them would let either wording pass. The numbers in them
- * are the folded roster's and the folded inventory's, so a host that stopped
- * handing the field down renders the claim-free copy instead and fails here.
- */
 const ROSTER_PITCH =
   "2 people at your company already use Closedloop. Invite anyone missing so your team can learn from the same playbook.";
 const CLAIM_FREE_PITCH =
   "Teams learn agentic coding faster together. Invite people you trust to compare workflows and share what works.";
-/**
- * The running-scan sentence, copied from the step rather than imported. It
- * renders only when BOTH `logBytes` and `sessionsFound` arrived — either one
- * missing takes the awaiting-scan copy instead — so its presence pins two of
- * the four retired `discovery.*` fields, and the count pins which value.
- */
 const DISCOVERY_SENTENCE = /We found .+ of logs across 41 local sessions\./;
 const AWAITING_SCAN =
   "Session counts, sizes, and the time estimate will appear here once the scan reports them. You can start using Closedloop in the meantime.";
@@ -90,7 +56,6 @@ const mockHostDeps = vi.hoisted(() => ({
   useGuidedOnboardingSnapshot: vi.fn(),
 }));
 
-// Behind `useDesktopAppRunning`: these suites mount the host with no provider.
 vi.mock("../../../compute/hooks/use-compute-targets", () => ({
   useComputeTargets: () => ({ data: undefined }),
 }));
@@ -111,9 +76,6 @@ vi.mock("../../hooks/use-onboarding-invite-team", () => ({
   }),
 }));
 
-// The ROSTER READ, not the fold above it: `useOnboardingOrganizationMembers`,
-// `foldOnboardingOrganizationMembers`, and the host's `members={members}` all
-// stay production code, which is the whole point of this file.
 vi.mock("../../../users/hooks/use-users", () => ({
   useCurrentUser: () => mockHostDeps.currentUser,
   useOrganizationUsers: () => mockHostDeps.organizationUsers,
@@ -159,12 +121,6 @@ describe("retired register fields, arrival on screen", () => {
     expect(screen.queryByText(CLAIM_FREE_PITCH)).toBeNull();
   });
 
-  /**
-   * The paired control for the case above. Without it, a host that stopped
-   * passing `members` would be indistinguishable from one whose roster read had
-   * not settled, and the absence assertion there would pass for the wrong
-   * reason — it reads the same locator this case proves can match.
-   */
   it("makes no roster claim while the read has not settled", () => {
     mockHostDeps.organizationUsers = { data: undefined, isError: false };
     mockHostDeps.useGuidedOnboardingSnapshot.mockReturnValue({
@@ -185,8 +141,6 @@ describe("retired register fields, arrival on screen", () => {
       isLoading: false,
     });
 
-    // Session Discovery is a DESKTOP-only phase, so the shared host must be
-    // mounted as the desktop shell mounts it or the run restores to Welcome.
     renderHost({
       desktopMode: true,
       discovery: measuredDiscovery(),
@@ -197,7 +151,6 @@ describe("retired register fields, arrival on screen", () => {
     expect(screen.queryByText(AWAITING_SCAN)).toBeNull();
   });
 
-  /** Same pairing: the locator above must be one an absent field can miss. */
   it("states no session count when the host hands down no discovery", () => {
     mockHostDeps.useGuidedOnboardingSnapshot.mockReturnValue({
       data: snapshotAt(OnboardingPhase.SessionDiscovery),
@@ -231,7 +184,6 @@ function renderHost(
   );
 }
 
-/** The production discovery fold over one host's measurements. */
 function measuredDiscovery() {
   return foldOnboardingSessionDiscovery({
     absent: [],
@@ -274,7 +226,6 @@ function snapshotAt(phase: OnboardingPhase): GuidedOnboardingSnapshot {
   };
 }
 
-/** A chain the machine could actually have walked to `phase`. */
 function historyTo(phase: OnboardingPhase): OnboardingPhase[] {
   if (phase === OnboardingPhase.InviteTeam) {
     return [OnboardingPhase.Welcome, OnboardingPhase.CreateOrganization];

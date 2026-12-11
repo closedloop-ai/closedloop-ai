@@ -55,12 +55,6 @@ export function installBranchIngestDb(overrides: {
   existingLink?: unknown;
   repos?: TestRepositoryAuthority[];
   pullRequestRepositories?: TestRepositoryAuthority[];
-  /**
-   * PLN-1775 M4: verified `github_observed_repository` rows — the fourth
-   * authority source, and the only one an org with no App installation can
-   * produce. The production query filters to `verified` rows carrying a
-   * provider id, so rows supplied here stand for ones that already passed it.
-   */
   observedRepositories?: TestRepositoryAuthority[];
   publicRepositories?: Array<{
     id: string;
@@ -72,21 +66,10 @@ export function installBranchIngestDb(overrides: {
     artifactId: string;
     repositoryId: string;
     branchName: string;
-    // Optional explicit stored repo full name. When omitted, the row's
-    // composite identity resolves `repositoryId` through the repo mock (below).
-    // Supply this directly to model cross-repo / same-branch-name rows whose
-    // identity the batched commit-lane read must keep distinct.
     repositoryFullName?: string;
   }>;
   installation?: { id: string } | null;
-  // Source artifact → project mapping used to resolve the session's project
-  // (attribution.sourceArtifactId). Present only in the create-path test.
   artifactProjects?: Array<{ id: string; projectId: string }>;
-  // ISS-4946: the persisted row's freshness watermark. Defaults to a value
-  // strictly OLDER than the synced session's `updatedAt`, so both PR lanes are
-  // ON by default and a test that does not care about freshness exercises the
-  // real write path. Pass `SESSION_UPDATED_AT` to opt into the equal-watermark
-  // tie, or a later date for a stale redelivery.
   storedSessionUpdatedAt?: Date;
 }): BranchIngestMocks {
   const artifactLinkUpsert = vi.fn().mockResolvedValue({});
@@ -145,11 +128,6 @@ export function installBranchIngestDb(overrides: {
   const artifactCreateMany = vi.fn().mockResolvedValue({ count: 1 });
   const branchCreateMany = vi.fn().mockResolvedValue({ count: 1 });
   const repoFullNameById = new Map(repos.map((r) => [r.id, r.fullName]));
-  // The stored composite identity of a branch row is its (repositoryFullName,
-  // branchName) pair — the real D2 unique key. A row may pin repositoryFullName
-  // directly (to model cross-repo cases) or resolve it from repositoryId via the
-  // repo mock. This is what a batched read genuinely selects; the mock must key
-  // on it (not echo the query) so a cross-repo attach is caught.
   const storedRepoFullName = (b: {
     repositoryId: string;
     repositoryFullName?: string;
@@ -158,8 +136,6 @@ export function installBranchIngestDb(overrides: {
     repoFullNameById.get(b.repositoryId) ??
     repos[0]?.fullName ??
     "";
-  // The single-row retry lane still resolves D2 through findFirst; inline
-  // branch and commit lanes use the scoped set read below.
   const branches = overrides.branches ?? [];
   const branchFindFirst = vi
     .fn()
@@ -168,14 +144,6 @@ export function installBranchIngestDb(overrides: {
       const match = branches.find((b) => b.branchName === branchName);
       return Promise.resolve(match ? { artifactId: match.artifactId } : null);
     });
-  // ISS-4440 commit lane: branches are now resolved in one batched findMany over
-  // the distinct (repo, branch) pairs. The mock matches each OR pair against the
-  // row's STORED composite identity (repo full name AND branch name) and returns
-  // the STORED identity — it never echoes the query. That is what lets a
-  // cross-repo attach (right branch name, wrong repo) fail the test instead of
-  // silently resolving. It also asserts the read stays org-scoped and that every
-  // OR pair carries the full composite key, so a regression to an unscoped or
-  // branch-name-only query is caught.
   const branchFindMany = vi.fn().mockImplementation(
     (args: {
       where?: {
@@ -184,9 +152,6 @@ export function installBranchIngestDb(overrides: {
       };
     }) => {
       const where = args?.where ?? {};
-      // Guard the scoped read shape so a regression to an unscoped or
-      // branch-name-only query fails the test (throwing rejects the mocked
-      // call, surfacing in the awaiting assertion).
       if (where.organizationId === undefined) {
         throw new Error("batched branch read must be org-scoped");
       }
@@ -222,16 +187,9 @@ export function installBranchIngestDb(overrides: {
     }
   );
   const artifactCreate = vi.fn().mockResolvedValue({ id: "created-branch-1" });
-  // PLN-1099 Phase 2b: the set-once/earliest-wins push-state stamp
-  // (`stampBranchFirstPush`) issues a guarded branchDetail.updateMany.
   const branchDetailUpdateMany = vi.fn().mockResolvedValue({ count: 1 });
   const sessionDetailUpdate = vi.fn().mockResolvedValue({});
 
-  // FEA-2731 commit lane: an in-memory CommitDetail delegate exercising the
-  // (org, repo, sha-prefix) findMany + createMany + update-by-id that
-  // `reconcileCommitsOnTx` uses. ISS-8145 batched that path, so the findMany
-  // understands the `OR` form a call carrying several distinct prefixes emits,
-  // and inserts arrive through `createMany` rather than one `create` per row.
   const commitRows: Record<string, unknown>[] = [];
   let commitSeq = 0;
   const commitDetailFindMany = vi.fn().mockImplementation(
@@ -307,13 +265,6 @@ export function installBranchIngestDb(overrides: {
     },
     slugCounter: buildSlugCounterMock(),
     sessionDetail: buildDefaultAgentSessionMocks({
-      // ISS-4946: `sessionUpdatedAt` is a non-null column that the upsert reads
-      // as its freshness watermark, so a persisted-row stub must carry it.
-      // The DEFAULT is deliberately older than the synced session's `updatedAt`
-      // (an ordinary in-order resync that advances the row), which puts both PR
-      // lanes ON. Defaulting to the equal watermark instead would silently make
-      // every PR-lane write conditional on the fixture happening to carry PR
-      // evidence — a new test could then assert nothing and still pass.
       findUnique: vi.fn().mockResolvedValue(
         withPersistedSessionArtifactId({
           metadata: null,
@@ -346,7 +297,6 @@ export function installBranchIngestDb(overrides: {
       upsert: artifactLinkUpsert,
     },
     agentSessionEvent: buildDefaultAgentSessionEventMocks(),
-    // ISS-12552: implementation evidence derivation reads and replaces these.
     agentSessionOperationEvidence: {
       deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
       createMany: vi.fn().mockResolvedValue({ count: 0 }),

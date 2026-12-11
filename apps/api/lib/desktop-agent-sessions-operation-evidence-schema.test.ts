@@ -1,17 +1,17 @@
-/**
- * ISS-12552: the desktop sync wire contract carries a
- * session's `operationEvidence`. DB-free, the ingress contract only, in both
- * version-skew directions: an older desktop omits it and claims nothing, and a
- * snapshot this API cannot parse is dropped to absent rather than rejecting
- * the session's sync.
- */
-import { AgentSessionSyncMode } from "@repo/api/src/types/agent-session";
+import {
+  AgentSessionSyncMode,
+  LEGACY_SESSION_SYNC_CHUNK_BUDGET,
+} from "@repo/api/src/types/agent-session";
 import { OperationKind } from "@repo/api/src/types/attribution-evidence";
 import {
   OperationClaimSource,
   ToolResultState,
 } from "@repo/api/src/types/operation-claims";
 import { describe, expect, it } from "vitest";
+import {
+  EvidencePartKind,
+  syncedEvidencePart,
+} from "@/app/agent-sessions/service/attribution/persist-operation-evidence-pages";
 import { parseDesktopAgentSessionsPayload } from "./desktop-agent-sessions-schema";
 
 const EVIDENCE = {
@@ -86,4 +86,60 @@ describe("desktop sync schema, operationEvidence (ISS-12552)", () => {
     expect(session.operationEvidence).toBeUndefined();
     expect(session.externalSessionId).toBe("sess-1");
   });
+});
+
+it("ISS-14798 the real ingress preserves an expanded continuation and its legacy coverage", () => {
+  const evidence = {
+    ...EVIDENCE,
+    page: { index: 100, total: 101 },
+    coverage: { ...EVIDENCE.coverage, claimsDroppedByCap: 7 },
+  };
+  const session = parseSession({
+    chunk: { index: 100, total: 101, operationEvidencePages: true },
+    operationEvidenceContinuation: evidence,
+  });
+  const part = syncedEvidencePart({
+    evidence: session.operationEvidence,
+    laterPage: session.operationEvidenceContinuation,
+    chunk: session.chunk,
+  });
+  expect(part?.kind).toBe(EvidencePartKind.LaterPage);
+  expect(part?.evidence.page).toEqual(evidence.page);
+  expect(part?.evidence.coverage.claimsDroppedByCap).toBe(7);
+});
+
+it("ISS-14798 an old chunk marker does not claim expanded evidence support", () => {
+  const session = parseSession({
+    chunk: { index: 100, total: 101 },
+    operationEvidenceContinuation: {
+      ...EVIDENCE,
+      page: { index: 100, total: 101 },
+    },
+  });
+  expect(
+    syncedEvidencePart({
+      evidence: session.operationEvidence,
+      laterPage: session.operationEvidenceContinuation,
+      chunk: session.chunk,
+    })
+  ).toBeNull();
+});
+
+it("ISS-15223 a chunk inside the legacy budget still claims its later page without the marker", () => {
+  const lastLegacyIndex = LEGACY_SESSION_SYNC_CHUNK_BUDGET - 1;
+  const session = parseSession({
+    chunk: { index: lastLegacyIndex, total: LEGACY_SESSION_SYNC_CHUNK_BUDGET },
+    operationEvidenceContinuation: {
+      ...EVIDENCE,
+      page: { index: lastLegacyIndex, total: LEGACY_SESSION_SYNC_CHUNK_BUDGET },
+    },
+  });
+  expect(session.chunk?.operationEvidencePages).toBeUndefined();
+  expect(
+    syncedEvidencePart({
+      evidence: session.operationEvidence,
+      laterPage: session.operationEvidenceContinuation,
+      chunk: session.chunk,
+    })?.kind
+  ).toBe(EvidencePartKind.LaterPage);
 });

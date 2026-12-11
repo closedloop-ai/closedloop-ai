@@ -21,9 +21,6 @@ afterEach(() => {
 const CSV = "Date,User\n2026-08-01,ada\n";
 
 describe("FEA-4217 — sessionsExportPath", () => {
-  // The export route parses `baseAgentSessionQuerySchema`, which is `.strict()`.
-  // A list-only key reaching it 400s the whole download, so what the builder
-  // DROPS is as load-bearing as what it keeps.
   it("keeps the window and the facets, and drops every list-only key", () => {
     const path = sessionsExportPath({
       endDate: "2026-08-08T00:00:00.000Z",
@@ -122,7 +119,6 @@ describe("FEA-4217 — useSessionsCsvExport", () => {
     act(() => result.current.exportCsv());
     expect(result.current.isExporting).toBe(true);
 
-    // A second click while the first read is still open must not issue another.
     act(() => result.current.exportCsv());
     expect(getText).toHaveBeenCalledTimes(1);
 

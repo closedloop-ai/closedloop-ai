@@ -20,6 +20,6 @@
     "@repo/vitest-config": "workspace:*",
     "@types/node": "^25.3.5",
     "typescript": "^7.0.2",
-    "vitest": "^5.0.2"
+    "vitest": "^5.0.5"
   }
 }

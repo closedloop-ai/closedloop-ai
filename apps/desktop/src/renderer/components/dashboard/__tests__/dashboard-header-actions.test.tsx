@@ -1,19 +1,3 @@
-/**
- * What the dashboard title row holds.
- *
- * ISS-10929 / ISS-10942 retired the `Local`/`Cloud` read-source pill, the `Tour`
- * control and the guest `Create account` offer from this row. The operator
- * restored the `SCOPE` toggle (2026-09-30), ruling that one a regression, so the
- * row is the range filter plus the scope toggle and nothing else.
- *
- * The three still-retired controls are asserted STRUCTURALLY rather than by
- * querying for each label. Those labels no longer exist as constants anywhere,
- * so an absence assertion holding its own copy of the words would match nothing
- * the moment one came back under a different wording — the exact regression this
- * file exists to catch. Naming the row's groups and its radios is satisfied by
- * one arrangement only, and every reinstated control fails it.
- */
-
 import { InsightsScope } from "@closedloop-ai/loops-api/insights";
 import {
   DASHBOARD_SCOPE_LABEL,
@@ -105,10 +89,6 @@ describe("DashboardHeaderActions", () => {
   it("renders no other control beside those two", () => {
     const { container } = renderRow({ scopeAvailable: true });
 
-    // The retired Tour and Create account controls were BUTTONS on this row,
-    // which the two radiogroups above admit none of. The row's whole text then
-    // covers what is not a radio: the read-source pill rendered text this
-    // leaves no room for.
     expect(
       container.querySelectorAll("button:not([role='radio'])")
     ).toHaveLength(0);

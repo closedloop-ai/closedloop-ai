@@ -2,7 +2,7 @@ import type { ArtifactActivityFeedResult } from "@repo/api/src/types/artifact-ac
 import { withDb } from "@repo/database";
 import { artifactActivityFeedService } from "@/app/documents/artifact-activity-feed-service";
 import { finalizeCloudBranchProductResponse } from "./branch-product-response-eligibility";
-import { branchHasCloudEligibility } from "./cloud-branch-eligibility";
+import { branchHasCloudEligibility } from "./branch-stored-gate-sql";
 
 type BranchActivityFeedInput = {
   organizationId: string;
@@ -11,7 +11,6 @@ type BranchActivityFeedInput = {
   limit?: number;
 };
 
-/** Read V1 edits only while the Branch remains Product-eligible. */
 export const branchActivityFeedService = {
   async listActivityFeed(
     input: BranchActivityFeedInput

@@ -8,24 +8,11 @@ import { runWithFeatureFlagRequestScope } from "./feature-flag-request-scope";
 import { evaluateServerFeatureFlagForDistinctId } from "./server-feature-flag-evaluation";
 import { DEV_MODE_SERVER_FLAG } from "./server-feature-flags";
 
-/** The signed-in caller, as an auth wrapper resolved it. */
 export type FeatureFlagRequestCaller = {
   clerkUserId: string | null | undefined;
   email: string | null | undefined;
 };
 
-/**
- * ISS-12048: runs an authenticated handler with the caller's Dev Tools
- * overrides in scope, and reports the flags it checked.
- *
- * Nothing happens unless the request carries the overrides header, which the
- * browser sends only while Dev Mode is on. Even then the header is a request,
- * never a claim the API trusts: the overrides apply only after the API verifies
- * Dev Mode for this caller itself, with the same two conditions web and Desktop
- * use (a staff email, and `dev-mode` enabled for them in PostHog). A caller who
- * fails that check gets exactly the live flags and no checked-keys header, so a
- * non-internal user can never unlock a flag or learn which flags a request read.
- */
 export async function runWithFeatureFlagOverrides<T extends Response>(
   request: Request,
   caller: FeatureFlagRequestCaller,
@@ -57,12 +44,6 @@ export async function runWithFeatureFlagOverrides<T extends Response>(
   return response;
 }
 
-/**
- * The parsed overrides when the caller is in Dev Mode by the API's own check,
- * else `null`. The `dev-mode` read goes through the ordinary evaluator, which
- * never applies an override to that one key, so the check cannot be
- * overridden by the header it is checking.
- */
 async function verifyOverrides(
   header: string,
   distinctId: string,

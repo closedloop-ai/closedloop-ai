@@ -9,17 +9,25 @@ import {
   type Document,
   type DocumentListPage,
   type DocumentWithProject,
+  SourceLinkedPlanOutcome,
   SourceLinkedPlanPolicy,
 } from "@repo/api/src/types/document";
-import { forbiddenAttachmentUploadResponse } from "@/app/documents/attachment-route-responses";
-import { isMcpAttachmentUploadEnabled } from "@/app/documents/attachment-upload-feature";
+import type {
+  ListPage,
+  ListPageGroups,
+} from "@repo/api/src/types/list-page-contract";
 import { documentListService } from "@/app/documents/document-list-service";
+import {
+  readListViewerCanPlace,
+  withViewerCanPlace,
+} from "@/app/documents/document-list-viewer-placement";
 import {
   documentService,
   type RecordCreatedArtifact,
 } from "@/app/documents/document-service";
 import { sourceLinkedPlanService } from "@/app/documents/source-linked-plan-service";
 import { captureArtifactCreation } from "@/lib/artifact-activity-capture";
+import { resolveArtifactSectionOrdering } from "@/lib/artifact-section-ordering";
 import { withAnyAuth } from "@/lib/auth/with-any-auth";
 import type { AuthContext } from "@/lib/auth/with-auth";
 import {
@@ -32,12 +40,14 @@ import {
   withOperationReceipt,
   withOperationReceipts,
 } from "@/lib/operation-receipts/operation-receipt-recorder";
+import { notificationActorKindForAuth } from "@/lib/ownership-notifications";
 import {
   badRequestResponse,
   errorResponse,
   notFoundResponse,
   successResponse,
 } from "@/lib/route-utils";
+import { captureCommittedArtifactCreate } from "./create-document-analytics";
 import {
   mapCreateDocumentFailure,
   mapSourceLinkedPlanCreateFailure,
@@ -45,83 +55,49 @@ import {
   shapeCreateDocumentResponse,
   shapeSourceLinkedPlanCreateResponse,
 } from "./create-document-route-helpers";
-import type { DocumentListArrayPage } from "./document-list-service";
 import {
-  readDocumentListInSnapshot,
-  requiresCustomFieldSnapshot,
-} from "./document-list-snapshot";
-import { findDocumentsQueryValidator } from "./validators";
+  DOCUMENT_LIST_PAGE_MODE_PARAM,
+  respondDocumentListKeyset,
+} from "./document-list-keyset-route";
+import { legacyCustomFieldSort } from "./document-list-legacy-request";
+import type { DocumentListQueryOptions } from "./document-list-options";
+import {
+  withResolvedDateWindow,
+  withResolvedGrouping,
+  withResolvedSort,
+} from "./document-list-query";
+import { readDocumentListQueryParams } from "./document-list-repeated-params";
+import type { DocumentListArrayPage } from "./document-list-service";
+import { findDocumentsQueryValidator } from "./document-list-validators";
+import {
+  documentStatusMutationPermissionsForAuth,
+  withListStatusMutationPermissions,
+} from "./document-status-mutation-capability";
 
-/**
- * GET /documents - List documents
- * Accepts API key authentication (sk_live_) or Clerk session authentication.
- *
- * Returns a bare `DocumentWithProject[]` by default. A caller that pages passes
- * `includeTotal=true` and gets a {@link DocumentListPage} envelope instead — the
- * page plus a real server-side total (ISS-4576). The default shape is unchanged
- * so existing consumers (Documents index, pickers, MCP, version-skewed API
- * clients) are unaffected.
- *
- * ISS-6941: the bare-array arm now ALSO states its continuation — total, whether
- * more rows exist, and the next offset — in response headers. The body is
- * untouched, so nothing that parses it can notice; what changes is that a caller
- * paging with `limit` + `offset` and no `includeTotal` can finally tell "that was
- * everything" from "the server capped me at `DOCUMENT_LIST_MAX_LIMIT`". An
- * unbounded read pays nothing for this (its own length is the total); only a
- * caller that actually asked to page pays the `count()`.
- *
- * FEA-1626 (epic FEA-908) added two OPT-IN narrowing dimensions that let a
- * client keep a power user's first paint bounded: `recencyDays=<n>` windows the
- * result to `updatedAt >= now - n days`, and `includeArchivedProjects=false`
- * drops artifacts whose parent project is `ARCHIVED`. Neither is a server-side
- * default: omitting a param means the long-standing full-history behavior, on
- * every arm. That polarity is required by the deploy boundary — `apps/app` and
- * this app ship independently, so a default applied here would narrow the
- * already-deployed old app's response before its feature flag could control it
- * (whitlockk review). Today the My Tasks board is the only caller that opts in, and
- * only behind `my-tasks-recency-window`.
- *
- * ISS-6778 adds a third, `status`, repeated once per value
- * (`?status=TODO&status=IN_PROGRESS`), and it is the one that makes the bound
- * above usable: until now the status question could only be asked AFTER the
- * rows arrived, so its answer was bounded by the page rather than by the
- * population — `symphony-nightly-apply` reported "no
- * TODO issues to sweep" against a project holding 25 of them, and the My Tasks
- * board spends its whole 500-row budget on rows it is about to discard. The
- * predicate is an `IN` on `Artifact.status` in the query, never a post-fetch
- * filter. Same opt-in polarity as its two siblings: omission narrows nothing.
- */
 export const GET = withAnyAuth<
-  DocumentWithProject[] | DocumentListPage,
+  | DocumentWithProject[]
+  | DocumentListPage
+  | ListPage<DocumentWithProject>
+  | ListPageGroups,
   "/documents"
->(async ({ user }, request) => {
+>(async (auth, request) => {
+  const { user } = auth;
   try {
     const searchParams = request.nextUrl.searchParams;
+    const statusPermissions = documentStatusMutationPermissionsForAuth(auth);
 
-    // Convert searchParams to plain object for validation
-    const queryParams: Record<string, unknown> = Object.fromEntries(
-      searchParams.entries()
+    if (searchParams.has(DOCUMENT_LIST_PAGE_MODE_PARAM)) {
+      return await respondDocumentListKeyset(
+        user,
+        searchParams,
+        statusPermissions,
+        () => readListViewerCanPlace(auth)
+      );
+    }
+
+    const parseResult = findDocumentsQueryValidator.safeParse(
+      readDocumentListQueryParams(searchParams)
     );
-
-    // ISS-6778: `status` is REPEATED (`?status=TODO&status=IN_PROGRESS`), the
-    // shape `apps/api/AGENTS.md` requires of a new multi-value parameter and the
-    // one `/search` already uses for `types`. `Object.fromEntries` above keeps
-    // only the LAST occurrence of a key, so reading `status` from it would
-    // answer `?status=TODO&status=DONE` with DONE alone — a filter the caller
-    // asked for, dropped without a word. That is the same silent no-op an empty
-    // element is rejected to prevent, so every occurrence is read here, at the
-    // boundary where the repetition still exists (tamsinb, whitlockk review).
-    const statusValues = searchParams.getAll("status");
-    if (statusValues.length > 0) {
-      queryParams.status = statusValues;
-    }
-    const typeValues = searchParams.getAll("types");
-    if (typeValues.length > 0) {
-      queryParams.types = typeValues;
-    }
-
-    // Validate query parameters
-    const parseResult = findDocumentsQueryValidator.safeParse(queryParams);
 
     if (!parseResult.success) {
       return badRequestResponse(
@@ -139,69 +115,66 @@ export const GET = withAnyAuth<
       resolvedProjectId = pId;
     }
 
-    // ISS-7211: the custom-field facets and sort resolve INSIDE the list read's
-    // `RepeatableRead` snapshot, alongside the page, the honest-total `count()`,
-    // and the value hydration. Resolving them first — as this route originally
-    // did — left the page and total agreeing with each other but drawn from ids
-    // older than the values rendered onto the rows, so an edit landing in that
-    // window returned a row contradicting the filter the user applied (whitlockk).
-    // A refusal is the server-side capability gate: `isSortable` /
-    // `isSearchable` are enforced against the stored field definition, not
-    // merely hidden in the toolbar.
     const {
       customFieldSortId,
       customFieldSortDir,
       customFieldFilters,
       ...listQuery
     } = restQuery;
-    const customFieldParams = {
-      customFieldSortId,
-      customFieldSortDir,
-      customFieldFilters,
-    };
-    const findOptions = {
+    const resolved = withResolvedGrouping(
+      withResolvedSort(withResolvedDateWindow(listQuery))
+    );
+    const sectionOrdering = requiresSectionOrdering(resolved)
+      ? await resolveArtifactSectionOrdering({
+          clerkUserId: user.clerkId,
+          userId: user.id,
+        })
+      : undefined;
+    const findOptions: DocumentListQueryOptions = {
       organizationId: user.organizationId,
       projectId: resolvedProjectId,
-      ...listQuery,
+      sectionOrdering,
+      viewerUserId: user.id,
+      ...resolved,
+      ...(customFieldFilters ? { customFieldFilters } : {}),
+      customFieldSort: legacyCustomFieldSort(
+        customFieldSortId,
+        customFieldSortDir
+      ),
     };
 
-    if (!requiresCustomFieldSnapshot(customFieldParams)) {
-      if (includeTotal) {
-        return successResponse(
-          await documentListService.findPageWithCustomFields(findOptions)
-        );
-      }
-      return arrayResponse(
-        await documentListService.findArrayWithContinuation(findOptions)
-      );
-    }
-
-    // Branched on the response arm rather than resolved into one union and cast
-    // apart afterwards: the two arms return different shapes and only one of
-    // them carries headers, so a single read typed as the union would need an
-    // `as` at every use.
     if (includeTotal) {
-      const paged = await readDocumentListInSnapshot<DocumentListPage>(
-        findOptions,
-        customFieldParams,
-        (options, now) => documentListService.readPageInSnapshot(options, now)
-      );
+      const paged =
+        await documentListService.findPageWithCustomFields(findOptions);
       if (!paged.ok) {
         return badRequestResponse(paged.error);
       }
-      return successResponse(paged.value);
+      const page = withListStatusMutationPermissions(
+        paged.value,
+        statusPermissions
+      );
+      return successResponse({
+        ...page,
+        items: await withViewerCanPlace(page.items, () =>
+          readListViewerCanPlace(auth)
+        ),
+      });
     }
-
-    const result = await readDocumentListInSnapshot<DocumentListArrayPage>(
-      findOptions,
-      customFieldParams,
-      (options, now) =>
-        documentListService.readArrayWithContinuationInSnapshot(options, now)
-    );
+    const result =
+      await documentListService.findArrayWithContinuation(findOptions);
     if (!result.ok) {
       return badRequestResponse(result.error);
     }
-    return arrayResponse(result.value);
+    const listed = withListStatusMutationPermissions(
+      result.value,
+      statusPermissions
+    );
+    return arrayResponse({
+      ...listed,
+      items: await withViewerCanPlace(listed.items, () =>
+        readListViewerCanPlace(auth)
+      ),
+    });
   } catch (error) {
     return errorResponse("Failed to fetch documents", error);
   }
@@ -230,12 +203,6 @@ export const POST = withAnyAuth<CreateDocumentResponse, "/documents">(
   { requiredScopes: ["write"] }
 );
 
-/**
- * The bare-array response plus its ISS-6941 continuation headers.
- *
- * One place so the two arms that produce an array — the plain read and the
- * custom-field snapshot read — cannot ship different header sets.
- */
 function arrayResponse(page: DocumentListArrayPage) {
   return successResponse<DocumentWithProject[] | DocumentListPage>(page.items, {
     headers: buildDocumentListContinuationHeaders(page.continuation),
@@ -272,22 +239,27 @@ async function handleSourceLinkedPlanCreate(
       sourceLinkedPlanPolicy: SourceLinkedPlanPolicy.ReuseOrCreate,
     },
     creationReceipt(auth, receipts),
-    // Both receipts are written inside the service's own transaction
-    // (ISS-10993, ISS-12552). A reused plan wrote nothing, so its operation
-    // receipt is a no-op on the plan it returned.
     receipts.whenRecording((tx, reused) =>
       receipts.record(tx, {
         operationKind: OperationKind.Create,
         outcome: OperationReceiptOutcome.NoOp,
         targetArtifactId: reused.id,
       })
-    )
+    ),
+    notificationActorKindForAuth(auth.authMethod)
   );
   if (!result.ok) {
     return mapSourceLinkedPlanCreateFailure(result.error);
   }
 
-  recordRequestArtifact(result.value.document);
+  if (
+    result.value.sourceLinkedPlanResult.outcome ===
+    SourceLinkedPlanOutcome.Created
+  ) {
+    recordCreatedDocument(result.value.document, auth);
+  } else {
+    recordRequestArtifact(result.value.document);
+  }
   return successResponse(
     withOperationReceipt(
       shapeSourceLinkedPlanCreateResponse(result.value),
@@ -318,16 +290,6 @@ async function handleNormalDocumentCreate(
   };
   const hasInlineImages = inlineImages.length > 0;
   const recordCreated = creationReceipt(auth, receipts);
-  if (
-    hasInlineImages &&
-    auth.authMethod === "api_key" &&
-    !(await isMcpAttachmentUploadEnabled({
-      clerkUserId: auth.clerkUserId,
-      userId: auth.user.id,
-    }))
-  ) {
-    return forbiddenAttachmentUploadResponse();
-  }
 
   if (hasInlineImages) {
     const result = await documentService.createWithInlineImages(
@@ -335,12 +297,13 @@ async function handleNormalDocumentCreate(
       auth.user.id,
       createInput,
       inlineImages,
-      recordCreated
+      recordCreated,
+      notificationActorKindForAuth(auth.authMethod)
     );
     if (!result.ok) {
       return mapCreateDocumentFailure(result.error);
     }
-    recordCreatedDocument(result.value.document);
+    recordCreatedDocument(result.value.document, auth);
     return successResponse(
       withOperationReceipt(
         shapeCreateDocumentResponse(result.value.document, result.value),
@@ -353,13 +316,15 @@ async function handleNormalDocumentCreate(
     auth.user.organizationId,
     auth.user.id,
     createInput,
-    recordCreated
+    recordCreated,
+    undefined,
+    notificationActorKindForAuth(auth.authMethod)
   );
   if (!document) {
     return badRequestResponse("Failed to create document");
   }
 
-  recordCreatedDocument(document);
+  recordCreatedDocument(document, auth);
   return successResponse(withOperationReceipt(document, receipts));
 }
 
@@ -367,8 +332,6 @@ async function resolveCreateProjectId(
   auth: CreateDocumentRouteAuth,
   body: CreateDocumentRequestBody
 ) {
-  // A DOC or TEMPLATE may omit `projectId` (FEA-4345); resolve one only when
-  // the body supplies it. The create validator refuses one on a TEMPLATE.
   if (!body.projectId) {
     return undefined;
   }
@@ -393,14 +356,12 @@ async function resolveCreateSourceId(
   return sourceId ?? notFoundResponse("Source artifact");
 }
 
-function recordCreatedDocument(document: Document): void {
-  // ISS-7224: stamp the CREATED row, so a create is counted under the type the
-  // artifact actually has. Both plain and inline-image creates stamp.
-  //
-  // The activity receipt is NOT here (ISS-10993): the store writes it on the
-  // artifact row's own transaction, from the `activityActor` this route hands
-  // `documentService.create`.
+function recordCreatedDocument(
+  document: Document,
+  auth: CreateDocumentRouteAuth
+): void {
   recordRequestArtifact(document);
+  captureCommittedArtifactCreate(document, auth.user.id, auth.authMethod);
 }
 
 type CreateDocumentRouteAuth = Pick<
@@ -408,16 +369,10 @@ type CreateDocumentRouteAuth = Pick<
   "authMethod" | "clerkUserId" | "user"
 >;
 
-/**
- * The activity receipt for a newly created artifact, written on the create's own
- * transaction (ISS-10993) so a receipt that cannot be persisted refuses the
- * create instead of leaving the feed with no row to start from.
- */
 function creationReceipt(
   auth: CreateDocumentRouteAuth,
   receipts: OperationReceiptRecorder
 ): RecordCreatedArtifact {
-  // ISS-12552: the operation receipt commits with the create it describes.
   const recordReceipt = receipts.whenRecording<Document>((tx, created) =>
     receipts.record(tx, {
       operationKind: OperationKind.Create,
@@ -437,4 +392,8 @@ function creationReceipt(
     });
     await recordReceipt?.(tx, created);
   };
+}
+
+function requiresSectionOrdering(resolved: { groupBy?: unknown }): boolean {
+  return resolved.groupBy !== undefined;
 }

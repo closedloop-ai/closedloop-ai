@@ -33,7 +33,6 @@ import {
 import { deterministicUuid } from "../../helpers";
 import { BASELINE_ORG_ID } from "./baseline-org";
 import {
-  artifactEvaluationRow,
   artifactRow,
   commentRow,
   customFieldRow,
@@ -48,7 +47,7 @@ const KEY_TOKEN_SEPARATOR_PATTERN = /_/g;
 const ORG_SLUG_PREFIX_LENGTH = 8;
 
 /** A sampled `artifact.findMany` row as the guard selects it. */
-export type SeedArtifactRow = { id: string; slug: string };
+export type SeedArtifactRow = { id: string; slug: string | null };
 
 export type OrgGuardPrismaMock = DeepMockProxy<PrismaClient>;
 
@@ -127,7 +126,7 @@ export function buildSeedOwnedOrgMock(): OrgGuardPrismaMock {
       slug: "default",
     }),
   ]);
-  prisma.artifact.count.mockResolvedValue(4);
+  prisma.artifact.count.mockResolvedValue(seedArtifactRows().length);
   prisma.artifact.findMany.mockResolvedValue(
     seedArtifactRows().map(artifactRow)
   );
@@ -160,13 +159,6 @@ export function buildSeedOwnedOrgMock(): OrgGuardPrismaMock {
     customFieldRow({
       id: deterministicUuid(`custom-field:${BASELINE_ORG_ID}:notes`),
       name: "Notes",
-    }),
-  ]);
-  prisma.artifactEvaluation.count.mockResolvedValue(1);
-  prisma.artifactEvaluation.findMany.mockResolvedValue([
-    artifactEvaluationRow({
-      id: deterministicUuid(`artifact-evaluation:${BASELINE_ORG_ID}:plan`),
-      reportId: `seed-report-plan-${BASELINE_ORG_ID}`,
     }),
   ]);
 
@@ -252,8 +244,18 @@ export function seedSessionArtifactRow(): SeedArtifactRow {
   };
 }
 
+/** The seed's STORYBOOK_STORY row, which, like every story, has no slug. */
+export function seedStorybookStoryArtifactRow(): SeedArtifactRow {
+  return {
+    id: deterministicUuid(
+      `artifact:storybook-story:${BASELINE_ORG_ID}:seed-story`
+    ),
+    slug: null,
+  };
+}
+
 /**
- * The four artifact rows `buildSeedOwnedOrgMock` presents. Uses a status that
+ * The five artifact rows `buildSeedOwnedOrgMock` presents. Uses a status that
  * carries an underscore (`IN_REVIEW`) so the fixture exercises the slug's
  * `_`→`-` substitution rather than only single-word statuses.
  */
@@ -263,6 +265,7 @@ export function seedArtifactRows(): SeedArtifactRow[] {
     seedBranchArtifactRow(),
     seedDeploymentArtifactRow(),
     seedSessionArtifactRow(),
+    seedStorybookStoryArtifactRow(),
   ];
 }
 
@@ -279,12 +282,9 @@ function createGuardPrismaMock(): OrgGuardPrismaMock {
   prisma.team.findMany.mockResolvedValue([]);
   prisma.artifact.count.mockResolvedValue(0);
   prisma.artifact.findMany.mockResolvedValue([]);
-  prisma.loop.count.mockResolvedValue(0);
   prisma.comment.count.mockResolvedValue(0);
   prisma.comment.findMany.mockResolvedValue([]);
   prisma.customField.count.mockResolvedValue(0);
   prisma.customField.findMany.mockResolvedValue([]);
-  prisma.artifactEvaluation.count.mockResolvedValue(0);
-  prisma.artifactEvaluation.findMany.mockResolvedValue([]);
   return prisma;
 }

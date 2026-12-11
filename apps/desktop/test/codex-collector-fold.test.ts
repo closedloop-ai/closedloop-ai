@@ -1,14 +1,3 @@
-/**
- * @file codex-collector-fold.test.ts
- * @description Behavioral coverage for the Codex descendant fold
- * (`codex-collector.ts`). Scope split from `collectors-parsers.test.ts`
- * (grandfathered shrink-only): that suite owns the happy-path fold, this one
- * owns the edges — drops, linkage-cache validation and pruning, the lazy graph
- * build, fork provenance, and the parse-quality and `last_token_usage` folds.
- * The shared per-model token merge those folds call lives in its own owner,
- * `merge-tokens-by-model.test.ts`. Every fixture is synthetic; nothing here
- * reads `packages/golden-sessions`.
- */
 import assert from "node:assert/strict";
 import { appendFileSync } from "node:fs";
 import path from "node:path";
@@ -79,7 +68,6 @@ function counts(
   };
 }
 
-/** Build a collector over an explicit source list rooted at `root`. */
 function collectorOver(
   root: string,
   sources: string[],
@@ -93,12 +81,10 @@ function collectorOver(
   });
 }
 
-/** Token totals the fixtures use unless a test asserts on specific numbers. */
 const PARENT_TOTALS = { input: 100, cached: 0, output: 10 };
 const CHILD_TOTALS = { input: 50, cached: 0, output: 5 };
 const CHILD_TIMESTAMP = "2026-06-24T10:01:00.000Z";
 
-/** A root rollout with one cumulative `token_count`, written under `root`. */
 function writeParent(
   root: string,
   totals = PARENT_TOTALS,
@@ -111,7 +97,6 @@ function writeParent(
   );
 }
 
-/** A depth-1 subagent rollout of {@link writeParent}, written under `root`. */
 function writeChild(
   root: string,
   lines: unknown[],
@@ -120,12 +105,10 @@ function writeChild(
   return writeCodexCollectorRollout(root, CODEX_CHILD_UUID, lines, prefix);
 }
 
-/** The `session_meta` of a depth-1 subagent rollout of the parent. */
 function childMeta(timestamp = CHILD_TIMESTAMP): unknown {
   return codexSubagentMeta(timestamp, CODEX_CHILD_UUID, CODEX_PARENT_UUID, 1);
 }
 
-/** The `minimalCodexRollout` lines for a depth-1 subagent of the parent. */
 function childLines(
   timestamp = CHILD_TIMESTAMP,
   totals = CHILD_TOTALS,
@@ -152,8 +135,6 @@ describe("Codex descendant fold — token projections", () => {
       codexTokenCount("2026-06-24T10:00:10.000Z", 1000, 400, 100),
       codexTokenCount("2026-06-24T10:00:20.000Z", 1400, 400, 150),
     ]);
-    // The child ran BEFORE the root's own turns. A time-ordered merge would
-    // interleave it first; the fold appends instead.
     const childPath = writeChild(
       root,
       childLines("2026-06-24T09:50:00.000Z", {
@@ -176,17 +157,14 @@ describe("Codex descendant fold — token projections", () => {
       ],
       "the folded child's record is appended last despite being the oldest"
     );
-    // The documented trap: `.at(-1)` is the child's OLDEST record, not the latest.
     assert.ok(
       new Date(parent.tokenSeries.at(-1)?.timestamp ?? 0).getTime() <
         new Date(parent.tokenSeries[0]?.timestamp ?? 0).getTime()
     );
-    // Token attribution: only the folded records carry the subagent stamp.
     assert.deepEqual(
       parent.tokenSeries.map((record) => record.subagentId),
       [undefined, undefined, CODEX_CHILD_UUID]
     );
-    // ...and the subagent row is backed by the SAME record objects.
     assert.equal(
       parent.subagents?.[0].tokenSeries?.[0],
       parent.tokenSeries.at(-1)
@@ -196,8 +174,6 @@ describe("Codex descendant fold — token projections", () => {
   test("collapses a model-less child to one inferred gpt-5-codex key and propagates the flag to the root", async () => {
     const root = makeTempDir("codex-fold-inferred-");
     const parentPath = writeParent(root);
-    // No `turn_context` anywhere in the child: the parser has no model to
-    // attribute to, so it falls back to gpt-5-codex flagged `inferred`.
     const childPath = writeChild(root, [
       childMeta(),
       codexUser("2026-06-24T10:01:00.000Z"),
@@ -214,8 +190,6 @@ describe("Codex descendant fold — token projections", () => {
       parent.subagents?.[0].tokensByModel?.[CODEX_FALLBACK_MODEL],
       counts(50, 5, 0, 0, true)
     );
-    // The root's own totals were NOT inferred; the merge must still mark the
-    // combined key, because part of its spend is a guessed attribution.
     assert.deepEqual(
       parent.tokensByModel[CODEX_FALLBACK_MODEL],
       counts(150, 15, 0, 0, true)
@@ -301,8 +275,6 @@ describe("Codex descendant fold — drops", () => {
   test("drops a child rollout with no usable timestamp, leaving the root's totals untouched", async () => {
     const root = makeTempDir("codex-drop-no-ts-");
     const parentPath = writeParent(root);
-    // Discoverable as a descendant (the session_meta linkage is read off the
-    // first line), but the parser rejects it: not one record carries a timestamp.
     const childPath = writeChild(root, [
       {
         type: "session_meta",
@@ -383,9 +355,6 @@ describe("Codex descendant fold — provenance and quality", () => {
   test("stamps fork provenance and falls back to a generated name for an unnamed fork", async () => {
     const root = makeTempDir("codex-fold-fork-meta-");
     const parentPath = writeParent(root);
-    // A fork/resume rollout: `forked_from_id` with NO subagent block, so it has
-    // no thread parent, no nickname and no role. `cwd` is omitted too, so the
-    // parser derives no session name either and the fallback chain runs out.
     const forkPath = writeCodexCollectorRollout(
       root,
       CODEX_FORK_UUID,
@@ -415,22 +384,12 @@ describe("Codex descendant fold — provenance and quality", () => {
     const fork = parent.subagents?.[0];
     assert.equal(fork?.id, CODEX_FORK_UUID);
     assert.equal(fork?.type, null, "no agent_role on a fork rollout");
-    // The name chain is `agentNickname ?? agentRole ?? parsedChild.name ??
-    // "Codex subagent <id8>"`. With no nickname, no role and no cwd it lands on
-    // the PARSER's own synthesized name.
-    // NOTE (suspected dead branch, asserting current behavior): the parser
-    // always names a session it returns — `parse-codex.ts` falls back to
-    // `Codex Session <id8>` when `cwd` is absent — so the collector's trailing
-    // `Codex subagent <id8>` arm looks unreachable for any child that parses at
-    // all. Left as-is; this test pins the label users actually see.
     assert.equal(fork?.name, `Codex Session ${CODEX_FORK_UUID.slice(0, 8)}`);
     assert.deepEqual(fork?.metadata, {
       codexDepth: null,
       codexParentThreadId: null,
       codexForkedFromId: CODEX_PARENT_UUID,
     });
-    // The fork's effective parent IS the root, which normalizes to the root
-    // itself — recorded as a top-level subagent, not a child of one.
     assert.equal(fork?.parentId, null);
   });
 
@@ -440,13 +399,9 @@ describe("Codex descendant fold — provenance and quality", () => {
     const childPath = writeChild(root, [
       childMeta(),
       codexTurn("2026-06-24T10:01:00.000Z"),
-      // A valid-JSON record the classifier cannot route anywhere.
       { timestamp: "2026-06-24T10:01:01.000Z", surprise: "unroutable" },
-      // An MCP completion naming a call_id no `begin` ever opened: orphaned.
       codexMcpToolCallEnd("2026-06-24T10:01:02.000Z", { ok: true }, "call-404"),
-      // An identifier-free completion: correlated positionally, i.e. ambiguous.
       codexMcpToolCallEnd("2026-06-24T10:01:03.000Z", { ok: true }),
-      // A present-but-malformed in-band rate_limits block.
       codexTokenCount("2026-06-24T10:01:04.000Z", 50, 0, 5, {
         rateLimits: "not-an-object",
       }),
@@ -474,18 +429,10 @@ describe("Codex descendant fold — provenance and quality", () => {
     );
   });
 
-  // ISS-6336 (whitlockk review): `mergeParseQuality` re-derived the child fold
-  // instead of reusing the canonical one, and got both halves wrong — it summed
-  // the child's `malformedLines` RAW, counting its benign live-write truncation
-  // as corruption, and OR-ed `truncatedFinalLine` onto a parent whose own final
-  // line was fine. A healthy multi-rollout session therefore reported
-  // `session_parse_degraded`, which is a health counter firing on health.
   test("a descendant rollout's benign trailing truncation is not corruption (ISS-6336)", async () => {
     const root = makeTempDir("codex-fold-quality-truncated-");
     const parentPath = writeParent(root);
     const childPath = writeChild(root, childLines());
-    // Append a raw truncated line — `writeChild` JSON-stringifies every element,
-    // so a malformed line cannot be expressed through it.
     appendFileSync(
       childPath,
       '{"timestamp":"2026-06-24T10:01:09.000Z","payload":{"type":"even',
@@ -512,26 +459,10 @@ describe("Codex descendant fold — provenance and quality", () => {
     assert.deepEqual(parseQualityIngestFailures(parent.parseQuality), []);
   });
 
-  /**
-   * ISS-12036: the fold ATTRIBUTES what it adds, so a degraded multi-rollout
-   * Codex session says which writer lost the lines.
-   *
-   * The three shares — the root's own transcript, folded children, folded
-   * descendant rollouts — sum back to the corrupt-line count exactly, which is
-   * what lets `parseDegradedSite` derive the root's share as the remainder
-   * rather than carry a fourth counter that could disagree with the total.
-   *
-   * MUTATION: drop the `foldedDescendantMalformedLines` term from
-   * `mergeParseQuality` and the site falls through to `main_transcript`,
-   * blaming the root for a descendant's corruption.
-   */
   test("a descendant rollout's MID-FILE corruption is attributed to the fold (ISS-12036)", async () => {
     const root = makeTempDir("codex-fold-quality-attributed-");
     const parentPath = writeParent(root);
     const childPath = writeChild(root, childLines());
-    // A corrupt line in the MIDDLE of the child, followed by a well-formed one,
-    // so it is genuine corruption rather than the benign trailing truncation the
-    // sibling case above covers.
     appendFileSync(
       childPath,
       '{"timestamp":"2026-06-24T10:01:09.000Z","payload":{"type":"even\n',
@@ -579,8 +510,6 @@ describe("Codex descendant fold — provenance and quality", () => {
     const [parent] = await collector.parse(parentPath);
 
     assert.equal(parent.subagents?.length, 1);
-    // Exact shape, so an accidentally-emitted zero counter fails here: the
-    // optional keys must be ABSENT on a clean merge, not present as 0.
     assert.deepEqual(parent.parseQuality, {
       totalLines: 10,
       malformedLines: 0,
@@ -607,11 +536,6 @@ describe("foldCodexDescendants (direct)", () => {
   });
 });
 
-/**
- * A rollout that trips the parser's burst guard: >= 20 records inside the 5s
- * detection window, which the parser rejects wholesale (it is a replay, not
- * real work).
- */
 function burstRolloutLines(
   id: string = CODEX_CHILD_UUID,
   parentThreadId: string | null = CODEX_PARENT_UUID

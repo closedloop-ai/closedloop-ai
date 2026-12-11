@@ -22,7 +22,6 @@ export type BranchSyncStartResult =
       throttleReason: BranchViewSyncThrottleReason;
     };
 
-/** Parse persisted branch-sync status strings before using them as contracts. */
 export function parseBranchSyncStatus(
   value: string | null | undefined
 ): BranchSyncStatus | null {
@@ -36,11 +35,6 @@ function isBranchSyncStatus(value: string): value is BranchSyncStatus {
   return BRANCH_SYNC_STATUS_VALUES.has(value);
 }
 
-/**
- * Acquire the branch-level sync throttle used by Branch View refreshes before
- * any provider work starts. A throttled result means callers must avoid all
- * downstream GitHub calls for this user-initiated sync.
- */
 export async function startBranchSync(input: {
   organizationId: string;
   branchArtifactId: string;
@@ -176,10 +170,6 @@ export async function startBranchSync(input: {
   return { throttled: false, fileCount: 0, patchBytes: 0 };
 }
 
-/**
- * Settle a successful branch sync attempt without overwriting a newer attempt
- * that may have superseded the acquired `startedAt` token.
- */
 export async function markBranchSyncCompleted(input: {
   organizationId: string;
   branchArtifactId: string;
@@ -205,11 +195,6 @@ export async function markBranchSyncCompleted(input: {
   return { updated: updated.count > 0 };
 }
 
-/**
- * Mark the full Branch View sync failed without overwriting file-cache fields.
- * When `startedAt` is supplied, settlement is scoped to that acquired attempt
- * so stale workers cannot overwrite a newer terminal sync outcome.
- */
 export async function markBranchSyncFailed(input: {
   organizationId: string;
   branchArtifactId: string;
@@ -242,10 +227,6 @@ export async function markBranchSyncFailed(input: {
   return { updated: updated.count > 0 };
 }
 
-/**
- * Settle a provider-throttled branch sync attempt without overwriting a newer
- * attempt that may have superseded the acquired `startedAt` token.
- */
 export async function markBranchSyncProviderRateLimited(input: {
   organizationId: string;
   branchArtifactId: string;

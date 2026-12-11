@@ -1,8 +1,3 @@
-/**
- * ISS-11212 (PLN-2122 Step 3, acceptance criterion 7): `applyExternal`'s
- * ordering and terminal-delete rules, its sync state, review summaries, anchors
- * and organization scoping, against a real Postgres.
- */
 import {
   CodeCommentSide,
   CommentAnchorState,
@@ -328,9 +323,6 @@ describeIfDb(
           scope,
           reviewThreadEvent(81, { line: 10, originalLine: 10 })
         );
-        // The service's rule (decision 7) calls a comment with no line
-        // OUTDATED only when it has an original line, so this move stays
-        // ANCHORED.
         await outcome(
           scope,
           reviewThreadEvent(81, { line: null, originalLine: null })
@@ -358,8 +350,6 @@ describeIfDb("applyExternal — organization scoping", () => {
       const orgB = await seed();
       await outcome(orgB, issueCommentEvent(1, { bodyMarkdown: "org B" }));
 
-      // A comment's external id is unique across organizations, so org A's
-      // write of the same id is refused and its delete finds nothing to delete.
       expect(
         await outcome(
           orgA,

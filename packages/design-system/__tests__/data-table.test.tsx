@@ -10,22 +10,6 @@ const CONSTANT_PATTERN = /Constant/;
 const NAME_PATTERN = /Name/;
 const COUNT_PATTERN = /Count/;
 
-/**
- * ISS-7349. `DataTable` is a table primitive: it owns search,
- * sort, filter, pagination, opt-in column collapse, and row navigation, all as
- * internal state. The story sweep mounts it with one dataset and reads the
- * default page, so what it never reaches is every state the user creates —
- * a search that matches nothing, a filter that empties the page, a sort
- * reversed by clicking the same header twice, a page-size change that must
- * reset the page.
- *
- * The two contracts worth naming: the empty state must survive a search or
- * filter that eliminates every row (an empty table body that renders nothing at
- * all reads as broken), and the ACTIVE SORT COLUMN is never collapsed —
- * dropping the header that reverses the sort would strand the user with no way
- * back.
- */
-
 type Row = {
   id: string;
   name: string;
@@ -78,7 +62,6 @@ const COLUMNS: Column<Row>[] = [
   { header: "Count", key: "count", sortable: true },
 ];
 
-/** Body row order, by the first cell's text. */
 function renderedNames(): string[] {
   const [, ...bodyRows] = screen.getAllByRole("row");
   return bodyRows.map(
@@ -86,12 +69,6 @@ function renderedNames(): string[] {
   );
 }
 
-/**
- * Open one of the toolbar's Radix selects and commit a choice. A plain click on
- * the trigger does not open a Radix select — it listens on pointerdown — so a
- * test that "changes the filter" by clicking asserts against a menu that never
- * opened and passes on the untouched initial value.
- */
 function chooseOption(triggerLabel: string, optionName: string): void {
   const trigger = screen.getByLabelText(triggerLabel);
   fireEvent.pointerDown(trigger, {
@@ -181,7 +158,6 @@ describe("DataTable search", () => {
   });
 
   it("falls to the empty state when the search matches nothing", () => {
-    // The state a user actually creates, and the one a story never renders.
     render(<DataTable columns={COLUMNS} data={ROWS} searchKey="name" />);
 
     fireEvent.change(screen.getByRole("textbox"), {
@@ -193,9 +169,6 @@ describe("DataTable search", () => {
   });
 
   it("matches nothing when the search key holds a non-string value", () => {
-    // The filter returns false for a non-string cell rather than coercing, so a
-    // numeric column cannot be searched at all. Pins current behavior; it looks
-    // odd because the search box is offered regardless of the key's type.
     render(<DataTable columns={COLUMNS} data={ROWS} searchKey="count" />);
 
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "3" } });
@@ -269,19 +242,14 @@ describe("DataTable column sorting", () => {
       />
     );
 
-    // The first sortOption is the initial state, so this renders the asc branch.
     expect(renderedNames()).toEqual(["Beta", "Gamma", "Alpha"]);
 
-    // Then DRIVE the dropdown. Asserting only the initial order left the desc
-    // branch — and `onValueChange` itself — deletable with this test green.
     chooseOption("Sort", "Newest");
 
     expect(renderedNames()).toEqual(["Alpha", "Gamma", "Beta"]);
   });
 
   it("leaves rows in place when the sorted values are not comparable", () => {
-    // Mixed/unsupported types fall to the `return 0` arm — a stable no-op sort
-    // rather than an arbitrary reorder.
     render(
       <DataTable
         columns={[
@@ -300,8 +268,6 @@ describe("DataTable column sorting", () => {
   });
 
   it("hides the sort dropdown when any column header is sortable", () => {
-    // Both drive the same sort state; showing them together would let one
-    // silently override the other.
     render(
       <DataTable
         columns={COLUMNS}
@@ -360,8 +326,6 @@ describe("DataTable filtering", () => {
   });
 
   it("narrows to the matching rows once a facet is chosen", () => {
-    // The `filter !== "all"` arm. Leaving every case on the initial value let
-    // the whole filtering branch be deleted with this describe block green.
     render(
       <DataTable
         columns={COLUMNS}
@@ -451,8 +415,6 @@ describe("DataTable pagination", () => {
   });
 
   it("returns to the first page when a search narrows the results", () => {
-    // Without the reset a user lands on a page that no longer exists and sees
-    // an empty table with rows they know are there.
     render(
       <DataTable columns={COLUMNS} data={MANY} pageSize={10} searchKey="name" />
     );
@@ -485,8 +447,6 @@ describe("DataTable pagination", () => {
   });
 
   it("defers the page size to the parent when it supplies a change handler", () => {
-    // The controlled path: internal state is bypassed entirely, so a parent that
-    // ignores the callback keeps the size it passed.
     const onPageSizeChange = vi.fn();
     const { rerender } = render(
       <DataTable
@@ -502,9 +462,6 @@ describe("DataTable pagination", () => {
 
     chooseOption("Rows per page", "10");
 
-    // The callback fires AND the rendered size does not move on its own. Only
-    // asserting the initial render passed against an implementation that
-    // updates internal state and ignores the parent entirely.
     expect(onPageSizeChange).toHaveBeenCalledWith(10);
     expect(renderedNames()).toHaveLength(5);
 
@@ -561,8 +518,6 @@ describe("DataTable row interaction", () => {
   });
 
   it("does not fire the row handler when the row also carries an href", () => {
-    // The href owns navigation; the row handler is wired only on the anchor so a
-    // plain click is not double-handled.
     const onRowClick = vi.fn();
     render(
       <DataTable
@@ -685,10 +640,6 @@ describe("DataTable column collapse", () => {
   });
 
   it("never collapses the ACTIVE SORT column", () => {
-    // Dropping the header that reverses the sort would strand the user with no
-    // way back to the other direction. `sortOptions[0]` seeds the sort state
-    // even when the dropdown itself is hidden by a sortable column header, so
-    // this mounts with "constant" already active.
     render(
       <DataTable
         collapse={{ getKey }}
@@ -707,11 +658,6 @@ describe("DataTable column collapse", () => {
   });
 
   it("collapses a sortable column that is not yet the active sort", () => {
-    // Pins current behavior; it looks odd because the active-sort guard cannot
-    // protect a column that collapsed BEFORE it was ever sorted — there is no
-    // header left to click, so a constant-valued sortable column can never
-    // become the active sort in the first place. Only a sort already active at
-    // mount reaches the guard.
     render(
       <DataTable
         collapse={{ getKey }}
@@ -727,9 +673,6 @@ describe("DataTable column collapse", () => {
   });
 
   it("decides collapse from the VISIBLE page, not the whole dataset", () => {
-    // Page 2 is uniform on "status" even though the dataset is not, so the
-    // column collapses there — paging must not be decided by rows the user
-    // cannot see.
     const paged: Row[] = [
       ...Array.from({ length: 2 }, (_unused, index) =>
         row({ id: `a${index}`, name: `A${index}`, status: "open" })

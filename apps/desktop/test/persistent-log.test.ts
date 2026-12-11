@@ -109,13 +109,7 @@ describe("persistent log tail parsing", () => {
     );
   });
 
-  // ISS-4916 (codex review). These two run in order on purpose: the module's
-  // initialized-once state is what the pair is pinning, and it cannot be reset.
   test("a write before initialization touches no file at all", () => {
-    // Until initializePersistentLogging configures the redirect, electron-log's
-    // file transport still resolves the PRODUCTION path, so the launch line,
-    // the single-instance-lock line and the migration lines all landed in the
-    // operator's real main.log even on a redirected launch.
     const preInitPath = electronLog.transports.file.getFile().path;
     const sizeBefore = fs.existsSync(preInitPath)
       ? fs.statSync(preInitPath).size
@@ -151,8 +145,6 @@ describe("persistent log tail parsing", () => {
     };
 
     try {
-      // Initializing flushes what the previous test buffered — into THIS
-      // (redirected) file, which is the whole point of the buffer.
       initializePersistentLogging();
       writeGatewayLogEntry({
         timestamp: "2026-05-08T12:34:56.789Z",

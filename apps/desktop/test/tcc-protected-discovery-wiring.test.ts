@@ -1,14 +1,3 @@
-/**
- * @file tcc-protected-discovery-wiring.test.ts
- * @description ISS-11914: the discovery passes that look inside recent session
- * cwds (pack, MCP and definition discovery, live definition capture, Session
- * Mesh workspace resolution, code-review findings attribution) must not read
- * inside a TCC-protected folder, which raises a macOS permission prompt. Each
- * case seeds the same content under `<home>/Documents/proj` and under a plain
- * `<home>/code/proj`, drives the production entry point, and asserts only the
- * plain copy is read. A bare existence check stays allowed (ISS-11914 probe),
- * so the stat-only GStack marker is still found in the protected folder.
- */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import type * as NodeFs from "node:fs";
@@ -49,10 +38,6 @@ import {
   writeEnvelope,
 } from "./helpers/code-review-findings-locator.js";
 
-// The readers import `readdirSync` by name. `vi.spyOn(fs, …)` plus
-// `syncBuiltinESMExports()` stops reaching that binding under the dd-trace
-// NODE_OPTIONS that pr-test.yml sets for merge-group and scheduled runs, so the
-// spy saw no calls there. A module mock reaches it with or without dd-trace.
 const mocks = vi.hoisted(() => ({ readdirSync: vi.fn() }));
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof NodeFs>();
@@ -435,8 +420,6 @@ describe("live definition capture", () => {
 });
 
 describe("Session Mesh workspace resolution", () => {
-  // Without the guard the git calls run and fail on this origin-less repo with
-  // git's own message, so matching the guard's message is what pins the guard.
   test("refuses a protected cwd before running git", async () => {
     execFileSync("git", ["init", "-q"], {
       cwd: protectedRoot,
@@ -477,7 +460,6 @@ function seedFile(segments: string[], body: string): void {
   writeFileSync(file, body, "utf8");
 }
 
-/** Just enough of the store for `getRecentProjectRoots` and the MCP upserts. */
 function recentRootsDb(roots: string[]): PackScannerDb {
   return {
     client: {

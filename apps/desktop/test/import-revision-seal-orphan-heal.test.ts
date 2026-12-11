@@ -1,36 +1,3 @@
-/**
- * @file import-revision-seal-orphan-heal.test.ts
- * @description ISS-4572 (R2) DB-backed regression coverage for the orphaned-row
- * hazard the task-scoped write-queue eviction created if left unhandled.
- *
- * The isolated import commits each record group in its OWN write-queue
- * transaction. Before this fix the FK-parent gate stamped the session row at the
- * CURRENT `DATA_REVISION` up front; if a later group's write was then EVICTED (the
- * per-session import timeout cancelling a genuinely-wedged write), the row was left
- * committed at the current revision with its events / token_usage / artifact-link
- * groups missing — and `data-revision-rebuild` (which re-derives only rows whose
- * `data_revision` differs from the current value) would never re-heal it, so it
- * rendered as a fully-imported session with zero events until the next boot's
- * re-import.
- *
- * The fix stamps a PENDING sentinel (`DATA_REVISION_IMPORT_PENDING`) at the gate
- * and SEALS the real `DATA_REVISION` only after every group commits WITHOUT an
- * eviction. These tests drive the REAL `createSqliteImporter.importSession`
- * against a live libSQL store through the REAL `createWriteQueue`, and pin:
- *   1. a clean import ends SEALED at the current DATA_REVISION;
- *   2. an import whose later group is EVICTED mid-flight is left at the PENDING
- *      sentinel (never the current revision), so the rebuild re-heals it — proving
- *      no orphaned-at-current-revision row;
- *   3. a re-import of a sentinel-stamped row heals it back to the current revision;
- *   4. (ISS-6003) an eviction stops the import queuing further groups and still
- *      emits the group report NAMING the evicted group — asserted while the
- *      abandoned transaction is still holding the writer, which is the state the
- *      production wedge is stuck in.
- *
- * Synchronization is on injected completion signals (`deferred`), never a poll or
- * wall-clock wait — the queue wrapper resolves a signal the instant the target
- * later group reaches the head, so the test cancels at exactly that point.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -54,12 +21,6 @@ import { makeSession as baseSession } from "./normalized-session-test-utils.js";
 import { type OpenTestPrisma, openTestPrisma } from "./prisma-test-utils.js";
 
 const NOW = "2026-07-10T12:00:00.000Z";
-/**
- * ISS-6003: bounds the eviction-report case explicitly. It asserts that the
- * import RETURNS while its own abandoned transaction still holds the writer, so
- * the failure mode of a regression is a hang — the default runner timeout is not
- * a contract, this is.
- */
 const EVICTION_REPORT_TIMEOUT_MS = 30_000;
 const EVICTED_EVENTS_GROUP_RE = /evicted=events/;
 const STARTED_AT = "2026-07-01T12:00:00.000Z";
@@ -79,9 +40,6 @@ function fixture(sessionId: string): NormalizedSession {
     assistantMessages: 1,
     messages: [{ role: "assistant", timestamp: ASSISTANT_TS, text: "hello" }],
     tokensByModel: { "claude-opus-4-5": { input: 10, output: 5 } },
-    // A single tool use so the import materializes a component invocation and its
-    // sync-outbox row — the surface whose `data_revision` the seal must NOT leave
-    // at the PENDING sentinel (the outbox-revision regression pinned below).
     toolUses: [{ name: "read_file", timestamp: ASSISTANT_TS }],
   });
 }
@@ -113,9 +71,7 @@ async function readDataRevision(
 function importerFor(
   h: OpenTestPrisma,
   queue: Pick<WriteQueue, "cancel">,
-  log: (message: string) => void = () => {
-    // discarded unless a test asserts on the import's own log output
-  }
+  log: (message: string) => void = () => {}
 ): ReturnType<typeof createSqliteImporter> {
   const tokenUsage = createSqliteTokenUsageStore(h.prisma);
   return createSqliteImporter(h.prisma, tokenUsage, {
@@ -139,13 +95,6 @@ test("ISS-4572 (R2): a clean import ends SEALED at the current effectiveDataRevi
       effectiveDataRevision(),
       "a clean import seals the real revision"
     );
-    // ISS-4572 regression: the invocation-sync outbox must record the DERIVATION
-    // revision (the current DATA_REVISION), NOT the DATA_REVISION_IMPORT_PENDING
-    // sentinel the isolated-import gate stamps on the session row. The seal does
-    // not re-derive the outbox (the generation id is revision-independent), so if
-    // the outbox read `data_revision` off the sentinel-stamped session row it
-    // would leak the sentinel into the outbox `data_revision`/`part_hash`/payload
-    // — the drift that reddened the golden layer2 snapshots.
     const outboxRevisions = await readOutboxDataRevisions(h, "clean-1");
     assert.ok(
       outboxRevisions.length > 0,
@@ -168,10 +117,6 @@ test("ISS-4572 (R2): an import whose later group is EVICTED is left at the PENDI
   const dir = await mkdtemp(path.join(os.tmpdir(), "iss4572-seal-evict-"));
   const sessionId = "evicted-mid-import";
 
-  // A queue wrapper over the REAL queue that, on the SECOND write tagged with the
-  // target session (the first post-gate group), parks it at the head and signals
-  // the test — which then cancels THAT session's task, evicting the later group
-  // exactly as the per-session import timeout would.
   const inner = createWriteQueue();
   let targetWriteCount = 0;
   const laterGroupAtHead = deferred<void>();
@@ -183,7 +128,6 @@ test("ISS-4572 (R2): an import whose later group is EVICTED is left at the PENDI
       }
       targetWriteCount += 1;
       if (targetWriteCount === 2) {
-        // The first post-gate group: park it at the head so the test can evict it.
         return inner.run(async () => {
           laterGroupAtHead.resolve();
           await releaseLaterGroup.promise;
@@ -200,8 +144,6 @@ test("ISS-4572 (R2): an import whose later group is EVICTED is left at the PENDI
     const importer = importerFor(h, wrapper);
     const importDone = importer.importSession(fixture(sessionId), "claude");
 
-    // Wait until the first post-gate group is at the head, then evict THIS
-    // session's task — the eviction rejects it with WriteQueueCancelledError.
     await laterGroupAtHead.promise;
     const evicted = importer.cancelInFlightWrite?.(sessionId);
     assert.equal(
@@ -209,7 +151,6 @@ test("ISS-4572 (R2): an import whose later group is EVICTED is left at the PENDI
       WriteQueueCancelOutcome.Running,
       "the session's own in-flight write was evicted"
     );
-    // Let the abandoned write drain so the queue tail advances (split-write safe).
     releaseLaterGroup.resolve();
     const result = await importDone;
     assert.equal(
@@ -218,9 +159,6 @@ test("ISS-4572 (R2): an import whose later group is EVICTED is left at the PENDI
       "an evicted group marks the import incomplete (re-import next pass)"
     );
 
-    // The gate stamped the PENDING sentinel and the seal was SUPPRESSED by the
-    // cancellation, so the row is NOT at the current revision — the rebuild will
-    // re-derive it rather than treating it as fully imported.
     assert.equal(
       await readDataRevision(h, sessionId),
       DATA_REVISION_IMPORT_PENDING,
@@ -244,9 +182,6 @@ test("ISS-4572 (R2): re-importing a sentinel-stamped session heals it back to th
   const h = await openTestPrisma(queue);
   try {
     const importer = importerFor(h, queue);
-    // Seed a row already stamped at the pending sentinel (as an interrupted import
-    // would leave it), then re-import — the gate's revision-only heal detects the
-    // stale marker and the seal promotes it to the current revision.
     await importer.importSession(fixture(sessionId), "claude");
     await h.prisma.write((client) =>
       client.$executeRawUnsafe(
@@ -278,10 +213,6 @@ test("ISS-6003: an evicted import stops queuing groups and still names the evict
   const dir = await mkdtemp(path.join(os.tmpdir(), "iss6003-evict-report-"));
   const sessionId = "evicted-names-the-group";
 
-  // Same harness as the seal test above: park the FIRST post-gate group (the
-  // `events` group) at the head so the test can evict it there. The difference
-  // is what happens next — this one NEVER releases the abandoned write before
-  // asserting, which is the real wedge's shape.
   const inner = createWriteQueue();
   let targetWriteCount = 0;
   const laterGroupAtHead = deferred<void>();
@@ -317,12 +248,6 @@ test("ISS-6003: an evicted import stops queuing groups and still names the evict
       "the session's own in-flight write was evicted"
     );
 
-    // The abandoned transaction is DELIBERATELY still holding the writer here.
-    // Eviction rejects only the caller, so before ISS-6003 the import queued
-    // its NEXT group and blocked on this very task — it never reached the
-    // report, which is exactly the persistent wedge the report exists for.
-    // MUTATION: restore the old "keep queuing after a cancellation" behavior
-    // and this await never settles, so the case fails on the timeout above.
     const result = await importDone;
 
     assert.equal(
@@ -350,7 +275,6 @@ test("ISS-6003: an evicted import stops queuing groups and still names the evict
       "skipping the remaining groups still leaves the row at the pending sentinel"
     );
   } finally {
-    // Release the abandoned write and let the queue drain before disconnecting.
     releaseLaterGroup.resolve();
     await inner.drain();
     await h.close();

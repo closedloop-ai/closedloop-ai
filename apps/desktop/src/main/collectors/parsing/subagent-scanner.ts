@@ -1,12 +1,3 @@
-/**
- * @file subagent-scanner.ts
- * @description Live-hook subagent JSONL scanner (Gap 6). When triggered (by
- * SubagentStop or periodic check), reads the subagent's own transcript file
- * and creates per-subagent tool-call events attributed to the correct subagent
- * agent_id. This enables per-subagent cost breakdowns and tool-usage heatmaps
- * in the live-hook path, matching the boot importer's behavior.
- */
-
 import { createReadStream, statSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { isDeepStrictEqual } from "node:util";
@@ -29,43 +20,13 @@ import {
 export type SubagentToolUseRecord = {
   agentId: string;
   sessionId: string;
-  /** Native Claude tool_use block id; preserves identity for same-ms events. */
   toolUseId: string | null;
-  /** ISS-12552: the request that issued the call (`requestKeyFor`). */
   requestKey: string | null;
   toolName: string;
   timestamp: string | null;
-  /**
-   * ISS-6480: `input` is the RAW value, not a bounded string. It was stored
-   * through `stringifyBounded` and re-parsed by the reader; past the bound the
-   * slice landed mid-token, `JSON.parse` threw, and the input was dropped
-   * ENTIRELY — the bound yielded nothing, never a preview.
-   *
-   * `null` is the ABSENT sentinel here. Known limitation, tracked as ISS-7161:
-   * a tool input that genuinely was `null` is stored the same way, so the two
-   * are currently indistinguishable. A falsy-but-real `0`, `""`, or `false` is
-   * preserved on both readers.
-   *
-   * `output` deliberately keeps its bound: revision 82 made it valid JSON inside
-   * that bound, so an over-bound result is truncated rather than lost.
-   */
   input: unknown;
   output: string | null;
-  /**
-   * ISS-10736 (tamsinb review): the context footprint of the FULL result, taken
-   * HERE because `output` above is bound-capped and a count over a capped prefix
-   * under-states the real injection systematically rather than sampling it.
-   *
-   * Without this every tool call a Claude subagent made reached the row writer
-   * with no footprint at all — the sidecar lane never passes through the main
-   * transcript's `parse-claude-user` counter — so a large share of `tool` rows
-   * stayed NULL while the main-transcript ones filled. `null` is absent.
-   */
   outputFootprintTokens: number | null;
-  /**
-   * ISS-12552: result facts read from the FULL result, before `output` was
-   * bounded. `null` is absent.
-   */
   resultFacts: UntypedToolResultFacts | null;
   resultTimestamp: string | null;
   isError: boolean | null;
@@ -73,7 +34,6 @@ export type SubagentToolUseRecord = {
 
 export type SubagentScanResult = {
   toolUses: SubagentToolUseRecord[];
-  /** Native ids removed because this file contained contradictory evidence. */
   conflictedToolUseIds: string[];
 };
 
@@ -101,39 +61,6 @@ function normalizeTimestamp(raw: unknown): string {
   return toIso(raw) ?? "";
 }
 
-/**
- * Read a subagent JSONL transcript file and extract tool_use blocks, streaming
- * it a line at a time. Returns the list of tool-use records suitable for
- * insertion as PostToolUse events on the subagent's agent_id.
- *
- * The subagent transcript path convention follows Claude Code's output
- * directory layout: <parentTranscriptDir>/<sessionId>/subagents/agent-*.jsonl.
- * The caller resolves the native `agent-*` id from persisted agent metadata.
- *
- * ISS-6899: this is the SOLE whole-file entry point. A synchronous twin used to
- * sit above it, carrying its own copy of the replayed-entry filter below and
- * `readFileSync`ing an entire transcript on the main process thread. It had no
- * production callers, so it was drift surface kept in step with this function
- * for no gain, and it is gone.
- *
- * ISS-5426 (whitlockk review, PR #4715): resume/compaction REPLAYS are dropped by
- * `uuid` (FEA-3453) before extraction. A caller-side `tool_use.id` dedup cannot
- * stand in for that filter — `tool_use.id` is raw transcript JSON and may be
- * absent, so an IDLESS replayed tool use would be merged twice and ride on into
- * every downstream projection (the skills derivation, the per-subagent tool
- * events, the tool heatmaps). The filter lives here rather than at the call site
- * so the guard cannot be forgotten by a future caller. Scoped per CALL, matching
- * the per-file scoping of the parser's set.
- *
- * ISS-5542: the boot importer no longer calls this. `claude-parser.ts` already
- * streams every sidecar once — through `readAgentFile` since the ISS-6531
- * rewrite deleted `collectEntriesFromFile` — and folds {@link extractToolUses}
- * into that pass rather than re-opening and re-parsing the same file here. The
- * live-hook path (`database/live-hook.ts`), which has no such pass of its own,
- * is this function's remaining caller. The two readers must move TOGETHER: they
- * read the same files and any divergence makes one lane see tools the other
- * does not (ISS-6576).
- */
 export async function scanSubagentTranscriptStream(
   filePath: string,
   sessionId: string,
@@ -161,13 +88,6 @@ export async function scanSubagentTranscriptStream(
       try {
         entry = JSON.parse(line) as Record<string, unknown>;
       } catch {
-        // ISS-6454: skip the unparseable line, do not abandon the file. This
-        // `catch` IS the proof that no half-read `tool_use` can reach
-        // {@link extractToolUses} — a line that fails `JSON.parse` never
-        // becomes an entry — so the split-block hazard the old bail guarded
-        // against is unreachable from here. Kept in step with
-        // `claude-parser.ts`'s pass deliberately: the two readers of this same
-        // sidecar drifting is a standing hazard (see collectors/AGENTS.md).
         continue;
       }
       if (isReplayedTranscriptEntry(seenEntryUuids, entry)) {
@@ -182,7 +102,6 @@ export async function scanSubagentTranscriptStream(
   return finalizedScanResult(accumulator);
 }
 
-/** Create one file-scoped exact native-id accumulator. */
 export function createSubagentToolUseAccumulator(
   sessionId: string,
   subagentId: string
@@ -198,10 +117,6 @@ export function createSubagentToolUseAccumulator(
   };
 }
 
-/**
- * Accumulate one parsed entry without assuming action/result arrival order.
- * Reused by the streaming scan and the parser's existing sidecar fold.
- */
 export function accumulateSubagentToolUseEntry(
   accumulator: SubagentToolUseAccumulator,
   entry: Record<string, unknown>
@@ -214,7 +129,6 @@ export function accumulateSubagentToolUseEntry(
   }
 }
 
-/** Join file-scoped actions and results, dropping every conflicted native id. */
 export function finalizeSubagentToolUses(
   accumulator: SubagentToolUseAccumulator
 ): SubagentToolUseRecord[] {
@@ -229,19 +143,6 @@ export function finalizeSubagentToolUses(
   return accumulated.map(({ sequence: _sequence, ...toolUse }) => toolUse);
 }
 
-/**
- * Extract the tool-use records carried by ONE already-parsed transcript entry.
- *
- * ISS-5542: exported so a caller that already streams the sidecar for its own
- * reasons — `claude-parser.ts`'s `readAgentFile`, which replaced the deleted
- * `collectEntriesFromFile` in the ISS-6531 rewrite — can fold this
- * extraction into that pass instead of paying a second whole-file read and
- * `JSON.parse` through {@link scanSubagentTranscriptStream}. Such a caller owns
- * the guard the scanner applies around this function: the FEA-3453 replayed
- * `uuid` filter. It also owns skipping a line that fails `JSON.parse` — which
- * both readers now do, rather than abandoning the file's tool uses whole
- * (ISS-6454 dropped that bail from this scanner and from the parser's pass).
- */
 export function extractToolUses(
   entry: Record<string, unknown>,
   sessionId: string,
@@ -330,8 +231,6 @@ function extractFlatToolUse(
     output: stringifyBoundedResult(entry.result),
     outputFootprintTokens: flatResultFootprintTokens(entry.result),
     resultFacts: flatResultFacts(entry.result, entry.is_error === true),
-    // One line carries both call and result, so no result instant was observed
-    // (ISS-10713, tamsinb review on #8910): a copied line stamp read as 0ms.
     resultTimestamp: null,
     isError: typeof entry.is_error === "boolean" ? entry.is_error : null,
     sequence,
@@ -375,8 +274,6 @@ function toolResultsFromEntry(
         output: stringifyBoundedJsonString(
           toolResultText(block, MAX_STRINGIFIED_CHARS)
         ),
-        // Uncapped on purpose: the line above deliberately caps what is CARRIED,
-        // and this is the count of what was actually injected.
         outputFootprintTokens: estimateAgentComponentFootprintTokens(fullText),
         resultFacts: readUntypedToolResultFacts(fullText, isError === true),
         resultTimestamp,
@@ -509,8 +406,6 @@ function orderAccumulatedToolUses(
   toolUses: AccumulatedToolUse[]
 ): AccumulatedToolUse[] {
   let latestSortableTimestamp = "";
-  // An unreadable stamp inherits the prior time bucket so source sequence keeps
-  // it between the surrounding readable records instead of moving it to an end.
   const sortable = toolUses
     .sort((left, right) => left.sequence - right.sequence)
     .map((toolUse) => {
@@ -539,14 +434,6 @@ function finalizedScanResult(
   };
 }
 
-/**
- * ISS-10736: the footprint of a FLAT entry's inline `result`, counted over the
- * whole serialization rather than the bounded one `output` carries.
- *
- * A string result is counted as itself: `stringifyBoundedResult` JSON-encodes
- * it, but the text the model actually received is the string, not its quoting.
- */
-/** ISS-12552: result facts for a flat entry's result, read before bounding. */
 function flatResultFacts(
   result: unknown,
   isError: boolean
@@ -568,10 +455,6 @@ function flatResultFootprintTokens(result: unknown): number | null {
     : estimateAgentComponentFootprintTokens(text);
 }
 
-/**
- * ISS-12552 (PRD-800): the request a sidecar tool call came from,
- * named by its own transcript line, which that request's usage identity lists.
- */
 function entryRequestKey(entry: Record<string, unknown>): string | null {
   return typeof entry.uuid === "string" && entry.uuid.length > 0
     ? requestKeyFor(claudeTranscriptEntryUuidScheme, entry.uuid)

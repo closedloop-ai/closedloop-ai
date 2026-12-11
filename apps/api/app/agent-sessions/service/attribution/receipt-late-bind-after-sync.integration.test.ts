@@ -1,7 +1,3 @@
-/**
- * ISS-12552: a receipt whose late bind could not see its claim, or
- * failed, still binds once the claim's sync commits, against a real Postgres.
- */
 import { OperationEvidenceOutcome } from "@repo/api/src/types/attribution-evidence";
 import { withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
@@ -24,7 +20,6 @@ import { settleCommittedSessionEvidence } from "./settle-committed-session-evide
 
 const flag = vi.hoisted(() => ({ offOrganizationIds: new Set<string>() }));
 
-/** The attribution flag is on unless a test turns it off for an organization. */
 vi.mock("@/lib/attribution-evidence-policy-feature", () => ({
   isAttributionEvidenceEnabledForOrganization: vi.fn(
     async (organizationId: string) =>
@@ -51,8 +46,6 @@ describe.skipIf(!keys().DATABASE_URL)(
     it("binds a receipt that committed while the claim's sync transaction was open, once the sync commits", async () => {
       const fixture = await seed();
       const claims = [updateClaim("toolu_raced", fixture.documentId)];
-      // Runs outside the sync transaction's async context, so it commits on
-      // its own connection while that transaction is still open.
       const receiptWrite = deferred();
       const written = receiptWrite.promise.then(async () => {
         const receiptId = await writeReceipt(fixture, {
@@ -116,7 +109,6 @@ describe.skipIf(!keys().DATABASE_URL)(
       const fixture = await seed();
       const claims = [updateClaim("toolu_failed_bind", fixture.documentId)];
       await syncClaims(fixture.sessionId, fixture.organizationId, claims);
-      // The write committed; its late bind threw, so nothing bound it.
       const receiptId = await writeReceipt(fixture, {
         clientCallId: "toolu_failed_bind",
       });

@@ -16,7 +16,6 @@ describe("formatDurationMs", () => {
     expect(formatDurationMs(1000)).toBe("1.0s");
     expect(formatDurationMs(1500)).toBe("1.5s");
     expect(formatDurationMs(30_000)).toBe("30.0s");
-    // 59_999ms rounds up to 60.0s at one decimal (still the seconds branch).
     expect(formatDurationMs(59_999)).toBe("60.0s");
   });
 
@@ -28,15 +27,12 @@ describe("formatDurationMs", () => {
   });
 
   it("rounds the remaining seconds within the minute branch", () => {
-    // 1500ms remainder rounds to 2s.
     expect(formatDurationMs(61_500)).toBe("1m 2s");
   });
 
   it("carries a rounded-up sub-minute remainder into the minute", () => {
-    // 119_500ms: the 59.5s remainder must carry to 2m 0s, never render "1m 60s".
     expect(formatDurationMs(119_500)).toBe("2m 0s");
     expect(formatDurationMs(119_900)).toBe("2m 0s");
-    // Just below the carry threshold stays within the same minute.
     expect(formatDurationMs(119_400)).toBe("1m 59s");
   });
 });

@@ -1,12 +1,3 @@
-/**
- * @file write-core-pull-requests-repo-bound.test.ts
- * @description ISS-8882: `persistNormalizedPullRequests` is the second producer
- * of `repo_full_name` (after prose mentions), building `${owner}/${repo}` from a
- * `github.com/…/pull/N` URL. A slug past `REPOSITORY_FULL_NAME_MAX_LENGTH` must
- * neither be persisted nor fall back onto the session's own repo — the URL
- * named a different repository, and filing the PR on this one fabricates a link.
- * The at-bound slug is the over-rejection guard.
- */
 import assert from "node:assert/strict";
 import { REPOSITORY_FULL_NAME_MAX_LENGTH } from "@repo/api/src/types/session-artifact-link";
 import { test } from "vitest";
@@ -89,11 +80,6 @@ test("ISS-8882: an explicit over-bound pr.repo with no URL is dropped, not filed
       endedAt: null,
       artifacts: {
         repo: SESSION_REPO,
-        // No `url` on either, so the slug can only come from `pr.repo`. Before
-        // the bound, `normalizeRepoFullName` returned the over-bound slug
-        // verbatim; now it returns null, and without the explicit refusal the
-        // `?? defaultRepo` fallback would file PR #9 on SESSION_REPO — a
-        // repository this record never named.
         prs: [
           { number: "9", repo: OVER_BOUND_REPO },
           { number: "10", repo: AT_BOUND_REPO },
@@ -144,11 +130,6 @@ test("ISS-8882: an over-bound URL that is not a parseable PR URL falls back to t
       endedAt: null,
       artifacts: {
         repo: SESSION_REPO,
-        // The slug bound must be the ONLY reason a URL is treated as
-        // non-fallbackable. This URL carries no usable PR number, so
-        // `parseGitHubPrUrl` refuses it for a second, unrelated reason and its
-        // over-bound slug is irrelevant — the record still has a valid explicit
-        // repo and number, and the malformed-URL path has always kept it.
         prs: [
           {
             number: "11",

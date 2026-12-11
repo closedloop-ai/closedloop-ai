@@ -2,9 +2,6 @@ import { act, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { useScrollFade } from "../use-scroll-fade";
 
-// Drives a real forwarded ref through the hook and surfaces the two fade flags
-// as text so the test can assert on scroll-metric-derived state — the path the
-// sidebar's mocked SidebarContent (which drops the ref) never exercises.
 function Harness({ overflowY = "auto" }: { overflowY?: "auto" | "hidden" }) {
   const { ref, showTopFade, showBottomFade } = useScrollFade();
   return (
@@ -15,8 +12,6 @@ function Harness({ overflowY = "auto" }: { overflowY?: "auto" | "hidden" }) {
   );
 }
 
-// Horizontal-axis variant. `showTopFade`/`showBottomFade` map to the left/right
-// edges of a horizontally scrolling track (the My Tasks filter-category row).
 function HorizontalHarness({
   overflowX = "auto",
 }: {
@@ -57,20 +52,12 @@ function fireScroll(element: HTMLElement) {
 
 describe("useScrollFade", () => {
   beforeEach(() => {
-    // jsdom lacks ResizeObserver; stub it so the hook's effect can run. Updates
-    // are driven explicitly via scroll events below.
     vi.stubGlobal(
       "ResizeObserver",
       class {
-        observe() {
-          // no-op
-        }
-        unobserve() {
-          // no-op
-        }
-        disconnect() {
-          // no-op
-        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
       }
     );
   });
@@ -136,8 +123,6 @@ describe("useScrollFade", () => {
   });
 
   test("shows no fades when overflow is clipped even though content exceeds the viewport", () => {
-    // Mirrors the icon-collapsed sidebar: overflow:hidden with scrollHeight >
-    // clientHeight should not paint a fade on a non-scrollable container.
     const { getByTestId } = render(<Harness overflowY="hidden" />);
     const element = getByTestId("scroll");
     setScrollMetrics(element, {

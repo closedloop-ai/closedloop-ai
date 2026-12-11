@@ -252,10 +252,6 @@ describe("runObservedRepositoryVerification", () => {
   });
 
   it("survives a failing due-org selector, so the bootstrap pass behind it still runs", async () => {
-    // This phase is the FIRST statement of the bootstrap service. A rejection
-    // that escapes it returns 500 before `selectUnbootstrappedOrgIds` is ever
-    // reached, letting the M0 observation table — whose scan this read cannot
-    // index — take down the older lane for the whole tick.
     mockSelectOrgs.mockRejectedValue(
       new Error("canceling statement due to statement timeout")
     );

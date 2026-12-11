@@ -44,8 +44,6 @@ describe("getAppEnvironment", () => {
   });
 
   test("preview/e2e URL without env markers resolves to stage, NOT prod (AC-014)", () => {
-    // A preview deployment whose host is neither localhost nor the prod host
-    // must never be tagged prod — that would pollute env:prod RUM data.
     process.env[URL_KEY] =
       "https://app-stage-git-symphony-pln-818.preview.stage.example";
     expect(getAppEnvironment()).toBe("stage");
@@ -56,8 +54,6 @@ describe("getAppEnvironment", () => {
   });
 
   test("a host that merely contains the prod host as a substring is not prod", () => {
-    // e.g. an attacker-style or preview host like app.closedloop.ai.evil.com
-    // would `.includes("app.closedloop.ai")` but not `//app.closedloop.ai`.
     process.env[URL_KEY] = "https://app.closedloop.ai.preview.example.com";
     expect(getAppEnvironment()).toBe("stage");
   });
@@ -68,9 +64,6 @@ describe("getAppEnvironment", () => {
   });
 
   test("VERCEL_ENV=preview wins over a mis-scoped NEXT_PUBLIC_APP_ENVIRONMENT=production (FEA-1466)", () => {
-    // The whole point of keying off VERCEL_ENV: a preview deployment must never
-    // be tagged env:prod, even if NEXT_PUBLIC_APP_ENVIRONMENT is scoped to
-    // "production" across all Vercel environments.
     process.env[VERCEL_ENV_KEY] = "preview";
     process.env[ENV_KEY] = "production";
     process.env[URL_KEY] = "https://app.closedloop.ai";
@@ -83,7 +76,6 @@ describe("getAppEnvironment", () => {
   });
 
   test("VERCEL_ENV=production with explicit production resolves to prod", () => {
-    // Real prod: app-prod project deploys to a Vercel production target.
     process.env[VERCEL_ENV_KEY] = "production";
     process.env[ENV_KEY] = "production";
     expect(getAppEnvironment()).toBe("prod");
@@ -96,8 +88,6 @@ describe("getAppEnvironment", () => {
   });
 
   test("VERCEL_ENV=production for stage (production target, non-prod host) resolves to stage", () => {
-    // Stage also deploys to a Vercel production target; it is split from real
-    // prod by the explicit env var / host heuristic, not by VERCEL_ENV.
     process.env[VERCEL_ENV_KEY] = "production";
     process.env[ENV_KEY] = "stage";
     process.env[URL_KEY] = "https://app-stage.stage.example";

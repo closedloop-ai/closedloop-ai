@@ -1,4 +1,3 @@
-/** Exercises the actual device consent reader, Desktop adapters and shared surfaces. */
 import { DataSyncLevel } from "@repo/api/src/types/data-sync-level";
 import { OnboardingEvent } from "@repo/api/src/types/onboarding-events";
 import type { GuidedOnboardingSnapshot } from "@repo/api/src/types/onboarding-guided";
@@ -145,6 +144,7 @@ vi.mock("@repo/app/shared/settings-host/use-local-sync-policy", () => ({
 }));
 vi.mock("@repo/app/shared/feature-flags/use-feature-flag-enabled", () => ({
   useFeatureFlagEnabled: () => false,
+  useFeatureFlagEnabledOptional: () => false,
 }));
 vi.mock(
   "@repo/app/shared/feature-flags/dev-mode/dev-mode-sidebar-item",
@@ -198,8 +198,6 @@ afterEach(() => {
 });
 
 describe("Desktop consent under the restored step order", () => {
-  // Operator ruling (Marisol Ashgrove, 2026-10-20): Sync policy follows Create
-  // organization again, and Start does not record a sync answer.
   it("routes Welcome Start to Session discovery and records no sync answer", async () => {
     seedGuestRun(OnboardingPhase.Welcome, []);
     renderSurface(<DesktopGuidedOnboardingDialogHost />);

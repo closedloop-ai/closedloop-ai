@@ -1,13 +1,5 @@
-/**
- * ISS-7352 — the OTLP receiver, wired to persistence, writes the Claude Code
- * signals it used to decode, ACK, and drop.
- *
- * Whether the value it writes is TRUTHFUL (right resource, right arithmetic,
- * corrupt input refused) is the sibling suite,
- * `claude-code-otel-normalization-integrity.test.ts`.
- */
-
 import assert from "node:assert/strict";
+import { OtlpExportKind } from "@repo/shared-platform/otlp/proto-descriptor";
 import { test } from "vitest";
 import { ClaudeCodeOtelAttributeKey } from "../src/main/otel/claude-code-otel-attributes.js";
 import {
@@ -26,7 +18,6 @@ import {
   ClaudeCodePermissionDecision,
   ClaudeCodePermissionSource,
 } from "../src/main/otel/claude-code-otel-signal-contract.js";
-import { OtlpExportKind } from "../src/main/otlp/proto-descriptor.js";
 import { OtlpHarness } from "../src/main/telemetry/otlp-http-receiver.js";
 import {
   API_REQUEST_AT,
@@ -54,13 +45,6 @@ import {
 
 const ISO_TIMESTAMP_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
-/**
- * Every key a normalized signal is allowed to carry, as a compile-time
- * keys-covered guard: adding a field to any variant of
- * {@link NormalizedClaudeCodeOtelSignal} fails typecheck here until it is
- * classified, so a newly-forwarded attribute cannot reach persistence without
- * someone deciding it is an id, a closed enum, or a measure.
- */
 const COST_USAGE_KEYS: Record<
   keyof Extract<
     NormalizedClaudeCodeOtelSignal,
@@ -73,7 +57,6 @@ const COST_USAGE_KEYS: Record<
   model: true,
   observedAt: true,
   costUsd: true,
-  // ISS-7352 item E — harness-stamped component attribution.
   agentName: true,
   skillName: true,
   pluginName: true,
@@ -98,10 +81,7 @@ const PERMISSION_KEYS: Record<
   observedAt: true,
   decision: true,
   source: true,
-  // ISS-7481 — the join to this call's tool_result row, and what proves two
-  // parallel auto-approved calls distinct.
   toolUseId: true,
-  // ISS-7352 item F — the per-event join keys.
   promptId: true,
   messageUuid: true,
   workflowRunId: true,
@@ -121,13 +101,11 @@ const API_REQUEST_KEYS: Record<
   startedAt: true,
   durationMs: true,
   costUsd: true,
-  // ISS-7352 item D — the exact-integer cost beside the float one.
   costUsdMicros: true,
   inputTokens: true,
   outputTokens: true,
   cacheReadTokens: true,
   cacheCreationTokens: true,
-  // ISS-7352 item F — the join keys back to Anthropic's own records.
   requestId: true,
   clientRequestId: true,
   promptId: true,
@@ -160,7 +138,6 @@ const ERROR_EVENT_KEYS: Record<
   hasExplanation: true,
   errorName: true,
   errorCode: true,
-  // ISS-7352 item F — the per-event join keys.
   promptId: true,
   messageUuid: true,
   workflowRunId: true,
@@ -180,7 +157,6 @@ const PERMISSION_MODE_CHANGE_KEYS: Record<
   fromMode: true,
   toMode: true,
   trigger: true,
-  // ISS-7352 item F — the per-event join keys.
   promptId: true,
   messageUuid: true,
   workflowRunId: true,
@@ -249,7 +225,6 @@ test("wired OTLP receiver PERSISTS api_request and tool_decision events", async 
     assert.equal(apiRows.length, 1);
     assert.equal(apiRows[0]?.session_id, SESSION_ID);
     assert.equal(apiRows[0]?.model, MODEL);
-    // started_at is the completion stamp less the reported duration.
     assert.equal(apiRows[0]?.started_at, API_REQUEST_STARTED_AT);
     assert.equal(Number(apiRows[0]?.duration_ms), API_REQUEST_DURATION_MS);
     assert.equal(Number(apiRows[0]?.cost_usd), 1.75);
@@ -303,8 +278,6 @@ test("normalized signals carry no prompt, response, tool, or identity content", 
     }).signals,
   ];
 
-  // Positive control: a normalizer that returned nothing would satisfy every
-  // assertion below vacuously.
   assert.equal(signals.length, 3);
   assert.equal(
     JSON.stringify(signals).includes(CONTENT_SENTINEL),
@@ -351,11 +324,7 @@ test("an unknown or malformed Claude Code signal never sinks its batch", async (
       await receiver.stop();
     }
 
-    // A cumulative cost counter and an unrecognized metric wrote nothing —
-    // persisting a running total into a delta-shaped table would corrupt it.
     assert.equal(await countRows(db, ClaudeCodeOtelTableName.CostEvent), 0);
-    // The api_request missing `cost_usd` wrote nothing, and the unknown event
-    // name was ignored — but the well-formed tool_decision beside them landed.
     assert.equal(await countRows(db, ClaudeCodeOtelTableName.ApiRequest), 0);
     const permissionRows = await selectRows(
       db,
@@ -388,10 +357,6 @@ test("a qualified event.name, and the OTLP event_name field, are both recognized
       await receiver.stop();
     }
 
-    // Claude Code's docs headline `claude_code.tool_decision` while the
-    // attribute it stamps today is the bare `tool_decision`; a version-skewed
-    // producer that switches spelling, or moves the name to the LogRecord's own
-    // `event_name` field, must not silently stop being captured.
     const rows = await selectRows(db, ClaudeCodeOtelTableName.PermissionEvent);
     assert.equal(rows.length, 2);
     assert.deepEqual(rows.map((row) => row.tool_name).sort(), ["Edit", "Read"]);
@@ -413,17 +378,12 @@ test("capture stays closed by default: the flag OFF still ACKs and writes nothin
         encodeCostUsageMetric()
       );
       const logs = await postOtlp(port, "/v1/logs", encodeEventLogs());
-      // The receiver still speaks OTLP — a closed gate must not turn into an
-      // export failure the harness retries forever.
       assert.equal(metrics.status, 200);
       assert.equal(logs.status, 200);
     } finally {
       await receiver.stop();
     }
 
-    // The gate was actually consulted on both exports — without this the two
-    // zero-row assertions below would also hold if the receiver had simply
-    // never dispatched, which is a different bug wearing the same result.
     assert.equal(gateReads(), 2);
     assert.equal(persistCalls(), 0);
     assert.equal(await countRows(db, ClaudeCodeOtelTableName.CostEvent), 0);
@@ -497,7 +457,6 @@ function encodeCumulativeAndUnknownMetrics(): Buffer {
                   ],
                 },
               },
-              // A metric Claude Code exports that this lane does not claim.
               {
                 name: "claude_code.active_time.total",
                 sum: {
@@ -560,7 +519,6 @@ function encodeEventLogs(): Buffer {
         error: CONTENT_SENTINEL,
       }),
     },
-    // A metrics-tier attribution attribute that must never become a signal.
     {
       body: { stringValue: CONTENT_SENTINEL },
       timeUnixNano: unixNano(TOOL_DECISION_AT),
@@ -575,7 +533,6 @@ function encodeEventLogs(): Buffer {
 
 function encodeAlternateEventNameSpellings(): Buffer {
   return encodeLogRecords([
-    // The fully-qualified spelling Claude Code's own reference headlines.
     {
       timeUnixNano: unixNano(TOOL_DECISION_AT),
       attributes: encodeAttributes({
@@ -587,8 +544,6 @@ function encodeAlternateEventNameSpellings(): Buffer {
         [ClaudeCodeOtelAttributeKey.Source]: ClaudeCodePermissionSource.Config,
       }),
     },
-    // No `event.name` attribute at all — the name is on the LogRecord's own
-    // `event_name` field (OTLP proto field 12).
     {
       timeUnixNano: unixNano(API_REQUEST_AT),
       eventName: ClaudeCodeOtelEventName.ToolDecision,
@@ -606,7 +561,6 @@ function encodeAlternateEventNameSpellings(): Buffer {
 
 function encodeDegradedEventLogs(): Buffer {
   return encodeLogRecords([
-    // Recognized event, missing the `cost_usd` this lane refuses to invent.
     {
       timeUnixNano: unixNano(API_REQUEST_AT),
       attributes: encodeAttributes({
@@ -618,7 +572,6 @@ function encodeDegradedEventLogs(): Buffer {
         [ClaudeCodeOtelAttributeKey.DurationMs]: API_REQUEST_DURATION_MS,
       }),
     },
-    // An event class Claude Code may add tomorrow.
     {
       timeUnixNano: unixNano(TOOL_DECISION_AT),
       attributes: encodeAttributes({
@@ -627,7 +580,6 @@ function encodeDegradedEventLogs(): Buffer {
         unexpected_field: "unexpected",
       }),
     },
-    // Well-formed, and must survive both of the above.
     {
       timeUnixNano: unixNano(TOOL_DECISION_AT),
       attributes: encodeAttributes({

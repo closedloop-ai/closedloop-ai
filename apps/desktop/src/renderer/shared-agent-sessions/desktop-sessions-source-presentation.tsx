@@ -1,25 +1,24 @@
-import type { AgentSessionListResponse } from "@repo/api/src/types/agent-session";
+import type { AgentSessionsKeysetWalk } from "@repo/app/agents/hooks/use-agent-sessions-keyset";
 import {
+  CLOUD_FRESH_SESSIONS_SOURCE_STATE,
   DesktopSessionsListCompleteness,
   DesktopSessionsListSource,
+  type DesktopSessionsListSourceState,
   getDesktopSessionsListSourceState,
 } from "./desktop-session-source-precedence";
 
-/** Resolves source, capability, completeness, and pagination facts for Desktop Sessions. */
 export function resolveDesktopSessionsSourcePresentation({
   sourcePrecedenceActive,
-  response,
+  sourceState,
 }: {
   sourcePrecedenceActive: boolean;
-  response: AgentSessionListResponse | undefined;
+  sourceState: DesktopSessionsListSourceState | undefined;
 }): {
   isPaginationTotalKnown: boolean;
   isPopulationComplete: boolean;
   useCloudCapabilityDefaults: boolean;
 } {
-  const state = sourcePrecedenceActive
-    ? getDesktopSessionsListSourceState(response)
-    : undefined;
+  const state = sourcePrecedenceActive ? sourceState : undefined;
   return {
     isPaginationTotalKnown: state?.hasKnownTotal ?? true,
     isPopulationComplete:
@@ -28,4 +27,15 @@ export function resolveDesktopSessionsSourcePresentation({
     useCloudCapabilityDefaults:
       state?.source === DesktopSessionsListSource.Cloud,
   };
+}
+
+export function getDesktopSessionsWalkSourceState(
+  walk: Pick<AgentSessionsKeysetWalk, "firstPage" | "groupRequest" | "hasData">
+): DesktopSessionsListSourceState | undefined {
+  if (walk.firstPage) {
+    return getDesktopSessionsListSourceState(walk.firstPage);
+  }
+  return walk.groupRequest !== undefined && walk.hasData
+    ? CLOUD_FRESH_SESSIONS_SOURCE_STATE
+    : undefined;
 }

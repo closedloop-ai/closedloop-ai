@@ -220,8 +220,6 @@ function makeLink(
     source: {
       name: "Canonical session",
       slug: "canonical-session",
-      // ISS-12251: the Prisma link read selects the session's owner off the
-      // artifact's assignee.
       assigneeId: "user-1",
       session: {
         artifactId: sessionId,

@@ -1,57 +1,10 @@
 // @ts-check
-/**
- * ISS-7074 — say WHY the boundary gate cannot run, instead of letting
- * dependency-cruiser refuse the Node version with no remedy.
- *
- * `assert:design-system-boundary` shells out to `depcruise`, whose bin throws
- * from `assert-node-environment-suitable.mjs` when the running Node falls
- * outside dependency-cruiser's own `engines.node`. That range tracks the
- * Node.js release cycle and therefore skips the odd-numbered Current lines, so
- * a developer on Node 25 gets a bare "your node version is not supported" with
- * no mention of the version this repo actually pins. It lands in the two places
- * that hurt most:
- *
- *   - `pnpm --filter desktop test`, where the failure is the FIRST step of
- *     `test:preflight`, so `test:node` and `test:renderer` never run at all;
- *   - lint-staged's DESKTOP_AGENT_DASHBOARD_BOUNDARY_GUARD, which puts it
- *     inside the husky pre-commit hook for any `apps/desktop/src/**` change and
- *     pushes the author toward `--no-verify`.
- *
- * The repo already has the answer: `.nvmrc` pins the Node version and every
- * workflow consumes it through `node-version-file`. This guard only surfaces
- * that at the point of failure.
- *
- * IT ADDS NO POLICY OF ITS OWN. The range it enforces is read from the
- * installed dependency-cruiser manifest rather than copied here, and every
- * input it cannot evaluate — a missing manifest, a range term it does not
- * recognise, an unparseable version — resolves to `undecidable`, which exits 0
- * and lets `depcruise` speak for itself. It can refuse only what depcruise was
- * about to refuse anyway, 0.3s later and less usefully.
- *
- * The mirror of that rule is that a version depcruise PROVABLY refuses must
- * reach `unsupported`, or the guard is silent exactly where it was meant to
- * speak. A prerelease Node — `24.18.1-rc.0`, a `-nightly` build — is that case:
- * depcruise tests with `semver.satisfies` and no `includePrerelease`, which
- * admits a prerelease only against a comparator carrying a prerelease on the
- * same major.minor.patch, so a range of bare `^`/`>=` terms refuses every
- * prerelease whatever its major. See satisfiesTerm.
- */
 
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-// The two range operators dependency-cruiser has used for years (`^22||^24||>=26`).
-// A term this does not match makes the whole evaluation undecidable — see
-// evaluateNodeSupport, and the comment there for why "unmatched" cannot mean
-// "unsatisfied". The grammar admits no prerelease, which is precisely what lets
-// satisfiesTerm refuse one outright.
 const RANGE_TERM_PATTERN = /^(\^|>=)(\d+)(?:\.(\d+))?(?:\.(\d+))?$/;
-// Anchored at BOTH ends, and the prerelease tag is captured rather than run off
-// the end of the match: `24.18.1-rc.0` is not `24.18.1`, and semver disagrees
-// with that truncation. Build metadata is matched but discarded, because semver
-// ignores it when testing a range. Anything else trailing the patch number is
-// not a version this can evaluate, so it parses as null and fails open.
 const VERSION_PATTERN =
   /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
 
@@ -108,13 +61,6 @@ function satisfiesTerm(term, version) {
   if (!match) {
     return null;
   }
-  // depcruise asks `semver.satisfies` without `includePrerelease`, and that
-  // admits a prerelease ONLY against a comparator carrying a prerelease on the
-  // same major.minor.patch — so `24.18.1-rc.0` fails `^24` even though the
-  // tuple alone says otherwise. RANGE_TERM_PATTERN cannot express a
-  // prerelease, so no term reaching this line is that comparator, and a term
-  // that does carry one fails the pattern above and lands on `undecidable`
-  // instead of being decided here on a guess.
   if (version.isPrerelease) {
     return false;
   }
@@ -122,7 +68,6 @@ function satisfiesTerm(term, version) {
   if (compareVersions(version.tuple, base) < 0) {
     return false;
   }
-  // `^N` is caret-on-a-nonzero-major, so it is bounded above by the next major.
   return match[1] === ">=" || version.tuple[0] === base[0];
 }
 
@@ -152,9 +97,6 @@ export function evaluateNodeSupport(nodeVersion, range) {
       sawUnrecognisedTerm = true;
     }
   }
-  // A term we could not parse might have been the one that matched, so a
-  // no-match run that contained one proves nothing. Fail open rather than
-  // refuse an environment depcruise would have accepted.
   return sawUnrecognisedTerm ? "undecidable" : "unsupported";
 }
 

@@ -1,18 +1,6 @@
 import { vibeCorpusSessionOwner } from "@repo/api/src/vibe-seed-corpus";
 import { openSqliteAgentDatabase } from "../../src/main/database/sqlite.js";
 
-/**
- * ISS-12135: a vibe Desktop profile holds only its signed-in person's corpus
- * sessions. The web seed attributes every corpus session to the teammate whose
- * home directory it ran in (`vibeCorpusSessionOwner`), on that teammate's own
- * machine; a Desktop holding a teammate's session would sync it again under
- * the signed-in person's machine and show it twice.
- *
- * Every row keyed by a removed session goes with it: each table's
- * `session_id` or `external_session_id` column, then the session itself
- * (whose delete cascades its agents).
- */
-
 const SESSION_KEY_COLUMNS: ReadonlySet<string> = new Set([
   "session_id",
   "external_session_id",

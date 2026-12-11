@@ -7,15 +7,6 @@ import type { BranchRow } from "../../lib/branch-row";
 import { BRANCH_SAMPLE_ROWS } from "../../lib/branch-sample-data";
 import { BranchesTable } from "../branches-table";
 
-/**
- * ISS-8422 through the component users actually get.
- *
- * `BranchPRBadge`'s own suite proves the badge; it cannot prove the badge is
- * REACHED. `approved` is load-bearing and not a default — `BranchesTable`
- * returns early into `ApprovedBranchesTable` when it is set, and that is the
- * variant both the web page and the desktop view pass — so a cell-level green
- * over the legacy GridTable path would be grading a table no user sees.
- */
 const PR_COLUMN = "pr";
 const PR_NUMBER_RE = /#1274/;
 
@@ -63,7 +54,6 @@ describe("approved Branches table, pull-request cell", () => {
     expect(
       screen.getByText(BRANCH_PULL_REQUEST_UNCONFIRMED_LABEL)
     ).toBeInTheDocument();
-    // Not the no-PR affordance: the row has a pull request and links to it.
     expect(screen.queryByText(GRID_EMPTY_VALUE_GLYPH)).not.toBeInTheDocument();
     expect(screen.getByRole("link")).toHaveAttribute(
       "href",

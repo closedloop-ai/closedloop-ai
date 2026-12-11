@@ -47,8 +47,6 @@ describe("ISS-12523 legacy profiles without an explicit sync choice", () => {
       transcriptSyncEnabled: true,
     },
   ]) {
-    // Operator ruling (Marisol Ashgrove, 2026-10-20): the sync choice gates only
-    // cloud synchronization; local collection follows Welcome Start.
     it(`keeps upload blocked across reload, collection following Welcome Start: ${JSON.stringify(seed)}`, () => {
       const { store, reload, persisted } = seedStore(seed);
       for (const current of [store, reload()]) {

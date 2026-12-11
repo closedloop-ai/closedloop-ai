@@ -1,8 +1,10 @@
 import { BranchTagAvailability } from "@repo/api/src/types/branch";
 import { ChecksStatus } from "@repo/api/src/types/branch-checks";
+import { LEADING_COLUMN_DATA_ID } from "@repo/design-system/lib/grid-table-v2-rows";
 import { createMemoryNavigation } from "@repo/navigation/memory-adapter";
 import { NavigationProvider } from "@repo/navigation/provider";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { AppCoreStoryProviders } from "../../../shared/storybook/decorators";
 import {
@@ -20,14 +22,9 @@ import { BRANCH_UNAVAILABLE_LABEL } from "../branch-unavailable-value";
 import { BranchesTable } from "../branches-table";
 
 const RE_WIP_LOCAL_NAME = /wip\/local/;
-// The reorder handle's accessible name states the operation ("use arrow keys")
-// so a screen-reader user knows the keys reorder, not just that a control exists.
-const RE_REORDER_HANDLE = /^Reorder .+ column, use arrow keys$/;
-const RE_REORDER_OWNER = /^Reorder Owner column, use arrow keys$/;
-// FEA-4168: the resize handle's accessible name states the operation, matching
-// the reorder-handle convention above.
-const RE_RESIZE_HANDLE = /^Resize .+ column, use arrow keys$/;
-// FEA-4259: the Linked Sessions count link's accessible name ("N linked session(s)").
+const RE_COLUMN_OPTIONS = /^.+ column options$/;
+const RE_RESIZE_HANDLE = /^Resize .+ column, (?:.+, )?use arrow keys$/;
+const RE_RESIZE_OWNER = /^Resize Owner column, (?:.+, )?use arrow keys$/;
 const RE_LINKED_SESSIONS = /linked session/i;
 const OWNER_HEADER = "Owner";
 const REPOSITORY_HEADER = "Repository";
@@ -83,8 +80,6 @@ const missingRow: BranchRow = {
 
 const GRID_TEMPLATE_RE = /grid-template-columns:\s*([^;]+)/;
 
-// Count top-level grid tracks, treating a parenthesized function such as
-// `minmax(260px, 1fr)` (which contains a space) as a single track.
 function countTracks(template: string): number {
   let depth = 0;
   let inToken = false;
@@ -124,7 +119,6 @@ describe("BranchesTable grid alignment", () => {
     ).toEqual([
       "Name",
       "Owner",
-      // ISS-10332: shown by default, beside the identity columns.
       "Priority",
       "Collaborators",
       "Linked sessions",
@@ -135,12 +129,11 @@ describe("BranchesTable grid alignment", () => {
       "Repository",
       "Tags",
       "Project",
+      "Comments",
     ]);
     expect(screen.queryByText(CHECKS_HEADER)).not.toBeInTheDocument();
   });
 
-  // ISS-10332 (#7762 review): closed by default, for a host whose source
-  // serves no `priority`.
   it("renders no Priority column unless the host opts in", () => {
     render(<BranchesTable approved items={[fullRow]} />);
 
@@ -232,13 +225,6 @@ describe("BranchesTable grid alignment", () => {
     expect(uniqueRepo).toHaveAttribute("title", "owner/api");
   });
 
-  // ISS-7362 (whitlockk): the PR track (150px then, 200px since ISS-8422) must not
-  // spend itself on an org prefix
-  // that repeats down every row — but eliding it unconditionally would leave two
-  // same-named repos with nothing but a number to tell them apart. The chip reuses the
-  // Repository cell's own `repositoryDisplayLabels`, which drops the org ONLY
-  // while the short name is unique. Repository is hidden here on purpose: that
-  // column is toggleable, so it cannot be the thing that keeps the org reachable.
   it("names the approved PR chip with the short repo, keeping the org only when it disambiguates", () => {
     const ownerWeb = {
       ...fullRow,
@@ -273,13 +259,8 @@ describe("BranchesTable grid alignment", () => {
       />
     );
 
-    // `api` is unique across the list, so the org is redundant and goes.
     expect(screen.getByRole("link", { name: "api#44" })).toBeInTheDocument();
     expect(screen.queryByText("owner/api")).not.toBeInTheDocument();
-    // `web` is not, so both chips keep the full identity even with the
-    // Repository column unrendered. Asserted through the accessible name
-    // because that is where the guarantee actually lives: the painted prefix
-    // is still subject to `truncate`, which is CSS and which jsdom cannot see.
     expect(
       screen.getByRole("link", { name: "owner/web#42" })
     ).toBeInTheDocument();
@@ -289,9 +270,6 @@ describe("BranchesTable grid alignment", () => {
   });
 
   it("renders exactly one grid cell per template track (no phantom trailing cell)", () => {
-    // Regression: a phantom trailing border cell with no template track wrapped
-    // onto an implicit grid row and overlaid the first row's name cell, eating
-    // its mouse events. Header and data rows must each have cells === tracks.
     render(<BranchesTable items={[fullRow]} />);
 
     const headerEl = screen.getByText("Branch").closest("div.grid");
@@ -307,20 +285,9 @@ describe("BranchesTable grid alignment", () => {
   });
 });
 
-// FEA-4273 sort/alignment coverage moved to the sibling
-// `branches-table-sort-alignment.test.tsx` (davetho review): the block was
-// growing this already-large file past the split signal, and the sort tests were
-// rewritten there to drive real header clicks through a stateful harness instead
-// of pre-sorted props + a no-op `onSort`.
-
 describe("BranchesTable column set + order — prototype reconciliation (FEA-4006, FEA-4066)", () => {
-  // The parity oracle is apps/prototypes/app/p/branches/components/
-  // branch-list-surface-model.ts. The base table keeps the shared column order
-  // (Owner first per FEA-3968) with the trailing `checks` column restored
-  // (FEA-4066); `version` is the agent-detail-only trailing `extra` column
-  // (data-gated), so it is not in the base inline set.
   const EXPECTED_HEADERS_IN_ORDER = [
-    "Branch", // lead
+    "Branch",
     OWNER_HEADER,
     REPOSITORY_HEADER,
     STATUS_HEADER,
@@ -332,8 +299,6 @@ describe("BranchesTable column set + order — prototype reconciliation (FEA-400
   ] as const;
 
   it("renders exactly the prototype's columns, in order, and none excluded", () => {
-    // Two rows with differing status/owner/repo so FEA-3968 collapse keeps every
-    // low-variance categorical column present for the assertion.
     render(
       <BranchesTable
         items={[
@@ -354,9 +319,7 @@ describe("BranchesTable column set + order — prototype reconciliation (FEA-400
     const renderedHeaders = [...(headerRow as HTMLElement).children]
       .map((cell) => cell.textContent?.trim() ?? "")
       .filter((label) => label.length > 0);
-    // Header order (left→right) must match the prototype's column order exactly.
     expect(renderedHeaders).toEqual([...EXPECTED_HEADERS_IN_ORDER]);
-    // FEA-4066: the Checks column is restored and must render.
     expect(screen.getByText(CHECKS_HEADER)).toBeInTheDocument();
     for (const excluded of [
       "Behind / Ahead",
@@ -373,29 +336,22 @@ describe("BranchesTable column set + order — prototype reconciliation (FEA-400
   it("renders a fully-enriched row's cells", () => {
     render(<BranchesTable items={[fullRow]} />);
     expect(screen.getByText("feature/full")).toBeInTheDocument();
-    // Two renders of the short repo name: the Repository cell, and the PR
-    // chip's prefix — which ISS-7362 split into its own truncating element so
-    // the tail ellipsis can no longer reach the number.
     expect(screen.getAllByText("web")).toHaveLength(2);
     const prNumber = screen.getByText("#42");
     expect(prNumber.closest('[data-slot="chip"]')).toHaveTextContent("web#42");
-    expect(screen.getByText("+10")).toBeInTheDocument(); // changes
+    expect(screen.getByText("+10")).toBeInTheDocument();
     expect(screen.getByText("−5")).toBeInTheDocument();
-    expect(screen.getByText("3")).toBeInTheDocument(); // linked sessions count
-    // FEA-4066: the Checks column renders its rollup value.
+    expect(screen.getByText("3")).toBeInTheDocument();
     expect(screen.getByText("12/12 passing")).toBeInTheDocument();
   });
 
   it("degrades github-live cells to the empty-value affordance when absent", () => {
     render(<BranchesTable items={[missingRow]} />);
-    // repo, PR, sessions, checks → "—"; changes → "Unavailable"
     expect(screen.getAllByText("—").length).toBeGreaterThanOrEqual(4);
     expect(screen.getByText(BRANCH_UNAVAILABLE_LABEL)).toBeInTheDocument();
   });
 
   it("renders the Checks rollup value and degrades to empty when checks are absent (FEA-4066)", () => {
-    // Two rows with differing values so no low-variance collapse hides a column,
-    // and to exercise both the enriched and null-enrichment Checks paths.
     render(
       <BranchesTable
         items={[
@@ -410,17 +366,11 @@ describe("BranchesTable column set + order — prototype reconciliation (FEA-400
       />
     );
     expect(screen.getByText(CHECKS_HEADER)).toBeInTheDocument();
-    // Enriched row → "N/N passing"; null-enrichment row → em-dash empty value.
     expect(screen.getByText("12/12 passing")).toBeInTheDocument();
     expect(screen.getByText("—")).toBeInTheDocument();
   });
 
   it("degrades to empty when the passed count is absent, never fabricating a zero (FEA-4066)", () => {
-    // The web BFF (`branch-read-service.toBranchRow`) emits `checksPassed: null`
-    // with a NON-null `checksTotal` (from `checksDetailTotalCount`, a non-null
-    // Int). A naive `checksPassed ?? 0` would render "0/N passing" on every
-    // enriched row — a wall of fabricated CI failures. Two rows so nothing
-    // collapses; the cell must show the empty-value affordance, not "0/9".
     render(
       <BranchesTable
         items={[
@@ -441,9 +391,6 @@ describe("BranchesTable column set + order — prototype reconciliation (FEA-400
   });
 
   it("tones the rollup by checksStatus so a failing build reads destructive (FEA-4066)", () => {
-    // The rollup takes its color from the same variant vocabulary as Status
-    // (SSOT): FAILING → destructive text, not the neutral default tone that
-    // makes a red build indistinguishable from a green one.
     render(
       <BranchesTable
         items={[
@@ -466,9 +413,6 @@ describe("BranchesTable column set + order — prototype reconciliation (FEA-400
   });
 
   it("collapses the Checks column entirely when every row is empty (FEA-4066)", () => {
-    // No list producer emits the passed count, so an all-empty Checks column
-    // must drop its header + track (FEA-3968 collapse) rather than render a wall
-    // of em-dashes. Both rows null-enriched ⇒ the header disappears.
     render(
       <BranchesTable
         items={[
@@ -495,9 +439,6 @@ describe("BranchesTable Owner column (on by default, hideable)", () => {
   });
 
   it("renders the shared em-dash empty value for a null actor (FEA-3432)", () => {
-    // Consistent with the Sessions owner column: a null owner shows the shared
-    // `GridEmptyValue` em-dash, not a literal "unattributed" chip. Only the
-    // Owner column is visible, so the em-dash comes from that cell.
     render(
       <BranchesTable items={[missingRow]} visibleColumns={new Set(["owner"])} />
     );
@@ -515,10 +456,6 @@ describe("BranchesTable Owner column (on by default, hideable)", () => {
 
 describe("BranchesTable row→detail navigation (C2)", () => {
   it("wraps the Name lead in an anchor to the branch href when provided", () => {
-    // missingRow has no PR, so the lead anchor is the only link in the row.
-    // FEA-4051: the lead now renders the surface-agnostic `@repo/navigation`
-    // `Link`, which requires a NavigationProvider — supplied by the shared
-    // AppCoreStoryProviders (memory adapter).
     render(
       <BranchesTable
         getBranchHref={(item) => `#/branches/${item.id}`}
@@ -556,9 +493,6 @@ describe("BranchesTable row→detail navigation (C2)", () => {
   });
 
   it("links EVERY row's lead, including the first, not just later rows", () => {
-    // Regression guard: the first row's name must be a branch-detail link too.
-    // fullRow also renders a PR-badge link (to the PR url), so we isolate the
-    // lead anchors by their branch-detail href prefix.
     render(
       <BranchesTable
         getBranchHref={(item) => `#/branches/${item.id}`}
@@ -574,13 +508,6 @@ describe("BranchesTable row→detail navigation (C2)", () => {
     expect(leadHrefs).toContain(`#/branches/${missingRow.id}`);
   });
 
-  // FEA-4051 regression: the Name lead was a raw `<a href>`, which the desktop
-  // renderer's hash-store navigation adapter does not intercept (and the
-  // Electron nav guard blocks the raw document navigation), so clicking the
-  // branch name was a dead click on desktop. Routing through the
-  // surface-agnostic `@repo/navigation` `Link` drives the active adapter on a
-  // plain left-click. Assert the adapter's real navigation state changed — the
-  // shared behavior both surfaces rely on — not just the rendered href.
   it("drives the navigation adapter when the Name lead is clicked (not a raw anchor)", () => {
     const nav = createMemoryNavigation({ initialPath: "/branches" });
     render(
@@ -601,8 +528,6 @@ describe("BranchesTable row→detail navigation (C2)", () => {
 
 describe("BranchesTable Linked Sessions count → sessions link (FEA-4259)", () => {
   it("renders the count as a link to getSessionsHref with an accessible name", () => {
-    // fullRow has sessionCount 3 and a PR-badge link, so isolate the sessions
-    // link by its accessible name (the bare count is not descriptive alone).
     render(
       <BranchesTable
         getSessionsHref={(item) =>
@@ -618,7 +543,6 @@ describe("BranchesTable Linked Sessions count → sessions link (FEA-4259)", () 
       "href",
       `#/branches/${fullRow.id}?tab=sessions-timeline`
     );
-    // Accessible name pluralizes on the count (3 → "3 linked sessions").
     expect(link).toHaveAccessibleName("3 linked sessions");
     expect(link).toHaveTextContent("3");
   });
@@ -639,8 +563,6 @@ describe("BranchesTable Linked Sessions count → sessions link (FEA-4259)", () 
   });
 
   it("does NOT render a dead link for a zero-session branch (honest degrade)", () => {
-    // missingRow has sessionCount 0 — the count is a plain empty-value
-    // affordance, never a link to an empty sessions view.
     render(
       <BranchesTable
         getSessionsHref={(item) =>
@@ -662,14 +584,10 @@ describe("BranchesTable Linked Sessions count → sessions link (FEA-4259)", () 
     expect(
       screen.queryByRole("link", { name: RE_LINKED_SESSIONS })
     ).not.toBeInTheDocument();
-    // The count still renders — it just isn't a link.
     expect(screen.getByText("3")).toBeInTheDocument();
   });
 
   it("drives the navigation adapter when the count is clicked (not a raw anchor)", () => {
-    // Cross-surface guard mirroring the Name-lead FEA-4051 test: the desktop
-    // renderer's hash-store adapter ignores a raw `<a>`, so the count must route
-    // through the surface-agnostic `@repo/navigation` `Link`.
     const nav = createMemoryNavigation({ initialPath: "/branches" });
     const target = `/branches/${fullRow.id}?tab=sessions-timeline`;
     render(
@@ -707,7 +625,6 @@ describe("BranchesTable low-variance status label + collapse — FEA-3968", () =
   };
 
   it("renders Status as a plain colored label, not a filled chip", () => {
-    // fullRow status is Open; single row ⇒ no collapse, so the label renders.
     render(<BranchesTable items={[fullRow]} />);
     const label = screen.getByText(
       BRANCH_STATUS_CONFIG[BranchRowStatus.Open].label
@@ -718,8 +635,6 @@ describe("BranchesTable low-variance status label + collapse — FEA-3968", () =
 
   it("collapses the Status column when every visible row is the same status", () => {
     render(<BranchesTable items={[openA, openB]} />);
-    // "Open" on every row ⇒ the Status column (header label + cells) is dropped.
-    // No `onSort` here, so the header renders as a plain "Status" label.
     expect(screen.queryByText(STATUS_HEADER)).not.toBeInTheDocument();
     expect(
       screen.queryByText(BRANCH_STATUS_CONFIG[BranchRowStatus.Open].label)
@@ -736,9 +651,6 @@ describe("BranchesTable low-variance status label + collapse — FEA-3968", () =
   });
 
   it("collapses Repository by the DISPLAYED short name, not the full path (whitlockk)", () => {
-    // `acme/web` and `other/web` both render as `web`, so the column conveys
-    // nothing on the page and must collapse — keying on the full path would keep
-    // it while painting an identical `web` down every row.
     const acmeWeb: BranchRow = { ...openA, repo: "acme/web" };
     const otherWeb: BranchRow = { ...openB, repo: "other/web" };
     render(
@@ -752,34 +664,19 @@ describe("BranchesTable low-variance status label + collapse — FEA-3968", () =
   });
 
   it("never collapses the active sort column even when it is constant (whitlockk)", () => {
-    // Status is constant "Open" AND the active sort column ⇒ kept, so the sort
-    // header (which reverses the sort) can never vanish.
     render(
       <BranchesTable
         items={[openA, openB]}
-        onSort={() => {
-          // no-op
-        }}
+        onSort={() => {}}
         sortBy="status"
         sortDir="asc"
       />
     );
     expect(screen.getByText(STATUS_HEADER)).toBeInTheDocument();
   });
-
-  it("keeps the Blocked status as a filled chip for emphasis, not a plain label", () => {
-    // "Changes requested" is the one status someone must go act on, so it keeps
-    // the boxed destructive chip (rounded-full) with its status dot.
-    const blocked: BranchRow = { ...fullRow, status: BranchRowStatus.Blocked };
-    render(<BranchesTable items={[blocked]} />);
-    const chip = screen.getByText("Changes requested");
-    expect(chip.className).toContain("rounded-full");
-  });
 });
 
 describe("BranchesTable column reorder — FEA-4021", () => {
-  // A second row so the low-variance collapse (which needs 2+ constant rows)
-  // never drops a column under test, and so the reorder acts on a stable set.
   const rowB: BranchRow = {
     ...fullRow,
     id: "owner%2Fweb::feature-b",
@@ -802,47 +699,29 @@ describe("BranchesTable column reorder — FEA-4021", () => {
     );
   }
 
-  it("renders a keyboard-operable drag handle per reorderable data column", () => {
-    renderReorderable(() => {
-      // no-op
-    });
-    // The Owner header column exposes an accessibly-named reorder control.
+  it("renders a keyboard-operable column control per reorderable data column", () => {
+    renderReorderable(() => {});
     expect(
-      screen.getByRole("button", { name: RE_REORDER_OWNER })
+      screen.getByRole("button", { name: "Owner column options" })
     ).toBeInTheDocument();
-    // Every reorder handle names a real column label; the always-on actions
-    // column (empty label, absent from the order) never gets one.
-    const handles = screen.getAllByRole("button", { name: RE_REORDER_HANDLE });
-    expect(handles.length).toBeGreaterThan(0);
-    for (const handle of handles) {
-      expect(handle.getAttribute("aria-label")).not.toBe(
-        "Reorder  column, use arrow keys"
-      );
+    const controls = screen.getAllByRole("button", { name: RE_COLUMN_OPTIONS });
+    expect(controls.length).toBeGreaterThan(0);
+    for (const control of controls) {
+      expect(control.getAttribute("aria-label")).not.toBe(" column options");
     }
   });
 
-  it("emits a new column order when a handle is moved right via keyboard", () => {
+  it("emits a new column order when a column is moved right via keyboard", async () => {
     const emitted: string[][] = [];
     renderReorderable((order) => {
       emitted.push(order);
     });
-    const ownerHandle = screen.getByRole("button", {
-      name: RE_REORDER_OWNER,
-    });
-    // `fireEvent` returns false when the handler called preventDefault, which it
-    // must so the arrow key does not ALSO scroll the table sideways.
-    const notPrevented = fireEvent.keyDown(ownerHandle, { key: "ArrowRight" });
-    expect(notPrevented).toBe(false);
-    // Owner leads the default order; ArrowRight swaps it past Repository.
+    await moveOwnerRight();
     expect(emitted).toHaveLength(1);
     expect(emitted[0].slice(0, 2)).toEqual(["repo", "owner"]);
   });
 
-  it("keeps a hidden column in the emitted order when the visible subset is reordered", () => {
-    // "status" is hidden, so the header renders only [owner, repo, ...] and can
-    // only reorder that subset. The emitted order must still carry "status" in
-    // its natural slot (index 2) — not drop it or append it at the end — so
-    // re-showing it later restores its position (codex P2 / FEA-4021).
+  it("keeps a hidden column in the emitted order when the visible subset is reordered", async () => {
     const emitted: string[][] = [];
     render(
       <BranchesTable
@@ -853,12 +732,8 @@ describe("BranchesTable column reorder — FEA-4021", () => {
         }
       />
     );
-    const ownerHandle = screen.getByRole("button", { name: RE_REORDER_OWNER });
-    fireEvent.keyDown(ownerHandle, { key: "ArrowRight" });
+    await moveOwnerRight();
     expect(emitted).toHaveLength(1);
-    // The full data order is emitted (every BRANCHES_TABLE_COLUMN_SPECS id),
-    // with the hidden "status" still at its canonical index 2, and the visible
-    // move applied.
     expect(emitted[0]).toContain("status");
     expect(emitted[0].indexOf("status")).toBe(2);
     expect(emitted[0].indexOf("repo")).toBeLessThan(
@@ -867,15 +742,12 @@ describe("BranchesTable column reorder — FEA-4021", () => {
   });
 
   it("renders data columns in the persisted order (repo before owner)", () => {
-    renderReorderable(() => {
-      // no-op
-    }, ["repo", "owner"]);
+    renderReorderable(() => {}, ["repo", "owner"]);
     const headerEl = screen.getByText("Branch").closest("div.grid");
     expect(headerEl).not.toBeNull();
     const cells = [
       ...(headerEl as Element).querySelectorAll("[data-column-id]"),
     ].map((cell) => cell.getAttribute("data-column-id"));
-    // Repository now precedes Owner in DOM order (the persisted order won).
     expect(cells).toContain("repo");
     expect(cells).toContain("owner");
     expect(cells.indexOf("repo")).toBeLessThan(cells.indexOf("owner"));
@@ -892,8 +764,6 @@ describe("BranchesTable column resize — FEA-4168", () => {
     sessionCount: 1,
   };
 
-  // Split a grid-template into top-level tracks, treating a parenthesized
-  // function such as `minmax(260px, 1fr)` (which contains a space) as one track.
   function splitTracks(template: string): string[] {
     const tracks: string[] = [];
     let depth = 0;
@@ -926,11 +796,9 @@ describe("BranchesTable column resize — FEA-4168", () => {
       return null;
     }
     const tracks = splitTracks(match[1]);
-    const cells = [...headerEl.querySelectorAll("[data-column-id]")].map((c) =>
-      c.getAttribute("data-column-id")
-    );
-    // The lead column occupies the first track (`minmax(...)`, no data-column-id
-    // cell before it), so a data column's track is at its index + 1.
+    const cells = [...headerEl.querySelectorAll("[data-column-id]")]
+      .map((c) => c.getAttribute("data-column-id"))
+      .filter((id) => id !== LEADING_COLUMN_DATA_ID);
     const dataIndex = cells.indexOf(columnId);
     return dataIndex === -1 ? null : (tracks[dataIndex + 1] ?? null);
   }
@@ -940,15 +808,11 @@ describe("BranchesTable column resize — FEA-4168", () => {
       <BranchesTable
         columnWidths={{}}
         items={[fullRow, rowB]}
-        onColumnWidthChange={() => {
-          // no-op — this case only asserts the handle renders.
-        }}
+        onColumnWidthChange={() => {}}
       />
     );
     expect(
-      screen.getByRole("button", {
-        name: "Resize Owner column, use arrow keys",
-      })
+      screen.getByRole("button", { name: RE_RESIZE_OWNER })
     ).toBeInTheDocument();
   });
 
@@ -964,14 +828,11 @@ describe("BranchesTable column resize — FEA-4168", () => {
       <BranchesTable
         columnWidths={{ owner: 240 }}
         items={[fullRow, rowB]}
-        onColumnWidthChange={() => {
-          // no-op
-        }}
+        onColumnWidthChange={() => {}}
       />
     );
     const headerEl = screen.getByText("Branch").closest("div.grid");
     expect(headerEl).not.toBeNull();
-    // The Owner track reflects the persisted 240px, not its 150px natural width.
     expect(trackFor(headerEl as Element, "owner")).toBe("240px");
   });
 
@@ -984,10 +845,7 @@ describe("BranchesTable column resize — FEA-4168", () => {
         onColumnWidthChange={(id, width) => emitted.push([id, width])}
       />
     );
-    const handle = screen.getByRole("button", {
-      name: "Resize Owner column, use arrow keys",
-    });
-    // preventDefault must fire so the arrow key does not scroll the table.
+    const handle = screen.getByRole("button", { name: RE_RESIZE_OWNER });
     const notPrevented = fireEvent.keyDown(handle, { key: "ArrowRight" });
     expect(notPrevented).toBe(false);
     expect(emitted).toHaveLength(1);
@@ -995,3 +853,17 @@ describe("BranchesTable column resize — FEA-4168", () => {
     expect(emitted[0][1]).toBeGreaterThan(150);
   });
 });
+
+async function moveOwnerRight() {
+  const user = userEvent.setup();
+  act(() =>
+    screen.getByRole("button", { name: "Owner column options" }).focus()
+  );
+  await user.keyboard("{Enter}");
+  const moveMenu = await screen.findByRole("menuitem", { name: "Move column" });
+  act(() => moveMenu.focus());
+  await user.keyboard("{ArrowRight}");
+  const move = await screen.findByRole("menuitem", { name: "Move right" });
+  act(() => move.focus());
+  await user.keyboard("{Enter}");
+}

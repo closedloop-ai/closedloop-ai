@@ -1,10 +1,3 @@
-/**
- * ISS-11212 (PLN-2121 Step 6): the legacy trace-comment routes answer installed
- * desktop builds, so moving them onto the comment service must not change a
- * byte of what they return. This drives every legacy route against a real
- * database and compares each response body, verbatim apart from generated ids
- * and timestamps, with a file captured from the routes before the move.
- */
 import { randomUUID } from "node:crypto";
 import { CommentSurface, TraceCommentKind } from "@repo/api/src/types/comment";
 import { keys } from "@repo/database/keys";
@@ -23,10 +16,6 @@ vi.mock("@/lib/auth/with-any-auth", () => ({
         request,
         context.params
       ),
-}));
-
-vi.mock("@/lib/mention-notifications", () => ({
-  dispatchMentionNotifications: vi.fn(),
 }));
 
 vi.mock("@/app/search/search-index-service", async (importOriginal) => {
@@ -103,7 +92,6 @@ describeIfDb("legacy trace-comment routes: response bytes", () => {
   });
 });
 
-/** Every legacy route, in the order an installed desktop exercises them. */
 async function runLegacyRouteScript(
   fixture: LegacyRouteFixture
 ): Promise<string[]> {

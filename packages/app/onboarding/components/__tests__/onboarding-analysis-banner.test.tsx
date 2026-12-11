@@ -5,18 +5,9 @@ import {
   OnboardingAnalysisBanner,
 } from "../onboarding-analysis-banner";
 
-/**
- * ISS-8346. The banner is the promoted Web Master v2 design with its invented
- * `TOTAL_SESSIONS = 270` replaced by real props — every count is independently
- * omitted when the host has not measured it, and the fixed-position banner's
- * height report is what keeps it from overlapping the content beneath it.
- */
 const RATIO_TEXT = /^[\d,]+ \/ [\d,]+$/;
 
 describe("OnboardingAnalysisBanner", () => {
-  // Unconditional, never the last line of the case that installed them: an
-  // assertion throwing mid-case would otherwise leak a frozen clock into every
-  // later test in this worker.
   afterEach(() => {
     vi.useRealTimers();
   });
@@ -32,6 +23,27 @@ describe("OnboardingAnalysisBanner", () => {
     expect(status.textContent).toBe("Opening store");
     rerender(<OnboardingAnalysisBanner {...props} label={null} />);
     expect(status.textContent).toBe("Analyzing session records");
+  });
+
+  it("ISS-13909: states a host's detail and help link, and nothing extra without them", () => {
+    const props = { active: true, analyzed: null, found: null, percent: null };
+    const detail = "The local store could not be opened.";
+    const helpLink = { href: "https://example.test/help", label: "Help" };
+    const { rerender } = render(<OnboardingAnalysisBanner {...props} />);
+    expect(screen.queryByText(detail)).toBeNull();
+    expect(screen.queryAllByRole("link")).toHaveLength(0);
+
+    rerender(
+      <OnboardingAnalysisBanner
+        {...props}
+        detail={detail}
+        helpLink={helpLink}
+      />
+    );
+    expect(screen.getByText(detail)).not.toBeNull();
+    const link = screen.getByRole("link", { name: helpLink.label });
+    expect(link.getAttribute("href")).toBe(helpLink.href);
+    expect(link.getAttribute("rel")).toBe("noreferrer");
   });
 
   it("renders the analyzed/found ratio when both counts are measured", () => {
@@ -50,10 +62,6 @@ describe("OnboardingAnalysisBanner", () => {
   it.each([null, 40])(
     "sweeps at %s, and renders no control beside the counter (ISS-10940)",
     (percent) => {
-      // Queried by ROLE ALONE, never by the retired label: an absence assertion
-      // naming deleted copy is satisfied by a locator that has simply stopped
-      // matching anything. The bar assertions beside it prove this render
-      // produced the bar the control used to sit on.
       render(
         <OnboardingAnalysisBanner
           active
@@ -95,24 +103,12 @@ describe("OnboardingAnalysisBanner", () => {
     expect(screen.queryByText(RATIO_TEXT)).toBeNull();
     unmountNoFound();
 
-    // Positive control: the same query, with both counts supplied, finds it.
     render(
       <OnboardingAnalysisBanner active analyzed={5} found={10} percent={50} />
     );
     expect(screen.getByText("5 / 10")).not.toBeNull();
   });
 
-  /**
-   * ISS-10492, whitlockk review 2026-09-17. The offset is released when the bar
-   * LEAVES THE SCREEN, not when `active` goes false — those are 300ms apart,
-   * and clearing at the first of them dropped the `SidebarInset` offset out
-   * from under a bar that was still painted, so the topbar jumped up behind
-   * the exit animation.
-   *
-   * Both halves are pinned here deliberately: the hold through the animation
-   * is the behaviour that regressed, and the clear at unmount is what stops a
-   * fix for it from stranding the shell permanently offset.
-   */
   it("holds its reported height through the exit animation and clears it at unmount", () => {
     vi.useFakeTimers();
     const onHeightChange = vi.fn();
@@ -126,8 +122,6 @@ describe("OnboardingAnalysisBanner", () => {
       />
     );
 
-    // jsdom performs no layout, so only the type of the report is provable
-    // here, not a specific pixel value.
     expect(onHeightChange).toHaveBeenCalledWith(expect.any(Number));
 
     onHeightChange.mockClear();
@@ -141,8 +135,6 @@ describe("OnboardingAnalysisBanner", () => {
       />
     );
 
-    // Mid-animation: the bar is still on screen, so the offset beneath it must
-    // not have been released.
     expect(screen.getByRole("status", { hidden: true })).not.toBeNull();
     expect(onHeightChange).not.toHaveBeenCalledWith(0);
 
@@ -174,9 +166,6 @@ describe("OnboardingAnalysisBanner", () => {
           percent={50}
         />
       );
-      // Still mounted mid-animation — going inactive must not unmount it
-      // immediately. It is `aria-hidden` while exiting, so the query must
-      // reach into the inaccessible tree to find it.
       expect(screen.getByRole("status", { hidden: true })).not.toBeNull();
 
       act(() => {
@@ -188,16 +177,6 @@ describe("OnboardingAnalysisBanner", () => {
   });
 });
 
-/**
- * ISS-10492 — the height report must not be a layout feedback loop.
- *
- * The effect had no dep array and no change check, so it re-ran after every
- * render, disconnecting and re-observing the surface each time;
- * `ResizeObserver.observe` fires an initial callback on every `observe`, so
- * every render scheduled another report, which set state in the host, which
- * rendered, which re-observed. On `desktop-e2e` that pegged the renderer and
- * turned two seconds-scale specs into fifteen-minute hangs.
- */
 describe("height reporting is bounded", () => {
   let observers: { callback: ResizeObserverCallback; observeCount: number }[] =
     [];
@@ -278,8 +257,6 @@ describe("height reporting is bounded", () => {
     expect(onHeightChange).toHaveBeenCalledWith(36);
     const reportsAfterMount = onHeightChange.mock.calls.length;
 
-    // The host re-renders constantly while analysis runs — the percentage moves
-    // on every tick. None of that may re-arm the observer.
     for (const percent of [20, 30, 40, 50, 60]) {
       rerender(<OnboardingAnalysisBanner {...props} percent={percent} />);
       fireObservers();
@@ -289,18 +266,11 @@ describe("height reporting is bounded", () => {
     expect(observers[0].observeCount).toBe(1);
     expect(onHeightChange.mock.calls.length).toBe(reportsAfterMount);
 
-    // A real resize still reports. The loop is what is gone, not the contract.
     measuredHeight = 48;
     fireObservers();
     expect(onHeightChange).toHaveBeenLastCalledWith(48);
   });
 
-  /**
-   * ISS-10484 (design review of #7981). The host drops its content and its
-   * `active` in the same tick, but the bar stays mounted for the exit animation —
-   * so rendering the live props made it fall back to DEFAULT_LABEL, i.e. the bar
-   * claimed analysis had just STARTED on its way out.
-   */
   it("keeps stating what it last said while it animates out, not the default", () => {
     vi.useFakeTimers();
     const props = {
@@ -315,8 +285,6 @@ describe("height reporting is bounded", () => {
     );
     expect(screen.getByText("5 saved sessions still available")).toBeTruthy();
 
-    // Content and `active` drop together, exactly as the desktop pass's idle
-    // object does.
     rerender(
       <OnboardingAnalysisBanner
         active={false}
@@ -327,7 +295,6 @@ describe("height reporting is bounded", () => {
       />
     );
 
-    // Still on screen, still saying the same thing — and NOT the default.
     expect(screen.getByText("5 saved sessions still available")).toBeTruthy();
     expect(screen.queryByText("Analyzing session records")).toBeNull();
     expect(screen.getByText("5 / 5 source files")).toBeTruthy();
@@ -338,18 +305,6 @@ describe("height reporting is bounded", () => {
     expect(screen.queryByRole("progressbar")).toBeNull();
   });
 
-  /**
-   * THE OTHER HOST (tamsinb review of #7981). The web derivation's `active` has
-   * `percent < 100` as one of its terms, so a finished import goes inactive on the
-   * very frame that reaches 100% with both counts equal — while still STATING all
-   * of it. A whole-frame freeze discarded that frame and slid a completed import
-   * out at its last sub-100 position, which is a number the reader never gets to
-   * see corrected.
-   *
-   * Both directions are pinned in one case on purpose: the sub-100 frame is what
-   * the render must have moved OFF, and the 100% frame is what it must have moved
-   * TO, so a hold that simply ignored the exit could not satisfy it.
-   */
   it("keeps stating live content while it animates out when the host is still stating it", () => {
     vi.useFakeTimers();
     const { rerender } = render(
@@ -362,7 +317,6 @@ describe("height reporting is bounded", () => {
     );
     expect(screen.getByText("261 / 270")).toBeTruthy();
 
-    // The web derivation's completion frame: inactive, and complete.
     rerender(
       <OnboardingAnalysisBanner
         active={false}
@@ -394,8 +348,6 @@ describe("height reporting is bounded", () => {
     );
     expect(onHeightChange).toHaveBeenLastCalledWith(0);
 
-    // `mounted` lags `active` by a render, so an effect keyed on `active` alone
-    // measures a surface that is not in the DOM yet and never runs again.
     rerender(<OnboardingAnalysisBanner {...props} active={true} />);
     expect(onHeightChange).toHaveBeenLastCalledWith(36);
   });

@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { TelemetryAttribute } from "./src/attributes";
 
-/** Strict permission attribute schema for harness permission-decision telemetry. */
 export const PermissionTelemetrySchema = z
   .object({
     [TelemetryAttribute.GenAiPermissionDecision]: z
@@ -13,5 +12,4 @@ export const PermissionTelemetrySchema = z
   })
   .strict();
 
-/** Parsed permission telemetry attribute shape. */
 export type PermissionTelemetry = z.infer<typeof PermissionTelemetrySchema>;

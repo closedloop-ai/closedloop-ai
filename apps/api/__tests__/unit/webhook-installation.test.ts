@@ -1,19 +1,3 @@
-/**
- * Unit tests for GitHub App installation lifecycle events.
- *
- * Tests the installation handler functions which:
- * - Handle installation created/deleted/suspended/unsuspended events
- * - Manage installation status and organization linking
- * - Sync repositories when installation is created
- * - Preserve organization link on installation deletion so same-account
- *   reconnect can reuse the row in-place (see PLN-634)
- *
- * The suspend/unsuspend handlers have their own suite in
- * `webhook-installation-suspension.test.ts`; the lifecycle scenarios below
- * still drive them end to end. Payload builders are shared through
- * `@/__tests__/support/webhooks/github/installation-handler.test-fixtures`.
- */
-
 import { GitHubInstallationStatus } from "@repo/database";
 import {
   afterEach,
@@ -32,7 +16,6 @@ import {
   createMockInstallation,
 } from "@/__tests__/support/webhooks/github/installation-handler.test-fixtures";
 
-// Mock modules before importing
 vi.mock("@repo/observability/log", () => ({
   log: {
     info: vi.fn(),
@@ -60,7 +43,6 @@ vi.mock("@/app/integrations/github/service", () => ({
   },
 }));
 
-// Import after mocking
 import { withDb } from "@repo/database";
 import { githubService } from "@/app/integrations/github/service";
 import {
@@ -72,7 +54,6 @@ import {
   toRepositoryInput,
 } from "@/app/webhooks/github/handlers/installation-handler";
 
-// Type aliases for mocked functions
 const mockWithDb = withDb as unknown as Mock;
 const mockFindInstallation =
   githubService.findInstallationByInstallationId as Mock;
@@ -81,7 +62,6 @@ const mockSyncRepositories = githubService.syncRepositories as Mock;
 const mockUpdateInstallationStatus =
   githubService.updateInstallationStatus as Mock;
 
-// Mock database client
 const mockDb = {
   gitHubInstallation: {
     update: vi.fn(),
@@ -118,8 +98,6 @@ describe("toRepositoryInput", () => {
 
     const result = toRepositoryInput(repo, "fallback-owner");
 
-    // When full_name has no slash, split("/") returns ["repo"]
-    // so owner becomes "repo", not the fallback
     expect(result).toEqual({
       githubRepoId: "456",
       fullName: "repo",
@@ -204,7 +182,7 @@ describe("handleInstallationCreated", () => {
     expect(mockUpsertInstallation).toHaveBeenCalledWith(
       "123456",
       expect.objectContaining({
-        status: undefined, // Should not set status when preserving org
+        status: undefined,
         organizationId: "org-uuid",
       })
     );
@@ -408,7 +386,6 @@ describe("integration scenarios", () => {
     const installationId = 123_456;
     const accountLogin = "test-org";
 
-    // 1. Installation created
     const createdEvent = createInstallationCreatedEvent(
       installationId,
       accountLogin,
@@ -444,7 +421,6 @@ describe("integration scenarios", () => {
 
     vi.clearAllMocks();
 
-    // 2. Installation suspended
     const suspendEvent = createInstallationSuspendEvent(
       installationId,
       accountLogin,
@@ -472,7 +448,6 @@ describe("integration scenarios", () => {
 
     vi.clearAllMocks();
 
-    // 3. Installation unsuspended
     const unsuspendEvent = createInstallationUnsuspendEvent(
       installationId,
       accountLogin
@@ -500,7 +475,6 @@ describe("integration scenarios", () => {
 
     vi.clearAllMocks();
 
-    // 4. Installation deleted
     const deletedEvent = createInstallationDeletedEvent(
       installationId,
       accountLogin
@@ -524,14 +498,12 @@ describe("integration scenarios", () => {
     const installationId = 123_456;
     const accountLogin = "test-org";
 
-    // First, installation is deleted
     const deletedInstallation = createMockInstallation({
       installationId: String(installationId),
       status: GitHubInstallationStatus.UNINSTALLED,
       organizationId: null,
     });
 
-    // Now user reinstalls - should create with PENDING_CLAIM, not preserve old org
     const reinstallEvent = createInstallationCreatedEvent(
       installationId,
       accountLogin

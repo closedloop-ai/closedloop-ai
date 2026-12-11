@@ -26,8 +26,6 @@ export const DELETE = withAuth<{ deleted: true }, "/api-keys/[id]">(
         return notFoundResponse("API key");
       }
 
-      // Record the key revocation on the tamper-evident audit ledger (FEA-3862).
-      // Non-blocking/best-effort; only the key id is recorded, no secret.
       dispatchAuditEvent({
         organizationId: user.organizationId,
         actor: userAuditActor(user.id),

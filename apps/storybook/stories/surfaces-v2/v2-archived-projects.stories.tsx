@@ -1,3 +1,4 @@
+import { ARCHIVED_PROJECTS_HEADING } from "@repo/app/projects/lib/project-archived-copy";
 import type { FixtureRoute } from "@repo/app/shared/storybook/fixture-fetch";
 import type { Meta, StoryObj } from "@storybook/react";
 import { expect, within } from "storybook/test";
@@ -17,12 +18,6 @@ import {
   LIVE_ORG_SLUG,
   withLiveRoute,
 } from "./live-route";
-
-// ISS-11361 Target sidebar, entry 20 of 62: Archived Projects (Artifact list).
-// The live route's own page
-// (`apps/app/.../teams/[teamId]/projects/archived/page.tsx`) in the app
-// frame, for the Global Nav's Platform Engineering team. Each story is one
-// state the live page reaches from its team and archived-projects reads.
 
 const meta = {
   title: "Surfaces/Your Teams/Archived Projects",
@@ -57,7 +52,6 @@ function projectsRead(respond: FixtureRoute["respond"], status?: number) {
           path: "/projects",
           respond,
           status,
-          // The API's own message, which this page prints.
           error: "Internal server error",
         },
         ...projectsApiRoutes,
@@ -74,20 +68,21 @@ export const Default: Story = {
       await canvas.findByText(first?.name ?? "", {}, { timeout: 10_000 })
     ).toBeVisible();
     await expectActiveNavItem(canvasElement, projectsTeamFixture.name);
+    const headings = canvas.getAllByRole("heading", { level: 1 });
+    await expect(headings).toHaveLength(1);
+    await expect(headings[0]).toHaveTextContent(ARCHIVED_PROJECTS_HEADING);
+    await expect(headings[0]).toHaveClass("sr-only");
   },
 };
 
-/** The archived-projects read is still in flight. */
 export const Loading: Story = {
   parameters: projectsRead(() => new Promise(() => undefined)),
 };
 
-/** The team has archived nothing. */
 export const Empty: Story = {
   parameters: { appCore: { apiRoutes: projectsRoutes(projectsFixture, []) } },
 };
 
-/** The archived-projects read failed. */
 export const ErrorState: Story = {
   name: "Error",
   parameters: projectsRead(() => null, 500),

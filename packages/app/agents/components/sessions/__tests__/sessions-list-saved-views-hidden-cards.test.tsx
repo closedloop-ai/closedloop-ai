@@ -19,24 +19,8 @@ import {
 import type { SessionsListViewState } from "../sessions-list-view-state";
 import { resolveHiddenSummaryCardIds } from "../sessions-summary-card-visibility";
 
-/**
- * ISS-8722 — a saved view written WITHOUT `hiddenSummaryCardIds` must restore
- * with that axis ABSENT.
- *
- * Every case reads through `resolveHiddenSummaryCardIds`, the consumer that
- * gives the three answers their different meanings: absent defers to the HOST's
- * hidden set, empty overrides it with "nothing hidden", applied overrides it
- * with the stored set. Inspecting the restored field instead would pass just as
- * happily on a value nothing downstream distinguishes.
- *
- * The flag key and every card id below are independent literals, not imports of
- * the modules under test, so an expectation cannot be satisfied by the same
- * mistake it is policing.
- */
-
 const HIDDEN_CARDS_AXIS_FLAG_KEY = "sessions-saved-view-hidden-cards-axis";
 
-/** What the HOST hides. An absent axis is the only answer that leaves it standing. */
 const HOST_HIDDEN_CARD_IDS: ReadonlySet<string> = new Set(["prs-shipped"]);
 
 const APPLIED_HIDDEN_CARD_IDS: ReadonlySet<string> = new Set([
@@ -84,14 +68,6 @@ function controller(): SessionsSavedViewsController {
   };
 }
 
-/**
- * What the strip would paint for a restored view, given what the host hides.
- *
- * The two shapes are named directly rather than steered by a boolean: the gate
- * picks between them at its ONE read site inside the hook (root `AGENTS.md`,
- * "One read site per feature flag"), and the last case here is what proves that
- * selection is wired.
- */
 function restoredHiddenCardIds(
   viewId: string,
   savedViewValue: typeof sessionsSavedViewValue
@@ -128,9 +104,6 @@ describe("sessions saved views, hidden summary card axis", () => {
   it("keeps the absent axis out of the applied patch as an explicit undefined", () => {
     const restored = sessionsSavedViewValue(controller(), ABSENT_VIEW_ID);
 
-    // Written, not omitted: the value is applied as a patch, so an omitted key
-    // would leave the reader's LIVE hidden set standing rather than restoring
-    // the view's own absence.
     expect(Object.hasOwn(restored ?? {}, "hiddenSummaryCardIds")).toBe(true);
     expect(restored?.hiddenSummaryCardIds).toBeUndefined();
   });
@@ -154,8 +127,6 @@ describe("sessions saved views, hidden summary card axis", () => {
     expect(
       restoredHiddenCardIds(ABSENT_VIEW_ID, legacySessionsSavedViewValue)
     ).not.toBe(HOST_HIDDEN_CARD_IDS);
-    // The legacy shape differs ONLY on the absent axis — a "legacy" that also
-    // dropped an applied selection would pass the assertion above.
     expect(
       restoredHiddenCardIds(APPLIED_VIEW_ID, legacySessionsSavedViewValue)
     ).toStrictEqual(new Set(["cost", "tokens"]));
@@ -182,9 +153,6 @@ describe("sessions saved views, hidden summary card axis", () => {
     );
     closed.result.current(ABSENT_VIEW_ID);
 
-    // A handler that never applied anything would leave both arrays empty, and
-    // `undefined` reads as the ABSENT axis — so the gate-open case below would
-    // pass on a handler that does nothing at all.
     expect(openApplied).toHaveLength(1);
     expect(closedApplied).toHaveLength(1);
     expect(

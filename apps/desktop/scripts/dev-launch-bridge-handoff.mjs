@@ -1,23 +1,4 @@
 // @ts-check
-/**
- * How the dev launcher hands each browser-bridge launch token to the process
- * that needs it (ISS-8412).
- *
- * The CLIENT token rides the URL the launcher prints, because the operator is
- * the one who has to open it. The HOST token has no reader, so it takes the
- * narrowest channel the launcher can reach Electron over: the child's own
- * environment. It used to ride `--closedloop-renderer-url=`, and process
- * arguments are world-readable on macOS and Linux — `ps -ef | grep -i electron`
- * published a credential that mints an authorized bridge host to every local
- * process, including one running as a different user.
- *
- * The residual risk the environment leaves, stated rather than waved away: a
- * same-user process with debugger rights can still read another process's
- * environment (`/proc/<pid>/environ` on Linux), and a crash dump that captures
- * the environment captures this with it. What it buys is the cross-user and
- * `ps`-readability half, plus a variable the main process deletes on boot so
- * nothing it later spawns inherits it.
- */
 
 import {
   desktopBrowserBridgeHostTokenEnvVar,

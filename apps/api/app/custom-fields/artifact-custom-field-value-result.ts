@@ -7,7 +7,6 @@ import { EntityNotFoundError, FieldNotFoundError } from "./custom-field-errors";
 import { InvalidReferenceTargetError } from "./reference-targets";
 import { InvalidFieldValueError } from "./utils";
 
-/** Convert expected validation refusals at the write boundary into typed data. */
 export async function artifactCustomFieldValueResult<T>(
   operation: () => Promise<T>
 ): Promise<Result<T, ArtifactCustomFieldValueError>> {

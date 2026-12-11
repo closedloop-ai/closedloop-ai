@@ -1,11 +1,4 @@
-// ISS-9713 branch coverage for the null-handling in toGitDiffStats /
-// toBranchDiffStats, the Loop-origin branch of toAgentSessionOrigin, and the
-// sourceArtifact document-type projection (toSourceArtifactSummary /
-// toSourceArtifactDocumentType). Kept in its own sibling so
-// projections.test.ts stays under the size ceiling; this file owns the
-// diff-stats-null-handling and source-artifact-type fixture shapes.
-
-import { AgentSessionOrigin } from "@repo/api/src/types/agent-session";
+import { AgentSessionOrigin } from "@repo/api/src/types/agent-session-origin";
 import { ArtifactType } from "@repo/api/src/types/artifact";
 import { DocumentType } from "@repo/api/src/types/document";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,12 +7,20 @@ import {
   installDb,
 } from "@/__tests__/support/agent-sessions/service.test-harness";
 import { agentSessionsService } from "../service";
+import { toSourceArtifactDocumentType } from "./projections";
 
 vi.mock("@repo/database", async () => {
   const { databaseModuleMock } = await import(
     "@/__tests__/support/agent-sessions/service.test-mocks"
   );
   return databaseModuleMock();
+});
+
+vi.mock("./session-list-compiled-read", async () => {
+  const { compiledSessionListReadModuleMock } = await import(
+    "@/__tests__/support/agent-sessions/service.test-mocks"
+  );
+  return compiledSessionListReadModuleMock();
 });
 
 vi.mock("@repo/observability/telemetry/metrics", async () => {
@@ -193,84 +194,70 @@ describe("toAgentSessionOrigin", () => {
   });
 });
 
-describe("source-artifact document-type projection", () => {
-  const SOURCE_ARTIFACT_ID = "3fa85f64-5717-4562-b3fc-2c963f66afa6";
+describe("toSourceArtifactDocumentType", () => {
+  it("reports a null documentType when the artifact is not a Document", () => {
+    expect(
+      toSourceArtifactDocumentType({ type: ArtifactType.Branch, subtype: null })
+    ).toBeNull();
+  });
 
+  it("maps the ImplementationPlan document subtype", () => {
+    expect(
+      toSourceArtifactDocumentType({
+        type: ArtifactType.Document,
+        subtype: DocumentType.ImplementationPlan,
+      })
+    ).toBe(DocumentType.ImplementationPlan);
+  });
+
+  it("maps the Template document subtype", () => {
+    expect(
+      toSourceArtifactDocumentType({
+        type: ArtifactType.Document,
+        subtype: DocumentType.Template,
+      })
+    ).toBe(DocumentType.Template);
+  });
+
+  it("reports a null documentType for a document with no recognized subtype", () => {
+    expect(
+      toSourceArtifactDocumentType({
+        type: ArtifactType.Document,
+        subtype: null,
+      })
+    ).toBeNull();
+  });
+});
+
+describe("retired launch lineage on the list item", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
-  async function projectWithSourceArtifact(sourceArtifact: {
-    type: string;
-    subtype: string | null;
-  }) {
+  it("serves null lineage fields and no source artifact, and reads no artifact for them", async () => {
+    const artifactFindMany = vi.fn().mockResolvedValue([]);
     installDb({
       sessionDetail: {
-        findMany: vi
-          .fn()
-          .mockResolvedValue([
-            buildSessionListRecord({ sourceArtifactId: SOURCE_ARTIFACT_ID }),
-          ]),
+        findMany: vi.fn().mockResolvedValue([
+          buildSessionListRecord({
+            sourceArtifactId: "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+            baseBranch: "release/hotfix",
+          }),
+        ]),
         count: vi.fn().mockResolvedValue(1),
       },
-      artifact: {
-        findMany: vi.fn().mockResolvedValue([
-          {
-            id: SOURCE_ARTIFACT_ID,
-            name: "Source Artifact",
-            slug: "SRC-1",
-            ...sourceArtifact,
-          },
-        ]),
-      },
+      artifact: { findMany: artifactFindMany },
     });
+
     const result = await agentSessionsService.findSessions({
       organizationId: "org-1",
       filters: {},
     });
-    return result.items[0];
-  }
+    const item = result.items[0];
 
-  it("reports a null documentType when the source artifact is not a Document", async () => {
-    const item = await projectWithSourceArtifact({
-      type: ArtifactType.Branch,
-      subtype: null,
-    });
-
-    expect(item?.sourceArtifact).toEqual({
-      id: SOURCE_ARTIFACT_ID,
-      name: "Source Artifact",
-      slug: "SRC-1",
-      documentType: null,
-    });
-  });
-
-  it("maps the ImplementationPlan document subtype", async () => {
-    const item = await projectWithSourceArtifact({
-      type: ArtifactType.Document,
-      subtype: DocumentType.ImplementationPlan,
-    });
-
-    expect(item?.sourceArtifact?.documentType).toBe(
-      DocumentType.ImplementationPlan
-    );
-  });
-
-  it("maps the Template document subtype", async () => {
-    const item = await projectWithSourceArtifact({
-      type: ArtifactType.Document,
-      subtype: DocumentType.Template,
-    });
-
-    expect(item?.sourceArtifact?.documentType).toBe(DocumentType.Template);
-  });
-
-  it("reports a null documentType for an unrecognized document subtype", async () => {
-    const item = await projectWithSourceArtifact({
-      type: ArtifactType.Document,
-      subtype: "not-a-real-subtype",
-    });
-
-    expect(item?.sourceArtifact?.documentType).toBeNull();
+    expect(item?.sourceArtifactId).toBeNull();
+    expect(item?.baseBranch).toBeNull();
+    expect(item).not.toHaveProperty("sourceArtifact");
+    expect(artifactFindMany).not.toHaveBeenCalled();
   });
 });

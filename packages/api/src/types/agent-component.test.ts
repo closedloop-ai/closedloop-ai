@@ -1,9 +1,3 @@
-/**
- * FEA-3982 (PLN-1494 Slice 1) — SourceOccurrenceType extension + skew-safe
- * normalization contract. Asserts the const object carries the new provenance
- * kinds AND that an unknown/absent value degrades to `Local` (never crashes,
- * never surfaces a raw unknown provenance), per the version-skew guardrail.
- */
 import { describe, expect, it } from "vitest";
 import {
   DefinitionVersionEditorRole,
@@ -58,11 +52,6 @@ describe("DefinitionVersionEditorRole", () => {
 
 describe("ComponentScope (ISS-5009)", () => {
   it("mirrors the scope tokens the desktop deriver writes to agent_components.scope", () => {
-    // The literals are load-bearing, not cosmetic: the honest Source projection
-    // EMITS `ComponentScope.Project` as a user-visible value and COMPARES
-    // `scope === ComponentScope.Project` against rows the desktop wrote with
-    // `deriveComponentScope`. A drift here silently reclassifies every
-    // project-scoped component and prints the wrong word in the Source column.
     expect(ComponentScope).toMatchObject({
       User: "user",
       Project: "project",

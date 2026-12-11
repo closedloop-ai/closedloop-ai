@@ -1,7 +1,5 @@
 import assert from "node:assert/strict";
-import { BranchesListRolloutDecisionReason } from "@repo/api/src/types/branches-list-rollout";
 import { DesktopAnalyticsEventName } from "@repo/api/src/types/desktop-analytics";
-import { FeatureAssignmentDelivery } from "@repo/api/src/types/feature-assignment-delivery";
 import {
   OnboardingAccountMode,
   OnboardingAnalyticsEvent,
@@ -9,7 +7,6 @@ import {
   OnboardingFailureReason,
 } from "@repo/api/src/types/onboarding-analytics";
 import {
-  GridviewRolloutDecisionOutcome,
   SharedAnalyticsComponent,
   Surface,
 } from "@repo/api/src/types/surface-analytics";
@@ -88,90 +85,6 @@ describe("surface-analytics IPC", () => {
         },
       },
     ]);
-  });
-
-  test("forwards a grid-table rollout decision with delivery reason", () => {
-    const { handler, captured } = makeHandler();
-    const result = handler(TRUSTED_EVENT, {
-      event: DesktopAnalyticsEventName.GridviewRolloutDecision,
-      properties: {
-        component: SharedAnalyticsComponent.BranchesListSurfaceV2,
-        outcome: GridviewRolloutDecisionOutcome.Disabled,
-        reason: FeatureAssignmentDelivery.Offline,
-        surface: Surface.Desktop,
-      },
-    });
-    assert.deepEqual(result, { ok: true });
-    assert.deepEqual(captured, [
-      {
-        event: DesktopAnalyticsEventName.GridviewRolloutDecision,
-        properties: {
-          component: SharedAnalyticsComponent.BranchesListSurfaceV2,
-          outcome: GridviewRolloutDecisionOutcome.Disabled,
-          reason: FeatureAssignmentDelivery.Offline,
-          surface: Surface.Desktop,
-        },
-      },
-    ]);
-  });
-
-  test("forwards Branches hydration and complete-read work measurements", () => {
-    const { handler, captured } = makeHandler();
-    const result = handler(TRUSTED_EVENT, {
-      event: DesktopAnalyticsEventName.GridviewRolloutDecision,
-      properties: {
-        component: SharedAnalyticsComponent.BranchesListSurfaceV2,
-        [OnboardingAnalyticsProperty.GitHubConnected]: false,
-        outcome: GridviewRolloutDecisionOutcome.Enabled,
-        hydrated_row_count: 18,
-        peak_request_concurrency: 4,
-        reason: BranchesListRolloutDecisionReason.CompleteCohortRead,
-        request_count: 7,
-        row_count: 20,
-        surface: Surface.Desktop,
-      },
-    });
-
-    assert.deepEqual(result, { ok: true });
-    assert.equal(
-      captured[0]?.properties.reason,
-      BranchesListRolloutDecisionReason.CompleteCohortRead
-    );
-    assert.equal(captured[0]?.properties.hydrated_row_count, 18);
-    assert.equal(
-      captured[0]?.properties[OnboardingAnalyticsProperty.GitHubConnected],
-      false
-    );
-    assert.equal(captured[0]?.properties.peak_request_concurrency, 4);
-    assert.equal(captured[0]?.properties.request_count, 7);
-  });
-
-  test("refuses a grid-table rollout decision without valid decision fields", () => {
-    const { handler, captured } = makeHandler();
-    assert.deepEqual(
-      handler(TRUSTED_EVENT, {
-        event: DesktopAnalyticsEventName.GridviewRolloutDecision,
-        properties: {
-          component: SharedAnalyticsComponent.BranchesListSurfaceV2,
-          reason: FeatureAssignmentDelivery.Offline,
-          surface: Surface.Desktop,
-        },
-      }),
-      { ok: false, error: "outcome_not_allowed" }
-    );
-    assert.deepEqual(
-      handler(TRUSTED_EVENT, {
-        event: DesktopAnalyticsEventName.GridviewRolloutDecision,
-        properties: {
-          component: SharedAnalyticsComponent.BranchesListSurfaceV2,
-          outcome: GridviewRolloutDecisionOutcome.Disabled,
-          reason: "unknown-reason",
-          surface: Surface.Desktop,
-        },
-      }),
-      { ok: false, error: "reason_not_allowed" }
-    );
-    assert.equal(captured.length, 0);
   });
 
   test("refuses a main-process lifecycle event name from the renderer", () => {
@@ -286,8 +199,6 @@ describe("surface-analytics IPC", () => {
           "Claude Code",
           "Codex",
         ],
-        // An array on a primitive key and a non-string element are DROPPED at
-        // this boundary (best-effort), never forwarded for the relay to refuse.
         [OnboardingAnalyticsProperty.Step]: ["not-a-primitive"],
       },
     });

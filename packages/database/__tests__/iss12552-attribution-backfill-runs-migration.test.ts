@@ -5,13 +5,6 @@ import {
   scanCreateIndexStatements,
 } from "./test-helpers/migration-index-ddl";
 
-/**
- * ISS-12552: the backfill's run record. The script finds an
- * unfinished run with the same policy and extractor versions and organization
- * scope to resume, and
- * this pins the one index that lookup uses. Reads declarative migration.sql
- * only.
- */
 const MIGRATION = "20261023030102_iss12552_attribution_backfill_runs";
 
 describe(`${MIGRATION} migration DDL`, () => {

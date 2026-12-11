@@ -1,8 +1,3 @@
-/**
- * The bound `VALUES` tuple `searchIndexService.upsertMany` inserts for one
- * `search_document` row, with the in-statement reads of the columns a stale
- * capture must not overwrite.
- */
 import {
   boundSearchText,
   MAX_SEARCH_BODY_CHARS,
@@ -16,12 +11,6 @@ import {
 import { Prisma } from "@repo/database";
 import type { SearchProjectionInput } from "./search-index-service";
 
-/**
- * Build one bound `VALUES` tuple for a projection row, shared by the single and
- * batch upsert paths so the column order and per-column casts cannot drift. The
- * generated `id`/`tsv` columns are Postgres-owned; `title`/`body` are bounded to
- * the same caps everywhere (a pathological name/prompt cannot bloat the `tsv`).
- */
 export function projectionValuesRow(input: SearchProjectionInput): Prisma.Sql {
   const title = boundSearchText(input.title, MAX_SEARCH_TITLE_CHARS) ?? "";
   const body = boundSearchText(input.body, MAX_SEARCH_BODY_CHARS);
@@ -44,11 +33,6 @@ export function projectionValuesRow(input: SearchProjectionInput): Prisma.Sql {
   )`;
 }
 
-/**
- * The `status` a row is inserted with. For a trigger-owned row type it is the
- * source row's status, read inside the upsert statement, falling back to the
- * captured value only when the source row is gone.
- */
 function insertedStatusSql(input: SearchProjectionInput): Prisma.Sql {
   if (isStatusTriggerOwned(input.entityType)) {
     const readSource = STATUS_SOURCE_READS[input.entityType];
@@ -57,14 +41,6 @@ function insertedStatusSql(input: SearchProjectionInput): Prisma.Sql {
   return Prisma.sql`${input.status}`;
 }
 
-/**
- * The `priority` a session or branch row is written with: its artifact's,
- * read inside the upsert statement (#7762 review). The transcript indexer
- * captures the session before a slow object-storage read, so a priority `PATCH`
- * landing in that window would otherwise be overwritten by the stale capture
- * after its own re-projection ran. The captured value is the fallback only when
- * the artifact row is gone — not `COALESCE`, because `null` is a real priority.
- */
 function insertedPrioritySql(input: SearchProjectionInput): Prisma.Sql {
   if (
     input.entityType !== SearchEntityType.AgentSession &&
@@ -76,11 +52,6 @@ function insertedPrioritySql(input: SearchProjectionInput): Prisma.Sql {
   return Prisma.sql`CASE WHEN EXISTS (SELECT 1 ${source}) THEN (SELECT a."priority"::text ${source}) ELSE ${input.priority} END`;
 }
 
-/**
- * Each trigger-owned row type's read of its source row's current status
- * (ISS-9938). Keyed on the shared set, so a kind added to it does not compile
- * until it has a read here; the backfill carries the same record.
- */
 const STATUS_SOURCE_READS: Record<
   StatusTriggerOwnedEntityType,
   (entityId: string, organizationId: string) => Prisma.Sql

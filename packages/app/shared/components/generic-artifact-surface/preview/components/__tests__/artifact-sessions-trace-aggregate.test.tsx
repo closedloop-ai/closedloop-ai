@@ -205,8 +205,6 @@ describe("ArtifactSessionsTrace single session", () => {
       trace: singleSessionTrace({}, { contributorInitials: "ZQ" }),
     });
 
-    // One initial on every avatar (Nerys, 2026-10-22): the stored "ZQ" draws
-    // "Z".
     expect(within(traceRowAt(0)).getByText("Z")).toBeVisible();
   });
 
@@ -266,7 +264,6 @@ describe("ArtifactSessionsTrace single session", () => {
   );
 
   it("drops the seconds from a session duration", () => {
-    // pins current behavior; looks odd because "31m 18s" parses as 31 minutes
     renderTrace({
       trace: singleSessionTrace({ wallClock: "" }, { duration: "31m 18s" }),
     });

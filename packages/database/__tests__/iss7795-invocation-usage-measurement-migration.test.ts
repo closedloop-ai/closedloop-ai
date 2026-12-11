@@ -2,13 +2,6 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-// ISS-7795: per-migration DDL contract guard for the measurement-provenance
-// label on agent_component_invocations, mirroring the FEA-3981 sibling guard
-// for the telemetry columns it describes. Nullable with no default is the whole
-// contract: NULL must keep meaning "no telemetry", so a NOT NULL or a DEFAULT
-// here would stamp every legacy row with a method it never had.
-// This reads one migration.sql, not schema.prisma.
-
 const MIGRATION_DIR = "20260823120000_iss7795_invocation_usage_measurement";
 const MIGRATION_SQL = readFileSync(
   join(

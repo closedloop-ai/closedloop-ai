@@ -137,7 +137,6 @@ describe("branchPopulations", () => {
           hasPr: false,
         },
         {
-          // hasPr unknown (field omitted) — must NOT count toward the PR-only cohort.
           status: NormalizedBranchStatus.Merged,
           additions: 1,
           deletions: 1,

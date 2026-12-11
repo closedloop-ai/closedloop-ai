@@ -33,8 +33,6 @@ describe("duration survives cloud persistence and hash reconstruction", () => {
       expect(created.durationMs).toBe(
         durationMs === undefined ? null : BigInt(durationMs)
       );
-      // The timed item has no money; all other create fields already match the
-      // staged-row representation read by the real hash reconstruction mapper.
       const row = { ...created, id: "row-a", estimatedCost: null };
       expect(toSyncItem(row)).toStrictEqual(item);
     }

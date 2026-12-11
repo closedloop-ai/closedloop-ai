@@ -12,7 +12,6 @@ import {
 } from "../team-requirement";
 import { createProjectValidator, updateProjectValidator } from "../validators";
 
-// Regex literals at module level (Ultracite useTopLevelRegex)
 const FOREIGN_UUID_PATTERN = /f0e1d2c3-b4a5-6789-dead-beefdeadbeef/;
 
 vi.mock("@/app/teams/service", () => ({
@@ -21,7 +20,6 @@ vi.mock("@/app/teams/service", () => ({
   },
 }));
 
-// Import after mock so vi.mocked works
 import { teamsService } from "@/app/teams/service";
 
 const VALID_UUID = "a1b2c3d4-e5f6-7890-abcd-ef1234567890";
@@ -105,9 +103,6 @@ describe("teamRequirementErrorResponse", () => {
     expect(body.details.teams).toEqual(MOCK_TEAMS);
   });
 
-  // teamIds: null — key is present but wrong type. isTeamRequirementIssue
-  // returns false for invalid_type when the key exists, so this is a shape
-  // error and falls through to null.
   it("returns null when create body has teamIds: null (present but wrong type)", async () => {
     const rawBody = { name: "P", teamIds: null };
     const issues = issuesFrom(createProjectValidator, rawBody);
@@ -121,11 +116,6 @@ describe("teamRequirementErrorResponse", () => {
     expect(response).toBeNull();
   });
 
-  // teamIds: [123] — element-level invalid_type (not invalid_format).
-  // isTeamRequirementIssue only returns true for element-level issues whose
-  // code is "invalid_format". A numeric element produces "invalid_type" at
-  // path ["teamIds", 0], which the implementation treats as a shape error
-  // returning null.
   it("returns null when create body has teamIds: [123] (element type error — shape, not missing team)", async () => {
     const rawBody = { name: "P", teamIds: [123] };
     const issues = issuesFrom(createProjectValidator, rawBody);
@@ -136,13 +126,10 @@ describe("teamRequirementErrorResponse", () => {
       verb: TeamRequirementVerb.Create,
     });
 
-    // isTeamRequirementIssue gates on invalid_format for element-level issues;
-    // a numeric element emits invalid_type at ["teamIds", 0] — not a team failure.
     expect(response).toBeNull();
   });
 
   it("returns null when the only failures are on non-teamIds fields", async () => {
-    // name: "" fails min(1); teamIds is valid → no team requirement issue
     const rawBody = { name: "", teamIds: [VALID_UUID] };
     const issues = issuesFrom(createProjectValidator, rawBody);
     const response = await teamRequirementErrorResponse({
@@ -234,10 +221,6 @@ describe("teamRequirementErrorResponse", () => {
     expect(body.error).toContain("before a project's teams can be changed");
   });
 
-  // The message is the ONLY roster an MCP agent can read (`details` is stripped
-  // by the MCP sanitizer, FEA-2550, and there is no `list-teams` tool), so a
-  // count cap on the prose was a cap on which teams the agent could choose at
-  // all. Every team is named; the remaining bound is on characters, not options.
   it("names every team in the prose for an org well past the old 25-team cap", async () => {
     const thirtyTeams = makeTeams(30);
     vi.mocked(teamsService.listTeamOptions).mockResolvedValue(thirtyTeams);
@@ -261,7 +244,6 @@ describe("teamRequirementErrorResponse", () => {
   });
 
   it("bounds the prose by characters and states how many teams it omitted", async () => {
-    // Names sized so the roster cannot fit the character budget.
     const manyTeams: ProjectTeamOption[] = Array.from({ length: 400 }, (_, i) =>
       makeTeam(
         `team-0000-0000-0000-0000-${String(i).padStart(12, "0")}`,
@@ -279,15 +261,10 @@ describe("teamRequirementErrorResponse", () => {
     });
 
     const body = await response?.json();
-    // The complete set still reaches a caller that can read `details`.
     expect(body.details.teams).toHaveLength(400);
     expect(body.error).toContain("omitted for length");
-    // ISS-6966: the recovery path an MCP caller can actually take. `details` is
-    // stripped before it reaches an agent, so a pointer at `details.teams`
-    // alone left every omitted team unselectable on that channel.
     expect(body.error).toContain("list-teams");
     expect(body.error).toContain("details.teams");
-    // Bounded, but not empty: the first team is always named.
     expect(body.error).toContain(manyTeams[0].id);
     expect(body.error.length).toBeLessThan(6000);
   });
@@ -305,8 +282,6 @@ describe("teamRequirementErrorResponse", () => {
     expect(teamsService.listTeamOptions).toHaveBeenCalledWith(ORG_ID);
   });
 
-  // Naming a different team cannot fix "too many teams", so this denial must not
-  // carry a roster (`apps/api/AGENTS.md` L110) and must not pay for the lookup.
   it("over-cap: returns the cap message with no roster and no team lookup", async () => {
     const overCap = Array.from({ length: MAX_PROJECT_TEAMS + 1 }, () =>
       crypto.randomUUID()
@@ -327,9 +302,6 @@ describe("teamRequirementErrorResponse", () => {
     expect(teamsService.listTeamOptions).not.toHaveBeenCalled();
   });
 
-  // The bypass: a malformed element is an `invalid_format` issue, which on its
-  // own earns remediation. Paired with an over-cap array it used to drag the
-  // roster along and defeat the no-roster-for-over-cap rule. Over-cap wins.
   it("over-cap outranks a malformed element and still returns no roster", async () => {
     const overCap = Array.from({ length: MAX_PROJECT_TEAMS + 1 }, () =>
       crypto.randomUUID()
@@ -349,8 +321,6 @@ describe("teamRequirementErrorResponse", () => {
     expect(teamsService.listTeamOptions).not.toHaveBeenCalled();
   });
 
-  // `teamIds` is caller-supplied and Zod emits one issue per bad element, so an
-  // unbounded render lets the caller dictate the response size.
   it("bounds the rendered issue list instead of one error per bad element", async () => {
     const malformed = Array.from({ length: 60 }, (_, i) => `not-a-uuid-${i}`);
     const rawBody = { name: "P", teamIds: malformed };
@@ -363,12 +333,9 @@ describe("teamRequirementErrorResponse", () => {
 
     const body = await response?.json();
     expect(body.error).toContain("(and 50 more)");
-    // 10 rendered, not 60: the per-element text cannot grow with the input.
     expect(countOccurrences(body.error, "teamIds")).toBe(10);
   });
 
-  // The roster is remediation, not the denial. Losing it must not turn a client
-  // error into a 500 — the caller falls back to the plain Zod 400.
   it("preserves the underlying 400 when the roster read fails", async () => {
     vi.mocked(teamsService.listTeamOptions).mockRejectedValue(
       new Error("db unavailable")
@@ -382,7 +349,6 @@ describe("teamRequirementErrorResponse", () => {
       verb: TeamRequirementVerb.Create,
     });
 
-    // null tells the route to forward its own 400 untouched.
     expect(response).toBeNull();
   });
 });
@@ -403,7 +369,6 @@ describe("unresolvedTeamErrorResponse", () => {
 
   it("anti-enumeration: rejected team id does not appear in the response body", async () => {
     const FOREIGN_ID = "f0e1d2c3-b4a5-6789-dead-beefdeadbeef";
-    // Message intentionally does not embed the id — service keeps it opaque
     const message = "The requested team could not be resolved.";
 
     const response = await unresolvedTeamErrorResponse({
@@ -415,15 +380,10 @@ describe("unresolvedTeamErrorResponse", () => {
     const body = await response.json();
     const serialized = JSON.stringify(body);
     expect(FOREIGN_UUID_PATTERN.test(serialized)).toBe(false);
-    // Service message passes through verbatim
     expect(body.error).toContain(message);
-    // Sanity: the id we're checking for is not in the mocked teams either
     expect(serialized).not.toContain(FOREIGN_ID);
   });
 
-  // This helper is awaited inside the route's `catch`, so a rejection here would
-  // escape the handler entirely and surface as a 500 rather than the 400 the
-  // invalid request earned.
   it("still returns the 400 when the roster read fails", async () => {
     vi.mocked(teamsService.listTeamOptions).mockRejectedValue(
       new Error("db unavailable")

@@ -1,32 +1,32 @@
-// ---------------------------------------------------------------------------
-// Tracing configuration (ISS-4659).
-//
-// Pure env resolution — deliberately free of any OpenTelemetry import so it can
-// be unit-tested, and read from, without pulling the Node SDK in. The SDK lives
-// behind `./provider`, which is the only module that imports it.
-//
-// Mirrors log.ts's `loadConfig()`: `keys()` first, falling back to raw
-// `process.env` reads because `keys()` throws outside a Next.js runtime (the
-// standalone relay, the containerized E2E server, a test worker).
-// ---------------------------------------------------------------------------
-
-import { keys } from "../keys";
+import {
+  keys,
+  otlpTracesEndpointSchema,
+  otlpTracesHeadersSchema,
+} from "../keys";
 import { isLoopbackUrl } from "../loopback-url";
 
-/** Why tracing is inert. Surfaced in diagnostics so a silent no-op is explainable. */
 export const TracingDisabledReason = {
-  /** `DD_TRACING_DISABLED` was set truthy. */
   ExplicitlyDisabled: "explicitly_disabled",
   /**
-   * No `DD_API_KEY`, and the endpoint is not a loopback collector that
-   * authenticates the export itself — nothing would authenticate it.
+   * No credential, and the endpoint is not a loopback collector that
+   * authenticates the export itself — nothing would authenticate it. The
+   * credential is `DD_API_KEY` for `DD_OTLP_TRACES_ENDPOINT`, and
+   * `OTEL_EXPORTER_OTLP_TRACES_HEADERS` or `OTEL_EXPORTER_OTLP_HEADERS` for
+   * `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`.
    */
   MissingApiKey: "missing_api_key",
-  /** No OTLP endpoint configured. See `resolveTracesEndpoint`. */
+
   MissingEndpoint: "missing_endpoint",
-  /** Not a deployed runtime, and tracing was not explicitly opted into. */
+  /**
+   * ISS-14430: `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`,
+   * `OTEL_EXPORTER_OTLP_TRACES_HEADERS` or `OTEL_EXPORTER_OTLP_HEADERS` is
+   * malformed, or either headers variable is set without the endpoint (the
+   * exporter would otherwise send them to the Datadog intake).
+   */
+  InvalidConfig: "invalid_config",
+
   NotDeployed: "not_deployed",
-  /** The SDK bootstrap threw. The process stays untraced rather than broken. */
+
   InitFailed: "init_failed",
 } as const;
 export type TracingDisabledReason =
@@ -36,31 +36,28 @@ export type TracingConfig =
   | {
       enabled: true;
       endpoint: string;
-      /** Unset when a loopback collector sidecar authenticates the export. */
-      apiKey: string | undefined;
+      /** Sent with every export; empty when a loopback collector sidecar authenticates it. */
+      headers: Record<string, string>;
       service: string;
       env: string;
       sampleRate: number;
     }
   | { enabled: false; reason: TracingDisabledReason };
 
-/**
- * Conservative default head-sampling rate. APM ingest is billed, and `cl-api`
- * serves a high-volume desktop-sync surface, so the default deliberately
- * under-samples; raise it per environment via `DD_TRACE_SAMPLE_RATE`.
- */
 const DEFAULT_SAMPLE_RATE = 0.1;
 const MIN_SAMPLE_RATE = 0;
 const MAX_SAMPLE_RATE = 1;
 
 const TRUTHY_FLAG_VALUES = new Set(["1", "true"]);
 
+/** Datadog's OTLP intake authenticates with this header, not a bearer token. */
+const DATADOG_API_KEY_HEADER = "dd-api-key";
+
 function readEnv(name: string): string | undefined {
   const value = process.env[name];
   return value !== undefined && value.length > 0 ? value : undefined;
 }
 
-/** Datadog identity, resolved the same way the logger resolves it. */
 function loadDatadogIdentity(): {
   apiKey: string | undefined;
   service: string;
@@ -74,7 +71,6 @@ function loadDatadogIdentity(): {
       env: env.DD_ENV ?? process.env.NODE_ENV ?? "development",
     };
   } catch {
-    // keys() throws outside Next.js (standalone relay, container, test worker).
     return {
       apiKey: readEnv("DD_API_KEY"),
       service: readEnv("DD_SERVICE") ?? "cl-unknown",
@@ -83,30 +79,10 @@ function loadDatadogIdentity(): {
   }
 }
 
-/**
- * The OTLP traces endpoint, e.g. `https://<datadog-otlp-intake>/v1/traces`.
- *
- * Intentionally has **no implicit default**. A wrong endpoint does not fail
- * loudly — it black-holes every span while the service looks instrumented — so
- * the host is explicit deployment configuration rather than something this code
- * guesses from `DD_SITE`. Unset means tracing stays off, which is the safe
- * direction.
- */
 export function resolveTracesEndpoint(): string | undefined {
   return readEnv("DD_OTLP_TRACES_ENDPOINT");
 }
 
-/**
- * Head-sampling rate in [0, 1]. A malformed or out-of-range value falls back to
- * the default rather than disabling tracing or sampling everything: both of
- * those turn a typo into either blindness or an unbounded bill.
- *
- * Parsed with `Number`, not `Number.parseFloat`: `parseFloat` accepts a numeric
- * PREFIX, so `"1oops"` would parse as `1` and silently switch the service to
- * 100% sampling — the exact opposite of the documented malformed-value
- * fallback, and an expensive way to learn about a typo. `Number` rejects the
- * whole string.
- */
 export function resolveSampleRate(): number {
   const raw = readEnv("DD_TRACE_SAMPLE_RATE");
   if (raw === undefined) {
@@ -119,17 +95,6 @@ export function resolveSampleRate(): number {
   return Math.min(MAX_SAMPLE_RATE, Math.max(MIN_SAMPLE_RATE, parsed));
 }
 
-/**
- * Whether this runtime should trace at all.
- *
- * Defaults **off** outside a deployed runtime. `DD_API_KEY` is not a
- * deployed-runtime signal — CI steps hold it to post metrics, and until
- * ISS-12354 every instrumented test lane held it for dd-trace (see the note at
- * the top of log.ts) — so keying purely off its presence would turn a CI
- * process into a span exporter. `VERCEL`
- * is the same deployed-runtime signal `resolveStructuredConsole()` already
- * uses. `DD_TRACING_ENABLED=1` opts a non-Vercel runtime in deliberately.
- */
 export function resolveTracingConfig(): TracingConfig {
   if (TRUTHY_FLAG_VALUES.has(process.env.DD_TRACING_DISABLED ?? "")) {
     return { enabled: false, reason: TracingDisabledReason.ExplicitlyDisabled };
@@ -143,24 +108,75 @@ export function resolveTracingConfig(): TracingConfig {
   }
 
   const identity = loadDatadogIdentity();
-  const endpoint = resolveTracesEndpoint();
-  const viaCollector = endpoint !== undefined && isLoopbackUrl(endpoint);
-  if (identity.apiKey === undefined && !viaCollector) {
-    return { enabled: false, reason: TracingDisabledReason.MissingApiKey };
-  }
-
-  if (!endpoint) {
-    return { enabled: false, reason: TracingDisabledReason.MissingEndpoint };
+  const destination = resolveExportDestination(identity.apiKey);
+  if ("reason" in destination) {
+    return { enabled: false, reason: destination.reason };
   }
 
   return {
     enabled: true,
-    endpoint,
-    // The collector adds the key itself, so none is sent to it, as with the
-    // log forwarder (log.ts).
-    apiKey: viaCollector ? undefined : identity.apiKey,
+    endpoint: destination.endpoint,
+    headers: destination.headers,
     service: identity.service,
     env: identity.env,
     sampleRate: resolveSampleRate(),
   };
+}
+
+type ExportDestination =
+  | { endpoint: string; headers: Record<string, string> }
+  | { reason: TracingDisabledReason };
+
+/**
+ * ISS-14430: the standard OpenTelemetry variables name a generic OTLP
+ * destination, and when any of them is set they decide it. The Datadog pair
+ * is read only when all are unset, so a deployment that sets none exports
+ * exactly as before. `DD_API_KEY` is never sent to a generic destination.
+ */
+function resolveExportDestination(
+  apiKey: string | undefined
+): ExportDestination {
+  const rawEndpoint = readEnv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT");
+  const rawHeaders = readEnv("OTEL_EXPORTER_OTLP_TRACES_HEADERS");
+  const rawSharedHeaders = readEnv("OTEL_EXPORTER_OTLP_HEADERS");
+  if (
+    rawEndpoint === undefined &&
+    rawHeaders === undefined &&
+    rawSharedHeaders === undefined
+  ) {
+    return resolveDatadogDestination(apiKey);
+  }
+
+  const endpoint = otlpTracesEndpointSchema.safeParse(rawEndpoint);
+  const headers = otlpTracesHeadersSchema.optional().safeParse(rawHeaders);
+  const sharedHeaders = otlpTracesHeadersSchema
+    .optional()
+    .safeParse(rawSharedHeaders);
+  if (!(endpoint.success && headers.success && sharedHeaders.success)) {
+    return { reason: TracingDisabledReason.InvalidConfig };
+  }
+  // The exporter merges OTEL_EXPORTER_OTLP_HEADERS under the traces headers
+  // on every export (getStaticHeadersFromEnv, @opentelemetry/otlp-exporter-base
+  // 0.222.0), so the set it sends is this one.
+  const sent = { ...sharedHeaders.data, ...headers.data };
+  if (Object.keys(sent).length === 0 && !isLoopbackUrl(endpoint.data)) {
+    return { reason: TracingDisabledReason.MissingApiKey };
+  }
+  return { endpoint: endpoint.data, headers: sent };
+}
+
+function resolveDatadogDestination(
+  apiKey: string | undefined
+): ExportDestination {
+  const endpoint = resolveTracesEndpoint();
+  if (endpoint !== undefined && isLoopbackUrl(endpoint)) {
+    return { endpoint, headers: {} };
+  }
+  if (apiKey === undefined) {
+    return { reason: TracingDisabledReason.MissingApiKey };
+  }
+  if (endpoint === undefined) {
+    return { reason: TracingDisabledReason.MissingEndpoint };
+  }
+  return { endpoint, headers: { [DATADOG_API_KEY_HEADER]: apiKey } };
 }

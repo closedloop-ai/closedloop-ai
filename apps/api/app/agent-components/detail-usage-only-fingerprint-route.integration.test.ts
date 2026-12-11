@@ -1,29 +1,3 @@
-/**
- * ISS-10815: the detail read answers the SAME component the catalog list row
- * that linked to it describes, for the bare-hash slug the list actually
- * publishes.
- *
- * This has to run against a real Postgres, because the defect lives in which
- * ROWS three org-scoped reads select, not in the shape of a `where`: the list
- * mints a routable slug from a `component_version_hash` a session carried, and
- * the detail read then walked `agent_component_versions` and `agent_components`,
- * found nothing carrying that hash, and answered from the used-only path with an
- * empty name, one invocation, no collaborators and no definition — a confident
- * record of a component nobody used, standing in for the named family with its
- * whole prompt and version history. Measured that way in production on
- * 2026-09-21 for `skill::b954ec9a…` (`portfolio-rebalance`).
- *
- * The fixture carries TWO families, each with a usage-only fingerprint of its
- * own, so "resolved the right family" is distinguishable from "resolved the only
- * family". It also seeds a real installed content hash on one of them, so the
- * pre-existing content-hash route is proved unregressed by the same run.
- *
- * Run against a database with the schema applied:
- *
- *   DATABASE_URL=… pnpm --filter api exec vitest run \
- *     app/agent-components/detail-usage-only-fingerprint-route.integration.test.ts \
- *     --config vitest.config.integration.mts
- */
 import { randomUUID } from "node:crypto";
 import { AgentComponentKind } from "@repo/api/src/types/agent-component";
 import { ArtifactType } from "@repo/api/src/types/artifact";
@@ -40,23 +14,11 @@ const hasDatabase = !!env.DATABASE_URL;
 const FAMILY_KEY = "portfolio-rebalance";
 const DECOY_KEY = "cl-produce";
 
-/**
- * The hash the FAMILY's installed row and its version row actually carry — a
- * content-hash route that resolved correctly before this change and must still.
- */
 const INSTALLED_HASH = "1".repeat(64);
-/**
- * The hash the family's most recent SESSION carried, recorded on no inventory
- * and no version row. This is the fingerprint the list's family collapse picks
- * as the row's representative, and therefore the one its `slug` publishes.
- */
 const REPRESENTATIVE_HASH = "2".repeat(64);
-/** The decoy family's own usage-only fingerprint. */
 const DECOY_HASH = "3".repeat(64);
-/** Recorded nowhere: the honest 404. */
 const UNKNOWN_HASH = "4".repeat(64);
 
-/** The definition body a reader opens the page to see. */
 const DEFINITION_BODY =
   "# portfolio-rebalance\n\nRebalance a ClosedLoop PRD.\n";
 
@@ -110,8 +72,6 @@ describe.skipIf(!hasDatabase)(
         `${AgentComponentKind.Skill}::${REPRESENTATIVE_HASH}`
       );
 
-      // Before this change every one of these read the other way: name "",
-      // prompt null, one invocation, one session.
       expect(detail?.name).toBe(FAMILY_KEY);
       expect(detail?.prompt).toBe(DEFINITION_BODY);
       expect(detail?.invocations).toBe(
@@ -131,10 +91,6 @@ describe.skipIf(!hasDatabase)(
         `${AgentComponentKind.Skill}::${FAMILY_KEY}@${REPRESENTATIVE_HASH}`
       );
 
-      // That spelling used to 404 outright, and it is published: the list emits
-      // it as the `id` of a usage-only row (`foldOrphanUsageIntoMerged` seeds a
-      // synthetic entry's id with `fingerprintIdentityKey`), beside the
-      // bare-hash `slug` the href builders actually link with.
       expect(qualified?.id).toBe(bare?.id);
       expect(qualified?.name).toBe(FAMILY_KEY);
       expect(qualified?.invocations).toBe(bare?.invocations);
@@ -191,16 +147,6 @@ describe.skipIf(!hasDatabase)(
   }
 );
 
-/**
- * One org, two skill families. The family under test is installed (so it has a
- * definition body and a version row) and has been invoked in two sessions: an
- * older one carrying the installed hash, and a more recent one carrying a hash
- * no inventory or version row records — which is what makes it the family's
- * representative in the list's collapse, and so what its published slug is.
- *
- * `component_key_normalized` is never written here: the ISS-6756 trigger derives
- * it, and the resolution under test reads exactly that column.
- */
 async function seedTwoFamilies(): Promise<Seed> {
   const organizationId = randomUUID();
   const userId = randomUUID();
@@ -282,6 +228,7 @@ async function seedTwoFamilies(): Promise<Seed> {
       });
       await db.sessionDetail.create({
         data: {
+          organizationId,
           artifactId: sessionId,
           computeTargetId,
           externalSessionId: `ext-${sessionId}`,

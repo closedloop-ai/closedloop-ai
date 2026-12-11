@@ -3,19 +3,6 @@ import { expect, fn, userEvent, within } from "storybook/test";
 import { UPLOADS_STATE } from "./uploads-pause-control";
 import { UploadsPauseControlFixtureHost } from "./uploads-pause-control-fixtures";
 
-/**
- * ISS-12528 (PRD-806): pause and resume uploads. Paused shows its own badge;
- * it is not a policy status (PR #8870 review). The stories drive the control
- * through the shared fixture host, which shows paused on the click, the way a
- * host must (Marisol Ashgrove, ISS-12528 thread
- * 01a144ff-4c9b-7518-8955-9ffe0c736f63).
- *
- * Every string below is a neutral placeholder, one per copy slot, named after
- * the slot. None of it is product copy and none of it makes a product claim.
- * The proposed wording is on the ticket for owner review. Placeholders here
- * are allowed by operator ruling (Nerys, 2026-10-15), ISS-12526 thread
- * th_Dc0RuSiAdyCvLQpC_X2G4, until the owner supplies the wording.
- */
 const PLACEHOLDER = {
   heading: "Placeholder: pause control heading",
   uploadingSummary: "Placeholder: uploading summary",
@@ -95,10 +82,6 @@ type Story = StoryObj<typeof meta>;
 
 const DARK = { globals: { theme: "dark" } } as const;
 
-/**
- * Uploading, with pause offered. Clicking pause shows paused at once: the
- * paused badge appears and the same button becomes resume.
- */
 export const Default: Story = {
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement);
@@ -116,17 +99,10 @@ export const Default: Story = {
   },
 };
 
-/** Paused: the summary and the paused badge both say so. */
 export const Paused: Story = {
   args: { state: UPLOADS_STATE.PAUSED },
 };
 
-/**
- * Paused while an upload that started before the pause finishes. Pausing stops
- * new uploads; it does not cut one off mid-way (Marisol Ashgrove, ISS-12528
- * thread 01a144fe-9031-74cf-b91f-da83819ab224). Shown only when the host
- * reports it.
- */
 export const PausedFinishingUpload: Story = {
   args: {
     state: UPLOADS_STATE.PAUSED,
@@ -134,10 +110,6 @@ export const PausedFinishingUpload: Story = {
   },
 };
 
-/**
- * In context: below the sync level row of a Data settings section. Pausing
- * leaves the level row untouched. The surrounding text is placeholder too.
- */
 export const InDataSettings: Story = {
   args: { state: UPLOADS_STATE.PAUSED },
   render: (args) => (

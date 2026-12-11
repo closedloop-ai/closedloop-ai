@@ -13,9 +13,6 @@ import type { RepositoryInput } from "@/app/integrations/github/service/reposito
 import type { GitHubWebhookObservationContext } from "@/lib/github/github-webhook-observation";
 import { mapGitHubWebhookRepositoryDefaultAuthority } from "@/lib/github/repository-default-authority";
 
-/**
- * Convert webhook repository data to RepositoryInput format.
- */
 export function toRepositoryInput(
   repo: {
     id: number;
@@ -48,25 +45,17 @@ export function toRepositoryInput(
   };
 }
 
-/**
- * Handle GitHub App installation created event.
- * Upserts installation record and syncs repositories.
- */
 export async function handleInstallationCreated(
   event: InstallationCreatedEvent,
   observation?: GitHubWebhookObservationContext
 ): Promise<void> {
   const { installation, repositories = [], sender } = event;
 
-  // Upsert installation record
-  // On reinstall, preserve organizationId only if the installation is still ACTIVE (Q-003)
-  // If the installation was UNINSTALLED (user disconnected), we need fresh claim via OAuth
   const existingInstallation =
     await githubService.findInstallationByInstallationId(
       String(installation.id)
     );
 
-  // Only preserve org link if the installation was ACTIVE or SUSPENDED (not UNINSTALLED)
   const shouldPreserveOrg =
     existingInstallation?.organizationId &&
     existingInstallation.status !== GitHubInstallationStatus.UNINSTALLED;
@@ -79,19 +68,16 @@ export async function handleInstallationCreated(
       accountType: installation.target_type,
       senderLogin: sender.login,
       senderId: String(sender.id),
-      // Set PENDING_CLAIM if not preserving org link
       status: shouldPreserveOrg ? undefined : "PENDING_CLAIM",
       permissions: installation.permissions,
       events: installation.events,
       repositorySelection: installation.repository_selection,
-      // Preserve organizationId only if installation wasn't explicitly disconnected
       organizationId: shouldPreserveOrg
         ? (existingInstallation.organizationId ?? undefined)
         : undefined,
     }
   );
 
-  // Sync repositories
   if (repositories.length > 0) {
     const repositoryInputs = repositories.map((repo) =>
       toRepositoryInput(repo, installation.account.login, {
@@ -106,10 +92,6 @@ export async function handleInstallationCreated(
   }
 }
 
-/**
- * Handle GitHub App installation deleted event.
- * Updates the installation status to UNINSTALLED.
- */
 export async function handleInstallationDeleted(
   event: InstallationDeletedEvent
 ): Promise<void> {
@@ -127,9 +109,6 @@ export async function handleInstallationDeleted(
     return;
   }
 
-  // Preserve organizationId so a subsequent same-account reconnect can reuse
-  // this row in-place (see reconnectByAccount). Different-account reconnect
-  // explicitly clears it after admin confirmation (see cleanupForDifferentAccount).
   await withDb((db) =>
     db.gitHubInstallation.update({
       where: { id: existingInstallation.id },
@@ -141,10 +120,6 @@ export async function handleInstallationDeleted(
   );
 }
 
-/**
- * Handle GitHub App installation suspended event.
- * Updates the installation status to SUSPENDED and sets suspendedAt/suspendedBy fields.
- */
 export async function handleInstallationSuspended(
   event: InstallationSuspendEvent
 ): Promise<void> {
@@ -172,10 +147,6 @@ export async function handleInstallationSuspended(
   );
 }
 
-/**
- * Handle GitHub App installation unsuspended event.
- * Determines new status based on current state and clears suspension fields.
- */
 export async function handleInstallationUnsuspended(
   event: InstallationUnsuspendEvent
 ): Promise<void> {
@@ -193,10 +164,6 @@ export async function handleInstallationUnsuspended(
     return;
   }
 
-  // Determine the new status:
-  // - UNINSTALLED stays UNINSTALLED (user explicitly disconnected)
-  // - Unclaimed installations go to PENDING_CLAIM
-  // - Claimed installations go to ACTIVE
   let newStatus: GitHubInstallationStatus;
   if (existingInstallation.status === GitHubInstallationStatus.UNINSTALLED) {
     newStatus = GitHubInstallationStatus.UNINSTALLED;
@@ -216,10 +183,6 @@ export async function handleInstallationUnsuspended(
   );
 }
 
-/**
- * Main handler for installation events.
- * Routes to the appropriate handler based on the event action.
- */
 export async function handleInstallation(
   event: {
     action: string;

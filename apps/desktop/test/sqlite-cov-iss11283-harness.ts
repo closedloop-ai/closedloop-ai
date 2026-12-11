@@ -1,12 +1,3 @@
-/**
- * @file sqlite-cov-iss11283-harness.ts
- * @description ISS-11283 lane C: seed-then-reboot helpers for the
- * `openSqliteAgentDatabase` boot-chain suites. The boot chain (heals, sweeps,
- * owner claim, scheduled-run recovery) only runs inside `openSqliteAgentDatabase`,
- * so every scenario seeds a real migrated store through `openTestDb`, closes it,
- * and re-opens the SAME data dir with a capturing `log` to read what the boot
- * reported.
- */
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -29,11 +20,8 @@ export type BootedStore = {
 export type StoreDir = {
   dir: string;
   dataDir: string;
-  /** Close every store this helper opened and remove the temp dir. */
   dispose: () => Promise<void>;
-  /** Seed rows through a settled, ordinary store, then close it. */
   seed: (statements: readonly SeedStatement[]) => Promise<void>;
-  /** Re-open the seeded dir, capturing every boot log line. */
   boot: (extra?: Partial<OpenOpts>) => Promise<BootedStore>;
 };
 
@@ -45,9 +33,6 @@ export async function makeStoreDir(label: string): Promise<StoreDir> {
     dir,
     dataDir,
     seed: async (statements) => {
-      // The seeded rows are the scenario under test (terminal sessions past the
-      // window, triggers that refuse writes), so the teardown integrity checks
-      // that assume an ordinary store are not what this seed pass is about.
       const db = await openTestDb(
         dir,
         { now: () => BOOT_NOW },
@@ -86,7 +71,6 @@ export async function makeStoreDir(label: string): Promise<StoreDir> {
   };
 }
 
-/** A terminal/active `sessions` row with explicit timestamps. */
 export function sessionRow(input: {
   id: string;
   status: string;
@@ -109,7 +93,6 @@ export function sessionRow(input: {
   ];
 }
 
-/** Read one session's status + owner columns straight off the store. */
 export async function readSession(
   database: SqliteAgentDatabase,
   id: string
@@ -127,7 +110,6 @@ export async function readSession(
   return rows[0];
 }
 
-/** Lines that start with `prefix`. */
 export function linesStartingWith(lines: string[], prefix: string): string[] {
   return lines.filter((line) => line.startsWith(prefix));
 }

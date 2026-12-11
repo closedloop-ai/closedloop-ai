@@ -5,15 +5,6 @@ import {
 } from "./findings-funnel-ingest.ts";
 import { CodeReviewResultEnvelopeRejection } from "./review-result-envelope.ts";
 
-/**
- * One reviewer's two adjudicated findings, padded to `entries` total entries with
- * verdict-less filler the attributor counts and never folds into a funnel.
- *
- * The pad rides in `pending_verification` so the two REAL findings stay the whole
- * of `auditor`'s funnel: the same envelope under the budget attributes {2, 1}, so
- * a case that expects the funnel WITHHELD is falsified the moment the budget
- * stops binding.
- */
 function envelopeWithEntryCount(entries: number) {
   return {
     verified: [{ reviewer: "auditor", verifier_verdict: "CONFIRMED" }],
@@ -51,7 +42,6 @@ describe("collectCodeReviewFindings", () => {
         rejection: CodeReviewResultEnvelopeRejection.BucketNotAnArray,
       },
     ]);
-    // A pass whose every run was unreadable has adjudicated nothing.
     expect(ingest.fullyAdjudicated).toBe(false);
   });
 
@@ -125,8 +115,6 @@ describe("collectCodeReviewFindings findings-count bound (ISS-11310)", () => {
         envelope: envelopeWithEntryCount(CODE_REVIEW_FINDINGS_FOLD_BUDGET),
       },
     ]);
-    // The PRESENCE half of ISS-11310 AC4: the disclosure must not be
-    // unconditional decoration, so an uncapped run says nothing about a cap.
     expect(ingest.countCappedRuns).toEqual([]);
     expect(
       ingest.runs.flatMap((run) =>
@@ -147,7 +135,6 @@ describe("collectCodeReviewFindings findings-count bound (ISS-11310)", () => {
     expect(ingest.countCappedRuns).toEqual([
       { runId: "cr-over", findingsPresent: entries, exceedsWholeBudget: true },
     ]);
-    // No funnel anywhere, and in particular not a {2, 1} folded off a prefix.
     expect(ingest.runs).toEqual([]);
     expect(ingest.unreadableRuns).toEqual([]);
     expect(ingest.fullyAdjudicated).toBe(false);
@@ -174,23 +161,13 @@ describe("collectCodeReviewFindings findings-count bound (ISS-11310)", () => {
       { runId: "cr-2", envelope: envelopeWithEntryCount(half) },
     ];
     const ingest = collectCodeReviewFindings(sources);
-    // Each run clears the budget alone; together they do not. The first in
-    // `runId` order folds, the second is withheld — deterministically, so the
-    // idempotence contract survives the bound.
     expect(ingest.runs.map((run) => run.runId)).toEqual(["cr-1"]);
-    /* `exceedsWholeBudget: false` is the load-bearing half: this run fits the
-       budget on its own and was withheld only because `cr-1` spent it. A report
-       that called it oversized would send a reader to inspect a fine envelope. */
     expect(ingest.countCappedRuns).toEqual([
       { runId: "cr-2", findingsPresent: half, exceedsWholeBudget: false },
     ]);
     expect(collectCodeReviewFindings([...sources].reverse())).toEqual(ingest);
   });
 
-  /* The starved case's other half. `cr-2` above is withheld with
-     `exceedsWholeBudget: false`, which says the pass ran out but not who ran it
-     out — so a consumer reporting the cap names the victim and leaves the
-     envelope actually worth opening out of every list (tamsinb on #7993). */
   it("names the runs that spent the budget a later run was starved by", () => {
     const spender = Math.floor(CODE_REVIEW_FINDINGS_FOLD_BUDGET * 0.9);
     const starved = CODE_REVIEW_FINDINGS_FOLD_BUDGET - spender + 1;
@@ -201,11 +178,9 @@ describe("collectCodeReviewFindings findings-count bound (ISS-11310)", () => {
     expect(ingest.countCappedRuns).toEqual([
       { runId: "cr-2", findingsPresent: starved, exceedsWholeBudget: false },
     ]);
-    // The spender, with what it cost — not merely the fact that something did.
     expect(ingest.budgetSpend).toEqual([
       { runId: "cr-1", findingsCharged: spender },
     ]);
-    // And a withheld run is never charged, or the spend would blame the victim.
     expect(ingest.budgetSpend.map((run) => run.runId)).not.toContain("cr-2");
   });
 
@@ -217,10 +192,6 @@ describe("collectCodeReviewFindings findings-count bound (ISS-11310)", () => {
       { runId: "cr-2", envelope: envelopeWithEntryCount(large) },
       { runId: "cr-3", envelope: envelopeWithEntryCount(small) },
     ]);
-    /* `cr-2` folds second in runId order and spent the most, so it must lead:
-       an insertion-ordered list would read `cr-1` first and point a reader at a
-       ten-entry envelope. The tie between cr-1 and cr-3 breaks on runId, so the
-       order is total and the idempotence contract survives it. */
     expect(ingest.budgetSpend).toEqual([
       { runId: "cr-2", findingsCharged: large },
       { runId: "cr-1", findingsCharged: small },
@@ -229,11 +200,6 @@ describe("collectCodeReviewFindings findings-count bound (ISS-11310)", () => {
     expect(ingest.countCappedRuns).toEqual([]);
   });
 
-  /* A run that is BOTH corrupt and over-budget. The count gate skips the parse,
-     so without a shape check ahead of it this envelope is classified by its size
-     — reported as a capped run carrying an exact 50,001 findings, when `rejected`
-     was never counted and the value was never readable at all (codex on #7993).
-     The same envelope UNDER the budget has always been `BucketNotAnArray`. */
   it("refuses a corrupt bucket by shape rather than sizing it as a capped run", () => {
     const entries = CODE_REVIEW_FINDINGS_FOLD_BUDGET + 1;
     const ingest = collectCodeReviewFindings([
@@ -251,11 +217,8 @@ describe("collectCodeReviewFindings findings-count bound (ISS-11310)", () => {
         rejection: CodeReviewResultEnvelopeRejection.BucketNotAnArray,
       },
     ]);
-    // Not sized, not published as a measurement, and not folded.
     expect(ingest.countCappedRuns).toEqual([]);
     expect(ingest.runs).toEqual([]);
-    /* And refusing it in O(1) costs the budget nothing, so a stream of corrupt
-       envelopes cannot starve a readable run that follows them. */
     expect(ingest.budgetSpend).toEqual([]);
   });
 });

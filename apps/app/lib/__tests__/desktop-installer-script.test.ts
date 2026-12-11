@@ -24,7 +24,6 @@ type ScriptResult = {
 const INSTALLER_SCRIPT_TEST_TIMEOUT_MS = 15_000;
 const PRIVATE_RELEASE_DOWNLOAD_URL =
   "https://github.com/closedloop-ai/closedloop-ai/releases/download/desktop-v0.15.115/Closedloop-0.15.115-universal.dmg";
-// The login-free public mirror of the signed DMG (FEA-3372).
 const PUBLIC_MIRROR_DOWNLOAD_URL =
   "https://github.com/closedloop-ai/closedloop-ai/releases/download/desktop-v0.15.115/Closedloop-0.15.115-universal.dmg";
 
@@ -306,8 +305,6 @@ describe("DESKTOP_INSTALLER_SCRIPT", () => {
   });
 
   it("handles the pre-rename ClosedLoop app during the brand transition (FEA-2101)", () => {
-    // Quit wait must probe BOTH the new and legacy process names, otherwise a
-    // still-running legacy ClosedLoop process blocks the replace undetected.
     expect(DESKTOP_INSTALLER_SCRIPT).toContain('OLD_APP_NAME="ClosedLoop"');
     expect(DESKTOP_INSTALLER_SCRIPT).toContain(
       `OLD_APP_PATH="/Applications/\${OLD_APP_NAME}.app"`
@@ -316,9 +313,6 @@ describe("DESKTOP_INSTALLER_SCRIPT", () => {
       'while pgrep -x "$APP_NAME" >/dev/null 2>&1 || pgrep -x "$OLD_APP_NAME" >/dev/null 2>&1; do'
     );
 
-    // The stale-bundle removal MUST keep its -ef same-file guard: on the default
-    // case-insensitive macOS volume OLD_APP_PATH and APP_PATH resolve to the same
-    // directory, so without -ef the rm -rf would delete the app just installed.
     const installBody = DESKTOP_INSTALLER_SCRIPT.slice(
       DESKTOP_INSTALLER_SCRIPT.indexOf("install_desktop_app()")
     );
@@ -326,15 +320,12 @@ describe("DESKTOP_INSTALLER_SCRIPT", () => {
       '[ "$OLD_APP_PATH" != "$APP_PATH" ] && [ -d "$OLD_APP_PATH" ] && [ -d "$APP_PATH" ] && ! [ "$OLD_APP_PATH" -ef "$APP_PATH" ]'
     );
     expect(installBody).toContain('rm -rf "$OLD_APP_PATH"');
-    // The removal must run only AFTER the new bundle is moved into place.
     expect(installBody.indexOf('mv "$staged_app" "$APP_PATH"')).toBeLessThan(
       installBody.indexOf('rm -rf "$OLD_APP_PATH"')
     );
   });
 
   it("accepts a legacy ClosedLoop-* download URL and bundle during the transition (FEA-2101)", () => {
-    // The server's release-resolution path now surfaces legacy DMG URLs, so the
-    // download-URL validation must accept both casings, not just Closedloop-*.
     expect(DESKTOP_INSTALLER_SCRIPT).toContain(
       "/Closed[Ll]oop-([0-9]+\\.[0-9]+\\.[0-9]+)-universal\\.dmg$"
     );
@@ -342,8 +333,6 @@ describe("DESKTOP_INSTALLER_SCRIPT", () => {
       "/Closedloop-([0-9]+\\.[0-9]+\\.[0-9]+)-universal\\.dmg$"
     );
 
-    // A legacy DMG mounts as ClosedLoop.app; the search must find either bundle
-    // name (the staged copy normalizes to Closedloop.app on install).
     const installBody = DESKTOP_INSTALLER_SCRIPT.slice(
       DESKTOP_INSTALLER_SCRIPT.indexOf("install_desktop_app()")
     );
@@ -506,7 +495,7 @@ describe("DESKTOP_INSTALLER_SCRIPT", () => {
     const verifyIndex = pluginsBody.indexOf("verify_closedloop_plugins");
 
     expect(DESKTOP_INSTALLER_SCRIPT).toContain(
-      "REQUIRED_CLOSEDLOOP_PLUGINS=(code code-review judges platform self-learning)"
+      "REQUIRED_CLOSEDLOOP_PLUGINS=(code code-review platform self-learning)"
     );
     expect(DESKTOP_INSTALLER_SCRIPT).toContain(
       "Closedloop plugins must be installed at user scope"
@@ -1191,18 +1180,10 @@ exit 1
       DESKTOP_INSTALLER_SCRIPT.indexOf("ensure_node_npm()")
     );
 
-    // Both the private release repo and the public mirror the signed DMG is
-    // copied to for login-free download (FEA-3372).
     expect(installBody).toContain(
       "closedloop-ai/(closedloop-ai|closedloop-ai)/releases/download/desktop-v"
     );
-    // Dual-casing during the brand-rename transition (FEA-2101): accepts both
-    // Closedloop-* and legacy ClosedLoop-* DMG URLs.
     expect(installBody).toContain("Closed[Ll]oop-([0-9]+");
-    // The repo alternation is a capture group — POSIX ERE has no non-capturing
-    // groups — so the two version back-references are [2] and [3]. If these ever
-    // shift back to [1]/[2], the tag/asset version-agreement check silently
-    // compares the wrong things and stops catching mismatches.
     expect(installBody).toContain("BASH_REMATCH[2]");
     expect(installBody).toContain("BASH_REMATCH[3]");
     expect(installBody).not.toContain("https://objects.githubusercontent.com");
@@ -1277,10 +1258,6 @@ exit 1
   ])(
     "accepts the Desktop download URL: %s (FEA-3372 AC-5, static half)",
     async (_name, downloadUrl) => {
-      // The harness runs validate_desktop_download_url in isolation, so a valid
-      // URL just exits 0 and never reaches the download. This proves the guard
-      // ACCEPTS the public URL; it does not prove the fetch succeeds without
-      // credentials — that is the live half (PLN-1367 T-7.3 step 5).
       const result = await runDesktopDownloadUrlValidation(downloadUrl);
 
       expect(result.code).toBe(0);
@@ -1290,13 +1267,6 @@ exit 1
     INSTALLER_SCRIPT_TEST_TIMEOUT_MS
   );
 
-  // FR-4 drift guard. The installer's bash guard and the server's TS guard are
-  // two independent implementations of one rule, and downloadUrl now has to pass
-  // BOTH — the server writes it, the installer fetches it. They are structurally
-  // different (a URL parser vs. a POSIX ERE), so this proves agreement over a
-  // FIXED TABLE, not universally. Its job is to make any divergence an explicit,
-  // deliberate edit here rather than silent drift that only shows up as a failed
-  // customer install.
   it.each([
     ["private release DMG", PRIVATE_RELEASE_DOWNLOAD_URL],
     ["public mirror DMG", PUBLIC_MIRROR_DOWNLOAD_URL],
@@ -1627,9 +1597,6 @@ exit 1
       const workspaceDir = join(homeDir, "workspace");
       const rawWorkspacePath = `${workspaceDir}/../workspace`;
       const handoffEntrypoint = [
-        // This test only needs the prerequisite subshell plus parent-shell
-        // capture flow. PATH refresh can invoke Homebrew/npm probes and make
-        // the shell-out slow enough to flake under the parallel repo build.
         "refresh_installer_path() { :; }",
         'run_required_prerequisite "workspace_directory" "Workspace directory" ensure_workspace_directory',
         "capture_validated_workspace_directory",

@@ -1,10 +1,3 @@
-/**
- * Direct coverage for the superseded Diagnostics composition
- * (`diagnostics-legacy-body.tsx`), which the flag-routing test
- * (`diagnostics-v2-mount.test.tsx`) only ever mounts through `DiagnosticsView`
- * with the flag off and a minimal probe payload — enough to prove routing, not
- * enough to exercise the panel's own tabs, polling, or error handling.
- */
 import {
   act,
   fireEvent,
@@ -28,9 +21,6 @@ const enabledFlags = vi.hoisted(() => new Set<string>());
 vi.mock("@repo/app/shared/feature-flags/use-feature-flag-enabled", () => ({
   useFeatureFlagEnabled: (key: string) => enabledFlags.has(key),
 }));
-// Each section is stubbed with its own testid so a case can prove the selected
-// tab renders ITS body; `aria-selected` alone is Radix's state and stays true
-// even when the wrong section id is passed to `renderTabContent`.
 const sectionStub = vi.hoisted(() => (testId: string) => () => (
   <div data-testid={testId} />
 ));
@@ -115,8 +105,6 @@ async function expectActiveSection(testId: string): Promise<void> {
   );
 }
 
-// Radix's Tabs trigger switches on pointer/mouse-down, not `click` — the same
-// shape `diagnostics-surface-host.test.tsx` uses for its own tab strip.
 function selectTab(name: string): void {
   fireEvent.mouseDown(screen.getByRole("tab", { name }));
 }

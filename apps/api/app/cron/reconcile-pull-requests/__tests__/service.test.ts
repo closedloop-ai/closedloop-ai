@@ -14,9 +14,6 @@ vi.mock("@/lib/db-fanout", () => ({
 vi.mock("../repo-reconciler", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../repo-reconciler")>()),
   reconcileRepo: vi.fn(),
-  // The settlement WRITE is owned by repo-reconciler and covered there; the
-  // service's job is to call it, for the right row, with the right stampSwept
-  // and the reason its own lane knows.
   persistFailureSettlement: vi.fn(),
 }));
 
@@ -70,9 +67,6 @@ type SyncStateRow = {
   consecutiveFailureCount: number;
 };
 
-// Captured PER CALL: the tick now issues two independent selects (the main
-// batch and the ISS-5093 tier-3 wake-up), so a single overwritten slot would
-// silently assert against whichever ran last.
 let findManyCalls: SyncStateQuery[];
 let dueRepos: SyncStateRow[];
 let wakeupRepos: SyncStateRow[];
@@ -81,10 +75,6 @@ type CountQuery = {
   where: { repositoryFullName?: { notIn: string[] } };
 };
 let countCalls: CountQuery[];
-// The org's due population by name, as the database would see it AFTER the
-// sweep — so a repo this pass failed is already absent from it, exactly as its
-// settlement leaves it. The count mock applies the query's own exclusion to
-// this, so a case states a population rather than a pre-computed answer.
 let stillDueRepoNames: string[];
 let countRejection: Error | null;
 let sweptStampRejection: Error | null;
@@ -261,8 +251,6 @@ describe("githubPullRequestReconcilerService.run", () => {
 
     const summary = await githubPullRequestReconcilerService.run();
 
-    // A busy pool and a throttled one are different operator signals; one
-    // deferral tally for both reports the first as the second.
     expect(summary.reposDeferredBudget).toBe(1);
     expect(summary.reposDeferredContention).toBe(1);
   });
@@ -327,8 +315,6 @@ describe("githubPullRequestReconcilerService.run", () => {
   });
 
   it("a thrown main-batch repo gets the failure backoff, so it stops heading every batch", async () => {
-    // No settlement at all would leave its stale lastSweptAt at the head of the
-    // oldest-swept-first selector forever; 25 such repos zero the sweep out.
     const now = new Date("2026-08-14T10:00:00Z");
     dueRepos = [
       {
@@ -350,9 +336,6 @@ describe("githubPullRequestReconcilerService.run", () => {
         consecutiveFailureCount: 2,
       }),
       now,
-      // Not stamped: moving lastSweptAt would silently reorder the queue.
-      // ISS-7875: the throw lane names itself, so a settlement written here is
-      // distinguishable in the log from a classified provider failure.
       { stampSwept: false, reason: RECONCILE_UNEXPECTED_FAILURE_REASON }
     );
   });
@@ -371,9 +354,6 @@ describe("githubPullRequestReconcilerService.run", () => {
 
     await githubPullRequestReconcilerService.run();
 
-    // Whether the settlement itself omits lastSweptAt is asserted where that
-    // write lives (repo-reconciler, plus the DB integration case); here the
-    // claim is only that the main lane never reaches stampSweptBestEffort.
     expect(sweptStamps).toEqual([]);
   });
 
@@ -396,7 +376,6 @@ describe("githubPullRequestReconcilerService.run", () => {
   });
 
   it("a thrown wake-up row is settled by its lastSweptAt stamp, not the backoff", async () => {
-    // The wake-up selector never reads nextRetryAt, so only the stamp bounds it.
     wakeupRepos = [
       {
         organizationId: "o",
@@ -414,7 +393,6 @@ describe("githubPullRequestReconcilerService.run", () => {
   });
 
   it("wake-up query shape: tier-3, stale lastSweptAt, org-scoped, bounded by RECONCILE_WAKEUP_BATCH", async () => {
-    // Pass an explicit now so the staleBefore threshold is deterministic.
     const testNow = new Date("2026-08-03T12:00:00.000Z");
     const staleBefore = new Date(
       testNow.getTime() - GITHUB_SYNC_REPO_VERDICT_TTL_MS
@@ -448,9 +426,6 @@ describe("githubPullRequestReconcilerService.run", () => {
         { consecutiveFailureCount: 0 },
       ],
     });
-    // Two findMany calls confirms the wake-up ran as a SEPARATE query, not
-    // merged into the main batch. Merging them would let an unbounded tier-3
-    // population crowd real work out of the 25-row global batch.
     expect(findManyCalls).toHaveLength(2);
   });
 
@@ -472,7 +447,6 @@ describe("githubPullRequestReconcilerService.run", () => {
       expect.objectContaining({ repositoryFullName: "wakeup/repo" }),
       expect.any(Object)
     );
-    // 0 dueRepos + 1 wakeupRepo = 1 selected total.
     expect(summary.reposSelected).toBe(1);
     expect(summary.reposSwept).toBe(1);
   });
@@ -510,8 +484,6 @@ describe("githubPullRequestReconcilerService.run", () => {
   });
 
   it("stampSweptBestEffort writes lastSweptAt for a wake-up row that throws, preventing re-selection next tick", async () => {
-    // Eligibility IS 'lastSweptAt is stale', so leaving it unstamped would
-    // re-select the same broken repo every tick and exhaust the wake-up budget.
     wakeupRepos = [
       {
         organizationId: "o",
@@ -576,8 +548,6 @@ describe("githubPullRequestReconcilerService.runForOrganization", () => {
       ],
     });
     expect(findManyCalls[0]?.take).toBe(5);
-    // The remaining count has to ask the same question as the selection, or the
-    // number reported as left-for-the-cron describes a different population.
     expect(countCalls[0]?.where).toEqual(findManyCalls[0]?.where);
   });
 
@@ -598,8 +568,6 @@ describe("githubPullRequestReconcilerService.runForOrganization", () => {
         consecutiveFailureCount: 0,
       },
     ];
-    // Both selected repos swept cleanly, so both are still due afterwards; the
-    // remainder is the seven the limit never reached.
     stillDueRepoNames = [
       "acme/one",
       "acme/two",
@@ -637,9 +605,6 @@ describe("githubPullRequestReconcilerService.runForOrganization", () => {
       { limit: 5, now }
     );
 
-    // The remainder is a footnote to the sweep, so losing it must not cost the
-    // just-connected org the reconciliation it is a footnote to — and it must
-    // not report 0, the one value that reads as full coverage.
     expect(mockReconcile).toHaveBeenCalledTimes(1);
     expect(summary.reposSwept).toBe(1);
     expect(summary.pullRequestsWritten).toBe(4);
@@ -661,9 +626,6 @@ describe("githubPullRequestReconcilerService.runForOrganization", () => {
       orgRepo("acme/two"),
       orgRepo("acme/three"),
     ];
-    // Post-sweep truth for an org of ten due repos whose selected three all
-    // failed: each settlement wrote nextRetryAt, so the three are already gone
-    // from the due population and only the seven the limit never reached remain.
     stillDueRepoNames = Array.from(
       { length: 7 },
       (_, index) => `acme/spare-${index}`
@@ -676,12 +638,7 @@ describe("githubPullRequestReconcilerService.runForOrganization", () => {
     );
 
     expect(summary.reposFailed).toBe(3);
-    // Deducting the handled page from a wider count reported 4, subtracting the
-    // three failures a second time and drifting the number toward the 0 that
-    // reads as full coverage exactly when the pass went worst.
     expect(summary.reposRemaining).toBe(7);
-    // The exclusion belongs inside the count, on the selection's own predicate:
-    // a second statement to subtract could disagree with the first.
     expect(countCalls).toHaveLength(1);
     expect(countCalls[0]?.where).toEqual({
       organizationId: "org-1",
@@ -704,16 +661,12 @@ describe("githubPullRequestReconcilerService.runForOrganization", () => {
       { limit: 5, now }
     );
 
-    // Resolving at all is half the contract: mapWithDbConcurrency is fail-fast,
-    // so an unisolated throw rejects the whole post-connect chain.
     expect(summary.reposFailed).toBe(1);
     expect(mockSettleFailure).toHaveBeenCalledWith(
       expect.objectContaining({ repositoryFullName: "acme/one" }),
       now,
       { stampSwept: false, reason: RECONCILE_UNEXPECTED_FAILURE_REASON }
     );
-    // The org lane always passes isWakeup: false, so it must never take the
-    // wake-up path that moves lastSweptAt.
     expect(sweptStamps).toEqual([]);
   });
 });

@@ -1,13 +1,3 @@
-/**
- * ISS-5301: the renderer's macOS platform probes. `isMacOS` decides whether the
- * shell draws its own chrome around the overlaid stoplight buttons, so both of
- * its evidence paths matter — the preload-exposed platform, and the user-agent
- * fallback that keeps the check safe when the bridge is absent (Storybook, a
- * torn-down test global). `macStoplightUnderlayEnabled` additionally gates on
- * the macOS major version, because macOS 26 keeps the buttons rendered on blur
- * and the underlay would double-draw.
- */
-
 import { afterEach, describe, expect, it } from "vitest";
 import {
   isMacOS,
@@ -85,7 +75,6 @@ describe("isMacOS", () => {
 describe("macStoplightClearance", () => {
   it("returns the clearance class on macOS and false elsewhere", () => {
     setDesktopApi({ platform: "darwin" });
-    // Shaped for `cn()`: the class itself, not a boolean.
     expect(macStoplightClearance()).toBe("pl-[5.25rem]");
 
     setDesktopApi({ platform: "win32" });

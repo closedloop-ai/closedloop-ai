@@ -1,19 +1,3 @@
-/**
- * @file session-usage-aggregate-stored-first.test.ts
- * @description ISS-5271: stored-first Repository-facet fold and durable fill-back.
- *
- * Drives `resolveUsageRepoSessionCounts`, `applyRepoFullNameFillBacks`, and the
- * end-to-end facet-identity ≡ filter-identity contract, covering the ISS-5271
- * ruling: stored `repo_full_name` wins outright; live git resolution runs only
- * when the cwd exists and has no stored name; gone cwds are settled by a µs
- * existence probe rather than a doomed spawn; fill-back is fill-only.
- *
- * The observability seam for "live resolver never ran": the real
- * `resolveSessionAttributionAsync` always populates `launchMetadataRootByCwd`
- * for any cwd it processes — so a fresh cache's `launchMetadataRootByCwd`
- * being empty after a fold is proof the live resolver was never invoked,
- * without mocking or timing.
- */
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -31,10 +15,6 @@ import {
   initGitRepoWithOrigin,
 } from "./attribution-test-helpers.js";
 import { openTestPrisma } from "./prisma-test-utils.js";
-
-// ---------------------------------------------------------------------------
-// 1. Stored name wins without any live git resolution
-// ---------------------------------------------------------------------------
 
 test("ISS-5271: stored name wins without live git resolution", async () => {
   const dir = await mkdtemp(
@@ -65,18 +45,14 @@ test("ISS-5271: stored name wins without live git resolution", async () => {
     );
     assert.equal(fillBackIntents.size, 0, "no fill-back when stored name won");
     assert.equal(
-      cache.launchMetadataRootByCwd.size,
+      cache.repoFullNameByPath.size,
       0,
-      "live resolver never ran: launchMetadataRootByCwd is empty"
+      "live resolver never ran: repoFullNameByPath is empty"
     );
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
 });
-
-// ---------------------------------------------------------------------------
-// 2. Gone cwd dropped without live resolution; probe verdict seeded in cache
-// ---------------------------------------------------------------------------
 
 test("ISS-5271: gone cwd with no stored name is dropped and probe verdict seeded", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "iss5271-gone-cwd-"));
@@ -103,19 +79,15 @@ test("ISS-5271: gone cwd with no stored name is dropped and probe verdict seeded
       "gone cwd existence verdict is seeded in the attribution cache"
     );
     assert.equal(
-      cache.launchMetadataRootByCwd.size,
+      cache.repoFullNameByPath.size,
       0,
-      "live resolver never ran: launchMetadataRootByCwd is empty"
+      "live resolver never ran: repoFullNameByPath is empty"
     );
     assert.equal(fillBackIntents.size, 0, "no fill-back intent for a gone cwd");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
 });
-
-// ---------------------------------------------------------------------------
-// 3. Null cwd yields no counts and no probe
-// ---------------------------------------------------------------------------
 
 test("ISS-5271: null cwd yields no counts and no attribution probe", async () => {
   const cache = emptyAttributionCache();
@@ -127,10 +99,6 @@ test("ISS-5271: null cwd yields no counts and no attribution probe", async () =>
   assert.deepEqual(repoSessionCounts, [], "null cwd yields no counts");
   assert.equal(cache.attributionByCwd.size, 0, "no probe ran for null cwd");
 });
-
-// ---------------------------------------------------------------------------
-// 4. Existing cwd with no stored name live-resolves and records fill-back
-// ---------------------------------------------------------------------------
 
 test("ISS-5271: existing cwd with no stored name live-resolves and records fill-back intent", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "iss5271-live-resolve-"));
@@ -159,10 +127,6 @@ test("ISS-5271: existing cwd with no stored name live-resolves and records fill-
   }
 });
 
-// ---------------------------------------------------------------------------
-// 5. Rows from two cwds resolving to one repo merge with summed counts
-// ---------------------------------------------------------------------------
-
 test("ISS-5271: two cwds resolving to one repo merge into one option with summed counts", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "iss5271-merge-"));
   const cwd1 = path.join(dir, "repo1");
@@ -170,7 +134,6 @@ test("ISS-5271: two cwds resolving to one repo merge into one option with summed
   try {
     await mkdir(cwd1, { recursive: true });
     await mkdir(cwd2, { recursive: true });
-    // cwd1 carries a stored name; cwd2 has none but its live git remote matches
     initGitRepoWithOrigin(cwd2, "acme/shared-repo");
 
     const cache = emptyAttributionCache();
@@ -198,15 +161,10 @@ test("ISS-5271: two cwds resolving to one repo merge into one option with summed
   }
 });
 
-// ---------------------------------------------------------------------------
-// 6. Fill-back is fill-only: non-empty stored name is never overwritten
-// ---------------------------------------------------------------------------
-
 test("ISS-5271: fill-back writes NULL and empty rows but skips rows with existing names", async () => {
   const { db, prisma, close } = await openTestPrisma();
   try {
     const cwd = "/w1";
-    // Seed three sessions sharing one cwd: NULL, empty-string, and non-empty stored name.
     await db.query(
       "INSERT INTO sessions (id, status, cwd, repo_full_name) VALUES ($1, 'completed', $2, NULL)",
       ["s-null", cwd]
@@ -251,9 +209,6 @@ test("ISS-5271: fill-back repairs a whitespace-only stored name (resolver treats
   const { db, prisma, close } = await openTestPrisma();
   try {
     const cwd = "/w2";
-    // The resolver's `?.trim()` guard treats a whitespace-only stored value as
-    // absent, so without a TRIM-aware fill predicate this row would live-resolve
-    // on EVERY aggregation forever — the warm-path guarantee would be a lie.
     await db.query(
       "INSERT INTO sessions (id, status, cwd, repo_full_name) VALUES ($1, 'completed', $2, '   ')",
       ["s-blank", cwd]
@@ -277,12 +232,7 @@ test("ISS-5271: fill-back repairs a whitespace-only stored name (resolver treats
   }
 });
 
-// ---------------------------------------------------------------------------
-// 7. Fill-back failure is swallowed — promise resolves
-// ---------------------------------------------------------------------------
-
 test("ISS-5271: fill-back failure is swallowed and the returned promise resolves", async () => {
-  // A minimal stand-in that rejects on write — simulates a transient DB error.
   const rejectingPrisma = {
     write: () => Promise.reject(new Error("injected DB failure")),
   } as unknown as DesktopPrisma;
@@ -296,11 +246,6 @@ test("ISS-5271: fill-back failure is swallowed and the returned promise resolves
     "a write failure must not propagate — fill-back is best-effort"
   );
 });
-
-// ---------------------------------------------------------------------------
-// 8. The PRODUCTION aggregate persists its fill-back: a second aggregation
-//    answers from the stored name even after the worktree is deleted
-// ---------------------------------------------------------------------------
 
 test("ISS-5271: production aggregate persists the fill-back so a second aggregation needs no live resolution", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "iss5271-second-agg-"));
@@ -320,8 +265,6 @@ test("ISS-5271: production aggregate persists the fill-back so a second aggregat
         repoDir
       );
 
-      // First aggregation drives the WHOLE production path (fold + fill-back):
-      // stored name is absent and the worktree exists, so it live-resolves.
       const first = await getSharedAgentSessionUsage(db.syncSource, {});
       assert.deepEqual(
         first.byRepository.map((r) => r.repositoryFullName),
@@ -334,10 +277,6 @@ test("ISS-5271: production aggregate persists the fill-back so a second aggregat
         "the production aggregate persisted the fill-back onto the row"
       );
 
-      // Delete the worktree: live resolution is now IMPOSSIBLE, so the second
-      // aggregation can only answer from the persisted stored name. This is a
-      // behavioral proof that the fill-back write ran — removing the
-      // applyRepoFullNameFillBacks call from the production path fails here.
       await rm(repoDir, { recursive: true, force: true });
       const second = await getSharedAgentSessionUsage(db.syncSource, {});
       assert.deepEqual(
@@ -353,14 +292,9 @@ test("ISS-5271: production aggregate persists the fill-back so a second aggregat
   }
 });
 
-// ---------------------------------------------------------------------------
-// 9. Facet identity ≡ filter identity (end-to-end via openSqliteAgentDatabase)
-// ---------------------------------------------------------------------------
-
 test("ISS-5271: stored repo is both offered as a facet option and returned by the filter", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "iss5271-facet-identity-"));
   const dataDir = path.join(dir, "agent-dashboard.pgdata");
-  // A deleted worktree — only the durable stored repo_full_name survives.
   const goneWorktree = path.join(dir, "deleted-worktree");
   try {
     const db = await openSqliteAgentDatabase({
@@ -374,7 +308,6 @@ test("ISS-5271: stored repo is both offered as a facet option and returned by th
         goneWorktree
       );
 
-      // Facet options: the SQL aggregate must offer 'acme/stored-repo'.
       const usage = await getSharedAgentSessionUsage(db.syncSource, {});
       assert.deepEqual(
         usage.byRepository.map((r) => r.repositoryFullName),
@@ -382,7 +315,6 @@ test("ISS-5271: stored repo is both offered as a facet option and returned by th
         "stored repo is offered as a Repository facet option"
       );
 
-      // Filter identity: the pre-hydration id scan must return the same session.
       assert.ok(
         db.syncSource.listRepositoryScopedSessionIds,
         "source implements listRepositoryScopedSessionIds"
@@ -405,10 +337,6 @@ test("ISS-5271: stored repo is both offered as a facet option and returned by th
   }
 });
 
-// ---------------------------------------------------------------------------
-// 10. The live-first SYNC lane supersedes a branch-derived / stale stored name
-// ---------------------------------------------------------------------------
-
 test("ISS-5271: a later live sync supersedes a branch-derived stored name once the cwd resolves", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "iss5271-supersede-"));
   const dataDir = path.join(dir, "agent-dashboard.pgdata");
@@ -422,10 +350,6 @@ test("ISS-5271: a later live sync supersedes a branch-derived stored name once t
     try {
       await mkdir(worktree, { recursive: true });
       initGitRepoWithOrigin(worktree, "acme/live-repo");
-      // A stored name authored by a non-cwd source (the ISS-4431 branch-
-      // provenance third tier). Stored-first READS trust it; the freshness
-      // contract is that the live-first SYNC lane replaces it the next time
-      // the cwd actually resolves.
       await db.run(
         "INSERT INTO sessions (id, status, cwd, repo_full_name) VALUES ('sup1','completed',?,'acme/branch-derived')",
         worktree

@@ -1,6 +1,7 @@
 import { DEFAULT_SESSION_FACET_FILTERS } from "@repo/app/agents/lib/session-filter-adapter";
 import { DEFAULT_DATE_RANGE } from "@repo/app/shared/lib/format-utils";
 import { DropdownMenuItem } from "@repo/design-system/components/ui/dropdown-menu";
+import { GRID_TABLE_TOOLBAR_EXPANDED_SLOT } from "@repo/design-system/components/ui/grid-table-toolbar";
 import type { TableBulkActionDescriptor } from "@repo/design-system/components/ui/table-bulk-actions";
 import {
   EMPTY_TABLE_GROUPING,
@@ -164,7 +165,15 @@ export const ViewAndCreationContracts: Story = {
   ),
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement);
-    await userEvent.click(canvas.getByRole("button", { name: "Views" }));
+    const toolbar = canvasElement.querySelector<HTMLElement>(
+      `[data-slot="${GRID_TABLE_TOOLBAR_EXPANDED_SLOT}"]`
+    );
+    if (!toolbar) {
+      throw new Error("Missing the expanded Sessions toolbar");
+    }
+    await userEvent.click(
+      within(toolbar).getByRole("button", { name: "Views" })
+    );
     await expect(screen.getByText("Default view")).toBeVisible();
     fireEvent.keyDown(globalThis.document, { key: "Escape" });
 
@@ -257,13 +266,6 @@ function createStorySavedViews(): SessionsSavedViewsController {
   };
 }
 
-/**
- * The DATA rows of a rendered grid, excluding chrome.
- *
- * ISS-10245 made `navigableHeaderCells` unconditional, so `GridTableV2`'s chrome
- * header row carries `data-grid-row-id` alongside the real rows — as `rows[0]`
- * it has no data cells to click, and in a count it reads as one row too many.
- */
 function dataGridRows(root: ParentNode): HTMLElement[] {
   return [...root.querySelectorAll<HTMLElement>("[data-grid-row-id]")].filter(
     (row) => !isGridChromeRowId(row.dataset.gridRowId ?? "")

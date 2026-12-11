@@ -1,22 +1,3 @@
-/**
- * ISS-5306 — the artifact table has no Loops column, and cannot grow one back.
- *
- * `#4467` removed the column and deleted `loop-cell.tsx` along with the tests
- * that exercised it. That left the removal itself unasserted: nothing in the
- * suite would have failed if a Loops column were reintroduced, which is exactly
- * the state ISS-5306's acceptance ("a test asserts the column is absent rather
- * than merely that the table renders") calls out. This file is that assertion.
- *
- * It is deliberately written three ways, because a Loops column could come back
- * through three different doors:
- *  - the rendered HEADER, located by accessible name (never by index — an
- *    index-based assertion silently drifted on a column reorder in #4480);
- *  - the rendered ROW, so the check runs with rows actually present and cannot
- *    pass merely because nothing rendered;
- *  - the column CONTRACT (`DocumentColumn` + its label map + the default sets),
- *    which is the door a new column has to come through before it can render.
- */
-
 import { render as renderWithNav } from "@repo/app/shared/test-fixtures/render-with-nav";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -26,15 +7,10 @@ vi.mock(
   async () => await import("./__mocks__/use-artifact-favorites")
 );
 
-// The table's cells consult feature flags; this suite is about column identity,
-// not flag behavior, so resolve every flag to off rather than mount a provider.
 vi.mock("@repo/app/shared/feature-flags/use-feature-flag-enabled", () => ({
   useFeatureFlagEnabled: vi.fn(() => false),
   useFeatureFlagEnabledOptional: vi.fn(() => false),
   useFeatureFlagGate: vi.fn(() => ({ isEnabled: false, isLoading: false })),
-  // ISS-9692: `useTablePageSizeOptions` reads the ladder gate through the
-  // provider-optional port, so this exhaustive module mock owes it an entry
-  // too. Off and resolved, matching this suite's every-flag-off posture.
   useFeatureFlagGateOptional: vi.fn(() => ({ enabled: false, isReady: true })),
 }));
 
@@ -67,13 +43,10 @@ describe("artifact table — Loops column is gone (ISS-5306)", () => {
       />
     );
 
-    // Columns are located by their `data-column-id`, never by position: an
-    // index-based assertion silently drifted on a column reorder in #4480.
     const renderedColumnIds = Array.from(
       container.querySelectorAll("[data-column-id]")
     ).map((node) => node.getAttribute("data-column-id") ?? "");
 
-    // Guard against a vacuous pass: the header really did render columns.
     expect(renderedColumnIds.length).toBeGreaterThan(1);
     expect(renderedColumnIds).toContain(DocumentColumn.Assignee);
 
@@ -93,15 +66,11 @@ describe("artifact table — Loops column is gone (ISS-5306)", () => {
       <DocumentRow item={item} visibleColumns={ALL_ARTIFACT_COLUMNS} />
     );
 
-    // The row is genuinely present — without this the absence check below
-    // would hold for an empty render just as well.
     expect(screen.getByText("Quarterly rollout PRD")).toBeInTheDocument();
     expect(container.textContent ?? "").not.toMatch(LOOP_PATTERN);
   });
 
   it("offers no Loops column through the column contract itself", () => {
-    // A column has to exist here before any surface can render it, so this is
-    // the upstream door — closing it closes every table at once.
     expect(Object.keys(DocumentColumn)).not.toContain("Loop");
     for (const [column, label] of Object.entries(ARTIFACT_COLUMN_LABELS)) {
       expect(column).not.toMatch(LOOP_PATTERN);
@@ -116,3 +85,11 @@ describe("artifact table — Loops column is gone (ISS-5306)", () => {
     }
   });
 });
+
+vi.mock("@repo/app/tags/hooks/use-tags", () => ({
+  useTags: () => ({ data: [], isLoading: false, isError: false }),
+  useApplyTag: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useRemoveTag: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useUpdateTag: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useCreateTag: () => ({ mutateAsync: vi.fn(), isPending: false }),
+}));

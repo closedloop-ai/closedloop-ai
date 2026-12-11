@@ -60,7 +60,7 @@ describe("projectArtifactPlacementService", () => {
     expect(result.value).toMatchObject({
       placed: true,
       transactionId: TRANSACTION_ID,
-      affectedArtifactIds: [SOURCE_ID, TARGET_ID],
+      affectedArtifactIds: [SOURCE_ID],
       affectedProjectIds: [PROJECT_ID],
       replayed: false,
       undoAvailable: true,

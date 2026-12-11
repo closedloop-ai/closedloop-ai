@@ -16,10 +16,6 @@ const appliedTags: TagSummary[] = [
   { id: "t1", name: "backend", color: TagColor.Blue },
 ];
 
-/**
- * The picker's `useTags` query is satisfied from the seeded story cache, so
- * the open-popover states render without any network access.
- */
 const meta: Meta<typeof TagPicker> = {
   title: "Composites v1.0/Tags/Tag Picker",
   component: TagPicker,
@@ -46,7 +42,6 @@ export const Empty: Story = {
   },
 };
 
-/** Permission-restricted treatment used by the approved Branches list. */
 export const ReadOnly: Story = {
   args: {
     entityType: TagEntityType.Artifact,

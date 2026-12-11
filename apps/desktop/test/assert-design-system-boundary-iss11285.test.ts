@@ -1,8 +1,3 @@
-/**
- * ISS-11285: the boundary gate entrypoint's default-argument path and its two
- * refusals on an unusable depcruise report. Every case spawns the shipped
- * script, because its exit code is the contract.
- */
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -60,7 +55,7 @@ describe("assert-design-system-boundary entrypoint", () => {
   }, () => {
     const result = runGate([
       "--target",
-      "scripts/dev-launch-steps.mjs",
+      "scripts/assert-design-system-boundary-lib.mjs",
       "--floor",
       "1",
     ]);
@@ -91,7 +86,6 @@ describe("assert-design-system-boundary entrypoint", () => {
   }, () => {
     const fixture = cleanFixture();
     const config = path.join(fixture, "silent.cjs");
-    // A config that exits on load ends depcruise before it reports anything.
     writeFileSync(config, "process.exit(0);\n");
 
     const result = runGate(["--cwd", fixture, "--config", config]);
@@ -105,7 +99,6 @@ describe("assert-design-system-boundary entrypoint", () => {
   }, () => {
     const fixture = cleanFixture();
     const config = path.join(fixture, "noisy.cjs");
-    // A config that prints on load puts non-JSON text ahead of the report.
     writeFileSync(
       config,
       'process.stdout.write("not json\\n");\nmodule.exports = { forbidden: [] };\n'

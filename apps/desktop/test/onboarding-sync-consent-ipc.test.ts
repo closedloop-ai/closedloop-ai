@@ -1,20 +1,3 @@
-/**
- * ISS-5489 (PLN-1694 M1) — the post-auth consent read/write.
- *
- * The persistence rules target `sync-consent-apply` rather than the IPC
- * registrar because `onboarding-ipc.ts` imports `electron` for the onboarding
- * popup's `shell.openExternal`; the consent logic stays electron-free and the
- * handler is a thin trusted-sender guard over it.
- *
- * The write path is the load-bearing assertion: it must go through
- * `applyDataSyncLevel` — the consolidated setter that derives every sync boolean
- * together — and never write a tier or a flag on its own.
- *
- * The broadcast suite at the bottom does reach the registrar, through the
- * electron-module mock, because what it pins is that all three write CHANNELS
- * notify the renderer — a property no single apply helper holds.
- */
-
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -39,7 +22,6 @@ import {
 } from "./helpers/electron-module-mock.js";
 
 const ORG = "org_acme";
-/** A second org, for the switch the binding exists to detect. */
 const OTHER_ORG = "org_globex";
 
 type Recorded = {
@@ -54,9 +36,7 @@ function makeDeps(
     tier?: SyncObservabilityTier | null;
     consentOrganizationId?: string | null;
     bound?: boolean;
-    /** What the authenticated session reports — the TRUSTED org source. */
     sessionOrganizationId?: string | null;
-    /** Make the level write fail, to inspect the state a crash leaves behind. */
     applyThrows?: boolean;
   } = {}
 ): { deps: SyncConsentApplyDeps; recorded: Recorded } {
@@ -68,8 +48,6 @@ function makeDeps(
   };
   let tier = seed.tier ?? null;
   let consentOrganizationId = seed.consentOrganizationId ?? null;
-  // Mirrors electron-store key PRESENCE, which is what separates a
-  // pre-ISS-5489 install (key absent) from one that recorded a null org.
   let bound = seed.bound ?? false;
 
   const sessionOrganizationId =
@@ -83,8 +61,6 @@ function makeDeps(
       }
       recorded.appliedLevels.push(level);
       recorded.writeOrder.push("level");
-      // Mirror the real setter's derivation closely enough that a follow-up read
-      // sees the device as answered.
       tier = level === DataSyncLevel.Off ? "local" : "metadata";
     },
     clearSyncObservabilityTier: () => {
@@ -160,8 +136,6 @@ test("a write then a read leaves the device answered", () => {
 });
 
 test("an absent organizationId in the payload is accepted and ignored", () => {
-  // An older renderer that predates the binding omits the field entirely. It
-  // must not throw, and the session's org is what gets bound either way.
   const { deps, recorded } = makeDeps({ sessionOrganizationId: ORG });
   const result = applySyncConsent(deps, { level: DataSyncLevel.Metadata });
   assert.deepEqual(recorded.consentOrgWrites, [ORG]);
@@ -205,18 +179,12 @@ test("choosing Off is applied as a real answer, not a no-op", () => {
 });
 
 test("the org binding is written BEFORE the level, so a crash re-asks", () => {
-  // The tier is the consent signal. Binding first means a crash between the two
-  // writes leaves `{ tier: null, bound: true }` — un-consented, so the next
-  // launch re-asks. The reverse order would leave a set tier with no binding,
-  // which `hasRecordedSyncConsent` honors as legacy consent for every org
-  // forever — the opposite of the intended failure mode.
   const { deps, recorded } = makeDeps();
   applySyncConsent(deps, { level: DataSyncLevel.Full, organizationId: ORG });
   assert.deepEqual(recorded.writeOrder, ["org", "level"]);
 });
 
 test("a recorded null org is BOUND, not mistaken for a legacy record", () => {
-  // A session with no org (a personal account) records null ON PURPOSE.
   const { deps } = makeDeps({ sessionOrganizationId: null });
   applySyncConsent(deps, { level: DataSyncLevel.Full });
   const record = readSyncConsentRecord(deps);
@@ -229,8 +197,6 @@ test("a recorded null org is BOUND, not mistaken for a legacy record", () => {
 });
 
 test("binds the org from the SESSION, not from the renderer payload", () => {
-  // The renderer's copy can be stale mid-switch, and nothing else in this
-  // feature takes a value from it on trust. Main knows the authenticated org.
   const { deps, recorded } = makeDeps({ sessionOrganizationId: ORG });
   applySyncConsent(deps, {
     level: DataSyncLevel.Full,
@@ -246,11 +212,6 @@ test("records a null org when the session has none", () => {
 });
 
 test("re-binding to a different org clears the old tier FIRST", () => {
-  // The bind-then-level order only fails safe while the old tier is null. Moving
-  // an existing binding onto a new org starts from a tier that is already set,
-  // so a crash after the bind would leave the NEW org carrying the OLD org's
-  // answer — recorded as consented, and never re-asked. Clearing first keeps
-  // every intermediate state un-consented.
   const { deps, recorded } = makeDeps({
     tier: "full",
     consentOrganizationId: ORG,
@@ -264,10 +225,6 @@ test("re-binding to a different org clears the old tier FIRST", () => {
 });
 
 test("a crash mid re-bind leaves the new org un-consented, not inheriting", () => {
-  // The state a failed `applyDataSyncLevel` actually leaves behind: the clear and
-  // the bind landed, the level did not. Asserted through `hasRecordedSyncConsent`
-  // because that predicate — not the raw fields — is what decides whether the
-  // takeover asks again.
   const { deps } = makeDeps({
     tier: "full",
     consentOrganizationId: ORG,
@@ -286,9 +243,6 @@ test("a crash mid re-bind leaves the new org un-consented, not inheriting", () =
 });
 
 test("the first answer does NOT clear, so a legacy tier is not dropped", () => {
-  // An unbound record is a first answer or a pre-ISS-5489 legacy one. Both are
-  // being bound for the first time here, and clearing would throw away a tier
-  // the user never asked to change if the level write then failed.
   const { deps, recorded } = makeDeps({ tier: "metadata", bound: false });
   applySyncConsent(deps, { level: DataSyncLevel.Full });
   assert.deepEqual(recorded.writeOrder, ["org", "level"]);
@@ -305,12 +259,6 @@ test("re-answering for the SAME org does not clear", () => {
   assert.deepEqual(recorded.writeOrder, ["org", "level"]);
 });
 
-/**
- * The three renderer-originated consent writes, all of which land on the same
- * post-write notification. Table-driven so a fourth write path added without a
- * push is one missing row rather than a case nobody thought to copy. Declared
- * above the suite because a `describe` body runs at registration time.
- */
 const WRITE_PATHS = [
   {
     channel: "RecordSyncConsent",
@@ -337,21 +285,6 @@ const LEGACY_TIER_LEVELS: ReadonlyArray<
   ["full", DataSyncLevel.Full],
 ];
 
-/**
- * The renderer-facing half: every consent write must also PUSH the committed
- * record back, or only the surface that made the write learns the answer.
- *
- * Driven through the real `registerOnboardingIpcHandlers` rather than through
- * `applySyncConsent` alone, because what is under test is that all THREE
- * renderer-originated write channels reach the broadcast — the takeover, the
- * Settings level setter, and the legacy tier alias. Calling the apply helpers
- * directly would leave the level setter (an inline handler) unproven. That needs
- * the electron-module mock: `onboarding-ipc.ts` imports `shell` at module scope
- * for the onboarding popup.
- *
- * The store is a REAL `SettingsStore` over a temp dir, so the pushed record is
- * what the write actually persisted rather than what a double was told to say.
- */
 describe("the post-write consent broadcast", () => {
   let electronMock: ElectronModuleMock;
   let onboardingIpc: OnboardingIpcModule;
@@ -367,10 +300,6 @@ describe("the post-write consent broadcast", () => {
 
   function makeHarness({ withWindow = true }: { withWindow?: boolean } = {}) {
     const storeDir = mkdtempSync(join(tmpdir(), "iss-5489-consent-ipc-"));
-    // Seeded EXPLICITLY as un-consented. A bare store runs the boot migration,
-    // which grandfathers a tier from the legacy connectivity flags — so the
-    // "it was null before the write" half of these cases would be exercising
-    // that migration instead of the handler.
     writeFileSync(
       join(storeDir, `${SETTINGS_STORE_NAME}.json`),
       JSON.stringify({ dataSyncLevel: "metadata", syncObservabilityTier: null })
@@ -391,8 +320,6 @@ describe("the post-write consent broadcast", () => {
       {
         apiKeyStore: {} as ApiKeyStore,
         applyBinaryPathPatch: () => undefined,
-        // The persistence half of app.ts's `applyDataSyncLevel`: the store write
-        // that derives every sync boolean, the tier this record reports included.
         applyDataSyncLevel: (level) => settingsStore.setDataSyncLevel(level),
         cancelManagedOnboardingForUserChange: () => undefined,
         getOnboardingState: () => ({}) as DesktopOnboardingState,
@@ -400,7 +327,7 @@ describe("the post-write consent broadcast", () => {
         isTrustedSender: () => true,
         onSessionAnalysisAgreed: () => undefined,
         persistActiveProfileKey: () => undefined,
-        restartCloudSocket: () => undefined,
+        restartCloudRegistration: () => undefined,
         ...(withWindow
           ? {
               sendToRenderer: (channel: string, ...args: unknown[]) => {
@@ -508,9 +435,6 @@ describe("the post-write consent broadcast", () => {
   });
 
   test("a rejected write pushes nothing", () => {
-    // The push says "this is what the device now holds". Emitting one for a
-    // write that threw would tell every renderer surface the question had been
-    // answered while disk still says it has not.
     const harness = makeHarness();
     try {
       assert.throws(() =>
@@ -523,11 +447,6 @@ describe("the post-write consent broadcast", () => {
   });
 
   test("the preload subscribes to the channel main broadcasts on", () => {
-    // The two halves name this channel independently — main through the exported
-    // constant, the preload through a literal, because importing the IPC module
-    // into the preload bundle would drag `electron` and the telemetry runtime in
-    // with it. Drift between them is SILENT: main pushes, nothing listens, and
-    // every renderer surface falls back to the pre-answer record.
     const subscribed: string[] = [];
     const api = createDesktopApi({
       invoke: () => Promise.resolve(),
@@ -546,8 +465,6 @@ describe("the post-write consent broadcast", () => {
   });
 
   test("a composition root with no renderer window still writes", () => {
-    // `sendToRenderer` is optional for version skew; an absent push must not
-    // take the persistence path down with it.
     const harness = makeHarness({ withWindow: false });
     try {
       invoke(

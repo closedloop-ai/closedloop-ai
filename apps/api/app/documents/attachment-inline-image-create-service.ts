@@ -1,17 +1,3 @@
-/**
- * Inline-image attachment creation: decode API-owned bytes, validate them,
- * consume the shared upload limit, write the object to S3, and persist the row.
- *
- * Split out of `attachments-service.ts`, which owns upload, listing, delete,
- * download and inline-ref resolution, so that file clears the 1,000-line
- * ceiling (AGENTS.md -> "File Size and Organization"). The three helpers it
- * borrows back are sibling imports, which `apps/api/AGENTS.md` sanctions; a
- * re-export facade would not be.
- *
- * Log messages keep the `[attachments-service]` prefix they were emitted under
- * before the split. Datadog queries key on that literal, so renaming it here
- * would silently break them for no behavioral gain.
- */
 import "server-only";
 import { createId } from "@paralleldrive/cuid2";
 import type { CreateInlineImageAttachmentResponse } from "@repo/api/src/types/attachment";
@@ -37,6 +23,7 @@ import {
   type RecordWriteInTransaction,
   writeRecorded,
 } from "@/lib/record-write-in-transaction";
+import { writeWithinDocumentAttachmentByteBudget } from "./attachment-byte-budget";
 import { getSafeAttachmentStorageErrorMessage } from "./attachment-storage-key-redaction";
 import { consumeAttachmentUploadLimit } from "./attachment-upload-rate-limit";
 import {
@@ -56,9 +43,6 @@ type CreateInlineImageAttachmentResult = ServiceResult<
 >;
 
 export const attachmentInlineImageCreateService = {
-  /**
-   * Create an inline image attachment from API-owned bytes in one call.
-   */
   async createInlineImageAttachment(
     documentId: string,
     organizationId: string,
@@ -143,27 +127,45 @@ export const attachmentInlineImageCreateService = {
     }
 
     try {
-      // Recorded, the inner `withDb` joins the record's transaction so the
-      // row and its receipt commit together; unrecorded, no transaction.
-      const created = await writeRecorded(
-        recordCreated,
+      const stored = await writeWithinDocumentAttachmentByteBudget(
+        { documentId, organizationId, sizeBytes: decoded.value.byteLength },
         () =>
-          withDb((db) =>
-            db.fileAttachment.create({
-              data: {
-                artifactId: documentId,
-                bucket,
-                key,
-                filename,
-                mimeType,
-                sizeBytes: decoded.value.byteLength,
-                createdById: userId,
-                purpose: AttachmentPurpose.Inline,
-              },
-            })
-          ),
-        (row) => ({ attachmentId: row.id })
+          writeRecorded(
+            recordCreated,
+            () =>
+              withDb((db) =>
+                db.fileAttachment.create({
+                  data: {
+                    artifactId: documentId,
+                    bucket,
+                    key,
+                    filename,
+                    mimeType,
+                    sizeBytes: decoded.value.byteLength,
+                    createdById: userId,
+                    purpose: AttachmentPurpose.Inline,
+                  },
+                })
+              ),
+            (row) => ({ attachmentId: row.id })
+          )
       );
+      if (stored.ok === false) {
+        await cleanupFailedInlineImageAttachment({
+          bucket,
+          documentId,
+          error: stored.error.type,
+          key,
+          mimeType,
+          sizeBytes: decoded.value.byteLength,
+        });
+        return Result.err({
+          code: CreateInlineImageAttachmentErrorCodeContract.ByteBudgetExceeded,
+          budgetBytes: stored.error.budgetBytes,
+          usedBytes: stored.error.usedBytes,
+        });
+      }
+      const created = stored.value;
       return Result.ok({
         attachment: toFileAttachment(created),
         attachmentId: created.id,
@@ -194,11 +196,6 @@ export const attachmentInlineImageCreateService = {
           sizeBytes: decoded.value.byteLength,
         });
       } else {
-        // The DB create may have committed even though the client observed an
-        // error. Do not delete the S3 object when the status lookup also fails:
-        // a committed row would then point at missing storage. If no row exists,
-        // the scheduled attachment reconcile sweep removes the unreferenced
-        // attachments/ object after the in-flight upload window.
         log.error(
           "[attachments-service] Inline image attachment persistence status check failed",
           {

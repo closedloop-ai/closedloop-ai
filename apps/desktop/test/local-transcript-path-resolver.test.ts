@@ -1,11 +1,3 @@
-/**
- * @file local-transcript-path-resolver.test.ts
- * @description Behavioral tests for the store-independent local-transcript path
- * resolver that backs the read bridge's graceful LOCAL fallback. The key
- * property under test: it resolves the on-disk path even when the transcript-
- * sync store is unavailable (sync flag OFF) or has not yet observed the file
- * (freshly-run session), by falling back to collector-root discovery.
- */
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -61,7 +53,6 @@ test("uses the sync store when it has the fingerprint (fast path, no discovery)"
     "main"
   );
   assert.equal(result, STORE_PATH);
-  // The store answered, so discovery must not run.
   assert.equal(discovered, false);
 });
 
@@ -109,9 +100,7 @@ test("matches discovery on BOTH externalSessionId and fileKey", async () => {
       getStore: () => null,
       discover: () =>
         Promise.resolve([
-          // Same session, different file — must NOT match a `main` request.
           ref({ fileKey: "subagent:x", sourcePath: "/wrong/subagent.jsonl" }),
-          // Different session, same file — must NOT match.
           ref({
             externalSessionId: "other",
             sourcePath: "/wrong/other.jsonl",
@@ -150,8 +139,6 @@ test("returns null (never throws) when discovery itself fails", async () => {
 });
 
 test("createLocalTranscriptResolverDeps forwards the getStore thunk and wires a discover fn", () => {
-  // The factory is the shared wiring both the read bridge (app.ts) and the
-  // detail-gating resolver call, so the lazy discovery import lives in one place.
   const getStore = () => null;
   const deps = createLocalTranscriptResolverDeps(getStore);
   assert.equal(deps.getStore, getStore);
@@ -159,12 +146,6 @@ test("createLocalTranscriptResolverDeps forwards the getStore thunk and wires a 
 });
 
 test("createLocalTranscriptResolverDeps discover() enumerates a materialized OpenCode projection under stateDir (FEA-3932)", async () => {
-  // Write a real materialized OpenCode projection under an ISOLATED temp state
-  // dir and assert the factory's `discover()` (with the stateDir threaded
-  // through) returns its ref. We inspect `discover()` directly — not the full
-  // resolver — so the test never enumerates the operator's real Claude/Codex
-  // home; only the temp OpenCode root is asserted on. Without the stateDir the
-  // default no-op enumerator (`() => []`) omits OpenCode entirely.
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "opencode-resolve-"));
   const externalSessionId = "opencode-xyz";
   const dir = path.join(opencodeMaterializedRoot(stateDir), externalSessionId);
@@ -184,12 +165,6 @@ test("createLocalTranscriptResolverDeps discover() enumerates a materialized Ope
   }
 });
 
-// ISS-4677: the desktop session detail used to probe for `main` ALONE, capping a
-// desktop-local detail at one transcript file — so the shared file switcher
-// (which needs more than one) never rendered and a local session's subagent
-// sidechains were unreachable on desktop. These pin the enumeration that fixes
-// it, and the store-first degradation that keeps the old behavior when
-// discovery cannot answer.
 test("enumerates every file key for the session, main first", async () => {
   const keys = await listLocalTranscriptFileKeys(
     {
@@ -229,11 +204,6 @@ test("reports no file keys when neither the store nor discovery can answer", asy
   assert.deepEqual(keys, []);
 });
 
-// ISS-4677 (review follow-up): the enumeration sits on the session-detail IPC,
-// which the renderer refetches every few seconds while a detail is open. An
-// unmemoized sweep would walk the ENTIRE local corpus per poll in the main
-// process, so the caller wraps `discover` and the enumeration must not sweep
-// twice on the common no-main-in-discovery path.
 test("enumeration does not sweep a second time when discovery has no main", async () => {
   let sweeps = 0;
   const keys = await listLocalTranscriptFileKeys(
@@ -284,8 +254,6 @@ test("memoized discover collapses concurrent callers onto one in-flight sweep", 
   assert.equal(sweeps, 1);
 });
 
-// A failed sweep must not be cached, or one transient FS error would blind the
-// availability gate for the whole TTL window.
 test("memoized discover does not cache a failed sweep", async () => {
   let sweeps = 0;
   const discover = createMemoizedDiscover(() => {
@@ -300,35 +268,9 @@ test("memoized discover does not cache a failed sweep", async () => {
   assert.equal(sweeps, 2);
 });
 
-/**
- * ISS-5762 — the DESKTOP half of "show all subagent transcripts".
- *
- * The shared reconciliation module (`packages/app/agents/lib/subagent-transcripts.ts`)
- * documents its completeness claim for BOTH producers by name: the cloud read in
- * `apps/api/app/agent-sessions/service.ts` and the desktop-local enumeration
- * behind `resolveLocalTranscriptSummaries`. The cloud lane is pinned by the
- * "subagent transcripts are never bounded" suite in that service's tests; these
- * are the desktop lane, so the documented promise is not carrying a test on only
- * one surface.
- *
- * `listLocalTranscriptFileKeys` is the right target rather than
- * `resolveLocalTranscriptSummaries` itself: it is where the desktop POPULATION
- * is actually assembled (the summary function is a 1:1 `.map` over whatever this
- * returns), it already owns this file, and its injectable deps make it testable
- * without a filesystem, an Electron harness, or a db host.
- *
- * The fixture is sized ABOVE every row cap in the tree a future edit would
- * plausibly reuse. A fixture that fits under the cap passes today while the bug
- * is live, which is exactly how ISS-5520 and ISS-5521 survived review.
- */
 const SIDECHAIN_COUNT = 122;
 const OTHER_SESSION_ID = "some-other-session";
 
-/**
- * One main plus {@link SIDECHAIN_COUNT} sidechains for the session under test,
- * interleaved with a second session's files so a cap cannot be mistaken for the
- * cross-session filter doing its job.
- */
 function largeCorpusRefs(): TranscriptFileRef[] {
   const refs: TranscriptFileRef[] = [ref()];
   for (let index = 1; index <= SIDECHAIN_COUNT; index++) {
@@ -360,8 +302,6 @@ test("enumerates every local sidechain a session owns, however large (ISS-5762)"
     fileKeys.filter((fileKey) => fileKey.startsWith("subagent:")).length,
     SIDECHAIN_COUNT
   );
-  // Both ends, so a prefix-shaped OR suffix-shaped cap is caught rather than
-  // only one of them.
   assert.ok(fileKeys.includes("main"));
   assert.ok(fileKeys.includes("subagent:agent-1"));
   assert.ok(fileKeys.includes(`subagent:agent-${SIDECHAIN_COUNT}`));
@@ -373,10 +313,6 @@ test("counts only the requested session, however large the corpus (ISS-5762)", a
     SESSION_ID
   );
 
-  // The other session contributed 122 refs to the same sweep. None may leak in
-  // — a bound applied BEFORE the identity filter would both truncate this
-  // session and admit the wrong one, and asserting length alone could not tell
-  // those two failures apart.
   assert.equal(
     fileKeys.filter((fileKey) => fileKey.startsWith("subagent:other-")).length,
     0

@@ -1,29 +1,3 @@
-/**
- * FEA-4123: prove the profile-stats split at the hook + React Query layer with
- * a real transport, closing whitlockk's deferred #3691 architectural review.
- *
- * The page-level tests (`apps/app/.../users/[userId]/__tests__/`) mock the
- * hooks and prove the *filter* the toggle drives; the service tests prove the
- * ranged read fires no heatmap SQL. Neither exercises the actual hooks through
- * a live `QueryClient`, so neither proves that a range change cannot cause the
- * fixed-window contribution query to REFETCH.
- *
- * This test mounts the real `useUserProfileHeadline` + `useUserContributionHeatmap`
- * hooks under a real `QueryClientProvider` with an injected counting transport
- * (the sanctioned `ApiAdapter.fetch` fixture seam), then:
- *   - changes the range filter and asserts the HEADLINE endpoint refetches
- *     with the NEW `startDate` in its query string (never the old date or a
- *     dropped date) while the CONTRIBUTIONS endpoint is hit exactly once (a
- *     range click never re-issues the trailing-year heatmap read);
- *   - fails the contributions transport and asserts the headline query still
- *     resolves (widget independence), and the inverse.
- *
- * Any request that classifies to an unexpected endpoint throws inside the
- * transport, so a stray fetch fails the test loudly instead of silently
- * satisfying a refetch count. Counts are asserted from captured fetch calls
- * (structural), never from elapsed time.
- */
-
 import type { ApiAdapter } from "@repo/app/shared/api/api-adapter";
 import { ApiAdapterProvider } from "@repo/app/shared/api/provider";
 import type {
@@ -63,7 +37,6 @@ const heatmapBody = { contributionHeatmap: [] };
 const standingBody = { streak: { currentDays: 3, bestDays: 9 } };
 const milestonesBody = { milestones: [] };
 
-/** Classify a request URL to the profile endpoint it targets. */
 const Endpoint = {
   Headline: "headline",
   Contributions: "contributions",
@@ -90,7 +63,6 @@ function classify(url: string): Endpoint {
   return Endpoint.Other;
 }
 
-/** Body for an endpoint's successful response. */
 function bodyFor(endpoint: Endpoint): unknown {
   switch (endpoint) {
     case Endpoint.Headline:
@@ -106,7 +78,6 @@ function bodyFor(endpoint: Endpoint): unknown {
   }
 }
 
-/** Normalize the three `fetch` input shapes to a URL string. */
 function requestUrl(input: RequestInfo | URL): string {
   if (typeof input === "string") {
     return input;
@@ -124,7 +95,6 @@ function jsonResponse(body: unknown): Response {
   });
 }
 
-/** A loaded, signed-in auth snapshot so the client never stalls on hydration. */
 const loadedSnapshot: AuthSnapshot = {
   isLoaded: true,
   userId,
@@ -138,11 +108,8 @@ const authAdapter: AuthAdapter = {
 
 type TransportControls = {
   fetch: typeof fetch;
-  /** Per-endpoint request counts, in call order. */
   counts: () => Record<Endpoint, number>;
-  /** Full request URLs captured for the headline endpoint, in call order. */
   headlineUrls: () => string[];
-  /** Force the given endpoint's transport to reject the next+all calls. */
   failEndpoint: (endpoint: Endpoint) => void;
 };
 
@@ -156,9 +123,6 @@ function makeTransport(): TransportControls {
     const endpoint = classify(url);
     calls.push(endpoint);
 
-    // A request to an unexpected endpoint is a real defect, not a passing
-    // refetch: fail loudly so a stray read cannot slip through while the test
-    // still claims the headline was the only thing that re-fetched.
     if (endpoint === Endpoint.Other) {
       return Promise.reject(
         new Error(`unexpected request to un-classified endpoint: ${url}`)
@@ -170,7 +134,6 @@ function makeTransport(): TransportControls {
     }
 
     if (failing.has(endpoint)) {
-      // A failing fixed-window/headline read: 500 with a valid error envelope.
       return Promise.resolve(
         new Response(JSON.stringify({ success: false, error: "boom" }), {
           status: 500,
@@ -198,7 +161,6 @@ function makeTransport(): TransportControls {
   };
 }
 
-/** The `startDate` query value carried by a captured headline request URL. */
 function startDateOf(url: string): string | null {
   return new URL(url, "http://api.test").searchParams.get("startDate");
 }
@@ -224,11 +186,6 @@ function makeWrapper(transport: TransportControls) {
   };
 }
 
-/**
- * Mount both split hooks with a mutable range filter, exactly as the profile
- * page composes them: the headline query is keyed by the range filter, the
- * contribution query is not.
- */
 function useProfileHooks() {
   const [startDate, setStartDate] = useState(initialStartDate);
   const headline = useUserProfileHeadline(userId, { startDate });
@@ -245,7 +202,6 @@ describe("profile stats hooks split (FEA-4123)", () => {
       wrapper: makeWrapper(transport),
     });
 
-    // Both widgets load once on mount.
     await waitFor(() => {
       expect(result.current.headline.data).toBeDefined();
       expect(result.current.heatmap.data).toBeDefined();
@@ -254,31 +210,22 @@ describe("profile stats hooks split (FEA-4123)", () => {
       [Endpoint.Headline]: 1,
       [Endpoint.Contributions]: 1,
     });
-    // The first headline read carries the initial range's startDate.
     expect(transport.headlineUrls().map(startDateOf)).toEqual([
       initialStartDate,
     ]);
 
-    // A range click changes ONLY the headline query key.
     act(() => {
       result.current.setStartDate(changedStartDate);
     });
 
-    // The headline read re-issues under the new window...
     await waitFor(() => {
       expect(transport.counts()[Endpoint.Headline]).toBe(2);
     });
-    // ...and the second read carries the NEW startDate, not the old one and
-    // not a dropped date. `classify()` discards the query string, so this
-    // guards the actual window each fetch requested.
     expect(transport.headlineUrls().map(startDateOf)).toEqual([
       initialStartDate,
       changedStartDate,
     ]);
-    // ...while the fixed-window contribution read is NOT re-issued: a range
-    // click can never re-run the trailing-year heatmap SQL (widget split).
     expect(transport.counts()[Endpoint.Contributions]).toBe(1);
-    // And no unrelated endpoint was touched.
     expect(transport.counts()[Endpoint.Other]).toBe(0);
   });
 
@@ -291,11 +238,9 @@ describe("profile stats hooks split (FEA-4123)", () => {
     });
 
     await waitFor(() => {
-      // The ranged headline resolves with real data despite the failing widget.
       expect(result.current.headline.data).toMatchObject({
         totalDocuments: 10,
       });
-      // The heatmap query surfaces its own error, isolated to that widget.
       expect(result.current.heatmap.isError).toBe(true);
     });
     expect(result.current.headline.isError).toBe(false);
@@ -332,8 +277,6 @@ describe("profile stats hooks split (FEA-4123)", () => {
         milestones: [],
       });
     });
-    // Each new widget fires exactly one read of its own endpoint — not scoped
-    // by the range toggle, so a range change never re-issues them.
     expect(transport.counts()[Endpoint.Standing]).toBe(1);
     expect(transport.counts()[Endpoint.Milestones]).toBe(1);
     expect(transport.counts()[Endpoint.Other]).toBe(0);
@@ -348,9 +291,7 @@ describe("profile stats hooks split (FEA-4123)", () => {
     });
 
     await waitFor(() => {
-      // The failing widget surfaces its own error...
       expect(result.current.standing.isError).toBe(true);
-      // ...while every other widget still resolves with real data.
       expect(result.current.milestones.data).toMatchObject({
         milestones: [],
       });

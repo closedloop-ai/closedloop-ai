@@ -11,7 +11,6 @@ import {
   receiptRouteRequest,
 } from "@/__tests__/support/lib/operation-receipt-route.test-helpers";
 
-// ISS-12552: receipts are recorded only while attribution-evidence-policy is on.
 vi.mock(
   "@/lib/attribution-evidence-policy-feature",
   async (importOriginal) => ({
@@ -44,10 +43,6 @@ import { POST as applyTag, DELETE as removeTag } from "@/app/entity-tags/route";
 const harness = createReceiptRouteHarness();
 const organizationIds: string[] = [];
 
-/**
- * ISS-12552: a tag write and its operation receipt share one transaction, so
- * a receipt that cannot be stored leaves no write behind.
- */
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 tag writes roll back with their receipt",
   () => {

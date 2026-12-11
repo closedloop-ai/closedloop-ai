@@ -1,15 +1,3 @@
-/**
- * ISS-10005 — the desktop half of the shared Help surface: transport, routing,
- * and the one thing the surface cannot own.
- *
- * Everything here is a host-boundary seam: four read-only main-process IPC calls
- * over a snapshot shipped inside the app (no browser analogue), the
- * `?page=&heading=` deep link through the desktop hash router, and
- * `slugifyHeading` — which stays because `apps/desktop/test/docs-slug-parity.test.ts`
- * holds it byte-for-byte against the generator that persisted those anchors.
- *
- * Everything else is `HelpSurfaceV2`'s.
- */
 import { HelpSurfaceV2 } from "@repo/app/help/components/help-surface-v2";
 import type { DocsHelpSource } from "@repo/app/help/lib/docs-help-source";
 import { DEFAULT_DOCS_SITE_URL } from "../../../shared/docs-help-contract";

@@ -13,17 +13,13 @@ import {
   OutboundNetworkSurface,
   outboundNetworkDiagnosticsSchema,
 } from "../telemetry/outbound-network";
-import { telemetryDiagnosticsSchema } from "../telemetry/schema";
+import { desktopTelemetryDiagnosticsSchema } from "../telemetry/schema";
 import {
   missingDecisionTableVerification,
   reportedDecisionTableVerification,
 } from "./decision-table-verification-fixtures";
 
-// ---------------------------------------------------------------------------
-// telemetryDiagnosticsSchema
-// ---------------------------------------------------------------------------
-
-describe("telemetryDiagnosticsSchema", () => {
+describe("desktopTelemetryDiagnosticsSchema", () => {
   it("requires each targeted schema shape to cover its Desktop producer keys", () => {
     const keysCovered = {
       outboundNetwork: outboundNetworkDiagnosticsSchema.shape,
@@ -56,12 +52,12 @@ describe("telemetryDiagnosticsSchema", () => {
   });
 
   it("accepts an empty diagnostics object (all fields optional)", () => {
-    const result = telemetryDiagnosticsSchema.safeParse({});
+    const result = desktopTelemetryDiagnosticsSchema.safeParse({});
     expect(result.success).toBe(true);
   });
 
   it("accepts diagnostics with logTail and exitCode", () => {
-    const result = telemetryDiagnosticsSchema.safeParse({
+    const result = desktopTelemetryDiagnosticsSchema.safeParse({
       logTail: "some log output",
       exitCode: 0,
     });
@@ -69,33 +65,28 @@ describe("telemetryDiagnosticsSchema", () => {
   });
 
   it("accepts diagnostics with tokenUsage", () => {
-    const result = telemetryDiagnosticsSchema.safeParse({
+    const result = desktopTelemetryDiagnosticsSchema.safeParse({
       tokenUsage: { inputTokens: 100, outputTokens: 50 },
     });
     expect(result.success).toBe(true);
   });
 
   it("rejects tokenUsage missing inputTokens", () => {
-    const result = telemetryDiagnosticsSchema.safeParse({
+    const result = desktopTelemetryDiagnosticsSchema.safeParse({
       tokenUsage: { outputTokens: 50 },
     });
     expect(result.success).toBe(false);
   });
 
   it("rejects tokenUsage missing outputTokens", () => {
-    const result = telemetryDiagnosticsSchema.safeParse({
+    const result = desktopTelemetryDiagnosticsSchema.safeParse({
       tokenUsage: { inputTokens: 100 },
     });
     expect(result.success).toBe(false);
   });
 
-  it("accepts a numeric ackLatencyMs", () => {
-    const result = telemetryDiagnosticsSchema.safeParse({ ackLatencyMs: 123 });
-    expect(result.success).toBe(true);
-  });
-
   it("accepts EXECUTE plan source diagnostics", () => {
-    const result = telemetryDiagnosticsSchema.safeParse({
+    const result = desktopTelemetryDiagnosticsSchema.safeParse({
       planSource: {
         source: "imported-plan-compat",
         rawPlanPayload: true,
@@ -114,7 +105,7 @@ describe("telemetryDiagnosticsSchema", () => {
   });
 
   it("accepts reported decision-table verification diagnostics", () => {
-    const result = telemetryDiagnosticsSchema.safeParse({
+    const result = desktopTelemetryDiagnosticsSchema.safeParse({
       decisionTableVerification: reportedDecisionTableVerification,
     });
 
@@ -144,7 +135,7 @@ describe("telemetryDiagnosticsSchema", () => {
   });
 
   it("accepts missing decision-table verification diagnostics", () => {
-    const result = telemetryDiagnosticsSchema.safeParse({
+    const result = desktopTelemetryDiagnosticsSchema.safeParse({
       decisionTableVerification: missingDecisionTableVerification,
     });
 
@@ -170,7 +161,7 @@ describe("telemetryDiagnosticsSchema", () => {
   });
 
   it("accepts outbound network decision diagnostics", () => {
-    const result = telemetryDiagnosticsSchema.safeParse({
+    const result = desktopTelemetryDiagnosticsSchema.safeParse({
       outboundNetwork: {
         surface: OutboundNetworkSurface.LoopAttachmentDownload,
         decision: OutboundNetworkDecision.Denied,
@@ -190,7 +181,7 @@ describe("telemetryDiagnosticsSchema", () => {
   });
 
   it("accepts bounded desktop update diagnostics", () => {
-    const result = telemetryDiagnosticsSchema.safeParse({
+    const result = desktopTelemetryDiagnosticsSchema.safeParse({
       desktopUpdate: {
         trigger: "renderer-apply-update",
         status: "downloaded",
@@ -208,7 +199,7 @@ describe("telemetryDiagnosticsSchema", () => {
   });
 
   it("accepts bounded desktop shutdown diagnostics", () => {
-    const result = telemetryDiagnosticsSchema.safeParse({
+    const result = desktopTelemetryDiagnosticsSchema.safeParse({
       desktopShutdown: {
         trigger: "shutdown-sequence",
         result: "timed_out",
@@ -223,7 +214,7 @@ describe("telemetryDiagnosticsSchema", () => {
   });
 
   it("maps unknown desktop update and shutdown triggers to a safe value", () => {
-    const result = telemetryDiagnosticsSchema.safeParse({
+    const result = desktopTelemetryDiagnosticsSchema.safeParse({
       desktopUpdate: {
         trigger: "future-update-trigger",
         status: "downloaded",
@@ -250,7 +241,7 @@ describe("telemetryDiagnosticsSchema", () => {
       "install-blocked-read-only-volume",
       "gateway-apply-update",
     ]) {
-      const result = telemetryDiagnosticsSchema.safeParse({
+      const result = desktopTelemetryDiagnosticsSchema.safeParse({
         desktopUpdate: { trigger, status: "error" },
       });
       expect(result.success).toBe(true);
@@ -259,45 +250,8 @@ describe("telemetryDiagnosticsSchema", () => {
       }
     }
   });
-
-  it("accepts absence of ackLatencyMs (optional)", () => {
-    const result = telemetryDiagnosticsSchema.safeParse({});
-    expect(result.success).toBe(true);
-  });
-
-  it("rejects a non-number ackLatencyMs", () => {
-    const result = telemetryDiagnosticsSchema.safeParse({
-      ackLatencyMs: "fast",
-    });
-    expect(result.success).toBe(false);
-  });
 });
 
-/**
- * ISS-8082 — the key sets the three Desktop producer contracts emit, mirrored
- * here rather than imported.
- *
- * `../telemetry/schema.ts` states the convention for this boundary: a Desktop
- * declaration is mirrored as literals in this package, never imported. An
- * import would also put this guard outside Turbo's reach — `@repo/observability`
- * declares no dependency on `apps/desktop`, so its `typecheck` and `test` inputs
- * are package-scoped and a producer-only edit would restore their cache without
- * ever recompiling the guard below.
- *
- * Producers, all in `apps/desktop/src/main/telemetry/telemetry-protocol.ts`:
- * `OutboundNetworkDiagnostics`, `DesktopUpdateDiagnostics`, and BOTH arms of
- * `DecisionTableVerificationTelemetryDiagnostics` plus the nested
- * `DecisionTableVerificationDriftKindCounts`. Every arm of a discriminated
- * union needs its own entry: guarding one arm says nothing about its sibling,
- * and a nested object is a separate `z.object` that strips on its own.
- *
- * What the guard pins is one direction only: a key deleted from one of these
- * ingest schemas stops satisfying the `Record` and fails `tsc`, instead of
- * reaching Zod's default strip and silently dropping the producer's value. It
- * does NOT pin the reverse — a key added to a producer and to this list without
- * the schema following is caught by the `satisfies`, but a key added to a
- * producer alone is not visible from this package at all.
- */
 type OutboundNetworkDiagnosticsKey =
   | "surface"
   | "decision"

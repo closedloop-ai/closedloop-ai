@@ -1,26 +1,3 @@
-/**
- * @file token-parity-corruption-monitored.test.ts
- * @description ISS-5342 — a token total that cannot be right must reach the
- * MONITORED store-integrity path, not be swallowed.
- *
- * Neither `token_usage` nor `token_events` declares a nonnegative CHECK on its
- * `BIGINT` token columns, so a negative total is something the REAL parity query
- * returns against a corrupt store — not only something a version-skewed db host
- * could fabricate. When the wire schema rejected such a value, the throw landed
- * in `runOptionalCheck`'s transport-failure catch, which logs locally and
- * returns BEFORE appending to `checksRun` or `issues`; the run then reported
- * `healthy: true` and `Observability.storeIntegrityResult` published nothing at
- * all about a store whose token data was demonstrably corrupt.
- *
- * These tests run against a REAL libSQL store opened through
- * `openSqliteAgentDatabase` and drive the PRODUCTION wiring
- * (`createWiredStoreIntegrityProbe`), so they prove the parity check is actually
- * injected and that a genuinely-corrupt store is what produces the issue — a
- * mocked reader could assert the classifier and still leave the query, the
- * schema, and the injection unproven. The emit cadence downstream of `runOnce`
- * is generic to every check and is covered by
- * `wal-probe-health-monitored.test.ts`; nothing here depends on a timer.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -52,13 +29,9 @@ async function openStore(prefix: string): Promise<{
   });
   const probe = createWiredStoreIntegrityProbe({
     agentDatabase: db,
-    emit: () => {
-      /* the cadence is not what these tests measure — see the file header */
-    },
+    emit: () => {},
     getIngestProgress: () => ({ preparing: false, total: 0, processed: 0 }),
-    log: () => {
-      /* the swallowed-failure log line is the bug, not the contract */
-    },
+    log: () => {},
   });
   return {
     db,
@@ -70,8 +43,6 @@ async function openStore(prefix: string): Promise<{
   };
 }
 
-/** Seed one session plus a matching `token_usage`/`token_events` pair, so the
- *  store starts in the state the parity check calls clean. */
 async function seedAgreeingPair(
   db: OpenStore,
   sessionId: string,
@@ -119,10 +90,6 @@ test("ISS-5342: a negative token total in the real store is reported, not swallo
     );
     assert.deepEqual(parityIssues(clean), []);
 
-    // A collector writes a negative count to BOTH stores for the same
-    // (session_id, model). The two sides still agree exactly, so divergence is
-    // NOT what is wrong here — the totals themselves are impossible, and before
-    // this fix that fact was the one the probe threw away.
     await seedAgreeingPair(store.db, "s-negative", -500);
 
     const corrupt = await store.runOnce();
@@ -164,8 +131,6 @@ test("ISS-5342: a one-sided negative total is corruption, not a store divergence
       T1,
       "claude"
     );
-    // token_usage alone carries the negative row, so `usageInput` (-200) both is
-    // impossible AND disagrees with `eventsInput` (300).
     await store.db.run(
       `INSERT INTO token_usage (session_id, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)
        VALUES ($1, $2, -500, 0, 0, 0)`,
@@ -189,9 +154,6 @@ test("ISS-5342: a one-sided negative total is corruption, not a store divergence
         },
       ]
     );
-    // The `input_tokens` comparison is suppressed: one operand is corrupt, so
-    // "the stores disagree on input_tokens" would name the wrong root cause and
-    // count one fault twice.
     assert.equal(
       issues.some(
         (issue) =>
@@ -200,9 +162,6 @@ test("ISS-5342: a one-sided negative total is corruption, not a store divergence
       ),
       false
     );
-    // The per-(session_id, model) tally is a separate, still-usable signal: the
-    // pair exists in token_usage and not in token_events, which really is a
-    // divergence and is still reported.
     assert.ok(
       issues.some(
         (issue) =>

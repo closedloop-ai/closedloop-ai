@@ -3,25 +3,19 @@ import { CommentAnchorKind } from "@repo/api/src/types/comment-anchor-kind";
 import type { CreateCommentThreadRequest } from "@repo/api/src/types/comment-thread-dto";
 import { withDb } from "@repo/database";
 import { commentTraceAnchor } from "@/__tests__/support/comments/comment-service.test-fixtures";
+import { drainUntilQuiescent } from "@/__tests__/support/stored-values/drain-until-quiescent";
 import {
   createEligibleBranch,
   createLegacySession,
 } from "@/__tests__/support/trace-comments/legacy-route.test-fixtures";
 import { commentsService } from "@/app/comments/service";
 
-/**
- * ISS-12552: seeds for the comment routes' receipt suites. Pair with the
- * shared `operation-receipt-route` harness, whose world names the API-key
- * caller every seed here acts as.
- */
 type ReceiptWorld = { organizationId: string; userId: string };
 
-/** The anchor a Document's native thread takes. */
 export const DOCUMENT_THREAD_ANCHOR = {
   kind: CommentAnchorKind.Artifact,
 } as const;
 
-/** A Session in the world's org, written without a receipt. */
 export async function seedReceiptSession(world: ReceiptWorld): Promise<string> {
   const suffix = randomUUID().slice(0, 8);
   const session = await withDb((db) =>
@@ -33,9 +27,8 @@ export async function seedReceiptSession(world: ReceiptWorld): Promise<string> {
   return session.artifactId;
 }
 
-/** A cloud-eligible Branch in the world's org, written without a receipt. */
-export function seedReceiptBranch(world: ReceiptWorld): Promise<string> {
-  return withDb((db) =>
+export async function seedReceiptBranch(world: ReceiptWorld): Promise<string> {
+  const branchArtifactId = await withDb((db) =>
     createEligibleBranch(
       db,
       world.organizationId,
@@ -43,22 +36,10 @@ export function seedReceiptBranch(world: ReceiptWorld): Promise<string> {
       randomUUID().slice(0, 8)
     )
   );
+  await drainUntilQuiescent();
+  return branchArtifactId;
 }
 
-/** Latches the org onto unified document comments, as its first lookup would. */
-export async function switchDocumentComments(
-  organizationId: string
-): Promise<void> {
-  await withDb((db) =>
-    db.organization.update({
-      where: { id: organizationId },
-      data: { documentCommentsSwitchedAt: new Date() },
-      select: { id: true },
-    })
-  );
-}
-
-/** A native thread the world's caller opened on the artifact, with no receipt. */
 export async function seedReceiptThread(
   world: ReceiptWorld,
   artifactId: string,

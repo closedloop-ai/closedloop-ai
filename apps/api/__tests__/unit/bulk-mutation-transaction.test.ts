@@ -1,10 +1,3 @@
-/**
- * ISS-9465 — the mint and the audit-detail stamp.
- *
- * The mint has exactly one production site per bulk route, so the property that
- * matters is that two calls never agree: a constant here would silently merge
- * every batch the process ever served into one "transaction".
- */
 import { describe, expect, it } from "vitest";
 import {
   newBulkTransactionId,
@@ -31,9 +24,6 @@ describe("withBulkTransaction", () => {
   });
 
   it("wins over a `transactionId` the domain detail carried itself", () => {
-    // The stamp is applied last on purpose. A detail that reached here holding
-    // its own key would otherwise overwrite the real commit id in a row nobody
-    // can edit afterwards.
     const stamped = withBulkTransaction(
       { transactionId: "forged", slug: "ISS-1" },
       "txn-1"

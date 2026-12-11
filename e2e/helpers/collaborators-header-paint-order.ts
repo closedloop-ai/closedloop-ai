@@ -1,20 +1,10 @@
 import { expect, type Page } from "@playwright/test";
 
-/** No exported constant for this id yet; every write site is a bare literal. */
 const COLLABORATORS_COLUMN = "collaborators";
 
-/**
- * Where along the scroller the probe walks. The two shells need different
- * windows and both are measured, not chosen: the browser shell's comes from
- * #8657's geometry (scroller clientHeight 155, scrollHeight 1136), while the
- * Electron window's chrome sets its own band, so desktop walks the whole range.
- */
 export type HeaderOverlapScan = {
-  /** First `scrollTop` probed. */
   firstScrollTop: number;
-  /** How far the scan advances between probes. */
   stepPx: number;
-  /** Probes to run, or `null` to walk to the scroller's own maximum. */
   steps: number | null;
 };
 
@@ -24,26 +14,6 @@ type HeaderOverlapProbe = {
   scrolled: number;
 };
 
-/**
- * ISS-12307: the Branches list's Collaborators cell must not draw over the
- * sticky table header.
- *
- * The `+N` overflow chip carried `z-10`, the same z-index the grid header uses
- * (`table-grid-header-v2.tsx`). Equal z-index inside one stacking context is
- * broken by DOM order, and the rows come after the header — so the chip won the
- * tie and painted across the Collaborators header label while a row scrolled
- * beneath it.
- *
- * Shared by both shells because stacking is a property of the tree AROUND the
- * shared `Collaborators` component: each shell supplies its own scroll
- * container, page chrome and transform/filter ancestors, and any one of those
- * creates a new stacking context that changes which element wins the tie. A
- * green run on one surface therefore says nothing about the other.
- *
- * It has to be a real browser either way: jsdom applies no stylesheet and
- * computes no paint order, so the same assertion passes there whatever the
- * z-index says.
- */
 export async function expectCollaboratorsCellUnderTableHeader(
   page: Page,
   options: {
@@ -52,9 +22,6 @@ export async function expectCollaboratorsCellUnderTableHeader(
     scan: HeaderOverlapScan;
   }
 ): Promise<void> {
-  // `role="gridcell"` is what makes this the first BODY cell: the column header
-  // carries the same `data-column-id` and renders before every row, so the bare
-  // attribute selector resolves to it and never holds a chip (whitlockk, PR #8657).
   const firstCell = page
     .locator(`[role="gridcell"][data-column-id="${COLLABORATORS_COLUMN}"]`)
     .first();
@@ -67,19 +34,11 @@ export async function expectCollaboratorsCellUnderTableHeader(
     scan: options.scan,
   });
 
-  // Not vacuous: the hit below means nothing unless a chip really was behind
-  // the header band at the probed point, and the scan says which scroll
-  // position put it there.
   expect(probe.chipBehindHeader).toBe(true);
   expect(probe.scrolled).toBeGreaterThan(0);
   expect(probe.hitIsHeader).toBe(true);
 }
 
-/**
- * Aims at the CHIP, not at the column's centre. The stack is left-aligned in a
- * ~160px column, so a hit test at the header cell's midpoint lands beside the
- * chip and resolves to the header whether or not the bug is present.
- */
 function probeChipAgainstHeader({
   chipLabel,
   columnId,
@@ -95,8 +54,6 @@ function probeChipAgainstHeader({
   if (!headerCell) {
     throw new Error(`no ${columnId} column header`);
   }
-  // The header ROW is what carries `position: sticky`; the cell inherits its
-  // placement from it, so the row is the node a hit must resolve inside.
   let headerRow: HTMLElement | null = headerCell;
   while (headerRow && getComputedStyle(headerRow).position !== "sticky") {
     headerRow = headerRow.parentElement;
@@ -123,8 +80,6 @@ function probeChipAgainstHeader({
   const steps =
     scan.steps ??
     Math.floor((maxScrollTop - scan.firstScrollTop) / scan.stepPx) + 1;
-  // Row height is not a constant this probe may assume, so walk the scroll by
-  // small steps until a chip genuinely straddles the header's mid-line.
   for (let step = 0; step < steps; step += 1) {
     scroller.scrollTop = scan.firstScrollTop + step * scan.stepPx;
     const headerRect = headerRow.getBoundingClientRect();

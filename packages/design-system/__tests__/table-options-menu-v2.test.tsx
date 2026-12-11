@@ -3,19 +3,6 @@ import { TableOptionsMenu } from "@closedloop-ai/design-system/components/ui/tab
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-/**
- * ISS-5316. `TableOptionsMenu` is the WIDE half of a pair — below `md`,
- * `GridTableToolbar` hides it and shows `TableCompactViewMenu` instead. So a
- * capability either menu offers alone is a capability that appears or vanishes
- * as the window crosses that breakpoint, which reads as the product losing a
- * feature rather than as a smaller layout.
- *
- * `onAddField` was the half that only existed on the narrow menu (codex review),
- * so these pin it on this one, each against the omitted branch: an assertion
- * that only proved "the item can render" would stay green for a menu that
- * rendered it for a table whose columns are fixed.
- */
-
 const ADD_FIELD_NAME = "Add field";
 const EXPORT_NAME = "Export CSV";
 
@@ -58,8 +45,6 @@ describe("TableOptionsMenu add-field item", () => {
   });
 
   it("keeps the trailing slot alongside the add-field item", () => {
-    // The two occupy the same region of the menu; the surface passes BOTH (the
-    // export row and the add-field flow), so one must not displace the other.
     renderMenu({
       onAddField: vi.fn(),
       trailing: <DropdownMenuItem>{EXPORT_NAME}</DropdownMenuItem>,

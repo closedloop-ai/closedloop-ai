@@ -20,12 +20,10 @@ const resolvedSchema = resolveSchemaName({
 const addSchema = (databaseUrl: string) =>
   addSchemaToUrl(databaseUrl, resolvedSchema);
 
-// Use DATABASE_URL if provided, otherwise construct from PG vars
 const getDatabaseUrl = () => {
   if (env.DATABASE_URL) {
     return addSchema(env.DATABASE_URL);
   }
-  // Construct URL from PG vars (no password - requires IAM auth or manual password)
   const baseUrl = `postgresql://${env.PGUSER}@${env.PGHOST}:${env.PGPORT}/${env.PGDATABASE}?sslmode=require`;
   return addSchema(baseUrl);
 };

@@ -1,18 +1,16 @@
-/**
- * ISS-5559: launched-app proof that an authenticated canonical `awaiting_sync`
- * Branch row stays provisional on the shared Branches List in Desktop.
- *
- * The fixture deliberately disagrees across the compatibility boundary:
- * top-level `dataState` says ready while `canonicalProjection.list.dataState`
- * says awaiting sync. The visible loader therefore proves the production
- * cloud read → shared adapter → Name-cell rendering path honors the canonical
- * projection, rather than merely proving an isolated component can render it.
- */
-
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { ArtifactDetailTab } from "@repo/api/src/types/artifact-detail-tab.ts";
+import {
+  ARTIFACT_STATUS_DETAIL,
+  DISPLAYED_ARTIFACT_STATUS,
+} from "@repo/api/src/types/artifact-status.ts";
+import {
+  ARTIFACT_STATUS_DETAIL_LABELS,
+  ARTIFACT_STATUS_DISPLAY_LABELS,
+} from "@repo/api/src/types/artifact-status-display.ts";
 import {
   type BranchAnalytics,
   BranchDataState,
@@ -53,11 +51,9 @@ const VIEWPORTS = [
   { height: 800, label: "768px", width: 768 },
 ] as const;
 const EXPECTED_HEADERS = [
-  // ISS-12918 (#9116): Branches inherits the shared favorite star column.
   PRODUCT_GRID_FAVORITE_COLUMN_LABEL,
   "Name",
   "Owner",
-  // ISS-10332: shown by default on a cloud-read host (operator ruling 5).
   "Priority",
   "Collaborators",
   "Linked sessions",
@@ -67,9 +63,8 @@ const EXPECTED_HEADERS = [
   "Last active",
   "Repository",
   "Tags",
-  // ISS-12453: shown by default on a cloud-read host (operator ruling
-  // 2026-10-13, "Project should be editable on list surfaces").
   "Project",
+  "Comments",
 ] as const;
 const SYNCING_LINK_NAME = `Syncing branch data. ${BRANCH_NAME}`;
 const READY_ROW_NAME = /^feature\/ready\s/;
@@ -115,7 +110,6 @@ test("renders an authenticated awaiting-sync row truthfully at Desktop widths", 
               gatewayId: AUTHENTICATED_GATEWAY_ID,
               id: PROFILE_ID,
               name: "ISS-5559 Awaiting Sync E2E",
-              relayOrigin: "http://127.0.0.1:9",
               webAppOrigin: "http://127.0.0.1:3000",
             },
           ],
@@ -263,14 +257,8 @@ async function expectAwaitingSyncList(
 ): Promise<void> {
   const surface = page.getByTestId("branches-history-list");
   const table = surface.getByRole("grid");
-  const compact = viewportLabel === "768px";
-  if (compact) {
-    await expect(table).toHaveCount(0);
-    await expect(surface.locator('[data-slot="card"]')).toHaveCount(2);
-  } else {
-    await expect(table).toBeVisible({ timeout: 30_000 });
-    await expect(table.getByRole("columnheader")).toHaveText(EXPECTED_HEADERS);
-  }
+  await expect(table).toBeVisible({ timeout: 30_000 });
+  await expect(table.getByRole("columnheader")).toHaveText(EXPECTED_HEADERS);
 
   const branchLink = surface.getByRole("link", { name: SYNCING_LINK_NAME });
   const readyLink = surface.getByRole("link", {
@@ -281,22 +269,14 @@ async function expectAwaitingSyncList(
   await expect(branchLink).toHaveAccessibleName(SYNCING_LINK_NAME);
   await expect(readyLink).toBeVisible();
   await expect(readyLink).toHaveAccessibleName(READY_BRANCH_NAME);
-  const row = compact
-    ? branchLink.locator('xpath=ancestor::*[@data-slot="card"][1]')
-    : table.getByRole("row").filter({ hasText: BRANCH_NAME });
-  const readyRow = compact
-    ? readyLink.locator('xpath=ancestor::*[@data-slot="card"][1]')
-    : table.getByRole("row", { name: READY_ROW_NAME });
+  const row = table.getByRole("row").filter({ hasText: BRANCH_NAME });
+  const readyRow = table.getByRole("row", { name: READY_ROW_NAME });
   await expect(row).toBeVisible();
   await expect(readyRow).toBeVisible();
-  if (!compact) {
-    await expect(row.getByRole("gridcell")).toHaveCount(
-      EXPECTED_HEADERS.length
-    );
-    await expect(readyRow.getByRole("gridcell")).toHaveCount(
-      EXPECTED_HEADERS.length
-    );
-  }
+  await expect(row.getByRole("gridcell")).toHaveCount(EXPECTED_HEADERS.length);
+  await expect(readyRow.getByRole("gridcell")).toHaveCount(
+    EXPECTED_HEADERS.length
+  );
   await expect(
     branchLink.getByText("Syncing branch data.", { exact: true })
   ).toHaveClass(SR_ONLY_CLASS_PATTERN);
@@ -306,21 +286,11 @@ async function expectAwaitingSyncList(
   await expect(readyRow).not.toContainText("Syncing branch data.");
   await expect(row).not.toContainText("Syncing…");
   await expect(row).not.toContainText("*");
-  if (compact) {
-    await expect(
-      row.locator(`a[href="#/branches/${BRANCH_ID}?tab=sessions-timeline"]`)
-    ).toHaveCount(1);
-    await expect(row.locator('a[href*="/pull/"]')).toHaveCount(1);
-    await expect(row).toContainText(TAG_NAME);
-  } else {
-    await expectRowCellsRemainUsable(row);
-  }
+  await expectRowCellsRemainUsable(row);
 
   const scrollOwner = page.getByRole("region", { name: "Branches" });
-  if (!compact) {
-    await expectScrollOwnerKeyboardAccess(page, scrollOwner);
-    await expectTagsReachableAtRightEdge(page, scrollOwner, table, row);
-  }
+  await expectScrollOwnerKeyboardAccess(page, scrollOwner);
+  await expectTagsReachableAtRightEdge(page, scrollOwner, table, row);
   await expectNoDocumentOverflow(page, viewportLabel);
   await scrollOwner.evaluate((element) => {
     element.scrollLeft = 0;
@@ -335,11 +305,17 @@ async function expectRowCellsRemainUsable(row: Locator): Promise<void> {
   await expect(row.locator('[data-column-id="sessions"]')).toContainText("3");
   await expect(row.locator('[data-column-id="sessions"] a')).toHaveAttribute(
     "href",
-    `#/branches/${BRANCH_ID}?tab=sessions-timeline`
+    `#/branches/${BRANCH_ID}?tab=${ArtifactDetailTab.Sessions}`
   );
   await expect(row.locator('[data-column-id="changes"]')).toContainText("+120");
   await expect(row.locator('[data-column-id="changes"]')).toContainText("−40");
-  await expect(row.locator('[data-column-id="status"]')).toHaveText("Open");
+  const status = row.locator('[data-column-id="status"]');
+  await expect(status).toContainText(
+    ARTIFACT_STATUS_DISPLAY_LABELS[DISPLAYED_ARTIFACT_STATUS.InReview]
+  );
+  await expect(status).toContainText(
+    ARTIFACT_STATUS_DETAIL_LABELS[ARTIFACT_STATUS_DETAIL.BranchPrOpen]
+  );
   await expect(row.locator('[data-column-id="pr"] a')).toHaveAttribute(
     "href",
     `https://github.com/${REPOSITORY}/pull/${ACTIVE_PR}`

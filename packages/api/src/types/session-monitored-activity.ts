@@ -5,7 +5,6 @@ import {
   MonitoredSessionActivityEventKind as monitoredSessionActivityEventKind,
 } from "./branch-activity-kind.ts";
 
-/** Qualifying monitored-session observations attached to an exact Branch/PR ref. */
 export const MonitoredSessionActivityEventKind =
   monitoredSessionActivityEventKind;
 export type MonitoredSessionActivityEventKind =
@@ -37,17 +36,10 @@ export type SyncedMonitoredSessionActivity = {
 const compatibilitySchema = z
   .object({
     completeness: z.unknown().optional(),
-    events: z.unknown(),
+    events: z.unknown().optional(),
   })
   .passthrough();
 
-/**
- * Preserve valid siblings in an additive carrier while dropping malformed,
- * conflicting, and unknown entries as explicitly partial evidence. Every raw
- * entry is scanned and every valid non-conflicting event is retained (ISS-9860):
- * the desktop pages carriers across sync requests, so a count-based cap here
- * would drop the tail of a page no cursor could ever reach again.
- */
 export function normalizeSyncedMonitoredSessionActivity(
   value: unknown
 ): SyncedMonitoredSessionActivity | undefined {
@@ -123,10 +115,6 @@ export const syncedMonitoredSessionActivitySchema = z
   .unknown()
   .transform(normalizeSyncedMonitoredSessionActivity);
 
-/**
- * Compare event identities by Unicode code point, the same order as SQLite's
- * UTF-8 BINARY collation for well-formed JSON strings.
- */
 export function compareMonitoredActivityIdentities(
   left: string,
   right: string

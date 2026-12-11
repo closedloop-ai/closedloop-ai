@@ -73,6 +73,38 @@ describe("GET /artifacts/collaborators", () => {
     });
   });
 
+  it("passes the commentCount field through to the batch read (AC-5)", async () => {
+    const url = new URL("https://api.example.test/artifacts/collaborators");
+    url.searchParams.set("artifactType", ArtifactType.Branch);
+    url.searchParams.set("artifactIds", SESSION_ID);
+    url.searchParams.set("fields", "commentCount");
+
+    const response = await GET(new NextRequest(url), {
+      params: Promise.resolve({}),
+    });
+
+    expect(response.status).toBe(200);
+    expect(mocks.readBatch).toHaveBeenCalledWith(mocks.organizationId, {
+      artifactType: ArtifactType.Branch,
+      artifactIds: [SESSION_ID],
+      fields: "commentCount",
+    });
+  });
+
+  it("rejects an unknown fields value before the service runs (AC-5)", async () => {
+    const url = new URL("https://api.example.test/artifacts/collaborators");
+    url.searchParams.set("artifactType", ArtifactType.Branch);
+    url.searchParams.set("artifactIds", SESSION_ID);
+    url.searchParams.set("fields", "people");
+
+    const response = await GET(new NextRequest(url), {
+      params: Promise.resolve({}),
+    });
+
+    expect(response.status).toBe(400);
+    expect(mocks.readBatch).not.toHaveBeenCalled();
+  });
+
   it("rejects client-supplied organization scope before the service runs", async () => {
     const url = new URL("https://api.example.test/artifacts/collaborators");
     url.searchParams.set("artifactType", ArtifactType.Session);

@@ -1,25 +1,9 @@
-/**
- * The two browser APIs `cmdk` mounts unconditionally and jsdom does not
- * implement: it measures its list with `ResizeObserver` and scrolls the
- * selected option into view.
- *
- * One module rather than a copy per palette suite. Restores the captured
- * descriptors so the shared jsdom worker does not inherit the stubs — the
- * repo's global-restoration rule.
- */
 class ResizeObserverStub {
-  observe() {
-    // no-op
-  }
-  unobserve() {
-    // no-op
-  }
-  disconnect() {
-    // no-op
-  }
+  observe() {}
+  unobserve() {}
+  disconnect() {}
 }
 
-/** Installs the shims and returns the restore function for `afterEach`. */
 export function installPaletteJsdomShims(): () => void {
   const originalResizeObserver = Object.getOwnPropertyDescriptor(
     globalThis,

@@ -7,19 +7,6 @@ import type {
 } from "storybook/internal/types";
 import { combineParameters } from "storybook/preview-api";
 
-// Surfaces (ISS-11361) arranges existing stories into the target page
-// tree. One v2 page often draws on several source files (Session Detail takes
-// its states from the detail view, the desktop view and the states file), so
-// a v2 story cannot inherit a single source meta. `fromSource` folds the
-// source meta's annotations into the story itself, in the order Storybook
-// applies them: story decorators inside meta decorators, meta loaders and
-// beforeEach first.
-//
-// The story name is NOT set here: Storybook reads names and tags from the
-// source text, not at runtime, so the export name (`NoMatches` → "No
-// Matches") is the name, and a planned story writes `tags: ["planned"]`
-// out in its own export.
-
 const toArray = <T,>(value: T | readonly T[] | undefined): T[] => {
   if (value === undefined) {
     return [];
@@ -27,12 +14,6 @@ const toArray = <T,>(value: T | readonly T[] | undefined): T[] => {
   return Array.isArray(value) ? [...value] : [value as T];
 };
 
-// A source file's meta is typed for its component's props while its stories
-// are typed for the merged args, and the two do not assign to each other.
-// Storybook's own `composeStory(story, meta)` widens the meta for the same
-// reason. This helper only re-arranges stories that are already type-checked
-// in their own files, so the meta, the story and the result are widened to
-// Storybook's open `Args` here.
 type AnySourceMeta = ComponentAnnotations<ReactRenderer, Args>;
 type AnySourceStory = StoryAnnotations<ReactRenderer, Args>;
 type AnySourceDecorator = DecoratorFunction<ReactRenderer, Args>;
@@ -41,9 +22,6 @@ export function fromSource(
   meta: AnySourceMeta,
   source: AnySourceStory
 ): AnySourceStory {
-  // The source story's own `name` is dropped so the runtime name agrees
-  // with the one the sidebar reads from the v2 export, and the CSF2-only
-  // `story` field (unused by CSF3 files) is dropped with it.
   const { name: _sourceName, story: _legacyStory, ...rest } = source;
   const args: Args = { ...meta.args, ...source.args };
   const component = meta.component;
@@ -98,8 +76,6 @@ export const PlannedPage = ({
   </div>
 );
 
-// A slot in the ISS-11361 tree that nothing renders yet. Each export adds
-// `tags: ["planned"]` so the sidebar's tag filter can show or hide every gap.
 export function planned(props: PlannedPageProps): StoryObj {
   return {
     parameters: { controls: { disable: true } },

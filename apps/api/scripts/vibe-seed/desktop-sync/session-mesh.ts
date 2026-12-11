@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { Harness } from "@repo/api/src/types/agent-component";
 import {
   type SessionMeshFeedbackKind,
+  SessionMeshPublishOrigin,
   sessionMeshDeliveryDispositionValidator,
   sessionMeshFeedbackValidator,
   sessionMeshPresenceValidator,
@@ -16,20 +17,6 @@ import {
   type DesktopSyncTarget,
   resolveDesktopSyncTarget,
 } from "./sync-target";
-
-/**
- * ISS-12017: Session Mesh traffic between the org's most recent Claude and
- * Codex sessions, written through `sessionMeshService` exactly as the
- * `/session-mesh/*` routes call it: presence heartbeats, published messages
- * (whose deliveries the service routes by explicit target and path overlap),
- * recipient dispositions, and feedback verdicts.
- *
- * The golden store records no mesh traffic, so the conversation is built: each
- * agent is a real ingested session (`<harness>:<sessionId>`, the identity
- * Desktop's `nativeAgentId` registers) working on a real branch of the org's
- * repository. The mesh service stamps its own clock, so these rows are dated
- * at the moment the stage runs.
- */
 
 export const SESSION_MESH_STAGE = "session-mesh";
 
@@ -74,7 +61,6 @@ type MessageSpec = {
   readonly kind: MessageKind;
   readonly summary: string;
   readonly replyTo?: string;
-  /** What each recipient does with its delivery. */
   readonly outcome: DispositionStatus;
   readonly feedback?: {
     readonly kind: SessionMeshFeedbackKind;
@@ -251,6 +237,7 @@ async function publish(
       `vibe-seed:${SESSION_MESH_STAGE}:${target.organizationId}:${spec.key}`
     ),
     idempotencyKey: `vibe-seed:${spec.key}`,
+    origin: SessionMeshPublishOrigin.Command,
     authorAgentId: author.agentId,
     recipientAgentIds: spec.recipients.map(
       (index) => meshAgent(agents, index).agentId
@@ -281,7 +268,6 @@ async function publish(
   return result.value.message.id;
 }
 
-/** Each recipient takes the delivery, settles it, and leaves its verdict. */
 async function settleDeliveries(
   target: DesktopSyncTarget,
   agents: readonly MeshAgent[],

@@ -1,10 +1,3 @@
-/**
- * ISS-4905: desktop onboarding reported "setup complete" for any non-revoked
- * Desktop-managed key, including one `verifyKeyWithMetadata` now refuses. That
- * told the user provisioning was done behind a credential that cannot
- * authenticate, and suppressed the reprovisioning that would fix it.
- */
-
 import { API_KEY_SCOPES } from "@repo/api/src/types/api-key";
 import { DesktopProvisioningReadinessStatus } from "@repo/api/src/types/electron";
 import { beforeEach, describe, expect, it, vi } from "vitest";

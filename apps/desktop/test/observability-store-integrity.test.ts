@@ -1,10 +1,3 @@
-/**
- * @file observability-store-integrity.test.ts
- * @description FEA-1999 — the Observability.storeIntegrityResult emit cadence:
- * detect once, re-detect on a changed object set, heartbeat while persisting,
- * recover, and a single clean signal per launch. The diagnostics ride as a typed
- * field so the failing check name and affected object reach the backend.
- */
 import assert from "node:assert/strict";
 import { afterEach, describe, test, vi } from "vitest";
 import { Observability } from "../src/main/telemetry/observability.js";
@@ -93,7 +86,7 @@ describe("Observability.storeIntegrityResult", () => {
     vi.spyOn(Date, "now").mockImplementation(() => fakeNow);
     const events = initCapturing();
     Observability.storeIntegrityResult(failing("idx_a"));
-    fakeNow += 61 * 60 * 1000; // > 1h heartbeat
+    fakeNow += 61 * 60 * 1000;
     Observability.storeIntegrityResult(failing("idx_a"));
     assert.equal(events.length, 2);
     assert.equal(events[1].category, "store.integrity.failure_persistent");
@@ -110,8 +103,6 @@ describe("Observability.storeIntegrityResult", () => {
   });
 
   test("corruption growth beyond the issue cap re-emits failure_detected", () => {
-    // Same first-N issue objects but a higher total count (truncated payload):
-    // the cadence must re-detect rather than stay silent.
     const events = initCapturing();
     const base = failing("idx_a");
     Observability.storeIntegrityResult({

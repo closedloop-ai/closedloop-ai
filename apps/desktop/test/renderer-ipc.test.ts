@@ -1,17 +1,3 @@
-/**
- * Unit tests for apps/desktop/src/main/ipc/renderer-ipc.ts
- *
- * Covers:
- *   - sendToRendererWindow guards null / destroyed / disposed-frame teardown
- *     states (the macOS sleep/wake "Render frame was disposed" crash) and only
- *     sends to a healthy renderer.
- *   - evaluateRenderProcessGone reload policy: skips clean exits and teardown,
- *     reloads on abnormal disappearance, and trips the rolling-window
- *     reload-loop breaker.
- *   - isTrustedRendererSender fails closed through teardown instead of throwing
- *     "Object has been destroyed" out of every IPC handler gated on it.
- */
-
 import assert from "node:assert/strict";
 import type { WebContents } from "electron";
 import { test } from "vitest";
@@ -30,8 +16,6 @@ test("sendToRendererWindow drops when the window is gone", () => {
 });
 
 test("sendToRendererWindow drops a destroyed window without touching webContents", () => {
-  // webContentsThrows would blow up if the helper read `.webContents`; the
-  // window-level isDestroyed() guard must short-circuit first.
   const window = fakeWindow({
     windowDestroyed: true,
     webContentsThrows: new Error("Object has been destroyed"),
@@ -137,8 +121,6 @@ test("evaluateRenderProcessGone prunes timestamps outside the rolling window", (
     now,
     reloadTimestamps: [stale],
   });
-  // The stale attempt aged out, so this reload is allowed and the stale entry
-  // is dropped from the persisted list.
   assert.equal(decision.reload, true);
   assert.deepEqual(decision.reloadTimestamps, [now]);
 });
@@ -153,7 +135,6 @@ test("evaluateRenderProcessGone trips the reload-loop breaker at the cap", () =>
     reloadTimestamps: recent,
   });
   assert.equal(decision.reload, false);
-  // The breaker preserves the in-window attempts; it does not add a new one.
   assert.deepEqual(decision.reloadTimestamps, recent);
 });
 
@@ -238,14 +219,6 @@ test("isTrustedRendererSender rejects when there is no window", () => {
 });
 
 test("isTrustedRendererSender fails closed on a destroyed window without reading webContents", () => {
-  // The production crash: IPC invokes still in flight while the window goes away
-  // (quit, or an app.exit() from the process error handlers). Reading
-  // `.webContents` on a destroyed BrowserWindow THROWS "Object has been
-  // destroyed", so `sender === window?.webContents` — whose `?.` covers null
-  // only — raised out of every handler gated on this, flooding the log with
-  // "Error occurred in handler for 'desktop:get-runtime-status'". The
-  // window-level isDestroyed() guard must short-circuit before that read, and an
-  // unverifiable sender must read as untrusted.
   const destroyed = fakeWindow({
     windowDestroyed: true,
     webContentsThrows: new Error("Object has been destroyed"),

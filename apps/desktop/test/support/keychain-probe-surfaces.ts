@@ -1,10 +1,3 @@
-/**
- * ISS-12120 drivers for the three Desktop main-thread surfaces that classify
- * billing mode through the Keychain probe: live-session GenAI telemetry, the
- * Sessions usage read and the Branches usage reads. Pair with
- * `fake-security-binary.ts` for a cold memo, or {@link primeKeychainMemo} for a
- * warm one.
- */
 import { vi } from "vitest";
 import type { AgentSessionUsageAggregate } from "../../src/main/agent-sync/agent-session-read-model.js";
 import type { AgentSessionSyncSource } from "../../src/main/agent-sync/agent-session-sync-source.js";
@@ -25,7 +18,6 @@ import { genAiRequestTelemetry } from "../../src/main/telemetry/gen-ai-request-t
 import type { SharedAgentSessionUsageSummary } from "../../src/shared/shared-agent-sessions-contract.js";
 import { makeSession, makeTempDir } from "../normalized-session-test-utils.js";
 
-/** Every env var the Claude detector reads ahead of the Keychain. */
 const CLAUDE_BILLING_ENV = [
   "ANTHROPIC_API_KEY",
   "ANTHROPIC_AUTH_TOKEN",
@@ -36,11 +28,6 @@ const CLAUDE_BILLING_ENV = [
   "CLAUDE_SECURESTORAGE_CONFIG_DIR",
 ] as const;
 
-/**
- * Leave the Keychain as the Claude detector's only signal: no credential env,
- * and `HOME` and `CLAUDE_CONFIG_DIR` on an empty temp dir. Returns the
- * Keychain service the detector will look up. Undo with `vi.unstubAllEnvs()`.
- */
 export function isolateClaudeBillingEnv(): { service: string } {
   for (const name of CLAUDE_BILLING_ENV) {
     vi.stubEnv(name, undefined);
@@ -54,7 +41,6 @@ export function isolateClaudeBillingEnv(): { service: string } {
 
 const ORIGINAL_PLATFORM = Object.getOwnPropertyDescriptor(process, "platform");
 
-/** Make the probe see `platform`; undo with {@link restorePlatform}. */
 export function stubPlatform(platform: NodeJS.Platform): void {
   Object.defineProperty(process, "platform", {
     value: platform,
@@ -68,7 +54,6 @@ export function restorePlatform(): void {
   }
 }
 
-/** Seed the probe's memo for `service` without spawning anything. */
 export function primeKeychainMemo(service: string, present: boolean): void {
   hasKeychainCredentialCached(service, Date.now(), {
     platform: "darwin",
@@ -79,12 +64,6 @@ export function primeKeychainMemo(service: string, present: boolean): void {
 
 const PRICED_MODEL = "claude-sonnet-4-5";
 
-/**
- * Drive the real `genAiRequestTelemetry` singleton through the collector's
- * live-session sink with a Claude session of two requests (the second closes
- * the first, so exactly one ships), and resolve with the shipped request once
- * the sink receives it.
- */
 export function observeLiveClaudeRequest(): Promise<DesktopGenAiRequestEventInput> {
   let resolveShipped: (input: DesktopGenAiRequestEventInput) => void = () =>
     undefined;
@@ -97,7 +76,7 @@ export function observeLiveClaudeRequest(): Promise<DesktopGenAiRequestEventInpu
   const nowMs = Date.now();
   const at = (offsetMs: number) => new Date(nowMs + offsetMs).toISOString();
   const usage = { input: 10, output: 20, cacheRead: 300, cacheWrite: 40 };
-  applyLiveSessionSinks({
+  const sinks = applyLiveSessionSinks({
     session: makeSession({
       sessionId: "keychain-probe-session",
       model: PRICED_MODEL,
@@ -115,20 +94,15 @@ export function observeLiveClaudeRequest(): Promise<DesktopGenAiRequestEventInpu
     captureDefinitionEvidence: () => [],
     log: () => undefined,
   });
-  return shipped;
+  return sinks.then(() => shipped);
 }
 
 export function unbindTelemetry(): void {
   genAiRequestTelemetry.bindRuntime(null);
 }
 
-/** One token group's cost, so the ledger it lands in is unambiguous. */
 export const GROUP_COST_USD = 1.25;
 
-/**
- * Read the Sessions usage summary through the SQL-aggregate fast path for one
- * Claude token group stored with `storedMode`.
- */
 export function readSessionsUsage(
   storedMode: string | null
 ): Promise<SharedAgentSessionUsageSummary> {
@@ -159,7 +133,6 @@ export function readSessionsUsage(
   return getSharedAgentSessionUsage(source, {});
 }
 
-/** The two Branches reads that resolve a billing mode per row. */
 export const BranchUsageRead = {
   Tokens: "tokens",
   Events: "events",
@@ -167,10 +140,6 @@ export const BranchUsageRead = {
 export type BranchUsageRead =
   (typeof BranchUsageRead)[keyof typeof BranchUsageRead];
 
-/**
- * Run one Branches usage read over a single Claude row stored with
- * `storedMode`, returning each row's resolved billing mode.
- */
 export async function readBranchBillingModes(
   read: BranchUsageRead,
   storedMode: string | null

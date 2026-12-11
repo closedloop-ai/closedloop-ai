@@ -1,13 +1,3 @@
-/**
- * ISS-10606: the desktop analytics aggregate must survive a store thread held
- * by an op it does not own, keep its ISS-9802 statement-boundary cancellation,
- * and never answer a failure with an aggregate that reads as "no data".
- *
- * Driven through `createSqliteSessionSyncSource(...).aggregateAnalytics` over a
- * fake store thread, the pattern `sessions-usage-aggregate-budget.test.ts` set
- * for the usage twin: `TRANSACTION_TIMEOUT_MS` is wall clock, so a check-phase
- * boundary inside a transaction lets a queued foreign op spend the budget.
- */
 import { describe, expect, it } from "vitest";
 import { createSessionAttributionResolverCache } from "../src/main/agent-sync/agent-session-attribution.js";
 import {
@@ -23,11 +13,9 @@ import {
 } from "../src/shared/read-cancellation-contract.js";
 import { DB_HOST_EXITED_SIGNATURE } from "../src/shared/transient-db-host-error.js";
 
-/** Prisma's wording, a literal because the truth is the driver's, not ours. */
 const EXPIRED_TRANSACTION_MESSAGE =
   "Transaction API error: A query cannot be executed on an expired transaction. The timeout for this transaction was 120000 ms, however 297052 ms passed since the start of the transaction.";
 
-/** SQL only that statement contains, so the array order never picks the label. */
 const STATEMENT_MARKERS = [
   ["AS invalid_cost", "validateOperands"],
   ["AS tool_name", "byTool"],
@@ -45,7 +33,6 @@ const TOOL_ROW = {
 
 type StoreThreadFake = {
   prisma: DesktopPrisma;
-  /** Statement labels plus `tx-open` / `tx-close`, in execution order. */
   trace: string[];
 };
 
@@ -57,13 +44,6 @@ function statementLabel(sql: string): string {
   return match[1];
 }
 
-/**
- * A store thread with a foreign op queued at every transaction open. The op
- * takes the thread at the first check-phase boundary that transaction reaches
- * and hands it back only once the whole budget is gone, so the next statement
- * inside it faults exactly as Prisma's does. `onStatement` is where a test
- * posts a cancel mid-read.
- */
 function createStoreThreadFake(
   onStatement?: (label: string) => void
 ): StoreThreadFake {
@@ -106,7 +86,6 @@ function createStoreThreadFake(
   return { prisma: prisma as unknown as DesktopPrisma, trace };
 }
 
-/** The rejection `run` produced, or `null` when it resolved. */
 async function captureRejection(run: () => unknown): Promise<unknown> {
   try {
     await run();
@@ -160,7 +139,6 @@ describe("ISS-10606: analytics aggregate over a contended store thread", () => {
   });
 
   it("observes a cancel posted during byTool before byAgentType runs", async () => {
-    // A distinct token: `markStoreReadCancelled` remembers tokens process-wide.
     const token = "iss10606-cancelled-during-by-tool";
     const { prisma, trace } = createStoreThreadFake((label) => {
       if (label === "byTool") {

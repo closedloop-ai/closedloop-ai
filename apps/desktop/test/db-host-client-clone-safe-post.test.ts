@@ -1,27 +1,3 @@
-/**
- * @file db-host-client-clone-safe-post.test.ts
- * @description ISS-4620 — `DbHostClient.post` fail-safe.
- *
- * `child.postMessage` (structured clone) THROWS synchronously when a request
- * carries a non-cloneable payload. Before this fix that throw escaped the
- * `new Promise` executor in invoke() as an UNHANDLED rejection and popped the
- * fatal "unexpected error" dialog on the initial dashboard-load path. The
- * fail-safe wrapper catches the clone failure and rejects the request's OWN
- * correlated pending promise with the typed {@link DbHostDataCloneError}, so the
- * caller's existing `.catch`/degrade path handles it and the app keeps running.
- *
- * These tests drive the real `DbHostClient` with a fake forked child whose
- * `postMessage` throws a DataCloneError for a targeted op, and assert:
- *   1. `invoke()` rejects with the typed `DbHostDataCloneError` (not an
- *      unhandled throw), carrying the offending op.
- *   2. the pending map is cleaned up (no leaked correlation entry).
- *   3. a clone failure on one op does NOT tear down the client — a subsequent,
- *      clone-safe invoke still resolves.
- *
- * MUTATION: removing the try/catch in `post` turns leg 1's caught rejection back
- * into a synchronous throw out of the executor (an unhandled rejection), which
- * this test would surface as an assertion failure on the awaited rejection.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { DbHostClient } from "../src/main/database/db-host/db-host-client.js";
@@ -36,21 +12,14 @@ import type {
   DbHostChildMessageListener,
 } from "./db-host-fake-child-support.js";
 
-/** The offending op must surface in the typed clone-error message. */
 const ADVANCE_SYNC_STATE_OP_RE = /syncSource\.advanceSyncState/;
 
-/** The DataCloneError shape Electron's postMessage throws. */
 function makeDataCloneError(): Error {
   const error = new Error("An object could not be cloned.");
   error.name = "DataCloneError";
   return error;
 }
 
-/**
- * A fake forked db-host child. `throwCloneOnOp`, when set, makes `postMessage`
- * throw a DataCloneError for an Invoke request whose op matches — modelling a
- * non-cloneable payload — while every other request posts normally.
- */
 function makeFakeChild(throwCloneOnOp?: string) {
   const posted: { kind: string; id?: number; op?: string }[] = [];
   let messageListener: DbHostChildMessageListener | undefined;
@@ -72,9 +41,7 @@ function makeFakeChild(throwCloneOnOp?: string) {
       }
       posted.push(message);
     },
-    kill() {
-      // no-op for the fake
-    },
+    kill() {},
   };
   return {
     child,
@@ -99,13 +66,6 @@ function makeFakeChild(throwCloneOnOp?: string) {
 
 type FakeChild = ReturnType<typeof makeFakeChild>;
 
-/**
- * invoke() only posts to the child after its `ready` promise settles (a few
- * microtask hops). Wait on the OBSERVABLE posted Invoke count rather than
- * counting hops. THROWS when the bound is exhausted (no silent fall-through, per
- * the test:node determinism rules) so a regression that never posts fails fast
- * instead of hanging on the resolve that follows.
- */
 async function waitForInvokeCount(
   fake: FakeChild,
   count: number,
@@ -125,7 +85,6 @@ async function waitForInvokeCount(
   );
 }
 
-/** Build a started client over a supplied fake child, resolving its init. */
 async function startClientOver(fake: FakeChild): Promise<{
   client: DbHostClient;
   logs: string[];
@@ -171,8 +130,6 @@ test("a clone failure does not tear down the client — a later clone-safe invok
     .invoke("syncSource.advanceSyncState", ["src", { bad: () => undefined }])
     .catch(() => undefined);
 
-  // The failed invoke threw in postMessage, so it was never `posted`; the
-  // clone-safe follow-up is the first posted invoke.
   const next = client.invoke("sessions.count", []);
   await waitForInvokeCount(fake, 1);
   fake.resolveLastInvoke(42);
@@ -183,7 +140,6 @@ test("pending correlation is cleaned up after a clone failure (no leaked entry)"
   const fake = makeFakeChild("importer.importSession");
   const { client } = await startClientOver(fake);
 
-  // Baseline: no correlated requests are outstanding once init has resolved.
   assert.equal(
     client.pendingRequestCount,
     0,
@@ -194,18 +150,12 @@ test("pending correlation is cleaned up after a clone failure (no leaked entry)"
     .invoke("importer.importSession", [{ method: () => undefined }])
     .catch(() => undefined);
 
-  // TEETH: the failed invoke's pending entry must be DELETED, not left dangling.
-  // This assertion fails if `handlePostFailure` stops calling `pending.delete(id)`
-  // — the leaked entry would keep the count at 1 (the prior "next invoke uses a
-  // new id" proxy could not catch that leak).
   assert.equal(
     client.pendingRequestCount,
     0,
     "the clone-failed invoke must not leave a leaked pending entry"
   );
 
-  // And a fresh invoke still correlates correctly (a leaked stale entry would
-  // otherwise mis-correlate the next Result id).
   const next = client.invoke("sessions.getAll", []);
   await waitForInvokeCount(fake, 1);
   fake.resolveLastInvoke(["row"]);

@@ -24,8 +24,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { SurfaceAnalyticsProvider } from "../surface-analytics-context";
 
 afterEach(async () => {
-  // Radix typeahead schedules focus on the next task. Let it finish before
-  // unmounting its option refs, including when an assertion fails.
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
@@ -206,7 +204,6 @@ describe("keyboard action analytics", () => {
       fireEvent.keyDown(card, { key });
       expect(selected).toHaveBeenCalledOnce();
       expect(view.names()).toEqual(["Save"]);
-      // Some wrappers additionally synthesize a click after keyboard activation.
       fireEvent.click(card);
       expect(view.names()).toEqual(["Save"]);
     }

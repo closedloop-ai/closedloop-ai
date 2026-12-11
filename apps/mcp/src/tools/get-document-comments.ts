@@ -24,10 +24,6 @@ import {
   withErrorHandling,
 } from "./tool-utils.js";
 
-/**
- * Register the get-document-comments tool on the given MCP server.
- * Calls GET /documents/:documentId/threads to retrieve comment threads for a document.
- */
 export function registerGetDocumentComments(
   server: McpServer,
   apiClient: ApiClient
@@ -58,13 +54,9 @@ export function registerGetDocumentComments(
           query
         );
 
-        // PLN-2187 Q-003: NATIVE document threads are real comments and are
-        // listed alongside synced ones.
         const mappedThreads = threads.map((thread) => ({
           id: thread.id,
           status: thread.status,
-          // `source` identifies the backing system. `anchorStatus` identifies
-          // whether a document comment is anchored to text or artifact-level.
           source: thread.source,
           anchorStatus: deriveDocumentCommentAnchorStatus(thread),
           artifactId: thread.artifactId,
@@ -98,12 +90,6 @@ function deriveDocumentCommentAnchorStatus(
 function deriveMetadataAnchorStatus(
   thread: CommentThreadWithComments
 ): DocumentThreadAnchorStatusType | null {
-  // Non-Liveblocks threads carry no legacy `anchorPreview` signal, so restrict
-  // the `anchorPreview`-based inference to Liveblocks sources by withholding
-  // `anchorPreview` from the shared kernel. An explicit, validated
-  // `metadata.anchorStatus` still wins for any source. The MCP surface keeps
-  // the kernel's neutral (`null`) result as-is (unlike the web feed, which
-  // maps neutral to `artifact-level`).
   return resolveAnchorStatusKernel({
     anchorStatus: thread.metadata?.anchorStatus,
     anchorPreview:
@@ -113,13 +99,6 @@ function deriveMetadataAnchorStatus(
   });
 }
 
-/**
- * PLN-2187 T-7.3: the status a typed anchor states, or `null` when the thread
- * carries none this build understands (an older API, an unknown kind, or a
- * text anchor's unknown state), which sends the caller to the metadata path.
- * The kind is read apart from the state: an artifact anchor is artifact-level
- * whatever state a newer API pairs it with.
- */
 function deriveTypedAnchorStatus(
   thread: CommentThreadWithComments
 ): DocumentThreadAnchorStatusType | null {

@@ -1,18 +1,3 @@
-/**
- * @file billing-mode-heal-test-helpers.ts
- * @description Shared fixture wiring for the billing-mode heal suites
- * (ISS-4869 / ISS-5259 / ISS-7581).
- *
- * `billing-mode-heal.test.ts` owns the drain's SUCCESS properties and
- * `billing-mode-heal-bailout.test.ts` owns the branches where the pass gives up.
- * Both seed the same row shape and both match the same heal log lines, so the
- * fixture and those patterns live here rather than being copied into the second
- * file — the `billing-mode-seed-test-helpers.ts` precedent, for the same reason:
- * two copies can drift into seeding subtly different rows and then disagreeing
- * about what one production pass should report.
- *
- * Pure fixtures and patterns; no test state.
- */
 import type { openTestDb } from "./agent-db-test-utils.js";
 
 export const HEAL_T0 = "2026-06-01T00:00:00.000Z";

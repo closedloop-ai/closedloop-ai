@@ -1,0 +1,49 @@
+-- ISS-13964 (PLN-2267 T-4.1): the `public_repositories` triggers of the stored value
+-- `repository_authority`
+-- (apps/api/app/branches/stored-values/repository-authority.ts), whose column
+-- 20261116224000_iss13964_stored_value_repository_authority_column added.
+--
+-- The triggers are rendered by
+--   pnpm --filter api exec tsx __tests__/support/stored-values/render-trigger-ddl.ts public_repositories
+-- The value's other input tables get theirs in
+--   20261116224100_iss13964_stored_value_repository_authority_triggers_branch_detail
+--   20261116224110_iss13964_stored_value_repository_authority_triggers_github_installation_repositories
+--   20261116224120_iss13964_stored_value_repository_authority_triggers_github_installations
+--   20261116224130_iss13964_stored_value_repository_authority_triggers_github_observed_repository
+--   20261116224150_iss13964_stored_value_repository_authority_triggers_pull_request_detail
+-- and its backfill, an enqueue, is
+-- 20261116224200_iss13964_stored_value_repository_authority_v1, which runs
+-- after all six have committed: from then every write marks, and the enqueue
+-- settles every Branch written before.
+--
+-- ONE SHORT TRANSACTION, DDL only, ONE TABLE. `public_repositories` carries no
+-- `stored_value_mark` trigger before this file, so each statement creates
+-- one. CREATE OR REPLACE TRIGGER takes SHARE ROW EXCLUSIVE on `public_repositories`, which
+-- blocks its writers but not its readers (pg_locks, PostgreSQL 16.15).
+-- One table per transaction, because a production
+-- transaction writes two of these tables in turn
+-- (apps/api/app/branches/pull-request-provider-identity.ts updates
+-- `pull_request_detail`, then `branch_detail`): a migration holding one
+-- table's lock while it waits on the other's can deadlock with that writer,
+-- and Postgres then aborts one of the two. lock_timeout bounds the wait behind
+-- a long transaction, and a timeout rolls the file back for the deploy's retry.
+BEGIN;
+SET LOCAL lock_timeout = '5s';
+
+CREATE OR REPLACE TRIGGER "stored_value_mark_insert"
+AFTER INSERT ON "public_repositories" REFERENCING NEW TABLE AS new_rows
+FOR EACH STATEMENT EXECUTE FUNCTION "stored_value_mark"('id', 'organization_id', 'repository_authority|default_branch_availability,default_branch_completeness,default_branch_credential_owner_id,default_branch_credential_type,default_branch_event_at,default_branch_mechanism,default_branch_name,default_branch_observation_key,default_branch_observed_at,default_branch_reason,default_branch_source,default_branch_trigger,full_name,github_repo_id,organization_id|repository_name=organization_id||'':''||lower(full_name)');
+
+CREATE OR REPLACE TRIGGER "stored_value_mark_update"
+AFTER UPDATE ON "public_repositories" REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows
+FOR EACH STATEMENT EXECUTE FUNCTION "stored_value_mark"('id', 'organization_id', 'repository_authority|default_branch_availability,default_branch_completeness,default_branch_credential_owner_id,default_branch_credential_type,default_branch_event_at,default_branch_mechanism,default_branch_name,default_branch_observation_key,default_branch_observed_at,default_branch_reason,default_branch_source,default_branch_trigger,full_name,github_repo_id,organization_id|repository_name=organization_id||'':''||lower(full_name)');
+
+CREATE OR REPLACE TRIGGER "stored_value_mark_delete"
+AFTER DELETE ON "public_repositories" REFERENCING OLD TABLE AS old_rows
+FOR EACH STATEMENT EXECUTE FUNCTION "stored_value_mark"('id', 'organization_id', 'repository_authority|default_branch_availability,default_branch_completeness,default_branch_credential_owner_id,default_branch_credential_type,default_branch_event_at,default_branch_mechanism,default_branch_name,default_branch_observation_key,default_branch_observed_at,default_branch_reason,default_branch_source,default_branch_trigger,full_name,github_repo_id,organization_id|repository_name=organization_id||'':''||lower(full_name)');
+
+CREATE OR REPLACE TRIGGER "stored_value_mark_truncate"
+AFTER TRUNCATE ON "public_repositories"
+FOR EACH STATEMENT EXECUTE FUNCTION "stored_value_mark"('id', 'organization_id', 'repository_authority|default_branch_availability,default_branch_completeness,default_branch_credential_owner_id,default_branch_credential_type,default_branch_event_at,default_branch_mechanism,default_branch_name,default_branch_observation_key,default_branch_observed_at,default_branch_reason,default_branch_source,default_branch_trigger,full_name,github_repo_id,organization_id|repository_name=organization_id||'':''||lower(full_name)');
+
+COMMIT;

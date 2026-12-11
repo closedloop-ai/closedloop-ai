@@ -9,28 +9,6 @@ import {
 } from "@/lib/auth-bounce-guard";
 import proxy from "@/proxy";
 
-/**
- * ISS-11429 regression gate: `/sign-up` must not be able to redirect to itself
- * forever.
- *
- * `__tests__/lib/auth-bounce-guard.test.ts` proves the decision is correct. This
- * file proves it still RUNS: it drives the exported proxy middleware end to end,
- * so deleting the `authBounce`/`breakAuthBounce`/`stampAuthBounce` calls from
- * `apps/app/proxy.ts` — while leaving the leaf module and its unit tests intact
- * — fails here instead of shipping the unbounded loop again.
- *
- * The loop it pins is the measured one. On the prod host one session logged 316
- * `/sign-up` views, 314 of them client-side `route_change` views whose own
- * referrer was `/sign-up?redirect_url=https://app.closedloop.ai/closedloop-ai/
- * issues/ISS-10754`: the authenticated layout redirecting a caller it reads as
- * signed out to sign-up, and Clerk's embed navigating straight back on the
- * strength of a session cookie the server refuses. Against the pre-ISS-11429
- * tree every case below sees an unstamped, un-short-circuited response.
- *
- * Only Clerk's `authMiddleware` wrapper and the analytics/security stages are
- * replaced — they cannot run under vitest. The guard itself is NOT mocked.
- */
-
 vi.mock("@repo/auth/proxy", () => ({
   authMiddleware: (handler: ProxyHandler) => handler,
 }));
@@ -65,8 +43,6 @@ const signedIn = () =>
 function signUpRequest(bounceCount?: number): NextRequest {
   const cookies = [
     `${STALE_SESSION_COOKIE}=stale`,
-    // Non-zero: the browser CLAIMS a session. `__client_uat=0` is Clerk's
-    // signed-out marker and must not reach the ceiling — covered below.
     "__client_uat_prod=1700000000",
   ];
   if (bounceCount !== undefined) {
@@ -88,8 +64,6 @@ describe("proxy — the /sign-up self-redirect loop is bounded", () => {
     const location = response.headers.get("location");
     expect(location).not.toBeNull();
 
-    // The whole defect in one assertion: the destination must not name the page
-    // that sent the visitor here.
     const target = new URL(location as string);
     expect(target.pathname).toBe("/sign-up");
     expect(target.searchParams.has(AUTH_RETURN_PARAM)).toBe(false);
@@ -101,17 +75,6 @@ describe("proxy — the /sign-up self-redirect loop is bounded", () => {
       signUpRequest(AUTH_BOUNCE_CEILING)
     );
 
-    // Stripping `redirect_url` alone does not end anything — the loop is driven
-    // client-side by Clerk's embed acting on a session it believes in, and it
-    // falls back to its own default destination. Removing that belief is the
-    // termination, so this assertion is not decoration.
-    //
-    // And the SCOPE is the assertion, not merely the name: Clerk sets these with
-    // `Domain=.closedloop.ai`, so a host-only, default-path expiry removes
-    // nothing at all in the one environment this guard exists for.
-    // Read off the raw headers, because that is the only place BOTH scopes can
-    // exist: `response.cookies` is keyed by name alone, so asserting through it
-    // would pass while silently holding just one of the pair.
     const setCookies = response.headers.getSetCookie();
 
     for (const name of [STALE_SESSION_COOKIE, "__client_uat_prod"]) {
@@ -136,20 +99,12 @@ describe("proxy — the /sign-up self-redirect loop is bounded", () => {
       signUpRequest(AUTH_BOUNCE_CEILING)
     );
 
-    // Clearing it reset the ceiling on every break, which turned the bound into
-    // a rate limit: three counted bounces, break, three more, forever. The
-    // break's own target carries no `redirect_url`, so keeping the counter adds
-    // no redirect loop of its own and the 120s expiry retires it.
     expect(
       response.cookies.getAll().some((c) => c.name === AUTH_BOUNCE_COOKIE)
     ).toBe(false);
   });
 
   it("never breaks for an ordinary signed-out browser carrying __client_uat=0", async () => {
-    // clerk-js writes this for every signed-out browser that has merely loaded
-    // it, so treating a Clerk cookie's PRESENCE as the signal made the
-    // "pathological conjunction" the ordinary signed-out state — and put a real
-    // multi-step sign-up at risk of having its credentials deleted mid-flow.
     const response = await runProxy(
       signedOut,
       new NextRequest(SIGN_UP_URL, {
@@ -171,8 +126,6 @@ describe("proxy — the /sign-up self-redirect loop is bounded", () => {
     const stamped = response.cookies.get(AUTH_BOUNCE_COOKIE);
     expect(stamped?.value).toBe("1");
     expect(stamped?.httpOnly).toBe(true);
-    // `Secure` is derived from the address the request arrived on. Hardcoding it
-    // would leave the guard silently inert over plain-HTTP local runs.
     expect(stamped?.secure).toBe(true);
   });
 
@@ -185,7 +138,7 @@ describe("proxy — the /sign-up self-redirect loop is bounded", () => {
     const response = await runProxy(
       signedOut,
       new NextRequest(
-        `http://localhost:3000/sign-up?${AUTH_RETURN_PARAM}=${encodeURIComponent("http://localhost:3000/acme/my-tasks")}`,
+        `http://localhost:3000/sign-up?${AUTH_RETURN_PARAM}=${encodeURIComponent("http://localhost:3000/acme/my-artifacts")}`,
         {
           headers: {
             cookie: `${STALE_SESSION_COOKIE}=stale; __client_uat=1700000000`,

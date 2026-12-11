@@ -1,25 +1,4 @@
-/**
- * ISS-12781: make a complete generation the session's visible invocation set
- * while writing only the rows that changed.
- *
- * A generation is a session's whole invocation set and is re-sent on any
- * change, so replacing it wholesale rewrites every row the session holds on
- * every sync (prod, 2026-10-20: 6.67M rows inserted and 7.70M resolution-updated
- * in a day against ~5M live rows).
- *
- * So the active generation keeps its rows. The incoming generation's resolved
- * rows are compared with them by `externalInvocationId`: an identical row is
- * left untouched, a changed or new one is written, and one no longer in the set
- * is deleted. The active generation then takes the incoming identity and part
- * ledger, and the incoming staging generation is deleted. Readers see the same
- * column values a wholesale replacement produces, except bookkeeping: an
- * unchanged row keeps its `id`, `generation_id`, `created_at`, `updated_at` and
- * the `part_id` it was first inserted under, even when the new generation
- * carries its item in a different part. So `part_id` does not say which part
- * last carried a row; it only keeps the row → part cascade valid
- * (`adoptPartLedger`).
- */
-
+import { createHash } from "node:crypto";
 import { stableStringify } from "@closedloop-ai/loops-api/stable-stringify";
 import { AGENT_COMPONENT_INVOCATION_SYNC_MAX_PART_ITEMS } from "@repo/api/src/types/agent-component-invocation";
 import { Prisma, type TransactionClient } from "@repo/database";
@@ -34,55 +13,52 @@ import {
 import type { StagedPartRecord } from "./component-invocation-staging";
 import { SessionSyncMetric } from "./session-sync-metrics";
 
-/** Every persisted column of one invocation row, resolution applied. */
 export type PersistedInvocation = Omit<StagedInvocationRow, "id"> & {
   agentComponentId: string | null;
   definitionVersionId: string | null;
   sourceOccurrenceId: string | null;
 };
 
-/** A row ready to write, with the part index it arrived in. */
 export type ActivationRow = {
   partIndex: number;
   columns: PersistedInvocation;
 };
 
-/** An active row as the delta reads it. */
-export type ActiveInvocationRow = PersistedInvocation & {
+export type ActiveInvocationRow = Omit<
+  PersistedInvocation,
+  "definitionContent"
+> & {
   id: string;
   partId: string;
+  definitionContentDigest: Uint8Array;
 };
 
-/**
- * What one activation did: the rows the active generation held, and how the
- * incoming rows split into unchanged, rewritten (same id, changed) and inserted
- * (new id), plus the active rows deleted because the new set dropped them.
- */
 export type ActivationDelta = {
   activeRows: number;
   unchanged: number;
+  resequenced: number;
   rewritten: number;
   inserted: number;
   deleted: number;
 };
 
+export type ResequencedRow = { id: string; sequence: number };
+
+const { definitionContent: _definitionContent, ...HASH_COLUMNS_BUT_CONTENT } =
+  INVOCATION_HASH_SELECT;
+
 export const ACTIVE_INVOCATION_SELECT = {
-  ...INVOCATION_HASH_SELECT,
+  ...HASH_COLUMNS_BUT_CONTENT,
+  definitionContentDigest: true,
   agentComponentId: true,
   definitionVersionId: true,
   sourceOccurrenceId: true,
   partId: true,
 } as const satisfies Record<keyof ActiveInvocationRow, true>;
 
-/**
- * Rows per write statement: the most one staged part ever inserted in a single
- * `createMany` before ISS-12781, so no statement here is larger than one the
- * ingest already issued.
- */
 const INVOCATION_WRITE_BATCH_ROWS =
   AGENT_COMPONENT_INVOCATION_SYNC_MAX_PART_ITEMS;
 
-/** A staged row with its resolution applied, exactly as the row is persisted. */
 export function persistedInvocation(
   row: StagedInvocationRow,
   update: ResolutionUpdate
@@ -90,8 +66,7 @@ export function persistedInvocation(
   const { id: _id, ...columns } = row;
   return {
     ...columns,
-    // ISS-4923: the identity re-point is present only on a skill-shadowed
-    // phantom; every other row keeps the value the generation hash saw.
+
     componentKind: update.componentKind ?? row.componentKind,
     componentKey: update.componentKey ?? row.componentKey,
     normalizedName: update.normalizedName ?? row.normalizedName,
@@ -104,23 +79,21 @@ export function persistedInvocation(
   };
 }
 
-/**
- * Which active rows to delete and which incoming rows to insert. A changed row
- * is deleted and re-inserted rather than updated: it touches every index either
- * way, and one write path keeps the comparison the only decision.
- *
- * Throws on two incoming rows with one id. The unique index refused that same
- * generation before ISS-12781; keying it into a map here would silently keep one.
- */
 export function planActiveRowDelta(
   active: readonly ActiveInvocationRow[],
   incoming: readonly ActivationRow[]
-): { deleteIds: string[]; inserts: ActivationRow[]; delta: ActivationDelta } {
+): {
+  deleteIds: string[];
+  resequence: ResequencedRow[];
+  inserts: ActivationRow[];
+  delta: ActivationDelta;
+} {
   const activeById = new Map(
     active.map((row) => [row.externalInvocationId, row])
   );
   const seen = new Set<string>();
   const deleteIds: string[] = [];
+  const resequence: ResequencedRow[] = [];
   const inserts: ActivationRow[] = [];
   let rewritten = 0;
   for (const next of incoming) {
@@ -130,10 +103,15 @@ export function planActiveRowDelta(
     }
     seen.add(key);
     const current = activeById.get(key);
-    if (current && storedRowKey(current) === storedRowKey(next.columns)) {
-      continue;
-    }
     if (current) {
+      const change = rowChange(current, next.columns);
+      if (change === RowChange.None) {
+        continue;
+      }
+      if (change === RowChange.SequenceOnly) {
+        resequence.push({ id: current.id, sequence: next.columns.sequence });
+        continue;
+      }
       deleteIds.push(current.id);
       rewritten += 1;
     }
@@ -146,10 +124,12 @@ export function planActiveRowDelta(
   }
   return {
     deleteIds,
+    resequence,
     inserts,
     delta: {
       activeRows: active.length,
-      unchanged: incoming.length - inserts.length,
+      unchanged: incoming.length - inserts.length - resequence.length,
+      resequenced: resequence.length,
       rewritten,
       inserted: inserts.length - rewritten,
       deleted: deleteIds.length - rewritten,
@@ -157,12 +137,6 @@ export function planActiveRowDelta(
   };
 }
 
-/**
- * The activation log (ISS-12781, marisolashgrove review on #9039): one per
- * activated generation, after its transaction commits, so a comparator that
- * starts calling every row changed shows up as `rewritten` instead of as table
- * churn. Never throws: the generation is already committed when this runs.
- */
 export function reportGenerationActivation(
   context: {
     organizationId: string;
@@ -178,16 +152,9 @@ export function reportGenerationActivation(
       ...context,
       ...delta,
     });
-  } catch {
-    // A failure to report must not turn a committed activation into an error.
-  }
+  } catch {}
 }
 
-/**
- * Make `generation` (complete, verified, fresher than any active one) the
- * session's visible set. With no active generation its rows are inserted
- * under it; otherwise the active generation absorbs it (see module header).
- */
 export async function activateGeneration(
   tx: TransactionClient,
   input: {
@@ -208,24 +175,25 @@ export async function activateGeneration(
     delta = {
       activeRows: 0,
       unchanged: 0,
+      resequenced: 0,
       rewritten: 0,
       inserted: input.rows.length,
       deleted: 0,
     };
   }
-  // ISS-5801: fold the activated row count onto the parent so the
-  // substantive/idle SQL twin (SESSION_SUBSTANTIVE_WHERE) classifies
-  // invocation-only sessions without a join.
-  await tx.sessionDetail.update({
-    where: { artifactId: target.agentSessionId },
-    data: { componentInvocationCount: input.rows.length },
-    select: { artifactId: true },
-  });
   await deleteCompletedInactiveGenerations(
     tx,
     target.agentSessionId,
     target.id
   );
+
+  // invocation-only sessions without a join. Last, because the session slice
+  // waits on this row from this update to commit.
+  await tx.sessionDetail.update({
+    where: { artifactId: target.agentSessionId },
+    data: { componentInvocationCount: input.rows.length },
+    select: { artifactId: true },
+  });
   return delta;
 }
 
@@ -241,8 +209,6 @@ async function activateStagingGeneration(
 ): Promise<void> {
   const { generation } = input;
   if (input.hasLegacyRows) {
-    // Rows an older build staged were read into `rows`; they are re-written
-    // below with their resolution, like every other row of this generation.
     await tx.agentComponentInvocation.deleteMany({
       where: { generationId: generation.id },
     });
@@ -280,20 +246,18 @@ async function absorbIntoActiveGeneration(
     now: Date;
   }
 ): Promise<ActivationDelta> {
-  // First, so the active generation can take this identity under
-  // `idx_acig_session_external_generation_freshness`.
   await tx.agentComponentInvocationGeneration.deleteMany({
     where: { id: input.generation.id },
   });
-  const activeRows = await tx.agentComponentInvocation.findMany({
-    where: { generationId: active.id },
-    select: ACTIVE_INVOCATION_SELECT,
-  });
+  const activeRows = await readActiveRows(tx, active.id);
   const plan = planActiveRowDelta(activeRows, input.rows);
   for (const ids of chunk(plan.deleteIds)) {
     await tx.agentComponentInvocation.deleteMany({
       where: { id: { in: ids } },
     });
+  }
+  for (const batch of chunk(plan.resequence)) {
+    await resequenceRows(tx, batch, input.now);
   }
   const partIdByIndex = await adoptPartLedger(tx, active.id, input.parts);
   await insertRows(tx, active.id, partIdByIndex, plan.inserts);
@@ -313,12 +277,6 @@ async function absorbIntoActiveGeneration(
   return plan.delta;
 }
 
-/**
- * Give the active generation the incoming part ledger, so a re-sent part of the
- * generation it now carries is acknowledged against the right hash. A part
- * index the new generation no longer has is deleted after its surviving rows
- * move to part 0 — the row → part foreign key cascades, and those rows stay.
- */
 async function adoptPartLedger(
   tx: TransactionClient,
   generationId: string,
@@ -412,14 +370,7 @@ function firstPartId(partIdByIndex: ReadonlyMap<number, string>): string {
   return partIdForIndex(partIdByIndex, 0);
 }
 
-/**
- * One row's persisted columns, normalized to what each column stores: a
- * timestamp to its milliseconds, a bigint to its digits, `estimated_cost` to its
- * six stored decimals, jsonb to sorted keys, an absent value to NULL. Equal keys
- * mean equal stored rows. A false "changed" only costs one rewrite of that row,
- * so nothing here may normalize two values the column distinguishes to one.
- */
-function storedRowKey(row: PersistedInvocation | ActiveInvocationRow): string {
+function storedRowKey(row: ComparedInvocation): string {
   const normalized: Record<string, unknown> = {};
   for (const [column, value] of Object.entries(row)) {
     if (column === "id" || column === "partId") {
@@ -443,6 +394,9 @@ function storedValue(column: string, value: unknown): unknown {
   if (typeof value === "bigint") {
     return value.toString();
   }
+  if (value instanceof Uint8Array) {
+    return Buffer.from(value).toString("hex");
+  }
   return value;
 }
 
@@ -456,4 +410,101 @@ function chunk<T>(values: readonly T[]): T[][] {
     batches.push(values.slice(start, start + INVOCATION_WRITE_BATCH_ROWS));
   }
   return batches;
+}
+
+type ComparedInvocation = Omit<ActiveInvocationRow, "id" | "partId">;
+
+export function definitionContentDigest(content: string | null): Uint8Array {
+  return content === null
+    ? new Uint8Array()
+    : createHash("sha256").update(content, "utf8").digest();
+}
+
+function incomingRowKey({
+  definitionContent,
+  ...columns
+}: PersistedInvocation): string {
+  return storedRowKey({
+    ...columns,
+    definitionContentDigest: definitionContentDigest(definitionContent),
+  });
+}
+
+async function readActiveRows(
+  tx: TransactionClient,
+  generationId: string
+): Promise<ActiveInvocationRow[]> {
+  const rows = await tx.agentComponentInvocation.findMany({
+    where: { generationId },
+    select: ACTIVE_INVOCATION_SELECT,
+  });
+  const legacyContent = rows.some((row) => row.definitionContentDigest === null)
+    ? await readLegacyDefinitionContent(tx, generationId)
+    : new Map<string, string | null>();
+  return rows.map(({ definitionContentDigest: digest, ...row }) => ({
+    ...row,
+    definitionContentDigest: digest ?? legacyDigest(legacyContent, row.id),
+  }));
+}
+
+async function readLegacyDefinitionContent(
+  tx: TransactionClient,
+  generationId: string
+): Promise<Map<string, string | null>> {
+  const rows = await tx.agentComponentInvocation.findMany({
+    where: { generationId, definitionContentDigest: null },
+    select: { id: true, definitionContent: true },
+  });
+  return new Map(rows.map((row) => [row.id, row.definitionContent]));
+}
+
+function legacyDigest(
+  contentById: ReadonlyMap<string, string | null>,
+  id: string
+): Uint8Array {
+  const content = contentById.get(id);
+  if (content === undefined) {
+    throw new Error("Active invocation row changed between its two reads");
+  }
+  return definitionContentDigest(content);
+}
+
+const RowChange = {
+  None: "none",
+  SequenceOnly: "sequence_only",
+  Other: "other",
+} as const;
+type RowChange = (typeof RowChange)[keyof typeof RowChange];
+
+function rowChange(
+  current: ActiveInvocationRow,
+  next: PersistedInvocation
+): RowChange {
+  const nextKey = incomingRowKey(next);
+  if (storedRowKey(current) === nextKey) {
+    return RowChange.None;
+  }
+  if (
+    current.sequence !== next.sequence &&
+    storedRowKey({ ...current, sequence: next.sequence }) === nextKey
+  ) {
+    return RowChange.SequenceOnly;
+  }
+  return RowChange.Other;
+}
+
+async function resequenceRows(
+  tx: TransactionClient,
+  rows: readonly ResequencedRow[],
+  now: Date
+): Promise<void> {
+  await tx.$executeRaw(Prisma.sql`
+    UPDATE agent_component_invocations AS invocation
+    SET sequence = moved.sequence, updated_at = ${now}
+    FROM unnest(
+      ${rows.map((row) => row.id)}::uuid[],
+      ${rows.map((row) => row.sequence)}::int[]
+    ) AS moved(id, sequence)
+    WHERE invocation.id = moved.id
+  `);
 }

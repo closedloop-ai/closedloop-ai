@@ -2,21 +2,6 @@ import { PrCommentAuthorKind } from "@repo/api/src/types/branch-view";
 import { CommentAvatar } from "@repo/app/shared/components/comment-avatar";
 import type { Meta, StoryObj } from "@storybook/react";
 
-/**
- * Every story renders the avatar inside the AUTHOR ROW, because that row is the
- * component's contract rather than set dressing (whitlockk, PR #6640).
- *
- * `CommentAvatar` is decorative by design since ISS-7441 — the photo carries
- * `alt=""` and the bot glyph is `aria-hidden` — so the caller owns the name.
- * Mounted bare, `WithImage` was a story with NO accessible author at all: once
- * that data URI loads, Radix unmounts the `AvatarFallback` and the initials go
- * with it. `Bot` was the same, its glyph having always been silent. A story is
- * the reference render, so one that drops the name teaches the mount this
- * component's own docstring forbids.
- *
- * The row is the shape production uses (`renderSessionCell`'s owner cell): the
- * avatar, then the name, on shared spacing and type tokens.
- */
 const meta = {
   title: "Composites v1.0/App Shell/Comment Avatar",
   component: CommentAvatar,
@@ -79,7 +64,6 @@ export const FailedImage: Story = {
   },
 };
 
-/** The smallest size — compact rails and inline mention chips. */
 export const Xs: Story = {
   args: {
     size: "xs",

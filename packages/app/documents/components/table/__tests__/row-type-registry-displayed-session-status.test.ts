@@ -11,25 +11,6 @@ import {
 import { makeRawArtifact } from "@repo/app/shared/test-fixtures/documents";
 import { describe, expect, it } from "vitest";
 
-/**
- * ISS-8694: the artifact tables on Projects and My Tasks used to render the
- * SERVER's derived session display status (Stale/Unknown), ahead of the row's
- * own stored status.
- *
- * ISS-10364 (operator ruling, 2026-09-23/24) made that enrichment PERMANENTLY
- * INERT: `resolveServedSessionDisplayStatus` always answers `undefined` now,
- * because its only two admissible outputs (`stale`, `unknown`) are retired
- * from the vocabulary. So `getRowTypeConfig`'s session branch always falls
- * through to the row's own stored status, regardless of the
- * `displayedSessionStatus` feature-flag gate and regardless of whatever a
- * legacy/version-skewed payload still carries in that field.
- *
- * The expectations are pinned to hand-written literals ("Failed", "failed")
- * rather than read back out of the label map the production path uses — a
- * test that re-derives its oracle from the code under test cannot fail when
- * that code is wrong.
- */
-
 const STORED_STATUS = SESSION_STATUS.ACTIVE;
 
 function sessionConfig(
@@ -45,17 +26,11 @@ function sessionConfig(
     data: makeRawArtifact(ArtifactType.Session, {
       id: "ses-1",
       status,
-      // A wire value, so it is deliberately cast past the production
-      // `SessionStatus` field type here: this field arrives as JSON from a
-      // possibly-skewed API build and the type constrains nothing at runtime.
-      // It is never read regardless.
       ...(displayedSessionStatus === undefined
         ? {}
         : { displayedSessionStatus: displayedSessionStatus as SessionStatus }),
     }),
   };
-  // Composed exactly as `ArtifactNameCell` composes it, so the two exported
-  // halves are exercised the way production pairs them.
   return displayedSessionStatusEnabled
     ? getRowTypeConfig(item, {
         sessionDisplayedStatus: resolveServedSessionDisplayStatus(item),
@@ -85,8 +60,6 @@ describe("getRowTypeConfig — the inert ISS-8694 enrichment (ISS-10364)", () =>
   });
 
   it("falls back to the stored status when the field is ABSENT (old API build)", () => {
-    // `error` rather than `active`: a fallback that silently rendered the
-    // default would pass against an `active` fixture and prove nothing.
     const config = sessionConfig(
       { status: SESSION_STATUS.ERROR, displayedSessionStatus: undefined },
       true
@@ -131,10 +104,6 @@ describe("getRowTypeConfig — the inert ISS-8694 enrichment (ISS-10364)", () =>
     expect(config?.statusDescription).toBeUndefined();
   });
 
-  // ISS-10364: every served value is now refused, including a RECOGNIZED
-  // lifecycle word — the field is never consulted at all, so the row's
-  // grouping band, Status facet and `isRowItemCompleted` (which all read the
-  // stored column) can never disagree with what this cell shows.
   it.each([
     {
       served: SESSION_STATUS.ACTIVE,
@@ -189,7 +158,6 @@ describe("getRowTypeConfig — the inert ISS-8694 enrichment (ISS-10364)", () =>
         sessionDisplayedStatus: resolveServedSessionDisplayStatus(item),
       })?.statusLabel
     ).toBe("Active");
-    // The registry reads; it must not rewrite the artifact it was handed.
     expect(item.data.status).toBe(STORED_STATUS);
     expect(Object.values(SESSION_STATUS)).toContain(item.data.status);
   });

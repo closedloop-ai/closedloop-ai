@@ -32,19 +32,9 @@ import { useTeams } from "@repo/app/teams/hooks/use-teams";
 import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useMemo, useRef } from "react";
 
-/**
- * ISS-10585: The data source is what makes the dashboard's Sessions tile org-scoped; the
- * shared tile renders whatever it is handed (operator ruling, 2026-09-18).
- */
 export const DASHBOARD_KPI_TILE_COUNT_SITE =
   SESSION_COUNT_SITE.DashboardKpiTileOrg;
 
-/**
- * Web shell adapter for the Insights data port: serves the shared page from the
- * cloud database via the authenticated `apps/api` `/insights/*` routes. Exposes
- * both `me` and `org` aggregation scopes. The desktop shell mounts its own
- * adapter against its local database.
- */
 export function WebInsightsDataSourceProvider({
   children,
   githubAuthorizeHref,
@@ -54,26 +44,12 @@ export function WebInsightsDataSourceProvider({
   children: ReactNode;
   githubAuthorizeHref?: string;
   githubConnectHref?: string;
-  /**
-   * Read the org's Teams so the `team` aggregation scope can be advertised.
-   *
-   * ISS-7514: `GET /teams` answers exactly one question — is there a team to
-   * switch to — and only the Insights page renders the scope selector that asks
-   * it. The org dashboard mounts this same provider and reads neither
-   * `availableScopes` nor `availableTeams`, so leaving this off keeps that
-   * request out of its first paint entirely rather than merely later.
-   *
-   * Off ALSO means `availableTeams` stays `undefined` rather than `[]`: a
-   * consumer must be able to tell "nobody asked" from "this org has no teams".
-   */
   teamScopes?: boolean;
 }) {
   const apiClient = useApiClient();
   const queryClient = useQueryClient();
   const teamsQuery = useTeams({ enabled: teamScopes });
   const githubStatusQuery = useGitHubIntegrationStatus();
-  // Undefined until the read resolves — including forever when it was never
-  // enabled. Kept distinct from `[]` all the way to `availableTeams`.
   const teams = teamsQuery.data;
   const githubConnectionState = resolveInsightsGitHubConnectionState(
     githubStatusQuery.data
@@ -81,15 +57,7 @@ export function WebInsightsDataSourceProvider({
   const githubDataConnected = resolveGitHubDataConnected(
     githubStatusQuery.data
   );
-  // ISS-5958 D3 follow-on: a connect CTA always means "authorize my own GitHub
-  // account". Installing the App across an org stays an admin action reached
-  // from Settings, so no status shape can route this href into the install flow
-  // any more.
   const resolvedGitHubConnectHref = githubAuthorizeHref ?? githubConnectHref;
-  // ISS-5958 D1: this provider only mounts under the web `(authenticated)`
-  // route group, so a session always sits behind it and `SignUp` is not
-  // reachable here. That comes from WHERE this renders, never from whether a
-  // GitHub status happens to be present.
   const githubConnectAction = resolveGitHubConnectAction({
     status: githubStatusQuery.data,
     authenticated: true,
@@ -131,10 +99,6 @@ export function WebInsightsDataSourceProvider({
       availableTeams: teams?.map((team) => ({ id: team.id, name: team.name })),
       githubConnect: resolvedGitHubConnectHref
         ? {
-            // A gated tile only renders while the connection is missing, so an
-            // action the resolver reports as `null` (connected, or not known
-            // yet) never reaches a CTA; first-time connect is the honest
-            // fallback if one ever does.
             action: githubConnectAction ?? GitHubConnectAction.Connect,
             href: resolvedGitHubConnectHref,
           }

@@ -16,8 +16,6 @@ describe("useCancelledRef", () => {
 
   it("flips to true on unmount so a settled read can see it", () => {
     const { result, unmount } = renderHook(() => useCancelledRef());
-    // The consumer holds the ref OBJECT across the await, not a snapshot of the
-    // boolean, which is the whole reason this is a ref and not state.
     const held = result.current;
 
     unmount();
@@ -26,9 +24,6 @@ describe("useCancelledRef", () => {
   });
 
   it("re-arms on a StrictMode remount rather than staying cancelled", () => {
-    // Dev double-invoke mounts, unmounts, then mounts again. A flag that were
-    // only ever set true in cleanup would leave every read cancelled for the
-    // life of the component.
     const { result } = renderHook(() => useCancelledRef(), {
       wrapper: StrictMode,
     });

@@ -30,7 +30,6 @@ describe("Branch owner evidence indexing", () => {
     );
     const db = {
       $queryRaw: vi.fn().mockResolvedValue([]),
-      // ISS-12251: each pushing session's creator, the person its push names.
       artifact: {
         findMany: vi
           .fn()
@@ -78,8 +77,6 @@ describe("Branch owner evidence indexing", () => {
       branches,
       evidence
     );
-    // The observed pusher is each branch's Collaborator (ISS-12463: Owner is
-    // the assignee, so the push evidence no longer names the Owner).
     for (const { branchId } of branches) {
       expect(
         result
@@ -87,8 +84,6 @@ describe("Branch owner evidence indexing", () => {
           ?.collaborators.people.map((person) => person.userId)
       ).toEqual([`user-${branchId}`]);
     }
-    // Fixed linear budget. A full evidence filter per Branch consumes over
-    // 80 visits per link on this fixture, even though the output is identical.
     expect(targetReads).toBeLessThanOrEqual(evidence.length * 6);
   });
 });

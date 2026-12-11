@@ -9,10 +9,6 @@ import { readBranchCostMetricFacts } from "../database/branch-cost-window-reads.
 import type { BranchKeyRow } from "../database/branch-reads.js";
 import type { DbHostPrisma } from "../database/prisma-client.js";
 
-/**
- * AI spend for an exact branch cohort over every window the metric fold asks
- * about. The even-split divisor is the eligible set, not the cohort.
- */
 export function readDesktopCohortAiSpendFacts(
   prisma: DbHostPrisma,
   cohort: readonly BranchKeyRow[],

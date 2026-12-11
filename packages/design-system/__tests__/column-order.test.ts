@@ -15,18 +15,6 @@ import {
 } from "@closedloop-ai/design-system/lib/column-order";
 import { describe, expect, it } from "vitest";
 
-/**
- * ISS-7349. `lib/column-order.ts` is the persisted-arrangement model for every
- * `GridTable` in the product: what a user drags, hides, and resizes is written
- * through these functions and read back through them on the next mount. The
- * story sweep exercises one drag on one table; what it cannot reach is the
- * version-skew surface these functions exist for — a persisted order that
- * predates a column, a saved width for an id that no longer exists, a drop
- * index past the last track, a NaN from a pointer delta. Each of those is a
- * documented degradation rule, and each one silently loses a user's arrangement
- * if it regresses.
- */
-
 const COLUMNS = ["name", "status", "owner", "updated"];
 
 type Column = { id: string; label: string };
@@ -66,8 +54,6 @@ describe("moveColumn", () => {
   });
 
   it("clamps an over-range drop to the last slot instead of dropping the id", () => {
-    // Dragging past the last column is a normal pointer gesture; the id must
-    // land, not vanish.
     expect(moveColumn(COLUMNS, 0, 99)).toEqual([
       "status",
       "owner",
@@ -86,15 +72,10 @@ describe("moveColumn", () => {
   });
 
   it("clamps -1 to the FIRST slot rather than letting splice read from the end", () => {
-    // The case that actually distinguishes the lower clamp: Array#splice treats
-    // a negative index as an offset from the END, so an unclamped -1 would grab
-    // the LAST column. -1 must mean "before the first", i.e. a no-op move of the
-    // first column onto itself.
     expect(moveColumn(COLUMNS, -1, 0)).toEqual(COLUMNS);
   });
 
   it("returns an empty array for empty input", () => {
-    // clampIndex's length-0 arm: both indices resolve to 0, so from === to.
     expect(moveColumn([], 0, 3)).toEqual([]);
   });
 });
@@ -161,7 +142,6 @@ describe("orderColumns", () => {
   });
 
   it("appends a column the persisted order predates rather than dropping it", () => {
-    // Version skew: a saved order written before "owner" existed.
     expect(idsOf(orderColumns(COLUMN_DESCRIPTORS, ["status", "name"]))).toEqual(
       ["status", "name", "owner"]
     );
@@ -182,8 +162,6 @@ describe("orderColumns", () => {
 
 describe("mergeColumnOrder", () => {
   it("substitutes the reordered visible subset into the slots it owns", () => {
-    // "status" is hidden, so it is absent from visibleOrder and must keep its
-    // own slot while the visible ids fill the rest.
     expect(
       mergeColumnOrder(
         ["name", "status", "owner", "updated"],
@@ -197,8 +175,6 @@ describe("mergeColumnOrder", () => {
   });
 
   it("appends a visible id the complete order does not know about", () => {
-    // Version skew in the other direction — a newly-added column the persisted
-    // complete order predates.
     expect(
       mergeColumnOrder(["name", "status"], ["status", "name", "fresh"])
     ).toEqual(["status", "name", "fresh"]);
@@ -209,9 +185,6 @@ describe("mergeColumnOrder", () => {
   });
 
   it("emits a duplicated visible id only once", () => {
-    // "a" is not in the visible subset so it keeps its own slot; "b" consumes
-    // the first of its two queue entries and the second is swallowed by the
-    // emitted set rather than appended.
     expect(mergeColumnOrder(["a", "b"], ["b", "b"])).toEqual(["a", "b"]);
   });
 });
@@ -222,7 +195,6 @@ describe("clampColumnWidth", () => {
     ["Infinity", Number.POSITIVE_INFINITY],
     ["-Infinity", Number.NEGATIVE_INFINITY],
   ])("degrades %s to the shared floor", (_label, width) => {
-    // A bad pointer delta must not collapse a column to zero width.
     expect(clampColumnWidth(width)).toBe(MIN_COLUMN_WIDTH_PX);
   });
 
@@ -254,8 +226,6 @@ describe("resizeColumnByDirection", () => {
   });
 
   it("stops at the floor rather than shrinking past it", () => {
-    // Repeated keyboard shrink is the path that reaches this; the column must
-    // stay grabbable.
     expect(
       resizeColumnByDirection(MIN_COLUMN_WIDTH_PX, ColumnResizeDirection.Shrink)
     ).toBe(MIN_COLUMN_WIDTH_PX);
@@ -280,7 +250,6 @@ describe("applyColumnWidths", () => {
   });
 
   it("ignores a persisted width for an unknown column", () => {
-    // A stale id from an older saved view must not inject a phantom track.
     expect(applyColumnWidths(NATURAL, { ghost: 999 })).toEqual({
       name: 300,
       status: 120,
@@ -306,15 +275,10 @@ describe("withMissingColumnsAtCanonicalSlots", () => {
   const CANONICAL = ["name", "status", "owner", "updated"];
 
   it("returns an empty persisted order untouched", () => {
-    // Empty means "no persisted opinion" — the natural order already has every
-    // column in its canonical slot.
     expect(withMissingColumnsAtCanonicalSlots(CANONICAL, [])).toEqual([]);
   });
 
   it("splices a missing id in after its last surviving predecessor", () => {
-    // "owner" is new. Its canonical predecessors are name/status; "status" is
-    // the last of them present, so owner lands immediately after it — NOT at
-    // the end, which is what orderColumns would do.
     expect(
       withMissingColumnsAtCanonicalSlots(CANONICAL, [
         "updated",
@@ -325,14 +289,6 @@ describe("withMissingColumnsAtCanonicalSlots", () => {
   });
 
   it("places a missing id after the predecessor that sits LAST in the user's order", () => {
-    // The predecessor that wins is the one furthest right in the USER'S array,
-    // not the one furthest along canonically. Here owner's predecessors are
-    // name and status; the user dragged "name" to the end, so owner follows it
-    // there and lands last — the same slot orderColumns would have given it,
-    // arrived at for a different reason. Pins current behavior; it looks odd
-    // because "canonical neighbourhood" reads as "next to status", and the
-    // relative-placement rule can put the new column anywhere the user has
-    // moved its last predecessor to.
     expect(
       withMissingColumnsAtCanonicalSlots(CANONICAL, [
         "status",
@@ -343,18 +299,12 @@ describe("withMissingColumnsAtCanonicalSlots", () => {
   });
 
   it("follows its last predecessor to the front when the user moved it there", () => {
-    // The mirror of the case above, and the one that shows the rule is really
-    // relative: with "status" last-in-user-order at index 0, owner lands at 1
-    // rather than at its canonical index.
     expect(
       withMissingColumnsAtCanonicalSlots(CANONICAL, ["status", "updated"])
     ).toEqual(["name", "status", "owner", "updated"]);
   });
 
   it("leads with a missing id when none of its predecessors survive", () => {
-    // lastIndexOfAny returns -1, so the splice index is 0. Every remaining id
-    // is one canonical order ranks after it, so leading is the only consistent
-    // placement.
     expect(
       withMissingColumnsAtCanonicalSlots(CANONICAL, ["owner", "updated"])
     ).toEqual(["name", "status", "owner", "updated"]);
@@ -378,8 +328,6 @@ describe("withMissingColumnsAtCanonicalSlots", () => {
 
 describe("shared layout constants", () => {
   it("pins the card-fallback breakpoint to the Tailwind md breakpoint", () => {
-    // Consumers derive column budgets from this; a silent change moves the
-    // grid/card switch on every table at once.
     expect(CARD_FALLBACK_BREAKPOINT).toBe(768);
   });
 

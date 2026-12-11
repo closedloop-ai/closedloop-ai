@@ -14,10 +14,6 @@ import {
 import { cleanIpcError } from "../../clean-ipc-error";
 import { DataCollectionCard } from "./data-collection-card";
 
-// One tool's resolved state, as returned by `detectCliTools()`. `source`
-// mirrors the resolver's BinaryResolveResult.source: a real path was found via
-// an override, the login-shell PATH, or a known install location — or nothing
-// was found ("fallback").
 type BinaryDetectEntry = {
   name: string;
   override: string | null;
@@ -25,24 +21,8 @@ type BinaryDetectEntry = {
   resolvedPath: string | null;
 };
 
-// Single edge for the CLI-tool text column: both the resolved mono path line
-// and the not-found guidance cap at this width so they share one column edge
-// (rather than two hand-picked pixel widths). `max-w-xs` is the on-scale
-// Tailwind token (20rem), not an arbitrary value. FEA-3742.
 const CLI_TEXT_COLUMN = "max-w-xs";
 
-/**
- * ISS-7043: Settings → Binary Paths — the per-tool collector toggles
- * (DataCollectionCard, FEA-3741) above the CLI-tool resolution list and its
- * per-tool override editor.
- *
- * Moved out of SettingsPanel.tsx so that file
- * trends smaller per the repo file-size discipline. The body moved unchanged
- * EXCEPT for the editor / resolved-path / not-found ternary chain, which became
- * the `cliToolStatusColumn` helper below — the one place this move could have
- * changed behavior, so re-derive that helper rather than the rest when auditing
- * the split.
- */
 export function BinaryPathsTab() {
   const [detected, setDetected] = useState<Record<string, BinaryDetectEntry>>(
     {}
@@ -52,8 +32,6 @@ export function BinaryPathsTab() {
   const [editValue, setEditValue] = useState("");
   const [editError, setEditError] = useState<string | null>(null);
 
-  // Run detection (login-shell PATH + known-location probe) so the tab shows
-  // the actual resolved binary, not just manually-set overrides. FEA-3742.
   useEffect(() => {
     window.desktopApi
       .detectCliTools()
@@ -62,8 +40,6 @@ export function BinaryPathsTab() {
         setLoading(false);
       })
       .catch(() => {
-        // IPC rejected: stop showing the loading placeholder so the tab does
-        // not hang on "Detecting tools...".
         setLoading(false);
       });
   }, []);
@@ -74,7 +50,6 @@ export function BinaryPathsTab() {
       const result = await window.desktopApi.detectCliTools();
       setDetected(coerceDetectMap(result));
     } catch {
-      // IPC rejected: leave state as-is but stop the loading placeholder.
     } finally {
       setLoading(false);
     }
@@ -95,9 +70,6 @@ export function BinaryPathsTab() {
 
   const handleSave = async (tool: string) => {
     try {
-      // Empty input clears the override (null), which re-enables auto-detection
-      // — this is the "clear it to auto-detect again" remedy the not-found copy
-      // points users at. A non-empty value sets the override. FEA-3742.
       await window.desktopApi.patchBinaryPaths({
         [tool]: editValue ? editValue : null,
       });
@@ -185,10 +157,6 @@ export function BinaryPathsTab() {
   );
 }
 
-// Actionable "why we couldn't resolve this CLI" status shown in place of a
-// resolved path. Distinguishes a bad manual override from a genuine
-// not-found-anywhere state, and points the user at the self-serve remedies
-// (Detect Tools / Edit override / `which`). FEA-3742.
 function BinaryNotFoundStatus({
   tool,
   overrideInvalid,
@@ -236,12 +204,6 @@ function coerceDetectMap(raw: unknown): Record<string, BinaryDetectEntry> {
   return out;
 }
 
-/**
- * The tool's editor / resolved-path / not-found column. A plain function rather
- * than a component so it inlines into the row exactly as the ternary chain it
- * replaced did, leaving reconciliation (and the editor's autoFocus) unchanged
- * while satisfying the repo's no-nested-ternary rule.
- */
 function cliToolStatusColumn({
   editError,
   editValue,

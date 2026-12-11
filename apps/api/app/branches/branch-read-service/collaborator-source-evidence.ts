@@ -45,7 +45,6 @@ type ProviderAuthor = {
   userId: string;
 };
 
-/** Known candidates plus independent capped/missing acquisition state. */
 export type BranchContributorEvidence = {
   authors: BranchPersonCandidate[];
   pushes: BranchPersonCandidate[];
@@ -53,11 +52,11 @@ export type BranchContributorEvidence = {
   pushAvailability: BranchIdentityAvailability;
 };
 
-/** Read a bounded Branch page, replacing saturated flat sources with per-Branch windows. */
 export async function readBranchContributorEvidence(
   db: ContributorClient,
   organizationId: string,
-  branchIds: readonly string[]
+  branchIds: readonly string[],
+  options: { includeDeleted?: boolean } = {}
 ): Promise<Map<string, BranchContributorEvidence>> {
   if (branchIds.length === 0) {
     return new Map();
@@ -67,7 +66,7 @@ export async function readBranchContributorEvidence(
       where: {
         organizationId,
         artifactId: { in: [...branchIds] },
-        deletedAt: null,
+        ...(options.includeDeleted ? {} : { deletedAt: null }),
         artifact: { type: ArtifactType.Branch },
       },
       select: {
@@ -319,5 +318,4 @@ function capSourceRowsByBranch<T extends { branchArtifactId: string }>(
   return { rows: kept, truncatedBranchIds };
 }
 
-/** Maximum provider IDs bound by one org-scoped author profile read. */
 export const PROVIDER_ID_READ_CHUNK_SIZE = 1000;

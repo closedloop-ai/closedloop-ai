@@ -21,23 +21,6 @@ import { reportTokenCostPricingMiss } from "../cost/token-cost-pricing-miss.js";
 import { addStorageTokenCounts } from "../cost/token-counts.js";
 import type { BranchUsageTokenRow } from "../database/branch-reads.js";
 
-/**
- * Desktop main-side branch usage/cost projection (FEA-1948 / Epic B B1).
- *
- * The surface-agnostic projector `@repo/app/branches/lib/branch-derivations`
- * CANNOT be imported here: `@repo/app` is a bundler-resolution package with no
- * `exports`/types entry, and the desktop MAIN process compiles under `nodenext`,
- * which cannot resolve it (TS2307) — the same nodenext-vs-bundler split that
- * governs the whole desktop main boundary. So main keeps its own thin
- * projection. Crucially, pricing is not reimplemented: every USD figure goes
- * through the desktop token-cost compatibility wrapper; only the trivial token
- * summing + grouping is local.
- *
- * Owner/actor has no v1 producer, so callers pass `owner: null` and `byActor`
- * collapses to a single unattributed bucket; phase has no producer, so
- * `phaseStacks` is empty.
- */
-
 export type BranchUsageRow = {
   owner: string | null;
   model: string;
@@ -45,22 +28,10 @@ export type BranchUsageRow = {
   outputTokens: number;
   cacheReadTokens: number;
   cacheWriteTokens: number;
-  /** FEA-3419: optional 5m subdivision, retained with its 1h sibling. */
   cacheWrite5mTokens?: number | null;
-  /**
-   * FEA-3419: optional 1h cache-write count for TTL-correct fallback pricing.
-   * `null`/absent = the source row never reported a breakdown (default rate).
-   */
   cacheWrite1hTokens?: number | null;
   billingMode: BillingMode;
   timestamp?: Date;
-  /**
-   * Captured per-row cost (`token_usage.cost_usd_estimated`), or `null` when the
-   * row was never priced. The branch cost surface SUMS this (via
-   * `sumStoredBranchCost`) instead of re-deriving list price, so it reconciles
-   * with the agent dashboard. Event-sourced rows carry the same field when the
-   * source captured a per-event cost.
-   */
   storedCostUsd?: number | null;
 };
 
@@ -69,7 +40,6 @@ type TokenSums = {
   outputTokens: number;
   cacheReadTokens: number;
   cacheWriteTokens: number;
-  /** FEA-3419: Σ of reported 1h counts; 0 when no row reported a split. */
   cacheWrite1hTokens: number;
 };
 
@@ -115,12 +85,6 @@ function sumTokens(rows: BranchUsageRow[]): TokenSums {
   );
 }
 
-/**
- * Price each event row independently, then sum the priced costs. Pricing tiers
- * are per request, so grouping same-model rows before estimation can cross a
- * threshold that no individual request crossed. Returns `null` when NOTHING
- * priced so callers render "—"/gated rather than a misleading 0.
- */
 export function priceBranchRows(rows: BranchUsageRow[]): number | null {
   let total = 0;
   let anyPriced = false;
@@ -147,14 +111,6 @@ export function priceBranchRows(rows: BranchUsageRow[]): number | null {
   return anyPriced ? total : null;
 }
 
-/**
- * Sum the CAPTURED per-row cost (`storedCostUsd`) — the agent dashboard's basis.
- * Rows the pricing pipeline never costed (`null`/`undefined`) count as $0 (NOT
- * re-derived to list price), so subscription / un-priced usage doesn't inflate
- * branch spend. Returns `null` when NOTHING in the set carries a captured cost,
- * so callers render "—"/gated rather than a misleading 0 — matching
- * `priceBranchRows`' contract for the re-derived path.
- */
 export function sumStoredBranchCost(rows: BranchUsageRow[]): number | null {
   let total = 0;
   let anyPriced = false;
@@ -168,10 +124,6 @@ export function sumStoredBranchCost(rows: BranchUsageRow[]): number | null {
   return anyPriced ? total : null;
 }
 
-/**
- * Per-actor token + cost rollup; `null` owner is its own bucket. `costOf`
- * defaults to the CAPTURED-cost sum (dashboard basis).
- */
 function rollupActors(
   rows: BranchUsageRow[],
   costOf: (rows: BranchUsageRow[]) => number | null = sumStoredBranchCost
@@ -197,7 +149,6 @@ function rollupActors(
     });
 }
 
-/** Truncate an instant to the start of its UTC hour, as an ISO string. */
 function truncateToUtcHour(timestamp: Date): string {
   const hour = new Date(timestamp.getTime());
   hour.setUTCMinutes(0, 0, 0);
@@ -223,31 +174,6 @@ function perHourBuckets(rows: BranchUsageRow[]): BranchUsageHourBucket[] {
     }));
 }
 
-/**
- * Project branch-linked token rows into the canonical `BranchUsageSummary`.
- * Token totals are plain sums; the headline/total + billing-split USD figures sum
- * the CAPTURED per-row cost (`sumStoredBranchCost`) so they reconcile with the
- * agent dashboard — un-priced rows count as $0, never re-derived to list price.
- * Hour buckets use the same captured-cost basis. `phaseStacks` is empty (no
- * phase producer in v1).
- *
- * The subscription/api cost split follows the canonical billing ledger
- * (FEA-1434, `shared/billing-mode`): metered per-token modes (`api`,
- * `cursor_api`) feed the api bucket; flat subscription/seat modes (`pro`,
- * `subscription_unknown`, `codex_subscription`, `cursor_pro`, …) feed the
- * subscription bucket (ISS-5445 added `opencode` to that set). Unknown rows
- * count toward neither sub-bucket but still toward the total — mirroring
- * `headlineCost = metered + unknown`.
- *
- * This projection needed no change to follow ISS-5445: it asks `isSubscription()`
- * / `isMeteredApi()` rather than listing modes, so it re-buckets with the
- * canonical set. That shared derivation is also what keeps Branches and Sessions
- * from disagreeing about the same session's ledger.
- *
- * `hourRows` defaults to `rows`, but callers pass per-EVENT rows (real
- * timestamps) so the hourly buckets aren't collapsed onto a single aggregate
- * `created_at` (see `readBranchUsageEventRows`).
- */
 export function projectBranchUsage(
   rows: BranchUsageRow[],
   branchCount: number,
@@ -278,7 +204,6 @@ export function projectBranchUsage(
   };
 }
 
-/** Map a deduped persisted token row onto the canonical usage projection row. */
 export function branchUsageRowFromTokenRow(
   row: BranchUsageTokenRow
 ): BranchUsageRow {

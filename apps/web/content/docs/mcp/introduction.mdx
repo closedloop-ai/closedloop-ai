@@ -5,230 +5,101 @@ description: 'Connect AI agents to Closedloop using the Model Context Protocol'
 
 ## What is the Closedloop MCP Server?
 
-The Closedloop MCP server exposes the Closedloop platform to AI agents through the [Model Context Protocol](https://modelcontextprotocol.io). Any MCP-compatible agent — Claude Code, Claude Desktop, Cursor, or your own toolchain — can connect to the server and interact with projects, documents, and more using natural language.
+The Closedloop MCP server exposes the Closedloop platform to AI agents through the [Model Context Protocol](https://modelcontextprotocol.io). Any MCP-compatible client, such as Claude Code, Claude Desktop, Cursor, or your own toolchain, can connect and work with projects, documents, tags, artifact links, agent sessions, and more.
 
-The server is hosted at `https://mcp.closedloop.ai/mcp` and authenticates via OAuth using your Closedloop API key.
+The server calls the [Closedloop REST API](/docs/api-reference) on your behalf, as the user who owns the API key you connect with. Everything a tool returns is scoped to that user's organization.
 
-## Connecting an AI Agent
+## Endpoint and transport
 
-The steps below apply to Claude Code CLI. Other MCP clients follow the same pattern: provide the server URL and complete the OAuth flow.
+| | |
+|---|---|
+| URL | `https://mcp.closedloop.ai/mcp` |
+| Transport | Streamable HTTP. Send JSON-RPC as `POST` with `Content-Type: application/json`. |
+| Sessions | The server assigns an `Mcp-Session-Id` on `initialize`; send it on later requests, and `DELETE /mcp` with it to end the session. |
+| Server-sent events | Not offered. `GET /mcp` answers `405`. |
+| Request size | Bodies over 1 MiB are refused with `413` by default. |
 
-1. Run `/mcp` in the Claude Code CLI.
-2. Add a new server:
-   - **Name**: `closedloop`
-   - **URL**: `https://mcp.closedloop.ai/mcp`
-3. Choose **Authenticate** (or **Re-authenticate** if reconnecting).
-4. Complete the browser OAuth flow and enter your Closedloop API key (`sk_live_...`).
-5. Confirm the `/mcp` panel shows `Status: connected` and `Auth: authenticated`.
-6. Test with a prompt such as: `list my projects`.
+Standard MCP clients handle sessions for you. The server also publishes a server card at `https://mcp.closedloop.ai/.well-known/mcp.json` listing its transport, the protocol versions it negotiates, and its tool names.
 
-## Entity Hierarchy
+## Authentication
 
-PRDs, implementation plans, and issues belong to a project. An organization-level document (`DOC-*`) needs no project:
+Every request to `/mcp` needs a Bearer token. The server accepts two kinds:
 
-```
-Project (PRO-*)
-  └── Document (PRD-* | PLN-* | ISS-*)
+- **A Closedloop API key** (`sk_live_...`), sent directly as `Authorization: Bearer sk_live_...`.
+- **An OAuth access token** (`mcp_at_...`) that the server issues in exchange for your API key.
 
-Document (DOC-*)
-```
+Either way, the credential underneath is an API key. To create one, open **Settings** in the web app or the Desktop app, choose **API Keys** under **Labs**, then **Create key**. The secret is shown once, when you create it. See [Authentication](/docs/api-reference/authentication) for how keys and scopes work.
 
-| Entity | Slug Pattern | Description |
-|--------|-------------|-------------|
-| Project | `PRO-*` | Top-level container — typically a week or theme (e.g. `PRO-25`) |
-| PRD | `PRD-*` | Product Requirements Document |
-| Implementation Plan | `PLN-*` | Technical implementation plan |
-| Issue | `ISS-*` (legacy `FEA-*` slugs still resolve) | A discrete deliverable or feature spec |
-| Document | `DOC-*` | An organization-level document |
+### OAuth (recommended for interactive clients)
 
-Tools that accept an entity reference accept both the UUID and the human-readable slug. Pass the slug verbatim — the API resolves it server-side.
+The server is its own OAuth 2.1 authorization server. A request without a token gets `401` with a `WWW-Authenticate` header pointing to `/.well-known/oauth-protected-resource`, from which an OAuth-capable client discovers the rest:
 
-## Available Tools
+| Endpoint | Purpose |
+|---|---|
+| `/.well-known/oauth-authorization-server` | Authorization server metadata |
+| `/oauth/register` | Dynamic client registration |
+| `/oauth/authorize` | Authorization page, where you enter your API key |
+| `/oauth/token` | Token endpoint |
 
-The MCP server provides tools organized into the following categories. It also registers a `ping` connectivity check used when verifying a new connection.
+- The authorization code flow requires PKCE with `S256`.
+- Loopback redirect URIs (`localhost`, `127.0.0.1`, `[::1]`, any port) are always accepted. Any other redirect URI must be on the server's allowlist.
+- The `client_credentials` grant is also supported: pass your API key as `client_secret`.
+- By default an access token lasts one hour and a refresh token 30 days.
+- The `scope` you request is intersected with your key's scopes. Omit it to receive all of the key's scopes; a request that overlaps none of them is refused with `invalid_scope`.
 
-### Document Management
+### Connect Claude Code
 
-| Tool | Description |
-|------|-------------|
-| `list-documents` | List PRDs, implementation plans, features/issues, and organization-level documents (`DOC`) with optional filters |
-| `get-document` | Fetch a single document by UUID or slug (e.g. `FEA-42`) |
-| `get-document-content` | Retrieve an exact latest or historical document-version body through UTF-8 chunks of at most 64 KiB |
-| `create-document` | Create a new PRD, implementation plan, feature/issue, or organization-level document (`DOC`) |
-| `update-document` | Update title, status, project, or assignee |
-| `create-document-version` | Append a new content version, optionally creating inline image attachments in the same call |
-| `list-document-versions` | List saved content versions for a document |
-| `list-templates` | List internal document blueprints (referenced by UUID) |
-| `upload-attachment` | Request a presigned upload URL for a document attachment |
-| `create-inline-image-attachment` | Create an inline image attachment from bounded base64 image bytes |
-| `list-attachments` | List file attachments on a document |
-| `download-attachment` | Get a presigned download URL for a file attachment |
-| `delete-attachment` | Delete an attachment you created from a document |
+With OAuth:
 
-### Artifact Links
+1. Run `/mcp` in Claude Code and add a server named `closedloop` with the URL `https://mcp.closedloop.ai/mcp`.
+2. Choose **Authenticate** (or **Re-authenticate** when reconnecting).
+3. In the browser, on the **Authorize MCP Access** page, enter your API key and choose **Authorize**.
+4. Confirm the `/mcp` panel shows the server as connected and authenticated, then try a prompt such as `list my projects`.
 
-| Tool | Description |
-|------|-------------|
-| `list-artifact-links` | List typed relationships for an artifact, with optional tree traversal |
-| `create-artifact-link` | Create a typed relationship between two artifacts |
-| `delete-artifact-link` | Remove one typed relationship by its link id (delete scope required) |
-| `create_branch_artifact` | Create or update a branch artifact for a project repository (write scope required) |
+With the API key in a header instead:
 
-### Projects
-
-| Tool | Description |
-|------|-------------|
-| `list-projects` | List projects available to the authenticated user |
-| `get-project` | Fetch a single project by UUID or slug |
-| `list-teams` | List the organization's teams — the source of the `teamId` a project requires |
-| `create-project` | Create a new project |
-| `update-project` | Update a project's metadata, status, or owning teams |
-| `move-artifact` | Reorder a root artifact within a project's stack rank (write scope required) |
-
-### Tags
-
-| Tool | Description |
-|------|-------------|
-| `list-tags` | List the organization's tags |
-| `tag-artifact` | Apply a named tag to a document, creating the tag if it does not exist (write scope required) |
-| `untag-artifact` | Remove a named tag from a document (delete scope required) |
-
-### Search
-
-| Tool | Description |
-|------|-------------|
-| `search` | Free-text search across projects and documents — matches documents by title, slug, type, and tag, and projects by name, slug, and description |
-
-### Comment Threads
-
-| Tool | Description |
-|------|-------------|
-| `create-document-thread` | Create an anchored or artifact-level comment thread on a document |
-| `get-document-comments` | Retrieve comment threads and their replies for a document |
-
-### User and Status
-
-| Tool | Description |
-|------|-------------|
-| `get-me` | Get the authenticated user's profile |
-| `list-users` | List organization users available for assignment or lookup |
-| `get-github-status` | Check the GitHub integration connection status |
-| `get-google-status` | Check the Google integration connection status |
-| `get-linear-status` | Check the Linear integration connection status |
-
-### Audit Ledger
-
-| Tool | Description |
-|------|-------------|
-| `verify-audit-ledger` | Recompute your organization's tamper-evident audit chain and return its head |
-
-`verify-audit-ledger` takes no input — the organization is resolved from the API key you authenticated with, so a caller can only ever verify its own ledger. It returns JSON:
-
-```json
-{
-  "ok": true,
-  "head": {
-    "seq": "42",
-    "hash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
-  }
-}
+```bash
+claude mcp add --transport http closedloop https://mcp.closedloop.ai/mcp \
+  --header "Authorization: Bearer sk_live_your_api_key_here"
 ```
 
-`head` is the highest entry in the chain: `seq` is a decimal string (the sequence number is a 64-bit integer that does not survive JSON) and `hash` is its 64-character hex chain hash. An organization with no entries yet returns the empty sentinel — `seq` `"0"` and a `hash` of 64 zeros.
+Other clients follow the same pattern: give them the URL, then either complete the OAuth flow or configure the `Authorization` header.
 
-When verification fails the tool returns `ok: false` alongside `brokenAtSeq` — the `seq` of the first row that fails a check, which is not necessarily a row whose own hash fails to recompute — and a machine-readable `reason`, one of:
+## Which tools a session gets
 
-| `reason` | The row's failing check |
-|------|-------------|
-| `sequence_gap` | Its `seq` is not the next one expected — the chain is not gap-free and strictly increasing from 1 |
-| `broken_link` | Its `prevHash` does not equal the previous row's `hash` |
-| `hash_mismatch` | Its stored `hash` does not match a recompute of its fields |
+Each tool requires one or more scopes, and the server registers a tool for a session only when the session's grant covers all of them. A session with fewer scopes sees fewer tools; it is not offered tools that would fail.
 
-The three run in that order per row, so a `sequence_gap` or `broken_link` is reported against a row whose own contents may recompute perfectly — the break is in the chain, not in that row. `head` is still included, read separately so you can see how far the chain has advanced past the break.
+| Scope | Tools that need it |
+|---|---|
+| `read` | Every list, get, search, and status tool, plus `tag-artifact` and `untag-artifact` |
+| `write` | Tools that create or update, including `tag-artifact` |
+| `delete` | `delete-attachment`, `delete-artifact-link`, `untag-artifact` |
 
-### Agent Sessions
+Each tool page states the exact scopes a tool requires. `ping` requires none.
 
-<Callout>
-  The underlying API requires agent-session monitoring access for your account; otherwise calls return `403`.
-</Callout>
+On connect, the server also sends instructions that describe the entity hierarchy, status lifecycles, slug conventions, and how to use the `webUrl` field in responses.
 
-| Tool | Description |
-|------|-------------|
-| `list-agent-sessions` | List agent sessions — one AI agent run each — with harness, model, repository, token usage, cost, and status |
-| `get-agent-session-transcript` | Get short-lived signed URLs to an agent session's archived transcript files (the raw JSONL trajectory) |
-| `get-agent-session-usage` | Aggregated agent-session usage: total sessions, token counts, estimated cost, and breakdowns by Owner (the session's assignee), model, harness, and repository |
-| `get-agent-session-analytics` | Agent-session analytics: breakdowns by tool, agent type, repository, and project |
+## Errors
 
-### Agent Components
+A tool that fails returns an MCP tool result with `isError: true`. Its text holds a title, a description, remediation steps when there are any, and a short technical-details block limited to the error `code`, `message`, and `timestamp`.
 
-| Tool | Description |
-|------|-------------|
-| `list-agent-components` | List the org's registry of harness components (subagents, skills, commands, MCP servers, hooks, plugins, and more) with usage metrics, ownership, and provenance |
-| `get-agent-component` | Fetch one agent component by slug — definition metadata, content-hash version history, per-device provenance, and the sessions that invoked it |
+## Tool index
 
-## Status Lifecycles
+The server registers 42 tools.
 
-Documents and Features have **separate** status vocabularies — use the one that matches the artifact type. The server rejects a status that doesn't belong to the target artifact's vocabulary.
-
-**Documents** (PRD, Plan) — an authoring / approval lifecycle:
-
-```
-DRAFT → IN_REVIEW → APPROVED
-```
-
-`APPROVED` is sign-off (terminal). Use `CHANGES_REQUESTED` when a review asks for rework (return to `IN_REVIEW` after), `EXECUTED` for Implementation Plans that have been executed, and `OBSOLETE` for deprecated documents.
-
-**Features** (FEA) — a delivery lifecycle:
-
-```
-TRIAGE → BACKLOG → TODO → IN_PROGRESS → IN_REVIEW → DONE
-```
-
-Update status as work progresses. For Features, agents should set `IN_PROGRESS` when starting work, `IN_REVIEW` when a PR is created, and `DONE` when merged; use `BLOCKED` when stuck and `CANCELED` for won't-do.
-
-## Next Steps
-
-<Cards>
-  <Card
-    title="Document Workflows"
-    href="./documents"
-  >
-    Learn how to create and manage documents via MCP
-  </Card>
-  <Card
-    title="Artifact Links"
-    href="./artifact-links"
-  >
-    Connect PRDs, plans, and features in a lineage graph
-  </Card>
-  <Card
-    title="Comment Threads"
-    href="./threads"
-  >
-    Post and read inline comments on documents
-  </Card>
-  <Card
-    title="Project Management"
-    href="./projects"
-  >
-    Create, update, and reorder projects and their artifacts
-  </Card>
-  <Card
-    title="Search"
-    href="./search"
-  >
-    Find projects and documents with a free-text query
-  </Card>
-  <Card
-    title="Users and Identity"
-    href="./users"
-  >
-    Resolve the caller and list users for assignment
-  </Card>
-  <Card
-    title="Integration Status"
-    href="./status"
-  >
-    Check GitHub, Google, and Linear connectivity
-  </Card>
-</Cards>
+| Group | Tools |
+|---|---|
+| [Documents](/docs/mcp/documents) | `list-documents`, `get-document`, `get-document-content`, `create-document`, `update-document` |
+| [Document versions](/docs/mcp/versions) | `create-document-version`, `list-document-versions` |
+| [Attachments](/docs/mcp/attachments) | `list-attachments`, `upload-attachment`, `create-inline-image-attachment`, `download-attachment`, `delete-attachment` |
+| [Comment threads](/docs/mcp/threads) | `create-document-thread`, `get-document-comments` |
+| [Projects](/docs/mcp/projects) | `list-projects`, `get-project`, `list-teams`, `create-project`, `update-project`, `move-artifact` |
+| [Artifact links](/docs/mcp/artifact-links) | `list-artifact-links`, `create-artifact-link`, `delete-artifact-link` |
+| [Branch artifacts](/docs/mcp/branch-artifacts) | `create_branch_artifact` |
+| [Tags](/docs/mcp/tags) | `list-tags`, `tag-artifact`, `untag-artifact` |
+| [Search](/docs/mcp/search) | `search` |
+| [Users](/docs/mcp/users) | `get-me`, `list-users` |
+| [Connection and integration status](/docs/mcp/status) | `ping`, `get-github-status`, `get-linear-status`, `get-google-status` |
+| [Audit ledger](/docs/mcp/audit-ledger) | `verify-audit-ledger` |
+| [Agent sessions](/docs/mcp/agent-sessions) | `list-agent-sessions`, `get-agent-session-transcript`, `get-agent-session-usage`, `get-agent-session-analytics`, `list-session-comments` |
+| [Agent components](/docs/mcp/agent-components) | `list-agent-components`, `get-agent-component` |

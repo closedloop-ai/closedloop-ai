@@ -1,12 +1,3 @@
-/**
- * @file component-invocation-footprint-label-fold.test.ts
- * @description ISS-10736: `usage_measurement` is ONE column labelling the whole
- * row's telemetry, and a row can now carry two populations arrived at two
- * different ways — ISS-7795's provider-reported turn counts and this ticket's
- * derived context footprint. These cases pin which label wins, because getting
- * it backwards publishes a derived number under a `measured` label, which is the
- * plausible-but-wrong measurement AGENTS.md forbids outright.
- */
 import assert from "node:assert/strict";
 import {
   AgentComponentInvocationKind,
@@ -49,8 +40,6 @@ describe("ISS-10736 footprint / usage-measurement label fold", () => {
       }),
       {
         footprintTokens: null,
-        // The provider-reported counts keep the label they earned; demoting
-        // them would be a different wrong answer, not a safer one.
         usageMeasurement: AgentComponentInvocationUsageMeasurement.Measured,
         footprintRefusedUnlabelled: true,
       }
@@ -107,7 +96,6 @@ describe("ISS-10736 footprint / usage-measurement label fold", () => {
       }).footprintRefusedUnlabelled,
       true
     );
-    // The flag describes a refusal, so it must not appear on a row that kept it.
     assert.equal(
       invocationFootprintColumns({
         footprint: ESTIMATED_FOOTPRINT,
@@ -118,14 +106,6 @@ describe("ISS-10736 footprint / usage-measurement label fold", () => {
   });
 });
 
-/**
- * ISS-10736. The stored-row rebuild lane reads ONE persisted count,
- * `toolFootprintTokens`, which `importToolEventData` writes from the tool RESULT
- * for every tool_use uniformly — including the ones `classifyStoredTool` later
- * resolves to `skill`, whose footprint is declared to be its DEFINITION BODY.
- * Attaching it there would publish one source's number under another's name, so
- * the gate reads the declaration rather than the row.
- */
 describe("ISS-10736 stored-rebuild footprint is gated on the declared source", () => {
   const STORED = { toolFootprintTokens: 4096 };
 
@@ -183,18 +163,6 @@ describe("ISS-10736 stored-rebuild footprint is gated on the declared source", (
   });
 });
 
-/**
- * ISS-10736: the stored-rebuild lane's two halves, JOINED.
- *
- * `importToolEventData` is the only writer of the persisted count and
- * `storedResultPayloadFootprint` the only reader, and they agree on a key name
- * nothing else checks. The cases above hand the reader a fixture built by hand,
- * which agrees with itself on both sides and so pins nothing across the
- * persistence boundary: rename the writer's key and they stay green while the
- * rebuild lane silently returns to a NULL footprint on every row — the exact
- * state this ticket exists to end, on the one lane with no transcript to
- * recount from. This case round-trips the real payload instead.
- */
 describe("ISS-10736 stored footprint survives the real persistence round trip", () => {
   it("reads back the count the import writer actually persisted", () => {
     const persisted = importToolEventData({
@@ -220,9 +188,6 @@ describe("ISS-10736 stored footprint survives the real persistence round trip", 
   });
 
   it("survives the row-size cap that drops the heavy detail keys", () => {
-    // The cap drops `tool_input`/`tool_response` wholesale, and the rows that
-    // trip it are exactly the big-result ones whose footprint matters most —
-    // which is why the count rides the small analytics keys instead.
     const persisted = importToolEventData({
       name: "Read",
       normalizedName: "Read",
@@ -270,17 +235,6 @@ describe("ISS-10736 stored footprint survives the real persistence round trip", 
   });
 });
 
-/**
- * ISS-10736 (tamsinb review of #7816): the rebuild lane must attribute a
- * delegation's footprint to the SAME KIND the transcript lane does.
- *
- * `importToolEventData` persists `toolFootprintTokens` for every tool_use
- * uniformly, and `classifyStoredTool` resolves a stored `Task`/`Agent` row to
- * `tool` (or `orchestration`) — both result-payload kinds — so the stored row
- * picked the count up while the transcript lane deliberately gives it to the
- * `subagent` row. The session total reconciled either way; the PER-KIND totals
- * flipped the moment a transcript rotated away and the session rebuilt.
- */
 describe("ISS-10736 the rebuild lane gives a delegation footprint to its subagent", () => {
   function delegationEvent() {
     return {
@@ -307,12 +261,8 @@ describe("ISS-10736 the rebuild lane gives a delegation footprint to its subagen
     const subagent = subagentRow();
     applyStoredSpawnClaimKeys([subagent], [event], DELEGATION_TOOL_NAMES);
 
-    // The pairing itself still happens.
     assert.equal(subagent.providerToolUseId, "toolu_deleg");
-    // The delegating `tool` row carries none — matching the transcript lane.
     assert.equal(event.footprintTokens, null);
-    // …and the `subagent` row, whose declared source IS the returned text, owns
-    // it, with its own derivation stated.
     assert.equal(subagent.footprintTokens, 4096);
     assert.equal(
       subagent.usageMeasurement,
@@ -321,9 +271,6 @@ describe("ISS-10736 the rebuild lane gives a delegation footprint to its subagen
   });
 
   it("releases the count even when no subagent claims it", () => {
-    // Parity, not thrift: the transcript lane drops it from the delegating row
-    // whether or not a `subagent` row ends up existing, so a rebuild must not
-    // leave a delegation footprint on a `tool` row just because pairing missed.
     const event = delegationEvent();
     applyStoredSpawnClaimKeys([], [event], DELEGATION_TOOL_NAMES);
 
@@ -358,17 +305,6 @@ describe("ISS-10736 the rebuild lane gives a delegation footprint to its subagen
   });
 });
 
-/**
- * ISS-10736 regression on ISS-7795's preservation rule.
- *
- * `preserveMeasuredTelemetry` used to decide "this candidate already measured"
- * by reading `usageMeasurement`, which was a faithful proxy only because
- * `invocationTelemetryColumns` writes that label if and only if it writes real
- * counts. A derived FOOTPRINT now carries the same column, so a candidate that
- * measured nothing labels itself `estimated` — and reading the label would let
- * that disarm the guard and replace a prior row's real counts with NULL, the
- * value that means "never measured".
- */
 describe("ISS-10736 a footprint label does not disarm measured-telemetry preservation", () => {
   const priorRow = {
     external_invocation_id: "inv-1",
@@ -406,7 +342,6 @@ describe("ISS-10736 a footprint label does not disarm measured-telemetry preserv
       cacheReadTokens: null,
       cacheWriteTokens: null,
       estimatedCost: null,
-      // The footprint's own label, on a row that measured no turn usage.
       usageMeasurement: AgentComponentInvocationUsageMeasurement.Estimated,
       footprintTokens: 40,
     } as Parameters<typeof preserveMeasuredTelemetry>[0];
@@ -426,14 +361,6 @@ describe("ISS-10736 a footprint label does not disarm measured-telemetry preserv
     );
   });
 
-  /**
-   * tamsinb + whitlockk, review of #7816. Promoting the prior `measured` label is
-   * the one place a derived footprint can end up wearing it: the candidate went
-   * through `invocationFootprintColumns` BEFORE this runs, so the fold's refusal
-   * has already happened and cannot happen again. Without the withholding here
-   * the row reaches the writer as footprint_tokens=40 under
-   * usage_measurement=measured — the exact pair that fold exists to refuse.
-   */
   it("withholds the derived footprint it would otherwise label `measured`", () => {
     const candidate = footprintOnlyCandidate();
     preserveMeasuredTelemetry(candidate, priorRow);
@@ -443,7 +370,6 @@ describe("ISS-10736 a footprint label does not disarm measured-telemetry preserv
       AgentComponentInvocationUsageMeasurement.Measured
     );
     assert.equal(candidate.footprintTokens, null);
-    // The NULL has to stay distinguishable from "nothing ever computed one".
     assert.equal(candidate.footprintRefusedUnlabelled, true);
   });
 
@@ -454,9 +380,7 @@ describe("ISS-10736 a footprint label does not disarm measured-telemetry preserv
       usage_measurement: AgentComponentInvocationUsageMeasurement.Estimated,
     } as Parameters<typeof preserveMeasuredTelemetry>[1]);
 
-    // Real prior counts were still promoted, so the preservation rule ran.
     assert.equal(candidate.inputTokens, 41);
-    // Both populations are `estimated`, so one column states both truthfully.
     assert.equal(candidate.footprintTokens, 40);
     assert.equal(candidate.footprintRefusedUnlabelled, undefined);
   });
@@ -475,9 +399,6 @@ describe("ISS-10736 a footprint label does not disarm measured-telemetry preserv
   });
 
   it("promotes nothing from a prior row that carried only a footprint label", () => {
-    // Such a row states `estimated` over all-NULL counts; copying its label onto
-    // a candidate with no telemetry would assert a label about nothing, which
-    // the wire boundary rejects as `usage_measurement_requires_telemetry`.
     const candidate = {
       ...footprintOnlyCandidate(),
       usageMeasurement: null,

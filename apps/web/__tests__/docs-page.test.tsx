@@ -1,11 +1,6 @@
 import type { ReactElement } from "react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
-/**
- * The fumadocs source is built from MDX on disk at import time, so a real one
- * cannot be steered into the "page missing" or "description absent" states this
- * file is about. The stub is a page lookup and nothing else.
- */
 const mocks = vi.hoisted(() => ({
   pages: new Map<string, unknown>(),
 }));
@@ -53,8 +48,6 @@ describe("generateMetadata", () => {
 
     expect(metadata.title).toContain("Guide");
     expect(metadata.description).toBe("How to use it");
-    // Built from the slug, not `page.url`: non-default sources retain their
-    // locale prefix, while metadata consolidates every locale onto `/docs`.
     expect(metadata.openGraph?.url).toBe("/docs/guide/intro");
   });
 
@@ -81,8 +74,6 @@ describe("generateMetadata", () => {
       params: Promise.resolve({ locale: "en", slug: [] }),
     });
 
-    // `slug?.length` rather than `slug` — an empty array is truthy, so testing
-    // the array itself would emit `/docs/` with a trailing slash.
     expect(metadata.openGraph?.url).toBe("/docs");
   });
 
@@ -109,7 +100,6 @@ describe("generateMetadata", () => {
     });
 
     expect(metadata.title).toContain("Documentation");
-    // This render 404s, so it has no URL identity to advertise.
     expect(metadata.openGraph?.url).toBeUndefined();
   });
 });
@@ -133,9 +123,6 @@ describe("DynamicDocsPage", () => {
       "@/app/[locale]/docs/[[...slug]]/page"
     );
 
-    // The digest, not merely "it threw": dropping the guard also throws here,
-    // as a TypeError off the undefined page one line later. Matching the digest
-    // is what separates a deliberate 404 from a crash.
     await expect(
       DynamicDocsPage({
         params: Promise.resolve({ locale: "en", slug: ["nope"] }),

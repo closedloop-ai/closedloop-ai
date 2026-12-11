@@ -47,8 +47,6 @@ function makeMetrics(
 
 describe("buildCostCandidate (stage/codex review)", () => {
   it("suppresses the tip when the dollar estimate is under the spend floor", () => {
-    // 50k tokens clears the token floor but the estimate is sub-$5 — a
-    // "cut spend" tip must not open with a trivial dollar figure.
     const candidate = buildCostCandidate(
       INPUT,
       makeMetrics({ totalTokens: 60_000, estimatedCostUsd: 0.31 }),
@@ -74,9 +72,7 @@ describe("buildCostCandidate (stage/codex review)", () => {
     ].join("\n");
 
     expect(candidate).not.toBeNull();
-    // The fabricated placeholder must never appear.
     expect(prose).not.toContain("one model dominates");
-    // Evidence is measured facts only: no invented model row.
     expect(candidate?.tip.evidence).not.toContain("one model dominates");
   });
 
@@ -123,10 +119,8 @@ describe("buildWallTimeCandidate (stage review)", () => {
       }),
       emptyFeedbackInsights()
     );
-    // The body carries only the wall-time fact, not the cadence clause.
     expect(candidate?.tip.body).toContain("min of wall-clock time.");
     expect(candidate?.tip.body).not.toContain("night owl");
-    // Cadence lives in evidence as a standalone clause — no "cadence:" prefix.
     expect(candidate?.tip.evidence).toContain(
       "night owl: 42% of activity after midnight"
     );
@@ -154,8 +148,6 @@ describe("coaching figures under a non-US default locale (ISS-7336)", () => {
 
   it("puts the suite on a German-default machine, so an inherited locale shows", () => {
     useGermanDefaultLocale();
-    // Guards the harness itself. If this stub ever stops biting, every
-    // assertion below would pass against the exact bug it exists to catch.
     expect((1234.56).toLocaleString(undefined, TWO_DECIMALS)).toBe("1.234,56");
     expect((1234.56).toLocaleString("en-US", TWO_DECIMALS)).toBe("1,234.56");
   });

@@ -6,16 +6,6 @@ import {
 } from "@repo/api/src/types/session-analytics";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-/**
- * A widget whose read fails must SETTLE as unavailable — reported in
- * `unavailableWidgets` so the screen renders a dash with a reason — and must
- * never degrade into a fabricated `0`.
- *
- * On surfaces whose whole subject is failure, a `0` reads as "no problem here",
- * which is a worse outcome than showing nothing. A sibling widget's failure
- * must also never take the rest of the page down with it.
- */
-
 const mocks = vi.hoisted(() => ({
   fetchLossGrid: vi.fn(),
   fetchLossPersonGrid: vi.fn(),
@@ -41,12 +31,6 @@ vi.mock("./tokenops-waste-queries", () => ({
   fetchSpendGrid: mocks.fetchSpendGrid,
 }));
 
-/**
- * `start` and `trendStart` are deliberately DIFFERENT here, the way
- * `resolvePeriodRange` returns them for period "all" (start = epoch,
- * trendStart = end - 90d). A mock that collapsed them could not see a widget
- * reading the wrong one.
- */
 const RANGE_START_OFFSET_MS = 86_400_000;
 const TREND_START_OFFSET_MS = 90 * 86_400_000;
 
@@ -99,10 +83,6 @@ describe("lost-work reads every per-session widget over the window it reports", 
     const expectedStart = new Date(NOW.getTime() - RANGE_START_OFFSET_MS);
     const expectedTrendStart = new Date(NOW.getTime() - TREND_START_OFFSET_MS);
 
-    // The per-engineer table sits directly under the attribution strip and
-    // appears to decompose it. Reading the longer trend window here made the
-    // person rows cover 90 days under an all-time headline, with no date axis
-    // to reveal the narrower window.
     const [, personStart, personEnd] =
       mocks.fetchLossPersonGrid.mock.calls[0] ?? [];
     expect(personStart).toEqual(expectedStart);
@@ -111,8 +91,6 @@ describe("lost-work reads every per-session widget over the window it reports", 
     const [, totalsStart] = mocks.fetchLossGrid.mock.calls[0] ?? [];
     expect(totalsStart).toEqual(expectedStart);
 
-    // The trend chart is the one widget that legitimately reads the longer
-    // window, because it draws the axis that explains it.
     const [, trendStart] = mocks.fetchLossTrendGrid.mock.calls[0] ?? [];
     expect(trendStart).toEqual(expectedTrendStart);
   });
@@ -138,7 +116,6 @@ describe("lost-work degrades one widget at a time", () => {
     const result = await fetchLostWork(CTX, InsightsPeriod.Month, NOW);
 
     expect(result.unavailableWidgets).toContain(LostWorkWidget.Trend);
-    // The widgets that resolved still carry their real values.
     expect(result.totals.minutesByClass.actionable).toBe(120);
     expect(result.unavailableWidgets).not.toContain(LostWorkWidget.Totals);
     expect(mocks.logError).toHaveBeenCalledWith(
@@ -158,8 +135,6 @@ describe("lost-work degrades one widget at a time", () => {
 
     const result = await fetchLostWork(CTX, InsightsPeriod.Month, NOW);
 
-    // They are one rollup read, so one of them cannot silently render an empty
-    // list that would read as "no failures here".
     expect(result.unavailableWidgets).toEqual(
       expect.arrayContaining([
         LostWorkWidget.Totals,
@@ -182,7 +157,6 @@ describe("tokenops degrades without fabricating a dollar figure", () => {
     expect(result.unavailableWidgets).toEqual(
       expect.arrayContaining([TokenOpsWidget.Outcomes, TokenOpsWidget.Waste])
     );
-    // The screen must read this as "unavailable", never as "$0 was wasted".
     expect(result.outcomes).toEqual([]);
   });
 
@@ -222,7 +196,6 @@ describe("tokenops degrades without fabricating a dollar figure", () => {
 
     const result = await fetchTokenOpsWaste(CTX, InsightsPeriod.Month, NOW);
 
-    // Nothing failed and nothing is unavailable, so this 0 is a measurement.
     expect(result.unavailableWidgets).toEqual([]);
     expect(result.waste.errorOutcomeUsd).toBe(0);
     expect(result.totalSpendUsd).toBeCloseTo(120, 2);

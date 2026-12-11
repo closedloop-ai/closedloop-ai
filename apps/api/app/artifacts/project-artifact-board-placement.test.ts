@@ -17,6 +17,8 @@ const mocks = vi.hoisted(() => ({
   applyPlacement: vi.fn(),
   emitStatusSideEffects: vi.fn(),
   laneStatusTransitions: vi.fn(),
+  laneOwnershipChanges: vi.fn(),
+  ownership: vi.fn(),
   prepareLaneWrite: vi.fn(),
   readAllKindsPlacementState: vi.fn(),
   txCommitted: vi.fn(),
@@ -45,7 +47,12 @@ vi.mock("@/app/documents/project-artifact-placement-service-support", () => ({
 vi.mock("@/app/artifacts/project-artifact-placement-lane-write", () => ({
   applyPreparedProjectArtifactPlacementLaneWrite: mocks.applyLaneWrite,
   preparedLaneStatusTransitions: mocks.laneStatusTransitions,
+  preparedLaneOwnershipChanges: mocks.laneOwnershipChanges,
   prepareProjectArtifactPlacementLaneWrite: mocks.prepareLaneWrite,
+}));
+vi.mock("@/lib/ownership-notifications", () => ({
+  dispatchOwnershipNotifications: mocks.ownership,
+  notificationActorKindForAuth: vi.fn(),
 }));
 vi.mock("@/app/documents/batch-status-side-effects", () => ({
   emitBatchStatusSideEffects: mocks.emitStatusSideEffects,
@@ -114,7 +121,6 @@ function undoRequest(): ProjectArtifactPlacementRequest {
   } as ProjectArtifactPlacementRequest;
 }
 
-/** Run the placement core like PRD-725 does: the validator gates writes. */
 function placementCoreRunsValidator(response = placed()) {
   mocks.applyPlacement.mockImplementation(
     async (
@@ -145,6 +151,7 @@ beforeEach(() => {
   mocks.applyLaneWrite.mockResolvedValue(undefined);
   mocks.emitStatusSideEffects.mockResolvedValue(undefined);
   mocks.laneStatusTransitions.mockReturnValue([]);
+  mocks.laneOwnershipChanges.mockReturnValue([]);
 });
 
 describe("placeProjectArtifactsWithLanePatch", () => {

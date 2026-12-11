@@ -1,13 +1,3 @@
-/**
- * @file command-semantics.test.ts
- * @description FEA-4010 (AA-04): behavior tests for the harness-blind shell
- * command-effect reading that makes `explore` structurally reachable.
- *
- * These assert the CONTRACT, not the taxonomy contents: read-only work is
- * recognized, anything mutating or unreadable stays out, and the safety direction
- * (ambiguity ⇒ `Unknown` ⇒ no phase) holds. Two regression classes are pinned
- * explicitly because both were live bugs found by measuring the corpus.
- */
 import assert from "node:assert/strict";
 import { describe, test } from "vitest";
 import {
@@ -47,7 +37,6 @@ describe("AA-04 command effect: read-only investigation", () => {
         command
       );
     }
-    // A non-read git subcommand must NOT be laundered into exploration.
     for (const command of ["git add file.ts", "git fetch origin"]) {
       assert.equal(
         classifyCommandEffect(command),
@@ -69,9 +58,6 @@ describe("AA-04 command effect: read-only investigation", () => {
   });
 
   test("a stream processor's SCRIPT can write, and then it is not reading", () => {
-    // sed/awk are read-only only because they normally write to stdout. The
-    // script lives inside quotes that token scanning blanks, so these are
-    // checked against the raw line.
     for (const command of [
       "sed -n '1w marker.txt' input.txt",
       "sed 's/a/b/w changed.txt' input.txt",
@@ -87,8 +73,6 @@ describe("AA-04 command effect: read-only investigation", () => {
   });
 
   test("an ordinary stream-processor script is still reading", () => {
-    // 312 of the corpus's read-only lines invoke sed/awk; the write check must
-    // not sweep them up.
     for (const command of [
       "sed -n '1,220p' apps/desktop/package.json",
       "sed -n '/RUNNER_RATES/,/};/p' scripts/rates.ts",
@@ -140,7 +124,6 @@ describe("AA-04 command effect: mutation is never read as exploration", () => {
   });
 
   test("a read-only head cannot launder a mutating argument", () => {
-    // `find` reads, but `-exec rm` does not.
     assert.equal(
       classifyCommandEffect("find . -name '*.tmp' -exec rm {} ;"),
       CommandEffect.Mutating
@@ -152,8 +135,6 @@ describe("AA-04 command effect: mutation is never read as exploration", () => {
   });
 
   test("the whole `find` action family counts, not just bare -exec", () => {
-    // `\b` does not end a match at `-exec|dir`, so a bare `-exec` alternative
-    // silently misses the `dir` and `-ok` spellings that also run a command.
     for (const command of [
       "find . -name '*.tmp' -execdir rm -f {} +",
       "find . -name '*.tmp' -ok rm {} ;",
@@ -182,7 +163,6 @@ describe("AA-04 command effect: mutation is never read as exploration", () => {
   });
 
   test("discarding or duplicating a descriptor is not a write", () => {
-    // 90 corpus lines depend on this exemption; only `&N` and /dev/null qualify.
     for (const command of [
       "cat app.log 2>/dev/null",
       "ls -d build/ 2>/dev/null | sort",
@@ -198,8 +178,6 @@ describe("AA-04 command effect: mutation is never read as exploration", () => {
   });
 
   test("a backgrounded sibling command is its own segment", () => {
-    // A standalone `&` separates two commands; only `&&` and redirection
-    // plumbing (`2>&1`, `&>`) use the character for something else.
     assert.equal(
       classifyCommandEffect("cat input.txt & rm -rf build"),
       CommandEffect.Mutating
@@ -227,8 +205,6 @@ describe("AA-04 command effect: mutation is never read as exploration", () => {
   });
 
   test("bundled-flag detection stays scoped to the declaring head", () => {
-    // `grep`/`rg` declare no write flags, so their `-i`/`-o` are never consulted
-    // — this is the `-i` overload trap guarded at the bundling layer.
     for (const command of [
       "grep -in needle haystack.txt",
       "rg -io 'v[0-9]+' src",
@@ -242,8 +218,6 @@ describe("AA-04 command effect: mutation is never read as exploration", () => {
   });
 
   test("one unreadable segment forces the whole line to Unknown", () => {
-    // The `cat` is read-only, but what the custom script does is unknowable —
-    // the line must not be reported as exploration on the strength of the `cat`.
     assert.equal(
       classifyCommandEffect("cat input.txt | ./scripts/mystery-build.sh"),
       CommandEffect.Unknown
@@ -253,8 +227,6 @@ describe("AA-04 command effect: mutation is never read as exploration", () => {
 
 describe("AA-04 command effect: read-only is not the same claim as exploring", () => {
   test("a no-op or wait changes nothing, but is not investigation either", () => {
-    // A read-only verdict becomes EXPLORATION evidence downstream, so `sleep 30`
-    // must not be read-only just because it mutates nothing.
     for (const command of ["sleep 30", "true", "false", "test -f README.md"]) {
       assert.equal(
         classifyCommandEffect(command),
@@ -265,7 +237,6 @@ describe("AA-04 command effect: read-only is not the same claim as exploring", (
   });
 
   test("a no-op is transparent when the line also does real reading", () => {
-    // The wait anchors time; the `cat` is what makes this exploration.
     assert.equal(
       classifyCommandEffect("sleep 3; cat build/output.log"),
       CommandEffect.ReadOnly
@@ -289,7 +260,6 @@ describe("AA-04 command effect: mixed-mode subcommand paths", () => {
   });
 
   test("a global option's VALUE does not consume the subcommand slot", () => {
-    // `-C <dir>` / `-R <repo>` put a non-flag token before the real operation.
     assert.equal(
       classifyCommandEffect("git -C /srv/app status --short"),
       CommandEffect.ReadOnly
@@ -321,8 +291,6 @@ describe("AA-04 command effect: mixed-mode subcommand paths", () => {
 
 describe("AA-04 command effect: measured regression traps", () => {
   test("`-i` is not treated as in-place outside the heads where it means that", () => {
-    // Live bug: a blanket `-i` veto marked ordinary searches/requests as mutating.
-    // `-i` is ignore-case for grep/rg and include-headers for curl.
     assert.notEqual(
       classifyCommandEffect("grep -i needle haystack.txt"),
       CommandEffect.Mutating
@@ -338,8 +306,6 @@ describe("AA-04 command effect: measured regression traps", () => {
   });
 
   test("redirection inside a QUOTED argument is not a file write", () => {
-    // Live bug: searching for a conflict marker read as a redirect, so genuine
-    // investigation was recorded as mutation.
     assert.equal(
       classifyCommandEffect(`rg -n "^(<<<<<<<|=======|>>>>>>>)" apps/desktop`),
       CommandEffect.ReadOnly
@@ -358,16 +324,11 @@ describe("AA-04 command effect: measured regression traps", () => {
   });
 
   test("a nested command hides behind the outer head, so it vetoes read-only", () => {
-    // `$(…)`/backticks are not segment separators, so the outer read-only head
-    // resolves first and the nested command is never examined. Claiming
-    // exploration here would fabricate the one signal this module must not fake.
     for (const command of [
       "echo $(rm -rf build)",
       "echo `rm -rf build`",
       "cat $(mktemp)",
-      // Double quotes do NOT make substitution literal — this still runs `rm`.
       'echo "cleanup: $(rm -rf dist)"',
-      // Process substitution is the same hole in different syntax.
       "cat <(rm -rf build)",
       "diff <(rm -rf a) b.txt",
     ]) {
@@ -380,8 +341,6 @@ describe("AA-04 command effect: measured regression traps", () => {
   });
 
   test("a nested command inside SINGLE quotes is literal text, not a command", () => {
-    // Single quotes are the one form that suppresses substitution, so a search
-    // pattern that merely contains the characters stays genuine investigation.
     assert.equal(
       classifyCommandEffect("grep -n 'total=$(wc -l)' notes.md"),
       CommandEffect.ReadOnly
@@ -389,8 +348,6 @@ describe("AA-04 command effect: measured regression traps", () => {
   });
 
   test("an observed mutation outranks the substitution veto", () => {
-    // The veto must not erase a mutation we DID see — that would cost implement
-    // evidence to protect explore.
     assert.equal(
       classifyCommandEffect("rm -rf $(cat stale-dirs.txt)"),
       CommandEffect.Mutating
@@ -402,7 +359,6 @@ describe("AA-04 command effect: measured regression traps", () => {
   });
 
   test("a write FLAG on a read-only head is a mutation", () => {
-    // These heads read by default but write when told to name an output file.
     assert.equal(
       classifyCommandEffect("sort -o sorted.csv data.csv"),
       CommandEffect.Mutating
@@ -418,8 +374,6 @@ describe("AA-04 command effect: measured regression traps", () => {
   });
 
   test("`-o` is not treated as a write flag outside the heads where it means that", () => {
-    // The `-i` trap in another costume: `-o` is logical-OR for `find` and
-    // only-matching for `grep`/`rg`. 17 corpus lines depend on this.
     for (const command of [
       "find . -name '*.ts' -o -name '*.tsx'",
       "grep -o 'FEA-[0-9]*' notes.md",
@@ -434,8 +388,6 @@ describe("AA-04 command effect: measured regression traps", () => {
   });
 
   test("an inherited-property head cannot crash or fake a match", () => {
-    // The head token comes from untrusted agent-authored command text; a plain
-    // object registry would resolve these to truthy non-Set values.
     for (const command of [
       "constructor foo",
       "__proto__ bar",
@@ -453,9 +405,6 @@ describe("AA-04 command effect: measured regression traps", () => {
 
 describe("AA-04 command effect: generality (no org-specific vocabulary)", () => {
   test("an unrecognized WRAPPER is skipped structurally, not by name", () => {
-    // The corpus leads 47% of its lines with a bespoke two-token sandbox proxy.
-    // Wrappers must work without being enumerated — these are four different
-    // ecosystems' wrappers plus an invented one, none of them named in the module.
     for (const command of [
       "zzq sandbox grep -rn TODO src",
       "sudo cat /etc/hosts",
@@ -472,9 +421,6 @@ describe("AA-04 command effect: generality (no org-specific vocabulary)", () => 
   });
 
   test("a SCRIPT invocation is not scanned past as if it were a wrapper", () => {
-    // The scan cannot tell a wrapper that execs its argument from a program that
-    // consumes one, so a bespoke script — the likelier second case — is refused
-    // rather than classified from whatever token follows it.
     for (const command of [
       "./scripts/deploy.sh cat input.txt",
       "tools/run.py ls -la",
@@ -486,8 +432,6 @@ describe("AA-04 command effect: generality (no org-specific vocabulary)", () => 
         command
       );
     }
-    // A program in a STANDARD system directory is still the program of that
-    // name; only those directories are assumed.
     for (const command of [
       "/bin/cat /etc/hosts",
       "/usr/bin/git status",
@@ -502,9 +446,6 @@ describe("AA-04 command effect: generality (no org-specific vocabulary)", () => 
   });
 
   test("a bespoke path does not inherit its basename's semantics", () => {
-    // A basename is not evidence of behaviour — `./tools/cat` is whatever the
-    // repo put there. Trusting it because coreutils has a `cat` would be the
-    // inconsistent half of refusing `./scripts/deploy.sh`.
     for (const command of [
       "./tools/cat input.txt",
       "/tmp/git status",
@@ -535,7 +476,6 @@ describe("AA-04 command effect: generality (no org-specific vocabulary)", () => 
   });
 
   test("`cd <dir> &&` navigation classifies on the real command", () => {
-    // ~24% of corpus lines take this shape; `cd` itself must be transparent.
     assert.equal(
       classifyCommandEffect("cd /srv/app && git log --oneline -5"),
       CommandEffect.ReadOnly
@@ -558,7 +498,6 @@ describe("AA-04 command effect: generality (no org-specific vocabulary)", () => 
   });
 
   test("a general-purpose interpreter stays Unknown even when it looks like reading", () => {
-    // A one-liner can open files for write; only the safe direction is honest.
     assert.equal(
       classifyCommandEffect(`perl -e 'print "hi"'`),
       CommandEffect.Unknown

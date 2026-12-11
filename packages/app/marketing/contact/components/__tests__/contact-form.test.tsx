@@ -7,7 +7,7 @@ import {
 } from "../../lib/contact-form-schema";
 import { ContactForm, type ContactFormCopy } from "../contact-form";
 
-const COPY: ContactFormCopy = {
+const COPY = {
   submitLabel: "PROTOTYPE submit",
   submittingLabel: "PROTOTYPE submitting",
   sentTitle: "PROTOTYPE sent title",
@@ -16,7 +16,7 @@ const COPY: ContactFormCopy = {
   errorBody: "PROTOTYPE error body",
   invalidTitle: "PROTOTYPE invalid title",
   invalidBody: "PROTOTYPE invalid body",
-};
+} as const satisfies ContactFormCopy;
 
 const FILLED = {
   [ContactFormField.FirstName]: "Ada",
@@ -49,10 +49,6 @@ describe("ContactForm", () => {
     await user.click(screen.getByRole("button", { name: COPY.submitLabel }));
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
-    // Every field the form offers reaches the payload — apps/prototypes
-    // AGENTS.md: "carry every collected field through to the payload or do not
-    // offer the field". engineerCount is a NUMBER here, coerced at the parse
-    // boundary, while the input stays a string.
     expect(onSubmit).toHaveBeenCalledWith({
       firstName: "Ada",
       lastName: "Lovelace",
@@ -107,8 +103,6 @@ describe("ContactForm", () => {
     await user.click(screen.getByRole("button", { name: COPY.submitLabel }));
 
     expect(await screen.findByText(COPY.errorTitle)).toBeVisible();
-    // Counterfactual anchor: the success panel must NOT be what a rejected
-    // send renders. Located through the copy prop, never a literal.
     expect(screen.queryByText(COPY.sentTitle)).toBeNull();
   });
 
@@ -122,5 +116,66 @@ describe("ContactForm", () => {
 
     expect(await screen.findByText(COPY.sentTitle)).toBeVisible();
     expect(screen.queryByText(COPY.errorTitle)).toBeNull();
+  });
+
+  it("hands validation to the browser when no summary copy is supplied", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+    const {
+      invalidTitle: _title,
+      invalidBody: _body,
+      ...withoutSummary
+    } = COPY;
+    render(<ContactForm copy={withoutSummary} onSubmit={onSubmit} />);
+
+    await fillEveryField(user);
+    await user.clear(screen.getByLabelText("Number of engineers"));
+    await user.type(screen.getByLabelText("Number of engineers"), "3.5");
+    await user.click(screen.getByRole("button", { name: COPY.submitLabel }));
+
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Number of engineers")).toBeInvalid();
+    expect(screen.queryByText(COPY.invalidTitle)).toBeNull();
+  });
+
+  it("clears a whitespace-only field so the browser reports it as missing", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+    const {
+      invalidTitle: _title,
+      invalidBody: _body,
+      ...withoutSummary
+    } = COPY;
+    render(<ContactForm copy={withoutSummary} onSubmit={onSubmit} />);
+
+    await fillEveryField(user);
+    await user.clear(screen.getByLabelText("Message"));
+    await user.type(screen.getByLabelText("Message"), "   ");
+    await user.click(screen.getByRole("button", { name: COPY.submitLabel }));
+
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Message")).toHaveValue("");
+    expect(screen.getByLabelText("Message")).toBeInvalid();
+  });
+
+  it("lets the browser reject an email the schema rejects", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+    const {
+      invalidTitle: _title,
+      invalidBody: _body,
+      ...withoutSummary
+    } = COPY;
+    render(<ContactForm copy={withoutSummary} onSubmit={onSubmit} />);
+
+    await fillEveryField(user);
+    await user.clear(screen.getByLabelText("Email"));
+    await user.type(screen.getByLabelText("Email"), "a@b");
+    await user.click(screen.getByRole("button", { name: COPY.submitLabel }));
+
+    expect(onSubmit).not.toHaveBeenCalled();
+    const email = screen.getByLabelText("Email");
+    expect(email).toBeInstanceOf(HTMLInputElement);
+    expect((email as HTMLInputElement).validity.patternMismatch).toBe(true);
   });
 });

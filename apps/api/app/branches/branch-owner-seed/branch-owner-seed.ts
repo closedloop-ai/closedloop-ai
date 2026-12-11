@@ -2,45 +2,22 @@ import { ArtifactType } from "@repo/api/src/types/artifact";
 import { Prisma, type TransactionClient, withDb } from "@repo/database";
 import { parseError } from "@repo/observability/error";
 import { chunksOf } from "@/lib/chunks-of";
+import { dispatchInferredOwnershipNotifications } from "@/lib/ownership-notifications";
 import {
   branchOwnerSeedCandidateSql,
   branchOwnerSeedOwnerLateralSql,
 } from "./branch-owner-seed-sql";
 
-/**
- * ISS-12463 (operator ruling 2026-10-16, option 1): a branch's Owner is its
- * assignee, seeded ONCE from the Owner chain `branchOwnerSeedOwnerLateralSql`
- * resolves, and only while the branch holds no assignee. Later evidence never
- * moves a seeded assignee, and no system path overwrites one.
- *
- * Raw SQL so `updated_at` is not bumped; no activity receipt and no assignment
- * notification (PLN-2192 AC-006). The seeded person must be a non-shadow user of
- * the branch's own organization (AC-005); inactive users and tombstoned
- * branches are allowed (PLN-2192 design decisions).
- *
- * Returns the number of branches stamped.
- */
 export async function seedBranchOwners(
   tx: TransactionClient,
   organizationId: string,
-  branchIds: readonly string[]
+  branchIds: readonly string[],
+  collectAssigned?: CollectBranchOwnerAssignments
 ): Promise<number> {
   const ids = [...new Set(branchIds)];
   let stamped = 0;
   for (const chunk of chunksOf(ids, BRANCH_OWNER_SEED_CHUNK_SIZE)) {
-    // SKIP LOCKED: callers reach this holding branch_detail row locks, while
-    // other writers (POST /artifact-links/branches) lock artifacts before
-    // branch_detail, so waiting here can deadlock (PR #8890 review). A row held
-    // elsewhere stays NULL and is seeded on the branch's next ingest or upsert,
-    // each of which re-runs this, or by the C4 backfill; set-if-NULL makes a
-    // late seed equivalent to an on-time one. Rows this transaction already
-    // locks are not skipped.
-    //
-    // The owners reach the UPDATE as one id-keyed map rather than a join: a
-    // join of the target against the page lets stale statistics rescan the
-    // organization's branches once per seeded row (ISS-12463 C6). A row
-    // skipped above has no key in the map, so it is never written.
-    stamped += await tx.$executeRaw(Prisma.sql`
+    const statement = Prisma.sql`
       WITH locked AS MATERIALIZED (
         SELECT l.id, l.organization_id
         FROM artifacts l
@@ -62,23 +39,20 @@ export async function seedBranchOwners(
         AND t.type = ${ArtifactType.Branch}::"ArtifactType"
         AND t.assignee_id IS NULL
         AND ((SELECT owners FROM seed) ->> t.id::text) IS NOT NULL
-    `);
+    `;
+    if (collectAssigned) {
+      const assigned = await tx.$queryRaw<BranchOwnerAssignment[]>(
+        Prisma.sql`${statement} RETURNING t.id AS "artifactId", t.assignee_id AS "assigneeId"`
+      );
+      collectAssigned(assigned);
+      stamped += assigned.length;
+    } else {
+      stamped += await tx.$executeRaw(statement);
+    }
   }
   return stamped;
 }
 
-/**
- * ISS-12463 (PLN-2192 T-1.2, AC-008): a GitHub connection created for, or
- * re-bound to, `login` can make the commit-author and PR-creator rungs resolve
- * on branches no branch write will revisit. Seeds every unassigned branch of the
- * org whose Owner chain resolves to that login's user, a page at a time by id,
- * each page in its own transaction; the write is `seedBranchOwners`, so a branch
- * row held elsewhere is skipped rather than waited on, and its next evidence
- * write re-seeds it.
- *
- * Returns the number of branches stamped. A failed page rejects with a
- * `BranchOwnerLoginSeedError` carrying what the pages before it committed.
- */
 export async function seedBranchOwnersForLogin(
   organizationId: string,
   login: string
@@ -92,6 +66,7 @@ export async function seedBranchOwnersForLogin(
   let pageSize: number;
   do {
     const cursor: string | null = after;
+    const assigned: BranchOwnerAssignment[] = [];
     let page: { ids: string[]; stamped: number };
     try {
       page = await withDb.tx(async (tx) => {
@@ -103,12 +78,15 @@ export async function seedBranchOwnersForLogin(
         );
         return {
           ids,
-          stamped: await seedBranchOwners(tx, organizationId, ids),
+          stamped: await seedBranchOwners(tx, organizationId, ids, (rows) =>
+            assigned.push(...rows)
+          ),
         };
       });
     } catch (error) {
       throw new BranchOwnerLoginSeedError(error, { pagesCommitted, stamped });
     }
+    dispatchInferredOwnershipNotifications(organizationId, assigned);
     pagesCommitted += 1;
     stamped += page.stamped;
     pageSize = page.ids.length;
@@ -117,15 +95,6 @@ export async function seedBranchOwnersForLogin(
   return stamped;
 }
 
-/**
- * The next page, by id after `after`, of unassigned branches whose Owner chain
- * resolves to the user `login` is connected as. A user holds one connection per
- * org, so the commit-author and PR-creator rungs reach that user only through
- * `login`, and the commit/PR `EXISTS` holds for every resolution this
- * connection can create; it keeps the lateral off the org's other branches.
- * Commits are org-scoped through their branch, not
- * `commit_detail.organization_id` (PRD-510 D4), as the rung-2 lateral is.
- */
 async function readLoginSeedCandidatePage(
   tx: TransactionClient,
   organizationId: string,
@@ -163,16 +132,8 @@ async function readLoginSeedCandidatePage(
   return rows.map((row) => row.id);
 }
 
-/**
- * Ids bind as one `uuid[]`, so this bounds rows locked per statement, not bind
- * parameters; it is also the page size of `seedBranchOwnersForLogin`.
- */
 const BRANCH_OWNER_SEED_CHUNK_SIZE = 500;
 
-/**
- * A `seedBranchOwnersForLogin` page failed. Each page commits on its own, so the
- * pages before it stay stamped; the message is the cause's.
- */
 export class BranchOwnerLoginSeedError extends Error {
   readonly pagesCommitted: number;
   readonly stamped: number;
@@ -187,3 +148,8 @@ export class BranchOwnerLoginSeedError extends Error {
     this.stamped = progress.stamped;
   }
 }
+
+export type BranchOwnerAssignment = { artifactId: string; assigneeId: string };
+export type CollectBranchOwnerAssignments = (
+  rows: readonly BranchOwnerAssignment[]
+) => void;

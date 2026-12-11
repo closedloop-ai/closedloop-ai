@@ -6,6 +6,7 @@ import { BranchDataState, BranchStatus } from "@repo/api/src/types/branch";
 import { GitHubPRState, withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
 import { describe, expect, it } from "vitest";
+import { drainUntilQuiescent } from "@/__tests__/support/stored-values/drain-until-quiescent";
 import { branchReadService } from "@/app/branches/branch-read-service";
 import { branchService } from "@/app/branches/branch-service";
 import {
@@ -89,6 +90,7 @@ describe.skipIf(!hasDatabase)(
           })
         );
 
+        await drainUntilQuiescent();
         await expect(
           branchReadService.getBranchDetail(
             ctx.organizationId,
@@ -115,6 +117,7 @@ describe.skipIf(!hasDatabase)(
             data: { repositoryId: ctx.repositoryId },
           })
         );
+        await drainUntilQuiescent();
         await expect(
           branchReadService.getBranchDetail(
             ctx.organizationId,
@@ -144,12 +147,6 @@ describe.skipIf(!hasDatabase)(
       });
     });
 
-    // PR #6453 review: the unit mock proves the guard branch, but this suite
-    // only exercised READS and the real-DB refresh case only ever had an owned
-    // row. This drives the production query through Postgres: the tombstoned
-    // user-OAuth lane spends a USER's token on `<branch repo>#<number>`, so a
-    // canonical row whose repository disagrees with the branch's must be
-    // refused before any credential or provider work — and before the relink.
     it("refuses a foreign canonical row in the tombstoned refresh path", async () => {
       await runCommittedBranchTest(async (ctx) => {
         const branchName = "ISS-8522-foreign-canonical-refresh";
@@ -185,8 +182,6 @@ describe.skipIf(!hasDatabase)(
         }
         const branchArtifactId = localResult.value.id;
 
-        // Never promoted, so the pointer cannot be what selects this row: the
-        // canonical resolution reaches it through the branch's owned set.
         const foreignPullRequest = await withDb((db) =>
           db.pullRequestDetail.create({
             data: {
@@ -205,7 +200,6 @@ describe.skipIf(!hasDatabase)(
             select: { id: true },
           })
         );
-        // The lane only runs for a tombstoned repository.
         await withDb((db) =>
           db.gitHubInstallationRepository.update({
             where: { id: ctx.repositoryId },
@@ -223,7 +217,6 @@ describe.skipIf(!hasDatabase)(
           status: GitHubServerSyncStatus.NotApplicable,
           reason: GitHubServerSyncReason.NoCurrentPullRequest,
         });
-        // Refused before the relink, so the stranger's row is untouched.
         await expect(
           withDb((db) =>
             db.pullRequestDetail.findUniqueOrThrow({
@@ -236,9 +229,6 @@ describe.skipIf(!hasDatabase)(
           lastRefreshAttemptAt: null,
         });
 
-        // Counterfactual in-test: give the SAME row the branch's repository and
-        // the lane advances past this gate, so the refusal above is the
-        // ownership guard rather than some unrelated precondition.
         await withDb((db) =>
           db.pullRequestDetail.update({
             where: { id: foreignPullRequest.id },

@@ -1,11 +1,6 @@
 import { ChecksStatus } from "./types/branch-checks.ts";
 import type { StatusCheckRollupState } from "./types/github.ts";
 
-/**
- * Map GitHub's aggregate statusCheckRollup state into the shared branch checks
- * status contract. Unknown values must fail typecheck until intentionally
- * mapped, while null provider data stays an explicit UNKNOWN state.
- */
 export function mapRollupStateToChecksStatus(
   rollupState: StatusCheckRollupState
 ): ChecksStatus {

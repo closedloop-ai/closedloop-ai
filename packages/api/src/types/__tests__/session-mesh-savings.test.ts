@@ -27,11 +27,6 @@ describe("sessionMeshSavings", () => {
   });
 
   it("scales with the multiplier it is given and echoes it back", () => {
-    // This function has no concept of "engaged" — it multiplies whatever it is
-    // passed, so this pins proportionality and the echoed denominator only.
-    // That the CALLER passes the engaged count rather than every delivery is
-    // pinned at the call site, by insights.branches.test.ts's
-    // "multiplies savings over ENGAGED deliveries, not every delivery".
     const ten = sessionMeshSavings({
       engagedDeliveries: 10,
       tripsSaved: trips,
@@ -59,7 +54,6 @@ describe("sessionMeshSavings", () => {
     expect(result.mean).toBeNull();
     expect(result.p90).toBeNull();
     expect(result.costPerRoundTripUsd).toBeNull();
-    // The multiplier survives so the card can still state its denominator.
     expect(result.engagedDeliveries).toBe(500);
   });
 
@@ -107,14 +101,10 @@ describe("sessionMeshSavings", () => {
         tripsSaved: trips,
         costPerRoundTripUsd: 0.43,
       });
-      // A corrupt count is a genuinely absent operand, so the projection is
-      // unknown. Clamping it to 0 published "$0.00 saved" — a measurement
-      // nobody took.
       expect(result.engagedDeliveries).toBeNull();
       expect(result.median).toBeNull();
       expect(result.mean).toBeNull();
       expect(result.p90).toBeNull();
-      // The measured price is a separate operand and still publishes.
       expect(result.costPerRoundTripUsd).toBeCloseTo(0.43, 10);
       expect(() => sessionMeshSavingsValidator.parse(result)).not.toThrow();
     }
@@ -134,7 +124,6 @@ describe("sessionMeshSavings", () => {
       });
       expect(result.tripsSaved.median).toBeNull();
       expect(result.median).toBeNull();
-      // The usable percentiles beside it still publish.
       expect(result.mean).toBeCloseTo(100 * 16.3 * 0.43, 10);
       expect(() => sessionMeshSavingsValidator.parse(result)).not.toThrow();
     }
@@ -151,7 +140,6 @@ describe("sessionMeshSavings", () => {
       costPerRoundTripUsd: 0.43,
     });
     expect(result.tripsSaved.observations).toBeNull();
-    // A corrupt denominator does not invalidate the distribution beside it.
     expect(result.median).toBeCloseTo(100 * 7 * 0.43, 10);
     expect(() => sessionMeshSavingsValidator.parse(result)).not.toThrow();
   });

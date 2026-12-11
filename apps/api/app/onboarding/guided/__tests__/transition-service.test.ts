@@ -1,9 +1,3 @@
-/**
- * ISS-8375 concurrency and marker semantics for the transition service, driven
- * against the shared Prisma-semantics double so the compare-and-swap is decided
- * by a real `where` and a real row count.
- */
-
 import { KnownFlag } from "@repo/api/src/types/onboarding-phase";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -70,6 +64,7 @@ import {
   ORG_A,
   organizationRow,
   persistedAccountState,
+  persistedDashboardTourState,
   persistedDownloadDesktopState,
   persistedReadyState,
   persistedSyncPolicyAfterOrganizationState,
@@ -258,7 +253,13 @@ describe("guidedOnboardingTransitionService.apply — compare-and-swap", () => {
 
   it("accepts a command at the current revision and moves it by one", async () => {
     const db = install({
-      attempts: [attemptRow({ id: ATTEMPT_ID, revision: SEEDED_REVISION })],
+      attempts: [
+        attemptRow({
+          id: ATTEMPT_ID,
+          revision: SEEDED_REVISION,
+          state: persistedDashboardTourState(),
+        }),
+      ],
     });
     const command = transitionCommand({
       revision: SEEDED_REVISION,
@@ -313,12 +314,6 @@ describe("guidedOnboardingTransitionService.apply — compare-and-swap", () => {
   });
 
   it("swaps at the largest accepted revision without overflowing the column", async () => {
-    // The accepted maximum is one BELOW the column's, because the swap WRITES
-    // `revision + 1`. Raising the accepted bound to the column's own maximum
-    // makes this write 2_147_483_648 and Prisma rejects it -- a correctly
-    // versioned command 500ing at the last revision a run could reach. Asserting
-    // the WRITTEN value against the column bound is what kills that mutation;
-    // the route-level bound test cannot, because it mocks the service away.
     const db = install({
       attempts: [
         attemptRow({
@@ -354,8 +349,6 @@ describe("guidedOnboardingTransitionService.apply — compare-and-swap", () => {
     expect(rejection.status).toBe(Status.Conflict);
     const snapshot = expectSnapshot(rejection);
     expect(snapshot.revision).toBe(SEEDED_REVISION);
-    // The client gets the state the server actually holds, so it can reconcile
-    // instead of retrying the same losing command.
     expect(snapshot.state).toEqual(persistedAccountState());
     expect(onlyRow(db).revision).toBe(SEEDED_REVISION);
     expect(onlyRow(db).state).toEqual(persistedAccountState());
@@ -397,8 +390,6 @@ describe("guidedOnboardingTransitionService.apply — compare-and-swap", () => {
     expect(settledReplay.outcome).toBe(GuidedTransitionOutcome.Replayed);
     expect(expectSnapshot(settledReplay).revision).toBe(SEEDED_REVISION + 1);
     expect(onlyRow(db).revision).toBe(SEEDED_REVISION + 1);
-    // A redelivery must not restamp a marker: the timestamp records when the
-    // step was taken, and moving it would rewrite a measured fact.
     expect(onlyRow(db).accountSkippedAt).toBe(markedAt);
   });
 
@@ -457,7 +448,13 @@ describe("guidedOnboardingTransitionService.apply — compare-and-swap", () => {
 describe("guidedOnboardingTransitionService.apply — markers", () => {
   it("writes each marker in the SAME statement as the state it belongs to", async () => {
     const db = install({
-      attempts: [attemptRow({ id: ATTEMPT_ID, revision: SEEDED_REVISION })],
+      attempts: [
+        attemptRow({
+          id: ATTEMPT_ID,
+          revision: SEEDED_REVISION,
+          state: persistedDashboardTourState(),
+        }),
+      ],
     });
     const command = transitionCommand({
       revision: SEEDED_REVISION,
@@ -472,8 +469,6 @@ describe("guidedOnboardingTransitionService.apply — markers", () => {
     const write = writes[0];
     expect(write?.method).toBe("updateMany");
     const data = write?.args.data as Record<string, unknown>;
-    // State, revision, command id and BOTH markers in one statement: a marker
-    // written separately could outlive a swap that lost the race.
     expect(data.state).toEqual(persistedReadyState());
     expect(data.revision).toBe(SEEDED_REVISION + 1);
     expect(data.lastCommandId).toBe(command.commandId);
@@ -482,20 +477,14 @@ describe("guidedOnboardingTransitionService.apply — markers", () => {
   });
 
   it("records neither marker when the run only deferred the tour", async () => {
-    // PLN-1875 Step 9. `defer_tour` reaches `Ready` exactly as `finish_tour`
-    // does, so the two are indistinguishable by STATE — the event is the only
-    // thing that separates them. Same state as the case above, so nothing but
-    // the event can decide either marker here.
-    //
-    // NEITHER is stamped. `tourCompletedAt` would retire the tour for a reader
-    // who was shown none of it; `completedAt` would report onboarding finished
-    // for a reader whose dashboard FAILED, because a deferral is the client
-    // saying a tour it could not show ended by itself and the wire carries no
-    // reason separating a degraded dashboard from an empty org. The completion
-    // is recorded on the next arrival at Ready instead — see the marker case
-    // above, which is that `finish_tour`.
     const db = install({
-      attempts: [attemptRow({ id: ATTEMPT_ID, revision: SEEDED_REVISION })],
+      attempts: [
+        attemptRow({
+          id: ATTEMPT_ID,
+          revision: SEEDED_REVISION,
+          state: persistedDashboardTourState(),
+        }),
+      ],
     });
 
     const result = await apply(
@@ -514,14 +503,6 @@ describe("guidedOnboardingTransitionService.apply — markers", () => {
     );
   });
 
-  /*
-   * ISS-11256, a DELIBERATE behavior change in the second assertion: the
-   * composed snapshot used to report `AccountStatus.Skipped` here. The marker
-   * write is unchanged and still asserted — it is the event record — but only an
-   * authenticated principal can post this command, so the account exists and the
-   * status may not say otherwise. `snapshot-service.test.ts` carries the reading
-   * change and the checklist consequence it produces.
-   */
   it("stamps the account skip without unsetting the established account", async () => {
     const db = install({
       attempts: [attemptRow({ id: ATTEMPT_ID, revision: SEEDED_REVISION })],
@@ -540,20 +521,6 @@ describe("guidedOnboardingTransitionService.apply — markers", () => {
     );
   });
 
-  /*
-   * ISS-11670, operator ruling 2026-09-30: each new user is prompted to invite
-   * teammates regardless of what the rest of the org has done. `teamInvited` is
-   * therefore the per-user `invitesSentAt` marker rather than the org-scoped
-   * derivation it used to be — and NEITHER invite event may write it. The
-   * producer is the invitation send path
-   * (`organizations/invitations/service.ts`), gated on `invited > 0`, because
-   * `SendInvitations` is the step's Continue and Continue is also offered on an
-   * `already_member` outcome that invited nobody. Stamping on the event would
-   * re-raise the false "Invitations sent" state the ticket exists to remove.
-   *
-   * These two are the counterfactuals for that: both events must leave the
-   * column alone, so a stamp reintroduced on either is red here.
-   */
   it("stamps nothing when the reader continues from the invite step", async () => {
     const db = install({
       attempts: [attemptRow({ id: ATTEMPT_ID, revision: SEEDED_REVISION })],
@@ -590,12 +557,6 @@ describe("guidedOnboardingTransitionService.apply — markers", () => {
     );
   });
 
-  /*
-   * A send that DID land is carried into the run by the marker the send path
-   * already wrote, so the reader's next read reports it whatever event they
-   * post next — including the skip. This is the case that proves the step stops
-   * asking, which no longer has an event of its own to hang on.
-   */
   it("reports a marker the send path already wrote, and never rewrites it", async () => {
     const stamped = new Date("2026-09-20T00:00:00.000Z");
     const db = install({
@@ -673,24 +634,10 @@ describe("guidedOnboardingTransitionService.apply — markers", () => {
       })
     );
 
-    // Ready is re-entered every time a resumed step finishes; restamping would
-    // move completion to the last resume rather than the first arrival.
     expect(onlyRow(db).completedAt).toBe(firstArrival);
   });
 });
 
-/**
- * The write boundary refuses a state the read boundary would only RECOVER from.
- *
- * The recovery is not enough on its own: `markersFor` stamps `completedAt` from
- * the posted phase, and that timestamp is durable while the state self-heals on
- * the next read. So each case asserts the DATABASE, not just the status.
- *
- * The counterfactual lives one describe up: "accepts a command at the current
- * revision and moves it by one" posts `persistedReadyState()` — a Ready the
- * machine really can produce — and expects it through, so this guard cannot be
- * satisfied by refusing every Ready.
- */
 describe("guidedOnboardingTransitionService.apply — unreachable state", () => {
   it("refuses a Ready the machine cannot produce, before creating any run", async () => {
     const db = install();
@@ -718,9 +665,6 @@ describe("guidedOnboardingTransitionService.apply — unreachable state", () => 
       })
     );
 
-    // Asserted before the status, deliberately: `completedAt` is the DURABLE
-    // half of this defect — the state heals on the next read, a stamped
-    // completion does not — so this is the assertion that should name it.
     const row = onlyRow(db);
     expect(row.completedAt).toBeNull();
     expect(row.revision).toBe(SEEDED_REVISION);
@@ -734,8 +678,6 @@ describe("guidedOnboardingTransitionService.apply — unreachable state", () => 
       attempts: [attemptRow({ id: ATTEMPT_ID, revision: SEEDED_REVISION })],
     });
 
-    // Reachable by the machine, and refused on the OTHER half of the boundary:
-    // DownloadDesktop is Web-only, so Desktop can never have produced it.
     const result = await apply(
       transitionCommand({
         revision: SEEDED_REVISION,
@@ -762,7 +704,6 @@ describe("guidedOnboardingTransitionService.apply — unreachable state", () => 
       })
     );
 
-    // The host half of the guard has to discriminate, not refuse everything.
     expect(expectAccepted(result).outcome).toBe(
       GuidedTransitionOutcome.Accepted
     );
@@ -774,7 +715,6 @@ describe("guidedOnboardingTransitionService.apply — unreachable state", () => 
       attempts: [attemptRow({ id: ATTEMPT_ID, revision: SEEDED_REVISION })],
     });
 
-    // The ISS-10890 order.
     const result = await apply(
       transitionCommand({
         revision: SEEDED_REVISION,
@@ -790,16 +730,16 @@ describe("guidedOnboardingTransitionService.apply — unreachable state", () => 
   });
 });
 
-/**
- * A durable write is acknowledged truthfully even when the snapshot describing
- * it cannot be composed. The snapshot fan-out includes a live Clerk call, and a
- * 500 there would tell the client its transition failed when the row has
- * already moved.
- */
 describe("guidedOnboardingTransitionService.apply — snapshot composition fails", () => {
   it("reports the accepted write with a null snapshot, and keeps the write", async () => {
     const db = install({
-      attempts: [attemptRow({ id: ATTEMPT_ID, revision: SEEDED_REVISION })],
+      attempts: [
+        attemptRow({
+          id: ATTEMPT_ID,
+          revision: SEEDED_REVISION,
+          state: persistedDashboardTourState(),
+        }),
+      ],
     });
     mocks.getUserExternalAccountProviders.mockRejectedValue(CLERK_DOWN);
     const command = transitionCommand({
@@ -811,8 +751,6 @@ describe("guidedOnboardingTransitionService.apply — snapshot composition fails
 
     const accepted = expectAccepted(result);
     expect(accepted.outcome).toBe(GuidedTransitionOutcome.Accepted);
-    // `null`, never a snapshot with its guard inputs quietly sitting at false:
-    // nothing was measured, and the client re-reads through GET.
     expect(accepted.snapshot).toBeNull();
     const row = onlyRow(db);
     expect(row.revision).toBe(SEEDED_REVISION + 1);
@@ -865,8 +803,6 @@ describe("guidedOnboardingTransitionService.apply — snapshot composition fails
       transitionCommand({ revision: SEEDED_REVISION })
     );
 
-    // The `null` above must come from the failure, not from a service that
-    // never returns a snapshot at all.
     expect(expectAccepted(result).snapshot).not.toBeNull();
     expect(mocks.logError).not.toHaveBeenCalled();
   });

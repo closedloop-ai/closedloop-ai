@@ -1,9 +1,5 @@
 import { deterministicUuid } from "./helpers";
 
-/**
- * The PR-comment proof fixtures' artifact identities, kept free of the
- * generated client so the non-empty-org guard can recognize them.
- */
 export const PullRequestCommentProofFixture = {
   Complete: "complete",
   MissingLane: "missing-lane",
@@ -28,10 +24,6 @@ export function pullRequestCommentProofIdentity(
   };
 }
 
-/**
- * The id the proof seed mints for an artifact carrying `slug`, or `undefined`
- * when the slug is not one of its Branches or Sessions.
- */
 export function pullRequestCommentProofArtifactId(
   slug: string,
   organizationId: string

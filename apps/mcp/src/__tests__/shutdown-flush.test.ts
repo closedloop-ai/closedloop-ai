@@ -1,10 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// FEA-3661: on ECS task stop (SIGTERM) the MCP process must drain the
-// observability buffer before exiting so the final Datadog log batch isn't lost.
-// This guards both halves: the signal handlers are actually registered, and the
-// drain is bounded (a wedged intake can't hang task stop).
-
 const { flush, mockRedisClient, warn } = vi.hoisted(() => ({
   flush: vi.fn(),
   warn: vi.fn(),
@@ -33,7 +28,6 @@ vi.mock("@repo/redis", () => ({
   createRedisClient: vi.fn(() => mockRedisClient),
 }));
 
-// index.js reads required env at module load (api-client → requireEnv).
 process.env.INTERNAL_API_SECRET ??= "test-internal-secret";
 const ORIGINAL_ENV = { ...process.env };
 
@@ -67,7 +61,6 @@ describe("mcp graceful shutdown log flush", () => {
   });
 
   it("registers SIGTERM and SIGINT shutdown handlers", async () => {
-    // Intercept registration so the test doesn't attach real signal handlers.
     const onceSpy = vi
       .spyOn(process, "once")
       .mockReturnValue(process as unknown as NodeJS.Process);
@@ -102,7 +95,6 @@ describe("mcp graceful shutdown log flush", () => {
 
   it("still exits when flush never resolves (deadline reached)", async () => {
     vi.useFakeTimers();
-    // A flush that never settles — only the wall-clock deadline can unblock exit.
     flush.mockReturnValue(new Promise<void>(() => undefined));
 
     const { shutdownAndExit } = await loadTestables();

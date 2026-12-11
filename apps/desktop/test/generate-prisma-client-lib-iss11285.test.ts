@@ -1,8 +1,3 @@
-/**
- * ISS-11285: `isGeneratedClientFresh`'s two fail-closed early returns, driven
- * in a plain `node` child that imports the real module, the way the
- * `generate-prisma-client` entrypoint (a plain-node process) calls it.
- */
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

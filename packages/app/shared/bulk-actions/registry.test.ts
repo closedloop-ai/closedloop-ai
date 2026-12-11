@@ -322,23 +322,10 @@ describe("shared artifact bulk action registry", () => {
     expect(executor).toHaveBeenCalledWith([rows[0]], SESSION_ID);
   });
 
-  it("merges ordered per-item outcomes and both receipts across two owner routes", async () => {
-    const post = vi.fn((route: string) => {
-      if (route === BatchMutationRoute.DocumentsUpdateAssignee) {
-        return Promise.resolve({
-          results: [
-            batchItemFailed(
-              DOCUMENT_ID,
-              BatchItemFailureCode.ArtifactsNotFound
-            ),
-          ],
-          transactionId: "document-transaction",
-        });
-      }
-      return Promise.resolve({
-        results: [batchItemApplied(SESSION_ID)],
-        transactionId: "session-transaction",
-      });
+  it("routes owner for a mixed Document and Session selection to the document route only", async () => {
+    const post = vi.fn().mockResolvedValue({
+      results: [batchItemApplied(DOCUMENT_ID)],
+      transactionId: "document-owner-transaction",
     });
     const entries = createArtifactBulkActionRegistry({
       rows: mixedRows,
@@ -347,54 +334,54 @@ describe("shared artifact bulk action registry", () => {
     const owner = entries.find(
       (entry) => entry.id === ArtifactBulkAction.ChangeOwner
     );
-    expect(owner).toBeDefined();
-    const result = await owner?.execute(OWNER_ID);
+    expect(owner?.partition).toEqual({
+      selectedRows: mixedRows,
+      applicableRows: [mixedRows[1]],
+      inapplicableRows: [mixedRows[0]],
+    });
+    expect(owner?.supportedIds).toEqual([DOCUMENT_ID]);
 
+    await expect(owner?.execute(OWNER_ID)).resolves.toEqual({
+      results: [batchItemApplied(DOCUMENT_ID)],
+      transactionIds: ["document-owner-transaction"],
+    });
+    expect(post).toHaveBeenCalledTimes(1);
     expect(post).toHaveBeenCalledWith(
       BatchMutationRoute.DocumentsUpdateAssignee,
       { documentIds: [DOCUMENT_ID], assigneeId: OWNER_ID }
     );
-    expect(post).toHaveBeenCalledWith(
-      `${BatchMutationRoute.AgentSessionsAssign}/v2`,
-      {
-        sessionIds: [SESSION_ID],
-        field: AgentSessionBulkAssignField.Owner,
-        value: OWNER_ID,
-      }
-    );
-    expect(result).toEqual({
-      results: [
-        batchItemApplied(SESSION_ID),
-        batchItemFailed(DOCUMENT_ID, BatchItemFailureCode.ArtifactsNotFound),
-      ],
-      transactionIds: ["document-transaction", "session-transaction"],
-    });
   });
 
-  it("keeps fulfilled results and receipts when a sibling route rejects", async () => {
-    const post = vi.fn((route: string) => {
-      if (route === BatchMutationRoute.DocumentsUpdateAssignee) {
-        return Promise.resolve({
-          results: [batchItemApplied(DOCUMENT_ID)],
-          transactionId: "document-transaction",
-        });
-      }
-      return Promise.reject(new Error("session route unavailable"));
-    });
+  it("offers no owner action for a Session-only selection, so no owner write can be posted", () => {
+    const post = vi.fn();
+    const rows: ArtifactBulkRow[] = [
+      { id: SESSION_ID, kind: ArtifactBulkKind.Session },
+    ];
+    const entries = createArtifactBulkActionRegistry({ rows, host: { post } });
+    expect(
+      entries.some((entry) => entry.id === ArtifactBulkAction.ChangeOwner)
+    ).toBe(false);
+    expect(post).not.toHaveBeenCalled();
+  });
 
-    await expect(
-      executeSharedArtifactBulkAction(
-        { post },
-        ArtifactBulkAction.ChangeOwner,
-        mixedRows,
-        OWNER_ID
-      )
-    ).resolves.toEqual({
-      results: [
-        batchItemFailed(SESSION_ID, BatchItemFailureCode.OutcomeUnknown),
-        batchItemApplied(DOCUMENT_ID),
-      ],
-      transactionIds: ["document-transaction"],
+  it("offers no owner action when no selected row can take it, even beside a Branch", () => {
+    const rows: ArtifactBulkRow[] = [
+      { id: SESSION_ID, kind: ArtifactBulkKind.Session },
+      { id: BRANCH_ID, kind: ArtifactBulkKind.Branch },
+    ];
+    const entries = createArtifactBulkActionRegistry({
+      rows,
+      host: {
+        post: vi.fn(),
+        pageKinds: [
+          ArtifactBulkKind.Document,
+          ArtifactBulkKind.Branch,
+          ArtifactBulkKind.Session,
+        ],
+      },
     });
+    expect(
+      entries.some((entry) => entry.id === ArtifactBulkAction.ChangeOwner)
+    ).toBe(false);
   });
 });

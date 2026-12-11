@@ -1,37 +1,16 @@
 import { DesktopDeviceSessionStatus } from "@repo/api/src/types/onboarding";
 import type { DesktopDeviceSessionDetails } from "../types";
 
-/**
- * The states the Desktop-first browser approval page can render (FEA-2218).
- *
- * `OrgRequired` is produced by the bare (no-org-slug) route rather than by
- * {@link deriveDesktopConnectState} — a signed-in user with no active org never
- * reaches the org-scoped approval page, so it is surfaced where that gap is
- * detected. The remaining kinds are derived from the pending-session detail and
- * the outcome of an approve/deny action, so they can be unit-tested without
- * React. `SessionExpired`, `AlreadyUsed`, `Denied`, and `Forbidden` are the
- * spec's typed failure states; `OrgRequired` is the fifth.
- */
 export const DesktopConnectStateKind = {
-  /** No verification code entered/derived yet. */
   Idle: "idle",
-  /** Loading the pending-session detail. */
   Loading: "loading",
-  /** Live pending session: show approve/deny. */
   Pending: "pending",
-  /** Approved in this browser; show return-to-desktop completion. */
   ApprovedComplete: "approved_complete",
-  /** Signed in but no internal org resolved (set by the bare route). */
   OrgRequired: "org_required",
-  /** Pending session TTL elapsed. */
   SessionExpired: "session_expired",
-  /** Pending session was already approved/consumed. */
   AlreadyUsed: "already_used",
-  /** Request was denied. */
   Denied: "denied",
-  /** This user/org may not approve this session. */
   Forbidden: "forbidden",
-  /** No session matched the code (unknown/cleaned up). */
   NotFound: "not_found",
 } as const;
 export type DesktopConnectStateKind =
@@ -42,7 +21,6 @@ export type DesktopConnectState = {
   detail?: DesktopDeviceSessionDetails | null;
 };
 
-/** Outcome of the most recent approve/deny mutation, if any. */
 export type DesktopConnectActionOutcome =
   | { kind: "approved" }
   | { kind: "denied" }
@@ -51,27 +29,17 @@ export type DesktopConnectActionOutcome =
   | undefined;
 
 export type DeriveDesktopConnectStateInput = {
-  /** Whether a verification code is present (query enabled). */
   hasCode: boolean;
   isLoading: boolean;
   detail?: DesktopDeviceSessionDetails | null;
-  /** Detail-query error, if the lookup failed. */
   detailError?: { status?: number } | null;
   actionOutcome?: DesktopConnectActionOutcome;
-  /** Injectable clock for deterministic tests; defaults to `Date.now()`. */
   now?: number;
 };
 
 const FORBIDDEN_STATUS = 403;
 const NOT_FOUND_STATUS = 404;
 
-/**
- * Whether an approve/deny action error of this HTTP status renders a dedicated
- * failure state (`Forbidden` for 403, `SessionExpired`/`AlreadyUsed` for 404)
- * rather than leaving the request retryable. The approval page suppresses the
- * shared default-error toast, so it uses this to decide when a transient error
- * still needs an explicit toast instead.
- */
 export function actionErrorRendersState(status: number): boolean {
   return status === FORBIDDEN_STATUS || status === NOT_FOUND_STATUS;
 }
@@ -86,15 +54,6 @@ function isExpired(
   return new Date(detail.expiresAt).getTime() <= now;
 }
 
-/**
- * Pure reducer from the approval page's data + last action to a render state.
- *
- * A just-completed action takes precedence over the (possibly stale) detail:
- * an approve/deny success is terminal, and an approve error maps a 403 to
- * `Forbidden` and a 404 to `SessionExpired`/`AlreadyUsed` depending on whether
- * the locally known expiry has passed. Other action errors fall through to the
- * detail-derived state so the user can retry a transient failure.
- */
 export function deriveDesktopConnectState(
   input: DeriveDesktopConnectStateInput
 ): DesktopConnectState {
@@ -154,8 +113,6 @@ function stateFromActionOutcome(
       detail,
     };
   }
-  // Transient/unknown action error: defer to the detail-derived state so the
-  // pending session can be retried.
   return null;
 }
 
@@ -234,7 +191,6 @@ const STATE_COPY: Record<DesktopConnectStateKind, DesktopConnectStateCopy> = {
   },
 };
 
-/** Actionable title + description for a given approval-page state. */
 export function getDesktopConnectStateCopy(
   kind: DesktopConnectStateKind
 ): DesktopConnectStateCopy {

@@ -2,18 +2,6 @@ import type { Meta, StoryObj } from "@storybook/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FoundationsPage, TokenSection } from "./token-table";
 
-/**
- * The named animations `globals.css` publishes through `@theme inline`. Each
- * value is the full CSS `animation` shorthand, which is why the previews below
- * can apply `var(--<token>)` directly rather than restating a duration and an
- * easing that would immediately start drifting.
- */
-// The accordion pair (`animate-accordion-down` / `animate-accordion-up`) is
-// deliberately not in this list — it gets its own combined row,
-// `AccordionRow` below, rather than two near-identical rows here. Each was a
-// full row with its own copy of the same toggle, showing only the half the
-// button was currently labelled for; the other half was one press away and
-// never visibly different.
 const ANIMATION_TOKENS = [
   {
     note: "Progress with no known total. A sheen that crosses the track and loops until the work finishes.",
@@ -32,14 +20,6 @@ const ANIMATION_TOKENS = [
   },
 ] as const;
 
-/**
- * The durations this system actually reaches for, shortest to longest.
- *
- * These are Tailwind's scale rather than custom tokens: the system publishes no
- * `--duration-*` of its own, so a component writes `duration-200` directly. The
- * list is the subset in real use, not the whole scale, so the page shows the
- * vocabulary someone should pick from instead of every value that would parse.
- */
 const DURATIONS = [
   {
     utility: "duration-100",
@@ -63,10 +43,6 @@ const DURATIONS = [
   },
 ] as const;
 
-/**
- * The four easings, and what each one communicates. An easing is not decoration:
- * it says whether a thing is arriving, leaving, or being dragged.
- */
 const EASINGS = [
   {
     utility: "ease-linear",
@@ -86,16 +62,9 @@ const EASINGS = [
   },
 ] as const;
 
-/** Hoisted per useTopLevelRegex: this runs once per easing row per render. */
 const CUBIC_BEZIER =
   /cubic-bezier\(([\d.-]+),\s*([\d.-]+),\s*([\d.-]+),\s*([\d.-]+)\)/;
 
-/**
- * Reads the viewer's own motion preference, so this page can say which branch
- * they are actually seeing rather than describing both and leaving them to
- * guess. Matches how the components decide: Tailwind's `motion-safe:` and
- * `motion-reduce:` variants compile to this same media query.
- */
 function usePrefersReducedMotion(): boolean {
   const [reduced, setReduced] = useState(false);
 
@@ -110,16 +79,6 @@ function usePrefersReducedMotion(): boolean {
   return reduced;
 }
 
-/**
- * Reads one computed property back off a real element, so a row prints the
- * value the browser resolved rather than a number typed into this file.
- *
- * Same contract as `useResolvedTokens` next door and for the same reason: a
- * utility that gets renamed or dropped shows up here as "not set" instead of as
- * a stale readout that quietly lies. Under jsdom, where the stylesheet is not
- * loaded, every read comes back empty and the rows print "not set" rather than
- * throwing, which is what keeps this page mountable in the story sweep.
- */
 function useComputedValue(
   ref: React.RefObject<HTMLElement | null>,
   property: string
@@ -137,8 +96,6 @@ function useComputedValue(
 
     read();
 
-    // The theme decorator swaps a class on <html> without remounting, so watch
-    // for it the same way the token table does.
     const observer = new MutationObserver(read);
     observer.observe(document.documentElement, {
       attributeFilter: ["class"],
@@ -150,20 +107,6 @@ function useComputedValue(
   return value;
 }
 
-/**
- * Replaying is the whole point of this page. A still frame of a transition
- * tells you nothing, and a loop gives you no start to watch, so every demo
- * below moves only when someone asks it to and they all move together: the
- * comparison between two durations is only legible if they start on the
- * same tick.
- *
- * Replay RESETS and then runs. An earlier version sent the squares home on a
- * timer, which meant every click played the motion twice, forwards and then
- * backwards, and the return leg was the one still moving when you looked. The
- * reset now happens on the click and is instant: `resetting` switches the
- * transition off for one frame, so the squares jump to the start rather than
- * gliding there, and they stay at the finish afterwards until you ask again.
- */
 function useReplay(): readonly [boolean, boolean, () => void] {
   const [on, setOn] = useState(false);
   const [resetting, setResetting] = useState(false);
@@ -171,9 +114,6 @@ function useReplay(): readonly [boolean, boolean, () => void] {
   const replay = useCallback(() => {
     setResetting(true);
     setOn(false);
-    // Two frames: one for the browser to paint the start position with the
-    // transition suppressed, the next to turn it back on and move. Doing both
-    // in a single tick is coalesced and nothing animates at all.
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
         setResetting(false);
@@ -185,21 +125,6 @@ function useReplay(): readonly [boolean, boolean, () => void] {
   return [on, resetting, replay] as const;
 }
 
-/**
- * Plays a demo when it scrolls into view, and again whenever it comes back.
- *
- * These sections sit below the fold, so without this you had to find a button
- * before the page would show you anything. Scrolling to a demo is already the
- * gesture that says "show me this one".
- *
- * Does nothing when the viewer asked for reduced motion. This is the page that
- * documents that preference, so it is the last place that should ignore it: the
- * Replay button still works there, because pressing it is an explicit request
- * rather than something the page decided to do at them.
- *
- * `IntersectionObserver` is guarded because the story sweep mounts this page in
- * jsdom, which has no implementation of it.
- */
 function useReplayOnView(replay: () => void, enabled: boolean) {
   const ref = useRef<HTMLDivElement>(null);
 
@@ -217,8 +142,6 @@ function useReplayOnView(replay: () => void, enabled: boolean) {
           }
         }
       },
-      // Enough of the panel on screen that the rows are actually being looked
-      // at, rather than firing off the first pixel and finishing above the fold.
       { threshold: 0.3 }
     );
 
@@ -241,7 +164,6 @@ function ReplayButton({ onClick }: Readonly<{ onClick: () => void }>) {
   );
 }
 
-/** One bar that travels its track, carrying the utility under test. */
 function TravelRow({
   className,
   label,
@@ -275,9 +197,6 @@ function TravelRow({
           <div
             className={`size-6 rounded-sm bg-primary transition-transform ${resetting ? "!duration-0" : ""} ${className}`}
             ref={ref}
-            // 16rem is the track's inner width (18rem, less the 0.5rem of
-            // padding) minus the square's own 1.5rem, so "on" is the far edge
-            // rather than a number picked to look about right.
             style={{
               transform: on ? "translateX(16rem)" : "translateX(0)",
             }}
@@ -289,15 +208,6 @@ function TravelRow({
   );
 }
 
-/**
- * A hidden element carrying the utility, purely so the row can print the value
- * the browser resolved for it.
- *
- * Separate from the preview because the two want different things. The
- * accordion preview swaps between the opening and closing utility as you drive
- * it, so it is the wrong place to ask "what does THIS row's token resolve to".
- * The probe holds one class and never changes.
- */
 function TokenProbe({
   probeRef,
   token,
@@ -310,19 +220,6 @@ function TokenProbe({
   );
 }
 
-/**
- * The accordion pair, driven the way the product drives it.
- *
- * `accordion-down` and `accordion-up` are two halves of one component: Radix
- * runs the first on `data-state=open` and the second on `data-state=closed`.
- * Showing them as two separate one-shots to replay meant the closing row was a
- * collapsed panel with nothing in it, and a button that said "Replay" without
- * saying what it would do. A trigger labelled for the state it moves to shows
- * both halves and needs no explaining.
- *
- * Before the first press the height is set inline rather than animated, so the
- * panel opens on the press instead of animating itself on mount.
- */
 function AccordionPreview({
   open,
   touched,
@@ -332,16 +229,10 @@ function AccordionPreview({
   return (
     <div
       className="w-44 shrink-0 overflow-hidden rounded-md border bg-muted"
-      // The height Radix measures onto the content at runtime. Without it
-      // `var(--radix-accordion-content-height)` is invalid and the keyframe
-      // has nowhere to travel to.
       style={
         { "--radix-accordion-content-height": "3.5rem" } as React.CSSProperties
       }
     >
-      {/* `forwards` so the end state stays on screen. The tokens carry no fill
-          mode because the product unmounts the element instead, which a preview
-          cannot do and still show you the result. */}
       <div
         className={`overflow-hidden [animation-fill-mode:forwards] ${touched ? running : ""}`}
         data-state={open ? "open" : "closed"}
@@ -355,19 +246,6 @@ function AccordionPreview({
   );
 }
 
-/**
- * These previews run the real utility, so they owe the real utility's
- * reduced-motion contract: every consumer in the product applies these
- * infinite tokens behind `motion-safe:`, and a page documenting them must not
- * be the one surface that keeps looping on a reduce-motion system.
- *
- * `status-pulse-ring` additionally gets the static ring its production
- * consumer falls back to, because the ring IS the mark — dropping the
- * animation without it would leave nothing to look at. And its keyframe
- * paints the shadow in `currentColor`, so the carrier sets `text-primary`
- * alongside `bg-primary`; without it the ring inherits the Docs page
- * foreground instead of the colour the preview is showing.
- */
 function AnimationPreview({
   kind,
   token,
@@ -375,8 +253,6 @@ function AnimationPreview({
   if (kind === "track") {
     return (
       <div className="h-2 w-44 shrink-0 overflow-hidden rounded-full bg-muted">
-        {/* A third of the track, the same proportion `Progress` uses, so the
-            sheen reads as a sheen rather than as a filled bar. */}
         <div
           className={`h-full w-1/3 rounded-full bg-primary text-primary motion-safe:${token}`}
         />
@@ -396,14 +272,6 @@ function AnimationPreview({
   );
 }
 
-/**
- * The accordion pair's combined row: both tokens' readouts, one note
- * covering both directions, one toggle. `AccordionPreview` already runs
- * whichever half `open` currently points at, so a single press-to-toggle
- * button was always enough to show both animations — the two-row split this
- * replaces just meant seeing each half required knowing to click the OTHER
- * row's button too.
- */
 function AccordionRow() {
   const downProbe = useRef<HTMLSpanElement>(null);
   const upProbe = useRef<HTMLSpanElement>(null);
@@ -438,13 +306,7 @@ function AccordionRow() {
       <TokenProbe probeRef={downProbe} token="animate-accordion-down" />
       <TokenProbe probeRef={upProbe} token="animate-accordion-up" />
       <div className="flex shrink-0 items-center gap-3">
-        {/* Runs the real utility. If the declaration changes in globals.css,
-            this preview changes with it and the values above change too. */}
         <AccordionPreview open={open} touched={touched} />
-        {/* Box first, button after it — matches every other row's trailing
-            edge (the preview/swatch is what lines up down the right side of
-            the table; a leading button here would push this row's box out
-            of line with the rest). */}
         <button
           aria-expanded={open}
           className="rounded-md border bg-card px-3 py-1.5 font-medium text-xs transition-colors duration-150 hover:bg-muted"
@@ -461,18 +323,6 @@ function AccordionRow() {
   );
 }
 
-/**
- * One named animation: the value the browser resolved, and a preview running
- * the real utility.
- *
- * The readout comes off an element carrying the utility rather than off
- * `:root`. These tokens are published through `@theme inline`, which inlines
- * each value into its utility instead of emitting a custom property, so asking
- * the root for `--animate-accordion-down` returns nothing even though the
- * declaration is sitting in globals.css. Reading the element answers the
- * question someone actually has: what does a component get when it writes this
- * class.
- */
 function AnimationRow({
   kind,
   note,
@@ -495,8 +345,6 @@ function AnimationRow({
         <p className="text-muted-foreground text-xs">{note}</p>
       </div>
       <TokenProbe probeRef={probe} token={token} />
-      {/* Runs the real utility. If the declaration changes in globals.css,
-          this preview changes with it and the value beside it changes too. */}
       <AnimationPreview kind={kind} token={token} />
     </div>
   );
@@ -542,12 +390,6 @@ const DurationPanel = () => {
   );
 };
 
-/**
- * Draws the easing curve from the value the browser resolved, rather than from
- * a hand-copied control point, so the picture cannot disagree with the motion
- * next to it. A keyword the browser reports as-is (`linear`) has no control
- * points to parse and falls back to the straight line it describes.
- */
 function EasingCurve({ timing }: Readonly<{ timing: string }>) {
   const match = timing.match(CUBIC_BEZIER);
   const [x1, y1, x2, y2] = match
@@ -607,9 +449,6 @@ function EasingRow({
           <div
             className={`size-6 rounded-sm bg-primary transition-transform ${resetting ? "!duration-0" : "duration-500"} ${utility}`}
             ref={ref}
-            // 16rem is the track's inner width (18rem, less the 0.5rem of
-            // padding) minus the square's own 1.5rem, so "on" is the far edge
-            // rather than a number picked to look about right.
             style={{
               transform: on ? "translateX(16rem)" : "translateX(0)",
             }}
@@ -651,11 +490,6 @@ const EasingPanel = () => {
   );
 };
 
-/**
- * What a transition is allowed to animate. The property matters as much as the
- * duration: `transition-all` is the one to avoid, because it also animates
- * layout properties and turns a cheap repaint into a reflow on every frame.
- */
 const TransitionDemo = () => (
   <div className="grid gap-3 sm:grid-cols-3">
     <div className="space-y-2 rounded-lg border bg-card p-4">
@@ -791,21 +625,6 @@ const MotionPage = () => (
   </FoundationsPage>
 );
 
-/**
- * Every named animation and the reduced motion behaviour it maps to, so you
- * reach for a token instead of picking your own duration and easing.
- *
- * One of the five pages storybook-governance.md's Foundations section names
- * as [In force] ("Colors, Typography, Spacing, Radius & Elevation, Motion").
- * Titled "Foundations/Motion" rather than under the existing Design System
- * category map: it documents tokens, not a component, so it has no
- * `sourcePath` to catalog against — its expected title is pinned in
- * `uncatalogedExpectedTitles` in validate-story-titles.mjs instead of being
- * threaded through `designSystemCategoriesById`. "Foundations" as the
- * permanent top-level name, and where Colors/Typography/Spacing/Radius &
- * Elevation live alongside it, is settled — see TAXONOMY.md's "The four
- * levels".
- */
 const meta = {
   title: "Foundations v1.0/Motion",
   tags: ["deprecated"],

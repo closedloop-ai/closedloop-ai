@@ -52,7 +52,6 @@ describe("button clicks through the desktop analytics pipeline", () => {
     ["#/branches/private-id", Page.BranchDetail, undefined],
     ["#/settings?panel=security", Page.Settings, undefined],
     ["#/analytics", Page.Insights, undefined],
-    ["#/packs/private-id", Page.PackDetail, undefined],
     ...[...DATA_SYNC_LEVELS, UnknownSyncChoice, null].map(
       (choice) => ["#/settings", Page.Settings, choice] as const
     ),

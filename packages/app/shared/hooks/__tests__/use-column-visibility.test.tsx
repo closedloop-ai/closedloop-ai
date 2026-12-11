@@ -18,7 +18,6 @@ describe("useColumnVisibility column order (FEA-4165)", () => {
         storageKey: STORAGE_KEY,
         orderStorageKey: ORDER_KEY,
         columns: COLUMNS,
-        // All three visible so the reordered subset is the whole set.
         defaults: {
           [DocumentColumn.Type]: true,
           [DocumentColumn.Assignee]: true,
@@ -33,7 +32,6 @@ describe("useColumnVisibility column order (FEA-4165)", () => {
       DocumentColumn.Priority,
     ]);
 
-    // Move Priority to the front.
     act(() => {
       result.current.reorderColumns([
         DocumentColumn.Priority,
@@ -47,7 +45,6 @@ describe("useColumnVisibility column order (FEA-4165)", () => {
       DocumentColumn.Type,
       DocumentColumn.Assignee,
     ]);
-    // Persisted under the dedicated order key, not the visibility key.
     expect(JSON.parse(localStorage.getItem(ORDER_KEY) ?? "[]")).toEqual([
       DocumentColumn.Priority,
       DocumentColumn.Type,
@@ -93,7 +90,6 @@ describe("useColumnVisibility column order (FEA-4165)", () => {
         columns: COLUMNS,
         defaults: {
           [DocumentColumn.Type]: true,
-          // Assignee hidden — it is not in the header's visible subset.
           [DocumentColumn.Assignee]: false,
           [DocumentColumn.Priority]: true,
         },
@@ -105,7 +101,6 @@ describe("useColumnVisibility column order (FEA-4165)", () => {
       DocumentColumn.Priority,
     ]);
 
-    // Header only knows Type + Priority; user swaps them.
     act(() => {
       result.current.reorderColumns([
         DocumentColumn.Priority,
@@ -117,8 +112,6 @@ describe("useColumnVisibility column order (FEA-4165)", () => {
       DocumentColumn.Priority,
       DocumentColumn.Type,
     ]);
-    // Hidden Assignee keeps its middle slot in the persisted full order, so
-    // re-showing it later lands it back between the two.
     expect(JSON.parse(localStorage.getItem(ORDER_KEY) ?? "[]")).toEqual([
       DocumentColumn.Priority,
       DocumentColumn.Assignee,
@@ -127,8 +120,6 @@ describe("useColumnVisibility column order (FEA-4165)", () => {
   });
 
   it("preserves a moved-then-hidden column's slot across a later reorder", () => {
-    // Persisted order deviates from canonical (Assignee was moved to the front)
-    // and Assignee is hidden, so it is not in the header's visible subset.
     localStorage.setItem(
       ORDER_KEY,
       JSON.stringify([
@@ -151,7 +142,6 @@ describe("useColumnVisibility column order (FEA-4165)", () => {
       })
     );
 
-    // Header sees only Type + Priority (in the persisted order); user swaps.
     act(() => {
       result.current.reorderColumns([
         DocumentColumn.Priority,
@@ -159,8 +149,6 @@ describe("useColumnVisibility column order (FEA-4165)", () => {
       ]);
     });
 
-    // Hidden Assignee keeps its user-moved front slot rather than snapping back
-    // to its canonical middle position.
     expect(JSON.parse(localStorage.getItem(ORDER_KEY) ?? "[]")).toEqual([
       DocumentColumn.Assignee,
       DocumentColumn.Priority,
@@ -187,8 +175,6 @@ describe("useColumnVisibility column order (FEA-4165)", () => {
       })
     );
 
-    // Priority pulled to the front; the unknown id is ignored; the remaining
-    // known columns keep their natural order at the end.
     expect(result.current.visibleColumns).toEqual([
       DocumentColumn.Priority,
       DocumentColumn.Type,
@@ -217,14 +203,11 @@ describe("useColumnVisibility column order (FEA-4165)", () => {
       ]);
     });
 
-    // No orderStorageKey ⇒ reorder is a no-op; columns stay canonical.
     expect(result.current.visibleColumns).toEqual([
       DocumentColumn.Type,
       DocumentColumn.Assignee,
       DocumentColumn.Priority,
     ]);
-    // The disabled-order reader must not deserialize the visibility record: the
-    // visibility key still holds the record object, never an order array.
     const storedVisibility = JSON.parse(
       localStorage.getItem(STORAGE_KEY) ?? "{}"
     );
@@ -254,8 +237,6 @@ describe("useColumnVisibility column order (FEA-4165)", () => {
         })
       );
 
-      // A malformed record must not throw during render; the order degrades to
-      // the table's canonical column order.
       expect(result.current.visibleColumns).toEqual([
         DocumentColumn.Type,
         DocumentColumn.Assignee,
@@ -265,7 +246,6 @@ describe("useColumnVisibility column order (FEA-4165)", () => {
   );
 
   it("backfills a column the stored visibility record predates instead of hiding it", () => {
-    // A legacy record written before Priority existed omits that key entirely.
     localStorage.setItem(
       STORAGE_KEY,
       JSON.stringify({
@@ -286,8 +266,6 @@ describe("useColumnVisibility column order (FEA-4165)", () => {
       })
     );
 
-    // Priority is absent from the partial stored record but defaults to visible,
-    // so the truthy visibility filter must still show it (not silently drop it).
     expect(result.current.visibleColumns).toContain(DocumentColumn.Priority);
     expect(result.current.visibleColumns).toEqual([
       DocumentColumn.Type,
@@ -330,13 +308,6 @@ describe("useColumnVisibility column order (FEA-4165)", () => {
   });
 });
 
-/**
- * ISS-8533. This hook holds TWO adjacent `useLocalStorageState` calls: the visibility
- * RECORD and the column ORDER. The order read has always coerced downstream; the
- * record read was the unguarded one, and it is the record that is returned RAW to
- * callers as well as merged — so a malformed value reaches `!prev[column]` here and
- * `userVisibility[c] !== false` in the projects tables.
- */
 describe("useColumnVisibility malformed persisted visibility (ISS-8533)", () => {
   it("RED: a stored null does not throw, and toggling still works", () => {
     localStorage.setItem(STORAGE_KEY, "null");
@@ -345,7 +316,6 @@ describe("useColumnVisibility malformed persisted visibility (ISS-8533)", () => 
       useColumnVisibility({ storageKey: STORAGE_KEY, columns: COLUMNS })
     );
 
-    // Pre-fix `userVisibility` is null and `!prev[column]` throws on toggle.
     expect(() =>
       act(() => {
         result.current.toggleColumn(DocumentColumn.Priority);
@@ -354,9 +324,6 @@ describe("useColumnVisibility malformed persisted visibility (ISS-8533)", () => 
   });
 
   it("PIN: a legitimately PARTIAL record survives untouched", () => {
-    // The constraint. A record written before a column existed omits that key, and
-    // the merge backfills it — so a whole-record rejection here would silently reset
-    // preferences the user really set. "Partial" is about KEYS, not corruption.
     localStorage.setItem(
       STORAGE_KEY,
       JSON.stringify({ [DocumentColumn.Priority]: false })
@@ -374,9 +341,6 @@ describe("useColumnVisibility malformed persisted visibility (ISS-8533)", () => 
   });
 
   it("RED: ONE non-boolean member rejects the WHOLE record, not just that key", () => {
-    // Member-wise filtering would leave the key absent from the raw record handed to
-    // the column menu while the backfilled copy still SHOWS the column — an
-    // unchecked switch for a visible column. Wholesale keeps the two agreeing.
     localStorage.setItem(
       STORAGE_KEY,
       JSON.stringify({

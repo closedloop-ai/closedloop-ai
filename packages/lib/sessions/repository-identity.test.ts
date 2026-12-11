@@ -3,10 +3,6 @@ import { normalizeRepositoryIdentity } from "./repository-identity.ts";
 
 describe("normalizeRepositoryIdentity (ISS-4996)", () => {
   it("preserves the stored spelling verbatim, trimming only", () => {
-    // The Repository facet groups on the STORED value, so a normalizer that
-    // lowercased or rewrote it would put the label out of sync with the option
-    // it sits under. (`normalizeRepoFullName` in packages/api/src/types/branch.ts
-    // is the artifact-KEY normalizer and DOES lowercase — different lane.)
     expect(normalizeRepositoryIdentity("Owner/Repo.js")).toBe("Owner/Repo.js");
     expect(normalizeRepositoryIdentity("  closedloop-ai/closedloop-ai  ")).toBe(
       "closedloop-ai/closedloop-ai"
@@ -30,12 +26,6 @@ describe("normalizeRepositoryIdentity (ISS-4996)", () => {
     expect(normalizeRepositoryIdentity(value)).toBe(null);
   });
 
-  // `resolveRepoFullName` (apps/desktop/src/server/operations/git-helpers.ts)
-  // captures the one-slash tail of ANY origin remote — no host check, no
-  // character class — so these all resolve and persist for real users. An
-  // `owner/repo` char-class guard here would reject a repository that genuinely
-  // resolved, AND disagree with the Repository facet, which still offers the
-  // stored value.
   it.each([
     ["a local-path remote", "my projects/repo"],
     ["a gitolite remote", "~user/repo"],

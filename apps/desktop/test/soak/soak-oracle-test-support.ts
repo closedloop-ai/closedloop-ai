@@ -1,21 +1,3 @@
-/**
- * @file soak-oracle-test-support.ts
- * @description Shared fixtures and drivers for the soak-oracle assertion
- * suites (`soak-oracle-content-assertions.test.ts`,
- * `soak-oracle-page-read-assertions.test.ts`).
- *
- * Extracted when the single suite outgrew the repo's 1,000-line file ceiling.
- * The two suites cover different oracles — what the cloud RETAINED of a payload
- * versus how a page read is GRADED — but they score through the same
- * `buildCycleRecord` entry point, so their fixtures belong in one module rather
- * than being copied into each.
- *
- * Fixtures here are contract-valid by DEFAULT. `sessionFixture` carries every
- * field the ingest schema requires, so a case that wants a violation must
- * remove one explicitly; a fixture that was quietly invalid would make every
- * suite fail for a reason it is not about.
- */
-
 import { AGENT_SESSION_SYNC_SCHEMA_VERSION } from "@repo/api/src/types/agent-session";
 import type { MockCloudServer, MockCloudStats } from "./mock-cloud-server";
 import type { ReadBackEntry, RelationCounts } from "./soak-cloud-content";
@@ -37,11 +19,6 @@ import type {
 
 export const COMPUTE_TARGET_ID = "00000000-0000-4000-8000-000000000000";
 
-/**
- * The relation arrays production's ingest schema declares without
- * `.optional()`/`.nullish()`. Absence is a producer regression; emptiness is
- * not — every case below is driven in both directions for each of them.
- */
 export const REQUIRED_RELATIONS = [
   "agents",
   "events",
@@ -59,8 +36,6 @@ export function sessionFixture(overrides: TestSession = {}): TestSession {
     dataRevision: 1,
     events: [{ id: "e1" }, { id: "e2" }],
     agents: [{ id: "a1" }],
-    // Contract-valid by default: this is required upstream, so a fixture
-    // omitting it would make every case here a required-relation violation.
     tokenUsageByModel: [],
     tokenEvents: [],
     metadata: { harness: "claude" },
@@ -68,12 +43,6 @@ export function sessionFixture(overrides: TestSession = {}): TestSession {
   };
 }
 
-/**
- * POST a batch body verbatim. Used by the cases that must control the ENVELOPE
- * — most importantly one that omits `schemaVersion` entirely, which `postBatch`
- * cannot express. Returns the status so tolerance (accept-and-record) is
- * asserted rather than assumed.
- */
 export async function postRawBatch(
   mock: MockCloudServer,
   body: Record<string, unknown>
@@ -139,14 +108,6 @@ export function statsFixture(
     deliveriesBySession: Object.fromEntries(
       syncedSessionIds.map((id) => [id, 1])
     ),
-    // ISS-6101: the fixture declares no revisions, so each session is delivered
-    // once at the absent-revision key — mirroring what `recordDelivery` writes
-    // for a payload carrying no `dataRevision`. One delivery each is clean under
-    // both the session-level and the (session, revision) duplicate oracles.
-    // ISS-6101: the fixture declares no revisions of its own, so each session is
-    // delivered once at a single real revision. It must be a REAL one (integer
-    // >= 1): an absent revision is not scored on this axis at all, so keying the
-    // baseline at "null" would leave the duplicate oracle with nothing to see.
     deliveriesBySessionRevision: Object.fromEntries(
       syncedSessionIds.map((id) => [`${id}#1`, 1])
     ),
@@ -206,11 +167,6 @@ export function readBackEntry(
   };
 }
 
-/**
- * Score one cycle from injected state. `buildCycleRecord` reads
- * `context.mock.stats()`, so the mock is stubbed down to that one accessor
- * rather than starting a server for the pure-scoring cases.
- */
 export function buildRecord(input: {
   stats: MockCloudStats;
   readBack: Parameters<typeof buildCycleRecord>[2]["readBack"];
@@ -278,7 +234,6 @@ export function buildRecord(input: {
   });
 }
 
-/** Score a record straight off a live mock's retained content. */
 export function recordFor(
   stats: MockCloudStats,
   options: { readBackFrom: MockCloudServer }
@@ -291,40 +246,16 @@ export function recordFor(
   });
 }
 
-/**
- * ISS-6102 — the fixed instants every page-read race case is arithmetic
- * against. No real clock is read, so nothing built on these is
- * timing-dependent.
- *
- * Shared rather than redeclared: the phase-split suite and the dispatch-
- * coverage suite drive the same `raceReadAgainstDeadline` entry point, and two
- * copies of a read identity and its deadline instant would be free to drift
- * into disagreeing about which read they describe.
- */
 export const READ_STARTED_AT = 1_765_000_000_000;
 export const READ_ID = "page-read-7";
-/** The instant this read's 10s deadline fires at. */
 export const DEADLINE_AT = READ_STARTED_AT + PAGE_READ_DEADLINE_MS;
 export const EXPECTED_DEADLINE = { readId: READ_ID, deadlineAt: DEADLINE_AT };
-/** A renderer call that had settled 1.4s in, long before the deadline. */
 export const SETTLED_EARLY_AT = READ_STARTED_AT + 1400;
-/**
- * The two injected halves of the race: an evaluation that never settles pins
- * the timed-out branch, and a `sleep` that settles immediately fires the
- * deadline without waiting on a real clock.
- */
 export const NEVER = () => new Promise<never>(() => undefined);
 export const IMMEDIATELY = () => Promise.resolve();
 
-/**
- * A page-data payload that grades `ok`: a non-empty page whose total is the
- * population the fixtures establish. Shared by every suite that needs a read to
- * pass grading, so none of them can drift into a literal that grades `short`
- * against the others' expected total.
- */
 export const OK_PAGE_DATA = { list: { items: [{ id: "a" }], total: 2962 } };
 
-/** One timed-out sample, in the shape the runner hands the recorder. */
 export function timeoutSample(
   dispatchMs: number | null,
   timeoutPhase: PageReadTimeoutPhase
@@ -339,11 +270,6 @@ export function timeoutSample(
   };
 }
 
-/**
- * One settled sample that grades `ok`, in the shape the runner hands the
- * recorder. `dispatchMs` is the only axis a case varies, because it is the one
- * the ok-population coverage tally is about.
- */
 export function okSample(dispatchMs: number | null): PageReadSample {
   return {
     result: OK_PAGE_DATA,

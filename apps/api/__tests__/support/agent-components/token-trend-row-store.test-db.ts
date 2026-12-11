@@ -1,19 +1,3 @@
-/**
- * The token-trend row store double, shared by the ISS-6887 ceiling suite and
- * the ISS-9851 keyset-walk suite.
- *
- * Unlike the `token-trend.test.ts` doubles — which return a fixed array
- * whatever is asked of them, and so cannot observe a bound at all — this one
- * EXECUTES the query: the keyset predicate, `where.agentSessionId`, the
- * `orderBy` as requested, and the `take`. That is the whole point: a read that
- * cuts mid-session, or a cursor that resumes in the wrong place, observably
- * returns the wrong rows.
- *
- * Session ids are uuid-shaped because `agentSessionId` is a uuid column and the
- * cursor codec rejects anything else, so a fixture id has to survive a real
- * encode/decode round trip.
- */
-
 import type { vi } from "vitest";
 
 export const ORG = "org-trend-ceiling";
@@ -21,11 +5,6 @@ export const SLUG = "command::build";
 export const MODEL = "claude-opus-4-5";
 export const PINNED_NOW_MS = Date.parse("2026-07-01T00:00:00.000Z");
 
-/**
- * A uuid-shaped session id whose LEXICOGRAPHIC order follows `index` — the same
- * order Postgres gives uuids, so `agentSessionId asc` in a fixture means what it
- * means in the database.
- */
 export function sessionUuid(index: number): string {
   const hex = index.toString(16).padStart(12, "0");
   return `00000000-0000-4000-8000-${hex}`;
@@ -54,11 +33,6 @@ export type UsageRowFixture = {
   };
 };
 
-/**
- * Rows for one session, all sharing its `sessionStartedAt`. `rowId` exists so a
- * tie fixture can give two sessions INTERLEAVING row ids — the only way to make
- * the `agentSessionId` sort key observable.
- */
 export function sessionRows(
   agentSessionId: string,
   startedAt: Date,
@@ -105,26 +79,22 @@ export type FindManyArgs = {
   take?: number;
 };
 
-/** ISS-9851: the boundary session's aggregate, grouped by `componentKey`. */
 export type GroupByArgs = {
   by: ["componentKey"];
   where?: Record<string, unknown>;
   _sum: { invocationCount: true; errorCount: true };
 };
 
-/** ISS-9851: the past-the-boundary existence probe. */
 export type FindFirstArgs = {
   where?: Record<string, unknown>;
   select: { id: true };
 };
 
-/** Every query the store served, in order, tagged by the method that asked. */
 export type StoreCall =
   | { method: "findMany"; args: FindManyArgs }
   | { method: "groupBy"; args: GroupByArgs }
   | { method: "findFirst"; args: FindFirstArgs };
 
-/** The value one `orderBy` term reads off a row, as a comparable string. */
 function orderKeyOf(row: UsageRowFixture, term: OrderByTerm): string {
   if ("session" in term) {
     return String(row.session.sessionStartedAt.getTime()).padStart(20, "0");
@@ -135,11 +105,6 @@ function orderKeyOf(row: UsageRowFixture, term: OrderByTerm): string {
   return row.id;
 }
 
-/**
- * Byte order, not locale order: Postgres compares uuid and text this way, and
- * the keyset `gt` in the same query has to agree with the sort that produced
- * the cursor.
- */
 function compareText(a: string, b: string): number {
   if (a < b) {
     return -1;
@@ -150,7 +115,6 @@ function compareText(a: string, b: string): number {
   return 0;
 }
 
-/** The direction one `orderBy` term declares. */
 function orderDirOf(term: OrderByTerm): number {
   const dir =
     "session" in term ? term.session.sessionStartedAt : Object.values(term)[0];
@@ -193,12 +157,6 @@ function matchesSession(row: UsageRowFixture, clause: unknown): boolean {
   return matchesDate(row.session.sessionStartedAt, startedAt);
 }
 
-/**
- * The subset of the read's `where` this store executes: `AND`, `OR`,
- * `agentSessionId` (equality and the keyset `gt`), and the session's
- * `sessionStartedAt` bounds. Identity and org predicates are left to the
- * fixture, exactly as the pre-ISS-9851 double did.
- */
 export function matchesWhere(
   row: UsageRowFixture,
   where: Record<string, unknown> | undefined
@@ -239,18 +197,6 @@ export function matchesWhere(
   return true;
 }
 
-/**
- * Install a `withDb` double over `rows`. Returns every query it served, in
- * order, so a test can assert what the boundary aggregate and the
- * past-the-boundary probe actually asked for.
- *
- * The sort is built FROM `args.orderBy` rather than hardcoded: a hardcoded
- * comparator would hand back correctly-ordered rows even if production dropped
- * the `agentSessionId` sort key, which would leave the contiguity half of
- * ISS-6887 with no test that can fail. The `groupBy` SUMS over the matched rows
- * for the same reason: an aggregate that echoed the probe's partial prefix
- * would leave the completion half with no test that can fail either.
- */
 export function installRowStore(
   withDbMock: ReturnType<typeof vi.fn>,
   rows: UsageRowFixture[]
@@ -314,7 +260,6 @@ export function installRowStore(
   return { calls };
 }
 
-/** How many usage rows each session contributes, from the fixture itself. */
 export function rowsPerSession(
   rows: UsageRowFixture[]
 ): Map<string, { count: number; startedMs: number }> {
@@ -338,15 +283,6 @@ export type WalkPage = {
   nextCursor?: string;
 };
 
-/**
- * Every way a keyset walk can be wrong, stated as findings rather than
- * assertions so a test can prove the checker BITES on a bad walk instead of
- * only that it passes on a good one.
- *
- * A session split across two pages shows up twice (`duplicate`); a session
- * summed from part of its rows shows up as `partial`; a session the walk never
- * reached shows up as `missing`.
- */
 export function walkProblems(
   pages: WalkPage[],
   fixture: Map<string, { count: number; startedMs: number }>

@@ -9,14 +9,6 @@ import {
   PERF_POOL_WAIT_FILE_NAME,
 } from "../../lib/perf-pool-wait-sink";
 
-/**
- * ISS-6820 — the API lane's pool-wait tee.
- *
- * The behavior worth pinning is the closed-by-default gate and the fail-open
- * contract: this runs inside a pg pool acquisition, so it must be absent unless
- * a profiling run asked for it and it must never be able to throw out of that
- * acquisition when it is present.
- */
 const COUNTERS = {
   poolMax: 10,
   waitingCount: 6,
@@ -30,6 +22,7 @@ const SAMPLE: PoolTelemetrySample = {
   value: 412,
   saturated: true,
   permitQueued: false,
+  unreachable: false,
   ...COUNTERS,
 };
 
@@ -51,9 +44,6 @@ describe("createPerfPoolWaitSink", () => {
   });
 
   it("refuses a relative directory rather than resolving it against an unknown cwd", () => {
-    // The Next.js server's working directory is not the run directory, so
-    // resolving one would scatter evidence somewhere nobody looks and report
-    // success.
     expect(createPerfPoolWaitSink(".perf/runs/latest")).toBeNull();
   });
 
@@ -107,10 +97,6 @@ describe("createPerfPoolWaitSink", () => {
   });
 
   it("keeps connection counts out of the duration file", () => {
-    // `db_pool_in_use` carries a connection COUNT in `value`. In the duration
-    // file it would be summarized under millisecond columns and — the report
-    // sorting by p95 — could outrank the waits and read as the worst latency in
-    // the lane.
     const sink = createPerfPoolWaitSink(profileDir);
 
     sink?.(SAMPLE);
@@ -139,10 +125,6 @@ describe("createPerfPoolWaitSink", () => {
   });
 
   it("keeps a count-only acquire timeout out of the duration file", () => {
-    // An acquire timeout is emitted as `{count: 1}` with NO `value`, so a
-    // duration analyzer reads it as a malformed line — turning the strongest
-    // evidence that the pool is the constraint into evidence that the capture
-    // is broken.
     const sink = createPerfPoolWaitSink(profileDir);
 
     sink?.({

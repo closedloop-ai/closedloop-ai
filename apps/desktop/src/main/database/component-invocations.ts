@@ -1,12 +1,3 @@
-/**
- * Durable Desktop runtime-component invocation materialization (FEA-3294).
- *
- * The normalized transcript is the authoritative complete set. A session
- * import replaces that set transactionally, but evidence already frozen for a
- * stable external invocation id is monotonic: collector evidence can upgrade
- * an unresolved row and transcript evidence can upgrade collector evidence;
- * neither can be weakened or silently reinterpreted on a later import.
- */
 import {
   AgentComponentInvocationAnchorKind,
   type AgentComponentInvocationCompleteGeneration,
@@ -119,10 +110,6 @@ import {
   toolUseSucceeded,
 } from "./tool-result-outcome.js";
 
-/**
- * Local-only queue identity. Authentication selects the compute target when
- * the sync service drains these rows; persistence never invents cloud ids.
- */
 export type InvocationKind =
   (typeof AgentComponentInvocationKind)[keyof typeof AgentComponentInvocationKind];
 
@@ -132,7 +119,6 @@ type StoredSessionFreshnessRow = {
   data_revision: number;
 };
 
-/** Build the canonical, database-independent complete invocation set. */
 export function deriveAgentComponentInvocationCandidates(
   session: NormalizedSession,
   mainAgentId: string,
@@ -148,11 +134,6 @@ export function deriveAgentComponentInvocationCandidates(
     policy
   );
   const spawned = spawnedSubagentCandidates(context, markdownCandidate);
-  // ISS-4810: the Skill rows this derivation emits are the suppression
-  // population `commandCandidates` correlates slash invocations against, so
-  // build them once and hand over their occurrences rather than re-reading the
-  // raw parser lists (which double-count a skill described by BOTH
-  // `session.skills` and a legacy `Skill` tool_use).
   const skills = skillCandidates(context);
   const candidates = [
     ...toolCandidates(context),
@@ -170,9 +151,6 @@ export function deriveAgentComponentInvocationCandidates(
   candidates.sort(compareCandidates);
   for (const [sequence, candidate] of candidates.entries()) {
     candidate.sequence = sequence;
-    // Harness branch fields describe the session CWD and are not attribution
-    // evidence for worktree flows. The transactional materializer replaces
-    // these nulls only from created session_artifact_links below.
     candidate.gitBranch = null;
     candidate.repositoryFullName = null;
   }
@@ -192,14 +170,6 @@ function toolCandidates(
   );
 }
 
-/**
- * ISS-4810: emits one `shadowOccurrence` per emitted Skill candidate, recorded
- * HERE so the skill-shadow correlation population is the deduped surviving Skill
- * set by construction. It cannot be recovered from the candidates afterwards: a
- * legacy `Skill` tool_use keys its candidate off `normalizedName` (the TOOL
- * identity, e.g. `"Skill"`) while the command it shadows carries the skill's own
- * name.
- */
 function skillCandidates(context: ToolCandidateContext): {
   candidates: AgentComponentInvocationCandidate[];
   shadowOccurrences: SkillShadowSkillOccurrence[];
@@ -222,8 +192,6 @@ function skillCandidates(context: ToolCandidateContext): {
     shadowOccurrences.push({
       bareName: skill.normalizedName ?? skill.name,
       invokedAt: skill.timestamp,
-      // Read back off the emitted candidate so ownership can never drift from
-      // the row it describes: a subagent-invoked skill carries a parent agent.
       subagent: candidate.parentAgentId !== null,
     });
   }
@@ -317,8 +285,6 @@ function appendLegacySkillToolCandidates(
       externalInvocationId
     );
     candidates.push(candidate);
-    // ISS-4810: the skill's OWN identity, not this candidate's componentKey —
-    // a legacy tool_use keys that off `normalizedName` ("Skill").
     shadowOccurrences.push({
       bareName: toolUse.skillName,
       invokedAt: toolUse.timestamp,
@@ -373,26 +339,12 @@ function legacySkillToolCandidate(
   });
 }
 
-/**
- * Replace one session's complete invocation set and queue its exact parts.
- *
- * Returns whether the COMPLETE-set identity changed, so the import pipeline can
- * advance the sync watermark (ISS-5801, whitlockk on #6166): a deriver upgrade can
- * change the invocation set of a session whose synced payload is byte-identical
- * (`sessionDataChanged` false), and without a watermark bump a previously
- * withheld parent stays behind the incremental cursor while this function has
- * queued its children — which then terminally reject with `session_missing`.
- */
 export async function materializeAgentComponentInvocations(
   tx: Prisma.TransactionClient,
   session: NormalizedSession,
   mainAgentId: string,
   now: string,
   harness: Harness,
-  /* ISS-5098: REQUIRED so the row writer REPORTS an agent reference it had to drop
-     (nullUnresolvableAgentReferences) instead of silently losing the attribution;
-     optional would re-open the silent path `insertInvocationRows` forbids (whitlockk,
-     #4355). The only caller passes the required `ImportSessionContext.log`. */
   log: (message: string) => void,
   parsePolicy: ParsePolicy
 ): Promise<{ invocationSetChanged: boolean }> {
@@ -424,10 +376,6 @@ export async function materializeAgentComponentInvocations(
     );
   }
 
-  /* ISS-10720: the harness's own OTel attribution is the LAST word on which
-     source named the component, so it lands after `preserveStrongerEvidence`
-     and before the rows are written — the generation hash computed below then
-     includes it and the stamp reaches the cloud on the ordinary changed path. */
   await stampOtelAttributionOnCandidates(
     tx,
     session.sessionId,
@@ -435,10 +383,6 @@ export async function materializeAgentComponentInvocations(
     now,
     log
   );
-  /* ISS-11238: the code-review findings funnel is attributed from the run
-     envelopes on disk, so it lands after every candidate exists — including the
-     rows the OTel join above may have seated — and before the insert, so the
-     persisted row carries it and the generation hash below includes it. */
   reportFindingsAttribution(
     session.sessionId,
     await stampCodeReviewFindingsOnCandidates(session, candidates),
@@ -453,12 +397,6 @@ export async function materializeAgentComponentInvocations(
   await insertInvocationRows(tx, session.sessionId, candidates, log);
   reportInvocationLineReconciliation(session, candidates, log);
   await relinkInvocationRows(tx, [session.sessionId]);
-  /* ISS-4572: the outbox records the DERIVATION revision of the invocation set
-     (the import's revision), not the session row's transient gate value: the
-     isolated import stamps DATA_REVISION_IMPORT_PENDING at the gate and seals the
-     real revision later, so reading `data_revision` off the row would leak that
-     sentinel into the outbox `data_revision`/`part_hash`/payload, and the seal
-     does not re-derive the outbox (the generation id is revision-independent). */
   await enqueueInvocationGeneration(tx, session.sessionId, now, {
     dataRevision: dataRevisionFor(parsePolicy),
   });
@@ -466,27 +404,16 @@ export async function materializeAgentComponentInvocations(
     tx,
     session.sessionId
   );
-  // Content-hash identity (revision-independent), the same change detector the
-  // stored-row rebuild uses — a byte-identical re-derivation reports unchanged,
-  // so re-imports do not re-sync the whole corpus.
   return {
     invocationSetChanged:
       before?.externalGenerationId !== after?.externalGenerationId,
   };
 }
 
-/**
- * Bootstrap invocation rows for legacy/stored-only sessions. This never reads
- * current definition files and therefore never mints version evidence.
- */
 export async function ensureStoredAgentComponentInvocations(
   tx: Prisma.TransactionClient,
   sessionIds: string[],
   now: string,
-  /* ISS-5098: REQUIRED so this legacy-bootstrap path REPORTS a dropped agent
-     reference like the import path does — `insertInvocationRows` requires it.
-     This is one of the two paths whitlockk (#4355) named: it builds candidates from
-     `events.agent_id`, the column with no FK, so it is the likeliest to drop. */
   log: (message: string) => void
 ): Promise<void> {
   for (const sessionId of sessionIds) {
@@ -497,17 +424,7 @@ export async function ensureStoredAgentComponentInvocations(
     if (Number(countRows[0]?.n ?? 0) > 0) {
       continue;
     }
-    // This branch only runs when the session has ZERO invocation rows, so there
-    // is no prior definition evidence to consult — the empty set is a fact, not
-    // a shortcut.
     const candidates = await storedCandidates(tx, sessionId, now, new Set());
-    /* ISS-10720 (tamsinb, codex on #7731): the THIRD write path, and it needs
-       the stamp for the same reason the other two do. Without it a legacy
-       bootstrap writes every row with `attribution_source` NULL, and because
-       this pass skips any session that already has invocation rows, nothing
-       re-derives it until some later rebuild happens to run on that session —
-       so the harness's attribution would be absent indefinitely on exactly the
-       sessions that have no transcript left to re-import. */
     await stampOtelAttributionOnCandidates(tx, sessionId, candidates, now, log);
     await ensureInvocationComponents(tx, candidates, now, log);
     await insertInvocationRows(tx, sessionId, candidates, log);
@@ -515,31 +432,17 @@ export async function ensureStoredAgentComponentInvocations(
   }
 }
 
-/**
- * Atomically rebuild one missing-source session from durable local rows only.
- * The caller supplies a transaction; the revision stamp is deliberately the
- * final statement so any candidate, aggregate, or outbox failure rolls the
- * whole reconstruction back and leaves the session retryable.
- */
 export async function rebuildAgentComponentInvocationsFromStoredRows(
   tx: Prisma.TransactionClient,
   sessionId: string,
   targetDataRevision: number,
   now: string,
-  /* ISS-5098: REQUIRED so this stored-row rebuild REPORTS a dropped agent
-     reference like the import path does — `insertInvocationRows` requires it.
-     The second of the two paths whitlockk (#4355) named; it too builds from
-     `events.agent_id`, so an omittable reporter would have gone quiet here. */
   log: (message: string) => void
 ): Promise<{ invocationSetChanged: boolean }> {
   const before = await loadAgentComponentInvocationCompleteGeneration(
     tx,
     sessionId
   );
-  // whitlockk (#4255): prior evidence must be read BEFORE the candidates are built.
-  // Skill-shadow suppression runs inside `storedCandidates`, so a genuine
-  // command proved by an earlier exact-evidence row has to be known at that
-  // point — restoring it afterwards is impossible once the candidate is gone.
   const priorRows = await readPriorEvidence(tx, sessionId);
   const candidates = await storedCandidates(
     tx,
@@ -589,7 +492,6 @@ export async function rebuildAgentComponentInvocationsFromStoredRows(
   return { invocationSetChanged };
 }
 
-/** Clone-safe complete generation projection used by the dedicated sync lane. */
 export async function loadAgentComponentInvocationCompleteGeneration(
   tx: Pick<Prisma.TransactionClient, "$queryRawUnsafe">,
   sessionId: string,
@@ -628,9 +530,6 @@ export async function loadAgentComponentInvocationCompleteGeneration(
   };
 }
 
-/* ISS-10720: exported for `otel-invocation-attribution-refresh.ts`, which
-   re-stamps stored rows when a cost export lands after the import that derived
-   them and must re-enqueue exactly the same way this file's own writers do. */
 export async function enqueueInvocationGeneration(
   tx: Prisma.TransactionClient,
   sessionId: string,
@@ -664,9 +563,6 @@ export async function enqueueInvocationGeneration(
   ) {
     return;
   }
-  // This source key is a local latest-generation template, not a delivery
-  // queue. Target-scoped queues clone it below, so superseded template parts
-  // can be replaced atomically without affecting any target's pending rows.
   await tx.$executeRawUnsafe(
     `DELETE FROM agent_component_invocation_sync_outbox
       WHERE source_key = $1 AND external_session_id = $2`,
@@ -760,10 +656,9 @@ function toolInvocationCandidate(
     ? (toolUse.mcpServer ?? toolUse.name)
     : (toolUse.normalizedName ?? toolUse.name);
   const timestamp = toolUse.timestamp;
-  const eventType =
-    toolUse.name === "Agent" || toolUse.name === "Task"
-      ? "PreToolUse"
-      : "PostToolUse";
+  const eventType = DELEGATION_TOOL_NAMES.has(toolUse.name)
+    ? "PreToolUse"
+    : "PostToolUse";
   const anchor = invocationEventAnchor({
     session,
     timestamp,
@@ -796,9 +691,6 @@ function toolInvocationCandidate(
     anchorValue: anchor.anchorValue,
     providerToolUseId: providerId,
     succeeded: toolUseSucceeded(toolUse, context.harness),
-    // ISS-10730: the lines this call changed. `baseCandidate` gates the value on
-    // the resolved `componentKind` and on the SSOT validity predicate, so a
-    // `Skill`-shadow or hook candidate can never pick one up here.
     ...(toolUse.diffDelta ? { diffDelta: toolUse.diffDelta } : {}),
     evidencePointer:
       toolUse.subagentId == null
@@ -808,23 +700,6 @@ function toolInvocationCandidate(
               context.externalAgentIdById.get(toolUse.subagentId) ??
               toolUse.subagentId,
           },
-    // ISS-10736: the result payload this call injected, counted at parse time
-    // over the untruncated text (`NormalizedToolUse.outputFootprintTokens`).
-    // Absent when the parser saw no result — a call whose result never arrived
-    // injected nothing we measured, which is not the same fact as zero.
-    //
-    // A DELEGATING call is the exception and carries none. `Task`/`Agent` yields
-    // BOTH this `tool` row and a `subagent` row built from the very same
-    // `outputFootprintTokens`, because the delegating call's result IS the text
-    // the subagent returned. `subagent` is the kind whose declared source is
-    // that returned text, so it owns the count; putting it on both rows would
-    // double every delegation in the first per-session footprint aggregate.
-    //
-    // Gated on `DELEGATION_TOOL_NAMES` — the set the PAIRING reads — and not on
-    // a second set of the same names (tamsinb review). What makes skipping
-    // safe here is that a `subagent` row exists to own the count, and that is
-    // decided by the pairing's set alone. Two sets agree today; the day one
-    // gains a name the other lacks, the double count returns with no failure.
     ...(DELEGATION_TOOL_NAMES.has(toolUse.name)
       ? {}
       : withCandidateFootprint(toolUse.outputFootprintTokens)),
@@ -876,11 +751,6 @@ async function storedCandidates(
   if (!sessionRow) {
     return [];
   }
-  // ISS-4811: the stored event candidates carry this session's Skill rows, so
-  // the same per-occurrence shadow correlation the transcript-reparse path runs
-  // applies here — otherwise a session whose transcript is gone keeps the
-  // phantom Command and its Skill/Command split diverges from an otherwise
-  // identical session that could be reparsed.
   const storedEvents = await storedEventCandidates(
     tx,
     sessionId,
@@ -895,10 +765,6 @@ async function storedCandidates(
     null,
     now
   );
-  // ISS-5099 (whitlockk review): recover each subagent's delegation from the
-  // durable spawn events BEFORE `restoreStableInvocationIdentities` runs, so a
-  // session sealed with the pre-fix mispair re-derives the correct pairing
-  // instead of having the stored — wrong — one copied back over it and frozen.
   applyStoredSpawnClaimKeys(
     storedSubagents,
     storedEvents,
@@ -940,10 +806,6 @@ async function storedEventCandidates(
 ): Promise<AgentComponentInvocationCandidate[]> {
   const [rows, agentRows] = await Promise.all([
     tx.$queryRawUnsafe<StoredEventRow[]>(
-      // ISS-5493 (whitlockk review): the same one definition the tool-count reads
-      // use. `IS NOT NULL` alone let an empty hook `tool_name` through here and
-      // materialized it as a Tool component with an empty `component_key` —
-      // a row analytics drops but the inventory kept.
       `SELECT id, agent_id, tool_name, data, created_at
          FROM events
         WHERE session_id = $1 AND ${toolInvocationPredicate("tool_name")}
@@ -1013,7 +875,6 @@ function storedEventCandidate(
     data?.resultTimestamp
   );
   return storedBaseCandidate({
-    // ISS-10736: the result-payload footprint this stored row may carry.
     ...storedResultPayloadFootprint(classified.kind, data),
     ...timing,
     sessionId,
@@ -1131,7 +992,6 @@ function invocationEventAnchor({
   };
 }
 
-/** Match the stable timestamp ordinal assigned by the shared trace projection. */
 function toolTimestampOrdinal(
   session: NormalizedSession,
   toolUseIndex: number
@@ -1168,7 +1028,6 @@ function skillToolUseIndex(
   return null;
 }
 
-/** One stored `events` row as the stored-row candidate rebuild reads it. */
 type StoredEventRow = {
   id: string;
   agent_id: string | null;

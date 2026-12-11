@@ -1,8 +1,3 @@
-/**
- * ISS-11285: the real spawn's handling of a tsc child that dies to a signal.
- * `node:child_process` is mocked so the child can report `close(null, signal)`
- * without killing a real compiler.
- */
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";

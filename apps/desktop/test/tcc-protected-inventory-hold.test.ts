@@ -1,15 +1,3 @@
-/**
- * @file tcc-protected-inventory-hold.test.ts
- * @description ISS-11914 (Perrin Upcott's ruling, 2026-10-07): inventory from a
- * TCC-protected project, or from a user config inside a protected folder, keeps
- * its last-scanned state. The scans no longer read
- * inside those folders, so a row they did not see there is held rather than
- * tombstoned, while an unprotected project's removed items still tombstone.
- * ISS-12169 narrows the MCP project hold to the protected project's own servers,
- * through a project path that never leaves the device.
- * Each case seeds the rows a pre-ISS-11914 scan left behind, then drives the
- * production scan and write path against a real migrated store.
- */
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -73,9 +61,6 @@ afterEach(async () => {
 
 describe("pack scan keeps a protected project's last-scanned rows", () => {
   test("BMad and GStack rows inside protected folders are held; the plain project's removed rows still go", async () => {
-    // On disk: a BMad install in the protected project, and a GStack install
-    // reached through ~/.claude/skills/gstack -> ~/Documents/gstack-repo. The
-    // plain project's BMad install has been removed.
     seedFile(
       [protectedProject, ".agents", "skills", "bmad-help", "SKILL.md"],
       "---\nname: bmad-help\n---\n"
@@ -161,8 +146,6 @@ describe("pack scan keeps a protected project's last-scanned rows", () => {
       await store.prisma.client.projectPackAssociation.findMany({
         select: { projectPath: true, packId: true },
       });
-    // The GStack association comes from a bare stat of its marker, which still
-    // runs in a protected project, so its missing marker is a real removal.
     assert.deepEqual(associations, [
       { projectPath: protectedProject, packId: "bmad-method" },
     ]);
@@ -172,9 +155,6 @@ describe("pack scan keeps a protected project's last-scanned rows", () => {
 describe("MCP discovery keeps servers from an unread protected .mcp.json", () => {
   beforeEach(async () => {
     await seedSessions([protectedProject, plainProject]);
-    // The state a scan left when it could still read the protected project,
-    // before ISS-12169, so no row records its project. The reader now refuses
-    // the protected file, so that scan reads a copy.
     writeMcpConfig([protectedProject, ".mcp.json"], ["p-server"]);
     const readableCopy = path.join(fakeHome, "copy", ".mcp.json");
     writeMcpConfig([readableCopy], ["p-server"]);
@@ -204,8 +184,6 @@ describe("MCP discovery keeps servers from an unread protected .mcp.json", () =>
   test("while the protected file exists, rows with no recorded project are held until a scan records it", async () => {
     await discoverMcpServersFromDefaults(store.prisma);
 
-    // `u-removed` left the plain project before any scan recorded its project,
-    // so it may be the protected project's and is held with `p-server`.
     assert.deepEqual(await mcpUninstalled(), {
       "p-server": false,
       "u-kept": false,
@@ -214,7 +192,6 @@ describe("MCP discovery keeps servers from an unread protected .mcp.json", () =>
       "user-removed": true,
     });
 
-    // That scan recorded `u-kept`'s project, so its removal is not held.
     writeMcpConfig([plainProject, ".mcp.json"], []);
     await discoverMcpServersFromDefaults(store.prisma);
 
@@ -244,8 +221,6 @@ describe("MCP discovery keeps servers from an unread protected .mcp.json", () =>
 
 describe("MCP discovery holds only a protected project's own servers (ISS-12169)", () => {
   test("a plain project's removed server tombstones while the protected project's servers stay held", async () => {
-    // A project reached through a symlink is scanned while it points outside
-    // every protected folder, then repointed into ~/Documents.
     const linkedProject = path.join(fakeHome, "code", "linked");
     const readableTarget = path.join(fakeHome, "work", "linked");
     writeMcpConfig([readableTarget, ".mcp.json"], ["p-server"]);
@@ -297,7 +272,6 @@ describe("MCP discovery holds only a protected project's own servers (ISS-12169)
 
 describe("MCP discovery keeps user servers from an unread protected config", () => {
   test("while the protected Codex config exists its servers are held; once it is gone they go", async () => {
-    // The state a scan left when CODEX_HOME was outside a protected folder.
     const plainCodex = path.join(fakeHome, ".codex");
     seedFile([plainCodex, "config.toml"], "[mcp_servers.codex-user]\n");
     await discoverMcpServers(store.prisma, { includeCodex: true }, OLD);

@@ -3,21 +3,16 @@ import {
   ThreadSource,
   type ThreadStatus,
 } from "@repo/api/src/types/comment";
+import type { BasicUser } from "@repo/api/src/types/user";
 import type { Prisma, TransactionClient } from "@repo/database";
 import type { TimeIdCursor } from "@/lib/time-id-cursor";
+import { extractBodyMentions } from "../mention-body";
 import {
   storedThreadSurfaceWhere,
   threadSourceWhere,
 } from "./stored-thread-surface";
-import {
-  type TraceCommentAuthor,
-  traceCommentThreadSelect,
-} from "./trace-comment-reply-mapper";
+import { traceCommentThreadSelect } from "./trace-comment-reply-mapper";
 
-/**
- * The columns every comment read selects: the legacy trace-comment row plus
- * the unified DTO's source, revisions, anchor state and body format.
- */
 export const commentThreadRowSelect = {
   ...traceCommentThreadSelect,
   source: true,
@@ -27,19 +22,18 @@ export const commentThreadRowSelect = {
     ...traceCommentThreadSelect.comments,
     select: {
       ...traceCommentThreadSelect.comments.select,
+      githubIssueCommentMirror: {
+        select: { state: true, url: true, source: true },
+      },
       revision: true,
       bodyFormat: true,
       reactions: {
         select: { emoji: true, userId: true },
         orderBy: [{ createdAt: "asc" }, { id: "asc" }],
       },
-      // PLN-2187 T-2.1 (operator ruling 2026-10-15, no Liveblocks import):
-      // confirmed uploads and the url-only rows a provider sync wrote, never an
-      // upload still pending (`bucket` set, `uploadedAt` null) nor a row with
-      // neither a url nor a bucket, as the Liveblocks sync writes, whose
-      // download could only answer not_found.
       attachments: {
         where: {
+          inline: false,
           OR: [
             { bucket: null, url: { not: null } },
             { uploadedAt: { not: null } },
@@ -58,21 +52,15 @@ export type CommentThreadRow = Prisma.CommentThreadGetPayload<{
 
 type ThreadRowClient = Pick<TransactionClient, "commentThread">;
 
-/**
- * The sources a read admits; native only unless the caller passes its
- * target's `commentThreadSources`.
- */
 type ThreadSourceScope = { sources?: readonly ThreadSource[] };
 
 const NATIVE_THREAD_SOURCES: readonly ThreadSource[] = [ThreadSource.Native];
 
-/** The threads on one artifact, oldest first, as every list reads them. */
 export type ArtifactThreadQuery = ThreadSourceScope & {
   organizationId: string;
   artifactId: string;
   surface?: CommentSurface;
   status?: ThreadStatus;
-  /** ISS-11113: the by-client-id read, matched on the create's dedupe key. */
   clientId?: string;
   after?: TimeIdCursor;
   take: number;
@@ -117,7 +105,6 @@ export function findArtifactThreadRow(
   });
 }
 
-/** The thread on a known artifact that holds this live comment. */
 export function findArtifactThreadRowForComment(
   db: ThreadRowClient,
   input: ThreadSourceScope & {
@@ -137,25 +124,27 @@ export function findArtifactThreadRowForComment(
   });
 }
 
-/** Every author and resolver the rows name, read org-scoped in one query. */
 export async function loadCommentAuthors(
   client: Pick<TransactionClient, "user">,
   organizationId: string,
   rows: readonly {
     resolvedById: string | null;
-    comments: readonly { authorId: string }[];
+    comments: readonly { authorId: string; body: unknown }[];
   }[]
-): Promise<Map<string, TraceCommentAuthor>> {
-  const authorIds = [
-    ...new Set(
-      rows.flatMap((row) => row.comments.map((comment) => comment.authorId))
-    ),
-  ];
+): Promise<Map<string, BasicUser>> {
+  const userIds = new Set<string>();
   for (const row of rows) {
+    for (const comment of row.comments) {
+      userIds.add(comment.authorId);
+      for (const mentionedId of extractBodyMentions(comment.body)) {
+        userIds.add(mentionedId);
+      }
+    }
     if (row.resolvedById) {
-      authorIds.push(row.resolvedById);
+      userIds.add(row.resolvedById);
     }
   }
+  const authorIds = [...userIds];
   if (authorIds.length === 0) {
     return new Map();
   }
@@ -175,7 +164,6 @@ export async function loadCommentAuthors(
   return new Map(authors.map((author) => [author.id, author]));
 }
 
-/** Threads after `after` in the `(createdAt, id)` order every list pages by. */
 export function afterCursorWhere(
   after: TimeIdCursor
 ): Prisma.CommentThreadWhereInput {

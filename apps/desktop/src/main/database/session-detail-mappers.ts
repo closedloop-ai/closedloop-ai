@@ -1,12 +1,3 @@
-/**
- * @file session-detail-mappers.ts
- * @description Row-selection, grouping, and mapping helpers for the desktop
- * session-detail reads: the generic id-list `SELECT` and per-session grouping
- * primitives, the shared detail CTE fragment, and the raw-row → domain-row
- * mappers (session, token-usage, and the aggregate session-with-agents list).
- * Extracted verbatim from `sqlite.ts`; pure aside from the reader handle passed
- * into `selectRowsByIds`, depending only on shared contract types and helpers.
- */
 import type {
   SessionRow,
   SessionWithAgents,
@@ -106,8 +97,6 @@ function toTokenUsageRow(raw: Record<string, unknown>): TokenUsageRow {
     raw.cache_write_tokens,
     "token_usage.cache_write_tokens"
   );
-  // FEA-3419: nullable TTL subdivision — NULL means the provider never reported
-  // a breakdown (absent), so it must NOT coerce to 0 (reported-zero is distinct).
   const cacheWrite5mTokens =
     raw.cache_write_5m_tokens === null ||
     raw.cache_write_5m_tokens === undefined
@@ -148,9 +137,6 @@ function toTokenUsageRow(raw: Record<string, unknown>): TokenUsageRow {
   };
 }
 
-// Maps the detail-read CTE rows (session columns + aggregate counts) to
-// SessionWithAgents, coercing the COUNT/SUM columns (the raw path may surface
-// them as bigint) at the Number()/token() boundary.
 function detailRowsToList(
   raws: Record<string, unknown>[]
 ): SessionWithAgents[] {

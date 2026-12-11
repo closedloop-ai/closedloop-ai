@@ -1,0 +1,58 @@
+export const REQUIRED_VARIANTS: Readonly<Record<string, readonly string[]>> = {
+  W1: ["plain", "initial-route"],
+  W2: [
+    "delay-0ms",
+    "delay-1ms",
+    "delay-2ms",
+    "delay-5ms",
+    "delay-10ms",
+    "delay-30ms",
+  ],
+  W3: ["attach-first"],
+  W4: ["reject-start"],
+  W5: ["detach"],
+  W6: ["early-close", "close-survives"],
+  W7: ["load-url", "location-assign"],
+  W8: ["app-reload"],
+  W9: ["test-reload"],
+  W10: ["webcontents-reload", "location-reload"],
+  W11: ["page-reload", "page-goto"],
+  W12: ["recreated"],
+  W14: ["crash"],
+  W16: ["final-tail"],
+  N1: ["outside-between"],
+  N2: ["blank-live", "outside-first", "outside-script"],
+  N3: ["unload-tail"],
+  N4: ["aborted-navigation"],
+  N5: ["page", "blank"],
+  N6: ["kept", "navigate", "remove", "blank"],
+  N7: ["late-first-load"],
+  N8: ["superseded"],
+  N9: ["reload-pending"],
+  N10: ["dropped-document"],
+  N11: ["inline-script"],
+  N12: [
+    "processes",
+    "take-file-deleted",
+    "main-files-deleted",
+    "take-file-truncated",
+    "no-flush",
+  ],
+  N13: ["unlisted-code"],
+  N14: ["dropped-chunk"],
+  N15: ["child-closes"],
+  N16: ["same-site", "cross-site"],
+  N18: ["outside-qualification"],
+  N19: ["cross-site-swap"],
+  N20: ["no-hook"],
+  N21: ["crash-reload"],
+  N22: ["never-loaded"],
+  N23: ["no-flush"],
+  N24: ["retained"],
+};
+
+export function registeredVariantIds(): string[] {
+  return Object.entries(REQUIRED_VARIANTS).flatMap(([row, variants]) =>
+    variants.map((v) => `${row}:${v}`)
+  );
+}

@@ -4,28 +4,18 @@ import type {
   TurnItem,
 } from "@repo/api/src/types/agent-session";
 import type { BasicUser } from "@repo/api/src/types/user";
+import { formatTraceClock } from "@repo/app/shared/components/session-trace/trace-row-utils";
 import { formatDurationMs } from "@repo/app/shared/lib/format-duration-ms";
+import { UNATTRIBUTED_ACTOR_LABEL } from "@repo/app/shared/lib/sessions-timeline/timeline-actor-domain";
 import { formatTraceCostPrecise } from "@repo/lib/sessions/trace-cost-format";
 import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { UNATTRIBUTED_ACTOR_LABEL } from "../../../../branches/lib/branch-actor-domain";
 import { AppCoreStoryProviders } from "../../../../shared/storybook/decorators";
 import { createAgentSessionDetailFixture } from "../agent-session-detail-fixtures";
 import { SessionTranscriptPanel } from "../session-transcript-panel";
-import { formatTraceClock } from "../trace-row-utils";
 
-/** One initial on every avatar (Nerys, 2026-10-22), and nothing else. */
 const ONLY_A = /^A$/;
 
-/**
- * ISS-12666: the standalone Session trace shows the Branch combined trace's
- * actor avatar in every turn gutter, above the timing it already showed.
- *
- * The photo assertions run over the shared `AvatarImage` stand-in, so they
- * speak to the `<img>` it renders and its `alt` only; the avatar's name is
- * asserted on the real `role="img"` container.
- */
-// `vi.mock` hoists above the imports, so the shared factory is loaded inside it.
 vi.mock("@repo/design-system/components/ui/avatar", async (importOriginal) => {
   const { avatarImageMockModule } = await import(
     "../../../../test/mocks/avatar-image"
@@ -95,8 +85,6 @@ function traceItems(human: TurnActor): TurnItem[] {
 }
 
 function session(user: BasicUser | null): AgentSessionDetail {
-  // No transcript summary: the panel paints `fallbackItems`, the projection
-  // path both shells share.
   return createAgentSessionDetailFixture({
     id: SESSION_ID,
     harness: "claude",
@@ -130,7 +118,6 @@ describe("Session trace gutter avatars (ISS-12666)", () => {
       name: "Ada Lovelace",
     });
     expect(human).toHaveAttribute("title", "Ada Lovelace");
-    // One initial on every avatar (Nerys, 2026-10-22).
     expect(human).toHaveTextContent(ONLY_A);
     expect(
       within(gutterOf("agent reply")).getByRole("img", { name: MODEL })

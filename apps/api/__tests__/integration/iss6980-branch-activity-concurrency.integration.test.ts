@@ -35,6 +35,7 @@ import {
 } from "@repo/database";
 import { keys } from "@repo/database/keys";
 import { afterEach, describe, expect, it } from "vitest";
+import { drainUntilQuiescent } from "@/__tests__/support/stored-values/drain-until-quiescent";
 import { RepositoryIdentitySource } from "@/app/agent-sessions/service/artifact-links/authority-source-queries";
 import { persistSessionPrArtifactLinks } from "@/app/agent-sessions/service/artifact-links/pr-links";
 import {
@@ -175,7 +176,7 @@ describe.skipIf(!hasDatabase)("ISS-6980 real Postgres barriers", () => {
     });
   }, 20_000);
 
-  it("converges concurrent exact replay and preserves monotonic scalar evidence", async () => {
+  it("converges concurrent exact replay, and the drain stores the latest eligible atom", async () => {
     const organizationId = await trackedOrganization();
     const branchArtifactId = await seedBranch(organizationId);
     const receivedAt = new Date("2026-08-17T12:00:00.000Z");
@@ -215,13 +216,27 @@ describe.skipIf(!hasDatabase)("ISS-6980 real Postgres barriers", () => {
         BranchActivityPersistStatus.Replayed,
       ].sort()
     );
-    await withDb((db) =>
-      db.branchDetail.update({
+    await withDb(async (db) => {
+      await db.branchDetail.update({
         where: { artifactId: branchArtifactId },
         data: { lastActivityAt: new Date("2026-08-18T10:00:00.000Z") },
         select: { artifactId: true },
-      })
-    );
+      });
+      await db.branchActivityAtom.create({
+        data: {
+          version: BranchActivityAtomVersion.V1,
+          organizationId,
+          branchArtifactId,
+          source: BranchActivitySource.GitHead,
+          sourceEventId: "future-poison",
+          occurredAt: new Date("2026-09-20T10:00:00.000Z"),
+          attributionKind: BranchActivityAttributionKind.Branch,
+          completeness: BranchActivityEvidenceCompleteness.Complete,
+          createdAt: receivedAt,
+        },
+        select: { id: true },
+      });
+    });
     await withDb.tx((tx) =>
       persistBranchActivityAtomsInTransaction(tx, {
         organizationId,
@@ -231,40 +246,6 @@ describe.skipIf(!hasDatabase)("ISS-6980 real Postgres barriers", () => {
             branchArtifactId,
             atom: branchAtom("delayed", "2026-08-15T10:00:00.000Z"),
           },
-        ],
-      })
-    );
-    await expect(lastActivityAt(branchArtifactId)).resolves.toEqual(
-      new Date("2026-08-18T10:00:00.000Z")
-    );
-
-    const poisonedAt = new Date("2026-09-20T10:00:00.000Z");
-    await withDb(async (db) => {
-      await db.branchActivityAtom.create({
-        data: {
-          version: BranchActivityAtomVersion.V1,
-          organizationId,
-          branchArtifactId,
-          source: BranchActivitySource.GitHead,
-          sourceEventId: "future-poison",
-          occurredAt: poisonedAt,
-          attributionKind: BranchActivityAttributionKind.Branch,
-          completeness: BranchActivityEvidenceCompleteness.Complete,
-          createdAt: receivedAt,
-        },
-        select: { id: true },
-      });
-      await db.branchDetail.update({
-        where: { artifactId: branchArtifactId },
-        data: { lastActivityAt: poisonedAt },
-        select: { artifactId: true },
-      });
-    });
-    await withDb.tx((tx) =>
-      persistBranchActivityAtomsInTransaction(tx, {
-        organizationId,
-        receivedAt,
-        records: [
           {
             branchArtifactId,
             atom: branchAtom("repair", "2026-08-17T10:00:00.000Z"),
@@ -272,77 +253,34 @@ describe.skipIf(!hasDatabase)("ISS-6980 real Postgres barriers", () => {
         ],
       })
     );
+
+    await drainUntilQuiescent();
     await expect(lastActivityAt(branchArtifactId)).resolves.toEqual(
       new Date("2026-08-17T10:00:00.000Z")
     );
   }, 20_000);
 
-  it("keeps a newer scalar when persistence waits behind the Branch row lock", async () => {
+  it("persists distinct atoms without waiting on a held Branch row lock (ISS-10331)", async () => {
     const organizationId = await trackedOrganization();
     const branchArtifactId = await seedBranch(organizationId);
     const locked = deferred<void>();
     const release = deferred<void>();
-    const newerScalar = new Date("2026-08-18T10:00:00.000Z");
-    const blocker = withDb.tx(async (tx) => {
-      await tx.$queryRaw`
-        SELECT artifact_id
-        FROM branch_detail
-        WHERE organization_id = ${organizationId}::uuid
-          AND artifact_id = ${branchArtifactId}::uuid
-        FOR UPDATE
-      `;
-      locked.resolve();
-      await release.promise;
-      await tx.branchDetail.update({
-        where: { artifactId: branchArtifactId },
-        data: { lastActivityAt: newerScalar },
-        select: { artifactId: true },
-      });
-    });
+    const holder = withDb.tx(
+      async (tx) => {
+        await tx.$queryRaw`
+          SELECT artifact_id
+          FROM branch_detail
+          WHERE organization_id = ${organizationId}::uuid
+            AND artifact_id = ${branchArtifactId}::uuid
+          FOR NO KEY UPDATE
+        `;
+        locked.resolve();
+        await release.promise;
+        await tx.$queryRaw`SELECT 1`;
+      },
+      { timeout: 15_000 }
+    );
     await locked.promise;
-    const writer = withDb.tx((tx) =>
-      persistBranchActivityAtomsInTransaction(tx, {
-        organizationId,
-        receivedAt: new Date("2026-08-17T12:00:00.000Z"),
-        records: [
-          {
-            branchArtifactId,
-            atom: branchAtom("blocked-older", "2026-08-17T09:00:00.000Z"),
-          },
-        ],
-      })
-    );
-    release.resolve();
-    await Promise.all([blocker, writer]);
-
-    await expect(lastActivityAt(branchArtifactId)).resolves.toEqual(
-      newerScalar
-    );
-  }, 20_000);
-
-  it("does not deadlock distinct-atom writers queued behind the Branch row lock (ISS-10331)", async () => {
-    const organizationId = await trackedOrganization();
-    const branchArtifactId = await seedBranch(organizationId);
-    // Resolves with the holder's backend pid, which scopes the barrier below.
-    const locked = deferred<number>();
-    const release = deferred<void>();
-    // Models a concurrent check_run delivery: its `branch_detail` updateMany
-    // holds FOR NO KEY UPDATE, which admits the atom insert's FK KEY SHARE.
-    const holder = withDb.tx(async (tx) => {
-      const [session] = await tx.$queryRaw<{ pid: number }[]>`
-        SELECT pg_backend_pid() AS pid
-      `;
-      await tx.$queryRaw`
-        SELECT artifact_id
-        FROM branch_detail
-        WHERE organization_id = ${organizationId}::uuid
-          AND artifact_id = ${branchArtifactId}::uuid
-        FOR NO KEY UPDATE
-      `;
-      locked.resolve(session.pid);
-      await release.promise;
-    });
-    const holderPid = await locked.promise;
     const write = (sourceEventId: string, occurredAt: string) =>
       withDb.tx((tx) =>
         persistBranchActivityAtomInTransaction(tx, {
@@ -352,31 +290,29 @@ describe.skipIf(!hasDatabase)("ISS-6980 real Postgres barriers", () => {
           receivedAt: new Date("2026-08-17T12:00:00.000Z"),
         })
       );
-    const writers = Promise.allSettled([
-      write("iss-10331-first", "2026-08-17T09:00:00.000Z"),
-      write("iss-10331-second", "2026-08-17T10:00:00.000Z"),
-    ]);
+    let held: PromiseSettledResult<void>[] = [];
     try {
-      await waitForAggregateRecomputeLockWaiters(holderPid, 2);
+      const results = await Promise.allSettled([
+        write("iss-10331-first", "2026-08-17T09:00:00.000Z"),
+        write("iss-10331-second", "2026-08-17T10:00:00.000Z"),
+      ]);
+      expect(results).toEqual([
+        {
+          status: "fulfilled",
+          value: { status: BranchActivityPersistStatus.Inserted },
+        },
+        {
+          status: "fulfilled",
+          value: { status: BranchActivityPersistStatus.Inserted },
+        },
+      ]);
     } finally {
-      // Released even if the barrier throws: an open holder would otherwise
-      // keep the Branch row locked until its transaction times out, masking
-      // the real failure behind cleanup noise.
       release.resolve();
-      await Promise.allSettled([holder]);
+      held = await Promise.allSettled([holder]);
     }
+    expect(held.map((result) => result.status)).toEqual(["fulfilled"]);
 
-    const results = await writers;
-    expect(results).toEqual([
-      {
-        status: "fulfilled",
-        value: { status: BranchActivityPersistStatus.Inserted },
-      },
-      {
-        status: "fulfilled",
-        value: { status: BranchActivityPersistStatus.Inserted },
-      },
-    ]);
+    await drainUntilQuiescent();
     await expect(lastActivityAt(branchArtifactId)).resolves.toEqual(
       new Date("2026-08-17T10:00:00.000Z")
     );
@@ -450,7 +386,6 @@ describe.skipIf(!hasDatabase)("ISS-6980 real Postgres barriers", () => {
       persistSessionPullRequestDetails(
         tx,
         organizationId,
-        null,
         randomUUID(),
         [
           {
@@ -785,33 +720,4 @@ async function waitForProviderLock(identity: {
     await new Promise<void>((resolve) => setImmediate(resolve));
   }
   throw new Error("provider writer did not acquire the production lock");
-}
-
-// Scoped to sessions this case's own holder is blocking, not to every
-// recompute waiting anywhere in the database. `test:integration` passes
-// `--no-file-parallelism`, so a sibling suite cannot race this one in CI — but
-// a datname-only count is satisfied by ANY recompute waiting on a lock in the
-// same database, which is the ordinary case on a shared local dev database.
-// Blocking-pid scoping does not depend on that lane flag staying set.
-async function waitForAggregateRecomputeLockWaiters(
-  holderPid: number,
-  expected: number
-): Promise<void> {
-  for (let attempt = 0; attempt < 500; attempt += 1) {
-    const [row] = await withDb(
-      (db) => db.$queryRaw<{ waiting: number }[]>`
-        SELECT count(*)::int AS waiting
-        FROM pg_stat_activity
-        WHERE datname = current_database()
-          AND wait_event_type = 'Lock'
-          AND query LIKE '%locked_branches%'
-          AND ${holderPid}::int = ANY(pg_blocking_pids(pid))
-      `
-    );
-    if ((row?.waiting ?? 0) >= expected) {
-      return;
-    }
-    await new Promise<void>((resolve) => setImmediate(resolve));
-  }
-  throw new Error("aggregate recompute writers never queued on the Branch row");
 }

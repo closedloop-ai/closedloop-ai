@@ -1,9 +1,22 @@
 import type { AgentSessionListItem } from "@repo/api/src/types/agent-session";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ list: vi.fn(), links: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  list: vi.fn(),
+  links: vi.fn(),
+  canonicalById: new Map<string, string>(),
+}));
 vi.mock("../../agent-sessions/service", () => ({
   agentSessionsService: { listByArtifactIds: mocks.list },
+}));
+
+vi.mock("../../agent-sessions/service/logical-session-fold", () => ({
+  readCanonicalSessionIdById: (_organizationId: string, ids: string[]) =>
+    Promise.resolve(
+      new Map(ids.map((id) => [id, mocks.canonicalById.get(id) ?? id]))
+    ),
+  readOrgSessionCopyCanonicalIds: () =>
+    Promise.resolve(new Map(mocks.canonicalById)),
 }));
 
 import { decodeSessionTabCursor } from "../component-detail-cursor";
@@ -17,6 +30,7 @@ const ids = Array.from(
 );
 
 beforeEach(() => {
+  mocks.canonicalById.clear();
   mocks.links.mockResolvedValue([]);
   mocks.list.mockImplementation((_org: string, pageIds: string[]) =>
     Promise.resolve(pageIds.map((id) => ({ id }) as AgentSessionListItem))
@@ -28,7 +42,6 @@ function read(
   cursor?: ReturnType<typeof decodeSessionTabCursor>
 ) {
   const counts = new Map(remaining.map((id) => [id, 1]));
-  // Tied timestamps straddle page boundaries; untimestamped sessions sort last.
   const recency = new Map(
     remaining.map((id) => [
       id,
@@ -41,7 +54,6 @@ function read(
     >[0],
     organizationId,
     counts,
-    false,
     undefined,
     recency,
     cursor ?? undefined
@@ -69,6 +81,55 @@ describe("component session continuation", () => {
       expect.any(Array),
       50
     );
+  });
+
+  it("pages over logical sessions, so a copy on a later page never repeats its canonical copy (ISS-12817)", async () => {
+    const copyId = ids[110] ?? "";
+    mocks.canonicalById.set(copyId, ids[0] ?? "");
+    const seen: string[] = [];
+    let cursor: ReturnType<typeof decodeSessionTabCursor> = null;
+    for (let pageIndex = 0; pageIndex < 4; pageIndex += 1) {
+      const page = await read(ids, cursor);
+      seen.push(...page.sessionsTab.map((session) => session.id));
+      if (!page.nextCursor) {
+        break;
+      }
+      cursor = decodeSessionTabCursor(page.nextCursor);
+    }
+    expect(seen).toEqual(ids.filter((id) => id !== copyId));
+  });
+
+  it("counts truncation over logical sessions, not invoking records (ISS-12817)", async () => {
+    const records = ids.slice(0, 51);
+    mocks.canonicalById.set(records[50] ?? "", records[0] ?? "");
+
+    const page = await read(records);
+
+    expect(page.sessionsTab).toHaveLength(50);
+    expect(page.sessionsTabTruncated).toBe(false);
+    expect(page.nextCursor).toBeNull();
+  });
+
+  it("counts the Sessions card over logical sessions, across the whole counted population (ISS-13928)", async () => {
+    const sample = ids.slice(0, 7);
+    const population = new Set(ids);
+    mocks.canonicalById.set(sample[6] ?? "", sample[0] ?? "");
+    mocks.canonicalById.set(ids[100] ?? "", ids[99] ?? "");
+
+    const page = await resolveDetailSessionTabs(
+      { artifactLink: { findMany: mocks.links } } as unknown as Parameters<
+        typeof resolveDetailSessionTabs
+      >[0],
+      organizationId,
+      new Map(sample.map((id) => [id, 1])),
+      undefined,
+      undefined,
+      undefined,
+      population
+    );
+
+    expect(page.sessionsTab).toHaveLength(6);
+    expect(page.logicalSessionCount).toBe(ids.length - 2);
   });
 
   it("continues after a removed cursor row by tuple value", async () => {

@@ -12,8 +12,9 @@
  *   (3) the client loops ONE request per UTC day across the window;
  *   (4) within a day it follows next_page and concatenates pages;
  *   (5) a non-2xx throws with the status; malformed money throws rather than
- *       silently dropping spend; a negative token count throws; exceeding the
- *       per-day page cap throws rather than returning a partial usage picture;
+ *       silently dropping spend; a negative token count throws; a day's pages
+ *       are followed to has_more:false past the removed 50-page ceiling; a
+ *       cursor repeated within one day throws, and days do not share cursors;
  *   (6) an unknown/future actor shape is surfaced (not dropped) under a stable
  *       label, and an inverted/oversized/impossible-date window is rejected.
  *
@@ -25,7 +26,6 @@ import { test } from "vitest";
 import { ClaudeCodeAnalyticsClient } from "../src/main/cost/claude-code-analytics-client.js";
 import { makeFetch } from "./helpers/admin-fetch.js";
 
-/** A single-day page with one user actor and one api actor, two models. */
 function oneDayPage() {
   return {
     data: [
@@ -37,7 +37,7 @@ function oneDayPage() {
         model_breakdown: [
           {
             model: "claude-sonnet-4",
-            // 250 cents → $2.50 → 2_500_000 micro-cents.
+
             estimated_cost: { amount: 250, currency: "USD" },
             tokens: {
               input: 1000,
@@ -120,7 +120,6 @@ test("flattens actor×model×day, maps actor identity, converts cents→micro-ce
     },
   ]);
 
-  // One day → one call; key in header, never URL; single-day starting_at.
   assert.equal(calls.length, 1);
   assert.equal(calls[0].headers["x-api-key"], "sk-ant-admin-TEST");
   assert.equal(calls[0].headers["anthropic-version"], "2023-06-01");
@@ -130,7 +129,6 @@ test("flattens actor×model×day, maps actor identity, converts cents→micro-ce
 });
 
 test("loops one request per UTC day across the window", async () => {
-  // Each day returns a single empty page; we assert one call per day, in order.
   const emptyDay = { data: [], has_more: false, next_page: null };
   const { fetch, calls } = makeFetch([emptyDay]);
   const client = new ClaudeCodeAnalyticsClient({
@@ -225,7 +223,6 @@ test("malformed estimated cost throws rather than dropping spend", async () => {
         {
           actor: { type: "user_actor", email_address: "a@example.com" },
           model_breakdown: [
-            // amount is a string, not a number.
             {
               model: "m1",
               estimated_cost: { amount: "250", currency: "USD" },
@@ -277,8 +274,54 @@ test("a negative token count throws rather than recording a nonsensical value", 
   );
 });
 
-test("exceeding the per-day page cap throws instead of returning partial usage", async () => {
-  const alwaysMore = {
+// ISS-14594: 51 pages of 1,000 is one page past the removed 50-page cap. Three
+// models per actor makes the day's records too many to pass as spread arguments.
+test("a day with more than 50,000 actors returns every one of them", async () => {
+  const pageSize = 1000;
+  const pageCount = 51;
+  const pages = Array.from({ length: pageCount }, (_, p) => ({
+    data: Array.from({ length: pageSize }, (_, a) => ({
+      actor: {
+        type: "user_actor",
+        email_address: `u${p * pageSize + a}@example.com`,
+      },
+      model_breakdown: [
+        {
+          model: "m1",
+          estimated_cost: { amount: 1, currency: "USD" },
+          tokens: {},
+        },
+        {
+          model: "m2",
+          estimated_cost: { amount: 1, currency: "USD" },
+          tokens: {},
+        },
+        {
+          model: "m3",
+          estimated_cost: { amount: 1, currency: "USD" },
+          tokens: {},
+        },
+      ],
+    })),
+    has_more: p < pageCount - 1,
+    next_page: p < pageCount - 1 ? `PAGE_${p + 2}` : null,
+  }));
+  const { fetch, calls } = makeFetch(pages);
+  const client = new ClaudeCodeAnalyticsClient({
+    apiKey: "sk-ant-admin-TEST",
+    fetch,
+  });
+  const records = await client.fetchUsage({
+    startDay: "2026-05-20",
+    endDay: "2026-05-20",
+  });
+  assert.equal(new Set(records.map((r) => r.actor)).size, pageSize * pageCount);
+  assert.equal(records.length, 3 * pageSize * pageCount);
+  assert.equal(calls.length, pageCount);
+});
+
+test("a cursor seen earlier in the day throws instead of looping", async () => {
+  const page = (next: string) => ({
     data: [
       {
         actor: { type: "user_actor", email_address: "a@example.com" },
@@ -292,24 +335,43 @@ test("exceeding the per-day page cap throws instead of returning partial usage",
       },
     ],
     has_more: true,
-    next_page: "NEXT",
-  };
-  const { fetch, calls } = makeFetch([alwaysMore]);
+    next_page: next,
+  });
+  const { fetch, calls } = makeFetch([page("A"), page("B"), page("A")]);
   const client = new ClaudeCodeAnalyticsClient({
     apiKey: "sk-ant-admin-TEST",
     fetch,
-    maxPagesPerDay: 3,
   });
   await assert.rejects(
     () => client.fetchUsage({ startDay: "2026-05-20", endDay: "2026-05-20" }),
-    /exceeded the page cap/
+    /page cursor it already sent/
   );
   assert.equal(calls.length, 3);
 });
 
+test("the same cursor on two different days is not a repeat", async () => {
+  const page = (next: string | null) => ({
+    data: [],
+    has_more: next !== null,
+    next_page: next,
+  });
+  const { fetch, calls } = makeFetch([
+    page("A"),
+    page(null),
+    page("A"),
+    page(null),
+  ]);
+  const client = new ClaudeCodeAnalyticsClient({
+    apiKey: "sk-ant-admin-TEST",
+    fetch,
+  });
+  await client.fetchUsage({ startDay: "2026-05-19", endDay: "2026-05-20" });
+  assert.equal(calls.length, 4);
+  assert.ok(calls[3].url.includes("starting_at=2026-05-20"));
+  assert.ok(calls[3].url.includes("page=A"));
+});
+
 test("has_more without a page cursor throws rather than returning a partial day", async () => {
-  // The day claims more pages but gives no cursor — we cannot fetch the rest, so
-  // returning the first page as complete would understate the day's usage.
   const { fetch, calls } = makeFetch([
     {
       data: [
@@ -386,8 +448,7 @@ test("rejects an inverted window and a bad day string", async () => {
     () => client.fetchUsage({ startDay: "2026/05/20", endDay: "2026-05-20" }),
     /startDay must be YYYY-MM-DD/
   );
-  // A well-formed but impossible calendar day (Feb 30) must be rejected — JS
-  // Date silently overflows it to March 1, so the shape check alone is not enough.
+
   await assert.rejects(
     () => client.fetchUsage({ startDay: "2026-02-30", endDay: "2026-02-30" }),
     /startDay is not a real date/

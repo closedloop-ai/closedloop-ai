@@ -40,7 +40,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { AgentSessionCapability } from "../../../data-source/agent-sessions-data-source";
 import { createAgentSessionDetailFixture } from "../agent-session-detail-fixtures";
 import { sessionLinkedArtifactGroups } from "../session-linked-artifact-groups";
-import { getPullRequestHref } from "../session-pull-request-pill";
+import { getPullRequestHref } from "../session-pull-request-links";
 import {
   SessionShellDetails,
   sessionShellDetailsConfig,
@@ -62,16 +62,22 @@ const linksRead = vi.hoisted(
     isPending: boolean;
   } => ({ calls: [], data: undefined, isError: false, isPending: true })
 );
-vi.mock("@repo/app/documents/hooks/use-artifact-links", () => ({
-  useResolvedArtifactLinks: (...args: unknown[]) => {
-    linksRead.calls.push(args);
-    return {
-      data: linksRead.data,
-      isError: linksRead.isError,
-      isPending: linksRead.isPending,
-    };
-  },
-}));
+vi.mock(
+  "@repo/app/documents/hooks/use-artifact-links",
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import("@repo/app/documents/hooks/use-artifact-links")
+    >()),
+    useResolvedArtifactLinks: (...args: unknown[]) => {
+      linksRead.calls.push(args);
+      return {
+        data: linksRead.data,
+        isError: linksRead.isError,
+        isPending: linksRead.isPending,
+      };
+    },
+  })
+);
 
 const sourceCapabilities = vi.hoisted(() => ({ linkedArtifacts: true }));
 vi.mock("../../../data-source/provider", async (importOriginal) => {
@@ -161,8 +167,6 @@ describe("Session Details linked-artifacts table (PLN-2175 M2)", () => {
     for (const pr of prs) {
       expect(pullRequestLink(pr.num)).toBeInTheDocument();
     }
-    // The linked PR is its branch's row; the branchless one opens on GitHub,
-    // as its pill did.
     expect(pullRequestLink(41)).toHaveAttribute("href", "/branches/branch-1");
     expect(pullRequestLink(42)).toHaveAttribute(
       "href",
@@ -257,7 +261,9 @@ describe("Session Details linked-artifacts table (PLN-2175 M2)", () => {
     );
   });
 
-  it("draws no table and reads no links when the row source lacks the linked-artifacts capability", () => {
+  // ISS-13145 replaced Kerensa Whitlock's 2026-10-09 "no table in Local mode": the
+  // table is drawn from the session payload, still without a links read.
+  it("draws the payload's rows and reads no links when the row source lacks the linked-artifacts capability", () => {
     sourceCapabilities.linkedArtifacts = false;
     linksRead.isPending = false;
     linksRead.data = [];
@@ -275,11 +281,46 @@ describe("Session Details linked-artifacts table (PLN-2175 M2)", () => {
     );
 
     expect(linksRead.calls).toEqual([]);
+    const associated = document.querySelector<HTMLElement>(
+      detailsTabGroupSelector(DetailsTabGroupId.Associated)
+    );
+    expect(associated).not.toBeNull();
     expect(
-      document.querySelector(
-        detailsTabGroupSelector(DetailsTabGroupId.Associated)
-      )
-    ).toBeNull();
+      within(associated as HTMLElement).getByText("No linked branch")
+    ).toBeInTheDocument();
+  });
+
+  it("links every branch the payload says the session touched, each to its own detail (ISS-13145, ISS-8427)", () => {
+    sourceCapabilities.linkedArtifacts = false;
+    render(
+      <AppCoreStoryProviders>
+        <TooltipProvider>
+          <SessionShellDetails
+            displayedStatus={SESSION_STATUS.INACTIVE}
+            getBranchHref={(id) => `/branches/${id}`}
+            session={createAgentSessionDetailFixture({
+              branch: "feat/second",
+              branchArtifactId: "branch-2",
+              branches: [
+                { branchArtifactId: "branch-1", name: "feat/first" },
+                { branchArtifactId: "branch-2", name: "feat/second" },
+              ],
+            })}
+          />
+        </TooltipProvider>
+      </AppCoreStoryProviders>
+    );
+
+    expect(linksRead.calls).toEqual([]);
+    const group = screen.getByRole("region", {
+      name: LINKED_ARTIFACT_GROUP_HEADINGS[ArtifactType.Branch],
+    });
+    expect(
+      within(group)
+        .getAllByRole("link")
+        .map((link) => link.getAttribute("href"))
+        .filter((href) => href?.startsWith("/branches/"))
+    ).toEqual(["/branches/branch-1", "/branches/branch-2"]);
   });
 
   it("says the section is unavailable, with no rows, when the links read fails (Kerensa Whitlock 2026-10-09)", () => {

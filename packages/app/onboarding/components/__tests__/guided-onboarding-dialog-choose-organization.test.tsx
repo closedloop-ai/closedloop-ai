@@ -16,7 +16,7 @@ import {
 } from "@repo/api/src/types/onboarding-phase";
 import { settingsLocalSyncPolicyReady } from "@repo/api/src/types/settings-host-capabilities";
 import { WorkspaceExperience } from "@repo/api/src/types/workspace-experience";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { AuthAdapterProvider } from "../../../shared/auth/provider";
 import { createStaticAuthAdapter } from "../../../shared/auth/static-auth-adapter";
@@ -27,6 +27,7 @@ import {
 } from "../guided-onboarding-choose-organization-step";
 import {
   IDLE_INVITE_OUTCOME,
+  OnboardingJoinAuthority,
   UNKNOWN_ORGANIZATION_MEMBERS,
 } from "../guided-onboarding-data";
 import { GuidedOnboardingDialog } from "../guided-onboarding-dialog";
@@ -37,7 +38,6 @@ const mockHostDeps = vi.hoisted(() => ({
   useGuidedOnboardingTransition: vi.fn(),
 }));
 
-// Behind `useDesktopAppRunning`: these suites mount the host with no provider.
 vi.mock("../../../compute/hooks/use-compute-targets", () => ({
   useComputeTargets: () => ({ data: undefined }),
 }));
@@ -51,9 +51,6 @@ vi.mock("../../hooks/use-onboarding-organization-members", () => ({
   useOnboardingOrganizationMembers: () => UNKNOWN_ORGANIZATION_MEMBERS,
 }));
 
-// The shared host mounts the invite and sync-policy hooks unconditionally, and
-// both reach a provider this suite deliberately does not stand up — the seam under
-// test is the retry prop, not the invite or the sync write.
 vi.mock("../../hooks/use-onboarding-invite-team", () => ({
   useOnboardingInviteTeam: () => ({
     invite: vi.fn(),
@@ -81,30 +78,7 @@ const DOWNLOAD_HREFS = {
   windows: "https://downloads.test/Closedloop-Setup.exe",
 } as const;
 
-/**
- * The Choose-organization phase's WIRING, through the real `GuidedOnboardingDialog`
- * rather than through the step in isolation.
- *
- * Split out of `guided-onboarding-dialog.test.tsx` when ISS-11158's retry case
- * pushed that file past the 1,000-line ceiling. The seam these cases own is
- * `selectChooseOrganizationStepProps` — which dialog prop reaches which step
- * prop — and neither the step suite (which hands the step its props directly)
- * nor the web host suite (which captures the dialog's props on a mock) crosses
- * it. What each arm RENDERS stays in the step suite.
- */
 describe("GuidedOnboardingDialog — Choose organization", () => {
-  // ISS-11158, the LAST hop, and the reason it lives beside the dialog-level case
-  // rather than in the shared host's own suite: that file is at the 1,000-line
-  // ceiling, and the seam is the same one this file already owns — which prop
-  // reaches which prop — one layer up.
-  //
-  // The chain is web adapter -> shared `GuidedOnboardingDialogHost` ->
-  // `GuidedOnboardingDialog` -> `selectChooseOrganizationStepProps` -> step. The
-  // step suite hands the step its prop directly, the web-adapter suite MOCKS the
-  // shared host module and reads the prop off the capture, and the case below
-  // renders the dialog without the host — so deleting the shared host's one
-  // pass-through line left production's Retry inert with every suite still green
-  // (review-soul). This presses the real button through the real shared host.
   it("routes the failed-lookup Retry from the shared host to the re-read", () => {
     const onRetryJoinableOrganizationLookup = vi.fn();
     mockHostDeps.useGuidedOnboardingSnapshot.mockReturnValue({
@@ -141,8 +115,6 @@ describe("GuidedOnboardingDialog — Choose organization", () => {
       </AuthAdapterProvider>
     );
 
-    // Positive control on the arm itself, so a Retry belonging to some other row
-    // cannot satisfy this, and the pending sentence is gone from the same card.
     expect(
       screen.getByRole("alert", { name: UNAVAILABLE_LOOKUP_COPY.title })
     ).toBeInTheDocument();
@@ -154,12 +126,6 @@ describe("GuidedOnboardingDialog — Choose organization", () => {
     expect(onRetryJoinableOrganizationLookup).toHaveBeenCalledTimes(1);
   });
 
-  // ISS-11145 changed what Join DOES, so this case changed with it: Join routes
-  // to the host's JOIN, not straight to the phase transition. The run advances
-  // only once that join resolves (pinned in the host suite), so asserting
-  // `onContinueFromOrganization` here would assert the lying-button behavior the
-  // operator ruling removed. What this case still owns is that Create and Join
-  // are separate doors.
   it("routes Create new organization away from the join action", () => {
     const onContinueFromOrganization = vi.fn();
     const onJoinOrganization = vi.fn();
@@ -168,9 +134,6 @@ describe("GuidedOnboardingDialog — Choose organization", () => {
       <GuidedOnboardingDialog
         brand={<span>Closedloop.ai</span>}
         downloadHrefs={DOWNLOAD_HREFS}
-        // The Join affordance is data-driven: only a matched organization
-        // renders one (ISS-8678), and only where the host can honor it
-        // (ISS-11145), where the step used to hard-code a row.
         joinableOrganization={FIXTURE_JOINABLE_ORGANIZATION}
         onComplete={vi.fn()}
         onContinueFromOrganization={onContinueFromOrganization}
@@ -197,12 +160,103 @@ describe("GuidedOnboardingDialog — Choose organization", () => {
     expect(onContinueFromOrganization).not.toHaveBeenCalled();
   });
 
-  // ISS-11158, the SEAM: `selectChooseOrganizationStepProps` is what maps the
-  // dialog's `onRetryJoinableOrganizationLookup` onto the step's `onRetryLookup`,
-  // and neither the step suite (which injects the step prop directly) nor the web
-  // host suite (which captures the dialog prop on a mock) crosses it — so
-  // deleting that one line left production's Retry inert with every other case
-  // green (review-soul). This renders the REAL dialog and presses the button.
+  // ISS-15004 (PRD-856 R10.3): with an organization already active the step
+  // names it and, only while one is pending, also offers the invitation.
+  it("offers a pending invitation beside the active organization and routes Join to the host", () => {
+    const onJoinOrganization = vi.fn();
+    const join = {
+      authority: OnboardingJoinAuthority.Invitation,
+      id: "inv_1",
+    };
+    render(
+      <GuidedOnboardingDialog
+        brand={<span>Closedloop.ai</span>}
+        downloadHrefs={DOWNLOAD_HREFS}
+        joinableOrganization={{ name: "Self Made", status: "available" }}
+        onComplete={vi.fn()}
+        onJoinOrganization={onJoinOrganization}
+        onRenameOrganization={vi.fn()}
+        open
+        organizationChosen
+        pendingOrganizationInvitation={{ join, name: "Acme Research" }}
+        phase={OnboardingPhase.ChooseOrganization}
+      />
+    );
+
+    expect(screen.getByText("Acme Research")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Join" }));
+
+    expect(onJoinOrganization).toHaveBeenCalledWith(join);
+  });
+
+  it("offers no Join beside the active organization when nothing is pending", () => {
+    render(
+      <GuidedOnboardingDialog
+        brand={<span>Closedloop.ai</span>}
+        downloadHrefs={DOWNLOAD_HREFS}
+        joinableOrganization={{ name: "Self Made", status: "available" }}
+        onComplete={vi.fn()}
+        onJoinOrganization={vi.fn()}
+        onRenameOrganization={vi.fn()}
+        open
+        organizationChosen
+        phase={OnboardingPhase.ChooseOrganization}
+      />
+    );
+
+    expect(screen.queryByRole("button", { name: "Join" })).toBeNull();
+  });
+
+  // ISS-15004 (PRD-856 R10.3): joining from beside an ACTIVE organization
+  // switches the session's organization, so the revision this run holds belongs
+  // to the one being left and must not be posted against the new one. Through
+  // the real shared host, which owns that post.
+  it("joins a pending invitation beside the active organization without posting this run's ready transition", async () => {
+    const onJoinOrganization = vi.fn(() => Promise.resolve());
+    const mutate = vi.fn();
+    mockHostDeps.useGuidedOnboardingSnapshot.mockReturnValue({
+      data: chooseOrganizationSnapshot(),
+      isLoading: false,
+    });
+    mockHostDeps.useGuidedOnboardingTransition.mockReturnValue({
+      isPending: false,
+      mutate,
+    });
+
+    render(
+      <GuidedOnboardingDialogHost
+        analysisStarted
+        brand={<span>Closedloop.ai</span>}
+        dashboardActive={false}
+        desktopMode={false}
+        host={OnboardingHost.Web}
+        joinableOrganization={{ name: "Self Made", status: "available" }}
+        onBackFallback={vi.fn()}
+        onDashboardAvailable={vi.fn()}
+        onJoinOrganization={onJoinOrganization}
+        organizationChosen
+        organizationName="Self Made"
+        organizationSlug="self-made"
+        pendingOrganizationInvitation={{
+          join: { authority: OnboardingJoinAuthority.Invitation, id: "inv_1" },
+          name: "Acme Research",
+        }}
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Join" }));
+
+    await waitFor(() =>
+      expect(onJoinOrganization).toHaveBeenCalledWith({
+        authority: OnboardingJoinAuthority.Invitation,
+        id: "inv_1",
+      })
+    );
+    expect(mutate).not.toHaveBeenCalled();
+    expect(mockHostDeps.useGuidedOnboardingTransition).toHaveBeenCalledWith(
+      expect.objectContaining({ pendingOrganizationInvitation: true })
+    );
+  });
+
   it("routes the failed-lookup Retry to the host's re-read", () => {
     const onRetryJoinableOrganizationLookup = vi.fn();
     render(
@@ -240,10 +294,6 @@ describe("GuidedOnboardingDialog — Choose organization", () => {
       />
     );
 
-    // The footer's Privacy/Terms links moved to
-    // `guided-onboarding-legal-links.test.tsx`, which pins the same two anchors
-    // on this same phase against the absolute derivation ISS-11397 introduced —
-    // and can control `NEXT_PUBLIC_WEB_URL`, which this file cannot.
     fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
     expect(onSignOut).toHaveBeenCalledTimes(1);
   });
@@ -263,7 +313,6 @@ describe("GuidedOnboardingDialog — Choose organization", () => {
   });
 });
 
-/** A run parked on Choose organization, for the shared-host case above. */
 function chooseOrganizationSnapshot(): GuidedOnboardingSnapshot {
   return {
     attemptId: "attempt-1",

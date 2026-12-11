@@ -1,11 +1,3 @@
-/**
- * ISS-11105 — `runTypecheckPasses` through its DEFAULT spawn, the real `tsc`.
- *
- * `run-typecheck-passes.test.ts` drives the inventory through an injected
- * `spawnProject`, so the production spawn's exit-code and output handling is
- * never reached in-process. These cases compile two throwaway one-file
- * projects: one clean, one with a type error.
- */
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";

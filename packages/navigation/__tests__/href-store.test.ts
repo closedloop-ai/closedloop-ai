@@ -25,8 +25,6 @@ describe("createHrefStore", () => {
     store.actions.replace("/replaced");
     expect(store.getHref()).toBe("/replaced");
 
-    // back from a replaced mid-stack entry returns to the entry below it,
-    // not the replaced-away one.
     store.actions.back();
     expect(store.getHref()).toBe("/start");
     expect(store.canGoBack()).toBe(false);
@@ -121,8 +119,6 @@ describe("createHrefStore", () => {
     expect(listener).toHaveBeenCalledTimes(1);
     expect(onHrefChange).not.toHaveBeenCalled();
 
-    // back() returns to the pre-external entry — external changes are real
-    // history entries.
     store.actions.back();
     expect(store.getHref()).toBe("/start");
   });

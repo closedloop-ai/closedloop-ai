@@ -31,10 +31,6 @@ const TEAMMATE = {
   lastName: "Lovelace",
 };
 
-/**
- * ISS-8348. Only a resolved roster AND a resolved signer may produce a `known`
- * claim; every other query state is `unknown`.
- */
 describe("useOnboardingOrganizationMembers", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -49,8 +45,6 @@ describe("useOnboardingOrganizationMembers", () => {
     );
 
     expect(result.current).toEqual({ status: "unknown" });
-    // A disabled React Query reports `isPending` forever; gating on it would
-    // have called this "loading" and then never resolved. Prove no fetch ran.
     await waitFor(() => expect(mockApiClient.get).not.toHaveBeenCalled());
   });
 
@@ -165,8 +159,6 @@ describe("useOnboardingOrganizationMembers", () => {
     );
 
     await waitFor(() => expect(result.current.status).toBe("known"));
-    // React Query keeps serving cached rows while it refetches. Branching on
-    // `isPending`/`isFetching` would blank a roster that is still on screen.
     rerender();
     expect(result.current.status).toBe("known");
   });

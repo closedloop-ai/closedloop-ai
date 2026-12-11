@@ -5,11 +5,6 @@ import type { ReactNode } from "react";
 import { afterEach, describe, expect, test } from "vitest";
 import { useSortParams } from "../use-sort-params";
 
-/**
- * Navigation-port coverage for the migrated app-core hook (FEA-1510). Unlike
- * the web-shell test in apps/app (which mocks next/navigation), this exercises
- * the surface-agnostic memory adapter path that the desktop renderer uses.
- */
 const VALID_COLUMNS = ["title", "updatedAt", "type"] as const;
 type TestColumn = (typeof VALID_COLUMNS)[number];
 
@@ -69,7 +64,6 @@ describe("useSortParams (navigation port)", () => {
     expect(params.get("filter")).toBe("active");
     expect(params.get("sortBy")).toBe("title");
     expect(params.get("sortDir")).toBe("asc");
-    // Re-derives from the live navigation snapshot, not stale closure state.
     expect(result.current.sortBy).toBe("title");
     expect(result.current.sortDir).toBe("asc");
   });
@@ -97,12 +91,13 @@ type PersistedRenderOptions = {
   defaultColumn?: TestColumn | null;
   defaultDirection?: "asc" | "desc";
   paramPrefix?: string;
+  linkAliases?: { column: string; direction: string };
 };
 
-function seedSavedSort(data: unknown): void {
+function seedSavedSort(sort: unknown): void {
   localStorage.setItem(
-    PERSISTENCE_KEY,
-    JSON.stringify({ savedAt: Date.now(), data })
+    `${PERSISTENCE_KEY}:remembered-view`,
+    JSON.stringify({ sort })
   );
 }
 
@@ -122,8 +117,9 @@ function renderPersistedSortParams(
             ? "updatedAt"
             : options.defaultColumn,
         defaultDirection: options.defaultDirection,
+        linkAliases: options.linkAliases,
         paramPrefix: options.paramPrefix,
-        persistenceKey: PERSISTENCE_KEY,
+        rememberedKey: PERSISTENCE_KEY,
         validColumns: VALID_COLUMNS,
       }),
     { wrapper }
@@ -171,6 +167,17 @@ describe("useSortParams (persistence)", () => {
     expect(result.current.sortDir).toBe("asc");
   });
 
+  test("falls back to the saved sort when the URL names a column the table does not sort by", () => {
+    seedSavedSort({ column: "type", direction: "asc" });
+
+    const { result } = renderPersistedSortParams(
+      "/loops?sortBy=retired&sortDir=desc"
+    );
+
+    expect(result.current.sortBy).toBe("type");
+    expect(result.current.sortDir).toBe("asc");
+  });
+
   test("defaults to a null column and a descending direction when neither is configured", () => {
     const { result } = renderPersistedSortParams("/loops", {
       defaultColumn: null,
@@ -198,8 +205,29 @@ describe("useSortParams (persistence)", () => {
     expect(params.get("docsortDir")).toBe("desc");
     expect(params.get("sortBy")).toBeNull();
     expect(
-      JSON.parse(localStorage.getItem(PERSISTENCE_KEY) ?? "null").data
-    ).toEqual({ column: "type", direction: "desc" });
+      JSON.parse(
+        localStorage.getItem(`${PERSISTENCE_KEY}:remembered-view`) ?? "null"
+      )
+    ).toEqual({ sort: { column: "type", direction: "desc" } });
+  });
+
+  test("reads the artifact list's own sort params as a link, and writes sortBy / sortDir", () => {
+    const { result, nav } = renderPersistedSortParams(
+      "/loops?sort=title&direction=desc",
+      { linkAliases: { column: "sort", direction: "direction" } }
+    );
+
+    expect(result.current.sortBy).toBe("title");
+    expect(result.current.sortDir).toBe("desc");
+
+    act(() => {
+      result.current.setSort("type", "asc");
+    });
+
+    const params = queryOf(nav.getCurrentHref());
+    expect(params.get("sortBy")).toBe("type");
+    expect(params.get("sort")).toBeNull();
+    expect(params.get("direction")).toBeNull();
   });
 
   test("clearSort leaves a bare path and drops the saved sort", () => {

@@ -3,6 +3,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, test } from "vitest";
+import {
+  runSettingsMigrations,
+  type SettingsMigrationTarget,
+} from "../src/main/settings/settings-migrations.js";
 import { SettingsStore } from "../src/main/settings/settings-store.js";
 import {
   DEFAULT_AUTH_API_ORIGIN,
@@ -21,7 +25,6 @@ test("constructor deletes stale allowedDirectories key from persisted store", ()
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "settings-migration-"));
   tempDirs.push(tmpDir);
 
-  // Pre-seed a JSON file with the stale key
   const storeName = "test-settings";
   fs.writeFileSync(
     path.join(tmpDir, `${storeName}.json`),
@@ -67,9 +70,6 @@ test("constructor deletes stale read-source-indicator key from persisted store",
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "settings-migration-"));
   tempDirs.push(tmpDir);
 
-  // Pre-seed a JSON file with the retired Labs feature-flag key. electron-store
-  // spreads raw persisted data in getAll(), so without the migration delete this
-  // stale key would bleed through into IPC responses.
   const storeName = "test-settings-read-source";
   fs.writeFileSync(
     path.join(tmpDir, `${storeName}.json`),
@@ -98,11 +98,6 @@ test("constructor deletes the removed branches-hide-cruft key from persisted sto
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "settings-migration-"));
   tempDirs.push(tmpDir);
 
-  // FEA-4004 removed the "Hide Merged & Agent Branches" default-hide entirely,
-  // dropping its `branches-hide-cruft` Labs toggle. An install that opted the
-  // flag on/off still carries the persisted key; electron-store spreads raw
-  // persisted data in getAll(), so without the migration delete this stale key
-  // would bleed through into IPC responses.
   const storeName = "test-settings-branches-hide-cruft";
   fs.writeFileSync(
     path.join(tmpDir, `${storeName}.json`),
@@ -131,12 +126,6 @@ test("constructor deletes the retired desktopFirstPartyAuthEnabled key from pers
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "settings-migration-"));
   tempDirs.push(tmpDir);
 
-  // FEA-4133 graduated first-party desktop Account Sign-In to always-on and
-  // removed its `desktopFirstPartyAuthEnabled` Labs toggle from the type,
-  // defaults, and registry. An install that persisted the flag (it defaulted
-  // false) still carries the raw key; electron-store spreads raw persisted data
-  // in getAll(), so without the migration delete this stale key would bleed
-  // through into IPC responses and no longer conform to DesktopSettings.
   const storeName = "test-settings-first-party-auth";
   fs.writeFileSync(
     path.join(tmpDir, `${storeName}.json`),
@@ -165,12 +154,6 @@ test("constructor deletes the retired session-comments-rail-collapse key from pe
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "settings-migration-"));
   tempDirs.push(tmpDir);
 
-  // FEA-4002 graduated the Collapsible Comments Rail to always-on and removed its
-  // `session-comments-rail-collapse` flag from the type, defaults, and registry.
-  // It was a persisted DesktopSettings field that defaulted true, so an existing
-  // install still carries the raw key; electron-store spreads raw persisted data
-  // in getAll(), so without the migration delete this stale key would bleed
-  // through into IPC responses and no longer conform to DesktopSettings.
   const storeName = "test-settings-comments-rail-collapse";
   fs.writeFileSync(
     path.join(tmpDir, `${storeName}.json`),
@@ -199,12 +182,6 @@ test("constructor deletes the retired pack-extended-content-kinds key from persi
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "settings-migration-"));
   tempDirs.push(tmpDir);
 
-  // FEA-4132 graduated Extended Pack Contents to always-on and removed its
-  // `pack-extended-content-kinds` Labs toggle from the type, defaults, and
-  // registry. An existing install that opted the Labs flag on (or off) still
-  // carries the persisted key; electron-store spreads raw persisted data in
-  // getAll(), so without the migration delete this stale key would bleed through
-  // into IPC responses and no longer conform to DesktopSettings.
   const storeName = "test-settings-pack-extended-content-kinds";
   fs.writeFileSync(
     path.join(tmpDir, `${storeName}.json`),
@@ -233,12 +210,6 @@ test("constructor deletes the retired honest-sync-copy key from persisted store 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "settings-migration-"));
   tempDirs.push(tmpDir);
 
-  // ISS-5348 shipped the honest import-splash sync footnote unconditionally and
-  // removed its `honest-sync-copy` Labs toggle from the type, defaults, and
-  // registry. The flag defaulted `false`, so an install that opted it on (or
-  // off) still carries the persisted key; electron-store spreads raw persisted
-  // data in getAll(), so without the migration delete this stale key would bleed
-  // through into IPC responses and no longer conform to DesktopSettings.
   const storeName = "test-settings-honest-sync-copy";
   fs.writeFileSync(
     path.join(tmpDir, `${storeName}.json`),
@@ -263,16 +234,13 @@ test("constructor deletes the retired honest-sync-copy key from persisted store 
   );
 });
 
-// --- Origin migration tests ---
-
-test("migration: pre-authApiOrigin install promotes apiOrigin → relayOrigin and sets default apiOrigin", () => {
+test("migration: pre-authApiOrigin install replaces the relay URL in apiOrigin with the default", () => {
   const tmpDir = fs.mkdtempSync(
     path.join(os.tmpdir(), "settings-migration-relay-")
   );
   tempDirs.push(tmpDir);
 
   const storeName = "test-settings-pre-auth";
-  // Seed a file that only has the old apiOrigin (the relay URL), no authApiOrigin
   fs.writeFileSync(
     path.join(tmpDir, `${storeName}.json`),
     JSON.stringify({ apiOrigin: "https://relay.example.test" })
@@ -282,15 +250,11 @@ test("migration: pre-authApiOrigin install promotes apiOrigin → relayOrigin an
   const all = store.getAll();
 
   assert.equal(
-    all.relayOrigin,
-    "https://relay.example.test",
-    "relayOrigin should be the sentinel relay URL"
-  );
-  assert.equal(
     all.apiOrigin,
     DEFAULT_AUTH_API_ORIGIN,
     "apiOrigin should be the default REST API origin"
   );
+  assert.equal("relayOrigin" in all, false);
   assert.equal(
     "authApiOrigin" in all,
     false,
@@ -298,14 +262,13 @@ test("migration: pre-authApiOrigin install promotes apiOrigin → relayOrigin an
   );
 });
 
-test("migration: intermediate build promotes apiOrigin → relayOrigin and authApiOrigin → apiOrigin", () => {
+test("migration: intermediate build promotes authApiOrigin → apiOrigin", () => {
   const tmpDir = fs.mkdtempSync(
     path.join(os.tmpdir(), "settings-migration-intermediate-")
   );
   tempDirs.push(tmpDir);
 
   const storeName = "test-settings-intermediate";
-  // Seed a file with both old apiOrigin (relay URL) and authApiOrigin (REST API URL)
   fs.writeFileSync(
     path.join(tmpDir, `${storeName}.json`),
     JSON.stringify({
@@ -318,20 +281,30 @@ test("migration: intermediate build promotes apiOrigin → relayOrigin and authA
   const all = store.getAll();
 
   assert.equal(
-    all.relayOrigin,
-    "https://relay.example.test",
-    "relayOrigin should be the sentinel relay URL"
-  );
-  assert.equal(
     all.apiOrigin,
     "https://api.example.test",
     "apiOrigin should be the sentinel REST API URL"
   );
+  assert.equal("relayOrigin" in all, false);
   assert.equal(
     "authApiOrigin" in all,
     false,
     "authApiOrigin should be deleted after migration"
   );
+});
+
+test("migration: a boot interrupted after promoting authApiOrigin keeps it on the next boot (ISS-14040)", () => {
+  const backing: Record<string, unknown> = {
+    apiOrigin: "https://relay.example.test",
+    authApiOrigin: "https://api.example.test",
+  };
+  const interruptedBoot = makeInMemoryMigrationTarget(backing, "authApiOrigin");
+  assert.throws(() => runSettingsMigrations(interruptedBoot));
+  assert.equal("authApiOrigin" in backing, false);
+
+  runSettingsMigrations(makeInMemoryMigrationTarget(backing));
+
+  assert.equal(backing.apiOrigin, "https://api.example.test");
 });
 
 test("migration: fresh install applies defaults", () => {
@@ -341,17 +314,12 @@ test("migration: fresh install applies defaults", () => {
   tempDirs.push(tmpDir);
 
   const storeName = "test-settings-fresh";
-  // Seed an empty file — no legacy keys
   fs.writeFileSync(path.join(tmpDir, `${storeName}.json`), JSON.stringify({}));
 
   const store = new SettingsStore({ cwd: tmpDir, name: storeName });
   const all = store.getAll();
 
-  assert.equal(
-    all.relayOrigin,
-    DEFAULT_DESKTOP_SETTINGS.relayOrigin,
-    "relayOrigin should be the default relay origin"
-  );
+  assert.equal("relayOrigin" in all, false);
   assert.equal(
     all.apiOrigin,
     DEFAULT_DESKTOP_SETTINGS.apiOrigin,
@@ -412,91 +380,84 @@ test("partial settings update preserves plan extraction enablement", () => {
   assert.equal(all.verboseLogging, true);
 });
 
-// --- Approval tier "auto" → "high" migration ---
-
-test("migration: defaultApprovalTier 'auto' is rewritten to 'high'", () => {
+test("migration: an install that stored relayOrigin drops it and keeps apiOrigin across reboots (ISS-14040)", () => {
   const tmpDir = fs.mkdtempSync(
-    path.join(os.tmpdir(), "settings-migration-auto-tier-")
+    path.join(os.tmpdir(), "settings-migration-relay-origin-")
   );
   tempDirs.push(tmpDir);
 
-  const storeName = "test-auto-tier";
+  const storeName = "test-settings-relay-origin";
+  const filePath = path.join(tmpDir, `${storeName}.json`);
   fs.writeFileSync(
-    path.join(tmpDir, `${storeName}.json`),
-    JSON.stringify({
-      defaultApprovalTier: "auto",
-      autoApprovalRules: { deploy: "auto", health_check: "low" },
-    })
-  );
-
-  const store = new SettingsStore({ cwd: tmpDir, name: storeName });
-  const all = store.getAll();
-
-  assert.equal(
-    all.defaultApprovalTier,
-    "high",
-    "defaultApprovalTier should be migrated to 'high'"
-  );
-  assert.equal(
-    (all.autoApprovalRules as Record<string, string>).deploy,
-    "high",
-    "autoApprovalRules 'auto' entries should be migrated to 'high'"
-  );
-  assert.equal(
-    (all.autoApprovalRules as Record<string, string>).health_check,
-    "low",
-    "non-auto autoApprovalRules entries should be preserved"
-  );
-
-  // Verify persisted JSON no longer contains "auto"
-  const persisted = JSON.parse(
-    fs.readFileSync(path.join(tmpDir, `${storeName}.json`), "utf-8")
-  );
-  assert.equal(
-    persisted.defaultApprovalTier,
-    "high",
-    "persisted defaultApprovalTier should be 'high'"
-  );
-  assert.equal(
-    persisted.autoApprovalRules?.deploy,
-    "high",
-    "persisted autoApprovalRules.deploy should be 'high'"
-  );
-});
-
-test("migration: already migrated install is a no-op — both values preserved", () => {
-  const tmpDir = fs.mkdtempSync(
-    path.join(os.tmpdir(), "settings-migration-noop-")
-  );
-  tempDirs.push(tmpDir);
-
-  const storeName = "test-settings-noop";
-  // Seed a file that already has the new keys — migration should be a no-op
-  fs.writeFileSync(
-    path.join(tmpDir, `${storeName}.json`),
+    filePath,
     JSON.stringify({
       relayOrigin: "https://relay.example.test",
       apiOrigin: "https://api.example.test",
     })
   );
 
-  const store = new SettingsStore({ cwd: tmpDir, name: storeName });
-  const all = store.getAll();
+  for (const store of [
+    new SettingsStore({ cwd: tmpDir, name: storeName }),
+    new SettingsStore({ cwd: tmpDir, name: storeName }),
+  ]) {
+    const all = store.getAll();
+    assert.equal(all.apiOrigin, "https://api.example.test");
+    assert.equal("relayOrigin" in all, false);
+    assert.equal("authApiOrigin" in all, false);
+  }
+  const persisted: Record<string, unknown> = JSON.parse(
+    fs.readFileSync(filePath, "utf8")
+  );
+  assert.equal("relayOrigin" in persisted, false);
+});
 
-  assert.equal(
-    all.relayOrigin,
-    "https://relay.example.test",
-    "relayOrigin should be preserved unchanged"
+test("migration: saved profiles with and without relayOrigin both load, and the stored key is dropped (ISS-14040)", () => {
+  const tmpDir = fs.mkdtempSync(
+    path.join(os.tmpdir(), "settings-migration-profile-relay-origin-")
+  );
+  tempDirs.push(tmpDir);
+
+  const storeName = "test-settings-profile-relay-origin";
+  const filePath = path.join(tmpDir, `${storeName}.json`);
+  const legacyProfile = {
+    id: "legacy-profile",
+    name: "Legacy",
+    relayOrigin: "https://relay.example.test",
+    apiOrigin: "https://api.example.test",
+    webAppOrigin: "https://app.example.test",
+  };
+  const currentProfile = {
+    id: "current-profile",
+    name: "Current",
+    apiOrigin: "https://api.other.test",
+    webAppOrigin: "https://app.other.test",
+  };
+  fs.writeFileSync(
+    filePath,
+    JSON.stringify({
+      apiOrigin: "https://api.example.test",
+      activeConfigId: legacyProfile.id,
+      savedConfigs: [legacyProfile, currentProfile],
+    })
+  );
+
+  const store = new SettingsStore({ cwd: tmpDir, name: storeName });
+  const configs = store.listConfigs();
+
+  assert.deepEqual(
+    configs.map((config) => config.id),
+    [legacyProfile.id, currentProfile.id]
+  );
+  for (const config of configs) {
+    assert.equal(Object.hasOwn(config, "relayOrigin"), false);
+  }
+  assert.equal(store.getActiveConfig()?.apiOrigin, legacyProfile.apiOrigin);
+  const persisted: { savedConfigs: Record<string, unknown>[] } = JSON.parse(
+    fs.readFileSync(filePath, "utf8")
   );
   assert.equal(
-    all.apiOrigin,
-    "https://api.example.test",
-    "apiOrigin should be preserved unchanged"
-  );
-  assert.equal(
-    "authApiOrigin" in all,
-    false,
-    "no stale authApiOrigin key should be added"
+    persisted.savedConfigs.some((config) => "relayOrigin" in config),
+    false
   );
 });
 
@@ -534,8 +495,6 @@ test("setOnboardingPopupDismissedPermanent persists across new SettingsStore ins
   const reopened = new SettingsStore({ cwd: tmpDir, name: storeName });
   assert.equal(reopened.getOnboardingPopupDismissedPermanent(), true);
 });
-
-// --- FEA-1333: dashboardWelcomeSeen flag ---
 
 test("dashboardWelcomeSeen defaults to false for existing installs", () => {
   const tmpDir = fs.mkdtempSync(
@@ -601,7 +560,6 @@ test("FEA-3462: an install with no prior sync state is not reconciled (tier stay
   tempDirs.push(tmpDir);
 
   const storeName = "test-not-onboarded-tier";
-  // No explicit consent answer: unrelated persisted settings grant nothing.
   fs.writeFileSync(
     path.join(tmpDir, `${storeName}.json`),
     JSON.stringify({ sandboxBaseDirectory: "/Users/test/Source" })
@@ -615,16 +573,10 @@ test("FEA-3462: an install with no prior sync state is not reconciled (tier stay
   );
 });
 
-// Missing-tier migration and upload gates: settings-unset-sync-consent.test.ts.
-
 test("constructor deletes the retired Routines and Audit Bot keys from persisted store (PRD-797 Q-004)", () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "settings-migration-"));
   tempDirs.push(tmpDir);
 
-  // An install that opted in before PRD-797 removed the features carries the
-  // `routines` and `auditBot` Labs keys and the pre-rename `scheduledTasks`
-  // shadow; electron-store spreads raw persisted data in getAll(), so each
-  // would otherwise bleed through to IPC responses.
   const storeName = "test-settings-prd797-retired-keys";
   fs.writeFileSync(
     path.join(tmpDir, `${storeName}.json`),
@@ -638,3 +590,42 @@ test("constructor deletes the retired Routines and Audit Bot keys from persisted
     assert.equal(key in all, false, `${key} should be removed from getAll()`);
   }
 });
+
+function makeInMemoryMigrationTarget(
+  backing: Record<string, unknown>,
+  crashAfterDeleting?: string
+): SettingsMigrationTarget {
+  const rawStore = {
+    get store() {
+      return { ...backing };
+    },
+    get(key: string, defaultValue?: unknown) {
+      return key in backing ? backing[key] : defaultValue;
+    },
+    set(keyOrValues: string | Record<string, unknown>, value?: unknown) {
+      Object.assign(
+        backing,
+        typeof keyOrValues === "string" ? { [keyOrValues]: value } : keyOrValues
+      );
+    },
+    delete(key: string) {
+      Reflect.deleteProperty(backing, key);
+      if (key === crashAfterDeleting) {
+        throw new Error("simulated crash mid-migration");
+      }
+    },
+  };
+  return {
+    rawStore,
+    getFlag: (key: string) => backing[key] === true,
+    setFlag: (key: string, flagValue: boolean) => {
+      backing[key] = flagValue;
+    },
+    getSyncObservabilityTier: () => null,
+    getSavedConfigs: () =>
+      Array.isArray(backing.savedConfigs) ? backing.savedConfigs : [],
+    setSavedConfigs: (configs: unknown[]) => {
+      backing.savedConfigs = configs;
+    },
+  } as unknown as SettingsMigrationTarget;
+}

@@ -1,14 +1,3 @@
-/**
- * ISS-11280: two private folds inside `aggregatePrRefsByBranch` that no
- * sibling `pr-links*.test.ts` suite drives through more than one ref per
- * branch/identity:
- *  - `mergeBranchAssociationInto` merges a THIRD ref's PR-head branch
- *    association into a branch group that a SECOND ref already gave one.
- *  - `mergeIdentityInto` only ever DELETES a `method` marker on a repeat ref
- *    for the same PR identity — it never assigns one — so a PR's `method` is
- *    fixed by whichever ref for that identity the payload lists FIRST.
- */
-
 import { LinkType } from "@repo/api/src/types/artifact";
 import {
   ArtifactRefMethod,
@@ -16,6 +5,7 @@ import {
   SessionPrRelationType,
 } from "@repo/api/src/types/session-artifact-link";
 import { describe, expect, it, vi } from "vitest";
+import { prLinkUpserts } from "@/__tests__/support/agent-sessions/pr-link-writes.test-helpers";
 import type { BranchRefAggregate } from "./branch-ref-aggregate";
 import { persistSessionPrArtifactLinks } from "./pr-links";
 import { sessionPullRequestDetailKey } from "./pull-request-details";
@@ -25,23 +15,22 @@ const SESSION_ARTIFACT_ID = "session-1";
 const REPO = "acme/web";
 
 function makeTx() {
-  const upsert = vi.fn().mockResolvedValue({ id: "link-1" });
+  const executeRaw = vi.fn().mockResolvedValue(1);
   const tx = {
-    $executeRaw: vi.fn().mockResolvedValue(1),
+    $executeRaw: executeRaw,
     $queryRaw: vi.fn().mockResolvedValue([]),
     artifactLink: {
       updateMany: vi.fn().mockResolvedValue({ count: 0 }),
       deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
       findMany: vi.fn().mockResolvedValue([]),
       update: vi.fn().mockResolvedValue({ id: "link-1" }),
-      upsert,
     },
     sessionDetail: {
       findUnique: vi.fn().mockResolvedValue({ metadata: null }),
       update: vi.fn().mockResolvedValue({ artifactId: SESSION_ARTIFACT_ID }),
     },
   } as unknown as Parameters<typeof persistSessionPrArtifactLinks>[0];
-  return { tx, upsert };
+  return { tx, executeRaw };
 }
 
 function prHeadAggregate(prNumber: number): BranchRefAggregate {
@@ -65,7 +54,7 @@ function prHeadAggregate(prNumber: number): BranchRefAggregate {
 
 describe("aggregatePrRefsByBranch — mergeBranchAssociationInto", () => {
   it("merges a third ref's branch association into one a second ref already set, rather than overwriting it", async () => {
-    const { tx, upsert } = makeTx();
+    const { tx, executeRaw } = makeTx();
     const detailMap = new Map([
       [
         sessionPullRequestDetailKey(REPO, 201),
@@ -113,8 +102,8 @@ describe("aggregatePrRefsByBranch — mergeBranchAssociationInto", () => {
       detailMap
     );
 
-    expect(upsert).toHaveBeenCalledTimes(1);
-    const upsertArgs = upsert.mock.calls[0][0];
+    expect(prLinkUpserts(executeRaw)).toHaveLength(1);
+    const upsertArgs = prLinkUpserts(executeRaw)[0];
     expect(upsertArgs.where).toEqual({
       sourceId_targetId_linkType: {
         sourceId: SESSION_ARTIFACT_ID,
@@ -132,13 +121,11 @@ describe("aggregatePrRefsByBranch — mergeBranchAssociationInto", () => {
     const prNumbers = (written.metadata.prRefs as { prNumber: number }[]).map(
       (ref) => ref.prNumber
     );
-    // Both PR-head refs (501, 502) survive only if the THIRD ref's association
-    // was MERGED with the second ref's, rather than replacing it outright.
     expect(prNumbers).toEqual(expect.arrayContaining([501, 502]));
   });
 
   it("leaves an existing branch group's association untouched when a later same-branch ref carries none", async () => {
-    const { tx, upsert } = makeTx();
+    const { tx, executeRaw } = makeTx();
     const detailMap = new Map([
       [
         sessionPullRequestDetailKey(REPO, 601),
@@ -173,21 +160,18 @@ describe("aggregatePrRefsByBranch — mergeBranchAssociationInto", () => {
       detailMap
     );
 
-    expect(upsert).toHaveBeenCalledTimes(1);
-    const written = upsert.mock.calls[0][0].create;
+    expect(prLinkUpserts(executeRaw)).toHaveLength(1);
+    const written = prLinkUpserts(executeRaw)[0].create;
     const prNumbers = (written.metadata.prRefs as { prNumber: number }[]).map(
       (ref) => ref.prNumber
     );
-    // The first ref's PR-head association (701) must still be there — a
-    // second ref with NO association of its own must not clear or crash on
-    // top of it.
     expect(prNumbers).toEqual(expect.arrayContaining([701]));
   });
 });
 
 describe("aggregatePrRefsByBranch — first ref for a branch carrying its own association", () => {
   it("seeds the branch group's association from the very first (and only) resolved ref", async () => {
-    const { tx, upsert } = makeTx();
+    const { tx, executeRaw } = makeTx();
     const detailMap = new Map([
       [
         sessionPullRequestDetailKey(REPO, 301),
@@ -213,8 +197,8 @@ describe("aggregatePrRefsByBranch — first ref for a branch carrying its own as
       detailMap
     );
 
-    expect(upsert).toHaveBeenCalledTimes(1);
-    const upsertArgs = upsert.mock.calls[0][0];
+    expect(prLinkUpserts(executeRaw)).toHaveLength(1);
+    const upsertArgs = prLinkUpserts(executeRaw)[0];
     expect(upsertArgs.create).toMatchObject({
       organizationId: ORG,
       sourceId: SESSION_ARTIFACT_ID,
@@ -224,18 +208,14 @@ describe("aggregatePrRefsByBranch — first ref for a branch carrying its own as
     const prNumbers = (
       upsertArgs.create.metadata.prRefs as { prNumber: number }[]
     ).map((ref) => ref.prNumber);
-    // 701 only reaches the written metadata if the FIRST ref's own
-    // association was captured when the branch group was created, not just
-    // when a later ref merges into an already-present one.
     expect(prNumbers).toEqual(expect.arrayContaining([701]));
-    // PR-head evidence never claims independent `branchLinked`.
     expect(upsertArgs.create.metadata.branchLinked).toBeUndefined();
   });
 });
 
 describe("mergeIdentityInto — method precedence across repeat refs for one PR", () => {
   it("pins current behavior; looks odd because a repeat ref for the same PR identity can only ever DELETE the stored method, never assign one — so a PR's method is fixed by whichever ref for it comes first in the payload", async () => {
-    const { tx, upsert } = makeTx();
+    const { tx, executeRaw } = makeTx();
     const detailMap = new Map([
       [
         sessionPullRequestDetailKey(REPO, 601),
@@ -264,8 +244,8 @@ describe("mergeIdentityInto — method precedence across repeat refs for one PR"
       detailMap
     );
 
-    expect(upsert).toHaveBeenCalledTimes(1);
-    const upsertArgs = upsert.mock.calls[0][0];
+    expect(prLinkUpserts(executeRaw)).toHaveLength(1);
+    const upsertArgs = prLinkUpserts(executeRaw)[0];
     expect(upsertArgs.create).toMatchObject({
       organizationId: ORG,
       sourceId: SESSION_ARTIFACT_ID,
@@ -281,12 +261,11 @@ describe("mergeIdentityInto — method precedence across repeat refs for one PR"
     expect(ref601?.relationTypes.sort()).toEqual(
       [SessionPrRelationType.Created, SessionPrRelationType.Reviewed].sort()
     );
-    // The SECOND ref's method is dropped entirely — never assigned.
     expect(ref601?.method).toBe(ArtifactRefMethod.GitCommand);
   });
 
   it("deletes a repeat ref's stored method when the repeat carries none of its own", async () => {
-    const { tx, upsert } = makeTx();
+    const { tx, executeRaw } = makeTx();
     const detailMap = new Map([
       [
         sessionPullRequestDetailKey(REPO, 602),
@@ -309,14 +288,13 @@ describe("mergeIdentityInto — method precedence across repeat refs for one PR"
           repositoryFullName: REPO,
           prNumber: 602,
           relationType: SessionPrRelationType.Reviewed,
-          // No method on the repeat ref.
         },
       ],
       detailMap
     );
 
-    expect(upsert).toHaveBeenCalledTimes(1);
-    const prRefs = upsert.mock.calls[0][0].create.metadata.prRefs as {
+    expect(prLinkUpserts(executeRaw)).toHaveLength(1);
+    const prRefs = prLinkUpserts(executeRaw)[0].create.metadata.prRefs as {
       prNumber: number;
       method?: string;
     }[];

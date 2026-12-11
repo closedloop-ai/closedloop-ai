@@ -17,15 +17,12 @@ import type { AnchorHTMLAttributes, ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { AppNavigationProvider } from "../next-adapter";
 
-/** The synthetic identity a `local_trusted` harness resolves, with no override. */
 const LOCAL_TRUSTED_IDENTITY = {
   orgId: LOCAL_TRUSTED_ORG_ID,
   orgSlug: LOCAL_TRUSTED_ORG_SLUG,
   userId: LOCAL_TRUSTED_USER_ID,
 };
 
-// This suite exercises the REAL port + Next adapter; opt out of the global
-// port shims registered in vitest.setup.ts.
 vi.unmock("@repo/navigation/use-navigation");
 vi.unmock("@repo/navigation/use-path");
 vi.unmock("@repo/navigation/use-route-params");
@@ -38,8 +35,6 @@ const mockUseOrganization = vi.fn(() => ({
   isLoaded: true,
 }));
 
-// The org-path builder resolves the ACTIVE org (ISS-6567); the global clerk
-// shim always reports none, which cannot express the gated cross-org state.
 vi.mock("@repo/auth/client", () => ({
   useOrganization: () => mockUseOrganization(),
   useAuth: () => ({ isSignedIn: true }),
@@ -88,8 +83,6 @@ describe("nextNavigationAdapter", () => {
     result.current.navigate("/dest", { scroll: false });
     expect(push).toHaveBeenCalledWith("/dest", { scroll: false });
 
-    // No-options calls still pass two arguments — this pins the production
-    // contract where the vitest.setup.ts shim intentionally diverges.
     result.current.navigate("/no-opts");
     expect(push).toHaveBeenCalledWith("/no-opts", undefined);
 
@@ -144,9 +137,6 @@ function wrapper({ children }: { children: ReactNode }) {
 
 describe("useOrgPath", () => {
   it("builds org paths from the active org, not a foreign URL slug", () => {
-    // The in-shell 404 that OrgIdentityProvider renders for a non-member org
-    // builds its only escape link through this hook. Resolving it from the URL
-    // slug pointed "Back to dashboard" at the org that just refused the user.
     mockUseOrganization.mockReturnValue({
       organization: { slug: "closedloop-ai" },
       isLoaded: true,
@@ -162,17 +152,6 @@ describe("useOrgPath", () => {
   });
 
   it("builds org paths from the synthetic session's org when Clerk has none", () => {
-    // ISS-10335. This replaces two cases that pinned a ROUTE-PARAM fallback for
-    // the same lane. That fallback is gone, and its removal is the fix rather
-    // than a simplification: it could only read a slug the URL already carried,
-    // so on the UNSCOPED landing route — where the Clerk-free lane enters — it
-    // had nothing to read, this hook returned the path unprefixed, and the shell
-    // came to rest on `/my-tasks/dashboard`, an org route named after a landing
-    // segment (65 chromium specs, PR #7370).
-    //
-    // Both halves, because either alone passes on a hook that ignores the
-    // identity: the slug used is the IDENTITY's, and the foreign URL slug this
-    // fixture also sets is NOT.
     mockUseOrganization.mockReturnValue({ organization: null, isLoaded: true });
 
     const { result } = renderHook(() => useOrgPath(), {
@@ -194,12 +173,6 @@ describe("useOrgPath", () => {
   });
 
   it("emits an org-less path rather than the URL slug while the active org is unresolved", () => {
-    // ISS-7344 replaced the URL fallback this asserted. `useParams` is mocked to
-    // orgSlug "acme" for this suite, and returning `/acme/dashboard` here is the
-    // hybrid href the fix exists to stop: mid-switch the URL already names the
-    // org being switched TO while the data still belongs to the one being
-    // switched FROM. The builder's empty-slug guard now yields the unprefixed
-    // path, which asserts no org at all — and is never protocol-relative.
     mockUseOrganization.mockReturnValue({ organization: null, isLoaded: true });
 
     const { result } = renderHook(() => useOrgPath(), {

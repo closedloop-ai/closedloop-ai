@@ -1,14 +1,10 @@
 "use client";
 
-import { formatCost } from "@repo/app/shared/lib/format-utils";
+import { formatCost, formatElapsedMs } from "@repo/app/shared/lib/format-utils";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ArtifactSessionTrace, GenericArtifact } from "../fixtures";
 import { ArtifactKind } from "../fixtures";
-import {
-  formatDuration,
-  type SessionRow,
-  sessionRows,
-} from "./experimental/session/mock";
+import { type SessionRow, sessionRows } from "./experimental/session/mock";
 import {
   buildSessionDetail,
   type SessionDetail,
@@ -65,11 +61,6 @@ export function ArtifactSessionsTrace({
 }) {
   const generatedDetail = useMemo<SessionDetail | null>(() => {
     const isSingleSession = trace.sessions.length === 1;
-    // Repeat the representative writing sessions to make the aggregate trace
-    // long enough to exercise the fixed 24-column window and scrubber without
-    // changing the canonical Session Details components. A Session artifact is
-    // already the atomic unit, so it must never be repeated into a false
-    // multi-day aggregate.
     const simulatedSessions = isSingleSession
       ? trace.sessions
       : trace.sessions.flatMap((writingSession) =>
@@ -91,10 +82,6 @@ export function ArtifactSessionsTrace({
         id: writingSession.id,
         name: writingSession.title,
         cost: writingSession.phases.reduce((sum, phase) => sum + phase.cost, 0),
-        // Give each simulated iteration enough room for its steering, work,
-        // verification, and commit markers to occupy distinct timeline
-        // buckets instead of producing an artificial two-dot stack in every
-        // bucket at broader scales.
         durationMs:
           parseDuration(writingSession.duration) * (isSingleSession ? 1 : 3),
         model: writingSession.model,
@@ -134,10 +121,6 @@ export function ArtifactSessionsTrace({
       const actorName = writingSession?.contributor ?? sessionDetail.ownerName;
       const actorInitials =
         writingSession?.contributorInitials ?? initials(actorName);
-      // The trace is the canonical clock for the aggregate fixture. Every
-      // chart sample and marker resolves through its referenced transcript row
-      // so a bar/dot jump, the scrubber, and the visible message always land
-      // on the same elapsed instant.
       const traceMinutesByRow = new Map(
         sessionDetail.trace.map((turn, index) => [
           turn.row ?? index,
@@ -173,7 +156,7 @@ export function ArtifactSessionsTrace({
           const turnEndMinutes = nextTurn
             ? parseElapsed(nextTurn.timeLabel)
             : sessionDetail.durationMinutes;
-          const derivedDuration = formatDuration(
+          const derivedDuration = formatElapsedMs(
             Math.max(
               1000,
               (turnEndMinutes - parseElapsed(turn.timeLabel)) * 60_000

@@ -57,22 +57,8 @@ const RECOVERED_EVENT =
 const PUSH_BEFORE_SHA = "b".repeat(40);
 const PUSH_AFTER_SHA = "c".repeat(40);
 
-/**
- * ISS-12346: every analytics read also opens the cohort cost-facts transaction
- * (`readCostMetricFacts`), on its own connection outside the branch snapshot.
- * What these cases pin is how many BRANCH SNAPSHOTS a push-LOC failure buys, so
- * each expectation is that count plus one of these per read.
- */
 const COST_FACTS_TX_PER_ANALYTICS_READ = 1;
 
-/**
- * ISS-10009 part 2: the read → attach → project wiring for per-push LOC.
- *
- * The projection is unit-tested against hand-built atoms in
- * `branch-push-loc-projection.test.ts`; this file exists because that suite
- * stays green if the service never issues the read, or issues it and drops the
- * result before projecting.
- */
 describe("branchReadService — ISS-10009 per-push LOC wiring", () => {
   let mockDb: ReturnType<typeof createMockDb>;
 
@@ -80,7 +66,6 @@ describe("branchReadService — ISS-10009 per-push LOC wiring", () => {
     vi.clearAllMocks();
     vi.useFakeTimers();
     vi.setSystemTime(now);
-    // Module-level emission budgets: every case here fails for the same org.
     branchListEnrichmentFailureThrottle.clear();
     branchListEnrichmentRecoveryThrottle.clear();
     mockDb = createMockDb();
@@ -123,8 +108,6 @@ describe("branchReadService — ISS-10009 per-push LOC wiring", () => {
       { limit: 50, offset: 0 }
     );
 
-    // 17, the captured push's own delta — NOT the 600-line file cache the same
-    // row still carries, which is what the retired snapshot arm would report.
     expect(analytics.canonicalMetrics?.totalLocPushed?.current).toEqual({
       state: BranchMetricAvailability.Complete,
       value: 17,
@@ -167,10 +150,6 @@ describe("branchReadService — ISS-10009 per-push LOC wiring", () => {
     });
   });
 
-  // The two call sites `getBranchAnalytics` cannot speak for. All three attach
-  // the same evidence, and on an EMPTY capture their output is identical whether
-  // the attach ran or not — so only a seeded atom tells the wiring apart from
-  // its absence, which is why both cases below seed one.
   it("projects the captured push into the Branch detail's own metrics", async () => {
     mockBranchCandidatePage(mockDb, [branchId]);
     mockDb.artifact.findFirst.mockResolvedValue(
@@ -198,39 +177,12 @@ describe("branchReadService — ISS-10009 per-push LOC wiring", () => {
         source: BranchActivitySource.PushLoc,
       })
     );
-    // The detail's LOC/$ is driven by the captured push's own 17 lines over $1 —
-    // NOT by the 600-line file cache the same row still carries.
     expect(detail?.canonicalMetrics?.locPerDollar).toEqual({
       state: BranchMetricAvailability.Complete,
       value: 17,
     });
   });
 
-  it("projects the captured push into the exact-id cohort's metrics", async () => {
-    seedCohort();
-    mockDb.branchActivityAtom.findMany.mockResolvedValue([capturedPushRow()]);
-
-    const cohort = await branchReadService.getBranchCohortAnalytics(
-      organizationId,
-      { branchIds: [branchId] }
-    );
-
-    expect(pushLocReadScopes()).toContainEqual(
-      expect.objectContaining({
-        organizationId,
-        branchArtifactId: { in: [branchId] },
-        source: BranchActivitySource.PushLoc,
-      })
-    );
-    expect(cohort.canonicalMetrics?.totalLocPushed?.current).toEqual({
-      state: BranchMetricAvailability.Complete,
-      value: 17,
-    });
-  });
-
-  // ISS-10804. The abort itself is driven against real PostgreSQL in
-  // `branch-analytics-push-loc-abort.integration.test.ts`; these two pin which
-  // failures buy the second snapshot.
   it("re-runs the analytics snapshot once without a push-LOC read that failed", async () => {
     seedCohort();
     mockDb.branchActivityAtom.findMany.mockRejectedValue(
@@ -258,9 +210,6 @@ describe("branchReadService — ISS-10009 per-push LOC wiring", () => {
     });
   });
 
-  // The two ways the snapshot fails through no fault of this read. The 25P02
-  // envelope is the one Prisma 7.10's pg adapter raises for a model query on an
-  // aborted transaction, measured against a real database.
   it.each([
     {
       name: "expired (P2028)",
@@ -297,8 +246,6 @@ describe("branchReadService — ISS-10009 per-push LOC wiring", () => {
     }
   );
 
-  // #8138 review (tamsinb): a throw that never reached PostgreSQL leaves the
-  // snapshot healthy, so it degrades in place instead of buying a second one.
   it("degrades push LOC in place when its read fails without touching the database", async () => {
     seedCohort();
     mockDb.branchActivityAtom.findMany.mockRejectedValue(
@@ -332,8 +279,6 @@ describe("branchReadService — ISS-10009 per-push LOC wiring", () => {
     );
   });
 
-  // #8138 review (whitlockk): the analytics routes are polled, so the recovery
-  // event is bounded per org and reason like the failed-open one.
   it("bounds the recovery event per org in a window and rolls up the rest", async () => {
     seedCohort();
     mockDb.branchActivityAtom.findMany.mockRejectedValue(

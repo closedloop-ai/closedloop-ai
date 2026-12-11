@@ -8,23 +8,10 @@ import {
   TRANSACTION_WRAP_TRIGGER_G,
 } from "./test-helpers/migration-index-ddl";
 
-/**
- * ISS-12775 — the covering index the Branches list Collaborator identity reads
- * live comments through. An index changes plan choice, never results, so no
- * behavioural suite goes red when this DDL is wrong.
- *
- * Reads declarative migration.sql DDL only — not implementation source.
- */
 const MIGRATION = "20261021040000_iss12775_comments_thread_live_cover_index";
 
-/** A pin: also the `map:` in `schema.prisma`. */
 const INDEX = "comments_thread_live_cover_idx";
 
-/**
- * The PR-comment read probes `thread_id` then `id`; the branch, session and
- * direct reads probe `thread_id`. `created_at` and `author_id` are the columns
- * they read beyond those, so all four stay index-only.
- */
 const ORDERED_KEYS = ["thread_id", "id", "created_at", "author_id"];
 
 describe(`${MIGRATION} migration DDL`, () => {

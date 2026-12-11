@@ -9,7 +9,6 @@ import {
 } from "./branch-identity.ts";
 import { normalizeGitHubActorType } from "./github-actor.ts";
 
-/** Artifact-owned collaborator evidence, shared by every artifact kind. */
 export const CollaboratorArtifactType = {
   Session: ArtifactType.Session,
   Branch: ArtifactType.Branch,
@@ -19,7 +18,6 @@ export const CollaboratorArtifactType = {
 export type CollaboratorArtifactType =
   (typeof CollaboratorArtifactType)[keyof typeof CollaboratorArtifactType];
 
-/** The independent persisted sources that can qualify a Session person. */
 export const SessionCollaboratorSource = {
   Owner: "owner",
   Comments: "session_comments",
@@ -29,14 +27,15 @@ export type SessionCollaboratorSource =
   (typeof SessionCollaboratorSource)[keyof typeof SessionCollaboratorSource];
 
 export const ARTIFACT_COLLABORATOR_BATCH_MAX_IDS = 100;
-/** Oversized reads fail whole; clients can retry smaller ID groups losslessly. */
 export const ARTIFACT_COLLABORATOR_BATCH_TOO_LARGE =
   "collaborator_batch_too_large";
 
-/** The bounded, one-artifact-kind request accepted by the batch read. */
+export const ARTIFACT_COLLABORATOR_COMMENT_COUNT_FIELD = "commentCount";
+
 export const artifactCollaboratorBatchQuerySchema = z
   .object({
     artifactType: z.enum(CollaboratorArtifactType),
+    fields: z.literal(ARTIFACT_COLLABORATOR_COMMENT_COUNT_FIELD).optional(),
     artifactIds: z
       .union([z.uuid().transform((id) => [id]), z.array(z.uuid())])
       .pipe(z.array(z.uuid()).min(1).max(ARTIFACT_COLLABORATOR_BATCH_MAX_IDS)),
@@ -46,13 +45,11 @@ export type ArtifactCollaboratorBatchQuery = z.infer<
   typeof artifactCollaboratorBatchQuerySchema
 >;
 
-/** Session people and independent evidence availability. */
 export type SessionCollaborators = SourceCollaborators<
   SessionCollaboratorSource | DirectCollaboratorSource
 >;
 
 export type ArtifactCollaboratorEntry = {
-  /** Non-deleted native and Liveblocks comments directly on this artifact. */
   commentCount?: number;
 } & (
   | {
@@ -86,7 +83,6 @@ export type DirectCollaboratorSource =
 export type DirectArtifactCollaborators =
   SourceCollaborators<DirectCollaboratorSource>;
 
-/** Authorized IDs only; absent and cross-org IDs both produce no entry. */
 export type ArtifactCollaboratorBatchResponse = {
   results: ArtifactCollaboratorEntry[];
 };
@@ -121,7 +117,6 @@ const wireResponseSchema = z.looseObject({
   results: z.array(wireEntrySchema),
 });
 
-/** Parse a cross-process response without promoting missing evidence to empty. */
 export function normalizeArtifactCollaboratorBatchResponse(
   raw: unknown,
   expectedType: CollaboratorArtifactType
@@ -262,7 +257,6 @@ function normalizeCollaborators<TSource extends string>(
   return projected;
 }
 
-/** Truthful local or version-skew fallback when no cloud evidence is readable. */
 export function unavailableArtifactCollaborators(
   artifactType: typeof CollaboratorArtifactType.Session
 ): SessionCollaborators;
@@ -333,7 +327,6 @@ export function unavailableArtifactCollaborators(
   };
 }
 
-/** Per-ID Local result with explicit unavailable evidence on every source. */
 export function unavailableArtifactCollaboratorBatchResponse(
   artifactType: CollaboratorArtifactType,
   artifactIds: readonly string[]

@@ -35,8 +35,6 @@ const createAccountLabel =
 const sessionId = "iss-12475-local-session";
 const capturedUrlKey = "__iss12475AuthorizeUrl";
 
-// Real renderer, IPC, logout, loopback and token exchange. Only browser auth
-// and cloud responses are fixtures; no external browser or account is changed.
 test("ISS-12475: both guest entries sign back in and retain local sessions", async () => {
   test.setTimeout(180_000);
   const userDataDir = fs.mkdtempSync(
@@ -89,7 +87,6 @@ test("ISS-12475: both guest entries sign back in and retain local sessions", asy
               name: "ISS-12475",
               apiOrigin: server.origin,
               gatewayId: AUTHENTICATED_GATEWAY_ID,
-              relayOrigin: "http://127.0.0.1:9",
               webAppOrigin: "http://127.0.0.1:3000",
             },
           ],
@@ -147,7 +144,6 @@ test("ISS-12475: both guest entries sign back in and retain local sessions", asy
             .getByRole("button", { name: signInLabel, exact: true })
             .click();
         }
-        // No Create account takeover is entered by either returning-user action.
         await expect(page.getByRole("dialog")).toHaveCount(0);
         const openedUrl = () =>
           app.evaluate(

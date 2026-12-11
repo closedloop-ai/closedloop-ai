@@ -3,31 +3,19 @@ import { RankInteractionMode } from "@repo/app/documents/components/table/sort-k
 import { FeatureFlagAdapterProvider } from "@repo/app/shared/feature-flags/provider";
 import { createStaticFeatureFlagAdapter } from "@repo/app/shared/feature-flags/static-feature-flag-adapter";
 import { DocumentColumn } from "@repo/app/shared/hooks/use-column-visibility";
-import { GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
+import { MANUAL_REORDER_HANDLE_NAME_PATTERN } from "@repo/app/shared/lib/manual-reorder-handle-label";
 import { makeArtifact } from "@repo/app/shared/test-fixtures/documents";
-import { stubContainerWidthPx } from "@repo/app/test/mocks/container-width";
 import { stubResponsiveNarrowViewport } from "@repo/app/test/mocks/responsive-narrow-viewport";
 import type { GridTableV2Group } from "@repo/design-system/lib/grid-table-v2-types";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { createEvent, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 const EARLIER_GROUP_NAME_PATTERN = /Earlier/;
 
-/**
- * ISS-12462 (PRD-720, DT-11/12/13/20): on the shared grid, the stack-rank slot
- * belongs to ROOT rows only. A grouped board renders the greyed handle on each
- * root and an empty spacer of the same track width on each descendant, so a
- * descendant never offers a handle for a drag it cannot take. The slot follows
- * the occurrence the grid actually PAINTS: an identity that is a child in an
- * earlier open band is painted there (as a child), and painted as a root in a
- * later band only once the earlier band is collapsed.
- */
 vi.mock("@repo/app/documents/components/favorite-button", () => ({
   FavoriteButton: () => null,
 }));
-// The subject is the rank slot the body hands the name cell, not the cell's own
-// title, link and checkbox (which need the app's auth and api providers).
 vi.mock("@repo/app/documents/components/table/cells/name-cell", () => ({
   NameCell: ({
     item,
@@ -61,7 +49,7 @@ import { RANK_SLOT_WIDTH_CLASS } from "@repo/app/documents/components/table/cell
 import { DocumentsGridGroupsBody } from "@repo/app/documents/components/table/documents-grid-groups-body";
 
 const GRIP_ICON_SELECTOR = "svg.lucide-grip-vertical";
-const DRAG_HANDLE_PATTERN = /^Drag to reorder /;
+const DRAG_HANDLE_PATTERN = MANUAL_REORDER_HANDLE_NAME_PATTERN;
 
 function item(id: string, children?: DocumentRowItem[]): DocumentRowItem {
   return {
@@ -82,10 +70,6 @@ const SHARED_ID = "shared";
 const EARLIER_ROOT_ID = "earlier-root";
 const LATER_SIBLING_ID = "later-sibling";
 
-/**
- * Two bands. `shared` is a CHILD of `earlier-root` in the first band and a ROOT
- * of the second band, the shape a cross-status lineage produces.
- */
 function bands(): GridTableV2Group<DocumentRowItem>[] {
   return [
     {
@@ -105,7 +89,8 @@ function bands(): GridTableV2Group<DocumentRowItem>[] {
 
 function renderBody(
   collapsedKeys: ReadonlySet<string>,
-  responsiveNarrowEnabled = false
+  responsiveNarrowEnabled = false,
+  visibleColumns: DocumentColumn[] = [DocumentColumn.Type]
 ) {
   const body = (
     <DocumentsGridGroupsBody
@@ -124,7 +109,7 @@ function renderBody(
       onSort={vi.fn()}
       parentMap={new Map()}
       rankInteractionMode={RankInteractionMode.DisabledGrouped}
-      renderRowActions={() => null}
+      renderRowContextMenu={() => null}
       rowExpansion={{ isExpanded: () => true, setExpanded: vi.fn() }}
       selectedIds={new Set()}
       selectMode={false}
@@ -132,14 +117,14 @@ function renderBody(
       someSelected={false}
       sortBy={null}
       sortDir="asc"
-      visibleColumns={[DocumentColumn.Type]}
+      visibleColumns={visibleColumns}
     />
   );
   return render(
     responsiveNarrowEnabled ? (
       <FeatureFlagAdapterProvider
         adapter={createStaticFeatureFlagAdapter({
-          enabledFlags: [GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY],
+          enabledFlags: [],
         })}
       >
         {body}
@@ -150,7 +135,6 @@ function renderBody(
   );
 }
 
-/** What each painted row's rank slot renders, keyed by row id. */
 function slotKinds(): Map<string, "grip" | "spacer" | "none"> {
   const kinds = new Map<string, "grip" | "spacer" | "none">();
   for (const cell of screen.getAllByTestId("name-cell")) {
@@ -179,7 +163,9 @@ function slotOf(rowId: string): Element {
 }
 
 describe("DocumentsGridGroupsBody root-only rank slot (ISS-12462)", () => {
-  it("adopts the product pointer contract only when its rollout key is enabled", () => {
+  // ISS-14491 AC-8: gridview-adoption retired enabled, so the contract is
+  // unconditional (the ISS-10245 precedent for a retired key).
+  it("adopts the product pointer contract unconditionally", () => {
     const renderProductionCaller = (enabledFlags: string[]) =>
       render(
         <FeatureFlagAdapterProvider
@@ -200,7 +186,7 @@ describe("DocumentsGridGroupsBody root-only rank slot (ISS-12462)", () => {
             onSort={vi.fn()}
             parentMap={new Map()}
             rankInteractionMode={RankInteractionMode.DisabledGrouped}
-            renderRowActions={() => null}
+            renderRowContextMenu={() => null}
             rowExpansion={{ isExpanded: () => true, setExpanded: vi.fn() }}
             selectedIds={new Set()}
             selectMode={false}
@@ -213,17 +199,7 @@ describe("DocumentsGridGroupsBody root-only rank slot (ISS-12462)", () => {
         </FeatureFlagAdapterProvider>
       );
 
-    const disabled = renderProductionCaller([]);
-    expect(
-      disabled.container.querySelector(
-        '[data-grid-interaction-contract="pointer-hover"]'
-      )
-    ).toBeNull();
-    disabled.unmount();
-
-    const enabled = renderProductionCaller([
-      GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY,
-    ]);
+    const enabled = renderProductionCaller([]);
     expect(
       enabled.container.querySelector(
         '[data-grid-interaction-contract="pointer-hover"]'
@@ -237,7 +213,6 @@ describe("DocumentsGridGroupsBody root-only rank slot (ISS-12462)", () => {
     const kinds = slotKinds();
     expect(kinds.get(EARLIER_ROOT_ID)).toBe("grip");
     expect(kinds.get(LATER_SIBLING_ID)).toBe("grip");
-    // Painted under its earlier root, so it is a descendant here.
     expect(kinds.get(SHARED_ID)).toBe("spacer");
 
     expect(slotOf(SHARED_ID)).toHaveAttribute("aria-hidden", "true");
@@ -262,8 +237,6 @@ describe("DocumentsGridGroupsBody root-only rank slot (ISS-12462)", () => {
     renderBody(new Set(["earlier"]));
 
     const kinds = slotKinds();
-    // The earlier band paints nothing, so its root is gone and `shared` is
-    // painted as the later band's root.
     expect(kinds.has(EARLIER_ROOT_ID)).toBe(false);
     expect(kinds.get(SHARED_ID)).toBe("grip");
     expect(kinds.get(LATER_SIBLING_ID)).toBe("grip");
@@ -272,7 +245,7 @@ describe("DocumentsGridGroupsBody root-only rank slot (ISS-12462)", () => {
   it("[DT-01][DT-07][DT-16] keeps document groups and hierarchy in the one-column narrow list", () => {
     const restoreWidth = stubResponsiveNarrowViewport(true).restore;
     try {
-      renderBody(new Set(), true);
+      renderBody(new Set(), true, []);
 
       expect(screen.getByRole("treegrid")).toHaveClass("min-w-0");
       expect(screen.getAllByRole("columnheader")).toHaveLength(1);
@@ -286,44 +259,32 @@ describe("DocumentsGridGroupsBody root-only rank slot (ISS-12462)", () => {
     }
   });
 
-  it("[DT-21] reserves a flexible narrow name track before intrinsic row actions", () => {
+  it("[ISS-14200] keeps the Type header in a narrow container while Type is visible", () => {
     const restoreWidth = stubResponsiveNarrowViewport(true).restore;
     try {
-      renderBody(new Set(), true);
+      renderBody(new Set(), true, [DocumentColumn.Type]);
 
-      const name = screen.getAllByTestId("name-cell")[0];
-      // ISS-12959: one-line rows, so the actions never wrap below the name.
-      expect(name?.parentElement).toHaveClass("min-w-0", "flex-1");
-      expect(name?.parentElement?.parentElement).not.toHaveClass("flex-wrap");
-      expect(name?.closest("[data-grid-row]")).toHaveClass("min-h-11");
+      expect(screen.getByRole("treegrid")).toHaveClass("min-w-fit");
+      expect(
+        Number(screen.getByRole("treegrid").getAttribute("aria-colcount"))
+      ).toBeGreaterThan(1);
+      expect(
+        screen.getByRole("columnheader", { name: "Type" })
+      ).toBeInTheDocument();
     } finally {
       restoreWidth();
     }
   });
 
-  it("keeps the captured-main grouped Document cards at compact content width while the rollout flag is off", () => {
-    const restoreWidth = stubContainerWidthPx(390);
+  it("[DT-21] reserves a flexible narrow name track before intrinsic row actions", () => {
+    const restoreWidth = stubResponsiveNarrowViewport(true).restore;
     try {
-      renderBody(new Set());
+      renderBody(new Set(), true, []);
 
-      expect(screen.queryByRole("treegrid")).toBeNull();
-      const cardWrappers = Array.from(
-        document.querySelectorAll("[data-grid-card-id]")
-      );
-      const rootCards = cardWrappers.filter(
-        (card) => !card.parentElement?.closest("[data-grid-card-id]")
-      );
-      expect(rootCards).toHaveLength(3);
-      expect(cardWrappers).toHaveLength(6);
-      for (const card of rootCards) {
-        expect(card.querySelector("[data-grid-card-id]")).toHaveAttribute(
-          "data-grid-card-id",
-          card.getAttribute("data-grid-card-id")
-        );
-      }
-      expect(
-        screen.getByRole("button", { name: EARLIER_GROUP_NAME_PATTERN })
-      ).toHaveAttribute("aria-expanded", "true");
+      const name = screen.getAllByTestId("name-cell")[0];
+      expect(name?.parentElement).toHaveClass("min-w-0", "flex-1");
+      expect(name?.parentElement?.parentElement).not.toHaveClass("flex-wrap");
+      expect(name?.closest("[data-grid-row]")).toHaveClass("min-h-11");
     } finally {
       restoreWidth();
     }
@@ -347,7 +308,7 @@ it("keeps a drag handle and keyboard placement on every manual hierarchy row", (
       onSort={vi.fn()}
       parentMap={new Map()}
       rankInteractionMode={RankInteractionMode.Enabled}
-      renderRowActions={() => null}
+      renderRowContextMenu={() => null}
       rowExpansion={{ isExpanded: () => true, setExpanded: vi.fn() }}
       selectedIds={new Set()}
       selectMode={false}
@@ -370,6 +331,71 @@ it("keeps a drag handle and keyboard placement on every manual hierarchy row", (
   expect(onKeyboardPlacement).toHaveBeenCalledWith(SHARED_ID, "down");
 });
 
+it("moves the Documents drag chip freely with the pointer on both axes (ISS-13056)", () => {
+  render(
+    <DocumentsGridGroupsBody
+      allSelected={false}
+      groupCollapse={{ isCollapsed: () => false, setCollapsed: vi.fn() }}
+      isNested
+      items={[item(EARLIER_ROOT_ID), item(LATER_SIBLING_ID)]}
+      leadingSortOptions={[]}
+      onClearSort={vi.fn()}
+      onKeyboardPlacement={vi.fn()}
+      onRowDrop={vi.fn()}
+      onSelectAll={vi.fn()}
+      onSelectionChange={vi.fn()}
+      onSort={vi.fn()}
+      parentMap={new Map()}
+      rankInteractionMode={RankInteractionMode.Enabled}
+      renderRowContextMenu={() => null}
+      rowExpansion={{ isExpanded: () => true, setExpanded: vi.fn() }}
+      selectedIds={new Set()}
+      selectMode={false}
+      showCheckbox={false}
+      someSelected={false}
+      sortBy={null}
+      sortDir="asc"
+      visibleColumns={[DocumentColumn.Type]}
+    />
+  );
+  const dataTransfer = {
+    dropEffect: "none",
+    effectAllowed: "none",
+    getData: () => "",
+    setData: vi.fn(),
+    setDragImage: vi.fn(),
+    types: [] as string[],
+  };
+  const [handle] = screen.getAllByRole("button", { name: DRAG_HANDLE_PATTERN });
+  const target = slotOf(LATER_SIBLING_ID).closest("[data-grid-row]");
+  if (!(handle && target)) {
+    throw new Error("Expected a drag handle and a target row");
+  }
+  fireDragAt(handle, "dragStart", dataTransfer, 10, 20);
+  const chip = screen.getByTestId("drag-preview-chip");
+  const startLeft = Number.parseFloat(chip.style.left);
+
+  fireDragAt(target, "dragOver", dataTransfer, 260, 80);
+
+  expect(Number.parseFloat(chip.style.left) - startLeft).toBe(250);
+  expect(chip).toHaveStyle({ top: "80px" });
+});
+
+function fireDragAt(
+  target: Element,
+  type: "dragStart" | "dragOver",
+  dataTransfer: object,
+  clientX: number,
+  clientY: number
+) {
+  const event = createEvent[type](target, { dataTransfer });
+  Object.defineProperties(event, {
+    clientX: { value: clientX },
+    clientY: { value: clientY },
+  });
+  fireEvent(target, event);
+}
+
 it("omits placement handles and keyboard placement from branch and session context rows", () => {
   const branch = contextItem("branch", "branch-context");
   const session = contextItem("session", "session-context");
@@ -389,7 +415,7 @@ it("omits placement handles and keyboard placement from branch and session conte
       onSort={vi.fn()}
       parentMap={new Map()}
       rankInteractionMode={RankInteractionMode.Enabled}
-      renderRowActions={() => null}
+      renderRowContextMenu={() => null}
       rowExpansion={{ isExpanded: () => true, setExpanded: vi.fn() }}
       selectedIds={new Set()}
       selectMode
@@ -410,8 +436,6 @@ it("omits placement handles and keyboard placement from branch and session conte
       .getAllByTestId("name-cell")
       .map((cell) => [cell.dataset.rowId, cell.dataset.showCheckbox])
   );
-  // AC3 removes placement, not selection: the hook leaves these rows out of
-  // a placement's sources, while bulk actions still select them.
   expect(checkboxStateById.get(EARLIER_ROOT_ID)).toBe("true");
   expect(checkboxStateById.get("branch-context")).toBe("true");
   expect(checkboxStateById.get("session-context")).toBe("true");
@@ -451,7 +475,7 @@ describe("DocumentsGridGroupsBody hierarchy availability", () => {
           onSelectionChange={vi.fn()}
           onSort={vi.fn()}
           parentMap={new Map()}
-          renderRowActions={() => null}
+          renderRowContextMenu={() => null}
           rowExpansion={{ isExpanded: () => true, setExpanded: vi.fn() }}
           selectedIds={new Set()}
           selectMode={false}

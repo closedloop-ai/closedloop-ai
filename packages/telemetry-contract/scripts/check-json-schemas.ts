@@ -188,9 +188,6 @@ const schemaChecks: SchemaCheck[] = [
         }),
       },
       {
-        // Same pairing the Sync schema pins: the exported `pattern` carries no
-        // `i` flag, so case-insensitivity has to live in the character classes
-        // or the two representations of `sync.batch_id` accept different sets.
         name: "uppercase span sync batch id",
         payload: spanPayload({
           [TelemetryAttribute.SyncBatchId]:
@@ -297,10 +294,6 @@ const schemaChecks: SchemaCheck[] = [
           ),
         }),
       },
-      // ISS-7217: the span rides a keyless lane, so an error MESSAGE must be
-      // unrepresentable, not merely discouraged. Each of these is a shape a
-      // real message takes — prose, a path, a query string, an address — and
-      // the pattern has to reject every one of them.
       {
         name: "error type carrying prose",
         payload: spanPayload({
@@ -487,8 +480,6 @@ const schemaChecks: SchemaCheck[] = [
         },
       },
       {
-        // The Zod validator and this schema must accept the same set; an `i`
-        // flag on the Zod side would not survive into the exported `pattern`.
         name: "uppercase sync batch id",
         payload: syncPayload({
           [TelemetryAttribute.SyncBatchId]:
@@ -654,10 +645,6 @@ const schemaChecks: SchemaCheck[] = [
         }),
       },
       {
-        // ISS-8773: the failed call whose follow-up COUNT failed with it. The
-        // published JSON Schema has to accept the omission for the same reason
-        // the Zod validator does — an off-contract consumer validating against
-        // the schema alone must not reject the event `error.type` lives on.
         name: "ipc with an unmeasured session count on a failed call",
         payload: ipcPayloadWithoutSessionCount({
           [TelemetryAttribute.ErrorType]: "DbHostExitError",
@@ -671,7 +658,6 @@ const schemaChecks: SchemaCheck[] = [
       },
       {
         name: "missing required ipc operation",
-        // The four core dimensions without the required `ipc.operation`.
         payload: {
           [TelemetryAttribute.DurationMs]: 42,
           [TelemetryAttribute.IpcPayloadBytes]: 2048,

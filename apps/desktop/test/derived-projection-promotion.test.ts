@@ -1,18 +1,3 @@
-/**
- * @file derived-projection-promotion.test.ts
- * @description ISS-8741 — the build → validate → promote sequencing, driven
- * against a world that records the ORDER of every durable effect.
- *
- * The three cases the ticket names each get their own failure: a candidate a
- * target view refuses, an interruption between the build and the promotion, and
- * a promotion that lands. The point of every one of them is the same sentence:
- * the prior projection is still readable afterwards.
- *
- * The validators here are hand-written stubs with literal verdicts, deliberately
- * NOT the production schema — this suite polices the substrate's sequencing, and
- * a fixture that asked the real validator what "invalid" means would go green on
- * a substrate that never called a validator at all.
- */
 import assert from "node:assert/strict";
 import { describe, test } from "vitest";
 import {
@@ -30,13 +15,6 @@ const REPLACEMENT_PROJECTION = "replacement rows";
 
 type Candidate = { readonly rows: string };
 
-/**
- * A stand-in for the durable state a promotion touches: the readable projection,
- * its known-good stamp, and the in-flight marker. Every mutation is appended to
- * `journal` so a test can assert that nothing cleared the projection BEFORE the
- * replacement was accepted — an assertion on final state alone cannot see a
- * destructive teardown that happened to be followed by a successful rebuild.
- */
 function createWorld() {
   const journal: string[] = [];
   const state = {
@@ -59,7 +37,6 @@ function createWorld() {
         return Promise.resolve();
       },
     },
-    /** The caller's replacement: one all-or-nothing commit, like the real tx. */
     promote(candidate: Candidate, revision: string | null): Promise<string> {
       journal.push(`promote:${candidate.rows}`);
       state.projection = candidate.rows;
@@ -142,10 +119,6 @@ describe("ISS-8741 gated projection promotion", () => {
   test("an interruption between the build and the promotion leaves the prior projection and a durable marker", async () => {
     const world = createWorld();
     const boom = new Error("db host exited mid-transaction");
-    // The throw PROPAGATES rather than being folded into an outcome. What makes
-    // a failed replacement harmless is its transaction, not a catch here — and
-    // swallowing it once broke the ISS-5808 db-host-exit re-drive, which is
-    // driven by exactly this error escaping the rebuild.
     await assert.rejects(
       () =>
         promoteDerivedProjection<Candidate, string>({
@@ -154,8 +127,6 @@ describe("ISS-8741 gated projection promotion", () => {
           store: world.store,
           buildCandidate: () => ({ rows: REPLACEMENT_PROJECTION }),
           validators: [acceptingValidator()],
-          // The seam: the replacement is one transaction, so an interruption
-          // inside it commits nothing. Nothing in `world.state` is touched.
           promote: () => Promise.reject(boom),
         }),
       (error: unknown) => error === boom
@@ -237,8 +208,6 @@ describe("ISS-8741 gated projection promotion", () => {
     assert.equal(afterFirst.knownGoodRevision, REVISION);
     assert.equal(afterFirst.candidateRevision, null);
 
-    // Replay the promotion, do not merely re-read a flag: the durable state has
-    // to be identical afterwards.
     const second = await promoteDerivedProjection<Candidate, string>(request);
     assert.equal(second.outcome, DerivedProjectionPromotionOutcome.Promoted);
     assert.deepEqual(world.state, afterFirst);

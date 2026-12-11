@@ -20,6 +20,7 @@ import {
   type NormalizedToolUse,
 } from "../harness/types";
 import { extractOperationClaims } from "./extract-operation-claims";
+import { operationClaimPages } from "./operation-claim-pages";
 
 const TS = "2026-10-16T12:00:00.000Z";
 const DOCUMENT_UUID = "01a14224-0000-7000-8000-000000000001";
@@ -413,7 +414,7 @@ describe("extractOperationClaims, shell calls and references", () => {
     expect(claims.map((claim) => claim.providerCallId)).toContain("exec-1");
   });
 
-  it("drops references first past the claim cap, and counts what it dropped", async () => {
+  it("keeps claims past one page's claim cap on a later page, references last", async () => {
     const prose = Array.from(
       { length: MAX_SYNCED_OPERATION_CLAIMS },
       (_, i) => `ISS-${i + 1}`
@@ -424,19 +425,19 @@ describe("extractOperationClaims, shell calls and references", () => {
       }),
       Harness.Cursor
     );
+    const [first, ...later] = operationClaimPages(claims);
 
-    expect(claims.length).toBeLessThanOrEqual(MAX_SYNCED_OPERATION_CLAIMS);
-    expect(claims[0]?.claimKey).toBe("cursor:toolu_keep");
-    expect(claims.length + coverage.claimsDroppedByCap).toBe(
-      MAX_SYNCED_OPERATION_CLAIMS + 1
-    );
-    expect(coverage.claimsDroppedByCap).toBeGreaterThan(0);
+    expect(claims).toHaveLength(MAX_SYNCED_OPERATION_CLAIMS + 1);
+    expect(coverage.claimsDroppedByCap).toBe(0);
+    expect(first?.length).toBeLessThanOrEqual(MAX_SYNCED_OPERATION_CLAIMS);
+    expect(first?.[0]?.claimKey).toBe("cursor:toolu_keep");
+    expect(later.flat().every((claim) => claim.referenceSlug)).toBe(true);
     expect(coverage.evidencePathSupported).toBe(false);
   });
 });
 
 describe("extractOperationClaims, sync byte budget", () => {
-  it("keeps the serialized claims within the budget and counts what it dropped", async () => {
+  it("keeps every claim past one page's budget, each page within it", async () => {
     const tools = Array.from({ length: 400 }, (_, i) =>
       closedloopTool("get-document", `toolu_${i}`, {
         input: { documentId: `PLN-${i + 1}` },
@@ -446,16 +447,20 @@ describe("extractOperationClaims, sync byte budget", () => {
       session(tools),
       Harness.Claude
     );
+    const pages = operationClaimPages(claims);
 
-    expect(
-      new TextEncoder().encode(JSON.stringify(claims)).length
-    ).toBeLessThanOrEqual(OPERATION_EVIDENCE_MAX_CLAIM_BYTES);
-    expect(claims.length).toBeLessThan(400);
-    expect(claims.length + coverage.claimsDroppedByCap).toBe(400);
-    expect(claims[0]?.claimKey).toBe("claude:toolu_0");
+    expect(claims).toHaveLength(400);
+    expect(coverage.claimsDroppedByCap).toBe(0);
+    expect(pages.length).toBeGreaterThan(1);
+    for (const page of pages) {
+      expect(
+        new TextEncoder().encode(JSON.stringify(page)).length
+      ).toBeLessThanOrEqual(OPERATION_EVIDENCE_MAX_CLAIM_BYTES);
+    }
+    expect(pages[0]?.[0]?.claimKey).toBe("claude:toolu_0");
   });
 
-  it("keeps a write that comes after the reads that exhausted the budget", async () => {
+  it("puts a write that comes after the reads that fill page 0 on page 0", async () => {
     const reads = Array.from({ length: 400 }, (_, i) =>
       closedloopTool("get-document", `toolu_${i}`, {
         input: { documentId: `PLN-${i + 1}` },
@@ -468,41 +473,57 @@ describe("extractOperationClaims, sync byte budget", () => {
       session([...reads, write]),
       Harness.Claude
     );
+    const [first] = operationClaimPages(claims);
 
-    expect(claims.map((claim) => claim.claimKey)).toContain(
-      "claude:toolu_write"
-    );
-    expect(claims.at(-1)?.claimKey).toBe("claude:toolu_write");
+    expect(claims).toHaveLength(401);
+    expect(first?.at(-1)?.claimKey).toBe("claude:toolu_write");
     expect(
-      new TextEncoder().encode(JSON.stringify(claims)).length
+      new TextEncoder().encode(JSON.stringify(first)).length
     ).toBeLessThanOrEqual(OPERATION_EVIDENCE_MAX_CLAIM_BYTES);
   });
 
-  it("still keeps a smaller claim after a larger one misses the remaining budget", async () => {
+  it("keeps a session's later writes when its writes alone pass one page", async () => {
+    const writes = Array.from({ length: 300 }, (_, i) =>
+      closedloopTool("create-document-version", `toolu_${i}`, {
+        input: { documentId: DOCUMENT_UUID, content: `version ${i}` },
+      })
+    );
+    const { claims, coverage } = await extractOperationClaims(
+      session(writes),
+      Harness.Claude
+    );
+
+    expect(operationClaimPages(claims).length).toBeGreaterThan(1);
+    expect(claims.map((claim) => claim.claimKey)).toEqual(
+      writes.map((write) => `claude:${write.id}`)
+    );
+    expect(coverage.claimsDroppedByCap).toBe(0);
+  });
+
+  it("page 0 still keeps a smaller claim after a larger one misses its budget", async () => {
     const nestedSlugs = Array.from({ length: 200 }, (_, i) => `PRD-${i + 1}`);
-    // More large reads than the budget holds, so one misses before any reference.
     const largeReads = Array.from({ length: 30 }, (_, i) =>
       closedloopTool("get-document", `toolu_${i}`, {
         closedloopResultFacts: { isError: false, nestedSlugs },
       })
     );
-    const { claims, coverage } = await extractOperationClaims(
+    const { claims } = await extractOperationClaims(
       session(largeReads, {
         messages: [{ role: "human", timestamp: TS, text: "see ISS-9001" }],
       }),
       Harness.Claude
     );
+    const [first = []] = operationClaimPages(claims);
 
     expect(
-      claims.filter((claim) => claim.source !== OperationClaimSource.Reference)
+      first.filter((claim) => claim.source !== OperationClaimSource.Reference)
         .length
     ).toBeLessThan(largeReads.length);
     expect(
-      claims.some((claim) => claim.source === OperationClaimSource.Reference)
+      first.some((claim) => claim.source === OperationClaimSource.Reference)
     ).toBe(true);
-    expect(coverage.claimsDroppedByCap).toBeGreaterThan(0);
     expect(
-      new TextEncoder().encode(JSON.stringify(claims)).length
+      new TextEncoder().encode(JSON.stringify(first)).length
     ).toBeLessThanOrEqual(OPERATION_EVIDENCE_MAX_CLAIM_BYTES);
   });
 

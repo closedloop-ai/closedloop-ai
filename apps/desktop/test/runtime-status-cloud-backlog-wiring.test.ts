@@ -1,20 +1,3 @@
-/**
- * @file runtime-status-cloud-backlog-wiring.test.ts
- * @description ISS-5768 — the wiring, not the unit.
- *
- * The pure derivation (`resolveCloudSyncBacklog`) and the renderer projection
- * (`parseCloudSyncBacklog`) are covered elsewhere, but both can stay green while
- * the main process never actually PUTS the whole-app backlog on the wire — in
- * which case the renderer resolves `unknown` forever and the History Sync cell
- * says "Checking…" permanently instead of telling the truth.
- *
- * So this drives the REAL `GetRuntimeStatus` handler with a deps object whose
- * `getCloudReadReadiness` reports the machine from the ISS-5768 report, and
- * asserts the emitted payload carries it under the exact key the renderer reads.
- * Deleting the payload line fails this test.
- *
- * `node:test` rather than vitest because the handler is main-process code.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { ComputeTargetLinkBlockState } from "../src/main/agent-sync/compute-target-link-block.js";
@@ -43,11 +26,6 @@ import {
 
 const TRUSTED_EVENT = { sender: {} };
 
-/**
- * Marisol's machine, 2026-08-10: the session lanes drained (`caughtUp === true`)
- * while the component inventory still owed 2,985 rows and the invocation-parts
- * lane had abandoned one item.
- */
 const REPORTED_MACHINE: CloudReadReadinessSnapshot = {
   sampledAtIso: "2026-08-10T12:00:00.000Z",
   importComplete: true,
@@ -99,7 +77,6 @@ function buildRuntimeStatus(
     getIsPackaged: () => true,
     settingsStore: {
       getAllFlags: () => ({}),
-      getRelayOrigin: () => "",
       getApiOrigin: () => "",
       getSandboxBaseDirectory: () => "",
     } as RuntimeInfoIpcDeps["settingsStore"],
@@ -114,7 +91,6 @@ function buildRuntimeStatus(
       }),
     getActivePort: () => 0,
     getCloudStatus: () => ({ state: CloudSocketState.Idle }),
-    getCloudCommandsPaused: () => false,
     getCloudConnectionEnabled: () => false,
     getConnectionSecurityStatus: () => ({
       mode: ConnectionSecurityMode.Standard,
@@ -125,7 +101,6 @@ function buildRuntimeStatus(
     getIngestProgress: () => null,
     getFileAccessBlocks: () => [],
     getMaintenanceProgress: () => null,
-    // The session lane's own claim, exactly as reported: caught up.
     getCloudSyncProgress: () => ({
       identified: true,
       pendingBackfillSessions: 0,
@@ -162,11 +137,6 @@ function buildRuntimeStatus(
   return handler(TRUSTED_EVENT);
 }
 
-/**
- * The renderer reads this key off the runtime-status payload. A non-object
- * payload yields `null` (the same degradation the renderer applies), so the
- * assertion about what the field carries stays in the test bodies below.
- */
 function readReadiness(payload: unknown): CloudReadReadinessSnapshot | null {
   if (typeof payload !== "object" || payload === null) {
     return null;
@@ -183,9 +153,6 @@ test("the runtime-status payload carries the whole-app backlog the renderer read
 });
 
 test("the emitted payload resolves to an OUTSTANDING backlog while the session lane claims caught up", () => {
-  // The whole contradiction, end to end through production code: one payload
-  // whose `cloudSync.caughtUp` is true and whose backlog owes 2,985 items with
-  // one abandoned. The completeness claim must come from the latter.
   const payload = buildRuntimeStatus(REPORTED_MACHINE);
   const cloudSync = (payload as { cloudSync: { caughtUp: boolean } }).cloudSync;
   assert.equal(cloudSync.caughtUp, true);
@@ -197,25 +164,12 @@ test("the emitted payload resolves to an OUTSTANDING backlog while the session l
 });
 
 test("a lane the store never READ travels with its basis, so the cell cannot say up to date", () => {
-  // whitlockk (review), ISS-9807. The parser cases pin what the renderer does with
-  // a basis it RECEIVES; they all stay green if the main process never puts the
-  // field on the wire, and then a never-read lane's placeholder zeros re-derive
-  // `drained` and the History Sync cell goes back to "Up to date". So this
-  // drives the REAL GetRuntimeStatus handler and asserts both halves: the
-  // emitted payload carries the basis under the exact key the renderer reads,
-  // and the whole-app verdict resolved from that payload is `unknown`.
-  //
-  // COUNTERFACTUAL: drop `deadLetteredBasis` from the lane the reporter emits
-  // (or from the payload) and the first assertion goes red on `undefined`,
-  // while the second re-derives a drained lane and answers `drained`.
   const neverRead: CloudReadReadinessSnapshot = {
     sampledAtIso: "2026-08-10T12:00:00.000Z",
     importComplete: true,
     lanes: [
       {
         lane: SyncLaneId.SessionMetadata,
-        // Every count below is a PLACEHOLDER, not a figure: the store
-        // short-circuited before it ran a statement.
         state: SyncLaneDrainState.RemainingUnknown,
         resumeBlocked: false,
         itemsRemaining: 0,
@@ -251,13 +205,6 @@ test("an unsampled burn-down travels as unknown, so the renderer cannot render i
   );
 });
 
-/**
- * ISS-11426 — the wiring, again, for the compute-target link block. The latch
- * and the renderer projection are covered in their own suites, and both stay
- * green while the payload line is missing — in which case the user is never told
- * their machine is not linked and never offered the relink, which is the whole
- * defect. Deleting the payload line fails this test.
- */
 const REFUSED_BLOCK: ComputeTargetLinkBlockState = {
   refusedComputeTargetId: "target-1",
   refusedBatchCount: 5131,

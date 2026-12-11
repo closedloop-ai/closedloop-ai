@@ -1,14 +1,3 @@
-/**
- * ISS-12552: the attribution rollout gate's evidence,
- * globally and per organization: each session link classified with the flag
- * off and on, with the evidence behind every disagreement; what the flag
- * would drop, by why; sessions without evidence, by whether they can still
- * get it; API-key writes outside MCP, attributed or not; correlation coverage
- * by harness and version; and the kernel allocation with conserved totals.
- *
- * Runs with no request user, so it never evaluates the flag: the caller
- * states it (ISS-8196, no PostHog person).
- */
 import { ArtifactType, LinkType } from "@repo/api/src/types/artifact";
 import {
   OperationKind,
@@ -20,6 +9,7 @@ import { claudeTranscriptEntryUuidScheme } from "@repo/lib/harness/usage-dedup";
 import { z } from "zod";
 import { createDbFanoutLimiter } from "@/lib/db-fanout";
 import { readInIdChunks } from "@/lib/session-pr-links-chunking";
+import { storedIsAVersionOfIncomingSql } from "../token-event-source-identity";
 import {
   countReceiptBinds,
   emptyReceiptBindCounts,
@@ -50,14 +40,9 @@ type ApiKeyWriteCounts = {
   unattributed: number;
 };
 
-/** The route key for a receipt written before receipts recorded a route. */
 export const UNRECORDED_RECEIPT_ROUTE = "unrecorded";
 
 export type ReportSection = ComparisonSection & {
-  /**
-   * ISS-12552: every API-key write outside MCP, writes with no artifact
-   * target included, and the same counts by the route that took them.
-   */
   apiKeyWrites: ApiKeyWriteCounts & {
     byRoute: Record<string, ApiKeyWriteCounts>;
   };
@@ -65,14 +50,7 @@ export type ReportSection = ComparisonSection & {
     string,
     { sessions: number; writeClaims: number; bound: number; unbound: number }
   >;
-  /** Bound receipts by how they were joined to their claim. */
   receiptBinds: ReceiptBindCounts;
-  /**
-   * Cloud token events the allocation's source-identity dedupe sets aside: a
-   * Claude entry another session of the same owner holds (pre-revision-110
-   * fork copies, and any an older Desktop sent). The other cost reads still
-   * count them until ISS-12744 removes them there.
-   */
   duplicateTokenEvents: { ownedElsewhere: number; tied: number };
   allocation: {
     sessions: number;
@@ -83,15 +61,8 @@ export type ReportSection = ComparisonSection & {
     unattributedTokens: number;
     totalMicros: number;
     allocatedMicros: number;
-    /** Tokens allocated with no cost (PRD-800). */
     unpricedTokens: number;
-    /** Tokens with a stored cost on a model the engine cannot price, priced at a per-model uniform rate. */
-    uniformRateTokens: number;
-    /** Stored cost, in micro-dollars, on those events. */
-    uniformRateMicros: number;
-    /** Session stored cost minus allocated per-event cost, where both are known. */
     sessionCostGapMicros: number;
-    /** Sessions where every event lacks a stored cost, so cost is null. */
     sessionsWithoutCost: number;
   };
 };
@@ -105,9 +76,7 @@ export type AttributionComparisonReport = {
 
 export async function buildAttributionComparisonReport(options: {
   organizationIds?: readonly string[];
-  /** Sessions allocated per organization; omit to allocate every one. */
   allocationLimit?: number;
-  /** When receipts began; defaults to the earliest receipt stored. */
   receiptsEpoch?: Date;
 }): Promise<AttributionComparisonReport> {
   const receiptsEpoch =
@@ -161,8 +130,6 @@ function emptyReportSection(): ReportSection {
       totalMicros: 0,
       allocatedMicros: 0,
       unpricedTokens: 0,
-      uniformRateTokens: 0,
-      uniformRateMicros: 0,
       sessionCostGapMicros: 0,
       sessionsWithoutCost: 0,
     },
@@ -276,7 +243,6 @@ async function groupAbsentSessions(
   if (sessionIds.length === 0) {
     return;
   }
-  // One budget for the three sibling fan-outs, so they cannot stack.
   const limiter = createDbFanoutLimiter();
   const [details, snapshots, transcripts] = await Promise.all([
     readInIdChunks(
@@ -321,9 +287,6 @@ async function groupAbsentSessions(
   for (const detail of details) {
     const group = absentEvidenceGroup({
       hasEvidenceSnapshot: withSnapshot.has(detail.artifactId),
-      // When the cloud last took a sync for the session. session_updated_at
-      // also moves on OTEL, enrichment and sync bookkeeping, so it cannot
-      // tell a not-yet-upgraded Desktop from history before receipts.
       syncedAt: detail.lastSyncedAt,
       hasCloudTranscript: withTranscript.has(detail.artifactId),
       receiptsEpoch,
@@ -334,7 +297,6 @@ async function groupAbsentSessions(
   }
 }
 
-/** Writes made with an API key outside MCP: from shells and scripts. */
 async function countApiKeyWrites(
   organizationId: string,
   sections: readonly ReportSection[]
@@ -454,8 +416,6 @@ async function allocateSessions(
       }
       const { allocation: tokens, priced, coverage } = result.value;
       allocation.unpricedTokens += coverage.unpricedTokens;
-      allocation.uniformRateTokens += coverage.uniformRate.tokens;
-      allocation.uniformRateMicros += coverage.uniformRate.micros;
       allocation.sessionCostGapMicros += coverage.sessionCostGapMicros ?? 0;
       allocation.totalTokens += tokens.totalTokens;
       allocation.unattributedTokens += tokens.unattributedTokens;
@@ -476,14 +436,6 @@ async function allocateSessions(
   }
 }
 
-/**
- * The events `readUsageOwnedElsewhere` matches, counted for a whole
- * organization at once, for the same owner. A copy of the session (same
- * harness and external session id) on a lower compute target holds the same
- * external event id: owned elsewhere, never tied (PRD-800). Any other session holds the same Claude
- * entry uuid: owned elsewhere when it started earlier, tied when it started at
- * the same instant and none earlier.
- */
 async function countDuplicateTokenEvents(
   organizationId: string,
   sections: readonly ReportSection[]
@@ -509,6 +461,7 @@ async function countDuplicateTokenEvents(
           AND (
             other.source_identity = event.source_identity
             OR other.external_event_id = event.external_event_id
+            OR ${storedIsAVersionOfIncomingSql(Prisma.raw("other"), Prisma.raw("event"))}
           )
         JOIN artifacts AS other_artifact
           ON other_artifact.id = other.agent_session_id
@@ -527,7 +480,10 @@ async function countDuplicateTokenEvents(
               THEN other_session.compute_target_id < own.compute_target_id
                 AND other.external_event_id = event.external_event_id
             ELSE other_session.session_started_at <= own.session_started_at
-              AND other.source_identity = event.source_identity
+              AND (
+                other.source_identity = event.source_identity
+                OR ${storedIsAVersionOfIncomingSql(Prisma.raw("other"), Prisma.raw("event"))}
+              )
               AND event.source_identity ->> 'availability' = ${TokenSourceIdentityAvailability.Available}
               AND event.source_identity ->> 'scheme' = ${claudeTranscriptEntryUuidScheme}
           END

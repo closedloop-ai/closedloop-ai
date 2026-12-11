@@ -25,31 +25,16 @@ const TWO_PLAIN_REFERENCES: readonly TableReference[] = [
 ];
 
 const OVERFLOW_PILL_PATTERN = /^\+\d/;
-/** Wider than the pill pattern on purpose: a `+NaN` or `+Infinity` pill has no digit. */
 const ANY_PILL_PATTERN = /^\+/;
 
 function renderCell(ui: ReactNode) {
   return render(<TooltipProvider>{ui}</TooltipProvider>);
 }
 
-/**
- * A reference's label renders twice whenever it fits — once in the live chip
- * list, once in the `aria-hidden` measurement clone that widths every
- * reference regardless of fit — and once only (the clone) when it overflows.
- * That count is the fit outcome; a plain `getByText` throws on the first
- * "fits" case instead of answering it.
- */
 function labelOccurrences(text: string): number {
   return screen.getAllByText(text).length;
 }
 
-/**
- * `useMeasuredCellItems` reads `offsetWidth`/`clientWidth` straight off the
- * DOM rather than off the `ResizeObserver` entry, so a fixed layout needs
- * these two stubbed on the prototype — the package's global `ResizeObserver`
- * shim (`vitest-jsdom-setup`) only supplies the callback trigger, not the
- * widths it re-reads when the callback fires.
- */
 function stubMeasuredLayout(offsetWidthPx: number, clientWidthPx: number) {
   const previousOffsetWidth = Object.getOwnPropertyDescriptor(
     HTMLElement.prototype,
@@ -115,9 +100,6 @@ describe("TableReferenceListCell hidden reference count (ISS-9317)", () => {
     );
     const pill = screen.getByText("+3");
 
-    // Radix opens on hover only after its delay timer; focus opens the same
-    // tooltip instantly, which is what a keyboard user gets too, so this
-    // reaches the identical content without a real-clock wait.
     fireEvent.focus(pill);
     const tooltip = screen.getByRole("tooltip");
 
@@ -191,8 +173,6 @@ describe("TableReferenceListCell hidden reference count (ISS-9317)", () => {
       />
     );
 
-    // REF-1 still fits (live chip + measurement clone); REF-2 lost its live
-    // chip to the reserved pill width and survives only in the clone.
     expect(labelOccurrences("REF-1")).toBe(2);
     expect(labelOccurrences("REF-2")).toBe(1);
     expect(screen.getByText("+2")).toBeInTheDocument();

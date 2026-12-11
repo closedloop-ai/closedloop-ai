@@ -1,13 +1,3 @@
-/**
- * @file invocation-sync-service-fixtures.ts
- * @description Shared in-memory fixtures for the invocation-sync SERVICE suites —
- * a fake {@link AgentComponentInvocationSyncSource} and the one exact part every
- * case drives through it.
- *
- * Extracted (ISS-5789) when the rejection-budget cases moved to their own suite:
- * two suites now drive the same service, and a copied fake would let them disagree
- * about what the source contract is while both stayed green.
- */
 import {
   AGENT_COMPONENT_INVOCATION_SYNC_PROTOCOL_VERSION,
   AgentComponentInvocationAnchorKind,
@@ -23,25 +13,14 @@ import type {
 } from "../../src/main/agent-sync/agent-component-invocation-sync-service.js";
 import { SESSION_MISSING_MAX_RETRY_AGE_MS } from "../../src/main/agent-sync/invocation-sync-rejection-policy.js";
 
-/** When every fixture row was written to the outbox. */
 export const PART_CREATED_AT = "2026-08-01T00:00:00.000Z";
 
 const PART_CREATED_AT_MS = Date.parse(PART_CREATED_AT);
 
-/**
- * A clock reading at which a fixture row has NOT yet outlived the `session_missing`
- * horizon — one second short of it, so the case sits hard against the boundary
- * rather than comfortably inside it.
- *
- * Both this and {@link SESSION_MISSING_HORIZON_SPENT_AT} are derived from the
- * production constant rather than restated, so retuning the horizon cannot leave a
- * test asserting a threshold the lane no longer uses.
- */
 export const SESSION_MISSING_HORIZON_INTACT_AT = new Date(
   PART_CREATED_AT_MS + SESSION_MISSING_MAX_RETRY_AGE_MS - 1000
 ).toISOString();
 
-/** A clock reading at which a fixture row has exactly outlived the horizon. */
 export const SESSION_MISSING_HORIZON_SPENT_AT = new Date(
   PART_CREATED_AT_MS + SESSION_MISSING_MAX_RETRY_AGE_MS
 ).toISOString();
@@ -62,21 +41,8 @@ export class FakeSource implements AgentComponentInvocationSyncSource {
   readonly callOrder: string[] = [];
   deadLetteredAttemptCount = 0;
   deadLetteredPermanentAttemptCount = 0;
-  /**
-   * ISS-6209: the `last_error` the lane recorded when it gave up on the row. The
-   * ack REASON and the lane's own CAUSE differ for a corrupt `created_at` — the
-   * cloud said `session_missing`, the lane quarantined for an unreadable
-   * timestamp — so a case that only counts dead-letters cannot tell the two
-   * apart.
-   */
   deadLetteredError: string | null = null;
-  /**
-   * ISS-5789: the `created_at` every row this source serves reports. Mutable so a
-   * case can age the queue without rebuilding it — `session_missing` is budgeted
-   * by row age, so this is the knob that decides whether it defers or is terminal.
-   */
   createdAt = PART_CREATED_AT;
-  /** ISS-4710 seam: overridable prepare so a test can park it (writer busy). */
   prepareImpl: () => Promise<void> = () => Promise.resolve();
   recoverResult: AgentComponentInvocationSyncDeadLetterRecoveryResult = {
     recoveredParts: 0,

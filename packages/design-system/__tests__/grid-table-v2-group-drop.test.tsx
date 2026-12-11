@@ -7,21 +7,6 @@ import { GRID_ROW_DRAG_TYPE } from "@closedloop-ai/design-system/lib/grid-table-
 import { fireEvent, render, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-/**
- * Lock on `GridTableV2`'s group-drop path (ISS-8296).
- *
- * `onGroupDrop` shipped with NO coverage anywhere in the repo — every existing
- * drag/drop test in this package targets COLUMN HEADERS, not rows into group
- * bands. This file pins what the band accepts TODAY, before ISS-8296 lets a
- * band decline a drop it cannot map, so the difference between "a band was
- * deliberately made undroppable" and "drops stopped working" shows up as a
- * diff here.
- *
- * Every case drives the real DOM handlers rather than calling `onGroupDrop`
- * directly: the defect these guard against is the handler never being ATTACHED,
- * which a direct call can never observe.
- */
-
 type Row = { id: string; name: string };
 
 const COLUMNS: GridTableV2Column[] = [{ id: "name", label: "Name" }];
@@ -44,7 +29,6 @@ const NESTED_GROUPS: GridTableV2Group<Row>[] = [
   },
 ];
 
-/** A band the producer could not map to a canonical value (ISS-8296). */
 const REFUSING_GROUPS: GridTableV2Group<Row>[] = [
   {
     droppable: true,
@@ -56,10 +40,6 @@ const REFUSING_GROUPS: GridTableV2Group<Row>[] = [
   { droppable: false, items: [BETA], key: "unknown", label: "—" },
 ];
 
-/**
- * The shape the plan's headline case turns on: the PARENT is refused (its rows
- * disagreed on an owner id) while its subgroups are perfectly mappable.
- */
 const REFUSING_PARENT_LIVE_SUBGROUP: GridTableV2Group<Row>[] = [
   {
     droppable: false,
@@ -78,11 +58,6 @@ const REFUSING_PARENT_LIVE_SUBGROUP: GridTableV2Group<Row>[] = [
   },
 ];
 
-/**
- * jsdom fires drag events with no `dataTransfer`, and the component reads
- * `getData("text/grid-row-id")` off it, so a stand-in is mandatory. Mirrors the
- * `createDataTransfer` helper the Sessions column-reorder suites already use.
- */
 function createDataTransfer() {
   const store = new Map<string, string>();
   return {
@@ -115,13 +90,6 @@ function renderTable(
   );
 }
 
-/**
- * The `rowgroup` element the band with this label painted.
- *
- * The INNERMOST match, because a parent band's `textContent` also contains its
- * subgroup's label — taking the first match would silently drop on the parent
- * and make the nested case assert the wrong element.
- */
 function bandElement(container: HTMLElement, label: string): HTMLElement {
   const matches = Array.from(
     container.querySelectorAll<HTMLElement>('[role="rowgroup"]')
@@ -135,7 +103,6 @@ function bandElement(container: HTMLElement, label: string): HTMLElement {
   return innermost;
 }
 
-/** Drag the row rendered for `rowId` onto the band labelled `label`. */
 function dropRowOnBand(container: HTMLElement, rowId: string, label: string) {
   const dataTransfer = createDataTransfer();
   const row = container.querySelector<HTMLElement>('[draggable="true"]');
@@ -143,8 +110,6 @@ function dropRowOnBand(container: HTMLElement, rowId: string, label: string) {
     throw new Error("no draggable row rendered");
   }
   fireEvent.dragStart(row, { dataTransfer });
-  // The component sets the payload on dragStart; seed it too so a band drop is
-  // observable even when the row this test drags is not the first one painted.
   dataTransfer.setData(GRID_ROW_DRAG_TYPE, rowId);
   const band = bandElement(container, label);
   fireEvent.dragOver(band, { dataTransfer });
@@ -165,8 +130,6 @@ describe("GridTableV2 group drop — what the band accepts today", () => {
     dropRowOnBand(container, "1", "Done");
 
     expect(onGroupDrop).toHaveBeenCalledTimes(1);
-    // The band arrives as the WHOLE group object, which is why ISS-8296 can add
-    // a canonical value to it without changing this signature.
     expect(onGroupDrop).toHaveBeenCalledWith(
       ALPHA,
       expect.objectContaining({ key: "done", label: "Done" }),
@@ -176,8 +139,6 @@ describe("GridTableV2 group drop — what the band accepts today", () => {
   });
 
   it("resolves the row from `groups`, not from the ignored `items` prop", () => {
-    // `items: []` is the documented grouped-mode contract. A row lookup that
-    // reached through `items` would find nothing and report no drop at all.
     const { container } = renderTable({
       groups: GROUPS,
       items: [],
@@ -211,13 +172,6 @@ describe("GridTableV2 group drop — what the band accepts today", () => {
   });
 
   it("contains a subgroup drop so the PARENT band does not also fire", () => {
-    // A subgroup `rowgroup` is nested INSIDE its parent's `rowgroup`, and drag
-    // events bubble — so the only thing stopping one drop from being reported
-    // twice, once per band, is the `stopPropagation()` in the drop handler.
-    // Pinned because ISS-8296 makes a band able to REFUSE a drop, and refusing
-    // by dropping the handlers would hand the event straight to the parent:
-    // a drop the user was told was illegal, silently applied to the primary
-    // field instead. This case is what that mistake would turn red.
     const { container } = renderTable({
       groups: NESTED_GROUPS,
       onGroupDrop,
@@ -350,8 +304,6 @@ describe("GridTableV2 group drop — the affordance follows host wiring", () => 
     const band = bandElement(container, "Done");
     const dataTransfer = createDataTransfer();
     dataTransfer.setData(GRID_ROW_DRAG_TYPE, "1");
-    // An unhandled dragover leaves `defaultPrevented` false — which is exactly
-    // how the browser paints a "cannot drop here" cursor.
     const dragOver = fireEvent.dragOver(band, { dataTransfer });
 
     expect(dragOver).toBe(true);
@@ -365,8 +317,6 @@ describe("GridTableV2 group drop — the affordance follows host wiring", () => 
     const dataTransfer = createDataTransfer();
     const dragOver = fireEvent.dragOver(band, { dataTransfer });
 
-    // `preventDefault()` on dragover is what makes an element a drop target;
-    // fireEvent returns false once the default was prevented.
     expect(dragOver).toBe(false);
     expect(dataTransfer.dropEffect).toBe("move");
   });
@@ -380,8 +330,6 @@ describe("GridTableV2 group drop — a band may REFUSE (ISS-8296)", () => {
     const dataTransfer = createDataTransfer();
     const dragOver = fireEvent.dragOver(band, { dataTransfer });
 
-    // `fireEvent` returns false once the default was prevented, so a TRUE here
-    // is the browser being told "this is not a drop target".
     expect(dragOver).toBe(true);
     expect(dataTransfer.dropEffect).toBe("none");
   });
@@ -395,8 +343,6 @@ describe("GridTableV2 group drop — a band may REFUSE (ISS-8296)", () => {
   });
 
   it("still accepts the sibling band that was not refused", () => {
-    // Anti-vacuity: without this, a change that refused EVERY band would pass
-    // both cases above.
     const { container } = renderTable({ groups: REFUSING_GROUPS, onGroupDrop });
 
     dropRowOnBand(container, "2", "Active");
@@ -419,16 +365,11 @@ describe("GridTableV2 group drop — a band may REFUSE (ISS-8296)", () => {
       GridTableV2Group<Row>,
       GridTableV2Group<Row>?,
     ];
-    // The label and the value are DIFFERENT strings here on purpose — a group
-    // that carried only `key`/`label` could not tell a host these apart.
     expect(band.label).toBe("Active");
     expect(band.value).toBe("active");
   });
 
   it("lets a DROPPABLE subgroup accept even when its parent band refuses", () => {
-    // The mirror of the containment case above, and the one the naive fix gets
-    // wrong: the accepting handler must stop the event before the refusing
-    // parent overwrites `dropEffect` to "none" and cancels the drag outright.
     const { container } = renderTable({
       groups: REFUSING_PARENT_LIVE_SUBGROUP,
       onGroupDrop,
@@ -481,8 +422,6 @@ describe("GridTableV2 group drop — narrow mode honours the same refusal", () =
   });
 
   it("still accepts a narrow-list subgroup that IS mappable", () => {
-    // Anti-vacuity for the case above: a card path that attached no handlers at
-    // all would pass it, and this is what tells the two apart.
     const { container } = renderTable({
       groups: [
         {
@@ -529,7 +468,6 @@ describe("GridTableV2 group drop — an edit gesture is not a row drag (ISS-9490
       throw new Error("no row rendered for Alpha");
     }
 
-    // The same row, dragged by the row: this is the drag the guard must keep.
     const rowDrag = createDataTransfer();
     expect(fireEvent.dragStart(row, { dataTransfer: rowDrag })).toBe(true);
     fireEvent.drop(band, { dataTransfer: rowDrag });
@@ -539,8 +477,6 @@ describe("GridTableV2 group drop — an edit gesture is not a row drag (ISS-9490
 
     const textDrag = createDataTransfer();
     const field = within(row).getByRole("textbox", { name: "Name of Alpha" });
-    // `false` means `preventDefault` ran: the browser starts no drag at all, so
-    // no band can accept the selected text as a move out of the field.
     expect(fireEvent.dragStart(field, { dataTransfer: textDrag })).toBe(false);
     fireEvent.drop(band, { dataTransfer: textDrag });
 

@@ -1,19 +1,3 @@
-/**
- * ISS-8661 — an org OWNER reaches the organization's API keys, not just its own.
- *
- * `service.ts` compared `orgRole` against the `"org:admin"` literal at both the
- * list and revoke sites and never against `"org:owner"`, so the owner — the
- * strictly higher role — saw and could revoke strictly less than an admin.
- *
- * The corpus deliberately holds a key minted by ANOTHER member: a single-key
- * fixture makes "sees the organization's keys" true for the own-keys branch too,
- * and so cannot fail. A third key in a DIFFERENT org holds the org-scoping line
- * that the widened visibility must not cross.
- *
- * Roles come from `ClerkOrgRoleFixture`, the suites' hand-written oracle for
- * Clerk's wire values, NOT from `OrgAdminRole`: a fixture derived from the set
- * under test would lose a case instead of failing one when a member is dropped.
- */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const ORG_ID = "org-1";
@@ -143,8 +127,6 @@ async function listKeyIds(orgRole: string | undefined): Promise<string[]> {
     { params: Promise.resolve({}) }
   );
   const payload = await response.json();
-  // Thrown rather than asserted: a helper's `expect` is invisible to the rule
-  // that keeps assertions inside a case, and a message beats a bare mismatch.
   if (response.status !== 200 || payload.success !== true) {
     throw new Error(
       `GET /api-keys answered ${response.status}: ${JSON.stringify(payload)}`

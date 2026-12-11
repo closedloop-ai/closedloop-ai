@@ -1,23 +1,3 @@
-/**
- * ISS-9899 — a windowed Branch spend read must give the same numbers whether
- * the daily rollup answers it or the source events do.
- *
- * `resolveSessionEventEvidence` takes the rollup when it is fresh and falls
- * back to aggregating `agent_session_token_events` when it is not, so the two
- * paths serve the same request depending only on rollup freshness. Each case
- * reads one window through that shipping caller twice — before the producer has
- * run (no state row, so the source path) and after (the rollup path) — and
- * requires identical per-session spend for both of a branch's sessions, plus
- * the totals each window's own event list implies on both paths.
- *
- * The one input on which the two paths legitimately differ is an event received
- * after the producer's cutoff: the rollup cannot see it yet and the source can.
- * The last case pins what the shipping caller reports for that.
- *
- * Fixtures are anchored behind the WALL clock, as in
- * `branch-analytics-rollup-consumer.integration.test.ts`, because the shipping
- * caller has no clock argument and judges freshness with `new Date()`.
- */
 import { SessionArtifactLinkKind } from "@repo/api/src/types/session-artifact-link";
 import { withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
@@ -70,15 +50,9 @@ const TODAY = new Date(
     REFRESH_AT.getUTCDate()
   )
 );
-/** Under the tier's 30s `testTimeout`; each case seeds two sessions and reads four times. */
 const RECONCILIATION_TX_TIMEOUT_MS = 20_000;
-/** The second session's weights, so an edge row credited to the wrong session changes both totals. */
 const SECOND_SESSION_SCALE = 3;
 
-// [daysBack, hour]. The hour-0 events sit on the UTC-midnight seams where the
-// rollup splits a window into partial edge days and whole buckets, and the
-// hour-12 events sit exactly on the partial window's bounds, so an off-by-one
-// inclusivity bound on either path counts or drops one of them.
 const EVENT_TIMES = [
   [3, 8],
   [3, 12],
@@ -109,9 +83,6 @@ const PARTIAL_DAYS: WindowCase = {
   includes: range(1, 8),
 };
 
-// `includes` indexes EVENT_TIMES. Event `i` carries 2^i input tokens, and the
-// same weight shifted into each other column, so each window's expected totals
-// name exactly which events it must contain.
 const WINDOWS: WindowCase[] = [
   { name: "all-time", window: ALL_TIME_WINDOW, includes: range(0, 9) },
   {
@@ -137,9 +108,6 @@ const WINDOWS: WindowCase[] = [
   },
 ];
 
-// Inside PARTIAL_DAYS but received after the producer's cutoff: one in a whole
-// daily bucket, one on the partial head day, so both halves of the rollup's
-// answer have to leave it out.
 const LATE_ARRIVALS: SeededEvent[] = [at(2, 6), at(3, 15)].map(
   (eventCreatedAt, index) =>
     buildEvent({
@@ -185,8 +153,6 @@ describeIfDb("branch rollup windowed read reconciliation (ISS-9899)", () => {
             expect(fromSource.get(sessionId)).toEqual(
               expectedSpend(includes, scale)
             );
-            // Taken off the rollup rows directly, so a caller that stopped
-            // taking the rollup branch cannot make these agree by construction.
             expect(totalsFor(rollup.rows, sessionId)).toEqual(
               expectedRollupTotals(includes, scale)
             );
@@ -246,8 +212,6 @@ describeIfDb("branch rollup windowed read reconciliation (ISS-9899)", () => {
         await seedTokenEvents(seed.sessionArtifactId, LATE_ARRIVALS);
         const { window, includes } = PARTIAL_DAYS;
 
-        // Control: the source aggregate and the evidence sample both carry the
-        // late events, so the populations reconcile.
         const fromSource = await readCostEvidence(seed, window);
         expect(
           fromSource.contributions.some(
@@ -261,10 +225,6 @@ describeIfDb("branch rollup windowed read reconciliation (ISS-9899)", () => {
         });
         const fromRollup = await readCostEvidence(seed, window);
 
-        // The rollup stops at its `as_of` and the evidence sample does not, so
-        // the caller flags the gap and falls back to the subtotal the rollup
-        // did materialize. `closeTo` because the two sessions' subtotals are
-        // added in floating point; 6 digits is the cost column's scale.
         expect(fromRollup.contributions).toEqual([
           {
             coverageIncomplete: true,
@@ -382,7 +342,6 @@ async function readWindowedSpend(
   return evidence.windowedSpend;
 }
 
-/** The option shape the Branch read passes whenever it asks for cost completeness. */
 function readCostEvidence(
   seed: TwoSessionBranch,
   window: BranchAnalyticsRollupDateWindow
@@ -400,7 +359,6 @@ function readCostEvidence(
   );
 }
 
-/** What `eventsScaledBy(scale)` puts in the window, derived from its weights. */
 function expectedSpend(
   includes: readonly number[],
   scale: number

@@ -2,7 +2,6 @@ import { estimateTokenCost } from "../../shared/token-cost.js";
 import type { SyncedAgentSession } from "../agent-sync/agent-session-sync-contract.js";
 import { reportTokenCostPricingMiss } from "../cost/token-cost-pricing-miss.js";
 
-/** Price captured session usage, preferring its authoritative stored costs. */
 export function priceSyncedBranchSession(
   session: SyncedAgentSession
 ): number | null {

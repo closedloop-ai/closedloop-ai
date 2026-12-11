@@ -5,7 +5,6 @@ import {
   type DocSyncPgConfig,
 } from "../../env";
 
-/** Password auth against the Postgres the suites run on, read from the shell. */
 export const integrationPg: DocSyncPgConfig | undefined =
   process.env.DOC_SYNC_TEST_PG_HOST &&
   process.env.DOC_SYNC_TEST_PG_USER &&

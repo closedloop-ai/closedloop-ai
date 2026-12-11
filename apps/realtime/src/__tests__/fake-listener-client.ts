@@ -3,7 +3,6 @@ import { REALTIME_SIGNAL_CHANNEL } from "@repo/realtime-contract/signal";
 import { vi } from "vitest";
 import type { ListenOnlyClient } from "../signal/listen-only-client";
 
-/** Stands in for a listen-only `pg.Client`; each instance is one connection. */
 export class FakeListenerClient extends EventEmitter {
   readonly statements: string[] = [];
   connectError: Error | undefined;
@@ -20,7 +19,6 @@ export class FakeListenerClient extends EventEmitter {
     this.emit("notification", { processId: 1, channel, payload });
   }
 
-  /** A backend terminated by the server, as pg reports it. */
   terminate(): void {
     const error = Object.assign(new Error("terminating connection"), {
       code: TERMINATED_BY_ADMINISTRATOR,
@@ -30,10 +28,8 @@ export class FakeListenerClient extends EventEmitter {
   }
 }
 
-/** SQLSTATE admin_shutdown, what `pg_terminate_backend` produces. */
 export const TERMINATED_BY_ADMINISTRATOR = "57P01";
 
-/** Hands out a new fake per connect, keeping every one for assertions. */
 export function fakeClientFactory(): {
   clients: FakeListenerClient[];
   openClient: () => ListenOnlyClient;

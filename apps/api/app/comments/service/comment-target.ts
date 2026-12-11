@@ -8,8 +8,9 @@ import { CommentPolicyKey } from "@repo/api/src/types/comment-capabilities";
 import { CommentErrorCode } from "@repo/api/src/types/comment-error-code";
 import { Result } from "@repo/api/src/types/result";
 import { withDb } from "@repo/database";
+import { sourceVisibleArtifactWhere } from "@/lib/github/source-access";
+import { storedThreadSurface } from "./stored-thread-surface";
 
-/** The artifact types that carry unified comments. */
 export const CommentArtifactType = {
   Session: ArtifactType.Session,
   Branch: ArtifactType.Branch,
@@ -18,11 +19,6 @@ export const CommentArtifactType = {
 export type CommentArtifactType =
   (typeof CommentArtifactType)[keyof typeof CommentArtifactType];
 
-/**
- * An org-scoped artifact a comment command or read runs against. `surface`
- * narrows every lookup to threads stored on that surface; the legacy
- * trace-comment routes always set it, the unified routes leave it unset.
- */
 export type CommentTarget = {
   organizationId: string;
   artifactId: string;
@@ -32,17 +28,25 @@ export type CommentTarget = {
 
 export function commentPolicyKeyFor(
   artifactType: CommentArtifactType,
-  source: ThreadSource
+  source: ThreadSource,
+  surface: CommentSurface | undefined
 ): CommentPolicyKey | null {
+  if (source === ThreadSource.Native) {
+    return nativeCommentPolicyKey(artifactType, surface);
+  }
   const keys: Partial<Record<ThreadSource, CommentPolicyKey>> =
     COMMENT_ARTIFACT_TYPES[artifactType].policyKeys;
   return keys[source] ?? null;
 }
 
 export function nativeCommentPolicyKey(
-  artifactType: CommentArtifactType
+  artifactType: CommentArtifactType,
+  surface: CommentSurface | undefined
 ): CommentPolicyKey {
-  return COMMENT_ARTIFACT_TYPES[artifactType].policyKeys[ThreadSource.Native];
+  return (
+    surfacePolicyKey(artifactType, surface) ??
+    COMMENT_ARTIFACT_TYPES[artifactType].policyKeys[ThreadSource.Native]
+  );
 }
 
 export function commentTargetTypeFor(
@@ -61,21 +65,18 @@ export function commentArtifactTypeFor(
   return artifactType;
 }
 
-/** The thread sources the unified reads and commands serve on this type. */
 export function commentThreadSources(
   artifactType: CommentArtifactType
 ): readonly ThreadSource[] {
   return COMMENT_ARTIFACT_TYPES[artifactType].threadSources;
 }
 
-/** The surface a create lands on when the caller names none. */
 export function defaultCommentSurface(
   artifactType: CommentArtifactType
 ): CommentSurface {
   return COMMENT_ARTIFACT_TYPES[artifactType].surfaces[0];
 }
 
-/** Whether a create may land on `surface` for this artifact type. */
 export function isSurfaceOnArtifactType(
   surface: CommentSurface,
   artifactType: CommentArtifactType
@@ -85,17 +86,17 @@ export function isSurfaceOnArtifactType(
   return surfaces.includes(surface);
 }
 
-/**
- * Resolves and org-scopes an artifact id. Runs outside the command
- * transaction, as the trace-comment service's resolution always has.
- */
 export async function resolveCommentTarget(input: {
   organizationId: string;
   artifactId: string;
 }): Promise<Result<CommentTarget, CommentErrorCode>> {
   const artifact = await withDb((db) =>
     db.artifact.findFirst({
-      where: { id: input.artifactId, organizationId: input.organizationId },
+      where: {
+        id: input.artifactId,
+        organizationId: input.organizationId,
+        AND: [sourceVisibleArtifactWhere(input.organizationId)],
+      },
       select: { id: true, type: true },
     })
   );
@@ -125,13 +126,12 @@ export async function resolveThreadCommentTarget(input: {
   const thread = await withDb((db) =>
     db.commentThread.findFirst({
       where: { id: input.threadId, organizationId: input.organizationId },
-      select: { artifactId: true, source: true },
+      select: { artifactId: true, source: true, metadata: true },
     })
   );
   return withSource(input.organizationId, thread);
 }
 
-/** The artifact a live comment's thread is on, for routes addressed by comment id. */
 export async function resolveCommentIdTarget(input: {
   organizationId: string;
   commentId: string;
@@ -143,7 +143,9 @@ export async function resolveCommentIdTarget(input: {
         deletedAt: null,
         thread: { organizationId: input.organizationId },
       },
-      select: { thread: { select: { artifactId: true, source: true } } },
+      select: {
+        thread: { select: { artifactId: true, source: true, metadata: true } },
+      },
     })
   );
   return withSource(input.organizationId, comment?.thread ?? null);
@@ -151,7 +153,7 @@ export async function resolveCommentIdTarget(input: {
 
 async function withSource(
   organizationId: string,
-  thread: { artifactId: string; source: ThreadSource } | null
+  thread: { artifactId: string; source: ThreadSource; metadata: unknown } | null
 ): Promise<Result<SourcedCommentTarget, CommentErrorCode>> {
   if (!thread) {
     return Result.err(CommentErrorCode.NotFound);
@@ -160,35 +162,30 @@ async function withSource(
     organizationId,
     artifactId: thread.artifactId,
   });
-  return target.ok
-    ? Result.ok({ target: target.value, source: thread.source })
-    : target;
+  if (!target.ok) {
+    return target;
+  }
+  const surface = storedThreadSurface(thread);
+  return Result.ok({
+    target: surface ? { ...target.value, surface } : target.value,
+    source: thread.source,
+  });
 }
 
-/**
- * Every comment artifact type resolves, Documents included (PLN-2187 T-2.6):
- * reads are ungated, and the unified write requests gate a Document target on
- * the org's switch (`resolveAndLatchDocumentCommentsSwitch`).
- */
 function toCommentArtifactType(type: string): CommentArtifactType | null {
   return COMMENT_ARTIFACT_TYPE_VALUES.get(type) ?? null;
 }
 
 type CommentArtifactTypeEntry = {
   targetType: CommentTargetType;
-  /** The first surface is where a create lands when the caller names none. */
   surfaces: readonly [CommentSurface, ...CommentSurface[]];
   threadSources: readonly [ThreadSource, ...ThreadSource[]];
   policyKeys: { [ThreadSource.Native]: CommentPolicyKey } & Partial<
     Record<ThreadSource, CommentPolicyKey>
   >;
+  surfacePolicyKeys?: Partial<Record<CommentSurface, CommentPolicyKey>>;
 };
 
-/**
- * One row per artifact type. `branch_timeline` is a Branch surface: the
- * branch Sessions tab stores a trace selection on the Branch whenever the
- * selected session is not loaded (ISS-4473).
- */
 const COMMENT_ARTIFACT_TYPES = {
   [CommentArtifactType.Session]: {
     targetType: CommentTargetType.Session,
@@ -199,27 +196,39 @@ const COMMENT_ARTIFACT_TYPES = {
   [CommentArtifactType.Branch]: {
     targetType: CommentTargetType.Branch,
     surfaces: [CommentSurface.BranchDetail, CommentSurface.BranchTimeline],
-    // GitHub threads have their own read and commands (PLN-2122).
     threadSources: [ThreadSource.Native],
     policyKeys: {
       [ThreadSource.Native]: CommentPolicyKey.NativeBranch,
       [ThreadSource.Github]: CommentPolicyKey.GithubBranch,
     },
   },
-  // PLN-2187: threads the Liveblocks webhook sync already wrote keep their
-  // source and stay on the same policy as new ones, readable, repliable and
-  // reactable after the org switches; nothing is imported (operator ruling,
-  // #8828, 2026-10-15).
   [CommentArtifactType.Document]: {
     targetType: CommentTargetType.Document,
-    surfaces: [CommentSurface.DocumentDetail],
-    threadSources: [ThreadSource.Native, ThreadSource.Liveblocks],
+    surfaces: [CommentSurface.DocumentDetail, CommentSurface.DocumentTimeline],
+    threadSources: [
+      ThreadSource.Native,
+      ThreadSource.Liveblocks,
+      ThreadSource.Github,
+    ],
     policyKeys: {
       [ThreadSource.Native]: CommentPolicyKey.NativeDocument,
       [ThreadSource.Liveblocks]: CommentPolicyKey.NativeDocument,
+      [ThreadSource.Github]: CommentPolicyKey.NativeDocument,
+    },
+    surfacePolicyKeys: {
+      [CommentSurface.DocumentTimeline]:
+        CommentPolicyKey.NativeDocumentTimeline,
     },
   },
 } as const satisfies Record<CommentArtifactType, CommentArtifactTypeEntry>;
+
+function surfacePolicyKey(
+  artifactType: CommentArtifactType,
+  surface: CommentSurface | undefined
+): CommentPolicyKey | null {
+  const entry: CommentArtifactTypeEntry = COMMENT_ARTIFACT_TYPES[artifactType];
+  return surface ? (entry.surfacePolicyKeys?.[surface] ?? null) : null;
+}
 
 const COMMENT_ARTIFACT_TYPE_VALUES: ReadonlyMap<string, CommentArtifactType> =
   new Map(

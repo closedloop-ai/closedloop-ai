@@ -1,12 +1,3 @@
-/**
- * Which API and web origins a vibe profile may be signed in to and launched
- * against (ISS-12056 decision 5): a throwaway local stack on loopback, or the
- * stable branch alias of one stage preview. Never production, never stage's
- * main hosts, and never a per-deployment alias (app and api deployment hashes
- * differ, so only the `-git-` alias names an API twin; see
- * `isUnreachableApiPreviewHost` in apps/app/lib/api-origin.ts).
- */
-
 export const VibeOriginKind = {
   Loopback: "loopback",
   BranchPreview: "branch-preview",
@@ -40,12 +31,6 @@ export type VibeOriginDecision =
 
 export const STAGE_PREVIEW_DOMAIN = "preview.stage.example";
 
-/**
- * Decides whether `apiOrigin` and `webOrigin` (raw flag values) are a pair a
- * vibe profile may use. Loopback origins are normalized to their origin as
- * they always were; a preview origin must be exactly the bare HTTPS alias, and
- * both flags must name the same kind (and, for previews, the same branch).
- */
 export function decideVibeProfileOrigins(
   apiOrigin: string,
   webOrigin: string
@@ -84,7 +69,6 @@ const ROLE_FLAG: Record<OriginRole, string> = {
   [OriginRole.Web]: "--web-origin",
 };
 
-/** The Vercel project prefix each role's branch alias starts with. */
 const ROLE_HOST_PREFIX: Record<OriginRole, string> = {
   [OriginRole.Api]: "api-stage-git-",
   [OriginRole.Web]: "app-stage-git-",
@@ -149,7 +133,6 @@ function branchPreviewSlug(hostname: string, role: OriginRole): string | null {
   return BRANCH_SLUG.test(slug) ? slug : null;
 }
 
-/** What a preview URL carries beyond its bare HTTPS origin, if anything. */
 function nonOriginPart(url: URL): string | null {
   const parts: [boolean, string][] = [
     [url.protocol !== "https:", "plain http"],

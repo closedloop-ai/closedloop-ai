@@ -1,17 +1,3 @@
-/**
- * The per-item tag-REMOVE service (ISS-10686).
- *
- * The tag lock, the scope lock and the delete are ONE transaction over rows
- * locked `FOR KEY SHARE`, so the double below is a transaction client and each
- * case reads the statements the service actually sent. The org predicate is
- * decided from the values each statement binds rather than asserted from an
- * argument list: dropping `organization_id` from either lock leaves the fake
- * with no org to match, so the refusal case below reports a success instead.
- *
- * The fake's tag store is per-artifact SETS of tag ids, not a flat "is tagged"
- * flag. That is what lets the cases assert the delete is tag-SCOPED — a
- * predicate that dropped `tag_id` would still pass a boolean fake.
- */
 import {
   BATCH_ITEM_APPLIED_STATUS,
   BatchItemAppliedOutcome,
@@ -65,15 +51,12 @@ import { FIXED_WINDOW_EMISSION_WINDOW_MS } from "@/lib/observability/fixed-windo
 const ORG_ID = "11111111-1111-4111-8111-111111111111";
 const OTHER_ORG_ID = "11111111-1111-4111-8111-111111111112";
 const TAG_ID = "33333333-3333-4333-8333-333333333331";
-/** A second tag on the same artifacts; the delete must leave it alone. */
 const OTHER_TAG_ID = "33333333-3333-4333-8333-333333333332";
 const CARRYING_A = "55555555-5555-4555-8555-555555555551";
 const CARRYING_B = "55555555-5555-4555-8555-555555555552";
 const BARE_C = "55555555-5555-4555-8555-555555555553";
 const BARE_D = "55555555-5555-4555-8555-555555555554";
-/** Belongs to OTHER_ORG_ID. */
 const FOREIGN_ARTIFACT = "55555555-5555-4555-8555-555555555555";
-/** Exists in no org. */
 const DELETED_ARTIFACT = "55555555-5555-4555-8555-555555555556";
 const MIXED_CASE_ARTIFACT = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 
@@ -88,7 +71,6 @@ type FakeSql = { sql: string; values: unknown[] };
 const rows = {
   artifacts: new Map<string, string>(),
   tags: new Map<string, string>(),
-  /** artifact id → the tag ids it carries. */
   tagged: new Map<string, Set<string>>(),
 };
 
@@ -127,7 +109,6 @@ async function okResult(entityIds: string[]) {
   return result.value;
 }
 
-/** Which artifacts still carry {@link TAG_ID} in the fake store. */
 function stillCarryingTag(): string[] {
   return [...rows.tagged.entries()]
     .filter(([, tagIds]) => tagIds.has(TAG_ID))
@@ -139,16 +120,12 @@ function statements() {
   return mocks.queryRaw.mock.calls.map(([statement]) => statement as FakeSql);
 }
 
-/** The event names the production alarm path actually logged. */
 function alarmEvents(): string[] {
   return mocks.logError.mock.calls.map(([event]) => event as string);
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
-  // A module-level fixed-window throttle outlives a single case: without this a
-  // second refusal in the same window is suppressed and the alarm assertion
-  // passes or fails on file order.
   batchTagRemoveUnresolvedIdsThrottle.clear();
   steps = [];
   rows.artifacts = new Map([
@@ -185,9 +162,6 @@ beforeEach(() => {
       const requestedIds = (joined.values as FakeSql[]).map(
         (row) => row.values[0] as string
       );
-      // `DELETE ... RETURNING`: only a row that was really there comes back,
-      // which is what makes the returned set the receipt's scope. Scoped by
-      // `tag_id` too, so a sibling tag on the same artifact survives.
       const removed = requestedIds.filter((id) =>
         rows.tagged.get(id)?.delete(tagId)
       );
@@ -198,8 +172,6 @@ beforeEach(() => {
     const requestedIds = (joined.values as FakeSql[]).map(
       (row) => row.values[0] as string
     );
-    // Sorted, as `ORDER BY "id" ASC` returns them: a service that reported in
-    // lock order rather than request order fails the cases below.
     return Promise.resolve(
       requestedIds
         .filter((id) => rows.artifacts.get(id) === organizationId)
@@ -218,9 +190,6 @@ beforeEach(() => {
 
 describe("batchRemoveTagService.removePerItem (ISS-10686)", () => {
   it("reports removed and not-present apart, and leaves the untouched rows tagged", async () => {
-    // The ruling this case exists to protect: a mixed batch is all success, and
-    // the two outcomes stay distinguishable. A shape that collapsed them would
-    // let a caller report 4 removals when it performed 2.
     const value = await okResult([CARRYING_B, BARE_C, CARRYING_A, BARE_D]);
     const items = Object.fromEntries(value.results);
 
@@ -244,9 +213,6 @@ describe("batchRemoveTagService.removePerItem (ISS-10686)", () => {
     expect(value.removedIds.slice().sort()).toEqual(
       [CARRYING_A, CARRYING_B].sort()
     );
-    // The negative half of the same fact, read off the store rather than the
-    // response: the two artifacts that did not carry the tag still do not, and
-    // CARRYING_A's OTHER tag survived a delete scoped to this one.
     expect(stillCarryingTag()).toEqual([]);
     expect([...(rows.tagged.get(CARRYING_A) ?? [])]).toEqual([OTHER_TAG_ID]);
     expect([...(rows.tagged.get(BARE_C) ?? [])]).toEqual([OTHER_TAG_ID]);
@@ -277,9 +243,6 @@ describe("batchRemoveTagService.removePerItem (ISS-10686)", () => {
   });
 
   it("refuses the whole batch and raises the alarm when an id is not in the caller's org", async () => {
-    // R11. The org predicate lives in the artifact lock, so this is the case
-    // that reds if `organization_id` leaves it: FOREIGN_ARTIFACT would resolve
-    // and the batch would commit.
     await expect(
       removePerItem([CARRYING_A, FOREIGN_ARTIFACT, CARRYING_B])
     ).resolves.toEqual({
@@ -316,8 +279,6 @@ describe("batchRemoveTagService.removePerItem (ISS-10686)", () => {
         organizationId: ORG_ID,
       })
     );
-    // Writes NOTHING: no delete statement, and the tag still on both artifacts
-    // the caller was entitled to.
     expect(steps).toEqual([
       LOCK_TAG,
       LOCK_ARTIFACTS,
@@ -340,23 +301,15 @@ describe("batchRemoveTagService.removePerItem (ISS-10686)", () => {
       error: BatchRemoveTagRefusal.UnresolvedIds,
     });
 
-    // The alarm carries counts and the org, never the ids: an org-scoped read
-    // cannot tell "absent everywhere" from "present where the caller cannot
-    // see", and echoing the ids back is the enumeration oracle R11 refuses.
     const [, fields] = mocks.logError.mock.calls[0] as [
       string,
       Record<string, unknown>,
     ];
     expect(Object.values(fields)).not.toContain(DELETED_ARTIFACT);
-    // Nothing was written: CARRYING_A was in the refused batch and still carries
-    // the tag, and CARRYING_B, which the batch never named, is untouched.
     expect(stillCarryingTag()).toEqual([CARRYING_A, CARRYING_B].sort());
   });
 
   it("removes the tag from every id when they all resolve in the caller's org", async () => {
-    // The positive sibling of the two refusals above: the same service, the same
-    // locks, one id fewer. A handler that refused everything would pass those
-    // two cases and fail this one.
     const value = await okResult([CARRYING_A, CARRYING_B]);
 
     expect(value.removedIds).toEqual([CARRYING_A, CARRYING_B]);
@@ -373,8 +326,6 @@ describe("batchRemoveTagService.removePerItem (ISS-10686)", () => {
     });
     expect(steps).toEqual([LOCK_TAG, COMMIT]);
     expect(stillCarryingTag()).toEqual([CARRYING_A, CARRYING_B].sort());
-    // Not the R11 case: the tag is the caller's own mistake about one id it
-    // named, not an unresolvable member of the selection.
     expect(alarmEvents()).toEqual([]);
     expect(
       labelReconciliation.reconcileLinkedPullRequestLabelsForArtifacts
@@ -392,8 +343,6 @@ describe("batchRemoveTagService.removePerItem (ISS-10686)", () => {
       RECONCILE,
     ]);
     expect(mocks.withDb.tx).toHaveBeenCalledTimes(1);
-    // The pooled client, un-transacted: a round-trip issued through it is a read
-    // or write outside the lock the batch is decided under.
     expect(mocks.withDb).not.toHaveBeenCalled();
   });
 
@@ -439,8 +388,6 @@ describe("batchRemoveTagService.removePerItem (ISS-10686)", () => {
   it("reconciles linked PR labels once, over only memberships actually removed", async () => {
     await okResult([CARRYING_A, BARE_C]);
 
-    // ONE bounded call, as apply makes: a per-artifact removal would fan a
-    // 500-id batch out into 500 GitHub write paths (ISS-4760).
     expect(
       labelReconciliation.reconcileLinkedPullRequestLabelsForArtifacts
     ).toHaveBeenCalledTimes(1);

@@ -1,21 +1,3 @@
-/**
- * @file agent-session-sync-dead-letter-doors.test.ts
- * @description ISS-7564 coverage for the two RECOVERY exits and their re-arm.
- *
- * `recoverExpiredDeadLetters` claims the finite (transient) deadlines;
- * `promoteDeadLetterIfIdle` claims the infinite (permanently-stuck) ones. They
- * are DISJOINT BY DEADLINE, and that was the load-bearing invariant with
- * nothing asserting it: recovery skips only `retryAfterMs > nowMs`, so an
- * infinite deadline is excluded by arithmetic, while `firstPermanentlyStuckId`
- * picks only `=== POSITIVE_INFINITY`. A sign flip or a `>=` would let both
- * doors fire on the same id. The suite therefore drives the two over one mixed
- * set and asserts the partition is complementary AND order-independent.
- *
- * Unlike the cap (`-cap.test.ts`), these two re-queue the id onto a live lane
- * and deliberately DISCARD the durable re-pend's confirmation, so a failed
- * write costs only this process's hint — the fallback the cap does not have.
- */
-
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import {
@@ -87,9 +69,6 @@ test("recoverExpiredDeadLetters names the recovered ids in a warning and stays s
   harness.deps.deadLetteredIds.set("early", FIXED_NOW_MS + 1);
 
   recoverExpiredDeadLetters(FIXED_NOW_MS, harness.deps);
-  // Length, not `deepEqual(…, [])`: under `node:assert/strict` that call is a
-  // typed assertion, and matching against an empty literal narrows `warnings`
-  // to `never[]` for the rest of the test body.
   assert.equal(
     harness.warnings.length,
     0,
@@ -137,11 +116,6 @@ test("recovery does not push an id already queued on the incremental lane onto b
   assert.deepEqual(harness.outboxReEnqueues, ["dup"]);
 });
 
-/**
- * Each entry closes exactly ONE promotion gate with everything else open, so a
- * gate that stops blocking fails on its own line rather than hiding behind a
- * sibling.
- */
 const PROMOTION_GATES: Array<{
   name: string;
   close: (harness: Harness) => void;
@@ -177,10 +151,6 @@ const PROMOTION_GATES: Array<{
     },
   },
   {
-    // Pins the OUTCOME, not the branch. `deadLetteredIds.size === 0` is a
-    // fast path: delete it and `firstPermanentlyStuckId` walks the empty map
-    // and returns null, which is the same observable result. No assertion
-    // against these deps can separate the two, so this case does not claim to.
     name: "there is nothing set aside",
     close: (harness) => {
       harness.deps.deadLetteredIds.clear();
@@ -227,8 +197,6 @@ test("promoteDeadLetterIfIdle promotes exactly one permanently-stuck id, FIFO by
   assert.deepEqual(harness.cleared, ["stuck-first"]);
   assert.deepEqual(harness.outboxReEnqueues, ["stuck-first"]);
 
-  // Drain the lane so the queue gates re-open: only the once-per-idle-cycle
-  // guard should still be holding the second id back.
   drainBackfillLane(harness.deps);
   promoteDeadLetterIfIdle(harness.deps);
 
@@ -269,8 +237,6 @@ test("promoteDeadLetterIfIdle skips past finite-deadline entries to the first pe
 test("a promoted dead-letter already tracked on the incremental lane is not pushed onto backfill", () => {
   const harness = makeHarness();
   harness.deps.deadLetteredIds.set("stuck", Number.POSITIVE_INFINITY);
-  // Tracked but not queued, so the drained-queue gate stays open and the
-  // defensive duplicate-push guard is the only thing under test.
   harness.deps.incrementalQueuedIds.add("stuck");
 
   promoteDeadLetterIfIdle(harness.deps);
@@ -291,13 +257,6 @@ test("resetDeadLetterRevisitAfterDrainedAck re-arms the guard after a promoted d
   assert.equal(harness.scalars.revisited, false);
 });
 
-/**
- * The re-arm must fire only after a genuine drain. Each entry closes one of the
- * five conjunctive conditions, and every case asserts the guard was never
- * WRITTEN — reading the scalar back cannot distinguish "the gate blocked it"
- * from "it wrote the `false` that was already there", which is exactly the hole
- * the never-armed case would otherwise fall into.
- */
 const RESET_BLOCKERS: Array<{
   name: string;
   close: (harness: Harness) => void;
@@ -353,7 +312,6 @@ for (const blocker of RESET_BLOCKERS) {
   });
 }
 
-/** One mixed set-aside set: due transient, in-window transient, stuck. */
 const MIXED_SET_ASIDE: ReadonlyArray<readonly [string, number]> = [
   ["transient-due", FIXED_NOW_MS],
   ["transient-early", FIXED_NOW_MS + 1],
@@ -367,12 +325,6 @@ function seedMixedSetAside(harness: Harness): void {
 }
 
 test("recover and promote claim disjoint halves of the same set-aside set", () => {
-  // Two INDEPENDENTLY seeded harnesses, not one set run through both doors in
-  // sequence. Run sequentially, the first door deletes what it claims, so the
-  // second could not return the same id even if their predicates did overlap —
-  // the emptiness of the intersection would be an artifact of the setup rather
-  // than evidence about the predicates. Given each door the whole set, an
-  // overlap can actually show up.
   const recoverOnly = makeHarness();
   seedMixedSetAside(recoverOnly);
   recoverExpiredDeadLetters(FIXED_NOW_MS, recoverOnly.deps);

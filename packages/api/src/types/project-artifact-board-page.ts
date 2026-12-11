@@ -19,11 +19,6 @@ export const ProjectArtifactBoardGroup = {
 export type ProjectArtifactBoardGroup =
   (typeof ProjectArtifactBoardGroup)[keyof typeof ProjectArtifactBoardGroup];
 
-/**
- * ISS-12929 (724-F5): the project table's column sorts as board orders. The
- * values are the table's own `SortKey` spellings, so the page sort passes
- * through unchanged. StackRank is the board's manual order.
- */
 export const ProjectArtifactBoardSort = {
   Assignee: "assignee",
   Priority: "priority",
@@ -47,12 +42,12 @@ export type ProjectArtifactBoardSortDirection =
 export const PROJECT_ARTIFACT_BOARD_PAGE_DEFAULT_SIZE = 40;
 export const PROJECT_ARTIFACT_BOARD_PAGE_MAX_SIZE = 100;
 
-/** Existing route-boundary copy reused for malformed cursor input. */
 export const PROJECT_ARTIFACT_BOARD_INVALID_CURSOR_MESSAGE =
   "Invalid project artifact board query";
 
 export const ProjectArtifactBoardPageError = {
   InvalidCursor: "invalid_cursor",
+  InvalidQuery: "invalid_query",
   StaleRevision: "stale_revision",
 } as const;
 export type ProjectArtifactBoardPageError =
@@ -61,6 +56,7 @@ export type ProjectArtifactBoardPageError =
 export type ProjectArtifactBoardCardProjection = {
   artifact: DetailedArtifact;
   descendantCount: number;
+  representedDescendantCount?: number;
 };
 
 export type ProjectArtifactBoardLanePage = {
@@ -69,16 +65,16 @@ export type ProjectArtifactBoardLanePage = {
   count: number;
   id: string;
   label: string;
+  representedCount?: number;
 };
 
 export type ProjectArtifactBoardPageResponse = {
+  appliedGroupFieldId?: string | null;
   lanePolicy?: ProjectArtifactLanePolicy;
   lanes: ProjectArtifactBoardLanePage[];
   nextCursor?: string;
   populationRevision: string;
-  /** PRD-725 placement version read in the same snapshot as this page. */
   projectVersion?: string;
-  /** Ordered root identities projected on this page. */
   rootIds: string[];
 };
 
@@ -88,6 +84,7 @@ export const projectArtifactBoardPageQueryValidator = z
       z.string().min(1).max(16_384)
     ).optional(),
     groupBy: z.enum(ProjectArtifactBoardGroup),
+    groupFieldId: z.uuid().optional(),
     pageSize: z.coerce
       .number()
       .int()
@@ -102,14 +99,9 @@ export const projectArtifactBoardPageQueryValidator = z
 export type ProjectArtifactBoardPageQuery = z.infer<
   typeof projectArtifactBoardPageQueryValidator
 > & {
-  /** Omitted, or every member omitted, narrows nothing. */
   filters?: ProjectArtifactBoardFilters;
 };
 
-/**
- * Query parameter names for the board's server-side filters (ISS-12929,
- * 724-F5). Multi-valued members repeat once per value.
- */
 export const ProjectArtifactBoardFilterParam = {
   AssigneeId: "assigneeId",
   DateField: "dateField",
@@ -121,8 +113,6 @@ export const ProjectArtifactBoardFilterParam = {
   Search: "search",
   Status: "status",
   TagId: "tagId",
-  // ISS-12929: the portable project list's toolbar, whose facets apply to
-  // every artifact kind rather than to documents only.
   AnyKindPriority: "anyKindPriority",
   AnyKindTagId: "anyKindTagId",
   CustomFieldRange: "customFieldRange",
@@ -135,10 +125,6 @@ export const ProjectArtifactBoardFilterParam = {
   SlugOrTitle: "slugOrTitle",
 } as const;
 
-/**
- * The portable project list's artifact kinds, spelled as its generic surface
- * spells them, so a toolbar selection passes through unchanged.
- */
 export const ProjectArtifactBoardKind = {
   Branch: "Branch",
   Deployment: "Deployment",
@@ -149,13 +135,6 @@ export const ProjectArtifactBoardKind = {
 export type ProjectArtifactBoardKind =
   (typeof ProjectArtifactBoardKind)[keyof typeof ProjectArtifactBoardKind];
 
-/**
- * Which stored statuses of one kind a status selection keeps. The client
- * resolves its status keys against each kind's vocabulary, so the server only
- * tests membership: `Only` keeps the listed statuses, `Except` keeps every
- * status but the listed ones (a selection that also keeps off-vocabulary
- * statuses). A kind with no entry keeps nothing while the facet is active.
- */
 export const ProjectArtifactBoardStatusMatch = {
   Except: "except",
   Only: "only",
@@ -168,7 +147,6 @@ export type ProjectArtifactBoardCustomFieldValues = {
   labels: readonly string[];
 };
 
-/** Bounds as numbers: a NUMBER value, or a DATE as epoch milliseconds. */
 export type ProjectArtifactBoardCustomFieldRange = {
   fieldId: string;
   max?: number;
@@ -181,53 +159,29 @@ export type ProjectArtifactBoardKindStatus = {
   statuses: readonly string[];
 };
 
-/** The assignee facet's "no assignee" member, as the filter UI spells it. */
 export const PROJECT_ARTIFACT_BOARD_UNASSIGNED_FILTER = "__unassigned__";
 
-/**
- * The project table's filter state as the board route reads it. The facets
- * keep the browser predicate's per-kind meaning: status, priority and tags
- * narrow documents only, and hide-completed asks each kind's own vocabulary.
- */
 export type ProjectArtifactBoardFilters = {
-  /** User ids, or {@link PROJECT_ARTIFACT_BOARD_UNASSIGNED_FILTER}. */
   assigneeIds?: readonly string[];
   dateWindow?: ArtifactDateWindow;
   favoritesOnly?: boolean;
   hideCompletedItems?: boolean;
   priorities?: readonly PriorityFilterValue[];
   search?: string;
-  /** Stored statuses, or the render-only Unknown facet value. */
   statuses?: readonly string[];
   tagIds?: readonly string[];
-  /** Priorities that narrow every kind; an unset priority never matches. */
-  anyKindPriorities?: readonly Priority[];
-  /** Tag ids that narrow every kind; an untagged artifact never matches. */
+  anyKindPriorities?: readonly PriorityFilterValue[];
   anyKindTagIds?: readonly string[];
   kinds?: readonly ProjectArtifactBoardKind[];
-  /**
-   * The status facet per kind, or undefined when inactive. An empty list is
-   * an active facet that keeps nothing.
-   */
   kindStatuses?: readonly ProjectArtifactBoardKindStatus[];
-  /** Assigned to the viewer. */
   mineOnly?: boolean;
-  /** A document custom field holding any of these display labels. */
   customFieldValues?: readonly ProjectArtifactBoardCustomFieldValues[];
-  /**
-   * A number or date custom field within these bounds; an artifact with no
-   * value for the field passes, as it does in the list.
-   */
   customFieldRanges?: readonly ProjectArtifactBoardCustomFieldRange[];
-  /** Produced by one of these artifacts. */
   parentIds?: readonly string[];
-  /** Related to one of these sessions, as the Related Sessions cell counts. */
   relatedSessionIds?: readonly string[];
-  /** Case-insensitive substring of "<slug> <title>", for every kind. */
   slugOrTitle?: string;
 };
 
-/** Canonical client path for a deterministic Project Artifact Board page. */
 export function projectArtifactBoardPagePath(
   projectId: string,
   query: ProjectArtifactBoardPageQuery
@@ -236,6 +190,9 @@ export function projectArtifactBoardPagePath(
     groupBy: query.groupBy,
     pageSize: String(query.pageSize),
   });
+  if (query.groupFieldId) {
+    params.set("groupFieldId", query.groupFieldId);
+  }
   if (query.cursor) {
     params.set("cursor", query.cursor);
   }
@@ -310,7 +267,6 @@ function appendListToolbarParams(
     params.append(ProjectArtifactBoardFilterParam.Kind, kind);
   }
   if (filters.kindStatuses) {
-    // An active facet that keeps nothing still has to reach the server.
     params.append(ProjectArtifactBoardFilterParam.KindStatus, "");
     for (const entry of filters.kindStatuses) {
       params.append(
@@ -334,7 +290,6 @@ function appendListToolbarParams(
   }
 }
 
-/** The list's Parent, Related Sessions and custom-field column filters. */
 function appendListRelationParams(
   params: URLSearchParams,
   filters: ProjectArtifactBoardFilters
@@ -361,10 +316,6 @@ function appendListRelationParams(
   }
 }
 
-/**
- * One `kindStatus` value: `<kind>:<match>` names the kind's match mode, and
- * `<kind>:<match>:<status>` lists one status under it.
- */
 export function projectArtifactBoardKindStatusParam(
   kind: ProjectArtifactBoardKind,
   match: ProjectArtifactBoardStatusMatch,
@@ -417,6 +368,11 @@ export const projectArtifactBoardPageResponseValidator: z.ZodType<ProjectArtifac
                 .object({
                   artifact: boardArtifactSchema,
                   descendantCount: z.number().int().min(0),
+                  representedDescendantCount: z
+                    .number()
+                    .int()
+                    .min(0)
+                    .optional(),
                 })
                 .loose()
             ),
@@ -424,9 +380,11 @@ export const projectArtifactBoardPageResponseValidator: z.ZodType<ProjectArtifac
             count: z.number().int().min(0),
             id: z.string().min(1),
             label: z.string(),
+            representedCount: z.number().int().min(0).optional(),
           })
           .loose()
       ),
+      appliedGroupFieldId: z.uuid().nullable().optional(),
       lanePolicy: projectArtifactLanePolicySchema.optional(),
       nextCursor: z.string().min(1).optional(),
       populationRevision: z.string().length(64),
@@ -434,3 +392,15 @@ export const projectArtifactBoardPageResponseValidator: z.ZodType<ProjectArtifac
       rootIds: z.array(z.uuid()),
     })
     .loose();
+
+/**
+ * ISS-14615: the project list's filters in the board route's query encoding,
+ * for a cost read that prices the population the board and the list show.
+ */
+export function projectArtifactBoardFilterSearch(
+  filters: ProjectArtifactBoardFilters
+): string {
+  const params = new URLSearchParams();
+  appendBoardFilterParams(params, filters);
+  return params.toString();
+}

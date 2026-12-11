@@ -8,22 +8,8 @@ import {
 } from "@repo/api/src/types/selected-pull-request-evidence";
 import { log } from "@repo/observability/log";
 
-/** Structured event routed through the existing server error-log monitor. */
 const MALFORMED_GITHUB_CONTENT_EVENT = "github_content_malformed_base64";
 
-/**
- * Credential-agnostic file-content and diff-base reads (PLN-1525 step 3):
- * callers pass the Octokit obtained from the apps/api resolver layer (any
- * credential kind) instead of an installationId. No GITHUB_APP_* env needed.
- */
-
-/**
- * Resolve the merge-base commit SHA between a base ref and a head ref. This is
- * the fork point GitHub uses for pull request "Files changed" diffs, so callers
- * rendering a PR-equivalent diff must compare against it rather than the base
- * branch's current tip (which drifts as the base advances). Returns null when
- * the comparison cannot be resolved.
- */
 export async function getMergeBaseSha(
   octokit: Octokit,
   owner: string,
@@ -54,10 +40,6 @@ export type BoundedFileContentAtRefResult =
   | { status: "found"; content: string }
   | { status: "missing" | "not_file" | "too_large" | "unsupported_encoding" };
 
-/**
- * Classified bounded content where only confirmed text carries decoded content;
- * binary and unknown variants never expose a string.
- */
 export type ClassifiedBoundedFileContentAtRefResult =
   | {
       status: "found";
@@ -74,12 +56,6 @@ export type ClassifiedBoundedFileContentAtRefResult =
     }
   | { status: "missing" | "not_file" | "too_large" | "unsupported_encoding" };
 
-/**
- * Fetch bounded text content at a specific git ref. GitHub content/blob size
- * metadata is checked before decoding so explicit diff routes can reject
- * oversized files without materializing large strings in memory. The optional
- * caller signal reaches both content metadata and the blob fallback.
- */
 export async function getBoundedFileContentAtRef(
   octokit: Octokit,
   owner: string,
@@ -126,10 +102,6 @@ export async function getBoundedFileContentAtRef(
   }
 }
 
-/**
- * Fetch and conservatively classify bounded selected-PR content before any
- * potentially lossy UTF-8 conversion. Only confirmed text carries content.
- */
 export async function getClassifiedBoundedFileContentAtRef(
   octokit: Octokit,
   owner: string,
@@ -211,7 +183,6 @@ async function getBoundedGitHubContent(
   });
   signal?.throwIfAborted();
 
-  // Directories return arrays; symlinks/submodules have no content field.
   if (Array.isArray(data) || data.type !== "file") {
     return { status: "not_file" };
   }

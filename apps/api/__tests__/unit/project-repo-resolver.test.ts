@@ -1,16 +1,9 @@
-import { describe, expect, it } from "vitest";
-/**
- * Unit tests for the pure repository resolution chain in
- * `@repo/api/src/types/project`. Covers project override (with stale-id
- * filtering), single-team inheritance, and the multi-team must-pick null
- * result.
- */
-
 import {
   getProjectSettings,
   type ResolverTeamRepo,
   resolveProjectRepoDefaults,
 } from "@repo/api/src/types/project";
+import { describe, expect, it } from "vitest";
 
 function teamRepo(
   installationRepositoryId: string,
@@ -76,7 +69,6 @@ describe("resolveProjectRepoDefaults", () => {
       teamCount: 1,
     });
 
-    // Override's primary stale, but single-team inheritance still applies.
     expect(result).toEqual({
       selectedRepoIds: ["b"],
       primaryRepoId: "b",
@@ -101,11 +93,6 @@ describe("resolveProjectRepoDefaults", () => {
   });
 
   it("includes a primary that has isDefaultSelected=false in the inherited selection", () => {
-    // The team picker's "primary forces default" rule is enforced UI-side,
-    // not in the schema, so the resolver must independently guarantee that
-    // the primary is always present in the inherited selection. Without the
-    // `|| primaryId` branch in inheritFromSingleTeam, this case would drop
-    // the primary from selectedRepoIds.
     const result = resolveProjectRepoDefaults({
       projectSettings: {},
       teamRepos: [
@@ -132,19 +119,6 @@ describe("resolveProjectRepoDefaults", () => {
   });
 
   it("returns null for a multi-team project with no override and no legacy", () => {
-    const result = resolveProjectRepoDefaults({
-      projectSettings: {},
-      teamRepos: [
-        teamRepo("a", { isPrimary: true }),
-        teamRepo("b", { isPrimary: true }),
-      ],
-      teamCount: 2,
-    });
-
-    expect(result).toBeNull();
-  });
-
-  it("returns null for a multi-team project with no override even when the pool has candidates", () => {
     const result = resolveProjectRepoDefaults({
       projectSettings: {},
       teamRepos: [

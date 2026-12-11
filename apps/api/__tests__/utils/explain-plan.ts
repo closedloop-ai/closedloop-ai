@@ -2,14 +2,17 @@ import { Prisma, withDb } from "@repo/database";
 import { z } from "zod";
 import { withRolledBackFixtureTransaction } from "@/__tests__/utils/fixture-db";
 
-/** The slice of a Postgres `EXPLAIN (FORMAT JSON)` plan node the plan tests read. */
 export type PlanNode = {
   "Node Type": string;
   "Parent Relationship"?: string;
   "Relation Name"?: string;
   Alias?: string;
+  "CTE Name"?: string;
   "Index Name"?: string;
   "Actual Loops"?: number;
+
+  "Actual Rows"?: number;
+  "Rows Removed by Filter"?: number;
   Plans?: PlanNode[];
 };
 
@@ -19,8 +22,11 @@ const planNodeSchema: z.ZodType<PlanNode> = z.lazy(() =>
     "Parent Relationship": z.string().optional(),
     "Relation Name": z.string().optional(),
     Alias: z.string().optional(),
+    "CTE Name": z.string().optional(),
     "Index Name": z.string().optional(),
     "Actual Loops": z.number().optional(),
+    "Actual Rows": z.number().optional(),
+    "Rows Removed by Filter": z.number().optional(),
     Plans: z.array(planNodeSchema).optional(),
   })
 );
@@ -47,27 +53,21 @@ export async function explainAnalyze(sql: Prisma.Sql): Promise<PlanNode> {
   return rootPlan(rows);
 }
 
-/**
- * The plan with sequential and bitmap scans priced out and `droppedIndexes`
- * dropped in a transaction that is always rolled back, so a test can ask
- * whether one index serves a read without a second usable index winning a
- * cost near-tie.
- */
-export function explainIndexPathsWithout(
-  sql: Prisma.Sql,
-  droppedIndexes: readonly string[]
+export function explainAnalyzeIndexPathsAfter(
+  setup: readonly Prisma.Sql[],
+  sql: Prisma.Sql
 ): Promise<PlanNode> {
   return withRolledBackFixtureTransaction(
-    `the plan without ${droppedIndexes.join(", ")}`,
+    "the analyzed plan after uncommitted setup",
     async (client) => {
       await client.$executeRawUnsafe("SET LOCAL enable_seqscan = off");
       await client.$executeRawUnsafe("SET LOCAL enable_bitmapscan = off");
-      for (const index of droppedIndexes) {
-        await client.$executeRawUnsafe(`DROP INDEX "${index}"`);
+      for (const statement of setup) {
+        await client.$executeRawUnsafe(statement.text, ...statement.values);
       }
       return rootPlan(
         await client.$queryRawUnsafe<unknown>(
-          `EXPLAIN (FORMAT JSON) ${sql.text}`,
+          `EXPLAIN (ANALYZE, FORMAT JSON) ${sql.text}`,
           ...sql.values
         )
       );
@@ -75,7 +75,6 @@ export function explainIndexPathsWithout(
   );
 }
 
-/** Every scan of `relation` (under `alias`, when given), one entry per plan node. */
 export function relationScans(
   node: PlanNode,
   relation: string,
@@ -94,7 +93,6 @@ export function relationScans(
   ];
 }
 
-/** `Actual Loops` of every scan of `relation`; the plan must come from `explainAnalyze`. */
 export function relationLoops(
   node: PlanNode,
   relation: string,
@@ -109,11 +107,6 @@ export function relationLoops(
   });
 }
 
-/**
- * For each scan of `relation`, the `Actual Loops` of its nearest enclosing
- * SubPlan or InitPlan (how many times that subquery ran, whatever join order
- * it uses inside), or the scan's own loops when no subquery encloses it.
- */
 export function subqueryRunLoops(
   node: PlanNode,
   relation: string,
@@ -141,4 +134,46 @@ function requireLoops(node: PlanNode, relation: string): number {
     throw new Error(`subqueryRunLoops: ${relation} was not EXPLAIN ANALYZEd`);
   }
   return loops;
+}
+
+export function cteScanLoops(node: PlanNode, cteName: string): number[] {
+  const isScan =
+    node["Node Type"] === "CTE Scan" && node["CTE Name"] === cteName;
+  if (isScan && node["Actual Loops"] === undefined) {
+    throw new Error(`cteScanLoops: ${cteName} was not EXPLAIN ANALYZEd`);
+  }
+  const own = isScan ? [node["Actual Loops"] ?? 0] : [];
+  return [
+    ...own,
+    ...(node.Plans ?? []).flatMap((child) => cteScanLoops(child, cteName)),
+  ];
+}
+
+export async function explainAnalyzeStatement(statement: {
+  sql: string;
+  values: readonly unknown[];
+}): Promise<PlanNode> {
+  const rows = await withDb((db) =>
+    db.$queryRawUnsafe<unknown>(
+      `EXPLAIN (ANALYZE, FORMAT JSON) ${statement.sql}`,
+      ...statement.values
+    )
+  );
+  return rootPlan(rows);
+}
+
+export function explainAnalyzeRolledBackStatement(statement: {
+  sql: string;
+  values: readonly unknown[];
+}): Promise<PlanNode> {
+  return withRolledBackFixtureTransaction(
+    "the analyzed plan of a write, rolled back",
+    async (client) =>
+      rootPlan(
+        await client.$queryRawUnsafe<unknown>(
+          `EXPLAIN (ANALYZE, FORMAT JSON) ${statement.sql}`,
+          ...statement.values
+        )
+      )
+  );
 }

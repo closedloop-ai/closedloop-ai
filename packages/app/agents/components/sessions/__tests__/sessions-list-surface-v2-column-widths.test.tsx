@@ -1,20 +1,3 @@
-/**
- * ISS-9567 — the production wiring for the Sessions width axis, on the ONE
- * component both Sessions hosts mount.
- *
- * `use-sessions-view-state-column-widths.test.tsx` proves the hook hands the
- * axis back. Only this file proves the half that actually
- * reaches a reader: that a supplied width map becomes the grid's TRACK, and that
- * a resize is reported to the host instead of being swallowed into state that
- * dies with the mount. Delete the pass-through and the hook suite stays green
- * while every Sessions column renders at its declared default.
- *
- * Both Sessions hosts — `apps/app`'s `SessionsListV2Host` and the desktop
- * renderer's `sessions-v2-view` — mount THIS component and pass the props from
- * the same hook, so one wiring assertion covers both shells. What differs by
- * shell is the `persistKey` (`sessions:web` / `sessions:desktop`), not the seam.
- */
-
 import { DEFAULT_SESSION_FACET_FILTERS } from "@repo/app/agents/lib/session-filter-adapter";
 import { DEFAULT_DATE_RANGE } from "@repo/app/shared/lib/format-utils";
 import { stubContainerWidthPx } from "@repo/app/test/mocks/container-width";
@@ -45,20 +28,11 @@ const ROW = createSessionTableRowFixture({
 });
 
 const WIDENED_COLUMN_ID = "status";
-/**
- * The v2 handle interpolates the CURRENT width into its own accessible name, so
- * this matches the stem rather than the whole sentence — pinning the width here
- * would assert the same fact twice and break on a clamp change.
- */
 const WIDENED_COLUMN_RESIZE_HANDLE = /^Resize Status column,/;
 const PERSISTED_WIDTH_PX = 321;
 const DRAG_DELTA_PX = 80;
 const UNTOUCHED_COLUMN_ID = "model";
 
-/**
- * A custom-field column exists on this surface and resizes like any other, and
- * since ISS-10356 its width is part of the saved view like any other.
- */
 const CUSTOM_FIELD = createSessionCustomFieldFixture();
 const CUSTOM_FIELD_COLUMN_ID = sessionsCustomFieldColumnId(CUSTOM_FIELD.id);
 const CUSTOM_FIELD_RESIZE_HANDLE = /^Resize Summary column,/;
@@ -86,16 +60,10 @@ const VIEW: SessionsListViewState = {
 
 let restoreContainerWidth: (() => void) | null = null;
 
-// jsdom implements no pointer capture; the drag path calls it (FEA-4168's own
-// suite stubs it the same way).
 beforeAll(() => {
   if (!Element.prototype.setPointerCapture) {
-    Element.prototype.setPointerCapture = () => {
-      // no-op
-    };
-    Element.prototype.releasePointerCapture = () => {
-      // no-op
-    };
+    Element.prototype.setPointerCapture = () => {};
+    Element.prototype.releasePointerCapture = () => {};
   }
 });
 
@@ -129,10 +97,6 @@ function renderSurface(
   );
 }
 
-/**
- * The grid's own track string. `GridTableV2` puts it on every `role="row"`, so
- * a data row is where the resolved tracks are actually legible.
- */
 function gridTemplateColumnsOf(container: HTMLElement): string {
   const row = container.querySelector<HTMLElement>("[data-grid-row-id]");
   if (!row) {
@@ -149,18 +113,11 @@ describe("SessionsListSurfaceV2 persisted column widths", () => {
 
     const tracks = gridTemplateColumnsOf(container);
     expect(tracks).toContain(`${PERSISTED_WIDTH_PX}px`);
-    // The other columns keep their declared tracks: the persisted record carries
-    // only the widths a reader actually dragged, so replacing the seed with it
-    // rather than laying it over would leave every untouched column with no
-    // width at all.
     expect(tracks).not.toContain("undefinedpx");
     expect(tracks.split(" ").length).toBeGreaterThan(2);
   });
 
   it("renders the declared defaults when the host supplies no width map", () => {
-    // The positive control for the case above: with no controlled map the
-    // surface keeps its own state, as a host that persists no widths (the agent
-    // invocations grid) mounts it.
     const { container } = renderSurface({});
 
     const tracks = gridTemplateColumnsOf(container);
@@ -185,11 +142,6 @@ describe("SessionsListSurfaceV2 persisted column widths", () => {
     });
     fireEvent.pointerUp(handle, { pointerId: 1 });
 
-    // The handler is what carries the drag into the saved view, and the exact
-    // width is what proves WHICH base it measured from: `321 + 80`. A surface
-    // that ignored the supplied map and resized its seeded default would report
-    // the declared width plus the delta instead, so an `isGreaterThan` here
-    // would pass against the very bug this file exists to catch.
     expect(onColumnWidthChange).toHaveBeenLastCalledWith(
       WIDENED_COLUMN_ID,
       PERSISTED_WIDTH_PX + DRAG_DELTA_PX
@@ -197,9 +149,6 @@ describe("SessionsListSurfaceV2 persisted column widths", () => {
   });
 
   it("reports a CUSTOM-FIELD resize to the host, and draws the width it hands back", () => {
-    // ISS-10356 (Perrin, confirmed with Marisol): custom-field WIDTHS belong to the
-    // saved view, so the drag reaches the host's setter like a built-in one.
-    // Before it, these ids stayed in mount-local state and never reached it.
     const onColumnWidthChange = vi.fn();
     const { container } = renderSurface({
       columnWidths: { [CUSTOM_FIELD_COLUMN_ID]: PERSISTED_WIDTH_PX },
@@ -221,8 +170,6 @@ describe("SessionsListSurfaceV2 persisted column widths", () => {
     });
     fireEvent.pointerUp(handle, { pointerId: 1 });
 
-    // Measured from the SUPPLIED width, which is what proves the drag started
-    // from the saved view's value rather than the seed.
     expect(onColumnWidthChange).toHaveBeenLastCalledWith(
       CUSTOM_FIELD_COLUMN_ID,
       PERSISTED_WIDTH_PX + DRAG_DELTA_PX
@@ -230,8 +177,6 @@ describe("SessionsListSurfaceV2 persisted column widths", () => {
   });
 
   it("still resizes a CUSTOM-FIELD column when the host supplies no setter", () => {
-    // marisolashgrove, PR #8117: with no setter from the host, the mount-local
-    // seed is the only thing that moves the column.
     const { container } = renderSurface({ customFields: CUSTOM_FIELDS });
     const draggedTrack = `${SESSION_CUSTOM_FIELD_WIDTH_PX + DRAG_DELTA_PX}px`;
     expect(gridTemplateColumnsOf(container)).not.toContain(draggedTrack);

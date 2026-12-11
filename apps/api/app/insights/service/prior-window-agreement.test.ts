@@ -1,33 +1,7 @@
 import { stableUtcPriorWindow } from "@closedloop-ai/loops-api/stable-utc-window";
+import { resolvePriorUsageWindow } from "@repo/api/src/utils/session-usage-comparison";
 import { describe, expect, it } from "vitest";
-import { resolvePriorUsageWindow } from "@/app/agent-sessions/service/usage-comparison";
 
-/**
- * ISS-10583 — the mechanical guard that the insights prior window and the
- * Sessions prior window are the SAME rule.
- *
- * The rule (one full period back at the same phase, closed after the elapsed
- * span) has two owners that predate this ticket: `resolvePriorUsageWindow` for
- * the Sessions summary cards and `buildAdjacentBranchMetricWindows` for the
- * Branches ones. The insights dashboard now holds it too, through
- * `stableUtcPriorWindow`. Prose in three headers saying they agree is not a
- * guard — this is, and it is the point of the ticket: those surfaces answer for
- * the same "Last 7 days", so if one copy's phase rule ever moves without the
- * others, the two surfaces silently disagree again.
- *
- * `buildAdjacentBranchMetricWindows` is deliberately NOT compared here: its
- * windows are half-open, so it omits the `+ 1` these two carry, and the
- * arithmetic is only equivalent once that convention is accounted for.
- *
- * A GUARD AND NOT A MERGE, deliberately — do not "fix" the duplication this
- * pins. Collapsing `resolvePriorUsageWindow` onto `stableUtcPriorWindow` would
- * change a heavily-tested Sessions path to satisfy a DRY argument, and the two
- * genuinely differ at `elapsedEnd === start`: this helper declines, that one
- * returns a zero-width window. Adopting either semantics for both would then
- * diverge from `buildAdjacentBranchMetricWindows`, which uses the stricter
- * guard — one drift traded for another, across more code. A test that fails
- * when they disagree costs nothing and moves nothing.
- */
 const CASES: { name: string; start: string; end: string; now: string }[] = [
   {
     name: "7 UTC days, midday",
@@ -69,8 +43,6 @@ describe("the insights and Sessions prior windows are one rule (ISS-10583)", () 
       new Date(end),
       new Date(Math.min(Date.parse(now), Date.parse(end)))
     );
-    // Both must answer, and answer the same instants. A null on either side is
-    // itself a disagreement worth failing on, which is why this is not guarded.
     expect({
       startDate: insights?.start.toISOString(),
       endDate: insights?.end.toISOString(),

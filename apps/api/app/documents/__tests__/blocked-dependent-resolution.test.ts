@@ -16,11 +16,6 @@ import {
   UNBLOCKED_STATUS,
 } from "../blocked-dependent-resolution";
 
-/**
- * ISS-9632 decision core. Every case here is a rule the DB wiring delegates to,
- * so each fails on its own if the corresponding branch is reverted.
- */
-
 const DEPENDENT = "dependent-1";
 const OTHER_DEPENDENT = "dependent-2";
 
@@ -133,11 +128,6 @@ describe("selectUnblockableIds", () => {
   });
 
   it("keeps a dependent blocked when a blocker's source could not be resolved", () => {
-    // `source: null` is what the DB layer produces for an edge whose source
-    // artifact is not in the dependent's own organization — a shape reachable
-    // because `ArtifactLink.organizationId` need not agree with its endpoints'.
-    // It must fail CLOSED: an artifact we cannot read must never be the reason
-    // someone else's work is declared ready.
     const result = selectUnblockableIds({
       candidates: [issueCandidate(DEPENDENT)],
       inboundBlockers: [
@@ -159,8 +149,6 @@ describe("selectUnblockableIds", () => {
   });
 
   it("counts a deleted edge as resolved — only the surviving edges decide", () => {
-    // The dependent had two blockers; one was resolved by DELETING the edge
-    // (so it is absent below) and the other by going terminal.
     const result = selectUnblockableIds({
       candidates: [issueCandidate(DEPENDENT)],
       inboundBlockers: [
@@ -172,16 +160,12 @@ describe("selectUnblockableIds", () => {
   });
 
   it("resolves a BLOCKS cycle in one pass and cannot cascade", () => {
-    // A blocks B and B blocks A. A is DONE, B is BLOCKED.
     const result = selectUnblockableIds({
       candidates: [issueCandidate("b")],
       inboundBlockers: [blocker("b", DocumentType.Feature, IssueStatus.Done)],
     });
 
     expect(result).toEqual(["b"]);
-    // The whole reason no cycle detection is needed: the only status this ever
-    // writes is non-terminal, so moving B can never terminalize anyone's
-    // blocker and no second round is reachable.
     expect(
       isTerminalStatusForSubtype(DocumentType.Feature, UNBLOCKED_STATUS)
     ).toBe(false);
@@ -202,11 +186,6 @@ describe("selectUnblockableIds", () => {
 });
 
 describe("blocked-dependent status contract", () => {
-  /**
-   * Pinned against independent literals on purpose. Asserting these sets
-   * against the same constants the resolver reads would stay green if a member
-   * were deleted from the canonical vocabulary — the duplication IS the test.
-   */
   it("pins the terminal vocabularies and the unblock destination", () => {
     expect([...TERMINAL_ISSUE_STATUSES].sort()).toEqual(["CANCELED", "DONE"]);
     expect([...TERMINAL_DOCUMENT_STATUSES].sort()).toEqual([

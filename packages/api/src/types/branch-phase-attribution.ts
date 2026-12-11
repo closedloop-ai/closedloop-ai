@@ -1,4 +1,3 @@
-/** Consumer-visible Branch lifecycle phases. Internal classifier labels are excluded. */
 export const BranchVisibleLifecyclePhase = {
   Build: "build",
   Review: "review",
@@ -7,7 +6,6 @@ export const BranchVisibleLifecyclePhase = {
 export type BranchVisibleLifecyclePhase =
   (typeof BranchVisibleLifecyclePhase)[keyof typeof BranchVisibleLifecyclePhase];
 
-/** Truthfulness state for the canonical segment-level phase projection. */
 export const BranchPhaseAttributionCompleteness = {
   Complete: "complete",
   Partial: "partial",
@@ -16,7 +14,6 @@ export const BranchPhaseAttributionCompleteness = {
 export type BranchPhaseAttributionCompleteness =
   (typeof BranchPhaseAttributionCompleteness)[keyof typeof BranchPhaseAttributionCompleteness];
 
-/** Closed reasons why a phase projection cannot claim complete coverage. */
 export const BranchPhaseAttributionCompletenessReason = {
   MalformedEvidence: "malformed_evidence",
   CoverageCapped: "coverage_capped",
@@ -30,7 +27,6 @@ export const BranchPhaseAttributionCompletenessReason = {
 export type BranchPhaseAttributionCompletenessReason =
   (typeof BranchPhaseAttributionCompletenessReason)[keyof typeof BranchPhaseAttributionCompletenessReason];
 
-/** One priced activity segment projected exactly once into a visible phase. */
 export type BranchPhaseAttributionSegment = {
   sessionId: string;
   sequence: number;
@@ -43,9 +39,7 @@ export type BranchPhaseAttributionSegment = {
   cacheReadTokens: number;
   cacheWriteTokens: number;
   evidenceIds: readonly string[];
-  /** Global Branch divisor applied to this Session's phase subtotal. */
   qualifyingBranchCount?: number;
-  /** Raw event-time costs retained for list metric windowing. */
   costEvents?: readonly {
     sourceEventId: string;
     occurredAtMs: number;
@@ -53,7 +47,6 @@ export type BranchPhaseAttributionSegment = {
   }[];
 };
 
-/** Additive phase total plus unioned wall-clock duration. */
 export type BranchPhaseAttributionRollup = {
   phase: BranchVisibleLifecyclePhase;
   estimatedCostUsd: number;
@@ -80,7 +73,6 @@ export type BranchPhaseAttributionCoverage =
       reason: BranchPhaseAttributionCompletenessReason;
     };
 
-/** Canonical additive Branch attribution output shared by cloud and Desktop. */
 export type BranchPhaseAttributionResult = {
   segments: readonly BranchPhaseAttributionSegment[];
   rollups: readonly BranchPhaseAttributionRollup[];

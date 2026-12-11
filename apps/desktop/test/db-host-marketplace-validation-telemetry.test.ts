@@ -1,10 +1,3 @@
-/**
- * @file db-host-marketplace-validation-telemetry.test.ts
- * @description ISS-8331 — malformed remote marketplace metadata is detected on
- * the DB-host store thread, but the monitored app.exception runtime lives in
- * Electron main. This pins the child telemetry relay's main-side handoff.
- */
-
 import assert from "node:assert/strict";
 import os from "node:os";
 import path from "node:path";
@@ -51,12 +44,8 @@ test("marketplace validation telemetry crosses the DB host and reaches main app.
       }
       return child;
     },
-    postMessage() {
-      // Main → child boot is outside this handoff test.
-    },
-    kill() {
-      // no-op for the fake
-    },
+    postMessage() {},
+    kill() {},
   };
   const client = new DbHostClient({
     onEmit: () => undefined,
@@ -65,9 +54,7 @@ test("marketplace validation telemetry crosses the DB host and reaches main app.
   });
   client
     .start({ dataDir: path.join(os.tmpdir(), "iss8331-main") })
-    .catch(() => {
-      // The fake never answers Ready; only the message listener is under test.
-    });
+    .catch(() => {});
   assert.ok(messageListener);
 
   messageListener({
@@ -85,8 +72,6 @@ test("marketplace validation telemetry crosses the DB host and reaches main app.
   const reported = appExceptions[0];
   assert.equal(reported?.origin, AppExceptionOrigin.Main);
   assert.ok(reported?.error instanceof Error);
-  // The name is the stable grouping key; the counts ride the message so the
-  // monitored exception can tell a corrupt manifest from one bad plugin.
   assert.equal(reported.error.name, "MarketplaceManifestValidationError");
   assert.equal(
     reported.error.message,
@@ -113,12 +98,8 @@ test("a relayed marketplace event with no message still reports under the canoni
       }
       return child;
     },
-    postMessage() {
-      // Main → child boot is outside this handoff test.
-    },
-    kill() {
-      // no-op for the fake
-    },
+    postMessage() {},
+    kill() {},
   };
   const client = new DbHostClient({
     onEmit: () => undefined,
@@ -127,9 +108,7 @@ test("a relayed marketplace event with no message still reports under the canoni
   });
   client
     .start({ dataDir: path.join(os.tmpdir(), "iss8331-main-fallback") })
-    .catch(() => {
-      // The fake never answers Ready; only the message listener is under test.
-    });
+    .catch(() => {});
   assert.ok(messageListener);
 
   messageListener({

@@ -109,7 +109,8 @@ describe("documentVersionService.createNewVersionWithInlineImages", () => {
       ORGANIZATION_ID,
       USER_ID,
       expectedContent,
-      undefined
+      undefined,
+      {}
     );
     expect(result.value.inlineImages).toEqual([
       expect.objectContaining({

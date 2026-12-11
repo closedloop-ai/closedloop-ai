@@ -14,7 +14,7 @@ vi.mock("@repo/observability/log", async () => {
   return createLogMockModule();
 });
 
-vi.mock("@/app/branches/cloud-branch-eligibility", async () => {
+vi.mock("@/app/branches/branch-stored-gate-sql", async () => {
   const { Prisma } = await import("@repo/database");
   return { cloudBranchProductEligibilitySql: () => Prisma.sql`TRUE` };
 });
@@ -27,6 +27,9 @@ vi.mock("@/app/tags/tag-projection-select", () => ({
   mapTagRelations: vi.fn(() => []),
 }));
 
+vi.mock("@/app/documents/project-artifact-placement-state", () => ({
+  readProjectPlacementVersion: vi.fn(async () => undefined),
+}));
 vi.mock("@/lib/db-utils", () => ({
   basicUserSelect: { select: { id: true, name: true } },
 }));
@@ -79,7 +82,7 @@ describe("projectTreeService eligibility failure isolation", () => {
   });
 
   it("returns the authoritative base tree with omitted fail-closed eligibility", async () => {
-    const result = await projectTreeService.getProjectTree(
+    const result = await projectTreeService.getManuallyOrderedProjectTree(
       projectId,
       organizationId
     );

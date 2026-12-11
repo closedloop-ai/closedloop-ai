@@ -3,6 +3,7 @@ import {
   formatChannelAddress,
 } from "@repo/realtime-contract/channels";
 import { RealtimeErrorCode } from "@repo/realtime-contract/error-codes";
+import { REFRESH_AT_FRACTION } from "@repo/realtime-contract/held-token";
 import {
   type IssuedRealtimeToken,
   PROTOCOL_VERSION,
@@ -11,7 +12,6 @@ import {
 } from "@repo/realtime-contract/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RealtimeStatus } from "../port";
-import { REFRESH_AT_FRACTION } from "../token-refresh";
 import {
   CLIENT_VERSION,
   createClient,
@@ -45,7 +45,7 @@ describe("createSocketIoRealtimeClient: connection", () => {
     expect(socket.calls).toEqual(["connect"]);
   });
 
-  it("presents a freshly fetched token on every handshake", async () => {
+  it("presents the held token on a later handshake while it is unexpired", async () => {
     const { socket, getToken } = await startClient();
 
     await expect(socket.handshake()).resolves.toEqual({
@@ -54,9 +54,9 @@ describe("createSocketIoRealtimeClient: connection", () => {
       clientVersion: CLIENT_VERSION,
     });
     await expect(socket.handshake()).resolves.toMatchObject({
-      token: "token-2",
+      token: "token-1",
     });
-    expect(getToken).toHaveBeenCalledTimes(2);
+    expect(getToken).toHaveBeenCalledTimes(1);
   });
 
   it("maps socket events to status", async () => {
@@ -288,6 +288,7 @@ describe("createSocketIoRealtimeClient: service url", () => {
     const { sockets, socket, client } = await startClient({ getToken });
     await openConnection(socket);
     socket.drop("transport close");
+    expireHeldToken();
     const presented = vi.fn();
 
     socket.runAuth(presented);
@@ -319,6 +320,7 @@ describe("createSocketIoRealtimeClient: service url", () => {
       const { sockets, socket, client } = await startClient({ url, getToken });
       await openConnection(socket);
       socket.drop("transport close");
+      expireHeldToken();
       const presented = vi.fn();
 
       socket.runAuth(presented);
@@ -392,7 +394,6 @@ describe("createSocketIoRealtimeClient: token refresh", () => {
     });
     expect(socket.calls).toEqual(["connect"]);
 
-    // The ack's expiry, not the token's nominal TTL, sets the next refresh.
     socket.ack(RealtimeEvent.Refresh, {
       ok: true,
       expiresAt: Date.now() + ACK_TTL_MS,
@@ -468,6 +469,10 @@ const CHANNEL = formatChannelAddress(
 
 function listenerWith(onError: (code: RealtimeErrorCode) => void) {
   return { onSignal: () => undefined, onResync: () => undefined, onError };
+}
+
+function expireHeldToken() {
+  vi.setSystemTime(Date.now() + TOKEN_TTL_MS);
 }
 
 function tokenWithUrl(

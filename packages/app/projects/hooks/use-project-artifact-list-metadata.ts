@@ -3,7 +3,6 @@
 import { type Artifact, ArtifactType } from "@repo/api/src/types/artifact";
 import type { ArtifactCollaboratorEntry } from "@repo/api/src/types/artifact-collaborators";
 import { useMemo } from "react";
-// Project rows share the artifact-generic provenance read with document lists.
 import { useRelatedSessionsPage } from "../../documents/hooks/use-related-sessions";
 import { useArtifactCollaborators } from "../../shared/hooks/use-artifact-collaborators";
 import {
@@ -11,39 +10,39 @@ import {
   visibleProjectArtifacts,
 } from "../lib/project-artifact-read-model";
 
-/** Bounded canonical metadata reads for a mixed project list's visible rows. */
 export function useProjectArtifactListMetadata({
   model,
   visibleArtifactIds,
   includePeople,
+  includePeopleDetail,
   includeRelatedSessions,
 }: {
   model: ProjectArtifactReadModel;
   visibleArtifactIds: readonly string[];
   includePeople: boolean;
+  includePeopleDetail?: boolean;
   includeRelatedSessions: boolean;
 }) {
   return useProjectArtifactMetadata({
     artifacts: visibleProjectArtifacts(model, visibleArtifactIds),
     includePeople,
+    includePeopleDetail,
     includeRelatedSessions,
   });
 }
 
-/**
- * The same per-type collaborator, comment and related-session reads over an
- * explicit artifact set. The project board (ISS-12929, 724-F4) reads its cards
- * through this rather than a second copy of the per-type fan-out.
- */
 export function useProjectArtifactMetadata({
   artifacts,
   includePeople,
+  includePeopleDetail = true,
   includeRelatedSessions,
 }: {
   artifacts: readonly Pick<Artifact, "id" | "type">[];
   includePeople: boolean;
+  includePeopleDetail?: boolean;
   includeRelatedSessions: boolean;
 }) {
+  const countOnly = includePeopleDetail ? {} : { commentCountOnly: true };
   const idsForType = (type: ArtifactType) =>
     artifacts
       .filter((artifact) => artifact.type === type)
@@ -51,11 +50,13 @@ export function useProjectArtifactMetadata({
   const documents = useArtifactCollaborators({
     artifactType: ArtifactType.Document,
     artifactIds: idsForType(ArtifactType.Document),
+    ...countOnly,
     enabled: includePeople,
   });
   const branches = useArtifactCollaborators({
     artifactType: ArtifactType.Branch,
     artifactIds: idsForType(ArtifactType.Branch),
+    ...countOnly,
     enabled: includePeople,
   });
   const sessions = useArtifactCollaborators({
@@ -66,6 +67,7 @@ export function useProjectArtifactMetadata({
   const deployments = useArtifactCollaborators({
     artifactType: ArtifactType.Deployment,
     artifactIds: idsForType(ArtifactType.Deployment),
+    ...countOnly,
     enabled: includePeople,
   });
   const relatedSessions = useRelatedSessionsPage(

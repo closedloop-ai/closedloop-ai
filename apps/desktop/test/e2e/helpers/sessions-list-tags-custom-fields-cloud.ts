@@ -1,25 +1,4 @@
-/**
- * ISS-12455: the cloud routes the Sessions LIST reads when a signed-in Desktop
- * user has org tags and a table-visible Session custom field, as `extraRoutes`
- * for the authenticated session stand-in.
- *
- * The list route is overridden here because the stand-in's own serves an empty
- * list, and `extraRoutes` is consulted first — the same reason
- * `sessions-list-project-cloud.ts` overrides it.
- *
- * Every route requires the bearer token, so a read that did not cross the
- * authenticated bridge cannot fill either column.
- *
- * ISS-12691 added `GET /artifacts/favorites` and `POST`/`DELETE
- * /artifacts/{id}/favorite` here too — same stand-in, same bearer check — so
- * the favorite star this list row now carries has somewhere real to read from
- * and write to.
- */
-
 import type { IncomingMessage, ServerResponse } from "node:http";
-// `.ts` is load-bearing: an extensionless `@repo/*` subpath resolves in the app
-// but not under the spec loader, and that aborts the WHOLE e2e suite at import
-// time (`apps/desktop/test/AGENTS.md` -> Import hazard).
 import { AgentSessionViewerScope } from "@repo/api/src/types/agent-session.ts";
 import {
   CustomFieldEntityType,
@@ -30,6 +9,7 @@ import {
   type Tag,
   TagColor,
 } from "@repo/api/src/types/tag.ts";
+import { sessionsListResponseBody } from "../../../../../e2e/helpers/sessions-keyset-fixtures.ts";
 import {
   AUTHENTICATED_ACCESS_TOKEN,
   AUTHENTICATED_ORGANIZATION_ID,
@@ -38,7 +18,6 @@ import {
   writeApiResult,
 } from "./branch-details-authenticated-cloud";
 
-/** Origin only `URL.parse` needs; the stand-in serves on its own port. */
 const REQUEST_ORIGIN = "http://127.0.0.1";
 const HOUR_MS = 60 * 60 * 1000;
 const FIELD_ID = "4b8c1d26-9f47-4a03-8e51-7c2a6b9d0e38";
@@ -82,24 +61,9 @@ const SESSION_FIELD = {
   enumOptions: [],
 };
 
-/**
- * `GET /agent-sessions` carrying one tagged session with one custom-field
- * value, plus the `GET /custom-fields` definitions and `GET /tags` vocabulary
- * both columns need.
- *
- * The row carries `customFields` as its own key, which is the precondition
- * `useSessionsCustomFieldsController` checks before it issues the definitions
- * read at all — a row without the key leaves the whole controller undefined and
- * the spec would fail on a missing header for the wrong reason.
- */
-/** `/artifacts/{id}/favorite` — a capture group, not a literal suffix. */
 const FAVORITE_ROUTE_PATTERN = /^\/artifacts\/([^/]+)\/favorite$/;
 
 export function sessionsListTagsCustomFieldsCloudRoutes() {
-  // ISS-12691: mutable across requests, so the POST/DELETE the star issues is
-  // visible to the GET the mutation's own cache invalidation triggers next —
-  // a stand-in that always answered the same array could not prove the write
-  // actually landed anywhere.
   const favoriteIds = new Set<string>();
 
   const route = (
@@ -122,6 +86,7 @@ export function sessionsListTagsCustomFieldsCloudRoutes() {
       favoriteIds,
       method: request.method,
       pathname,
+      requestUrl: `${REQUEST_ORIGIN}${request.url ?? "/"}`,
       response,
     });
   };
@@ -151,11 +116,13 @@ function respondToOwnedPath({
   favoriteIds,
   method,
   pathname,
+  requestUrl,
   response,
 }: {
   favoriteIds: Set<string>;
   method: string | undefined;
   pathname: string | null | undefined;
+  requestUrl: string;
   response: ServerResponse;
 }): boolean {
   const favoriteId = pathname?.match(FAVORITE_ROUTE_PATTERN)?.[1];
@@ -183,26 +150,26 @@ function respondToOwnedPath({
     );
     return true;
   }
-  // `viewerScope` is part of the response contract, not decoration: the
-  // stand-in's own empty fixture carries it, and the surface reads it.
-  writeApiResult(response, {
-    items: [listItem()],
-    total: 1,
-    viewerScope: AgentSessionViewerScope.Organization,
-  });
+  writeApiResult(
+    response,
+    sessionsListResponseBody(requestUrl, {
+      items: [listItem()],
+      total: 1,
+      viewerScope: AgentSessionViewerScope.Organization,
+    })
+  );
   return true;
 }
 
-/**
- * One tagged session holding one custom-field value.
- *
- * Only the fields the two cells and the row identity read are pinned; naming
- * more would make this fixture claim a contract it is not testing.
- */
 function listItem() {
   return {
     id: LIST_SESSION_ID,
+    // The Desktop cloud read keeps only rows with a stable identity: the
+    // compute target id plus the external session id.
+    computeTarget: { id: "iss-12455-compute-target" },
+    externalSessionId: "iss-12455-external-session",
     name: LIST_SESSION_NAME,
+    commentCount: 3,
     status: "inactive",
     linkedArtifacts: [],
     tags: [{ color: CLOUD_TAG.color, id: CLOUD_TAG.id, name: CLOUD_TAG.name }],
@@ -226,9 +193,6 @@ function listItem() {
         referenceValues: [],
       },
     ],
-    // Relative to NOW, never pinned. The list defaults to a 7-day window, so a
-    // fixed instant ages out of it and empties this spec on a calendar boundary
-    // with no code change (ISS-12442).
     startedAt: new Date(Date.now() - HOUR_MS).toISOString(),
     lastActivityAt: new Date(Date.now() - HOUR_MS / 2).toISOString(),
   };

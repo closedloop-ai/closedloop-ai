@@ -1,34 +1,3 @@
-/**
- * ISS-12872 real-Postgres proof for `relinkActiveForComputeTarget`.
- *
- * The first case pins WHICH rows the relink links, one row per rule in its
- * WHERE clause, so a change that only meant to make the statement cheaper
- * cannot quietly change what it does. The case-variant row is the one a
- * cheaper statement is most likely to break: its folded key matches the
- * inventory row exactly, so only the exact `component_key` equality keeps it
- * unlinked.
- *
- * The second case pins the access path that made the statement cheap: the
- * probe from each inventory row into `idx_aci_kind_key_normalized_unattributed`
- * must seek on kind AND folded key. The indexes leading with `generation_id`
- * are dropped (in a rolled-back fixture transaction) because they give the
- * planner a second, session-driven path into the table, and the production
- * plan for the heaviest targets is the inventory-driven one. The same
- * transaction also sets `enable_seqscan` and `enable_bitmapscan` off, which
- * leaves the planner little choice but a plain index scan. So this case proves
- * the new predicate is a usable seek condition on that index; it does not prove
- * the planner would choose that path unforced, and it is not a plan-choice
- * guard. Keep both settings off: `UNATTRIBUTED_PROBE` reads a plain
- * `Index Scan` node on that index, and a plan that reaches the table by a
- * sequential or bitmap scan has no such node.
- *
- * Self-skips when DATABASE_URL is unset. Run explicitly:
- *
- *   DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/app \
- *     pnpm --filter api exec vitest run \
- *     __tests__/integration/component-invocations-relink-realdb.test.ts \
- *     --config vitest.config.integration.mts
- */
 import { randomUUID } from "node:crypto";
 import { AgentComponentKind } from "@repo/api/src/types/agent-component";
 import {
@@ -66,17 +35,10 @@ const SUBAGENT_KEY = "planner";
 const DUPLICATED_COMMAND_KEY = "/deploy";
 const Status = AgentComponentInvocationAttributionStatus;
 
-/** The relink statement, picked out of everything the service issued. */
 const RELINK_STATEMENT = /UPDATE agent_component_invocations AS invocation/;
-/** The probe from an inventory row into the unattributed-invocation index. */
 const UNATTRIBUTED_PROBE =
   /Index Scan using idx_aci_kind_key_normalized_unattributed on agent_component_invocations invocation[^\n]*\n\s*Index Cond: ([^\n]*)/;
 
-/**
- * The heaviest production target's shape, read 2026-10-21 17:14Z: 2,038
- * subagent inventory rows on the target, against 13,280 unattributed subagent
- * invocations spread over 851 distinct keys.
- */
 const PLANNER_INVENTORY_ROWS = 2038;
 const PLANNER_UNATTRIBUTED_ROWS = 13_280;
 const PLANNER_UNATTRIBUTED_KEYS = 851;
@@ -184,8 +146,6 @@ describe.skipIf(!hasDatabase)(
         generationId: randomUUID(),
         partId: randomUUID(),
       };
-      // Only the statement text and its bound values are needed here; the
-      // corpus it is planned against is seeded below, on the fixture connection.
       const { statements } = await observeStatements(() =>
         agentComponentInvocationsService.relinkActiveForComputeTarget({
           organizationId: ids.organizationId,
@@ -236,11 +196,6 @@ describe.skipIf(!hasDatabase)(
 
 const SEEDED_AT = new Date("2026-10-20T12:00:00.000Z");
 
-/**
- * One organization and compute target under test, plus a second target in the
- * same organization and a second organization, each holding a row the relink
- * must leave alone.
- */
 async function seedRelinkFixture(db: Db) {
   const organizationId = await createTestOrganization();
   const otherOrganizationId = await createTestOrganization();
@@ -282,7 +237,6 @@ async function seedRelinkFixture(db: Db) {
       SKILL_KEY
     ),
   };
-  // Two inventory rows for one key: ambiguous inventory is never guessed.
   await component(
     computeTargetId,
     AgentComponentKind.Command,
@@ -436,7 +390,6 @@ async function createTarget(
   return target.id;
 }
 
-/** A session on `computeTargetId` in `organizationId`, holding one generation. */
 async function createGeneration(
   db: Db,
   input: {
@@ -457,6 +410,7 @@ async function createGeneration(
   });
   await db.sessionDetail.create({
     data: {
+      organizationId: input.organizationId,
       artifactId: session.id,
       computeTargetId: input.computeTargetId,
       externalSessionId: randomUUID(),
@@ -503,12 +457,6 @@ type PlannerCorpusIds = {
   partId: string;
 };
 
-/**
- * The target's inventory, and the unattributed invocations of the same kind
- * sitting on another target's session, so none of them is relinkable here (as
- * in production, where none of the 16,015 unattributed rows read 2026-10-21
- * was). Seeded on the fixture connection inside its rolled-back transaction.
- */
 async function seedPlannerCorpus(
   client: FixtureRawClient,
   ids: PlannerCorpusIds

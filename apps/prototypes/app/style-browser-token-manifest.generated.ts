@@ -180,7 +180,8 @@ const tokenDefinitionsJson = [
   '{"id":"theme:animate-accordion-up","label":"Animate Accordion Up","cssName":"animate-accordion-up","initialValue":"accordion-up 0.2s ease-out","category":"layout","scope":"theme"},',
   '{"id":"theme:animate-progress-indeterminate","label":"Animate Progress Indeterminate","cssName":"animate-progress-indeterminate","initialValue":"progress-indeterminate 1.6s linear infinite","category":"layout","scope":"theme"},',
   '{"id":"theme:animate-status-pulse","label":"Animate Status Pulse","cssName":"animate-status-pulse","initialValue":"status-pulse 1.6s ease-in-out infinite","category":"layout","scope":"theme"},',
-  '{"id":"theme:animate-status-pulse-ring","label":"Animate Status Pulse Ring","cssName":"animate-status-pulse-ring","initialValue":"status-pulse-ring 1.6s ease-in-out infinite","category":"layout","scope":"theme"}]',
+  '{"id":"theme:animate-status-pulse-ring","label":"Animate Status Pulse Ring","cssName":"animate-status-pulse-ring","initialValue":"status-pulse-ring 1.6s ease-in-out infinite","category":"layout","scope":"theme"},',
+  '{"id":"theme:animate-filter-row-open","label":"Animate Filter Row Open","cssName":"animate-filter-row-open","initialValue":"filter-row-open 0.24s ease-out","category":"layout","scope":"theme"}]',
 ].join("");
 
 export const tokenDefinitions = JSON.parse(

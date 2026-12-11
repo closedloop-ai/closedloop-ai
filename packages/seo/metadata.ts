@@ -55,12 +55,6 @@ export const createMetadata = ({
 
   const metadata: Metadata = merge(defaultMetadata, properties);
 
-  // Left root-relative so the host comes from `metadataBase` rather than a
-  // second copy of it. Next resolves it there — but note the two tags do NOT
-  // share a fallback: `openGraph.images` absolutizes via
-  // `getSocialImageMetadataBaseFallback`, while an absent `metadataBase` leaves
-  // this value relative. They agree wherever `metadataBase` is set, which on
-  // Vercel is always.
   if (path && metadata.openGraph) {
     metadata.openGraph.url = path;
   }

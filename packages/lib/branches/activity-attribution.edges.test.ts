@@ -1,9 +1,3 @@
-/**
- * Edge-case coverage for attributeBranchSessionActivity's sourceId / costEvents paths.
- * Lines 161-174: if (event.sourceId) + if (costUsd non-null and ≥ 0) → costEvents.push
- * Lines 200-209: ...(sourceEventIds.length > 0 ? { sourceEventIds } : {})
- *                ...(costEvents.length > 0 ? { costEvents: [...].sort() } : {})
- */
 import { describe, expect, it } from "vitest";
 import {
   type ActivitySegmentSpan,
@@ -57,7 +51,6 @@ describe("attributeBranchSessionActivity — sourceId / costEvents paths", () =>
       [ev(100, null, "src-null-cost", 10)]
     );
     expect(result[0].sourceEventIds).toEqual(["src-null-cost"]);
-    // null costUsd → no costEvent pushed
     expect(result[0].costEvents).toBeUndefined();
   });
 
@@ -67,10 +60,8 @@ describe("attributeBranchSessionActivity — sourceId / costEvents paths", () =>
       [ev(100, 0, "src-zero", 10)]
     );
     expect(result[0].sourceEventIds).toEqual(["src-zero"]);
-    // cost = 0 — costUsd >= 0 so costEvent IS pushed but anyPriced stays false
     expect(result[0].costEvents).toHaveLength(1);
     expect(result[0].costEvents?.[0].costUsd).toBe(0);
-    // span is still null-cost (0 is "unpriced" for the anyPriced signal)
     expect(result[0].costUsd).toBeNull();
   });
 
@@ -92,7 +83,6 @@ describe("attributeBranchSessionActivity — sourceId / costEvents paths", () =>
     );
     const events = result[0].costEvents;
     expect(events).toHaveLength(2);
-    // Same tMs → localeCompare arm: "src-aaa" < "src-zzz"
     expect(events?.[0].sourceEventId).toBe("src-aaa");
     expect(events?.[1].sourceEventId).toBe("src-zzz");
   });
@@ -111,9 +101,7 @@ describe("attributeBranchSessionActivity — sourceId / costEvents paths", () =>
       [SPAN],
       [ev(100, 0.1, "src-dup", 5), ev(200, 0.2, "src-dup", 5)]
     );
-    // sourceEventIds deduped by Set → only one entry
     expect(result[0].sourceEventIds).toEqual(["src-dup"]);
-    // Both costEvents are still recorded
     expect(result[0].costEvents).toHaveLength(2);
   });
 });

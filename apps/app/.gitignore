@@ -1,7 +1,5 @@
 
-# clerk configuration (can include secrets)
 /.clerk/
 .env*.local
 
-# Playwright auth state
 .auth/

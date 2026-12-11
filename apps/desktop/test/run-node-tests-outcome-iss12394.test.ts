@@ -1,11 +1,3 @@
-/**
- * ISS-12394 — branch coverage for `scripts/run-node-tests-outcome.mjs`.
- *
- * Each case drives `classifyRunnerOutcome` or `appendStepSummary` through one
- * branch and asserts what that branch produces. The calls run in a plain Node
- * child, not in the Vitest worker: the node lane's c8 only credits code that
- * runs outside a Vite-transformed worker.
- */
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -53,7 +45,6 @@ function runInChild<T>(body: string, prelude = ""): T {
   });
 }
 
-/** `classifyRunnerOutcome` over each input, in one child. */
 function classify(inputs: OutcomeInput[]): Outcome[] {
   return runInChild<Outcome[]>(
     `out(${JSON.stringify(inputs)}.map((input) => m.classifyRunnerOutcome({ ...input, runnerTimeoutMs: ${CAP_MS} })));`
@@ -154,8 +145,6 @@ describe("classifyRunnerOutcome launch failure", () => {
       const [outcome] = classify([
         { error: { code: "EACCES" }, signal: null, status: null, elapsedMs: 0 },
       ]);
-      // pins current behavior; looks odd because a plain object stringifies
-      // to "[object Object]", which tells the operator nothing.
       expect(outcome.messages[1]).toBe("[object Object]");
     },
     CHILD_CASE_TIMEOUT_MS
@@ -239,8 +228,6 @@ describe("appendStepSummary", () => {
     "never calls appendFileSync when GITHUB_STEP_SUMMARY is unset or empty",
     () => {
       const target = join(dir, "summary.md");
-      // Counts appendFileSync calls by patching the builtin before the module
-      // binds its named import.
       const calls = runInChild<number[]>(
         `const counts = [];
         m.appendStepSummary("line", {}); counts.push(appendCalls);
@@ -275,7 +262,6 @@ describe("appendStepSummary", () => {
   it(
     "swallows a write failure instead of throwing",
     () => {
-      // A directory cannot be appended to, so appendFileSync throws EISDIR.
       const threw = runInChild<boolean>(
         `try { m.appendStepSummary("line", { GITHUB_STEP_SUMMARY: ${JSON.stringify(dir)} }); out(false); } catch { out(true); }`
       );

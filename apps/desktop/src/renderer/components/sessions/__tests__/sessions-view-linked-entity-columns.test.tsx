@@ -1,4 +1,7 @@
-import { AgentSessionViewerScope } from "@repo/api/src/types/agent-session";
+import {
+  type AgentSessionListResponse,
+  AgentSessionViewerScope,
+} from "@repo/api/src/types/agent-session";
 import { AgentSessionListCapability } from "@repo/api/src/types/agent-session-list-contract";
 import { ReadSource } from "@repo/api/src/types/read-source";
 import { createAgentSessionListItemFixture } from "@repo/app/agents/components/sessions/session-list-fixtures";
@@ -7,41 +10,19 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DesktopAuthStatus } from "../../../../shared/contracts";
 import { DesktopAppCoreMode } from "../../../shared-agent-sessions/desktop-app-core-mode";
-import { toDesktopLocalFallbackList } from "../../../shared-agent-sessions/desktop-session-source-precedence";
+import {
+  CLOUD_FRESH_SESSIONS_SOURCE_STATE,
+  markDesktopSessionsListSourceState,
+  toDesktopLocalFallbackList,
+} from "../../../shared-agent-sessions/desktop-session-source-precedence";
 import { SessionsView } from "../SessionsView";
+import { EMPTY_SESSIONS_REMEMBERED_STORE } from "./fixtures/sessions-remembered-store";
 import {
   createCompositeSessionsViewTestDataSource,
   createLegacySessionsViewTestDataSource,
+  keysetReadFromPageDataRead,
   SessionsViewTestProviders,
 } from "./fixtures/sessions-view-render-fixture";
-
-/**
- * FEA-4209 / FEA-4210 (whitlockk review): the desktop Sessions view has to WIRE the
- * linked-entity seams, not merely leave them wireable.
- *
- * `SyncedSessionsTable` gates the `Owning project` / `Linked issues` columns on
- * a host opt-in as well as the shared `grid-table-v2` flag, and the original
- * reasoning for that gate stopped at "the desktop local producer emits neither
- * field". But the desktop has two source modes and the CLOUD one reads the same
- * HTTP list the web app does, so its rows carry both fields — which meant a
- * cloud-mode desktop with the Labs toggle on got no columns and no View-menu
- * entries on data it already had in hand.
- *
- * This asserts against the props SessionsView actually hands the seam, in BOTH
- * modes, because the defect was a missing prop rather than a wrong value: an
- * assertion that only ran in cloud mode would have been just as green before the
- * fix if it checked the local half, and vice-versa.
- *
- * ISS-8909 rehomed the observation point. The v1 stack took `showLinkedEntityColumns`
- * and `includeLinkedEntityColumns` as two props on two children; the v2 surface
- * takes neither. `SessionsV2View` feeds SessionsView's two values into
- * `useSessionLinkedEntitySeams`, whose `renderIssues` / `renderProjects` are
- * `undefined` unless the columns are opted in, and `SessionsListSurfaceV2` folds
- * exactly those into `seamRenderers` — the single input `useSessionsListColumns`
- * uses to build BOTH the rendered columns and the View-menu's `toggleableColumns`.
- * So the seam's inputs and the renderers reaching the surface are the same two
- * claims this suite always made, read where they now live.
- */
 
 const hooks = vi.hoisted(() => ({
   useAgentSessionAnalytics: vi.fn(),
@@ -54,20 +35,19 @@ const hooks = vi.hoisted(() => ({
   useSearchParamsValue: vi.fn(),
 }));
 
-/** The seam inputs and the surface props each was last rendered with. */
 const captured = vi.hoisted(() => ({
   seams: null as Record<string, unknown> | null,
   surface: null as Record<string, unknown> | null,
 }));
 
-/** Flipped per test; read through a getter so the module mock stays hoisted. */
 const coreMode = vi.hoisted(() => ({ current: "cloud" as "cloud" | "local" }));
+
+const walkList = vi.hoisted(() => ({
+  current: undefined as AgentSessionListResponse | undefined,
+}));
 
 let desktopApiDescriptor: PropertyDescriptor | undefined;
 
-// Spied, not replaced: the real hook still runs, so `renderIssues` /
-// `renderProjects` are the genuine article and the assertion below is about
-// wiring rather than about this mock's return value.
 vi.mock(
   "@repo/app/agents/components/sessions/use-session-linked-entity-seams",
   async (importOriginal) => {
@@ -108,9 +88,21 @@ vi.mock("@repo/app/agents/hooks/use-agent-sessions", () => ({
   useAgentSessionAnalytics: hooks.useAgentSessionAnalytics,
   useAgentSessionsPageData: hooks.useAgentSessionsPageData,
   useAgentSessionUsage: hooks.useAgentSessionUsage,
-  // ISS-7249: Retry cancels the exact list read before refetching it.
   useCancelAgentSessionsPageData: () => () => undefined,
 }));
+
+vi.mock(
+  "@repo/app/agents/hooks/use-agent-sessions-keyset-groups",
+  async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
+    useAgentSessionsKeysetRead: () =>
+      keysetReadFromPageDataRead(
+        walkList.current
+          ? { data: { list: walkList.current } }
+          : hooks.useAgentSessionsPageData.mock.results.at(-1)?.value
+      ),
+  })
+);
 
 vi.mock("../use-local-agent-session-usage", () => ({
   useLocalAgentSessionUsage: hooks.useLocalAgentSessionUsage,
@@ -135,18 +127,10 @@ vi.mock("@repo/app/agents/hooks/use-sessions-view-state", () => ({
 vi.mock("@repo/app/shared/feature-flags/use-feature-flag-enabled", () => ({
   useFeatureFlagEnabled: () => false,
   useFeatureFlagEnabledOptional: () => false,
-  // FEA-4201: the readiness-carrying read. `isReady` is settled-ness, not
-  // enabled-ness, and the real desktop port settles ASYNCHRONOUSLY — the
-  // signed-in account's PostHog assignment arrives over the IPC bridge. This
-  // mock pins it settled so the suites exercise the resolved state; `enabled`
-  // mirrors this suite's own set.
   useFeatureFlagGate: () => ({
     enabled: false,
     isReady: true,
   }),
-  // ISS-9692: `useTablePageSizeOptions` reads the ladder gate through the
-  // provider-optional port, so this exhaustive module mock owes it an entry
-  // too. Same answer as the required gate above.
   useFeatureFlagGateOptional: () => ({
     enabled: false,
     isReady: true,
@@ -190,9 +174,6 @@ vi.mock("../../../shared-agent-sessions/desktop-auth-provider", () => ({
   }),
 }));
 
-// The two IPC reads the issue-href builder depends on. Stubbed rather than
-// exercised here — `use-desktop-linked-entity-columns.test.tsx` owns the href
-// rule itself; this file is about whether the seams are wired at all.
 vi.mock("../../../shared-agent-sessions/use-desktop-identity", () => ({
   useDesktopIdentity: () => ({
     identity: { organizationSlug: "acme" },
@@ -216,12 +197,14 @@ describe("SessionsView — linked-entity column seams (FEA-4209 / FEA-4210)", ()
     vi.clearAllMocks();
     captured.seams = null;
     captured.surface = null;
+    walkList.current = undefined;
     hooks.useSharedDateRange.mockReturnValue({
       dateRange: "7d",
       setDateRange: vi.fn(),
     });
     hooks.useSearchParamsValue.mockReturnValue(new URLSearchParams());
     hooks.useSessionsViewState.mockReturnValue({
+      rememberedStore: EMPTY_SESSIONS_REMEMBERED_STORE,
       isViewReady: true,
       sortKey: null,
       sortDir: "desc",
@@ -285,9 +268,6 @@ describe("SessionsView — linked-entity column seams (FEA-4209 / FEA-4210)", ()
     Object.defineProperty(window, "desktopApi", {
       configurable: true,
       value: {
-        // Local mode needs a READY local monitor to get past the read gate and
-        // render the list at all, which is what makes the local-half assertion
-        // below a real negative rather than an unrendered one.
         getAgentMonitorUrl: vi.fn().mockResolvedValue("http://127.0.0.1:7777"),
         onDbChanged: vi.fn(() => undefined),
       },
@@ -311,14 +291,8 @@ describe("SessionsView — linked-entity column seams (FEA-4209 / FEA-4210)", ()
     });
 
     await waitFor(() => expect(captured.seams).not.toBeNull());
-    // The columns themselves…
     expect(captured.seams?.showLinkedEntityColumns).toBe(true);
-    // …and the route builder they need, or every issue chip would be inert on a
-    // surface that can resolve a destination perfectly well.
     expect(typeof captured.seams?.getIssueHref).toBe("function");
-    // …and the renderers that actually reach the surface, which is what gives
-    // the columns AND their View-menu entries (`seamRenderers` is the one input
-    // `useSessionsListColumns` builds both from).
     await waitFor(() => expect(captured.surface).not.toBeNull());
     expect(typeof captured.surface?.renderIssues).toBe("function");
     expect(typeof captured.surface?.renderProjects).toBe("function");
@@ -407,13 +381,8 @@ describe("SessionsView — linked-entity column seams (FEA-4209 / FEA-4210)", ()
       ),
     });
 
-    // Rendered for real — the local producer emits neither `project` nor
-    // `linkedArtifacts`, so opting in here would grow two tracks of em dashes
-    // on an already ~1,000px-overflowing grid.
     await waitFor(() => expect(captured.seams).not.toBeNull());
     expect(captured.seams?.showLinkedEntityColumns).toBe(false);
-    // No renderers reach the surface, so neither the columns nor their
-    // View-menu entries exist on the local half.
     await waitFor(() => expect(captured.surface).not.toBeNull());
     expect(captured.surface?.renderIssues).toBeUndefined();
     expect(captured.surface?.renderProjects).toBeUndefined();
@@ -484,6 +453,50 @@ describe("SessionsView — linked-entity column seams (FEA-4209 / FEA-4210)", ()
     expect(captured.surface?.renderPriority).toBeTypeOf("function");
   });
 
+  it("ISS-13034 presents the walk's rows by the walk's source, not the combined read's", async () => {
+    coreMode.current = "cloud";
+    const row = createAgentSessionListItemFixture({
+      externalSessionId: "external-local-fallback",
+      id: "local-fallback",
+    });
+    Reflect.deleteProperty(row, "linkedArtifacts");
+    Reflect.deleteProperty(row, "project");
+    hooks.useAgentSessionsPageData.mockReturnValue({
+      data: {
+        list: markDesktopSessionsListSourceState(
+          {
+            items: [row],
+            total: 1,
+            viewerScope: AgentSessionViewerScope.Organization,
+          },
+          CLOUD_FRESH_SESSIONS_SOURCE_STATE
+        ),
+      },
+      isFetching: false,
+      isPlaceholderData: false,
+      isLoading: false,
+      isError: false,
+    });
+    walkList.current = toDesktopLocalFallbackList({
+      items: [row],
+      total: 1,
+      viewerScope: AgentSessionViewerScope.Organization,
+    });
+
+    render(<SessionsView />, {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <SessionsViewTestProviders
+          dataSource={createCompositeSessionsViewTestDataSource()}
+        >
+          {children}
+        </SessionsViewTestProviders>
+      ),
+    });
+
+    await waitFor(() => expect(captured.surface).not.toBeNull());
+    expect(captured.seams).toMatchObject({ showLinkedEntityColumns: false });
+  });
+
   it("AC-008 DT-SP-11 keeps shipped cloud-mode capabilities available for fallback rows", async () => {
     coreMode.current = "cloud";
     const fallbackList = toDesktopLocalFallbackList({
@@ -531,11 +544,6 @@ describe("SessionsView — linked-entity column seams (FEA-4209 / FEA-4210)", ()
     expect(captured.surface?.renderPriority).toBeTypeOf("function");
     expect(captured.surface?.renderTags).toBeTypeOf("function");
     expect(captured.surface?.exportItem).toBeDefined();
-    expect(captured.surface?.pageInfo).toEqual({
-      capability: AgentSessionListCapability.ServerPaginationV1,
-      limit: 25,
-      offset: 0,
-    });
     expect(captured.surface?.rows).toEqual([
       expect.objectContaining({ id: "local-fallback" }),
     ]);

@@ -1,12 +1,3 @@
-/**
- * Unit tests for apps/desktop/src/main/collectors/parsing/backfill-runtime-window.ts
- *
- * Covers notifyDbChanged's crash-safety: it must never throw on a torn-down
- * renderer, including the case where reading `.webContents` on a
- * destroyed-but-not-null window throws "Object has been destroyed" from the
- * native getter before the send guard runs.
- */
-
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import {
@@ -21,8 +12,6 @@ function fakeWindow(opts: {
   webContentsThrows?: Error;
   throwOnSend?: Error;
   calls?: SendCall[];
-  // Incremented on every send entry, before any throw — lets a test assert the
-  // send path was actually reached even when the send itself throws.
   attempts?: { count: number };
 }): DbChangedWindow {
   if (opts.webContentsThrows) {
@@ -75,7 +64,6 @@ test("notifyDbChanged attempts the send then swallows the disposed-frame error",
     ),
   });
   assert.doesNotThrow(() => notifyDbChanged(window));
-  // Proves the throw was swallowed at the send, not short-circuited earlier.
   assert.equal(attempts.count, 1);
 });
 

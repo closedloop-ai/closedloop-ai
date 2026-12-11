@@ -1,12 +1,3 @@
-/**
- * ISS-11767 (PLN-2174 Step 1) — behavioural coverage for
- * `20261009134453_iss11767_pull_request_comment_acquisitions`, which creates
- * the per-lane proof table and seeds it from the existing reconcile stamps.
- *
- * Runs the committed SQL verbatim against a real Postgres, inside a
- * transaction that drops the already-applied table first and is always rolled
- * back. Skips when DATABASE_URL is unset.
- */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Client } from "pg";
@@ -25,7 +16,6 @@ const COMMENT_LINE_RE = /^\s*--.*$/gm;
 const MIGRATION_DIR =
   "20261009134453_iss11767_pull_request_comment_acquisitions";
 
-/** One statement per round trip, as Prisma's applier sends them. */
 const MIGRATION_STATEMENTS = readFileSync(
   join(
     import.meta.dirname,
@@ -50,10 +40,8 @@ const OTHER_ORG_ID = "019f1767-0000-7000-8000-000000000002";
 const BRANCH_ARTIFACT_ID = "019f1767-0000-7000-8000-000000000003";
 const RECONCILED_AT = "2026-10-05T12:00:00.000Z";
 const LATER = "2026-10-05T13:00:00.000Z";
-/** Postgres `foreign_key_violation`. */
 const FOREIGN_KEY_VIOLATION = "23503";
 
-/** Lane and status literals, not the TS consts: the migration hard-codes them. */
 const ALL_LANES = ["ISSUE_COMMENTS", "REVIEW_COMMENTS", "REVIEWS"];
 
 const PULL_REQUESTS = {

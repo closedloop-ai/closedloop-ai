@@ -1,19 +1,3 @@
-/**
- * @file soak-oracle-page-read-assertions.test.ts
- * @description Counterfactual coverage for how a cycle is GRADED — ISS-6100 (an
- * empty list scored as a successful read, and the population-establishment step
- * that short-detection depends on) and ISS-6098 (the baseline encoded the
- * pending-outbox subset rather than the population that may legitimately reach
- * the cloud).
- *
- * Split from `soak-oracle-content-assertions.test.ts`, which covers the other
- * oracle: what the cloud retained of a payload's CONTENT. Shared fixtures live
- * in `soak/soak-oracle-test-support.ts`.
- *
- * As there, every test induces the failure its assertion exists to catch: a
- * grading rule that cannot fail is the bug these tickets are about.
- */
-
 import assert from "node:assert/strict";
 import { describe, test } from "vitest";
 import {
@@ -51,9 +35,6 @@ describe("ISS-6100: a page read is graded on content, not on the presence of a k
   test("COUNTERFACTUAL — a NaN total is malformed, not a passing read", () => {
     const stats = newPageReadStats();
     stats.expectedTotal = 2962;
-    // `typeof NaN === "number"`, so a bare type check admits it — and then
-    // `NaN < expectedTotal` is false, so the short-read check waves it through
-    // and the cycle scores a read that answered with nothing meaningful.
     const grade = gradePageRead(
       { list: { items: [{ id: "s1" }], total: Number.NaN } },
       2962
@@ -62,8 +43,6 @@ describe("ISS-6100: a page read is graded on content, not on the presence of a k
     applyPageReadGrade(stats, grade, 12);
     assert.equal(stats.ok, 0);
     assert.equal(stats.errors, 1);
-    // And it never reaches `Math.min`, so it cannot poison the cycle's
-    // shortest-total for every later comparison.
     assert.equal(stats.shortestTotal, null);
   });
 
@@ -80,8 +59,6 @@ describe("ISS-6100: a page read is graded on content, not on the presence of a k
       }),
       stats
     );
-    // An established `NaN` would make every later `total < expectedTotal`
-    // false — short-detection silently off for the whole cycle.
     assert.equal(established, null);
     assert.equal(stats.expectedTotal, null);
   });
@@ -108,8 +85,6 @@ describe("ISS-6100: a page read is graded on content, not on the presence of a k
   });
 
   test("a genuine zero total with zero items is EMPTY, not malformed", () => {
-    // The other direction: 0 is a legitimate population, and tightening the
-    // total check must not turn a real empty page into a parse error.
     const grade = gradePageRead({ list: { items: [], total: 0 } }, null);
     assert.equal(grade.outcome, PageReadOutcome.Empty);
     assert.equal(grade.total, 0);
@@ -306,10 +281,6 @@ describe("ISS-6098: membership is asserted against baseline ∪ local corpus", (
       mode: "clean",
       stats: statsFixture({
         syncedSessionIds: ["session-a", "backfilled-1"],
-        // The ISS-6101 axis: a session fully delivered TWICE in a clean cycle at
-        // the SAME revision — the same payload arriving twice, which the upsert
-        // cannot justify as a rebuild. The session-level count carries the same
-        // volume, but it is the (session, revision) map that scores the dup.
         deliveriesBySession: { "session-a": 2, "backfilled-1": 1 },
         deliveriesBySessionRevision: {
           "session-a#7": 2,
@@ -323,10 +294,8 @@ describe("ISS-6098: membership is asserted against baseline ∪ local corpus", (
       baseline: ["session-a"],
       localSessionIds: ["session-a", "backfilled-1"],
     });
-    // The ISS-6098 narrowing applied…
     assert.equal(record.extraSyncedCount, 0);
     assert.equal(record.backfilledSyncedCount, 1);
-    // …and the duplicate-delivery signal is untouched.
     assert.equal(record.invariants.noDup, false);
     assert.ok(
       record.failReasons.includes("dup:1"),

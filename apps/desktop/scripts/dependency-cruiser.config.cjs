@@ -1,33 +1,9 @@
 "use strict";
 
-// Desktop module-boundary rules (replaces the hand-rolled AST BFS in the former
-// test/agent-dashboard-boundary.test.ts). dependency-cruiser resolves the real
-// TS module graph, so it expresses transitive reachability natively and handles
-// resolution / edge-type exclusion for us. Run from apps/desktop:
-//   depcruise src --config scripts/dependency-cruiser.config.cjs
-//
-// This gate can only see `.ts` because pnpm-workspace.yaml gives
-// dependency-cruiser its own typescript via `packageExtensions`. It probes
-// `tryImportAvailable("typescript", ">=2.0.0 <7.0.0")` and declares no
-// dependency on one, so under the workspace's typescript@7 that probe fails,
-// `.ts` leaves `scannableExtensions`, and `depcruise src` silently gathers 0
-// modules and exits 0 — enforcing nothing, on every surface that runs it.
-// Remove that entry and this whole file goes quiet rather than red. The gate
-// script asserts a module floor precisely so that failure cannot pass as a
-// success; do not "fix" a low count by narrowing what is cruised.
-
 const OTEL_RUNTIME_ENTRIES = String.raw`^src/(main/(telemetry/app-otel-runtime|telemetry/app-otel-runtime-lifecycle|ipc/renderer-otel-ipc)|shared/(exception-sanitizer|renderer-otel-bridge-constants|renderer-otel-bridge-utils|renderer-otel-bridge))\.ts$`;
 const BOOT_ENTRIES = String.raw`^src/main/(index|startup|app|window)\.ts$`;
-const DESIGN_SYSTEM_RUNTIME = String.raw`^src/main/(dashboard/agent-dashboard-design-system-runtime|agent-monitor/agent-monitor-listener|telemetry/otlp-http-receiver)\.ts$|^src/main/(otlp|collectors|database)/`;
-// ISS-6330: `index.ts` alone, not the wider BOOT_ENTRIES set. It registers the
-// crash handlers, so its whole module graph evaluates BEFORE any handler exists
-// and a throw during that evaluation is the silent startup failure with no
-// dialog and no telemetry. `startup.ts`/`app.ts` run after registration and are
-// legitimately allowed the heavy surfaces below.
+const DESIGN_SYSTEM_RUNTIME = String.raw`^src/main/(dashboard/agent-dashboard-design-system-runtime|dashboard/agent-capture-core|agent-monitor/agent-monitor-listener|telemetry/otlp-http-receiver)\.ts$|^src/main/(otlp|collectors|database)/`;
 const BOOTSTRAP_ENTRY = String.raw`^src/main/index\.ts$`;
-// The OTel runtime is the pointed one: the bridge index.ts reaches holds a
-// `DesktopOtelRuntime` as a TYPE only, which `tsPreCompilationDeps: false`
-// drops from this graph. Promote that to a value import and this rule fires.
 const BOOTSTRAP_FORBIDDEN_REACH = [
   String.raw`^src/main/telemetry/app-otel-runtime(-lifecycle)?\.ts$`,
   "@opentelemetry",
@@ -41,22 +17,16 @@ const BOOTSTRAP_FORBIDDEN_REACH = [
   "prisma",
   DESIGN_SYSTEM_RUNTIME,
 ];
-// Raw I/O and process control. Evaluating one of these is not itself fatal, but
-// each is a marker for a module heavy enough to fail at load, and none has any
-// business on a path whose only job is to install two listeners.
 const BOOTSTRAP_FORBIDDEN_CORE =
   "^(node:)?(fs|fs/promises|http|https|net|tls|dgram|dns|child_process|worker_threads|cluster|inspector)$";
-// ISS-11262: the renderer is a browser bundle behind contextIsolation. Vite does
-// not fail on a renderer import of a Node builtin; it swaps in a browser stub
-// that throws at runtime. So the renderer's static graph must never reach the
-// main process, the gateway server, electron, or any Node builtin, including
-// through a `src/shared` module that imports one.
 const RENDERER_ENTRY = "^src/renderer/";
 const MAIN_PROCESS_SOURCE = "^src/(main|server)/";
 const ELECTRON_PACKAGE = "(^|[/+])electron([/@]|$)";
-// Matches the bare specifier too: the resolver leaves `exports`-only subpaths
-// unresolved, and an unresolved module keeps its specifier as its path.
 const REALTIME_SOCKET_CLIENT = String.raw`^@repo/realtime-client/connection$|(^|/)realtime-client/src/connection\.ts$`;
+const CAPTURE_CORE_ENTRIES = String.raw`^src/main/(dashboard/agent-capture-core|agent-sync/desktop-sync-lane-factories|transcript-sync/desktop-transcript-sync-factory)\.ts$`;
+const ELECTRON_ONLY_PACKAGES = "(^|[/+])electron(-store|-log)?([/@]|$)";
+const DAEMON_SOURCE = "^src/daemon/";
+const DAEMON_FORBIDDEN_CLOUD_COMMAND_PATH = String.raw`^src/(main/cloud/cloud-command-executor\.ts$|server/(router\.ts$|operations/(?!binary-path-overrides\.ts$)))`;
 const NODE_BUILTINS = `^(node:)?(${require("node:module")
   .builtinModules.map((name) => name.replace(/[/]/g, "\\/"))
   .join("|")})$`;
@@ -95,8 +65,6 @@ module.exports = {
       severity: "error",
       from: { path: OTEL_RUNTIME_ENTRIES },
       to: {
-        // Allow-list: the two sanctioned relay transport modules.
-        pathNot: "relay-telemetry-transport|relay-otlp-exporters",
         path: [
           "@opentelemetry[/+]exporter-",
           String.raw`socket\.io-client`,
@@ -136,9 +104,6 @@ module.exports = {
           "datadog",
           "posthog",
           "database",
-          // Anchor on the resolved TS path — dependency-cruiser matches the real
-          // `.ts` module, never a `.js` spec. `\.ts$` hits the heavy bridge
-          // (which imports zod) but not its `-utils`/`-constants` siblings.
           String.raw`renderer-otel-bridge\.ts$`,
         ],
       },
@@ -183,6 +148,30 @@ module.exports = {
       to: { reachable: true, path: REALTIME_SOCKET_CLIENT },
     },
     {
+      name: "capture-core-no-electron",
+      comment:
+        "ISS-13452: the Agent Dashboard capture core and the transcript sync lane factories are what the headless daemon runs under plain Node. They must never (statically, transitively) reach electron, electron-store or electron-log: under Node `electron` is the npm installer, not the runtime, and both electron-* packages require it on load. Inject the value from the composition root, or resolve Electron lazily through `util/electron-main-module.ts`.",
+      severity: "error",
+      from: { path: CAPTURE_CORE_ENTRIES },
+      to: { reachable: true, path: ELECTRON_ONLY_PACKAGES },
+    },
+    {
+      name: "daemon-no-electron",
+      comment:
+        "ISS-13455: everything under src/daemon runs under plain Node, in the daemon or the closedloop CLI. It must never (statically, transitively) reach electron, electron-store or electron-log. Inject the value from the composition root, or resolve Electron lazily through `util/electron-main-module.ts`.",
+      severity: "error",
+      from: { path: DAEMON_SOURCE },
+      to: { reachable: true, path: ELECTRON_ONLY_PACKAGES },
+    },
+    {
+      name: "daemon-no-cloud-commands",
+      comment:
+        "ISS-13457: the daemon accepts no cloud commands. Its compute target comes from `POST /compute-targets/register`, so it holds no relay socket and nothing can dispatch to it; reaching the command executor from src/daemon would add the one inbound path the operator ruled out.",
+      severity: "error",
+      from: { path: DAEMON_SOURCE },
+      to: { reachable: true, path: DAEMON_FORBIDDEN_CLOUD_COMMAND_PATH },
+    },
+    {
       name: "transcript-sync-factory-no-inline-materialize",
       comment:
         "ISS-5337: the OpenCode materialize pass re-derives the whole corpus synchronously (foreign SQLite read + per-session serialize + byte-compare), so the transcript sync factory must not import the materializer and call it in-process — that puts it back on the main event loop. Only `opencode-materialize-worker.ts`, which nothing statically imports, may reach it.",
@@ -211,11 +200,6 @@ module.exports = {
   ],
   options: {
     tsConfig: { fileName: "tsconfig.json" },
-    // Restrict the graph to STATIC VALUE imports — matching the former test,
-    // which only walked `ts.isImportDeclaration` edges:
-    //   tsPreCompilationDeps:false  drops type-only imports
-    //   exclude.dynamic:true        drops dynamic import() edges (the sanctioned
-    //                               lazy-load path for the dashboard runtime)
     tsPreCompilationDeps: false,
     doNotFollow: { path: "node_modules" },
     exclude: {

@@ -1,5 +1,6 @@
 import { InsightsPeriod, InsightsScope } from "@repo/api/src/types/insights";
 import { describe, expect, it, vi } from "vitest";
+import { sessionMeshImpactFixture } from "../../components/overview/session-mesh-impact.fixture";
 import {
   createHttpInsightsReads,
   createHttpSessionMeshInsightsRead,
@@ -39,6 +40,28 @@ describe("insightsPath", () => {
 });
 
 describe("createHttpSessionMeshInsightsRead", () => {
+  it("reads the bounded Dashboard summary and validates the response", async () => {
+    const report = sessionMeshImpactFixture();
+    const get = vi.fn().mockResolvedValue(report);
+    const result = await createHttpSessionMeshInsightsRead({
+      get,
+    }).getSessionMeshImpact(InsightsScope.Org, InsightsPeriod.Week);
+    expect(get).toHaveBeenCalledWith(
+      "/session-mesh/insights/summary?period=7&scope=org"
+    );
+    expect(result).toEqual(report);
+  });
+
+  it("rejects an absent or malformed summary from an older server", async () => {
+    const get = vi.fn().mockResolvedValue({});
+    await expect(
+      createHttpSessionMeshInsightsRead({ get }).getSessionMeshImpact(
+        InsightsScope.Me,
+        InsightsPeriod.Month
+      )
+    ).rejects.toThrow();
+  });
+
   it("uses the selected personal scope, period, and optional user identity", async () => {
     const get = vi.fn().mockResolvedValue({});
     await createHttpSessionMeshInsightsRead({ get }).getSessionMeshInsights(

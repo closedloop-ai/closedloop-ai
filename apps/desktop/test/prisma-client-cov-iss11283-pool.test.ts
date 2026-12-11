@@ -1,21 +1,3 @@
-/**
- * @file prisma-client-cov-iss11283-pool.test.ts
- * @description ISS-11283: `createDesktopPrisma` arms the existing Prisma suites
- * leave unexercised —
- *   - a binary (`Buffer`) raw argument, which the coercion wrapper must pass
- *     through untouched rather than JSON-encode like a plain object;
- *   - the WAL-depth verdict for a store with no `-wal` sidecar to measure
- *     (in-memory: no probe, no anomaly) and for a sidecar that is ABSENT on
- *     disk (ENOENT reads as 0 frames, a measured empty WAL);
- *   - the idle-reader recycler's three guards: a slot with a read in flight is
- *     skipped, a tick that fires while another is still opening does nothing,
- *     and a tick paused mid-open when `disconnect()` begins closes its spare.
- *
- * The recycler runs on `setInterval`, so those cases fake ONLY
- * `setInterval`/`clearInterval` and fire ticks by hand; every open underneath
- * is a real libSQL connection. A reader open is counted by its
- * `PRAGMA query_only=ON`, which only reader connections issue.
- */
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -41,11 +23,6 @@ type WalRun = {
   health: ReturnType<DesktopPrisma["readWalProbeHealth"]>;
 };
 
-/**
- * One write against `prisma` on a clock pinned one interval ahead (time floor
- * open, write floor short — the branch that consults the depth verdict),
- * resolving when that write's maintenance pass has settled.
- */
 function walOptions(counters: {
   truncates: number;
   settle: (() => void) | null;
@@ -88,10 +65,6 @@ describe("createDesktopPrisma raw-argument coercion (ISS-11283)", () => {
       >(
         "SELECT typeof($1) AS kind, length($1) AS size, $2 AS objectText",
         Buffer.from([1, 2, 3]),
-        // Control in the same call: an object carrying a bigint (the shape a
-        // raw read of a BIGINT column hands back) IS rewritten by the wrapper —
-        // plain JSON.stringify rejects bigints — so the Buffer's blob result is
-        // its own pass-through arm rather than a pass-through of everything.
         { tokens: 42n }
       );
       expect(
@@ -113,9 +86,7 @@ describe("createDesktopPrisma WAL-depth verdict (ISS-11283)", () => {
     );
     try {
       const run = await writeOnce(prisma, counters);
-      // Unknown depth falls back to the base timer TRUNCATE...
       expect(run.truncates).toBe(1);
-      // ...and an unmeasurable store is never counted as a probe or anomaly.
       expect(run.health).toEqual({
         measurable: false,
         probes: 0,
@@ -212,8 +183,6 @@ describe("createDesktopPrisma idle-reader recycler guards (ISS-11283)", () => {
       vi.advanceTimersByTime(RECYCLE_INTERVAL_MS);
       gate.resolve();
       expect((await read).map((row) => Number(row.n))).toEqual([7]);
-      // disconnect() awaits the tick it interrupted, so a tick that had opened
-      // a replacement would be counted by now.
       await opened.prisma.disconnect();
 
       expect(readerOpens).toHaveLength(1);
@@ -231,8 +200,6 @@ describe("createDesktopPrisma idle-reader recycler guards (ISS-11283)", () => {
       vi.advanceTimersByTime(RECYCLE_INTERVAL_MS);
       vi.advanceTimersByTime(RECYCLE_INTERVAL_MS);
       await firstSwap;
-      // The second tick is the one disconnect() drains; had it run, its open
-      // would be counted here.
       await opened.prisma.disconnect();
 
       expect(recycled).toEqual([0]);
@@ -249,11 +216,8 @@ describe("createDesktopPrisma idle-reader recycler guards (ISS-11283)", () => {
       vi.advanceTimersByTime(RECYCLE_INTERVAL_MS);
       await opened.prisma.disconnect();
 
-      // The tick DID open a replacement (initial reader + the spare)...
       expect(readerOpens).toHaveLength(2);
-      // ...but saw `closed` after its await and never swapped it in.
       expect(recycled).toEqual([]);
-      // Writer + the pooled reader + the spare.
       expect(disconnects).toHaveBeenCalledTimes(3);
     } finally {
       disconnects.mockRestore();

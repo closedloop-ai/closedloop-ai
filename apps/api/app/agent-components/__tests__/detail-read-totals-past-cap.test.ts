@@ -1,19 +1,3 @@
-/**
- * ISS-9852 (PRD-666, cap family TC-2): a component detail whose usage
- * population exceeds `MAX_ORG_ORPHAN_USAGE_ROWS` must state the Invocations and
- * Sessions cards over the WHOLE population, not over the retained prefix.
- *
- * Every case seeds a population ONE ROW PAST the cap. The row read returns the
- * capped prefix (its `take` bound bites), while the aggregate and the session
- * `groupBy` answer for the full population. The two therefore disagree by
- * exactly one session and its invocations, and the assertions pin the
- * aggregate's answer: with the totals read reverted, each card shows the floor
- * (`* 20,000` rather than `* 20,001`).
- *
- * Three producers reach the same two cards and each is driven end to end:
- * the orphan-only detail, the inventory-present detail (whose orphan lane is
- * the same capped read), and the plugin detail (whose child-usage slices are).
- */
 import {
   AgentComponentKind,
   ComponentResolvedState,
@@ -39,7 +23,6 @@ const mocks = vi.hoisted(() => ({
   Prisma: { TransactionIsolationLevel: { RepeatableRead: "RepeatableRead" } },
 }));
 
-/** The options every `withDb.tx` in a case was opened with, in call order. */
 const capturedTxOptions: { isolationLevel?: string; timeout?: number }[] = [];
 
 vi.mock("@repo/database", () => ({
@@ -62,27 +45,18 @@ const SKILL_KEY = "hot-skill";
 const PLUGIN_KEY = "hot-pack";
 const CHILD_KIND = AgentComponentKind.Command;
 const CHILD_KEY = "reviewer";
-/**
- * A spelling of `CHILD_KEY` the SQL prefilter admits and the JS re-match
- * rejects — the ISS-6756 residual. glibc's `lower()` folds U+0130 to `i`, so
- * the trigger stores `reviewer`; `toLowerCase()` folds it to `i` + U+0307.
- */
 const RESIDUAL_KEY = "REVİEWER";
 const RESIDUAL_SESSION_ID = "session-residual";
 const RESIDUAL_INVOCATIONS = 11;
 const INVOCATIONS_PER_ROW = 3;
-/** The whole population: one row past the cap, one session per row. */
 const POPULATION = MAX_ORG_ORPHAN_USAGE_ROWS + 1;
 const POPULATION_INVOCATIONS = POPULATION * INVOCATIONS_PER_ROW;
-/** What a fold over the retained prefix would report — the floor. */
 const FLOOR_SESSIONS = MAX_ORG_ORPHAN_USAGE_ROWS;
 const FLOOR_INVOCATIONS = FLOOR_SESSIONS * INVOCATIONS_PER_ROW;
 const AGGREGATE_FAILURE_MESSAGE = "statement timeout";
-/** One FK-linked session no orphan row carries — outside the orphan population. */
 const FK_SESSION_ID = "session-fk";
 const FK_INVOCATIONS = 7;
 const INVOKED_AT = new Date("2026-03-21T18:45:00.000Z");
-/** The pinned clock for the case that crosses the failure throttle's window. */
 const REQUEST_NOW = new Date("2026-09-11T12:00:00.000Z");
 
 type UsageWhere = {
@@ -122,12 +96,10 @@ function usageRow(index: number, kind: string, key: string) {
   };
 }
 
-/** The per-session distinct read every totals statement issues. */
 function isSessionGroupBy(args: GroupByArgs): boolean {
   return args.by.length === 1 && args.by[0] === "agentSessionId";
 }
 
-/** The per-spelling invocation sum the plugin totals issue instead of `_sum`. */
 function isIdentitySumGroupBy(args: GroupByArgs): boolean {
   return (
     args.by.length === 2 &&
@@ -136,7 +108,6 @@ function isIdentitySumGroupBy(args: GroupByArgs): boolean {
   );
 }
 
-/** The per-session-per-spelling read, issued only when a spelling was rejected. */
 function isSessionIdentityGroupBy(args: GroupByArgs): boolean {
   return (
     args.by.length === 3 &&
@@ -146,13 +117,6 @@ function isSessionIdentityGroupBy(args: GroupByArgs): boolean {
   );
 }
 
-/**
- * The usage delegate for a population one row past the cap. `findMany` serves
- * the capped prefix the `take` bound leaves (only for the lane read — the
- * per-session version attribution read, keyed by session ids, gets nothing);
- * `aggregate` and `groupBy` answer for the whole population. With `residual`,
- * the population the SQL admits also holds one `RESIDUAL_KEY` session.
- */
 function buildUsageDelegate(
   kind: string,
   key: string,
@@ -241,9 +205,6 @@ function buildUsageDelegate(
       }
       return groups;
     }
-    // The FK lanes' grouped reads. One FK-linked session outside the orphan
-    // population (only when the case asked for it), so the Sessions card must
-    // UNION the two populations rather than count either alone.
     return options.fkSessions
       ? [
           {
@@ -262,7 +223,6 @@ function buildUsageDelegate(
   return { findMany, aggregate, groupBy };
 }
 
-/** The plugin child-usage slice reads: keyed by child kinds, not session ids. */
 function childUsageReads(
   findMany: ReturnType<typeof buildUsageDelegate>["findMany"]
 ) {
@@ -274,11 +234,6 @@ function childUsageReads(
   );
 }
 
-/**
- * The invocation-sum reads a usage delegate served — `_sum` aggregates, then
- * the per-spelling sum `groupBy`s the plugin totals issue — as their `where`s,
- * plus the session `groupBy`s.
- */
 function totalsReads(usage: ReturnType<typeof buildUsageDelegate>) {
   return {
     sumWheres: [
@@ -295,7 +250,6 @@ function totalsReads(usage: ReturnType<typeof buildUsageDelegate>) {
   };
 }
 
-/** The child-inventory join asks by `packId`; the detail asks by identity. */
 function pluginInventoryFindMany() {
   return vi.fn(async (args: { where: { packId?: unknown } }) => {
     await Promise.resolve();
@@ -367,7 +321,6 @@ describe("component detail totals past the usage-row cap (ISS-9852)", () => {
     expect(detail?.sessions).toBe(POPULATION);
     expect(detail?.invocations).not.toBe(FLOOR_INVOCATIONS);
     expect(detail?.sessions).not.toBe(FLOOR_SESSIONS);
-    // The totals read is the `_sum` over the lane predicates, issued once.
     const sums = usage.aggregate.mock.calls.filter(([args]) => args._sum);
     expect(sums).toHaveLength(1);
     expect(sums[0][0].where).toHaveProperty("OR");
@@ -397,12 +350,6 @@ describe("component detail totals past the usage-row cap (ISS-9852)", () => {
     );
   });
 
-  /**
-   * whitlockk (#7051 review): on a pathological org every refresh times the totals
-   * read out, and any org member can refresh. The production path bounds the
-   * event per org, so a second failing request in the same window emits no
-   * second event.
-   */
   it("orphan-only: emits one totals failure event per org and window, not one per request", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(REQUEST_NOW);
@@ -449,8 +396,6 @@ describe("component detail totals past the usage-row cap (ISS-9852)", () => {
     );
 
     expect(detail?.id).toBe("inv-skill");
-    // Invocations ADD across the FK lane and the orphan population; sessions
-    // UNION them, so the FK-only session counts once on top of the population.
     expect(detail?.invocations).toBe(POPULATION_INVOCATIONS + FK_INVOCATIONS);
     expect(detail?.sessions).toBe(POPULATION + 1);
   });
@@ -472,14 +417,12 @@ describe("component detail totals past the usage-row cap (ISS-9852)", () => {
     expect(detail?.id).toBe("inv-plugin");
     expect(detail?.invocations).toBe(POPULATION_INVOCATIONS);
     expect(detail?.sessions).toBe(POPULATION);
-    // The totals read iterates the same child-usage slices the row read did.
     const childReads = usage.findMany.mock.calls.filter(
       ([args]) => !args.where.agentSessionId
     );
     expect(totalsReads(usage).sumWheres).toEqual(
       childReads.map(([args]) => args.where)
     );
-    // Every spelling was kept, so sessions took the plain per-session read.
     expect(
       usage.groupBy.mock.calls.filter(([args]) =>
         isSessionIdentityGroupBy(args)
@@ -487,13 +430,6 @@ describe("component detail totals past the usage-row cap (ISS-9852)", () => {
     ).toHaveLength(0);
   });
 
-  /**
-   * chatgpt-codex-connector on #7051: the SQL prefilter admits on the
-   * trigger's `lower(btrim())` fold, `belongsToPlugin` keeps on
-   * `normalizeComponentKey`, and the two differ on the ISS-6756 residual. The
-   * sample drops a spelling the re-match rejects, so the cards must drop it
-   * too, or they state usage the sample and the list omit.
-   */
   it("plugin: drops a spelling the identity re-match rejects from the totals", async () => {
     const usage = buildUsageDelegate(CHILD_KIND, CHILD_KEY, { residual: true });
     installClients(
@@ -517,11 +453,6 @@ describe("component detail totals past the usage-row cap (ISS-9852)", () => {
     ).toHaveLength(1);
   });
 
-  /**
-   * The performance argument behind every re-dispositioned allowlist entry:
-   * the aggregate is FREE unless a lane's `take` bound bit. A below-cap
-   * population must issue no `_sum` and no session `groupBy` at all.
-   */
   it("issues no totals read when no lane hit its cap", async () => {
     const usage = buildUsageDelegate(AgentComponentKind.Skill, SKILL_KEY, {
       rows: 3,
@@ -540,14 +471,6 @@ describe("component detail totals past the usage-row cap (ISS-9852)", () => {
     expect(sessionGroups).toHaveLength(0);
   });
 
-  /**
-   * ISS-9853: the cohort read walks every id it is handed, so it cannot see
-   * that the ids themselves were bounded. The lane's OWN `take` is what the
-   * response's `mergedPrsTruncated` is now derived from — NOT the totals
-   * aggregate, which resolves `null` both when nothing was bounded and when the
-   * bounded lane's totals read rejected. The rejection cases below are the pair
-   * that distinguishes those two derivations.
-   */
   it("declares a sampled cohort when the orphan lane hit its cap", async () => {
     const usage = buildUsageDelegate(AgentComponentKind.Skill, SKILL_KEY);
     installClients(buildServiceDb({ agentComponentSessionUsage: usage }));
@@ -571,19 +494,11 @@ describe("component detail totals past the usage-row cap (ISS-9852)", () => {
       encodeComponentSlug(AgentComponentKind.Skill, SKILL_KEY, null)
     );
 
-    // The cards fall back to the folded floor here (pinned above). What must
-    // NOT fall back is the disclosure: deriving it from the null `totals` would
-    // claim whole-cohort coverage exactly when the lane was bounded AND its
-    // population read failed.
     expect(detail?.invocations).toBe(FLOOR_INVOCATIONS);
     expect(detail?.mergedPrsTruncated).toBe(true);
   });
 
   it("declares a sampled cohort on the inventory-present arm too", async () => {
-    // A THIRD producer: `detail-read.ts` (the FK-lane arm), distinct from the
-    // orphan-only arm above and the plugin arm below. Its FK lanes are uncapped
-    // `groupBy` reads, so the orphan lane's `take` is the only thing that can
-    // sample its session set.
     installClients(
       buildServiceDb({
         agentComponent: {
@@ -656,17 +571,9 @@ describe("component detail totals past the usage-row cap (ISS-9852)", () => {
       encodeComponentSlug(AgentComponentKind.Skill, SKILL_KEY, null)
     );
 
-    // The control: without it, a producer hardcoding `true` would satisfy every
-    // case above and look correct.
     expect(detail?.mergedPrsTruncated).toBe(false);
   });
 
-  /**
-   * Plan challenge (Opus): the population's session set must never become the
-   * fan-out input of the LOC/cost read, whose chunk count follows its size —
-   * only the two cards read the population; every session-keyed derivation
-   * stays on the bounded sample.
-   */
   it("keeps the LOC/cost fan-out on the sample when the cards read the population", async () => {
     const usage = buildUsageDelegate(AgentComponentKind.Skill, SKILL_KEY);
     const sessionDetailFindMany = vi.fn(
@@ -730,13 +637,6 @@ describe("component detail totals past the usage-row cap (ISS-9852)", () => {
       })
     );
   });
-  /**
-   * Plan challenge (Opus, round 2): the plugin lane's child-inventory bound,
-   * row sample and totals must share ONE snapshot. The pooled client here is a
-   * world with no child usage at all; only the snapshot client holds the
-   * population. A plugin read issued on the pool — the pre-fix shape — reports
-   * zero, so this cannot pass unless every statement went to the transaction.
-   */
   it("plugin: reads the child sample and the totals under one snapshot", async () => {
     const pooled = buildUsageDelegate(CHILD_KIND, CHILD_KEY, { rows: 0 });
     const snapshot = buildUsageDelegate(CHILD_KIND, CHILD_KEY);
@@ -758,17 +658,12 @@ describe("component detail totals past the usage-row cap (ISS-9852)", () => {
 
     expect(detail?.invocations).toBe(POPULATION_INVOCATIONS);
     expect(detail?.sessions).toBe(POPULATION);
-    // The child-usage slice reads and their sums went to the snapshot only.
-    // (The snapshot also serves the inventory-present orphan lane and its own
-    // totals read, so the count there is "at least the plugin slice".)
     expect(childUsageReads(pooled.findMany)).toHaveLength(0);
     expect(totalsReads(pooled).sumWheres).toHaveLength(0);
     expect(childUsageReads(snapshot.findMany)).toHaveLength(1);
     expect(totalsReads(snapshot).sumWheres).toContainEqual(
       childUsageReads(snapshot.findMany)[0][0].where
     );
-    // Every snapshot this read opened is the same isolation + timeout the
-    // inventory-present and orphan-only paths already use.
     expect(capturedTxOptions.length).toBeGreaterThanOrEqual(2);
     for (const options of capturedTxOptions) {
       expect(options).toEqual({

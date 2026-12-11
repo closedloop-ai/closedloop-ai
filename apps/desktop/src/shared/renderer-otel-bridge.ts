@@ -56,20 +56,6 @@ const attributeValueSchema = z.union([
   z.array(z.boolean()).max(16),
 ]);
 
-/**
- * Field validators for each bridged shape, kept as standalone literals so the
- * keys-covered guards can see them.
- *
- * `satisfies Record<keyof T, z.ZodTypeAny>` is the compile-time guard (FEA-3701,
- * root AGENTS.md). Every schema below is `.strict()` and sits on the
- * renderer→main trust boundary: a field added to one of the bridge record types
- * in `renderer-otel-bridge-constants.ts` and emitted by the renderer without
- * being taught here would make main reject the ENTIRE batch, dropping up to
- * `RENDERER_OTEL_MAX_RECORDS_PER_BATCH` records at once — and re-dropping every
- * subsequent batch — while the in-process producer never sees this schema.
- * `satisfies` turns that into a `tsc` failure: a missing key and an extra key
- * are both errors.
- */
 const instrumentationScopeShape = {
   name: z.string(),
   version: z.string().optional(),
@@ -77,32 +63,8 @@ const instrumentationScopeShape = {
 
 const instrumentationScopeSchema = z.object(instrumentationScopeShape).strict();
 
-/**
- * Every key of every arm of a union.
- *
- * A bare `keyof (A | B)` is the INTERSECTION of the arms' keys, so it silently
- * shrinks to the keys the arms already share — the opposite of what a
- * keys-covered guard needs. This conditional type is distributive, so it
- * resolves to `keyof A | keyof B`: the UNION of the arms' keys.
- */
 type KeysOfUnion<T> = T extends unknown ? keyof T : never;
 
-/**
- * Guarded against every arm of the `RendererOtelBridgeRecord` union, not just
- * the generic one.
- *
- * `bridgeRecordSchema` is `.strict()` and parses BOTH arms, so an untaught key
- * on EITHER arm makes main reject the whole batch. Guarding only
- * `keyof RendererOtelGenericBridgeRecord` left the exception arm uncovered:
- * `RendererOtelExceptionBridgeRecord` is declared independently and is not
- * constrained to extend the generic record, so the fact that its keys are
- * currently a subset is a coincidence this guard must not rely on. A field
- * added only to the exception arm — the renderer's crash-reporting path —
- * compiled green and was then rejected at runtime, dropping the entire batch.
- *
- * `KeysOfUnion` makes that a `tsc` failure, and keeps covering any arm added to
- * the union later.
- */
 const bridgeRecordShape = {
   signal: z.enum([
     DesktopOtelSignal.Trace,
@@ -465,19 +427,6 @@ function isAllowedAttributeValue(value: AttributeValue): boolean {
   });
 }
 
-// Identifier fields (span/scope names, scope versions, timestamps) are
-// developer-controlled OTel identifiers, not user-supplied values. They are NOT
-// run through SENSITIVE_KEY_PATTERN or the canonical path check: doing so
-// silently dropped legitimate names like "renderer.session.created",
-// "renderer.error.boundary", or HTTP-style span names such as "GET /settings"
-// (and, because one rejected field nulls the whole record, the entire batch).
-// The path patterns are intentionally excluded here despite the small
-// path-leakage risk they would otherwise catch: any genuinely user-supplied
-// data belongs in attribute VALUES, which still flow through isSafeString() with
-// the full path/secret/URL filter set. A filesystem path embedded directly in a
-// span/scope name would be developer-authored, so the residual exposure is
-// bounded. Identifiers are still capped in length and rejected when they carry
-// control characters, URLs, or secret-shaped tokens.
 function sanitizeIdentifier(value: string | undefined): string | undefined {
   if (value === undefined) {
     return undefined;

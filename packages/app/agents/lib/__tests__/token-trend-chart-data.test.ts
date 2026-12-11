@@ -111,17 +111,11 @@ describe("buildTokenTrendSeries", () => {
       { key: "gpt-5", label: "gpt-5" },
     ]);
     expect(points.map((p) => p.date)).toEqual(["2026-06-01", "2026-06-02"]);
-    // Day 1 opus (zero cache in this fixture): (100+50) + (10+5) = 165 tokens.
     expect(points[0].values["claude-opus-4-5"]).toBe(165);
-    // Day 2 gpt-5: 200+100 = 300 tokens.
     expect(points[1].values["gpt-5"]).toBe(300);
   });
 
   it("includes cache read+write in the tokens metric, matching the dashboard", () => {
-    // Same "Tokens" toggle must read the same total as the dashboard, which sums
-    // input + output + cache_read + cache_write server-side (FEA-3497). A
-    // cache-heavy session would otherwise show a smaller total here under the
-    // identical label. Regression for the parity gap whitlockk flagged on #3756.
     const cacheHeavy: TokenTrendResponse = {
       slug: "skill::rtk",
       models: ["claude-opus-4-5"],
@@ -142,22 +136,16 @@ describe("buildTokenTrendSeries", () => {
       ],
     };
     const { points } = buildTokenTrendSeries(cacheHeavy, UsageMetric.Tokens);
-    // 100 + 50 + 900 + 300 = 1350 total token volume.
     expect(points[0].values["claude-opus-4-5"]).toBe(1350);
   });
 
   it("sums estimated USD per model per day for the cost metric", () => {
     const { points } = buildTokenTrendSeries(response, UsageMetric.Cost);
-    // Day 1 opus: 0.1 + 0.02 = 0.12 dollars.
     expect(points[0].values["claude-opus-4-5"]).toBeCloseTo(0.12);
-    // Day 2 gpt-5: 0.05 dollars.
     expect(points[1].values["gpt-5"]).toBeCloseTo(0.05);
   });
 
   it("does not throw when points carry non-string sessionStartedAt (crash-spiral regression)", () => {
-    // The API types sessionStartedAt as an ISO string, but a Date/epoch can reach
-    // the renderer (Liveblocks/non-JSON hydration). bucketDay must coerce, never
-    // throw, so a malformed point cannot take the detail page down.
     const dirty = {
       slug: "skill::rtk",
       models: ["claude-opus-4-5"],
@@ -209,8 +197,6 @@ describe("buildVersionMarkers", () => {
   });
 
   it("emits a first-used marker at the earliest session day per version hash", () => {
-    // hashA ran in s1 (2026-06-01) and s2 (also 2026-06-01); hashB in s3
-    // (2026-06-02). First-used = earliest joined session start.
     const markers = buildVersionMarkers(
       versions,
       [
@@ -222,18 +208,11 @@ describe("buildVersionMarkers", () => {
     );
     const used = markers.filter((m) => RE_FIRST_USED.test(m.description));
     const byLabelDate = Object.fromEntries(used.map((m) => [m.label, m.date]));
-    // Rev 1 == hashA (older), Current == hashB.
     expect(byLabelDate["Rev 1 used"]).toBe("2026-06-01");
     expect(byLabelDate["Current used"]).toBe("2026-06-02");
   });
 
   it("collapses same-hash revisions from different sources to one marker set", () => {
-    // Version identity is (component, source, hash); the detail producer can
-    // return two revision rows with the same content hash under different
-    // sources. The usage join only carries versionHash, so it cannot say which
-    // source ran — the first-used day is hash-level. Emitting a marker per raw
-    // row would paint the same day twice under identical labels. Regression for
-    // the hash-collision whitlockk flagged on #3756.
     const sameHashTwoSources: ComponentVersion[] = [
       {
         hash: "dupeHash",
@@ -257,7 +236,6 @@ describe("buildVersionMarkers", () => {
       [{ sessionId: "s1", versionHash: "dupeHash" }],
       response
     );
-    // Exactly one created + one first-used marker for the single hash.
     expect(markers.filter((m) => RE_CREATED.test(m.description))).toHaveLength(
       1
     );
@@ -270,17 +248,6 @@ describe("buildVersionMarkers", () => {
     expect(buildVersionMarkers([], [], response)).toEqual([]);
   });
 });
-
-/**
- * ISS-4802 — a component with usage must never render a blank chart frame.
- *
- * The production symptom was an area with no bars, no axes, AND no empty state,
- * on a component with 61 invocations. That specific combination is diagnostic:
- * the chart's empty check asks whether every plotted value is `0`, so a
- * non-finite value slips past it (`NaN === 0` is false), the "No usage recorded"
- * fallback is skipped, and the renderer is handed a `NaN` that collapses the
- * y-domain — painting nothing at all.
- */
 
 describe("buildTokenTrendSeries dirty-input hardening (ISS-4802)", () => {
   const basePoint = {
@@ -307,7 +274,6 @@ describe("buildTokenTrendSeries dirty-input hardening (ISS-4802)", () => {
     );
 
   it("plots a finite total when a token field did not arrive on the wire", () => {
-    // The producer is version-skewed, so `number` is a compile-time claim only.
     const point = {
       ...basePoint,
       cacheReadTokens: undefined,
@@ -320,8 +286,6 @@ describe("buildTokenTrendSeries dirty-input hardening (ISS-4802)", () => {
     expect(total).toBe(150);
   });
 
-  // ISS-8884, whitlockk review — the `Array.isArray` guard covers the container
-  // only; a null ELEMENT reaches `point.model` on the very next line.
   it("drops a null point and still plots the good one beside it", () => {
     const points = [null, basePoint] as unknown as TokenTrendResponse["points"];
 
@@ -350,12 +314,6 @@ describe("buildTokenTrendSeries dirty-input hardening (ISS-4802)", () => {
     }
   });
 
-  /**
-   * ISS-4798/ISS-4802: an absent cost estimate is UNKNOWN, never a measured
-   * zero. Coercing it to 0 drew a $0.00 point beside days with real spend, which
-   * reads as a day nobody spent anything — the fabricated-measurement shape root
-   * AGENTS.md names explicitly. The point is dropped from the bucket instead.
-   */
   it("drops an unattributed cost point rather than plotting it as $0", () => {
     const unattributed = {
       ...basePoint,
@@ -377,16 +335,11 @@ describe("buildTokenTrendSeries dirty-input hardening (ISS-4802)", () => {
       UsageMetric.Cost
     );
 
-    // Only the day we could actually price is plotted; the unpriced day is
-    // absent, not a zero sitting next to real spend.
     expect(points.map((bucket) => bucket.date)).toEqual(["2026-02-02"]);
     expect(points[0]?.values["claude-opus-4-5"]).toBe(4.5);
   });
 
   it("resolves to the empty series when NO point carries a cost estimate", () => {
-    // With every cost unknown there is nothing to plot, so the chart falls
-    // through to its own empty state (whose $-toggle copy names spend) rather
-    // than drawing a flat $0.00 line across the range.
     const point = {
       ...basePoint,
       estimatedCostUsd: null,
@@ -405,8 +358,6 @@ describe("buildTokenTrendSeries dirty-input hardening (ISS-4802)", () => {
   });
 
   it("still plots a genuine zero-dollar day", () => {
-    // The distinction the null-preserving path must not lose: a real measured 0
-    // is data, and it still renders.
     const point = {
       ...basePoint,
       estimatedCostUsd: 0,
@@ -424,12 +375,6 @@ describe("buildTokenTrendSeries dirty-input hardening (ISS-4802)", () => {
     expect(points[0]?.values["claude-opus-4-5"]).toBe(0);
   });
 
-  /**
-   * whitlockk (PR #4322): `point.model` reaches the DOM as a series label and was
-   * the one field the numeric hardening skipped. An absent value minted
-   * `{ key: undefined, label: undefined }` — the literal word "undefined" in the
-   * legend, and a TypeError from `providerOf` on the By-provider toggle.
-   */
   it("folds a point with no model under an explicit label instead of undefined", () => {
     const point = {
       ...basePoint,
@@ -442,7 +387,6 @@ describe("buildTokenTrendSeries dirty-input hardening (ISS-4802)", () => {
     );
 
     expect(series).toEqual([{ key: "Unattributed", label: "Unattributed" }]);
-    // The usage is preserved under that label, not dropped.
     expect(points[0]?.values.Unattributed).toBeGreaterThan(0);
     for (const entry of series) {
       expect(typeof entry.key).toBe("string");
@@ -463,15 +407,6 @@ describe("buildTokenTrendSeries dirty-input hardening (ISS-4802)", () => {
     expect(series).toEqual([{ key: "Unattributed", label: "Unattributed" }]);
   });
 
-  /**
-   * closedloop-ai-stage (PR #4322): the same untrusted model name arrives in
-   * TWO places, and hardening only `point.model` left the other one open. A
-   * `null` or blank ELEMENT inside the `models[]` convenience list reached the
-   * legend verbatim as `{ key: null, label: null }` — the literal word in the
-   * swatch, and `providerOf(null)` (`model.toLowerCase()`) throwing on the
-   * By-provider toggle. Unlike a point, a declared name carries no usage to
-   * account for, so it is dropped rather than folded onto "Unattributed".
-   */
   it("drops an unusable name declared in models[] instead of legending it", () => {
     const skewed = {
       slug: "tool::t",
@@ -489,11 +424,6 @@ describe("buildTokenTrendSeries dirty-input hardening (ISS-4802)", () => {
     }
   });
 
-  /**
-   * whitlockk (PR #4322): a skewed response that omits `models` but still carries
-   * valid points must not throw from `new Set(undefined)` — the legend is
-   * rebuildable from the points themselves.
-   */
   it("rebuilds the legend when the response omits models entirely", () => {
     const skewed = {
       slug: "tool::t",
@@ -523,12 +453,6 @@ describe("buildTokenTrendSeries dirty-input hardening (ISS-4802)", () => {
     });
   });
 
-  /**
-   * The second way a populated response drew nothing: bucketed values are keyed
-   * off `point.model`, but the legend used to come from `data.models` alone. A
-   * model the server omitted from that list wrote its value under a key with no
-   * matching series — real usage present in the data, absent from the plot.
-   */
   it("gives a point's model a series even when the server omitted it from models", () => {
     const { series, points } = seriesFor(
       [{ ...basePoint, model: "gpt-5-codex" }],
@@ -562,14 +486,6 @@ describe("buildTokenTrendSeries dirty-input hardening (ISS-4802)", () => {
   });
 });
 
-/**
- * ISS-8565. `values[model] = (values[model] ?? 0) + value` over a plain `{}`
- * bucket: on a model literally named `__proto__` the read returns
- * `Object.prototype`, so the `?? 0` never fires, `Object.prototype + value`
- * coerces to a string, and assigning a string to `__proto__` is a silent
- * no-op — losing the whole day while `modelKeys` still gives that model a
- * legend series with nothing plotted. Same fix the cloud arm took in ISS-8233.
- */
 describe("buildTokenTrendSeries: a model named __proto__ (ISS-8565)", () => {
   const protoResponse: TokenTrendResponse = {
     slug: "skill::proto",
@@ -619,7 +535,6 @@ describe("buildVersionMarkers dirty-input hardening (ISS-8884)", () => {
     const usage = [{ sessionId: "s1", versionHash: "hashA" }];
 
     expect(() => buildVersionMarkers(versions, usage, skewed)).not.toThrow();
-    // A non-array is treated as "no points", the same as an absent response.
     expect(buildVersionMarkers(versions, usage, skewed)).toEqual(
       buildVersionMarkers(versions, usage, undefined)
     );

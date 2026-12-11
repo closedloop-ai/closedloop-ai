@@ -65,26 +65,6 @@ function ingest(part: AgentComponentInvocationSyncPart) {
   });
 }
 
-/**
- * ISS-6883. The in-flight cap is a CONCURRENCY bound on how many generations a
- * session may have open at once. It therefore has to be charged when a
- * generation is CREATED, never when a later part of an already-admitted one
- * arrives — a part that cannot land leaves its generation permanently
- * incomplete, and Desktop charges `validation_failed` as a permanent rejection
- * (`invocation-sync-rejection-policy.ts`), so the part dead-letters into a lane
- * with no dead-letter recovery.
- *
- * A genuine cap is therefore answered with `rate_limited`, the lane-wide reason
- * Desktop already classifies as transient: capacity is a property of the
- * session, not of the part being charged, so the part must defer and retry
- * rather than spend a permanent budget it cannot earn back.
- *
- * The boundary that actually distinguishes the fix is the FULL cap: N-1 other
- * incomplete generations plus the incoming one. A fixture with fewer than
- * `AGENT_COMPONENT_INVOCATION_SYNC_MAX_INFLIGHT_GENERATIONS` generations
- * present passes with or without the fix, so every case below is anchored to
- * that constant rather than to a hand-written 4 or 5.
- */
 const OTHER_INFLIGHT_GENERATIONS =
   AGENT_COMPONENT_INVOCATION_SYNC_MAX_INFLIGHT_GENERATIONS - 1;
 
@@ -227,17 +207,14 @@ describe("ingestPart in-flight generation cap", () => {
   });
 });
 
-/** A session other than the one `ingest` resolves to, for cap-scoping coverage. */
 const OTHER_SESSION_ID = "44444444-4444-4444-8444-444444444444";
 
-/** `MAX - 1` unrelated incomplete generations: the session at one below the cap. */
 function buildOtherInflightGenerations(): GenerationRow[] {
   return Array.from({ length: OTHER_INFLIGHT_GENERATIONS }, (_unused, index) =>
     buildGenerationFixture(`other-inflight-${index}`)
   );
 }
 
-/** Two parts of ONE generation, so part 1 is progress on an admitted generation. */
 function buildTwoPartGeneration(): [
   AgentComponentInvocationSyncPart,
   AgentComponentInvocationSyncPart,

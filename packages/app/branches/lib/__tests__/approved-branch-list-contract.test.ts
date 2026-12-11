@@ -1,28 +1,11 @@
-import {
-  type BranchAnalytics,
-  BranchStatus,
-  BranchTagAvailability,
-  BranchViewerScope,
-} from "@repo/api/src/types/branch";
+import { BranchTagAvailability } from "@repo/api/src/types/branch";
 import {
   BranchListFacetAvailability,
   type BranchListFacets,
+  RETIRED_BRANCH_LIST_COLLABORATORS_FILTER,
 } from "@repo/api/src/types/branch-list-contract";
-import {
-  type BranchListMetricBundle,
-  BranchMetricAvailability,
-  BranchMetricComparisonLabel,
-  BranchMetricDisclosure,
-  BranchMetricPeriod,
-} from "@repo/api/src/types/branch-metrics";
 import { PRIORITY_FILTER_VALUES } from "@repo/api/src/types/priority-filter";
 import { describe, expect, it, vi } from "vitest";
-import {
-  bindApprovedBranchCohortAnalyticsOverFilteredRows,
-  buildApprovedBranchCohortRequest,
-  selectExactBranchCohortMetrics,
-} from "../approved-branch-cohort";
-import { bindCanonicalMetricsToFilteredRows } from "../approved-filtered-metrics";
 import {
   branchFilterFacetGroups,
   branchServerFacetGroups,
@@ -44,7 +27,6 @@ import {
   BranchSortKey,
   sortBranchRows,
 } from "../branch-sort-group";
-import { unavailableKpi, wireRow } from "./approved-branch-fixtures";
 
 function row(overrides: Partial<BranchRow>): BranchRow {
   return {
@@ -80,9 +62,8 @@ function row(overrides: Partial<BranchRow>): BranchRow {
 }
 
 describe("approved Branches List contract", () => {
-  it("filters owner by stable identity and ANDs collaborator, PR, and tag facets", () => {
+  it("filters owner by stable identity and ANDs PR and tag facets", () => {
     const matching = row({
-      collaborators: [{ key: "github:kerensa", name: "Kerensa Whitlock" }],
       prNumber: 42,
       prRepo: "closedloop-ai/closedloop-ai",
       tags: [{ id: "tag-ui", name: "UI", color: "blue" }],
@@ -90,7 +71,6 @@ describe("approved Branches List contract", () => {
     const filters: BranchFilters = {
       ...DEFAULT_BRANCH_FILTERS,
       owners: ["github:daveth"],
-      collaborators: ["github:kerensa"],
       pullRequests: ["linked"],
       tags: ["tag-ui"],
     };
@@ -186,18 +166,6 @@ describe("approved Branches List contract", () => {
     ]);
   });
 
-  /**
-   * ISS-9585 (tamsinb, PR #7954). The client-mode menus are built here, over
-   * the same corpus the server-mode menus describe, and were ranked by a bare
-   * `localeCompare()` on the label alone — host-dependent, and with no tie-break
-   * at all, so two owners sharing a display name came back in row order.
-   *
-   * The fixture is that tie: one label, two keys. `compareFacetOptions` ranks
-   * the id by code unit, so "github:Ada" leads "github:zoe" however the rows
-   * arrive. A same-label pair is the only thing that separates the shared
-   * comparator from a label-only one on an `en` runner, where the collated and
-   * locale orders of the LABEL agree.
-   */
   it("breaks a tied owner label by id rather than by row order", () => {
     const zoe = row({
       id: "zoe",
@@ -324,7 +292,6 @@ describe("approved Branches List contract", () => {
     const toggleCases = [
       [BranchFilterFacet.Name, "names"],
       [BranchFilterFacet.Owner, "owners"],
-      [BranchFilterFacet.Collaborators, "collaborators"],
       [BranchFilterFacet.Status, "statuses"],
       [BranchFilterFacet.PullRequest, "pullRequests"],
       [BranchFilterFacet.LastActive, "lastActiveRanges"],
@@ -363,15 +330,12 @@ describe("approved Branches List contract", () => {
       locMax: 3,
     });
     expect(onChange).toHaveBeenCalledTimes(groups.length);
-    const collaborator = groups.find(
-      (group) => group.id === BranchFilterFacet.Collaborators
+    expect(groups.map((group) => group.id)).not.toContain(
+      RETIRED_BRANCH_LIST_COLLABORATORS_FILTER
     );
     const tag = groups.find((group) => group.id === BranchFilterFacet.Tags);
     const repository = groups.find(
       (group) => group.id === BranchFilterFacet.Repository
-    );
-    expect(collaborator?.kind === "range" ? [] : collaborator?.options).toEqual(
-      [{ id: "github:kerensa", label: "Kerensa Whitlock", count: 1 }]
     );
     expect(tag?.kind === "range" ? [] : tag?.options).toEqual([
       { id: "tag-ui", label: "UI", count: 1 },
@@ -395,7 +359,6 @@ describe("approved Branches List contract", () => {
     const serverToggleCases = [
       [BranchFilterFacet.Name, "names"],
       [BranchFilterFacet.Owner, "owners"],
-      [BranchFilterFacet.Collaborators, "collaborators"],
       [BranchFilterFacet.Status, "statuses"],
       [BranchFilterFacet.PullRequest, "pullRequests"],
       [BranchFilterFacet.LastActive, "lastActiveRanges"],
@@ -482,434 +445,6 @@ describe("approved Branches List contract", () => {
       )
     ).toEqual(["other", "two", "ten"]);
   });
-
-  it("preserves canonical cards without facets and fails unsupported filtered history closed", () => {
-    const analytics = canonicalAnalytics();
-    const wireRows = [wireRow()];
-
-    expect(
-      bindCanonicalMetricsToFilteredRows(
-        analytics,
-        wireRows,
-        DEFAULT_BRANCH_FILTERS
-      )
-    ).toBe(analytics);
-
-    const narrowed = bindCanonicalMetricsToFilteredRows(
-      analytics,
-      wireRows,
-      { ...DEFAULT_BRANCH_FILTERS, owners: ["github:daveth"] },
-      { session1: 3.5 },
-      [wireRows[0]!, wireRow({ id: "branch-2" })]
-    );
-    expect(narrowed.canonicalMetrics?.activeBranches.current).toEqual({
-      state: BranchMetricAvailability.Complete,
-      value: 1,
-    });
-    expect(narrowed.canonicalMetrics?.aiSpendUsd.current).toEqual({
-      state: BranchMetricAvailability.Complete,
-      value: 3.5,
-    });
-    expect(narrowed.canonicalMetrics?.medianPrSize.current.state).toBe(
-      BranchMetricAvailability.Unavailable
-    );
-    expect(narrowed.canonicalMetrics?.mergeRatePct.current.state).toBe(
-      BranchMetricAvailability.Unavailable
-    );
-  });
-
-  it("rebinds the range-scoped companion to the SAME filtered population", () => {
-    // ISS-7363: the `...metrics` spread would otherwise carry the producer's
-    // UNFILTERED companion through, so a gated tile would report the whole
-    // cohort while the four beside it report the filtered one.
-    const analytics = canonicalAnalytics();
-    const producerCohortCount = 207;
-    analytics.canonicalMetrics = {
-      ...analytics.canonicalMetrics,
-      windowScoped: {
-        activeBranches: {
-          current: {
-            state: BranchMetricAvailability.Complete,
-            value: producerCohortCount,
-          },
-        },
-        aiSpendUsd: {
-          current: {
-            state: BranchMetricAvailability.Complete,
-            value: 20.39,
-          },
-        },
-      },
-    } as BranchListMetricBundle;
-    const wireRows = [wireRow()];
-
-    const narrowed = bindCanonicalMetricsToFilteredRows(
-      analytics,
-      wireRows,
-      { ...DEFAULT_BRANCH_FILTERS, owners: ["github:daveth"] },
-      { session1: 3.5 },
-      [wireRows[0]!, wireRow({ id: "branch-2" })]
-    );
-
-    expect(
-      narrowed.canonicalMetrics?.windowScoped?.activeBranches.current
-    ).toEqual(narrowed.canonicalMetrics?.activeBranches.current);
-    expect(narrowed.canonicalMetrics?.windowScoped?.aiSpendUsd.current).toEqual(
-      narrowed.canonicalMetrics?.aiSpendUsd.current
-    );
-    // Positive sibling: the producer's cohort figure is what got replaced.
-    expect(
-      narrowed.canonicalMetrics?.windowScoped?.activeBranches.current.value
-    ).not.toBe(producerCohortCount);
-  });
-
-  it("deduplicates filtered AI spend without applying branch attribution", () => {
-    const first = wireRow();
-
-    const narrowed = bindCanonicalMetricsToFilteredRows(
-      canonicalAnalytics(),
-      [first],
-      { ...DEFAULT_BRANCH_FILTERS, owners: ["github:daveth"] },
-      { session1: 8 },
-      [first, wireRow({ id: "branch-2" })]
-    );
-
-    expect(narrowed.canonicalMetrics?.aiSpendUsd.current).toEqual({
-      state: BranchMetricAvailability.Complete,
-      value: 8,
-    });
-  });
-
-  it("keeps canonical cards when a selected facet does not narrow the cohort", () => {
-    const analytics = canonicalAnalytics();
-    const rows = [wireRow()];
-
-    expect(
-      bindCanonicalMetricsToFilteredRows(
-        analytics,
-        rows,
-        { ...DEFAULT_BRANCH_FILTERS, owners: ["github:daveth"] },
-        { session1: 3.5 },
-        rows
-      )
-    ).toBe(analytics);
-  });
-
-  it("builds one stable exact-cohort request for the narrowed 30-day List", () => {
-    const selected = wireRow({ id: "branch-b" });
-    const request = buildApprovedBranchCohortRequest({
-      filteredRows: [selected],
-      unfilteredRows: [wireRow({ id: "branch-a" }), selected],
-      filters: { ...DEFAULT_BRANCH_FILTERS, owners: ["github:daveth"] },
-      dateRange: "30d",
-      startDate: "2026-07-06T12:00:00.000Z",
-      endDate: "2026-08-05T12:00:00.000Z",
-    });
-
-    expect(request).toEqual({
-      branchIds: ["branch-b"],
-      startDate: "2026-07-06T12:00:00.000Z",
-      endDate: "2026-08-05T12:00:00.000Z",
-    });
-  });
-
-  it("preserves the exact List boundary across a DST-crossing window", () => {
-    const selected = wireRow({ id: "branch-b" });
-
-    expect(
-      buildApprovedBranchCohortRequest({
-        filteredRows: [selected],
-        unfilteredRows: [wireRow({ id: "branch-a" }), selected],
-        filters: { ...DEFAULT_BRANCH_FILTERS, owners: ["github:daveth"] },
-        dateRange: "30d",
-        startDate: "2026-10-21T17:00:00.000Z",
-        endDate: "2026-11-20T18:00:00.000Z",
-      })
-    ).toEqual({
-      branchIds: ["branch-b"],
-      startDate: "2026-10-21T17:00:00.000Z",
-      endDate: "2026-11-20T18:00:00.000Z",
-    });
-  });
-
-  it("keeps an empty filtered cohort on the truthful fallback", () => {
-    const filters = {
-      ...DEFAULT_BRANCH_FILTERS,
-      owners: ["github:daveth"],
-    };
-    const selected = wireRow();
-    expect(
-      buildApprovedBranchCohortRequest({
-        filteredRows: [],
-        unfilteredRows: [selected],
-        filters,
-        dateRange: "all",
-        startDate: undefined,
-        endDate: undefined,
-      })
-    ).toBeNull();
-  });
-
-  it("requests exact metrics when active filters retain every known row", () => {
-    const selected = wireRow();
-    expect(
-      buildApprovedBranchCohortRequest({
-        filteredRows: [selected],
-        unfilteredRows: [selected],
-        filters: { ...DEFAULT_BRANCH_FILTERS, owners: ["github:daveth"] },
-        dateRange: "all",
-        startDate: undefined,
-        endDate: undefined,
-      })
-    ).toEqual({ branchIds: [selected.id] });
-  });
-
-  it("builds one stable exact request for a narrowed 101-Branch cohort", () => {
-    const filteredRows = Array.from({ length: 101 }, (_, index) =>
-      wireRow({ id: `branch-${100 - index}` })
-    );
-
-    const request = buildApprovedBranchCohortRequest({
-      filteredRows,
-      unfilteredRows: [...filteredRows, wireRow({ id: "branch-extra" })],
-      filters: { ...DEFAULT_BRANCH_FILTERS, owners: ["github:daveth"] },
-      dateRange: "all",
-      startDate: undefined,
-      endDate: undefined,
-    });
-
-    expect(request?.branchIds).toHaveLength(101);
-    expect(request?.branchIds).toEqual(
-      [...new Set(filteredRows.map((item) => item.id))].sort()
-    );
-  });
-
-  it("uses producer metrics only when every requested Branch identity matched", () => {
-    const request = { branchIds: ["branch-1"] };
-    const metrics = canonicalAnalytics().canonicalMetrics!;
-
-    expect(
-      selectExactBranchCohortMetrics(request, {
-        matchedBranchIds: ["branch-1"],
-        canonicalMetrics: metrics,
-      })
-    ).toBe(metrics);
-    expect(
-      selectExactBranchCohortMetrics(request, {
-        matchedBranchIds: [],
-        canonicalMetrics: { ...metrics, cohortSize: 0 },
-      })
-    ).toBeNull();
-  });
-
-  it("preserves a valid producer's partial values and comparison evidence", () => {
-    const analytics = canonicalAnalytics();
-    const producerMetrics: BranchListMetricBundle = {
-      ...analytics.canonicalMetrics!,
-      aiSpendUsd: {
-        current: {
-          state: BranchMetricAvailability.Partial,
-          value: 4.25,
-          coverage: { included: 2, total: 3 },
-          disclosure: BranchMetricDisclosure.CostIncomplete,
-        },
-        comparison: {
-          label: BranchMetricComparisonLabel.MonthOverMonth,
-          priorWindow: {
-            startAt: "2026-06-06T00:00:00.000Z",
-            endAt: "2026-07-06T00:00:00.000Z",
-          },
-          deltaPct: {
-            state: BranchMetricAvailability.Partial,
-            value: 25,
-            coverage: { included: 1, total: 2 },
-            disclosure: BranchMetricDisclosure.CostIncomplete,
-          },
-        },
-      },
-    };
-
-    // ISS-10734 repoint: the exact-cohort branch runs BEFORE any fallback, so
-    // this case reads the same through either binder.
-    const bound = bindApprovedBranchCohortAnalyticsOverFilteredRows({
-      analytics,
-      filteredRows: [wireRow()],
-      unfilteredRows: [wireRow(), wireRow({ id: "branch-2" })],
-      filters: { ...DEFAULT_BRANCH_FILTERS, owners: ["github:daveth"] },
-      sessionCostUsd: { session1: 8 },
-      request: { branchIds: ["branch-1"] },
-      response: {
-        matchedBranchIds: ["branch-1"],
-        canonicalMetrics: producerMetrics,
-      },
-    });
-
-    expect(bound.analytics?.canonicalMetrics).toBe(producerMetrics);
-    expect(bound.analytics?.canonicalMetrics?.aiSpendUsd).toEqual(
-      producerMetrics.aiSpendUsd
-    );
-  });
-
-  /**
-   * ISS-5714 (review thread). Both shells derived "a filter is why there is no
-   * comparison" from `bound !== analytics`, and this producer mints a NEW OBJECT
-   * on the exact-cohort path too — so a card whose delta came back unavailable
-   * from the PRODUCER, for a genuine data gap, was captioned "Comparisons aren't
-   * available while filters are applied". The flag now reports the one thing that
-   * caption asserts.
-   *
-   * ISS-10734 narrowed what these cases pin, but not to nothing. No case here
-   * reaches a true any more, because the fallback that set the flag is retired
-   * and `RECOMPUTE_FALLBACK.blamesFilter` is false. The exact-cohort arm still
-   * returns its OWN `false` in `approved-branch-cohort.ts` — that literal IS the
-   * ISS-5714 fix, and the first case is what reddens when it flips. The second
-   * case takes the declined-fallback arm, which short-circuits on object
-   * identity before `blamesFilter` is read, so the flag there is unfalsifiable;
-   * the APPLIED fallback arm, where a `blamesFilter` flip is visible, is pinned
-   * by `filtered-cohort-recompute.test.ts`.
-   */
-  describe("comparison suppression provenance", () => {
-    const NARROWING = {
-      ...DEFAULT_BRANCH_FILTERS,
-      owners: ["github:daveth"],
-    };
-
-    it("does not blame the filter when the exact-cohort producer answered", () => {
-      const analytics = canonicalAnalytics();
-      const selected = wireRow();
-      const request = { branchIds: [selected.id] };
-      // A producer bundle whose OWN delta is unavailable, for a data reason.
-      const producerMetrics: BranchListMetricBundle = {
-        ...analytics.canonicalMetrics!,
-        cohortSize: 1,
-        medianPrSize: {
-          current: { state: BranchMetricAvailability.Complete, value: 148 },
-          comparison: {
-            label: BranchMetricComparisonLabel.MonthOverMonth,
-            priorWindow: {
-              startAt: "2026-06-06T00:00:00.000Z",
-              endAt: "2026-07-06T00:00:00.000Z",
-            },
-            deltaPct: {
-              state: BranchMetricAvailability.Unavailable,
-              value: null,
-            },
-          },
-        },
-      };
-
-      const bound = bindApprovedBranchCohortAnalyticsOverFilteredRows({
-        analytics,
-        filteredRows: [selected],
-        unfilteredRows: [selected, wireRow({ id: "branch-2" })],
-        filters: NARROWING,
-        request,
-        response: {
-          matchedBranchIds: [selected.id],
-          canonicalMetrics: producerMetrics,
-        },
-      });
-
-      // The producer's metrics are what the cards render...
-      expect(bound.analytics?.canonicalMetrics).toBe(producerMetrics);
-      // ...and a NEW OBJECT came back, which is exactly the signal the shells
-      // used to read. It must not be the one that turns the caption on.
-      expect(bound.analytics).not.toBe(analytics);
-      expect(bound.comparisonSuppressedByFilter).toBe(false);
-    });
-
-    it("does not blame the filter when a facet is active but narrows nothing", () => {
-      const analytics = canonicalAnalytics();
-      const rows = [wireRow()];
-      const bound = bindApprovedBranchCohortAnalyticsOverFilteredRows({
-        analytics,
-        filteredRows: rows,
-        unfilteredRows: rows,
-        filters: NARROWING,
-        request: null,
-        response: null,
-      });
-
-      expect(bound.analytics).toBe(analytics);
-    });
-  });
-
-  // ISS-4737, approved-List arm. The cohort here IS priced — `session1` carries a
-  // real `0`, which is a different state from an ABSENT key — and the binder used
-  // to key availability on "did any priced session contribute", so it returned a
-  // Complete `0` that the card rendered as "$0": a claim the work was free. The
-  // shared `reportableSpendUsd` rule collapses an exact zero to no-figure, so this
-  // fails against the pre-fix binder and passes with it. The three other producers
-  // of this card already call that rule; this was the fourth.
-  it("does not fabricate zero spend for a cohort priced to exactly zero", () => {
-    const selected = wireRow({ sessionIds: ["session1"] });
-
-    const narrowed = bindCanonicalMetricsToFilteredRows(
-      canonicalAnalytics(),
-      [selected],
-      { ...DEFAULT_BRANCH_FILTERS, owners: ["github:daveth"] },
-      { session1: 0 },
-      [selected, wireRow({ id: "branch-2" })]
-    );
-
-    expect(narrowed.canonicalMetrics?.aiSpendUsd.current).toEqual({
-      state: BranchMetricAvailability.NoData,
-      value: null,
-    });
-  });
-
-  it("does not fabricate zero spend for a selected cohort with no sessions", () => {
-    const selected = wireRow({ sessionIds: [] });
-    const narrowed = bindCanonicalMetricsToFilteredRows(
-      canonicalAnalytics(),
-      [selected],
-      { ...DEFAULT_BRANCH_FILTERS, owners: ["github:daveth"] },
-      {},
-      [selected, wireRow({ id: "branch-2" })]
-    );
-
-    expect(narrowed.canonicalMetrics?.aiSpendUsd.current.state).toBe(
-      BranchMetricAvailability.Unavailable
-    );
-  });
-
-  // The MIRROR of the zero-spend rule above, and deliberately its opposite. A
-  // spend of exactly $0 is an ABSENCE of a figure (ISS-4737), so it collapses to
-  // `NoData`; a COUNT of exactly 0 is a real, knowable answer — "every branch in
-  // this subset is merged, none are active" — so it must stay `Complete` with a
-  // rendered `0`. Routing the count through the spend path's availability rule
-  // would render a truthful zero as "No data"/"—", which is the same dishonesty
-  // as `$0` pointed the other way. This test fails the moment that happens.
-  it("reports a real zero for a filtered cohort with no active branches", () => {
-    const selected = wireRow({ status: BranchStatus.Merged });
-    const narrowed = bindCanonicalMetricsToFilteredRows(
-      canonicalAnalytics(),
-      [selected],
-      { ...DEFAULT_BRANCH_FILTERS, statuses: [BranchRowStatus.Merged] },
-      { session1: 0 },
-      [selected, wireRow({ id: "branch-2" })]
-    );
-
-    expect(narrowed.canonicalMetrics?.activeBranches.current).toEqual({
-      state: BranchMetricAvailability.Complete,
-      value: 0,
-    });
-  });
-
-  it("fails filtered Active branches closed for an unknown wire status", () => {
-    const selected = wireRow({ status: "future" as BranchStatus });
-    const narrowed = bindCanonicalMetricsToFilteredRows(
-      canonicalAnalytics(),
-      [selected],
-      { ...DEFAULT_BRANCH_FILTERS, owners: ["github:daveth"] },
-      { session1: 3.5 },
-      [selected, wireRow({ id: "branch-2" })]
-    );
-
-    expect(narrowed.canonicalMetrics?.activeBranches.current.state).toBe(
-      BranchMetricAvailability.Unavailable
-    );
-  });
 });
 
 function serverFacets(): BranchListFacets {
@@ -926,47 +461,5 @@ function serverFacets(): BranchListFacets {
     lastActiveRanges: facet,
     repositories: facet,
     tags: facet,
-  };
-}
-
-function canonicalAnalytics(): BranchAnalytics {
-  const metric = {
-    current: { state: BranchMetricAvailability.Complete, value: 1 } as const,
-  };
-  const canonicalMetrics: BranchListMetricBundle = {
-    period: BranchMetricPeriod.ThirtyDays,
-    label: BranchMetricComparisonLabel.MonthOverMonth,
-    window: {
-      startAt: "2026-07-06T00:00:00.000Z",
-      endAt: "2026-08-05T00:00:00.000Z",
-    },
-    cohortSize: 1,
-    lastActiveAt: {
-      state: BranchMetricAvailability.Complete,
-      value: "2026-08-05T12:00:00.000Z",
-    },
-    activeBranches: metric,
-    locPerDollar: metric,
-    medianPrSize: metric,
-    aiSpendUsd: metric,
-    mergeRatePct: metric,
-  };
-  return {
-    viewerScope: BranchViewerScope.Self,
-    canonicalMetrics,
-    medianPrSize: unavailableKpi(),
-    mergeRate: unavailableKpi(),
-    medianTimeToMergeMs: unavailableKpi(),
-    activePrCount: unavailableKpi(),
-    mergedCount: unavailableKpi(),
-    leadTimeForChangeMs: unavailableKpi(),
-    locPerDollar: unavailableKpi(),
-    totalSpendUsd: unavailableKpi(),
-    activeBranchCount: unavailableKpi(),
-    buildVsReworkSplit: {
-      buildPct: null,
-      reworkPct: null,
-      state: "unavailable",
-    },
   };
 }

@@ -117,14 +117,6 @@ describe("SpanTelemetrySchema", () => {
     });
   });
 
-  /**
-   * ISS-7217: the span rides the keyless lane, so an error MESSAGE has to be
-   * unrepresentable in the contract, not merely discouraged in the producer.
-   * Each string below is a shape a real 5xx message takes — prose, a path, a
-   * query string, an address, a title — and every one needs a character
-   * `error.type`'s identifier shape (or the artifact attributes' uppercase
-   * token shape) forbids.
-   */
   it("makes an error message and a free-text artifact label unrepresentable", () => {
     for (const payload of [
       spanPayload({
@@ -159,13 +151,6 @@ describe("SpanTelemetrySchema", () => {
     });
   });
 
-  /**
-   * ISS-8748: the span rides the keyless lane, so a personal identifier has to
-   * be unrepresentable in the contract rather than merely discouraged in the
-   * producer. Each string below is what a caller reaches for when it wants to
-   * name a person — an address, a display name, the Clerk id, a bare database
-   * label — and the UUID shape is what refuses all of them.
-   */
   it("makes an email, a name, and a Clerk id unrepresentable as the user id", () => {
     for (const value of [
       "owner@example.com",
@@ -278,12 +263,6 @@ describe("SpanEnvelopeSchema", () => {
     }
   });
 
-  /**
-   * Absolute literals, deliberately not derived. Every boundary fixture below
-   * re-derives its length from these constants, so widening a bound moves both
-   * sides of the comparison at once and leaves those cases green; this is the
-   * only case that reddens.
-   */
   it("pins the envelope bounds to their contract values", () => {
     expect(MAX_SPAN_NAME_LENGTH).toBe(256);
     expect(MAX_SPAN_STATUS_MESSAGE_LENGTH).toBe(1024);
@@ -380,18 +359,6 @@ describe("SpanEnvelopeSchema", () => {
   });
 });
 
-/**
- * ISS-7227: the five per-schema groups must together advertise exactly what the
- * span schema admits, the same exact-set parity `SyncTelemetryAttributes`
- * carries (`sync.test.ts`).
- *
- * The existing semconv guards only require an attribute to sit in AT LEAST ONE
- * group, so an attribute already grouped under another schema — `sync.batch_id`
- * is in `SyncTelemetryAttributes` — could be added to `SpanTelemetrySchema` and
- * left out of `ApiSpanTelemetryAttributes` with nothing red. That is drift a
- * consumer of the published inventory reads as "a cl-api request span cannot
- * carry this", while the emitter stamps it.
- */
 describe("span attribute group inventory", () => {
   it("advertises exactly the key set SpanTelemetrySchema admits", () => {
     expect(
@@ -406,20 +373,12 @@ describe("span attribute group inventory", () => {
   });
 
   it("names the sync join key, so the published inventory is not a stale answer", () => {
-    // A literal, not `TelemetryAttribute.SyncBatchId`: a deleted enum member
-    // evaluates to `undefined` on BOTH sides of a reference-based comparison,
-    // which is the assertion shape that cannot fail.
     expect(new Set<string>(ApiSpanTelemetryAttributes)).toContain(
       "sync.batch_id"
     );
   });
 });
 
-/**
- * Link ids are numbered from 1 so no generated id collides with the all-zero
- * trace or span id, which the schema rejects on its own — a cap fixture built
- * from index 0 would be refused for the wrong reason.
- */
 function spanLinks(count: number) {
   return Array.from({ length: count }, (_, index) => ({
     trace_id: (index + 1).toString(16).padStart(32, "0"),

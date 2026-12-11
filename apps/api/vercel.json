@@ -3,6 +3,14 @@
   "ignoreCommand": "node scripts/skip-ci.js",
   "crons": [
     {
+      "path": "/cron/reconcile-session-mesh-usage",
+      "schedule": "5,15,25,35,45,55 * * * *"
+    },
+    {
+      "path": "/cron/rollup-session-mesh",
+      "schedule": "0,2,4-8,10,12,14-20,22-26,28-32,34-38,40-50,52-59 * * * *"
+    },
+    {
       "path": "/cron/cleanup-session-mesh",
       "schedule": "19 * * * *"
     },
@@ -19,16 +27,8 @@
       "schedule": "*/15 * * * *"
     },
     {
-      "path": "/cron/sample-command-queue-depth",
+      "path": "/cron/sample-merge-queue-stall",
       "schedule": "*/5 * * * *"
-    },
-    {
-      "path": "/cron/drain-idle-command-queues",
-      "schedule": "2-59/5 * * * *"
-    },
-    {
-      "path": "/cron/sweep-unacked-commands",
-      "schedule": "4-59/5 * * * *"
     },
     {
       "path": "/cron/cleanup-preview-schemas",
@@ -95,12 +95,32 @@
       "schedule": "7 6 * * *"
     },
     {
-      "path": "/cron/sweep-doc-sync-state",
-      "schedule": "29 6 * * *"
-    },
-    {
       "path": "/cron/cleanup-repository-default-observation-receipts",
       "schedule": "1 1 * * *"
+    },
+    {
+      "path": "/cron/drain-doc-sync-requests",
+      "schedule": "*/5 * * * *"
+    },
+    {
+      "path": "/cron/refresh-stale-allocations",
+      "schedule": "3,11,21,27,39,51 * * * *"
+    },
+    {
+      "path": "/cron/retry-parked-allocations",
+      "schedule": "9 * * * *"
+    },
+    {
+      "path": "/cron/sweep-comment-attachment-drafts",
+      "schedule": "33 * * * *"
+    },
+    {
+      "path": "/cron/drain-stored-values",
+      "schedule": "0,2,4-8,10,12,14-20,22-26,28-32,34-38,40-50,52-59 * * * *"
+    },
+    {
+      "path": "/cron/reconcile-github-issues",
+      "schedule": "0,2,4-8,10,12,14-20,22-26,28-32,34-38,40-50,52-59 * * * *"
     }
   ],
   "git": {

@@ -13,8 +13,6 @@ import { POST } from "./route";
 
 const COMPUTE_TARGET_ID = "9f1c2b3d-4e5f-4a6b-8c9d-0e1f2a3b4c5d";
 
-// Shaped like the protocol-1 envelope installed pre-PRD-797 Desktop builds
-// send (`{ protocolVersion, item: { sourceId, routine, runs } }`).
 const LEGACY_DESKTOP_PAYLOAD = {
   protocolVersion: 1,
   item: {

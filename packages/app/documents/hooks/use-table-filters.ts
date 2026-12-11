@@ -4,25 +4,25 @@ import { ArtifactDateField } from "@repo/api/src/types/artifact-date-filter";
 import { DISPLAYED_ARTIFACT_STATUS } from "@repo/api/src/types/artifact-status";
 import { Priority } from "@repo/api/src/types/common";
 import { PRIORITY_UNSET_VALUE } from "@repo/api/src/types/search-query";
-import { UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY } from "@repo/api/src/types/universal-artifact-status-flag";
 import type { DocumentRowItem } from "@repo/app/documents/components/table/document-row";
 import type { PriorityFacetValue } from "@repo/app/documents/components/table/document-table-filters";
 import {
   isDocumentRowItem,
   isRowItemCompleted,
 } from "@repo/app/documents/components/table/row-type-registry";
-import { ARTIFACT_PRIORITY_UNSET_FLAG_KEY } from "@repo/app/documents/lib/artifact-priority-unset-flag";
 import { documentRowStatusEvidence } from "@repo/app/documents/lib/artifact-row-adapter";
 import {
   type ArtifactStatusFacetValue,
   artifactStatusFacetValue,
   isArtifactStatusFacetValue,
 } from "@repo/app/documents/lib/artifact-status-facet-value";
-import { useFeatureFlagEnabledOptional } from "@repo/app/shared/feature-flags/use-feature-flag-enabled";
-import {
-  reviveDates,
-  useViewStatePersistence,
-} from "@repo/app/shared/hooks/use-view-state-persistence";
+import { reviveDates } from "@repo/app/shared/lib/revive-dates";
+import { facetListField } from "@repo/app/shared/remembered-view/facet-list-field";
+import { defineRememberedView } from "@repo/app/shared/remembered-view/remembered-view-declaration";
+import type { RememberedUniverses } from "@repo/app/shared/remembered-view/remembered-view-policy";
+import { useOwnRecordStore } from "@repo/app/shared/remembered-view/remembered-view-stores";
+import { useRememberedSetter } from "@repo/app/shared/remembered-view/use-remembered-setter";
+import { useRememberedView } from "@repo/app/shared/remembered-view/use-remembered-view";
 import { useCallback, useMemo } from "react";
 import { z } from "zod";
 
@@ -43,13 +43,6 @@ export const DATE_PRESET_LABELS: Record<DatePreset, string> = {
   [DatePreset.Custom]: "Custom range",
 };
 
-/**
- * Aliases the shared vocabulary. The values moved to
- * `@repo/api/src/types/artifact-date-filter` when ISS-10471 gave the date
- * filter a second consumer — the assigned-tree query, which cannot import this
- * package — and the alias keeps every existing `DateFilterField` reference
- * working against the one declaration.
- */
 export const DateFilterField = ArtifactDateField;
 export type DateFilterField = ArtifactDateField;
 
@@ -84,19 +77,6 @@ export const FilterPanelView = {
 export type FilterPanelView =
   (typeof FilterPanelView)[keyof typeof FilterPanelView];
 
-/**
- * A preset's absolute bounds against a GIVEN clock.
- *
- * Exported with `now` injected so a caller that must not re-read the clock can
- * share this one definition (ISS-10472). The server-paged My Tasks board is
- * that caller: it resolves the window once per selection and sends it on the
- * wire, while the predicate below re-resolves per render — two clocks, but one
- * set of preset arithmetic, so a change to what "Last 7 days" means cannot
- * make the two disagree about which rows it selects.
- *
- * This keeps `artifact-date-filter.ts`'s claim true, that a preset becomes a
- * range in exactly one place.
- */
 export function dateRangeForPreset(
   preset: DatePreset,
   now: Date
@@ -119,9 +99,6 @@ export function dateRangeForPreset(
       start.setMonth(start.getMonth() - 3);
       break;
     default: {
-      // Exhaustive over the non-custom presets: a new one must define its own
-      // window here rather than falling through to a zero-width start===end
-      // range that filters every row out.
       const exhaustive: never = preset;
       return exhaustive;
     }
@@ -129,7 +106,6 @@ export function dateRangeForPreset(
   return { start, end: now };
 }
 
-/** The live-clock form the browser predicate uses. */
 function getDateRangeForPreset(
   preset: DatePreset
 ): { start: Date; end: Date } | null {
@@ -182,10 +158,6 @@ function matchesDateFilter(
   return fieldDate >= range.start && fieldDate <= range.end;
 }
 
-/**
- * Status, priority, and tag filters describe document fields — apply them to
- * document rows only (see `applyFilters` for the non-document bypass).
- */
 function matchesDocumentOnlyFilters(
   item: Extract<DocumentRowItem, { kind: "document" }>,
   filters: TableFilters,
@@ -198,10 +170,6 @@ function matchesDocumentOnlyFilters(
   ) {
     return false;
   }
-  // ISS-9665: an unset priority is matched EXPLICITLY, against its own facet
-  // value, instead of falling out of every priority filter by being falsy. A
-  // NULL silently excluded from a filter is the same defect class as a NULL
-  // silently serialized as MEDIUM.
   if (
     filters.priorities.length > 0 &&
     !filters.priorities.includes(item.data.priority ?? PRIORITY_UNSET_VALUE)
@@ -227,9 +195,6 @@ const PERSISTENCE_DEFAULT: TableFilters = {
   hideCompletedItems: true,
 };
 
-// Restore-boundary validation: invalid enum values are stripped, not rejected.
-// Mixed table renders Documents and Features; accept either vocabulary plus the
-// one render-only Unknown sentinel (PRD-495 / ISS-10816).
 const VALID_PRIORITIES = new Set<string>([
   ...Object.values(Priority),
   PRIORITY_UNSET_VALUE,
@@ -237,113 +202,62 @@ const VALID_PRIORITIES = new Set<string>([
 const VALID_DATE_FIELDS = new Set<string>(Object.values(DateFilterField));
 const VALID_DATE_PRESETS = new Set<string>(Object.values(DatePreset));
 
-function validateFilters(filters: unknown): TableFilters {
-  const parsedFilters = tableFiltersPersistenceSchema.parse(filters);
-  let date: DateFilter | null = null;
-  if (
-    parsedFilters.date &&
-    VALID_DATE_FIELDS.has(parsedFilters.date.field) &&
-    VALID_DATE_PRESETS.has(parsedFilters.date.preset)
-  ) {
-    date = reviveDates(parsedFilters.date, [
-      "startDate",
-      "endDate",
-    ]) as DateFilter;
+function readFilterScalars(
+  read: (key: keyof TableFilters) => unknown,
+  into: TableFilters
+): void {
+  for (const key of [
+    "assignToMe",
+    "hideCompletedItems",
+    "favoritesOnly",
+  ] as const satisfies readonly (keyof TableFilters)[]) {
+    const value = read(key);
+    if (typeof value === "boolean") {
+      into[key] = value;
+    }
   }
-
-  return {
-    ...parsedFilters,
-    statuses: parsedFilters.statuses.filter(
-      (status): status is ArtifactStatusFacetValue =>
-        isArtifactStatusFacetValue(status)
-    ),
-    priorities: parsedFilters.priorities.filter(
-      (priority): priority is PriorityFacetValue =>
-        typeof priority === "string" && VALID_PRIORITIES.has(priority)
-    ),
-    date,
-  };
+  const date = persistedDateFilterSchema.parse(read("date"));
+  into.date =
+    date &&
+    VALID_DATE_FIELDS.has(date.field) &&
+    VALID_DATE_PRESETS.has(date.preset)
+      ? (reviveDates(date, ["startDate", "endDate"]) as DateFilter)
+      : null;
 }
 
 type UseTableFiltersOptions = {
   items: DocumentRowItem[];
   currentUserId?: string;
-  /**
-   * ISS-9726: `null` (the active organization has not resolved) takes the same
-   * memory-only branch an omitted key does — the persisted payload carries
-   * assignee and tag UUIDs, so there is no organization it could honestly be
-   * attributed to yet.
-   */
   persistenceKey?: string | null;
   favoriteArtifactIds?: string[];
-  /**
-   * Whether this surface can express the `Unknown` status facet at all
-   * (ISS-10472, operator ruling 2026-10-21). Defaults to true.
-   *
-   * `Unknown` is the browser's bucket for a row whose stored status is off both
-   * vocabularies, so it only exists as a client-side predicate. A surface that
-   * filters SERVER-side cannot send it — the route's status enum is the stored
-   * inventory — so the My Tasks All tab passes false and the facet is neither
-   * offered nor applied there.
-   */
-  supportsUnknownStatusFacet?: boolean;
+  universes?: RememberedUniverses<TableFiltersFields>;
 };
+
+type TableFiltersFields = (typeof TABLE_FILTERS_REMEMBERED_VIEW)["fields"];
 
 export function useTableFilters({
   items,
   currentUserId,
   persistenceKey,
   favoriteArtifactIds,
-  supportsUnknownStatusFacet = true,
+  universes,
 }: UseTableFiltersOptions) {
-  const [persistedFilters, setFilters, clearPersistedFilters] =
-    useViewStatePersistence<TableFilters>(
-      persistenceKey ?? null,
-      PERSISTENCE_DEFAULT,
-      {
-        validate: validateFilters,
-      }
-    );
+  const view = useRememberedView(TABLE_FILTERS_REMEMBERED_VIEW, {
+    store: useOwnRecordStore(
+      TABLE_FILTERS_REMEMBERED_VIEW,
+      persistenceKey ?? ""
+    ),
+    universes,
+  });
+  const persistedFilters = view.value.filters;
+  const setFilters = useRememberedSetter(persistedFilters, view.setFilters);
 
-  // ISS-9665: the selection is persisted to localStorage for 7 days, but the
-  // flag can go off inside that window (rollback, cohort change, an
-  // unreachable provider). A restored "No priority" selection would then filter
-  // rows whose null priority the flag-off path has already folded back to
-  // MEDIUM, matching nothing — an empty table with no visible chip to clear,
-  // because the facet option that put it there is not rendered either. So it is
-  // dropped from the ACTIVE filters while the flag is off, and left untouched
-  // in storage so turning the flag back on restores what the user chose.
-  const unsetPriorityEnabled = useFeatureFlagEnabledOptional(
-    ARTIFACT_PRIORITY_UNSET_FLAG_KEY
-  );
-  const universalStatusEnabled = useFeatureFlagEnabledOptional(
-    UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY
-  );
-  const statusEvidence = universalStatusEnabled
-    ? projectedDocumentStatusEvidence
-    : storedStatusEvidence;
-  // Both have to hold: the flag decides whether the vocabulary exists, the
-  // surface decides whether it can express it.
-  const canSelectUnknownStatus =
-    universalStatusEnabled && supportsUnknownStatusFacet;
+  const statusEvidence = projectedDocumentStatusEvidence;
   const filters = useMemo<TableFilters>(() => {
-    const priorities =
-      unsetPriorityEnabled ||
-      !persistedFilters.priorities.includes(PRIORITY_UNSET_VALUE)
-        ? persistedFilters.priorities
-        : persistedFilters.priorities.filter(
-            (priority) => priority !== PRIORITY_UNSET_VALUE
-          );
-    // Dropped from the ACTIVE filters for the same reason the priority strip
-    // above drops its token, and left untouched in storage: a selection this
-    // surface cannot apply would otherwise narrow the board with no chip to
-    // clear it, because the facet option that put it there is not rendered
-    // here either.
-    const statuses = canSelectUnknownStatus
-      ? persistedFilters.statuses
-      : persistedFilters.statuses.filter(
-          (status) => status !== DISPLAYED_ARTIFACT_STATUS.Unknown
-        );
+    const priorities = persistedFilters.priorities;
+    const statuses = persistedFilters.statuses.filter(
+      (status) => status !== DISPLAYED_ARTIFACT_STATUS.Unknown
+    );
     if (
       priorities === persistedFilters.priorities &&
       statuses === persistedFilters.statuses
@@ -355,7 +269,7 @@ export function useTableFilters({
       priorities,
       statuses,
     };
-  }, [persistedFilters, canSelectUnknownStatus, unsetPriorityEnabled]);
+  }, [persistedFilters]);
 
   const setAssignees = useCallback(
     (ids: string[]) => {
@@ -532,28 +446,14 @@ export function useTableFilters({
       counts.set(status, (counts.get(status) ?? 0) + 1);
     }
     return counts;
-  }, [items, statusEvidence]);
+  }, [items]);
 
   const priorityCounts = useMemo(() => {
     const counts = new Map<PriorityFacetValue, number>();
     for (const item of items) {
-      // ISS-9444: counted over the SAME population the priority filter decides.
-      // `items` is typed `DocumentRowItem[]` and `applyFilters` passes every
-      // non-document row straight through, so a branch or session reaching here
-      // was counted under a dimension it cannot be narrowed by — and since its
-      // `priority` is absent, under the UNSET value specifically, which per the
-      // artifacts-only ownership ruling (2026-09-11) states that a branch has a
-      // priority and it is unset. LATENT, not shipped: both production callers
-      // reach this through `useProjectFilters`, whose items are
-      // `DocumentRowData[]` mapped to document rows, so no rendered count
-      // changes. The guard is here because the signature admits the case and
-      // the count and the filter must not disagree by construction.
       if (!isDocumentRowItem(item)) {
         continue;
       }
-      // ISS-9665: unset rows are counted under their own facet value rather
-      // than dropped, so the "No priority" option can state how many rows it
-      // would keep — the same promise every other option in this menu makes.
       const priority = item.data.priority ?? PRIORITY_UNSET_VALUE;
       counts.set(priority, (counts.get(priority) ?? 0) + 1);
     }
@@ -621,8 +521,6 @@ export function useTableFilters({
 
   const applyFilters = useCallback(
     (targetItems: DocumentRowItem[]): DocumentRowItem[] => {
-      // Completion is decided per row kind by the registry (DocumentStatus,
-      // GitHubPRState, or terminal harness strings for sessions).
       let visibleItems = filters.hideCompletedItems
         ? targetItems.filter((item) => !isRowItemCompleted(item))
         : targetItems;
@@ -647,25 +545,13 @@ export function useTableFilters({
         ) {
           return false;
         }
-        // Status, priority, and tag filters describe document fields. Branch
-        // rows carry GitHubPRState statuses, session rows carry free-form
-        // harness strings, and neither has a user-set priority or tags — so
-        // these clauses must not exclude non-document rows (a status filter
-        // persisted from the Documents tab would otherwise blank the
-        // Branches tab entirely).
         if (!isDocumentRowItem(item)) {
           return true;
         }
         return matchesDocumentOnlyFilters(item, filters, statusEvidence);
       });
     },
-    [
-      filters,
-      hasCategoryFilters,
-      isCustomRangeValid,
-      favoriteIdSet,
-      statusEvidence,
-    ]
+    [filters, hasCategoryFilters, isCustomRangeValid, favoriteIdSet]
   );
 
   const activeChips = useMemo(() => {
@@ -727,13 +613,6 @@ export function useTableFilters({
   }, [filters]);
 
   return {
-    /**
-     * Whether the `Unknown` status option may be OFFERED. Read from here rather
-     * than re-derived at the facet UI, so the set of values that can be
-     * selected and the set that are applied cannot disagree — a dead option
-     * the user can click with no effect is the failure this prevents.
-     */
-    canSelectUnknownStatus,
     filters,
     setAssignees,
     toggleAssignee,
@@ -754,17 +633,10 @@ export function useTableFilters({
     assigneeCounts,
     statusCounts,
     priorityCounts,
-    clearPersistedFilters,
   };
 }
 
 export type TableFiltersReturn = ReturnType<typeof useTableFilters>;
-
-function storedStatusEvidence(
-  item: DocumentRowItem
-): ArtifactStatusFacetValue | null {
-  return item.kind === "document" ? item.data.status : null;
-}
 
 function projectedDocumentStatusEvidence(
   item: DocumentRowItem
@@ -787,17 +659,25 @@ const persistedDateFilterSchema = z
   .nullable()
   .catch(null);
 
-const tableFiltersPersistenceShape = {
-  assigneeIds: z.array(z.string()).catch(PERSISTENCE_DEFAULT.assigneeIds),
-  assignToMe: z.boolean().catch(PERSISTENCE_DEFAULT.assignToMe),
-  hideCompletedItems: z.boolean().catch(PERSISTENCE_DEFAULT.hideCompletedItems),
-  favoritesOnly: z.boolean().catch(PERSISTENCE_DEFAULT.favoritesOnly),
-  statuses: z.array(z.unknown()).catch(PERSISTENCE_DEFAULT.statuses),
-  priorities: z.array(z.unknown()).catch(PERSISTENCE_DEFAULT.priorities),
-  date: persistedDateFilterSchema,
-  tagIds: z.array(z.string()).catch(PERSISTENCE_DEFAULT.tagIds),
-} satisfies Record<keyof TableFilters, z.ZodTypeAny>;
+const TABLE_FILTERS_FIELD = facetListField<TableFilters>({
+  closed: {
+    priorities: VALID_PRIORITIES,
+    statuses: { has: isArtifactStatusFacetValue },
+  },
+  default: PERSISTENCE_DEFAULT,
+  facets: ["assigneeIds", "statuses", "priorities", "tagIds"],
+  isActive: () => true,
+  rosters: ["assigneeIds", "tagIds"],
+  scalars: readFilterScalars,
+});
 
-const tableFiltersPersistenceSchema = z
-  .object(tableFiltersPersistenceShape)
-  .catch(PERSISTENCE_DEFAULT);
+export const TABLE_FILTERS_REMEMBERED_VIEW = defineRememberedView({
+  fields: {
+    filters: {
+      ...TABLE_FILTERS_FIELD,
+      legacy: { envelope: true, suffix: "" },
+    },
+  },
+  id: "table-filters",
+  keyPrefix: "",
+});

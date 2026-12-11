@@ -12,10 +12,6 @@ import {
 import { z } from "zod";
 import { describeCause } from "./describe-cause";
 
-/**
- * ISS-11966 item 2 (Perrin Upcott, 2026-10-05): the claims `apps/api`'s Vercel
- * OIDC bearer token must carry for `/internal/*`.
- */
 export type InternalOidcConfig = {
   issuer: string;
   audience: string;
@@ -27,7 +23,6 @@ export type InternalOidcConfig = {
 export const InternalOidcVerdict = {
   Verified: "verified",
   Rejected: "rejected",
-  /** The issuer's JWKS could not be fetched, so the token was not judged. */
   Unavailable: "unavailable",
 } as const;
 export type InternalOidcVerdict =
@@ -35,29 +30,19 @@ export type InternalOidcVerdict =
 
 export type InternalOidcVerification =
   | { verdict: typeof InternalOidcVerdict.Verified }
-  /** `reason` is the failed claim's name, or the error code; never the token. */
   | { verdict: typeof InternalOidcVerdict.Rejected; reason: string }
   | { verdict: typeof InternalOidcVerdict.Unavailable };
 
-/** Never throws. */
 export type InternalOidcVerifier = (
   token: string
 ) => Promise<InternalOidcVerification>;
 
 export type InternalOidcVerifierOptions = {
-  /** The `event` of the error logged when the JWKS cannot be fetched. */
   unavailableEvent: string;
   fetch?: FetchImplementation;
   now?: () => number;
 };
 
-/**
- * Reads `${keyPrefix}_ISSUER`, `_AUDIENCE`, `_OWNER_ID`, `_PROJECT_ID` and
- * `_ENVIRONMENT`. Every key is required: the bearer is the only credential
- * `/internal/*` accepts (ISS-11966). On ECS (`ECS_CONTAINER_METADATA_URI_V4`,
- * which Fargate injects into every container) a `development` environment is
- * refused, so a token minted for a laptop is never accepted there.
- */
 export function internalOidcConfigFromEnv(
   env: Readonly<Record<string, unknown>>,
   keyPrefix: string
@@ -70,16 +55,6 @@ export function internalOidcConfigFromEnv(
   ).safeParse(env);
 }
 
-/**
- * Verifies against the issuer's JWKS. jose caches the one key set, refetching
- * it once it is 10 minutes old, or for an unknown `kid` at most every 30 s. A
- * failed fetch is tried {@link JWKS_FETCH_ATTEMPTS} times in all, then the
- * token is not accepted: the answer is `unavailable`. For
- * {@link JWKS_OUTAGE_COOLDOWN_MS} after that, a verification that needs a
- * fetch fails without one and without another log. A token the cached key set
- * can verify still verifies until that set is 10 minutes old; from then on
- * jose must refetch it first, so the outage fails every token closed.
- */
 export function createInternalOidcVerifier(
   config: InternalOidcConfig,
   options: InternalOidcVerifierOptions
@@ -120,7 +95,7 @@ export function createInternalOidcVerifier(
         if (!(error instanceof JwksUnavailableError)) {
           return {
             verdict: InternalOidcVerdict.Rejected,
-            reason: reasonOf(error),
+            reason: rejectionReasonOf(error),
           };
         }
         unavailable = error;
@@ -145,7 +120,6 @@ class JwksUnavailableError extends Error {
   }
 }
 
-/** A key set that was fetched but holds no key for this token is the token's fault. */
 function isKeyMismatch(error: unknown): boolean {
   return (
     error instanceof errors.JWKSNoMatchingKey ||
@@ -153,14 +127,13 @@ function isKeyMismatch(error: unknown): boolean {
   );
 }
 
-function reasonOf(error: unknown): string {
+export function rejectionReasonOf(error: unknown): string {
   return error instanceof errors.JWTClaimValidationFailed ||
     error instanceof errors.JWTExpired
     ? error.claim
     : describeCause(error);
 }
 
-/** Vercel's own claims, which jose does not check. */
 function mismatchedVercelClaim(
   payload: JWTPayload,
   config: InternalOidcConfig
@@ -188,7 +161,6 @@ const DEVELOPMENT_ENVIRONMENT = "development";
 const requiredString = (key: string) =>
   z.string({ error: `${key} is required and must not be blank` });
 
-/** One template for every prefix, so each service's issue messages name its own keys. */
 function configSchemas(keyPrefix: string) {
   const keys = {
     issuer: `${keyPrefix}_ISSUER`,
@@ -240,13 +212,10 @@ function configSchemas(keyPrefix: string) {
   };
 }
 
-/** Vercel's discovery documents publish `jwks_uri` as the issuer plus this. */
 const JWKS_PATH = "/.well-known/jwks";
 const VERCEL_OIDC_ALGORITHM = "RS256";
 const CLOCK_TOLERANCE_SECONDS = 5;
 
-/** Both attempts fit inside the caller's 2 s timeout (`REALTIME_INTERNAL_CALL_TIMEOUT_MS`). */
 export const JWKS_FETCH_ATTEMPTS = 2;
-/** Matches jose's own pause between refetches for an unknown `kid`. */
 export const JWKS_OUTAGE_COOLDOWN_MS = 30_000;
 const JWKS_FETCH_TIMEOUT_MS = 750;

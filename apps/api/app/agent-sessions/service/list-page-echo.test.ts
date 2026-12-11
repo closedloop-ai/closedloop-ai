@@ -5,6 +5,7 @@ import {
   DEFAULT_LIST_PAGE_ECHO,
   installDb,
 } from "@/__tests__/support/agent-sessions/service.test-harness";
+import { readSessionListOffsetPageMock } from "@/__tests__/support/agent-sessions/service.test-mocks";
 import { agentSessionsService } from "../service";
 
 vi.mock("@repo/database", async () => {
@@ -14,23 +15,19 @@ vi.mock("@repo/database", async () => {
   return databaseModuleMock();
 });
 
+vi.mock("./session-list-compiled-read", async () => {
+  const { compiledSessionListReadModuleMock } = await import(
+    "@/__tests__/support/agent-sessions/service.test-mocks"
+  );
+  return compiledSessionListReadModuleMock();
+});
+
 vi.mock("@repo/observability/telemetry/metrics", async () => {
   const { telemetryModuleMock } = await import(
     "@/__tests__/support/agent-sessions/service.test-mocks"
   );
   return telemetryModuleMock();
 });
-
-/**
- * ISS-9555 slice 2: the Sessions list response says which page it served.
- *
- * Before this, the only server input to the displayed page position was `total`,
- * so every host re-derived the position from its own request and nothing could
- * contradict a footer naming a page the rows were not from. The read now states
- * the position it answered at, and states ONLY that: an offset past the
- * population still comes back empty at that offset rather than being moved onto
- * another page.
- */
 
 const ORG_ID = "019f0fcb-8336-7c4d-9f64-528fb9520c32";
 
@@ -68,20 +65,17 @@ describe("agentSessionsService.findSessions page echo (ISS-9555)", () => {
   });
 
   it("answers an out-of-range offset empty AT that offset, in one read", async () => {
-    const sessionDetail = installPage({ rows: [], total: 25 });
+    installPage({ rows: [], total: 25 });
 
     const response = await findSessionsAt({ offset: 120, limit: 10 });
 
-    // The published behaviour is unchanged: an overshoot is REPORTED, never
-    // relocated. Serving the last page here would answer a question the caller
-    // did not ask, and would cost a second full read of the same population
-    // — on the cost-sorted and display-sorted paths, a second whole-population
-    // keyset walk — to do it.
     expect(response.items).toEqual([]);
     expect(response.total).toBe(25);
     expect(response.pageInfo?.offset).toBe(120);
-    expect(sessionDetail.findMany.mock.calls.length).toBe(1);
-    const [args] = sessionDetail.findMany.mock.calls[0] ?? [];
-    expect((args as { skip: number }).skip).toBe(120);
+    expect(readSessionListOffsetPageMock).toHaveBeenCalledTimes(1);
+    expect(readSessionListOffsetPageMock.mock.calls[0]?.[1]).toEqual({
+      offset: 120,
+      limit: 10,
+    });
   });
 });

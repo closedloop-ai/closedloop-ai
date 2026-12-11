@@ -122,7 +122,6 @@ describe("in-memory rate limiter", () => {
     consumeInMemoryRateLimit(req, "authorize");
     expect(consumeInMemoryRateLimit(req, "authorize").limited).toBe(true);
 
-    // Simulate window expiry by backdating the entry
     const entry = inMemoryRateLimits.get("authorize:10.0.0.1");
     expect(entry).toBeDefined();
     entry!.windowStartMs -= 61_000;
@@ -156,13 +155,6 @@ describe("in-memory rate limiter", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// getClientAddress — via consumeInMemoryRateLimit (L1129/1130/1135/1139)
-//
-// MCP_TRUST_PROXY and INTERNAL_ENDPOINT_ALLOWLIST are module-level constants
-// so each env variant needs vi.resetModules() + a fresh dynamic import.
-// ---------------------------------------------------------------------------
-
 describe("getClientAddress via consumeInMemoryRateLimit", {
   concurrent: false,
 }, () => {
@@ -178,7 +170,6 @@ describe("getClientAddress via consumeInMemoryRateLimit", {
   });
 
   it("ignores x-forwarded-for and uses socket.remoteAddress when TRUST_PROXY is not set", async () => {
-    // MCP_TRUST_PROXY not set → TRUST_PROXY = false → x-forwarded-for is skipped.
     const mod = await import("../index.js");
     const { consumeInMemoryRateLimit: fn, inMemoryRateLimits: map } =
       mod.__testables;
@@ -192,7 +183,6 @@ describe("getClientAddress via consumeInMemoryRateLimit", {
     } as unknown as import("node:http").IncomingMessage;
 
     fn(req, "token");
-    // x-forwarded-for is NOT trusted → address is socket.remoteAddress.
     expect(map.has("token:10.0.0.5")).toBe(true);
     expect(map.has("token:9.9.9.9")).toBe(false);
   });
@@ -217,7 +207,6 @@ describe("getClientAddress via consumeInMemoryRateLimit", {
   });
 
   it("falls back to socket.remoteAddress when x-forwarded-for is whitespace with TRUST_PROXY=1", async () => {
-    // forwarded.trim().length === 0 → condition false → falls through to socket.
     process.env.MCP_TRUST_PROXY = "1";
     const mod = await import("../index.js");
     const { consumeInMemoryRateLimit: fn, inMemoryRateLimits: map } =
@@ -250,12 +239,10 @@ describe("getClientAddress via consumeInMemoryRateLimit", {
     } as unknown as import("node:http").IncomingMessage;
 
     fn(req, "token");
-    // Only the leftmost (client-supplied) IP is trusted.
     expect(map.has("token:1.2.3.4")).toBe(true);
   });
 
   it("uses 'unknown' when socket.remoteAddress is absent", async () => {
-    // socket?.remoteAddress → undefined ?? "unknown" → L1139 branch.
     const mod = await import("../index.js");
     const { consumeInMemoryRateLimit: fn, inMemoryRateLimits: map } =
       mod.__testables;

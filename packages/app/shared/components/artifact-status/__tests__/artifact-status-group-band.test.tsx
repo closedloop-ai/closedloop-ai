@@ -51,7 +51,6 @@ describe("presentArtifactStatusBand", () => {
       )
     );
     expect(renderIcon(presented.icon)).toContain("<svg");
-    // The band word stays at the option scale; the lane mark would enlarge it.
     expect(renderIcon(presented.icon)).not.toContain("text-sm");
   });
 });

@@ -1,35 +1,3 @@
-/**
- * @file billing-mode-heal-scan.test.ts
- * @description ISS-5259 review follow-up. Pins the ONE property the behavioural
- * suite structurally cannot see: that the billing-mode heal's per-chunk read
- * plans as an index RANGE once it carries a keyset bound, not as a full index
- * scan.
- *
- * Why this needs its own, mechanical test: `billing-mode-heal.test.ts` proves
- * the SEMANTIC keyset property (a row re-opened behind the bound is not healed
- * again), and that assertion is green under a correct keyset AND under a broken
- * one. It is bookkeeping, not planning. SQLite decides the plan at PREPARE time,
- * before any parameter binds, so a keyset written as `($n IS NULL OR id > $n)`
- * — the shipped form of the first ISS-5259 revision — references no column the
- * planner can range over, degrades to a residual filter, and plans IDENTICALLY
- * to having no keyset at all. Every behavioural test stayed green while the
- * O(N^2) full-index restart the keyset exists to remove was still there.
- * `EXPLAIN QUERY PLAN` is the only honest witness.
- *
- * The statement under test is the production builder's own output — not a
- * paraphrase — so a future edit that reintroduces a non-sargable form fails
- * here.
- *
- * marisolashgrove review (ISS-12439): `billingModeHealChunkSelectSql`'s
- * `INDEXED BY sqlite_autoindex_sessions_1` is a hard dependency on that
- * SQLite-generated name, which holds only because `0001_init` declares `id` as
- * the PRIMARY KEY with no UNIQUE constraint declared ahead of it. `INDEXED BY`
- * a missing index is a PREPARE error, not a fallback — a future migration that
- * rebuilds `sessions` with a different constraint order would throw on every
- * heal chunk, on a user's machine, rather than failing a build. The test below
- * asserts the index exists by that exact name in a freshly migrated schema, so
- * a rebuild that shifts it fails HERE in CI instead.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -45,9 +13,7 @@ const KEYSET_BOUND = "s-a";
 const CHUNK_SIZE = 25;
 const HARNESS = "copilot";
 
-/** `SEARCH … (id>?)` — the planner is using `id` as a range constraint. */
 const ID_RANGE_SEARCH_RE = /SEARCH .*\(id>\?\)/;
-/** `SCAN …` — the planner is walking the whole index and filtering. */
 const FULL_SCAN_RE = /\bSCAN\b/;
 
 async function explain(
@@ -86,10 +52,6 @@ test("ISS-5259: the bounded chunk read plans as an id range, not a full scan", a
       `chunk 1+ must not fall back to a full scan, got: ${boundedPlan}`
     );
 
-    // The contrast that makes the assertion above non-vacuous: chunk 0 carries
-    // no bound and legitimately scans, so `SEARCH` is genuinely earned by the
-    // keyset term rather than by anything else in the predicate. This is also
-    // the exact plan the broken `($n IS NULL OR id > $n)` form produced.
     const unboundedPlan = await explain(
       db,
       billingModeHealChunkSelectSql(false),

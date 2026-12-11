@@ -73,11 +73,9 @@ describe("Project-list mixed priority routing", () => {
     );
     expect(patch).toHaveBeenCalledWith("/branches/branch-1", {
       priority: Priority.High,
-      surface: ArtifactStatusEditSurface.Bulk,
     });
     expect(patch).toHaveBeenCalledWith("/agent-sessions/session-1", {
       priority: Priority.High,
-      surface: ArtifactStatusEditSurface.Bulk,
     });
     expect(patch).not.toHaveBeenCalledWith(
       "/deployments/deployment-1",

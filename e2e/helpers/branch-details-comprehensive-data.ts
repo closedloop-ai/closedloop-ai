@@ -71,11 +71,6 @@ The historical PR keeps its **own selected description**.
 
 <!-- ${PR_BODY_AUTOMATION_MARKER} -->`;
 export const BRANCH_OWNER = "Ada Lovelace";
-/**
- * The project this branch is filed into. Exported so every reader of it — the
- * top-level `projectName` field and the canonical projection's identity, both
- * set from this pair below — names the same project (ISS-12453).
- */
 export const PROJECT_ID = "project-4473";
 export const PROJECT_NAME = "Comprehensive Branch Delivery";
 export const BASE_SHA = "a".repeat(40);
@@ -110,8 +105,6 @@ export function detailFor(prNumber: number): BranchPageDetail {
     ],
     dataState: BranchDataState.Ready,
     deletions: variant.deletions,
-    // Preserve the raw replicated compatibility total while the canonical
-    // attributed total drives every Branches cost display.
     estimatedCostUsd: 48,
     attributedCostUsd: 24,
     filesChanged: variant.filesChanged,
@@ -135,8 +128,6 @@ export function detailFor(prNumber: number): BranchPageDetail {
     prState: selected.state,
     prTitle: selected.title,
     prUrl: selected.url,
-    // This complete fixture knows the priority is unset; omission would model
-    // an older source that cannot report it and legitimately hides its row.
     priority: null,
     repoFullName: REPOSITORY,
     reviewDecision: selected.reviewDecision,
@@ -232,21 +223,18 @@ export function detailFor(prNumber: number): BranchPageDetail {
   };
 }
 
-/** Complete collection with zero artifacts while selected PR evidence remains. */
 export function completeEmptyLinkedArtifactsDetailFor(
   prNumber: number
 ): BranchPageDetail {
   return withCompleteEmptyLinkedArtifacts(detailFor(prNumber));
 }
 
-/** Unavailable collection with zero artifacts while selected PR evidence remains. */
 export function unavailableEmptyLinkedArtifactsDetailFor(
   prNumber: number
 ): BranchPageDetail {
   return withUnavailableEmptyLinkedArtifacts(detailFor(prNumber));
 }
 
-/** Projects complete-empty linked-artifact evidence without changing PR data. */
 export function withCompleteEmptyLinkedArtifacts(
   detail: BranchPageDetail
 ): BranchPageDetail {
@@ -260,7 +248,6 @@ export function withCompleteEmptyLinkedArtifacts(
   };
 }
 
-/** Projects unavailable empty linked-artifact evidence without changing PR data. */
 export function withUnavailableEmptyLinkedArtifacts(
   detail: BranchPageDetail
 ): BranchPageDetail {
@@ -274,7 +261,6 @@ export function withUnavailableEmptyLinkedArtifacts(
   };
 }
 
-/** Loaded-detail fixture with one priced Session whose timing cannot form a bar. */
 export function timingIncompleteDetailFor(prNumber: number): BranchPageDetail {
   const detail = detailFor(prNumber);
   return {
@@ -287,7 +273,6 @@ export function timingIncompleteDetailFor(prNumber: number): BranchPageDetail {
   };
 }
 
-/** Detail fixture whose rendered Session bars share a column with dense trace events. */
 export function denseTimelineDetailFor(prNumber: number): BranchPageDetail {
   const detail = detailFor(prNumber);
   const sessionStartMs = Date.parse("2026-08-01T10:00:00.000Z");

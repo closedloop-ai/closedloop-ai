@@ -20,13 +20,6 @@ export type TypecheckProjectResult = {
   readonly elapsedMs: number;
 };
 
-/**
- * Run an inventory of tsc projects and resolve to the aggregate exit code:
- * 0 only when every project passed, 1 otherwise (including an empty inventory).
- *
- * `spawnProject` defaults to the real `tsc` spawn. It is injectable so a guard
- * can observe which entries reach the spawn boundary without compiling them.
- */
 export function runTypecheckPasses(options: {
   readonly projects: readonly TypecheckProject[];
   readonly concurrency: number;

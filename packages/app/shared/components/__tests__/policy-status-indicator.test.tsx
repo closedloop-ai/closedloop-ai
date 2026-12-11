@@ -8,10 +8,6 @@ import {
   PolicyStatusIndicator,
 } from "../policy-status-indicator";
 
-/**
- * ISS-12526. Labels here are test fixtures, not product copy: the component
- * takes every string from its host.
- */
 const FIXTURE_LABELS: Record<PolicyStatus, string> = {
   [POLICY_STATUS.ACTIVE]: "fixture-active",
   [POLICY_STATUS.PENDING]: "fixture-pending",
@@ -40,7 +36,6 @@ function renderState(status: PolicyStatus, onRetry = vi.fn()) {
     : render(<PolicyStatusIndicator label={label} status={status} />);
 }
 
-/** The class list the shared ToneBadge renders for a tone, as the oracle. */
 function toneBadgeClassName(tone: Tone): string {
   const { container, unmount } = render(
     <ToneBadge label="oracle" tone={tone} />
@@ -61,8 +56,6 @@ describe("PolicyStatusIndicator", () => {
       const indicator = screen.getByTestId("policy-status-indicator");
       expect(indicator).toHaveAttribute("data-state", status);
       const badge = screen.getByRole("status");
-      // The pill IS the shared ToneBadge: the design-system Badge slot, with
-      // exactly the classes ToneBadge renders for this state's tone.
       expect(badge).toHaveAttribute("data-slot", "badge");
       expect(badge.className).toBe(expectedClassName);
       unmount();
@@ -72,8 +65,6 @@ describe("PolicyStatusIndicator", () => {
   it("pulses the badge's state dot on pending only", () => {
     for (const status of ALL_STATES) {
       const { unmount } = renderState(status);
-      // The pulse lives on the dot, not the pill, so the class oracle above
-      // cannot see it: assert the dot itself.
       const dot = screen
         .getByRole("status")
         .querySelector('[aria-hidden="true"]');
@@ -89,7 +80,6 @@ describe("PolicyStatusIndicator", () => {
     for (const status of ALL_STATES) {
       const label = FIXTURE_LABELS[status];
       const { unmount } = renderState(status);
-      // Accessible name and visible text both carry the state.
       const badge = screen.getByRole("status", { name: label });
       expect(badge).toHaveTextContent(label);
       unmount();

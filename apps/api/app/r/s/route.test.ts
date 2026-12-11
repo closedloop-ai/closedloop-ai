@@ -28,8 +28,6 @@ import {
   desktopReplayInstallRequestBudget,
 } from "./service";
 
-// Literals, not the handler's constants: the deployments this route answers
-// on, and PostHog's own capture endpoint, are the contracts under test.
 const PROD_DD_ENV = "prod";
 const PROD_HOST = "api.closedloop.ai";
 const POSTHOG_HOST = "https://posthog.example.test";
@@ -563,10 +561,6 @@ describe("POST /r/s (ISS-11946 desktop replay ingress)", () => {
   });
 });
 
-/**
- * A desktop access token as `apps/api` mints one. `secret` signs it under a
- * key the deployment does not hold, which is a forgery to the verifier.
- */
 async function desktopAccessToken(
   options: { secret?: string; issuedAt?: number; expiresAt?: number } = {}
 ): Promise<string> {
@@ -661,7 +655,6 @@ function snapshotEvent(
   };
 }
 
-/** An uncompressed batch padded to `bytes` on the wire. */
 function paddedBody(distinctId: string, bytes: number): Buffer {
   const batch = snapshotBatch(distinctId);
   batch[0].properties.padding = "";

@@ -1,9 +1,15 @@
 import pg from "pg";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { applyUpdate, Doc, encodeStateAsUpdate } from "yjs";
+import { HEALTH_PROBE_TIMEOUT_MS } from "../http/health-probe";
 import {
+  DELETED_DOCUMENT_TTL_SECONDS,
   deleteDocumentState,
+  documentStateExists,
+  isDocumentDeleted,
+  isDocumentDeletedBounded,
   loadDocumentState,
+  loadDocumentStateUnlessDeleted,
   saveDocumentState,
 } from "../storage/document-state";
 
@@ -11,6 +17,9 @@ const NAME = "doc:org_1:01a1";
 const INSERT_PREFIX = "INSERT INTO document_state";
 const LOCK_SQL = "SELECT state FROM document_state WHERE name = $1 FOR UPDATE";
 const UPDATE_PREFIX = "UPDATE document_state";
+const NAME_LOCK_SQL =
+  "SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))";
+const TOMBSTONE_PREFIX = "SELECT 1 FROM deleted_document";
 const DELETED_TEXT = "secret";
 
 type Call = { text: string; values?: unknown[] };
@@ -20,7 +29,6 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** A pool whose client and pool queries answer from `reply`, recording every statement. */
 function stubbedPool(reply: (call: Call) => Reply) {
   const calls: Call[] = [];
   const answer = (text: unknown, values?: unknown) => {
@@ -69,6 +77,12 @@ function statements(calls: Call[]): string[] {
     }
     if (text.startsWith(UPDATE_PREFIX)) {
       return "UPDATE";
+    }
+    if (text === NAME_LOCK_SQL) {
+      return "NAME_LOCK";
+    }
+    if (text.startsWith(TOMBSTONE_PREFIX)) {
+      return "TOMBSTONE";
     }
     return text;
   });
@@ -126,7 +140,7 @@ describe("deleteDocumentState", () => {
 });
 
 describe("saveDocumentState", () => {
-  it("inserts a first save and commits without locking", async () => {
+  it("inserts a first save under the name's lock after the tombstone check, and commits without locking the row", async () => {
     const update = textState("hello");
     const { pool, calls, release } = stubbedPool(({ text }) =>
       text.startsWith(INSERT_PREFIX) ? { rowCount: 1 } : {}
@@ -134,8 +148,32 @@ describe("saveDocumentState", () => {
 
     await saveDocumentState(pool, NAME, update);
 
-    expect(statements(calls)).toEqual(["BEGIN", "INSERT", "COMMIT"]);
-    expect(calls[1]?.values).toEqual([NAME, Buffer.from(update)]);
+    expect(statements(calls)).toEqual([
+      "BEGIN",
+      "NAME_LOCK",
+      "TOMBSTONE",
+      "INSERT",
+      "COMMIT",
+    ]);
+    expect(calls[1]?.values).toEqual([NAME]);
+    expect(calls[2]?.values).toEqual([NAME, DELETED_DOCUMENT_TTL_SECONDS]);
+    expect(calls[3]?.values).toEqual([NAME, Buffer.from(update)]);
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  it("writes nothing for a name deleted within the token lifetime, and commits", async () => {
+    const { pool, calls, release } = stubbedPool(({ text }) =>
+      text.startsWith(TOMBSTONE_PREFIX) ? { rowCount: 1 } : {}
+    );
+
+    await saveDocumentState(pool, NAME, textState("late"));
+
+    expect(statements(calls)).toEqual([
+      "BEGIN",
+      "NAME_LOCK",
+      "TOMBSTONE",
+      "COMMIT",
+    ]);
     expect(release).toHaveBeenCalledTimes(1);
   });
 
@@ -153,13 +191,15 @@ describe("saveDocumentState", () => {
 
     expect(statements(calls)).toEqual([
       "BEGIN",
+      "NAME_LOCK",
+      "TOMBSTONE",
       "INSERT",
       "LOCK",
       "UPDATE",
       "COMMIT",
     ]);
-    expect(calls[2]?.values).toEqual([NAME]);
-    const write = calls[3]?.values;
+    expect(calls[4]?.values).toEqual([NAME]);
+    const write = calls[5]?.values;
     expect(write?.[0]).toBe(NAME);
     const mergedText = readText(new Uint8Array(write?.[1] as Buffer));
     expect(mergedText).toContain("stored");
@@ -180,8 +220,8 @@ describe("saveDocumentState", () => {
     await saveDocumentState(pool, NAME, update);
 
     expect(stored.includes(Buffer.from(DELETED_TEXT))).toBe(true);
-    expect(statements(calls)[3]).toBe("UPDATE");
-    const written = calls[3]?.values?.[1];
+    expect(statements(calls)[5]).toBe("UPDATE");
+    const written = calls[5]?.values?.[1];
     if (!Buffer.isBuffer(written)) {
       throw new Error("the UPDATE carried no state buffer");
     }
@@ -203,6 +243,8 @@ describe("saveDocumentState", () => {
 
     expect(statements(calls)).toEqual([
       "BEGIN",
+      "NAME_LOCK",
+      "TOMBSTONE",
       "INSERT",
       "LOCK",
       "INSERT",
@@ -219,6 +261,8 @@ describe("saveDocumentState", () => {
 
     expect(statements(calls)).toEqual([
       "BEGIN",
+      "NAME_LOCK",
+      "TOMBSTONE",
       "INSERT",
       "LOCK",
       "INSERT",
@@ -245,7 +289,104 @@ describe("saveDocumentState", () => {
     await expect(saveDocumentState(pool, NAME, textState("x"))).rejects.toBe(
       failure
     );
-    expect(statements(calls)).toEqual(["BEGIN", "INSERT", "ROLLBACK"]);
+    expect(statements(calls)).toEqual([
+      "BEGIN",
+      "NAME_LOCK",
+      "TOMBSTONE",
+      "INSERT",
+      "ROLLBACK",
+    ]);
     expect(release).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("documentStateExists", () => {
+  it.each([
+    { rowCount: 1, expected: true },
+    { rowCount: 0, expected: false },
+    { rowCount: null, expected: false },
+  ])(
+    "is $expected when the driver reports rowCount $rowCount",
+    async ({ rowCount, expected }) => {
+      const { pool, calls } = stubbedPool(() => ({ rowCount }));
+
+      await expect(documentStateExists(pool, NAME)).resolves.toBe(expected);
+      expect(calls).toEqual([
+        {
+          text: "SELECT 1 FROM document_state WHERE name = $1 LIMIT 1",
+          values: [NAME],
+        },
+      ]);
+    }
+  );
+});
+
+describe("loadDocumentStateUnlessDeleted", () => {
+  it("returns the stored state as a Uint8Array, asking with the name and the tombstone TTL", async () => {
+    const { pool, calls } = stubbedPool(() => ({
+      rows: [{ state: Buffer.from([4, 5, 6]) }],
+    }));
+
+    const state = await loadDocumentStateUnlessDeleted(pool, NAME);
+
+    expect(state).toBeInstanceOf(Uint8Array);
+    expect(Array.from(state ?? [])).toEqual([4, 5, 6]);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.values).toEqual([NAME, DELETED_DOCUMENT_TTL_SECONDS]);
+  });
+
+  it("returns null when the query finds no row, as for a never-stored or tombstoned name", async () => {
+    const { pool } = stubbedPool(() => ({ rows: [] }));
+
+    await expect(
+      loadDocumentStateUnlessDeleted(pool, NAME)
+    ).resolves.toBeNull();
+  });
+});
+
+describe("isDocumentDeleted", () => {
+  it.each([
+    { rowCount: 1, expected: true },
+    { rowCount: 0, expected: false },
+    { rowCount: null, expected: false },
+  ])(
+    "is $expected when the driver reports rowCount $rowCount",
+    async ({ rowCount, expected }) => {
+      const { pool, calls } = stubbedPool(() => ({ rowCount }));
+
+      await expect(isDocumentDeleted(pool, NAME)).resolves.toBe(expected);
+      expect(calls).toHaveLength(1);
+      expect(calls[0]?.values).toEqual([NAME, DELETED_DOCUMENT_TTL_SECONDS]);
+    }
+  );
+});
+
+describe("isDocumentDeletedBounded", () => {
+  it.each([
+    { rowCount: 1, expected: true },
+    { rowCount: 0, expected: false },
+    { rowCount: null, expected: false },
+  ])(
+    "is $expected when the driver reports rowCount $rowCount",
+    async ({ rowCount, expected }) => {
+      const { pool } = stubbedPool(() => ({ rowCount }));
+
+      await expect(isDocumentDeletedBounded(pool, NAME)).resolves.toBe(
+        expected
+      );
+    }
+  );
+
+  it("queries the tombstone with the name, the TTL and the health probe's query timeout", async () => {
+    const { pool } = stubbedPool(() => ({ rowCount: 0 }));
+    const query = vi.spyOn(pool, "query");
+
+    await isDocumentDeletedBounded(pool, NAME);
+
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(query.mock.calls[0]?.[0]).toMatchObject({
+      values: [NAME, DELETED_DOCUMENT_TTL_SECONDS],
+      query_timeout: HEALTH_PROBE_TIMEOUT_MS,
+    });
   });
 });

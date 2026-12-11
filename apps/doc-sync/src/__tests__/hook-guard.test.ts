@@ -1,6 +1,7 @@
 import { IncomingMessage, ServerResponse } from "node:http";
 import { Socket } from "node:net";
 import { PassThrough } from "node:stream";
+import { SkipFurtherHooksError } from "@hocuspocus/common";
 import { Database } from "@hocuspocus/extension-database";
 import type { Extension, HookName } from "@hocuspocus/server";
 import { log } from "@repo/observability/log";
@@ -41,7 +42,6 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** Calls a guarded hook with a payload of the test's own shape. */
 function callHook(
   extension: Extension,
   name: HookName,
@@ -142,6 +142,19 @@ describe("guardExtension", () => {
     expect(metricSamples(info)).toEqual([]);
   });
 
+  it("passes the Redis bus's SkipFurtherHooksError through a Propagate hook unlogged and uncounted (ISS-13642)", async () => {
+    const skip = new SkipFurtherHooksError("Another instance is storing");
+
+    await expect(
+      callHook(throwing("onStoreDocument", skip), "onStoreDocument", {
+        documentName: DOCUMENT,
+      })
+    ).rejects.toBe(skip);
+
+    expect(error).not.toHaveBeenCalled();
+    expect(metricSamples(info)).toEqual([]);
+  });
+
   it("logs an error carrying a reason on a Contain hook: only Propagate hooks refuse", async () => {
     const refusal = new DocSyncAuthError(RealtimeErrorCode.Unauthorized);
 
@@ -216,6 +229,33 @@ describe("guardExtension", () => {
 
     expect(destroy).toHaveBeenCalledTimes(1);
     expect(response.statusCode).toBe(200);
+  });
+
+  it("leaves an onRequest response that was already ended alone", async () => {
+    const response = new ServerResponse(new IncomingMessage(new Socket()));
+    response.writeHead(204);
+    response.end();
+    const writeHead = vi.spyOn(response, "writeHead");
+    const destroy = vi.spyOn(response, "destroy");
+
+    await expect(
+      callHook(throwing("onRequest", new Error(SENTINEL)), "onRequest", {
+        response,
+      })
+    ).rejects.toBeUndefined();
+
+    expect(writeHead).not.toHaveBeenCalled();
+    expect(destroy).not.toHaveBeenCalled();
+    expect(response.statusCode).toBe(204);
+    expect(hookFailures()).toHaveLength(1);
+  });
+
+  it("logs and rejects with no value a throwing onRequest whose payload carries no response or socket", async () => {
+    await expect(
+      callHook(throwing("onRequest", new Error(SENTINEL)), "onRequest", {})
+    ).rejects.toBeUndefined();
+
+    expect(hookFailures()).toHaveLength(1);
   });
 
   it("answers a throwing onUpgrade with a 500 line on the socket and rejects with no value", async () => {

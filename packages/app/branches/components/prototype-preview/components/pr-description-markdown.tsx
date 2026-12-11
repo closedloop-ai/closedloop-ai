@@ -1,5 +1,6 @@
 "use client";
 
+import { EXTERNAL_HTTP_HREF } from "@repo/app/branches/lib/github-comment-html";
 import { MarkdownContent } from "@repo/design-system/components/ui/primitives/markdown-content";
 import { ImageIcon } from "lucide-react";
 import {
@@ -10,19 +11,7 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react";
-import remarkBreaks from "remark-breaks";
-
-const EXTERNAL_HTTP_HREF = /^https?:\/\//i;
-const HTML_IMAGE_SEQUENCE_REGEX = /^(?:\s*<img\b[^>]*>\s*)+$/i;
-const HTML_IMAGE_TAG_REGEX = /<img\b[^>]*>/gi;
-const HTML_IMAGE_SRC_REGEX =
-  /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i;
-const HTML_IMAGE_ALT_REGEX =
-  /\balt\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i;
-const PR_DESCRIPTION_REMARK_PLUGINS = [
-  remarkBreaks,
-  remarkPrDescriptionHtmlImages,
-];
+import { PR_DESCRIPTION_REMARK_PLUGINS } from "../../pr-description-html-images";
 
 function DescriptionHeading4({ children }: ComponentPropsWithoutRef<"h4">) {
   return <h4 className="mt-3 mb-1.5 font-semibold text-sm">{children}</h4>;
@@ -113,9 +102,6 @@ const PR_DESCRIPTION_MARKDOWN_COMPONENTS = {
   input: DescriptionTaskCheckbox,
 };
 
-/**
- * Renders a mock PR description with production-equivalent safe GitHub Markdown.
- */
 export function PrDescriptionMarkdown({
   text,
   className,
@@ -130,58 +116,6 @@ export function PrDescriptionMarkdown({
     />
   );
 }
-
-function remarkPrDescriptionHtmlImages() {
-  return (tree: MarkdownAstNode) => replaceHtmlImages(tree);
-}
-
-function replaceHtmlImages(node: MarkdownAstNode): void {
-  if (!node.children) {
-    return;
-  }
-  node.children = node.children.flatMap((child) => {
-    if (
-      child.type === "html" &&
-      child.value &&
-      HTML_IMAGE_SEQUENCE_REGEX.test(child.value)
-    ) {
-      return (child.value.match(HTML_IMAGE_TAG_REGEX) ?? []).map(
-        htmlImageToMarkdownNode
-      );
-    }
-    replaceHtmlImages(child);
-    return [child];
-  });
-}
-
-function htmlImageToMarkdownNode(tag: string): MarkdownAstNode {
-  const href = getHtmlAttribute(tag, HTML_IMAGE_SRC_REGEX);
-  const alt = getHtmlAttribute(tag, HTML_IMAGE_ALT_REGEX)?.trim();
-  if (!(href && EXTERNAL_HTTP_HREF.test(href))) {
-    return {
-      type: "text",
-      value: alt ? `Image omitted: ${alt}` : "Image omitted",
-    };
-  }
-  return {
-    type: "image",
-    url: href,
-    alt: alt || "Open image",
-  };
-}
-
-function getHtmlAttribute(tag: string, pattern: RegExp): string | undefined {
-  const match = pattern.exec(tag);
-  return match?.[1] ?? match?.[2] ?? match?.[3];
-}
-
-type MarkdownAstNode = {
-  type: string;
-  value?: string;
-  url?: string;
-  alt?: string;
-  children?: MarkdownAstNode[];
-};
 
 function containsDescriptionImage(children: ReactNode): boolean {
   return Children.toArray(children).some((child) => {

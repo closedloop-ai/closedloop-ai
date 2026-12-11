@@ -16,7 +16,6 @@ import {
 } from "@repo/api/src/types/search-query";
 import { type BranchRow, RENDER_MISSING, shortRepoName } from "./branch-row";
 
-/** Sortable scalar columns in the approved Branches table. */
 export const BranchSortKey = BranchListSortKey;
 export type BranchSortKey = (typeof BranchSortKey)[keyof typeof BranchSortKey];
 
@@ -25,16 +24,6 @@ export type BranchSortDir = (typeof BranchSortDir)[keyof typeof BranchSortDir];
 
 type SortValue = string | number | { repo: string; number: number } | null;
 
-/**
- * Sort populated values in the requested direction, always place unavailable
- * values last, and finish with the canonical Branch identity.
- *
- * ISS-9437: `ordering` is the resolved status ordering, and BOTH arms take it.
- * The legacy arm below is unreachable in production (`branch-page-state.ts`
- * always passes `approved: true`), but leaving it reading the module-level rank
- * directly would leave a third reference to the very thing the resolved shape
- * exists to replace. Omitted means today's ordering exactly.
- */
 export function sortBranchRows(
   rows: BranchRow[],
   key: BranchSortKey,
@@ -104,15 +93,6 @@ function legacySortValue(
     case BranchSortKey.Owner:
       return row.owner;
     case BranchSortKey.Status:
-      // ISS-9666: the semantic rank, never the display label. Sorting on the
-      // label made row order a function of presentation strings, so renaming
-      // "Changes requested" reordered the table.
-      //
-      // ISS-9437: this arm negates its comparison wholesale and has no
-      // unavailable-value handling at all, so an unranked status is parked at
-      // the END of the order rather than expressed as `null`. Under the default
-      // ordering that is the pre-existing rank exactly, which is what this
-      // unreachable path is required to keep doing.
       return ordering.rank(row.status) ?? ordering.order.length;
     case BranchSortKey.Changes:
       return (row.additions ?? 0) + (row.deletions ?? 0);
@@ -123,11 +103,6 @@ function legacySortValue(
       return Number.isNaN(occurredAt) ? Number.NEGATIVE_INFINITY : occurredAt;
     }
     case BranchSortKey.Priority:
-      // ISS-10332: the wire ordinal (low→high), the same one the cloud sort
-      // compares. This arm parks an unset value past every ranked one, the way
-      // it parks an unranked status — and a member this build has no ordinal
-      // for lands in the same slot, since `priorityOrdinal` misses rather than
-      // handing the comparator `undefined`.
       return row.priority == null
         ? PRIORITY_MEMBER_COUNT
         : (priorityOrdinal(row.priority) ?? PRIORITY_MEMBER_COUNT);
@@ -153,12 +128,6 @@ function sortValue(
         ? null
         : (row.additions ?? 0) + (row.deletions ?? 0);
     case BranchSortKey.Status:
-      // ISS-9666: the semantic rank, never the display label. Sorting on the
-      // label made row order a function of presentation strings, so renaming
-      // "Changes requested" reordered the table.
-      //
-      // ISS-9437: a `null` rank falls through to `compareMissing`, which
-      // resolves before the direction sign — last ascending AND descending.
       return ordering.rank(row.status);
     case BranchSortKey.PullRequest:
       return row.prNumber === null || !row.prRepo
@@ -174,13 +143,6 @@ function sortValue(
     case BranchSortKey.Repo:
       return row.repo === RENDER_MISSING ? null : row.repo;
     case BranchSortKey.Priority:
-      // ISS-10332: the wire ordinal (low→high), the SAME one the cloud sort
-      // compares (`branch-list-dimension-sql.ts`), so a client re-sort and a
-      // server page agree on which end "ascending" is. Unset AND unknown fall
-      // to `compareMissing` — last in both directions — as every other absent
-      // measurement here does; unknown gets there because `priorityOrdinal`
-      // misses on a member this build does not know, where a raw index would
-      // hand `compareAvailable` an `undefined` it string-compares.
       return row.priority == null
         ? null
         : (priorityOrdinal(row.priority) ?? null);
@@ -211,7 +173,6 @@ function compareAvailable(left: SortValue, right: SortValue): number | null {
   );
 }
 
-/** One past the highest ordinal: where the legacy arm parks an unranked priority. */
 const PRIORITY_MEMBER_COUNT = Object.keys(PRIORITY_ORDINAL).length;
 
 function compareMissing(left: SortValue, right: SortValue): number {
@@ -224,17 +185,6 @@ function compareMissing(left: SortValue, right: SortValue): number {
   return 0;
 }
 
-/**
- * The ordering a Branches list falls back to.
- *
- * Here rather than in `useBranchViewState` (ISS-9447 M5) because it now has
- * four readers, two of them schemas: both persisted stores fall back to it when
- * a stored sort value is absent or unusable, the toolbar's "Clear sort"
- * reinstates it, and the default named arrangement is built from it. Spelling it
- * per reader is how two of them would come to disagree about what "default"
- * means — and the list is always ordered by something, so clearing means
- * returning here rather than to an unordered state no store can represent.
- */
 export const DEFAULT_BRANCH_SORT_KEY: BranchSortKey =
   BranchSortKey.LastActivity;
 export const DEFAULT_BRANCH_SORT_DIR: BranchSortDir = BranchSortDir.Desc;

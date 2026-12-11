@@ -1,26 +1,5 @@
-/**
- * ISS-8761 — THE TEST THIS TICKET EXISTS FOR.
- *
- * `runPenseroDeliveryBackfill` shipped complete and with zero production
- * callers. An organization could store a Pensero credential, watch the settings
- * card confirm it, and never receive a single delivery point. Proving the
- * backfill "works" in isolation is what the previous suite already did, and it
- * stayed green through the entire outage — the defect was the missing wiring.
- *
- * So this suite drives the PRODUCTION TRIGGER: the cron route's `GET`, through
- * the real service, the real day planner, the real ledger, the real backfill,
- * the real interaction join, the real matcher and the real store, and asserts
- * that delivery-point rows land in the database. Only the network and KMS are
- * faked. Deleting the route's `sweepPenseroDeliveryBackfill(...)` call fails
- * these tests rather than leaving them green.
- */
-
 import fixture from "@repo/pensero/__tests__/fixtures/pensero-delivery-hazards.fixture.json";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-// ---------------------------------------------------------------------------
-// Hoisted mocks — must precede all imports
-// ---------------------------------------------------------------------------
 
 const { mockFetchDeliverySegment, mockNotifySlack, mockEmitTelemetryMetric } =
   vi.hoisted(() => ({
@@ -48,8 +27,6 @@ vi.mock("@repo/observability/telemetry/metrics", () => ({
   emitTelemetryMetric: mockEmitTelemetryMetric,
 }));
 
-// Only the TRANSPORT is faked. The payload still goes through the real
-// extractor below, so the stub cannot drift from what the client would produce.
 vi.mock("@repo/pensero/delivery-client", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("@repo/pensero/delivery-client")>();
@@ -79,10 +56,6 @@ vi.mock("@/lib/route-utils", () => ({
   scheduleLogFlushAfter: vi.fn(),
 }));
 
-// ---------------------------------------------------------------------------
-// Imports — after mocks
-// ---------------------------------------------------------------------------
-
 import { DeliveryMatchOutcome, withDb } from "@repo/database";
 import { FilterToken } from "@repo/observability/telemetry/filter-tokens";
 import { extractDeliverySegment } from "@repo/pensero/delivery-extractor";
@@ -91,12 +64,10 @@ import { GET } from "@/app/cron/backfill-pensero-delivery/route";
 
 const CRON_SECRET = "test-cron-secret-iss8761";
 
-/** The fixture's own delivery day, so the "today" lane fetches real rows. */
 const TODAY = new Date("2026-08-04T09:00:00.000Z");
 const TODAY_DAY = "2026-08-04";
 
 const ORG = "11111111-1111-4111-8111-111111111111";
-/** A second tenant, colliding on every identity the matcher joins on. */
 const FOREIGN_ORG = "22222222-2222-4222-8222-222222222222";
 
 const ORG_TOKEN = "tk_org_one:sk_org_one";
@@ -129,8 +100,6 @@ const KNOWN_PULL_REQUESTS = [
     branchArtifactId: "art-branch-4228",
     organizationId: ORG,
   },
-  // The SAME repository and number in the other tenant. If the sweep leaked one
-  // org's credential or dropped an org predicate, this row is what surfaces it.
   {
     id: "prd-foreign-4228",
     repositoryFullName: "closedloop-ai/closedloop-ai",
@@ -181,7 +150,6 @@ type CursorRow = {
   recheckCursor: Date | null;
 };
 
-/** The whole fake database, so a test can read what production actually wrote. */
 let deliveryPoints: UpsertedPoint[] = [];
 let ledger: LedgerRow[] = [];
 let cursors: CursorRow[] = [];
@@ -191,14 +159,8 @@ let integrations: {
   baseUrl: string | null;
   teamIdentifiers: string[];
 }[] = [];
-/** Every credential handed to the transport, so leakage is observable. */
 let requestedCredentials: { token: string; day: string }[] = [];
 
-/**
- * Model Prisma, not wishful thinking: a `where` carrying NO `organizationId`
- * returns EVERY tenant's row rather than none, so a dropped predicate fails the
- * cross-tenant assertions for the right reason.
- */
 function inOrg(rowOrganizationId: string, whereOrganizationId?: string) {
   return (
     whereOrganizationId === undefined ||
@@ -273,9 +235,6 @@ function makeFakeDb() {
       },
     },
     penseroBackfillCursor: {
-      // Feeds the least-recently-swept sweep ordering (#6492). Every fixture
-      // here starts with no cursor rows, so every org is "never swept" and the
-      // organizationId tiebreak keeps the order these cases already assert.
       findMany: () =>
         Promise.resolve(
           cursors.map((row) => ({
@@ -297,8 +256,6 @@ function makeFakeDb() {
           (row) => row.organizationId === args.where.organizationId
         );
         if (existing) {
-          // Only the fields the UPDATE names — `backwardCursor` moves solely
-          // through the guarded `updateMany`, exactly as in production.
           const next = args.update as { recheckCursor?: Date | null };
           if ("recheckCursor" in next) {
             existing.recheckCursor = next.recheckCursor ?? null;
@@ -309,8 +266,6 @@ function makeFakeDb() {
         cursors.push({ ...created });
         return Promise.resolve(created);
       },
-      // Models the MONOTONIC guard and its predicate, so a cursor assertion
-      // cannot pass against a fake that ignores the condition.
       updateMany: (args: {
         where: {
           organizationId: string;
@@ -435,11 +390,6 @@ function makeFakeDb() {
   };
 }
 
-/**
- * The transport stub. It records the credential it was handed — the only way a
- * cross-tenant credential leak is observable from outside the resolver — and
- * serves the fixture for the fixture's own day, an empty window otherwise.
- */
 function transportStub(options: {
   startDate: string;
   endDate: string;
@@ -465,7 +415,6 @@ function transportStub(options: {
   });
 }
 
-/** Every message the route actually posted, so a clean call cannot hide a dirty one. */
 function slackMessages(): string[] {
   return mockNotifySlack.mock.calls.map((call) => call[0].message);
 }
@@ -529,15 +478,11 @@ describe("GET /cron/backfill-pensero-delivery", () => {
     const response = await GET(makeRequest());
 
     expect(response.status).toBe(200);
-    // The whole ticket in one assertion: rows exist because a CRON RAN, not
-    // because a test called the backfill directly.
     expect(deliveryPoints.length).toBeGreaterThan(0);
     expect(deliveryPoints.every((row) => row.organizationId === ORG)).toBe(
       true
     );
 
-    // And they are MATCHED rows carrying our own pull request, so the run went
-    // all the way through join → match → attach rather than storing shells.
     const matched = deliveryPoints.filter(
       (row) => row.matchOutcome === DeliveryMatchOutcome.MATCHED
     );
@@ -562,7 +507,6 @@ describe("GET /cron/backfill-pensero-delivery", () => {
     expect(body).toContain("orgsFailed=1");
     expect(body).toContain("orgsDeferred=0");
     expect(body).toContain(`dominantFailure="${reason}"`);
-    // Org-scoped, because this probe sampled exactly one day (whitlockk, #6747).
     expect(body).toContain("dominantFailureOrgs=1");
     expect(body).not.toContain("dominantFailureDays");
     expect(ledger).toEqual([]);
@@ -579,18 +523,9 @@ describe("GET /cron/backfill-pensero-delivery", () => {
   ])(
     "rejects %s and never starts a live backfill — %s",
     async (query: string) => {
-      // whitlockk (#6747). THE SAFETY CASE. Mode selection used to be a single
-      // equality test against "validate", so every value that was not exactly
-      // that word — including a one-character typo — fell through to
-      // `sweepPenseroDeliveryBackfill` and ran a MUTATING backfill against
-      // every tenant. An operator asking for a dry run got a write.
       const response = await GET(makeRequest(CRON_SECRET, query));
       const body = await response.text();
 
-      // THE TEETH, asserted FIRST: the property is "the mutating path was never
-      // entered", not "a 400 came back". A 400 returned after the sweep had
-      // already written would satisfy the status assertion below and still be
-      // exactly this bug, so the write assertions lead.
       expect(mockFetchDeliverySegment).not.toHaveBeenCalled();
       expect(ledger).toEqual([]);
       expect(cursors).toEqual([]);
@@ -605,8 +540,6 @@ describe("GET /cron/backfill-pensero-delivery", () => {
   );
 
   it("still sweeps when no mode is named, because that is what Vercel Cron sends", async () => {
-    // The other half of the fail-closed change: rejecting unknown modes must
-    // not reject the scheduled request, which carries no `mode` at all.
     const response = await GET(makeRequest(CRON_SECRET));
 
     expect(response.status).toBe(200);
@@ -631,13 +564,10 @@ describe("GET /cron/backfill-pensero-delivery", () => {
     expect(orgRows.length).toBeGreaterThan(0);
     expect(foreignRows.length).toBeGreaterThan(0);
 
-    // Each org's requests carried ONLY that org's token.
     expect(new Set(requestedCredentials.map((entry) => entry.token))).toEqual(
       new Set([ORG_TOKEN, FOREIGN_TOKEN])
     );
 
-    // The two tenants have colliding pull requests; neither may borrow the
-    // other's detail row.
     for (const row of orgRows) {
       expect(row.pullRequestDetailId).not.toBe("prd-foreign-4228");
       expect(row.userId).not.toBe("user-foreign-daveth");
@@ -658,25 +588,18 @@ describe("GET /cron/backfill-pensero-delivery", () => {
       lastFailureReason: null,
       attemptCount: 1,
     });
-    // No field on the ledger asserts the day is exhausted, because the feed
-    // cannot establish that. `lastRowsWritten` is a count, not a claim.
     expect(Object.keys(todayEntry ?? {})).not.toContain("complete");
 
     const cursor = cursors.find((row) => row.organizationId === ORG);
-    // Today is 2026-08-04 and the backward lane's default budget is 7 days, so
-    // it walked 08-03, 08-02, 08-01, 07-31, 07-30, 07-29, 07-28 — and the
-    // cursor sits on the oldest of those, the last day this run succeeded on.
     expect(cursor?.backwardCursor).toEqual(
       new Date("2026-07-28T00:00:00.000Z")
     );
-    // Nothing had been attempted before, so nothing was rechecked.
     expect(cursor?.recheckCursor).toBeNull();
   });
 
   it("AC3: a zero-row day is a SUCCESSFUL attempt that never claims completeness", async () => {
     await GET(makeRequest());
 
-    // Every backward day returned an empty window from the stub.
     const quietDay = ledger.find(
       (row) => row.organizationId === ORG && row.day === "2026-08-03"
     );
@@ -695,8 +618,6 @@ describe("GET /cron/backfill-pensero-delivery", () => {
     await GET(makeRequest());
 
     const requestedDays = requestedCredentials.map((entry) => entry.day).sort();
-    // Today is always refreshed; the backward lane picks up strictly below the
-    // stored cursor rather than re-walking 2026-08-03 downward.
     expect(requestedDays).toContain(TODAY_DAY);
     expect(requestedDays).toContain("2026-06-30");
     expect(requestedDays).not.toContain("2026-08-03");
@@ -723,8 +644,6 @@ describe("GET /cron/backfill-pensero-delivery", () => {
     expect(failedDay?.lastSuccessAt).toBeNull();
     expect(failedDay?.lastFailureReason).toContain("502");
 
-    // The MONITORED signal, asserted on the production call shape rather than
-    // on "some logger was called".
     expect(mockEmitTelemetryMetric).toHaveBeenCalledWith(
       expect.objectContaining({
         metric: FilterToken.PenseroBackfillDayFailed,
@@ -739,10 +658,6 @@ describe("GET /cron/backfill-pensero-delivery", () => {
   });
 
   it("puts the DOMINANT day-failure reason in the degraded Slack alert", async () => {
-    // The incident, reproduced: every planned day 404s because the org's stored
-    // base URL lost its `/api` segment. The alert used to read
-    // `days=8 daysOk=0 daysFailed=8 rows=0` and name no cause at all, while all
-    // eight ledger rows already held this exact string.
     const reason =
       "Pensero delivery request failed: 404 (endpoint=/v1/delivery basePathSegments=0)";
     mockFetchDeliverySegment.mockImplementation(() =>
@@ -759,13 +674,6 @@ describe("GET /cron/backfill-pensero-delivery", () => {
     expect(messages[0]).toContain("distinctFailureReasons=1");
   });
 
-  /**
-   * ISS-9689. The production alarm said `orgs=1 … daysFailed=11
-   * dominantFailure="… 404 …"` and never named the one organization it was
-   * about, so whoever was paged had to trace it by hand before anyone could go
-   * and fix the value. The org id was on every per-org failure log already; it
-   * simply never reached the line a human reads.
-   */
   it("names the ORGANIZATION the dominant failure belongs to", async () => {
     const reason =
       "Pensero delivery request failed: 404 (endpoint=/v1/delivery basePathSegments=3)";
@@ -776,16 +684,11 @@ describe("GET /cron/backfill-pensero-delivery", () => {
     await GET(makeRequest());
 
     const messages = slackMessages();
-    // The subject, not just the symptom — the alert now says whose it is.
     expect(messages[0]).toContain(`dominantFailureOrgIds="${ORG}"`);
-    // Nothing was elided, so the id list is the whole population and not a
-    // truncated prefix a reader would take for one.
     expect(messages[0]).not.toContain("dominantFailureOrgIdsOmitted");
   });
 
   it("reports the dominant cause AND that other causes existed", async () => {
-    // Two 404s and one timeout is not the same incident as three 404s, and an
-    // alert that showed only the winner would flatten them together.
     const notFound =
       "Pensero delivery request failed: 404 (endpoint=/v1/delivery basePathSegments=0)";
     mockFetchDeliverySegment.mockImplementation(
@@ -804,8 +707,6 @@ describe("GET /cron/backfill-pensero-delivery", () => {
   });
 
   it("says nothing about a cause when the degradation had no failed day", async () => {
-    // A truncation-signalled run is degraded with `daysFailed=0`. Inventing a
-    // dominant reason there would name a failure that did not happen.
     mockFetchDeliverySegment.mockImplementation((options: never) =>
       transportStub(options).then((result) => ({
         ...result,
@@ -822,13 +723,6 @@ describe("GET /cron/backfill-pensero-delivery", () => {
   });
 
   it("never lets the alert carry the request query or an echoed credential", async () => {
-    // The Slack channel is a wider audience than a server log: the query holds
-    // `team_identifiers` (org data) and the window being walked, and an upstream
-    // error page can quote the credentialed request back.
-    // whitlockk (#6639): a TRANSPORT error quotes the whole URL it was handed —
-    // scheme, tenant host, and the org-configured base path — and that is a
-    // different code path from the descriptor the delivery client builds.
-    // `isSecureHttpsUrl` constrains none of those three.
     mockFetchDeliverySegment.mockImplementation(() =>
       Promise.reject(
         new Error(
@@ -850,8 +744,6 @@ describe("GET /cron/backfill-pensero-delivery", () => {
     ]) {
       expect(message).not.toContain(forbidden);
     }
-    // POSITIVE CONTROL: the alert still carries a cause and its volume, so the
-    // loop above cannot be satisfied by one that dropped the reason altogether.
     expect(message).toContain("[redacted-url]");
     expect(message).toContain("dominantFailureDays=8");
   });
@@ -873,8 +765,6 @@ describe("GET /cron/backfill-pensero-delivery", () => {
     ]) {
       expect(runMetric).toHaveProperty(field);
     }
-    // No field collapses them: an "unmatched" total would make three different
-    // problems with three different fixes look like one.
     expect(runMetric).not.toHaveProperty("unmatched");
     expect(runMetric.matched).toBeGreaterThan(0);
   });

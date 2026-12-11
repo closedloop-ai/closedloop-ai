@@ -43,9 +43,6 @@ vi.mock("./service", () => ({
   },
 }));
 
-// ISS-8858: the counts route reaches its service module DIRECTLY rather than
-// through `./service`, because that barrel imports `projections.ts` — the row
-// projection the counts path exists to never pay for. So it needs its own mock.
 vi.mock("./service/status-counts", () => ({
   buildAgentSessionStatusCounts: vi.fn(),
 }));
@@ -91,9 +88,6 @@ const ROUTES = [
     service: () => agentSessionsService.findExportRows,
   },
   {
-    // ISS-8858: the counts read walks the SAME population as the four above, so
-    // it has to refuse a team scope on the same terms. A faster read that skips
-    // the RBAC gate is the same leak as one that skips the org predicate.
     name: "status counts",
     handler: getStatusCounts,
     path: "/agent-sessions/status-counts",
@@ -101,42 +95,18 @@ const ROUTES = [
   },
 ] as const;
 
-/**
- * Inputs one route resolves and passes on that its siblings do not. Spread into
- * the exact-shape assertions below rather than elided, so a route that stopped
- * passing one — or started passing an input nobody asked for — reddens.
- */
 function extraServiceInputFor(
   name: (typeof ROUTES)[number]["name"]
 ): Record<string, unknown> {
   if (name === "list") {
     return {
-      // ISS-8712: the tag capabilities the list projection needs.
       tagPermissions: { canApply: true, canRemove: true },
-      // D5 resolves the Status flag for the authenticated Clerk identity.
       clerkUserId: mockAuthContext.clerkUserId,
     };
   }
   return {};
 }
 
-/**
- * ISS-11117: trailing ARGUMENTS a route passes its service beyond the input
- * object, in positional order.
- *
- * The usage route now hands `getUsageSummary` a second argument — the Pensero
- * points reader it binds to this principal — so the exact-shape assertions
- * below take it as well. Kept alongside {@link extraServiceInputFor} rather
- * than relaxed into `expect.anything()`: an argument the route stopped passing
- * must still redden.
- *
- * `undefined` HERE, and that is the assertion rather than a weakening: every
- * case in this file is TEAM-scoped, and a team narrows the session population
- * without narrowing the branch-lifetime points numerator, so the route
- * withholds the reader (`pensero-population-alignment.ts`). Both arms of that
- * choice are pinned by `usage-route-pensero-gate.test.ts`; this file pins only
- * that the argument is still passed positionally.
- */
 function extraServiceArgsFor(name: (typeof ROUTES)[number]["name"]): unknown[] {
   return name === "usage" ? [undefined] : [];
 }
@@ -283,11 +253,6 @@ describe("agent-session team-scope route boundaries", () => {
         mockAuthContext.clerkOrgId,
         mockAuthContext.clerkUserId
       );
-      // ISS-7555: the org-admin branch is the only allow path for a NON-member, so
-      // this is the only pin on the filter shape an admin's team-scoped read
-      // produces. `authorizeAgentSessionTeamScope` answers with a verdict and never
-      // rewrites `filters`, so an admin must reach the service with the same team
-      // scope a member does — a bare `toHaveBeenCalled()` stays green if it widens.
       expect(service()).toHaveBeenCalledWith(
         {
           ...extraServiceInputFor(name),
@@ -321,9 +286,6 @@ describe("agent-session team-scope route boundaries", () => {
           ...extraServiceInputFor(name),
           organizationId: mockAuthContext.user.organizationId,
           viewerId: mockAuthContext.user.id,
-          // ISS-7555: `viewerScope` is the OUTPUT of `applyLegacyTeamIdScope` — a
-          // bare `teamId` carries no scope on the wire, so pinning it here is what
-          // proves the legacy normalization survives end to end through the route.
           filters: expect.objectContaining({
             teamId: TEAM_ID,
             viewerScope: AgentSessionViewerScope.Team,
@@ -334,12 +296,6 @@ describe("agent-session team-scope route boundaries", () => {
     }
   );
 
-  // FEA-4155 (whitlockk review #3789): the winding-down `DESKTOP_AGENT_SESSION_SYNC`
-  // monitoring gate is gone from the sessions read path — including the
-  // team-scope authorization, which used to fail closed on that flag. A valid
-  // in-team request must now resolve on team-membership RBAC alone and never
-  // 403 as the flag winds down. (Cross-org/foreign-team/non-member RBAC still
-  // 403s — proven by the cases below.)
   it.each(ROUTES)(
     "resolves an in-team $name request with no monitoring-flag gate (FEA-4155)",
     async ({ handler, path, service }) => {
@@ -415,17 +371,6 @@ describe("agent-session team-scope route boundaries", () => {
   );
 });
 
-/**
- * davetho, PR #6485: the counts route's refusal of a status filter is a ROUTE
- * boundary, and until now only the validator's refinement was covered.
- *
- * The refinement matters because `buildAgentSessionStatusCounts` CLEARS `status`
- * and `statuses` before it builds anything — so if the refinement is removed or
- * bypassed, a request naming a status does not fail and does not filter either:
- * it returns 200 with every bucket counted over the unfiltered population, which
- * is a wrong answer wearing a success code. These cases exercise the route, not
- * the schema, and assert the service is never reached.
- */
 describe("agent-session status-counts rejects a status filter (PR #6485)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -452,10 +397,6 @@ describe("agent-session status-counts rejects a status filter (PR #6485)", () =>
   });
 
   it("still answers when no status filter is present", async () => {
-    // The refusals above are only meaningful against a route that otherwise
-    // succeeds — without this, deleting the handler body would pass them both.
-    // ISS-10364 retired the waiting/stale/unknown buckets this mock used to
-    // also carry.
     vi.mocked(buildAgentSessionStatusCounts).mockResolvedValue({
       countsByStatus: {
         [SESSION_STATUS.ACTIVE]: 0,

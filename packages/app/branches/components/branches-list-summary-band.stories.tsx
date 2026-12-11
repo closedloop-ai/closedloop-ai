@@ -8,6 +8,7 @@ import { GitHubConnectReturnStatus } from "@repo/api/src/types/github-status";
 import { FeatureFlagAdapterProvider } from "@repo/app/shared/feature-flags/provider";
 import { createStaticFeatureFlagAdapter } from "@repo/app/shared/feature-flags/static-feature-flag-adapter";
 import { BRANCHES_COHORT_TRANSPARENCY_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
+import { MatchingTotalPhase } from "@repo/app/shared/lib/matching-total";
 import type { Meta, StoryObj } from "@storybook/react";
 import { BranchCohortNoticeKind } from "../lib/branch-cohort-transparency";
 import {
@@ -32,9 +33,6 @@ const STORY_ANALYTICS = makeBranchAnalytics({
     },
     activeBranches: completeMetric(14),
     aiSpendUsd: completeMetric(960),
-    // The field the ratio card selects since ISS-10636; the superseded
-    // `locPerDollar` reaches no tile, so a story setting only that one
-    // would render an absent ratio.
     canonicalLocPerDollar: completeMetric(38),
     medianPrSize: completeMetric(224),
     mergeRatePct: completeMetric(68),
@@ -65,9 +63,9 @@ type Story = StoryObj<typeof meta>;
 
 const BASE_PROPS = {
   cohortNotice: { kind: BranchCohortNoticeKind.Hidden, total: 14 },
-  comparisonSuppressedByFilter: false,
   dateRange: "30d",
   githubReturnStatus: null,
+  matchingTotal: { phase: MatchingTotalPhase.Exact, total: 87 },
   onSummaryRetry: () => undefined,
   summaryAnalyticsErrored: false,
   summaryCards: STORY_ANALYTICS,

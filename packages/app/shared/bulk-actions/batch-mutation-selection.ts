@@ -1,5 +1,6 @@
 import {
   BATCH_ITEM_APPLIED_STATUS,
+  BatchItemAppliedOutcome,
   BatchItemFailureCode,
   type BatchItemResult,
 } from "@repo/api/src/types/batch-mutation-result";
@@ -10,7 +11,6 @@ export type BatchMutationSelectionOutcome = {
   failureCode: BatchItemFailureCode | null;
 };
 
-/** Reconcile one per-item batch response against the selection that initiated it. */
 export function batchMutationSelectionOutcome(
   results: readonly BatchItemResult[],
   selectedIds: readonly string[]
@@ -30,4 +30,21 @@ export function batchMutationSelectionOutcome(
     failureCode = BatchItemFailureCode.OutcomeUnknown;
   }
   return { appliedIds, failedIds, failureCode };
+}
+
+export function undoableAppliedIds(
+  results: readonly BatchItemResult[],
+  appliedIds: readonly string[]
+): string[] {
+  const unchanged = new Set(
+    results
+      .filter(
+        (result) =>
+          result.status === BATCH_ITEM_APPLIED_STATUS &&
+          "outcome" in result &&
+          result.outcome === BatchItemAppliedOutcome.Unchanged
+      )
+      .map((result) => result.id)
+  );
+  return appliedIds.filter((id) => !unchanged.has(id));
 }

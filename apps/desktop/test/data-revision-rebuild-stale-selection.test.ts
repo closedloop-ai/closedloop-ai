@@ -1,13 +1,3 @@
-/**
- * @file data-revision-rebuild-stale-selection.test.ts
- * @description ISS-8601 — the admission rule for a stale-revision row.
- *
- * `classifyStaleRow` is the ONE answer the selection and both in-transaction
- * rebuild guards share, so it is pinned here directly rather than only through a
- * pass. The clock is an explicit argument: no fake global timers, nothing
- * relative to `Date.now()`, and therefore no shared clock to leak into a
- * neighbouring case.
- */
 import assert from "node:assert/strict";
 import { describe, test } from "vitest";
 import {
@@ -20,13 +10,22 @@ import { SESSION_TIMESTAMP_EPOCH } from "../src/main/database/session-timestamp-
 const NOW = new Date("2026-06-07T12:00:00.000Z");
 const HOUR_MS = 60 * 60 * 1000;
 
-/** `n` hours before {@link NOW}, as the stored ISO string. */
 function hoursAgo(n: number): string {
   return new Date(NOW.getTime() - n * HOUR_MS).toISOString();
 }
 
-function counters(): { skippedActive: number; wedgedActiveAdmitted: number } {
-  return { skippedActive: 0, wedgedActiveAdmitted: 0 };
+function counters(): {
+  skippedActive: number;
+  wedgedActiveAdmitted: number;
+  owedLiveCapture: number;
+  nextLiveCaptureAdmissionAtMs: number | null;
+} {
+  return {
+    skippedActive: 0,
+    wedgedActiveAdmitted: 0,
+    owedLiveCapture: 0,
+    nextLiveCaptureAdmissionAtMs: null,
+  };
 }
 
 describe("ISS-8601: classifyStaleRow", () => {
@@ -63,8 +62,6 @@ describe("ISS-8601: classifyStaleRow", () => {
   });
 
   test("the bound is STRICTLY greater than 24h, at both sides of the edge", () => {
-    // Mirrors `isSessionDisplayStale`'s strict `elapsedMs >`. Exactly at the
-    // threshold the row is still live; one millisecond past it is wedged.
     assert.equal(
       classifyStaleRow({ status: "active", lastActivityAt: hoursAgo(24) }, NOW),
       StaleRowAdmission.LiveCapture,
@@ -86,8 +83,6 @@ describe("ISS-8601: classifyStaleRow", () => {
   });
 
   test("FAILS CLOSED: an anchor we cannot read is treated as a live capture", () => {
-    // A row whose age cannot be established is never assumed dead. Each of these
-    // would otherwise be admitted to a rebuild on no evidence at all.
     for (const lastActivityAt of [
       undefined,
       null,
@@ -103,16 +98,6 @@ describe("ISS-8601: classifyStaleRow", () => {
   });
 
   test("the 1970 DEFAULT fails closed — it is a default, not evidence", () => {
-    // `sessions.last_activity_at` is NOT NULL with this default, and the isolated
-    // import's INSERT omits the column: the real value lands in a LATER
-    // write-queue group. So a row whose import is still in flight — and durably
-    // any row whose import was evicted between those groups — carries it.
-    //
-    // It is the one unestablished anchor that PARSES, so it would otherwise read
-    // as 56 years silent and be admitted. Admitting it would tear a session down
-    // mid-import and stamp over the DATA_REVISION_IMPORT_PENDING sentinel that
-    // exists so an interrupted import re-heals instead of sealing with derived
-    // rows missing.
     assert.equal(
       classifyStaleRow(
         { status: "active", lastActivityAt: SESSION_TIMESTAMP_EPOCH },
@@ -123,8 +108,6 @@ describe("ISS-8601: classifyStaleRow", () => {
   });
 
   test("a terminal row at the epoch default is still rebuildable", () => {
-    // The fail-closed arm is about not tearing down a LIVE import. A terminal row
-    // is not one, so the sentinel must not start refusing the ordinary cohort.
     assert.equal(
       classifyStaleRow(
         { status: "inactive", lastActivityAt: SESSION_TIMESTAMP_EPOCH },
@@ -218,7 +201,6 @@ describe("ISS-8601: groupTerminalStaleByHarness", () => {
   });
 
   test("a row with no anchor at all is skipped, not grouped", () => {
-    // The shape every pre-ISS-8601 test double still returns.
     const summary = counters();
     const grouped = groupTerminalStaleByHarness(
       [{ id: "x", harness: "claude", status: "active" }],

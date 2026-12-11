@@ -1,17 +1,3 @@
-/**
- * Drift guard for the published Sessions WRITE operations (ISS-8648 / ISS-8649).
- *
- * The sibling `openapi-agent-sessions-params.test.ts` holds the same line for
- * `GET /agent-sessions`, and it exists because the hand-written spec had drifted
- * from the validator that actually gates the request. These three write
- * operations were added to `openapi.json` by hand for the same reason — the two
- * session paths advertised only `GET`, so a generated client had no POST/PATCH
- * contract at all (whitlockk, PR #6330) — and they can rot the same way.
- *
- * Every expectation is read off the Zod schema, never off the document under
- * test. A body field added to a validator without being documented fails here,
- * which is the direction that actually strands a generated client.
- */
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import {
@@ -83,7 +69,6 @@ function documentedProperties(op: Operation): string[] {
   return Object.keys(bodySchema(op).properties ?? {}).sort();
 }
 
-/** The keys a Zod object body actually accepts. */
 function acceptedProperties(schema: {
   shape: Record<string, unknown>;
 }): string[] {
@@ -137,8 +122,6 @@ describe("published Sessions write operations (ISS-8648 / ISS-8649)", () => {
   );
 
   it("publishes only the three LIFECYCLE statuses on both status-bearing bodies", () => {
-    // The display-only spellings (`waiting`, `unknown`, `stale`) are rejected by
-    // the validator, so documenting one would advertise a write that 400s.
     for (const { route, method } of [
       { route: "/agent-sessions", method: "post" },
       { route: "/agent-sessions/{id}", method: "patch" },
@@ -151,11 +134,6 @@ describe("published Sessions write operations (ISS-8648 / ISS-8649)", () => {
     }
   });
 
-  // ISS-8733 moved `name` off `artifacts.name` and onto the rename column, and
-  // narrowed it from 500 to the ceiling the desktop sync payload shares. Nothing
-  // here read a length before, so the document's `maxLength` was free to drift
-  // from the validator the moment either side moved — a generated client would
-  // keep advertising a bound the API no longer enforces.
   it("pins the documented name length to the length the validator actually enforces", () => {
     const documented = bodySchema(operation("/agent-sessions/{id}", "patch"))
       .properties?.name;
@@ -202,9 +180,6 @@ describe("published Sessions write operations (ISS-8648 / ISS-8649)", () => {
     }
   });
 
-  // ISS-9485: the PATCH answers three structured codes. The document names each
-  // in its status's description; reading the literals off the const is what
-  // stops a renamed code from leaving the published contract behind.
   it("names each structured PATCH error code under the status that carries it", () => {
     const responses = (operation("/agent-sessions/{id}", "patch").responses ??
       {}) as Record<string, { description?: string }>;
@@ -216,11 +191,8 @@ describe("published Sessions write operations (ISS-8648 / ISS-8649)", () => {
     ] as const) {
       expect(responses[status]?.description, status).toContain(`\`${code}\``);
     }
-    for (const bodyKey of [
-      AgentSessionPatchField.ProjectId,
-      AgentSessionPatchField.OwnerUserId,
-    ]) {
-      expect(responses["400"]?.description).toContain(`\`${bodyKey}\``);
-    }
+    expect(responses["400"]?.description).toContain(
+      `\`${AgentSessionPatchField.ProjectId}\``
+    );
   });
 });

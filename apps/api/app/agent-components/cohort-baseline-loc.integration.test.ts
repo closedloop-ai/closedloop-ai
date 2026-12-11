@@ -414,6 +414,7 @@ async function seedSession(
     });
     await db.sessionDetail.create({
       data: {
+        organizationId,
         artifactId: session.id,
         computeTargetId: computeTarget.id,
         externalSessionId: `ext-${input.label}-${unique}`,

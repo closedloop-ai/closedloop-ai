@@ -15,9 +15,6 @@ vi.mock("@repo/app/shared/api/use-api-client", () => ({
 
 vi.mock("@repo/app/shared/feature-flags/use-feature-flag-enabled", () => ({
   useFeatureFlagGate: () => ({ enabled: true, isReady: true }),
-  // ISS-9692: `useTablePageSizeOptions` reads the ladder gate through the
-  // provider-optional port, so this exhaustive module mock owes it an entry
-  // too. Same answer as the required gate above.
   useFeatureFlagGateOptional: () => ({ enabled: true, isReady: true }),
 }));
 

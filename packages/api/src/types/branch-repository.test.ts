@@ -39,8 +39,6 @@ describe("parseRepositoryFullName", () => {
   });
 
   it("rejects an inner double slash, which normalization does not collapse", () => {
-    // normalizeRepoFullName strips LEADING and TRAILING slashes only, so `a//b`
-    // survives it intact and must be rejected here rather than read as `a/b`.
     expect(parseRepositoryFullName(normalizeRepoFullName("a//b"))).toBeNull();
   });
 

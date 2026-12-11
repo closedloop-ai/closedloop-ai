@@ -78,10 +78,6 @@ type TerminalEligibility = {
 
 type ReviewThreadEligibility = EligibleReviewThread | TerminalEligibility;
 
-/**
- * Handle GitHub pull_request_review_thread resolution webhooks with local
- * eligibility before provider confirmation and a separate write revalidation.
- */
 export async function handlePullRequestReviewThread(
   rawPayload: unknown,
   observationContext?: GitHubWebhookObservationContext
@@ -133,9 +129,6 @@ export async function handlePullRequestReviewThread(
     });
     return NextResponse.json({ message: "Event ignored", ok: true });
   }
-  // The client promise is passed unawaited so the lookup's own deadline covers
-  // the token exchange as well as the GraphQL read; a slow or failing mint
-  // becomes the same RetryableError, and the 502 below makes GitHub redeliver.
   const providerResult = await fetchReviewThreadResolutionByNodeId(
     getInstallationOctokit(eligibility.installationId),
     payload.thread.node_id
@@ -331,10 +324,6 @@ async function writeReviewThreadResolution(
   );
 }
 
-/**
- * The provider-confirmed resolution, applied through `applyExternal` as-is: a
- * thread-status event carries no ordering key (campaign ruling, PLN-2122).
- */
 async function resolvedThreadEvent(
   tx: TransactionClient,
   payload: PullRequestReviewThreadPayload,

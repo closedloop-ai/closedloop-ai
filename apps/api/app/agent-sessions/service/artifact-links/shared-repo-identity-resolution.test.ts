@@ -13,8 +13,8 @@ import {
   resolveSessionRepositoryIdentity,
   ServerRepositoryIdentity,
   serverRepositoryIdentity,
-  storeUnresolvedRefs,
-} from "./shared";
+} from "./repository-authority";
+import { storeUnresolvedRefs } from "./unresolved-refs";
 
 const ORGANIZATION_ID = "019ff900-0000-7000-8000-000000000001";
 

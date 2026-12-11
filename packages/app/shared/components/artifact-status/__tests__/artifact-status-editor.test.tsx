@@ -19,16 +19,11 @@ import { FeatureFlagAdapterProvider } from "@repo/app/shared/feature-flags/provi
 import { createStaticFeatureFlagAdapter } from "@repo/app/shared/feature-flags/static-feature-flag-adapter";
 import type { ArtifactStatusView } from "@repo/app/shared/lib/artifact-status-view-contract";
 import { ArtifactStatusVariant } from "@repo/app/shared/lib/artifact-status-view-contract";
-import { ARTIFACT_STATUS_LABEL_HONESTY_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-// Matched loosely on purpose: the exact wording is the editor's to own, and
-// restating it here would be that copy written a second time. What these pin is
-// that the reader is TOLD, which is the half the old handler-presence inference
-// could not do at all.
 const REFUSAL_SENTENCE = /cannot be changed here/i;
 const NOTHING_LEGAL_SENTENCE = /no status change/i;
 const INLINE_REFUSAL_NAME = /In progress, Running.*cannot be changed here/i;
@@ -163,12 +158,7 @@ describe("editability is a permission, not a handler", () => {
       />
     );
 
-    // Reintroducing `if (!onCommit)` inference turns this green-to-red: the
-    // handler IS present, so an editor that reads editability from it renders a
-    // trigger here.
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
-    // And the refusal arrives with its reason, which is the state the old
-    // inference could not represent at all.
     const refusal = screen.getByText(REFUSAL_SENTENCE);
     expect(refusal).toBeInTheDocument();
     expect(refusal.closest("fieldset")).toHaveClass(
@@ -178,25 +168,6 @@ describe("editability is a permission, not a handler", () => {
       "max-md:items-start"
     );
     await waitFor(() => expect(onCommit).not.toHaveBeenCalled());
-  });
-
-  it("shows canonical Unknown without an inline explanation while honesty is off", () => {
-    render(
-      <ArtifactStatus
-        capability={{
-          editable: false,
-          reason: ArtifactStatusReadOnlyReason.UnrecognizedStatus,
-        }}
-        onCommit={() => undefined}
-        surface={ArtifactStatusEditSurface.Detail}
-        variant={ArtifactStatusVariant.Editor}
-        view={FUTURE_VIEW}
-      />
-    );
-
-    expect(screen.getByText("Unknown")).toBeInTheDocument();
-    expect(screen.queryByText(ARTIFACT_STATUS_UNKNOWN_TOOLTIP)).toBeNull();
-    expect(screen.queryByRole("button")).toBeNull();
   });
 
   it("opens the approved explanation from the status control by pointer", async () => {
@@ -312,9 +283,6 @@ describe("editability is a permission, not a handler", () => {
       />
     );
 
-    // Editable-with-nothing-to-move-to is honest and distinct from read-only:
-    // collapsing it into the refusal arm removes the control entirely and fails
-    // the first assertion.
     const trigger = screen.getByRole("button");
     await user.click(trigger);
     expect(await screen.findByText(NOTHING_LEGAL_SENTENCE)).toBeInTheDocument();
@@ -328,9 +296,6 @@ describe("the keyboard path and where focus lands", () => {
     render(
       <ArtifactStatus
         capability={{
-          // Two targets, and the SECOND is the one chosen. With one target an
-          // editor that always commits `allowedTargets[0]` is indistinguishable
-          // from one that commits what the reader selected.
           allowedTargets: [
             DocumentStatus.ChangesRequested,
             DocumentStatus.Approved,
@@ -355,10 +320,6 @@ describe("the keyboard path and where focus lands", () => {
     await waitFor(() => expect(items[1]).toHaveFocus());
     await user.keyboard("{Enter}");
 
-    // The commit is fully formed by the champion, not reassembled by the
-    // caller: the subject, the prior value, and the surface the write came
-    // from. `commitGroupId` stays absent rather than null on a single-row
-    // commit, which is what keeps it additive for an older consumer.
     expect(onCommit).toHaveBeenCalledTimes(1);
     expect(onCommit).toHaveBeenCalledWith({
       artifactId: IN_REVIEW_VIEW.artifactId,
@@ -371,8 +332,6 @@ describe("the keyboard path and where focus lands", () => {
       false
     );
 
-    // UAS-021, the commit exit. A menu that leaves focus on `document.body`
-    // strands a keyboard user where they started nothing.
     await waitFor(() => expect(trigger).toHaveFocus());
   });
 
@@ -396,13 +355,10 @@ describe("the keyboard path and where focus lands", () => {
 
     const trigger = screen.getByRole("button");
     await user.tab();
-    // Space, the other open key WCAG 2.1.1 expects of a button.
     await user.keyboard("{ }");
     await screen.findByRole("menuitem");
     await user.keyboard("{Escape}");
 
-    // UAS-021's other exit. Asserting only the commit path passes on a menu
-    // that strands focus whenever the reader changes their mind.
     await waitFor(() => expect(trigger).toHaveFocus());
     expect(onCommit).not.toHaveBeenCalled();
     await waitFor(() => expect(onCancel).toHaveBeenCalledTimes(1));
@@ -428,8 +384,6 @@ describe("the keyboard path and where focus lands", () => {
     await user.click(screen.getByRole("button"));
     await user.click(await screen.findByRole("menuitem"));
 
-    // Radix reports both exits as one close, so dropping the commit latch makes
-    // every successful write also announce itself as abandoned.
     await waitFor(() =>
       expect(screen.queryByRole("menuitem")).not.toBeInTheDocument()
     );
@@ -589,7 +543,7 @@ function renderWithHonesty(ui: ReactNode) {
   return render(
     <FeatureFlagAdapterProvider
       adapter={createStaticFeatureFlagAdapter({
-        enabledFlags: [ARTIFACT_STATUS_LABEL_HONESTY_FEATURE_FLAG_KEY],
+        enabledFlags: [],
       })}
     >
       {ui}

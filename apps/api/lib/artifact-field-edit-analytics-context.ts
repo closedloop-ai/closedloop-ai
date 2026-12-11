@@ -22,7 +22,6 @@ export type ArtifactFieldEditAnalyticsContext = {
   capture: (input: BoundArtifactFieldEditAnalyticsInput) => void;
 };
 
-/** Resolve trusted provenance once and bind it to every receipt and outcome. */
 export function createArtifactFieldEditAnalyticsContext(params: {
   organizationId: string;
   userId: string;

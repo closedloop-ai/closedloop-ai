@@ -10,36 +10,6 @@ import {
 } from "lucide-react";
 import { DATA_SYNC_LEVEL_COPY } from "../lib/data-sync-copy";
 
-/**
- * ISS-12522: what one data-sync level does with each data category, drawn as
- * collection on this device and upload to the cloud.
- *
- * Every category is collected locally at every level, so the device side always
- * holds one mark per category; the cloud side holds a filled mark only for the
- * categories the level uploads, and an empty slot for the rest. The marks are
- * read from {@link DATA_SYNC_LEVEL_COPY}'s per-line breakdown — the same rows
- * the card prints beneath it — so the picture and the words cannot disagree,
- * and each level's picture is its own because its lines are.
- *
- * Decorative to assistive tech, deliberately. The card's rows are the text
- * equivalent (WCAG 1.4.1): each already names its category and says, in words,
- * whether it syncs to the cloud or stays on this device. Naming the picture
- * too made a screen reader hear the whole breakdown twice inside one radio
- * label. A host that shows this without those rows owes its own equivalent.
- *
- * Uploaded marks are neutral foreground, not the brand accent: on a consent
- * choice, colour must not reward the most-exposed level, which is the same
- * reason `DataLineRow` draws a synced line in plain foreground.
- *
- * CONSENT GATE — no production host may pass this to the card yet. The first
- * production opt-in is blocked until ISS-7775 and ISS-7777 settle the
- * Metadata tier's open claims (`data-sync-copy.ts`: the "Tool inputs & file
- * contents" line is unsettled in both directions, and `session.name` /
- * `agents[].name` still leave). A row that reads "stays on this device" is one
- * claim; an empty cloud slot beside it is a much stronger "nothing here
- * leaves", so drawing it before those land would picture a consent statement
- * we know is not true. Prototypes and Storybook only until then.
- */
 export function DataSyncLevelVisual({
   className,
   level,
@@ -71,9 +41,6 @@ export function DataSyncLevelVisual({
           />
         ))}
       </span>
-      {/* Off keeps the arrow's width so the halves line up across cards, but
-          draws nothing in it: an arrow toward the cloud contradicts "nothing
-          leaves". */}
       <span className="flex size-3.5 shrink-0">
         {uploads ? (
           <ArrowRightIcon className="size-3.5 text-foreground" />

@@ -1,5 +1,8 @@
 import { CommentAnchorKind } from "@repo/api/src/types/comment-anchor-kind";
-import type { CommentThreadDto } from "@repo/api/src/types/comment-thread-dto";
+import type {
+  CommentAttachmentDto,
+  CommentThreadDto,
+} from "@repo/api/src/types/comment-thread-dto";
 import { type PollLoop, startListenerPoll } from "@repo/realtime-client/poll";
 import {
   type RealtimeChannelListener,
@@ -12,6 +15,10 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../api/api-error";
+import {
+  makeComment,
+  makeThread,
+} from "../../components/comments/comments-pane.fixtures";
 import {
   CommentsPaneLoadStatus,
   NEW_THREAD_DRAFT_KEY,
@@ -33,7 +40,6 @@ import {
 
 type Joined = { channel: string; listener: RealtimeChannelListener };
 
-/** A port that runs each listener's real poll loop, with liveness the test sets. */
 function livenessPort() {
   const joins: Joined[] = [];
   const loops: PollLoop[] = [];
@@ -246,6 +252,21 @@ describe("useArtifactComments: reads and signals", () => {
     );
     expect(result.current.capabilities).toBeNull();
   });
+
+  it("reports a failed refetch behind cached threads as a failed read", async () => {
+    const source = fakeCommentsSource();
+    const { result } = setup(source);
+    await waitFor(() =>
+      expect(result.current.loadState.status).toBe(CommentsPaneLoadStatus.Ready)
+    );
+    expect(result.current.readFailed).toBe(false);
+
+    source.list.mockRejectedValue(new ApiError("boom", 500));
+    act(() => result.current.onRetryLoad());
+
+    await waitFor(() => expect(result.current.readFailed).toBe(true));
+    expect(result.current.loadState.status).toBe(CommentsPaneLoadStatus.Ready);
+  });
 });
 
 describe("useArtifactComments: writes", () => {
@@ -337,8 +358,6 @@ describe("useArtifactComments: writes", () => {
       })
     );
     expect(result.current.threads).toEqual([]);
-    // The refresh awaited this read first, so it has applied it by the time
-    // this await resumes.
     await act(async () => {
       landStale({ ...first, revision: first.revision + 1 });
       await staleRead;
@@ -354,7 +373,6 @@ describe("useArtifactComments: writes", () => {
   it("mints a new idempotency id for a changed draft and reuses it for a retry of the same one", async () => {
     const [first] = threadsOf(1);
     const source = fakeCommentsSource([first]);
-    // The write committed, but its response was lost.
     source.createThread.mockRejectedValue(new ApiError("boom", 500));
     source.reply.mockRejectedValue(new ApiError("boom", 500));
     const { result } = setup(source);
@@ -435,3 +453,85 @@ describe("useArtifactComments: writes", () => {
     expect(result.current.pendingDraftKeys).toEqual([NEW_THREAD_DRAFT_KEY]);
   });
 });
+
+describe("useArtifactComments: attachment previews", () => {
+  const png = attachmentOf("0190a1b2-c3d4-7e5f-8a9b-00000000000a", "image/png");
+  const pdf = attachmentOf(
+    "0190a1b2-c3d4-7e5f-8a9b-00000000000b",
+    "application/pdf"
+  );
+  const jpeg = attachmentOf(
+    "0190a1b2-c3d4-7e5f-8a9b-00000000000c",
+    "image/jpeg"
+  );
+
+  it("resolves only image attachments, once per artifact, and reads each preview by its id", async () => {
+    const source = fakeCommentsSource([
+      threadWith("0190a1b2-c3d4-7e5f-8a9b-000000000001", [jpeg, pdf]),
+      threadWith("0190a1b2-c3d4-7e5f-8a9b-000000000002", [png]),
+    ]);
+    source.resolveAttachmentImages.mockImplementation((_artifactId, ids) =>
+      Promise.resolve({
+        images: ids.map((attachmentId) => ({
+          attachmentId,
+          url: `https://files.example/${attachmentId}`,
+          filename: "image",
+          mimeType: "image/png",
+          sizeBytes: 1,
+          expiresAt: "2026-12-07T12:00:00.000Z",
+        })),
+        skipped: [],
+      })
+    );
+    const { result } = setup(source);
+
+    await waitFor(() =>
+      expect(result.current.attachmentPreviewUrl(png)).toBe(
+        `https://files.example/${png.id}`
+      )
+    );
+    expect(result.current.attachmentPreviewUrl(jpeg)).toBe(
+      `https://files.example/${jpeg.id}`
+    );
+    expect(result.current.attachmentPreviewUrl(pdf)).toBeUndefined();
+    expect(source.resolveAttachmentImages).toHaveBeenCalledTimes(1);
+    expect(source.resolveAttachmentImages).toHaveBeenCalledWith(ARTIFACT_ID, [
+      png.id,
+      jpeg.id,
+    ]);
+  });
+
+  it("resolves nothing when no comment carries an image", async () => {
+    const source = fakeCommentsSource([
+      threadWith("0190a1b2-c3d4-7e5f-8a9b-000000000001", [pdf]),
+    ]);
+    const { result } = setup(source);
+
+    await waitFor(() =>
+      expect(result.current.loadState.status).toBe(CommentsPaneLoadStatus.Ready)
+    );
+    expect(result.current.attachmentPreviewUrl(pdf)).toBeUndefined();
+    expect(source.resolveAttachmentImages).not.toHaveBeenCalled();
+  });
+});
+
+function attachmentOf(id: string, mimeType: string): CommentAttachmentDto {
+  return {
+    id,
+    name: `${id}.file`,
+    mimeType,
+    size: 1,
+    downloadPath: `/comments/attachments/${id}`,
+  };
+}
+
+function threadWith(
+  id: string,
+  attachments: CommentAttachmentDto[]
+): CommentThreadDto {
+  return makeThread({
+    id,
+    artifactId: ARTIFACT_ID,
+    comments: [makeComment({ attachments, body: "Look", threadId: id })],
+  });
+}

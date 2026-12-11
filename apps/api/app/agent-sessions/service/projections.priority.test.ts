@@ -41,8 +41,6 @@ describe("ISS-10332: session priority on the read path", () => {
       );
 
     expect(item(Priority.Urgent).priority).toBe(Priority.Urgent);
-    // `null`, not omitted: omission is reserved for a producer that does not
-    // know, and this one does.
     expect(item(null)).toHaveProperty("priority", null);
   });
 

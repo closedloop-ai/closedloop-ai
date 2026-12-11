@@ -14,14 +14,6 @@ import {
 } from "@/lib/desktop-authorize-run";
 import DesktopAuthorizePage from "../page";
 
-/**
- * ISS-11395 AC1-AC3 through the real path: authorize page (server-derived
- * `accountCreated`) → consent → the loopback URL handed to the desktop. Only
- * the request-scoped inputs (the run cookie, Clerk's current user), the mint
- * API, and the final navigation are replaced. Hardcoding the signal either way
- * fails at least one case below.
- */
-
 const { cookieJar, currentUserMock, mockApiClient, redirectMock } = vi.hoisted(
   () => ({
     cookieJar: new Map<string, string>(),
@@ -106,7 +98,6 @@ function storeRunCookie(state = URL_STATE, userId?: string): void {
   cookieJar.set(DESKTOP_AUTHORIZE_RUN_COOKIE, value);
 }
 
-/** Approve on the rendered page and return the loopback URL handed back. */
 async function approve(page: ReactNode): Promise<URL> {
   render(page, { wrapper: createWrapper() });
   fireEvent.click(screen.getByRole("button", { name: "Connect" }));
@@ -174,7 +165,6 @@ describe("desktop authorize page — server-derived account_created (ISS-11395)"
     );
   });
 
-  // AC2: the sign-IN arm never inherits a creation from a composable URL.
   it("ignores an account_created marker on the URL for a pre-existing account", async () => {
     storeRunCookie();
     currentUserMock.mockResolvedValue({ createdAt: ISSUED_AT - 1 });

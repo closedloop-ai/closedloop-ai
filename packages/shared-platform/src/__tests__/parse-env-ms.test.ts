@@ -1,13 +1,3 @@
-/**
- * Unit coverage for the shared timer-delay clamp.
- *
- * The value `parsePositiveEnvMs` RETURNS is the contract — it feeds
- * `setTimeout`/`setInterval` directly — so every case asserts the returned
- * number, not merely that a warning happened. The injected-sink cases exist
- * because the sink is the seam a caller uses to route the warning to its own
- * structured logger; a regression to console-only is otherwise invisible.
- */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   clampTimerDelayMs,
@@ -38,9 +28,7 @@ describe("parsePositiveEnvMs", () => {
 
   beforeEach(() => {
     previous = process.env[ENV_NAME];
-    warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {
-      // Silence the real stderr write; the spy is the assertion surface.
-    });
+    warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
   });
 
   afterEach(() => {
@@ -118,18 +106,11 @@ describe("clampTimerDelayMs", () => {
   });
 
   it("floors a sub-millisecond delay to 1 instead of dropping it", () => {
-    // Truncating to 0 is the dangerous half: a downstream `> 0` guard reads it
-    // as "no timeout", which is an unbounded wait, not a short one.
     expect(clampTimerDelayMs(0.5)).toBe(MIN_TIMER_DELAY_MS);
     expect(clampTimerDelayMs(0.001)).toBe(MIN_TIMER_DELAY_MS);
   });
 
   it("drops a nonpositive delay rather than flooring it to 1", () => {
-    // The floor is only correct where there is a short-timeout intent to keep.
-    // `0` and negatives carry none, and flooring them would abort an otherwise
-    // valid command ~1ms after dispatch, so a version-skewed peer with junk in
-    // this one optional field would lose every command it sends. Omitting it
-    // is the absent-timeout path those values already take today.
     expect(clampTimerDelayMs(0)).toBeUndefined();
     expect(clampTimerDelayMs(-0)).toBeUndefined();
     expect(clampTimerDelayMs(-0.5)).toBeUndefined();
@@ -155,8 +136,6 @@ describe("clampTimerDelayMs", () => {
   });
 
   it("reports a present-but-rejected value to the injected sink", () => {
-    // Server callers route this to a monitored channel; a bad cross-repo value
-    // must not be coerced away in silence.
     const sink = vi.fn();
     clampTimerDelayMs(MAX_TIMER_DELAY_MS + 1, sink);
     expect(sink).toHaveBeenCalledWith({
@@ -177,7 +156,6 @@ describe("clampTimerDelayMs", () => {
   });
 
   it("stays silent for an in-range value and for an absent one", () => {
-    // An omitted timeout is the ordinary case, not a malformed payload.
     const sink = vi.fn();
     clampTimerDelayMs(30_000, sink);
     clampTimerDelayMs(undefined, sink);
@@ -185,8 +163,6 @@ describe("clampTimerDelayMs", () => {
   });
 
   it("never throws on a value it rejects", () => {
-    // It reads a version-skewed cross-repo payload, so raising would take down
-    // the whole command mapping over one bad field.
     expect(() => clampTimerDelayMs({ nope: true })).not.toThrow();
   });
 });

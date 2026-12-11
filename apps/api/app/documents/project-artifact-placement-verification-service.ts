@@ -36,7 +36,6 @@ type PlacementVerificationReceipt = {
   transactionId: string;
 };
 
-/** Compare a durable placement receipt with the current canonical hierarchy. */
 function verifyProjectArtifactPlacement(
   input: VerificationInput
 ): Promise<
@@ -47,7 +46,6 @@ function verifyProjectArtifactPlacement(
   });
 }
 
-/** Restore the receipt's known-good after-state behind a stale-view fence. */
 function recoverProjectArtifactPlacement(
   input: VerificationInput & {
     expectedProjectVersions: Record<string, string>;

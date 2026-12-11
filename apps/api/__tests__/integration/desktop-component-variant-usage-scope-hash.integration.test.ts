@@ -1,20 +1,3 @@
-/**
- * @file desktop-component-variant-usage-scope-hash.integration.test.ts
- * @description ISS-4965 (whitlockk review, #8391) — a retained variant row stored
- * without its usage digest gets it from the next sync that carries it.
- *
- * The variant lane inserts with `createMany({ skipDuplicates })`, which never
- * touches an existing row, so the digest is set by a separate raw UPDATE. Run
- * against a real Postgres because a mock cannot catch a type or column error in
- * that SQL.
- *
- * Self-skips when DATABASE_URL is unset, like its neighbours. Run explicitly:
- *
- *   DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/app \
- *     pnpm --filter api exec vitest run \
- *     __tests__/integration/desktop-component-variant-usage-scope-hash.integration.test.ts \
- *     --config vitest.config.integration.mts
- */
 import { AgentSessionSyncMode } from "@repo/api/src/types/agent-session";
 import { withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
@@ -91,7 +74,6 @@ describeIfDb("ISS-4965 — variant usage digest on an existing row", () => {
         payload: payload(secretVariantDigest),
       });
 
-    // First stored with the digest dropped, as by an API without the field.
     expect((await sync(undefined)).ok).toBe(true);
     expect(await readVariantDigests(organizationId)).toEqual([
       { contentHash: SECRET_HASH, usageScopeHash: null },

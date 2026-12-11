@@ -7,15 +7,8 @@ import {
   extractRepoFromCwd,
 } from "./parser-utils";
 
-// ---------------------------------------------------------------------------
-// extractRepoFromCwd — line 285: last && last.length > 0 ? last : null
-// The TRUE path (normal repo name) is exercised by parse-codex tests.
-// Only the FALSE path (empty last segment) is uncovered.
-// ---------------------------------------------------------------------------
-
 describe("extractRepoFromCwd — null last-segment path (Branch 45[1])", () => {
   it("returns null when cwd reduces to an empty segment after stripping trailing slash", () => {
-    // "/" → strip trailing "/" → "" → split("/") = [""] → at(-1) = "" → falsy → null
     expect(extractRepoFromCwd("/")).toBeNull();
   });
 
@@ -35,10 +28,6 @@ describe("extractRepoFromCwd — null last-segment path (Branch 45[1])", () => {
     expect(extractRepoFromCwd("/home/user/my-repo/")).toBe("my-repo");
   });
 });
-
-// ---------------------------------------------------------------------------
-// extractPrReferences — lines 358-409
-// ---------------------------------------------------------------------------
 
 describe("extractPrReferences — non-object input early return (Branch 64[0])", () => {
   it("returns [] immediately when input is null", () => {
@@ -140,8 +129,6 @@ describe("extractPrReferences — FIXTURE_OWNER_RE skip (Branch 57[0])", () => {
 
 describe("extractPrReferences — duplicate URL deduplication (Branch 60[0], Branch 61[0])", () => {
   it("deduplicates the same PR URL appearing twice within a single text (Branch 60[0])", () => {
-    // The URL appears twice in the same body field — extractPrUrlsFromText uses
-    // a local `seen` set so the second match fires Branch 60[0] (seen.has(url) → continue)
     const url = "https://github.com/closedloop-ai/symphony/pull/42";
     const input = { body: `${url} and again ${url}` };
     const refs = extractPrReferences("Read", input);
@@ -154,7 +141,6 @@ describe("extractPrReferences — duplicate URL deduplication (Branch 60[0], Bra
     const input = { body: url };
     const output = { result: url };
     const refs = extractPrReferences("Bash", input, output);
-    // Both input and output mention the same URL → only one ref
     expect(refs).toHaveLength(1);
     expect(refs[0].number).toBe("42");
   });
@@ -190,12 +176,10 @@ describe("extractPrReferences — PR tool pending path (Branch 65[0])", () => {
   });
 
   it("does NOT emit a pending ref when PR tool already extracted a URL (Branch 70 short-circuit)", () => {
-    // refs.length > 0 → return early without pushing a pending entry
     const url = "https://github.com/closedloop-ai/symphony/pull/5";
     const refs = extractPrReferences("create_pull_request", { body: url });
     expect(refs).toHaveLength(1);
     expect(refs[0].url).toBe(url);
-    // Ensure no pending ref was also added
     expect(refs.every((r) => r.number !== "pending")).toBe(true);
   });
 });
@@ -249,14 +233,12 @@ describe("extractPrReferences — Bash gh pr create (Branch 71[0])", () => {
   });
 
   it("does NOT add a pending ref when the Bash command already has a URL (Branch 72[1] false path)", () => {
-    // refs.length > 0 prevents the pending ref
     const url = "https://github.com/closedloop-ai/symphony/pull/10";
     const refs = extractPrReferences(
       "Bash",
       { command: "gh pr create --title x" },
       { result: url }
     );
-    // The URL from output is captured; no extra pending entry
     expect(refs.some((r) => r.url === url)).toBe(true);
     expect(refs.filter((r) => r.number === "pending")).toHaveLength(0);
   });
@@ -268,10 +250,6 @@ describe("extractPrReferences — Bash gh pr create (Branch 71[0])", () => {
     expect(refs).toEqual([]);
   });
 });
-
-// ---------------------------------------------------------------------------
-// extractIssueReferences — lines 421-471
-// ---------------------------------------------------------------------------
 
 describe("extractIssueReferences — non-object input early return", () => {
   it("returns [] for null input", () => {
@@ -301,18 +279,15 @@ describe("extractIssueReferences — issue tool patterns (Branch 76[0])", () => 
   });
 
   it("returns null key when neither issue_id nor issueId is present (Branch 78[1])", () => {
-    // No key to push, but text fields might still match below
     const refs = extractIssueReferences("linear.get_issue", {});
     expect(refs).toEqual([]);
   });
 
   it("deduplicates a key found in both issue_id and a text field (Branch 79[1])", () => {
-    // issue_id gives "ISS-789", command also mentions "ISS-789"
     const refs = extractIssueReferences("linear.get_issue", {
       issue_id: "ISS-789",
       command: "Working on ISS-789",
     });
-    // ISS-789 appears twice but is deduped — exactly one entry
     expect(refs.filter((r) => r.key === "ISS-789")).toHaveLength(1);
   });
 });
@@ -327,7 +302,7 @@ describe("extractIssueReferences — text field parsing (Branch 82[0], 83[0])", 
 
   it("skips non-string fields (Branch 82[0] TRUE — continue)", () => {
     const refs = extractIssueReferences("Bash", {
-      command: 42, // non-string → skip
+      command: 42,
       query: "see ISS-555",
     });
     expect(refs.map((r) => r.key)).toEqual(["ISS-555"]);
@@ -342,8 +317,6 @@ describe("extractIssueReferences — text field parsing (Branch 82[0], 83[0])", 
   });
 
   it("skips a duplicate #N hash reference in the same field (Branch 83[1])", () => {
-    // "#42" appears twice in command — first occurrence adds it, second triggers
-    // Branch 83[1]: seen.has(k) is TRUE → skip (implicit else)
     const refs = extractIssueReferences("Bash", {
       command: "fix #42 and also #42",
     });
@@ -351,7 +324,6 @@ describe("extractIssueReferences — text field parsing (Branch 82[0], 83[0])", 
   });
 
   it("does not double-count an issue key in multiple text fields", () => {
-    // ISS-100 appears in both command and body
     const refs = extractIssueReferences("Bash", {
       command: "work on ISS-100",
       body: "addresses ISS-100",
@@ -359,10 +331,6 @@ describe("extractIssueReferences — text field parsing (Branch 82[0], 83[0])", 
     expect(refs.filter((r) => r.key === "ISS-100")).toHaveLength(1);
   });
 });
-
-// ---------------------------------------------------------------------------
-// collectArtifacts — lines 485-512
-// ---------------------------------------------------------------------------
 
 describe("collectArtifacts — PR deduplication and key computation", () => {
   it("uses pr.url as the dedup key when present (Branch 84[0])", () => {
@@ -377,7 +345,6 @@ describe("collectArtifacts — PR deduplication and key computation", () => {
       },
     ];
     const result = collectArtifacts(toolUses, "/workspace/symphony");
-    // Same URL from input and output → deduplicated to one entry
     expect(result.prs).toHaveLength(1);
     expect(result.prs[0].url).toBe(
       "https://github.com/closedloop-ai/symphony/pull/5"
@@ -385,7 +352,6 @@ describe("collectArtifacts — PR deduplication and key computation", () => {
   });
 
   it("uses repo+number as the dedup key when url is absent (Branch 84[1])", () => {
-    // create_pull_request with a repo but no URL in text → pending ref, url=undefined
     const toolUses = [
       {
         name: "create_pull_request",
@@ -399,14 +365,11 @@ describe("collectArtifacts — PR deduplication and key computation", () => {
   });
 
   it("uses empty-string repo prefix when repo is undefined (Branch 85[1])", () => {
-    // create_pull_request with NO repo → pending ref with undefined repo
-    // dedup key = ":pending"
     const toolUses = [
       { name: "create_pull_request", input: { title: "No-repo PR" } },
       { name: "create_pull_request", input: { title: "Also no-repo PR" } },
     ];
     const result = collectArtifacts(toolUses, null);
-    // Both produce the same ":pending" key → deduplicated to one entry (Branch 86[1])
     expect(result.prs).toHaveLength(1);
   });
 

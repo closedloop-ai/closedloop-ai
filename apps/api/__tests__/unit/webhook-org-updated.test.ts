@@ -82,10 +82,6 @@ describe("handleOrganizationUpdated", () => {
     expect(findOrder).toBeLessThan(updateOrder);
   });
 
-  // ISS-7132: the route verifies the Svix signature and nothing about the body
-  // shape, so `updated_at` is typed as a number but not known to be one. An
-  // Invalid Date makes Prisma throw, which POST turns into a 500 and Svix then
-  // redelivers forever a payload that can never succeed.
   it("skips the mirror write when updated_at is not a usable stamp", async () => {
     const payload = buildOrganizationPayload({ updated_at: Number.NaN });
 

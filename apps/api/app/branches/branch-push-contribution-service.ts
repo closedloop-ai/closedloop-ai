@@ -46,7 +46,6 @@ export const BranchPushContributionWriteResult = {
 export type BranchPushContributionWriteResult =
   (typeof BranchPushContributionWriteResult)[keyof typeof BranchPushContributionWriteResult];
 
-/** Persist only an exact-ref, new-commit GitHub account contribution. */
 export async function recordBranchPushContribution(
   input: BranchPushContributionInput
 ): Promise<BranchPushContributionWriteResult> {
@@ -111,7 +110,6 @@ export async function recordBranchPushContribution(
   });
 }
 
-/** A new webhook transition invalidates lifetime coverage before attribution is reconciled. */
 export async function invalidateBranchPushCoverageAfterWebhook(input: {
   organizationId: string;
   branchArtifactId: string;

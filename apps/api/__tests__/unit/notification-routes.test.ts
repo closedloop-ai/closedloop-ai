@@ -31,7 +31,6 @@ describe("getNotificationEntityPath", () => {
       ).toBe(`/${DOCUMENT_ROUTE_PREFIX}/PLN-12`);
     });
 
-    // The FEA- slug stays valid as a compat alias (FEA-4137).
     it("routes features to /documents/<slug>", () => {
       expect(
         getNotificationEntityPath({
@@ -52,16 +51,6 @@ describe("getNotificationEntityPath", () => {
       ).toBe("/documents/TPL-3");
     });
   });
-
-  it("routes projects to /teams/<teamId>/projects/<projectId>", () => {
-    expect(
-      getNotificationEntityPath({
-        kind: NotificationEntityKind.Project,
-        teamId: "team-1",
-        projectId: "proj-2",
-      })
-    ).toBe("/teams/team-1/projects/proj-2");
-  });
 });
 
 describe("isArtifactRoutePrefix", () => {
@@ -72,10 +61,6 @@ describe("isArtifactRoutePrefix", () => {
     expect(isArtifactRoutePrefix("issues")).toBe(true);
   });
 
-  // FEA-4137: the retired `/features/` prefix must keep resolving so old
-  // deep-links (external bookmarks, push notifications minted before the
-  // rename) still land on the artifact-detail screen. Dropping it silently
-  // broke the mobile navigation adapter's `resolveRouteFromHref`.
   it("still recognizes the legacy /features/ prefix as a compat alias", () => {
     expect(isArtifactRoutePrefix("features")).toBe(true);
   });

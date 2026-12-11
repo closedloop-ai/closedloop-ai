@@ -162,9 +162,6 @@ describe("renderAgentCoachingPrompt metric-block null branches", () => {
         },
       })
     );
-    // No summary, no data: the excerpt line still renders with an empty claim
-    // (pins current behavior; looks odd because the label/tool prefix still
-    // renders even with no text content to report).
     expect(promptWithNeither).toContain("[session] Bash: ");
   });
 });

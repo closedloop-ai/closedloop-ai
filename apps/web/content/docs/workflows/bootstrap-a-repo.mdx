@@ -3,54 +3,34 @@ title: Bootstrap a repo
 description: Generate a project-specific suite of expert agents and critic configuration from an existing codebase.
 ---
 
-Bootstrap is how you turn a new repository into a first-class Closedloop.ai project. The `bootstrap` plugin reads your code and docs, identifies domains and languages, and generates agent prompts that know your code.
+The `bootstrap` plugin reads your code and docs, identifies domains and languages, and generates agent prompts that know your code. Run it in Claude Code in your terminal, not in the Desktop app or the web app.
 
 ## Prerequisites
 
-- the six Closedloop plugins installed
+- the Closedloop `code` plugin installed ([Install the plugins](/docs/getting-started/install-plugins)), plus `bootstrap`: `claude plugin install bootstrap@closedloop-ai --scope user`
 - a project with at least a `README.md`; `CLAUDE.md` and `ARCHITECTURE.md` help a lot
-- a sandbox that includes this repo
 
 ## Run it
 
 ```bash
-claude /bootstrap:start
-```
-
-Or:
-
-```bash
-claude /bootstrap:agent-bootstrap --depth medium --strategy backup
+/bootstrap:agent-bootstrap --depth medium --strategy backup
 ```
 
 ## Useful flags
 
-- `--depth quick|medium|deep` — how deeply to explore.
-- `--focus <area>` — focus on one domain.
-- `--dry-run` — plan without writing.
-- `--update` — regenerate only agents whose project-context hash has changed.
+- `--depth quick|medium|deep` — how deeply to explore (default `medium`).
+- `--focus <area>` — constrain analysis to one area (frontend, backend, infra, mobile, web).
+- `--dry-run` — preview what would be generated without writing files.
+- `--update` — regenerate outdated agents based on project changes.
 - `--strategy backup|skip|overwrite|interactive` — conflict strategy (default `backup`).
-- `--add-domain <domain>` — add a specific domain.
-
-## What it does
-
-Nine phases:
-
-1. Ingest `CLAUDE.md`, `README`, `ARCHITECTURE.md`, and manifests → `discovery/project-context.md`.
-2. Detect languages by file count → `discovery/languages.json` (parallel with 3).
-3. Identify domains → `discovery/domains.json` (parallel with 2).
-4. Map domains and languages to candidate agents (always adds `test-strategist` and `security-privacy`) → `synthesis/expert-agents.json`.
-5. Decompose complex agents into specialists; emit `critic-gates.json` → `synthesis/decomposed-agents.json`.
-6. Pre-generation validation → `synthesis/generation-validation.json`.
-7. Generate agents (fan-out, max 5 concurrent) → `.claude/agents/<name>.md` and `.closedloop-ai/bootstrap-metadata.json`.
-8. Per-file validation → `synthesis/agent-validation.json`.
-9. Final validation → `validation-report.json` and `bootstrap-report.md`.
+- `--add-domain <domain>` — add agents for a specific domain.
 
 ## What you get
 
-- A set of `.claude/agents/*.md` tailored to your codebase, each with domain-appropriate colors, descriptions, and skill wiring.
-- `.closedloop-ai/settings/critic-gates.json` that the `code` plugin uses to pick critics per task type.
-- A persistent `.closedloop-ai/bootstrap-metadata.json` with SHA-256 hashes so `--update` can detect changes.
+- A set of `.claude/agents/*.md` tailored to your codebase.
+- `.closedloop-ai/settings/critic-gates.json` that the `code` plugin uses to pick critics.
+- `.closedloop-ai/bootstrap-metadata.json`, which `--update` uses to track generated agents.
+- A run directory at `.closedloop-ai/bootstrap/<timestamp>/` with `bootstrap-report.md` and `validation-report.json`.
 
 ## When to re-run
 
@@ -59,16 +39,4 @@ Nine phases:
 - When you want to refresh agents against new conventions (`--update`).
 - On demand with `--dry-run` to compare what the generator would produce to the current agents.
 
-## Output location
-
-```
-.claude/agents/<agent-name>.md
-.closedloop-ai/bootstrap-metadata.json
-.closedloop-ai/settings/critic-gates.json
-.closedloop-ai/bootstrap/<timestamp>/discovery/
-.closedloop-ai/bootstrap/<timestamp>/synthesis/
-.closedloop-ai/bootstrap/<timestamp>/validation-report.json
-.closedloop-ai/bootstrap/<timestamp>/bootstrap-report.md
-```
-
-After bootstrap, run your first loop with `/code:code` to validate the agent suite against a real task.
+After bootstrap, run your first loop with `/code:code` in Claude Code to validate the agent suite against a real task.

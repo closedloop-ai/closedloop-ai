@@ -92,11 +92,6 @@ const harness = createReceiptRouteHarness();
 const ROUTE = "/integrations/github/clerk-link";
 const STALE = new Date("2020-01-01T00:00:00.000Z");
 
-/**
- * ISS-12552: an API-key Clerk link records an organization
- * write receipt in the registry row's own transaction, after the Clerk and
- * GitHub reads.
- */
 describe.skipIf(!keys().DATABASE_URL)("ISS-12552 clerk-link receipts", () => {
   afterEach(async () => {
     github.unlinked = false;
@@ -229,11 +224,6 @@ describe.skipIf(!keys().DATABASE_URL)("ISS-12552 clerk-link receipts", () => {
   });
 });
 
-/**
- * ISS-12552: flag-off behavior equals main for the Clerk link. With
- * `attribution-evidence-policy` off, or for a session caller, it creates the
- * registry row as main does, with one autocommit insert and no transaction.
- */
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 clerk-link writes match main with attribution evidence off",
   () => {

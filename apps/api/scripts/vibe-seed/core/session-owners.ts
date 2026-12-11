@@ -7,15 +7,6 @@ import { openSnapshot } from "../../perf-import-desktop-snapshot-reads";
 import { upsertPerson } from "./org-people";
 import { VIBE_SEED_OWNER, VIBE_SEED_TEAMMATES } from "./seed-people";
 
-/**
- * ISS-12135: whose each golden session is. The vibe store rewrites every
- * session's working directory into an Acme person's home directory, and the
- * session is that person's, run on that person's own machine. The signed-in
- * person ({@link VIBE_SEED_SIGNED_IN_LOGIN}) is the run's own user on the
- * machine the vibe Desktop registers as; each teammate gets a user and a
- * machine of their own.
- */
-
 export type SessionOwner = {
   readonly userId: string;
   readonly machineName: string;
@@ -23,7 +14,6 @@ export type SessionOwner = {
 
 export type ResolveSessionOwner = (login: string) => Promise<SessionOwner>;
 
-/** The store's session ids grouped by the Acme login whose work each is. */
 export function readSessionsByOwner(
   storePath: string
 ): ReadonlyMap<string, ReadonlySet<string>> {
@@ -44,7 +34,6 @@ export function readSessionsByOwner(
   }
 }
 
-/** Resolves a login to the seeded person's user, creating a teammate's row on first use. */
 export function seedPersonOwners(identity: {
   readonly organizationId: string;
   readonly userId: string;

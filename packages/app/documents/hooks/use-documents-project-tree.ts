@@ -21,7 +21,6 @@ type UseDocumentsProjectTreeInput = {
   providedTree?: ProjectTreeResponse | null;
 };
 
-/** Own the project-tree read, bounded child continuation merge, and safe expansion pruning. */
 export function useDocumentsProjectTree({
   expansionStorageKey,
   isProvidedTreeLoading,

@@ -1,16 +1,3 @@
-/**
- * @file sync-retry-budget.test.ts
- * @description ISS-8615 (PRD-699 §7.3): the shared typed retry-budget table.
- *
- * Every expected value here is a LITERAL written against the standard, not a
- * re-derivation from the module under test: a test that computes its expectation
- * the way the implementation does cannot fail when the implementation is wrong.
- * The horizons are spelled in whole milliseconds for the same reason.
- *
- * No fake timers and no clock: the whole point of `{state, now}` is that `now` is
- * an argument, so every case pins an instant by passing one. A suite that had to
- * freeze a clock to test these would be evidence they were not pure.
- */
 import { describe, expect, it } from "vitest";
 import {
   isSyncRetryBudgetSpent,
@@ -20,7 +7,6 @@ import {
   syncRetryBudgetRemainingMs,
 } from "../src/shared/sync-retry-budget.js";
 
-/** An arbitrary fixed reading instant. Nothing depends on its value. */
 const NOW_MS = 1_800_000_000_000;
 
 const ONE_HOUR_MS = 3_600_000;
@@ -39,9 +25,6 @@ function stateAfter(attemptCount: number, originMs: number | null = null) {
 
 describe("SyncRetryBudgetKind", () => {
   it("names exactly the three arms the standard defines", () => {
-    // Written out rather than derived from the const object: a member silently
-    // renamed or dropped has to break this line, and `Object.keys(...)` compared
-    // against itself never would.
     expect(SyncRetryBudgetKind.Attempts).toBe("attempts");
     expect(SyncRetryBudgetKind.Age).toBe("age");
     expect(SyncRetryBudgetKind.WallClock).toBe("wall_clock");
@@ -61,8 +44,6 @@ describe("isSyncRetryBudgetSpent — attempts arm", () => {
   });
 
   it("refuses to spend on a failure the lane did not attribute to the row", () => {
-    // Invariant 4. The positive sibling above is what proves this `false` is the
-    // gate answering and not a budget that never expires.
     expect(
       isSyncRetryBudgetSpent(attemptsBudget(3, false), stateAfter(99))
     ).toBe(false);
@@ -108,8 +89,6 @@ describe("isSyncRetryBudgetSpent — age and wall-clock arms", () => {
   });
 
   it("treats an UNKNOWN origin as unspent rather than expired", () => {
-    // A `lane_stalled_since` that would not parse must not dead-letter a healthy
-    // row on the first unreadable column.
     const budget: SyncRetryBudget = {
       kind: SyncRetryBudgetKind.WallClock,
       ceilingMs: ONE_DAY_MS,
@@ -121,8 +100,6 @@ describe("isSyncRetryBudgetSpent — age and wall-clock arms", () => {
   });
 
   it("clamps a FUTURE origin to zero elapsed instead of leaving it negative", () => {
-    // Clock skew. Negative elapsed makes the ceiling unreachable forever, which
-    // is the silent unbounded retry arriving by arithmetic.
     const budget: SyncRetryBudget = {
       kind: SyncRetryBudgetKind.WallClock,
       ceilingMs: ONE_DAY_MS,
@@ -144,9 +121,6 @@ describe("isSyncRetryBudgetSpent — the whole impossible-magnitude set", () => 
   });
 
   it("floors a NON-FINITE cap rather than letting it retry forever", () => {
-    // The direction is the point: failing toward the bound dead-letters one row
-    // recoverably and loudly; failing the other way removes invariant 5's
-    // terminal path and looks exactly like a healthy backoff.
     for (const corrupt of [Number.NaN, Number.POSITIVE_INFINITY]) {
       expect(
         isSyncRetryBudgetSpent(attemptsBudget(corrupt), stateAfter(1))
@@ -173,8 +147,6 @@ describe("isSyncRetryBudgetSpent — the whole impossible-magnitude set", () => 
   });
 
   it("does not spend an attempts budget on a non-finite COUNT", () => {
-    // A corrupt count is not evidence the row tried; only a corrupt CAP is
-    // evidence the bound is unusable.
     expect(
       isSyncRetryBudgetSpent(attemptsBudget(3), stateAfter(Number.NaN))
     ).toBe(false);
@@ -192,8 +164,6 @@ describe("syncRetryBudgetRemainingMs", () => {
   });
 
   it("goes NEGATIVE past the ceiling instead of clamping to zero", () => {
-    // A zero here would schedule a retry every tick on a row whose ack-gated
-    // terminal cannot land — strictly worse than the flat delay it replaced.
     expect(
       syncRetryBudgetRemainingMs(
         { kind: SyncRetryBudgetKind.WallClock, ceilingMs: ONE_DAY_MS },

@@ -7,16 +7,6 @@ import {
   DESKTOP_ORG_RETURN_PATHNAME,
 } from "../../desktop-org-return";
 
-/**
- * ISS-11272: where `<CreateOrganization>` sends the person afterwards.
- *
- * Both arms are pinned here because only the PAIR says anything: a
- * desktop-originated run has to reach the authorize page so the loopback
- * completes, and a browser-originated run has to keep landing exactly where it
- * always did.
- */
-
-/** Props the mocked Clerk embed actually received, in render order. */
 const createOrganizationProps = vi.hoisted(
   () => [] as { afterCreateOrganizationUrl?: string }[]
 );
@@ -40,6 +30,9 @@ vi.mock("@repo/auth/client", () => ({
   }),
 }));
 
+vi.mock("@repo/app/onboarding/hooks/use-desktop-presence", () => ({
+  useDesktopAppPresence: () => ({ loading: false, running: false }),
+}));
 vi.mock("@repo/app/desktop/hooks/use-electron-release", () => ({
   useLatestElectronRelease: () => ({
     isPending: false,
@@ -68,8 +61,6 @@ vi.mock("@repo/navigation/use-search-params-value", () => ({
   useSearchParamsValue: () => new URLSearchParams(location.search),
 }));
 
-// ISS-12135: the product's org-name read needs a query client this suite
-// does not mount; `null` keeps every case on Clerk's own name.
 vi.mock("../use-active-organization-record-name", () => ({
   useActiveOrganizationRecordName: () => null,
 }));
@@ -78,17 +69,11 @@ const { useWebWorkspaceMenuHostAdapter } = await import(
   "../web-workspace-menu-host-adapter"
 );
 
-/** The authorize query a real desktop run parks on. */
 const AUTHORIZE_SEARCH =
   "code_challenge=abc123&code_challenge_method=S256&state=xyz789" +
   "&redirect_uri=http%3A%2F%2F127.0.0.1%3A51789%2Fcallback" +
   "&gateway_id=gw-1&gateway_public_key=LS0tLS1CRUdJTg";
 
-/**
- * Renders the slot rather than reading the element's props, so the assertion
- * covers what Clerk is actually handed — a slot that stopped passing the prop
- * through would still satisfy a props-tree read of the outer element.
- */
 function renderCreateWorkspaceSlot(): { afterCreateOrganizationUrl?: string } {
   const { result } = renderHook(() => useWebWorkspaceMenuHostAdapter());
   render(result.current.createWorkspaceSlot);
@@ -114,8 +99,6 @@ describe("create-workspace return destination", () => {
     const url = new URL(href, "https://app.closedloop.ai");
 
     expect(url.pathname).toBe(DESKTOP_ORG_RETURN_PATHNAME);
-    // The BARE authorize path: the slug in the current URL names the org being
-    // left, and the proxy re-prefixes whichever org ends up active.
     expect(url.searchParams.get(DESKTOP_ORG_RETURN_PARAM)).toBe(
       `${DESKTOP_AUTHORIZE_PATHNAME}?${AUTHORIZE_SEARCH}`
     );

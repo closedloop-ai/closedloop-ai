@@ -11,28 +11,10 @@ import { IssueCard } from "@repo/app/issues/components/issue-card/issue-card";
 import type { Meta, StoryObj } from "@storybook/react";
 import { expect, within } from "storybook/test";
 
-// The Issue Detail page's issue card (ISS-12576, DI-07): the issue's text,
-// first on the issue canvas, under the canvas toolbar and above the
-// Sub-issues, Branch and Activity summary sections (Ottilie, 2026-10-21).
-// "Sub-issue of …" above the title, then the body as markdown. No slug and no
-// toolbar (both are on the canvas toolbar), no edited marker and no version:
-// issues have no versions, and history is on the Activity tab. A passage an
-// open text-anchored comment quotes is highlighted.
-// The finished page is Surfaces/Labs/Issues/Issue Detail.
-//
-// Controls table:
-// | Prop | Control | Why |
-// |---|---|---|
-// No-control table:
-// | Prop | Reason |
-// |---|---|
-// | body, title | the page's fixture issue |
-// | highlights, parent, sync | each story picks its own |
-//
 // No controls: every prop is the fixture issue or a per-story state.
 
 const meta = {
-  title: "Composites/Labs/Issues/Issue Detail/Issue Card",
+  title: "Composites/Artifacts/Issues/Issue Detail/Issue Card",
   component: IssueCard,
   tags: ["preview"],
   parameters: { controls: { disable: true } },
@@ -53,7 +35,6 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** The issue's title and body. */
 export const Default: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
@@ -66,7 +47,6 @@ export const Default: Story = {
   },
 };
 
-/** A text-anchored comment: the passage it quotes is highlighted. */
 export const WithTextComment: Story = {
   args: { highlights: issueCommentHighlights([ISSUE_DESIGN_TEXT_COMMENT]) },
   play: async ({ canvasElement }) => {
@@ -77,7 +57,6 @@ export const WithTextComment: Story = {
   },
 };
 
-/** A sub-issue: its parent above the title. */
 export const SubIssue: Story = {
   args: { parent: ISSUE_DESIGN_PARENT },
   play: async ({ canvasElement }) => {
@@ -88,18 +67,10 @@ export const SubIssue: Story = {
   },
 };
 
-/** Came from GitHub. */
 export const ImportedFromGitHub: Story = {
   name: "Imported From GitHub",
   args: {
     sync: ISSUE_DESIGN_SCENARIOS[IssueDesignState.ImportedFromGitHub].sync,
-  },
-};
-
-/** Came from Linear. */
-export const ImportedFromLinear: Story = {
-  args: {
-    sync: ISSUE_DESIGN_SCENARIOS[IssueDesignState.ImportedFromLinear].sync,
   },
 };
 

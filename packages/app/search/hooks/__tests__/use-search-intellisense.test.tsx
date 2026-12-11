@@ -41,7 +41,6 @@ describe("useSearchIntellisense", () => {
         meta: expect.objectContaining({ key: SearchFilterKey.Status }),
       }),
     });
-    // The member/project sources are NOT fetched for a key surface.
     expect(mockMembers).toHaveBeenCalledWith(false);
     expect(mockProjects).toHaveBeenCalledWith(false);
   });
@@ -90,8 +89,6 @@ describe("useSearchIntellisense", () => {
     expect(mockProjects).toHaveBeenCalledWith(true);
     expect(mockMembers).toHaveBeenCalledWith(false);
     expect(result.current.mode).toBe(IntellisenseMode.DynamicValues);
-    // A project value is a `dynamic-value` row, NOT a `member` row, so it commits
-    // as `project:slug` rather than an `@mention`.
     expect(result.current.rows[0]).toEqual({
       kind: "dynamic-value",
       option: { value: "acme", label: "Acme" },
@@ -116,7 +113,6 @@ describe("useSearchIntellisense", () => {
     mockProjects.mockReturnValue(EMPTY);
 
     const { result } = setup("priority:med", 12);
-    // MEDIUM is the only substring match for "med".
     const commit = result.current.commitRow(0);
     expect(commit?.text).toBe("priority:MEDIUM ");
   });

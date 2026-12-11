@@ -1,8 +1,3 @@
-/**
- * Unit tests for AuthProvider.
- * Verifies that logoImageUrl in Clerk appearance.options is populated from
- * the explicit logoUrl prop and falls back to the NEXT_PUBLIC_LOGO_URL env var.
- */
 import { render } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 

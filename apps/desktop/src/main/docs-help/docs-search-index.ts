@@ -1,14 +1,3 @@
-/**
- * Local title/heading/body search index for the desktop Docs & Help bundle
- * (FEA-3843 / PRD-555 M1). Pure, in-memory, no server round-trip.
- *
- * The index is built once over the {@link DocsBundle} snapshot and answers
- * `search(query)` with ranked {@link DocsHelpSearchHit}s. Ranking is a simple
- * field-weighted term-frequency model — title matches beat heading matches beat
- * body matches — good enough for M1's in-app + command-palette lookups without
- * pulling in an external search dependency. The reader UI (M2/FEA-3844) consumes
- * these hits; M1 only produces them.
- */
 import {
   DocsHelpMatchField,
   type DocsHelpSearchHit,
@@ -20,18 +9,14 @@ const MAX_LIMIT = 50;
 const EXCERPT_RADIUS = 80;
 const MAX_EXCERPT = 200;
 
-// Field weights: a query term found in the title is worth much more than the
-// same term buried in the body.
 const TITLE_WEIGHT = 100;
 const HEADING_WEIGHT = 20;
 const BODY_WEIGHT = 1;
-// A group (meta.json facet) match is a weak tie-breaker.
 const GROUP_WEIGHT = 5;
 
 const TOKEN_SPLIT_RE = /[^a-z0-9]+/;
 const WHITESPACE_RE = /\s+/g;
 
-/** Lowercase + split a string into non-empty alphanumeric terms. */
 function tokenize(text: string): string[] {
   return text
     .toLowerCase()
@@ -39,7 +24,6 @@ function tokenize(text: string): string[] {
     .filter((token) => token.length > 0);
 }
 
-/** Count occurrences of `term` as a substring of the lowercased `haystack`. */
 function countMatches(haystack: string, term: string): number {
   if (!term) {
     return 0;
@@ -53,11 +37,6 @@ function countMatches(haystack: string, term: string): number {
   return count;
 }
 
-/**
- * Build a plain-text excerpt around the first occurrence of any query term in
- * `body`, or a leading slice when no term is found. Whitespace-collapsed and
- * length-capped.
- */
 function buildExcerpt(body: string, terms: readonly string[]): string {
   const collapsed = body.replace(WHITESPACE_RE, " ").trim();
   if (!collapsed) {
@@ -92,7 +71,6 @@ function clampLimit(limit: number | undefined): number {
   return Math.min(MAX_LIMIT, Math.max(1, Math.floor(limit)));
 }
 
-/** A pre-lowercased projection of one page, so `search` avoids re-lowercasing per query. */
 type IndexedPage = {
   path: string;
   title: string;
@@ -110,11 +88,6 @@ export type DocsSearchIndex = {
   search: (query: string, limit?: number) => DocsHelpSearchHit[];
 };
 
-/**
- * Build the search index over a docs bundle. Precomputes lowercased fields once;
- * `search` is a linear scan (the bundle is a few dozen small pages, so an
- * inverted index would be over-engineering for M1).
- */
 export function buildDocsSearchIndex(bundle: DocsBundle): DocsSearchIndex {
   const indexed: IndexedPage[] = bundle.pages.map((page) => ({
     path: page.path,
@@ -151,11 +124,6 @@ export function buildDocsSearchIndex(bundle: DocsBundle): DocsSearchIndex {
   return { pageCount: indexed.length, search };
 }
 
-/**
- * Score one page against the query terms. Returns a hit only when EVERY term
- * matches somewhere on the page (AND semantics), so unrelated pages that happen
- * to contain one common word don't flood the results.
- */
 function scorePage(
   page: IndexedPage,
   terms: readonly string[]
@@ -179,7 +147,6 @@ function scorePage(
     }
     const bodyHits = countMatches(page.lowerBody, term);
 
-    // AND semantics: every term must appear in at least one field.
     if (
       titleHits === 0 &&
       groupHits === 0 &&
@@ -195,7 +162,6 @@ function scorePage(
       groupHits * GROUP_WEIGHT +
       bodyHits * BODY_WEIGHT;
 
-    // Track the strongest field any term matched, for the result label/anchor.
     const { field, rank } = strongestField(
       titleHits,
       headingHits,
@@ -226,7 +192,6 @@ function scorePage(
   };
 }
 
-/** Rank the fields a single term hit; higher rank = stronger match for labeling. */
 function strongestField(
   titleHits: number,
   headingHits: number,
@@ -242,9 +207,6 @@ function strongestField(
   if (bodyHits > 0) {
     return { field: DocsHelpMatchField.Body, rank: 2 };
   }
-  // A group-only match (term in the meta.json facet, nowhere in the page text)
-  // ranks below body so it never mislabels a body hit, but above the 0 default
-  // so it is reported as a Group match with a description excerpt.
   if (groupHits > 0) {
     return { field: DocsHelpMatchField.Group, rank: 1 };
   }

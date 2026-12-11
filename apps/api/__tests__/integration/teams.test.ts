@@ -10,7 +10,6 @@ import {
   createTestUser,
 } from "../utils/db-helpers";
 
-// Skip integration tests if no DATABASE_URL is configured
 const env = keys();
 const hasDatabase = !!env.DATABASE_URL;
 
@@ -20,7 +19,6 @@ describe.skipIf(!hasDatabase)("Teams Service Integration", () => {
       await autoRollbackTransaction(async () => {
         const orgId = await createTestOrganization();
 
-        // Create teams
         await withDb((db) =>
           db.team.createMany({
             data: [
@@ -63,14 +61,12 @@ describe.skipIf(!hasDatabase)("Teams Service Integration", () => {
           })
         );
 
-        // Add a member
         await withDb((db) =>
           db.teamMember.create({
             data: { teamId: team.id, userId: user.id, role: "OWNER" },
           })
         );
 
-        // Create a project and associate with team
         const project = await withDb((db) =>
           db.project.create({
             data: {
@@ -200,7 +196,6 @@ describe.skipIf(!hasDatabase)("Teams Service Integration", () => {
           })
         );
 
-        // Team exists but belongs to different org
         const foundFromOrg1 = await teamsService.findById(team.id, orgId1);
         const foundFromOrg2 = await teamsService.findById(team.id, orgId2);
 
@@ -227,7 +222,6 @@ describe.skipIf(!hasDatabase)("Teams Service Integration", () => {
         expect(team.name).toBe("New Team");
         expect(team.organizationId).toBe(orgId);
 
-        // Verify owner was added
         const members = await teamsService.getMembers(team.id);
         expect(members).toHaveLength(1);
         expect(members[0].userId).toBe(user.id);
@@ -290,7 +284,7 @@ describe.skipIf(!hasDatabase)("Teams Service Integration", () => {
           ok: true,
           value: expect.objectContaining({
             name: "New Name",
-            slug: "old-name", // Unchanged
+            slug: "old-name",
           }),
         });
       });
@@ -342,15 +336,11 @@ describe.skipIf(!hasDatabase)("Teams Service Integration", () => {
           })
         );
 
-        // Attempt to update from wrong org should fail. The org predicate is
-        // in the `where`, so Prisma raises P2025 on the zero-row match and the
-        // service reports it as NotFound rather than throwing.
         const attempt = await teamsService.update(team.id, orgId2, {
           name: "Hacked",
         });
         expect(attempt).toEqual({ ok: false, error: Status.NotFound });
 
-        // Original should be unchanged
         const original = await teamsService.findById(team.id, orgId1);
         expect(original?.name).toBe("Org1 Team");
       });
@@ -394,21 +384,14 @@ describe.skipIf(!hasDatabase)("Teams Service Integration", () => {
           })
         );
 
-        // The real service. It used to be inlined here because
-        // `teamsService.delete` opened a `withDb.tx` that joined this
-        // harness's ambient transaction; one org-scoped statement has no
-        // such boundary, so the production path is what runs.
         const result = await teamsService.delete(team.id, orgId);
         expect(result).toEqual({ ok: true, value: true });
 
-        // Team should be gone
         const deletedTeam = await withDb((db) =>
           db.team.findUnique({ where: { id: team.id } })
         );
         expect(deletedTeam).toBeNull();
 
-        // Members and project links are removed by the FK cascade the service
-        // now relies on instead of deleting them itself.
         const members = await withDb((db) =>
           db.teamMember.findMany({ where: { teamId: team.id } })
         );
@@ -419,7 +402,6 @@ describe.skipIf(!hasDatabase)("Teams Service Integration", () => {
         );
         expect(projectTeams).toHaveLength(0);
 
-        // But project itself should still exist
         const existingProject = await withDb((db) =>
           db.project.findUnique({ where: { id: project.id } })
         );
@@ -451,8 +433,6 @@ describe.skipIf(!hasDatabase)("Teams Service Integration", () => {
         const result = await teamsService.delete(team.id, otherOrgId);
 
         expect(result).toEqual({ ok: false, error: Status.NotFound });
-        // The membership is the row a `teamId`-only delete would have taken
-        // before the org-scoped statement reported the miss.
         const members = await withDb((db) =>
           db.teamMember.findMany({ where: { teamId: team.id } })
         );
@@ -802,10 +782,6 @@ describe.skipIf(!hasDatabase)("Teams Service Integration", () => {
         const orgId = await createTestOrganization();
         const user = await createTestUser(orgId);
 
-        // No membership row can exist for a team that was never there. Since
-        // ISS-7533 the routes no longer turn that into a 403: `requireTeamRole`
-        // probes the org first, so a missing team answers 404 and `hasRole` is
-        // never reached.
         const hasOwner = await teamsService.hasRole({
           teamId: "00000000-0000-7000-8000-000000000000",
           organizationId: orgId,

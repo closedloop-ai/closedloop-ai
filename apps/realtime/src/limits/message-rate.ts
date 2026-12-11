@@ -9,16 +9,6 @@ import {
 import type { FloodLimit, MessageRateLimit } from "../classes/registry";
 import type { RealtimeSocket } from "../edge/socket-server";
 
-/**
- * PLN-2104 step 6, as amended by the operator on 2026-09-30 (PR #8191): one
- * token bucket per socket over every event the client sends, checked before
- * any handler runs. An `rt:*` event over the limit never reaches its handler:
- * it is acked `rate_limited`, or answered with `rt:error { code:
- * "rate_limited" }` when it carried no ack. Any other event over the limit is
- * dropped unanswered. A socket refused `flood.maxRefusals` events within
- * `flood.windowMs` gets `rt:error { code: "rate_limited" }` and is
- * disconnected.
- */
 export function attachMessageRateLimit(
   socket: RealtimeSocket,
   limit: MessageRateLimit,
@@ -36,8 +26,6 @@ export function attachMessageRateLimit(
       disconnectFloodingClient(socket, flood);
       return;
     }
-    // socket.io-parser also decodes a numeric event name, which the `Event`
-    // type hides; a throw here would be uncaught and end the process.
     const event: unknown = packet[0];
     if (typeof event === "string" && event.startsWith(REALTIME_EVENT_PREFIX)) {
       answerRateLimited(socket, packet);
@@ -45,12 +33,10 @@ export function attachMessageRateLimit(
   });
 }
 
-/** Counts refusals in a fixed window opened by the first refusal after the last one closed. */
 function createRefusalWindow(flood: FloodLimit, now: () => number) {
   let windowStartedAt = Number.NEGATIVE_INFINITY;
   let refused = 0;
   return {
-    /** Records one refusal; true once the window holds `maxRefusals`. */
     refuse(): boolean {
       const at = now();
       if (at - windowStartedAt >= flood.windowMs) {

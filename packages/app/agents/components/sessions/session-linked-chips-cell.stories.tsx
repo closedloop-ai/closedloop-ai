@@ -6,15 +6,6 @@ import type { Meta, StoryObj } from "@storybook/react";
 import { TicketIcon } from "lucide-react";
 import { SessionLinkedChipsCell } from "./session-linked-chips-cell";
 
-/**
- * FEA-4209 / FEA-4210: the shared linked-entity cell, isolated.
- *
- * The Sessions grid renders this inside a measured track, so the states that
- * matter are not "one chip" versus "many" — they are what the cell does when the
- * track cannot hold what the row has to say, and what it does when the surface
- * could not resolve a destination. Both are here, because both are the cases the
- * grid itself makes hard to see.
- */
 const meta: Meta<typeof SessionLinkedChipsCell> = {
   component: SessionLinkedChipsCell,
   title: "Composites v1.0/Sessions/Session Linked Chips Cell",
@@ -34,7 +25,6 @@ function issueChip(
 
 const TICKET_ICON = <TicketIcon aria-hidden />;
 
-/** The ordinary row: a couple of issues, each a real link. */
 export const LinkedIssues: Story = {
   args: {
     chips: [
@@ -47,11 +37,6 @@ export const LinkedIssues: Story = {
   },
 };
 
-/**
- * The crowded row. The `+N` counter is a real button — keyboard and touch reach
- * it — and its accessible name lists what it is hiding, so `+6` is never the
- * whole story a screen reader gets.
- */
 export const OverflowingIssues: Story = {
   args: {
     ...LinkedIssues.args,
@@ -61,20 +46,10 @@ export const OverflowingIssues: Story = {
   },
 };
 
-/**
- * The card fallback below the breakpoint: a card field is a full-width line that
- * can wrap, and it is a touch surface, so nothing collapses behind an affordance
- * a phone has to hunt for.
- */
 export const UncappedForCardFallback: Story = {
   args: { ...OverflowingIssues.args, uncapped: true },
 };
 
-/**
- * What an unresolvable destination looks like. Not a dead link and not a hidden
- * row — the chip still states which issue this is, it just does not pretend to
- * be clickable.
- */
 export const UnresolvableDestination: Story = {
   args: {
     ...LinkedIssues.args,

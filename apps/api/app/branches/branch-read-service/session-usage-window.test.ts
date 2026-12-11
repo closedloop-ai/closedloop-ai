@@ -7,7 +7,6 @@ import {
   branchCostEvidenceByteBudget,
   branchCostEvidenceFixedRowBytes,
   branchCostEvidenceRetainedBytes,
-  branchCostEvidenceRowBudget,
 } from "@repo/api/src/types/branch-usage";
 import {
   SessionArtifactLinkKind,
@@ -291,12 +290,12 @@ describe("Branch session cost evidence", () => {
   });
 
   it("bounds retained evidence request-wide without truncating numeric aggregation", async () => {
-    const events = Array.from({ length: 10_001 }, (_, index) =>
+    const events = Array.from({ length: OVER_BYTE_BUDGET }, (_, index) =>
       eventFixture({ id: `event-${index}` })
     );
     const { db, eventEvidenceQuery } = makeClient({
       events,
-      lifetimeInputTokens: 10_001,
+      lifetimeInputTokens: OVER_BYTE_BUDGET,
     });
     const evidence: BranchCostEvidenceContribution[] = [];
 
@@ -306,25 +305,23 @@ describe("Branch session cost evidence", () => {
     });
 
     expect(usage.get("branch-1")).toMatchObject({
-      inputTokens: 10_001,
-      estimatedCostUsd: 30_003,
+      inputTokens: OVER_BYTE_BUDGET,
+      estimatedCostUsd: OVER_BYTE_BUDGET * 3,
     });
     expect(aggregateBranchCostCompleteness(evidence)).toMatchObject({
       completeness: BranchCostCompleteness.Partial,
       reason: BranchCostCompletenessReason.CoverageIncomplete,
-      subtotalUsd: 30_003,
+      subtotalUsd: OVER_BYTE_BUDGET * 3,
     });
     expect(eventEvidenceQuery).toHaveBeenCalledTimes(1);
   });
 
   it("does not let valid event costs mask a malformed row after overflow", async () => {
-    const events = Array.from(
-      { length: branchCostEvidenceRowBudget + 1 },
-      (_, index) =>
-        eventFixture({
-          id: `event-${index}`,
-          estimatedCost: maskedMalformedCost(index),
-        })
+    const events = Array.from({ length: OVER_BYTE_BUDGET }, (_, index) =>
+      eventFixture({
+        id: `event-${index}`,
+        estimatedCost: maskedMalformedCost(index),
+      })
     );
     const { db } = makeClient({
       events,
@@ -344,13 +341,11 @@ describe("Branch session cost evidence", () => {
   });
 
   it("preserves a valid lifetime subtotal when all-time overflow evidence is malformed", async () => {
-    const events = Array.from(
-      { length: branchCostEvidenceRowBudget + 1 },
-      (_, index) =>
-        eventFixture({
-          id: `event-${index}`,
-          estimatedCost: maskedMalformedCost(index),
-        })
+    const events = Array.from({ length: OVER_BYTE_BUDGET }, (_, index) =>
+      eventFixture({
+        id: `event-${index}`,
+        estimatedCost: maskedMalformedCost(index),
+      })
     );
     const { db } = makeClient({
       events,
@@ -371,14 +366,12 @@ describe("Branch session cost evidence", () => {
   });
 
   it("detects offsetting malformed token rows after all-time overflow", async () => {
-    const events = Array.from(
-      { length: branchCostEvidenceRowBudget + 1 },
-      (_, index) =>
-        eventFixture({
-          id: `event-${index}`,
-          inputTokens: maskedMalformedCost(index),
-          estimatedCost: index === 0 ? 1 : 0,
-        })
+    const events = Array.from({ length: OVER_BYTE_BUDGET }, (_, index) =>
+      eventFixture({
+        id: `event-${index}`,
+        inputTokens: maskedMalformedCost(index),
+        estimatedCost: index === 0 ? 1 : 0,
+      })
     );
     const { db } = makeClient({
       events,
@@ -401,7 +394,7 @@ describe("Branch session cost evidence", () => {
   it("marks malformed lifetime token aggregates on normal and overflow reads", async () => {
     for (const events of [
       [eventFixture({ estimatedCost: 3 })],
-      Array.from({ length: branchCostEvidenceRowBudget + 1 }, (_, index) =>
+      Array.from({ length: OVER_BYTE_BUDGET }, (_, index) =>
         eventFixture({
           id: `event-${index}`,
           estimatedCost: index === 0 ? 3 : 0,
@@ -614,13 +607,13 @@ describe("Branch session cost evidence", () => {
   it.each([5, 0])(
     "retains an all-time lifetime fallback after evidence overflow (%s)",
     async (estimatedCost) => {
-      const events = Array.from({ length: 10_001 }, (_, index) =>
+      const events = Array.from({ length: OVER_BYTE_BUDGET }, (_, index) =>
         eventFixture({ id: `event-${index}` })
       );
       const { db } = makeClient({
         events,
         estimatedCost,
-        lifetimeInputTokens: 10_001,
+        lifetimeInputTokens: OVER_BYTE_BUDGET,
       });
       const evidence: BranchCostEvidenceContribution[] = [];
 
@@ -637,7 +630,7 @@ describe("Branch session cost evidence", () => {
   );
 
   it("uses the same coverage fallback for all-time and equivalent bounded overflow", async () => {
-    const events = Array.from({ length: 10_001 }, (_, index) =>
+    const events = Array.from({ length: OVER_BYTE_BUDGET }, (_, index) =>
       eventFixture({
         id: `event-${index}`,
         estimatedCost: index === 0 ? 3 : 0,
@@ -646,7 +639,7 @@ describe("Branch session cost evidence", () => {
     const { db } = makeClient({
       events,
       estimatedCost: 3,
-      lifetimeInputTokens: 10_001,
+      lifetimeInputTokens: OVER_BYTE_BUDGET,
     });
     const allTimeEvidence: BranchCostEvidenceContribution[] = [];
     const boundedEvidence: BranchCostEvidenceContribution[] = [];
@@ -836,10 +829,7 @@ function mockCloudEvidenceRows(
   events: ReturnType<typeof eventFixture>[],
   retainedBytes: number
 ) {
-  if (
-    events.length > branchCostEvidenceRowBudget ||
-    retainedBytes > branchCostEvidenceByteBudget
-  ) {
+  if (retainedBytes > branchCostEvidenceByteBudget) {
     return [cloudEvidenceMetadataRow(events.length, retainedBytes)];
   }
   if (events.length === 0) {
@@ -853,12 +843,6 @@ function mockCloudEvidenceRows(
   }));
 }
 
-/**
- * The captured statement's own `sql` text, VERBATIM — placeholders left as
- * placeholders. Named apart from the `renderSql` renderers (ISS-7148), which
- * inline each bound value at its placeholder; this suite asserts on SQL shape
- * only and deliberately does not want the values substituted in.
- */
 function capturedSqlText(query: unknown): string {
   if (typeof query !== "object" || query === null || !("sql" in query)) {
     return "";
@@ -977,9 +961,6 @@ function linkedSession(
   artifactId: string,
   estimatedCost: number,
   inputTokens: bigint | number = 0n,
-  // ISS-5445 — defaults to null (no captured mode ⇒ unknown ledger, counted in
-  // the total and in NEITHER sub-bucket), which is what these pre-existing
-  // fixtures already assumed before the ledger split existed.
   billingMode: string | null = null
 ): LinkedSession {
   return {
@@ -1001,3 +982,6 @@ function linkedSession(
     ownerUserId: null,
   };
 }
+
+const OVER_BYTE_BUDGET =
+  branchCostEvidenceByteBudget / branchCostEvidenceFixedRowBytes + 1;

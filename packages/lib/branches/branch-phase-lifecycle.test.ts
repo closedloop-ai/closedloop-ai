@@ -38,10 +38,6 @@ describe("branchPhaseLifecycleFromAssociatedPullRequests", () => {
     });
   });
 
-  // ISS-8422: an unobserved row carries the OPEN its column default produced
-  // and no timestamp at either end, so it built a cycle bounded at neither — an
-  // open cycle that never closes, pulling sessions into a phase no pull request
-  // was measured to be in. A pull request nobody observed has no cycle.
   it("builds no cycle for a pull request nobody observed", () => {
     const unobserved = collection({
       closedAt: null,
@@ -60,8 +56,6 @@ describe("branchPhaseLifecycleFromAssociatedPullRequests", () => {
   });
 
   it("still builds a cycle for a row that never declares observation", () => {
-    // Absent means observed — every producer written before the flag existed
-    // keeps its cycle, which is what makes the field safe to add.
     expect(
       branchPhaseLifecycleFromAssociatedPullRequests(
         collection({

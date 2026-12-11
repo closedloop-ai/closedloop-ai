@@ -21,7 +21,6 @@ export const MAX_SPAN_LINKS = 32;
 export const MAX_SPAN_NAME_LENGTH = 256;
 export const MAX_SPAN_STATUS_MESSAGE_LENGTH = 1024;
 
-/** OTel span kind values carried by span envelopes. */
 export const SpanKind = {
   Internal: "internal",
   Server: "server",
@@ -30,17 +29,14 @@ export const SpanKind = {
   Consumer: "consumer",
 } as const;
 
-/** Literal union of supported OTel span kind values. */
 export type SpanKind = (typeof SpanKind)[keyof typeof SpanKind];
 
-/** OTel span status code values carried by span envelopes. */
 export const SpanStatusCode = {
   Unset: "unset",
   Ok: "ok",
   Error: "error",
 } as const;
 
-/** Literal union of supported OTel span status code values. */
 export type SpanStatusCode =
   (typeof SpanStatusCode)[keyof typeof SpanStatusCode];
 
@@ -60,7 +56,6 @@ const isPathOnlyUrlComponent = (value: string) => {
   return hasNoControlCharacters(value);
 };
 
-/** Path-only URL schema; full URLs, query strings, fragments, and auth are rejected. */
 export const UrlPathSchema = z
   .string()
   .min(1)
@@ -70,43 +65,15 @@ export const UrlPathSchema = z
   )
   .refine(isPathOnlyUrlComponent, "must be a path-only URL component");
 
-/**
- * Closed set naming WHICH LAYER produced a 5xx response, carried on
- * `app.error.source` (ISS-7217).
- *
- * One axis only — the reporting layer. What the failure *was* is `error.type`,
- * which already distinguishes a Prisma class from an upstream fetch class, so
- * folding "db" or "upstream" in here would have overlapped two axes on one
- * attribute and made both unqueryable.
- */
 export const SpanErrorSource = {
-  /** A route handler's own catch produced the 5xx, with the error in hand. */
   RouteHandler: "route_handler",
-  /** The auth wrapper's catch produced it — the handler was never reached, or threw past it. */
   AuthWrapper: "auth_wrapper",
-  /**
-   * A 5xx reached the emitter with no recorded cause. A MEMBER, not an
-   * omission: a 5xx nobody instrumented has to stay countable and visibly
-   * distinct from an attributed one, or the attributed counts silently claim
-   * to describe the whole population.
-   */
   Unattributed: "unattributed",
 } as const;
 
-/** Literal union of span error-source values. */
 export type SpanErrorSource =
   (typeof SpanErrorSource)[keyof typeof SpanErrorSource];
 
-/**
- * Identifier-shaped exception class or stable error code, bounded.
- *
- * Deliberately NARROWER than {@link boundedText} (ISS-7217): the span is a
- * keyless lane, and an error *message* is the classic place user content
- * escapes — a query string, a filesystem path, an email, a prompt fragment, a
- * database value. Every one of those needs a character this pattern forbids
- * (space, `/`, `@`, `?`, `=`, `:`), so the schema itself refuses prose rather
- * than trusting each producer to have sanitized it.
- */
 export const SpanErrorTypeSchema = boundedText(
   TelemetryTextMaxLength.ErrorType
 ).refine(
@@ -114,19 +81,12 @@ export const SpanErrorTypeSchema = boundedText(
   "must be an identifier-shaped exception class or error code"
 );
 
-/**
- * Low-cardinality SCREAMING_SNAKE token, for the artifact subtype and status
- * (ISS-7224). Same reasoning as {@link SpanErrorTypeSchema}: the shape makes a
- * title, a path, or a slug structurally unrepresentable, so the enum values are
- * the only thing that fits.
- */
 const artifactToken = (maxLength: number) =>
   boundedText(maxLength).refine(
     (value) => ARTIFACT_TOKEN_PATTERN.test(value),
     "must be an uppercase enum token"
   );
 
-/** Strict span attribute schema for HTTP, code, error, and duration metadata. */
 export const SpanTelemetrySchema = z
   .object({
     [TelemetryAttribute.HttpRequestMethod]: z
@@ -166,23 +126,12 @@ export const SpanTelemetrySchema = z
     [TelemetryAttribute.AppOrganizationId]: boundedText(
       TelemetryTextMaxLength.AppOrganizationId
     ).optional(),
-    // ISS-8749: the caller-attested Desktop install and build. `boundedText`
-    // with the SAME bound the App schema gives `app.installation.id`, not a
-    // stricter span-only shape — one attribute accepting two different sets
-    // across two schemas is a contract that cannot be stated. The narrowing
-    // that matters happens at the trust boundary instead: the API validates
-    // both headers before they ever reach an attribution store.
     [TelemetryAttribute.AppInstallationId]: boundedText(
       TelemetryTextMaxLength.AppInstallationId
     ).optional(),
     [TelemetryAttribute.AppClientVersion]: boundedText(
       TelemetryTextMaxLength.AppClientVersion
     ).optional(),
-    // ISS-8748: the internal database user id, constrained to a UUID rather
-    // than bounded text. The narrower shape is the privacy control — an email,
-    // a display name, a Clerk id, or anything else a caller might reach for
-    // instead is structurally unrepresentable, so the keyless lane cannot carry
-    // a personal identifier even if a producer passes one.
     [TelemetryAttribute.UserId]: z
       .string()
       .regex(TELEMETRY_UUID_PATTERN)
@@ -193,12 +142,6 @@ export const SpanTelemetrySchema = z
     [TelemetryAttribute.ArtifactStatus]: artifactToken(
       TelemetryTextMaxLength.ArtifactStatus
     ).optional(),
-    // ISS-7227: the client-generated sync batch id, the one value both halves
-    // of a sync attempt can name. Same `TELEMETRY_UUID_PATTERN` the Sync schema
-    // constrains `sync.batch_id` to, not a span-local re-spelling — one
-    // attribute accepting two different sets across two schemas is a contract
-    // that cannot be stated, and the shared pattern is what stops a session id,
-    // a path, or transcript text riding the join key.
     [TelemetryAttribute.SyncBatchId]: z
       .string()
       .regex(TELEMETRY_UUID_PATTERN)
@@ -206,22 +149,18 @@ export const SpanTelemetrySchema = z
   })
   .strict();
 
-/** Parsed span telemetry attribute shape. */
 export type SpanTelemetry = z.infer<typeof SpanTelemetrySchema>;
 
-/** Strict lowercase W3C trace id schema used by span envelopes and links. */
 export const TraceIdSchema = z
   .string()
   .regex(TRACE_ID_PATTERN)
   .refine((value) => value !== ZERO_TRACE_ID, "must not be all zeroes");
 
-/** Strict lowercase W3C span id schema used by span envelopes and links. */
 export const SpanIdSchema = z
   .string()
   .regex(SPAN_ID_PATTERN)
   .refine((value) => value !== ZERO_SPAN_ID, "must not be all zeroes");
 
-/** Strict G1 span link schema; link attributes are intentionally unsupported. */
 export const SpanLinkSchema = z
   .object({
     trace_id: TraceIdSchema,
@@ -229,7 +168,6 @@ export const SpanLinkSchema = z
   })
   .strict();
 
-/** Strict span status schema with an optional bounded message. */
 export const SpanStatusSchema = z
   .object({
     code: z.enum(SpanStatusCode),
@@ -237,7 +175,6 @@ export const SpanStatusSchema = z
   })
   .strict();
 
-/** Strict span envelope schema; nested attributes are schema-validated later. */
 export const SpanEnvelopeSchema = z
   .object({
     trace_id: TraceIdSchema,
@@ -253,5 +190,4 @@ export const SpanEnvelopeSchema = z
   })
   .strict();
 
-/** Parsed span envelope shape before schema-selected attribute narrowing. */
 export type SpanEnvelope = z.infer<typeof SpanEnvelopeSchema>;

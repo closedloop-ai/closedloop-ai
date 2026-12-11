@@ -11,14 +11,6 @@ import { BranchesListSurfaceV2 } from "../branches-list-surface-v2";
 import { branchesListSurfaceV2SummaryPropsFixture } from "./branches-list-surface-v2-props.fixtures";
 import { branchesToolbarPropsFixture } from "./branches-toolbar-props.fixtures";
 
-/**
- * PRD-718 AC-1, Branches host: selection follows the rows the reader can see.
- * The body mounts the grid only on `resolveBranchesListState`'s Rows rung, so
- * when it renders an empty state instead (a page that came back empty while
- * the server total is still positive), the host must reconcile, because no
- * mounted grid is there to report its rows.
- */
-
 const ROWS: BranchRow[] = BRANCH_SAMPLE_ROWS.slice(0, 2).map((row, index) => ({
   ...row,
   id: `branch-${index}`,

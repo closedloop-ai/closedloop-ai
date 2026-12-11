@@ -2,6 +2,7 @@ import type { DocumentRowItem } from "@repo/app/documents/components/table/docum
 import { RankInteractionMode } from "@repo/app/documents/components/table/sort-keys";
 import { DocumentColumn } from "@repo/app/shared/hooks/use-column-visibility";
 import { makeArtifact } from "@repo/app/shared/test-fixtures/documents";
+import { ContextMenuItem } from "@repo/design-system/components/ui/context-menu";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
@@ -32,8 +33,8 @@ vi.mock(
 
 import { DocumentsGridGroupsBody } from "@repo/app/documents/components/table/documents-grid-groups-body";
 
-describe("DocumentsGridGroupsBody narrow-card actions", () => {
-  it("renders and activates the same keyboard-operable row action on cards", () => {
+describe("DocumentsGridGroupsBody narrow-width row actions", () => {
+  it("ISS-14491 opens the row's context menu from a narrow-width row and runs its action", () => {
     const onMove = vi.fn();
     const item: DocumentRowItem = {
       data: makeArtifact({ id: "card-row", title: "Card row" }),
@@ -53,10 +54,8 @@ describe("DocumentsGridGroupsBody narrow-card actions", () => {
         onSort={vi.fn()}
         parentMap={new Map()}
         rankInteractionMode={RankInteractionMode.DisabledGrouped}
-        renderRowActions={() => (
-          <button onClick={onMove} type="button">
-            Open row action
-          </button>
+        renderRowContextMenu={() => (
+          <ContextMenuItem onSelect={onMove}>Open row action</ContextMenuItem>
         )}
         rowExpansion={{ isExpanded: () => true, setExpanded: vi.fn() }}
         selectedIds={new Set()}
@@ -69,9 +68,18 @@ describe("DocumentsGridGroupsBody narrow-card actions", () => {
       />
     );
 
-    expect(screen.queryByRole("treegrid")).toBeNull();
-    const action = screen.getByRole("button", { name: "Open row action" });
-    fireEvent.click(action);
+    // At 375px the one-column list renders (gridview-adoption retired on,
+    // ISS-14491 AC-8); its row carries the menu the retired cards did.
+    expect(
+      document.querySelector('[data-grid-row-id="card-row"]')
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem")).toBeNull();
+    const row = document.querySelector('[data-grid-row-id="card-row"]');
+    if (!row) {
+      throw new Error("Missing the narrow row for card-row");
+    }
+    fireEvent.contextMenu(row);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Open row action" }));
     expect(onMove).toHaveBeenCalledTimes(1);
   });
 });

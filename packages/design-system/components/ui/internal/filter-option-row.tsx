@@ -5,7 +5,6 @@ import { cn } from "@closedloop-ai/design-system/lib/utils";
 import type { ReactNode } from "react";
 import { OptionLeadingVisual } from "./filter-visuals";
 
-/** Shared selectable row shell for v1 and v2 filter popovers. */
 export function FilterRow({
   checked,
   children,
@@ -32,7 +31,6 @@ export function FilterRow({
   );
 }
 
-/** Renders an option's custom body or label with an optional identity avatar. */
 export function FilterOptionContent<TValue extends string>({
   checked,
   option,

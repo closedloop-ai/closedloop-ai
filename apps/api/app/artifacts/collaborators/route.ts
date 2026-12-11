@@ -11,7 +11,6 @@ import {
 } from "@/lib/route-utils";
 import { artifactCollaboratorsService } from "./service";
 
-/** Read one bounded artifact-type page of organization-scoped collaborators. */
 export const GET = withAnyAuth<
   ArtifactCollaboratorBatchResponse,
   "/artifacts/collaborators"

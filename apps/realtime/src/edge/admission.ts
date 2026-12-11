@@ -14,17 +14,10 @@ export type Admission =
   | { admitted: true; release: () => void }
   | { admitted: false };
 
-/** PLN-2104 step 7: the per-user and per-org connection caps. */
 export type ConnectionAdmitter = {
   admit(claims: Pick<RealtimeTokenClaims, "sub" | "org">): Promise<Admission>;
 };
 
-/**
- * Runs after the auth middleware, so the claims are verified. A connection
- * over a cap is refused with the retryable `rate_limited`. An admitted one is
- * released exactly once, when the socket disconnects or, for a handshake
- * whose client left before it connected, when its transport closes.
- */
 export function createAdmissionMiddleware(admitter: ConnectionAdmitter) {
   return (
     socket: RealtimeSocket,

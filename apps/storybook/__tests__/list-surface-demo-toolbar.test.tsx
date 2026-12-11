@@ -1,12 +1,4 @@
-/**
- * Behavior tests for the list-surface demo's toolbar: sorting, facet filtering,
- * and the metric/column visibility options.
- *
- * Expected row orders and metric values are written out literally rather than
- * recomputed from the fixture, so a test cannot agree with a broken comparator
- * by making the same mistake twice. `PAGE_SIZE` is 4, so each ordering
- * assertion pins the first page.
- */
+import { TABLE_FILTER_DEFAULT_LABELS } from "@repo/design-system/components/ui/table-filters";
 import { composeStory } from "@storybook/react";
 import { userEvent, within } from "storybook/test";
 import { describe, expect, it } from "vitest";
@@ -28,31 +20,29 @@ const SESSION_COLUMN = "Session";
 const CASE_TIMEOUT_MS = 20_000;
 const REMOVE_FILTER_PATTERN = /^Remove .* filter$/i;
 
-/** First page in fixture order, before any sort is applied. */
 const UNSORTED_FIRST_PAGE = ["ses_7b91", "ses_7b74", "ses_7b58", "ses_7b40"];
-/** Costs ascending: 0.24, 0.61, 1.08, 2.45 (then 4.12, 9.87 on page two). */
+
 const COST_ASCENDING_FIRST_PAGE = [
   "ses_7b74",
   "ses_7b12",
   "ses_7b58",
   "ses_7a98",
 ];
-/** Costs descending: 9.87, 4.12, 2.45, 1.08. */
+
 const COST_DESCENDING_FIRST_PAGE = [
   "ses_7b40",
   "ses_7b91",
   "ses_7a98",
   "ses_7b58",
 ];
-/** Session names ascending: agent/backfill-telemetry, agent/refactor-auth-guard,
- * agent/seed-generator, chore/upgrade-prisma. */
+
 const NAME_ASCENDING_FIRST_PAGE = [
   "ses_7a98",
   "ses_7b91",
   "ses_7b58",
   "ses_7b12",
 ];
-/** Owners ascending; the two Ottilie Eastwick rows keep their fixture order. */
+
 const OWNER_ASCENDING_FIRST_PAGE = [
   "ses_7b91",
   "ses_7b40",
@@ -93,10 +83,6 @@ function menuItemNamed(text: string) {
   return item;
 }
 
-/**
- * The toolbar triggers relabel themselves once a facet is applied ("Sort"
- * becomes "Sort Cost"), so they are matched on prefix rather than exact name.
- */
 async function openToolbarMenu(name: string) {
   const trigger = within(document.body).getAllByRole("button", {
     name: new RegExp(`^${name}`),
@@ -104,14 +90,29 @@ async function openToolbarMenu(name: string) {
   await userEvent.click(trigger);
 }
 
-/** Picks the sort FIELD from the toolbar menu; direction stays ascending. */
+/**
+ * ISS-14519: field filters sit one level down, under the Filter panel's Add
+ * filter menu. Opens the panel, that menu, then the named field's submenu.
+ */
+async function openFilterField(field: string) {
+  await openToolbarMenu(FILTER_MENU);
+  const panel = within(document.body).getByRole("dialog", {
+    name: new RegExp(`^${FILTER_MENU}`),
+  });
+  await userEvent.click(
+    within(panel).getByRole("button", {
+      name: TABLE_FILTER_DEFAULT_LABELS.addFilter,
+    })
+  );
+  await userEvent.click(menuItemNamed(field));
+}
+
 async function sortBy(column: string) {
   await openToolbarMenu(SORT_MENU);
   await userEvent.click(menuItemNamed(column));
   await userEvent.keyboard("{Escape}");
 }
 
-/** Clicking the column's own header flips the direction of the active sort. */
 async function toggleSortDirection(column: string) {
   await userEvent.click(
     within(document.body).getByRole("button", { name: column })
@@ -179,8 +180,7 @@ describe("ListSurfaceDemo toolbar filtering", () => {
       const screen = await renderDemo();
       expect(metricValueText(SESSIONS_METRIC)).toBe("6");
 
-      await openToolbarMenu(FILTER_MENU);
-      await userEvent.click(menuItemNamed(STATUS_COLUMN));
+      await openFilterField(STATUS_COLUMN);
       await userEvent.click(menuItemNamed(SessionStatus.Active));
       expect(metricValueText(SESSIONS_METRIC)).toBe("2");
       expect(renderedRowIds()).toEqual(["ses_7b91", "ses_7b40"]);
@@ -197,9 +197,10 @@ describe("ListSurfaceDemo toolbar filtering", () => {
     async () => {
       const screen = await renderDemo();
 
-      await openToolbarMenu(FILTER_MENU);
-      await userEvent.click(menuItemNamed(STATUS_COLUMN));
+      await openFilterField(STATUS_COLUMN);
       await userEvent.click(menuItemNamed(SessionStatus.Active));
+      // The Status submenu, the Add filter menu, then the Filter panel.
+      await userEvent.keyboard("{Escape}");
       await userEvent.keyboard("{Escape}");
       await userEvent.keyboard("{Escape}");
       expect(metricValueText(SESSIONS_METRIC)).toBe("2");
@@ -218,8 +219,7 @@ describe("ListSurfaceDemo toolbar filtering", () => {
     async () => {
       await renderDemo();
 
-      await openToolbarMenu(FILTER_MENU);
-      await userEvent.click(menuItemNamed(OWNER_COLUMN));
+      await openFilterField(OWNER_COLUMN);
       await userEvent.click(menuItemNamed(OTTILIE));
 
       expect(metricValueText(SESSIONS_METRIC)).toBe("2");

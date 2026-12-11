@@ -1,3 +1,4 @@
+import { Priority } from "@repo/api/src/types/common";
 import {
   CustomFieldEntityType,
   CustomFieldType,
@@ -5,13 +6,14 @@ import {
 } from "@repo/api/src/types/custom-field";
 import { CustomFieldFilterOperator } from "@repo/api/src/types/custom-field-list-query";
 import { DocumentType } from "@repo/api/src/types/document";
-import { documentsPrototypeColumns } from "@repo/app/artifacts/components/artifact-list-model";
-import {
-  artifactExtensionFilterScope,
-  DOCUMENT_TYPE_EXTENSION_COLUMN_ID,
-} from "@repo/app/artifacts/components/artifact-summary-extension-scope";
+import { DocumentListField } from "@repo/api/src/types/document-list-query-registry";
+import { ListFilterOperator } from "@repo/api/src/types/list-query-expression";
+import { ISSUE_PRIORITY_COLUMN_ID } from "@repo/app/artifacts/components/artifact-list-model";
+import { artifactExtensionFilterScope } from "@repo/app/artifacts/components/artifact-summary-extension-scope";
+import { extensionColumnFixture } from "@repo/app/artifacts/test-fixtures/extension-column";
 import { documentCustomFieldColumnId } from "@repo/app/documents/components/documents-prototype-custom-fields";
 import { getDocumentTypeLabel } from "@repo/app/documents/lib/document-navigation";
+import { ARTIFACT_GROUP_NO_VALUE } from "@repo/app/shared/components/generic-artifact-surface/preview/components/artifact-list-grouping";
 import { describe, expect, it } from "vitest";
 
 const OPTION_A = "00000000-0000-4000-8000-0000000000a1";
@@ -93,13 +95,9 @@ const NUMBER = field(
   CustomFieldType.Number
 );
 const FIELDS = [ENUM, TEXT, PEOPLE, NUMBER];
-const COLUMNS = [
-  ...documentsPrototypeColumns(),
-  ...FIELDS.map((definition) => ({
-    ...documentsPrototypeColumns()[0],
-    id: documentCustomFieldColumnId(definition.id),
-  })),
-];
+const COLUMNS = FIELDS.map((definition) =>
+  extensionColumnFixture(documentCustomFieldColumnId(definition.id))
+);
 
 function scope(
   id: string,
@@ -121,6 +119,7 @@ describe("artifactExtensionFilterScope", () => {
           values: [OPTION_A, OPTION_B],
         },
       ],
+      listQueryFilters: [],
     });
   });
 
@@ -138,14 +137,12 @@ describe("artifactExtensionFilterScope", () => {
     ]);
   });
 
-  it("maps the Type facet's labels back to persisted subtypes", () => {
+  it("scopes nothing from a stale Type filter", () => {
     const label = getDocumentTypeLabel(DocumentType.Prd) ?? "";
-    expect(
-      scope(DOCUMENT_TYPE_EXTENSION_COLUMN_ID, { selectedValues: [label] })
-    ).toEqual({
+    expect(scope("document-type", { selectedValues: [label] })).toEqual({
       expressible: true,
       customFieldFilters: [],
-      types: [DocumentType.Prd],
+      listQueryFilters: [],
     });
   });
 
@@ -170,6 +167,55 @@ describe("artifactExtensionFilterScope", () => {
     expect(scope("custom-retired", { selectedValues: ["x"] })).toEqual({
       expressible: true,
       customFieldFilters: [],
+      listQueryFilters: [],
+    });
+  });
+
+  describe("the built-in Priority column", () => {
+    const priorityScope = (selectedValues: string[]) =>
+      artifactExtensionFilterScope(
+        { [ISSUE_PRIORITY_COLUMN_ID]: { selectedValues } },
+        [extensionColumnFixture(ISSUE_PRIORITY_COLUMN_ID)],
+        []
+      );
+
+    it("scopes the selected priorities as a list-query clause", () => {
+      expect(priorityScope([Priority.Urgent, Priority.High])).toEqual({
+        expressible: true,
+        customFieldFilters: [],
+        listQueryFilters: [
+          {
+            field: DocumentListField.Priority,
+            operator: ListFilterOperator.IsAnyOf,
+            values: [Priority.High, Priority.Urgent],
+          },
+        ],
+      });
+    });
+
+    it("scopes No value alone as emptiness, and beside a priority as includeEmpty", () => {
+      expect(priorityScope([ARTIFACT_GROUP_NO_VALUE]).listQueryFilters).toEqual(
+        [
+          {
+            field: DocumentListField.Priority,
+            operator: ListFilterOperator.IsEmpty,
+          },
+        ]
+      );
+      expect(
+        priorityScope([Priority.Low, ARTIFACT_GROUP_NO_VALUE]).listQueryFilters
+      ).toEqual([
+        {
+          field: DocumentListField.Priority,
+          operator: ListFilterOperator.IsAnyOf,
+          values: [Priority.Low],
+          includeEmpty: true,
+        },
+      ]);
+    });
+
+    it("refuses a value that is not a priority rather than sending it", () => {
+      expect(priorityScope(["Someday"]).expressible).toBe(false);
     });
   });
 });

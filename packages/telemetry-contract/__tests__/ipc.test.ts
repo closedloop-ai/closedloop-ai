@@ -97,11 +97,6 @@ describe("IpcTelemetrySchema", () => {
   });
 
   it("accepts a failed call whose session count could not be measured", () => {
-    // ISS-8773: `ipc.session_count` comes from a COUNT the handler runs
-    // afterwards, and a db-host distressed enough to fail the handler fails that
-    // COUNT with it. The producer omits the dimension rather than fabricating a
-    // 0, so requiring it here threw away the whole event — including the
-    // `error.type` the failed call exists to record.
     const parsed = IpcTelemetrySchema.parse(
       ipcPayloadWithoutSessionCount({
         [TelemetryAttribute.ErrorType]: "DbHostExitError",
@@ -160,8 +155,6 @@ describe("IpcTelemetrySchema", () => {
   });
 });
 
-// ISS-12039: the panel tells rate records from `dead_end.treatment` records
-// only by `-@dead_end.treatment:*`, so these arms must stay strict.
 describe("DeadEndRateRecordSchema", () => {
   it("accepts an IPC call or a rendered dead end, one key each", () => {
     expect(

@@ -1,8 +1,3 @@
-/**
- * ISS-12552: one session whose backfill fails is counted and
- * the walk continues, so a single slow or broken session cannot stall the run
- * every time it resumes.
- */
 import { withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
 import { afterEach, describe, expect, it, vi } from "vitest";

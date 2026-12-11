@@ -1,13 +1,3 @@
-/**
- * ISS-5489 (PLN-1694 M1) — the persisted half of the post-auth consent trigger.
- *
- * The renderer suites own the takeover's behavior; this one owns the claim the
- * whole trigger rests on: that "has this device ever been asked?" is answerable
- * from disk at all. It is not answerable from the LEVEL — `getDataSyncLevel`
- * reconciles an unset value into a real one — so the first test here pins the
- * asymmetry that makes the tier the consent signal instead.
- */
-
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -39,12 +29,8 @@ function makeStore(seed: Record<string, unknown> = {}): SettingsStore {
   return new SettingsStore({ cwd: tmpDir, name: storeName });
 }
 
-// --- the signal the trigger reads ---
-
 test("a fresh install reports no recorded consent, even though it reports a level", () => {
   const store = makeStore();
-  // This asymmetry is the whole reason the trigger reads the tier: the level is
-  // never null, so it cannot distinguish "chose metadata" from "never asked".
   assert.notEqual(
     store.getDataSyncLevel(),
     null,
@@ -62,9 +48,6 @@ test("getSyncConsentOrganizationId defaults to null", () => {
 });
 
 test("a fresh install reports NO org binding, distinct from a null one", () => {
-  // Key presence is the only thing separating a pre-ISS-5489 install (never
-  // bound) from a user who consented with no org (bound to null). The getter
-  // returns null for both, so the trigger cannot use it alone.
   const store = makeStore();
   assert.equal(store.hasSyncConsentOrganizationBinding(), false);
 });
@@ -95,8 +78,6 @@ test("setDataSyncLevel records a tier, which is what marks the question answered
 });
 
 test("choosing Off still counts as an answer", () => {
-  // Off derives the `local` tier rather than leaving it null, which is what
-  // keeps "I chose not to sync" distinguishable from "nobody ever asked me".
   const store = makeStore();
   store.setDataSyncLevel("off");
   assert.equal(store.getSyncObservabilityTier(), "local");
@@ -112,8 +93,6 @@ test("choosing Off still counts as an answer", () => {
     true
   );
 });
-
-// --- hasRecordedSyncConsent ---
 
 test("hasRecordedSyncConsent is false when the tier was never set", () => {
   assert.equal(
@@ -174,9 +153,6 @@ test("a full write cycle leaves the device answered for that org", () => {
 });
 
 test("a consent recorded with no org does NOT honor itself for a real org", () => {
-  // The bug this guards: `organizationId: null` written on purpose (personal
-  // account) reading as the legacy "never bound" record, which returns true for
-  // every org and permanently disables the org-switch re-prompt.
   const store = makeStore();
   store.setSyncConsentOrganizationId(null);
   store.setDataSyncLevel("full");

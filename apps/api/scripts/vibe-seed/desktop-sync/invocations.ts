@@ -20,17 +20,6 @@ import {
   resolveDesktopSyncTargets,
 } from "./sync-target";
 
-/**
- * ISS-12017: replay the golden Desktop store's component-invocation outbox
- * through `desktopAgentComponentInvocationsSyncService`, the service behind
- * `POST /desktop/agent-sessions/invocations/sync`.
- *
- * The outbox already holds the exact parts the Desktop would post, built by its
- * own payload packer. Only their corpus timestamps move (by the run's corpus
- * shift, clamped at now), which changes the part's content, so its `partHash`
- * is recomputed with the shared preimage the server verifies.
- */
-
 export const DESKTOP_INVOCATIONS_STAGE = "desktop-invocations";
 
 const OUTBOX_SELECT = `
@@ -41,7 +30,6 @@ const OUTBOX_SELECT = `
 
 const outboxRowSchema = z.object({ payload: z.string() });
 
-/** Item fields that carry an instant on the wire. */
 const ITEM_TIMESTAMP_FIELDS = [
   "invokedAt",
   "sourceModifiedAt",
@@ -72,7 +60,6 @@ export async function syncGoldenInvocations(
   let unowned = 0;
   for (const generation of groupByGeneration(payloads)) {
     for (const part of shiftGeneration(generation, target, tally)) {
-      // ISS-12135: a part syncs from the machine its session ran on.
       const owner = targets.find((candidate) =>
         candidate.externalSessionIds.has(part.externalSessionId)
       );
@@ -129,11 +116,6 @@ async function syncPart(
   return result.value.state;
 }
 
-/**
- * Shift one generation's parts. The generation id is the hash of the
- * generation's canonical items and each part hash covers its own items, so
- * both are recomputed from the PARSED parts, the values the server re-hashes.
- */
 function shiftGeneration(
   payloads: readonly Record<string, unknown>[],
   target: DesktopSyncTarget,
@@ -179,7 +161,6 @@ function shiftGeneration(
   });
 }
 
-/** Outbox parts grouped by generation, each group in part order. */
 function groupByGeneration(
   payloads: readonly Record<string, unknown>[]
 ): Record<string, unknown>[][] {

@@ -27,7 +27,6 @@ export const GET = withAnyAuth<
       const detail = await agentComponentsService.getDetailForOrg(
         user.organizationId,
         slug,
-        { userId: user.id, clerkUserId: user.clerkId },
         {
           sessionCursor: query.cursor
             ? (decodeSessionTabCursor(query.cursor) ?? undefined)

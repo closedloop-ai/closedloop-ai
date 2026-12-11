@@ -8,7 +8,6 @@ import { openMigrationDatabase } from "../../src/main/database/migration/migrati
 import { runDesktopMigrations } from "../../src/main/database/migration/migration-runner.js";
 import { MIGRATIONS } from "../../src/main/database/migration/migrations-manifest.js";
 
-/** Opens a caller-owned SQLite file through production migrations; never removes it. */
 export async function openMigratedTestDatabase(databasePath: string) {
   if (!path.isAbsolute(databasePath)) {
     throw new Error("test migration database path must be absolute");

@@ -24,14 +24,6 @@ import {
 
 const BATCH_ID = "d4b6b0a2-6a3e-4f9c-8b1d-2c3e4f5a6b7c";
 
-/**
- * The COMPLETE field set of a diagnostic record, as a keys-covered guard.
- *
- * This is the compile-time half of the no-content-leak contract: a new field on
- * {@link SyncFailureDiagnostic} fails `tsc` right here until someone writes it
- * down, which is the moment to ask whether it can carry content. The runtime
- * half is `assertNoContentLeak` below, which checks the VALUES.
- */
 const DIAGNOSTIC_FIELDS: Record<keyof SyncFailureDiagnostic, true> = {
   schema: true,
   batchId: true,
@@ -50,15 +42,6 @@ const DIAGNOSTIC_FIELDS: Record<keyof SyncFailureDiagnostic, true> = {
   organizationId: true,
 };
 
-/**
- * Fail if any string the record carries is something other than an id the
- * caller supplied or a member of a closed vocabulary.
- *
- * Key coverage alone would pass a record whose `reason` field had been widened
- * to a raw server error message, so this walks the VALUES: a transcript, a
- * prompt, a file path, or a repository name reaching any field has nowhere to
- * hide because it matches nothing in `allowedStrings`.
- */
 function contentLeaks(
   record: SyncFailureDiagnostic,
   allowedStrings: Iterable<string>
@@ -254,7 +237,6 @@ test("a reason that burns no budget reports no attempt, whatever else the row ow
     ackTimeout: new Map<string, number>(),
     transportTimeout: new Map<string, number>(),
     rateLimited: new Map([["s", 9]]),
-    // The row already owes an unrelated charge from an earlier failure class.
     ingestionFailed: new Map([["s", 4]]),
     validationFailed: new Map<string, number>(),
     ackOmitted: new Map<string, number>(),
@@ -430,10 +412,6 @@ test("the durable record is written even when no telemetry seam is wired", () =>
 });
 
 test("ISS-7265: the strip count reaches the span even when the shaping value masks it", () => {
-  // `chunk_tail_discarded` outranks `tiling_stripped` on the one-slot attribute,
-  // so on this branch the count is the span's ONLY degradation signal. Without
-  // it a strip that co-occurred with an abandoned sequence would reach the
-  // dashboard indistinguishable from an undegraded abandoned sequence.
   const emitted: DesktopSyncBatchEventInput[] = [];
 
   reportSyncAttemptFailure(
@@ -476,11 +454,6 @@ test("ISS-7265: an undegraded attempt puts no strip count on the span", () => {
   );
 });
 
-// ---------------------------------------------------------------------------
-// ISS-7985 item 6: budgetForSyncReason's prototype-pollution guard — an
-// unknown reason returns null and does not reach Object.prototype.
-// ---------------------------------------------------------------------------
-
 test("ISS-7985: budgetForSyncReason returns null for an unknown reason (Object.hasOwn guard)", () => {
   const budgets = {
     ackTimeout: new Map<string, number>(),
@@ -508,23 +481,6 @@ test("ISS-7985: budgetForSyncReason returns null for an unknown reason (Object.h
     "constructor is stopped by Object.hasOwn"
   );
 });
-
-// ---------------------------------------------------------------------------
-// ISS-7985 item 7: safeCount admits a fractional measurement. Tested through
-// buildSyncFailureDiagnostic since safeCount is not exported.
-//
-// These two cases pin what safeCount DOES, not what it SHOULD do. Both values
-// survive `Number.isFinite(value) ? Math.max(0, value) : 0` and are then carried
-// onto the sync.batch span verbatim by buildSyncBatchAttributes
-// (main/telemetry/app-otel-runtime.ts) — which does not validate. Both are
-// nevertheless REJECTED by the published contract this attribute crosses:
-// SyncPayloadBytes is `z.number().int().min(0)` at
-// packages/telemetry-contract/sync.ts:172, so 1024.5 fails as invalid_type and
-// MAX_SAFE_INTEGER + 1 fails as too_big. Narrowing safeCount to omit an invalid
-// measurement is a functionality change and is out of ISS-7985's scope
-// ("Tests only, no functionality change"); read these as a record of the
-// contract gap, never as a blessing of it.
-// ---------------------------------------------------------------------------
 
 test("ISS-7985: a fractional payload size passes through safeCount unchanged", () => {
   const record = buildSyncFailureDiagnostic({

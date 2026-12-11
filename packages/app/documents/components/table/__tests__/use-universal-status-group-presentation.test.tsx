@@ -1,5 +1,4 @@
 import { DocumentStatus, DocumentType } from "@repo/api/src/types/document";
-import { UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY } from "@repo/api/src/types/universal-artifact-status-flag";
 import { useUniversalStatusGroupPresentation } from "@repo/app/documents/components/table/use-universal-status-group-presentation";
 import { GroupByMode } from "@repo/app/documents/lib/group-by";
 import { FeatureFlagAdapterProvider } from "@repo/app/shared/feature-flags/provider";
@@ -71,7 +70,7 @@ function EnabledFlagProvider({ children }: { children: ReactNode }) {
   return (
     <FeatureFlagAdapterProvider
       adapter={createStaticFeatureFlagAdapter({
-        enabledFlags: [UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY],
+        enabledFlags: [],
       })}
     >
       {children}

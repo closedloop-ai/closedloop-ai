@@ -4,11 +4,8 @@ import { PROJECTED_PR_IDENTITY_SQL } from "@/app/insights/merged-pr-queries";
 import { toNumber } from "@/lib/prisma-number";
 import { orgMergedPullRequestMembershipSql } from "@/lib/pull-request-population";
 
-/** ISS-11589 / ISS-12346: Median PR size and Merge rate, computed in SQL. */
-
 export type PullRequestMetricWindow = {
   key: string;
-  /** `null` is unbounded below, the all-time window. */
   startAt: string | null;
   endAt: string;
 };
@@ -25,11 +22,6 @@ type WindowFactsRow = {
 
 const UNBOUNDED_BELOW = "-infinity";
 
-/**
- * Per-window PR facts for the branches `cohort` (a statement selecting branch
- * artifact ids), over the PRs that count: verified, session-linked, one row per
- * `repo#number` after twin collapse (ISS-11589 rulings D1-D5).
- */
 export function readPullRequestMetricFacts(
   organizationId: string,
   cohort: Prisma.Sql,

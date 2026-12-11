@@ -227,25 +227,15 @@ describe("redacted JSONL transcript bytes", () => {
   });
 
   it("flush() calls consumeText when the decoder has buffered an incomplete multi-byte sequence", () => {
-    // Writing only the first byte of a 3-byte "€" (U+20AC) leaves the decoder with
-    // a buffered incomplete sequence. flush() calls decoder.decode() which produces
-    // the replacement char "�" (non-empty) → consumeText is invoked (branch 5
-    // arm 0 = truthy finalText). No complete JSONL line → droppedPartial is true.
     const adapter = new RedactedJsonlTranscriptByteAdapter();
-    const euroBytes = encoder.encode("€"); // [0xE2, 0x82, 0xAC]
-    adapter.write(euroBytes.slice(0, 1)); // stream only first byte
+    const euroBytes = encoder.encode("€");
+    adapter.write(euroBytes.slice(0, 1));
     const flushed = adapter.flush();
     expect(flushed.chunks).toEqual([]);
     expect(flushed.droppedPartial).toBe(true);
   });
 
   it("write() with an empty chunk emits nothing and leaves the pending buffer intact", () => {
-    // Not a test of `consumeText`'s `if (!text) return []` short-circuit: that
-    // guard is unfalsifiable. With `text === ""` the fall-through appends
-    // nothing, finds no newline, and returns the same empty array with the same
-    // pending state, so removing the guard changes no output for any input.
-    // What IS observable — and what this pins — is that an interleaved empty
-    // write does not disturb a partial line already buffered.
     const adapter = new RedactedJsonlTranscriptByteAdapter();
     const encoder = new TextEncoder();
     const line = JSON.stringify({ text: `xoxb-1234567890-${A32}` });
@@ -253,7 +243,6 @@ describe("redacted JSONL transcript bytes", () => {
     expect(adapter.write(encoder.encode(line))).toEqual([]);
     expect(adapter.write(new Uint8Array(0))).toEqual([]);
 
-    // The buffered partial survived the empty write and completes normally.
     const completed = decodeChunks(adapter.write(encoder.encode("\n")));
     expect(completed).toBe(
       `${JSON.stringify({ text: "[REDACTED:slack_token]" })}\n`

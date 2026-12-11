@@ -4,32 +4,9 @@ import type { BranchRow } from "../../lib/branch-row";
 import { BRANCH_SAMPLE_ROWS } from "../../lib/branch-sample-data";
 import { renderApprovedBranchCell } from "../approved-branches-grid-adapter";
 
-/**
- * ISS-8972 — the Branches grid's own avatar, not the design system's.
- *
- * `renderApprovedBranchCell` is the renderer BOTH Branches hosts compose:
- * `apps/app`'s page and `apps/desktop`'s `BranchesView` reach the same
- * `PersonAvatar` through this one module, so the regression lives here rather
- * than being pasted into each shell's suite (whitlockk, PR #7393). The
- * shell-specific halves — providers, gates, routes — are the both-host
- * contract's job; what can break here is host-independent by construction.
- *
- * The bug: Radix's `Avatar.Root` caches `imageLoadingStatus` in context and
- * `AvatarImage` reports a change only while MOUNTED, so unmounting it once a
- * real picture had loaded left the Root reporting "loaded" forever and
- * `AvatarFallback` — which renders only while status !== "loaded" — never came
- * back. The collaborator's initials vanished instead of returning.
- */
-
 const REPOSITORY_LABELS: ReadonlyMap<string, string> = new Map();
 const OWNER_AVATAR_URL = "data:image/svg+xml,%3Csvg/%3E";
 
-/**
- * jsdom's real `Image` never reports `complete`/`naturalWidth` — it decodes
- * nothing — which is exactly why this bug survived every existing suite:
- * nothing ever reached "loaded" to regress FROM. This stub decodes instantly,
- * as a small inline data URI does in a real browser.
- */
 class InstantlyDecodedImage {
   complete = true;
   naturalWidth = 1;
@@ -89,8 +66,6 @@ describe("approved branches grid collaborator avatar", () => {
       <CollaboratorsCell avatarUrl="data:image/svg+xml,%3Csvg/%3E" />
     );
 
-    // One initial on every avatar (Nerys, 2026-10-22).
-    // The picture "loaded": Radix hides the fallback initials.
     expect(screen.queryByText("A")).not.toBeInTheDocument();
 
     rerender(<CollaboratorsCell />);

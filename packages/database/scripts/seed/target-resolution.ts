@@ -3,24 +3,6 @@ import { SeedOrgPreflightStatus } from "./non-empty-org-guard";
 import { SeedAuditMode } from "./profiles";
 import { SeedResetFailureReason } from "./reset";
 
-/**
- * Resolves WHICH organization and user a seed run targets, and which audit mode
- * the run is recorded under.
- *
- * Extracted from `scripts/seed.ts` for the same reason
- * `non-empty-org-guard.ts` and `connection-target.ts` were: `seed.ts` is a CLI
- * entry point with no exports, so this logic could only be reached by running
- * the whole CLI. Every function here already took `prisma` as a parameter, so
- * the move is a relocation rather than a redesign — `seed.ts` still owns the
- * CLI, the guards, and client construction.
- *
- * The ambiguity refusals are the point. When no explicit `--organization-id` /
- * `--user-id` is given, the run infers the target — and an inference that
- * silently picked the first of several organizations could seed (or, with
- * `--reset`, WIPE) the wrong one. Both resolvers therefore read `take: 2` and
- * refuse when a second row exists, rather than ordering and taking the first.
- */
-
 export type ResolvedSeedTarget = {
   organizationId: string;
   userId: string;

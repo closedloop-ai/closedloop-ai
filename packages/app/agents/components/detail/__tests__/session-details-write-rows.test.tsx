@@ -34,28 +34,13 @@ import {
   tagsRow,
 } from "../session-shell-details-write-rows";
 
-/**
- * ISS-10995: the Session Details tab's Priority, Project and Tags writes.
- *
- * The editable set on Sessions is priority, project, tags and custom fields
- * (operator rulings 2026-10-09 and 2026-10-12). A source carrying none of
- * them — Desktop single-user mode, whose detail projection has no such
- * column — draws no row at all (operator ruling 2026-10-09).
- */
-
 const SESSION_ID = "55555555-5555-4555-8555-555555555551";
 const TAG = { color: TagColor.Blue, id: "tag-1", name: "Platform" };
-/**
- * Five, because `EntityTagsCell`'s grid default shows two: a two- or
- * three-tag fixture cannot tell an uncapped row from the default one.
- */
 const MANY_TAGS = ["Platform", "Infra", "Billing", "Mobile", "Growth"].map(
   (name, index) => ({ color: TagColor.Blue, id: `tag-${index}`, name })
 );
-/** `TagChips`' overflow indicator, the one thing an uncapped row must not draw. */
 const OVERFLOW_CHIP_PATTERN = /^\+\d+$/;
 
-/** The self-saving cell the renderer would mount for this row. */
 function cellOf(
   row: DetailsField<DetailsFieldId> | undefined,
   editable: boolean
@@ -69,8 +54,6 @@ function cellOf(
 describe("priorityRow", () => {
   it("omits the row when the producer served no priority", () => {
     const session = createAgentSessionDetailFixture();
-    // The fixture's own absence: `undefined` is "this producer does not know",
-    // which is every single-user read.
     expect(session.priority).toBeUndefined();
 
     expect(priorityRow(session)).toEqual([]);
@@ -83,16 +66,10 @@ describe("priorityRow", () => {
 
     expect(row?.id).toBe(DetailsFieldId.Priority);
     expect(row?.edit.mode).toBe("self-saving");
-    // Never empty: the empty-row rule would otherwise drop the row for a
-    // viewer the host has locked out of editing it.
     expect(row?.value).toMatchObject({ kind: "self-saving", empty: false });
   });
 
   it("keeps an unset priority drawn for a viewer who cannot edit it", () => {
-    // The empty-row rule drops a locked self-saving row that reports itself
-    // empty, so a row reporting `empty` from its value would vanish for this
-    // viewer — hiding a field the producer did serve, whose `null` means "no
-    // priority" and not "nothing here".
     const config = forViewer(
       sessionShellDetailsConfig(
         {
@@ -143,7 +120,6 @@ describe("priorityRow", () => {
     );
 
     await waitFor(() => expect(received).toHaveLength(1));
-    // The session's wire `id` IS its Artifact id, which the write keys on.
     expect(received[0].path).toBe(`/agent-sessions/${SESSION_ID}`);
     expect(received[0].body).toEqual({
       priority: Priority.High,
@@ -220,8 +196,6 @@ describe("priorityRow", () => {
       createAgentSessionDetailFixture({ priority: Priority.Low })
     );
 
-    // No providers at all, the mount the custom-field suite also pins: a
-    // control that cannot commit must not be offered.
     render(cellOf(row, true));
 
     expect(screen.getByText(PRIORITY_LABELS.LOW)).toBeInTheDocument();
@@ -233,8 +207,6 @@ describe("tagsRow", () => {
   it("omits the row when the tag relation was never loaded", () => {
     for (const session of [
       createAgentSessionDetailFixture({ tags: undefined }),
-      // Availability and the array are read TOGETHER: tags present but
-      // unavailable is still a read nobody made.
       createAgentSessionDetailFixture({
         tagAvailability: ArtifactTagAvailability.Unavailable,
         tags: [TAG],
@@ -286,9 +258,6 @@ describe("tagsRow", () => {
     expect(screen.getByText(TAG.name)).toBeInTheDocument();
   });
 
-  // The row this replaced rendered `TagList`, which wraps and shows every tag.
-  // `EntityTagsCell`'s default of two is a GRID cap, so left at the default
-  // this tab hid the rest behind a hover-only `+N` (#8697 review).
   it("shows every tag, with no overflow indicator", () => {
     const [row] = tagsRow(
       createAgentSessionDetailFixture({
@@ -317,19 +286,12 @@ const PROJECT_B = {
   name: "Sessions",
   slug: "PRO-2",
 };
-/** The picker's clear item, which `batch-move` cannot commit. */
 const CLEAR_ITEM_NAME = "Clear selection";
 
-/**
- * One of the picker's list items. Scoped to the option role because a filed
- * session's project name is on the TRIGGER as well, and a bare text query would
- * match both. The accessible name carries the slug line too, hence the prefix.
- */
 function projectOption(name: string) {
   return screen.findByRole("option", { name: new RegExp(`^${name}`) });
 }
 
-/** `GET /projects` plus a capturing `POST /artifact-links/batch-move`. */
 function projectRoutes(received: { path: string; body: unknown }[]) {
   return [
     {
@@ -356,9 +318,6 @@ function filedSession(project: typeof PROJECT_A | null = PROJECT_A) {
 
 describe("sessionProjectRow", () => {
   it("omits the row when the producer served no project", () => {
-    // Desktop single-user mode has no project concept, so
-    // `buildLocalSessionRelations` omits the key — `undefined` is "this
-    // producer does not know", and the row is left out rather than drawn.
     expect(
       sessionProjectRow(
         createAgentSessionDetailFixture({ id: SESSION_ID, project: undefined })
@@ -375,10 +334,6 @@ describe("sessionProjectRow", () => {
   });
 
   it("keeps an unfiled session's row drawn for a viewer who cannot edit it", () => {
-    // The empty-row rule drops a LOCKED self-saving row that reports itself
-    // empty, so a row reporting `empty` from its value would vanish for this
-    // viewer — hiding a field the producer did serve, whose `null` means "filed
-    // into no project" and not "nothing here".
     const config = forViewer(
       sessionShellDetailsConfig(
         {
@@ -398,9 +353,6 @@ describe("sessionProjectRow", () => {
   });
 
   it("asks for the project list when the picker opens, not on mount", async () => {
-    // `@repo/app` AGENTS.md: menu data is gated, not fetched on mount. The
-    // trigger paints from the detail, so a Session Details view nobody opens
-    // the picker on must not fetch every project in the org.
     const listed: string[] = [];
     const [row] = sessionProjectRow(filedSession());
     render(
@@ -420,9 +372,6 @@ describe("sessionProjectRow", () => {
       </AppCoreStoryProviders>
     );
 
-    // Drain the mount effects AND their microtasks: the fixture transport
-    // records in a promise handler, so a synchronous read here cannot tell an
-    // ungated query from a gated one.
     await act(async () => {
       await Promise.resolve();
     });
@@ -435,9 +384,6 @@ describe("sessionProjectRow", () => {
   });
 
   it("files the session through batch-move, this artifact alone", async () => {
-    // One field, one writer: `POST /artifact-links/batch-move` is the canonical
-    // mover for both types (operator ruling 2026-10-12), so the Details row
-    // does NOT reach for the session PATCH's own `projectId` arm.
     const received: { path: string; body: unknown }[] = [];
     const [row] = sessionProjectRow(filedSession());
     render(
@@ -453,14 +399,9 @@ describe("sessionProjectRow", () => {
     await waitFor(() => expect(received).toHaveLength(1));
     expect(received[0].path).toBe("/artifact-links/batch-move");
     expect(received[0].body).toEqual({
-      // A session's wire `id` IS its Artifact id.
       artifactId: SESSION_ID,
       targetProjectId: PROJECT_B.id,
-      // The downstream walk would carry every document linked beneath the
-      // session into the project too.
       includeDownstream: false,
-      // ISS-10995's stale-write guard: the project this row RENDERED, the
-      // sibling of `expectedPriority` on the Priority row.
       expectedProjectId: PROJECT_A.id,
       surface: ArtifactStatusEditSurface.Detail,
     });
@@ -482,10 +423,36 @@ describe("sessionProjectRow", () => {
     expect(received).toEqual([]);
   });
 
-  it("offers no clear, because batch-move cannot commit one", async () => {
-    // `batch-move`'s `targetProjectId` is `z.uuid()`. The picker's clear item
-    // would be a control that does nothing.
+  it("ISS-13570 AC-1 moves a filed session back to no project through batch-move", async () => {
+    const received: { path: string; body: unknown }[] = [];
     const [row] = sessionProjectRow(filedSession());
+    render(
+      <AppCoreStoryProviders apiRoutes={projectRoutes(received)}>
+        {cellOf(row, true)}
+      </AppCoreStoryProviders>
+    );
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("combobox"));
+    await user.click(
+      await screen.findByRole("option", { name: CLEAR_ITEM_NAME })
+    );
+
+    await waitFor(() => expect(received).toHaveLength(1));
+    expect(received[0]).toEqual({
+      path: "/artifact-links/batch-move",
+      body: {
+        artifactId: SESSION_ID,
+        targetProjectId: null,
+        includeDownstream: false,
+        expectedProjectId: PROJECT_A.id,
+        surface: ArtifactStatusEditSurface.Detail,
+      },
+    });
+  });
+
+  it("ISS-13570 AC-1 offers no clear on a session already filed into no project", async () => {
+    const [row] = sessionProjectRow(filedSession(null));
     render(
       <AppCoreStoryProviders apiRoutes={projectRoutes([])}>
         {cellOf(row, true)}
@@ -512,8 +479,6 @@ describe("sessionProjectRow", () => {
   });
 
   it("offers no picker where there is no API port to write through", () => {
-    // No providers at all, the mount the priority row also pins: a control that
-    // cannot commit must not be offered.
     const [row] = sessionProjectRow(filedSession());
     render(cellOf(row, true));
 
@@ -522,8 +487,6 @@ describe("sessionProjectRow", () => {
   });
 
   it("names the session's project before the list has loaded", () => {
-    // The trigger reads from the detail, not the list, so a filed session never
-    // paints the picker's "nothing chosen" placeholder while the fetch is out.
     const [row] = sessionProjectRow(filedSession());
     render(
       <AppCoreStoryProviders apiRoutes={projectRoutes([])}>

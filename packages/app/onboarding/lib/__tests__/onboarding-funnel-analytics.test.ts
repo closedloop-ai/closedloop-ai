@@ -123,24 +123,25 @@ describe("deriveOnboardingTransitionEmissions", () => {
     ]);
   });
 
-  it("emits step_skipped with skip_available derived from the download guard's own predicate", () => {
+  it("reports skip_available=false on entering the download step", () => {
     const emissions = deriveOnboardingTransitionEmissions({
       context: webContext({
         membership: OrganizationMembership.ExistingMember,
       }),
-      event: { type: OnboardingEvent.SkipDownload },
+      event: { type: OnboardingEvent.SkipInvitations },
       host: OnboardingHost.Web,
-      nextState: stateAt(OnboardingPhase.DashboardAvailable),
-      priorState: stateAt(OnboardingPhase.DownloadDesktop),
+      nextState: stateAt(OnboardingPhase.DownloadDesktop),
+      priorState: stateAt(OnboardingPhase.InviteTeam),
       session: session(),
     });
 
-    expect(emissions[0]?.event).toBe(OnboardingAnalyticsEvent.StepSkipped);
-    expect(emissions[0]?.properties).toMatchObject({
+    const viewed = emissions.find(
+      (emission) => emission.event === OnboardingAnalyticsEvent.StepViewed
+    );
+    expect(viewed?.properties).toMatchObject({
       [OnboardingAnalyticsProperty.Step]: OnboardingPhase.DownloadDesktop,
-      [OnboardingAnalyticsProperty.SkipAvailable]: true,
+      [OnboardingAnalyticsProperty.SkipAvailable]: false,
     });
-    expect(emissions[1]?.event).toBe(OnboardingAnalyticsEvent.StepViewed);
   });
 
   it("emits step_back with from_step and no completion", () => {
@@ -275,7 +276,6 @@ describe("deriveOnboardingTransitionEmissions", () => {
     expect(emissions[0]?.event).toBe(OnboardingAnalyticsEvent.StepCompleted);
     expect(emissions[0]?.properties).toMatchObject({
       [OnboardingAnalyticsProperty.Step]: OnboardingPhase.SyncPolicy,
-      // ISS-10890: the sync policy follows the organization step (3).
       [OnboardingAnalyticsProperty.StepIndex]: 4,
       [OnboardingAnalyticsProperty.SyncPolicyChoice]:
         OnboardingSyncPolicyChoice.MetadataOnly,
@@ -360,10 +360,6 @@ describe("deriveOnboardingTransitionEmissions", () => {
     expect(marker).toEqual([]);
   });
 
-  // The original arrival at Ready already emitted flow_completed and ended the
-  // session, so a resumed step (ResumePendingStep from the completion card)
-  // returning to Ready completes the STEP, never the flow again — a second
-  // completion would carry a freshly minted flow_id with no matching start.
   it("does not emit a second flow_completed when a resumed step returns to Ready", () => {
     const emissions = deriveOnboardingTransitionEmissions({
       context: webContext(),
@@ -405,10 +401,6 @@ describe("deriveOnboardingTransitionEmissions", () => {
   });
 });
 
-/**
- * PRD-736 `account_mode` on the account completion (ISS-10913). The desktop
- * host supplies an already-folded, non-empty set; web supplies none.
- */
 describe("account_mode on onboarding_step_completed[account]", () => {
   function accountCompletion(
     outcome?: Parameters<
@@ -449,13 +441,6 @@ describe("account_mode on onboarding_step_completed[account]", () => {
     });
   });
 
-  // NAMED FOR WHAT IT PINS, not for an AC it cannot reach (tamsinb on #7793).
-  // The fixture hands an AccountEstablished completion a logged_out fold, which
-  // NO production path posts — the only emit site fires on `accountStatus ===
-  // Established`, i.e. an authenticated main process. This pins the emitter's
-  // passthrough of whatever set the host supplies, nothing about the
-  // created+logged_out AC; the outcome itself is covered where it is actually
-  // produced, in `desktop-auth-account-outcome.test.ts`.
   it("passes a created + logged_out fold through to the property verbatim", () => {
     const completed = accountCompletion({
       accountMode: onboardingAccountModesForOutcome(
@@ -480,8 +465,6 @@ describe("account_mode on onboarding_step_completed[account]", () => {
     ).toEqual([OnboardingAccountMode.SignedIn]);
   });
 
-  // Passthrough only, for the same reason as the created + logged_out case
-  // above — a bare logged_out cannot reach a completed Account step either.
   it("passes a logged_out-alone fold through to the property verbatim", () => {
     const completed = accountCompletion({
       accountMode: onboardingAccountModesForOutcome(
@@ -505,8 +488,6 @@ describe("account_mode on onboarding_step_completed[account]", () => {
   });
 
   it("omits the property only for a host that supplied no auth outcome at all", () => {
-    // Web: the guided dialog observes no external auth return, so there is
-    // nothing to report — not even an unknown it did not measure.
     const completed = accountCompletion(undefined);
 
     expect(completed?.properties).not.toHaveProperty(
@@ -519,28 +500,24 @@ describe("account_mode on onboarding_step_completed[account]", () => {
 });
 
 describe("download action outcomes (ISS-12230)", () => {
-  it.each([
-    [{ downloadClicked: false }, false],
-    [undefined, true],
-  ] as const)(
-    "reports %s as download_clicked=%s",
-    (outcome, downloadClicked) => {
-      const emissions = deriveOnboardingTransitionEmissions({
-        context: webContext(),
-        event: { type: OnboardingEvent.DownloadDesktopApp },
-        outcome,
-        host: OnboardingHost.Web,
-        nextState: stateAt(OnboardingPhase.ConnectGitHub),
-        priorState: stateAt(OnboardingPhase.DownloadDesktop),
-        session: session(),
-      });
-      expect(emissions[0]).toEqual({
-        event: OnboardingAnalyticsEvent.StepCompleted,
-        properties: expect.objectContaining({
-          [OnboardingAnalyticsProperty.Step]: OnboardingPhase.DownloadDesktop,
-          [OnboardingAnalyticsProperty.DownloadClicked]: downloadClicked,
-        }),
-      });
-    }
-  );
+  it("reports the install as download_clicked=true and no skip on offer", () => {
+    const emissions = deriveOnboardingTransitionEmissions({
+      context: webContext({
+        membership: OrganizationMembership.ExistingMember,
+      }),
+      event: { type: OnboardingEvent.DownloadDesktopApp },
+      host: OnboardingHost.Web,
+      nextState: stateAt(OnboardingPhase.ConnectGitHub),
+      priorState: stateAt(OnboardingPhase.DownloadDesktop),
+      session: session(),
+    });
+    expect(emissions[0]).toEqual({
+      event: OnboardingAnalyticsEvent.StepCompleted,
+      properties: expect.objectContaining({
+        [OnboardingAnalyticsProperty.Step]: OnboardingPhase.DownloadDesktop,
+        [OnboardingAnalyticsProperty.DownloadClicked]: true,
+        [OnboardingAnalyticsProperty.SkipAvailable]: false,
+      }),
+    });
+  });
 });

@@ -1,41 +1,37 @@
 "use client";
 
 import { ArtifactType } from "@repo/api/src/types/artifact";
+import { ArtifactStatusVocabulary } from "@repo/api/src/types/artifact-status-contract";
 import { DocumentType, IssueStatus } from "@repo/api/src/types/document";
-import { UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY } from "@repo/api/src/types/universal-artifact-status-flag";
 import { sectionIcon } from "@repo/app/documents/components/table/group-section-icon";
+import { normalizeBranchStatus } from "@repo/app/documents/components/table/row-type-registry";
 import type { DocumentGridGroup } from "@repo/app/documents/lib/documents-grid-groups";
 import type { GroupSectionDescriptor } from "@repo/app/documents/lib/group-by";
 import { GroupByMode } from "@repo/app/documents/lib/group-by";
 import { presentArtifactStatusBand } from "@repo/app/shared/components/artifact-status/artifact-status-group-band";
-import { useFeatureFlagEnabledOptional } from "@repo/app/shared/feature-flags/use-feature-flag-enabled";
 import {
-  branchPullRequestStatusFacet,
+  artifactStatusFacet,
   documentStatusFacet,
   sessionStatusFacet,
 } from "@repo/app/shared/lib/artifact-status-adapter";
 import { useMemo } from "react";
 
-/** Selects the universal status group mark and suppresses its duplicate label. */
 export function useUniversalStatusGroupPresentation(
   groupBy: GroupByMode,
   sections: DocumentGridGroup[]
 ) {
-  const enabled = useFeatureFlagEnabledOptional(
-    UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY
-  );
   return useMemo(
     () =>
       sections.map((section) => {
         const facet =
-          enabled && groupBy === GroupByMode.Status
+          groupBy === GroupByMode.Status
             ? statusGroupFacet(section.descriptor)
             : null;
         return facet
           ? presentArtifactStatusBand(section, facet)
           : { ...section, icon: sectionIcon(section.descriptor) };
       }),
-    [enabled, groupBy, sections]
+    [groupBy, sections]
   );
 }
 
@@ -59,7 +55,10 @@ function statusGroupFacet(descriptor: GroupSectionDescriptor) {
     case DocumentType.Template:
       return documentStatusFacet(descriptor.artifactType, raw);
     case ArtifactType.Branch:
-      return branchPullRequestStatusFacet(raw);
+      return artifactStatusFacet(
+        ArtifactStatusVocabulary.Branch,
+        raw === null ? raw : (normalizeBranchStatus(raw) ?? raw)
+      );
     case ArtifactType.Session:
       return sessionStatusFacet(raw);
     default:

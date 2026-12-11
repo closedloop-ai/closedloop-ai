@@ -1,6 +1,5 @@
 import { POSTGRES_INT4_MAX } from "@closedloop-ai/loops-api/column-limits";
 
-/** Every persisted token operand consumed by list quality and usage folding. */
 export const SESSION_TOKEN_OPERANDS = [
   "input_tokens",
   "baseline_input",
@@ -18,7 +17,6 @@ export const SESSION_TURN_OPERANDS = [
   "assistantMessages",
 ] as const;
 
-/** SQLite twin of the local list's turn/token/tool/invocation quality gate. */
 export function sessionQualitySqlPredicate(quality: unknown): string | null {
   if (quality !== "substantive" && quality !== "idle") {
     return null;
@@ -64,12 +62,10 @@ export function invalidTokenOperandSql(column: string): string {
   return `NOT ${validTokenOperandSql(column)}`;
 }
 
-/** Reject a reported one-hour cache-write subdivision larger than its effective total. */
 export function invalidCacheWriteTtlSubdivisionSql(): string {
   return "(COALESCE(t.cache_write_1h_tokens, 0) > COALESCE(t.cache_write_tokens, 0) + COALESCE(t.baseline_cache_write, 0))";
 }
 
-/** Reject a present stored cost unless SQLite can prove it is non-negative and finite. */
 export function invalidSessionCostOperandSql(): string {
   return `(t.cost_usd_estimated IS NOT NULL AND NOT (
     typeof(t.cost_usd_estimated) IN ('integer', 'real')
@@ -78,7 +74,6 @@ export function invalidSessionCostOperandSql(): string {
   ))`;
 }
 
-/** Detect a grouped cost whose SQLite total overflowed the finite number domain. */
 export function invalidSessionCostAggregateSql(column: string): string {
   return `(COUNT(${column}) > 0 AND (
     SUM(${column}) IS NULL

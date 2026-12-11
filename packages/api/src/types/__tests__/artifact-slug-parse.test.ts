@@ -4,17 +4,6 @@ import { ARTIFACT_SLUG_PREFIXES } from "../artifact-slug-prefixes.ts";
 import type { DocumentType } from "../document.ts";
 import { SLUG_PREFIX_ALIASES, SlugPrefix } from "../slug-prefix.ts";
 
-// ISS-7648. `parseTypedArtifactSlug` returns TWO slugs from one input and they
-// are not interchangeable: `canonicalSlug` preserves the input's own prefix for
-// the exact, case-sensitive by-slug lookup, while `identitySlug` re-prefixes the
-// digits with the DocumentType's single canonical prefix so `FEA-1952` and
-// `ISS-1952` fold to one entity. Swapping them at a call site 404s a link or
-// un-folds an identity, so every case below asserts the whole returned object.
-//
-// The alias and untypeable-prefix cases are derived FROM the slug SSOTs rather
-// than hardcoding `FEA`/`PRO`, so the next prefix added to either registry is
-// covered without editing this file.
-
 type TypeablePrefix = { documentType: DocumentType; prefix: SlugPrefix };
 
 const TYPEABLE_PREFIXES: TypeablePrefix[] = Object.entries(
@@ -26,11 +15,6 @@ const TYPEABLE_PREFIXES: TypeablePrefix[] = Object.entries(
 const documentTypeForPrefix = (prefix: SlugPrefix): DocumentType | undefined =>
   TYPEABLE_PREFIXES.find((entry) => entry.prefix === prefix)?.documentType;
 
-// EVERY (canonical, alias) pair in the registry, both directions. The fold in
-// `DOCUMENT_TYPE_BY_SLUG_PREFIX` can resolve a canonical key that an EARLIER
-// alias entry populated, so a pair whose canonical prefix is absent from
-// `ARTIFACT_SLUG_PREFIXES` is not automatically dropped — filtering the table on
-// that map would silently skip a registry entry.
 const ALL_ALIAS_PAIRS = Object.entries(SLUG_PREFIX_ALIASES).flatMap(
   ([canonicalPrefix, aliases]) =>
     (aliases ?? []).map((aliasPrefix) => ({
@@ -44,10 +28,6 @@ const REGISTERED_ALIAS_PAIR_COUNT = Object.values(SLUG_PREFIX_ALIASES).reduce(
   0
 );
 
-// The subset whose canonical prefix is DIRECTLY in `ARTIFACT_SLUG_PREFIXES`, so
-// the expected DocumentType and identitySlug can be pinned to concrete values
-// without re-deriving the fold. This is an anchoring subset, not a claim about
-// which pairs the parser honors — `ALL_ALIAS_PAIRS` covers that.
 const TYPEABLE_ALIAS_CASES = ALL_ALIAS_PAIRS.flatMap(
   ({ aliasPrefix, canonicalPrefix }) => {
     const documentType = documentTypeForPrefix(canonicalPrefix);
@@ -65,8 +45,6 @@ const UNTYPEABLE_PREFIXES = Object.values(SlugPrefix).filter(
   (prefix) => !PARSEABLE_PREFIXES.has(prefix)
 );
 
-// Corruptions of a REAL parseable prefix, so the malformed table cannot drift
-// from the prefix registry. The two prefix-free shapes have nothing to derive.
 const [{ aliasPrefix: SAMPLE_PREFIX }] = ALL_ALIAS_PAIRS;
 
 const MALFORMED_SHAPES = [
@@ -85,15 +63,10 @@ const MALFORMED_SHAPES = [
 
 describe("parseTypedArtifactSlug", () => {
   it("derives non-empty case sets from the slug SSOTs", () => {
-    // Guards the SSOT-derived `it.each` tables below: an empty table registers
-    // zero tests and reads as a clean pass.
     expect(TYPEABLE_PREFIXES.length).toBeGreaterThan(0);
     expect(TYPEABLE_ALIAS_CASES.length).toBeGreaterThan(0);
-    // Every registry entry reaches the alias table — no direction is skipped.
     expect(ALL_ALIAS_PAIRS).toHaveLength(REGISTERED_ALIAS_PAIR_COUNT);
     expect(REGISTERED_ALIAS_PAIR_COUNT).toBeGreaterThan(0);
-    // The three prefixes the docstring names as untypeable, pinned so a fold
-    // bug that typed everything could not silently empty the table.
     expect(UNTYPEABLE_PREFIXES).toEqual(
       expect.arrayContaining([
         SlugPrefix.Project,
@@ -119,10 +92,6 @@ describe("parseTypedArtifactSlug", () => {
     ({ aliasPrefix, canonicalPrefix }) => {
       const canonical = parseTypedArtifactSlug(`${canonicalPrefix}-1952`);
 
-      // Both directions of the registry are asserted, including one whose
-      // canonical prefix is only reachable through an earlier alias entry. A
-      // canonical prefix the parser cannot type at all makes both sides null,
-      // which the non-vacuity test above keeps from becoming the whole table.
       expect(parseTypedArtifactSlug(`${aliasPrefix}-1952`)).toEqual(
         canonical === null
           ? null
@@ -151,7 +120,6 @@ describe("parseTypedArtifactSlug", () => {
       expect(alias?.identitySlug).toBe(canonical?.identitySlug);
       expect(alias?.canonicalSlug).toBe(`${aliasPrefix}-1952`);
       expect(canonical?.canonicalSlug).toBe(`${canonicalPrefix}-1952`);
-      // The two fields are not interchangeable: on an alias input they diverge.
       expect(alias?.canonicalSlug).not.toBe(alias?.identitySlug);
     }
   );

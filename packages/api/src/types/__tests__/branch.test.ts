@@ -57,8 +57,6 @@ describe("branch enums", () => {
   });
 
   it("re-exports GitHubPRState as BranchPrState (no redefinition)", () => {
-    // Compile-time: the two types are identical. A redefinition would diverge
-    // here and fail typecheck.
     expectTypeOf<BranchPrState>().toEqualTypeOf<GitHubPRState>();
   });
 
@@ -74,11 +72,6 @@ describe("branch enums", () => {
   });
 
   it("pins the BranchBaselineScope wire values (drift guard)", () => {
-    // ISS-4686: this one IS on the wire — `BranchKpiWithBaseline` requires it,
-    // so a producer that ever emits a baseline stamps one of these strings. A
-    // silent rename would desynchronize this build from that payload. (The
-    // consumer that used to refuse an unrecognised scope was retired with
-    // `resolveBranchBaselineComparison` in ISS-10007; the wire values outlive it.)
     expect(BranchBaselineScope.Corpus).toBe("corpus");
     expect(BranchBaselineScope.Branch).toBe("branch");
   });
@@ -107,7 +100,6 @@ describe("encodeBranchId / decodeBranchId", () => {
       branchName: "branch-with/slash",
     };
     const id = encodeBranchId(parts);
-    // The delimiter survives because each component is encodeURIComponent'd.
     expect(id).toBe("repo%2Fowner::branch-with%2Fslash");
     expect(decodeBranchId(id)).toEqual(parts);
   });
@@ -136,10 +128,6 @@ describe("encodeBranchId / decodeBranchId", () => {
 
 describe("BranchPageDetail vs artifact.ts BranchDetail (collision guard)", () => {
   it("keeps the two same-package detail types distinct and unshadowed", () => {
-    // The surface detail type carries list fields (id/status/branchName); the
-    // artifact-table detail carries repositoryId/headShaSource. If branch.ts
-    // had reused the name `BranchDetail`, the artifact consumers would shadow or
-    // collide and this file would fail to typecheck.
     expectTypeOf<BranchPageDetail>().toHaveProperty("status");
     expectTypeOf<BranchPageDetail>().toHaveProperty("mergedTrace");
     expectTypeOf<ArtifactBranchDetail>().toHaveProperty("repositoryId");

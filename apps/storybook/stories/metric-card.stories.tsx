@@ -129,7 +129,6 @@ export default meta;
 
 type Story = StoryObj<typeof meta>;
 
-/** Overview grid of the dashboard KPI mocks (label/value/detail/trend only). */
 export const Default: Story = {
   tags: ["!manifest"],
   render: () => (
@@ -142,7 +141,6 @@ export const Default: Story = {
   parameters: { controls: { disable: true } },
 };
 
-/** `unitLabel` renders a unit suffix beside the formatted value (FEA-2416). */
 export const WithUnitLabel: Story = {
   args: {
     label: "Avg. session length",
@@ -152,10 +150,6 @@ export const WithUnitLabel: Story = {
   },
 };
 
-/**
- * On a higher-is-better metric (the default polarity), a rise is a green up chip
- * captioned "better …".
- */
 export const WithDelta: Story = {
   args: {
     label: "Events processed",
@@ -166,9 +160,6 @@ export const WithDelta: Story = {
   },
 };
 
-/**
- * The same higher-is-better metric falling: a red down chip captioned "worse …".
- */
 export const WithNegativeDelta: Story = {
   args: {
     label: "Failed sessions",
@@ -179,11 +170,6 @@ export const WithNegativeDelta: Story = {
   },
 };
 
-/**
- * ISS-4633: the SAME +38% on a lower-is-better metric. The arrow stays honest
- * (the number went up) while the colour and the visible "worse" caption report
- * the sentiment — a growing bill must never read as an improvement.
- */
 export const LowerIsBetterRising: Story = {
   args: {
     label: "Cost",
@@ -194,10 +180,6 @@ export const LowerIsBetterRising: Story = {
   },
 };
 
-/**
- * A metric with no good direction (raw token volume, models in use) states the
- * movement without a verdict: muted chip, no "better"/"worse" word.
- */
 export const NeutralPolarity: Story = {
   args: {
     label: "Tokens",
@@ -208,7 +190,6 @@ export const NeutralPolarity: Story = {
   },
 };
 
-/** A flat 0% holds steady: a minus glyph and a muted chip, never a green win. */
 export const FlatDelta: Story = {
   args: {
     label: "Merged PRs",
@@ -219,21 +200,6 @@ export const FlatDelta: Story = {
   },
 };
 
-/**
- * ISS-6493 `MetricDeltaTreatment.NeutralPill`, mounted on the ONE branch that
- * exercises it. A scored tone gets identical geometry AND colour under every
- * treatment, so a card stuck on the `Legacy` default still looks correct there —
- * a story built on a green +12% would pin nothing. NEUTRAL is the only tone the
- * treatments render differently: `Legacy` (see {@link FlatDelta} and
- * {@link NeutralPolarity} directly above, both neutral and both BARE) leaves the
- * chip without pill chrome, and this treatment gives it the shared pill geometry
- * plus `bg-foreground/5`.
- *
- * The verdict word is the axis this treatment deliberately does NOT move: it
- * still leads the caption exactly as under `Legacy`. That separation is the
- * whole ticket — `UnifiedPill` is the strict superset that also drops the word,
- * and it remains gated behind the unanswered #4823 hue-alone question.
- */
 export const NeutralPillTreatment: Story = {
   args: {
     label: "Tokens",
@@ -246,16 +212,6 @@ export const NeutralPillTreatment: Story = {
   name: "Neutral delta, NeutralPill treatment",
 };
 
-/**
- * With no numeric `delta`, `deltaPlaceholder` fills the SAME delta slot the chip
- * would occupy, so a card without a comparison keeps a stable footer layout
- * rather than dropping the delta info to a different corner.
- *
- * ISS-4995: this renders the real `KpiDeltaPlaceholder`, the component every
- * production caller passes here. It used to be a hand-copied `<span>` with the
- * chip's classes pasted in, which stopped matching the moment the chip became a
- * focusable button with a focus ring and a `cursor-default` override.
- */
 export const WithDeltaPlaceholder: Story = {
   args: {
     label: "Estimated cost",
@@ -265,10 +221,6 @@ export const WithDeltaPlaceholder: Story = {
   },
 };
 
-/**
- * When `sparkline` has at least two finite points, the numeric delta chip
- * renders a real trend sparkline in place of the directional icon.
- */
 export const WithSparkline: Story = {
   args: {
     label: "Running agents",
@@ -280,16 +232,6 @@ export const WithSparkline: Story = {
   },
 };
 
-/**
- * The standalone mark (ISS-10363): `sparklineWithoutDelta` draws the series in
- * the delta slot for a card that has no comparable prior figure.
- *
- * The series and the delta answer two different questions — what the period
- * looked like, and how it compares to the one before it. Before this mode the
- * mark lived only INSIDE the delta chip, so a card with a real series and no
- * prior window drew nothing: one absent operand deleted a capability computed
- * from the other. On Branches that is every card in every window.
- */
 export const StandaloneSparkline: Story = {
   args: {
     label: "Total LOC pushed",
@@ -301,15 +243,6 @@ export const StandaloneSparkline: Story = {
   name: "Standalone sparkline (no delta)",
 };
 
-/**
- * A bucket the producer could not compute is `null`, and it keeps its SLOT.
- *
- * The stroke breaks at the gap rather than closing over it, so the mark never
- * claims a trend through a period that was not measured; a measured bucket with
- * unmeasured neighbours stays visible as its own point rather than silently
- * drawing nothing. Beside it, the same series with the gaps filled in, so the
- * two shapes can be compared directly.
- */
 export const StandaloneSparklineWithGaps: Story = {
   render: () => (
     <div className="grid w-[600px] grid-cols-2 gap-4">
@@ -332,11 +265,6 @@ export const StandaloneSparklineWithGaps: Story = {
   name: "Standalone sparkline holds uncomputable buckets open",
 };
 
-/**
- * Both operands absent-or-present independently: the card states the missing
- * comparison in words AND draws the period it does know, rather than letting
- * either stand in for the other.
- */
 export const StandaloneSparklineBesidePlaceholder: Story = {
   args: {
     label: "Merge rate",
@@ -350,7 +278,6 @@ export const StandaloneSparklineBesidePlaceholder: Story = {
   name: "Standalone sparkline beside a no-comparison placeholder",
 };
 
-/** `info` renders an explainer popover trigger beside the label. */
 export const WithInfoTooltip: Story = {
   args: {
     label: "Events processed",
@@ -363,10 +290,6 @@ export const WithInfoTooltip: Story = {
   name: "With info popover",
 };
 
-/**
- * `placeholder` dims the card and adds a "Sample" badge to flag values that are
- * mock data pending real backend wiring.
- */
 export const Placeholder: Story = {
   args: {
     label: "Estimated cost",
@@ -376,11 +299,6 @@ export const Placeholder: Story = {
   },
 };
 
-/**
- * `loading` keeps the card's label, info popover, and detail caption intact and
- * skeletons ONLY the value slot — the partial-load pattern, so a hydrating card
- * still says what it is and why it's blank instead of collapsing to a bare slab.
- */
 export const Loading: Story = {
   args: {
     label: "Sessions",
@@ -394,15 +312,6 @@ export const Loading: Story = {
   },
 };
 
-/**
- * A genuine no-data state (FEA-4236): a nullish `value` renders the muted "No
- * data" glyph in the value slot INSTEAD of a bold 2xl em-dash — which reads like
- * a struck/rule value rather than "nothing to show". The card stays at FULL
- * opacity (unlike `muted`, which dims the whole card for a failed read) and the
- * value keeps its 2xl slot, so it stays baseline-aligned with a sibling that has
- * a value and the card doesn't reflow. Pair it with a `detail` caption that says
- * WHY the value is absent.
- */
 export const ValueUnavailable: Story = {
   args: {
     label: "Value per $",
@@ -416,11 +325,6 @@ export const ValueUnavailable: Story = {
   name: "Value unavailable (no data)",
 };
 
-/**
- * The no-data state sits at full opacity beside a card with a real value, so the
- * two cards stay baseline-aligned and the muted "No data" reads as an absent
- * metric — never as the dimmed whole-card `muted` failed-read treatment.
- */
 export const ValueUnavailableBesideValue: Story = {
   tags: ["!manifest"],
   render: () => (
@@ -440,27 +344,6 @@ export const ValueUnavailableBesideValue: Story = {
   name: "Value unavailable beside a value",
 };
 
-/**
- * ISS-4787: the SUMMARY STRIP reserves a two-line label region for its cards, so
- * a card whose label wraps at the strip's card width starts its value on the
- * same line as its one-line siblings. Before the reservation the wrapped card's
- * value sagged a whole line-height below the rest and the row read as a jagged
- * baseline instead of one aligned rank of numbers.
- *
- * The wrapping label here is a SYNTHETIC FIXTURE, not shipped copy. It used to
- * be the Sessions Cost card's "Non-subscription Cost", which was the only label
- * either strip shipped that wrapped at all; that card is now labelled "Cost" and
- * nothing in the shipped set reaches a second line. Naming a real label here
- * again would put this story back at the mercy of the next copy edit — the
- * geometry it demonstrates is a property of `SummaryCardRow`, so its input is
- * pinned to a string chosen to wrap rather than to whatever the product happens
- * to call a metric this quarter.
- *
- * The reservation belongs to `SummaryCardRow`, not to `MetricCard` — a floor in
- * the primitive charged every consumer, including the fixed-height Insights KPI
- * tiles (review, whitlockk). So this story renders the real `SummaryCardRow`: it is
- * what produces the effect, not just a convenient width.
- */
 export const WrappingLabelBaseline: Story = {
   tags: ["!manifest"],
   render: () => (
@@ -491,20 +374,6 @@ export const WrappingLabelBaseline: Story = {
   name: "Wrapping label keeps the baseline",
 };
 
-/**
- * The reservation is a FLOOR, not a clamp. Squeezed into the two-column mobile
- * grid the strip falls back to, a long label can still take a third line — the
- * label stays fully readable and that card alone gives up the shared baseline,
- * which is the right trade on a two-up grid that never reads as a rank of numbers
- * the way a five-across strip does. Shown so the narrow case is visible here
- * rather than only on someone's phone.
- *
- * The story pins a 360×720 VIEWPORT rather than wrapping the strip in a 360px
- * box (review, whitlockk): `SummaryCardRow`'s `max-md:` fallback is a Tailwind media
- * query, so it keys off the viewport, not the element width — a narrow wrapper
- * inside a wide canvas renders the `md+` auto-fit grid and never shows the
- * mobile case this story claims to cover.
- */
 export const WrappingLabelNarrowColumn: Story = {
   globals: { viewport: { value: "360-720" } },
   tags: ["!manifest"],
@@ -527,23 +396,8 @@ export const WrappingLabelNarrowColumn: Story = {
   name: "Wrapping label in a narrow column",
 };
 
-/**
- * The label the two `WrappingLabel*` stories above feed the strip, chosen ONLY
- * because it is long enough to take a second line at the strip's card width (and
- * a third in the two-column mobile fallback). It is deliberately not any string
- * the product ships: those stories demonstrate `SummaryCardRow`'s label
- * reservation, which is geometry, and pinning them to real copy is what let a
- * label rename silently turn both into one-line stories that no longer showed
- * the thing they are named for.
- */
 const WRAPPING_FIXTURE_LABEL = "A Deliberately Long Metric Label";
 
-/**
- * The `lanes` slot: a breakdown of the headline into named parts, composed from
- * `MetricCardLane`. The share column is a fixed track, so it stays aligned down
- * the list however long the labels are — the whole reason the geometry lives in
- * the primitive rather than at each call site.
- */
 export const WithLanes: Story = {
   args: {
     label: "Total estimated cost",
@@ -559,20 +413,12 @@ export const WithLanes: Story = {
           share=">99.9%"
           value="$154,314"
         />
-        {/* NOT muted: $210 is a real, separately-known amount, which the `muted`
-            contract excludes. `LanesWithWrappingLabel` below is the story that
-            demonstrates the treatment. */}
         <MetricCardLane label="Billing unknown" share="0.1%" value="$210" />
       </MetricCardLaneList>
     ),
   },
 };
 
-/**
- * A long lane label WRAPS rather than truncating. `truncate` would be
- * `overflow:hidden`, which clips away any affordance the label carries; the
- * fixed value track means a wrapping label cannot collide with the figures.
- */
 export const LanesWithWrappingLabel: Story = {
   args: {
     label: "Total estimated cost",
@@ -584,9 +430,6 @@ export const LanesWithWrappingLabel: Story = {
           share="94.9%"
           value="$7,980"
         />
-        {/* `muted` marks a lane that is not a figure in its own right — this
-            one stands in for two the source could not separate. A lane carrying
-            a real, separately-known amount keeps full weight. */}
         <MetricCardLane
           label="Not subscription-covered"
           muted
@@ -598,7 +441,6 @@ export const LanesWithWrappingLabel: Story = {
   },
 };
 
-/** No `lanes` slot: byte-for-byte the shipped card, so the prop is additive. */
 export const WithoutLanes: Story = {
   args: {
     label: "Total estimated cost",
@@ -607,15 +449,6 @@ export const WithoutLanes: Story = {
   },
 };
 
-/**
- * ISS-9730 `hideWhenUnavailable`, the mode that renders NOTHING. Shown as a row
- * so the sweep can see what the reader actually gets: the middle card is not
- * computable and is gone, and the row closes over the gap rather than leaving a
- * hole — the same three-column grid, two cards wide.
- *
- * Compare it against {@link ValueUnavailableBesideValue} directly above, which
- * is this exact condition with the gate OFF and is what ships today.
- */
 export const HiddenWhenUnavailable: Story = {
   tags: ["!manifest"],
   render: () => (
@@ -633,13 +466,6 @@ export const HiddenWhenUnavailable: Story = {
   name: "Hidden when unavailable (gate on)",
 };
 
-/**
- * The three states the hide must never swallow, under the SAME enabled gate.
- * Each one still renders, and each says something different: a hydrating card
- * keeps its skeleton rather than shedding and regrowing mid-fetch, a failed read
- * keeps the reader's only signal that something broke, and a real `$0.00` is a
- * fact about the population rather than an absence.
- */
 export const HideGateSpares: Story = {
   tags: ["!manifest"],
   render: () => (

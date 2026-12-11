@@ -10,15 +10,6 @@ import { makeArtifact } from "@repo/app/shared/test-fixtures/documents";
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-/**
- * ISS-9437 production wiring — `useTableViewPagination` reads the ordering keys
- * ITSELF and slices page membership with the result.
- *
- * This is the half that cannot be covered by the pipeline tests: the paginator
- * is a different component from `DocumentsView`, so if it did not perform its
- * own read it would keep slicing in today's order while the view rendered each
- * page root-first, and rows would move between pages with nothing detecting it.
- */
 const mocks = vi.hoisted(() => ({
   useFeatureFlagEnabled: vi.fn(),
   useFeatureFlagGateOptional: vi.fn(),
@@ -70,7 +61,6 @@ function pageOne(): string[] {
       documents: ROWS,
       treeData: undefined,
       filterCategory: "documents",
-      filterText: "",
       isFilterActive: false,
       groupBy: GroupByMode.None,
       sortPersistenceKey: "root-order",
@@ -83,7 +73,6 @@ function pageOne(): string[] {
 describe("useTableViewPagination slices membership by the resolved ordering", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    // The ISS-4704 section-paging gate is a separate key and stays off here.
     mocks.useFeatureFlagEnabled.mockReturnValue(false);
     mocks.useSortParams.mockReturnValue({
       sortBy: SortKey.Status,
@@ -95,35 +84,34 @@ describe("useTableViewPagination slices membership by the resolved ordering", ()
     setRootOrderFlag(false);
   });
 
-  it("puts the unranked row on page 1 while the key is OFF", () => {
-    // Today's descending quirk: an unranked status floats to the TOP, so it is
-    // the first page's only row.
-    expect(pageOne()).toEqual(["row-garbage"]);
-  });
+  it.each([false, true])(
+    "puts the label-last row on page 1 (root-order key %s)",
+    (enabled) => {
+      setRootOrderFlag(enabled);
+      expect(pageOne()).toEqual(["row-draft"]);
+    }
+  );
 
-  it("puts the highest ROOT band on page 1 once the key is ON", () => {
-    setRootOrderFlag(true);
-    expect(pageOne()).toEqual(["row-executed"]);
-  });
-
-  it("moves the unranked row to the LAST page once the key is ON", () => {
-    setRootOrderFlag(true);
-    const { result } = renderHook(() =>
-      useTableViewPagination({
-        documents: ROWS,
-        treeData: undefined,
-        filterCategory: "documents",
-        filterText: "",
-        isFilterActive: false,
-        groupBy: GroupByMode.None,
-        sortPersistenceKey: "root-order",
-        pageSize: 1,
-      })
-    );
-    expect(result.current.totalPages).toBe(3);
-    act(() => result.current.setPage(2));
-    expect(result.current.pagedDocuments.map((doc) => doc.id)).toEqual([
-      "row-garbage",
-    ]);
-  });
+  it.each([false, true])(
+    "moves the unranked row to the LAST page (root-order key %s)",
+    (enabled) => {
+      setRootOrderFlag(enabled);
+      const { result } = renderHook(() =>
+        useTableViewPagination({
+          documents: ROWS,
+          treeData: undefined,
+          filterCategory: "documents",
+          isFilterActive: false,
+          groupBy: GroupByMode.None,
+          sortPersistenceKey: "root-order",
+          pageSize: 1,
+        })
+      );
+      expect(result.current.totalPages).toBe(3);
+      act(() => result.current.setPage(2));
+      expect(result.current.pagedDocuments.map((doc) => doc.id)).toEqual([
+        "row-garbage",
+      ]);
+    }
+  );
 });

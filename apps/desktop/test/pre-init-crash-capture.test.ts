@@ -26,24 +26,12 @@ import {
 } from "../src/shared/renderer-otel-bridge-constants.js";
 import { createRealTestRuntime } from "./app-otel-runtime-test-helpers.js";
 
-/**
- * ISS-6330 — the pre-init crash path, driven end to end through the production
- * wiring: the bootstrap handlers `index.ts` registers, the module-global bridge
- * they emit into, and the boot-time start that drains it.
- */
-
 type DrainRecorder = {
   runtime: DesktopOtelRuntime;
   sanitized: SanitizedDesktopExceptionAttributes[];
   startCalls: number;
 };
 
-/**
- * The cases below that drive a REAL runtime register global OTel providers, and
- * a second registration is silently ignored — so without this teardown the next
- * runtime's spans land in the previous one's buffer and its assertions read
- * another test's records.
- */
 let activeRuntime: DesktopOtelRuntime | null = null;
 
 afterEach(async () => {
@@ -54,7 +42,6 @@ afterEach(async () => {
   logs.disable();
 });
 
-/** A real runtime whose global provider registration this suite will undo. */
 function createTrackedRuntime(
   options: Parameters<typeof createRealTestRuntime>[0] = {}
 ): DesktopOtelRuntime {
@@ -78,9 +65,6 @@ test("the bootstrap uncaught handler routes the crash to the bridge before exiti
     createBootstrapDeps(bridge, { exit: (code) => exitCodes.push(code) })
   );
 
-  // Production's `exit` is `app.exit`, which terminates here — so this test
-  // deliberately does NOT go on to start a runtime and assert delivery. What is
-  // reachable on this path is the capture, observable by draining the queue.
   assert.deepEqual(exitCodes, [1], "the crash path still exits");
   assert.deepEqual(drainQueue(bridge), ["module evaluation failed"]);
 });
@@ -89,9 +73,6 @@ test("an exception in the bind-to-start window is queued, not dropped by the uns
   const bridge = createProcessExceptionTelemetryBridge();
   const recorder = createDrainRecorder();
 
-  // Composition binds the runtime it has just constructed. It is NOT started,
-  // so `emitAppExceptionEvent` would discard anything handed to it here; the
-  // bridge must queue instead of emitting.
   bridge.bindRuntime(recorder.runtime);
   bridge.emitProcessException(new Error("service composition failed"));
   assert.deepEqual(
@@ -106,8 +87,6 @@ test("an exception in the bind-to-start window is queued, not dropped by the uns
     exceptionBridge: bridge,
   });
 
-  // Positive control: boot genuinely reached the point under test, so the
-  // assertion below cannot pass on a path where the runtime was never started.
   assert.equal(recorder.startCalls, 1, "boot must have started the runtime");
   assert.equal(recorder.sanitized.length, 1);
   assert.equal(
@@ -137,7 +116,6 @@ test("a failed runtime start leaves the queue intact instead of draining it away
 
   assert.equal(warnings.length, 1, "a failed start must have been logged");
   assert.deepEqual(recorder.sanitized, []);
-  // Still held, not spliced into a no-op.
   assert.deepEqual(drainQueue(bridge), ["early"]);
 });
 
@@ -199,8 +177,6 @@ test("the queued pre-init record carries no email and no absolute path", async (
     !payload.includes("/Users/alice.smith"),
     `absolute path survived sanitization: ${payload}`
   );
-  // Anchors: the assertions above cannot pass merely because the payload is
-  // empty or the whole field was blanked.
   assert.ok(
     record[TelemetryAttribute.ExceptionMessage]?.includes("ENOENT"),
     `non-PII message text was lost: ${payload}`
@@ -242,8 +218,6 @@ test("marking started with no runtime bound keeps the queue instead of destroyin
   const bridge = createProcessExceptionTelemetryBridge();
 
   bridge.emitPreInitException(new Error("nowhere to go"));
-  // No bindRuntime: the drain has nothing to emit into. Splicing the queue here
-  // would discard the only account of this boot for a runtime that never came.
   bridge.markRuntimeStarted();
 
   assert.deepEqual(drainQueue(bridge), ["nowhere to go"]);
@@ -254,10 +228,6 @@ test("a shutdown-path exception after clearRuntime is a no-op, not re-queued for
 
   bridge.bindRuntime(createStubRuntime({}));
   bridge.markRuntimeStarted();
-  // Shutdown unbinds the runtime it is tearing down. The pre-init window is
-  // one-way, so what follows must fall through to the no-op it was before this
-  // queue existed — NOT back into a buffer nothing will ever drain again, held
-  // until process exit and mislabelled pre_init.
   bridge.clearRuntime();
   bridge.emitProcessException(new Error("teardown failed"));
 
@@ -277,10 +247,6 @@ test("a queued record is emitted with its CAPTURE time, not the drain time", () 
   );
   bridge.markRuntimeStarted();
 
-  // The drain can be seconds after the crash. Forwarding the capture stamp is
-  // what stops every pre-init crash being dated to the moment OTel started and
-  // collapsing their relative order; asserting the value itself would be a
-  // real-clock timing assertion, so this asserts the plumbing exists.
   assert.equal(stamps.length, 1);
   assert.equal(typeof stamps[0], "number");
 });
@@ -321,30 +287,19 @@ test("a pre-init crash reaches the transport with the pre_init origin once boot 
   const crash = new Error("boot failed, notified alice.smith@example.com");
   crash.stack =
     "Error: boot failed at readConfig (/Users/alice.smith/Closedloop.app/out/main/startup.js:12:9)";
-  // A bridge instance of its own rather than the module singleton `index.ts`
-  // holds. Closing the pre-init window is deliberately ONE-WAY, so driving the
-  // singleton made this case pass at most once per process: an ATR retry or an
-  // EFD re-run found the window already shut, and the crash fell through to an
-  // unbound runtime and was dropped. Same wiring, same assertions, no
-  // dependence on module state surviving in a known position.
   const bridge = createProcessExceptionTelemetryBridge();
 
   try {
-    // The production wiring, hop for hop: index.ts's bootstrap handler emits
-    // into the bridge (ISS-6330) ...
     handleBootstrapUncaughtException(
       crash,
       createBootstrapDeps(bridge, { exit: () => undefined })
     );
-    // ... desktop-services binds the runtime it has just constructed, which is
-    // NOT started yet ...
     bridge.bindRuntime(runtime);
     assert.deepEqual(
       runtime.getBufferedRecords(),
       [],
       "an unstarted runtime must not have taken the record"
     );
-    // ... and app.ts boot() starts it, which is where the queue drains.
     await startDesktopOtelRuntimeForBoot({
       runtime,
       logWarning: () => undefined,
@@ -362,16 +317,12 @@ test("a pre-init crash reaches the transport with the pre_init origin once boot 
         item.signal === DesktopOtelSignal.Trace && item.name === "exception"
     );
 
-  // Survives AppTelemetrySchema unstripped: the origin the producer has never
-  // been able to emit until now is already a member of that closed enum.
   assert.equal(
     record?.attributes?.[TelemetryAttribute.AppExceptionOrigin],
     AppExceptionOrigin.PreInit
   );
   assert.equal(record?.status?.code, SpanStatusCode.Error);
   assert.equal(record?.attributes?.[TelemetryAttribute.ExceptionType], "Error");
-  // Scrubbed at capture, so the record that crossed the wire carries neither
-  // the address nor the install path, and still carries the diagnosis.
   assert.equal(
     record?.attributes?.[TelemetryAttribute.ExceptionMessage],
     "boot failed, notified [redacted-email]"
@@ -389,7 +340,6 @@ test("a sanitized exception is dated by its capture time, not by the emit clock"
     getAppInstallationId: () => "install_0123456789abcdef",
   });
   await runtime.start();
-  // A fixed past instant, so this asserts value plumbing rather than a clock.
   const capturedAtUnixMs = 1_700_000_000_000;
 
   runtime.emitSanitizedAppExceptionEvent(
@@ -420,10 +370,6 @@ test("an exception origin the contract does not know drops the whole record", as
     getAppInstallationId: () => "install_0123456789abcdef",
   });
   await runtime.start();
-  // The failure mode that makes mirroring mandatory: AppTelemetrySchema's origin
-  // enum is closed, so a producer-only value fails the parse and the WHOLE span
-  // is dropped, silently, rather than the one attribute. `pre_init` needed no
-  // mirror because it was already a member; a NEW origin would.
   const producerOnlyOrigin: string = "pre_init_v2";
 
   runtime.emitSanitizedAppExceptionEvent({
@@ -450,10 +396,6 @@ test("the registration index.ts performs is what routes a crash to the bridge", 
     createBootstrapDeps(bridge, { exit: (code) => exitCodes.push(code) })
   );
 
-  // Driving the callback the REGISTRATION installed, rather than rebuilding an
-  // equivalent one here, is the whole point: a test that recreates the callback
-  // stays green when this handoff is deleted or miswired, and real bootstrap
-  // crashes go back to dialog-and-exit with no telemetry.
   target.emit("uncaughtException", new Error("module evaluation failed"));
 
   assert.deepEqual(exitCodes, [1], "the registered handler must still exit");
@@ -480,9 +422,6 @@ test("dispose detaches exactly the listeners that were registered", () => {
   );
   registration.dispose();
 
-  // Removing by a different function reference — or naming a different event
-  // than the registration did — leaks the bootstrap handler past startup, where
-  // it would keep shadowing the full-featured pair startup.ts installs.
   assert.deepEqual(target.listenerCounts(), {
     uncaughtException: 0,
     unhandledRejection: 0,
@@ -501,10 +440,6 @@ type RecordingEventTarget = BootstrapProcessEventTarget & {
   listenerCounts: () => Record<string, number>;
 };
 
-/**
- * A stand-in for `process` that records what was registered, so a test can
- * invoke the real registered callback instead of a hand-built copy.
- */
 function createRecordingEventTarget(): RecordingEventTarget {
   const listeners = new Map<string, ((value: unknown) => void)[]>();
   return {
@@ -540,7 +475,6 @@ function createBootstrapDeps(
   overrides: Partial<BootstrapErrorHandlerDeps> = {}
 ): BootstrapErrorHandlerDeps {
   return {
-    // The exact wiring index.ts installs.
     emitException: (error) => bridge.emitPreInitException(error),
     showDialog: () => undefined,
     exit: () => undefined,
@@ -548,10 +482,6 @@ function createBootstrapDeps(
   };
 }
 
-/**
- * Drains a bridge into a throwaway runtime and returns the messages it held, so
- * a test can observe the queue without a second public accessor.
- */
 function drainQueue(
   bridge: ProcessExceptionTelemetryBridge
 ): (string | undefined)[] {

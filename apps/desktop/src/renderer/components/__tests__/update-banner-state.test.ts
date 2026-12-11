@@ -12,10 +12,6 @@ import {
   updateBannerMessage,
 } from "../update-banner-state";
 
-// FEA-1497: behavior guards for the React UpdateBanner's decision logic.
-// PR #264 replaced the old inline-JS update banner; the renderer no longer
-// renders raw HTML, so we unit-test the pure visibility/apply reducers that
-// drive the component instead of string-matching index.html.
 describe("update banner state (desktop:update-status / desktop:update-available)", () => {
   it("initial idle state hides the banner and disables apply", () => {
     expect(isUpdateBannerVisible(INITIAL_UPDATE_BANNER_STATE)).toBe(false);
@@ -473,6 +469,25 @@ describe("updateBannerMessage", () => {
         readyToInstall: false,
       })
     ).toBe("Update failed. It will retry automatically.");
+  });
+
+  it.each([
+    "net::ERR_INTERNET_DISCONNECTED",
+    "net::ERR_NAME_NOT_RESOLVED",
+    "net::ERR_NETWORK_CHANGED",
+    "net::ERR_CONNECTION_RESET",
+    "net::ERR_SOCKET_NOT_CONNECTED",
+    "getaddrinfo ENOTFOUND github.com",
+  ])("shows the generic retry sentence, not the raw code, for %s", (error) => {
+    const errorState: UpdateBannerState = {
+      status: "error",
+      updateAvailable: false,
+      readyToInstall: false,
+      error,
+    };
+    expect(updateBannerMessage(errorState)).toBe(
+      updateBannerMessage({ ...errorState, error: undefined })
+    );
   });
 
   it("falls through to the empty-string default for idle/not-available", () => {

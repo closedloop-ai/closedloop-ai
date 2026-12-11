@@ -28,9 +28,20 @@ vi.mock("@/app/organizations/service", () => ({
   },
 }));
 
+vi.mock(
+  "@/app/doc-sync/internal/revoke-queue",
+  () => import("@/__tests__/support/doc-sync/revoke-queue.test-mocks")
+);
+
+vi.mock("@/app/doc-sync/internal/revoke-drain", () => ({
+  drainRevokeRequests: vi.fn(async () => undefined),
+}));
+
 vi.mock("@/app/users/service", () => ({
   usersService: {
-    deactivateAllByClerkId: vi.fn(async () => [{ id: "user-db-id" }]),
+    deactivateAllByClerkId: vi.fn(async () => [
+      { id: "user-db-id", organizationId: "org-db-id" },
+    ]),
     deactivateByClerkIdAndOrg: vi.fn(async () => ({ id: "user-db-id" })),
   },
 }));
@@ -81,20 +92,6 @@ function buildDeletedPayload(id: string, object: string): DeletedObjectJSON {
   return { object, id, deleted: true };
 }
 
-/**
- * ISS-7132 review (whitlockk): these four handlers answered 204 with a BODY, which
- * is a TypeError under undici — the `Response` this route's Node runtime
- * provides. `POST` awaits every handler, so that throw became a 500 AFTER the
- * write had landed and Svix redelivered a payload already applied.
- *
- * Pinned in the unit tier rather than beside the ordering-guard cases in
- * `__tests__/integration/clerk-mirror-replay-guard.integration.test.ts`: the
- * fix is one `null` per handler with no database in it, and the DB-gated suite
- * self-skips wherever `DATABASE_URL` is unset — including a Stryker run against
- * the unit config, where the revert has to be caught rather than skipped. The
- * two handlers the guard itself touches keep their status assertions there,
- * where the stored row is asserted in the same case.
- */
 describe("Clerk webhook 204 responses", () => {
   it("answers organizationMembership.updated body-less", () => {
     const response = handleOrganizationMembershipUpdated(

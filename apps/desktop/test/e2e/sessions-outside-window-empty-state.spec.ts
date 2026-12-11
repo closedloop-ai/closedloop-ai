@@ -1,18 +1,3 @@
-/**
- * ISS-11913: a machine whose sessions all predate the default 7d window.
- *
- * The onboarding run behind this ticket had 36 analyzed sessions, all older
- * than seven days, and Sessions opened on the default 7d range saying "No
- * sessions yet". This seeds one finished session from 20 days ago — inside the
- * 90-day retention sweep, outside the default window — straight into the store
- * (the `sessions-list-dbseed` recipe: launch to migrate, seed while the app is
- * down, relaunch), and drives the empty state a reader actually meets.
- *
- * Prerequisites:
- *   - The app must be built first: `pnpm -C apps/desktop build`
- *   - Run via: npx playwright test --config apps/desktop/playwright.config.ts
- */
-
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -29,10 +14,6 @@ const OLDER_SESSION_NAME = "Older than the default window";
 const DATE_RANGE_EMPTY_COPY =
   "No sessions were active in the selected date range.";
 
-// Mirror of `MY_TASKS_RECENCY_SHOW_ALL_LABEL`
-// (`@repo/app/my-tasks/lib/my-tasks-recency-window`): renderer modules resolve
-// only through the renderer's vite alias, not this spec's Node runtime (see the
-// note atop `sessions-list-dbseed.spec.ts`).
 const SHOW_ALL_TIME = "Show all time";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -45,8 +26,6 @@ test.describe("Sessions outside the default window (ISS-11913)", () => {
     const claudeHome = fs.mkdtempSync(
       path.join(os.tmpdir(), "desktop-sessions-outside-window-claude-")
     );
-    // Isolated like CLAUDE_HOME, so the boot collectors ingest nothing and the
-    // seeded row is the whole corpus.
     const codexHome = fs.mkdtempSync(
       path.join(os.tmpdir(), "desktop-sessions-outside-window-codex-")
     );

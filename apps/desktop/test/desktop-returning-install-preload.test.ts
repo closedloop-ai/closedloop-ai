@@ -13,7 +13,6 @@ const framePreloadUrl = new URL(
   import.meta.url
 );
 
-/** Execute the shipped CommonJS adapter, rather than scan its source shape. */
 function executePreload(file: URL, context: Record<string, unknown>): void {
   new Script(fs.readFileSync(file, "utf8"), {
     filename: file.pathname,
@@ -60,7 +59,6 @@ function createMainFixture() {
   ) => {
     const replies: unknown[] = [];
     const event = { sender, senderFrame };
-    // Electron sends the first assignment immediately; it is not a mutable field.
     Object.defineProperty(event, "returnValue", {
       set: (value: unknown) => {
         replies.push(value);

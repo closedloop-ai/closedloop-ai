@@ -1,12 +1,14 @@
+import { githubNativeProjectFieldService } from "@/app/integrations/github/issue-sync/project-field-mutation-service";
+import { scheduleGitHubIssueSync } from "@/app/integrations/github/issue-sync/schedule";
 import "server-only";
 
 import {
   POSTGRES_INT4_MAX,
   POSTGRES_INT4_MIN,
 } from "@closedloop-ai/loops-api/column-limits";
-import type {
+import {
   CustomFieldEntityType,
-  CustomFieldSettingWithOptions,
+  type CustomFieldSettingWithOptions,
 } from "@repo/api/src/types/custom-field";
 import { z } from "zod";
 import { requireOrgAdmin } from "@/lib/auth/org-admin";
@@ -27,9 +29,6 @@ const attachCustomFieldSettingValidator = z.object({
   customFieldId: z.uuid(),
   isImportant: z.boolean().optional(),
   isRequired: z.boolean().optional(),
-  // `CustomFieldSetting.sortOrder` is a Prisma `Int`, bounded at that column's
-  // range at both ends — a floor of `0` would refuse a negative this endpoint
-  // stores today.
   sortOrder: z
     .number()
     .int()
@@ -49,10 +48,6 @@ const attachCustomFieldSettingValidator = z.object({
 export function makeCustomFieldSettingsHandlers(
   entityType: CustomFieldEntityType
 ) {
-  /**
-   * POST /{entity}/:id/custom-field-settings
-   * Attach a custom field to the entity (admin-only).
-   */
   const POST = withAuth<CustomFieldSettingWithOptions>(
     async ({ user, clerkOrgId, clerkUserId }, request, params) => {
       const denial = await requireOrgAdmin(clerkOrgId, clerkUserId);
@@ -61,9 +56,6 @@ export function makeCustomFieldSettingsHandlers(
       }
 
       const { id } = await params;
-      // The path segment is untrusted and the entity's id column is `@db.Uuid`,
-      // so a malformed one is a driver-level P2023 that the catch below would
-      // have reported as a 500 — a caller's typo dressed up as a server fault.
       if (!isUuid(id)) {
         return notFoundResponse(entityType);
       }
@@ -87,8 +79,21 @@ export function makeCustomFieldSettingsHandlers(
             isImportant: body.isImportant,
             isRequired: body.isRequired,
             sortOrder: body.sortOrder,
-          }
+          },
+          ...(entityType === CustomFieldEntityType.Project
+            ? [
+                async () => {
+                  await githubNativeProjectFieldService.enqueueAttach(
+                    user.organizationId,
+                    user.id,
+                    body.customFieldId,
+                    id
+                  );
+                },
+              ]
+            : [])
         );
+        scheduleGitHubIssueSync(user.organizationId);
         return successResponse(setting);
       } catch (error) {
         if (error instanceof EntityNotFoundError) {
@@ -102,10 +107,6 @@ export function makeCustomFieldSettingsHandlers(
     }
   );
 
-  /**
-   * GET /{entity}/:id/custom-field-settings
-   * List all custom field settings for the entity (any authenticated user).
-   */
   const GET = withAnyAuth<CustomFieldSettingWithOptions[]>(
     async ({ user }, _request, params) => {
       const { id } = await params;
@@ -126,14 +127,6 @@ export function makeCustomFieldSettingsHandlers(
     }
   );
 
-  /**
-   * DELETE /{entity}/:id/custom-field-settings/:settingId
-   * Detach a custom field from the entity (admin-only).
-   *
-   * Note: Despite the route param being named `:settingId`, it is actually the
-   * custom field ID (customFieldId) used to identify which field to detach.
-   * This matches the route shape but the value is a customFieldId, not a setting record ID.
-   */
   const DELETE = withAuth<{ deleted: true }>(
     async ({ user, clerkOrgId, clerkUserId }, _request, params) => {
       const denial = await requireOrgAdmin(clerkOrgId, clerkUserId);
@@ -141,13 +134,7 @@ export function makeCustomFieldSettingsHandlers(
         return denial;
       }
 
-      // settingId is actually the customFieldId (see JSDoc above)
       const { id, settingId } = await params;
-      // Both segments key `@db.Uuid` columns, so both need the guard — a valid
-      // entity id does not make a malformed customFieldId safe. They get
-      // DIFFERENT labels: `settingId` is a customFieldId (see the JSDoc above),
-      // so naming the entity for it would report the wrong missing thing. The
-      // field label matches the POST handler's `FieldNotFoundError` arm.
       if (!isUuid(id)) {
         return notFoundResponse(entityType);
       }
@@ -160,8 +147,21 @@ export function makeCustomFieldSettingsHandlers(
           settingId,
           entityType,
           id,
-          user.organizationId
+          user.organizationId,
+          ...(entityType === CustomFieldEntityType.Project
+            ? [
+                async () => {
+                  await githubNativeProjectFieldService.enqueueDetach(
+                    user.organizationId,
+                    user.id,
+                    settingId,
+                    id
+                  );
+                },
+              ]
+            : [])
         );
+        scheduleGitHubIssueSync(user.organizationId);
         return deleteResponse();
       } catch (error) {
         if (error instanceof EntityNotFoundError) {

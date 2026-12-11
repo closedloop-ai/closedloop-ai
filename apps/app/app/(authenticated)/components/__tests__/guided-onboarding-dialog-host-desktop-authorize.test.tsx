@@ -9,13 +9,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { WebFeatureFlagProvider } from "@/__tests__/helpers/web-feature-flag-provider";
 import { WebGuidedOnboardingDialogHost } from "../guided-onboarding-dialog-host";
 
-/**
- * ISS-11910 / ISS-11912. The web guided-onboarding takeover is mounted from the
- * sidebar on EVERY authenticated page, so a desktop sign-up ran the whole web
- * wizard over the desktop authorize/consent card and delayed the hand-back by
- * minutes — and the web attempt it posted is what left the desktop adopting a
- * web position instead of running its own sync-policy step.
- */
 const mocks = vi.hoisted(() => ({
   githubStatusEnabled: null as boolean | null,
   guidedHostMounted: false,
@@ -137,12 +130,6 @@ describe("WebGuidedOnboardingDialogHost on the desktop authorize page", () => {
     expect(mocks.githubStatusEnabled).toBe(false);
   });
 
-  /**
-   * The membership and invitation lists feed only the Choose organization step,
-   * which cannot render on a route this host returns `null` for. Asserted on
-   * the REQUEST rather than on the lists, because the hook is called either way
-   * — what must not happen is asking Clerk for two pages nobody reads.
-   */
   it("does not request the organization lists it cannot render", () => {
     mocks.pathname = `/acme${DESKTOP_AUTHORIZE_PATHNAME}`;
 
@@ -154,11 +141,6 @@ describe("WebGuidedOnboardingDialogHost on the desktop authorize page", () => {
     }
   });
 
-  /**
-   * The counterfactual. Suppressing on EVERY path would also pass the three
-   * cases above, and would silently delete the web wizard; this is the case
-   * that fails if the predicate is widened.
-   */
   it("still renders the takeover on an ordinary authenticated page", () => {
     mocks.pathname = "/acme/dashboard";
 
@@ -166,9 +148,6 @@ describe("WebGuidedOnboardingDialogHost on the desktop authorize page", () => {
 
     expect(view.queryByTestId("guided-takeover")).not.toBeNull();
     expect(mocks.githubStatusEnabled).toBe(true);
-    // The other half of the suppression above: off the consent page the lists
-    // ARE requested, so widening the predicate to every route fails here
-    // instead of quietly deleting the Choose organization step's inputs.
     expect(mocks.organizationListRequest).toHaveBeenCalledWith({
       userInvitations: true,
       userMemberships: true,

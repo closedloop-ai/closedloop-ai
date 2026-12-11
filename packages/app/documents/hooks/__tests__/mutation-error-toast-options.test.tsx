@@ -26,12 +26,6 @@ const LINK_INPUT = {
   linkType: LinkType.Produces,
 };
 
-/**
- * ISS-11741 gave these hooks an opt-in for the one surface that owns its
- * failure message. Every other caller passes nothing and must keep the shared
- * client's generic toast, so each hook is driven through the PRODUCTION
- * `makeQueryClient()`, whose default `mutations.onError` is live.
- */
 beforeEach(() => {
   vi.clearAllMocks();
 });

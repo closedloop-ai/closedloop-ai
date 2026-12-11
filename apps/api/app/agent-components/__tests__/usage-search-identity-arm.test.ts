@@ -1,22 +1,3 @@
-/**
- * ISS-6756 (whitlockk) — `usageSearchWhere`'s READMISSION arm is an identity
- * equality, so it must ask for the persisted fold rather than for Prisma's
- * `mode: "insensitive"`.
- *
- * That arm exists because a component found by its display `name` has no `name`
- * column on the usage table, so its rows are readmitted by `(kind, key)`.
- * Prisma compiles `{ equals: k, mode: "insensitive" }` to `component_key ILIKE
- * $n` and binds `k` as the PATTERN, unescaped — so readmitting
- * `mcp__closedloop__ping` also readmitted `mcpXXclosedloopYYping`, and the
- * orphan fold seeded a synthetic bucket for a DIFFERENT component into a
- * `?search=` response. The list applies no post-fold `search` filter, so nothing
- * downstream would have caught it.
- *
- * The substring arm is deliberately still on the raw column: it is a genuine
- * `contains` over whatever the user typed, and there is no folded value to
- * compare a fragment against.
- */
-
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -54,14 +35,11 @@ describe("usageSearchWhere identity arm (ISS-6756)", () => {
       { componentKey: { contains: "ping", mode: "insensitive" } },
       { componentKind: KIND, componentKeyNormalized: "mcp__closedloop__ping" },
     ]);
-    // The substring arm keeps its `mode`; the identity arm must not have one.
     expect(JSON.stringify(where.OR?.[1])).not.toContain("insensitive");
   });
 
   it("does not readmit a different component whose key differs only where the `_`s are", () => {
     const or = usageSearchWhere({
-      // A search that the decoy's key does NOT contain, so the substring arm
-      // cannot admit it and the identity arm is the only way in.
       search: "closedloop__ping",
       nameMatchedIdentities: [{ kind: KIND, key: MCP_KEY }],
     }).OR as UsageSearchOr;

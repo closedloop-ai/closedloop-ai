@@ -1,29 +1,3 @@
-/**
- * Unit tests for attachmentRowReconcileService — the DB-row side of the
- * attachment reconcile pair. This sweep DELETES rows, so the tests drive the
- * safety properties directly rather than asserting call shapes:
- *
- * The `fileAttachment` double holds synthetic rows and genuinely evaluates the
- * `createdAt < cutoff` predicate, the reconcile-ledger predicates, the ordering,
- * the page size, and the `deleteMany` filter, so "a just-created row is
- * protected" is proven by that row surviving a real run — not by inspecting the
- * arguments Prisma was called with. It also models Prisma cursor pagination
- * faithfully (a cursor row deleted before it is used yields an empty page), so a
- * sweep that paged by cursor over rows it deletes cannot pass the page-boundary
- * test below.
- *
- * Covered:
- *   - a systemic bucket failure aborts the run instead of classifying rows
- *   - absence must be observed by TWO runs before a row can be deleted
- *   - an upload that lands between the two observations clears the mark
- *   - the upload-window cutoff protects a just-created row (never even checked)
- *   - an ambiguous S3 failure marks nothing and deletes nothing
- *   - the sweep reaches rows behind the first page, across runs and within one
- *   - a truncated survey says so; a complete one says that too
- *   - the per-run deletion cap holds, and a nonsense cap is clamped
- *   - dry-run (the default) reports the blast radius and deletes nothing
- *   - a missing bucket short-circuits to a successful no-op
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@repo/aws", () => ({
@@ -130,8 +104,6 @@ const findMany = vi.fn((args: FindManyArgs) => {
     .sort(compareBy(args.orderBy));
 
   if (args.cursor) {
-    // Prisma resolves the cursor against a row that must still exist; a cursor
-    // row deleted before this read yields an empty page.
     const index = matched.findIndex((row) => row.id === args.cursor?.id);
     matched = index === -1 ? [] : matched.slice(index + (args.skip ?? 0));
   }
@@ -181,9 +153,7 @@ import { keys as awsKeys } from "@repo/aws/keys";
 import { attachmentRowReconcileService } from "../attachment-row-reconcile-service";
 
 const NOW = new Date("2026-08-10T12:00:00.000Z");
-/** Comfortably older than NOW − 900s, so these rows are past the upload window. */
 const OLD = new Date("2026-08-01T00:00:00.000Z");
-/** Inside the 900s presigned-upload window — an upload may still be in flight. */
 const JUST_CREATED = new Date(NOW.getTime() - 60_000);
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -199,13 +169,11 @@ function row(id: string, createdAt: Date): StoredRow {
     key: `attachments/org/doc/${id}`,
     bucket: "test-bucket",
     createdAt,
-    // Mirrors the column default: a row starts unexamined by the sweep.
     reconciledAt: createdAt,
     reconcileAbsent: false,
   };
 }
 
-/** Routes each key to "present", "absent" (404), or a thrown S3 failure. */
 function headResolvesBy(
   states: Record<string, "present" | "absent" | "error">
 ) {
@@ -218,7 +186,6 @@ function headResolvesBy(
   });
 }
 
-/** Every seeded row's object is absent. */
 function headResolvesAllAbsent() {
   vi.mocked(headAttachmentObject).mockResolvedValue(null);
 }
@@ -227,7 +194,6 @@ function remainingIds(): string[] {
   return storedRows.map((r) => r.id).sort();
 }
 
-/** Advances the clock a full day — the sweep runs nightly. */
 function advanceOneDay(): void {
   vi.setSystemTime(new Date(Date.now() + ONE_DAY_MS));
 }
@@ -249,9 +215,6 @@ afterEach(() => {
 
 describe("attachmentRowReconcileService bucket probe", () => {
   it("aborts the run without classifying any row when the bucket is inaccessible", async () => {
-    // The catastrophic case: a deleted or misconfigured bucket answers every
-    // HeadObject with a 404 that looks exactly like a missing key, so without
-    // this probe an armed run would classify the whole table as orphaned.
     seedRows(row("orphan", OLD), row("healthy", OLD));
     headResolvesAllAbsent();
     vi.mocked(headAttachmentsBucket).mockRejectedValue(
@@ -288,8 +251,6 @@ describe("attachmentRowReconcileService bucket probe", () => {
 
 describe("attachmentRowReconcileService two-observation boundary", () => {
   it("marks a first-observed absent row and deletes nothing on that run", async () => {
-    // A presigned PUT's expiry gates when the transfer may start, not how long
-    // it may run, so one 404 is not proof the upload was abandoned.
     seedRows(row("orphan", OLD));
     headResolvesAllAbsent();
 
@@ -325,8 +286,6 @@ describe("attachmentRowReconcileService two-observation boundary", () => {
   });
 
   it("clears the mark instead of deleting when the upload lands between the two observations", async () => {
-    // The exact race the boundary exists for: still transferring during the
-    // first HeadObject, complete by the second.
     seedRows(row("slow-upload", OLD));
     headResolvesBy({ "attachments/org/doc/slow-upload": "absent" });
 
@@ -345,8 +304,6 @@ describe("attachmentRowReconcileService two-observation boundary", () => {
   });
 
   it("does not confirm a mark younger than the confirmation gap", async () => {
-    // Same two runs as the deleting case above, only closer together: a second
-    // run minutes after the first is not an independent observation.
     seedRows(row("orphan", OLD));
     headResolvesAllAbsent();
 
@@ -365,7 +322,6 @@ describe("attachmentRowReconcileService two-observation boundary", () => {
 describe("attachmentRowReconcileService candidate selection", () => {
   it("never considers a row created inside the upload window", async () => {
     seedRows(row("fresh", JUST_CREATED));
-    // Would be marked if it were ever checked — it must not be checked at all.
     headResolvesAllAbsent();
 
     const result = await attachmentRowReconcileService.runRowReconcileSweep({
@@ -379,9 +335,6 @@ describe("attachmentRowReconcileService candidate selection", () => {
   });
 
   it("sweeps that same row once the clock passes its upload window", async () => {
-    // Counterfactual for the test above: identical row, identical (absent) S3
-    // state — only the clock moves. Proves the cutoff is what protects a fresh
-    // row, rather than the row being spared for some unrelated reason.
     seedRows(row("fresh", JUST_CREATED));
     headResolvesAllAbsent();
     advanceOneDay();
@@ -400,8 +353,6 @@ describe("attachmentRowReconcileService candidate selection", () => {
   });
 
   it("marks nothing when the S3 check fails ambiguously", async () => {
-    // Same row and same run as the marking case above; only the S3 outcome
-    // differs — a transient failure instead of an authoritative 404.
     seedRows(row("orphan", OLD));
     headResolvesBy({ "attachments/org/doc/orphan": "error" });
 
@@ -432,8 +383,6 @@ describe("attachmentRowReconcileService candidate selection", () => {
     expect(second.orphansDeleted).toBe(0);
     expect(remainingIds()).toEqual(["orphan"]);
 
-    // Still marked and still stale, so the next run re-checks it rather than
-    // having to rediscover it.
     headResolvesAllAbsent();
     advanceOneDay();
     const third = await attachmentRowReconcileService.runRowReconcileSweep({
@@ -447,9 +396,6 @@ describe("attachmentRowReconcileService candidate selection", () => {
 
 describe("attachmentRowReconcileService coverage", () => {
   it("marks every orphan across a page boundary, then deletes them all", async () => {
-    // 250 rows is more than one 200-row page. A sweep that paged by Prisma
-    // cursor over rows it deletes loses the cursor with the page's last row and
-    // stops at 200 — the double models that faithfully, so this fails.
     const ids = Array.from({ length: 250 }, (_, index) =>
       String(index).padStart(3, "0")
     );
@@ -464,8 +410,6 @@ describe("attachmentRowReconcileService coverage", () => {
       apply: true,
     });
 
-    // The page boundary itself: all 250 were examined in one run, well inside
-    // the 2000-row budget. A cursor lost with page 1's last row stops at 200.
     expect(first.scanned).toBe(250);
     expect(first.newlyAbsent).toBe(250);
     expect(second.orphansConfirmed).toBe(250);
@@ -474,9 +418,6 @@ describe("attachmentRowReconcileService coverage", () => {
   });
 
   it("reaches rows behind the scanned prefix on later runs", async () => {
-    // Two healthy rows sort ahead of the orphan and fill the whole per-run scan
-    // budget. A sweep that restarts from the same end every run never reaches
-    // the orphan at all.
     seedRows(
       row("a-healthy", OLD),
       row("b-healthy", OLD),

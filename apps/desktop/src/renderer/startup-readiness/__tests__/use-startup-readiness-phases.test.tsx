@@ -1,20 +1,3 @@
-/**
- * ISS-10903: the phase/reveal machinery inside `useStartupReadiness`, which the
- * sibling `use-startup-readiness.test.tsx` does not reach — that file drives
- * what the bar renders, this one drives the timers and gates around it.
- *
- * The REVEAL delay is a timing contract rather than a projection: a startup
- * that is already finished must never flash the banner, so reaching Ready before
- * the reveal delay elapses ends the banner outright rather than showing it and
- * immediately hiding it. What the bar does once parsing completes (ISS-11668) is
- * `use-startup-readiness-sync.test.tsx`.
- *
- * The sub-hooks are mocked through a mutable `inputs` bag. React does not
- * re-render because a module variable changed, so every case that moves an
- * input calls `rerender()` — advancing timers alone would silently assert
- * against the PREVIOUS inputs and pass for the wrong reason.
- */
-
 import { OnboardingAnalysisBanner } from "@repo/app/onboarding/components/onboarding-analysis-banner";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render, screen } from "@testing-library/react";
@@ -37,7 +20,6 @@ import {
 const REVEAL_DELAY_MS = 350;
 const MAINTENANCE_BRIDGE_MS = 2500;
 const PROTOTYPE_LABEL = "Analyzing session records";
-/** `MEASURED_ANALYSIS`: the prototype fixture's 261 of 270 sessions. */
 const MEASURED_COUNTER = "261 / 270";
 
 const inputs = vi.hoisted(() => ({
@@ -90,8 +72,6 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   client.clear();
-  // Unconditional: a case that throws mid-way must not leave a frozen clock
-  // behind for the next one.
   vi.useRealTimers();
 });
 
@@ -107,14 +87,6 @@ describe("useStartupReadiness — the reveal delay", () => {
   });
 
   it("never flashes the banner for a startup that is already finished", async () => {
-    // Ready before anything was revealed: the banner is skipped outright.
-    // With this ingest/maintenance combination, readiness only settles once
-    // the maintenance bridge elapses, so that is when the short-circuit fires
-    // and — without it — when the reveal timer would instead start. Sampling
-    // only after the whole window has elapsed would still read null even if
-    // the short-circuit were deleted, because the flashed banner would have
-    // already retired by then; sampling inside the window is what actually
-    // pins the short-circuit's effect.
     inputs.ingest = complete();
     inputs.maintenance = { active: false };
     const view = mount();
@@ -122,18 +94,13 @@ describe("useStartupReadiness — the reveal delay", () => {
     await view.advance(MAINTENANCE_BRIDGE_MS - 50);
     expect(screen.queryByRole("progressbar")).toBeNull();
 
-    // The bridge has now elapsed and readiness has settled to Ready.
     await view.advance(100);
     expect(screen.queryByRole("progressbar")).toBeNull();
 
-    // Squarely inside the window a deleted short-circuit would reveal the
-    // banner in (after the would-be reveal delay).
     await view.advance(REVEAL_DELAY_MS);
     expect(screen.queryByRole("progressbar")).toBeNull();
   });
 
-  // ISS-11668 ruling 16 (operator, 2026-10-02): the first frame shows "X / Y",
-  // so parsing waits until Session discovery has measured Y.
   it("holds the parsing bar until Session discovery has measured the sessions found", async () => {
     inputs.analysis = UNMEASURED_ANALYSIS;
     const view = mount();
@@ -165,8 +132,6 @@ describe("useStartupReadiness — the reveal delay", () => {
     expect(screen.getByText(MEASURED_COUNTER)).toBeTruthy();
   });
 
-  // Operator ruling, 2026-10-02: where discovery counts nothing (Cursor or
-  // Copilot only), the bar shows without a counter rather than not at all.
   it("shows the bar without a counter where discovery counts no sessions", async () => {
     inputs.analysis = UNCOUNTED_ANALYSIS;
     const view = mount();
@@ -184,10 +149,6 @@ describe("useStartupReadiness — the reveal delay", () => {
     await view.advance(REVEAL_DELAY_MS + 50);
 
     expect(screen.getByText(PROTOTYPE_LABEL)).toBeTruthy();
-    // ISS-10940: the bar carries no control in this phase either. Queried by
-    // ROLE ALONE rather than by a name: the pause label is deleted copy, and an
-    // absence assertion that names it would pass against any locator that has
-    // stopped matching anything.
     expect(screen.queryAllByRole("button")).toHaveLength(0);
   });
 });
@@ -199,7 +160,6 @@ describe("useStartupReadiness — saved-session readiness", () => {
 
     await view.advance(REVEAL_DELAY_MS + 50);
 
-    // An errored read is not a finished startup; the banner must not retire.
     expect(screen.getByRole("progressbar")).toBeTruthy();
   });
 
@@ -252,11 +212,6 @@ function Fixture() {
   );
 }
 
-/**
- * Mount the banner over the hook. `rerender` is required after moving anything
- * in `inputs`: the mocked sub-hooks read that bag at render time, and React has
- * no reason to re-render just because a module variable changed.
- */
 function mount() {
   const utils = render(<Fixture />);
   return {

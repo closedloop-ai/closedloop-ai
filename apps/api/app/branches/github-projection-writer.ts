@@ -26,14 +26,7 @@ import { acquirePullRequestProviderIdentityLockInTransaction } from "./pull-requ
 
 export type BranchPullRequestProjectionInput = {
   organizationId: string;
-  // Nullable: repo-less desktop rows (PRD-510 D2, and the PLN-1535 tier-2
-  // reconciler) genuinely carry no installation-repo surrogate id. App-repo
-  // producers pass a real id; the update path never rewrites it. The create path
-  // (upsertPullRequestDetailForBranch) requires a non-null id and throws on null,
-  // so repo-less rows only ever reach the writer via update-by-id — a create
-  // never actually persists null even though the column permits it.
   repositoryId: string | null;
-  /** Normalized provider-independent repository coordinate used for locking. */
   repositoryFullName: string;
   githubId: string;
   number: number;
@@ -50,31 +43,16 @@ export type BranchPullRequestProjectionInput = {
   changedFiles?: number | null;
   checksStatus?: Prisma.BranchDetailUpdateInput["checksStatus"];
   reviewDecision?: Prisma.PullRequestDetailUncheckedCreateWithoutBranchArtifactInput["reviewDecision"];
-  // FEA-3552: GitHub PR createdAt — the true "PR opened" instant for the rail's
-  // opened dot. Optional: omitted (undefined) leaves the persisted value untouched
-  // on update so a later provenance-poorer projection can't clobber a known value.
   githubCreatedAt?: Date | null;
-  // PLN-1535 M1: GitHub PR updated_at — the reconciler's watermark. Optional and
-  // omission-preserving on update, like githubCreatedAt, so a provenance-poorer
-  // projection can't null out a known value.
   githubUpdatedAt?: Date | null;
   closedAt?: Date | null;
   mergedAt?: Date | null;
   mergeCommitSha?: string | null;
-  // The exact PR-head oid paired with `headBranch` at the provider-authority
-  // compare-and-set boundary. This remains optional for version-skewed callers;
-  // detail payload builders deliberately do not persist either member directly.
   headRefOid?: string | null;
-  // PLN-1535 M3: the PR author's GitHub login. Optional & omission-preserving on
-  // update (undefined preserves the stored value; the webhook passes a concrete
-  // login). Lets the Postgres-served PR list render the real author.
   authorLogin?: string | null;
-  /** Stable provider author ID and kind; undefined preserves, null clears. */
   authorProviderUserId?: string | null;
   authorActorType?: GitHubActorType | null;
-  /** Provider-confirmed observation time to stamp on successful writes only. */
   verifiedAt?: Date;
-  /** Optional provider-authoritative head repository snapshot. */
   headRepositoryObservation?: PullRequestHeadRepositoryObservation;
   fetchProvenance?: GitHubFetchProvenance;
 };
@@ -94,19 +72,11 @@ export const BranchProjectionMode = {
 export type BranchProjectionMode =
   (typeof BranchProjectionMode)[keyof typeof BranchProjectionMode];
 
-/**
- * Builds the PR detail create shape used by branch artifact creation and
- * historical projection backfill. Optional provider-only fields stay omitted
- * unless the caller has durable evidence for the value.
- */
 export function buildPullRequestDetailCreate(
   input: BranchPullRequestProjectionInput
 ): Prisma.PullRequestDetailUncheckedCreateWithoutBranchArtifactInput {
   const create: Prisma.PullRequestDetailUncheckedCreateWithoutBranchArtifactInput =
     {
-      // FEA-2732: organizationId is the write-once org SSOT copy (NOT NULL). App
-      // webhook rows carry the repo, but every PR row must still stamp the org so
-      // it shares one identity space with repo-less desktop rows.
       organizationId: input.organizationId,
       repositoryId: input.repositoryId,
       githubId: input.githubId,
@@ -118,8 +88,6 @@ export function buildPullRequestDetailCreate(
       isDraft: input.isDraft,
       ...pullRequestLocData(input),
       isCurrent: true,
-      // FEA-3552: persist the GitHub PR createdAt on create (null when the
-      // producer had no created_at, e.g. a partial refresh payload).
       githubCreatedAt: input.githubCreatedAt ?? null,
       githubUpdatedAt: input.githubUpdatedAt ?? null,
       closedAt: input.closedAt ?? null,
@@ -139,15 +107,6 @@ export function buildPullRequestDetailCreate(
   return create;
 }
 
-/**
- * The subset of {@link BranchPullRequestProjectionInput} that feeds
- * PullRequestDetail COLUMNS. ISS-8155 split it out so the webhook's detail-only
- * lane (`pullRequestToDetailUpdate`) maps those columns through this builder
- * instead of a parallel literal that could drift field by field. Derived by
- * `Omit` so a field added to the projection input cannot go missing here.
- * `number` is the one member it still carries that the update payload does NOT
- * write — see the key-column note in `buildPullRequestDetailUpdate` (ISS-8243).
- */
 export type PullRequestDetailFieldsInput = Omit<
   BranchPullRequestProjectionInput,
   | "checksStatus"
@@ -161,29 +120,6 @@ export type PullRequestDetailFieldsInput = Omit<
   | "repositoryId"
 >;
 
-/**
- * Builds the PR detail update shape shared by webhook writes and historical
- * backfill writes.
- *
- * `setCurrent` defaults to true (the webhook/backfill lanes establish the row as
- * the branch's current PR). The PLN-1535 reconciler passes `false`: it is a
- * data-freshness lane that must refresh a row's own fields without promoting a
- * superseded row to current — ownership of `isCurrent` stays with the
- * webhook/desktop-sync lanes.
- *
- * ISS-8243: `number` is deliberately NOT in this payload, while
- * {@link buildPullRequestDetailCreate} still writes it, and re-adding it here
- * reopens a production hazard. With the column present, the three ISS-6421
- * atom-barrier cases in
- * `__tests__/integration/non-webhook-pr-lifecycle-writers-realdb.test.ts` hang:
- * concurrent FK writers on the row (an atom INSERT taking `FOR KEY SHARE`)
- * block until they time out. They pass without it. Why the lock behaves that
- * way is still contested — the analysis lives in ISS-8243, so do not build on
- * it. Nothing needs the write: a row is created with its number and no producer
- * renumbers a PR. The trade this gives up is the silent self-heal of a wrong
- * stored number on the `id`/`githubId`-resolved lanes; accepted, since GitHub
- * PR numbers are immutable per repo for a given node id.
- */
 export function buildPullRequestDetailUpdate(
   input: PullRequestDetailFieldsInput,
   options?: { setCurrent?: boolean }
@@ -201,9 +137,6 @@ export function buildPullRequestDetailUpdate(
   if (input.reviewDecision !== undefined) {
     update.reviewDecision = input.reviewDecision;
   }
-  // FEA-3552: only write githubCreatedAt when the caller supplied it, so a
-  // provenance-poorer projection that omits created_at can't null out a value an
-  // earlier richer projection already persisted.
   if (input.githubCreatedAt !== undefined) {
     update.githubCreatedAt = input.githubCreatedAt;
   }
@@ -219,8 +152,6 @@ export function buildPullRequestDetailUpdate(
   if (input.mergeCommitSha !== undefined) {
     update.mergeCommitSha = input.mergeCommitSha;
   }
-  // PLN-1535 M3: omission-preserving, like the timestamp fields above — a
-  // provenance-poorer projection that omits the author never nulls a stored one.
   if (input.authorLogin !== undefined) {
     update.authorLogin = input.authorLogin;
   }
@@ -230,14 +161,6 @@ export function buildPullRequestDetailUpdate(
   if (input.authorActorType !== undefined) {
     update.authorActorType = input.authorActorType;
   }
-  // ISS-8155: NULL is the column's only spelling of "unmeasured", and on CREATE
-  // that is what an absent base ref stores. On UPDATE it is not the same fact:
-  // `mapPullRequestNode` coalesces an absent GraphQL `baseRefName` to `""`, so
-  // writing it unconditionally turned a provenance-poorer refresh into a
-  // DESTRUCTIVE CLEAR of a base another producer had already measured. No
-  // producer can express "this PR lost its base" — GitHub always has one — so
-  // absence here means "nothing to say", never "clear it". Omission-preserving
-  // like the fields above.
   if (input.baseBranch) {
     update.baseRefName = input.baseBranch;
   }
@@ -248,12 +171,6 @@ export function buildPullRequestDetailUpdate(
   return update;
 }
 
-/**
- * Writes the branch and current PR projection for an already-owned BRANCH
- * artifact. This is the shared durable writer for webhook updates and internal
- * historical backfill; public backfill routes remain dry-run
- * unless an owner-approved internal caller invokes this path.
- */
 export async function writeExistingBranchPullRequestProjection(
   db: TransactionClient,
   target: ExistingBranchPullRequestProjectionTarget,
@@ -465,10 +382,6 @@ function upsertPullRequestDetailForBranch(
   branchArtifactId: string,
   input: BranchPullRequestProjectionInput
 ): Promise<{ id: string }> {
-  // This create-or-update keys on the (repositoryId, number) unique, so it is
-  // the App-repo path only. Repo-less rows (null repositoryId) must reach the
-  // writer with a pullRequestDetailId and take the update-by-id branch instead
-  // — an internal invariant, not a user-facing error.
   const { repositoryId } = input;
   if (repositoryId === null) {
     throw new Error(
@@ -516,21 +429,6 @@ async function resolveRepoLessProjectionRow(
   return row?.id ?? null;
 }
 
-/**
- * Which row the repo-less lane owns, as ONE predicate (#6038 review).
- *
- * `repositoryId: null` is load-bearing and was missing: an org that carries both
- * an installation-backed row and a repo-less row for the same
- * `(fullName, number)` would otherwise let this resolver hand back the
- * App-backed row and stamp repo-less-lane provenance onto it. Reached only when
- * the caller's own `repositoryId` is null, so narrowing it cannot affect the
- * App lane.
- *
- * Exported so a caller that PRE-CHECKS for this row tests the same condition.
- * When the two predicates differ, a pre-check can find a row this resolver then
- * misses, and the write falls through to a create path that refuses a null
- * `repositoryId` by design — turning an intended skip into a thrown sweep.
- */
 export function repoLessProjectionRowWhere(input: {
   organizationId: string;
   repositoryFullName: string;

@@ -103,9 +103,6 @@ describe("inline image upload placeholder plugin", () => {
   });
 
   it("maps the placeholder position when content is inserted before it", () => {
-    // Start from a paragraph containing "ab" so the widget sits in the
-    // document interior (pos 3, after "b") and the insertion point is
-    // unambiguously before it.
     const doc = schema.node("doc", null, [
       schema.node("paragraph", null, [schema.text("ab")]),
     ]);
@@ -125,7 +122,6 @@ describe("inline image upload placeholder plugin", () => {
       findInlineImagePlaceholderPosition(asEditor(added), "upload-1")
     ).toBe(3);
 
-    // Insert two characters before the widget; the decoration must shift by 2.
     const shifted = added.apply(added.tr.insertText("XY", 1));
 
     expect(decorationCount(shifted)).toBe(1);

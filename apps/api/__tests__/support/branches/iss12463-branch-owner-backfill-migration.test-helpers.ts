@@ -1,19 +1,10 @@
 import { readFileSync } from "node:fs";
 
-/**
- * The shipped ISS-12463 backfill migration with its candidate scan narrowed to
- * one organization. Unscoped, a run selects and row-locks every unassigned
- * branch in the database and holds them until the case rolls back, so a suite
- * running alongside (`branch-owner-seed-for-login.integration.test.ts`) sees
- * its own branches skipped as held, and the backfill suite's notice counts
- * include that suite's rows.
- */
 export function corpusMigrationSql(organizationId: string): string {
   if (!UUID_RE.test(organizationId)) {
     throw new Error(`${MIGRATION}: not a uuid to scope by: ${organizationId}`);
   }
   const pieces = shippedMigrationSql().split(CANDIDATE_FILTER);
-  // Scoping nothing would run the migration over the whole database again.
   if (pieces.length !== 2) {
     throw new Error(
       `${MIGRATION}: expected one candidate filter to scope, found ${pieces.length - 1}`
@@ -27,10 +18,6 @@ export function corpusMigrationSql(organizationId: string): string {
   );
 }
 
-/**
- * The corpus-scoped file with the ceiling constant also lowered, so the abort
- * is reached without seeding 250,001 branches.
- */
 export function migrationWithCeiling(
   ceiling: number,
   organizationId: string
@@ -40,8 +27,6 @@ export function migrationWithCeiling(
     `${CEILING_DECLARATION} := ${SHIPPED_CEILING}`,
     `${CEILING_DECLARATION} := ${ceiling}`
   );
-  // A replacement that matched nothing would run the success path while the
-  // case claims to test the abort.
   if (lowered === shipped) {
     throw new Error(`${MIGRATION}: ceiling declaration not found to lower`);
   }

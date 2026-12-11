@@ -1,39 +1,5 @@
-/**
- * The largest-remainder (Hamilton) allocation, hoisted so the two surfaces that
- * need it — per-row PERCENTAGES (`percent-shares.ts`) and per-row CENTS
- * (`reconciled-cost-cents.ts`) — share one implementation instead of two copies
- * that drift.
- *
- * Both callers are solving the same problem: a column of rounded parts that has
- * to add up to the whole it is presented as a decomposition of. Rounding each
- * part independently is what breaks that — three equal thirds render 33/33/33
- * (= 99), and five phase costs rounded to cents render $32.84 under a $32.86
- * header (ISS-4685, ISS-5000). Floor everything, then hand the leftover units to
- * the largest fractional remainders.
- */
-
-/** Fractional remainders within this of each other count as tied. */
 const REMAINDER_EPSILON = 1e-9;
 
-/**
- * Whole units for `rawUnits`, summing to EXACTLY `targetUnits`.
- *
- * `rawUnits` are the unrounded parts already expressed in the target's unit
- * (percentage points, cents, …); `targetUnits` is the integer the column must
- * add up to. Every returned element is a non-negative integer.
- *
- * Ties go to the LARGER raw value — the conventional, stable choice, and shared
- * by both callers so a Cost column and the Cost % column beside it cannot break
- * the same tie differently for the same row.
- *
- * `targetUnits` does not have to equal the sum of `rawUnits`: a caller may head
- * its column with a rollup computed elsewhere. Both directions are handled — a
- * surplus is distributed round-robin (so a leftover larger than the row count is
- * fully allocated rather than truncated at one pass), and a deficit is reclaimed
- * from the smallest remainders first, never taking a row below zero. When the
- * rows cannot absorb the whole deficit (every row already at zero) the allocation
- * stops rather than looping.
- */
 export function largestRemainderAllocate(
   rawUnits: readonly number[],
   targetUnits: number
@@ -69,13 +35,6 @@ export function largestRemainderAllocate(
   return result;
 }
 
-/**
- * Hand out `count` units, largest fractional remainder first, wrapping around
- * for as many passes as it takes. The wrap matters only when `count` exceeds the
- * row count — reachable when `targetUnits` is a rollup from elsewhere rather
- * than the sum of the parts — where a single pass would silently under-allocate
- * and leave the column short of the total it is supposed to match.
- */
 function distributeSurplus(
   units: number[],
   orderByRemainderDesc: readonly number[],
@@ -125,8 +84,6 @@ function reclaimDeficit(
       if (remaining <= 0) {
         break;
       }
-      // Take the whole row at once rather than one unit per sweep, so a large
-      // deficit costs one pass instead of one pass per unit.
       const taken = Math.min(units[index], remaining);
       units[index] -= taken;
       remaining -= taken;

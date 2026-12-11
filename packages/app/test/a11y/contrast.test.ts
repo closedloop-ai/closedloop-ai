@@ -51,9 +51,6 @@ describe("a11y contrast helper", () => {
   });
 
   it("parses the OKLab colors Chromium serializes for color-mix backgrounds", () => {
-    // The exact computed value Chromium reports for `bg-card/95` (Tailwind's
-    // opacity modifier compiles to `color-mix(in oklab, var(--card) 95%,
-    // transparent)`), which is what the design system's `Section` card renders.
     const color = parseCssColor("oklab(0.989 0 0 / 0.95)");
 
     expect(color.alpha).toBeCloseTo(0.95, 5);
@@ -63,7 +60,6 @@ describe("a11y contrast helper", () => {
   });
 
   it("resolves OKLab percentage and none components", () => {
-    // 100% on the a/b axes is 0.4, not 1, and `none` resolves to 0.
     expect(parseCssColor("oklab(50% none none / none)")).toEqual(
       parseCssColor("oklab(0.5 0 0 / 0)")
     );
@@ -73,17 +69,6 @@ describe("a11y contrast helper", () => {
   });
 
   it("parses the CIE lab() the production bundle serves theme tokens as", () => {
-    // ISS-5365. `globals.css` authors `--card` as `oklch(0.989 0 0)`, but the
-    // built stylesheet contains no `oklch()` at all: Lightning CSS downlevels
-    // every token to a hex fallback plus a `lab()`. A browser reading a computed
-    // token against `next build` therefore reports the CIE form, and a parser
-    // that only knows OKLCH throws `Unsupported CSS color: lab(98.724 0 0)`
-    // instead of measuring anything.
-    //
-    // The hex Lightning CSS emits ALONGSIDE its own `lab()` is the oracle here,
-    // so this is the build's arithmetic, not a second copy of ours. Both are
-    // the real `--card`, light theme then dark. `parseCssColor` keeps channels
-    // unrounded, so these are compared to within a byte.
     const light = parseCssColor("lab(98.724% 0 0)");
     expect([light.r, light.g, light.b].map(Math.round)).toEqual([
       251, 251, 251,
@@ -95,10 +80,6 @@ describe("a11y contrast helper", () => {
   });
 
   it("reads the same card from either build pipeline's serialization", () => {
-    // The whole point of supporting both: a dev server and Storybook serve the
-    // authored `oklch()` while CI serves the downleveled `lab()`, and a spec
-    // that measures a ratio has to get the same colour out of both or it is
-    // green locally and red in CI for no product reason.
     const authored = parseCssColor("oklch(0.989 0 0)");
     const downleveled = parseCssColor("lab(98.724 0 0)");
 
@@ -108,9 +89,6 @@ describe("a11y contrast helper", () => {
   });
 
   it("resolves CIE lab percentage, none and slash-alpha components", () => {
-    // CIE Lab's references are not OKLab's: lightness 100% is 100 (not 1) and
-    // the a/b axes run to 125 (not 0.4). Reusing OKLab's would paint a
-    // near-white token as black.
     expect(parseCssColor("lab(100% 0 0)")).toEqual(
       parseCssColor("lab(100 0 0)")
     );
@@ -124,8 +102,6 @@ describe("a11y contrast helper", () => {
   });
 
   it("keeps oklab() out of the CIE lab() branch", () => {
-    // Both patterns are anchored, and they disagree by two orders of magnitude
-    // on what lightness `0.989` means — so a fall-through would be silent.
     expect(parseCssColor("oklab(0.989 0 0)")).not.toEqual(
       parseCssColor("lab(0.989 0 0)")
     );
@@ -161,12 +137,6 @@ describe("a11y contrast helper", () => {
   });
 });
 
-/**
- * ISS-5362: the simulation itself, exercised against synthetic inputs whose
- * answer is known independently of any product palette. These assertions are
- * about how dichromatic vision works, not about the tokens we happen to ship,
- * so a palette change can never make them pass or fail.
- */
 describe("colour-vision-deficiency simulation", () => {
   const RED = parseCssColor("#ff0000");
   const GREEN = parseCssColor("#00ff00");
@@ -175,11 +145,6 @@ describe("colour-vision-deficiency simulation", () => {
   const CHANNEL_TOLERANCE = 0.5;
 
   it("collapses red and green onto the one axis a dichromat still has", () => {
-    // What "the hues merge" actually MEANS numerically: with the L or M cone
-    // gone, both primaries land on the blue-yellow axis, where yellow is
-    // red === green. Asserting that convergence — rather than a contrast
-    // number — is what catches a transposed matrix or a simulation wired up to
-    // the wrong cone, because a merely-desaturating stub would not produce it.
     for (const deficiency of Object.values(ColorVisionDeficiency)) {
       for (const primary of [RED, GREEN]) {
         const simulated = simulateColorVisionDeficiency(primary, deficiency);
@@ -189,10 +154,6 @@ describe("colour-vision-deficiency simulation", () => {
   });
 
   it("leaves the blue primary exactly where it found it", () => {
-    // Neither dichromacy touches the S cone, so pure blue must round-trip
-    // through the cone space unchanged. The other half of the contract: a stub
-    // that pushed everything toward grey would pass the test above and fail
-    // this one.
     for (const deficiency of Object.values(ColorVisionDeficiency)) {
       const simulated = simulateColorVisionDeficiency(BLUE, deficiency);
 
@@ -203,8 +164,6 @@ describe("colour-vision-deficiency simulation", () => {
   });
 
   it("leaves an achromatic colour where it found it", () => {
-    // Grey has no red-green content to lose, so this is the numerical sanity
-    // check on the matrix pair: any error in either direction shifts it.
     for (const deficiency of Object.values(ColorVisionDeficiency)) {
       const simulated = simulateColorVisionDeficiency(GREY, deficiency);
 
@@ -215,11 +174,6 @@ describe("colour-vision-deficiency simulation", () => {
   });
 
   it("shows why a contrast ratio alone cannot certify a palette", () => {
-    // The trap this helper exists to expose. Protanopia darkens red hard, so
-    // the WCAG ratio between red and green RISES — from 2.91:1 to 5.65:1 —
-    // while the two hues are becoming indistinguishable. A palette "checked for
-    // contrast" is therefore not checked for colour blindness, and a chart that
-    // carries identity in hue needs a channel that is not hue at all.
     const typical = contrastRatio(RED, GREEN);
     const protanopic = contrastRatio(
       simulateColorVisionDeficiency(RED, ColorVisionDeficiency.Protanopia),
@@ -231,8 +185,6 @@ describe("colour-vision-deficiency simulation", () => {
   });
 
   it("carries alpha through untouched", () => {
-    // A deficiency changes which wavelengths resolve, not how much light gets
-    // through, so a translucent colour must still composite over its background.
     const translucent = parseCssColor("rgba(255, 0, 0, 0.4)");
 
     expect(

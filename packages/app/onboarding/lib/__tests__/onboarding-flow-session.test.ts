@@ -1,10 +1,3 @@
-/**
- * The sessionStorage boundary is a trust boundary: a stored record is replayed
- * into analytics properties, so it is valid-or-absent — a record carrying
- * values outside the closed vocabularies is dropped whole, never sanitized
- * into a partially-corrupt session.
- */
-
 import { FirstOrgUserValue } from "@repo/api/src/types/onboarding-analytics";
 import { OnboardingPhase } from "@repo/api/src/types/onboarding-phase";
 import { beforeEach, describe, expect, it } from "vitest";

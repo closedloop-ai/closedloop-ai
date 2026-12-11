@@ -3,7 +3,6 @@
 const path = require("node:path");
 const { app, ipcMain } = require("electron");
 
-// Test-only IPC reuses the existing seed-contract name; no production handler changes.
 const seedChannel = "CLOSEDLOOP_BRIDGE_TAB_LOCAL_STORAGE_SEED";
 
 app.once("browser-window-created", (_event, window) => {
@@ -82,7 +81,6 @@ app.once("browser-window-created", (_event, window) => {
     contents.removeListener("destroyed", dispose);
     unregisterSeed();
   };
-  // The initial blank document can settle while protocol registration is pending.
   const onDomReady = () => {
     if (contents.getURL().startsWith("app://")) {
       dispose();
@@ -90,8 +88,6 @@ app.once("browser-window-created", (_event, window) => {
   };
   contents.on("dom-ready", onDomReady);
   contents.once("destroyed", dispose);
-  // A sibling may have snapshotted the preload before unregister. Keep answering
-  // false until exit rather than leave its synchronous request without a receiver.
   app.once("will-quit", () => {
     dispose();
     ipcMain.removeListener(seedChannel, authorizeSeed);

@@ -1,9 +1,3 @@
-/**
- * Pins that a pull_request webhook for an unknown repository, or one outside
- * its installation's organization, writes nothing. Split from
- * `webhook-pull-request.test.ts`, which owns the lifecycle actions.
- */
-
 import {
   afterEach,
   beforeEach,
@@ -47,17 +41,12 @@ vi.mock("@/app/branches/branch-service", () => ({
       value: { id: "new-branch-artifact-id" },
     }),
   },
-  // PLN-1034: PR-lifecycle actions bump branch_detail.last_activity_at.
-  bumpBranchActivity: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock("@/app/branches/pull-request-author-identity", () => ({
   ensurePullRequestAuthorIdentity: vi.fn(),
 }));
 
-// ISS-4664: the handler calls this AFTER the transaction commits, only for the
-// linkage actions. Mock it so the tests below can assert the caller wiring —
-// which action set triggers reconciliation and that it never fails the webhook.
 vi.mock(
   "@/app/webhooks/github/handlers/pull-request-label-reconciliation",
   () => ({

@@ -6,14 +6,8 @@
  * WHY THIS FILE EXISTS. The Sessions table and the trace used to be two
  * unrelated fixtures, so a demo that walked from the table into the Trace tab
  * changed session halfway and read as a mockup. One session now owns both: the
- * Web Master Sessions row
- * (`packages/app/agents/components/sessions/web-master-legacy-preview/mock.ts`), the
- * package-owned `SES-7B91` artifact (`../../fixtures.ts`), the prototype-owned
- * detail timeline
- * (`packages/app/agents/components/sessions/web-master-legacy-preview/mock-detail.ts`) and the
- * sessions-slice trace adapter
- * (`packages/app/agents/components/detail/trace/preview/preview-traced-session.ts`)
- * all read `./traced-session-rows.ts`. Every headline figure is reduced from
+ * package-owned `SES-7B91` artifact (`../../fixtures.ts`) reads
+ * `./traced-session-rows.ts`. Every headline figure is reduced from
  * those rows rather than restated.
  *
  * WHAT IS REDUCED HERE AND WHAT IS NOT (ISS-11819). Everything below is

@@ -24,8 +24,6 @@ const mocks = vi.hoisted(() => ({
   withDb: vi.fn(),
 }));
 
-// The canonical by-id gate returns an id only when both a valid Session and
-// current complete non-default authority qualify the Branch.
 const LINKED_SESSION_MEMBERSHIP_ROWS = [
   { id: "11111111-1111-4111-8111-111111111111" },
 ];
@@ -65,7 +63,6 @@ describe("branchCommentsService", () => {
     );
     mocks.artifactFindFirst.mockResolvedValue(branchContextRow());
     mocks.commentFindMany.mockResolvedValue([]);
-    // Default: the branch is a corpus member (has a valid linked session).
     mocks.queryRaw.mockResolvedValue(LINKED_SESSION_MEMBERSHIP_ROWS);
     mocks.readMarker.mockResolvedValue(reconcileMarker());
     mocks.reconcileOnView.mockResolvedValue(reconcileResult());
@@ -99,8 +96,6 @@ describe("branchCommentsService", () => {
   });
 
   it("returns an empty UnsyncedUnknown envelope for an eligible Branch with no selected PR", async () => {
-    // The shared SQL gate is mocked eligible here. Once admitted, absence of a
-    // selected PR yields an honest empty envelope without a reconcile.
     mocks.artifactFindFirst.mockResolvedValue(
       branchContextRow({
         currentPullRequestDetail: null,
@@ -123,8 +118,6 @@ describe("branchCommentsService", () => {
   });
 
   it("returns null when the shared Product-membership gate excludes the Branch", async () => {
-    // The canonical gate (mocked via $queryRaw) returns no rows, so
-    // the context resolves to null → the route 404s, and no reads fire.
     mocks.artifactFindFirst.mockResolvedValue(
       branchContextRow({
         currentPullRequestDetail: null,
@@ -192,9 +185,6 @@ describe("branchCommentsService", () => {
   });
 
   it("uses an exact persisted cross-repository associated PR", async () => {
-    // The Branch passed the shared Product gate, but its only
-    // "current" PR belongs to a DIFFERENT repository. It is still a persisted
-    // associated PR of this Branch, so its stored comments are read.
     mocks.artifactFindFirst.mockResolvedValue(
       branchContextRow({
         currentPullRequestDetail: {

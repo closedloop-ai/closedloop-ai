@@ -128,7 +128,6 @@ describe("deriveDesktopConnectState", () => {
     const state = deriveDesktopConnectState({
       hasCode: true,
       isLoading: false,
-      // Cache may still report pending; the action result wins.
       detail: detail(),
       actionOutcome: { kind: "approved" },
       now: NOW,
@@ -188,7 +187,6 @@ describe("deriveDesktopConnectState", () => {
       actionOutcome: { kind: "error", status: 503 },
       now: NOW,
     });
-    // A retryable 503 leaves the pending session approvable.
     expect(state.kind).toBe(DesktopConnectStateKind.Pending);
   });
 });

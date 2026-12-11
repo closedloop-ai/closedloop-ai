@@ -1,8 +1,3 @@
-/**
- * ISS-9857: `getSharedAgentSessionEventsPage`'s coercion seam on its own — the
- * refusals and the request shape that reaches the source, without the IPC
- * registrar around it (that half is `shared-agent-session-events-page-ipc.test.ts`).
- */
 import { encodeSessionEventCursor } from "@repo/api/src/types/agent-session-event-cursor";
 import type { AgentSessionEventsPage } from "@repo/api/src/types/agent-session-events-page";
 import { SESSION_EVENTS_PAGE_LIMIT_BOUNDS } from "@repo/api/src/types/agent-session-events-page";

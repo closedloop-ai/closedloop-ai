@@ -3,19 +3,21 @@
 // biome-ignore-all lint/a11y/useKeyWithClickEvents: Keyboard navigation is handled by the prototype's cell-level handlers.
 "use client";
 
-/**
- * One DATA row of a `GridTableV2` body: its row element, its two fixed leading
- * cells, and one cell per data column.
- *
- * Lifted out of `grid-table-v2.tsx` (marisolashgrove review) as the largest single
- * responsibility in a file over the 1,000-line ceiling — "paint one row" is a
- * concern the compositor around it does not need to read to understand what it
- * composes. Nothing about the row's markup changed in the move.
- *
- * A plain function rather than a component for the reason the windowed-rows
- * module is one: the row element must be a DIRECT child of the `role="grid"`,
- * which owns only rows and rowgroups, and the caller still owns the key.
- */
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 import { resolveCellAlignEnd } from "@closedloop-ai/design-system/lib/column-cell-alignment";
 import { ColumnAlignment } from "@closedloop-ai/design-system/lib/column-registry";
@@ -33,10 +35,12 @@ import {
   PINNED_LEAD_EDGE_CLASS,
   PINNED_LEAD_UTILITY_CELL_CLASS,
   pinnedLeadTintClasses,
+  ROW_CONTEXT_MENU_OPEN_TINT_CLASS,
   ROW_HOVER_TINT_CLASS,
   ROW_SELECTED_TINT_CLASS,
 } from "@closedloop-ai/design-system/lib/grid-table-pin";
 import type { GridCellNavigationProps } from "@closedloop-ai/design-system/lib/grid-table-v2-after-row";
+import { GRID_TABLE_V2_ROW_TOUCH_PRESS_CLASS } from "@closedloop-ai/design-system/lib/grid-table-v2-constants";
 import {
   buildCellKey,
   LEAD_CELL_COLUMN_KEY,
@@ -63,6 +67,7 @@ import type {
 } from "react";
 import {
   canStartGridRowDragFromTarget,
+  GRID_ROW_DRAG_HANDLE_SELECTOR,
   GRID_ROW_DRAG_TYPE,
 } from "../../lib/grid-table-v2-group-drop";
 import {
@@ -79,15 +84,16 @@ import {
 import { GRID_NAV_CELL_ROLE, GridTableV2Cell } from "./grid-table-v2-cell";
 import { Checkbox } from "./checkbox";
 import { GridTableV2TreeLead } from "./grid-table-v2-tree-lead";
+import type { RowContextMenu } from "./row-context-menu";
 import { useGridInteractionContractEnabled } from "./grid-interaction-contract";
 
 export type GridTableV2RowProps<T> = {
   alignValuesToColumn: boolean;
-  /**
-   * The row's 1-based `aria-rowindex`, supplied only by a body that paints a
-   * WINDOW of its rows (ISS-12288) — the one shape where a reader cannot count
-   * the rows above this one for themselves.
-   */
+
+
+
+
+
   ariaRowIndex?: number;
   dragHandleOnly?: boolean;
   rowDropProps?: { onDragOver: (event: DragEvent<HTMLDivElement>) => void; onDrop: (event: DragEvent<HTMLDivElement>) => void; "data-row-drop"?: string };
@@ -99,11 +105,15 @@ export type GridTableV2RowProps<T> = {
   columns: readonly GridTableV2Column[];
   expandRowLabel?: string;
   expansionKeys?: GridRowExpansionHandlers;
-  /** Whether the caller's trailing header track gets a phantom body cell. */
+
   hasTrailingCell: boolean;
   hasLeadingUtilityTrack: boolean;
   isNativeRowDragEnabled: (item: T) => boolean;
   isNarrowList: boolean;
+  compactTreeLead?: boolean;
+  collapseLead?: boolean;
+
+  treeHasParents?: boolean;
   isRowSelected?: (item: T) => boolean;
   navigateToRow: (rowId: string, event: KeyboardEvent<HTMLDivElement>) => void;
   onDragEndRow: () => void;
@@ -122,12 +132,14 @@ export type GridTableV2RowProps<T> = {
   renderCell: (columnId: string, item: T) => ReactNode;
   renderLead: (item: T, context: GridTableV2LeadContext) => ReactNode;
   renderLeadingUtility?: GridTableV2Props<T>["renderLeadingUtility"];
-  renderNarrowTrailingAction?: GridTableV2Props<T>["renderNarrowTrailingAction"];
   renderedGridTemplateColumns: string;
   renderedItems: readonly T[];
   row: GridRenderRow<T>;
-  /** The press handler a range-drag-enabled body puts on every row. */
+  /** The table's one row context menu (ISS-14491); a no-op without a renderer. */
+  rowContextMenu: RowContextMenu<T>;
+
   rowRangeDragProps?: { onPointerDown: PointerEventHandler<HTMLDivElement> };
+  onRowPointerDown?: (item: T) => void;
   selectionKeys?: GridSelectionHandlers;
   staticTableSemantics: boolean;
   setRowExpanded: (rowId: string, expanded: boolean) => void;
@@ -156,21 +168,25 @@ function GridTableV2Row<T>({
   hasTrailingCell,
   isNativeRowDragEnabled,
   isNarrowList,
+  compactTreeLead,
+  collapseLead,
+  treeHasParents = true,
   isRowSelected,
   navigateToRow,
   onDragEndRow,
   onDragStartRow,
   onRowClick,
+  onRowPointerDown,
   pinLeadColumn,
   pinnedIdentityLeft,
   rangeDragModifierHeld,
   renderCell,
   renderLead,
   renderLeadingUtility,
-  renderNarrowTrailingAction,
   renderedGridTemplateColumns,
   renderedItems,
   row,
+  rowContextMenu,
   rowRangeDragProps,
   selectionKeys,
   staticTableSemantics,
@@ -184,17 +200,23 @@ function GridTableV2Row<T>({
   const { item, rowId, tree } = row;
   const selected = isRowSelected?.(item) === true;
   const rowAction = gridRowActionProps(item, renderedItems, onRowClick);
+  const leadContext = collapseLead
+    ? { isNarrowList, collapseOnScroll: true }
+    : { isNarrowList };
   const lead =
     tree === null ? (
-      renderLead(item, { isNarrowList })
+      renderLead(item, leadContext)
     ) : (
       <GridTableV2TreeLead
+        collapsesOnScroll={collapseLead}
         collapseLabel={collapseRowLabel}
+        compact={isNarrowList && compactTreeLead}
+        reserveDisclosureTrack={treeHasParents}
         expandLabel={expandRowLabel}
         onToggle={(expanded) => setRowExpanded(rowId, expanded)}
         tree={tree}
       >
-        {renderLead(item, { isNarrowList })}
+        {renderLead(item, leadContext)}
       </GridTableV2TreeLead>
     );
   const narrowSelectionControl =
@@ -210,12 +232,9 @@ function GridTableV2Row<T>({
         />
       </div>
     ) : null;
-  const narrowTrailingAction = isNarrowList
-    ? renderNarrowTrailingAction?.(item)
-    : null;
-  // whitlockk review (#9095): the lead keeps one parent chain in both layouts, so
-  // crossing the narrow breakpoint never remounts an open inline editor. Wide
-  // rows flatten the wrappers with `contents`; only the optional siblings vary.
+
+
+
   const composedLead = (
     <div className={isNarrowList ? "flex min-w-0 items-center gap-1" : "contents"}>
       {narrowSelectionControl}
@@ -223,14 +242,11 @@ function GridTableV2Row<T>({
         {lead}
       </div>
       {isNarrowList && renderLeadingUtility ? (
-        // The utility yields width before the identity does, so a wide value
-        // such as a tag list cannot crush the row's title (ISS-9523).
+
+
         <div className="flex min-w-0 shrink items-center">
           {renderLeadingUtility(item, { isNarrowList })}
         </div>
-      ) : null}
-      {narrowTrailingAction ? (
-        <div className="flex shrink-0 items-center">{narrowTrailingAction}</div>
       ) : null}
     </div>
   );
@@ -273,23 +289,27 @@ function GridTableV2Row<T>({
       aria-selected={isRowSelected ? selected : undefined}
       {...treeRowAriaProps(tree)}
       className={cn(
-        // Both the bare group and the NAMED one (ISS-9335). Bare is what
-        // every existing `group-hover:` inside a cell already keys off, and
-        // named is what a host's own row-scoped reveal needs: a cell's
-        // `group/cell` shadows the bare name, so an affordance that must
-        // appear on ROW hover — a checkbox revealed on hover, a drag grip —
-        // has no unnamed group to reach past it.
-        "group/row group grid items-center border-b bg-[var(--grid-table-surface,var(--background))] data-[dragging=true]:bg-accent/40 data-[row-drop=before]:border-t-primary data-[row-drop=after]:border-b-primary data-[row-drop=inside]:ring-1 data-[row-drop=inside]:ring-primary",
+
+
+
+
+
+
+        "group/row group grid items-center border-b bg-[var(--grid-table-surface,var(--background))] data-[dragging=true]:bg-accent/40 data-[row-drop=before]:border-t-primary data-[row-drop=after]:border-b-primary data-[row-drop=inside]:bg-accent/40 data-[row-drop=inside]:ring-2 data-[row-drop=inside]:ring-ring data-[row-drop=inside]:ring-inset",
         isNarrowList
           ? "data-[row-drop=before]:border-t-2 data-[row-drop=after]:border-b-2"
           : "data-[row-drop=before]:border-t data-[row-drop=after]:border-b",
-        isNarrowList
-          ? "w-full min-w-0 pointer-coarse:select-none"
-          : "min-w-fit",
+        isNarrowList ? "w-full min-w-0" : "min-w-fit",
+        rowContextMenu.onRowLongPress
+          ? GRID_TABLE_V2_ROW_TOUCH_PRESS_CLASS
+          : isNarrowList && "pointer-coarse:select-none",
         isNarrowList && ariaRowIndex === undefined ? "min-h-11" : "h-11",
-        selected ? ROW_SELECTED_TINT_CLASS : ROW_HOVER_TINT_CLASS
+        selected
+          ? ROW_SELECTED_TINT_CLASS
+          : [ROW_HOVER_TINT_CLASS, ROW_CONTEXT_MENU_OPEN_TINT_CLASS]
       )}
       {...rowAction}
+      data-context-menu={rowContextMenu.openState(item)}
       data-grid-row=""
       data-grid-row-id={rowId}
       data-grid-card-id={isNarrowList ? rowId : undefined}
@@ -300,7 +320,12 @@ function GridTableV2Row<T>({
       key={rowId}
       {...pointerIntentHandlers}
       onClick={(event) => touchSelection.onClick(item, event, rowAction.onClick)}
-      onContextMenu={touchSelection.onContextMenu}
+      onClickCapture={touchSelection.onClickCapture}
+      onContextMenu={(event) => {
+        touchSelection.onContextMenu(event);
+        rowContextMenu.onRowContextMenu(item, event);
+      }}
+      onKeyDown={(event) => rowContextMenu.onRowKeyDown(item, event)}
       onDragEnd={(event) => {
         if (hasGridInteractionContract(event.currentTarget)) {
           cancelGridRowDragPointerIntent(event.currentTarget);
@@ -320,7 +345,11 @@ function GridTableV2Row<T>({
       }}
       onPointerCancel={touchSelection.onPointerCancel}
       onPointerDown={(event) => {
+        if (pressesRowDragHandle(event.target)) {
+          onRowPointerDown?.(item);
+        }
         rowRangeDragProps?.onPointerDown(event);
+        rowContextMenu.onRowPointerDown(event);
         touchSelection.onPointerDown(item, event);
       }}
       onPointerMove={touchSelection.onPointerMove}
@@ -329,19 +358,19 @@ function GridTableV2Row<T>({
       style={{ gridTemplateColumns: renderedGridTemplateColumns }}
     >
       {hasLeadingUtilityTrack ? (
-        // A real leading track always gets a body cell, so CSS placement and
-        // ARIA numbering describe the same grid even when a caller supplies
-        // only the header half.
+
+
+
         <div
           aria-colindex={tracks.leadingUtilityColumnIndex}
           className={cn(
             "flex h-full min-w-0 items-center outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
             utilityColumnPinned && [
               PINNED_LEAD_UTILITY_CELL_CLASS,
-              // No edge rule here: the pinned REGION's right-hand seam
-              // belongs to the identity cell beside it, and a second rule
-              // between the star and the name would draw a border the
-              // unpinned table never has.
+
+
+
+
               ...pinnedLeadTintClasses(isRowSelected?.(item) === true),
             ]
           )}
@@ -374,11 +403,16 @@ function GridTableV2Row<T>({
         aria-colindex={tracks.leadColumnIndex}
         data-grid-lead-cell=""
         className={cn(
-          "flex min-w-0 flex-col justify-center py-1 pr-3 pl-4 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-          // Rows are a fixed 44px, which the windowed body depends on, so an
-          // open inline editor (28px field plus one 16px message line) fills
-          // the row only without this cell's vertical padding, as it does in
-          // an unpadded data cell. Resting content keeps the padding.
+          "flex min-w-0 flex-col justify-center py-1 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+
+
+
+          isNarrowList || !hasLeadingUtilityTrack ? "pl-4" : "pl-3",
+          isNarrowList ? "pr-4" : "pr-3",
+
+
+
+
           INLINE_EDITOR_OPEN_LEAD_PADDING_CLASS,
           pinLeadColumn && [
             utilityColumnPinned
@@ -417,14 +451,14 @@ function GridTableV2Row<T>({
       >
         {composedLead}
       </div>
-      {/* No trailing border cell: columns are separated by `border-l`; the
-        table's left and right edges are intentionally open. (A fixed-size
-        phantom trailing cell here used to overlap the first row's lead cell
-        when a caller's template lacked a track for it.) */}
+      {
+
+
+                                                           }
       {columns.map((column, index) => (
         <GridTableV2Cell
-          // ISS-9821: the class below cannot move a value primitive that
-          // right-aligns itself, so the alignment is published to it as well.
+
+
           cellAlignEnd={resolveCellAlignEnd(column.align, alignValuesToColumn)}
           cellRole={staticTableSemantics ? "cell" : GRID_NAV_CELL_ROLE}
           className={
@@ -457,6 +491,18 @@ function GridTableV2Row<T>({
   );
 }
 
-/** Keyed off the `data-inline-editor-open` wrapper `InlineNameCell` renders while editing. */
+
 const INLINE_EDITOR_OPEN_LEAD_PADDING_CLASS =
   "has-[[data-inline-editor-open]]:py-0";
+
+
+
+
+
+
+function pressesRowDragHandle(target: EventTarget): boolean {
+  return (
+    target instanceof Element &&
+    target.closest(GRID_ROW_DRAG_HANDLE_SELECTOR) !== null
+  );
+}

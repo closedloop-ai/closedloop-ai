@@ -10,21 +10,9 @@ import {
 } from "./workspace-menu-capabilities";
 import type { WorkspaceMenuHostAdapter } from "./workspace-menu-host-adapter";
 
-/**
- * Adapters for tests and stories. Shared so the component's coverage and the
- * port's own coverage exercise the same shapes the real hosts produce — a
- * fixture that drifts from its adapter proves nothing about the adapter.
- */
-
 export const WEB_WORKSPACE_MENU_DOWNLOAD_URL =
   "https://github.com/closedloop-ai/closedloop-ai/releases/download/desktop-latest/Closedloop-universal.dmg";
 
-/**
- * Declared as the READY member rather than the whole union: every consumer
- * spreads it to build another ready projection, and the union type made
- * `activeWorkspace` and `workspaces` unreachable on a value that always has
- * them.
- */
 export const READY_WORKSPACE_MENU_PROJECTION: Extract<
   WorkspaceMenuProjection,
   { status: typeof WorkspaceMenuProjectionStatus.Ready }
@@ -77,7 +65,6 @@ export function createDesktopWorkspaceMenuHostAdapterFixture(
     host: WorkspaceMenuHostId.Desktop,
     useWorkspaceMenuProjection: () => ({
       ...READY_WORKSPACE_MENU_PROJECTION,
-      // Desktop is single-org: one workspace, and no URL slug of its own.
       activeWorkspace: {
         id: "org_active",
         name: "Closedloop",

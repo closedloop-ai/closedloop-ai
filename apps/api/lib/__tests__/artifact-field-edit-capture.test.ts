@@ -30,7 +30,6 @@ import {
   captureArtifactUpdate,
   captureBatchPriorityChange,
   captureBatchProjectChange,
-  captureBatchSessionOwnerAssignment,
   captureBatchStatusChange,
   captureBatchTagApplied,
   diffArtifactFields,
@@ -246,34 +245,23 @@ describe("bulk field activity receipts", () => {
     expect(events[0].after).not.toHaveProperty("commitGroupId");
   });
 
-  it.each([
-    ["project", ArtifactFieldEditField.ProjectId, "project-2"],
-    ["owner", ArtifactFieldEditField.AssigneeId, "user-2"],
-  ] as const)(
-    "adds authoritative bulk grouping to %s receipts",
-    async (kind, field, after) => {
-      const params = {
-        ...SHARED,
-        changes: [{ artifactId: "artifact-1", before: null, after }],
-        transactionId: TRANSACTION_ID,
-      };
-      if (kind === "project") {
-        await captureBatchProjectChange(params);
-      } else {
-        await captureBatchSessionOwnerAssignment(params);
-      }
+  it("adds authoritative bulk grouping to project receipts", async () => {
+    await captureBatchProjectChange({
+      ...SHARED,
+      changes: [{ artifactId: "artifact-1", before: null, after: "project-2" }],
+      transactionId: TRANSACTION_ID,
+    });
 
-      const event = recordActivityEvents.mock.calls[0][0].events[0];
-      expect(event.after).toMatchObject({
-        field,
-        value: after,
-        valueClassification: ArtifactFieldEditValueClassification.Reference,
-        surface: ArtifactStatusEditSurface.Bulk,
-        result: ArtifactFieldEditReceiptResult.Committed,
-        commitGroupId: TRANSACTION_ID,
-      });
-    }
-  );
+    const event = recordActivityEvents.mock.calls[0][0].events[0];
+    expect(event.after).toMatchObject({
+      field: ArtifactFieldEditField.ProjectId,
+      value: "project-2",
+      valueClassification: ArtifactFieldEditValueClassification.Reference,
+      surface: ArtifactStatusEditSurface.Bulk,
+      result: ArtifactFieldEditReceiptResult.Committed,
+      commitGroupId: TRANSACTION_ID,
+    });
+  });
 
   it("classifies tag references without claiming the artifact had no other tags", async () => {
     await captureBatchTagApplied({
@@ -295,7 +283,7 @@ describe("bulk field activity receipts", () => {
     });
   });
 
-  it.each(["project", "owner", "tag"] as const)(
+  it.each(["project", "tag"] as const)(
     "keeps %s grouping in the row columns but omits UI provenance for API keys",
     async (kind) => {
       const shared = {
@@ -308,13 +296,6 @@ describe("bulk field activity receipts", () => {
           ...shared,
           changes: [
             { artifactId: "artifact-1", before: null, after: "project-2" },
-          ],
-        });
-      } else if (kind === "owner") {
-        await captureBatchSessionOwnerAssignment({
-          ...shared,
-          changes: [
-            { artifactId: "artifact-1", before: null, after: "user-2" },
           ],
         });
       } else {
@@ -333,10 +314,10 @@ describe("bulk field activity receipts", () => {
   );
 
   it("records no batch activity when every requested value is already stored", async () => {
-    await captureBatchSessionOwnerAssignment({
+    await captureBatchProjectChange({
       ...SHARED,
       changes: [
-        { artifactId: "artifact-1", before: "user-2", after: "user-2" },
+        { artifactId: "artifact-1", before: "project-2", after: "project-2" },
       ],
       transactionId: TRANSACTION_ID,
     });

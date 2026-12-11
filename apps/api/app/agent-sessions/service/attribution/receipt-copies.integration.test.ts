@@ -1,8 +1,3 @@
-/**
- * ISS-12552 (PRD-800 "Proving usage"): a receipt both copies of one
- * session could bind goes to the copy on the lowest compute target id, at
- * sync as well as at receipt write, against a real Postgres.
- */
 import { randomUUID } from "node:crypto";
 import {
   AttributionRelationshipKind,
@@ -32,7 +27,6 @@ import { generateSlug } from "@/app/documents/document-utils";
 import { bindAwaitingClaimForReceipt } from "@/lib/operation-receipts/bind-awaiting-claim";
 import { persistSessionOperationEvidence } from "./persist-operation-evidence";
 
-/** The flag is on for binding (PRD-800); the link sync reads it as off. */
 vi.mock("@/lib/attribution-evidence-policy-feature", () => ({
   isAttributionEvidenceEnabledForOrganization: vi.fn(async () => true),
   evaluateAttributionEvidenceForOrganization: vi.fn(async () => false),
@@ -40,7 +34,6 @@ vi.mock("@/lib/attribution-evidence-policy-feature", () => ({
 
 const tracker = createCommittedTestOrganizationTracker();
 const organizationIds: string[] = [];
-/** Cold-start headroom; the ingest transaction sets its own budget. */
 const TRANSACTION_OPTIONS = { maxWait: 5000, timeout: 20_000 };
 const INVOKED = "2026-10-16T12:00:00.000Z";
 const RESULT = "2026-10-16T12:00:05.000Z";
@@ -81,7 +74,6 @@ describe.skipIf(!keys().DATABASE_URL)(
     });
 
     it("binds nothing when more copies than the candidate limit wait on a late fingerprint receipt", async () => {
-      // A literal, one past the late binder's limit of 50, so raising the limit fails this.
       const fixture = await seed(51);
       const fingerprint = "f".repeat(64);
       await waitingFingerprintClaims(fixture, fingerprint);
@@ -104,14 +96,11 @@ type Fixture = {
   organizationId: string;
   userId: string;
   documentId: string;
-  /** The copy on the compute target id that sorts first. */
   canonical: string;
   other: string;
-  /** Every copy, ordered by compute target id. */
   copies: string[];
 };
 
-/** Copies of one session, one per compute target (two unless asked). */
 async function seed(copyCount = 2): Promise<Fixture> {
   const organizationId = await tracker.create();
   organizationIds.push(organizationId);
@@ -169,7 +158,6 @@ async function seed(copyCount = 2): Promise<Fixture> {
   };
 }
 
-/** One waiting fingerprint-only write claim on each copy, inside the receipt's window. */
 async function waitingFingerprintClaims(
   fixture: Fixture,
   fingerprint: string
@@ -240,7 +228,6 @@ function updateClaim(
   };
 }
 
-/** The ingest persist step for one copy, without the late binder. */
 async function sync(
   fixture: Fixture,
   agentSessionId: string,

@@ -9,18 +9,6 @@ import {
   LOADING_MORE_EVENTS_LABEL,
 } from "./transcript-load-more-copy";
 
-/**
- * ISS-9857: the end of the projected trace — the ISS-5075 end-of-read note,
- * and, when the walk past the prefix is live, the control that extends it.
- *
- * Three shapes, decided by the caller's `control`:
- *  - `null`: the note alone, exactly as before this control existed;
- *  - live with more to load: the note plus the button (the note still tells
- *    the truth about the rows on screen — they stop early);
- *  - live and exhausted: nothing, because the rows on screen are now the whole
- *    stream and a note claiming they stop early would be the lie ISS-5075
- *    removed.
- */
 export function TranscriptLoadMore({
   control,
 }: {

@@ -1,22 +1,3 @@
-/**
- * @file component-cursor-instant-order.test.ts
- * @description ISS-11327: the component-lane keyset cursor orders by INSTANT, on the
- * SQL side and the consumer side, and an already-persisted cursor keeps its position.
- *
- * The whole suite turns on one fixture premise, asserted as its first case so it can
- * never quietly stop being adversarial: for these spellings BYTE order and
- * CHRONOLOGICAL order DISAGREE. `2026-06-22T09:30:00-01:00` is 10:30Z — LATER than
- * `2026-06-22T10:00:00.000Z` — and sorts BELOW it on bytes, so a byte-wise cursor
- * sitting on the `Z` value can never re-select the row that advanced to the offset
- * form. In a sync cursor that is silent, permanent data loss, which is why the
- * assertion below is the suite rather than a detail of it.
- *
- * Every case drives the REAL query (`listAgentComponentCursorRows`) and the REAL
- * advance (`advanceComponentCursor`) rather than re-deriving either, and every
- * expected cursor position is a pinned literal — never recomputed with the code's own
- * fold, which would pass against any fold at all.
- */
-
 import assert from "node:assert/strict";
 import { AgentComponentKind } from "@repo/api/src/types/agent-component";
 import { test } from "vitest";
@@ -30,13 +11,9 @@ import { listAgentComponentCursorRows } from "../src/main/database/component-syn
 import type { DesktopPrisma } from "../src/main/database/prisma-client.js";
 import { openTestPrisma } from "./prisma-test-utils.js";
 
-/** 09:00Z written as a +01:00 wall clock. Same instant as {@link Z_0900}. */
 const OFFSET_0900 = "2026-06-22T10:00:00+01:00";
-/** 09:00Z, canonical. Sorts BELOW {@link OFFSET_0900} on bytes. */
 const Z_0900 = "2026-06-22T09:00:00.000Z";
-/** 10:00Z, canonical — the position a byte-wise cursor gets stuck on. */
 const Z_1000 = "2026-06-22T10:00:00.000Z";
-/** 10:30Z written as a -01:00 wall clock. LATER than {@link Z_1000}, lower bytes. */
 const OFFSET_1030 = "2026-06-22T09:30:00-01:00";
 
 const PAGE = 50;
@@ -75,13 +52,6 @@ async function restamp(
   );
 }
 
-/**
- * Drain the lane the way production drains it: page the real query from the keyset
- * position, then advance onto the LAST row of the batch through the real
- * `advanceComponentCursor`. Returns every id delivered, in order, and the final
- * position — so a caller can assert BOTH that nothing was skipped and that nothing
- * was re-walked.
- */
 async function drain(
   prisma: DesktopPrisma,
   from: { ts: string; id: string }
@@ -119,8 +89,6 @@ async function drain(
 }
 
 test("FIXTURE PREMISE: byte order and instant order disagree for these spellings", () => {
-  // The skip pair. `OFFSET_1030` is the LATER instant and the LOWER text, which is
-  // the entire defect: a byte-wise cursor resting on `Z_1000` never reaches it.
   assert.ok(
     OFFSET_1030 < Z_1000,
     "fixture must keep the later instant BELOW the earlier one in byte order"
@@ -130,7 +98,6 @@ test("FIXTURE PREMISE: byte order and instant order disagree for these spellings
     30 * 60 * 1000,
     "fixture must keep OFFSET_1030 half an hour AFTER Z_1000"
   );
-  // The tie pair. Same instant, and byte order calls one strictly greater.
   assert.equal(Date.parse(OFFSET_0900), Date.parse(Z_0900));
   assert.ok(
     OFFSET_0900 > Z_0900,
@@ -157,17 +124,10 @@ test("the SQL rank and its JS mirror agree on every fixture spelling", async () 
       "2026-06-22 10:00:00",
       "2026-06-22T10:00:00+0100",
       "banana",
-      // Canonical in SHAPE, impossible in VALUE. The JS half's fast path matches the
-      // shape with a bare digit class, so without a value check it returned these
-      // VERBATIM while the SQL half floored them — a watermark no real rank can ever
-      // exceed, which permanently skips every row below it. These four are the whole
-      // field set `strftime` refuses at millisecond precision.
       "2026-06-22T10:60:00.000Z",
       "2026-06-22T10:00:60.000Z",
       "2026-13-22T10:00:00.000Z",
       "2026-06-00T10:00:00.000Z",
-      // The one out-of-range calendar date both engines ROLL, and the SQL canonical
-      // arm then passes through untouched. It must NOT be floored.
       "2026-06-31T10:00:00.000Z",
     ];
     await seed(
@@ -192,8 +152,6 @@ test("the SQL rank and its JS mirror agree on every fixture spelling", async () 
         `SQL and JS must rank ${JSON.stringify(spelling)} identically`
       );
     }
-    // Non-circular spot checks on the fold itself, so "they agree" cannot mean
-    // "they are both wrong in the same way".
     assert.equal(bySql.get("pair-04"), "2026-06-22T09:00:00.000Z");
     assert.equal(bySql.get("pair-05"), "2026-06-22T10:30:00.000Z");
     assert.equal(bySql.get("pair-06"), "2026-06-22T00:00:00.000Z");
@@ -236,8 +194,6 @@ test("a row re-stamped to a LATER instant in a lower-sorting spelling is re-sele
       "the cursor must advance onto the row's ranking key"
     );
 
-    // Precondition: the cursor is genuinely drained, so the re-selection below can
-    // only come from the re-stamp and not from a cursor that never caught up.
     assert.deepEqual(
       (
         await listAgentComponentCursorRows(prisma, first.ts, first.id, PAGE)
@@ -277,7 +233,6 @@ test("two rows at one instant in different spellings are each delivered exactly 
     assert.equal(walk.ts, "2026-06-22T09:00:00.000Z");
     assert.equal(walk.id, "comp-zulu");
 
-    // Nothing is re-walked: a second drain from the same position delivers nothing.
     const again = await drain(prisma, { ts: walk.ts, id: walk.id });
     assert.deepEqual(again.delivered, []);
   } finally {
@@ -289,17 +244,11 @@ test("translating a byte-order cursor into the new order would SKIP an unsent ro
   const { prisma, close } = await openTestPrisma();
   try {
     await seed(prisma, [
-      // Where a byte-ordered build stopped.
       { id: "comp-stopped", lastSeenAt: Z_1000 },
-      // 06:00Z. Byte-AFTER the stopped position, so the old byte-wise walk had NOT
-      // sent it; instant-BEFORE it, so the new walk starts past it.
       { id: "comp-unsent", lastSeenAt: "2026-06-22T11:00:00+05:00" },
       { id: "comp-later", lastSeenAt: "2026-06-22T12:00:00.000Z" },
     ]);
 
-    // The translation this PR originally shipped, and why ISS-11327 retired the
-    // cursor by key instead (tamsinb, chatgpt-codex review): ranking the stored
-    // value lands on the same ROW, and loses the rows the order moved behind it.
     const translated = componentCursorRank(Z_1000);
     const resumed = await listAgentComponentCursorRows(
       prisma,
@@ -313,8 +262,6 @@ test("translating a byte-order cursor into the new order would SKIP an unsent ro
       "comp-unsent is unreachable from a translated cursor — unsent by the old walk, behind the new one"
     );
 
-    // The shipped behavior: the ordering change bumped the payload revision, so the
-    // upgraded lane finds no position under its new key and re-walks from ('', '').
     const rewalk = await listAgentComponentCursorRows(prisma, "", "", PAGE);
     assert.deepEqual(
       rewalk.map((row) => row.id),

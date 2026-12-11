@@ -27,10 +27,6 @@ type MergeBaseResult =
       { status: typeof SelectedPullRequestEvidenceAvailability.Available }
     >;
 
-/**
- * Resolve the immutable merge base used by GitHub's three-dot PR comparison,
- * propagating caller cancellation without provider-failure classification.
- */
 export async function readSelectedPullRequestMergeBase(
   octokit: SelectedPullRequestOctokit,
   owner: string,

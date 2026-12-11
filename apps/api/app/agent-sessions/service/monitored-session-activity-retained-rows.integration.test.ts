@@ -1,11 +1,3 @@
-/**
- * #8737 follow-up — the retained-row read against a real Postgres.
- *
- * The unit suites answer this statement from a transaction double that applies
- * the same semantics in JavaScript, so only this file proves the SQL itself: that
- * it returns exactly this delivery's rows (the target arm and the id arm), and
- * that its target predicate matches `artifact_activity_events_monitored_retained_target_idx`.
- */
 import {
   ArtifactActivityAction,
   ArtifactActivityActorType,
@@ -66,13 +58,11 @@ describeIfDb("readRetainedMonitoredActivityRows (integration)", () => {
         repositoryFullName: "acme/app",
         prNumber: 42,
       });
-      // Same repository, different target: must never be read for this delivery.
       const foreign = candidate({
         kind: ArtifactRefTargetKind.PullRequest,
         repositoryFullName: "acme/app",
         prNumber: 4,
       });
-      // A candidate whose stored row no longer parses, found only by its id.
       const unparseable = candidate(
         {
           kind: ArtifactRefTargetKind.Branch,
@@ -104,9 +94,7 @@ describeIfDb("readRetainedMonitoredActivityRows (integration)", () => {
               ...retainedRow(organizationId, sessionArtifactId, unparseable),
               after: { corrupt: true },
             },
-            // The same target on another session.
             retainedRow(organizationId, otherSessionArtifactId, branch),
-            // The same target's snapshot under another action.
             {
               ...retainedRow(organizationId, sessionArtifactId, branch),
               id: crypto.randomUUID(),
@@ -140,10 +128,6 @@ describeIfDb("readRetainedMonitoredActivityRows (integration)", () => {
         label: "retained-plan",
       });
       const plan = await withDb.tx(async (tx) => {
-        // A long-lived session's history, and statistics for it: on an empty,
-        // unanalyzed table the planner rightly walks the session's rows and
-        // filters, which says nothing about the plan that matters. ANALYZE is
-        // transactional, so the rollback discards these statistics too.
         await tx.$executeRaw`
           INSERT INTO artifact_activity_events (id, organization_id, artifact_id, actor_type, action, after)
           SELECT gen_random_uuid(), ${organizationId}::uuid, ${sessionArtifactId}::uuid,
@@ -176,9 +160,6 @@ describeIfDb("readRetainedMonitoredActivityRows (integration)", () => {
       );
 
       expect(probe).toBeGreaterThanOrEqual(0);
-      // The expressions must be IN the index condition, not a filter after it:
-      // the leading (organization_id, artifact_id) columns alone also use this
-      // index, and would walk every retained row of the session.
       expect(lines[probe + 1]).toContain(
         "COALESCE((after ->> 'branchName'::text), (after ->> 'prNumber'::text)) = wanted.target_name"
       );

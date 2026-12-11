@@ -1,14 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFeatureAssignment } from "../feature-assignment-boundary";
 
-/**
- * ISS-8372 — the boundary read a feature assignment gets after crossing a
- * process, a wire, or a structured clone.
- *
- * Delivery names are written-out literals for the reason the fold suite states:
- * an expectation derived from `FeatureAssignmentDelivery` cannot notice that
- * const changing underneath it.
- */
 const SUBJECT = "user_boundary_1";
 
 describe("readFeatureAssignment", () => {
@@ -21,15 +13,6 @@ describe("readFeatureAssignment", () => {
     ).toEqual({ delivery: "assigned", flags: { "some-gate": true } });
   });
 
-  /**
-   * THE VERSION-SKEW CASE, and the reason this schema is not `.strict()`.
-   *
-   * An already-installed Desktop build and a newer API do not upgrade together.
-   * Under `.strict()` an additive optional field the receiver has never heard of
-   * rejects the WHOLE payload, which reads as malformed, closes every gate, and
-   * re-closes them on every retry — for a user whose only offence is running
-   * yesterday's build. The unknown key is dropped and the assignment survives.
-   */
   it("keeps the assignment when a newer peer adds a field this build has never seen", () => {
     expect(
       readFeatureAssignment(
@@ -60,8 +43,6 @@ describe("readFeatureAssignment", () => {
 
   it("reports a payload whose shape it cannot read as MALFORMED", () => {
     expect(
-      // A non-boolean verdict. Coercing it would publish a gate state nobody
-      // evaluated; rejecting the payload closes everything instead.
       readFeatureAssignment(
         { userId: SUBJECT, resolved: true, flags: { "some-gate": "yes" } },
         SUBJECT
@@ -75,8 +56,6 @@ describe("readFeatureAssignment", () => {
         {
           userId: "user_previous_account",
           resolved: true,
-          // Pre-seeded OPEN so a boundary that read the flags before checking
-          // the subject would hand this account the other one's rollout.
           flags: { "some-gate": true },
         },
         SUBJECT

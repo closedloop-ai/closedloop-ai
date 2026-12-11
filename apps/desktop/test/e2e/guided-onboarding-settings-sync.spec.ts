@@ -1,26 +1,3 @@
-/**
- * E2E (ISS-8353 / PLN-1949 v3): a Desktop user who reached Ready without a
- * recorded sync policy gets a deferred onboarding item, answers it, and sees the
- * item clear only after an explicit local sync choice is saved.
- *
- * ISS-11249 changed where that item LEADS. It used to be a link into Settings v2
- * — the detour the operator reported, because the onboarding run owns this
- * election and was the one place not presenting it. The item now resumes the
- * SyncPolicy phase in the onboarding modal, so this spec asserts that first, then
- * reaches Settings by its own route to keep pinning the half that did not change:
- * Settings is still a valid place to change the answer later.
- *
- * This uses the launched Electron app and the standard authenticated fixture so
- * the chain under test is production wiring: guided snapshot -> shared sidebar
- * card -> native Settings v2 route -> desktop settings host IPC -> persisted
- * consent record -> sidebar card recomputation. Renderer tests own the smaller
- * state-machine cases; this spec pins the Desktop crossing the plan added.
- *
- * Prerequisites:
- *   - Build first: `pnpm -C apps/desktop prebuild && pnpm -C apps/desktop build`
- *   - Run via: CODEX_HOME="$(mktemp -d)" pnpm -C apps/desktop test:e2e
- */
-
 import fs from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import os from "node:os";
@@ -108,11 +85,6 @@ const SAVE_SYNC_CHOICE = "Save sync choice";
 const FULL_TRANSCRIPTS = "Full transcripts";
 const OFF = "Off";
 const LEGACY_SYNC_TAKEOVER_TITLE = /sync permissions/i;
-/**
- * The in-modal sync step's heading (ISS-11249). No other STEP emits it, but the
- * dialog's live region re-emits whatever the current heading says, so locate it
- * with {@link syncStepHeading} rather than by text.
- */
 const IN_MODAL_SYNC_TITLE = "Choose what to sync";
 const IN_MODAL_SYNC_EYEBROW = "Your data, your choice";
 const MODAL_BACK = "Back";
@@ -152,7 +124,6 @@ test("ISS-8353: deferred sync completion opens Settings v2 and clears after expl
       beforeLaunch: (launchUserDataDir) => {
         seedDesktopSettings(launchUserDataDir, {
           ...cloudProfileSettings(server.origin),
-          cloudCommandsPaused: false,
           dataSyncLevel: DataSyncLevel.Full,
           syncObservabilityTier: null,
           transcriptSyncEnabled: true,
@@ -187,28 +158,18 @@ test("ISS-8353: deferred sync completion opens Settings v2 and clears after expl
         page.getByRole("alertdialog", { name: LEGACY_SYNC_TAKEOVER_TITLE })
       ).toHaveCount(0);
 
-      // ISS-11249: the action is a BUTTON that resumes the SyncPolicy phase in
-      // the onboarding modal, not a link out to Settings. The negative pins the
-      // detour itself as gone — a link here is the defect the operator reported.
       await expect(
         card.getByRole("link", { name: CHOOSE_SESSION_SYNC_LABEL })
       ).toHaveCount(0);
       await card
         .getByRole("button", { name: CHOOSE_SESSION_SYNC_LABEL })
         .click();
-      // Exactly one element, asserted where the narrowing is: `toBeVisible` on
-      // an ambiguous locator throws strict mode instead of reporting a count, so
-      // it cannot be the thing that proves the count is one (ISS-11331 AC1).
       await expect(syncStepHeading(page)).toHaveCount(1, {
         timeout: STEP_BUDGET_MS,
       });
       await expect(syncStepHeading(page)).toBeVisible();
       await expect(page.getByText(IN_MODAL_SYNC_EYEBROW)).toBeVisible();
 
-      // Back out of the resumed step rather than answering in it: the chain this
-      // spec owns is Settings -> persisted consent -> the card clearing, and that
-      // is the ISS-11249 AC4 half — Settings is still a valid place to answer.
-      // Back from a resumed step returns to the Dashboard and closes the modal.
       await page.getByRole("button", { name: MODAL_BACK }).click();
       await expect(syncStepHeading(page)).toHaveCount(0, {
         timeout: STEP_BUDGET_MS,
@@ -300,7 +261,6 @@ test("ISS-8353: deferred sync completion opens Settings v2 and clears after expl
       beforeLaunch: (launchUserDataDir) => {
         seedDesktopSettings(launchUserDataDir, {
           ...cloudProfileSettings(server.origin),
-          cloudCommandsPaused: false,
         });
       },
       cloudReadReadiness: drainedCloudReadReadiness(),
@@ -323,7 +283,6 @@ test("ISS-8353: deferred sync completion opens Settings v2 and clears after expl
         relaunch.page,
         `/settings?panel=${SettingsPanelId.ConnectedDevices}&intent=${SettingsPanelIntent.SyncPolicy}`
       );
-      // ISS-8370 D6: under v2 Settings is a modal over the last nav page, so the committed panel stays Dashboard and no Settings page exists.
       await expect(activeNavPanel(relaunch.page, DASHBOARD_NAV)).toBeAttached({
         timeout: STEP_BUDGET_MS,
       });
@@ -355,17 +314,6 @@ test("ISS-8353: deferred sync completion opens Settings v2 and clears after expl
   }
 });
 
-/**
- * ISS-11249 AC1-3, the half the spec above deliberately backs out of.
- *
- * That spec owns the Settings chain and therefore has to leave the resumed step
- * unanswered to reach an UNRECORDED Settings panel. Reviewed on PR #7971: with
- * only that spec, the launched app never completes the card-to-modal path, so a
- * broken modal sync write or a broken resumed exit still passes — both the save
- * and the final card assertion happen through Settings. This is the other end of
- * the same chain: press the row, answer IN the modal, and require BOTH the
- * desktop-local write and the card clearing.
- */
 test("ISS-11249: the sync row is answered in the onboarding modal and clears the card", async () => {
   test.setTimeout(E2E_BUDGET_MS);
 
@@ -388,7 +336,6 @@ test("ISS-11249: the sync row is answered in the onboarding modal and clears the
       beforeLaunch: (launchUserDataDir) => {
         seedDesktopSettings(launchUserDataDir, {
           ...cloudProfileSettings(server.origin),
-          cloudCommandsPaused: false,
           dataSyncLevel: DataSyncLevel.Full,
           syncObservabilityTier: null,
           transcriptSyncEnabled: true,
@@ -421,22 +368,15 @@ test("ISS-11249: the sync row is answered in the onboarding modal and clears the
       await card
         .getByRole("button", { name: CHOOSE_SESSION_SYNC_LABEL })
         .click();
-      // Exactly one element, asserted where the narrowing is: `toBeVisible` on
-      // an ambiguous locator throws strict mode instead of reporting a count, so
-      // it cannot be the thing that proves the count is one (ISS-11331 AC1).
       await expect(syncStepHeading(page)).toHaveCount(1, {
         timeout: STEP_BUDGET_MS,
       });
       await expect(syncStepHeading(page)).toBeVisible();
 
-      // Answered HERE, not in Settings. `Off` differs from the seeded `Full`, so
-      // the persisted level below cannot be satisfied by the seed.
       await page.getByRole("radio", { name: OFF }).click();
       await expect(page.getByRole("radio", { name: OFF })).toBeChecked();
       await page.getByRole("button", { name: MODAL_CONTINUE }).click();
 
-      // The modal's own write reached disk. `syncConsentOrganizationId` is the
-      // field that makes the choice RECORDED rather than merely defaulted.
       await expect
         .poll(() => readPersistedSettings(userDataDir), {
           timeout: STEP_BUDGET_MS,
@@ -447,9 +387,6 @@ test("ISS-11249: the sync row is answered in the onboarding modal and clears the
           syncObservabilityTier: SyncObservabilityTier.Local,
         });
 
-      // The resumed step exits, and the checklist the press came from is gone.
-      // Paired with the `toBeVisible` on this same locator above, so an absence
-      // that was never a presence cannot satisfy it.
       await expect(syncStepHeading(page)).toHaveCount(0, {
         timeout: STEP_BUDGET_MS,
       });
@@ -473,26 +410,6 @@ test("ISS-11249: the sync row is answered in the onboarding modal and clears the
   }
 });
 
-/**
- * The guided-onboarding stand-in, STATEFUL over one run.
- *
- * It used to answer `/onboarding/guided/snapshot` with a frozen `Ready` and
- * model no transition at all, so `POST /onboarding/guided/transition` fell
- * through to the base server's 404. That was invisible for as long as this spec
- * only followed a LINK out to Settings — nothing it asserted went through the
- * run. ISS-11249 made the checklist action post a transition and wait for the
- * modal to re-render from the answer, and against a static double that press can
- * never do anything: a failed guided transition is deliberately not toasted, so
- * the spec saw the same silent nothing a real user would.
- *
- * The CLIENT owns the machine here — `useGuidedOnboardingTransition` runs
- * `transitionOnboarding` before it posts and sends the resulting state — so a
- * faithful double stores what it is handed rather than deriving anything. It
- * keeps the two server-side checks that decide whether a command is accepted at
- * all, because both are load-bearing for what this spec proves: the CAS on
- * `revision`, and `restoreOnboardingState(...).outcome === Restored`, which is
- * the gate a real API applies to refuse an unreachable posted state.
- */
 function createGuidedSettingsRoutes(): (
   request: IncomingMessage,
   response: ServerResponse
@@ -608,7 +525,6 @@ function cloudProfileSettings(origin: string): Record<string, unknown> {
         gatewayId: AUTHENTICATED_GATEWAY_ID,
         id: CLOUD_PROFILE_ID,
         name: "ISS-8353 Cloud E2E",
-        relayOrigin: "http://127.0.0.1:9",
         webAppOrigin: "http://127.0.0.1:3000",
       },
     ],
@@ -723,22 +639,6 @@ const GUIDED_SETTINGS_PATHS = new Set([
   "/settings/view-model",
 ]);
 
-/**
- * The in-modal sync step's own heading, located by ROLE.
- *
- * Not `getByText`: the onboarding dialog's polite live region carries the
- * current step heading's text verbatim (`useAnnounceBodyChange` in
- * `guided-onboarding-dialog.tsx`), so one commit after arriving at the step the
- * string exists on TWO nodes — the `DialogTitle` and the `sr-only` announcement
- * span. Both are pinned together by
- * `packages/app/onboarding/components/__tests__/guided-onboarding-phase-focus.test.tsx`,
- * so the duplication is a contract rather than a bug. A text query is therefore
- * ambiguous exactly when an assertion's first poll lands after that second
- * commit and not before it, which is the intermittent
- * `strict mode violation: resolved to 2 elements` ISS-11331 measured on
- * PR #7991. The announcement is a `span` with no role, so narrowing to the
- * heading resolves the one element this spec means.
- */
 function syncStepHeading(page: Page) {
   return page.getByRole("heading", { name: IN_MODAL_SYNC_TITLE });
 }

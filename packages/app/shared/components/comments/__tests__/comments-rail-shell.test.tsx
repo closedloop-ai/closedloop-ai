@@ -74,8 +74,6 @@ describe("CommentsRailShell width commit", () => {
 });
 
 describe("CommentsRailShell narrow Sheet", () => {
-  // ISS-11209 review: the field-Escape guard is the canonical pane's opt-in.
-  // Branch's shipped Sheet keeps plain Radix behavior until Wiring moves it.
   it("closes on Escape typed into a field by default, as Branch's Sheet always has", () => {
     expect(renderNarrowShell(false)).toHaveBeenCalledTimes(1);
   });

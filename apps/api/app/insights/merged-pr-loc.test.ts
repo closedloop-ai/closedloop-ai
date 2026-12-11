@@ -23,8 +23,6 @@ function pr(overrides: Partial<MergedPrLocInput> = {}): MergedPrLocInput {
 
 describe("projectedPrIdentity", () => {
   it("does not collapse the same PR number across different repos", () => {
-    // The double-count's mirror image: collapsing two distinct PRs would
-    // UNDER-count, which is why number alone is never the identity.
     const a = projectedPrIdentity(pr({ repositoryFullName: "acme/web" }));
     const b = projectedPrIdentity(pr({ repositoryFullName: "acme/api" }));
 
@@ -32,11 +30,6 @@ describe("projectedPrIdentity", () => {
   });
 
   it("merges the same PR projected by producers keyed on different columns", () => {
-    // Desktop sync and the GitHub App projection writer key on different repo
-    // columns — repositoryFullName only vs. repositoryFullName plus
-    // repositoryId and the node id — but BOTH stamp the normalized
-    // `owner/name` (schema.prisma D2), so that is where two projections of ONE
-    // pull request meet.
     const desktopRow = pr({ id: "row-desktop" });
     const appRow = pr({
       id: "row-app",
@@ -65,7 +58,6 @@ describe("projectedPrIdentity", () => {
   });
 
   it("still keys a repo-less row by its github id", () => {
-    // The identity an App row has if it ever lands before repo enrichment.
     expect(
       projectedPrIdentity(
         pr({ id: "row-a", githubId: "PR_node_1", repositoryFullName: null })
@@ -91,7 +83,6 @@ describe("dedupeMergedPrs", () => {
     const sized = pr({ id: "row-sized", additions: 7, deletions: 3 });
 
     expect(dedupeMergedPrs([unsized, sized])).toEqual([sized]);
-    // Order must not decide the winner.
     expect(dedupeMergedPrs([sized, unsized])).toEqual([sized]);
   });
 
@@ -103,11 +94,6 @@ describe("dedupeMergedPrs", () => {
   });
 
   it("collapses an adopted row and the duplicate twin adoption left behind", () => {
-    // `adoptRepolessPullRequestDetail` stamps the githubId onto exactly ONE
-    // `githubId IS NULL` row and documents leaving "any additional duplicate
-    // row untouched" — no PullRequestDetail unique forbids two of them on one
-    // (branchArtifactId, number). Keying githubId ahead of the repo gave this
-    // pair two identities and counted the PR's lines twice.
     const adopted = pr({
       id: "row-adopted",
       githubId: "PR_node_1",
@@ -122,10 +108,6 @@ describe("dedupeMergedPrs", () => {
   });
 
   it("lets the App-owned row settle a size disagreement, not arrival order", () => {
-    // Both rows are sized and they disagree. Whichever the query emitted first
-    // used to win, so one PR's reported size depended on row ordering — not a
-    // fact about the PR. The row carrying a githubId is the App/webhook
-    // projection, so its numbers came from GitHub.
     const appRow = pr({ id: "row-app", githubId: "PR_node_1", additions: 100 });
     const desktopRow = pr({ id: "row-desktop", additions: 7 });
 
@@ -140,8 +122,6 @@ describe("dedupeMergedPrs", () => {
 
 describe("mergedPrLocTotals", () => {
   it("counts a multi-PR branch's PRs once each, not the branch total per PR", () => {
-    // The defect this replaces: both PRs on one branch read the BRANCH's whole
-    // line total, so a branch with 15 + 25 lines of PRs reported 40 twice.
     const totals = mergedPrLocTotals(
       dedupeMergedPrs([
         pr({ id: "a", number: 1, additions: 10, deletions: 5 }),
@@ -163,14 +143,10 @@ describe("mergedPrLocTotals", () => {
 
     expect(totals.totalLines).toBe(15);
     expect(totals.unknownLocCount).toBe(1);
-    // The median population excludes the unknown PR — folding it in as 0 was
-    // what dragged the median toward zero.
     expect(totals.knownLocValues).toEqual([15]);
   });
 
   it("reports every PR as unknown when the projection sizes none of them", () => {
-    // The caller turns this into a null KLOC ("—"), never a 0.0 that would
-    // claim no lines landed.
     const totals = mergedPrLocTotals(
       dedupeMergedPrs([
         pr({ id: "a", number: 1, additions: null, deletions: null }),
@@ -215,10 +191,6 @@ describe("dedupeMergedPrsWithEarliestCreation", () => {
   ) => ({ ...pr(overrides), branchArtifact: { createdAt } });
 
   it("rewrites the winner to the earliest branch creation a twin carries", () => {
-    // The sized App row wins the dedupe on diff stats — a fact with no bearing
-    // on timing — and its branch artifact can be projected AFTER the merge.
-    // The unsized desktop twin observed the branch first, so the winner must
-    // represent the pull request's timing with that earlier instant.
     const early = new Date("2026-08-01T00:00:00.000Z");
     const late = new Date("2026-08-03T00:00:00.000Z");
     const appRow = withCreation(
@@ -235,7 +207,6 @@ describe("dedupeMergedPrsWithEarliestCreation", () => {
     expect(deduped).toHaveLength(1);
     expect(deduped[0]?.id).toBe("row-app");
     expect(deduped[0]?.branchArtifact.createdAt).toEqual(early);
-    // The rewrite copies; the caller's input rows stay untouched.
     expect(appRow.branchArtifact.createdAt).toEqual(late);
   });
 
@@ -265,14 +236,7 @@ describe("dedupeMergedPrsWithEarliestCreation", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// ISS-8184 — the raw-line KPIs that ship beside the deprecated KLOC ones
-// ---------------------------------------------------------------------------
-
 describe("mergedLocKpis raw-line twins", () => {
-  // Two keys per pair, deliberately: ruling 3 is a per-key contract, and a
-  // single-key fixture cannot tell a per-field migration from a producer that
-  // renamed one key and called it done.
   it("emits both vocabularies, the KLOC one in thousands and the LOC one in lines", () => {
     const kpis = mergedLocKpis(
       mergedPrLocTotals([pr({ additions: 8000, deletions: 987 })]),
@@ -290,15 +254,11 @@ describe("mergedLocKpis raw-line twins", () => {
 
     expect(kpis.loc.label).toBe("Merged LOC");
     expect(kpis.mergedLoc.label).toBe("Merged LOC");
-    // The deprecated pair keeps emitting for a client that predates the flag.
     expect(kpis.kloc.label).toBe("KLOC merged");
     expect(kpis.mergedKloc.label).toBe("KLOC merged");
   });
 
   it("does not recover lines by scaling the rounded KLOC back up", () => {
-    // 8,987 lines rounds to 9.0 KLOC. A consumer multiplying that by 1,000 gets
-    // 9,000 — the precision loss that makes the raw-line key necessary rather
-    // than merely tidier.
     const kpis = mergedLocKpis(
       mergedPrLocTotals([pr({ additions: 8000, deletions: 987 })]),
       null
@@ -308,8 +268,6 @@ describe("mergedLocKpis raw-line twins", () => {
   });
 
   it("carries the unknown through to the raw-line pair rather than reporting 0", () => {
-    // No merged PR carries line counts, so the window's volume is UNKNOWN. A
-    // raw-line 0 here would read as a measured "nothing landed".
     const kpis = mergedLocKpis(
       mergedPrLocTotals([pr({ additions: null, deletions: null })]),
       null
@@ -328,12 +286,6 @@ describe("mergedLocKpis raw-line twins", () => {
   });
 });
 
-/**
- * ISS-11589 moved Median PR size onto the Branches card's Product-eligible
- * cohort while the lines-landed tiles kept folding the deduped row scan. The two
- * are different populations — the scan applies the Wrote check with no
- * default-branch authority gate — so each caption has to quote its own.
- */
 describe("the Delivery size-coverage captions", () => {
   it("quotes the median's own population, not the row scan's", () => {
     const kpis = mergedLocKpis(

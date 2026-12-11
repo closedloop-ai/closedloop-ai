@@ -15,12 +15,6 @@ export const grantSchema = z.object({
 });
 export type Grant = z.infer<typeof grantSchema>;
 
-/**
- * True when some grant covers `address` at `access` or higher (`write`
- * implies `read`). `*` matches exactly one segment and only in the final
- * position. The address's org segment must equal `tokenOrg`, whatever the
- * grants say, so a grant can never reach into another organization.
- */
 export function matchGrant(
   grants: readonly Grant[],
   address: string,

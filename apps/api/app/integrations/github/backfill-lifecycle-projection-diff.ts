@@ -17,20 +17,17 @@ type LifecycleProjectionDiff = {
   branchLastActivityProjectionChangeCount: number;
 };
 
-/** Branch fields needed to predict lifecycle aggregate advancement. */
 export type LifecycleBranch = {
   artifactId: string;
   branchName: string;
   lastActivityAt: Date | null;
 };
 
-/** Persisted PR identity needed to build canonical lifecycle atom keys. */
 export type LifecyclePullRequest = {
   id: string;
   number: number;
 };
 
-/** Predict atom inserts and monotonic Last-active writes for one bounded payload. */
 export async function predictBackfillLifecycleProjectionDiff(
   db: TransactionClient,
   input: {

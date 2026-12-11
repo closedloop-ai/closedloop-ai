@@ -48,36 +48,18 @@ describe("getPullRequestLifecycle", () => {
       },
     },
     {
-      expected: PullRequestLifecycle.Closed,
-      fallbackState: GitHubPRState.Closed,
-      name: "fallback terminal state wins over stale draft metadata",
-      pullRequest: { isDraft: true, prState: null },
-    },
-    {
-      expected: PullRequestLifecycle.Open,
-      fallbackState: GitHubPRState.Open,
-      name: "null PR detail uses open fallback without draft metadata",
-      pullRequest: null,
-    },
-    {
       expected: null,
-      name: "missing PR state without fallback",
+      name: "missing PR state",
       pullRequest: { isDraft: true, prState: null },
     },
     {
       expected: null,
-      fallbackState: "UNKNOWN",
-      name: "unknown fallback state",
+      name: "null PR detail",
       pullRequest: null,
     },
-  ] as const)(
-    "derives $name as $expected",
-    ({ expected, fallbackState = null, pullRequest }) => {
-      expect(getPullRequestLifecycle(pullRequest, fallbackState)).toBe(
-        expected
-      );
-    }
-  );
+  ] as const)("derives $name as $expected", ({ expected, pullRequest }) => {
+    expect(getPullRequestLifecycle(pullRequest)).toBe(expected);
+  });
 
   it("keeps the Draft label canonical", () => {
     expect(PullRequestLifecycleLabels[PullRequestLifecycle.Draft]).toBe(

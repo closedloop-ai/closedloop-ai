@@ -1,15 +1,3 @@
-/**
- * @file loc-per-dollar-uncovered-operand-zero-cost.test.ts
- * @description ISS-10730 (whitlockk, #7718 review): a MEASURED $0 is a known
- * figure, so `locPerDollarUncoveredOperand` must NOT name `cost` uncovered for
- * it — that would tell the reader we could not price work we know was free.
- *
- * The distinction under test is null-versus-zero, not zero-versus-positive:
- * `costMeasured: false` is genuinely unknown and DOES name `cost`, while
- * `costMeasured: true` at exactly $0 is an undefined ratio and names nothing.
- * Collapsing a measured 0 to null before the resolver sees it makes those two
- * cases indistinguishable, which is the defect these cases pin.
- */
 import { AgentComponentKind } from "@repo/api/src/types/agent-component";
 import { InvocationLocPerDollarUncoveredOperand } from "@repo/api/src/types/agent-component-invocation-lines";
 import { LOC_SOURCE_GIT } from "@repo/api/src/utils/session-loc";
@@ -33,8 +21,6 @@ function locCost(
     loc,
     locSource: LOC_SOURCE_GIT,
     repositoryFullName: null,
-    // Irrelevant to the uncovered-operand resolution under test; `null` rather
-    // than `0` so the fixture claims no measurement it did not take.
     tokens: null,
   };
 }

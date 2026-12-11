@@ -1,12 +1,3 @@
-/**
- * The Measured* stories on the Grid Table List Surface skip their layout
- * assertions when `getBoundingClientRect` reports no width, which it always
- * does in jsdom. These cases give the host a layout: every element measures as
- * wide as its nearest ancestor with an inline pixel width, and a resizable
- * ResizeObserver stub reports that same width. Then the stories' own `play`
- * assertions run in full, and a hand-driven flow crosses the breakpoint in
- * both directions through each mode's click handler.
- */
 import { CARD_FALLBACK_BREAKPOINT } from "@repo/design-system/lib/column-order";
 import { composeStory } from "@storybook/react";
 import { render, screen } from "@testing-library/react";
@@ -25,6 +16,7 @@ import frozenListSurfaceMeta, {
   MeasuredCompact as frozenMeasuredCompactStory,
   MeasuredFocusHandoff as frozenMeasuredFocusHandoffStory,
 } from "../stories/grid-table-list-surface.stories";
+import { MeasuredListSurfaceStory } from "../stories/support/grid-table-list-surface-story-fixtures";
 
 const HOST_TEST_ID = "grid-table-measured-width-host";
 const ROW_NAME = "Alpha";
@@ -121,6 +113,26 @@ describe("Grid Table List Surface measured stories with layout", () => {
   );
 
   it(
+    "a selected data column keeps the wide lattice below the breakpoint (ISS-14200)",
+    () => {
+      resizeStub = stubResizableContainerWidthPx(CARD_FALLBACK_BREAKPOINT - 1);
+      render(
+        <MeasuredListSurfaceStory
+          initialMode="compact"
+          initialWidth={CARD_FALLBACK_BREAKPOINT - 1}
+          keepOwnerColumn
+        />
+      );
+      expect(screen.getByRole("grid")).toHaveAttribute("aria-colcount", "2");
+      expect(
+        screen.getByRole("columnheader", { name: "Owner" })
+      ).toBeInTheDocument();
+      expect(screen.getByText("Ada Lovelace")).toBeVisible();
+    },
+    CASE_TIMEOUT_MS
+  );
+
+  it(
     "MeasuredExpanded renders the grid at the breakpoint",
     async () => {
       resizeStub = stubResizableContainerWidthPx(CARD_FALLBACK_BREAKPOINT);
@@ -135,8 +147,6 @@ describe("Grid Table List Surface measured stories with layout", () => {
     "MeasuredFocusHandoff keeps focus on the row action across the breakpoint",
     async () => {
       resizeStub = stubResizableContainerWidthPx(CARD_FALLBACK_BREAKPOINT - 1);
-      // A real ResizeObserver fires when the host's width changes; this bridges
-      // the host's inline style to the stub the same way.
       const bridge = new MutationObserver(() =>
         resizeStub?.setWidth(hostWidthPx())
       );
@@ -167,8 +177,6 @@ describe("Grid Table List Surface measured stories with layout", () => {
       render(<Story />);
       expect(screen.getByRole("grid")).toHaveAttribute("aria-colcount", "1");
 
-      // The current surface keeps the viewport fixed while its fixture toggles
-      // the same compact/expanded projection owned by the responsive host.
       await userEvent.click(screen.getByRole("button", { name: ROW_NAME }));
       expect(screen.getByRole("grid")).toHaveAttribute("aria-colcount", "2");
 

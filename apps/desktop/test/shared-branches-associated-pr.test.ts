@@ -27,7 +27,7 @@ test("detail identity stays aligned with its persisted associated-PR collection"
   assert.equal(detail?.prNumber, 42);
   assert.equal(detail?.prTitle, null);
   assert.equal(detail?.prState, null);
-  assert.equal(detail?.status, BranchStatus.Open);
+  assert.equal(detail?.status, BranchStatus.Draft);
   assert.equal(detail?.reviewDecision, null);
   assert.equal(detail?.checksStatus, null);
   assert.equal(detail?.associatedPullRequests?.selectedId, "acme/web#42");

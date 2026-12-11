@@ -106,9 +106,6 @@ describe("branchListOrderBySql", () => {
       DEFAULT_BRANCH_STATUS_ORDERING
     ).sql;
 
-    // The unranked-row null check must test the Name key's real expression
-    // (branch_name), not fall back to a placeholder `NULL IS NULL` that would
-    // rank every row as equally "unranked".
     expect(sql).toMatch(NAME_SORT_NULL_CHECK_PATTERN);
   });
 });
@@ -146,8 +143,6 @@ describe("branchListFilterFlagsSql — priority filter", () => {
     const sql = branchListFilterFlagsSql(query()).sql;
 
     expect(sql).toContain("pass_priority");
-    // No members, no unset token selected: the whole predicate degenerates to
-    // TRUE rather than an empty ANY()/OR().
     expect(sql).not.toContain("dims.priority");
   });
 
@@ -178,21 +173,23 @@ const NAME_SORT_NULL_CHECK_PATTERN = /\(flagged\.branch_name[^)]*IS NULL\)/;
 describe("branchListFilterFlagsSql — includes/overlaps predicates", () => {
   it("builds a real ANY()/overlap predicate once a facet has a real selection", () => {
     const sql = branchListFilterFlagsSql(
-      query({ names: ["main"], collaborators: ["user-1"] })
+      query({ names: ["main"], tags: ["tag-1"] })
     ).sql;
 
     expect(sql).toContain("dims.branch_name = ANY");
-    expect(sql).toContain("dims.collaborator_keys &&");
+    expect(sql).toContain("dims.tag_ids &&");
   });
 
   it("matches unconditionally for a facet selection that is present but empty", () => {
-    const sql = branchListFilterFlagsSql(
-      query({ names: [], collaborators: [] })
-    ).sql;
+    const sql = branchListFilterFlagsSql(query({ names: [], tags: [] })).sql;
 
-    // An explicit empty array is not `undefined` — the length check (not just
-    // the nullish check) must still short-circuit both predicates to TRUE.
     expect(sql).not.toContain("dims.branch_name = ANY");
-    expect(sql).not.toContain("dims.collaborator_keys &&");
+    expect(sql).not.toContain("dims.tag_ids &&");
+  });
+
+  it("derives no Collaborators pass column", () => {
+    expect(branchListFilterFlagsSql(query({})).sql).not.toContain(
+      "collaborator"
+    );
   });
 });

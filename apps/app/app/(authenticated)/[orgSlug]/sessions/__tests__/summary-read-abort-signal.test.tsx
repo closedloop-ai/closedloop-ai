@@ -8,32 +8,6 @@ import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AppCoreAdapterProvider } from "@/lib/app-core-adapters";
 
-/**
- * ISS-7852 on the WEB surface.
- *
- * The shared suite in `@repo/app` proves the Sessions summary hooks hand their
- * read TanStack Query's `AbortSignal` and that it survives the shared API
- * client. What it cannot say is what the WEB SHELL puts behind the
- * `ApiTransportFetch` port, and that is the whole reason this ticket was scoped
- * across two surfaces: `apps/desktop` fills that port with an Electron IPC
- * bridge that cannot forward a signal at all, while `apps/app` fills it with
- * nothing — `AppCoreAdapterProvider`'s adapter declares no `fetch`, so the
- * shared client falls through to the platform `fetch`, which honors an
- * `AbortSignal` natively and really does tear the request down.
- *
- * So this case mounts the REAL web composition root rather than a harness
- * adapter, and asserts against the platform `fetch` seam itself: the init the
- * browser would have received carries a signal, and that signal aborts when the
- * range is superseded. Injecting a signal-ignoring transport into the web shell
- * — or dropping the thread anywhere above it — reds this.
- *
- * NOT what this asserts: that the newest range wins. That was already true on
- * `main` (`agentSessionKeys.usage` carries the filters, so a late answer lands
- * in its own cache entry), so an assertion of that shape is satisfied without
- * this change and proves nothing. Nothing rendered wrongly before; superseded
- * work was simply still paid for.
- */
-
 const SEVEN_DAY_START = "2026-08-20T00:00:00.000Z";
 const THIRTY_DAY_START = "2026-07-28T00:00:00.000Z";
 const USAGE_PATH = "/agent-sessions/usage";
@@ -49,10 +23,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-/**
- * Stands in for the browser's own `fetch`: records the init it was handed and
- * never answers, rejecting the way a real one does once its signal fires.
- */
 function stubPlatformFetch(recorded: RecordedRequest[]) {
   vi.stubGlobal(
     "fetch",
@@ -75,7 +45,6 @@ function stubPlatformFetch(recorded: RecordedRequest[]) {
   );
 }
 
-/** The real HTTP data source over the real shared client — no double between. */
 function HttpSourceProvider({ children }: { children: ReactNode }) {
   const api = useApiClient();
   return (
@@ -91,9 +60,6 @@ function Wrapper({ children }: { children: ReactNode }) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
   });
-  // The web shell's own composition root. `localTrustedAuthIdentity` picks the
-  // static auth adapter it already ships for local_trusted harnesses, so the
-  // API adapter under test is the real one without a live Clerk session.
   return (
     <AppCoreAdapterProvider localTrustedAuthIdentity={LOCAL_TRUSTED_IDENTITY}>
       <QueryClientProvider client={client}>
@@ -125,8 +91,6 @@ describe("the web Sessions summary read aborts a superseded range (ISS-7852)", (
     const superseded = recorded.find((request) =>
       request.url.includes(USAGE_PATH)
     );
-    // Live before the supersession, or "aborted" below was already true when it
-    // was written and could never fail.
     expect(superseded?.signal?.aborted).toBe(false);
 
     rerender({ startDate: THIRTY_DAY_START });

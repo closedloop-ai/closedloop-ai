@@ -1,16 +1,3 @@
-/**
- * Behavior tests for the Filter Popover demo's controller toggles.
- *
- * The `Default` story's own `play` already covers the two quick toggles
- * (hide-completed, favorites). What nothing exercises is the multi-select
- * categories, whose controller entries each branch on "already selected?" —
- * so every case below toggles a value ON and then back OFF and asserts the
- * trigger's category badge both times. Asserting only the ON step would leave
- * the removal half of each ternary unpinned.
- *
- * The trigger node is captured BEFORE the menu opens: Radix marks it
- * `aria-hidden` while open, which removes it from role-based queries.
- */
 import { DISPLAYED_ARTIFACT_STATUS } from "@repo/api/src/types/artifact-status";
 import { ARTIFACT_STATUS_DISPLAY_LABELS } from "@repo/api/src/types/artifact-status-display";
 import {
@@ -32,11 +19,11 @@ const NO_FILTERS_BADGE = "Filter";
 const ONE_CATEGORY_BADGE = "Filter1";
 const TWO_CATEGORY_BADGE = "Filter2";
 const ASSIGN_TO_ME_ITEM = "Assigned to me";
+const ADD_FILTER_LABEL = "Add filter";
 const IN_REVIEW_LABEL =
   ARTIFACT_STATUS_DISPLAY_LABELS[DISPLAYED_ARTIFACT_STATUS.InReview];
 const CASE_TIMEOUT_MS = 20_000;
 
-/** Submenu label → a value inside it, as rendered (label plus its count). */
 const CATEGORY_VALUES = [
   ["Assignee", "Jordan Lee"],
   ["Status", "Draft"],
@@ -54,27 +41,29 @@ function menuItemStartingWith(text: string) {
   return item;
 }
 
-/**
- * The "Assigned to me" row leads with the current user's avatar initials, so it
- * is matched on containment rather than prefix.
- */
-function menuItemContaining(text: string) {
-  const item = within(document.body)
-    .queryAllByRole("menuitem")
+function quickFilterChip(text: string) {
+  const chip = within(document.body)
+    .queryAllByRole("button")
     .find((candidate) => candidate.textContent?.includes(text));
-  if (!item) {
-    throw new Error(`no menu item containing "${text}"`);
+  if (!chip) {
+    throw new Error(`no quick filter chip containing "${text}"`);
   }
-  return item;
+  return chip;
 }
 
-/** Opens the popover on the empty-state story and returns its trigger node. */
-async function openEmptyPopover() {
+async function openEmptyPopover({ fields = true } = {}) {
   await Empty.run();
   const trigger = within(document.body).getAllByRole("button", {
     name: FILTER_TRIGGER_PATTERN,
   })[0];
   await userEvent.click(trigger);
+  if (fields) {
+    await userEvent.click(
+      await within(document.body).findByRole("button", {
+        name: ADD_FILTER_LABEL,
+      })
+    );
+  }
   return trigger;
 }
 
@@ -82,7 +71,7 @@ describe("FilterPopoverDemo", () => {
   it(
     "starts with no categories applied",
     async () => {
-      const trigger = await openEmptyPopover();
+      const trigger = await openEmptyPopover({ fields: false });
       expect(trigger.textContent).toBe(NO_FILTERS_BADGE);
     },
     CASE_TIMEOUT_MS
@@ -106,12 +95,12 @@ describe("FilterPopoverDemo", () => {
   it(
     "adds and then removes the current user via Assigned to me",
     async () => {
-      const trigger = await openEmptyPopover();
+      const trigger = await openEmptyPopover({ fields: false });
 
-      await userEvent.click(menuItemContaining(ASSIGN_TO_ME_ITEM));
+      await userEvent.click(quickFilterChip(ASSIGN_TO_ME_ITEM));
       expect(trigger.textContent).toBe(ONE_CATEGORY_BADGE);
 
-      await userEvent.click(menuItemContaining(ASSIGN_TO_ME_ITEM));
+      await userEvent.click(quickFilterChip(ASSIGN_TO_ME_ITEM));
       expect(trigger.textContent).toBe(NO_FILTERS_BADGE);
     },
     CASE_TIMEOUT_MS
@@ -155,8 +144,6 @@ describe("FilterPopoverDemo", () => {
   it(
     "counts a created-at date filter as one applied category",
     async () => {
-      // The base story's own date filter is on `updatedAt`; this is the
-      // other arm of the chip label's field switch.
       const base = emptyStory.args?.initialState;
       if (!base) {
         throw new Error("Empty story carries no initialState arg");

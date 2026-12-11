@@ -1,9 +1,3 @@
-/**
- * ISS-12552: a session's evidence links sync after its ingest slice commits.
- * The attribution flag is never read while the slice transaction is open, and
- * an unavailable flag answer leaves the snapshot's links digest stale so a
- * resync with the same digest syncs the links once the flag answers.
- */
 import { Harness } from "@repo/api/src/types/agent-component";
 import {
   AGENT_SESSION_SYNC_SCHEMA_VERSION,
@@ -37,7 +31,6 @@ import { upsertSessionsBatch } from "../upsert-sessions-batch";
 
 const flag = vi.hoisted(() => ({
   answer: null as boolean | null,
-  openTransactions: 0,
   readInsideTransaction: false,
 }));
 vi.mock("@/lib/attribution-evidence-policy-feature", async (importOriginal) => {
@@ -46,7 +39,9 @@ vi.mock("@/lib/attribution-evidence-policy-feature", async (importOriginal) => {
       typeof import("@/lib/attribution-evidence-policy-feature")
     >();
   const read = () => {
-    if (flag.openTransactions > 0) {
+    // ISS-14995: this read's own call chain, not every transaction open in
+    // the process (a post-commit notification write runs beside it).
+    if (withDb.inTransaction()) {
       flag.readInsideTransaction = true;
     }
     return Promise.resolve(flag.answer);
@@ -69,17 +64,7 @@ describe.skipIf(!keys().DATABASE_URL)(
   () => {
     beforeEach(() => {
       flag.answer = null;
-      flag.openTransactions = 0;
       flag.readInsideTransaction = false;
-      const tx = withDb.tx;
-      vi.spyOn(withDb, "tx").mockImplementation(async (fn, options) => {
-        flag.openTransactions += 1;
-        try {
-          return await tx(fn, options);
-        } finally {
-          flag.openTransactions -= 1;
-        }
-      });
     });
 
     afterEach(async () => {
@@ -201,7 +186,6 @@ function readClaim(documentId: string): OperationClaim {
   };
 }
 
-/** The same claims, so the same digest, at a later session update time. */
 function session(updatedAt: string, documentId: string): SyncedAgentSession {
   const claims = [readClaim(documentId)];
   return {

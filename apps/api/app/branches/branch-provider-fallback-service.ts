@@ -1,7 +1,7 @@
 import { normalizeRepoFullName } from "@repo/api/src/types/branch-repository";
 import { ArtifactType, withDb } from "@repo/database";
+import { parseGitHubPullRequestUrl } from "@repo/github/pull-request-url";
 import { log } from "@repo/observability/log";
-import { parseGitHubPullRequestUrl } from "@/app/artifact-links/pull-requests/pull-request-url";
 
 type ProviderPullRequest = {
   htmlUrl: string | null;
@@ -9,10 +9,6 @@ type ProviderPullRequest = {
   repositoryFullName: string | null;
 };
 
-/**
- * Batch-project whether Branches have the exact provider PR fallback accepted
- * by the legacy compatibility resolver. Failures omit every optional signal.
- */
 export const branchProviderFallbackService = {
   async findByIds(
     organizationId: string,
@@ -71,10 +67,6 @@ export const branchProviderFallbackService = {
   },
 };
 
-/**
- * Return a persisted PR URL only when its URL identity matches the selected
- * repository and PR number.
- */
 export function matchingGitHubPullRequestUrl(
   pullRequest: ProviderPullRequest | null | undefined
 ): string | null {

@@ -7,25 +7,19 @@ import {
 } from "@repo/api/src/types/comment-anchor";
 import { CommentAnchorKind } from "@repo/api/src/types/comment-anchor-kind";
 import type { CommentThreadDto } from "@repo/api/src/types/comment-thread-dto";
+import { selectionTextSelector } from "@repo/collaboration/client/comment-anchor-selection";
+import { scrollToAnchor } from "@repo/collaboration/client/scroll-to-anchor";
+import type { Editor } from "@tiptap/react";
 import {
   anchorPreviewText,
   isAnchorRevealable,
 } from "../components/comments/comments-pane-model";
 
-/** Where an anchor points, as a surface shows it. */
 export type ResolvedCommentAnchor = {
-  /** The quoted text or `path:line`; null for the whole artifact. */
   label: string | null;
-  /** The provider's own page for the thread, when it has one. */
   linkOut: string | null;
 };
 
-/**
- * One anchor kind on one surface (PLN-2162 M2.5): `capture` turns the
- * surface's current selection into an anchor, `resolve` says where an anchor
- * points, and `reveal` takes the viewer there. A kind with no `reveal` is
- * shown but cannot be revealed here.
- */
 export type CommentAnchorAdapter<
   Kind extends CommentAnchorKind = CommentAnchorKind,
 > = {
@@ -35,25 +29,20 @@ export type CommentAnchorAdapter<
     anchor: CommentAnchorByKind[Kind],
     thread: CommentThreadDto
   ) => ResolvedCommentAnchor;
-  reveal?: (anchor: CommentAnchorByKind[Kind]) => void;
+  reveal?: (
+    anchor: CommentAnchorByKind[Kind],
+    thread: CommentThreadDto
+  ) => void;
 };
 
-/** Any one kind's adapter, kept as a union so each stays typed to its kind. */
 export type AnyCommentAnchorAdapter = {
   [Kind in CommentAnchorKind]: CommentAnchorAdapter<Kind>;
 }[CommentAnchorKind];
 
 export type CommentAnchorRegistry = {
-  /** The pane's `revealableAnchorKinds`. */
   revealableAnchorKinds: readonly CommentAnchorKind[];
   capture: (kind: CommentAnchorKind) => CommentAnchor | null;
-  /** Null for a thread with no anchor, or a kind this surface has no adapter for. */
   resolve: (thread: CommentThreadDto) => ResolvedCommentAnchor | null;
-  /**
-   * Reveals the thread's anchor; false when this surface cannot (no adapter,
-   * no `reveal`, or a placement the server no longer holds), so the pane keeps
-   * its unsupported-anchor state.
-   */
   reveal: (thread: CommentThreadDto) => boolean;
 };
 
@@ -85,7 +74,7 @@ export function createCommentAnchorRegistry(
       }
       return (
         withAdapter(byKind, anchor, (adapter, typed) => {
-          adapter.reveal?.(typed);
+          adapter.reveal?.(typed, thread);
           return true;
         }) ?? false
       );
@@ -93,7 +82,6 @@ export function createCommentAnchorRegistry(
   };
 }
 
-/** The whole artifact: nothing to capture beyond the kind, nothing to reveal. */
 export function createArtifactAnchorAdapter(): CommentAnchorAdapter<
   typeof CommentAnchorKind.Artifact
 > {
@@ -104,12 +92,6 @@ export function createArtifactAnchorAdapter(): CommentAnchorAdapter<
   };
 }
 
-/**
- * A Session trace row. The host injects its trace's selection capture
- * (`resolveTraceSelection`) and jump (`useTraceJump().jumpToRow`), both owned
- * by the agents slice, which `shared/` does not import. The jump also gets the
- * whole anchor, for a host that reveals a placement rather than a row.
- */
 export function createTraceAnchorAdapter({
   captureSelection,
   jumpToRow,
@@ -131,10 +113,6 @@ export function createTraceAnchorAdapter({
   };
 }
 
-/**
- * A GitHub `path:line`: never captured here (GitHub threads are written on
- * GitHub) and revealed only by its link-out.
- */
 export function createCodeAnchorAdapter(): CommentAnchorAdapter<
   typeof CommentAnchorKind.Code
 > {
@@ -154,6 +132,26 @@ function withAdapter<Result>(
   use: (adapter: CommentAnchorAdapter, anchor: CommentAnchor) => Result
 ): Result | null {
   const adapter = byKind.get(anchor.kind);
-  // The map is keyed by each adapter's own kind, so this adapter takes this anchor.
   return adapter ? use(adapter as CommentAnchorAdapter, anchor) : null;
+}
+
+export function createTextCommentAnchorAdapter({
+  getEditor,
+  documentVersion,
+}: {
+  getEditor: () => Editor | null;
+  documentVersion: number;
+}): CommentAnchorAdapter<typeof CommentAnchorKind.Text> {
+  return {
+    kind: CommentAnchorKind.Text,
+    capture: () => {
+      const editor = getEditor();
+      const selector = editor ? selectionTextSelector(editor.state) : null;
+      return selector
+        ? { kind: CommentAnchorKind.Text, documentVersion, ...selector }
+        : null;
+    },
+    resolve: (anchor) => ({ label: anchor.quote.exact, linkOut: null }),
+    reveal: (_anchor, thread) => scrollToAnchor(thread.id),
+  };
 }

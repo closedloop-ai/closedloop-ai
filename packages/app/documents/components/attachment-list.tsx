@@ -5,7 +5,7 @@ import {
   type FileAttachment,
 } from "@repo/api/src/types/attachment";
 import { INLINE_ATTACHMENT_BADGE_LABEL } from "@repo/app/documents/lib/attachment-visibility";
-import { formatAttachmentSize } from "@repo/app/documents/lib/format-attachment-size";
+import { formatAttachmentSize } from "@repo/app/shared/lib/format-attachment-size";
 import { Badge } from "@repo/design-system/components/ui/badge";
 import { Button } from "@repo/design-system/components/ui/button";
 import { cn } from "@repo/design-system/lib/utils";
@@ -21,14 +21,6 @@ export type AttachmentListProps = {
   emptyState?: ReactNode;
 };
 
-/**
- * Wrap-enabled list of attachment chips for artifact detail surfaces.
- * Every attachment gets a download button when an `onDownload` handler is
- * provided — images included (ISS-8036), whose thumbnail links to a preview URL
- * that only ever opened the image, never saved it. Non-image types
- * (`.md`, `.txt`, `.pdf`, `.csv`, …) additionally make the filename itself
- * clickable, since they have no thumbnail to click.
- */
 export function AttachmentList({
   attachments,
   className,
@@ -69,21 +61,11 @@ function AttachmentChip({
   onDelete,
   actionVisibility,
 }: Readonly<AttachmentChipProps>) {
-  // On a touch pointer there is no hover to reveal the download / delete
-  // actions, so `touch:opacity-100` keeps them visible; the mouse hover reveal
-  // is unchanged. `focus-visible:` does the same for the keyboard — these are
-  // focus stops, so without it tabbing lands on a control that renders nothing
-  // (WCAG 2.4.7).
   const actionClassName =
     actionVisibility === "always"
       ? undefined
       : "opacity-0 touch:opacity-100 focus-visible:opacity-100 group-hover:opacity-100";
 
-  // Non-image files have no thumbnail to click, so the filename itself becomes
-  // the affordance — this is what makes `.md`, `.txt`, `.pdf`, etc. attachments
-  // openable rather than dead text (FEA-1940). An image keeps its plain
-  // filename because its thumbnail is already the click target; the download
-  // button below serves both.
   const isFilenameClickable = !attachment.previewUrl && Boolean(onDownload);
 
   return (

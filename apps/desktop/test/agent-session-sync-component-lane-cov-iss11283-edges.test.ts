@@ -1,12 +1,3 @@
-/**
- * ISS-11283: branch coverage for `AgentComponentSyncLane` over a REAL migrated
- * store (see the lane-local harness). Covers the re-entrant single-flight
- * bounce, the pre-send gate reading a null target, a cursor row that vanishes
- * before its load, a NULL `last_seen_at` row whose persist fails and is
- * re-driven, a persist the caller awaits while it is in flight, a durable
- * dead-letter snapshot written from an epoch position, and the give-up stamp
- * resolving no source.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildAgentComponentSyncSourceKey } from "../src/main/agent-sync/agent-session-sync-source.js";
 import { gatewayLog } from "../src/main/logging/gateway-logger.js";
@@ -207,7 +198,6 @@ describe("AgentComponentSyncLane durable cursor persist", () => {
     const harness = createLaneHarness(opened, {
       send: () => Promise.resolve(acceptedResult()),
       afterCursorRead: async (rows) => {
-        // A scanner insert lands between the (empty) cursor read and recovery.
         if (rows.length === 0) {
           await seedInventoryRow(opened, "late-1", TS_A);
         }

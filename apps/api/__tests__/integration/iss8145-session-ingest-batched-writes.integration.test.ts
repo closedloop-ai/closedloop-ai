@@ -11,10 +11,9 @@
  * nothing here: the assertions below pin COUNT and IDENTITY of every row, which
  * is the only way a dropped or collapsed commit shows up.
  *
- * The ref set is sized at `MAX_SYNCED_ARTIFACT_REFS_PRODUCER` — the bound the
- * shipping desktop applies to itself. It is a client-side courtesy rather than
- * a server guarantee, which is exactly why the server side must be able to
- * carry a full one without degrading.
+ * The ref set is sized at 100, the desktop's per-session ref cut until ISS-14597
+ * removed it. Nothing on the server bounds it, which is exactly why the server
+ * side must be able to carry a large one without degrading.
  *
  * No timing assertion appears here, deliberately (`no-timing-assertions`): the
  * property under test is that the work COMPLETES and everything lands, and a
@@ -31,7 +30,6 @@ import {
 import {
   ArtifactRefRelation,
   ArtifactRefTargetKind,
-  MAX_SYNCED_ARTIFACT_REFS_PRODUCER,
   type SyncedArtifactRef,
 } from "@repo/api/src/types/session-artifact-link";
 import { withDb } from "@repo/database";
@@ -50,8 +48,8 @@ const BRANCH_NAME = "feat/iss-8145-batched-writes";
 const STARTED_AT = "2026-09-01T12:00:00.000Z";
 const UPDATED_AT = "2026-09-01T12:05:00.000Z";
 const EXTERNAL_SESSION_ID = "iss-8145-batched-session";
-/** One branch ref plus the commits; the branch ref is what the commits resolve onto. */
-const COMMIT_REF_COUNT = MAX_SYNCED_ARTIFACT_REFS_PRODUCER - 1;
+
+const COMMIT_REF_COUNT = 99;
 
 describeIfDb(
   "ISS-8145 desktop session ingest — batched per-session writes",
@@ -77,13 +75,10 @@ describeIfDb(
         );
 
         const persisted = await readCommitShas(organizationId);
-        // IDENTITY, not just the count: a batch that collapsed two refs onto one
-        // row, or dropped a chunk's tail, keeps a plausible-looking total.
+
         expect(persisted).toEqual(expectedShas());
         expect(persisted).toHaveLength(COMMIT_REF_COUNT);
 
-        // The desktop re-sends its full ref set on the next tick. Reconciling is
-        // idempotent, so this must add nothing and lose nothing.
         await agentSessionsService.upsertSessions(
           {
             organizationId,
@@ -131,7 +126,6 @@ function createRepositoryAuthority(organizationId: string) {
   );
 }
 
-/** Distinct, stable 40-char shas — the identity the assertions compare on. */
 function commitSha(index: number): string {
   return index.toString(16).padStart(40, "0");
 }
@@ -214,7 +208,6 @@ function branchRef(): SyncedArtifactRef {
   };
 }
 
-/** The commits all sit on ONE branch, so every one resolves and none defers. */
 function commitRefs(): SyncedArtifactRef[] {
   return Array.from({ length: COMMIT_REF_COUNT }, (_, index) => ({
     kind: ArtifactRefTargetKind.Commit,

@@ -45,7 +45,6 @@ describe("tag-artifact MCP tool", () => {
     return createToolHarnessWithMock(registerTagArtifact, apiClient);
   }
 
-  /** Route reads by path so a test never depends on call ordering. */
   function respondWith(
     tags: unknown[],
     document: unknown = {
@@ -73,7 +72,6 @@ describe("tag-artifact MCP tool", () => {
     expect(registerTool.mock.calls[0]?.[0]).toBe("tag-artifact");
     expect(description).toContain("READABLE AND WRITABLE");
     expect(description).toContain("GitHub");
-    // The asymmetry is the part an agent cannot predict, so it is pinned.
     expect(description).toContain("does NOT retract");
   });
 
@@ -114,8 +112,6 @@ describe("tag-artifact MCP tool", () => {
     expect(body.entityId).not.toBe(DOCUMENT_SLUG);
   });
 
-  // ISS-7461: an exact-name lookup is a single indexed request, not the
-  // whole catalogue filtered client-side.
   it("looks up the tag by an exact-name query argument", async () => {
     respondWith([existingTag]);
     post.mockResolvedValue({ applied: true });
@@ -123,26 +119,13 @@ describe("tag-artifact MCP tool", () => {
 
     await handler({ documentId: DOCUMENT_SLUG, tagName: "DSP" });
 
-    // `includeTotal` rides along deliberately: the envelope it asks for is the
-    // only reliable signal that the server understood `name`, rather than
-    // ignoring it and returning the whole catalogue as a bare array.
     expect(get).toHaveBeenCalledWith("/tags", {
       name: "DSP",
       includeTotal: "true",
     });
   });
 
-  // The local `findTagByName` matcher must run ONLY on the legacy bare-array
-  // branch. `lower(name)` in Postgres and `toLowerCase()` in JavaScript do
-  // not agree on every input — e.g. the Turkish dotless-I family, where
-  // `"İstanbul".toLowerCase()` keeps a combining dot and never equals
   // "istanbul" — so post-filtering an envelope match with the JS matcher
-  // could drop a row the server already matched and cause a spurious
-  // duplicate create.
-  // The other half of the same contract: an API too old to know `name` ignores
-  // it and answers with the whole catalogue as a BARE ARRAY. There the local
-  // matcher is not optional — it is the only thing that finds the tag — so the
-  // tool must still resolve rather than create a duplicate.
   it("still resolves an existing tag when an older API ignores ?name= and returns the whole catalogue", async () => {
     const wanted = { id: TAG_ID, name: "DSP", color: TagColor.Green };
     get.mockImplementation((path: string) => {
@@ -153,7 +136,6 @@ describe("tag-artifact MCP tool", () => {
           type: DocumentType.Feature,
         });
       }
-      // Legacy shape: unfiltered, and not an envelope.
       return Promise.resolve([
         { id: OTHER_TAG_ID, name: "unrelated", color: TagColor.Blue },
         wanted,
@@ -169,7 +151,6 @@ describe("tag-artifact MCP tool", () => {
     expect(payload.applied).toBe(true);
     expect(payload.created).toBe(false);
     expect(payload.tag.id).toBe(TAG_ID);
-    // No create: the tag was found locally, so the catalogue must not grow.
     expect(post.mock.calls.map(([path]) => path)).not.toContain("/tags");
   });
 
@@ -210,10 +191,6 @@ describe("tag-artifact MCP tool", () => {
     );
   });
 
-  // `findTagByName` matches the database's `lower(name)`, with no trimming.
-  // A padded name and its trimmed twin are distinct under the
-  // `(organization_id, lower(name))` unique index, so the legacy fallback
-  // must not treat them as the same tag.
   it("does not trim a padded name to match an existing tag on the legacy branch", async () => {
     respondWith([existingTag]);
     const createdTag = {
@@ -261,7 +238,6 @@ describe("tag-artifact MCP tool", () => {
       Record<string, unknown>,
     ];
     expect(createPath).toBe("/tags");
-    // The service cycles the palette itself; sending a color would override it.
     expect(createBody).toEqual({ name: "DSP" });
     expect(post.mock.calls[1]?.[0]).toBe("/entity-tags");
     expect(parseToolPayload(result as never)).toMatchObject({ created: true });
@@ -279,8 +255,6 @@ describe("tag-artifact MCP tool", () => {
     }
   });
 
-  // The race the ticket calls out: another writer wins between the read and
-  // the create. The call must still succeed, applying the winner's tag.
   it("recovers from a create conflict by re-reading and applying the winner", async () => {
     let tagsSeen = 0;
     get.mockImplementation((path: string) => {
@@ -304,7 +278,6 @@ describe("tag-artifact MCP tool", () => {
     });
 
     expect(tagsSeen).toBe(2);
-    // One rejected create, then the apply — the retry must not create twice.
     expect(post.mock.calls.filter(([path]) => path === "/tags")).toHaveLength(
       1
     );
@@ -333,7 +306,6 @@ describe("tag-artifact MCP tool", () => {
     expect(result.content[0]?.text).toContain("DSP");
   });
 
-  // Retry is 409-only: a rejected name must fail fast, not be posted twice.
   it("does not retry a create failure that is not a conflict", async () => {
     respondWith([]);
     post.mockRejectedValue(
@@ -363,7 +335,6 @@ describe("tag-artifact MCP tool", () => {
     expect(result.isError).toBe(true);
   });
 
-  // Ordering guarantee: a bad documentId must not leave a tag behind.
   it("fails on an unresolvable document without reading or creating tags", async () => {
     get.mockRejectedValue(
       new McpApiError("Artifact not found", { status: 404 })
@@ -377,19 +348,10 @@ describe("tag-artifact MCP tool", () => {
 
     expect(result.isError).toBe(true);
     expect(get).toHaveBeenCalledTimes(1);
-    // `get` now always takes a query-params second argument (even an exact
-    // `{name}` lookup), so `not.toHaveBeenCalledWith("/tags")` — a one-arg
-    // call shape — would never match any real call and pass vacuously
-    // regardless of whether "/tags" was actually read. Assert on the path
-    // alone instead.
     expect(get.mock.calls.map(([path]) => path)).not.toContain("/tags");
     expect(post).not.toHaveBeenCalled();
   });
 
-  // `GET /documents/:id` serves every document subtype, and `list-templates`
-  // hands an agent template UUIDs, so a template reaches this tool. It has no
-  // user-facing slug and no product surface that would show the tag, so the
-  // tag would be invisible and unremovable from the UI.
   it("refuses a template without reading or creating tags", async () => {
     respondWith([existingTag], {
       id: TEMPLATE_ID,
@@ -404,17 +366,10 @@ describe("tag-artifact MCP tool", () => {
 
     expect(result.isError).toBe(true);
     expect(result.content[0]?.text).toContain("template");
-    // See the comment on the same assertion above: `get` always takes a
-    // query-params second argument now, so the one-arg
-    // `not.toHaveBeenCalledWith("/tags")` shape would pass whether or not
-    // "/tags" was read.
     expect(get.mock.calls.map(([path]) => path)).not.toContain("/tags");
     expect(post).not.toHaveBeenCalled();
   });
 
-  // The guard is a deny-list of one, NOT an allow-list of slug prefixes:
-  // evergreen Documents (DOC-*, FEA-3949) are user-facing, have their own
-  // index and editor, and stay taggable.
   it("tags an evergreen DOC document", async () => {
     respondWith([existingTag], { id: ARTIFACT_ID, type: DocumentType.Doc });
     post.mockResolvedValue({ applied: true });
@@ -430,8 +385,6 @@ describe("tag-artifact MCP tool", () => {
     expect(parseToolPayload(result as never)).toMatchObject({ applied: true });
   });
 
-  // Version skew: an API build that does not project `type` must keep working
-  // rather than fail every call closed.
   it("tags a document whose response omits the subtype", async () => {
     respondWith([existingTag], { id: ARTIFACT_ID });
     post.mockResolvedValue({ applied: true });
@@ -450,7 +403,6 @@ describe("tag-artifact MCP tool", () => {
     expect(parseToolPayload(result as never)).toMatchObject({ applied: true });
   });
 
-  // A tag created by this call survives an apply failure, so the agent is told.
   it("reports that it created the tag when the apply then fails", async () => {
     respondWith([]);
     post.mockImplementation((path: string) => {
@@ -470,11 +422,6 @@ describe("tag-artifact MCP tool", () => {
     expect(result.content[0]?.text).toContain("was created by this call");
   });
 
-  // The lookup input must NOT enforce the create-time charset. `tags.name` is
-  // an unconstrained column, so a legacy or directly-written row can hold a
-  // name the regex rejects; gating the input here would list such a tag and
-  // then refuse to apply it — the same dead end `TagWireRow` avoids on `color`.
-  // A bad name for a NEW tag is still refused, by the API, one call later.
   it("accepts a stored name the create-time rule would reject", () => {
     const { registerTool } = harness();
     const inputSchema = registeredInputSchema(registerTool);
@@ -492,7 +439,6 @@ describe("tag-artifact MCP tool", () => {
         tagName: "x".repeat(TAG_NAME_MAX_LENGTH + 1),
       }).success
     ).toBe(true);
-    // An empty name identifies nothing, so it is still refused up front.
     expectIssue(
       inputSchema.safeParse({ ...valid, tagName: "" }),
       ["tagName"],
@@ -511,7 +457,6 @@ describe("tag-artifact MCP tool", () => {
       tagName: "p0_bug",
     });
 
-    // Matched, not re-created — the create path is never touched.
     expect(post).toHaveBeenCalledTimes(1);
     expect(post.mock.calls[0]?.[0]).toBe("/entity-tags");
     expect(parseToolPayload(result as never)).toMatchObject({

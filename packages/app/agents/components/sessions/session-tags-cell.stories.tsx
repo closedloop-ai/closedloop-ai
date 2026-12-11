@@ -19,7 +19,6 @@ const meta = {
 } satisfies Meta<typeof SessionTagsCell>;
 
 // No controls: the cell's only prop is a structured row projection, so each
-// state is a named story built from the canonical fixture.
 export default meta;
 type Story = StoryObj<typeof meta>;
 

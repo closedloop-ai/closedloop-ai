@@ -236,7 +236,6 @@ function metadata(held: boolean, userDataDir = profile) {
   );
 }
 
-/** Execute the actual CJS preload with real CJS Zod, without binding any sockets. */
 function createFixture(
   options: {
     held?: boolean;
@@ -254,7 +253,6 @@ function createFixture(
     value: listen,
     writable: true,
   });
-  // The instance must resolve the prototype wrapper installed by the actual CJS.
   const server = new Server();
   const mkdir = vi.fn(async (..._args: unknown[]) => "mkdir-result");
   const writeFile = vi.fn(async (..._args: unknown[]) => "write-result");

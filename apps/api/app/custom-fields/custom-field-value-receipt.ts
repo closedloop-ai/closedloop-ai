@@ -7,11 +7,6 @@ import type { OperationReceiptRecorder } from "@/lib/operation-receipts/operatio
 import type { OperationReceiptWrite } from "@/lib/operation-receipts/operation-receipt-writer";
 import type { RecordWriteInTransaction } from "@/lib/record-write-in-transaction";
 
-/**
- * ISS-12552: setting or clearing one custom field value on a
- * session or branch is a field update on that artifact. A value that did not
- * move is a no-op and names no field.
- */
 export function customFieldValueReceiptWrite(
   artifactId: string,
   fieldId: string,
@@ -27,10 +22,6 @@ export function customFieldValueReceiptWrite(
   };
 }
 
-/**
- * The value services' in-transaction callback for one field on one artifact;
- * undefined for a request that gets no receipt.
- */
 export function recordCustomFieldValueWrite(
   receipts: OperationReceiptRecorder,
   artifactId: string,

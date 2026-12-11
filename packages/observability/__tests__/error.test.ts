@@ -15,10 +15,6 @@ describe("parseError", () => {
   });
 
   it("reports a value whose message cannot be read instead of throwing", () => {
-    // Callers are catch blocks that owe their caller a response — the desktop
-    // auth wrapper logs through this before it records the error cause. A
-    // thrown value with a throwing `message` getter must not escape the catch
-    // that was handling it and reject the handler.
     const hostile = new Proxy(new Error("boom"), {
       get() {
         throw new Error("hostile get trap");

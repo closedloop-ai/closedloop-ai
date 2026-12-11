@@ -1,13 +1,3 @@
-/**
- * @file local-priority-read.test.ts
- * @description ISS-10332 / PLN-2086 Milestone 3 step 15 — the local Sessions
- * and Branches reads serve `priority` and order / filter by it the way the cloud
- * reads do, over a real migrated SQLite store.
- *
- * Both stored states per surface: a member and no priority (`null`).
- * Ordering is the cloud comparator's: the wire ordinal, never the enum spelling,
- * with no-priority rows last in BOTH directions.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -30,9 +20,9 @@ type Db = Awaited<ReturnType<typeof openSqliteAgentDatabase>>;
 
 const IMPORTED_AT = "2026-09-22T12:00:00.000Z";
 
-/** Session id → the value stored in `sessions.priority`. */
 const STORED: Readonly<Record<string, Priority | null>> = {
   "s-low": Priority.Low,
+  "s-medium": Priority.Medium,
   "s-high": Priority.High,
   "s-none": null,
 };
@@ -90,11 +80,10 @@ test("ISS-10332: the local Sessions list sorts by priority with unset rows last 
 
     const ascending = await order("asc");
     const descending = await order("desc");
-    // LOW before HIGH ascending: the ordinal, where the spelling sorts HIGH first.
-    assert.deepEqual(ascending.slice(0, 2), ["s-low", "s-high"]);
-    assert.deepEqual(descending.slice(0, 2), ["s-high", "s-low"]);
+    assert.deepEqual(ascending.slice(0, 3), ["s-high", "s-medium", "s-low"]);
+    assert.deepEqual(descending.slice(0, 3), ["s-low", "s-medium", "s-high"]);
     for (const ids of [ascending, descending]) {
-      assert.deepEqual(ids.slice(2), ["s-none"]);
+      assert.deepEqual(ids.slice(3), ["s-none"]);
     }
   } finally {
     await cleanup();
@@ -123,7 +112,6 @@ test("ISS-10332: the local Sessions priority facet matches the cloud's arms", as
   }
 });
 
-/** Branch name → the value stored on its `kind = 'branch'` artifact row. */
 const BRANCH_STORED: Readonly<Record<string, Priority | null>> = {
   "feat/low": Priority.Low,
   "feat/high": Priority.High,
@@ -142,7 +130,6 @@ async function openBranchSeededDb(): Promise<{
     now: () => IMPORTED_AT,
   });
   for (const [branchName, priority] of Object.entries(BRANCH_STORED)) {
-    // A pushed branch: the importer creates its artifact row from the ref.
     await db.importer.importSession(
       makeSession({
         sessionId: `session-${branchName}`,
@@ -200,7 +187,6 @@ test("ISS-10332: the local Branches page serves, sorts and filters by priority",
       (await names({ sortDir: BranchListSortDirection.Desc })).slice(0, 2),
       ["feat/high", "feat/low"]
     );
-    // A priority filter saved in cloud mode reaches the local page.
     assert.deepEqual(await names({ priorities: [Priority.High] }), [
       "feat/high",
     ]);

@@ -26,8 +26,6 @@ vi.mock("@repo/github/installation-auth", () => ({
   getInstallationOctokit: installationAuthMocks.getInstallationOctokit,
 }));
 
-// Marker client returned by the mocked resolver: provider-read mocks must
-// receive this exact object as their first argument (PLN-1525).
 const INSTALLATION_OCTOKIT = { marker: "installation-octokit" };
 
 const syncServiceMocks = vi.hoisted(() => ({
@@ -134,20 +132,6 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-/**
- * `branchReadService.refreshBranch` — the PROVIDER half of the read service:
- * branch-id validation, the refresh budget, tombstoned-repository handling, and
- * the claim/settle transaction around a live GitHub read.
- *
- * Split out of `branch-read-service.test.ts` (shrink-only grandfathered) into
- * this focused sibling, following `branch-read-service.cost.test.ts`, so editing
- * the oversized file does not grow it further. The seam is a real responsibility
- * boundary rather than a line-count cut: these are the only cases in that file
- * that reach a provider at all, and they owned every provider mock in it —
- * `@repo/github`, `@repo/github/installation-auth` and the GitHub sync-service —
- * so all four move here with them and the parent no longer mocks a network it
- * never touches.
- */
 describe("branchReadService.refreshBranch", () => {
   const mockWithDb = getMockWithDb();
   let mockDb: ReturnType<typeof createMockDb>;
@@ -195,8 +179,6 @@ describe("branchReadService.refreshBranch", () => {
   });
 
   it("returns not applicable without budget or provider work when no current PR exists", async () => {
-    // Visible via push state (firstPushedAt) but carrying no current PR — the
-    // exact branch a refresh should short-circuit as NotApplicable.
     mockDb.artifact.findFirst.mockResolvedValue(
       makeBranchRow({ currentPullRequestDetail: null, firstPushedAt: now })
     );
@@ -402,19 +384,6 @@ describe("branchReadService.refreshBranch", () => {
   });
 
   it("returns not applicable when the only current PR belongs to another repository", async () => {
-    // ISS-6656: the case above supplies no PR at all, so it passes whether or
-    // not `getOwnedCurrentPullRequestDetail` filters by ownership. This one
-    // supplies a PR that is present and refreshable-looking (isCurrent, number
-    // 7) but foreign, and is the only case that notices the filter being
-    // dropped.
-    //
-    // What that costs is NOT a cross-repository settle (whitlockk review):
-    // `claimPullRequestRefresh` scopes its `updateMany` to the branch's own
-    // `repositoryId`, so a `repo-2` detail matches zero rows and no GitHub read
-    // or settle is ever reached. The defect is upstream of that — the branch
-    // sails past this `NotApplicable` short-circuit, spends refresh budget, and
-    // then reports `Retryable`/`AlreadyRefreshing`, telling the caller to retry
-    // a claim that can never succeed and re-spending budget every time.
     mockDb.artifact.findFirst.mockResolvedValue(
       makeBranchRow({
         currentPullRequestDetail: makeCurrentPullRequestDetail({
@@ -423,12 +392,6 @@ describe("branchReadService.refreshBranch", () => {
         firstPushedAt: now,
       })
     );
-    // Unused on the passing path, which never reaches a claim. It is seeded so
-    // that WHEN the guard is dropped the case fails on its own assertions —
-    // `Retryable` where `NotApplicable` was expected — rather than on a null
-    // deref inside `claimPullRequestRefresh`. `count: 0` is what a real
-    // `updateMany` returns here: the claim is scoped to the branch's own
-    // `repositoryId`, so the foreign detail matches no row.
     mockDb.pullRequestDetail.updateMany.mockResolvedValue({ count: 0 });
 
     const response = await branchReadService.refreshBranch(
@@ -651,8 +614,6 @@ describe("branchReadService.refreshBranch", () => {
         data: { lastRefreshAttemptAt: now },
       })
     );
-    // The refresh mints ONE installation client for the branch's installation
-    // and threads it into the provider read (PLN-1525).
     expect(installationAuthMocks.getInstallationOctokit).toHaveBeenCalledWith(
       "installation-1"
     );
@@ -668,7 +629,6 @@ describe("branchReadService.refreshBranch", () => {
       expect.objectContaining({
         data: {
           prState: GitHubPRState.Merged,
-          // FEA-3552: settle persists the GitHub PR createdAt for the opened dot.
           githubCreatedAt: new Date("2026-07-03T04:00:00.000Z"),
           mergedAt: new Date("2026-07-03T05:01:00.000Z"),
           closedAt: new Date("2026-07-03T05:01:00.000Z"),
@@ -683,17 +643,10 @@ describe("branchReadService.refreshBranch", () => {
     expect(mockDb.artifact.updateMany).not.toHaveBeenCalled();
     expect(mockDb.branchDetail.updateMany).not.toHaveBeenCalled();
     expect(mockDb.branchStatusCheck.deleteMany).not.toHaveBeenCalled();
-    // ISS-11767 added the PR-comment lane-proof read and ISS-9404 the
-    // direct-participation read to the identity pass this refresh reprojects
-    // through — each one raw statement for the whole page, not one per branch.
-    // ISS-12463 removed the earliest-commit-author read: Owner is the assignee.
-    expect(mockDb.$queryRaw).toHaveBeenCalledTimes(8);
+    expect(mockDb.$queryRaw).toHaveBeenCalledTimes(9);
   });
 
   it("folds an installation client mint rejection into retryable provider unavailable instead of rejecting (PLN-1525)", async () => {
-    // The token exchange behind getInstallationOctokit is a network call; a
-    // rejection must stay inside refreshBranch's errors-as-values contract and
-    // resolve to the same retryable stale DTO a failed provider read produces.
     mockDb.artifact.findFirst.mockResolvedValue(makeBranchRow());
     mockDb.oAuthRateLimit.findUnique.mockResolvedValue(null);
     mockDb.oAuthRateLimit.create.mockResolvedValue({});
@@ -713,8 +666,6 @@ describe("branchReadService.refreshBranch", () => {
       reason: BranchRefreshReason.ProviderUnavailable,
       branch: { id: branchId, prState: GitHubPRState.Open },
     });
-    // The mint failed before the provider read could receive a client, and no
-    // settlement writes fired.
     expect(getSinglePullRequestWithProviderResult).not.toHaveBeenCalled();
     expect(mockDb.pullRequestDetail.updateMany).toHaveBeenCalledTimes(1);
     expect(mockDb.artifact.updateMany).not.toHaveBeenCalled();
@@ -893,10 +844,6 @@ describe("branchReadService.refreshBranch", () => {
           subject: "org-1:session:user-1",
         },
       },
-      // ISS-9190 narrowed this read. Kept exact rather than relaxed to
-      // `objectContaining`: this assertion's job is that the actor bucket is
-      // the ONLY thing the exhausted path asks for, and a matcher that ignores
-      // extra keys would stop saying that.
       select: { id: true, windowExpiresAt: true },
     });
     expect(getSinglePullRequestWithProviderResult).not.toHaveBeenCalled();

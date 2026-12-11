@@ -3,10 +3,6 @@ import { deleteEnvForTest } from "../../__tests__/test-helpers";
 import { resolveTracingConfig, TracingDisabledReason } from "../config";
 import { stubEnabledTracingEnv } from "./tracing-env";
 
-// The Datadog identity half of resolveTracingConfig: service/env defaults on
-// the keys() path, and the raw process.env fallback when keys() throws (the
-// standalone relay, a container, a test worker outside Next.js).
-
 const keysMode = vi.hoisted(() => ({ throws: false, returns: 0 }));
 
 vi.mock("../../keys", async (importOriginal) => {

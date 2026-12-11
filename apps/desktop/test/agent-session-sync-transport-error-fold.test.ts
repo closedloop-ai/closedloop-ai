@@ -1,24 +1,3 @@
-/**
- * @file agent-session-sync-transport-error-fold.test.ts
- * @description ISS-7568 unit coverage for the FEA-3364 thrown-`sendBatch` fold.
- * Drives the pure `applyTransportErrorFold` over a recording fake collaborator
- * and pins the classification the module exists to encode: a typed transport
- * throw (no HTTP answer) defers the LANE and charges no row (ISS-10602), a LOCAL
- * serialization failure is dead-lettered immediately and TERMINAL, and any other
- * throw gets a bounded budget and dead-letters RECOVERABLE so the FEA-3363
- * retry-after path re-drives it.
- *
- * The service suite (`agent-session-sync-service.test.ts`) drives the last two
- * arms through the whole lane and owns the lane-level outcomes: that an untyped
- * throw dead-letters at the budget and is not re-sent, and that a serialization
- * throw dead-letters on the FIRST throw. What it asserts on each is the
- * TELEMETRY reason (`transport_error` for both), which is a different axis from
- * the DEAD-LETTER reason this fold writes — so `transport_serialization`, the
- * non-recoverable flag that makes it terminal, the below-budget path, and which
- * collaborators the dead-letter calls all have no coverage there. That is what
- * this suite owns.
- */
-
 import assert from "node:assert/strict";
 import { SyncReason } from "@closedloop-ai/telemetry-contract/sync";
 import { AgentSessionSyncMode } from "@repo/api/src/types/agent-session";
@@ -31,13 +10,6 @@ import {
 } from "../src/main/agent-sync/agent-session-sync-transport-error-fold.js";
 import type { LaneEnvironmentalDeferState } from "../src/main/sync/lane-environmental-defer.js";
 
-/**
- * The two dead-letter reasons the fold writes, spelled here as the fold spells
- * them. Deliberately NOT `SyncReason` from `@repo/telemetry-contract`: that is
- * the telemetry attribute vocabulary and has no `transport_serialization`
- * member, so importing it would merge two vocabularies the sync AGENTS.md keeps
- * apart — and would delete this suite's oracle for the terminal arm.
- */
 const SERIALIZATION_REASON = "transport_serialization";
 const TRANSPORT_ERROR_REASON = "transport_error";
 
@@ -54,13 +26,10 @@ const THROWN_MESSAGE = /payload worker timed out/;
 const LANE_DEFER_NAMES_BUDGETS_INTACT =
   /agent-session batch \(incremental, ~512 B\) threw a transport error \(fetch failed\); deferring 2 session\(s\) for \d+s with retry budgets intact/;
 
-/** A throw the fold must charge to the row: not typed, not a serializer's. */
 const untypedThrow = () =>
   new Error("agent-session payload worker timed out after 30000ms");
-/** The shape the serialization arm keys on: a `TypeError` naming the encoder. */
 const serializationThrow = () =>
   new TypeError("Converting circular structure to JSON");
-/** The log is the ONLY record of a stranded batch, so it must name it. */
 const WARN_NAMES_LANE_AND_SIZE = /agent-session batch \(incremental, ~512 B\)/;
 const ONE_STRANDED_ID = /ids: s1;/;
 const TWO_STRANDED_IDS = /ids: s1, s2;/;
@@ -82,7 +51,6 @@ const LANE_DEFER_STATE: LaneEnvironmentalDeferState = {
 type Recorder = {
   deps: TransportErrorFoldDeps;
   counter: Map<string, number>;
-  /** Every collaborator call, in order — the fold's contract with the service. */
   calls: string[];
   cleared: string[];
   deadLettered: DeadLetterCall[];
@@ -126,7 +94,6 @@ function makeRecordingDeps(
     },
     queueSizes: () => {
       calls.push("queueSizes");
-      // Distinct non-zero depths so the log's remaining-work tail is checkable.
       return { incremental: 3, backfill: 2, deadLettered: 1 };
     },
     persistCursorIfCaughtUp: () => calls.push("persistCursorIfCaughtUp"),
@@ -203,7 +170,6 @@ test("ISS-7568: a serialization throw dead-letters immediately and is TERMINAL",
       ids: ["s1"],
       payloadBytes: 512,
       error: serializationThrow(),
-      // Well below the budget: a deterministic local bug must not wait for it.
       maxConsecutive: MAX_CONSECUTIVE_TRANSPORT_ERRORS,
     },
     recorder.deps
@@ -349,8 +315,6 @@ test("ISS-7568: the serialization arm dead-letters every id in the batch at once
 });
 
 test("ISS-10602: a typed transport throw defers the LANE and charges no row, even one at the budget edge", () => {
-  // "edge" sits one charge from the dead-letter, so a fold that still counted
-  // this throw would dead-letter it here; "fresh" has never been charged.
   const counter = new Map<string, number>([
     ["edge", MAX_CONSECUTIVE_TRANSPORT_ERRORS - 1],
   ]);

@@ -2,19 +2,11 @@ import { Notification } from "electron";
 import { gatewayLog } from "../logging/gateway-logger.js";
 import type { DesktopWindow } from "../window.js";
 
-/** The terminal-status notice the DB host hands to the notification lane. */
 export type SessionTerminalNotice = {
   sessionId: string;
   status: string;
 };
 
-/**
- * Fire a desktop Notification when a live agent session reaches a terminal
- * status, so users running a long session don't have to keep the window
- * focused to learn it finished. Gated on the `sessionCompletionNotifications`
- * flag by the caller; clicking deep-links to the session detail. Best-effort and
- * never throws into the DB-host message pump.
- */
 export function notifySessionTerminal(
   desktopWindow: DesktopWindow,
   notice: SessionTerminalNotice
@@ -28,9 +20,6 @@ export function notifySessionTerminal(
         : "Your agent session finished.",
     });
     notification.on("click", () => {
-      // Org-relative session-detail href; mirrors the renderer route
-      // table's sessionDetailHref (/sessions/:id), which the main process
-      // can't import.
       desktopWindow.showRoute(
         `/sessions/${encodeURIComponent(notice.sessionId)}`
       );

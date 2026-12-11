@@ -61,10 +61,6 @@ const PLAN_ROUTE = "/desktop/transcripts/sync-plan";
 const SESSION_ID = "iss12552-plan-session";
 const FILE_KEY = "main";
 
-/**
- * ISS-12552: an API-key transcript sync plan records one
- * Desktop sync receipt in the plan's own transaction.
- */
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 transcript sync-plan receipts",
   () => {
@@ -80,7 +76,6 @@ describe.skipIf(!keys().DATABASE_URL)(
         receiptRouteParams({})
       );
 
-      // The lane answers a transaction that threw with its retryable 503.
       expect(response.status).toBe(503);
       expect(forcedReceiptFailures()).toBe(1);
       expect(await readTranscriptStatus(computeTargetId)).toBeNull();

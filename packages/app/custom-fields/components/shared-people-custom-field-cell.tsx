@@ -17,7 +17,7 @@ import type { CustomFieldTableValue } from "./custom-field-table-cell";
  * PRD-722 (ISS-9349): the PEOPLE custom-field grid cell, rendered by the
  * multi-select champion instead of this package's own `DropdownMenu`.
  *
- * Reached only through `CustomFieldTableCell`'s `gridview-adoption` gate.
+ * Reached through `CustomFieldTableCell`'s PEOPLE branch.
  * Each toggle commits the whole next set through the champion's ledger, and
  * `onValueChange` returns the host's mutation promise, so a refused write puts
  * the confirmed people back on screen; the hand-rolled editor fired the write

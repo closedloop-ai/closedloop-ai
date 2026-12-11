@@ -8,15 +8,6 @@ import { openSnapshot } from "../../perf-import-desktop-snapshot-reads";
 import { type CorpusShiftTally, shiftCorpusIso } from "../core/corpus-shift";
 import type { VibeSeedContext } from "../stage";
 
-/**
- * ISS-12017: register every exact definition the golden Desktop store holds
- * (`agent_component_versions.content`) through `registerDefinitionVersion`, the
- * F1 registry writer the Desktop component sync calls. That one producer writes
- * the `DefinitionVersion`, its local `SourceOccurrence` on the vibe compute
- * target, and the `DefinitionVersionEditor` lineage row for the local-trusted
- * user, exactly as a sync from that user's device would.
- */
-
 const VERSION_SELECT = `
   SELECT
     v.component_kind AS "componentKind",
@@ -79,7 +70,6 @@ export async function registerGoldenDefinitionVersions(
         content: version.content,
         format: version.format,
         computeTargetId,
-        editorUserId: context.userId,
         installPath: version.installPath,
         ...(typeof observedAt === "string"
           ? { observedAt: new Date(observedAt) }

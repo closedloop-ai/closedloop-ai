@@ -1,16 +1,3 @@
-/**
- * ISS-10166: counterfactuals for the Layer 3 signed-cost checks
- * (test/golden/golden-layer3-signed-costs.ts).
- *
- * The L3 suite reads corpus-expectations.yaml inside its own fixture, so a
- * perturbed signed leaf cannot be injected there. These cases feed the pure
- * checks an in-memory signed slice cloned from a real-shaped fixture and bump
- * ONE leaf: by 2e-6 (red — a 1e-6 bump on a half-microdollar tie leaf can land
- * at exactly 5e-7 and stay green, so 1e-6 would not prove the predicate) and
- * by 4e-7 (green — inside the tolerance, where 14 of the 64 real leaves sit).
- *
- * Everything here is synthetic — no corpus files, no SQLite.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { l3Key } from "./golden/golden-layer3-facts.js";
@@ -29,7 +16,6 @@ import {
 const RED_BUMP = 2e-6;
 const GREEN_BUMP = 4e-7;
 
-// A real tie leaf: the store sums to 136.6680035 and the human signed .003.
 const TIE_SUM = 136.668_003_5;
 const TIE_SIGNED = 136.668_003;
 const SESSION_ID = "be42c362-31ba-4ac1-b4a5-65f447c2989d";
@@ -104,7 +90,6 @@ function cloneSigned(): typeof signedFixture {
 test("withinSignedUsd: strictly less than 1e-6, a tie leaf at 5e-7 is inside", () => {
   assert.equal(SIGNED_USD_TOLERANCE, 1e-6);
   assert.equal(withinSignedUsd(TIE_SUM, TIE_SIGNED), true);
-  // Exactly 1e-6 apart, both directions: strictly less means OUT.
   assert.equal(withinSignedUsd(0, SIGNED_USD_TOLERANCE), false);
   assert.equal(withinSignedUsd(SIGNED_USD_TOLERANCE, 0), false);
   assert.equal(withinSignedUsd(0, GREEN_BUMP), true);
@@ -213,7 +198,6 @@ test("cost conservation: a 2e-6 move on a tie leaf is red, 4e-7 is green", () =>
     red.cost_conservation_by_session[SESSION_ID]
   );
   assert.equal(redFailures.length, 1);
-  // The events leaf was not moved, so only the usage half reads false.
   assert.match(redFailures[0], USAGE_FALSE_EVENTS_TRUE);
   assert.match(redFailures[0], TIE_SESSION_PREFIX);
 
@@ -291,8 +275,6 @@ test("by-day cost: a signed day the rows never produced is red, not skipped", ()
 });
 
 test("wiring guard: names the signed leaves no check asserted this run", () => {
-  // Prime the latch here rather than lean on the cases above having run: this
-  // case owns both the exercised and the unexercised path.
   const signed = cloneSigned();
   const primed: string[] = [];
   checkSignedWindowCost(primed, "7", sums.windowCost, signed.windows["7"]);
@@ -314,8 +296,6 @@ test("wiring guard: names the signed leaves no check asserted this run", () => {
     { byModel: sums.byModel, byDay: sums.byDay }
   );
   assert.deepEqual(primed, []);
-  // A slice carrying a window and a session nothing checked is what the guard
-  // must name, and only those: both of the window's signed leaves, one session.
   const unexercised = {
     windows: { "7": { cost_usd_store: 0 }, "30": { cost_usd_store: 0 } },
     cost_conservation_by_session: {
@@ -334,7 +314,6 @@ test("wiring guard: names the signed leaves no check asserted this run", () => {
     assert.match(e.message, ZERO_SESSION_KEY);
     return true;
   });
-  // And the exercised slice passes, because the latch holds what ran above.
   assert.ok(
     checkedSignedCostKeys.has(l3Key("corpus", SIGNED_COST_KEYS.WindowCost("7")))
   );

@@ -14,12 +14,6 @@ import {
   type SessionCountSite,
 } from "../session-count-population-reconciliation";
 
-/**
- * Independent expectations for surviving count sites. Operator-directed #7531
- * retires the splash, checklist and scan-status sites; their reconciliation rows
- * retire with them. Each remaining site has its own population, so self-pairs
- * exercise agreement while distinct sites exercise scope differences.
- */
 const RECONCILIATION_FIXTURE = [
   {
     left: "sessionsListFooterOrg",
@@ -71,22 +65,6 @@ const RECONCILIATION_FIXTURE = [
   },
 ] as const;
 
-/**
- * ISS-10604's pairs, and the column they NOW render one date range against.
- *
- * The ticket was filed because the list read "active in this window" and the
- * dashboard read "started in this window", which put 10 on the Sessions page and
- * 7 on the Dashboard. The operator ruled ALIGN onto the list's basis
- * (2026-09-17); ISS-10604 shipped that behind `sessions-analytics-activity-window`
- * DEFAULT-OFF, so these rows correctly pinned the SPLIT rather than the target
- * while no viewer had the alignment (#7549 review, whitlockk). ISS-10541 retired the
- * cohort, so last activity is what both sides SHIP on and the same rule that
- * pinned `started` then pins `lastActivity` now.
- *
- * The expected column is the literal, never `SESSION_COUNT_DATE_BASIS`: a
- * fixture reading its answer from the enum it polices would follow a wrong
- * assignment wherever it went.
- */
 const ALIGNED_DATE_BASIS_PAIRS = [
   { left: "dashboardKpiTileThisDevice", right: "sessionsListFooterThisDevice" },
   { left: "dashboardKpiTileOrg", right: "sessionsListFooterOrg" },
@@ -145,12 +123,6 @@ describe("ISS-8474 AC-3: cross-surface count reconciliation", () => {
       const rightPopulation =
         SESSION_COUNT_SITE_POPULATION[right as SessionCountSite];
       expect(leftPopulation).not.toBe(rightPopulation);
-      // Assert the CONTENT, not merely that an array came back: every axis it
-      // names must be one the two scope records genuinely disagree on. NOTE
-      // since ISS-10541 no row here resolves to an EMPTY axis list — the rows
-      // that used to (tile versus footer, byte-identical scopes over different
-      // populations) are `reconciles` now and skipped above, so the empty case
-      // this loop once exercised is exercised by nothing.
       const axes = differingScopeAxes(leftPopulation, rightPopulation);
       for (const axis of axes) {
         expect(SESSION_COUNT_POPULATION_SCOPE[leftPopulation][axis]).not.toBe(
@@ -168,13 +140,7 @@ describe("ISS-8474 AC-3: cross-surface count reconciliation", () => {
         SESSION_COUNT_SITE_POPULATION[left as SessionCountSite];
       const listPopulation =
         SESSION_COUNT_SITE_POPULATION[right as SessionCountSite];
-      // The substantive claim, and the one that carries the ticket: the two
-      // SITES now map to the same population. Asserting each side's `dateBasis`
-      // separately would be comparing one record with itself now that they
-      // resolve to one key — two lines that cannot disagree.
       expect(dashboardPopulation).toBe(listPopulation);
-      // And that population is on the list's column, stated as the literal so a
-      // drift of BOTH sites onto `started` still reddens.
       expect(
         SESSION_COUNT_POPULATION_SCOPE[dashboardPopulation].dateBasis
       ).toBe("lastActivity");
@@ -184,11 +150,6 @@ describe("ISS-8474 AC-3: cross-surface count reconciliation", () => {
   it.each(ALIGNED_DATE_BASIS_PAIRS)(
     "$left and $right are derived as agreeing on a number",
     ({ left, right }) => {
-      // ISS-10541's headline, stated over the pair the ticket named. This is
-      // the case that inverts: while the tile had its own population the
-      // contract answered `intentionallyDiffers` and recorded the divergence as
-      // a known defect it could only report. Repointing either tile site back
-      // to a `dashboardWindowed*` population turns this red.
       expect(
         reconcileSessionCountSites(
           left as SessionCountSite,
@@ -199,11 +160,6 @@ describe("ISS-8474 AC-3: cross-surface count reconciliation", () => {
   );
 
   it("compares every axis a scope record carries", () => {
-    // `SESSION_COUNT_SCOPE_AXES` is a side inventory of the scope record's keys,
-    // and an axis on the record but missing from it is silently never compared.
-    // The coverage map is the compile-time half; this is the runtime half, and
-    // it reads the axis names as literals so deleting one from both the array
-    // and the map still reddens.
     expect([...SESSION_COUNT_SCOPE_AXES].sort()).toEqual([
       "dateBasis",
       "device",
@@ -232,16 +188,6 @@ describe("ISS-8474 AC-3: cross-surface count reconciliation", () => {
   });
 });
 
-/**
- * ISS-10888: the boundary is RECORDED, not modeled — so it is pinned here, where
- * a change to it has to be made on purpose.
- *
- * `SESSION_COUNT_MODELED_READ` is asserted against independent values rather
- * than read back from the module (its org scope is also the scope the web org
- * tile's render guard mounts at), and the org tile's population is checked against the
- * scope the statement claims for it: repointing the tile at a population that
- * is not org-owned would make the statement false, and reddens here.
- */
 describe("ISS-10888: the registry states which read it models", () => {
   it("models the unfiltered read, and the org aggregation scope for org sites", () => {
     expect(SESSION_COUNT_MODELED_READ).toStrictEqual({

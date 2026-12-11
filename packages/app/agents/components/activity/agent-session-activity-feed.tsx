@@ -29,10 +29,6 @@ export type AgentSessionActivityFeedProps = {
   getSessionHref?: (item: AgentSessionActivityHrefItem) => string;
 };
 
-/**
- * Shared package-only activity feed derived from existing list rows. The feed
- * does not query detail or raw event endpoints.
- */
 export function AgentSessionActivityFeed({
   getSessionHref,
 }: Readonly<AgentSessionActivityFeedProps>) {
@@ -90,10 +86,6 @@ function ActivityRow({
 }: Readonly<{
   activity: AgentSessionActivity;
 }>) {
-  // FEA-4051: surface-agnostic `@repo/navigation` `Link` (renders a real
-  // anchor) drives the active adapter on both web (Next router) and the desktop
-  // renderer (hash-store adapter). A raw `<a href>` was a dead click on desktop.
-  // Mirrors FEA-4018's agents-table fix.
   const sessionHref = activity.sessionHref;
   const isNavigable = sessionHref !== null;
   const title = sessionHref ? (
@@ -104,10 +96,6 @@ function ActivityRow({
     <span className="font-medium">{activity.label}</span>
   );
 
-  // A navigable row gets a whole-box hover treatment so the padded card reads
-  // as the target of its title link, instead of a bordered box where only the
-  // name string is clickable. The `Link` in the title stays the real anchor
-  // (accessible name + keyboard focus); this is a visual affordance only.
   return (
     <div
       className={
@@ -152,20 +140,11 @@ function ActivityRow({
 const ACTIVITY_STATUS_TONE: Record<AgentSessionActivityStatus, Tone> = {
   [AgentSessionActivityStatus.Active]: "success",
   [AgentSessionActivityStatus.AwaitingInput]: "accent",
-  // ISS-4586: terminal-not-failed reads muted, matching the SessionStatusBadge.
-  // ISS-4654 (review, #4651): the Completed and Abandoned entries went with
-  // their statuses. Abandoned was the last amber outcome in this slice — a
-  // `warning` tone on a run nobody observed failing.
   [AgentSessionActivityStatus.Inactive]: "muted",
   [AgentSessionActivityStatus.Failed]: "danger",
   [AgentSessionActivityStatus.Updated]: "default",
 };
 
-/**
- * Tones each activity status so Failed reads as danger and a finished run reads
- * muted instead of every row sharing one flat secondary chip. Mirrors the tone
- * vocabulary `SessionStatusBadge` uses for the same session lifecycle.
- */
 function activityStatusTone(status: AgentSessionActivityStatus): Tone {
   return ACTIVITY_STATUS_TONE[status];
 }

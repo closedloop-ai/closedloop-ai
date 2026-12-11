@@ -2,9 +2,6 @@
 
 import { ARTIFACT_STATUS_ROOT } from "@repo/api/src/types/artifact-status";
 import { ARTIFACT_STATUS_UNKNOWN_TOOLTIP } from "@repo/api/src/types/artifact-status-display";
-import { FeatureFlagAdapterProvider } from "@repo/app/shared/feature-flags/provider";
-import { createStaticFeatureFlagAdapter } from "@repo/app/shared/feature-flags/static-feature-flag-adapter";
-import { ARTIFACT_STATUS_LABEL_HONESTY_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
@@ -103,7 +100,7 @@ describe("ArtifactStatusBoard authority", () => {
     expect(onStatusChange).not.toHaveBeenCalled();
   });
 
-  it("keeps an unknown row read-only and gates its explanation", async () => {
+  it("keeps an unknown row read-only and explains it", async () => {
     const user = userEvent.setup();
     const issue = genericArtifacts.find(
       (artifact) => artifact.kind === ArtifactKind.Issue
@@ -133,9 +130,9 @@ describe("ArtifactStatusBoard authority", () => {
         secondaryGroupBy="none"
       />
     );
-    const { unmount } = render(board);
+    render(board);
 
-    expect(screen.queryByTitle(ARTIFACT_STATUS_UNKNOWN_TOOLTIP)).toBeNull();
+    expect(screen.getByTitle(ARTIFACT_STATUS_UNKNOWN_TOOLTIP)).toBeVisible();
 
     await user.click(
       screen.getByRole("button", { name: "Actions for Unknown issue status" })
@@ -145,18 +142,6 @@ describe("ArtifactStatusBoard authority", () => {
       "true"
     );
     expect(screen.getByText(STATUS_REFUSAL)).toBeInTheDocument();
-
-    unmount();
-    render(
-      <FeatureFlagAdapterProvider
-        adapter={createStaticFeatureFlagAdapter({
-          enabledFlags: [ARTIFACT_STATUS_LABEL_HONESTY_FEATURE_FLAG_KEY],
-        })}
-      >
-        {board}
-      </FeatureFlagAdapterProvider>
-    );
-    expect(screen.getByTitle(ARTIFACT_STATUS_UNKNOWN_TOOLTIP)).toBeVisible();
   });
 
   it("accepts dragover while transfer reads are protected and resolves on drop", () => {

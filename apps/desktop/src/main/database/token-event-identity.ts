@@ -1,15 +1,12 @@
-/**
- * @file token-event-identity.ts
- * @description Pure provider-neutral token-event identity and counter helpers.
- * Preserves legacy sync hashes while keeping generated transport IDs stable
- * across replacement, replay, and equal-content occurrences.
- */
 import { createHash } from "node:crypto";
 import { stableStringify } from "@closedloop-ai/loops-api/stable-stringify";
+import {
+  type TokenSourceIdentity,
+  TokenSourceIdentityAvailability,
+} from "@repo/api/src/types/token-cost-provenance";
 import type { NormalizedTokenRecord } from "../collectors/types.js";
 import { tokenCountValue } from "./db-helpers.js";
 
-/** Validated token counters at the SQLite trust boundary. */
 export type TokenEventUsageCounts = {
   input: number;
   output: number;
@@ -21,7 +18,6 @@ export type TokenEventUsageCounts = {
   };
 };
 
-/** Immutable fields used by the pre-0043 sync identity contract. */
 export type LegacyTokenEventIdentity = {
   model: string;
   createdAt: string;
@@ -31,7 +27,6 @@ export type LegacyTokenEventIdentity = {
   cacheWriteTokens: number;
 };
 
-/** Stored fields needed to recover a token event's persistence identity. */
 export type StoredTokenEventIdentityRow = {
   transport_id: string | null;
   model: string;
@@ -44,13 +39,12 @@ export type StoredTokenEventIdentityRow = {
   cache_write_1h_tokens: unknown;
 };
 
-/** Existing identities available to a complete replacement pass. */
 export type ReusableTokenEventTransportIds = {
   idsByIdentity: Map<string, string[]>;
   identityByTransportId: Map<string, string>;
+  replays?: (transportId: string, record: NormalizedTokenRecord) => boolean;
 };
 
-/** Validate token counters at their SQLite trust boundary. */
 export function normalizeTokenEventRecord(
   record: NormalizedTokenRecord,
   context: string
@@ -83,7 +77,6 @@ export function normalizeTokenEventRecord(
   };
 }
 
-/** Reproduce the immutable content hash emitted for pre-0043 token rows. */
 export function legacyTokenEventExternalId(
   sessionId: string,
   identity: LegacyTokenEventIdentity
@@ -93,7 +86,6 @@ export function legacyTokenEventExternalId(
     .digest("hex");
 }
 
-/** Build reusable IDs keyed by the complete persisted token identity. */
 export function buildReusableTokenEventTransportIds(
   sessionId: string,
   rows: readonly StoredTokenEventIdentityRow[]
@@ -121,7 +113,6 @@ export function buildReusableTokenEventTransportIds(
   };
 }
 
-/** Count pre-0043 content identities for one-for-one live append filtering. */
 export function buildLegacyTokenEventIdentityCounts(
   sessionId: string,
   rows: readonly StoredTokenEventIdentityRow[]
@@ -137,10 +128,6 @@ export function buildLegacyTokenEventIdentityCounts(
   return counts;
 }
 
-/**
- * Consume a matching stored ID. Existing identity wins over a newly introduced
- * producer ID so an additive upgrade cannot duplicate an append-only sync row.
- */
 export function consumeReusableTokenEventTransportId(
   reusableIds: ReusableTokenEventTransportIds,
   record: NormalizedTokenRecord,
@@ -170,14 +157,19 @@ export function consumeReusableTokenEventTransportId(
       return transportId;
     }
   }
-  const transportId = ids.pop();
+  const index = ids.findLastIndex(
+    (transportId) => reusableIds.replays?.(transportId, record) ?? true
+  );
+  if (index < 0) {
+    return undefined;
+  }
+  const [transportId] = ids.splice(index, 1);
   if (ids.length === 0) {
     reusableIds.idsByIdentity.delete(identityKey);
   }
   return transportId;
 }
 
-/** Consume one matching pre-0043 identity from live high-water rows. */
 export function consumeLegacyTokenEventIdentity(
   counts: Map<string, number>,
   sessionId: string,
@@ -199,7 +191,6 @@ export function consumeLegacyTokenEventIdentity(
   return true;
 }
 
-/** Normalize a nullable persisted token counter. */
 export function nullableTokenCount(value: unknown): number | null {
   return value === null || value === undefined
     ? null
@@ -267,4 +258,66 @@ function persistenceIdentityKeyFromRow(
     cacheWriteFiveM: nullableTokenCount(row.cache_write_5m_tokens),
     cacheWriteOneH: nullableTokenCount(row.cache_write_1h_tokens),
   });
+}
+
+export type TransportIdBasis =
+  | { occurrence: number }
+  | { sourceScheme: string; sourceRecordId: string; sourceOccurrence: number };
+
+export function transportIdBasis(
+  record: NormalizedTokenRecord,
+  sourceIdentity: TokenSourceIdentity,
+  occurrence: number,
+  sourceOccurrences: Map<string, number>
+): TransportIdBasis {
+  if (
+    sourceIdentity.availability !== TokenSourceIdentityAvailability.Available
+  ) {
+    return { occurrence };
+  }
+  const [sourceRecordId] = sourceIdentity.sourceRecordIds;
+  if (sourceRecordId === undefined) {
+    return { occurrence };
+  }
+  const key = JSON.stringify([
+    sourceIdentity.scheme,
+    sourceRecordId,
+    record.timestamp,
+    record.model,
+    record.input,
+    record.output,
+    record.cacheRead,
+    record.cacheWrite,
+    record.cacheWriteTtl ?? null,
+  ]);
+  const sourceOccurrence = sourceOccurrences.get(key) ?? 0;
+  sourceOccurrences.set(key, sourceOccurrence + 1);
+  return {
+    sourceScheme: sourceIdentity.scheme,
+    sourceRecordId,
+    sourceOccurrence,
+  };
+}
+
+export function generatedTransportId(
+  sessionId: string,
+  record: NormalizedTokenRecord,
+  basis: TransportIdBasis
+): string {
+  const digest = createHash("sha256")
+    .update(
+      stableStringify({
+        sessionId,
+        ...basis,
+        timestamp: record.timestamp,
+        model: record.model,
+        input: record.input,
+        output: record.output,
+        cacheRead: record.cacheRead,
+        cacheWrite: record.cacheWrite,
+        cacheWriteTtl: record.cacheWriteTtl ?? null,
+      })
+    )
+    .digest("hex");
+  return `token-event-${digest}`;
 }

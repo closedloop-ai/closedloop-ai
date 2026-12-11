@@ -6,19 +6,11 @@ import {
   CardTitle,
 } from "@closedloop-ai/design-system/components/ui/card";
 import { Input } from "@closedloop-ai/design-system/components/ui/input";
-import { Switch } from "@closedloop-ai/design-system/components/ui/switch";
 import { useCallback, useEffect, useState } from "react";
 import { cleanIpcError } from "../../clean-ipc-error";
 import { GlobalSandboxSection } from "./global-sandbox-card";
 import { ConfigRow } from "./settings-config-row";
 
-/**
- * Renderer view of ApiKeyStore.getStatus() (src/main/api-key-store.ts).
- *
- * Exported so test fixtures standing in for that IPC are checked against the
- * same contract this component consumes — a shadow copy in a test would let a
- * renamed or added `source` value diverge without failing typecheck.
- */
 export type ApiKeyStatusView = {
   hasApiKey: boolean;
   source: "safeStorage" | "environment" | "none";
@@ -26,17 +18,6 @@ export type ApiKeyStatusView = {
   provenance?: string;
 };
 
-/**
- * ISS-7043: Settings → Security — the API-key summary and editor, the global
- * sandbox root, the dangerous auto-approve switch, and the security flag list.
- *
- * Moved out of SettingsPanel.tsx so that file
- * trends smaller per the repo file-size discipline. The body moved unchanged
- * EXCEPT for the inline API-key nested ternary, which became the
- * `apiKeyValueLabel` helper below — the one place this move could have changed
- * behavior, so re-derive that helper rather than the rest when auditing the
- * split. It is pinned by __tests__/settings-panel-security-api-key-label.test.tsx.
- */
 export function SecurityTab({
   settings,
   onSettingsChange,
@@ -44,17 +25,13 @@ export function SecurityTab({
   settings: Record<string, unknown> | null;
   onSettingsChange: (s: Record<string, unknown>) => void;
 }) {
-  const [dangerousAutoApprove, setDangerousAutoApprove] = useState(false);
   const [apiKeyStatus, setApiKeyStatus] = useState<ApiKeyStatusView | null>(
     null
   );
   const [apiKeyInput, setApiKeyInput] = useState("");
   const [apiKeyBusy, setApiKeyBusy] = useState(false);
   const [apiKeyError, setApiKeyError] = useState<string | null>(null);
-  const [dangerousError, setDangerousError] = useState<string | null>(null);
 
-  // Split from `refreshApiKeyStatus` so the mount effect can decide whether to
-  // publish the answer, without a second copy of the read living next to it.
   const readApiKeyStatus = useCallback(
     async () => (await window.desktopApi.getApiKeyStatus()) as ApiKeyStatusView,
     []
@@ -66,14 +43,6 @@ export function SecurityTab({
 
   useEffect(() => {
     let cancelled = false;
-    window.desktopApi
-      .getDangerousAutoApprove()
-      .then((value) => {
-        if (!cancelled) {
-          setDangerousAutoApprove(value);
-        }
-      })
-      .catch(() => {});
     readApiKeyStatus()
       .then((status) => {
         if (!cancelled) {
@@ -85,18 +54,6 @@ export function SecurityTab({
       cancelled = true;
     };
   }, [readApiKeyStatus]);
-
-  const handleDangerousToggle = async (next: boolean) => {
-    setDangerousError(null);
-    try {
-      await window.desktopApi.setDangerousAutoApprove(next);
-      setDangerousAutoApprove(next);
-    } catch (err) {
-      setDangerousError(
-        cleanIpcError(err, "Failed to update auto-approve setting")
-      );
-    }
-  };
 
   const handleSetApiKey = async () => {
     const value = apiKeyInput.trim();
@@ -195,41 +152,12 @@ export function SecurityTab({
               <p className="text-[var(--destructive)] text-xs">{apiKeyError}</p>
             )}
           </div>
-
-          <div className="border-t pt-2">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="font-medium text-[var(--destructive)] text-sm">
-                  Dangerous Auto-Approve
-                </p>
-                <p className="text-[var(--muted-foreground)] text-xs">
-                  Automatically approve all commands — use with extreme caution
-                </p>
-              </div>
-              <Switch
-                aria-label="Dangerous Auto-Approve"
-                checked={dangerousAutoApprove}
-                className="data-[state=checked]:bg-[var(--destructive)]"
-                onCheckedChange={handleDangerousToggle}
-              />
-            </div>
-            {dangerousError && (
-              <p className="mt-1 text-[var(--destructive)] text-xs">
-                {dangerousError}
-              </p>
-            )}
-          </div>
         </CardContent>
       </Card>
     </div>
   );
 }
 
-/**
- * A null status is still-loading, NOT "no key" — the two must not collapse into
- * the same words, so the pre-read state stays an explicit ellipsis rather than
- * claiming the key is absent.
- */
 function apiKeyValueLabel(status: ApiKeyStatusView | null): string {
   if (status === null) {
     return "...";

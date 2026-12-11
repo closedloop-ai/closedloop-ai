@@ -5,6 +5,7 @@ import { buildItem } from "@/__tests__/support/agent-sessions/service/component-
 import {
   type ActivationRow,
   type ActiveInvocationRow,
+  definitionContentDigest,
   type PersistedInvocation,
   persistedInvocation,
   planActiveRowDelta,
@@ -12,7 +13,6 @@ import {
 import { persistedAnchor } from "./component-invocation-helpers";
 import { stagedInvocationRow } from "./component-invocation-wire-row";
 
-/** A resolved incoming row, as activation builds it from a staged wire item. */
 function incoming(
   overrides: Parameters<typeof buildItem>[0] = {}
 ): PersistedInvocation {
@@ -28,11 +28,8 @@ function incoming(
   });
 }
 
-/**
- * The same row as Postgres hands it back: a fresh Date instance, the cost as a
- * Decimal, jsonb with its keys reordered, and every column present.
- */
 function stored(columns: PersistedInvocation, id: string): ActiveInvocationRow {
+  const { definitionContent, ...rest } = columns;
   const anchor = JSON.parse(
     JSON.stringify(
       Object.fromEntries(
@@ -41,9 +38,12 @@ function stored(columns: PersistedInvocation, id: string): ActiveInvocationRow {
     )
   );
   return {
-    ...columns,
+    ...rest,
     id,
     partId: "part-1",
+    definitionContentDigest: new Uint8Array(
+      definitionContentDigest(definitionContent)
+    ),
     durationMs: columns.durationMs ?? null,
     invokedAt:
       columns.invokedAt === null ? null : new Date(columns.invokedAt.getTime()),
@@ -63,6 +63,7 @@ describe("ISS-12781 planActiveRowDelta", () => {
   it("leaves a row whose stored columns all match untouched", () => {
     const columns = incoming({
       externalInvocationId: "a",
+      definitionContent: "# Code review\n\nReview the diff.",
       estimatedCost: 0.123_456,
       inputTokens: 1200,
       model: "claude-opus",
@@ -76,10 +77,12 @@ describe("ISS-12781 planActiveRowDelta", () => {
 
     expect(delta).toEqual({
       deleteIds: [],
+      resequence: [],
       inserts: [],
       delta: {
         activeRows: 1,
         unchanged: 1,
+        resequenced: 0,
         rewritten: 0,
         inserted: 0,
         deleted: 0,
@@ -88,35 +91,116 @@ describe("ISS-12781 planActiveRowDelta", () => {
   });
 
   it.each([
-    ["sequence", { sequence: 5 }],
     ["rawName", { rawName: "renamed" }],
     ["invokedAt", { invokedAt: "2026-07-22T11:59:00.001Z" }],
     ["estimatedCost", { estimatedCost: 0.123_457 }],
     ["anchor", { anchor: { kind: "event", eventId: "event-b" } }],
+    ["definitionContent", { definitionContent: "# Review B" }],
+    ["definitionContent to NULL", { definitionContent: undefined }],
   ] as const)("rewrites a row whose %s changed", (_column, change) => {
-    const before = incoming({
+    const base = {
       externalInvocationId: "a",
+      definitionContent: "# Review A",
       estimatedCost: 0.123_456,
-    });
-    const after = incoming({
-      externalInvocationId: "a",
-      estimatedCost: 0.123_456,
-      ...change,
-    });
+    };
+    const before = incoming(base);
+    const after = incoming({ ...base, ...change });
     const update = next(after);
 
     const delta = planActiveRowDelta([stored(before, "row-a")], [update]);
 
     expect(delta).toEqual({
       deleteIds: ["row-a"],
+      resequence: [],
       inserts: [update],
       delta: {
         activeRows: 1,
         unchanged: 0,
+        resequenced: 0,
         rewritten: 1,
         inserted: 0,
         deleted: 0,
       },
+    });
+  });
+
+  it("moves a row whose only change is its sequence instead of rewriting it", () => {
+    const base = {
+      externalInvocationId: "a",
+      definitionContent: "# Review A",
+      estimatedCost: 0.123_456,
+      sequence: 4,
+    };
+    const before = incoming(base);
+    const after = incoming({ ...base, sequence: 5 });
+
+    const delta = planActiveRowDelta([stored(before, "row-a")], [next(after)]);
+
+    expect(delta).toEqual({
+      deleteIds: [],
+      resequence: [{ id: "row-a", sequence: 5 }],
+      inserts: [],
+      delta: {
+        activeRows: 1,
+        unchanged: 0,
+        resequenced: 1,
+        rewritten: 0,
+        inserted: 0,
+        deleted: 0,
+      },
+    });
+  });
+
+  it("rewrites a row whose sequence moved along with another column", () => {
+    const before = incoming({ externalInvocationId: "a", sequence: 4 });
+    const after = incoming({
+      externalInvocationId: "a",
+      sequence: 5,
+      rawName: "renamed",
+    });
+    const update = next(after);
+
+    const delta = planActiveRowDelta([stored(before, "row-a")], [update]);
+
+    expect(delta.deleteIds).toEqual(["row-a"]);
+    expect(delta.resequence).toEqual([]);
+    expect(delta.inserts).toEqual([update]);
+    expect(delta.delta.rewritten).toBe(1);
+  });
+
+  it("moves every row after an invocation that lands early in the order", () => {
+    const ids = ["a", "b", "c", "d"];
+    const before = ids.map((id, sequence) =>
+      incoming({ externalInvocationId: id, sequence })
+    );
+    const landed = next(incoming({ externalInvocationId: "new", sequence: 1 }));
+    const after = [
+      next(before[0] as PersistedInvocation),
+      landed,
+      ...before
+        .slice(1)
+        .map((row) => next({ ...row, sequence: row.sequence + 1 })),
+    ];
+
+    const plan = planActiveRowDelta(
+      before.map((row, index) => stored(row, `row-${ids[index]}`)),
+      after
+    );
+
+    expect(plan.deleteIds).toEqual([]);
+    expect(plan.inserts).toEqual([landed]);
+    expect(plan.resequence).toEqual([
+      { id: "row-b", sequence: 2 },
+      { id: "row-c", sequence: 3 },
+      { id: "row-d", sequence: 4 },
+    ]);
+    expect(plan.delta).toEqual({
+      activeRows: 4,
+      unchanged: 1,
+      resequenced: 3,
+      rewritten: 0,
+      inserted: 1,
+      deleted: 0,
     });
   });
 
@@ -127,6 +211,18 @@ describe("ISS-12781 planActiveRowDelta", () => {
     const delta = planActiveRowDelta([stored(before, "row-a")], [next(after)]);
 
     expect(delta.deleteIds).toEqual(["row-a"]);
+  });
+
+  it("tells an empty definition body from no body", () => {
+    const none = incoming({ externalInvocationId: "a" });
+    const empty = { ...none, definitionContent: "" };
+
+    expect(
+      planActiveRowDelta([stored(none, "row-a")], [next(empty)]).deleteIds
+    ).toEqual(["row-a"]);
+    expect(
+      planActiveRowDelta([stored(empty, "row-a")], [next(none)]).deleteIds
+    ).toEqual(["row-a"]);
   });
 
   it("inserts a new row and deletes one the generation no longer holds", () => {
@@ -143,10 +239,12 @@ describe("ISS-12781 planActiveRowDelta", () => {
 
     expect(delta).toEqual({
       deleteIds: ["row-gone"],
+      resequence: [],
       inserts: [added],
       delta: {
         activeRows: 2,
         unchanged: 1,
+        resequenced: 0,
         rewritten: 0,
         inserted: 1,
         deleted: 1,
@@ -177,6 +275,7 @@ describe("ISS-12781 planActiveRowDelta", () => {
     expect(plan.delta).toEqual({
       activeRows: 6,
       unchanged: 2,
+      resequenced: 0,
       rewritten: 1,
       inserted: 4,
       deleted: 3,

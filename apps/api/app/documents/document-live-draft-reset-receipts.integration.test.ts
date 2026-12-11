@@ -49,13 +49,8 @@ import { POST as resetLiveDraft } from "@/app/documents/[id]/live-draft/reset/ro
 
 const harness = createReceiptRouteHarness();
 const RESET_ROUTE = "/documents/[id]/live-draft/reset";
-/** `createDocumentRecord` stores the seeded document's first version. */
 const SEEDED_VERSION = 1;
 
-/**
- * ISS-12552: an API-key live-draft reset records one audit-only receipt once
- * doc-sync confirms it (Daveth, 2026-10-22).
- */
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 live-draft reset receipts",
   () => {

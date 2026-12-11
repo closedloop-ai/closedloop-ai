@@ -3,8 +3,6 @@ import { render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// Mock setup — hoisted so vi.mock factories can reference them
-
 const { mockAuth, mockOrgIdentityProvider } = vi.hoisted(() => ({
   mockAuth: vi.fn(),
   mockOrgIdentityProvider: vi.fn(),
@@ -12,9 +10,6 @@ const { mockAuth, mockOrgIdentityProvider } = vi.hoisted(() => ({
 
 vi.mock("@repo/auth/server", () => ({ auth: mockAuth }));
 
-// Capture the props the server layout hands the client provider. The provider
-// itself is exercised by org-identity-provider.test.tsx; here the contract under
-// test is only what the SERVER computes and passes down.
 vi.mock("../org-identity-provider", () => ({
   default: (props: { readonly children: ReactNode }) => {
     mockOrgIdentityProvider(props);
@@ -30,9 +25,6 @@ const { mockNotFound } = vi.hoisted(() => ({
 
 vi.mock("next/navigation", () => ({ notFound: mockNotFound }));
 
-// ISS-8370 D2: the layout hands the `@settings` slot to the client slot host.
-// The host's own decisions are exercised by settings-slot-host.test.tsx; here
-// the contract is only that the server layout wires the slot into it.
 const { mockSettingsSlotHost } = vi.hoisted(() => ({
   mockSettingsSlotHost: vi.fn(),
 }));
@@ -44,14 +36,8 @@ vi.mock("../settings-slot-host", () => ({
   },
 }));
 
-// Component under test — imported after mocks are registered
-
 import OrgSlugLayout from "../layout";
 
-// ISS-4406: the env keys the local_trusted guard reads. Snapshotted and
-// restored EXACTLY (deleted when originally unset, never assigned "undefined"),
-// and cleared before each case so inherited local/CI state cannot satisfy an
-// earlier branch and mask a regression.
 const MUTATED_ENV_KEYS = [
   "AUTH_MODE",
   E2E_LOCAL_TRUSTED_AUTH_ENV,
@@ -108,8 +94,6 @@ describe("OrgSlugLayout bypassClientOrgGate wiring", () => {
 
   it("passes bypassClientOrgGate=false under the default clerk env", async () => {
     isolateEnv();
-    // NODE_ENV=test and the e2e opt-in are both set: only the missing AUTH_MODE
-    // keeps the gate closed, so a regression that ignored AUTH_MODE would fail.
     setEnv("NODE_ENV", "test");
     setEnv(E2E_LOCAL_TRUSTED_AUTH_ENV, "1");
 
@@ -163,9 +147,6 @@ describe("OrgSlugLayout bypassClientOrgGate wiring", () => {
     setEnv("AUTH_MODE", AuthMode.LocalTrusted);
     setEnv("NODE_ENV", "test");
 
-    // The guard fails closed by throwing rather than silently downgrading, so a
-    // misconfigured deploy can never render the bypass. Assert the throw — not a
-    // `false` prop — because that is the production-safety contract.
     await expect(renderLayout()).rejects.toThrow(REFUSED_PATTERN);
     expect(mockOrgIdentityProvider).not.toHaveBeenCalled();
   });

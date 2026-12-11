@@ -1,26 +1,9 @@
 import { ArtifactType } from "@repo/api/src/types/artifact";
 import { DocumentStatus, IssueStatus } from "@repo/api/src/types/document";
-import {
-  getNotificationEntityPath,
-  NotificationEntityKind,
-} from "@repo/api/src/types/notification-routes";
-import {
-  AssignmentEntityType,
-  sendAssignmentNotification,
-} from "@repo/collaboration/server/inbox-notifications";
-import { keys as collaborationKeys } from "@repo/collaboration/server/keys";
+import { NotificationType } from "@repo/api/src/types/notification";
+import { notificationService } from "@/app/notifications/service";
 import type { VibeSeedContext } from "../stage";
 import { signedInPersonId } from "./base-seed-roster";
-
-/**
- * ISS-12135 (bug 22): the signed-in person's Inbox, filled by the product's
- * own producer: one assignment notification for each open piece of work a
- * teammate handed them, exactly what `PUT /documents/[id]` sends on an
- * assignee change. The producer writes to Liveblocks, keyed by this seed's own
- * org and user ids, and does nothing when Liveblocks is not configured; the
- * product has no producer for @mentions in document comments, so those reach
- * the Inbox nowhere.
- */
 
 const CLOSED_STATUSES: readonly string[] = [
   IssueStatus.Done,
@@ -32,10 +15,6 @@ const CLOSED_STATUSES: readonly string[] = [
 export async function seedInboxNotifications(
   context: VibeSeedContext
 ): Promise<void> {
-  if (!collaborationKeys().LIVEBLOCKS_SECRET) {
-    context.log("inbox: Liveblocks is not configured, no notifications sent");
-    return;
-  }
   const admin = signedInPersonId(context);
   const assigned = await context.prisma.artifact.findMany({
     where: {
@@ -46,31 +25,36 @@ export async function seedInboxNotifications(
       status: { notIn: [...CLOSED_STATUSES] },
     },
     orderBy: [{ updatedAt: "asc" }, { id: "asc" }],
-    select: {
-      id: true,
-      name: true,
-      slug: true,
-      subtype: true,
-      createdById: true,
-    },
+    select: { id: true, createdById: true },
   });
-  for (const artifact of assigned) {
-    if (!(artifact.slug && artifact.subtype && artifact.createdById)) {
-      continue;
-    }
-    await sendAssignmentNotification({
-      assigneeUserId: admin,
-      actorUserId: artifact.createdById,
+  const seeded = await context.prisma.notification.findMany({
+    where: {
       organizationId: context.organizationId,
-      entityType: AssignmentEntityType.Artifact,
-      entityTitle: artifact.name,
-      entityUrl: getNotificationEntityPath({
-        kind: NotificationEntityKind.Artifact,
-        slug: artifact.slug,
-        subtype: artifact.subtype,
-      }),
-      subjectId: artifact.id,
-    });
+      recipientId: admin,
+      type: NotificationType.OwnershipChange,
+      artifactId: { in: assigned.map((artifact) => artifact.id) },
+    },
+    select: { artifactId: true },
+  });
+  const alreadySeeded = new Set(seeded.map((row) => row.artifactId));
+  const changes = assigned.flatMap((artifact) =>
+    artifact.createdById && !alreadySeeded.has(artifact.id)
+      ? [
+          {
+            artifactId: artifact.id,
+            previousAssigneeId: null,
+            assigneeId: admin,
+            actorId: artifact.createdById,
+          },
+        ]
+      : []
+  );
+  const result = await notificationService.ownershipChangedBatch(
+    context.organizationId,
+    changes
+  );
+  if (!result.ok) {
+    throw new Error(`inbox: ownership notifications failed (${result.error})`);
   }
-  context.log(`inbox: ${assigned.length} assignment notification(s) sent`);
+  context.log(`inbox: ${changes.length} ownership notification(s) written`);
 }

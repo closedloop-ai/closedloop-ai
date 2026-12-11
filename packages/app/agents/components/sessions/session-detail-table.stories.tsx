@@ -1,4 +1,5 @@
-import { UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY } from "@repo/api/src/types/universal-artifact-status-flag";
+import { UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY } from "@repo/api/src/__tests__/support/retired-feature-flag-keys";
+
 import { CostAvailability } from "@repo/app/agents/lib/cost-availability";
 import { SessionGroupBy } from "@repo/app/agents/lib/session-grouping";
 import type { SessionTableRow } from "@repo/app/agents/lib/session-list-row";
@@ -7,12 +8,6 @@ import type { Meta, StoryObj } from "@storybook/react";
 import { SessionsTable } from "./session-detail-table";
 import { createSessionTableRowFixture } from "./session-list-fixtures";
 
-/**
- * Presentational sessions table. Callers map their own records to
- * `SessionTableRow` and supply `renderName` to wrap the name in their platform's
- * navigation element (a `<Link>` on the web, a `<button>` on desktop).
- */
-/** This deprecated story keeps the live detail/dashboard `SessionsTable` fixture discoverable. */
 const meta = {
   title: "Composites v1.0/Sessions/Session Detail Table",
   tags: ["deprecated"],
@@ -91,13 +86,9 @@ const ROWS: SessionTableRow[] = [
     model: null,
     name: "fix/token-rounding",
     repo: null,
-    // ISS-4996: a repository value WAS stored but carries no identity. This is
-    // the one Repository state that keeps a word instead of the em dash,
-    // because it is a data-quality signal that should stay visible.
     repositoryDisplay: { kind: SessionRepositoryDisplayKind.Malformed },
     startedLabel: "yesterday",
     status: "failed",
-    // No local user identity (desktop-style row).
     user: null,
   }),
   createSessionTableRowFixture({
@@ -125,8 +116,6 @@ const ROWS: SessionTableRow[] = [
     model: "sonnet-4.6",
     name: "bot/health-check",
     repo: null,
-    // ISS-4996: no Git remote was ever resolved — the ordinary case, and the
-    // same fact as this row's null branch, so it gets the same empty glyph.
     repositoryDisplay: { kind: SessionRepositoryDisplayKind.Absent },
     startedLabel: "1d ago",
     status: "completed",
@@ -134,7 +123,6 @@ const ROWS: SessionTableRow[] = [
   }),
 ];
 
-/** Web-style: name wrapped in a link. */
 export const WithLinks: Story = {
   args: {
     items: ROWS,
@@ -146,16 +134,13 @@ export const WithLinks: Story = {
   },
 };
 
-/** Desktop-style: name wrapped in a button that triggers a drill-down. */
 export const WithButtons: Story = {
   args: {
     items: ROWS,
     renderName: (row, className) => (
       <button
         className={`${className} text-left`}
-        onClick={() => {
-          /* openSession(row.id) */
-        }}
+        onClick={() => {}}
         type="button"
       >
         {row.name}
@@ -164,12 +149,6 @@ export const WithButtons: Story = {
   },
 };
 
-/**
- * #4480 review: banding by Status. One section header per band carries the band
- * icon and label, and the banded Status column is dropped from every row — the
- * header already states that value, so repeating it down the rows is noise.
- * `showGroupCount` defaults to false, so no band prints a number.
- */
 export const GroupedByStatus: Story = {
   args: {
     items: ROWS,
@@ -182,7 +161,6 @@ export const GroupedByStatus: Story = {
   },
 };
 
-/** Enabled adoption: cells and status bands share the canonical Session words. */
 export const GroupedByUniversalStatus: Story = {
   args: {
     items: ROWS,
@@ -194,16 +172,10 @@ export const GroupedByUniversalStatus: Story = {
     ),
   },
   parameters: {
-    appCore: { enabledFlags: [UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY] },
+    appCore: { enabledFlags: [] },
   },
 };
 
-/**
- * #4480 review: banding by Harness with `showGroupCount` ON. Contrast with
- * {@link GroupedByStatus}, which leaves it at its default OFF — a bare number
- * beside a band label reads as the population, and the Sessions list is
- * server-paginated, so only a caller holding the whole set should turn it on.
- */
 export const GroupedByHarnessWithCounts: Story = {
   args: {
     items: ROWS,
@@ -217,10 +189,6 @@ export const GroupedByHarnessWithCounts: Story = {
   },
 };
 
-/**
- * #4480 review: banding by Owner, including the rows with no local user
- * identity — those fall into their own band rather than disappearing.
- */
 export const GroupedByOwner: Story = {
   args: {
     items: ROWS,

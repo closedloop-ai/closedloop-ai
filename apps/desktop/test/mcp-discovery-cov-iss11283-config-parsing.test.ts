@@ -1,16 +1,3 @@
-/**
- * @file mcp-discovery-cov-iss11283-config-parsing.test.ts
- * @description ISS-11283 lane D branch-coverage addendum for
- * `packs/mcp-discovery.ts`. The existing `mcp-discovery.test.ts` covers the
- * discovery/fold/tombstone happy paths against real Claude JSON and Codex
- * TOML configs; this file targets the config-parsing edge shapes and write
- * failures it leaves alone: a non-regular-file config path, an empty config
- * file, a JSON config whose top level or `mcpServers` value is not a plain
- * object, a single-quoted Codex TOML header name, folding the SAME server
- * observed twice under the SAME harness in one scan, and the upsert/
- * tombstone write-failure catches.
- */
-
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -46,17 +33,6 @@ describe("discoverMcpServers: safeReadMcpConfig on a non-regular-file path", () 
   it("skips a config path that is a directory rather than a file", async () => {
     const home = mkdtempSync(path.join(os.tmpdir(), "mcpdisc-cov-dir-"));
     const configPath = path.join(home, "not-a-file.json");
-    // A directory at the config path — `fstatSync(fd).isFile()` is false, so
-    // the read must return null (skip) rather than trying to parse directory
-    // bytes as JSON.
-    //
-    // NOTE (mutation equivalence): a mutant that disables this `isFile()`
-    // check survives against this test with no observable difference —
-    // verified empirically that `readSync` on a directory fd throws EISDIR,
-    // which the surrounding `catch { return null; }` in `safeReadMcpConfig`
-    // catches and turns into the SAME `null` result the direct check would
-    // have returned. The check is a (cheaper) short-circuit, not a
-    // behavior-changing guard, for a directory target.
     mkdirSync(configPath, { recursive: true });
     const { prisma, close } = await openTestPrisma();
     try {
@@ -75,13 +51,6 @@ describe("discoverMcpServers: safeReadMcpConfig on a non-regular-file path", () 
 
 describe("discoverMcpServers: an empty config file", () => {
   it("treats a zero-byte config file as no servers, not a parse failure", async () => {
-    // NOTE (mutation equivalence): a mutant that disables `if (size === 0) {
-    // return ""; }` also survives with no observable difference — for a
-    // genuinely 0-byte file the fallback path (`Buffer.allocUnsafe(0)`, a
-    // read loop that never iterates since `0 < 0` is false, then
-    // `buffer.toString("utf8", 0, 0)`) independently produces the identical
-    // `""`. The early return is a micro-optimization skipping a 0-byte
-    // allocation, not a behavior fork.
     const home = mkdtempSync(path.join(os.tmpdir(), "mcpdisc-cov-empty-"));
     const configPath = path.join(home, ".claude.json");
     writeFileSync(configPath, "");
@@ -101,17 +70,6 @@ describe("discoverMcpServers: an empty config file", () => {
 
 describe("discoverMcpServers: a JSON config whose shape is not a server map", () => {
   it("yields no servers when the parsed top level is a primitive, not an object", async () => {
-    // NOTE (mutation equivalence): a mutant that disables the SECOND operand
-    // (`typeof parsed !== "object"`) of this guard also survives with no
-    // observable difference for a number/string/boolean input — every JS
-    // primitive except `null`/`undefined` auto-boxes on property access, so
-    // `(42).mcpServers` reads `undefined` (no throw) rather than crashing,
-    // and `serverNamesFromJson`'s OWN downstream shape check on `servers`
-    // independently rejects `undefined` the same way. `undefined` itself is
-    // unreachable here (a `JSON.parse` result is never `undefined`, and a
-    // literal `undefined` fails to parse before this function is ever
-    // called), so the ONLY value this second operand is load-bearing for is
-    // `null` — already covered by the SEPARATE "literal null" case below.
     const home = mkdtempSync(path.join(os.tmpdir(), "mcpdisc-cov-prim-"));
     const configPath = path.join(home, ".claude.json");
     writeFileSync(configPath, "42");
@@ -129,13 +87,6 @@ describe("discoverMcpServers: a JSON config whose shape is not a server map", ()
   });
 
   it("does not throw when the parsed top level is a literal null", async () => {
-    // `parsed === null` must be checked BEFORE `(parsed as
-    // Record<string,unknown>).mcpServers` is read: skipping the guard would
-    // throw synchronously reading a property off `null`, uncaught by
-    // anything in `discoverFromJsonConfig` (only `JSON.parse` itself is
-    // wrapped in a try/catch) — a genuinely different outcome from the
-    // number/array cases above, which happen to fail the SAME check by a
-    // different route and would survive a mutant here undetected.
     const home = mkdtempSync(path.join(os.tmpdir(), "mcpdisc-cov-litnull-"));
     const configPath = path.join(home, ".claude.json");
     writeFileSync(configPath, "null");
@@ -230,10 +181,6 @@ describe("discoverMcpServers: folding the same server under the SAME harness twi
     const home = mkdtempSync(path.join(os.tmpdir(), "mcpdisc-cov-samefold-"));
     const userConfig = path.join(home, ".claude.json");
     const projectConfig = path.join(home, "project.mcp.json");
-    // BOTH roots are Claude JSON configs declaring the SAME server name, in
-    // the SAME `discoverMcpServers` call — `foldServer`'s existing branch
-    // (`existing.harness !== next.harness`) is false here, so the harness
-    // must stay `claude`, never flip or get re-derived.
     writeFileSync(
       userConfig,
       JSON.stringify({ mcpServers: { shared: { command: "run-a" } } })
@@ -266,11 +213,6 @@ describe("discoverMcpServers: folding the same server under the SAME harness twi
   });
 
   it("promotes to Harness.Both when the SAME server is observed under Claude and Codex in ONE call", async () => {
-    // The sibling of the same-harness case above: here `existing.harness !==
-    // next.harness` genuinely evaluates true (claude vs codex), so a mutant
-    // that disables the fold's `if` unconditionally is caught by the harness
-    // staying stuck at whichever root happened to be folded first, instead
-    // of promoting to `both`.
     const home = mkdtempSync(path.join(os.tmpdir(), "mcpdisc-cov-dualfold-"));
     const claudeConfig = path.join(home, ".claude.json");
     const codexHome = path.join(home, ".codex");
@@ -315,9 +257,7 @@ describe("discoverMcpServers: write failures against a real store", () => {
       JSON.stringify({ mcpServers: { context7: { command: "npx" } } })
     );
     const { prisma, close } = await openTestPrisma();
-    const warnSpy = vi.spyOn(gatewayLog, "warn").mockImplementation(() => {
-      // no-op
-    });
+    const warnSpy = vi.spyOn(gatewayLog, "warn").mockImplementation(() => {});
     try {
       await prisma.write((client) =>
         client.$executeRawUnsafe("DROP TABLE agent_components")

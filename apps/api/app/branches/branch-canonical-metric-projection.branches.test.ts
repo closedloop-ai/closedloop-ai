@@ -32,8 +32,6 @@ describe("cloud canonical Branch metric projection (branch pins)", () => {
       costFactsFor({}, now, { spendUsd: 10, included: 1, unusable: 0 })
     );
 
-    // ISS-9930 (operator ruling 2026-09-17): always Partial, never Complete,
-    // even with full cost coverage.
     expect(metrics).toHaveProperty(
       "penseroPointsPerDollar.current.state",
       BranchMetricAvailability.Partial

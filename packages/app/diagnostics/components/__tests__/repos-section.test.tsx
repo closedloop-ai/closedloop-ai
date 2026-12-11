@@ -58,9 +58,6 @@ describe("ReposSection", () => {
       screen.getByText("git@github.com:closedloop-ai/other.git")
     ).toBeDefined();
 
-    // Scope the em-dash to the repo-name cell specifically: repo-3 keeps a
-    // real defaultBranch, so a stray em-dash elsewhere (e.g. a null branch)
-    // can't satisfy this assertion in place of the repo-name fallback.
     const repo3Row = screen.getByText("develop").closest("tr");
     if (!repo3Row) {
       throw new Error("Expected a <tr> ancestor for the repo-3 row");

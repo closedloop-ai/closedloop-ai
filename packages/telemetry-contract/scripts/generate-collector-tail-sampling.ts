@@ -7,27 +7,15 @@ import {
   ERROR_STATUS_CODE,
 } from "../collector-tail-sampling-policy";
 
-// The typed policy SSOT now lives in `../collector-tail-sampling-policy` so the
-// desktop IPC perf head-sampler (FEA-1997) can reuse the same thresholds.
-// Importers of the policy now take it from that module directly; this file owns
-// only the YAML rendering of the fragment.
-
 export const CollectorTailSamplingPath = {
   Fragment: "collector/tail-sampling.yaml",
 } as const;
 
 const GENERATOR_REFERENCE =
   "packages/telemetry-contract/scripts/generate-collector-tail-sampling.ts";
-/** Owner of the regenerate command; the drift guard composes its hint from this. */
 export const REGENERATE_COMMAND =
   "pnpm --filter @closedloop-ai/telemetry-contract generate:collector-tail-sampling";
 
-/**
- * Build the plain otelcol `tail_sampling` config object. Policies are combined
- * by the processor's native OR semantics — a trace is kept if ANY policy votes
- * to keep — so the three keep-policies guarantee 100% retention of errors and
- * slow traces while `baseline` samples the remainder.
- */
 function buildTailSamplingConfig(
   policy: CollectorTailSamplingPolicy
 ): Record<string, unknown> {

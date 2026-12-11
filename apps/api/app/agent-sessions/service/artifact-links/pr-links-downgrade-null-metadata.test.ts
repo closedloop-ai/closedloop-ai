@@ -1,12 +1,3 @@
-/**
- * ISS-11280: `branchOnlyMetadata`'s `parseJsonObject(metadata) ?? {}` fallback.
- * The sibling `pr-links-convergence.test.ts` downgrade tests all pass a
- * real, parseable stored metadata object; this drives the same downgrade
- * path with a link whose stored `metadata` is `null` (a shape a corrupt or
- * legacy row can carry), proving the fallback — not a crash reading a
- * property off `null` — produces the downgrade.
- */
-
 import { SessionArtifactLinkKind } from "@repo/api/src/types/session-artifact-link";
 import { describe, expect, it, vi } from "vitest";
 import { persistSessionPrArtifactLinks } from "./pr-links";
@@ -14,7 +5,6 @@ import { persistSessionPrArtifactLinks } from "./pr-links";
 const ORG = "org-1";
 const SESSION_ARTIFACT_ID = "session-1";
 
-/** The downgrade's own statement, picked out of the flow's other raw writes. */
 function downgradeCalls(
   executeRaw: ReturnType<typeof vi.fn>
 ): [unknown, string[], string[], string][] {

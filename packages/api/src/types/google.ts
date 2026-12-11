@@ -1,12 +1,3 @@
-/**
- * Google integration types for API contract.
- * Used by both apps/api (backend) and apps/app (frontend).
- *
- * Internal Google SDK types (GoogleDriveFolder, GoogleDriveDoc, drive.files.list responses)
- * belong in @repo/google package. This file contains only types that cross the
- * apps/api ↔ apps/app boundary.
- */
-
 export type GoogleIntegrationStatus = {
   connected: boolean;
   email: string | null;

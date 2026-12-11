@@ -1,20 +1,8 @@
-/**
- * ISS-10472 Phase B: the subtree walk UNDER a page's roots, and the
- * cross-project parent edges of the nodes it reached.
- *
- * Separate from the root-selection suite because the properties differ: these
- * are about the DOWNWARD recursive walk — depth-first order, the canonical
- * parent test re-derived per candidate child, and the exact complement of that
- * test for an external parent. Real Postgres for the same reason: none of it is
- * decidable against a fake.
- */
-
 import { LinkType } from "@repo/api/src/types/artifact";
 import { withDb } from "@repo/database";
 import { describe, expect, it } from "vitest";
 import {
   resolveManuallyOrderedPageDescendants,
-  resolvePageDescendants,
   resolvePageExternalParents,
   resolveRootPage,
 } from "@/app/artifacts/assigned-artifact-tree-root-page";
@@ -37,11 +25,6 @@ describe.skipIf(!hasDatabase)(
   "ISS-10472 Phase B page subtrees (Postgres)",
   () => {
     it("flattens a page's subtrees depth-first, matching the shipped walk", async () => {
-      // The shape that separates depth-first from breadth-first: two branches
-      // under one root, each with a grandchild. Depth-first is
-      // [childA, grandchildA, childB, grandchildB]; breadth-first would be
-      // [childA, childB, grandchildA, grandchildB]. A single-branch fixture
-      // cannot tell them apart.
       const organizationId = await organizations.create();
       const assignee = await createTestUser(organizationId);
       const projectId = await createTestProject(organizationId, assignee.id, {
@@ -54,8 +37,6 @@ describe.skipIf(!hasDatabase)(
         assigneeId: assignee.id,
         name: "df-root",
       });
-      // Seeded in sibling order: `created_at ASC` is the sibling key, and these
-      // are created in sequence, so childA precedes childB.
       const childA = await seedArtifact({
         ...base,
         assigneeId: null,
@@ -81,7 +62,7 @@ describe.skipIf(!hasDatabase)(
       await link(organizationId, root.id, childB.id);
       await link(organizationId, childB.id, grandchildB.id);
 
-      const descendants = await resolvePageDescendants({
+      const descendants = await resolveManuallyOrderedPageDescendants({
         organizationId,
         rootIds: [root.id],
       });
@@ -100,14 +81,12 @@ describe.skipIf(!hasDatabase)(
         childB.id,
       ]);
 
-      // Parity with the shipped read, which flattens the same subtree through
-      // `flattenCanonicalSubtree`. This is the assertion that would catch the
-      // SQL and the Node walk drifting apart.
-      const tree = await assignedArtifactTreeService.getAssignedArtifactTree(
-        assignee.id,
-        organizationId,
-        assignee.id
-      );
+      const tree =
+        await assignedArtifactTreeService.getManuallyOrderedAssignedArtifactTree(
+          assignee.id,
+          organizationId,
+          assignee.id
+        );
       const shipped = tree.nodes.find((node) => node.root.id === root.id);
       expect(shipped?.children.map((child) => child.id)).toEqual(
         descendants.map((row) => row.id)
@@ -172,17 +151,6 @@ describe.skipIf(!hasDatabase)(
         older.id,
         ...tiedIds,
       ];
-      const defaultDescendants = await resolvePageDescendants({
-        organizationId,
-        rootIds: [root.id],
-      });
-      expect(defaultDescendants.map((row) => row.id)).toEqual([
-        older.id,
-        ...tiedIds,
-        rankedLater.id,
-        rankedFirst.id,
-      ]);
-
       const descendants = await resolveManuallyOrderedPageDescendants({
         organizationId,
         rootIds: [root.id],
@@ -213,9 +181,6 @@ describe.skipIf(!hasDatabase)(
     });
 
     it("descends only the canonical parent when a child has two", async () => {
-      // Without this fixture the canonical-parent check can be deleted from the
-      // descent and every other case stays green: each child there has exactly
-      // one parent, so ANY produces-edge and THE canonical edge agree.
       const organizationId = await organizations.create();
       const assignee = await createTestUser(organizationId);
       const projectId = await createTestProject(organizationId, assignee.id, {
@@ -245,12 +210,10 @@ describe.skipIf(!hasDatabase)(
       });
       await link(organizationId, root.id, firstParent.id);
       await link(organizationId, root.id, secondParent.id);
-      // Link order decides: the EARLIER edge is canonical, so `shared` hangs off
-      // firstParent and must appear exactly once.
       await link(organizationId, firstParent.id, shared.id);
       await link(organizationId, secondParent.id, shared.id);
 
-      const descendants = await resolvePageDescendants({
+      const descendants = await resolveManuallyOrderedPageDescendants({
         organizationId,
         rootIds: [root.id],
       });
@@ -310,13 +273,13 @@ describe.skipIf(!hasDatabase)(
 
       const read = async () => {
         const unpaged =
-          await assignedArtifactTreeService.getAssignedArtifactTree(
+          await assignedArtifactTreeService.getManuallyOrderedAssignedArtifactTree(
             assignee.id,
             organizationId,
             assignee.id
           );
         const paged =
-          await assignedArtifactTreeService.getAssignedArtifactTreePage(
+          await assignedArtifactTreeService.getManuallyOrderedAssignedArtifactTreePage(
             assignee.id,
             organizationId,
             assignee.id,
@@ -412,14 +375,18 @@ describe.skipIf(!hasDatabase)(
       );
 
       const args = [assignee.id, organizationId, assignee.id] as const;
-      const unpaged = await assignedArtifactTreeService.getAssignedArtifactTree(
-        ...args
-      );
+      const unpaged =
+        await assignedArtifactTreeService.getManuallyOrderedAssignedArtifactTree(
+          ...args
+        );
       const paged =
-        await assignedArtifactTreeService.getAssignedArtifactTreePage(...args, {
-          limit: 10,
-          offset: 0,
-        });
+        await assignedArtifactTreeService.getManuallyOrderedAssignedArtifactTreePage(
+          ...args,
+          {
+            limit: 10,
+            offset: 0,
+          }
+        );
       const childParent = (tree: typeof unpaged) =>
         tree.nodes.find((node) =>
           node.children.some((descendant) => descendant.id === child.id)
@@ -460,20 +427,15 @@ describe.skipIf(!hasDatabase)(
       await link(organizationId, root.id, sameProject.id);
       await link(organizationId, root.id, otherProject.id);
 
-      const descendants = await resolvePageDescendants({
+      const descendants = await resolveManuallyOrderedPageDescendants({
         organizationId,
         rootIds: [root.id],
       });
 
-      // The shipped read reports a cross-project link in `externalParents` and
-      // never as a node, so the flatten must not pull it in as a child row.
       expect(descendants.map((row) => row.id)).toEqual([sameProject.id]);
     });
 
     it("reports a cross-project parent of a page node as external", async () => {
-      // The complement of the descent rule: the same edge the flatten refuses to
-      // follow must still be REPORTED, because the unpaged read reports it and a
-      // paged response that dropped it would lose a field the contract carries.
       const organizationId = await organizations.create();
       const assignee = await createTestUser(organizationId);
       const projectA = await createTestProject(organizationId, assignee.id, {
@@ -510,7 +472,6 @@ describe.skipIf(!hasDatabase)(
         nodeIds: [anchor.id],
       });
 
-      // The same-project parent is canonical, not external, so it must not appear.
       expect(external).toEqual([
         {
           childId: anchor.id,
@@ -521,10 +482,6 @@ describe.skipIf(!hasDatabase)(
     });
 
     it("treats two null projects as unrelated, not as a shared one", async () => {
-      // `sharesProject` is `both non-null AND equal`, so a null project on either
-      // side is NOT a shared project (FEA-1749 makes it nullable for every type).
-      // Without this fixture the null arms of the external predicate can be
-      // deleted and every other case stays green.
       const organizationId = await organizations.create();
       const assignee = await createTestUser(organizationId);
       const base = {
@@ -545,7 +502,6 @@ describe.skipIf(!hasDatabase)(
       });
       await link(organizationId, projectlessParent.id, projectless.id);
 
-      // Not adopted as a canonical parent, so the anchor is its own root...
       const page = await resolveRootPage({
         assigneeId: assignee.id,
         organizationId,
@@ -555,13 +511,12 @@ describe.skipIf(!hasDatabase)(
       });
       expect(page.ids).toEqual([projectless.id]);
       expect(
-        await resolvePageDescendants({
+        await resolveManuallyOrderedPageDescendants({
           organizationId,
           rootIds: [projectless.id],
         })
       ).toEqual([]);
 
-      // ...and the edge is still reported rather than lost.
       expect(
         await resolvePageExternalParents({
           organizationId,

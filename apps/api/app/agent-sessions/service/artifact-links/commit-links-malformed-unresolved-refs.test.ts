@@ -19,17 +19,11 @@ describe("persistSessionCommitRefs malformed stored unresolved refs", () => {
         findUnique: vi.fn().mockResolvedValue({
           metadata: {
             _unresolvedCommitRefs: [
-              // Invalid: not an object at all.
               null,
-              // Invalid: not an object at all (string).
               "not-an-object",
-              // Invalid: repositoryFullName present but not a string.
               { repositoryFullName: 123, branchName: "b", sha: "s" },
-              // Invalid: branchName present but not a string.
               { repositoryFullName: "r", branchName: 123, sha: "s" },
-              // Invalid: sha present but not a string.
               { repositoryFullName: "r", branchName: "b", sha: 123 },
-              // Valid — must survive the filter.
               { repositoryFullName: "r0", branchName: "b0", sha: "s0" },
             ],
           },
@@ -38,8 +32,6 @@ describe("persistSessionCommitRefs malformed stored unresolved refs", () => {
       },
     };
 
-    // No branches resolve, so the new ref is ALSO deferred, alongside whatever
-    // survives the filter over the previously stored malformed/valid mix.
     await persistSessionCommitRefs(
       tx as never,
       ORGANIZATION_ID,

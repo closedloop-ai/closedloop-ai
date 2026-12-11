@@ -76,19 +76,8 @@ export type StartupReadinessModel = {
   cloudPendingCount: number | null;
   cloudWarning: string | null;
   cloudVerified: boolean;
-  /**
-   * ISS-4715: cloud egress is off by choice. NOT a warning and NOT a blank —
-   * the row states it, muted. Mutually exclusive with `cloudWarning` by
-   * construction: `getCloudWarning` answers `null` for this status.
-   */
   cloudDisabled: boolean;
   steps: readonly StartupReadinessStep[];
-  /**
-   * ISS-6241: how far the live derived-view maintenance pass has drained its own
-   * population, or `null` for every other phase and whenever the pass cannot
-   * substantiate a total. Nothing here is derived or defaulted — a total the
-   * producer did not send is not invented.
-   */
   maintenanceProgress: { processed: number; total: number } | null;
 };
 
@@ -102,19 +91,8 @@ export type StartupReadinessInputs = {
   maintenance: MaintenanceProgress | null;
   maintenanceSettled: boolean;
   cloudSync: CloudSyncProgress | null;
-  /**
-   * ISS-5768: the whole-app, all-lanes backlog. `cloudSync.caughtUp` is the
-   * session lane alone, so a panel that verified the cloud on it alone declared
-   * history fully synced while thousands of component-inventory rows were still
-   * on the machine. This is the aggregate that answers that question.
-   */
   cloudSyncBacklog: CloudSyncBacklog;
   cloudStatus: CloudStatus | null;
-  /**
-   * ISS-11668: the user has answered the sync-consent choice for this account.
-   * Syncing only begins after that election (Marisol, #symphony-dev 2026-09-30),
-   * so every cloud phase waits on it.
-   */
   syncElected: boolean;
 };
 
@@ -160,10 +138,6 @@ export function buildStartupReadinessModel(
     cloudBacklog
   );
   const cloudWarning = cloudWarningVerdict?.message ?? null;
-  // ISS-5768: "verified" means EVERY lane owes nothing, not just the session
-  // one. `caughtUp` stays in the conjunction as the live per-poll signal (the
-  // burn-down behind the backlog samples once a minute), so the panel cannot
-  // announce a clean finish ahead of the session lane either.
   const cloudVerified =
     inputs.cloudSync?.identified === true &&
     inputs.cloudSync.caughtUp === true &&
@@ -233,9 +207,6 @@ function getPhase(inputs: PhaseInputs): StartupReadinessPhase {
   if (
     inputs.malformedProgress ||
     inputs.malformedSavedSessions ||
-    // ISS-6207: EITHER degraded boot-import terminal routes here. A settled
-    // import that gave up on outstanding sources used to arrive as `complete`,
-    // so this panel latched Ready over sessions that were never imported.
     (inputs.ingest !== null && isBootImportDegraded(inputs.ingest)) ||
     inputs.quarantinedCount > 0
   ) {
@@ -247,9 +218,6 @@ function getPhase(inputs: PhaseInputs): StartupReadinessPhase {
   if (!inputs.ingest.complete) {
     return StartupReadinessPhase.ProcessingHistory;
   }
-  // ISS-11668: the cloud outranks the view rebuild. Parsing is over here, and
-  // the bar shows the syncing treatment whenever syncing is the only work left
-  // (Marisol, #symphony-dev 2026-09-30), so a rebuild must not mask it.
   const cloudPhase = inputs.syncElected ? getCloudPhase(inputs) : null;
   if (cloudPhase !== null) {
     return cloudPhase;
@@ -346,9 +314,6 @@ function getDetail({
   }
   if (phase === StartupReadinessPhase.Ready) {
     if (cloudDisabled) {
-      // Says what was and was NOT done. "Up to date" would claim a freshness
-      // check that never ran, and the bare sentence would leave the reader to
-      // assume one did.
       return "Local history checked just now. Cloud sync is off.";
     }
     return cloudVerified
@@ -367,13 +332,6 @@ function getProcessingDetail(
   return "Reading newly discovered agent history in the background.";
 }
 
-/**
- * ISS-5768 (codex review on #4809): the whole-app remainder outranks the
- * session-lane one. `cloudPendingCount` is `pendingBackfillSessions` — one of
- * the five lanes in `main/sync/AGENTS.md` — so on the reported machine it read
- * `0 historical sessions remaining` while 2,985 component rows were still here.
- * The detail line has to say what the backlog says.
- */
 function getCloudDetail(
   cloudChecking: boolean,
   cloudPendingCount: number | null,
@@ -383,11 +341,6 @@ function getCloudDetail(
     cloudBacklog?.state === CloudSyncBacklogState.Outstanding &&
     cloudBacklog.itemsRemaining !== null
   ) {
-    // ISS-6206: the per-lane breakdown when one was computed, so this panel and
-    // the Settings cell report the same backlog in the same units. `null` is
-    // the flag-off path and keeps the pre-ISS-6206 cross-lane total.
-    // This is a detail line, not a status label, so it names every lane rather
-    // than collapsing the tail into "and N more" (whitlockk review on #5050).
     const remaining =
       describeAllLaneRemainders(cloudBacklog.laneRemainders) ??
       describeItemsRemaining(
@@ -397,8 +350,6 @@ function getCloudDetail(
     return `${remaining} still to upload to your workspace; local sessions stay usable.`;
   }
   if (cloudBacklog?.state === CloudSyncBacklogState.Unknown) {
-    // Not "catching up in the background" — nothing has established there is
-    // anything to catch up on, or that there is not.
     return "Checking whether your history is fully synced; local sessions stay usable.";
   }
   if (cloudChecking) {
@@ -415,10 +366,6 @@ function getAttentionDetail(
   agentMonitorReason: string | null
 ): string {
   if (quarantinedCount > 0) {
-    // ISS-6115 (whitlockk review): both halves of this sentence were false for an
-    // import stall. The file WAS read — the write is what did not finish — and
-    // the isolated importer can have committed earlier record groups before a
-    // later one timed out, so existing sessions are NOT necessarily unchanged.
     const shortfall =
       describeQuarantinedSources(quarantinedByStage, "history file") ??
       `${formatCount(quarantinedCount, "history file")} couldn't be imported`;
@@ -532,24 +479,11 @@ function hasMalformedCloudSync(progress: CloudSyncProgress): boolean {
   );
 }
 
-/**
- * ISS-5768 (codex review on #4809): the abandoned count is the WHOLE-APP one,
- * floored by the two per-lane counts `progress` carries — the same
- * `Math.max` of two independently-fresh sources the History Sync cell takes in
- * `describeCouldNotSync`. `deadLetteredSessions` + `deadLetteredComponents`
- * cover two of the lanes, so an item abandoned in the invocation-parts or
- * transcript-archive lane raised no warning here at all and
- * the panel walked straight past it into `Ready`.
- */
 function getCloudWarning(
   progress: CloudSyncProgress | null,
   status: CloudStatus | null,
   backlog: CloudSyncBacklog | null
 ): CloudWarning | null {
-  // ISS-4715: OFF is not BROKEN. A connection the user switched off has nothing
-  // to warn about, and warning anyway pinned `getPhase` at `NeedsAttention`
-  // forever — the bar left only on `Ready`. The off-ness is still reported, as
-  // a muted fact on the cloud row rather than as an alert; see `cloudDisabled`.
   if (status?.kind === CloudStatusKind.Disabled) {
     return null;
   }
@@ -581,8 +515,6 @@ function getCloudWarning(
   if (deadLettered === 0) {
     return null;
   }
-  // ISS-11668: "source files", matching the in-progress counter (operator
-  // ruling, 2026-10-01).
   return {
     kind: CloudWarningKind.DeadLettered,
     message: `${formatCount(deadLettered, "source file")} could not sync. Local sessions remain available.`,
@@ -615,14 +547,6 @@ function formatSavedSessions(count: number): string {
   return formatCount(count, "saved session");
 }
 
-/**
- * ISS-5768: the whole-app backlog, but only once the cloud is actually in play.
- *
- * Every other cloud signal in this model is gated on `identified` — a machine
- * with no compute target has no cloud to be behind, though the burn-down
- * samples its lanes regardless. `null` means "the cloud is not this launch's
- * business".
- */
 function getEngagedCloudBacklog(
   progress: CloudSyncProgress | null,
   backlog: CloudSyncBacklog
@@ -630,24 +554,6 @@ function getEngagedCloudBacklog(
   return progress?.identified === true ? backlog : null;
 }
 
-/**
- * ISS-6241: the maintenance pass's own position, or `null`.
- *
- * ISS-7819 retired the `compute-progress-count` Labs gate this used to read, so
- * the count ships unconditionally on both surfaces that report the rebuild.
- *
- * Still gated on the panel actually being ON the step the counts
- * describe, on the payload being the ONE phase that has a progress channel, and
- * on it carrying BOTH halves — `parseMaintenanceProgress` guarantees they arrive
- * together or not at all, and this re-checks rather than assuming, because the
- * cost of being wrong is a fabricated denominator on screen. Scoping it to
- * PreparingViews is what stops a count that outlived its phase being re-rendered
- * against a later step that measures something else.
- *
- * The `rebuild` check is the union's discriminant, not a redundant guard: an
- * active `artifact-links` pass is a `MaintenanceCountlessPayload`, which has no
- * counts to read at all.
- */
 function getMaintenanceProgress(
   inputs: StartupReadinessInputs,
   phase: StartupReadinessPhase
@@ -668,10 +574,6 @@ function getMaintenanceProgress(
   return { processed, total };
 }
 
-/**
- * Why the cloud is warning. ISS-11668 treats a dead letter differently from the
- * other two (Marisol, #symphony-dev 2026-09-30): the bar states it, then leaves.
- */
 const CloudWarningKind = {
   Degraded: "degraded",
   Unverified: "unverified",
@@ -688,29 +590,16 @@ function getCloudPhase(inputs: PhaseInputs): StartupReadinessPhase | null {
   if (warning !== null && warning.kind !== CloudWarningKind.DeadLettered) {
     return StartupReadinessPhase.NeedsAttention;
   }
-  // ISS-11668: a dead letter is stated once the sync has nothing else to do.
-  // Stating it earlier ends the bar while the rest of the sync is still running.
   if (hasCloudWorkLeft(inputs.cloudSync)) {
     return StartupReadinessPhase.SyncingCloud;
   }
   return warning === null ? null : StartupReadinessPhase.SyncDeadLettered;
 }
 
-/**
- * Whether the session lane still has sessions to upload, which is what holds
- * the bar in `SyncingCloud`.
- *
- * ISS-11668 ruling 11 (operator, 2026-10-01): syncing is done when the counter
- * reaches 100%, so the bar leaves once session metadata is uploaded and full
- * transcripts keep uploading in the background with no bar. The lane's own
- * `caughtUp` is that answer: it waits on both queues and the pending parts
- * (`buildAgentSessionSyncProgress`), and a dead-lettered session is dequeued,
- * so a dead letter cannot pin it. ISS-5768's whole-app backlog no longer holds
- * the phase: it covers lanes the bar does not wait on. The term this replaces
- * read only the backfill queue, so a dead letter beside pending incremental
- * sessions ended the bar mid-sync (whitlockk review on #8290). The backlog still
- * decides `cloudVerified` and the detail line.
- */
 function hasCloudWorkLeft(progress: CloudSyncProgress | null): boolean {
-  return progress?.identified === true && !progress.caughtUp;
+  if (progress?.identified !== true) {
+    return false;
+  }
+  const catchUp = progress.startupCatchUp;
+  return catchUp === undefined ? !progress.caughtUp : !catchUp.complete;
 }

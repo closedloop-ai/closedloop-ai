@@ -48,10 +48,6 @@ const loadedSessionIdentitySchema = z.object({
   events: z.array(z.unknown()),
 });
 
-/**
- * Read every qualifying persisted Desktop Session identity, then hydrate event
- * details in bounded batches without discarding identities that fail to load.
- */
 export async function getSharedBranchTrace(
   source: BranchSyncSource | null | undefined,
   id: unknown
@@ -90,14 +86,10 @@ export async function getSharedBranchTrace(
 
   const cache: SessionAttributionResolverCache = {
     attributionByCwd: new Map(),
-    launchMetadataRootByCwd: new Map(),
     repoFullNameByPath: new Map(),
   };
   let hydrations: DesktopHydrationResult[];
   try {
-    // One db-host call lets its own bounded chunker retain this cache across
-    // chunk boundaries. Repeated IPC calls would structured-clone the Maps and
-    // make every batch repeat the same filesystem and git attribution work.
     const loaded = await source.syncSource.loadSyncedSessions(
       qualifyingSessions.map(
         ({ identity }) => identity.externalSessionId ?? identity.artifactId
@@ -171,11 +163,6 @@ function hydrateBatch(
     }
     try {
       const traceInput = toMergedTraceSessionInput(loaded);
-      // ISS-9723: build only to prove this Session yields items at all. Items
-      // the contract cannot parse are rejected individually over the joint
-      // build in `resultFromHydrations`, so one of them no longer withholds
-      // every readable item this Session holds. A THROW still costs the whole
-      // Session, because it produced nothing to keep.
       buildMergedTrace([traceInput]);
       return {
         session: { identity, state: BranchTraceSessionHydrationState.Loaded },
@@ -212,19 +199,11 @@ function resultFromHydrations(
     traceInput ? [traceInput] : []
   );
   const loadedCount = traceInputs.length;
-  // ISS-9723 (#6884 review, davetho): seeded with what the BUILDER discarded.
-  // The sibling cloud producer seeds the same way from the same helper, so a
-  // turn neither can place in time is counted identically on both surfaces.
   const built = buildMergedTraceWithDiscards(traceInputs);
   const { items, unreadableCountBySession } = partitionReadableTraceItems(
     built.items,
     built.unstampedCountBySession
   );
-  // ISS-9723 (#6884 review, codex): the drop is correct BEHAVIOR and a silent
-  // one — the read succeeds and the store is healthy — so the local producer
-  // that wrote an unparseable item is invisible off this machine unless the
-  // refusal reaches the monitored channel here, where the built trace is still
-  // in hand. Reported, never repaired: the partition is not modified.
   reportBranchTraceItemsUnreadable(unreadableCountBySession.size);
   const completeness = completenessForHydration(
     qualifyingSessions.length,
@@ -261,8 +240,6 @@ function unavailableResult(
 function completenessForHydration(
   qualifyingCount: number,
   loadedCount: number,
-  // ISS-9723: a Session can load in full and still contribute fewer items than
-  // it built, which count-based completeness cannot see on its own.
   anyItemUnreadable: boolean
 ): BranchTraceResult["completeness"] {
   if (qualifyingCount === loadedCount && !anyItemUnreadable) {

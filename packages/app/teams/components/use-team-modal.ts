@@ -22,7 +22,6 @@ import {
   useUpdateTeamMemberRole,
   useUpdateTeamRepository,
 } from "@repo/app/teams/hooks/use-teams";
-// The users slice owns canonical local identities and the organization roster.
 import {
   useCurrentUser,
   useOrganizationUsers,
@@ -36,8 +35,6 @@ export const TeamModalTab = {
 export type TeamModalTab = (typeof TeamModalTab)[keyof typeof TeamModalTab];
 
 export type TeamMemberDraft = {
-  // Stable client-side id. Persisted: matches teamMemberId. Newly staged
-  // additions: `new:${userId}`. Create-mode current-user seed: `seed:${userId}`.
   draftId: string;
   teamMemberId: string | null;
   userId: string;
@@ -45,19 +42,12 @@ export type TeamMemberDraft = {
   user: BasicUser;
 };
 
-// Drafts populate `repository` from two sources: persisted TeamRepository
-// rows (which carry installationId) and newly staged additions whose source
-// is a GitHubRepository (which does not). Rather than fabricate a fake
-// installationId for staged drafts, the draft only retains the fields both
-// sources can produce — the UI never reads installationId off a draft.
 export type TeamRepositoryDraftRepo = Omit<
   TeamRepositoryRepoSummary,
   "installationId"
 >;
 
 export type TeamRepositoryDraft = {
-  // Stable client-side id. For persisted drafts this matches teamRepositoryId.
-  // For newly staged additions this is `new:${installationRepositoryId}`.
   draftId: string;
   teamRepositoryId: string | null;
   installationRepositoryId: string;
@@ -75,10 +65,6 @@ export type UseTeamModalArgs = {
 
 export type TeamModalState = ReturnType<typeof useTeamModal>;
 
-// `useTeamModal` is intended to live in a child component that's mounted only
-// while the dialog is open (see TeamModalContent in team-modal.tsx). The
-// outer TeamModal owns the open/close state and remounts this hook on each
-// open, so we don't need imperative reset effects or `open` gates on queries.
 export function useTeamModal({
   team,
   onSuccess,
@@ -89,8 +75,6 @@ export function useTeamModal({
   const [createdTeam, setCreatedTeam] = useState<TeamWithCounts | null>(null);
   const appliedCreateMembers = useRef(new Map<string, TeamRole>());
   const dialogIsCurrent = useRef(true);
-  // Saves are event-driven. Closing or switching the keyed dialog invalidates
-  // their remaining fan-out and host callbacks without undoing committed writes.
   useEffect(() => {
     dialogIsCurrent.current = true;
     return () => {
@@ -110,8 +94,6 @@ export function useTeamModal({
     TeamModalTab.Members
   );
 
-  // null = not yet hydrated. Drafts hydrate from server data and survive tab
-  // switches; the next dialog open remounts the hook and starts over.
   const [memberDrafts, setMemberDrafts] = useState<TeamMemberDraft[] | null>(
     null
   );
@@ -133,10 +115,6 @@ export function useTeamModal({
     isLoadingError: usersUnavailable = false,
     error: usersError,
   } = useOrganizationUsers();
-  // `isLoadingError`, not `isError`: React Query keeps the last successful
-  // `data` when a REFETCH fails, and a stale list is still a list the user can
-  // read and edit. Only the errored-with-nothing case (`isLoadingError` is
-  // exactly `isError` with `data === undefined`) has nothing to show.
   const {
     data: members = [],
     isPending: loadingMembers,
@@ -147,9 +125,6 @@ export function useTeamModal({
   const repoQueryEnabled =
     isEditMode && !!team?.id && activeTab === TeamModalTab.Repositories;
 
-  // `isLoadingError` for the same reason as the members read above, and
-  // `isPending` rather than `isLoading` because a fetch paused offline is
-  // pending without fetching: together they are exactly "no data" (ISS-9895).
   const {
     data: configuredRepos = [],
     isPending: loadingConfiguredRepos,
@@ -166,21 +141,11 @@ export function useTeamModal({
   const updateRepoMutation = useUpdateTeamRepository();
   const removeRepoMutation = useRemoveTeamRepository();
 
-  // Hydrate member drafts when the source data is ready. Edit mode pulls from
-  // the server members list; create mode seeds the current user as Owner so
-  // they appear in the members panel and can't be removed.
   useEffect(() => {
     if (memberDrafts !== null) {
       return;
     }
     if (isEditMode) {
-      // A read that failed with nothing settles with `isPending` false and
-      // `members` at its `[]` default, so hydrating from it would publish the
-      // failure as a real empty team (ISS-9805) and give staged edits a phantom
-      // baseline. Leaving drafts unhydrated is what routes the failure to the
-      // panel's error state, exactly as an absent `/me` does in create mode.
-      // Pending includes a cold offline read whose fetch is paused, so it must
-      // not hydrate an empty draft before the first member response arrives.
       if (!(loadingMembers || membersUnavailable)) {
         setMemberDrafts(mapMembersToDrafts(members));
       }
@@ -199,14 +164,6 @@ export function useTeamModal({
     membersUnavailable,
   ]);
 
-  // Hydrate repo drafts from server data once configured loads. Gated on
-  // repoQueryEnabled because the query is only enabled when the user
-  // actually visits the Repositories tab; without this guard the effect
-  // would seed drafts with the disabled query's default `[]`, and a save
-  // would diff against that empty baseline and silently delete every
-  // configured repo. A read that failed with nothing is the same `[]` default
-  // and is skipped for the same reason (ISS-9895). Only runs when drafts are
-  // unhydrated so user edits aren't stomped by stale fetches.
   useEffect(() => {
     if (!repoQueryEnabled) {
       return;
@@ -265,15 +222,10 @@ export function useTeamModal({
   const hasRepoChanges =
     isEditMode && repoDiff !== null && hasAnyDiff(repoDiff);
 
-  // Member draft actions are local-only. They persist on save and are
-  // discarded on cancel/close (drafts reset by the open transition effect).
   const handleAddMember = () => {
     if (!selectedUserId) {
       return;
     }
-    // Refuse to stage before drafts hydrate — otherwise the new entry becomes
-    // the entire baseline and diffMemberDrafts would treat every existing
-    // server member as a removal on save.
     if (memberDrafts === null) {
       return;
     }
@@ -309,11 +261,7 @@ export function useTeamModal({
     );
   };
 
-  // Repository drafts: same staging model as members.
   const stageAddRepo = (repo: GitHubRepository) => {
-    // Refuse to stage before drafts hydrate — otherwise the new entry becomes
-    // the entire baseline and diffRepoDrafts would treat every existing
-    // configured repo as a removal on save.
     if (repoDrafts === null) {
       return;
     }
@@ -348,7 +296,6 @@ export function useTeamModal({
         return {
           ...d,
           isDefaultSelected: value,
-          // Un-defaulting a primary clears primary too (mirrors server cascade).
           isPrimary: value ? d.isPrimary : false,
         };
       });
@@ -371,12 +318,6 @@ export function useTeamModal({
 
   const handleClose = onClose;
 
-  // Intentional exception to the apps/app `mutate`-only convention. Save is
-  // a fan-out of remove/add/update operations that must complete before the
-  // modal closes (the dialog's `isSubmitting` flag is driven by the wrapping
-  // promise). `mutate` is fire-and-forget and can't be awaited, so we use
-  // `mutateAsync` here to drive the modal's UI lifecycle. The first
-  // rejection aborts the loop; finishEditSave catches and surfaces it.
   const applyMemberChanges = async (teamId: string) => {
     if (memberDiff === null) {
       return;
@@ -412,11 +353,6 @@ export function useTeamModal({
     }
   };
 
-  // Intentional exception to the apps/app `mutate`-only convention. Beyond
-  // needing awaitable completion for the modal lifecycle (see
-  // applyMemberChanges), repo changes also require ordered execution:
-  // removals run first so primary-uniqueness cascades have room when a new
-  // primary is added in the same save.
   const applyRepoChanges = async (teamId: string) => {
     if (repoDiff === null) {
       return;
@@ -461,12 +397,6 @@ export function useTeamModal({
     }
   };
 
-  // Owns the success/failure flow for an edit save. mutateAsync inside the
-  // apply functions rejects on failure; we catch here, surface the message
-  // inline so the user sees it without dismissing the modal, and skip the
-  // close/onSuccess so they can retry. The global mutations.onError toast
-  // also fires, but the inline error keeps the cause visible while the
-  // user is still focused on the dialog.
   const finishEditSave = async (teamId: string) => {
     if (!dialogIsCurrent.current) {
       return;
@@ -539,8 +469,6 @@ export function useTeamModal({
     }
   };
 
-  // Resume the same team's draft after partial failure, retaining successful
-  // writes so a retry cannot create a duplicate team or membership.
   const applyCreatedMembers = async (
     teamId: string,
     additions: TeamMemberDraft[]
@@ -631,10 +559,6 @@ export function useTeamModal({
     );
   };
 
-  // Returns false so DeleteConfirmationDialog never closes itself preemptively.
-  // The mutation's onSuccess closes both the confirmation dialog and the
-  // team modal; on error the global mutations.onError handler toasts and the
-  // confirmation dialog stays open so the user can retry.
   const handleDeleteTeam = (): Promise<boolean> => {
     if (!team) {
       return Promise.resolve(false);
@@ -657,18 +581,6 @@ export function useTeamModal({
     updateTeamMutation.isPending ||
     isApplyingChanges;
   const isDeleting = deleteTeamMutation.isPending;
-  // Create mode needs the caller's identity to seed the Owner row, and the
-  // three states it can be in are deliberately kept apart (ISS-9794): still
-  // fetching, resolved, or settled with no user at all. The shared client
-  // fails a response-backed error fast, so that last state is a finished read,
-  // and rendering it as "loading" tells the user the app is still trying when
-  // it has stopped. The user's Retry re-reads it (ISS-11068).
-  //
-  // A query with no data goes back to `pending` while it re-reads, whoever
-  // started it: the Retry, or a focus/reconnect refetch. `errorUpdatedAt`
-  // survives that reset, so a pending read after a failure stays in the failed
-  // state rather than falling back to the loading copy, and the panel does not
-  // swap out from under a focused Retry (review on #7850).
   const isCreateOwnerRetrying =
     !isEditMode && isCurrentUserPending && currentUserErrorUpdatedAt > 0;
   const isCreateOwnerPending =
@@ -679,17 +591,11 @@ export function useTeamModal({
   const retryCreateOwner = () => {
     refetchCurrentUser();
   };
-  // The edit-mode twin of the above (ISS-9805). The members read settled on a
-  // failure with nothing to show, so the panel knows nothing about this team's
-  // membership — which is not the same fact as a team that has no members.
   const isEditMembersUnavailable = isEditMode && membersUnavailable;
 
   const hasUnsavedChanges = isEditMode
     ? hasNameChange || hasMemberChanges || hasRepoChanges
     : !!name.trim();
-  // An unresolved owner blocks submit whether the read is still in flight or
-  // has settled with nothing — both are named so neither can be dropped by a
-  // later edit that only remembers the loading case.
   const disableSubmit =
     isSubmitting ||
     !name.trim() ||
@@ -698,39 +604,31 @@ export function useTeamModal({
     !hasUnsavedChanges;
 
   return {
-    // close
     handleClose,
 
-    // mode
     isEditMode,
     team,
 
-    // form fields
     name,
     setName,
     error,
 
-    // member-add controls
     selectedUserId,
     setSelectedUserId,
     selectedRole,
     setSelectedRole,
 
-    // tabs
     activeTab,
     setActiveTab,
     showRepositoriesTab,
 
-    // delete dialog
     showDeleteDialog,
     setShowDeleteDialog,
 
-    // queries
     currentUser,
     loadingMembers,
     loadingUsers,
 
-    // members
     memberDrafts,
     availableUsers,
     isCurrentUserTeamAdmin,
@@ -751,7 +649,6 @@ export function useTeamModal({
     stageRemoveMember,
     stageMemberRoleChange,
 
-    // repositories
     configuredRepos,
     configuredReposUnavailable,
     loadingConfiguredRepos,
@@ -761,7 +658,6 @@ export function useTeamModal({
     stageToggleDefault,
     stageSetPrimary,
 
-    // submit / delete
     handleSubmit,
     handleDeleteTeam,
   };

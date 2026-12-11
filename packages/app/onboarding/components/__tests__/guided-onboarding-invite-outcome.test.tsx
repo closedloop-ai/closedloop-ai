@@ -19,17 +19,10 @@ const PARTIAL_WITH_FAILURES =
   /1 already in your organization, 2 could not be sent\. You can try those again later\./;
 const RETRY_GUIDANCE = /You can try those again later/;
 
-/**
- * ISS-8348. `inviteOutcome`, when supplied, is AUTHORITATIVE: the step's local
- * optimistic latch is bypassed rather than merged, so the two can never both
- * drive the confirmation. Every count stated comes from the server's tally, not
- * from the number of addresses submitted.
- */
 describe("guided onboarding invite outcome", () => {
   it("claims nothing sent while the send is still in flight", () => {
     renderDialog({ inviteOutcome: { status: "pending" } });
 
-    // Positive control: the step rendered and is showing the in-flight send.
     expect(screen.getByRole("button", { name: "Sending…" })).not.toBeNull();
     expect(screen.queryByText(INVITE_SENT_WORD, { exact: false })).toBeNull();
   });
@@ -44,16 +37,11 @@ describe("guided onboarding invite outcome", () => {
       },
     });
 
-    // The user typed five addresses; two were invited. "5 emails sent" was the
-    // shipped behaviour, because the copy read the submitted list.
     expect(screen.getByText("2 invitations sent")).not.toBeNull();
     expect(screen.getByText(ALREADY_IN_ORG)).not.toBeNull();
   });
 
   it("names the sends that failed and offers a retry for them", () => {
-    // ISS-11149 row 4: `describePartial`'s `failed > 0` half — the sentence and
-    // the retry guidance — had no render test. Every other partial row in this
-    // file passes `failed: 0`, so the branch was reachable only in production.
     renderDialog({
       inviteOutcome: {
         alreadyMember: 1,
@@ -67,8 +55,6 @@ describe("guided onboarding invite outcome", () => {
   });
 
   it("offers no retry when nothing failed", () => {
-    // Paired control: the guidance above is conditional, and telling someone to
-    // re-invite a teammate who is already a member is advice that cannot work.
     renderDialog({
       inviteOutcome: {
         alreadyMember: 3,
@@ -102,7 +88,6 @@ describe("guided onboarding invite outcome", () => {
 
     expect(screen.getByText("Invite service down")).not.toBeNull();
     expect(screen.queryByText(INVITE_SENT_WORD, { exact: false })).toBeNull();
-    // The user must be able to retry, so the composer stays mounted.
     expect(screen.getByRole("button", { name: "Send invite" })).not.toBeNull();
   });
 
@@ -116,9 +101,6 @@ describe("guided onboarding invite outcome", () => {
   ])(
     "leaves a way forward after a settled %s send",
     (_label, inviteOutcome) => {
-      // The confirmation hides the composer, and "Skip for now" lives INSIDE the
-      // composer. Without an explicit Continue the wizard dead-ends on any batch
-      // whose addresses the host does not also list.
       renderDialog({ inviteOutcome });
 
       expect(screen.getByRole("button", { name: "Continue" })).not.toBeNull();

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { ATTRIBUTION_EVIDENCE_POLICY_FLAG_KEY } from "@repo/api/src/types/attribution-evidence-policy-flag";
 import { test } from "vitest";
 import { fetchDesktopFeatureFlags } from "../src/main/auth/desktop-feature-flags-client.js";
 import { sessionFetchStub } from "./session-fetch-test-utils.js";
@@ -59,8 +60,6 @@ test("fetchDesktopFeatureFlags returns null on a non-2xx response", async () => 
   assert.equal(result, null);
 });
 
-// A malformed assignment is UNKNOWN, and unknown is closed. Coercing a
-// non-boolean verdict here would hand the renderer a gate it never evaluated.
 test("fetchDesktopFeatureFlags rejects a non-boolean flag verdict outright", async () => {
   const { fetchImpl } = sessionFetchStub(
     new Response(
@@ -81,9 +80,6 @@ test("fetchDesktopFeatureFlags rejects a non-boolean flag verdict outright", asy
   assert.equal(result, null);
 });
 
-// The parsed object is handed straight back over IPC, so anything this schema
-// keeps reaches the renderer. An additive field on the API side must not ride
-// along: the renderer's contract is exactly `{ userId, resolved, flags }`.
 test("fetchDesktopFeatureFlags does not forward unknown fields across the IPC boundary", async () => {
   const { fetchImpl } = sessionFetchStub(
     new Response(
@@ -102,8 +98,6 @@ test("fetchDesktopFeatureFlags does not forward unknown fields across the IPC bo
 
   const result = await fetchDesktopFeatureFlags(options({ fetch: fetchImpl }));
 
-  // Stripped, not rejected: the assignment still resolves, so a newer API
-  // adding a field cannot close every gate on an older desktop build.
   assert.deepEqual(result, ASSIGNMENT);
   assert.deepEqual(Object.keys(result ?? {}).sort(), [
     "flags",
@@ -126,4 +120,43 @@ test("fetchDesktopFeatureFlags preserves an UNAVAILABLE verdict rather than fold
   const result = await fetchDesktopFeatureFlags(options({ fetch: fetchImpl }));
 
   assert.deepEqual(result, { userId: "user-1", resolved: false, flags: {} });
+});
+
+const ORGANIZATION_EVALUATED_KEY = ATTRIBUTION_EVIDENCE_POLICY_FLAG_KEY;
+
+test("fetchDesktopFeatureFlags keeps the organizationEvaluated marker", async () => {
+  const withMarker = {
+    ...ASSIGNMENT,
+    organizationEvaluated: [ORGANIZATION_EVALUATED_KEY],
+  };
+  const { fetchImpl } = sessionFetchStub(
+    new Response(JSON.stringify({ success: true, data: withMarker }), {
+      status: 200,
+    })
+  );
+
+  const result = await fetchDesktopFeatureFlags(options({ fetch: fetchImpl }));
+
+  assert.deepEqual(result, withMarker);
+});
+
+test("fetchDesktopFeatureFlags drops an unreadable marker and keeps the assignment", async () => {
+  const { fetchImpl } = sessionFetchStub(
+    new Response(
+      JSON.stringify({
+        success: true,
+        data: {
+          ...ASSIGNMENT,
+          organizationEvaluated: ORGANIZATION_EVALUATED_KEY,
+        },
+      }),
+      { status: 200 }
+    )
+  );
+
+  const result = await fetchDesktopFeatureFlags(options({ fetch: fetchImpl }));
+
+  assert.equal(result?.userId, ASSIGNMENT.userId);
+  assert.deepEqual(result?.flags, ASSIGNMENT.flags);
+  assert.equal(result?.organizationEvaluated, undefined);
 });

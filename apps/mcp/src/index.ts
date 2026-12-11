@@ -19,6 +19,11 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { SUPPORTED_PROTOCOL_VERSIONS } from "@modelcontextprotocol/sdk/types.js";
 import { withDb } from "@repo/database";
+import {
+  ApiKeyAuthorizationStatus,
+  readApiKeyAuthorization,
+} from "@repo/database/api-key-authorization";
+import { apiKeyLastUsedAtUpdate } from "@repo/database/api-key-last-used-at";
 import { log } from "@repo/observability/log";
 import {
   flushLogsWithDeadline,
@@ -107,7 +112,6 @@ import { createSessionUrlBuilder } from "./session-urls.js";
 import { TOOL_NAMES, TOOL_REGISTRATIONS } from "./tool-registrations.js";
 import { withTimeout } from "./with-timeout.js";
 
-// At import, before any pool exists: the first acquisition already warns (ISS-5853).
 routePoolWarningsToLog();
 
 const BEARER_API_KEY_REGEX = /^Bearer\s+(sk_live_\S+)$/;
@@ -226,9 +230,6 @@ function getInternalEndpointAllowlist(): string[] {
 }
 
 function requireRedirectAllowlistForEnvironment(): void {
-  // RFC 8252 loopback redirects are always allowed, so the allowlist is only
-  // required when non-loopback redirect URIs need to be accepted.
-  // Dynamic client registration (Claude Code, etc.) uses loopback only.
   if (
     !isLocalOauthEnvironment() &&
     getOAuthRedirectUriAllowlist().length === 0
@@ -300,10 +301,6 @@ const OAUTH_SIGNING_KEY_BY_KID = new Map(
   OAUTH_SIGNING_KEYS.map((entry) => [entry.kid, entry] as const)
 );
 
-/**
- * Create a new MCP server instance with all tools registered.
- * Each session gets its own McpServer bound to a verified API key context.
- */
 async function createMcpServer(
   context: VerifiedApiKeyContext,
   plaintextKey: string,
@@ -337,10 +334,6 @@ async function createMcpServer(
   return server;
 }
 
-/**
- * Extract the API key from the Authorization header.
- * Accepts "Bearer sk_live_..." format.
- */
 function extractApiKey(authHeader: string | null): string | null {
   if (!authHeader) {
     return null;
@@ -426,41 +419,22 @@ type OAuthCleanupDbClient = {
 async function verifyApiKeyLocally(
   plaintextKey: string
 ): Promise<VerifiedApiKeyContext | null> {
-  const hash = getTokenFingerprint(plaintextKey);
   const now = new Date();
-  const record = await withDb((db) =>
-    db.apiKey.findFirst({
-      where: {
-        keyHash: hash,
-        revokedAt: null,
-        OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
-      },
-      select: {
-        id: true,
-        userId: true,
-        organizationId: true,
-        scopes: true,
-      },
-    })
+  const authorization = await withDb((db) =>
+    readApiKeyAuthorization(db, getTokenFingerprint(plaintextKey), now)
   );
-
-  if (!record) {
+  if (authorization.status !== ApiKeyAuthorizationStatus.Authorized) {
     return null;
   }
+  const record = authorization.key;
 
-  // ISS-4905: resolve from the RAW stored column (see `resolveLocalKeyScopes`),
-  // and before the `lastUsedAt` write so a key about to be rejected is not
-  // marked as used.
   const scopes = resolveLocalKeyScopes(record);
   if (!scopes) {
     return null;
   }
 
   withDb((db) =>
-    db.apiKey.update({
-      where: { id: record.id },
-      data: { lastUsedAt: now },
-    })
+    db.apiKey.updateMany(apiKeyLastUsedAtUpdate(record.id, now))
   ).catch((error: unknown) => {
     log.warn("[oauth] failed to update API key lastUsedAt after local verify", {
       error,
@@ -474,26 +448,6 @@ async function verifyApiKeyLocally(
   };
 }
 
-/**
- * Verify a key while preserving WHY the API refused it, falling back to local
- * DB verification when the API is unreachable.
- *
- * ISS-4905 — the reason matters: "this key's stored scope set is unresolvable"
- * is answered by reissuing the key, where a bare refusal sends the caller to
- * re-authorize or revoke credentials that are not the problem. The local
- * fallback cannot see the API's reason, so it collapses to `Invalid`.
- */
-/**
- * Resolve the verified context and usable key scopes backing a token grant, or
- * answer the refusal that applies and return null.
- *
- * ISS-4905 — the two refusals are deliberately not collapsed. `Invalid` is the
- * caller's problem and each grant words it its own way (hence
- * `sendInvalidRefusal`); an unresolvable scope set is the stored row's problem
- * and every grant answers it identically, with the reissue remedy. Before the
- * verification endpoint carried a reason, the second case arrived as the first
- * and this branch was unreachable from a same-head deploy.
- */
 async function resolveGrantKeyScopes(
   plaintextKey: string,
   res: ServerResponse,
@@ -874,10 +828,6 @@ type RotateRefreshTokenResult =
       msSinceRevocation: number;
     };
 
-/**
- * Check if a revoked token was replaced within the grace period and the
- * replacement is still live. Returns `concurrent_ok` if so, `null` otherwise.
- */
 async function checkGracePeriodReplacement(
   client: OAuthRefreshTokenDbClient,
   revokedAt: Date,
@@ -910,11 +860,6 @@ async function checkGracePeriodReplacement(
   };
 }
 
-/**
- * Handle a revoked token inside the rotation transaction: check whether the
- * revocation falls within the grace window (concurrent refresh) and return
- * the replacement, otherwise revoke the entire family and report reuse.
- */
 async function handleRevokedTokenInRotation(
   client: OAuthRefreshTokenDbClient,
   revokedAt: Date,
@@ -983,8 +928,6 @@ function rotateRefreshToken(
     });
 
     if (revoked.count !== 1) {
-      // CAS failure: another caller revoked this token concurrently.
-      // Re-read to get the revokedAt timestamp and replacedByTokenId set by the winner.
       const reread = await client.oAuthRefreshToken.findUnique({
         where: { id: current.id },
       });
@@ -1215,8 +1158,6 @@ function consumeOAuthRateLimit(
           select: { id: true },
         });
       } catch (error: unknown) {
-        // P2002: concurrent request already created the row — safe to ignore
-        // since both requests reset the window to the same values.
         if (
           !(error instanceof Error && "code" in error && error.code === "P2002")
         ) {
@@ -1508,9 +1449,6 @@ function readinessCheckStatus(reachable: boolean): "reachable" | "unreachable" {
 
 let authCacheStore: AuthCacheStore | null = null;
 
-// Reuses the server's AES-256-GCM OAuth signing keys to encrypt the bearer API
-// key before it is written to Redis, and to decrypt it on read. The plaintext
-// key is never persisted; only its ciphertext plus the key id reach Redis.
 const authKeyCipher: AuthKeyCipher = {
   encrypt: (plaintext) => ({
     ciphertext: encryptApiKey(plaintext, OAUTH_CURRENT_SIGNING_KEY.kid),
@@ -1526,12 +1464,6 @@ if (MCP_SESSION_STORE === "redis" && process.env.REDIS_URL) {
     logger: log,
     onError: (error) => log.warn("[mcp] redis error", { error: error.message }),
   });
-  // Set the store up front so commands issued during the connect window are
-  // queued by ioredis (offline queue) and served once connected. Connecting is
-  // intentionally not awaited — awaiting here would block module load on Redis
-  // availability. On a hard connect failure, degrade cleanly to memory-only
-  // auth, mirroring the relay's in-memory fallback, rather than retaining a
-  // client that will never connect.
   authCacheStore = new RedisAuthCacheStore(redisClient, authKeyCipher);
   redisClient.connect().catch((error) => {
     log.warn("[mcp] redis connect failed, operating in memory-only mode", {
@@ -1707,10 +1639,6 @@ async function handleSessionScopedMcpRequest(
     return { unknownSessionId: null, shouldContinue: false };
   }
 
-  // Unknown session can happen behind non-sticky load balancers. POST falls
-  // back to stateless handling below and GET is refused earlier, so the method
-  // expected here is DELETE, for which "not found" is the accurate answer to a
-  // request to terminate a session this task does not hold.
   if (req.method !== "POST") {
     if (req.method === "DELETE" && authCacheStore && sessionId) {
       await authCacheStore.delete(sessionId);
@@ -1749,9 +1677,6 @@ function handleUnauthenticatedMcpProbe(
     return false;
   }
 
-  // OAuth-capable clients may probe /mcp before session initialization.
-  // Return an auth challenge instead of a protocol-level 400 so clients can
-  // start OAuth automatically.
   if (req.method === "POST" && hasOversizedContentLength(req)) {
     sendJson(res, 413, {
       error: "payload_too_large",
@@ -1764,10 +1689,6 @@ function handleUnauthenticatedMcpProbe(
   return true;
 }
 
-// Whatever reaches here has no live session to answer it — either an
-// `initialize`, or a POST whose session id this task does not hold and which
-// falls through to the stateless path. Both must still be a JSON POST that
-// fits the size ceiling.
 function rejectUnusableMcpPostRequest(
   req: IncomingMessage,
   res: ServerResponse
@@ -1813,11 +1734,6 @@ async function handleMcp(
     return;
   }
 
-  // The standalone GET stream carries nothing: the only messages the SDK routes
-  // to it are ones sent without a related request id, and this server sends
-  // none. 405 is the spec's "no SSE offered" refusal, which the SDK client
-  // accepts silently, where the 404 it replaces raised on the client — and that
-  // 404 is what every session-missing GET would get behind more than one task.
   if (req.method === "GET") {
     logMcpEvent("get-stream-refused", { sessionId });
     sendJson(
@@ -1872,7 +1788,6 @@ async function handleMcp(
   }
 
   logMcpEvent("session-initialize", { method: req.method });
-  // Claim, refusal, and `finally` release: see `reserveMcpSessionCapacity`.
   const reservation = reserveMcpSessionCapacity();
   if (!reservation) {
     refuseMcpSessionForCapacity(
@@ -1894,7 +1809,6 @@ async function handleMcp(
 
     await connectMcpTransportOrCleanup(server, transport, req, res, parsedBody);
 
-    // Store session for subsequent requests
     const newSessionId = transport.sessionId;
     if (newSessionId) {
       admitMcpSession(
@@ -1920,7 +1834,6 @@ async function handleMcp(
           .catch(() => {});
       }
     } else {
-      // No session created — clean up
       await server.close();
       logMcpEvent("session-none");
     }
@@ -1948,8 +1861,6 @@ function isValidRedirectUri(uri: string): boolean {
       return false;
     }
 
-    // RFC 8252 §7.3: Loopback redirects are always allowed with any port.
-    // Native/CLI OAuth clients (e.g. Claude Code) use ephemeral random ports.
     const isLoopback =
       parsed.hostname === "localhost" ||
       parsed.hostname === "127.0.0.1" ||
@@ -1958,24 +1869,17 @@ function isValidRedirectUri(uri: string): boolean {
       return true;
     }
 
-    // Non-loopback URIs must appear in the explicit allowlist
     const allowlist = getOAuthRedirectUriAllowlist();
     if (allowlist.length > 0) {
       return allowlist.some((entry) => isRedirectUriAllowedByEntry(uri, entry));
     }
 
-    // No allowlist and not loopback — deny in non-local envs, allow in local
     return isLocalOauthEnvironment();
   } catch {
     return false;
   }
 }
 
-/**
- * RFC 7591 Dynamic Client Registration.
- * Clients POST their metadata and receive a client_id back.
- * We accept any registration since auth is enforced at the authorize step.
- */
 async function handleOAuthRegister(
   req: IncomingMessage,
   res: ServerResponse
@@ -2087,10 +1991,6 @@ function parseRegistrationGrantTypes(grantTypesInput: unknown): {
   return { grantTypes: normalized, errorDescription: null };
 }
 
-/**
- * Build the HTML login page for the OAuth authorize endpoint.
- * The user pastes their API key and submits the form.
- */
 function buildAuthorizeHtml(queryString: string, error?: string): string {
   const errorHtml = error
     ? `<div style="background:#fee;border:1px solid #c00;padding:12px;border-radius:6px;margin-bottom:16px;color:#900">${error}</div>`
@@ -2600,15 +2500,6 @@ type ConcurrentGrantResult = {
 
 const MAX_ACTIVE_TOKENS_PER_FAMILY = 2;
 
-/**
- * Issue a new access token + refresh token for a concurrent caller whose
- * original refresh token was already rotated by another request.
- *
- * Callers must supply the already-decrypted key and verified context to
- * avoid redundant upstream verification with weaker security guarantees.
- *
- * Returns null if the family already has too many active tokens.
- */
 async function issueConcurrentGrant(
   plaintextKey: string,
   context: VerifiedApiKeyContext,
@@ -2620,10 +2511,6 @@ async function issueConcurrentGrant(
   if (!keyScopes) {
     return null;
   }
-  // ISS-4905: same filter-to-empty hazard as `resolveRefreshGrantScopes` —
-  // narrowing the key after the family was issued leaves nothing to grant, and
-  // minting an access token with an empty `scopes` claim hands the caller a
-  // credential `isValidTokenScopeClaim` rejects on first use. Refuse instead.
   const grantScopes = narrowTokenGrantToKeyScopes(replacementScopes, keyScopes);
   if (!grantScopes) {
     return null;
@@ -2763,7 +2650,6 @@ async function handleRevokedRefreshToken(
     return;
   }
 
-  // Outside grace period or replacement not usable: revoke the family.
   await revokeRefreshTokenFamily(refreshRecord.familyId);
   logRefreshFailure({
     familyId: refreshRecord.familyId,
@@ -2786,10 +2672,6 @@ type VerifyApiKeyForRefreshResult =
       errorDescription: string;
     };
 
-/**
- * Verify the decrypted API key for a refresh grant, falling back to local
- * verification when the upstream API is unreachable.
- */
 async function verifyApiKeyForRefresh(
   plaintextKey: string,
   refreshRecord: { familyId: string; clientId: string }
@@ -2798,10 +2680,6 @@ async function verifyApiKeyForRefresh(
   try {
     const verification = await verifyApiKeyDetailed(plaintextKey);
     if (verification.status === ApiKeyVerificationStatus.UnresolvableScopes) {
-      // ISS-4905: the key exists and the client is legitimate — its stored
-      // scope row is what is broken. Revoking the whole family here would
-      // destroy working credentials without fixing the row, so refuse this
-      // rotation with the remedy that actually applies.
       return {
         ok: false,
         reason: RefreshFailureReason.InvalidScope,
@@ -2815,8 +2693,6 @@ async function verifyApiKeyForRefresh(
         ? verification.context
         : null;
   } catch (error) {
-    // Network/transient error — fall back to local verification instead of
-    // revoking the family.  Only explicit API rejection (null) should revoke.
     log.warn(
       "[oauth] upstream API key verification failed during refresh, falling back to local DB verification",
       { error }
@@ -2870,8 +2746,6 @@ async function handleRefreshTokenGrant(
     return;
   }
 
-  // Best-effort pre-check for clearer OAuth errors; rotateRefreshToken below
-  // revalidates token state transactionally as the authoritative gate.
   const refreshRecord = await loadRefreshTokenRecord(body.refresh_token);
   if (!refreshRecord) {
     logRefreshFailure({ reason: RefreshFailureReason.Unknown });
@@ -3035,7 +2909,6 @@ async function handleRefreshTokenGrant(
       clientId: refreshRecord.clientId,
       reason: RefreshFailureReason.InvalidScope,
     });
-    // Defensive fallback: scope validation currently happens before rotate call.
     sendOAuthJson(res, 400, {
       error: "invalid_scope",
       error_description: "Requested scope exceeds the refresh token grant",
@@ -3359,9 +3232,6 @@ async function dispatchHttpRequest(
     log.info("[http] request", {
       method: req.method ?? "",
       path: pathname,
-      // `requestOrigin`, not `origin`: `origin` is a reserved logger meta key
-      // that overrides the service's Datadog origin facet when it matches a
-      // known origin, so the untrusted request Origin header must not use it.
       requestOrigin: req.headers.origin ?? "",
       host: req.headers.host ?? "",
     });
@@ -3408,11 +3278,6 @@ async function dispatchHttpRequest(
   return false;
 }
 
-/**
- * CORS origin allowlist read from MCP_CORS_ORIGINS (comma-separated).
- * In local environments, all origins are allowed when unset.
- * A wildcard "*" entry allows any origin.
- */
 const CORS_ALLOWED_ORIGINS = (process.env.MCP_CORS_ORIGINS ?? "")
   .split(",")
   .map((v) => v.trim())
@@ -3423,18 +3288,15 @@ function getCorsOrigin(req: IncomingMessage): string | null {
   if (!origin) {
     return null;
   }
-  // Same-origin requests are always allowed
   if (origin === MCP_SERVER_URL) {
     return origin;
   }
-  // Wildcard or explicit match
   if (
     CORS_ALLOWED_ORIGINS.includes("*") ||
     CORS_ALLOWED_ORIGINS.includes(origin)
   ) {
     return origin;
   }
-  // Local dev: allow any origin when no allowlist is configured
   if (CORS_ALLOWED_ORIGINS.length === 0 && isLocalOauthEnvironment()) {
     return origin;
   }
@@ -3460,7 +3322,6 @@ function setCorsHeaders(req: IncomingMessage, res: ServerResponse): boolean {
 
 export function createHttpServer(): HttpServer {
   return createServer(async (req, res) => {
-    // CORS: set headers on every response, handle preflight
     const corsAllowed = setCorsHeaders(req, res);
     if (req.method === "OPTIONS") {
       res.writeHead(corsAllowed ? 204 : 403);
@@ -3468,11 +3329,8 @@ export function createHttpServer(): HttpServer {
       return;
     }
 
-    // Reject cross-origin requests from disallowed origins (prevents blind CSRF)
     if (req.headers.origin && !corsAllowed) {
       log.warn("[mcp] cors-blocked", {
-        // `requestOrigin`, not `origin`: `origin` is a reserved logger meta key
-        // that would let this untrusted Origin header spoof the Datadog origin facet.
         requestOrigin: req.headers.origin,
         host: req.headers.host ?? "",
         method: req.method ?? "",
@@ -3510,11 +3368,6 @@ async function handleCachedAuthRequest(
     return false;
   }
   const { plaintextKey, context, grantedScopes } = cachedAuth;
-  // ISS-4905: the cache outlives a deploy, so an entry written by an instance
-  // that still read an empty scope set as full access would otherwise be
-  // restored verbatim — and `touch` below would extend it on every request.
-  // Re-resolve the grant; on refusal, evict and fall through to full
-  // verification rather than serve the stale privilege.
   const revalidatedScopes = revalidateCachedGrant(context, grantedScopes);
   if (!revalidatedScopes) {
     logMcpEvent("session-cache-evicted-unresolvable-grant", { sessionId });
@@ -3549,9 +3402,6 @@ export function startHttpServer(port = PORT): HttpServer {
   });
 
   httpServer.on("error", (error) => {
-    // Flush the fatal startup diagnostic (e.g. EADDRINUSE/EACCES) to Datadog
-    // before exiting — otherwise the buffered log.error entry is dropped on
-    // exit and the reason the task never started is invisible in Datadog.
     log.error("HTTP server error", { error });
     shutdownAndExit({ exitCode: 1 }).catch(() => {
       process.exit(1);
@@ -3593,7 +3443,6 @@ async function runShutdownAndExit({
 }
 
 function installShutdownHandlers(httpServer?: HttpServer): void {
-  // Wrap so the signal name isn't passed as the exit code (graceful stop = 0).
   process.once("SIGTERM", () => shutdownAndExit({ httpServer, exitCode: 0 }));
   process.once("SIGINT", () => shutdownAndExit({ httpServer, exitCode: 0 }));
 }

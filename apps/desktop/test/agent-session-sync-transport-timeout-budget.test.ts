@@ -1,20 +1,3 @@
-/**
- * @file agent-session-sync-transport-timeout-budget.test.ts
- * @description ISS-7568 unit coverage for the ISS-5088 client-abort budget.
- *
- * `agent-session-sync-transport-timeout.test.ts` already drives the whole
- * `AgentSessionSyncService` through the ISS-5088 lane outcomes, but it never
- * constructs `TransportTimeoutBudget`, so the class's own contract has no
- * executable guard: the fold-policy shape it hands the bounded-failure fold, the
- * suppress/refund split, what re-arms it, and the ISS-7248 `charges()` view.
- *
- * Scope limit: `main/sync/AGENTS.md`'s "a server-answered HTTP 408 is ordinary
- * row-attributable — never collapse the two" is a WIRING rule about which acks
- * the service routes here, and no test that constructs this class alone can
- * guard it. The ISS-5088 service suite owns that half; this suite owns only the
- * policy this class produces once an ack has already been routed to it.
- */
-
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import {
@@ -29,7 +12,6 @@ const REFUNDED_TWO_SESSIONS =
   /refunded the transport_timeout retry budget for 2 session\(s\)/;
 const PING_TIMEOUT_CAUSE = /a relay ping timeout/;
 
-/** A `noteLoss` reporter that records instead of reaching the gateway log. */
 function makeLogRecorder(): {
   log: (message: string) => void;
   lines: string[];
@@ -83,9 +65,6 @@ test("ISS-7568: noteLoss refunds every charge taken before the loss was observed
     "the pre-loss charges were handed back"
   );
   assert.equal(recorder.lines.length, 1, "reported the refund exactly once");
-  // The COUNT and the CAUSE are the facts an operator acts on. The sentence
-  // explaining why a lane-wide abort must not count is prose, deliberately not
-  // pinned — an editorial rewrite is not a regression.
   assert.match(recorder.lines[0], REFUNDED_TWO_SESSIONS);
   assert.match(recorder.lines[0], PING_TIMEOUT_CAUSE);
 });

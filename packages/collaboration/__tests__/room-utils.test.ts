@@ -14,9 +14,6 @@ import {
   RoomNamespace,
 } from "../shared/room-utils";
 
-// The parse/generate contract is pinned beside its owner,
-// `@repo/realtime-contract`'s document-room.test.ts. This path re-exports it
-// for its existing importers (ISS-12502).
 describe("room-utils", () => {
   it("re-exports the room-id helpers of @repo/realtime-contract", () => {
     expect(generateDocumentRoomId).toBe(contractGenerateDocumentRoomId);

@@ -6,7 +6,6 @@ import {
   type ProjectArtifactPlacementSource,
 } from "./project-artifact-placement.ts";
 
-/** Where a board drop lands relative to the lane's visible roots. */
 export const ProjectArtifactBoardDropPosition = {
   After: "after",
   Before: "before",
@@ -15,14 +14,12 @@ export const ProjectArtifactBoardDropPosition = {
 export type ProjectArtifactBoardDropPosition =
   (typeof ProjectArtifactBoardDropPosition)[keyof typeof ProjectArtifactBoardDropPosition];
 
-/** Lane ids the board uses for an absent priority or assignee. */
 export const PROJECT_ARTIFACT_BOARD_NO_PRIORITY_LANE_ID = "none";
 export const PROJECT_ARTIFACT_BOARD_UNASSIGNED_LANE_ID = "unassigned";
 
 export type ProjectArtifactBoardMoveInput = {
   destinationProjectId: string;
   expectedPolicyRevision?: string;
-  /** The field the board's lanes group by; null when lanes are not a field. */
   laneField: ProjectArtifactPlacementGroupField | null;
   laneId: string;
   position: ProjectArtifactBoardDropPosition;
@@ -32,15 +29,9 @@ export type ProjectArtifactBoardMoveInput = {
     ProjectArtifactPlacementSource,
     typeof ProjectArtifactPlacementSource.Undo
   >;
-  /** The destination lane's rendered roots, in order. */
   targetLaneRootIds: readonly string[];
 };
 
-/**
- * The PRD-725 placement intent for one board drop. The position is relative to
- * a single target root, so the server never compares a lane's population; the
- * lane field change rides along as the PRD-724 lane patch.
- */
 export function projectArtifactBoardMoveIntent(
   input: ProjectArtifactBoardMoveInput
 ): ProjectArtifactPlacementIntent {

@@ -44,7 +44,6 @@ describe("resolveSessionsServedPage", () => {
   });
 
   it("refuses the echo of the read a placeholder page is still holding", () => {
-    // Those rows AND that echo describe the page the reader turned away from.
     expect(servedPage(echo(), { isPlaceholderPage: true })).toBeNull();
   });
 
@@ -53,9 +52,6 @@ describe("resolveSessionsServedPage", () => {
   });
 
   it("refuses an echo whose capability this build does not understand", () => {
-    // The echo is raw JSON off the wire, so a newer producer can name a
-    // capability under which `offset` means something else — a cursor, when that
-    // arrives. Dividing it by `limit` would name a page it never measured.
     expect(
       servedPage({
         ...echo(),
@@ -65,22 +61,14 @@ describe("resolveSessionsServedPage", () => {
   });
 
   it("falls back rather than throwing on a null echo", () => {
-    // A producer that serializes the absent field instead of omitting it must
-    // not be able to error the list render.
     expect(servedPage(null)).toBeNull();
   });
 
   it("refuses an offset that names a row rather than a page", () => {
-    // A producer that sends it is describing a position we cannot render, and
-    // `offset / limit` would be a page index with a decimal in it.
     expect(servedPage(echo({ offset: 23 }))).toBeNull();
   });
 
   it("refuses an echo paged in a size the reader is not paging in", () => {
-    // The desktop local read clamps a limit to its own ceiling rather than
-    // rejecting it, so an echo can name a size the reader never asked for.
-    // `offset / limit` is then a page index in the PRODUCER's units: rendered in
-    // the reader's it names a completely different position.
     expect(
       servedPage(echo({ limit: 100, offset: 500 }), { expectedLimit: 250 })
     ).toBeNull();

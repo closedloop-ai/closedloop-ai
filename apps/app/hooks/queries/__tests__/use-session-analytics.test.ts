@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   sessionAnalyticsKeys,
   useLostWorkInsights,
+  useTokenCapitalizationReport,
 } from "../use-session-analytics";
 import { createWrapper } from "./test-utils";
 
@@ -72,6 +73,47 @@ describe("useLostWorkInsights", () => {
 
     expect(mockApiClient.get).toHaveBeenCalledWith(
       "/insights/lost-work?period=7&scope=me"
+    );
+  });
+});
+
+describe("useTokenCapitalizationReport", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("keys the report by period and scope", () => {
+    expect(
+      sessionAnalyticsKeys.tokenCapitalization(
+        InsightsPeriod.Quarter,
+        InsightsScope.Org
+      )
+    ).toEqual(["session-analytics", "token-capitalization", "90", "org"]);
+  });
+
+  it("reads the report route with the selected window and scope", async () => {
+    mockResolveBrowserTimeZone.mockReturnValue("UTC");
+    const response = {
+      windowStart: "2026-09-29T00:00:00.000Z",
+      windowEnd: "2026-10-29T00:00:00.000Z",
+      asOf: "2026-10-28T12:00:00.000Z",
+      usage: [],
+      projects: [],
+      artifacts: [],
+      sessionArtifacts: [],
+    };
+    mockApiClient.get.mockResolvedValueOnce(response);
+
+    const { result } = renderHook(
+      () =>
+        useTokenCapitalizationReport(InsightsPeriod.Month, InsightsScope.Org),
+      { wrapper: createWrapper() }
+    );
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.data).toEqual(response);
+    expect(mockApiClient.get).toHaveBeenCalledWith(
+      "/insights/token-capitalization?period=30&scope=org&timeZone=UTC"
     );
   });
 });

@@ -3,8 +3,6 @@ import { GitBranchIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-// Stub the surface-agnostic navigation Link as a plain anchor so it mounts
-// without a NavigationProvider ancestor while preserving link semantics.
 vi.mock("@repo/navigation/link", () => ({
   Link: ({ href, children }: { href: string; children: ReactNode }) => (
     <a href={href}>{children}</a>
@@ -51,18 +49,9 @@ describe("GatedMetricIndicator", () => {
         />
       );
 
-      // One sentence, CTA first: the prototype's treatment is a link inside
-      // running copy, not a control above a caption.
       expect(container.textContent).toBe(`${CTA_LABEL} ${SUPPORTING_COPY}`);
-      // No icon in the card placement — the plug glyph is what ISS-11476's
-      // reporter saw beside the blue verb.
       expect(container.querySelector("svg")).toBeNull();
       const cta = screen.getByRole("button", { name: CTA_LABEL });
-      // TOKENS, not a substring: `linkForeground` already carries
-      // `underline-offset-4` and `hover:underline`, so a `toContain("underline")`
-      // stays green with the always-drawn underline deleted — and that underline
-      // is the only thing marking these words as a control (tamsinb review on
-      // #8169). The offset is the prototype's own.
       const ctaClasses = cta.className.split(WHITESPACE);
       expect(ctaClasses).toContain("underline");
       expect(ctaClasses).toContain("underline-offset-2");
@@ -70,9 +59,6 @@ describe("GatedMetricIndicator", () => {
     });
 
     it("omits the supporting sentence when the surface owns no control", () => {
-      // With no control the slot already speaks a whole sentence, and the
-      // supporting fragment is written to COMPLETE a link — appending it would
-      // run two sentences together.
       render(
         <GatedMetricIndicator
           ctaLabel={CTA_LABEL}
@@ -305,8 +291,6 @@ describe("GatedMetricIndicator", () => {
         />
       );
 
-      // Exactly one alert role — the surrounding Alert already owns it, so the
-      // banner error copy must not add a second one.
       const alerts = screen.getAllByRole("alert");
       expect(alerts).toHaveLength(1);
       expect(alerts[0]).toHaveTextContent("Retry failed.");

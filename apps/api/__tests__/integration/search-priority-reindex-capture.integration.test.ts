@@ -1,24 +1,3 @@
-/**
- * ISS-10332 (#7762 review) — a session or branch search row carries the
- * priority its artifact holds when the row is WRITTEN, not the one the indexer
- * captured earlier.
- *
- * The transcript indexer reads the session, then reads the transcript from
- * object storage, then upserts. A priority `PATCH` committing in that window
- * re-projects the row itself, and a stale capture landing after it must not
- * undo that. Each case captures a projection, moves the artifact's priority,
- * then upserts the stale capture — on both the insert path and the conflict
- * path — and reads the stored row back.
- *
- * Real Postgres (self-skips without DATABASE_URL); every case runs in an
- * auto-rollback transaction.
- *
- * Run explicitly:
- *
- *   DATABASE_URL=... NODE_ENV=test pnpm --filter api exec vitest run \
- *     --config vitest.config.integration.mts --no-file-parallelism \
- *     __tests__/integration/search-priority-reindex-capture.integration.test.ts
- */
 import { ArtifactType } from "@repo/api/src/types/artifact";
 import { Priority } from "@repo/api/src/types/common";
 import { SESSION_STATUS } from "@repo/api/src/types/session-status";

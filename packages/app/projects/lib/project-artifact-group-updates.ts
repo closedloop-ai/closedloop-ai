@@ -13,6 +13,11 @@ import {
 import { ARTIFACT_GROUP_NO_VALUE } from "../../shared/components/generic-artifact-surface/preview/components/artifact-list-grouping";
 import type { ArtifactListShellController } from "../../shared/components/generic-artifact-surface/preview/components/artifact-list-shell-content";
 import type { GenericArtifact } from "../../shared/components/generic-artifact-surface/preview/fixtures";
+
+type ProjectGroupDropRow =
+  | Pick<GenericArtifact, "kind" | "status" | "statusRaw">
+  | Pick<GenericArtifact, "kind">;
+
 export type ProjectArtifactGroupUpdates = {
   assigneeId?: string | null;
   priority?: Priority | null;
@@ -26,9 +31,10 @@ export type ProjectArtifactGroupController = Pick<
 >;
 
 export function projectGroupUpdates(
-  row: Pick<GenericArtifact, "kind">,
+  row: ProjectGroupDropRow,
   entries: string[][],
-  rows: readonly GenericArtifact[]
+  rows: readonly GenericArtifact[],
+  movingIds: readonly string[] = []
 ): ProjectArtifactGroupUpdates | null {
   const result: ProjectArtifactGroupUpdates = {};
   for (const [field, value] of entries) {
@@ -36,7 +42,8 @@ export function projectGroupUpdates(
       row,
       field ?? "none",
       value ?? "",
-      rows
+      rows,
+      movingIds
     );
     if (patch === null) {
       return null;
@@ -47,16 +54,21 @@ export function projectGroupUpdates(
 }
 
 function projectGroupFieldUpdate(
-  row: Pick<GenericArtifact, "kind">,
+  row: ProjectGroupDropRow,
   field: string,
   value: string,
-  rows: readonly GenericArtifact[]
+  rows: readonly GenericArtifact[],
+  movingIds: readonly string[]
 ): ProjectArtifactGroupUpdates | null {
   switch (field) {
     case "none":
       return {};
     case "status":
-      return projectStatusGroupUpdate(row, value);
+      return projectStatusGroupUpdate(
+        row,
+        value,
+        rows.filter((item) => movingIds.includes(item.id))
+      );
     case "owner": {
       if (
         row.kind === GenericArtifactKind.Branch ||
@@ -88,23 +100,36 @@ function projectGroupFieldUpdate(
   }
 }
 function projectStatusGroupUpdate(
-  row: Pick<GenericArtifact, "kind">,
-  value: string
+  row: ProjectGroupDropRow,
+  value: string,
+  movingRows: readonly GenericArtifact[]
 ): ProjectArtifactGroupUpdates | null {
+  const movers: readonly ProjectGroupDropRow[] = [row, ...movingRows];
+  if (
+    movers.some(
+      (mover) =>
+        "status" in mover && !genericArtifactStatusCapability(mover).editable
+    )
+  ) {
+    return null;
+  }
   const status = genericArtifactStatusDefaultForRoot(row.kind, value);
   if (!status) {
     return null;
   }
   const raw = genericArtifactStatusRaw({
-    ...row,
+    kind: row.kind,
     status,
     statusRaw: undefined,
   });
   if (
     !(
       raw &&
-      genericArtifactStatusCapability({ ...row, status, statusRaw: raw })
-        .editable
+      genericArtifactStatusCapability({
+        kind: row.kind,
+        status,
+        statusRaw: raw,
+      }).editable
     )
   ) {
     return null;
@@ -128,7 +153,8 @@ export function hierarchyTargetGroupUpdates(
   sourceId: string,
   targetId: string,
   controller: ProjectArtifactGroupController,
-  rows: readonly GenericArtifact[]
+  rows: readonly GenericArtifact[],
+  sourceIds: readonly string[] = [sourceId]
 ) {
   const source = rows.find((row) => row.id === sourceId);
   const sourceGroup = controller.groupedArtifacts?.find((group) =>
@@ -156,7 +182,7 @@ export function hierarchyTargetGroupUpdates(
   if (entries.length === 0) {
     return undefined;
   }
-  return projectGroupUpdates(source, entries, rows);
+  return projectGroupUpdates(source, entries, rows, sourceIds);
 }
 export function projectGroupAuthority(
   type: ArtifactType | undefined,

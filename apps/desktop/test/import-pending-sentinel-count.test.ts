@@ -1,17 +1,3 @@
-/**
- * @file import-pending-sentinel-count.test.ts
- * @description ISS-5103: DB-backed coverage for `listImportPendingSessionIds`,
- * the source of the `import.sessions_pending_revision` counter.
- *
- * The read is deliberately id-shaped and deliberately NOT filtered by
- * `updated_at`. The revision-only heal path in `write-core` stamps
- * `DATA_REVISION_IMPORT_PENDING` without bumping `updated_at` (it is the sync
- * watermark, left alone on purpose), so a "sentinel AND old updated_at" filter
- * would also match a session being imported right this second — the majority
- * case during a DATA_REVISION backfill. The caller instead intersects
- * consecutive snapshots, so this read only has to answer "which sessions are at
- * the sentinel now", stably and bounded.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -38,15 +24,11 @@ type SeedRow = {
 };
 
 const SEED_ROWS: SeedRow[] = [
-  // At the sentinel with a FRESH stamp — the shape the revision-only heal path
-  // produces for a session whose import is running right now.
   {
     id: "pending-a",
     dataRevision: DATA_REVISION_IMPORT_PENDING,
     updatedAt: NOW,
   },
-  // At the sentinel with a stale stamp, and with none at all. Both are returned:
-  // this read makes no claim about how long they have been pending.
   {
     id: "pending-b",
     dataRevision: DATA_REVISION_IMPORT_PENDING,
@@ -57,13 +39,10 @@ const SEED_ROWS: SeedRow[] = [
     dataRevision: DATA_REVISION_IMPORT_PENDING,
     updatedAt: null,
   },
-  // Sealed at the real revision — never returned, however old.
   { id: "sealed", dataRevision: effectiveDataRevision(), updatedAt: LONG_AGO },
 ];
 
 async function openSeededDatabase(dataDir: string) {
-  // Seed through the production migration runner, then close before the agent
-  // database opens the same file — one writer at a time, as in production.
   const { db } = await openMigrationDatabase(dataDir);
   await runDesktopMigrations(db, {
     migrations: MIGRATIONS,
@@ -92,9 +71,6 @@ test("listImportPendingSessionIds returns every sentinel row regardless of updat
     path.join(dir, "agent-dashboard.sqlite")
   );
   try {
-    // Fresh, stale, and null `updated_at` sentinel rows all come back; the
-    // sealed row never does. A timestamp filter here would have dropped
-    // `pending-a` and mislabeled the other two as stuck without evidence.
     assert.deepEqual(await agentDatabase.listImportPendingSessionIds(100), [
       "pending-a",
       "pending-b",
@@ -112,14 +88,10 @@ test("listImportPendingSessionIds caps the snapshot stably so two ticks compare 
     path.join(dir, "agent-dashboard.sqlite")
   );
   try {
-    // A capped snapshot must be the SAME capped subset each time — an unordered
-    // cap could hand the caller disjoint halves of one backlog and report zero
-    // survivors while the backlog sits there untouched.
     const first = await agentDatabase.listImportPendingSessionIds(2);
     const second = await agentDatabase.listImportPendingSessionIds(2);
     assert.deepEqual(first, ["pending-a", "pending-b"]);
     assert.deepEqual(second, first);
-    // A nonsense limit still returns a usable snapshot rather than everything.
     assert.equal(
       (await agentDatabase.listImportPendingSessionIds(0)).length,
       1

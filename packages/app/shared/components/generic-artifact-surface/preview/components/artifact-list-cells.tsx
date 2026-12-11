@@ -10,19 +10,12 @@ import { CountCell } from "@repo/design-system/components/ui/count-cell";
 import { FavoriteButton } from "@repo/design-system/components/ui/favorite-button";
 import { GridContextualAction } from "@repo/design-system/components/ui/grid-interaction-contract";
 import type { GridTableV2Column as GridTableColumn } from "@repo/design-system/components/ui/grid-table-v2";
+import { GridTableV2CompactLabel } from "@repo/design-system/components/ui/grid-table-v2-compact-label";
 import { Input } from "@repo/design-system/components/ui/input";
 import { MonoIdCell } from "@repo/design-system/components/ui/mono-id-cell";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@repo/design-system/components/ui/select";
 import type { TableCustomFieldDefinition as CustomFieldDefinition } from "@repo/design-system/components/ui/table-add-field-dialog";
-import { TablePagination } from "@repo/design-system/components/ui/table-pagination-v2";
+import { TABLE_PAGE_SIZE_OPTIONS_EXTENDED } from "@repo/design-system/components/ui/table-page-size-select";
 import type { CountNoun } from "@repo/design-system/lib/count-noun";
-import type { GridTableV2Column } from "@repo/design-system/lib/grid-table-v2-types";
 import { cn } from "@repo/design-system/lib/utils";
 import { MessageSquareIcon, PencilIcon } from "lucide-react";
 import {
@@ -33,6 +26,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { ListSurfacePaginationFooter } from "../../../list-surface-pagination-footer";
 import { GenericArtifactStatusEditor } from "../../generic-artifact-status-mark";
 import type { GenericArtifact } from "../fixtures";
 import { CustomFieldCell } from "./artifact-custom-field-cell";
@@ -44,40 +38,44 @@ import {
 import {
   type ArtifactListColumnExtension,
   kindIcon,
-  PAGE_SIZES,
 } from "./artifact-list-model";
+import type { ArtifactListPageSize } from "./artifact-list-remembered-view";
 import { CollaboratorsEditor } from "./generic-artifact-detail-shell";
 
 export function GenericArtifactLead({
   artifact,
-  narrow = false,
-  showIcon = true,
   showSlug = true,
+  collapseOnScroll = false,
 }: {
   artifact: GenericArtifact;
-  showIcon?: boolean;
-  /** Phone-width row: the slug yields width to the one-line title (ISS-12959). */
-  narrow?: boolean;
   showSlug?: boolean;
+  collapseOnScroll?: boolean;
 }) {
   const Icon = kindIcon[artifact.kind];
 
   return (
-    <span className="flex min-w-0 items-center gap-2 font-medium text-sm">
-      {showIcon ? (
-        <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-      ) : null}
+    <span
+      className="flex min-w-0 items-center gap-2 overflow-hidden font-medium text-sm"
+      data-grid-lead-normal={collapseOnScroll ? "" : undefined}
+    >
+      <Icon
+        aria-hidden
+        className="size-3.5 shrink-0 text-muted-foreground"
+        data-grid-lead-secondary={collapseOnScroll ? "" : undefined}
+      />
       {showSlug ? (
         <span
-          className={cn(
-            "font-normal text-muted-foreground",
-            narrow ? "min-w-0 truncate" : "shrink-0"
-          )}
+          className="min-w-3 truncate font-normal text-muted-foreground"
+          data-grid-lead-identifier={collapseOnScroll ? "" : undefined}
         >
           {artifact.slug}
         </span>
       ) : null}
-      <span className={narrow ? "min-w-0 flex-1 truncate" : "truncate"}>
+      {}
+      <span
+        className="min-w-8 grow basis-8 truncate"
+        data-grid-lead-title={collapseOnScroll ? "" : undefined}
+      >
         {artifact.title}
       </span>
     </span>
@@ -90,10 +88,11 @@ export function EditableArtifactLead({
   onCommit,
   onOpenArtifact,
   openHref,
-  openTarget,
   showSlug = true,
   variant = ArtifactLeadVariant.List,
   narrow = false,
+  preferTitleSpace = false,
+  collapseOnScroll = false,
 }: {
   artifact: GenericArtifact;
   onCommit: (
@@ -103,11 +102,14 @@ export function EditableArtifactLead({
   ) => void;
   onOpenArtifact: (artifact: GenericArtifact) => void;
   openHref?: string;
-  openTarget?: "_blank";
   showSlug?: boolean;
   variant?: ArtifactLeadVariant;
-  /** Phone-width row: the title link takes the free width (ISS-12959). */
+
   narrow?: boolean;
+
+  preferTitleSpace?: boolean;
+  /** Allows this link to supply a short label while its pinned lead shrinks. */
+  collapseOnScroll?: boolean;
   linkComponent?:
     | "a"
     | ComponentType<AnchorHTMLAttributes<HTMLAnchorElement> & { href: string }>;
@@ -148,6 +150,15 @@ export function EditableArtifactLead({
       />
     );
   }
+  const wideLinkClass = preferTitleSpace
+    ? "max-w-[calc(100%-3rem)] shrink-0 overflow-hidden"
+    : "max-w-[calc(100%-4rem)] shrink-0 overflow-hidden";
+  const wideSelectionClass = preferTitleSpace
+    ? "h-full min-w-4 flex-1 cursor-default"
+    : "h-full min-w-8 flex-1 cursor-default";
+  const Icon = kindIcon[artifact.kind];
+  const compactLabel =
+    collapseOnScroll && showSlug ? artifact.slug?.trim() : undefined;
   return (
     <div
       className={cn(
@@ -155,23 +166,19 @@ export function EditableArtifactLead({
         variant === ArtifactLeadVariant.Board && "items-start",
         variant !== ArtifactLeadVariant.Board && "h-8 items-center"
       )}
+      data-grid-lead-content={collapseOnScroll ? "" : undefined}
     >
       <LinkComponent
         className={cn(
           "min-w-0 text-left hover:underline",
           variant === ArtifactLeadVariant.Board && "flex-1",
           variant !== ArtifactLeadVariant.Board &&
-            (narrow ? "flex-1" : "max-w-[calc(100%-4rem)] shrink-0")
+            (narrow ? "flex-1" : wideLinkClass)
         )}
+        data-grid-lead-link={collapseOnScroll ? "" : undefined}
         href={openHref ?? "#"}
         onClick={(event) => {
-          // The shell owns detail state and writes the durable URL itself.
-          // Prevent a full Next route transition here so newly created,
-          // in-memory prototype records are not replaced by fixture data.
           event.stopPropagation();
-          if (openTarget) {
-            return;
-          }
           if (
             event.metaKey ||
             event.ctrlKey ||
@@ -183,8 +190,6 @@ export function EditableArtifactLead({
           event.preventDefault();
           onOpenArtifact(artifact);
         }}
-        rel={openTarget ? "noopener noreferrer" : undefined}
-        target={openTarget}
       >
         {variant === ArtifactLeadVariant.Board ? (
           <span className="whitespace-normal font-medium text-base leading-6">
@@ -193,21 +198,29 @@ export function EditableArtifactLead({
         ) : (
           <GenericArtifactLead
             artifact={artifact}
-            narrow={narrow}
+            collapseOnScroll={collapseOnScroll}
             showSlug={showSlug}
           />
         )}
+        {compactLabel ? (
+          <GridTableV2CompactLabel
+            className="font-normal text-muted-foreground text-sm"
+            icon={<Icon className="size-3.5 shrink-0" />}
+          >
+            {compactLabel}
+          </GridTableV2CompactLabel>
+        ) : null}
       </LinkComponent>
       <GridContextualAction asChild legacyReveal="lead">
         <button
           aria-label={`Edit artifact name for ${artifact.slug}`}
           className={cn(
             "ml-1 flex size-7 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-            // AC-025: on a phone nothing hovers, so the hidden pencil must not
-            // catch a tap meant for the row.
+
             narrow &&
               "pointer-events-none focus-visible:pointer-events-auto group-hover/lead:pointer-events-auto"
           )}
+          data-grid-lead-action={collapseOnScroll ? "" : undefined}
           data-grid-primary-editor=""
           onClick={(event) => {
             event.stopPropagation();
@@ -220,7 +233,7 @@ export function EditableArtifactLead({
       </GridContextualAction>
       <span
         aria-hidden
-        className={narrow ? "hidden" : "h-full min-w-8 flex-1 cursor-default"}
+        className={narrow ? "hidden" : wideSelectionClass}
         data-row-selection-surface=""
       />
     </div>
@@ -332,53 +345,41 @@ export function ArtifactTablePagination({
   rangeEnd,
   total,
   totalPages,
+  isTotalPartial = false,
   onPageChange,
   onPageSizeChange,
 }: {
   page: number;
-  pageSize: (typeof PAGE_SIZES)[number];
+  pageSize: number;
   rangeStart: number;
   rangeEnd: number;
   total: number;
   totalPages: number;
+
+  isTotalPartial?: boolean;
   onPageChange: (page: number) => void;
-  onPageSizeChange: (size: (typeof PAGE_SIZES)[number]) => void;
+  onPageSizeChange: (size: ArtifactListPageSize) => void;
 }) {
   return (
-    <div className="flex shrink-0 flex-nowrap items-center gap-4 overflow-x-auto border-t px-4 py-3">
-      <div className="flex shrink-0 items-center gap-3 whitespace-nowrap text-muted-foreground text-sm">
-        <span className="flex shrink-0 items-center gap-2">
-          <span>Rows per page</span>
-          <Select
-            onValueChange={(value) =>
-              onPageSizeChange(Number(value) as (typeof PAGE_SIZES)[number])
-            }
-            value={String(pageSize)}
-          >
-            <SelectTrigger
-              aria-label="Rows per page"
-              className="min-w-16"
-              size="sm"
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {PAGE_SIZES.map((size) => (
-                <SelectItem key={size} value={String(size)}>
-                  {size}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </span>
-        <span className="tabular-nums">
-          {rangeStart}–{rangeEnd} of {total}
-        </span>
-      </div>
-      <TablePagination
-        className="mx-0 ml-auto w-auto min-w-max shrink-0"
+    <div className="flex shrink-0 border-t px-4 py-3">
+      <ListSurfacePaginationFooter
+        formatRange={() =>
+          `${rangeStart}–${rangeEnd} of ${total}${isTotalPartial ? "+" : ""}`
+        }
+        isPlaceholderPage={false}
         onPageChange={onPageChange}
+        onPageSizeChange={(size) => {
+          const match = TABLE_PAGE_SIZE_OPTIONS_EXTENDED.find(
+            (option) => option === size
+          );
+          if (match !== undefined) {
+            onPageSizeChange(match);
+          }
+        }}
         page={page}
+        pageSize={pageSize}
+        rowsOnPage={rangeEnd === 0 ? 0 : rangeEnd - rangeStart + 1}
+        total={total}
         totalPages={totalPages}
       />
     </div>
@@ -444,12 +445,7 @@ export function renderGenericArtifactCell(
           onChange={(tags) => onArtifactChange?.(artifact.id, { tags })}
         />
       );
-    // ISS-6384: both cells were hand-rolled buttons with NO click handler
-    // behind them — an affordance a keyboard user can reach and nothing
-    // happens. The shared cells are non-interactive unless a handler is
-    // supplied, so the prototype now shows what the primitives actually do:
-    // `MonoIdCell` names an opaque version for a screen reader, and `CountCell`
-    // keeps a true zero apart from a count that never arrived.
+
     case "currentVersion":
       return <MonoIdCell label="Version" value={artifact.currentVersion} />;
     case "comments":
@@ -501,93 +497,7 @@ function CollaboratorsCell({
   );
 }
 
-/** ISS-6384: singular and plural, so a one-comment row reads "1 comment". */
 const COMMENTS_NOUN: CountNoun = { one: "comment", other: "comments" };
-
-/** Generic Artifact's captured-main card, retained only for flag-off parity. */
-export function GenericArtifactCardCompatibility({
-  additionalColumns,
-  artifact,
-  columns,
-  customFields,
-  favoriteAction,
-  onOpenArtifact,
-  onSelectedChange,
-  referenceArtifacts,
-  selected,
-  renderCell,
-  renderLead,
-}: {
-  additionalColumns: readonly ArtifactListColumnExtension[];
-  artifact: GenericArtifact;
-  columns: readonly GridTableV2Column[];
-  customFields: CustomFieldDefinition[];
-  favoriteAction?: ReactNode;
-  onOpenArtifact: (artifact: GenericArtifact) => void;
-  onSelectedChange: (selected: boolean) => void;
-  referenceArtifacts: readonly GenericArtifact[];
-  selected: boolean;
-  renderCell?: (columnId: string, artifact: GenericArtifact) => ReactNode;
-  renderLead?: (artifact: GenericArtifact) => ReactNode;
-}) {
-  return (
-    <Card
-      className={cn(
-        "gap-3 py-4",
-        selected && "border-primary/30 bg-primary/10"
-      )}
-      data-state={selected ? "selected" : undefined}
-      onClick={(event) => {
-        if (
-          event.target instanceof Element &&
-          event.target.closest(
-            "button, a, input, textarea, select, [role='button']"
-          )
-        ) {
-          return;
-        }
-        onSelectedChange(!selected);
-      }}
-    >
-      <CardHeader className="flex flex-row items-center gap-2 px-4">
-        <button
-          className="min-w-0 flex-1 text-left"
-          onClick={() => onOpenArtifact(artifact)}
-          type="button"
-        >
-          {renderLead ? (
-            renderLead(artifact)
-          ) : (
-            <GenericArtifactLead artifact={artifact} />
-          )}
-        </button>
-        {favoriteAction}
-      </CardHeader>
-      <CardContent className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 px-4">
-        {columns.map((column) => (
-          <div className="contents" key={column.id}>
-            <span className="text-muted-foreground text-xs">
-              {column.label}
-            </span>
-            <span className="min-w-0 text-sm">
-              {renderCell
-                ? renderCell(column.id, artifact)
-                : (additionalColumns
-                    .find((extension) => extension.id === column.id)
-                    ?.renderCell(artifact) ??
-                  renderGenericArtifactCell(
-                    column.id,
-                    artifact,
-                    customFields,
-                    referenceArtifacts
-                  ))}
-            </span>
-          </div>
-        ))}
-      </CardContent>
-    </Card>
-  );
-}
 
 export const ArtifactLeadVariant = { List: "list", Board: "board" } as const;
 export type ArtifactLeadVariant =

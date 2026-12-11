@@ -25,12 +25,6 @@ describe("Desktop GitHub pull request contract", () => {
     expect(DesktopGithubPullRequestApiPath.PullRequest).toBe(
       "/desktop/github/pull-request"
     );
-    expect(DesktopGithubPullRequestApiPath.LegacyGatewayPullRequest).toBe(
-      "/api/gateway/git/pr"
-    );
-    expect(DesktopGithubPullRequestApiPath.LegacyGatewayGitUser).toBe(
-      "/api/gateway/git/user"
-    );
     expect(DesktopGithubPullRequestMode.Preflight).toBe("preflight");
     expect(DesktopGithubPullRequestMode.Create).toBe("create");
     expect(DesktopGithubPullRequestContractVersion).toBe(1);

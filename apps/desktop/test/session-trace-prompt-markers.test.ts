@@ -6,33 +6,16 @@ import {
 } from "../src/main/database/session-trace.js";
 import { baseSessionTraceInput as baseInput } from "./session-trace-test-utils.js";
 
-// FEA-3671: a session whose ONLY user input is a local meta command (`/login`,
-// `isMeta:true`) correctly parses to humanTurns=0 — the parser excludes such
-// entries from `metadata.messages` (isSyntheticUserEntry). But the timeline still
-// carried the hook-captured `UserPromptSubmit` events, and `traceMarkerKind`
-// emitted a `kind:"prompt"` marker for any row whose event_type matched
-// user/prompt — so the timeline rendered prompt markers while humanTurns=0, the
-// contradiction Ottilie (QA) flagged. The marker derivation must honor the same
-// transcript-first precedence the human-turn rollup uses
-// (COALESCE(transcript_human_turns, ht.human_turns)): with a transcript present,
-// only `role:"human"` (UserMessage) rows are human prompts; hook UserPromptSubmit
-// events are NOT.
-
 const promptMarkers = (
   fields: ReturnType<typeof buildSessionTraceSyncFields>
 ) => (fields.markers ?? []).filter((marker) => marker.kind === "prompt");
 
 test("meta-only /login session (transcript, 0 human turns) emits NO prompt markers", () => {
-  // The parser produced a transcript (metadata.messages is an array) but excluded
-  // the `/login` meta entries, so there are zero role:"human" messages →
-  // humanTurns=0. The `events` table still holds the two UserPromptSubmit hook
-  // rows, which buildTraceTimelineRows surfaces as user/prompt event rows.
   const fields = buildSessionTraceSyncFields(
     baseInput({
       startedAt: "2026-06-07T12:00:00.000Z",
       endedAt: "2026-06-07T12:01:00.000Z",
       updatedAt: "2026-06-07T12:01:00.000Z",
-      // Transcript present, but NO role:"human" messages (all input was /login).
       metadata: { messages: [] },
       timelineRows: [
         {
@@ -59,7 +42,6 @@ test("meta-only /login session (transcript, 0 human turns) emits NO prompt marke
 });
 
 test("normal session with a real human turn still renders its prompt marker", () => {
-  // A genuine human prompt is a role:"human" message → UserMessage timeline row.
   const fields = buildSessionTraceSyncFields(
     baseInput({
       startedAt: "2026-06-07T12:00:00.000Z",
@@ -93,9 +75,6 @@ test("normal session with a real human turn still renders its prompt marker", ()
 });
 
 test("transcript-present session drops duplicate UserPromptSubmit hook markers", () => {
-  // One real human prompt (UserMessage) plus the hook's UserPromptSubmit twin for
-  // the same turn. Pre-fix both matched user/prompt and emitted two prompt markers
-  // (double-count); the transcript-first rule keeps only the UserMessage one.
   const fields = buildSessionTraceSyncFields(
     baseInput({
       startedAt: "2026-06-07T12:00:00.000Z",
@@ -129,8 +108,6 @@ test("transcript-present session drops duplicate UserPromptSubmit hook markers",
 });
 
 test("transcript-less (hook-only live) session still surfaces UserPromptSubmit markers", () => {
-  // No parsed transcript (metadata.messages absent) — the human-turn count itself
-  // falls back to counting user/prompt events, so the prompt markers must too.
   const fields = buildSessionTraceSyncFields(
     baseInput({
       startedAt: "2026-06-07T12:00:00.000Z",
@@ -156,13 +133,6 @@ test("transcript-less (hook-only live) session still surfaces UserPromptSubmit m
 });
 
 test("FEA-3594: /exit human turn is NOT rendered as a prompt marker", () => {
-  // A session where the parser captured a real kickoff prompt followed by an
-  // /exit command. buildTraceTimelineRows labels the exit row "/exit" (matching
-  // slashCommands), so traceMarkerKind's isSessionTerminatingLabel guard fires
-  // and suppresses the prompt marker. The transcript is present
-  // (metadata.messages is an array), so hasTranscript=true and UserMessage rows
-  // are the authoritative human turns — exactly the regime where
-  // isSessionTerminatingLabel is consulted.
   const fields = buildSessionTraceSyncFields(
     baseInput({
       startedAt: "2026-07-18T19:09:00.000Z",
@@ -182,9 +152,6 @@ test("FEA-3594: /exit human turn is NOT rendered as a prompt marker", () => {
           { name: "/exit", timestamp: "2026-07-20T15:05:00.000Z" },
         ],
       },
-      // Rows as buildTraceTimelineRows would produce them: the second human
-      // message receives label "/exit" because its timestamp matches a
-      // terminating slashCommands entry.
       timelineRows: [
         {
           eventType: "UserMessage",
@@ -216,14 +183,6 @@ test("FEA-3594: /exit human turn is NOT rendered as a prompt marker", () => {
   );
 });
 
-// ISS-8659: a Claude `/fork` child keeps its parent's prompts in
-// `metadata.messages` so the inherited conversation still renders — that is the
-// capability the ticket chose "exclude from tallies" over "skip the record" to
-// preserve. But `transcriptHumanTurnsSql` now counts only the fork's OWN turns,
-// so without an exclusion here the same session renders one prompt marker per
-// replayed parent prompt beside a stored `human_turns` of 1 — the very
-// timeline-vs-humanTurns contradiction the cases above exist to forbid, arriving
-// through a different door.
 function forkMetadata(stamped: boolean) {
   const replayed = stamped ? { isForkReplayed: true } : {};
   return {
@@ -249,12 +208,6 @@ function forkMetadata(stamped: boolean) {
   };
 }
 
-/**
- * The production chain, not a shortcut: `sync-source.ts` builds the timeline
- * rows from `metadata` with `buildTraceTimelineRows` and hands THOSE to
- * `buildSessionTraceSyncFields`. Driving both halves is what proves the flag
- * survives the row build as well as being honored by the marker rule.
- */
 function forkPromptMarkers(stamped: boolean) {
   const timelineRows = buildTraceTimelineRows(forkMetadata(stamped), []);
   return {
@@ -276,8 +229,6 @@ function forkPromptMarkers(stamped: boolean) {
 test("a fork's replayed parent prompts render, but earn no prompt marker", () => {
   const { timelineRows, markers } = forkPromptMarkers(true);
 
-  // Still RENDERED — dropping them would delete the inherited conversation,
-  // which is the capability option (b) was chosen to keep.
   assert.equal(
     timelineRows.filter((row) => row.eventType === "UserMessage").length,
     3,
@@ -291,7 +242,6 @@ test("a fork's replayed parent prompts render, but earn no prompt marker", () =>
 });
 
 test("unstamped, the very same three rows are all prompt markers", () => {
-  // The control arm: the exclusion must key on the stamp and nothing else.
   const { timelineRows, markers } = forkPromptMarkers(false);
 
   assert.equal(timelineRows.length, 3);

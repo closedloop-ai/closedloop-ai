@@ -1,11 +1,5 @@
 import "server-only";
 
-/**
- * Browser-facing route for the first half of desktop onboarding.
- *
- * The authenticated web app creates a single-use onboarding attempt that the
- * installer/Desktop flow can hand off and later exchange for a managed API key.
- */
 import { z } from "zod";
 import {
   DesktopConnectRejectionCause,
@@ -44,9 +38,6 @@ async function handlePost(request: Request) {
   try {
     session = await resolveSessionUser();
   } catch {
-    // The contract exposes a single retryable 503 bucket for server-side failures.
-    // `cause` keeps the counter from reading an auth-provider outage as a
-    // confirmed persistence failure — the wire code cannot tell them apart.
     return desktopConnectRejected(
       503,
       "ONBOARDING_ATTEMPT_PERSIST_FAILED",

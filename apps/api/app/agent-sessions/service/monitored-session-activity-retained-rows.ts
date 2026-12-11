@@ -7,15 +7,8 @@ import { ArtifactRefTargetKind } from "@repo/api/src/types/session-artifact-link
 import { Prisma } from "@repo/database";
 import type { AgentSessionUpsertTx } from "./records";
 
-/** One stored retained row: its id and the snapshot it was filed with. */
 export type RetainedMonitoredActivityRow = { id: string; after: unknown };
 
-/**
- * What one delivery's retained-row read is keyed by. `targets` are the
- * delivery's candidate targets; `rowIds` are the ids its candidates' retained
- * rows would carry, so a stored row whose `after` no longer parses (and so
- * matches no target expression) is still found by the id it was filed under.
- */
 export type RetainedMonitoredActivityRowQuery = {
   organizationId: string;
   sessionArtifactId: string;
@@ -23,19 +16,6 @@ export type RetainedMonitoredActivityRowQuery = {
   rowIds: readonly string[];
 };
 
-/**
- * The retained rows of one session that belong to the given targets or ids,
- * never the rest of the session's history (#8737 follow-up: the whole-session
- * read grew with every retained event and ran on every held delivery, inside
- * the sync transaction).
- *
- * Each list binds as ONE array parameter, so the statement text is constant
- * and needs no bind-parameter chunking whatever the delivery's width. The
- * target arm's expressions are exactly the key of
- * `artifact_activity_events_monitored_retained_target_idx` (migration
- * 20261013120000_monitored_retained_target_index); change them together or the
- * planner falls back to scanning the session's rows.
- */
 export function retainedMonitoredActivityRowsQuery(
   query: RetainedMonitoredActivityRowQuery
 ): Prisma.Sql {
@@ -51,15 +31,9 @@ export function retainedMonitoredActivityRowsQuery(
     repositoryFullNames.push(target.repositoryFullName);
     targetNames.push(retainedTargetName(target));
   }
-  // Inlined, not bound: the index is partial on this action, and a generic
-  // plan cannot prove a bound parameter matches the predicate, so it would
-  // skip the index. The value is our own constant, never input.
   const retainedAction = Prisma.raw(
     `'${ArtifactActivityAction.MonitoredActivityRetained}'`
   );
-  // The two arms union their ids only, then fetch each row once by primary key:
-  // a UNION over `(id, after)` would hash every returned jsonb document just
-  // to drop the rows both arms found.
   return Prisma.sql`
     SELECT event.id, event.after
       FROM artifact_activity_events AS event
@@ -97,10 +71,6 @@ export function readRetainedMonitoredActivityRows(
   );
 }
 
-/**
- * The third index column's value for a target: the branch name, or the PR
- * number as `->>` renders a JSON integer (plain decimal digits).
- */
 export function retainedTargetName(target: MonitoredActivityTarget): string {
   return target.kind === ArtifactRefTargetKind.Branch
     ? target.branchName

@@ -3,6 +3,7 @@ import {
   OperationReceiptOutcome,
   OperationSource,
 } from "@repo/api/src/types/attribution-evidence";
+import { BatchItemAppliedOutcome } from "@repo/api/src/types/batch-mutation-result";
 import { TagEntityType } from "@repo/api/src/types/tag";
 import { withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
@@ -47,10 +48,6 @@ import { POST as removeBatchV2 } from "@/app/entity-tags/batch-remove/v2/route";
 
 const harness = createReceiptRouteHarness();
 
-/**
- * ISS-12552: an API-key batch tag write records one receipt per
- * artifact, inside the batch's own transaction.
- */
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 entity-tag batch receipts",
   () => {
@@ -110,6 +107,17 @@ describe.skipIf(!keys().DATABASE_URL)(
       );
 
       expect(response.status).toBe(200);
+      const body = await response.json();
+      expect(body.data.results).toEqual([
+        expect.objectContaining({
+          id: tagged,
+          outcome: BatchItemAppliedOutcome.AlreadyPresent,
+        }),
+        expect.objectContaining({
+          id: untagged,
+          outcome: BatchItemAppliedOutcome.Added,
+        }),
+      ]);
       expect(await receiptsByTarget(organizationId)).toEqual(
         [
           { target: tagged, outcome: OperationReceiptOutcome.NoOp },
@@ -175,7 +183,6 @@ describe.skipIf(!keys().DATABASE_URL)(
   }
 );
 
-/** A world with a tag, one document carrying it and one without. */
 async function seed() {
   const world = await harness.seedWorld();
   const tagged = await harness.seedDocument(world, "Tagged");
@@ -212,7 +219,6 @@ async function taggedIds(tagId: string): Promise<string[]> {
   return rows.map((row) => row.artifactId).sort();
 }
 
-/** Receipts written in one transaction share a timestamp, so order by target. */
 async function receiptsByTarget(organizationId: string) {
   const receipts = await readReceipts(organizationId);
   return receipts.sort((a, b) =>

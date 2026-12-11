@@ -1,14 +1,3 @@
-/**
- * ISS-12321 — `scripts/smoke-linux-package.mjs`, the packaged-Linux launch
- * smoke the release and packaging-validation workflows run under xvfb.
- *
- * The happy path needs a packaged Linux Electron binary, which the node lane
- * does not build. The two refusal paths need none, and both are contracts the
- * workflows depend on: a missing executable argument fails loudly instead of
- * passing vacuously, and a failed launch still removes the throwaway HOME the
- * script created. Each case drives the real entrypoint as a subprocess, so c8
- * credits this path to the tooling partition.
- */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
@@ -25,8 +14,6 @@ const LAUNCHED_PATTERN = /Linux packaged application launched/;
 const LAUNCH_FAILED_PATTERN = /Failed to launch: Error: spawn .* ENOENT/;
 const SMOKE_HOME_PREFIX = "closedloop-linux-smoke-";
 
-// spawnSync blocks the worker's event loop, so the case timeout cannot
-// interrupt it; the child carries its own deadline.
 const SPAWN_TIMEOUT_MS = 60_000;
 const CASE_TIMEOUT_MS = 120_000;
 
@@ -46,8 +33,6 @@ function runSmoke(args: readonly string[], tempRoot: string) {
   return result;
 }
 
-// TMPDIR also hosts Playwright's own artifacts dir, so only the script's
-// smoke home is the contract here.
 function smokeHomes(tempRoot: string): string[] {
   return readdirSync(tempRoot).filter((entry) =>
     entry.startsWith(SMOKE_HOME_PREFIX)

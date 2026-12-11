@@ -1,24 +1,3 @@
-/**
- * ISS-12552: only while `attribution-evidence-policy` is on
- * for the session's organization, link each evidence target the session has no
- * link to, and drop evidence links whose target no longer has evidence. With
- * the flag off, links are exactly what the slug lane wrote, and links written
- * while it was on stay. Targets are read from the session's stored evidence,
- * so sync, the late receipt binder and the backfill all converge on the same
- * links.
- *
- * Runs after the write that changed the evidence has committed, never inside
- * it: the flag is a remote PostHog call, and waiting on it inside the sync
- * slice would hold the slice's pinned connection against its timeout. Each
- * session's links then change in their own short transaction, which records
- * the snapshot digest they were synced for. While PostHog cannot answer, the
- * digest stays stale, so the session's next sync rebuilds its evidence and
- * tries the links again.
- *
- * The flag is a company group flag (PRD-800 "Rollout"), so the answer is
- * the organization's: a writer and every reader in the organization get the
- * same one.
- */
 import { LinkType } from "@repo/api/src/types/artifact";
 import { OperationSource } from "@repo/api/src/types/attribution-evidence";
 import { SessionArtifactLinkKind } from "@repo/api/src/types/session-pr-link-metadata";
@@ -32,11 +11,6 @@ import {
 } from "@/lib/attribution-evidence-policy-feature";
 import type { AgentSessionUpsertTx } from "../records";
 
-/**
- * Sync each session's evidence links after the write that changed its
- * evidence committed. Never throws: a session whose sync fails keeps a stale
- * digest and is retried by its next sync.
- */
 export async function syncSessionEvidenceLinks(
   organizationId: string,
   agentSessionIds: readonly string[]
@@ -82,7 +56,6 @@ export async function syncSessionEvidenceLinks(
   }
 }
 
-/** Adds a committed slice's session to one of the batch's post-commit steps. */
 export function collectPostCommitSession(
   sessionIds: string[],
   agentSessionId: string | undefined
@@ -92,7 +65,6 @@ export function collectPostCommitSession(
   }
 }
 
-/** Adds the other sessions a committed slice changed to a post-commit step. */
 export function collectPostCommitSessions(
   sessionIds: string[],
   agentSessionIds: readonly string[] | undefined
@@ -100,14 +72,9 @@ export function collectPostCommitSessions(
   sessionIds.push(...(agentSessionIds ?? []));
 }
 
-/** How many deferred session ids one log line names. */
 const DEFERRED_SESSION_SAMPLE = 20;
 
-/**
- * Brings the links in line with the stored evidence, then records the digest
- * they now reflect, only if the snapshot still holds it.
- */
-async function applySessionEvidenceLinks(
+export async function applySessionEvidenceLinks(
   tx: AgentSessionUpsertTx,
   session: { organizationId: string; agentSessionId: string }
 ): Promise<void> {
@@ -149,7 +116,6 @@ async function writeEvidenceLinks(
   input: { organizationId: string; agentSessionId: string }
 ): Promise<void> {
   const { organizationId, agentSessionId } = input;
-  // Implementation rows come from repository evidence and link nothing here.
   const evidence = await tx.agentSessionOperationEvidence.findMany({
     where: {
       organizationId,
@@ -172,9 +138,6 @@ async function writeEvidenceLinks(
           select: { id: true },
         });
   const targetIds = artifacts.map((artifact) => artifact.id);
-  // A link the slug lane also wrote carries its legacy role and relation
-  // merged in (slug-links.ts). Losing its evidence demotes it back to that
-  // legacy link, so turning the flag off still finds today's classification.
   await tx.$executeRaw`
     UPDATE artifact_links
     SET metadata = metadata - 'linkKind'

@@ -1,11 +1,3 @@
-/**
- * @file transcript-observe-gate.ts
- * @description The observe path's ISS-7096 foreign-ownership gate helpers,
- * split out of `transcript-sync-store.ts` so the store stays under the
- * file-size ceiling (cr PR #5377 review). The gate itself — when a row is
- * withheld, withdrawn, or recorded idle — lives in the store's `observe`;
- * these are its building blocks.
- */
 import { TranscriptSyncStatus } from "../../shared/transcript-sync-status-contract.js";
 import {
   isForeignOwnedSession,
@@ -13,17 +5,16 @@ import {
 } from "../util/user-identity.js";
 import type { Prisma } from "./generated/client.js";
 import {
+  TRANSCRIPT_FINGERPRINT_SELECT,
+  type TranscriptRow,
+} from "./transcript-sync-rows.js";
+import {
   CLEARED_LANE_STALL,
   CLEARED_UPLOAD_LEASE,
 } from "./transcript-sync-settle.js";
 import type { TranscriptObserveInput } from "./transcript-sync-store.js";
 
-/**
- * ISS-7096: the DB-reading wrapper over the canonical `isForeignOwnedSession`
- * predicate (`util/user-identity.ts`): true only when the session row EXISTS
- * with a FULL identity pair that differs from the signed-in one.
- */
-export async function sessionIsForeignOwned(
+async function sessionIsForeignOwned(
   client: Prisma.TransactionClient,
   externalSessionId: string,
   identity: SignedInUserIdentity
@@ -35,11 +26,6 @@ export async function sessionIsForeignOwned(
   return isForeignOwnedSession(owner, identity);
 }
 
-/**
- * cr-81036: the create-row identity/observation fields shared by the general
- * upsert and the foreign-owned idle record — one list, so a new observed
- * field reaches both.
- */
 export function observedFileIdentity(
   input: TranscriptObserveInput,
   mtime: bigint | null,
@@ -56,16 +42,6 @@ export function observedFileIdentity(
   };
 }
 
-/**
- * cr-81036: the idle no-verdict state a foreign-owned row is held in.
- *
- * ISS-7097: this is the FOURTH writer of an idle/withdrawn row, alongside
- * `settleUpdateData`'s `idle` arm, its `cloudUploaded` arm, and
- * `revivedRowData` — so it owes the same two releases they do. A withdrawn row
- * is not uploading, so it must not keep a claim; and it is not stalling, so it
- * must not keep a stall origin that a later revive would inherit and be judged
- * past the ceiling on.
- */
 export const FOREIGN_IDLE_STATE = {
   status: TranscriptSyncStatus.Idle,
   retryCount: 0,
@@ -75,3 +51,72 @@ export const FOREIGN_IDLE_STATE = {
   ...CLEARED_UPLOAD_LEASE,
   ...CLEARED_LANE_STALL,
 } as const;
+
+export const ObservationWithhold = {
+  Foreign: "foreign",
+  Held: "held",
+} as const;
+export type ObservationWithhold =
+  (typeof ObservationWithhold)[keyof typeof ObservationWithhold];
+
+export async function resolveObservationWithhold(
+  client: Prisma.TransactionClient,
+  input: TranscriptObserveInput
+): Promise<ObservationWithhold | null> {
+  if (input.heldForAccount) {
+    return ObservationWithhold.Held;
+  }
+  if (
+    input.signedInIdentity &&
+    (await sessionIsForeignOwned(
+      client,
+      input.externalSessionId,
+      input.signedInIdentity
+    ))
+  ) {
+    return ObservationWithhold.Foreign;
+  }
+  return null;
+}
+
+const HELD_FINGERPRINT = { lastMtimeMs: null, lastSize: null } as const;
+
+export function recordWithheldObservation<Row>(
+  client: Prisma.TransactionClient,
+  options: {
+    input: TranscriptObserveInput;
+    where: Prisma.TranscriptSyncStateWhereUniqueInput;
+    existingRow: Row | null;
+    existingStatus: TranscriptSyncStatus | undefined;
+    withhold: ObservationWithhold;
+    identity: ReturnType<typeof observedFileIdentity>;
+  }
+): Promise<Row | TranscriptRow> {
+  const { input, where, existingRow, existingStatus, withhold } = options;
+  const heldFingerprint =
+    withhold === ObservationWithhold.Held ? HELD_FINGERPRINT : {};
+  if (existingRow === null) {
+    return client.transcriptSyncState.create({
+      data: {
+        ...options.identity,
+        syncClass: input.syncClass,
+        ...FOREIGN_IDLE_STATE,
+        ...heldFingerprint,
+        createdAt: input.now,
+        updatedAt: input.now,
+      },
+      select: TRANSCRIPT_FINGERPRINT_SELECT,
+    });
+  }
+  if (
+    existingStatus !== TranscriptSyncStatus.Queued &&
+    existingStatus !== TranscriptSyncStatus.Failed
+  ) {
+    return Promise.resolve(existingRow);
+  }
+  return client.transcriptSyncState.update({
+    where,
+    data: { ...FOREIGN_IDLE_STATE, ...heldFingerprint, updatedAt: input.now },
+    select: TRANSCRIPT_FINGERPRINT_SELECT,
+  });
+}

@@ -2,6 +2,7 @@
 
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { PageUrlNavigation } from "../../../../../test-fixtures/page-url-navigation";
 import { selectionSentence } from "../../../bulk-action-bar";
 import { genericArtifacts } from "../../fixtures";
 import { GenericArtifactListShell } from "../artifact-shells";
@@ -54,7 +55,8 @@ describe("generic artifact list keyboard selection", () => {
         onOpenArtifact={vi.fn()}
         showSummaryCards={false}
         variant="embedded"
-      />
+      />,
+      { wrapper: PageUrlNavigation }
     );
 
     fireEvent.click(cell("ISS-4382"));
@@ -89,7 +91,8 @@ describe("generic artifact list keyboard selection", () => {
         onOpenArtifact={vi.fn()}
         showSummaryCards={false}
         variant="embedded"
-      />
+      />,
+      { wrapper: PageUrlNavigation }
     );
 
     const todoCell = cell("ISS-4382");
@@ -115,7 +118,8 @@ describe("generic artifact list keyboard selection", () => {
         onOpenArtifact={vi.fn()}
         showSummaryCards={false}
         variant="embedded"
-      />
+      />,
+      { wrapper: PageUrlNavigation }
     );
 
     const todoCell = cell("ISS-4382");
@@ -135,7 +139,8 @@ describe("generic artifact list keyboard selection", () => {
         onOpenArtifact={vi.fn()}
         showSummaryCards={false}
         variant="embedded"
-      />
+      />,
+      { wrapper: PageUrlNavigation }
     );
 
     fireEvent.click(screen.getByRole("button", { name: IN_PROGRESS_GROUP }));

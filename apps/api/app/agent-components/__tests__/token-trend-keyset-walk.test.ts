@@ -1,17 +1,3 @@
-/**
- * ISS-9851: the token-trend read pages, so every session in the window is
- * reachable (PRD-666 — "a retained prefix is never the population").
- *
- * `token-trend-row-ceiling.test.ts` owns what ONE page does with the ceiling.
- * This file owns where the NEXT page starts: the cursor names the SESSION the
- * page ended on, so a resumed read can never split a session, repeat one, or
- * stall on one it cannot return.
- *
- * The double EXECUTES the keyset predicate (see `./support/token-trend-row-store`),
- * so a cursor that resumes one row or one session early observably returns the
- * wrong rows rather than passing on a fixture that never crossed the bound.
- */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -43,7 +29,6 @@ import {
   encodeTokenTrendCursor,
 } from "../token-trend-cursor";
 
-/** A walk over a fixture this size must terminate long before this. */
 const MAX_WALK_PAGES = 12;
 
 const OVERSIZE_SESSION = sessionUuid(3_000_001);
@@ -65,11 +50,6 @@ async function readPage(
   return page;
 }
 
-/**
- * The session a page ended on — the OLDEST one it carries. Points come back
- * ascending by session start, so that is the head of the array, and it is the
- * session the cursor must name.
- */
 function boundaryPointOf(page: TokenTrendResponse) {
   return page.points[0];
 }
@@ -82,7 +62,6 @@ function cursorOf(raw: string) {
   return cursor;
 }
 
-/** Follow `nextCursor` to exhaustion, exactly as a client is expected to. */
 async function walk(
   query: TokenTrendQuery = {},
   slug = SLUG
@@ -107,7 +86,6 @@ async function walk(
   throw new Error("the walk never reached a page without a cursor");
 }
 
-/** `sessions` sessions of `branches` rows each, newest first. */
 function ladderRows(sessions: number, branches: number): UsageRowFixture[] {
   const rows: UsageRowFixture[] = [];
   for (let index = 0; index < sessions; index++) {
@@ -131,8 +109,6 @@ describe("ISS-9851 — the next page starts at the next session", () => {
   afterEach(() => vi.useRealTimers());
 
   it("resumes at the session after the one the page ended on", async () => {
-    // 5,003 four-row sessions: the ceiling falls exactly at session 4,999's
-    // last row, so page 1 holds 5,000 whole sessions and three remain.
     const branches = 4;
     const pageSessions = MAX_TOKEN_TREND_USAGE_ROWS / branches;
     install(ladderRows(pageSessions + 3, branches));
@@ -147,8 +123,6 @@ describe("ISS-9851 — the next page starts at the next session", () => {
 
     const second = await readPage({ cursor: cursorOf(first.nextCursor ?? "") });
 
-    // Strictly after: the boundary session is not repeated, and the session
-    // that was one past the ceiling is the first thing the next page carries.
     expect(second.points.map((point) => point.sessionId)).toEqual([
       sessionUuid(pageSessions + 2),
       sessionUuid(pageSessions + 1),
@@ -160,9 +134,6 @@ describe("ISS-9851 — the next page starts at the next session", () => {
   });
 
   it("resumes at the tied session the page ended on, not past it", async () => {
-    // Two sessions share one `sessionStartedAt`, so the cursor's timestamp
-    // alone cannot separate them: only the `agentSessionId >` arm can. A cursor
-    // that compared the timestamp alone would skip B entirely.
     const headSessions = (MAX_TOKEN_TREND_USAGE_ROWS - 2) / 2;
     const rows = ladderRows(headSessions, 2);
     const tieStartedAt = new Date(PINNED_NOW_MS - headSessions * 1000);
@@ -195,16 +166,11 @@ describe("ISS-9851 — the next page starts at the next session", () => {
 
     expect(pages).toHaveLength(2);
     expect(walkProblems(pages, rowsPerSession(rows))).toEqual([]);
-    // The last page is complete: nothing withheld, so nothing claims it was.
     expect(pages.at(-1)?.truncated).toBeUndefined();
     expect(pages.at(-1)?.nextCursor).toBeUndefined();
   });
 
   it("catches a resume that starts one session early", async () => {
-    // The counterfactual for the walk checker itself: a cursor built from the
-    // session BEFORE the boundary — what a `>=` comparison, or a cursor taken
-    // from the last KEPT session, would produce — repeats a session, and the
-    // checker has to say so rather than pass.
     const branches = 4;
     const rows = ladderRows(
       MAX_TOKEN_TREND_USAGE_ROWS / branches + 3,
@@ -228,9 +194,6 @@ describe("ISS-9851 — the next page starts at the next session", () => {
   });
 
   it("catches a session summed from part of its rows", () => {
-    // The other half of the checker's teeth, on a synthetic page: a session
-    // whose point counts fewer invocations than the fixture has rows is a
-    // partial total, which is the ISS-6887 defect this walk must never revive.
     const rows = ladderRows(2, 3);
 
     const problems = walkProblems(
@@ -251,9 +214,6 @@ describe("ISS-9851 — the next page starts at the next session", () => {
   });
 
   it("carries a session too large for one read as its full sum, mid-walk", async () => {
-    // A session holding more rows than one read can load cannot be completed
-    // row by row. It is summed in the database instead, so it reaches the chart
-    // whole, and the cursor moves past it so the older sessions follow.
     const headSessions = (MAX_TOKEN_TREND_USAGE_ROWS - 2) / 2;
     const rows = ladderRows(headSessions, 2);
     const oversizeStartedAt = new Date(PINNED_NOW_MS - headSessions * 1000);
@@ -273,8 +233,6 @@ describe("ISS-9851 — the next page starts at the next session", () => {
 
     const pages = await walk();
 
-    // Every session, the oversize one included, each counted from ALL its rows
-    // — `walkProblems` reports a `partial` for a sum taken over a prefix.
     expect(walkProblems(pages, rowsPerSession(rows))).toEqual([]);
     const oversize = pages
       .flatMap((page) => page.points)
@@ -298,8 +256,6 @@ describe("ISS-9851 — the next page starts at the next session", () => {
     });
 
     const [page, completion] = store.calls;
-    // Same question, narrowed by one session — including the keyset arm, so
-    // the aggregate can never reach back before the cursor.
     expect(completion?.method).toBe("groupBy");
     expect(completion?.args.where).toEqual({
       ...page?.args.where,
@@ -308,10 +264,6 @@ describe("ISS-9851 — the next page starts at the next session", () => {
   });
 
   it("asks whether anything is older only when the probe row cannot say", async () => {
-    // Page one's probe row belongs to the session after the boundary, so the
-    // existence of an older page is already proven and no probe is issued.
-    // Page two ends on a boundary session whose own rows fill the probe, so the
-    // read has to ask — and finds the last session, which page three carries.
     const branches = 4;
     const pageSessions = MAX_TOKEN_TREND_USAGE_ROWS / branches;
     const rows = ladderRows(pageSessions * 2 - 1, branches);
@@ -344,7 +296,6 @@ describe("ISS-9851 — the next page starts at the next session", () => {
       "findFirst",
       "findMany",
     ]);
-    // The probe resumes exactly where the cursor it decides for would.
     const [, , , , probe] = store.calls;
     expect(probe?.args.where).toEqual(
       expect.objectContaining({
@@ -354,8 +305,6 @@ describe("ISS-9851 — the next page starts at the next session", () => {
   });
 
   it("keeps every scope the read already had when a cursor is supplied", async () => {
-    // The cursor is opaque and unsigned, so it is safe only because it is
-    // AND-ed under the org/identity/window scoping rather than replacing it.
     const store = install(ladderRows(2, 2));
 
     await readPage({
@@ -384,10 +333,6 @@ describe("ISS-9851 — the next page starts at the next session", () => {
   });
 
   it("still offers the cursor when a page's rows are all filtered out", async () => {
-    // The rolled-up general-purpose identity over-matches in SQL and tightens
-    // in JS, so a full page can come back holding nothing. Dropping the cursor
-    // there would end the walk on the hottest component there is, with older
-    // sessions still unread.
     const rows: UsageRowFixture[] = [];
     const sessions = (MAX_TOKEN_TREND_USAGE_ROWS + 2) / 2;
     for (let index = 0; index < sessions; index++) {
@@ -397,8 +342,6 @@ describe("ISS-9851 — the next page starts at the next session", () => {
           new Date(PINNED_NOW_MS - index * 1000),
           2,
           (branch) => `${sessionUuid(index)}-row-${branch}`,
-          // Over-matched by the SQL prefix, rejected by the JS tightening: the
-          // instance label must be hex.
           "claude subagent zz"
         )
       );

@@ -4,14 +4,6 @@ import {
   RETIRED_METRIC_CARD_SNAPSHOT_STORAGE_PREFIX,
 } from "../retired-metric-card-snapshot-cleanup";
 
-/**
- * ISS-9897 removed the metric-card snapshot reader. Removing a reader does not
- * remove the bytes an already-upgraded profile is carrying, and `localStorage`
- * expires nothing on its own, so this sweep is the only thing that reclaims
- * them. The cases below are an UPGRADED profile (entries resident, written by
- * the previous build) and a profile that never had any.
- */
-
 function createStorage(entries: Record<string, string>): Storage {
   const map = new Map(Object.entries(entries));
   return {

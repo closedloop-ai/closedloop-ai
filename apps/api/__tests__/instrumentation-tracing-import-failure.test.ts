@@ -1,19 +1,6 @@
 import { TracingDisabledReason } from "@repo/observability/tracing/config";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// ---------------------------------------------------------------------------
-// apps/api register() — the tracing import is inside the fail-open boundary
-// (ISS-4659).
-//
-// `initTracing()` catches its own bootstrap failures, but module resolution and
-// evaluation happen before it is ever called. An unresolvable OTel dependency,
-// or a throw at module scope, would reject `register()` — and Next awaits
-// `register()`, so the API cold start would fail over a telemetry problem.
-//
-// Lives in its own file because the mock has to fail at module-evaluation time,
-// which is module-scoped and would break every other case in the sibling suite.
-// ---------------------------------------------------------------------------
-
 const mocks = vi.hoisted(() => ({
   setPoolTelemetrySink: vi.fn(),
   setSchemaBootstrapHook: vi.fn(),
@@ -23,6 +10,15 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@repo/observability/telemetry/origin", () => ({ ORIGIN: "api" }));
+
+vi.mock(
+  "@/app/agent-sessions/service/attribution/invalidate-session-allocations",
+  () => ({ registerSessionAllocationInvalidationEnqueuer: vi.fn() })
+);
+
+vi.mock("@/app/integrations/github/issue-sync/runtime", () => ({
+  registerGitHubIssueSyncRuntime: vi.fn(),
+}));
 
 vi.mock("@repo/database", () => ({
   setPoolTelemetrySink: mocks.setPoolTelemetrySink,
@@ -37,7 +33,6 @@ vi.mock("@repo/observability/log", () => ({
   log: { info: mocks.logInfo, warn: mocks.logWarn },
 }));
 
-// The failure under test: the tracing module cannot be evaluated at all.
 vi.mock("@repo/observability/tracing/provider", () => {
   throw new Error("simulated OTel module evaluation failure");
 });
@@ -74,9 +69,6 @@ describe("register() when the tracing module fails to load", () => {
     await register();
 
     expect(mocks.setPoolTelemetrySink).toHaveBeenCalledTimes(1);
-    // ISS-5984: same reasoning for the preview-schema bootstrap. Tracing is
-    // best-effort; the bootstrap is what makes a preview serve at all, so it
-    // must not be collateral damage of a tracing import failure.
     expect(mocks.setSchemaBootstrapHook).toHaveBeenCalledTimes(1);
   });
 });

@@ -7,19 +7,8 @@ import {
   useRef,
   useState,
 } from "react";
-import AuthLayout from "@/app/(unauthenticated)/layout";
+import { AuthLayoutContent } from "@/app/(unauthenticated)/auth-layout-content";
 
-/**
- * A Surfaces auth screen: the live route's page inside the live
- * `(unauthenticated)/layout.tsx` (the two-pane auth layout: wordmark and the
- * page on the left, the product showcase on the right). These screens are
- * outside the authenticated shell, so there is no Global Nav.
- *
- * The layout's brand images are root paths (`/logo.svg`, ...) served from
- * `apps/app/public`, which this Storybook mounts at `/app-public` (see
- * `staticDirs` in `.storybook/main.ts`), so their URLs are re-pointed there
- * once rendered. Nothing else about the layout is touched.
- */
 export function AuthPage({ children }: { children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -37,36 +26,25 @@ export function AuthPage({ children }: { children: ReactNode }) {
   });
   return (
     <div className="contents" ref={ref}>
-      <AuthLayout>{children}</AuthLayout>
+      <AuthLayoutContent>{children}</AuthLayoutContent>
     </div>
   );
 }
 
 type ClerkState = {
-  /** `false`: Clerk's script has not finished loading. */
   loaded?: boolean;
-  /** `"error"`: Clerk reported a load failure. */
   status?: string;
-  /** `true`: nobody is signed in. */
   signedOut?: boolean;
-  /** How the redirect sign-in `signIn.sso(...)` answers. */
   sso?: () => Promise<unknown>;
-  /** Fields of the signed-in user (`externalAccounts`, ...). */
   user?: Record<string, unknown>;
 };
 
 type Mutable = Record<string, unknown>;
 
-/** The stand-in's objects are plain records; this is how a story edits one. */
 function asMutable(value: object): Mutable {
   return value as Mutable;
 }
 
-/**
- * Puts Storybook's Clerk stand-in in the state an auth screen meets, for the
- * life of the story, and puts every touched field back on unmount so the next
- * story sees the default signed-in Clerk.
- */
 function ClerkStateScope({
   state,
   children,
@@ -122,11 +100,6 @@ export function withClerkState(state: ClerkState): Decorator {
   );
 }
 
-/**
- * Fires the screen's own timers with these exact delays at once, so a story
- * shows the state the live screen reaches after waiting that long (a stalled
- * redirect, an unanswered request). Other timers are untouched.
- */
 function FastForwardScope({
   delays,
   children,
@@ -165,9 +138,6 @@ export function withFastForward(delays: readonly number[]): Decorator {
   );
 }
 
-/** A request that never answers: the live screen is still waiting on it. */
 export function pending(): Promise<never> {
-  return new Promise<never>(() => {
-    // Never settles.
-  });
+  return new Promise<never>(() => {});
 }

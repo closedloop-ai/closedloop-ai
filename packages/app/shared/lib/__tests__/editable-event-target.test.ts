@@ -4,18 +4,6 @@ import {
   isEditableEventTarget,
 } from "../editable-event-target";
 
-/**
- * ISS-9092 AC2 — the refusal that keeps app undo out of anything the user is
- * typing in.
- *
- * This is the defect the ticket names as most likely to ship: stealing Cmd+Z
- * from a text field makes the app feel broken in the most visible way possible.
- * Every case here is therefore a POSITIVE (the guard refuses) except the last
- * block, which pins that the guard does not refuse everywhere — a predicate
- * that simply returned `true` would satisfy every other case in this file and
- * disable the whole feature.
- */
-
 function mount(html: string): HTMLElement {
   const host = document.createElement("div");
   host.innerHTML = html;
@@ -38,12 +26,6 @@ describe("elements that own a native undo stack", () => {
     expect(isEditableEventTarget(host.querySelector("select"))).toBe(true);
   });
 
-  /*
-   * An ALLOW-list of non-text types, so a type nobody anticipated is treated as
-   * typable. `search`, `url`, `tel` and a bare `<input>` are every bit as
-   * typable as `type="text"`, and a deny-list naming only the remembered ones
-   * silently un-protects the rest.
-   */
   it.each(["text", "search", "url", "tel", "email", "password", "number"])(
     "refuses inside input[type=%s]",
     (type) => {
@@ -71,12 +53,6 @@ describe("the contenteditable host the Yjs editor renders", () => {
     );
   });
 
-  /*
-   * `closest`, not an identity check: the Yjs editor and several rich inputs put
-   * focus on a DESCENDANT of the contenteditable host, so a check against the
-   * target alone reports "not editable" for the exact surface this guard exists
-   * to protect.
-   */
   it("refuses on a descendant of the editable host", () => {
     const host = mount(
       '<div contenteditable="true"><p><span id="leaf">x</span></p></div>'
@@ -84,12 +60,6 @@ describe("the contenteditable host the Yjs editor renders", () => {
     expect(isEditableEventTarget(host.querySelector("#leaf"))).toBe(true);
   });
 
-  /*
-   * The ancestor walk. A `contenteditable="false"` ISLAND reports
-   * `isContentEditable === false`, but the editor around it still owns Cmd+Z —
-   * so stopping at the nearest match would hand the chord to the app layer in
-   * the middle of the document editor.
-   */
   it("refuses inside a contenteditable=false island nested in an editable host", () => {
     const host = mount(
       '<div contenteditable="true"><div contenteditable="false" id="island">x</div></div>'
@@ -108,10 +78,6 @@ describe("the declarative opt-out", () => {
 });
 
 describe("what the guard must NOT refuse", () => {
-  /*
-   * Without these, a predicate hardcoded to `true` passes this whole file and
-   * the shortcut never fires anywhere.
-   */
   it("allows a plain button", () => {
     const host = mount('<button id="b">x</button>');
     expect(isEditableEventTarget(host.querySelector("#b"))).toBe(false);

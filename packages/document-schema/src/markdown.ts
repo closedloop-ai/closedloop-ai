@@ -21,25 +21,16 @@ const EMPTY_DOCUMENT = { type: "doc", content: [{ type: "paragraph" }] };
 
 let serverDomParser: ServerDomParser | undefined;
 
-/**
- * Parses markdown into the document the editor produces from the same input,
- * with every `appendTransaction` normalization (the mermaid transform,
- * StarterKit's `TrailingNode`, prosemirror-tables' `fixTables`) applied as in
- * the browser.
- */
 export function markdownToDocument(markdown: string): ProseMirrorNode {
   const editor = new Editor({
     extensions: [
       ...createDocumentExtensions({
         undoRedo: false,
-        // `@tiptap/markdown` adds a tokenizer per extension to its `marked` on
-        // every editor and never removes it, so each call on the shared
-        // singleton would grow it for the life of the process.
         marked: createIsolatedMarked(),
+        commentMarks: true,
       }),
       ...liveblocksSchemaExtensions,
     ],
-    // JSON, because string content needs `window`.
     content: EMPTY_DOCUMENT,
   });
   try {
@@ -47,8 +38,6 @@ export function markdownToDocument(markdown: string): ProseMirrorNode {
     if (!manager) {
       throw new Error("document extensions registered no markdown manager");
     }
-    // A headless editor starts with no ProseMirror plugins, so `setContent`
-    // would skip every `appendTransaction` normalization.
     editor.view.updateState(
       editor.state.reconfigure({ plugins: editor.extensionManager.plugins })
     );
@@ -59,12 +48,6 @@ export function markdownToDocument(markdown: string): ProseMirrorNode {
   }
 }
 
-/**
- * `@tiptap/markdown` reads HTML in markdown (the `<br>` a table cell's line
- * break is saved as, a legacy `<img src="attachment://…">`) through
- * `window.DOMParser`, and keeps it as literal text when there is no window.
- * Under Node, a jsdom-backed `DOMParser` stands in for the length of the parse.
- */
 function withDomParser(parse: () => JSONContent): JSONContent {
   if ("window" in globalThis) {
     return parse();
@@ -77,11 +60,6 @@ function withDomParser(parse: () => JSONContent): JSONContent {
     Reflect.deleteProperty(globalThis, "window");
   }
 }
-/**
- * A `marked` over its own `Marked` instance, shaped like the module's
- * `marked` export (which `@tiptap/markdown` types its option as), so options
- * and extensions set on it never reach the process-wide defaults.
- */
 function createIsolatedMarked(): typeof marked {
   const instance = new Marked();
   function isolated(
@@ -118,8 +96,6 @@ function createIsolatedMarked(): typeof marked {
   isolated.Renderer = Renderer;
   isolated.TextRenderer = TextRenderer;
   isolated.Lexer = Lexer;
-  // `@tiptap/markdown` lexes nested content with no options, so the fallback
-  // must be this instance's defaults (its tokenizers), not the module's.
   isolated.lexer = <ParserOutput = string, RendererOutput = string>(
     src: string,
     options?: MarkedOptions<ParserOutput, RendererOutput>
@@ -134,12 +110,6 @@ type ServerDomParser = new () => {
   parseFromString(html: string, type: string): { body: HTMLElement };
 };
 
-/**
- * Parses into one long-lived jsdom document instead of a new one per call.
- * jsdom builds a selector engine per document on its first `matches()`, which
- * ProseMirror's DOM parser calls for every element, so a fresh document per
- * HTML snippet cost about 2 ms each. Tiptap reads only `.body` of the result.
- */
 function createServerDomParser(): ServerDomParser {
   const { document } = new JSDOM("").window;
   return class {

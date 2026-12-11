@@ -1,16 +1,3 @@
-/**
- * ISS-10102. `/artifact-links/resolved` is bounded per response now, so
- * `useResolvedArtifactLinks` FOLLOWS the cursor internally and still resolves
- * the whole set.
- *
- * That is the load-bearing half of the change for the product: two shipped
- * surfaces read this hook — `associated-artifacts-section` and
- * `branches-section` — and each renders a document's complete lineage with
- * no paging affordance of its own. A hook that returned only the first page
- * would silently cap both, which is exactly the capability loss the
- * operator ruling chose pagination to avoid. These cases fail if it ever stops
- * at page one.
- */
 import type {
   ArtifactLinkEndpoint,
   ArtifactLinkWithEndpoints,
@@ -127,10 +114,28 @@ describe("useResolvedArtifactLinks — cursor following (ISS-10102)", () => {
     expect(requestedParam("paginated")).toEqual(["true", "true"]);
   });
 
+  test("sends branchMeasurements on every page only when asked (ISS-13609)", async () => {
+    mocks.apiClient.get
+      .mockResolvedValueOnce({ items: [buildLink("a")], nextCursor: "1000" })
+      .mockResolvedValueOnce({ items: [buildLink("b")] })
+      .mockResolvedValueOnce({ items: [buildLink("c")] });
+
+    const measured = renderHook(
+      () => useResolvedArtifactLinks("feature-1", { branchMeasurements: true }),
+      { wrapper: createWrapperWithClient(createTestQueryClient()) }
+    );
+    await waitFor(() => expect(measured.result.current.isSuccess).toBe(true));
+    const plain = renderResolvedLinks();
+    await waitFor(() => expect(plain.result.current.isSuccess).toBe(true));
+
+    expect(requestedParam("branchMeasurements")).toEqual([
+      "true",
+      "true",
+      null,
+    ]);
+  });
+
   test("stops on an ABSENT cursor, not on a short page", async () => {
-    // Page one is neither full nor final. Only the absent cursor ends the walk,
-    // so a hook that inferred completeness from page length would drop page two
-    // and cap the surface without saying so.
     mocks.apiClient.get
       .mockResolvedValueOnce({ items: [buildLink("a")], nextCursor: "1" })
       .mockResolvedValueOnce({ items: [buildLink("b")] });
@@ -151,17 +156,11 @@ describe("useResolvedArtifactLinks — cursor following (ISS-10102)", () => {
     const { result } = renderResolvedLinks();
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    // Two reads: the first learns cursor "7", the second is answered with the
-    // same "7" and stops. A hook that trusted the cursor would never resolve.
     expect(mocks.apiClient.get).toHaveBeenCalledTimes(2);
     expect(result.current.data).toHaveLength(2);
   });
 
   test("degrades to the bare array when the api predates ISS-10102", async () => {
-    // `apps/app` and `apps/api` ship independently. An older api ignores
-    // `paginated=true` and answers with the array it always did — reading
-    // `.items` off that is `undefined`, and spreading it throws. A signed-in
-    // user mid-deploy must see links, not an error boundary.
     mocks.apiClient.get.mockResolvedValue([buildLink("a"), buildLink("b")]);
 
     const { result } = renderResolvedLinks();

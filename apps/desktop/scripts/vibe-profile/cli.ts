@@ -8,12 +8,6 @@ import { VIBE_PROFILE_FILE, vibeProfilePath } from "./profile-layout";
 import { readDesktopRowCounts } from "./row-counts";
 import { signInVibeProfile } from "./sign-in";
 
-/**
- * `pnpm -C apps/desktop run vibe:profile <command>` (ISS-12017, ISS-12056).
- * Every command prints exactly one JSON object on stdout and its progress on
- * stderr, and exits non-zero on failure. `auth-claim` prints the bare claim a
- * branch preview registers, with no `ok` key, so it can be passed on as is.
- */
 export async function runVibeProfileCli(
   argv: readonly string[]
 ): Promise<Record<string, unknown>> {
@@ -57,8 +51,6 @@ export async function runVibeProfileCli(
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  // The importer and stores log through console; stdout carries only the
-  // result object, so everything else is routed to stderr until it is written.
   const writeResult = process.stdout.write.bind(process.stdout);
   process.stdout.write = process.stderr.write.bind(process.stderr);
   runVibeProfileCli(process.argv.slice(2))

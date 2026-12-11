@@ -34,8 +34,6 @@ describe("SessionsListSurfaceV2 ordered sorting", () => {
   it("uses later clauses as tie-breakers without replacing the primary", () => {
     const result = resolveSessionsRows({
       customFieldFilters: new Map(),
-      // The fixture rows sit at a FIXED instant, so an unbounded window is what
-      // keeps this a test about ordering rather than about the clock.
       dateRange: "all",
       facets: DEFAULT_SESSION_FACET_FILTERS,
       isServerDriven: false,
@@ -49,9 +47,9 @@ describe("SessionsListSurfaceV2 ordered sorting", () => {
     });
 
     expect(result.sorted.map((row) => row.id)).toEqual([
+      "error-amy",
       "active-amy",
       "active-zoe",
-      "error-amy",
     ]);
   });
 

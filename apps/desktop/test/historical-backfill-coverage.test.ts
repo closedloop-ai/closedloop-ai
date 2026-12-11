@@ -1,17 +1,3 @@
-/**
- * @file historical-backfill-coverage.test.ts
- * @description ISS-10308 behavior pins for
- * `src/main/enrichment/historical-backfill.ts`: the fallback chain one
- * backfill candidate walks (live cwd capture, mined repo name, ancestor walk,
- * sibling heuristic) and what each step asks the filesystem, the DB, and git.
- *
- * The SQL anti-join that selects candidates is covered against a real migrated
- * store by `enrichment-repo-identity.test.ts`. Here the candidate rows come from
- * a fake `$queryRawUnsafe`, and every repo-identity / git / log collaborator is
- * a double driven by an in-memory "world", so each case can assert exactly
- * which paths were probed and with which arguments. Pins CURRENT behavior; does
- * not fix source.
- */
 import assert from "node:assert/strict";
 import os from "node:os";
 import path from "node:path";
@@ -66,7 +52,6 @@ const NOW = "2026-09-15T12:00:00.000Z";
 
 type Candidate = { cwd: string | null; metadata?: string | null };
 
-/** What the doubles report, keyed by path. Reset before every case. */
 type World = {
   existing: Set<string>;
   known: Set<string>;
@@ -194,9 +179,6 @@ describe("step 1: the session cwd still exists", () => {
     assert.deepEqual(existsCalls(), ["/live/proj"]);
   });
 
-  // Pins current behavior; looks odd because a cwd that exists but is not a git
-  // work tree yields the EMPTY identity (repoId null), and that object is
-  // truthy, so the session is still counted as resolved.
   test("counts a capture that returned the empty identity as resolved", async () => {
     world.existing.add("/live/not-a-repo");
     mocks.captureRepoIdentity.mockResolvedValue({
@@ -245,7 +227,6 @@ describe("step 2: repo full name mined from metadata", () => {
       assert.deepEqual(mocks.resolveRepoByFullName.mock.calls, [
         [prisma, "acme/widget"],
       ]);
-      // A mined hit returns before the ancestor walk.
       assert.deepEqual(existsCalls(), ["/gone/p"]);
     });
   }
@@ -277,9 +258,6 @@ describe("step 2: repo full name mined from metadata", () => {
 });
 
 describe("step 3: ancestor walk", () => {
-  // Pins current behavior; looks odd because the last "ancestor" probed for an
-  // absolute cwd is the empty string, not "/", so the filesystem root is never
-  // checked.
   test("probes each parent from nearest to the empty-string root", async () => {
     assert.equal(await run([{ cwd: "/gone/a/b" }]), 0);
     assert.deepEqual(existsCalls(), ["/gone/a/b", "/gone/a", "/gone", ""]);
@@ -462,8 +440,6 @@ describe("step 4: sibling-checkout heuristic", () => {
   }
 });
 
-// ISS-11914: no `git` runs inside a TCC-protected folder, where it would raise a
-// macOS permission prompt. `/Volumes` is protected regardless of the home dir.
 describe("TCC-protected cwds", () => {
   test("skips capture at an existing protected cwd and attributes from the transcript", async () => {
     world.existing.add("/Volumes/ext/proj");
@@ -496,8 +472,6 @@ describe("TCC-protected cwds", () => {
     assert.equal(mocks.captureRepoIdentity.mock.calls.length, 0);
   });
 
-  // A cwd spelled with `..` resolves outside the protected folder, so it reaches
-  // the walk, which then passes back through the folder lexically.
   test("stops at a tracked protected ancestor instead of running git or falling through", async () => {
     const home = os.homedir();
     const tracked = path.join(home, "Documents", "app");
@@ -544,8 +518,6 @@ describe("TCC-protected cwds", () => {
       2
     );
 
-    // Every protected session was still tried from its transcript, and the
-    // batch of 2 went to the first two sessions it can capture.
     assert.equal(mocks.resolveRepoByFullName.mock.calls.length, 3);
     assert.deepEqual(
       mocks.captureRepoIdentity.mock.calls.map(([, cwd]) => cwd),

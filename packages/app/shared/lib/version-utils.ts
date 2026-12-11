@@ -3,7 +3,6 @@ import type { ComputeTarget } from "@repo/api/src/types/compute-target";
 const SEMVER_REGEX = /^(\d+)\.(\d+)\.(\d+)(?:[.-].*)?$/;
 const VERSION_VALIDATION_REGEX = /^\d+\.\d+\.\d+(?:[.-].*)?$/;
 
-/** Strip leading `v` or `V` prefix from version strings (e.g. `v1.2.3` → `1.2.3`). */
 function normalizeVersion(version: string): string {
   return version.startsWith("v") || version.startsWith("V")
     ? version.slice(1)
@@ -11,12 +10,6 @@ function normalizeVersion(version: string): string {
 }
 const MAX_VERSION_LENGTH = 50;
 
-/**
- * Compare two semver version strings.
- * Returns -1 if a < b, 0 if a === b, 1 if a > b.
- * Returns null if either input fails regex validation (cannot determine order).
- * Compares major, minor, and patch components numerically.
- */
 export function compareVersions(a: string, b: string): -1 | 0 | 1 | null {
   const matchA = SEMVER_REGEX.exec(normalizeVersion(a));
   const matchB = SEMVER_REGEX.exec(normalizeVersion(b));
@@ -51,10 +44,6 @@ export function compareVersions(a: string, b: string): -1 | 0 | 1 | null {
   return 0;
 }
 
-/**
- * Returns true if latestVersion is strictly greater than currentVersion.
- * Returns false if currentVersion is undefined or versions are equal/current is newer.
- */
 export function isUpdateAvailable(
   currentVersion: string | undefined,
   latestVersion: string
@@ -66,10 +55,6 @@ export function isUpdateAvailable(
   return compareVersions(currentVersion, latestVersion) === -1;
 }
 
-/**
- * Extracts the plugin version from a ComputeTarget's capabilities object.
- * Returns undefined if not present, not a string, or empty.
- */
 export function getPluginVersion(target: ComputeTarget): string | undefined {
   const capabilities = target.capabilities as Record<string, unknown>;
   const version = capabilities.pluginVersion;
@@ -81,11 +66,6 @@ export function getPluginVersion(target: ComputeTarget): string | undefined {
   return undefined;
 }
 
-/**
- * Validates and sanitizes a plugin version string.
- * Returns undefined if the version does not match semver format.
- * Truncates to 50 characters if longer.
- */
 export function validatePluginVersion(
   version: string | undefined
 ): string | undefined {

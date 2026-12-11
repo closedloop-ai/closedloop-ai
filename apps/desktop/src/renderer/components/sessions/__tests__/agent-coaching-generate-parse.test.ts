@@ -23,8 +23,6 @@ function tipJson(id: string, category: AgentCoachingTipCategory) {
 
 describe("parseGeneratedTips (FEA-3265 categories)", () => {
   it("accepts wall_time and cost tips advertised as focus areas (codex P1)", () => {
-    // The prompt lists wall_time and cost as focus areas, so a compliant harness
-    // can return them. The parser must not silently drop those valid tips.
     const raw = JSON.stringify([
       tipJson("compress-session-wall-time", "wall_time"),
       tipJson("rebalance-model-spend", "cost"),
@@ -43,7 +41,6 @@ describe("parseGeneratedTips (FEA-3265 categories)", () => {
     const raw = JSON.stringify([
       tipJson("a", "token_efficiency"),
       tipJson("b", "cost"),
-      // An unknown category is still dropped.
       { ...tipJson("c", "token_efficiency"), category: "not_a_category" },
     ]);
 

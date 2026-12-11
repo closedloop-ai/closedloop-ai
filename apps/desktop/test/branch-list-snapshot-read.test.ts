@@ -3,9 +3,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createClient } from "@libsql/client";
-import { encodeBranchId } from "@repo/api/src/types/branch";
-import { BRANCH_LIST_COMPLETE_COHORT_MAX_ROWS } from "@repo/api/src/types/branch-list-work-budget.js";
+import { BRANCH_LIST_COMPLETE_COHORT_MAX_ROWS } from "@repo/api/src/types/branch-list-work-budget";
 import { describe, test } from "vitest";
+import { ZodError } from "zod";
 import {
   branchListSnapshotRequestSchema,
   parseBranchListSnapshot,
@@ -17,6 +17,7 @@ import type {
   DesktopPrismaReader,
 } from "../src/main/database/prisma-client.js";
 import { seeder, withAcDb } from "./branch-reads-ac-test-helpers.js";
+import { link } from "./shared-branches-test-helpers.js";
 
 describe("Desktop Branch List snapshot read", () => {
   test("executes all five list inputs inside one read transaction", async () => {
@@ -36,10 +37,7 @@ describe("Desktop Branch List snapshot read", () => {
         work(reader),
     } as DesktopPrisma;
 
-    const snapshot = await readBranchListSnapshot(prisma, {
-      eligibleBranchIds: [],
-      denominatorEligibleBranchIds: [],
-    });
+    const snapshot = await readBranchListSnapshot(prisma, {});
 
     assert.equal(transactionCalls, 1);
     assert.deepEqual(snapshot, {
@@ -52,30 +50,48 @@ describe("Desktop Branch List snapshot read", () => {
     });
   });
 
+  test("rejects a snapshot whose eligible cohort exceeds the shared row budget", async () => {
+    const overBudget = Array.from(
+      { length: BRANCH_LIST_COMPLETE_COHORT_MAX_ROWS + 1 },
+      (_, index) => link({ branch_name: `feature/${index}` })
+    );
+    const transaction = {
+      sessionArtifactLink: { findMany: () => Promise.resolve([]) },
+      $queryRawUnsafe: () => Promise.resolve(overBudget),
+    } as unknown as DesktopPrismaReader;
+    const reader = {
+      $transaction: <T>(work: (client: DesktopPrismaReader) => Promise<T>) =>
+        work(transaction),
+    } as DesktopPrismaReadClient;
+    const prisma = {
+      read: <T>(work: (client: DesktopPrismaReadClient) => Promise<T>) =>
+        work(reader),
+    } as DesktopPrisma;
+
+    await assert.rejects(
+      readBranchListSnapshot(prisma, {}),
+      (error: unknown) =>
+        error instanceof ZodError &&
+        error.issues.some(
+          (issue) =>
+            issue.code === "too_big" &&
+            issue.maximum === BRANCH_LIST_COMPLETE_COHORT_MAX_ROWS
+        )
+    );
+  });
+
   test("rejects unknown request fields and malformed response envelopes", () => {
+    assert.throws(() =>
+      branchListSnapshotRequestSchema.parse({ callback: "not clone safe" })
+    );
     assert.throws(() =>
       branchListSnapshotRequestSchema.parse({
         eligibleBranchIds: [],
         denominatorEligibleBranchIds: [],
-        callback: "not clone safe",
       })
     );
     assert.throws(() =>
       parseBranchListSnapshot({ linkRows: [], prRows: [], commitRows: [] })
-    );
-  });
-
-  test("rejects a complete-cohort request above the shared row budget", () => {
-    const oversized = Array.from(
-      { length: BRANCH_LIST_COMPLETE_COHORT_MAX_ROWS + 1 },
-      (_, index) => `branch-${index}`
-    );
-
-    assert.throws(() =>
-      branchListSnapshotRequestSchema.parse({
-        eligibleBranchIds: oversized,
-        denominatorEligibleBranchIds: [],
-      })
     );
   });
 
@@ -117,54 +133,66 @@ describe("Desktop Branch List snapshot read", () => {
     }
   });
 
-  test("preserves the denominator branch cohort inside the server snapshot", async () => {
+  test("derives eligibility from its own link rows inside the snapshot", async () => {
     await withAcDb(async (db) => {
       const s = seeder(db);
-      const visibleBranch = await s.branch({
-        branch: "feature/visible",
+      const published = await s.branch({
+        branch: "feature/published",
         firstPushedAt: "2026-06-01T00:10:00.000Z",
       });
-      const denominatorBranch = await s.branch({
-        branch: "feature/denominator",
-        firstPushedAt: "2026-06-01T00:10:00.000Z",
-      });
+      const unpublished = await s.branch({ branch: "feature/unpublished" });
       await s.session("s1");
       await s.link({
         session: "s1",
-        artifactId: visibleBranch,
+        artifactId: published,
         method: "git_push",
       });
       await s.link({
         session: "s1",
-        artifactId: denominatorBranch,
-        method: "git_push",
+        artifactId: unpublished,
+        method: "git_commit",
       });
       await s.tokens("s1", 100);
 
-      const visibleId = encodeBranchId({
-        repoFullName: "acme/web",
-        branchName: "feature/visible",
-      });
-      const denominatorId = encodeBranchId({
-        repoFullName: "acme/web",
-        branchName: "feature/denominator",
-      });
-      const snapshot = await readBranchListSnapshot(db.prisma, {
-        eligibleBranchIds: [visibleId],
-        denominatorEligibleBranchIds: [denominatorId, visibleId],
-      });
+      const snapshot = await readBranchListSnapshot(db.prisma, {});
 
       assert.deepEqual(
         snapshot.tokenRows.map((row) => row.branchName),
-        ["feature/visible"]
+        ["feature/published"]
       );
-      assert.equal(snapshot.tokenRows[0]?.inputTokens, 50);
-      assert.deepEqual(snapshot.sessionBranchCountEntries, [["s1", 2]]);
+      assert.deepEqual(
+        snapshot.tokenRows.map((row) => row.inputTokens),
+        [100]
+      );
+      assert.deepEqual(snapshot.sessionBranchCountEntries, [["s1", 1]]);
       assert.ok(
         snapshot.linkRows.some(
-          (row) => row.branchName === "feature/denominator"
+          (row) => row.branchName === "feature/unpublished"
         )
       );
+    });
+  });
+
+  test("skips the token and session-count reads when only facets are wanted", async () => {
+    await withAcDb(async (db) => {
+      const s = seeder(db);
+      const artifactId = await s.branch({
+        branch: "feature/x",
+        firstPushedAt: "2026-06-01T00:10:00.000Z",
+      });
+      await s.session("s1");
+      await s.link({ session: "s1", artifactId, method: "git_push" });
+      await s.tokens("s1", 100);
+      const full = await readBranchListSnapshot(db.prisma, {});
+      const facetsOnly = await readBranchListSnapshot(db.prisma, {
+        facetsOnly: true,
+      });
+
+      assert.equal(full.tokenRows.length, 1);
+      assert.deepEqual(full.sessionBranchCountEntries, [["s1", 1]]);
+      assert.deepEqual(facetsOnly.tokenRows, []);
+      assert.deepEqual(facetsOnly.sessionBranchCountEntries, []);
+      assert.deepEqual(facetsOnly.linkRows, full.linkRows);
     });
   });
 });

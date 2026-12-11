@@ -1,10 +1,3 @@
-/**
- * Gateway probe -- detects a running Closedloop Desktop gateway.
- *
- * Scans localhost ports for a gateway health endpoint and parses
- * the response. Framework-agnostic: uses only fetch and zod.
- */
-
 import { z } from "zod";
 import type { GatewayDetectionState } from "./types";
 
@@ -54,7 +47,6 @@ export async function probeGateway(): Promise<GatewayProbeResult> {
         return result;
       }
     } catch {
-      // Ignore probe errors and continue to next fallback port.
     } finally {
       clearTimeout(timeout);
     }

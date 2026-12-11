@@ -41,8 +41,6 @@ describe("create-artifact-link tool registration", () => {
     expect(registeredName).toBe("create-artifact-link");
   });
 
-  // The direction of the link is the field an agent gets wrong, and the
-  // description is the only place the tool states which endpoint is the parent.
   it("states link direction and the lineage each type carries", () => {
     expect(registeredConfig.description).toContain("source → target");
     expect(registeredConfig.description).toContain(
@@ -87,8 +85,6 @@ describe("create-artifact-link MCP tool", () => {
   });
 
   it("posts the caller's ids and link type verbatim to /artifact-links", async () => {
-    // Slugs are body fields, not path segments — the REST route resolves them
-    // server-side, so the tool must not rewrite or encode them.
     apiClient.post.mockResolvedValue(linkRow());
 
     await handler({
@@ -169,8 +165,6 @@ describe("create-artifact-link MCP tool", () => {
   });
 
   it("reports null for a field the API omitted rather than inventing one", async () => {
-    // A version-skewed server that stops sending createdAt must degrade to
-    // "unknown", never to an empty string that reads as a real timestamp.
     apiClient.post.mockResolvedValue({
       id: LINK_ID,
       linkType: LinkType.Produces,
@@ -194,8 +188,6 @@ describe("create-artifact-link MCP tool", () => {
     });
   });
 
-  // A caller cannot act on a link it cannot name, so "created, id unknown" is
-  // not a success it can distinguish from a write that never landed.
   it.each([
     ["null", null],
     ["a bare string", "created"],

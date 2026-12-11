@@ -25,20 +25,10 @@ import {
 } from "../../service/iam-schema-url";
 import { VibeEnvironmentFailureReason } from "../constants";
 
-/**
- * ISS-12056: the preamble every vibe environment request shares. It refuses
- * unless this deployment is stage itself (never a branch preview, whose S3
- * keyspace layer would prefix keys a second time) and wired to the
- * allowlisted non-production host, and the branch's schema is a preview
- * schema; then it opens one connection over an IAM URL minted for THAT
- * schema, so nothing here can read or write the runtime's own `public`.
- */
-
 export type VibeEnvironmentFailure = {
   ok: false;
   reason: VibeEnvironmentFailureReason;
   message: string;
-  /** A machine-readable code and details the workflow can act on. */
   code?: string;
   details?: JsonObject;
 };
@@ -77,12 +67,6 @@ export async function resolveTarget(
   return { ok: true, value: { schema, databaseUrl: urls.databaseUrl } };
 }
 
-/**
- * Runs `work` on one connection to the target schema, only when its vibe
- * environment marker satisfies `accepts`; `notAccepted` is the refusal text.
- * Refusals and failures come back typed. Messages are sanitized because the
- * workflow prints them into an Actions log.
- */
 export async function withVibeEnvironment<T>(
   target: VibeEnvironmentTarget,
   gate: {
@@ -113,9 +97,7 @@ export async function withVibeEnvironment<T>(
       `Vibe environment request for "${schema}" failed: ${message}`
     );
   } finally {
-    await client.end().catch(() => {
-      // The request's own outcome is what the caller reports.
-    });
+    await client.end().catch(() => {});
   }
 }
 
@@ -126,10 +108,6 @@ export function failure(
   return { ok: false, reason, message };
 }
 
-/**
- * A branch preview's runtime resolves its own `preview_*` schema; stage
- * resolves `public` (`null`), which is the only deployment these routes serve.
- */
 function refuseDeployment(branch: string): VibeEnvironmentFailure | null {
   const runtimeSchema = resolveSchemaName({
     pgSchema: process.env.PGSCHEMA,

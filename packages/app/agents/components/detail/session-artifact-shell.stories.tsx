@@ -11,23 +11,6 @@ import {
   SESSION_ARTIFACT_TAB_LABELS,
 } from "./session-artifact-routing";
 
-/**
- * Patterns: the Session Detail page's layout. It is the ISS-10790
- * artifact detail shell with the Session tab set from the same route
- * configuration both hosts use, and every slot left as an empty, named
- * region: a pattern shows where content goes, never the content. The
- * finished page, built from this layout and the Composites sections, is
- * Surfaces/Artifacts/Sessions/Session Detail.
- *
- * The page header row above the tabs holds the breadcrumbs and, beside the
- * comments rail, the comments toggle; the tab row ends with the collaborators
- * (the web-master generic artifact prototype's layout).
- *
- * Narrow keeps the shell's fixture header actions: it proves the tab strip
- * scrolls when the header is crowded (e2e/artifact-detail-shell spec).
- *
- * Controls are disabled: every story is a fixed layout state.
- */
 const meta = {
   title: "Patterns/Artifacts/Sessions/Session Detail",
   tags: ["stable"],
@@ -48,18 +31,10 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** The tab row's end holds the page's collaborators (PRD-751). */
 const COLLABORATORS_REGION = "Collaborators";
 
-/** The tabs the comments rail sits beside on this page, as its host decides. */
 const RAIL_TABS = [ArtifactDetailTab.Sessions] as const;
 
-/**
- * Session detail's tab set (ISS-12167, operator 2026-10-07): Session /
- * Details / Activity. A Session hides the generic Artifact tab entirely — no
- * trigger, no disabled state, no body — and the Sessions tab it keeps reads
- * singular, because the page holds exactly one session.
- */
 export const Default: Story = {
   render: () => (
     <ShellHarness
@@ -93,7 +68,6 @@ export const Default: Story = {
   },
 };
 
-/** Opened on Details: no comments rail beside it. */
 export const DetailsTab: Story = {
   render: () => (
     <ShellHarness
@@ -120,7 +94,6 @@ export const DetailsTab: Story = {
   },
 };
 
-/** Opened on Activity: no comments rail beside it. */
 export const ActivityTab: Story = {
   render: () => (
     <ShellHarness
@@ -144,11 +117,6 @@ export const ActivityTab: Story = {
   },
 };
 
-/**
- * A bad `activeTab` (here Artifact, which a Session page no longer configures)
- * falls back to the first configured tab and never reveals the missing one.
- * URL aliases are ISS-10795's and resolve before this guard.
- */
 export const InvalidTabFallsBack: Story = {
   render: () => (
     <ShellHarness
@@ -171,7 +139,6 @@ export const InvalidTabFallsBack: Story = {
   },
 };
 
-/** A crowded header at narrow width: the tab strip scrolls, it never wraps. */
 export const Narrow: Story = {
   render: () => (
     <ShellHarness
@@ -183,7 +150,6 @@ export const Narrow: Story = {
   ),
 };
 
-/** Opened on Activity by a deep link, without taking focus. */
 export const ColdActivityDeepLink: Story = {
   render: () => (
     <ShellHarness
@@ -199,7 +165,6 @@ export const ColdActivityDeepLink: Story = {
   ),
 };
 
-/** The same deep link on a host whose tab strip starts below the fold. */
 export const ColdActivityBelowFold: Story = {
   render: () => (
     <TallShellHarness

@@ -20,27 +20,6 @@ import {
   TRANSCRIPT_RETRY_LABEL,
 } from "../session-transcript-panel";
 
-/**
- * FEA-3634: the `missing` availability state, split into its own file so the
- * (already large) main `session-transcript-panel.test.tsx` stays under the
- * file-size ceiling — same split as the FEA-3489 force-archive coverage.
- *
- * `missing` is what the server synthesizes when it holds no `SessionTranscript`
- * row at all, i.e. nothing has reached the archive from the machine where the
- * session ran. It used to fall through to the generic "No transcript is
- * available" empty state, which reads as a product bug and names neither the
- * reason nor the harness lane.
- *
- * The copy is deliberately a WAITING state rather than a terminal one:
- * `deriveTranscriptDisposition` folds `missing` into the same `syncing` verdict
- * as `uploadPending`, and that verdict renders as a "Syncing" badge on this same
- * page, so a "never uploaded" dead end here would contradict it.
- *
- * These tests pin the explicit state, the `unknown`-harness guard, precedence
- * over the generic retryable error on the desktop, that a real local projection
- * still wins, and that the generic empty state is narrowed rather than removed.
- */
-
 const SESSION_ID = "session-transcript-missing-1";
 const NOT_SYNCED_TITLE = "Transcript still syncing";
 const NOT_SYNCED_NOTICE =
@@ -88,8 +67,6 @@ function session(harness = "claude"): AgentSessionDetail {
   return createAgentSessionDetailFixture({
     id: SESSION_ID,
     harness,
-    // A cloud-backed detail carries the FR8 availability summary — its presence
-    // is what enables the cloud transcript read at all.
     transcripts: [
       {
         fileKey: "main",
@@ -101,7 +78,6 @@ function session(harness = "claude"): AgentSessionDetail {
   });
 }
 
-/** Fails any byte fetch, so a read that should never happen is observable. */
 function stubBytes(): void {
   vi.stubGlobal(
     "fetch",
@@ -123,22 +99,15 @@ describe("SessionTranscriptPanel — missing transcript (FEA-3634)", () => {
         apiRoutes={[transcriptFilesRoute([missingDescriptor()])]}
       >
         <SessionTranscriptPanel
-          // FEA-2718: on the web (cloud context) the DB fallback is ignored —
-          // turn text no longer lives in the cloud DB, so this must stay
-          // suppressed behind the explicit state.
           fallbackItems={[dbPrompt("db fallback prompt")]}
           session={session()}
         />
       </AppCoreStoryProviders>
     );
 
-    // The panel must say WHY it is empty — nothing has reached us from the
-    // source machine — and which harness lane that was.
     expect(await screen.findByText(NOT_SYNCED_TITLE)).toBeInTheDocument();
     expect(screen.getByText(NOT_SYNCED_NOTICE)).toBeInTheDocument();
     expect(screen.queryByText(NO_TRANSCRIPT_NOTICE)).not.toBeInTheDocument();
-    // The browser has nothing to re-fetch — the next move belongs to the source
-    // machine — so unlike `uploadFailed` this state offers no Retry.
     expect(
       screen.queryByRole("button", { name: isRetryButtonName })
     ).not.toBeInTheDocument();
@@ -147,10 +116,6 @@ describe("SessionTranscriptPanel — missing transcript (FEA-3634)", () => {
   });
 
   it("shows the unsupported-harness state for the 'unknown' sentinel rather than the syncing state", async () => {
-    // `apps/api` writes the literal string "unknown" when a sync payload omits
-    // the harness. "unknown" is not a cloud-parseable harness, so the
-    // isUnsupportedHarness guard correctly prevents the "still syncing" state
-    // and falls through to the rendering-unavailable path.
     stubBytes();
     render(
       <AppCoreStoryProviders
@@ -167,11 +132,6 @@ describe("SessionTranscriptPanel — missing transcript (FEA-3634)", () => {
   });
 
   it("wins over the generic error when a desktop local fallback fails on a missing file", async () => {
-    // Desktop parity with the uploadPending/uploadFailed guards: the static
-    // `supportsLocalFallback` capability makes even a not-yet-synced file
-    // `isReadable`, so the parse still runs and errors when no local copy
-    // exists. That error must not mask the reason the pane is empty, nor offer a
-    // Retry that can only fail again.
     const resolveFetchUrl = vi.fn(() =>
       Promise.reject(new Error("no local copy available"))
     );
@@ -194,18 +154,10 @@ describe("SessionTranscriptPanel — missing transcript (FEA-3634)", () => {
     expect(
       screen.queryByRole("button", { name: isRetryButtonName })
     ).not.toBeInTheDocument();
-    // Pin the PRECONDITION, not just the outcome (Codex review): this test is
-    // only meaningful while the desktop actually attempts the local read and
-    // fails. If a future hook change stopped attempting it, the assertions above
-    // would still pass for the wrong reason — the error they guard against would
-    // never have been raised.
     expect(resolveFetchUrl).toHaveBeenCalled();
   });
 
   it("still renders the desktop-local projected trace ahead of the missing state", async () => {
-    // The explicit state must not blank a desktop session that has a real local
-    // projection to show: the `fallbackItems` tier is checked first and still
-    // wins, so this narrows only the truly-empty case.
     const failingLocalTransport: TranscriptBytesTransport = {
       supportsLocalFallback: true,
       resolveFetchUrl: () =>
@@ -229,12 +181,6 @@ describe("SessionTranscriptPanel — missing transcript (FEA-3634)", () => {
   });
 
   it("keeps the projected main trace when the summary describes only sidechains", async () => {
-    // ISS-4677: desktop discovery can surface a leftover `subagent:` file with no
-    // `main` on disk. That flips transcript context ON while the active `main`
-    // key resolves to no descriptor at all — which used to suppress the
-    // projection and turn a perfectly good local trace into "No transcript".
-    // "There is transcript context" is not "there is a transcript for the file
-    // you are reading".
     stubBytes();
     const sidechainOnly = createAgentSessionDetailFixture({
       id: SESSION_ID,

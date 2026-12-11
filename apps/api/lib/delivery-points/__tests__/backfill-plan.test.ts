@@ -7,7 +7,6 @@ import {
 
 const END = new Date("2026-08-04T13:45:00.000Z");
 
-/** Each guard names the input it refused, so the message is the assertion. */
 const LOOKBACK_DAYS_RE = /lookbackDays/;
 const SEGMENT_DAYS_RE = /segmentDays/;
 const MAX_SEGMENTS_RE = /maxSegments/;
@@ -50,8 +49,6 @@ describe("planBackfillSegments", () => {
   });
 
   it("clamps both sizes at the low end instead of looping or planning nothing", () => {
-    // `Math.min` alone would let a zero segment size spin forever and a
-    // negative lookback produce an empty plan that reads as a completed run.
     expect(
       planBackfillSegments({ endDate: END, lookbackDays: 0, segmentDays: 0 })
     ).toEqual([{ startDate: "2026-08-04", endDate: "2026-08-04" }]);
@@ -79,9 +76,6 @@ describe("planBackfillSegments", () => {
   });
 
   it("refuses a non-finite size instead of planning an empty run that reads as complete", () => {
-    // NaN SURVIVES `Math.max(1, Math.floor(NaN))`, and a NaN lookback yields an
-    // empty plan with `planTruncated` false — a mis-set config byte-identical
-    // to a run that asked for everything and found a quiet period.
     expect(() =>
       planBackfillSegments({
         endDate: END,
@@ -124,8 +118,6 @@ describe("isPlanTruncated", () => {
   });
 
   it("is true when the ceiling cut the plan short", () => {
-    // A run that silently covered less than it was asked to would report a
-    // shorter history as if it were the whole history.
     const input = {
       endDate: END,
       lookbackDays: 30,
@@ -136,8 +128,6 @@ describe("isPlanTruncated", () => {
   });
 
   it("refuses a non-finite size rather than answering false about a plan it cannot size", () => {
-    // `Math.ceil(NaN / NaN)` is NaN and `length < NaN` is false, so the old
-    // clamp reported "not truncated" for a plan it never sized.
     expect(() =>
       isPlanTruncated(
         { endDate: END, lookbackDays: Number.NaN, segmentDays: 4 },

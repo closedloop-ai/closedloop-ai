@@ -69,13 +69,6 @@ import { POST } from "./route";
 
 const ORG_ID = "org-1";
 const CLERK_ORG_ID = "clerk-org-1";
-/**
- * A Clerk org that is NOT the authenticated caller's. Fixtures that use it as
- * the organization ROW's `clerkId` split the two values the admin gate could
- * read apart, so a test can tell which one the decision actually used. A
- * fixture where both are `CLERK_ORG_ID` cannot: it passes whichever source the
- * gate reads.
- */
 const FOREIGN_CLERK_ORG_ID = "clerk-org-2";
 const BASE_ORGANIZATION = {
   active: true,
@@ -126,7 +119,6 @@ describe("POST /organizations/invitations", () => {
     expect(response.status).toBe(200);
     expect(body.success).toBe(true);
     expect(body.data.invited).toBe(1);
-    // Org scoping: authorization is checked against the caller's own org.
     expect(mocks.requireSettingsCommand).toHaveBeenCalledWith(
       expect.objectContaining({
         clerkOrgId: CLERK_ORG_ID,
@@ -137,9 +129,6 @@ describe("POST /organizations/invitations", () => {
     );
     expect(mocks.invitationsService.inviteMembers).toHaveBeenCalledWith(
       expect.objectContaining({
-        // Both ids come off the authenticated session: the Clerk one scopes the
-        // invitation, the local one scopes the onboarding marker the service
-        // writes for it.
         organizationId: ORG_ID,
         clerkOrgId: CLERK_ORG_ID,
         inviterClerkUserId: "clerk-user-1",
@@ -205,8 +194,6 @@ describe("POST /organizations/invitations", () => {
     });
 
     it("denies when the caller only administers the row's org", async () => {
-      // Admin of the row's org, member of their own. Reading the row's clerkId
-      // admits; reading the authenticated context denies.
       mocks.requireSettingsCommand.mockImplementation(
         ({ clerkOrgId }: { clerkOrgId: string }) =>
           Promise.resolve(

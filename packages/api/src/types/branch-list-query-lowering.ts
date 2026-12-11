@@ -1,13 +1,3 @@
-// PRD-721: the Branches compiler for the canonical list query expression
-// (ISS-9476), the Branches sibling of `session-list-query-lowering.ts`. Like
-// it, it builds no predicate: a resolved expression is LOWERED to the
-// `BranchServerPageQuery` params both hosts already validate and serve, so
-// the expression reaches the host's one predicate set through its one request
-// boundary. The cloud route and the desktop IPC boundary lower through this
-// function with their own capability declaration.
-//
-// `.ts` extensions: see "Relative Imports in Emitted Helpers" in
-// `packages/api/AGENTS.md`.
 import {
   BranchListSortDirection,
   BranchListSortKey,
@@ -34,16 +24,9 @@ import {
 } from "./list-query-lowering.ts";
 import { anchorListQueryWindowBound } from "./list-query-ordering-semantics.ts";
 
-/** The param the server page carries its one sort rule's field in. */
 export const BRANCH_LIST_SORT_KEY_PARAM = "sortKey";
-/** The param the server page carries its one sort rule's direction in. */
 export const BRANCH_LIST_SORT_DIR_PARAM = "sortDir";
 
-/**
- * The params an expression lowers to. Set values are strings; a bound keeps
- * its scalar type (a LOC bound is a number, which the desktop IPC schema
- * requires and the cloud schema coerces), so one lowering serves both hosts.
- */
 export type BranchListLoweredParams = Partial<
   Record<
     | BranchListLegacyFilterParam
@@ -56,10 +39,6 @@ export type BranchListLoweredParams = Partial<
 export type BranchListLoweringResult =
   ListQueryLoweringResult<BranchListLoweredParams>;
 
-/**
- * Resolve `expression` against one host's Branches capability, then lower it.
- * Every refusal carries an ISS-9476 `ListQueryRefusal` code.
- */
 export function lowerBranchListQueryExpression(
   expression: ListQueryExpression,
   capability: ListQueryCapability,
@@ -73,12 +52,6 @@ export function lowerBranchListQueryExpression(
   );
 }
 
-/**
- * A text bound is anchored (ISS-9585) so an offsetless window bound names a
- * UTC instant on both hosts, as each host's legacy window read already does
- * (`anchorListQueryWindowBound` in `branch-list-query.ts` and
- * `shared-branches-window.ts`). A numeric bound is written as it is.
- */
 function writeBranchBound(bound: ListFilterScalar): ListFilterScalar {
   return typeof bound === "string"
     ? String(anchorListQueryWindowBound(bound))
@@ -94,8 +67,6 @@ function writeBranchSorts(
   if (!rule) {
     return null;
   }
-  // The resolver refuses a second rule against either declaration; a
-  // caller-built capability must not have the rest dropped.
   if (rest.length > 0) {
     return { code: ListQueryRefusal.TooManySortRules, details: {} };
   }
@@ -108,9 +79,6 @@ function writeBranchSorts(
   ) {
     return unsupportedField(rule.field);
   }
-  // A sortable Branches field id IS its `BranchListSortKey` spelling
-  // (`BranchListField` derives from it), and the direction spellings are the
-  // shared asc/desc pair.
   params[BRANCH_LIST_SORT_KEY_PARAM] = rule.field;
   params[BRANCH_LIST_SORT_DIR_PARAM] =
     rule.direction === BranchListSortDirection.Asc

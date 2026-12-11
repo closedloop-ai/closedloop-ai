@@ -109,8 +109,6 @@ describe("withAnyAuth", () => {
     });
   });
 
-  // ISS-11792: the method default is a per-field fallback. An options object
-  // that carries no `requiredScopes` must not drop it and check no scope.
   it("falls back to the method default when options carry no requiredScopes", async () => {
     const wrapped = withAnyAuth(async () => ({}) as never, {});
     await wrapped(
@@ -146,8 +144,6 @@ describe("withAnyAuth", () => {
   );
 
   it("refuses an empty requiredScopes when the wrapper is built", () => {
-    // An untyped caller: parsed JSON is `any`, so the compile-time check
-    // cannot see it and the runtime guard has to.
     const untypedOptions = JSON.parse('{"requiredScopes":[]}');
 
     expect(() =>

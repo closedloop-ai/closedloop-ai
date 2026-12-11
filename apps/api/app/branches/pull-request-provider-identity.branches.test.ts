@@ -21,9 +21,6 @@ describe("pull request provider identity convergence (branch pins)", () => {
       input()
     );
 
-    // The third arm compares the stored full name by raw equality against the
-    // NORMALIZED input, which is why a lowercase stored name matches the
-    // mixed-case `.git` input below.
     expect(tx.pullRequestDetail.findMany).toHaveBeenCalledWith({
       where: {
         organizationId: ORGANIZATION_ID,
@@ -97,10 +94,6 @@ describe("pull request provider identity convergence (branch pins)", () => {
   });
 
   it("ranks a repository-only row above a GitHub-only row when tie-breaking canonical authority", async () => {
-    // ISS-6980: two independently-observed rows for the same PR, neither
-    // conflicting with the caller's expected coordinates. The repository-owned
-    // row (rank 1) outranks the GitHub-only row (rank 2), so it is adopted as
-    // canonical and the GitHub-only row is collapsed into it.
     const tx = createClient([
       {
         id: ROW_A,
@@ -147,11 +140,6 @@ describe("pull request provider identity convergence (branch pins)", () => {
   });
 
   it("tie-breaks two repository-only rows by id", async () => {
-    // Both rows carry only repositoryId (rank 1 each), so compareProviderAuthority
-    // falls through to the lexicographic id tie-break. The fake serves rows in
-    // fixture order, id-descending here; the real query's ORDER BY id ASC would
-    // hand them over already sorted, so this pins the comparator's own
-    // tie-break rather than a state the database produces.
     const tx = createClient([
       {
         id: ROW_B,
@@ -248,10 +236,6 @@ describe("pull request provider identity convergence (branch pins)", () => {
       reconcilePullRequestProviderIdentityInTransaction(tx as never, input())
     ).resolves.toBe(ROW_A);
 
-    // The session-link relink discovery must be scoped to BOTH branches
-    // (source BRANCH_B and target BRANCH_A) — this is the arm that flips
-    // when `duplicate.branchArtifactId === canonical.branchArtifactId ?
-    // [] : [duplicate.branchArtifactId]` is inverted.
     expect(tx.artifactLink.findMany).toHaveBeenCalledWith({
       where: {
         organizationId: ORGANIZATION_ID,
@@ -542,12 +526,6 @@ type WhereShape = Record<string, unknown>;
 
 type FindManyArgs = { where: WhereShape; select: Record<string, boolean> };
 
-/**
- * Prisma equality semantics over the `where` the service built: every present
- * key must equal the row's value (`null` means IS NULL), an `OR` needs one
- * matching arm, and an absent key constrains nothing. Any operator object is
- * unmodelled and fails loudly instead of matching.
- */
 function matchesWhere(
   row: Record<string, unknown>,
   where: WhereShape

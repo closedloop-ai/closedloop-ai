@@ -1,8 +1,3 @@
-/**
- * @file agent-dashboard-ipc-coercion.test.ts
- * @description ISS-7979: direct boundary coverage for the dashboard IPC
- * coercers that previously had no focused tests.
- */
 import assert from "node:assert/strict";
 import {
   InsightsPeriod,
@@ -149,17 +144,6 @@ describe("agent dashboard IPC coercion", () => {
     }
   });
 
-  /**
-   * ISS-7125: main keys `branchListCohortKey(coerceSharedBranchesQuery(raw))`
-   * while the renderer keys the raw request it sent — its facet values come
-   * straight off the URL, and `dedupeNonEmpty` drops only `""`. The coercer's
-   * schema trims, so a bookmarked `#/branches?tag=release+` would key
-   * `["release"]` in main and `["release "]` in the renderer, the equality gate
-   * would reject the producer's cohort, and the notice would fall back to the
-   * page-scoped undercount ISS-7125 exists to remove — permanently, and only on
-   * Desktop. This is the Desktop twin of the web parity test in
-   * `packages/app/branches/lib/__tests__/branch-server-page-query.test.ts`.
-   */
   test("coerceSharedBranchesQuery keys a padded facet as the renderer keys it", () => {
     const rendererRequest = {
       pageMode: BranchListPageMode.Server,

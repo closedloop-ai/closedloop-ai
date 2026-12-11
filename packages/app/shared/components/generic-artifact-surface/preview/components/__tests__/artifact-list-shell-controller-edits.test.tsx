@@ -28,9 +28,7 @@ vi.mock("@repo/design-system/components/ui/sonner", () => ({
   toast: { error: vi.fn(), info: vi.fn(), success: toastSuccess },
 }));
 
-const DEFAULT_TOOLTIP = "Optional column header tool tip...";
-const OWNER_TOOLTIP =
-  "The single accountable owner. Distinct from collaborators and contributors.";
+const PLACEHOLDER_TOOLTIP = "Optional column header tool tip...";
 const UNDO = "Undo";
 
 const issue = listRow("i", {
@@ -232,14 +230,50 @@ describe("list controller columns", () => {
     );
   });
 
-  it("keeps a column's own tooltip and gives the rest the placeholder", () => {
-    const { result } = renderRows();
+  it("gives a header only the host's approved tooltip, and no placeholder", () => {
+    const { result } = renderListController({
+      artifacts: [issue, session],
+      columnTooltips: { comments: "Approved comments copy", owner: null },
+      defaultVisibleColumnIds: ["owner", "status", "comments"],
+      onOpenArtifact: vi.fn(),
+    });
     const tooltips = new Map(
       result.current.gridColumns.map((column) => [column.id, column.tooltip])
     );
 
-    expect(tooltips.get("owner")).toBe(OWNER_TOOLTIP);
-    expect(tooltips.get("status")).toBe(DEFAULT_TOOLTIP);
+    expect(tooltips.get("comments")).toBe("Approved comments copy");
+    expect(tooltips.get("owner")).toBeUndefined();
+    expect(tooltips.get("status")).toBeUndefined();
+    expect([...tooltips.values()]).not.toContain(PLACEHOLDER_TOOLTIP);
+  });
+
+  it("keeps the shared Owner tooltip for Issues and Project lists by default", () => {
+    const { result } = renderListController({
+      artifacts: [issue, session],
+      defaultVisibleColumnIds: ["owner"],
+      onOpenArtifact: vi.fn(),
+    });
+    expect(
+      result.current.gridColumns.find((column) => column.id === "owner")
+        ?.tooltip
+    ).toBe(
+      "The single accountable owner. Distinct from collaborators and contributors."
+    );
+  });
+
+  it("ISS-13111 keeps the shared Related Sessions tooltip outside Documents", () => {
+    const { result } = renderListController({
+      artifacts: [issue, session],
+      defaultVisibleColumnIds: ["relatedSessions"],
+      onOpenArtifact: vi.fn(),
+    });
+    expect(
+      result.current.gridColumns.find(
+        (column) => column.id === "relatedSessions"
+      )?.tooltip
+    ).toBe(
+      "Read-only sessions that wrote to this artifact or commented on it. Select a session to open its latest interaction in the Sessions trace."
+    );
   });
 
   it("marks which built-in columns can be filtered and grouped", () => {
@@ -354,7 +388,6 @@ describe("list controller host sync", () => {
       onOpenArtifact: vi.fn(),
     });
     deaf.rerender({ artifacts: [session], onOpenArtifact: vi.fn() });
-    // pins current behavior; looks odd because a host without onArtifactsChange cannot push new rows after mount
     expect(artifactIds(deaf.result.current.artifacts)).toEqual(["i"]);
   });
 

@@ -1,25 +1,3 @@
-/**
- * @file agent-coaching-skill-install.ts — deterministic local install of a
- * coaching "create-new-file" recommendation (FEA-3687 #3/#4).
- *
- * The old "Apply" concatenated the draft into a generic "install this artifact
- * properly" instruction and handed it to a harness — non-deterministic, with no
- * guarantee a valid skill `.md` ever landed anywhere. For the common
- * `create-new-file` kind (promote a repeated command into a NEW skill), the
- * artifact content is already the drafted `proposedArtifact`; there is nothing
- * to reason about, so we install it deterministically:
- *
- *   1. Parse the drafted markdown for a skill name (frontmatter `name:` → first
- *      `# Heading` → fallback) and any existing frontmatter.
- *   2. Write `<skillsDir>/<slug>/SKILL.md` with valid `name` + `description`
- *      frontmatter and the body, creating the directory.
- *   3. Return the created path so Apply can confirm it back to the user.
- *
- * Deliberately electron-free — it takes the skills directory as a plain path so
- * it is unit-testable under `node:test` with a temp dir. The electron glue
- * (resolving `~/.claude/skills`) lives in the IPC/harness layer.
- */
-
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { CoachingHarnessResult } from "../../shared/coaching-pack-contract.js";
@@ -37,9 +15,7 @@ const SLUG_EDGE_PATTERN = /^-+|-+$/g;
 const WHITESPACE_PATTERN = /\s+/g;
 
 export type CoachingSkillInstallResult = {
-  /** The slug used as the skill directory name. */
   slug: string;
-  /** Absolute path to the written SKILL.md. */
   filePath: string;
 };
 
@@ -49,11 +25,6 @@ type ParsedDraft = {
   body: string;
 };
 
-/**
- * Reduce a name to a short, filesystem-safe skill slug. Caps the segment count
- * so a blobby/over-long name can never expand into a giant directory name.
- * Returns null when nothing usable remains.
- */
 export function coachingSkillSlug(name: string): string | null {
   const slug = name
     .toLowerCase()
@@ -67,11 +38,6 @@ export function coachingSkillSlug(name: string): string | null {
   return slug.length > 0 ? slug : null;
 }
 
-/**
- * Split a drafted artifact into frontmatter-derived name/description and the
- * markdown body. When the draft already carries `---` frontmatter we honor its
- * `name`/`description`; otherwise we derive the name from the first `# Heading`.
- */
 function parseDraft(draft: string): ParsedDraft {
   const trimmed = draft.trim();
   const fm = trimmed.match(FRONTMATTER_PATTERN);
@@ -93,10 +59,6 @@ function parseDraft(draft: string): ParsedDraft {
   };
 }
 
-/**
- * Derive a one-line description from the body when the draft carried none: the
- * first non-heading, non-blank line, capped. Empty when nothing usable.
- */
 function deriveDescription(body: string): string {
   for (const rawLine of body.split("\n")) {
     const line = rawLine.trim();
@@ -111,12 +73,6 @@ function deriveDescription(body: string): string {
   return "";
 }
 
-/**
- * Deterministically install a coaching skill draft as
- * `<skillsDir>/<slug>/SKILL.md` with valid frontmatter. Throws when the draft
- * carries no usable skill name (so the caller can fall back / report failure)
- * rather than writing a nameless skill.
- */
 export function installCoachingSkillFile(
   draft: string,
   skillsDir: string
@@ -137,11 +93,6 @@ export function installCoachingSkillFile(
   return { slug, filePath };
 }
 
-/**
- * Render the final `SKILL.md` — always with `name` + `description` frontmatter,
- * then the body. When the body already opened with its own `# Heading` we keep
- * it (the frontmatter is the machine-readable identity; the heading is prose).
- */
 function renderSkillFile(
   name: string,
   description: string,
@@ -158,11 +109,6 @@ function renderSkillFile(
   return `${frontmatter}\n\n${body.trim()}\n`;
 }
 
-/**
- * Structured `CoachingHarnessResult` wrapper around the deterministic install,
- * so the IPC layer returns the SAME `ok/output` shape the harness path returns —
- * the renderer's install-result handling stays uniform across kinds.
- */
 export function installCoachingSkillArtifact(
   draft: string,
   skillsDir: string

@@ -1,12 +1,3 @@
-/**
- * Integration tests for `documentService.reorder`.
- *
- * The implementation uses raw SQL via `tx.$executeRaw` (a single
- * `UPDATE … FROM (VALUES …)` statement) so this suite runs against a real
- * Postgres database to verify Postgres-specific behavior — parameter binding,
- * type coercion, transactional rollback, and the org/type scoping in the
- * WHERE clause.
- */
 import { DocumentStatus } from "@repo/api/src/types/document";
 import { ArtifactSubtype, ArtifactType, withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
@@ -21,7 +12,6 @@ import {
   createTestUser,
 } from "../utils/db-helpers";
 
-// Skip integration tests if no DATABASE_URL is configured
 const env = keys();
 const hasDatabase = !!env.DATABASE_URL;
 
@@ -32,7 +22,6 @@ describe.skipIf(!hasDatabase)("documentService.reorder", () => {
       const user = await createTestUser(orgId);
       const projectId = await createTestProject(orgId, user.id);
 
-      // Create 3 artifacts
       const artifact1 = await withDb((db) =>
         db.artifact.create({
           data: {
@@ -78,15 +67,12 @@ describe.skipIf(!hasDatabase)("documentService.reorder", () => {
         })
       );
 
-      // Reorder: 3, 1, 2
       await documentService.reorder(
         projectId,
         [artifact3.id, artifact1.id, artifact2.id],
         orgId
       );
 
-      // Verify sortOrder — spaced by STACK_RANK_GAP per the rank-grid
-      // strategy seeded by the backfill migration.
       const artifacts = await withDb((db) =>
         db.artifact.findMany({
           where: {
@@ -156,7 +142,6 @@ describe.skipIf(!hasDatabase)("documentService.reorder", () => {
         documentService.reorder(projectA, [artifact.id], orgB)
       ).rejects.toThrow("not found in organization");
 
-      // Verify the artifact's sortOrder was not touched.
       const after = await withDb((db) =>
         db.artifact.findUnique({ where: { id: artifact.id } })
       );
@@ -186,8 +171,6 @@ describe.skipIf(!hasDatabase)("documentService.reorder", () => {
         })
       );
 
-      // Caller asks to reorder in project A but passes an id that lives in
-      // project B. The project-scoping validation must reject this.
       await expect(
         documentService.reorder(projectA, [artifactInB.id], orgId)
       ).rejects.toThrow("not found in organization");
@@ -224,7 +207,6 @@ describe.skipIf(!hasDatabase)("documentService.reorder", () => {
         )
       );
 
-      // Reverse the order to exercise full reindex.
       const reversed = artifacts.map((a) => a.id).reverse();
 
       await documentService.reorder(projectId, reversed, orgId);

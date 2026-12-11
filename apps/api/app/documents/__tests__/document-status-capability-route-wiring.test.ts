@@ -1,26 +1,3 @@
-/**
- * ISS-9559: the capability a DETAIL READ actually serves.
- *
- * Deliberately does NOT mock `document-status-mutation-capability` — the point
- * is that the real builder and the real fail-closed scope check run through the
- * production route. With the helper mocked, deleting the route's call site
- * leaves an assertion about the mock still green.
- *
- * BOTH artifact lookup paths are held to it in one file, for the same reason:
- * `by-slug/[slug]/route.test.ts` does mock the helper, so dropping the
- * permissions argument from that route alone stayed green there and the two
- * paths could serve different capabilities. Each case below asserts the
- * response of both routes, so a divergence cannot pass.
- *
- * The api-key half of each case is a WIRING pin on `by-slug`, not a production
- * story. That route is wrapped in `withAuth`, which hard-codes
- * `authMethod: "session"` and leaves `apiKeyScopes` undefined, so it never
- * serves an api-key `AuthContext` in prod; the read-only-key story below only
- * actually reaches a caller on the `[id]` route, which is `withAnyAuth`. What
- * the by-slug assertions pin is that the route hands its own `AuthContext` to
- * the same resolver rather than dropping the argument — so the answer stays
- * correct for whatever context its wrapper does produce.
- */
 import { ApiKeyScope } from "@repo/api/src/types/api-key";
 import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -105,11 +82,6 @@ async function readCapability(res: Response) {
   return { status: res.status, capability: json.data?.statusMutation };
 }
 
-/**
- * Serves the SAME artifact through both detail lookups, so every case below
- * asserts the by-slug response as well as the by-id one and the two cannot
- * drift apart unasserted.
- */
 async function serveBothLookups() {
   const byId = await GET(new NextRequest("http://localhost/documents/a1"), {
     params: Promise.resolve({ id: "a1" }),

@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { sessionCostIsNumeric } from "@repo/api/src/agent-session-filters";
 import {
+  ARTIFACT_STATUS_DETAIL_LABELS,
+  ARTIFACT_STATUS_DISPLAY_LABELS,
+} from "@repo/api/src/types/artifact-status-display";
+import { SESSION_STATUS_MAPPING } from "@repo/api/src/types/artifact-status-mapping";
+import {
+  normalizeSessionStatus,
   resolveSessionDurationLifecycle,
   SESSION_STATUS,
   SessionDurationLifecycle,
@@ -14,14 +20,7 @@ import { localSubstantiveCounts } from "../src/main/session/session-usage-totals
 import { sortSyncedSessions } from "../src/main/session/session-working-set-sort.js";
 import { resolveDisplayedSharedSessionStatus } from "../src/main/session/shared-agent-session-status.js";
 import type { SanitizedQuery } from "../src/main/session/shared-agent-sessions-query.js";
-import { SESSIONS_SURFACE_DATE_WINDOW_FIELD } from "../src/shared/session-date-window-contract.js";
-
-// FEA-4426: the decorate-sort-undecorate rewrite of `sortSyncedSessions` must
-// emit the SAME order as the previous comparator, which derived each row's sort
-// key from scratch on both operands of every comparison. These tests pin that
-// output-equivalence per sort column (and its asc/desc + tie behavior), plus a
-// reference comparator run at scale so an ordering regression fails structurally
-// (not on timing).
+import { sessionSortQuery } from "./helpers/session-sort-query.js";
 
 const SORT_KEYS = [
   "status",
@@ -45,7 +44,6 @@ describe("sortSyncedSessions decorate-sort-undecorate parity", () => {
     const sorted = sortSyncedSessions(sessions, query({ sortBy: null }));
 
     assert.deepEqual(ids(sorted), ["a", "b", "c"]);
-    // Unset sortBy short-circuits: the SAME array reference is returned.
     assert.equal(sorted, sessions);
   });
 
@@ -68,8 +66,6 @@ describe("sortSyncedSessions decorate-sort-undecorate parity", () => {
   });
 
   it("preserves incoming order for tied keys (stable sort tiebreak)", () => {
-    // Every row shares the same harness → all keys tie → the stable sort must
-    // keep the incoming order, exactly like the old comparator returning 0.
     const sessions = [
       session({ externalSessionId: "first", harness: "claude" }),
       session({ externalSessionId: "second", harness: "claude" }),
@@ -149,23 +145,6 @@ describe("sortSyncedSessions decorate-sort-undecorate parity", () => {
   });
 
   it("ISS-5131: keys the eventless-ended row on its own endedAt, closing the ISS-4989 divergence", () => {
-    // The divergent row class flagged in review: raw `lastActivityAt` null with
-    // a sweeper-set `endedAt`. The comparator keyed it at `endedAt - startedAt`
-    // while its Duration CELL rendered "0s" (the served projection coalesced the
-    // null `lastActivityAt` to `startedAt`), so on a DESC duration sort it could
-    // sit above shorter real spans the reader could see.
-    //
-    // ISS-5131 closes it: the cell and the comparator now read the SAME two
-    // inputs (status + `endedAt`), so this row both RENDERS and SORTS as 5h.
-    //
-    // ISS-10364: `status` is now pinned EXPLICITLY to a genuinely terminal
-    // value on every row. The fixture default (`"completed"`, an unrecognized
-    // spelling) used to land these rows on the Indeterminate lifecycle, which
-    // is exactly the evidence-bounded-by-`endedAt` path this test claims to
-    // pin — but that spelling now fails open to Active/Running instead
-    // (ISS-10364), which ignores `endedAt` entirely and would have made this
-    // assertion pass on ties with the real wall clock rather than on the
-    // claimed contract.
     const sessions = [
       session({
         externalSessionId: "ended-10h",
@@ -202,12 +181,6 @@ describe("sortSyncedSessions decorate-sort-undecorate parity", () => {
   });
 
   it("ISS-5131: floats a terminal row with no end instant to the end in BOTH directions", () => {
-    // Its Duration cell renders blank, so it must never interleave with the rows
-    // that show a number.
-    //
-    // ISS-10364: `status` is pinned EXPLICITLY to a genuinely terminal value —
-    // see the note on the sibling case above for why the fixture default no
-    // longer produces the Ended/blank lifecycle this test is about.
     const sessions = [
       session({
         externalSessionId: "ended-5h",
@@ -251,8 +224,6 @@ describe("sortSyncedSessions decorate-sort-undecorate parity", () => {
   });
 
   it("keeps a null-owner user sort as a stable no-op (all unresolved)", () => {
-    // With no org directory warmed every owner resolves to null → every pair
-    // ties → incoming order is preserved (the cloud cold-directory contract).
     const sessions = [
       session({ externalSessionId: "s-perrin", userId: "user-perrin" }),
       session({ externalSessionId: "s-alex", userId: "user-alex" }),
@@ -268,10 +239,6 @@ describe("sortSyncedSessions decorate-sort-undecorate parity", () => {
   });
 
   it("orders identically to the reference comparator at working-set scale", () => {
-    // A structural (not timing) guard: build many rows with pseudo-random but
-    // deterministic cost keys and confirm the decorate-sort output equals a
-    // fresh per-comparison reference sort. A miscomputed or unstable key would
-    // reorder rows here.
     const sessions = Array.from({ length: 1000 }, (_, index) =>
       session({
         externalSessionId: `s-${String(index).padStart(4, "0")}`,
@@ -288,11 +255,6 @@ describe("sortSyncedSessions decorate-sort-undecorate parity", () => {
   });
 });
 
-/**
- * Reference implementation of the PRE-FEA-4426 comparator: derive each row's key
- * from scratch on both operands of every comparison. `sortSyncedSessions` must
- * produce the identical order.
- */
 function referenceSort(
   sessions: SyncedAgentSession[],
   sortBy: string,
@@ -300,15 +262,9 @@ function referenceSort(
 ): SyncedAgentSession[] {
   const factor = sortDir === "asc" ? 1 : -1;
   return [...sessions].sort((a, b) => {
-    // FEA-4299/FEA-4330 (merged): the `repo` column keeps the "Unknown" (null
-    // `repositoryFullName`) rows LAST in BOTH directions, so it owns its own
-    // direction via `compareNullsLast` rather than the uniform `* factor` flip.
     if (sortBy === "repo") {
       return compareNullsLast(repoName(a), repoName(b), sortDir);
     }
-    // ISS-5131: `duration` joined the nulls-last columns — a row whose Duration
-    // cell renders blank collects with the other blanks in both directions
-    // rather than ranking as a 0 among the real minima.
     if (sortBy === "duration") {
       return compareNumericNullsLast(
         referenceDuration(a),
@@ -316,8 +272,6 @@ function referenceSort(
         sortDir
       );
     }
-    // ISS-9479: `model` and `cost` joined them — no recorded model, or a Cost
-    // cell with no figure, sorts LAST in both directions, the cloud's NULLS LAST.
     if (sortBy === "model") {
       return compareNullsLast(a.model ?? null, b.model ?? null, sortDir);
     }
@@ -326,6 +280,12 @@ function referenceSort(
         referenceCost(a),
         referenceCost(b),
         sortDir
+      );
+    }
+    if (sortBy === "status") {
+      return (
+        referenceStatusLabel(a).localeCompare(referenceStatusLabel(b)) *
+          factor || referenceIdentityDescending(a, b)
       );
     }
     return referenceCompare(a, b, sortBy) * factor;
@@ -338,18 +298,6 @@ function referenceCompare(
   sortBy: string
 ): number {
   switch (sortBy) {
-    // NOTE: "repo", "duration", "model" and "cost" are handled by referenceSort
-    // directly (each owns its own direction) — none reaches this
-    // ascending-then-flip path.
-    // ISS-9939 / ISS-10262: "status" no longer owns its own direction either —
-    // it is a plain persisted-string comparison now, like harness/model, so it
-    // rides the uniform `* factor` flip. RAW, no `normalizeSessionStatus` fold
-    // (marisolashgrove, #7289 review): cloud's `artifacts.status` can genuinely
-    // still carry the literal "waiting" (ISS-5981 leaves a live-and-anchorless
-    // session that way, permanently), so folding only here reopened the
-    // cross-surface drift on that one population instead of closing it.
-    case "status":
-      return a.status.localeCompare(b.status);
     case "harness":
       return (a.harness ?? "").localeCompare(b.harness ?? "");
     case "lastActivity":
@@ -362,10 +310,6 @@ function referenceCompare(
   }
 }
 
-/**
- * The summed cost, or `null` where the Cost cell shows no figure: the shared
- * numeric-vs-unknown rule over the same signals the row renders through.
- */
 function referenceCost(session: SyncedAgentSession): number | null {
   const cost = session.tokenUsageByModel.reduce(
     (total, row) => total + (row.estimatedCostUsd ?? 0),
@@ -380,21 +324,6 @@ function referenceCost(session: SyncedAgentSession): number | null {
 }
 
 function referenceDuration(session: SyncedAgentSession): number | null {
-  // ISS-5131: the displayed span is the session's own wall time — `now - start`
-  // while running, `end - start` once terminal — and NO measurement at all for a
-  // session with no end instant that is not known to be running, which the cell
-  // renders blank.
-  //
-  // ISS-6270: "known to be running" is decided from the DISPLAYED status, not
-  // the raw column. This used to hand-list the terminal spellings, which made
-  // the reference blind to the one dimension the production key had just been
-  // taught: `bravo` is `running` with no activity since January, so it DISPLAYS
-  // as Stale and renders a blank Duration cell, while both this reference and
-  // the production comparator measured it against `now` and ranked a seven-month
-  // phantom span first on a Duration-descending page. Deriving through the same
-  // shared resolver the row does is the same posture `referenceCompare`'s
-  // "status" case takes: a second IMPLEMENTATION of one rule, not a second
-  // RULE.
   const running =
     resolveSessionDurationLifecycle(
       resolveDisplayedSharedSessionStatus(session)
@@ -413,15 +342,10 @@ function timestamp(value: string): number {
   return Number.isNaN(ms) ? 0 : ms;
 }
 
-// FEA-4299 (merged): repo identity is the resolved Git remote `repositoryFullName`
-// or `null` when none has resolved — NO `worktreePath`/`cwd` fallback, matching
-// `sessionRepositoryName` and the "Unknown" the Repository column renders.
 function repoName(session: SyncedAgentSession): string | null {
   return session.attribution?.repositoryFullName ?? null;
 }
 
-// FEA-4330 (merged): NULL sorts LAST in both directions; present values follow
-// `dir`. Mirrors the production `compareNullsLast` the `repo` sort routes through.
 function compareNullsLast(
   a: string | null,
   b: string | null,
@@ -440,10 +364,6 @@ function compareNullsLast(
   return dir === "asc" ? cmp : -cmp;
 }
 
-/**
- * ISS-5131: the numeric twin, for the Duration column — an unmeasurable span is
- * `null` and stays LAST in both directions, exactly like a null owner or repo.
- */
 function compareNumericNullsLast(
   a: number | null,
   b: number | null,
@@ -469,7 +389,6 @@ function mixedSessions(): SyncedAgentSession[] {
       harness: "claude",
       model: "opus",
       cwd: "/repo/zeta",
-      // FEA-4299: a resolved remote drives the repo sort; the `cwd` is ignored.
       attribution: { repositoryFullName: "closedloop-ai/closedloop-ai" },
       startedAt: "2026-01-05T00:00:00.000Z",
       lastActivityAt: "2026-01-06T00:00:00.000Z",
@@ -482,8 +401,6 @@ function mixedSessions(): SyncedAgentSession[] {
       harness: "codex",
       model: "sonnet",
       cwd: "/repo/alpha",
-      // FEA-4299: no resolved remote → repo identity is null ("Unknown"), which
-      // sorts LAST in both directions even though its `cwd` would sort first.
       startedAt: "2026-01-02T00:00:00.000Z",
       lastActivityAt: null,
       endedAt: null,
@@ -543,36 +460,32 @@ function usage(
   };
 }
 
-function query(overrides: Partial<SanitizedQuery>): SanitizedQuery {
-  return {
-    startDate: null,
-    endDate: null,
-    dateWindowField: SESSIONS_SURFACE_DATE_WINDOW_FIELD,
-    completedAfter: null,
-    harness: null,
-    status: null,
-    statuses: [],
-    userId: null,
-    userIds: [],
-    repositories: [],
-    harnesses: [],
-    models: [],
-    autonomyTiers: [],
-    costBuckets: [],
-    changePresence: [],
-    prAssociation: [],
-    quality: "all",
-    search: null,
-    countOnly: false,
-    limit: 50,
-    offset: 0,
-    sortBy: null,
-    sortDir: "desc",
-    hasUnsupportedCloudFilter: false,
-    ...overrides,
-  };
+function query({
+  sortBy = null,
+  sortDir = "desc",
+}: Partial<Pick<SanitizedQuery, "sortBy" | "sortDir">>): SanitizedQuery {
+  return sortBy === null
+    ? { ...sessionSortQuery("", sortDir), sortBy: null, sortRules: [] }
+    : sessionSortQuery(sortBy, sortDir);
 }
 
 function ids(sessions: SyncedAgentSession[]): string[] {
   return sessions.map((session) => session.externalSessionId);
+}
+
+function referenceStatusLabel(session: SyncedAgentSession): string {
+  const { root, detail } =
+    SESSION_STATUS_MAPPING[normalizeSessionStatus(session.status)];
+  const detailLabel = detail ? ARTIFACT_STATUS_DETAIL_LABELS[detail] : "";
+  return `${ARTIFACT_STATUS_DISPLAY_LABELS[root]} ${detailLabel}`;
+}
+
+function referenceIdentityDescending(
+  a: SyncedAgentSession,
+  b: SyncedAgentSession
+): number {
+  if (a.externalSessionId === b.externalSessionId) {
+    return 0;
+  }
+  return a.externalSessionId < b.externalSessionId ? 1 : -1;
 }

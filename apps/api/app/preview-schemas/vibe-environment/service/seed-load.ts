@@ -12,13 +12,6 @@ import { VibeSeedRestoreError } from "@repo/database/scripts/vibe-environment-re
 import { log } from "@repo/observability/log";
 import type pg from "pg";
 
-/**
- * ISS-12056: the pieces of loading a seeded vibe environment that are not the
- * generic restore: which schemas may receive a seed, binding the seeded org to
- * the person's stage Clerk org, and pointing seeded transcripts at the objects
- * uploaded under the schema's key prefix.
- */
-
 export const AWAITING_SEED = {
   accepts: (marker: VibeEnvironmentMarker | null) =>
     marker?.mode === VibeEnvironmentMode.Seeded &&
@@ -32,15 +25,6 @@ export const SEEDED_READY: VibeEnvironmentMarker = {
   state: VibeEnvironmentState.Ready,
 };
 
-/**
- * The vibe seed runs on a runner with no Clerk identity, so its org carries
- * the local-trusted Clerk id (`ensureSeedIdentity`). Here, inside the
- * restore's transaction, that org is rebound to the person's stage Clerk org
- * and renamed to `name`: their first request resolves the org by `clerk_id`
- * and lands in the seeded org. Only this schema's row is renamed, never the
- * Clerk org, and the slug stays the seed's. Exactly one row must move, or the
- * whole load rolls back.
- */
 export async function bindSeededOrganization(
   client: Pick<pg.Client, "query">,
   schema: string,
@@ -58,12 +42,6 @@ export async function bindSeededOrganization(
   }
 }
 
-/**
- * The seed uploaded each transcript to the runner's local object store and
- * recorded that store's ETag; the copy under this schema's prefix has its own.
- * The next Desktop append sends the stored ETag as If-Match, so it is replaced
- * with the real one. A transcript whose object never arrived is counted.
- */
 export async function reconcileTranscriptEtags(
   client: Pick<pg.Client, "query">,
   schema: string
@@ -97,7 +75,6 @@ export async function reconcileTranscriptEtags(
   return { reconciled, missing };
 }
 
-/** A transcript key as the seed recorded it: relative, bounded, no traversal. */
 export function isAcceptableObjectKey(key: string, maxLength: number): boolean {
   return (
     key.length > 0 &&
@@ -107,10 +84,6 @@ export function isAcceptableObjectKey(key: string, maxLength: number): boolean {
   );
 }
 
-/**
- * ISS-12135 (A1, Daveth Oakhurst's ruling of 2026-10-07): a seeded org is named
- * after the signed-in person as "<their primary email> Co".
- */
 export function seededOrganizationName(personEmail: string): string {
   return `${personEmail} Co`;
 }

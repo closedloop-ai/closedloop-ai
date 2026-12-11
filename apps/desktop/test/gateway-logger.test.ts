@@ -21,16 +21,8 @@ const SINK_FAILED_RE = /persistent log sink failed/;
 const DISK_FULL_RE = /disk full/;
 const SUPPRESSED_BROKEN_PIPE_RE = /suppressed broken-pipe write/;
 
-/** An output stream that has gone away — the ISS-5089 shutdown condition. */
 const CLOSED_STREAM = { destroyed: true, writable: false };
-/** An output stream still accepting writes. */
 const LIVE_STREAM = { destroyed: false, writable: true };
-/**
- * Closed-stream codes that a NON-stdio fault raises just as readily: an fs
- * descriptor closed underneath a read, a destroyed socket, a child's stdin
- * written after end. `EPIPE` is deliberately absent — it is covered by its own
- * suppressed/not-suppressed pair.
- */
 const BROKEN_PIPE_CODES_NOT_FROM_STDIO = [
   "EBADF",
   "ERR_STREAM_DESTROYED",
@@ -45,7 +37,6 @@ function makeLogger(consoleSink?: ConsoleSink) {
   return { logger, persisted };
 }
 
-/** A console sink whose writes fail with EPIPE once shutdown has begun. */
 function makeShutdownConsoleSink() {
   const written: string[] = [];
   let closed = false;
@@ -150,7 +141,6 @@ describe("GatewayLogger EPIPE safety on shutdown (ISS-5089)", () => {
     logger.info("gateway", "before shutdown");
     closePipe();
 
-    // Ctrl-C closed the terminal; the shutdown path keeps logging.
     assert.doesNotThrow(() => logger.info("gateway", "during shutdown"));
 
     assert.deepEqual(written, ["before shutdown"]);
@@ -172,7 +162,6 @@ describe("GatewayLogger EPIPE safety on shutdown (ISS-5089)", () => {
     logger.error("gateway", "first after close");
     assert.equal(logger.isConsoleEgressClosed(ConsoleChannel.Stderr), true);
 
-    // Subsequent entries never touch the dead sink again, but stay durable.
     assert.doesNotThrow(() => logger.warn("gateway", "second after close"));
     assert.deepEqual(
       persisted.map((entry) => entry.message),
@@ -181,9 +170,6 @@ describe("GatewayLogger EPIPE safety on shutdown (ISS-5089)", () => {
   });
 
   test("a dead stdout does not silence a healthy stderr", () => {
-    // `desktop-dev | head` closes stdout while stderr is still a live terminal.
-    // A process-wide latch would blind the operator to every warning and error
-    // for the rest of the run.
     const written: string[] = [];
     let stdoutClosed = false;
     const { logger } = makeLogger({
@@ -217,9 +203,6 @@ describe("GatewayLogger EPIPE safety on shutdown (ISS-5089)", () => {
   });
 
   test("an EPIPE at shutdown is recorded but never reported as an application crash", async () => {
-    // The bridge logs THROUGH this logger (startup.ts wires
-    // `log: (msg) => gatewayLog.error("uncaught", msg)`), so an unguarded
-    // console write here re-enters the handler that is already running.
     const { closePipe, sink } = makeShutdownConsoleSink();
     const { logger, persisted } = makeLogger(sink);
     closePipe();
@@ -236,26 +219,20 @@ describe("GatewayLogger EPIPE safety on shutdown (ISS-5089)", () => {
         emitException: (error) => emitted.push(error),
         exit: (code) => exits.push(code),
         log: (msg) => logger.error("uncaught", msg),
-        // The pipe this write died on is gone — that is what attributes the
-        // error to stdout/stderr rather than to some unrelated descriptor.
         outputStreams: [CLOSED_STREAM, LIVE_STREAM],
         showDialog: (title) => dialogs.push(title),
       })
     );
 
-    // The handler's own record survived to the durable sink...
     assert.equal(persisted.length, 1);
     assert.match(persisted[0].message, WRITE_EPIPE_RE);
     assert.match(persisted[0].message, SUPPRESSED_BROKEN_PIPE_RE);
-    // ...and an expected shutdown is not a crash: no telemetry, no dialog, no
-    // exit — and nothing recursed back through the logger to get there.
     assert.deepEqual(exits, []);
     assert.deepEqual(emitted, []);
     assert.deepEqual(dialogs, []);
   });
 
   test("a genuine uncaught exception is still reported as a crash", async () => {
-    // The broken-pipe suppression above must not blanket-suppress real faults.
     vi.spyOn(console, "error").mockImplementation(() => {});
     const { logger } = makeLogger();
     const exits: number[] = [];
@@ -273,10 +250,6 @@ describe("GatewayLogger EPIPE safety on shutdown (ISS-5089)", () => {
 
   for (const code of BROKEN_PIPE_CODES_NOT_FROM_STDIO) {
     test(`a ${code} fault still crashes while stdout and stderr are healthy`, async () => {
-      // The process-wide branch cannot key off the code alone: EBADF and the
-      // destroyed-stream codes are equally what an unrelated descriptor, socket,
-      // or child stdin looks like. Suppressing those would skip the fatal path
-      // and leave the process alive after a real uncaught exception.
       vi.spyOn(console, "error").mockImplementation(() => {});
       const { logger } = makeLogger();
       const exits: number[] = [];
@@ -297,7 +270,6 @@ describe("GatewayLogger EPIPE safety on shutdown (ISS-5089)", () => {
   }
 
   test("the same broken-pipe code IS suppressed once an output stream is gone", async () => {
-    // The mirror of the case above: identical error, different attribution.
     vi.spyOn(console, "error").mockImplementation(() => {});
     const { logger } = makeLogger();
     const exits: number[] = [];
@@ -336,8 +308,6 @@ describe("GatewayLogger EPIPE safety on shutdown (ISS-5089)", () => {
     assert.doesNotThrow(() => logger.info("gateway", "first"));
     assert.doesNotThrow(() => logger.info("gateway", "second"));
 
-    // The entries still buffer, and the operator is told once that the durable
-    // record is gone — not on every entry, and not never.
     assert.deepEqual(
       logger.getEntries().map((entry) => entry.message),
       ["first", "second"]
@@ -383,9 +353,6 @@ describe("installConsoleStreamErrorGuard (ISS-5089)", () => {
     const epipe: NodeJS.ErrnoException = new Error("write EPIPE");
     epipe.code = "EPIPE";
 
-    // With no listener Node escalates this to an uncaught exception, which is
-    // exactly the ISS-5089 crash; with the guard it is absorbed — and only the
-    // dead channel is latched.
     assert.doesNotThrow(() => stream.emit("error", epipe));
     assert.equal(logger.isConsoleEgressClosed(ConsoleChannel.Stdout), true);
     assert.equal(logger.isConsoleEgressClosed(ConsoleChannel.Stderr), false);
@@ -458,17 +425,14 @@ describe("isOutputStreamBrokenPipeError", () => {
       isOutputStreamBrokenPipeError(epipe, [LIVE_STREAM, CLOSED_STREAM]),
       true
     );
-    // Right code, healthy streams — unattributable, so not suppressible.
     assert.equal(
       isOutputStreamBrokenPipeError(epipe, [LIVE_STREAM, LIVE_STREAM]),
       false
     );
-    // Dead stream, unrelated fault.
     assert.equal(
       isOutputStreamBrokenPipeError(enoent, [CLOSED_STREAM, CLOSED_STREAM]),
       false
     );
-    // No stream to attribute to is not evidence of a broken pipe.
     assert.equal(isOutputStreamBrokenPipeError(epipe, []), false);
     assert.equal(
       isOutputStreamBrokenPipeError(epipe, [null, undefined]),

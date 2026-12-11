@@ -1,5 +1,3 @@
-import "server-only";
-
 import { verify as verifySignature } from "node:crypto";
 import {
   BASE64URL_SIGNATURE_PATTERN,
@@ -19,6 +17,8 @@ import {
  * sufficient to mint a new access token.
  *
  * This module never logs or returns signature, secret, or token material.
+ * The standalone gateway reaches it through registration, so keep it usable
+ * under Node outside Next.js, like desktop-managed-pop and desktop-pop-utils.
  */
 
 export type DesktopSessionPopReason =
@@ -37,9 +37,9 @@ export type DesktopSessionPopResult = {
 
 export type VerifyDesktopSessionPopInput = {
   request: Request;
-  /** PEM-encoded Ed25519 SPKI public key the session is bound to. */
+
   boundPublicKeyPem: string;
-  /** Gateway/device id the request must be signed for. */
+
   expectedGatewayId: string;
   now?: Date;
 };

@@ -28,26 +28,12 @@ import { CodingWrapped } from "./coding-wrapped";
 
 type AgentCoachingTipsProps = {
   api?: AgentCoachingApi;
-  /**
-   * FEA-3722: the selected date-range window in days (or `null` for all-time)
-   * from the Sessions view's shared range selector. Threaded into every tips/
-   * Coding-Wrap load so the deck honors the top 7d/30d/90d/All selector; a
-   * change re-loads. Omitted (e.g. in isolated tests) keeps the default window.
-   */
   lookbackDays?: number | null;
+  isLookbackSettled?: boolean;
 };
 
-// The badge tells the user AT A GLANCE what kind of lever a tip pulls, so no two
-// labels may read as the same thing. wall_time is the user's own clock ("Time");
-// speed_of_delivery and token_efficiency both pull the reuse lever (turn a
-// repeated pattern into a durable primitive), so both read as "Reuse"; and Cost
-// owns spend outright — avoiding the old Speed/Wall-time and Tokens/Cost pairs
-// that each looked like the same concept. "Wall time" was also our word, not the
-// user's, so the badge says "Time".
 const CATEGORY_LABELS: Record<AgentCoachingTip["category"], string> = {
   accuracy: "Accuracy",
-  // FEA-4153: names the miss (a best practice the user's usage shows unused),
-  // not the vague category noun "Capability".
   capability_gap: "Unused",
   context_management: "Context",
   cost: "Cost",
@@ -63,10 +49,6 @@ function formatInstallError(error: unknown): string {
   return reason ? `Install failed: ${reason}` : "Install failed.";
 }
 
-/**
- * Append generated tips not already shown or cleared this session; reports
- * whether any were new.
- */
 function appendFreshTips(
   current: AgentCoachingTip[],
   loaded: AgentCoachingTip[],
@@ -79,41 +61,22 @@ function appendFreshTips(
   return { next: [...current, ...fresh], added: fresh.length > 0 };
 }
 
-// Backfill writes many rows in a burst; coalesce the resulting change pushes so
-// the corpus-populated re-load fires once the burst settles, not once per row.
 const ACTIVITY_WAIT_RELOAD_DEBOUNCE_MS = 400;
 
 type CoachingKickoffHandlers = {
   onResult: (result: AgentCoachingLoadResult) => void;
   onError: () => void;
-  /** Fired after the FIRST load settles (ok or error) so the panel reveals. */
   onFirstSettle: () => void;
 };
 
-/**
- * Kick off the day's coaching load, waiting for the local activity corpus to
- * populate before generating. Subscribes to local-DB changes (if the api
- * exposes the seam) and re-loads — debounced — until a load reports real
- * activity (or the harness returns tips), then stops so later DB churn doesn't
- * regenerate. Every load after the first sees a populated corpus, so the wasted
- * empty-corpus LLM spawn on the startup backfill race never happens. Returns a
- * cleanup fn that cancels any pending re-load and unsubscribes.
- */
 function startCoachingKickoff(
   coachingApi: AgentCoachingApi,
   handlers: CoachingKickoffHandlers,
-  // FEA-3722: window every load in this kickoff to the selected date range.
   lookbackDays?: number | null
 ): () => void {
   let cancelled = false;
   let inFlight = false;
   let firstSettled = false;
-  // Set when a DB-activity push arrives while a load is already in flight. That
-  // notification would otherwise be dropped (load() returns early on inFlight),
-  // stranding the view on stale data until an unrelated later change. Instead we
-  // record that the corpus went dirty mid-flight and reconcile exactly once when
-  // the current load settles — bursts coalesce into this single flag, so we
-  // never fan out one follow-up per push (FEA-3698).
   let dirty = false;
   let unsubscribe: (() => void) | null = null;
   let reloadTimer: ReturnType<typeof setTimeout> | null = null;
@@ -121,9 +84,6 @@ function startCoachingKickoff(
   const stopWaiting = () => {
     unsubscribe?.();
     unsubscribe = null;
-    // Drop any pending follow-up work: nothing scheduled and no dirty state
-    // survives disposal or the grounded-stop, so we never reconcile after we've
-    // torn down (or double-subscribe on a remount).
     dirty = false;
     if (reloadTimer !== null) {
       clearTimeout(reloadTimer);
@@ -136,11 +96,6 @@ function startCoachingKickoff(
       return;
     }
     if (inFlight) {
-      // A load is already running; remember that data changed underneath it so
-      // the single follow-up scheduled when it settles reconciles the latest
-      // state, rather than dropping this push. Only track dirtiness while we're
-      // still watching — once stopWaiting() has unsubscribed we intentionally
-      // stop reacting to DB churn for the day.
       if (unsubscribe !== null) {
         dirty = true;
       }
@@ -154,9 +109,6 @@ function startCoachingKickoff(
           return;
         }
         handlers.onResult(result);
-        // Grounded in real activity (or the harness already produced tips) —
-        // we've kicked off for the day; stop watching so later writes don't
-        // trigger a regenerate.
         if (
           groundedMetricsHaveActivity(result.groundedMetrics) ||
           result.tips.length > 0
@@ -168,8 +120,6 @@ function startCoachingKickoff(
         if (!cancelled) {
           handlers.onError();
         }
-        // A failed load leaves a retry path intact: we stay subscribed, so the
-        // next DB push (or the dirty follow-up below) re-attempts the load.
       })
       .finally(() => {
         inFlight = false;
@@ -177,10 +127,6 @@ function startCoachingKickoff(
           firstSettled = true;
           handlers.onFirstSettle();
         }
-        // Reconcile activity that landed while this load was in flight. Consume
-        // the flag and schedule EXACTLY ONE debounced follow-up (further
-        // mid-flight pushes coalesced into it); skip when cancelled or once we've
-        // stopped watching, so disposal/grounded-stop leaves no trailing reload.
         if (dirty && !cancelled && unsubscribe !== null) {
           dirty = false;
           scheduleReload();
@@ -188,9 +134,6 @@ function startCoachingKickoff(
       });
   };
 
-  // Coalesce a burst of pushes into a single debounced load: clearing any prior
-  // timer means N rapid notifications collapse to one reconciliation once the
-  // burst settles, not one load per row of a backfill.
   const scheduleReload = () => {
     if (reloadTimer !== null) {
       clearTimeout(reloadTimer);
@@ -198,9 +141,6 @@ function startCoachingKickoff(
     reloadTimer = setTimeout(load, ACTIVITY_WAIT_RELOAD_DEBOUNCE_MS);
   };
 
-  // Subscribe BEFORE the first read so a backfill write that lands between the
-  // read and the subscription can't be missed (which would strand coaching
-  // empty until the next unrelated DB change).
   unsubscribe =
     coachingApi.subscribeToActivity?.(() => {
       if (cancelled) {
@@ -219,6 +159,7 @@ function startCoachingKickoff(
 
 export function AgentCoachingTips({
   api,
+  isLookbackSettled = true,
   lookbackDays,
 }: AgentCoachingTipsProps) {
   const coachingApi = useMemo(
@@ -227,8 +168,6 @@ export function AgentCoachingTips({
   );
   const [tips, setTips] = useState<AgentCoachingTip[]>([]);
   const [activePack, setActivePack] = useState<CoachingPackInfo | null>(null);
-  // The lookback metrics powering the Coding Wrapped deck (FEA-3403). Populated
-  // from the same load pass as the tips — the deck renders nothing until set.
   const [groundedMetrics, setGroundedMetrics] =
     useState<AgentCoachingGroundedMetrics | null>(null);
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -237,32 +176,13 @@ export function AgentCoachingTips({
   const [fetchingMore, setFetchingMore] = useState(false);
   const [noNewNotice, setNoNewNotice] = useState(false);
   const [lastAction, setLastAction] = useState<string | null>(null);
-  // Tips the user cleared this session (dismissed or acted on). Held in a ref
-  // (it is never rendered) and mutated synchronously the moment a tip is
-  // cleared, so getMoreTips' async setTips updater reads the set as of
-  // promise-resolution time, not button-click time: a tip cleared while
-  // loadTips() is in flight must still be suppressed. recordFeedback is
-  // best-effort, so if it fails the model can re-serve a cleared tip on the next
-  // load; excluding these ids from appended results keeps a telemetry failure
-  // from resurrecting a tip the user already cleared this session.
   const clearedIdsRef = useRef<Set<string>>(new Set());
   const installer = useDraftInstaller(coachingApi);
 
-  // Load the day's batch on mount (i.e. every login), but DEFER generation until
-  // the local corpus is populated: on the desktop startup race this panel mounts
-  // before the SQLite backfill lands sessions/events/tokens, so the first read
-  // sees nothing and would otherwise burn a (refused) LLM spawn on an empty
-  // corpus. `startCoachingKickoff` re-loads once the local DB reports activity
-  // and only kicks off generation when there's real data to ground tips in;
-  // after that first grounded load it stops (the model already drops tips the
-  // user cleared today, so we do not auto-refetch beyond the initial wait).
   useEffect(() => {
-    // FEA-3722: re-run (re-load the Wrap + tips) whenever the selected date
-    // range changes so the deck re-windows to the new 7d/30d/90d/All selection.
-    // Clear the prior window's tips/metrics and re-enter the loading gate FIRST,
-    // so the Wrap never renders stats (or a window label) computed for a range
-    // the user just left — the panel hides until the new grounded load settles,
-    // exactly as on the initial mount, rather than flashing stale numbers.
+    if (!isLookbackSettled) {
+      return;
+    }
     setLoading(true);
     setTips([]);
     setActivePack(null);
@@ -290,13 +210,10 @@ export function AgentCoachingTips({
       },
       lookbackDays
     );
-  }, [coachingApi, lookbackDays]);
+  }, [coachingApi, isLookbackSettled, lookbackDays]);
 
   const selectedTip = tips[selectedIndex] ?? null;
 
-  // Hide only during the first load. Once loaded we always render the bar — even
-  // with zero tips — so "Get More Tips" stays reachable after everything has
-  // been dismissed (rather than the whole panel vanishing).
   if (loading) {
     return null;
   }
@@ -317,9 +234,6 @@ export function AgentCoachingTips({
     });
   };
 
-  // Clearing a tip — by dismissing OR acting on it — is the only way to remove
-  // it. It drops out of the in-session list and the recorded feedback keeps the
-  // model from re-serving it for the rest of the day.
   const clearSelectedTip = () => {
     if (!selectedTip) {
       return;
@@ -337,18 +251,10 @@ export function AgentCoachingTips({
   };
 
   const dismissTip = async () => {
-    // recordFeedback is best-effort telemetry; a rejection must never strand the
-    // tip in the UI. Clear it regardless of whether the feedback was recorded.
     try {
       await recordFeedback("dismissed");
-    } catch {
-      // Ignore — the tip is still cleared below so the user can dismiss it.
-    }
+    } catch {}
     setLastAction(null);
-    // Dismiss moves selection to a different tip; drop any open draft so a stale
-    // drafted-artifact panel from the dismissed tip doesn't hang over the next
-    // one (FEA-3687 #2). Not reset on the install path, which must keep showing
-    // its install-result message.
     installer.reset();
     clearSelectedTip();
   };
@@ -356,13 +262,9 @@ export function AgentCoachingTips({
   const openDetails = async () => {
     if (!expanded) {
       setExpanded(true);
-      // recordFeedback is best-effort telemetry; a rejection must not surface
-      // as an unhandled rejection. The panel is already expanded above.
       try {
         await recordFeedback("details_opened");
-      } catch {
-        // Ignore — the details are open regardless of feedback recording.
-      }
+      } catch {}
     }
   };
 
@@ -378,27 +280,17 @@ export function AgentCoachingTips({
     if (!selectedTip) {
       return;
     }
-    // read_only inspects (reveal the cluster), it doesn't resolve the tip.
     if (action.mode === "read_only") {
       await openDetails();
       return;
     }
-    // confirm_then_apply surfaces the draft for review; the explicit Install
-    // click then applies it. A plain draft is a preview — show + copy the
-    // artifact but KEEP the tip (and its Apply action) so the user can still
-    // install it. Only Install or Dismiss clears the tip.
     if (installer.draft(selectedTip, action) === "review") {
       setLastAction(`${action.label}: review the draft below, then install`);
       return;
     }
-    // recordFeedback is best-effort telemetry; a rejection must not strand the
-    // status message or surface as an unhandled rejection. The draft was
-    // already produced above.
     try {
       await recordFeedback("action_clicked", action.id);
-    } catch {
-      // Ignore — the draft is ready regardless of feedback recording.
-    }
+    } catch {}
     setLastAction(`${action.label}: drafted & copied to clipboard`);
   };
 
@@ -407,13 +299,9 @@ export function AgentCoachingTips({
     if (!(action && selectedTip)) {
       return;
     }
-    // recordFeedback is best-effort telemetry; a rejection must not block the
-    // install (which clears the tip on success).
     try {
       await recordFeedback("action_clicked", action.id);
-    } catch {
-      // Ignore — proceed to install regardless of feedback recording.
-    }
+    } catch {}
     await installer.install(clearSelectedTip);
   };
 
@@ -424,16 +312,9 @@ export function AgentCoachingTips({
     setSelectedIndex((index) => (index + 1) % tips.length);
     setExpanded(false);
     setLastAction(null);
-    // The drafted-artifact / pending-install / install-result panel belongs to
-    // the tip you drafted it from. Reset it on navigation so a stale draft from
-    // the previous tip never lingers over the next one (FEA-3687 #2).
     installer.reset();
   };
 
-  // Explicit opt-in to pull more suggestions on demand — the same generation
-  // path as the initial load. Appends only ids not already shown; dismissed ids
-  // never come back. If nothing new is produced we say so rather than no-op'ing
-  // silently.
   const getMoreTips = () => {
     if (fetchingMore) {
       return;
@@ -442,12 +323,9 @@ export function AgentCoachingTips({
     setNoNewNotice(false);
     installer.reset();
     coachingApi
-      // FEA-3722: keep the on-demand pull windowed to the selected date range.
       .loadTips(lookbackDays)
       .then(
         ({ tips: loadedTips, activePack: pack, groundedMetrics: metrics }) => {
-          // Keep the badge and Wrapped deck in sync with the signals this pass
-          // actually used.
           setActivePack(pack);
           setGroundedMetrics(metrics);
           setTips((current) => {
@@ -477,9 +355,6 @@ export function AgentCoachingTips({
       className="border-border"
       role="region"
     >
-      {/* Persistent header, always present so the user can pull more tips even
-        after dismissing everything. The action button lives in the Card's
-        CardAction slot, the provenance in CardDescription. */}
       <CardHeader>
         <CardTitle className="font-medium text-base">Coaching</CardTitle>
         {activePack ? (
@@ -586,8 +461,6 @@ export function AgentCoachingTips({
           }}
         />
 
-        {/* Coding Wrapped (FEA-3403): a light, secondary fun-fact strip under the
-          actionable tip, hidden until a signal exists. */}
         <CodingWrapped metrics={groundedMetrics} />
       </CardContent>
     </Card>
@@ -632,10 +505,6 @@ function DraftArtifactPanel({
         </Button>
       ) : null}
       {installer.installResult ? (
-        // A successful install tears the whole panel down (see useDraftInstaller),
-        // so this line now only ever surfaces a failure. Render it in the
-        // destructive token — matching the SessionsView error row — so a failure
-        // reads like a failure instead of neutral helper copy.
         <p className="mt-2 whitespace-pre-wrap text-[var(--destructive)] text-xs">
           {installer.installResult}
         </p>
@@ -644,12 +513,6 @@ function DraftArtifactPanel({
   );
 }
 
-/**
- * Owns the draft/install sub-state so the main component stays under the
- * cognitive-complexity limit. `draft()` produces the artifact (returning
- * "review" when it needs an explicit Install) and `install()` hands the
- * reviewed draft to the local harness.
- */
 function useDraftInstaller(coachingApi: AgentCoachingApi) {
   const [draftText, setDraftText] = useState<string | null>(null);
   const [pendingInstall, setPendingInstall] =
@@ -676,9 +539,7 @@ function useDraftInstaller(coachingApi: AgentCoachingApi) {
     }
     setPendingInstall(null);
     if (typeof navigator !== "undefined") {
-      navigator.clipboard?.writeText?.(text)?.catch(() => {
-        // Clipboard write is best-effort; ignore rejection (e.g. permission denied).
-      });
+      navigator.clipboard?.writeText?.(text)?.catch(() => {});
     }
     return "drafted";
   };
@@ -690,24 +551,13 @@ function useDraftInstaller(coachingApi: AgentCoachingApi) {
     }
     setInstalling(true);
     try {
-      // Dispatch by the reviewed action's kind (FEA-3687 #4): a
-      // create-new-file skill installs deterministically; edit-existing routes
-      // to the LLM-driven harness edit. `pendingInstall` is the action being
-      // installed; absent kind defaults to create-new-file via resolveApplyKind.
       const kind = pendingInstall
         ? resolveApplyKind(pendingInstall)
         : undefined;
       await installArtifact(draftText, undefined, kind);
-      // FEA-3722: a successful install removes the tip (onApplied) AND must
-      // clear the draft/pending/install state — otherwise the reviewed-draft
-      // panel lingers below a now-empty coaching surface. Reset before
-      // onApplied so the whole draft affordance tears down with the tip.
       reset();
       onApplied();
     } catch (error) {
-      // Failure keeps the drafted artifact on screen and surfaces why; clearing
-      // pendingInstall drops the one-shot Install button (as before), so a retry
-      // goes back through Apply. Only a SUCCESSFUL install resets the panel.
       setInstallResult(formatInstallError(error));
       setPendingInstall(null);
     } finally {

@@ -3,29 +3,17 @@ import {
   type GridTableV2Column,
   type GridTableV2Group,
 } from "@closedloop-ai/design-system/components/ui/grid-table-v2";
+import { GridTableV2Mode } from "@closedloop-ai/design-system/lib/grid-table-v2-types";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
-
-/**
- * ISS-9335 — the three band facts a HOST owns that `GridTableV2` used to decide
- * for itself: what a band's count means, whether it is continued from an
- * earlier page, and who remembers that it is collapsed or that a row is open.
- *
- * Every case drives the rendered DOM. The defect each guards against is the
- * host's answer never REACHING the header — a prop accepted and dropped — which
- * asserting on the value passed in could never observe.
- */
 
 type Row = { id: string; name: string; children?: Row[] };
 
 const COLUMNS: GridTableV2Column[] = [{ id: "name", label: "Name" }];
 const GRID_TEMPLATE = "minmax(200px, 1fr) 120px";
-/** Any digit — a band header stating a count of any size. */
 const ANY_DIGIT = /\d/;
-/** The lead header control, whose name is the column label. */
 const LEAD_LABEL_PATTERN = /Name/;
-/** The "Name" item inside the opened lead sort menu. */
 const NAME_OPTION_PATTERN = /Name/;
 
 const ALPHA: Row = { id: "1", name: "Alpha" };
@@ -88,7 +76,6 @@ function ControlledCollapseGrid({
   );
 }
 
-/** Radix opens its dropdown on pointerdown, not click. */
 function openLeadSortMenu(name: RegExp) {
   fireEvent.pointerDown(screen.getByRole("button", { name }), {
     button: 0,
@@ -96,7 +83,6 @@ function openLeadSortMenu(name: RegExp) {
   });
 }
 
-/** The band header button, whose accessible name folds in label and count. */
 function bandHeader(label: string): HTMLElement {
   const header = screen
     .getAllByRole("button")
@@ -117,8 +103,6 @@ describe("a band's count", () => {
   });
 
   it("states the host's population instead of the rows on this page", () => {
-    // The paged case: two rows on screen, forty in the band. A header that
-    // published `2` would be reporting the page as the population.
     renderGrid({
       groups: [
         { count: 40, items: [ALPHA, BETA], key: "active", label: "Active" },
@@ -130,9 +114,6 @@ describe("a band's count", () => {
   });
 
   it("renders NO number when the host declares it cannot state one", () => {
-    // `null` is the third state and the reason the field is nullable: a paged
-    // host whose totals do not cover this band must not fall back to the page's
-    // own length, which is exactly what an absent `count` would do.
     renderGrid({
       groups: [
         { count: null, items: [ALPHA, BETA], key: "active", label: "Active" },
@@ -170,6 +151,70 @@ describe("a band's count", () => {
   });
 });
 
+describe("nested group after-row placement", () => {
+  it("session AC-004 (ISS-13697 Daveth ruling) mounts a subgroup's own trailing row beneath its rows", () => {
+    renderGrid({
+      groups: [
+        {
+          items: [],
+          key: "owner-a",
+          label: "Owner A",
+          subgroups: [
+            { items: [ALPHA], key: "active", label: "Active" },
+            { items: [BETA], key: "done", label: "Done" },
+          ],
+        },
+      ],
+      renderAfterSubgroup: (subgroup) =>
+        subgroup.key === "active" ? (
+          <span aria-hidden="true">Loading next rows</span>
+        ) : null,
+    });
+
+    const active = document.querySelector<HTMLElement>(
+      '[data-grid-cell-id=\'["owner-a","active"]\']'
+    );
+    const done = document.querySelector<HTMLElement>(
+      '[data-grid-cell-id=\'["owner-a","done"]\']'
+    );
+    expect(active).toContainElement(screen.getByText("Loading next rows"));
+    expect(active?.lastElementChild).toHaveTextContent("Loading next rows");
+    expect(done).not.toHaveTextContent("Loading next rows");
+  });
+
+  it("session AC-004 (ISS-13697 Daveth ruling) mounts a subgroup's trailing node inside the compact card band", () => {
+    renderGrid({
+      cardRender: (row) => <div>{row.name}</div>,
+      groups: [
+        {
+          items: [],
+          key: "owner-a",
+          label: "Owner A",
+          subgroups: [
+            { items: [ALPHA], key: "active", label: "Active" },
+            { items: [BETA], key: "done", label: "Done" },
+          ],
+        },
+      ],
+      mode: GridTableV2Mode.Compact,
+      renderAfterSubgroup: (subgroup) =>
+        subgroup.key === "active" ? (
+          <span data-after-subgroup="">Loading next rows</span>
+        ) : null,
+    });
+
+    const active = document.querySelector<HTMLElement>(
+      '[data-grid-cell-id=\'["owner-a","active"]\']'
+    );
+    const loading = screen.getByText("Loading next rows");
+    expect(active).toContainElement(loading);
+    expect(Array.from(active?.querySelectorAll("*") ?? []).at(-1)).toBe(
+      loading
+    );
+    expect(document.querySelectorAll("[data-after-subgroup]")).toHaveLength(1);
+  });
+});
+
 describe("host-owned band collapse", () => {
   const GROUPS: GridTableV2Group<Row>[] = [
     { items: [ALPHA], key: "active", label: "Active" },
@@ -194,8 +239,6 @@ describe("host-owned band collapse", () => {
     fireEvent.click(bandHeader("Active"));
 
     expect(setCollapsed).toHaveBeenCalledWith("active", true);
-    // The host said open and never changed its answer, so the band is still
-    // open — the grid holds no second copy that could have closed it.
     expect(screen.getByText("Alpha")).toBeTruthy();
   });
 
@@ -218,8 +261,6 @@ describe("host-owned row expansion", () => {
   ];
 
   it("paints a row the host reports open, past the grid's own seed", () => {
-    // `defaultExpandedRowIds` is deliberately empty AND contradicted: the port
-    // wins, which is what lets a filter force an ancestor open after mount.
     renderGrid({
       defaultExpandedRowIds: [],
       getChildren: (row) => row.children,
@@ -244,7 +285,6 @@ describe("host-owned row expansion", () => {
 
     expect(setExpanded).toHaveBeenCalledWith("1", true);
     expect(onRowExpandedChange).toHaveBeenCalledWith(ALPHA_WITH_CHILD, true);
-    // Still closed: the host's answer did not change, and the grid kept none.
     expect(screen.queryByText("Alpha child")).toBeNull();
   });
 
@@ -307,8 +347,6 @@ describe("the lead header's own controls", () => {
 
     const checkbox = screen.getByRole("checkbox");
     expect(checkbox).toBeTruthy();
-    // Inside the identity `columnheader`, not a track beside it: a new track
-    // would shift every column and every body cell one place right.
     expect(checkbox.closest('[data-column-id="__leading__"]')).toBeTruthy();
     expect(screen.getAllByRole("columnheader")).toHaveLength(
       COLUMNS.length + 1
@@ -359,7 +397,6 @@ describe("the lead header's own controls", () => {
       { key: "slug", label: "ID" },
     ];
 
-    // Not the active key: the first press must ASK for ascending.
     const first = renderGrid({
       groups: GROUPS,
       leadingSortOptions: options,
@@ -374,7 +411,6 @@ describe("the lead header's own controls", () => {
     expect(onSort).toHaveBeenCalledWith("title", "asc");
     first.unmount();
 
-    // Active and ascending: the second press flips direction.
     const second = renderGrid({
       groups: GROUPS,
       leadingSortOptions: options,
@@ -390,8 +426,6 @@ describe("the lead header's own controls", () => {
     expect(onSort).toHaveBeenCalledWith("title", "desc");
     second.unmount();
 
-    // Active and descending: the third press clears. This is the ONLY route to
-    // clear-sort, which is why it is not a control of its own.
     renderGrid({
       groups: GROUPS,
       leadingSortOptions: options,

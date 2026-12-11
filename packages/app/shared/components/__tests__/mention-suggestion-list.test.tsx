@@ -1,11 +1,10 @@
 // @vitest-environment jsdom
 
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MentionUser } from "../../lib/mentions";
 import { MentionSuggestionList } from "../mention-suggestion-list";
 
-/** PLN-2189 T-2.8: the shared @-mention menu, as the body picker drives it. */
 const MEMBERS: MentionUser[] = ["a", "b", "c", "d", "e", "f"].map((id) => ({
   id,
   firstName: `Member ${id}`,
@@ -55,10 +54,15 @@ describe("MentionSuggestionList", () => {
     expect(lastScrolled()).toBe(option("Member a"));
   });
 
-  it("does not scroll the composer's plain button rows", () => {
-    renderList({});
+  it("hands the hovered row to the host and highlights only the active row", () => {
+    const onActiveIndexChange = vi.fn();
+    renderList({ activeIndex: 0, onActiveIndexChange });
 
-    expect(scrollIntoView).not.toHaveBeenCalled();
+    fireEvent.pointerMove(option("Member c"));
+
+    expect(onActiveIndexChange).toHaveBeenLastCalledWith(2);
+    expect(option("Member a")).toHaveClass("bg-accent");
+    expect(option("Member c")).not.toHaveClass("bg-accent");
   });
 
   it("keeps a caret menu's right edge on screen", () => {
@@ -92,8 +96,10 @@ type ListOverrides = Partial<Parameters<typeof MentionSuggestionList>[0]>;
 function listElement(overrides: ListOverrides) {
   return (
     <MentionSuggestionList
+      activeIndex={0}
       anchorRect={CARET}
       matchAnchorWidth={false}
+      onActiveIndexChange={() => undefined}
       onSelect={() => undefined}
       suggestions={MEMBERS}
       {...overrides}

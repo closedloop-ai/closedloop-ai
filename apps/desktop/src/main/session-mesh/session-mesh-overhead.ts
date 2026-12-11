@@ -9,7 +9,6 @@ type Measurement = {
   report?: { id: string; elapsedMs: number };
 };
 
-/** Observed background wall time, not CPU usage or model-turn latency. */
 export class SessionMeshOverhead {
   private readonly pending = new Map<string, Measurement>();
   private readonly now: () => number;
@@ -56,11 +55,6 @@ export class SessionMeshOverhead {
     }
   }
 
-  /**
-   * `flush`, with the guarantee its callers need: optional reporting must never
-   * suppress delivery of ready peer context, so an enqueue failure is logged and
-   * swallowed rather than propagated into the hook path.
-   */
   flushSafely(
     sourceKey: string,
     enqueue: (
@@ -84,8 +78,6 @@ export class SessionMeshOverhead {
       if (item.sourceKey !== sourceKey || this.now() - item.since < 60_000) {
         continue;
       }
-      // One bounded report per agent/minute. Preserve any overflow for a later
-      // window rather than clamp away measured work or exceed the API bound.
       const elapsedMs =
         item.report?.elapsedMs ?? Math.min(600_000, Math.floor(item.elapsedMs));
       if (elapsedMs > 0) {

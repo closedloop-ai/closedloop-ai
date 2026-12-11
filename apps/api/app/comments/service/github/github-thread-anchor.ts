@@ -17,13 +17,6 @@ export type GitHubThreadAnchor = {
   anchorState: CommentAnchorState;
 };
 
-/**
- * PLN-2122 decision 7: a review comment is anchored to its code position, an
- * issue comment or a review summary to the artifact. A review comment GitHub
- * no longer places on a line (`line` null, `original_line` set) is OUTDATED and
- * anchored at its original line. `null` when the position is not a valid code
- * anchor (the anchor validation every connector write still passes).
- */
 export function githubThreadAnchor(
   position: GitHubReviewThreadPosition | null,
   repositoryFullName: string | null
@@ -65,10 +58,6 @@ export function githubThreadAnchor(
   };
 }
 
-/**
- * Writes a thread's anchor when it differs from the stored one, and reports
- * whether it wrote. The comparison is semantic: Postgres `jsonb` reorders keys.
- */
 export async function writeGitHubThreadAnchor(
   tx: TransactionClient,
   threadId: string,
@@ -100,7 +89,6 @@ export async function writeGitHubThreadAnchor(
   return true;
 }
 
-/** Code and artifact anchors are flat, so sorted top-level keys are canonical. */
 function canonicalAnchor(anchor: CommentAnchor): string {
   return JSON.stringify(anchor, Object.keys(anchor).sort());
 }

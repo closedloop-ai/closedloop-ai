@@ -1,15 +1,3 @@
-/**
- * FEA-3704: route tests for the org-scoped, paginated source-occurrences read
- * (`GET /agent-components/source-occurrences`).
- *
- * Hard gate: cross-org isolation (the route passes the AUTH user's org, never a
- * client value), pagination (limit/offset forwarded; hasMore derived), auth
- * scope (withAnyAuth read), and validation (400 on a missing/invalid
- * definitionVersionId or a bad limit).
- *
- * Service-backed unit tests (Prisma mocked); DB-backed org-scoping is proven in
- * the definition-registry realdb integration test.
- */
 import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -52,7 +40,6 @@ vi.mock("../service", () => ({
 
 import { GET as occurrencesRoute } from "../source-occurrences/route";
 
-/** A syntactically valid UUID the query-schema `.uuid()` validator accepts. */
 const VALID_DEFINITION_VERSION_ID = "11111111-1111-4111-8111-111111111111";
 
 function makeRequest(query = "") {
@@ -117,8 +104,6 @@ describe("GET /agent-components/source-occurrences", () => {
       hasMore: false,
     });
 
-    // Even if an attacker tries to smuggle an organizationId query param, the
-    // route only ever forwards the authenticated org (the schema drops it).
     const response = await occurrencesRoute(
       makeRequest(
         `?definitionVersionId=${VALID_DEFINITION_VERSION_ID}&organizationId=org-1`

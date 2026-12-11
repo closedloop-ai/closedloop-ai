@@ -11,13 +11,6 @@ import {
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-/**
- * ISS-8718 — the grid-table name editor. What it composes from
- * `InlineScalarCell` is covered by that cell's own suites; these cases pin the
- * three rules that are this component's, plus the resting render that is the
- * reason it holds any state at all.
- */
-
 const LABEL = "Edit name for a row";
 const NAME = "session/mine-to-rename";
 
@@ -37,8 +30,6 @@ describe("InlineNameCell", () => {
       />
     );
 
-    // The link is the row's only route into the record, which is why the field
-    // is revealed rather than always-live.
     expect(screen.getByRole("link", { name: NAME })).toBeInTheDocument();
     expect(screen.queryByRole("textbox")).toBeNull();
 
@@ -68,8 +59,6 @@ describe("InlineNameCell", () => {
   });
 
   it("treats a blank draft as a cancel, never as an erasure", async () => {
-    // The rule that stops this being a mode on `InlineScalarCell`: clearing a
-    // SCALAR is how a user unsets it, and a name has no such reading.
     const onCommit = vi.fn();
     render(
       <InlineNameCell
@@ -91,10 +80,6 @@ describe("InlineNameCell", () => {
   });
 
   it("shows the committed name without the host echoing it back", async () => {
-    // A host fed its rows as props has nothing for an optimistic cache patch to
-    // flow through. A resting render keyed only on `value` shows the OLD name
-    // after a successful rename — the shape that made ISS-8718's
-    // `CommittedRename` story unprovable.
     render(
       <InlineNameCell
         label={LABEL}
@@ -503,9 +488,6 @@ describe("InlineNameCell", () => {
   });
 
   it("collapses on a blur that commits nothing, which onCommit cannot report", async () => {
-    // The cell early-returns for an unchanged draft without calling `onCommit`,
-    // so the editor would stay open forever on a focus-through if closing were
-    // keyed on the commit.
     const onCommit = vi.fn();
     render(
       <InlineNameCell
@@ -526,8 +508,6 @@ describe("InlineNameCell", () => {
   });
 
   it("declares the edit control as the cell's grid entry target", () => {
-    // A lead cell holds the row link AND this control; without the marker a grid
-    // entry key lands on whichever comes first in the DOM, which is the link.
     render(
       <InlineNameCell
         label={LABEL}
@@ -573,18 +553,6 @@ describe("InlineNameCell", () => {
   });
 });
 
-/**
- * ISS-11865 (#8312) landed row range-drag selection that suppresses text
- * selection FROM THE PRESS: an unmodified pointer press inside a grid row
- * `preventDefault()`s, clears any painted selection, and moves focus to the
- * pressed cell. This cell's pencil mounts a field that focuses and SELECTS its
- * value, so the two could fight — these cases execute the interaction rather
- * than relying on the press guard's wording.
- *
- * The guard is `INTERACTIVE_CELL_CONTENT_SELECTOR`, which lists `button` and
- * `input`, so a press on the pencil or inside the open field returns before any
- * suppression runs. That is what the assertions below pin.
- */
 describe("InlineNameCell inside a range-drag grid", () => {
   const rowSelections: string[][] = [];
 
@@ -618,8 +586,6 @@ describe("InlineNameCell inside a range-drag grid", () => {
     render(<GridHost />);
 
     const control = screen.getByRole("button", { name: LABEL });
-    // A real press, not just a click: the suppression #8312 added runs on
-    // `pointerdown`, so a click-only test would never reach it.
     fireEvent.pointerDown(control, { button: 0, pointerType: "mouse" });
     fireEvent.click(control);
 
@@ -629,7 +595,6 @@ describe("InlineNameCell inside a range-drag grid", () => {
     expect(field).toHaveFocus();
     expect(field.selectionStart).toBe(0);
     expect(field.selectionEnd).toBe(NAME.length);
-    // The press belongs to the editor, not to the row.
     expect(rowSelections).toEqual([]);
   });
 
@@ -642,8 +607,6 @@ describe("InlineNameCell inside a range-drag grid", () => {
       name: LABEL,
     });
 
-    // `focusCellFromRowClick` would move focus to the gridcell and the editor
-    // would lose it mid-edit; the press guard is what stops that.
     fireEvent.pointerDown(field, { button: 0, pointerType: "mouse" });
 
     expect(field).toHaveFocus();
@@ -695,7 +658,6 @@ function NameCellInGridRow({
 
 const OTHER_CELL_TEXT = "Other value";
 
-/** A write the test refuses on cue, after it has moved focus. */
 function deferredRefusal() {
   let reject: ((reason: Error) => void) | undefined;
   const pending = new Promise<unknown>((_resolve, rejectWrite) => {

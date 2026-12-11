@@ -46,8 +46,6 @@ describe("LiveblocksCommentMark", () => {
   });
 
   it("reads an empty data-orphan as not orphan", () => {
-    // Pins current behavior; looks odd because the attribute is present but
-    // `!!""` is false, so `data-orphan=""` parses as a live anchor.
     const doc = parseHtml(
       '<p><span data-lb-thread-id="t1" data-orphan="">a</span></p>'
     );

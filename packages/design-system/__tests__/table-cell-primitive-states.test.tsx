@@ -309,9 +309,6 @@ describe("table cell list and semantic state reuse", () => {
     renderCell(
       <TableReferenceListCell
         references={[
-          // `TableReference` forbids both arms, so this literal is reachable
-          // only from an untyped caller — the directive is the type-level half
-          // of the contract and the render below is the runtime half.
           // @ts-expect-error - href and onSelect are mutually exclusive
           {
             href: "/artifacts/DOC-1",
@@ -348,30 +345,11 @@ describe("table cell list and semantic state reuse", () => {
       throw new Error("Expected a picture-only reference chip.");
     }
 
-    // The mono treatment marks the identifier variant, which is the branch
-    // WITHOUT an avatar. A picture-only chip renders the avatar pill, so a
-    // mono label here would sit beside a proportional one in the same column.
-    expect(pictureOnly).toHaveClass("rounded-full");
     expect(pictureOnly.querySelector(".font-mono")).toBeNull();
   });
 
-  // A real bug (caught reviewing the Storybook Playground control, not by an
-  // existing test): Radix's `Avatar.Root` caches `imageLoadingStatus` in
-  // context, and `AvatarImage` only reports a status change while mounted.
-  // Conditionally UNMOUNTING `AvatarImage` once `avatarUrl` disappears (the
-  // previous code here) left the Root believing "loaded" forever, so
-  // `AvatarFallback` — which renders only while status !== "loaded" — never
-  // came back. The chip went completely empty instead of falling back to
-  // initials. `AvatarImage` must stay mounted with a possibly-undefined `src`
-  // so its own effect can report the fresh "error" status that un-hides the
-  // fallback.
   it("falls back to initials when a loaded avatar disappears on rerender", () => {
     const previousImage = globalThis.Image;
-    // jsdom's real Image never reports `complete`/`naturalWidth` (it does no
-    // actual decoding), which is exactly why this bug survived — nothing here
-    // ever reached the "loaded" state to regress FROM. This stub simulates a
-    // picture that decodes instantly, the same as a small inline data URI does
-    // in a real browser.
     class InstantlyDecodedImage {
       complete = true;
       naturalWidth = 1;
@@ -400,7 +378,6 @@ describe("table cell list and semantic state reuse", () => {
         <TableReferenceListCell references={[reference]} />
       );
 
-      // The picture "loaded": the fallback initials stay hidden.
       expect(screen.queryByText("AE")).not.toBeInTheDocument();
 
       rerender(

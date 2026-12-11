@@ -1,8 +1,3 @@
-/**
- * ISS-8734: the `offset` ceiling. The assertion is the Zod issue PATH, not
- * `success === false` — a schema that rejected for any other reason would
- * satisfy the weaker shape (ISS-7545).
- */
 import { AGENT_COMPONENT_LIST_MAX_OFFSET } from "@repo/api/src/types/agent-component";
 import { describe, expect, it } from "vitest";
 import {

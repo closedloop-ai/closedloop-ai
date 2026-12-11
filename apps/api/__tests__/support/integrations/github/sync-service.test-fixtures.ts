@@ -37,17 +37,12 @@ export function createMockDb(): {
     repositoryDefaultObservationReceipt: {
       createMany: vi.fn(),
     },
-    // PLN-1742: the Clerk lane reads the caller's Clerk id off the user row.
     user: {
       findUnique: vi.fn().mockResolvedValue({ clerkId: "c_1" }),
     },
   };
 }
 
-/**
- * One owned PR row in the shape the branch-canonical arbitration reads. Live,
- * fact-carrying and provider-authoritative unless a case says otherwise.
- */
 export function makePullRequestDetailRow(
   overrides: Partial<{
     id: string;
@@ -74,9 +69,6 @@ export function makePullRequestDetailRow(
     repositoryFullName: "closedloop-ai/closedloop-ai",
     repository: {
       fullName: "closedloop-ai/closedloop-ai",
-      // ISS-8901: the provider identity ownership probes first. Equal to the
-      // branch's by default, so a case that means to model a FOREIGN repository
-      // has to say so — the surrogate `repositoryId` no longer decides.
       githubRepoId: "gh-repo-1",
       removedAt: new Date("2026-07-06T08:30:00.000Z"),
     },
@@ -165,8 +157,6 @@ export function makeUserConnection(
     tokenExpiresAt: overrides.tokenExpiresAt ?? null,
     scopes: overrides.scopes ?? ["repo"],
     rateLimitTier: null,
-    // PLN-1742 M2: this lane shares the resolver's connection read, which
-    // samples `lastUsedAt` — so the row it selects carries it.
     lastUsedAt: null,
   };
 }

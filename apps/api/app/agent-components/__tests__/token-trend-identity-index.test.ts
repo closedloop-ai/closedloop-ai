@@ -1,13 +1,3 @@
-/**
- * ISS-6756 — the org-scoped token-trend identity read must be expressible as an
- * INDEXED equality, and it must survive being combined with a content scope.
- *
- * Its own file rather than an addition to `token-trend.test.ts`: that suite is
- * on the `noExcessiveLinesPerFile` grandfather list, which is shrink-only.
- * Scoping this file to the identity PREDICATE — not to the trend's arithmetic —
- * also keeps it readable as one idea.
- */
-
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -22,7 +12,6 @@ import { analyticsService } from "../analytics-service";
 
 const ORG = "org-trend-1111";
 describe("ISS-6756: indexable identity predicate on the token-trend read", () => {
-  /** A 64-hex fingerprint routes the slug down the content-hash path. */
   const FINGERPRINT = "a".repeat(64);
 
   beforeEach(() => {
@@ -35,14 +24,10 @@ describe("ISS-6756: indexable identity predicate on the token-trend read", () =>
       callback({
         agentComponentSessionUsage: { findMany },
         agentComponentVersion: {
-          findMany: vi
-            .fn()
-            // The exact `definitionHash` route resolves; the coarse fallback is
-            // never reached.
-            .mockResolvedValue([
-              { componentKey: "Reviewer", contentHash: "hash-a" },
-              { componentKey: "reviewer-alias", contentHash: "hash-b" },
-            ]),
+          findMany: vi.fn().mockResolvedValue([
+            { componentKey: "Reviewer", contentHash: "hash-a" },
+            { componentKey: "reviewer-alias", contentHash: "hash-b" },
+          ]),
         },
       })
     );
@@ -59,9 +44,6 @@ describe("ISS-6756: indexable identity predicate on the token-trend read", () =>
 
     const where = findMany.mock.calls[0][0].where as Record<string, unknown>;
     expect(where.componentKeyNormalized).toEqual({ in: ["deploy"] });
-    // The mutation this test exists to catch: reinstating `mode: "insensitive"`
-    // would still return the right rows, so only the absence of the raw-key
-    // predicate distinguishes the indexable spelling from the scanning one.
     expect(where).not.toHaveProperty("componentKey");
     expect(JSON.stringify(where)).not.toContain("insensitive");
   });
@@ -72,13 +54,9 @@ describe("ISS-6756: indexable identity predicate on the token-trend read", () =>
     await analyticsService.fetchTokenTrend(ORG, `skill::${FINGERPRINT}`, {});
 
     const where = findMany.mock.calls[0][0].where as Record<string, unknown>;
-    // Every name the content is installed under, folded and de-duplicated —
-    // pre-fix this key was absent entirely on a content-hash route.
     expect(where.componentKeyNormalized).toEqual({
       in: ["reviewer", "reviewer-alias"],
     });
-    // …and the content scope is still applied, nested under `AND` so it cannot
-    // collide with any sibling `OR`.
     expect(where.AND).toEqual([
       {
         OR: [
@@ -91,10 +69,6 @@ describe("ISS-6756: indexable identity predicate on the token-trend read", () =>
   });
 
   it("keeps the content scope when a cursor is applied to the same read", async () => {
-    // ISS-9851. Both predicates own an `OR`, so both have to live in ONE `AND`
-    // array. Added as a second conditional `{ AND: [...] }` spread, the cursor
-    // would REPLACE the content scope — and every page after the first of a
-    // content-hash component would silently read every version's usage.
     const { findMany } = installHashRouteDb();
 
     await analyticsService.fetchTokenTrend(ORG, `skill::${FINGERPRINT}`, {
@@ -131,11 +105,6 @@ describe("ISS-6756: indexable identity predicate on the token-trend read", () =>
   });
 
   it("asks for no rows at all when the slug carries no name", async () => {
-    // `decodeComponentSlug("subagent::")` yields an EMPTY key and the route does
-    // not reject it. `IN ('')` would match every row still carrying the column's
-    // `ADD COLUMN … DEFAULT ''` value — a fabricated trend assembled from other
-    // components — where the `ILIKE ''` this replaces returned nothing. Failing
-    // closed is the safe direction for a predicate whose job is to narrow.
     const findMany = vi.fn().mockResolvedValue([]);
     mocks.withDb.mockImplementation((callback: (db: unknown) => unknown) =>
       callback({ agentComponentSessionUsage: { findMany } })
@@ -148,10 +117,6 @@ describe("ISS-6756: indexable identity predicate on the token-trend read", () =>
   });
 
   it("drops an alias that folds to nothing rather than emitting it", async () => {
-    // `resolveContentHashIdentity` builds `keys` with
-    // `(componentKey ?? "").toLowerCase().trim()`, so a version row carrying no
-    // key at all contributes `""` to an otherwise-populated alias set. One `""`
-    // inside the `IN` widens the whole predicate to every default-valued row.
     const findMany = vi.fn().mockResolvedValue([]);
     mocks.withDb.mockImplementation((callback: (db: unknown) => unknown) =>
       callback({
@@ -172,10 +137,6 @@ describe("ISS-6756: indexable identity predicate on the token-trend read", () =>
   });
 
   it("leaves the rolled-up general-purpose arm on its raw-key OR", async () => {
-    // That arm is a PREFIX probe for the instance-unique `Claude subagent <hex>`
-    // spelling, not an identity equality; no btree serves a prefix LIKE here
-    // either way, and folding it would silently widen the exact
-    // `general-purpose` arm from case-sensitive to case-insensitive.
     const findMany = vi.fn().mockResolvedValue([]);
     mocks.withDb.mockImplementation((callback: (db: unknown) => unknown) =>
       callback({ agentComponentSessionUsage: { findMany } })

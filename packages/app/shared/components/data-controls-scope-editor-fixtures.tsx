@@ -16,7 +16,6 @@ import type {
 } from "./directory-scope-list";
 import { POLICY_STATUS, type PolicyStatus } from "./policy-status-indicator";
 
-/** How the fixture's pretend write settles. `hold` never settles. */
 export const FIXTURE_SAVE_OUTCOME = {
   SUCCEED: "succeed",
   FAIL: "fail",
@@ -26,22 +25,9 @@ export const FIXTURE_SAVE_OUTCOME = {
 export type FixtureSaveOutcome =
   (typeof FIXTURE_SAVE_OUTCOME)[keyof typeof FIXTURE_SAVE_OUTCOME];
 
-/**
- * A stand-in host for tests and stories, shared so the two exercise the same
- * fixture (the ISS-12528 pattern, PR #8870 review). Not a production host: it
- * pretends to write, and shows the status a real host would map from
- * `useLocalSyncPolicy` (see `PolicyStatusIndicator`): pending inside the save
- * handler, then active with the new policy, or failed with a retry that
- * writes the same stashed draft again. A discard drops the stashed draft and
- * the failed state with it, so retry can never write a discarded policy.
- *
- * The props are flattened so a story's controls panel can drive them.
- */
 export type DataControlsScopeEditorFixtureHostProps = {
   initialSaved: DataControlsPolicy;
-  /** A starting draft, to open a story already holding unsaved changes. */
   initialDraft?: DataControlsPolicy;
-  /** Start with the status unavailable: no policy to show. */
   unavailable?: boolean;
   saveOutcome: FixtureSaveOutcome;
   saveDelayMs: number;
@@ -53,7 +39,6 @@ export type DataControlsScopeEditorFixtureHostProps = {
   scopeCopy: DirectoryScopeListCopy;
   statusLabels: Record<PolicyStatus, string>;
   retryLabel: string;
-  /** The fixture's own pretend navigation, standing in for a host's. */
   leaveLabel: string;
   onSave: (draft: DataControlsPolicy) => void;
   onDiscard?: () => void;
@@ -119,8 +104,6 @@ export function DataControlsScopeEditorFixtureHost({
         leaveRequest={leaveRequest}
         onDiscard={() => {
           onDiscard?.();
-          // The saved policy is still the one in force; the failed write,
-          // and its retry, went with the discarded draft.
           stashed.current = null;
           setStatus((current) =>
             current === POLICY_STATUS.FAILED ? POLICY_STATUS.ACTIVE : current

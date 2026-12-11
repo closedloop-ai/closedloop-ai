@@ -2,8 +2,6 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  // ISS-11315: assigned in `beforeEach` from `makeReverificationMock()` so each
-  // case gets its own recorder; the hoisted object is only the mock SLOT.
   useReverification: ((fetcher: unknown) => fetcher) as unknown as <
     Args extends unknown[],
     Result,
@@ -20,10 +18,6 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@repo/auth/client", () => ({
-  // Delegates rather than reading the property once: the factory runs at module
-  // init, so a `beforeEach` that rebinds `mocks.useReverification` would never
-  // be seen by a direct reference and every case would silently share the
-  // slot's initial value (ISS-11315).
   useReverification: <Args extends unknown[], Result>(
     fetcher: (...args: Args) => Result
   ) => mocks.useReverification(fetcher),
@@ -80,10 +74,6 @@ import {
   RETURN_TO,
 } from "./clerk-github-link-harness";
 
-/**
- * Deliberate literals: the ISS-8156 pin has to fail when the CONSTANT changes,
- * so it cannot be written in terms of `GITHUB_CLERK_OAUTH_SCOPES`.
- */
 const GITHUB_REPO_SCOPE_LITERAL = "repo";
 const RETIRED_ORG_READ_SCOPE = "read:org";
 
@@ -216,8 +206,6 @@ describe("ClerkGitHubLinkClient", () => {
     const signInLink = await screen.findByRole("link", {
       name: CONTINUE_TO_SIGN_IN,
     });
-    // Signing in must land back on the linking flow with returnTo preserved —
-    // landing on the destination would leave GitHub silently unconnected.
     expect(signInLink).toHaveAttribute(
       "href",
       `/sign-in?redirect_url=${encodeURIComponent(RESUME_PATH)}`
@@ -226,8 +214,6 @@ describe("ClerkGitHubLinkClient", () => {
   });
 
   it("times out a flow that never starts onto the failure panel", async () => {
-    // Clerk never loads — the exact stall AUTH_TRANSITION_TIMEOUT_MS exists
-    // for on the sibling routes.
     mocks.useUser.mockReturnValue({ isLoaded: false, user: null });
 
     renderClient();
@@ -240,20 +226,13 @@ describe("ClerkGitHubLinkClient", () => {
     expect(locationMock.replace).not.toHaveBeenCalled();
   });
 
-  // ISS-10411: the mount ceiling used to flip a LIVE request onto the failure
-  // panel, so a first-ever link taking longer than 10s was reported as
-  // "Something interrupted the GitHub connection" — and then navigated the user
-  // away on the success it had just denied. The request's own settlement
-  // decides now; the ceiling may only escalate the message.
   it("never fails a slow link that ultimately succeeds", async () => {
     signedIn({
       externalAccounts: [
         { provider: "github", verification: { status: "verified" } },
       ],
     });
-    let settleLink: (response: { linked: boolean }) => void = () => {
-      // Replaced synchronously by the promise executor below.
-    };
+    let settleLink: (response: { linked: boolean }) => void = () => {};
     mocks.post.mockImplementation(
       () =>
         new Promise<{ linked: boolean }>((resolve) => {
@@ -263,7 +242,6 @@ describe("ClerkGitHubLinkClient", () => {
     mocks.invalidateQueries.mockResolvedValue(undefined);
 
     renderClient();
-    // Past the pre-flight ceiling with the POST still outstanding.
     await vi.advanceTimersByTimeAsync(11_000);
 
     expect(
@@ -290,16 +268,10 @@ describe("ClerkGitHubLinkClient", () => {
     ).not.toBeInTheDocument();
   });
 
-  // ISS-10411: the ceiling above deliberately stops short of failing a live
-  // request — but `createExternalAccount` is a Clerk SDK call the shared API
-  // client's deadline never covers, so without a bound of its own the
-  // first-ever link holds the spinner forever with no way out.
   it("ends an in-flight phase no request deadline covers, with a way out", async () => {
-    const createExternalAccount = vi.fn().mockReturnValue(
-      new Promise(() => {
-        // A hung Clerk call: never settles.
-      })
-    );
+    const createExternalAccount = vi
+      .fn()
+      .mockReturnValue(new Promise(() => {}));
     signedIn({ createExternalAccount });
 
     renderClient();
@@ -312,10 +284,6 @@ describe("ClerkGitHubLinkClient", () => {
       screen.queryByRole("button", { name: TRY_AGAIN })
     ).not.toBeInTheDocument();
 
-    // One second short of the deadline, which is anchored on ENTERING the
-    // in-flight phase. Stepping right past it in a single advance would pass
-    // either way, because a timer wrongly restarted at the InFlight → Stalled
-    // escalation fires only 10s later and one long advance crosses both.
     await vi.advanceTimersByTimeAsync(DEFAULT_API_TIMEOUT_MS - 11_000 - 1000);
 
     expect(
@@ -325,34 +293,25 @@ describe("ClerkGitHubLinkClient", () => {
       screen.queryByRole("button", { name: TRY_AGAIN })
     ).not.toBeInTheDocument();
 
-    // Crossing the anchored deadline. A restarted one would still have 9s to
-    // run, leaving the spinner up and every assertion below it red.
     await vi.advanceTimersByTimeAsync(2000);
 
     expect(
       await screen.findByText(REQUEST_UNANSWERED_DESCRIPTION[PendingLeg.GitHub])
     ).toBeInTheDocument();
     (await screen.findByRole("button", { name: TRY_AGAIN })).click();
-    // The retry keeps the return target the desktop handed over.
     expect(locationMock.assign).toHaveBeenCalledWith(
       "/connect/github/link?returnTo=%2Facme%2Fbranches"
     );
     expect(mocks.post).not.toHaveBeenCalled();
   });
 
-  // ISS-10411: the in-flight ceiling above sets the terminal state and cancels
-  // nothing, so the POST it gave up on can still resolve. Before this guard the
-  // late success navigated the user to `returnTo` off a panel that had just
-  // told them the connection failed.
   it("does not navigate on a link that succeeds after the in-flight ceiling", async () => {
     signedIn({
       externalAccounts: [
         { provider: "github", verification: { status: "verified" } },
       ],
     });
-    let settleLink: (response: { linked: boolean }) => void = () => {
-      // Replaced synchronously by the promise executor below.
-    };
+    let settleLink: (response: { linked: boolean }) => void = () => {};
     mocks.post.mockImplementation(
       () =>
         new Promise<{ linked: boolean }>((resolve) => {
@@ -369,9 +328,6 @@ describe("ClerkGitHubLinkClient", () => {
       )
     ).toBeInTheDocument();
 
-    // Inside `act` so the continuation and any render it schedules are drained
-    // before the assertions: an unflushed update would leave the panel looking
-    // untouched whether or not the guard is there.
     await act(async () => {
       settleLink({ linked: true });
       await vi.advanceTimersByTimeAsync(0);
@@ -383,17 +339,13 @@ describe("ClerkGitHubLinkClient", () => {
     expect(locationMock.assign).not.toHaveBeenCalled();
   });
 
-  // The other half of the same race: the superseded request rejecting must not
-  // rewrite the sentence the user is already reading with a different reason.
   it("keeps the terminal copy when a retired link request then fails", async () => {
     signedIn({
       externalAccounts: [
         { provider: "github", verification: { status: "verified" } },
       ],
     });
-    let rejectLink: (error: Error) => void = () => {
-      // Replaced synchronously by the promise executor below.
-    };
+    let rejectLink: (error: Error) => void = () => {};
     mocks.post.mockImplementation(
       () =>
         new Promise<{ linked: boolean }>((_resolve, reject) => {
@@ -420,32 +372,19 @@ describe("ClerkGitHubLinkClient", () => {
     expect(
       screen.queryByText(GENERIC_FAILURE_DESCRIPTION)
     ).not.toBeInTheDocument();
-    // ISS-11244: a retired attempt must not REPORT either. The report is a
-    // post-await side effect and owes the ceiling the same deference as the copy
-    // — and because emission is bounded per org per window, a retired attempt's
-    // report would burn the slot the live retry's report needs, so the failure
-    // the user actually retried would be the one that went unrecorded.
     expect(
       mocks.post.mock.calls.filter(([path]) => path === CLIENT_FAILURE_PATH)
     ).toHaveLength(0);
-    // Non-vacuous: the link leg DID post on this same spy, so the assertion
-    // above is about the retired REPORT and not about a spy that never ran.
     expect(mocks.post).toHaveBeenCalledWith(LINK_REQUEST_PATH, {});
   });
 
-  // The same race across a navigation: leaving the route cancels the in-flight
-  // request no more than the ceiling does, so a link that settles after the
-  // mount is gone must not pull the user back to `returnTo` from wherever they
-  // went.
   it("does not navigate on a link that succeeds after the user leaves", async () => {
     signedIn({
       externalAccounts: [
         { provider: "github", verification: { status: "verified" } },
       ],
     });
-    let settleLink: (response: { linked: boolean }) => void = () => {
-      // Replaced synchronously by the promise executor below.
-    };
+    let settleLink: (response: { linked: boolean }) => void = () => {};
     mocks.post.mockImplementation(
       () =>
         new Promise<{ linked: boolean }>((resolve) => {
@@ -456,7 +395,6 @@ describe("ClerkGitHubLinkClient", () => {
 
     const { unmount } = renderClient();
     await vi.advanceTimersByTimeAsync(PAST_REVEAL_MS);
-    // The request is genuinely outstanding at the moment the mount goes away.
     expect(mocks.post).toHaveBeenCalledTimes(1);
 
     unmount();
@@ -469,8 +407,6 @@ describe("ClerkGitHubLinkClient", () => {
     expect(locationMock.assign).not.toHaveBeenCalled();
   });
 
-  // The pre-flight stall and a GitHub refusal are different facts. Before
-  // ISS-10411 both rendered the same generic sentence.
   it("names the pre-flight stall instead of blaming GitHub", async () => {
     mocks.useUser.mockReturnValue({ isLoaded: false, user: null });
 
@@ -483,16 +419,11 @@ describe("ClerkGitHubLinkClient", () => {
     expect(
       screen.queryByText(GENERIC_FAILURE_DESCRIPTION)
     ).not.toBeInTheDocument();
-    // This ceiling is reached before `isLoaded`, so the panel must not claim
-    // the Closedloop session held — that is the one fact it does not have.
     expect(
       screen.queryByText(SIGN_IN_INTACT_SENTENCE, { exact: false })
     ).not.toBeInTheDocument();
   });
 
-  // The ceiling terminates a flow that never started, and a late `isLoaded`
-  // flip must not reopen it: the panel would swap back to a spinner under a
-  // user who had already been handed a way out.
   it("keeps the pre-flight failure when Clerk loads after the ceiling", async () => {
     mocks.useUser.mockReturnValue({ isLoaded: false, user: null });
     const createExternalAccount = vi.fn();
@@ -512,16 +443,6 @@ describe("ClerkGitHubLinkClient", () => {
     expect(mocks.post).not.toHaveBeenCalled();
   });
 
-  // The outer catch covers every throw in the chain — a Clerk validation error
-  // as much as a refused POST — so it may not claim we stopped waiting. That
-  // sentence belongs to the in-flight deadline alone.
-  //
-  // ISS-11244 CHANGED THE EXPECTATION HERE, deliberately: a throw is no longer
-  // reported as an unrecognised response shape. It is attributed to the leg that
-  // was running, which for a refused link POST is the sync leg. The original
-  // invariant is unchanged and still asserted — the sentence must not claim a
-  // timeout. A plain `Error` carries no Clerk code, so the failure is still
-  // REPORTED (that is the point of the ticket) but with no code to carry.
   it("attributes a thrown link request to the sync leg, not to residue", async () => {
     signedIn({
       externalAccounts: [
@@ -548,18 +469,11 @@ describe("ClerkGitHubLinkClient", () => {
 
     (await screen.findByRole("button", { name: TRY_AGAIN })).click();
 
-    // ISS-10411's third bullet: the retry keeps the return target the desktop
-    // handed over, from this newly reachable failure state too.
     expect(locationMock.assign).toHaveBeenCalledWith(
       "/connect/github/link?returnTo=%2Facme%2Fbranches"
     );
   });
 
-  // ISS-10411: "Retry must retain the initiating desktop return target and not
-  // duplicate or lose the connection attempt." The failure path used to reopen
-  // the start guard, and the start effect re-runs on every render because
-  // `useApiClient()` hands it a fresh object — so one refusal re-issued the
-  // link POST behind a failure screen the user had not acted on.
   it("does not re-issue the link request behind the failure panel", async () => {
     stubLocation(`${PAGE_URL}&relink=1`);
     signedIn({
@@ -585,9 +499,6 @@ describe("ClerkGitHubLinkClient", () => {
     expect(mocks.post).toHaveBeenCalledTimes(1);
   });
 
-  // ISS-10411: "If device login succeeds but GitHub authorization actually
-  // fails, clearly distinguish those outcomes." The user has just completed a
-  // device authorization, so the panel must say that half held.
   it("states the Closedloop sign-in survived when GitHub refuses", async () => {
     stubLocation(`${PAGE_URL}&relink=1`);
     signedIn({
@@ -655,13 +566,6 @@ describe("ClerkGitHubLinkClient", () => {
     );
   });
 
-  /**
-   * ISS-10459: the server cannot otherwise tell a terminal
-   * `insufficient_scope` from the benign one this page answers by re-linking,
-   * so it emits no failure record without this marker. The unmarked POST
-   * above is its negative control — dropping the marker here leaves that one
-   * green.
-   */
   it("marks the post-consent link request as a re-link attempt", async () => {
     stubLocation(`${PAGE_URL}&${GITHUB_CLERK_RELINK_ATTEMPTED_PARAM}=1`);
     signedIn({
@@ -703,9 +607,6 @@ describe("ClerkGitHubLinkClient", () => {
     expect(destroy).toHaveBeenCalled();
   });
 
-  // PLN-1742 M5: a verified narrow-scope account is no longer a dead end —
-  // it re-links in place through GitHub's consent screen, so the denial
-  // panel is reserved for a consent that ALREADY happened and still failed.
   it("re-links a verified narrow-scope account through GitHub consent", async () => {
     const verificationUrl = new URL(
       "https://clerk.example.test/v1/reauthorize"
@@ -738,11 +639,6 @@ describe("ClerkGitHubLinkClient", () => {
     });
   });
 
-  // ISS-8156: `read:org` was requested but nothing consumed it — the one
-  // org-scoped read on a user token (`orgs.getMembershipForAuthenticatedUser`,
-  // the installation-claim ownership proof) accepts `repo`, which is already
-  // the enforced floor. Asserted on the scopes the page actually HANDS Clerk,
-  // not on the constant, so re-adding it anywhere upstream fails here.
   it("asks GitHub for repository access without read:org when re-linking", async () => {
     const reauthorize = vi.fn().mockResolvedValue({
       verification: {
@@ -776,11 +672,6 @@ describe("ClerkGitHubLinkClient", () => {
     expect(requestedScopes).not.toContain(RETIRED_ORG_READ_SCOPE);
   });
 
-  // whitlockk cid 3865731045 / codex cid 3865693817: the re-link pin above left the
-  // FIRST-time link unasserted, and that path handed Clerk no scopes at all —
-  // so what a new user was asked for came solely from the dashboard config.
-  // This is the in-repo half: the fresh link now names the same set. The
-  // dashboard half is an operator action `additionalScopes` cannot perform.
   it("asks GitHub for repository access without read:org on a first-time link", async () => {
     const createExternalAccount = vi.fn().mockResolvedValue({
       verification: {
@@ -798,8 +689,6 @@ describe("ClerkGitHubLinkClient", () => {
     });
     const requestedScopes: string[] | undefined =
       createExternalAccount.mock.calls[0][0].additionalScopes;
-    // Named explicitly: handing Clerk NO scopes is the exact regression here,
-    // and it must read as that rather than as a `toContain(undefined)` type error.
     expect(Array.isArray(requestedScopes)).toBe(true);
     expect(requestedScopes).toContain(GITHUB_REPO_SCOPE_LITERAL);
     expect(requestedScopes).not.toContain(RETIRED_ORG_READ_SCOPE);
@@ -830,8 +719,6 @@ describe("ClerkGitHubLinkClient", () => {
     expect(locationMock.assign).not.toHaveBeenCalled();
   });
 
-  // PLN-1742 M5: the install callback hands over an installed-but-unclaimed
-  // installation rather than dead-ending on "Failed to connect".
   it("finishes the install callback's pending claim once linking succeeds", async () => {
     signedIn({
       externalAccounts: [
@@ -893,8 +780,6 @@ describe("ClerkGitHubLinkClient", () => {
   });
 
   it("offers a retry that can actually reach GitHub consent again", async () => {
-    // A plain reload would keep `relink=1`, which is precisely what blocks a
-    // second consent — so "Try again" would provably change nothing.
     stubLocation(`${PAGE_URL}&relink=1`);
     signedIn({
       externalAccounts: [

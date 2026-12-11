@@ -7,8 +7,9 @@ import {
   type OidcFixture,
 } from "@repo/http-service/test-support/oidc-fixture";
 import {
+  CommentAnchorPlaceMode,
+  CommentAnchorPlacementState,
   DocSyncDocumentCommand,
-  DocSyncInternalErrorCode,
   docSyncDocumentPath,
 } from "@repo/realtime-contract/doc-sync-internal";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -21,7 +22,7 @@ import {
 import { loadDocumentState } from "../storage/document-state";
 import { pgDocumentStorage } from "../storage/document-storage";
 import { MIGRATIONS_DIR, runMigrations } from "../storage/migrate";
-import { DOCUMENT_NAME, PUBLIC_KEYS } from "./auth/test-tokens";
+import { DOCUMENT_NAME, PUBLIC_KEYS } from "../test-support/test-tokens";
 import { integrationPg } from "./integration/integration-env";
 import {
   createTestSchema,
@@ -41,7 +42,6 @@ beforeAll(async () => {
   fixture = await createOidcFixture();
 });
 
-/** Token auth has its own suite; this one admits every provider. */
 async function startServer(): Promise<number> {
   if (!schema) {
     throw new Error("no schema");
@@ -80,7 +80,6 @@ async function connectSynced(port: number): Promise<HocuspocusProvider> {
   return provider;
 }
 
-/** The thread ids of every comment mark in `doc`'s document fragment. */
 function markedThreadIds(doc: Doc): string[] {
   const threadIds: string[] = [];
   for (const block of doc.getXmlFragment(DOCUMENT_FRAGMENT_FIELD).toArray()) {
@@ -113,25 +112,41 @@ function storedDoc(state: Uint8Array | null): Doc {
   return doc;
 }
 
-async function anchor(
+async function post(
   port: number,
-  threadId: string,
-  anchorText: string
+  command: DocSyncDocumentCommand,
+  body: unknown
 ): Promise<Response> {
   return fetch(
-    `http://127.0.0.1:${port}${docSyncDocumentPath(DOCUMENT_NAME, DocSyncDocumentCommand.CommentAnchors)}`,
+    `http://127.0.0.1:${port}${docSyncDocumentPath(DOCUMENT_NAME, command)}`,
     {
       method: "POST",
       headers: {
         authorization: `Bearer ${await fixture.mint()}`,
         "content-type": "application/json",
       },
-      body: JSON.stringify({ threadId, anchorText }),
+      body: JSON.stringify(body),
     }
   );
 }
 
-describe.skipIf(!integrationPg)("the comment-anchor command", () => {
+function storedThreadIds(): Promise<string[]> {
+  const pool = schema?.connect();
+  if (!pool) {
+    throw new Error("no schema");
+  }
+  return loadDocumentState(pool, DOCUMENT_NAME).then((state) =>
+    markedThreadIds(storedDoc(state))
+  );
+}
+
+const quoteOf = (exact: string, prefix = "", suffix = "") => ({
+  exact,
+  prefix,
+  suffix,
+});
+
+describe.skipIf(!integrationPg)("the comment-anchor commands", () => {
   beforeEach(async () => {
     if (!integrationPg) {
       return;
@@ -151,7 +166,7 @@ describe.skipIf(!integrationPg)("the comment-anchor command", () => {
     schema = undefined;
   });
 
-  it("marks unique text for every connected editor and in the stored row", async () => {
+  it("places a mark every connected editor receives and the stored row carries, then removes it from both", async () => {
     const port = await startServer();
     const author = await connectSynced(port);
     const reader = await connectSynced(port);
@@ -161,42 +176,114 @@ describe.skipIf(!integrationPg)("the comment-anchor command", () => {
       "the server to acknowledge the edit"
     );
 
-    const response = await anchor(port, "th_unique", "anchor this");
+    const placed = await post(
+      port,
+      DocSyncDocumentCommand.CommentAnchorsPlace,
+      {
+        mode: CommentAnchorPlaceMode.Missing,
+        anchors: [{ threadId: "th_unique", quote: quoteOf("anchor this") }],
+      }
+    );
 
-    expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ anchored: true });
+    expect(placed.status).toBe(200);
     await waitFor(
       () => markedThreadIds(reader.document).includes("th_unique"),
       "the second editor to receive the mark"
     );
-    const pool = schema?.connect();
     await waitFor(
-      async () =>
-        pool !== undefined &&
-        markedThreadIds(
-          storedDoc(await loadDocumentState(pool, DOCUMENT_NAME))
-        ).includes("th_unique"),
+      async () => (await storedThreadIds()).includes("th_unique"),
       "the stored row to carry the mark"
+    );
+
+    const removed = await post(
+      port,
+      DocSyncDocumentCommand.CommentAnchorsRemove,
+      { threadIds: ["th_unique"] }
+    );
+
+    expect(await removed.json()).toEqual({ removed: ["th_unique"] });
+    await waitFor(
+      () => markedThreadIds(reader.document).length === 0,
+      "the second editor to lose the mark"
+    );
+    await waitFor(
+      async () => (await storedThreadIds()).length === 0,
+      "the stored row to lose the mark"
     );
   });
 
-  it("refuses repeated text 422 and marks nothing", async () => {
+  it("re-places threads after a seed: repeated quotes land ANCHORED, MOVED and ORPHANED (AC-004)", async () => {
     const port = await startServer();
-    const author = await connectSynced(port);
-    appendParagraph(author.document, "twice here");
-    appendParagraph(author.document, "and twice there");
-    await waitFor(
-      () => !author.hasUnsyncedChanges,
-      "the server to acknowledge the edit"
+    const blocks = [
+      "alpha repeat me one",
+      "beta repeat me two",
+      "gamma repeat me three",
+    ];
+    const seeded = await post(port, DocSyncDocumentCommand.SeedVersion, {
+      markdown: blocks.join("\n\n"),
+      version: 1,
+    });
+    expect(seeded.status).toBe(200);
+    const text = blocks.join("\n");
+    const second = text.indexOf("repeat me two");
+    const third = text.indexOf("repeat me three");
+    const exact = "repeat me";
+
+    const placed = await post(
+      port,
+      DocSyncDocumentCommand.CommentAnchorsPlace,
+      {
+        mode: CommentAnchorPlaceMode.Full,
+        anchors: [
+          {
+            threadId: "th_anchored",
+            quote: quoteOf(
+              exact,
+              text.slice(0, second),
+              text.slice(second + exact.length)
+            ),
+            position: { start: second, end: second + exact.length },
+          },
+          {
+            threadId: "th_moved",
+            quote: quoteOf(exact, "gamma ", " three"),
+            position: { start: third - 2, end: third - 2 + exact.length },
+          },
+          { threadId: "th_orphaned", quote: quoteOf("no longer in the text") },
+        ],
+      }
     );
 
-    const response = await anchor(port, "th_repeated", "twice");
-
-    expect(response.status).toBe(422);
-    expect(await response.json()).toEqual({
-      code: DocSyncInternalErrorCode.AnchorAmbiguous,
-      matchCount: 2,
-    });
-    expect(markedThreadIds(author.document)).toEqual([]);
+    expect(placed.status).toBe(200);
+    const { results } = (await placed.json()) as {
+      results: { threadId: string; state: string; position?: unknown }[];
+    };
+    expect(
+      results.map(({ threadId, state, position }) => ({
+        threadId,
+        state,
+        position,
+      }))
+    ).toEqual([
+      {
+        threadId: "th_anchored",
+        state: CommentAnchorPlacementState.Anchored,
+        position: { start: second, end: second + exact.length },
+      },
+      {
+        threadId: "th_moved",
+        state: CommentAnchorPlacementState.Moved,
+        position: { start: third, end: third + exact.length },
+      },
+      {
+        threadId: "th_orphaned",
+        state: CommentAnchorPlacementState.Orphaned,
+        position: undefined,
+      },
+    ]);
+    await waitFor(
+      async () => (await storedThreadIds()).join() === "th_anchored,th_moved",
+      "the stored row to carry the placed marks"
+    );
   });
 });

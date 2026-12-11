@@ -5,15 +5,6 @@ import {
   computeIdentityKey,
 } from "../src/main/enrichment/identity-key.js";
 
-/**
- * Row fixtures shared by the SQLite store suites.
- *
- * Extracted from `sqlite-agent-dashboard-database.test.ts` (shrink-only
- * grandfathered) when the session cursor-page cases moved to their own suite —
- * both suites seed rows the same way, and a second copy of these inserts is
- * exactly how two suites start disagreeing about what a seeded row looks like.
- */
-
 type SqliteAgentDatabaseHandle = Awaited<
   ReturnType<typeof openSqliteAgentDatabase>
 >;
@@ -52,9 +43,6 @@ export async function insertSqliteSession(
     overrides.awaitingInputSince ?? null,
     overrides.metadata ?? null
   );
-  // Seed the denormalized cursor sort key to the started-at floor, mirroring
-  // what ingest (recomputeSessionLastActivityAt) writes for an event-less
-  // session. insertSqliteEvent refreshes it from MAX(events) afterwards.
   await db.run(
     `UPDATE sessions
        SET last_activity_at = CASE
@@ -79,10 +67,6 @@ export async function insertSqliteEvent(
     sessionId,
     createdAt
   );
-  // Maintain the denormalized cursor sort key the same way ingest does: this
-  // fixture writes an event directly, bypassing the importer/hook paths that
-  // normally refresh last_activity_at. Call the production function rather than
-  // re-implementing its SQL, so the test can never drift from ingest.
   await db.prisma.write((client) =>
     client.$transaction((tx) => recomputeSessionLastActivityAt(tx, sessionId))
   );
@@ -103,13 +87,6 @@ export async function insertSqliteAgent(
   );
 }
 
-/**
- * FEA-1899: PRs surface from artifact links (relation 'created'/'workspace')
- * joined to the canonical artifacts table — no longer from the pull_requests
- * detail store. Mirrors persistNormalizedPullRequests' identity_key/id scheme:
- * the ids come from `computeIdentityKey`/`artifactIdFromIdentityKey` rather
- * than being hand-built, so a change to the identity rule reaches these rows.
- */
 export async function insertSqlitePrArtifact(
   db: SqliteAgentDatabaseHandle,
   sessionId: string,

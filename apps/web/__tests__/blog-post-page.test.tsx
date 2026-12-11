@@ -38,9 +38,6 @@ describe("generateMetadata", () => {
   });
 
   test("claims no og:url either way", async () => {
-    // Both arms pass `null`: `proxy.ts` 302s the raw `/blog/` prefix off-site,
-    // so an unprefixed `og:url` would point at a redirect. A URL appearing here
-    // means someone made this page advertise one that does not serve.
     const found = await generateMetadata({
       params: Promise.resolve({ locale: "en", slug: KNOWN_SLUG }),
     });
@@ -61,10 +58,6 @@ describe("BlogPostPage", () => {
       })
     );
 
-    // Escaped, not raw: React escapes `& < > " '` in text children, so a copy
-    // edit adding an apostrophe to a post would redden this on markup the
-    // component rendered correctly. `apps/web` copy belongs to marketing in
-    // CODEOWNERS, so that edit is a routine one this test must survive.
     expect(html).toContain(asMarkupText(blogPosts[0].title));
     expect(html).toContain(asMarkupText(blogPosts[0].publishedAt));
     for (const paragraph of blogPosts[0].body) {
@@ -73,9 +66,6 @@ describe("BlogPostPage", () => {
   });
 
   test("404s rather than rendering an empty article for an unknown slug", async () => {
-    // The digest, not merely "it threw": dropping the guard also throws here,
-    // as a TypeError off the undefined post one line later. Matching the digest
-    // is what separates a deliberate 404 from a crash.
     await expect(
       BlogPostPage({
         params: Promise.resolve({ locale: "en", slug: MISSING_SLUG }),
@@ -84,7 +74,6 @@ describe("BlogPostPage", () => {
   });
 });
 
-/** A copy string as `renderToStaticMarkup` writes it into a text child. */
 function asMarkupText(copy: string): string {
   return copy.replace(HTML_TEXT_ESCAPABLE, (char) => HTML_TEXT_ESCAPES[char]);
 }

@@ -1,15 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { settleAll } from "./test-helpers/settle-all";
 
-/**
- * ISS-6211 — the teardown counterpart of the fail-closed readers.
- *
- * `try { work } finally { cleanup }` drops the work's error when the cleanup
- * also rejects, and a `finally` body awaiting two closes in sequence skips the
- * second once the first rejects — a lost cause plus a leaked pool. Every case
- * below fails under that shape.
- */
-
 const DESCRIPTION = "teardown failed";
 
 describe("settleAll", () => {
@@ -24,8 +15,6 @@ describe("settleAll", () => {
   });
 
   it("runs every later step even though an earlier one rejected", async () => {
-    // The leak `finally { await disconnect(); await pool.end(); }` produced:
-    // the close after the rejecting one never ran.
     const later = vi.fn().mockResolvedValue(undefined);
     const last = vi.fn().mockResolvedValue(undefined);
     await expect(
@@ -49,8 +38,6 @@ describe("settleAll", () => {
   });
 
   it("preserves BOTH causes when the work and the cleanup reject", async () => {
-    // The defect `finally` has: the cleanup's rejection replaces the work's,
-    // and the useful error — why the DELETE failed — disappears.
     const work = new Error("delete failed");
     const cleanup = new Error("disconnect failed");
     const raised = await settleAll(

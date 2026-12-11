@@ -1,18 +1,3 @@
-/**
- * One authenticated Branches-List row, built from the shared comprehensive
- * Branch detail fixture.
- *
- * Extracted from `branches-awaiting-sync-row.spec.ts` (ISS-5559) when a second
- * launched-app spec needed the same row (ISS-6385, the tag colour step). The
- * shape is not small — a `BranchRow` carries the canonical projection as well
- * as the flat legacy fields, and the two must agree on identity — so a second
- * copy would have drifted the moment either producer changed.
- *
- * Both callers pass the fields they actually vary; everything else comes from
- * `detailFor(ACTIVE_PR)` so the row stays consistent with the detail page the
- * same fixture serves.
- */
-
 import {
   type BranchDataState,
   type BranchRow,
@@ -29,13 +14,9 @@ import {
 export type BranchListRowFixtureOptions = {
   branchName: string;
   id: string;
-  /** `canonicalProjection.list.dataState` — the state the shared adapter reads. */
   canonicalDataState: BranchDataState;
-  /** Flat legacy `dataState`, deliberately settable apart from the canonical one. */
   topLevelDataState: BranchDataState;
-  /** ISO timestamp reported as a complete `lastActiveAt`. */
   lastActivityAt: string;
-  /** Tags already applied to the row. Empty is a real state, not a missing one. */
   tags?: readonly { color: TagColor; id: string; name: string }[];
   tagPermissions: BranchTagPermissions;
 };

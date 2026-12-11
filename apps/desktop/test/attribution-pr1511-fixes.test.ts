@@ -1,8 +1,3 @@
-/**
- * @file attribution-pr1511-fixes.test.ts
- * @description PR #1511 review fixes: resumed bursts, overwrite semantics (FEA-1459).
- * Split out of the former fea1459-attribution-accuracy.test.ts (FEA-2235 D2).
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -23,17 +18,7 @@ import {
   writeClaudeTranscript,
 } from "./normalized-session-test-utils.js";
 
-// ═══════════════════════════════════════════════════════════════════════════
-// AREA 9: PR #1511 review fixes — resumed bursts, overwrite semantics,
-// residue purge, hook-path token_events append
-// ═══════════════════════════════════════════════════════════════════════════
-
 test("Codex: RESUMED burst rollout — replayed prefix dropped, only post-resume tokens counted", async () => {
-  // A resume re-serializes the original session as a tight leading burst
-  // (>=20 records in <5s), then real work follows. The replayed token_counts
-  // carry the ORIGINAL session's cumulative totals; without the rebase the
-  // first one lands as a giant delta double-counted against the original
-  // rollout file.
   const lines: unknown[] = [
     {
       timestamp: "2026-05-22T15:18:00.000Z",
@@ -46,7 +31,6 @@ test("Codex: RESUMED burst rollout — replayed prefix dropped, only post-resume
       payload: { model: "gpt-5.5" },
     },
   ];
-  // 20 replayed assistant messages within ~1s.
   for (let i = 0; i < 20; i++) {
     lines.push({
       timestamp: `2026-05-22T15:18:00.${String(20 + i * 40).padStart(3, "0")}Z`,
@@ -58,8 +42,6 @@ test("Codex: RESUMED burst rollout — replayed prefix dropped, only post-resume
       },
     });
   }
-  // Two replayed token_counts carrying the original session's cumulative
-  // totals (norm deltas: #1 = 30000/9000/20000, #2 = 300/100/200).
   lines.push(
     {
       timestamp: "2026-05-22T15:18:01.000Z",
@@ -93,7 +75,6 @@ test("Codex: RESUMED burst rollout — replayed prefix dropped, only post-resume
         turn_context: { model: "gpt-5.5" },
       },
     },
-    // Post-resume real work, one minute later.
     {
       timestamp: "2026-05-22T15:19:00.000Z",
       type: "event_msg",
@@ -132,12 +113,8 @@ test("Codex: RESUMED burst rollout — replayed prefix dropped, only post-resume
   );
 
   const parsed = await parseRolloutFile(filePath);
-  // The session imports (span > 5s — NOT the whole-file burst skip)...
   assert.ok(parsed);
 
-  // ...but only the post-resume token delta survives:
-  // norm latest = (52000-21000, 9600, 21000) minus replayed baseline
-  // (30000+300, 9000+100, 20000+200) = (700, 500, 800).
   assert.equal(parsed.tokenSeries.length, 1, "replayed token entries dropped");
   assert.equal(parsed.tokenSeries[0].timestamp, "2026-05-22T15:19:06.000Z");
   assert.equal(parsed.tokenSeries[0].input, 700);
@@ -150,9 +127,6 @@ test("Codex: RESUMED burst rollout — replayed prefix dropped, only post-resume
 });
 
 test("Codex: tokensByModel fallback skips codex-auto-review series entries", async () => {
-  // A rollout whose ONLY token rows are codex-auto-review must not key
-  // tokensByModel under the reviewer label — importSessionWithTx would
-  // backfill sessions.model from that sole key.
   const filePath = writeRollout(
     `rollout-2026-05-18T11-00-00-${CODEX_UUID}.jsonl`,
     [
@@ -188,9 +162,6 @@ test("Codex: tokensByModel fallback skips codex-auto-review series entries", asy
     undefined,
     "tokensByModel must not be keyed by the reviewer label"
   );
-  // FEA-2085: the fallback key is now the real, priceable "gpt-5-codex" (was
-  // the unpriceable "gpt-codex" placeholder) and is flagged as an inferred
-  // (guessed) attribution.
   assert.equal(
     parsed.tokensByModel["gpt-codex"],
     undefined,
@@ -209,10 +180,6 @@ test("Codex: tokensByModel fallback skips codex-auto-review series entries", asy
 });
 
 test("Codex FEA-2085: model-less rollout keys tokens + series under priceable gpt-5-codex fallback, flagged inferred", async () => {
-  // No turn_context.model and no session model anywhere → the parser must fall
-  // back to the priceable gpt-5-codex (not the unpriceable gpt-codex) and flag
-  // the attribution as inferred on BOTH the per-event series row and the
-  // tokensByModel aggregate.
   const filePath = writeRollout(
     `rollout-2026-05-18T12-00-00-${CODEX_UUID}.jsonl`,
     [
@@ -257,8 +224,6 @@ test("Codex FEA-2085: model-less rollout keys tokens + series under priceable gp
 });
 
 test("Codex FEA-2085: a concrete turn_context.model is kept and never flagged inferred", async () => {
-  // No-regression: when a real model id is present, the fallback must not fire
-  // and nothing is flagged inferred.
   const filePath = writeRollout(
     `rollout-2026-05-18T13-00-00-${CODEX_UUID}.jsonl`,
     [
@@ -304,14 +269,10 @@ test("Codex FEA-2085: a concrete turn_context.model is kept and never flagged in
 });
 
 test("Importer: re-import with SMALLER totals (dedup upgrade) overwrites instead of stacking", async () => {
-  // PR #1511 review: the old HWM upsert treated EXCLUDED.raw < stored raw as
-  // a counter reset and ADDED the new value on top — an upgraded install
-  // reimporting deduped (smaller) totals got input = old_inflated + new.
   const dir = await mkdtemp(path.join(os.tmpdir(), "fea1459-sqlite-"));
   const db = await openTestDb(dir);
 
   try {
-    // First import: v1-style inflated totals.
     await db.importer.importSession(
       makeSession({
         sessionId: "shrink-test",
@@ -327,7 +288,6 @@ test("Importer: re-import with SMALLER totals (dedup upgrade) overwrites instead
       "claude"
     );
 
-    // Re-import: deduped (much smaller) totals for the same session.
     await db.importer.importSession(
       makeSession({
         sessionId: "shrink-test",
@@ -364,7 +324,6 @@ test("Importer FEA-2085: token_usage.inferred persists per-model (guessed vs rea
       makeSession({
         sessionId: "inferred-test",
         tokensByModel: {
-          // Guessed fallback attribution (model-less rollout).
           "gpt-5-codex": {
             input: 1000,
             output: 100,
@@ -372,7 +331,6 @@ test("Importer FEA-2085: token_usage.inferred persists per-model (guessed vs rea
             cacheWrite: 0,
             inferred: true,
           },
-          // Genuine extracted-model attribution.
           "gpt-5.1-codex": {
             input: 2000,
             output: 200,
@@ -539,14 +497,8 @@ test("Importer: a session with unsafe token counters is skipped whole, writing n
       "claude"
     );
 
-    // FEA-2027: with per-record isolation each import group commits separately,
-    // so an unsafe token counter is detected up front and the WHOLE session is
-    // skipped (writing nothing) rather than marking the import failed. The
-    // "never persist a corrupt token row" guarantee holds by skipping before any
-    // group commits.
     assert.notEqual(result.failed, true);
     assert.equal(result.skipped, true);
-    // Nothing was written: no token rows AND no session row.
     assert.deepEqual(
       await db.tokenUsage.getBySession("unsafe-cache-read-session"),
       []
@@ -588,13 +540,6 @@ test("Importer: unsafe persisted BIGINT token rows fail on production read paths
       "9007199254740992"
     );
 
-    // The contract is that an unsafe persisted token count is REJECTED on read,
-    // never silently mis-read. Under SQLite the bigint came back as a string and
-    // the app-level guard raised InvalidTokenCountError. libSQL (intMode
-    // "number") rejects the value at the driver layer first — a RangeError
-    // "cannot be safely represented as a JavaScript number" — which is a
-    // strictly stronger guarantee (the value can never reach JS truncated). Both
-    // satisfy the contract; accept either rejection.
     await assert.rejects(
       () => db.tokenUsage.getBySession("unsafe-persisted-session"),
       (error: unknown) =>
@@ -610,8 +555,6 @@ test("Importer: unsafe persisted BIGINT token rows fail on production read paths
 });
 
 test("Importer: re-import removes token_usage rows for models that disappeared", async () => {
-  // Delete+reinsert semantics: a v1 row keyed under a model the new parser no
-  // longer emits (e.g. codex-auto-review) must not survive the reimport.
   const dir = await mkdtemp(path.join(os.tmpdir(), "fea1459-sqlite-"));
   const db = await openTestDb(dir);
 
@@ -657,7 +600,6 @@ test("Importer: reimport purges idx-keyed subagent residue and stale import even
 
   try {
     const sid = "residue-test";
-    // First import: v1-style — Task toolUse WITHOUT a tool id (idx-keyed sub).
     await db.importer.importSession(
       makeSession({
         sessionId: sid,
@@ -672,8 +614,6 @@ test("Importer: reimport purges idx-keyed subagent residue and stale import even
       "claude"
     );
 
-    // Simulate v1 per-content-block Stop residue: three Stop rows at the same
-    // timestamp inserted by the pre-dedup importer.
     for (let i = 0; i < 3; i++) {
       await db.run(
         `INSERT INTO events (id, session_id, agent_id, event_type, created_at)
@@ -683,7 +623,6 @@ test("Importer: reimport purges idx-keyed subagent residue and stale import even
         `${sid}-main`
       );
     }
-    // Simulate a LIVE hook-spawned subagent still working — must survive.
     await db.run(
       `INSERT INTO agents (id, session_id, name, type, status, started_at, updated_at, parent_agent_id)
        VALUES ($1, $2, 'live-sub', 'subagent', 'working', '2026-06-07T10:30:00.000Z', '2026-06-07T10:30:00.000Z', $3)`,
@@ -692,7 +631,6 @@ test("Importer: reimport purges idx-keyed subagent residue and stale import even
       `${sid}-main`
     );
 
-    // Re-import: same logical session, Task toolUse NOW carries a toolu_* id.
     await db.importer.importSession(
       makeSession({
         sessionId: sid,
@@ -730,8 +668,6 @@ test("Importer: reimport purges idx-keyed subagent residue and stale import even
     );
     assert.equal(ids.length, 2, "exactly new import row + live hook row");
 
-    // Stop events: the 3 legacy per-content-block rows are gone; the per-turn
-    // re-derived Stop (from messageTimestamps) is the only one left.
     const stops = await db.prisma.client.$queryRawUnsafe<{ cnt: number }[]>(
       "SELECT COUNT(*) AS cnt FROM events WHERE session_id = $1 AND event_type = 'Stop'",
       sid
@@ -746,7 +682,6 @@ test("Importer: reimport purges idx-keyed subagent residue and stale import even
 test("Hook path: token_events appended incrementally; empty extract never wipes", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "fea1459-sqlite-"));
 
-  // Injectable transcript extracts, switched per hook call.
   let currentRecords: Array<{
     timestamp: string;
     model: string;
@@ -781,7 +716,6 @@ test("Hook path: token_events appended incrementally; empty extract never wipes"
       cacheWrite: 0,
     });
 
-    // First hook event: transcript has 2 turn records.
     currentRecords = [
       rec("2026-06-07T10:00:30.000Z", 100),
       rec("2026-06-07T10:01:00.000Z", 200),
@@ -798,8 +732,6 @@ test("Hook path: token_events appended incrementally; empty extract never wipes"
     );
     assert.equal(count1[0].cnt, 2, "both records inserted on first call");
 
-    // Second hook event: transcript appended one new turn. Only the new
-    // record (past the HWM) inserts — the older two are not re-inserted.
     currentRecords = [
       rec("2026-06-07T10:00:30.000Z", 100),
       rec("2026-06-07T10:01:00.000Z", 200),
@@ -819,8 +751,6 @@ test("Hook path: token_events appended incrementally; empty extract never wipes"
     );
     assert.equal(rows2.length, 3, "exactly one new row appended");
 
-    // Third hook event: empty extract (e.g. unreadable/empty transcript) must
-    // NOT wipe the existing rows.
     currentRecords = [];
     await db.processEvent(
       "Stop",

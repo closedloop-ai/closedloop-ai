@@ -1,20 +1,3 @@
-/**
- * ISS-5288 — the MAPPING half of the desktop-snapshot import: what one snapshot
- * row bundle becomes on the desktop → cloud sync wire.
- *
- * The reads that produce those bundles are
- * `perf-import-desktop-snapshot-reads.ts`; this module is pure over them, which
- * is what makes it testable against the real Zod schema with no database.
- *
- * THE MAPPING AUTHORITY IS `apps/api/lib/desktop-agent-sessions-schema.ts`, and
- * the shape is mirrored from the desktop's own producer
- * (`apps/desktop/src/main/database/sync-source.ts`) so this lane seeds rows a
- * real sync could have produced. A field the snapshot cannot source HONESTLY is
- * OMITTED, never invented: omission is the wire contract's "no claim" and leaves
- * the cloud value untouched, whereas a fabricated value would make the perf
- * database disagree with the code under test. The omitted set, and why each one
- * is omitted, is {@link OMITTED_WIRE_FIELDS}.
- */
 import {
   MAX_SUPPORTED_DATA_REVISION,
   MAX_SYNCED_ACTIVITY_SEGMENTS,
@@ -26,13 +9,6 @@ import type {
   SqliteRow,
 } from "./perf-import-desktop-snapshot-reads";
 
-/**
- * Wire fields this importer deliberately does NOT send, and the reason. Every
- * one is optional on the wire, so omitting it is a no-claim rather than a lie —
- * which is the whole point: the desktop DERIVES these at sync-source assembly
- * from its trace builder, and re-deriving them here would be a second
- * implementation of that classifier whose drift nothing would catch.
- */
 export const OMITTED_WIRE_FIELDS = {
   deviceTimeZone:
     "not persisted in the snapshot; the desktop stamps its own live IANA zone",
@@ -60,7 +36,6 @@ export const OMITTED_WIRE_FIELDS = {
     "derived from the link/PR tables with slug validation this lane does not replicate",
 } as const;
 
-/** Why a row was left out of the payload. Never silent — every skip is tallied. */
 export const SkipReason = {
   SessionMissingTimestamps: "session_missing_timestamps",
   SessionMissingStatus: "session_missing_status",
@@ -78,13 +53,6 @@ export type SkipReason = (typeof SkipReason)[keyof typeof SkipReason];
 
 export type SkipTally = Partial<Record<SkipReason, number>>;
 
-/**
- * Map one bundle onto the sync wire shape, tallying every row left out.
- *
- * Returns `null` when the session itself cannot be represented — a required
- * wire field the snapshot has no honest value for. That is a NAMED skip the
- * caller reports, not a session quietly dropped.
- */
 export function mapSnapshotSession(
   bundle: SnapshotSessionBundle,
   tally: SkipTally
@@ -121,9 +89,6 @@ export function mapSnapshotSession(
     updatedAt,
     endedAt: trimmedOrNull(row.endedAt),
     awaitingInputSince: trimmedOrNull(row.awaitingInputSince),
-    // The producer compacts metadata through the SAME shared contract the cloud
-    // re-applies at persist, so pre-compacting here reproduces the bytes a real
-    // sync stores instead of the far larger raw local blob.
     metadata: compactMetadataForPreview(parseJsonText(row.metadata)),
     ...optionalField("billingMode", trimmedOrNull(row.billingMode)),
     ...optionalField("endsWithError", sqliteFlagToBoolean(row.endsWithError)),
@@ -206,11 +171,6 @@ function mapEvents(
   return mapped;
 }
 
-/**
- * Fold the pre-compaction baselines into the effective totals, exactly as the
- * desktop producer does — raw post-compaction counts alone undercount every
- * compacted session and would put a wrong number in the perf database.
- */
 function mapTokenUsage(
   rows: SqliteRow[],
   tally: SkipTally
@@ -254,10 +214,6 @@ function mapTokenUsage(
   return mapped;
 }
 
-/**
- * The TTL subdivision is a PAIR — the wire schema rejects one without the other,
- * and rejects a subdivision that exceeds its parent — so emit both or neither.
- */
 function mapCacheWriteTtl(
   row: SqliteRow,
   cacheWriteTokens: number
@@ -286,19 +242,6 @@ function mapTokenEvents(
   tally: SkipTally
 ): Record<string, unknown>[] {
   const mapped: Record<string, unknown>[] = [];
-  // ISS-8051: no bound, local or imported — the ingest contract no longer has
-  // one to mirror, and inventing a local one would silently shorten the seeded
-  // corpus with nothing to tally the drop against (`SkipTally` exists precisely
-  // so no row leaves this mapper uncounted).
-  //
-  // What this does NOT reproduce is the desktop's own PAGINATION: a real
-  // producer splits token events across byte-bounded chunks
-  // (`agent-session-sync-payload.ts`), and this seeder calls the handler
-  // directly, bypassing the route's body caps. So one seeded payload can be
-  // LONGER than any single payload a desktop emits. The DB end-state is the
-  // same either way — chunks merge idempotently — so a read-perf run is
-  // unaffected; an INGEST-perf run reads as a per-payload upper bound rather
-  // than a shape the wire actually carries.
   for (const row of rows) {
     const externalEventId = trimmedOrNull(row.transportId);
     if (externalEventId === null) {
@@ -361,21 +304,6 @@ function mapTokenEventCounts(row: SqliteRow): Record<string, number> | null {
   return { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens };
 }
 
-/**
- * ISS-4541 is the contract this mirrors: a tiling reaches the cloud IN FULL or
- * not at all — the desktop paginates an over-cap tiling across sync parts and
- * dead-letters the session rather than shipping a prefix, because a partial
- * tiling is silent data loss the cloud cannot tell from a complete one.
- *
- * This lane hands whole sessions to the fold in ONE payload; multi-part
- * chunking is a producer concern it deliberately does not own (see
- * `BATCH_BYTE_BUDGET`). So the only two honest outcomes for a tiling above the
- * per-payload cap are "send it and fail the batch" or OMIT it — and omission is
- * the wire contract's no-claim, which leaves the cloud tiling untouched. A
- * truncated prefix is neither: it would persist as a complete tiling and make
- * the perf dataset disagree with what a real sync produces. The omission is
- * TALLIED, never silent.
- */
 function mapActivitySegments(
   rows: SqliteRow[],
   tally: SkipTally
@@ -396,8 +324,6 @@ function mapActivitySegments(
       continue;
     }
     if (startMs >= endMs) {
-      // Half-open [startMs, endMs): a degenerate span is a producer bug the wire
-      // schema rejects per row, and one bad row would fail the whole batch.
       countSkip(tally, SkipReason.ActivitySegmentBoundsInvalid);
       continue;
     }
@@ -488,15 +414,11 @@ function mapAnalytics(row: SqliteRow): Record<string, unknown> {
     ...optionalField("estimatedCostUsd", nonNegativeFloat(row.estCost)),
   };
   for (const key of counts) {
-    // A rollup counter that cannot be represented is reported as a measured
-    // zero rather than dropped: the field is REQUIRED on the wire, and the
-    // snapshot's own column is NOT NULL DEFAULT 0.
     rollup[key] = boundedInteger(row[key], 0, Number.MAX_SAFE_INTEGER) ?? 0;
   }
   return { sessionAnalytics: rollup };
 }
 
-/** `{ key: value }` when the value is present, `{}` when it is not. */
 function optionalField<K extends string, V>(
   key: K,
   value: V | null
@@ -516,7 +438,6 @@ function trimmedOrNull(value: unknown): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
-/** SQLite has no boolean: 1/0 are the flag, NULL is "never recorded". */
 function sqliteFlagToBoolean(value: unknown): boolean | null {
   if (typeof value !== "number" || !Number.isFinite(value)) {
     return null;
@@ -535,11 +456,6 @@ function boundedInteger(
   return value >= min && value <= max ? value : null;
 }
 
-/**
- * The effective total the cloud stores. `null` when either side is
- * unrepresentable or the sum leaves the safe-integer envelope the wire keeps
- * token counts inside — a wrong count must never be persisted.
- */
 function sumTokenCounts(current: unknown, baseline: unknown): number | null {
   const left = boundedInteger(current, 0, Number.MAX_SAFE_INTEGER);
   const right = boundedInteger(baseline, 0, Number.MAX_SAFE_INTEGER);
@@ -600,24 +516,6 @@ function parseStringArray(value: unknown): string[] {
   }
 }
 
-/**
- * Bound `components` at {@link MAX_SYNCED_COMPONENT_USAGE} by taking or skipping
- * each `(componentKind, componentKey)` group WHOLE — the invariant the desktop's
- * own `boundWholeComponentGroups` enforces (`sync-source.ts`).
- *
- * A raw prefix slice would split a group across its per-branch rows, and the
- * cloud treats the branch set present for a group as authoritative: it
- * `deleteMany`s every branch bucket not in the payload. So a half-group
- * undercounts on first import AND prunes branches an earlier import wrote. A
- * group skipped in FULL is absent, and an absent group leaves the stored rows
- * untouched.
- *
- * An over-budget group is skipped rather than terminating the scan, so a later
- * smaller group still gets its chance — breaking would starve every group
- * ordered after the first oversized one on every run. Grouping is keyed rather
- * than run-scanned so it holds even if the snapshot read returns rows out of
- * `(kind, key)` order.
- */
 function boundWholeComponentGroups(
   mapped: Record<string, unknown>[],
   tally: SkipTally

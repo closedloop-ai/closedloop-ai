@@ -1,12 +1,3 @@
-/**
- * ISS-8735: a session `startedAt`/`updatedAt` below the Postgres timestamp
- * floor fails its OWN slice, and only its own slice.
- *
- * Driven through the REAL `agentSessionsService.upsertSessions` harness rather
- * than the guard alone: what this ticket changes is WHERE the refusal happens —
- * after revision admission and the chunk gate, before the freshness telemetry —
- * and a unit test on the predicate would stay green with the call site deleted.
- */
 import {
   AGENT_SESSION_SYNC_SCHEMA_VERSION,
   AgentSessionSyncMode,
@@ -63,11 +54,8 @@ const CONTEXT = {
   computeTargetId: "target-1",
 };
 
-/** Roughly 100,000 BC — parses fine, no `timestamp` column can hold it. */
 const BELOW_FLOOR_STARTED_AT = "-100000-01-01T00:00:00.000Z";
-/** The lowest instant a JS `Date` can represent. */
 const BELOW_FLOOR_UPDATED_AT = "-271821-04-20T00:00:00.000Z";
-/** 4713 BC, the floor itself — astronomical year -4712. */
 const FLOOR_INSTANT = "-004712-01-01T00:00:00.000Z";
 
 function buildPayload(
@@ -268,8 +256,6 @@ describe("ISS-8735: an unstorable session timestamp fails only its own slice", (
           [
             buildSyncedSession({
               startedAt: BELOW_FLOOR_STARTED_AT,
-              // The ISS-8271 desktop sentinel: below the supported window, so
-              // admission holds the row before the guard can be reached.
               dataRevision: -1,
             }),
           ],
@@ -299,18 +285,6 @@ describe("ISS-8735: an unstorable session timestamp fails only its own slice", (
   });
 });
 
-/**
- * ISS-8735 (review: davetho): the EXTERNAL contract the desktop outbox reads.
- *
- * The suite above proves `upsertSessions` persists the healthy sibling, but the
- * acknowledgement the desktop actually clears rows against is the handler's ack,
- * and nothing held the two together. This drives the REAL
- * `agentSessionsService.upsertSessions` through `handleDesktopAgentSessionsEvent`
- * — `deps.upsertBatch` is deliberately left unset — so a regression that made the
- * poisoned slice reject the whole batch, or made the ack echo the SENT ids
- * instead of the PERSISTED ones, fails here rather than shipping silent outbox
- * loss.
- */
 describe("ISS-8735: the sync ack echoes only the sessions that survived the floor", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -341,8 +315,6 @@ describe("ISS-8735: the sync ack echoes only the sessions that survived the floo
       accepted: true,
       acceptedSessionIds: ["sess-1"],
     });
-    // The sibling was really written, not merely reported: a handler that
-    // accepted the batch while persisting nothing would satisfy the ack alone.
     expect(upsert).toHaveBeenCalledTimes(1);
   });
 });

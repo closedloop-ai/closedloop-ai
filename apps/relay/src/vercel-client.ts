@@ -33,10 +33,6 @@ function toDesktopPopHeaders(value: unknown): DesktopPopHeaders | undefined {
 
 const VERCEL_CALL_TIMEOUT_MS = 10_000;
 
-// ---------------------------------------------------------------------------
-// Vercel API client
-// ---------------------------------------------------------------------------
-
 async function callVercel<T = Record<string, unknown>>(
   path: string,
   body: unknown,
@@ -252,14 +248,7 @@ export async function forwardSocketEvent(
     });
     return { emit: [], forwardFailed: true };
   }
-  // `forwardFailed` is relay-local, and this body is peer-owned. A key of that
-  // name arriving from the API -- a version-skewed build that gives it another
-  // meaning, or a malformed truthy `"false"` -- would reach the `desktop.hello`
-  // handler, which reads it as "the call produced no usable answer" and nacks
-  // then disconnects a perfectly healthy connection. Drop it here so the
-  // discriminator can only ever be set by the two failure returns above; every
-  // other field passes through untouched, so a genuinely new API field stays
-  // additive.
+
   const { forwardFailed, ...forwarded } = result;
   return statingMintingOrigin(
     forwarded as ForwardSocketEventResult,
@@ -267,54 +256,10 @@ export async function forwardSocketEvent(
   );
 }
 
-/**
- * ISS-9081: state, on every `desktop.hello.ack` we forward, the API this relay
- * actually resolved the target against.
- *
- * On this transport the relay is the only participant that knows it. The desktop
- * dials `relayOrigin` and posts data to `apiOrigin` — two independent settings —
- * while the target row is minted in whatever environment `CLOSEDLOOP_API_URL`
- * names here, so the desktop could previously only assume the two agreed.
- *
- * Stamped here rather than at either construction site because both relayed ack
- * producers answer through this one call — the hello handshake
- * (`socket-event/service/hello-handler.ts`) and the sequence-gap re-ack
- * (`socket-event/service.ts`) — so a third cannot be added to the relayed path
- * without inheriting it.
- *
- * That is NOT every ack in the repo. `apps/api/lib/desktop-gateway-socket-server.ts`
- * emits its own `desktop.hello.ack` straight onto a direct-connect socket and
- * never reaches this module, so it states its own origin instead (ISS-9152) —
- * its configured `NEXT_PUBLIC_API_URL`, reduced by the same
- * `toMintingApiOrigin`
- * this module uses. The note on `DESKTOP_HELLO_ACK_SOCKET_EVENT` in
- * `@repo/api/src/types/compute-target` carries the detail.
- *
- * Omitted, never `null`, when unset: an absent field is what an older relay
- * sends and what the receiver treats as "no statement", and a `null` would be a
- * statement.
- */
 function statingMintingOrigin(
   result: ForwardSocketEventResult,
   responseUrl: string
 ): ForwardSocketEventResult {
-  // The origin that MINTED the target is the one the call actually landed on,
-  // not the one it was aimed at (davetho, #6587). `fetch` follows a 307/308
-  // cross-origin redirect transparently, so a relay configured for A but
-  // redirected to B has its row minted by B; stating A there would hand the
-  // desktop the exact crossed pairing this field exists to refuse. Falls back
-  // to the configured URL only when the response names no usable one.
-  //
-  // Reduced to a bare origin because that is what the field is named and what
-  // the receiver compares — `normalizeEnvironmentKey` takes `new URL(x).origin`
-  // of whatever arrives, so the path `responseUrl` carries would be dropped
-  // there anyway, and sending it would only make the wire value misleading.
-  //
-  // `index.ts` refuses to boot without `CLOSEDLOOP_API_URL`, so the second arm
-  // is a type narrowing rather than a reachable state. Both are spelled as an
-  // early return rather than a non-null assertion so the field is OMITTED if
-  // that ever stops being true — a `mintingApiOrigin: undefined` would be a key
-  // on the wire, and the receiver reads the key's presence, not its value.
   const mintingApiOrigin =
     toMintingApiOrigin(responseUrl) ?? toMintingApiOrigin(VERCEL_API_URL);
   if (!mintingApiOrigin) {
@@ -333,26 +278,10 @@ function statingMintingOrigin(
   };
 }
 
-/**
- * What a `forwardSocketEvent` call resolved to.
- *
- * `forwardFailed` is the discriminator the bare `{ emit: [] }` shape could not
- * carry. It separates "the API answered, and its answer had no work for this
- * socket" from "the call never produced a usable answer at all" -- a 5xx, a
- * non-JSON body, or a body whose `emit` was not an array. Only the first is a
- * legitimate quiet outcome; `desktop.hello` reads this to avoid leaving a
- * socket connected, unregistered and silent after the second (ISS-7976).
- *
- * Relay-owned, and set ONLY by this module's two failure returns -- a key of
- * the same name in the peer's JSON body is stripped, because a version-skewed
- * API introducing it would otherwise disconnect a healthy socket.
- *
- * Present only on those failure returns, so every handler that ignores it
- * keeps its existing behaviour.
- */
 export type ForwardSocketEventResult = {
   targetId?: string;
   gatewaySessionId?: string;
+  helloGatewayId?: string;
   emit: Array<{ event: string; payload: unknown }>;
   disconnect?: boolean;
   forwardFailed?: true;
@@ -366,10 +295,11 @@ export type ForwardSocketEventResult = {
  * `_relay.validate` posts one on every socket handshake — and a transport
  * failure can quote the request that carried it. The relay's auth catch logs
  * that rejection under `error` (`index.ts`), so the credential is scrubbed at
- * the boundary that holds it rather than left to the log drain's own redaction,
- * which by its own contract (`@repo/observability/redact`) never reaches the
- * human-readable local console line. Scrubbing in place keeps the rejection's
- * type, `cause`, and identity intact for every caller that inspects it.
+ * the boundary that holds it rather than left to the structured log's own
+ * redaction, which by its own contract (`@repo/observability/redact`) never
+ * reaches the human-readable local console line. Scrubbing in place keeps the
+ * rejection's type, `cause`, and identity intact for every caller that
+ * inspects it.
  *
  * `await` rather than `.catch()`: the relay's socket harnesses stub `fetch` with
  * a plain response-shaped object, which `await` resolves and `.catch` does not

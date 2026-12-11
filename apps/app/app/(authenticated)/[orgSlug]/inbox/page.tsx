@@ -1,25 +1,31 @@
 "use client";
 
+import {
+  type InboxArtifactTarget,
+  InboxV2Host,
+} from "@repo/app/inbox/components/inbox-v2-host";
+import { INBOX_NAV_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
 import { Header } from "@/app/(authenticated)/components/header";
-import { InboxHost } from "./inbox-host";
+import { FeatureFlagRouteGate } from "@/components/feature-flag-route-gate";
+import { RouteChromeFallback } from "@/components/route-chrome-fallback";
+import { InboxArtifactEmbed } from "./inbox-artifact-embed";
 
-/**
- * Inbox index (ISS-9406).
- *
- * A thin adapter: shell chrome, then the host that owns this platform's
- * notification transport. The feature body is `InboxSurfaceV2` in
- * `@repo/app/inbox`.
- *
- * No `LiveblocksErrorBoundary` here (ISS-10202): at this height it would also
- * span the host's feature-flag gate, so a PostHog or gate throw would be
- * degraded as "inbox unavailable" instead of reaching this route's `error.tsx`.
- * The host mounts it around each Liveblocks-dependent body instead.
- */
+const INBOX_LABEL = "Inbox";
+
 export default function InboxPage() {
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <Header breadcrumbs={[{ label: "Inbox" }]} />
-      <InboxHost />
-    </div>
+    <FeatureFlagRouteGate
+      flag={INBOX_NAV_FEATURE_FLAG_KEY}
+      pending={<RouteChromeFallback breadcrumbs={[{ label: INBOX_LABEL }]} />}
+    >
+      <div className="flex min-h-0 flex-1 flex-col">
+        <Header breadcrumbs={[{ label: INBOX_LABEL }]} />
+        <InboxV2Host renderArtifact={renderEmbed} />
+      </div>
+    </FeatureFlagRouteGate>
   );
+}
+
+function renderEmbed(target: InboxArtifactTarget) {
+  return <InboxArtifactEmbed target={target} />;
 }

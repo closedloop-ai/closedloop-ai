@@ -20,10 +20,6 @@ import { describe, expect, it, vi } from "vitest";
 import { createAgentSessionDetailFixture } from "../agent-session-detail-fixtures";
 import { sessionShellDetailsConfig } from "../session-shell-details";
 
-// The shared helper is loaded INSIDE the factory, not imported at the top:
-// `vi.mock` hoists above every import, and this file's other `@repo/app/*`
-// imports sort before `@repo/app/test/*`, so a static binding is still
-// uninitialised when the factory runs.
 vi.mock("@repo/design-system/components/ui/avatar", async (importOriginal) => {
   const { avatarImageMockModule } = await import(
     "@repo/app/test/mocks/avatar-image"
@@ -31,24 +27,6 @@ vi.mock("@repo/design-system/components/ui/avatar", async (importOriginal) => {
   return avatarImageMockModule(importOriginal);
 });
 
-/**
- * ISS-12269's change 4, inherited by ISS-12273: the Session collaborators show
- * each person's PICTURE.
- *
- * This is the evidence that the photo RENDERS, not that the widget was
- * imported. Swapping in the shared `Collaborators` widget only makes a picture
- * possible: `collaboratorPeople()` used to map `{ id, name }` and drop
- * `avatarUrl`, which the wire does carry
- * (`packages/api/src/types/artifact-collaborators.ts`), and a widget handed no
- * url renders initials exactly as before — change 4 would have read as
- * satisfied with nothing on screen.
- *
- * Radix gates `AvatarImage` on a real load and jsdom never loads one, so the
- * shared `avatarImageMockModule` stands in. Its bound: it forwards only `alt`
- * and `src`, so these cases claim nothing beyond the `src` that reached the
- * DOM. Hover tooltips and anything else the real Radix node contributes belong
- * to a browser.
- */
 const PHOTO_URL = "https://img.example.test/morgan.png";
 
 describe("Session collaborators render their photos (ISS-12273)", () => {
@@ -66,9 +44,6 @@ describe("Session collaborators render their photos (ISS-12273)", () => {
   });
 
   it("renders no photo for a person the producer sent none for", () => {
-    // The counterfactual. Without it the case above passes against a widget
-    // that hardcoded any `src`, and the dropped-field regression this file
-    // exists to catch would be invisible.
     const { container } = renderCollaborators([
       {
         displayName: "Sam Nophoto",
@@ -106,7 +81,6 @@ type TestPerson = {
   provider: BranchPersonProvider;
 };
 
-/** The production path: the real mapper, the real row, the real widget. */
 function renderCollaborators(people: readonly TestPerson[]) {
   const collaborators = {
     ...unavailableArtifactCollaborators(CollaboratorArtifactType.Session),

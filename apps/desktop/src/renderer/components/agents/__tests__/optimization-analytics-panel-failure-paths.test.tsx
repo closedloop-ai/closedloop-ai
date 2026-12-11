@@ -1,20 +1,3 @@
-/**
- * ISS-10903: the FAILURE and edge arms of the desktop optimization-analytics
- * panel. The sibling `optimization-analytics-panel.test.tsx` owns the happy
- * paths and the ISS-4403 content-scope arity; this file owns what happens when
- * a read does not resolve, when there is no bridge to read through, and the
- * per-card branches the happy-path file does not reach.
- *
- * Each of the three cards keeps its OWN phase, so a failure in one must not
- * blank the others — that independence is the point of the error cases below,
- * and each asserts the surviving sibling card as well as the failed one.
- *
- * The panel degrades differently per card by design: the trend and frequency
- * cards say they could not load, while the skill badge withdraws entirely
- * rather than render a variant it cannot justify. That asymmetry is pinned
- * here, not smoothed over.
- */
-
 import type {
   ComponentModelTrendPoint,
   ComponentModelTrendResponse,
@@ -54,8 +37,6 @@ describe("OptimizationAnalyticsPanel — a read that does not resolve", () => {
     await mount(target());
 
     expect(screen.getByTestId("trend-error")).toBeTruthy();
-    // An empty state would claim the component was never used — a different,
-    // false fact from "the read failed".
     expect(screen.queryByTestId("trend-empty")).toBeNull();
     expect(screen.queryByTestId("trend-rows")).toBeNull();
   });
@@ -66,7 +47,6 @@ describe("OptimizationAnalyticsPanel — a read that does not resolve", () => {
 
     expect(screen.getByTestId("frequency-error")).toBeTruthy();
     expect(screen.queryByTestId("subagent-frequency-card")).toBeNull();
-    // The trend card keeps its own phase and still renders.
     expect(screen.getByTestId("model-trend-card")).toBeTruthy();
   });
 
@@ -74,7 +54,6 @@ describe("OptimizationAnalyticsPanel — a read that does not resolve", () => {
     installDb({ skill: rejected() });
     await mount(target({ kind: "skill" }));
 
-    // No badge at all, rather than a variant the panel cannot justify.
     expect(screen.queryByTestId("skill-loaded-card")).toBeNull();
     expect(screen.queryByText("Not loading")).toBeNull();
     expect(screen.queryByText("Skill loading")).toBeNull();
@@ -88,7 +67,6 @@ describe("OptimizationAnalyticsPanel — a read that does not resolve", () => {
     });
     await mount(target({ kind: "subagent" }));
 
-    // Nothing settled, so nothing may claim a failure it never observed.
     expect(screen.getByTestId("trend-loading")).toBeTruthy();
     expect(screen.getByTestId("frequency-loading")).toBeTruthy();
     expect(screen.queryByTestId("trend-error")).toBeNull();
@@ -142,7 +120,6 @@ describe("OptimizationAnalyticsPanel — counting and cost honesty", () => {
     await mount(target());
 
     expect(screen.getByText("—")).toBeTruthy();
-    // A fabricated $0.00 would read as a real, measured cost of nothing.
     expect(screen.queryByText("$0.00")).toBeNull();
   });
 
@@ -172,7 +149,6 @@ describe("OptimizationAnalyticsPanel — the skill badge's third arm", () => {
     });
     await mount(target({ kind: "skill" }));
 
-    // Loaded requires BOTH facts; usage alone does not earn the success badge.
     expect(screen.getByText("Not loading")).toBeTruthy();
     expect(screen.queryByText("Skill loading")).toBeNull();
   });
@@ -280,8 +256,6 @@ function target(
 
 function rejected(): Promise<never> {
   const promise = Promise.reject(new Error("db closed"));
-  // Claimed immediately so the rejection is never unhandled before the card's
-  // own `.catch` attaches.
   promise.catch(() => undefined);
   return promise;
 }

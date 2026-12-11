@@ -28,12 +28,6 @@ const CONTEXT = {
   sessionId: "0196f2df-5b7d-7e72-9e4c-8d8af9fba001",
 };
 
-/**
- * The cap + 1 round-robin drives the real production entry cap rather than a
- * miniature one, so the assertion covers the shipped bound. Declared here, not
- * at the bottom, because `it(…, timeout)` is evaluated while the `describe`
- * callback runs.
- */
 const ROUND_ROBIN_TIMEOUT_MS = 30_000;
 
 const READABLE_PHASE_SOURCE = {
@@ -64,7 +58,6 @@ const READABLE_CORRECTION_SOURCE = {
   label: "changes requested",
   sourceType: "review",
 };
-/** Fails `sessionTraceThrottleSourceSchema`: `provider` and `observedAt` required. */
 const UNREADABLE_THROTTLE_SOURCE = {
   sourceType: SessionTraceThrottleSourceType.ApiError,
 };
@@ -106,8 +99,6 @@ describe("readSessionTraceSources", () => {
       "anthropic",
       "openai",
     ]);
-    // The lanes are independent: one corrupt throttle source must not empty the
-    // other two arrays.
     expect(result.tracePhaseSources).toEqual([READABLE_PHASE_SOURCE]);
     expect(result.correctionSources).toEqual([READABLE_CORRECTION_SOURCE]);
   });
@@ -149,8 +140,6 @@ describe("readSessionTraceSources", () => {
       organizationId: CONTEXT.organizationId,
       sessionId: CONTEXT.sessionId,
     });
-    // `tracePhaseSources` was whole, so it must not appear at all — an event
-    // that lists every lane every time tells the monitor nothing.
     expect(payload.fields).toEqual([
       {
         field: "throttleSources",
@@ -167,10 +156,6 @@ describe("readSessionTraceSources", () => {
   it(
     "stays bounded while a caller cycles more distinct sessions than the entry cap",
     () => {
-      // The defeat this pins: a budget keyed on the churning `sessionId` evicts
-      // its own key before reuse, so cap + 1 distinct sessions emit cap + 1
-      // times. The key is `(reason, organizationId)`, which this caller cannot
-      // churn, so the whole round-robin costs ONE event.
       const rounds = UNREADABLE_SESSION_TRACE_SOURCES_MAX_ENTRIES + 1;
       for (let round = 0; round < rounds; round += 1) {
         readSessionTraceSources(
@@ -219,9 +204,6 @@ describe("readSessionTraceSources", () => {
       buildRecord({ correctionSources: "not-json" }),
       CONTEXT
     );
-    // Same org, same window, but `unreadable_members` rather than
-    // `unreadable_value` — a newly-corrupt column must not wait out a window
-    // opened by an unrelated failure mode.
     readSessionTraceSources(
       buildRecord({
         throttleSources: [READABLE_THROTTLE_SOURCE, UNREADABLE_THROTTLE_SOURCE],

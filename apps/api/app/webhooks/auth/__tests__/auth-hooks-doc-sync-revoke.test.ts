@@ -1,12 +1,10 @@
 import type { OrganizationMembershipJSON } from "@repo/auth/server";
-import { log } from "@repo/observability/log";
-import { InternalCallFailure } from "@repo/realtime-server/internal-call";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type * as RevokeModule from "@/app/doc-sync/internal/revoke";
+import { drainRevokeRequests } from "@/app/doc-sync/internal/revoke-drain";
 import {
-  DOC_SYNC_REVOKE_FAILED_EVENT,
-  revokeDocSyncAccess,
-} from "@/app/doc-sync/internal/revoke";
+  type DeactivatedRevokeTarget,
+  deactivateAndRecordRevokes,
+} from "@/app/doc-sync/internal/revoke-queue";
 import { organizationsService } from "@/app/organizations/service";
 import { usersService } from "@/app/users/service";
 import {
@@ -15,7 +13,9 @@ import {
   handleUserDeleted,
 } from "@/app/webhooks/auth/auth-hooks";
 
-const { clientRevoke } = vi.hoisted(() => ({ clientRevoke: vi.fn() }));
+const { recorded } = vi.hoisted(() => ({
+  recorded: [] as DeactivatedRevokeTarget[],
+}));
 
 vi.mock("@repo/analytics/server", () => ({
   analytics: { identify: vi.fn(), capture: vi.fn(), groupIdentify: vi.fn() },
@@ -25,13 +25,12 @@ vi.mock("@repo/observability/log", () => ({
   log: { error: vi.fn(), info: vi.fn(), warn: vi.fn() },
 }));
 
-vi.mock("@/app/doc-sync/internal/revoke", async (importActual) => ({
-  ...(await importActual<typeof RevokeModule>()),
-  revokeDocSyncAccess: vi.fn(),
+vi.mock("@/app/doc-sync/internal/revoke-queue", () => ({
+  deactivateAndRecordRevokes: vi.fn(),
 }));
 
-vi.mock("@/app/doc-sync/internal/internal-client", () => ({
-  docSyncInternalClient: () => ({ revoke: clientRevoke }),
+vi.mock("@/app/doc-sync/internal/revoke-drain", () => ({
+  drainRevokeRequests: vi.fn(),
 }));
 
 vi.mock("@/app/organizations/service", () => ({
@@ -49,12 +48,21 @@ vi.mock("@/app/users/service", () => ({
 }));
 
 const ORG_ROW_ID = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
+const OTHER_ORG_ROW_ID = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5e";
 const USER_ROW_ID = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c";
 const OTHER_USER_ROW_ID = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5d";
 
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.mocked(revokeDocSyncAccess).mockResolvedValue(undefined);
+  recorded.length = 0;
+  vi.mocked(deactivateAndRecordRevokes).mockImplementation(
+    async (deactivate) => {
+      const deactivated = await deactivate();
+      recorded.push(...deactivated);
+      return deactivated.map(({ target }) => target);
+    }
+  );
+  vi.mocked(drainRevokeRequests).mockResolvedValue(undefined);
   vi.mocked(organizationsService.findByClerkId).mockResolvedValue({
     id: ORG_ROW_ID,
   } as never);
@@ -64,7 +72,7 @@ beforeEach(() => {
 });
 
 describe("organizationMembership.deleted", () => {
-  it("revokes the deactivated member's row", async () => {
+  it("records a revoke for the deactivated member's row in the deactivation's transaction, then drains it (PLN-2245 T-3.3)", async () => {
     const response = await handleOrganizationMembershipDeleted(membership());
 
     expect(response.status).toBe(204);
@@ -72,12 +80,15 @@ describe("organizationMembership.deleted", () => {
       "user_clerk",
       ORG_ROW_ID
     );
-    expect(vi.mocked(revokeDocSyncAccess).mock.calls).toEqual([
-      [{ userId: USER_ROW_ID }],
+    expect(recorded).toEqual([
+      { organizationId: ORG_ROW_ID, target: { userId: USER_ROW_ID } },
+    ]);
+    expect(drainRevokeRequests).toHaveBeenCalledExactlyOnceWith([
+      { userId: USER_ROW_ID },
     ]);
   });
 
-  it("revokes nothing when the member has no row (P2025)", async () => {
+  it("records nothing when the member has no row (P2025)", async () => {
     vi.mocked(usersService.deactivateByClerkIdAndOrg).mockRejectedValue(
       Object.assign(new Error("not found"), { code: "P2025" })
     );
@@ -85,38 +96,26 @@ describe("organizationMembership.deleted", () => {
     const response = await handleOrganizationMembershipDeleted(membership());
 
     expect(response.status).toBe(204);
-    expect(revokeDocSyncAccess).not.toHaveBeenCalled();
+    expect(recorded).toEqual([]);
+    expect(drainRevokeRequests).toHaveBeenCalledExactlyOnceWith([]);
   });
 
-  it("still answers 204 when doc-sync refuses the revoke, which is logged", async () => {
-    const actual = await vi.importActual<typeof RevokeModule>(
-      "@/app/doc-sync/internal/revoke"
-    );
-    vi.mocked(revokeDocSyncAccess).mockImplementation(
-      actual.revokeDocSyncAccess
-    );
-    clientRevoke.mockResolvedValue({
-      ok: false,
-      failure: InternalCallFailure.Rejected,
-      status: 503,
-    });
+  it("rejects, so the route answers 500 and Clerk redelivers, when the revoke cannot be recorded (AC-011)", async () => {
+    const failure = new Error("insert failed");
+    vi.mocked(deactivateAndRecordRevokes).mockRejectedValue(failure);
 
-    const response = await handleOrganizationMembershipDeleted(membership());
-
-    expect(response.status).toBe(204);
-    expect(clientRevoke).toHaveBeenCalledWith({ userId: USER_ROW_ID });
-    expect(log.error).toHaveBeenCalledWith(
-      "Doc sync revoke failed",
-      expect.objectContaining({ event: DOC_SYNC_REVOKE_FAILED_EVENT })
-    );
+    await expect(
+      handleOrganizationMembershipDeleted(membership())
+    ).rejects.toBe(failure);
+    expect(drainRevokeRequests).not.toHaveBeenCalled();
   });
 });
 
 describe("user.deleted", () => {
-  it("revokes every deactivated row, one per organization", async () => {
+  it("records a revoke for every deactivated row, each under its own organization", async () => {
     vi.mocked(usersService.deactivateAllByClerkId).mockResolvedValue([
-      { id: USER_ROW_ID },
-      { id: OTHER_USER_ROW_ID },
+      { id: USER_ROW_ID, organizationId: ORG_ROW_ID },
+      { id: OTHER_USER_ROW_ID, organizationId: OTHER_ORG_ROW_ID },
     ]);
 
     const response = await handleUserDeleted({
@@ -126,15 +125,33 @@ describe("user.deleted", () => {
     });
 
     expect(response.status).toBe(204);
-    expect(vi.mocked(revokeDocSyncAccess).mock.calls).toEqual([
-      [{ userId: USER_ROW_ID }],
-      [{ userId: OTHER_USER_ROW_ID }],
+    expect(recorded).toEqual([
+      { organizationId: ORG_ROW_ID, target: { userId: USER_ROW_ID } },
+      {
+        organizationId: OTHER_ORG_ROW_ID,
+        target: { userId: OTHER_USER_ROW_ID },
+      },
     ]);
+    expect(drainRevokeRequests).toHaveBeenCalledExactlyOnceWith([
+      { userId: USER_ROW_ID },
+      { userId: OTHER_USER_ROW_ID },
+    ]);
+  });
+
+  it("rejects when the revokes cannot be recorded (AC-011)", async () => {
+    vi.mocked(deactivateAndRecordRevokes).mockRejectedValue(
+      new Error("insert failed")
+    );
+
+    await expect(
+      handleUserDeleted({ object: "user", id: "user_clerk", deleted: true })
+    ).rejects.toThrow("insert failed");
+    expect(drainRevokeRequests).not.toHaveBeenCalled();
   });
 });
 
 describe("organization.deleted", () => {
-  it("revokes the deactivated organization", async () => {
+  it("records a revoke for the deactivated organization", async () => {
     vi.mocked(organizationsService.deactivateByClerkId).mockResolvedValue({
       id: ORG_ROW_ID,
     } as never);
@@ -146,12 +163,15 @@ describe("organization.deleted", () => {
     });
 
     expect(response.status).toBe(204);
-    expect(vi.mocked(revokeDocSyncAccess).mock.calls).toEqual([
-      [{ orgId: ORG_ROW_ID }],
+    expect(recorded).toEqual([
+      { organizationId: ORG_ROW_ID, target: { orgId: ORG_ROW_ID } },
+    ]);
+    expect(drainRevokeRequests).toHaveBeenCalledExactlyOnceWith([
+      { orgId: ORG_ROW_ID },
     ]);
   });
 
-  it("revokes nothing when no organization was deactivated", async () => {
+  it("records nothing when no organization was deactivated", async () => {
     vi.mocked(organizationsService.deactivateByClerkId).mockResolvedValue(null);
 
     const response = await handleOrganizationDeleted({
@@ -161,7 +181,22 @@ describe("organization.deleted", () => {
     });
 
     expect(response.status).toBe(204);
-    expect(revokeDocSyncAccess).not.toHaveBeenCalled();
+    expect(recorded).toEqual([]);
+  });
+
+  it("rejects when the revoke cannot be recorded (AC-011)", async () => {
+    vi.mocked(deactivateAndRecordRevokes).mockRejectedValue(
+      new Error("insert failed")
+    );
+
+    await expect(
+      handleOrganizationDeleted({
+        object: "organization",
+        id: "org_clerk",
+        deleted: true,
+      })
+    ).rejects.toThrow("insert failed");
+    expect(drainRevokeRequests).not.toHaveBeenCalled();
   });
 });
 

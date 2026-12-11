@@ -117,10 +117,6 @@ export function SubagentEffectivenessPanel({
         </div>
       </div>
 
-      {/* FEA-3866: the 720px-floor tree table can't collapse to a phone width,
-          so it gets a horizontal-scroll affordance (stopgap) rather than
-          overflowing the page. A dedicated card fallback for this nested tree is
-          out of scope for Phase 3. */}
       <div className="overflow-x-auto">
         <Table className="min-w-[720px]">
           <TableHeader>

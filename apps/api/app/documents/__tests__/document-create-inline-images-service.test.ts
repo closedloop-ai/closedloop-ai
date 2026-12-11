@@ -14,6 +14,7 @@ import {
   IssueStatus,
   SnapshotSource,
 } from "@repo/api/src/types/document";
+import { NotificationActorKind } from "@repo/api/src/types/notification";
 import { Result } from "@repo/api/src/types/result";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -75,7 +76,7 @@ describe("documentService.createWithInlineImages", () => {
       .mockResolvedValue(makeDocument());
     deleteSpy = vi
       .spyOn(documentService, "delete")
-      .mockResolvedValue(undefined);
+      .mockResolvedValue({ refusedFrozenTemplate: false });
     mockDeleteAttachment.mockResolvedValue(Result.ok(undefined));
     mockDocumentDetailFindFirst.mockResolvedValue({ artifactId: DOCUMENT_ID });
     mockDocumentVersionUpdateMany.mockResolvedValue({ count: 1 });
@@ -145,7 +146,9 @@ describe("documentService.createWithInlineImages", () => {
       makeCreateInput(
         "Before [[first]] between [[second]] repeat [[first]] after"
       ),
-      undefined
+      undefined,
+      undefined,
+      NotificationActorKind.User
     );
     expect(mockDocumentDetailFindFirst).toHaveBeenCalledWith({
       select: { artifactId: true },

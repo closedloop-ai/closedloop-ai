@@ -60,8 +60,6 @@ describe("pull request Session-link relink", () => {
     ).resolves.toBe(true);
 
     expect(tx.artifactLink.findMany).toHaveBeenCalledTimes(2);
-    // ISS-11608: the provider lock plus one Session-link lock; the two per-edge
-    // locks (source and target Branch) that made this 4 are gone.
     expect(tx.$executeRaw).toHaveBeenCalledTimes(2);
     expect(tx.artifactLink.upsert).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -200,14 +198,6 @@ describe("pull request Session-link relink", () => {
   });
 
   it("keeps a prose-only mention prose after a relink (ISS-5823)", async () => {
-    // Review cid 3839477585 / codex P1. A relink MOVES a link between branch
-    // artifacts; it is not new evidence about how the reference was found. Two
-    // separate defects promoted it anyway, and either alone is enough:
-    // `normalizePrRef` dropped `method` (a method-less ref reads as a
-    // pre-ISS-5823 row, therefore command-derived), and the kind was stamped
-    // `session_pr` unconditionally. A prose mention then bought its way into
-    // the metric readers and the GitHub-write authorization probe, which is
-    // exactly the gate this ticket installs.
     const links = [
       {
         id: "source-link",
@@ -251,13 +241,9 @@ describe("pull request Session-link relink", () => {
     const written = tx.artifactLink.upsert.mock.calls[0]?.[0] as {
       create: { metadata: Record<string, unknown> };
     };
-    // Provenance survives the move...
     expect(written.create.metadata.prRefs).toEqual([
       expect.objectContaining({ method: ArtifactRefMethod.PrMentionInProse }),
     ]);
-    // ...and the tier stays weak, on BOTH the scalar and the set. Asserting only
-    // one would stay green while the other promoted the link, and the metric
-    // predicate reads both.
     expect(written.create.metadata.linkKind).toBe(
       SessionArtifactLinkKind.SessionPrProse
     );

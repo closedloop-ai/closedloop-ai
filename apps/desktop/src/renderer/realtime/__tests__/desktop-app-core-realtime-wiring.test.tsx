@@ -9,12 +9,6 @@ import {
 import { DesktopAppCoreProvider } from "../../shared-agent-sessions/desktop-app-core-provider";
 import { useDesktopAuth } from "../../shared-agent-sessions/desktop-auth-provider";
 
-/**
- * PLN-2162 M4: the realtime port is only worth anything if the Cloud-mode
- * stack mounts it. Driven through `DesktopAppCoreProvider`, so removing the
- * provider from the stack reds this.
- */
-
 const originalDesktopApi = Object.getOwnPropertyDescriptor(
   window,
   "desktopApi"

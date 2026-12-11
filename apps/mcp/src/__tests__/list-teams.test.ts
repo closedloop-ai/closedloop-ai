@@ -103,8 +103,6 @@ describe("list-teams MCP tool", () => {
   });
 
   it("returns null for a field the API omitted rather than inventing one", async () => {
-    // A version-skewed server that stops sending counts must degrade to
-    // "unknown", never to a fabricated 0 that reads as a real empty team.
     apiClient.get.mockResolvedValue([
       teamRow({ memberCount: undefined, projectCount: undefined, slug: 42 }),
     ]);

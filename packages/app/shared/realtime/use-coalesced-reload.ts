@@ -2,11 +2,6 @@
 
 import { useCallback, useEffect, useRef } from "react";
 
-/**
- * A reconcile signals once per changed thread, so a burst of signals runs one
- * reload, plus one more after it when a signal arrived mid-reload: that reload
- * may have read before the signalled write committed.
- */
 export function useCoalescedReload(reload: () => Promise<unknown>): () => void {
   const latest = useRef(reload);
   useEffect(() => {

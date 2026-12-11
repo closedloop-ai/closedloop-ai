@@ -1,18 +1,3 @@
-/**
- * ISS-5489 (PLN-1694 M2): the invite spotlight's decision table.
- *
- * The half of the trigger that can be decided without a window, a bridge or a
- * flag snapshot. `invite-spotlight.test.tsx` owns the wiring the predicate
- * cannot see (which control it anchors to at each breakpoint, that "Maybe
- * later" is actually written to disk, that Invite opens the dialog).
- *
- * Every case is asked in the withholding direction. A nudge that fires at the
- * wrong moment is worse than one that waits: over the blocking consent takeover
- * it is a pop-up behind an inert overlay, at a guest it points at a dialog that
- * cannot mint an invitation, and at someone who already answered it is the app
- * asking a settled question again.
- */
-
 import { describe, expect, it } from "vitest";
 import { DesktopAuthStatus } from "../../../../shared/contracts";
 import type { SyncConsentRecord } from "../../../../shared/sync-consent";
@@ -27,7 +12,6 @@ const CONSENTED: SyncConsentRecord = {
   tier: "metadata",
 };
 
-/** Every condition satisfied — the one input shape that must return true. */
 function eligible(
   overrides: Partial<Parameters<typeof shouldShowInviteSpotlight>[0]> = {}
 ) {
@@ -85,8 +69,6 @@ describe("shouldShowInviteSpotlight", () => {
   });
 
   it("withholds while the consent takeover still owns the screen", () => {
-    // An unanswered tier means the blocking takeover is up, and everything
-    // behind it is inert — including a pop-up with two buttons.
     expect(
       shouldShowInviteSpotlight(
         eligible({
@@ -97,14 +79,6 @@ describe("shouldShowInviteSpotlight", () => {
   });
 
   it("withholds while the guided onboarding takeover is on screen", () => {
-    // ISS-11315 Defect 5, and the arm this suite had no case for. The wizard's
-    // own Continue on the sync step is what records consent, so every other
-    // condition here is satisfied at the exact moment the takeover advances to
-    // its next step — the nudge opened UNDERNEATH it. Not cosmetic: Radix
-    // closes a popover on a focus-outside and the wizard takes focus on every
-    // step change, and that auto-close runs `answer()`, which is the same sink
-    // as a deliberate "Maybe later". One frame under the dialog PERMANENTLY
-    // spends the arrival nudge for that org.
     expect(
       shouldShowInviteSpotlight(eligible({ guidedOnboardingOpen: true }))
     ).toBe(false);
@@ -129,9 +103,6 @@ describe("shouldShowInviteSpotlight", () => {
   });
 
   it("withholds until the dismissal has been read for THIS org", () => {
-    // The read is per-org and lands one tick after mount. Treating "not read
-    // yet" as "not dismissed" would flash the pop-up for one frame at every
-    // user who already said Maybe later.
     expect(
       shouldShowInviteSpotlight(
         eligible({ dismissal: { dismissed: false, organizationId: null } })
@@ -140,8 +111,6 @@ describe("shouldShowInviteSpotlight", () => {
   });
 
   it("does not carry another org's answer into this one", () => {
-    // A "Maybe later" given for the previous org is not an answer for the org
-    // signed in now — it is a different team to invite.
     expect(
       shouldShowInviteSpotlight(
         eligible({

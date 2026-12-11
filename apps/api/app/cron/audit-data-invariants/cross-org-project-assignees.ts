@@ -1,11 +1,6 @@
 import { withDb } from "@repo/database";
 import type { InvariantCheckResult } from "./service";
 
-/**
- * One statement for the count and the sample, so the two describe the same
- * snapshot: `COUNT(*) OVER ()` is evaluated before `LIMIT`, so it is the whole
- * population, not the page.
- */
 export function checkCrossOrgProjectAssignees(
   sampleLimit: number
 ): Promise<InvariantCheckResult> {

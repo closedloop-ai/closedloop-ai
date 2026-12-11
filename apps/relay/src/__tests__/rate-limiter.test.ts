@@ -21,28 +21,21 @@ describe("createRateLimiter", () => {
   });
 
   it("prune() evicts keys whose window has aged out but keeps active keys", () => {
-    // The limiter reads Date.now(), so a pinned clock replaces the real-clock
-    // margin the aged-out window used to be proven with.
     vi.useFakeTimers();
     const startedAt = new Date("2026-01-01T00:00:00.000Z").getTime();
     vi.setSystemTime(startedAt);
 
     const limiter = createRateLimiter(5, 20);
     limiter.isRateLimited("stale");
-    vi.setSystemTime(startedAt + 40); // "stale" ages past the 20ms window
-    limiter.isRateLimited("fresh"); // fresh key inside the window
+    vi.setSystemTime(startedAt + 40);
+    limiter.isRateLimited("fresh");
 
     limiter.prune();
 
-    // The stale key was evicted: its budget resets to a full window.
-    // The fresh key was retained: it still counts toward its budget.
-    // Probe with a 1-event limiter semantics by exhausting and observing.
     const probe = createRateLimiter(1, 20);
     probe.isRateLimited("x");
-    expect(probe.isRateLimited("x")).toBe(true); // sanity: probe works
+    expect(probe.isRateLimited("x")).toBe(true);
 
-    // After prune, re-using "stale" starts fresh (not rate-limited immediately
-    // even though we'd already recorded one event before pruning).
     const limiter2 = createRateLimiter(1, 20);
     limiter2.isRateLimited("stale");
     vi.setSystemTime(startedAt + 80);

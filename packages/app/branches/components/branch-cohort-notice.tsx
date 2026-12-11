@@ -12,7 +12,6 @@ import {
   type BranchCohortNoticeModel,
 } from "../lib/branch-cohort-transparency";
 
-/** Shared finite-window update notice for the web and Desktop lists. */
 export function BranchCohortNotice({
   model,
   rangeLabel,

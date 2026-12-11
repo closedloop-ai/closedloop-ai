@@ -1,10 +1,3 @@
-/**
- * ISS-12552: reference claims, one per ClosedLoop slug the session named in
- * prose, in another tool's text, or nested in a ClosedLoop call's structured
- * result (a list or search hit, a linked artifact). A reference proves a
- * mention, nothing more, so each slug is claimed once, anchored at its first
- * sighting.
- */
 import {
   type OperationClaim,
   OperationClaimSource,
@@ -21,15 +14,8 @@ const REFERENCE_SLUG_RE = new RegExp(
 
 type Sighting = { agentId?: string; at?: string };
 
-/** A slug a ClosedLoop call's result names beside the call's own target. */
 export type ResultSlugSighting = Sighting & { slug: string };
 
-/**
- * Reference claims for every slug in human and assistant prose, in the text
- * of non-ClosedLoop tools, and in ClosedLoop results' nested slugs. A
- * ClosedLoop call's raw text is never scanned: its MCP claim reads the
- * structured result, which is where `resultSlugs` come from.
- */
 export function extractReferenceClaims(
   session: NormalizedSession,
   otherToolUses: readonly IndexedToolUse[],

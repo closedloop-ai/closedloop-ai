@@ -1,17 +1,3 @@
-/**
- * Regression: an unmapped component `kind` must never crash the Agents page.
- *
- * The desktop collectors can emit a kind not in the AgentComponentKind enum,
- * and the cloud syncs it. The web workspace renders `<KindBadge kind={row.kind}>`
- * for every row (agents-table.tsx). Before the kindMeta() fallback, KindBadge
- * dereferenced `KIND_META[kind].variant` — undefined — which threw and took the
- * ENTIRE Agents page down (real prod crash: 88 synced `tool` rows). kindMeta()
- * resolves a labelized fallback instead.
- *
- * FEA-3048: `tool` is now a FIRST-CLASS mapped kind (its own "Tool" badge), so
- * it renders through KIND_META, not the fallback. A genuinely-unmapped kind
- * still exercises the fallback below.
- */
 import {
   AgentComponentKind,
   type AgentComponentKind as AgentComponentKindType,
@@ -26,9 +12,6 @@ import {
   kindMeta,
 } from "../component-meta";
 
-// A value not present in the AgentComponentKind enum / KIND_META, to exercise
-// the labelized fallback path (NOT "tool", which is now a mapped first-class
-// kind).
 const UNMAPPED_KIND = "some-future-kind" as AgentComponentKindType;
 
 describe("kindMeta", () => {
@@ -43,8 +26,6 @@ describe("kindMeta", () => {
     expect(meta).toBe(KIND_META[AgentComponentKind.Tool]);
     expect(meta.label).toBe("Tool");
     expect(meta.plural).toBe("Tools");
-    // Its own badge variant — NOT the 'outline'/'muted' Memory & config style
-    // it was formerly coerced into.
     expect(meta.label).not.toBe("Memory & config");
   });
 
@@ -135,17 +116,12 @@ describe("KindLabel", () => {
 
 describe("hasVersionHistoryAffordance (FEA-4267)", () => {
   it("is true only for the prompt kinds whose detail page shows a version dropdown", () => {
-    // Subagent/command/skill render the Prompt panel (the only version selector),
-    // so a catalog "N versions" count links to a real destination for them.
     expect(hasVersionHistoryAffordance(AgentComponentKind.Subagent)).toBe(true);
     expect(hasVersionHistoryAffordance(AgentComponentKind.Command)).toBe(true);
     expect(hasVersionHistoryAffordance(AgentComponentKind.Skill)).toBe(true);
   });
 
   it("is false for kinds whose detail page has no version selector", () => {
-    // Mcp/plugin/workflow are observed but render NO Prompt panel; hook/config/
-    // tool/orchestration have no version affordance either. A count for any of
-    // them would send the user hunting for a dropdown that is not there.
     expect(hasVersionHistoryAffordance(AgentComponentKind.Mcp)).toBe(false);
     expect(hasVersionHistoryAffordance(AgentComponentKind.Plugin)).toBe(false);
     expect(hasVersionHistoryAffordance(AgentComponentKind.Workflow)).toBe(

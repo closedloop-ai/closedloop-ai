@@ -93,7 +93,6 @@ describe("parseHealthPayload", () => {
       19_432
     );
 
-    // Invalid types should be caught and defaulted
     expect(result).toEqual({
       detected: true,
       port: 19_432,

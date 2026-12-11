@@ -5,15 +5,6 @@ import {
   ThreadChangeKind,
 } from "../comment-thread-signal";
 
-/**
- * Move duplicate-owned comment projections onto a canonical PR while
- * preserving the original generic thread, comments, and provider child rows.
- * Every read/write is constrained through the owning organization. Each moved
- * thread's revision moves on once, and it is signalled on the branch it now
- * belongs to and, when it changed branch, on the branch it left (PLN-2122
- * Step 4). A move that only finishes one already signalled (the second hop
- * through a staging pull request) passes `signalMoves: false`.
- */
 export async function relinkPullRequestComments(
   tx: RelinkPullRequestCommentsClient,
   input: {

@@ -44,8 +44,6 @@ describe("indexTraceCommentAfterCommit (FEA-3930 write hook)", () => {
         entityId: "c1",
         body: "this needs a fix",
         assigneeId: "author-3",
-        // Anchor artifact TYPE (session) rides in entitySubtype; anchor id in
-        // anchorEntityId — together they build the session deep link.
         entitySubtype: ArtifactType.SESSION,
         anchorEntityId: "session-artifact-1",
       })

@@ -1,16 +1,3 @@
-/**
- * Branch coverage for `githubServerSyncService.refreshTombstonedBranchPullRequest`
- * (ISS-11280). `sync-service.test.ts` drives the Clerk-backed happy path and
- * the provider-rejection statuses; this file pins the arms it never reaches:
- * a missing target or non-App branch, an unparseable repository name, a
- * revoked credential, a lost refresh claim, provider rate limiting and its
- * retry window, the three settle-transaction failure shapes, a renamed
- * repository, and the default clock.
- *
- * The credential resolver is mocked at its module seam so each denial reason
- * can be chosen directly instead of being reverse-engineered through Clerk.
- */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@repo/database", async () => {
@@ -101,8 +88,6 @@ import {
 } from "./sync-service";
 
 const TOMBSTONED_AT = new Date("2026-07-06T08:30:00.000Z");
-// The wall clock during every case, deliberately NOT the fixture's `now`, so a
-// write that reads the real clock instead of the caller's `now` is visible.
 const WALL_CLOCK = new Date("2026-07-06T09:05:00.000Z");
 const REFRESH_WINDOW_MS = 30_000;
 const PR_DETAIL_ID = "pr-detail-1";
@@ -114,16 +99,12 @@ const REPOSITORY_WHERE = {
   githubRepoId: "gh-repo-1",
 } as const;
 
-/** The failure-stamp provenance columns, as `gitHubFetchProvenanceData` spells them. */
 function failureProvenance(reason: GitHubSyncResultReason) {
   return {
     fetchCredentialType: GitHubFetchCredentialType.UserOAuth,
     fetchCredentialOwnerId: actorUserId,
     fetchMechanism: GitHubFetchMechanism.Rest,
     fetchTrigger: GitHubFetchTrigger.UserAction,
-    // pins current behavior; looks odd because the failure stamp builds its
-    // provenance without passing the caller's `now`, so `fetchObservedAt` is
-    // the wall clock while `lastRefreshAttemptAt` on the same row is `now`.
     fetchObservedAt: WALL_CLOCK,
     fetchResultReason: reason,
   };
@@ -502,9 +483,6 @@ describe("githubServerSyncService.refreshTombstonedBranchPullRequest branch arms
     ]);
   });
 
-  // pins current behavior; looks odd because a provider-reported
-  // `retryAfterSeconds: 0` is falsy and is dropped exactly like a missing
-  // value, so the caller cannot tell "retry now" from "no window given".
   it.each([{ retryAfterSeconds: null }, { retryAfterSeconds: 0 }])(
     "omits retryAfterSeconds when the rate limit reports $retryAfterSeconds",
     async ({ retryAfterSeconds }) => {
@@ -584,7 +562,6 @@ describe("githubServerSyncService.refreshTombstonedBranchPullRequest branch arms
       mergedAt: new Date("2026-07-06T10:00:00.000Z"),
       closedAt: new Date("2026-07-06T10:00:00.000Z"),
     });
-    // The branch base/head write comes after lifecycle and never lands.
     expect(mockDb.branchDetail.updateMany).not.toHaveBeenCalled();
   });
 

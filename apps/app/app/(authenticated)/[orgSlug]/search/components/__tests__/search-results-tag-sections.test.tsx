@@ -10,21 +10,11 @@ import type {
   GlobalSearchResponse,
   ProjectSearchResult,
 } from "@repo/api/src/types/search";
-import { ARTIFACT_PRIORITY_UNSET_FLAG_KEY } from "@repo/app/documents/lib/artifact-priority-unset-flag";
 import { PRIORITY_LABELS } from "@repo/app/shared/lib/priority-constants";
 import { PRIORITY_LABEL_NONE } from "@repo/design-system/lib/priority-order";
 import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { SearchResults } from "../search-results";
-
-// This file covers the tag-filtered (`?tagId=`) legacy grouped table — the
-// three artifact/feature/project sections and the loading/no-data edges of
-// TagSearchResults. The sibling `search-results.test.tsx` already covers the
-// unified FTS panel and the tag-search zero/error/clear paths with EMPTY
-// documents/projects arrays, so none of those arrays ever held a row and the
-// three grouped sections, TitleCell's href branch, and their per-row label
-// fallbacks were never exercised. Kept as its own file rather than edits to
-// that existing suite (ISS-9169: one worker per file).
 
 const routerReplaceMock = vi.fn();
 const useGlobalSearchMock = vi.fn();
@@ -49,7 +39,6 @@ vi.mock("@/hooks/use-org-slug", () => ({
 
 const mockUseFeatureFlagEnabledOptional = vi.fn();
 
-// Key-aware: a mock answering every key alike would let one gate decide another.
 vi.mock(
   "@repo/app/shared/feature-flags/use-feature-flag-enabled",
   async (importOriginal) => ({
@@ -61,9 +50,6 @@ vi.mock(
   })
 );
 
-// Only `useGlobalSearch` (the tag-search hook) needs a seam here — every test
-// in this file renders with a `tagId`, so `UnifiedSearchPanel` (and its
-// `useSearchPanelState`) never mounts.
 vi.mock("@repo/app/search/hooks/use-search", async () => {
   const actual = await vi.importActual<
     typeof import("@repo/app/search/hooks/use-search")
@@ -130,11 +116,6 @@ describe("SearchResults tag search — grouped sections", () => {
             id: "doc-2",
             title: "Legacy Doc",
             slug: "legacy-doc",
-            // Pins current behavior, and it looks wrong: DocumentSearchResult.type
-            // is typed as the closed DocumentType union, but useGlobalSearch never
-            // validates the response against a schema (no zod .parse, unlike
-            // useUnifiedSearch), so a legacy/version-skewed server value reaches
-            // this cell verbatim. Cast to simulate that cross-repo boundary case.
             type: "LEGACY_TYPE" as DocumentType,
             status: DocumentStatus.Approved,
             projectName: null,
@@ -155,8 +136,6 @@ describe("SearchResults tag search — grouped sections", () => {
     expect(screen.getByText("PRD")).toBeInTheDocument();
     expect(screen.getByText("Alpha Project")).toBeInTheDocument();
 
-    // The legacy type has no route prefix, so its title renders as plain text
-    // (not a link) and its type label falls back to the raw stored value.
     expect(screen.queryByRole("link", { name: "Legacy Doc" })).toBeNull();
     expect(screen.getByText("Legacy Doc")).toBeInTheDocument();
     expect(screen.getByText("LEGACY_TYPE")).toBeInTheDocument();
@@ -197,8 +176,6 @@ describe("SearchResults tag search — grouped sections", () => {
       "/acme/documents/ship-it"
     );
     expect(screen.getByText("Beta Project")).toBeInTheDocument();
-    // Exactly one priority badge exists — proving the second feature (null
-    // priority) rendered no badge, not merely that the first feature's did.
     expect(screen.getAllByText("High")).toHaveLength(1);
 
     expect(
@@ -224,8 +201,6 @@ describe("SearchResults tag search — grouped sections", () => {
             name: "Unassigned Project",
             teamId: null,
             teamName: null,
-            // Same cross-repo-drift rationale as the legacy document type above:
-            // ProjectStatus is a closed union but this response is unvalidated.
             status: "LEGACY_STATUS" as ProjectStatus,
             priority: null,
           }),
@@ -249,8 +224,6 @@ describe("SearchResults tag search — grouped sections", () => {
     expect(screen.getByText("Urgent")).toBeInTheDocument();
     expect(screen.getByText("Core Team")).toBeInTheDocument();
 
-    // No teamId means no route to a team-scoped project page, so the title
-    // must fall back to plain (non-link) text.
     expect(
       screen.queryByRole("link", { name: "Unassigned Project" })
     ).toBeNull();
@@ -259,28 +232,7 @@ describe("SearchResults tag search — grouped sections", () => {
     expect(screen.getByText("-")).toBeInTheDocument();
   });
 
-  test("flag off: an unset project priority still shows Medium, as it did before a project could hold none", () => {
-    useGlobalSearchMock.mockReturnValue({
-      data: globalResponse({
-        projects: [
-          projectSearchResult({ name: "Unset Project", priority: null }),
-        ],
-      }),
-      isLoading: false,
-    });
-
-    render(<SearchResults />);
-
-    expect(
-      screen.getByText(PRIORITY_LABELS[Priority.Medium])
-    ).toBeInTheDocument();
-    expect(screen.queryByText(PRIORITY_LABEL_NONE)).toBeNull();
-  });
-
-  test("flag on: an unset project priority says No priority instead of showing a Medium badge", () => {
-    mockUseFeatureFlagEnabledOptional.mockImplementation(
-      (key: string) => key === ARTIFACT_PRIORITY_UNSET_FLAG_KEY
-    );
+  test("an unset project priority says No priority instead of showing a Medium badge", () => {
     useGlobalSearchMock.mockReturnValue({
       data: globalResponse({
         projects: [

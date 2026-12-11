@@ -9,6 +9,7 @@ import {
   sessionsCustomFieldColumnId,
 } from "@repo/app/agents/components/sessions/sessions-list-custom-fields";
 import { isSessionsCustomFieldColumnId } from "@repo/app/agents/components/sessions/sessions-list-view-state";
+import { useSessionsRememberedView } from "@repo/app/agents/hooks/use-sessions-remembered-view";
 import { useSessionsViewState } from "@repo/app/agents/hooks/use-sessions-view-state";
 import { DEFAULT_SESSION_FACET_FILTERS } from "@repo/app/agents/lib/session-filter-adapter";
 import { SessionSortDir } from "@repo/app/agents/lib/session-sort-group";
@@ -22,24 +23,9 @@ import { useCallback, useMemo } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { SessionsListV2Host } from "@/components/agent-sessions/sessions-list-v2-host";
 
-/**
- * ISS-10356 — the web half of the Sessions saved view's custom-field asymmetry,
- * through the REAL `useSessionsViewState` and the REAL `SessionsListV2Host`,
- * wired the way `sessions-v2-page.tsx` wires them.
- *
- * The ruling (Perrin, confirmed with Marisol, 2026-09-15): a custom-field column's
- * WIDTH belongs to the saved view; its VISIBILITY stays host-local (FEA-4222).
- * Both halves are asserted against the stored record itself, because a
- * width-only assertion stays green with visibility leaking into the record.
- */
-
 const PERSIST_KEY = "sessions:web";
-/** The per-user key `AppCoreStoryProviders`' static auth (`user_test`) writes. */
 const STORAGE_KEY = `sessions:saved-view:${PERSIST_KEY}:u:user_test`;
 const SESSION_ID = "ses-1";
-// Names no built-in Sessions column carries (there is a built-in "Priority"),
-// so each resize handle and menu row is the custom column's alone. UUID ids,
-// as `CustomField.id` is: only such a column's width is saved.
 const TIER_FIELD = createSessionCustomFieldFixture({
   id: "0197f3c2-0000-7000-8000-000000000001",
   name: "Tier",
@@ -51,13 +37,16 @@ const COHORT_FIELD = createSessionCustomFieldFixture({
 const TIER_COLUMN_ID = sessionsCustomFieldColumnId(TIER_FIELD.id);
 const COHORT_COLUMN_ID = sessionsCustomFieldColumnId(COHORT_FIELD.id);
 const TIER_RESIZE_HANDLE = /^Resize Tier column,/;
-/** The handle names the column's CURRENT width, so it is exact per column. */
 const TIER_HANDLE_WIDTH = /^Resize Tier column, (\d+) pixels wide/;
 const STORED_WIDTH_PX = 333;
 const BUILT_IN_COLUMN_ID = "cost";
 const BUILT_IN_WIDTH_PX = 277;
 const DRAG_DELTA_PX = 80;
 const WIDE_CONTAINER_PX = 1800;
+
+vi.unmock("@repo/navigation/use-navigation");
+vi.unmock("@repo/navigation/use-path");
+vi.unmock("@repo/navigation/use-search-params-value");
 
 vi.mock("@repo/app/documents/hooks/use-artifact-favorites", () => ({
   useFavoriteArtifacts: () => ({ data: [], isError: false, isPending: false }),
@@ -84,14 +73,15 @@ const ITEMS: readonly AgentSessionListItem[] = [
   createAgentSessionListItemFixture({ id: SESSION_ID, name: "agent/one" }),
 ];
 
-/** The page's half, as `sessions-v2-page.tsx` builds it from the same hook. */
 function PageUnderTest() {
   const view = useSessionsViewState(PERSIST_KEY);
+  const { groupBy, setGroupBy } = useSessionsRememberedView({
+    ownerScope: true,
+    store: view.rememberedStore,
+  });
   const {
     dateRange,
-    groupBy,
     secondarySorts,
-    setGroupBy,
     setSecondarySorts,
     setSort,
     sortDir,
@@ -99,8 +89,6 @@ function PageUnderTest() {
     toggleColumn,
     visibleColumns,
   } = view;
-  // Memoized per field, as the page does, so the host sees a new view only
-  // when the saved view actually moved.
   const hostView: SessionsHostViewState = useMemo(
     () => ({
       dateRange,
@@ -154,15 +142,10 @@ function PageUnderTest() {
 
 let restoreContainerWidth: (() => void) | null = null;
 
-// jsdom implements no pointer capture; the resize drag calls it.
 beforeAll(() => {
   if (!Element.prototype.setPointerCapture) {
-    Element.prototype.setPointerCapture = () => {
-      // no-op
-    };
-    Element.prototype.releasePointerCapture = () => {
-      // no-op
-    };
+    Element.prototype.setPointerCapture = () => {};
+    Element.prototype.releasePointerCapture = () => {};
   }
 });
 
@@ -177,7 +160,6 @@ function renderPage() {
   return render(<PageUnderTest />, { wrapper: AppCoreStoryProviders });
 }
 
-/** A whole record: a partial one fails the schema and restores nothing. */
 function storedRecord(columnWidths: Record<string, number>) {
   return {
     columnWidths,
@@ -201,7 +183,6 @@ function header(columnId: string) {
   );
 }
 
-/** The grid's resolved tracks, which `GridTableV2` puts on every data row. */
 function gridTemplateColumns(): string {
   const row = document.querySelector<HTMLElement>("[data-grid-row-id]");
   if (!row) {
@@ -229,14 +210,11 @@ function dragTierColumn() {
 }
 
 function hideCohortColumn() {
-  // Radix dropdowns open on `pointerdown`, not `click`.
   fireEvent.pointerDown(screen.getByRole("button", { name: "Options" }), {
     button: 0,
     ctrlKey: false,
   });
   fireEvent.click(screen.getByRole("menuitem", { name: COHORT_FIELD.name }));
-  // The switch row keeps the menu open; close it so the grid is not
-  // `aria-hidden` behind it.
   fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
 }
 
@@ -254,9 +232,6 @@ describe("Sessions saved view — custom-field columns on the web page (ISS-1035
   });
 
   it("restores a record written before custom-field widths were saved at the declared default", () => {
-    // The shape every record written before this change has: a built-in width
-    // and nothing for a custom field. It must restore exactly as it did — the
-    // built-in width applied, the custom column on its declared default.
     localStorage.setItem(
       STORAGE_KEY,
       JSON.stringify(storedRecord({ [BUILT_IN_COLUMN_ID]: BUILT_IN_WIDTH_PX }))
@@ -274,7 +249,6 @@ describe("Sessions saved view — custom-field columns on the web page (ISS-1035
     dragTierColumn();
     hideCohortColumn();
 
-    // Both gestures still work — visibility host-local, for this mount.
     expect(header(COHORT_COLUMN_ID)).toBeNull();
     expect(tierColumnWidthPx()).toBe(
       SESSION_CUSTOM_FIELD_WIDTH_PX + DRAG_DELTA_PX
@@ -283,8 +257,6 @@ describe("Sessions saved view — custom-field columns on the web page (ISS-1035
     expect(stored.columnWidths?.[TIER_COLUMN_ID]).toBe(
       SESSION_CUSTOM_FIELD_WIDTH_PX + DRAG_DELTA_PX
     );
-    // The half that is easy to add by accident: hiding a custom field must not
-    // reach the record's visibility axes.
     expect(
       (stored.hiddenColumns ?? []).filter(isSessionsCustomFieldColumnId)
     ).toEqual([]);

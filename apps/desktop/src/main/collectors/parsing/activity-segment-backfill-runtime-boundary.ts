@@ -1,3 +1,4 @@
+import { ACTIVITY_SEGMENT_BACKFILL_STORE_OP } from "../../database/activity-segment-backfill-contract.js";
 import {
   type ActivitySegmentBackfillResult,
   backfillChangedActivitySegmentProjection,
@@ -13,16 +14,11 @@ type ActivitySegmentBackfillRuntimeBoundaryOptions = {
   getWindow: () => DbChangedWindow | null;
 };
 
-/**
- * Runs the runtime-facing DB-host activity-segment backfill op and invalidates
- * the renderer session projection when any session was re-tiled. Segments are a
- * pure local derivation with no follow-up work of any kind.
- */
 export async function runActivitySegmentBackfillRuntimeBoundary(
   options: ActivitySegmentBackfillRuntimeBoundaryOptions
 ): Promise<ActivitySegmentBackfillResult | null> {
   const backfillSummary = (await options.invokeStoreOp(
-    "activitySegments.backfill"
+    ACTIVITY_SEGMENT_BACKFILL_STORE_OP
   )) as ActivitySegmentBackfillResult;
   if (!options.shouldContinue()) {
     return null;

@@ -21,35 +21,19 @@ export type BaselineSessionWindow = {
   endDate: Date;
 };
 
-/**
- * The single row {@link queryBaselineFallbackLoc} returns: the unkeyable
- * fallback total, plus one LOC value per keyed fallback branch in
- * `(repository, branch)` order. Both halves derive from ONE `fallback_sessions`
- * CTE (ISS-9114) — they used to be two statements that each re-derived it from
- * the same window predicate.
- */
 type BaselineFallbackLocRow = {
   unkeyableLoc: bigint | number | null;
   keyedLocs: readonly (bigint | number | null)[] | null;
 };
 
-/** Upper bound on distinct fallback branches summed for the baseline LOC. */
 const BASELINE_FALLBACK_BRANCH_CAP = 5000;
 const BASELINE_FALLBACK_BRANCH_QUERY_LIMIT = BASELINE_FALLBACK_BRANCH_CAP + 1;
 
-/**
- * FEA-3633: baseline LOC with branch/PR-total fallback deduped per branch. The
- * non-fallback part stays a rowless Prisma aggregate; fallback rows group through
- * the SessionBranch/metric-PR link so the deleted session scalar is not needed.
- */
 export async function computeDedupedBaselineLoc(
   db: DbClient,
   baseline: BaselineSessionWindow
 ): Promise<{ loc: number; truncated: boolean }> {
   const baselineWhere = baselineSessionWhere(baseline);
-  // ISS-9114: the non-fallback aggregate and the fallback read cover disjoint
-  // halves of one window and neither feeds the other, so they are issued
-  // concurrently rather than awaited in turn.
   const [nonFallbackAgg, fallbackRows] = await Promise.all([
     db.sessionDetail.aggregate({
       where: {
@@ -95,17 +79,6 @@ export function baselineSessionWhere(
   };
 }
 
-/**
- * Both fallback LOC halves in ONE statement (ISS-9114). The unkeyable sum and
- * the per-branch keyed groups are each a read of the SAME `fallback_sessions`
- * scope, which two statements derived twice — a full window scan joined to
- * `artifacts`, paid over again for the second half.
- *
- * The keyed half stays a list rather than a SQL sum because
- * {@link BASELINE_FALLBACK_BRANCH_CAP} truncation is detected by the group
- * COUNT, and `array_agg`'s explicit ordering keeps the retained prefix the same
- * `(repository, branch)` head the two-statement form summed.
- */
 function queryBaselineFallbackLoc(
   db: DbClient,
   baseline: BaselineSessionWindow

@@ -22,21 +22,6 @@ import { LossCauses } from "./components/loss-causes";
 import { LossTrend } from "./components/loss-trend";
 import { LostSessionsTable } from "./components/lost-sessions-table";
 
-/**
- * ISS-4987. Wall-clock lost to sessions that produced nothing, sliceable by
- * person and cause, with systemic loss held apart from coachable loss
- * everywhere it appears.
- *
- * Reading order is deliberate: what was lost and who could have prevented it,
- * then whether it is getting worse, then who, then why, then the runs
- * themselves. A manager should be able to stop after the first block.
- *
- * Three states are never conflated. `isPending` is the skeleton; a widget key
- * in `unavailableWidgets` (or a failed read) is a dash with a reason; a real
- * `0` is a measurement and renders as one. On a screen whose subject is
- * failure, a fabricated zero reads as "no problem here".
- */
-
 export function LostWorkPageClient() {
   const [period, setPeriod] = useState<InsightsPeriod>(
     DEFAULT_SESSION_ANALYTICS_PERIOD
@@ -75,7 +60,6 @@ export function LostWorkPageClient() {
     (value) => value.lostSessions
   );
 
-  // plain <div>, not <main>: the shell's SidebarInset owns the page's single main landmark (no-nested-main-landmark gate).
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-background">
       <AnalyticsPageHeader
@@ -114,14 +98,6 @@ export function LostWorkPageClient() {
   );
 }
 
-/**
- * One rollup, or `null` when it settled without a value.
- *
- * A widget is unavailable when the response listed its key, or when the read
- * itself failed and there is no response at all. Both are SETTLED states the
- * surface renders as a dash with a reason, never as a zero and never as a
- * skeleton that never resolves.
- */
 function readWidget<TValue>(
   response: LostWorkInsightsResponse | null,
   widget: LostWorkWidget,
@@ -133,11 +109,6 @@ function readWidget<TValue>(
   return select(response);
 }
 
-/**
- * Every lost session in range, summed from the class counts so the sessions
- * table's caption reconciles with the strip at the top of the screen instead of
- * counting only the rows the server chose to send.
- */
 function countLostSessions(
   totals: LostWorkInsightsResponse["totals"] | null
 ): number | null {

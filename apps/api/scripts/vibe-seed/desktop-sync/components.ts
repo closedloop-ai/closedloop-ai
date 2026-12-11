@@ -3,7 +3,6 @@ import { AgentSessionSyncMode } from "@repo/api/src/types/agent-session";
 import { deterministicUuid } from "@repo/database/scripts/seed/helpers";
 import { z } from "zod";
 import { desktopComponentsSyncService } from "@/app/desktop/components/sync/service";
-import { chunksOf } from "@/lib/chunks-of";
 import { parseDesktopAgentComponentsPayload } from "@/lib/desktop-agent-components-parse";
 import { parseJsonObject } from "@/lib/json-schema";
 import { openSnapshot } from "../../perf-import-desktop-snapshot-reads";
@@ -14,26 +13,11 @@ import {
   resolveDesktopSyncTarget,
 } from "./sync-target";
 
-/**
- * ISS-12017: replay the golden Desktop store's component inventory through
- * `desktopComponentsSyncService`, the service behind `POST
- * /desktop/components/sync`. Each `agent_components` row becomes one
- * `SyncedComponent`, carrying the retained `agent_component_versions` revisions
- * of its family as `variants` the way Desktop's `component-sync-source.ts`
- * packs them, so the cloud writes the `AgentComponent` and
- * `AgentComponentVersion` rows (and their definition-registry rows) itself.
- */
-
 export const DESKTOP_COMPONENTS_STAGE = "desktop-components";
 
-/**
- * Components per request. Desktop's chunker sizes requests by bytes under the
- * route's 256 KiB cap; the golden inventory's largest family fits many times
- * over at this count, and {@link syncComponentBatch} still refuses any batch
- * the route would.
- */
-const COMPONENTS_PER_BATCH = 40;
-const ROUTE_MAX_BYTES = 262_144;
+export const ROUTE_MAX_BYTES = 262_144;
+export const ENVELOPE_HEADROOM_BYTES = 8192;
+const BATCH_BYTE_BUDGET = ROUTE_MAX_BYTES - ENVELOPE_HEADROOM_BYTES;
 
 const COMPONENT_SELECT = `
   SELECT
@@ -127,7 +111,7 @@ export async function syncGoldenComponents(
   const wire = components.map((component) =>
     toSyncedComponent(component, versionsByFamily, target, tally)
   );
-  const batches = chunksOf(wire, COMPONENTS_PER_BATCH);
+  const batches = packByBytes(wire);
   for (const [index, batch] of batches.entries()) {
     await syncComponentBatch(target, batch, index);
   }
@@ -226,10 +210,6 @@ function parseMetadata(text: string | null) {
   return text === null ? null : parseJsonObject(JSON.parse(text));
 }
 
-/**
- * Desktop keys a retained revision family by the definition's `externalId`,
- * which `agent_components` stores in both `external_id` and `component_key`.
- */
 function familyKey(componentKind: string, componentKey: string): string {
   return `${componentKind}\u0000${componentKey}`;
 }
@@ -267,4 +247,30 @@ function readStoredInventory(storePath: string): {
   } finally {
     db.close();
   }
+}
+
+function packByBytes(
+  components: Record<string, unknown>[]
+): Record<string, unknown>[][] {
+  const batches: Record<string, unknown>[][] = [];
+  let current: Record<string, unknown>[] = [];
+  let currentBytes = 0;
+  for (const component of components) {
+    const bytes = Buffer.byteLength(JSON.stringify(component), "utf8");
+    const separator = current.length > 0 ? 1 : 0;
+    if (
+      current.length > 0 &&
+      currentBytes + separator + bytes > BATCH_BYTE_BUDGET
+    ) {
+      batches.push(current);
+      current = [];
+      currentBytes = 0;
+    }
+    currentBytes += (current.length > 0 ? 1 : 0) + bytes;
+    current.push(component);
+  }
+  if (current.length > 0) {
+    batches.push(current);
+  }
+  return batches;
 }

@@ -38,10 +38,6 @@ describe("relinkPullRequestSessionLinksInTransaction (branch pins)", () => {
   });
 
   it("is a no-op when a matching link is discovered but no longer matches once re-read under lock", async () => {
-    // The discovery read (unlocked) sees a matching link; the second, re-read
-    // is what the relink actually acts on. A link that stopped matching
-    // between the two reads (e.g. concurrently edited) means there is
-    // nothing left to move once the advisory lock is held.
     const discoveryLink = {
       id: "source-link",
       sourceId: SESSION_ID,
@@ -125,9 +121,6 @@ describe("relinkPullRequestSessionLinksInTransaction (branch pins)", () => {
     const tx = {
       $executeRaw: vi.fn().mockResolvedValue(1),
       artifactLink: {
-        // Keyed on the `where` shape rather than call order: the discovery
-        // read has no `sourceId` filter, the locked re-read does, and the two
-        // must not be interchangeable.
         findMany: vi
           .fn()
           .mockImplementation((args: { where: unknown }) =>
@@ -153,8 +146,6 @@ describe("relinkPullRequestSessionLinksInTransaction (branch pins)", () => {
       })
     ).resolves.toBe(true);
 
-    // Only the genuinely matching link is deleted; the unparseable one was
-    // never a candidate and is left completely alone.
     expect(tx.artifactLink.delete).toHaveBeenCalledTimes(1);
     expect(tx.artifactLink.delete).toHaveBeenCalledWith({
       where: { id: "source-link" },
@@ -226,9 +217,6 @@ describe("relinkPullRequestSessionLinksInTransaction (branch pins)", () => {
       })
     ).resolves.toBe(true);
 
-    // The PR contribution moved off this link entirely, but its own
-    // `branchLinked` evidence means the link must not be deleted outright —
-    // it degrades to a bare SessionBranch link instead.
     expect(tx.artifactLink.delete).not.toHaveBeenCalled();
     expect(tx.artifactLink.update).toHaveBeenCalledWith({
       where: { id: "source-link" },
@@ -389,8 +377,6 @@ describe("relinkPullRequestSessionLinksInTransaction (branch pins)", () => {
         sourceId: SESSION_ID,
         targetId: TARGET_BRANCH_ID,
         metadata: {
-          // Claims the canonical multi-PR kind but carries no `prRefs` — an
-          // invalid canonical shape `classifySessionPrMetadata` fails closed on.
           linkKind: SessionArtifactLinkKind.SessionPr,
           linkKinds: [SessionArtifactLinkKind.SessionPrSet],
           repositoryFullName: "closedloop-ai/closedloop-ai",

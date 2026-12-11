@@ -4,14 +4,6 @@ import type { ReactNode } from "react";
 import { expect, within } from "storybook/test";
 import { FeatureFlagPending } from "./feature-flag-pending";
 
-/**
- * The live region a flag-gated surface shows while PostHog has not answered.
- *
- * Reaching this state by hand needs a flag read that stalls or never lands, so
- * neither the visuals nor the screen-reader behavior are otherwise reviewable.
- * Both real geometries render here because the component's job is to hold one
- * announcement contract across two very different layouts.
- */
 const LOADING_PAGE = "Loading page";
 const LOADING_TAGS = "Loading Tags";
 
@@ -67,12 +59,6 @@ export default meta;
 
 type Story = StoryObj<typeof meta>;
 
-/**
- * Pins the announcement contract on both regions, in the two ways the shipped
- * bug broke it. The all-stories sweep runs `play`, so these fail CI rather than
- * decorating a gallery. Checked against the pre-fix markup: restoring
- * `aria-busy` fails the first, re-hiding the sentence fails the second.
- */
 export const Default: Story = {
   play: ({ canvasElement }) => {
     const canvas = within(canvasElement);
@@ -80,13 +66,8 @@ export const Default: Story = {
     for (const label of [LOADING_PAGE, LOADING_TAGS]) {
       const region = canvas.getByRole("status", { name: label });
 
-      // `aria-busy` suppresses a live region's output. This one unmounts rather
-      // than flipping it false, so the suppression would never lift.
       expect(region).not.toHaveAttribute("aria-busy");
 
-      // `role="status"` is not named by its content, and the bars are
-      // decorative, so without the visually-hidden sentence there is nothing
-      // for a screen reader to speak.
       expect(region).toHaveTextContent(label);
     }
   },

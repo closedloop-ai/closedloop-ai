@@ -58,7 +58,6 @@ describe("listenerClientConfig", () => {
       password: "secret",
     });
 
-    // A `ca` would replace the store NODE_EXTRA_CA_CERTS extends.
     expect(config.ssl).toEqual({ rejectUnauthorized: true });
   });
 

@@ -1,11 +1,3 @@
-/**
- * ISS-8970: a user rename re-derives the cached PEOPLE sort key
- * (`custom_field_values.display_value`) for every row naming that user.
- *
- * Real Postgres because the contract is about what lands in the column, where
- * the GIN-served read stops, and what a compare-and-set UPDATE does under a
- * concurrent value write — none of which a mocked client can replay.
- */
 import { randomUUID } from "node:crypto";
 import {
   CustomFieldEntityType,
@@ -105,11 +97,6 @@ function refresh(userId: string, organizationId: string) {
   return refreshPeopleDisplayValuesForUser(userId, organizationId);
 }
 
-/**
- * A client whose compare-and-set UPDATE runs `beforeStatement` first, so a test
- * can land a competing write in the window between the refresh's read and its
- * write. Only `$queryRaw` is intercepted; every read goes to the real client.
- */
 function interceptCompareAndSet(
   db: TransactionClient,
   beforeStatement: () => Promise<void>
@@ -176,9 +163,6 @@ describe.skipIf(!hasDatabase)(
         await setPeople(fieldId, alanOnly, organizationId, [alan.id]);
         const alanRow = await readRow(fieldId, alanOnly);
 
-        // A MULTI_ENUM row whose `peopleValueIds` holds the user — a shape the
-        // write path never produces, so it must be a query guarantee that it is
-        // not rewritten.
         const multiEnumFieldId = await seedField(
           organizationId,
           CustomFieldType.MultiEnum
@@ -198,8 +182,6 @@ describe.skipIf(!hasDatabase)(
             select: { id: true },
           })
         );
-        // A row in ANOTHER org naming this org's user — schema-valid, never
-        // written by the service; the org predicate keeps it out.
         const foreignFieldId = await seedField(
           otherOrganizationId,
           CustomFieldType.People
@@ -255,8 +237,6 @@ describe.skipIf(!hasDatabase)(
         await setPeople(fieldId, adaDoc, organizationId, [ada.id]);
         const before = await readRow(fieldId, adaDoc);
 
-        // A NULL-stored column naming only a nameless person: the recomputed
-        // key is "", which is the same nothing — not a change.
         const namelessDoc = await seedDocumentArtifact(organizationId);
         await withDb((db) =>
           db.customFieldValue.create({
@@ -322,10 +302,6 @@ describe.skipIf(!hasDatabase)(
         await setPeople(fieldId, doc, organizationId, [ada.id]);
         await renameRaw(ada.id, "Byron");
 
-        // Interleave: the refresh's read sees [ada]; before its UPDATE lands, a
-        // value write replaces the people with [alan] and caches "Alan T.".
-        // The CAS predicate no longer matches, so the row keeps the writer's
-        // string instead of "Ada B." derived from an array it no longer holds.
         let interleaved = false;
         const rewritten = await withDb(async (db) => {
           const findMany = db.customFieldValue.findMany.bind(
@@ -373,11 +349,6 @@ describe.skipIf(!hasDatabase)(
         const doc = await seedDocumentArtifact(organizationId);
         await setPeople(fieldId, doc, organizationId, [ada.id]);
 
-        // Two rename deliveries interleave: this refresh reads the row and the
-        // users while the name is "Byron"; before its UPDATE lands, a later
-        // rename to "King" is applied AND refreshed. The older key "Ada B."
-        // must not overwrite "Ada K." — the display-string CAS refuses it, and
-        // the retry re-reads a row that already holds the live key.
         let statements = 0;
         const rewritten = await withDb(async (db) => {
           const proxied = interceptCompareAndSet(db, async () => {
@@ -412,11 +383,6 @@ describe.skipIf(!hasDatabase)(
         const doc = await seedDocumentArtifact(organizationId);
         await setPeople(fieldId, doc, organizationId, [ada.id]);
 
-        // The mirror interleaving: this refresh holds the CURRENT name "Byron"
-        // and read the column as "Ada L."; an older refresh, computed from a
-        // name that is no longer live, lands "Ada X." first. First-writer-wins
-        // alone would strand the row on "Ada X." — the miss must be retried
-        // from what is stored now, and the retry must win.
         let statements = 0;
         const rewritten = await withDb(async (db) => {
           const proxied = interceptCompareAndSet(db, async () => {
@@ -465,7 +431,6 @@ describe.skipIf(!hasDatabase)(
           })
         );
 
-        // The previous-display CAS must treat NULL as a matchable value.
         expect(await refresh(ada.id, organizationId)).toBe(1);
         expect((await readRow(fieldId, doc)).displayValue).toBe("Ada L.");
       });
@@ -532,7 +497,6 @@ describe.skipIf(!hasDatabase)(
         const doc = await seedDocumentArtifact(organizationId);
         await setPeople(fieldId, doc, organizationId, [ada.id]);
 
-        // user.updated: cross-org updateMany, then every org row refreshed.
         const count = await usersService.updateByClerkId(
           ada.clerkId,
           { lastName: "Byron" },
@@ -541,7 +505,6 @@ describe.skipIf(!hasDatabase)(
         expect(count).toBe(1);
         expect((await readRow(fieldId, doc)).displayValue).toBe("Ada B.");
 
-        // membership.created / user.created: the un-stamped upsert arm.
         await usersService.upsertByClerkIdAndOrg({
           clerkId: ada.clerkId,
           organizationId,
@@ -553,7 +516,6 @@ describe.skipIf(!hasDatabase)(
         });
         expect((await readRow(fieldId, doc)).displayValue).toBe("Ada K.");
 
-        // The stamped arm (user.created carries a stamp): guard passes.
         await usersService.upsertByClerkIdAndOrg(
           {
             clerkId: ada.clerkId,
@@ -568,9 +530,6 @@ describe.skipIf(!hasDatabase)(
         );
         expect((await readRow(fieldId, doc)).displayValue).toBe("Ada Q.");
 
-        // A redelivery the stamp guard REFUSES (older stamp: the profile write
-        // does not land, the name stays "Queen") still repairs a column that
-        // lags — the refresh is unconditional and diffed, not gated on count.
         const rowId = (await readRow(fieldId, doc)).id;
         await withDb((db) =>
           db.customFieldValue.update({
@@ -594,15 +553,6 @@ describe.skipIf(!hasDatabase)(
       });
     });
 
-    // Why the GitHub shadow-user writer is NOT hooked, pinned rather than
-    // asserted in prose: `upsertShadowUser` is the one name writer this module
-    // deliberately skips, and the reason is that a GitHub login rename never
-    // reaches it. `ExternalCommentAuthor` is unique on `providerUserId`, which
-    // a rename does not change, so the second materialization matches the
-    // existing row, `classifyExistingExternalAuthor` returns `reuse` for its
-    // own deterministic shadow user, and the function returns before the
-    // upsert's update arm. The stored name and the sort key therefore stay
-    // EQUAL — which is the ISS-8970 invariant — rather than drifting apart.
     it("leaves the shadow user's name and its sort key equal when a GitHub login is renamed", async () => {
       await autoRollbackTransaction(async () => {
         const organizationId = await createTestOrganization();
@@ -618,8 +568,6 @@ describe.skipIf(!hasDatabase)(
         );
         expect(first.source).toBe("shadow_user");
 
-        // An inactive shadow user is a legal PEOPLE value: `validatePeopleIds`
-        // scopes the lookup by org, not by `active`.
         await setPeople(fieldId, doc, organizationId, [first.user.id]);
         expect((await readRow(fieldId, doc)).displayValue).toBe("octocat G.");
 
@@ -632,7 +580,6 @@ describe.skipIf(!hasDatabase)(
         );
         expect(renamed.user.id).toBe(first.user.id);
 
-        // The reuse branch never rewrote the name, so nothing went stale.
         const storedName = await withDb((db) =>
           db.user.findUniqueOrThrow({
             where: { id: first.user.id },
@@ -649,7 +596,6 @@ describe.skipIf(!hasDatabase)(
   }
 );
 
-/** Same GitHub account across both materializations; only the login changes. */
 function githubAuthor(login: string) {
   return {
     id: 4_242_424,

@@ -21,9 +21,6 @@ const EMPTY_SCOPE: ResetScope = {
   documentDetailIds: [],
   branchArtifactIds: [],
   pullRequestDetailIds: [],
-  loopIds: [],
-  computeTargetIds: [],
-  desktopCommandIds: [],
   agentSessionIds: [],
   customFieldIds: [],
   customFieldEnumOptionIds: [],
@@ -31,7 +28,6 @@ const EMPTY_SCOPE: ResetScope = {
   githubInstallationIds: [],
   githubRepositoryIds: [],
   agentIds: [],
-  catalogItemIds: [],
 };
 
 describe("reset helpers", () => {
@@ -81,14 +77,10 @@ describe("reset helpers", () => {
 
     await resetOrgData(prisma, BASELINE_ORG_ID);
 
-    // ISS-12435: the Claude key and preferred compute target columns this reset
-    // used to clear are `@ignore`d (the data step nulls them), so reset no longer
-    // writes the preserved user and organization rows at all.
     expect(p.user.updateMany).not.toHaveBeenCalled();
     expect(p.organization.update).not.toHaveBeenCalled();
     expect(p.oAuthRevokedToken.deleteMany).not.toHaveBeenCalled();
     expect(p.oAuthRateLimit.deleteMany).not.toHaveBeenCalled();
-    expect(p.localGatewayChallengeJti.deleteMany).not.toHaveBeenCalled();
     expect(p.previewSchema.deleteMany).not.toHaveBeenCalled();
     expect(p.$transaction).toHaveBeenCalledWith(expect.any(Function), {
       timeout: 300_000,
@@ -174,10 +166,6 @@ describe("reset helpers", () => {
 
     await resetOrgData(prisma, BASELINE_ORG_ID);
 
-    // commentIds materialization across the org would call comment.findMany
-    // with a threadId IN (...) predicate. With relation predicates this call
-    // must not happen, which is what protects perf-scale resets from blowing
-    // past the Postgres bind-parameter limit.
     expect(p.comment.findMany).not.toHaveBeenCalled();
     expect(p.commentThread.findMany).not.toHaveBeenCalled();
   });

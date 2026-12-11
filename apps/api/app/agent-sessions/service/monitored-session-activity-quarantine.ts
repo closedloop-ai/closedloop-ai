@@ -8,13 +8,6 @@ import {
 import type { AgentSessionUpsertTx } from "./records";
 import { bindParameterChunkSize } from "./write-chunking";
 
-/**
- * Partition monitored candidates against durable first-receive quarantine
- * anchors. A stored future identity remains retry-owned forever; new identities
- * carry hashes rather than raw refs. Nothing bounds how many a Session may
- * accumulate (ISS-9860) — every statement here is chunked by bind budget
- * instead, so a wide page costs more statements, never a refusal.
- */
 export async function partitionMonitoredCandidatesByTrust(
   tx: AgentSessionUpsertTx,
   input: {
@@ -66,7 +59,6 @@ export async function partitionMonitoredCandidatesByTrust(
   return { trustedCandidates, futureCandidates };
 }
 
-/** Persist hash-only quarantine anchors for one Session, chunked by bind budget. */
 export async function persistMonitoredActivityQuarantineRows(
   tx: AgentSessionUpsertTx,
   input: { organizationId: string; sessionArtifactId: string },
@@ -162,7 +154,6 @@ function quarantineEventFingerprint(
   );
 }
 
-/** One persisted quarantine anchor, as `loadQuarantineRows` selects it. */
 export type MonitoredActivityQuarantineRow = {
   eventIdentityHash: string;
   eventFingerprint: string;
@@ -170,14 +161,7 @@ export type MonitoredActivityQuarantineRow = {
   receivedAt: Date;
 };
 
-/** `in` list width: one bind per hash beside the fixed org and session binds. */
 const QUARANTINE_READ_CHUNK_SIZE = bindParameterChunkSize(1, 2);
-/**
- * Bind parameters one `MonitoredSessionActivityQuarantine` row costs in a
- * `createMany`: every column in the model, the client-generated `id` and
- * `createdAt` defaults included — sized against the schema like
- * `BRANCH_ACTIVITY_ATOM_COLUMN_COUNT`.
- */
 const MONITORED_ACTIVITY_QUARANTINE_COLUMN_COUNT = 8;
 const QUARANTINE_INSERT_CHUNK_SIZE = bindParameterChunkSize(
   MONITORED_ACTIVITY_QUARANTINE_COLUMN_COUNT,

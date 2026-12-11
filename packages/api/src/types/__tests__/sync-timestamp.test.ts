@@ -14,10 +14,6 @@ import { findIssue } from "../zod-issue.test-helpers.ts";
 const BELOW_PG_FLOOR = "-271821-04-20T00:00:00.000Z";
 const FAR_BELOW_PG_FLOOR = "-100000-01-01T00:00:00.000Z";
 
-// Literal oracles, deliberately NOT derived from the imported constant: 4713 BC
-// is astronomical year -4712 (there is a year zero), so the floor is the first
-// instant of -004712 and the last instant of -004713 is below it. A constant
-// written as the era year (-4713) would pass every derived case and fail these.
 const FLOOR_INSTANT_LITERAL = "-004712-01-01T00:00:00.000Z";
 const JUST_BELOW_FLOOR_LITERAL = "-004713-12-31T23:59:59.999Z";
 
@@ -57,8 +53,6 @@ describe("storableSyncTimestampSchema — Postgres timestamp floor (ISS-8547)", 
     ["~267,000 years below the floor", BELOW_PG_FLOOR],
     ["~100,000 years below the floor", FAR_BELOW_PG_FLOOR],
   ])("degrades an instant %s to undefined", (_label, value) => {
-    // The mutation this kills: before the bound, this value parsed through
-    // intact and only failed at the INSERT, wedging the batch on every retry.
     const result = storableSyncTimestampSchema.safeParse(value);
 
     expect(result.success).toBe(true);
@@ -87,8 +81,6 @@ describe("storableSyncTimestampSchema — Postgres timestamp floor (ISS-8547)", 
   });
 
   it("passes an ordinary timestamp through unchanged", () => {
-    // The mutation this catches is a bound written tight enough to swallow the
-    // everyday case — nearly every synced timestamp looks like this one.
     const result = storableSyncTimestampSchema.safeParse(
       "2026-08-30T00:00:00.000Z"
     );
@@ -104,9 +96,6 @@ describe("storableSyncTimestampSchema — Postgres timestamp floor (ISS-8547)", 
   ])(
     "keeps %s — awkward but legal, and inside the Postgres range",
     (_label, value) => {
-      // Pinned so a future tightening (a calendar-validity check like
-      // isRealCalendarInstant, which rejects two of these) fails loudly instead
-      // of silently dropping rows Postgres accepts.
       const result = storableSyncTimestampSchema.safeParse(value);
 
       expect(result.success).toBe(true);
@@ -129,9 +118,6 @@ describe("storableSyncTimestampSchema — Postgres timestamp floor (ISS-8547)", 
   ])(
     "still REJECTS %s rather than degrading it — malformed is not out-of-range",
     (_label, value) => {
-      // Deliberately distinct from the degrade path above. The desktop drops a
-      // ref whose parse fails, so turning malformed into a degrade would change
-      // which refs sync — behaviour ISS-8547 did not ask to touch.
       const result = storableSyncTimestampSchema.safeParse(value);
 
       expect(result.success).toBe(false);
@@ -145,8 +131,6 @@ describe("storableSyncTimestampSchema — Postgres timestamp floor (ISS-8547)", 
 
 describe("syncTimestampSchema — unchanged by ISS-8547", () => {
   it("still accepts an out-of-range instant, because only the storable variant bounds it", () => {
-    // Pins that the bound was added as a SEPARATE schema rather than by
-    // tightening this one, which the desktop's local branch-activity read uses.
     const result = syncTimestampSchema.safeParse(BELOW_PG_FLOOR);
 
     expect(result.success).toBe(true);
@@ -198,9 +182,6 @@ describe("pgRangedTimestampSchema — rejecting floor for hash-reconciled lanes 
   });
 
   it("does NOT trim: a padded timestamp is rejected, not rescued", () => {
-    // `syncTimestampSchema` trims. This one must not: on the invocation lane the
-    // producer hashed the exact bytes, so rescuing a padded value here would make
-    // the server hash different bytes from the ones it verifies.
     const result = pgRangedTimestampSchema.safeParse(
       "  2026-08-30T00:00:00.000Z  "
     );

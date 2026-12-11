@@ -12,10 +12,8 @@ import {
 const TOKEN = "sk-ant-oat01-CANARY-TOKEN-DO-NOT-LEAK";
 const FETCHED_AT = "2026-08-07T12:00:00.000Z";
 
-/** A `/usage` body shaped like the real endpoint's. */
 const USAGE_BODY = {
   five_hour: { utilization: 42.5, resets_at: "2026-08-07T15:00:00.000Z" },
-  // Epoch SECONDS — the endpoint uses this form on some windows.
   seven_day: { utilization: 70, resets_at: 1_785_849_600 },
   seven_day_opus: null,
   seven_day_sonnet: { utilization: 0, resets_at: null },
@@ -57,19 +55,15 @@ test("maps a real /usage body, including both reset-timestamp forms", async () =
   const s = result.snapshot;
   assert.equal(s.fiveHour?.utilization, 42.5);
   assert.equal(s.fiveHour?.resetsAt, "2026-08-07T15:00:00.000Z");
-  // Epoch seconds normalized to ISO.
   assert.equal(s.sevenDay?.utilization, 70);
   assert.equal(
     s.sevenDay?.resetsAt,
     new Date(1_785_849_600 * 1000).toISOString()
   );
   assert.equal(s.sevenDayOpus, null);
-  // A genuine 0% is a real value, NOT an absent window.
   assert.equal(s.sevenDaySonnet?.utilization, 0);
   assert.equal(s.extraUsage?.monthlyLimitUsd, 20);
   assert.equal(s.extraUsage?.usedCreditsUsd, 3.5);
-  // The capture time is always stamped — this is what makes a stale snapshot
-  // distinguishable from a fresh one.
   assert.equal(s.fetchedAt, FETCHED_AT);
 });
 
@@ -141,8 +135,6 @@ test("other non-2xx statuses report http_error", async () => {
 });
 
 test("a 200 with no recognized window key is an in-band error, not 0% usage", async () => {
-  // The shipped CLI applies the same test; rendering this as zeros would
-  // fabricate a utilization the server never reported.
   for (const body of [
     { error: { type: "rate_limit_error" } },
     {},

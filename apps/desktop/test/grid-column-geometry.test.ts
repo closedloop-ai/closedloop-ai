@@ -230,7 +230,6 @@ function makeCells(coveredRect = { x: 20, y: 20, width: 60, height: 20 }) {
   };
 }
 
-/** Execute the shipped module without widening Desktop's Node-test source root. */
 function loadGeometry() {
   const source = ts.createSourceFile(
     "e2e/helpers/grid-column-geometry.ts",

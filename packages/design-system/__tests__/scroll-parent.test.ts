@@ -1,12 +1,3 @@
-/**
- * ISS-12288 — the scroll-container walk a component uses to find the scroller it
- * was mounted inside.
- *
- * `null` is the answer that matters: it means nothing here scrolls, and a caller
- * that read it as "the document scrolls" would measure a page where it meant to
- * measure a pane.
- */
-
 import { resolveScrollParent } from "@closedloop-ai/design-system/lib/scroll-parent";
 import { afterEach, describe, expect, it } from "vitest";
 

@@ -22,7 +22,6 @@ describe("fake-update-feed seam (FEA-2099)", () => {
   });
 
   test("isPackagedUpdateFlowActive: packaged always on; unpackaged needs the env seam", () => {
-    // Packaged build ignores the env entirely.
     assert.equal(isPackagedUpdateFlowActive(true, {}), true);
     assert.equal(
       isPackagedUpdateFlowActive(true, {
@@ -30,7 +29,6 @@ describe("fake-update-feed seam (FEA-2099)", () => {
       }),
       true
     );
-    // Unpackaged build: off without the env, on with it.
     assert.equal(isPackagedUpdateFlowActive(false, {}), false);
     assert.equal(
       isPackagedUpdateFlowActive(false, {
@@ -42,8 +40,6 @@ describe("fake-update-feed seam (FEA-2099)", () => {
 
   test("isFakeUpdateFeedActive is true only for unpackaged + env set", () => {
     const env = { [FAKE_UPDATE_FEED_ENV]: "http://127.0.0.1:9" };
-    // A real packaged client must never enter the fake-feed branch even if the
-    // env var leaks in — that is the security-relevant invariant.
     assert.equal(isFakeUpdateFeedActive(true, env), false);
     assert.equal(isFakeUpdateFeedActive(false, env), true);
     assert.equal(isFakeUpdateFeedActive(false, {}), false);

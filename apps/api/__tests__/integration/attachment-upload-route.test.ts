@@ -13,7 +13,6 @@ import {
   POST,
 } from "@/app/documents/[id]/attachments/route";
 import { POST as CreateDocumentVersion } from "@/app/documents/[id]/versions/route";
-import { isMcpAttachmentUploadEnabled } from "@/app/documents/attachment-upload-feature";
 import { ATTACHMENT_UPLOAD_SIGNED_URL_EXPIRY_SECONDS } from "@/app/documents/attachments-service";
 import { documentService } from "@/app/documents/document-service";
 import { generateSlug } from "@/app/documents/document-utils";
@@ -44,10 +43,7 @@ vi.mock("@repo/aws", () => ({
   getSignedDownloadUrlWithDisposition: vi.fn(),
   getSignedUploadUrl: mockGetSignedUploadUrl,
   putAttachmentObject: mockPutAttachmentObject,
-}));
-
-vi.mock("@/app/documents/attachment-upload-feature", () => ({
-  isMcpAttachmentUploadEnabled: vi.fn(),
+  resolveS3Credentials: vi.fn(),
 }));
 
 vi.mock("@/lib/auth/with-any-auth", () => ({
@@ -109,7 +105,6 @@ describe.skipIf(!hasDatabase)(
       );
       mockGetSignedUploadUrl.mockResolvedValue("https://s3.example.com/upload");
       mockPutAttachmentObject.mockResolvedValue(undefined);
-      vi.mocked(isMcpAttachmentUploadEnabled).mockResolvedValue(true);
     });
 
     afterEach(() => {
@@ -140,12 +135,6 @@ describe.skipIf(!hasDatabase)(
           user,
         };
 
-        // Pin only `Date.now` — not the timers a live pg pool depends on — so
-        // the advertised expiry is asserted exactly rather than inside a ±1 s
-        // window that a slow DB round-trip on a loaded runner can breach.
-        // Restored in a `finally`: this config sets no `restoreMocks`, so a
-        // throw from POST would otherwise leak the pinned clock into every
-        // later test in the file.
         const nowSpy = vi.spyOn(Date, "now").mockReturnValue(PINNED_NOW_MS);
         let response: Response;
         try {
@@ -201,10 +190,6 @@ describe.skipIf(!hasDatabase)(
           "test-attachment-bucket",
           2048
         );
-        expect(isMcpAttachmentUploadEnabled).toHaveBeenCalledWith({
-          clerkUserId: user.clerkId,
-          userId: user.id,
-        });
       });
     });
 

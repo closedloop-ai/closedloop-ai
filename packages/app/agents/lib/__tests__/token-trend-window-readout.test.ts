@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { tokenTrendWindowReadout } from "../token-trend-window-readout";
 
-// Pinned as an independent literal rather than derived from the helper's own
-// MS_PER_DAY: the duplication IS the test.
 const NOW = Date.parse("2026-09-06T12:00:00.000Z");
 const NINETY_DAYS_EARLIER = "2026-06-08T12:00:00.000Z";
 
@@ -39,9 +37,6 @@ describe("tokenTrendWindowReadout", () => {
     ).toBe("Last 7 days");
   });
 
-  // The distinction that matters: an older producer stating no window is
-  // UNKNOWN scope, never all-time. Asserting a bound it never sent would swap
-  // one confident wrong number for another.
   it("says nothing when the producer discloses no window", () => {
     expect(tokenTrendWindowReadout({}, NOW)).toBeNull();
     expect(tokenTrendWindowReadout(undefined, NOW)).toBeNull();

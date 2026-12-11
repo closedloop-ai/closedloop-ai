@@ -44,11 +44,6 @@ const diffRoutes = [
   },
 ];
 
-/**
- * Selected-PR file evidence matrix. These stories keep loading, failure,
- * known-zero, incomplete, and unavailable states visually distinct and make
- * the immutable inline-diff interaction reviewable without a live API.
- */
 const meta = {
   title: "Composites v1.0/Branches/Branch Files Changed Panel",
   component: BranchFilesChangedPanel,

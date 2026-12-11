@@ -4,21 +4,9 @@ import {
   reconcileLeaseIsFreeSql,
 } from "./github-comment-reconcile";
 
-/** What a read needs to know about a pull request's last comment reconciles. */
 export type PullRequestCommentsReconcileMarker = {
-  /** The last complete reconcile; `null` when none ever completed. */
   reconciledAt: Date | null;
-  /**
-   * The latest reconcile attempt did not complete, and no run holds the lease:
-   * it was claimed after the last complete reconcile (or none completed), and
-   * the lease is free again (Kerensa, 2026-10-05: such a pull request's comments
-   * are stale). A partial run never stamps `reconciledAt`, so it counts here.
-   */
   latestAttemptFailed: boolean;
-  /**
-   * No reconcile was attempted within the freshness floor the cron's due scan
-   * holds a pull request to, so a read may start one.
-   */
   attemptDue: boolean;
 };
 
@@ -40,10 +28,6 @@ export async function readPullRequestCommentsReconcileMarker(
   return rows[0] ?? null;
 }
 
-/**
- * Of these pull requests, the ones whose latest reconcile attempt failed, as
- * {@link PullRequestCommentsReconcileMarker.latestAttemptFailed} decides it.
- */
 export async function readPullRequestsWithFailedLatestAttempt(
   db: Pick<TransactionClient, "$queryRaw">,
   organizationId: string,

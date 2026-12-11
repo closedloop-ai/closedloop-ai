@@ -140,3 +140,120 @@ describe("markdownToDocument", () => {
     expect(schema.nodes[LiveblocksSchemaName.GroupMention]).toBeDefined();
   });
 });
+
+function link(href: string) {
+  return {
+    type: "link",
+    attrs: {
+      href,
+      target: "_blank",
+      rel: "noopener noreferrer nofollow",
+      class: null,
+      title: null,
+    },
+  };
+}
+
+const MARKED_18_TREES: ReadonlyArray<{
+  name: string;
+  markdown: string;
+  expected: unknown;
+}> = [
+  {
+    name: "an empty first bullet stays a list item",
+    markdown: "- \n- x",
+    expected: {
+      type: "doc",
+      content: [
+        {
+          type: "bulletList",
+          content: [
+            { type: "listItem", content: [{ type: "paragraph" }] },
+            {
+              type: "listItem",
+              content: [
+                { type: "paragraph", content: [{ type: "text", text: "x" }] },
+              ],
+            },
+          ],
+        },
+        { type: "paragraph" },
+      ],
+    },
+  },
+  {
+    name: "a link inside link text keeps only the inner link",
+    markdown: "[a [b](c) d](e)",
+    expected: {
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          content: [
+            { type: "text", text: "[a " },
+            { type: "text", marks: [link("c")], text: "b" },
+            { type: "text", text: " d](e)" },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    name: "a link ending link text keeps only the inner link",
+    markdown: "[outer [inner](i)](o)",
+    expected: {
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          content: [
+            { type: "text", text: "[outer " },
+            { type: "text", marks: [link("i")], text: "inner" },
+            { type: "text", text: "](o)" },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    name: "two spaces and a tab after > quote a paragraph",
+    markdown: ">  \tq",
+    expected: {
+      type: "doc",
+      content: [
+        {
+          type: "blockquote",
+          content: [
+            { type: "paragraph", content: [{ type: "text", text: "  q" }] },
+          ],
+        },
+        { type: "paragraph" },
+      ],
+    },
+  },
+  {
+    name: "a space and a tab after > quote a paragraph",
+    markdown: "> \tcode?",
+    expected: {
+      type: "doc",
+      content: [
+        {
+          type: "blockquote",
+          content: [
+            {
+              type: "paragraph",
+              content: [{ type: "text", text: "  code?" }],
+            },
+          ],
+        },
+        { type: "paragraph" },
+      ],
+    },
+  },
+];
+
+describe("markdownToDocument under marked 18", () => {
+  it.each(MARKED_18_TREES)("$name", ({ markdown, expected }) => {
+    expect(markdownToDocument(markdown).toJSON()).toEqual(expected);
+  });
+});

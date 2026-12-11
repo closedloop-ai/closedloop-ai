@@ -6,14 +6,6 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DesktopInsightsBoundedView } from "../desktop-insights-bounded-view";
 
-/**
- * ISS-11412: Desktop Insights pages through the v2 `TablePagination`. v2 stays
- * mounted on a single page by design (ISS-11412 Decision 3), so a settled
- * one-page list now shows the pager with both boundaries locked. Before any
- * data exists the view's `total` is only its 0 default, and the pager stays out
- * exactly as it did on v1, which rendered nothing for that one-page fallback.
- */
-
 type SessionsQueryState = {
   data: AgentSessionListResponse | undefined;
   isError: boolean;
@@ -34,7 +26,6 @@ vi.mock("@repo/app/shared/feature-flags/use-feature-flag-enabled", () => ({
   useFeatureFlagEnabled: () => false,
 }));
 
-// The rows are not under test here; the table's own suites own them.
 vi.mock("@repo/app/agents/components/sessions/synced-sessions-table", () => ({
   SyncedSessionsTable: () => null,
 }));
@@ -64,7 +55,6 @@ function sessionsState(
   };
 }
 
-/** A settled read reporting `total` sessions (rows are mocked away). */
 function settled(total: number): AgentSessionListResponse {
   return { items: [], total } as unknown as AgentSessionListResponse;
 }

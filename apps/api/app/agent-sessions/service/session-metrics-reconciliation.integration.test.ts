@@ -302,9 +302,6 @@ describeIfDb("ISS-9609/ISS-9525 cloud list and metrics population", () => {
     const writerGate = new Promise<void>((resolve) => {
       releaseWriter = resolve;
     });
-    // Register this continuation outside the transaction's AsyncLocalStorage
-    // scope so it acquires another committed connection while the reader holds
-    // its RepeatableRead transaction open.
     const writer = writerGate.then(() =>
       withDb(async (db) => {
         const [connection] = await db.$queryRawUnsafe<{ pid: number }[]>(

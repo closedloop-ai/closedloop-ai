@@ -8,7 +8,6 @@ import {
 } from "../storage/store-with-retry";
 
 const DOCUMENT = "org-1:PRD-7";
-/** Stands in for state bytes: it must never reach a log. */
 const STATE_MARKER = "state-bytes-must-not-be-logged";
 
 function pgError(code: string): Error {

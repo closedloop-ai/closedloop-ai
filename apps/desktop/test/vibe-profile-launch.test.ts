@@ -58,7 +58,6 @@ function recordingDeps(overrides: Partial<VibeLaunchDeps> = {}): {
       electronBinary: () => "/synthetic/electron",
       baseEnv: {
         PATH: "/synthetic/bin",
-        CL_RELAY_ORIGIN: "https://relay",
         CLAUDE_CONFIG_DIR: SHELL_CLAUDE_CONFIG_DIR,
       },
       ...overrides,
@@ -77,7 +76,6 @@ describe("launchVibeProfile", () => {
     const env: NodeJS.ProcessEnv = launches[0]?.env ?? {};
     assert.equal(env.CL_AUTH_API_ORIGIN, ORIGINS.apiOrigin);
     assert.equal(env.CL_WEB_APP_ORIGIN, ORIGINS.webOrigin);
-    assert.notEqual(env.CL_RELAY_ORIGIN, "https://relay");
     assert.equal(env.CLAUDE_CONFIG_DIR, expected.env.CLAUDE_CONFIG_DIR);
     assert.notEqual(env.CLAUDE_CONFIG_DIR, SHELL_CLAUDE_CONFIG_DIR);
     assert.deepEqual(result, { exitCode: 0 });

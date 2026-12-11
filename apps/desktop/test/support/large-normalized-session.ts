@@ -1,9 +1,3 @@
-/**
- * A `NormalizedSession` heavy enough to exercise the importer's chunked
- * multi-row INSERT path (each batched category contributes `perCategory`
- * event rows, plus `perCategory` token_events rows), shared by the suites
- * that need a real, slow `importSession` rather than a one-turn fixture.
- */
 import {
   emptyUsageExtras,
   type NormalizedSession,
@@ -11,26 +5,12 @@ import {
 
 const ISO_BASE = Date.parse("2026-06-07T10:00:00.000Z");
 
-/** Distinct ISO timestamp `offsetSeconds` after the base — keeps every event
- * row's deterministic id unique so none collapse under dedup. */
 function ts(offsetSeconds: number): string {
   return new Date(ISO_BASE + offsetSeconds * 1000).toISOString();
 }
 
-/**
- * Batched event categories `makeLargeNormalizedSession` fills; the import
- * writes `perCategory` event rows for each.
- */
 export const LARGE_SESSION_EVENT_CATEGORIES = 6;
 
-/**
- * Build a session whose import emits `perCategory` events in EACH of the
- * batched categories (messageTimestamps, toolUses, turnDurations, apiErrors,
- * toolResultErrors, compactions) plus `perCategory` token_events. With
- * perCategory = 1000 this is 6000+ event rows and 1000 token_events rows — far
- * more than a single chunk (chunk cap is ~112 event rows / ~128 token rows),
- * so the chunk-boundary path is exercised.
- */
 export function makeLargeNormalizedSession(
   perCategory: number,
   sessionId = "batch-insert-session"
@@ -43,7 +23,6 @@ export function makeLargeNormalizedSession(
     name: "Bash",
     timestamp: next(),
     input: { command: `echo ${i}` },
-    // distinct id so same-tool events never collapse in the dedup key
     id: `toolu_${i}`,
   }));
   const turnDurations = Array.from({ length: perCategory }, (_, i) => ({
@@ -103,9 +82,6 @@ export function makeLargeNormalizedSession(
     permissionMode: null,
     thinkingBlockCount: 0,
     toolResultErrors: toolResultErrors as NormalizedSession["toolResultErrors"],
-    // The canonical empty literal, not a hand-rolled one: FEA-3527 dropped
-    // `cache_creation` from `usageExtras` and added two required counters, and a
-    // re-spelled fixture silently describes a shape no parser emits.
     usageExtras: emptyUsageExtras(),
     messages: [],
     skills: [],

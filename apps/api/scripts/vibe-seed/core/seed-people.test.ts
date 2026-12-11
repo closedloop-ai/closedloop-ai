@@ -8,9 +8,6 @@ import {
   VIBE_SEED_TEAMMATES,
 } from "./seed-people";
 
-// ISS-12135: `just vibe-up` signs in as the signed-in person, and Dev Mode (in
-// the browser and in the api's override check) is offered only to a staff
-// email. The org's owner is a separate, fake-named teammate.
 describe("vibe seed people", () => {
   it("signs the session in as the person, on the staff domain", () => {
     expect(VIBE_SEED_SIGNED_IN_PERSON.clerkId).toBe(LOCAL_TRUSTED_USER_ID);

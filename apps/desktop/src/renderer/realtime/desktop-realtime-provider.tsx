@@ -5,11 +5,6 @@ import {
   type IpcRealtimePort,
 } from "./ipc-realtime-port";
 
-/**
- * PLN-2162 M4: hosts the renderer's IPC realtime port while `enabled` (Cloud
- * mode). Without it, or under a preload with no realtime bridge, consumers
- * find no client and poll.
- */
 export function DesktopRealtimeProvider({
   enabled,
   children,

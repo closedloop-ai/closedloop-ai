@@ -18,16 +18,11 @@ import {
   ArtifactRefTargetKind,
 } from "@repo/api/src/types/session-artifact-link";
 import { Surface } from "@repo/api/src/types/surface-analytics";
-import {
-  EXPECTED_CLAUDE_CODE_PROPERTY_LABELS,
-  expectExactClaudeCodePropertyLabels,
-} from "@repo/app/agents/components/detail/__tests__/property-label-contract";
 import { SESSION_OTHER_REPOSITORIES_PROPERTY_LABEL } from "@repo/app/agents/components/detail/session-property-labels";
-import { TRACE_COMMENTS_EMPTY_TITLE } from "@repo/app/agents/components/detail/trace-comments-rail";
 import { DetailsFieldId } from "@repo/app/shared/components/generic-artifact-surface/preview/details-design/details-design-model";
+import { DETAILS_TAB_ASSOCIATED_TITLE } from "@repo/app/shared/components/generic-artifact-surface/preview/details-design/details-tab-sections";
 import { FeatureFlagAdapterProvider } from "@repo/app/shared/feature-flags/provider";
 import { createStaticFeatureFlagAdapter } from "@repo/app/shared/feature-flags/static-feature-flag-adapter";
-import { ARTIFACT_DETAIL_SHELL_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
 import { TRACE_PREFIX_COUNTED_NOTE } from "@repo/app/shared/lib/trace-truncation-copy";
 import { SurfaceAnalyticsProvider } from "@repo/app/shared/observability/surface-analytics-context";
 import { createMemoryNavigation } from "@repo/navigation/memory-adapter";
@@ -50,7 +45,7 @@ vi.mock("@repo/navigation/use-search-params-value", () => ({
   useSearchParamsValue: searchParamsMock,
 }));
 
-const MERGED_PR_LINK_NAME = "1686merged";
+const MERGED_PR_LINK_NAME = /#1686 Complete local details Merged/;
 const JUMP_TO_FAILURES_NAME = /jump to failures & limits/i;
 const JUMP_TO_ACTIVITY_BUCKET_NAME = /jump to activity bucket/i;
 const PERCENT_STYLE_VALUE_REGEX = /\d+(?:\.\d+)?%/;
@@ -58,11 +53,7 @@ const SHOW_COMMENTS_BUTTON_NAME = /show comments panel/i;
 const TRACE_COMMENTS_PATH_PATTERN = /\/trace-comments(?:\?|$)/;
 const UNIFIED_SESSION_COMMENTS_PATH_PATTERN =
   /^\/artifacts\/anchored-session\/comments(?:\?|$)/;
-// ISS-4793: the linked-artifact pill must NOT resolve as a link on desktop.
 const LINKED_ARTIFACT_SLUG_RE = /ISS-4544/;
-// ISS-5617: the `+N` overflow chip's accessible name (`overflowChipAccessibleName`),
-// which must NOT appear for a single-pill row whose producer omitted a total.
-const LINKED_ARTIFACT_OVERFLOW_NAME_RE = /more linked artifact/i;
 /**
  * ISS-4688 / ISS-5131: the window of the legacy no-`wallClock` fixture and the
  * span both desktop Duration surfaces must render for it. Same 4h 54m as the web
@@ -73,20 +64,8 @@ const LEGACY_STARTED_AT = "2026-06-10T10:00:00.000Z";
 const LEGACY_ENDED_AT = "2026-06-10T14:54:00.000Z";
 const LEGACY_SPAN = "4h 54m";
 
-/**
- * ISS-5131 (#4409 review): the Duration row of a RUNNING session — ONE measure,
- * measured to `now()`. Pins the row's shape without pinning a number that moves
- * with the clock.
- */
 const RUNNING_DURATION_ROW_PATTERN = /^\d+h \d+m$/;
 
-/**
- * The retired decomposition. `active` and `waitingUser` are the collector's
- * turn-gap projection, clamped to a window anchored on LAST ACTIVITY, so beside
- * the corrected headline a component could exceed the total next to it. The
- * desktop renderer mounts the same shared row as the web app, so it is pinned
- * here too — a regression that put them back would show up on both surfaces.
- */
 const RETIRED_DURATION_SUB_FACTS = /active|waiting on you|idle|wall/i;
 
 setupContainerWidthStub();
@@ -99,8 +78,6 @@ describe("Desktop SessionDetailView wrapper", () => {
   });
 
   afterEach(() => {
-    // `installDesktopIdentity` spies on `navigator.onLine`; restore it so the
-    // pinned-offline state cannot leak into the tests that follow.
     vi.restoreAllMocks();
   });
 
@@ -110,7 +87,7 @@ describe("Desktop SessionDetailView wrapper", () => {
       withProviders(
         <FeatureFlagAdapterProvider
           adapter={createStaticFeatureFlagAdapter({
-            enabledFlags: [ARTIFACT_DETAIL_SHELL_FEATURE_FLAG_KEY],
+            enabledFlags: [],
           })}
         >
           <SessionDetailView backHref="/sessions" sessionId="pending-session" />
@@ -122,17 +99,12 @@ describe("Desktop SessionDetailView wrapper", () => {
         "aria-selected"
       )
     ).toBe("true");
-    // ISS-12167: Session / Details / Activity — a Session hides the generic
-    // Artifact tab and reads its Sessions tab singular.
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
       "Session",
       "Details",
       "Activity",
     ]);
     expect(screen.queryByRole("tab", { name: "Artifact" })).toBeNull();
-    // The shared Details renderer is mounted: the Project row (a PATCH field,
-    // so drawn even though the local read has no project) is located by the
-    // field id the renderer stamps, not by a copy of its ISS-12197 label.
     expect(
       container.querySelector(
         `[data-details-field="${DetailsFieldId.Project}"]`
@@ -171,17 +143,16 @@ describe("Desktop SessionDetailView wrapper", () => {
   // bridge, which is exactly that state — the pill is present, so the
   // relationship is still surfaced, and it is not an anchor of any kind.
   it("keeps linked artifacts inert when no org slug is known", async () => {
+    openOnDetailsTab();
     const { container } = renderLinkedArtifactsSessionDetail();
 
-    expect(
-      await screen.findByRole("heading", { name: "Linked Artifacts Session" })
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Properties" }));
+    expect(await screen.findByText("Linked Artifacts Session")).toBeDefined();
 
-    expect(screen.getByText("Linked artifacts")).toBeDefined();
-    const pill = screen.getByText("ISS-4544").closest(".sd3-result-pr");
-    expect(pill).not.toBeNull();
-    expect(pill?.tagName).toBe("SPAN");
+    expect(
+      screen.getByRole("heading", { name: DETAILS_TAB_ASSOCIATED_TITLE })
+    ).toBeDefined();
+    expect(screen.getByText("ISS-4544")).toBeDefined();
+    expect(screen.getByText("ISS-4544").closest("a")).toBeNull();
     expect(container.querySelectorAll("a[href*='/documents/']").length).toBe(0);
     expect(
       screen.queryByRole("link", { name: LINKED_ARTIFACT_SLUG_RE })
@@ -195,14 +166,12 @@ describe("Desktop SessionDetailView wrapper", () => {
   // be dropped by the nav guard, so `target="_blank"` on an absolute URL is the
   // contract.
   it("links a linked artifact to the web app when an org slug is known", async () => {
+    openOnDetailsTab();
     installDesktopIdentity("acme");
 
     renderLinkedArtifactsSessionDetail();
 
-    expect(
-      await screen.findByRole("heading", { name: "Linked Artifacts Session" })
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Properties" }));
+    expect(await screen.findByText("Linked Artifacts Session")).toBeDefined();
 
     const pill = await screen.findByRole("link", {
       name: LINKED_ARTIFACT_SLUG_RE,
@@ -210,8 +179,6 @@ describe("Desktop SessionDetailView wrapper", () => {
     expect(pill.getAttribute("href")).toBe(
       `${DEFAULT_WEB_APP_ORIGIN}/acme/documents/ISS-4544`
     );
-    // `target="_blank"` on an ABSOLUTE url is the contract: that is what the
-    // Electron window-open handler intercepts and hands to the OS browser.
     expect(pill.getAttribute("target")).toBe("_blank");
     expect(pill.getAttribute("rel")).toBe("noreferrer");
   });
@@ -229,6 +196,7 @@ describe("Desktop SessionDetailView wrapper", () => {
   // tests stayed green. Rendering both and comparing is what makes this a parity
   // assertion.
   it("renders the desktop-local producer's linked artifact as the same pill the cloud shape renders", async () => {
+    openOnDetailsTab();
     installDesktopIdentity("acme");
 
     const cloudShaped = render(
@@ -243,10 +211,7 @@ describe("Desktop SessionDetailView wrapper", () => {
         </NavigationProvider>
       </DesktopAppCoreProvider>
     );
-    expect(
-      await screen.findByRole("heading", { name: "Linked Artifacts Session" })
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Properties" }));
+    expect(await screen.findByText("Linked Artifacts Session")).toBeDefined();
     const cloudHref = (
       await screen.findByRole("link", { name: LINKED_ARTIFACT_SLUG_RE })
     ).getAttribute("href");
@@ -265,26 +230,18 @@ describe("Desktop SessionDetailView wrapper", () => {
       </DesktopAppCoreProvider>
     );
     expect(
-      await screen.findByRole("heading", {
-        name: "Local Linked Artifacts Session",
-      })
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Properties" }));
+      await screen.findByText("Local Linked Artifacts Session")
+    ).toBeDefined();
 
     // The row exists at all — the whole defect was that it did not.
-    expect(screen.getByText("Linked artifacts")).toBeDefined();
+    expect(
+      screen.getByRole("heading", { name: DETAILS_TAB_ASSOCIATED_TITLE })
+    ).toBeDefined();
     const localPill = await screen.findByRole("link", {
       name: LINKED_ARTIFACT_SLUG_RE,
     });
     expect(localPill.getAttribute("href")).toBe(cloudHref);
     expect(localPill.getAttribute("target")).toBe("_blank");
-    // No `+N` overflow chip: one link, and the omitted `linkedArtifactsTotal`
-    // must degrade to the served length rather than imply a truncated set.
-    expect(
-      screen.queryByRole("button", {
-        name: LINKED_ARTIFACT_OVERFLOW_NAME_RE,
-      })
-    ).toBe(null);
   });
 
   // ISS-4898 (whitlockk + codex review): the org slug is not the only precondition.
@@ -293,6 +250,7 @@ describe("Desktop SessionDetailView wrapper", () => {
   // an allowlisted production URL. With the slug known but the origin
   // unresolved, the pill must stay an inert label.
   it("keeps linked artifacts inert when the settings read cannot resolve an origin", async () => {
+    openOnDetailsTab();
     installDesktopIdentity("acme");
     Object.assign(window.desktopApi, {
       getSettings: vi.fn(() => Promise.reject(new Error("settings ipc down"))),
@@ -300,55 +258,29 @@ describe("Desktop SessionDetailView wrapper", () => {
 
     const { container } = renderLinkedArtifactsSessionDetail();
 
-    expect(
-      await screen.findByRole("heading", { name: "Linked Artifacts Session" })
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Properties" }));
+    expect(await screen.findByText("Linked Artifacts Session")).toBeDefined();
 
-    const pill = screen.getByText("ISS-4544").closest(".sd3-result-pr");
-    expect(pill?.tagName).toBe("SPAN");
+    expect(screen.getByText("ISS-4544")).toBeDefined();
+    expect(screen.getByText("ISS-4544").closest("a")).toBeNull();
     expect(container.querySelectorAll("a[href*='/documents/']").length).toBe(0);
     expect(
       screen.queryByRole("link", { name: LINKED_ARTIFACT_SLUG_RE })
     ).toBeNull();
   });
 
-  it("guards the FEA-1928 exact property-label contract with negative controls", () => {
-    expectExactClaudeCodePropertyLabels([
-      ...EXPECTED_CLAUDE_CODE_PROPERTY_LABELS,
-    ]);
-
-    expect(() =>
-      expectExactClaudeCodePropertyLabels([
-        ...EXPECTED_CLAUDE_CODE_PROPERTY_LABELS,
-        "Compute target",
-      ])
-    ).toThrow();
-    expect(() =>
-      expectExactClaudeCodePropertyLabels(
-        EXPECTED_CLAUDE_CODE_PROPERTY_LABELS.filter((label) => label !== "Cost")
-      )
-    ).toThrow();
-  });
-
   it("renders local pending and blocked details without unsupported write surfaces", async () => {
+    openOnDetailsTab();
     const { rerender } = renderSessionDetail("pending-session");
 
-    expect(await screen.findByRole("heading", { name: "Pending Session" }));
-    expect(screen.getAllByText("closedloop-ai/closedloop-ai").length).toBe(1);
-    expect(screen.getAllByText("$0.01").length).toBeGreaterThan(0);
-
-    fireEvent.click(screen.getByRole("button", { name: "Properties" }));
-    const propertyLabels = Array.from(
-      document.querySelectorAll(".prd-prop-label"),
-      (label) => label.textContent ?? ""
+    expect(await screen.findByText("Pending Session")).toBeDefined();
+    expect(detailsFieldValueText(DetailsFieldId.Repository)).toBe(
+      "closedloop-ai/closedloop-ai"
     );
-    expectExactClaudeCodePropertyLabels(propertyLabels);
+    expect(detailsFieldValueText(DetailsFieldId.Cost)).toBe("$0.01");
     expect(
       screen.getByText("feat/fea-1943-session-details-local-data")
     ).toBeDefined();
     expect(screen.queryByText("Compute target")).toBeNull();
-    expect(screen.queryByText("Project")).toBeNull();
     expect(screen.queryByText("Worktree")).toBeNull();
     expect(screen.queryByText("Base branch")).toBeNull();
     expect(screen.queryByText("Source artifact")).toBeNull();
@@ -359,47 +291,15 @@ describe("Desktop SessionDetailView wrapper", () => {
     expect(
       screen.getByRole("link", { name: MERGED_PR_LINK_NAME })
     ).toBeDefined();
-    // ISS-9964 / ISS-9980 (RULED 2026-09-11): the "Lines changed" row stopped
-    // printing the LOCAL working-tree `+12 / -2` split this fixture carries. Its
-    // one numerator is now lines landed in MERGED authored PRs — the same number
-    // the LOC/$ ratio beside it divides — and the working-tree scalars are
-    // transcript-derived, not delivered code. This fixture supplies no
-    // `mergedAuthoredPrLinesChanged`, so the count is NOT KNOWABLE (a desktop
-    // session before its first cloud sync) and the row renders the shared
-    // not-available shape rather than a `0` that would report a measurement
-    // nobody took. The expectation moved because the RULING changed what the row
-    // measures, not to turn a red green.
-    const outputDiff = document.querySelector(".sd3-out-diff");
-    expect(outputDiff?.textContent).toContain("not available");
-    // The retired rung pinned as a negative: its resurrection would put the
-    // fixture's own 12/2 back on this row and fail here.
     expect(screen.queryByText("+12")).toBeNull();
     expect(screen.queryByText("-2")).toBeNull();
-    // ISS-5131 (#4409 review): the Duration row prints ONE measure. This fixture
-    // is a RUNNING session, so its value is measured to `now()` and is not a
-    // fixed string — the row's SHAPE is what this test owns, plus the absence of
-    // the retired decomposition. The value itself is pinned deterministically by
-    // the legacy (terminal) fixture below and by the shared `packages/app`
-    // coverage.
     expect(durationRowText()).toMatch(RUNNING_DURATION_ROW_PATTERN);
     expect(durationRowText()).not.toMatch(RETIRED_DURATION_SUB_FACTS);
-    expect(
-      screen.getByText("10 in | 20 out | 3 cache read | 4 cache write")
-    ).toBeDefined();
-    expect(screen.getByText("3 turns | 7 tool calls | 1 steers")).toBeDefined();
-    // FEA-3781: thresholds recalibrated to 70/35 against the distribution the
-    // attended-time score actually produces, so a score of 82 reads as "High"
-    // (min 70) again. Tier is a pure function of the stored score — see
-    // AUTONOMY_TIER_MIN_SCORE.
-    expect(screen.getByText("High autonomy | 82/100")).toBeDefined();
-    // FEA-4233: these sessions have zero trace comments, so once the discovery
-    // read settles empty the rail folds to its slim re-open handle rather than an
-    // open panel. The point of this spec is the absence of write surfaces, not
-    // the rail — assert the collapsed handle, not the open "Comments" panel.
-    expect(
-      await screen.findByRole("button", { name: SHOW_COMMENTS_BUTTON_NAME })
-    ).toBeDefined();
-    expect(document.querySelector(".sd3-cmts")).toBeNull();
+    expect(detailsFieldValueText(DetailsFieldId.InputTokens)).toBe("10");
+    expect(detailsFieldValueText(DetailsFieldId.OutputTokens)).toBe("20");
+    expect(detailsFieldValueText(DetailsFieldId.CacheReadTokens)).toBe("3");
+    expect(detailsFieldValueText(DetailsFieldId.CacheWriteTokens)).toBe("4");
+    expect(autonomyRowText()).toBe("High autonomy | 82/100");
 
     rerender(
       withProviders(
@@ -407,11 +307,7 @@ describe("Desktop SessionDetailView wrapper", () => {
       )
     );
 
-    expect(await screen.findByRole("heading", { name: "Blocked Session" }));
-    expect(
-      await screen.findByRole("button", { name: SHOW_COMMENTS_BUTTON_NAME })
-    ).toBeDefined();
-    expect(document.querySelector(".sd3-cmts")).toBeNull();
+    expect(await screen.findByText("Blocked Session")).toBeDefined();
 
     expect(window.desktopApi.agentSessionsApi.detail).toHaveBeenCalledWith(
       "pending-session",
@@ -460,42 +356,12 @@ describe("Desktop SessionDetailView wrapper", () => {
     ).toMatch(PERCENT_STYLE_VALUE_REGEX);
   });
 
-  // FEA-4233: the desktop renderer shares the comments rail through @repo/app.
-  // The cloud bridge answers these fixtures' comment read with an empty list, so
-  // once the rail's read settles it must fold to its slim re-open handle rather
-  // than front-loading an empty 360px panel — the same empty-default the web
-  // suite covers, exercised in the desktop shell.
-  it("folds the comments rail to the slim handle for a zero-comment desktop session", async () => {
-    renderSessionDetail("anchored-session");
-
-    expect(await screen.findByText("Anchored prompt")).toBeDefined();
-    await waitFor(() =>
-      expect(window.desktopApi.cloudApiFetch).toHaveBeenCalledWith(
-        expect.objectContaining({
-          method: "GET",
-          path: expect.stringMatching(TRACE_COMMENTS_PATH_PATTERN),
-        })
-      )
-    );
-
-    // Once the read settles, the full rail is gone and only the slim re-open
-    // handle remains.
-    expect(
-      await screen.findByRole("button", { name: SHOW_COMMENTS_BUTTON_NAME })
-    ).toBeDefined();
-    expect(document.querySelector(".sd3-cmts")).toBeNull();
-    expect(screen.queryByText(TRACE_COMMENTS_EMPTY_TITLE)).toBeNull();
-  });
-
-  // PLN-2162 M6 (Kerensa, 2026-10-08): under the shell the unified pane REPLACES
-  // the legacy rail. It reads the unified route over the cloud bridge, and the
-  // legacy rail neither renders nor reads.
   it("replaces the legacy comments rail with the unified pane under the shell key", async () => {
     render(
       withProviders(
         <FeatureFlagAdapterProvider
           adapter={createStaticFeatureFlagAdapter({
-            enabledFlags: [ARTIFACT_DETAIL_SHELL_FEATURE_FLAG_KEY],
+            enabledFlags: [],
           })}
         >
           <SessionDetailView
@@ -526,98 +392,57 @@ describe("Desktop SessionDetailView wrapper", () => {
     ).toBeNull();
   });
 
-  // ISS-4688 (whitlockk review) / ISS-5131: the Electron adapter's half of the
-  // Duration parity regression. `packages/app` is mounted by both adapters, so
-  // the row is pinned on each: with the collector's triple absent the Properties
-  // row must still lead with the session's own measured span rather than
-  // collapsing to an em-dash while the Sessions LIST cell shows a number.
   it("leads the Duration row with the session's own span, matching the list cell, for a legacy session carrying no wallClock", async () => {
+    openOnDetailsTab();
     renderSessionDetail("legacy-no-wallclock-session");
 
-    expect(
-      await screen.findByRole("heading", {
-        name: "Legacy No WallClock Session",
-      })
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Properties" }));
+    await waitFor(() => expect(durationRowText()).not.toBe(""));
 
-    // `LEGACY_SPAN` is the SAME value the list-cell mapper resolves for this
-    // shape (`agentSessionToSessionTableRow`, pinned in
-    // `packages/app/agents/components/detail/__tests__/detail-content.test.ts`),
-    // so the desktop list and the desktop detail cannot contradict each other.
-    // The mapper is not imported here: the desktop vitest resolver cannot follow
-    // `session-table-row.ts`'s extension-less `@repo/app/...` subpath imports, so
-    // pulling it in aborts this whole suite at load time.
     expect(durationRowText()).toContain(LEGACY_SPAN);
-    // #4409: no qualifier and no sub-facts — one measure, on both adapters.
     expect(durationRowText()).not.toMatch(RETIRED_DURATION_SUB_FACTS);
   });
 
-  /*
-   * ISS-5636: the desktop half of the prefix-count disclosure. The LOCAL detail
-   * read is the only one that bounds its event stream, and `autonomy` is folded
-   * from the rows it got — so this shell is where the qualifier has to arrive.
-   * `packages/app` owns the row's own state matrix; what this pins is that the
-   * Electron adapter mounts it and the flag survives the shell.
-   */
   it("qualifies a prefix-counted Autonomy row on the desktop shell", async () => {
+    openOnDetailsTab();
     renderSessionDetail("prefix-counted-session");
 
-    expect(
-      await screen.findByRole("heading", { name: "Prefix Counted Session" })
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Properties" }));
+    await waitFor(() => expect(autonomyRowText()).toContain("82/100"));
 
-    // The number itself is unchanged — the fixture's measured 82 — and the row
-    // now says what it counted rather than stating a prefix as a whole-run fact.
     expect(autonomyRowText()).toContain("82/100");
     expect(autonomyRowText()).toContain(TRACE_PREFIX_COUNTED_NOTE);
   });
 
   it("leaves the Autonomy row unqualified when the read was complete", async () => {
+    openOnDetailsTab();
     renderSessionDetail("pending-session");
 
-    expect(await screen.findByRole("heading", { name: "Pending Session" }));
-    fireEvent.click(screen.getByRole("button", { name: "Properties" }));
+    await waitFor(() => expect(autonomyRowText()).toContain("82/100"));
 
-    // Absence is the flag's only encoding of "whole run", and every cloud-read
-    // session lands here — so an unflagged row must stay an unhedged statement.
     expect(autonomyRowText()).toContain("82/100");
     expect(autonomyRowText()).not.toContain(TRACE_PREFIX_COUNTED_NOTE);
   });
 
-  /*
-   * ISS-5636 (whitlockk): the desktop-shell control. A bounded raw-event read is NOT
-   * on its own evidence that a folded scalar is a prefix count — a headless run's
-   * steering is fixed by its entrypoint and a transcript-backed run's is counted
-   * off the whole message stream, both past the ceiling. `eventsTruncated`
-   * reaching this shell must therefore leave the row unhedged; the producer-side
-   * decision that emits the flags separately is pinned in
-   * `apps/desktop/test/session-detail-event-cap.test.ts`, against the real
-   * `getSharedAgentSessionDetail` projection rather than a fixture.
-   */
   it("leaves the Autonomy row unqualified when only the raw-event read was cut", async () => {
+    openOnDetailsTab();
     renderSessionDetail("whole-run-scalars-session");
 
-    expect(
-      await screen.findByRole("heading", { name: "Whole Run Scalars Session" })
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Properties" }));
+    await waitFor(() => expect(autonomyRowText()).toContain("82/100"));
 
     expect(autonomyRowText()).toContain("82/100");
     expect(autonomyRowText()).not.toContain(TRACE_PREFIX_COUNTED_NOTE);
   });
 
-  // PLN-2061 M5: the shared Properties row renders on this shell too.
   it("renders the session's untracked repositories as the shared row", async () => {
+    openOnDetailsTab();
     renderSessionDetail("untracked-repositories-session");
 
-    expect(
-      await screen.findByRole("heading", {
-        name: "Untracked Repositories Session",
-      })
+    await waitFor(() =>
+      expect(
+        document.querySelector(
+          `[data-details-field="${DetailsFieldId.OtherRepositories}"]`
+        )
+      ).not.toBeNull()
     );
-    fireEvent.click(screen.getByRole("button", { name: "Properties" }));
 
     expect(
       screen.getByText(SESSION_OTHER_REPOSITORIES_PROPERTY_LABEL)
@@ -631,19 +456,6 @@ describe("Desktop SessionDetailView wrapper", () => {
   });
 });
 
-/**
- * ISS-4688 / ISS-5131: the legacy / version-skewed session shape — the
- * collector's whole trace-duration triple absent, over a 4h 54m window (the
- * SES-74818 span the web parity fixtures use). Built by one factory so the
- * detail served to the renderer and the row handed to the list mapper are the
- * SAME session; a second literal is how the two halves of the parity assertion
- * drift apart.
- *
- * ISS-5131: the Duration is measured from the session's own `endedAt`, so this
- * fixture carries one. `lastActivityAt` is deliberately set LATER than it — the
- * sync-time shape from the reported defect — so a regression that reads the
- * activity timestamp renders a visibly different number.
- */
 function legacyNoWallClockSession(): AgentSessionDetail {
   return sessionDetail({
     id: "legacy-no-wallclock-session",
@@ -679,9 +491,6 @@ describe("session_detail page_viewed wiring (ISS-10502)", () => {
     vi.restoreAllMocks();
   });
 
-  // Pins the PRODUCTION call site (tamsinb on #7748): the desktop detail view
-  // itself emits the aha-moment anchor, success-gated — deleting the
-  // `usePageViewedEvent` call in SessionDetailView goes red here.
   it("emits page_viewed[session_detail] once the detail read succeeds", async () => {
     const capture = vi.fn();
     render(
@@ -709,15 +518,6 @@ describe("session_detail page_viewed wiring (ISS-10502)", () => {
   });
 });
 
-/**
- * ISS-10737: `NavigationProvider` is part of the mount, not an extra some cases
- * opt into. `SessionDetailWorkspace` reads `?tab=` through `useTabParam`
- * unconditionally now, so every mount of the desktop detail view needs a
- * navigation adapter — the same shape the three sibling
- * `session-detail-*-wiring` suites already use. Without it the render throws
- * past React into an unhandled error while the cases themselves still pass,
- * which is the false green the ISS-9661 unhandled-error gate exists to catch.
- */
 function withProviders(ui: React.ReactElement) {
   return (
     <DesktopAppCoreProvider>
@@ -761,20 +561,12 @@ function installDesktopApi() {
       name: "Blocked Session",
       status: "failed",
     }),
-    // ISS-4688: a LEGACY / version-skewed session — the collector's whole
-    // trace-duration triple is absent, so the Duration row has no headline to
-    // lead with and must reach the shared calendar fallback. Its own session
-    // rather than an override on `pending-session`, whose Properties pane is
-    // pinned to an EXACT label list by the FEA-1928 contract test.
     "legacy-no-wallclock-session": legacyNoWallClockSession(),
     "pending-session": sessionDetail({
       id: "pending-session",
       name: "Pending Session",
       status: "active",
     }),
-    // ISS-5636: a session past the local detail read's event ceiling. Its own
-    // session rather than an override on `pending-session`, whose Properties
-    // pane is pinned to an EXACT label list by the FEA-1928 contract test.
     "prefix-counted-session": sessionDetail({
       id: "prefix-counted-session",
       name: "Prefix Counted Session",
@@ -785,22 +577,12 @@ function installDesktopApi() {
       },
       status: "inactive",
     }),
-    // ISS-5636 (whitlockk): the SAME bounded read, on a session whose folded scalars
-    // the cap did not reach — the shape the desktop producer emits for a
-    // headless or transcript-backed run. `eventsTruncated` alone must not
-    // qualify these, or the disclosure trades one wrong claim for its opposite.
     "whole-run-scalars-session": sessionDetail({
       id: "whole-run-scalars-session",
       name: "Whole Run Scalars Session",
       overrides: { eventsTruncated: true },
       status: "inactive",
     }),
-    // ISS-4793: its own session rather than an override on `pending-session`,
-    // whose Properties pane is pinned to an EXACT label list by the FEA-1928
-    // contract test — a linked artifact adds a "Linked artifacts" row and would
-    // break that unrelated guard. The link is a resolvable FEATURE: on the web
-    // shell this exact shape renders <a href="/<org>/issues/ISS-4544">, so the
-    // desktop assertion below is a real cross-adapter difference, not a data gap.
     "linked-artifacts-session": sessionDetail({
       id: "linked-artifacts-session",
       name: "Linked Artifacts Session",
@@ -818,14 +600,6 @@ function installDesktopApi() {
       },
       status: "active",
     }),
-    // ISS-5617: the SAME artifact, shaped by the DESKTOP-LOCAL producer instead
-    // of the cloud one. `linkedArtifacts` is built by running the real
-    // `projectLocalLinkedArtifacts` over the refs a local session carries, so
-    // this fixture cannot drift from what the local detail actually emits — a
-    // hand-copied shape would keep passing after the producer changed. The local
-    // producer resolves no artifact UUID and no title, and emits no
-    // `linkedArtifactsTotal`; the case below proves that thinner shape still
-    // renders the same pill, on the same screen, as the cloud-shaped session.
     "local-linked-artifacts-session": sessionDetail({
       id: "local-linked-artifacts-session",
       name: "Local Linked Artifacts Session",
@@ -890,9 +664,6 @@ function installDesktopApi() {
         getWorkflowData: vi.fn(),
       },
       getRuntimeStatus: vi.fn(() => new Promise(() => undefined)),
-      // FEA-4233: the comments rail reads over the cloud bridge in every mode
-      // (PLN-2162 M5.2). Answer that read with an empty list so the rail
-      // settles empty; any other cloud read fails as an absent bridge would.
       cloudApiFetch: vi.fn((request: { path: string }) =>
         TRACE_COMMENTS_PATH_PATTERN.test(request.path)
           ? Promise.resolve(emptyCloudListResponse())
@@ -987,40 +758,30 @@ function agentSessionAnalytics(): AgentSessionAnalytics {
   };
 }
 
-/**
- * FEA-4275: the composed text of the Properties "Duration" row's value. The
- * wall/active/"waiting on you" components render as separate fragments (with an
- * em-dash empty for absent ones), so the whole row's value text is asserted
- * rather than a single `getByText` node.
- */
 function durationRowText(): string {
-  return propertyRowText("Duration");
+  return detailsFieldValueText(DetailsFieldId.Duration);
 }
 
-/** ISS-5636: the Autonomy row's value plus whatever it says about it. */
 function autonomyRowText(): string {
-  return propertyRowText("Autonomy");
+  return detailsFieldValueText(DetailsFieldId.Autonomy);
 }
 
-function propertyRowText(label: string): string {
-  const row = Array.from(document.querySelectorAll(".prd-prop")).find(
-    (element) => element.querySelector(".prd-prop-label")?.textContent === label
-  );
-  const labelText = row?.querySelector(".prd-prop-label")?.textContent ?? "";
-  return (row?.textContent ?? "").slice(labelText.length).trim();
+function detailsFieldValueText(field: DetailsFieldId): string {
+  const row = document.querySelector(`[data-details-field="${field}"]`);
+  const value = row?.children[1]?.cloneNode(true);
+  if (!(value instanceof Element)) {
+    return "";
+  }
+  for (const note of value.querySelectorAll(".sr-only")) {
+    note.remove();
+  }
+  return (value.textContent ?? "").trim();
 }
 
-/**
- * ISS-4898: the linked-artifacts session detail. Mounts the navigation port the
- * desktop shell always provides in production — an authenticated renderer
- * resolves the cloud app-core stack, whose detail chrome links through
- * `@repo/navigation`.
- *
- * The three cases above differ ONLY in what `installDesktopApi` /
- * `installDesktopIdentity` expose (no identity bridge, slug but no origin, both),
- * so this one mount helper is what makes them a real precondition matrix rather
- * than three separately-composed renders.
- */
+function openOnDetailsTab() {
+  searchParamsMock.mockReturnValue(new URLSearchParams({ tab: "details" }));
+}
+
 function renderLinkedArtifactsSessionDetail() {
   return render(
     <DesktopAppCoreProvider>
@@ -1036,19 +797,7 @@ function renderLinkedArtifactsSessionDetail() {
   );
 }
 
-/**
- * ISS-4898: add the auth + identity bridges to the `window.desktopApi` stub so
- * the renderer resolves an org slug. Layered on top of `installDesktopApi` (the
- * base stub deliberately omits both, which is the "no slug known" state the
- * inert-pill cases above assert).
- */
 function installDesktopIdentity(organizationSlug: string) {
-  // Authenticated + ONLINE would flip `DesktopAppCoreProvider` to the cloud
-  // stack, whose session read goes over the D-G fetch bridge rather than the
-  // local `agentSessionsApi` stub this suite installs. Pin the renderer offline
-  // so the mode stays Local: an authenticated-but-offline desktop is a real,
-  // documented state (PRD-461 D3), it still knows its org slug, and it still
-  // renders local session detail — exactly the composition under test.
   vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
   const identity: DesktopIdentity = {
     email: "ada@example.com",
@@ -1068,12 +817,6 @@ function installDesktopIdentity(organizationSlug: string) {
       })
     ),
     getDesktopIdentity: vi.fn(() => Promise.resolve(identity)),
-    // ISS-4898 (whitlockk + codex review): `useWebAppOrigin` now FAILS UNRESOLVED —
-    // it no longer seeds itself with the production default, because a pending
-    // or failed settings read used to mint a live production link for a
-    // non-production org slug. A production renderer always has a settings
-    // store, so the identity stub supplies one; the "unresolved origin" state
-    // gets its own case below rather than being every test's accidental state.
     getSettings: vi.fn(() =>
       Promise.resolve({ webAppOrigin: DEFAULT_WEB_APP_ORIGIN })
     ),

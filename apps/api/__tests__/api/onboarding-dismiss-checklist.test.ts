@@ -1,15 +1,5 @@
-/**
- * Route test for PUT /onboarding/dismiss-checklist.
- *
- * ISS-5991: dismissal is per-user, so the route must hand the service the
- * caller's own id alongside the organization id — an org-scoped call would hide
- * the checklist for every member.
- */
-
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AuthContext } from "@/lib/auth/with-auth";
-
-// --- Mocks (must come before imports) ---
 
 let mockAuthContext: AuthContext;
 
@@ -21,8 +11,6 @@ vi.mock("@/lib/auth/with-any-auth", () => ({
 }));
 
 vi.mock("@/app/onboarding/service");
-
-// --- Imports (after mocks) ---
 
 import { PUT } from "@/app/onboarding/dismiss-checklist/route";
 import { onboardingService } from "@/app/onboarding/service";

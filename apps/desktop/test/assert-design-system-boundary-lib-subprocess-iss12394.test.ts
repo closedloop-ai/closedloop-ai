@@ -6,10 +6,6 @@ import {
   runModuleInChild,
 } from "./support/module-child";
 
-// The desktop c8 lane credits only code a child process runs, and for this lib
-// its c8 record outranks the in-process one. So these cases call the real lib
-// from a separate Node process and assert the verdicts it returns.
-
 const desktopDir = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   ".."

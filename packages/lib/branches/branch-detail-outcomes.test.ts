@@ -27,10 +27,6 @@ import {
   selectedCycleSuccessfulPushAt,
 } from "./branch-detail-outcomes";
 
-// Each call passes the fixture's own rollup total, which keeps these lead-time,
-// idle and LOC cases on the reconciled path. Divergence between attributed and
-// rollup cost is exercised in `branch-detail-cost-reconciliation.test.ts`.
-
 const OPENED = "2026-08-01T10:00:00.000Z";
 const PUSH = "2026-08-01T11:00:00.000Z";
 const TERMINAL = "2026-08-01T13:00:00.000Z";
@@ -55,7 +51,6 @@ describe("canonical Branch Detail metrics", () => {
     expect(metrics.abandonmentTimeMs.state).toBe(
       BranchMetricAvailability.NotApplicable
     );
-    // Outcome 11:00-13:00; unioned active is 11:00-12:00 + 12:30-13:00.
     expect(metrics.idleTimeMs).toEqual(complete(30 * 60 * 1000));
     expect(metrics.totalCostUsd).toEqual(complete(20));
     expect(metrics.locPerDollar).toEqual(complete(5));
@@ -158,10 +153,6 @@ describe("canonical Branch Detail metrics", () => {
     expect(metrics.idleTimeMs.state).toBe(BranchMetricAvailability.Unavailable);
   });
 
-  // The total is the branch's canonical attributed cost, which does not become
-  // less known because phase attribution hit PricingIncomplete. The
-  // incompleteness is real and is disclosed on the phase ROWS, which are the
-  // rollup values and the thing that is actually incomplete.
   it("stars the phase rows, not the canonical total, when phase coverage is incomplete", () => {
     const partialAttribution = attribution([
       segment(BranchVisibleLifecyclePhase.Build, "11:00", "12:00", 10),
@@ -186,7 +177,6 @@ describe("canonical Branch Detail metrics", () => {
     expect(metrics.phaseCostUsd.review.state).toBe(
       BranchMetricAvailability.Partial
     );
-    // The denominator is the exact attributed cost, so the ratio is not starred.
     expect(metrics.locPerDollar.state).toBe(BranchMetricAvailability.Complete);
     expect(metrics.idleTimeMs.state).toBe(BranchMetricAvailability.Complete);
   });
@@ -223,10 +213,6 @@ describe("canonical Branch Detail metrics", () => {
     expect(metrics.locPerDollar.value).toBeNull();
   });
 
-  // The partial-zero case, flipped to the state this denominator produces. A
-  // zero phase rollup under Partial attribution no longer blanks the ratio: the
-  // branch's attributed cost is what answers, and $20 over 100 lines is 5 LOC/$
-  // whatever the phase rows did with their share of it.
   it("computes the ratio from attributed cost when the partial phase rollup is zero", () => {
     const partialAttribution = attribution([]);
     partialAttribution.coverage = {
@@ -246,9 +232,6 @@ describe("canonical Branch Detail metrics", () => {
     expect(metrics.locPerDollar).toEqual(complete(5));
   });
 
-  // Every other case in this file feeds a numeric attributed cost, so the
-  // denominator's own decline arms were never executed. Both flow through
-  // `locPerDollarDenominator`, not the qualifying-Session early return.
   it.each([
     ["absent", null],
     ["negative", -5],
@@ -273,10 +256,6 @@ describe("canonical Branch Detail metrics", () => {
     }
   );
 
-  // The zero-qualifying-Session arm used to answer from
-  // `phaseAttribution.coverage`, so incomplete attribution turned an absent cost
-  // into Unavailable and a settled one into NoData by a route the denominator
-  // never saw. Both halves are now the denominator's call.
   it("answers the zero-Session case from the denominator, not phase coverage", () => {
     const partialAttribution = attribution([]);
     partialAttribution.coverage = {
@@ -293,12 +272,10 @@ describe("canonical Branch Detail metrics", () => {
       selectedCycle: cycle(BranchMetricPullRequestOutcome.Merged),
     };
 
-    // Partial attribution no longer forces Unavailable on a priced branch.
     expect(
       calculateBranchDetailMetrics({ ...base, attributedCostUsd: 20 })
         .locPerDollar.state
     ).toBe(BranchMetricAvailability.NoData);
-    // ...and a complete attribution no longer rescues an absent cost.
     expect(
       calculateBranchDetailMetrics({ ...base, attributedCostUsd: null })
         .locPerDollar.state

@@ -24,18 +24,6 @@ import {
 import { GITHUB_SHADOW_CLERK_PREFIX } from "@/app/comments/github-shadow-identity";
 import { branchOwnerSeedCandidateSql } from "./branch-owner-seed-sql";
 
-/**
- * ISS-12463 / PLN-2192 T-3.4: what the branch Owner backfill stamps, against
- * real Postgres, by executing the SHIPPED migration file.
- *
- * Lives in apps/api rather than packages/database because the parity case
- * needs `branchOwnerSeedCandidateSql`, and packages/database cannot import
- * apps/api. The fixture is committed (the held-row case needs a second
- * connection to see it); every migration run happens inside a transaction on
- * `client` that is rolled back, so nothing it writes survives the case, and is
- * scoped to the case's own organization (`corpusMigrationSql`), so it never
- * locks or stamps another suite's branches.
- */
 describe.skipIf(!HAS_DATABASE)("ISS-12463 branch Owner backfill", () => {
   const organizations = createCommittedTestOrganizationTracker();
   let client: Client;
@@ -59,8 +47,6 @@ describe.skipIf(!HAS_DATABASE)("ISS-12463 branch Owner backfill", () => {
     const corpus = await seedCorpus(organizations);
     await client.query("BEGIN");
     const expected = await readCandidates(client, corpus.branchIds);
-    // Pinned by hand so the parity below runs over a corpus whose ordering
-    // clauses decide owners, not over one that would agree under any order.
     expect(expected).toEqual(corpus.expected);
 
     await client.query(corpusMigrationSql(corpus.organizationId));
@@ -102,8 +88,6 @@ describe.skipIf(!HAS_DATABASE)("ISS-12463 branch Owner backfill", () => {
 
   it("raises the ceiling in the pre-flight, before any write", async () => {
     const corpus = await seedCorpus(organizations);
-    // SHARE admits every read but no UPDATE of artifacts, so a write reached
-    // before the ceiling check would wait into lock_timeout instead of raising.
     const holder = await holdLock("LOCK TABLE artifacts IN SHARE MODE");
     try {
       await client.query("BEGIN");
@@ -169,9 +153,7 @@ type OrganizationTracker = ReturnType<
 type Corpus = {
   organizationId: string;
   branchIds: string[];
-  /** Every fixture branch's assignee before the migration runs. */
   before: Map<string, string | null>;
-  /** Every branch the migration must stamp, and with whom. */
   expected: Map<string, string>;
   pushed: string;
   committed: string;
@@ -181,11 +163,6 @@ type Corpus = {
   prAuthor: string;
 };
 
-/**
- * One branch per rung, one per exclusion, one already assigned, and the
- * ordering corpus (`seedOwnerOrderingCorpus`), in one org, so every case reads
- * the same fixture and the parity case covers each.
- */
 async function seedCorpus(organizations: OrganizationTracker): Promise<Corpus> {
   const organizationId = await organizations.create();
   const otherOrganizationId = await organizations.create();
@@ -329,10 +306,6 @@ async function pushLink(
   });
 }
 
-/**
- * `branchOwnerSeedCandidateSql` unscoped, run on `client` so it reads the
- * migration's snapshot, narrowed to this case's branches afterwards.
- */
 async function readCandidates(
   client: Client,
   branchIds: readonly string[]
@@ -389,7 +362,6 @@ const RETRY_SLEEP_WAIT_EVENT = "PgSleep";
 const RETRY_SLEEP_DEADLINE_MS = 10_000;
 const RETRY_SLEEP_POLL_MS = 20;
 
-/** A second connection holding `lockSql` in an open transaction. */
 async function holdLock(
   lockSql: string,
   params: readonly unknown[] = []
@@ -431,12 +403,6 @@ async function backendPid(on: Client): Promise<number> {
   return pid;
 }
 
-/**
- * Resolves once backend `pid` is inside a retry pass's `pg_sleep`, which it
- * reaches only after the main write pass has run and left a candidate
- * unassigned. Polled from autocommit queries, each with a fresh activity
- * snapshot.
- */
 async function waitForRetrySleep(pid: number): Promise<void> {
   const deadline = Date.now() + RETRY_SLEEP_DEADLINE_MS;
   while (Date.now() < deadline) {

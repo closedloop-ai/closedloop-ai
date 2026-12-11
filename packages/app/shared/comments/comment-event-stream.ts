@@ -12,21 +12,14 @@ import { useMemo } from "react";
 import { useSignals } from "../realtime/use-signals";
 
 export type CommentEventStreamOptions = {
-  /** The viewer's organization; the host reads it (`shared/` imports no feature slice). */
   organizationId: string | null | undefined;
-  /** Unknown until the collection's first read names it. */
   artifactId: string | null | undefined;
   onThreadSignal: (data: CommentThreadSignalData) => void;
   onResync: () => void;
   dataLoadedAt: () => number | undefined;
-  /** Runs only while the channel is not live, and until the channel is known. */
   poll: () => Promise<void>;
 };
 
-/**
- * PLN-2162 M2.4: joins `comments:{orgId}:{artifactId}` for as long as a
- * comment surface is mounted. Until both ids are known it only polls.
- */
 export function useCommentEventStream({
   organizationId,
   artifactId,
@@ -48,7 +41,6 @@ export function useCommentEventStream({
   });
 }
 
-/** The artifact's comments channel, or null when either id cannot form one. */
 export function commentsChannel(
   organizationId: string | null | undefined,
   artifactId: string | null | undefined
@@ -61,7 +53,6 @@ export function commentsChannel(
       artifactId,
     ]);
   } catch {
-    // An id the channel grammar refuses: the surface keeps polling instead.
     return null;
   }
 }

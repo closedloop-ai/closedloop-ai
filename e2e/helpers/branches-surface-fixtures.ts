@@ -1,13 +1,3 @@
-/**
- * Fixture builders for the web Branches surface specs.
- *
- * Extracted from `e2e/branches-surface.spec.ts`, which grew past the
- * 1000-line-per-file cap. These are pure response/row factories with no
- * assertions and no Playwright dependency, so they carry no test semantics —
- * moving them out changes nothing the specs observe, and leaves the spec file
- * holding only its scenarios.
- */
-
 import type { Route } from "@playwright/test";
 import {
   type BranchAnalytics,
@@ -20,18 +10,22 @@ import {
   type BranchUsageSummary,
   BranchViewerScope,
 } from "@repo/api/src/types/branch";
+import {
+  BRANCH_LIST_SERVER_PAGE_SIZE,
+  BRANCH_LIST_SERVER_PAGE_SIZE_OPTIONS,
+  BranchListPageMode,
+  BranchListSortDirection,
+  BranchListSortKey,
+  type BranchServerPageQuery,
+} from "@repo/api/src/types/branch-list-contract";
 import { GitHubPRState } from "@repo/api/src/types/github-status";
+import { buildBranchServerPage } from "@repo/lib/branches/branch-list-page";
 import { emptySyncedBranchComments } from "./branch-comments-fixture";
 import { BranchFixtureSubResource } from "./branch-detail-path";
 import { success } from "./mock-users";
 
 export const ACME_BRANCH_NAME = "feature/acme-branches";
 export const BRANCH_ID = "branch-1";
-// One day ago, NOT a fixed ISO date: the branches page's default saved view
-// windows rows to the last 7 days of activity (branch-saved-view.ts dateRange
-// "7d"), so a pinned BASE_TIME silently ages out of the window and empties
-// every row-dependent spec — the previous 2026-07-01 pin went red 2026-07-08
-// with zero code change.
 export const BASE_TIME = new Date(
   Date.now() - 24 * 60 * 60 * 1000
 ).toISOString();
@@ -107,9 +101,6 @@ export function makeDetail(
     prBodyHtmlUrl: "https://github.com/acme/app/pull/123",
     selectedPullRequest: {
       additions: 42,
-      // Null, not the row's `baseBranch`/`owner`: this fixture models a cloud
-      // response for a PR whose ISS-8155 columns were never backfilled, and the
-      // branch's current base is not this PR's measured target (ISS-8241).
       authorLogin: null,
       baseRefName: null,
       body: "PR body",
@@ -134,12 +125,22 @@ export function makeDetail(
   };
 }
 
-export function makeListResponse(items: BranchRow[]): BranchListResponse {
-  return {
-    items,
-    total: items.length,
+export function makeListResponse(
+  items: BranchRow[],
+  query: BranchServerPageQuery = wholeFixtureQuery(items.length)
+): BranchListResponse {
+  const page = buildBranchServerPage(items, query, new Date().toISOString());
+  const response: BranchListResponse = {
+    ...page,
     viewerScope: BranchViewerScope.Organization,
+    hasMore: page.pageInfo.offset + page.items.length < page.total,
   };
+  GENERIC_LIST_RESPONSES.add(response);
+  return response;
+}
+
+export function isGenericListResponse(response: BranchListResponse): boolean {
+  return GENERIC_LIST_RESPONSES.has(response);
 }
 
 export function makeUsage(): BranchUsageSummary {
@@ -194,13 +195,6 @@ export function makeComments(branchId: string): BranchPrCommentsResponse {
   });
 }
 
-/**
- * The `/branches/<id>` sub-resources `branches-surface.spec.ts` has a body for.
- * Every other one — `refresh`, `compatibility`, `custom-field-values`, and
- * whatever ships next — declines rather than inheriting the branch-detail read
- * (ISS-7644). Lives beside the bodies below because the two are one contract:
- * a name here without a body there fails `tsc`.
- */
 export const BRANCHES_SURFACE_SUB_RESOURCES = [
   BranchFixtureSubResource.Comments,
   BranchFixtureSubResource.SelectedPullRequest,
@@ -208,11 +202,6 @@ export const BRANCHES_SURFACE_SUB_RESOURCES = [
   BranchFixtureSubResource.TraceComments,
 ] as const;
 
-/**
- * The body for one claimed sub-resource. The map is exhaustive, so a name added
- * to a fixture's claimed sub-resource list without a body here fails `tsc`
- * rather than silently inheriting the branch-detail read.
- */
 export async function fulfillBranchSubResource(
   route: Route,
   subResource: BranchFixtureSubResource,
@@ -236,11 +225,6 @@ export async function fulfillBranchSubResource(
         items: await (trace?.() ?? []),
         total: 0,
       })),
-    // The comments rail mounts unconditionally on branch detail and defaults
-    // OPEN at >=1025px, so this read fires on every desktop navigation here.
-    // Empty is the honest payload: nothing in this file asserts on native
-    // comments, and declining it would leave a live network call in a spec that
-    // mocks everything else.
     [BranchFixtureSubResource.TraceComments]: () =>
       fulfillMockedApi(route, () => []),
   };
@@ -276,4 +260,19 @@ export class MockApiFailure extends Error {
     super(message);
     this.status = status;
   }
+}
+
+const GENERIC_LIST_RESPONSES = new WeakSet<BranchListResponse>();
+
+function wholeFixtureQuery(itemCount: number): BranchServerPageQuery {
+  return {
+    pageMode: BranchListPageMode.Server,
+    limit:
+      BRANCH_LIST_SERVER_PAGE_SIZE_OPTIONS.find((size) => size >= itemCount) ??
+      BRANCH_LIST_SERVER_PAGE_SIZE_OPTIONS.at(-1) ??
+      BRANCH_LIST_SERVER_PAGE_SIZE,
+    offset: 0,
+    sortKey: BranchListSortKey.LastActivity,
+    sortDir: BranchListSortDirection.Desc,
+  };
 }

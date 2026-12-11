@@ -1,9 +1,8 @@
 /**
  * @file sync-source-ref-caps.test.ts
- * @description The desktop sync source bounds a session's `artifactRefs` at the
- * desktop PRODUCER cap `MAX_SYNCED_ARTIFACT_REFS_PRODUCER` (100) before emitting
- * (FEA-2711, ISS-4448+4449). `prRefs`, and the legacy `prs` field derived from
- * the same PR rows, are emitted IN FULL: ISS-9859 removed their 100-ref producer
+ * @description The desktop sync source emits a session's `artifactRefs` IN FULL
+ * (ISS-14597 removed their 100-ref producer cap). `prRefs`, and the legacy `prs`
+ * field derived from the same PR rows, are emitted IN FULL too: ISS-9859 removed their 100-ref producer
  * cap (approved 2026-09-10), and the chunker paginates `prRefs` when one payload
  * cannot carry them. This test drives the real SQLite → `loadSyncedSessions`
  * boundary.
@@ -25,38 +24,29 @@ import { MAX_SYNCED_COMPONENT_USAGE } from "@repo/api/src/types/agent-session";
 import { BranchLifecycleBoundaryKind } from "@repo/api/src/types/branch";
 import {
   ArtifactRefMethod,
-  MAX_SYNCED_ARTIFACT_REFS_PRODUCER,
+  ArtifactRefTargetKind,
 } from "@repo/api/src/types/session-artifact-link";
 import { test } from "vitest";
 import { openSqliteAgentDatabase } from "../src/main/database/sqlite.js";
 
-// A session cwd of NULL short-circuits attribution resolution, so empty maps
-// suffice — these assertions are about ref-array bounds, not attribution.
 function emptyAttributionCache() {
   return {
     attributionByCwd: new Map(),
-    launchMetadataRootByCwd: new Map(),
     repoFullNameByPath: new Map(),
   };
 }
 
-// Artifact links overshoot their producer cap. PR links overshoot the retired
-// 100-ref cap, so a reinstated slice fails the full-emission assertions.
-const OVERSIZED_ARTIFACTS = MAX_SYNCED_ARTIFACT_REFS_PRODUCER + 50;
+// Both overshoot the retired 100-ref cap, so a reinstated slice fails the
+// full-emission assertions.
+const OVERSIZED_ARTIFACTS = 150;
 const OVERSIZED_PRS = 150;
 
-/**
- * Seed one session with more links than either cap allows:
- *   - OVERSIZED_ARTIFACTS `closedloop_artifact` links (each → one `artifactRefs`)
- *   - OVERSIZED_PRS `pull_request` links (each → one `prRefs` entry)
- */
 async function seedOversizedSession(db: {
   run(sql: string, ...params: unknown[]): Promise<void>;
 }): Promise<void> {
   await db.run("INSERT INTO sessions (id, status) VALUES ('busy','completed')");
 
   for (let i = 0; i < OVERSIZED_ARTIFACTS; i++) {
-    // A closedloop artifact ref: kind + slug drive the `artifactRefs` branch.
     await db.run(
       `INSERT INTO artifacts (id, identity_key, kind, slug, created_at, last_seen_at)
        VALUES (?, ?, 'closedloop_artifact', ?, 't1', 't1')`,
@@ -70,13 +60,12 @@ async function seedOversizedSession(db: {
        VALUES (?, 'busy', ?, 'created', 'url_match', '{}', 1, 't1', ?)`,
       `l-cl-${i}`,
       `art-cl-${i}`,
-      // created_at drives the ORDER BY the slice keeps; zero-pad for stable order.
+
       `t-cl-${String(i).padStart(4, "0")}`
     );
   }
 
   for (let i = 0; i < OVERSIZED_PRS; i++) {
-    // A pull_request ref: repo_full_name + pr_number + url drive `prRefs`.
     await db.run(
       `INSERT INTO artifacts (id, identity_key, kind, repo_full_name, pr_number, url, created_at, last_seen_at)
        VALUES (?, ?, 'pull_request', 'acme/repo', ?, ?, 't1', 't1')`,
@@ -96,12 +85,6 @@ async function seedOversizedSession(db: {
   }
 }
 
-// ---------------------------------------------------------------------------
-// T-10.9 — components[] cap (MAX_SESSION_COMPONENT_USAGE = 500)
-// ---------------------------------------------------------------------------
-
-// ISS-6884: the shared constant, not a hand-copied 500 — the reader now treats
-// it as a PER-PAYLOAD bound the chunker honors, so the two must not drift.
 const MAX_SESSION_COMPONENT_USAGE = MAX_SYNCED_COMPONENT_USAGE;
 const OVERSIZED_COMPONENTS = MAX_SESSION_COMPONENT_USAGE + 100;
 
@@ -115,12 +98,10 @@ test("ISS-6884: a components[] set past the per-payload cap is emitted in full",
       now: () => "2026-07-10T00:00:00.000Z",
     });
     try {
-      // Seed a single session and flood it with usage rows beyond the cap.
       await db.run(
         "INSERT INTO sessions (id, status) VALUES ('comp-sess','completed')"
       );
       for (let i = 0; i < OVERSIZED_COMPONENTS; i++) {
-        // component_key is unique per row (PK is session_id + kind + key).
         await db.run(
           `INSERT INTO agent_component_session_usage
              (session_id, component_kind, component_key, invocations, error_count)
@@ -138,15 +119,7 @@ test("ISS-6884: a components[] set past the per-payload cap is emitted in full",
         Array.isArray(session.components),
         "components[] must be present for an oversized session"
       );
-      // ISS-6884 — DELIBERATE BEHAVIOR CHANGE. This test previously asserted the
-      // set was sliced to the first MAX_SESSION_COMPONENT_USAGE rows. That
-      // expectation encoded the defect: the read is deterministic and the local
-      // usage table carries no sync cursor, so the same subset was re-sent on
-      // every resend and the rows beyond it never reached the cloud at ALL. The
-      // 500 bound is the cloud's PER-PAYLOAD wire cap, and it is now honored by
-      // `chunkOversizedSession` paginating the set across sync parts (see
-      // agent-session-sync-component-usage-chunking.test.ts). The reader emits
-      // the whole population.
+
       assert.equal(
         session.components?.length,
         OVERSIZED_COMPONENTS,
@@ -187,8 +160,7 @@ test("FEA-3029: the reader never emits a partial (kind,key) branch group", async
       await db.run(
         "INSERT INTO sessions (id, status) VALUES ('comp-sess','completed')"
       );
-      // A leading multi-branch group that fits under the cap: its 3 branch rows
-      // must survive whole.
+
       const FITTING_GROUP_KEY = "tool-0000";
       const FITTING_GROUP_BRANCHES = 3;
       for (let b = 0; b < FITTING_GROUP_BRANCHES; b++) {
@@ -200,8 +172,7 @@ test("FEA-3029: the reader never emits a partial (kind,key) branch group", async
           `feat/branch-${b}`
         );
       }
-      // Fill exactly up to the cap with single-branch groups, so the next group
-      // straddles the MAX_SESSION_COMPONENT_USAGE boundary.
+
       const SINGLE_GROUPS =
         MAX_SESSION_COMPONENT_USAGE - FITTING_GROUP_BRANCHES;
       for (let i = 1; i <= SINGLE_GROUPS; i++) {
@@ -212,9 +183,7 @@ test("FEA-3029: the reader never emits a partial (kind,key) branch group", async
           `tool-${String(i).padStart(4, "0")}`
         );
       }
-      // A group whose rows straddle the per-payload cap boundary. It must be
-      // emitted WHOLE (ISS-6884 — the chunker, not the reader, decides which
-      // sync part carries it), never split into a partial branch set.
+
       const STRADDLE_GROUP_KEY = `tool-${String(SINGLE_GROUPS + 1).padStart(4, "0")}`;
       const STRADDLE_GROUP_BRANCHES = 4;
       for (let b = 0; b < STRADDLE_GROUP_BRANCHES; b++) {
@@ -234,7 +203,6 @@ test("FEA-3029: the reader never emits a partial (kind,key) branch group", async
       assert.ok(session, "session hydrated");
       const components = session.components ?? [];
 
-      // Tally emitted branch rows per (kind,key) group.
       const emittedByKey = new Map<string, number>();
       for (const usage of components) {
         emittedByKey.set(
@@ -243,27 +211,18 @@ test("FEA-3029: the reader never emits a partial (kind,key) branch group", async
         );
       }
 
-      // The fitting leading group survives with all of its branches.
       assert.equal(
         emittedByKey.get(FITTING_GROUP_KEY),
         FITTING_GROUP_BRANCHES,
         "a multi-branch group under the cap is kept whole"
       );
-      // ISS-6884 — DELIBERATE BEHAVIOR CHANGE. This previously asserted the
-      // straddling group was DROPPED, because the reader applied the per-payload
-      // cap as a population cap and a straddling group could not be sent whole
-      // within it. It is now emitted whole and the chunker places it in a part of
-      // its own; what stays fixed — and is what FEA-3029 actually protects — is
-      // that a group is never emitted PARTIALLY, because the cloud prune treats a
-      // present group's branch set as authoritative and deletes the rest.
+
       assert.equal(
         emittedByKey.get(STRADDLE_GROUP_KEY),
         STRADDLE_GROUP_BRANCHES,
         "the boundary-straddling group is emitted whole, not split and not dropped"
       );
-      // No group is emitted with fewer branches than the DB holds for it: every
-      // group is all-or-nothing. Here every emitted group has exactly its full
-      // branch count.
+
       for (const [key, count] of emittedByKey) {
         let expected = 1;
         if (key === FITTING_GROUP_KEY) {
@@ -288,10 +247,7 @@ test("FEA-3029: the reader never emits a partial (kind,key) branch group", async
 test("FEA-3029: a single group larger than the cap is dropped whole, never emitted oversized", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "fea3029-comp-oversize-"));
   const dataDir = path.join(dir, "agent-dashboard.pgdata");
-  // ISS-6884: this drop is now the ONLY component-usage loss left in the reader,
-  // and it is permanent — the read is deterministic and the table has no cursor.
-  // It must therefore be reported, not silent, like the activity-tiling overflow
-  // beside it.
+
   const logged: string[] = [];
   try {
     const db = await openSqliteAgentDatabase({
@@ -304,10 +260,7 @@ test("FEA-3029: a single group larger than the cap is dropped whole, never emitt
       await db.run(
         "INSERT INTO sessions (id, status) VALUES ('comp-sess','completed')"
       );
-      // One (kind,key) group whose branch rows alone exceed the cap. It cannot
-      // be sent whole without overflowing the cloud's max-500 array validation
-      // (which rejects the entire batch), so it must be dropped entirely — the
-      // `components` key is omitted rather than sliced into a partial group.
+
       const OVERSIZED_GROUP_BRANCHES = MAX_SESSION_COMPONENT_USAGE + 10;
       for (let b = 0; b < OVERSIZED_GROUP_BRANCHES; b++) {
         await db.run(
@@ -323,7 +276,7 @@ test("FEA-3029: a single group larger than the cap is dropped whole, never emitt
         emptyAttributionCache()
       );
       assert.ok(session, "session hydrated");
-      // Omitted entirely (undefined), never an oversized or partial array.
+
       assert.equal(
         session.components,
         undefined,
@@ -357,9 +310,7 @@ test("FEA-3029: an over-cap group does not starve later groups that still fit", 
       await db.run(
         "INSERT INTO sessions (id, status) VALUES ('comp-sess','completed')"
       );
-      // A leading group whose branch rows alone exceed the cap. It sorts first
-      // (component_key ASC), so a `break` on the first over-budget group would
-      // drop the whole payload and permanently starve the small group after it.
+
       const OVER_CAP_KEY = "tool-aaa";
       const OVER_CAP_BRANCHES = MAX_SESSION_COMPONENT_USAGE + 10;
       for (let b = 0; b < OVER_CAP_BRANCHES; b++) {
@@ -371,8 +322,7 @@ test("FEA-3029: an over-cap group does not starve later groups that still fit", 
           `feat/branch-${String(b).padStart(4, "0")}`
         );
       }
-      // A tiny group ordered after the over-cap one. It comfortably fits within
-      // the (still-empty) budget and must be synced, not starved.
+
       const FITTING_KEY = "tool-bbb";
       await db.run(
         `INSERT INTO agent_component_session_usage
@@ -390,12 +340,12 @@ test("FEA-3029: an over-cap group does not starve later groups that still fit", 
       const emittedKeys = new Set(
         components.map((usage) => usage.componentKey)
       );
-      // The over-cap group is dropped whole, never emitted oversized/partial.
+
       assert.ok(
         !emittedKeys.has(OVER_CAP_KEY),
         "the over-cap group is dropped whole"
       );
-      // The small later group survives — it is not starved by the earlier drop.
+
       assert.ok(
         emittedKeys.has(FITTING_KEY),
         "a later group that fits is synced even after an earlier over-cap group"
@@ -412,7 +362,7 @@ test("FEA-3029: an over-cap group does not starve later groups that still fit", 
   }
 });
 
-test("ISS-9859: prRefs and prs are emitted in full; artifactRefs keep the producer cap", async () => {
+test("ISS-9859 / ISS-14597: prRefs, prs and artifactRefs are emitted in full", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "fea2711-ref-caps-"));
   const dataDir = path.join(dir, "agent-dashboard.pgdata");
   try {
@@ -431,21 +381,18 @@ test("ISS-9859: prRefs and prs are emitted in full; artifactRefs keep the produc
       assert.ok(session, "session hydrated");
 
       assert.equal(
-        session.artifactRefs?.length,
-        MAX_SYNCED_ARTIFACT_REFS_PRODUCER,
-        "artifactRefs sliced to the desktop producer cap"
+        session.artifactRefs?.filter(
+          (ref) => ref.kind === ArtifactRefTargetKind.ClosedloopArtifact
+        ).length,
+        OVERSIZED_ARTIFACTS,
+        "every document ref is emitted"
       );
-      // `prRefs` is an OPTIONAL wire field (an older peer may omit it), so
-      // prove this producer actually populated it before measuring the cap.
+
       const { prRefs } = session;
       if (!prRefs) {
         throw new Error("expected the hydrated session to carry prRefs");
       }
-      // ISS-9859 — DELIBERATE BEHAVIOR CHANGE. This asserted both PR arrays
-      // were sliced to the 100-ref producer cap (ISS-4445), so a session's
-      // 101st PR never reached the cloud. Tamsin approved removing that shim
-      // on 2026-09-10: no deployed cloud since 2026-08-27 caps the count, and
-      // the chunker paginates prRefs when a split cannot carry them whole.
+
       assert.equal(prRefs.length, OVERSIZED_PRS, "every PR ref is emitted");
       assert.equal(
         session.prs?.length,
@@ -453,7 +400,6 @@ test("ISS-9859: prRefs and prs are emitted in full; artifactRefs keep the produc
         "every legacy prs entry is emitted"
       );
 
-      // Links are ordered oldest-first, so the slice keeps the earliest N.
       const first = session.artifactRefs?.[0];
       assert.ok(first, "artifactRefs is non-empty");
       if (first.kind === "closedloop_artifact") {
@@ -466,8 +412,6 @@ test("ISS-9859: prRefs and prs are emitted in full; artifactRefs keep the produc
         assert.fail(`unexpected first ref kind: ${first.kind}`);
       }
 
-      // The old cap kept the earliest 100 by pr_number, so the newest PRs were
-      // the ones lost. Both ends must now arrive, on both arrays.
       const prNums = new Set(session.prs?.map((pr) => pr.num));
       assert.ok(prNums.has(1), "prs keeps the earliest PR (#1)");
       assert.ok(prNums.has(OVERSIZED_PRS), "prs keeps the newest PR");
@@ -496,7 +440,7 @@ test("FEA-3585: a `reviewed` PR link syncs as relationType REVIEWED (URL and bar
       await db.run(
         "INSERT INTO sessions (id, status) VALUES ('rev','completed')"
       );
-      // Reviewed PR named by URL — carries a url.
+
       await db.run(
         `INSERT INTO artifacts (id, identity_key, kind, repo_full_name, pr_number, url, created_at, last_seen_at)
          VALUES ('a-rev-url', 'pull_request:2990', 'pull_request', 'acme/repo', 2990, 'https://github.com/acme/repo/pull/2990', 't1', 't1')`
@@ -516,7 +460,7 @@ test("FEA-3585: a `reviewed` PR link syncs as relationType REVIEWED (URL and bar
          VALUES ('l-feedback', 'rev', 'a-feedback', 'reviewed', ?, '{}', 20, '2026-07-10T12:00:00.000Z', 't-1b')`,
         ArtifactRefMethod.PrReviewFeedbackCommand
       );
-      // Reviewed PR named by bare number — NO url (the #2990-not-linked shape).
+
       await db.run(
         `INSERT INTO artifacts (id, identity_key, kind, repo_full_name, pr_number, created_at, last_seen_at)
          VALUES ('a-rev-num', 'pull_request:2991', 'pull_request', 'acme/repo', 2991, 't1', 't1')`
@@ -533,8 +477,6 @@ test("FEA-3585: a `reviewed` PR link syncs as relationType REVIEWED (URL and bar
       );
       assert.ok(session, "session hydrated");
 
-      // `prRefs` is an OPTIONAL wire field; prove the producer emitted it
-      // rather than indexing into a possibly-absent array.
       const { prRefs } = session;
       if (!prRefs) {
         throw new Error("expected the hydrated session to carry prRefs");
@@ -545,8 +487,7 @@ test("FEA-3585: a `reviewed` PR link syncs as relationType REVIEWED (URL and bar
         "REVIEWED",
         "URL-named reviewed PR maps to REVIEWED"
       );
-      // A bare-number review has no local url but must still sync (the cloud
-      // derives the canonical prUrl); its relationType is REVIEWED.
+
       const bareNum = byNumber.get(2991);
       assert.ok(
         bareNum,
@@ -569,8 +510,6 @@ test("FEA-3585: a `reviewed` PR link syncs as relationType REVIEWED (URL and bar
         "feedback write lifecycle events keep the artifact-link event time"
       );
 
-      // The reviewed PRs also ride the fact-carrying artifactRef with the same
-      // relation so the cloud can surface a review state.
       const reviewedArtifactRef = session.artifactRefs?.find(
         (r) => r.kind === "pull_request" && r.prNumber === 2990
       );

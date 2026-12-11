@@ -243,13 +243,6 @@ describe("reconcileTargetedSessionLinkedPullRequests", () => {
     });
   });
 
-  // ISS-8158 AC-3. The base and author a reader sees come from the PROVIDER's
-  // own fetched PR, so that is what must reach the shared write path — this lane
-  // has no second mapping of its own. Its own scenario rather than a rider on
-  // one of the cases above: `writtenCount` is derived from this mock's RETURN
-  // value, so every existing assertion here stays green when a stub or a stale
-  // PR is handed over instead, and a restructure of a neighbouring case would
-  // otherwise take this coverage with it silently.
   it("hands the fetched provider PR to the shared write path", async () => {
     selectTargets.mockResolvedValue([
       {
@@ -293,14 +286,6 @@ describe("reconcileTargetedSessionLinkedPullRequests", () => {
     );
   });
 
-  // ISS-8158 AC-3, the absence half. The case above only proves a PRESENT author
-  // survives the lane, which stays green if someone substitutes a fallback login
-  // for an absent one. `author: null` means the provider attributed nobody, and
-  // the shared write path is omission-preserving precisely so that absence never
-  // overwrites a stored login — a fallback applied HERE would defeat that by
-  // handing the writer a login the provider never returned, and it would be
-  // stored as a measured value. The builder test covers omission but bypasses
-  // targeted reconciliation, so this route needs the shape driven through it.
   it("hands an unattributed provider PR to the shared write path unchanged", async () => {
     selectTargets.mockResolvedValue([
       {

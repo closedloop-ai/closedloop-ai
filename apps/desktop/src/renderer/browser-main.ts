@@ -14,11 +14,6 @@ async function bootBrowserRenderer(): Promise<void> {
   await import("./main");
 }
 
-/**
- * ISS-8248: the wait is open-ended now, so the page must stop claiming to be
- * mid-connection once the host is overdue — the tab still mounts by itself when
- * Electron finally arrives.
- */
 function showHostStillStarting(): void {
   const root = globalThis.document.getElementById("root");
   if (!root) {

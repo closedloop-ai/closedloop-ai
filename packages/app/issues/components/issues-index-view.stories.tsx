@@ -11,7 +11,12 @@ import { DocumentType, IssueStatus } from "@repo/api/src/types/document";
 import { DOCUMENT_METRIC_TREND_DAYS } from "@repo/api/src/types/document-list-summary";
 import { TagColor } from "@repo/api/src/types/tag";
 import { ARTIFACT_LIST_SUMMARY_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
+import {
+  ATTRIBUTED_SESSION_COST_LABEL,
+  ATTRIBUTED_SESSION_COST_PER_ARTIFACT_LABEL,
+} from "@repo/app/shared/lib/session-cost-labels";
 import type { FixtureRoute } from "@repo/app/shared/storybook/fixture-fetch";
+import { issuesKeysetFixtureRead } from "@repo/app/shared/storybook/issues-keyset-fixture";
 import {
   getByRoleInOwnParent,
   queryByRoleInOwnParent,
@@ -19,7 +24,7 @@ import {
 import { createMockDocument } from "@repo/app/shared/test-fixtures/documents";
 import { METRIC_CARD_LABEL_TEXT_SLOT } from "@repo/design-system/components/ui/primitives/metric-card";
 import type { Meta, StoryObj } from "@storybook/react";
-import { expect, screen, userEvent } from "storybook/test";
+import { expect, screen, userEvent, within } from "storybook/test";
 import { IssuesIndexView } from "./issues-index-view";
 
 const PROJECT_MENU_PATTERN = /^Project/;
@@ -61,7 +66,12 @@ const meta = {
     controls: { disable: true },
     appCore: {
       apiRoutes: [
-        { method: "GET", path: "/documents", respond: () => issues },
+        {
+          method: "GET",
+          path: "/documents",
+          respond: ({ searchParams }) =>
+            issuesKeysetFixtureRead(issues, searchParams, FIXTURE_NOW),
+        },
         {
           method: "GET",
           path: "/artifacts/collaborators",
@@ -141,6 +151,7 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 export const Default: Story = {
+  parameters: { storySweep: { coverageMs: 6000 } },
   play: async ({ canvas, canvasElement }) => {
     await expect(await canvas.findByText("Session history")).toBeVisible();
     await expect(canvas.getByText("Produced by sessions")).toBeVisible();
@@ -154,13 +165,32 @@ export const Default: Story = {
       )
     ).toEqual([
       "Issues",
-      "Est. Total",
-      "Median token cost",
+      ATTRIBUTED_SESSION_COST_LABEL,
+      ATTRIBUTED_SESSION_COST_PER_ARTIFACT_LABEL,
       "Produced by sessions",
       "Updated this week",
     ]);
+    // ISS-14493 IL-5: the inline add row also reads "Add issue"; this is the
+    // header's, the one outside every grid row.
+    const [headerAddIssue] = within(canvasElement)
+      .getAllByRole("button", { hidden: true, name: "Add issue" })
+      .filter((button) => !button.closest('[role="row"]'));
+    if (!headerAddIssue) {
+      throw new Error("Missing the header Add issue button");
+    }
+    await userEvent.click(headerAddIssue);
+    await expect(
+      await screen.findByRole("dialog", { hidden: true })
+    ).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    const inlineAddIssue = canvasElement.querySelector<HTMLElement>(
+      "[data-inline-create-row]"
+    );
+    if (!inlineAddIssue) {
+      throw new Error("Missing the inline Add issue row");
+    }
     await userEvent.click(
-      getByRoleInOwnParent(canvasElement, "button", "Add issue")
+      within(inlineAddIssue).getByRole("button", { name: "Add issue" })
     );
     await expect(
       await screen.findByRole("dialog", { hidden: true })
@@ -170,14 +200,10 @@ export const Default: Story = {
       queryByRoleInOwnParent(canvasElement, "button", "More actions")
     ).not.toBeInTheDocument();
     await userEvent.click(
-      getByRoleInOwnParent(canvasElement, "button", "Add New Issue")
-    );
-    await expect(
-      await screen.findByRole("dialog", { hidden: true })
-    ).toBeVisible();
-    await userEvent.keyboard("{Escape}");
-    await userEvent.click(
       getByRoleInOwnParent(canvasElement, "button", "Filters")
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Add filter", hidden: true })
     );
     await expect(
       await screen.findByRole("menuitem", {
@@ -188,7 +214,7 @@ export const Default: Story = {
     await expect(
       screen.getByRole("menuitem", { name: TAGS_MENU_PATTERN, hidden: true })
     ).toBeVisible();
-    await userEvent.keyboard("{Escape}");
+    await userEvent.keyboard("{Escape}{Escape}");
     await userEvent.click(
       getByRoleInOwnParent(canvasElement, "button", "Group")
     );
@@ -234,3 +260,5 @@ function issueSummaryFixture(searchParams: URLSearchParams) {
     },
   };
 }
+
+const FIXTURE_NOW = "2026-10-09T18:00:00.000Z";

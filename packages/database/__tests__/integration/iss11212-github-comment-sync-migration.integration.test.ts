@@ -17,14 +17,6 @@ import {
 } from "vitest";
 import { seedSessionDetailParents } from "../test-helpers/session-detail-seed";
 
-/**
- * ISS-11212 (PLN-2122 Step 2): the GitHub comment-sync migration against real
- * Postgres. The database under test is already migrated, and
- * 20261006120300_iss11212_drop_comment_bridges has dropped the anchor function,
- * so each case re-creates it from the SHIPPED file, then re-runs the data step
- * over rows seeded in the pre-migration shape. Every case runs in a
- * transaction that is rolled back.
- */
 const DATABASE_URL = process.env.DATABASE_URL;
 
 const MIGRATION = "20261001185258_iss11212_github_comment_sync";
@@ -60,7 +52,6 @@ const codeReview: Projection = {
   commitSha: SHA_A,
 };
 
-/** One hand-written section of the shipped file, verbatim, between its markers. */
 function section(name: Section): string {
   const sql = readFileSync(
     join(
@@ -310,7 +301,6 @@ describe.skipIf(!DATABASE_URL)("ISS-11212 GitHub comment sync", () => {
   });
 });
 
-/** A branch and one pull request; reuses `base`'s organization and branch when given. */
 async function seedPullRequest(
   client: Client,
   repositoryFullName: string | null,

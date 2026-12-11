@@ -1,14 +1,3 @@
-/**
- * @file codex-workflow-journal-token-parity.test.ts
- * @description ISS-12037: a Codex workflow journal's inner-agent spend must
- * reach `token_events` and `token_usage` at the same total. The two stores are
- * derived from one parse — the series feeds `token_events`, the aggregate feeds
- * `token_usage` — so a session that disagrees between them is a parse that
- * recorded the spend in only one of the two.
- *
- * Its own file rather than appended to `attribution-codex-parser.test.ts`,
- * which sits at the 1,000-logical-line ceiling.
- */
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -30,10 +19,6 @@ type TokenEventRow = {
 };
 
 test("Codex workflow journal spend reaches token_events and token_usage at the same total", async () => {
-  // The rollout carries its OWN token_count events, which is what made this
-  // reachable: the importer's aggregate fallback fires only for a session whose
-  // tokenSeries is wholly empty, so the journal's spend reached token_usage
-  // (read from tokensByModel) and was dropped from token_events.
   const filePath = writeRollout(
     `rollout-2026-05-18T10-30-00-${WORKFLOW_SESSION_ID}.jsonl`,
     [

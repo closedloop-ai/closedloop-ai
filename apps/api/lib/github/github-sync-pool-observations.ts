@@ -14,16 +14,6 @@ import {
   storedGitHubCredentialKind,
 } from "@/lib/github/github-connection-credential";
 
-/**
- * PLN-1525 step 2a (PLN-1535 D9): the write-back half of the sync-read pool.
- * Selection and draw live in `github-sync-client-pool.ts` and READ the pool
- * credential state; everything here records observed provider behavior back
- * into that state after a draw — rate-limit windows, backoff (including the
- * 401 backoff that replaced PLN-1525's revocation write), and lazily
- * discovered repo access.
- */
-
-/** Observed GraphQL `rateLimit { limit cost remaining resetAt }` block. */
 export type GitHubObservedRateLimit = {
   limit?: number | null;
   cost: number;
@@ -38,29 +28,16 @@ export const GitHubSyncRepoAccessOutcome = {
 export type GitHubSyncRepoAccessOutcome =
   (typeof GitHubSyncRepoAccessOutcome)[keyof typeof GitHubSyncRepoAccessOutcome];
 
-/**
- * Provisional D9 write-back default (PLN-1525 open decision 4) — how long a
- * throttled token sits out (one tick). The selection side's counterparts
- * (reserve floor, window spend cap) live with the pool; the repo verdict TTL
- * moved to `github-access` so it sits beside the interactive TTLs it must be
- * compared against (ISS-5093).
- */
 export const GITHUB_SYNC_DEFAULT_BACKOFF_MS = 15 * 60 * 1000;
 
 const POOL_OBSERVATION_LOG_PREFIX = "[github/sync-pool-observations]";
 
-/** The slice of a drawn pool connection the observation writers key on. */
 export type PoolCredentialRef = {
   id: string;
   organizationId: string;
   scopes: string[];
 };
 
-/**
- * The layer observes what rides on transport errors: a 401 backs the row off
- * and names it; a rate-limit response puts the token into backoff for the
- * provider's ETA or one tick.
- */
 export async function observePoolRequestFailure(
   connection: PoolCredentialRef,
   error: unknown
@@ -68,13 +45,6 @@ export async function observePoolRequestFailure(
   const status = extractGitHubHttpStatus(error);
   const observedAt = new Date();
   if (status === 401) {
-    // Clerk's token is not ours to revoke, so a 401 cannot mark the registry
-    // row revoked — but it must not be silent either: nothing else in
-    // `classifyPoolExclusion` can see a broken Clerk credential, so without
-    // this the same row is redrawn on every sweep, spending a Clerk
-    // round-trip and a GitHub 401 each time with no operator signal. Backoff
-    // keys on `id` alone, and the credential re-qualifies on its own once
-    // Clerk serves a working token.
     await backOffPoolConnection(connection, observedAt, {
       backoffMs: GITHUB_SYNC_DEFAULT_BACKOFF_MS,
     });
@@ -124,7 +94,6 @@ export async function recordPoolRateLimit(
 ): Promise<void> {
   const resetAt = observed.resetAt ? new Date(observed.resetAt) : null;
   const observedLimit = observed.limit ?? undefined;
-  // A successfully observed response is proof of current health.
   const healthReset = {
     healthState: GitHubSyncHealthState.Healthy,
     backoffUntil: null,
@@ -136,19 +105,12 @@ export async function recordPoolRateLimit(
   };
   await withDb(async (db) => {
     if (!resetAt) {
-      // No window anchor: count the spend conservatively; never move the
-      // stored window or remaining.
       await db.gitHubUserConnection.updateMany({
         where: rowGuard,
         data: { ...healthReset, windowSpend: { increment: observed.cost } },
       });
       return;
     }
-    // Responses can land out of order. Only two window relations may write:
-    // a strictly NEWER window replaces everything (spend restarts at this
-    // cost), and the EQUAL current window merges. An older window's late
-    // response matches neither guard and is dropped — it must not rewind
-    // observedResetAt or leak its cost into the current window's spend.
     const advanced = await db.gitHubUserConnection.updateMany({
       where: {
         ...rowGuard,
@@ -165,8 +127,6 @@ export async function recordPoolRateLimit(
     if (advanced.count > 0) {
       return;
     }
-    // Equal window, in-order: remaining is monotonically decreasing within
-    // a window, so only a lower value may overwrite it.
     const merged = await db.gitHubUserConnection.updateMany({
       where: {
         ...rowGuard,
@@ -183,8 +143,6 @@ export async function recordPoolRateLimit(
     if (merged.count > 0) {
       return;
     }
-    // Equal window, out-of-order remaining: the cost is still real spend in
-    // this window; keep the newer (lower) stored remaining.
     await db.gitHubUserConnection.updateMany({
       where: { ...rowGuard, observedResetAt: resetAt },
       data: { ...healthReset, windowSpend: { increment: observed.cost } },

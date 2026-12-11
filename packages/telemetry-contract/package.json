@@ -232,12 +232,12 @@
     "@repo/vitest-config": "workspace:*",
     "@types/node": "^25.9.1",
     "ajv": "^8.18.0",
-    "tsup": "^8.5.1",
-    "tsx": "^4.19.4",
+    "tsup": "^9.0.0",
+    "tsx": "^4.23.15",
     "typescript": "npm:@typescript/typescript6@6.0.2",
-    "vitest": "^5.0.2",
+    "vitest": "^5.0.5",
     "yaml": ">=2.8.3",
-    "zod": "^4.3.6"
+    "zod": "^4.6.6"
   },
   "telemetryContract": {
     "otelSemanticConventionsVersion": "1.39.0"

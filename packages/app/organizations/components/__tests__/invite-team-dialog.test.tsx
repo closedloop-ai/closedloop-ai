@@ -78,16 +78,11 @@ describe("InviteTeamDialog", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Invite" }));
 
-    // One valid email keeps the Send button enabled; a second invalid email
-    // must abort the whole batch with an error rather than partially inviting.
     const firstInput = await screen.findByLabelText("Email address");
     fireEvent.change(firstInput, { target: { value: "valid@example.com" } });
 
     fireEvent.click(screen.getByRole("button", { name: ADD_ANOTHER_REGEX }));
 
-    // Once a second row exists, each row's aria-label gets a distinguishing
-    // row number so the two inputs are no longer indistinguishable to a
-    // screen reader (and to `findByLabelText`).
     const secondInput = await screen.findByLabelText("Email address, row 2");
     fireEvent.change(secondInput, { target: { value: "not-an-email" } });
 
@@ -100,9 +95,6 @@ describe("InviteTeamDialog", () => {
   });
 
   it("surfaces per-email failures and does not show success when the route reports a failed invite", async () => {
-    // The route returns 200 even when Clerk rejects an email (per-email
-    // `status: "failed"`, `invited: 0`). The dialog must not blindly toast
-    // success + close; it should surface the failure.
     mockApiClient.post.mockResolvedValue({
       invited: 0,
       results: [
@@ -131,7 +123,6 @@ describe("InviteTeamDialog", () => {
       )
     );
     expect(mockToastSuccess).not.toHaveBeenCalled();
-    // The dialog stays open (email row not reset) so the user can retry.
     expect(screen.getByLabelText("Email address")).toHaveValue(
       "teammate@example.com"
     );

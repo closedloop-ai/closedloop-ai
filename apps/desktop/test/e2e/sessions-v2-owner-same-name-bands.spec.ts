@@ -1,26 +1,3 @@
-/**
- * ISS-7505 — the DESKTOP Sessions list, grouped by Owner, bands on the owner's
- * ID: two different people sharing a display name get two bands, each headed by
- * that name, and collapsing one leaves the other owner's rows on screen.
- *
- * THE MUTATION THAT MUST TURN THIS RED: key the Owner band on the display name
- * again — in `groupBand` (`packages/app/.../sessions-list-surface-rows.tsx`),
- * return `{ key: label, label }` for `SESSIONS_OWNER_COLUMN_ID`. Both owners then
- * fold into ONE "Jane Doe" band, and collapsing it hides both owners' rows.
- *
- * WHY CLOUD MODE. Desktop's local read serves one owner per session, the local
- * creator resolved against the org directory snapshot
- * (`buildLocalSessionPeople`), so a local corpus cannot hold two people at all.
- * The cloud read carries each row's owner on the wire, which is the population
- * where two people can share a name. The web half is
- * `e2e/sessions-v2-owner-same-name-bands.spec.ts`; the band model itself is
- * `sessions-list-group-values.test.ts`.
- *
- * Prerequisites:
- *   - Build first: `pnpm -C apps/desktop prebuild && pnpm -C apps/desktop build`
- *   - Run via: CODEX_HOME="$(mktemp -d)" pnpm -C apps/desktop test:e2e
- */
-
 import fs from "node:fs";
 import {
   createServer,
@@ -33,10 +10,13 @@ import { expect, type Locator, test } from "@playwright/test";
 import {
   type AgentSessionListItem,
   type AgentSessionListResponse,
+  type AgentSessionUsageByUser,
   type AgentSessionUsageSummary,
   AgentSessionViewerScope,
 } from "@repo/api/src/types/agent-session.ts";
 import { SESSION_STATUS } from "@repo/api/src/types/session-status.ts";
+import { groupSectionHeader } from "../../../../e2e/helpers/group-sections.ts";
+import { sessionsListResponseBody } from "../../../../e2e/helpers/sessions-keyset-fixtures.ts";
 import { DesktopAuthStatus } from "../../src/shared/contracts.js";
 import { launchAuthenticatedDesktopApp } from "./helpers/authenticated-desktop-app";
 import {
@@ -58,7 +38,6 @@ import { initializeDesktopProfileSchema } from "./helpers/initialize-desktop-pro
 import { waitForBranchesSchema } from "./helpers/seed-branches-db";
 
 const PROFILE_ID = "iss-7505-owner-bands-profile";
-/** Origin used only to parse a relative request URL; never dialled. */
 const REQUEST_ORIGIN = "http://127.0.0.1";
 const SESSIONS_LIST_PATH = "/agent-sessions";
 const SESSIONS_USAGE_PATH = "/agent-sessions/usage";
@@ -67,10 +46,8 @@ const MOUNT_TIMEOUT_MS = 30_000;
 
 const GROUP_BUTTON = "Group";
 const PRIMARY_GROUPING_FIELD = "Primary grouping field";
-/** `SESSIONS_COLUMN_SPECS`' Owner label, literal for the import hazard. */
 const OWNER_GROUP_OPTION = "Owner";
 const SHARED_NAME = "Jane Doe";
-/** Bands sort by name and break a tie on the id key, so A renders first. */
 const FIRST_OWNER_ID = "user-iss-7505-jane-a";
 const SECOND_OWNER_ID = "user-iss-7505-jane-b";
 const ROW_INDEXES = [1, 2, 3, 4] as const;
@@ -80,7 +57,6 @@ test.describe("Desktop Sessions Owner bands (ISS-7505)", () => {
   test("two owners sharing a display name get two bands, and collapsing one keeps the other's rows", async () => {
     test.setTimeout(240_000);
 
-    // Empty homes so the boot collectors ingest nothing local.
     const claudeHome = fs.mkdtempSync(
       path.join(os.tmpdir(), "iss-7505-claude-")
     );
@@ -105,7 +81,6 @@ test.describe("Desktop Sessions Owner bands (ISS-7505)", () => {
                   gatewayId: AUTHENTICATED_GATEWAY_ID,
                   id: PROFILE_ID,
                   name: "ISS-7505 Owner Bands E2E",
-                  relayOrigin: "http://127.0.0.1:9",
                   webAppOrigin: "http://127.0.0.1:3000",
                 },
               ],
@@ -123,8 +98,6 @@ test.describe("Desktop Sessions Owner bands (ISS-7505)", () => {
       );
 
       try {
-        // Cloud mode first, so a restore that never landed fails naming itself
-        // rather than as a local list with no rows.
         await expect
           .poll(() =>
             page.evaluate(() => window.desktopApi.getDesktopAuthState())
@@ -141,8 +114,6 @@ test.describe("Desktop Sessions Owner bands (ISS-7505)", () => {
             timeout: MOUNT_TIMEOUT_MS,
           });
         }
-        // Control: no band before grouping, so the headers below are the
-        // grouping and not Owner cells carrying the same name.
         await expect(bandHeaders(panel)).toHaveCount(0);
 
         await panel
@@ -156,19 +127,16 @@ test.describe("Desktop Sessions Owner bands (ISS-7505)", () => {
           .click();
         await page.keyboard.press("Escape");
 
-        // TWO bands, both headed by the shared name. A name-keyed band is one.
-        const sharedNameBands = bandHeaders(panel).getByRole("button", {
-          ...EXACT,
-          name: SHARED_NAME,
-        });
+        const sharedNameBands = groupSectionHeader(
+          bandHeaders(panel),
+          SHARED_NAME
+        );
         await expect(sharedNameBands).toHaveCount(2);
         const firstOwnerBand = sharedNameBands.first();
         await expect(firstOwnerBand).toHaveAttribute("aria-expanded", "true");
 
         await firstOwnerBand.click();
 
-        // The first owner's rows go; the second owner's stay — the half a
-        // merged band fails.
         await expect(firstOwnerBand).toHaveAttribute("aria-expanded", "false");
         await expect(rowLink(panel, 1)).toHaveCount(0);
         await expect(rowLink(panel, 3)).toHaveCount(0);
@@ -187,7 +155,6 @@ test.describe("Desktop Sessions Owner bands (ISS-7505)", () => {
   });
 });
 
-/** Odd rows belong to the first owner, even rows to the second. */
 function rowName(index: number): string {
   return `ISS-7505 owner band row ${index}`;
 }
@@ -196,22 +163,15 @@ function rowLink(panel: Locator, index: number): Locator {
   return panel.getByRole("link", { ...EXACT, name: rowName(index) });
 }
 
-/** The rendered band header rows; an Owner cell also names the owner. */
 function bandHeaders(panel: Locator): Locator {
   return panel.locator("[data-grid-group-header]");
 }
 
-/**
- * A bounded stand-in for the authenticated cloud Sessions routes, on the
- * shared fixture's envelope writer, refusals and close.
- */
 async function startSessionsCloudServer(): Promise<{
   close: () => Promise<void>;
   origin: string;
 }> {
   const server = createServer((request, response) => {
-    // Concatenated, not `new URL(target, base)`: a `//` target would parse as
-    // protocol-relative. `URL.parse` returns null instead of throwing.
     const requestUrl = URL.parse(`${REQUEST_ORIGIN}${request.url ?? "/"}`);
     if (!requestUrl) {
       rejectNotFound(response);
@@ -250,7 +210,10 @@ function routeSessionsRequest(
     return;
   }
   if (requestUrl.pathname === SESSIONS_LIST_PATH) {
-    writeApiResult(response, listFixture());
+    writeApiResult(
+      response,
+      sessionsListResponseBody(requestUrl.href, listFixture())
+    );
     return;
   }
   if (requestUrl.pathname === SESSIONS_USAGE_PATH) {
@@ -272,11 +235,6 @@ function listFixture(): AgentSessionListResponse {
   };
 }
 
-/**
- * One cloud row. Not `sessionListRow` from `e2e/helpers`: that module takes a
- * value off an extension-less `@repo/api` subpath, which aborts the whole
- * desktop-e2e suite at load (`apps/desktop/test/AGENTS.md`).
- */
 function sessionRow(index: number): AgentSessionListItem {
   const endedAt = new Date(Date.now() - index * 60_000);
   const ownerId = index % 2 === 1 ? FIRST_OWNER_ID : SECOND_OWNER_ID;
@@ -289,8 +247,6 @@ function sessionRow(index: number): AgentSessionListItem {
   };
   return {
     agentCount: 1,
-    // The Owner rides `assignee`, as the current API serves it; `user` is the
-    // deprecated alias the API still fills with the same person (ISS-12613).
     assignee: rowOwner,
     awaitingInputSince: null,
     baseBranch: "main",
@@ -317,7 +273,6 @@ function sessionRow(index: number): AgentSessionListItem {
     project: null,
     repositoryFullName: "closedloop-ai/closedloop-ai",
     slug: `SES-7505-${index}`,
-    sourceArtifact: null,
     sourceArtifactId: null,
     sourceLoopId: null,
     startedAt: new Date(endedAt.getTime() - 30 * 60_000),
@@ -329,7 +284,6 @@ function sessionRow(index: number): AgentSessionListItem {
   };
 }
 
-/** Flat usage; one `byRepository` entry so no analytics fallback read fires. */
 function usageFixture(): AgentSessionUsageSummary {
   return {
     apiEstimatedCost: 0,
@@ -345,7 +299,7 @@ function usageFixture(): AgentSessionUsageSummary {
         sessionCount: ROW_INDEXES.length,
       },
     ],
-    byUser: [],
+    byUser: [FIRST_OWNER_ID, SECOND_OWNER_ID].map(ownerUsage),
     earliestSessionAt: null,
     lastSyncTargets: [],
     latestSessionAt: null,
@@ -357,5 +311,22 @@ function usageFixture(): AgentSessionUsageSummary {
     totalOutputTokens: 0,
     totalSessions: ROW_INDEXES.length,
     viewerScope: AgentSessionViewerScope.Organization,
+  };
+}
+
+function ownerUsage(id: string): AgentSessionUsageByUser {
+  return {
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    estimatedCost: 0,
+    inputTokens: 0,
+    outputTokens: 0,
+    sessionCount: ROW_INDEXES.filter(
+      (index) => (index % 2 === 1 ? FIRST_OWNER_ID : SECOND_OWNER_ID) === id
+    ).length,
+    userAvatarUrl: null,
+    userEmail: `${id}@example.com`,
+    userId: id,
+    userName: SHARED_NAME,
   };
 }

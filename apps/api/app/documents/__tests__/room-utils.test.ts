@@ -1,49 +1,27 @@
-import { DocumentType } from "@repo/api/src/types/document";
-import { RoomEventType } from "@repo/collaboration/shared/room-events";
-import { log } from "@repo/observability/log";
 import { ChannelKind } from "@repo/realtime-contract/channels";
 import { DocumentVersionSignalType } from "@repo/realtime-contract/signals";
-import { InternalCallFailure } from "@repo/realtime-server/internal-call";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DOC_SYNC_DELETE_FAILED_EVENT } from "@/app/doc-sync/internal/delete-state";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { DocSyncDrainOutcome } from "@/app/doc-sync/outbox/drain-outcome";
+import { DB_FANOUT_MAX_CONCURRENCY } from "@/lib/db-fanout";
 
-const mockResetLiveblocksRoom = vi.fn();
-const mockUpdateLiveblocksRoomMetadata = vi.fn();
-const mockBroadcastLiveblocksRoomEvent = vi.fn();
-const mockCreateLiveblocksRoom = vi.fn();
-const mockDeleteLiveblocksRoom = vi.fn();
-
-vi.mock("@/lib/liveblocks", () => ({
-  resetLiveblocksRoom: (...args: unknown[]) => mockResetLiveblocksRoom(...args),
-  updateLiveblocksRoomMetadata: (...args: unknown[]) =>
-    mockUpdateLiveblocksRoomMetadata(...args),
-  broadcastLiveblocksRoomEvent: (...args: unknown[]) =>
-    mockBroadcastLiveblocksRoomEvent(...args),
-  createLiveblocksRoom: (...args: unknown[]) =>
-    mockCreateLiveblocksRoom(...args),
-  deleteLiveblocksRoom: (...args: unknown[]) =>
-    mockDeleteLiveblocksRoom(...args),
-}));
-
-const mockDocSyncDeleteDocument = vi.fn();
+const mockDrainDeleteDocumentRequest = vi.fn();
 const mockWaitUntil = vi.fn();
 
 vi.mock("@vercel/functions", () => ({
   waitUntil: (promise: Promise<unknown>) => mockWaitUntil(promise),
 }));
 
-vi.mock("@/app/doc-sync/internal/internal-client", () => ({
-  docSyncInternalClient: () => ({
-    deleteDocument: (...args: unknown[]) => mockDocSyncDeleteDocument(...args),
-  }),
+vi.mock("@/app/doc-sync/internal/delete-document-drain", () => ({
+  drainDeleteDocumentRequest: (...args: unknown[]) =>
+    mockDrainDeleteDocumentRequest(...args),
 }));
 
-const mockPublishVersionToLiveDocument = vi.fn();
+const mockDrainPublishLatestForArtifact = vi.fn();
 const mockEmitSignal = vi.fn();
 
-vi.mock("@/app/doc-sync/internal/seed-state", () => ({
-  publishVersionToLiveDocument: (...args: unknown[]) =>
-    mockPublishVersionToLiveDocument(...args),
+vi.mock("@/app/doc-sync/internal/publish-latest-drain", () => ({
+  drainPublishLatestForArtifact: (...args: unknown[]) =>
+    mockDrainPublishLatestForArtifact(...args),
 }));
 
 vi.mock("@repo/database", () => ({
@@ -54,273 +32,197 @@ vi.mock("@repo/realtime-server/emit-signal", () => ({
   emitSignal: (...args: unknown[]) => mockEmitSignal(...args),
 }));
 
-const { deleteDocumentRoom, resetDocumentRoom } = await import("../room-utils");
+vi.mock("@/app/realtime/internal/server-client", async () => {
+  const { InternalCallFailure } = await import(
+    "@repo/realtime-server/internal-call"
+  );
+  return {
+    realtimeServerClient: () => ({
+      publish: () =>
+        Promise.resolve({
+          ok: false,
+          failure: InternalCallFailure.NotConfigured,
+        }),
+    }),
+  };
+});
+
+const { deleteDocumentRoom, resetDocumentRoom, resetMergedDocumentRoom } =
+  await import("../room-utils");
 
 const ORG_ID = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
-const CONTENT = "# Published";
 
 const baseDocument = {
   id: "doc-1",
   organizationId: ORG_ID,
   slug: "PRD-42",
-  type: DocumentType.Prd,
   latestVersion: 3,
 };
+
+const PUBLISHED_SIGNAL = [
+  expect.anything(),
+  `${ChannelKind.DocumentVersions}:${ORG_ID}:doc-1`,
+  { type: DocumentVersionSignalType.Published, data: { version: 3 } },
+];
+
+function heldDrain(events: string[]): () => void {
+  let finish: () => void = () => undefined;
+  mockDrainPublishLatestForArtifact.mockReturnValue(
+    new Promise((resolve) => {
+      finish = () => {
+        events.push("drain");
+        resolve(DocSyncDrainOutcome.Drained);
+      };
+    })
+  );
+  return () => finish();
+}
+
+function recordSignal(events: string[]): void {
+  mockEmitSignal.mockImplementation(() => {
+    events.push("signal");
+    return Promise.resolve();
+  });
+}
 
 describe("resetDocumentRoom", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.spyOn(log, "error").mockImplementation(() => undefined);
-    mockResetLiveblocksRoom.mockResolvedValue({ success: true });
-    mockUpdateLiveblocksRoomMetadata.mockResolvedValue({ success: true });
-    mockBroadcastLiveblocksRoomEvent.mockResolvedValue({ success: true });
-    mockPublishVersionToLiveDocument.mockResolvedValue({
-      ok: true,
-      value: { applied: true, stale: false, updateBytes: 10 },
-    });
+    mockDrainPublishLatestForArtifact.mockResolvedValue(
+      DocSyncDrainOutcome.Drained
+    );
     mockEmitSignal.mockResolvedValue(undefined);
   });
 
-  afterEach(() => {
-    vi.restoreAllMocks();
-  });
+  it("drains the document's publish request (PLN-2245 T-2.1)", async () => {
+    await resetDocumentRoom(baseDocument);
 
-  it("seeds the doc-sync document with the content and version", async () => {
-    await resetDocumentRoom(baseDocument, "user-1", CONTENT);
-
-    expect(mockPublishVersionToLiveDocument).toHaveBeenCalledWith({
-      document: baseDocument,
-      content: CONTENT,
-      version: 3,
-    });
-  });
-
-  it("still runs the seed when the Liveblocks reset rejects, signals, then rethrows", async () => {
-    const boom = new Error("liveblocks down");
-    mockResetLiveblocksRoom.mockRejectedValue(boom);
-
-    await expect(
-      resetDocumentRoom(baseDocument, "user-1", CONTENT)
-    ).rejects.toBe(boom);
-    expect(mockPublishVersionToLiveDocument).toHaveBeenCalledTimes(1);
-    expect(mockEmitSignal).toHaveBeenCalledTimes(1);
-  });
-
-  it("still runs the Liveblocks reset when the seed rejects", async () => {
-    mockPublishVersionToLiveDocument.mockRejectedValue(new Error("seed"));
-
-    await expect(
-      resetDocumentRoom(baseDocument, "user-1", CONTENT)
-    ).rejects.toThrow("seed");
-    expect(mockBroadcastLiveblocksRoomEvent).toHaveBeenCalledTimes(1);
-    expect(mockEmitSignal).toHaveBeenCalledTimes(1);
-  });
-
-  it("signals only after both transports have settled, including a failed seed", async () => {
-    const events: string[] = [];
-    let finishSeed: (result: unknown) => void = () => undefined;
-    mockPublishVersionToLiveDocument.mockReturnValue(
-      new Promise((resolve) => {
-        finishSeed = (result) => {
-          events.push("seed");
-          resolve(result);
-        };
-      })
+    expect(mockDrainPublishLatestForArtifact).toHaveBeenCalledExactlyOnceWith(
+      "doc-1"
     );
-    mockBroadcastLiveblocksRoomEvent.mockImplementation(() => {
-      events.push("liveblocks");
-      return Promise.resolve({ success: true });
-    });
-    mockEmitSignal.mockImplementation(() => {
-      events.push("signal");
-      return Promise.resolve();
-    });
+  });
 
-    const reset = resetDocumentRoom(baseDocument, "user-1", CONTENT);
-    await vi.waitFor(() => expect(events).toEqual(["liveblocks"]));
-    finishSeed({
-      ok: false,
-      failure: InternalCallFailure.Rejected,
-      status: 503,
+  it("waits for the drain (PLN-2245 D-5), and signals after the response", async () => {
+    const events: string[] = [];
+    const finishDrain = heldDrain(events);
+    recordSignal(events);
+
+    let resolved = false;
+    const reset = resetDocumentRoom(baseDocument).then(() => {
+      resolved = true;
     });
+    await Promise.resolve();
+    expect(resolved).toBe(false);
+    expect(mockWaitUntil).not.toHaveBeenCalled();
+    finishDrain();
     await reset;
 
-    expect(events).toEqual(["liveblocks", "seed", "signal"]);
-    expect(mockEmitSignal).toHaveBeenCalledWith(
-      expect.anything(),
-      `${ChannelKind.DocumentVersions}:${ORG_ID}:doc-1`,
-      { type: DocumentVersionSignalType.Published, data: { version: 3 } }
-    );
+    expect(mockWaitUntil).toHaveBeenCalledTimes(1);
+    await mockWaitUntil.mock.calls[0]?.[0];
+    expect(events).toEqual(["drain", "signal"]);
+    expect(mockEmitSignal).toHaveBeenCalledWith(...PUBLISHED_SIGNAL);
   });
 
-  it("resets the room, updates metadata, and broadcasts the publish event in order", async () => {
-    const callOrder: string[] = [];
-    mockResetLiveblocksRoom.mockImplementationOnce(() => {
-      callOrder.push("reset");
-      return Promise.resolve({ success: true });
-    });
-    mockUpdateLiveblocksRoomMetadata.mockImplementationOnce(() => {
-      callOrder.push("metadata");
-      return Promise.resolve({ success: true });
-    });
-    mockBroadcastLiveblocksRoomEvent.mockImplementationOnce(() => {
-      callOrder.push("broadcast");
-      return Promise.resolve({ success: true });
-    });
+  it("resolves and still signals when the drain rejects, leaving the request for the cron", async () => {
+    mockDrainPublishLatestForArtifact.mockRejectedValue(
+      new Error("drain down")
+    );
 
-    await resetDocumentRoom(baseDocument, "user-1", CONTENT);
+    await expect(resetDocumentRoom(baseDocument)).resolves.toBeUndefined();
+    await mockWaitUntil.mock.calls[0]?.[0];
+    expect(mockEmitSignal).toHaveBeenCalledWith(...PUBLISHED_SIGNAL);
+  });
+});
 
-    expect(callOrder).toEqual(["reset", "metadata", "broadcast"]);
+describe("resetMergedDocumentRoom", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockEmitSignal.mockResolvedValue(undefined);
   });
 
-  it("derives the room id from organization id + slug for all three calls", async () => {
-    await resetDocumentRoom(baseDocument, "user-1", CONTENT);
+  it("returns at once, and drains and signals after the response (PLN-2245 T-2.2)", async () => {
+    const events: string[] = [];
+    const finishDrain = heldDrain(events);
+    recordSignal(events);
 
-    const expectedRoomId = `${ORG_ID}:artifact:PRD-42`;
-    expect(mockResetLiveblocksRoom).toHaveBeenCalledWith(expectedRoomId);
-    expect(mockUpdateLiveblocksRoomMetadata).toHaveBeenCalledWith(
-      expectedRoomId,
-      expect.objectContaining({ documentId: "doc-1", version: "3" })
+    resetMergedDocumentRoom(baseDocument);
+
+    expect(events).toEqual([]);
+    expect(mockDrainPublishLatestForArtifact).toHaveBeenCalledExactlyOnceWith(
+      "doc-1"
     );
-    expect(mockBroadcastLiveblocksRoomEvent).toHaveBeenCalledWith(
-      expectedRoomId,
-      expect.objectContaining({
-        type: RoomEventType.DocumentVersionPublished,
-        version: 3,
-        publisherId: "user-1",
-      })
-    );
-  });
-
-  it("broadcasts publisherId=null when no publisher is provided (system-driven)", async () => {
-    await resetDocumentRoom(baseDocument, null, CONTENT);
-
-    expect(mockBroadcastLiveblocksRoomEvent).toHaveBeenCalledWith(
-      expect.any(String),
-      expect.objectContaining({
-        type: RoomEventType.DocumentVersionPublished,
-        publisherId: null,
-      })
-    );
-  });
-
-  it("stamps publishedAt as a valid ISO timestamp", async () => {
-    await resetDocumentRoom(baseDocument, "user-1", CONTENT);
-
-    const broadcastCall = mockBroadcastLiveblocksRoomEvent.mock.calls[0];
-    const payload = broadcastCall[1] as { publishedAt: string };
-    expect(new Date(payload.publishedAt).toISOString()).toBe(
-      payload.publishedAt
-    );
+    expect(mockWaitUntil).toHaveBeenCalledTimes(1);
+    finishDrain();
+    await mockWaitUntil.mock.calls[0]?.[0];
+    expect(events).toEqual(["drain", "signal"]);
+    expect(mockEmitSignal).toHaveBeenCalledWith(...PUBLISHED_SIGNAL);
   });
 });
 
 describe("deleteDocumentRoom", () => {
-  const expectedRoomId = "org-1:artifact:PRD-42";
-
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.spyOn(log, "error").mockImplementation(() => undefined);
-    mockDeleteLiveblocksRoom.mockResolvedValue({ success: true });
-    mockDocSyncDeleteDocument.mockResolvedValue({
-      ok: true,
-      value: { deleted: true, wasLoaded: false },
+    mockDrainDeleteDocumentRequest.mockResolvedValue(
+      DocSyncDrainOutcome.Drained
+    );
+  });
+
+  it("drains the document's delete request after the response (PLN-2245 T-3.2)", async () => {
+    const drain = deferredDrain();
+    mockDrainDeleteDocumentRequest.mockReturnValue(drain.promise);
+
+    deleteDocumentRoom("org-1", "PRD-42");
+
+    expect(mockWaitUntil).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() =>
+      expect(mockDrainDeleteDocumentRequest).toHaveBeenCalledExactlyOnceWith(
+        "org-1",
+        "PRD-42"
+      )
+    );
+    drain.resolve(DocSyncDrainOutcome.Drained);
+    await mockWaitUntil.mock.calls[0]?.[0];
+  });
+
+  it("starts at most DB_FANOUT_MAX_CONCURRENCY delete drains at once, and queues the rest (ISS-13470)", async () => {
+    const drains: DeferredDrain[] = [];
+    mockDrainDeleteDocumentRequest.mockImplementation(() => {
+      const drain = deferredDrain();
+      drains.push(drain);
+      return drain.promise;
     });
-  });
-
-  afterEach(() => {
-    vi.restoreAllMocks();
-  });
-
-  async function backgroundWork() {
-    await Promise.all(mockWaitUntil.mock.calls.map(([promise]) => promise));
-  }
-
-  function docSyncDeleteFailures() {
-    return vi
-      .mocked(log.error)
-      .mock.calls.filter(
-        ([, fields]) =>
-          (fields as { event?: string } | undefined)?.event ===
-          DOC_SYNC_DELETE_FAILED_EVENT
-      );
-  }
-
-  it("deletes the Liveblocks room and the doc-sync document under one room id", async () => {
-    await deleteDocumentRoom("org-1", "PRD-42");
-    await backgroundWork();
-
-    expect(mockDeleteLiveblocksRoom).toHaveBeenCalledWith(expectedRoomId);
-    expect(mockDocSyncDeleteDocument).toHaveBeenCalledWith(expectedRoomId);
-    expect(docSyncDeleteFailures()).toEqual([]);
-  });
-
-  it("returns without waiting on the doc-sync delete, which runs under waitUntil", async () => {
-    let finishDocSyncDelete: (result: unknown) => void = () => undefined;
-    mockDocSyncDeleteDocument.mockReturnValue(
-      new Promise((resolve) => {
-        finishDocSyncDelete = resolve;
-      })
+    const slugs = Array.from(
+      { length: DB_FANOUT_MAX_CONCURRENCY + 2 },
+      (_, index) => `PRD-${index}`
     );
 
-    await deleteDocumentRoom("org-1", "PRD-42");
+    for (const slug of slugs) {
+      deleteDocumentRoom("org-1", slug);
+    }
+    await vi.waitFor(() =>
+      expect(mockDrainDeleteDocumentRequest).toHaveBeenCalledTimes(
+        DB_FANOUT_MAX_CONCURRENCY
+      )
+    );
 
-    expect(mockDeleteLiveblocksRoom).toHaveBeenCalledWith(expectedRoomId);
-    expect(mockWaitUntil).toHaveBeenCalledTimes(1);
-    finishDocSyncDelete({
-      ok: true,
-      value: { deleted: true, wasLoaded: true },
-    });
-    await backgroundWork();
-  });
-
-  it("logs one doc_sync.delete_failed on a rejected doc-sync delete and still resolves", async () => {
-    mockDocSyncDeleteDocument.mockResolvedValue({
-      ok: false,
-      failure: InternalCallFailure.Rejected,
-      status: 503,
-    });
-
-    await expect(
-      deleteDocumentRoom("org-1", "PRD-42")
-    ).resolves.toBeUndefined();
-    await backgroundWork();
-
-    expect(docSyncDeleteFailures()).toEqual([
-      [
-        expect.any(String),
-        {
-          event: DOC_SYNC_DELETE_FAILED_EVENT,
-          roomId: expectedRoomId,
-          failure: InternalCallFailure.Rejected,
-          status: 503,
-        },
-      ],
-    ]);
-  });
-
-  it("still runs the doc-sync delete when the Liveblocks delete fails", async () => {
-    mockDeleteLiveblocksRoom.mockResolvedValue({
-      success: false,
-      error: "liveblocks down",
-    });
-
-    await expect(
-      deleteDocumentRoom("org-1", "PRD-42")
-    ).resolves.toBeUndefined();
-
-    expect(mockDocSyncDeleteDocument).toHaveBeenCalledWith(expectedRoomId);
-  });
-
-  it("logs no error when doc-sync is not configured", async () => {
-    mockDocSyncDeleteDocument.mockResolvedValue({
-      ok: false,
-      failure: InternalCallFailure.NotConfigured,
-    });
-
-    await deleteDocumentRoom("org-1", "PRD-42");
-    await backgroundWork();
-
-    expect(docSyncDeleteFailures()).toEqual([]);
+    for (let settled = 0; settled < slugs.length; settled++) {
+      await vi.waitFor(() => expect(drains.length).toBeGreaterThan(settled));
+      drains[settled]?.resolve(DocSyncDrainOutcome.Drained);
+    }
+    await Promise.all(mockWaitUntil.mock.calls.map(([pending]) => pending));
+    expect(mockDrainDeleteDocumentRequest).toHaveBeenCalledTimes(slugs.length);
   });
 });
+
+type DeferredDrain = {
+  promise: Promise<DocSyncDrainOutcome>;
+  resolve: (outcome: DocSyncDrainOutcome) => void;
+};
+
+function deferredDrain(): DeferredDrain {
+  let resolve: DeferredDrain["resolve"] = () => undefined;
+  const promise = new Promise<DocSyncDrainOutcome>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}

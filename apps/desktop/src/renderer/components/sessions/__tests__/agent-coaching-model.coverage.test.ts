@@ -101,9 +101,6 @@ function makeInput(
 
 describe("buildTokenEfficiencyCandidate shell-tool fallback (no repeated-command candidate)", () => {
   it("falls back to the topShellTool's name and count when no reusable-command candidate exists", () => {
-    // Three DISTINCT shell commands (never the same family 3x) so
-    // findReusableCommandCandidate returns null, while analytics.toolUsage still
-    // carries a Bash entry so reuseLeverWarranted is true via hasShellTool.
     const recentEvents: EventWithSession[] = [
       makeEvent({ id: "event-0", summary: "ls -la", toolName: "Bash" }),
       makeEvent({ id: "event-1", summary: "pwd", toolName: "Bash" }),
@@ -125,15 +122,6 @@ describe("buildTokenEfficiencyCandidate shell-tool fallback (no repeated-command
     expect(tokenTip?.body).toContain("Move Bash to a reusable skill");
     expect(tokenTip?.detail.candidateFromThisDryRun?.observedCalls).toBe(9);
   });
-
-  // buildTokenEfficiencyCandidate's final fallbacks — `?? "shell probes"` and
-  // `?? 0` on lines 618-619 — require BOTH commandCandidate and topShellTool to
-  // be null/undefined. But reuseLeverWarranted is called here with
-  // `skillCount: 0` HARD-CODED (skill usage is the workflow builder's signal,
-  // not this one's), so with both candidate and shell tool absent, every one of
-  // its three OR arms is false and the function returns null before reaching
-  // line 618-619 at all. That final "both absent" fallback is therefore
-  // unreachable through this gate; left unexercised — see the report.
 });
 
 describe("classifyCommand family classification via findReusableCommandCandidate", () => {
@@ -167,9 +155,6 @@ describe("classifyCommand family classification via findReusableCommandCandidate
   });
 
   it("classifies a repeated rtk-prefixed git invocation via the rtk-offset branch", () => {
-    // `rtk git status` — the leading "rtk" token shifts `offset` to 1, so
-    // `first`/`second` are read from `tokens[1]`/`tokens[2]` (git/status),
-    // covering the tokens[offset] branch of the `??` fallback.
     const tip = tokenTipFor([
       "rtk git commit -m wip",
       "rtk git commit -m wip",
@@ -182,23 +167,9 @@ describe("classifyCommand family classification via findReusableCommandCandidate
     const tip = tokenTipFor(["whoami", "whoami", "whoami"]);
     expect(tip?.body).toContain("Move whoami to a reusable skill");
   });
-
-  // classifyCommand's `return first || "shell"` right-hand branch (an empty
-  // `first`) is NOT reachable through findReusableCommandCandidate: a
-  // whitespace-only or empty summary is filtered out earlier by
-  // extractShellCommand's `!trimmed` guard, so classifyCommand is never called
-  // with a string whose first whitespace-split token is empty. Left
-  // unreachable-and-unexercised here; see the report's unreachable-branches note.
 });
 
 describe("extractShellCommand JSON-data parsing branches (parseCommandFromEventData)", () => {
-  // parseCommandFromEventData's `typeof parsed !== "object" || parsed === null`
-  // guard (L845) is dead: it only runs after `trimmed.startsWith("{")`, and any
-  // string starting with "{" that JSON.parse succeeds on always yields a plain
-  // object (never a primitive or null) — a malformed "{"-prefixed string throws
-  // and is already caught above. Left unreachable-and-unexercised; see the
-  // report's unreachable-branches note.
-
   it("extracts the command from a bare {command} JSON object", () => {
     const event = makeEvent({
       data: '{"command":"git status"}',

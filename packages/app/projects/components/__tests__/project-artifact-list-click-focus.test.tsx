@@ -15,7 +15,6 @@ const selectedRowCount = () =>
 
 describe("Project Detail grouped grid keyboard selection after a click (ISS-13007)", () => {
   it("keeps focus in the grid after a click selects a row, so Ctrl+A selects all and Escape clears", async () => {
-    mocks.flagEnabled = false;
     mocks.realView = true;
     mount("group=status");
 

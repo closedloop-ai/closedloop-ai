@@ -1,15 +1,3 @@
-/**
- * @file zombie-db-holder-reaper.test.ts
- * @description FEA-3625 — startup auto-cleanup of zombie/suspended Electron
- * processes holding the desktop SQLite DB (`agent-dashboard.sqlite`) open.
- *
- * The reaper must be SURGICAL: it may only kill a DIFFERENT process, in a
- * non-runnable state (`T` suspended / `Z` zombie), whose command line is one of
- * THIS app's own — never a live/running instance, never itself, never an
- * unrelated program that happens to hold the file open. These tests pin exactly
- * that scoping (which is the whole safety story), plus the boot-resilience
- * contract that the reaper never throws even when the OS primitives fail.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import {
@@ -27,10 +15,6 @@ const OWN_DB_HOST =
 const UNRELATED = "/usr/bin/some-backup-tool --watch";
 const isOwn = isClosedloopDesktopCommand;
 
-// ---------------------------------------------------------------------------
-// isClosedloopDesktopCommand — own-process scoping
-// ---------------------------------------------------------------------------
-
 test("isClosedloopDesktopCommand matches our app + db-host, not unrelated programs", () => {
   assert.equal(isClosedloopDesktopCommand(OWN), true);
   assert.equal(isClosedloopDesktopCommand(OWN_DB_HOST), true);
@@ -38,8 +22,6 @@ test("isClosedloopDesktopCommand matches our app + db-host, not unrelated progra
     isClosedloopDesktopCommand("node foo agent-dashboard.sqlite"),
     true
   );
-  // Dev-mode db-host utilityProcess: Electron binary under node_modules with no
-  // product name in the path, but the worker entry is db-host-worker.js.
   assert.equal(
     isClosedloopDesktopCommand(
       "/repo/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron --type=utility /repo/apps/desktop/dist/main/database/db-host/db-host-worker.js"
@@ -60,23 +42,15 @@ test("makeOwnProcessMatcher additionally scopes to the DB directory (dev bare-El
   const matcher = makeOwnProcessMatcher(
     "/Users/me/Library/Application Support/Closedloop/agent-dashboard.sqlite"
   );
-  // A dev holder whose executable path has no product name still matches because
-  // its command references our exact userData directory.
   assert.equal(
     matcher(
       "/repo/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron --user-data-dir=/Users/me/Library/Application Support/Closedloop"
     ),
     true
   );
-  // Product-name / db-host-worker signals still work.
   assert.equal(matcher(OWN), true);
-  // A truly unrelated program in an unrelated directory does not match.
   assert.equal(matcher(UNRELATED), false);
 });
-
-// ---------------------------------------------------------------------------
-// isReapableHolder — the core safety predicate
-// ---------------------------------------------------------------------------
 
 test("suspended (T) own-holder is reapable", () => {
   const h: DbHolder = { pid: 111, stat: "T", command: OWN };
@@ -97,8 +71,6 @@ test("running (R/S) own-holder is NOT reapable — a live instance is left alone
     isReapableHolder({ pid: 334, stat: "S", command: OWN }, 999, isOwn),
     false
   );
-  // Real macOS composite stat like "T+" (suspended, foreground) still reaps;
-  // "S+" (sleeping, foreground) does not.
   assert.equal(
     isReapableHolder({ pid: 335, stat: "S+", command: OWN }, 999, isOwn),
     false
@@ -130,25 +102,17 @@ test("non-positive / non-integer pids are rejected", () => {
   );
 });
 
-// ---------------------------------------------------------------------------
-// selectZombieDbHolders — pure selection, sorted + deduped
-// ---------------------------------------------------------------------------
-
 test("selectZombieDbHolders returns only suspended/zombie own-holders, sorted + unique", () => {
   const holders: DbHolder[] = [
-    { pid: 300, stat: "R", command: OWN }, // running → skip
-    { pid: 100, stat: "T", command: OWN }, // suspended own → reap
-    { pid: 200, stat: "Z", command: OWN_DB_HOST }, // zombie own → reap
-    { pid: 100, stat: "T", command: OWN_DB_HOST }, // dup pid (wal+shm) → deduped
-    { pid: 400, stat: "T", command: UNRELATED }, // unrelated → skip
-    { pid: 999, stat: "T", command: OWN }, // self → skip
+    { pid: 300, stat: "R", command: OWN },
+    { pid: 100, stat: "T", command: OWN },
+    { pid: 200, stat: "Z", command: OWN_DB_HOST },
+    { pid: 100, stat: "T", command: OWN_DB_HOST },
+    { pid: 400, stat: "T", command: UNRELATED },
+    { pid: 999, stat: "T", command: OWN },
   ];
   assert.deepEqual(selectZombieDbHolders(holders, 999, isOwn), [100, 200]);
 });
-
-// ---------------------------------------------------------------------------
-// reapZombieDatabaseHolders — async orchestration with injected primitives
-// ---------------------------------------------------------------------------
 
 function makeDeps(
   overrides: Partial<Parameters<typeof reapZombieDatabaseHolders>[1]>
@@ -325,20 +289,13 @@ test("no holders → clean empty result, no describe/kill calls", async () => {
   assert.deepEqual(result, { reaped: [], failed: [], skippedRunning: [] });
 });
 
-// ---------------------------------------------------------------------------
-// post-reap settle: wait for the kernel to release the lock before returning
-// ---------------------------------------------------------------------------
-
 test("after a reap, polls until the reaped pid is gone before resolving", async () => {
   const delays: number[] = [];
-  // pid 111 is still visible for the first two describe polls, then gone.
   let describeCount = 0;
   const result = await reapZombieDatabaseHolders("/db.sqlite", {
     ...makeDeps({}),
     listHolderPids: () => Promise.resolve([111]),
     describeProcess: () => {
-      // The first describe is the pre-kill classify (pid still up). Subsequent
-      // describes are the settle poll: alive for a few polls, then gone.
       describeCount++;
       return Promise.resolve(
         describeCount <= 3 ? { stat: "T", command: OWN } : null
@@ -359,7 +316,6 @@ test("settle wait is bounded — gives up after the budget and still resolves", 
   const result = await reapZombieDatabaseHolders("/db.sqlite", {
     ...makeDeps({}),
     listHolderPids: () => Promise.resolve([222]),
-    // Always visible: the reaped pid never disappears (kernel wedged).
     describeProcess: () => Promise.resolve({ stat: "T", command: OWN }),
     killProcess: () => Promise.resolve(true),
     delay: () => {
@@ -368,7 +324,6 @@ test("settle wait is bounded — gives up after the budget and still resolves", 
     },
   });
   assert.deepEqual(result.reaped, [222]);
-  // 2000ms budget / 100ms step → ~20 waits, then gives up (never infinite).
   assert.ok(delayCount > 0 && delayCount <= 20, `bounded waits: ${delayCount}`);
 });
 
@@ -382,9 +337,7 @@ test("no settle wait when delay dep is omitted (skips the poll)", async () => {
       return Promise.resolve({ stat: "T", command: OWN });
     },
     killProcess: () => Promise.resolve(true),
-    // no delay dep
   });
   assert.deepEqual(result.reaped, [333]);
-  // Exactly one describe (the pre-kill classify) — no settle polling without delay.
   assert.equal(describeCount, 1);
 });

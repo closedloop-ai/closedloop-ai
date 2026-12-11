@@ -42,7 +42,6 @@ afterEach(() => {
 
 describe("reportArtifactActivityCaptureFailure", () => {
   it("pins the capture-failure event names consumed by infrastructure", () => {
-    // example-infrastructure/_envcommon/datadog-capture-failures.hcl filters these literals.
     expect(ARTIFACT_ACTIVITY_CAPTURE_FAILED_EVENT).toBe(
       "artifact_activity_capture_failed"
     );
@@ -52,8 +51,6 @@ describe("reportArtifactActivityCaptureFailure", () => {
   });
 
   it("pins infrastructure-owned metric input names and scalar shapes", () => {
-    // example-infrastructure/_envcommon/datadog-capture-failures.hcl filters and
-    // groups on these literals, so this producer contract must stay exact.
     reportArtifactActivityCaptureFailure({
       stage: ArtifactActivityCaptureStage.SingleUpdate,
       organizationId: "org-1",

@@ -14,12 +14,6 @@ import {
 import { describe, expect, it } from "vitest";
 import { agentComponentFilterFacetGroups } from "../agent-component-filter-adapter";
 
-/**
- * ISS-6822 moved the COUNTING out of the adapter (it now takes reduced counts,
- * so a producer can do the counting beside the population). These cases still
- * assert the same contract on the same rows — they just compose the count and
- * the menu explicitly, which is exactly what the list does now.
- */
 function facetGroupsFor(
   rows: AgentComponent[],
   allRows: AgentComponent[],
@@ -36,9 +30,7 @@ function facetGroupsFor(
       honestSourceEnabled
     ),
     filters,
-    () => {
-      // onChange is not exercised by these option/count assertions.
-    }
+    () => {}
   );
 }
 
@@ -74,9 +66,6 @@ function harnessOptions(
   filteredRows: AgentComponent[],
   filters: AgentComponentFilters
 ) {
-  // FEA-4336: the harness options count off the corpus with the harness facet
-  // CLEARED, so an active harness selection does not zero out the others' union
-  // preview. That composition is the list's job now, so spell it out here.
   const harnessCountRows =
     filters.harnesses.length === 0
       ? filteredRows
@@ -90,8 +79,6 @@ function harnessOptions(
     ALL_ROWS,
     filters,
     harnessCountRows,
-    // ISS-5009 Source-provenance honesty off — these cases are about the harness
-    // facet, and the flag must not change them.
     false
   );
   const harness = groups.find((g) => g.id === "harness");
@@ -100,15 +87,10 @@ function harnessOptions(
 
 describe("agentComponentFilterFacetGroups — harness self-exclusion (whitlockk, FEA-4336)", () => {
   it("keeps the other harness's count non-zero when one harness is checked", () => {
-    // Claude is checked → the adapter narrows `rows` to the Claude facet, which
-    // drops the Codex-only row 2. If the harness options counted off that
-    // narrowed set, Codex would read 0. They must instead count off the
-    // harness-cleared corpus so Codex previews its true union add.
     const filters: AgentComponentFilters = {
       ...DEFAULT_AGENT_COMPONENT_FILTERS,
       harnesses: [Harness.Claude],
     };
-    // Rows the Claude facet surfaces: 1, 4 (Claude) + 3 (Both).
     const claudeFacet: Harness[] = [Harness.Claude, Harness.Both];
     const claudeFilteredRows = ALL_ROWS.filter((r) =>
       claudeFacet.includes(r.harness)
@@ -119,34 +101,25 @@ describe("agentComponentFilterFacetGroups — harness self-exclusion (whitlockk,
     const claude = options.find((o) => o.id === Harness.Claude);
     const codex = options.find((o) => o.id === Harness.Codex);
 
-    // Off the harness-cleared corpus: Claude = rows 1, 3, 4 → 3; Codex = rows
-    // 2, 3 → 2. Crucially Codex is NOT zeroed by the active Claude filter.
     expect(claude?.count).toBe(3);
     expect(codex?.count).toBe(2);
-    // Combined Both is never a selectable option (FEA-4336).
     expect(options.some((o) => o.id === Harness.Both)).toBe(false);
   });
 
   it("uses the fully-filtered rows for harness counts when no harness is selected", () => {
-    // No harness filter → counts reflect the current (here: full) narrowing.
     const options = harnessOptions(ALL_ROWS, DEFAULT_AGENT_COMPONENT_FILTERS);
 
     const claude = options.find((o) => o.id === Harness.Claude);
     const codex = options.find((o) => o.id === Harness.Codex);
 
-    // Claude = rows 1, 3, 4 → 3; Codex = rows 2, 3 → 2.
     expect(claude?.count).toBe(3);
     expect(codex?.count).toBe(2);
   });
 });
 
-// ISS-5009 — the Source facet is gated as ONE unit
-
-/** A user-scoped row whose legacy `source` is its own identity-key echo. */
 const SCOPE_USER_ECHO = "skill::python";
 const SCOPE_USER_HONEST = ComponentScope.User;
 
-/** A row with no provenance at all — its legacy `source` is its own pack echo. */
 const NO_PROVENANCE_ECHO = "code";
 
 const HONEST_ROWS: AgentComponent[] = [
@@ -193,19 +166,11 @@ describe("agentComponentFilterFacetGroups — Source facet honesty (ISS-5009)", 
     const ids = sourceOptionIds(true);
 
     expect(ids).toContain(SCOPE_USER_HONEST);
-    // The echoes are gone from the menu entirely: a provenance-less row leaves
-    // the facet rather than contributing its own identifier as a "source".
     expect(ids).not.toContain(SCOPE_USER_ECHO);
     expect(ids).not.toContain(NO_PROVENANCE_ECHO);
   });
 
   it("keeps the rows the honest option covers VISIBLE through the membership predicate", () => {
-    // The load-bearing case. Gating only the option universe would leave the
-    // menu offering "user" with a positive count while
-    // `filterAgentComponentRows` still compared it against the legacy echo —
-    // selecting it would return ZERO rows and empty the catalog, strictly worse
-    // than the echo being fixed. Assert the rows SURVIVE, not merely that the
-    // echo left the menu.
     const filtered = filterAgentComponentRows(
       HONEST_ROWS,
       { ...DEFAULT_AGENT_COMPONENT_FILTERS, sources: [SCOPE_USER_HONEST] },
@@ -227,8 +192,6 @@ describe("agentComponentFilterFacetGroups — Source facet honesty (ISS-5009)", 
       .find((g) => g.id === "source")
       ?.options.find((o) => o.id === SCOPE_USER_HONEST);
 
-    // A count that does not match the membership predicate's result is the
-    // same lie in a different place.
     expect(option?.count).toBe(
       filterAgentComponentRows(
         HONEST_ROWS,
@@ -239,8 +202,6 @@ describe("agentComponentFilterFacetGroups — Source facet honesty (ISS-5009)", 
   });
 
   it("offers and matches the legacy echoes when disabled", () => {
-    // The dark-launch no-op: both echoes are still selectable options, and
-    // selecting one still surfaces its row exactly as it does today.
     const ids = sourceOptionIds(false);
     expect(ids).toEqual([NO_PROVENANCE_ECHO, SCOPE_USER_ECHO].sort());
     expect(ids).not.toContain(SCOPE_USER_HONEST);

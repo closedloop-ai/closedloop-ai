@@ -5,20 +5,16 @@ import {
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { DataSyncLevelPicker } from "../../../shared/components/data-sync-level-picker";
-import { DATA_SYNC_LEVEL_COPY } from "../../../shared/lib/data-sync-copy";
 import {
-  SYNC_CONSENT_LEVELS,
+  DATA_SYNC_LEVEL_COPY,
   SYNC_LEVEL_GROUP_LABEL,
-  SyncConsent,
-} from "../sync-consent";
+} from "../../../shared/lib/data-sync-copy";
+import { SYNC_CONSENT_LEVELS, SyncConsent } from "../sync-consent";
 
 const HEADING = /choose what syncs to the cloud/i;
 const CONTINUE = /^continue$/i;
 const FULL_OPTION = /full transcripts/i;
 const METADATA_OPTION = /metadata only/i;
-// Matches the "Off" level's radio by its accessible name, which starts with the
-// title. Anchored to the start so it does not also match "Full transcripts" /
-// "Metadata only" (neither begins with "Off").
 const OFF_OPTION = /^off\b/i;
 const PROMPTS_LINE = /prompts & completions/i;
 const SESSION_SHAPE_LINE = /session shape, timing & cost/i;
@@ -34,15 +30,12 @@ const STAYS_ON_DEVICE = /stays on this device/i;
 
 describe("SyncConsent", () => {
   it("requires a choice even when a level is recommended", () => {
-    // A recommendation does not record a choice (ISS-12523).
     expect(RECOMMENDED_DATA_SYNC_LEVEL).toBe(DataSyncLevel.Full);
     render(<SyncConsent onConfirm={vi.fn()} />);
     expect(screen.getByRole("radio", { name: FULL_OPTION })).not.toBeChecked();
   });
 
   it("uses canonical DataSyncLevel values, not the legacy tier vocabulary", () => {
-    // The consolidation moved onboarding onto the canonical DataSyncLevel value
-    // set — the value the setter consumes uses `off`, never the old `local`.
     expect(RECOMMENDED_DATA_SYNC_LEVEL).not.toBe("local");
   });
 
@@ -62,8 +55,6 @@ describe("SyncConsent", () => {
   });
 
   it("marks the most-permissive level with a single Recommended badge", () => {
-    // ISS-5318: the chip comes from `dataSyncLevelBadge`, so onboarding endorses
-    // the SAME level Settings does.
     render(<SyncConsent onConfirm={vi.fn()} />);
     const badges = screen.getAllByText(RECOMMENDED_BADGE);
     expect(badges).toHaveLength(1);
@@ -80,8 +71,6 @@ describe("SyncConsent", () => {
 
   it("renders each level's per-line data breakdown (FEA-4055)", () => {
     render(<SyncConsent onConfirm={vi.fn()} />);
-    // Every level breaks the same four data categories down, so each label
-    // appears once per level — three times across the fieldset.
     expect(screen.getAllByText(PROMPTS_LINE)).toHaveLength(3);
     expect(screen.getAllByText(SESSION_SHAPE_LINE)).toHaveLength(3);
     expect(screen.getAllByText(TOOL_ACTIVITY_LINE)).toHaveLength(3);
@@ -89,9 +78,6 @@ describe("SyncConsent", () => {
   });
 
   it("splits tool-call activity from tool inputs/file contents so metadata is honest", () => {
-    // Metadata syncs tool-call ACTIVITY (names & counts) but keeps tool inputs /
-    // file contents local — the split the reviewer asked for so "stays local"
-    // is not overclaimed on the metadata lane.
     render(<SyncConsent onConfirm={vi.fn()} />);
     const metadataOption = screen
       .getByRole("radio", { name: METADATA_OPTION })
@@ -100,8 +86,6 @@ describe("SyncConsent", () => {
     if (metadataOption) {
       const activity = within(metadataOption).getByText(TOOL_ACTIVITY_LINE);
       const contents = within(metadataOption).getByText(TOOL_CONTENT_LINE);
-      // Activity syncs; contents stay local. The sr-only egress suffix rides in
-      // the same span as the label.
       expect(activity.textContent).toMatch(SYNCS_TO_CLOUD);
       expect(contents.textContent).toMatch(STAYS_ON_DEVICE);
     }
@@ -109,11 +93,6 @@ describe("SyncConsent", () => {
 
   it("exposes each data line's egress status to assistive tech (FEA-4055)", () => {
     render(<SyncConsent onConfirm={vi.fn()} />);
-    // The icon is decorative; the per-line consent info (syncs vs. stays local)
-    // must reach screen readers via text, not icon color alone. Four lines per
-    // level: Full syncs all four; Off keeps all four local; metadata splits two
-    // sync / two local — so 4 + 0 + 2 = 6 "syncs to cloud" and 0 + 4 + 2 = 6
-    // "stays on this device" across the set.
     expect(screen.getAllByText(SYNCS_TO_CLOUD)).toHaveLength(6);
     expect(screen.getAllByText(STAYS_ON_DEVICE)).toHaveLength(6);
   });
@@ -122,7 +101,6 @@ describe("SyncConsent", () => {
     render(<SyncConsent onConfirm={vi.fn()} />);
     expect(screen.getByText(FULL_CAVEAT)).toBeInTheDocument();
     expect(screen.getByText(OFF_CAVEAT)).toBeInTheDocument();
-    // Metadata is the no-caveat level; only two caveat strings exist on screen.
     const metadataOption = screen
       .getByRole("radio", { name: METADATA_OPTION })
       .closest("label");
@@ -152,8 +130,6 @@ describe("SyncConsent", () => {
   });
 
   it("threads a narrower level into the confirm payload after the user opts down", () => {
-    // The consent step still records a CHOICE: opting down from the
-    // recommendation must reach the host, or the screen is decorative.
     const onConfirm = vi.fn();
     render(<SyncConsent onConfirm={onConfirm} />);
     fireEvent.click(screen.getByRole("radio", { name: OFF_OPTION }));
@@ -179,16 +155,8 @@ describe("SyncConsent", () => {
   });
 });
 
-/**
- * ISS-6147 review: there is ONE recommended level and every consent surface
- * starts on it. This replaces the ISS-5249 split, where the takeover started on
- * Full and onboarding on Metadata — two constants whose whole job was to differ.
- */
 describe("consent surfaces agree on where they start", () => {
   it("badges the recommended level regardless of what a host pre-selects", () => {
-    // The chip is an endorsement, not a cursor: a surface that opens on a
-    // narrower level (a user who previously chose Off) must still show the
-    // recommendation on the level the product recommends.
     const opened = render(
       <DataSyncLevelPicker
         label={SYNC_LEVEL_GROUP_LABEL}
@@ -203,9 +171,6 @@ describe("consent surfaces agree on where they start", () => {
   });
 });
 
-// The title of the option carrying the Recommended chip — read off that option's
-// radio, whose accessible name IS the level title — so two renders can be
-// compared without depending on which level either one pre-selected.
 function badgedOptionTitle(container: HTMLElement): string | null | undefined {
   return within(container)
     .getByText(RECOMMENDED_BADGE)
@@ -247,22 +212,6 @@ describe("DataSyncLevelPicker", () => {
   });
 });
 
-/**
- * ISS-5489 regression: two consent surfaces were mountable at once (the pre-auth
- * flow's step and the post-auth takeover), and the option hardcoded
- * `name="sync-level"`. `name` is DOCUMENT-global, so all six native radios joined
- * ONE group: the browser kept a single input checked across both and unchecked
- * the rest WITHOUT firing React's onChange. On screen that read as "no option is
- * selected", "clicking does nothing", and — because each host's own state was
- * untouched — "Save persisted a level the UI never showed".
- *
- * ISS-6147 moved both surfaces onto one Radix-backed picker, which is a
- * roving-tabindex group with no document-global `name`, so the collision cannot
- * be expressed any more. The old companion assertion ("each instance gets a
- * distinct radio-group name") was pinning that native implementation detail and
- * is gone; what it was protecting — two mounted instances holding independent
- * selections — is asserted below and still fails if that ever regresses.
- */
 describe("radio-group isolation between concurrent instances", () => {
   it("lets two mounted instances each hold their own selection", () => {
     render(
@@ -281,9 +230,6 @@ describe("radio-group isolation between concurrent instances", () => {
         />
       </>
     );
-    // Under the old native-radio implementation the DOM could keep only ONE of
-    // these checked, so the second assertion failed — which is exactly what
-    // shipped.
     const metadata = screen.getAllByRole("radio", { name: METADATA_OPTION });
     const full = screen.getAllByRole("radio", { name: FULL_OPTION });
     expect(metadata[0]).toBeChecked();
@@ -293,13 +239,6 @@ describe("radio-group isolation between concurrent instances", () => {
 
 describe("option order", () => {
   it("renders the shared display order, most-permissive first", () => {
-    // ISS-6147: the sequence is not this surface's to choose. `DataSyncLevelPicker`
-    // sorts by the canonical `DATA_SYNC_LEVELS` ranking, and the desktop Settings
-    // tab renders through that same picker, so the two cannot lead with different
-    // levels.
-    // Supersedes the ISS-5489 prototype's least-to-most order; the
-    // PRE-SELECTION is still the safe floor (asserted above), which is the part
-    // that governs what a user consents to.
     render(<SyncConsent onConfirm={vi.fn()} />);
     const labels = screen
       .getAllByRole("radio")

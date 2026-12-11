@@ -5,17 +5,6 @@ import {
 } from "@repo/api/src/types/document.js";
 import { afterAll, describe, expect, it, vi } from "vitest";
 
-/**
- * ISS-6570 production-wiring regression. The unit tests prove
- * `createUrlBuilder` in isolation; this suite drives `createMcpServer` itself
- * so the whole chain — org slug resolved from the DB per session, builder
- * created per session, third `register(server, apiClient, urls)` argument —
- * is pinned. A module-level slug (the original bug), a hoisted singleton
- * builder, or a dropped third argument all fail here.
- */
-
-// index.ts reads INTERNAL_API_SECRET at module load and throws without it —
-// same vi.hoisted pattern as delete-artifact-link-registration.test.ts.
 const { originalInternalApiSecret } = vi.hoisted(() => {
   const original = process.env.INTERNAL_API_SECRET;
   process.env.INTERNAL_API_SECRET = "test-internal-secret";
@@ -32,7 +21,6 @@ vi.mock("../api-client.js", () => ({
 
 const RENAMED_ORG_ID = "org-renamed-id";
 const RENEWED_ORG_ID = "org-renewed-id";
-/** Org whose slug lookup REJECTS, as opposed to resolving `null` (no such org). */
 const DB_FAILURE_ORG_ID = "org-db-failure-id";
 const DB_FAILURE_MESSAGE = "connection terminated unexpectedly";
 
@@ -43,7 +31,6 @@ const ORG_SLUGS_BY_ID: Record<string, string> = {
   [RENEWED_ORG_ID]: "renew-before",
 };
 
-/** Let an in-flight background slug refresh settle. */
 function flushPendingRefresh(): Promise<void> {
   return new Promise((resolve) => {
     setImmediate(resolve);
@@ -138,8 +125,6 @@ describe("per-session webUrl org slugs (ISS-6570)", () => {
     const orgA = await captureUpdateDocumentHandler("org-a-id");
     const orgB = await captureUpdateDocumentHandler("org-b-id");
 
-    // Drive org A only AFTER org B's session initialized — the original bug
-    // stamped whichever org initialized last into every session's webUrls.
     expect(await drivenWebUrl(orgB)).toBe(
       `https://app.closedloop.ai/org-b/${DOCUMENT_ROUTE_PREFIX}/PRD-7`
     );
@@ -155,9 +140,6 @@ describe("per-session webUrl org slugs (ISS-6570)", () => {
     );
   });
 
-  // Distinct from the case above: there `findUnique` RESOLVES null (no such
-  // org), which never reaches the catch. Here the lookup REJECTS, so the
-  // session must still initialize instead of failing server creation outright.
   it("still initializes with org-less webUrls when the org slug lookup rejects", async () => {
     const handler = await captureUpdateDocumentHandler(DB_FAILURE_ORG_ID);
     expect(await drivenWebUrl(handler)).toBe(
@@ -165,10 +147,6 @@ describe("per-session webUrl org slugs (ISS-6570)", () => {
     );
   });
 
-  // A session is evicted only on INACTIVITY, so one that keeps calling tools
-  // lives indefinitely. If it kept the slug it captured at startup, a rename
-  // plus another org claiming the released slug would put this session's URLs
-  // in the new owner's namespace — ISS-6570 again, just delayed.
   it("drops a stale org slug rather than emit it, then adopts the org's renamed slug", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
@@ -177,7 +155,6 @@ describe("per-session webUrl org slugs (ISS-6570)", () => {
         `https://app.closedloop.ai/before-rename/${DOCUMENT_ROUTE_PREFIX}/PRD-7`
       );
 
-      // The org renames; "before-rename" is now free for another tenant.
       ORG_SLUGS_BY_ID[RENAMED_ORG_ID] = "after-rename";
       vi.setSystemTime(Date.now() + ORG_SLUG_TTL_MS + 1);
 
@@ -201,9 +178,6 @@ describe("per-session webUrl org slugs (ISS-6570)", () => {
     }
   });
 
-  // The expiry above is the safety net, not the normal path. A session being
-  // driven continuously should renew its slug BEFORE the binding expires, so it
-  // never drops an org-less URL into an otherwise healthy conversation.
   it("renews a live session's slug before expiry instead of degrading", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
@@ -214,16 +188,12 @@ describe("per-session webUrl org slugs (ISS-6570)", () => {
 
       ORG_SLUGS_BY_ID[RENEWED_ORG_ID] = "renew-after";
 
-      // Past half-life: the binding is still trusted, so the URL keeps its slug
-      // — and this call is what kicks off the background renewal.
       vi.setSystemTime(Date.now() + ORG_SLUG_TTL_MS / 2 + 1);
       expect(await drivenWebUrl(handler)).toBe(
         `https://app.closedloop.ai/renew-before/${DOCUMENT_ROUTE_PREFIX}/PRD-7`
       );
       await flushPendingRefresh();
 
-      // Another half-life. More than a full TTL has now elapsed since the
-      // original binding, so without that early renewal this would be org-less.
       vi.setSystemTime(Date.now() + ORG_SLUG_TTL_MS / 2 + 1);
       expect(await drivenWebUrl(handler)).toBe(
         `https://app.closedloop.ai/renew-after/${DOCUMENT_ROUTE_PREFIX}/PRD-7`

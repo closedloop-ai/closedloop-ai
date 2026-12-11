@@ -22,23 +22,7 @@ const ANY_UNAVAILABLE_REASON = /did not return for this range/;
 const MODELS_UNAVAILABLE = /no model can be graded/i;
 const OUTCOMES_UNAVAILABLE = /the outcome split cannot be shown/i;
 const WASTE_UNAVAILABLE = /the recoverable share cannot be estimated/i;
-/**
- * The ungraded cell NAMES the threshold it is waiting on, read off the wire.
- * "Too few sessions" leaves the reader guessing when the row starts getting a
- * verdict, so the number is what this pins.
- */
 const UNGRADED_CONFIDENCE = /needs 12 sessions to grade/i;
-
-/**
- * ISS-4988. Measured fact first, judgment second — and the three states kept
- * apart everywhere:
- *   loading             -> a skeleton reserving the real geometry
- *   settled-unavailable -> a quiet dash plus the reason it settled that way
- *   true zero           -> a real $0.00, which is a measurement
- *
- * On a screen whose subject is waste, a fabricated `$0` reads as "nothing was
- * wasted here", which is the worst thing this surface could say.
- */
 
 function modelRow(
   overrides: Partial<TokenOpsWasteInsightsResponse["models"][number]> = {}
@@ -56,7 +40,6 @@ function modelRow(
   };
 }
 
-/** An ungraded model OMITS confidencePct entirely — it is never `null` or `0`. */
 function ungradedModelRow(): TokenOpsWasteInsightsResponse["models"][number] {
   return {
     errorOutcomeUsd: 0,
@@ -137,7 +120,6 @@ describe("tokenops screen keeps loading, unavailable and zero apart", () => {
     render(<TokenOpsWastePageClient />);
 
     expect(screen.getByText(WASTE_UNAVAILABLE)).toBeInTheDocument();
-    // The estimate must not have collapsed to a fabricated zero.
     expect(screen.queryByText("$0 to $0")).not.toBeInTheDocument();
   });
 
@@ -156,7 +138,6 @@ describe("the recoverable-waste headline is an estimate, and says so", () => {
     mockQuery({ data: response() });
     render(<TokenOpsWastePageClient />);
 
-    // A single number would read as a measurement.
     expect(screen.getByText("$63 to $126")).toBeInTheDocument();
   });
 
@@ -171,11 +152,7 @@ describe("the recoverable-waste headline is an estimate, and says so", () => {
     mockQuery({ data: response() });
     render(<TokenOpsWastePageClient />);
 
-    // The excluded row is load-bearing: we cannot claim a session wasted money
-    // when we never observed that it failed.
     expect(screen.getByText("Excluded")).toBeInTheDocument();
-    // $60 also appears as the outcome-unknown bucket above; the point is that
-    // the SAME amount is named as excluded rather than quietly folded in.
     expect(screen.getAllByText(EXCLUDED_AMOUNT).length).toBeGreaterThan(0);
   });
 
@@ -194,7 +171,6 @@ describe("model right-sizing withholds a verdict it cannot support", () => {
     render(<TokenOpsWastePageClient />);
 
     expect(screen.getByText(UNGRADED_CONFIDENCE)).toBeInTheDocument();
-    // A `0%` here would read as "we are certain it is wrong".
     expect(screen.queryByText(ZERO_CONFIDENCE)).toBeNull();
   });
 
@@ -202,7 +178,6 @@ describe("model right-sizing withholds a verdict it cannot support", () => {
     mockQuery({ data: response() });
     render(<TokenOpsWastePageClient />);
 
-    // A measured zero, so the spend the model DID incur is still a real number.
     expect(screen.getByText("$0.00")).toBeInTheDocument();
     expect(screen.getByText("$12.00")).toBeInTheDocument();
   });
@@ -211,7 +186,6 @@ describe("model right-sizing withholds a verdict it cannot support", () => {
     mockQuery({ data: response() });
     render(<TokenOpsWastePageClient />);
 
-    // A verdict column that says the same thing on every row proves nothing.
     expect(screen.getByText("Right-sized")).toBeInTheDocument();
     expect(screen.getByText("Under-powered, retry-heavy")).toBeInTheDocument();
     expect(screen.getByText("Not enough data")).toBeInTheDocument();
@@ -223,10 +197,8 @@ describe("the outcome split keeps outcome-unknown as its own bucket", () => {
     mockQuery({ data: response() });
     render(<TokenOpsWastePageClient />);
 
-    // Each label renders on the bar and again in the legend beneath it.
     expect(screen.getAllByText("Ended clean").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Ended with error").length).toBeGreaterThan(0);
-    // Never folded into clean or errored.
     expect(screen.getAllByText("Outcome unknown").length).toBeGreaterThan(0);
   });
 });

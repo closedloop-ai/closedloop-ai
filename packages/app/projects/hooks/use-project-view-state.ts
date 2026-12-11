@@ -1,50 +1,24 @@
 "use client";
 
 import type { TableToolbarSavedView } from "@repo/app/shared/components/table-toolbar-controls";
-import { MIN_COLUMN_WIDTH_PX } from "@repo/design-system/lib/column-order";
+import { withMissingColumnsAtCanonicalSlots } from "@repo/design-system/lib/column-order";
+import type { SavedViewCollection } from "@repo/design-system/lib/table-saved-views";
 import {
   type Dispatch,
   type SetStateAction,
   useCallback,
   useMemo,
 } from "react";
-import { useOptionalPersistedState } from "../../shared/hooks/use-optional-persisted-state";
-import { usePersistedSavedViews } from "../../shared/hooks/use-persisted-saved-views";
 import {
-  PROJECT_SAVED_VIEWS_KEY_PREFIX,
-  type ProjectColumnPreferences,
-  type ProjectViewState,
-  parseProjectColumnPreferences,
-  parseProjectSavedViews,
+  selectSavedView,
+  useSavedViewActions,
+} from "../../shared/hooks/use-saved-view-actions";
+import { useRememberedSetter } from "../../shared/remembered-view/use-remembered-setter";
+import type {
+  ProjectColumnPreferences,
+  ProjectViewState,
 } from "../lib/project-saved-views";
-import {
-  PROJECT_SUMMARY_COLUMN_IDS,
-  PROJECT_SUMMARY_COLUMNS,
-  PROJECT_SUMMARY_LEADING_COLUMN_WIDTH_PX,
-} from "../lib/project-summary-columns";
-
-/**
- * Durable view state for the portable Projects surface (ISS-10476 review).
- *
- * Both halves take the host's already-namespaced storage key and both accept
- * `null`/`undefined` as "hold this in memory and persist nothing" — the contract
- * `useViewStateKey` and `useOptionalPersistedState` already speak. That is what
- * lets one component serve the product route, where the reader's columns and
- * named views must survive a reload, and the prototype sandbox, which has no
- * identity to key a store on and must not write one.
- */
-
-const DEFAULT_COLUMN_PREFERENCES: ProjectColumnPreferences = {
-  columnOrder: [...PROJECT_SUMMARY_COLUMN_IDS],
-  columnWidths: Object.fromEntries(
-    PROJECT_SUMMARY_COLUMNS.map((column) => [
-      column.id,
-      column.width.default ?? MIN_COLUMN_WIDTH_PX,
-    ])
-  ),
-  hiddenColumnIds: [],
-  leadingColumnWidth: PROJECT_SUMMARY_LEADING_COLUMN_WIDTH_PX,
-};
+import { PROJECT_SUMMARY_COLUMN_IDS } from "../lib/project-summary-columns";
 
 export type ProjectColumnPreferencesController = {
   columnOrder: string[];
@@ -57,23 +31,11 @@ export type ProjectColumnPreferencesController = {
   visibleColumnIds: Set<string>;
 };
 
-/**
- * Column visibility, order and widths, persisted under the host's key.
- *
- * HIDDEN ids are what is stored, not visible ones: a column added to
- * {@link PROJECT_SUMMARY_COLUMNS} in a later build then arrives VISIBLE for a
- * reader who already has a stored preference, instead of being silently absent
- * because a list written before it existed does not name it.
- */
 export function useProjectColumnPreferences(
-  viewStateKey?: string | null
+  preferences: ProjectColumnPreferences,
+  remember: (next: ProjectColumnPreferences) => void
 ): ProjectColumnPreferencesController {
-  const [preferences, setPreferences] =
-    useOptionalPersistedState<ProjectColumnPreferences>(
-      viewStateKey === undefined ? null : viewStateKey,
-      DEFAULT_COLUMN_PREFERENCES,
-      parseProjectColumnPreferences
-    );
+  const setPreferences = useRememberedSetter(preferences, remember);
 
   const visibleColumnIds = useMemo(
     () =>
@@ -97,22 +59,31 @@ export function useProjectColumnPreferences(
         );
         const next =
           typeof action === "function" ? action(currentVisible) : action;
-        return {
-          ...current,
-          hiddenColumnIds: PROJECT_SUMMARY_COLUMN_IDS.filter(
-            (id) => !next.has(id)
-          ),
-        };
+        return { ...current, hiddenColumnIds: hiddenColumnIdsFor(next) };
       });
     },
     [setPreferences]
+  );
+
+  const columnOrder = useMemo(
+    () =>
+      withMissingColumnsAtCanonicalSlots(
+        PROJECT_SUMMARY_COLUMN_IDS,
+        preferences.columnOrder
+      ),
+    [preferences.columnOrder]
   );
 
   const setColumnOrder = useCallback(
     (next: (current: string[]) => string[]) => {
       setPreferences((current) => ({
         ...current,
-        columnOrder: next(current.columnOrder),
+        columnOrder: next(
+          withMissingColumnsAtCanonicalSlots(
+            PROJECT_SUMMARY_COLUMN_IDS,
+            current.columnOrder
+          )
+        ),
       }));
     },
     [setPreferences]
@@ -139,7 +110,7 @@ export function useProjectColumnPreferences(
   );
 
   return {
-    columnOrder: preferences.columnOrder,
+    columnOrder,
     columnWidths: preferences.columnWidths,
     leadingColumnWidth: preferences.leadingColumnWidth,
     setColumnOrder,
@@ -157,35 +128,27 @@ export type ProjectSavedViewsController = {
   views: readonly TableToolbarSavedView[];
 };
 
-/**
- * The named saved-view collection, persisted under the host's key.
- *
- * Every view here is one THIS reader saved on THIS surface, so the menu's scope
- * section is `personal` as a fact rather than a default: nothing behind the
- * store can share a view, and a seeded arrangement presented beside them would
- * be a record nobody created shown as one they did.
- */
 export function useProjectSavedViews(options: {
   captureViewState: () => ProjectViewState;
-  restoreViewState: (state: ProjectViewState) => void;
-  viewStateKey?: string | null;
+  collection: SavedViewCollection<ProjectViewState>;
+  remember: (next: SavedViewCollection<ProjectViewState>) => void;
+  applySelection: (
+    collection: SavedViewCollection<ProjectViewState>,
+    arrangement: ProjectViewState | null
+  ) => void;
 }): ProjectSavedViewsController {
-  const { captureViewState, restoreViewState, viewStateKey } = options;
-  const store = usePersistedSavedViews<ProjectViewState>({
-    keyPrefix: PROJECT_SAVED_VIEWS_KEY_PREFIX,
-    parse: parseProjectSavedViews,
-    persistKey: viewStateKey ?? undefined,
-  });
-  const { createView, selectView } = store;
+  const { applySelection, captureViewState, collection } = options;
+  const setCollection = useRememberedSetter(collection, options.remember);
+  const { createView } = useSavedViewActions(collection, setCollection);
 
   const views = useMemo<readonly TableToolbarSavedView[]>(
     () =>
-      store.views.map((view) => ({
+      collection.views.map((view) => ({
         id: view.id,
         name: view.name,
         scope: "personal" as const,
       })),
-    [store.views]
+    [collection.views]
   );
 
   const saveCurrentView = useCallback(
@@ -197,18 +160,32 @@ export function useProjectSavedViews(options: {
 
   const applyView = useCallback(
     (viewId: string) => {
-      const arrangement = selectView(viewId);
-      if (arrangement) {
-        restoreViewState(arrangement);
-      }
+      const selection = selectSavedView(collection, viewId);
+      applySelection(selection.collection, selection.arrangement);
     },
-    [restoreViewState, selectView]
+    [applySelection, collection]
   );
 
   return {
-    activeViewId: store.activeViewId,
+    activeViewId: collection.activeViewId,
     applyView,
     saveCurrentView,
     views,
   };
+}
+
+export function projectColumnsForViewState(
+  current: ProjectColumnPreferences,
+  state: ProjectViewState
+): ProjectColumnPreferences {
+  return {
+    columnOrder: [...state.columnOrder],
+    columnWidths: { ...current.columnWidths, ...state.columnWidths },
+    hiddenColumnIds: hiddenColumnIdsFor(new Set(state.visibleColumnIds)),
+    leadingColumnWidth: state.leadingColumnWidth,
+  };
+}
+
+function hiddenColumnIdsFor(visible: ReadonlySet<string>): string[] {
+  return PROJECT_SUMMARY_COLUMN_IDS.filter((id) => !visible.has(id));
 }

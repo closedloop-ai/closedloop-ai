@@ -51,27 +51,11 @@ import {
   USER,
 } from "./route-handler-test-fixtures";
 
-/**
- * How many times the emission-bound tests replay one identical section read.
- * Any value above 1 proves the bound; 5 keeps the suppressed-count assertion
- * (`REPLAY_COUNT - 1`) a number a reader can check by hand.
- */
 const REPLAY_COUNT = 5;
 
-/**
- * ISS-7512 — `insights.dashboard.section_latency`.
- *
- * Asserted through `log.info`, the real emit sink, rather than by mocking
- * `emitInsightsSectionLatency`: the deliverable is a payload a Datadog
- * log-to-metric rule can match on `@_telemetryMetric:true @metric:… @origin:api`,
- * and a mock of our own emitter would stay green if the marker, the metric name
- * or the origin were dropped — the three fields the pipeline actually filters on.
- */
 describe("createInsightsHandler section latency metric", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    // The emission throttle is a process-local singleton, so without this a key
-    // spent by one test would suppress the next one's sample.
     insightsSectionLatencyThrottle.clear();
     mocks.existsInOrganization.mockResolvedValue(true);
     mocks.isMember.mockResolvedValue(true);
@@ -96,16 +80,10 @@ describe("createInsightsHandler section latency metric", () => {
     const samples = latencySamples();
     expect(samples).toHaveLength(1);
     const [sample] = samples;
-    // deepEqual over everything EXCEPT the duration: an added field is how a
-    // raw org/user/team id would reach the metric, and a subset assertion
-    // cannot see one arrive.
     const { value, ...tags } = sample;
     expect(tags).toEqual({
       _telemetryMetric: true,
       metric: FilterToken.InsightsDashboardSectionLatency,
-      // The ticket's triage query is `@origin:api`; `apps/api/__tests__/setup.ts`
-      // pins DD_SERVICE=api for this lane, so this is the real resolved origin
-      // and not an artifact of an unset env (which would read "unknown").
       origin: "api",
       section: InsightsSection.Utilization,
       period: InsightsPeriod.Month,
@@ -131,8 +109,6 @@ describe("createInsightsHandler section latency metric", () => {
 
     expect(response.status).toBe(200);
     const [sample] = latencySamples();
-    // The positive half of the `teamScoped: false` assertion above — without a
-    // case that makes it true, a hardcoded `false` would satisfy both.
     expect(sample.teamScoped).toBe(true);
     expect(sample.scope).toBe(InsightsScope.Team);
     expect(JSON.stringify(sample)).not.toContain(TEAM_ID);
@@ -174,8 +150,6 @@ describe("createInsightsHandler section latency metric", () => {
 
       expect(response.status).toBe(expectedStatus);
       expect(fetch).not.toHaveBeenCalled();
-      // A `0` here would read in Datadog as the fastest possible delivery read
-      // and drag the p50 of every dashboard-latency panel toward zero.
       expect(latencySamples()).toEqual([]);
     }
   );
@@ -194,23 +168,12 @@ describe("createInsightsHandler section latency metric", () => {
 
     expect(response.status).toBe(500);
     expect(latencySamples()).toEqual([]);
-    // The existing correlation must survive the change — a latency metric that
-    // replaced the failure log would cost the operator the org/user pivot.
     expect(mocks.logError).toHaveBeenCalledWith(
       "insights.delivery_failed",
       expect.objectContaining({ organizationId: USER.organizationId })
     );
   });
 
-  /**
-   * #5818 review (whitlockk) — the emit is bounded at the choke point.
-   *
-   * `/insights/*` has no rate limiter in front of it, so before this an
-   * authenticated caller could replay one section route into an unbounded emit
-   * stream. These drive the REAL handler repeatedly and count what reached the
-   * sink; a test that asserted the throttle was merely consulted would stay
-   * green if the handler ignored its answer.
-   */
   it("emits one sample however many times the same read is replayed", async () => {
     const handler = createInsightsHandler({
       fetch: vi.fn().mockResolvedValue({ kpis: [], charts: {} }),
@@ -224,7 +187,6 @@ describe("createInsightsHandler section latency metric", () => {
       expect(response.status).toBe(200);
     }
 
-    // The bound itself. Unthrottled this is REPLAY_COUNT.
     expect(latencySamples()).toHaveLength(1);
   });
 
@@ -239,14 +201,8 @@ describe("createInsightsHandler section latency metric", () => {
     for (let attempt = 0; attempt < REPLAY_COUNT; attempt += 1) {
       await handler(identity(), request(path));
     }
-    // Nothing is owed while the window is still open — the count is pending in
-    // memory, not lost.
     expect(suppressedRollups()).toEqual([]);
 
-    // Close the window by moving the clock past it, then read once more: the
-    // rollover is what materialises the rollup. Restored immediately — a leaked
-    // `Date.now` would survive `clearAllMocks`, which resets calls but not
-    // implementations.
     const afterWindow = Date.now() + INSIGHTS_SECTION_LATENCY_WINDOW_MS + 1;
     const nowSpy = vi.spyOn(Date, "now").mockReturnValue(afterWindow);
     await handler(identity(), request(path));
@@ -255,7 +211,6 @@ describe("createInsightsHandler section latency metric", () => {
     const rollups = suppressedRollups();
     expect(rollups).toHaveLength(1);
     const [rollup] = rollups;
-    // Every read after the one that was sampled, and no tenant id on the way out.
     expect(rollup.count).toBe(REPLAY_COUNT - 1);
     expect(rollup.section).toBe(InsightsSection.Utilization);
     expect(rollup.period).toBe(InsightsPeriod.Month);
@@ -283,9 +238,6 @@ describe("createInsightsHandler section latency metric", () => {
       )
     );
 
-    // A section-only throttle key would drop the second: a slow `period=all`
-    // read silenced by a fast `period=30` one would leave the panel reporting a
-    // latency profile no reader experienced.
     expect(latencySamples().map((sample) => sample.period)).toEqual([
       InsightsPeriod.Month,
       InsightsPeriod.All,
@@ -293,7 +245,6 @@ describe("createInsightsHandler section latency metric", () => {
   });
 });
 
-/** Every section-latency payload `log.info` received, parsed back from JSON. */
 function latencySamples(): Record<string, unknown>[] {
   return metricPayloads(
     mocks.logInfo.mock.calls,
@@ -301,7 +252,6 @@ function latencySamples(): Record<string, unknown>[] {
   );
 }
 
-/** Every suppressed-count rollup `log.info` received, parsed back from JSON. */
 function suppressedRollups(): Record<string, unknown>[] {
   return metricPayloads(
     mocks.logInfo.mock.calls,

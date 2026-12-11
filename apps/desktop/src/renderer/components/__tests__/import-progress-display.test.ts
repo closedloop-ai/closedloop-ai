@@ -47,10 +47,6 @@ describe("describeImportProgress", () => {
   });
 });
 
-// ISS-4444: the derived "couldn't import" count is clamped so a version-skewed or
-// malformed main-process payload can never render a nonsense number. ISS-5281
-// moved the helper here from `sessions/sessions-summary-cards-state.ts` so every
-// reader shares the one clamp.
 describe("resolveCouldNotImportCount", () => {
   it("returns a positive quarantined count", () => {
     expect(
@@ -98,18 +94,6 @@ describe("formatCount", () => {
   });
 });
 
-/**
- * ISS-6115 (whitlockk review): `quarantinedCount` changed meaning when the import
- * bound started charging the quarantine store, and every renderer went on saying
- * the transcript "couldn't be read". Two of those claims are false on the import
- * path: the file WAS read — the write is what did not finish — and the isolated
- * importer commits its record groups one at a time, so a later group timing out
- * leaves the earlier ones already written.
- *
- * These are the copy contract for every surface that reports the population —
- * today the shared Sessions summary card — which is why the phrase is built in
- * one place instead of at each of them.
- */
 describe("describeQuarantinedSources", () => {
   it("says 'couldn't be read' only for the parse-stage population", () => {
     expect(
@@ -130,7 +114,6 @@ describe("describeQuarantinedSources", () => {
   });
 
   it("names the shared outcome when both stages contributed", () => {
-    // Neither verb is true of the whole population, so it claims neither.
     expect(
       describeQuarantinedSources({ parse: 2, import: 1 }, "transcript")
     ).toBe("3 transcripts couldn't be imported");
@@ -151,8 +134,6 @@ describe("describeQuarantinedSessionImpact", () => {
   });
 
   it("stops claiming sessions are unchanged once an import stalled", () => {
-    // The isolated importer can commit earlier record groups before a later one
-    // times out, so "unchanged" would be the UI lying about its own data.
     expect(describeQuarantinedSessionImpact({ parse: 0, import: 1 })).toBe(
       "Some sessions may be partly imported."
     );
@@ -174,9 +155,6 @@ describe("resolveQuarantinedStageCounts", () => {
   });
 
   it("attributes the whole population to parse when the split is absent", () => {
-    // Cross-process rule: an older main process sends no split, and before the
-    // import bound charged the store every quarantine WAS a parse wedge — so the
-    // absent field must mean the prior behaviour, never a guess.
     expect(
       resolveQuarantinedStageCounts({ ...complete, quarantinedCount: 4 })
     ).toEqual({ parse: 4, import: 0 });
@@ -201,11 +179,6 @@ function remainder(
   return { lane, itemsRemaining, itemsRemainingIsLowerBound };
 }
 
-/**
- * ISS-6206 (tamsinb review on #5050): the collapse path had no unit coverage —
- * the integration tests only ever fed it two lanes, so the comma/and/tail
- * formatting was unpinned for exactly the case it exists to handle.
- */
 describe("describeLaneRemainders", () => {
   it("returns null for an empty breakdown so callers keep their own copy", () => {
     expect(describeLaneRemainders([])).toBeNull();
@@ -227,9 +200,6 @@ describe("describeLaneRemainders", () => {
   });
 
   it("collapses a third lane into a tail that names what it counts", () => {
-    // whitlockk review on #5050: the tail counts KINDS while every clause beside it
-    // counts ITEMS, so a bare "and 1 more" read as one more item — for a lane
-    // that here owes a million. Its unit is not optional.
     expect(
       describeLaneRemainders([
         remainder(SyncLaneId.SessionMetadata, 2900),
@@ -251,9 +221,6 @@ describe("describeLaneRemainders", () => {
   });
 
   it("never ends on a bare count the reader can take for items", () => {
-    // The property behind both pins above, asserted directly: whatever the tail
-    // says, it may not be a number the sentence's item clauses absorb. The
-    // hidden lane owes 2,985 here — the size of the misread.
     const hiddenSets = [
       [SyncLaneId.ComponentInventory],
       [SyncLaneId.ComponentInventory, SyncLaneId.InvocationParts],
@@ -279,12 +246,6 @@ describe("describeLaneRemainders", () => {
   });
 });
 
-/**
- * ISS-6206 (whitlockk review on #5050): the label may collapse the tail; the detail
- * may not. A third lane owing a million transcripts has to be reachable
- * somewhere on the screen, and a collapsed "and 1 other kind" in both strings is
- * nowhere.
- */
 describe("describeAllLaneRemainders", () => {
   it("returns null for an empty breakdown, like the collapsed form", () => {
     expect(describeAllLaneRemainders([])).toBeNull();
@@ -299,7 +260,6 @@ describe("describeAllLaneRemainders", () => {
     expect(describeAllLaneRemainders(remainders)).toBe(
       "2,900 sessions, 12 transcripts and 1,000,000 activity records"
     );
-    // The actionable count the label hides is present here, and only here.
     expect(describeLaneRemainders(remainders)).not.toContain("1,000,000");
   });
 
@@ -316,7 +276,5 @@ describe("describeAllLaneRemainders", () => {
   });
 });
 
-/** A collapsed tail whose unit the surrounding item counts would swallow. */
 const BARE_TAIL_COUNT = /\band [\d,]+ more$/;
-/** The same tail, saying what it counts. */
 const NAMED_TAIL_UNIT = /\band [\d,]+ other kinds?$/;

@@ -1,12 +1,3 @@
-/**
- * TS-U.1 & TS-U.2: Unit tests for seed helpers.
- *
- * Covers:
- *  TS-U.1  deterministicUuid — stable for same input, different for different input
- *  TS-U.2  upsertRow — calls the upsert function, increments counts correctly
- *          createUpsertCounts — returns empty accumulator
- */
-
 import { describe, expect, it, vi } from "vitest";
 import {
   createSeedBatchTransactionRunner,
@@ -21,11 +12,9 @@ import {
   SeedTransactionMode,
 } from "../../profiles";
 
-/** UUID v5 format pattern: 8-4-4-4-12 with version nibble = 5 */
 const UUID_V5_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-// TS-U.1: deterministicUuid
 describe("deterministicUuid (TS-U.1)", () => {
   it("returns the same UUID for the same key", () => {
     const a = deterministicUuid("my-key");
@@ -58,7 +47,6 @@ describe("deterministicUuid (TS-U.1)", () => {
   });
 });
 
-// TS-U.2: upsertRow + createUpsertCounts
 describe("upsertRow (TS-U.2)", () => {
   it("calls the upsert function and returns its result", async () => {
     const counts = createUpsertCounts();

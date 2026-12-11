@@ -6,12 +6,11 @@ import {
   sanitizePostgresText,
 } from "../agent-sessions-text-sanitizer";
 
-// Built via char codes so no literal NUL / surrogate byte lives in this source.
 const NUL = String.fromCharCode(0);
 const LONE_HIGH_SURROGATE = String.fromCharCode(0xd8_3d);
 const LONE_LOW_SURROGATE = String.fromCharCode(0xde_00);
 const REPLACEMENT = String.fromCharCode(0xff_fd);
-const EMOJI = String.fromCodePoint(0x1_f6_00); // a valid high+low surrogate pair
+const EMOJI = String.fromCodePoint(0x1_f6_00);
 
 describe("sanitizePostgresText", () => {
   it("removes NUL bytes", () => {
@@ -78,10 +77,6 @@ describe("sanitizePostgresJson", () => {
   });
 
   it("preserves a literal __proto__ key as an own data property", () => {
-    // JSON.parse creates `__proto__` as a real own property (unlike an object
-    // literal, whose `__proto__:` sets the prototype). This mirrors how a
-    // synced tool-output blob carrying that key arrives over the wire. A plain
-    // assignment into `{}` would hit Object.prototype's setter and drop it.
     const dirty: unknown = JSON.parse(
       '{"__proto__":{"polluted":true},"safe":"v"}'
     );
@@ -91,16 +86,11 @@ describe("sanitizePostgresJson", () => {
     expect(Object.getOwnPropertyDescriptor(clean, "__proto__")?.value).toEqual({
       polluted: true,
     });
-    // The sanitized object's prototype is untouched — the key is data, not a
-    // prototype mutation.
     expect(Object.getPrototypeOf(clean)).toBe(Object.prototype);
     expect(clean.safe).toBe("v");
   });
 
   it("throws PostgresJsonKeyCollisionError when two keys collapse to one via NUL (rejectKeyCollisions)", () => {
-    // Two distinct keys that differ only by a NUL sanitize to the same key.
-    // Without collision detection the later assignment silently overwrites the
-    // earlier one, dropping a field before persistence.
     const dirty = {
       [`a${NUL}b`]: 1,
       ab: 2,
@@ -115,7 +105,6 @@ describe("sanitizePostgresJson", () => {
       [`k${LONE_HIGH_SURROGATE}`]: 1,
       [`k${LONE_LOW_SURROGATE}`]: 2,
     };
-    // Both keys sanitize to `k${REPLACEMENT}`, so they collide.
     expect(() =>
       sanitizePostgresJson(dirty, { rejectKeyCollisions: true })
     ).toThrow(PostgresJsonKeyCollisionError);
@@ -134,8 +123,6 @@ describe("sanitizePostgresJson", () => {
   });
 
   it("does NOT reject sanitized-key collisions by default (silent last-write-wins)", () => {
-    // Default behavior is opt-out of collision rejection so the whole-payload
-    // pass never rejects on a to-be-stripped field. The later value wins.
     const clean = sanitizePostgresJson({
       [`a${NUL}b`]: 1,
       ab: 2,

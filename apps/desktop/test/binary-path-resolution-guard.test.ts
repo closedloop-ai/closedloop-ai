@@ -359,9 +359,7 @@ describe("binary path resolution source guards", () => {
       "Desktop script files must stay inside the direct binary-discovery scan"
     );
     assert.ok(
-      relativePaths.includes(
-        "src/renderer/components/features/CoreFeaturesView.tsx"
-      ),
+      relativePaths.includes("src/renderer/App.tsx"),
       "Desktop TSX source files must stay inside the direct binary-discovery scan"
     );
   });
@@ -444,7 +442,7 @@ describe("binary path resolution source guards", () => {
   });
 
   test("desktop source only declares approved getResolvedXxxPath wrappers", () => {
-    const allowed = new Set(["getResolvedClaudePath", "getResolvedGitPath"]);
+    const allowed = new Set(["getResolvedClaudePath"]);
     const sourceFiles = collectProductionSourceFiles(srcRoot);
     const declarations: string[] = [];
 

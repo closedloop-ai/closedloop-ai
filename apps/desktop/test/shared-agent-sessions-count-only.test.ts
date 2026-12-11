@@ -1,11 +1,3 @@
-/**
- * @file shared-agent-sessions-count-only.test.ts
- * @description FEA-4142 count-only badge reads, split out of
- * `shared-agent-sessions-api.test.ts` (a shrink-only grandfathered file) by
- * ISS-5443, which added a `dateWindowField` assertion to the count filters here.
- * Self-contained: it drives one entry point against the shared fake source, so
- * it lifts whole and leaves the api suite smaller than it found it.
- */
 import assert from "node:assert/strict";
 import { ListQueryExecution } from "@repo/api/src/types/list-query-observability";
 import { describe, test } from "vitest";
@@ -17,9 +9,6 @@ import {
   session,
 } from "./shared-agent-sessions-test-helpers.js";
 
-// FEA-4142: the count-only badge read answers `total` from a single SQL
-// `COUNT(*)` (`countSessions`) instead of enumerating cursors and hydrating the
-// corpus. It returns no rows.
 describe("getSharedAgentSessions count-only reads (FEA-4142)", () => {
   test("answers the badge count via countSessions without hydrating rows", async () => {
     const source = createFakeSource({
@@ -43,12 +32,10 @@ describe("getSharedAgentSessions count-only reads (FEA-4142)", () => {
     assert.deepEqual(response.items, []);
     assert.equal(response.idleCount, 0);
     assert.equal(response.viewerScope, "self");
-    // Exactly one COUNT — no cursor enumeration, no hydrate.
     assert.deepEqual(
       source.calls.map((call) => call.kind),
       ["countSessions"]
     );
-    // The completion bound is serialized to the ISO string the SQL compares.
     assert.deepEqual(source.calls[0]?.countFilters, {
       dateWindowField: SESSIONS_SURFACE_DATE_WINDOW_FIELD,
       statuses: ["completed"],
@@ -64,7 +51,7 @@ describe("getSharedAgentSessions count-only reads (FEA-4142)", () => {
       sessions: {
         "session-a": {
           ...matching,
-          attribution: { ...matching.attribution, baseBranch: "needle" },
+          branch: "needle",
         },
         "session-b": session({ id: "session-b" }),
       },
@@ -84,7 +71,6 @@ describe("getSharedAgentSessions count-only reads (FEA-4142)", () => {
       { onQueryExecution: (execution) => executions.push(execution) }
     );
 
-    // Search is not count-only SQL, but its grouped attribution is cursor-page expressible.
     assert.ok(!source.calls.some((call) => call.kind === "countSessions"));
     assert.deepEqual(
       source.calls.map((call) => call.kind),

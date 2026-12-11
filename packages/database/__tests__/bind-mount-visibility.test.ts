@@ -9,11 +9,6 @@ import {
   makeVisibleBindSource,
 } from "./bind-mount-visibility";
 
-// ISS-10032. A bind mount whose source is outside the VM's shared paths does
-// not error — the daemon mounts an EMPTY dir, so the fixture fails later
-// wearing an unrelated error's clothes. Both legs are driven here: a source the
-// daemon CAN see must stay silent, and one it cannot must refuse. A check that
-// refuses everything is as useless as one that refuses nothing.
 const IMAGE = "postgres:16";
 
 describe("bind-mount visibility (ISS-10032)", () => {
@@ -40,9 +35,6 @@ describe("bind-mount visibility (ISS-10032)", () => {
     expect(dir.startsWith(tmpdir())).toBe(false);
   });
 
-  // NEGATIVE CONTROL: the daemon can see the source, so the probe stays silent.
-  // The stub reads the real file off disk rather than echoing a canned string,
-  // which is also what proves the token was written INTO the bind source.
   it("stays silent when the probe reads this run's token back out of the source", async () => {
     const dir = await scratch();
     const probed: string[] = [];
@@ -64,9 +56,6 @@ describe("bind-mount visibility (ISS-10032)", () => {
     expect(probed).toEqual([`${IMAGE}:${dir}`]);
   });
 
-  // POSITIVE CONTROL: the empty-mount signature. `""` is exactly what a source
-  // outside the VM's shared paths produces — measured on Dory 29.6.1, where a
-  // /var/folders source mounts an empty dir and $HOME/.cache does not.
   it("refuses when the probe comes back empty, naming the empty mount", async () => {
     const dir = await scratch();
 
@@ -86,9 +75,6 @@ describe("bind-mount visibility (ISS-10032)", () => {
     await expect(refusal).rejects.toThrow(`Remedy: share ${path.dirname(dir)}`);
   });
 
-  // The other miss. A stale or wrong source is a DIFFERENT fault on the
-  // operator's machine than an unshared one, so the refusal must not call this
-  // an empty mount — it must quote what actually came back.
   it("refuses a non-empty read as a stale source, not as an empty mount", async () => {
     const dir = await scratch();
     const foreignToken = "6f1b0c2e-0000-4000-8000-000000000000";
@@ -108,7 +94,6 @@ describe("bind-mount visibility (ISS-10032)", () => {
     await expect(refusal).rejects.toThrow(`Remedy: share ${path.dirname(dir)}`);
   });
 
-  // Bounded so a wrong source holding a large file stays one readable line.
   it("truncates a long foreign read in the refusal", async () => {
     const dir = await scratch();
 

@@ -99,6 +99,18 @@ describe("CT-08 board infinite-query merge", () => {
     expect(merged.rootIds).toEqual([ROOT_A, ROOT_B]);
   });
 
+  it("PR #9898 review: keeps the first page's word on the group field it applied", () => {
+    const fellBack = mergeProjectArtifactBoardPages([
+      { ...page("revision", "a", false), appliedGroupFieldId: null },
+      page("revision", "b", true),
+    ]);
+    expect(fellBack.appliedGroupFieldId).toBeNull();
+    const silent = mergeProjectArtifactBoardPages([
+      page("revision", "a", true),
+    ]);
+    expect(silent).not.toHaveProperty("appliedGroupFieldId");
+  });
+
   it("refuses pages from a different population revision", () => {
     const merged = mergeProjectArtifactBoardPages([
       page("old", "a", false),

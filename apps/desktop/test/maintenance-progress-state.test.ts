@@ -1,16 +1,3 @@
-/**
- * @file maintenance-progress-state.test.ts
- * @description ISS-6241 (davetho review) — the PRODUCER's honesty guard for
- * the post-boot maintenance counts.
- *
- * The defect these cover: `setPhaseProgress` used to clamp with
- * `Math.max(0, Math.min(processed, total))`, so a producer reporting an
- * impossible `101/100` was published as a believable `100/100` — manufacturing
- * the exact false completion the Compute step exists to avoid, and doing it
- * silently. An uncountable report is now REJECTED to the indeterminate state
- * (phase kept, counts absent) and the invariant breach is logged on the
- * gateway's structured, monitored path rather than swallowed.
- */
 import assert from "node:assert/strict";
 import { describe, test } from "vitest";
 import {
@@ -20,11 +7,9 @@ import {
 import { MaintenancePhase } from "../src/shared/maintenance-progress-contract.js";
 
 const GENERATION = 1;
-/** The invariant log must name what it rejected, and which phase it belonged to. */
 const UNCOUNTABLE_LOG = /uncountable/;
 const REBUILD_PHASE_LOG = new RegExp(MaintenancePhase.Rebuild);
 
-/** A state whose generation is always live, with its invariant log captured. */
 function makeState(): {
   state: MaintenanceProgressState;
   violations: string[];
@@ -36,7 +21,6 @@ function makeState(): {
   return { state, violations };
 }
 
-/** Put the rebuild phase on air, which is the precondition for any count. */
 function liveRebuild(): {
   state: MaintenanceProgressState;
   violations: string[];
@@ -68,8 +52,6 @@ describe("createMaintenanceProgressState — uncountable reports (ISS-6241)", ()
     );
   });
 
-  // Each of these was previously either clamped into a believable value or
-  // dropped without a trace. All must now land in the indeterminate state.
   const uncountable: [string, { processed: number; total: number }][] = [
     [
       "a numerator that outruns its denominator",
@@ -124,9 +106,6 @@ describe("createMaintenanceProgressState — uncountable reports (ISS-6241)", ()
   }
 
   test("101 of 100 is not published as 100 of 100", () => {
-    // The review's own example, asserted against the exact clamped value the
-    // old `Math.min` produced. This is the test that goes red if the clamp
-    // comes back.
     const { state } = liveRebuild();
 
     state.setPhaseProgress(GENERATION, MaintenancePhase.Rebuild, {
@@ -149,9 +128,6 @@ describe("createMaintenanceProgressState — uncountable reports (ISS-6241)", ()
   });
 
   test("an uncountable report discards a previously published population", () => {
-    // A producer that has just reported something impossible has forfeited its
-    // claim on this phase's numbers. Keeping the last good pair on screen would
-    // present a stale value as current.
     const { state, violations } = liveRebuild();
     state.setPhaseProgress(GENERATION, MaintenancePhase.Rebuild, {
       processed: 5,
@@ -171,8 +147,6 @@ describe("createMaintenanceProgressState — uncountable reports (ISS-6241)", ()
   });
 
   test("a superseded generation neither publishes nor logs", () => {
-    // The generation guard runs FIRST: a cancelled window's bad report is not
-    // this phase's invariant breach and must not raise one.
     const violations: string[] = [];
     const state = createMaintenanceProgressState(() => false, {
       logInvariantViolation: (message) => violations.push(message),
@@ -205,17 +179,8 @@ describe("createMaintenanceProgressState — uncountable reports (ISS-6241)", ()
   });
 });
 
-/**
- * ISS-6241 (tamsinb review) — `setPhase` drops counts on EVERY publish, which
- * is the guard behind two separate claims the module documents. Both were
- * reachable only through the re-drive integration suite, so removing the drop
- * left this module's own tests green.
- */
 describe("createMaintenanceProgressState — counts are dropped on publish", () => {
   test("re-publishing the SAME phase clears the previous attempt's counts", () => {
-    // How a caller starting a fresh attempt resets the numbers: the abandoned
-    // attempt's population must not stay on screen while attempt 2 works out
-    // its own.
     const { state } = liveRebuild();
     state.setPhaseProgress(GENERATION, MaintenancePhase.Rebuild, {
       processed: 5,
@@ -232,8 +197,6 @@ describe("createMaintenanceProgressState — counts are dropped on publish", () 
   });
 
   test("advancing the phase does not carry the rebuild's population onto it", () => {
-    // The artifact-link pass has no progress channel, so a count surviving the
-    // advance could only be the rebuild's population mislabelled.
     const { state } = liveRebuild();
     state.setPhaseProgress(GENERATION, MaintenancePhase.Rebuild, {
       processed: 412,

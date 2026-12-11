@@ -12,22 +12,11 @@ import { verifyObservedRepositories } from "@/lib/github/observed-repository-ver
 
 const LOG_PREFIX = "[bootstrap-repo-sync-states/verify]";
 
-/**
- * The share of the tick's budget verification may spend.
- *
- * Sub-budget rather than the whole one: the bootstrap pass behind it is the lane
- * that actually materializes sync-state rows, and a verification backlog large
- * enough to fill 300 seconds would otherwise starve it every tick. The bootstrap
- * loop still measures its own deadline from the TICK's start, so the two budgets
- * cannot sum past the route's `maxDuration`.
- */
 export const VERIFY_DEADLINE_MS = 90_000;
 
 export type ObservedRepositoryVerificationSummary = {
   orgsSelected: number;
-  /** Orgs whose verification pass threw. */
   orgsFailed: number;
-  /** Orgs that gained ≥1 verified repository and had re-tiering attempted. */
   orgsReconciled: number;
   repositoriesAttempted: number;
   repositoriesVerified: number;
@@ -36,18 +25,6 @@ export type ObservedRepositoryVerificationSummary = {
   stoppedOnDeadline: boolean;
 };
 
-/**
- * PLN-1775 M3 (ISS-7403): give `verifyObservedRepositories` a production caller,
- * and give discovery its recurring half.
- *
- * Runs before the bootstrap pass so a repository verified on this tick can
- * queue targeted session-linked tier-2 reconciliation on this tick. The
- * resulting repo-sync state row is a target queue, not a repository-history PR
- * genesis signal.
- *
- * Never throws. A failure is isolated to its org so the rest of the batch — and
- * the bootstrap pass behind it — still runs.
- */
 export async function runObservedRepositoryVerification(
   options: { now?: Date } = {}
 ): Promise<ObservedRepositoryVerificationSummary> {
@@ -70,12 +47,6 @@ export async function runObservedRepositoryVerification(
       now
     );
   } catch (error) {
-    // "Never throws" has to cover the SELECTOR, not just the per-org pass. This
-    // phase is the first statement of the bootstrap route's service, so a
-    // rejection here returns 500 before `selectUnbootstrappedOrgIds` is ever
-    // reached and costs the tick its bootstrap lane entirely. The observation
-    // table this read scans arrived with M0 and has no org equality to index
-    // against; a statement timeout on it must not take down the older lane.
     log.error(`${LOG_PREFIX} due-org selection failed`, {
       error: parseError(error),
     });
@@ -103,10 +74,6 @@ export async function runObservedRepositoryVerification(
       summary.repositoriesDenied += result.denied;
       summary.repositoriesDeferred += result.deferred;
       if (result.verified > 0) {
-        // A verified observed row is not yet a targeted-sync candidate:
-        // `reconcileOrgRepoSyncStates` materializes the repo-sync state row the
-        // targeted reconciler reads. Best-effort by construction — a missed
-        // pass must not cost the verification that just succeeded.
         await unsettleAndRetierOrg(organizationId, now);
         summary.orgsReconciled += 1;
       }
@@ -146,10 +113,6 @@ async function unsettleAndRetierOrg(
     return;
   }
 
-  // A transient clear failure must not leave this successful verification
-  // stranded behind a settled marker. Re-tier first, then retry once so a
-  // concurrent settlement cannot restore the marker after the compensating
-  // clear. Both operations are idempotent.
   const retryClear = await unsettleOrgBootstrapBestEffort(organizationId);
   if (retryClear.cleared) {
     return;

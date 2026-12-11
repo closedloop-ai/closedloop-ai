@@ -1,12 +1,3 @@
-/**
- * Structural ownership guard for the shared sidebar search chrome.
- *
- * AST-based (FEA-4112): the file is parsed and the assertions run over its
- * resolved import specifiers, identifiers, and string-literal values — never
- * over the raw source text. That makes the guard immune to comments (a mention
- * of `next/navigation` in a doc block is not a violation) and to reformatting,
- * and it stops unrelated substrings from tripping a route token.
- */
 import { join } from "node:path";
 import {
   identifierNamesIn,
@@ -22,9 +13,6 @@ const SIDEBAR_SEARCH_FORM_PATH = join(
   "sidebar-search-form.tsx"
 );
 
-// Route/org/query-param ownership stays in the adapters, so the shared
-// component may not reach for a router port or name any of the adapter-owned
-// route, org, query-param, tag, or desktop-bridge symbols.
 const PLAN_FORBIDDEN_IMPORT_PREFIXES = ["@repo/navigation", "next/navigation"];
 const PLAN_FORBIDDEN_NAMES = new Set([
   "buildSessionsSearchHref",
@@ -38,14 +26,13 @@ const PLAN_FORBIDDEN_NAMES = new Set([
   "useOrgSlug",
   "useSearchParamsValue",
 ]);
-// The query-param NAME (`"q"`) and the routes it is appended to are adapter
-// contracts; matching literal values (not file text) keeps a className or a
-// comment from counting as a route.
 const PLAN_FORBIDDEN_LITERAL = "q";
-const PLAN_FORBIDDEN_LITERAL_SUBSTRINGS = ["/my-tasks", "/sessions"];
+const PLAN_FORBIDDEN_LITERAL_SUBSTRINGS = [
+  "/my-tasks",
+  "/my-artifacts",
+  "/sessions",
+];
 
-// Shared UI is surface-agnostic: no app-only alias, no app/desktop source, no
-// Node/Electron runtime, no env, database, or observability coupling.
 const SHARED_FORBIDDEN_IMPORT_PREFIXES = [
   "@/",
   "@repo/database",
@@ -64,10 +51,8 @@ const SHARED_FORBIDDEN_NAMES = new Set([
   "process",
   "shell",
 ]);
-// `desktop:<channel>` IPC channel names only exist as string literals.
 const DESKTOP_CHANNEL_LITERAL_RE = /desktop:[A-Za-z]/;
 
-// Route construction and URL source reads stay callback-owned by the adapters.
 const ROUTE_FORBIDDEN_NAMES = new Set([
   "location",
   "navigate",
@@ -86,8 +71,6 @@ describe("SidebarSearchForm source ownership", () => {
   it("keeps route, org, query-param, and desktop ownership out of shared UI", () => {
     const { importSpecifiers, names, literals } = sidebarSearchFormFacts();
 
-    // Sanity: the parse resolved a real module, so an empty-AST regression
-    // cannot make every assertion below vacuously pass.
     expect(names.length).toBeGreaterThan(0);
     expect(
       importSpecifiers.filter((specifier) =>

@@ -33,14 +33,6 @@ import type {
 import { selectStages } from "./stage-selection";
 import { VIBE_SEED_STAGES } from "./stages";
 
-/**
- * ISS-12017: the vibe seed orchestrator. Against a local `control_*` database
- * it resolves the local-trusted identity, runs the `@repo/database` base seed,
- * ingests the golden Desktop corpus through the API's ingest fold, then runs
- * every stage in `stages/index.ts` order, and reports a row count for every
- * Prisma model.
- */
-
 export const IDENTITY_STEP = "identity";
 export const DESKTOP_STORE_STEP = "desktop-store";
 export const CORPUS_SHIFT_STEP = "corpus-shift";
@@ -50,16 +42,11 @@ export const INTEGRITY_STEP = "integrity";
 
 export type VibeSeedOptions = {
   databaseUrl: string;
-  /** The golden Desktop store; when null the run builds one into a temp dir. */
   desktopStorePath: string | null;
   desktopAuth: VibeDesktopAuthMaterial | null;
-  /** Defaults to the current time. */
   now?: Date;
-  /** Plaintext output (0600); null seeds a key only on a full run and exports no plaintext. */
   apiKeyOutPath: string | null;
-  /** Run only these stages, in run order. Absent or empty runs every stage. */
   onlyStages?: readonly string[];
-  /** Skip the base seed and the golden ingest, for a database that already has them. */
   skipBase: boolean;
   log?: (message: string) => void;
 };
@@ -93,7 +80,6 @@ type RunState = {
   builtStoreDir: string | null;
 };
 
-/** Raised by a step so the summary can name the step that failed. */
 class VibeSeedStepError extends Error {
   readonly step: string;
 
@@ -119,8 +105,6 @@ export async function runVibeSeed(
       error: `${preflight.error.code}: ${preflight.error.message}`,
     };
   }
-  // `withDb` and the seed program read DATABASE_URL from the process, so the
-  // run binds it only after the guard accepted the target.
   process.env.DATABASE_URL = preflight.value.databaseUrl;
   const state: RunState = {
     options,
@@ -174,13 +158,13 @@ function runPreflight(
 }
 
 async function runSteps(state: RunState, preflight: Preflight): Promise<void> {
+  const now = state.options.now ?? new Date();
   const { identity, prisma } = await step(state, IDENTITY_STEP, async () => ({
-    identity: await ensureSeedIdentity(),
+    identity: await ensureSeedIdentity(now),
     prisma: await withDb(toPrismaClient),
   }));
   state.identity = identity;
   state.prisma = prisma;
-  const now = state.options.now ?? new Date();
   const storePath = await resolveDesktopStore(state, now);
   const corpusShiftMs = await step(state, CORPUS_SHIFT_STEP, () =>
     Promise.resolve(
@@ -214,10 +198,6 @@ async function runSteps(state: RunState, preflight: Preflight): Promise<void> {
     await step(state, stage.name, () => stage.run(context));
   }
 
-  // ISS-12056 (Seed quality): a full run must leave Acme Co named, staffed,
-  // free of test-data wording, and with every branch owned; ISS-12135 adds
-  // work spread across the team and the weeks. A partial run
-  // (`onlyStages`) seeds a slice and is not judged as a whole.
   if (!state.options.onlyStages?.length) {
     await step(state, INTEGRITY_STEP, async () =>
       assertSeedIntegrity([
@@ -308,11 +288,6 @@ async function readRowCounts(state: RunState): Promise<ModelRowCounts> {
   }
 }
 
-/**
- * `withDb` hands its callback the cached `PrismaClient` outside a transaction;
- * the stage contract needs the full client (for `$transaction`), so the run
- * takes it from there instead of opening a second pool.
- */
 function toPrismaClient(db: TransactionClient | PrismaClient): PrismaClient {
   if (isFullPrismaClient(db)) {
     return db;

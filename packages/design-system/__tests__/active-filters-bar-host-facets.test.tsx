@@ -14,20 +14,6 @@ const NON_FINITE_PATTERN = /NaN|Infinity/;
 const STATUS_CHIP_PATTERN = /^Status:/;
 const STAGE_CHIP_PATTERN = /^Stage:/;
 
-/**
- * The champion bar's host-facet chips, settled by the shared filter model,
- * settled them (ISS-7051).
- *
- * `facetGroups` REPLACES the built-in assignee/status/priority/date/tag
- * controls, so a surface driving filters that way pairs it with a no-op
- * controller and contributes no `activeChips` at all. The controller below has
- * an EMPTY `activeChips` on purpose: reading only `additionalFacetGroups`
- * leaves that half unnamed and unclearable.
- *
- * `showFilterControls={false}` keeps these cases on the chip row itself: the
- * trailing add/clear menu renders the built-in facet controls, which need a
- * fuller view model than any of these facets have anything to say about.
- */
 const NOOP_CONTROLLER: TableFiltersController = {
   filters: {
     assigneeIds: [],
@@ -52,7 +38,6 @@ const NOOP_CONTROLLER: TableFiltersController = {
   activeChips: [],
 };
 
-/** The built-in controls this bar is not asked about in any case below. */
 const BASE_VIEW_MODEL: TableFiltersViewModel = {
   teamMembers: [],
   statusOptions: [],
@@ -92,13 +77,6 @@ describe("ActiveFiltersBar host facets", () => {
   });
 
   it("renders a host facet alongside a built-in chip of the same id", () => {
-    // The built-in chip map keys on `chip.category` and the host-facet map keys
-    // on `facet:${group.id}`; a host facet is free to use an id that matches a
-    // built-in category name. The namespacing matches the champion's
-    // and is defensive rather than observable — the two maps are separate child
-    // arrays today, so React scopes their keys independently and does not warn.
-    // This case pins only what IS reachable: both chips render and are told
-    // apart by their labels.
     const controller: TableFiltersController = {
       ...NOOP_CONTROLLER,
       filters: { ...NOOP_CONTROLLER.filters, statuses: ["open"] },

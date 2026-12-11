@@ -1,11 +1,3 @@
-/**
- * Unit tests for the customFieldValuesService VALUE lane —
- * setValueForEntity, getValuesForEntity, and clearValue.
- *
- * The settings lane (attach/detach/list) is covered in
- * values-service-settings.test.ts; both drive the shared db harness in
- * `@/__tests__/support/custom-fields/values-service.test-fixtures`.
- */
 import {
   afterEach,
   beforeEach,
@@ -57,7 +49,6 @@ import { customFieldValuesService } from "../values-service";
 
 const mockWithDb = withDb as unknown as Mock;
 
-/** Installs the shared db harness against this file's mocked `withDb`. */
 function install(overrides: Partial<DbMocks> = {}): DbMocks {
   return installDb(mockWithDb, overrides);
 }
@@ -70,14 +61,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-// ---------------------------------------------------------------------------
-// setValueForEntity — ENUM validation
-// ---------------------------------------------------------------------------
-
 describe("customFieldValuesService.setValueForEntity — ENUM validation", () => {
   it("throws when the enum option does not belong to the specified customFieldId (cross-field injection)", async () => {
-    // The option row is looked up with customFieldId in the WHERE, so an option
-    // borrowed from another field comes back null.
     install({
       customFieldFindFirst: vi
         .fn()
@@ -143,10 +128,6 @@ describe("customFieldValuesService.setValueForEntity — ENUM validation", () =>
   });
 });
 
-// ---------------------------------------------------------------------------
-// setValueForEntity — typed column payloads
-// ---------------------------------------------------------------------------
-
 describe("customFieldValuesService.setValueForEntity — column payloads", () => {
   it("writes a TEXT value to textValue and leaves the other columns empty", async () => {
     const mocks = install({
@@ -171,6 +152,35 @@ describe("customFieldValuesService.setValueForEntity — column payloads", () =>
       multiEnumValueIds: [],
       peopleValueIds: [],
     });
+  });
+
+  it("uses a seed id only on create and leaves ordinary value writes unchanged", async () => {
+    const mocks = install({
+      customFieldFindFirst: vi
+        .fn()
+        .mockResolvedValue(buildFieldRow({ fieldType: CustomFieldType.Text })),
+    });
+
+    await customFieldValuesService.setValueForEntity(
+      TEST_FIELD_ID,
+      CustomFieldEntityType.Document,
+      TEST_ENTITY_ID,
+      TEST_ORG_ID,
+      "seed value",
+      "seed-value-id"
+    );
+    expect(upsertCreateArg(mocks.valueUpsert).id).toBe("seed-value-id");
+
+    await customFieldValuesService.setValueForEntity(
+      TEST_FIELD_ID,
+      CustomFieldEntityType.Document,
+      TEST_ENTITY_ID,
+      TEST_ORG_ID,
+      "ordinary value"
+    );
+    expect(mocks.valueUpsert.mock.calls[1]?.[0].create).not.toHaveProperty(
+      "id"
+    );
   });
 
   it("writes a NUMBER value to numberValue as a number, not a string", async () => {
@@ -305,14 +315,9 @@ describe("customFieldValuesService.setValueForEntity — column payloads", () =>
       },
     });
     expect(args.create.organizationId).toBe(TEST_ORG_ID);
-    // The update arm must not try to move an existing row between organizations.
     expect(args.update).not.toHaveProperty("organizationId");
   });
 });
-
-// ---------------------------------------------------------------------------
-// setValueForEntity — MULTI_ENUM validation
-// ---------------------------------------------------------------------------
 
 describe("customFieldValuesService.setValueForEntity — MULTI_ENUM validation", () => {
   function installMultiEnum(found: ReturnType<typeof buildOption>[]) {
@@ -379,10 +384,6 @@ describe("customFieldValuesService.setValueForEntity — MULTI_ENUM validation",
   });
 
   it("accepts a repeated option id and stores it once", async () => {
-    // A repeated id is the only input for which the request array's length and
-    // the `id: { in: ... }` row count legitimately disagree. Comparing those two
-    // lengths directly made this valid request fail — and fail naming nothing,
-    // because the set difference that builds the message is empty.
     const mocks = installMultiEnum([buildOption("opt-a")]);
 
     await customFieldValuesService.setValueForEntity(
@@ -404,9 +405,6 @@ describe("customFieldValuesService.setValueForEntity — MULTI_ENUM validation",
   });
 
   it("derives the stored displayValue from the deduped ids, not the repeated request", async () => {
-    // The stored ids and the display string are computed on separate paths, so
-    // deduping only the ids left the row self-contradicting: one id alongside a
-    // displayValue naming that option once per repeat.
     const mocks = installMultiEnum([buildOption("opt-a")]);
 
     await customFieldValuesService.setValueForEntity(
@@ -424,10 +422,6 @@ describe("customFieldValuesService.setValueForEntity — MULTI_ENUM validation",
     );
   });
 });
-
-// ---------------------------------------------------------------------------
-// setValueForEntity — PEOPLE validation
-// ---------------------------------------------------------------------------
 
 describe("customFieldValuesService.setValueForEntity — PEOPLE validation", () => {
   const KNOWN_USER = {
@@ -485,12 +479,6 @@ describe("customFieldValuesService.setValueForEntity — PEOPLE validation", () 
   });
 
   it("derives the stored displayValue from the deduped ids, not the repeated request", async () => {
-    // ISS-7215 made `normalizeIdListValue`'s PEOPLE arm load-bearing: both the
-    // cached sort key and the rendered string now walk the stored id array
-    // through a keyed lookup, so a repeat left in place caches "Ada L., Ada L."
-    // beside ONE stored id. The sibling case above asserts peopleValueIds only,
-    // which stays green through exactly that mutation (marisolashgrove review, cid
-    // 3911851210) — this is the assertion that kills it.
     const mocks = install({
       customFieldFindFirst: vi
         .fn()
@@ -539,22 +527,6 @@ describe("customFieldValuesService.setValueForEntity — PEOPLE validation", () 
     );
   });
 
-  /**
-   * A rename that commits BETWEEN validation and the upsert must not make the
-   * write's own response report a name already superseded when it returned.
-   *
-   * `prepareValueWrite` resolves these users to validate them, and reusing that
-   * map for the response is one query cheaper — but it is read before the
-   * upsert, so the PUT echoed the pre-rename label while the very next GET,
-   * live since ISS-7215, showed the new one, with no concurrent event between
-   * the two to explain the disagreement (whitlockk review cid 3911294127).
-   *
-   * The two assertions are deliberately opposed, because passing both is what
-   * distinguishes the fix from "the column got refreshed": the RESPONSE carries
-   * the post-write name, and the CACHED column still carries the pre-write one.
-   * Asserting only the first would also pass if the write had re-derived the
-   * column, which is not what this does — the column stays the sort key.
-   */
   it("renders the response from a people map re-read after the write, while the cached column keeps the pre-write string", async () => {
     const RENAMED_USER = { ...KNOWN_USER, lastName: "Byron" };
     const mocks = install({
@@ -563,7 +535,6 @@ describe("customFieldValuesService.setValueForEntity — PEOPLE validation", () 
         .mockResolvedValue(
           buildFieldRow({ fieldType: CustomFieldType.People })
         ),
-      // Validation sees "Lovelace"; the post-write resolve sees the rename.
       userFindMany: vi
         .fn()
         .mockResolvedValueOnce([KNOWN_USER])
@@ -596,10 +567,6 @@ describe("customFieldValuesService.setValueForEntity — PEOPLE validation", () 
     expect(upsertCreateArg(mocks.valueUpsert).displayValue).toBe("Ada L.");
   });
 });
-
-// ---------------------------------------------------------------------------
-// setValueForEntity — entity and field org scoping
-// ---------------------------------------------------------------------------
 
 describe("customFieldValuesService.setValueForEntity — org scoping", () => {
   it("throws EntityNotFoundError and writes nothing when the document is in another org", async () => {
@@ -662,10 +629,6 @@ describe("customFieldValuesService.setValueForEntity — org scoping", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// getValuesForEntity
-// ---------------------------------------------------------------------------
-
 describe("customFieldValuesService.getValuesForEntity", () => {
   it("queries one entity id directly and a batch with an IN filter", async () => {
     const mocks = install();
@@ -681,13 +644,6 @@ describe("customFieldValuesService.getValuesForEntity", () => {
           entityType: CustomFieldEntityType.Document,
           entityId: TEST_ENTITY_ID,
           organizationId: TEST_ORG_ID,
-          // FEA-4222 (davetho review cid 3884188153): the predicate widened
-          // DELIBERATELY. The read now also requires the DEFINITION to declare
-          // this entity type, so a value stored against an inapplicable field
-          // before that guard existed stays quarantined instead of surfacing
-          // the moment an admin attaches the field. Empty `entityTypes` is the
-          // legacy "unscoped field" case and is still readable — the same
-          // carve-out `assertFieldAppliesToEntityType` makes on the write side.
           customField: {
             OR: [
               { entityTypes: { has: CustomFieldEntityType.Document } },
@@ -709,13 +665,6 @@ describe("customFieldValuesService.getValuesForEntity", () => {
           entityType: CustomFieldEntityType.Document,
           entityId: { in: ["doc-1", "doc-2"] },
           organizationId: TEST_ORG_ID,
-          // FEA-4222 (davetho review cid 3884188153): the predicate widened
-          // DELIBERATELY. The read now also requires the DEFINITION to declare
-          // this entity type, so a value stored against an inapplicable field
-          // before that guard existed stays quarantined instead of surfacing
-          // the moment an admin attaches the field. Empty `entityTypes` is the
-          // legacy "unscoped field" case and is still readable — the same
-          // carve-out `assertFieldAppliesToEntityType` makes on the write side.
           customField: {
             OR: [
               { entityTypes: { has: CustomFieldEntityType.Document } },
@@ -793,10 +742,6 @@ describe("customFieldValuesService.getValuesForEntity", () => {
     ]);
   });
 });
-
-// ---------------------------------------------------------------------------
-// clearValue
-// ---------------------------------------------------------------------------
 
 describe("customFieldValuesService.clearValue", () => {
   it("scopes the delete to the organization", async () => {

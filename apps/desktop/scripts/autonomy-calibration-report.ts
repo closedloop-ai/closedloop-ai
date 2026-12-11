@@ -1,17 +1,3 @@
-/**
- * PLN-1545 / FEA-3781 T2 — calibration report rendering.
- *
- * The presentation half of `autonomy-calibration.ts`: given the scored corpus,
- * render the histogram, percentiles, tier split, steering cross-tab, cut-point
- * sweep, and per-tier examples. Split out because reading and scoring a store is
- * a different job from describing the resulting distribution — and because the
- * distribution tables are the actual deliverable of the harness, so they earn
- * their own file.
- *
- * Pure over `ScoredSession[]`: returns text, touches no process I/O and no
- * store. The entrypoint owns stdout.
- */
-
 import { classifyAutonomyTier } from "@repo/api/src/session-autonomy-tiers";
 
 export type ScoredSession = {
@@ -138,12 +124,6 @@ function tierExamples(scored: ScoredSession[]): string[] {
   return lines;
 }
 
-/**
- * Mean score per steering-episode bucket. The defect FEA-3781 fixes made this
- * table slope UPWARD — the most heavily steered sessions in the corpus scored
- * exactly 100. It must slope DOWNWARD: more human interventions, less autonomy.
- * This is the one table that shows the metric is measuring what its name says.
- */
 function steeringCrossTab(scored: ScoredSession[]): string[] {
   const buckets: { label: string; min: number; max: number }[] = [
     { label: "0", min: 0, max: 0 },
@@ -169,13 +149,6 @@ function steeringCrossTab(scored: ScoredSession[]): string[] {
   });
 }
 
-/**
- * How each candidate `AUTONOMY_TIER_MIN_SCORE` pair would split THIS corpus.
- * A pair that leaves a tier empty is a dead tier — the defect FEA-3266 was
- * itself fixing when it moved the boundaries to 88/70 for a distribution that
- * no longer exists. Pick the pair whose three tiers are all populated and whose
- * boundaries fall in sparse regions of the histogram, not through a cluster.
- */
 function cutPointSweep(scored: ScoredSession[]): string[] {
   const candidates: { high: number; mixed: number }[] = [
     { high: 88, mixed: 70 },

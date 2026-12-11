@@ -2,15 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import { stableStringify } from "../src/stable-stringify";
 
-/**
- * `stableStringify` is the canonical serializer behind desktop command
- * signatures (`packages/app/compute/lib/command-signing/command-signer.ts` hashes
- * its output; `apps/desktop` verifies against the same bytes) and behind
- * token-event identity hashes. Byte-identical output across browser, Electron
- * main, and API is the contract — a divergence silently invalidates every
- * signature, so the ordering and value-coercion branches are pinned here
- * directly rather than only through their callers.
- */
 describe("stableStringify", () => {
   it("serializes object keys in sorted order regardless of insertion order", () => {
     const insertedOneOrder = stableStringify({ b: 1, a: 2, c: 3 });
@@ -41,8 +32,6 @@ describe("stableStringify", () => {
   });
 
   it("collapses an undefined property value to null instead of dropping the key", () => {
-    // JSON.stringify would omit `b` entirely; the signer must keep the key so
-    // an absent-vs-null payload difference cannot forge a matching digest.
     expect(stableStringify({ a: 1, b: undefined })).toBe('{"a":1,"b":null}');
   });
 
@@ -63,8 +52,6 @@ describe("stableStringify", () => {
   });
 
   it("coerces non-JSON values to their string form", () => {
-    // `typeof value === "object"` is false for these, so they fall through to
-    // the String() branch rather than throwing or emitting undefined.
     expect(stableStringify(Symbol.for("cmd"))).toBe('"Symbol(cmd)"');
     expect(stableStringify(10n)).toBe('"10"');
   });

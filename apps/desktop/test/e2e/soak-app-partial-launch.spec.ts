@@ -1,11 +1,3 @@
-/**
- * ISS-6945: a soak launch that spawns Electron but receives no first window
- * must leave no OS process behind and retain the cycle owner's evidence.
- *
- * This fixture launches a minimal real Electron main with a small real profile
- * and no BrowserWindow. It keeps the lifecycle boundary real without requiring
- * the built desktop app or the multi-gigabyte soak snapshot.
- */
 import assert from "node:assert/strict";
 import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
@@ -123,7 +115,6 @@ app.whenReady().then(() => {});
   const observations: LaunchObservation[] = [];
   const mock = {
     apiOrigin: "http://127.0.0.1:1",
-    relayOrigin: "http://127.0.0.1:2",
   };
 
   const thrown = await launchSoakApp(userDataDir, mock, {}, stdioLogPath, {

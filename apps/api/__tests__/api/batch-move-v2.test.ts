@@ -1,11 +1,3 @@
-/**
- * POST /documents/batch-move/v2 (ISS-9464).
- *
- * The service is covered by `app/documents/__tests__/document-batch-move-service.test.ts`.
- * This pins the route's own contract: the `withAnyAuth` wrapper v1 uses
- * (ISS-11409), the per-item envelope, and activity capture over the rows that
- * committed.
- */
 import {
   BATCH_ITEM_APPLIED_STATUS,
   BatchItemFailureCode,
@@ -33,9 +25,6 @@ const mocks = vi.hoisted(() => ({
   wrappedWithAuth: false,
 }));
 
-// ISS-10993: the route opens ONE transaction for the mutation and its activity
-// receipt. Every store this suite reaches is mocked, so the real `withDb` would
-// only add a Postgres the unit lane does not have.
 vi.mock("@repo/database", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   withDb: (await import("@/__tests__/utils/mock-with-db")).mockWithDb(),
@@ -194,9 +183,6 @@ describe("POST /documents/batch-move/v2 (ISS-9464)", () => {
       preserveProvenanceOmission: true,
     });
 
-    // ISS-9465 ruling 6, and ruling 4: the ledger entry, the receipt and the
-    // response body all name one commit. Literals for the vocabulary, because a
-    // ledger value is hashed into a chain and can never be renamed.
     const [auditEvents] = mocks.dispatchAuditEvents.mock.calls[0];
     expect(auditEvents).toEqual([
       expect.objectContaining({
@@ -210,16 +196,6 @@ describe("POST /documents/batch-move/v2 (ISS-9464)", () => {
     );
   });
 
-  /**
-   * ISS-10993, operator ruling (Cosimo Corrigan, 2026-09-23). This case asserted
-   * the OPPOSITE until that ruling: a capture failure was swallowed and the move
-   * still answered 200, which is how a defect eroded the published activity feed
-   * for an unknown period with nobody able to see it. The receipt now commits
-   * with the move, so a capture that cannot record REFUSES the move.
-   *
-   * The counterfactual is the swallow itself: restore a `catch {}` around the
-   * capture and this goes back to 200 and fails.
-   */
   it("refuses the move when the capture cannot record its receipt", async () => {
     mocks.captureBatchProjectChange.mockRejectedValue(
       new Error("activity store down")
@@ -241,8 +217,6 @@ describe("POST /documents/batch-move/v2 (ISS-9464)", () => {
     );
 
     expect(response.status).toBe(500);
-    // The ledger emission is post-commit, so a refused move must not have
-    // written one: an audit entry for a move that rolled back is a forged row.
     expect(mocks.dispatchAuditEvents).not.toHaveBeenCalled();
   });
 

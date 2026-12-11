@@ -78,15 +78,11 @@ vi.mock("@/app/branches/branch-read-service", () => ({
   },
 }));
 
-// ISS-9814: the route reaches the delivery-point read, which imports
-// `DeliveryPointProvider` from `@repo/database` — a name this file's PARTIAL
-// `@repo/database` mock does not export. Mocking the numerator module keeps
-// that import chain out of the suite entirely.
 vi.mock("@/app/branches/branch-pensero-numerator", () => ({
   readBranchPenseroNumerator: vi.fn().mockResolvedValue(null),
 }));
 
-vi.mock("@/app/branches/cloud-branch-eligibility", () => ({
+vi.mock("@/app/branches/branch-stored-gate-sql", () => ({
   branchHasCloudEligibility: mocks.branchHasCloudEligibility,
 }));
 
@@ -119,8 +115,6 @@ describe("selected-PR checks boundary", () => {
   });
 
   it("answers a checks=lazy GET /branches/[id] without a GitHub call and without inline checks", async () => {
-    // ISS-12278 (Marisol Ashgrove ruling, 2026-10-08): checks load lazily, so the
-    // detail read leaves the measured rollup as projected and acquires nothing.
     const response = await getBranch(
       branchRequest(`checks=${BranchDetailChecksDelivery.Lazy}`),
       routeContext()
@@ -140,7 +134,6 @@ describe("selected-PR checks boundary", () => {
   });
 
   it("keeps checks inline for a GET /branches/[id] caller that has not opted into lazy checks", async () => {
-    // ISS-12278 (whitlockk review): installed builds read only the inline field.
     const response = await getBranch(branchRequest(), routeContext());
     const body = await response.json();
 
@@ -488,10 +481,6 @@ function branchDetail(): BranchPageDetail {
     prState: GitHubPRState.Open,
     prUrl: `https://github.com/${REPOSITORY_FULL_NAME}/pull/${PULL_REQUEST_NUMBER}`,
     multiPrWarning: false,
-    // ISS-8241 Half A: the SELECTED PR's own measured rollup, as the branch read
-    // projected it. Every value here disagrees with the live evidence the mocked
-    // provider returns (1 successful of 1, Passing), so a route that folds the
-    // live answer back into these fails the cases below instead of coinciding.
     checksStatus: ChecksStatus.Failing,
     checksPassed: 3,
     checksTotal: 28,

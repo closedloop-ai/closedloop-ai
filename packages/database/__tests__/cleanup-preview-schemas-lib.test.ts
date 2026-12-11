@@ -14,16 +14,12 @@ import {
   validateHost,
 } from "../scripts/cleanup-preview-schemas-lib";
 
-// ---------------------------------------------------------------------------
-// categorizeSchema
-// ---------------------------------------------------------------------------
-
 describe("categorizeSchema", () => {
   const now = new Date("2024-06-01T12:00:00Z");
   const ttlDays = 7;
 
   it("returns 'active' when registryRow is within ttl", () => {
-    const lastSeenAt = new Date("2024-05-29T12:00:00Z"); // 3 days ago — within 7-day TTL
+    const lastSeenAt = new Date("2024-05-29T12:00:00Z");
     const result = categorizeSchema({
       schemaName: "preview_main_abc12345",
       registryRow: { lastSeenAt },
@@ -35,7 +31,7 @@ describe("categorizeSchema", () => {
   });
 
   it("returns 'stale' when registryRow lastSeenAt is older than ttlDays", () => {
-    const lastSeenAt = new Date("2024-05-20T12:00:00Z"); // 12 days ago — beyond 7-day TTL
+    const lastSeenAt = new Date("2024-05-20T12:00:00Z");
     const result = categorizeSchema({
       schemaName: "preview_old_abc12345",
       registryRow: { lastSeenAt },
@@ -47,9 +43,7 @@ describe("categorizeSchema", () => {
   });
 
   it("returns 'active' when lastSeenAt is exactly at the cutoff boundary (equal, not strictly before)", () => {
-    // Cutoff is exactly ttlDays ago; the row was last seen exactly at cutoff
     const cutoff = new Date(now.getTime() - ttlDays * 24 * 60 * 60 * 1000);
-    // lastSeenAt === cutoff means NOT < cutoff, so it should be 'active'
     const result = categorizeSchema({
       schemaName: "preview_boundary_abc12345",
       registryRow: { lastSeenAt: cutoff },
@@ -94,10 +88,6 @@ describe("categorizeSchema", () => {
     expect(result).toBe("orphaned");
   });
 });
-
-// ---------------------------------------------------------------------------
-// buildSummary
-// ---------------------------------------------------------------------------
 
 describe("buildSummary", () => {
   it("formats zeroed counters with all four categories and registry-read suffix", () => {
@@ -149,10 +139,6 @@ describe("buildSummary", () => {
     expect(registryReadIdx).toBeGreaterThan(prClosedIdx);
   });
 });
-
-// ---------------------------------------------------------------------------
-// validateHost
-// ---------------------------------------------------------------------------
 
 describe("validateHost", () => {
   it("returns an error when pgHost is undefined", () => {
@@ -222,10 +208,6 @@ describe("validateHost", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// deriveBranchSchemaName
-// ---------------------------------------------------------------------------
-
 describe("deriveBranchSchemaName", () => {
   it("returns the normalized schema name when it starts with 'preview_'", () => {
     const normalize = (ref: string) => `preview_${ref.replace(/\//g, "_")}`;
@@ -259,10 +241,6 @@ describe("deriveBranchSchemaName", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// getBranchModeCounterBucket
-// ---------------------------------------------------------------------------
-
 describe("getBranchModeCounterBucket", () => {
   it("uses orphan-branch counters for explicit daily branch drops", () => {
     expect(getBranchModeCounterBucket("daily")).toBe("orphan-branch");
@@ -272,10 +250,6 @@ describe("getBranchModeCounterBucket", () => {
     expect(getBranchModeCounterBucket("pr-close")).toBe("pr-closed");
   });
 });
-
-// ---------------------------------------------------------------------------
-// parseCliArgs
-// ---------------------------------------------------------------------------
 
 describe("parseCliArgs", () => {
   it("defaults: dryRun=false, branch=null, mode='daily' when no args given", () => {
@@ -330,10 +304,6 @@ describe("parseCliArgs", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// computeExitCode
-// ---------------------------------------------------------------------------
-
 describe("computeExitCode", () => {
   it("returns 0 when all counters are zeroed", () => {
     const result = computeExitCode(makeCounters());
@@ -350,8 +320,6 @@ describe("computeExitCode", () => {
   });
 
   it("returns 0 when the only non-zero counter is deferredDrops", () => {
-    // Running out of the sweep's time budget is not a failure — the next daily
-    // sweep resumes — so it must not reach the route's 500 + Slack page.
     const counters = makeCounters();
     counters.deferredDrops = 212;
     expect(computeExitCode(counters)).toBe(0);
@@ -394,10 +362,6 @@ describe("computeExitCode", () => {
     expect(computeExitCode(counters)).toBe(1);
   });
 });
-
-// ---------------------------------------------------------------------------
-// makeCounters
-// ---------------------------------------------------------------------------
 
 describe("makeCounters", () => {
   it("returns an object with all four category keys plus the two scalars", () => {
@@ -444,10 +408,6 @@ describe("makeCounters", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// isOrphanGraceElapsed
-// ---------------------------------------------------------------------------
-
 describe("isOrphanGraceElapsed", () => {
   const now = new Date("2026-06-01T12:00:00Z");
 
@@ -456,38 +416,29 @@ describe("isOrphanGraceElapsed", () => {
   });
 
   it("returns false when within the grace window", () => {
-    // Observed 24 hours ago, grace window is 48 hours
     const firstObservedAt = new Date("2026-05-31T12:00:00Z");
     expect(isOrphanGraceElapsed(firstObservedAt, 48, now)).toBe(false);
   });
 
   it("returns false when exactly at the grace boundary (not strictly greater)", () => {
-    // Observed exactly 48 hours ago — boundary is not elapsed (> not >=)
     const firstObservedAt = new Date("2026-05-30T12:00:00Z");
     expect(isOrphanGraceElapsed(firstObservedAt, 48, now)).toBe(false);
   });
 
   it("returns true when past the grace window", () => {
-    // Observed 49 hours ago, grace window is 48 hours
     const firstObservedAt = new Date("2026-05-30T11:00:00Z");
     expect(isOrphanGraceElapsed(firstObservedAt, 48, now)).toBe(true);
   });
 
   it("returns true with zero-hour grace override for previously-observed orphan", () => {
-    // Any previously-observed orphan is immediately eligible with graceHours=0
-    const firstObservedAt = new Date("2026-06-01T11:59:59Z"); // 1 second ago
+    const firstObservedAt = new Date("2026-06-01T11:59:59Z");
     expect(isOrphanGraceElapsed(firstObservedAt, 0, now)).toBe(true);
   });
 
   it("returns false with zero-hour grace when firstObservedAt is null", () => {
-    // Even with zero grace, null means first observation — don't drop
     expect(isOrphanGraceElapsed(null, 0, now)).toBe(false);
   });
 });
-
-// ---------------------------------------------------------------------------
-// isMergeQueuePreview
-// ---------------------------------------------------------------------------
 
 describe("isMergeQueuePreview", () => {
   const QUEUE_BRANCH = `${MERGE_QUEUE_REF_PREFIX}main/pr-4444-abc1234`;
@@ -503,8 +454,6 @@ describe("isMergeQueuePreview", () => {
   });
 
   it("falls back to the schema-name prefix when the branch column is null", () => {
-    // `preview_schemas.branch` is nullable, so the derived name is the only
-    // signal available for those rows.
     expect(
       isMergeQueuePreview({ schemaName: QUEUE_SCHEMA, branch: null })
     ).toBe(true);
@@ -513,11 +462,6 @@ describe("isMergeQueuePreview", () => {
   it.each(["", "   ", "\t\n"])(
     "treats a blank branch (%j) as absent and falls back to the name",
     (blank) => {
-      // `upsertSchemaRegistry` writes `branch ?? null` straight from
-      // VERCEL_GIT_COMMIT_REF, which preserves an empty string. Taking `""` as
-      // an authoritative non-queue branch would both deny the schema its short
-      // TTL and hand it to the branch-aware pass, where no live branch can ever
-      // match `""` — dropping a queue preview early on a liveness check.
       expect(
         isMergeQueuePreview({ schemaName: QUEUE_SCHEMA, branch: blank })
       ).toBe(true);
@@ -552,8 +496,6 @@ describe("isMergeQueuePreview", () => {
   });
 
   it("trusts the branch over a coincidentally queue-shaped schema name", () => {
-    // A human could push a branch literally named `gh-readonly-queue-ish/...`;
-    // the branch column is authoritative when present.
     expect(
       isMergeQueuePreview({
         schemaName: QUEUE_SCHEMA,
@@ -563,8 +505,6 @@ describe("isMergeQueuePreview", () => {
   });
 
   it("the schema-name prefix is what the ref normalizes to", () => {
-    // Pins the two exported constants to each other: the name form must be the
-    // ref form lowercased with non-identifier runs collapsed to `_`.
     const normalizedRefPrefix = MERGE_QUEUE_REF_PREFIX.toLowerCase().replace(
       /[^a-z0-9_]+/g,
       "_"

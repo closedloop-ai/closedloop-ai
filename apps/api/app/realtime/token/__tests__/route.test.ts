@@ -16,12 +16,12 @@ import { GrantAccess, matchGrant } from "@repo/realtime-contract/grants";
 import {
   parseRealtimeTokenKmsKeyArn,
   type RealtimeTokenKmsKey,
+  type RealtimeTokenLocalKey,
   verifyRealtimeToken,
 } from "@repo/realtime-contract/token";
 import { decodeProtectedHeader } from "jose";
 import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { RealtimeTokenLocalKey } from "@/env";
 import { buildRealtimeGrants } from "../../grant-policy";
 import {
   REALTIME_TOKEN_ISSUED_EVENT,
@@ -61,8 +61,6 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/env", () => ({ env: mocks.env, runsOnEcs: mocks.runsOnEcs }));
 vi.mock("@aws-sdk/client-kms", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@aws-sdk/client-kms")>()),
-  // Each send carries the config of the client it went through, so the
-  // assertions hold whichever test built the signer's cached client.
   KMSClient: class {
     readonly config: KmsClientConfig;
     constructor(config: KmsClientConfig) {
@@ -90,9 +88,6 @@ vi.mock("@/lib/auth/find-or-create-user", () => ({
 vi.mock("@repo/auth/desktop-session-jwt", () => ({
   isDesktopSessionToken: (token: string) => token === DESKTOP_TOKEN,
 }));
-// The API-key and desktop wrappers are covered by their own suites; here they
-// hand the handler the identity their transport would resolve, so this suite
-// pins what the ROUTE does with each transport's identity.
 vi.mock("@/lib/auth/with-api-key-auth", () => ({
   withApiKeyAuth:
     (handler: TransportHandler, options: unknown) =>
@@ -143,12 +138,10 @@ const KMS_KEY_ARN = `arn:aws:kms:eu-west-1:123456789012:key/${KMS_KEY_ID}`;
 const SIGNER_ROLE_ARN =
   "arn:aws:iam::123456789012:role/example-stage-realtime-token-signer";
 const KMS_KEY_PAIR = generateKeyPairSync("rsa", { modulusLength: 2048 });
-// RFC 8017 §9.2: the DER DigestInfo prefix KMS prepends to a SHA-256 DIGEST.
 const SHA256_DIGEST_INFO = Buffer.from(
   "3031300d060960864801650304020105000420",
   "hex"
 );
-/** The key and value of the HS256 secret ISS-11966 retired. */
 const RETIRED_TOKEN_SECRETS_KEY = "REALTIME_TOKEN_SECRETS";
 const RETIRED_TOKEN_SECRETS = "realtime-test-secret-0123456789abcdef";
 type KmsClientConfig = {
@@ -194,20 +187,27 @@ describe("POST /realtime/token", () => {
   });
 
   it.each([
-    { transport: "Clerk session", authorization: undefined, org: SESSION_ORG },
+    {
+      transport: "Clerk session",
+      authorization: undefined,
+      org: SESSION_ORG,
+      userId: "user-session",
+    },
     {
       transport: "desktop session bearer",
       authorization: `Bearer ${DESKTOP_TOKEN}`,
       org: DESKTOP_ORG,
+      userId: "user-desktop",
     },
     {
       transport: "API key",
       authorization: `Bearer ${API_KEY_TOKEN}`,
       org: API_KEY_ORG,
+      userId: "user-api-key",
     },
   ])(
     "grants a $transport caller its own organization only",
-    async ({ authorization, org }) => {
+    async ({ authorization, org, userId }) => {
       const response = await callRoute(authorization);
 
       expect(response.status).toBe(200);
@@ -234,10 +234,38 @@ describe("POST /realtime/token", () => {
           access: GrantAccess.Read,
         },
         {
+          pattern: `${ChannelKind.Notifications}:${org}:${userId}`,
+          access: GrantAccess.Read,
+        },
+        {
           pattern: `${ChannelKind.DocumentVersions}:${org}:*`,
           access: GrantAccess.Read,
         },
       ]);
+      expect(
+        matchGrant(
+          claims.grants,
+          `${ChannelKind.Notifications}:${org}:${userId}`,
+          GrantAccess.Read,
+          claims.org
+        )
+      ).toBe(true);
+      expect(
+        matchGrant(
+          claims.grants,
+          `${ChannelKind.Notifications}:${org}:another-user`,
+          GrantAccess.Read,
+          claims.org
+        )
+      ).toBe(false);
+      expect(
+        matchGrant(
+          claims.grants,
+          `${ChannelKind.Notifications}:${org}:${userId}`,
+          GrantAccess.Write,
+          claims.org
+        )
+      ).toBe(false);
       for (const otherOrg of CALLER_ORGS.filter((id) => id !== org)) {
         expect(
           claims.grants.some((grant) => grant.pattern.includes(otherOrg))
@@ -245,6 +273,7 @@ describe("POST /realtime/token", () => {
         for (const kind of [
           ChannelKind.Comments,
           ChannelKind.DocumentVersions,
+          ChannelKind.Notifications,
         ]) {
           expect(
             matchGrant(
@@ -542,10 +571,6 @@ describe("POST /realtime/token with the KMS signer (ISS-11966)", () => {
   });
 });
 
-/**
- * What KMS does for RSASSA_PKCS1_V1_5_SHA_256 over a precomputed DIGEST, after
- * resolving the client's credentials as the SDK does before it sends.
- */
 async function signLikeKms(
   command: { input: { Message: Uint8Array } },
   config: KmsClientConfig
@@ -597,7 +622,6 @@ function createUser(id: string, organizationId: string): User {
   };
 }
 
-/** The credentials of the client the one KMS send went through. */
 function sentCredentials() {
   const [[, client]] = mocks.kmsSend.mock.calls as [[unknown, KmsClientConfig]];
   return {

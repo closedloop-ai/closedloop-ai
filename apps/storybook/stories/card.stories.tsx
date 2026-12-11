@@ -24,9 +24,6 @@ const notifications = [
   },
 ];
 
-/**
- * Displays a card with header, content, and footer.
- */
 const meta = {
   title: "Primitives v1.0/Layout/Card",
   component: Card,
@@ -68,7 +65,4 @@ export default meta;
 
 type Story = StoryObj<typeof meta>;
 
-/**
- * The default form of the card.
- */
 export const Default: Story = {};

@@ -229,7 +229,6 @@ describe("touch narrow-row selection", () => {
   });
 });
 
-/** Mirrors the narrow row's own long-press threshold. */
 const LONG_PRESS_MS = 500;
 
 function row(name: string): HTMLElement {

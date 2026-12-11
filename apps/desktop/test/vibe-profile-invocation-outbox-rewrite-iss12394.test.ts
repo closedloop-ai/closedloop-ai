@@ -23,11 +23,6 @@ const INVOKED_AT = "2026-08-01T10:00:00.000Z";
 
 type Executed = { sql: string; params: unknown[] };
 
-/**
- * A store stand-in: the raw read returns the given rows, and every write is
- * recorded. Lets a row's payload arrive already parsed, as Prisma hands back a
- * JSONB column, which the real SQLite raw read never does.
- */
 function fakeDb(rows: unknown[]): {
   db: SqliteAgentDatabase;
   executed: Executed[];

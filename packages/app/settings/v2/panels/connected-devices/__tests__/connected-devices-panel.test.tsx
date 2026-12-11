@@ -63,11 +63,6 @@ function renderPanel() {
   };
 }
 
-/**
- * The read state of ONE producer's block. Scoped to its labelled region because
- * the panel renders three producers side by side and a document-wide query
- * would answer with whichever failed first.
- */
 function groupState(groupName: string): string | null {
   const region = screen.getByRole("region", { name: groupName });
   return (
@@ -109,9 +104,6 @@ describe("ConnectedDevicesPanel browser-session read states", () => {
   });
 
   it("NEVER renders a failed read as 'no other sessions'", async () => {
-    // The load-bearing regression. The legacy surfaces leave `data` undefined on
-    // a failed list read and render the empty state over it, which is a failure
-    // shown as a completed answer.
     stubReads({
       sessions: () => Promise.reject(new ApiError("boom", 500)),
     });
@@ -187,9 +179,6 @@ describe("ConnectedDevicesPanel page completeness", () => {
   });
 
   it("renders an unreconcilable total as Unknown, DISTINCTLY from Complete", async () => {
-    // The defect the three-member shape exists to prevent. A boolean has no room
-    // for "we could not tell", so it necessarily reports an unverifiable page as
-    // the complete set.
     stubReads({
       sessions: () =>
         Promise.resolve(
@@ -208,9 +197,6 @@ describe("ConnectedDevicesPanel page completeness", () => {
   });
 
   it("renders a null total as Unknown", async () => {
-    // `totalCount` is declared `number`, but the response crosses a JSON parse
-    // boundary the type does not police, so a provider silence really can
-    // arrive as null on a version-skewed route.
     stubReads({
       sessions: () =>
         Promise.resolve({
@@ -268,9 +254,6 @@ describe("ConnectedDevicesPanel current-session marking", () => {
   });
 
   it("marks NO row current when the transport cannot identify one, and says why", async () => {
-    // The Desktop transport's token is a refresh-token-family id, not a Clerk
-    // session id. Without saying so the panel would imply none of these rows is
-    // the one you are using.
     stubReads({
       sessions: () =>
         Promise.resolve(
@@ -290,7 +273,6 @@ describe("ConnectedDevicesPanel current-session marking", () => {
 
     await screen.findByText(RE_NO_CURRENT_ROW);
     expect(screen.queryByText("This session")).not.toBeInTheDocument();
-    // ...and nothing is treated as unrevocable either.
     expect(
       screen.getByRole("button", { name: "Sign out" })
     ).toBeInTheDocument();
@@ -303,16 +285,6 @@ describe("ConnectedDevicesPanel request shape", () => {
   });
 
   it("puts BOTH page bounds on the wire, at the contract's maximum size", async () => {
-    // Asserted on the request the mock received, not merely that it was called.
-    // A page whose size the caller never stated cannot be reconciled against
-    // `totalCount` afterwards, and the query key is keyed by them.
-    //
-    // The MAXIMUM, not the default: the panel offers no paging control, so the
-    // one page it asks for is everything a user can reach, and at the default 20
-    // a 21st sign-in was unreachable and unrevocable.
-    //
-    // No clamp is asserted because there is none: the route is the one clamping
-    // authority and echoes the bounds it actually used.
     stubReads({});
 
     renderPanel();
@@ -325,9 +297,6 @@ describe("ConnectedDevicesPanel request shape", () => {
   });
 
   it("reads compute targets on the shared polling contract, not the client default", async () => {
-    // One query key, one freshness story. This panel renders an online/offline
-    // badge; on the client's 60s default with no poll it would only move when the window regained
-    // focus, so a liveness badge could sit stale beside a fresh one.
     stubReads({});
 
     const { queryClient } = renderPanel();

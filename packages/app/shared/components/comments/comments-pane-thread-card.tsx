@@ -1,7 +1,6 @@
 "use client";
 
 import { ThreadSource, ThreadStatus } from "@repo/api/src/types/comment";
-import type { CollectionCapabilities } from "@repo/api/src/types/comment-capabilities";
 import {
   type CommentDto,
   CommentSyncStatus,
@@ -9,16 +8,13 @@ import {
 } from "@repo/api/src/types/comment-thread-dto";
 import { SyncAbandonedNotice } from "@repo/app/shared/trace-comments/sync-abandoned-notice";
 import { Badge } from "@repo/design-system/components/ui/badge";
-import { Button } from "@repo/design-system/components/ui/button";
 import { Chip } from "@repo/design-system/components/ui/chip";
 import {
   CommentThreadCard,
-  CommentThreadHeader,
   CommentThreadMain,
   CommentThreadReplies,
   CommentThreadReplyRow,
 } from "@repo/design-system/components/ui/comment-thread";
-import { PersonAvatar } from "@repo/design-system/components/ui/person-avatar";
 import { cn } from "@repo/design-system/lib/utils";
 import {
   CheckCircle2Icon,
@@ -27,43 +23,42 @@ import {
   PencilIcon,
   Trash2Icon,
 } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type Ref, useState } from "react";
+import { mentionRangesField } from "../../lib/mentions";
+import { useComposerAttachments } from "./comments-pane-attachments";
 import {
-  type CommentsPaneRenderComposer,
-  CommentsPaneScopedComposer,
-} from "./comments-pane-composer";
-import type { CommentsPaneCallbacks } from "./comments-pane-contract";
+  ACTION_ONLY,
+  type CardContext,
+  CommentAvatar,
+  CommentContent,
+  scopedComposerContext,
+  useEditState,
+} from "./comments-pane-comment-parts";
+import { CommentsPaneScopedComposer } from "./comments-pane-composer";
+import { CopyCommentLinkAction } from "./comments-pane-copy-link-action";
+import {
+  COMMENT_ACTIONS_CLASS,
+  CommentAuthorInset,
+  CommentHeaderRow,
+} from "./comments-pane-header-row";
+import { IconAction } from "./comments-pane-icon-action";
 import {
   type CommentsPaneAnchorStateLabels,
-  type CommentsPaneDrafts,
   commentAffordances,
   deleteActionKey,
-  editDraftKey,
   reopenActionKey,
   replyDraftKey,
   resolveActionKey,
   retrySyncActionKey,
   threadAffordances,
 } from "./comments-pane-model";
+import { AddReactionAction } from "./comments-pane-reactions";
 import { CommentsPaneThreadAnchor } from "./comments-pane-thread-anchor";
 import { ExternalSyncIndicator } from "./external-sync-indicator";
-import type { SubmitWrite } from "./use-pending-submissions";
-
-const INITIALS_SPLIT = /[\s-]+/;
-
-/** What every part of a card reads; passed once rather than prop by prop. */
-type CardContext = {
-  callbacks: CommentsPaneCallbacks;
-  capabilities: CollectionCapabilities;
-  drafts: CommentsPaneDrafts;
-  formatTimestamp: (iso: string) => string;
-  isPending: (key: string) => boolean;
-  renderBody?: (body: string, comment: CommentDto) => ReactNode;
-  renderComposer?: CommentsPaneRenderComposer;
-  submit: SubmitWrite;
-};
 
 export type CommentsPaneThreadCardProps = CardContext & {
+  addressedReplyId?: string | null;
+  addressedReplyRef?: Ref<HTMLDivElement>;
   anchorActive: boolean;
   anchorStateLabels: CommentsPaneAnchorStateLabels;
   elementRef?: (element: HTMLElement | null) => void;
@@ -72,10 +67,9 @@ export type CommentsPaneThreadCardProps = CardContext & {
   thread: CommentThreadDto;
 };
 
-const ACTION_ONLY = { clearDraft: false } as const;
-
-/** One thread of the canonical pane; every control is capability AND permission gated. */
 export function CommentsPaneThreadCard({
+  addressedReplyId,
+  addressedReplyRef,
   anchorActive,
   anchorStateLabels,
   elementRef,
@@ -90,13 +84,13 @@ export function CommentsPaneThreadCard({
   const replyKey = replyDraftKey(thread.id);
   const [replyOpen, setReplyOpen] = useState(false);
   const canReply = affordances.reply && Boolean(callbacks.onReply);
-  // A kept draft reopens its composer, so closing the rail never hides typing.
   const showReply = canReply && (replyOpen || Boolean(drafts[replyKey]?.body));
+  const replyFiles = useComposerAttachments(ctx.capabilities.attach);
   const select = () => callbacks.onSelectThread?.(thread.id);
   const highlighted = selected || anchorActive;
   const cancelReply = () => {
-    // Cancel is the explicit discard; nothing else drops a draft.
     callbacks.onDraftChange(replyKey, null);
+    replyFiles.clear();
     setReplyOpen(false);
   };
 
@@ -104,7 +98,6 @@ export function CommentsPaneThreadCard({
     <div data-thread-id={thread.id} ref={elementRef}>
       <CommentThreadCard
         aria-current={selected ? "true" : undefined}
-        // `bg-card` would out-merge the selected `bg-accent`, so it is unselected-only.
         className={highlighted ? "border-primary/50" : "bg-card"}
         data-anchor-active={anchorActive ? "true" : undefined}
         data-anchor-state={thread.anchorState ?? undefined}
@@ -114,7 +107,8 @@ export function CommentsPaneThreadCard({
         onClick={(event) => {
           if (
             event.target instanceof Element &&
-            event.target.closest("[data-comment-control]")
+            (event.target.closest("[data-comment-control]") ||
+              !event.currentTarget.contains(event.target))
           ) {
             return;
           }
@@ -155,12 +149,18 @@ export function CommentsPaneThreadCard({
         {replies.length > 0 ? (
           <CommentThreadReplies>
             {replies.map((reply) => (
-              <ReplyComment
-                comment={reply}
-                ctx={ctx}
+              <div
+                aria-current={
+                  reply.id === addressedReplyId ? "true" : undefined
+                }
+                data-comment-id={reply.id}
                 key={reply.id}
-                threadId={thread.id}
-              />
+                ref={
+                  reply.id === addressedReplyId ? addressedReplyRef : undefined
+                }
+              >
+                <ReplyComment comment={reply} ctx={ctx} thread={thread} />
+              </div>
             ))}
           </CommentThreadReplies>
         ) : null}
@@ -169,13 +169,19 @@ export function CommentsPaneThreadCard({
             ariaLabel="Reply to comment"
             className="px-3 pb-3 sm:px-4"
             {...scopedComposerContext(ctx, replyKey)}
+            afterField={replyFiles.staged}
+            leadingActions={replyFiles.control}
             onCancel={cancelReply}
-            onSubmit={({ body, mentions }) =>
+            onSubmit={({ body, mentions, mentionRanges }) =>
               ctx.submit(replyKey, async () => {
+                const attachments = replyFiles.files;
                 await callbacks.onReply?.(thread.id, {
                   body,
                   ...(mentions ? { mentions } : {}),
+                  ...mentionRangesField(mentionRanges),
+                  ...(attachments.length > 0 ? { attachments } : {}),
                 });
+                replyFiles.clear(attachments);
                 setReplyOpen(false);
               })
             }
@@ -210,29 +216,31 @@ function RootComment({
   const resolved = thread.status === ThreadStatus.Resolved;
   return (
     <CommentThreadMain
-      actions={
-        <RootActions
-          affordances={affordances}
-          canDelete={own.delete && Boolean(ctx.callbacks.onDelete)}
-          canEdit={canEdit && !editing.open}
-          commentId={comment.id}
-          ctx={ctx}
-          onOpenReply={onOpenReply}
-          onStartEdit={editing.start}
-          resolved={resolved}
-          showReplyAction={showReplyAction}
-          threadId={thread.id}
-        />
-      }
-      avatar={<CommentAvatar comment={comment} />}
+      avatar={null}
       content={
         <>
-          <CommentThreadHeader
+          <CommentHeaderRow
+            actions={
+              <RootActions
+                affordances={affordances}
+                canDelete={own.delete && Boolean(ctx.callbacks.onDelete)}
+                canEdit={canEdit && !editing.open}
+                comment={comment}
+                ctx={ctx}
+                onOpenReply={onOpenReply}
+                onStartEdit={editing.start}
+                resolved={resolved}
+                showReplyAction={showReplyAction}
+                threadId={thread.id}
+              />
+            }
             author={
               <span className="font-medium text-sm">
                 {comment.author.name ?? "Unknown user"}
               </span>
             }
+            avatar={<CommentAvatar comment={comment} />}
+            inset={CommentAuthorInset.Root}
             metadata={
               <>
                 <span className="text-muted-foreground text-xs">
@@ -248,21 +256,26 @@ function RootComment({
               </>
             }
           />
-          {thread.source === ThreadSource.Github ? (
-            <ExternalSyncIndicator
-              relationship={{
-                href: affordances.linkOut ?? undefined,
-                label: "GitHub",
-                provider: "github",
-              }}
+          <div
+            className={cn("flex flex-col gap-2", CommentAuthorInset.Root.body)}
+          >
+            {thread.source === ThreadSource.Github ? (
+              <ExternalSyncIndicator
+                relationship={{
+                  href: affordances.linkOut ?? undefined,
+                  label: "GitHub",
+                  provider: "github",
+                }}
+              />
+            ) : null}
+            {ctx.renderCommentProvenance?.(comment, thread)}
+            <CommentContent
+              canEdit={canEdit}
+              comment={comment}
+              ctx={ctx}
+              editing={editing}
             />
-          ) : null}
-          <CommentBody
-            canEdit={canEdit}
-            comment={comment}
-            ctx={ctx}
-            editing={editing}
-          />
+          </div>
         </>
       }
     />
@@ -273,7 +286,7 @@ function RootActions({
   affordances,
   canDelete,
   canEdit,
-  commentId,
+  comment,
   ctx,
   onOpenReply,
   onStartEdit,
@@ -284,7 +297,7 @@ function RootActions({
   affordances: ReturnType<typeof threadAffordances>;
   canDelete: boolean;
   canEdit: boolean;
-  commentId: string;
+  comment: CommentDto;
   ctx: CardContext;
   onOpenReply: () => void;
   onStartEdit: () => void;
@@ -299,9 +312,11 @@ function RootActions({
   const toggleKey = resolved
     ? reopenActionKey(threadId)
     : resolveActionKey(threadId);
+  const commentId = comment.id;
   const deleteKey = deleteActionKey(commentId);
   return (
-    <div className="flex shrink-0 items-center gap-0.5" data-comment-control>
+    <div className={COMMENT_ACTIONS_CLASS} data-comment-control>
+      <AddReactionAction comment={comment} ctx={ctx} />
       {canToggle ? (
         <IconAction
           disabled={isPending(toggleKey)}
@@ -349,6 +364,9 @@ function RootActions({
           <CornerUpLeftIcon aria-hidden className="size-3.5" />
         </IconAction>
       ) : null}
+      {ctx.commentHref ? (
+        <CopyCommentLinkAction href={ctx.commentHref(threadId)} />
+      ) : null}
     </div>
   );
 }
@@ -356,8 +374,13 @@ function RootActions({
 function ReplyComment({
   comment,
   ctx,
-  threadId,
-}: Readonly<{ comment: CommentDto; ctx: CardContext; threadId: string }>) {
+  thread,
+}: Readonly<{
+  comment: CommentDto;
+  ctx: CardContext;
+  thread: CommentThreadDto;
+}>) {
+  const threadId = thread.id;
   const editing = useEditState(comment, ctx);
   const own = commentAffordances(ctx.capabilities, comment);
   const canEdit = own.edit && Boolean(ctx.callbacks.onEdit);
@@ -365,53 +388,63 @@ function ReplyComment({
   const deleteKey = deleteActionKey(comment.id);
   return (
     <CommentThreadReplyRow
-      actions={
+      avatar={null}
+      body={
         <div
-          className="flex shrink-0 items-center gap-0.5"
-          data-comment-control
+          className={cn("flex flex-col gap-1", CommentAuthorInset.Reply.body)}
         >
-          {canEdit && !editing.open ? (
-            <IconAction label="Edit comment" onClick={editing.start}>
-              <PencilIcon aria-hidden className="size-3.5" />
-            </IconAction>
-          ) : null}
-          {canDelete ? (
-            <IconAction
-              disabled={ctx.isPending(deleteKey)}
-              label="Delete reply"
-              onClick={() =>
-                ctx.submit(
-                  deleteKey,
-                  () =>
-                    ctx.callbacks.onDelete?.({
-                      commentId: comment.id,
-                      threadId,
-                    }),
-                  ACTION_ONLY
-                )
-              }
-            >
-              <Trash2Icon aria-hidden className="size-3.5" />
-            </IconAction>
-          ) : null}
+          {ctx.renderCommentProvenance?.(comment, thread)}
+          <CommentContent
+            canEdit={canEdit}
+            comment={comment}
+            ctx={ctx}
+            editing={editing}
+          />
         </div>
       }
-      avatar={<CommentAvatar comment={comment} compact />}
-      body={
-        <CommentBody
-          canEdit={canEdit}
-          comment={comment}
-          ctx={ctx}
-          editing={editing}
-        />
-      }
       header={
-        <CommentThreadHeader
+        <CommentHeaderRow
+          actions={
+            <div className={COMMENT_ACTIONS_CLASS} data-comment-control>
+              <AddReactionAction comment={comment} ctx={ctx} />
+              {canEdit && !editing.open ? (
+                <IconAction label="Edit comment" onClick={editing.start}>
+                  <PencilIcon aria-hidden className="size-3.5" />
+                </IconAction>
+              ) : null}
+              {canDelete ? (
+                <IconAction
+                  disabled={ctx.isPending(deleteKey)}
+                  label="Delete reply"
+                  onClick={() =>
+                    ctx.submit(
+                      deleteKey,
+                      () =>
+                        ctx.callbacks.onDelete?.({
+                          commentId: comment.id,
+                          threadId,
+                        }),
+                      ACTION_ONLY
+                    )
+                  }
+                >
+                  <Trash2Icon aria-hidden className="size-3.5" />
+                </IconAction>
+              ) : null}
+              {ctx.commentHref ? (
+                <CopyCommentLinkAction
+                  href={ctx.commentHref(threadId, comment.id)}
+                />
+              ) : null}
+            </div>
+          }
           author={
             <span className="font-medium text-xs">
               {comment.author.name ?? "Unknown user"}
             </span>
           }
+          avatar={<CommentAvatar comment={comment} compact />}
+          inset={CommentAuthorInset.Reply}
           metadata={
             <span className="text-muted-foreground text-xs">
               {ctx.formatTimestamp(comment.createdAt)}
@@ -423,10 +456,6 @@ function ReplyComment({
   );
 }
 
-/**
- * Pending is the desktop outbox (not yet accepted); a failed or abandoned
- * delivery reuses the shared dead-letter notice and its retry door.
- */
 function ThreadSyncState({
   affordances,
   comment,
@@ -468,134 +497,5 @@ function ThreadSyncState({
           : undefined
       }
     />
-  );
-}
-
-function CommentBody({
-  canEdit,
-  comment,
-  ctx,
-  editing,
-}: Readonly<{
-  canEdit: boolean;
-  comment: CommentDto;
-  ctx: CardContext;
-  editing: ReturnType<typeof useEditState>;
-}>) {
-  const key = editDraftKey(comment.id);
-  if (!(editing.open && canEdit)) {
-    return (
-      <div className="whitespace-pre-wrap break-words text-sm">
-        {ctx.renderBody?.(comment.body, comment) ?? comment.body}
-      </div>
-    );
-  }
-  return (
-    <CommentsPaneScopedComposer
-      ariaLabel="Edit comment"
-      {...scopedComposerContext(ctx, key)}
-      initialMentions={comment.mentions}
-      onCancel={() => {
-        ctx.callbacks.onDraftChange(key, null);
-        editing.stop();
-      }}
-      onSubmit={({ body, mentions }) =>
-        ctx.submit(key, async () => {
-          await ctx.callbacks.onEdit?.(comment.id, {
-            body,
-            expectedRevision: ctx.drafts[key]?.baseRevision ?? comment.revision,
-            ...(mentions ? { mentions } : {}),
-          });
-          editing.stop();
-        })
-      }
-      placeholder="Edit comment"
-      submitLabel="Save"
-      value={ctx.drafts[key]?.body ?? comment.body}
-    />
-  );
-}
-
-function scopedComposerContext(ctx: CardContext, draftKey: string) {
-  return {
-    draft: ctx.drafts[draftKey],
-    draftKey,
-    isPending: ctx.isPending(draftKey),
-    onDraftChange: ctx.callbacks.onDraftChange,
-    renderComposer: ctx.renderComposer,
-  };
-}
-
-function useEditState(comment: CommentDto, ctx: CardContext) {
-  const [open, setOpen] = useState(false);
-  const key = editDraftKey(comment.id);
-  const hasDraft = ctx.drafts[key] !== undefined;
-  return {
-    open: open || hasDraft,
-    // The draft is born with the revision being edited, and keeps it through
-    // refetches and rail remounts; see `CommentsPaneDraft.baseRevision`.
-    start: () => {
-      ctx.callbacks.onDraftChange(key, {
-        body: comment.body,
-        baseRevision: comment.revision,
-      });
-      setOpen(true);
-    },
-    stop: () => setOpen(false),
-  };
-}
-
-function CommentAvatar({
-  comment,
-  compact = false,
-}: Readonly<{ comment: CommentDto; compact?: boolean }>) {
-  const name = comment.author.name ?? "";
-  return (
-    <PersonAvatar
-      avatarUrl={comment.author.avatarUrl}
-      className={cn("shrink-0", compact ? "size-6" : "size-7")}
-      fallbackClassName="text-xs"
-      initials={initials(name)}
-      name={name}
-    />
-  );
-}
-
-function IconAction({
-  children,
-  disabled = false,
-  label,
-  onClick,
-}: Readonly<{
-  children: ReactNode;
-  disabled?: boolean;
-  label: string;
-  onClick: () => void;
-}>) {
-  return (
-    <Button
-      aria-label={label}
-      disabled={disabled}
-      onClick={(event) => {
-        event.stopPropagation();
-        onClick();
-      }}
-      size="icon-sm"
-      title={label}
-      type="button"
-      variant="ghost"
-    >
-      {children}
-    </Button>
-  );
-}
-
-function initials(name: string): string {
-  const parts = name.split(INITIALS_SPLIT).filter(Boolean);
-  return (
-    parts
-      .slice(0, 2)
-      .map((part) => part[0]?.toUpperCase() ?? "")
-      .join("") || "?"
   );
 }

@@ -44,6 +44,9 @@ const RootLayout = async ({ children, params }: RootLayoutProperties) => {
       lang={locale}
       suppressHydrationWarning
     >
+      <head>
+        <script nonce={nonce}>{GTM_BLOCKLIST_SCRIPT}</script>
+      </head>
       <GoogleTagManager gtmId="GTM-MV8VKHSF" nonce={nonce} />
       <body className="min-h-screen bg-background text-foreground">
         <AnalyticsProvider
@@ -71,16 +74,21 @@ const RootLayout = async ({ children, params }: RootLayoutProperties) => {
 
 export default RootLayout;
 
-/**
- * The host the analytics environment is classified on (ISS-12554). On Vercel
- * that is the project's production domain, the same source as `metadataBase`:
- * web-prod sets no NEXT_PUBLIC_APP_ENVIRONMENT and its NEXT_PUBLIC_WEB_URL is
- * not a production marketing host. Off Vercel a copied production domain must
- * not label local events `prod`, so NEXT_PUBLIC_WEB_URL decides there.
- */
 function analyticsSiteUrl(): string | undefined {
   const productionDomain = process.env.VERCEL_ENV
     ? siteUrl(process.env.VERCEL_PROJECT_PRODUCTION_URL)?.href
     : undefined;
   return productionDomain ?? process.env.NEXT_PUBLIC_WEB_URL;
 }
+
+const GTM_BLOCKLIST_SCRIPT = `window.dataLayer=window.dataLayer||[];window.dataLayer.push(${JSON.stringify(
+  {
+    "gtm.blocklist": [
+      "html",
+      "customScripts",
+      "nonGoogleScripts",
+      "nonGooglePixels",
+      "nonGoogleIframes",
+    ],
+  }
+)});`;

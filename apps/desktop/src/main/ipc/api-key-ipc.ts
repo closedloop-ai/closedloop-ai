@@ -13,32 +13,17 @@ type IpcMainLike = {
 };
 
 type ApiKeyIpcDeps = {
-  /** Reject IPC events whose sender is not the trusted renderer window. */
   isTrustedSender: (sender: unknown) => boolean;
   apiKeyStore: ApiKeyStore;
   costReconciliation: CostReconciliationService;
   cancelManagedOnboardingForUserChange: (reason: string) => void;
   warmTelemetryOrgIdentity: () => void;
-  restartCloudSocket: () => void;
-  /**
-   * Re-derive the existing-user sync-prompt resolution after the API key is set
-   * or cleared (PRD-532 §8 / M6). The resolution depends on `hasApiKey`, so a
-   * key mutation must recompute it — otherwise the prompt state goes stale.
-   */
+  restartCloudRegistration: () => void;
   onApiKeyChanged: () => void;
-  /**
-   * PRD-532 §5.5 (PR-K / M8): whether manual API-key entry is retired. In the
-   * unified auth flow the relay key is auto-provisioned as a DESKTOP_MANAGED,
-   * PoP-bound credential, so the paste path is disabled to avoid a redundant
-   * (and weaker, unbound `USER_CREATED`) credential surface. Returns `false`
-   * until a DESKTOP_MANAGED key is actually held, so a keyless install that has
-   * not yet provisioned keeps the paste path as a fallback.
-   */
   isManualApiKeyEntryDisabled: () => boolean;
   isCredentialMutationAllowed?: () => boolean;
 };
 
-/** Runtime-validate an IPC vendor argument to a known AdminKeyVendor. */
 function parseAdminKeyVendor(value: unknown): AdminKeyVendor {
   if (value === "anthropic" || value === "openai") {
     return value;
@@ -46,7 +31,6 @@ function parseAdminKeyVendor(value: unknown): AdminKeyVendor {
   throw new Error("Admin key vendor must be 'anthropic' or 'openai'");
 }
 
-/** Runtime-validate the {vendor, key} payload for desktop:set-admin-key. */
 function parseSetAdminKeyPayload(value: unknown): {
   vendor: AdminKeyVendor;
   key: string;
@@ -77,10 +61,6 @@ export function registerApiKeyIpcHandlers(
         "API key changes are unavailable during sign-out cleanup"
       );
     }
-    // PRD-532 §5.5 (PR-K / M8): under the unified-auth flag the relay key is
-    // auto-provisioned (DESKTOP_MANAGED, PoP-bound). Reject manual paste so it
-    // cannot overwrite the managed key with an unbound USER_CREATED one. Fails
-    // closed at the trusted main-process boundary — not just hidden in the UI.
     if (deps.isManualApiKeyEntryDisabled()) {
       throw new Error(
         "Manual API key entry is disabled; the desktop relay key is provisioned automatically."
@@ -90,7 +70,7 @@ export function registerApiKeyIpcHandlers(
     deps.cancelManagedOnboardingForUserChange("a manual API key was set");
     deps.apiKeyStore.setApiKey(trimmed);
     deps.warmTelemetryOrgIdentity();
-    deps.restartCloudSocket();
+    deps.restartCloudRegistration();
     deps.onApiKeyChanged();
     return deps.apiKeyStore.getStatus();
   });
@@ -100,16 +80,11 @@ export function registerApiKeyIpcHandlers(
     deps.cancelManagedOnboardingForUserChange("the API key was cleared");
     deps.apiKeyStore.clearApiKey();
     deps.warmTelemetryOrgIdentity();
-    deps.restartCloudSocket();
+    deps.restartCloudRegistration();
     deps.onApiKeyChanged();
     return deps.apiKeyStore.getStatus();
   });
 
-  // FEA-1435/1436: vendor Admin key intake + cost reconciliation. These handlers
-  // delegate to the main-only CostReconciliationService. Only existence-only
-  // statuses, persisted drift rows, and key-free run summaries cross IPC — the
-  // Admin key material itself never does. The vendor and query inputs are
-  // runtime-validated here before use (IPC payloads are untrusted).
   ipcMainLike.handle(ApiKeyIpcChannel.GetAdminKeyStatuses, () =>
     deps.costReconciliation.getAdminKeyStatuses()
   );

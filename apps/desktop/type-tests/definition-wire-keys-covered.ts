@@ -34,24 +34,16 @@ type DefinitionWireShape = Record<
 
 declare const anySchema: z.ZodTypeAny;
 
-// A leaf shape missing `content` is not total over `DiscoveredDefinition`. If
-// this stops erroring, the guard in `pack-scan-worker-protocol.ts` has stopped
-// being total and a new definition field can be dropped in transit.
 // @ts-expect-error - omits every DiscoveredDefinition field except `kind`
 export const incompleteDiscoveredDefinition: DiscoveredDefinitionShape = {
   kind: anySchema,
 };
 
-// A container shape missing `variants` would ship only the display row and
-// silently discard every retained distinct-content variant body.
 // @ts-expect-error - omits `variants`
 export const incompleteDefinitionWire: DefinitionWireShape = {
   primary: anySchema,
 };
 
-// `keyof` includes OPTIONAL members, so the guard also fires for a newly-added
-// optional field such as `projectPath` — the case most likely to be forgotten
-// because it is conditionally emitted.
 // @ts-expect-error - omits the optional `projectPath`
 export const missingOptionalField: DiscoveredDefinitionShape = {
   kind: anySchema,

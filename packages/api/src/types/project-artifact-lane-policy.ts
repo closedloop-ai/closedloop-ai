@@ -12,7 +12,6 @@ export const ProjectArtifactLanePolicyReason = {
 export type ProjectArtifactLanePolicyReason =
   (typeof ProjectArtifactLanePolicyReason)[keyof typeof ProjectArtifactLanePolicyReason];
 
-/** Human-authored ticket vocabulary; unknown future reasons use existing conflict copy. */
 export const PROJECT_ARTIFACT_LANE_POLICY_REASON_LABELS = {
   [ProjectArtifactLanePolicyReason.PolicyChanged]: MOVE_ARTIFACT_CONFLICT,
   [ProjectArtifactLanePolicyReason.UnsupportedTransition]:
@@ -55,7 +54,6 @@ export const projectArtifactLanePolicySchema = z
   })
   .strict();
 
-/** Unknown/newer optional policy payloads safely mean no policy for this build. */
 export function parseProjectArtifactLanePolicy(
   input: unknown
 ): ProjectArtifactLanePolicy | null {
@@ -63,7 +61,6 @@ export function parseProjectArtifactLanePolicy(
   return parsed.success ? parsed.data : null;
 }
 
-/** One transition/capacity result shared by UI, optimistic admission, API, and Undo. */
 export function evaluateProjectArtifactLanePolicy(input: {
   expectedPolicyRevision?: string;
   laneRootIds: Readonly<Record<string, readonly string[]>>;
@@ -123,7 +120,6 @@ export function evaluateProjectArtifactLanePolicy(input: {
   return { allowed: true };
 }
 
-/** Accessible fallback for unknown future refusal reasons. */
 export function projectArtifactLanePolicyReasonLabel(reason: unknown): string {
   return typeof reason === "string" &&
     reason in PROJECT_ARTIFACT_LANE_POLICY_REASON_LABELS

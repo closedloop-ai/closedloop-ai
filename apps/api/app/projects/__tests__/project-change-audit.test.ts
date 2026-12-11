@@ -1,16 +1,3 @@
-/**
- * Unit tests for the project audit receipt (ISS-9688).
- *
- * The defect: `PUT /projects/:id` emitted nothing, so a project status or
- * priority change left no entry in the audit ledger while the equivalent
- * document write had emitted one since FEA-3862.
- *
- * These cover the helper's decision — WHICH events a given before/after pair
- * produces. That a real PUT actually calls it is pinned separately, by the
- * route test, because a helper with no caller is the failure mode a unit test
- * cannot see.
- */
-
 import { AuditAction, AuditObjectType } from "@repo/api/src/types/audit";
 import { Priority } from "@repo/api/src/types/common";
 import { ProjectStatus } from "@repo/api/src/types/project";
@@ -101,10 +88,6 @@ describe("dispatchProjectChangeAuditEvents", () => {
   });
 
   it("records BOTH fields through ONE bulk enqueue when they move together", () => {
-    // Bounded fan-out: two moved fields must not become two concurrent pooled
-    // inserts. One `dispatchAuditEvents` call carrying both events is the
-    // contract (`apps/api/AGENTS.md`), so assert the call COUNT, not just that
-    // both actions appear somewhere.
     emit(
       fields({ status: ProjectStatus.NotStarted, priority: Priority.Low }),
       fields({ status: ProjectStatus.Completed, priority: Priority.High })
@@ -120,17 +103,12 @@ describe("dispatchProjectChangeAuditEvents", () => {
   });
 
   it("records NOTHING when a project is re-saved at the values it already held", () => {
-    // A no-op PUT must not put a phantom entry on the chain. The ledger is
-    // hashed and append-only, so a spurious row is not merely noise — it is a
-    // permanent assertion that something happened when nothing did.
     emit(fields(), fields());
 
     expect(dispatchAuditEvents).not.toHaveBeenCalled();
   });
 
   it("records setting an unset priority (null → HIGH) with the null `from` preserved", () => {
-    // ISS-9441: "no priority" is a real value on the ledger. Folding it to
-    // MEDIUM here would record a transition the project never made.
     emit(fields({ priority: null }), fields({ priority: Priority.High }));
 
     expect(dispatchAuditEvents).toHaveBeenCalledTimes(1);

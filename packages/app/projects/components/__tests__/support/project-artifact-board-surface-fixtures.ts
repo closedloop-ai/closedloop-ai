@@ -1,6 +1,3 @@
-/**
- * Board page fixtures shared by the Project Artifact Board surface suites.
- */
 import { ArtifactSubtype, ArtifactType } from "@repo/api/src/types/artifact";
 import { Priority } from "@repo/api/src/types/common";
 import { IssueStatus } from "@repo/api/src/types/document";

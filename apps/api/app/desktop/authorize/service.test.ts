@@ -20,10 +20,8 @@ vi.mock("@/app/desktop/onboarding-attempt/service", () => ({
 vi.mock("@repo/observability/log", () => ({ log: mocks.log }));
 
 import { PKCE_CODE_CHALLENGE_METHOD } from "@/lib/auth/pkce";
-// Real PKCE, redirect-URI allowlist, and token hashing are exercised end-to-end.
 import { desktopAuthorizeService } from "./service";
 
-// Canonical RFC 7636 Appendix B PKCE pair.
 const RFC_VERIFIER = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
 const RFC_CHALLENGE = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 const LOOPBACK_REDIRECT = "http://127.0.0.1:49152/cb";
@@ -117,7 +115,6 @@ describe("desktopAuthorizeService.mint", () => {
     if (!result.ok) {
       throw new Error("expected ok");
     }
-    // Raw code is returned to the caller; only its SHA-256 hash is persisted.
     expect(result.value.code).toEqual(expect.any(String));
     expect(created?.codeHash).toMatch(SHA256_HEX_RE);
     expect(created?.codeHash).not.toBe(result.value.code);
@@ -217,8 +214,6 @@ describe("desktopAuthorizeService.redeem", () => {
 
     await desktopAuthorizeService.redeem(redeemInput());
 
-    // The atomic claim re-checks TTL so a code cannot be flipped after expiry
-    // even if validation was delayed past the read-time check.
     expect(db.desktopAuthorizationCode.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
@@ -235,7 +230,6 @@ describe("desktopAuthorizeService.redeem", () => {
 
     await expect(
       desktopAuthorizeService.redeem(
-        // A different, well-formed verifier that does not hash to RFC_CHALLENGE.
         redeemInput({ codeVerifier: "a".repeat(43) })
       )
     ).resolves.toEqual({ ok: false, error: "invalid" });
@@ -317,7 +311,6 @@ describe("desktopAuthorizeService.redeem", () => {
     installDb({
       desktopAuthorizationCode: {
         findUnique: vi.fn().mockResolvedValue(storedCode()),
-        // The competing redeem already flipped redeemedAt → 0 rows claimed.
         updateMany: vi.fn().mockResolvedValue({ count: 0 }),
       },
       user: { findFirst: vi.fn().mockResolvedValue({ id: "user-1" }) },

@@ -3,26 +3,11 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { createVitest } from "vitest/node";
 
-// ISS-7168, the @repo/database half. `vitest.config.integration.ts` documents
-// the intent — "the unit config keeps the fast 5s default so unit hangs fail
-// fast" — but the unit CONFIG carried no `exclude`; the 20 real-Postgres suites
-// were held out by a `--exclude` flag on the `test:unit` script instead. CI ran
-// the script, so nothing was double-collected in practice, but any bare
-// `vitest run` in this package picked all 20 up at the 5s default. The
-// exclusion now lives in the config, and this asserts the resulting partition
-// against the real configs and Vitest's own resolver so it cannot drift back.
-//
-// The counterpart guard for apps/api is
-// `apps/api/__tests__/vitest-tier-partition.test.ts`; the two are separate
-// because each resolves its own package's configs in its own package root.
-
 const TEST_FILE_PATTERN = /\.test\.tsx?$/;
 const IGNORED_DIRECTORY_PATTERN = /^(?:node_modules|dist|generated|\.turbo)$/;
 
 const PACKAGE_ROOT = path.resolve(import.meta.dirname, "..");
 const RESOLVE_TIMEOUT_MS = 60_000;
-// Vitest's own per-test default. The integration tier exists precisely because
-// a real-Postgres suite cannot finish inside it under CI contention.
 const VITEST_DEFAULT_TIMEOUT_MS = 5000;
 
 type ResolvedTier = {
@@ -90,9 +75,6 @@ describe("@repo/database Vitest tier partition (ISS-7168)", () => {
 
       expect(integration.length).toBeGreaterThan(0);
 
-      // Membership is only half of it — the other half is the budget these
-      // suites need. Deleting `testTimeout` from the integration config would
-      // otherwise leave every assertion below green.
       expect(integrationTier.testTimeout).toBeGreaterThan(
         VITEST_DEFAULT_TIMEOUT_MS
       );
@@ -100,14 +82,9 @@ describe("@repo/database Vitest tier partition (ISS-7168)", () => {
         VITEST_DEFAULT_TIMEOUT_MS
       );
 
-      // No suite runs twice under two different timeouts. Deleting the unit
-      // config's `exclude` puts all 20 integration suites back into the unit
-      // tier at the 5s default; this is the assertion that catches it.
       const integrationSet = new Set(integration);
       expect(unit.filter((file) => integrationSet.has(file))).toEqual([]);
 
-      // And nothing falls through the gap between the two globs — a dropped
-      // file is invisible in a green run, so it gets its own assertion.
       const collected = new Set([...unit, ...integration]);
       const orphans = onDisk.filter((file) => !collected.has(file)).sort();
       expect(orphans).toEqual([]);

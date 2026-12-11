@@ -16,21 +16,6 @@ import { profileIdentityFromUser } from "./profile-identity";
 import { SignInMethodsSection } from "./sign-in-methods-section";
 import { useSignInMethodActions } from "./use-sign-in-method-actions";
 
-/**
- * @file profile-settings-panel-body.tsx
- * @description The Settings v2 Profile panel body (ISS-8364), built from the
- * approved prototype at
- * `packages/app/shell/v2/components/web-master-preview/components/settings-account-panels.tsx:36-142`.
- * The layout, headings and controls are the prototype's; every VALUE it showed
- * was fixture data and is a live Clerk read here.
- *
- * The shell only mounts this body when resolution says `ready`, so the states
- * this file owns are the ones BELOW that: Clerk still loading, and Clerk loaded
- * with no user. Neither may render as an empty profile — a blank row would say
- * "you have no email addresses" about a read that never completed.
- */
-
-/** The Clerk-owned page each control opens; `undefined` is the modal default. */
 const CLERK_SECURITY_PATH = "/security";
 
 function SettingsRow({

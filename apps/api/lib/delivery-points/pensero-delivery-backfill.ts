@@ -1,21 +1,3 @@
-/**
- * The Pensero delivery backfill (ISS-8399): plan → fetch → join → match →
- * attach, over a segmented, throttled date-range lookback.
- *
- * TWO PHASES, and the split is load-bearing rather than tidiness. A `creator`
- * row carries the large point values and NO pull-request number; it can only
- * get one from a sibling `pull_request_review` row sharing its interaction id —
- * and that sibling may land in a DIFFERENT window. So every segment is fetched
- * and folded into one interaction index first, and only then is anything
- * matched. Matching per segment as it arrives would leave a creator row
- * permanently unresolved purely because its reviewer reviewed on a Monday.
- *
- * WHAT THIS RUN CANNOT TELL YOU, and says so rather than implying otherwise:
- * the delivery endpoint returns no `hasMore`, no cursor and no total, so a
- * segment that came back short is indistinguishable from a quiet period. The
- * report carries that as `completeness`, and it is never `complete`.
- */
-
 import type { NumeratorProvider } from "@repo/api/src/types/numerator-provider";
 import { NumeratorProvider as NumeratorProviderValues } from "@repo/api/src/types/numerator-provider";
 import { DeliveryMatchOutcome } from "@repo/database";
@@ -52,70 +34,33 @@ import {
 import { toNormalizedDeliveryPoint } from "./pensero-delivery-adapter";
 import { readStoredInteractionIndex } from "./stored-interaction-index";
 
-/** One segment that could not be fetched, and why — never silently skipped. */
 export type FailedSegment = {
   readonly segment: BackfillSegment;
   readonly error: string;
 };
 
-/**
- * What one backfill run did and, as importantly, what it could not establish.
- *
- * The four match-outcome counts are reported SEPARATELY and never summed into a
- * single "unmatched" figure: "we have no such pull request", "we could not
- * arbitrate between two", and "the feed never gave us a number" are three
- * different problems with three different fixes.
- */
 export type DeliveryBackfillReport = {
   readonly organizationId: string;
   readonly providerId: NumeratorProvider;
   readonly segmentsPlanned: number;
   readonly segmentsFetched: number;
   readonly segmentsFailed: readonly FailedSegment[];
-  /** True when `maxSegments` cut the plan short of the requested lookback. */
   readonly planTruncated: boolean;
   readonly rowsExtracted: number;
   readonly rowsRejected: number;
-  /**
-   * Person envelopes the boundary schema refused. Counted apart from
-   * `rowsRejected` (which counts ROWS) because a malformed person hides a
-   * number of rows that is only sometimes readable.
-   */
   readonly peopleRejected: number;
-  /**
-   * Interactions whose pull request came from rows an EARLIER run stored rather
-   * than from this run's feed. A non-zero here is the carry-forward working: it
-   * is how a creator row keeps the number its reviewer supplied in a window this
-   * run never asked for.
-   */
   readonly interactionsSeededFromStore: number;
-  /** People present in the feed whose email matched no user in this org. */
   readonly peopleUnbridged: number;
   readonly resolutionCounts: Record<PullRequestResolution, number>;
   readonly outcomeCounts: Record<DeliveryMatchOutcome, number>;
   readonly rowsWritten: number;
   readonly artifactAssociationsWritten: number;
-  /**
-   * The WEAKEST completeness across every fetched segment. Never `complete` —
-   * see the module docstring. A `truncation_signalled` here means the provider
-   * grew pagination this client does not follow, and the run is known partial.
-   */
   readonly completeness: SegmentCompleteness;
 };
 
 export type DeliveryBackfillOptions = {
   readonly organizationId: string;
-  /**
-   * Provider-specific team narrowing for THIS organization, or absent for none
-   * (ISS-8761). Absent omits the provider's `team_identifiers` parameter and
-   * accepts its all-teams response — see `FetchDeliveryOptions`.
-   */
   readonly teamIdentifiers?: readonly string[];
-  /**
-   * The organization's resolved Pensero credential, supplied by the caller for
-   * the life of this run and never stored. Absent falls back to the
-   * deployment-wide env credential, which is the single-tenant path.
-   */
   readonly credential?: PenseroRequestCredential;
   readonly endDate: Date;
   readonly lookbackDays: number;
@@ -123,20 +68,12 @@ export type DeliveryBackfillOptions = {
   readonly maxSegments?: number;
   readonly throttleMs?: number;
   readonly signal?: AbortSignal;
-  /** Injected in tests so no timer, provider or clock is exercised for real. */
   readonly fetchSegment?: (
     segment: BackfillSegment
   ) => Promise<FetchedDeliverySegment>;
   readonly sleep?: (ms: number) => Promise<void>;
 };
 
-/**
- * Run one Pensero delivery backfill for an organization.
- *
- * A failed segment does NOT abort the run: the remaining segments still carry
- * value, and the failure is reported so the caller can see exactly which window
- * is missing rather than inferring a quiet period from a hole.
- */
 export async function runPenseroDeliveryBackfill(
   options: DeliveryBackfillOptions
 ): Promise<DeliveryBackfillReport> {
@@ -197,11 +134,6 @@ export async function runPenseroDeliveryBackfill(
     }
   }
 
-  // Rows this run fetched are not the only evidence about an interaction: a
-  // previous run may already have resolved one, and that answer is stored on
-  // the row it resolved. Without seeding, a creator row whose reviewer landed
-  // in a window this run did not fetch is re-derived as unresolved and — since
-  // the upsert restates every column — OVERWRITES its own stored match.
   const storedIndex = await readStoredInteractionIndex(
     options.organizationId,
     providerId,
@@ -221,9 +153,6 @@ export async function runPenseroDeliveryBackfill(
       continue;
     }
     writes.push({
-      // The Pensero vocabulary stops here: everything downstream sees the
-      // neutral record, which is what makes a second provider an additional
-      // adapter rather than an edit to the persistence code.
       point: toNormalizedDeliveryPoint(entry),
       target,
       userId: userIdByEmail.get(entry.row.person.email) ?? null,
@@ -272,11 +201,6 @@ function countUnbridged(userIdByEmail: ReadonlyMap<string, string | null>) {
   return unbridged;
 }
 
-/**
- * Tally resolutions over EVERY member of the closed set, initialized to zero.
- * A member absent from the tally would be indistinguishable from a member that
- * genuinely occurred zero times, and only one of those is a real measurement.
- */
 function countResolutions(
   resolved: readonly { resolution: PullRequestResolution }[]
 ): Record<PullRequestResolution, number> {
@@ -293,7 +217,6 @@ function countResolutions(
   return counts;
 }
 
-/** Tally match outcomes over every member of the closed set. See above. */
 function countOutcomes(
   writes: readonly DeliveryPointWrite[]
 ): Record<DeliveryMatchOutcome, number> {
@@ -310,10 +233,6 @@ function countOutcomes(
   return counts;
 }
 
-/**
- * The pull-request interaction ids this run's rows name — the exact key set the
- * stored-index seed has to cover, so the read is bounded by the batch.
- */
 function pullRequestInteractionIds(
   rows: readonly PenseroDeliveryRow[]
 ): string[] {

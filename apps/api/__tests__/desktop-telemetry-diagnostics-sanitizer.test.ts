@@ -1,10 +1,6 @@
 import { sanitizeDesktopTelemetryDiagnostics } from "@repo/observability/telemetry/emitter";
 import { describe, expect, it } from "vitest";
 
-// ---------------------------------------------------------------------------
-// (i) sanitizeDesktopTelemetryDiagnostics — stderrTail ANSI + credential filter
-// ---------------------------------------------------------------------------
-
 describe("sanitizeDesktopTelemetryDiagnostics — stderrTail sanitization", () => {
   it("strips ANSI codes and credential lines from stderrTail", () => {
     const diagnostics = {
@@ -43,10 +39,6 @@ describe("sanitizeDesktopTelemetryDiagnostics — stderrTail sanitization", () =
   });
 });
 
-// ---------------------------------------------------------------------------
-// (j) sanitizeDesktopTelemetryDiagnostics — spawnMeta.envSnapshot allowlist
-// ---------------------------------------------------------------------------
-
 describe("sanitizeDesktopTelemetryDiagnostics — envSnapshot filtering", () => {
   it("filters spawnMeta.envSnapshot to safe keys only", () => {
     const diagnostics = {
@@ -73,11 +65,9 @@ describe("sanitizeDesktopTelemetryDiagnostics — envSnapshot filtering", () => 
     expect(result).toBeDefined();
     const env = result?.spawnMeta?.envSnapshot;
     expect(env).toBeDefined();
-    // Safe keys survive
     expect(env?.NODE_ENV).toBe("production");
     expect(env?.CLAUDE_CODE_USE_BEDROCK).toBe("1");
     expect(env?.CLAUDE_CODE_USE_VERTEX).toBe("0");
-    // Unsafe keys are stripped
     expect(env).not.toHaveProperty("AWS_SECRET_ACCESS_KEY");
     expect(env).not.toHaveProperty("DATABASE_URL");
     expect(env).not.toHaveProperty("HOME");
@@ -101,7 +91,6 @@ describe("sanitizeDesktopTelemetryDiagnostics — envSnapshot filtering", () => 
 
     sanitizeDesktopTelemetryDiagnostics(original);
 
-    // Original still has the unsafe key
     expect(original.spawnMeta.envSnapshot.SECRET_KEY).toBe(
       "should-be-stripped"
     );

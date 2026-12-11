@@ -25,6 +25,8 @@ vi.mock("@repo/observability/log", () => ({
   log: { error: mocks.logError, info: vi.fn() },
 }));
 
+import { buildAcceptInvitationUrl } from "@repo/api/src/types/accept-invitation";
+import { env } from "@/env";
 import { invitationsService } from "./service";
 
 const CLERK_ORG_ID = "clerk-org-1";
@@ -118,9 +120,6 @@ describe("invitationsService.inviteMembers", () => {
     expect(mocks.logError).toHaveBeenCalled();
   });
 
-  // ISS-8866: "which tenant's invites are failing" is the question this line
-  // exists for. `clerkOrgId` alone cannot answer it without a reverse-lookup
-  // join, so the APP org id has to be on the meta beside it.
   it("attributes a Clerk invitation failure to the app organization, not only the Clerk org", async () => {
     mocks.createOrganizationInvitation.mockRejectedValue({
       errors: [{ code: "internal_error", message: "Clerk is down" }],
@@ -141,18 +140,11 @@ describe("invitationsService.inviteMembers", () => {
         clerkOrgId: CLERK_ORG_ID,
       })
     );
-    // ORG_ID and CLERK_ORG_ID are deliberately different values, so an
-    // `organizationId` sourced from `params.clerkOrgId` fails here rather than
-    // reading as correct.
     expect(meta.organizationId).not.toBe(CLERK_ORG_ID);
   });
 
   it("logs nothing when every invitation mints", async () => {
     mocks.createOrganizationInvitation.mockResolvedValue({ id: "inv_1" });
-    // `log.error` has a SECOND call site in this module — `recordInvitesSent`'s
-    // catch — and `vi.clearAllMocks()` clears calls, not implementations, so a
-    // sibling case's `mockRejectedValue` would otherwise reach this negative
-    // assertion under any reordering or `--sequence.shuffle`.
     mocks.recordInvitesSent.mockResolvedValue(undefined);
 
     await invitationsService.inviteMembers({
@@ -166,9 +158,6 @@ describe("invitationsService.inviteMembers", () => {
     expect(mocks.logError).not.toHaveBeenCalled();
   });
 
-  // ISS-7089: the onboarding checklist's invite row completes off this marker,
-  // because an invitation the invitee has not accepted yet produces no member
-  // row for the row's other signal to count.
   it("records the send against the caller's own org once an invitation mints", async () => {
     mocks.createOrganizationInvitation.mockResolvedValue({ id: "inv_1" });
 
@@ -214,21 +203,10 @@ describe("invitationsService.inviteMembers", () => {
       emailAddresses: ["invitee@example.com"],
     });
 
-    // The invitation is already out; failing the request would tell the admin
-    // nothing was sent.
     expect(result.invited).toBe(1);
     expect(mocks.logError).toHaveBeenCalled();
   });
 
-  /*
-   * ISS-11670. The guided invite step's `teamInvited` reads the PER-USER
-   * invites-sent marker, and this send is its only producer — so these four
-   * cases are what decide whether a reader is asked again. The one that bites is
-   * `already_member`: the route answers 200 with `invited: 0` and zero failures,
-   * the step renders a confirmation for it and offers Continue, and stamping on
-   * that Continue is what re-raised the false "Invitations sent" state the
-   * ticket exists to remove.
-   */
   it("records the send against the inviting USER once an invitation mints", async () => {
     mocks.createOrganizationInvitation.mockResolvedValue({ id: "inv_1" });
 
@@ -244,9 +222,6 @@ describe("invitationsService.inviteMembers", () => {
       ORG_ID,
       INVITER_USER_ID
     );
-    // INVITER and INVITER_USER_ID are deliberately different values, so a
-    // marker keyed off the CLERK principal fails here rather than reading as
-    // correct.
     expect(mocks.recordUserInvitesSent).not.toHaveBeenCalledWith(
       ORG_ID,
       INVITER
@@ -302,5 +277,30 @@ describe("invitationsService.inviteMembers", () => {
 
     expect(result.invited).toBe(1);
     expect(mocks.logError).toHaveBeenCalled();
+  });
+});
+
+describe("invitationsService.inviteMembers redirect", () => {
+  // ISS-15033: without it the link cannot reach the route that ends a cached
+  // session and opens the invited organization.
+  it("sends every invitation to the accept route, naming the invited organization", async () => {
+    mocks.createOrganizationInvitation.mockResolvedValue({ id: "inv-1" });
+
+    await invitationsService.inviteMembers({
+      organizationId: ORG_ID,
+      clerkOrgId: CLERK_ORG_ID,
+      inviterClerkUserId: INVITER,
+      inviterUserId: INVITER_USER_ID,
+      emailAddresses: ["a@example.com"],
+    });
+
+    expect(mocks.createOrganizationInvitation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        redirectUrl: buildAcceptInvitationUrl(
+          env.NEXT_PUBLIC_APP_URL,
+          CLERK_ORG_ID
+        ),
+      })
+    );
   });
 });

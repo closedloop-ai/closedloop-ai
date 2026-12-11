@@ -1,12 +1,3 @@
-/**
- * @file artifact-ref-mcp-shell.test.ts
- * @description ISS-8268 — shell-through-MCP command recognition. Sessions whose
- * `git push` / `gh pr create` runs through an MCP shell tool must emit the same
- * command-grade refs as the builtin Bash path; a non-shell MCP tool whose input
- * merely mentions a command in prose must not. Own file (not appended to
- * artifact-ref-extractor.test.ts) because that suite is a shrink-only
- * grandfathered file.
- */
 import assert from "node:assert/strict";
 import { ArtifactRefMethod } from "@repo/api/src/types/session-artifact-link";
 import { describe, test } from "vitest";
@@ -122,8 +113,6 @@ describe("ISS-8268: shell-through-MCP command recognition", () => {
   });
 
   test("a separator-bundled argv element cannot inject a phantom push ref", () => {
-    // PR #6160 review: argv is execve-style, so `--glob=foo;git` is ONE literal
-    // argument — the join must not read its tail as a `git push` command.
     const session = makeSession({
       toolUses: [
         {

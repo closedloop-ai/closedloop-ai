@@ -11,8 +11,6 @@ import {
 } from "../src/main/collectors/engine/historical-parse-source.js";
 import { Harness } from "../src/main/collectors/types.js";
 
-// Distinct, regex-valid Codex rollout ids (sessionIdFromRolloutPath extracts the
-// uuid from the filename).
 const ROLLOUT_IDS = [
   "a1a1a1a1-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
   "b2b2b2b2-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
@@ -131,14 +129,11 @@ describe("historical parse source worker-collector reuse", () => {
     try {
       for (const source of sources) {
         const parsed = await parseHistoricalSource(Harness.Codex, source);
-        // Every fixture rollout is a root session, so it parses to exactly one.
         assert.equal(
           parsed.sessions.length,
           1,
           `parsed ${path.basename(source)}`
         );
-        // ISS-5266: a Codex parse carries no side-report — the field is OMITTED,
-        // not sent as an empty object, so old readers see an absent key.
         assert.equal(parsed.withheldOpencodeSubagents, undefined);
       }
       assert.equal(

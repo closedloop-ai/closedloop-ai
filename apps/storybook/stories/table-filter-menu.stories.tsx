@@ -3,10 +3,6 @@ import type { Meta, StoryObj } from "@storybook/react";
 import { BotIcon, CalendarIcon, CircleDotIcon } from "lucide-react";
 import { useState } from "react";
 
-/**
- * A `Filter` button opening a dropdown of single-select radio submenus. Callers
- * build the `groups` from their own filter state; the menu is data-agnostic.
- */
 const meta = {
   title: "Composites v1.0/Data Display/Tables/Table Filter Menu",
   tags: ["deprecated"],
@@ -20,10 +16,6 @@ export default meta;
 
 type Story = StoryObj<typeof meta>;
 
-/**
- * Satisfies the story's `args` type. The story renders through its own
- * stateful harness, so nothing reads this at runtime.
- */
 const DUMMY_FILTER_MENU_ARGS = { groups: [] };
 
 export const Default: Story = {

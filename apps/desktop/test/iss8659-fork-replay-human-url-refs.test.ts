@@ -1,17 +1,3 @@
-/**
- * @file iss8659-fork-replay-human-url-refs.test.ts
- * @description ISS-8659 — a `/fork` child must not claim the PR links its
- * parent's human pasted.
- *
- * `addHumanUrlRefs` scrapes GitHub PR URLs out of `role === "human"` message
- * text. That is the SECOND producer of the fact ISS-8659 already gated on the
- * pr-link record: one gated and one not is how a fork kept claiming every PR its
- * parent had ever linked, through the surface nobody was looking at.
- *
- * Drives the production entry point rather than the private helper, so deleting
- * the gate — or the call — fails this.
- */
-
 import assert from "node:assert/strict";
 import { ArtifactRefMethod } from "@repo/api/src/types/session-artifact-link";
 import { test } from "vitest";

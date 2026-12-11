@@ -51,20 +51,15 @@ const GENERATED_BRANCH_TASKS = [
   "observability-cleanup",
 ] as const;
 
-/** Deterministic producer-named evidence for the handed-off Branches prototype. */
-export const branchMetricEvidence = buildMetricEvidence(branchRows);
-
 const reviewRows = [...branchRows, ...buildGeneratedBranchFixture(38).rows].map(
   (row) => withRelativeActivityLabel(row, BRANCH_METRIC_FIXTURE_NOW)
 );
 
-/** Multi-page runtime cohort used for visual review without replacing the authored rows. */
 export const branchPrototypeReviewFixture = {
   rows: reviewRows,
   evidence: buildMetricEvidence(reviewRows),
 };
 
-/** Builds uncapped 100/101 fixtures through the same row and evidence factories. */
 function buildGeneratedBranchFixture(count: number): {
   rows: BranchRow[];
   evidence: BranchMetricEvidence;

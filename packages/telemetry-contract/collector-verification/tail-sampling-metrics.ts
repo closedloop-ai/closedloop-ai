@@ -4,14 +4,6 @@ import {
   Scenario as ScenarioValue,
 } from "./synthetic-otlp";
 
-/**
- * Parsing + leg evaluation for the tail-sampling mechanical verification
- * (FEA-2182). The runner owns the process lifecycle; everything here is a pure
- * function of strings — or, for `settleExportedScenarioCounts`, of an injected
- * reader and wait — so the decision logic is fully unit-tested without Docker.
- */
-
-/** Per-policy decision counts from the collector's own tail-sampling metric. */
 export type PolicyDecision = {
   readonly sampledTrue: number;
   readonly sampledFalse: number;
@@ -19,16 +11,9 @@ export type PolicyDecision = {
 
 export type DecisionMetrics = ReadonlyMap<string, PolicyDecision>;
 
-// otelcol emits `otelcol_processor_tail_sampling_count_traces_sampled` with
-// `policy` and `sampled` labels. Prometheus may render a counter with or without
-// a `_total` suffix depending on the collector version, and the text format
-// allows an optional trailing integer-ms timestamp after the value — tolerate
-// all three so a format variation never silently drops a decision count.
 const METRIC_LINE =
   /^otelcol_processor_tail_sampling_count_traces_sampled(?:_total)?\{([^}]*)\}\s+([0-9.eE+-]+)(?:\s+\d+)?\s*$/;
-// A single `key="value"` label pair (value may contain escaped quotes).
 const LABEL_PAIR = /(\w+)="((?:[^"\\]|\\.)*)"/g;
-// Unescape a backslash-escaped character in a label value.
 const LABEL_ESCAPE = /\\(.)/g;
 
 function parseLabels(labelBlock: string): Record<string, string> {
@@ -43,10 +28,6 @@ function parseLabels(labelBlock: string): Record<string, string> {
   return labels;
 }
 
-/**
- * Parse Prometheus text exposition into per-policy decision counts. Lines that
- * are not the tail-sampling decision counter are ignored.
- */
 export function parseDecisionMetrics(prometheusText: string): DecisionMetrics {
   const byPolicy = new Map<
     string,
@@ -85,23 +66,12 @@ export function parseDecisionMetrics(prometheusText: string): DecisionMetrics {
   return byPolicy;
 }
 
-/**
- * Count retained spans per scenario from the otelcol `file` exporter output
- * (newline-delimited OTLP/JSON `ExportTraceServiceRequest` objects). Malformed
- * lines are skipped defensively.
- */
 export function parseExportedScenarioCounts(
   fileContent: string
 ): ReadonlyMap<Scenario, number> {
   return parseExport(fileContent).counts;
 }
 
-/**
- * The same parse, plus the count of lines that were not valid JSON. A line the
- * exporter is midway through writing is unparseable and NORMAL — the settle
- * absorbs it by re-reading — so the count is only meaningful once the counts
- * have settled, where it separates a corrupt record from a missing one.
- */
 function parseExport(fileContent: string): ParsedExport {
   const traceSpansByScenario = new Map<Scenario, Map<string, Set<string>>>();
   let malformedLines = 0;
@@ -161,14 +131,6 @@ function countCompleteRetainedTraces(
   return count;
 }
 
-/**
- * A Slow trace is the two-span desktop shape — an `ipc.list` child exported at
- * T0 and the `cl-desktop` root exported when it closes — so counting distinct
- * trace ids would score a trace whose root missed the vote as retained. That is
- * precisely the delivery-order failure `slowTraceLatencyThresholdMs <
- * decisionWaitSeconds` exists to prevent, so the slow leg counts only traces
- * that arrived WHOLE. Every other scenario is one span per trace.
- */
 function isCompleteRetainedTrace(
   scenario: Scenario,
   spanNames: ReadonlySet<string>
@@ -217,8 +179,6 @@ function asArray(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
 }
 
-// --- Leg evaluation ---------------------------------------------------------
-
 export type LegResult = {
   readonly scenario: Scenario;
   readonly policyName: string;
@@ -238,19 +198,9 @@ export type EvaluateInput = {
   readonly manifest: readonly ScenarioManifestEntry[];
   readonly metrics: DecisionMetrics;
   readonly fileRetention: ReadonlyMap<Scenario, number>;
-  /**
-   * Total traces sent across all scenarios — the baseline probabilistic policy
-   * evaluates every trace, so its decision count is measured against this.
-   */
   readonly totalSent: number;
 };
 
-/**
- * The baseline leg must prove the probabilistic policy retains a strict subset:
- * not a no-op (≈100%) and not zero. With a large baseline cohort the realized
- * rate sits near the configured percentage; we assert a wide, non-flaky band and
- * surface the exact rate rather than asserting tight equality.
- */
 const BASELINE_MAX_RETAINED_FRACTION = 0.5;
 
 export function evaluateLegs(input: EvaluateInput): VerificationEvaluation {
@@ -286,7 +236,6 @@ function evaluateLeg(
       );
 }
 
-/** A keep-policy leg: every sent trace must be retained (file) and voted (metric). */
 function evaluateAlwaysLeg(base: LegBase): LegResult {
   const fileOk = base.retainedInFile === base.sent;
   const metricOk = base.decisionSampledTrue === base.sent;
@@ -297,10 +246,6 @@ function evaluateAlwaysLeg(base: LegBase): LegResult {
   return { ...base, pass, detail };
 }
 
-/**
- * The baseline (probabilistic) leg: the policy must retain a strict subset —
- * neither none nor all — in both the file output and the decision metric.
- */
 function evaluateBaselineLeg(
   base: LegBase,
   samplingPercentage: number,
@@ -321,16 +266,10 @@ function evaluateBaselineLeg(
   return { ...base, pass, detail };
 }
 
-// --- Export-file settle -----------------------------------------------------
-
 export type ExportFileSettle = {
-  /** Re-read the whole export file. */
   readonly readExportFile: () => string;
-  /** Wait between reads; injected so callers, and tests, own the clock. */
   readonly wait: () => Promise<void>;
-  /** Consecutive unchanged reads required before the counts are accepted. */
   readonly stableReads: number;
-  /** Hard bound on reads, so an exporter that never goes quiet cannot hang. */
   readonly maxReads: number;
 };
 
@@ -349,28 +288,6 @@ function sameCounts(
   return true;
 }
 
-/**
- * Read the export file until its whole-trace counts stop growing.
- *
- * The tail-sampling decision metric increments before the file exporter's
- * buffered write reaches disk, so a read taken the instant the vote lands can
- * clip a span that is still in the exporter's buffer and score a whole trace as
- * partial (ISS-9913). Waiting for the counts to hold still removes that
- * ambiguity WITHOUT hiding a genuine partial export, because the two settle
- * differently: a clipped read converges upward as the buffer drains, while a
- * trace whose root never reached the collector never appears at all, so its
- * count settles short and `isCompleteRetainedTrace` still fails the leg.
- *
- * Exhausting `maxReads` while the counts are still moving throws rather than
- * returning the last snapshot. That snapshot is a read the exporter has already
- * contradicted, so scoring it would reintroduce the exact ambiguity this
- * function exists to remove — a still-draining buffer would print the same
- * `file N/M MISMATCH` a genuine delivery-order failure prints, and the record's
- * claim that a short count means the trace never arrived would stop being true.
- * The run is inconclusive at that point, not failing. A settled read that still
- * contains an unparseable line is refused the same way, and for the same
- * reason: a skipped corrupt record scores its trace as missing.
- */
 export async function settleExportedScenarioCounts(
   settle: ExportFileSettle
 ): Promise<ReadonlyMap<Scenario, number>> {
@@ -391,13 +308,6 @@ export async function settleExportedScenarioCounts(
   );
 }
 
-/**
- * A line that is still unparseable once the counts have settled is a corrupt
- * export record, not a partial write. Skipping it would score its trace as
- * missing, which reads identically to a trace that never reached the collector
- * — the same conflation the settle exists to remove, and it would falsify the
- * generated record's claim about what a short count means.
- */
 function assertParsedCleanly(parsed: ParsedExport): void {
   if (parsed.malformedLines > 0) {
     throw new InconclusiveVerificationError(
@@ -406,12 +316,6 @@ function assertParsedCleanly(parsed: ParsedExport): void {
   }
 }
 
-/**
- * Raised when the export file could not serve as ground truth — its counts were
- * still moving at the read cap, or the settled read did not parse cleanly.
- * Distinct from a failing leg: nothing was measured, so no policy verdict is
- * claimed and no verification record is generated.
- */
 export class InconclusiveVerificationError extends Error {
   constructor(message: string) {
     super(message);

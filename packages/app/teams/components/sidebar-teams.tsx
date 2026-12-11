@@ -2,10 +2,10 @@
 
 import type { ProjectWithDetails } from "@repo/api/src/types/project";
 import type { TeamWithCounts } from "@repo/api/src/types/teams";
-// Project favorites stay nested under their owning team on both hosts.
 import { useFavoriteProjects } from "@repo/app/projects/hooks/use-projects";
 import { DeleteConfirmationDialog } from "@repo/app/shared/components/delete-confirmation-dialog";
 import { useIsMounted } from "@repo/app/shared/hooks/use-is-mounted";
+import { sidebarSelectionPath } from "@repo/app/shared/lib/nav-project-origin";
 import { useDeleteTeam, useTeams } from "@repo/app/teams/hooks/use-teams";
 import {
   DropdownMenu,
@@ -26,6 +26,7 @@ import { SidebarCollapsibleSection } from "@repo/design-system/components/ui/sid
 import { Link } from "@repo/navigation/link";
 import { useNavigation } from "@repo/navigation/use-navigation";
 import { usePath } from "@repo/navigation/use-path";
+import { useSearchParamsValue } from "@repo/navigation/use-search-params-value";
 import {
   ArchiveIcon,
   EllipsisIcon,
@@ -73,9 +74,6 @@ function TeamRow({ team, projectsHref, pathname, favorites }: TeamRowProps) {
   const hasFavorites = favorites.length > 0;
 
   async function handleConfirmDelete(): Promise<boolean> {
-    // Return false (rather than rejecting) on failure so the dialog stays open
-    // and DeleteConfirmationDialog.handleDelete doesn't see an unhandled
-    // rejection; the global mutation onError still surfaces the error toast.
     try {
       const result = await deleteTeam.mutateAsync(team.id);
       return result.deleted ?? false;
@@ -176,7 +174,6 @@ function TeamRow({ team, projectsHref, pathname, favorites }: TeamRowProps) {
 export type SidebarTeamsProps = {
   className?: string;
   buildProjectsHref: (teamId: string) => string | null;
-  /** Local database organization identity, when the host holds it. */
   organizationId?: TeamWithCounts["organizationId"];
 };
 
@@ -188,7 +185,11 @@ export function SidebarTeams({
   const { data: teams = [], isError: teamsError } = useTeams();
   const { data: favorites = [] } = useFavoriteProjects();
   const mounted = useIsMounted();
-  const pathname = usePath();
+  const pathname = sidebarSelectionPath(
+    usePath(),
+    useSearchParamsValue(),
+    buildProjectsHref
+  );
   const navigation = useNavigation();
   const visibleTeams = organizationId
     ? teams.filter((team) => team.organizationId === organizationId)
@@ -236,7 +237,6 @@ export function SidebarTeams({
           </SidebarMenuItem>
         )}
         {visibleTeams.map((team) => {
-          // The host withholds links until its active organization resolves.
           const projectsHref = buildProjectsHref(team.id);
           return projectsHref ? (
             <TeamRow

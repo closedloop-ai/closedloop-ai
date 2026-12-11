@@ -30,8 +30,6 @@ export type CloudCostEvidenceEvent = {
 
 export type CloudLifetimeSession = {
   artifactId: string;
-  // ISS-7176: nullable — null is the session's cost being UNKNOWN (never
-  // priced), which contributes no lifetime cost evidence. See `validCost`.
   estimatedCost: { toString(): string } | number | null;
   inputTokens: bigint | number;
   outputTokens: bigint | number;
@@ -41,7 +39,6 @@ export type CloudLifetimeSession = {
 
 export type CloudEventTokenTotals = Map<string, bigint | undefined>;
 
-/** Convert one persisted cloud event to provider-neutral Branch evidence. */
 export function toBranchCostContribution(
   event: CloudCostEvidenceEvent
 ): BranchCostEvidenceContribution {
@@ -59,7 +56,6 @@ export function toBranchCostContribution(
   };
 }
 
-/** Mark event evidence when it cannot reconcile exactly with lifetime rows. */
 export function applyCloudLifetimeCoverage(
   sessions: readonly CloudLifetimeSession[],
   events: readonly CloudCostEvidenceEvent[],
@@ -96,7 +92,6 @@ export function applyCloudLifetimeCoverage(
   }
 }
 
-/** Increment exact per-session token totals while event pages are streamed. */
 export function accumulateCloudEventTokenTotals(
   events: readonly CloudCostEvidenceEvent[],
   totals: CloudEventTokenTotals = new Map()
@@ -113,7 +108,6 @@ export function accumulateCloudEventTokenTotals(
   return totals;
 }
 
-/** Store one database-aggregated exact token total for a session. */
 export function setCloudEventTokenTotal(
   totals: CloudEventTokenTotals,
   agentSessionId: string,
@@ -147,25 +141,6 @@ function applySessionCoverage(
   const costsMatch =
     eventCost?.observed === true &&
     branchCostSubtotalsReconcile(eventCost.subtotalUsd, lifetimeCost ?? null);
-  // ISS-7813: `validCost` answers `undefined` for BOTH a never-priced session
-  // (null) and a corrupt one (non-finite, negative). Only the second is
-  // malformed. Reporting the first as `Malformed` would be the same
-  // unknown-vs-broken conflation this ticket removes, and it does not stay
-  // local: `Malformed` is index 1 of `branchReasonPrecedence`, so one unpriced
-  // session relabelled its whole BRANCH's cost evidence as corrupt data.
-  //
-  // What surfaces at branch level is `CoverageIncomplete`, not the
-  // `PricingIncomplete` written here — the same contribution always carries
-  // `coverageIncomplete: true`, and `normalizeContribution` adds that reason,
-  // which outranks `PricingIncomplete` (index 2 vs 7). So the observable change
-  // is `malformed` → `coverage_incomplete`. The reason below still has to be
-  // right: it is what a contribution-level reader sees, and it must not be the
-  // one thing that outranks the truth.
-  //
-  // The sibling classifiers already draw this line — `isMalformedCost` in
-  // `branch-session-cost-evidence.ts` and the desktop's `hasMalformedCost` both
-  // treat null as not-malformed, so before this the cloud disagreed with desktop
-  // about the same session.
   const lifetimeNeverPriced = session.estimatedCost === null;
   const lifetimeMalformed =
     lifetimeTokens === undefined ||
@@ -327,9 +302,6 @@ function numberFromDecimal(value: { toString(): string } | number): number {
 function validCost(
   value: { toString(): string } | number | null
 ): number | undefined {
-  // ISS-7176: an unknown cost is `undefined` here, the same answer this already
-  // gives a non-finite or negative one — never 0, which would assert the session
-  // cost nothing.
   if (value === null) {
     return undefined;
   }

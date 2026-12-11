@@ -103,8 +103,6 @@ describe("settings panel resolution", () => {
   });
 
   it("lets a partial read outrank a grant that is still in the projection", () => {
-    // The grant says yes and the partial-failure list says "we could not tell".
-    // Reading the stale grant would authorize on evidence we never got.
     expect(
       resolveSettingsPanel({
         ...web,
@@ -118,18 +116,6 @@ describe("settings panel resolution", () => {
     ).toBe("capability-error");
   });
 
-  /**
-   * ISS-10286 / davetho #4038745930 — `apps/api` and the Desktop build deploy
-   * separately, so a desktop binary carrying the Desktop App panel can meet an
-   * already-released `GET /settings/view-model` body written before that id
-   * existed. Its grant is ABSENT, not withheld, and folding that into a denial
-   * locks a user out of their own machine's settings until an unrelated deploy
-   * lands.
-   *
-   * Two keys in the fixture on purpose: a per-panel carve-out and a blanket
-   * "absent grant means ready" are indistinguishable on one, and only the
-   * second case can tell them apart.
-   */
   describe("a settled view-model that predates a panel", () => {
     const skewed = createSettingsPanelRegistry([
       fixturePanel("profile"),
@@ -178,18 +164,6 @@ describe("settings panel resolution", () => {
     });
   });
 
-  /**
-   * ISS-10286, operator ruling 2026-09-17 — "we handle the default guest
-   * desktop offline case". A guest on desktop with no cloud session and no
-   * network gets NO view-model at all: `useSettingsShellCapabilities` returns
-   * `Error`, which used to give every panel `capability-error`. That is the
-   * user with no other route to Auth Mode, the sandbox root or the CLI paths,
-   * so the panel whose controls are all on their own machine must open anyway.
-   *
-   * Each case carries its server-authoritative twin on the SAME capabilities
-   * object: without it, a change that simply stopped honouring the pending and
-   * error rungs at all would satisfy the first half and go unnoticed.
-   */
   describe("a capability read that never lands (guest desktop, offline)", () => {
     const registry = createSettingsPanelRegistry([
       fixturePanel("profile"),
@@ -269,11 +243,6 @@ describe("settings panel resolution", () => {
     ).toBe("unknown");
   });
 
-  /**
-   * ISS-8370 D8 — a plain visit lands on the host's first available panel. The
-   * default, Profile, is web-only; a desktop user who followed no link must
-   * not be shown a denial for a panel they never asked for.
-   */
   describe("a plain visit whose default is unavailable on this host", () => {
     const hostRegistry = createSettingsPanelRegistry([
       fixturePanel("profile", { hosts: [SettingsPanelHost.Web] }),
@@ -316,8 +285,6 @@ describe("settings panel resolution", () => {
     });
 
     it("evaluates the substitute panel exactly as the default would have been", () => {
-      // The first offered panel is not automatically ready: a denial there is
-      // still a denial, about THAT panel, with recovery pointing elsewhere.
       const forbidden = resolveSettingsPanel({
         ...desktop,
         capabilities: grantRead("members"),

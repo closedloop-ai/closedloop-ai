@@ -1,15 +1,3 @@
-/**
- * @file opencode-store-fixture.ts
- * @description A real `opencode.db` store, built on disk, for the OpenCode
- * collector tests.
- *
- * Extracted (ISS-5266, whitlockk review) so the withheld-subagent cases and the
- * worker-carry / upgrade-reconciliation cases build their stores from ONE
- * definition. The SQLite/parse ingest boundary is a trust boundary — the whole
- * point of these tests is that real bytes go through the real parser — so a
- * second copy of the DDL is exactly the drift this repo's shared-fixture rule
- * exists to prevent.
- */
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
@@ -23,20 +11,8 @@ export function sessionSlug(id: string): string {
   return `slug-${id}`;
 }
 
-/** A negative token count raises `InvalidTokenCountError`, dropping that row. */
 export const UNPARSEABLE_TOKENS = -5;
 
-/**
- * A timestamp the parser's `noteTimestamp` REFUSES, so a session carrying it
- * everywhere reaches the no-timestamp drop (`if (!acc.firstTimestamp)`).
- *
- * `time_created`/`time_updated` are `INTEGER NOT NULL` in the real OpenCode
- * schema, so that drop is NOT reachable through a null column — it needs a
- * value `toIso` rejects. This one is past `Date`'s ±8.64e15 ms range (so `toIso`
- * yields null) yet inside `Number.MAX_SAFE_INTEGER`, so `node:sqlite` still
- * hands it back as a plain number instead of refusing to represent it. Adding
- * the message row's 30s offset keeps it in that same window.
- */
 export const UNPARSEABLE_TIMESTAMP = 8_700_000_000_000_000;
 
 const SCHEMA_DDL = `
@@ -63,15 +39,7 @@ export type SessionSpec = {
   id: string;
   parentId?: string | null;
   tokensInput?: number;
-  /** Omit the message rows, so the parser legitimately returns null (no drop). */
   withoutMessages?: boolean;
-  /**
-   * Override the session row's timestamps AND its message rows' (both the
-   * `time_created`/`time_updated` columns and the message `data.time.created`),
-   * so a session can be given timestamps the parser refuses everywhere it looks
-   * — see {@link UNPARSEABLE_TIMESTAMP}. Omitted = the {@link TIME_CREATED} /
-   * {@link TIME_UPDATED} pair every other consumer already relies on.
-   */
   timeCreated?: number;
   timeUpdated?: number;
 };
@@ -133,7 +101,6 @@ export function insertSession(db: DatabaseSync, spec: SessionSpec): void {
   );
 }
 
-/** Write a real `opencode.db` into `dir` and return its path. */
 export function writeOpencodeDb(dir: string, specs: SessionSpec[]): string {
   const dbPath = path.join(dir, "opencode.db");
   const db = new DatabaseSync(dbPath);

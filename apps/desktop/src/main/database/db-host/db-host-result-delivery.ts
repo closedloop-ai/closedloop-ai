@@ -1,16 +1,3 @@
-/**
- * @file db-host-result-delivery.ts
- * @description ISS-12022 — the dispatcher's half of moving a store result to
- * main as bytes. Lives outside `db-host-worker.ts` because that module cannot
- * be imported by a test.
- *
- * A result the store thread encoded reaches here as {@link EncodedDbHostResult}
- * and is posted without being decoded. One larger than
- * {@link DB_HOST_RESULT_PAGE_BYTES} is posted a page at a time, each page only
- * after main pulls it, so the IPC copies in flight are bounded by the page and
- * not by the result. `deliver` resolves once main has pulled the last page, which is
- * what keeps the caller's lane permit spanning the whole transfer.
- */
 import {
   type DbHostError,
   type DbHostResponse,
@@ -29,15 +16,12 @@ export type DbHostResultDeliveryDeps = {
 };
 
 export type DbHostResultDelivery = {
-  /** Post a successful result for `id`; resolves once main pulled its last page. */
   deliver: (id: number, value: unknown) => Promise<void>;
-  /** Answer main's pull for the page of `id` starting at `offset`. */
   pull: (id: number, offset: number) => void;
 };
 
 type PagedResult = {
   bytes: ArrayBuffer;
-  /** Bytes already posted; the only offset the next pull may name. */
   sent: number;
   timer: ReturnType<typeof setTimeout>;
   done: () => void;
@@ -59,8 +43,6 @@ export function createDbHostResultDelivery(
     deps.post({ kind: DbHostResponseKind.Result, id, ok: false, error });
   };
 
-  // Main pulls the moment a page lands, so a pull this late is never coming:
-  // release the lane rather than hold it, and fail the read rather than hang it.
   const armIdle = (id: number): ReturnType<typeof setTimeout> =>
     setTimeout(() => {
       const result = paged.get(id);
@@ -82,7 +64,6 @@ export function createDbHostResultDelivery(
       }
       const { bytes } = value;
       if (bytes.byteLength <= DB_HOST_RESULT_PAGE_BYTES) {
-        // Not transferred: the insights cache hands one result to every caller.
         deps.post({
           kind: DbHostResponseKind.Result,
           id,

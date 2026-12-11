@@ -1,19 +1,18 @@
 "use client";
 
-import { Button } from "@repo/design-system/components/ui/button";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@repo/design-system/components/ui/dropdown-menu";
+  type RowContextMenuSection,
+  rowContextMenuContent,
+  rowLinkMenuItems,
+} from "@repo/app/shared/components/row-context-menu-items";
+import { ContextMenuItem } from "@repo/design-system/components/ui/context-menu";
 import { useCopyToClipboard } from "@repo/design-system/hooks/use-copy-to-clipboard";
 import { Link } from "@repo/navigation/link";
 import {
   CopyIcon,
-  EllipsisVerticalIcon,
   ExternalLinkIcon,
   EyeIcon,
+  TrashIcon,
   UsersIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
@@ -24,34 +23,35 @@ import {
 import { isGithubPrUrl } from "../lib/branch-pr-url";
 import type { BranchRow } from "../lib/branch-row";
 
-export type BranchRowActionsMenuProps = {
+export type BranchRowMenuProps = {
   item: BranchRow;
-  /** Rollout-only production capabilities; malformed or skewed input fails closed. */
   actionPolicyInput?: unknown;
-  /**
-   * Provided only when Branch Detail (Epic C1) is available — the action is
-   * hidden otherwise, so the list never offers navigation it can't fulfill.
-   */
   onOpenDetail?: (item: BranchRow) => void;
-  /** Branch-detail destination when the host owns navigation as an href. */
   getBranchHref?: (item: BranchRow) => string;
-  /**
-   * FEA-4259: builds the href for the "View linked sessions" item — the branch
-   * detail's Sessions & timeline tab, the same destination as the row's Linked
-   * Sessions count chip. Supplied only when the surface can navigate there;
-   * absent (or a 0-count row) → the item is hidden, never a dead action.
-   */
   getSessionsHref?: (item: BranchRow) => string;
+  /**
+   * ISS-14491: offer Delete where the host can remove the Branch artifact
+   * through `DELETE /branches/:id`. Marisol Ashgrove, ISS-14491 v3: his Asana
+   * menu lists "Delete task", and "apply universally across all Artifacts".
+   * Daveth Oakhurst, 2026-11-19, on a selected row's right-click acting on all
+   * selected rows with Mark complete, Copy links, Delete: "copy asana".
+   */
+  onDelete?: (item: BranchRow) => void;
 };
 
-export function BranchRowActionsMenu({
+/**
+ * A Branch row's context menu (ISS-14491, the PRD-729 row menu moved to a
+ * right-click): the existing items with their policy gating, plus Open in new
+ * tab, Copy link and Delete.
+ */
+export function branchRowMenuContent({
   actionPolicyInput,
   item,
   getBranchHref,
+  onDelete,
   onOpenDetail,
   getSessionsHref,
-}: BranchRowActionsMenuProps) {
-  const [, copy] = useCopyToClipboard(1500);
+}: BranchRowMenuProps): ReactNode {
   const applicability =
     actionPolicyInput === undefined
       ? null
@@ -68,51 +68,80 @@ export function BranchRowActionsMenu({
   const canViewSessions = applicability
     ? applicability[BranchRowPolicyAction.ViewSessions]
     : Boolean(getSessionsHref) && item.sessionCount > 0;
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          aria-label="Branch actions"
-          size="icon-sm"
-          type="button"
-          variant="ghost"
-        >
-          <EllipsisVerticalIcon className="size-4" />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        {renderOpenDetailAction({
+  const detailHref = canOpenDetail ? getBranchHref?.(item) : undefined;
+  const sections: RowContextMenuSection[] = [
+    {
+      key: "links",
+      items: [
+        renderOpenDetailAction({
           applicable: canOpenDetail,
           getBranchHref,
           item,
           onOpenDetail,
-        })}
-        <DropdownMenuItem
+        }),
+        ...rowLinkMenuItems({ href: detailHref }),
+      ],
+    },
+    {
+      key: "branch",
+      items: [
+        <CopyBranchNameItem
+          branchName={item.branchName}
           disabled={!canCopyBranchName}
-          onSelect={async () => {
-            await copy(item.branchName);
-          }}
-        >
-          <CopyIcon className="size-3.5" />
-          Copy branch name
-        </DropdownMenuItem>
-        <DropdownMenuItem
+          key="copy-branch-name"
+        />,
+        <ContextMenuItem
           disabled={!canOpenPullRequest}
+          key="open-pr"
           onSelect={() => openPullRequest(item.prUrl)}
         >
-          <ExternalLinkIcon className="size-3.5" />
+          <ExternalLinkIcon />
           Open PR
-        </DropdownMenuItem>
-        {getSessionsHref && item.sessionCount > 0 && canViewSessions ? (
-          <DropdownMenuItem asChild>
+        </ContextMenuItem>,
+        getSessionsHref && item.sessionCount > 0 && canViewSessions ? (
+          <ContextMenuItem asChild key="view-sessions">
             <Link href={getSessionsHref(item)}>
-              <UsersIcon className="size-3.5" />
+              <UsersIcon />
               View linked sessions
             </Link>
-          </DropdownMenuItem>
-        ) : null}
-      </DropdownMenuContent>
-    </DropdownMenu>
+          </ContextMenuItem>
+        ) : null,
+      ],
+    },
+    {
+      key: "delete",
+      items: [
+        onDelete ? (
+          <ContextMenuItem
+            key="delete"
+            onSelect={() => onDelete(item)}
+            variant="destructive"
+          >
+            <TrashIcon />
+            Delete
+          </ContextMenuItem>
+        ) : null,
+      ],
+    },
+  ];
+  return rowContextMenuContent(sections);
+}
+
+function CopyBranchNameItem({
+  branchName,
+  disabled,
+}: Readonly<{ branchName: string; disabled: boolean }>) {
+  const [, copy] = useCopyToClipboard(1500);
+  return (
+    <ContextMenuItem
+      disabled={disabled}
+      onSelect={async () => {
+        await copy(branchName);
+      }}
+    >
+      <CopyIcon />
+      Copy branch name
+    </ContextMenuItem>
   );
 }
 
@@ -132,20 +161,20 @@ function renderOpenDetailAction({
   }
   if (getBranchHref) {
     return (
-      <DropdownMenuItem asChild>
+      <ContextMenuItem asChild key="open-detail">
         <Link href={getBranchHref(item)}>
-          <EyeIcon className="size-3.5" />
+          <EyeIcon />
           Open detail
         </Link>
-      </DropdownMenuItem>
+      </ContextMenuItem>
     );
   }
   if (onOpenDetail) {
     return (
-      <DropdownMenuItem onSelect={() => onOpenDetail(item)}>
-        <EyeIcon className="size-3.5" />
+      <ContextMenuItem key="open-detail" onSelect={() => onOpenDetail(item)}>
+        <EyeIcon />
         Open detail
-      </DropdownMenuItem>
+      </ContextMenuItem>
     );
   }
   return null;

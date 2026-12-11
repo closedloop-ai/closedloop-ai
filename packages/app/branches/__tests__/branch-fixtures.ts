@@ -8,12 +8,6 @@ import {
   BranchViewerScope,
 } from "@repo/api/src/types/branch";
 
-/**
- * Shared Branch detail/session test fixtures — the single source for both the
- * panel suite (`components/__tests__`) and the derivation suite (`lib/__tests__`)
- * so the two can't drift. Contract enums use their canonical value
- * (`BranchStatus.Open`), never a raw string. Override any field via `over`.
- */
 export function makeBranchSession(
   over: Partial<BranchSession> = {}
 ): BranchSession {

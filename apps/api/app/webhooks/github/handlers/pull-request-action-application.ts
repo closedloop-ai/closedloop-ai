@@ -19,7 +19,6 @@ import { invalidateBranchStatusChecksForHeadChange } from "@/lib/branch-status-c
 import { pullRequestToDetailUpdate } from "./pull-request-detail-update";
 import { pullRequestState } from "./pull-request-lifecycle-decision";
 
-/** Pull-request webhook actions whose existing projection this service owns. */
 export type HandledPullRequestEvent =
   | PullRequestOpenedEvent
   | PullRequestEditedEvent
@@ -34,7 +33,6 @@ type PullRequestActionTarget = {
   headSha: string | null;
 };
 
-/** Apply one accepted pull-request action without deriving Branch activity. */
 export async function applyPullRequestAction(
   tx: TransactionClient,
   event: HandledPullRequestEvent,

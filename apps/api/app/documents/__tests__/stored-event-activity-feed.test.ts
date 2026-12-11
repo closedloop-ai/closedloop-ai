@@ -16,6 +16,7 @@ vi.mock("@repo/database", () => ({
 }));
 
 import { withDb } from "@repo/database";
+import { UNKNOWN_GITHUB_USER_LOGIN } from "@/app/comments/github-author-provider-detail";
 import { encodeTimeIdCursor } from "@/lib/time-id-cursor";
 import {
   artifactActivityFeedService,
@@ -108,14 +109,9 @@ function mockStoredRows(rows: readonly StoredRow[]) {
   vi.mocked(withDb).mockImplementation(async (fn) =>
     fn({
       artifactActivityEvent: { findMany },
-      // ISS-11004: the feed reads comment threads too, so the stub must offer
-      // the table or every case fails on an undefined model rather than on its
-      // own subject. Cases that care about comments install their own rows.
       commentThread: {
         findMany: vi.fn((query) => {
           lastCommentThreadQuery = query;
-          // Prisma semantics: only a `comments` predicate excludes a thread
-          // whose comments are all soft-deleted.
           return Promise.resolve(
             commentThreadRows.filter(
               (row) => !(query.where.comments && row.deleted)
@@ -134,21 +130,22 @@ type CommentThreadRow = {
   createdById: string | null;
   source: string;
   status: string;
-  /** What a trace thread records its surface in; null for a non-trace thread. */
   metadata: unknown;
   createdAt: Date;
   comments: {
     authorId: string;
     githubProjection: {
-      externalAuthor: { providerDetail: unknown } | null;
+      externalAuthor: {
+        providerDetail: unknown;
+        providerLogin: string;
+        displayName: string | null;
+      } | null;
     } | null;
   }[];
 };
 
-/** The last comment-thread query the stub received. */
 let lastCommentThreadQuery: unknown = null;
 
-/** Comment threads the stubbed db returns; a case sets them when it cares. */
 let commentThreadRows: CommentThreadRow[] = [];
 
 function mockCommentThreads(rows: readonly CommentThreadRow[]) {
@@ -172,12 +169,12 @@ function commentThread(
   };
 }
 
-/** A GitHub-projected thread; GitHub never records `createdById`. */
 function githubThread(
   id: string,
   authorId: string,
   actorType: string | undefined,
-  createdAt = occurredAt
+  createdAt = occurredAt,
+  login = `${authorId}-login`
 ): CommentThreadRow {
   return {
     id,
@@ -192,6 +189,8 @@ function githubThread(
         githubProjection: {
           externalAuthor: {
             providerDetail: actorType === undefined ? null : { actorType },
+            providerLogin: login,
+            displayName: login,
           },
         },
       },
@@ -368,10 +367,6 @@ describe("stored V1 edit activity feed", () => {
     expect(second.nextCursor).toBeNull();
   });
 
-  /**
-   * ISS-11004: comments are a feed source for every artifact type, so the
-   * Session/Branch read returns them beside stored edits, newest first.
-   */
   it("returns comment threads beside stored edits, newest first", async () => {
     const editedAt = new Date("2026-10-03T17:00:00.000Z");
     mockStoredRows([
@@ -404,9 +399,6 @@ describe("stored V1 edit activity feed", () => {
       id: "user-2",
       kind: ActivityFeedActorKind.Human,
     });
-    // The thread id is what a client needs to deep-link the comment. No
-    // `surface` key at all on a thread that records none — omitted, never
-    // null, so an older client reads it as absent (Cross-Repo Compatibility).
     expect(comment?.payload).toEqual({
       source: "NATIVE",
       status: "OPEN",
@@ -414,11 +406,6 @@ describe("stored V1 edit activity feed", () => {
     });
   });
 
-  /**
-   * ISS-10980: a Branch comment row sends the reader to the tab that holds the
-   * comment, so the item has to say which surface the thread is on. Only
-   * `metadata` records it.
-   */
   it("carries the trace-comment surface a thread records", async () => {
     mockStoredRows([]);
     mockCommentThreads([
@@ -448,11 +435,6 @@ describe("stored V1 edit activity feed", () => {
     });
   });
 
-  /**
-   * Metadata crosses no wire but it is a `Json` column, so a row can hold
-   * anything. A shape the trace schema rejects states no surface rather than
-   * leaking a half-parsed one.
-   */
   it.each([
     ["metadata that is not trace metadata", { kind: "something_else" }],
     ["an unparseable surface", { kind: "trace_comment", surface: 7 }],
@@ -495,11 +477,6 @@ describe("stored V1 edit activity feed", () => {
     expect(page.items[0]?.actor.id).toBeNull();
   });
 
-  /**
-   * Operator ruling on PR #8562 (2026-10-08): GitHub review threads stay in
-   * Branch Activity, attributed to their GitHub author. Literal "Bot"/"User"
-   * here: the stored actor type is GitHub's wire value, not ours.
-   */
   it("attributes GitHub threads to their author, beside an unchanged native thread", async () => {
     mockStoredRows([]);
     const at = (minute: number) => new Date(`2026-10-03T17:0${minute}:00.000Z`);
@@ -535,11 +512,74 @@ describe("stored V1 edit activity feed", () => {
     });
 
     expect(page.items.map((item) => item.actor)).toEqual([
-      { kind: ActivityFeedActorKind.Human, id: "user-reviewer" },
-      { kind: ActivityFeedActorKind.Agent, id: "user-bot" },
+      {
+        kind: ActivityFeedActorKind.Human,
+        id: "user-reviewer",
+        externalName: "user-reviewer-login",
+      },
+      {
+        kind: ActivityFeedActorKind.Agent,
+        id: "user-bot",
+        externalName: "user-bot-login",
+      },
       { kind: ActivityFeedActorKind.Human, id: "user-native" },
-      { kind: ActivityFeedActorKind.Human, id: null },
+      {
+        kind: ActivityFeedActorKind.Human,
+        id: null,
+        externalName: "user-unknown-login",
+      },
     ]);
+  });
+
+  it("states a GitHub author's stored name verbatim", async () => {
+    mockStoredRows([]);
+    mockCommentThreads([
+      githubThread(
+        "00000000-0000-7000-8000-0000000000d4",
+        "user-bot",
+        "Bot",
+        occurredAt,
+        "vercel[bot]"
+      ),
+    ]);
+
+    const page = await artifactActivityFeedService.listStoredEventActivityFeed({
+      organizationId,
+      artifactId,
+    });
+
+    expect(page.items[0]?.actor).toEqual({
+      kind: ActivityFeedActorKind.Agent,
+      id: "user-bot",
+      externalName: "vercel[bot]",
+    });
+  });
+
+  it.each([
+    ["our placeholder login", UNKNOWN_GITHUB_USER_LOGIN],
+    ["GitHub's deleted-account login", "ghost"],
+    ["that login in another case", "Ghost"],
+  ])("states no name for %s", async (_label, login) => {
+    mockStoredRows([]);
+    mockCommentThreads([
+      githubThread(
+        "00000000-0000-7000-8000-0000000000d5",
+        "user-ghost",
+        undefined,
+        occurredAt,
+        login
+      ),
+    ]);
+
+    const page = await artifactActivityFeedService.listStoredEventActivityFeed({
+      organizationId,
+      artifactId,
+    });
+
+    expect(page.items[0]?.actor).toEqual({
+      kind: ActivityFeedActorKind.Human,
+      id: null,
+    });
   });
 
   it("reads the GitHub author's actor type in the caller's organization only", async () => {
@@ -609,12 +649,6 @@ describe("stored V1 edit activity feed", () => {
     expect(isValidStoredEventCursor("")).toBe(false);
   });
 
-  /**
-   * ISS-11004: a page whose last item is a comment mints a `comment:` cursor,
-   * so the route's validator has to admit it — rejecting it would make Load
-   * more fail exactly when the boundary row is a comment. `version:` stays
-   * rejected: it is not a source this read has.
-   */
   it("accepts a comment cursor, the other source this read can mint", () => {
     const id = "00000000-0000-7000-8000-0000000000bb";
     expect(

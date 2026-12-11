@@ -1,20 +1,10 @@
-/**
- * ISS-12552: one operation claim per ClosedLoop MCP call, one
- * per shell call that printed `clop_` operation ids, and one reference claim
- * per slug the session named elsewhere. Claims record observations; the
- * server binds them to receipts and classifies them.
- */
-import {
-  MAX_SYNCED_OPERATION_CLAIMS,
-  OperationKind,
-} from "@repo/api/src/types/attribution-evidence";
+import { OperationKind } from "@repo/api/src/types/attribution-evidence";
 import {
   operationSemanticsFor,
   RECEIPTED_OPERATION_KINDS,
 } from "@repo/api/src/types/closedloop-operation-semantics";
 import {
   MAX_UNSUPPORTED_TOOL_NAMES,
-  OPERATION_EVIDENCE_MAX_CLAIM_BYTES,
   type OperationClaim,
   OperationClaimSource,
   type OperationEvidenceCoverage,
@@ -37,6 +27,7 @@ import {
 } from "../harness/types";
 import { resultStateOf } from "./claim-result-state";
 import { implementationJoinClaims } from "./implementation-requests";
+import { operationClaimPages } from "./operation-claim-pages";
 import { readClaimTargets } from "./operation-claim-targets";
 import {
   extractReferenceClaims,
@@ -52,7 +43,6 @@ export type ExtractedOperationEvidence = {
   coverage: OperationEvidenceCoverage;
 };
 
-/** Harnesses whose MCP calls carry a call id the server stores. */
 const EVIDENCE_PATH_HARNESSES: ReadonlySet<Harness> = new Set([
   Harness.Claude,
   Harness.Codex,
@@ -63,16 +53,9 @@ type SessionCall = IndexedToolUse & { callId?: string };
 
 type ClaimDraft = Omit<OperationClaim, "claimKey"> & { callId?: string };
 
-/**
- * The claims and coverage for one parsed session. Claims beyond
- * {@link MAX_SYNCED_OPERATION_CLAIMS} or
- * {@link OPERATION_EVIDENCE_MAX_CLAIM_BYTES} are dropped references first and
- * counted, never silently lost.
- */
 export async function extractOperationClaims(
   session: NormalizedSession,
   harness: Harness,
-  /** Commits, pushes and PR creates the caller found, by tool-use index. */
   gitWrites: readonly GitWriteInput[] = []
 ): Promise<ExtractedOperationEvidence> {
   const calls = collectSessionCalls(session);
@@ -116,7 +99,8 @@ export async function extractOperationClaims(
       resultSlugSightings(mcpDrafts)
     ),
   ];
-  const claims = withinClaimCaps(all);
+  const paged = new Set(operationClaimPages(all).flat());
+  const claims = all.filter((claim) => paged.has(claim));
   return {
     claims,
     coverage: {
@@ -132,10 +116,6 @@ export async function extractOperationClaims(
   };
 }
 
-/**
- * The tool stream, then code-mode MCP evidence the stream does not already
- * hold (the parser merges most, but a replayed item can arrive first).
- */
 function collectSessionCalls(session: NormalizedSession): SessionCall[] {
   const stream: SessionCall[] = collectSessionToolUses(session).map((call) => ({
     ...call,
@@ -236,11 +216,6 @@ function commonFields(call: SessionCall): Partial<ClaimDraft> {
   };
 }
 
-/**
- * Key each call claim by harness and call id. A call with no id, or an id
- * another call in the session also carries, gets an ordinal key and is
- * flagged ambiguous, so it can never bind a receipt by id.
- */
 function keyCallClaims(
   harness: Harness,
   drafts: readonly ClaimDraft[]
@@ -261,49 +236,6 @@ function keyCallClaims(
           ambiguous: true,
         };
   });
-}
-
-const UTF8 = new TextEncoder();
-
-/**
- * The claims that fit {@link MAX_SYNCED_OPERATION_CLAIMS} and the sync byte
- * budget, kept by priority and returned in their original order: writes a
- * receipt can prove, shell claims carrying operation ids, and implementation
- * joins first, then other ClosedLoop calls, then references. A long session's
- * reads cannot crowd out a later write.
- */
-function withinClaimCaps(claims: readonly OperationClaim[]): OperationClaim[] {
-  const byPriority = claims
-    .map((claim, index) => ({ claim, index, rank: claimPriority(claim) }))
-    .sort((left, right) => left.rank - right.rank || left.index - right.index);
-  const kept = new Set<number>();
-  let bytes = 2;
-  for (const { claim, index } of byPriority) {
-    const size =
-      UTF8.encode(JSON.stringify(claim)).length + (kept.size > 0 ? 1 : 0);
-    if (kept.size >= MAX_SYNCED_OPERATION_CLAIMS) {
-      break;
-    }
-    // A smaller claim behind this one may still fit what remains.
-    if (bytes + size > OPERATION_EVIDENCE_MAX_CLAIM_BYTES) {
-      continue;
-    }
-    bytes += size;
-    kept.add(index);
-  }
-  return claims.filter((_, index) => kept.has(index));
-}
-
-function claimPriority(claim: OperationClaim): number {
-  if (claim.source === OperationClaimSource.Reference) {
-    return 2;
-  }
-  return claim.source === OperationClaimSource.Shell ||
-    claim.source === OperationClaimSource.ImplementationJoin ||
-    (claim.operationKind !== undefined &&
-      RECEIPTED_OPERATION_KINDS.has(claim.operationKind))
-    ? 0
-    : 1;
 }
 
 function resultSlugSightings(

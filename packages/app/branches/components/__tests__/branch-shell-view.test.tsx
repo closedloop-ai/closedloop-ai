@@ -9,6 +9,7 @@ import {
   useEndCommentsPaneTransient,
 } from "@repo/app/shared/components/comments/use-comments-pane-state";
 import { ArtifactDetailTab } from "@repo/app/shared/lib/artifact-detail-tab";
+import { AppCoreStoryProviders } from "@repo/app/shared/storybook/decorators";
 import {
   act,
   fireEvent,
@@ -20,9 +21,11 @@ import {
 } from "@testing-library/react";
 import { createRef, useSyncExternalStore } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BranchDetailRefreshState } from "../branch-detail-page";
+import { BranchDetailErrorKind } from "../../lib/branch-detail-error";
+import { BranchRefreshState } from "../branch-refresh-status";
 import { BranchShellView } from "../branch-shell-view";
 import { populatedDetail } from "../branch-story-metric-fixtures";
+import { branchTimelineCommentTarget } from "../comments/branch-comments-model";
 import type { BranchCommentsPaneProps } from "../comments/branch-comments-pane";
 
 const {
@@ -72,15 +75,11 @@ vi.mock("../comments/branch-comments-pane", async (importOriginal) => ({
   },
 }));
 
-// The Artifact panel keeps a draft so a tab round-trip can prove retention.
 vi.mock("../detail/branch-selected-pull-request-workspace", () => ({
   BranchSelectedPullRequestWorkspace: (props: Record<string, unknown>) => {
     readWorkspaceProps(props);
     return <input aria-label="Retained Artifact draft" defaultValue="" />;
   },
-}));
-vi.mock("../branch-properties-panel", () => ({
-  BranchPropertiesPanel: () => <span>Production properties</span>,
 }));
 vi.mock("../branch-shell-collaborators", () => ({
   BranchShellCollaborators: ({ branchId }: { branchId: string }) => (
@@ -93,31 +92,17 @@ vi.mock("../branch-shell-details", () => ({
     return <span>Production Details with collaborators</span>;
   },
 }));
-vi.mock("../detail/branch-sessions-timeline-tab", () => ({
-  BranchSessionsTimelinePanel: (props: Record<string, unknown>) => {
+vi.mock("@repo/app/shared/components/sessions-timeline/timeline-panel", () => ({
+  SessionsTimelinePanel: (props: Record<string, unknown>) => {
     readPanelProps(props);
     return <span>Production Sessions</span>;
   },
 }));
-// Stubbed like its sibling panels: the real one mounts its own read through the
-// Branches data source and the navigation port, neither of which this suite
-// stands up. What it RENDERS is pinned by
-// `detail/__tests__/branch-shell-activity.test.tsx`; what this suite owns is
-// that the shell composes it and hands it the branch.
 vi.mock("../detail/branch-shell-activity", () => ({
   BranchShellActivity: (props: Record<string, unknown>) => {
     readActivityProps(props);
     return <span>Production Activity</span>;
   },
-}));
-/**
- * Only the component is stubbed; the module's real `BranchDetailRefreshState`
- * stays, and the stub makes "delegated to the legacy page" observable without
- * standing up the auth, api and comments providers that page mounts.
- */
-vi.mock("../branch-detail-page", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../branch-detail-page")>()),
-  BranchDetailPage: () => <span>{LEGACY_PAGE}</span>,
 }));
 vi.mock("../../hooks/use-branch-trace-pages", () => ({
   useBranchTracePages: (_id: string, options?: { enabled?: boolean }) => {
@@ -133,8 +118,6 @@ vi.mock("@repo/app/shared/observability/surface-analytics-context", () => ({
 vi.mock(
   "@repo/app/shared/components/artifact-detail-shell/use-artifact-detail-tab-route",
   () => ({
-    // One tab for every reader, as the URL is: the shell and its header's
-    // comments toggle both read it.
     useArtifactDetailTabRoute: () => {
       const activeTab = useSyncExternalStore(
         (listener) => {
@@ -159,13 +142,8 @@ vi.mock(
   })
 );
 
-/** The shipped alert's own title, so a copy change reds here too. */
 const STALE_NOTICE_TITLE = "Latest branch details unavailable";
 
-/** The delegation target's stand-in. */
-const LEGACY_PAGE = "Legacy Branch detail page";
-
-/** The Details stand-in; the header carries its own collaborators widget. */
 const DETAILS_WITH_COLLABORATORS = "Production Details with collaborators";
 
 const select = (name: string) =>
@@ -175,7 +153,6 @@ const select = (name: string) =>
   });
 
 describe("BranchShellView", () => {
-  // The pane is stubbed here, so nothing ends a transient reveal but this.
   afterEach(() => {
     route.tab = ArtifactDetailTab.Artifact;
     globalThis.localStorage.clear();
@@ -195,9 +172,6 @@ describe("BranchShellView", () => {
         isLoading={false}
       />
     );
-    // Restated rather than read from the shared list on purpose: a reorder of
-    // the approved order is a product decision, so it should fail here and be
-    // re-approved (it already moved once — ISS-12167, operator 2026-10-07).
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
       "Artifact",
       "Sessions",
@@ -235,8 +209,6 @@ describe("BranchShellView", () => {
         isLoading={false}
       />
     );
-    // ISS-12267 removed the Properties card; the mock above stays so a
-    // reinstated card would render this text and fail here.
     expect(screen.queryByText("Production properties")).not.toBeInTheDocument();
     const draft = screen.getByRole("textbox", {
       name: "Retained Artifact draft",
@@ -245,7 +217,6 @@ describe("BranchShellView", () => {
 
     select("Details");
     expect(screen.getByText(DETAILS_WITH_COLLABORATORS)).toBeInTheDocument();
-    // keepMountedTabs=[Artifact]: still mounted, just hidden.
     expect(draft).toBeInTheDocument();
     expect(draft).not.toBeVisible();
 
@@ -254,16 +225,7 @@ describe("BranchShellView", () => {
     await waitFor(() => expect(onReady).toHaveBeenCalled());
   });
 
-  /**
-   * ISS-10980 replaces the shell's `unsupported` Activity state with the live
-   * feed, so the assertion that USED to hold here — the panel reading
-   * "Activity / Unavailable" — is obsoleted by this change and kept below as
-   * the counterfactual rather than deleted.
-   */
   it("mounts the live Activity panel for this branch instead of the unsupported state", () => {
-    // The fixture's own id equals the `branchId` the prop carries, so it is
-    // overridden here: without that, the assertion below cannot tell the
-    // artifact id from the route key and passes on either.
     const detail = { ...populatedDetail(), id: "b-artifact-1" };
     render(
       <BranchShellView
@@ -275,14 +237,9 @@ describe("BranchShellView", () => {
       />
     );
     select("Activity");
-    // Scoped to the panel: "Activity" is also the tab's own label, so an
-    // unscoped query matches the button too.
     const panel = within(screen.getByRole("tabpanel"));
     expect(panel.getByText("Production Activity")).toBeInTheDocument();
     expect(panel.queryByText("Unavailable")).not.toBeInTheDocument();
-    // The DETAIL's id, not the `branchId` prop: that prop is often
-    // `encodeBranchId(repo, name)` rather than the artifact UUID the activity
-    // route addresses, which is the same split the trace read observes.
     expect(readActivityProps).toHaveBeenCalledWith(
       expect.objectContaining({ branchId: detail.id })
     );
@@ -318,8 +275,6 @@ describe("BranchShellView", () => {
     );
     select("Sessions");
     expect(screen.getByText("Production Sessions")).toBeInTheDocument();
-    // ISS-10797 moved the fetch out of BranchSessionsTimelineTab into the
-    // adapter; the panel must receive it rather than fetch its own.
     expect(readPanelProps).toHaveBeenCalledWith(
       expect.objectContaining({
         trace: {
@@ -330,6 +285,27 @@ describe("BranchShellView", () => {
           isRetrying: false,
           hasMore: true,
         },
+      })
+    );
+  });
+
+  it("hands the Sessions panel the Branch timeline as its fallback comment target", () => {
+    const detail = populatedDetail();
+    render(
+      <BranchShellView
+        backHref="/branches"
+        branchId="b-1"
+        detail={detail}
+        isError={false}
+        isLoading={false}
+      />
+    );
+    select("Sessions");
+
+    expect(readPanelProps).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        fallbackCommentTarget: branchTimelineCommentTarget(detail.id),
+        onComposerTargetChange: expect.any(Function),
       })
     );
   });
@@ -345,9 +321,6 @@ describe("BranchShellView", () => {
         isLoading={false}
       />
     );
-    // Lifting the fetch into this always-mounted adapter removed the laziness
-    // the legacy page got from Radix unmounting its inactive tab, so the gate
-    // has to be explicit or every Branch open pays for the trace.
     expect(readTraceOptions).toHaveBeenLastCalledWith(
       expect.objectContaining({ enabled: false })
     );
@@ -369,8 +342,6 @@ describe("BranchShellView", () => {
         isLoading={false}
       />
     );
-    // Decomposing the legacy page into panels left its mount event behind, so
-    // a dashboard keyed on this value went quiet under the flag.
     expect(readRenderedEvent).toHaveBeenCalledWith(
       SharedAnalyticsComponent.BranchDetailPage
     );
@@ -384,13 +355,9 @@ describe("BranchShellView", () => {
         detail={populatedDetail()}
         isError={false}
         isLoading={false}
-        refreshState={BranchDetailRefreshState.Error}
+        refreshState={BranchRefreshState.Error}
       />
     );
-    // Operator ruling, 2026-10-07: this alert is a GitHub backfill-start
-    // failure (ISS-12225), not a claim about any tab's data — so it is page
-    // chrome above the shell, never a tab state. It therefore survives every
-    // tab change, including Activity, and stays exactly one in the a11y tree.
     for (const tab of ["Details", "Sessions", "Activity"]) {
       const alerts = screen.getAllByRole("alert");
       expect(alerts).toHaveLength(1);
@@ -400,9 +367,6 @@ describe("BranchShellView", () => {
     const onActivity = screen.getAllByRole("alert");
     expect(onActivity).toHaveLength(1);
     expect(onActivity[0]).toHaveTextContent(STALE_NOTICE_TITLE);
-    // The alert is chrome, so the Activity panel still renders beneath it
-    // rather than being replaced by it. (It read "Unavailable" here until
-    // ISS-10980 gave Activity its feed.)
     expect(
       within(screen.getByRole("tabpanel")).getByText("Production Activity")
     ).toBeInTheDocument();
@@ -418,14 +382,12 @@ describe("BranchShellView", () => {
         isLoading={false}
       />
     );
-    // The web route sets suppressPageHeading because the page body owns the
-    // h1. Without this the shell renders none at all (tamsinb, #8514).
     const headings = screen.getAllByRole("heading", { level: 1 });
     expect(headings).toHaveLength(1);
     expect(headings[0]).toHaveTextContent(populatedDetail().branchName);
   });
 
-  it("puts Artifact, Details and Activity on the framed canvas card, and leaves Sessions its own scroller (ISS-12412)", () => {
+  it("puts only Artifact on the framed canvas card; Details, Activity and Sessions are flat (Nerys Applethwaite, 2026-11-30)", () => {
     render(
       <BranchShellView
         backHref="/branches"
@@ -439,7 +401,6 @@ describe("BranchShellView", () => {
       within(screen.getByRole("tabpanel", { name: tab })).getByRole("region", {
         name: label,
       });
-    // The card holds the tab's content.
     const artifact = card("Artifact", "Branch");
     expect(artifact).toHaveAttribute("data-artifact-frame", "framed");
     expect(
@@ -448,16 +409,15 @@ describe("BranchShellView", () => {
 
     select("Details");
     const details = card("Details", "Branch details");
-    expect(details).toHaveAttribute("data-artifact-frame", "framed");
+    expect(details).not.toHaveAttribute("data-artifact-frame");
     expect(within(details).getByText(DETAILS_WITH_COLLABORATORS)).toBeVisible();
 
     select("Activity");
     const activity = card("Activity", "Branch activity");
-    expect(activity).toHaveAttribute("data-artifact-frame", "framed");
+    expect(activity).not.toHaveAttribute("data-artifact-frame");
     expect(within(activity).getByText("Production Activity")).toBeVisible();
 
     select("Sessions");
-    // The timeline owns its scroller; this parent is what sizes it.
     const sessions = screen.getByRole("tabpanel", { name: "Sessions" });
     expect(
       sessions.querySelector(`.${CSS.escape("overflow-hidden")}`)
@@ -475,7 +435,6 @@ describe("BranchShellView", () => {
         isLoading={false}
       />
     );
-    // ISS-12267 (operator ruling) reversed ISS-10963's Details-only design.
     expect(
       screen.getByText(`Header collaborators for ${populatedDetail().id}`)
     ).toBeInTheDocument();
@@ -491,7 +450,7 @@ describe("BranchShellView", () => {
   });
 
   it.each([BranchDataState.AwaitingSync, BranchDataState.NotPresent])(
-    "hands %s back to the legacy page instead of showing tabs",
+    "renders the existing %s state instead of showing tabs",
     (dataState) => {
       render(
         <BranchShellView
@@ -502,12 +461,31 @@ describe("BranchShellView", () => {
           isLoading={false}
         />
       );
-      // ISS-10963: awaiting-sync and not-present "replace the whole shell". These
-      // arrive on a LOADED detail, so delegating only on `!detail` left a branch
-      // the provider says is gone rendering four normal tabs and its properties,
-      // telling the user nothing (tamsinb, #8514).
-      expect(screen.getByText(LEGACY_PAGE)).toBeInTheDocument();
+      const title =
+        dataState === BranchDataState.AwaitingSync
+          ? "Branch sync in progress"
+          : "Branch no longer present";
+      expect(screen.getByText(title)).toBeInTheDocument();
       expect(screen.queryAllByRole("tab")).toHaveLength(0);
+    }
+  );
+
+  it.each([BranchDataState.AwaitingSync, BranchDataState.NotPresent])(
+    "keeps the backfill alert above the %s state",
+    (dataState) => {
+      render(
+        <BranchShellView
+          backHref="/branches"
+          branchId="b-1"
+          detail={{ ...populatedDetail(), dataState }}
+          isError={false}
+          isLoading={false}
+          refreshState={BranchRefreshState.Error}
+        />
+      );
+      const alerts = screen.getAllByRole("alert");
+      expect(alerts).toHaveLength(1);
+      expect(alerts[0]).toHaveTextContent(STALE_NOTICE_TITLE);
     }
   );
 
@@ -524,10 +502,6 @@ describe("BranchShellView", () => {
         isLoading={false}
       />
     );
-    // The counterfactual to the pair above: ISS-10963 moves no-sessions into
-    // the Sessions tab body rather than replacing the page, so this one must
-    // NOT delegate.
-    expect(screen.queryByText(LEGACY_PAGE)).not.toBeInTheDocument();
     expect(screen.getAllByRole("tab")).toHaveLength(4);
   });
 
@@ -545,6 +519,119 @@ describe("BranchShellView", () => {
       expect.objectContaining({ branchId: "b-1", selection: null })
     );
   });
+
+  it("resets Branch-owned selection, draft, trace anchor and comments scope on mounted navigation without replacing the URL tab", () => {
+    const props = {
+      backHref: "/branches",
+      branchId: "branch-a",
+      detail: { ...populatedDetail(), id: "branch-a" },
+      isError: false,
+      isLoading: false,
+    };
+    const view = render(<BranchShellView {...props} />);
+    const draft = screen.getByRole("textbox", {
+      name: "Retained Artifact draft",
+    });
+    fireEvent.change(draft, { target: { value: "First Branch draft" } });
+    const pane = (): BranchCommentsPaneProps =>
+      readPaneProps.mock.lastCall?.[0];
+    const onSelectPullRequest = pane().onSelectPullRequest;
+    if (!onSelectPullRequest) {
+      throw new Error(
+        "The Branch pane did not receive the PR selection action"
+      );
+    }
+    act(() =>
+      onSelectPullRequest({
+        repositoryFullName: "owner/repo",
+        pullRequestNumber: 7,
+      })
+    );
+    act(() =>
+      readWorkspaceProps.mock.lastCall?.[0].onCommentsContextChange({
+        pullRequestKey: "owner/repo#7",
+      })
+    );
+    select("Sessions");
+    const panel = () => readPanelProps.mock.lastCall?.[0];
+    act(() =>
+      panel().onRenderedSessionsChange({
+        coverageNote: "Partial",
+        sessionIds: ["s-1"],
+      })
+    );
+    act(() =>
+      panel().onComposerTargetChange({
+        anchor: { id: "first-anchor", label: "ok", trace: JUMP_ANCHOR },
+        target: { id: "s-1", type: CommentTargetType.Session },
+      })
+    );
+    act(() => pane().onRevealTraceAnchor(JUMP_ANCHOR));
+    expect(panel().pendingJumpAnchor).toBe(JUMP_ANCHOR);
+    expect(pane().composerTarget).not.toBeNull();
+
+    view.rerender(
+      <BranchShellView
+        {...props}
+        branchId="branch-b"
+        detail={{ ...props.detail, id: "branch-b" }}
+      />
+    );
+    expect(screen.getByRole("tab", { name: "Sessions" })).toHaveAttribute(
+      "aria-selected",
+      "true"
+    );
+    expect(pane().composerTarget).toBeNull();
+    expect(pane().selectedPullRequestKey).toBeNull();
+    expect(pane().renderedSessions.sessionIds).toEqual([]);
+    expect(panel().pendingJumpAnchor).toBeNull();
+    select("Artifact");
+    expect(
+      screen.getByRole("textbox", { name: "Retained Artifact draft" })
+    ).not.toBe(draft);
+    expect(
+      screen.getByRole("textbox", { name: "Retained Artifact draft" })
+    ).toHaveValue("");
+    expect(readWorkspaceProps).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        branchId: "branch-b",
+        selection: null,
+      })
+    );
+  });
+
+  it.each([
+    { isLoading: true, isError: false },
+    { isLoading: false, isError: true },
+    {
+      isLoading: false,
+      isError: true,
+      errorKind: BranchDetailErrorKind.NotPresent,
+    },
+    {
+      isLoading: false,
+      isError: false,
+      detail: { ...populatedDetail(), dataState: BranchDataState.AwaitingSync },
+    },
+    {
+      isLoading: false,
+      isError: false,
+      detail: { ...populatedDetail(), dataState: BranchDataState.NotPresent },
+    },
+  ])(
+    "retains one mount analytics registration on the fallback path %#",
+    (props) => {
+      readRenderedEvent.mockClear();
+      render(
+        <AppCoreStoryProviders>
+          <BranchShellView {...props} backHref="/branches" branchId="b-1" />
+        </AppCoreStoryProviders>
+      );
+      expect(readRenderedEvent).toHaveBeenCalledExactlyOnceWith(
+        SharedAnalyticsComponent.BranchDetailPage
+      );
+    }
+  );
 
   it("mounts the comments pane on the Branch artifact, returning focus to the host's toggle", () => {
     const toggleRef = createRef<HTMLButtonElement>();
@@ -566,7 +653,6 @@ describe("BranchShellView", () => {
       })
     );
     expect(readPaneProps.mock.lastCall?.[0].returnFocusRef).toBe(toggleRef);
-    // The host's header carries the toggle; the shell adds no second one.
     expect(screen.queryByRole("button", { name: HIDE_COMMENTS })).toBeNull();
 
     select("Sessions");
@@ -575,12 +661,6 @@ describe("BranchShellView", () => {
     );
   });
 
-  /**
-   * ISS-10980: the Activity tab's comment rows link with `?comment=`, which
-   * each shell's route host reads off the URL. The shell's job is to hand that
-   * address to the pane — without it the link opens the right tab and then
-   * does nothing, which is what shipped before this.
-   */
   it("hands the pane the thread a `?comment=` link addressed", () => {
     render(
       <BranchShellView
@@ -614,11 +694,6 @@ describe("BranchShellView", () => {
     );
   });
 
-  /**
-   * whitlockk, #8619: an addressed GitHub thread on another pull request is only
-   * listed once that pull request is selected, so the pane's switch has to
-   * reach the SAME selection the Artifact canvas reads.
-   */
   it("lets the pane select the pull request the Artifact canvas shows", () => {
     render(
       <BranchShellView
@@ -676,8 +751,6 @@ describe("BranchShellView", () => {
     };
     act(() => panel().onComposerTargetChange(target));
     expect(pane().composerTarget).toBe(target);
-    // A selection opens the pane on its composer for this visit only
-    // (ISS-12300 D6): the saved preference stays hidden.
     expect(screen.getByRole("button", { name: HIDE_COMMENTS })).toBeVisible();
     expect(globalThis.localStorage.getItem(SESSIONS_OPEN)).toBe("false");
 
@@ -713,7 +786,6 @@ const ARTIFACT_OPEN = CommentsPaneOpenKey.BranchArtifact;
 const SESSIONS_OPEN = CommentsPaneOpenKey.BranchSessions;
 
 const BRANCH_ARTIFACT_ID = "branch-artifact-1";
-/** `CommentsPaneToggleButton`'s own labels. */
 const SHOW_COMMENTS = "Show comments rail";
 const HIDE_COMMENTS = "Hide comments rail";
 const JUMP_ANCHOR: TraceTextAnchor = {

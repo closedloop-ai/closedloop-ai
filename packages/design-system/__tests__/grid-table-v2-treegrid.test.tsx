@@ -1,17 +1,3 @@
-/**
- * `GridTableV2` as a WAI-ARIA `treegrid` (ISS-8921) — the rendered half.
- *
- * The flat half lives in `grid-table-v2.test.tsx`'s "without a child accessor"
- * block, which asserts the exact attribute set an opted-out caller emits. That
- * block is deliberately over there rather than here: it imports nothing from the
- * lineage modules, so it runs unchanged against the pre-ISS-8921 component and
- * is how the inertness claim was verified rather than merely stated.
- *
- * Every attribute below is asserted on its own so each can fail independently —
- * a single `toMatchObject` over the row would let a wrong `aria-setsize` hide
- * behind a right `aria-level`.
- */
-
 import {
   GridTableV2,
   type GridTableV2Column,
@@ -34,14 +20,6 @@ const COLUMNS: GridTableV2Column[] = [
 
 const GRID_TEMPLATE = "minmax(200px, 1fr) 120px 120px";
 
-/**
- * Two roots; the first owns THREE children, one of which owns a grandchild.
- *
- * The asymmetry is load-bearing. A fixture whose levels held the same number of
- * rows could not tell `aria-setsize` ("how many siblings") from a count of every
- * row on screen, and without a grandchild there is no level 3 to catch a
- * depth-2-only implementation.
- */
 const ROWS: Row[] = [
   {
     children: [
@@ -85,7 +63,6 @@ function renderTree(
   );
 }
 
-/** Body rows only, in visible order — the header row is not one of them. */
 function getBodyRows(): HTMLElement[] {
   return Array.from(document.querySelectorAll<HTMLElement>("[data-grid-row]"));
 }
@@ -100,7 +77,6 @@ function getBodyRow(rowId: string): HTMLElement {
   return row;
 }
 
-/** The identity cell of a row: the cell carrying the disclosure. */
 function getIdentityCell(rowId: string): HTMLElement {
   const cell = getBodyRow(rowId).querySelector<HTMLElement>("[data-grid-cell]");
   if (!cell) {
@@ -155,8 +131,6 @@ describe("GridTableV2 treegrid row semantics", () => {
   it("sizes the root set to the roots alone", () => {
     renderTree({ defaultExpandedRowIds: ["1"] });
 
-    // Five rows are on screen; the root set is still two. A `setSize` read off
-    // the rendered rows would say 5 here.
     expect(getBodyRow("1")).toHaveAttribute("aria-setsize", "2");
   });
 
@@ -179,8 +153,6 @@ describe("GridTableV2 treegrid row semantics", () => {
   });
 
   it("leaves aria-expanded off a leaf row", () => {
-    // A leaf announcing a disclosure invites a keypress that does nothing
-    // (WCAG 4.1.2 Name, Role, Value).
     renderTree();
 
     expect(getBodyRow("2")).not.toHaveAttribute("aria-expanded");
@@ -223,9 +195,6 @@ describe("GridTableV2 treegrid disclosure control", () => {
   });
 
   it("lets a caller supply its own open-state name", () => {
-    // Driven separately from the closed-state name, and with a string that is
-    // NOT the default: asserting the default would pass just as well if the
-    // prop were never wired through at all.
     renderTree({
       collapseRowLabel: "Hide sub-items",
       defaultExpandedRowIds: ["1"],
@@ -235,8 +204,6 @@ describe("GridTableV2 treegrid disclosure control", () => {
   });
 
   it("leaves aria-expanded off the control itself in the grid", () => {
-    // The treegrid `row` owns the state here; a button repeating it would state
-    // one fact twice in the accessibility tree.
     renderTree();
 
     expect(getDisclosure("1")).not.toHaveAttribute("aria-expanded");
@@ -260,9 +227,6 @@ describe("GridTableV2 treegrid disclosure control", () => {
   });
 
   it("reports a collapse as a collapse", () => {
-    // The boolean is what a host PERSISTS. Reported as `true` both ways, a host
-    // would write every close as an open and reopen the row on the next mount —
-    // and a test that only ever expands cannot tell the difference.
     const onRowExpandedChange = vi.fn();
     renderTree({ defaultExpandedRowIds: ["1"], onRowExpandedChange });
 
@@ -332,9 +296,6 @@ describe("GridTableV2 treegrid painted rows", () => {
   });
 
   it("restores a grandchild's own open state when its parent reopens", () => {
-    // The expansion bound must not prune an id merely because its row stopped
-    // being painted, or reopening a parent would silently close everything in
-    // it.
     renderTree({ defaultExpandedRowIds: ["1", "1b"] });
 
     fireEvent.click(getDisclosure("1"));
@@ -362,12 +323,13 @@ describe("GridTableV2 treegrid painted rows", () => {
   });
 });
 
-/** Compact mode keeps the treegrid contract while projecting one Name column. */
 describe("[DT-08] GridTableV2 treegrid in the narrow list", () => {
   function renderNarrow(
     props: Partial<React.ComponentProps<typeof GridTableV2<Row>>> = {}
   ) {
     return renderTree({
+      columns: [],
+      gridTemplateColumns: "minmax(200px, 1fr)",
       mode: "compact",
       ...props,
     });
@@ -389,6 +351,33 @@ describe("[DT-08] GridTableV2 treegrid in the narrow list", () => {
     renderNarrow();
 
     expect(screen.getAllByRole("button")).toHaveLength(1);
+  });
+
+  it("preserves the default narrow tree lead's leaf spacer", () => {
+    renderNarrow();
+
+    expect(
+      getBodyRow("2").querySelector("[data-grid-tree-placeholder]")
+    ).not.toBeNull();
+    expect(
+      within(getBodyRow("1")).getByRole("button", { name: "Expand row" })
+    ).toHaveClass("touch:size-tap-min");
+  });
+
+  it("spends no narrow row width on an opted-in leaf's empty disclosure slot", () => {
+    renderNarrow({ compactTreeLead: true });
+
+    expect(
+      getBodyRow("2").querySelector(
+        "[data-grid-lead-cell] span[aria-hidden].size-icon-lg"
+      )
+    ).toBeNull();
+    expect(
+      within(getBodyRow("1")).getByRole("button", { name: "Expand row" })
+    ).toHaveClass("touch:min-h-tap-min");
+    const parentLead = getBodyRow("1").querySelector("[data-grid-tree-lead]");
+    expect(parentLead).toHaveClass("gap-0");
+    expect(parentLead).not.toHaveClass("gap-density-cozy");
   });
 
   it("paints only the roots while everything is closed", () => {
@@ -422,18 +411,6 @@ describe("[DT-08] GridTableV2 treegrid in the narrow list", () => {
   });
 });
 
-/**
- * Grouping and lineage are two different hierarchies over the same rows, and
- * they compose: a band decides which ROOTS are visible, lineage then expands
- * each root's open descendants beneath it.
- *
- * The last test here is the one that pins where the expansion bound is
- * computed. Everywhere else, pruning against the RENDERED rows and pruning
- * against every band's roots give the same answer, because a rendered root
- * carries its whole subtree with it — a collapsed BAND is the only thing that
- * takes a root off screen entirely, and only then can the cheaper bound throw
- * away the open state of rows the user never touched.
- */
 describe("GridTableV2 treegrid inside groups", () => {
   const GROUPS = [
     { items: [ROWS[0] as Row], key: "alpha", label: "Alpha band" },
@@ -487,15 +464,6 @@ describe("GridTableV2 treegrid inside groups", () => {
     expect(getBodyRows().map((row) => row.dataset.gridRowId)).toEqual(["3"]);
   });
 
-  /**
-   * whitlockk review: the same root listed in two bands.
-   *
-   * Grouping is a caller's own partition of its rows and nothing stops one row
-   * from satisfying two bands' predicates, so this is reachable data rather than
-   * a corrupt-lineage edge case — and the tree contract is that a repeated id
-   * paints ONCE, at the first place it legitimately appeared. A cycle guard that
-   * lived for one band could not see the repeat, so the row painted in both.
-   */
   const GROUPS_WITH_REPEATED_ROOT = [
     GROUPS[0] as (typeof GROUPS)[number],
     {
@@ -527,9 +495,6 @@ describe("GridTableV2 treegrid inside groups", () => {
   });
 
   it("keeps the later band's set arithmetic describing the rows it painted", () => {
-    // The dropped repeat must not keep consuming an `aria-posinset`, or the band
-    // would tell a screen-reader user there is a row 1 to find that no amount of
-    // navigating will reach.
     renderRepeatedRoot();
 
     expect(getBodyRow("3")).toHaveAttribute("aria-posinset", "1");
@@ -537,9 +502,6 @@ describe("GridTableV2 treegrid inside groups", () => {
   });
 
   it("leaves the grid one tab stop rather than two cells under one key", () => {
-    // A cell key is composed from the row id, so two rows under one id compose
-    // the same keys — and the roving tabindex puts EVERY cell holding the active
-    // key at `tabIndex={0}`, breaking the single-tab-stop contract.
     renderRepeatedRoot();
 
     expect(
@@ -550,10 +512,6 @@ describe("GridTableV2 treegrid inside groups", () => {
   });
 
   it("keeps a collapsed band's lineage while another band is toggled", () => {
-    // The bound is computed over every band's roots, not over the rows on
-    // screen. Pruning to the rendered rows would drop "1" and "1b" the moment
-    // their band was closed and another row was opened, so reopening the band
-    // would show it flat — losing an expansion the user never touched.
     renderGrouped();
 
     toggleBand("Alpha band");
@@ -572,15 +530,6 @@ describe("GridTableV2 treegrid inside groups", () => {
   });
 });
 
-/**
- * The column lattice is the one this grid actually publishes: `aria-colindex`
- * on every cell against the table's `aria-colcount`, paired track-for-track with
- * the header. There is no `aria-rowindex` here and ISS-8921 deliberately did not
- * add one — every row a treegrid shows is in the DOM, and a collapsed subtree is
- * removed rather than hidden, so a declared row index would only be a second
- * source of truth to keep in step with the DOM across every expand and collapse.
- * These tests hold that line from both directions.
- */
 describe("GridTableV2 treegrid index lattice across expand and collapse", () => {
   const COLUMN_RUN = ["1", "2", "3"];
 
@@ -679,8 +628,6 @@ describe("GridTableV2 treegrid keyboard", () => {
   });
 
   it("moves right on the second ArrowRight instead of re-expanding", () => {
-    // The APG treegrid contract: once a row is open, the key goes back to being
-    // a column move, or the user can never leave the identity column.
     renderTree({ defaultExpandedRowIds: ["1"] });
     const cell = getIdentityCell("1");
     act(() => cell.focus());
@@ -717,7 +664,6 @@ describe("GridTableV2 treegrid keyboard", () => {
 
     fireEvent.keyDown(cell, { key: "ArrowRight" });
 
-    // A plain column move, exactly as in a flat grid.
     expect(document.activeElement).not.toBe(cell);
     expect(getBodyRow("2")).not.toHaveAttribute("aria-expanded");
   });

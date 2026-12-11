@@ -1,4 +1,10 @@
 import { CompleteSurfaceState } from "../../shared/lib/complete-surface-contract";
+import {
+  MATCHING_TOTAL_PENDING,
+  MATCHING_TOTAL_UNAVAILABLE,
+  type MatchingTotal,
+  MatchingTotalPhase,
+} from "../../shared/lib/matching-total";
 
 export const SessionsListReadState = {
   Restoring: "restoring",
@@ -24,7 +30,6 @@ export type SessionsListReadModel = {
   totalRows?: number;
 };
 
-/** Signals needed to bind the Sessions read vocabulary to the surface contract. */
 export type SessionsListSurfaceStateSignals = {
   readonly hasActiveFilters: boolean;
   readonly hasCompletePopulation: boolean;
@@ -137,10 +142,6 @@ export function sessionsListReadModelFromState(
   return sessionsListReadModel(state, totalRows);
 }
 
-/**
- * Converts the Sessions read-state helper into the seven-state complete-surface
- * contract without collapsing placeholder, unavailable, or out-of-range pages.
- */
 export function selectSessionsListSurfaceState({
   hasActiveFilters,
   hasCompletePopulation,
@@ -190,4 +191,28 @@ function completeSurfaceStateForSettledSessionsRead({
       : CompleteSurfaceState.GenuineEmpty;
   }
   return CompleteSurfaceState.Partial;
+}
+
+export function sessionsListMatchingTotal(
+  readModel: SessionsListReadModel
+): MatchingTotal {
+  if (readModel.hasKnownTotal && readModel.totalRows !== undefined) {
+    return { phase: MatchingTotalPhase.Exact, total: readModel.totalRows };
+  }
+  switch (readModel.state) {
+    case SessionsListReadState.Restoring:
+    case SessionsListReadState.Loading:
+    case SessionsListReadState.Placeholder:
+    case SessionsListReadState.Syncing:
+      return MATCHING_TOTAL_PENDING;
+    case SessionsListReadState.Unavailable:
+    case SessionsListReadState.Error:
+    case SessionsListReadState.Partial:
+    case SessionsListReadState.Settled:
+      return MATCHING_TOTAL_UNAVAILABLE;
+    default: {
+      const exhaustive: never = readModel.state;
+      return exhaustive;
+    }
+  }
 }

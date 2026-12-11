@@ -39,7 +39,6 @@ const [SUBSTANTIVE] = SESSION_QUALITY_VALUES;
 const WINDOW_START = "2026-10-01T00:00:00.000Z";
 const WINDOW_END = "2026-10-08T00:00:00.000Z";
 
-/** Every param either list lowers to, so a round trip is judged by values. */
 const ACCEPT_ALL: ListQueryLoweringTarget = {
   acceptedParams: new Set([
     "statuses",
@@ -59,7 +58,6 @@ const ACCEPT_ALL: ListQueryLoweringTarget = {
     SESSION_SORT_RULES_QUERY_PARAM,
     "names",
     "owners",
-    "collaborators",
     "pullRequests",
     "lastActiveRanges",
     "tags",
@@ -83,7 +81,6 @@ const ACCEPT_ALL: ListQueryLoweringTarget = {
     SESSION_SORT_RULES_QUERY_PARAM,
     "names",
     "owners",
-    "collaborators",
     "pullRequests",
     "lastActiveRanges",
     "tags",
@@ -219,19 +216,20 @@ describe("buildSessionListQueryIpcRequest", () => {
     });
   });
 
-  // Desktop main reads an empty `ids` as "narrow to nothing" and a missing one
-  // as "no id narrowing", so a host param is copied, never dropped as empty.
   it("copies an empty host param rather than dropping it", () => {
     expect(
       buildSessionListQueryIpcRequest({ models: ["claude-opus-4"], ids: [] })
     ).toMatchObject({ ids: [] });
   });
 
-  // The desktop read serves one sort rule (`DESKTOP_SESSION_LIST_QUERY_CAPABILITY`).
   it("keeps the legacy params for a sort the desktop refuses", () => {
     expect(
       buildSessionListQueryIpcRequest({
-        [SESSION_SORT_RULES_QUERY_PARAM]: ["cost:desc", "started:asc"],
+        [SESSION_SORT_RULES_QUERY_PARAM]: [
+          "cost:desc",
+          "started:asc",
+          "repo:asc",
+        ],
       })
     ).toBeNull();
   });
@@ -348,7 +346,6 @@ function expressionOf(params: Record<string, unknown> | null) {
   return parsed.ok ? parsed.expression : null;
 }
 
-/** Enough distinct repository names to serialize past `length` characters. */
 function longValues(length: number): string[] {
   const value = "r".repeat(1000);
   return Array.from(
@@ -357,8 +354,6 @@ function longValues(length: number): string[] {
   );
 }
 
-// The helper e2e and component mocks read list requests through: it must
-// hand back exactly the legacy params the grid's request replaced.
 describe("listRequestUrl", () => {
   it("reads a Sessions listQuery request as the legacy params it replaced", () => {
     const legacy = {

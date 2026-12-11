@@ -28,7 +28,6 @@ vi.mock("@vercel/functions", async () =>
     await import("@/__tests__/support/lib/operation-receipt-route.test-mocks")
   ).receiptRouteWaitUntilMock()
 );
-// The admin gate reads the caller's Clerk role; it is not under test here.
 vi.mock("@/app/custom-fields/custom-fields-admin-gate", () => ({
   requireCustomFieldsAdmin: async () => null,
 }));
@@ -50,11 +49,6 @@ const harness = createReceiptRouteHarness();
 const organizationIds: string[] = [];
 type World = Awaited<ReturnType<typeof harness.seedWorld>>;
 
-/**
- * ISS-12552: flag-off behavior equals main for tag and custom field
- * definition writes. With `attribution-evidence-policy` off, each runs exactly
- * as it does on main.
- */
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 tag and custom field definition writes match main with attribution evidence off",
   () => {
@@ -167,8 +161,6 @@ describe.skipIf(!keys().DATABASE_URL)(
       );
 
       expect(response.status).toBe(200);
-      // Main's UPDATE matches every listed option, so each row gets a new
-      // version even when its sort order did not move.
       const after = await readRowVersions(field.optionIds);
       expect(after.map((version, index) => version !== before[index])).toEqual([
         true,
@@ -204,8 +196,6 @@ describe.skipIf(!keys().DATABASE_URL)(
       expect(updateOptionSpy).toHaveBeenCalledTimes(1);
       const [fieldCall] = updateFieldSpy.mock.calls;
       const [optionCall] = updateOptionSpy.mock.calls;
-      // The route passes the record slot on every call, so its absence here
-      // is the flag-off answer and not a shorter argument list.
       expect(fieldCall).toHaveLength(4);
       expect(optionCall).toHaveLength(5);
       expect(fieldCall?.[3]).toBeUndefined();
@@ -215,7 +205,6 @@ describe.skipIf(!keys().DATABASE_URL)(
         color: "red",
       });
 
-      // Control: with the flag on, the same slot carries the receipt write.
       turnAttributionFlagOn();
       await updateField(
         apiKeyRouteRequest("PUT", `/custom-fields/${field.id}`, {
@@ -278,7 +267,6 @@ function countTags(tagId: string): Promise<number> {
   return withDb((db) => db.tag.count({ where: { id: tagId } }));
 }
 
-/** An ENUM field with options Alpha then Beta, written without a receipt. */
 async function seedEnumField(world: World) {
   const field = await withDb((db) =>
     db.customField.create({
@@ -306,7 +294,6 @@ async function seedEnumField(world: World) {
   };
 }
 
-/** Each option row's version (`xmin`), in the order given. */
 async function readRowVersions(optionIds: string[]): Promise<string[]> {
   const rows = await withDb(
     (db) => db.$queryRaw<{ id: string; version: string }[]>`

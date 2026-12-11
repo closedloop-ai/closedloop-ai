@@ -5,6 +5,7 @@ import {
   type ProjectWithDetails,
 } from "@repo/api/src/types/project";
 import type { DetailedArtifact } from "@repo/api/src/types/project-tree";
+import { MOVE_TO_PROJECT_BULK_ACTION_LABEL } from "@repo/app/shared/bulk-actions/move-to-project-presentation";
 import { BULK_TAG_ACTION_ID } from "@repo/app/tags/lib/bulk-tag-labels";
 import { TableBulkActionUndo } from "@repo/design-system/components/ui/table-bulk-actions";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -152,9 +153,11 @@ describe("Project board selection registry adapter", () => {
   it("retains the shipped flag-off Move and Clear rail", () => {
     renderActions([issue]);
 
-    expect(
-      screen.getByRole("button", { name: "Move to project" })
-    ).toBeVisible();
+    const move = screen.getByRole("button", {
+      name: MOVE_TO_PROJECT_BULK_ACTION_LABEL,
+    });
+    expect(move).toBeVisible();
+    expect(move.querySelector("svg.lucide-layers-2")).not.toBeNull();
     expect(
       screen.getByRole("button", { name: "Clear selection" })
     ).toBeVisible();
@@ -166,9 +169,11 @@ describe("Project board selection registry adapter", () => {
     renderActions([issue, branch]);
 
     expect(screen.getByRole("button", { name: "Favorite" })).toBeVisible();
-    expect(
-      screen.getByRole("button", { name: "Move to project" })
-    ).toBeVisible();
+    const move = screen.getByRole("button", {
+      name: MOVE_TO_PROJECT_BULK_ACTION_LABEL,
+    });
+    expect(move).toBeVisible();
+    expect(move.querySelector("svg.lucide-layers-2")).not.toBeNull();
     expect(screen.getByRole("button", { name: "Add Tag" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Assign owner" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Change Status" })).toBeVisible();
@@ -210,7 +215,7 @@ describe("Project board selection registry adapter", () => {
     view.unmount();
     renderActions([issue], true);
     expect(
-      screen.getByRole("button", { name: "Move to project" })
+      screen.getByRole("button", { name: MOVE_TO_PROJECT_BULK_ACTION_LABEL })
     ).toBeDisabled();
     expect(
       screen.getByRole("button", { name: "Clear selection" })

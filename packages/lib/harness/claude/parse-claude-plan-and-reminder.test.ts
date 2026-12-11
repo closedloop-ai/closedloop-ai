@@ -2,8 +2,6 @@ import { describe, expect, it } from "vitest";
 import { parseClaudeTranscript } from "./parse-claude";
 import { ASSISTANT_LINE, USER_LINE } from "./parse-claude.test-fixtures";
 
-// FEA-3553: Claude implementation plans were silently dropped. These pin both
-// extraction sources plus the negative case.
 describe("parseClaudeTranscript plan extraction (FEA-3553)", () => {
   it("captures a plan from ExitPlanMode tool input", async () => {
     const plan =

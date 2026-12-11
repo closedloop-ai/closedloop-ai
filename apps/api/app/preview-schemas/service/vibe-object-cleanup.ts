@@ -1,18 +1,3 @@
-/**
- * Deleting a vibe environment's S3 objects with its schema (ISS-12056).
- *
- * A private internal of `app/preview-schemas/service.ts`. A vibe environment
- * writes every object under `vibe-environments/<schema>/` in stage's shared
- * buckets (the keyspace prefix in `@repo/aws`), so those objects are deleted
- * by that prefix: right after a branch's schema is dropped, and by the daily
- * sweep for any prefix whose schema no longer exists, which also collects what
- * a failed or capped deletion and any other drop path left behind.
- *
- * Runs on stage, whose client has no keyspace prefix, so the prefixes here are
- * the real keys. An S3 failure is logged and counted; it never turns a
- * completed DROP into a failed one.
- */
-
 import { deleteObjects, listCommonPrefixes, listObjects } from "@repo/aws";
 import { config, S3_BATCH_DELETE_MAX_KEYS } from "@repo/aws/s3-client";
 import { Prisma, withDb } from "@repo/database";
@@ -31,34 +16,21 @@ import { log } from "@repo/observability/log";
 import type { DropBudget } from "./drop-budget";
 
 export type VibeObjectCleanupReport = {
-  /** Objects deleted. */
   deleted: number;
-  /** Bucket prefixes left empty. */
   cleared: number;
-  /** Bucket prefix listings or deletions that hit their page cap. */
   truncated: number;
-  /** Bucket prefixes whose listing or deletion failed. */
   errored: number;
-  /** Orphaned prefixes the sweep found but left for the next run. */
   deferred: number;
 };
 
-/** Pages of up to 1,000 keys deleted per bucket prefix in one call. */
 export const VIBE_OBJECT_PAGES_PER_PREFIX = 10;
-/** Orphaned bucket prefixes one sweep deletes; the rest wait for the next. */
 export const VIBE_ORPHAN_PREFIXES_PER_SWEEP = 25;
-/** Pages of prefix listing read per bucket when looking for orphans. */
 export const VIBE_PREFIX_LISTING_PAGES = 5;
 
 export function emptyVibeObjectCleanupReport(): VibeObjectCleanupReport {
   return { deleted: 0, cleared: 0, truncated: 0, errored: 0, deferred: 0 };
 }
 
-/**
- * The sweep's summary line and exit code, with the object report beside the
- * schema counters. Failed or incomplete S3 cleanup fails the exit code like a
- * failed DROP, so objects left in stage's buckets cannot go unnoticed.
- */
 export function summarizeSweep(
   counters: CategoryCounters,
   report: VibeObjectCleanupReport
@@ -77,7 +49,6 @@ export function summarizeSweep(
   return { summary, exitCode };
 }
 
-/** Deletes every object under a dropped schema's prefix in every bucket. */
 export async function deleteVibeEnvironmentObjects(
   schemaName: string
 ): Promise<VibeObjectCleanupReport> {
@@ -89,10 +60,6 @@ export async function deleteVibeEnvironmentObjects(
   return report;
 }
 
-/**
- * Deletes the objects of every `vibe-environments/<schema>/` prefix whose
- * schema is gone from `pg_namespace`, bounded per run and by the sweep budget.
- */
 export async function sweepOrphanedVibeObjects(
   budget: DropBudget
 ): Promise<VibeObjectCleanupReport> {
@@ -125,7 +92,6 @@ export async function sweepOrphanedVibeObjects(
   return report;
 }
 
-/** Every configured bucket a vibe environment can write to, once each. */
 function vibeObjectBuckets(): string[] {
   const buckets = [
     config.TRANSCRIPTS_BUCKET,
@@ -170,11 +136,6 @@ async function clearBucketPrefix(
   }
 }
 
-/**
- * The `vibe-environments/<schema>/` prefixes in `bucket` whose schema does not
- * exist. A listing or lookup failure counts as one errored prefix and answers
- * none, so nothing is deleted on a guess.
- */
 async function findOrphanedPrefixes(
   bucket: string,
   report: VibeObjectCleanupReport

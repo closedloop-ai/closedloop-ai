@@ -8,20 +8,16 @@ import { useCustomFieldDetailsRows } from "./custom-field-details-rows";
 
 type RowsChildren = (rows: readonly DetailsField[]) => ReactNode;
 
-/**
- * Hands a Details host its custom-field rows (ISS-12302). With no reader
- * (desktop Local mode, or no data source at all) or no entity id, the host
- * gets no rows and the custom-field reads are never mounted, so nothing is
- * requested and a mount without an API port (Storybook) does not throw.
- */
 export function CustomFieldDetailsRowsScope({
   children,
+  enabled = true,
   entityId,
   entityType,
   itemLabel,
   readValues,
 }: Readonly<{
   children: RowsChildren;
+  enabled?: boolean;
   entityId: string | null | undefined;
   entityType: CustomFieldEntityType;
   itemLabel: string;
@@ -32,6 +28,7 @@ export function CustomFieldDetailsRowsScope({
   }
   return (
     <CustomFieldDetailsRowsReader
+      enabled={enabled}
       entityId={entityId}
       entityType={entityType}
       itemLabel={itemLabel}
@@ -47,6 +44,7 @@ function CustomFieldDetailsRowsReader({
   ...input
 }: Readonly<{
   children: RowsChildren;
+  enabled: boolean;
   entityId: string;
   entityType: CustomFieldEntityType;
   itemLabel: string;

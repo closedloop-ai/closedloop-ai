@@ -19,10 +19,6 @@ type AttachmentActionToolOptions = {
 
 const DOCUMENT_ID_EXAMPLES = ["PRD-7", "PLN-12", "FEA-42"];
 
-/**
- * Register an MCP tool that calls a document attachment item endpoint and
- * serializes the API response as text content.
- */
 export function registerAttachmentActionTool<TResponse>(
   server: McpServer,
   apiClient: ApiClient,

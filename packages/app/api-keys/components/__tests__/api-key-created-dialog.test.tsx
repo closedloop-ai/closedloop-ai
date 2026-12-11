@@ -63,8 +63,6 @@ describe("ApiKeyCreatedDialog", () => {
   });
 
   it("offers no close control until the key has been acknowledged", async () => {
-    // The dismissal is gated on the acknowledgement, so a drawn, focusable X
-    // that silently no-ops would be a control lying about what it does.
     const user = userEvent.setup();
     render(<ApiKeyCreatedDialog {...DEFAULT_PROPS} />);
 

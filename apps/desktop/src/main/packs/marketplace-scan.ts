@@ -1,20 +1,3 @@
-/**
- * @file marketplace-scan.ts — the per-marketplace arms of the Claude plugin
- * pack projection, extracted from `scanClaudeMarketplaces` in pack-scanner.ts
- * (ISS-7686). `scanClaudeMarketplaces` still owns the registry read, the
- * reserved-pack skip, the source-url lookup and the count fold; everything
- * below is what it does PER marketplace once that dispatch has been made.
- *
- * The skill-emission loop was written out twice — once for a bundled
- * marketplace and once per plugin — and differed in exactly two values, so
- * `emitPluginSkills` is the single copy both arms call.
- *
- * The only edge back to pack-scanner.ts is the `PackScanSink` TYPE, which
- * `verbatimModuleSyntax` erases from the emitted JS, so the runtime import
- * graph stays one-directional. Keep it that way: a value import from
- * pack-scanner.ts here would make the two modules load each other.
- */
-
 import path from "node:path";
 
 import { resolveClaudeHome } from "./claude-home.js";
@@ -31,41 +14,18 @@ import {
   safeStat,
 } from "./skill-files.js";
 
-/**
- * One installed plugin belonging to a marketplace, as the pack projection
- * needs it: the registry entry minus the `marketplace` key the grouping
- * already consumed.
- */
 export type MarketplacePlugin = {
   pluginName: string;
   installPath: string;
   version: string | null;
 };
 
-/**
- * Partial counts one marketplace arm contributes. The caller folds these into
- * its running totals and adds the `marketplaces` tick itself, because that one
- * is per-marketplace rather than per-arm.
- *
- * `plugins` carries a tally nothing reads — `ScanMarketplacesResult` declares
- * it optional and no consumer in `apps/desktop` looks at it. It is threaded
- * through so this extraction leaves the value byte-identical; deleting it is
- * its own change, not this one's (ISS-7686). Only the per-plugin arm ever
- * returns a nonzero, which is why the bundled arm reports 0 rather than 1.
- */
 export type MarketplaceScanCounts = {
   installs: number;
   skills: number;
   plugins: number;
 };
 
-/**
- * Group flat registry entries by marketplace name.
- *
- * The pack projection collapses a marketplace bundle to ONE pack, so it only
- * groups entries that carry a marketplace (`<name>@<marketplace>`); a plugin
- * installed directly into the harness (null marketplace) is not a pack.
- */
 export function groupInstalledPluginsByMarketplace(
   entries: readonly ClaudePluginRegistryEntry[]
 ): Map<string, MarketplacePlugin[]> {
@@ -85,15 +45,6 @@ export function groupInstalledPluginsByMarketplace(
   return byMarketplace;
 }
 
-/**
- * Walk one plugin's `skills/` tree and emit a skill row per SKILL.md found,
- * returning how many were emitted.
- *
- * `skillIdRoot` and `packId` are the only things the two marketplace arms
- * disagree on: a bundled marketplace attributes every skill to the marketplace
- * pack keyed off the shared cache root, while a per-plugin marketplace
- * attributes each to its own plugin pack keyed off that plugin's install path.
- */
 export async function emitPluginSkills(options: {
   skillsRoot: string;
   skillIdRoot: string;
@@ -131,11 +82,6 @@ export async function emitPluginSkills(options: {
   return emitted;
 }
 
-/**
- * BUNDLED PATH: closedloop-ai and friends — the marketplace IS the pack and
- * its sub-plugins are skills, so one pack row is written against the shared
- * plugin cache root and every plugin's skills aggregate under it.
- */
 export async function scanBundledMarketplace(options: {
   marketplace: string;
   plugins: readonly MarketplacePlugin[];
@@ -174,11 +120,6 @@ export async function scanBundledMarketplace(options: {
   return { installs: 1, skills, plugins: 0 };
 }
 
-/**
- * PER-PLUGIN PATH: claude-plugins-official, superpowers-marketplace, etc. —
- * each plugin becomes its own pack, keyed on the plugin name so the catalog's
- * "installed" join lines up.
- */
 export async function scanPerPluginMarketplace(options: {
   plugins: readonly MarketplacePlugin[];
   sourceUrl: string | null;

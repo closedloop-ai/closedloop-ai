@@ -17,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   type BranchRowInput,
   branchRow,
+  CACHE_FILE_CHANGE_TOTALS,
   NOW,
   ORGANIZATION_ID,
   pullRequest,
@@ -33,33 +34,12 @@ import {
 } from "./canonical-projection";
 import { emptyUsage, type SessionUsage } from "./session-usage-window";
 
-/**
- * ISS-6660 — the four cloud branch projection entry points. They compose
- * (`row` ⊂ `detail`, `detail` → `finalize`), and the failures this repo keeps
- * shipping live in the seams between them, not inside any one function:
- *
- * - the LIST and DETAIL entry points run DIFFERENT associated-PR selectors, so
- *   they can pick different PRs and make one branch tell two stories;
- * - the REFRESH entry point must not claim canonical V1 enrichment it has not
- *   loaded;
- * - `finalize` rewrites membership and cost from the detail's own sessions
- *   AFTER projection, so a fixture literal fed into it cannot catch drift in
- *   the intermediate shape.
- *
- * Every `finalize` case below is therefore fed the real output of
- * `projectCanonicalCloudBranchDetail`, never a hand-built projection.
- */
-
 type BranchDetailInput = Parameters<
   typeof projectCanonicalCloudBranchDetail
 >[0];
 
 describe("list and detail projections of the same branch", () => {
   it("select the same pull request, so status and PR identity cannot disagree between the two screens", () => {
-    // A stale merged PR alongside the live one. List and detail both run
-    // `projectCloudOwnedBranchAssociatedPullRequests`; if the two entry points
-    // ever diverge the branch reads "merged" in the table and "open" on its own
-    // page, with a different PR number on each.
     const row = branchRow({
       pullRequestDetails: [
         pullRequest({
@@ -94,10 +74,6 @@ describe("list and detail projections of the same branch", () => {
   });
 
   it("keeps the branch ref head separate from the selected PR's historical head", () => {
-    // `headSha` is the selected PR's revision and is only known once the heavy
-    // PR detail is loaded; `branchHeadSha` is the ref's own head. Collapsing
-    // them makes the detail claim the branch sits at a PR revision it may have
-    // moved past — with no PR detail loaded here, the PR head is unknown.
     const detail = projectCanonicalCloudBranchDetail(
       detailRow(branchRow({})),
       ORGANIZATION_ID
@@ -108,11 +84,6 @@ describe("list and detail projections of the same branch", () => {
   });
 
   it("surfaces the branch's eligible activity atom as canonical Last-active", () => {
-    // Also keeps the shared fixture honest: `latestEligibleCloudBranchActivityAtom`
-    // silently drops an atom whose version, source, attribution kind or
-    // completeness is off-vocabulary, and an ineligible fixture atom would leave
-    // every case in this file projecting against no activity evidence at all
-    // while reading as though it supplied some.
     const listRow = projectCanonicalCloudBranchRow(
       branchRow({}),
       ORGANIZATION_ID
@@ -123,8 +94,6 @@ describe("list and detail projections of the same branch", () => {
   });
 
   it("falls back to the local artifact status and reports no PR when the branch has none linked", () => {
-    // With no PR evidence the local artifact status is the only signal, and a
-    // locally-closed branch must not read as Open just because no PR was found.
     const row = branchRow({
       status: GitHubPRState.Closed,
       pullRequestDetails: [],
@@ -150,12 +119,6 @@ describe("list and detail projections of the same branch", () => {
 
 describe("the detail's selected-PR checks (ISS-8241 Half A)", () => {
   it("withholds the branch's rollup that the list is still right to report", () => {
-    // The two surfaces answer DIFFERENT questions and this is where they stop
-    // agreeing on purpose: one branch row's checks are the branch's, but the
-    // detail names ONE pull request, and the fixture's rollup was never measured
-    // at that pull request's head. Serving it here is the ISS-8241 defect.
-    // The shared fixture already stores a Passing rollup over 3 checks, and
-    // never says which head it measured — the pre-ISS-8241 state of every row.
     const row = branchRow({});
 
     const listRow = projectCanonicalCloudBranchRow(row, ORGANIZATION_ID);
@@ -177,9 +140,6 @@ describe("the detail's selected-PR checks (ISS-8241 Half A)", () => {
   });
 
   it("carries the same withheld answer into the canonical block, not just the compatibility copy", () => {
-    // `canonicalProjection.list.selectedPullRequest` is the structure that names
-    // the branch's rollup after the selected pull request. A consumer reading it
-    // instead of the top-level scalars must not be told a different story.
     const detail = projectCanonicalCloudBranchDetail(
       detailRow(branchRow({})),
       ORGANIZATION_ID,
@@ -225,11 +185,6 @@ describe("the detail's selected-PR checks (ISS-8241 Half A)", () => {
   });
 
   it("will not call the population passing while rows it counted are missing", () => {
-    // The compatibility scalar and the canonical block BOTH have to withhold it.
-    // `checks_status` is not covered by the head-sha gate — a `synchronize`
-    // redelivery and the backfill lane each move it at an unchanged head — so
-    // neither field may be served from that column, and one passing row out of
-    // three says nothing about the two nobody fetched.
     const detail = projectCanonicalCloudBranchDetail(
       detailRow(branchRow({}), {
         checksDetailHeadSha: SELECTED_PR_HEAD,
@@ -267,54 +222,46 @@ function measuredRow(position: number, conclusion: string) {
   };
 }
 
-describe("a capped file cache on the canonical list projection", () => {
-  // ISS-6127 (tamsinb review): the main list/detail LOC path is the one a user
-  // actually reads, and it was summing a CAPPED cache into a confident, short
-  // number. A provider that caps a compare below the 500-row heuristic passes
-  // every count guard, so the flag is the only signal — this pins that the
-  // projection reads it and takes the same unknown exit a stale cache takes.
+describe("a capped file cache on the canonical detail projection", () => {
   it("rejects a capped cache's short sum and falls back to the connected PR", () => {
     const row = branchRow({});
     row.branch.fileCacheCapped = true;
 
-    const listRow = projectCanonicalCloudBranchRow(row, ORGANIZATION_ID);
+    const detail = projectCanonicalCloudBranchDetail(
+      detailRow(row),
+      ORGANIZATION_ID
+    );
 
-    // The cache sums to 30/4; the PR reports 10/2. Reading the PR proves the
-    // capped sum was rejected rather than trusted.
-    expect(listRow.canonicalProjection?.list.changes).toEqual({
+    expect(detail.canonicalProjection?.list.changes).toEqual({
       additions: 10,
       deletions: 2,
       filesChanged: 1,
     });
-    // The PR fallback is the DISPLAY answer. The analytics basis must stay
-    // unknown — it is sourced from the file cache, not the PR, and a future
-    // change sourcing it from `loc` would leak 10/2 in here with the suite
-    // green.
-    expect(listRow.analyticsAdditions).toBeNull();
-    expect(listRow.analyticsDeletions).toBeNull();
+    expect(detail.analyticsAdditions).toBeNull();
+    expect(detail.analyticsDeletions).toBeNull();
   });
 
   it("still trusts an uncapped cache, so the guard cannot be vacuous", () => {
     const row = branchRow({});
     row.branch.fileCacheCapped = false;
 
-    const listRow = projectCanonicalCloudBranchRow(row, ORGANIZATION_ID);
+    const detail = projectCanonicalCloudBranchDetail(
+      detailRow(row),
+      ORGANIZATION_ID
+    );
 
-    expect(listRow.canonicalProjection?.list.changes).toEqual({
+    expect(detail.canonicalProjection?.list.changes).toEqual({
       additions: 30,
       deletions: 4,
       filesChanged: 1,
     });
-    expect(listRow.analyticsAdditions).toBe(30);
-    expect(listRow.analyticsDeletions).toBe(4);
+    expect(detail.analyticsAdditions).toBe(30);
+    expect(detail.analyticsDeletions).toBe(4);
   });
 });
 
 describe("cost on the canonical list projection", () => {
   it("omits the attributed field entirely rather than serialising a 0.00 a caller would render", () => {
-    // Version-skewed consumers read `attributedCostUsd` when present. An
-    // un-computed share must be ABSENT from the wire payload, not `0` (which
-    // claims a priced zero) and not `null` unless the caller resolved one.
     const listRow = projectCanonicalCloudBranchRow(
       branchRow({}),
       ORGANIZATION_ID
@@ -342,7 +289,6 @@ describe("cost on the canonical list projection", () => {
 
     expect(listRow.attributedCostUsd).toBe(4);
     expect(listRow.canonicalProjection?.list.cost.attributedUsd).toBe(4);
-    // The replicated compatibility field keeps its own raw semantics.
     expect(listRow.estimatedCostUsd).toBe(12);
   });
 
@@ -370,8 +316,6 @@ describe("projectCloudBranchRefreshDetail", () => {
     expect(enriched.canonicalProjection?.version).toBe(
       BranchProjectionVersion.V1
     );
-    // The compatibility fields are still projected; only the canonical claim
-    // is withheld.
     expect(refresh.status).toBe(enriched.status);
     expect(refresh.branchName).toBe(enriched.branchName);
   });
@@ -390,8 +334,6 @@ describe("projectCloudBranchRefreshDetail", () => {
 
 describe("finalizeCanonicalCloudBranchDetail", () => {
   it("drops reviewed-only sessions from membership so the detail's session count matches the list corpus", () => {
-    // A reviewer's session is linked to the branch but never wrote to it. It
-    // must not inflate the branch's qualifying session count.
     const detail = detailWithSessions([
       costedSession("wrote-1", 12, BranchParticipationKind.Wrote),
       costedSession("reviewed-1", 90, BranchParticipationKind.Reviewed),
@@ -408,8 +350,6 @@ describe("finalizeCanonicalCloudBranchDetail", () => {
   });
 
   it("excludes a reviewed session's spend from both canonical cost figures", () => {
-    // The regression this guards: the reviewer's $90 leaking into the branch's
-    // cost because membership was filtered but cost was not.
     const detail = detailWithSessions([
       costedSession("wrote-1", 12, BranchParticipationKind.Wrote),
       costedSession("reviewed-1", 90, BranchParticipationKind.Reviewed),
@@ -425,8 +365,6 @@ describe("finalizeCanonicalCloudBranchDetail", () => {
     finalizeCanonicalCloudBranchDetail(detail);
 
     const cost = detail.canonicalProjection?.list.cost;
-    // Hand-computed: replicated = 12 (the reviewer's 90 is not this branch's
-    // spend); attributed = 12 / 3 = 4.
     expect(cost?.replicatedUsd).toBe(12);
     expect(cost?.attributedUsd).toBe(4);
   });
@@ -446,9 +384,6 @@ describe("finalizeCanonicalCloudBranchDetail", () => {
   });
 
   it("keeps a branch's attributed cost known when one session is free and another is unpriced", () => {
-    // The adversarial mix for the priced-zero flag: a `||=` over the SHARE
-    // rather than over `share != null` reads the free session's 0 as falsy and
-    // reports the whole branch as cost-unavailable, even though $0 is known.
     const detail = detailWithSessions([
       costedSession("free", 0, BranchParticipationKind.Wrote),
       costedSession("unpriced", null, BranchParticipationKind.Wrote),
@@ -468,9 +403,6 @@ describe("finalizeCanonicalCloudBranchDetail", () => {
   });
 
   it("keeps a genuinely free session's replicated and attributed cost at a priced zero", () => {
-    // A session that ran and cost nothing is known-zero. Collapsing either
-    // branch cost field to `null` would render "cost unavailable" for a branch
-    // whose cost IS known.
     const detail = detailWithSessions([
       costedSession("wrote-1", 0, BranchParticipationKind.Wrote),
     ]);
@@ -500,8 +432,6 @@ describe("finalizeCanonicalCloudBranchDetail", () => {
   });
 
   it("does not overwrite AwaitingSync with NoSessions while the branch is still syncing", () => {
-    // "Still loading" and "genuinely has nothing" are different answers. A
-    // syncing branch with no sessions yet must not claim the latter.
     const syncing = branchRow({});
     syncing.branch.syncStatus = BranchSyncStatus.Syncing;
     syncing.branch.lastSyncCompletedAt = null;
@@ -525,12 +455,6 @@ describe("finalizeCanonicalCloudBranchDetail", () => {
 });
 
 describe("the selected PR's own base ref and author (ISS-8241)", () => {
-  // The owning Branch's `baseBranch` is the branch's CURRENT target, which a
-  // branch reused for a later PR has already moved. Reading it here would make
-  // every earlier PR of that branch claim the newer target as a measured value —
-  // the defect ISS-8155 removed from the projection read, arriving on this
-  // surface instead. The fixture's branch base and the PR's base are deliberately
-  // different so a fallback cannot pass.
   it("serves the pull request's own columns, not the branch's current base", () => {
     const detail = projectCanonicalCloudBranchDetail(
       detailRow(branchRow({})),
@@ -561,14 +485,12 @@ describe("the selected PR's own base ref and author (ISS-8241)", () => {
       selectedPullRequestDetail({ baseRefName: null, authorLogin: null })
     );
 
-    // `branchRow` bases the branch on `main`; null must survive as null.
     expect(detail.baseBranch).toBe("main");
     expect(detail.selectedPullRequest?.baseRefName).toBeNull();
     expect(detail.selectedPullRequest?.authorLogin).toBeNull();
   });
 });
 
-/** Build a detail through the real projection, then hand it to `finalize`. */
 function detailWithSessions(sessions: BranchSession[]) {
   return projectCanonicalCloudBranchDetail(
     detailRow(branchRow({})),
@@ -627,7 +549,6 @@ function detailRow(
   return {
     ...row,
     targetLinks: [],
-    // ISS-12197: the Artifact row's Details-tab fields, unset by default.
     slug: null,
     updatedAt: NOW,
     dueDate: null,
@@ -636,9 +557,7 @@ function detailRow(
     project: null,
     branch: {
       ...row.branch,
-      // ISS-8241 Half A: the rest of the stored checks projection, DETAIL-only.
-      // Unwritten by default, which is what every branch that never had its
-      // checks measured actually holds.
+      fileChangeTotals: CACHE_FILE_CHANGE_TOTALS,
       checksDetailTruncated: false,
       checksDetailProviderState: null,
       checksDetailUnavailableReason: null,
@@ -651,7 +570,6 @@ function detailRow(
 
 const SELECTED_PR_HEAD = "c".repeat(40);
 
-/** The heavy selected-PR row the detail projection enriches from. */
 function selectedPullRequestDetail(
   overrides: Partial<SelectedBranchPullRequestDetail>
 ): SelectedBranchPullRequestDetail {
@@ -712,9 +630,9 @@ describe("linked-session membership on the list row (ISS-8972)", () => {
     vi.useRealTimers();
   });
 
-  it("derives ids, count, and entries from the same non-reviewed population", () => {
+  it("derives ids and entries from the same non-reviewed population the stored count counts", () => {
     const listRow = projectCanonicalCloudBranchRow(
-      branchRow({}),
+      branchRow({ branch: { sessionCount: 1 } }),
       ORGANIZATION_ID,
       undefined,
       membershipUsage([
@@ -742,19 +660,6 @@ describe("linked-session membership on the list row (ISS-8972)", () => {
   });
 
   it("ISS-10364: an awaiting-input session's chip now reads Active, not Waiting", () => {
-    // COUNTERFACTUAL. A blocked run stores `active` and carries
-    // `awaiting_input_since`, and the chip used to derive Waiting from it
-    // (whitlockk review). The operator retired that word on 2026-09-23, so the
-    // branch chip says Active. The `awaiting_input_since` COLUMN is untouched;
-    // only the word is gone.
-    //
-    // This pins the CHIP alone (tamsinb review, #7820). The Sessions list and
-    // the detail title chip derive separately — through
-    // `resolveDisplayedSessionStatusWithWaiting` and
-    // `resolveSessionDetailDisplayStatus` — and both still project Waiting for
-    // this row, so the three surfaces do NOT agree on this head. That split
-    // opens here and closes when the renderer projection is retired; do not
-    // read this case as cross-surface agreement until it is.
     const listRow = projectCanonicalCloudBranchRow(
       branchRow({}),
       ORGANIZATION_ID,
@@ -774,12 +679,9 @@ describe("linked-session membership on the list row (ISS-8972)", () => {
   });
 
   it("caps the described entries per branch while the count stays exact", () => {
-    // davetho review: the page bound limits BRANCHES, not the Sessions on one
-    // of them. The count must survive the cap — it is what the column falls back
-    // to when it cannot describe every Session.
     const overLimit = BRANCH_MEMBERSHIP_SESSION_LIMIT + 7;
     const listRow = projectCanonicalCloudBranchRow(
-      branchRow({}),
+      branchRow({ branch: { sessionCount: overLimit } }),
       ORGANIZATION_ID,
       undefined,
       membershipUsage(
@@ -865,8 +767,6 @@ describe("linked-session membership on the list row (ISS-8972)", () => {
   });
 
   it("keeps an unresolved owner distinct from a Session with no owner", () => {
-    // `apps/api/app/branches/AGENTS.md`: collapsing these makes a chip claim
-    // nobody owns a run that is owned by someone we could not look up.
     const listRow = projectCanonicalCloudBranchRow(
       branchRow({}),
       ORGANIZATION_ID,

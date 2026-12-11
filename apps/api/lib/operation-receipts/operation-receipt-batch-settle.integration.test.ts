@@ -1,8 +1,3 @@
-/**
- * ISS-12552: a batch route records several receipts under one MCP call, and
- * `settle` gives every one of them its late bind, so a claim already waiting
- * on any receipt of the batch binds to that receipt, against a real Postgres.
- */
 import {
   OperationEvidenceOutcome,
   OperationKind,

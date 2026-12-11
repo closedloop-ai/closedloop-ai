@@ -12,15 +12,6 @@ import {
 } from "@repo/app/branches/lib/branch-sort-group";
 import { afterEach, describe, expect, it } from "vitest";
 
-/**
- * ISS-9666 — Branches status order is DATA, not the display string.
- *
- * Both comparators used to sort on `BRANCH_STATUS_CONFIG[status].label` via
- * `localeCompare`, so the table's row order was a function of copy: renaming
- * "Changes requested" or translating "In review" silently reordered rows for
- * every reader. These tests rename the labels at runtime and require the order
- * to hold.
- */
 const ORIGINAL_LABELS = new Map<string, string>(
   Object.entries(BRANCH_STATUS_CONFIG).map(
     ([status, config]) => [status, config.label] as const
@@ -70,12 +61,10 @@ describe("branch status sorting is independent of the display label", () => {
     ).toEqual(before);
   });
 
-  it("orders rows by the canonical rank, spelled out independently", () => {
-    // Pinned to literal status values rather than read back off
-    // BRANCH_STATUS_SORT_ORDER, which is the thing under test.
+  it("orders rows by the rendered label A to Z, spelled out independently", () => {
     expect(
       ids(sortBranchRows(statusRows(), BranchSortKey.Status, BranchSortDir.Asc))
-    ).toEqual(["open", "review", "merged", "draft", "blocked", "closed"]);
+    ).toEqual(["closed", "merged", "draft", "blocked", "open", "review"]);
     expect(BRANCH_STATUS_SORT_ORDER).toEqual([
       "open",
       "review",
@@ -87,10 +76,6 @@ describe("branch status sorting is independent of the display label", () => {
   });
 });
 
-/**
- * Reverse-alphabetical labels: under the old comparator this maximally inverts
- * the ordering, so a comparator that still reads a label cannot pass by luck.
- */
 function renameEveryLabelToReverseAlphabetical(): void {
   const statuses: string[] = [...ORIGINAL_LABELS.keys()].sort().reverse();
   for (const [index, status] of statuses.entries()) {
@@ -100,7 +85,6 @@ function renameEveryLabelToReverseAlphabetical(): void {
 }
 
 function statusRows(): BranchRow[] {
-  // Deliberately shuffled relative to the canonical rank.
   return [
     BranchRowStatus.Closed,
     BranchRowStatus.Open,

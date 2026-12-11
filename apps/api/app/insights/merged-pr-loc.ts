@@ -1,41 +1,5 @@
-/**
- * Merged-PR identity and lines-of-change resolution for the Delivery insights
- * (PLN-1535 M4; identity extended to the sibling facets by ISS-5411).
- *
- * This is the SSOT for two things a projected `PullRequestDetail` row set needs
- * before any Delivery figure is taken of it: WHICH PULL REQUEST a row is
- * ({@link projectedPrIdentity}, {@link dedupeMergedPrs}) and HOW MANY LINES it moved
- * ({@link mergedPrLocTotals}). Every merged-PR facet in one Delivery response
- * reads the same identity here, so they all report pull requests rather than
- * rows.
- *
- * ISS-11589 moved the twin tie-break and the per-row size out to
- * `@repo/lib/pull-requests/merged-pr-twin-resolution`, which `packages/lib` can
- * import: the Branches card was dropping both rows of a twin pair this module
- * resolves, so one label published two populations.
- *
- * The LOC half replaces the previous
- * branch-file-cache derivation, which was wrong in two ways the plan's D1 calls
- * out by name:
- *
- * 1. **It double-counted multi-PR branches.** LOC was summed per BRANCH
- *    artifact and then read once per merged PR, so a branch carrying two merged
- *    PRs in the window contributed its whole line total twice. Reading LOC off
- *    the PR row makes each PR contribute exactly its own diff, and deduping by
- *    PR identity stops one real PR projected by two producers from counting
- *    twice.
- * 2. **It reported unknown LOC as zero.** An un-enriched branch folded into the
- *    KLOC sum as `0` — described at the call site as "harmless for a sum", but
- *    it silently understated a real number with no indication that anything was
- *    missing. Here `null` additions/deletions mean UNKNOWN and are excluded
- *    from the sum, counted, and reported as a coverage exclusion instead.
- *
- * Lives in this sibling module rather than the grandfathered `service.ts` so
- * the cohesive LOC logic and its focused tests live together and that file
- * shrinks. Mirrors the Branches read service's `branch-loc.ts` split.
- */
-
 import {
+  comparableKpi,
   KpiFormat,
   kpi,
   SizeCoveragePopulation,
@@ -50,90 +14,27 @@ import {
 } from "@repo/lib/pull-requests/merged-pr-twin-resolution";
 import type { DeliveryPullRequestFacts } from "./delivery-pull-request-facts";
 
-/**
- * The projection fields this module needs to identify one merged PR.
- *
- * Split from {@link MergedPrLocInput} by ISS-5411 so a caller that only needs
- * to COUNT distinct pull requests can select these five columns and skip the
- * diff stats — the identity never depends on them.
- */
 export type ProjectedPrIdentityInput = {
-  /** Row primary key — the last-resort identity for a repo-less row. */
   id: string;
   number: number;
-  /** GitHub node id; globally unique when present, so the strongest identity. */
   githubId: string | null;
-  /**
-   * Installed repository authority, when the row is linked to an App-owned repo
-   * record. This wins over the denormalized PR row name because an App row can
-   * retain stale text there while admission resolves through the installed repo.
-   */
   repository?: { fullName: string } | null;
-  /** Normalized `owner/name`; the repo-less/Desktop fallback identity. */
   repositoryFullName: string | null;
-  /** Installation-repo surrogate; only App-adopted rows carry it. */
   repositoryId: string | null;
 };
 
-/** The projection fields this module needs to identify and size one merged PR. */
 export type MergedPrLocInput = ProjectedPrIdentityInput & {
   additions: number | null;
   deletions: number | null;
 };
 
-/** Deduped, null-preserving totals over the merged PRs in a window. */
 export type MergedPrLocTotals = {
-  /** Sum over PRs with KNOWN LOC. An unknown PR is never folded in as zero. */
   totalLines: number;
-  /**
-   * Per-PR sizes for PRs with KNOWN LOC — the Median-PR-size population. A
-   * known-zero PR (both counts present, no lines touched) belongs here; an
-   * unknown one does not.
-   */
   knownLocValues: number[];
-  /** Deduped merged-PR count — the population every share below is taken of. */
   prCount: number;
-  /** PRs whose projection carries no LOC. The coverage exclusion, not a zero. */
   unknownLocCount: number;
 };
 
-/**
- * Stable identity for one projected pull request.
- *
- * Repo identity LEADS, per the repo-wide PR identity rule: repository plus
- * number when a repository is known, never number alone, because two repos can
- * each have a PR #42 and collapsing them would UNDER-count. The installed
- * repository relation is the strongest repo name when present: admission can
- * resolve an App row through that authority even if the denormalized
- * `repositoryFullName` on the PR row is stale. Repo-less/Desktop rows fall back
- * to their own normalized `repositoryFullName`, so the App row and its Desktop
- * twin still meet on the same canonical `repo:` identity.
- *
- * `githubId` deliberately does NOT lead, though it is the strongest-looking
- * field: `PullRequestDetail.githubId` is `@unique`, so no two rows can ever
- * share one. Keyed first, it can therefore never MERGE a duplicate pair — it can
- * only SPLIT one, by handing a `gh:` key to whichever row got adopted and a
- * `repo:` key to the twin left behind. That pair is not hypothetical:
- * `adoptRepolessPullRequestDetail` stamps the githubId onto exactly one
- * `githubId IS NULL` row and documents leaving "any additional duplicate row
- * untouched", because no unique constraint forbids two of them on one
- * (branchArtifactId, number). Both keep the same `repositoryFullName`, so
- * repo-first is what collapses them — and the double-count this module exists
- * to fix stays fixed.
- *
- * A row with no repo identity at all falls back to its github id, then to its
- * own primary key: two such rows stay separate. Over-counting a genuine
- * duplicate is the lesser error against collapsing two distinct PRs into one.
- *
- * Named for the PROJECTION row it keys, not `mergedPrIdentity`, because
- * `apps/api/lib/session-pr-links.ts` already exports a function by that name for
- * the session→PR-link readers. The two take different inputs (a link's
- * `MergedPrDetail` + branch artifact id vs. a projection row) and need different
- * last-resort fallbacks, so they are not collapsible — but they MUST agree on
- * the shared part of the key, hence the same `toLowerCase()` on the repo. Two
- * identity helpers that case-fold differently would dedupe the same PR in one
- * reader and not the other.
- */
 export function projectedPrIdentity(pr: ProjectedPrIdentityInput): string {
   const repositoryFullName = projectedRepositoryFullName(pr);
   if (repositoryFullName) {
@@ -148,34 +49,12 @@ export function projectedPrIdentity(pr: ProjectedPrIdentityInput): string {
   return `row:${pr.id}`;
 }
 
-/**
- * Dedupe merged PRs by identity, returning the winning ROWS so callers keep
- * every field they selected (the KLOC trend still needs `mergedAt`).
- *
- * `projectedPrIdentity` always yields a key, so no row here is ever
- * unidentified and the shared resolver's count of those is nothing to report.
- */
 export function dedupeMergedPrs<T extends MergedPrLocInput>(
   rows: readonly T[]
 ): T[] {
   return resolveMergedPullRequestTwins(rows, projectedPrIdentity).values;
 }
 
-/**
- * {@link dedupeMergedPrs} for rows that carry their branch artifact's creation
- * instant, with each winner's `branchArtifact.createdAt` rewritten to the
- * EARLIEST creation any of its twin rows carries.
- *
- * The dedupe picks winners by diff-stat quality — a fact with no bearing on
- * timing. Twin rows sit on different branch artifacts, and `Artifact.createdAt`
- * is `@default(now())`, so a winner projected only AFTER the merge would carry
- * a branch-created→merged interval that reads negative and gets dropped by the
- * caller, erasing a valid interval the losing twin still held. Rewriting the
- * winner to the pair's earliest creation — the closest observable stand-in for
- * when the branch actually began — keeps every deduped row self-consistent, so
- * a consumer reading `branchArtifact.createdAt` off a winner gets the pull
- * request's timing, never a fact about which twin won the LOC tie-break.
- */
 export function dedupeMergedPrsWithEarliestCreation<
   T extends MergedPrLocInput & { branchArtifact: { createdAt: Date } },
 >(rows: readonly T[]): T[] {
@@ -206,12 +85,6 @@ export function dedupeMergedPrsWithEarliestCreation<
   });
 }
 
-/**
- * Null-preserving KLOC/coverage inputs over ALREADY-DEDUPED rows — pass
- * the output of {@link dedupeMergedPrs} or of
- * {@link dedupeMergedPrsWithEarliestCreation}, so one window is deduped exactly
- * once and every derived number is taken of the same population.
- */
 export function mergedPrLocTotals(
   dedupedRows: readonly MergedPrLocInput[]
 ): MergedPrLocTotals {
@@ -236,7 +109,6 @@ function projectedRepositoryFullName(
   return pr.repository?.fullName || pr.repositoryFullName;
 }
 
-/** The Delivery KPIs derived wholly from {@link MergedPrLocTotals}. */
 export type MergedLocKpis = {
   kloc: KpiStat;
   loc: KpiStat;
@@ -247,45 +119,17 @@ export type MergedLocKpis = {
   prSize: KpiStat;
 };
 
-/**
- * Builds every Delivery KPI that reads nothing but {@link MergedPrLocTotals}.
- *
- * Lives beside the derivation rather than in the grandfathered `service.ts` for
- * the reason stated in the module header: the KLOC sum
- * and the coverage the two captions quote are one cohesive unit, and splitting
- * them across two files is what let the caption drift from the number before.
- * `service.ts` splices the returned KPIs into its list, so their order on the
- * wire is unchanged.
- */
 export function mergedLocKpis(
   { totalLines, knownLocValues, prCount, unknownLocCount }: MergedPrLocTotals,
-  /**
-   * ISS-11589: the median the Branches card publishes
-   * (`readDeliveryPullRequestFacts`), WITH its own population — the two numbers are
-   * folded over the Product-eligible cohort, not over the row scan the KLOC
-   * figures use, so the median's caption has to quote these and not `prCount`.
-   */
   medianPrSize: Pick<
     DeliveryPullRequestFacts,
     "medianSize" | "merged" | "sized"
-  > | null
+  > | null,
+  prSizeDeltaPct: number | null = null
 ): MergedLocKpis {
-  // A window where NO merged PR carries projected LOC has an UNKNOWN KLOC, not
-  // a KLOC of zero: `round(0/1000)` would render "0.0 thousand lines landed"
-  // over PRs that certainly landed lines — the unavailable-as-real-zero
-  // conflation the shared insights rules forbid. `null` renders `—`. When only
-  // SOME are unknown the sum is a genuine lower bound, so it still reports and
-  // `unknownLocCount` carries how much of the population it could not see.
   const klocValue =
     knownLocValues.length > 0 ? round(totalLines / 1000, 1) : null;
-  // ISS-8184: the same sum on its true basis, on the same no-evidence rule. It
-  // is not `klocValue * 1000` because that value is rounded to one decimal, so
-  // the factor would round-trip a real line count to the nearest hundred.
   const locValue = knownLocValues.length > 0 ? totalLines : null;
-  // ISS-5414: the coverage pair below is `internal` and backs no tile, so this
-  // clause is where it reaches a reader. The KLOC sum is taken over the
-  // sized REST of `prCount`; without it the tile presents that lower bound as if
-  // it were the whole figure.
   const coverageSub = (sub: string) =>
     withSizeCoverage(
       sub,
@@ -293,10 +137,6 @@ export function mergedLocKpis(
       unknownLocCount,
       SizeCoveragePopulation.Merged
     );
-  // The median's own population, which is NOT `prCount`. Both tiles say "sized
-  // N of M", and the two Ms are genuinely different cohorts: a caption quoting
-  // the scan beside a value taken of the eligible set counts a merged pull
-  // request the value excluded.
   const medianCoverageSub = (sub: string) =>
     medianPrSize === null
       ? sub
@@ -314,10 +154,6 @@ export function mergedLocKpis(
       KpiFormat.Number,
       coverageSub("thousand lines landed")
     ),
-    // ISS-8184: the raw-line twin of `kloc`, backing the same tile under the LOC
-    // terminology flag. It ships ALONGSIDE rather than replacing, because the
-    // flag-off shape still needs the thousands operand and a version-skewed
-    // client still reads `kloc`.
     loc: kpi(
       "loc",
       MERGED_LOC_LABEL,
@@ -325,14 +161,6 @@ export function mergedLocKpis(
       KpiFormat.Number,
       coverageSub("lines landed")
     ),
-    // FEA-2947: surface-agnostic MERGED-lines KLOC the shared AI-Impact card reads
-    // as its "Tokens per KLOC" denominator. Here it equals the visible `kloc` tile
-    // above (cloud's `kloc` is ALREADY merged-lines KLOC), but desktop's `kloc` KPI
-    // carries CAPTURED-PR KLOC (its "KLOC captured" tile), so the card cannot rely on
-    // `kloc` meaning "merged lines" on both surfaces — both now expose this dedicated
-    // key with identical (merged-lines) semantics. Flagged `internal` (mirrors the
-    // `mergedCount` reconciliation in FEA-2946): response-only, backs no tile, so it
-    // renders nothing on its own — hence no coverage clause on its caption.
     mergedKloc: kpi(
       "mergedKloc",
       "KLOC merged",
@@ -341,9 +169,6 @@ export function mergedLocKpis(
       "thousand lines landed",
       true
     ),
-    // ISS-8184 ruling 3: the raw-line successor to `mergedKloc`, which stays
-    // emitting until a human approves its removal. Carries LINES, so the
-    // AI-Impact card's ratio needs no factor of its own.
     mergedLoc: kpi(
       "mergedLoc",
       MERGED_LOC_LABEL,
@@ -352,26 +177,6 @@ export function mergedLocKpis(
       "lines landed",
       true
     ),
-    // PLN-1535 M4 coverage pair. Without them the response cannot distinguish
-    // "the org merged this many lines" from "…this many lines THAT WE CAN SEE",
-    // since KLOC and Median PR size are taken over the sized REST of the
-    // population. Both internal (response-only, back no tile) — ISS-5414 renders
-    // them through the two captions above and below instead.
-    //
-    // They ship together on purpose: the population is `mergedPrsScanned` — the
-    // deduped, cap-bounded row scan — NOT the `merged` count, which is the
-    // shared fold's exact uncapped count. "7 without size" beside
-    // "Merged PRs 120" invites the wrong denominator. Both count pull requests
-    // rather than rows (ISS-5411); what still makes them diverge is the scan cap
-    // AND, since ISS-12408, eligibility — the scan admits Product-ineligible
-    // branches the fold excludes, and windows on `merged_at <= end` where the
-    // fold uses `< end`. ISS-12485 owns that second gap.
-    //
-    // Both use plain `kpi()` (ISS-4995): neither computes a prior-window
-    // figure, so the emitted `deltaPct` stays null and now declares
-    // `KpiDeltaBasis.NotComputed` as its reason rather than leaving a reader to
-    // infer "no prior window". Reaching for `comparableKpi` here would claim a
-    // comparison this producer never works out.
     prsWithoutLoc: kpi(
       "mergedPrsWithoutLoc",
       "Merged PRs without size",
@@ -388,15 +193,13 @@ export function mergedLocKpis(
       "deduped merged PRs the size coverage is taken of",
       true
     ),
-    prSize: kpi(
+    prSize: comparableKpi(
       "pr-size",
       "Median PR size",
-      // FEA-2923: `null` (no merged PR with a KNOWN size) renders `—`, not 0.
-      // ISS-11589: read in SQL over the Branches card's population, which is
-      // also the population its caption quotes.
       medianPrSize?.medianSize ?? null,
       KpiFormat.Number,
-      medianCoverageSub("lines changed")
+      medianCoverageSub("lines changed"),
+      prSizeDeltaPct
     ),
   };
 }

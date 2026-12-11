@@ -14,14 +14,12 @@ const PRISMA_MIGRATIONS_RE = /_prisma_migrations/;
 const STATEMENT_TIMEOUT_RE = /^SET statement_timeout = '(\d+)ms'$/;
 const SET_STATEMENT_TIMEOUT = `SET statement_timeout = '${PREFLIGHT_STATEMENT_TIMEOUT_MS}ms'`;
 
-// pg_tables drift row: a table in the target schema NOT owned by current_user.
 const driftRow = (tablename: string, tableowner = "postgres") => ({
   migrate_role: MIGRATE_ROLE,
   tablename,
   tableowner,
 });
 
-// `_prisma_migrations` row shapes (same semantics as preview-at-head.test.ts).
 const appliedRow = (name: string) => ({
   migration_name: name,
   finished_at: new Date("2026-01-01T00:00:00Z"),
@@ -43,10 +41,6 @@ function makeClient(opts: {
   migrationRows?: unknown[];
   connectError?: Error;
   migrationQueryError?: Error;
-  /**
-   * Makes the pg_tables read block, so the ONLY thing that can settle it is the
-   * session's statement_timeout (see `blockedQuery`).
-   */
   blockOwnershipQuery?: boolean;
 }) {
   const calls: { text: string; values?: unknown[] }[] = [];
@@ -94,11 +88,6 @@ function makeDeps(clientOpts: Parameters<typeof makeClient>[0]) {
   };
 }
 
-/**
- * Stands in for Postgres on a blocked statement: it is cancelled (SQLSTATE
- * 57014) once the session's `statement_timeout` elapses, and — the point of the
- * bound — waits FOREVER when the session never set one.
- */
 function blockedQuery(statementTimeoutMs: number | null): Promise<never> {
   return new Promise<never>((_resolve, reject) => {
     if (statementTimeoutMs === null) {
@@ -111,7 +100,6 @@ function blockedQuery(statementTimeoutMs: number | null): Promise<never> {
   });
 }
 
-/** The pg_tables ownership read, wherever it landed among the session's SQL. */
 function ownershipCall(calls: { text: string; values?: unknown[] }[]) {
   return calls.find((call) => PG_TABLES_RE.test(call.text));
 }
@@ -242,9 +230,6 @@ describe("assertMigrateRoleOwnsSchema (ISS-5952)", () => {
       deps
     );
 
-    // `addSchemaToUrl` leaves the url's own `schema=app` in place, so Prisma
-    // migrates "app" — skipping as a preview on the argument would leave the
-    // schema actually at risk unchecked.
     expect(createClient).toHaveBeenCalledTimes(1);
     expect(ownershipCall(calls)?.values).toEqual(["app"]);
   });
@@ -294,7 +279,6 @@ describe("assertMigrateRoleOwnsSchema (ISS-5952)", () => {
 
   it("treats an unparseable drift row as an internal preflight error, never as a clean pass", async () => {
     const { deps, logger } = makeDeps({
-      // The ONE row proving drift, with a null owner the schema rejects.
       ownershipRows: [{ ...driftRow("public_repositories"), tableowner: null }],
       migrationRows: [],
     });

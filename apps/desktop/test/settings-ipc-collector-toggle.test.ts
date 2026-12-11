@@ -1,11 +1,3 @@
-/**
- * @file settings-ipc-collector-toggle.test.ts
- * @description FEA-3741 (slice 1) — the UpdateSettings IPC restarts collectors
- * ONLY when a per-tool collector toggle actually changes value, so a toggle
- * takes effect immediately (stop/resume that harness's watcher + tool-home walk)
- * without a relaunch — and unrelated settings updates never churn the
- * collectors.
- */
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -71,15 +63,12 @@ function setup(): {
       isTrustedSender: () => true,
       settingsStore: store,
       apiKeyStore,
-      pruneAlwaysAllowRules: (rules) => rules ?? [],
       isGoldenMode: () => false,
       cancelManagedOnboardingForUserChange: () => {},
-      getCloudCommandsPaused: () => store.getCloudCommandsPaused(),
-      setCloudCommandsPaused: () => {},
       getCloudConnectionEnabled: () => store.getCloudConnectionEnabled(),
       setCloudConnectionEnabled: () => {},
       sendFlagsChanged: () => {},
-      restartCloudSocket: () => {},
+      restartCloudRegistration: () => {},
       restartCollectors: () => {
         restarts.count += 1;
       },
@@ -113,7 +102,6 @@ test("FEA-3741: toggling a collector flag off restarts collectors and persists t
 
 test("FEA-3741: re-writing the same collector value does NOT restart collectors", async () => {
   const { update, restarts } = setup();
-  // Default is ON; writing ON again is a no-op change.
   await update({ collectClaudeEnabled: true });
   assert.equal(
     restarts.count,
@@ -132,11 +120,12 @@ test("FEA-3741: an unrelated settings update does NOT restart collectors", async
   );
 });
 
-test("FEA-3741: each of the three collector toggles triggers a restart", async () => {
+test("FEA-3741: each collector toggle triggers a restart", async () => {
   for (const key of [
     "collectClaudeEnabled",
     "collectCursorEnabled",
     "collectCopilotEnabled",
+    "collectGrokEnabled",
   ] as const) {
     const { update, restarts } = setup();
     await update({ [key]: false });

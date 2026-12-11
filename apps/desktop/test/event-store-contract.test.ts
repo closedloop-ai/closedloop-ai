@@ -5,14 +5,6 @@ import path from "node:path";
 import { test } from "vitest";
 import { openSqliteAgentDatabase } from "../src/main/database/sqlite.js";
 
-/**
- * Contract test for the events + token-usage store reads on typed Prisma
- * delegates. Seeds rows with raw SQL (so the data is independent of the typed
- * write path) and asserts the reads preserve ordering, the LEFT JOIN session-name
- * semantics (including the name-is-null-when-the-session-row-is-absent case), the
- * COUNT(*) GROUP BY ordering, and the BIGINT -> JS-number coercion.
- */
-
 async function openDb() {
   const dir = await mkdtemp(path.join(os.tmpdir(), "event-store-contract-"));
   const db = await openSqliteAgentDatabase({
@@ -57,11 +49,7 @@ test("FEA-1791: events store reads convert onto typed Prisma delegates", async (
       "sess-b",
       "Session B"
     );
-    // No `sessions` row for sess-orphan: its event must still surface with a
-    // null sessionName (the old LEFT JOIN behavior).
 
-    // Distinct per-type counts (3 / 2 / 1) so the GROUP BY ... ORDER BY count
-    // DESC ordering is unambiguous.
     await seedEvent(db, {
       id: "e1",
       sessionId: "sess-a",
@@ -105,7 +93,6 @@ test("FEA-1791: events store reads convert onto typed Prisma delegates", async (
       createdAt: "2026-06-01T00:00:06.000Z",
     });
 
-    // getBySession: ascending by created_at, scoped to the session.
     const bySession = await db.events.getBySession("sess-a");
     assert.deepEqual(
       bySession.map((e) => e.id),
@@ -114,15 +101,12 @@ test("FEA-1791: events store reads convert onto typed Prisma delegates", async (
     assert.equal(bySession[0].eventType, "UserPromptSubmit");
     assert.equal(bySession[0].agentId, "agent-1");
 
-    // getBySessionAndAgent: further scoped to one agent.
     const byAgent = await db.events.getBySessionAndAgent("sess-a", "agent-1");
     assert.deepEqual(
       byAgent.map((e) => e.id),
       ["e1", "e2"]
     );
 
-    // getAll: newest first, capped, with the session name joined in and null for
-    // the orphaned event whose session row does not exist.
     const all = await db.events.getAll();
     assert.deepEqual(
       all.map((e) => e.id),
@@ -133,24 +117,19 @@ test("FEA-1791: events store reads convert onto typed Prisma delegates", async (
     assert.equal(nameById.get("e4"), "Session B");
     assert.equal(nameById.get("e6"), null);
 
-    // getWithSession: ascending, name resolved for a present session...
     const withSession = await db.events.getWithSession("sess-a");
     assert.deepEqual(
       withSession.map((e) => e.id),
       ["e1", "e2", "e3"]
     );
     assert.ok(withSession.every((e) => e.sessionName === "Session A"));
-    // ...and null when the session row is absent.
     const orphanWithSession = await db.events.getWithSession("sess-orphan");
     assert.deepEqual(
       orphanWithSession.map((e) => [e.id, e.sessionName]),
       [["e6", null]]
     );
-    // No events for the session -> empty (exercises the early-return guard that
-    // skips the session-name lookup).
     assert.deepEqual(await db.events.getWithSession("no-such-session"), []);
 
-    // getCountByType: grouped counts, descending.
     const counts = await db.events.getCountByType();
     assert.deepEqual(counts, [
       { eventType: "UserPromptSubmit", count: 3 },
@@ -186,7 +165,6 @@ test("FEA-1791: tokenUsage.getBySession coerces BIGINT columns to JS numbers, or
     );
 
     const rows = await db.tokenUsage.getBySession("sess-tok");
-    // Ordered by model ASC: "claude-opus-4" < "claude-sonnet-4-5".
     assert.deepEqual(
       rows.map((r) => r.model),
       ["claude-opus-4", "claude-sonnet-4-5"]
@@ -202,7 +180,6 @@ test("FEA-1791: tokenUsage.getBySession coerces BIGINT columns to JS numbers, or
     assert.equal(sonnet.cacheReadTokens, 10);
     assert.equal(sonnet.cacheWriteTokens, 5);
 
-    // Unknown session -> empty.
     assert.deepEqual(await db.tokenUsage.getBySession("nope"), []);
   } finally {
     await db.close();

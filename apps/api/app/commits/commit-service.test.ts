@@ -8,8 +8,6 @@ import {
   reconcileCommitsOnTx,
 } from "./commit-service";
 
-// This suite isolates merge semantics; commit-batch-updates.integration.test.ts
-// exercises the real SQL and its statement budget.
 vi.mock("./commit-batch-updates", () => ({
   updateCommitBatch: async (
     tx: TransactionClient,
@@ -25,10 +23,8 @@ vi.mock("./commit-batch-updates", () => ({
   },
 }));
 
-// A commit whose 7-char abbreviation (what the desktop parses) is a prefix of
-// its full 40-char sha (what the push webhook sends).
 const ABBREV = "1a2b3c4";
-const FULL = `${ABBREV}${"d".repeat(33)}`; // 40 lowercase hex chars
+const FULL = `${ABBREV}${"d".repeat(33)}`;
 
 const ORG = "org-1";
 const REPO = "acme/app";
@@ -53,14 +49,6 @@ type FakeRow = {
   mergeCommitSha: string | null;
 };
 
-/**
- * Minimal in-memory stand-in for the CommitDetail table exercising exactly the
- * operations the reconcile path uses: an (org, repo, sha-prefix) findMany, a
- * batched createMany, and an update-by-id. findMany mirrors Postgres
- * `sha: { startsWith }` semantics — including the `OR` form ISS-8145 issues when
- * one call carries several distinct prefixes — so the git-style prefix match is
- * tested faithfully without a live database.
- */
 function makeFakeTx() {
   const rows: FakeRow[] = [];
   let seq = 0;
@@ -109,9 +97,6 @@ function makeFakeTx() {
             if (args.skipDuplicates) {
               continue;
             }
-            // Mirrors the Postgres unique violation on (org, repo, sha). This is
-            // the error `recordWebhookCommits` catches to retry and merge, so a
-            // fake that quietly absorbed it would hide exactly that regression.
             return Promise.reject(
               Object.assign(new Error("Unique constraint failed"), {
                 code: "P2002",
@@ -208,13 +193,13 @@ describe("reconcileCommitOnTx", () => {
     );
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
-      sha: FULL, // expanded
+      sha: FULL,
       source: CommitProvenanceSource.PushWebhook,
-      message: "feat: real subject", // GitHub authoritative
+      message: "feat: real subject",
       authorName: "Grace Hopper",
       authorLogin: "ghopper",
       filesChanged: 3,
-      linesAdded: 5, // desktop value preserved (webhook did not supply it)
+      linesAdded: 5,
     });
     expect(rows[0].committedAt).toEqual(new Date("2026-07-13"));
   });
@@ -242,15 +227,14 @@ describe("reconcileCommitOnTx", () => {
     );
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
-      sha: FULL, // unchanged (desktop abbrev is shorter)
-      source: CommitProvenanceSource.PushWebhook, // authority retained
-      message: "feat: real subject", // desktop does not overwrite GitHub message
+      sha: FULL,
+      source: CommitProvenanceSource.PushWebhook,
+      message: "feat: real subject",
       authorName: "Grace Hopper",
-      filesChanged: 3, // desktop does NOT overwrite a GitHub-set value
-      linesAdded: 5, // filled (was null)
-      linesRemoved: 2, // filled (was null)
+      filesChanged: 3,
+      linesAdded: 5,
+      linesRemoved: 2,
     });
-    // committedAt is GitHub-owned: the older desktop timestamp does not clobber it.
     expect(rows[0].committedAt).toEqual(new Date("2026-07-13"));
   });
 
@@ -306,9 +290,6 @@ describe("reconcileCommitsOnTx (ISS-8145)", () => {
       )
     );
 
-    // The contract is the ROUND-TRIP COUNT, which is what the 30s per-session
-    // transaction actually spends. The serial loop issued 2N (a read and a
-    // write per commit); this is 2 regardless of N.
     expect(tx.commitDetail.findMany).toHaveBeenCalledTimes(1);
     expect(tx.commitDetail.createMany).toHaveBeenCalledTimes(1);
     expect(tx.commitDetail.create).not.toHaveBeenCalled();
@@ -326,9 +307,6 @@ describe("reconcileCommitsOnTx (ISS-8145)", () => {
 
     await reconcileCommitsOnTx(tx, refs);
 
-    // The desktop re-sends its full ref set on every tick, so this is the
-    // steady state: one identity read and no writes. Before ISS-8145 it was a
-    // read AND an update per commit, all of them storing values already held.
     expect(tx.commitDetail.findMany).toHaveBeenCalledTimes(1);
     expect(tx.commitDetail.update).not.toHaveBeenCalled();
     expect(tx.commitDetail.createMany).not.toHaveBeenCalled();
@@ -338,9 +316,6 @@ describe("reconcileCommitsOnTx (ISS-8145)", () => {
   it("folds two spellings of one commit in the same call into one row", async () => {
     const { rows, tx } = makeFakeTx();
 
-    // The serial loop got this right by accident: the second reconcile read
-    // back the first's insert. A batch that read once must fold explicitly or
-    // it inserts two prefix-compatible rows that never self-heal.
     await reconcileCommitsOnTx(tx, [
       desktopInput({ sha: ABBREV, linesAdded: 5 }),
       webhookInput({ sha: FULL, authorLogin: "octocat" }),
@@ -370,10 +345,6 @@ describe("reconcileCommitsOnTx — conflict and bound (review findings)", () => 
   it("lets a racing insert raise P2002 instead of skipping it silently", async () => {
     const { rows, tx } = makeFakeTx();
     await reconcileCommitsOnTx(tx, [desktopInput()]);
-    // A racing producer inserted the row after this call's identity read, which
-    // the stale snapshot models. `skipDuplicates` would swallow the conflict,
-    // so `recordWebhookCommits` would never retry and the authoritative merge
-    // would be lost — while still counting the commit as written.
     (
       tx.commitDetail.findMany as ReturnType<typeof vi.fn>
     ).mockResolvedValueOnce([]);
@@ -387,10 +358,6 @@ describe("reconcileCommitsOnTx — conflict and bound (review findings)", () => 
   it("does not collapse two longer shas onto one stored abbrev row in ONE call", async () => {
     const { rows, tx } = makeFakeTx();
     await reconcileCommitsOnTx(tx, [desktopInput({ sha: ABBREV })]);
-    // Both extend the SAME stored 7-char row but are not prefix-compatible with
-    // each other, so they are two distinct commits — the shape git produces when
-    // a 7-char abbreviation collides. One batched read resolves both onto that
-    // one row, so without claiming it the second update overwrote the first.
     const longA = `${ABBREV}${"a".repeat(33)}`;
     const longB = `${ABBREV}${"b".repeat(33)}`;
 
@@ -405,8 +372,6 @@ describe("reconcileCommitsOnTx — conflict and bound (review findings)", () => 
 
   it("bounds the identity predicate at COMMIT_PREFIX_QUERY_CHUNK prefixes per read", async () => {
     const { tx } = makeFakeTx();
-    // Deliberately ABOVE the chunk: at 25 refs the chunked and unchunked forms
-    // both issue one read, so the bound could be raised or deleted unnoticed.
     const total = COMMIT_PREFIX_QUERY_CHUNK + 5;
 
     await reconcileCommitsOnTx(
@@ -431,12 +396,6 @@ describe("reconcileCommitsOnTx — conflict and bound (review findings)", () => 
   });
 
   it("splits the identity insert at COMMIT_CREATE_CHUNK rows per statement", async () => {
-    // ISS-8145 (whitlockk review): `createMany` binds every column of every row, so
-    // one statement over the whole ref set crosses Prisma's built-statement bind
-    // budget and is REFUSED — taking the enclosing session transaction with it.
-    // Deliberately ABOVE the chunk: at any smaller width the chunked and
-    // unchunked forms both issue exactly one statement, so the bound could be
-    // raised or deleted unnoticed.
     const { tx, rows } = makeFakeTx();
     const total = COMMIT_CREATE_CHUNK + 1;
 
@@ -453,7 +412,6 @@ describe("reconcileCommitsOnTx — conflict and bound (review findings)", () => 
     for (const call of calls) {
       expect(call[0].data.length).toBeLessThanOrEqual(COMMIT_CREATE_CHUNK);
     }
-    // The bound is on the STATEMENT, never the payload: every row still lands.
     expect(rows).toHaveLength(total);
   });
 });

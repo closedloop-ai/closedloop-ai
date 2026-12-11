@@ -4,9 +4,7 @@ import {
   type BranchCostCompletenessResult,
 } from "@repo/api/src/types/branch-usage";
 
-/** Cross-surface states that both Branch usage projection adapters must classify identically. */
 export const BranchCostParityState = {
-  RowCap: "row_cap",
   ByteCap: "byte_cap",
   AggregateOnly: "aggregate_only",
   Malformed: "malformed",
@@ -32,27 +30,8 @@ export type BranchCostParityCase = {
   expected: BranchCostCompletenessResult;
 };
 
-/**
- * One provider-neutral scenario set consumed by both the cloud and Desktop
- * projection tests. Reader-specific tests separately prove the physical cap
- * boundary; these cases prove the resulting surface contract cannot drift.
- */
 export const BRANCH_COST_COMPLETENESS_PARITY_CASES: readonly BranchCostParityCase[] =
   [
-    {
-      name: "row-cap fallback",
-      state: BranchCostParityState.RowCap,
-      windowActive: false,
-      evidenceExceeded: true,
-      lifetimeInputTokens: 1,
-      lifetimeCostUsd: 3,
-      events: [{ inputTokens: 1, costUsd: 3 }],
-      expected: {
-        completeness: BranchCostCompleteness.Partial,
-        reason: BranchCostCompletenessReason.CoverageIncomplete,
-        subtotalUsd: 3,
-      },
-    },
     {
       name: "byte-cap fallback",
       state: BranchCostParityState.ByteCap,

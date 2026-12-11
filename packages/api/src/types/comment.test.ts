@@ -70,7 +70,6 @@ describe("resolveAnchorStatusKernel", () => {
       })
     ).toBe(DocumentThreadAnchorStatus.Anchored);
 
-    // A defined-but-empty preview still counts as "set".
     expect(
       resolveAnchorStatusKernel({
         anchorStatus: undefined,

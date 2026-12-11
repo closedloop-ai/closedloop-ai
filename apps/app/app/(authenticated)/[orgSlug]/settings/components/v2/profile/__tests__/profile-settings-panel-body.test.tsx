@@ -24,7 +24,6 @@ import { SettingsPanelIntent } from "@repo/api/src/types/settings-panel";
 import { getGitHubConnectUrl } from "@/lib/integration-connect-urls";
 import { ProfileSettingsPanelBody } from "../profile-settings-panel-body";
 
-/** Every fixture value the approved prototype hardcodes. None may ship. */
 const PROTOTYPE_FIXTURE_STRINGS = [
   "Ottilie Eastwick",
   "Product builder",
@@ -97,8 +96,6 @@ afterEach(() => {
 
 describe("while Clerk is still loading", () => {
   it("shows a busy status, never an empty profile", () => {
-    // A blank row here would say "you have no email addresses" about a read
-    // that has not finished.
     mocks.useUser.mockReturnValue({ isLoaded: false, user: undefined });
 
     renderBody();
@@ -173,8 +170,6 @@ describe("identity", () => {
   });
 
   it("hides the delete-account card when the Clerk instance forbids self-deletion", () => {
-    // The prototype's card is unconditional; that is fixture behavior. Offering
-    // an action the instance will refuse is a control that lies.
     signedIn({ deleteSelfEnabled: false });
 
     renderBody();
@@ -208,8 +203,6 @@ describe("the Clerk-owned controls", () => {
   });
 
   it("opens the profile modal at its default page for Add email address", async () => {
-    // Email management lives on that same default page, so this control
-    // deliberately passes no start path.
     signedIn();
     renderBody();
 
@@ -275,8 +268,6 @@ describe("sign-in methods", () => {
   });
 
   it("wires Connect GitHub to the shared authorize seam with a settings return", async () => {
-    // Pinned to the canonical URL builder, not a literal, so a re-implemented
-    // connect URL fails here.
     signedIn();
     renderBody();
 
@@ -295,8 +286,6 @@ describe("sign-in methods", () => {
   });
 
   it("wires a disconnect through to Clerk", async () => {
-    // Proves the body actually hands the actions hook to the section: delete
-    // that wiring and this fails, where a hook-only test would still pass.
     const account = githubAccount();
     const user = signedIn({ externalAccounts: [account] });
     renderBody();

@@ -2,6 +2,7 @@ import type { GlobalSearchResponse } from "@repo/api/src/types/search";
 import { SearchEntityType } from "@repo/api/src/types/search-entity-kind";
 import type { SearchPanelState } from "@repo/app/search/hooks/use-search";
 import type { OfferedSearchHit } from "@repo/app/search/lib/search-display";
+import { MY_ARTIFACTS_NAV_PATH } from "@repo/app/shared/lib/my-artifacts-nav";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
@@ -9,13 +10,8 @@ import { SearchResults } from "../search-results";
 
 const RE_ALPHA_SESSION = /Alpha session/;
 const RE_SEARCH_ERROR = /Couldn't load results/;
-// Matches the count strip in BOTH the singular and plural forms. `/result for/`
-// alone silently missed every plural line ("0 results for …"), which let the
-// count-suppression guard below pass with the guard deleted (ISS-4665).
 const RE_RESULT_FOR = /results? for/;
 const RE_TRY_AGAIN = /Try again/i;
-// The "no results" empty state, matched by BOTH its title and its description so
-// renaming either one still trips the assertion rather than passing vacuously.
 const RE_NO_RESULTS = /No results|Nothing matched your query/;
 
 const routerReplaceMock = vi.fn();
@@ -24,11 +20,6 @@ const useSearchPanelStateMock = vi.fn();
 
 let searchParams = new URLSearchParams("q=alpha");
 
-// ISS-9414: the panel now reads `portable-search-surface` at its mount site, and
-// these cases are the flag-OFF (`UnifiedSearchResults`) branch. Mocked rather
-// than provider-wrapped so the branch under test is NAMED — without it the hook
-// throws for want of a `FeatureFlagAdapterProvider`, and with a blanket `true`
-// every case below would silently move to the other surface.
 vi.mock("@repo/app/shared/feature-flags/use-feature-flag-enabled", () => ({
   useFeatureFlagEnabled: () => false,
 }));
@@ -49,10 +40,6 @@ vi.mock("@/hooks/use-org-slug", () => ({
   useOrgSlug: () => "acme",
 }));
 
-// The redesigned panel hosts the shared intellisense-aware SearchTypeahead
-// (FEA-4134), which needs auth/query providers not mounted in this unit test —
-// it has its own coverage. Mock it to a plain controlled input that surfaces
-// the value + onSubmit/onValueChange so the panel's query wiring is testable.
 vi.mock("@repo/app/search/components/search-typeahead", () => ({
   SearchTypeahead: ({
     value,
@@ -76,10 +63,6 @@ vi.mock("@repo/app/search/components/search-typeahead", () => ({
   ),
 }));
 
-// The panel consumes the shared `useSearchPanelState` (which internally runs the
-// unified query and classifies the 400 filter error); mock that seam and keep
-// the legacy `useGlobalSearch` for tag search. The 400-vs-other classification
-// is covered directly in `use-search`'s is-search-filter-error test.
 vi.mock("@repo/app/search/hooks/use-search", async () => {
   const actual = await vi.importActual<
     typeof import("@repo/app/search/hooks/use-search")
@@ -106,11 +89,7 @@ describe("SearchResults", () => {
 
     render(<SearchResults />);
 
-    // FEA-4134: the query string (including any inline type: tokens) is the sole
-    // input — no separate types[] param is passed.
     expect(useSearchPanelStateMock).toHaveBeenCalledWith({ query: "alpha" });
-    // The strip renders the count twice: the visible line + an sr-only aria-live
-    // region announcing the change.
     expect(screen.getAllByText('1 result for "alpha"').length).toBe(2);
     expect(useGlobalSearchMock).not.toHaveBeenCalled();
   });
@@ -122,9 +101,6 @@ describe("SearchResults", () => {
 
     render(<SearchResults />);
 
-    // Only one hit is on screen, but nextCursor means more exist — the headline
-    // must not claim "1 result" is the full total. (Rendered twice: visible +
-    // sr-only aria-live.)
     expect(screen.getAllByText('1+ results for "alpha"').length).toBe(2);
     expect(screen.queryByText('1 result for "alpha"')).toBeNull();
   });
@@ -137,8 +113,6 @@ describe("SearchResults", () => {
             title: "Alpha session",
             snippet: "run the <b>alpha</b> session",
             entityType: SearchEntityType.AgentSession,
-            // The session route is built from `entityId` (id-keyed), so the id
-            // must match the asserted route, not the default doc id.
             entityId: "session-1",
             deepLink: "/sessions/session-1",
           }),
@@ -148,8 +122,6 @@ describe("SearchResults", () => {
 
     render(<SearchResults />);
 
-    // The hit's meta line names its type; the in-list type-facet strip is hidden
-    // on this surface (the query bar's Type control owns kind filtering).
     expect(screen.getByText("Session")).toBeInTheDocument();
     expect(screen.getByText("alpha")).toBeInTheDocument();
     expect(
@@ -178,7 +150,6 @@ describe("SearchResults", () => {
     render(<SearchResults />);
 
     expect(screen.getByText("Search everything")).toBeInTheDocument();
-    // The count strip only renders once the query clears the 2-char floor.
     expect(screen.queryByText(RE_RESULT_FOR)).toBeNull();
   });
 
@@ -191,8 +162,6 @@ describe("SearchResults", () => {
   });
 
   test("surfaces a malformed-filter 400 message inline for the user to fix", () => {
-    // The shared hook classifies a 400 and hands the panel its safe-to-show
-    // message; the panel renders it verbatim so the user can correct the query.
     useSearchPanelStateMock.mockReturnValue(
       panelState({
         isError: true,
@@ -205,13 +174,10 @@ describe("SearchResults", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(
       "Unknown priority value: huge"
     );
-    // The generic error copy is suppressed when the specific reason is shown.
     expect(screen.queryByText(RE_SEARCH_ERROR)).toBeNull();
   });
 
   test("shows the generic error copy for a non-filter failure", () => {
-    // A non-400 (auth/5xx) failure yields no filter message, so the panel shows
-    // only the generic error copy — never a leaked auth/500 message as a banner.
     useSearchPanelStateMock.mockReturnValue(
       panelState({ isError: true, filterErrorMessage: undefined })
     );
@@ -233,15 +199,11 @@ describe("SearchResults", () => {
 
     await user.click(screen.getByRole("button", { name: RE_TRY_AGAIN }));
 
-    // A same-URL router.replace would not re-invoke the query (the key is
-    // unchanged); the retry must call the hook's refetch instead.
     expect(refetch).toHaveBeenCalledTimes(1);
     expect(routerReplaceMock).not.toHaveBeenCalled();
   });
 
   test("suppresses the result-count strip while an error is active", () => {
-    // A failed query returned no set, so a "0 results" line beside the error
-    // banner would lie about state — the strip must not render.
     useSearchPanelStateMock.mockReturnValue(panelState({ isError: true }));
 
     render(<SearchResults />);
@@ -251,14 +213,6 @@ describe("SearchResults", () => {
   });
 
   test("makes no result claim beside a filter error — no count, no empty state", () => {
-    // ISS-4665 in its PRODUCTION shape. A malformed filter 400s, and
-    // `useUnifiedSearch` keys the query by its string, so the rejected query
-    // gets a fresh key that never resolves to data: `results` is EMPTY every
-    // time this state is reached (no placeholderData/previous-data retention on
-    // that query). So the panel is asserted against an empty producer, and must
-    // make no claim about a set it never received — neither a count (visible
-    // line AND aria-live, hence every matching node) nor "No results", which
-    // blames the corpus for a query the server refused to run.
     useSearchPanelStateMock.mockReturnValue(
       panelState({
         isError: true,
@@ -276,41 +230,24 @@ describe("SearchResults", () => {
   });
 
   test("renders a SETTLED empty search as the empty state plus an honest 0-count", () => {
-    // ISS-6724. The suite already proves what a FAILED search must not show;
-    // nothing proved what a genuinely empty one MUST show, so "no result rows"
-    // was the only evidence either state had — and that is equally true of a
-    // thrown query, a stale org scope, and a component that never fetched.
-    // Pinning the empty state's own copy AND its 0-count is what makes the two
-    // states distinguishable in the DOM rather than by absence.
     useSearchPanelStateMock.mockReturnValue(
       panelState({ results: [], isError: false, isLoading: false })
     );
 
     render(<SearchResults />);
 
-    // Both halves of the empty state, so renaming either one trips this rather
-    // than passing on the survivor.
     expect(screen.getByText("No results")).toBeInTheDocument();
     expect(
       screen.getByText(
         "Nothing matched your query. Try broadening the terms or removing a filter."
       )
     ).toBeInTheDocument();
-    // The count strip renders twice (visible line + sr-only aria-live) and is
-    // suppressed outright on the error path, so its presence here is the second,
-    // independent signal that the query settled with a real empty result set.
     expect(screen.getAllByText('0 results for "alpha"').length).toBe(2);
-    // ...and the failure copy the error path renders is absent.
     expect(screen.queryByText(RE_SEARCH_ERROR)).toBeNull();
-    // The query actually ran against the committed URL query — an empty state
-    // rendered by a component that never fetched would satisfy everything above.
     expect(useSearchPanelStateMock).toHaveBeenCalledWith({ query: "alpha" });
   });
 
   test("does not render the empty state's copy on a failed search", () => {
-    // The inverse of the case above, and the ticket's headline: a failed search
-    // must not read as "nothing matched". Asserted as its own test so the
-    // empty-state test above cannot pass by rendering copy both states share.
     useSearchPanelStateMock.mockReturnValue(
       panelState({ results: [], isError: true })
     );
@@ -322,9 +259,6 @@ describe("SearchResults", () => {
   });
 
   test("distinguishes a still-loading search from a settled empty one", () => {
-    // A permanently-loading panel and an empty one both render zero rows. The
-    // strip must say "Searching…", never claim a 0-result total for a query
-    // that has not come back.
     useSearchPanelStateMock.mockReturnValue(
       panelState({ results: [], isLoading: true })
     );
@@ -336,9 +270,6 @@ describe("SearchResults", () => {
   });
 
   test("forwards a legacy ?types= param as an inline type: token and normalizes the URL", () => {
-    // A bookmark/shared link from the previous UI carried the entity filter as
-    // `?types=project`; the panel must fold it into the query so the filter is not
-    // silently dropped, and rewrite the URL to the new `type:`-token grammar.
     searchParams = new URLSearchParams("q=alpha&types=project");
     useSearchPanelStateMock.mockReturnValue(panelState({ results: [hit()] }));
 
@@ -381,18 +312,18 @@ describe("SearchResults", () => {
 
     await user.click(screen.getByRole("button", { name: "Clear search" }));
 
-    // The count-strip Clear empties the query and drops `q`, landing the empty
-    // on-ramp — the same destination as the query bar's own clear, so the two
-    // clears on this screen do one thing (they no longer navigate to my-tasks).
     expect(routerReplaceMock).toHaveBeenCalledWith("/acme/search", {
       scroll: false,
     });
-    expect(routerReplaceMock).not.toHaveBeenCalledWith("/acme/my-tasks", {
-      scroll: false,
-    });
+    expect(routerReplaceMock).not.toHaveBeenCalledWith(
+      `/acme${MY_ARTIFACTS_NAV_PATH}`,
+      {
+        scroll: false,
+      }
+    );
   });
 
-  test("clears tag results back to my tasks", async () => {
+  test("clears tag results back to My Artifacts", async () => {
     searchParams = new URLSearchParams("tagId=tag-123");
     useGlobalSearchMock.mockReturnValue({
       data: globalResponse({ query: "", tagId: "tag-123", tagName: "Urgent" }),
@@ -404,9 +335,12 @@ describe("SearchResults", () => {
 
     await user.click(screen.getByRole("button", { name: "Clear search" }));
 
-    expect(routerReplaceMock).toHaveBeenCalledWith("/acme/my-tasks", {
-      scroll: false,
-    });
+    expect(routerReplaceMock).toHaveBeenCalledWith(
+      `/acme${MY_ARTIFACTS_NAV_PATH}`,
+      {
+        scroll: false,
+      }
+    );
   });
 });
 

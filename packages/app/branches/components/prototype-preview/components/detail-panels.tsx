@@ -38,10 +38,8 @@ import {
 import { PrDescriptionMarkdown } from "./pr-description-markdown";
 import { PropertiesPanel, type PropertyRow } from "./properties-panel";
 
-// Shared branch-detail section title: 14px, semibold, foreground, normal case.
 const SECTION_TITLE_CLASS = "font-semibold text-foreground text-sm";
 
-/** Shared visual heading for Branch Detail prototype sections. */
 export function SectionHead({
   title,
   count,
@@ -64,15 +62,10 @@ export function SectionHead({
   );
 }
 
-// --- Properties (collapsible, quiet) --------------------------------------
-
 export function BranchPropertiesPanel({ detail }: { detail: BranchDetail }) {
   const config = BRANCH_STATUS_CONFIG[detail.status];
   const hasChanges = detail.additions != null && detail.deletions != null;
 
-  // Row order flows into the two-column auto-fit grid left-to-right, so this
-  // renders Status / Pull request / Reviewer / Sessions down the left and
-  // Branch / Changes / Repository down the right — matching the product.
   const rows: PropertyRow[] = [
     {
       label: "Status",
@@ -170,8 +163,6 @@ export function BranchPropertiesPanel({ detail }: { detail: BranchDetail }) {
   );
 }
 
-// --- Headline metric cards -------------------------------------------------
-
 export function BranchHeadlineCards({ detail }: { detail: BranchDetail }) {
   const loc =
     detail.additions === null || detail.deletions === null
@@ -205,8 +196,6 @@ export function BranchHeadlineCards({ detail }: { detail: BranchDetail }) {
   );
 }
 
-// Keep the token-cost definitions shared across the aggregate cost chart and
-// chronological lead-time chart so both views explain phases consistently.
 const PHASE_COPY = {
   build:
     "Token cost from the first code pushed to GitHub until the pull request is opened.",
@@ -230,8 +219,6 @@ function PhaseTooltip({
     </Tooltip>
   );
 }
-
-// --- Cost breakdown --------------------------------------------------------
 
 export function BranchCostToMerge({ detail }: { detail: BranchDetail }) {
   const showBreakdown =
@@ -309,8 +296,6 @@ function isLocPerDollarUnavailable(detail: BranchDetail): boolean {
     detail.deletions === null
   );
 }
-
-// --- Lead-time waterfall ---------------------------------------------------
 
 export function BranchLeadTimeWaterfall({ detail }: { detail: BranchDetail }) {
   const headCount = `${detail.wallClockLabel} · ${detail.idlePct}% idle`;
@@ -440,8 +425,6 @@ function branchOutcomeLabel(detail: BranchDetail): string {
   return branchDurationOutcomeLabel(detail);
 }
 
-// --- What was delivered ----------------------------------------------------
-
 export function BranchDeliveredPanel({ detail }: { detail: BranchDetail }) {
   const [open, setOpen] = useState(false);
   const selected = detail.selectedPullRequest;
@@ -537,8 +520,6 @@ export function BranchDeliveredPanel({ detail }: { detail: BranchDetail }) {
     </section>
   );
 }
-
-// --- Checks & review -------------------------------------------------------
 
 function StatusRow({ label, value }: { label: string; value: ReactNode }) {
   return (

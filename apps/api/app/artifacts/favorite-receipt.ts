@@ -8,11 +8,6 @@ import type { RecordWriteInTransaction } from "@/lib/record-write-in-transaction
 import type { FavoriteBatchWrite } from "./favorites-batch-service";
 import type { FavoriteWrite } from "./favorites-service";
 
-/**
- * ISS-12552: a favorite is the caller's own setting on an
- * artifact. Re-adding a favorite or removing one that is not there changes
- * nothing, so it is a no-op.
- */
 export function favoriteReceiptWrite(
   artifactId: string,
   written: Pick<FavoriteWrite, "changed">
@@ -26,11 +21,6 @@ export function favoriteReceiptWrite(
   };
 }
 
-/**
- * ISS-12552: one favorite receipt per artifact a batch found, on the batch's
- * own transaction; undefined for a request that gets no receipt, so the batch
- * skips the read that tells a change from a no-op.
- */
 export function favoriteBatchReceiptRecorder(
   receipts: OperationReceiptRecorder
 ): RecordWriteInTransaction<FavoriteBatchWrite> | undefined {

@@ -7,7 +7,6 @@ import {
 
 const API_ORIGIN = "https://api.example.test";
 
-/** Lets all pending microtasks/promise chains settle. */
 function flush(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
@@ -18,10 +17,6 @@ type FetchCall = {
   signal: AbortSignal | null;
 };
 
-/**
- * Minimal fetch double. `respond` returns the next Response (or throws to
- * simulate a network error). Records every call for assertions.
- */
 function createFetchDouble(
   respond: () => { status: number; body: unknown } | "throw"
 ): { fetchImpl: typeof fetch; calls: FetchCall[] } {
@@ -78,12 +73,10 @@ test("multiplayer: resolves the org from GET /me and caches it", async () => {
     fetchImpl,
   });
 
-  // First call kicks off resolution and returns undefined (best-effort).
   assert.equal(provider.getOrganizationId(), undefined);
   await flush();
 
   assert.equal(provider.getOrganizationId(), "org_alpha");
-  // Cached: no further requests once resolved.
   assert.equal(provider.getOrganizationId(), "org_alpha");
   assert.equal(calls.length, 1);
   const request = calls[0];
@@ -93,7 +86,6 @@ test("multiplayer: resolves the org from GET /me and caches it", async () => {
     (request.headers as Record<string, string>).Authorization,
     "Bearer sk_live_alpha"
   );
-  // The request is time-bounded so a stalled /me cannot wedge the de-dup slot.
   assert.ok(
     request.signal instanceof AbortSignal,
     "GET /me must carry an abort signal (timeout)"
@@ -108,7 +100,6 @@ test("concurrent calls issue a single /me request (de-dup)", async () => {
     fetchImpl,
   });
 
-  // Three synchronous reads before the first resolution settles.
   provider.getOrganizationId();
   provider.warm();
   provider.getOrganizationId();
@@ -132,7 +123,6 @@ test("key rotation invalidates the cached org and re-resolves", async () => {
   await flush();
   assert.equal(provider.getOrganizationId(), "org_first");
 
-  // Rotate the key: the stale org must not leak; a fresh /me resolves it.
   activeKey = "sk_live_second";
   orgForCall = "org_second";
   assert.equal(
@@ -199,8 +189,6 @@ test("a malformed /me body (no organizationId) leaves the org unresolved", async
 });
 
 test("a contract-invalid org id (over length) resolves to undefined and is never attached", async () => {
-  // 65 chars exceeds the app.organization.id bound (64); the emit path must
-  // never receive a value that would make its schema parse throw.
   const oversizedOrg = "a".repeat(65);
   const provider = createTelemetryOrgProvider({
     apiKeyStore: keyReader(() => "sk_live_oversized"),
@@ -226,8 +214,6 @@ test("a network error never throws and the org resolves on a later success", asy
   assert.doesNotThrow(() => provider.warm());
   await flush();
   assert.equal(provider.getOrganizationId(), undefined);
-  // Drain the read-triggered resolution before flipping the response so no
-  // stale in-flight request occupies the de-dup slot across the transition.
   await flush();
 
   mode = "ok";

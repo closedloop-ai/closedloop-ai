@@ -1,8 +1,10 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { POSTHOG_INGEST_PATH } from "./posthog-ingest-proxy";
 
 const {
   providerConfig,
+  mockBundledExtensions,
   mockGoogleAnalytics,
   mockIsValidGaMeasurementId,
   mockPostHogPageView,
@@ -17,6 +19,7 @@ const {
     NEXT_PUBLIC_POSTHOG_KEY: undefined as string | undefined,
     NEXT_PUBLIC_VERCEL_ANALYTICS_ENABLED: undefined as string | undefined,
   },
+  mockBundledExtensions: vi.fn(() => null),
   mockGoogleAnalytics: vi.fn(
     (_props: { gaId: string; nonce?: string }) => null
   ),
@@ -39,14 +42,9 @@ vi.mock("@next/third-parties/google", () => ({
 
 vi.mock("@posthog/next", () => ({
   PostHogProvider: mockPostHogProvider,
-  // The persistence guard reads its client from this hook; null is the shape a
-  // surface with no PostHog has, and the branch it must survive.
   usePostHog: () => null,
 }));
 
-// Stood in for so this file can assert the WIRING — that the provider mounts it,
-// and only where a PostHog client exists to configure. What it installs is
-// covered against a real posthog-js in `posthog-url-redaction.test.tsx`.
 vi.mock("./posthog-url-redaction-guard", () => ({
   PostHogUrlRedactionGuard: mockUrlRedactionGuard,
 }));
@@ -59,10 +57,12 @@ vi.mock("./posthog-persistence-guard", () => ({
   PostHogPersistenceGuard: mockPostHogPersistenceGuard,
 }));
 
-// What it rewrites is covered against the real provider in the
-// `posthog-shared-session.*.integration` suites; this file pins the wiring.
 vi.mock("./posthog-shared-session-guard", () => ({
   PostHogSharedSessionGuard: mockSharedSessionGuard,
+}));
+
+vi.mock("./posthog-bundled-extensions", () => ({
+  PostHogBundledExtensions: mockBundledExtensions,
 }));
 
 vi.mock("@vercel/analytics/react", () => ({
@@ -100,9 +100,6 @@ describe("AnalyticsProvider", () => {
     expect(mockPostHogProvider).not.toHaveBeenCalled();
     expect(mockUrlRedactionGuard).not.toHaveBeenCalled();
     expect(mockPostHogPageView).not.toHaveBeenCalled();
-    // Inside the PostHog subtree, never beside it: the guard calls `usePostHog`
-    // unconditionally, so mounting it on a surface with no provider would throw
-    // on every render of a build that simply has no PostHog key.
     expect(mockPostHogPersistenceGuard).not.toHaveBeenCalled();
     expect(mockSharedSessionGuard).not.toHaveBeenCalled();
     expect(mockVercelAnalytics).not.toHaveBeenCalled();
@@ -131,12 +128,12 @@ describe("AnalyticsProvider", () => {
       clientOptions: {
         disable_session_recording: true,
         enable_recording_console_log: true,
-        session_recording: { maskAllInputs: true },
+        session_recording: {
+          maskAllInputs: true,
+          blockSelector: "[data-replay-block]",
+        },
       },
     });
-    // The masking `clientOptions` above cannot carry a function, so the three
-    // sinks that need one are closed by this component instead — a `PostHogProvider`
-    // rendered without it is a client nothing ever configures.
     expect(mockUrlRedactionGuard).toHaveBeenCalledOnce();
     expect(mockPostHogPageView).toHaveBeenCalledOnce();
     expect(mockVercelAnalytics).toHaveBeenCalledOnce();
@@ -147,10 +144,6 @@ describe("AnalyticsProvider", () => {
   });
 
   it("forwards a suppressed bootstrap, so the server pre-resolves nothing", async () => {
-    // ISS-9244: the whole of direction 2 lands on this prop. A provider that
-    // defaulted it back to `true` — or dropped it — would leave the deployed E2E
-    // lane rendering the signed-in persona's real assignment for its first
-    // frames, which is the race the suppression exists to remove.
     providerConfig.NEXT_PUBLIC_POSTHOG_KEY = "phc_test";
     const { AnalyticsProvider } = await importProvider();
 
@@ -166,11 +159,6 @@ describe("AnalyticsProvider", () => {
   });
 
   it("ignores a bootstrap request with no PostHog key, keeping the containerized lane on the fixture alone", async () => {
-    // ISS-9244 AC3. `merge_group` is the authoritative gate and runs
-    // containerized with no PostHog key, so nothing is ever resolved
-    // server-side and the localStorage fixture is the whole flag source. This
-    // pins that the bootstrap prop is inert on that lane, so a change made for
-    // the deployed lane cannot reach it.
     const { AnalyticsProvider } = await importProvider();
 
     render(
@@ -194,12 +182,8 @@ describe("AnalyticsProvider", () => {
     );
 
     expect(mockPostHogProvider).toHaveBeenCalledOnce();
-    // Redaction is not a page-view concern: turning tracking off must not take
-    // the masking with it.
     expect(mockUrlRedactionGuard).toHaveBeenCalledOnce();
     expect(mockPostHogPageView).not.toHaveBeenCalled();
-    // Page-view tracking is opt-in; the persistence sweep is not, because a
-    // poisoned record kills autocapture and every other event too.
     expect(mockPostHogPersistenceGuard).toHaveBeenCalledOnce();
   });
 });
@@ -219,9 +203,84 @@ describe("AnalyticsProvider shared-session wiring (ISS-12559)", () => {
     expect(mockSharedSessionGuard.mock.calls[0]?.[0]).toEqual({
       token: "phc_test",
     });
-    // `ClientPostHogProvider` calls `posthog.init` during its render, so the
-    // guard has to have rendered first or the stale record is already loaded.
     expect(mockSharedSessionGuard.mock.invocationCallOrder[0]).toBeLessThan(
+      mockPostHogProvider.mock.invocationCallOrder[0] ?? 0
+    );
+  });
+});
+
+describe("AnalyticsProvider runtime script loading (ISS-13487)", () => {
+  it("turns posthog-js runtime script loading off, with or without an API origin", async () => {
+    providerConfig.NEXT_PUBLIC_POSTHOG_KEY = "phc_test";
+    const { AnalyticsProvider } = await importProvider();
+
+    render(
+      <>
+        <AnalyticsProvider>
+          <div>Application</div>
+        </AnalyticsProvider>
+        <AnalyticsProvider apiOrigin="https://api.example.test">
+          <div>Application</div>
+        </AnalyticsProvider>
+      </>
+    );
+
+    expect(mockPostHogProvider.mock.calls.map(([props]) => props)).toEqual([
+      expect.objectContaining({
+        clientOptions: expect.objectContaining({
+          disable_external_dependency_loading: true,
+        }),
+      }),
+      expect.objectContaining({
+        clientOptions: expect.objectContaining({
+          disable_external_dependency_loading: true,
+          __add_tracing_headers: ["api.example.test"],
+        }),
+      }),
+    ]);
+  });
+
+  it("sends to the supplied apiHost, and to PostHog's default when none is supplied", async () => {
+    providerConfig.NEXT_PUBLIC_POSTHOG_KEY = "phc_test";
+    const { AnalyticsProvider } = await importProvider();
+
+    render(
+      <>
+        <AnalyticsProvider apiHost={POSTHOG_INGEST_PATH}>
+          <div>Application</div>
+        </AnalyticsProvider>
+        <AnalyticsProvider>
+          <div>Application</div>
+        </AnalyticsProvider>
+      </>
+    );
+
+    expect(mockPostHogProvider.mock.calls.map(([props]) => props)).toEqual([
+      expect.objectContaining({
+        clientOptions: expect.objectContaining({
+          api_host: POSTHOG_INGEST_PATH,
+        }),
+      }),
+      expect.objectContaining({
+        clientOptions: expect.not.objectContaining({
+          api_host: expect.anything(),
+        }),
+      }),
+    ]);
+  });
+
+  it("mounts the bundled extensions before the PostHog provider", async () => {
+    providerConfig.NEXT_PUBLIC_POSTHOG_KEY = "phc_test";
+    const { AnalyticsProvider } = await importProvider();
+
+    render(
+      <AnalyticsProvider>
+        <div>Application</div>
+      </AnalyticsProvider>
+    );
+
+    expect(mockBundledExtensions).toHaveBeenCalledOnce();
+    expect(mockBundledExtensions.mock.invocationCallOrder[0]).toBeLessThan(
       mockPostHogProvider.mock.invocationCallOrder[0] ?? 0
     );
   });

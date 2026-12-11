@@ -1,12 +1,3 @@
-// ISS-10651 — the dashboard stays visible and keeps updating while a local
-// import runs behind the non-dismissible guided-onboarding takeover.
-//
-// A SEQUENCE suite, deliberately. The defect is not a wrong final state: it is
-// that a POPULATED page was replaced by a skeleton for the whole import, so
-// every case here drives at least two renders and asserts what happened between
-// them. One end-state assertion cannot tell a page that revealed and held from
-// a page that revealed, reverted, and revealed again.
-
 import { InsightsScope, InsightsSection } from "@repo/api/src/types/insights";
 import {
   type InsightsDataSource,
@@ -51,8 +42,6 @@ vi.mock("../../../shared-agent-sessions/desktop-auth-provider", () => ({
 vi.mock("@repo/app/agents/hooks/use-agent-sessions", () => ({
   useAgentSessions: hooks.useAgentSessions,
 }));
-// Only the IPC-backed readiness probe is stubbed. The real `useDashboardState`
-// — the flag read and the fold this suite is about — stays in the render path.
 vi.mock("../dashboard-state", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../dashboard-state")>()),
   useDashboardSessionSource: () => hooks.sessionSource.value,
@@ -133,7 +122,6 @@ vi.mock("@repo/app/onboarding/hooks/use-guided-onboarding", async () => {
 
 const AUTONOMY_TREND = { series: [], points: [] };
 
-/** A heatmap carrying `cellCount` real parsed cells — never interpolated. */
 function heatmapOf(cellCount: number) {
   return {
     days: ["Mon"],
@@ -157,14 +145,6 @@ function insightResult(data: unknown) {
 
 let pollAt = 1;
 
-/**
- * Publish one poll's worth of state: the rows parsed so far, the heatmap built
- * from exactly those rows, and whether the import is still running.
- *
- * `dataUpdatedAt` advances on every call because the page distrusts a result
- * that predates the store proving it can serve rows (ISS-6002) — which is also
- * what makes a second call a genuinely NEW read rather than a re-render.
- */
 function publishPoll({
   sessionsTotal,
   heatmapCells,
@@ -203,10 +183,6 @@ function publishPoll({
       charts: {
         modelBreakdown: [],
         autonomyTrend: AUTONOMY_TREND,
-        agentPipeline: {
-          nodes: [{ id: "researcher", label: "researcher", value: 4 }],
-          edges: [],
-        },
       },
     })
   );
@@ -238,15 +214,12 @@ function renderDashboard() {
       </FeatureFlagAdapterProvider>
     ),
   });
-  // One more poll, as the real 2.5s backfill read does: the page refuses to
-  // trust a result that landed before the store was proven up.
   act(() => {
     result.rerender(<FirstLaunchDashboard />);
   });
   return result;
 }
 
-/** The heatmap the rows were last handed. */
 function renderedHeatmapCells(): number {
   const calls = hooks.DashboardRowContent.mock.calls;
   const last = calls.at(-1)?.[0].heatmap as { cells: unknown[] } | undefined;
@@ -280,14 +253,10 @@ describe("FirstLaunchDashboard during a running local import", () => {
 
     const { rerender } = renderDashboard();
 
-    // Beat one: rows are in hand and the import is still running. The page
-    // draws them.
     expect(screen.queryByTestId("dashboard-loading")).toBeNull();
     const firstRow = screen.getAllByTestId("dashboard-row")[0];
     expect(renderedHeatmapCells()).toBe(1);
-    // ISS-10492 moved progress to the shell; this dashboard owns the live rows.
 
-    // Beat two: parsing continues and lands more real rows.
     publishPoll({
       sessionsTotal: 40,
       heatmapCells: 3,
@@ -298,11 +267,8 @@ describe("FirstLaunchDashboard during a running local import", () => {
     });
 
     expect(renderedHeatmapCells()).toBe(3);
-    // Never back to the skeleton, and the same element carried through — the
-    // page updated in place rather than tearing down and restarting.
     expect(screen.queryByTestId("dashboard-loading")).toBeNull();
     expect(screen.getAllByTestId("dashboard-row")[0]).toBe(firstRow);
-    // Nothing opened a tour over the takeover mid-import.
     for (const [props] of hooks.Tour.mock.calls) {
       expect(props.active).toBe(false);
     }
@@ -317,8 +283,6 @@ describe("FirstLaunchDashboard during a running local import", () => {
 
     renderDashboard();
 
-    // No rows to reveal, so the truthful screen is still the loading one — and
-    // the empty verdict stays out of reach while the import is live.
     expect(screen.getByTestId("dashboard-loading")).toBeDefined();
     expect(screen.queryByText("No agent sessions yet")).toBeNull();
   });

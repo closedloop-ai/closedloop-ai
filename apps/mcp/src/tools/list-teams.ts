@@ -9,11 +9,6 @@ import {
   withErrorHandling,
 } from "./tool-utils.js";
 
-/**
- * `TeamWithCounts` as it arrives over the wire. The shared contract types
- * `createdAt`/`updatedAt` as `Date`, which JSON cannot carry, so this narrows
- * only the fields the tool reads rather than restating the contract.
- */
 type TeamWireRow = {
   id?: unknown;
   name?: unknown;
@@ -23,14 +18,6 @@ type TeamWireRow = {
   updatedAt?: unknown;
 };
 
-/**
- * Register the list-teams tool on the given MCP server.
- *
- * This is the complete team choice set for a headless caller (ISS-6966).
- * `create-project` requires a team, and its 400 names the org's teams inline,
- * but that sentence is bounded by a character budget — an org past the budget
- * has teams the error cannot name. This tool is how those are reached.
- */
 export function registerListTeams(
   server: McpServer,
   apiClient: ApiClient

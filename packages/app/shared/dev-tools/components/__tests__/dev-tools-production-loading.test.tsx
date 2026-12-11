@@ -1,12 +1,10 @@
+import { AGENTS_NAV_FLAG_KEY } from "@repo/api/src/types/agents-nav-flag";
 import { FEATURE_FLAG_OVERRIDES_STORAGE_KEY } from "@repo/api/src/types/feature-flag-overrides";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 import { FeatureFlagAdapterProvider } from "../../../feature-flags/provider";
-import {
-  ARTIFACT_TAGS_FEATURE_FLAG_KEY,
-  SESSION_TRACE_TAB_FEATURE_FLAG_KEY,
-} from "../../../lib/feature-flags";
+import { SESSION_TRACE_TAB_FEATURE_FLAG_KEY } from "../../../lib/feature-flags";
 import {
   DEV_TOOLS_OVERRIDDEN_SETTING_LABELS,
   DEV_TOOLS_SETTING_LABELS,
@@ -17,7 +15,7 @@ import { FEATURE_FLAGS_DEV_TOOLS_SECTION } from "../../lib/feature-flags-dev-too
 import { DevToolsSectionPanel } from "../dev-tools-section-panel";
 
 const FIRST_FLAG = SESSION_TRACE_TAB_FEATURE_FLAG_KEY;
-const SECOND_FLAG = ARTIFACT_TAGS_FEATURE_FLAG_KEY;
+const SECOND_FLAG = AGENTS_NAV_FLAG_KEY;
 const section = {
   ...FEATURE_FLAGS_DEV_TOOLS_SECTION,
   highlight: undefined,

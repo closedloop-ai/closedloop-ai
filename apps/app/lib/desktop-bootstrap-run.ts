@@ -2,25 +2,20 @@ import { DESKTOP_AUTHORIZE_RUN_COOKIE } from "@repo/api/src/types/desktop-author
 import type { DesktopBootstrapMintRequest } from "@repo/api/src/types/desktop-bootstrap";
 import { parseDesktopAuthorizeParams } from "@repo/app/onboarding/lib/desktop-authorize-params";
 import { cookies } from "next/headers";
-import { parseDesktopAuthorizeRunCookie } from "./desktop-authorize-run";
+import {
+  type DesktopAuthorizeRun,
+  parseDesktopAuthorizeRunCookie,
+} from "./desktop-authorize-run";
 
 export type DesktopBootstrapBrowserRun = Omit<
   DesktopBootstrapMintRequest,
   "webAppOrigin"
-> & {
-  bootstrapSupported: boolean;
-  state: string;
-};
+> &
+  Pick<DesktopAuthorizeRun, "issuedAt" | "userId"> & {
+    bootstrapSupported: boolean;
+    state: string;
+  };
 
-/**
- * The valid Desktop run waiting behind the sign-up page, narrowed to the
- * device-binding fields the bootstrap mint accepts.
- *
- * The run remains in its HttpOnly cookie. The client receives no account or
- * authorization fact, only the public device key, PKCE challenge, loopback
- * return and opaque state that Desktop put in the browser URL to begin with.
- * The API still validates every field and resolves the pending Clerk principal.
- */
 export async function resolveDesktopBootstrapBrowserRun(): Promise<DesktopBootstrapBrowserRun | null> {
   const cookieStore = await cookies();
   return desktopBootstrapBrowserRunFromCookie(
@@ -29,8 +24,6 @@ export async function resolveDesktopBootstrapBrowserRun(): Promise<DesktopBootst
   );
 }
 
-/** Pure boundary for the server resolver, kept separate so malformed cookies
- * and authorize queries are covered without mocking Next request storage. */
 export function desktopBootstrapBrowserRunFromCookie(
   cookieValue: string | undefined,
   now: number
@@ -47,6 +40,8 @@ export function desktopBootstrapBrowserRunFromCookie(
   }
   const { params } = parsed;
   return {
+    issuedAt: run.issuedAt,
+    ...(run.userId ? { userId: run.userId } : {}),
     bootstrapSupported: params.bootstrapSupported,
     codeChallenge: params.codeChallenge,
     codeChallengeMethod: params.codeChallengeMethod,

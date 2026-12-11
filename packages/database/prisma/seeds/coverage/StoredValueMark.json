@@ -1,0 +1,4 @@
+{
+  "status": "skipped",
+  "reason": "Trigger-written marks the stored-value drain resolves and deletes; operational state, not product data."
+}

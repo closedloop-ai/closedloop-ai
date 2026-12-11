@@ -19,12 +19,12 @@ export type GenericArtifact = {
   summary: string;
   kind: ArtifactKind;
   status: ArtifactStatus;
-  /** Exact provider/runtime evidence when the fixture alias is insufficient. */
   statusRaw?: string;
   owner: string;
   ownerId?: string | null;
+  creatorId?: string | null;
   ownerInitials: string;
-  /** Anyone who has written to or commented on the artifact. */
+  ownerAvatarUrl?: string | null;
   collaborators: readonly string[];
   repository: string | null;
   project: string | null;
@@ -33,6 +33,7 @@ export type GenericArtifact = {
   commentCount?: number;
   currentVersion: string;
   updated: string;
+  updatedAt?: Date | string;
   updatedAgoMinutes: number;
   createdAgoDays: number;
   aiSpend: number;
@@ -40,13 +41,7 @@ export type GenericArtifact = {
   outcomeScore: number;
   activityCount: number;
   relationshipCount: number;
-  /**
-   * The artifact's parent in a hierarchy view (ISS-6560). Optional because only
-   * project collections render lineage; `null` is an explicit root, `undefined`
-   * a fixture that carries no lineage at all.
-   */
   parentArtifactId?: string | null;
-  /** Values captured by the shared manual-creation experience. */
   creationValues?: Readonly<
     Record<string, string | number | readonly string[] | null>
   >;
@@ -63,17 +58,12 @@ export type ArtifactSessionPhase = {
 export type ArtifactWritingSession = {
   id: string;
   title: string;
-  /** Whether the contributing session is still running. */
   status?: "active" | "completed";
-  /** Why this session is related to the artifact. */
   relationship?: "commented" | "wrote";
   contributor: string;
   contributorInitials: string;
-  /** Timestamp of the latest turn, tool event, or comment in the session. */
   lastInteractionAt?: string;
-  /** Calendar date for the latest interaction, when the aggregate spans days. */
   lastInteractionDate?: string;
-  /** Last transcript row owned by this session in the combined Sessions trace. */
   lastInteractionTraceRow?: number;
   model: string;
   startedAt: string;
@@ -142,11 +132,6 @@ export const genericArtifacts: readonly GenericArtifact[] = [
     activityCount: 8,
     relationshipCount: 4,
   },
-  // The one session this sandbox describes end to end. Its component tree, and
-  // therefore its spend, live in `./fixtures/session/traced-session.ts`; the Sessions
-  // prototype's `ses_7b91` row and this tab's flame Trace read the same rows, so
-  // `aiSpend` is REDUCED from the tree rather than typed beside it and cannot
-  // disagree with what the Trace tab's header adds up.
   {
     id: "artifact-3",
     slug: TRACED_SESSION.artifactSlug,

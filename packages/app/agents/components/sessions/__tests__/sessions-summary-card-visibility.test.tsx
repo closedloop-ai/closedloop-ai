@@ -1,7 +1,7 @@
 import type { AgentSessionUsageSummary } from "@repo/api/src/types/agent-session";
 import { AgentSessionViewerScope } from "@repo/api/src/types/agent-session";
 import { TOTAL_ESTIMATED_COST_LABEL } from "@repo/api/src/types/total-estimated-cost-copy";
-import { LOC_PER_DOLLAR_LABEL } from "@repo/api/src/utils/loc-per-dollar";
+import { MERGED_LOC_PER_DOLLAR_LABEL as LOC_PER_DOLLAR_LABEL } from "@repo/api/src/utils/loc-per-dollar";
 import { GitHubConnectAction } from "@repo/app/github/lib/github-connect-action";
 import { GITHUB_CONNECT_COPY } from "@repo/app/github/lib/github-connect-copy";
 import type { GitHubConnectTarget } from "@repo/app/github/lib/github-connect-target";
@@ -20,19 +20,12 @@ import { SessionsSummaryCardsLoading } from "../sessions-summary-cards-loading";
 const CARD_SELECTOR = '[data-slot="card"]';
 const ALL_CARDS = SESSIONS_SUMMARY_CARD_IDS.length;
 const DELIVERY_CARDS = SESSIONS_DELIVERY_SUMMARY_CARD_IDS.length;
-/**
- * ISS-7866: a gated delivery card asks to CONNECT GITHUB in every gated state,
- * signed out included — the strip's own sign-in verb is retired. Read from the
- * copy map, never spelled here.
- */
 const CONNECT_CTA_LABEL =
   GITHUB_CONNECT_COPY[GitHubConnectAction.Connect].cardCtaLabel ??
   GITHUB_CONNECT_COPY[GitHubConnectAction.Connect].ctaLabel;
 const CONNECT_EXPLANATION =
   GITHUB_CONNECT_COPY[GitHubConnectAction.Connect].gatedMetricExplanation;
-/** The retired verb, asserted absent so it cannot quietly come back. */
 const SIGN_IN_ACTION = "Sign in";
-/** A desktop-shaped connect target (a handler, never an href — FEA-3280). */
 const CONNECT_TARGET: GitHubConnectTarget = {
   action: GitHubConnectAction.Connect,
   onConnect: () => undefined,
@@ -89,8 +82,6 @@ describe("FEA-4217 — summary-card visibility", () => {
     );
     expect(screen.queryByText(TOTAL_ESTIMATED_COST_LABEL)).toBeNull();
     expect(screen.queryByText(LOC_PER_DOLLAR_LABEL)).toBeNull();
-    // The kept cards are still there — a strip that dropped everything would
-    // otherwise satisfy the two absences above.
     expect(screen.getByText("Sessions")).toBeInTheDocument();
     expect(
       screen.getByText(TOTAL_TOKENS_METRIC_CARD_LABEL)
@@ -116,9 +107,6 @@ describe("FEA-4217 — summary-card visibility", () => {
     expect(screen.queryByText(TOTAL_TOKENS_METRIC_CARD_LABEL)).toBeNull();
     expect(screen.getByText("Sessions")).toBeInTheDocument();
 
-    // The settled strip for the same hidden set renders the same COUNT. This is
-    // the assertion the shell/strip pair exists for: if only one of the two
-    // honoured the hidden set, the row would jump on settle.
     shell.unmount();
     const settled = render(
       <SessionsSummaryCards
@@ -141,17 +129,10 @@ describe("FEA-4217 — summary-card visibility", () => {
       />
     );
 
-    // An empty `SummaryCardRow` is a zero-height child of its host's
-    // `flex flex-col gap-*`, which leaves an unexplained band between the
-    // toolbar and the table — and, signed out, a sign-in banner over no cards.
     expect(container).toBeEmptyDOMElement();
   });
 
   it("keeps a PARTIAL strip on the non-stretching card width", () => {
-    // The stretching mode gives each card a `1fr` track, so hiding cards
-    // inflates the survivors to widths nobody designed (one card spanning the
-    // whole row at the desktop launch width). A partial strip keeps the row's
-    // measured `--summary-card-min` card instead.
     const full = render(
       <SessionsSummaryCards
         isLoading={false}
@@ -173,23 +154,10 @@ describe("FEA-4217 — summary-card visibility", () => {
       />
     );
     const partialCard = partial.container.querySelector(CARD_SELECTOR);
-    // The non-stretching width starts at `md+`, which is where the auto-fit
-    // tracks inflate and where those widths were measured. Below `md` the row is
-    // still the two-column phone grid, whose tracks are narrower than
-    // `--summary-card-min`, so pinning the fixed width there pushed each card
-    // past its own track (codex review on #6914) — that half stays fluid. The
-    // `md:` prefix is what the full strip above does NOT carry, so this still
-    // fails if a partial strip goes back to a `1fr` track at the desktop width.
     expect(partialCard?.className).toContain("md:w-[var(--summary-card-min)]");
   });
 
   it("keeps a PARTIAL strip on that width for a host that supplies its own card class", () => {
-    // The desktop Sessions view passes `DASHBOARD_METRIC_CARD_CLASS_NAME`, which
-    // is presentation (`h-full`, headline size) and carries NO width. A `??`
-    // that treats the host class as the whole per-card class hands the partial
-    // strip straight back to the stretching `1fr` grid on the one surface those
-    // inflation numbers were measured on, so the width must COMPOSE onto it —
-    // and the host's own presentation must survive the composition.
     const { container } = render(
       <SessionsSummaryCards
         cardClassName={DASHBOARD_METRIC_CARD_CLASS_NAME}
@@ -206,9 +174,6 @@ describe("FEA-4217 — summary-card visibility", () => {
   });
 
   it("paints every card for a stored view that predates a card, rather than dropping the unknown one", () => {
-    // An id no build ships. A stored view carrying it must not hide a real card
-    // and must not blank the strip — this is why visibility is stored as the
-    // HIDDEN set rather than the visible one.
     const { container } = render(
       <SessionsSummaryCards
         hiddenCardIds={new Set(["a-card-that-never-existed"])}
@@ -221,15 +186,6 @@ describe("FEA-4217 — summary-card visibility", () => {
   });
 
   it("drops the gated ask once BOTH delivery cards are hidden", () => {
-    // whitlockk review. The ask exists so the two cloud-only delivery cards can
-    // carry real numbers. With both of those cards removed from the strip it is
-    // asking for metrics that are no longer on screen — the ask names something
-    // the surface no longer shows.
-    //
-    // ISS-7869 moved the ask ONTO the cards, which makes this structural rather
-    // than a condition to maintain: no card, no ask. ISS-7866 changed WHICH ask
-    // it is — signed out now asks to connect GitHub, the same words every other
-    // GitHub-truth surface uses — which is why this reads for the connect copy.
     const { container } = render(
       <SessionsSummaryCards
         authenticated={false}
@@ -249,17 +205,12 @@ describe("FEA-4217 — summary-card visibility", () => {
     expect(
       screen.queryByRole("button", { name: CONNECT_CTA_LABEL })
     ).toBeNull();
-    // The ask went away; the strip did not. The three always-available cards a
-    // signed-out reader can still read are untouched.
     expect(container.querySelectorAll(CARD_SELECTOR)).toHaveLength(
       ALL_CARDS - DELIVERY_CARDS
     );
   });
 
   it("keeps the gated ask on the ONE delivery card still visible", () => {
-    // The other half: hiding one of the pair must not silence an ask the
-    // surviving card still needs. Without this, dropping the ask whenever ANY
-    // card is hidden would pass the case above just as well.
     render(
       <SessionsSummaryCards
         authenticated={false}
@@ -270,10 +221,6 @@ describe("FEA-4217 — summary-card visibility", () => {
       />
     );
 
-    // ISS-7869: exactly ONE ask, because exactly one delivery card survives —
-    // the count is a property of the visible cards rather than of a separate
-    // hoist condition. ISS-7866: with a live target the card renders the CTA and
-    // not the explanation sentence, and the retired sign-in verb is gone.
     expect(
       screen.getAllByRole("button", { name: CONNECT_CTA_LABEL })
     ).toHaveLength(1);

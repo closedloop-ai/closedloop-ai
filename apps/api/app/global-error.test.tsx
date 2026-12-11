@@ -9,8 +9,6 @@ import {
 import { renderToStaticMarkup } from "react-dom/server";
 import GlobalError from "./global-error";
 
-// The API workspace has no DOM environment, so the retry and the report are
-// driven by calling the component with its effect captured instead of mounted.
 vi.mock("react", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   useEffect: vi.fn(),

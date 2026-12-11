@@ -73,8 +73,6 @@ describe("GET /users/[id]/stats/headline (FEA-4064)", () => {
     );
 
     expect(response.status).toBe(400);
-    // Fail fast at the boundary: neither the headline aggregation nor the
-    // existence lookup runs for a bad window.
     expect(mocks.getUserProfileHeadline).not.toHaveBeenCalled();
     expect(mocks.findById).not.toHaveBeenCalled();
   });

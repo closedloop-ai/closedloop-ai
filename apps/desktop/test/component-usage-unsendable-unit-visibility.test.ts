@@ -1,34 +1,3 @@
-/**
- * @file component-usage-unsendable-unit-visibility.test.ts
- * @description ISS-6999 — the payload chunker's skipped component-usage unit
- * stops being silent.
- *
- * `chunkOversizedSession` skips a `(kind,key)` fold family that no single part
- * can carry, so the rest of the usage set can still paginate. That skip is
- * PERMANENT, not deferred: the usage read is deterministic and
- * `agent_component_session_usage` carries no sync cursor, so the identical unit
- * is re-read and re-skipped on every pass. It reported nothing, because
- * `prepareAgentSessionPayload` runs behind a worker thread where the
- * reader-side sibling's `onDropped` log callback cannot reach — leaving a
- * session that silently ships without those rows indistinguishable from one
- * that genuinely had none.
- *
- * These tests pin:
- *   - DISTINGUISHABILITY, both directions from one fixture family: a prepare
- *     that skipped a unit carries the count, one that skipped nothing does not;
- *   - the conditional tally: no field when the precondition did not hold, and
- *     none on a dead-letter, where nothing shipped at all;
- *   - the bounded-prefix RETRY path, whose different partition would otherwise
- *     report nothing for the exact case the reader's own prefix cannot see;
- *   - the worker boundary: the field survives a structured clone, and a payload
- *     from an older build that never measured it still reads cleanly;
- *   - the production wiring: `prepareCandidatePayloadsIsolated` reaches the
- *     monitored `collector.records_dropped` event with a positive row count,
- *     and stays silent otherwise.
- *
- * The expected reason string and row totals are pinned as INDEPENDENT literals
- * rather than derived from the const under test — the duplication is the test.
- */
 import assert from "node:assert/strict";
 import { AgentComponentKind } from "@repo/api/src/types/agent-component";
 import {
@@ -62,35 +31,20 @@ import { reportCollectorRecordsDropped } from "../src/main/telemetry/collector-r
 import { Observability } from "../src/main/telemetry/observability.js";
 import { CollectorRecordsDroppedReason } from "../src/main/telemetry/telemetry-protocol.js";
 
-/**
- * The wire string an alert groups by. Pinned here rather than imported from
- * `CollectorRecordsDroppedReason`, so renaming that member cannot silently
- * rewrite what this test claims the monitor sees.
- */
 const EXPECTED_DROP_REASON = "component_usage_payload_budget";
 const EXPECTED_DROP_CATEGORY = "collector.records_dropped";
 
-/** The sync reason's fate sentence: these rows survive locally, only sync is lost. */
 const ROWS_HELD_LOCALLY = /remain in the local store/;
-/** The ingestion reasons' fate sentence, which the sync reason must NOT borrow. */
+
 const GONE_EVERYWHERE_CLAIM = /does not exist locally/;
 const GONE_EVERYWHERE_SENTENCE = /does not exist locally or upstream/;
 
-// Far above anything these fixtures serialize to, so the BYTE cap can never be
-// what forces chunking — only the component-usage row cap may.
 const ROOMY_MAX_BYTES = 8 * 1024 * 1024;
 
-/**
- * Each group fits a part alone; fused they do not. `componentUsageMergeKey`
- * groups a slash command with the same-named skill because the desktop cannot
- * know whether the cloud will fold them, so this unit is unsendable while every
- * WIRE group inside it is fine — which is exactly why the reader-side
- * `dropUnsendableComponentGroups` never sees this loss.
- */
 const FOLD_BRANCH_ROWS = 300;
-/** Both halves of the fused unit: 300 command rows + 300 skill rows. */
+
 const FOLD_UNIT_ROWS = 600;
-/** Those same rows as the receiver counts them: a command group and a skill group. */
+
 const FOLD_UNIT_WIRE_GROUPS = 2;
 
 function buildUsage(
@@ -132,7 +86,6 @@ function buildSession(
   };
 }
 
-/** A command group fused with a same-named skill group past what a part holds. */
 function buildFusedUnsendableUnit(): SyncedComponentUsage[] {
   return [
     ...Array.from({ length: FOLD_BRANCH_ROWS }, (_, i) =>
@@ -144,14 +97,12 @@ function buildFusedUnsendableUnit(): SyncedComponentUsage[] {
   ];
 }
 
-/** `count` single-branch groups, every one of them individually sendable. */
 function buildSendableGroups(count: number): SyncedComponentUsage[] {
   return Array.from({ length: count }, (_, i) =>
     buildUsage(`tool-${String(i).padStart(4, "0")}`)
   );
 }
 
-/** Events fat enough that one fills a chunk, so a COUNT is a chunk count. */
 function buildBudgetFillingEvents(count: number): SyncedAgentSession["events"] {
   return Array.from({ length: count }, (_, index) => ({
     externalEventId: `evt-${index}-${"p".repeat(70_000)}`,
@@ -168,7 +119,6 @@ type DroppedRecord = {
   message: string;
 };
 
-/** Every `collector.records_dropped` emission, in order. */
 function captureDroppedRecords(): DroppedRecord[] {
   const dropped: DroppedRecord[] = [];
   Observability.init({
@@ -189,16 +139,6 @@ function captureDroppedRecords(): DroppedRecord[] {
   return dropped;
 }
 
-/**
- * Prepare `sessions` and fold the results through the REAL accumulation seam —
- * `prepareCandidatePayloadsIsolated` then `accumulatePreparedPayloads`, exactly
- * as `agent-session-sync-service` drives them.
- *
- * The accumulator is the production frame that decides which prepared payloads
- * actually enter the batch: it leaves a chunked candidate for the next tick once
- * the batch already holds a session. Driving prepare ALONE would let a test
- * assert a report for rows that never reach the wire.
- */
 async function drainThroughProductionPath(
   sessions: SyncedAgentSession[],
   maxBytes: number = ROOMY_MAX_BYTES
@@ -244,15 +184,6 @@ async function drainThroughProductionPath(
   return { prepared, accumulated, deadLettered };
 }
 
-/**
- * Drain a pinned chunk tail through the REAL `resolvePendingChunkTransition`
- * until the final chunk, and hand back that last transition.
- *
- * A multi-chunk session's tally is measured on the tick that PREPARED it and is
- * owed on the tick that delivers its LAST bytes — several ticks later. Only the
- * pinned tail bridges those, so a test that skips this drain would never notice
- * a tally that failed to survive the sequence.
- */
 function drainTailToFinalChunk(
   accumulated: PreparedPayloadAccumulator
 ): Extract<PendingChunkTransition, { kind: "send" }> {
@@ -265,20 +196,11 @@ function drainTailToFinalChunk(
     if (transition.isLast) {
       return transition;
     }
-    // `resolvePendingChunkTransition` shifts the chunk off in place, so the same
-    // reference is the shortened remainder the next tick would see.
+
     pending = accumulated.pendingChunks;
   }
 }
 
-/**
- * Drive the REAL accepted-ack delivery frame — the only frame allowed to report
- * a skip, because it is the one that knows the server took the bytes and the
- * session is about to be dequeued.
- *
- * Defaults describe the reporting case (final chunk, server confirmed every id
- * sent), so each test overrides only the one fact it is pinning.
- */
 async function driveAcceptedAck(
   overrides: Partial<AcceptedAckInput> = {}
 ): Promise<void> {
@@ -299,7 +221,6 @@ async function driveAcceptedAck(
   );
 }
 
-/** The inert half of the ack deps: everything this suite does not assert on. */
 function inertAcceptedAckDeps(): AcceptedAckDeps {
   return {
     rowState: {
@@ -319,16 +240,12 @@ function inertAcceptedAckDeps(): AcceptedAckDeps {
       ackOmittedCycleById: new Map(),
       deadLetteredIds: new Map(),
     },
-    // ISS-7957: models a store in which every acked id still HAD a row, which
-    // is what `deleteMany` would report for these fixtures. The absent-row
-    // case — where the count and the ack length diverge — is the subject of
-    // `agent-session-outbox-cleared-rows.test.ts`.
+
     clearOutboxDurably: (ids) =>
       Promise.resolve({ cleared: true, deletedRowCount: ids.length }),
     sourceStateGeneration: () => 0,
     isStarted: () => true,
-    // ISS-8116: these bags exercise ack folding, not identity; the pass-level
-    // switch has its own suite (agent-session-sync-pass-identity-guards).
+
     isCurrentSourceIdentity: () => true,
     dequeue: () => undefined,
     clearLaneGiveUp: () => undefined,
@@ -352,9 +269,6 @@ describe("ISS-6999 unsendable component-usage unit visibility", () => {
   });
 
   test("a skipped unit is distinguishable from a session that skipped nothing", () => {
-    // BOTH DIRECTIONS FROM ONE FIXTURE FAMILY. An implementation that stamped
-    // the field on every prepare would satisfy the first assertion alone, so
-    // the same shape with a sendable unit must come back clean.
     const skipped = prepareAgentSessionPayload(
       buildSession([
         ...buildFusedUnsendableUnit(),
@@ -379,45 +293,21 @@ describe("ISS-6999 unsendable component-usage unit visibility", () => {
     );
   });
 
-  test("a starved component-usage tail is counted, not just the unsendable unit", () => {
-    // The pre-filter tally cannot see this loss. When the shared
-    // MAX_SESSION_SYNC_CHUNKS budget runs out mid-stream the packer keeps the
-    // parts it built and drops the rest, and that tail is dropped just as
-    // permanently — the usage read is deterministic and re-packs identically.
-    // Measuring the delivered chunks against the session's own declared set is
-    // what catches it; a tally taken from the budget filter alone reports zero
-    // and the event is suppressed entirely.
+  // ISS-14597: a session stopped at 100 parts, and the usage the events left no
+  // part for was counted as skipped.
+  test("usage behind events that fill 100 parts ships whole and reports no skip", () => {
     const perChunkBytes = 120_000;
     const components = buildSendableGroups(MAX_SYNCED_COMPONENT_USAGE + 40);
-    const session = buildSession(components, "sess-starved");
-    session.events = buildBudgetFillingEvents(99);
+    const session = buildSession(components, "sess-long");
+    session.events = buildBudgetFillingEvents(100);
 
     const prepared = prepareAgentSessionPayload(session, perChunkBytes);
-    const delivered = deliveredComponentRows(prepared);
 
-    assert.ok(
-      delivered < components.length,
-      "the fixture must actually starve the usage stream, or it proves nothing"
-    );
-    assert.deepEqual(
-      prepared.unsendableComponentUnits,
-      {
-        units: components.length - delivered,
-        rows: components.length - delivered,
-      },
-      "every declared row the chunks do not carry is counted (one row per group here)"
-    );
+    assert.equal(deliveredComponentRows(prepared), components.length);
+    assert.equal(prepared.unsendableComponentUnits, undefined);
   });
 
   test("a dead-lettered session reports no skip, on the payload or the sink", async () => {
-    // Nothing shipped, so nothing shipped WITHOUT its units. Reporting here
-    // would count a loss against a session the cloud never received at all.
-    //
-    // BOTH sinks are asserted deliberately. The tally is computed before the
-    // chunker knows whether it will dead-letter, so a refactor that published it
-    // at partition time instead of at the committing return would leave the
-    // FIELD undefined — the dead-letter arm never stamps — while still lighting
-    // up the monitored event. Only the second assertion catches that.
     const tinyCap = 200;
     const dropped = captureDroppedRecords();
     const components = [
@@ -457,12 +347,6 @@ describe("ISS-6999 unsendable component-usage unit visibility", () => {
   });
 
   test("the bounded-prefix retry reports the rows ITS partition leaves behind", () => {
-    // The fused unit alone: pagination delivers nothing, so the ISS-6884
-    // bounded-prefix retry wins and ships one whole WIRE group. That is a
-    // different partition from the fold-family one, and reporting the
-    // fold-family tally there would describe bytes that are not being sent —
-    // while reporting nothing would blank the exact case the reader's own
-    // bounded prefix cannot see.
     const prepared = prepareAgentSessionPayload(
       buildSession(buildFusedUnsendableUnit()),
       ROOMY_MAX_BYTES
@@ -482,9 +366,6 @@ describe("ISS-6999 unsendable component-usage unit visibility", () => {
   });
 
   test("the count survives the worker's structured-clone boundary", () => {
-    // The production preparer runs in a worker thread and answers over
-    // `postMessage`, so the field is only useful if it clones. A plain-number
-    // shape is what makes that true; a Map or a class instance would not be.
     const prepared = prepareAgentSessionPayload(
       buildSession([
         ...buildFusedUnsendableUnit(),
@@ -503,10 +384,6 @@ describe("ISS-6999 unsendable component-usage unit visibility", () => {
   });
 
   test("a payload from a build that never measured the skip degrades to silent", async () => {
-    // Version skew, the direction that actually happens: an in-flight payload
-    // shaped by an older preparer carries no field. It must read as "nothing
-    // skipped" and emit nothing — never as a zero-count record the wire schema
-    // would reject, and never as an exception.
     const dropped = captureDroppedRecords();
     const oldShapePayload: PreparedAgentSessionPayload = {
       kind: "session",
@@ -530,11 +407,6 @@ describe("ISS-6999 unsendable component-usage unit visibility", () => {
   });
 
   test("a prepared payload the batch leaves for the next tick reports nothing", async () => {
-    // THE OVER-REPORT GUARD. Only a chunked payload can carry a skip, and
-    // `accumulatePreparedPayloads` leaves a chunked candidate for the next tick
-    // once the batch already holds a session. Reporting at prepare time would
-    // count the deferred session's rows against a batch that never carried them
-    // — and count them AGAIN when it is re-prepared next tick.
     const dropped = captureDroppedRecords();
 
     const { accumulated } = await drainThroughProductionPath([
@@ -555,10 +427,6 @@ describe("ISS-6999 unsendable component-usage unit visibility", () => {
   });
 
   test("a delivered payload reaches the monitored dropped-records event", async () => {
-    // The wiring assertion: a helper nobody calls is not a sink. This drives
-    // prepare, the accumulation seam, AND the accepted-ack delivery frame the
-    // service actually reports from, then reads the emitted event rather than a
-    // mock's arguments.
     const dropped = captureDroppedRecords();
 
     const { accumulated } = await drainThroughProductionPath([
@@ -582,9 +450,6 @@ describe("ISS-6999 unsendable component-usage unit visibility", () => {
       "the fold alone must stay silent — nothing has reached the wire yet"
     );
 
-    // This session needs several chunks, so its tally rides the PINNED TAIL
-    // across ticks and is owed only on the last one. Draining it here is the
-    // point: a tally that did not survive the sequence would report nothing.
     const final = drainTailToFinalChunk(accumulated);
     assert.ok(
       final.remainingChunks === 0,
@@ -610,9 +475,6 @@ describe("ISS-6999 unsendable component-usage unit visibility", () => {
   });
 
   test("a delivered payload that skipped nothing emits no event", async () => {
-    // The negative sibling of the assertion above, on the same sink. Without it
-    // an implementation that emitted on every delivery would still look correct,
-    // and a `0` on every healthy install is what makes an alert unreadable.
     const dropped = captureDroppedRecords();
 
     const { accumulated } = await drainThroughProductionPath([
@@ -640,10 +502,6 @@ describe("ISS-6999 unsendable component-usage unit visibility", () => {
   });
 
   test("two skipping sessions report once, for the one that was delivered", async () => {
-    // A chunked payload claims the whole batch, so the second never enters this
-    // tick and must not be counted for it. This pins the cadence to DELIVERED
-    // payloads rather than to prepare passes: one event, carrying only the rows
-    // the delivered session left behind — never the sum of both.
     const dropped = captureDroppedRecords();
 
     const { accumulated } = await drainThroughProductionPath([
@@ -674,13 +532,6 @@ describe("ISS-6999 unsendable component-usage unit visibility", () => {
   });
 
   test("a payload folded into a batch that never ships reports nothing", async () => {
-    // whitlockk (cid 3846110703) / codex (cid 3846063729) — THE DOUBLE-COUNT GUARD,
-    // and the reason the report moved off the fold. Entering the batch is an
-    // in-memory step: an empty batch, a stale source, a capability downgrade, and
-    // a throwing `sendBatch` all still sit between it and the wire, and each
-    // leaves the session queued for a re-prepare that measures these identical
-    // rows again. Only an ack may report, so a tick that folds and then returns
-    // must stay silent — no matter how large the skip it folded.
     const dropped = captureDroppedRecords();
 
     const { accumulated } = await drainThroughProductionPath([
@@ -705,10 +556,6 @@ describe("ISS-6999 unsendable component-usage unit visibility", () => {
   });
 
   test("a non-final chunk of a skipping session reports nothing", async () => {
-    // Gated on the FINAL chunk, exactly as the sibling tiling-strip delivery is.
-    // A mid-sequence chunk has dequeued nothing and its tail can still be
-    // discarded whole, which would re-prepare the session and measure the same
-    // rows again — so an ack that still owes chunks may not report.
     const dropped = captureDroppedRecords();
 
     await driveAcceptedAck({
@@ -726,12 +573,6 @@ describe("ISS-6999 unsendable component-usage unit visibility", () => {
   });
 
   test("the event tells operators these rows are still in the local store", async () => {
-    // codex (cid 3846063735). The shared emitter's message used to end with a
-    // fixed "That data does not exist locally or upstream." — true of the
-    // ingestion reasons, which destroy the record, and FALSE of this one. These
-    // rows are still sitting in `agent_component_session_usage`; only their trip
-    // to the cloud is lost. An operator told they are gone locally goes looking
-    // for a recovery that is not needed, and never performs the one that is.
     const dropped = captureDroppedRecords();
 
     await driveAcceptedAck({
@@ -753,10 +594,6 @@ describe("ISS-6999 unsendable component-usage unit visibility", () => {
   });
 
   test("an ingestion reason still states that its records are gone entirely", () => {
-    // The negative sibling: the fix above must not blunt the message for the
-    // reasons where total loss IS the truth. Driving the emitter directly is the
-    // point — a per-reason branch that collapsed back to one sentence would pass
-    // the test above and fail this one.
     const dropped = captureDroppedRecords();
 
     reportCollectorRecordsDropped({
@@ -773,10 +610,6 @@ describe("ISS-6999 unsendable component-usage unit visibility", () => {
   });
 
   test("a session the server's echo omitted reports nothing", async () => {
-    // Counted over the ids the SERVER confirmed, not the ids the client sent.
-    // An omitted row stays queued and re-sends, so reporting it here would
-    // describe a loss that has not happened — and would describe it again when
-    // the row is re-delivered.
     const dropped = captureDroppedRecords();
 
     await driveAcceptedAck({
@@ -793,7 +626,6 @@ describe("ISS-6999 unsendable component-usage unit visibility", () => {
   });
 });
 
-/** Component-usage rows the prepared payload actually puts on the wire. */
 function deliveredComponentRows(payload: PreparedAgentSessionPayload): number {
   if (payload.kind === "session") {
     return payload.session.components?.length ?? 0;

@@ -1,13 +1,3 @@
-/**
- * @description Agent-session data builders and the shared list filter used by
- * the desktop shell route tests.
- *
- * Split out of the former monolithic `app-shell.test.tsx` (ISS-5037), since
- * split by responsibility into the `app-shell-*.test.tsx` siblings: its data
- * factories are a cohesive unit with no dependency on the suites' `vi.mock`
- * graph — they are plain builders. Keeping them here lets those suites hold
- * test CASES only.
- */
 import type {
   AgentSessionAnalytics,
   AgentSessionDetail,
@@ -15,6 +5,7 @@ import type {
   AgentSessionListResponse,
   AgentSessionUsageSummary,
 } from "@repo/api/src/types/agent-session";
+import { AgentSessionComparisonMode } from "@repo/api/src/types/agent-session-usage-comparison";
 import {
   LIST_QUERY_EXPRESSION_VERSION,
   ListFilterOperator,
@@ -64,7 +55,6 @@ export function agentSessionListItem({
     project: null,
     repositoryFullName: "closedloop-ai/closedloop-ai",
     slug: null,
-    sourceArtifact: null,
     sourceArtifactId: null,
     sourceLoopId: null,
     startedAt: timestamp,
@@ -183,12 +173,9 @@ export type ShellSessionsListRequest = {
   offset?: number;
   search?: string;
   status?: string;
-  statuses?: string[];
+  statuses?: readonly string[];
 };
 
-// Shared status/search/pagination filter the `list` and `pageData` mocks both
-// serve, so the two reads stay in lockstep regardless of which one a surface
-// under test invokes (FEA-4157 combined the Sessions list + summary read).
 export function filterSessionsList(
   items: AgentSessionListItem[],
   request: ShellSessionsListRequest
@@ -220,11 +207,6 @@ export function filterSessionsList(
   };
 }
 
-/**
- * The statuses a Sessions read asks for, whichever spelling carries them: the
- * canonical `listQuery` status clause (PRD-721) or the legacy `statuses` and
- * `status` params.
- */
 export function requestedSessionStatuses(request: {
   listQuery?: ListQueryExpression;
   status?: string;
@@ -247,20 +229,20 @@ export function requestedSessionStatuses(request: {
 /**
  * The canonical Sessions read the list sends with no facet chosen: the stable
  * last-activity window and the default most-recent-activity sort (PLN-1034),
- * with `search` riding beside the expression.
+ * with the local `search`, the cloud `listSearch` (ISS-13035), and the
+ * prior-window comparison Local mode reads since ISS-14253.
  */
 export function defaultSessionsPageDataRequest({
-  offset,
   search,
 }: {
-  offset: number;
   search: string | undefined;
 }) {
   return {
     readInitiator: ReadInitiator.User,
+    comparison: AgentSessionComparisonMode.Prior,
     limit: 25,
-    offset,
     search,
+    listSearch: search,
     listQuery: {
       version: LIST_QUERY_EXPRESSION_VERSION,
       filters: [

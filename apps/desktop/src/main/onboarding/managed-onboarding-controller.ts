@@ -22,7 +22,6 @@ import {
   normalizeWebAppOrigin,
 } from "../settings/origin-policy.js";
 import type { SavedConfigManagedPatch } from "../settings/saved-config.js";
-import { seedReposConfig } from "../settings/seed-repos-config.js";
 import type { SettingsStore } from "../settings/settings-store.js";
 import { Observability } from "../telemetry/observability.js";
 import type { TelemetryOrgProvider } from "../telemetry/telemetry-org-identity.js";
@@ -92,26 +91,13 @@ export type ManagedOnboardingControllerDeps = {
   reportBootstrapClaimDiagnostic: (
     diagnostic: BootstrapClaimDiagnostic
   ) => void;
-  restartCloudSocket: () => void;
+  restartCloudRegistration: () => void;
   isDesktopSetupComplete: () => boolean;
-  /**
-   * Register the OS open-file handler (electron `app.on("open-file")`). The
-   * wiring owns `event.preventDefault()`; the controller only receives the path.
-   */
   registerOpenFileHandler: (onOpenFile: (filePath: string) => void) => void;
-  /** Show a modal message box (electron `dialog.showMessageBox`). */
   showMessageBox: (options: MessageBoxOptions) => Promise<{ response: number }>;
-  /** Open an external URL in the OS browser (electron `shell.openExternal`). */
   openExternalUrl: (url: string) => Promise<void>;
 };
 
-/**
- * Owns the desktop's managed/automated onboarding: the open-file handoff queue,
- * trusted-config + managed-key provisioning, first-device browser onboarding,
- * run lifecycle, and the onboarding popup. Extracted from DesktopApplication
- * (PLN-1359 Phase 3); behavior — including every renderer IPC channel string
- * and security check — is unchanged.
- */
 export class ManagedOnboardingController {
   private readonly onboardingHandoffPath = getCanonicalOnboardingHandoffPath();
   private bootReadyForOnboarding = false;
@@ -129,25 +115,6 @@ export class ManagedOnboardingController {
 
   markBootReadyForOnboarding(): void {
     this.bootReadyForOnboarding = true;
-  }
-
-  /**
-   * Provision the security upgrade as one unit: begin a fresh run token,
-   * provision under it, and report whether the run was superseded or cancelled.
-   * Collapses the former begin → run → shouldStop protocol so callers never
-   * touch the run token (PLN-1359 Phase 4).
-   */
-  async runSecurityUpgradeProvisioning(
-    payload: PendingOnboardingHandoff
-  ): Promise<{ cancelled: boolean }> {
-    const run = this.managedOnboardingRuns.begin();
-    await this.runManagedOnboardingProvisioning(payload, run);
-    return {
-      cancelled: this.shouldStopManagedOnboardingRun(
-        run,
-        "security upgrade result"
-      ),
-    };
   }
 
   registerOnboardingFileOpenHandler(): void {
@@ -278,18 +245,6 @@ export class ManagedOnboardingController {
     return result.response === 0;
   }
 
-  /**
-   * PRD-532 §5.5 (PR-K / M8): after unified-auth sign-in, auto-provision the
-   * DESKTOP_MANAGED relay `sk_live_*` key so the user never pastes an API key
-   * (§14 "zero manual API-key entry").
-   *
-   * The provisioned key is bound to this device's PoP public key and the request
-   * is signed with the device key, so the server mints only for a caller holding
-   * a live session + device key. The resulting key material stays main-process
-   * only (encrypted store) and never crosses to any renderer. Idempotent: the
-   * server rotates the single active managed key per device, and this method
-   * skips work if the active key is already DESKTOP_MANAGED.
-   */
   async maybeAutoProvisionManagedKey(): Promise<void> {
     const admission = this.deps.getAccountAdmission?.();
     if (
@@ -300,15 +255,10 @@ export class ManagedOnboardingController {
     ) {
       return;
     }
-    // Already holding a device-managed key for this profile — nothing to do.
     if (this.deps.apiKeyStore.getApiKeyProvenance() === "DESKTOP_MANAGED") {
       return;
     }
 
-    // Claim the single-flight guard synchronously — before the first await — so a
-    // reentrant call (e.g. another Authenticated setState transition) that reaches
-    // the check above cannot slip past while this call is suspended on an await.
-    // The whole body runs under try/finally so the guard is always released.
     this.autoProvisioningManagedKey = true;
     try {
       const accessToken =
@@ -334,7 +284,6 @@ export class ManagedOnboardingController {
         popSigner: (request) => this.deps.signDesktopRequest(request),
       });
       if (result.kind !== "provisioned") {
-        // Non-fatal: the existing paste path remains available as a fallback.
         gatewayLog.warn(
           "managed-key-provision",
           `Auto-provision did not complete (${result.kind}); manual setup remains available.`
@@ -344,7 +293,6 @@ export class ManagedOnboardingController {
       if (!mayCommitManagedKey(this.deps, admission)) {
         return;
       }
-      // Store main-process only, tagged DESKTOP_MANAGED so PoP signing applies.
       this.deps.apiKeyStore.setApiKey(result.apiKey, "DESKTOP_MANAGED");
       this.deps.persistActiveProfileKey(result.apiKey, "DESKTOP_MANAGED");
       this.deps.persistActiveConfigManagedMetadata({
@@ -354,7 +302,7 @@ export class ManagedOnboardingController {
       });
       this.deps.desktopSessionManager.refreshExistingUserResolution();
       this.deps.telemetryOrgProvider.warm();
-      this.deps.restartCloudSocket();
+      this.deps.restartCloudRegistration();
     } finally {
       this.autoProvisioningManagedKey = false;
     }
@@ -452,14 +400,8 @@ export class ManagedOnboardingController {
         ? sandboxBaseDirectory
         : null;
 
-    // ISS-6243: commit the origins BEFORE the credential. Storing the key
-    // announces a credential change, and every listener resolves the account by
-    // calling `/me` against the CURRENT apiOrigin — so writing the key first
-    // points that lookup at the previous cloud, which for managed onboarding is
-    // a different one by definition. Neither write reads the other.
     this.deps.settingsStore.update({
       apiOrigin: trustedConfig.config.apiOrigin,
-      relayOrigin: trustedConfig.config.relayOrigin,
       webAppOrigin: payload.webAppOrigin,
       ...(safeSandboxBaseDirectory
         ? {
@@ -469,11 +411,7 @@ export class ManagedOnboardingController {
         : { onboardingCompleted: false }),
     });
     this.deps.apiKeyStore.setApiKey(claimResult.apiKey, "DESKTOP_MANAGED");
-    // The key just changed; re-derive the existing-user sync-prompt resolution
-    // (PRD-532 §8 / M6) so it doesn't go stale after managed onboarding.
     this.deps.desktopSessionManager.refreshExistingUserResolution();
-    // Warm after the apiOrigin is committed so org resolution targets the
-    // freshly-configured cloud origin, not the prior one.
     this.deps.telemetryOrgProvider.warm();
     const activeConfig =
       this.deps.settingsStore.ensureActiveConfigForCurrentOrigins();
@@ -493,12 +431,6 @@ export class ManagedOnboardingController {
     });
 
     if (safeSandboxBaseDirectory) {
-      if (this.shouldStopManagedOnboardingRun(run, "repo config seeding")) {
-        return;
-      }
-      await seedReposConfig(safeSandboxBaseDirectory, {
-        isCancelled: () => this.isManagedOnboardingCancelled(run),
-      });
       if (this.shouldStopManagedOnboardingRun(run, "completion state update")) {
         return;
       }
@@ -507,7 +439,7 @@ export class ManagedOnboardingController {
         webAppOrigin: payload.webAppOrigin,
         message: "Automated onboarding completed.",
       };
-      this.deps.restartCloudSocket();
+      this.deps.restartCloudRegistration();
       this.notifyOnboardingStateChanged();
       return;
     }
@@ -533,19 +465,11 @@ export class ManagedOnboardingController {
     const webAppOrigin = normalizeWebAppOrigin(
       webAppOriginInput || this.deps.settingsStore.getWebAppOrigin()
     );
-    // Reuse the single device-descriptor construction shared with the
-    // first-party sign-in flow (gateway id + public key + machine info) so the
-    // two call sites can't drift; it throws with the same "signing key
-    // unavailable" message when the key store can't provide the active key.
     const deviceDescriptor = this.deps.resolveDesktopDeviceDescriptor();
 
     const apiOrigin = normalizeAndValidateOrigin(
       this.deps.settingsStore.getApiOrigin()
     );
-    // Shared device-onboarding client (FEA-2219): the same /start + /poll
-    // contract the first-party desktop sign-in flow uses. This managed-API-key
-    // flow differs only in its post-approval step (origin confirmation +
-    // provisioning), so it owns the loop while delegating the HTTP + parsing.
     const started = await startDeviceOnboarding({
       apiOrigin,
       webAppOrigin,
@@ -555,14 +479,6 @@ export class ManagedOnboardingController {
       throw new Error("Could not start browser connection");
     }
     const start = started.value;
-    // The verification URL arrives from the cloud onboarding response; require
-    // it to live on the exact webAppOrigin we sent to `start` (prod, stage, or a
-    // local dev server) before publishing any onboarding state or handing it to
-    // the OS, so a malicious/MITM'd response cannot launch another host or a
-    // file:/custom-scheme URL via shell.openExternal. Validate here (alongside
-    // the other precondition failures) so a reject surfaces before
-    // managedOnboardingState is set to "provisioning" and leaves the UI stuck on
-    // the approval spinner.
     if (!isAllowedDesktopVerificationUrl(start.verificationUrl, webAppOrigin)) {
       throw new Error("Could not start browser connection");
     }
@@ -588,9 +504,6 @@ export class ManagedOnboardingController {
         deviceSessionId: start.deviceSessionId,
         deviceSessionSecret: start.deviceSessionSecret,
       });
-      // Preserve the prior semantics: keep polling through any error (network,
-      // 4xx, 5xx, or an unparseable body) until the device session resolves to
-      // a terminal decision or the start window expires.
       if (!polled.ok) {
         continue;
       }
@@ -630,7 +543,6 @@ export class ManagedOnboardingController {
           verificationUrl: start.verificationUrl,
         };
       }
-      // Denied or expired: a terminal non-approval decision.
       this.setManagedOnboardingFailure(
         `device_session_${decision.status}`,
         "Browser connection was not approved. Use manual setup or start again.",

@@ -14,14 +14,11 @@ import {
   traceCommentSyncStatesSelect,
 } from "./trace-comment-sync-state";
 
-/** What the result of a write is read from, once it has committed its rows. */
 export type WrittenComment = {
   threadId: string;
-  /** The row the write already returned, so presenting it needs no re-read. */
   row?: CommentThreadRow;
 };
 
-/** What a presenter reads with: a transaction, or a read snapshot. */
 export type CommentReadClient = Pick<
   TransactionClient,
   "commentThread" | "user"
@@ -32,7 +29,6 @@ export type CommentPresenter<T> = (
   written: WrittenComment
 ) => Promise<T | null>;
 
-/** A live comment the viewer may change, with the thread state its write needs. */
 export type EditableComment = {
   threadId: string;
   commentId: string;
@@ -42,10 +38,6 @@ export type EditableComment = {
   syncStates: TraceCommentSyncStateRow[];
 };
 
-/**
- * The thread on the target holding this live comment, from a source the
- * target's type serves, `not_found` outside it or off the target's surface.
- */
 export async function findCommentOnTarget(
   tx: TransactionClient,
   target: CommentTarget,
@@ -111,7 +103,6 @@ export async function findCommentOnTarget(
   });
 }
 
-/** A target with no surface admits every surface; the legacy routes name one. */
 export function isThreadOnTargetSurface(
   thread: { source: ThreadSource; metadata: unknown },
   target: CommentTarget

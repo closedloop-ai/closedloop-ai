@@ -11,7 +11,6 @@ import { createTestClock } from "./helpers/profiling-test-helpers.js";
 
 type Registered = Map<string, (...args: unknown[]) => unknown>;
 
-/** A registrar with the same shape as `ipcMain`, recording what it was given. */
 function createFakeIpcMain(): {
   ipcMain: ProfilingIpcMain;
   registered: Registered;
@@ -193,8 +192,6 @@ describe("ipc profiling wrapper", () => {
       original,
       "a throwing registrar must not leak the patch for the process lifetime"
     );
-    // The handlers registered before the throw are still wrapped — the patch is
-    // removed, not retroactively undone.
     assert.ok(registered.has("desktop:registered-before-throw"));
   });
 

@@ -6,7 +6,6 @@ import { ProjectList } from "@repo/app/projects/components/project-list";
 import {
   LIST_TOOLBAR_FILTER_LABEL,
   LIST_TOOLBAR_SEARCH_LABEL,
-  LIST_TOOLBAR_SEARCH_PLACEHOLDER,
 } from "@repo/app/shared/components/list-toolbar-copy";
 import { FeatureFlagAdapterProvider } from "@repo/app/shared/feature-flags/provider";
 import { createStaticFeatureFlagAdapter } from "@repo/app/shared/feature-flags/static-feature-flag-adapter";
@@ -14,15 +13,12 @@ import {
   buildFacetOnlyFiltersViewModel,
   NOOP_TABLE_FILTERS_CONTROLLER,
 } from "@repo/app/shared/lib/facet-filter";
-import {
-  GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY,
-  PROJECTS_PORTABLE_SURFACE_FEATURE_FLAG_KEY,
-} from "@repo/app/shared/lib/feature-flags";
 import { TABLE_DATE_RANGE_OPTIONS } from "@repo/app/shared/lib/table-date-range-options";
 import { EMPTY_TABLE_GROUPING } from "@repo/design-system/components/ui/table-toolbar-model";
 import { cleanup, render } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { PageUrlNavigation } from "../../../../../test-fixtures/page-url-navigation";
 import { ArtifactKind } from "../../fixtures";
 import { ArtifactListSharedToolbar } from "../artifact-list-shared-toolbar";
 import { useGenericArtifactListController } from "../artifact-list-shell-controller";
@@ -39,16 +35,18 @@ vi.mock(
   })
 );
 vi.mock("@repo/navigation/use-navigation", () => ({
-  useNavigation: () => ({ navigate: vi.fn() }),
+  useNavigation: () => ({ navigate: vi.fn(), replace: vi.fn() }),
 }));
 
 /**
  * ISS-13007 parity: the Sessions, Branches, Documents, Issues and Projects
  * toolbars are one shared toolbar. Each page is mounted through its own adapter
- * with its own flag open (gridview-adoption, or projects-portable-surface for
- * Projects); what a page may differ in is which
+ * and what a page may differ in is which
  * controls its data supports, never their words, their order or their empty
  * state.
+ *
+ * ISS-13102 (operator ruling, 2026-10-26): Documents, Issues, Sessions and
+ * Branches have no search box; the projects index keeps its own.
  */
 const ACTIVE_FILTERS_ROW = "active-filters-bar";
 const CANONICAL_ORDER = [
@@ -64,7 +62,6 @@ const CANONICAL_ORDER = [
 ] as const;
 type Control = (typeof CANONICAL_ORDER)[number];
 
-// Each page keeps its own group name ("Artifact layout", "Project layout").
 const LAYOUT_GROUP_NAME = / layout$/;
 const SORT_NAME = /^Sort/;
 const GROUP_NAME = /^Group/;
@@ -81,16 +78,18 @@ const ACTIVE_FACET = buildFacetOnlyFiltersViewModel([
   },
 ]);
 const NO_FACETS = buildFacetOnlyFiltersViewModel(undefined);
+const WITHOUT_SEARCH = CANONICAL_ORDER.filter(
+  (control) => control !== "search"
+);
 
 afterEach(cleanup);
 
-function withFlag(
-  ui: ReactElement,
-  flag: string = GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY
-) {
+function withFlag(ui: ReactElement) {
   return (
     <FeatureFlagAdapterProvider
-      adapter={createStaticFeatureFlagAdapter({ enabledFlags: [flag] })}
+      adapter={createStaticFeatureFlagAdapter({
+        enabledFlags: [],
+      })}
     >
       {ui}
     </FeatureFlagAdapterProvider>
@@ -111,7 +110,6 @@ function ArtifactPage({ kind }: { kind: ArtifactKind }) {
         renderSharedToolbar: (shell) => (
           <ArtifactListSharedToolbar controller={shell} />
         ),
-        search: { onChange: vi.fn(), value: "" },
       }}
     />
   );
@@ -135,7 +133,6 @@ function SessionsPage({ active }: { active: boolean }) {
       onToggleColumn={() => undefined}
       onToggleSummaryCard={() => undefined}
       savedViews={{ activeViewId: null, onSave: () => undefined, views: [] }}
-      search={{ onChange: () => undefined, value: "" }}
       sortGrouping={{
         grouping: EMPTY_TABLE_GROUPING,
         groupOptions: [{ id: "status", label: "Status" }],
@@ -181,22 +178,22 @@ const PAGES: ReadonlyArray<{
   render: () => ReactElement;
 }> = [
   {
-    expected: CANONICAL_ORDER,
+    expected: WITHOUT_SEARCH,
     name: "Documents",
     render: () => <ArtifactPage kind={ArtifactKind.Document} />,
   },
   {
-    expected: CANONICAL_ORDER,
+    expected: WITHOUT_SEARCH,
     name: "Issues",
     render: () => <ArtifactPage kind={ArtifactKind.Issue} />,
   },
   {
-    expected: CANONICAL_ORDER.filter((control) => control !== "layout"),
+    expected: WITHOUT_SEARCH.filter((control) => control !== "layout"),
     name: "Sessions",
     render: () => <SessionsPage active={false} />,
   },
   {
-    expected: CANONICAL_ORDER.filter(
+    expected: WITHOUT_SEARCH.filter(
       (control) => control !== "layout" && control !== "views"
     ),
     name: "Branches",
@@ -246,12 +243,10 @@ describe("ISS-13007 list toolbar parity", () => {
   it.each(PAGES)(
     "$name renders the shared controls in the shared order with the shared words",
     ({ expected, render: build }) => {
-      const { container } = render(withFlag(build()));
+      const { container } = render(withFlag(build()), {
+        wrapper: PageUrlNavigation,
+      });
       expect(observedControls(container)).toEqual(expected);
-      const search = container.querySelector("input");
-      expect(search?.getAttribute("placeholder")).toBe(
-        LIST_TOOLBAR_SEARCH_PLACEHOLDER
-      );
       const filters = Array.from(container.querySelectorAll("button")).find(
         (button) => button.textContent?.startsWith(LIST_TOOLBAR_FILTER_LABEL)
       );
@@ -262,23 +257,33 @@ describe("ISS-13007 list toolbar parity", () => {
   it.each(PAGES)(
     "$name renders no active-filters row while nothing is filtered",
     ({ render: build }) => {
-      const { container, queryByTestId } = render(withFlag(build()));
-      expect(container.querySelector("input")).not.toBeNull();
+      const { queryByTestId } = render(withFlag(build()), {
+        wrapper: PageUrlNavigation,
+      });
       expect(queryByTestId(ACTIVE_FILTERS_ROW)).toBeNull();
     }
   );
 
+  it.each(PAGES)("$name renders no search box", ({ render: build }) => {
+    const { queryByRole } = render(withFlag(build()), {
+      wrapper: PageUrlNavigation,
+    });
+    expect(
+      queryByRole("textbox", { name: LIST_TOOLBAR_SEARCH_LABEL })
+    ).toBeNull();
+  });
+
   it("Sessions shows the active-filters row once a facet is applied", () => {
-    const { queryByTestId } = render(withFlag(<SessionsPage active />));
+    const { queryByTestId } = render(withFlag(<SessionsPage active />), {
+      wrapper: PageUrlNavigation,
+    });
     expect(queryByTestId(ACTIVE_FILTERS_ROW)).not.toBeNull();
   });
 
   it("Projects renders the shared toolbar with the shared words and no active-filters row", () => {
     const { container, queryByTestId } = render(
-      withFlag(
-        <ProjectList rows={[]} />,
-        PROJECTS_PORTABLE_SURFACE_FEATURE_FLAG_KEY
-      )
+      withFlag(<ProjectList rows={[]} />),
+      { wrapper: PageUrlNavigation }
     );
     expect(observedControls(container)).toEqual(
       CANONICAL_ORDER.filter(

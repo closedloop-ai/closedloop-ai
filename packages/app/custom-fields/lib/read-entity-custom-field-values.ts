@@ -4,7 +4,6 @@ import {
   type CustomFieldValueDetail,
 } from "@repo/api/src/types/custom-field";
 
-/** The one URL builder for an entity's `GET .../custom-field-values` (ISS-12302). */
 export function readEntityCustomFieldValues(
   api: { get<T>(path: string): Promise<T> },
   entityType: CustomFieldEntityType,

@@ -8,69 +8,6 @@ import { expect, fn, userEvent, within } from "storybook/test";
 
 const WHITESPACE_NOWRAP_CLASS_PATTERN = /whitespace-nowrap/;
 
-/**
- * Displays a color-coded, full-text badge for a priority level. The label
- * always renders — priority is never communicated by color alone — and both
- * the label text and the value order read from
- * `@repo/design-system/lib/priority-order` (ISS-9094) rather than a local
- * label map.
- *
- * ## Product ownership
- * PRD-711 v1 and PRD-715 v4 selected the champion, and ISS-9307 / PR #7180
- * shipped it: product surfaces compose `ArtifactPriority`, whose badge variant
- * renders this `PriorityBadge` pill primitive. The canonical inventory is
- * `packages/app/shared/lib/artifact-priority-ownership.ts`.
- *
- * Search results still enter through `IssuePriorityBadge`. With the
- * closed-by-default `artifact-priority-surfaces` flag off — the shipped
- * default — it renders the legacy rollback badge; with the flag on it delegates
- * to `ArtifactPriority`. Other mounted surfaces compose `ArtifactPriority`
- * directly, so `IssuePriorityBadge` is a selector and rollback arm, not a
- * second champion. `TablePriorityCell` remains the separate table primitive.
- *
- * ## Taxonomy
- * Primitives/Feedback & Status — same tier as `PriorityIcon`. See that
- * story for the primitive / composed / domain layering
- * (`TablePriorityCell`, `EditablePriorityTableCell`, `PriorityCell`).
- *
- * ## State matrix — which of the 16 apply to this primitive
- * `PriorityBadge` takes one required `priority` prop and renders a plain
- * `<span>`, but that span's props extend `HTMLAttributes<HTMLSpanElement>`
- * and forward the rest via spread — so `onClick`, `tabIndex`, `role`, and any
- * other span attribute genuinely reach the DOM if a caller passes them, the
- * same escape hatch `PriorityIcon` has. The states below are "not applicable"
- * because this component implements no purpose-built state prop or behavior
- * for them, not because the underlying props can't arrive:
- *
- * - **default** — every story below.
- * - **narrow** — see `Narrow`.
- * - **overflow** — `Narrow` also covers this: the badge text is
- *   `whitespace-nowrap` and never truncates. The longest labels ("Medium",
- *   "Urgent") are short enough that this has not been a real problem in
- *   practice, but there is no truncation fallback if a caller ever places
- *   this inside a column narrower than that — flagged as an open question,
- *   not fixed here; a truncation fallback is a separate scope from ISS-9308's
- *   Storybook/catalog and contrast-fix work.
- * - **hover, focus-visible, selected, editing, dragging, drag-over,
- *   read-only, permission, disabled, loading, empty, partial, error** — not
- *   applicable, for the same reason as `PriorityIcon`: a caller CAN forward
- *   interaction props through the spread above, but this component renders
- *   no built-in state styling or behavior of its own for any of them. These
- *   states are real for `TablePriorityCell` (see its own story's
- *   `StateMatrix`) and for the domain editors composed on top of it.
- *
- * ## Accessibility
- * Unlike the icon, the label text itself is the accessible name.
- * `@storybook/addon-a11y` surfaces an automated axe scan per story in the
- * Accessibility panel; the assertions below are additional real rendered
- * text and role checks on top of that, not a substitute for it. Light/dark
- * coverage
- * comes from the global preview config the same way `PriorityIcon`'s story
- * documents. Visual-regression coverage does NOT: `parameters.chromatic.modes`
- * only has an effect when a Chromatic build actually uploads snapshots, and
- * nothing in this repo's CI runs that step today — see `PriorityIcon`'s story
- * for the full note.
- */
 const meta = {
   title: "Primitives v1.0/Feedback & Status/Priority Badge",
   component: PriorityBadge,
@@ -90,9 +27,6 @@ export default meta;
 
 type Story = StoryObj<typeof meta>;
 
-/**
- * The default priority badge at MEDIUM priority.
- */
 export const Default: Story = {
   args: {
     priority: "MEDIUM",
@@ -103,15 +37,10 @@ export const Default: Story = {
     await expect(
       canvasElement.querySelector('[data-slot="priority-badge"]')
     ).not.toBeNull();
-    // Non-interactive by design: no button/link role to pick up a focus ring
-    // or click handler that does not exist on this component.
     await expect(canvas.queryByRole("button")).not.toBeInTheDocument();
   },
 };
 
-/**
- * Low priority badge.
- */
 export const Low: Story = {
   args: {
     priority: "LOW",
@@ -123,9 +52,6 @@ export const Low: Story = {
   },
 };
 
-/**
- * Medium priority badge.
- */
 export const Medium: Story = {
   args: {
     priority: "MEDIUM",
@@ -137,16 +63,6 @@ export const Medium: Story = {
   },
 };
 
-/**
- * High priority badge.
- *
- * `text-destructive`, never `text-destructive-foreground`, is pinned directly
- * here — not left to a visual check. `toBeVisible()` alone does not catch a
- * revert to `-foreground`: jsdom has no real CSS engine, so it never computes
- * that the resulting text is white-on-a-near-white tint. Without this
- * assertion, reverting the fix would keep every existing check green while
- * the badge went unreadable again.
- */
 export const High: Story = {
   args: {
     priority: "HIGH",
@@ -163,9 +79,6 @@ export const High: Story = {
   },
 };
 
-/**
- * Urgent priority badge. Same contrast pin as `High` — see its doc comment.
- */
 export const Urgent: Story = {
   args: {
     priority: "URGENT",
@@ -182,10 +95,6 @@ export const Urgent: Story = {
   },
 };
 
-/**
- * All priority badges, most urgent first — `PRIORITY_VALUES_HIGHEST_FIRST`,
- * not a locally re-typed array.
- */
 export const AllPriorities: Story = {
   tags: ["!manifest"],
   args: {
@@ -209,10 +118,6 @@ export const AllPriorities: Story = {
   parameters: { controls: { disable: true } },
 };
 
-/**
- * A custom `className` merges with the variant's own classes rather than
- * replacing them — the `cn()` contract every design-system component follows.
- */
 export const CustomClassName: Story = {
   args: {
     className: "test-custom-badge-class",
@@ -227,13 +132,6 @@ export const CustomClassName: Story = {
   },
 };
 
-/**
- * Native span attributes are forwarded, including caller-owned data hooks and
- * interaction handlers. Caller ownership of `data-slot` is deliberate for
- * this primitive: native props are spread after its default slot marker. The
- * focusable interaction sample also supplies complete button semantics rather
- * than documenting a mouse-only keyboard stop.
- */
 export const ForwardedSpanAttributes: Story = {
   args: {
     "aria-label": "High priority badge interaction sample",
@@ -272,12 +170,6 @@ export const ForwardedSpanAttributes: Story = {
   },
 };
 
-/**
- * Narrow — the badge inside a column narrower than its own content. The
- * label stays on one line (`whitespace-nowrap`) rather than wrapping; see the
- * doc block above for the open question this raises about a narrower
- * fallback.
- */
 export const Narrow: Story = {
   args: {
     priority: "URGENT",

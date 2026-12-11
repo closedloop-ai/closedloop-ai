@@ -19,6 +19,29 @@ function command(operation: string, payload: Record<string, unknown> = {}) {
 }
 
 describe("Session Mesh native commands", () => {
+  it("list and context pass each roster entry's keys through unchanged, a label key included", async () => {
+    const named = { agentId: "claude:a", label: "fleet-orchestrator" };
+    const unnamed = { agentId: "claude:b" };
+    const listPage = { agents: [named, unnamed] };
+    const contextPage = { roster: [named, unnamed], inbox: [] };
+    const request = vi.fn((endpoint: string) =>
+      Promise.resolve(
+        endpoint.startsWith("/session-mesh/related") ? contextPage : listPage
+      )
+    );
+
+    expect(
+      await executeMeshCommand(command("list"), presence, request)
+    ).toEqual({ agents: [named, unnamed] });
+    expect(
+      await executeMeshCommand(command("context"), presence, request)
+    ).toEqual({ roster: [named, unnamed], inbox: [] });
+    expect(request.mock.calls.map(([endpoint]) => endpoint)).toEqual([
+      "/session-mesh/presence",
+      `/session-mesh/related?agentId=${encodeURIComponent(presence.agentId)}&repository=${encodeURIComponent(presence.workspace.repository)}`,
+    ]);
+  });
+
   it("forwards both context cursors and preserves returned held-history continuation", async () => {
     const page = {
       inbox: [{ messageId, status: "held" }],
@@ -44,6 +67,86 @@ describe("Session Mesh native commands", () => {
       cursor: "claude:peer/with space",
       inboxCursor: messageId,
     });
+  });
+
+  it("AC-18 reads a published message's status by id or by idempotency key", async () => {
+    const status = { message: { id: messageId }, deliveries: 1 };
+    const request = vi.fn().mockResolvedValue(status);
+
+    expect(
+      await executeMeshCommand(
+        command("status", { messageId }),
+        presence,
+        request
+      )
+    ).toEqual(status);
+    await executeMeshCommand(
+      command("status", { idempotencyKey: "docker budget 1" }),
+      presence,
+      request
+    );
+
+    expect(request.mock.calls.map((call) => call[0])).toEqual([
+      `/session-mesh/messages/status?messageId=${messageId}`,
+      "/session-mesh/messages/status?idempotencyKey=docker+budget+1",
+    ]);
+  });
+
+  it.each([
+    ["neither", {}],
+    ["both", { messageId, idempotencyKey: "k" }],
+  ])("refuses a status command naming %s", (_name, payload) => {
+    const request = vi.fn();
+
+    expect(() =>
+      executeMeshCommand(command("status", payload), presence, request)
+    ).toThrow();
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("AC-8 forwards the inbox cursor as the cloud issued it and returns the next one", async () => {
+    const cursor = `d:${messageId}`;
+    const page = { messages: [], nextCursor: `r:${messageId}` };
+    const request = vi.fn().mockResolvedValue(page);
+    expect(
+      await executeMeshCommand(command("fetch", { cursor }), presence, request)
+    ).toEqual(page);
+    const url = new URL(request.mock.calls[0][0], "https://api.example.test");
+    expect(url.pathname).toBe("/session-mesh/inbox");
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      agentId: presence.agentId,
+      cursor,
+    });
+  });
+
+  it("reads the first inbox page when fetch carries no cursor", async () => {
+    const request = vi.fn().mockResolvedValue({ messages: [] });
+    await executeMeshCommand(command("fetch"), presence, request);
+    expect(request).toHaveBeenCalledWith(
+      `/session-mesh/inbox?agentId=${encodeURIComponent(presence.agentId)}`
+    );
+  });
+
+  it("forwards the claims cursor and returns the next one (ISS-13419)", async () => {
+    const cursor = `2026-10-29T20:00:00.000Z_${messageId}`;
+    const page = { claims: [], nextCursor: cursor };
+    const request = vi.fn().mockResolvedValue(page);
+    expect(
+      await executeMeshCommand(command("claims", { cursor }), presence, request)
+    ).toEqual(page);
+    const url = new URL(request.mock.calls[0][0], "https://api.example.test");
+    expect(url.pathname).toBe("/session-mesh/claims");
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      agentId: presence.agentId,
+      cursor,
+    });
+    await executeMeshCommand(command("claims"), presence, request);
+    expect(
+      new URL(
+        request.mock.calls[1][0],
+        "https://api.example.test"
+      ).searchParams.has("cursor")
+    ).toBe(false);
   });
 
   it("omits absent context cursors", async () => {

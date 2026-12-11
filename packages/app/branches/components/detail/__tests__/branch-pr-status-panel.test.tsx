@@ -187,12 +187,6 @@ describe("BranchPrStatusPanel", () => {
     ).not.toBeInTheDocument();
   });
 
-  // ISS-8422. This badge renders ONLY when a pull request is selected and is
-  // presented as THAT pull request's lifecycle, so it may not print a confident
-  // lifecycle word about one nobody observed. Two paths had to be closed: the
-  // placeholder OPEN on `selected.state`, and `detail.status`, which
-  // `persistedBadge` reads FIRST and which is never null — so the branch-level
-  // word won and the Gated tone below was unreachable.
   it("says the status is unavailable for an unobserved selected PR, not Open", () => {
     render(
       <BranchPrStatusPanel
@@ -218,8 +212,6 @@ describe("BranchPrStatusPanel", () => {
   });
 
   it("still reads the branch status for an OBSERVED selected PR", () => {
-    // The counterfactual: nulling `status` unconditionally would have made every
-    // branch's badge read "Status unavailable".
     render(<BranchPrStatusPanel detail={selectedDetail()} />);
 
     expect(screen.queryByText("Status unavailable")).not.toBeInTheDocument();

@@ -258,10 +258,6 @@ describe("DevToolsOverlay panel", () => {
 });
 
 describe("DevToolsOverlay default registry", () => {
-  // Every flag key renders here, so this case stays off whole-document role
-  // queries, which are slow in jsdom at this size.
-  // ISS-12048 (Daveth, 2026-10-06): the section opens on the flags this page
-  // checked; every flag is one "All flags" toggle away.
   it("renders the feature flags section with an On/Off control per key under All flags", async () => {
     render(
       <DevModeProvider eligibility={Eligibility.Eligible} isRolledOut>

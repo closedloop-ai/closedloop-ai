@@ -6,22 +6,21 @@ type BranchDetailFindManyDouble = (args: {
   where: { organizationId: string; OR: BranchIdentityPair[] };
 }) => Promise<Array<BranchIdentityPair & { artifactId: string }>>;
 
-/** Only `readExistingBranchRows` projects this column. */
 const EXISTING_BRANCH_ROWS_MARKER = 'AS "assigned"';
+export const BRANCH_OWNER_SEED_MARKER = 'RETURNING t.id AS "artifactId"';
 
-/**
- * A `$queryRaw` double that answers `readExistingBranchRows` (ISS-12463), the
- * raw lookup that replaced the branch lane's `branchDetail.findMany`, from the
- * suite's existing `branchDetail.findMany` double, and hands every other raw
- * query to `otherQueries` so that spy still sees only what it saw before. Rows
- * read as unassigned.
- */
 export function routeExistingBranchRows(
   branchDetailFindMany: BranchDetailFindManyDouble,
   otherQueries: (...args: unknown[]) => unknown
 ): ReturnType<typeof vi.fn> {
   return vi.fn((query: unknown, ...rest: unknown[]) => {
     const statement = query as { sql?: unknown; values?: unknown[] };
+    if (
+      typeof statement?.sql === "string" &&
+      statement.sql.includes(BRANCH_OWNER_SEED_MARKER)
+    ) {
+      return Promise.resolve([]);
+    }
     if (
       typeof statement?.sql !== "string" ||
       !statement.sql.includes(EXISTING_BRANCH_ROWS_MARKER)

@@ -3,23 +3,13 @@ import type { StoryObj } from "@storybook/react";
 import { expect, within } from "storybook/test";
 import { DocumentDetailLayout } from "./document-detail-layout";
 
-/**
- * The stories every live document editor pattern has (ISS-12171): the layout
- * opened on each tab, then dark. PRD and Plan Detail export them under their
- * own titles, so the two pages stay one layout.
- */
 type DetailPatternStory = StoryObj;
 
-/**
- * Every document detail pattern's meta: the layout, fullscreen, no controls.
- * Each file sets `tags` itself: the static story indexer does not read a spread.
- */
 export const documentDetailPatternMeta = {
   render: () => <DocumentDetailLayout />,
   parameters: { layout: "fullscreen", controls: { disable: true } },
 };
 
-/** Opened on Artifact: the four tabs, the header row and the comments rail. */
 export const documentDetailDefault: DetailPatternStory = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
@@ -45,7 +35,6 @@ export const documentDetailSessionsTab: DetailPatternStory = {
   },
 };
 
-/** Opened on Details: the feed rail stays beside it, as the scaffold mounts it. */
 export const documentDetailDetailsTab: DetailPatternStory = {
   render: () => <DocumentDetailLayout initialTab={ArtifactDetailTab.Details} />,
   play: async ({ canvasElement }) => {

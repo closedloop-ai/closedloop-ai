@@ -9,14 +9,6 @@ import {
   settingsPanelRoute,
 } from "./settings-live-page";
 
-// ISS-11361 Target sidebar, entry 31 of 62: Desktop App (Tool page).
-// The live Settings page at `/<org>/settings?panel=desktop-app`
-// (`apps/app/.../[orgSlug]/settings/page.tsx`): the Settings dialog, with its
-// rail and the Desktop App panel, over the app frame. Each story is one state the
-// live page reaches from its reads.
-// Desktop App is a desktop-only panel: on the web the link resolves to the
-// dialog's unavailable view, which is what this page shows.
-
 const meta = {
   title: "Surfaces/Workspace Menu/Settings/Desktop App",
   tags: ["stable"],

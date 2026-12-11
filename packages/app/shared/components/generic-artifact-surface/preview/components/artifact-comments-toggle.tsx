@@ -1,14 +1,14 @@
 "use client";
 
+import { CommentsPaneToggleLabel } from "@repo/app/shared/components/comments/comments-pane-toggle";
 import { Button } from "@repo/design-system/components/ui/button";
 import { PanelRightIcon } from "lucide-react";
 
-/** Shared route-chrome control for the generic artifact comments rail. */
 export function ArtifactCommentsToggle({
-  closeLabel = "Hide comments rail",
+  closeLabel = CommentsPaneToggleLabel.Hide,
   onToggle,
   open,
-  openLabel = "Show comments rail",
+  openLabel = CommentsPaneToggleLabel.Show,
 }: {
   closeLabel?: string;
   onToggle: () => void;

@@ -5,17 +5,9 @@ import {
   GatewayRecoveryManager,
 } from "../src/main/lifecycle/gateway-recovery.js";
 
-/**
- * The stub's own surface: the real dependency contract plus the mutable knobs a
- * test flips (`paused`, `shuttingDown`) and the call log it asserts on. Named
- * rather than inlined because the object literal below must be annotated with
- * it: `isShuttingDown` reads `state.shuttingDown` back off the object being
- * built, and a self-referential initializer has no inferable type.
- */
 type StubGatewayRecoveryDeps = GatewayRecoveryDeps & {
   calls: Record<string, unknown[][]>;
   cloudState: { state: string };
-  paused: boolean;
   shuttingDown: boolean;
 };
 
@@ -32,7 +24,6 @@ function createStubDeps(
   const state: StubGatewayRecoveryDeps = {
     calls,
     cloudState,
-    paused: false,
     shuttingDown: false,
     probe: async () => {
       record("probe");
@@ -42,32 +33,21 @@ function createStubDeps(
       record("restart");
     },
     getCloudStatus: () => cloudState,
-    setConnected: (connected: boolean) => record("setConnected", connected),
-    sendPresence: (presState: "online" | "degraded", error?: string) =>
-      record("sendPresence", presState, error),
     refreshTray: (detail?: string) => record("refreshTray", detail),
     log: (level: string, msg: string) => record("log", level, msg),
     isShuttingDown: () => state.shuttingDown,
-    isPaused: () => state.paused,
     ...overrides,
   };
   return state;
 }
 
-test("healthy reconnect: probe returns true, setConnected(true) called, restart NOT called", async () => {
+test("healthy reconnect: probe returns true, tray refreshed, restart NOT called", async () => {
   const deps = createStubDeps();
   const mgr = new GatewayRecoveryManager(deps);
 
   await mgr.onCloudOnline();
 
-  assert.ok(
-    deps.calls.setConnected?.some(([v]) => v === true),
-    "setConnected(true) should be called"
-  );
-  assert.ok(
-    deps.calls.sendPresence?.some(([s]) => s === "online"),
-    "sendPresence('online') should be called"
-  );
+  assert.deepEqual(deps.calls.refreshTray, [[undefined]]);
   assert.ok(!deps.calls.restart, "restart should NOT be called");
   assert.equal(mgr.gatewayHealthy, true);
 });
@@ -81,10 +61,7 @@ test("failed probe triggers restart", async () => {
   await mgr.onCloudOnline();
 
   assert.ok(deps.calls.restart, "restart should be called");
-  assert.ok(
-    deps.calls.setConnected?.some(([v]) => v === true),
-    "setConnected(true) should be called after recovery"
-  );
+  assert.deepEqual(deps.calls.refreshTray, [[undefined]]);
   assert.equal(mgr.gatewayHealthy, true);
 });
 
@@ -100,14 +77,9 @@ test("failed probe + failed restart leaves degraded", async () => {
   await mgr.onCloudOnline();
 
   assert.equal(mgr.gatewayHealthy, false);
-  assert.ok(
-    deps.calls.setConnected?.some(([v]) => v === false),
-    "setConnected(false) should be called"
-  );
-  assert.ok(
-    deps.calls.sendPresence?.some(([s]) => s === "degraded"),
-    "sendPresence('degraded') should be called"
-  );
+  assert.deepEqual(deps.calls.refreshTray, [
+    ["Gateway down -- restart failed: bind failed"],
+  ]);
 });
 
 test("concurrent recovery is deduplicated", async () => {
@@ -138,18 +110,14 @@ test("stale epoch cancels reconnect", async () => {
 
   const promise = mgr.onCloudOnline();
 
-  // Simulate cloud going offline during probe
   deps.cloudState.state = "degraded";
   probeResolve!();
   await promise;
 
-  // setConnected(true) should NOT have been called because epoch/state changed
-  const setConnectedTrue =
-    deps.calls.setConnected?.filter(([v]) => v === true) ?? [];
   assert.equal(
-    setConnectedTrue.length,
-    0,
-    "setConnected(true) should not be called when cloud went offline during probe"
+    deps.calls.refreshTray,
+    undefined,
+    "the tray must not report a healthy reconnect once the cloud went offline during the probe"
   );
 });
 
@@ -169,16 +137,11 @@ test("unexpected close during in-flight reconnect probe deduplicates restart", a
 
   const onlinePromise = mgr.onCloudOnline();
 
-  // Fire unexpected close while probe is in-flight
   mgr.onUnexpectedClose();
 
-  // Resolve the probe (returns false)
   probeResolve!();
   await onlinePromise;
 
-  // Wait for the recovery triggered by onUnexpectedClose to also complete
-  // The onCloudOnline's recoverGateway should join the existing recovery from onUnexpectedClose
-  // or vice versa (single-flight guarantee)
   assert.equal(
     restartCount,
     1,

@@ -5,8 +5,6 @@ import {
 import { renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-// Hook collaborators are stubbed at module load. Each test reconfigures the
-// stubs to drive a specific resolution-chain branch.
 const mockUseProject = vi.fn();
 const mockUseTeamRepositoriesUnion = vi.fn();
 
@@ -81,8 +79,6 @@ describe("useResolvedJobRepos (PLN-529)", () => {
     vi.clearAllMocks();
   });
 
-  // ISS-5095. The consumers key their empty-vs-failed branch off this field;
-  // dropping it is what let a 403 render as "No repositories curated".
   it("propagates a failed pool read so consumers can tell it apart from an empty pool", () => {
     configure({ pool: makePool([]), poolError: "boom" });
     const { result } = renderHook(() =>

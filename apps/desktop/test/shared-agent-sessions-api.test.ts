@@ -57,15 +57,9 @@ describe("shared agent sessions API mapper", () => {
       status: "completed",
       limit: 1,
       offset: 1,
-      // Stage 1b (see shared-agent-sessions-unsorted-cursor-page.test.ts): a
-      // sortless read pages in SQL now; this sort keeps it on the fallback.
       sortBy: "cost",
     });
 
-    // ISS-6895: the fallback SCANS the matched set (window 1 here) and then
-    // hydrates the page's ids separately, so no hydrated row outlives its
-    // window. Two `loadSyncedSessions` calls, the first the scan and the second
-    // the page.
     assert.deepEqual(
       source.calls.map((call) => call.kind),
       ["listAllSessionCursorRows", "loadSyncedSessions", "loadSyncedSessions"]
@@ -78,7 +72,6 @@ describe("shared agent sessions API mapper", () => {
     ]);
     assert.deepEqual(source.calls[2]?.ids, ["session-c"]);
     assert.ok(source.calls[1]?.cache?.attributionByCwd instanceof Map);
-    assert.ok(source.calls[1]?.cache?.launchMetadataRootByCwd instanceof Map);
     assert.ok(source.calls[1]?.cache?.repoFullNameByPath instanceof Map);
     assert.equal(response.total, 2);
     assert.deepEqual(
@@ -104,9 +97,6 @@ describe("shared agent sessions API mapper", () => {
     });
 
     const response = await getSharedAgentSessions(source, {
-      // quality:"all" keeps the SQL cursor-page path under test; the FEA-3284
-      // substantive default is not SQL-expressible and would take the
-      // full-hydration path instead.
       quality: "all",
       limit: 2,
       offset: 1,
@@ -162,7 +152,6 @@ describe("shared agent sessions API mapper", () => {
     });
 
     const response = await getSharedAgentSessions(source, {
-      // Isolate cursor search from the substantive quality gate.
       quality: "all",
       limit: 25,
       offset: 0,
@@ -184,18 +173,9 @@ describe("shared agent sessions API mapper", () => {
     );
   });
 
-  // FEA-3009 completion-time boundary: the Agents nav badge counts sessions
-  // COMPLETED since the user last opened Agents. The count must filter on the
-  // terminal `endedAt` timestamp, NOT `startedAt` — so a long-running session
-  // that started before the boundary but completed after it IS counted, and one
-  // that completed before the boundary is NOT. This is the desktop half of the
-  // cross-surface parity contract (the cloud half asserts `sessionEndedAt >= gte`
-  // in query-builder.test.ts).
   test("completedAfter counts a session started-before-but-completed-after; excludes completed-before and still-running", async () => {
     const boundary = "2026-06-15T00:00:00.000Z";
     const sessions: Record<string, SyncedAgentSession> = {
-      // Started well before the boundary, completed AFTER it → counted. A
-      // `startedAt`-based filter would have dropped this (the bug Kerensa flagged).
       "long-running-completed-after": session({
         id: "long-running-completed-after",
         status: "completed",
@@ -203,7 +183,6 @@ describe("shared agent sessions API mapper", () => {
         startedAt: "2026-06-01T00:00:00.000Z",
         endedAt: "2026-06-20T00:00:00.000Z",
       }),
-      // Completed BEFORE the boundary → not counted (already caught up).
       "completed-before": session({
         id: "completed-before",
         status: "completed",
@@ -211,8 +190,6 @@ describe("shared agent sessions API mapper", () => {
         startedAt: "2026-06-02T00:00:00.000Z",
         endedAt: "2026-06-10T00:00:00.000Z",
       }),
-      // Still running (no endedAt) → excluded, mirroring the cloud `gte` on the
-      // nullable sessionEndedAt column (which never matches NULL).
       "still-running": session({
         id: "still-running",
         status: SESSION_STATUS.ACTIVE,
@@ -236,11 +213,6 @@ describe("shared agent sessions API mapper", () => {
       quality: "all",
     });
 
-    // completedAfter is not SQL-expressible on the cursor page, so the read
-    // falls through to the hydrating path where `matchesQuery` applies the
-    // endedAt bound in memory (same fold the cloud pushes into SQL). ISS-6895:
-    // that path scans in windows and hydrates the page separately, so the scan
-    // and the page are two `loadSyncedSessions` calls.
     assert.deepEqual(
       source.calls.map((call) => call.kind),
       ["listAllSessionCursorRows", "loadSyncedSessions", "loadSyncedSessions"]
@@ -252,22 +224,6 @@ describe("shared agent sessions API mapper", () => {
     );
   });
 
-  /* ISS-4586 gave the Inactive Status filter a fold so it also reached rows a
-   * pre-migration store persisted as `completed`/`abandoned`. ISS-4654 removes
-   * that fold on DESKTOP, and this test is what pins the removal: local
-   * migration `0042_iss4586_session_status_ends_with_error` runs at boot, so
-   * every store this code executes against has already collapsed those rows and
-   * there is nothing left for the fold to reach. The retired spellings are
-   * asserted EXCLUDED rather than simply dropped from the fixture, so silently
-   * restoring the fold — or widening `canonicalSharedStatus` to fold them — goes
-   * red instead of passing unnoticed.
-   *
-   * The two surfaces used to differ here on purpose — the cloud facet kept an
-   * expansion this one did not, because a straggler row was reachable there and
-   * not locally. ISS-5592 closed that: the cloud expansion is gone (a production
-   * count found no row carrying a retired spelling) and so is the alias map both
-   * halves consulted. Neither surface folds now, so this asserts the shared
-   * behaviour rather than a desktop-only narrowing. */
   test("inactive status filter matches inactive rows only — not active, error, or the retired spellings", async () => {
     const sessions = {
       "legacy-completed": session({
@@ -338,8 +294,6 @@ describe("shared agent sessions API mapper", () => {
       ids: explicitIds,
     });
 
-    // ISS-6895: the scan and the page hydration are separate calls; cursor
-    // enumeration is still skipped entirely for an explicit-id read.
     assert.deepEqual(
       source.calls.map((call) => call.kind),
       ["loadSyncedSessions", "loadSyncedSessions"]
@@ -442,7 +396,9 @@ describe("shared agent sessions API mapper", () => {
     const item = list.items[0];
     assert.equal(item?.id, "session-a");
     assert.equal(item?.slug, null);
-    assert.equal(item?.sourceArtifact, null);
+    assert.equal(item?.sourceArtifactId, null);
+    assert.equal(item?.baseBranch, null);
+    assert.equal(Object.hasOwn(item ?? {}, "sourceArtifact"), false);
     assert.equal(item?.user, null);
     assert.equal(Object.hasOwn(item ?? {}, "project"), false);
     assert.equal(item?.computeTarget.id, "local-desktop");
@@ -465,7 +421,7 @@ describe("shared agent sessions API mapper", () => {
     const detail = await getSharedAgentSessionDetail(source, "session-a");
     assert.equal(detail?.metadata?.kind, "fixture");
     assert.equal(detail?.tokenUsageByModel.length, 1);
-    assert.equal(detail?.attribution?.sourceArtifactId, "FEA-1704");
+    assert.equal(detail?.sourceArtifactId, null);
     assert.equal(detail?.agents[0]?.task, "private task");
     assert.equal(detail?.events[0]?.summary, null);
     assert.deepEqual(detail?.events[0]?.data, {
@@ -514,7 +470,6 @@ describe("shared agent sessions API mapper", () => {
         cursor("session-b"),
         cursor("session-c"),
       ],
-      // Only session-b is still enqueued (un-acked) in the sync outbox.
       pendingOutboxIds: ["session-b"],
     });
 
@@ -524,7 +479,6 @@ describe("shared agent sessions API mapper", () => {
       { computeTargetId: "target-123" }
     );
 
-    // The outbox was consulted under the SAME source key the write side keys on.
     const outboxCall = source.calls.find(
       (call) => call.kind === "loadPendingOutboxIds"
     );
@@ -542,7 +496,6 @@ describe("shared agent sessions API mapper", () => {
       pendingOutboxIds: ["session-b"],
     });
 
-    // No target for this account: computeTargetId omitted (defaults to null).
     const response = await getSharedAgentSessions(source, { quality: "all" });
 
     assert.equal(
@@ -553,12 +506,6 @@ describe("shared agent sessions API mapper", () => {
       assert.equal(item.cloudSyncState, undefined);
     }
   });
-
-  // #4150: the failing-outbox-read case (a lookup that THREW is preserved as
-  // unknown, so the row publishes NO verdict) lives with the rest of the
-  // cloudSyncState disclosure contract in
-  // `shared-agent-sessions-transcript-parity.test.ts` — this suite is a
-  // grandfathered over-ceiling file that must not grow.
 
   test("detail omits transcripts when no local resolver is supplied (default)", async () => {
     const source = createFakeSource({
@@ -583,22 +530,17 @@ describe("shared agent sessions API mapper", () => {
             fileKey: "main",
             availability: TranscriptAvailability.Available,
             uploadedAt: null,
-            // Required on `TranscriptAvailabilitySummary`, and null for every
-            // availability state other than `permanentlyUnavailable`.
             permanentFailureReason: null,
           },
         ]);
       },
     });
-    // Keyed by the harness externalSessionId (== id in the fixture).
     assert.deepEqual(seen, ["session-a"]);
     assert.deepEqual(detail?.transcripts, [
       {
         fileKey: "main",
         availability: TranscriptAvailability.Available,
         uploadedAt: null,
-        // The detail read passes the resolver's summary through verbatim, so
-        // every member the resolver must supply lands here too.
         permanentFailureReason: null,
       },
     ]);
@@ -622,7 +564,6 @@ describe("shared agent sessions API mapper", () => {
           Promise.reject(new Error("discovery failed")),
       }
     );
-    // A failed lookup must never blank the detail — it just omits transcripts.
     assert.equal(throwingDetail?.transcripts, undefined);
     assert.equal(throwingDetail?.id, "session-a");
   });
@@ -690,13 +631,10 @@ describe("shared agent sessions API mapper", () => {
 
     assert.equal(detail?.id, "session-local-detail");
     assert.equal(detail?.name, "Session session-local-detail");
-    // ISS-10364 (operator ruling 2026-09-23): the Waiting projection off
-    // `awaitingInputSince` is retired, so this awaiting-input row now reads
-    // its stored `active` directly.
     assert.equal(detail?.status, SESSION_STATUS.ACTIVE);
     assert.equal(detail?.user, null);
     assert.equal(Object.hasOwn(detail ?? {}, "project"), false);
-    assert.equal(detail?.sourceArtifact, null);
+    assert.equal(Object.hasOwn(detail ?? {}, "sourceArtifact"), false);
     assert.equal(detail?.userColor, null);
     assert.equal(detail?.harness, "claude");
     assert.equal(detail?.model, "gpt-test");
@@ -705,7 +643,7 @@ describe("shared agent sessions API mapper", () => {
     assert.equal(detail?.repo, "closedloop-ai/closedloop-ai");
     assert.equal(detail?.worktreePath, "/worktrees/fea-1943");
     assert.equal(detail?.branch, "feat/fea-1943-session-details-local-data");
-    assert.equal(detail?.sourceArtifactId, "FEA-1943");
+    assert.equal(detail?.sourceArtifactId, null);
     assert.equal(detail?.sourceLoopId, null);
     assert.equal(detail?.prs?.length, 2);
     assert.equal(detail?.prsMerged, 1);
@@ -724,8 +662,6 @@ describe("shared agent sessions API mapper", () => {
     assert.equal(detail?.toolCallsTotal, 1);
     assert.equal(detail?.steeringEpisodes, 1);
     assert.equal(detail?.autonomy, 82);
-    // The LOC/$ / KLOC projection this same detail read produces is covered in
-    // `shared-agent-sessions-loc-per-dollar.test.ts` (ISS-4667).
 
     const promptTurn = detail?.turnItems?.find(
       (item) => item.type === "prompt"
@@ -736,9 +672,6 @@ describe("shared agent sessions API mapper", () => {
     }
   });
 
-  // FEA-3551 / FEA-4287 cross-surface parity, history: Completed/Abandoned,
-  // then ISS-4654/ISS-7019 folded both to Unknown. ISS-10364 (operator ruling
-  // 2026-09-23) folds that further to Active — see the trailing comment.
   test("abandoned session with or without a merged PR now reads Active, not Unknown (ISS-10364)", async () => {
     const withPr = {
       ...session({
@@ -789,18 +722,8 @@ describe("shared agent sessions API mapper", () => {
     );
     assert.equal(blockedDetail?.status, SESSION_STATUS.ACTIVE);
     assert.equal(blockedDetail?.prsMerged, 0);
-    /*
-     * ISS-4654 / ISS-7019: `abandoned` is a retired spelling neither surface
-     * recognizes, so the projection folds BOTH rows the same way regardless
-     * of the PR. ISS-10364 (operator ruling 2026-09-23) changed what that
-     * fold IS: `normalizeSessionStatus` fails an unrecognized value open to
-     * Active rather than the retired Unknown, so both rows now read Active.
-     */
   });
 
-  // FEA-4287 cross-surface parity: a terminal ERROR desktop session preserves the
-  // Error outcome instead of collapsing to Blocked, matching the cloud projection
-  // and the Sessions LIST (which renders the raw `error` status as "Failed").
   test("errored session reads as Error, not Blocked", async () => {
     const errored = {
       ...session({
@@ -823,11 +746,6 @@ describe("shared agent sessions API mapper", () => {
       source,
       "session-errored"
     );
-    /*
-     * FEA-4287 cross-surface parity: a terminal ERROR desktop session must read
-     * as the failure on the detail page too, regardless of the local status
-     * spelling. ISS-7019 asserts it on `status`, the value the row now renders.
-     */
     assert.equal(erroredDetail?.status, SESSION_STATUS.ERROR);
   });
 
@@ -936,10 +854,7 @@ describe("shared agent sessions API mapper", () => {
     const byBranch = await getSharedAgentSessions(source, {
       search: "hotfix-2026",
     });
-    assert.deepEqual(
-      byBranch.items.map((item) => item.id),
-      ["hotfix-session"]
-    );
+    assert.deepEqual(byBranch.items, []);
 
     const byName = await getSharedAgentSessions(source, {
       search: "billing-ui",
@@ -1065,9 +980,6 @@ describe("shared agent sessions API mapper", () => {
         "s-alex": session({ id: "s-alex", userId: "user-alex" }),
         "s-perrin": session({ id: "s-perrin", userId: "user-perrin" }),
         "s-zara": session({ id: "s-zara", userId: "user-zara" }),
-        // No `userId` → owner unresolved (NULL). FEA-4330: owner-less rows sort
-        // LAST in BOTH directions (matching the cloud `compareByOwnerDisplayName`
-        // nulls-last), NOT the old Postgres-default nulls-first-on-desc.
         "s-null": session({ id: "s-null" }),
       },
     });
@@ -1094,9 +1006,6 @@ describe("shared agent sessions API mapper", () => {
   });
 
   test("user-column sort degrades to a stable no-op when the org directory is cold", async () => {
-    // With no directory loaded every owner resolves to null → every pair
-    // compares equal, so the rows keep their incoming (cursor) order instead of
-    // throwing or reordering by the opaque user_id.
     resetOrgDirectoryCacheForTest();
     const source = createFakeSource({
       cursorRows: [cursor("s-perrin"), cursor("s-alex"), cursor("s-zara")],
@@ -1148,9 +1057,6 @@ describe("shared agent sessions API mapper", () => {
     assert.equal(usage.totalSessions, 2);
   });
 
-  // FEA-4304: the scoped `userId` (the fixed cross-surface scope) is AND-ed with
-  // the Owner facet — the facet may only narrow within the scoped user, never
-  // widen past it. Parity with the cloud `applyUserScope`.
   test("scoped userId AND-constrains the Owner facet: facet keeping the scoped user pins to it", async () => {
     const source = createFakeSource({
       cursorRows: [cursor("alex-1"), cursor("perrin-1"), cursor("casey-1")],
@@ -1161,8 +1067,6 @@ describe("shared agent sessions API mapper", () => {
       },
     });
 
-    // Facet includes the scoped user → intersection collapses to that one user;
-    // the wider facet member (perrin) is NOT surfaced under the alex scope.
     const list = await getSharedAgentSessions(source, {
       userId: "user-alex",
       userIds: ["user-alex", "user-perrin"],
@@ -1195,9 +1099,6 @@ describe("shared agent sessions API mapper", () => {
       },
     });
 
-    // scoped user (casey) is NOT in the Owner facet → empty AND-intersection.
-    // The facet's owners (alex, perrin) must NOT leak under the casey scope, and
-    // the SQL aggregate must never be consulted with the emptied filter set.
     const list = await getSharedAgentSessions(source, {
       userId: "user-casey",
       userIds: ["user-alex", "user-perrin"],
@@ -1371,9 +1272,6 @@ describe("shared agent sessions API mapper", () => {
       ]),
       [["closedloop-ai/closedloop-ai", 2]]
     );
-    // ISS-4535: a repo-filtered read resolves its match set pre-hydration via
-    // `listRepositoryScopedSessionIds` (not the full `listAllSessionCursorRows`),
-    // then hydrates only the matches.
     assert.deepEqual(
       source.calls.map((call) => call.kind),
       [
@@ -1387,19 +1285,6 @@ describe("shared agent sessions API mapper", () => {
     );
   });
 
-  // ISS-4535 (PR #3996, @whitlockk): the Repository facet OPTION list comes from the
-  // ALL-TIME SQL aggregate, but the repo predicate used to run on the hydrated
-  // corpus — which `resolveOrderedIds` caps to the SESSION_HYDRATION_WINDOW
-  // NEWEST sessions on the full-hydration fallback. A repo represented ONLY by
-  // sessions older than that window was therefore offered as a filter option and
-  // then returned NO rows. The fix pushes the predicate INTO the pre-hydration id
-  // resolution (`listRepositoryScopedSessionIds`), so it runs against every
-  // session's metadata and every offered repo resolves to its real rows — while
-  // the MATCHED id set is still capped, keeping the hydration bound intact.
-  //
-  // The repo-scoped source returns matches newest-first (updated_at DESC), so
-  // seeding the target repo ONLY in the OLDER tail (beyond index
-  // SESSION_HYDRATION_WINDOW) proves the older-than-window repo still resolves.
   test("repository filter selects rows older than the SESSION_HYDRATION_WINDOW window (ISS-4535)", async () => {
     const targetRepo = "closedloop-ai/older-only";
     const otherRepo = "closedloop-ai/newest";
@@ -1409,8 +1294,6 @@ describe("shared agent sessions API mapper", () => {
     const olderRepoIds: string[] = [];
     for (let index = 0; index < overCap; index++) {
       const id = `sess-${String(index).padStart(6, "0")}`;
-      // Only the OLDEST 30 sessions (the tail the cap would drop) belong to the
-      // target repo; every session inside the newest window is another repo.
       const inOlderTail = index >= overCap - 30;
       const repositoryFullName = inOlderTail ? targetRepo : otherRepo;
       if (inOlderTail) {
@@ -1423,19 +1306,15 @@ describe("shared agent sessions API mapper", () => {
 
     const list = await getSharedAgentSessions(source, {
       repositories: [targetRepo],
-      // Ask for more than the 30 matches so the page is not itself the limiter.
       limit: 100,
     });
 
-    // The offered option resolves to its real rows, not an empty set.
     assert.equal(list.total, olderRepoIds.length);
     assert.deepEqual(
       list.items.map((item) => item.id).sort(),
       [...olderRepoIds].sort()
     );
 
-    // Usage + analytics take the same hydrated matcher and must agree with the
-    // list total (offered options ↔ resolvable rows stay consistent).
     const usage = await getSharedAgentSessionUsage(source, {
       repositories: [targetRepo],
     });
@@ -1452,26 +1331,14 @@ describe("shared agent sessions API mapper", () => {
       [[targetRepo, olderRepoIds.length]]
     );
 
-    // Sanity: the full corpus really did exceed the cap, so the older-only repo
-    // was outside the SESSION_HYDRATION_WINDOW newest window.
     assert.ok(
       overCap > SESSION_HYDRATION_WINDOW,
       "corpus must exceed the cap for this regression to bite"
     );
   });
 
-  // ISS-4535 (@whitlockk): a repo whose worktree was DELETED renders from the durable
-  // stored `repo_full_name` (live cwd remote resolution returns null). The facet
-  // offers it (its aggregate resolves live-first, stored-fallback), so selecting
-  // it MUST return the row. Both sides use the SAME persisted-aware identity: the
-  // pre-hydration `listRepositoryScopedSessionIds` resolves it, and the hydrated
-  // `attribution.repositoryFullName` (which `resolveSyncAttributions` fills from
-  // the stored name) matches the predicate — so the offered option resolves.
   test("repository filter resolves a deleted-worktree repo from its stored name (ISS-4535)", async () => {
     const deletedRepo = "closedloop-ai/deleted-worktree";
-    // The live worktree is gone, so the session renders from its stored repo
-    // name only — modeled here as the resolved `attribution.repositoryFullName`
-    // with no live `worktreePath`, exactly what `applyStoredRepoFullName` yields.
     const deleted = session({
       id: "deleted-a",
       cwd: "/deleted/worktree/1",
@@ -1504,12 +1371,6 @@ describe("shared agent sessions API mapper", () => {
     assert.equal(list.total, 1);
   });
 
-  // ISS-4535 (@whitlockk, cid 3680603493/3680603497): the repo-filter read must NOT
-  // reopen the uncapped full-corpus hydration FEA-4286 bounded. ISS-4558: it now
-  // PAGES the pre-hydration id set, so this pins the EXACT page — a `<= cap`
-  // bound would pass for anything this branch returns (tamsinb, cid
-  // 3754019307). The fallback's own cap, and the honest `total`, are pinned in
-  // shared-agent-sessions-repository-population.test.ts.
   test("repository filter hydrates exactly one page, not the capped working set (ISS-4535)", async () => {
     const targetRepo = "closedloop-ai/over-cap";
     const overCap = SESSION_HYDRATION_WINDOW + 50;
@@ -1517,8 +1378,6 @@ describe("shared agent sessions API mapper", () => {
     const cursorRows: SessionCursorRow[] = [];
     for (let index = 0; index < overCap; index++) {
       const id = `match-${String(index).padStart(6, "0")}`;
-      // EVERY session matches the selected repo, so the matched set exceeds the
-      // ceiling and the cap — not the predicate — must bound the hydration.
       sessions[id] = session({ id, repositoryFullName: targetRepo });
       cursorRows.push(cursor(id));
     }
@@ -1539,12 +1398,6 @@ describe("shared agent sessions API mapper", () => {
       "the repo-filtered read pages, so it hydrates exactly the requested page"
     );
   });
-
-  // The unfiltered-fallback cap over an over-cap corpus is already covered by
-  // `search/facet fallback hydrates at most SESSION_HYDRATION_WINDOW ids over a
-  // larger corpus` later in this file (same +25 seed, same free-text usage
-  // fallback, same single-hydration-at-cap assertion, plus a summary check), so
-  // no duplicate is kept here (davetho, cid 3683127332).
 
   test("filters the local list by harness, model, autonomy tier, and cost bucket", async () => {
     const withFacets = (
@@ -1571,11 +1424,6 @@ describe("shared agent sessions API mapper", () => {
         },
       ],
     });
-    // `mid` also used a secondary model via a subagent: its primary column is
-    // "model-b" but it has a token-usage row for "model-secondary". FEA-4303 keys
-    // the Model facet to the PRIMARY model only (options are sourced from
-    // `modelFilterOptions`, not the secondary-spanning `byModel`), so filtering by
-    // a model that appears only as a secondary token-usage row must NOT match it.
     const midWithSecondaryModel = withFacets(session({ id: "mid" }), {
       harness: "codex",
       model: "model-b",
@@ -1621,11 +1469,7 @@ describe("shared agent sessions API mapper", () => {
       "cheap",
       "expensive",
     ]);
-    // FEA-4303: a model that appears ONLY as a secondary token-usage row is not a
-    // facet option and does not match — the predicate keys on the primary model,
-    // so `mid` (primary "model-b") is not returned when filtering by its secondary.
     assert.deepEqual(await ids({ models: ["model-secondary"] }), []);
-    // Filtering by `mid`'s PRIMARY model matches it.
     assert.deepEqual(await ids({ models: ["model-b"] }), ["mid"]);
     assert.deepEqual(await ids({ autonomyTiers: ["high"] }), ["cheap"]);
     assert.deepEqual(await ids({ autonomyTiers: ["unknown"] }), ["expensive"]);
@@ -1634,7 +1478,6 @@ describe("shared agent sessions API mapper", () => {
       "cheap",
       "expensive",
     ]);
-    // Multiple dimensions combine with AND semantics.
     assert.deepEqual(
       await ids({ harnesses: ["claude"], costBuckets: ["from_50"] }),
       ["expensive"]
@@ -1663,8 +1506,6 @@ describe("shared agent sessions API mapper", () => {
           filesChanged: 0,
           prs: [],
         },
-        // Changes recorded only via gitDiffStats (top-level LOC fields absent) —
-        // the assembler populates this shape for local sessions.
         "gitstats-changes": {
           ...session({ id: "gitstats-changes" }),
           gitDiffStats: {
@@ -1675,9 +1516,6 @@ describe("shared agent sessions API mapper", () => {
           },
           prs: [],
         },
-        // PR recorded only via prRefs (artifact-link) with no trace `prs`: the
-        // row projection folds prRefs into the rendered PRs, so this classifies
-        // as "Has PR" and the filter agrees with the rendered PR column.
         "prref-only": {
           ...session({ id: "prref-only" }),
           linesAdded: 0,
@@ -1707,8 +1545,6 @@ describe("shared agent sessions API mapper", () => {
       "empty-session",
       "prref-only",
     ]);
-    // prref-only carries an artifact-link PR that is now folded into the row, so
-    // it matches "Has PR" and is excluded from "No PR".
     assert.deepEqual(await ids({ prAssociation: ["has_pr"] }), [
       "changes-and-pr",
       "prref-only",
@@ -1718,15 +1554,11 @@ describe("shared agent sessions API mapper", () => {
       "empty-session",
       "gitstats-changes",
     ]);
-    // Composes with AND semantics across dimensions.
     assert.deepEqual(
       await ids({ changePresence: ["has_changes"], prAssociation: ["no_pr"] }),
       ["changes-no-pr", "gitstats-changes"]
     );
 
-    // The "Has PR" filter and the rendered PR column must agree: a session whose
-    // only PR is an artifact-link `prRef` (no trace `prs`) still surfaces that PR
-    // in its rendered `prs`, so the row isn't shown with an empty PR column.
     const withPrRef = await getSharedAgentSessions(source, {
       prAssociation: ["has_pr"],
     });
@@ -1767,12 +1599,6 @@ describe("shared agent sessions API mapper", () => {
     const list = await getSharedAgentSessions(source);
     assert.deepEqual(
       list.items.map((item) => [item.id, item.status]),
-      /*
-       * ISS-10364 (operator ruling 2026-09-23): all three rows display their
-       * stored `active` directly, and each carries a different one of the
-       * signals that used to override it — a recorded end, silence past the
-       * staleness cutoff, and `awaitingInputSince`.
-       */
       [
         ["ended-running-session", SESSION_STATUS.ACTIVE],
         ["active-running-session", SESSION_STATUS.ACTIVE],
@@ -1858,9 +1684,6 @@ describe("shared agent sessions API mapper", () => {
     assert.equal(usage.totalOutputTokens, 60);
     assert.equal(usage.subscriptionEstimatedCost, 0.5);
     assert.equal(usage.apiEstimatedCost, 0.5);
-    // FEA-3986: totalEstimatedCost is the subscription-INCLUSIVE grand total,
-    // matching the cloud contract — subscription (0.5) + api (0.5) = 1.0, NOT
-    // the metered-only 0.5 the desktop producer used to emit.
     assert.equal(usage.totalEstimatedCost, 1);
     assert.equal(
       usage.totalEstimatedCost,
@@ -1901,11 +1724,6 @@ describe("shared agent sessions API mapper", () => {
         ["reviewer", 3, 0, 3],
       ]
     );
-    // FEA-4299: the repository breakdown keys on the resolved `repositoryFullName`
-    // (the value the row renders), never a `worktreePath`/`cwd` folder. session-b
-    // (worktree-only) and session-c (cwd-only) have no resolved remote, so they
-    // render "Unknown" and are dropped from the breakdown — matching the facet
-    // options, so a value can't appear here yet be un-filterable.
     assert.deepEqual(
       analytics.byRepository.map((entry) => [
         entry.repositoryFullName,
@@ -1918,13 +1736,6 @@ describe("shared agent sessions API mapper", () => {
 
   test("usage via loadUsageSessions matches the full-hydrate path across filters (FEA-1834)", async () => {
     const sessions = defaultSessions();
-    // Simulate the sqlite `usageOnly` load: same sessions, but agents/events
-    // stripped. FEA-4299: the real lightweight load still projects the durable
-    // per-session `repo_full_name` onto a repo-only attribution (no live git
-    // worktree/launch-metadata fields) so the Repository facet options match the
-    // full-hydrate path; mirror that here by keeping only `repositoryFullName`.
-    // If the summary still matches the full-hydrate path, agents/events and the
-    // worktree/launch fields provably do not affect the usage numbers.
     const makeUsageSource = () => ({
       ...createFakeSource({ sessions }),
       loadUsageSessions(ids: string[]): SyncedAgentSession[] {
@@ -1983,15 +1794,6 @@ describe("shared agent sessions API mapper", () => {
   });
 
   test("autonomy-faceted usage falls back to full-hydrate (FEA-2504)", async () => {
-    // The real lightweight `loadUsageSessions` load omits the events/analytics
-    // that `session.autonomy` is derived from, so its rows carry a null autonomy.
-    // Model this by stripping autonomy (but keeping tokenUsageByModel, which the
-    // lightweight rows DO carry). With an autonomy facet active the summary must
-    // fall back to the full-hydrate path so the metric cards filter like the
-    // list. The cost half this test used to carry moved to
-    // `shared-agent-sessions-usage-repository-fast-path.test.ts` when ISS-6416
-    // put Cost on the same footing: once it also falls back, a parity assertion
-    // here would compare the hydrated path with itself and could not fail.
     const sessions = {
       autonomous: {
         ...session({ id: "autonomous" }),
@@ -2025,7 +1827,6 @@ describe("shared agent sessions API mapper", () => {
     const lightweightMisclassifiesAutonomy = () => ({
       ...createFakeSource({ sessions }),
       loadUsageSessions(ids: string[]): SyncedAgentSession[] {
-        // autonomy stripped exactly as the sqlite usage-only load does.
         return ids.flatMap((id) => {
           const loaded = sessions[id as keyof typeof sessions];
           return loaded
@@ -2035,8 +1836,6 @@ describe("shared agent sessions API mapper", () => {
       },
     });
 
-    // Autonomy facet: the fast path would classify both rows as "unknown" and
-    // yield different totals, so the gate must route to the full-hydrate path.
     const fullAutonomy = await getSharedAgentSessionUsage(
       createFakeSource({ sessions }),
       { autonomyTiers: ["high"] }
@@ -2055,10 +1854,6 @@ describe("shared agent sessions API mapper", () => {
 
   test("usage fast path rebuilds from ordered ids, dropping out-of-order and extra rows (FEA-1834)", async () => {
     const sessions = defaultSessions();
-    // A row the cursor set never returned. Trusting `loadUsageSessions`' return
-    // value directly would fold this into the totals; rebuilding from
-    // `orderedIds` drops it. Reversing the in-set rows proves order
-    // independence — both must match the full-hydrate reference exactly.
     const extra = session({
       id: "session-extra",
       harness: "claude",
@@ -2073,7 +1868,6 @@ describe("shared agent sessions API mapper", () => {
           if (!loaded) {
             return [];
           }
-          // FEA-4299: the lightweight load keeps the repo-only attribution.
           const repositoryFullName =
             loaded.attribution?.repositoryFullName ?? null;
           return [
@@ -2110,7 +1904,6 @@ describe("shared agent sessions API mapper", () => {
 
   test("source failures reject instead of returning empty success", async () => {
     await assert.rejects(
-      // Stage 1b: this sort keeps the read on `listAllSessionCursorRows`.
       getSharedAgentSessions(
         createFakeSource({ rejectListAll: new Error("cursor failed") }),
         { sortBy: "cost" }
@@ -2148,8 +1941,6 @@ describe("shared agent sessions API mapper", () => {
       "expected at least one turn item"
     );
 
-    // The Bash tools turn at toolEventTs is the last cost-bearing item before tokenEventTs,
-    // so attributeTokenEventCosts assigns the full costUsd to it.
     const toolsTurn = detail.turnItems.find((item) => item.type === "tools");
     assert.ok(toolsTurn, "expected a tools turn item");
     assert.equal(
@@ -2162,8 +1953,6 @@ describe("shared agent sessions API mapper", () => {
       0.05,
       "tools turn cumulative should equal the attributed cost"
     );
-    // Subagent is cost-bearing and precedes the token event, but attributeTokenEventCosts
-    // assigns to the *last* eligible item — so the subagent gets delta 0.
     const subagentTurn = detail.turnItems.find(
       (item) => item.type === "subagent"
     );
@@ -2179,7 +1968,6 @@ describe("shared agent sessions API mapper", () => {
     const source = createFakeSource({
       sessions: { "session-a": session({ id: "session-a" }) },
     });
-    // Confirm the method is absent so the test stays honest about what it covers.
     assert.equal(
       "loadSessionTokenEvents" in source,
       false,
@@ -2193,8 +1981,6 @@ describe("shared agent sessions API mapper", () => {
       detail.turnItems && detail.turnItems.length > 0,
       "expected at least one turn item"
     );
-    // attributeTokenEventCosts returns early when tokenEvents is undefined, so
-    // costDelta is never written — it remains absent on every item.
     for (const item of detail.turnItems) {
       assert.equal(
         (item as { costDelta?: number }).costDelta,
@@ -2223,9 +2009,6 @@ describe("shared agent sessions API mapper", () => {
     const detail = await getSharedAgentSessionDetail(source, "session-a");
 
     assert.ok(detail !== null, "expected detail to be non-null");
-    // Before the fix mapDetail dropped throttleSources, so the renderer's
-    // throttle/limit dots were blank in Local mode only. It must now carry the
-    // synced source arrays through to the DTO at parity with the cloud detail.
     assert.deepEqual(detail.throttleSources, throttleSources);
   });
 
@@ -2262,7 +2045,7 @@ describe("shared agent sessions API mapper", () => {
         cacheReadTokens: 5,
         cacheWriteTokens: 0,
         estimatedCostUsd: 0.1,
-        createdAt: "2026-01-01T00:30:00.000Z", // inside plan
+        createdAt: "2026-01-01T00:30:00.000Z",
       },
       {
         externalEventId: "e2",
@@ -2272,7 +2055,7 @@ describe("shared agent sessions API mapper", () => {
         cacheReadTokens: 0,
         cacheWriteTokens: 20,
         estimatedCostUsd: 0.2,
-        createdAt: "2026-01-01T01:30:00.000Z", // inside implement
+        createdAt: "2026-01-01T01:30:00.000Z",
       },
     ];
     const source = createFakeSource({
@@ -2288,8 +2071,6 @@ describe("shared agent sessions API mapper", () => {
     const detail = await getSharedAgentSessionDetail(source, "session-a");
 
     assert.ok(detail !== null, "expected detail to be non-null");
-    // The raw tiling is forwarded onto the DTO (rendered by FEA-3705's Activity
-    // Segments strip) and the derived per-phase cost breakdown is added on top.
     assert.deepEqual(detail.activitySegmentRows, activitySegmentRows);
     assert.ok(detail.activitySegments, "expected activitySegments on the DTO");
     const segments = detail.activitySegments;
@@ -2300,15 +2081,12 @@ describe("shared agent sessions API mapper", () => {
     const plan = segments.find((s) => s.key === "plan");
     const implement = segments.find((s) => s.key === "implement");
     assert.ok(plan && implement, "expected both phase segments");
-    // Per-phase cost/tokens come from binning the token events into the spans.
     assert.equal(plan.costUsd, 0.1);
     assert.equal(plan.inputTokens, 100);
     assert.equal(implement.costUsd, 0.2);
     assert.equal(implement.inputTokens, 400);
-    // Declared evidence -> explicit; structural-only -> inferred.
     assert.equal(plan.source, "explicit");
     assert.equal(implement.source, "loop_perf");
-    // Reconciliation: per-phase cost sums to the event total.
     const totalCost = segments.reduce((sum, s) => sum + s.costUsd, 0);
     assert.ok(
       Math.abs(totalCost - 0.3) < 1e-9,
@@ -2324,9 +2102,6 @@ describe("shared agent sessions API mapper", () => {
     const detail = await getSharedAgentSessionDetail(source, "session-a");
 
     assert.ok(detail !== null, "expected detail to be non-null");
-    // No raw rows -> aggregator returns []; the additive field is omitted (not
-    // emitted as []) and the renderer applies the honest catch-all fallback
-    // rather than fabricating attribution.
     assert.equal(detail.activitySegments, undefined);
     assert.equal(detail.activitySegmentRows, undefined);
   });
@@ -2361,31 +2136,22 @@ describe("shared agent sessions API mapper", () => {
     const detail = await getSharedAgentSessionDetail(source, "session-a");
 
     assert.ok(detail !== null, "expected detail to be non-null");
-    // Before the fix mapDetail dropped activitySegmentRows, so the shared
-    // Activity Segments strip fell back to its "unavailable" state in Local mode
-    // only. It must now carry the synced tiling through to the DTO at parity
-    // with the cloud detail so both surfaces render the segments.
     assert.deepEqual(detail.activitySegmentRows, activitySegmentRows);
   });
 
   test("getSharedAgentSessionsByIds projects specific ids into list items, preserving order and dropping unknown ids", async () => {
     const source = createFakeSource();
 
-    // Request in a deliberately different order than defaultSessions() insertion,
-    // plus one id that resolves to no local session.
     const items = await getSharedAgentSessionsByIds(source, [
       "session-b",
       "does-not-exist",
       "session-a",
     ]);
 
-    // Unknown id dropped; order follows the caller's id order.
     assert.deepEqual(
       items.map((i) => i.id),
       ["session-b", "session-a"]
     );
-    // loadSyncedSessions was called with exactly the requested ids (the reader
-    // fans the component's usage session ids straight through).
     const loadCall = source.calls.find((c) => c.kind === "loadSyncedSessions");
     assert.ok(loadCall, "expected a loadSyncedSessions call");
     assert.deepEqual(loadCall.ids, [
@@ -2406,13 +2172,6 @@ describe("shared agent sessions API mapper", () => {
     );
   });
 
-  // FEA-3284/FEA-3345: hide idle sessions on the desktop read, mirroring the
-  // cloud `quality` param + idleCount. An idle row carries no turns, no tokens,
-  // and no tool-use events; a substantive row has at least one signal. Hiding is
-  // opt-in via an EXPLICIT `quality:"substantive"` (FEA-3345 fail-open default is
-  // `all`); a `substantive` request is not SQL-expressible on desktop, so it
-  // forces the full-hydration path (listAllSessionCursorRows + loadSyncedSessions)
-  // where the shared `isSubstantiveSession` SSOT is applied by `matchesQuery`.
   const idleSession = (id: string): SyncedAgentSession => ({
     ...session({ id }),
     turns: null,
@@ -2441,8 +2200,6 @@ describe("shared agent sessions API mapper", () => {
       limit: 25,
     });
 
-    // Forces the hydrating path — not the SQL cursor page. ISS-6895: that path
-    // scans in windows, then hydrates the page's ids separately.
     assert.deepEqual(
       source.calls.map((call) => call.kind),
       ["listAllSessionCursorRows", "loadSyncedSessions", "loadSyncedSessions"]
@@ -2455,11 +2212,6 @@ describe("shared agent sessions API mapper", () => {
     assert.equal(response.idleCount, 2);
   });
 
-  // FEA-3345 AC-1: the desktop read is fail-open by default. With no `quality`
-  // param (every ungated desktop surface — Dashboard, Insights bounded view) the
-  // sanitizer resolves to `all`, so a corpus of only-idle rows is returned in
-  // full and nothing is reported as hidden. This is the desktop-seam
-  // anti-regression pin: a future ungated surface cannot silently hide idle rows.
   test("shows all sessions by default when no quality param is sent (FEA-3345 fail-open)", async () => {
     const source = createFakeSource({
       cursorRows: [cursor("idle-a"), cursor("idle-b"), cursor("live-a")],
@@ -2478,7 +2230,6 @@ describe("shared agent sessions API mapper", () => {
       "live-a",
     ]);
     assert.equal(response.total, 3);
-    // Fail-open default is already showing idle rows → nothing hidden.
     assert.equal(response.idleCount, 0);
   });
 
@@ -2503,16 +2254,9 @@ describe("shared agent sessions API mapper", () => {
       "idle-b",
       "live-a",
     ]);
-    // Already revealing idle rows → nothing is hidden.
     assert.equal(response.idleCount, 0);
   });
 
-  // FEA-4145: the `idle` segment isolates ONLY the idle (phantom) rows — the
-  // complement of `substantive`. Like `substantive` it is not SQL-expressible on
-  // desktop, so it forces the full-hydration path where the shared
-  // `isSessionVisibleForQuality` SSOT is applied. Idle rows are the RESULT here
-  // (not hidden), so nothing is bucketed into idleCount — that reveal is scoped
-  // to the `substantive` segment.
   test("quality=idle returns only idle rows and reports idleCount 0", async () => {
     const source = createFakeSource({
       cursorRows: [
@@ -2534,8 +2278,6 @@ describe("shared agent sessions API mapper", () => {
       limit: 25,
     });
 
-    // Forces the hydrating path — not the SQL cursor page. ISS-6895: that path
-    // scans in windows, then hydrates the page's ids separately.
     assert.deepEqual(
       source.calls.map((call) => call.kind),
       ["listAllSessionCursorRows", "loadSyncedSessions", "loadSyncedSessions"]
@@ -2545,7 +2287,6 @@ describe("shared agent sessions API mapper", () => {
       "idle-b",
     ]);
     assert.equal(response.total, 2);
-    // Idle rows are the visible result, not a hidden set → idleCount 0.
     assert.equal(response.idleCount, 0);
   });
 
@@ -2608,7 +2349,6 @@ describe("shared agent sessions API mapper", () => {
         cursorRows: [cursor("owned"), cursor("ghost")],
         sessions: {
           owned: session({ id: "owned", userId: "user-alex" }),
-          // A userId with no directory entry stays unattributed on both fields.
           ghost: session({ id: "ghost", userId: "user-missing" }),
         },
       });
@@ -2618,7 +2358,6 @@ describe("shared agent sessions API mapper", () => {
       const ghost = response.items.find((item) => item.id === "ghost");
 
       assert.equal(owned?.user?.id, "user-alex");
-      // Owner color derives from the shared buildUserColor SSOT, not hardcoded null.
       assert.equal(owned?.userColor, buildUserColor(alex));
       assert.match(owned?.userColor ?? "", HSL_COLOR_PATTERN);
 
@@ -2630,11 +2369,6 @@ describe("shared agent sessions API mapper", () => {
   });
 });
 
-// FEA-4157: the Sessions table + summary cards share ONE combined list + usage
-// read (the desktop counterpart of the Branches `pageData` handler) so both come
-// from one raw scan. The usage half must stay the cheap metadata-only SQL
-// aggregate (COUNT/SUM/GROUP BY via `aggregateUsage`), never a full-corpus
-// hydrate for the cards.
 describe("getSharedAgentSessionsPageData (FEA-4157 combined read)", () => {
   test("returns the paginated list plus the usage summary from one call", async () => {
     const source = createFakeSource({
@@ -2648,10 +2382,8 @@ describe("getSharedAgentSessionsPageData (FEA-4157 combined read)", () => {
 
     const pageData = await getSharedAgentSessionsPageData(source, { limit: 1 });
 
-    // The list half is the same paginated read `getSharedAgentSessions` performs.
     assert.equal(pageData.list.total, 2);
     assert.equal(pageData.list.items.length, 1);
-    // The usage half is folded from the SQL aggregate.
     assert.equal(pageData.usage?.totalSessions, 2);
     assert.equal(pageData.usageError, undefined);
   });
@@ -2676,7 +2408,6 @@ describe("getSharedAgentSessionsPageData (FEA-4157 combined read)", () => {
         "idle-b": idle("idle-b"),
         "live-b": session({ id: "live-b" }),
       },
-      // A legacy all-quality aggregate would contradict the substantive rows.
       aggregateUsage: () =>
         usageAggregate({
           totalSessions: 4,
@@ -2713,9 +2444,6 @@ describe("getSharedAgentSessionsPageData (FEA-4157 combined read)", () => {
     );
   });
 
-  // FEA-4177 — independent failure domains. A usage-aggregate failure must NOT
-  // discard the list rows and error the whole table: the list is the required
-  // half (returned), while the usage half degrades to `usageError: true`.
   test("resolves the list with usageError when only the usage aggregate fails", async () => {
     const source = createFakeSource({
       cursorRows: [cursor("session-a"), cursor("session-b")],
@@ -2731,17 +2459,9 @@ describe("getSharedAgentSessionsPageData (FEA-4157 combined read)", () => {
     assert.equal(pageData.list.total, 2);
     assert.equal(pageData.usage, undefined);
     assert.equal(pageData.usageError, true);
-    // A generic (non-lifecycle) usage failure is NOT transient: no marker, so the
-    // renderer's cards stay in their honest error state.
     assert.equal(pageData.usageErrorTransient, undefined);
   });
 
-  // ISS-4483 (review cid 3679616168, whitlockk): when the list wins the race and the
-  // usage aggregate rejects with a TRANSIENT db-host lifecycle error (the child
-  // restarting mid-backfill), the combined read still resolves (list rendered) but
-  // additionally stamps `usageErrorTransient: true` so the renderer routes the
-  // summary cards to the quiet reconnecting surface + bounded refetch instead of
-  // the fatal dash. The list half is unaffected.
   test("marks a TRANSIENT usage-half failure with usageErrorTransient while the list renders", async () => {
     const source = createFakeSource({
       cursorRows: [cursor("session-a"), cursor("session-b")],
@@ -2776,12 +2496,8 @@ describe("getSharedAgentSessionsPageData (FEA-4157 combined read)", () => {
       offset: 0,
     });
 
-    // Only session-a matches the status facet; the aggregate models that row.
     assert.equal(pageData.usage?.totalSessions, pageData.list.total);
     assert.equal(pageData.usage?.byHarness[0]?.sessionCount, 1);
-    // The usage half took the aggregate SQL path (COUNT/SUM/GROUP BY) with the
-    // active facet filters — no pagination leaked into the aggregate, and no
-    // second `loadSyncedSessions` hydrate ran to compute the summary.
     const aggregateCalls = source.calls.filter(
       (call) => call.kind === "aggregateUsage"
     );
@@ -2790,7 +2506,6 @@ describe("getSharedAgentSessionsPageData (FEA-4157 combined read)", () => {
       dateWindowField: SESSIONS_SURFACE_DATE_WINDOW_FIELD,
       statuses: ["completed", "failed"],
     });
-    // Exactly one hydrate — the list page — never a second one for the cards.
     const hydrateCalls = source.calls.filter(
       (call) => call.kind === "loadSyncedSessions"
     );
@@ -2805,15 +2520,9 @@ describe("getSharedAgentSessionsPageData (FEA-4157 combined read)", () => {
     assert.equal(pageData.usage?.totalSessions, 0);
   });
 
-  // PRD-536 E6 regression (FEA-4157): the combined read must thread the online-
-  // aware compute target into the list half's pending-outbox lookup, exactly as
-  // the standalone list handler does. Omitting it loads an empty pending set and
-  // mislabels every pending-upload row as `synced`, hiding the badge once the
-  // Sessions view reads through `pageData`.
   test("threads the compute target into the list half so pending-upload rows keep their badge", async () => {
     const source = createFakeSource({
       cursorRows: [cursor("session-a"), cursor("session-b")],
-      // session-b is still enqueued (un-acked) in the sync outbox.
       pendingOutboxIds: ["session-b"],
     });
 
@@ -2823,7 +2532,6 @@ describe("getSharedAgentSessionsPageData (FEA-4157 combined read)", () => {
       { computeTargetId: "target-123" }
     );
 
-    // The outbox was consulted under the SAME source key the write side keys on.
     const outboxCall = source.calls.find(
       (call) => call.kind === "loadPendingOutboxIds"
     );
@@ -2835,13 +2543,6 @@ describe("getSharedAgentSessionsPageData (FEA-4157 combined read)", () => {
   });
 });
 
-// FEA-4299: the Repository filter's selectable options (usage `byRepository`)
-// must include every repository value a row can render (its `repositoryFullName`,
-// the same value the column shows), and filtering by that value must return the
-// rows — so a visible repository is always filterable, and the filter never
-// offers a value no row shows. The row display and the facet options derive from
-// ONE source (`repositoryFullName`); a session with no resolved remote renders
-// "Unknown" and is intentionally NOT a facet option.
 describe("Repository filter options match the rendered repository (FEA-4299)", () => {
   const repoAlpha = "closedloop-ai/closedloop-ai";
   const repoBeta = "example-org/infrastructure";
@@ -2864,9 +2565,6 @@ describe("Repository filter options match the rendered repository (FEA-4299)", (
           repositoryFullName: repoAlpha,
         }),
         "s-beta": session({ id: "s-beta", repositoryFullName: repoBeta }),
-        // No resolved remote: worktree/cwd is a synthetic machine folder (the
-        // shape that produced the un-filterable folder-name rows). It renders
-        // "Unknown" and must NOT become a facet option keyed to a folder name.
         "s-unknown": session({
           id: "s-unknown",
           repositoryFullName: null,
@@ -2885,23 +2583,17 @@ describe("Repository filter options match the rendered repository (FEA-4299)", (
       .map((entry) => entry.repositoryFullName)
       .sort();
 
-    // Both rendered repositories are selectable options...
     assert.deepEqual(optionIds, [repoBeta, repoAlpha].sort());
-    // ...keyed by the exact value the row renders (with the right count)...
     const alphaOption = usage.byRepository.find(
       (entry) => entry.repositoryFullName === repoAlpha
     );
     assert.equal(alphaOption?.sessionCount, 2);
-    // ...and the folder-only "Unknown" row never leaks a folder-name option.
     assert.ok(
       !usage.byRepository.some((entry) =>
         entry.repositoryFullName.includes("local-checkout")
       )
     );
 
-    // The rendered value the filter must agree with: the Repository column reads
-    // `repositoryFullName`, which is present for the real repos and null (→
-    // "Unknown") for the folder-only row.
     const list = await getSharedAgentSessions(source, {});
     const renderedRepos = new Set(
       list.items
@@ -2935,10 +2627,6 @@ describe("Repository filter options match the rendered repository (FEA-4299)", (
   test("a folder-only value the filter never offers cannot select the Unknown row", async () => {
     const source = repoSource();
 
-    // Simulate a client attempting to filter by the pre-fix folder-name value
-    // the row used to display: it is not an option, and it must match no rows
-    // (the Unknown row is unreachable by an explicit repository filter, mirroring
-    // the cloud `where.repositoryFullName = { in: [...] }` which excludes nulls).
     const filtered = await getSharedAgentSessions(source, {
       repositories: ["workspace/local-checkout/2"],
     });
@@ -2946,13 +2634,7 @@ describe("Repository filter options match the rendered repository (FEA-4299)", (
     assert.deepEqual(filtered.items, []);
   });
 
-  // FEA-4299/FEA-4330: the repository sort keeps the "Unknown" (null
-  // repositoryFullName) row LAST in BOTH directions, matching the cloud's
-  // `nulls: "last"` ORDER BY. Coercing null to "" sorted it FIRST ascending —
-  // the davetho regression this covers.
   test("repository sort keeps the Unknown row last in both directions", async () => {
-    // repoBeta ("example-org/infrastructure") sorts before repoAlpha
-    // ("closedloop-ai/closedloop-ai") by name; the null-repo row is Unknown.
     const ascending = await getSharedAgentSessions(repoSource(), {
       sortBy: "repo",
       sortDir: "asc",
@@ -2970,7 +2652,6 @@ describe("Repository filter options match the rendered repository (FEA-4299)", (
       descending.items.map((item) => item.repositoryFullName),
       [repoAlpha, repoAlpha, repoBeta, null]
     );
-    // The Unknown row is LAST in both directions (not floated to the top on asc).
     assert.equal(ascending.items.at(-1)?.id, "s-unknown");
     assert.equal(descending.items.at(-1)?.id, "s-unknown");
   });

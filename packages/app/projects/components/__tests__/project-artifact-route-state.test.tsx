@@ -1,11 +1,20 @@
+import { createMemoryNavigation } from "@repo/navigation/memory-adapter";
+import { NavigationProvider } from "@repo/navigation/provider";
 import { act, renderHook, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { AuthAdapterProvider } from "../../../shared/auth/provider";
+import { createStaticAuthAdapter } from "../../../shared/auth/static-auth-adapter";
 import {
   GenericArtifactKind,
   GenericArtifactStatus,
 } from "../../../shared/components/generic-artifact-surface/generic-artifact-status";
 import { useGenericArtifactListController } from "../../../shared/components/generic-artifact-surface/preview/components/artifact-list-shell-controller";
 import type { GenericArtifact } from "../../../shared/components/generic-artifact-surface/preview/fixtures";
+import { FeatureFlagAdapterProvider } from "../../../shared/feature-flags/provider";
+import { createStaticFeatureFlagAdapter } from "../../../shared/feature-flags/static-feature-flag-adapter";
+import { PageUrlNavigation } from "../../../shared/test-fixtures/page-url-navigation";
+import { projectArtifactRememberedView } from "../../lib/project-artifact-remembered-view";
 
 const root: GenericArtifact = {
   id: "root",
@@ -40,70 +49,50 @@ const child: GenericArtifact = {
 };
 const onOpenArtifact = vi.fn();
 
-beforeEach(() => globalThis.localStorage.clear());
+beforeEach(() => {
+  globalThis.localStorage.clear();
+  globalThis.window.history.replaceState({}, "", "/");
+});
 describe("Project artifact shared route and hierarchy state", () => {
-  it("restores adapter queries and removes stale date-range state without touching the shell URL directly", async () => {
-    const replace = vi.fn();
-    const { result, rerender } = renderHook(
-      ({ search }) =>
-        useGenericArtifactListController({
-          artifacts: [root, child],
-          controlledArtifacts: true,
-          currentUser: { id: "user", name: "User" },
-          onOpenArtifact,
-          routeState: { search, replace },
-          hasDateDimension: false,
-          defaultGroupBy: "status",
-          defaultVisibleColumnIds: ["owner", "status"],
-          boardRootOnly: true,
-          hierarchy: { maxVisibleLevels: 4 },
-        }),
+  it("restores adapter queries without touching the shell URL directly", async () => {
+    const { navigation, result } = renderAtProjectRoute(
+      "columns=owner%2Cstatus&group=none&layout=board&range=7d",
       {
-        initialProps: {
-          search: "columns=owner%2Cstatus&group=none&layout=board&range=7d",
-        },
+        hasDateDimension: false,
+        defaultGroupBy: "status",
+        defaultVisibleColumnIds: ["owner", "status"],
       }
     );
     await waitFor(() => expect(result.current.layout).toBe("board"));
     expect(result.current.groupBy).toBe("none");
-    expect([...result.current.visibleColumnIds]).toEqual(["owner", "status"]);
-    await waitFor(() => expect(replace).toHaveBeenCalled());
-    expect(
-      new URLSearchParams(replace.mock.calls.at(-1)?.[0]).has("range")
-    ).toBe(false);
-    rerender({ search: "columns=status&group=status&layout=list" });
+    expect(globalThis.window.location.search).toBe("");
+    act(() =>
+      navigation.navigate(
+        `${PROJECT_ROUTE}?columns=status&group=status&layout=list`
+      )
+    );
     await waitFor(() => expect(result.current.layout).toBe("list"));
-    expect([...result.current.visibleColumnIds]).toEqual(["status"]);
+    expect(result.current.groupBy).toBe("status");
   });
   it("never replaces the URL with the previous params after an outside navigation changes an owned param", async () => {
-    const replace = vi.fn();
-    const { result, rerender } = renderHook(
-      ({ search }) =>
-        useGenericArtifactListController({
-          artifacts: [root, child],
-          controlledArtifacts: true,
-          currentUser: { id: "user", name: "User" },
-          onOpenArtifact,
-          routeState: { search, replace },
-          hasDateDimension: false,
-          defaultGroupBy: "status",
-          defaultVisibleColumnIds: ["owner", "status"],
-          boardRootOnly: true,
-          hierarchy: { maxVisibleLevels: 4 },
-        }),
-      { initialProps: { search: "layout=board&group=status" } }
+    const { navigation, result } = renderAtProjectRoute(
+      "layout=board&group=status",
+      {
+        hasDateDimension: false,
+        defaultGroupBy: "status",
+        defaultVisibleColumnIds: ["owner", "status"],
+      }
     );
     await waitFor(() => expect(result.current.layout).toBe("board"));
-    replace.mockClear();
 
-    rerender({ search: "layout=list&group=status" });
+    act(() => navigation.navigate(`${PROJECT_ROUTE}?layout=list&group=status`));
     await waitFor(() => expect(result.current.layout).toBe("list"));
 
-    for (const [query] of replace.mock.calls) {
-      expect(new URLSearchParams(query).get("layout")).not.toBe("board");
-    }
+    expect(queryOf(navigation.getCurrentHref()).get("layout")).not.toBe(
+      "board"
+    );
   });
-  it("keeps a matching descendant's ancestor and restores explicit collapse across remounts", async () => {
+  it("keeps a matching descendant's ancestor and restores explicit collapse when the filter clears", async () => {
     const options = {
       artifacts: [root, child],
       controlledArtifacts: true,
@@ -111,22 +100,27 @@ describe("Project artifact shared route and hierarchy state", () => {
       currentUser: { id: "user", name: "User" },
       hasDateDimension: false,
       boardRootOnly: true,
-      hierarchy: {
-        maxVisibleLevels: 4,
-        expansionStorageKey: "project-test:expansion",
-      },
+      hierarchy: { maxVisibleLevels: 4 },
     };
     const first = renderHook(
-      ({ textFilter }) =>
-        useGenericArtifactListController({ ...options, textFilter }),
-      { initialProps: { textFilter: "" } }
+      () =>
+        useGenericArtifactListController({
+          ...options,
+          controlledFavoriteIds: new Set([child.id]),
+        }),
+      { wrapper: PageUrlNavigation }
     );
     await waitFor(() =>
       expect(first.result.current.hierarchyView.isExpanded(root.id)).toBe(true)
     );
     act(() => first.result.current.hierarchyView.toggleExpanded(root.id));
     expect(first.result.current.hierarchyView.isExpanded(root.id)).toBe(false);
-    first.rerender({ textFilter: "Matching child" });
+    act(() =>
+      first.result.current.setFilters((filters) => ({
+        ...filters,
+        favoritesOnly: true,
+      }))
+    );
     await waitFor(() =>
       expect(
         first.result.current.hierarchyView.orderedArtifacts.map((row) => row.id)
@@ -135,27 +129,38 @@ describe("Project artifact shared route and hierarchy state", () => {
     expect(first.result.current.matchingArtifacts.map((row) => row.id)).toEqual(
       ["child"]
     );
-    first.rerender({ textFilter: "" });
+    act(() =>
+      first.result.current.setFilters((filters) => ({
+        ...filters,
+        favoritesOnly: false,
+      }))
+    );
     await waitFor(() =>
       expect(first.result.current.hierarchyView.isExpanded(root.id)).toBe(false)
     );
+  });
+  it("keeps a chosen grouping through a reload of the bare project route", async () => {
+    const options = {
+      rememberedView: projectArtifactRememberedView("team-1", "project-1"),
+    };
+    const first = renderAtProjectRoute("", options);
+    act(() => first.result.current.setGroupBy("status"));
     first.unmount();
-    const second = renderHook(() => useGenericArtifactListController(options));
-    expect(second.result.current.hierarchyView.isExpanded(root.id)).toBe(false);
+
+    const reloaded = renderAtProjectRoute("", options);
+    expect(reloaded.result.current.groupBy).toBe("status");
+    await waitFor(() =>
+      expect(queryOf(reloaded.navigation.getCurrentHref()).get("group")).toBe(
+        "status"
+      )
+    );
   });
   it("keeps each subtree under its root's secondary grouping field", async () => {
     const parent = { ...root, owner: "Ada", ownerId: "ada" };
     const descendant = { ...child, owner: "Grace", ownerId: "grace" };
-    const { result } = renderHook(() =>
-      useGenericArtifactListController({
-        artifacts: [parent, descendant],
-        controlledArtifacts: true,
-        onOpenArtifact,
-        routeState: { search: "group=status&subgroup=owner", replace: vi.fn() },
-        boardRootOnly: true,
-        hierarchy: { maxVisibleLevels: 4 },
-      })
-    );
+    const { result } = renderAtProjectRoute("group=status&subgroup=owner", {
+      artifacts: [parent, descendant],
+    });
     await waitFor(() => expect(result.current.secondaryGroupBy).toBe("owner"));
     const group = result.current.groupedArtifacts?.find((item) =>
       item.items.some((row) => row.id === root.id)
@@ -173,3 +178,44 @@ describe("Project artifact shared route and hierarchy state", () => {
     ).toBe(false);
   });
 });
+
+const PROJECT_ROUTE = "/teams/team-1/projects/project-1";
+const AUTH = createStaticAuthAdapter({ orgId: "org-1", userId: "user-1" });
+const FLAGS = createStaticFeatureFlagAdapter({ enabledFlags: [] });
+
+function renderAtProjectRoute(
+  search: string,
+  options: Partial<Parameters<typeof useGenericArtifactListController>[0]>
+) {
+  const navigation = createMemoryNavigation({
+    initialPath: `${PROJECT_ROUTE}?${search}`,
+  });
+  const rendered = renderHook(
+    () =>
+      useGenericArtifactListController({
+        artifacts: [root, child],
+        controlledArtifacts: true,
+        currentUser: { id: "user", name: "User" },
+        onOpenArtifact,
+        boardRootOnly: true,
+        hierarchy: { maxVisibleLevels: 4 },
+        ...options,
+      }),
+    {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <AuthAdapterProvider adapter={AUTH}>
+          <FeatureFlagAdapterProvider adapter={FLAGS}>
+            <NavigationProvider adapter={navigation.adapter}>
+              {children}
+            </NavigationProvider>
+          </FeatureFlagAdapterProvider>
+        </AuthAdapterProvider>
+      ),
+    }
+  );
+  return { ...rendered, navigation };
+}
+
+function queryOf(href: string): URLSearchParams {
+  return new URLSearchParams(href.split("?")[1] ?? "");
+}

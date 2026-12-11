@@ -28,7 +28,6 @@ export function branchHeadSha(row: BranchRow): string {
   return hash.toString(16).padStart(7, "0").slice(0, 7);
 }
 
-/** The shared artifact revision is an integer; the commit SHA remains branch metadata. */
 export function branchVersion(row: BranchRow): string {
   return String(Math.max(1, row.sessionCount));
 }

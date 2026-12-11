@@ -7,11 +7,6 @@ import {
   ROOT_LAYOUT_FAILURE_VALIDATION_HEADER_VALUE,
 } from "@/lib/root-layout-failure-validation";
 
-// ISS-10078: the two production call sites of the e2e root-layout-failure
-// switch. The predicate's own locks are `lib/__tests__/root-layout-failure-
-// validation.test.ts`; this pins that the layout and the proxy pass it both
-// the server env gate and the request's header, so neither alone moves them.
-
 type ContentSecurityPolicyOptions = { reportOnly?: boolean; strict?: boolean };
 type CspRequest = { headers: Headers };
 type AuthMiddlewareOptionsCallback = (request: CspRequest) => {
@@ -57,8 +52,8 @@ vi.mock("@repo/auth/proxy", () => ({
 vi.mock("@repo/analytics/proxy", () => ({
   analyticsMiddleware: () => () => Promise.resolve(new Response()),
 }));
-vi.mock("@/lib/engineer/electron-probe", () => ({
-  getPossibleElectronHostnames: () => [],
+vi.mock("@repo/shared-platform/gateway-probe", () => ({
+  getPossibleGatewayHostnames: () => [],
 }));
 
 beforeEach(() => {

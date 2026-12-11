@@ -5,7 +5,6 @@ import type {
   SelectedPullRequestRevision,
 } from "./selected-pull-request-evidence.ts";
 
-/** GitHub provider node kinds included in selected-PR checks evidence. */
 export const SelectedPullRequestCheckSourceKind = {
   CheckRun: "check_run",
   StatusContext: "status_context",
@@ -13,7 +12,6 @@ export const SelectedPullRequestCheckSourceKind = {
 export type SelectedPullRequestCheckSourceKind =
   (typeof SelectedPullRequestCheckSourceKind)[keyof typeof SelectedPullRequestCheckSourceKind];
 
-/** Mutually exclusive summary bucket for one emitted check row. */
 export const SelectedPullRequestCheckCategory = {
   Failing: "failing",
   Neutral: "neutral",
@@ -23,7 +21,6 @@ export const SelectedPullRequestCheckCategory = {
 export type SelectedPullRequestCheckCategory =
   (typeof SelectedPullRequestCheckCategory)[keyof typeof SelectedPullRequestCheckCategory];
 
-/** Truthfulness state for the provider-visible selected-head check set. */
 export const SelectedPullRequestChecksCompleteness = {
   Complete: "complete",
   Partial: "partial",
@@ -31,7 +28,6 @@ export const SelectedPullRequestChecksCompleteness = {
 export type SelectedPullRequestChecksCompleteness =
   (typeof SelectedPullRequestChecksCompleteness)[keyof typeof SelectedPullRequestChecksCompleteness];
 
-/** Reasons why returned selected-head checks cannot claim complete coverage. */
 export const SelectedPullRequestChecksPartialReason = {
   AcquisitionCapped: "acquisition_capped",
   AmbiguousSource: "ambiguous_source",
@@ -45,14 +41,12 @@ export const SelectedPullRequestChecksPartialReason = {
 export type SelectedPullRequestChecksPartialReason =
   (typeof SelectedPullRequestChecksPartialReason)[keyof typeof SelectedPullRequestChecksPartialReason];
 
-/** Explicit attempt-selection semantics for emitted selected-head check rows. */
 export const SelectedPullRequestChecksHistoryMode = {
   LatestPerSourceFromProviderRollup: "latest_per_source_from_provider_rollup",
 } as const;
 export type SelectedPullRequestChecksHistoryMode =
   (typeof SelectedPullRequestChecksHistoryMode)[keyof typeof SelectedPullRequestChecksHistoryMode];
 
-/** Stable GitHub App identity retained for a check run when GitHub supplies it. */
 export type SelectedPullRequestCheckApp = {
   nodeId: string;
   databaseId: number | null;
@@ -61,7 +55,6 @@ export type SelectedPullRequestCheckApp = {
   url: string | null;
 };
 
-/** One normalized latest-per-source check row for the selected PR head. */
 export type SelectedPullRequestCheck = {
   providerId: string;
   sourceIdentity: string;
@@ -77,7 +70,6 @@ export type SelectedPullRequestCheck = {
   targetUrl: string | null;
 };
 
-/** Provider, normalization, and emitted-row counts for reconciliation. */
 export type SelectedPullRequestChecksCounts = {
   providerExpected: number;
   providerReturned: number;
@@ -90,7 +82,6 @@ export type SelectedPullRequestChecksCounts = {
   neutral: number;
 };
 
-/** Bounded GraphQL cursor-pagination evidence for the selected head. */
 export type SelectedPullRequestChecksPagination = {
   pageSize: number;
   pagesFetched: number;
@@ -98,7 +89,6 @@ export type SelectedPullRequestChecksPagination = {
   reachedAcquisitionMaximum: boolean;
 };
 
-/** History provenance without claiming undocumented provider retention. */
 export type SelectedPullRequestChecksHistory = {
   mode: SelectedPullRequestChecksHistoryMode;
   providerLimit: null;
@@ -106,20 +96,17 @@ export type SelectedPullRequestChecksHistory = {
   emittedSources: number;
 };
 
-/** Typed interruption retained when valid earlier pages are returned partially. */
 export type SelectedPullRequestChecksInterruption = {
   reason: SelectedPullRequestEvidenceUnavailableReason;
   retryAfterSeconds?: number | null;
 };
 
-/** Complete or explicitly partial selected-head check coverage. */
 export type SelectedPullRequestChecksCoverage = {
   completeness: SelectedPullRequestChecksCompleteness;
   reasons: readonly SelectedPullRequestChecksPartialReason[];
   interruption?: SelectedPullRequestChecksInterruption;
 };
 
-/** Stable selected-PR revision and normalized latest-per-source checks. */
 export type SelectedPullRequestChecksEvidence = {
   identity: SelectedPullRequestIdentity;
   revision: Pick<SelectedPullRequestRevision, "headSha">;
@@ -130,7 +117,6 @@ export type SelectedPullRequestChecksEvidence = {
   coverage: SelectedPullRequestChecksCoverage;
 };
 
-/** Provider result that distinguishes known-zero checks from unavailability. */
 export type SelectedPullRequestChecksEvidenceResult =
   | {
       status: typeof SelectedPullRequestEvidenceAvailability.Available;

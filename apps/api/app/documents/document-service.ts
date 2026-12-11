@@ -23,6 +23,7 @@ import {
   type UpdateDocumentInput,
 } from "@repo/api/src/types/document";
 import type { CreatedDocumentVersionInlineImage } from "@repo/api/src/types/document-version";
+import { NotificationActorKind } from "@repo/api/src/types/notification";
 import {
   Result,
   type Result as ServiceResult,
@@ -37,11 +38,15 @@ import {
 } from "@/app/audit/audit-emit-service";
 import { documentMoveService } from "@/app/documents/document-move-service";
 import { computeNextSortOrder } from "@/app/documents/document-sort-order";
+import { githubIssueCreateIntake } from "@/app/integrations/github/issue-sync/issue-create-intake";
+import { scheduleGitHubIssueSync } from "@/app/integrations/github/issue-sync/schedule";
 import {
   documentProjection,
   searchIndexService,
 } from "@/app/search/search-index-service";
 import { documentWhere } from "@/lib/artifact-adapters";
+import { sourceVisibleArtifactWhere } from "@/lib/github/source-access";
+import { dispatchOwnershipNotification } from "@/lib/ownership-notifications";
 import type { RecordWriteInTransaction } from "@/lib/record-write-in-transaction";
 import { generateArtifactSlug } from "@/lib/slug-generator";
 import {
@@ -54,7 +59,6 @@ import {
   toCreatedDocumentInlineImage,
   updateInitialDocumentVersionContent,
 } from "./create-document-inline-image-helpers";
-import type { DocumentListQueryOptions } from "./custom-field-ordered-read";
 import {
   DELETED_DOCUMENT_SELECT,
   documentDeleteService,
@@ -65,10 +69,8 @@ import {
   replaceInlineImagePlaceholders,
   validateInlineImagesBeforeSideEffects,
 } from "./document-inline-image-helpers";
-import {
-  findAllDocuments,
-  findAllDocumentsWithCustomFields,
-} from "./document-list-read";
+import type { DocumentListQueryOptions } from "./document-list-options";
+import { findAllDocuments } from "./document-list-read";
 import {
   documentIncludeWithContext,
   documentIncludeWithUser,
@@ -76,6 +78,7 @@ import {
   toDocument,
   toDocumentWithProject,
 } from "./document-utils";
+import { notFrozenTemplateWhere } from "./frozen-template";
 import type { CreateInlineImageAttachmentError } from "./inline-image-attachment-contract";
 import {
   buildSnapshotFromProjectDefaults,
@@ -83,22 +86,9 @@ import {
   inheritSnapshotFromParent,
   parseStoredSnapshot,
 } from "./repository-snapshot-helpers";
-import { createDocumentRoom, deleteDocumentRoom } from "./room-utils";
+import { deleteDocumentRoom } from "./room-utils";
 import { sanitizeAndLog } from "./sanitize-content";
 
-/**
- * Document general/CRUD service. Owns reads, writes, deletes, listing,
- * template handling, related-document graph traversal, and batch utilities.
- *
- * Per FEA-680: this is the entity-level CRUD module for DOCUMENT artifacts —
- * named after the entity, not after the responsibility. Evaluation,
- * versioning, and merge live in their own sibling files and import from here.
- */
-
-/**
- * Validate that a user belongs to the given organization. Throws if the user
- * does not exist within the org.
- */
 async function validateUserInOrg(
   userId: string,
   organizationId: string
@@ -111,61 +101,44 @@ async function validateUserInOrg(
   }
 }
 
-/**
- * Create a single artifact record within an existing transaction. Centralized
- * so the create() route AND the source-linked plan service share the same
- * artifact-shape contract (slug generation, version 1 seeding, optional
- * source link).
- */
 export async function createDocumentRecord(
   tx: TransactionClient,
   organizationId: string,
   userId: string,
   rawInput: CreateDocumentInput,
-  /**
-   * An id the caller chose before the transaction, for a write that must name
-   * the artifact before it exists (an attachment's signed storage key).
-   */
-  artifactId?: string
+  options: CreateDocumentRecordOptions = {}
 ): Promise<Document | null> {
-  // ISS-4397: `CreateDocumentInput.type` is the request-side superset
-  // (DocumentType + the `ISSUE` alias). The HTTP path already normalizes at the
-  // create validator, but this helper is also called in-code by the
-  // source-linked plan service, so normalize here too — the
-  // persisted `subtype`, slug prefix, and status vocabulary must key off the
-  // canonical DocumentType, never the `ISSUE` alias.
+  const {
+    seedId,
+    allowMissingProject = false,
+    defaultAssigneeToCreator = true,
+    publishToGitHub = true,
+  } = options;
   const input: CreateDocumentInput & { type: DocumentType } = {
     ...rawInput,
     type: normalizeDocumentType(rawInput.type),
   };
-  // Project-bound subtypes (PRD/IMPLEMENTATION_PLAN/FEATURE) must carry a
-  // project. The HTTP path enforces this in the create validator, but this
-  // helper is also called directly by the source-linked plan service, which
-  // builds a `CreateDocumentInput` in code —
-  // where `projectId` is typed optional (FEA-4345). Guard here so a direct
-  // caller that omits it for a project-bound type is rejected (null return =
-  // "failed to create", the contract every caller already handles) instead of
-  // silently persisting a project-less PRD. SSOT: isProjectOptionalDocumentType.
-  if (!(isProjectOptionalDocumentType(input.type) || input.projectId)) {
+  if (
+    !(
+      isProjectOptionalDocumentType(input.type) ||
+      input.projectId ||
+      allowMissingProject
+    )
+  ) {
     return null;
   }
 
-  const isTemplate = input.type === DocumentType.Template;
+  if (input.type === DocumentType.Template) {
+    return null;
+  }
 
-  // Templates are org-level and carry no project (FEA-1749); they used to be
-  // routed to a hidden sentinel Project purely to satisfy a DB CHECK that no
-  // longer exists. Everything else takes the caller's projectId as given —
-  // storage no longer second-guesses it. The requirement that a document create
-  // names a project is owned by `documents/validators.ts`, which still enforces
-  // it; re-checking here only added a silent `null` return for input the
-  // validator had already rejected.
-  // `undefined`, not `null`: project_id is a nullable column with no default, so
-  // omitting it on create yields NULL just the same, and it keeps the existing
-  // `string | undefined` contract of resolveRepositorySnapshot/splitDocumentPayload.
-  const resolvedProjectId = isTemplate ? undefined : input.projectId;
+  const resolvedProjectId = input.projectId;
 
-  const resolvedAssigneeId = input.assigneeId ?? userId;
-  await validateUserInOrg(resolvedAssigneeId, organizationId);
+  const resolvedAssigneeId =
+    input.assigneeId ?? (defaultAssigneeToCreator ? userId : null);
+  if (resolvedAssigneeId) {
+    await validateUserInOrg(resolvedAssigneeId, organizationId);
+  }
 
   if (input.approverId) {
     await validateUserInOrg(input.approverId, organizationId);
@@ -178,7 +151,6 @@ export async function createDocumentRecord(
     tx,
     organizationId,
     resolvedProjectId,
-    isTemplate,
     repositorySelection,
     sourceId,
   });
@@ -189,21 +161,12 @@ export async function createDocumentRecord(
     latestVersion: 1,
     projectId: resolvedProjectId,
     assigneeId: resolvedAssigneeId,
-    // Subtype-aware default: human-created Features default to BACKLOG,
-    // Documents to DRAFT (PRD-495). Agent generators pass an explicit TRIAGE
-    // status so they override this default.
+
     status:
       documentInput.status ?? fallbackStatusForSubtype(documentInput.type),
     repositorySnapshot: resolvedSnapshot,
   });
 
-  // Per PRD-421: new root documents land at the bottom of the project's
-  // stack rank. Two concurrent creates under READ COMMITTED can both read
-  // the same MAX and write the same sortOrder; the project tree compare
-  // function tiebreaks on createdAt so the visible order stays
-  // deterministic, and a subsequent user move will spread the rows back
-  // out. Children inherit the value; the project tree query only sorts
-  // roots by sortOrder so the value is harmless on nested artifacts.
   const nextSortOrder = resolvedProjectId
     ? await computeNextSortOrder(tx, organizationId, resolvedProjectId)
     : null;
@@ -212,7 +175,7 @@ export async function createDocumentRecord(
     data: {
       ...artifactData,
       ...(nextSortOrder !== null && { sortOrder: nextSortOrder }),
-      ...(artifactId && { id: artifactId }),
+      ...(seedId === undefined ? {} : { id: seedId }),
       organizationId,
       createdById: userId,
       document: { create: detailData },
@@ -250,26 +213,22 @@ export async function createDocumentRecord(
     });
   }
 
+  if (input.type === DocumentType.Feature && publishToGitHub) {
+    await githubIssueCreateIntake.enqueueNewIssue(
+      organizationId,
+      userId,
+      createdArtifact.id,
+      resolvedSnapshot
+    );
+  }
+
   return toDocument(createdArtifact);
 }
 
-/**
- * Resolve the `repository_snapshot` value for a new document. Precedence
- * (PLN-602):
- *   1. Client-supplied `repositorySelection` (e.g. picked in the Create
- *      modal). Stored as a `loop_selection` snapshot.
- *   2. `sourceId`-based inheritance from the parent artifact's snapshot.
- *      Empty parent snapshots fall through to project defaults so the new
- *      artifact still gets meaningful repos when possible.
- *   3. Project defaults via `loadProjectRepoDefaults`. Templates and any
- *      project with no resolved primary produce a `source: 'none'`
- *      empty snapshot.
- */
 async function resolveRepositorySnapshot(opts: {
   tx: TransactionClient;
   organizationId: string;
   resolvedProjectId: string | undefined;
-  isTemplate: boolean;
   repositorySelection: RepositorySelectionInput | undefined;
   sourceId: string | undefined;
 }): Promise<ArtifactRepositorySnapshot> {
@@ -277,7 +236,6 @@ async function resolveRepositorySnapshot(opts: {
     tx,
     organizationId,
     resolvedProjectId,
-    isTemplate,
     repositorySelection,
     sourceId,
   } = opts;
@@ -295,10 +253,9 @@ async function resolveRepositorySnapshot(opts: {
     if (parsed && parsed.repositories.length > 0) {
       return inheritSnapshotFromParent(parsed);
     }
-    // Empty parent snapshot falls through to project defaults.
   }
 
-  if (isTemplate || !resolvedProjectId) {
+  if (!resolvedProjectId) {
     return {
       repositories: [],
       source: SnapshotSource.None,
@@ -326,10 +283,6 @@ async function resolveRepositorySnapshot(opts: {
 }
 
 export const documentService = {
-  /**
-   * Find all DOCUMENT artifacts with optional filters (org-scoped). Returns
-   * each document with its project (with teams).
-   */
   async findAll(
     options: DocumentListQueryOptions,
     now: Date = new Date()
@@ -337,26 +290,17 @@ export const documentService = {
     return await findAllDocuments(options, now);
   },
 
-  /**
-   * findAll plus batch-loaded custom field values for each document. Shared
-   * by GET /documents and GET /projects/:id/tree?include=documents so both
-   * surfaces return the identical document shape (PLN-874).
-   */
-  async findAllWithCustomFields(
-    options: DocumentListQueryOptions,
-    now: Date = new Date()
-  ): Promise<DocumentWithProject[]> {
-    return await findAllDocumentsWithCustomFields(options, now);
-  },
-
-  /** Find a DOCUMENT artifact by id (org-scoped) with project context. */
   async findById(
     id: string,
     organizationId: string
   ): Promise<DocumentWithProject | null> {
     const artifact = await withDb((db) =>
       db.artifact.findUnique({
-        where: { id, organizationId },
+        where: {
+          id,
+          organizationId,
+          AND: [sourceVisibleArtifactWhere(organizationId)],
+        },
         include: documentIncludeWithContext,
       })
     );
@@ -368,18 +312,17 @@ export const documentService = {
     return toDocumentWithProject(artifact);
   },
 
-  /** Find a DOCUMENT artifact by slug (org-scoped) with project context. */
   async findBySlug(
     slug: string,
     organizationId: string
   ): Promise<DocumentWithProject | null> {
-    // FEA-4137: `ISS-###` and `FEA-###` address the same numeric identity, so a
-    // by-slug lookup tries every alias slug — an `ISS-###` URL still resolves an
-    // existing `FEA-###` row (and vice-versa). Only one row exists per numeric
-    // identity, so findFirst over the alias set is unambiguous.
     const artifact = await withDb((db) =>
       db.artifact.findFirst({
-        where: { organizationId, slug: { in: expandSlugAliases(slug) } },
+        where: {
+          organizationId,
+          slug: { in: expandSlugAliases(slug) },
+          AND: [sourceVisibleArtifactWhere(organizationId)],
+        },
         include: documentIncludeWithContext,
       })
     );
@@ -391,17 +334,17 @@ export const documentService = {
     return toDocumentWithProject(artifact);
   },
 
-  /**
-   * The id and stored slug of the DOCUMENT {@link findBySlug} resolves,
-   * without its include graph.
-   */
   async findCanonicalSlugAndId(
     slug: string,
     organizationId: string
   ): Promise<{ id: string; slug: string } | null> {
     const artifact = await withDb((db) =>
       db.artifact.findFirst({
-        where: { organizationId, slug: { in: expandSlugAliases(slug) } },
+        where: {
+          organizationId,
+          slug: { in: expandSlugAliases(slug) },
+          AND: [sourceVisibleArtifactWhere(organizationId)],
+        },
         select: { id: true, slug: true, type: true },
       })
     );
@@ -410,14 +353,17 @@ export const documentService = {
       : null;
   },
 
-  /** Find a DOCUMENT artifact by id (org-scoped) without related context. */
   async findByIdSimple(
     id: string,
     organizationId: string
   ): Promise<Document | null> {
     const artifact = await withDb((db) =>
       db.artifact.findUnique({
-        where: { id, organizationId },
+        where: {
+          id,
+          organizationId,
+          AND: [sourceVisibleArtifactWhere(organizationId)],
+        },
         include: documentIncludeWithUser,
       })
     );
@@ -427,7 +373,20 @@ export const documentService = {
     return toDocument(artifact);
   },
 
-  /** Return the org-scoped DOCUMENT slug for context-pack metadata lookups. */
+  /**
+   * Whether `id` names a DOCUMENT in `organizationId`, for route gates that
+   * consume nothing else (ISS-14848). No include graph.
+   */
+  async existsById(id: string, organizationId: string): Promise<boolean> {
+    const artifact = await withDb((db) =>
+      db.artifact.findUnique({
+        where: documentWhere({ id, organizationId }),
+        select: { id: true },
+      })
+    );
+    return artifact !== null;
+  },
+
   async findSlugById(
     id: string,
     organizationId: string
@@ -441,36 +400,34 @@ export const documentService = {
     return artifact?.slug ?? null;
   },
 
-  /**
-   * Create a new DOCUMENT artifact. Handles initial version seeding and
-   * Liveblocks room creation.
-   */
   async create(
     organizationId: string,
     userId: string,
     input: CreateDocumentInput,
-    /** {@link RecordCreatedArtifact} (ISS-10993). */
-    recordCreated?: RecordCreatedArtifact
+
+    recordCreated?: RecordCreatedArtifact,
+
+    seedId?: string,
+    actorKind: NotificationActorKind = NotificationActorKind.User
   ): Promise<Document | null> {
     return await createDocumentWithReceipt(
       organizationId,
       userId,
       input,
-      recordCreated
+      recordCreated,
+      seedId,
+      actorKind
     );
   },
 
-  /**
-   * Create a document, store inline image attachments for it, and replace
-   * placeholders in the seeded version-1 content.
-   */
   async createWithInlineImages(
     organizationId: string,
     userId: string,
     input: CreateDocumentInput,
     inlineImages: CreateDocumentInlineImageInput[],
-    /** {@link RecordCreatedArtifact} (ISS-10993). */
-    recordCreated?: RecordCreatedArtifact
+
+    recordCreated?: RecordCreatedArtifact,
+    actorKind: NotificationActorKind = NotificationActorKind.User
   ): Promise<CreateDocumentWithInlineImagesResult> {
     const placeholderValidation = validateInlineImagesBeforeSideEffects(
       input.content,
@@ -486,7 +443,9 @@ export const documentService = {
       organizationId,
       userId,
       input,
-      recordCreated
+      recordCreated,
+      undefined,
+      actorKind
     );
     if (!createdDocument) {
       return Result.err({
@@ -556,11 +515,6 @@ export const documentService = {
       });
     }
 
-    // `create()` above already indexed the RAW seeded content, which still holds
-    // the unresolved `{{image:…}}` placeholders. Now that placeholders are
-    // replaced and the final v1 content is persisted, re-index with the resolved
-    // body so the searchable text never keeps dangling placeholders. Best-effort,
-    // post-commit, fail-open (same helper as create/update).
     indexDocumentProjection(createdDocument, persistedVersionContent);
 
     return Result.ok({
@@ -570,7 +524,6 @@ export const documentService = {
     });
   },
 
-  /** Update an existing DOCUMENT artifact (org-scoped). */
   async update(
     id: string,
     organizationId: string,
@@ -597,9 +550,6 @@ export const documentService = {
       }
     }
 
-    // Documents and Features carry disjoint status vocabularies on the same
-    // freeform column (PRD-495). The update validator accepts the union; the
-    // valid subset is enforced here against the target artifact's subtype.
     if (input.status !== undefined) {
       const existing = await withDb((db) =>
         db.artifact.findUnique({
@@ -632,40 +582,17 @@ export const documentService = {
       })
     );
     const document = toDocument(updated);
-    // FEA-3863 / Phase-2: best-effort, post-commit, fail-open search projection
-    // upsert. No fresh content on the metadata-update path, so the body is read
-    // from the latest version inside the helper (below) rather than clobbered.
+
     indexDocumentProjection(document, undefined);
     return document;
   },
 
-  /**
-   * Delete a DOCUMENT artifact, its audit entry and its Liveblocks room. The
-   * implementation, and the same-transaction audit contract that makes a delete
-   * and its only surviving record atomic, live in `document-delete-service.ts`.
-   */
   delete: documentDeleteService.delete,
 
-  /**
-   * Reorder every document in a project by array position. The implementation
-   * lives in `document-move-service.ts`, beside the single-item move built on
-   * it — rewriting a project's ordering is a separate responsibility from
-   * writing a document.
-   */
   reorder: documentMoveService.reorder,
 
-  /**
-   * Move one root DOCUMENT artifact to a new position in its project's stack
-   * rank, including the optional expected-order precondition (ISS-8728). The
-   * implementation, and the transaction that makes the precondition check and
-   * the write observe one snapshot, live in `document-move-service.ts`.
-   */
   moveArtifact: documentMoveService.moveArtifact,
 
-  /**
-   * Batch-fetch document metadata by slug (org-scoped). Returns a map of slug
-   * → DocumentMeta for all slugs found. Slugs not found are omitted.
-   */
   batchFetchDocumentMeta(
     organizationId: string,
     slugs: string[]
@@ -702,16 +629,6 @@ export const documentService = {
     });
   },
 
-  /**
-   * Delete multiple documents and their Liveblocks rooms. Returns the IDs that
-   * were successfully deleted and any that were not found.
-   *
-   * Each deleted document gets its OWN `document.deleted` audit entry, enqueued
-   * in the same transaction as the `deleteMany` (ISS-10029): these deletes are
-   * as hard as the single-document path, so a batch cannot commit without the
-   * entries that are all that outlive its rows. `recordDeleted` runs on that
-   * same transaction with the ids it deleted (ISS-12552).
-   */
   async batchDelete(
     documentIds: string[],
     organizationId: string,
@@ -723,7 +640,10 @@ export const documentService = {
 
     const foundArtifacts = await withDb.tx(async (tx) => {
       const artifacts = await tx.artifact.findMany({
-        where: documentWhere({ id: { in: uniqueIds }, organizationId }),
+        where: {
+          ...documentWhere({ id: { in: uniqueIds }, organizationId }),
+          ...notFrozenTemplateWhere(),
+        },
         select: { id: true, ...DELETED_DOCUMENT_SELECT },
       });
 
@@ -733,8 +653,6 @@ export const documentService = {
         where: { id: { in: foundIds }, organizationId },
       });
 
-      // One bulk insert, and it throws: the rows above are gone either way, so
-      // a batch whose audit entries cannot be written must roll back with them.
       await documentDeleteService.enqueueBatchAuditEvents(
         organizationId,
         actor,
@@ -750,13 +668,11 @@ export const documentService = {
     const foundIdSet = new Set(foundIds);
     const missingIds = uniqueIds.filter((id) => !foundIdSet.has(id));
 
-    // Clean up Liveblocks rooms after the transaction commits
-    const deletedSlugs = foundArtifacts
-      .map((a) => a.slug)
-      .filter((slug): slug is string => slug !== null);
-    await Promise.all(
-      deletedSlugs.map((slug) => deleteDocumentRoom(organizationId, slug))
-    );
+    for (const { slug } of foundArtifacts) {
+      if (slug !== null) {
+        deleteDocumentRoom(organizationId, slug);
+      }
+    }
 
     return { deletedIds: foundIds, failedIds: missingIds };
   },
@@ -787,20 +703,11 @@ type CreateDocumentWithInlineImagesResult = ServiceResult<
   CreateDocumentError
 >;
 
-/**
- * Delete a partially-created inline-image document via the service, reporting
- * success as a boolean (no throw). Passed to `cleanupFailedInlineImageDocument`
- * so the extracted helper stays independent of the `documentService`
- * composition root.
- */
 async function deleteCreatedInlineImageDocument(
   documentId: string,
   organizationId: string
 ): Promise<boolean> {
   try {
-    // An internal compensating delete of an artifact this same call just
-    // created, so the ledger attributes it to `system` rather than to the user
-    // whose create failed part-way.
     await documentService.delete(
       documentId,
       organizationId,
@@ -812,24 +719,6 @@ async function deleteCreatedInlineImageDocument(
   }
 }
 
-/**
- * FEA-3863 / Phase-2: index a document into the search projection. `body` is the
- * document's content: the caller passes it on create (the seeded v1 content);
- * on the metadata-update path it is `undefined`, so the latest version content
- * is read from the source of truth and passed through — this keeps the
- * searchable body populated instead of clobbering it to null on a title-only
- * edit. Best-effort throughout: the projection upsert already runs post-commit
- * via `waitUntil` and swallows errors, and the content read here is scheduled
- * the same way so a failed read never affects the user's write.
- *
- * CALLER CONTRACT (ISS-10993): call this with NO transaction open. The read and
- * the projection upsert both start eagerly, before `waitUntil` sees them, and
- * `withDb` joins an ambient transaction — so inside one they issue on the
- * caller's transaction client, where a projection failure aborts the caller's
- * write and a statement queued past the commit is swallowed against a closed
- * transaction. Nothing enforces this; `PUT /documents/[id]` is the caller that
- * has to hold it, and it indexes after its own `withDb.tx` resolves.
- */
 export function indexDocumentProjection(
   document: Document,
   body: string | null | undefined
@@ -854,10 +743,6 @@ export function indexDocumentProjection(
     return;
   }
 
-  // No fresh content on hand — resolve the latest version body first, then
-  // index. `indexAfterCommit`'s own `waitUntil`/swallow covers the upsert; wrap
-  // the read so a lookup failure degrades to a metadata-only (null body) index
-  // rather than dropping the projection write entirely.
   waitUntil(
     latestDocumentVersionContent(document.id, document.organizationId)
       .catch(() => null)
@@ -867,11 +752,6 @@ export function indexDocumentProjection(
   );
 }
 
-/**
- * Read the latest version's content for a document (org-scoped), or null when
- * absent. Used only by the best-effort search indexer, so a null (missing
- * detail/version) is a safe metadata-only fallback, not an error.
- */
 function latestDocumentVersionContent(
   documentId: string,
   organizationId: string
@@ -889,43 +769,21 @@ function latestDocumentVersionContent(
   });
 }
 
-/**
- * The create itself, as a module function rather than a member, so
- * `createWithInlineImages` does not have to reference `documentService` from
- * inside its own initializer.
- *
- * ISS-10993: the artifact row and its creation receipt are written on ONE
- * transaction, so a receipt that cannot be persisted refuses the create instead
- * of leaving the feed with no row to start from. The Liveblocks room and the
- * search projection stay OUTSIDE it — both are post-commit and neither should
- * hold a pooled connection across a network call.
- */
 async function createDocumentWithReceipt(
   organizationId: string,
   userId: string,
   input: CreateDocumentInput,
-  recordCreated?: RecordCreatedArtifact
+  recordCreated?: RecordCreatedArtifact,
+  seedId?: string,
+  actorKind: NotificationActorKind = NotificationActorKind.User
 ): Promise<Document | null> {
-  // Kept, and more honest now that the sentinel is gone: templates really are
-  // org-level, so being handed a project for one is a caller error.
-  if (input.type === DocumentType.Template && input.projectId) {
-    throw new Error(
-      "Templates are organization-level artifacts and cannot be associated with a project"
-    );
-  }
-  // FEA-1749: the converse guard ("artifacts except templates must have a
-  // project") is deliberately NOT here. `documents/validators.ts` requires
-  // projectId on every document create and still does — this was a second,
-  // redundant enforcement of a rule the entry point already owns, and the
-  // storage layer holding an opinion about it is what blocked unparented
-  // BRANCH/SESSION artifacts from ever existing.
-
   const createdDocument = await withDb.tx(async (tx) => {
     const created = await createDocumentRecord(
       tx,
       organizationId,
       userId,
-      input
+      input,
+      { seedId }
     );
     if (created) {
       await recordCreated?.(tx, created);
@@ -934,40 +792,40 @@ async function createDocumentWithReceipt(
   });
 
   if (createdDocument) {
-    await publishCreatedDocument(createdDocument, input.content ?? null);
+    publishCreatedDocument(createdDocument, input.content ?? null, actorKind);
   }
 
   return createdDocument;
 }
 
-/**
- * The receipt a caller writes for a newly created artifact, on the create's OWN
- * transaction (ISS-10993), so a receipt that cannot be persisted refuses the
- * create instead of leaving the activity feed with no row to start from.
- *
- * A CALLBACK rather than an actor the store captures for itself: the store has
- * no business knowing what a receipt is, and `POST /documents` is the only
- * caller that owns one. Absent — every other caller — nothing is written, which
- * is what those callers have always done.
- */
 export type RecordCreatedArtifact = (
   tx: TransactionClient,
   created: Document
 ) => Promise<void>;
 
-/**
- * The post-commit half of a document create: its Liveblocks room and its
- * search projection. Neither belongs inside the create's transaction, since
- * both are network calls.
- */
-export async function publishCreatedDocument(
+export function publishCreatedDocument(
   document: Document,
-  content: string | null
-): Promise<void> {
-  await createDocumentRoom(document);
-  // FEA-3863 / Phase-2 (parent FEA-3800): best-effort, post-commit,
-  // fail-open search projection upsert. Never blocks or fails the create.
-  // Index the seeded v1 content as the searchable body and carry slug + type
-  // for the routable deep link.
+  content: string | null,
+  actorKind: NotificationActorKind = NotificationActorKind.User
+): void {
+  dispatchOwnershipNotification({
+    organizationId: document.organizationId,
+    artifactId: document.id,
+    previousAssigneeId: null,
+    assigneeId: document.assigneeId,
+    actorId: document.createdById,
+    actorKind,
+    isCreate: true,
+  });
+  if (document.type === DocumentType.Feature) {
+    scheduleGitHubIssueSync(document.organizationId);
+  }
   indexDocumentProjection(document, content);
 }
+
+export type CreateDocumentRecordOptions = {
+  seedId?: string;
+  allowMissingProject?: boolean;
+  defaultAssigneeToCreator?: boolean;
+  publishToGitHub?: boolean;
+};

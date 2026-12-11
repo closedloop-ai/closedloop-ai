@@ -1,16 +1,3 @@
-/**
- * @file session-trace-route-state.ts
- * @description The deep link. A span, a window, and a lens survive a copied URL.
- *
- * A trace view whose state lives only in memory cannot be cited, and a finding
- * nobody else can open is not evidence. Every control that changes what the
- * chart asserts is therefore in the URL: which span is selected, which slice of
- * the axis is shown, which kinds are in scope, and whether the critical-path
- * lens is on. The params are read defensively — an out-of-range window or an
- * unknown kind falls back rather than throwing, because a pasted link is
- * untrusted input.
- */
-
 import type { AgentComponentInvocationKind } from "@repo/api/src/types/agent-component-invocation";
 import { SESSION_TRACE_KIND_ORDER } from "./session-trace-node";
 
@@ -32,12 +19,7 @@ export type SessionTraceRouteState = {
   windowToMs: number | null;
   kinds: readonly AgentComponentInvocationKind[] | null;
   criticalPathOnly: boolean;
-  /** Re-root the chart on this span. */
   focusId: string | null;
-  /**
-   * Narrow to failures. Keeps each failure's ANCESTORS too — a list of bare
-   * leaves would drop the hand-off and fan-out that the drill-down came to find.
-   */
   errorsOnly: boolean;
 };
 
@@ -64,8 +46,6 @@ export function readSessionTraceRouteState(
   const to = readFiniteMs(params.get(SessionTraceParam.To));
   return {
     spanId: params.get(SessionTraceParam.Span),
-    // A window is only meaningful as an ordered pair, so half of one is no
-    // window at all rather than a silently repaired one.
     windowFromMs: from !== null && to !== null && to > from ? from : null,
     windowToMs: from !== null && to !== null && to > from ? to : null,
     kinds: readKinds(params.get(SessionTraceParam.Kinds)),
@@ -75,7 +55,6 @@ export function readSessionTraceRouteState(
   };
 }
 
-/** Serialize back to a query string, omitting every default. */
 export function writeSessionTraceRouteState(
   state: SessionTraceRouteState,
   search: string

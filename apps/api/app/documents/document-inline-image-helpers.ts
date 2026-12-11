@@ -16,10 +16,6 @@ import { attachmentInlineImageCreateService } from "./attachment-inline-image-cr
 import { attachmentsService } from "./attachments-service";
 import type { CreateInlineImageAttachmentError } from "./inline-image-attachment-contract";
 
-/**
- * Error shape for inline-image placeholder/content validation before storage
- * side effects begin.
- */
 export type InlineImageContentError<Code extends string> = {
   code: Code;
   placeholder?: string;
@@ -27,7 +23,6 @@ export type InlineImageContentError<Code extends string> = {
   maxContentChars?: number;
 };
 
-/** Error-code mapping supplied by the owning create-document/version flow. */
 export type InlineImageContentErrorCodes<Code extends string> = {
   DuplicateInlineImagePlaceholder: Code;
   ExpandedContentTooLarge: Code;
@@ -35,7 +30,6 @@ export type InlineImageContentErrorCodes<Code extends string> = {
   OverlappingInlineImagePlaceholder: Code;
 };
 
-/** Arguments for one inline-image attachment creation attempt. */
 export type CreateInlineImageAttachmentSafelyArgs = {
   documentId: string;
   organizationId: string;
@@ -45,10 +39,6 @@ export type CreateInlineImageAttachmentSafelyArgs = {
   failureReason: string;
 };
 
-/**
- * Validate placeholders and final expanded content size before any attachment
- * writes occur.
- */
 export function validateInlineImagesBeforeSideEffects<Code extends string>(
   content: string,
   inlineImages: CreateDocumentVersionInlineImageInput[],
@@ -104,7 +94,6 @@ export function validateInlineImagesBeforeSideEffects<Code extends string>(
   return Result.ok(undefined);
 }
 
-/** Create one inline image attachment and normalize unexpected throws. */
 export async function createInlineImageAttachmentSafely({
   documentId,
   failureReason,
@@ -138,7 +127,6 @@ export async function createInlineImageAttachmentSafely({
   }
 }
 
-/** Build the route/service response metadata for a created inline image. */
 export function buildCreatedInlineImage(
   source: CreatedInlineImageSource,
   inlineImage: CreateDocumentVersionInlineImageInput
@@ -157,11 +145,6 @@ export function buildCreatedInlineImage(
   };
 }
 
-/**
- * Replace all placeholders with Markdown images. Longer placeholders are
- * matched first so nested/overlapping tokens cannot partially replace each
- * other after validation.
- */
 export function replaceInlineImagePlaceholders(
   content: string,
   inlineImages: CreatedDocumentVersionInlineImage[]
@@ -188,7 +171,6 @@ export function replaceInlineImagePlaceholders(
   return result;
 }
 
-/** Delete created inline attachments and report how many cleanup attempts failed. */
 export async function cleanupCreatedInlineImages({
   createdImages,
   documentId,

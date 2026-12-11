@@ -14,17 +14,20 @@ import {
 } from "@repo/api/src/types/repository-default-identity";
 import { ArtifactType, GitHubInstallationStatus, withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { drainUntilQuiescent } from "@/__tests__/support/stored-values/drain-until-quiescent";
 import { branchCompatibilityResolver } from "@/app/branches/branch-compatibility-resolver";
 import {
-  autoRollbackTransaction,
-  createTestOrganization,
+  createCommittedTestOrganizationTracker,
   createTestProject,
   createTestUser,
   linkValidSessionToBranch,
 } from "../utils/db-helpers";
 
 const hasDatabase = Boolean(keys().DATABASE_URL);
+const committedOrganizations = createCommittedTestOrganizationTracker();
+
+afterEach(() => committedOrganizations.cleanup());
 const observedAt = new Date("2026-08-18T12:00:00.000Z");
 const unavailable = { outcome: BranchCompatibilityOutcome.Unavailable };
 
@@ -32,74 +35,72 @@ describe.skipIf(!hasDatabase)(
   "Branch compatibility resolver privacy boundary (real Postgres)",
   () => {
     it("keeps every unavailable class identical across two organizations", async () => {
-      await autoRollbackTransaction(
-        async () => {
-          const owned = await seedOrganization("owned");
-          const foreign = await seedOrganization("foreign");
-          const ownedEligible = await seedBranch(
-            owned,
-            "feature/owned",
-            41,
-            true
-          );
-          const foreignEligible = await seedBranch(
-            foreign,
-            "feature/foreign",
-            42,
-            true
-          );
-          const deleted = await seedBranch(owned, "feature/deleted", 43, true);
-          const ineligible = await seedBranch(
-            owned,
-            "feature/ineligible",
-            44,
-            false
-          );
-          await withDb((db) =>
-            db.branchDetail.update({
-              where: { artifactId: deleted.branchArtifactId },
-              data: { deletedAt: observedAt },
-            })
-          );
+      await committedOrganizations.run(async () => {
+        const owned = await seedOrganization("owned");
+        const foreign = await seedOrganization("foreign");
+        const ownedEligible = await seedBranch(
+          owned,
+          "feature/owned",
+          41,
+          true
+        );
+        const foreignEligible = await seedBranch(
+          foreign,
+          "feature/foreign",
+          42,
+          true
+        );
+        const deleted = await seedBranch(owned, "feature/deleted", 43, true);
+        const ineligible = await seedBranch(
+          owned,
+          "feature/ineligible",
+          44,
+          false
+        );
+        await withDb((db) =>
+          db.branchDetail.update({
+            where: { artifactId: deleted.branchArtifactId },
+            data: { deletedAt: observedAt },
+          })
+        );
 
-          await expect(
-            branchCompatibilityResolver.resolve(
-              owned.organizationId,
-              ownedEligible.branchArtifactId
-            )
-          ).resolves.toEqual({
-            branchArtifactId: ownedEligible.branchArtifactId,
-            outcome: BranchCompatibilityOutcome.Eligible,
-            providerUrl: ownedEligible.providerUrl,
-          });
+        await drainUntilQuiescent();
+        await expect(
+          branchCompatibilityResolver.resolve(
+            owned.organizationId,
+            ownedEligible.branchArtifactId
+          )
+        ).resolves.toEqual({
+          branchArtifactId: ownedEligible.branchArtifactId,
+          outcome: BranchCompatibilityOutcome.Eligible,
+          providerUrl: ownedEligible.providerUrl,
+        });
 
-          const resolutions = await Promise.all([
-            branchCompatibilityResolver.resolve(
-              owned.organizationId,
-              foreignEligible.branchArtifactId
-            ),
-            branchCompatibilityResolver.resolve(
-              owned.organizationId,
-              deleted.branchArtifactId
-            ),
-            branchCompatibilityResolver.resolve(
-              owned.organizationId,
-              randomUUID()
-            ),
-            branchCompatibilityResolver.resolve(
-              owned.organizationId,
-              ineligible.branchArtifactId
-            ),
-          ]);
-          expect(resolutions).toEqual([
-            unavailable,
-            unavailable,
-            unavailable,
-            unavailable,
-          ]);
-        },
-        { timeout: 20_000 }
-      );
+        const resolutions = await Promise.all([
+          branchCompatibilityResolver.resolve(
+            owned.organizationId,
+            foreignEligible.branchArtifactId
+          ),
+          branchCompatibilityResolver.resolve(
+            owned.organizationId,
+            deleted.branchArtifactId
+          ),
+          branchCompatibilityResolver.resolve(
+            owned.organizationId,
+            randomUUID()
+          ),
+          branchCompatibilityResolver.resolve(
+            owned.organizationId,
+            ineligible.branchArtifactId
+          ),
+        ]);
+        expect(resolutions).toEqual([
+          unavailable,
+          unavailable,
+          unavailable,
+          unavailable,
+        ]);
+      });
     }, 25_000);
   }
 );
@@ -114,7 +115,7 @@ type SeededOrganization = {
 };
 
 async function seedOrganization(label: string): Promise<SeededOrganization> {
-  const organizationId = await createTestOrganization();
+  const organizationId = await committedOrganizations.create();
   const user = await createTestUser(organizationId);
   const projectId = await createTestProject(organizationId, user.id);
   const repositoryFullName = `iss-6400/${label}-${randomUUID().slice(0, 8)}`;

@@ -1,9 +1,3 @@
-/**
- * ISS-7096 M0 / ISS-7240: the stable environment-key derivation. These cases
- * moved here with `normalizeEnvironmentKey` itself when it was extracted out of
- * `compute-target-environment-store.ts` — the function is pure, so its coverage
- * no longer needs the libSQL fixture the store's own suite opens.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { normalizeEnvironmentKey } from "../src/shared/environment-key.js";

@@ -11,13 +11,6 @@ import type { RealtimeServer } from "../edge/socket-server";
 import { RealtimeHistogram } from "../telemetry/gauges";
 import { FanOutOutcome, recordSignalFanOut } from "../telemetry/spans";
 
-/**
- * PLN-2105 step 2. Validates the envelope only: the type against its grammar,
- * the data as opaque JSON, so a kind or signal type this service has never
- * seen is delivered unchanged. `ts` and `tp` never reach a client. Delivery
- * is `io.local`: every instance receives each notification itself, so
- * nothing is re-broadcast (PLN-2104 decision 3).
- */
 export function createSignalFanOut(
   io: RealtimeServer,
   now: () => number = Date.now
@@ -76,19 +69,4 @@ export function createSignalFanOut(
 
 export const SIGNAL_DROPPED_EVENT = "realtime.signal_dropped";
 
-/**
- * ISS-12703: the most delay samples one instance logs per minute from fan-outs
- * that reached no socket; the span still records every fan-out. A fan-out that
- * reached a socket always logs its sample and does not count: at most 68 a day
- * (`pup traces aggregate --query 'service:cl-realtime env:prod
- * resource_name:realtime.signal_fanout @realtime.outcome:delivered'` per UTC
- * day, 10-07 to 10-20T15:48Z). 37 is the busiest minute before the 10-17
- * surge: 74 lines across 2 tasks, each of which fans out every notification
- * (`pup logs aggregate --query 'service:cl-realtime env:prod
- * @metric:realtime_signal_emit_to_delivery_ms' --interval 1m`, 10-07T17:10Z to
- * 10-17T16:00Z, n=21,563 over 3,131 minutes). No minute the signal-delay
- * monitor ran on before the surge is capped, and none that had a sample loses
- * it. Per minute, not per 10-minute monitor window, so a capped burst's
- * samples spread across the window instead of bunching at its start.
- */
 export const SIGNAL_DELAY_SAMPLES_PER_MINUTE = 37;

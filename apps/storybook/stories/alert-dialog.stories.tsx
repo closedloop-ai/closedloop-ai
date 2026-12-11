@@ -11,10 +11,6 @@ import {
 } from "@repo/design-system/components/ui/alert-dialog";
 import type { Meta, StoryObj } from "@storybook/react";
 
-/**
- * A modal dialog that interrupts the user with important content and expects
- * a response.
- */
 const meta: Meta<typeof AlertDialog> = {
   title: "Primitives v1.0/Overlays/Alert Dialog",
   component: AlertDialog,
@@ -47,7 +43,4 @@ export default meta;
 
 type Story = StoryObj<typeof meta>;
 
-/**
- * The default form of the alert dialog.
- */
 export const Default: Story = {};

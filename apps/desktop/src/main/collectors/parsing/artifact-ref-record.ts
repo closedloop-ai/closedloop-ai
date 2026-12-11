@@ -1,10 +1,10 @@
+import { createHash } from "node:crypto";
 import type {
   ArtifactRefConfidence,
   ArtifactRefRelation,
   ArtifactRefTargetKind,
 } from "@repo/api/src/types/session-artifact-link";
 
-/** Canonical parser-side artifact-reference record shared by every ref pass. */
 export type ArtifactRefRecord = {
   targetKind: ArtifactRefTargetKind;
   targetIdentity: string;
@@ -20,23 +20,17 @@ export type ArtifactRefRecord = {
   prUrl?: string;
   branchName?: string;
   sha?: string;
-  /**
-   * ISS-8175: the base ref of a PR this session CREATED, as gh named it in its
-   * own create output. Only a create ORIGINATES one — a local clone has no way
-   * to learn a foreign PR's base — but it is stored on the PR's own artifact
-   * row, so a later session that merely references that same PR reads it back.
-   */
   baseRef?: string;
-  /** Commit subject parsed from the `[branch sha] subject` git output. */
   message?: string;
-  /** Transcript event time of the commit, never the scan time. */
   committedAt?: string;
-  /** Transport-only target that must not create generic Session relationships. */
   monitoredActivityOnly?: true;
   slug?: string;
+  /** ISS-14805: the Storybook story id of a `storybook_story` ref. */
+  storyId?: string;
+  /** ISS-14805: the Storybook build base a `storybook_story` ref names. */
+  deploymentUrl?: string;
 };
 
-/** Return the stable natural key used by ref dedupe and SQLite identity. */
 export function canonicalKeyForRef(ref: ArtifactRefRecord): string {
   switch (ref.targetKind) {
     case "pull_request":
@@ -45,7 +39,22 @@ export function canonicalKeyForRef(ref: ArtifactRefRecord): string {
       return `${ref.repoFullName ?? ""}:${ref.branchName}`;
     case "commit":
       return ref.sha ?? ref.targetIdentity;
+    case "storybook_story":
+      return ref.targetIdentity;
     default:
       return ref.slug ?? ref.targetIdentity;
   }
+}
+
+/** The deterministic id of a `session_artifact_links` row. */
+export function artifactLinkId(
+  sessionId: string,
+  targetKind: string,
+  canonicalNaturalKey: string,
+  relation: string
+): string {
+  return createHash("sha256")
+    .update(`${sessionId}|${targetKind}|${canonicalNaturalKey}|${relation}`)
+    .digest("hex")
+    .slice(0, 16);
 }

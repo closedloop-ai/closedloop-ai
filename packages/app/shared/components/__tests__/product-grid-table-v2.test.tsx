@@ -4,12 +4,15 @@ import {
 } from "@repo/app/shared/components/product-grid-table-v2";
 import { FeatureFlagAdapterProvider } from "@repo/app/shared/feature-flags/provider";
 import { createStaticFeatureFlagAdapter } from "@repo/app/shared/feature-flags/static-feature-flag-adapter";
-import { GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
+import type { PagedListSource } from "@repo/app/shared/lib/paged-list-source";
 import {
   GridContextualAction,
   GridInteractionContract,
 } from "@repo/design-system/components/ui/grid-interaction-contract";
-import { GridTableListSurface } from "@repo/design-system/components/ui/grid-table-list-surface";
+import {
+  GRID_TABLE_SCROLL_BAND_TEST_ID,
+  GridTableListSurface,
+} from "@repo/design-system/components/ui/grid-table-list-surface";
 import { GRID_TABLE_V2_NARROW_LEADING_LABEL } from "@repo/design-system/components/ui/grid-table-v2";
 import { GridInteractionState } from "@repo/design-system/lib/grid-interaction-contract";
 import { act, fireEvent, render, screen } from "@testing-library/react";
@@ -38,24 +41,15 @@ afterEach(() => {
 });
 
 describe("PRD-727 rollout boundary", () => {
-  it("keeps captured-main cards when the shared web/Desktop flag is off", () => {
-    renderGrid([], true, "compact");
-
-    expect(screen.queryByRole("grid")).toBeNull();
-    expect(screen.getByTestId("compatibility-card")).toHaveTextContent(
-      "Alpha:Status"
-    );
-  });
-
   it("keeps the flag-on grid when card compatibility does not opt in", () => {
-    renderGrid([GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY], true, "compact");
+    renderGrid([], true, "compact");
 
     expect(screen.getByRole("grid")).toBeVisible();
     expect(screen.queryByTestId("compatibility-card")).toBeNull();
   });
 
   it("renders opt-in compatibility cards in compact mode with the flag on", () => {
-    renderGrid([GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY], true, "compact", true);
+    renderGrid([], true, "compact", true);
 
     expect(screen.queryByRole("grid")).toBeNull();
     expect(screen.getByTestId("compatibility-card")).toHaveTextContent(
@@ -64,7 +58,7 @@ describe("PRD-727 rollout boundary", () => {
   });
 
   it("renders the grid in expanded mode even when cards opt in", () => {
-    renderGrid([GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY], true, "expanded", true);
+    renderGrid([], true, "expanded", true);
 
     expect(screen.getByRole("grid")).toBeVisible();
     expect(screen.queryByTestId("compatibility-card")).toBeNull();
@@ -106,11 +100,25 @@ describe("PRD-727 rollout boundary", () => {
     expect(screen.getByText(inactiveRow.name)).toBeVisible();
   });
 
-  it("switches the flag-on production grid when browser zoom narrows the visual viewport", () => {
+  it("switches a Name-only flag-on production grid when browser zoom narrows the visual viewport", () => {
     const viewport = installVisualViewport(1280);
-    renderGrid([GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY]);
+    renderWithFlags(
+      <ProductGridTableV2<Row>
+        columns={NAME_ONLY_COLUMNS}
+        getRowId={(row) => row.id}
+        gridTemplateColumns={NAME_ONLY_TEMPLATE}
+        items={[ROW]}
+        leadingLabel="Artifact"
+        mode="auto"
+        renderCell={(_columnId, row) => row.status}
+        renderLead={(row) => row.name}
+      />,
+      []
+    );
 
-    expect(screen.getAllByRole("columnheader")).toHaveLength(2);
+    expect(
+      screen.getByRole("columnheader", { name: "Artifact" })
+    ).toBeVisible();
     act(() => {
       viewport.width = 640;
       viewport.dispatchEvent(new Event("resize"));
@@ -124,13 +132,27 @@ describe("PRD-727 rollout boundary", () => {
     ).toBeVisible();
   });
 
+  it("ISS-14200 keeps a selected column reachable when browser zoom narrows the visual viewport", () => {
+    const viewport = installVisualViewport(1280);
+    renderGrid([]);
+
+    expect(screen.getAllByRole("columnheader")).toHaveLength(2);
+    act(() => {
+      viewport.width = 640;
+      viewport.dispatchEvent(new Event("resize"));
+    });
+
+    expect(screen.getAllByRole("columnheader")).toHaveLength(2);
+    expect(screen.getByRole("columnheader", { name: "Status" })).toBeVisible();
+  });
+
   it("preserves an in-progress row editor and focus across both auto-width transitions", () => {
     const viewport = installVisualViewport(1280);
     renderWithFlags(
       <ProductGridTableV2<Row>
-        columns={[{ id: "status", label: "Status" }]}
+        columns={NAME_ONLY_COLUMNS}
         getRowId={(row) => row.id}
-        gridTemplateColumns="minmax(12rem, 1fr) 8rem"
+        gridTemplateColumns={NAME_ONLY_TEMPLATE}
         items={[ROW]}
         leadingLabel="Artifact"
         mode="auto"
@@ -139,7 +161,7 @@ describe("PRD-727 rollout boundary", () => {
           <input aria-label="Rename" defaultValue={row.name} />
         )}
       />,
-      [GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY]
+      []
     );
     const editor = screen.getByRole<HTMLInputElement>("textbox", {
       name: "Rename",
@@ -154,7 +176,11 @@ describe("PRD-727 rollout boundary", () => {
     expect(screen.getByRole("textbox", { name: "Rename" })).toBe(editor);
     expect(editor).toHaveValue("Unsubmitted draft");
     expect(document.activeElement).toBe(editor);
-    expect(screen.getAllByRole("columnheader")).toHaveLength(1);
+    expect(
+      screen.getByRole("columnheader", {
+        name: GRID_TABLE_V2_NARROW_LEADING_LABEL,
+      })
+    ).toBeVisible();
 
     act(() => {
       viewport.width = 1280;
@@ -163,16 +189,18 @@ describe("PRD-727 rollout boundary", () => {
     expect(screen.getByRole("textbox", { name: "Rename" })).toBe(editor);
     expect(editor).toHaveValue("Unsubmitted draft");
     expect(document.activeElement).toBe(editor);
-    expect(screen.getAllByRole("columnheader")).toHaveLength(2);
+    expect(
+      screen.getByRole("columnheader", { name: "Artifact" })
+    ).toBeVisible();
   });
 
   it("keeps the row editor mounted when the narrow lead gains its utility and selection siblings", () => {
     const viewport = installVisualViewport(1280);
     renderWithFlags(
       <ProductGridTableV2<Row>
-        columns={[{ id: "status", label: "Status" }]}
+        columns={NAME_ONLY_COLUMNS}
         getRowId={(row) => row.id}
-        gridTemplateColumns="minmax(12rem, 1fr) 8rem"
+        gridTemplateColumns={NAME_ONLY_TEMPLATE}
         isRowSelected={() => false}
         items={[ROW]}
         leadingLabel="Artifact"
@@ -184,7 +212,7 @@ describe("PRD-727 rollout boundary", () => {
         )}
         renderLeadingUtility={() => <span>utility</span>}
       />,
-      [GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY]
+      []
     );
     const editor = screen.getByRole<HTMLInputElement>("textbox", {
       name: "Rename",
@@ -213,7 +241,7 @@ describe("PRD-727 rollout boundary", () => {
 
   it("keeps the flag-on grid wide when the effective viewport remains wide", () => {
     installVisualViewport(1280);
-    renderGrid([GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY]);
+    renderGrid([]);
 
     expect(screen.getAllByRole("columnheader")).toHaveLength(2);
     expect(screen.getByRole("columnheader", { name: "Status" })).toBeVisible();
@@ -241,24 +269,16 @@ describe("PRD-727 rollout boundary", () => {
     expect(onSelectAll).toHaveBeenCalledOnce();
     flagOff.unmount();
 
-    renderWithFlags(table, [GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY]);
+    renderWithFlags(table, []);
     expect(screen.getByRole("checkbox", { name: "Select all" })).toBeVisible();
   });
 
   it("preserves an explicit expanded mode at a narrow viewport", () => {
     installVisualViewport(390);
-    renderGrid([GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY], false, "expanded");
+    renderGrid([], false, "expanded");
 
     expect(screen.getAllByRole("columnheader")).toHaveLength(2);
     expect(screen.getByRole("columnheader", { name: "Status" })).toBeVisible();
-  });
-
-  it("keeps captured-main cards for an unrelated flag at narrow width", () => {
-    installVisualViewport(640);
-    renderGrid(["responsive-narrow-grid-view"], true, "compact");
-
-    expect(screen.queryByRole("grid")).toBeNull();
-    expect(screen.getByTestId("compatibility-card")).toBeVisible();
   });
 
   it("keeps the composed surface in its captured-main compact mode while the flag is off", () => {
@@ -294,6 +314,58 @@ describe("PRD-727 rollout boundary", () => {
     );
     expect(adapted.container.innerHTML).toBe(directMarkup);
   });
+
+  it("AC-4: loads at the shared scroller's near end and keeps rows during append", () => {
+    const loadMore = vi.fn();
+    const source: PagedListSource<Row> = {
+      queryIdentity: ["org-1", "issues"],
+      restoreKey: null,
+      loadingLabel: "Loading issues…",
+      rows: [ROW],
+      total: 2,
+      hasData: true,
+      hasMore: true,
+      loadedVersion: 1,
+      isLoading: false,
+      isFetching: true,
+      isFetchingNextPage: true,
+      isError: false,
+      loadMore,
+      refetch: vi.fn(),
+      batchColumns: [],
+    };
+    const surface = (pagedSource: PagedListSource<Row>) => (
+      <ProductGridTableListSurface
+        pagedSource={pagedSource}
+        table={<span>Alpha</span>}
+        toolbar={<span>Toolbar</span>}
+      />
+    );
+    const { rerender } = renderWithFlags(surface(source), []);
+    const scroller = screen.getByTestId(GRID_TABLE_SCROLL_BAND_TEST_ID);
+    Object.defineProperties(scroller, {
+      clientHeight: { configurable: true, value: 200 },
+      scrollHeight: { configurable: true, value: 800 },
+    });
+    expect(scroller).toContainElement(screen.getByText("Alpha"));
+    expect(scroller).toContainElement(screen.getByText("Loading issues…"));
+    scroller.scrollTop = 300;
+    fireEvent.scroll(scroller);
+    expect(loadMore).not.toHaveBeenCalled();
+    scroller.scrollTop = 100;
+    rerender(
+      <FeatureFlagAdapterProvider
+        adapter={createStaticFeatureFlagAdapter({ enabledFlags: [] })}
+      >
+        {surface({ ...source, isFetching: false, isFetchingNextPage: false })}
+      </FeatureFlagAdapterProvider>
+    );
+    fireEvent.scroll(scroller);
+    expect(loadMore).not.toHaveBeenCalled();
+    scroller.scrollTop = 300;
+    fireEvent.scroll(scroller);
+    expect(loadMore).toHaveBeenCalledOnce();
+  });
 });
 
 describe("ProductGridTableV2 interaction contract", () => {
@@ -310,7 +382,7 @@ describe("ProductGridTableV2 interaction contract", () => {
           renderLead={(row) => row.name}
         />
       </GridInteractionContract>,
-      [GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY]
+      []
     );
 
     expect(
@@ -339,7 +411,7 @@ describe("ProductGridTableV2 interaction contract", () => {
           renderLead={(row) => row.name}
         />
       </GridInteractionContract>,
-      [GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY]
+      []
     );
 
     expect(
@@ -352,10 +424,8 @@ describe("ProductGridTableV2 interaction contract", () => {
     expect(published?.querySelector('[role="grid"]')).not.toBeNull();
   });
 
-  it("applies the mastered contract for the exact adoption key", () => {
-    const { container } = renderInteractionGrid([
-      GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY,
-    ]);
+  it("applies the mastered contract", () => {
+    const { container } = renderInteractionGrid([]);
     expect(
       container.querySelector(
         '[data-grid-interaction-contract="pointer-hover"]'
@@ -363,58 +433,15 @@ describe("ProductGridTableV2 interaction contract", () => {
     ).not.toBeNull();
   });
 
-  it("activates the contract when missing adoption resolves enabled", () => {
-    const missing = renderInteractionGrid([]);
-    expect(
-      missing.container.querySelector("[data-grid-interaction-contract]")
-    ).toBeNull();
-    missing.rerender(
-      interactionGridWithFlags([GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY])
-    );
-    expect(missing.container.querySelector('[role="grid"]')).not.toBeNull();
-    expect(
-      missing.container.querySelector("[data-grid-interaction-contract]")
-    ).toHaveAttribute("data-grid-interaction-contract", "pointer-hover");
-  });
-
-  it("suppresses legacy contextual opacity only inside the enabled contract", () => {
-    const enabled = renderInteractionGrid(
-      [GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY],
-      undefined,
-      true
-    );
-    const disabled = renderInteractionGrid([], undefined, true);
+  it("suppresses legacy contextual opacity inside the contract", () => {
+    const enabled = renderInteractionGrid([], undefined, true);
     expect(
       enabled.container.querySelector("[data-grid-contextual-action]")
     ).not.toHaveClass("opacity-0");
-    expect(
-      disabled.container.querySelector("[data-grid-contextual-action]")
-    ).toHaveClass("opacity-0");
-  });
-
-  it("keeps the contract marker off for the wrong adoption key", () => {
-    const wrong = renderInteractionGrid(
-      ["gridview-adoption-typo"],
-      GridInteractionState.Error
-    );
-    expect(wrong.container.firstElementChild).toHaveAttribute("role", "grid");
-    expect(
-      wrong.container.querySelector("[data-grid-interaction-contract]")
-    ).toBeNull();
-    expect(wrong.container.firstElementChild).not.toHaveAttribute(
-      "data-interaction-state"
-    );
-    expect(wrong.container.firstElementChild).not.toHaveAttribute(
-      "aria-invalid"
-    );
-    expect(wrong.container.firstElementChild).not.toHaveAttribute("aria-busy");
   });
 
   it("publishes a supplied domain-free state only on the mastered path", () => {
-    const loading = renderInteractionGrid(
-      [GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY],
-      GridInteractionState.Loading
-    );
+    const loading = renderInteractionGrid([], GridInteractionState.Loading);
     const wrapper = loading.container.firstElementChild;
     expect(wrapper).toHaveAttribute(
       "data-interaction-state",
@@ -422,9 +449,7 @@ describe("ProductGridTableV2 interaction contract", () => {
     );
     expect(wrapper).toHaveAttribute("aria-busy", "true");
     expect(wrapper).not.toHaveAttribute("aria-invalid");
-    loading.rerender(
-      interactionGridWithFlags([GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY])
-    );
+    loading.rerender(interactionGridWithFlags([]));
     expect(loading.container.firstElementChild).toBe(wrapper);
     expect(wrapper).not.toHaveAttribute("data-interaction-state");
     expect(wrapper).not.toHaveAttribute("aria-busy");
@@ -477,7 +502,8 @@ function renderGrid(
   enabledFlags: string[],
   withCompatibility = false,
   mode: "auto" | "compact" | "expanded" = "auto",
-  alwaysActive = false
+  alwaysActive = false,
+  trailingWidthContext = false
 ) {
   return renderWithFlags(
     <ProductGridTableV2<Row>
@@ -501,6 +527,7 @@ function renderGrid(
       mode={mode}
       renderCell={(_columnId, row) => row.status}
       renderLead={(row) => row.name}
+      trailingWidthContext={trailingWidthContext}
     />,
     enabledFlags
   );
@@ -524,3 +551,6 @@ function renderWithFlags(node: ReactNode, enabledFlags: string[]) {
     </FeatureFlagAdapterProvider>
   );
 }
+
+const NAME_ONLY_COLUMNS: never[] = [];
+const NAME_ONLY_TEMPLATE = "minmax(12rem, 1fr)";

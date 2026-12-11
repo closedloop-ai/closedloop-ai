@@ -8,16 +8,8 @@ import { githubPullRequestReconcilerService } from "./service";
 
 const LOG_PREFIX = "[reconcile-pull-requests]";
 
-// A fan-out sweep of up to RECONCILE_REPO_BATCH repos; give it room inside
-// Vercel's bounded runtime (matches the other reconcile crons).
 export const maxDuration = 300;
 
-/**
- * PLN-1535 M2: GET /cron/reconcile-pull-requests — the server-side PR-projection
- * reconciler. Cron-triggered (see apps/api/vercel.json); one bounded batch per
- * tick, credential drawn per repo from the tiered sync-read pool. Idempotent and
- * durable: each repo's failure is a persisted state transition, not a 500.
- */
 export const GET = async (request: Request): Promise<Response> => {
   const denied = validateCronSecret(request, LOG_PREFIX);
   if (denied) {

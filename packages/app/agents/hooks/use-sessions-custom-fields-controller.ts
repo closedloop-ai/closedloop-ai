@@ -11,11 +11,6 @@ import {
 import { useMemo } from "react";
 import { agentSessionKeys } from "./agent-session-keys";
 
-/**
- * The Sessions list's custom-field controller: the shared
- * `useEntityListCustomFieldsController` (ISS-12663) for Session artifacts,
- * adapted to the row-shaped contract the Sessions surface reads.
- */
 export function useSessionsCustomFieldsController(
   items: readonly AgentSessionListItem[],
   options?: { enabled?: boolean }
@@ -56,16 +51,11 @@ export function useSessionsCustomFieldsController(
   }, [controller]);
 }
 
-/** Both Sessions list read shapes a value write changes. */
 const SESSIONS_CUSTOM_FIELD_INVALIDATION_KEYS = [
   agentSessionKeys.lists(),
   agentSessionKeys.pageDataRoot(),
 ];
 
-/**
- * Carries `customFields` only when the row has it, so the shared controller can
- * still tell an omitted projection from an empty one.
- */
 function toEntityListCustomFieldsItem(
   item: AgentSessionListItem
 ): EntityListCustomFieldsItem {

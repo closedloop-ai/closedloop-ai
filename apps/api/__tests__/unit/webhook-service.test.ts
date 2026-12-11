@@ -1,9 +1,3 @@
-/**
- * Unit tests for webhook service functions.
- *
- * Tests the following functions:
- * - validateRequest: validates webhook request by parsing body and headers
- */
 import {
   afterEach,
   beforeEach,
@@ -18,7 +12,6 @@ vi.mock("next/headers", () => ({
   headers: vi.fn(),
 }));
 
-// Import after mocking
 import { headers } from "next/headers";
 import { validateRequest } from "@/app/webhooks/github/webhook-service";
 
@@ -150,11 +143,6 @@ describe("validateRequest", () => {
   });
 });
 
-/**
- * Narrow `validateRequest` to its accepted arm. The over-cap arm carries no
- * body/headers, so a regression that starts refusing these fixtures fails here
- * instead of silently type-erroring at every assertion.
- */
 function expectAccepted(result: Awaited<ReturnType<typeof validateRequest>>) {
   if (result.oversized !== null) {
     throw new Error("expected validateRequest to accept the request body");

@@ -6,8 +6,8 @@ import {
 import { REQUIRED_PULL_REQUEST_COMMENT_LANES } from "@/app/comments/service/github/github-comment-acquisition-proof";
 
 /**
- * The single definition of "PR-comment proof incomplete" for one Branch, shared
- * by the Branches-list SQL and the JS reader so list, detail and batch agree.
+ * The single definition of "PR-comment proof incomplete" for one Branch, read by
+ * {@link readPullRequestCommentProof} so detail and batch agree.
  *
  * True when the Branch has an associated pull request whose `COMPLETE` rows over
  * the required lanes number fewer than the required lanes. A lane never fetched
@@ -16,10 +16,9 @@ import { REQUIRED_PULL_REQUEST_COMMENT_LANES } from "@/app/comments/service/gith
  * expiry). A Branch with no pull requests is complete. Both the pull request and
  * every proof row are scoped to `organizationId`.
  *
- * `organizationId` and `branchId` are SQL operands supplied by the host: column
- * references in the list LATERAL, bound parameters in the JS reader.
+ * `organizationId` and `branchId` are SQL operands supplied by the reader.
  */
-export function pullRequestCommentProofIncompleteSql(input: {
+function pullRequestCommentProofIncompleteSql(input: {
   organizationId: Prisma.Sql;
   branchId: Prisma.Sql;
 }): Prisma.Sql {
@@ -42,11 +41,6 @@ export function pullRequestCommentProofIncompleteSql(input: {
   )`;
 }
 
-/**
- * The Branch IDs, of those given, whose PR-comment proof is incomplete, in one
- * statement over the shared predicate. Runs on the caller's client, so it reads
- * inside the caller's transaction or snapshot.
- */
 export async function readPullRequestCommentProof(
   db: Pick<PrismaClient, "$queryRaw">,
   organizationId: string,

@@ -12,8 +12,6 @@ import { insertSqliteSession } from "./sqlite-session-fixtures.js";
 const LOGIN = "dreyes";
 const OWN_CWD = "/Users/dreyes/acme-web";
 const OTHER_CWD = "/work/elsewhere";
-// The store open applies the 90-day retention sweep against the real clock,
-// so fixture sessions start now to survive it.
 const AT = new Date().toISOString();
 const dirs: string[] = [];
 

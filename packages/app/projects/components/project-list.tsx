@@ -1,37 +1,46 @@
 "use client";
 
-import { ActiveFiltersBar } from "@repo/design-system/components/ui/active-filters-bar";
-import { FilterPopover } from "@repo/design-system/components/ui/filter-popover";
-import type { SortDirection } from "@repo/design-system/components/ui/sortable-column-header";
+import type { ProjectStatus } from "@repo/api/src/types/project";
+import { BULK_STATUS_ACTION_LABEL } from "@repo/app/shared/bulk-actions/bulk-selection-copy";
+import {
+  mixedBulkActionCopy,
+  useMixedBulkActionConfirmation,
+} from "@repo/app/shared/bulk-actions/mixed-action-confirmation";
+import {
+  confirmMixedRowDrop,
+  type MixedDropConfirm,
+} from "@repo/app/shared/bulk-actions/mixed-drop";
+import { ListSurface } from "@repo/app/shared/components/list-surface/list-surface";
+import { selectionRowContextMenu } from "@repo/app/shared/components/selection-row-context-menu";
+import { rowsMovedByDrag } from "@repo/app/shared/lib/priority-group-drop";
+import { tableGroupCollapsePort } from "@repo/app/shared/lib/table-collapsed-groups";
+import {
+  GridTableListSurfaceBandChrome,
+  GridTableListSurfaceBulkFlow,
+  GridTableListSurfaceBulkPlacement,
+  GridTableListSurfaceRootChrome,
+  GridTableListSurfaceScrollChrome,
+} from "@repo/design-system/components/ui/grid-table-list-surface";
+import type { RowContextMenuRenderer } from "@repo/design-system/components/ui/row-context-menu";
 import {
   ColumnMoveDirection,
   mergeColumnOrder,
   moveColumnByDirection,
 } from "@repo/design-system/lib/column-order";
+import { type ComponentProps, type ReactNode, useMemo, useState } from "react";
 import {
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-} from "react";
-import { useListBulkSelection } from "../../shared/components/generic-artifact-surface/use-list-bulk-selection";
-import { ListLayoutToggle } from "../../shared/components/list-layout-toggle";
-import {
-  TableToolbarGroupMenu,
-  TableToolbarOptionsMenu,
-  TableToolbarSavedViewsMenu,
-  TableToolbarSortMenu,
-  TableToolbarViewMenu,
-} from "../../shared/components/table-toolbar-controls";
-import { useFeatureFlagEnabledOptional } from "../../shared/feature-flags/use-feature-flag-enabled";
-import { PROJECTS_PORTABLE_SURFACE_FEATURE_FLAG_KEY } from "../../shared/lib/feature-flags";
-import {
-  useProjectColumnPreferences,
-  useProjectSavedViews,
-} from "../hooks/use-project-view-state";
-import type { ProjectViewState } from "../lib/project-saved-views";
-import { PROJECT_SUMMARY_COLUMNS } from "../lib/project-summary-columns";
+  type ListBulkContextSelection,
+  useListBulkSelection,
+} from "../../shared/components/generic-artifact-surface/use-list-bulk-selection";
+import type { ListToolbarSearchControl } from "../../shared/components/list-toolbar-search";
+import { PagedListLoading } from "../../shared/components/paged-list-loading";
+import { DateRange, DEFAULT_DATE_RANGE } from "../../shared/lib/format-utils";
+import { useProjectArrangement } from "../hooks/use-project-arrangement";
+import type { ProjectsDateRange } from "../hooks/use-projects-date-range";
+import { PROJECT_LOADING_LABEL } from "../lib/project-artifact-list-copy";
+import { projectBulkRow } from "../lib/project-bulk-row";
+import type { ProjectGroupChange } from "../lib/project-group-change";
+import { PROJECT_NOUN } from "../lib/project-noun";
 import {
   buildProjectColumnFilterGroups,
   buildProjectFilterController,
@@ -41,21 +50,22 @@ import type { ProjectSummaryRow } from "../lib/project-summary-row";
 import {
   applyProjectGroupValue,
   buildProjectGroups,
+  canDropProjectIntoGroup,
+  canMoveProjectBetweenGroups,
   INITIAL_PROJECT_FILTERS,
   matchesProjectFilters,
   matchesProjectSearch,
-  type ProjectGroupOrder,
-  type ProjectLayout,
-  type ProjectSummaryFilters,
   type ProjectSummaryGroup,
+  projectGroupValue,
   sortProjects,
 } from "../lib/project-summary-view";
+import {
+  type ProjectsRememberedViewHost,
+  projectFilterUniverses,
+} from "../lib/projects-remembered-view";
 import { ProjectBoard } from "./project-board";
 import type { ProjectIndexBulkSelection } from "./project-index-bulk-actions";
-import {
-  PROJECT_LAYOUT_LABEL,
-  ProjectListSharedToolbar,
-} from "./project-list-shared-toolbar";
+import { ProjectListSharedToolbar } from "./project-list-shared-toolbar";
 import {
   type ProjectCellEditors,
   ProjectsEmptyState,
@@ -63,115 +73,107 @@ import {
   ProjectsTable,
 } from "./projects-table";
 
-const EMPTY_METRICS: [] = [];
-
 export type ProjectListProps = {
   readonly bulkSelection?: ProjectIndexBulkSelection;
-  /** Every project this surface may show. Filtering and grouping happen here. */
+
+  readonly dateRange?: ProjectsDateRange;
+
   readonly rows: readonly ProjectSummaryRow[];
-  /**
-   * The host's own "no projects yet, make one" control, forwarded to the empty
-   * state. A read-only host has no mutation to offer and passes nothing; a host
-   * that does must, or a team's first view of Projects is passive copy where the
-   * surface it replaces offered Create.
-   */
+
+  readonly isLoading?: boolean;
+
+  readonly ownerRosterRows?: readonly ProjectSummaryRow[] | null;
+
   readonly emptyStateAction?: ReactNode;
   readonly emptyStateCopy?: ProjectsEmptyStateCopy;
+
+  readonly rememberedView?: ProjectsRememberedViewHost;
   readonly getRowHref?: (row: ProjectSummaryRow) => string;
-  /**
-   * Clock the "Updated" date-window filter measures against. A host with a
-   * frozen fixture date passes that date; production passes the wall clock.
-   */
+
   readonly nowMs?: number;
-  /**
-   * Persist a board drop. ABSENT DISABLES DRAG — a card that animates into a
-   * lane the host will not record is a control that reports a state it cannot
-   * reach.
-   */
+
   readonly onProjectGroupChange?: (
     nextRow: ProjectSummaryRow,
     previousRow: ProjectSummaryRow
   ) => void;
+
+  readonly onProjectGroupChanges?: (
+    changes: readonly ProjectGroupChange[]
+  ) => void;
   /**
-   * The host's own per-row project-management menu, shared by list and board.
-   * Absent disables the column: a read-only host has no mutation to offer.
+   * The host's own per-row project-management menu on the board's cards.
+   * Absent disables it: a read-only host has no mutation to offer.
    */
   readonly rowActions?: (row: ProjectSummaryRow) => ReactNode;
-  /**
-   * The host's own inline editors for the value columns, forwarded to the
-   * list. Absent leaves each column read-only, which is a read-only host's
-   * whole contract — but a host that owns the mutations must pass them, or its
-   * rows lose the cell edits the surface they replace offers.
-   */
+  /** The same menu on the list's rows, opened by a right-click (ISS-14491). */
+  readonly renderRowContextMenu?: RowContextMenuRenderer<ProjectSummaryRow>;
+  /** Selection commands provided by the host that owns the Project mutations. */
+  readonly renderSelectionRowMenu?: (
+    context: ListBulkContextSelection<ProjectSummaryRow>
+  ) => ReactNode;
+
   readonly cellEditors?: ProjectCellEditors;
-  /**
-   * The already-namespaced `localStorage` key this surface persists the
-   * reader's columns and named views under. `null` or absent holds both in
-   * memory and writes nothing — the prototype host has no identity to key a
-   * store on, and on the product route `null` is ISS-9726's unresolved
-   * organization, where there is no key the preference can honestly be
-   * written under.
-   */
-  readonly viewStateKey?: string | null;
+
+  readonly statusGroups?: readonly ProjectStatus[];
 };
 
 export function ProjectList({
   bulkSelection,
   cellEditors,
+  dateRange,
   emptyStateAction,
   emptyStateCopy,
   getRowHref,
+  isLoading = false,
   nowMs,
   onProjectGroupChange,
+  ownerRosterRows,
+  onProjectGroupChanges,
+  rememberedView,
+  renderRowContextMenu,
+  renderSelectionRowMenu,
   rowActions,
   rows,
-  viewStateKey,
+  statusGroups,
 }: ProjectListProps) {
-  const [filters, setFilters] = useState<ProjectSummaryFilters>(
-    INITIAL_PROJECT_FILTERS
-  );
-  const [searchText, setSearchText] = useState("");
-  const searchEnabled = useFeatureFlagEnabledOptional(
-    PROJECTS_PORTABLE_SURFACE_FEATURE_FLAG_KEY
-  );
-  const [layout, setLayout] = useState<ProjectLayout>("list");
-  const [sortActive, setSortActive] = useState(false);
-  const [sortBy, setSortBy] = useState("name");
-  const [sortDir, setSortDir] = useState<SortDirection>("asc");
-  const [groupBy, setGroupBy] = useState("none");
-  const [groupOrder, setGroupOrder] = useState<ProjectGroupOrder>("custom");
-  const [secondaryGroupBy, setSecondaryGroupBy] = useState("none");
-  const [secondaryGroupOrder, setSecondaryGroupOrder] =
-    useState<ProjectGroupOrder>("asc");
-  const [showEmptyGroups, setShowEmptyGroups] = useState(true);
-  const [showEmptySubgroups, setShowEmptySubgroups] = useState(true);
-  // Columns, their order and their widths are a DURABLE preference persisted
-  // under the host's identity-namespaced key (ISS-9726), not per-mount state:
-  // the surface this one replaces already kept them across visits, and losing
-  // them here would be a capability the flag takes away.
+  const { activeSearch, searchControl } = useProjectListSearch(dateRange);
+  const { roster, universes } = useOwnerRoster(rows, ownerRosterRows);
+  const arrangement = useProjectArrangement({
+    dateRange,
+    ownerRoster: roster,
+    rememberedView,
+    universes,
+  });
   const {
     columnOrder,
     columnWidths,
     leadingColumnWidth,
     setColumnOrder,
     setColumnWidth,
-    setLeadingColumnWidth,
     setVisibleColumnIds,
     visibleColumnIds,
-  } = useProjectColumnPreferences(viewStateKey);
-  const [visibleMetricKeys, setVisibleMetricKeys] = useState<Set<string>>(
-    () => new Set()
-  );
+  } = arrangement.columns;
+  const {
+    filters,
+    groupBy,
+    groupOrder,
+    layout,
+    secondaryGroupBy,
+    secondaryGroupOrder,
+    setFilters,
+    showEmptyGroups,
+    showEmptySubgroups,
+    sortActive,
+    sortBy,
+    sortDir,
+  } = arrangement;
   const [filterPopoverOpen, setFilterPopoverOpen] = useState(false);
-  // A bare `Date.now()` is a fresh value on EVERY render, so `filteredRows`,
-  // `sortedRows` and `groups` all rebuild and their dependency arrays mean
-  // nothing. A host with a fixture date passes `nowMs`; production gets one
-  // clock per mount, which is what the coarse "Updated" windows measure against.
+
   const [mountedNowMs] = useState(() => Date.now());
 
   const filterController = useMemo(
     () => buildProjectFilterController(filters, setFilters, rows),
-    [filters, rows]
+    [filters, rows, setFilters]
   );
   const filterViewModel = useMemo(
     () => buildProjectFilterViewModel(rows),
@@ -183,13 +185,11 @@ export function ProjectList({
       rows.filter(
         (row) =>
           matchesProjectFilters(row, filters, resolvedNowMs) &&
-          (!searchEnabled || matchesProjectSearch(row, searchText))
+          matchesProjectSearch(row, activeSearch)
       ),
-    [filters, resolvedNowMs, rows, searchEnabled, searchText]
+    [activeSearch, filters, resolvedNowMs, rows]
   );
-  // Clearing sort has to restore the saved order, not silently re-sort by the
-  // default column: `sortBy` keeps its last value so the header can restore it,
-  // and `sortActive` is the only thing that says whether it applies.
+
   const sortedRows = useMemo(
     () =>
       sortActive ? sortProjects(filteredRows, sortBy, sortDir) : filteredRows,
@@ -205,6 +205,7 @@ export function ProjectList({
         secondaryGroupOrder,
         showEmptyGroups,
         showEmptySubgroups,
+        statusGroups,
       }),
     [
       groupBy,
@@ -214,10 +215,13 @@ export function ProjectList({
       showEmptyGroups,
       showEmptySubgroups,
       sortedRows,
+      statusGroups,
     ]
   );
-  const searchActive = searchEnabled && searchText.trim() !== "";
-  const filtersActive = filterController.activeChips.length > 0 || searchActive;
+  const filtersActive =
+    filterController.activeChips.length > 0 || activeSearch.trim() !== "";
+  const narrowed = isNarrowedList(filtersActive, dateRange);
+  const wholePopulation = isWholePopulation(filtersActive, dateRange);
   const selectionController = useMemo(
     () =>
       bulkSelection
@@ -232,37 +236,19 @@ export function ProjectList({
     actions: bulkSelection?.actions ?? [],
     controller: selectionController,
     enabled: bulkSelection?.enabled ?? false,
-    getRowLabel: (row: ProjectSummaryRow) => row.name,
     noun: PROJECT_NOUN,
     rows: sortedRows,
   });
+  const rowMenu = projectListRowMenu(
+    renderRowContextMenu,
+    renderSelectionRowMenu,
+    listBulkSelection.contextSelection
+  );
   const columnFilterGroups = useMemo(
     () => buildProjectColumnFilterGroups(filterController, filterViewModel),
     [filterController, filterViewModel]
   );
 
-  useEffect(() => {
-    if (groupBy === secondaryGroupBy && groupBy !== "none") {
-      setSecondaryGroupBy("none");
-    }
-  }, [groupBy, secondaryGroupBy]);
-
-  const clearSort = () => {
-    setSortActive(false);
-    setSortBy("name");
-    setSortDir("asc");
-  };
-  const applySort = (column: string, direction: SortDirection = "asc") => {
-    setSortActive(true);
-    setSortBy(column);
-    setSortDir(direction);
-  };
-  const applyLayout = (nextLayout: ProjectLayout) => {
-    setLayout(nextLayout);
-    if (nextLayout === "board" && groupBy === "none") {
-      setGroupBy("owner");
-    }
-  };
   const moveVisibleColumn = (
     columnId: string,
     direction: "start" | "left" | "right" | "end"
@@ -282,119 +268,89 @@ export function ProjectList({
         ? [columnId, ...withoutColumn]
         : [...withoutColumn, columnId];
     });
-  // `setLeadingColumnWidth` is part of the persisted arrangement a saved view
-  // restores; the grid has no resize handle on the leading column today, so
-  // `restoreViewState` below is its only caller.
+
+  const mixedDrop = useMixedBulkActionConfirmation(PROJECT_MIXED_DROP_COPY);
+  const rowsMovedBy = (row: ProjectSummaryRow) =>
+    rowsMovedByDrag(
+      row,
+      listBulkSelection.gridSelection?.isRowSelected,
+      groups,
+      sortedRows
+    );
   const applyGroupDrop = (
     row: ProjectSummaryRow,
     group: ProjectSummaryGroup,
     subgroup?: ProjectSummaryGroup
   ) => {
-    const next = applyProjectGroupValue(
-      applyProjectGroupValue(row, groupBy, group.key, rows),
-      secondaryGroupBy,
-      subgroup?.key,
-      rows
-    );
-    onProjectGroupChange?.(next, row);
-  };
-  const restoreViewState = useCallback(
-    (state: ProjectViewState) => {
-      setFilters(state.filters);
-      setLayout(state.layout);
-      setSortActive(state.sortActive);
-      setSortBy(state.sortBy);
-      setSortDir(state.sortDir);
-      setGroupBy(state.groupBy);
-      setGroupOrder(state.groupOrder);
-      setSecondaryGroupBy(state.secondaryGroupBy);
-      setSecondaryGroupOrder(state.secondaryGroupOrder);
-      setShowEmptyGroups(state.showEmptyGroups);
-      setShowEmptySubgroups(state.showEmptySubgroups);
-      setVisibleColumnIds(new Set(state.visibleColumnIds));
-      setColumnOrder(() => [...state.columnOrder]);
-      for (const [columnId, widthPx] of Object.entries(state.columnWidths)) {
-        setColumnWidth(columnId, widthPx);
+    if (
+      !canDropProjectIntoGroup(
+        groupBy,
+        group.key,
+        secondaryGroupBy,
+        subgroup?.key
+      )
+    ) {
+      return;
+    }
+    const moved = rowsMovedBy(row);
+    const write = (writable: readonly ProjectSummaryRow[]) => {
+      const changes = writable.map((candidate) => ({
+        nextRow: applyProjectGroupValue(
+          applyProjectGroupValue(candidate, groupBy, group.key, rows),
+          secondaryGroupBy,
+          subgroup?.key,
+          rows
+        ),
+        previousRow: candidate,
+      }));
+      if (changes.length > 1 && onProjectGroupChanges) {
+        onProjectGroupChanges(changes);
+        return;
       }
-      setLeadingColumnWidth(state.leadingColumnWidth);
-    },
-    [setColumnOrder, setColumnWidth, setLeadingColumnWidth, setVisibleColumnIds]
-  );
-  const captureViewState = useCallback(
-    (): ProjectViewState => ({
-      columnOrder: [...columnOrder],
-      columnWidths: { ...columnWidths },
-      filters: {
-        ...filters,
-        assigneeIds: [...filters.assigneeIds],
-        priorities: [...filters.priorities],
-        statuses: [...filters.statuses],
-        tagIds: [...filters.tagIds],
-      },
+      for (const change of changes) {
+        onProjectGroupChange?.(change.nextRow, change.previousRow);
+      }
+    };
+    const eligible = moved.filter((candidate) =>
+      canMoveProjectBetweenGroups(candidate, groupBy, secondaryGroupBy)
+    );
+    if (eligible.length === moved.length) {
+      write(moved);
+      return;
+    }
+
+    confirmMixedProjectDrop({
+      confirm: mixedDrop.requestConfirmation,
+      eligible,
       groupBy,
-      groupOrder,
-      layout,
-      leadingColumnWidth,
-      secondaryGroupBy,
-      secondaryGroupOrder,
-      showEmptyGroups,
-      showEmptySubgroups,
-      sortActive,
-      sortBy,
-      sortDir,
-      visibleColumnIds: [...visibleColumnIds],
-    }),
-    [
-      columnOrder,
-      columnWidths,
-      filters,
-      groupBy,
-      groupOrder,
-      layout,
-      leadingColumnWidth,
-      secondaryGroupBy,
-      secondaryGroupOrder,
-      showEmptyGroups,
-      showEmptySubgroups,
-      sortActive,
-      sortBy,
-      sortDir,
-      visibleColumnIds,
-    ]
-  );
-  // Every entry here is one this reader saved, and it is still here on their
-  // next visit. Nothing is seeded: a built-in arrangement listed beside them
-  // under "Personal views" is a record nobody created shown as one they did.
-  const {
-    activeViewId,
-    applyView,
-    saveCurrentView,
-    views: savedViews,
-  } = useProjectSavedViews({
-    captureViewState,
-    restoreViewState,
-    viewStateKey,
-  });
+      moved,
+      subgroup,
+      write,
+    });
+  };
+  const listGroupDropEnabled = Boolean(groups && onProjectGroupChange);
+  const { activeViewId, applyView, saveCurrentView, views } =
+    arrangement.savedViews;
 
   let surface: ReactNode;
-  if (sortedRows.length === 0) {
-    // Hoisted above the layout switch because the board has no rows to hang an
-    // empty state off: a new team, or a filter that matches nothing, would get
-    // a blank grid where the list offers its no-results copy and Create.
+  const listLoad = projectListLoad(
+    sortedRows.length,
+    isLoading,
+    layout,
+    groups
+  );
+  if (listLoad.showEmpty) {
     surface = (
-      <ProjectsEmptyState
+      <ProjectsEmptyOrLoading
         emptyStateAction={emptyStateAction}
         emptyStateCopy={emptyStateCopy}
-        filtersActive={filtersActive}
+        filtersActive={narrowed}
+        isLoading={isLoading}
       />
     );
   } else if (layout === "board") {
     surface = (
       <ProjectBoard
-        // The fallback lane is the ungrouped board. A drop there resolves to
-        // the "none" group, which `applyProjectGroupValue` returns unchanged,
-        // so the card would animate into place and mean nothing. A host that
-        // cannot persist a move disables it for the same reason.
         dragDisabled={!(groups && onProjectGroupChange)}
         getRowHref={getRowHref}
         groupBy={groupBy}
@@ -409,198 +365,272 @@ export function ProjectList({
     );
   } else {
     surface = (
-      <div className="min-h-0 flex-1 overflow-auto">
-        <ProjectsTable
-          cellEditors={cellEditors}
-          columnOrder={columnOrder}
-          columnWidths={columnWidths}
-          emptyStateAction={emptyStateAction}
-          emptyStateCopy={emptyStateCopy}
-          filtersActive={filtersActive}
-          getRowHref={getRowHref}
-          groups={groups}
-          headerActions={{
-            // The shared column menu offers a Filter item and hands back the
-            // column id; it does not host caller-rendered content. Opening the
-            // toolbar filter popover keeps "filter from this column's header"
-            // reachable without a second, header-only filter surface.
-            onFilter: (columnId) => {
-              if (
-                columnFilterGroups.some(
-                  (candidate) => candidate.id === columnId
-                )
-              ) {
-                setFilterPopoverOpen(true);
+      <ProjectsTable
+        canDropOnGroup={
+          listGroupDropEnabled
+            ? (row, group, subgroup) =>
+                canMoveProjectBetweenGroups(row, groupBy, secondaryGroupBy) &&
+                canDropProjectIntoGroup(
+                  groupBy,
+                  group.key,
+                  secondaryGroupBy,
+                  subgroup?.key
+                ) &&
+                (projectGroupValue(row, groupBy) !== group.key ||
+                  (subgroup !== undefined &&
+                    projectGroupValue(row, secondaryGroupBy) !== subgroup.key))
+            : undefined
+        }
+        cellEditors={cellEditors}
+        columnOrder={columnOrder}
+        columnWidths={columnWidths}
+        emptyStateAction={emptyStateAction}
+        emptyStateCopy={emptyStateCopy}
+        filtersActive={narrowed}
+        getRowHref={getRowHref}
+        groupCollapse={tableGroupCollapsePort({
+          collapsedGroups: arrangement.collapsedGroups,
+          grouping: arrangement.grouping,
+          groups,
+          isCompletePopulation: wholePopulation,
+          onCollapsedGroupsChange: arrangement.setCollapsedGroups,
+        })}
+        groups={listLoad.tableGroups}
+        headerActions={{
+          onFilter: (columnId) => {
+            if (
+              columnFilterGroups.some((candidate) => candidate.id === columnId)
+            ) {
+              setFilterPopoverOpen(true);
+            }
+          },
+          onGroup: arrangement.setGroupBy,
+          onMove: moveVisibleColumn,
+        }}
+        leadingColumnWidth={leadingColumnWidth}
+        loadingRowsLabel={listLoad.loadingRowsLabel}
+        onColumnOrderChange={(visibleOrder) =>
+          setColumnOrder((current) => mergeColumnOrder(current, visibleOrder))
+        }
+        onColumnWidthChange={setColumnWidth}
+        onGroupDrop={listGroupDropEnabled ? applyGroupDrop : undefined}
+        onSort={arrangement.applySort}
+        renderRowContextMenu={rowMenu}
+        rowDrag={
+          listGroupDropEnabled
+            ? {
+                canDragRow: (row) =>
+                  canMoveProjectBetweenGroups(row, groupBy, secondaryGroupBy),
+                getRowLabel: (row) => row.name,
+                gripOnly: true,
+                previewCount: (row) => rowsMovedBy(row).length,
               }
-            },
-            onGroup: setGroupBy,
-            onMove: moveVisibleColumn,
-          }}
-          leadingColumnWidth={leadingColumnWidth}
-          onColumnOrderChange={(visibleOrder) =>
-            setColumnOrder((current) => mergeColumnOrder(current, visibleOrder))
-          }
-          onColumnWidthChange={setColumnWidth}
-          onSort={applySort}
-          rowActions={rowActions}
-          rows={sortedRows}
-          selection={listBulkSelection.gridSelection}
-          // Cleared sort restores server order, so the header must stop
-          // claiming a column: `sortBy` is retained only so the menu can
-          // restore it, and `sortActive` is what says it applies.
-          sortBy={sortActive ? sortBy : "none"}
-          sortDir={sortDir}
-          visibleColumnIds={visibleColumnIds}
-        />
-      </div>
+            : undefined
+        }
+        rows={sortedRows}
+        selection={listBulkSelection.gridSelection}
+        sortBy={sortActive ? sortBy : "none"}
+        sortDir={sortDir}
+        visibleColumnIds={visibleColumnIds}
+      />
     );
   }
 
+  const toolbar = (
+    <ProjectListSharedToolbar
+      dateRange={dateRange}
+      filterController={filterController}
+      filterMenu={{
+        onOpenChange: setFilterPopoverOpen,
+        open: filterPopoverOpen,
+      }}
+      filterViewModel={filterViewModel}
+      groupBy={groupBy}
+      groupOrder={groupOrder}
+      layout={layout}
+      onClearFilters={() => setFilters(INITIAL_PROJECT_FILTERS)}
+      onClearSort={arrangement.clearSort}
+      onGroupingChange={arrangement.setGrouping}
+      onLayoutChange={arrangement.applyLayout}
+      onSort={arrangement.applySort}
+      savedViews={{
+        activeViewId,
+        onApply: applyView,
+        onSave: saveCurrentView,
+        views,
+      }}
+      search={searchControl}
+      secondaryGroupBy={secondaryGroupBy}
+      secondaryGroupOrder={secondaryGroupOrder}
+      setVisibleColumnIds={setVisibleColumnIds}
+      showEmptyGroups={showEmptyGroups}
+      showEmptySubgroups={showEmptySubgroups}
+      sortActive={sortActive}
+      sortBy={sortBy}
+      sortDir={sortDir}
+      visibleColumnIds={visibleColumnIds}
+    />
+  );
+
+  const scrollsInBand = sortedRows.length > 0 && layout !== "board";
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      {searchEnabled ? (
-        <ProjectListSharedToolbar
-          filterController={filterController}
-          filterMenu={{
-            onOpenChange: setFilterPopoverOpen,
-            open: filterPopoverOpen,
-          }}
-          filterViewModel={filterViewModel}
-          groupBy={groupBy}
-          groupOrder={groupOrder}
-          layout={layout}
-          onClearFilters={() => setFilters(INITIAL_PROJECT_FILTERS)}
-          onClearSort={clearSort}
-          onLayoutChange={applyLayout}
-          onSort={applySort}
-          savedViews={{
-            activeViewId,
-            onApply: applyView,
-            onSave: saveCurrentView,
-            views: savedViews,
-          }}
-          search={{ onChange: setSearchText, value: searchText }}
-          secondaryGroupBy={secondaryGroupBy}
-          secondaryGroupOrder={secondaryGroupOrder}
-          setGroupBy={setGroupBy}
-          setGroupOrder={setGroupOrder}
-          setSecondaryGroupBy={setSecondaryGroupBy}
-          setSecondaryGroupOrder={setSecondaryGroupOrder}
-          setShowEmptyGroups={setShowEmptyGroups}
-          setShowEmptySubgroups={setShowEmptySubgroups}
-          setVisibleColumnIds={setVisibleColumnIds}
-          showEmptyGroups={showEmptyGroups}
-          showEmptySubgroups={showEmptySubgroups}
-          sortActive={sortActive}
-          sortBy={sortBy}
-          visibleColumnIds={visibleColumnIds}
-        />
-      ) : (
-        <>
-          <div className="border-b px-4 py-3">
-            <div className="flex items-center gap-2">
-              <FilterPopover
-                controller={filterController}
-                onClear={() => setFilters(INITIAL_PROJECT_FILTERS)}
-                onOpenChange={setFilterPopoverOpen}
-                open={filterPopoverOpen}
-                viewModel={filterViewModel}
-              />
-              <div className="ml-auto hidden flex-wrap items-center justify-end gap-2 md:flex">
-                <ListLayoutToggle
-                  ariaLabel={PROJECT_LAYOUT_LABEL}
-                  onChange={applyLayout}
-                  showLabels
-                  value={layout}
-                />
-                <TableToolbarSortMenu
-                  active={sortActive}
-                  columns={PROJECT_SUMMARY_COLUMNS}
-                  customFields={EMPTY_METRICS}
-                  leadingLabel="Project"
-                  onClear={clearSort}
-                  onSort={applySort}
-                  sortBy={sortBy}
-                />
-                <TableToolbarGroupMenu
-                  columns={PROJECT_SUMMARY_COLUMNS}
-                  customFields={EMPTY_METRICS}
-                  groupBy={groupBy}
-                  groupOrder={groupOrder}
-                  secondaryGroupBy={secondaryGroupBy}
-                  secondaryGroupOrder={secondaryGroupOrder}
-                  setGroupBy={setGroupBy}
-                  setGroupOrder={setGroupOrder}
-                  setSecondaryGroupBy={setSecondaryGroupBy}
-                  setSecondaryGroupOrder={setSecondaryGroupOrder}
-                  setShowEmptyGroups={setShowEmptyGroups}
-                  setShowEmptySubgroups={setShowEmptySubgroups}
-                  showEmptyGroups={showEmptyGroups}
-                  showEmptySubgroups={showEmptySubgroups}
-                />
-                <TableToolbarOptionsMenu
-                  columnIds={visibleColumnIds}
-                  columns={PROJECT_SUMMARY_COLUMNS}
-                  customFields={EMPTY_METRICS}
-                  metricDefinitions={EMPTY_METRICS}
-                  metricKeys={visibleMetricKeys}
-                  setColumnIds={setVisibleColumnIds}
-                  setMetricKeys={setVisibleMetricKeys}
-                />
-                <TableToolbarSavedViewsMenu
-                  activeViewId={activeViewId}
-                  onApply={applyView}
-                  onSave={saveCurrentView}
-                  views={savedViews}
-                />
-              </div>
-              <div className="ml-auto flex items-center gap-2 md:hidden">
-                <ListLayoutToggle
-                  ariaLabel={PROJECT_LAYOUT_LABEL}
-                  onChange={applyLayout}
-                  showLabels={false}
-                  value={layout}
-                />
-                <TableToolbarSavedViewsMenu
-                  activeViewId={activeViewId}
-                  onApply={applyView}
-                  onSave={saveCurrentView}
-                  views={savedViews}
-                />
-                <TableToolbarViewMenu
-                  columnIds={visibleColumnIds}
-                  columns={PROJECT_SUMMARY_COLUMNS}
-                  customFields={EMPTY_METRICS}
-                  groupBy={groupBy}
-                  leadingLabel="Project"
-                  metricDefinitions={EMPTY_METRICS}
-                  metricKeys={visibleMetricKeys}
-                  onAddField={() => undefined}
-                  onClearSort={clearSort}
-                  onSort={applySort}
-                  secondaryGroupBy={secondaryGroupBy}
-                  setColumnIds={setVisibleColumnIds}
-                  setGroupBy={setGroupBy}
-                  setMetricKeys={setVisibleMetricKeys}
-                  setSecondaryGroupBy={setSecondaryGroupBy}
-                  showAddFieldButton={false}
-                  sortBy={sortActive ? sortBy : "none"}
-                />
-              </div>
-            </div>
-          </div>
-          {filterController.activeChips.length > 0 ? (
-            <ActiveFiltersBar
-              controller={filterController}
-              viewModel={filterViewModel}
-            />
-          ) : null}
-        </>
-      )}
-      {listBulkSelection.selectionBand}
-      {surface}
-    </div>
+    <>
+      {mixedDrop.confirmationDialog}
+      <ListSurface
+        capabilities={{
+          bulk: listBulkSelection.selectionBand,
+          frame: {
+            bulkFlow: GridTableListSurfaceBulkFlow.Floating,
+            bulkPlacement: GridTableListSurfaceBulkPlacement.BeforeTable,
+            rootChrome: GridTableListSurfaceRootChrome.Plain,
+            scrollChrome: scrollsInBand
+              ? GridTableListSurfaceScrollChrome.Plain
+              : GridTableListSurfaceScrollChrome.Contents,
+            toolbarChrome: GridTableListSurfaceBandChrome.Bare,
+          },
+          scroll: { testId: null },
+          table: surface,
+          toolbar,
+        }}
+      />
+    </>
   );
 }
 
-const PROJECT_NOUN = { one: "project", other: "projects" } as const;
+const PROJECT_MIXED_DROP_COPY = mixedBulkActionCopy(PROJECT_NOUN);
+
+function projectListRowMenu(
+  renderSingle: ProjectListProps["renderRowContextMenu"],
+  renderBulk: ProjectListProps["renderSelectionRowMenu"],
+  context?: ListBulkContextSelection<ProjectSummaryRow>
+): RowContextMenuRenderer<ProjectSummaryRow> | undefined {
+  if (!(renderSingle && renderBulk && context)) {
+    return renderSingle;
+  }
+  return (item, request) =>
+    selectionRowContextMenu({
+      clear: context.selection.clear,
+      item,
+      renderBulk: () => renderBulk(context),
+      renderSingle,
+      request,
+      selectedRows: context.rows,
+    });
+}
+
+function confirmMixedProjectDrop({
+  confirm,
+  eligible,
+  groupBy,
+  moved,
+  subgroup,
+  write,
+}: {
+  confirm: MixedDropConfirm;
+  eligible: readonly ProjectSummaryRow[];
+  groupBy: string;
+  moved: readonly ProjectSummaryRow[];
+  subgroup: ProjectSummaryGroup | undefined;
+  write: (rows: readonly ProjectSummaryRow[]) => void;
+}) {
+  if (groupBy !== "status" || subgroup || eligible.length === 0) {
+    return;
+  }
+  const byId = new Map(moved.map((row) => [row.id, row]));
+  confirmMixedRowDrop({
+    actionLabel: BULK_STATUS_ACTION_LABEL,
+    eligible: eligible.map((row) => row.id),
+    move: (ids) =>
+      write(
+        ids.flatMap((id) => {
+          const row = byId.get(id);
+          return row ? [row] : [];
+        })
+      ),
+    selection: {
+      confirm,
+      toBulkRow: (id) => {
+        const row = byId.get(id);
+        return row ? projectBulkRow(row) : null;
+      },
+    },
+    sourceIds: moved.map((row) => row.id),
+  });
+}
+
+function isNarrowedList(
+  filtersActive: boolean,
+  dateRange: ProjectsDateRange | undefined
+): boolean {
+  return (
+    filtersActive ||
+    (dateRange !== undefined &&
+      dateRange.range !== DEFAULT_DATE_RANGE &&
+      dateRange.range !== DateRange.AllTime)
+  );
+}
+
+function isWholePopulation(
+  filtersActive: boolean,
+  dateRange: ProjectsDateRange | undefined
+): boolean {
+  return (
+    !filtersActive &&
+    (dateRange === undefined || dateRange.range === DateRange.AllTime)
+  );
+}
+
+function useProjectListSearch(dateRange: ProjectsDateRange | undefined): {
+  activeSearch: string;
+  searchControl: ListToolbarSearchControl | undefined;
+} {
+  const [searchText, setSearchText] = useState("");
+  if (dateRange) {
+    return { activeSearch: "", searchControl: undefined };
+  }
+  return {
+    activeSearch: searchText,
+    searchControl: { onChange: setSearchText, value: searchText },
+  };
+}
+
+function useOwnerRoster(
+  rows: readonly ProjectSummaryRow[],
+  ownerRosterRows: readonly ProjectSummaryRow[] | null | undefined
+) {
+  const roster = ownerRosterRows === undefined ? rows : ownerRosterRows;
+  const universes = useMemo(
+    () => (roster ? projectFilterUniverses(roster) : undefined),
+    [roster]
+  );
+  return { roster, universes };
+}
+
+function ProjectsEmptyOrLoading({
+  isLoading,
+  ...emptyState
+}: ComponentProps<typeof ProjectsEmptyState> & { isLoading: boolean }) {
+  return isLoading ? (
+    <PagedListLoading label={PROJECT_LOADING_LABEL} />
+  ) : (
+    <ProjectsEmptyState {...emptyState} />
+  );
+}
+
+function projectListLoad<TGroups>(
+  rowCount: number,
+  isLoading: boolean,
+  layout: string,
+  groups: TGroups | undefined
+): {
+  loadingRowsLabel: string | undefined;
+  showEmpty: boolean;
+  tableGroups: TGroups | undefined;
+} {
+  const loadingRows = rowCount === 0 && isLoading && layout !== "board";
+  return {
+    loadingRowsLabel: loadingRows ? PROJECT_LOADING_LABEL : undefined,
+    showEmpty: rowCount === 0 && !loadingRows,
+    tableGroups: loadingRows ? undefined : groups,
+  };
+}

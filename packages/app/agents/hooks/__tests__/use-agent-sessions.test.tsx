@@ -55,8 +55,6 @@ describe("agent-session team-scope hooks", () => {
       }
     );
 
-    // ISS-9741: the analytics read now carries the query's own `AbortSignal`
-    // alongside the filters, matching `usage`/`pageData` above.
     await waitFor(() =>
       expect(source.analytics).toHaveBeenCalledWith(
         {
@@ -135,9 +133,6 @@ const USAGE_FIXTURE: AgentSessionUsageSummary = {
   viewerScope: AgentSessionViewerScope.Team,
 };
 
-// FEA-4157: the Sessions table + its prop-driven summary cards read through ONE
-// combined `useAgentSessionsPageData` query instead of a separate list read and
-// usage read of the same rows (mirroring `useBranchesPageData`).
 describe("useAgentSessionsPageData (FEA-4157 combined read)", () => {
   it("serves list + usage from ONE pageData read, not separate list/usage reads", async () => {
     const source = createSource();
@@ -151,11 +146,7 @@ describe("useAgentSessionsPageData (FEA-4157 combined read)", () => {
 
     await waitFor(() => expect(result.current.data).toBeDefined());
 
-    // ONE combined read backs both surfaces...
     expect(source.pageData).toHaveBeenCalledTimes(1);
-    // ISS-7852: the read carries the query's own `AbortSignal` alongside the
-    // filters. This pins the CALLER shape only; what each transport can do with
-    // that signal differs, and is stated on `AgentSessionsReadOptions`.
     expect(source.pageData).toHaveBeenCalledWith(
       { limit: 25 },
       { signal: expect.any(AbortSignal), readInitiator: ReadInitiator.User }
@@ -164,7 +155,6 @@ describe("useAgentSessionsPageData (FEA-4157 combined read)", () => {
       list: LIST_FIXTURE,
       usage: USAGE_FIXTURE,
     });
-    // ...instead of the standalone list + usage reads it replaces.
     expect(source.list).not.toHaveBeenCalled();
     expect(source.usage).not.toHaveBeenCalled();
   });
@@ -192,8 +182,6 @@ describe("useAgentSessionsPageData (FEA-4157 combined read)", () => {
       )
     ).toEqual({ list: LIST_FIXTURE, usage: USAGE_FIXTURE });
 
-    // A page change swaps the filters/key; placeholderData keeps the prior
-    // result on screen (no undefined flash) while the next page loads.
     rerender({ filters: { limit: 25, offset: 25 } });
     expect(result.current.pageData.data).toEqual({
       list: LIST_FIXTURE,
@@ -206,7 +194,6 @@ describe("useAgentSessionsPageData (FEA-4157 combined read)", () => {
         { signal: expect.any(AbortSignal), readInitiator: ReadInitiator.User }
       )
     );
-    // Each distinct filter set is its own cache entry; the prior one is retained.
     expect(
       result.current.queryClient.getQueryData(
         agentSessionKeys.pageData("source", { limit: 25, offset: 0 })
@@ -215,10 +202,6 @@ describe("useAgentSessionsPageData (FEA-4157 combined read)", () => {
   });
 });
 
-// FEA-4177: the web Sessions page reads the list and the summary as INDEPENDENT
-// queries — the list keyed by the full (paginated) filters, the summary keyed by
-// the summary-only filters — so a page/sort change never re-fetches the summary,
-// and an equal-scope summary read shares the facet-option read's cache entry.
 describe("FEA-4177 Sessions list/summary read decoupling", () => {
   it("does not re-fetch the summary usage when only the list page changes", async () => {
     const source = createSource();
@@ -226,8 +209,6 @@ describe("FEA-4177 Sessions list/summary read decoupling", () => {
     const { rerender, result } = renderHook(
       ({ offset }) => ({
         list: useAgentSessions({ startDate: "d1", limit: 25, offset }),
-        // The summary scope is page-independent (no offset/limit), so its key is
-        // stable across paging.
         usage: useAgentSessionUsage({ startDate: "d1" }),
       }),
       {
@@ -239,7 +220,6 @@ describe("FEA-4177 Sessions list/summary read decoupling", () => {
     await waitFor(() => expect(result.current.usage.data).toBeDefined());
     expect(source.usage).toHaveBeenCalledTimes(1);
 
-    // Page forward: the list re-fetches under its new key...
     rerender({ offset: 25 });
     await waitFor(() =>
       expect(source.list).toHaveBeenCalledWith(
@@ -247,7 +227,6 @@ describe("FEA-4177 Sessions list/summary read decoupling", () => {
         { readInitiator: ReadInitiator.User }
       )
     );
-    // ...but the summary read stays cached — still exactly one usage fetch.
     expect(source.usage).toHaveBeenCalledTimes(1);
   });
 
@@ -256,9 +235,6 @@ describe("FEA-4177 Sessions list/summary read decoupling", () => {
 
     const { result } = renderHook(
       () => ({
-        // Facet-option read (facet-unfiltered) and the normalized no-facet
-        // summary read resolve to the SAME filters object, so they must share one
-        // cache entry rather than issue a duplicate no-facet aggregate.
         facetOption: useAgentSessionUsage({ startDate: "d1" }),
         summary: useAgentSessionUsage({ startDate: "d1" }),
       }),
@@ -283,8 +259,6 @@ describe("FEA-4177 Sessions list/summary read decoupling", () => {
       { wrapper: createDataSourceWrapper(source) }
     );
 
-    // The summary errors, but the list still resolves — a summary failure never
-    // blanks the table.
     await waitFor(() => expect(result.current.usage.isError).toBe(true));
     await waitFor(() => expect(result.current.list.data).toEqual(LIST_FIXTURE));
     expect(result.current.list.isError).toBe(false);
@@ -294,10 +268,11 @@ describe("FEA-4177 Sessions list/summary read decoupling", () => {
 function createSource(): AgentSessionsDataSource {
   return {
     scope: "source",
+    listPage: () => Promise.reject(new Error("listPage unused")),
+    listGroups: () => Promise.reject(new Error("listGroups unused")),
     list: vi.fn().mockResolvedValue(LIST_FIXTURE),
     detail: vi.fn().mockRejectedValue(new Error("detail unused")),
     usage: vi.fn().mockResolvedValue(USAGE_FIXTURE),
-    // FEA-4157: the combined list + usage read the table + summary cards share.
     pageData: vi
       .fn()
       .mockResolvedValue({ list: LIST_FIXTURE, usage: USAGE_FIXTURE }),

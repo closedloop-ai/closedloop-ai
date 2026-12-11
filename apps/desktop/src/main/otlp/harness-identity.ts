@@ -1,20 +1,3 @@
-/**
- * Which harness a set of OTLP identity-bearing values belongs to.
- *
- * Extracted from `otlp-http-receiver.ts` so the receiver (which classifies a
- * whole export) and the Claude normalizer (which must classify EACH resource
- * container — ISS-7352 review, cross-attribution) share one definition of what
- * "this is Claude Code" means. Two copies would drift into two answers for the
- * same bytes.
- */
-
-/**
- * The lowercased values a harness can stamp its identity on: resource-attribute
- * keys AND their stringified values, plus any metric/span names in scope.
- *
- * Keys are included because a producer can identify itself with a namespaced
- * key whose value is opaque.
- */
 export function otlpIdentityValues(input: {
   resourceAttributes?: Record<string, unknown>[];
   names?: string[];
@@ -49,10 +32,6 @@ function isClaudeIdentifier(value: string): boolean {
 }
 
 function isCodexIdentifier(value: string): boolean {
-  // The Codex product family stamps its identity with a "codex-"/"codex_"
-  // prefix (e.g. service.name "codex-cli", "codex-app-server"; scope
-  // "codex_otel.log_only"). Anchoring at the start — rather than a substring
-  // match — keeps incidental names like "my_codex_cli_helper" unclassified.
   return (
     value === "codex" ||
     value.startsWith("codex-") ||

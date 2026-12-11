@@ -1,8 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react";
 import { V2OverviewPage } from "../v2-overview-page";
 
-// Composites: the sections pages are built from, grouped under the page that uses them. The rules are in TAXONOMY.md, "The page tree".
-
 const CompositesOverviewPage = () => (
   <V2OverviewPage
     current="Composites"
@@ -48,7 +46,6 @@ const meta = {
   title: "Composites/Overview",
   tags: ["stable"],
   component: CompositesOverviewPage,
-  // No autodocs: this page already IS the documentation.
   parameters: {
     controls: {
       disable: true,

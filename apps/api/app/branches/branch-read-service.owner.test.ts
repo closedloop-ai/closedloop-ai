@@ -1,15 +1,3 @@
-/**
- * Canonical Branch Owner/Collaborators identity projection. Split out of
- * `branch-read-service.test.ts`, which owns the list/detail/usage read surfaces
- * themselves; the per-actor spend rollup built ON TOP of a resolved owner lives
- * in `branch-read-service.owner-buckets.test.ts`.
- *
- * ISS-12463: the Branch Owner is the branch's own assignee. The push evidence
- * these cases seed beside it names Collaborators and the seed, never the Owner
- * read; its rules are pinned on `projectOwner` in
- * `identity-attribution-owner-push-links.test.ts`.
- */
-
 import {
   BranchCollaboratorSource,
   BranchIdentityAvailability,
@@ -51,8 +39,6 @@ vi.mock("@repo/github/installation-auth", () => ({
   getInstallationOctokit: installationAuthMocks.getInstallationOctokit,
 }));
 
-// Marker client returned by the mocked resolver: provider-read mocks must
-// receive this exact object as their first argument (PLN-1525).
 const INSTALLATION_OCTOKIT = { marker: "installation-octokit" };
 
 const syncServiceMocks = vi.hoisted(() => ({
@@ -314,8 +300,6 @@ describe("branchReadService owner resolution (FEA-3457)", () => {
     mockDb.artifactLink.findMany.mockResolvedValue([
       makeSessionLink(branchId, "s1", "1.00", ownerA),
     ]);
-    // ISS-6004: the page-wide read selects `createdAt`/`id` so the per-Branch cap
-    // keeps its ordering across a chunked session read.
     mockDb.comment.findMany.mockResolvedValue([
       {
         authorId: ownerA,
@@ -393,8 +377,6 @@ describe("branchReadService owner resolution (FEA-3457)", () => {
         where: {
           githubDeletedAt: null,
           comment: { deletedAt: null, thread: { organizationId } },
-          // ISS-6004: one page-wide read keyed on every branch id, not one read
-          // per branch.
           threadProjection: {
             branchArtifactId: { in: [branchId] },
             deletedAt: null,
@@ -451,9 +433,6 @@ describe("branchReadService owner resolution (FEA-3457)", () => {
         pullRequestDetails: [],
       }),
     ]);
-    // ISS-6004: the read is now ONE page-wide query, so the fixture returns the
-    // page's rows tagged with their owning artifact and the per-Branch cap is
-    // applied to each Branch's own group — the behavior this case pins.
     const cappedComments = Array.from({ length: 1001 }, () => ({
       authorId: ownerA,
       thread: { artifactId: branchId },
@@ -632,18 +611,8 @@ describe("branchReadService owner resolution (FEA-3457)", () => {
       availability: BranchIdentityAvailability.Complete,
       person: null,
     });
-    // ISS-10298: the Owner FACET is now counted by the server-page SQL, not by
-    // the JavaScript fold this mock drives, so asserting it here would assert
-    // the fixture. It is deep-equalled against the kernel over a real corpus in
-    // `__tests__/integration/branch-list-sql-parity.integration.test.ts`. The
-    // per-ROW owner projection below is still this path's own and stays here.
     expect(mockDb.user.findMany).toHaveBeenCalledTimes(1);
     expect(mockDb.gitHubUserConnection.findMany).toHaveBeenCalledTimes(1);
-
-    // ISS-10298: narrowing by `owners` is a server-page SQL predicate now, so
-    // this mock cannot narrow anything and the assertion would only restate the
-    // fixture. The owner filter is exercised against a real corpus in
-    // `__tests__/integration/branch-list-sql-parity.integration.test.ts`.
   });
 
   it("does not qualify comments through an orphaned Session link", async () => {
@@ -684,8 +653,6 @@ describe("branchReadService owner resolution (FEA-3457)", () => {
     mockDb.artifact.findMany.mockResolvedValue([
       makeBranchRow({ firstPushedAt: now, assignee: outsider }),
     ]);
-    // Answers as Prisma would: only a dropped organization predicate hands the
-    // outsider back.
     mockDb.user.findMany.mockImplementation(
       ({ where }: { where?: { organizationId?: string } } = {}) =>
         Promise.resolve(
@@ -699,8 +666,6 @@ describe("branchReadService owner resolution (FEA-3457)", () => {
     mockDb.artifactLink.findMany.mockResolvedValue([
       makePushSessionLink(branchId, "s1", ownerA, now),
     ]);
-    // A connection row scoped to THIS organization still names the outsider:
-    // the row's organization is not its user's.
     mockDb.gitHubUserConnection.findMany.mockResolvedValue([
       {
         userId: ownerA,
@@ -786,7 +751,6 @@ function makeGitHubComment(
   };
 }
 
-/** An in-organization user row, as the org-scoped User read returns it. */
 function orgUser(id: string, firstName: string) {
   return {
     id,

@@ -18,9 +18,7 @@ import type { HandledPullRequestEvent } from "@/app/webhooks/github/handlers/pul
 export const ORG_ID = "org-pr-branches";
 export const REPO_ID = "repo-pr-branches";
 export const REPO_FULL_NAME = "owner/test-repo";
-/** `createPullRequest`'s default `updated_at`. */
 export const INCOMING_UPDATED_AT = new Date("2026-02-10T00:00:00Z");
-/** `createPullRequest`'s default `id` and `head.sha`. */
 export const INCOMING_GITHUB_ID = "1";
 export const INCOMING_HEAD_SHA = "abc123";
 export const INCOMING_HEAD_REF = "feature-branch";
@@ -45,12 +43,6 @@ export function stubRepository(
   });
 }
 
-/**
- * Answers `pullRequestDetail.findUnique` only for this repository's PR number:
- * those lookups return `byNumber` in order (the last entry repeats). Any other
- * key — including the `githubId` lookup in `createLinkageRecords` — finds
- * nothing, so a lookup against the wrong repository or number reads as absent.
- */
 export function stubPrDetailLookups(
   tx: PullRequestWebhookTx,
   byNumber: unknown[]
@@ -71,7 +63,6 @@ export function stubPrDetailLookups(
   );
 }
 
-/** Answers `branchDetail.findFirst` only for this repository's head branch. */
 export function stubBranchRow(tx: PullRequestWebhookTx, row: unknown) {
   tx.branchDetail.findFirst.mockImplementation(
     (args: { where: { repositoryId?: string; branchName?: string } }) =>

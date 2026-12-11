@@ -2,19 +2,6 @@ import type { IncomingMessage } from "node:http";
 
 import { parsePositiveIntegerEnv } from "./env-parse.js";
 
-/**
- * Reading an inbound HTTP body under a byte ceiling.
- *
- * Split out of `index.ts` (ISS-8272) because the ceiling and the readers that
- * enforce it are the one concern in that module with no dependency on MCP
- * sessions, transports, or OAuth state — every other entrypoint helper there
- * reaches for at least one of them.
- */
-
-// Read once, at first evaluation of this module. A test that reaches it — even
-// indirectly, by importing a module that imports this one — before setting
-// `MCP_MAX_REQUEST_BODY_BYTES` freezes the default, and its size assertions then
-// measure a bound it never set while still passing.
 export const MAX_REQUEST_BODY_BYTES = parsePositiveIntegerEnv(
   "MCP_MAX_REQUEST_BODY_BYTES",
   1_048_576
@@ -26,11 +13,6 @@ export class RequestBodyTooLargeError extends Error {
   }
 }
 
-/**
- * The ceiling is enforced as chunks arrive rather than against
- * `Content-Length`, so a request that lies about its length or sends none at
- * all is still cut off at the same bound.
- */
 export async function readRequestBody(req: IncomingMessage): Promise<string> {
   const chunks: Buffer[] = [];
   let totalBytes = 0;

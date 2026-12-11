@@ -1,12 +1,3 @@
-/**
- * ISS-11212: the three answers the legacy trace-comment routes give differently
- * once they run on the comment service. A non-staff `parsing_bug` create is
- * 403 (PLN-2121 decision 5); a staff `parsing_bug` create on a Branch is 403
- * (ISS-11212 requirement 9; operator ruling 2026-09-30); and a reply
- * `clientId` already used on another thread is 409 carrying the service's code
- * where it used to be a 500 (decision 8). The legacy GET keeps its oldest-200
- * cap (decision 10).
- */
 import { randomUUID } from "node:crypto";
 import {
   CommentSurface,
@@ -39,10 +30,6 @@ vi.mock("@/lib/auth/with-any-auth", () => ({
         request,
         context.params
       ),
-}));
-
-vi.mock("@/lib/mention-notifications", () => ({
-  dispatchMentionNotifications: vi.fn(),
 }));
 
 vi.mock("@/app/search/search-index-service", async (importOriginal) => {
@@ -136,7 +123,6 @@ describeIfDb("legacy trace-comment routes on the comment service", () => {
     expect(stored).toBe(0);
   });
 
-  // ISS-11212 requirement 9; operator ruling 2026-09-30.
   it("answers 403 to a staff parsing_bug create on a Branch, and stores nothing", async () => {
     const eligible = await seedLegacyRouteFixture(
       tracker,

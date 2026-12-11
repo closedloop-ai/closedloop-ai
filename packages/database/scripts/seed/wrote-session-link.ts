@@ -5,11 +5,6 @@ import { SESSION_STATUS } from "@repo/api/src/types/session-status";
 import { ArtifactType } from "../../generated/client";
 import type { TransactionClient } from "../../generated/internal/prismaNamespace";
 
-/**
- * An ownerless Session that Wrote the Branch: the explicit Wrote link a Branch
- * needs to pass Product eligibility (`branchProductWroteExistsSql`) and appear
- * in GET /branches.
- */
 export async function seedWroteSessionLink(
   prisma: TransactionClient,
   input: {
@@ -38,6 +33,7 @@ export async function seedWroteSessionLink(
       status: SESSION_STATUS.INACTIVE,
       session: {
         create: {
+          organizationId: input.organizationId,
           computeTargetId: input.computeTargetId,
           externalSessionId: input.session.externalSessionId,
           sessionStartedAt: input.observedAt,

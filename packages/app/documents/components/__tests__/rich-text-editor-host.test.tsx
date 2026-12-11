@@ -1,5 +1,5 @@
-import type { RichTextEditorProps } from "@repo/rich-text";
-import { render } from "@testing-library/react";
+import type { RichTextEditorProps, TiptapEditor } from "@repo/rich-text";
+import { act, render } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mockUploadMutateAsync = vi.fn();
@@ -26,18 +26,6 @@ vi.mock("../../hooks/use-attachments", () => ({
   }),
 }));
 
-const mockUseLiveblocksExtension = vi.fn((..._options: unknown[]) => ({}));
-
-vi.mock("@repo/collaboration/client/tiptap", () => ({
-  useIsEditorReady: () => false,
-  useLiveblocksExtension: (...options: unknown[]) =>
-    mockUseLiveblocksExtension(...options),
-}));
-
-vi.mock("@liveblocks/react", () => ({
-  useRoom: () => ({ id: "org-1:artifact:ISS-1" }),
-}));
-
 const docSyncProbe = vi.hoisted(() => ({
   state: undefined as { room: { provider: object } | null } | undefined,
   isSynced: false,
@@ -46,7 +34,6 @@ const docSyncProbe = vi.hoisted(() => ({
 
 vi.mock("@repo/collaboration/client/doc-sync-room", () => ({
   useDocSyncRoom: () => docSyncProbe.state,
-  useIsOnDocSync: () => docSyncProbe.state !== undefined,
   useDocSyncIsSynced: () => docSyncProbe.isSynced,
 }));
 
@@ -56,6 +43,12 @@ vi.mock("@repo/collaboration/client/doc-sync-extension", () => ({
 }));
 
 import { RichTextEditorHost } from "../rich-text-editor-host";
+
+function createEditor(): TiptapEditor {
+  const editor = {} as TiptapEditor;
+  act(() => latestRichTextProps().onEditorReady?.(editor));
+  return editor;
+}
 
 function latestRichTextProps() {
   const props = mockRichTextEditor.mock.calls.at(-1)?.[0];
@@ -80,7 +73,7 @@ describe("RichTextEditorHost inline image options", () => {
     render(
       <RichTextEditorHost
         documentId="doc-1"
-        editorUsesLiveblocksContent={false}
+        editorUsesRoomContent={false}
         onChange={() => undefined}
         value="![diagram](attachment://00000000-0000-4000-8000-000000000001)"
       />
@@ -105,7 +98,7 @@ describe("RichTextEditorHost inline image options", () => {
     render(
       <RichTextEditorHost
         documentId="doc-1"
-        editorUsesLiveblocksContent={false}
+        editorUsesRoomContent={false}
         onChange={() => undefined}
         value=""
       />
@@ -118,43 +111,6 @@ describe("RichTextEditorHost inline image options", () => {
   });
 });
 
-describe("RichTextEditorHost Liveblocks extension", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    docSyncProbe.state = undefined;
-  });
-
-  it("asks for the extension with no options", () => {
-    // `usePrewarmDocumentRoom` creates the room's Yjs provider with no options
-    // before this editor mounts, and the extension adopts that cached provider.
-    // Passing options here would be silently ignored for a prewarmed room, so
-    // anyone adding one has to revisit the prewarm first.
-    render(
-      <RichTextEditorHost
-        documentId="doc-1"
-        editorUsesLiveblocksContent
-        onChange={() => undefined}
-        value=""
-      />
-    );
-
-    expect(mockUseLiveblocksExtension.mock.calls).toEqual([[]]);
-  });
-
-  it("keeps the editor's empty-room seed", () => {
-    render(
-      <RichTextEditorHost
-        documentId="doc-1"
-        editorUsesLiveblocksContent
-        onChange={() => undefined}
-        value="# v1"
-      />
-    );
-
-    expect(latestRichTextProps().skipEmptyRoomSeed).toBeUndefined();
-  });
-});
-
 describe("RichTextEditorHost on doc-sync", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -162,33 +118,18 @@ describe("RichTextEditorHost on doc-sync", () => {
     docSyncProbe.isSynced = false;
   });
 
-  it("fills the collaboration slot from the doc-sync room, never Liveblocks", () => {
+  it("fills the collaboration slot from the doc-sync room", () => {
     render(
       <RichTextEditorHost
         documentId="doc-1"
-        editorUsesLiveblocksContent
+        editorUsesRoomContent
         onChange={() => undefined}
         value=""
       />
     );
 
     const props = latestRichTextProps();
-    expect(props.liveblocksExtension).toBe(docSyncProbe.extension);
-    expect(props.liveblocksIsReady).toBe(false);
-    expect(mockUseLiveblocksExtension).not.toHaveBeenCalled();
-  });
-
-  it("leaves seeding an empty document to the service", () => {
-    render(
-      <RichTextEditorHost
-        documentId="doc-1"
-        editorUsesLiveblocksContent
-        onChange={() => undefined}
-        value="# v1"
-      />
-    );
-
-    expect(latestRichTextProps().skipEmptyRoomSeed).toBe(true);
+    expect(props.collaborationExtension).toBe(docSyncProbe.extension);
   });
 
   it("renders no editor while the room connects", () => {
@@ -196,24 +137,21 @@ describe("RichTextEditorHost on doc-sync", () => {
     render(
       <RichTextEditorHost
         documentId="doc-1"
-        editorUsesLiveblocksContent
+        editorUsesRoomContent
         onChange={() => undefined}
         value=""
       />
     );
 
     expect(mockRichTextEditor).not.toHaveBeenCalled();
-    expect(mockUseLiveblocksExtension).not.toHaveBeenCalled();
   });
 
   it("signals content-ready once per room after the first sync", () => {
     const onContentReady = vi.fn();
-    // A fresh callback per render, as an inline arrow in a parent would be, so
-    // only the once-per-room guard keeps the signal from repeating.
     const view = render(
       <RichTextEditorHost
         documentId="doc-1"
-        editorUsesLiveblocksContent
+        editorUsesRoomContent
         onChange={() => undefined}
         onContentReady={() => onContentReady()}
         value=""
@@ -226,31 +164,58 @@ describe("RichTextEditorHost on doc-sync", () => {
       view.rerender(
         <RichTextEditorHost
           documentId="doc-1"
-          editorUsesLiveblocksContent
+          editorUsesRoomContent
           onChange={() => undefined}
           onContentReady={() => onContentReady()}
           value=""
         />
       );
     rerender();
+    createEditor();
+    rerender();
     rerender();
     expect(onContentReady).toHaveBeenCalledTimes(1);
 
     docSyncProbe.state = { room: { provider: {} } };
     rerender();
+    createEditor();
     expect(onContentReady).toHaveBeenCalledTimes(2);
+  });
+
+  it("signals content-ready only once the editor exists, though the room synced first", () => {
+    docSyncProbe.isSynced = true;
+    const onContentReady = vi.fn();
+    const onEditorReady = vi.fn();
+    render(
+      <RichTextEditorHost
+        documentId="doc-1"
+        editorUsesRoomContent
+        onChange={() => undefined}
+        onContentReady={onContentReady}
+        onEditorReady={onEditorReady}
+        value=""
+      />
+    );
+    expect(onContentReady).not.toHaveBeenCalled();
+
+    const editor = createEditor();
+    expect(onEditorReady).toHaveBeenCalledWith(editor);
+    expect(onContentReady).toHaveBeenCalledTimes(1);
+    expect(onEditorReady.mock.invocationCallOrder[0]).toBeLessThan(
+      onContentReady.mock.invocationCallOrder[0]
+    );
   });
 
   it("keeps a historical version on the plain editor", () => {
     render(
       <RichTextEditorHost
         documentId="doc-1"
-        editorUsesLiveblocksContent={false}
+        editorUsesRoomContent={false}
         onChange={() => undefined}
         value="# v1"
       />
     );
 
-    expect(latestRichTextProps().liveblocksExtension).toBeUndefined();
+    expect(latestRichTextProps().collaborationExtension).toBeUndefined();
   });
 });

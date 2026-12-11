@@ -1,10 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// FEA-4155: the legacy non-org `/sessions` list page was collapsed into a
-// server-side redirect to the canonical `/{orgSlug}/sessions` route (bot review
-// #3789), matching the legacy-monitoring redirect. This suite proves the
-// redirect target, not the old rendered layout (which is gone).
-
 const mocks = vi.hoisted(() => ({
   auth: vi.fn(),
   redirect: vi.fn(),

@@ -12,6 +12,7 @@ import { ArtifactType, withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
 import { afterEach, describe, expect, it } from "vitest";
 import { persistedGitHubRepositoryAuthority } from "@/__tests__/fixtures/repository-default-authority";
+import { drainUntilQuiescent } from "@/__tests__/support/stored-values/drain-until-quiescent";
 import {
   createCommittedTestOrganizationTracker,
   createTestUser,
@@ -25,27 +26,6 @@ import {
   listServerPageBranches,
 } from "@/app/branches/branch-read-service/server-page-list";
 
-/**
- * ISS-10298 (davetho review on #7545) — the SQL page/total/facet read and the
- * eligibility read that hydrates the selected ids are two statements. If a
- * selected branch were deleted or became ineligible between them, hydration
- * would drop it while the envelope kept the earlier total: an offset client then
- * receives a SHORT page and never sees the branch that moved into the vacated
- * slot.
- *
- * They are one consistent snapshot, and this is what makes that a contract
- * rather than a coincidence: `withBranchProductReadSnapshot` runs the whole list
- * read inside one REPEATABLE READ transaction, so every statement in it reads
- * the snapshot the first one took. A mutation COMMITTED between the two reads is
- * therefore invisible to the second — which is only observable if the mutation
- * really does land between them, so the interception below commits it from a
- * SEPARATE connection the moment the page statement resolves.
- *
- * `deleted_at` is the mutation because `branchCandidateWhereClause` filters on
- * it directly (`b.deleted_at IS NULL`), so a torn read drops the row for a
- * production reason rather than a contrived one.
- */
-
 const hasDatabase = Boolean(keys().DATABASE_URL);
 const describeIfDb = hasDatabase ? describe : describe.skip;
 const committedOrganizations = createCommittedTestOrganizationTracker();
@@ -54,13 +34,7 @@ afterEach(() => committedOrganizations.cleanup());
 
 const NOW = new Date("2026-08-20T12:00:00.000Z");
 const REPOSITORY = "acme/widgets";
-/**
- * The smallest page size the contract offers, plus one branch, so the first page
- * is FULL and a second one exists. A torn read shortens the first page and
- * leaves the overflow branch reachable at no offset at all.
- */
 const PAGE_LIMIT = BRANCH_LIST_SERVER_PAGE_SIZE;
-/** Zero-padded so the ascending name sort is the seeding order. */
 const BRANCH_NAMES = Array.from(
   { length: PAGE_LIMIT + 1 },
   (_unused, index) => `feat/branch-${String(index).padStart(2, "0")}`
@@ -77,11 +51,6 @@ function operationQuery(): BranchListOperationQuery {
   } as BranchListOperationQuery;
 }
 
-/**
- * Commit `mutate` on its own connection once the page statement has resolved
- * and before the eligibility read that consumes its ids. The page read is the
- * first `$queryRaw` the list read issues, so the first call IS the seam.
- */
 function mutatingBetweenReads<Client extends BranchReadClient>(
   db: Client,
   mutate: () => Promise<unknown>
@@ -105,19 +74,6 @@ function mutatingBetweenReads<Client extends BranchReadClient>(
   });
 }
 
-/**
- * Run the list read, soft-deleting `artifactId` at the seam between its two
- * statements.
- *
- * The mutation is scheduled OUTSIDE the read transaction on purpose. `withDb`
- * joins an ambient transaction through an `AsyncLocalStorage` store, so a
- * `withDb` call made from inside the snapshot callback would run the delete on
- * the snapshot's OWN connection — which every read after it then sees, proving
- * nothing about isolation. Registering the continuation out here binds it to the
- * outer context, so it commits on a connection of its own; the seam then
- * releases it and awaits it, which is what orders the commit strictly between
- * the two reads.
- */
 async function readListDeletingBetweenReads(
   organizationId: string,
   artifactId: string
@@ -227,14 +183,12 @@ describeIfDb("Branch list page and hydration share one snapshot", () => {
     );
     const deletedId = selectedIds.at(-1) ?? "";
 
+    await drainUntilQuiescent();
     const response = await readListDeletingBetweenReads(
       organizationId,
       deletedId
     );
 
-    // The mutation is the whole premise, so prove it landed before reading
-    // anything into the page: an interceptor that never fired would make every
-    // assertion below a restatement of the ordinary path.
     await expect(
       withDb((db) =>
         db.branchDetail.findFirst({
@@ -244,14 +198,9 @@ describeIfDb("Branch list page and hydration share one snapshot", () => {
       )
     ).resolves.not.toBeNull();
 
-    // A full page, in the order the page statement named, with the branch that
-    // was deleted mid-read still on it. Selection and hydration disagreeing
-    // would drop it and leave a short page under an unchanged total.
     expect(response.items.map((item) => item.id)).toEqual(selectedIds);
     expect(response.total).toBe(BRANCH_NAMES.length);
     expect(response.hasMore).toBe(true);
-    // And nothing was skipped: the overflow branch is still reached at the next
-    // offset rather than having slid into a vacated slot on this one.
     expect(response.items.map((item) => item.id)).not.toContain(
       branchIdByName.get(BRANCH_NAMES[PAGE_LIMIT] ?? "")
     );

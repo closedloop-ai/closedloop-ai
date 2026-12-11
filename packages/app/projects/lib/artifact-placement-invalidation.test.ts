@@ -1,4 +1,4 @@
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import { projectTreeKeys } from "../hooks/project-tree-keys";
 import { projectArtifactBoardPageKeys } from "../hooks/use-project-artifact-board-page";
@@ -23,5 +23,36 @@ describe("invalidateArtifactPlacementViews", () => {
         projectArtifactBoardPageKeys.project(projectId)
       );
     }
+  });
+});
+
+describe("invalidateArtifactPlacementViews refetch count (ISS-13043)", () => {
+  it("refetches an observed root-pages tree once, not once per invalidation owner", async () => {
+    const queryClient = new QueryClient();
+    const queryFn = vi.fn(async () => ({ pages: [], pageParams: [] }));
+    const observer = new QueryObserver(queryClient, {
+      queryFn,
+      queryKey: [
+        ...projectTreeKeys.withDetails(SOURCE_PROJECT_ID),
+        "root-pages",
+      ],
+      staleTime: Number.POSITIVE_INFINITY,
+    });
+    const unsubscribe = observer.subscribe(() => undefined);
+    await vi.waitFor(() => expect(queryFn).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() =>
+      expect(observer.getCurrentResult().isFetching).toBe(false)
+    );
+
+    invalidateArtifactPlacementViews(queryClient, {
+      affectedArtifactIds: ["artifact-1"],
+      affectedProjectIds: [SOURCE_PROJECT_ID],
+    });
+    await vi.waitFor(() =>
+      expect(observer.getCurrentResult().isFetching).toBe(false)
+    );
+
+    expect(queryFn).toHaveBeenCalledTimes(2);
+    unsubscribe();
   });
 });

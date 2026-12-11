@@ -1,14 +1,6 @@
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-/**
- * ISS-12043: a local S3-compatible store (`AWS_S3_ENDPOINT`, the vibe
- * environment's MinIO) rejects multipart uploads naming INTELLIGENT_TIERING, so
- * transcript uploads carry no storage class there. With the endpoint unset,
- * `transcript-storage.test.ts` pins INTELLIGENT_TIERING on both paths; this
- * suite builds the module both ways so one file shows the switch.
- */
-
 const { s3Send, env } = vi.hoisted(() => ({
   s3Send: vi.fn(),
   env: {} as Record<string, string | undefined>,

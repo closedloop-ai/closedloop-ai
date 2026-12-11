@@ -1,12 +1,3 @@
-/**
- * ISS-12344 decision record (comment thread th_1__bTDiF9jNPx9ebLHmn0, Perrin
- * Upcott 2026-10-09): once a GitHub read has filed a PR under its head, a
- * later desktop sync carrying a different head must not re-file it, from any
- * desktop build. A PR GitHub has not read keeps today's desktop filing.
- *
- * Driven through the real sync service over the in-memory PR-detail harness,
- * whose row store keys on the production identity and never echoes a query.
- */
 import { ArtifactType } from "@repo/api/src/types/artifact";
 import { GitHubFetchMechanism } from "@repo/api/src/types/github-read-model";
 import {
@@ -88,7 +79,6 @@ describe("desktop PR lane after a GitHub-head move", () => {
       branches: BRANCHES,
     });
 
-    // The command gave both PRs its one head.
     await syncPrDetailRefs([
       prDetailRef({ prNumber: 42 }),
       prDetailRef({ prNumber: 43 }),
@@ -112,14 +102,12 @@ describe("desktop PR lane after a GitHub-head move", () => {
 const HEAD_A_BRANCH_ARTIFACT_ID = "branch-artifact-github-head-a";
 const HEAD_B_BRANCH_ARTIFACT_ID = "branch-artifact-github-head-b";
 
-/** The command's one head (the harness ref's `feat/x`) plus two GitHub heads. */
 const BRANCHES = [
   { artifactId: COMMAND_BRANCH_ARTIFACT_ID, branchName: "feat/x" },
   { artifactId: HEAD_A_BRANCH_ARTIFACT_ID, branchName: "feat/github-head-a" },
   { artifactId: HEAD_B_BRANCH_ARTIFACT_ID, branchName: "feat/github-head-b" },
 ];
 
-/** A row a GitHub read already moved under its head (provider-read facts). */
 function movedRow(number: number, branchArtifactId: string): SeededPrDetailRow {
   return {
     id: `pr-${number}`,
@@ -134,7 +122,6 @@ function movedRow(number: number, branchArtifactId: string): SeededPrDetailRow {
   };
 }
 
-/** The PR ref an older desktop build sends: no observation time, no facts. */
 function installedBuildRef(prNumber: number): SyncedArtifactRef {
   return {
     kind: ArtifactRefTargetKind.PullRequest,

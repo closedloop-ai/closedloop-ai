@@ -6,10 +6,6 @@ type RouteErrorFallbackProps = {
   onRetry: () => void;
 };
 
-/**
- * The failed-route screen, shared by the web `app/error.tsx` boundary and the
- * Desktop detail-route boundary. Reporting stays with each host's boundary.
- */
 export function RouteErrorFallback({
   onRetry,
 }: Readonly<RouteErrorFallbackProps>) {

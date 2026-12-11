@@ -12,17 +12,12 @@ export type BranchPushCommitEvidence = {
   availability: BranchIdentityAvailability;
 };
 
-/** The PR's base repository and number, not the Branch's head repository. */
 export type AssociatedPullRequestRef = {
   owner: string;
   repo: string;
   number: number;
 };
 
-/**
- * Enumerate bounded PR and live-ref commits whose check suites may identify
- * historical Branch pushes. A full page never proves all pushes were found.
- */
 export async function getBranchPushCommitShas(
   octokit: Pick<Octokit, "rest">,
   input: {

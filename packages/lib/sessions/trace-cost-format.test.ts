@@ -27,25 +27,12 @@ describe("formatTraceCostPrecise — sub-cent trace cost", () => {
   });
 
   it("states a bound below the 4dp floor rather than a fabricated zero", () => {
-    // ISS-4919 (review thread). This test previously pinned "$0.00" here — the
-    // behavior the app-layer twin `formatCostPrecise` had already stopped
-    // producing. That divergence was the defect: the SAME session dollars read
-    // "< $0.0001" in the branch activity timeline and a flat "$0.00" in the
-    // session-detail trace and the collapsed sub-agent box. Two surfaces, one
-    // record, two claims.
-    //
-    // Below the 4dp floor no figure is faithful, so the honest statement is a
-    // bound, not a rounded-down zero. A truly negligible slice is still not
-    // given false precision — it is given the truth about its own magnitude.
     expect(formatTraceCostPrecise(0.000_001)).toBe("< $0.0001");
     expect(formatTraceCostPrecise(0.000_001)).not.toBe("$0.00");
-    // The negative mirror, so a credit below the floor reads as its own bound.
     expect(formatTraceCostPrecise(-0.000_001)).toBe("> -$0.0001");
   });
 
   it("keeps an exact zero distinct from a rounded-down nonzero", () => {
-    // The whole point of the bound: "free" and "too small to show" must never
-    // render the same string.
     expect(formatTraceCostPrecise(0)).toBe("$0.00");
     expect(formatTraceCostPrecise(0)).not.toBe(
       formatTraceCostPrecise(0.000_001)

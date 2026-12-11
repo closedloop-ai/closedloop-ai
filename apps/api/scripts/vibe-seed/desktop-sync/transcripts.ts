@@ -39,24 +39,6 @@ import {
   resolveDesktopSyncTargets,
 } from "./sync-target";
 
-/**
- * ISS-12017: the transcript archive lane for every ingested session, through
- * `transcriptSyncService`, the service behind `/desktop/transcripts/*`.
- *
- * With `TRANSCRIPTS_BUCKET` configured (the vibe environment points it at its
- * local object store), each session's main transcript is uploaded exactly as a
- * signed-in Desktop uploads it: the golden corpus file's complete lines,
- * redacted by the shared JSONL redactor, planned with `sync-plan`, PUT to the
- * presigned URL, and finalized with `complete`. The stage then reads one
- * transcript back through the service behind
- * `GET /agent-sessions/[id]/transcript` and fetches its presigned URL.
- *
- * Without a bucket, a signed-in Desktop's `sync-plan` answers 503
- * `upstream_not_configured` while `skip` answers 200, so its lane gives up each
- * file with `environment_unavailable` (`docs/desktop-sync/transcript-lane.md`,
- * "Terminal skip reasons"); the stage replays that terminal state instead.
- */
-
 export const DESKTOP_TRANSCRIPTS_STAGE = "desktop-transcripts";
 
 const REPO_ROOT = fileURLToPath(new URL("../../../../../", import.meta.url));
@@ -72,7 +54,6 @@ export type IngestedSession = {
 export type UploadedTranscript = {
   readonly artifactId: string;
   readonly sha256Hex: string;
-  /** The archive already held these bytes, so `sync-plan` answered `noop`. */
   readonly unchanged: boolean;
 };
 
@@ -124,11 +105,6 @@ export async function syncGoldenTranscripts(
   await proveTranscriptReadable(proof.target, proof.transcript);
 }
 
-/**
- * The golden corpus file holding a session's main transcript: Claude names it
- * `<id>.jsonl`, Codex `rollout-<stamp>-<id>.jsonl`. Null when the dossier has
- * no JSONL main transcript (OpenCode keeps its sessions in `opencode.db`).
- */
 export function findMainTranscriptSource(
   corpusDir: string,
   externalSessionId: string
@@ -197,8 +173,6 @@ async function uploadMainTranscript(
   sourcePath: string,
   timeMap: VibeCorpusTimeMap
 ): Promise<UploadedTranscript> {
-  // ISS-12135: the transcript reads as the Acme work the vibe store holds, on
-  // the clock the store build moved the session's own row to.
   return await archiveMainTranscript(
     target,
     session,
@@ -207,11 +181,6 @@ async function uploadMainTranscript(
   );
 }
 
-/**
- * Archives one session's main transcript as a signed-in Desktop does: the
- * complete JSONL lines, redacted, planned with `sync-plan`, PUT to the
- * presigned URL and finalized with `complete`.
- */
 export async function archiveMainTranscript(
   target: DesktopSyncTarget,
   session: IngestedSession,
@@ -281,7 +250,6 @@ export async function archiveMainTranscript(
   return { ...uploaded, unchanged: false };
 }
 
-/** The PUT a Desktop makes for a `fullPut` plan (`desktop-transcripts-client.ts`). */
 async function putTranscript(
   url: string,
   bytes: Uint8Array<ArrayBuffer>,
@@ -303,11 +271,6 @@ async function putTranscript(
   }
 }
 
-/**
- * Reads one uploaded transcript back the way the session detail does: the
- * descriptor from the read service, then its presigned URL, and checks the
- * bytes that come back are the bytes uploaded.
- */
 async function proveTranscriptReadable(
   target: DesktopSyncTarget,
   transcript: UploadedTranscript
@@ -360,7 +323,6 @@ export async function skipMainTranscript(
   }
 }
 
-/** The complete JSONL lines of a source file, redacted as the Desktop archives them. */
 async function redactCompleteLines(
   raw: Uint8Array
 ): Promise<Uint8Array<ArrayBuffer>> {
@@ -397,12 +359,6 @@ function sha256Hex(value: string | Uint8Array): string {
   return createHash("sha256").update(value).digest("hex");
 }
 
-/**
- * The time map the store build applied, recorded beside the store, plus the
- * shift this run adds to every row it reads from that store
- * (`target.shift`, nonzero when the store was prepared at another `now`), so a
- * transcript lands on the same clock as its session row.
- */
 function readCorpusTimeMap(target: DesktopSyncTarget): VibeCorpusTimeMap {
   const mapPath = vibeCorpusTimeMapPath(target.storePath);
   if (!existsSync(mapPath)) {

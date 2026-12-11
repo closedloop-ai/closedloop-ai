@@ -1,18 +1,3 @@
-/**
- * @file sync-lane-quiesce.test.ts
- * @description ISS-4903 — the shutdown path must drain the db-host CONSUMERS
- * before the db-host is disposed, and must never report `clean` while a lane is
- * still executing work.
- *
- * The bug this pins: `stop()` cleared each lane's timers and returned, so a tick
- * already in the air kept reading/writing a handle the sequence then tore down.
- * Shutdown logged `clean`; 20ms later five subsystems failed with `db-host
- * exited (code: 0)`. These tests assert both halves of the fix — the bounded
- * drain, and the verdict that can no longer lie about it.
- *
- * Timing is fully injected (`setTimeoutFn`/`clearTimeoutFn`), so nothing here
- * depends on the wall clock (FEA-2399 `test:node` determinism).
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import {
@@ -26,11 +11,6 @@ import {
 
 const BUDGET_MS = 2000;
 
-/**
- * Timer seam that never fires on its own: a test fires the budget explicitly
- * when it wants the timed-out branch, and records every clear so a leaked
- * handle is observable.
- */
 function makeManualTimers() {
   const fired: Array<() => void> = [];
   const cleared: unknown[] = [];
@@ -49,7 +29,6 @@ function makeManualTimers() {
     deps: { setTimeoutFn, clearTimeoutFn },
     cleared,
     fired,
-    /** Fire every scheduled budget timer (the "budget elapsed" branch). */
     expire(): void {
       for (const callback of handles.values()) {
         fired.push(callback);
@@ -62,18 +41,13 @@ function makeManualTimers() {
   };
 }
 
-/** A promise plus its resolver — the sanctioned alternative to a poll loop. */
 function deferred<T = void>(): {
   promise: Promise<T>;
   resolve: (value: T) => void;
   reject: (error: unknown) => void;
 } {
-  let resolve: (value: T) => void = () => {
-    // Replaced synchronously below.
-  };
-  let reject: (error: unknown) => void = () => {
-    // Replaced synchronously below.
-  };
+  let resolve: (value: T) => void = () => {};
+  let reject: (error: unknown) => void = () => {};
   const promise = new Promise<T>((res, rej) => {
     resolve = res;
     reject = rej;
@@ -111,8 +85,6 @@ test("ISS-4903: quiesce reports timed_out while work is STILL in the air", async
 
   const timers = makeManualTimers();
   const quiescing = tracker.quiesce(BUDGET_MS, timers.deps);
-  // The lane never settles; the budget elapses instead. This is the case the
-  // old code silently reported as `clean`.
   timers.expire();
 
   assert.equal(
@@ -121,15 +93,12 @@ test("ISS-4903: quiesce reports timed_out while work is STILL in the air", async
     "a lane still running at the budget must NOT be reported as drained"
   );
   assert.equal(tracker.pendingCount, 1, "the task really is still in the air");
-  // Release the wedged task so the test leaves no dangling work.
   wedged.resolve();
 });
 
 test("ISS-4903: a task that REJECTS still counts as settled (drained, not stuck)", async () => {
   const tracker = new BackgroundTaskTracker();
   const failing = deferred();
-  // The lane owns its own rejection handling; the tracker must not turn a
-  // failed-but-finished task into a permanently un-drainable lane.
   tracker.track(failing.promise.catch(() => undefined));
   const timers = makeManualTimers();
   const quiescing = tracker.quiesce(BUDGET_MS, timers.deps);
@@ -171,8 +140,6 @@ test("ISS-4903: quiesceSyncLanes names ONLY the lanes that did not drain", async
           quiesce: () => Promise.resolve(QuiesceOutcome.TimedOut),
         },
       ],
-      // `quiesceSyncLanes` owns no timers of its own — each lane honors the
-      // budget inside its own `quiesce`, so there is no timer-deps parameter.
       BUDGET_MS
     );
     return await pending;

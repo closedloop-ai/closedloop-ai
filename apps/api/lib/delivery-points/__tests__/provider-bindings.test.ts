@@ -8,9 +8,6 @@ import {
 
 describe("delivery provider bindings", () => {
   it("binds every numerator provider", () => {
-    // The `Record<NumeratorProvider, …>` annotation is the compile-time gate: a
-    // new provider fails `tsc` here until it declares how it is sourced. This
-    // is its runtime twin, catching a member left out at runtime by a cast.
     for (const providerId of Object.values(NumeratorProvider)) {
       expect(DELIVERY_PROVIDER_BINDINGS[providerId]).toBeDefined();
     }

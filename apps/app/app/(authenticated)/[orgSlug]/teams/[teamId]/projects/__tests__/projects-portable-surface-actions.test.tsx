@@ -1,18 +1,9 @@
 import type { ProjectWithDetails } from "@repo/api/src/types/project";
 import { ProjectStatus } from "@repo/api/src/types/project";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ProjectsPortableSurface } from "../components/projects-portable-surface";
-
-/**
- * ISS-10476: the promoted surface replaces a table that offered archive,
- * unarchive and delete on every row, plus inline due-date, owner and priority
- * editing in the cells. Flipping the key must be a surface swap, not a
- * capability regression, so these drive the real controls and assert the HOST
- * handler each one reached — a prop that was never rendered, or a control wired
- * to nothing, would both survive a render-only assertion.
- */
 
 const ARCHIVE_ITEM = /Archive project/;
 const UNARCHIVE_ITEM = /Unarchive project/;
@@ -21,6 +12,7 @@ const DELETE_CONFIRM = /^Delete$/;
 const FAVORITE_ITEM = /Add to Favorites/;
 const HIGH_PRIORITY_ITEM = /^High$/;
 const TARGET_DAY_BUTTON = /September 17th, 2026/;
+const CREATE_PROJECT = "Create Project";
 
 const toggleFavoriteMock = vi.fn();
 
@@ -36,23 +28,21 @@ vi.mock("@repo/app/users/hooks/use-users", () => ({
   useOrganizationUsers: () => ({ data: [ORGANIZATION_USER] }),
 }));
 
-// cmdk (the Command list inside UserSelectPopover) needs ResizeObserver, which
-// jsdom does not implement.
 class MockResizeObserver {
-  observe() {
-    // no-op
-  }
-  unobserve() {
-    // no-op
-  }
-  disconnect() {
-    // no-op
-  }
+  observe() {}
+  unobserve() {}
+  disconnect() {}
 }
 vi.stubGlobal("ResizeObserver", MockResizeObserver);
 
 vi.mock("@repo/navigation/use-navigation", () => ({
   useNavigation: () => ({ navigate: vi.fn() }),
+}));
+vi.mock("@repo/navigation/use-path", () => ({
+  usePath: () => "/acme/teams/team-1/projects",
+}));
+vi.mock("@repo/navigation/use-search-params-value", () => ({
+  useSearchParamsValue: () => new URLSearchParams(),
 }));
 
 vi.mock("@repo/app/projects/hooks/use-projects", () => ({
@@ -85,7 +75,6 @@ function renderSurface(overrides?: Partial<ProjectWithDetails>) {
       orgSlug="acme"
       projects={[{ ...PROJECT, ...overrides }]}
       teamId="team-1"
-      viewStateKey={null}
     />
   );
   return {
@@ -97,15 +86,10 @@ function renderSurface(overrides?: Partial<ProjectWithDetails>) {
   };
 }
 
-async function openRowMenu() {
-  await userEvent.click(screen.getByRole("button", { name: "Open menu" }));
+function openRowMenu() {
+  fireEvent.contextMenu(screen.getByText("Apollo"));
 }
 
-/**
- * The control inside ONE data cell of the project's own row. Scoped by the
- * grid's `data-column-id`, because the column HEADER buttons carry the same
- * names ("Owner", "Due Date") and an unscoped query finds both.
- */
 function cellControl(columnId: string): HTMLElement {
   const row = screen.getByText("Apollo").closest('[role="row"]');
   if (!row) {
@@ -123,11 +107,9 @@ describe("ProjectsPortableSurface keeps the row's project management actions", (
     vi.clearAllMocks();
   });
 
-  it("keeps the prototype heading", () => {
+  it("draws no heading band: the host's shell header owns the page h1 (ISS-14411)", () => {
     renderSurface();
-    expect(
-      screen.getByRole("heading", { name: "Projects", level: 1 })
-    ).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
   });
 
   it("keeps favorites and archive reachable after switching to Board", async () => {
@@ -135,7 +117,7 @@ describe("ProjectsPortableSurface keeps the row's project management actions", (
     await userEvent.click(
       screen.getAllByRole("radio", { name: "Board view" })[0]
     );
-    await openRowMenu();
+    await userEvent.click(screen.getByRole("button", { name: "Open menu" }));
     await userEvent.click(
       await screen.findByRole("menuitem", { name: FAVORITE_ITEM })
     );
@@ -143,7 +125,7 @@ describe("ProjectsPortableSurface keeps the row's project management actions", (
       projectId: "project-1",
       isFavorite: false,
     });
-    await openRowMenu();
+    await userEvent.click(screen.getByRole("button", { name: "Open menu" }));
     await userEvent.click(
       await screen.findByRole("menuitem", { name: ARCHIVE_ITEM })
     );
@@ -156,7 +138,7 @@ describe("ProjectsPortableSurface keeps the row's project management actions", (
 
   it("archives through the host's status handler", async () => {
     const { onUpdateStatus } = renderSurface();
-    await openRowMenu();
+    openRowMenu();
     await userEvent.click(
       await screen.findByRole("menuitem", { name: ARCHIVE_ITEM })
     );
@@ -171,7 +153,7 @@ describe("ProjectsPortableSurface keeps the row's project management actions", (
     const { onUpdateStatus } = renderSurface({
       status: ProjectStatus.Archived,
     });
-    await openRowMenu();
+    openRowMenu();
     await userEvent.click(
       await screen.findByRole("menuitem", { name: UNARCHIVE_ITEM })
     );
@@ -184,7 +166,7 @@ describe("ProjectsPortableSurface keeps the row's project management actions", (
 
   it("routes Delete through the confirmation dialog to the host handler", async () => {
     const { onDelete } = renderSurface();
-    await openRowMenu();
+    openRowMenu();
     await userEvent.click(
       await screen.findByRole("menuitem", { name: DELETE_ITEM })
     );
@@ -197,7 +179,7 @@ describe("ProjectsPortableSurface keeps the row's project management actions", (
 
   it("favorites through the shared mutation", async () => {
     renderSurface();
-    await openRowMenu();
+    openRowMenu();
     await userEvent.click(
       await screen.findByRole("menuitem", { name: FAVORITE_ITEM })
     );
@@ -228,8 +210,6 @@ describe("ProjectsPortableSurface keeps the row's project management actions", (
       targetDate: new Date("2026-09-10T00:00:00.000Z"),
     } as Partial<ProjectWithDetails>);
     await userEvent.click(cellControl("dueDate"));
-    // The picker opens on the row's own month, so the day cell below exists
-    // only if the trigger carried the stored value into it.
     await userEvent.click(
       await screen.findByRole("button", { name: TARGET_DAY_BUTTON })
     );
@@ -243,5 +223,38 @@ describe("ProjectsPortableSurface keeps the row's project management actions", (
     renderSurface({ updatedAt: undefined as unknown as Date });
     expect(screen.getByText("Apollo")).toBeInTheDocument();
     expect(screen.getByText("Unknown")).toBeInTheDocument();
+  });
+});
+
+describe("ProjectsPortableSurface archived mode (ISS-13096)", () => {
+  function renderEmptySurface(archived: boolean) {
+    render(
+      <ProjectsPortableSurface
+        archived={archived}
+        onCreateProject={vi.fn()}
+        onDelete={vi.fn().mockResolvedValue(true)}
+        onUpdateAssignee={vi.fn()}
+        onUpdatePriority={vi.fn()}
+        onUpdateStatus={vi.fn()}
+        onUpdateTargetDate={vi.fn()}
+        orgSlug="acme"
+        projects={[]}
+        teamId="team-1"
+      />
+    );
+  }
+
+  it("offers no Create Project on the archived list", () => {
+    renderEmptySurface(true);
+
+    expect(screen.queryByRole("button", { name: CREATE_PROJECT })).toBeNull();
+  });
+
+  it("keeps Create Project on the active list", () => {
+    renderEmptySurface(false);
+
+    expect(
+      screen.getByRole("button", { name: CREATE_PROJECT })
+    ).toBeInTheDocument();
   });
 });

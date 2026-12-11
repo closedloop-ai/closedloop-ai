@@ -26,22 +26,9 @@ import { createTestOrganization } from "@/__tests__/utils/db-helpers";
 import { RepositoryIdentitySource } from "./authority-source-queries";
 import { persistSessionBranchArtifactLinks } from "./branch-links";
 
-/**
- * ISS-8070 case 1 (column-backed). `artifact_links.branch_participation_method`
- * was `VARCHAR(200)`, exactly matching the branch-ref `method` wire `.max(200)`.
- * Dropping the wire bound alone would have moved the rejection into Postgres as
- * a 22001 mid-transaction, so the migration widening the column to TEXT lands in
- * the same change.
- *
- * This drives the REAL write path — `persistSessionBranchArtifactLinks` →
- * `branchParticipationWriteData` → `artifactLink.upsert` — and asserts the value
- * reads back BYTE-IDENTICAL, not merely that nothing threw.
- */
-
 const describeIfDb = keys().DATABASE_URL ? describe : describe.skip;
 
 const REPOSITORY_FULL_NAME = "closedloop-ai/closedloop-ai";
-/** Past the retired VARCHAR(200) bound, and not adjacent to it. */
 const METHOD_CHARS_PAST_RETIRED_BOUND = 900;
 
 describeIfDb(
@@ -49,8 +36,6 @@ describeIfDb(
   () => {
     it("persists a method past the retired 200-char column bound, byte-identical", async () => {
       const method = buildLongMethod();
-      // Assert the property this fixture is assumed to have rather than trust
-      // it — a fixture that drifted under 200 would be a false green.
       expect(method.length).toBeGreaterThan(200);
 
       const fixture = await seedFixture();
@@ -59,7 +44,6 @@ describeIfDb(
         persistSessionBranchArtifactLinks(
           tx,
           fixture.organizationId,
-          null,
           fixture.sessionArtifactId,
           [
             {
@@ -80,7 +64,6 @@ describeIfDb(
         fixture.sessionArtifactId
       );
 
-      // Byte-identical, not "no error": length AND content, both directions.
       expect(stored).toHaveLength(METHOD_CHARS_PAST_RETIRED_BOUND);
       expect(stored).toBe(method);
     });
@@ -93,7 +76,6 @@ describeIfDb(
         persistSessionBranchArtifactLinks(
           tx,
           fixture.organizationId,
-          null,
           fixture.sessionArtifactId,
           [
             {

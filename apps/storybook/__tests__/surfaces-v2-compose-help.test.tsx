@@ -203,7 +203,6 @@ describe("DocsHelpFetch", () => {
       KNOWN_PAGE_PATH
     );
     expect((await get(`${DOCS_HELP_PAGE_PATH}?path=nope`)).status).toBe(404);
-    // No path param at all looks up the empty key.
     expect((await get(DOCS_HELP_PAGE_PATH)).status).toBe(404);
   });
 

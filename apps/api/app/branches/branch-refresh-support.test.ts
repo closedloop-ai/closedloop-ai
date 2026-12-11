@@ -11,7 +11,6 @@ import {
   now,
   organizationId,
 } from "@/__tests__/support/branches/branch-read-service.test-helpers";
-import type { BranchArtifactRow } from "./branch-read-service/persisted-row-read";
 
 vi.mock("@repo/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@repo/database")>();
@@ -287,10 +286,6 @@ describe("refreshTombstonedBranchPullRequest", () => {
     ],
     [GitHubServerSyncReason.Unsupported, BranchRefreshReason.NotFound],
     [GitHubServerSyncReason.Unknown, BranchRefreshReason.NotFound],
-    // pins current behavior; looks odd because GitHubServerSyncReason.Success
-    // should never reach this Failed/NotApplicable mapping path in practice,
-    // yet the switch has no case for it and falls through to the default,
-    // mapping a "success" reason to ProviderUnavailable.
     [GitHubServerSyncReason.Success, BranchRefreshReason.ProviderUnavailable],
   ];
 
@@ -336,9 +331,7 @@ describe("refreshTombstonedBranchPullRequest", () => {
 
 describe("claimPullRequestRefresh", () => {
   it("refuses to claim a refresh for a branch with no active repository", async () => {
-    const repoLessTarget = makeBranchRow({
-      repositoryId: null,
-    }) as unknown as BranchArtifactRow;
+    const repoLessTarget = makeBranchRow({ repositoryId: null });
 
     const result = await claimPullRequestRefresh(
       organizationId,
@@ -364,11 +357,11 @@ describe("consumeRefreshBudget", () => {
 
   it("resets an expired org bucket window in one write and grants budget", async () => {
     oAuthRateLimit.findUnique
-      .mockResolvedValueOnce(null) // actor bucket: no existing row, creates fresh
+      .mockResolvedValueOnce(null)
       .mockResolvedValueOnce({
         id: "org-bucket-1",
         windowExpiresAt: new Date(now.getTime() - 1),
-      }); // org bucket: window already expired
+      });
     oAuthRateLimit.updateMany.mockResolvedValueOnce({ count: 1 });
 
     const result = await consumeRefreshBudget(organizationId, actor, now);
@@ -383,14 +376,14 @@ describe("consumeRefreshBudget", () => {
 
   it("falls through to the increment write when the expired-window reset loses a race", async () => {
     oAuthRateLimit.findUnique
-      .mockResolvedValueOnce(null) // actor bucket: no existing row, creates fresh
+      .mockResolvedValueOnce(null)
       .mockResolvedValueOnce({
         id: "org-bucket-1",
         windowExpiresAt: new Date(now.getTime() - 1),
-      }); // org bucket: window already expired
+      });
     oAuthRateLimit.updateMany
-      .mockResolvedValueOnce({ count: 0 }) // reset write lost the race
-      .mockResolvedValueOnce({ count: 1 }); // increment write then succeeds
+      .mockResolvedValueOnce({ count: 0 })
+      .mockResolvedValueOnce({ count: 1 });
 
     const result = await consumeRefreshBudget(organizationId, actor, now);
 

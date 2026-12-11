@@ -15,10 +15,6 @@ import { calculateBranchListMetrics } from "./branch-list-metrics";
 import { buildAdjacentBranchMetricWindows } from "./branch-metric-windows";
 import { BranchPublicationLocSource } from "./branch-publication-loc";
 
-// Each call passes the fixture's own rollup total, which keeps these lead-time,
-// idle and LOC cases on the reconciled path. Divergence between attributed and
-// rollup cost is exercised in `branch-detail-cost-reconciliation.test.ts`.
-
 describe("ISS-6543 lifetime Branch Detail LOC per $", () => {
   it("does not change when the selected PR presentation changes", () => {
     const common = {

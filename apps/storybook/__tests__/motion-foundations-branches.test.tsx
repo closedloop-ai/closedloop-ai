@@ -1,9 +1,3 @@
-/**
- * Branch coverage for the Foundations/Motion pages that
- * `motion-foundations.test.tsx` does not reach: the v2.0 copy of the page
- * (`stories/foundations-v2/motion.stories.tsx`, same behavior as v1.0) and the
- * easing curve drawn from a resolved `cubic-bezier(...)` value on both.
- */
 import { composeStory } from "@storybook/react";
 import { act, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "storybook/test";
@@ -19,7 +13,6 @@ const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
 const TRAVELLED = "translateX(16rem)";
 const HOME = "translateX(0)";
 const BEZIER = "cubic-bezier(0.4, 0, 0.2, 1)";
-// pins current behavior; looks odd because the control points are not rounded
 const CURVE_PATH = "M 0 48 C 19.200000000000003 48, 9.600000000000001 0, 48 0";
 const LINEAR_PATH = "M 0 48 C 0 48, 48 0, 48 0";
 

@@ -17,8 +17,6 @@ function makeExtension() {
 }
 
 describe("InlineImageNode", () => {
-  // Width and layout joined src/alt as durable attrs with the image layout
-  // controls; transient upload state still must not become a node attr.
   it("registers only durable src, alt, width, and layout attrs", () => {
     const extension = makeExtension();
     const addAttributes = extension.config.addAttributes as

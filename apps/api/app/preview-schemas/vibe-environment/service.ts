@@ -39,19 +39,6 @@ import {
   withVibeEnvironment,
 } from "./service/target";
 
-/**
- * ISS-12056: what `vibe-environment.yml` asks of the stage API after
- * `/preview-schemas/ensure` has built the branch's preview schema EMPTY as a
- * vibe environment. For a seeded one: stage the runner's seeded rows
- * (`stageVibeEnvironmentRows`), upload its transcripts under the schema's key
- * prefix (`presignVibeEnvironmentObject`), and load everything in one
- * transaction bound to the person's stage Clerk org, handing them the seed's
- * signed-in person (`finalizeVibeEnvironment`).
- * For either mode: a Desktop session for the person
- * (`mintVibeEnvironmentDesktopSession`). The shared refusals live in
- * `service/target.ts`.
- */
-
 export type { VibeEnvironmentFailure } from "./service/target";
 
 export async function stageVibeEnvironmentRows(
@@ -111,12 +98,7 @@ export type VibeEnvironmentFinalized = {
   rows: number;
   transcripts: { reconciled: number; missing: number };
   clerkOrgId: string;
-  /** Whether the person's Clerk role in that org is an admin role. */
   personOrgAdmin: boolean;
-  /**
-   * ISS-12135 bug 47: who the run bound and adopted, for its log; `chosenBy`
-   * says why that org (an older API omits it).
-   */
   boundOrg: {
     clerkOrgId: string;
     name: string;
@@ -282,16 +264,10 @@ export type VibeEnvironmentPersonChecked = {
   branch: string;
   clerkOrgId: string;
   personOrgAdmin: boolean;
-  /** ISS-12135: the org's name and why it was chosen, for the run's log. */
   clerkOrgName: string;
   clerkOrgChosenBy: VibeEnvironmentOrgChoice;
 };
 
-/**
- * ISS-12135 bug 19: the finalize route's person checks, read-only and on their
- * own, so `vibe-environment.yml` can refuse a seeded request in its first
- * minute instead of after the seed. Touches no schema and nothing in Clerk.
- */
 export async function checkVibeEnvironmentPerson(
   branch: string,
   request: PersonRequest
@@ -314,7 +290,6 @@ export async function checkVibeEnvironmentPerson(
   };
 }
 
-/** {@link resolvePerson} for an org the person administers. */
 function resolveAdminPerson(
   request: PersonRequest
 ): Promise<

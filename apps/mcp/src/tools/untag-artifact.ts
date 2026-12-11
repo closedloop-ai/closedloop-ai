@@ -12,16 +12,6 @@ import {
 } from "./tag-resolution.js";
 import { requiredIdOrSlug, withErrorHandling } from "./tool-utils.js";
 
-/**
- * Register the untag-artifact tool — the inverse of tag-artifact.
- *
- * A name that matches no tag in the organization is reported as
- * `removed: false` rather than raised as an error: the desired end state (this
- * tag is not on this artifact) already holds, and the underlying route is
- * itself quietly idempotent. `removed: true` asserts that end state, not a row
- * count — `DELETE /entity-tags` uses `deleteMany` and acknowledges success
- * whether or not a row existed.
- */
 export function registerUntagArtifact(
   server: McpServer,
   apiClient: ApiClient
@@ -62,10 +52,6 @@ export function registerUntagArtifact(
           entityType: TagEntityType.Artifact,
           entityId: artifactId,
         });
-        // Hoisted deliberately: `tool-path-encoding.test.ts` scans for a
-        // template literal passed directly to apiClient.*, and URLSearchParams
-        // — not encodePathSegment — is what escapes a query string correctly.
-        // Same shape as list-attachments.ts.
         const path = `/entity-tags?${query.toString()}`;
         await apiClient.delete<UntagResponse>(path);
 
@@ -74,7 +60,6 @@ export function registerUntagArtifact(
   );
 }
 
-/** `DELETE /entity-tags` returns the shared delete acknowledgement. */
 type UntagResponse = { deleted: true };
 
 function toolText(payload: unknown) {

@@ -3,20 +3,6 @@
 import { Button } from "@repo/design-system/components/ui/button";
 import { XIcon } from "lucide-react";
 
-/**
- * The thin result-context strip: an honest count (`N`/`N+` while a cursor
- * remains) plus a Clear action, announced to assistive tech via `aria-live` so
- * a screen reader hears the count change on re-query.
- *
- * ISS-10345 moved this out of the Web host
- * (`apps/app/app/(authenticated)/[orgSlug]/search/components/search-results.tsx`)
- * and into the portable surface unchanged, so the prototype's demo host renders
- * the SAME strip the shipped page does rather than a second, drifting copy of
- * its sentence. The `+` is the whole point of the contract: the page knows how
- * many rows it has LOADED and not how many the corpus holds, so any host that
- * still has a cursor says `N+` and no host may assert a total it cannot
- * compute.
- */
 export function SearchResultCountStrip({
   query,
   loadedCount,

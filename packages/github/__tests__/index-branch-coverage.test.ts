@@ -136,7 +136,7 @@ describe("getRepositoryPullRequestsWithMetadata", () => {
     ).rejects.toThrow("Failed to fetch pull requests: Unknown error");
   });
 
-  it("defaults pageInfo, stopReason, and missingTargetNumbers when the provider omits them", async () => {
+  it("defaults pageInfo and stopReason when the provider omits them", async () => {
     mockQueryBundled.mockResolvedValueOnce({
       status: GitHubProviderResultStatus.Success,
       value: {
@@ -158,7 +158,6 @@ describe("getRepositoryPullRequestsWithMetadata", () => {
       truncated: false,
       pageInfo: { hasNextPage: false, endCursor: null },
       stopReason: GitHubBundledPullRequestsStopReason.Complete,
-      missingTargetNumbers: [],
     });
   });
 });

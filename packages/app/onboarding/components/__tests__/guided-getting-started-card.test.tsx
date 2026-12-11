@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { DESKTOP_AUTHORIZE_PATHNAME } from "@repo/api/src/types/desktop-authorize-url";
 import { OnboardingEvent } from "@repo/api/src/types/onboarding-events";
 import type { GuidedOnboardingSnapshot } from "@repo/api/src/types/onboarding-guided";
 import {
@@ -20,7 +21,7 @@ import { FeatureFlagAdapterProvider } from "@repo/app/shared/feature-flags/provi
 import { createStaticFeatureFlagAdapter } from "@repo/app/shared/feature-flags/static-feature-flag-adapter";
 import { createMemoryNavigation } from "@repo/navigation/memory-adapter";
 import { NavigationProvider } from "@repo/navigation/provider";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -40,9 +41,6 @@ vi.mock("../../hooks/use-guided-onboarding", () => ({
   useGuidedOnboardingTransition: mockGuidedHooks.useGuidedOnboardingTransition,
 }));
 
-// ISS-10942: the action carries the pending step's OWN label, not a generic
-// "Continue" / "Open Settings". Read from the canonical map so a reworded label
-// moves this file with it.
 const SYNC_ACTION_NAME =
   GETTING_STARTED_STEP_CONTENT[PendingOnboardingStep.ChooseSessionSync].label;
 const GITHUB_ACTION_NAME =
@@ -61,11 +59,56 @@ beforeEach(() => {
 });
 
 describe("GuidedGettingStartedCard", () => {
-  /**
-   * ISS-11249: the sync election resumes a PHASE, so its action is the same
-   * in-modal button every other step gets. A link here would be the Settings
-   * detour the operator reported.
-   */
+  describe.each([OnboardingHost.Web, OnboardingHost.Desktop])(
+    "%s routing",
+    (host) => {
+      it.each([
+        DESKTOP_AUTHORIZE_PATHNAME,
+        `/closedloop-ai${DESKTOP_AUTHORIZE_PATHNAME}`,
+      ])(
+        "suppresses the card on %s and restores it after navigation",
+        (pathname) => {
+          mockGuidedHooks.useGuidedOnboardingSnapshot.mockReturnValue({
+            data: readySnapshot({ githubConnected: false }),
+            isLoading: false,
+          });
+          const navigation = renderCard({ host });
+          expect(
+            screen.getByLabelText(GETTING_STARTED_CARD_LABEL)
+          ).toBeVisible();
+          expect(
+            screen.getByRole("button", { name: GITHUB_ACTION_NAME })
+          ).toBeEnabled();
+
+          act(() => navigation.navigate(pathname));
+          expect(
+            screen.queryByLabelText(GETTING_STARTED_CARD_LABEL)
+          ).toBeNull();
+
+          act(() => navigation.navigate("/dashboard"));
+          expect(
+            screen.getByLabelText(GETTING_STARTED_CARD_LABEL)
+          ).toBeVisible();
+          expect(
+            screen.getByRole("button", { name: GITHUB_ACTION_NAME })
+          ).toBeEnabled();
+        }
+      );
+
+      it.each([
+        DESKTOP_AUTHORIZE_PATHNAME,
+        `/closedloop-ai${DESKTOP_AUTHORIZE_PATHNAME}`,
+      ])("suppresses the loading skeleton on %s", (pathname) => {
+        mockGuidedHooks.useGuidedOnboardingSnapshot.mockReturnValue({
+          data: undefined,
+          isLoading: true,
+        });
+        renderCard({ host }, pathname);
+        expect(screen.queryByLabelText(GETTING_STARTED_CARD_LABEL)).toBeNull();
+      });
+    }
+  );
+
   it("renders the Desktop sync choice last as an in-modal action, not a Settings link", () => {
     renderCard({
       host: OnboardingHost.Desktop,
@@ -79,11 +122,6 @@ describe("GuidedGettingStartedCard", () => {
     expect(screen.queryByRole("link", { name: SYNC_ACTION_NAME })).toBeNull();
   });
 
-  /**
-   * ISS-11249: the denominator no longer moves with a Settings link's existence.
-   * Before the fix the same context read 2/3 with no link and 2/4 with one, which
-   * is what made "Getting started" count differently either side of sign-in.
-   */
   it("keeps the Desktop denominator at four with no Settings link in play", () => {
     const snapshot = readySnapshot({ githubConnected: false });
     mockGuidedHooks.useGuidedOnboardingSnapshot.mockReturnValue({
@@ -147,9 +185,10 @@ describe("GuidedGettingStartedCard", () => {
 });
 
 function renderCard(
-  props: Partial<ComponentProps<typeof GuidedGettingStartedCard>>
+  props: Partial<ComponentProps<typeof GuidedGettingStartedCard>>,
+  initialPath = "/dashboard"
 ) {
-  const navigation = createMemoryNavigation({ initialPath: "/dashboard" });
+  const navigation = createMemoryNavigation({ initialPath });
 
   render(
     <FeatureFlagAdapterProvider
@@ -164,6 +203,7 @@ function renderCard(
       </NavigationProvider>
     </FeatureFlagAdapterProvider>
   );
+  return navigation;
 }
 
 function readySnapshot(

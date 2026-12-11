@@ -8,16 +8,9 @@ import {
   vi,
 } from "vitest";
 
-vi.mock("@repo/database", () => ({
+vi.mock("@repo/database", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   withDb: Object.assign(vi.fn(), { tx: vi.fn() }),
-  ArtifactType: { DOCUMENT: "DOCUMENT" },
-  ArtifactSubtype: { PRD: "PRD", IMPLEMENTATION_PLAN: "IMPLEMENTATION_PLAN" },
-  GitHubInstallationStatus: {
-    ACTIVE: "ACTIVE",
-    UNINSTALLED: "UNINSTALLED",
-    PENDING_CLAIM: "PENDING_CLAIM",
-    SUSPENDED: "SUSPENDED",
-  },
 }));
 
 vi.mock("@repo/google", () => ({
@@ -132,8 +125,6 @@ beforeEach(() => {
   mockResolveEncryptedToken.mockImplementation((encrypted: string | null) =>
     Promise.resolve(encrypted)
   );
-  // What the shared builder hands a write path on its normal, encrypt-
-  // succeeded route: ciphertext only.
   mockBuildTokenColumns.mockResolvedValue({
     accessTokenEncrypted: "linear-fresh-access-ciphertext",
     refreshTokenEncrypted: "linear-fresh-refresh-ciphertext",
@@ -160,9 +151,6 @@ describe("google integration status read", () => {
 
     await googleService.getIntegration(ORG_ID);
 
-    // Exact, so this reddens on a dropped column AND on a widened select —
-    // the two routes that consume this row pass it straight to
-    // `ensureValidAccessToken` and read nothing else.
     expect(googleIntegration.returnedColumns).toEqual([
       ["accessTokenEncrypted", "refreshTokenEncrypted", "tokenExpiresAt"],
     ]);
@@ -174,8 +162,6 @@ describe("google integration status read", () => {
 
     await googleService.disconnect(ORG_ID);
 
-    // Reddens if `accessTokenEncrypted` leaves GOOGLE_TOKEN_SELECT: the row
-    // would resolve no token and nothing would be revoked.
     expect(mockRevokeToken).toHaveBeenCalledWith("google-encrypted-access");
   });
 
@@ -222,21 +208,11 @@ describe("linear token refresh through the narrowed row", () => {
       "user-1"
     );
 
-    // The success path is also the only falsifiable guard on the artifact
-    // gate's narrowed columns: dropping `subtype` or `status` from that select
-    // makes each read `undefined`, which fails the gate and reddens this. The
-    // two reject-branch tests drafted alongside it were deleted — they expect
-    // the same rejection an absent column produces, so they pass whether the
-    // select is right or missing the column entirely.
     expect(result).toEqual({ success: true, issuesCreated: 0, issues: [] });
-    // Reddens if `refreshTokenEncrypted` leaves the select: the expired row
-    // would then not be refreshed at all.
     expect(mockRefreshAccessToken).toHaveBeenCalledWith(
       "linear-encrypted-refresh"
     );
     expect(mockCreateLinearClient).toHaveBeenCalledWith("linear-fresh-access");
-    // The write-back must land on the row the narrowed read identified, with
-    // the columns the builder produced.
     expect(mockBuildTokenColumns).toHaveBeenCalledWith(
       "linear-fresh-access",
       "linear-fresh-refresh"
@@ -270,7 +246,6 @@ describe("linear token refresh through the narrowed row", () => {
       "user-1"
     );
 
-    // Guard first: with no read at all this assertion would be vacuously true.
     expect(linearIntegration.returnedColumns.length).toBeGreaterThan(0);
     expect(linearIntegration.returnedColumns.flat()).not.toContain(
       "webhookSecret"
@@ -287,9 +262,6 @@ describe("linear integration status", () => {
 
     const result = await linearService.getIntegrationStatus(ORG_ID);
 
-    // `linearOrgName` and `defaultTeamId` are the two columns this read adds on
-    // top of LINEAR_TOKEN_SELECT; nothing else in the repo asserts them, so
-    // dropping either would otherwise go straight to `undefined` in the payload.
     expect(result).toEqual({
       success: true,
       connected: true,
@@ -324,7 +296,6 @@ describe("public repository branch fetch", () => {
       })
     );
 
-    // The scrape 404s, which is fine — the assertion is the address it used.
     await expect(
       publicRepositoryService.getBranches(REPO_ID, ORG_ID, 5)
     ).rejects.toThrow("Failed to fetch branches from GitHub");

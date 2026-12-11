@@ -22,6 +22,7 @@ import {
 } from "@repo/lib/branches/branch-pull-request-metrics";
 import { toBranchFileChangeTotals } from "@/__tests__/support/branches/branch-file-change-totals.test-helpers";
 import type {
+  CloudCanonicalMetricCohortRow,
   CloudCanonicalMetricRow,
   projectCloudCanonicalMetrics,
 } from "@/app/branches/branch-canonical-metric-projection";
@@ -32,7 +33,7 @@ export function cloudRow(
   id: string,
   activityAt: string,
   number: number
-): CloudCanonicalMetricRow {
+): CloudCanonicalMetricCohortRow {
   return {
     id,
     status: BranchStatus.Open,
@@ -44,6 +45,7 @@ export function cloudRow(
       branchName: "feat/test",
       firstPushedAt: new Date(activityAt),
       pushSource: "webhook",
+      lastActivityAt: new Date(activityAt),
       activityAtoms: [
         {
           version: BranchActivityAtomVersion.V1,
@@ -227,7 +229,6 @@ export function metricParitySubset(
   };
 }
 
-/** The facts the SQL fold would publish, the same for every window the fold asks about. */
 export function pullRequestFactsFor(
   query: { startDate?: Date; endDate?: Date },
   now: Date,
@@ -244,7 +245,6 @@ export function pullRequestFactsFor(
   };
 }
 
-/** The cost facts the SQL fold would publish, the same for every window the fold asks about. */
 export function costFactsFor(
   query: { startDate?: Date; endDate?: Date },
   now: Date,
@@ -261,12 +261,8 @@ export function costFactsFor(
   };
 }
 
-/**
- * The row with one captured push whose head is the row's merged PR head, so the
- * push lane covers the merged PR and the row carries pushed LOC.
- */
 export function withCapturedPush(
-  row: CloudCanonicalMetricRow,
+  row: CloudCanonicalMetricCohortRow,
   lines: { additions: number; deletions: number }
 ) {
   const pushedAt = row.branch.firstPushedAt ?? new Date(0);

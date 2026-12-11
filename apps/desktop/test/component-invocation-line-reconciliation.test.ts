@@ -1,20 +1,3 @@
-/**
- * @file component-invocation-line-reconciliation.test.ts
- * @description ISS-10730 (#7718 review): `reportInvocationLineReconciliation`
- * shipped with no direct coverage, which is why it could count one call twice.
- *
- * An id-less mutating call still PRODUCES a candidate — the row writer falls
- * back to a synthetic external id and `invocationLineColumns` gates on kind and
- * validity, never on the id — so that call is already a null-id contribution
- * that `reconcileAttributedInvocationLines` counts unjoinable. Re-scanning
- * `session.toolUses` for every id-less delta counted it a SECOND time and
- * reported its lines as unclaimed residual while the row holding them sat in
- * `agent_component_invocations`. Only a delta the candidate genuinely REFUSED
- * (an invalid count) still needs the synthetic member.
- *
- * ISS-11084 adds the sibling `storedDiffDelta` coverage this module also
- * shipped without, pinning the one spelling the fold reads.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import type { NormalizedSession } from "../src/main/collectors/types.js";
@@ -71,8 +54,6 @@ const RESIDUAL_UNKNOWN = /residual unknown \(session reported no diffStats\)/;
 
 describe("reportInvocationLineReconciliation", () => {
   it("counts an id-less mutating call ONCE, not once per scan", () => {
-    // One call, no harness id, with a VALID delta: the candidate accepted it,
-    // so it is already a null-id contribution and must not be re-counted.
     const line = capture(session([{ diffDelta: { add: 7, del: 3 } }]), [
       candidate(null, 7, 3),
     ]);
@@ -80,9 +61,6 @@ describe("reportInvocationLineReconciliation", () => {
   });
 
   it("still counts a call whose delta the candidate REFUSED", () => {
-    // A fractional count is not storable, so `invocationLineColumns` refused it
-    // and no contribution carries it — the synthetic member is what keeps it
-    // from being dropped entirely.
     const line = capture(session([{ diffDelta: { add: 1.5, del: 0 } }]), [
       candidate(null, null, null),
     ]);
@@ -120,9 +98,6 @@ describe("storedDiffDelta", () => {
     });
   });
 
-  // ISS-11084: `events.data` is a persisted row, so a nested shape is reachable
-  // at runtime even though no build has ever written one. The retired
-  // `tool_input.diffDelta` arm must not come back by any route.
   it("ignores a delta that sits only under tool_input", () => {
     assert.equal(
       storedDiffDelta({ tool_input: { diffDelta: { add: 7, del: 2 } } }),

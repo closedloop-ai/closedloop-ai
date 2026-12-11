@@ -1,8 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ sweep: vi.fn(), auth: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  sweep: vi.fn(),
+  fold: vi.fn(),
+  auth: vi.fn(),
+}));
 vi.mock("@/app/artifact-links/service", () => ({
   artifactLinksService: { sweepExpiredTreePages: mocks.sweep },
+}));
+vi.mock("@/app/artifacts/project-tree-service", () => ({
+  projectTreeService: { foldSortMarks: mocks.fold },
 }));
 vi.mock("@/lib/auth/cron-secret", () => ({ validateCronSecret: mocks.auth }));
 
@@ -15,6 +22,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.auth.mockReturnValue(null);
   mocks.sweep.mockResolvedValue(12);
+  mocks.fold.mockResolvedValue({ folded: 30, pruned: 2 });
 });
 
 describe("tree snapshot retention route", () => {
@@ -30,6 +38,23 @@ describe("tree snapshot retention route", () => {
     expect(response.status).toBe(200);
     expect(mocks.sweep).toHaveBeenCalledTimes(1);
     expect(await response.json()).toMatchObject({ data: { deleted: 12 } });
+  });
+
+  it("ISS-14439 folds sort marks in the same run, each sweep in its own failure domain", async () => {
+    const request = new Request(
+      "http://api.test/cron/cleanup-artifact-link-tree-pages"
+    );
+    const response = await GET(request);
+    expect(mocks.fold).toHaveBeenCalledTimes(1);
+    expect(await response.json()).toMatchObject({
+      data: { deleted: 12, folded: 30, pruned: 2 },
+    });
+    mocks.sweep.mockRejectedValueOnce(new Error("database unavailable"));
+    expect((await GET(request)).status).toBe(500);
+    expect(mocks.fold).toHaveBeenCalledTimes(2);
+    mocks.fold.mockRejectedValueOnce(new Error("database unavailable"));
+    expect((await GET(request)).status).toBe(500);
+    expect(mocks.sweep).toHaveBeenCalledTimes(3);
   });
 
   it("reports a failed sweep as an error", async () => {

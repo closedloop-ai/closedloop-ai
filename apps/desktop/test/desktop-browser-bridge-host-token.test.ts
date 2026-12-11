@@ -1,14 +1,3 @@
-/**
- * @file desktop-browser-bridge-host-token.test.ts
- * @description ISS-8412 — main's half of the host-token handoff.
- *
- * The token now arrives in the Electron child's environment instead of its
- * argv, so main owes two things: it must put the token on the dev renderer URL
- * it loads in-process (or the bridge host can never authenticate), and it must
- * take the variable OUT of `process.env` so nothing it later spawns — the
- * db-host utilityProcess, every Engineer CLI — inherits a credential that mints
- * an authorized bridge host.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import {
@@ -24,11 +13,6 @@ import {
 const DEV_RENDERER_URL = "http://127.0.0.1:5199/design-system/index.html";
 const HOST_TOKEN = "h".repeat(43);
 
-// FIRST in this file on purpose: the resolver consumes `process.env` exactly
-// once per process and caches what it found, which is what makes every later
-// renderer load (the recovery reload, the health reporter's comparison) agree
-// with the initial one. A case that ran before this one would consume an unset
-// variable and leave this one asserting against the cached null.
 test("main takes the token off the environment and onto the URL it loads", () => {
   process.env[desktopBrowserBridgeHostTokenEnvVar] = HOST_TOKEN;
 
@@ -48,8 +32,6 @@ test("main takes the token off the environment and onto the URL it loads", () =>
     "the host token stayed in the environment for every child to inherit"
   );
 
-  // Stable across calls, even though the variable is gone: the recovery reload
-  // and the health reporter's recovered-URL comparison both read this again.
   assert.equal(
     resolveDevRendererUrlWithBridgeToken(
       ["electron", `--closedloop-renderer-url=${DEV_RENDERER_URL}`],

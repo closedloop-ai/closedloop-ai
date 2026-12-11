@@ -53,8 +53,6 @@ describe("agentSessionUsageQuerySchema — comparison opt-in (ISS-5809)", () => 
   });
 
   it("REJECTS comparison on the list and base schemas, which compute none", () => {
-    // Accepting a filter a route cannot honor and silently dropping it is the
-    // failure mode AGENTS.md forbids; the strict shapes reject it instead.
     expect(
       agentSessionListQuerySchema.safeParse({
         comparison: AgentSessionComparisonMode.Prior,
@@ -76,7 +74,6 @@ describe("agentSessionListQuerySchema", () => {
     });
     expect(parsed.sorts).toEqual([{ column: "priority", dir: "desc" }]);
     expect(parsed.priorities).toEqual([Priority.High, PRIORITY_UNSET_VALUE]);
-    // A single repeated-key value normalizes to an array like every facet.
     expect(
       agentSessionListQuerySchema.parse({ priorities: Priority.Low }).priorities
     ).toEqual([Priority.Low]);
@@ -152,24 +149,18 @@ describe("agentSessionListQuerySchema", () => {
     expect(parsed.costBuckets).toBeUndefined();
     expect(parsed.changePresence).toBeUndefined();
     expect(parsed.prAssociation).toBeUndefined();
-    // FEA-3284/FEA-3345: the validator leaves absent quality undefined; the
-    // server seam (`buildWhere`) resolves it to the `all` fail-open default, so
-    // an ungated caller shows every session rather than inheriting the hide gate.
     expect(parsed.quality).toBeUndefined();
   });
 
   it("parses every FEA-4145 quality-segment value and rejects unknown values", () => {
-    // All three Substantive | Idle | All segment values are accepted...
     for (const value of SESSION_QUALITY_VALUES) {
       expect(
         agentSessionListQuerySchema.parse({ quality: value }).quality
       ).toBe(value);
     }
-    // ...including `idle`, which the FEA-4145 segment newly added.
     expect(agentSessionListQuerySchema.parse({ quality: "idle" }).quality).toBe(
       "idle"
     );
-    // ...and an unsupported value is REJECTED, not silently dropped.
     expect(
       agentSessionListQuerySchema.safeParse({ quality: "bogus" }).success
     ).toBe(false);
@@ -257,9 +248,6 @@ describe("baseAgentSessionQuerySchema", () => {
     expect(result.success).toBe(false);
   });
 
-  // AGENTS.md L87-96: version-skewed Desktop clients may still send `search`
-  // after the API deploys ahead — the base schema accepts and ignores it so
-  // those clients don't get 400'd.
   it("accepts search for backward compatibility with version-skewed Desktop clients", () => {
     const result = baseAgentSessionQuerySchema.safeParse({
       search: "some query",
@@ -363,7 +351,6 @@ describe("isoDateQuerySchema — Postgres timestamp floor (ISS-8735)", () => {
 });
 
 describe("agentSessionListQuerySchema — repeatable facet bounds (ISS-9073)", () => {
-  /** `n` distinct RFC-9562 UUIDs; the facet parses each with `z.string().uuid()`. */
   function uuids(count: number): string[] {
     return Array.from(
       { length: count },
@@ -392,8 +379,6 @@ describe("agentSessionListQuerySchema — repeatable facet bounds (ISS-9073)", (
   });
 
   it("de-duplicates BEFORE capping, so one value repeated past the cap still parses to one entry", () => {
-    // A cap-then-dedupe implementation would 400 this: the width to bound is
-    // the DISTINCT set, and a client repeating one valid value costs nothing.
     const [single] = uuids(1);
     const parsed = agentSessionListQuerySchema.parse({
       userIds: Array.from(
@@ -406,9 +391,6 @@ describe("agentSessionListQuerySchema — repeatable facet bounds (ISS-9073)", (
   });
 
   it("de-duplicates the ordered sort rules on the raw entry, keeping distinct rules for one column", () => {
-    // `sorts` is built by the same helper. Two different rules on one column
-    // are both kept here (resolveSessionSortRules picks the first later), and
-    // a repeated identical rule collapses without changing the applied order.
     const distinct = agentSessionListQuerySchema.parse({
       sorts: ["cost:asc", "cost:desc"],
     });
@@ -439,17 +421,6 @@ describe("sanitizedAgentSessionCreateBodySchema — non-object bodies (ISS-9073)
   });
 });
 
-/**
- * ISS-8724: the ordered `sorts` param REJECTS a malformed or unknown entry
- * rather than dropping it, because an accept-and-drop rule renders in the
- * toolbar as applied while the order it asked for never happened. That posture
- * is the whole reason the param exists and nothing asserted it, so a rewrite
- * that reverted to dropping would have left the suite green.
- *
- * Every fixture below is an INDEPENDENT literal. Building one from
- * `AGENT_SESSION_SORT_COLUMNS` or from `parseSessionSortRule` would move the
- * expectation with the code it is guarding, and the mutation could not fail it.
- */
 describe("agentSessionListQuerySchema — ordered sort rejection (ISS-8724)", () => {
   const MALFORMED_SORT_ENTRIES = [
     ["no separator", "cost"],
@@ -470,9 +441,6 @@ describe("agentSessionListQuerySchema — ordered sort rejection (ISS-8724)", ()
     });
   }
 
-  // `parseQueryParams` hands the schema a bare STRING, not an array, when
-  // exactly one `sorts=` appears in the query — the shape a one-rule hand-built
-  // URL actually produces — and every case above uses the array form.
   it("rejects a malformed single-value sorts param, not only the array form", () => {
     const result = agentSessionListQuerySchema.safeParse({ sorts: "cost" });
 
@@ -480,9 +448,6 @@ describe("agentSessionListQuerySchema — ordered sort rejection (ISS-8724)", ()
     expect(findIssue(result.error?.issues ?? [], ["sorts", 0])).toBeDefined();
   });
 
-  // The sibling that keeps the block above from being vacuous: the SAME
-  // assertion run against a well-formed entry must come out the other way, or
-  // a schema that rejected everything would pass every case above.
   it("accepts a well-formed entry under the same assertion, in either wire form", () => {
     const asArray = agentSessionListQuerySchema.safeParse({
       sorts: ["cost:asc"],
@@ -500,10 +465,6 @@ describe("agentSessionListQuerySchema — ordered sort rejection (ISS-8724)", ()
     expect(asSingleValue.data?.sorts).toEqual([{ column: "cost", dir: "asc" }]);
   });
 
-  // REJECT, not drop. This pins the SCHEMA half only: the whole parse fails and
-  // yields no `data`, so no caller can receive a silently shortened rule list.
-  // Turning that into the 400 an operator sees is `parseQueryParams` plus
-  // `apps/api/app/agent-sessions/route.ts`, and is NOT asserted here.
   it("rejects the whole query when only the second of two rules is bad", () => {
     const result = agentSessionListQuerySchema.safeParse({
       sorts: ["cost:asc", "definitely-not-a-column:asc"],

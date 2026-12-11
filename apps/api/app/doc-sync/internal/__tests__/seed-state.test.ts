@@ -69,49 +69,20 @@ describe("publishVersionToLiveDocument", () => {
   it.each([
     {
       name: "unreachable",
-      first: { ok: false, failure: InternalCallFailure.Unreachable },
+      result: { ok: false, failure: InternalCallFailure.Unreachable },
     },
-    { name: "a 429", first: rejected(429) },
-    { name: "a 503", first: rejected(503) },
+    { name: "a 503", result: rejected(503) },
   ])(
-    "retries once after $name and returns the second result",
-    async ({ first }) => {
-      mockSeedVersion
-        .mockResolvedValueOnce(first)
-        .mockResolvedValueOnce(SEEDED);
+    "makes one attempt and returns $name: its outbox request is what retries",
+    async ({ result }) => {
+      mockSeedVersion.mockResolvedValue(result);
 
       await expect(publishVersionToLiveDocument(PUBLISH)).resolves.toEqual(
-        SEEDED
+        result
       );
-      expect(mockSeedVersion).toHaveBeenCalledTimes(2);
+      expect(mockSeedVersion).toHaveBeenCalledTimes(1);
     }
   );
-
-  it("makes at most two attempts and returns the last failure", async () => {
-    mockSeedVersion
-      .mockResolvedValueOnce(rejected(503))
-      .mockResolvedValueOnce(rejected(502));
-
-    await expect(publishVersionToLiveDocument(PUBLISH)).resolves.toEqual(
-      rejected(502)
-    );
-    expect(mockSeedVersion).toHaveBeenCalledTimes(2);
-  });
-
-  it.each([
-    { name: "a 410", result: rejected(410) },
-    {
-      name: "not configured",
-      result: { ok: false, failure: InternalCallFailure.NotConfigured },
-    },
-  ])("does not retry $name", async ({ result }) => {
-    mockSeedVersion.mockResolvedValue(result);
-
-    await expect(publishVersionToLiveDocument(PUBLISH)).resolves.toEqual(
-      result
-    );
-    expect(mockSeedVersion).toHaveBeenCalledTimes(1);
-  });
 
   it("logs nothing itself: the client logs each failed attempt", async () => {
     mockSeedVersion.mockResolvedValue(rejected(503));

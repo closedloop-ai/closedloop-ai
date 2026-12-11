@@ -1,24 +1,4 @@
-/**
- * ISS-8186 path 1: `upsertSessionsBatch` opens and awaits one transaction per
- * session, and nothing on either transport bounds the session count — ~10,000
- * minimal sessions fit inside every byte ceiling the route and the socket lane
- * apply. Left unbounded the request outruns the 60 s function ceiling and the
- * desktop's 30 s client timeout, and a client that abandoned the request reads
- * no ack, so the committed prefix is re-sent in full on every retry and nothing
- * ever converges.
- *
- * Every case here drives the REAL `upsertSessionsBatch` and asserts after the
- * call. The clock is scripted rather than measured: the readings are
- * independent literals, so nothing here asserts on real elapsed time and
- * nothing re-derives `SessionIngestWorkBudget.RuntimeMs` from the code it
- * polices.
- *
- * The convergence case is the load-bearing one. A bound that defers a tail and
- * never resumes is a drop, not a bound, so it is not enough to show the loop
- * stops — the tail has to land on a later request, and the union of the two
- * passes has to be the whole batch.
- */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   withDb: Object.assign(
@@ -34,6 +14,9 @@ const mocks = vi.hoisted(() => ({
   stampIngestWatermarkAfterFailedBatch: vi.fn(),
 }));
 
+vi.mock("./attribution/project-committed-allocations", () => ({
+  projectCommittedAllocations: vi.fn(),
+}));
 vi.mock("@repo/database", () => ({ withDb: mocks.withDb }));
 vi.mock("@repo/observability/log", () => ({
   log: { error: mocks.logError, warn: mocks.logWarn },
@@ -51,11 +34,6 @@ vi.mock("./ingest-sync-stamp", () => ({
   stampIngestSyncWatermark: mocks.stampIngestSyncWatermark,
   stampIngestWatermarkAfterFailedBatch:
     mocks.stampIngestWatermarkAfterFailedBatch,
-}));
-vi.mock("./project-resolution", () => ({
-  resolveProjectResolution: vi.fn().mockResolvedValue({
-    artifactProjectById: new Map(),
-  }),
 }));
 vi.mock("./artifact-links/slug-links", () => ({
   resolveArtifactSlugMap: vi.fn().mockResolvedValue(new Map()),
@@ -85,22 +63,14 @@ const CONTEXT = {
   computeTargetId: COMPUTE_TARGET_ID,
 };
 
-/** A reading past any plausible budget, so the check after it always trips. */
 const FAR_PAST_BUDGET_MS = 999_999;
 
-/**
- * davetho (#6080): elapsed enough that the OLD gate — "has the budget already
- * been exceeded?" — still answers no, while what remains cannot cover a slice.
- * A literal, like every other reading in this file, so the case states the
- * elapsed time it depends on instead of re-deriving it from the constant it
- * polices. Its relationship to the budget is asserted in the case itself.
- */
 const JUST_UNDER_BUDGET_MS = 19_900;
 
-/** Elapsed enough to shorten the next slice's deadline without deferring it. */
 const MID_BUDGET_MS = 6000;
 
-/** The `withDb.tx` options each slice was actually opened under, in order. */
+const SLOW_ACQUIRE_MS = 4900;
+
 function sliceTransactionOptions(): Array<{
   maxWait: number;
   timeout: number;
@@ -114,14 +84,6 @@ function sessionIds(count: number, offset = 0): string[] {
   return Array.from({ length: count }, (_, index) => `ext-${index + offset}`);
 }
 
-/**
- * A clock that hands back exactly these readings, in order.
- *
- * Scripted rather than stepped so each case states the elapsed values it
- * depends on, and so the readings stay independent of the budget constant.
- * Exhausting the script throws: a case that reads the clock more often than it
- * declared is asserting against a loop it did not describe.
- */
 function scriptedClock(readings: readonly number[]): () => number {
   let index = 0;
   return () => {
@@ -150,7 +112,9 @@ beforeEach(() => {
       computeTarget: { findFirst: async () => ({ id: COMPUTE_TARGET_ID }) },
     })
   );
-  mocks.withDb.tx.mockImplementation((fn: (tx: unknown) => unknown) => fn({}));
+  mocks.withDb.tx.mockImplementation((fn: (tx: unknown) => unknown) =>
+    fn({ $executeRaw: async () => 0 })
+  );
   mocks.upsertSessionSlice.mockImplementation(() => ({
     persisted: true,
     observedRepositoryFullNames: [],
@@ -158,18 +122,18 @@ beforeEach(() => {
   mocks.recordObservedRepositories.mockResolvedValue(undefined);
 });
 
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 describe("upsertSessionsBatch — ingest runtime budget", () => {
   it("stops opening slices once the budget is spent and echoes only what it reached", async () => {
     const result = await upsertSessionsBatch(
       CONTEXT,
       rowLevelAckPayload(sessionIds(10)),
-      // Start, then the three in-budget checks, then one past it.
       { readNowMs: scriptedClock([0, 1, 2, FAR_PAST_BUDGET_MS]) }
     );
 
-    // The decisive assertions: the loop stopped, and the ack echo describes
-    // exactly the sessions the server actually attempted and persisted. Against
-    // the unbounded loop all ten run and both of these fail.
     expect(mocks.upsertSessionSlice).toHaveBeenCalledTimes(3);
     expect(result.persistedSessionIds).toEqual(["ext-0", "ext-1", "ext-2"]);
   });
@@ -195,8 +159,6 @@ describe("upsertSessionsBatch — ingest runtime budget", () => {
       readNowMs: scriptedClock([0, 1, 2, 3]),
     });
 
-    // A zero here would read as coverage; the metric describes a tail, and this
-    // batch has none.
     expect(mocks.emitTelemetryMetric).not.toHaveBeenCalledWith(
       expect.objectContaining({
         metric: SessionSyncMetric.IngestRuntimeBudgetDeferred,
@@ -210,7 +172,6 @@ describe("upsertSessionsBatch — ingest runtime budget", () => {
       readNowMs: scriptedClock([0, 1, 2, FAR_PAST_BUDGET_MS]),
     });
 
-    // What the desktop's outbox still holds: every id the echo did not confirm.
     const stillQueued = all.filter(
       (id) => !first.persistedSessionIds.includes(id)
     );
@@ -222,8 +183,6 @@ describe("upsertSessionsBatch — ingest runtime budget", () => {
       { readNowMs: scriptedClock(stillQueued.map(() => 0)) }
     );
 
-    // A deferral that never resumes is a drop. Two passes, no id sent twice, no
-    // id lost: the union is the whole batch.
     expect(persistedIdsFrom()).toEqual(stillQueued);
     expect([
       ...first.persistedSessionIds,
@@ -235,12 +194,9 @@ describe("upsertSessionsBatch — ingest runtime budget", () => {
     const result = await upsertSessionsBatch(
       CONTEXT,
       rowLevelAckPayload(sessionIds(10)),
-      // The budget is already spent at the very first check.
       { readNowMs: scriptedClock([0, FAR_PAST_BUDGET_MS]) }
     );
 
-    // Strict progress is what makes the remaining set shrink monotonically. A
-    // budget that could return zero sessions would defer the same batch forever.
     expect(mocks.upsertSessionSlice).toHaveBeenCalledTimes(1);
     expect(result.persistedSessionIds).toEqual(["ext-0"]);
   });
@@ -249,9 +205,6 @@ describe("upsertSessionsBatch — ingest runtime budget", () => {
     const result = await upsertSessionsBatch(
       CONTEXT,
       legacyPayload(sessionIds(10)),
-      // The same exhausted clock the row-level case truncates on. Without the
-      // echo, `accepted: true` means "all of it landed", so stopping early
-      // would let the desktop clear rows the server never attempted.
       { readNowMs: scriptedClock([0, FAR_PAST_BUDGET_MS]) }
     );
 
@@ -268,11 +221,6 @@ describe("upsertSessionsBatch — ingest runtime budget", () => {
     const result = await upsertSessionsBatch(
       CONTEXT,
       rowLevelAckPayload(sessionIds(10)),
-      // Start, then a reading the OLD gate admitted: the budget is not yet
-      // spent, but what is left of it cannot pay for another transaction. The
-      // reading is repeated for every remaining session on purpose — a script
-      // that ran out would fail this case by exhaustion, and what is under test
-      // is how many slices the gate ADMITS, not how often it reads the clock.
       {
         readNowMs: scriptedClock([
           0,
@@ -281,14 +229,9 @@ describe("upsertSessionsBatch — ingest runtime budget", () => {
       }
     );
 
-    // The fixture is only discriminating if it really is inside the old gate,
-    // so assert that rather than assume it: a reading past the budget would
-    // have deferred under either rule and would prove nothing about reserving.
     expect(JUST_UNDER_BUDGET_MS).toBeLessThan(
       SessionIngestWorkBudget.RuntimeMs
     );
-    // Admitting a second slice here is what puts the response past the
-    // desktop's 30 s abandon, so the committed prefix is re-sent forever.
     expect(mocks.upsertSessionSlice).toHaveBeenCalledTimes(1);
     expect(result.persistedSessionIds).toEqual(["ext-0"]);
     expect(mocks.emitTelemetryMetric).toHaveBeenCalledWith(
@@ -306,13 +249,7 @@ describe("upsertSessionsBatch — ingest runtime budget", () => {
     });
 
     const [first, second] = sliceTransactionOptions();
-    // The mandatory first slice is deliberately unclamped — see the budget
-    // module for why shortening it trades one non-convergence for a worse one.
     expect(first.timeout).toBe(AGENT_SESSION_UPSERT_TX_TIMEOUT_MS);
-    // The invariant davetho asked for, stated end to end: when the second
-    // transaction is opened, everything it may still consume — the connection
-    // it has yet to acquire plus its own deadline — fits inside the request's
-    // allowance. Against the fixed 30 s guardrail this sums to 41 s.
     expect(MID_BUDGET_MS + second.maxWait + second.timeout).toBeLessThanOrEqual(
       SessionIngestWorkBudget.RuntimeMs
     );
@@ -321,9 +258,6 @@ describe("upsertSessionsBatch — ingest runtime budget", () => {
   });
 
   it("leaves a legacy client's slices on the unclamped guardrail", async () => {
-    // The budget does not apply without the row-level echo, so neither does the
-    // clamp: a legacy batch keeps today's behaviour exactly, including the
-    // deadline each of its transactions runs under.
     await upsertSessionsBatch(CONTEXT, legacyPayload(sessionIds(3)), {
       readNowMs: scriptedClock([0, FAR_PAST_BUDGET_MS]),
     });
@@ -349,15 +283,42 @@ describe("upsertSessionsBatch — ingest runtime budget", () => {
       throw new Error("slice exploded");
     });
 
-    // Measured against what the request attempted, not against what the payload
-    // carried: answering `accepted: true` with an empty echo would make the
-    // desktop burn its bounded `ack_omitted` allowance on rows the server is
-    // failing outright instead of backing off on `ingestion_failed`.
     await expect(
       upsertSessionsBatch(CONTEXT, rowLevelAckPayload(sessionIds(10)), {
         readNowMs: scriptedClock([0, 1, 2, FAR_PAST_BUDGET_MS]),
       })
     ).rejects.toThrow("slice exploded");
     expect(mocks.upsertSessionSlice).toHaveBeenCalledTimes(3);
+  });
+
+  it("arms each slice's statement_timeout with its whole transaction budget, however long the connection acquire took (ISS-14750)", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: 0 });
+    const armed: unknown[] = [];
+    mocks.withDb.tx.mockImplementation((fn: (tx: unknown) => unknown) => {
+      vi.setSystemTime(Date.now() + SLOW_ACQUIRE_MS);
+      return fn({
+        $executeRaw: (_sql: TemplateStringsArray, ...values: unknown[]) => {
+          armed.push(...values);
+          return Promise.resolve(0);
+        },
+      });
+    });
+
+    await upsertSessionsBatch(CONTEXT, rowLevelAckPayload(sessionIds(2)), {
+      readNowMs: scriptedClock([0, MID_BUDGET_MS]),
+    });
+
+    expect(SLOW_ACQUIRE_MS).toBeLessThan(AGENT_SESSION_UPSERT_TX_MAX_WAIT_MS);
+    expect(sliceTransactionOptions().map((options) => options.timeout)).toEqual(
+      [
+        AGENT_SESSION_UPSERT_TX_TIMEOUT_MS,
+        SessionIngestWorkBudget.RuntimeMs -
+          MID_BUDGET_MS -
+          AGENT_SESSION_UPSERT_TX_MAX_WAIT_MS,
+      ]
+    );
+    expect(armed).toEqual(
+      sliceTransactionOptions().map((options) => `${options.timeout}ms`)
+    );
   });
 });

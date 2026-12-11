@@ -5,55 +5,16 @@ import { SIGN_IN_PROVIDER_MARK } from "@repo/app/shared/components/sign-in-provi
 import { Loader2 } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 
-/**
- * Hold before revealing. The happy path through these screens is a couple of
- * hundred milliseconds, and a heading that appears and vanishes inside that
- * window is a strobe rather than information. Past this delay the hop is
- * genuinely slow and an explanation is worth showing.
- *
- * It fades in rather than popping: the surrounding column is empty until this
- * renders, so an instant hard cut reads as a layout correcting itself.
- */
 const REVEAL_DELAY_MS = 400;
 
 type AuthTransitionPanelProps = {
-  /** Sentence-case heading. The only `h1` on these transitional routes. */
   readonly title: string;
   readonly description?: string;
-  /** Recovery affordance, rendered below the copy. */
   readonly action?: ReactNode;
-  /** Renders the spinner and marks the live region busy. */
   readonly busy?: boolean;
-  /**
-   * Which provider this transition is about. Shows that provider's brand mark —
-   * the continuity cue back to the CTA the user pressed in the desktop app.
-   * Omit for a transition that is not provider-specific.
-   */
   readonly provider?: DesktopSignInProvider;
 };
 
-/**
- * Shared block for the auth transitions in the desktop connect flow
- * (`/connect/github`, `/sso-callback`).
- *
- * Every one of those screens is the same moment — "hold on, we're moving you" —
- * so they share one component rather than drifting into separate spellings of
- * it. Lives here rather than beside the routes because Storybook does not scan
- * `apps/app/**`, and this has a real state matrix (busy, mark, description,
- * action) that is worth seeing in isolation.
- *
- * Width is deliberately NOT set here: the `(unauthenticated)` layout already
- * clamps children to `max-w-sm`, so a local max-width would be inert.
- *
- * `role="status"` makes this a polite live region, so flipping from a waiting
- * state to a failure state is announced rather than silently swapping under a
- * screen-reader user.
- *
- * NOT YET the only spelling in the flow: the device consent step at
- * `/settings/integrations/desktop/authorize` is still its own bordered card
- * with an inline spinner. Unifying it is deliberate follow-up work, not
- * something this component's existence has already accomplished.
- */
 export function AuthTransitionPanel({
   title,
   description,

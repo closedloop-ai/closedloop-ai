@@ -17,21 +17,25 @@ export type CodexRolloutLinkage = {
   sourcePath: string;
 };
 
-/**
- * FEA-2928: The effective parent for graph traversal — a subagent's
- * `parentThreadId` or, for fork/resume rollouts, the `forkedFromId`.
- * `parentThreadId` takes precedence when both are set.
- */
 export function effectiveParentId(linkage: CodexRolloutLinkage): string | null {
   return linkage.parentThreadId ?? linkage.forkedFromId;
 }
 
-/** Read bounded Codex rollout metadata without parsing the full transcript. */
 export function readCodexRolloutLinkage(
   sourcePath: string
 ): CodexRolloutLinkage {
+  return codexRolloutLinkageFromPrefix(
+    sourcePath,
+    readFirstNonEmptyLinePrefix(sourcePath)
+  );
+}
+
+export function codexRolloutLinkageFromPrefix(
+  sourcePath: string,
+  line?: string | null
+): CodexRolloutLinkage {
   const fallbackId = sessionIdFromRolloutPath(sourcePath);
-  const firstMeta = readFirstSessionMetaPayload(sourcePath);
+  const firstMeta = readFirstSessionMetaPayload(line);
   return {
     rolloutId: stringValue(firstMeta?.id) ?? fallbackId,
     parentThreadId: extractParentThreadId(firstMeta),
@@ -73,12 +77,6 @@ export function mapCodexRolloutsById(
   return byId;
 }
 
-// FEA-2264: one-time parent->children index over the rollout graph. Building it
-// once (O(N)) lets findCodexDescendants visit only a root's actual descendants
-// instead of re-scanning every rollout per call. The boot import calls
-// findCodexDescendants once per source (via extraMtime), so the old per-call
-// full scan was O(N^2) (~33s of pure CPU for ~8k codex rollouts); with this
-// index the whole pass is O(N).
 export function buildCodexChildrenById(
   byId: Map<string, CodexRolloutLinkage>
 ): Map<string, CodexRolloutLinkage[]> {
@@ -108,9 +106,6 @@ export function findCodexDescendants(
   const rootId = rootLinkage.rolloutId;
   const descendants: CodexRolloutLinkage[] = [];
   const seen = new Set<string>([rootId]);
-  // BFS over the prebuilt children index: visit only this root's descendants
-  // (O(1) for the common leaf case) instead of a fixed-point scan of every
-  // rollout on each call.
   const queue: string[] = [rootId];
   while (queue.length > 0) {
     const parentId = queue.shift();
@@ -143,11 +138,6 @@ export function findCodexParentSource(
   return parent?.sourcePath ?? null;
 }
 
-/**
- * Walk a rollout's parent chain to its root linkage, guarding against cycles.
- * Shared by {@link findCodexRootSource} (wants the root's path) and the
- * archive-lane discovery (wants the root's rollout id).
- */
 export function walkCodexRootLinkage(
   start: CodexRolloutLinkage,
   byId: ReadonlyMap<string, CodexRolloutLinkage>
@@ -194,17 +184,14 @@ export function maxCodexDescendantMtime(
     try {
       const mtime = statSync(descendant.sourcePath).mtimeMs;
       maxMtime = maxMtime == null ? mtime : Math.max(maxMtime, mtime);
-    } catch {
-      /* race -- ignore */
-    }
+    } catch {}
   }
   return maxMtime;
 }
 
 function readFirstSessionMetaPayload(
-  sourcePath: string
+  line?: string | null
 ): Record<string, unknown> | null {
-  const line = readFirstNonEmptyLinePrefix(sourcePath);
   if (!line) {
     return null;
   }

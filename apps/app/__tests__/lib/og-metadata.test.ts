@@ -5,8 +5,6 @@ import {
   resolveOgMetadataFromRedirectUrl,
 } from "@/lib/og-metadata";
 
-// Mutable env mock so individual tests can exercise the server-side
-// SERVER_API_URL branch of resolveApiOrigin.
 const envState = vi.hoisted(() => ({
   NEXT_PUBLIC_API_URL: "http://localhost:3002" as string | undefined,
   SERVER_API_URL: undefined as string | undefined,
@@ -19,6 +17,18 @@ vi.mock("@/env", () => ({
 vi.mock("next/headers", () => ({
   headers: () => Promise.resolve(new Headers({ host: "app.closedloop.ai" })),
 }));
+
+const authMocks = vi.hoisted(() => ({ getToken: vi.fn() }));
+
+vi.mock("@repo/auth/server", () => ({
+  auth: () => Promise.resolve({ getToken: authMocks.getToken }),
+}));
+
+const SESSION_TOKEN = "viewer-session-token";
+
+beforeEach(() => {
+  authMocks.getToken.mockResolvedValue(SESSION_TOKEN);
+});
 
 describe("resolveOgMetadata", () => {
   beforeEach(() => {
@@ -34,7 +44,7 @@ describe("resolveOgMetadata", () => {
   describe("document paths (documents and the legacy prds, implementation-plans)", () => {
     it("fetches metadata for prds/<slug>", async () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-        Response.json({ title: "My PRD", type: "PRD" })
+        metaResponse({ title: "My PRD", type: "PRD" })
       );
 
       const metadata = await resolveOgMetadata("prds/my-prd");
@@ -49,7 +59,7 @@ describe("resolveOgMetadata", () => {
 
     it("fetches metadata for implementation-plans/<slug>", async () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-        Response.json({
+        metaResponse({
           title: "Auth Plan",
           type: "IMPLEMENTATION_PLAN",
         })
@@ -69,7 +79,7 @@ describe("resolveOgMetadata", () => {
 
     it("fetches metadata for documents/<slug>", async () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-        Response.json({ title: "Some Document", type: "PRD" })
+        metaResponse({ title: "Some Document", type: "PRD" })
       );
 
       const metadata = await resolveOgMetadata("documents/some-slug");
@@ -85,7 +95,7 @@ describe("resolveOgMetadata", () => {
   describe("ISS-12855: /documents/<slug> serves every document's unfurl", () => {
     it("describes an issue at documents/<slug> as Issue, <status>", async () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-        Response.json({
+        metaResponse({
           title: "Fix login bug",
           type: "FEATURE",
           status: "IN_PROGRESS",
@@ -104,7 +114,7 @@ describe("resolveOgMetadata", () => {
 
     it("returns the fallback for a Template, which has no detail page", async () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-        Response.json({ title: "PRD template", type: "TEMPLATE" })
+        metaResponse({ title: "PRD template", type: "TEMPLATE" })
       );
 
       const metadata = await resolveOgMetadata("acme/documents/TPL-1");
@@ -114,7 +124,7 @@ describe("resolveOgMetadata", () => {
 
     it("describes a PRD at documents/<slug> by its type badge", async () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-        Response.json({ title: "My PRD", type: "PRD", status: "DRAFT" })
+        metaResponse({ title: "My PRD", type: "PRD", status: "DRAFT" })
       );
 
       const metadata = await resolveOgMetadata("acme/documents/PRD-1");
@@ -127,10 +137,96 @@ describe("resolveOgMetadata", () => {
     });
   });
 
+  describe("ISS-13148: the meta read bypasses Next's data cache", () => {
+    it("fetches the meta endpoint with cache: no-store, so a deleted document's cached title cannot be replayed", async () => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        metaResponse({ title: "My PRD", type: "PRD", status: "DRAFT" })
+      );
+
+      const metadata = await resolveOgMetadata("acme/documents/PRD-1");
+
+      expect(metadata.title).toBe("My PRD | Closedloop.ai");
+      expect(fetch).toHaveBeenCalledWith(
+        "http://localhost:3002/documents/by-slug/PRD-1/meta?org=acme",
+        {
+          cache: "no-store",
+          headers: { Authorization: `Bearer ${SESSION_TOKEN}` },
+        }
+      );
+    });
+  });
+
+  describe("ISS-13183: the meta read is authenticated", () => {
+    it("forwards the viewer's session token as a Bearer credential", async () => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        metaResponse({ title: "My PRD", type: "PRD", status: "DRAFT" })
+      );
+
+      const metadata = await resolveOgMetadata("acme/documents/PRD-1");
+
+      expect(metadata.title).toBe("My PRD | Closedloop.ai");
+      expect(fetch).toHaveBeenCalledWith(
+        "http://localhost:3002/documents/by-slug/PRD-1/meta?org=acme",
+        expect.objectContaining({
+          headers: { Authorization: `Bearer ${SESSION_TOKEN}` },
+        })
+      );
+    });
+
+    it("returns the fallback without calling the api when there is no session", async () => {
+      authMocks.getToken.mockResolvedValue(null);
+
+      const metadata = await resolveOgMetadata("acme/documents/PRD-1");
+
+      expect(fetch).not.toHaveBeenCalled();
+      expect(metadata.title).toBe("Closedloop.ai");
+    });
+  });
+
+  describe("ISS-13183 review: reads the envelope and the pre-ISS-13183 bare body", () => {
+    it("reads the success envelope", async () => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        metaResponse({ title: "My PRD", type: "PRD", status: "DRAFT" })
+      );
+
+      const metadata = await resolveOgMetadata("acme/documents/PRD-1");
+
+      expect(metadata.title).toBe("My PRD | Closedloop.ai");
+      expect(metadata.description).toBe("PRD");
+    });
+
+    it("reads the bare body an older api returns exactly as the envelope", async () => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        Response.json({ title: "My PRD", type: "PRD", status: "DRAFT" })
+      );
+      const bare = await resolveOgMetadata("acme/documents/PRD-1");
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        metaResponse({ title: "My PRD", type: "PRD", status: "DRAFT" })
+      );
+      const enveloped = await resolveOgMetadata("acme/documents/PRD-1");
+
+      expect(bare.title).toBe("My PRD | Closedloop.ai");
+      expect(bare).toEqual(enveloped);
+    });
+
+    it.each([
+      ["a failure envelope", { success: false, error: "Document not found" }],
+      ["an envelope whose data has no title", { success: true, data: {} }],
+      ["a bare body whose title is not a string", { title: 42, type: "PRD" }],
+      ["an unrelated object", { unexpected: true }],
+    ])("returns the fallback for %s", async (_name, body) => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json(body));
+
+      const metadata = await resolveOgMetadata("acme/documents/PRD-1");
+
+      expect(metadata.title).toBe("Closedloop.ai");
+    });
+  });
+
   describe("legacy issue paths (issues, features)", () => {
     it("fetches metadata for features/<slug>", async () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-        Response.json({
+        metaResponse({
           title: "Fix login bug",
           type: "FEATURE",
           status: "IN_PROGRESS",
@@ -147,11 +243,9 @@ describe("resolveOgMetadata", () => {
       expect(metadata.description).toBe("Issue, In Progress");
     });
 
-    // The legacy /issues/ and /features/ paths still unfurl (Clerk's
-    // redirect_url and the Slackbot rewrite carry them).
     it("fetches metadata for issues/<slug>", async () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-        Response.json({
+        metaResponse({
           title: "Fix login bug",
           type: "FEATURE",
           status: "IN_PROGRESS",
@@ -168,12 +262,6 @@ describe("resolveOgMetadata", () => {
       expect(metadata.description).toBe("Issue, In Progress");
     });
 
-    // ISS-9560. This unfurl ships to Slack and Linear for every /issues/ link,
-    // and its old fallback chain printed the raw wire token and then fell
-    // through to the artifact TYPE label — so a status-less issue previewed as
-    // "Issue, Issue": the type stated twice, and nothing about the status.
-    // UNGATED, unlike the in-app surfaces: server module, no flag seam, and a
-    // broken fallback restored is a bug fix.
     it.each([
       ["a status the build does not recognize", "BRANCH_MERGED"],
       ["no status at all", undefined],
@@ -181,7 +269,7 @@ describe("resolveOgMetadata", () => {
       "describes %s as Unknown rather than restating the type",
       async (_case, status) => {
         vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-          Response.json({ title: "Fix login bug", type: "FEATURE", status })
+          metaResponse({ title: "Fix login bug", type: "FEATURE", status })
         );
 
         const metadata = await resolveOgMetadata("issues/ISS-42");
@@ -230,7 +318,7 @@ describe("resolveOgMetadata", () => {
   describe("org-scoped paths", () => {
     it("fetches metadata for org-scoped prds path", async () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-        Response.json({ title: "My PRD", type: "PRD" })
+        metaResponse({ title: "My PRD", type: "PRD" })
       );
 
       const metadata = await resolveOgMetadata("acme/prds/my-prd");
@@ -244,7 +332,7 @@ describe("resolveOgMetadata", () => {
 
     it("fetches metadata for org-scoped features path", async () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-        Response.json({
+        metaResponse({
           title: "Auth Feature",
           type: "FEATURE",
           status: "DRAFT",
@@ -262,7 +350,7 @@ describe("resolveOgMetadata", () => {
 
     it("fetches metadata for org-scoped implementation-plans path", async () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-        Response.json({ title: "My Plan", type: "IMPLEMENTATION_PLAN" })
+        metaResponse({ title: "My Plan", type: "IMPLEMENTATION_PLAN" })
       );
 
       const metadata = await resolveOgMetadata(
@@ -278,7 +366,7 @@ describe("resolveOgMetadata", () => {
 
     it("still works without org slug prefix (backward compat)", async () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-        Response.json({ title: "Old PRD", type: "PRD" })
+        metaResponse({ title: "Old PRD", type: "PRD" })
       );
 
       const metadata = await resolveOgMetadata("prds/old-prd");
@@ -292,7 +380,7 @@ describe("resolveOgMetadata", () => {
 
     it("encodes org slug with special characters in query param", async () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-        Response.json({ title: "A PRD", type: "PRD" })
+        metaResponse({ title: "A PRD", type: "PRD" })
       );
 
       await resolveOgMetadata("org-with-hyphens/prds/PRD-1");
@@ -307,7 +395,7 @@ describe("resolveOgMetadata", () => {
   describe("OpenGraph and Twitter card metadata", () => {
     it("includes proper OG tags for artifacts", async () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-        Response.json({ title: "My PRD", type: "PRD" })
+        metaResponse({ title: "My PRD", type: "PRD" })
       );
 
       const metadata = await resolveOgMetadata("prds/my-prd");
@@ -353,13 +441,10 @@ describe("server-side API origin resolution", () => {
   });
 
   it("prefers SERVER_API_URL in a server runtime (Docker)", async () => {
-    // generateMetadata runs server-side; inside the app container
-    // NEXT_PUBLIC_API_URL points at the container's own localhost, so the
-    // BFF call must honor SERVER_API_URL (e.g. http://api:3002) instead.
     vi.stubGlobal("window", undefined);
     envState.SERVER_API_URL = "http://api:3002";
     vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      Response.json({ title: "My PRD", type: "PRD" })
+      metaResponse({ title: "My PRD", type: "PRD" })
     );
 
     const metadata = await resolveOgMetadata("prds/my-prd");
@@ -387,7 +472,7 @@ describe("resolveOgMetadataFromRedirectUrl", () => {
 
   it("resolves document metadata for a same-host absolute redirect_url", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      Response.json({
+      metaResponse({
         title: "My Feature",
         type: "FEATURE",
         status: "IN_PROGRESS",
@@ -406,6 +491,19 @@ describe("resolveOgMetadataFromRedirectUrl", () => {
     expect(metadata.title).toBe("My Feature | Closedloop.ai");
   });
 
+  it("returns the generic metadata for a link-preview bot, which has no session", async () => {
+    authMocks.getToken.mockResolvedValue(null);
+
+    const metadata = await resolveOgMetadataFromRedirectUrl(
+      "https://app.closedloop.ai/acme/documents/ISS-1",
+      fallback
+    );
+
+    expect(fetch).not.toHaveBeenCalled();
+    expect(metadata.title).toBe("Closedloop.ai");
+    expect(metadata.openGraph?.title).toBe("Closedloop.ai");
+  });
+
   it("returns the fallback for a foreign-host absolute redirect_url", async () => {
     const metadata = await resolveOgMetadataFromRedirectUrl(
       "https://evil.example.com/acme/features/FEA-1",
@@ -418,7 +516,7 @@ describe("resolveOgMetadataFromRedirectUrl", () => {
 
   it("resolves document metadata for a relative redirect_url", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      Response.json({ title: "My PRD", type: "PRD" })
+      metaResponse({ title: "My PRD", type: "PRD" })
     );
 
     const metadata = await resolveOgMetadataFromRedirectUrl(
@@ -444,8 +542,6 @@ describe("resolveOgMetadataFromRedirectUrl", () => {
   });
 
   it("returns the fallback for a repeated redirect_url (string[]) without throwing", async () => {
-    // Next.js hands repeated query keys through as string[]:
-    // /sign-up?redirect_url=/a&redirect_url=/b
     const metadata = await resolveOgMetadataFromRedirectUrl(
       ["/acme/features/FEA-1", "/acme/features/FEA-2"],
       fallback
@@ -455,3 +551,7 @@ describe("resolveOgMetadataFromRedirectUrl", () => {
     expect(metadata).toBe(fallback);
   });
 });
+
+function metaResponse(data: Record<string, unknown>): Response {
+  return Response.json({ success: true, data });
+}

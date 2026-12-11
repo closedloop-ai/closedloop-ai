@@ -1,15 +1,3 @@
-/**
- * ISS-8351 / PLN-1875 Step 4: what the tour stops doing when the OS asks for
- * reduced motion — the smooth scroll to the anchor, the spotlight's travel
- * transition, the callout's entrance animation, the progress dots' width and
- * colour transition, and the fly-into-the-dock-button skip animation — plus the
- * once-only guarantee the immediate skip path shares with the animated one.
- *
- * Each motion case asserts BOTH directions off the same fixture, because a
- * suite that only pins the reduced side passes just as well on a tour that
- * never animated.
- */
-
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DashboardTourAnchor } from "../../../../insights/components/overview/dashboard-tour-anchors";
@@ -32,7 +20,6 @@ const SPOTLIGHT_STEP: TourStep = {
   body: "Spotlight body.",
 };
 
-/** A second step so the dot assertions cover an inactive dot as well as the current one. */
 const FOLLOWING_STEP: TourStep = {
   sel: DashboardTourAnchor.Models,
   eyebrow: "Models",
@@ -187,13 +174,10 @@ describe("Tour under prefers-reduced-motion", () => {
     render(
       <Tour active onClose={onClose} resolveSteps={() => [SPOTLIGHT_STEP]} />
     );
-    // The footer control, not the full-viewport click blocker that shares its
-    // accessible name.
     fireEvent.click(
       screen.getAllByRole("button", { name: "Skip tour" })[1] as HTMLElement
     );
 
-    // No timer advanced: the animation path would still be mid-flight here.
     expect(onClose).toHaveBeenCalledWith("skip");
   });
 
@@ -214,10 +198,6 @@ describe("Tour under prefers-reduced-motion", () => {
     expect(onClose).toHaveBeenCalledWith("skip");
   });
 
-  // The animated path is latched by the `skip` state, and
-  // dashboard-tour-modes.test.tsx pins it there. The immediate path never sets
-  // that state, so before the shared `skipping` ref every trigger on it —
-  // Escape, the blocker, the footer button — fired `onClose("skip")` again.
   it("fires onClose once however many times the immediate skip is triggered", () => {
     preferReducedMotion(true);
     mountSkipTargetButton();

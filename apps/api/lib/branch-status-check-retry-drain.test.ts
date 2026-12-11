@@ -42,16 +42,10 @@ vi.mock("@repo/github", () => {
     },
     queryStatusCheckRollupWithProviderResult:
       mockQueryStatusCheckRollupWithProviderResult,
-    // Real classifier so the mint-failure test pins the production
-    // rate-limit-vs-unavailable classification.
   };
 });
 
 vi.mock("@repo/github/installation-auth", () => ({
-  // Spy wrapper (not a bare vi.fn implementation) so restore/reset passes can
-  // never strip the marker client the drain threads into the rollup query.
-  // Mint-failure tests inject a one-shot rejection through the spy; any
-  // non-undefined spy result wins over the resolved marker client fallback.
   getInstallationOctokit: (installationId: string) =>
     mockGetInstallationOctokit(installationId) ?? Promise.resolve(mockOctokit),
 }));
@@ -216,7 +210,6 @@ describe("drainDueCheckRunRetries", () => {
 
     const summary = await drainDueCheckRunRetries(now, 10);
 
-    // The failed mint settles its own claim as a provider failure...
     expect(mockSettleRetryableCheckRunFailure).toHaveBeenCalledWith(
       { tx: true },
       retryClaim,
@@ -225,7 +218,6 @@ describe("drainDueCheckRunRetries", () => {
       now,
       null
     );
-    // ...and the batch continues: the second claim still reads and clears.
     expect(mockQueryStatusCheckRollupWithProviderResult).toHaveBeenCalledWith(
       mockOctokit,
       "acme",

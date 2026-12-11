@@ -1,15 +1,3 @@
-/**
- * ISS-10004 — the superseded Diagnostics composition, kept whole behind the
- * default-OFF gate in `diagnostics-view.tsx`.
- *
- * This is the body that shipped before `DiagnosticsSurfaceV2`, moved out of
- * `diagnostics-view.tsx` so that file can be the ONE flag read and nothing else.
- * Its behaviour is unchanged; what changed is where its section bodies live —
- * they are the same components the surface renders, now imported from
- * `@repo/app` instead of being desktop-private, so the two branches cannot drift
- * into showing different tables. PRD-730 wave 5 (ISS-9415) owns deleting it.
- */
-
 import {
   Alert,
   AlertDescription,
@@ -50,9 +38,6 @@ import { PageShell } from "../layout/page-shell";
 import { LogsPanel } from "./LogsPanel";
 
 const AUTO_REFRESH_MS = 5000;
-// The tab VALUES and the default are the surface's, consumed rather than
-// restated: a rename there must not leave this branch serving different anchors
-// or opening on a different tab, and only a shared constant can guarantee that.
 const DEFAULT_TAB: string = DEFAULT_DIAGNOSTICS_SECTION_ID;
 const COVERAGE_TAB: string = DiagnosticsSectionId.Coverage;
 
@@ -69,7 +54,6 @@ function renderTabContent(
   loading: boolean,
   data: DiagnosticsData | null,
   tab: string,
-  /** Whether a load that ASKED for the coverage read has settled (either way). */
   coverageSettled: boolean
 ): React.ReactNode {
   if (loading && !data) {
@@ -78,10 +62,6 @@ function renderTabContent(
   if (!data) {
     return null;
   }
-  // ISS-6758: selecting this tab is what asks for the read, so the payload in
-  // hand was fetched without it for one cycle. `CoverageSection` reads an absent
-  // payload as "could not read", which would be a false measurement-failure
-  // claim here — this is a load in progress, not a failure.
   if (tab === COVERAGE_TAB && !coverageSettled) {
     return <DiagnosticsSkeleton />;
   }
@@ -122,40 +102,17 @@ export function DiagnosticsLegacyBody({
   const [autoRefresh, setAutoRefresh] = useState(true);
   const loadingRef = useRef(false);
   const loadSeqRef = useRef(0);
-  // Three effects and the Refresh button share `load`, so the guard is held for
-  // the panel's lifetime rather than per effect run — a per-run flag would let
-  // a tab switch cancel the visibility effect's in-flight read.
   const cancelled = useCancelledRef();
-  /**
-   * The request shape the most recent SETTLED load used. Recorded on the FAILURE
-   * path too: a rejected load still answers "was the coverage read asked for",
-   * and leaving it unrecorded froze both the reconcile below and the Coverage
-   * tab's skeleton on a panel with auto-refresh paused.
-   */
   const [lastLoad, setLastLoad] = useState<{
     seq: number;
     withCoverage: boolean;
   } | null>(null);
-  // ISS-5266 (ISS-4779 closed-by-default): the Withheld tab is off by default,
-  // behind a PostHog assignment rather than a settings toggle (ISS-8753). Only
-  // the DISPLAY is gated — the underlying record is written and read regardless,
-  // so opening the gate never has to wait for a re-import.
   const withheldEnabled = useFeatureFlagEnabled(
     DESKTOP_OPENCODE_WITHHELD_DIAGNOSTICS_FEATURE_FLAG_KEY
   );
-  // ISS-6758 (ISS-4779 closed-by-default): the Coverage tab, gated the same way.
-  // Only the DISPLAY is gated — the rollup is written on every import and the
-  // read runs with the panel, so opening the gate never has to wait for a
-  // re-import.
   const coverageEnabled = useFeatureFlagEnabled(
     DESKTOP_ACTIVITY_COVERAGE_DIAGNOSTICS_FEATURE_FLAG_KEY
   );
-  // ISS-6758: the coverage read is a full scan plus a temp B-tree over a
-  // per-session table and this panel POLLS, so it is requested only while its
-  // own tab is the selected one. Keying it on the flag alone would charge an
-  // opted-in user for it every 5s while they sit on Repos, and keying it on the
-  // flag also raced the desktop adapter's asynchronous resolve. `Tabs` is
-  // controlled for this — an uncontrolled one gives the request no way to know.
   const [tab, setTab] = useState(DEFAULT_TAB);
   const wantCoverage = coverageEnabled && tab === COVERAGE_TAB;
 
@@ -166,8 +123,6 @@ export function DiagnosticsLegacyBody({
     loadingRef.current = true;
     setLoading(true);
     setError(null);
-    // A fresh `seq` on every settle, so the reconcile effect below re-evaluates
-    // after each load rather than only when the request shape flips value.
     const settleLoad = () => {
       loadSeqRef.current += 1;
       setLastLoad({ seq: loadSeqRef.current, withCoverage: wantCoverage });
@@ -189,15 +144,10 @@ export function DiagnosticsLegacyBody({
       if (!cancelled.current) {
         setLoading(false);
       }
-      // `loadingRef` is the re-entrancy latch, not a state commit: released
-      // whatever happened, so a cancelled read can never leave it stuck true
-      // and wedge every later load behind the guard at the top.
       loadingRef.current = false;
     }
   }, [cancelled, wantCoverage]);
 
-  // One load whenever the panel becomes visible, independent of auto-refresh,
-  // so a paused panel still shows fresh data on (re)activation.
   useEffect(() => {
     if (!isActive) {
       return;
@@ -205,13 +155,6 @@ export function DiagnosticsLegacyBody({
     load().catch(() => {});
   }, [isActive, load]);
 
-  // Switching to the Coverage tab while a load is in flight hits the guard
-  // above, so that re-fire is dropped and the payload settles WITHOUT coverage —
-  // which the tab reports as "could not read", a false measurement-failure
-  // claim that would persist until the next poll (or forever, with auto-refresh
-  // paused). Reconciling against what the settled load actually asked for is
-  // what closes that window; `seq` makes this fire after every load, not only
-  // when the shape flips.
   useEffect(() => {
     if (
       isActive &&
@@ -222,9 +165,6 @@ export function DiagnosticsLegacyBody({
     }
   }, [isActive, lastLoad, wantCoverage, load]);
 
-  // Poll only while the panel is visible and auto-refresh is on. A recursive
-  // setTimeout (scheduled after each load settles) replaces setInterval so a
-  // slow load can never overlap the next request or fire it out of order.
   useEffect(() => {
     if (!(isActive && autoRefresh)) {
       return;
@@ -251,10 +191,6 @@ export function DiagnosticsLegacyBody({
     };
   }, [isActive, autoRefresh, load]);
 
-  // "A load that ASKED for coverage has settled", not "coverage arrived". A load
-  // that asked and failed is settled too — the page-level error alert above says
-  // what went wrong, and holding a skeleton instead would be a false "still
-  // loading" claim that only a manual Refresh could clear.
   const coverageSettled = lastLoad?.withCoverage === true;
 
   const handleRefresh = useCallback(() => {

@@ -155,7 +155,6 @@ describe("upsertGitHubReviewCommentThread", () => {
         }),
       })
     );
-    // PLN-2122 decision 2: outside a revival no write clears a deletion.
     expect(tx.comment.update.mock.calls[0]?.[0].data).not.toHaveProperty(
       "deletedAt"
     );

@@ -1,4 +1,5 @@
 import { Harness } from "@repo/api/src/types/agent-component";
+import { NotificationActorKind } from "@repo/api/src/types/notification";
 import { Status } from "@repo/api/src/types/result";
 import { SESSION_STATUS } from "@repo/api/src/types/session-status";
 import { NextRequest } from "next/server";
@@ -9,8 +10,6 @@ const ORG_ID = "11111111-1111-4111-8111-111111111111";
 const ACTOR_ID = "22222222-2222-4222-8222-222222222221";
 const PROJECT_ID = "33333333-3333-4333-8333-333333333331";
 const COMPUTE_TARGET_ID = "44444444-4444-4444-8444-444444444441";
-// The bound is ours; the sentence after the colon is Zod's and may be
-// reworded by a patch bump, so only the field attribution is pinned.
 const EXTERNAL_SESSION_ID_ERROR = /^externalSessionId: /;
 
 const mocks = vi.hoisted(() => ({
@@ -19,13 +18,18 @@ const mocks = vi.hoisted(() => ({
     organizationId: "11111111-1111-4111-8111-111111111111",
   },
   createSession: vi.fn(),
+  authMethod: "session" as "session" | "api_key",
 }));
 
 vi.mock("@/lib/auth/with-any-auth", () => ({
   withAnyAuth:
     (handler: (...args: unknown[]) => Promise<Response>) =>
     (request: NextRequest, context: { params: Promise<unknown> }) =>
-      handler({ user: mocks.user }, request, context.params),
+      handler(
+        { user: mocks.user, authMethod: mocks.authMethod },
+        request,
+        context.params
+      ),
 }));
 
 vi.mock("./service", () => ({
@@ -57,6 +61,7 @@ const validBody = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.authMethod = "session";
   mocks.createSession.mockResolvedValue({
     ok: true,
     value: { session: { id: "s-1" }, created: true },
@@ -89,8 +94,6 @@ describe("POST /agent-sessions (ISS-8648)", () => {
   });
 
   it("rejects a non-lifecycle status but accepts a lifecycle one on the same call", async () => {
-    // "waiting" is a plain literal now — ISS-10364 retired the display-only
-    // member — but it is still not a valid SessionStatus to WRITE.
     const refused = await POST(request({ ...validBody, status: "waiting" }), {
       params: Promise.resolve({}),
     });
@@ -119,11 +122,6 @@ describe("POST /agent-sessions (ISS-8648)", () => {
   });
 
   it("accepts an over-long externalSessionId and hands it to the service RAW", async () => {
-    // The index-key contract puts the bound at the WRITE, not the wire
-    // (`index-key-projection.ts`: "no caller of this module may turn it into a
-    // `.max()`"). The desktop ingest's own schema has no upper bound either, so
-    // a wire cap here would reject exactly the ids ingest accepts-and-projects
-    // and this endpoint could not pre-register those sessions (whitlockk, #6330).
     const longExternalId = `run-${"a".repeat(INDEX_KEY_MAX_BYTES)}`;
 
     const response = await POST(
@@ -132,7 +130,6 @@ describe("POST /agent-sessions (ISS-8648)", () => {
     );
 
     expect(response.status).toBe(200);
-    // RAW, not projected: the projection belongs to the service, at the column.
     expect(mocks.createSession).toHaveBeenCalledWith(
       expect.objectContaining({ externalSessionId: longExternalId }),
       undefined
@@ -181,10 +178,6 @@ describe("POST /agent-sessions (ISS-8648)", () => {
   });
 });
 
-// ISS-9073 §5: the create path was the one write on this resource that did not
-// sanitize. A NUL is legal JSON and legal to `z.string()`, and illegal in a
-// Postgres `text` column, so it cleared the schema and died at the write as a
-// 500. Same contract the PATCH route already holds (`session-update-route.test.ts`).
 describe("POST /agent-sessions — Postgres text sanitization (ISS-9073)", () => {
   const NUL = String.fromCharCode(0);
 
@@ -235,4 +228,13 @@ describe("POST /agent-sessions — Postgres text sanitization (ISS-9073)", () =>
       undefined
     );
   });
+});
+
+it("preserves agent actor attribution for MCP/API session creation", async () => {
+  mocks.authMethod = "api_key";
+  await POST(request(validBody), { params: Promise.resolve({}) });
+  expect(mocks.createSession).toHaveBeenCalledWith(
+    expect.objectContaining({ actorKind: NotificationActorKind.Agent }),
+    undefined
+  );
 });

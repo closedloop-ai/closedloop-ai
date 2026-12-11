@@ -58,8 +58,6 @@ describe("GenAiTelemetrySchema", () => {
       genAiPayload({ [TelemetryAttribute.GenAiResponseId]: 123 }),
       genAiPayload({ [TelemetryAttribute.GenAiResponseId]: "resp\nabc" }),
       genAiPayload({ "gen_ai.system": "anthropic" }),
-      // ISS-11347: PostHog names the event from this value, so it is closed;
-      // `embeddings` is a real semconv value that would mint `$ai_embedding`.
       genAiPayload({ [TelemetryAttribute.GenAiOperationName]: "embeddings" }),
       genAiPayload({ [TelemetryAttribute.GenAiOperationName]: "" }),
     ]) {

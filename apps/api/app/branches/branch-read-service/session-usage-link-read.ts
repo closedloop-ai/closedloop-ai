@@ -22,12 +22,6 @@ export type SessionUsageLink = {
   source: {
     name: string;
     slug: string | null;
-    /**
-     * ISS-8972: `artifacts.status` — the SESSION's stored lifecycle value, the
-     * one status axis a session has. Read here rather than in a second
-     * statement because this join already crosses the row; it is folded to a
-     * display value at projection time and never written back.
-     */
     status: string;
     session: {
       artifactId: string;
@@ -35,29 +29,7 @@ export type SessionUsageLink = {
       harness: string;
       sessionStartedAt: Date;
       sessionEndedAt: Date | null;
-      /**
-       * ISS-8972: genuine-activity instant (MAX event time floored at start).
-       * Both the chip's date label and the staleness fold read it, so they
-       * cannot disagree about when the Session last spoke.
-       *
-       * OPTIONAL even though `session_detail.last_activity_at` is NOT NULL
-       * (ISS-6463, backfilled by PLN-1034), because the column being non-null is
-       * a fact about the CLOUD TABLE, not about every value that reaches this
-       * type: a producer that does not select it hands over `undefined` while
-       * the annotation still says `Date`. That is the exported-type-vs-runtime
-       * -shape defect, and it cost 94 suites — so the signature now admits what
-       * the runtime can actually produce, and every reader must handle absence
-       * rather than dereference it.
-       */
       lastActivityAt?: Date;
-      /**
-       * ISS-8972 (whitlockk review): the Waiting projection's own inputs. The cloud
-       * NEVER stores `waiting` — a blocked run stores `active` and carries
-       * `awaiting_input_since` — so a chip derived from `status` alone reads
-       * Active (or Stale) for a session that has been waiting on a human for
-       * days. `projectDisplayedSessionStatus` needs all three to answer, and
-       * `endsWithError` is what its ended-session reconciliation reads.
-       */
       awaitingInputSince?: Date | null;
       endsWithError?: boolean | null;
       estimatedCost: { toString(): string } | number | null;
@@ -69,14 +41,8 @@ export type SessionUsageLink = {
       toolUseCount: number;
       componentInvocationCount: number;
       billingMode: string | null;
-      /**
-       * The session's Owner, `artifacts.assignee_id` (ISS-12251 D-1). It feeds
-       * the session-level owner surfaces: the linked-session chip ("Unknown
-       * owner"), the "Session owner" timeline grouping and the per-owner usage
-       * rollup (operator ruling, Kerensa Whitlock 2026-10-13: "The owner is the
-       * assignee."). The Branch Owner's push rung is NOT this field: it names
-       * the pushing session's creator (`readPushSessionCreators`).
-       */
+      canonicalCopyId?: string | null;
+      hasCopies?: boolean;
       ownerUserId: string | null;
     } | null;
   };
@@ -86,16 +52,19 @@ export type LinkedSession = NonNullable<SessionUsageLink["source"]["session"]>;
 
 export const SESSION_USAGE_BRANCH_ID_CHUNK_SIZE = 1000;
 
-const RAW_SESSION_USAGE_BRANCH_ID_THRESHOLD =
+export const RAW_SESSION_USAGE_BRANCH_ID_THRESHOLD =
   SESSION_USAGE_BRANCH_ID_CHUNK_SIZE;
 
-type RawSessionUsageLinkRow = {
+type RawSessionUsageLinkRow = RawLinkedSourceRow & {
   targetId: string;
   sourceId: string;
   branchParticipation: string | null;
   branchParticipationMethod: string | null;
   branchParticipationObservedAt: Date | null;
   metadata: Prisma.JsonValue | null;
+};
+
+type RawLinkedSourceRow = {
   sourceName: string;
   sourceSlug: string | null;
   sourceStatus: string;
@@ -116,10 +85,8 @@ type RawSessionUsageLinkRow = {
   toolUseCount: number;
   componentInvocationCount: number;
   billingMode: string | null;
-  /**
-   * `source.assignee_id`, the session's Owner; `sessionUsageLinkFromRawRow`
-   * maps it to `session.ownerUserId`.
-   */
+  canonicalCopyId: string | null;
+  hasCopies: boolean;
   userId: string | null;
 };
 
@@ -152,9 +119,6 @@ export function sessionLinkWhere(
 
 export function sessionBranchUsageLinkKindWhere(): Prisma.ArtifactLinkWhereInput[] {
   return [
-    // ISS-5823 Metric: this predicate feeds the Branches corpus AND the 1/N
-    // even-split cost divisor, so a prose-derived link would dilute every
-    // other branch's attributed spend.
     sessionPrLinkKindWhere(SessionPrLinkAudience.Metric),
     {
       metadata: {
@@ -202,27 +166,7 @@ export async function readSessionUsageLinks(
       al.branch_participation_method AS "branchParticipationMethod",
       al.branch_participation_observed_at AS "branchParticipationObservedAt",
       al.metadata AS metadata,
-      source.name AS "sourceName",
-      source.slug AS "sourceSlug",
-      source.status AS "sourceStatus",
-      session.artifact_id AS "sessionArtifactId",
-      session.external_session_id AS "externalSessionId",
-      session.harness AS harness,
-      session.session_started_at AS "sessionStartedAt",
-      session.session_ended_at AS "sessionEndedAt",
-      session.last_activity_at AS "lastActivityAt",
-      session.awaiting_input_since AS "awaitingInputSince",
-      session.ends_with_error AS "endsWithError",
-      session.estimated_cost AS "estimatedCost",
-      session.input_tokens AS "inputTokens",
-      session.output_tokens AS "outputTokens",
-      session.cache_read_tokens AS "cacheReadTokens",
-      session.cache_write_tokens AS "cacheWriteTokens",
-      session.turns AS turns,
-      session.tool_use_count AS "toolUseCount",
-      session.component_invocation_count AS "componentInvocationCount",
-      session.billing_mode AS "billingMode",
-      source.assignee_id AS "userId"
+      ${LINKED_SOURCE_COLUMNS}
     FROM artifact_links al
     INNER JOIN artifacts source
       ON source.id = al.source_id
@@ -260,6 +204,8 @@ async function readSessionUsageLinksWithPrisma(
     where: sessionLinkWhere(organizationId, branchIds, {
       includeReviewedIdentityEvidence: options.includeReviewedIdentityEvidence,
     }),
+    // ISS-15067: the raw path's total order, so the two paths agree.
+    orderBy: [{ targetId: "asc" }, { sourceId: "asc" }, { id: "asc" }],
     select: {
       targetId: true,
       sourceId: true,
@@ -281,6 +227,7 @@ async function readSessionUsageLinksWithPrisma(
               sessionStartedAt: true,
               sessionEndedAt: true,
               lastActivityAt: true,
+              mergedLastActivityAt: true,
               awaitingInputSince: true,
               endsWithError: true,
               estimatedCost: true,
@@ -292,6 +239,8 @@ async function readSessionUsageLinksWithPrisma(
               toolUseCount: true,
               componentInvocationCount: true,
               billingMode: true,
+              canonicalCopyId: true,
+              copies: { select: { artifactId: true }, take: 1 },
             },
           },
         },
@@ -303,7 +252,7 @@ async function readSessionUsageLinksWithPrisma(
       ...link,
       source: {
         ...source,
-        session: session ? { ...session, ownerUserId: assigneeId } : null,
+        session: session ? toLinkedSession(session, assigneeId) : null,
       },
     })
   );
@@ -319,31 +268,7 @@ function sessionUsageLinkFromRawRow(
     branchParticipationMethod: row.branchParticipationMethod,
     branchParticipationObservedAt: row.branchParticipationObservedAt,
     metadata: row.metadata,
-    source: {
-      name: row.sourceName,
-      slug: row.sourceSlug,
-      status: row.sourceStatus,
-      session: {
-        artifactId: row.sessionArtifactId,
-        externalSessionId: row.externalSessionId,
-        harness: row.harness,
-        sessionStartedAt: row.sessionStartedAt,
-        sessionEndedAt: row.sessionEndedAt,
-        lastActivityAt: row.lastActivityAt,
-        awaitingInputSince: row.awaitingInputSince,
-        endsWithError: row.endsWithError,
-        estimatedCost: row.estimatedCost,
-        inputTokens: row.inputTokens,
-        outputTokens: row.outputTokens,
-        cacheReadTokens: row.cacheReadTokens,
-        cacheWriteTokens: row.cacheWriteTokens,
-        turns: row.turns,
-        toolUseCount: row.toolUseCount,
-        componentInvocationCount: row.componentInvocationCount,
-        billingMode: row.billingMode,
-        ownerUserId: row.userId,
-      },
-    },
+    source: linkedSourceFromRawRow(row),
   };
 }
 
@@ -358,3 +283,110 @@ function branchParticipationSql(
     OR al.branch_participation IN (${Prisma.join(values)})
   )`;
 }
+
+function toLinkedSession<
+  T extends {
+    lastActivityAt: Date;
+    mergedLastActivityAt: Date | null;
+    copies: { artifactId: string }[];
+  },
+>(
+  { mergedLastActivityAt, copies = [], ...session }: T,
+  ownerUserId: string | null
+) {
+  return {
+    ...session,
+    lastActivityAt: mergedLastActivityAt ?? session.lastActivityAt,
+    hasCopies: copies.length > 0,
+    ownerUserId,
+  };
+}
+
+export async function readLinkedSessionSources(
+  db: SessionUsageLinkReadClient,
+  organizationId: string,
+  sessionIds: readonly string[]
+): Promise<Map<string, SessionUsageLink["source"]>> {
+  const ids = [...new Set(sessionIds)];
+  const sources = new Map<string, SessionUsageLink["source"]>();
+  for (
+    let start = 0;
+    start < ids.length;
+    start += SESSION_USAGE_BRANCH_ID_CHUNK_SIZE
+  ) {
+    const chunk = ids.slice(start, start + SESSION_USAGE_BRANCH_ID_CHUNK_SIZE);
+    const rows = await db.$queryRaw<RawLinkedSourceRow[]>(Prisma.sql`
+      SELECT ${LINKED_SOURCE_COLUMNS}
+      FROM artifacts source
+      INNER JOIN session_detail session
+        ON session.artifact_id = source.id
+      WHERE source.organization_id = ${organizationId}::uuid
+        AND source.type = ${ArtifactType.SESSION}::"ArtifactType"
+        AND source.id = ANY(${chunk}::uuid[])
+    `);
+    for (const row of rows) {
+      sources.set(row.sessionArtifactId, linkedSourceFromRawRow(row));
+    }
+  }
+  return sources;
+}
+
+function linkedSourceFromRawRow(
+  row: RawLinkedSourceRow
+): SessionUsageLink["source"] {
+  return {
+    name: row.sourceName,
+    slug: row.sourceSlug,
+    status: row.sourceStatus,
+    session: {
+      artifactId: row.sessionArtifactId,
+      externalSessionId: row.externalSessionId,
+      harness: row.harness,
+      sessionStartedAt: row.sessionStartedAt,
+      sessionEndedAt: row.sessionEndedAt,
+      lastActivityAt: row.lastActivityAt,
+      awaitingInputSince: row.awaitingInputSince,
+      endsWithError: row.endsWithError,
+      estimatedCost: row.estimatedCost,
+      inputTokens: row.inputTokens,
+      outputTokens: row.outputTokens,
+      cacheReadTokens: row.cacheReadTokens,
+      cacheWriteTokens: row.cacheWriteTokens,
+      turns: row.turns,
+      toolUseCount: row.toolUseCount,
+      componentInvocationCount: row.componentInvocationCount,
+      billingMode: row.billingMode,
+      canonicalCopyId: row.canonicalCopyId,
+      hasCopies: row.hasCopies,
+      ownerUserId: row.userId,
+    },
+  };
+}
+
+const LINKED_SOURCE_COLUMNS = Prisma.sql`
+    source.name AS "sourceName",
+    source.slug AS "sourceSlug",
+    source.status AS "sourceStatus",
+    session.artifact_id AS "sessionArtifactId",
+    session.external_session_id AS "externalSessionId",
+    session.harness AS harness,
+    session.session_started_at AS "sessionStartedAt",
+    session.session_ended_at AS "sessionEndedAt",
+    COALESCE(session.merged_last_activity_at, session.last_activity_at) AS "lastActivityAt",
+    session.awaiting_input_since AS "awaitingInputSince",
+    session.ends_with_error AS "endsWithError",
+    session.estimated_cost AS "estimatedCost",
+    session.input_tokens AS "inputTokens",
+    session.output_tokens AS "outputTokens",
+    session.cache_read_tokens AS "cacheReadTokens",
+    session.cache_write_tokens AS "cacheWriteTokens",
+    session.turns AS turns,
+    session.tool_use_count AS "toolUseCount",
+    session.component_invocation_count AS "componentInvocationCount",
+    session.billing_mode AS "billingMode",
+    session.canonical_copy_id AS "canonicalCopyId",
+    EXISTS (
+      SELECT 1 FROM session_detail AS copy
+      WHERE copy.canonical_copy_id = session.artifact_id
+    ) AS "hasCopies",
+    source.assignee_id AS "userId"`;

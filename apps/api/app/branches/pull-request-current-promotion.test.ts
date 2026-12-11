@@ -142,9 +142,6 @@ describe("promoteBranchCurrentPullRequest", () => {
   });
 
   it("refuses to displace a githubId-bearing row whatever mechanism last wrote it", async () => {
-    // ISS-8522: the exact input where this gate's old predicate and the desktop
-    // gate's disagreed. `githubId` is provider-written and never cleared, so a
-    // non-App mechanism on top of it does not make the row promotable away.
     branchFindUnique.mockResolvedValue({
       currentPullRequestDetailId: "app-pr-restamped",
     });

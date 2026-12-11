@@ -188,13 +188,11 @@ describe("sortItems", () => {
 
   describe("custom comparator", () => {
     test("uses custom comparator and respects ascending direction", () => {
-      // Sort by name length ascending
       const config: SortConfig<Item> = {
         key: "name",
         comparator: (a, b) => a.name.length - b.name.length,
       };
       const sorted = sortItems(makeItems(), config, "asc");
-      // "apple"=5, "Banana"=6, "Cherry"=6 — apple first
       expect(sorted[0].id).toBe("2");
     });
 
@@ -204,7 +202,6 @@ describe("sortItems", () => {
         comparator: (a, b) => a.name.length - b.name.length,
       };
       const sorted = sortItems(makeItems(), config, "desc");
-      // Longest name first (Banana=6 or Cherry=6), apple last
       expect(sorted.at(-1)?.id).toBe("2");
     });
   });
@@ -274,14 +271,6 @@ describe("sortTableData", () => {
   });
 });
 
-/**
- * ISS-6384. `comparator` results are negated wholesale for a descending sort,
- * which flips a comparator's null placement along with its ordering. These
- * cover the escape hatch that lets a column pin unknown values to the bottom in
- * BOTH directions, and they drive the design-system cell comparators through
- * `sortTableData` — the path production actually takes — rather than calling
- * them directly with a direction the table never passes.
- */
 describe("directed comparators through sortTableData", () => {
   type CountRow = { id: string; comments: number | null };
   type IdRow = { id: string; version: string | null };
@@ -319,8 +308,6 @@ describe("directed comparators through sortTableData", () => {
     expect(
       sortTableData(countRows, "comments", countConfigs, "asc").map((r) => r.id)
     ).toEqual(["zero", "three", "ten", "unknown"]);
-    // The regression: a plain `comparator` reaches here negated, so "we don't
-    // know" outranks the largest real count on the descending sort.
     expect(
       sortTableData(countRows, "comments", countConfigs, "desc").map(
         (r) => r.id
@@ -351,8 +338,6 @@ describe("directed comparators through sortTableData", () => {
 
     sortTableData(countRows, "comments", configs, "desc");
 
-    // A comparator that silently received "asc" would still produce a
-    // plausible-looking order, so the direction itself is asserted.
     expect(seen.length).toBeGreaterThan(0);
     expect(new Set(seen)).toEqual(new Set(["desc"]));
   });
@@ -367,20 +352,12 @@ describe("directed comparators through sortTableData", () => {
       },
     };
 
-    // The stub `comparator` would leave the input order untouched, so any
-    // reordering here proves the directed branch ran instead of it.
     expect(
       sortTableData(countRows, "comparator", config, "asc").map((r) => r.id)
     ).toEqual(["zero", "three", "ten", "unknown"]);
   });
 });
 
-/**
- * ISS-9345. `SortConfig.tieBreak` — the deterministic order inside a tie. Every
- * fixture below ties three rows on the sorted column and arrives in a DIFFERENT
- * order than the assertion, so a stable sort with no tie-break hands the input
- * order straight back and the expectation fails.
- */
 describe("tieBreak", () => {
   type Tied = { id: string; group: string };
 
@@ -444,13 +421,6 @@ describe("tieBreak", () => {
   });
 });
 
-/**
- * ISS-9345 (tamsinb review). `Invalid Date.getTime()` is NaN and `NaN - NaN`
- * is NaN, which `Array#sort` reads as 0 while `primary === 0` is false — so a
- * malformed date used to skip the tie-break and leave the pair in input order,
- * losing the determinism the config promises exactly where bad data needs it.
- * Each fixture arrives in a DIFFERENT order than its assertion.
- */
 describe("date columns carrying a value that cannot be parsed", () => {
   type DateRow = { id: string; due: string | null };
 
@@ -488,8 +458,6 @@ describe("date columns carrying a value that cannot be parsed", () => {
       { id: "b", due: "still not a date" },
     ];
 
-    // The regression: NaN reached `compareSortValues` as a non-zero primary, so
-    // the tie-break never ran and these came back in input order.
     expect(ids(sortItems(rows, config, "asc"))).toEqual(["a", "b", "c"]);
     expect(ids(sortItems(rows, config, "desc"))).toEqual(["a", "b", "c"]);
   });
@@ -501,10 +469,6 @@ describe("date columns carrying a value that cannot be parsed", () => {
       { id: "real", due: "2026-05-05" },
     ];
 
-    // The two unknowns are not interchangeable, and the order is not the input
-    // order either: `null` is answered by the nulls-last block ABOVE the date
-    // branch, so an absent value ranks below an unreadable one. What matters is
-    // that neither reaches the real date, in either direction.
     expect(ids(sortItems(rows, config, "desc"))).toEqual([
       "real",
       "junk",

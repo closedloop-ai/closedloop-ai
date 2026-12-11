@@ -45,7 +45,6 @@ describe("list-artifact-links MCP tool — query filter arms", () => {
 
     const [path, query] = get.mock.calls[0] as [string, Record<string, string>];
     expect(path).toBe("/artifact-links/resolved");
-    // `paginated` is this tool's own opt-in (ISS-10102), not a caller filter.
     expect(query).toEqual({ artifactId: "PRD-1", paginated: "true" });
     expect(query).not.toHaveProperty("linkType");
     expect(query).not.toHaveProperty("direction");
@@ -194,13 +193,6 @@ describe("list-artifact-links MCP tool — endpoint shaping arms", () => {
   });
 });
 
-/**
- * ISS-10102. `/artifact-links/resolved` is bounded per response now, so this
- * tool FOLLOWS the endpoint's cursor internally rather than exposing it. Its own
- * `limit` / `offset` / `total` / `hasMore` contract — which external MCP clients
- * already consume — is deliberately unchanged, which only stays true if the walk
- * actually reaches the last page.
- */
 describe("list-artifact-links MCP tool — cursor following (ISS-10102)", () => {
   function linkWithId(id: string) {
     return { ...FULL_LINK, id };
@@ -225,8 +217,6 @@ describe("list-artifact-links MCP tool — cursor following (ISS-10102)", () => 
 
     expect(get).toHaveBeenCalledTimes(3);
     expect(payload.items.map((item) => item.id)).toEqual(["a", "b", "c", "d"]);
-    // The number this tool reports is still a count of what MATCHED, not of
-    // what one response happened to carry.
     expect(payload.total).toBe(4);
     expect(payload.hasMore).toBe(false);
   });
@@ -255,8 +245,6 @@ describe("list-artifact-links MCP tool — cursor following (ISS-10102)", () => 
   });
 
   it("stops on an absent cursor rather than on a short page", async () => {
-    // A page that is neither full nor final: only the ABSENT cursor ends the
-    // walk, so a reader that stopped on `items.length` would lose page two.
     const get = vi
       .fn()
       .mockResolvedValueOnce({ items: [linkWithId("a")], nextCursor: "1" })
@@ -285,17 +273,11 @@ describe("list-artifact-links MCP tool — cursor following (ISS-10102)", () => 
       await handler({ artifactId: "PRD-1" })
     ) as { total: number };
 
-    // Two reads: the first learns cursor "7", the second is answered with the
-    // same "7" and stops. A tool that trusted the cursor would never return.
     expect(get).toHaveBeenCalledTimes(2);
     expect(payload.total).toBe(2);
   });
 
   it("surfaces a page that is neither an envelope nor an array", async () => {
-    // Defaulting a missing `items` to `[]` ends the walk on page one and
-    // reports `total: 0` — a successful empty answer where the contract
-    // actually failed (#7368 review, whitlockk). Two shapes are legal here; a
-    // third is a bug, and an MCP error is the only answer that says so.
     const get = vi.fn().mockResolvedValue({ links: [FULL_LINK] });
     const handler = createToolHarness(registerListArtifactLinks, {
       get,
@@ -309,9 +291,6 @@ describe("list-artifact-links MCP tool — cursor following (ISS-10102)", () => 
   });
 
   it("degrades to one page when the api predates ISS-10102", async () => {
-    // Deploy skew: an older `apps/api` ignores `paginated` and answers with the
-    // bare array it always did. Reading `.items` off that yields `undefined`,
-    // and spreading it throws — so the array is treated as a terminal page.
     const get = vi.fn().mockResolvedValue([FULL_LINK]);
     const handler = createToolHarness(registerListArtifactLinks, {
       get,
@@ -327,10 +306,6 @@ describe("list-artifact-links MCP tool — cursor following (ISS-10102)", () => 
   });
 });
 
-/**
- * ISS-10840. The limits are written as literals, not imported, so widening the
- * tool's bound reds this suite.
- */
 describe("list-artifact-links MCP tool — tree depth bound (ISS-10840)", () => {
   it("refuses the previously-permitted extreme through the real MCP schema", async () => {
     const get = vi.fn().mockResolvedValue([]);

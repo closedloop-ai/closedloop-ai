@@ -1,31 +1,3 @@
-/**
- * ISS-9464 — the per-item `/v2` batch mutations against a real Postgres.
- *
- * The route and service suites that shipped with each milestone prove the
- * classification against a fake seam. These cases exist for the half a fake
- * cannot answer: whether the eligible subset was actually WRITTEN and whether a
- * failed item's row is genuinely UNCHANGED. `FOR NO KEY UPDATE` locks, the raw
- * org-scoped lock predicates and `updateMany`'s row count have no fake at all.
- *
- * The per-item SERVICES are the entry points, not the routes: the routes'
- * envelope, ordering and side-effect wiring are already pinned by the route
- * tests, so repeating them here would re-prove the cheap half against the
- * expensive fixture.
- *
- * The six services do NOT share one return shape, so neither do the assertions:
- * status and priority hand back their success object directly, move and tag
- * hand back a `Result`, delete goes through v1's `{ deletedIds, failedIds }`,
- * and bulk-assign hands back a `Result` of the per-item map. Read each call
- * below against its own service, not against a generalisation.
- *
- * The bulk-assign half lives in the sibling
- * `batch-item-results-bulk-assign.integration.test.ts`, because it cannot use
- * this file's harness — see that file's header.
- *
- * Documents are seeded with a null `slug` throughout. Nothing under test reads
- * one, and `documentService.batchDelete` asks Liveblocks to drop a room for
- * every slug it deleted — a network call this suite has no reason to make.
- */
 import { randomUUID } from "node:crypto";
 import {
   BatchItemAppliedOutcome,
@@ -181,7 +153,6 @@ describe.skipIf(!hasDatabase)(
           name: "also-applied",
           status: DocumentStatus.Draft,
         });
-        // A FEATURE reads the Issue vocabulary, which has no EXECUTED.
         const wrongSubtype = await seedDocument(world, {
           name: "wrong-subtype",
           status: IssueStatus.Todo,
@@ -191,10 +162,6 @@ describe.skipIf(!hasDatabase)(
           name: "stale",
           status: DocumentStatus.Draft,
         });
-        // A REAL row another organization holds, and a valid target for this
-        // status. It is the only id here that separates a dropped
-        // `organizationId` lock predicate from an absent row: `missing` is not
-        // found with or without the predicate, so it cannot fail for the leak.
         const foreignDocument = await seedDocument(foreign, {
           name: "foreign-status",
           status: DocumentStatus.Draft,
@@ -232,8 +199,6 @@ describe.skipIf(!hasDatabase)(
           status: 404,
           code: BatchItemFailureCode.ArtifactsNotFound,
         });
-        // AC-002: the only datum a missing id has is its own id, so nothing
-        // rides in `details` — the key is omitted, not serialized null.
         expect(resultFor(resultsById, missing)).not.toHaveProperty("details");
         expect(resultFor(resultsById, foreignDocument)).toMatchObject({
           id: foreignDocument,
@@ -287,8 +252,6 @@ describe.skipIf(!hasDatabase)(
           status: DocumentStatus.Draft,
           priority: Priority.Low,
         });
-        // Unguarded on purpose: with the lock's `organizationId` predicate
-        // dropped, nothing else would stop this row from being written.
         const foreignDocument = await seedDocument(foreign, {
           name: "priority-foreign",
           status: DocumentStatus.Draft,
@@ -437,6 +400,7 @@ describe.skipIf(!hasDatabase)(
         expect(resultFor(result.value.results, tagged)).toEqual({
           id: tagged,
           status: 200,
+          outcome: BatchItemAppliedOutcome.Added,
         });
         expect(resultFor(result.value.results, foreignDocument)).toMatchObject({
           id: foreignDocument,

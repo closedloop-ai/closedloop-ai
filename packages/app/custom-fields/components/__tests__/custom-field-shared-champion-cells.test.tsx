@@ -1,7 +1,6 @@
 /**
  * PRD-722 (ISS-9349, ISS-12642): the Session custom-field grid's SCALAR,
- * PEOPLE and REFERENCE branches on the champions, behind the same
- * `gridview-adoption` gate the CHOICE branch already sits behind.
+ * PEOPLE and REFERENCE branches on the champions, as the CHOICE branch is.
  *
  * The defect this closes: each of those branches handed the host's write to a
  * helper that swallowed its rejection and closed, so a value the server
@@ -33,8 +32,7 @@ import { createStaticFeatureFlagAdapter } from "@repo/app/shared/feature-flags/s
 import {
   CUSTOM_FIELD_DURATION_FORMAT_FEATURE_FLAG_KEY,
   CUSTOM_FIELD_VALUE_CLEAR_FEATURE_FLAG_KEY,
-  GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY,
-} from "@repo/app/shared/lib/feature-flags";
+} from "@repo/app/shared/lib/custom-field-feature-flags";
 import { INLINE_SCALAR_NUMBER_INVALID_MESSAGE } from "@repo/app/shared/lib/inline-scalar-invalid-message";
 import {
   act,
@@ -147,15 +145,11 @@ function stored(
 
 function renderCell(
   node: ReactElement,
-  { gate = true, flags = [] }: { gate?: boolean; flags?: string[] } = {}
+  { flags = [] }: { flags?: string[] } = {}
 ) {
   return render(
     <FeatureFlagAdapterProvider
-      adapter={createStaticFeatureFlagAdapter({
-        enabledFlags: gate
-          ? [GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY, ...flags]
-          : flags,
-      })}
+      adapter={createStaticFeatureFlagAdapter({ enabledFlags: flags })}
     >
       {node}
     </FeatureFlagAdapterProvider>
@@ -222,6 +216,38 @@ describe("scalar branch on InlineScalarCell", () => {
     ).toBeInTheDocument();
   });
 
+  // ISS-8738: a non-finite or partially parsed number never reaches the host
+  // from the grid; the retired legacy scalar cell carried this coverage.
+  it.each(["1e999", "12abc"])(
+    "ISS-8738 refuses %s in the grid cell without committing",
+    (typed) => {
+      const estimate = field(CustomFieldType.Number, "Estimate");
+      const onValueChange = vi.fn();
+      renderCell(
+        <CustomFieldTableCell
+          field={estimate}
+          itemLabel={ITEM_LABEL}
+          onValueChange={onValueChange}
+          ownerEntityId={OWNER_ID}
+          value={stored(estimate, { numberValue: 3, displayValue: "3" })}
+        />
+      );
+      const input = screen.getByRole("textbox", {
+        name: "Estimate for Row one",
+      });
+
+      fireEvent.change(input, { target: { value: typed } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      fireEvent.blur(input);
+
+      expect(onValueChange).not.toHaveBeenCalled();
+      expect(input).toHaveValue(typed);
+      expect(
+        screen.getByText(INLINE_SCALAR_NUMBER_INVALID_MESSAGE)
+      ).toBeInTheDocument();
+    }
+  );
+
   it("commits a duration through the duration codec and never on an untouched blur", () => {
     const span = field(CustomFieldType.Number, "Span", {
       numberFormat: NumberFormat.Duration,
@@ -260,7 +286,7 @@ describe("scalar branch on InlineScalarCell", () => {
         onValueChange={vi.fn()}
         ownerEntityId={OWNER_ID}
         value={stored(due, {
-          dateValue: new Date("2026-08-07T12:00:00.000Z"),
+          dateValue: new Date("2026-08-07T00:00:00.000Z"),
           displayValue: "Aug 7, 2026",
         })}
       />
@@ -282,14 +308,17 @@ describe("scalar branch on InlineScalarCell", () => {
         onValueChange={onValueChange}
         ownerEntityId={OWNER_ID}
         value={stored(due, {
-          // The wire reviver leaves an extended-year string unrevived.
           dateValue: EXTENDED_YEAR_ISO as unknown as Date,
           displayValue: "Jan 1, 10000",
         })}
       />
     );
     const input = screen.getByRole("textbox", { name: "Due for Row one" });
+    expect(screen.getByText("Jan 1, 10000")).toBeVisible();
+    expect(input).toHaveAccessibleDescription("Jan 1, 10000");
+    fireEvent.focus(input);
     expect(input).toHaveValue(EXTENDED_YEAR_ISO);
+    expect(screen.queryByText("Jan 1, 10000")).toBeNull();
 
     fireEvent.change(input, { target: { value: "10000-01-02" } });
     fireEvent.keyDown(input, { key: "Enter" });
@@ -379,38 +408,16 @@ describe("scalar branch on InlineScalarCell", () => {
       />
     );
 
-    // Still readable, and still reachable through the legacy editor's button.
     expect(screen.getByText("Jan 1, 10000")).toBeVisible();
     expect(
       screen.getByRole("button", { name: "Edit Due for Row one" })
     ).toBeInTheDocument();
-  });
-
-  it("keeps the legacy editor while the gate is closed", () => {
-    renderCell(
-      <CustomFieldTableCell
-        field={notes}
-        itemLabel={ITEM_LABEL}
-        onValueChange={vi.fn()}
-        ownerEntityId={OWNER_ID}
-        value={stored(notes, { textValue: "kept" })}
-      />,
-      { gate: false }
-    );
-
-    expect(
-      screen.getByRole("button", { name: "Edit Notes for Row one" })
-    ).toBeInTheDocument();
-    expect(screen.queryByRole("textbox")).toBeNull();
   });
 });
 
 describe("people branch on InlineMultiSelectCell", () => {
   const reviewers = field(CustomFieldType.People, "Reviewers");
 
-  // ISS-12938 visual QA: the searchable people picker is the same Popover and
-  // Command search the Reference column beside it opens, so it is a dialog
-  // holding a combobox over options, not a menu.
   function openPicker(name: string) {
     fireEvent.click(screen.getByRole("button", { name }));
     return screen.getByRole("dialog");
@@ -438,7 +445,7 @@ describe("people branch on InlineMultiSelectCell", () => {
     await settle();
 
     expect(onValueChange).toHaveBeenCalledExactlyOnceWith([ADA.id, GRACE.id]);
-    // The picker stays open across picks; close it so the trigger is reachable.
+
     fireEvent.keyDown(within(picker).getByRole("combobox"), { key: "Escape" });
     await waitFor(() =>
       expect(
@@ -565,7 +572,7 @@ describe("reference branch on InlineReferenceCell", () => {
     fireEvent.click(
       within(dialog).getByRole("option", { name: SECOND_TARGET })
     );
-    // A new query empties the list while the second pick waits its turn.
+
     fireEvent.change(within(dialog).getByRole("combobox"), {
       target: { value: "no such session" },
     });
@@ -613,23 +620,5 @@ describe("reference branch on InlineReferenceCell", () => {
       OTHER_TARGET.id,
     ]);
     expect(screen.getByText("2 selected")).toBeInTheDocument();
-  });
-
-  it("keeps the legacy editor while the gate is closed", () => {
-    renderCell(
-      <CustomFieldTableCell
-        field={links}
-        itemLabel={ITEM_LABEL}
-        onValueChange={vi.fn()}
-        ownerEntityId={OWNER_ID}
-        referenceOptions={[FIRST_TARGET, OTHER_TARGET]}
-        value={stored(links, { referenceValues: [FIRST_TARGET] })}
-      />,
-      { gate: false }
-    );
-
-    expect(
-      screen.getByRole("button", { name: "Edit Links for Row one" })
-    ).toBeInTheDocument();
   });
 });

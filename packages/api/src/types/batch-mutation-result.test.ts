@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 import {
   BATCH_ITEM_APPLIED_STATUS,
   BATCH_ITEM_FAILURE_MESSAGE,
@@ -6,18 +7,19 @@ import {
   BatchItemFailureCode,
   BatchItemFailureStatus,
   batchItemFailed,
+  batchItemProjectClearResult,
   batchMutationResponseSchema,
   resolveBatchItemFailureCode,
 } from "./batch-mutation-result.ts";
 import { Status } from "./result.ts";
 
 const ITEM_ID = "01a0a687-9baf-76d0-94d9-9430885eb648";
+const PROJECT_ID = "01a0a687-9baf-76d0-94d9-9430885eb649";
 
-/** Codes this build has never seen, including names on `Object.prototype`. */
 const UNSEEN_CODES = ["quota_exceeded", "constructor", "__proto__", ""];
 
-/** ISS-9464: per-item statuses follow the single-document route. */
 const EXPECTED_STATUS_BY_CODE: [BatchItemFailureCode, number][] = [
+  [BatchItemFailureCode.GitHubStatusMappingUnavailable, Status.BadRequest],
   [BatchItemFailureCode.ArtifactsNotFound, Status.NotFound],
   [BatchItemFailureCode.InvalidStatusForSubtype, Status.BadRequest],
   [BatchItemFailureCode.StaleStatus, Status.Conflict],
@@ -76,6 +78,66 @@ describe("resolveBatchItemFailureCode", () => {
 });
 
 describe("batchMutationResponseSchema", () => {
+  it("adds the prior project without changing what older Desktop reads", () => {
+    const olderDesktopResponse = z.object({
+      results: z.array(
+        z.object({
+          id: z.string(),
+          status: z.literal(200),
+          code: z.undefined().optional(),
+          outcome: z
+            .enum([
+              "removed",
+              "not_present",
+              "unchanged",
+              "added",
+              "already_present",
+            ])
+            .optional()
+            .catch(undefined),
+        })
+      ),
+      transactionId: z.string().optional(),
+    });
+    const applied = {
+      id: ITEM_ID,
+      status: 200,
+      outcome: "removed",
+    };
+    const reply = {
+      results: [batchItemProjectClearResult(ITEM_ID, PROJECT_ID)],
+      transactionId: "transaction-remove",
+    };
+
+    expect(olderDesktopResponse.parse(reply)).toEqual({
+      results: [applied],
+      transactionId: reply.transactionId,
+    });
+    expect(batchMutationResponseSchema.parse(reply)).toEqual({
+      results: [{ ...applied, priorProjectId: PROJECT_ID }],
+      transactionId: reply.transactionId,
+    });
+  });
+
+  it("drops an invalid prior project without losing the removal outcome", () => {
+    const response = batchMutationResponseSchema.parse({
+      results: [
+        {
+          id: ITEM_ID,
+          status: BATCH_ITEM_APPLIED_STATUS,
+          outcome: BatchItemAppliedOutcome.Removed,
+          priorProjectId: "not-a-project-id",
+        },
+      ],
+    });
+
+    expect(response.results[0]).toMatchObject({
+      id: ITEM_ID,
+      outcome: BatchItemAppliedOutcome.Removed,
+      priorProjectId: undefined,
+    });
+  });
+
   it("parses ISS-10686 removed and not-present success outcomes", () => {
     const parsed = batchMutationResponseSchema.parse({
       results: [

@@ -1,51 +1,3 @@
-// Pure helpers shared by stage-packaging-app.mjs, extracted so the subtle
-// workspace-spec parsing can be unit-tested without running the full stager.
-
-// Canonical Desktop runtime workspace import closure (SSOT).
-//
-// These are the workspace packages that must end up as real files in the
-// packaged runtime dependency closure — they are imported as EXTERNALS at
-// runtime (resolved from node_modules), not inlined by the bundler. Each is
-// packed as a tarball and installed so the asar carries its real files.
-//
-//   - @closedloop-ai/telemetry-contract — imported by Desktop OTel bootstrap
-//     via its `exports` subpaths and left external by the main build, so packaged
-//     Desktop needs its built files in node_modules at runtime. It is the only
-//     remaining external workspace member — the sole package still published and
-//     pre-built to `dist`.
-//
-// NOT listed — bundled from source by the main build (PLN-999), so they never
-// resolve from node_modules at runtime and are excluded from the packaged
-// closure by isBundledWorkspaceDependency in stage-packaging-app.mjs:
-//   - @repo/api — main/preload inline it from source (vite.main.config.ts
-//     aliases it to packages/api). Its transitive `@repo/shared-platform`
-//     (FEA-1513) is inlined with it.
-//   - @repo/lib — surface-agnostic business logic incl. the harness parser
-//     cores (FEA-2717); main inlines it from source, same as @repo/api
-//     (WORKSPACE_INLINE + alias in vite.main.config.ts).
-//   - @closedloop-ai/loops-api — its `exports` now resolve to `.ts` source (it is no
-//     longer published/pre-built), so main inlines it from source; its only
-//     runtime dep `@pydantic/genai-prices` is bundled with it (not externalized),
-//     so it needs no closure entry.
-//   - @repo/cost — the canonical token-cost engine (genai-cost +
-//     harness-cost-parity); its `exports` resolve to `.ts` source (never
-//     published), so main inlines it from source (WORKSPACE_INLINE in
-//     vite.main.config.ts). Its runtime dep `@pydantic/genai-prices` is a
-//     direct apps/desktop registry dependency (externalized, resolved from
-//     node_modules), not carried by the inline, so it needs no closure entry.
-//   - @repo/realtime-client, @repo/realtime-contract — `exports` resolve to
-//     `.ts` source, so main inlines them (WORKSPACE_INLINE); the client's
-//     `socket.io-client` is a direct apps/desktop registry dependency.
-//   - @repo/app, @closedloop-ai/design-system — renderer-only; Vite bundles them.
-//
-// `packages/api/**`, `packages/shared-platform/**`, `packages/loops-api/**`, and
-// `packages/cost/**` are now *bundled build inputs* (a change to them alters the
-// bundle), so CI path filters (pr-test.yml `closure`/`electron_e2e`, e2e-test.yml
-// `desktop_e2e`) still cover them even though they left the staged runtime closure.
-//
-// This is the SINGLE SOURCE OF TRUTH consumed by stage-packaging-app.mjs, which
-// builds its `workspaceDependencyPackages` Map from it.
-// `packageDir` is the directory name under `packages/`.
 export const DESKTOP_RUNTIME_CLOSURE = [
   {
     packageName: "@closedloop-ai/telemetry-contract",
@@ -53,8 +5,6 @@ export const DESKTOP_RUNTIME_CLOSURE = [
   },
 ];
 
-// A `workspace:` spec whose range begins with one of these is a plain version
-// range (`*`, `^…`, `~…`, a digit) rather than an aliased `<name>@<range>` spec.
 const WORKSPACE_PLAIN_RANGE_PATTERN = /^[*^~\d]/;
 
 /**

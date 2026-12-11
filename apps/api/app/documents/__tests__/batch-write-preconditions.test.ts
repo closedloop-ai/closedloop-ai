@@ -1,25 +1,10 @@
-/**
- * The ISS-9440 write-precondition layer shared by the status and priority batch
- * routes, pinned where the per-service suites leave it open.
- *
- * Both batches lock their target rows before deciding. They must lock in the
- * same order and mode: two batches over an overlapping selection that disagree
- * can deadlock (`40P01`), which the routes render as an unclassified 500 rather
- * than the retryable 409 the guard exists to give. `Prisma.sql` is mocked to
- * render its template, so the assertion reads the statement each service
- * actually sends.
- *
- * The v2 per-item siblings (ISS-9464) are held to the same clause here, because
- * their own suites stub the locked read and so can never see the statement it
- * sends: a v2 path that read the rows without locking them would leave every one
- * of those suites green.
- */
 import { Priority } from "@repo/api/src/types/common";
 import { DocumentType, IssueStatus } from "@repo/api/src/types/document";
 import { DocumentStatusMutationErrorCode } from "@repo/api/src/types/document-status-mutation";
 import { Status } from "@repo/api/src/types/result";
 import { ArtifactType } from "@repo/database";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { sourceVisibleArtifactWhere } from "@/lib/github/source-access";
 
 const mocks = vi.hoisted(() => ({
   artifactUpdateMany: vi.fn(),
@@ -174,6 +159,7 @@ describe("batch write preconditions", () => {
         id: { in: [DOC_ID, OTHER_DOC_ID] },
         organizationId: ORG_ID,
         type: ArtifactType.DOCUMENT,
+        AND: [sourceVisibleArtifactWhere(ORG_ID)],
       },
     });
 

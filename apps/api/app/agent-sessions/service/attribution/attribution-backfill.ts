@@ -1,32 +1,29 @@
-/**
- * ISS-12552: the historical attribution backfill. Walks
- * session artifacts by id from the run's cursor, backfills each session in
- * its own transaction, and records the cursor and running counts in that same
- * transaction, so an interrupted run resumes where it stopped and its counts
- * hold exactly the committed changes. A session whose backfill fails is counted
- * and logged and the walk moves on, so one session cannot stall the run. A run
- * is keyed by the policy and extractor versions; a later run with the same
- * versions changes no evidence because each session's backfill is idempotent.
- *
- * Each page first re-derives implementation evidence for the branches its
- * sessions link to, one call per organization, so a session that synced
- * before a document produced its branch gets that document associated with
- * its implementation row. That
- * derivation reads only stored links and snapshots, never GitHub, and is
- * idempotent, so a resumed page derives it again.
- */
 import { ArtifactType, LinkType } from "@repo/api/src/types/artifact";
 import { OPERATION_EVIDENCE_EXTRACTOR_VERSION } from "@repo/api/src/types/operation-claims";
 import { withDb } from "@repo/database";
 import { ATTRIBUTION_POLICY_VERSION } from "@repo/lib/attribution/classify-operation";
 import { log } from "@repo/observability/log";
 import { z } from "zod";
+import { isAttributionEvidenceEnabledForOrganization } from "@/lib/attribution-evidence-policy-feature";
+import { IndexKeyOrigin } from "@/lib/index-key-lookup";
+import { acquireSessionAdvisoryLocks } from "../advisory-locks";
+import {
+  enqueueAllocationInvalidationsOnce,
+  recordSessionAllocationInvalidation,
+  withSessionAllocationInvalidation,
+} from "./allocation-invalidation-sink";
 import {
   backfillSessionEvidence,
   type SessionBackfillResult,
 } from "./backfill-session-evidence";
 import { deriveImplementationEvidence } from "./derive-implementation-evidence";
-import { syncSessionEvidenceLinks } from "./session-evidence-links";
+import { recomputeRecordedAllocationInvalidations } from "./invalidate-session-allocations";
+import { replayRetainedCreationClaims } from "./replay-retained-creation-claims";
+import { readRetainedCreationClaims } from "./retained-creation-claims";
+import {
+  applySessionEvidenceLinks,
+  syncSessionEvidenceLinks,
+} from "./session-evidence-links";
 
 export const AttributionBackfillStatus = {
   Running: "running",
@@ -42,17 +39,10 @@ export type AttributionBackfillCounts = {
   bound: number;
   corroborated: number;
   reclassified: number;
-  /** Writes still awaiting a receipt a day after the call, finalized as missing. */
   finalized: number;
-  /** Sessions whose backfill failed; each is logged with its id. */
   failed: number;
 };
 
-/**
- * One session's backfill is one transaction over at most a few hundred
- * evidence rows and its documents' versions, so it gets a script-sized budget
- * rather than the interactive default.
- */
 const SESSION_TRANSACTION_OPTIONS = { maxWait: 10_000, timeout: 120_000 };
 
 const EMPTY_COUNTS: AttributionBackfillCounts = {
@@ -73,7 +63,6 @@ const countsSchema = z.object({
   bound: z.number().int().nonnegative(),
   corroborated: z.number().int().nonnegative(),
   reclassified: z.number().int().nonnegative(),
-  // A run saved before these counts existed resumes with none of either.
   finalized: z.number().int().nonnegative().default(0),
   failed: z.number().int().nonnegative().default(0),
 });
@@ -88,10 +77,9 @@ export async function runAttributionBackfill(
   options: {
     pageSize?: number;
     maxPages?: number;
-    /** Walk one organization's sessions; omit to walk all. */
     organizationId?: string;
-    /** The run's clock, for finalizing writes that never got a receipt. */
     now?: Date;
+    deferAllocationRecompute?: boolean;
   } = {}
 ): Promise<AttributionBackfillOutcome> {
   const pageSize = Math.max(1, options.pageSize ?? 200);
@@ -130,21 +118,80 @@ export async function runAttributionBackfill(
         counts,
       };
     }
-    await deriveImplementationForPage(sessions);
-    for (const session of sessions) {
-      counts = await backfillOne(
-        run.id,
-        session,
-        counts,
-        options.now ?? new Date()
-      );
-      cursor = session.id;
-    }
+    await withSessionAllocationInvalidation(async () => {
+      const unsettled = await deriveImplementationForPage(sessions);
+      for (const [organizationId, sessionIds] of unsettled) {
+        await recordSessionAllocationInvalidation({
+          organizationId,
+          sessionIds,
+          implementationPendingSessionIds: sessionIds,
+        });
+      }
+      for (const session of sessions) {
+        counts = await backfillOne(
+          run.id,
+          session,
+          counts,
+          options.now ?? new Date()
+        );
+        cursor = session.id;
+      }
+      if (!options.deferAllocationRecompute) {
+        await recomputeRecordedAllocationInvalidations();
+      }
+    });
   }
   return { runId: run.id, status: AttributionBackfillStatus.Running, counts };
 }
 
-/** Resume this version pair and scope's unfinished run, or start one. */
+export async function backfillArchivedCreations(
+  organizationId: string,
+  agentSessionId: string
+) {
+  if (!(await isAttributionEvidenceEnabledForOrganization(organizationId))) {
+    throw new Error(
+      `attribution-evidence-policy is off for organization ${organizationId}; turn its ring on first`
+    );
+  }
+  const session = await withDb((db) =>
+    db.sessionDetail.findFirstOrThrow({
+      where: { artifactId: agentSessionId, artifact: { organizationId } },
+      select: { artifactId: true, externalSessionId: true, harness: true },
+    })
+  );
+  const claims = await readRetainedCreationClaims(organizationId, session);
+  return await withSessionAllocationInvalidation(() =>
+    withDb.tx(
+      (tx) =>
+        enqueueAllocationInvalidationsOnce(async () => {
+          await acquireSessionAdvisoryLocks(
+            tx,
+            session.externalSessionId,
+            IndexKeyOrigin.Stored
+          );
+          const { recovered, affectedSessionIds } =
+            await replayRetainedCreationClaims(
+              tx,
+              { organizationId, agentSessionId },
+              claims
+            );
+          await recordSessionAllocationInvalidation({
+            organizationId,
+            sessionIds: affectedSessionIds,
+          });
+          for (const id of affectedSessionIds.sort()) {
+            await applySessionEvidenceLinks(tx, {
+              organizationId,
+              agentSessionId: id,
+            });
+          }
+          return { archivedCreateClaims: claims.length, recovered };
+        }),
+      SESSION_TRANSACTION_OPTIONS
+    )
+  );
+}
+
 async function openRun(organizationId: string | null): Promise<{
   id: string;
   cursor: string | null;
@@ -205,11 +252,6 @@ async function saveRun(
   );
 }
 
-/**
- * The run's cursor and counts are saved in the session's own transaction, so a
- * crash can never leave a committed session uncounted or a counted one
- * uncommitted.
- */
 async function backfillOne(
   runId: string,
   session: { id: string; organizationId: string },
@@ -218,22 +260,27 @@ async function backfillOne(
 ): Promise<AttributionBackfillCounts> {
   const scanned = { ...counts, sessionsScanned: counts.sessionsScanned + 1 };
   try {
-    const { next, changed } = await withDb.tx(async (tx) => {
-      const result = await backfillSessionEvidence(
-        tx,
-        { organizationId: session.organizationId, agentSessionId: session.id },
-        now
-      );
-      const next = withSessionResult(scanned, result);
-      await tx.attributionBackfillRun.update({
-        where: { id: runId },
-        data: { cursor: session.id, counts: next },
-        select: { id: true },
-      });
-      return { next, changed: result.bindingChangedSessionIds };
-    }, SESSION_TRANSACTION_OPTIONS);
-    // Also writes links for a session that synced before the flag was on, and
-    // for the sessions this one's binding changed, which may never sync again.
+    const { next, changed } = await withDb.tx(
+      (tx) =>
+        enqueueAllocationInvalidationsOnce(async () => {
+          const result = await backfillSessionEvidence(
+            tx,
+            {
+              organizationId: session.organizationId,
+              agentSessionId: session.id,
+            },
+            now
+          );
+          const next = withSessionResult(scanned, result);
+          await tx.attributionBackfillRun.update({
+            where: { id: runId },
+            data: { cursor: session.id, counts: next },
+            select: { id: true },
+          });
+          return { next, changed: result.bindingChangedSessionIds };
+        }),
+      SESSION_TRANSACTION_OPTIONS
+    );
     await syncSessionEvidenceLinks(session.organizationId, [
       session.id,
       ...changed,
@@ -268,14 +315,10 @@ function withSessionResult(
   };
 }
 
-/**
- * Re-derives implementation evidence for every branch the page's sessions
- * link to, one batch of branch ids per organization. A failed organization is
- * logged and the walk moves on, as a failed session is.
- */
 async function deriveImplementationForPage(
   sessions: readonly { id: string; organizationId: string }[]
-): Promise<void> {
+): Promise<Map<string, string[]>> {
+  const unsettled = new Map<string, string[]>();
   const byOrganization = new Map<string, string[]>();
   for (const session of sessions) {
     const ids = byOrganization.get(session.organizationId) ?? [];
@@ -308,6 +351,8 @@ async function deriveImplementationForPage(
         sessionCount: sessionIds.length,
         error: error instanceof Error ? error.message : String(error),
       });
+      unsettled.set(organizationId, sessionIds);
     }
   }
+  return unsettled;
 }

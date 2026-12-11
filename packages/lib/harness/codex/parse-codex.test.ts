@@ -2,11 +2,6 @@ import { describe, expect, it } from "vitest";
 import { CODEX_PROTOCOL_SUPPORT } from "./codex-protocol-inventory";
 import { collectCodexUsageIdentities, parseCodexRollout } from "./parse-codex";
 
-// The desktop suite exercises the Codex parser exhaustively through file I/O.
-// These tests pin the browser entry point: it parses an in-memory line iterable
-// (no fs, no env), derives the fresh-shape token totals (nonCached input, output
-// + reasoning), and honors the no-timestamp null contract.
-
 const LINES = [
   JSON.stringify({
     type: "session_meta",
@@ -63,8 +58,6 @@ describe("parseCodexRollout", () => {
     expect(session?.model).toBe("gpt-5-codex");
     expect(session?.userMessages).toBe(1);
     expect(session?.assistantMessages).toBe(1);
-    // input = 100 total − 20 cached; output = 30 (reasoning 5 is a subset);
-    // cacheRead = 20.
     expect(session?.tokensByModel["gpt-5-codex"]).toMatchObject({
       input: 80,
       output: 30,
@@ -76,8 +69,6 @@ describe("parseCodexRollout", () => {
 
   it("records the supported Codex protocol pin in parser output (FEA-3715)", async () => {
     const session = await parseCodexRollout(LINES, { sessionId: "codex-sess" });
-    // AC3: every parsed Codex session self-documents the reviewed protocol pin
-    // it was decoded under (supported version/commit range anchor).
     expect(session?.codexProtocolSupport).toEqual(CODEX_PROTOCOL_SUPPORT);
     expect(session?.codexProtocolSupport?.pinnedCommit).toBe(
       "963cda85aa2a4cfb85e52d771d22d9f3069951fa"
@@ -85,10 +76,6 @@ describe("parseCodexRollout", () => {
   });
 
   it("tolerates a token_count event with an invalid counter without aborting the parse", async () => {
-    // FEA cloud-render robustness: a non-Claude harness rollout (e.g. gpt-5.5)
-    // can carry a fractional / JS-unsafe token counter. That used to throw
-    // `InvalidTokenCountError` and blank the WHOLE transcript. The parser must
-    // instead drop that one snapshot's usage and still render the conversation.
     const lines = [
       JSON.stringify({
         type: "session_meta",
@@ -109,7 +96,6 @@ describe("parseCodexRollout", () => {
           content: [{ type: "input_text", text: "hello" }],
         },
       }),
-      // Bad snapshot: a fractional input counter trips the safe-integer guard.
       JSON.stringify({
         type: "event_msg",
         timestamp: "2026-07-09T12:00:02.000Z",
@@ -134,8 +120,6 @@ describe("parseCodexRollout", () => {
           content: [{ type: "output_text", text: "hi" }],
         },
       }),
-      // A subsequent GOOD snapshot must still be counted (baseline is the last
-      // good totals — none here — so its full cumulative value is the delta).
       JSON.stringify({
         type: "event_msg",
         timestamp: "2026-07-09T12:00:04.000Z",
@@ -156,12 +140,9 @@ describe("parseCodexRollout", () => {
     const session = await parseCodexRollout(lines, { sessionId: "codex-bad" });
 
     expect(session).not.toBeNull();
-    // The conversation still rendered despite the bad token snapshot.
     expect(session?.userMessages).toBe(1);
     expect(session?.assistantMessages).toBe(1);
     expect(session?.model).toBe("gpt-5.5");
-    // The bad snapshot was dropped; the good one counted (input = 200 − 40,
-    // output = 60 with reasoning 10 as a subset, cacheRead = 40).
     expect(session?.tokensByModel["gpt-5.5"]).toMatchObject({
       input: 160,
       output: 60,
@@ -170,21 +151,12 @@ describe("parseCodexRollout", () => {
   });
 
   it("collects identities past an invalid-counter snapshot so a forked child still folds", async () => {
-    // A resumed Codex rollout replays the parent's leading token_count
-    // snapshots. The desktop collector first calls `collectCodexUsageIdentities`
-    // over the PARENT to learn which snapshots the child will re-import. If the
-    // parent carries a fractional / JS-unsafe counter, the unguarded
-    // `readCodexTokenTotals` used to throw here and abort the whole fork/replay
-    // fold — blanking the forked descendant's import — even though the main
-    // parse path already tolerates that same bad shape. Identity collection must
-    // mirror that tolerance: drop the bad snapshot's identity and keep going.
     const parentLines = [
       JSON.stringify({
         type: "turn_context",
         timestamp: "2026-07-09T12:00:00.000Z",
         payload: { model: "gpt-5.5" },
       }),
-      // Bad snapshot: fractional input counter trips the safe-integer guard.
       JSON.stringify({
         type: "event_msg",
         timestamp: "2026-07-09T12:00:01.000Z",
@@ -200,7 +172,6 @@ describe("parseCodexRollout", () => {
           },
         },
       }),
-      // Good snapshot the child WILL replay — its identity must be collected.
       JSON.stringify({
         type: "event_msg",
         timestamp: "2026-07-09T12:00:02.000Z",
@@ -218,13 +189,9 @@ describe("parseCodexRollout", () => {
       }),
     ];
 
-    // Does not throw despite the parent's bad counter; the good snapshot is kept.
     const identities = await collectCodexUsageIdentities(parentLines);
     expect(identities.size).toBe(1);
 
-    // The forked child replays the parent's good snapshot then adds its own
-    // turn. With replay-matching on, the leading duplicate must be skipped and
-    // only the child's own delta counted.
     const childLines = [
       JSON.stringify({
         type: "session_meta",
@@ -245,7 +212,6 @@ describe("parseCodexRollout", () => {
           content: [{ type: "input_text", text: "resumed" }],
         },
       }),
-      // Replayed parent snapshot (same identity) — must be skipped, not counted.
       JSON.stringify({
         type: "event_msg",
         timestamp: "2026-07-09T12:05:02.000Z",
@@ -261,7 +227,6 @@ describe("parseCodexRollout", () => {
           },
         },
       }),
-      // Child's own new snapshot — its delta over the replayed baseline counts.
       JSON.stringify({
         type: "event_msg",
         timestamp: "2026-07-09T12:05:03.000Z",
@@ -285,19 +250,11 @@ describe("parseCodexRollout", () => {
     });
 
     expect(child).not.toBeNull();
-    // Only the child's own delta (300−200 total, 60−40 cached, 90−60 out;
-    // reasoning 15−10 is a subset of output) is counted; the replayed leading
-    // snapshot was skipped.
     expect(child?.tokensByModel["gpt-5.5"]).toMatchObject({
       input: 80,
       output: 30,
       cacheRead: 20,
     });
-    // FEA-3527: the replayed parent snapshot (reasoning 10) must NOT feed the
-    // child's reasoning max — only the child's own snapshot (reasoning 15) does.
-    // Here 15 > 10 so the value coincides, but the max is now sourced from the
-    // non-replayed snapshot; see the dedicated no-double-count test below where
-    // the replayed parent reasoning is the larger value and the distinction bites.
     expect(child?.usageExtras.reasoning_output_tokens).toBe(15);
   });
 
@@ -347,12 +304,6 @@ describe("parseCodexRollout", () => {
   });
 
   it("decrements assistantMessages for burst round-trips dropped by rebaseReplayedBurst (FEA-3439)", async () => {
-    // A resumed/forked Codex rollout replays the parent's token_count events in
-    // a tight leading burst, then appends real work. rebaseReplayedBurst drops
-    // the replayed token entries from tokenSeries so the token totals are
-    // rebased; assistantMessages (billable round-trips, FEA-3125) must be
-    // decremented by the same count so session-trace `turns` doesn't keep
-    // counting the parent's replayed round-trips.
     const burstEvent = (ts: string, input: number, output: number) =>
       JSON.stringify({
         type: "event_msg",
@@ -380,12 +331,9 @@ describe("parseCodexRollout", () => {
         timestamp: "2026-07-09T12:00:00.050Z",
         payload: { model: "gpt-5.5" },
       }),
-      // Replayed leading burst (3 round-trips within the 1s window).
       burstEvent("2026-07-09T12:00:00.100Z", 100, 10),
       burstEvent("2026-07-09T12:00:00.200Z", 200, 20),
       burstEvent("2026-07-09T12:00:00.300Z", 300, 30),
-      // Real post-burst round-trip (outside the window; keeps the whole-file
-      // span > 1s so isBurstSession does not blank the session).
       burstEvent("2026-07-09T12:00:05.000Z", 400, 40),
     ];
 
@@ -396,9 +344,7 @@ describe("parseCodexRollout", () => {
     });
 
     expect(session).not.toBeNull();
-    // The 3 replayed burst round-trips are dropped; only the real one remains.
     expect(session?.assistantMessages).toBe(1);
-    // Token totals are rebased to the single real turn (delta 400−300, 40−30).
     expect(session?.tokensByModel["gpt-5.5"]).toMatchObject({
       input: 100,
       output: 10,
@@ -406,13 +352,6 @@ describe("parseCodexRollout", () => {
   });
 
   it("rebases reasoning_output_tokens to the burst-relative delta so it never exceeds the rebased output (FEA-3682)", async () => {
-    // A resumed session replays the parent's leading token_count burst, whose
-    // cumulative reasoning climbs 50→60→70 while output climbs 100→200→300. One
-    // real post-burst turn brings output to 310 (delta 10) and reasoning to 72.
-    // `reasoningOutputTokens` alone is a whole-file cumulative MAX, so without
-    // rebasing it would surface 72 against a rebased output of 10 — breaking the
-    // FEA-3527 subset-of-output invariant and double-counting the parent's
-    // reasoning. It must rebase to 72−70 = 2, mirroring the output delta rebase.
     const burstEvent = (
       ts: string,
       input: number,
@@ -445,11 +384,9 @@ describe("parseCodexRollout", () => {
         timestamp: "2026-07-09T12:00:00.050Z",
         payload: { model: "gpt-5.5" },
       }),
-      // Replayed leading burst (3 round-trips within the 1s window).
       burstEvent("2026-07-09T12:00:00.100Z", 100, 100, 50),
       burstEvent("2026-07-09T12:00:00.200Z", 200, 200, 60),
       burstEvent("2026-07-09T12:00:00.300Z", 300, 300, 70),
-      // Real post-burst round-trip (outside the window).
       burstEvent("2026-07-09T12:00:05.000Z", 310, 310, 72),
     ];
 
@@ -460,24 +397,15 @@ describe("parseCodexRollout", () => {
     });
 
     expect(session).not.toBeNull();
-    // Output is rebased to the single real turn's delta (310−300).
     const rebasedOutput = session?.tokensByModel["gpt-5.5"]?.output ?? 0;
     expect(rebasedOutput).toBe(10);
-    // Reasoning is rebased to the burst-relative delta (72−70), NOT the raw max.
     expect(session?.usageExtras.reasoning_output_tokens).toBe(2);
-    // FEA-3527 invariant: reasoning stays a subset of the (rebased) output.
     expect(session?.usageExtras.reasoning_output_tokens).toBeLessThanOrEqual(
       rebasedOutput
     );
   });
 
   it("decrements assistantMessages by burst EVENTS when a replayed burst has a zero-delta round-trip (FEA-3608)", async () => {
-    // Empirical repro: the replayed leading burst's MIDDLE event repeats the
-    // previous cumulative total (zero delta). `assistantMessageCount++` runs for
-    // that event (it is an extractable token_count), but `tokenSeries.push` does
-    // NOT (delta is zero → hasTokens false). FEA-3439 decremented by the number
-    // of removed tokenSeries entries (2), leaving assistantMessages = 2; the
-    // burst carries 3 EVENTS, so counting events decrements by 3 → 1.
     const burstEvent = (ts: string, input: number, output: number) =>
       JSON.stringify({
         type: "event_msg",
@@ -505,32 +433,20 @@ describe("parseCodexRollout", () => {
         timestamp: "2026-07-09T12:00:00.050Z",
         payload: { model: "gpt-5.5" },
       }),
-      // Replayed leading burst (3 round-trips within the 1s window).
       burstEvent("2026-07-09T12:00:00.100Z", 100, 10),
-      // MIDDLE event repeats the previous cumulative total → zero delta → bumps
-      // assistantMessageCount but pushes no tokenSeries entry.
       burstEvent("2026-07-09T12:00:00.200Z", 100, 10),
       burstEvent("2026-07-09T12:00:00.300Z", 300, 30),
-      // Real post-burst round-trip (outside the window).
       burstEvent("2026-07-09T12:00:05.000Z", 400, 40),
     ];
 
     const session = await parseCodexRollout(lines, {
       sessionId: "codex-resumed-burst-zero-delta",
-      // The burst has 3 replayed round-trips, but the zero-delta middle event
-      // pushes no tokenSeries entry, so only 2 series records land in the
-      // window. Set the detection floor to 2 so the burst is still detected
-      // (production uses 20 with many records); the point under test is the
-      // decrement, not the detection threshold.
       burstRecordMin: 2,
       burstWindowMs: 1000,
     });
 
     expect(session).not.toBeNull();
-    // 3 burst EVENTS dropped (incl. the zero-delta middle); only the real one
-    // remains — NOT 2 (the number of removed tokenSeries entries).
     expect(session?.assistantMessages).toBe(1);
-    // Token totals rebase to the single real turn (delta 400−300, 40−30).
     expect(session?.tokensByModel["gpt-5.5"]).toMatchObject({
       input: 100,
       output: 10,
@@ -538,15 +454,6 @@ describe("parseCodexRollout", () => {
   });
 
   it("decrements assistantMessages for a FULLY zero-delta replayed burst that pushes no surviving tokenSeries entry (FEA-3681)", async () => {
-    // Fully-degenerate case of FEA-3608: EVERY in-window token_count event of the
-    // replayed leading burst reports the same (zero) cumulative total, so each
-    // one bumps `assistantMessageCount` and records a `tokenEventTimestamps`
-    // entry but pushes NO `tokenSeries` entry (delta is zero → hasTokens false).
-    // The burst is still detected (its replayed assistant messages carry the
-    // window records), but `rebaseReplayedBurst` used to early-return on
-    // `!tokenSeries.some(inLeadingBurst)` BEFORE the tokenEventTimestamps-based
-    // decrement — leaving `assistantMessages` inflated by the replayed
-    // round-trips even though the token totals rebased to the single real turn.
     const tokenEvent = (ts: string, input: number, output: number) =>
       JSON.stringify({
         type: "event_msg",
@@ -584,35 +491,23 @@ describe("parseCodexRollout", () => {
         timestamp: "2026-07-09T12:00:00.050Z",
         payload: { model: "gpt-5.5" },
       }),
-      // Replayed leading burst: 3 round-trips within the 1s window, EVERY one at
-      // the same zero cumulative total (event #1 has previousTotals=null, so its
-      // own zero total is a zero delta too). Each bumps assistantMessageCount but
-      // pushes no tokenSeries entry. Interleaved replayed assistant messages give
-      // the burst its window records so it is still detected.
       tokenEvent("2026-07-09T12:00:00.100Z", 0, 0),
       assistantMessage("2026-07-09T12:00:00.120Z", "replayed a"),
       tokenEvent("2026-07-09T12:00:00.200Z", 0, 0),
       assistantMessage("2026-07-09T12:00:00.220Z", "replayed b"),
       tokenEvent("2026-07-09T12:00:00.300Z", 0, 0),
       assistantMessage("2026-07-09T12:00:00.320Z", "replayed c"),
-      // Real post-burst round-trip (outside the window). Its delta against the
-      // zero baseline is its full total → the single surviving tokenSeries entry.
       tokenEvent("2026-07-09T12:00:05.000Z", 100, 10),
     ];
 
     const session = await parseCodexRollout(lines, {
       sessionId: "codex-resumed-burst-all-zero-delta",
-      // Detected via the 3 replayed burst-window records; the point under test is
-      // the decrement path when ZERO burst tokenSeries entries survive.
       burstRecordMin: 3,
       burstWindowMs: 1000,
     });
 
     expect(session).not.toBeNull();
-    // All 3 replayed burst EVENTS are decremented even though none left a
-    // tokenSeries entry to remove; only the real post-burst round-trip remains.
     expect(session?.assistantMessages).toBe(1);
-    // Token totals rebase to the single real turn (delta 100−0, 10−0).
     expect(session?.tokensByModel["gpt-5.5"]).toMatchObject({
       input: 100,
       output: 10,
@@ -695,7 +590,6 @@ describe("parseCodexRollout", () => {
     expect(session?.compactions).toEqual([]);
   });
 
-  // FEA-3526: capture the authoritative per-turn `last_token_usage` snapshot.
   describe("codexLastTokenUsage (FEA-3526)", () => {
     const preludeLines = [
       JSON.stringify({
@@ -729,8 +623,6 @@ describe("parseCodexRollout", () => {
     }
 
     it("captures last_token_usage in fresh shape and agrees with the derived delta on the first turn", async () => {
-      // First turn: cumulative == last, so the derived delta equals the
-      // authoritative snapshot exactly (no drift).
       const lines = [
         ...preludeLines,
         tokenCountLine(
@@ -753,14 +645,12 @@ describe("parseCodexRollout", () => {
       const session = await parseCodexRollout(lines, { sessionId: "ltu-1" });
       expect(session?.codexLastTokenUsage).toHaveLength(1);
       const snap = session?.codexLastTokenUsage?.[0];
-      // Fresh shape: input = 100 − 20 cached; cacheRead = 20; output = 30.
       expect(snap?.lastTokenUsage).toEqual({
         input: 80,
         output: 30,
         cacheRead: 20,
         cacheWrite: 0,
       });
-      // Derived delta equals the snapshot on the first turn → no drift.
       expect(snap?.derivedDelta).toEqual(snap?.lastTokenUsage);
       expect(snap?.drifted).toBe(false);
       expect(snap?.model).toBe("gpt-5-codex");
@@ -785,8 +675,6 @@ describe("parseCodexRollout", () => {
             reasoning_output_tokens: 5,
           }
         ),
-        // Second turn: cumulative grows by (+100 input, +20 cached, +30 output);
-        // the per-turn last_token_usage reports exactly that delta.
         tokenCountLine(
           "2026-07-09T12:00:05.000Z",
           {
@@ -835,8 +723,6 @@ describe("parseCodexRollout", () => {
             reasoning_output_tokens: 5,
           }
         ),
-        // Second turn: cumulative delta is (+100 input, +20 cached, +30 output),
-        // but last_token_usage claims a much larger per-turn spend → drift.
         tokenCountLine(
           "2026-07-09T12:00:05.000Z",
           {
@@ -858,14 +744,12 @@ describe("parseCodexRollout", () => {
         sessionId: "ltu-drift",
       });
       const second = session?.codexLastTokenUsage?.[1];
-      // Snapshot is captured verbatim (input = 900 − 100, output = 300).
       expect(second?.lastTokenUsage).toEqual({
         input: 800,
         output: 300,
         cacheRead: 100,
         cacheWrite: 0,
       });
-      // Derived cumulative delta is the small step, not the snapshot.
       expect(second?.derivedDelta).toEqual({
         input: 80,
         output: 30,
@@ -878,9 +762,6 @@ describe("parseCodexRollout", () => {
     it("drops a malformed last_token_usage snapshot but keeps cumulative token math", async () => {
       const lines = [
         ...preludeLines,
-        // Cumulative totals are valid; last_token_usage has a fractional counter
-        // that trips the safe-integer guard → the snapshot is dropped, parse
-        // continues, and the cumulative-derived totals are unaffected.
         tokenCountLine(
           "2026-07-09T12:00:03.000Z",
           {
@@ -899,9 +780,7 @@ describe("parseCodexRollout", () => {
       ];
 
       const session = await parseCodexRollout(lines, { sessionId: "ltu-bad" });
-      // No snapshot recorded; the array is omitted entirely (empty).
       expect(session?.codexLastTokenUsage).toBeUndefined();
-      // Cumulative token math is untouched by the malformed snapshot.
       expect(session?.tokensByModel["gpt-5-codex"]).toMatchObject({
         input: 80,
         output: 30,
@@ -910,13 +789,10 @@ describe("parseCodexRollout", () => {
     });
 
     it("omits codexLastTokenUsage when token_count events carry no last_token_usage", async () => {
-      // LINES has a token_count event with total_token_usage but no
-      // last_token_usage — the additive field must stay absent (oracle-safe).
       const session = await parseCodexRollout(LINES, {
         sessionId: "ltu-absent",
       });
       expect(session?.codexLastTokenUsage).toBeUndefined();
-      // Cumulative token totals are still derived as before.
       expect(session?.tokensByModel["gpt-5-codex"]).toMatchObject({
         input: 80,
         output: 30,
@@ -925,9 +801,6 @@ describe("parseCodexRollout", () => {
     });
 
     it("does not let last_token_usage alter the canonical cumulative token totals (conservation)", async () => {
-      // Same two cumulative snapshots, run once WITHOUT and once WITH wildly
-      // different last_token_usage values. The derived tokensByModel and
-      // tokenSeries must be byte-identical: last_token_usage is metadata only.
       const cumulative: [string, Record<string, number>][] = [
         [
           "2026-07-09T12:00:03.000Z",
@@ -965,7 +838,6 @@ describe("parseCodexRollout", () => {
         ...preludeLines,
         ...cumulative.map(([ts, totals]) =>
           tokenCountLine(ts, totals, {
-            // Deliberately inconsistent per-turn values.
             input_tokens: 9999,
             cached_input_tokens: 1,
             output_tokens: 8888,
@@ -978,17 +850,12 @@ describe("parseCodexRollout", () => {
       const b = await parseCodexRollout(withLast, { sessionId: "cons-b" });
       expect(b?.tokensByModel).toEqual(a?.tokensByModel);
       expect(b?.tokenSeries).toEqual(a?.tokenSeries);
-      // The metadata is captured only in the WITH-last run.
       expect(a?.codexLastTokenUsage).toBeUndefined();
       expect(b?.codexLastTokenUsage).toHaveLength(2);
     });
   });
 
-  // FEA-3527: reasoning_output_tokens is a SUBDIVISION of output_tokens. It is
-  // surfaced as non-additive metadata on usageExtras and must NEVER be folded
-  // into the output total or any grand total.
   describe("FEA-3527 reasoning_output_tokens metadata", () => {
-    // Build a token_count line whose reasoning_output_tokens is overridable.
     const tokenCountLine = (
       reasoning: unknown,
       timestamp = "2026-07-09T12:00:03.000Z"
@@ -1041,15 +908,10 @@ describe("parseCodexRollout", () => {
     });
 
     it("drops the whole snapshot on a malformed reasoning_output_tokens without corrupting totals", async () => {
-      // A fractional / JS-unsafe reasoning counter trips the same safe-integer
-      // guard the parser already tolerates: the bad snapshot's usage is dropped
-      // (metadata stays 0) but the conversation still parses.
       const session = await parseCodexRollout(baseLines(tokenCountLine(5.5)), {
         sessionId: "reasoning-malformed",
       });
       expect(session).not.toBeNull();
-      // Bad snapshot dropped → no token rows, reasoning metadata stays at its 0
-      // default. Crucially it is NOT silently added anywhere.
       expect(session?.usageExtras.reasoning_output_tokens).toBe(0);
       expect(session?.tokensByModel).toEqual({});
     });
@@ -1076,15 +938,10 @@ describe("parseCodexRollout", () => {
         ],
         { sessionId: "reasoning-cumulative" }
       );
-      // Cumulative last-wins/max: the later 12 supersedes the earlier 5.
       expect(session?.usageExtras.reasoning_output_tokens).toBe(12);
     });
 
     it("conserves output and grand totals — reasoning is never additive", async () => {
-      // Two otherwise-identical rollouts differing ONLY in reasoning_output_tokens
-      // (0 vs 5, both a valid subset of output 30) MUST produce identical output
-      // and grand totals. This is the token-conservation proof: surfacing the
-      // subdivision changes metadata only, never the canonical token math.
       const withReasoning = await parseCodexRollout(
         baseLines(tokenCountLine(5)),
         { sessionId: "conservation-with" }
@@ -1097,13 +954,10 @@ describe("parseCodexRollout", () => {
       const tokensWith = withReasoning?.tokensByModel["gpt-5-codex"];
       const tokensWithout = withoutReasoning?.tokensByModel["gpt-5-codex"];
 
-      // Output total is identical (reasoning 5 is NOT added to output 30).
       expect(tokensWith?.output).toBe(30);
       expect(tokensWithout?.output).toBe(30);
-      // Every canonical counter is byte-identical between the two runs.
       expect(tokensWith).toEqual(tokensWithout);
 
-      // Grand total (input + output + cacheRead + cacheWrite) is unchanged too.
       const grand = (t?: {
         input: number;
         output: number;
@@ -1112,21 +966,11 @@ describe("parseCodexRollout", () => {
       }) => (t ? t.input + t.output + t.cacheRead + t.cacheWrite : Number.NaN);
       expect(grand(tokensWith)).toBe(grand(tokensWithout));
 
-      // Only the metadata subdivision differs.
       expect(withReasoning?.usageExtras.reasoning_output_tokens).toBe(5);
       expect(withoutReasoning?.usageExtras.reasoning_output_tokens).toBe(0);
     });
 
     it("does not fold replayed-parent reasoning into a forked child's max (no double-count)", async () => {
-      // Regression: the reasoning max must be tracked AFTER the fork-replay skip,
-      // mirroring the token-total delta dedup. A forked child replays the parent
-      // prefix; those replayed snapshots are excluded from the child's token
-      // totals and must likewise be excluded from its reasoning max — otherwise
-      // `root.reasoning + child.reasoning` double-counts the parent's portion.
-      //
-      // Here the replayed parent snapshot carries the LARGER reasoning (20) and
-      // the child's OWN snapshot the smaller (8). With the bug, the child's max
-      // absorbs the replayed 20; correctly, it reflects only its own 8.
       const parentLines = [
         JSON.stringify({
           type: "session_meta",
@@ -1167,8 +1011,6 @@ describe("parseCodexRollout", () => {
           timestamp: "2026-07-09T12:05:00.500Z",
           payload: { model: "gpt-5-codex" },
         }),
-        // Replayed parent snapshot (identity matches) — skipped for totals AND
-        // for the reasoning max.
         JSON.stringify({
           type: "event_msg",
           timestamp: "2026-07-09T12:05:02.000Z",
@@ -1184,7 +1026,6 @@ describe("parseCodexRollout", () => {
             },
           },
         }),
-        // Child's own new snapshot — smaller reasoning subdivision (8 of out 66).
         JSON.stringify({
           type: "event_msg",
           timestamp: "2026-07-09T12:05:03.000Z",
@@ -1208,8 +1049,6 @@ describe("parseCodexRollout", () => {
       });
 
       expect(child).not.toBeNull();
-      // The replayed parent's reasoning (20) is excluded; only the child's own
-      // snapshot (8) sets the max. Pre-fix this asserted 20 (double-count).
       expect(child?.usageExtras.reasoning_output_tokens).toBe(8);
     });
   });
@@ -1281,23 +1120,8 @@ describe("parseCodexRollout", () => {
   });
 });
 
-// FEA-3524: capture the in-band `rate_limits` block Codex stamps on
-// `token_count` events. Real golden shape (session cc6c71e9 line 20):
-//   "rate_limits":{"limit_id":"codex","limit_name":null,
-//     "primary":{"used_percent":3.0,"window_minutes":300,"resets_at":1780960632},
-//     "secondary":{"used_percent":0.0,"window_minutes":10080,"resets_at":1781547432}}
-// Most events instead carry "rate_limits":null. Capture must be permissive:
-// last well-formed snapshot wins; null/absent/malformed never throws and never
-// clobbers the last good snapshot; a session that never sees a well-formed block
-// omits the field entirely so pre-existing normalized payloads round-trip.
-
-/**
- * Sentinel meaning "emit no `rate_limits` key at all" (distinct from an explicit
- * `null`, which the parser must also handle).
- */
 const NO_RATE_LIMITS = Symbol("no-rate-limits");
 
-/** A `token_count` event line with an optional in-band `rate_limits` block. */
 function tokenCountLine(
   timestamp: string,
   rateLimits: unknown = NO_RATE_LIMITS
@@ -1343,7 +1167,6 @@ describe("parseCodexRollout rate_limits capture (FEA-3524)", () => {
       ],
       { sessionId: "codex-rl" }
     );
-    // limit_id/plan_type/credits/… are NOT retained — only the window telemetry.
     expect(session?.codexRateLimits).toEqual({
       primary: {
         used_percent: 3.0,
@@ -1419,9 +1242,7 @@ describe("parseCodexRollout rate_limits capture (FEA-3524)", () => {
       [
         sessionMetaLine("2026-06-08T13:50:00.000Z"),
         tokenCountLine("2026-06-08T13:50:03.000Z", GOLDEN_RATE_LIMITS),
-        // Later null block must NOT clobber the captured snapshot.
         tokenCountLine("2026-06-08T13:51:03.000Z", null),
-        // Neither may a block with no primary/secondary windows.
         tokenCountLine("2026-06-08T13:52:03.000Z", { limit_id: "codex" }),
       ],
       { sessionId: "codex-rl-lastgood" }
@@ -1436,16 +1257,15 @@ describe("parseCodexRollout rate_limits capture (FEA-3524)", () => {
         sessionMetaLine("2026-06-08T13:50:00.000Z"),
         tokenCountLine("2026-06-08T13:50:03.000Z", {
           primary: {
-            used_percent: "lots", // wrong type → null
+            used_percent: "lots",
             window_minutes: 300,
-            resets_at: Number.NaN, // non-finite → null
+            resets_at: Number.NaN,
           },
-          secondary: "nope", // non-object window → null
+          secondary: "nope",
         }),
       ],
       { sessionId: "codex-rl-malformed" }
     );
-    // The block had a (degraded) primary window, so it is still captured.
     expect(session?.codexRateLimits).toEqual({
       primary: {
         used_percent: null,
@@ -1471,28 +1291,18 @@ describe("parseCodexRollout rate_limits capture (FEA-3524)", () => {
   });
 });
 
-// FEA-3702: a malformed rate-limit WINDOW must preserve the last-good snapshot
-// (never zero/blank it) and only skip the bad window, and each malformed
-// rate_limits record must be counted in parse quality without failing the
-// session. These regressions pin the AC's specific data-loss scenario
-// ({primary:{garbage:true}} over a valid snapshot) plus partial-update,
-// reset-boundary, reordering, unknown-field, and version-skew semantics.
 describe("parseCodexRollout rate_limits last-good preservation (FEA-3702)", () => {
   it("preserves last-good when a later window is an all-null (garbage) object", async () => {
-    // The AC's exact evidence: a valid snapshot followed by {primary:{garbage:true}}
-    // must NOT produce an all-null primary window — last-good is retained.
     const session = await parseCodexRollout(
       [
         sessionMetaLine("2026-06-08T13:50:00.000Z"),
         tokenCountLine("2026-06-08T13:50:03.000Z", GOLDEN_RATE_LIMITS),
-        // A window object carrying no usable telemetry fields at all.
         tokenCountLine("2026-06-08T13:51:03.000Z", {
           primary: { garbage: true },
         }),
       ],
       { sessionId: "codex-rl-garbage-window" }
     );
-    // Last-good is intact — NOT zeroed/nulled by the malformed window.
     expect(session?.codexRateLimits).toEqual({
       primary: {
         used_percent: 3.0,
@@ -1505,7 +1315,6 @@ describe("parseCodexRollout rate_limits last-good preservation (FEA-3702)", () =
         resets_at: 1_781_547_432,
       },
     });
-    // The malformed record is surfaced in parse quality (not silently dropped).
     expect(session?.parseQuality?.malformedRateLimits).toBe(1);
   });
 
@@ -1514,12 +1323,10 @@ describe("parseCodexRollout rate_limits last-good preservation (FEA-3702)", () =
       [
         sessionMetaLine("2026-06-08T13:50:00.000Z"),
         tokenCountLine("2026-06-08T13:50:03.000Z", GOLDEN_RATE_LIMITS),
-        // Malformed window in the middle — preserve last-good, skip it.
         tokenCountLine("2026-06-08T13:51:03.000Z", {
           primary: { garbage: true },
-          secondary: 12_345, // non-object → also invalid
+          secondary: 12_345,
         }),
-        // A subsequent good window resumes the series.
         tokenCountLine("2026-06-08T13:52:03.000Z", {
           primary: {
             used_percent: 55.5,
@@ -1541,8 +1348,6 @@ describe("parseCodexRollout rate_limits last-good preservation (FEA-3702)", () =
   });
 
   it("applies a partial update atomically, preserving the untouched sibling", async () => {
-    // A later event updates only `primary`; `secondary` is absent this event.
-    // The prior valid `secondary` must survive rather than be blanked.
     const session = await parseCodexRollout(
       [
         sessionMetaLine("2026-06-08T13:50:00.000Z"),
@@ -1553,24 +1358,17 @@ describe("parseCodexRollout rate_limits last-good preservation (FEA-3702)", () =
             window_minutes: 300,
             resets_at: 1_780_970_000,
           },
-          // secondary omitted from this partial event.
         }),
       ],
       { sessionId: "codex-rl-partial" }
     );
     expect(session?.codexRateLimits?.primary?.used_percent).toBe(80.0);
-    // Prior secondary is preserved (the sibling was NOT zeroed).
     expect(session?.codexRateLimits?.secondary?.used_percent).toBe(0.0);
     expect(session?.codexRateLimits?.secondary?.window_minutes).toBe(10_080);
-    // No malformed record: an absent sibling within a block that has a valid
-    // window is a legitimate partial update.
     expect(session?.parseQuality?.malformedRateLimits).toBeUndefined();
   });
 
   it("preserves last-good across a reset-boundary window with only resets_at", async () => {
-    // At a reset boundary Codex may report the new resets_at before usage
-    // repopulates. A window with just a valid resets_at is a legitimate partial
-    // update — kept — merged over the prior sibling.
     const session = await parseCodexRollout(
       [
         sessionMetaLine("2026-06-08T13:50:00.000Z"),
@@ -1582,26 +1380,23 @@ describe("parseCodexRollout rate_limits last-good preservation (FEA-3702)", () =
       { sessionId: "codex-rl-reset" }
     );
     expect(session?.codexRateLimits?.primary?.resets_at).toBe(1_780_990_000);
-    // used_percent absent this event → null for that field; sibling untouched.
     expect(session?.codexRateLimits?.secondary?.used_percent).toBe(0.0);
     expect(session?.parseQuality?.malformedRateLimits).toBeUndefined();
   });
 
   it("keeps last-good across a reordered/interleaved malformed record", async () => {
-    // good → malformed → good(same) → malformed: last-good never regresses.
     const session = await parseCodexRollout(
       [
         sessionMetaLine("2026-06-08T13:50:00.000Z"),
         tokenCountLine("2026-06-08T13:50:03.000Z", GOLDEN_RATE_LIMITS),
-        tokenCountLine("2026-06-08T13:51:03.000Z", { primary: {} }), // all-null
+        tokenCountLine("2026-06-08T13:51:03.000Z", { primary: {} }),
         tokenCountLine("2026-06-08T13:52:03.000Z", GOLDEN_RATE_LIMITS),
-        tokenCountLine("2026-06-08T13:53:03.000Z", "not-an-object"), // malformed block
+        tokenCountLine("2026-06-08T13:53:03.000Z", "not-an-object"),
       ],
       { sessionId: "codex-rl-reordered" }
     );
     expect(session?.codexRateLimits?.primary?.used_percent).toBe(3.0);
     expect(session?.codexRateLimits?.secondary?.used_percent).toBe(0.0);
-    // Two present-but-malformed records counted; the good ones are not.
     expect(session?.parseQuality?.malformedRateLimits).toBe(2);
   });
 
@@ -1611,19 +1406,18 @@ describe("parseCodexRollout rate_limits last-good preservation (FEA-3702)", () =
         sessionMetaLine("2026-06-08T13:50:00.000Z"),
         tokenCountLine("2026-06-08T13:50:03.000Z", {
           limit_id: "codex",
-          some_future_field: { nested: true }, // unknown block-level extra
+          some_future_field: { nested: true },
           primary: {
             used_percent: 12.0,
             window_minutes: 300,
             resets_at: 1_780_960_632,
-            future_slot: "ignored", // unknown window-level extra
+            future_slot: "ignored",
           },
         }),
       ],
       { sessionId: "codex-rl-version-skew" }
     );
     expect(session?.codexRateLimits?.primary?.used_percent).toBe(12.0);
-    // Un-modeled extras are dropped; the window is still valid.
     expect(session?.codexRateLimits?.primary).toEqual({
       used_percent: 12.0,
       window_minutes: 300,
@@ -1651,7 +1445,7 @@ describe("parseCodexRollout rate_limits last-good preservation (FEA-3702)", () =
         sessionMetaLine("2026-06-08T13:50:00.000Z"),
         tokenCountLine("2026-06-08T13:50:03.000Z", GOLDEN_RATE_LIMITS),
         tokenCountLine("2026-06-08T13:51:03.000Z", null),
-        tokenCountLine("2026-06-08T13:52:03.000Z"), // absent
+        tokenCountLine("2026-06-08T13:52:03.000Z"),
       ],
       { sessionId: "codex-rl-absent-not-malformed" }
     );
@@ -1660,12 +1454,6 @@ describe("parseCodexRollout rate_limits last-good preservation (FEA-3702)", () =
   });
 
   it("does not count a present block with explicitly-null windows as malformed", async () => {
-    // The real Codex "no active window" shape (limit_id `premium`, both windows
-    // explicitly null) is a legitimate no-op, NOT corruption. It must keep
-    // last-good silently and emit no parse-quality signal — matching the frozen
-    // golden oracle for session 7da87bc7 (codexRateLimits:null, no
-    // malformedRateLimits). Only a slot present with a non-null-but-invalid
-    // value (e.g. `{primary:{}}`) is malformed.
     const session = await parseCodexRollout(
       [
         sessionMetaLine("2026-06-08T13:50:00.000Z"),
@@ -1681,22 +1469,18 @@ describe("parseCodexRollout rate_limits last-good preservation (FEA-3702)", () =
       ],
       { sessionId: "codex-rl-null-windows-not-malformed" }
     );
-    // No valid window was ever seen → the field is omitted entirely.
     expect(session?.codexRateLimits).toBeUndefined();
     expect(session?.parseQuality?.malformedRateLimits).toBeUndefined();
   });
 
   it("still counts a block whose only present window slot is invalid", async () => {
-    // Guards the boundary of the fix above: an explicitly-null `secondary`
-    // alongside a PRESENT-but-invalid `primary` object is still one malformed
-    // record (the present slot failed validation).
     const session = await parseCodexRollout(
       [
         sessionMetaLine("2026-06-08T13:50:00.000Z"),
         tokenCountLine("2026-06-08T13:50:03.000Z", GOLDEN_RATE_LIMITS),
         tokenCountLine("2026-06-08T13:51:03.000Z", {
-          primary: {}, // present, non-null, no usable telemetry → invalid
-          secondary: null, // legitimately absent this event
+          primary: {},
+          secondary: null,
         }),
       ],
       { sessionId: "codex-rl-mixed-null-and-invalid" }
@@ -1706,10 +1490,6 @@ describe("parseCodexRollout rate_limits last-good preservation (FEA-3702)", () =
   });
 });
 
-// FEA-3525: `info.model_context_window` capture. The value rides the same
-// `info` object the parser already reads for token totals; capture is
-// permissive (non-negative integers only, never throws) and additive (omitted
-// when unreported so pre-FEA-3525 payloads round-trip unchanged).
 describe("parseCodexRollout model_context_window (FEA-3525)", () => {
   function tokenCountLine(
     timestamp: string,
@@ -1754,8 +1534,6 @@ describe("parseCodexRollout model_context_window (FEA-3525)", () => {
   });
 
   it("ignores malformed model_context_window values without throwing", async () => {
-    // Negative, fractional, string, and non-finite are all rejected; the rest
-    // of the rollout still parses (token totals intact).
     for (const bad of [-1, 12.5, "258400", Number.NaN, null] as const) {
       const session = await parseCodexRollout(
         [
@@ -1768,7 +1546,6 @@ describe("parseCodexRollout model_context_window (FEA-3525)", () => {
         { sessionId: `ctx-window-bad-${String(bad)}` }
       );
       expect(session?.modelContextWindow).toBeUndefined();
-      // Token math is unaffected by the bad enrichment value.
       expect(session?.tokensByModel["gpt-5-codex"]).toMatchObject({
         input: 80,
       });
@@ -1783,8 +1560,6 @@ describe("parseCodexRollout model_context_window (FEA-3525)", () => {
           ...baseTotals,
           model_context_window: 200_000,
         }),
-        // A later event with a malformed window must NOT clobber the last good
-        // value; a later valid one wins.
         tokenCountLine("2026-07-09T12:00:04.000Z", {
           ...baseTotals,
           model_context_window: -5,
@@ -1823,9 +1598,6 @@ describe("parseCodexRollout model_context_window (FEA-3525)", () => {
     });
   }
 
-  // SDK rollouts (codex_sdk_ts) can report the window on `event_msg`/
-  // `task_started` and emit ZERO `token_count` records (zero-usage / aborted
-  // runs). The window rides the payload directly, not under `info`.
   it("captures model_context_window from task_started with no token_count events", async () => {
     const session = await parseCodexRollout(
       [
@@ -1862,7 +1634,6 @@ function sessionMetaLine(timestamp: string): string {
   });
 }
 
-/** The top-level `compacted` record shape observed in real rollouts. */
 function compactedLine(timestamp: string): string {
   return JSON.stringify({
     timestamp,
@@ -1880,7 +1651,6 @@ function compactedLine(timestamp: string): string {
   });
 }
 
-/** The `event_msg`/`context_compacted` echo emitted alongside `compacted`. */
 function contextCompactedLine(timestamp: string): string {
   return JSON.stringify({
     timestamp,
@@ -1890,9 +1660,6 @@ function contextCompactedLine(timestamp: string): string {
 }
 
 describe("FEA-3708 codexForkedFromId lineage", () => {
-  // A minimal but valid rollout (session_meta + one user message → non-null
-  // session), with an overridable session_meta payload so each case controls
-  // only the lineage field.
   const rolloutLines = (
     sessionMetaPayload: Record<string, unknown>
   ): string[] => [
@@ -1940,8 +1707,6 @@ describe("FEA-3708 codexForkedFromId lineage", () => {
   });
 
   it("keeps the first forked_from_id when several session_meta records appear", async () => {
-    // First-non-null-wins, mirroring the other session_meta fields (originator,
-    // cwd, version). A later session_meta must not overwrite the lineage.
     const lines = [
       ...rolloutLines({ forked_from_id: "parent-a" }),
       JSON.stringify({
@@ -1955,11 +1720,7 @@ describe("FEA-3708 codexForkedFromId lineage", () => {
   });
 
   it("does not treat a subagent-spawn link as a fork (forked_from_id == parent_thread_id)", async () => {
-    // A spawned Codex subagent's session_meta carries forked_from_id equal to its
-    // parent_thread_id — the spawn link, not a fork. Mirror the collector's rule
-    // (buildCodexChildMeta records codexForkedFromId only when there is no parent
-    // thread) so a subagent's parsed session does not mislabel its parent as a fork.
-    const parentThread = "cc6c71e9-9fab-7224-a59c-ea11c5b76b33";
+    const parentThread = "0bad741d-260f-7f22-82b9-6b6316da01f6";
     const session = await parseCodexRollout(
       rolloutLines({
         forked_from_id: parentThread,
@@ -1981,8 +1742,6 @@ describe("FEA-3708 codexForkedFromId lineage", () => {
   });
 
   it("preserves a stable codexForkedFromId across a deterministic reparse", async () => {
-    // Stable identity across reparse: parsing the same bytes twice yields the
-    // same lineage pointer (no ordering / accumulator-state leakage).
     const lines = rolloutLines({ forked_from_id: "parent-stable" });
     const first = await parseCodexRollout(lines, { sessionId: "fork-reparse" });
     const second = await parseCodexRollout(lines, {
@@ -1994,9 +1753,6 @@ describe("FEA-3708 codexForkedFromId lineage", () => {
 });
 
 describe("parseQuality.unknownRecords (FEA-3713)", () => {
-  // A syntactically valid JSON record with no recognizable envelope type and no
-  // session-ish fields — the classifier routes it to `kind:"other"`, which
-  // `dispatchLine` previously dropped silently.
   const unknownLine = (timestamp: string): string =>
     JSON.stringify({ timestamp, heartbeat: true });
 
@@ -2026,8 +1782,6 @@ describe("parseQuality.unknownRecords (FEA-3713)", () => {
     const session = await parseCodexRollout(baseLines, {
       sessionId: "uk-clean",
     });
-    // Clean rollouts must round-trip byte-identically — the field is absent, not
-    // a literal 0, so existing metadata blobs and golden snapshots do not churn.
     expect(session?.parseQuality?.unknownRecords).toBeUndefined();
     expect(session?.parseQuality).not.toHaveProperty("unknownRecords");
   });
@@ -2037,14 +1791,11 @@ describe("parseQuality.unknownRecords (FEA-3713)", () => {
       [...baseLines, unknownLine("2026-07-09T12:00:02.000Z")],
       { sessionId: "uk-one" }
     );
-    // The record parsed cleanly (not malformed) but has no known envelope type.
     expect(session?.parseQuality?.malformedLines).toBe(0);
     expect(session?.parseQuality?.unknownRecords).toBe(1);
   });
 
   it("cannot report a cleaner session as more unknown evidence is appended", async () => {
-    // AC: quality cannot improve when additional unknown/unresolved evidence is
-    // appended. Each appended unknown record only ever raises the count.
     const counts: number[] = [];
     for (let extra = 0; extra <= 3; extra++) {
       const lines = [...baseLines];
@@ -2063,14 +1814,6 @@ describe("parseQuality.unknownRecords (FEA-3713)", () => {
   });
 });
 
-// ── FEA-3701: MCP call/output correlation by call_id ────────────────────────
-// These fixtures model the EVENT-only (legacy) Codex shape where MCP tools are
-// synthesized from `mcp_tool_call_begin` and completed by `mcp_tool_call_end`
-// (no response_item items), which is exactly the path that used positional
-// backward-scan matching. `sawResponseItems` must stay false, so the fixtures
-// carry NO response_item lines and use `event_msg` for user/assistant turns.
-
-/** A Codex `mcp_tool_call_begin` event carrying an explicit `call_id`. */
 function mcpBeginLine(
   timestamp: string,
   callId: string,
@@ -2089,12 +1832,6 @@ function mcpBeginLine(
   });
 }
 
-/**
- * A Codex `mcp_tool_call_end` event carrying its originating `call_id`. Mirrors
- * the real golden shape: the payload's `result` object is the sole output source
- * (there is no top-level `output` string), so the correlated tool's `output`
- * captures the serialized result and `isError` reflects an error result.
- */
 function mcpEndLine(
   timestamp: string,
   callId: string,
@@ -2114,7 +1851,6 @@ function mcpEndLine(
   });
 }
 
-/** An `mcp_tool_call_begin`/`_end` with NO identifier (legacy pre-call_id data). */
 function mcpBeginLineNoId(
   timestamp: string,
   server: string,
@@ -2138,7 +1874,6 @@ function mcpEndLineNoId(timestamp: string, outputText: string): string {
   });
 }
 
-/** The tool use for an MCP call named `<server>__<tool>` (event-fallback path). */
 function mcpTool(
   session: Awaited<ReturnType<typeof parseCodexRollout>>,
   name: string
@@ -2148,10 +1883,6 @@ function mcpTool(
 
 describe("parseCodexRollout MCP call-id correlation (FEA-3701)", () => {
   it("correlates interleaved MCP outputs to the right call by id — A-begin, B-begin, A-end, B-end", async () => {
-    // The reproduction from the FEAT: two MCP calls in flight; A completes
-    // first. Positional backward-scan matching assigned A's output to B (the
-    // last open MCP tool) and vice-versa. Call-id correlation must attach each
-    // output to its ORIGINATING call.
     const lines = [
       sessionMetaLine("2026-07-09T12:00:00.000Z"),
       mcpBeginLine("2026-07-09T12:00:01.000Z", "call_A", "srv", "alpha"),
@@ -2163,13 +1894,10 @@ describe("parseCodexRollout MCP call-id correlation (FEA-3701)", () => {
 
     const toolA = mcpTool(session, "srv__alpha");
     const toolB = mcpTool(session, "srv__beta");
-    // Output is the serialized `result` object; assert the correct text landed
-    // on the correct call (the whole point — no A↔B cross-assignment).
     expect(toolA?.output).toContain("OUTPUT_A");
     expect(toolA?.output).not.toContain("OUTPUT_B");
     expect(toolB?.output).toContain("OUTPUT_B");
     expect(toolB?.output).not.toContain("OUTPUT_A");
-    // No orphans / ambiguity: every output correlated by explicit call_id.
     expect(session?.parseQuality?.orphanedToolOutputs).toBeUndefined();
     expect(session?.parseQuality?.ambiguousToolOutputs).toBeUndefined();
   });
@@ -2210,7 +1938,6 @@ describe("parseCodexRollout MCP call-id correlation (FEA-3701)", () => {
       sessionMetaLine("2026-07-09T12:00:00.000Z"),
       mcpBeginLine("2026-07-09T12:00:01.000Z", "call_A", "srv", "alpha"),
       mcpBeginLine("2026-07-09T12:00:02.000Z", "call_B", "srv", "beta"),
-      // A fails, B succeeds; the error must land on A, not the last-open B.
       mcpEndLine("2026-07-09T12:00:03.000Z", "call_A", "boom", true),
       mcpEndLine("2026-07-09T12:00:04.000Z", "call_B", "OK_B"),
     ];
@@ -2224,8 +1951,6 @@ describe("parseCodexRollout MCP call-id correlation (FEA-3701)", () => {
     const lines = [
       sessionMetaLine("2026-07-09T12:00:00.000Z"),
       mcpBeginLine("2026-07-09T12:00:01.000Z", "call_A", "srv", "alpha"),
-      // End for a call that never began — the old code slapped this on the last
-      // open MCP tool (A); now it is an orphan and A keeps no output.
       mcpEndLine("2026-07-09T12:00:02.000Z", "call_GHOST", "STRAY"),
     ];
     const session = await parseCodexRollout(lines, { sessionId: "s" });
@@ -2239,14 +1964,12 @@ describe("parseCodexRollout MCP call-id correlation (FEA-3701)", () => {
       sessionMetaLine("2026-07-09T12:00:00.000Z"),
       mcpBeginLine("2026-07-09T12:00:01.000Z", "call_A", "srv", "alpha"),
       mcpEndLine("2026-07-09T12:00:02.000Z", "call_A", "FIRST"),
-      // A replayed / duplicate completion must not overwrite or re-correlate.
       mcpEndLine("2026-07-09T12:00:03.000Z", "call_A", "SECOND"),
     ];
     const session = await parseCodexRollout(lines, { sessionId: "s" });
 
     expect(mcpTool(session, "srv__alpha")?.output).toContain("FIRST");
     expect(mcpTool(session, "srv__alpha")?.output).not.toContain("SECOND");
-    // A duplicate is neither an orphan nor an ambiguous positional match.
     expect(session?.parseQuality?.orphanedToolOutputs).toBeUndefined();
     expect(session?.parseQuality?.ambiguousToolOutputs).toBeUndefined();
   });
@@ -2259,15 +1982,11 @@ describe("parseCodexRollout MCP call-id correlation (FEA-3701)", () => {
     ];
     const session = await parseCodexRollout(lines, { sessionId: "s" });
 
-    // With no ids at all, the single open MCP call still gets its output via the
-    // documented compatibility fallback — but the session flags the ambiguity.
     expect(mcpTool(session, "srv__alpha")?.output).toBe("LEGACY_OUT");
     expect(session?.parseQuality?.ambiguousToolOutputs).toBe(1);
   });
 
   it("does not cross-assign when only ONE of an interleaved pair carries an id", async () => {
-    // A has an id, B does not. A's id-keyed output must reach A; B's id-less end
-    // uses the positional fallback (last open MCP tool = B), flagged ambiguous.
     const lines = [
       sessionMetaLine("2026-07-09T12:00:00.000Z"),
       mcpBeginLine("2026-07-09T12:00:01.000Z", "call_A", "srv", "alpha"),
@@ -2278,7 +1997,6 @@ describe("parseCodexRollout MCP call-id correlation (FEA-3701)", () => {
     const session = await parseCodexRollout(lines, { sessionId: "s" });
 
     expect(mcpTool(session, "srv__alpha")?.output).toContain("OUTPUT_A");
-    // The id-less end (top-level `output` string) uses the positional fallback.
     expect(mcpTool(session, "srv__beta")?.output).toBe("OUTPUT_B");
     expect(session?.parseQuality?.ambiguousToolOutputs).toBe(1);
   });
@@ -2288,7 +2006,6 @@ describe("parseCodexRollout MCP call-id correlation (FEA-3701)", () => {
       sessionMetaLine("2026-07-09T12:00:00.000Z"),
       mcpBeginLine("2026-07-09T12:00:01.000Z", "call_A", "srv", "alpha"),
       mcpBeginLine("2026-07-09T12:00:02.000Z", "call_B", "srv", "beta"),
-      // Only B completes — A is still in flight when the rollout is cut off.
       mcpEndLine("2026-07-09T12:00:03.000Z", "call_B", "OUTPUT_B"),
     ];
     const session = await parseCodexRollout(lines, { sessionId: "s" });
@@ -2298,9 +2015,6 @@ describe("parseCodexRollout MCP call-id correlation (FEA-3701)", () => {
   });
 
   it("correlates interleaved function_call/output response items by call_id (modern path)", async () => {
-    // Modern Codex models MCP calls as function_call response items whose output
-    // arrives as function_call_output — correlated by the SAME call_id. Interleave
-    // them and confirm each output reaches its originating call.
     const fnCall = (ts: string, callId: string, name: string) =>
       JSON.stringify({
         timestamp: ts,
@@ -2355,7 +2069,6 @@ describe("parseCodexRollout MCP call-id correlation (FEA-3701)", () => {
     const lines = [
       sessionMetaLine("2026-07-09T12:00:00.000Z"),
       fnCall("2026-07-09T12:00:01.000Z", "call_A", "alpha"),
-      // Output for a call that never happened — must NOT land on alpha.
       fnOutput("2026-07-09T12:00:02.000Z", "call_GHOST", "STRAY"),
     ];
     const session = await parseCodexRollout(lines, { sessionId: "s" });

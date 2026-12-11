@@ -40,7 +40,6 @@ export function OptionCount({ count }: Readonly<{ count?: number }>) {
   return <span className="text-muted-foreground text-xs">{count}</span>;
 }
 
-/** One initial on every avatar (Nerys, 2026-10-22); "?" for a blank name. */
 export function getInitials(name: string): string {
   return avatarInitial(name, "?");
 }

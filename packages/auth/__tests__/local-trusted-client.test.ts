@@ -1,14 +1,3 @@
-/**
- * ISS-10335 — the browser half of the synthetic session.
- *
- * Clerk's embeds require a provider at runtime, and this suite runs in the
- * `node` environment, so `@clerk/nextjs` is stubbed down to the one hook the
- * module under test imports. The fold is exported precisely so it can be
- * exercised here without a DOM; the React wiring around it (context → hook →
- * the `@repo/auth/client` shadowing) is pinned from `apps/app`, where the
- * production consumers and a jsdom environment already live.
- */
-
 import { describe, expect, it, vi } from "vitest";
 import {
   LOCAL_TRUSTED_EMAIL_ADDRESS_ID,
@@ -29,15 +18,12 @@ vi.mock("@clerk/nextjs", () => ({
   },
 }));
 
-/** A lane-bound identity: NOT the fixed default, so an id the projection hard-coded would fail. */
 const SEEDED_IDENTITY: LocalTrustedIdentity = {
   orgId: "org_seed_sandbox",
   orgSlug: "seed-sandbox",
   userId: "user_seed_sandbox",
 };
 
-// `as const` is load-bearing: Clerk's `UseUserReturn` is a union discriminated
-// on literal `isLoaded`/`isSignedIn`, so a widened `boolean` matches no member.
 const CLERK_SIGNED_OUT = {
   isLoaded: true,
   isSignedIn: false,
@@ -54,8 +40,6 @@ describe("resolveLocalTrustedUser", () => {
   it("returns Clerk's own result untouched on a real deployment", async () => {
     const { resolveLocalTrustedUser } = await import("../local-trusted-client");
 
-    // Identity is the same OBJECT, not merely an equal one: production must not
-    // pay a new allocation or a reshaped result for a lane it never enters.
     expect(resolveLocalTrustedUser(CLERK_SIGNED_OUT, null)).toBe(
       CLERK_SIGNED_OUT
     );
@@ -65,9 +49,6 @@ describe("resolveLocalTrustedUser", () => {
   it("reports a settled, signed-in synthetic user while Clerk is still loading", async () => {
     const { resolveLocalTrustedUser } = await import("../local-trusted-client");
 
-    // `CLERK_LOADING` is the state the Clerk-free lane never leaves: there is no
-    // session to hydrate. A wrapper that deferred to Clerk here would leave
-    // every `user?.id` guard reading the viewer as signed out forever.
     const result = resolveLocalTrustedUser(CLERK_LOADING, SEEDED_IDENTITY);
 
     expect(result.isLoaded).toBe(true);
@@ -92,16 +73,11 @@ describe("resolveLocalTrustedUser", () => {
     expect(user?.lastName).toBe(LOCAL_TRUSTED_USER_LAST_NAME);
     expect(user?.fullName).toBe(LOCAL_TRUSTED_USER_FULL_NAME);
     expect(user?.username).toBe(LOCAL_TRUSTED_USERNAME);
-    // No avatar exists, and every consumer spells `user.imageUrl || null`, so
-    // the empty string is the honest "none" rather than an invented URL.
     expect(user?.imageUrl).toBe("");
     expect(user?.externalAccounts).toEqual([]);
   });
 
   it("reports the same person the server's currentUser() does", async () => {
-    // The two projections are separate because `local-trusted-session.ts` is
-    // `server-only`. They agree by reading one set of constants, and this is
-    // what fails if a literal is ever re-typed into either of them.
     const { resolveLocalTrustedUser } = await import("../local-trusted-client");
     const { buildLocalTrustedUser } = await import("../local-trusted-session");
 
@@ -137,8 +113,6 @@ describe("resolveLocalTrustedUser", () => {
   });
 
   it("shows the person a vibe stack names, keeping the synthetic id", async () => {
-    // ISS-12135: `pnpm vibe up` names the seeded owner through the identity's
-    // display overrides; the id stays the default the seed wrote her row under.
     const { resolveLocalTrustedUser } = await import("../local-trusted-client");
 
     const user = resolveLocalTrustedUser(CLERK_LOADING, {

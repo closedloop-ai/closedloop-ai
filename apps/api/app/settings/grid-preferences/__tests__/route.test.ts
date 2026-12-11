@@ -246,10 +246,6 @@ describe("POST /settings/grid-preferences", () => {
     );
   });
 
-  // ISS-10436: `JSON.stringify` spells a NUL as `\u0000`, which `jsonb`
-  // refuses (22P05), so the write used to answer 500. Strings are sanitized the
-  // way the agent-session lanes sanitize theirs; the route echoes the service's
-  // stored row, never the request body.
   it("stores a value with the NUL stripped from a nested string", async () => {
     mocks.service.upsertPreference.mockResolvedValue(Result.ok(PREFERENCE));
 
@@ -316,7 +312,6 @@ describe("POST /settings/grid-preferences", () => {
 
   it("passes a clean value deeper than the sanitizer's cap through unchanged", async () => {
     mocks.service.upsertPreference.mockResolvedValue(Result.ok(PREFERENCE));
-    // Every JSON leaf kind, so the pass-through walk is exercised on each.
     let deep: Record<string, unknown> = {
       leaf: true,
       none: null,

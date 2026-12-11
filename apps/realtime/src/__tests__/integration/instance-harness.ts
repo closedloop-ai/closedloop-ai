@@ -36,25 +36,15 @@ export type TestSignal = {
   data: SignalEnvelope["d"];
 };
 
-/** ISS-11966: `/internal/*` bearers verify against this fixture's JWKS. */
 const oidc = await createOidcFixture();
 
 export type HarnessInstance = RealtimeInstance &
   EdgeHarness & {
-    /** Every Redis connection the instance opened, in order. */
     redisClients: Redis[];
-    /** The backend pid of this instance's LISTEN connection, once it is up. */
     listenerPid: number;
-    /** The issuer's JWKS endpoint, as the instance's OIDC verifier fetches it. */
     jwks: Mock;
   };
 
-/**
- * PLN-2105 step 8: one realtime instance wired exactly as `src/index.ts` wires
- * it (`createRealtimeInstance`), against the real Redis and Postgres, served
- * on an ephemeral port. Resolves once `/ready` would answer 200. `env` adds
- * to or overrides the environment it parses.
- */
 export async function startHarnessInstance(
   redisUrl: string,
   listener: ListenerConnectionConfig,
@@ -76,9 +66,6 @@ export async function startHarnessInstance(
     ...env,
   });
   const jwks = oidc.servingJwks();
-  // The verifier keeps the `fetch` it was built with, so the global can be
-  // put back as soon as the instance exists. A plain function, not a spy: a
-  // restored spy would call the real fetch from then on.
   const realFetch = globalThis.fetch;
   globalThis.fetch = (input, init) =>
     String(input) === OIDC_JWKS_URL
@@ -130,10 +117,6 @@ export async function stopHarnessInstance(
   }
 }
 
-/**
- * Every instance replays the shared revocation log when it subscribes, so a
- * revoke one test takes would bind the next test's tokens.
- */
 export async function clearRevocationLog(redisUrl: string): Promise<void> {
   const client = connectRedis(redisUrl);
   try {
@@ -143,7 +126,6 @@ export async function clearRevocationLog(redisUrl: string): Promise<void> {
   }
 }
 
-/** The instance's bus subscriber: the one connection in subscriber mode. */
 export function busSubscriberOf(instance: HarnessInstance): Redis {
   const subscriber = instance.redisClients.find(
     (client) => client.mode === "subscriber"
@@ -154,7 +136,6 @@ export function busSubscriberOf(instance: HarnessInstance): Redis {
   return subscriber;
 }
 
-/** Plays `apps/api`: one transaction that issues `emitSignal`'s statement, then commits or rolls back. */
 export async function notifyInTransaction(
   api: pg.Client,
   signal: TestSignal,
@@ -184,7 +165,6 @@ export async function notify(
   ]);
 }
 
-/** Sends `apps/api`'s OIDC bearer unless `credentials` replaces it. */
 export async function postInternal(
   instance: EdgeHarness,
   path: RealtimeInternalPath,
@@ -201,7 +181,6 @@ export async function postInternal(
   });
 }
 
-/** A plain connection for the test's own statements, never mistaken for a listener. */
 export async function connectedPg(
   listener: ListenerConnectionConfig
 ): Promise<pg.Client> {

@@ -1,13 +1,3 @@
-/**
- * Fallback arms inside the table-grid header stories' `render` functions.
- *
- * Each story reads its Controls args with `??` / `||` and falls back to a
- * local default when Controls clears one. The stories' own `play`s always run
- * with the arg filled in, so the fallback side never executes. These cases
- * clear the arg, drop the `play`, and assert the default shows up in the DOM.
- * Expected values are written out, not imported from the stories, so a changed
- * default fails here.
- */
 import { composeStory } from "@storybook/react";
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";

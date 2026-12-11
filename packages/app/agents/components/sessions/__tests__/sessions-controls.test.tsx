@@ -186,8 +186,6 @@ describe("SessionsControls directory filter", () => {
       />
     );
 
-    // The trigger has no accessible name (the ARIA combobox naming rule does
-    // not read subtree content), so locate it via its visible selected label.
     expect(
       screen.getByText("All directories").closest("button")
     ).toBeDisabled();

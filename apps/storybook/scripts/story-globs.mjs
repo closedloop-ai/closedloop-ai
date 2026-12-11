@@ -1,20 +1,3 @@
-/**
- * Which file extensions count as a story, read from `.storybook/main.ts`.
- *
- * That config's `stories` array is the only place this repo states the answer,
- * and the catalog collectors have to agree with it. A story written in an
- * indexed extension the collectors reject is rendered by Storybook and executed
- * by the Vitest sweep while `catalog:sync`, taxonomy classification and
- * `validate:catalog` never see it — no error, no warning, the catalog simply
- * does not know it exists (ISS-10399). So the collectors DERIVE their predicate
- * from that array instead of restating it; a second hand-maintained list is the
- * divergence this module exists to make impossible.
- *
- * Read through `ts.createSourceFile`, not a text scan: `main.ts` cannot be
- * imported from a plain Node script (it pulls in the Storybook/Vite config
- * graph and resolves addon packages), and `scripts/lint/rules/no-raw-text-source-scan.ts`
- * points at the AST for exactly this shape of read.
- */
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import ts from "typescript6";
@@ -22,32 +5,14 @@ import ts from "typescript6";
 export const storybookDir = path.join(import.meta.dirname, "..", ".storybook");
 export const storybookMainPath = path.join(storybookDir, "main.ts");
 
-/** Trailing `@(a|b|c)` extension group, the form Storybook globs are written in. */
 const braceGroupSuffixRegex = /@\(([^)]+)\)$/;
-/** A single trailing extension, for a glob written without a brace group. */
 const plainExtensionSuffixRegex = /\.([A-Za-z0-9]+)$/;
-/** Whether a pattern segment carries any glob metacharacter at all. */
 const globMetaCharacterRegex = /[*?[\]{}@]/;
-/** Regex metacharacters to escape when turning one pattern segment into a regex. */
 const regexSpecialCharacterRegex = /[.+^${}()|[\]\\]/g;
 const singleStarRegex = /\*/g;
 const questionMarkRegex = /\?/g;
-/** The marker that separates a story glob from the `*.mdx` docs glob. */
 const storyInfix = ".stories.";
 
-/**
- * One entry per story glob in `main.ts`: the segments of the directory portion
- * it scans — wildcards intact — and the extensions it indexes there. The
- * `*.mdx` docs glob is not a story glob and is not included.
- *
- * The wildcards are kept rather than truncated away at the first one. Two globs
- * that share everything before their first wildcard still target different
- * subtrees: `packages/app/*<!---->/components/**` and a
- * `packages/app/*<!---->/examples/**` beside it both begin at `packages/app`,
- * and collapsing them to that prefix would answer `examples`' extensions for a
- * `components` directory — cataloguing files Storybook does not index there
- * (review, PR #8006).
- */
 export function storyGlobs(mainPath = storybookMainPath) {
   const globs = [];
 
@@ -71,7 +36,6 @@ export function storyGlobs(mainPath = storybookMainPath) {
   return globs;
 }
 
-/** Every extension any story glob indexes, sorted. */
 export function storyFileExtensions(mainPath = storybookMainPath) {
   const extensions = new Set();
   for (const glob of storyGlobs(mainPath)) {
@@ -82,18 +46,6 @@ export function storyFileExtensions(mainPath = storybookMainPath) {
   return [...extensions].sort();
 }
 
-/**
- * The extensions indexed under `dirPath` — the union over every story glob that
- * can index a file at or below it, matched segment by segment against the
- * glob's wildcards rather than against a truncated static prefix. Throws rather
- * than returning an empty set for a directory no glob covers: a collector
- * handed `[]` would walk the tree and return nothing, which reads exactly like a
- * clean run.
- *
- * Ask it about the directory a collector actually WALKS, not an ancestor. A
- * glob under an ancestor can still reach below it, so an ancestor's answer is
- * the union of every subtree beneath it, which is wider than any one of them.
- */
 export function storyExtensionsForDirectory(
   dirPath,
   mainPath = storybookMainPath
@@ -118,7 +70,6 @@ export function storyExtensionsForDirectory(
   return [...extensions].sort();
 }
 
-/** Matches `.stories.<ext>` at the end of a filename, for the given extensions. */
 export function storyFileSuffixPattern(extensions) {
   if (extensions.length === 0) {
     throw new Error(
@@ -128,23 +79,17 @@ export function storyFileSuffixPattern(extensions) {
   return new RegExp(`\\.stories\\.(?:${extensions.join("|")})$`);
 }
 
-/**
- * Every config-relative pattern in `main.ts`'s `stories` array, in declaration
- * order — the ONE reader of that array.
- *
- * `__tests__/helpers/storybook-config-source.ts` delegates here rather than
- * walking the AST a second time. That helper's own docstring is the reason
- * ("two readers of one config, so one reader"), and a second reader had already
- * cost something: it taught the `{ directory, files }` entry form and this one
- * did not, so converting any `stories` entry to that legal Storybook shape would
- * have broken `catalog:sync` and `validate:catalog` at import while the sibling
- * guards stayed green. The reader lives in the `.mjs` because a plain Node
- * script cannot import the `.ts` helper, and a `.ts` test can import this.
- */
 export function storyConfigPatterns(mainPath = storybookMainPath) {
+  return storyConfigPatternsFromText(readFileSync(mainPath, "utf8"), mainPath);
+}
+
+export function storyConfigPatternsFromText(
+  text,
+  mainPath = storybookMainPath
+) {
   const source = ts.createSourceFile(
     mainPath,
-    readFileSync(mainPath, "utf8"),
+    text,
     ts.ScriptTarget.Latest,
     true
   );
@@ -168,7 +113,6 @@ export function storyConfigPatterns(mainPath = storybookMainPath) {
   return patterns;
 }
 
-/** Storybook accepts a bare glob string or a `{ directory, files }` object. */
 function storyEntryPath(element, mainPath) {
   if (ts.isStringLiteral(element)) {
     return element.text;
@@ -195,7 +139,6 @@ function storyEntryPath(element, mainPath) {
   );
 }
 
-/** The extensions one glob indexes: its `@(a|b|c)` group, or its single suffix. */
 function globExtensions(absolutePattern, mainPath) {
   const braceMatch = braceGroupSuffixRegex.exec(absolutePattern);
   if (braceMatch) {
@@ -212,7 +155,6 @@ function globExtensions(absolutePattern, mainPath) {
   );
 }
 
-/** Whether one pattern segment matches one real directory-name segment. */
 function segmentMatches(patternSegment, segment) {
   if (!globMetaCharacterRegex.test(patternSegment)) {
     return patternSegment === segment;
@@ -224,16 +166,6 @@ function segmentMatches(patternSegment, segment) {
   return new RegExp(`^${source}$`).test(segment);
 }
 
-/**
- * Whether a glob whose directory portion is `patternSegments` can index a file
- * at or below the directory `dirSegments`.
- *
- * Two directions, both of which are a yes. The directory is inside the glob's
- * scanned area (every dir segment matched, the pattern may continue through
- * `**`), or the directory is an ANCESTOR of that area — `packages/app` for a
- * `packages/app/*<!---->/components/**` glob — in which case the glob still
- * reaches below it.
- */
 function globCanIndexUnder(dirSegments, patternSegments) {
   if (dirSegments.length === 0) {
     return true;
@@ -254,4 +186,50 @@ function globCanIndexUnder(dirSegments, patternSegments) {
     segmentMatches(patternSegment, dirSegments[0]) &&
     globCanIndexUnder(dirSegments.slice(1), restPattern)
   );
+}
+
+const storyDoubleStarSlash = "**/";
+const storyExtglobOpen = "@(";
+
+function globToRegExp(pattern) {
+  let source = "";
+  let index = 0;
+  while (index < pattern.length) {
+    if (pattern.startsWith(storyDoubleStarSlash, index)) {
+      source += "(?:.*/)?";
+      index += storyDoubleStarSlash.length;
+    } else if (pattern.startsWith("**", index)) {
+      source += ".*";
+      index += 2;
+    } else if (pattern.startsWith(storyExtglobOpen, index)) {
+      source += "(?:";
+      index += storyExtglobOpen.length;
+    } else {
+      const character = pattern[index];
+      if (character === "*") {
+        source += "[^/]*";
+      } else if (character === "?") {
+        source += "[^/]";
+      } else if (character === ")" || character === "|") {
+        source += character;
+      } else {
+        source += character.replace(regexSpecialCharacterRegex, "\\$&");
+      }
+      index += 1;
+    }
+  }
+  return new RegExp(`^${source}$`);
+}
+
+export function storyGlobMatcher(
+  patterns,
+  configDir = "apps/storybook/.storybook"
+) {
+  const expressions = patterns
+    .filter((pattern) => path.posix.basename(pattern).includes(storyInfix))
+    .map((pattern) =>
+      globToRegExp(path.posix.normalize(path.posix.join(configDir, pattern)))
+    );
+  return (repoRelativePath) =>
+    expressions.some((expression) => expression.test(repoRelativePath));
 }

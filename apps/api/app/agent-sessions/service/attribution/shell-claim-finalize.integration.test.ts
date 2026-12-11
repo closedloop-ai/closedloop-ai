@@ -1,8 +1,3 @@
-/**
- * ISS-12552: a shell claim whose printed operation id never binds is
- * finalized a day after its call, as an MCP write is, so its session's resync
- * with the same digest is a no-op, against a real Postgres.
- */
 import { OperationEvidenceOutcome } from "@repo/api/src/types/attribution-evidence";
 import { OperationClaimSource } from "@repo/api/src/types/operation-claims";
 import { withDb } from "@repo/database";
@@ -20,7 +15,6 @@ import {
 import { createCommittedTestOrganizationTracker } from "@/__tests__/utils/db-helpers";
 import { runAttributionBackfill } from "./attribution-backfill";
 
-/** The organization's attribution flag is on. */
 vi.mock("@/lib/attribution-evidence-policy-feature", () => ({
   isAttributionEvidenceEnabledForOrganization: vi.fn(async () => true),
   evaluateAttributionEvidenceForOrganization: vi.fn(async () => true),
@@ -29,9 +23,7 @@ vi.mock("@/lib/attribution-evidence-policy-feature", () => ({
 const tracker = createCommittedTestOrganizationTracker();
 const organizationIds: string[] = [];
 const DIGEST = "d".repeat(64);
-/** A day and an hour after the call. */
 const DAY_LATER = new Date(Date.parse(EVIDENCE_INVOKED) + 25 * 60 * 60_000);
-/** An unknown operation id: it never names a receipt. */
 const UNKNOWN_OPERATION_ID = "clop_01a16100-0000-7000-8000-000000000000";
 
 describe.skipIf(!keys().DATABASE_URL)(

@@ -53,7 +53,6 @@ describe("MentionComposer (FEA-3490)", () => {
     await user.click(textarea);
     await user.type(textarea, "hey @ad");
 
-    // Only the matching, ACTIVE member shows.
     const list = await screen.findByTestId("mention-suggestions");
     expect(list).toHaveTextContent("Ada Lovelace");
     expect(list).not.toHaveTextContent("Grace Hopper");
@@ -61,7 +60,6 @@ describe("MentionComposer (FEA-3490)", () => {
 
     await user.click(screen.getByText("Ada Lovelace"));
 
-    // The token is replaced with the display name and the picker closes.
     expect((textarea as HTMLTextAreaElement).value).toBe("hey @Ada Lovelace ");
     expect(screen.queryByTestId("mention-suggestions")).not.toBeInTheDocument();
 
@@ -72,6 +70,7 @@ describe("MentionComposer (FEA-3490)", () => {
     expect(onSubmit).toHaveBeenCalledWith({
       body: "hey @Ada Lovelace take a look",
       mentions: ["u-ada"],
+      mentionRanges: [{ userId: "u-ada", start: 4, end: 17 }],
     });
   });
 
@@ -90,7 +89,6 @@ describe("MentionComposer (FEA-3490)", () => {
     await user.click(textarea);
     await user.type(textarea, "@ad");
     await user.click(await screen.findByText("Ada Lovelace"));
-    // Wipe the body (removing the @Ada Lovelace token) and type fresh text.
     await user.clear(textarea);
     await user.type(textarea, "never mind");
     await user.click(screen.getByRole("button", { name: "Comment" }));
@@ -98,13 +96,13 @@ describe("MentionComposer (FEA-3490)", () => {
     expect(onSubmit).toHaveBeenCalledWith({
       body: "never mind",
       mentions: [],
+      mentionRanges: [],
     });
   });
 
   it("does not match a picked name as a prefix of a longer word", async () => {
     const user = userEvent.setup();
     const onSubmit = vi.fn();
-    // Single-word display name so a prefix collision is possible.
     mockUseOrganizationUsers.mockReturnValue({
       data: [
         {
@@ -129,8 +127,6 @@ describe("MentionComposer (FEA-3490)", () => {
     await user.click(textarea);
     await user.type(textarea, "@ad");
     await user.click(await screen.findByText("Ada"));
-    // Remove the inserted token and type a longer word that merely starts with
-    // the name; the mention must NOT be resolved.
     await user.clear(textarea);
     await user.type(textarea, "@Adaline shipped it");
     await user.click(screen.getByRole("button", { name: "Comment" }));
@@ -138,6 +134,7 @@ describe("MentionComposer (FEA-3490)", () => {
     expect(onSubmit).toHaveBeenCalledWith({
       body: "@Adaline shipped it",
       mentions: [],
+      mentionRanges: [],
     });
   });
 
@@ -159,6 +156,7 @@ describe("MentionComposer (FEA-3490)", () => {
     expect(onSubmit).toHaveBeenCalledWith({
       body: "just a note",
       mentions: [],
+      mentionRanges: [],
     });
   });
 
@@ -175,19 +173,12 @@ describe("MentionComposer (FEA-3490)", () => {
     await user.click(screen.getByRole("button", { name: "Mention" }));
 
     const list = await screen.findByTestId("mention-suggestions");
-    // Empty query lists all active members.
     expect(list).toHaveTextContent("Ada Lovelace");
     expect(list).toHaveTextContent("Grace Hopper");
     expect(list).not.toHaveTextContent("Old Account");
   });
 
   it("portals the suggestion menu out of a clipping ancestor and positions it fixed", async () => {
-    // Regression (FEA-3490): every comment surface mounts this composer inside a
-    // scroll container whose `overflow` clips content (session-trace
-    // `.sd3-scroll`, the comment rail). An in-flow absolutely-positioned dropdown
-    // rendered outside that clip box was in the DOM but never painted — the
-    // popover "never showed up". The menu must portal to <body> and be
-    // `position: fixed` so no ancestor overflow can clip it.
     const user = userEvent.setup();
     render(
       <div data-testid="clipping-scroller" style={{ overflow: "hidden" }}>
@@ -202,18 +193,14 @@ describe("MentionComposer (FEA-3490)", () => {
     await user.click(screen.getByRole("button", { name: "Mention" }));
     const menu = await screen.findByTestId("mention-suggestions");
 
-    // Escaped the overflow-clipping ancestor: portaled directly onto <body>.
     const scroller = screen.getByTestId("clipping-scroller");
     expect(scroller).not.toContainElement(menu);
     expect(menu.parentElement).toBe(document.body);
     expect(menu).toHaveStyle({ position: "fixed" });
-    // Still fully functional from the portal (selection wires back to the composer).
     expect(menu).toHaveTextContent("Ada Lovelace");
   });
 
-  // PLN-2189 T-2.8: the list moved to `mention-suggestion-list.tsx`; the
-  // composer's menu is unchanged by the editor picker's listbox mode.
-  it("keeps its menu as plain member buttons sized to the textarea", async () => {
+  it("shows its menu as a listbox of members sized to the textarea", async () => {
     const user = userEvent.setup();
     render(
       <MentionComposer
@@ -223,23 +210,141 @@ describe("MentionComposer (FEA-3490)", () => {
       />
     );
 
+    const textarea = screen.getByRole("textbox");
     await user.click(screen.getByRole("button", { name: "Mention" }));
-    const menu = await screen.findByTestId("mention-suggestions");
+    const menu = await screen.findByRole("listbox");
 
-    expect(screen.queryByRole("listbox")).toBeNull();
     expect(
       within(menu)
-        .getAllByRole("button")
+        .getAllByRole("option", { selected: true })
+        .map((row) => row.textContent)
+    ).toEqual(["AAda Lovelaceada@example.com"]);
+    expect(
+      within(menu)
+        .getAllByRole("option")
         .map((row) => row.textContent)
     ).toEqual([
-      // One initial on every avatar (Nerys, 2026-10-22).
       "AAda Lovelaceada@example.com",
       "GGrace Hoppergrace@example.com",
     ]);
-    const textareaWidth = screen
-      .getByRole("textbox")
-      .getBoundingClientRect().width;
+    const textareaWidth = textarea.getBoundingClientRect().width;
     expect(menu.style.width).toBe(`${textareaWidth}px`);
+  });
+
+  it("is a combobox pointing at the highlighted option only while the picker is open", async () => {
+    const user = userEvent.setup();
+    render(
+      <MentionComposer
+        members={mockUseOrganizationUsers().data}
+        onCancel={vi.fn()}
+        onSubmit={vi.fn()}
+      />
+    );
+    const textarea = screen.getByRole("textbox");
+    await user.click(textarea);
+    await user.type(textarea, "@");
+    const menu = await screen.findByRole("listbox");
+
+    expect(screen.getByRole("combobox")).toBe(textarea);
+    expect(textarea).toHaveAttribute("aria-expanded", "true");
+    expect(textarea).toHaveAttribute("aria-autocomplete", "list");
+    expect(textarea).toHaveAttribute("aria-controls", menu.id);
+    expect(textarea.getAttribute("aria-activedescendant")).toBe(
+      screen.getByRole("option", { selected: true }).id
+    );
+    await user.keyboard("{ArrowDown}");
+    const active = globalThis.document.getElementById(
+      textarea.getAttribute("aria-activedescendant") ?? ""
+    );
+    expect(active).toBe(screen.getByRole("option", { selected: true }));
+    expect(active?.textContent).toContain("Grace Hopper");
+
+    await user.keyboard("{Backspace}");
+
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(screen.getByRole("textbox")).toBe(textarea);
+    expect(textarea).not.toHaveAttribute("aria-activedescendant");
+    expect(textarea).not.toHaveAttribute("aria-controls");
+  });
+
+  it("wraps its footer, keeping Cancel and Submit right-aligned", () => {
+    render(<MentionComposer onCancel={vi.fn()} onSubmit={vi.fn()} />);
+
+    const submitGroup = screen.getByRole("button", {
+      name: "Comment",
+    }).parentElement;
+    expect(submitGroup).toHaveClass("ml-auto");
+    expect(submitGroup?.parentElement).toHaveClass("flex-wrap");
+  });
+
+  it("moves the highlighted row with the arrow keys, wrapping, and picks it with Enter", async () => {
+    const user = userEvent.setup();
+    render(
+      <MentionComposer
+        members={mockUseOrganizationUsers().data}
+        onCancel={vi.fn()}
+        onSubmit={vi.fn()}
+      />
+    );
+    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
+    await user.click(textarea);
+    await user.type(textarea, "hi @");
+    await screen.findByRole("listbox");
+
+    await user.keyboard("{ArrowDown}");
+    expect(highlightedMember()).toBe("Grace Hopper");
+    expect(textarea.selectionStart).toBe("hi @".length);
+    await user.keyboard("{ArrowDown}");
+    expect(highlightedMember()).toBe("Ada Lovelace");
+    await user.keyboard("{ArrowUp}");
+    expect(highlightedMember()).toBe("Grace Hopper");
+
+    await user.keyboard("{Enter}");
+    expect(textarea.value).toBe("hi @Grace Hopper ");
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
+
+  it("starts the highlight over at the first row when the query changes", async () => {
+    const user = userEvent.setup();
+    render(
+      <MentionComposer
+        members={mockUseOrganizationUsers().data}
+        onCancel={vi.fn()}
+        onSubmit={vi.fn()}
+      />
+    );
+    const textarea = screen.getByRole("textbox");
+    await user.click(textarea);
+    await user.type(textarea, "@");
+    await screen.findByRole("listbox");
+    await user.keyboard("{ArrowDown}");
+    expect(highlightedMember()).toBe("Grace Hopper");
+
+    await user.type(textarea, "a");
+
+    expect(highlightedMember()).toBe("Ada Lovelace");
+  });
+
+  it("starts the highlight over at the first row when an earlier query comes back", async () => {
+    const user = userEvent.setup();
+    render(
+      <MentionComposer
+        members={mockUseOrganizationUsers().data}
+        onCancel={vi.fn()}
+        onSubmit={vi.fn()}
+      />
+    );
+    const textarea = screen.getByRole("textbox");
+    await user.click(textarea);
+    await user.type(textarea, "@");
+    await screen.findByRole("listbox");
+    await user.keyboard("{ArrowDown}");
+    expect(highlightedMember()).toBe("Grace Hopper");
+
+    await user.type(textarea, "a");
+    await user.keyboard("{Backspace}");
+
+    expect(highlightedMember()).toBe("Ada Lovelace");
   });
 
   it("ignores a Cmd/Ctrl+Enter submit while a post is already in flight", async () => {
@@ -257,8 +362,6 @@ describe("MentionComposer (FEA-3490)", () => {
     const textarea = screen.getByRole("textbox");
     await user.click(textarea);
     await user.type(textarea, "double submit");
-    // The submit button is disabled by isPending; the keyboard shortcut must be
-    // guarded too so a second submit cannot double-fire the mutation.
     await user.keyboard("{Meta>}{Enter}{/Meta}");
 
     expect(onSubmit).not.toHaveBeenCalled();
@@ -283,10 +386,8 @@ describe("MentionComposer (FEA-3490)", () => {
     await user.type(textarea, "keep me");
     await user.click(screen.getByRole("button", { name: "Comment" }));
 
-    // Failed post keeps the draft for retry.
     await waitFor(() => expect(textarea.value).toBe("keep me"));
 
-    // Retry succeeds; the draft clears only on resolution.
     await user.click(screen.getByRole("button", { name: "Comment" }));
     await waitFor(() => expect(textarea.value).toBe(""));
     expect(onSubmit).toHaveBeenCalledTimes(2);
@@ -316,6 +417,7 @@ describe("MentionComposer (FEA-3490)", () => {
     expect(onSubmit).toHaveBeenCalledExactlyOnceWith({
       body: "owner keeps this",
       mentions: [],
+      mentionRanges: [],
     });
     expect(textarea.value).toBe("owner keeps this");
   });
@@ -382,3 +484,10 @@ describe("MentionComposer (FEA-3490)", () => {
     ]);
   });
 });
+
+function highlightedMember(): string | undefined {
+  const row = screen.getByRole("option", { selected: true });
+  return ["Ada Lovelace", "Grace Hopper"].find((name) =>
+    row.textContent?.includes(name)
+  );
+}

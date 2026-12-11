@@ -1,14 +1,3 @@
-/**
- * ISS-10988: the guided run's completion and `/onboarding/status` must agree.
- *
- * `OnboardingGuard` routes on `wizardCompleted`. A web guided run that leaves
- * its blocking takeover hands off to the Dashboard, so if the status still
- * reads `false` for that reader the guard sends them to `/onboarding` — the
- * start of onboarding, straight after its last step. Driven against the REAL
- * transition, snapshot and status services over one fake database, so the
- * status is read from exactly the row the transition wrote.
- */
-
 import { KnownFlag } from "@repo/api/src/types/onboarding-phase";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -36,6 +25,7 @@ vi.mock("@/app/agent-sessions/organization-synced-session-data", () => ({
 import { OnboardingEvent } from "@repo/api/src/types/onboarding-events";
 import {
   ONBOARDING_STATE_VERSION,
+  OnboardingRestoreOutcome,
   type PersistedOnboardingState,
   restoreOnboardingState,
 } from "@repo/api/src/types/onboarding-persistence";
@@ -65,7 +55,6 @@ import { guidedOnboardingTransitionService } from "../transition-service";
 
 const FINAL_STEP_REVISION = 4;
 
-/** The web run on its last blocking step, organization already set up. */
 function connectGitHubStepState(): PersistedOnboardingState {
   return {
     version: ONBOARDING_STATE_VERSION,
@@ -82,7 +71,6 @@ function connectGitHubStepState(): PersistedOnboardingState {
   };
 }
 
-/** What the client's machine posts when that last step is skipped. */
 function dashboardAvailableState(): PersistedOnboardingState {
   const prior = connectGitHubStepState();
   return {
@@ -93,8 +81,6 @@ function dashboardAvailableState(): PersistedOnboardingState {
 }
 
 function install(seed: GuidedOnboardingSeed): void {
-  // A post-cutoff organization with no team, no project and no legacy wizard
-  // marker: the organization Clerk's own sign-up task has just created.
   const db = createGuidedOnboardingDb({
     organizations: [currentEraOrganizationRow(ORG_A)],
     users: [userRow(USER_A, ORG_A), userRow(USER_A_TEAMMATE, ORG_A)],
@@ -138,7 +124,6 @@ describe("guided onboarding completion — /onboarding/status agreement", () => 
         }),
       ],
     });
-    // The run is mid-takeover, so the guard's answer is still "not finished".
     expect(
       (await onboardingService.getStatus(ORG_A, USER_A)).wizardCompleted
     ).toBe(false);
@@ -148,7 +133,6 @@ describe("guided onboarding completion — /onboarding/status agreement", () => 
     expect(
       (await onboardingService.getStatus(ORG_A, USER_A)).wizardCompleted
     ).toBe(true);
-    // The reload: a fresh read of both halves the web shell renders from.
     expect(
       (await onboardingService.getStatus(ORG_A, USER_A)).wizardCompleted
     ).toBe(true);
@@ -188,7 +172,7 @@ describe("guided onboarding completion — /onboarding/status agreement", () => 
     ).toBe(false);
   });
 
-  it("does not count a run that reached the Dashboard without establishing an organization", async () => {
+  it("counts a run that reached the Dashboard without establishing an organization", async () => {
     install({
       attempts: [
         attemptRow({
@@ -206,6 +190,51 @@ describe("guided onboarding completion — /onboarding/status agreement", () => 
       ],
     });
 
+    expect(
+      (await onboardingService.getStatus(ORG_A, USER_A)).wizardCompleted
+    ).toBe(true);
+  });
+
+  it("counts an unestablished run while it resumes Account, and not once it continues into the organization steps", async () => {
+    const resumedAccount = {
+      version: ONBOARDING_STATE_VERSION,
+      phase: OnboardingPhase.Account,
+      history: [OnboardingPhase.DashboardAvailable],
+      accountProvider: null,
+      resuming: true,
+      organizationEstablished: false,
+    };
+    install({
+      attempts: [
+        attemptRow({
+          id: "attempt-resumed-account",
+          revision: FINAL_STEP_REVISION,
+          state: resumedAccount,
+        }),
+      ],
+    });
+    expect(
+      (await onboardingService.getStatus(ORG_A, USER_A)).wizardCompleted
+    ).toBe(true);
+
+    const organizationTail = {
+      ...resumedAccount,
+      phase: OnboardingPhase.CreateOrganization,
+      history: [OnboardingPhase.DashboardAvailable, OnboardingPhase.Account],
+      resuming: false,
+    };
+    expect(
+      restoreOnboardingState(organizationTail, OnboardingHost.Web).outcome
+    ).toBe(OnboardingRestoreOutcome.Restored);
+    install({
+      attempts: [
+        attemptRow({
+          id: "attempt-resumed-account",
+          revision: FINAL_STEP_REVISION,
+          state: organizationTail,
+        }),
+      ],
+    });
     expect(
       (await onboardingService.getStatus(ORG_A, USER_A)).wizardCompleted
     ).toBe(false);

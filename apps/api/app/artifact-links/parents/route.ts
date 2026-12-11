@@ -8,11 +8,6 @@ import {
 import { artifactLinksService } from "../service";
 import { findArtifactParentsQueryValidator } from "../validators";
 
-/**
- * GET /artifact-links/parents returns a selected direct-parent projection for
- * each requested target artifact id. Full lineage remains on /artifact-links
- * and /artifact-links/resolved direct/tree APIs.
- */
 export const GET = withAnyAuth<
   ArtifactParentProjection[],
   "/artifact-links/parents"

@@ -1,63 +1,20 @@
-/**
- * ISS-6317 — the discarded-result Prisma writes in `packages/database` must not
- * ask Postgres for every column.
- *
- * Prisma's single-row `create`/`update`/`upsert` return the WHOLE row, so a write
- * whose result nobody reads still pays `RETURNING *`: every scalar column crosses
- * the wire and is materialised into a JS object that is dropped on the next line.
- * ISS-6227 measured that cost as per-CELL (≈270 B/cell), so a wide row is expensive
- * even when every column is short or NULL.
- *
- * THE PARITY RISK THIS FILE EXISTS TO PIN. The cheap-looking remedy — swapping
- * `update` for `updateMany` — is NOT semantics-preserving: `update` throws `P2025`
- * when the `where` matches nothing, while `updateMany` reports `{ count: 0 }` and
- * carries on. Turning a loud failure into a silent no-op is strictly worse than the
- * allocation it saves. So the conversion used here is `select` naming the model's
- * primary key, which narrows `RETURNING *` to one column while keeping every
- * single-row semantic, and the `absent row` blocks below pin that the throw still
- * escapes the production entry point. A conversion to `*Many` fails them.
- *
- * The two describes have different jobs and must be read as a pair:
- *   - `characterization` pins behavior that DID NOT CHANGE. It is deliberately blind
- *     to `select` and passed identically before and after the conversion.
- *   - `narrowing` pins the contract the conversion ADDED. It fails on unconverted
- *     source, which is what makes it a regression test rather than a restatement.
- *
- * Everything here runs against in-memory fakes — `packages/database` has no test
- * database wired up locally, and these contracts are about the ARGUMENTS the
- * production code hands Prisma, which need no engine to observe.
- */
-
 import { describe, expect, it, type Mock, vi } from "vitest";
 import type { PrismaClient } from "../generated/client";
-import { seedCuratedCatalog } from "../prisma/seeds/catalog-seed";
 import {
   type BackfillClient,
   runBackfill,
 } from "../scripts/backfill-definition-versions";
-import {
-  type PackBackfillClient,
-  runPackBackfill,
-} from "../scripts/backfill-pack-definition-versions";
 import { baselineContext } from "../scripts/seed/__tests__/fixtures/baseline-org";
 import { createMockPrisma } from "../scripts/seed/__tests__/fixtures/mock-prisma";
 import { type CoreSeedResult, seedCoreEntities } from "../scripts/seed/core";
-import { seedCuratedCatalogItems } from "../scripts/seed/curated-catalog";
 import { seedCustomizationEntities } from "../scripts/seed/customization";
-import { seedEvaluationEntities } from "../scripts/seed/evaluation";
 import { seedExtendedEntities } from "../scripts/seed/extended";
 import { seedIntegrationEntities } from "../scripts/seed/integrations";
 import { EXPECTED_SEED_WRITE_FINGERPRINTS } from "./test-helpers/seed-write-fingerprints";
 
-/** The single-row writes that return the full row unless told otherwise. */
 const WIDE_WRITE_METHODS = ["create", "update", "upsert"] as const;
 type WideWriteMethod = (typeof WIDE_WRITE_METHODS)[number];
 
-/**
- * Every delegate method this file stubs or reads. The mock client's delegates
- * are read as plain `vi.fn()` mocks — asserting on `.mock.calls` through
- * Prisma's fluent generics buys nothing.
- */
 const DELEGATE_MOCK_METHODS = [
   "findUnique",
   "findFirst",
@@ -69,34 +26,14 @@ const DELEGATE_MOCK_METHODS = [
 ] as const;
 type DelegateMock = Record<(typeof DELEGATE_MOCK_METHODS)[number], Mock>;
 
-/** One observed write: which delegate, which method, and the argument object. */
 type RecordedWrite = {
   model: string;
   method: WideWriteMethod;
   args: Record<string, unknown>;
 };
 
-/**
- * Prisma error code for "an operation failed because it depends on one or more
- * records that were required but not found" — what a single-row `update`/`upsert`
- * raises when its `where` matches nothing, and precisely the signal a `*Many`
- * conversion would swallow.
- */
 const RECORD_NOT_FOUND_CODE = "P2025";
 
-/**
- * Set to `1` to print the fingerprint list this run observed, ready to paste into
- * `test-helpers/seed-write-fingerprints.ts`.
- *
- * The fixture is a snapshot of the DEFAULT seed profile's scale, so a retune of
- * that profile — nothing to do with ISS-6317 — moves hundreds of entries at once,
- * and every id is a v5 UUID no one can produce by hand. Without a mechanical way
- * back, the only recovery is to stop trusting the fixture, which is how a golden
- * gets regenerated blindly and stops being coverage at all.
- *
- * The assertion still runs under this flag. Regenerating therefore always costs a
- * visible, reviewable diff and can never be mistaken for a passing run.
- */
 const FINGERPRINT_PRINT_ENV = "PRINT_SEED_WRITE_FINGERPRINTS";
 
 function recordNotFoundError(): Error & { code: string } {
@@ -107,7 +44,6 @@ function recordNotFoundError(): Error & { code: string } {
   return error;
 }
 
-/** Every delegate-shaped property on the mock client, keyed by model name. */
 function delegateEntries(prisma: PrismaClient): [string, DelegateMock][] {
   const entries: [string, unknown][] = Object.entries(prisma);
   return entries.filter((entry): entry is [string, DelegateMock] =>
@@ -115,12 +51,6 @@ function delegateEntries(prisma: PrismaClient): [string, DelegateMock][] {
   );
 }
 
-/**
- * Stubs every delegate so a seed module can run end to end with no database:
- * lookups miss, and each write resolves to a row carrying whatever id the caller
- * asked for. Returning `{ id }` rather than a full row is faithful to the narrowed
- * shape and is also what the pre-existing seed unit tests already do.
- */
 function buildResolvingMock() {
   const prisma = createMockPrisma();
   for (const [, delegate] of delegateEntries(prisma)) {
@@ -145,7 +75,6 @@ function buildResolvingMock() {
   return prisma;
 }
 
-/** Harvests every `create`/`update`/`upsert` the production code issued. */
 function recordedWrites(prisma: PrismaClient): RecordedWrite[] {
   const writes: RecordedWrite[] = [];
   for (const [model, delegate] of delegateEntries(prisma)) {
@@ -163,12 +92,6 @@ function recordedWrites(prisma: PrismaClient): RecordedWrite[] {
   return writes;
 }
 
-/**
- * A structural fingerprint of one write that deliberately EXCLUDES `select`, so
- * the characterization assertions below stay identical across the conversion. It
- * keeps the model, the method, the argument keys that decide what row is touched,
- * and the identity the write targets.
- */
 function writeFingerprint(write: RecordedWrite): string {
   const keys = Object.keys(write.args)
     .filter((key) => key !== "select")
@@ -186,7 +109,6 @@ function writeFingerprint(write: RecordedWrite): string {
   return `${write.model}.${write.method}(${keys}) id=${identity}`;
 }
 
-/** A composite-key `where` (`{ a_b: { a, b } }`) as `a:b`, so its row is pinned too. */
 function compoundKeyIdentity(where: unknown): string | undefined {
   if (typeof where !== "object" || where === null) {
     return;
@@ -198,39 +120,20 @@ function compoundKeyIdentity(where: unknown): string | undefined {
   return Object.values(compound).map(String).join(":");
 }
 
-/**
- * Drives every seed module that owns an in-scope write, on one shared mock, in
- * the order `runSeedModules` (`scripts/seed/index.ts`) uses.
- */
 async function driveSeedModules(): Promise<{
   prisma: ReturnType<typeof buildResolvingMock>;
   coreResult: CoreSeedResult;
 }> {
   const prisma = buildResolvingMock();
-  await seedCuratedCatalog(prisma);
   const coreResult = await seedCoreEntities(prisma, baselineContext);
   await seedIntegrationEntities(prisma, baselineContext, coreResult);
-  await seedEvaluationEntities(prisma, baselineContext, coreResult);
   await seedCustomizationEntities(prisma, baselineContext, coreResult);
   await seedExtendedEntities(prisma, baselineContext, coreResult);
-  // Not part of `runSeedModules`; its own entry point owns it. Order-independent
-  // (global rows, no prerequisites), so it runs last rather than interleaved.
-  await seedCuratedCatalogItems(prisma);
   return { prisma, coreResult };
 }
 
-// ---------------------------------------------------------------------------
-// Backfill fakes. `BackfillClient` / `PackBackfillClient` are deliberately
-// Prisma-generic-free, so a faithful fake is a few methods rather than a schema.
-// ---------------------------------------------------------------------------
-
 type BackfillRecorder = { writes: RecordedWrite[] };
 
-/**
- * Whether the `SourceOccurrence` natural-key lookup finds a row. Both backfills
- * are find-then-write, so this selects which of the two in-scope writes the run
- * reaches: a miss drives `create`, a hit drives `update`.
- */
 type OccurrenceLookup = { exists: boolean };
 
 function makeBackfillClient(
@@ -280,65 +183,10 @@ function makeBackfillClient(
   } as unknown as BackfillClient;
 }
 
-function makePackBackfillClient(
-  recorder: BackfillRecorder,
-  lookup: OccurrenceLookup = { exists: false }
-): PackBackfillClient {
-  const record =
-    (model: string, method: WideWriteMethod) =>
-    (args: Record<string, unknown>) => {
-      recorder.writes.push({ model, method, args });
-      return Promise.resolve({ id: "occurrence-1" });
-    };
-  return {
-    catalogItemVersion: {
-      findMany: vi
-        .fn()
-        .mockResolvedValueOnce([
-          {
-            id: "civ-1",
-            content: "body",
-            definitionVersionId: null,
-            catalogItem: {
-              organizationId: "org-1",
-              targetKind: "agent",
-              parentPackId: "pack-1",
-            },
-          },
-        ])
-        .mockResolvedValue([]),
-      updateMany: vi.fn().mockResolvedValue({ count: 1 }),
-    },
-    definitionVersion: {
-      upsert: vi.fn().mockResolvedValue({ id: "dv-1" }),
-    },
-    sourceOccurrence: {
-      findFirst: vi
-        .fn()
-        .mockResolvedValue(lookup.exists ? { id: "occurrence-1" } : null),
-      create: vi.fn().mockImplementation(record("sourceOccurrence", "create")),
-      update: vi.fn().mockImplementation(record("sourceOccurrence", "update")),
-    },
-  } as unknown as PackBackfillClient;
-}
-
-// ---------------------------------------------------------------------------
-// Characterization — behavior that must be IDENTICAL before and after ISS-6317.
-// ---------------------------------------------------------------------------
-
 describe("characterization: the writes packages/database issues", () => {
   it("seeds the same models, the same number of times, targeting the same ids", async () => {
     const { prisma } = await driveSeedModules();
 
-    // Pinned per WRITE, not per model. A per-model count map supports the first
-    // two clauses of this test's name and not the third: re-pointing a write at
-    // a different row, swapping in another valid uuid, or changing the
-    // `SEED_NAMESPACE` salt leaves every count identical. The fingerprint
-    // carries the model, the method, the argument keys that decide which row is
-    // touched, and the targeted id, so this single equality fails on a dropped,
-    // added, duplicated, re-pointed, or re-salted seed write — and, carrying
-    // model and method per entry, it pins the counts too. It omits `select`,
-    // which is what keeps it unmoved by the ISS-6317 narrowing.
     const actual = recordedWrites(prisma).map(writeFingerprint).sort();
 
     if (process.env[FINGERPRINT_PRINT_ENV] === "1") {
@@ -374,11 +222,7 @@ describe("characterization: the writes packages/database issues", () => {
     expect(scoped.length).toBeGreaterThan(0);
     for (const write of scoped) {
       const create = write.args.create as { organizationId?: string | null };
-      // Curated catalog rows are deliberately global (null org); everything else
-      // is baseline-scoped.
-      expect([baselineContext.organizationId, null]).toContain(
-        create.organizationId ?? null
-      );
+      expect(create.organizationId).toBe(baselineContext.organizationId);
     }
   });
 
@@ -394,18 +238,6 @@ describe("characterization: the writes packages/database issues", () => {
     ).rejects.toMatchObject({ code: RECORD_NOT_FOUND_CODE });
   });
 
-  it("propagates P2025 out of the pack backfill when the occurrence row vanishes", async () => {
-    const recorder: BackfillRecorder = { writes: [] };
-    const client = makePackBackfillClient(recorder, { exists: true });
-    vi.mocked(client.sourceOccurrence.update).mockRejectedValue(
-      recordNotFoundError()
-    );
-
-    await expect(
-      runPackBackfill(client, { log: () => undefined })
-    ).rejects.toMatchObject({ code: RECORD_NOT_FOUND_CODE });
-  });
-
   it("propagates a failing seed upsert out of the seed module", async () => {
     const prisma = buildResolvingMock();
     const p = vi.mocked(prisma, true);
@@ -417,20 +249,7 @@ describe("characterization: the writes packages/database issues", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Narrowing — the contract ISS-6317 ADDED. Fails on unconverted source.
-// ---------------------------------------------------------------------------
-
 describe("narrowing: no discarded write returns every column", () => {
-  /**
-   * The one seed write ISS-6317 deliberately leaves alone. `seedCoreEntities`
-   * READS the Team it upserts — `team.id` feeds the TeamMember upsert and the
-   * returned `teamId` — so it is not a discarded write at all; the batch scan
-   * that counted it was matching the callback shape, not the consumption. It is
-   * named rather than filtered out by a predicate so that a future write which
-   * IS discarded cannot slip through under the same exemption, and the companion
-   * assertion below proves the result is genuinely consumed.
-   */
   const CONSUMED_SEED_WRITE = "team.upsert";
 
   it("narrows every discarded seed-module write to the model primary key", async () => {
@@ -445,14 +264,6 @@ describe("narrowing: no discarded write returns every column", () => {
   });
 
   it("still consumes the one write it leaves un-narrowed", async () => {
-    // The exemption is only legitimate while the RESOLVED row is actually read.
-    // Proving that needs the write's OUTPUT to be distinguishable from its INPUT:
-    // the default stub echoes `create.id` back, so an assertion against the call
-    // args would hold even if the seed ignored the response entirely and reused
-    // its own precomputed uuid. Resolving a sentinel id no caller could have
-    // computed makes the read observable — if `core.ts` stops threading
-    // `team.id` through, `coreResult.teamId` reverts to the deterministic uuid
-    // and this fails.
     const prisma = buildResolvingMock();
     const p = vi.mocked(prisma, true);
     const resolvedTeamId = "resolved-only-from-the-upsert-response";
@@ -490,25 +301,6 @@ describe("narrowing: no discarded write returns every column", () => {
       log: () => undefined,
     });
 
-    // Both branches of the find-then-write must have run, or this proves nothing.
-    expect(recorder.writes.map((write) => write.method).sort()).toEqual([
-      "create",
-      "update",
-    ]);
-    for (const write of recorder.writes) {
-      expect(write.args.select).toEqual({ id: true });
-    }
-  });
-
-  it("narrows the pack backfill's occurrence create and update", async () => {
-    const recorder: BackfillRecorder = { writes: [] };
-    await runPackBackfill(makePackBackfillClient(recorder, { exists: false }), {
-      log: () => undefined,
-    });
-    await runPackBackfill(makePackBackfillClient(recorder, { exists: true }), {
-      log: () => undefined,
-    });
-
     expect(recorder.writes.map((write) => write.method).sort()).toEqual([
       "create",
       "update",
@@ -528,7 +320,6 @@ function isDelegateMock(value: unknown): value is DelegateMock {
   );
 }
 
-/** `args?.[key]?.id` over an argument object the production code built. */
 function nestedId(args: unknown, key: "create" | "data" | "where"): unknown {
   if (args === null || typeof args !== "object") {
     return undefined;
@@ -540,7 +331,6 @@ function nestedId(args: unknown, key: "create" | "data" | "where"): unknown {
   return "id" in container ? container.id : undefined;
 }
 
-/** Models keyed by a composite primary key, which a narrowed write selects whole. */
 const COMPOSITE_PRIMARY_KEYS: Readonly<
   Partial<Record<string, Record<string, true>>>
 > = {

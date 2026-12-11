@@ -5,9 +5,10 @@ import type {
   TurnItem,
 } from "@repo/api/src/types/agent-session";
 import { encodeSessionEventCursor } from "@repo/api/src/types/agent-session-event-cursor";
-import { SESSION_TRANSCRIPT_LOAD_MORE_EVENTS_FLAG_KEY } from "@repo/api/src/types/session-transcript-load-more-events-flag";
-import { useMemo } from "react";
-import { useFeatureFlagEnabledOptional } from "../../shared/feature-flags/use-feature-flag-enabled";
+import type { AgentSessionEventsPage } from "@repo/api/src/types/agent-session-events-page";
+import { SESSION_EVENTS_PAGE_LIMIT_BOUNDS } from "@repo/api/src/types/agent-session-events-page";
+import type { TranscriptActorContext } from "@repo/app/shared/lib/session-trace/transcript-turn-items";
+import { useEffect, useMemo, useState } from "react";
 import {
   AgentSessionCapability,
   agentSessionSourceSupports,
@@ -15,14 +16,8 @@ import {
 import { useAgentSessionsDataSource } from "../data-source/provider";
 import { buildTurnItemsFromEventUnion } from "../lib/session-event-union-turn-items";
 import { MAIN_TRANSCRIPT_FILE_KEY } from "../lib/session-transcript-href";
-import type { TranscriptActorContext } from "../lib/transcript-turn-items";
 import { useAgentSessionEventsPages } from "./use-agent-session-events-pages";
 
-/**
- * What the transcript panel's "load more" control needs from the walk. `null`
- * means there is no affordance to draw at all — the panel then renders its
- * end-of-read note exactly as it did before ISS-9857.
- */
 export type TranscriptLoadMoreControl = {
   hasMore: boolean;
   isLoading: boolean;
@@ -31,10 +26,6 @@ export type TranscriptLoadMoreControl = {
 };
 
 export type TranscriptLoadMore = {
-  /**
-   * The union of prefix + loaded pages, re-projected; `undefined` until a page
-   * has landed, so the panel keeps painting `session.turnItems` until then.
-   */
   renderedItems: TurnItem[] | undefined;
   control: TranscriptLoadMoreControl | null;
 };
@@ -44,24 +35,6 @@ const INACTIVE: TranscriptLoadMore = {
   control: null,
 };
 
-/**
- * ISS-9857: the ONE read site of `session-transcript-load-more-events`, and
- * the one place that decides whether the transcript panel offers a way past
- * the detail read's event prefix.
- *
- * The flag is branched HERE into two whole shapes — {@link INACTIVE} or a live
- * walk — rather than handed on as a boolean, so the panel swaps between "the
- * note, as today" and "the note plus a control" and never steers a second
- * derivation off the flag. The other preconditions are as narrow as the surface:
- *  - `projectionRendered`: the DB projection is what the panel is painting (a
- *    parsed transcript is read whole and has no prefix to extend);
- *  - `fileKey` is the main transcript: a sidechain tab with no summary also
- *    paints the main projection, and a control there would extend the main
- *    trace under a subagent's tab;
- *  - the source can page (`eventsPage`), and the prefix's last event can mint
- *    a first cursor (a blank timestamp cannot — the desktop's `created_at` is
- *    nullable at runtime).
- */
 export function useTranscriptLoadMore(input: {
   session: AgentSessionDetail;
   fileKey: string;
@@ -69,9 +42,7 @@ export function useTranscriptLoadMore(input: {
   context: TranscriptActorContext;
 }): TranscriptLoadMore {
   const { session, fileKey, projectionRendered, context } = input;
-  const enabled = useFeatureFlagEnabledOptional(
-    SESSION_TRANSCRIPT_LOAD_MORE_EVENTS_FLAG_KEY
-  );
+
   const dataSource = useAgentSessionsDataSource();
   const firstCursor = useMemo(() => {
     const last = session.events.at(-1);
@@ -83,7 +54,6 @@ export function useTranscriptLoadMore(input: {
       : null;
   }, [session.events]);
   const active =
-    enabled &&
     session.eventsTruncated === true &&
     projectionRendered &&
     fileKey === MAIN_TRANSCRIPT_FILE_KEY &&
@@ -95,24 +65,34 @@ export function useTranscriptLoadMore(input: {
     ) &&
     firstCursor !== null;
 
-  // Always mounted so the hook order is stable; disabled, it fetches nothing
-  // and the placeholder key names a walk nobody starts.
+  // Always mounted so the hook order is stable; inactive, it fetches nothing
+
   const walk = useAgentSessionEventsPages({
     sessionId: session.id,
     firstCursor: firstCursor ?? "",
+    // Every page is fetched, so the largest page is the fewest round trips.
+    limit: SESSION_EVENTS_PAGE_LIMIT_BOUNDS.maxLimit,
+    walk: active,
   });
-  const { pages, hasMore } = walk;
+  const projected = useProjectionCheckpoint(
+    walk.pages,
+    walk.hasMore,
+    walk.isError
+  );
   const renderedItems = useMemo(() => {
-    if (!active || pages.length === 0) {
+    if (!active || projected.pages.length === 0) {
       return undefined;
     }
     return buildTurnItemsFromEventUnion({
       session,
-      pageEvents: pages.flatMap((page) => page.events),
+      pageEvents: projected.pages.flatMap((page) => page.events),
+      pageTokenEventCostBuckets: projected.pages.flatMap(
+        (page) => page.tokenEventCostBuckets ?? []
+      ),
       context,
-      ...(hasMore ? { eventsTruncated: true } : {}),
+      ...(projected.hasMore ? { eventsTruncated: true } : {}),
     });
-  }, [active, pages, hasMore, session, context]);
+  }, [active, projected, session, context]);
 
   if (!active) {
     return INACTIVE;
@@ -120,10 +100,53 @@ export function useTranscriptLoadMore(input: {
   return {
     renderedItems,
     control: {
-      hasMore,
+      hasMore: walk.hasMore,
       isLoading: walk.isLoading,
       isError: walk.isError,
       loadMore: walk.loadMore,
     },
   };
+}
+
+type ProjectionCheckpoint = {
+  pages: readonly AgentSessionEventsPage[];
+  hasMore: boolean;
+};
+
+const NO_CHECKPOINT: ProjectionCheckpoint = { pages: [], hasMore: true };
+
+/**
+ * The pages the union is projected over. Each projection re-reads the prefix
+ * and every loaded page, so re-projecting per landed page is quadratic over a
+ * long walk; advancing only at power-of-two page counts and when the walk stops
+ * keeps the total within a small multiple of one full projection. A walk the
+ * live bridge reopened past its first page keeps its last checkpoint until the
+ * re-read of its last page lands.
+ */
+function useProjectionCheckpoint(
+  pages: readonly AgentSessionEventsPage[],
+  hasMore: boolean,
+  isError: boolean
+): ProjectionCheckpoint {
+  const [checkpoint, setCheckpoint] = useState(NO_CHECKPOINT);
+  useEffect(() => {
+    if (pages.length === 0) {
+      setCheckpoint(NO_CHECKPOINT);
+      return;
+    }
+    const stopped = !hasMore || isError;
+    setCheckpoint((current) => {
+      const grewToPowerOfTwo =
+        pages.length > current.pages.length && isPowerOfTwo(pages.length);
+      const changed = current.pages !== pages || current.hasMore !== hasMore;
+      return changed && (stopped || grewToPowerOfTwo)
+        ? { pages, hasMore }
+        : current;
+    });
+  }, [pages, hasMore, isError]);
+  return checkpoint;
+}
+
+function isPowerOfTwo(count: number): boolean {
+  return Number.isInteger(Math.log2(count));
 }

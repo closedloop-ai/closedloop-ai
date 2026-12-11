@@ -1,17 +1,4 @@
-/**
- * @file pack-scan-worker.ts — Electron utilityProcess entry for the pure-compute
- * pack scan (FEA-3628).
- *
- * This process owns NO database connection. It receives the recent project
- * roots from the db-host, runs `computePackScan` (the heavy work: filesystem
- * walk, CLI and git child processes, frontmatter/marketplace parsing), and
- * returns a serializable `PackScanComputeResult`. The db-host replays that plan as the
- * sole SQLite writer. Keeping this compute off the db-host is what stops pack
- * scanning from starving renderer DB reads.
- *
- * Mirrors `collectors/engine/historical-parse-worker.ts`.
- */
-
+import "../utility-process/install-node-parent-port.js";
 import { discoverDefinitions } from "./definition-discovery.js";
 import {
   createPackScanComputedResponse,
@@ -38,10 +25,7 @@ process.parentPort.on("message", (messageEvent) => {
       process.parentPort.postMessage(
         createPackScanFailedResponse(requestId, workerErrorMessage(error))
       );
-    } catch {
-      // The IPC channel is already unavailable; the db-host timeout is the only
-      // remaining signal path.
-    }
+    } catch {}
   });
 });
 
@@ -66,18 +50,6 @@ async function handleWorkerMessage(message: unknown): Promise<void> {
   }
 }
 
-/**
- * Run the request's compute. `definitions` is the ISS-5274 walk that used to
- * run inside the `packScanner.apply` db-host store op — the recursive
- * `readdirSync` sweep of every recent project root that blocked the db-host's
- * single JS thread and starved renderer DB reads.
- *
- * The roots arrive fully resolved from the db-host: this process reads NO
- * environment (`CLAUDE_HOME`, `CODEX_HOME`, the OpenCode config home,
- * `os.homedir()`), because a divergent environment here would silently change
- * the scanned set and, through the scope context, the persisted
- * `agent_components.scope`.
- */
 async function computeResponse(
   request: PackScanWorkerRequest
 ): Promise<PackScanWorkerResponse> {
@@ -85,10 +57,6 @@ async function computeResponse(
     const definitions = toDefinitionWire(
       discoverDefinitions(request.scanRoots)
     );
-    // Complete-or-fall-back: over budget we omit the WHOLE payload with a
-    // reason so the db-host does the full on-host walk. Truncating here would
-    // hand the db-host a partial set it would apply as complete, reconciling
-    // every dropped definition to `missing`.
     const omissionReason = definitionBudgetOmissionReason(definitions);
     if (omissionReason) {
       return createPackScanDefinitionsOmittedResponse(

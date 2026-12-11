@@ -82,10 +82,6 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-// FEA-4268: the Branches LIST row must show the SAME available changed-LOC the
-// detail reports, while the client-side analytics KPIs stay on the file-cache
-// basis. This regression lives in a focused sibling file (not the grandfathered
-// branch-read-service.test.ts) per the root AGENTS.md shrink-only rule.
 describe("branchReadService — FEA-4268 list↔detail LOC reconciliation", () => {
   let mockDb: ReturnType<typeof createMockDb>;
 
@@ -103,11 +99,6 @@ describe("branchReadService — FEA-4268 list↔detail LOC reconciliation", () =
     });
   });
 
-  // The production repro was a branch whose own file-cache never synced (empty
-  // `fileChanges`) but whose connected PR carried +41/−0 diff stats: the detail
-  // resolved the PR backfill and showed 41 lines changed while the list read raw
-  // file-cache totals and rendered "—" (a dash). Both DISPLAY surfaces now share
-  // the `resolveDetailLoc` precedence, so the list row and the detail reconcile.
   it("reconciles list DISPLAY LOC with detail LOC by backfilling the list from the merged PR diff stats", async () => {
     const prWithDiffStats = makeCurrentPullRequestDetail({
       prState: GitHubPRState.Merged,
@@ -119,8 +110,6 @@ describe("branchReadService — FEA-4268 list↔detail LOC reconciliation", () =
     const branchRow = makeBranchRow({
       status: GitHubPRState.Merged,
       currentPullRequestDetail: prWithDiffStats,
-      // No branch file-cache rows → the fold yields null LOC (the repro):
-      // without the backfill the list row would render additions/deletions null.
       fileChanges: [],
     });
     mockBranchCandidatePage(mockDb, [branchId]);
@@ -139,26 +128,17 @@ describe("branchReadService — FEA-4268 list↔detail LOC reconciliation", () =
 
     const listRow = listResponse.items.find((item) => item.id === branchId);
     expect(listRow).toBeDefined();
-    // The list row's DISPLAYED LOC now carries the PR-backfilled value instead of
-    // null…
     expect(listRow?.additions).toBe(41);
     expect(listRow?.deletions).toBe(0);
     expect(listRow?.filesChanged).toBe(3);
-    // …and reconciles with the detail for the same branch (the FEA-4268 contract).
     expect(listRow?.additions).toBe(detail?.additions);
     expect(listRow?.deletions).toBe(detail?.deletions);
     expect(listRow?.filesChanged).toBe(detail?.filesChanged);
 
-    // …but the FILE-CACHE analytics basis stays null (un-enriched), so the
-    // client-side Median-PR-size / Value-per-$ KPIs do NOT treat this PR-backfilled
-    // row as file-cache-enriched — preserving parity with the server's
-    // `analyticsPullRequestSize` and the desktop producer.
     expect(listRow?.analyticsAdditions).toBeNull();
     expect(listRow?.analyticsDeletions).toBeNull();
   });
 
-  // When the branch's OWN file-cache is enriched, display and analytics agree —
-  // both read the file-cache totals (no PR backfill is consulted).
   it("keeps the analytics basis equal to the displayed LOC when the branch file-cache is enriched", async () => {
     const branchRow = makeBranchRow({
       status: GitHubPRState.Merged,
@@ -179,7 +159,6 @@ describe("branchReadService — FEA-4268 list↔detail LOC reconciliation", () =
     expect(listRow).toBeDefined();
     expect(listRow?.additions).toBe(20);
     expect(listRow?.deletions).toBe(4);
-    // Analytics basis matches the display value when the file-cache is enriched.
     expect(listRow?.analyticsAdditions).toBe(20);
     expect(listRow?.analyticsDeletions).toBe(4);
   });

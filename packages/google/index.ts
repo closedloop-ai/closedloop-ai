@@ -5,7 +5,6 @@ import { google } from "googleapis";
 import { z } from "zod";
 import { keys } from "./keys";
 
-// Lazy config getter - only validates when actually called at runtime
 let _config: ReturnType<typeof keys> | null = null;
 function getConfig() {
   if (!_config) {
@@ -14,10 +13,6 @@ function getConfig() {
   return _config;
 }
 
-/**
- * Get required Google credentials, throwing if not configured.
- * Use this in functions that require Google to be configured.
- */
 function getRequiredCredentials(): {
   clientId: string;
   clientSecret: string;
@@ -33,10 +28,6 @@ function getRequiredCredentials(): {
     clientSecret: config.GOOGLE_CLIENT_SECRET,
   };
 }
-
-// =============================================================================
-// Types
-// =============================================================================
 
 export type GoogleTokens = {
   accessToken: string;
@@ -58,33 +49,15 @@ export type GoogleUserInfo = {
   picture?: string;
 };
 
-// =============================================================================
-// Constants
-// =============================================================================
-
 const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
 const GOOGLE_REVOKE_URL = "https://oauth2.googleapis.com/revoke";
 const GOOGLE_USERINFO_URL = "https://www.googleapis.com/oauth2/v2/userinfo";
 export const GOOGLE_DOCS_MIME_TYPE = "application/vnd.google-apps.document";
 
-// =============================================================================
-// OAuth Functions
-// =============================================================================
-
-/**
- * Redact potential tokens from error messages.
- * Matches strings that look like OAuth tokens (40+ chars without spaces/punctuation).
- * Uses a higher threshold (40+) to avoid redacting error codes, URLs, and descriptions
- * which are needed for debugging (e.g., "redirect_uri_mismatch", long URLs).
- */
 function redactTokensFromError(errorText: string): string {
   return errorText.replace(/[a-zA-Z0-9_-]{40,}/g, "[REDACTED]");
 }
 
-/**
- * Zod schema for validating Google OAuth token responses.
- * Ensures the response from Google's token endpoint matches expected structure.
- */
 const googleTokenResponseSchema = z.object({
   access_token: z.string(),
   refresh_token: z.string().optional(),
@@ -93,10 +66,6 @@ const googleTokenResponseSchema = z.object({
   scope: z.string().optional(),
 });
 
-/**
- * Exchange an authorization code for tokens.
- * Called by the API after the app receives the OAuth callback.
- */
 export async function exchangeCodeForTokens(
   code: string,
   codeVerifier: string,
@@ -147,9 +116,6 @@ export async function exchangeCodeForTokens(
   }
 }
 
-/**
- * Refresh an access token using a refresh token.
- */
 export async function refreshAccessToken(
   refreshToken: string
 ): Promise<GoogleTokens> {
@@ -189,7 +155,6 @@ export async function refreshAccessToken(
       scope: data.scope?.split(" ") ?? [],
     };
   } catch (error) {
-    // Log and re-throw to preserve error handling upstream
     log.error("[google/oauth] Token refresh error", {
       error: parseError(error),
     });
@@ -197,9 +162,6 @@ export async function refreshAccessToken(
   }
 }
 
-/**
- * Revoke an access token (for disconnecting integration).
- */
 export async function revokeToken(accessToken: string): Promise<void> {
   try {
     const response = await fetch(GOOGLE_REVOKE_URL, {
@@ -220,21 +182,12 @@ export async function revokeToken(accessToken: string): Promise<void> {
       });
     }
   } catch (error) {
-    // Best effort - log but don't throw
     log.warn("[google/oauth] Token revocation error (continuing anyway)", {
       error: parseError(error),
     });
   }
 }
 
-// =============================================================================
-// Google Drive API Operations
-// =============================================================================
-
-/**
- * List Google Docs in a specific folder.
- * Returns up to 100 documents that are not trashed.
- */
 export async function listDocsInFolder(
   folderId: string,
   accessToken: string
@@ -263,10 +216,6 @@ export async function listDocsInFolder(
   }
 }
 
-/**
- * Export a Google Doc as markdown.
- * Returns the markdown content as a string.
- */
 export async function exportDocAsMarkdown(
   docId: string,
   accessToken: string
@@ -294,10 +243,6 @@ export async function exportDocAsMarkdown(
   }
 }
 
-/**
- * Get the name of a Google Drive file by its ID.
- * Returns the file name, or null if it cannot be retrieved.
- */
 export async function getDocName(
   docId: string,
   accessToken: string
@@ -320,10 +265,6 @@ export async function getDocName(
   }
 }
 
-/**
- * Get user information from Google OAuth.
- * Returns the user's email and optionally name/picture.
- */
 export async function getUserInfo(
   accessToken: string
 ): Promise<GoogleUserInfo> {

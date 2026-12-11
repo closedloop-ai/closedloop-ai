@@ -1,15 +1,6 @@
 import type { DiagnosticsWithheldRow } from "../lib/diagnostics-payload";
 import { WithheldSection } from "./withheld-section";
 
-/**
- * ISS-5266: the Diagnostics → Withheld tab, one story per state.
- *
- * The tab exists to keep three answers apart — nothing is withheld, N sessions
- * are withheld, and we cannot tell you — so the states are worth seeing side by
- * side. In the running app it is behind a Labs toggle (default off) and only
- * reachable when an OpenCode store has actually failed to parse a root row,
- * which is not something you can arrange on demand.
- */
 const meta = {
   title: "Composites v1.0/Diagnostics/Withheld Section",
   tags: ["deprecated"],
@@ -18,7 +9,6 @@ const meta = {
 
 export default meta;
 
-/** A store with a completed scan, so an empty set is a real completeness claim. */
 const SCANS = [
   {
     sourcePath: "/Users/example/.local/share/opencode/opencode.db",
@@ -29,7 +19,6 @@ const SCANS = [
 const SHORT_REASON =
   "Invalid token count for opencode.session.input: expected a safe non-negative integer";
 
-/** A realistic parse message: they quote the offending cell, so they run long. */
 const LONG_REASON =
   'Invalid token count for opencode.session.cache_read: expected a safe non-negative integer, got string "1,204,553 (recovered from partial write at 2026-08-04T11:22:31Z)"';
 
@@ -49,17 +38,14 @@ function row(overrides: Partial<DiagnosticsWithheldRow> = {}) {
   };
 }
 
-/** Nothing withheld. The quiet state — nothing is owed to the reader. */
 export const Complete = {
   args: { scans: SCANS, withheld: [] },
 };
 
-/** One subtree withheld, with the exact shortfall stated. */
 export const OneWithheldSubtree = {
   args: { scans: SCANS, withheld: [row()] },
 };
 
-/** Several subtrees, including a long reason and a half-known window. */
 export const SeveralWithheldSubtrees = {
   args: {
     scans: SCANS,
@@ -86,10 +72,6 @@ export const SeveralWithheldSubtrees = {
   },
 };
 
-/**
- * A child carried no instants, so the window bounds are a LOWER bound. The row
- * has to say so; a bare span would claim an exactness it does not have.
- */
 export const PartialWindow = {
   args: {
     scans: SCANS,
@@ -103,11 +85,6 @@ export const PartialWindow = {
   },
 };
 
-/**
- * The token aggregate left the JS-safe integer range, so its size is no longer
- * known. It must render as "Unavailable", never as a rounded number under a
- * label that claims an exact shortfall, and never as a zero.
- */
 export const TokenTotalUnavailable = {
   args: {
     scans: SCANS,
@@ -118,19 +95,10 @@ export const TokenTotalUnavailable = {
   },
 };
 
-/**
- * The field is absent from the payload. This must NOT read as "none withheld":
- * that conflation is the defect this tab was built to remove.
- */
 export const Unavailable = {
   args: { scans: SCANS, withheld: undefined },
 };
 
-/**
- * Nothing withheld AND no store has completed a scan. Ambiguous three ways
- * (nothing withheld, nothing imported, failed reconcile), so it must read as
- * unknown rather than borrow the complete state's reassurance.
- */
 export const NotYetScanned = {
   args: { scans: [], withheld: [] },
 };

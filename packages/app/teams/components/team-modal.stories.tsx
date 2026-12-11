@@ -57,13 +57,13 @@ const currentUser: User = {
   updatedAt: new Date("2026-10-19"),
 };
 
-type DialogFixtureProps = { mode: "create" | "edit" };
-
 type DialogFixtureData = {
   authority: "member" | "admin";
   roster: "available" | "loading" | "unresolved";
   save: "success" | "failure";
 };
+
+type DialogFixtureProps = DialogFixtureData & { mode: "create" | "edit" };
 
 function DialogFixture({ mode }: DialogFixtureProps) {
   const [open, setOpen] = useState(true);
@@ -80,28 +80,33 @@ const meta = {
   title: "Composites/Your Teams/Team Modal",
   component: DialogFixture,
   tags: ["stable"],
-  args: { mode: "edit" },
+  args: {
+    mode: "edit",
+    authority: "admin",
+    roster: "available",
+    save: "success",
+  },
   argTypes: {
     mode: { control: "inline-radio", options: ["create", "edit"] },
+    authority: { control: "inline-radio", options: ["admin", "member"] },
+    roster: {
+      control: "inline-radio",
+      options: ["available", "loading", "unresolved"],
+    },
+    save: { control: "inline-radio", options: ["success", "failure"] },
   },
-  parameters: { appCore: dialogAppCore() },
+  parameters: { appCoreFromArgs: dialogAppCore },
 } satisfies Meta<typeof DialogFixture>;
 export default meta;
 type Story = StoryObj<typeof meta>;
 export const Default: Story = {};
-export const Loading: Story = {
-  parameters: { appCore: dialogAppCore({ roster: "loading" }) },
-};
+export const Loading: Story = { args: { roster: "loading" } };
 // biome-ignore lint/suspicious/noShadowRestrictedNames: named Error state follows the Storybook state taxonomy.
-export const Error: Story = {
-  parameters: { appCore: dialogAppCore({ roster: "unresolved" }) },
-};
-export const NoPermission: Story = {
-  parameters: { appCore: dialogAppCore({ authority: "member" }) },
-};
+export const Error: Story = { args: { roster: "unresolved" } };
+export const NoPermission: Story = { args: { authority: "member" } };
 export const Create: Story = { args: { mode: "create" } };
 export const SaveFailure: Story = {
-  parameters: { appCore: dialogAppCore({ save: "failure" }) },
+  args: { save: "failure" },
   play: async ({ canvasElement }) => {
     const body = within(canvasElement.ownerDocument.body);
     await userEvent.type(await body.findByLabelText("Team Name"), " Platform");
@@ -142,11 +147,7 @@ export const StagedEdits: Story = {
 
 const graceHopperOption = /Grace Hopper/;
 
-function dialogAppCore({
-  authority = "admin",
-  roster = "available",
-  save = "success",
-}: Partial<DialogFixtureData> = {}): {
+function dialogAppCore({ authority, roster, save }: DialogFixtureData): {
   apiRoutes: FixtureRoute[];
   queryData: ReadonlyArray<readonly [QueryKey, unknown]>;
 } {

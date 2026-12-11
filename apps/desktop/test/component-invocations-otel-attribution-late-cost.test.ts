@@ -1,17 +1,3 @@
-/**
- * @file component-invocations-otel-attribution-late-cost.test.ts
- * @description ISS-10720 (codex P1 on #7731): the attribution join reaches the
- * NORMAL ordering — a cost export that lands AFTER the transcript imported.
- *
- * The sibling wiring suite imports, then stores a counter, then imports AGAIN.
- * That second import is what made the join fire there, and nothing in
- * production performs it: `invocation-sync-canonicalization-repair.ts` states
- * outright that nothing re-derives an already-imported session, and
- * `session-authoritative-cost.ts` states that cost arriving after the import is
- * the normal order. So this suite imports ONCE and then persists the counter
- * through the production `claudeCodeOtel.persistSignals` facade, with no second
- * import anywhere, and asserts the stored row carries the harness attribution.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -28,9 +14,7 @@ import { makeSession } from "./normalized-session-test-utils.js";
 const NOW = "2026-09-21T17:00:00.000Z";
 const INVOKED_AT = "2026-09-21T17:00:01.000Z";
 const SESSION_ID = "session-otel-late-cost";
-/** The command the harness's late counter names. */
 const ATTRIBUTED = "/deploy";
-/** A sibling command in the SAME session that no counter names. */
 const UNATTRIBUTED = "/rollback";
 
 type Db = Awaited<ReturnType<typeof openSqliteAgentDatabase>>;
@@ -137,18 +121,11 @@ describe("ISS-10720 late-arriving OTel cost reaches the stored invocation", () =
         AgentComponentInvocationAttributionSource.HarnessOtel,
         "the counter arrived after the only import, which is the normal order"
       );
-      // This fixture's command has no definition file, so the row carries no
-      // definition evidence — the one case where the class may move.
       assert.equal(
         afterCost[ATTRIBUTED].evidenceClass,
         AgentComponentInvocationEvidenceClass.OtelCounter
       );
-      // The sibling proves the refresh is scoped to the name the counter
-      // stamped, not applied to every row of a session that captured anything.
       assert.deepEqual(afterCost[UNATTRIBUTED], beforeCost[UNATTRIBUTED]);
-      // The stamp has to reach the cloud, which it only does through a NEW
-      // generation — a row updated in place with the old generation still
-      // queued is a change no reader ever sees.
       const generationsAfter = await outboxGenerationIds(db);
       assert.notDeepEqual(generationsAfter, generationsBefore);
     });
@@ -163,8 +140,6 @@ describe("ISS-10720 late-arriving OTel cost reaches the stored invocation", () =
       await db.claudeCodeOtel.persistSignals([lateCostSignal("not-a-command")]);
 
       assert.deepEqual(await axesByKey(db), beforeCost);
-      // No row moved, so no generation may be enqueued: a re-enqueue per cost
-      // batch would amplify sync volume on every session that captures OTel.
       assert.deepEqual(await outboxGenerationIds(db), generationsBefore);
     });
   });

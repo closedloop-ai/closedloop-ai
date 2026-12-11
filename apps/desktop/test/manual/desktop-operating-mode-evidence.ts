@@ -3,12 +3,10 @@ import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { SavedConfigManagedField } from "../../src/main/settings/saved-config.js";
 import type { launchDesktopApp } from "../e2e/helpers/desktop-app.js";
-import type { startAuthenticatedCloudRelay } from "../e2e/helpers/fake-cloud-relay.js";
 import {
   INACTIVE_PROFILE_ID,
   MANUAL_ASSERTION_DEADLINE_MS,
   PROFILE_ID,
-  relayLedger,
 } from "./desktop-operating-mode-fixtures.js";
 
 export async function measureGuestSessions(
@@ -136,7 +134,6 @@ export function readJsonFile(filePath: string): Record<string, unknown> {
 }
 
 type ProjectionEvidence = ReturnType<typeof readProjectionEvidence>;
-type Relay = Awaited<ReturnType<typeof startAuthenticatedCloudRelay>>;
 
 export function assertAuthStatus(
   actual: string,
@@ -180,16 +177,6 @@ export function assertNoForbiddenRequests(
   );
 }
 
-export function assertRelayUnchanged(
-  relay: Relay,
-  baseline: ReturnType<typeof relayLedger>
-): void {
-  const current = relayLedger(relay);
-  if (JSON.stringify(current) !== JSON.stringify(baseline)) {
-    throw new Error("forbidden_egress_observed: relay traffic changed");
-  }
-}
-
 export function assertOfflineRequestsDeferred(
   requests: readonly { method: string; pathname: string; statusCode?: number }[]
 ): void {
@@ -228,14 +215,12 @@ export function readPreservedSettings(
     activeConfigId: settings.activeConfigId,
     apiOrigin: settings.apiOrigin,
     cloudConnectionEnabled: settings.cloudConnectionEnabled,
-    relayOrigin: settings.relayOrigin,
     sandboxBaseDirectory: settings.sandboxBaseDirectory,
     webAppOrigin: settings.webAppOrigin,
     activeProfile:
       activeProfile && typeof activeProfile === "object"
         ? {
             apiOrigin: Reflect.get(activeProfile, "apiOrigin"),
-            relayOrigin: Reflect.get(activeProfile, "relayOrigin"),
             sandboxBaseDirectory: Reflect.get(
               activeProfile,
               "sandboxBaseDirectory"
@@ -248,7 +233,6 @@ export function readPreservedSettings(
       .map((profile) => ({
         id: Reflect.get(profile, "id"),
         apiOrigin: Reflect.get(profile, "apiOrigin"),
-        relayOrigin: Reflect.get(profile, "relayOrigin"),
         webAppOrigin: Reflect.get(profile, "webAppOrigin"),
         sandboxBaseDirectory: Reflect.get(profile, "sandboxBaseDirectory"),
       }))
@@ -287,7 +271,6 @@ export function assertFreshSecrets(
   }
 }
 
-/** Confirms both saved provenances lost every managed-key metadata field. */
 export function assertNoManagedMetadata(userDataDir: string): void {
   const settings = readJsonFile(
     path.join(userDataDir, "desktop-settings.json")

@@ -1,7 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// ISS-12552: writing a source link derives implementation evidence, a store
-// this suite does not exercise.
 vi.mock(
   "@/app/agent-sessions/service/attribution/derive-implementation-evidence",
   () => ({ deriveImplementationEvidence: vi.fn() })
@@ -15,11 +13,16 @@ vi.mock("@repo/database", async () => {
   });
 });
 
+vi.mock("@/app/artifact-links/link-origin-stamp", () => ({
+  stampArtifactLinkOrigin: vi.fn(),
+}));
+
 vi.mock("./pull-request-author-identity", () => ({
   ensurePullRequestAuthorIdentity: vi.fn(),
 }));
 
 import {
+  ArtifactLinkOrigin,
   BranchBaseBranchSource,
   BranchHeadShaSource,
   LinkType,
@@ -44,6 +47,7 @@ import { Result, Status } from "@repo/api/src/types/result";
 import { VcsProviderKind } from "@repo/api/src/types/vcs-provider-kind";
 import { ArtifactType } from "@repo/database";
 import { getMockWithDb, mockWithDbAll } from "../../__tests__/utils/db-helpers";
+import { stampArtifactLinkOrigin } from "../artifact-links/link-origin-stamp";
 import {
   branchService,
   type UpsertBranchArtifactInput,
@@ -115,15 +119,6 @@ describe("branchService.upsertBranchArtifact", () => {
     expect(mockTx.artifactLink.upsert).not.toHaveBeenCalled();
   });
 
-  /**
-   * ISS-7130: a Branch write carrying a PR takes the ISS-6980 PR-provider
-   * advisory lock, and `pg_advisory_xact_lock` blocks inside the waiter's own
-   * transaction — so on Prisma's 5s default a writer contending with the 30s
-   * session-sync holder aborts with P2028 mid-wait instead of serializing behind
-   * it. The lock-free case is the other half of the same decision: raising its
-   * ceiling too would let a stalled push/desktop write pin a pooled connection
-   * six times longer for a lock it never takes.
-   */
   it("sizes a PR-carrying Branch write to the provider lock's worst-case holder", async () => {
     await branchService.upsertBranchArtifact({
       ...baseInput,
@@ -173,10 +168,33 @@ describe("branchService.upsertBranchArtifact", () => {
         sortOrder: 0,
       },
       update: {},
-      // ISS-6274: `linkSourceIfRequested` discards the link row, so the upsert
-      // asks for the primary key alone — the narrowest `select` Prisma accepts.
       select: { id: true },
     });
+  });
+
+  it("stamps the source link's origin when the producer names one (ISS-12860)", async () => {
+    allowBranchRepoInSourceSnapshot(mockTx);
+
+    await branchService.upsertBranchArtifact({
+      ...baseInput,
+      sourceLinkOrigin: ArtifactLinkOrigin.GithubBranchLineage,
+    });
+
+    expect(stampArtifactLinkOrigin).toHaveBeenCalledWith(
+      mockTx,
+      "org-1",
+      "link-1",
+      ArtifactLinkOrigin.GithubBranchLineage
+    );
+  });
+
+  it("leaves the source link unstamped when the producer names no origin", async () => {
+    allowBranchRepoInSourceSnapshot(mockTx);
+
+    await branchService.upsertBranchArtifact(baseInput);
+
+    expect(mockTx.artifactLink.upsert).toHaveBeenCalled();
+    expect(stampArtifactLinkOrigin).not.toHaveBeenCalled();
   });
 
   it("never rewrites the source's repository snapshot on a branch link", async () => {
@@ -203,34 +221,7 @@ describe("branchService.upsertBranchArtifact", () => {
     expect(mockTx.documentDetail.updateMany).not.toHaveBeenCalled();
   });
 
-  it("suppresses receipt-derived activity when a producer explicitly has no occurrence time", async () => {
-    const observedAt = new Date("2026-08-12T20:00:00.000Z");
-
-    allowBranchRepoInSourceSnapshot(mockTx);
-
-    const result = await branchService.upsertBranchArtifact({
-      ...baseInput,
-      headSha: "head-sha",
-      headShaObservedAt: observedAt,
-      activityAt: null,
-    });
-
-    expect(result.ok).toBe(true);
-    expect(mockTx.artifact.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({
-          branch: expect.objectContaining({
-            create: expect.objectContaining({
-              headShaObservedAt: observedAt,
-              lastActivityAt: null,
-            }),
-          }),
-        }),
-      })
-    );
-  });
-
-  it("preserves the head-observation activity fallback when activity is omitted", async () => {
+  it("writes no Last-active instant when it creates a Branch with an observed head", async () => {
     const observedAt = new Date("2026-08-12T20:00:00.000Z");
 
     allowBranchRepoInSourceSnapshot(mockTx);
@@ -246,61 +237,61 @@ describe("branchService.upsertBranchArtifact", () => {
       expect.objectContaining({
         data: expect.objectContaining({
           branch: expect.objectContaining({
-            create: expect.objectContaining({
-              headShaObservedAt: observedAt,
-              lastActivityAt: observedAt,
-            }),
+            create: expect.objectContaining({ headShaObservedAt: observedAt }),
           }),
         }),
       })
     );
+    expect(
+      mockTx.artifact.create.mock.calls[0]?.[0].data.branch.create
+    ).not.toHaveProperty("lastActivityAt");
   });
 
-  it("does not advance existing-Branch activity from a receipt-only head change", async () => {
-    const observedAt = new Date("2026-08-12T20:00:00.000Z");
-    mockTx.branchDetail.findUnique.mockResolvedValue(
-      existingBranchDetail("old-head", BranchHeadShaSource.HarnessInput)
-    );
-
-    allowBranchRepoInSourceSnapshot(mockTx);
-
-    const result = await branchService.upsertBranchArtifact({
-      ...baseInput,
-      headSha: "new-head",
-      headShaSource: BranchHeadShaSource.PullRequestWebhook,
-      headShaObservedAt: observedAt,
-      activityAt: null,
-    });
-
-    expect(result.ok).toBe(true);
-    expect(mockTx.branchDetail.updateMany).not.toHaveBeenCalled();
-  });
-
-  it("preserves the observed-time fallback for an existing same-SHA push", async () => {
-    const observedAt = new Date("2026-08-12T20:00:00.000Z");
-    mockTx.branchDetail.findUnique.mockResolvedValue(
-      existingBranchDetail("same-head", BranchHeadShaSource.HarnessInput)
-    );
-
-    allowBranchRepoInSourceSnapshot(mockTx);
-
-    const result = await branchService.upsertBranchArtifact({
-      ...baseInput,
-      beforeSha: "prior-head",
-      headSha: "same-head",
-      headShaSource: BranchHeadShaSource.PushWebhook,
-      headShaObservedAt: observedAt,
-    });
-
-    expect(result.ok).toBe(true);
-    expect(mockTx.branchDetail.updateMany).toHaveBeenCalledWith({
-      where: {
-        artifactId: "branch-artifact-1",
-        OR: [{ lastActivityAt: null }, { lastActivityAt: { lt: observedAt } }],
+  it.each([
+    {
+      name: "a head change",
+      existingHead: "old-head",
+      input: {
+        headSha: "new-head",
+        headShaSource: BranchHeadShaSource.PullRequestWebhook,
       },
-      data: { lastActivityAt: observedAt },
-    });
-  });
+    },
+    {
+      name: "a same-SHA push",
+      existingHead: "same-head",
+      input: {
+        beforeSha: "prior-head",
+        headSha: "same-head",
+        headShaSource: BranchHeadShaSource.PushWebhook,
+      },
+    },
+  ])(
+    "writes no Last-active instant to an existing Branch on $name",
+    async ({ existingHead, input }) => {
+      mockTx.branchDetail.findUnique.mockResolvedValue(
+        existingBranchDetail(existingHead, BranchHeadShaSource.HarnessInput)
+      );
+
+      allowBranchRepoInSourceSnapshot(mockTx);
+
+      const result = await branchService.upsertBranchArtifact({
+        ...baseInput,
+        ...input,
+        headShaObservedAt: new Date("2026-08-12T20:00:00.000Z"),
+      });
+
+      expect(result.ok).toBe(true);
+      expect(mockTx.branchDetail.update).toHaveBeenCalled();
+      for (const write of [
+        mockTx.branchDetail.update,
+        mockTx.branchDetail.updateMany,
+      ]) {
+        for (const [args] of write.mock.calls) {
+          expect(args.data).not.toHaveProperty("lastActivityAt");
+        }
+      }
+    }
+  );
 
   it("authorizes a fork head through its verified PR base repository", async () => {
     mockTx.pullRequestDetail.findFirst.mockResolvedValue({
@@ -349,16 +340,9 @@ describe("branchService.upsertBranchArtifact", () => {
         }),
       })
     );
-    // A branch link never rewrites the source's repository snapshot.
     expect(mockTx.documentDetail.updateMany).not.toHaveBeenCalled();
   });
 
-  // ISS-8155. This upsert is the chokepoint for every lane that materializes a
-  // branch AND its PR in one call — the webhook's first-sighting path
-  // (pull-request-branch-materialization) and the link-an-existing-PR route
-  // among them. It stamped `branch_detail.base_branch` from the caller's base
-  // and left `pull_request_detail.base_ref_name` NULL, so a brand-new PR read as
-  // "base unknown" while the base ref sat in the row next to it.
   it("stamps the PR's base ref when the caller's base came from a PR base", async () => {
     allowBranchRepoInSourceSnapshot(mockTx);
 
@@ -406,9 +390,6 @@ describe("branchService.upsertBranchArtifact", () => {
     );
   });
 
-  // The opposite state of the same predicate. A branch base the caller took from
-  // a harness input is not evidence about any pull request, so copying it onto
-  // the PR row would be the borrowed value ISS-8155 removed from the read.
   it("stores no PR base ref when the caller's base did not come from a PR base", async () => {
     allowBranchRepoInSourceSnapshot(mockTx);
 
@@ -428,7 +409,6 @@ describe("branchService.upsertBranchArtifact", () => {
     expect(result.ok).toBe(true);
     const [call] = mockTx.pullRequestDetail.upsert.mock.calls;
     expect(call[0].create.baseRefName).toBeNull();
-    // Omission-preserving: it must not NULL a value a richer producer stored.
     expect(call[0].update).not.toHaveProperty("baseRefName");
     expect(call[0].update).not.toHaveProperty("authorProviderUserId");
     expect(call[0].update).not.toHaveProperty("authorActorType");
@@ -645,8 +625,6 @@ function createMockTx() {
     branchStatusCheck: {
       deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
     },
-    // A branch link must never write the source's snapshot; tests assert this
-    // stays uncalled.
     documentDetail: {
       updateMany: vi.fn().mockResolvedValue({ count: 1 }),
     },
@@ -677,11 +655,6 @@ function createMockTx() {
   };
 }
 
-/**
- * Make the source artifact's repository snapshot name the branch repository,
- * so the source-artifact gate admits the write. The base fixture's snapshot
- * names only `closedloop-ai/primary`, which the gate rejects.
- */
 function allowBranchRepoInSourceSnapshot(
   tx: ReturnType<typeof createMockTx>
 ): void {

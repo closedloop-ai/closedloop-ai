@@ -1,19 +1,3 @@
-/**
- * @file pr-store.ts
- * @description SQLite persistence and backfill for captured pull requests.
- * Combines the old pull-request-store.js and pr-backfill.js into a single
- * first-party ESM module for the design-system dashboard runtime.
- *
- * Schema is owned by the Prisma schema + migration runner — no schema creation
- * here. The READ functions run on the single DesktopPrisma client via typed
- * delegates (one raw GROUP BY remains in listPrSessions). The write path
- * (`upsertPullRequest`) takes a `Prisma.TransactionClient` and runs its
- * COALESCE-preserve UPDATE + INSERT on `$executeRawUnsafe` (not expressible via a
- * Prisma upsert; see the note below).
- *
- * Part of CLOSEDLOOP engineer GitHub activity capture (FEA-1226).
- */
-
 import { createHash } from "node:crypto";
 import type {
   PrRecord,
@@ -24,23 +8,8 @@ import { maxIso, toCanonicalIso, validIso } from "../database/db-helpers.js";
 import type { Prisma } from "../database/generated/client.js";
 import type { DbHostPrisma } from "../database/prisma-client.js";
 
-// upsertPullRequest runs inside the importer / lifecycle / sync `$transaction`
-// on the single DesktopPrisma client, so it takes a `Prisma.TransactionClient`;
-// its hand-written COALESCE-preserve UPDATE + the INSERT stay raw on
-// `$executeRawUnsafe` (not expressible via a Prisma upsert).
-//
-// The READ functions run on the single DesktopPrisma client via typed delegates
-// (`artifact`/`sessionArtifactLink` findMany/count/groupBy, using the
-// `artifactLinks`/`artifact` relation filters to express the
-// session_artifact_links join). Only the listPrSessions OUTER query stays on
-// `prisma.client.$queryRawUnsafe`: it GROUP BYs link rows while aggregating
-// MAX(observed_at)/MIN(harness) off the joined artifact and pulling session
-// columns — a cross-table grouped aggregation no single typed delegate expresses.
-
-/** Every PR read scopes to artifacts of this kind. */
 const PR_KIND = "pull_request";
 
-/** Deterministic 16-hex id — same PR in the same session dedups to one row. */
 function pullRequestId(
   harness: string,
   sessionId: string,
@@ -51,10 +20,6 @@ function pullRequestId(
     .digest("hex")
     .slice(0, 16);
 }
-
-// ---------------------------------------------------------------------------
-// DB: upsertPullRequest
-// ---------------------------------------------------------------------------
 
 type PullRequestInput = {
   externalSessionId: string;
@@ -67,16 +32,6 @@ type PullRequestInput = {
   observedAt?: string | null;
 };
 
-/**
- * The per-row fields a DATA_REVISION rebuild carries ACROSS its
- * delete-then-reinsert of a session's `pull_requests` rows.
- *
- * The rebuild still DROPS rows the re-parse no longer references — stale-row
- * removal is deliberate and pinned by `pr-store-write.test.ts` — but a row that
- * comes back must not come back stripped. `createdAt`/`observedAt` are
- * first-observation provenance, and (ISS-4606) `closedAt`/`openedAt` are not
- * re-derivable from a transcript re-read, so the rebuild carries them over.
- */
 export type PullRequestPreservedFields = {
   createdAt: string | null;
   observedAt: string | null;
@@ -97,28 +52,12 @@ export async function upsertPullRequest(
   >("SELECT id, observed_at FROM pull_requests WHERE id = $1", id);
 
   if (existingResult.length > 0) {
-    // observed_at advances through the SAME validIso/maxIso resolution the
-    // INSERT seed below uses — one mechanism, resolved in JS, bound as a single
-    // parameter. Reading-then-resolving is race-free because every
-    // pull_requests write runs inside the serialized importer/lifecycle/sync
-    // `$transaction` on the one DesktopPrisma client (see module header).
-    //
-    // INVARIANT: this function is the only pull_requests.observed_at writer
-    // (write-core's UPDATE sets branch_name only), so the stored value is
-    // always the valid ISO this function last wrote. validIso() still guards
-    // the stored side so a corrupted row loses to valid incoming evidence
-    // instead of pinning the row stale forever; a NULL incoming never touches
-    // the stored value (COALESCE below).
     const storedObservedAt = existingResult[0]?.observed_at ?? null;
     const advancedObservedAt =
       incomingObservedAt === null
         ? null
         : resolveCanonicalObservedAt(storedObservedAt, incomingObservedAt);
     await tx.$executeRawUnsafe(
-      // branch_name is AUTHORITATIVE from the import (not COALESCE-preserved):
-      // it is the per-session head ref for a PR this session created, or null for
-      // a merely-referenced PR. "Latest import wins" lets a re-derive clear rows
-      // mis-stamped by the prior session-branch behavior.
       `UPDATE pull_requests
          SET branch_name = $1,
              closed_at   = COALESCE($2, closed_at),
@@ -138,8 +77,6 @@ export async function upsertPullRequest(
     resolveCanonicalObservedAt(seed?.observedAt ?? null, incomingObservedAt) ??
     now;
 
-  // ISS-4606: closed_at falls back to the pre-teardown seed so a rebuild does
-  // not discard it; incoming still wins when present.
   await tx.$executeRawUnsafe(
     `INSERT INTO pull_requests
        (id, session_id, pr_url, pr_number, repo_full_name, branch_name,
@@ -160,10 +97,6 @@ export async function upsertPullRequest(
   return { id, created: true };
 }
 
-// ---------------------------------------------------------------------------
-// DB: list / count / stats
-// ---------------------------------------------------------------------------
-
 type PrListFilters = {
   sessionId?: string | null;
   repo?: string | null;
@@ -171,14 +104,6 @@ type PrListFilters = {
   offset?: number;
 };
 
-/**
- * Shared WHERE for PR-artifact reads: always scope to PR artifacts, optionally
- * to a repo and/or a session. The `artifactLinks.some` session filter expresses
- * the prior `session_artifact_links` JOIN WITHOUT row-multiplication — each
- * artifact matches once — so it serves the list, the count, and the per-session
- * list alike, retiring both the `SELECT DISTINCT` and the `IS NOT DISTINCT FROM`
- * per-session subquery the prior raw reads used.
- */
 function buildPrWhere(opts: {
   sessionId?: string | null;
   repo?: string | null;
@@ -192,11 +117,6 @@ function buildPrWhere(opts: {
   };
 }
 
-/**
- * Shared typed read for `pull_request` artifacts. `sessionId` is echoed onto
- * each DTO from the scoping value (the artifact has no session column), matching
- * the prior `SELECT sal.session_id AS session_id` / NULL-when-unscoped.
- */
 async function findPrArtifacts(
   prisma: DbHostPrisma,
   opts: PrListFilters = {}
@@ -251,16 +171,9 @@ export function countPullRequests(
   prisma: DbHostPrisma,
   opts: Omit<PrListFilters, "limit" | "offset"> = {}
 ): Promise<number> {
-  // The `some` relation filter (see buildPrWhere) counts each PR artifact once,
-  // so a plain `count` reproduces the prior `COUNT(DISTINCT a.id)`.
   return prisma.client.artifact.count({ where: buildPrWhere(opts) });
 }
 
-/**
- * Distinct PR repos = `COUNT(DISTINCT repo_full_name)`. groupBy yields one row
- * per distinct value; `repoFullName: { not: null }` drops the NULL group to
- * match SQL `COUNT(DISTINCT …)`, which never counts NULL.
- */
 export async function countRepos(prisma: DbHostPrisma): Promise<number> {
   const groups = await prisma.client.artifact.groupBy({
     by: ["repoFullName"],
@@ -270,8 +183,6 @@ export async function countRepos(prisma: DbHostPrisma): Promise<number> {
 }
 
 export async function getPrStats(prisma: DbHostPrisma): Promise<PrStats> {
-  // Three typed counts over the in-process SQLite handle; the prior single raw
-  // query only fused them via a correlated subquery for the session count.
   const totalPrs = await prisma.client.artifact.count({
     where: { kind: PR_KIND },
   });
@@ -279,10 +190,6 @@ export async function getPrStats(prisma: DbHostPrisma): Promise<PrStats> {
   const sessionsWithPrs = await countSessionsWithPullRequests(prisma);
   return { totalPrs, repos, sessionsWithPrs };
 }
-
-// ---------------------------------------------------------------------------
-// DB: session-grouped PR listing
-// ---------------------------------------------------------------------------
 
 export async function listPrSessions(
   prisma: DbHostPrisma,
@@ -320,9 +227,6 @@ export async function listPrSessions(
 
   const rows: PrSessionGroup[] = [];
   for (const row of groups) {
-    // Per-session PR list via the same typed read the unscoped list uses. The
-    // outer GROUP BY is on the NOT-NULL `sal.session_id`, so `row.session_id` is
-    // always a concrete id here and the `some` filter scopes exactly to it.
     const prs = await findPrArtifacts(prisma, { sessionId: row.session_id });
     rows.push({
       sessionId: row.session_id ?? "unknown",
@@ -339,9 +243,6 @@ export async function listPrSessions(
 export async function countSessionsWithPullRequests(
   prisma: DbHostPrisma
 ): Promise<number> {
-  // COUNT(DISTINCT session_id) over links to PR artifacts → one groupBy row per
-  // distinct session. `session_id` is non-null in the model, so there is no NULL
-  // group to exclude.
   const groups = await prisma.client.sessionArtifactLink.groupBy({
     by: ["sessionId"],
     where: { artifact: { kind: PR_KIND } },
@@ -352,10 +253,6 @@ export async function countSessionsWithPullRequests(
 export async function sessionIdsWithPullRequests(
   prisma: DbHostPrisma
 ): Promise<{ session_id: string; c: number }[]> {
-  // Per-session link counts (the prior `COUNT(*)` per session_id over links to
-  // PR artifacts). `_count._all` returns a real JS number through the typed
-  // delegate — no bigint coercion needed, unlike the COUNT(*)::int the raw
-  // $queryRawUnsafe path could surface.
   const groups = await prisma.client.sessionArtifactLink.groupBy({
     by: ["sessionId"],
     where: { artifact: { kind: PR_KIND } },
@@ -364,21 +261,6 @@ export async function sessionIdsWithPullRequests(
   return groups.map((g) => ({ session_id: g.sessionId, c: g._count._all }));
 }
 
-/**
- * ISS-5427: pick the later of the stored/seed and incoming `observed_at`, then
- * canonicalize the winner.
- *
- * `maxIso` compares by INSTANT so it picks the right operand, but returns that
- * operand VERBATIM — and the stored side is exactly where a legacy value lives:
- * a row written (or an ISS-4606 preserved seed captured) before the write path
- * canonicalized can hold an offset form, and when it is the later instant it
- * wins and is written straight back, defeating the caller's canonicalization.
- * `pull_requests.observed_at` is TEXT that `branch-reads.ts` orders
- * `DESC NULLS LAST` to pick the newest PR per branch, so a surviving offset form
- * would sort by its wall-clock digits rather than its instant. The boot heal
- * (`timestamp-format-maintenance.ts`) repairs the rows already on disk; this
- * keeps a later merge from writing one back.
- */
 function resolveCanonicalObservedAt(
   stored: string | null,
   incoming: string | null

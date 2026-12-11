@@ -3,12 +3,6 @@ import { artifactFavoritesService } from "@/app/artifacts/favorites-service";
 import { projectsService } from "@/app/projects/service";
 import type { VibeSeedContext } from "../stage";
 
-/**
- * ISS-12017: the local-trusted user's starred documents, sessions and projects,
- * written through the services the star buttons call. Both upsert, so a re-run
- * adds nothing.
- */
-
 const FAVORITE_DOCUMENT_COUNT = 5;
 const FAVORITE_SESSION_COUNT = 2;
 const FAVORITE_PROJECT_COUNT = 2;

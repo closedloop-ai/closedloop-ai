@@ -4,15 +4,13 @@ import {
   BranchTraceUnavailableReason,
   type MergedTraceItem,
 } from "@repo/api/src/types/branch-trace";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { MergedTrace } from "@repo/app/shared/components/sessions-timeline/merged-trace";
+import { buildActorColorDomain } from "@repo/app/shared/lib/sessions-timeline/timeline-actor-domain";
+import { OrgMentionComposer } from "@repo/app/users/components/org-mention-composer";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
-import { buildActorColorDomain } from "../../lib/branch-actor-domain";
-import { BranchMergedTrace } from "../branch-merged-trace";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-// FEA-3490: TraceCommentsRail resolves persisted @-mention IDs to labels via
-// useOrganizationUsers. BranchMergedTrace renders that rail outside an auth
-// provider here, so stub the org-member query to an empty list.
 vi.mock("@repo/app/users/hooks/use-users", () => ({
   useOrganizationUsers: () => ({ data: [] }),
 }));
@@ -56,11 +54,28 @@ const traceItems: MergedTraceItem[] = [
   { type: "end", sessionId: "s1", text: "done" },
 ];
 
-describe("BranchMergedTrace (D2 → shared SessionTrace)", () => {
+afterEach(() => {
+  if (!vi.isFakeTimers()) {
+    return;
+  }
+  try {
+    cleanup();
+    vi.runOnlyPendingTimers();
+    if (vi.getTimerCount() !== 0) {
+      throw new Error(
+        `${vi.getTimerCount()} fake timer(s) still pending after cleanup`
+      );
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+describe("MergedTrace (D2 → shared SessionTrace)", () => {
   it("renders two actor initials in the right gutter on the shared avatar colours", () => {
     const actorDomain = buildActorColorDomain(["alice", "bob"]);
     render(
-      <BranchMergedTrace
+      <MergedTrace
         actorDomain={actorDomain}
         traceItems={[
           ...traceItems.slice(0, 2),
@@ -81,8 +96,6 @@ describe("BranchMergedTrace (D2 → shared SessionTrace)", () => {
     const bob = screen.getByLabelText("bob");
     expect(alice).toHaveTextContent("A");
     expect(bob).toHaveTextContent("B");
-    // The shared avatar colours (Nerys, 2026-10-22): the actor's colour stays
-    // on the timeline and legend, not on its avatar.
     for (const avatar of [alice, bob]) {
       const fallback = avatar.firstElementChild as HTMLElement;
       expect(fallback).toHaveClass("bg-avatar-placeholder");
@@ -92,8 +105,7 @@ describe("BranchMergedTrace (D2 → shared SessionTrace)", () => {
   });
 
   it("renders via the shared SessionTrace (st-* markup) with the trace content", () => {
-    const { container } = render(<BranchMergedTrace traceItems={traceItems} />);
-    // Reuses the agents SessionTrace: its root is `.st`, not a bespoke renderer.
+    const { container } = render(<MergedTrace traceItems={traceItems} />);
     expect(container.querySelector(".st")).not.toBeNull();
     expect(screen.getByText("Hello from the trace")).toBeInTheDocument();
     expect(screen.getByText("Commit pushed")).toBeInTheDocument();
@@ -102,7 +114,7 @@ describe("BranchMergedTrace (D2 → shared SessionTrace)", () => {
 
   it("renders the empty state only for a complete empty trace", () => {
     render(
-      <BranchMergedTrace
+      <MergedTrace
         traceItems={[]}
         traceState={{
           aggregateCompleteness: {
@@ -121,7 +133,7 @@ describe("BranchMergedTrace (D2 → shared SessionTrace)", () => {
   });
 
   it("treats missing trace state as unavailable instead of genuinely empty", () => {
-    render(<BranchMergedTrace traceItems={[]} />);
+    render(<MergedTrace traceItems={[]} />);
 
     expect(screen.getByText(SESSION_TRACE_UNAVAILABLE_RE)).toBeVisible();
     expect(screen.queryByText(NO_MERGED_TRACE_RE)).not.toBeInTheDocument();
@@ -129,7 +141,7 @@ describe("BranchMergedTrace (D2 → shared SessionTrace)", () => {
 
   it("shows aggregate unavailable copy with named Sessions instead of an empty trace", () => {
     render(
-      <BranchMergedTrace
+      <MergedTrace
         traceItems={[]}
         traceState={{
           aggregateCompleteness: {
@@ -163,7 +175,7 @@ describe("BranchMergedTrace (D2 → shared SessionTrace)", () => {
 
   it("shows aggregate unavailable copy when Session identities are unknown", () => {
     render(
-      <BranchMergedTrace
+      <MergedTrace
         traceItems={[]}
         traceState={{
           aggregateCompleteness: {
@@ -191,7 +203,7 @@ describe("BranchMergedTrace (D2 → shared SessionTrace)", () => {
 
   it("keeps loaded turns visible and names unavailable Sessions during partial hydration", () => {
     render(
-      <BranchMergedTrace
+      <MergedTrace
         traceItems={traceItems}
         traceState={{
           aggregateCompleteness: {
@@ -238,7 +250,7 @@ describe("BranchMergedTrace (D2 → shared SessionTrace)", () => {
 
   it("keeps loaded turns visible with generic partial copy when identities are unknown", () => {
     render(
-      <BranchMergedTrace
+      <MergedTrace
         traceItems={traceItems}
         traceState={{
           aggregateCompleteness: {
@@ -268,7 +280,7 @@ describe("BranchMergedTrace (D2 → shared SessionTrace)", () => {
 
   it("does not add an unavailable warning for truncation-only evidence", () => {
     render(
-      <BranchMergedTrace
+      <MergedTrace
         traceItems={traceItems}
         traceState={{
           aggregateCompleteness: {
@@ -299,7 +311,7 @@ describe("BranchMergedTrace (D2 → shared SessionTrace)", () => {
 
   it("does not render the genuine-empty state for zero-item truncation evidence", () => {
     render(
-      <BranchMergedTrace
+      <MergedTrace
         traceItems={[]}
         traceState={{
           aggregateCompleteness: {
@@ -335,7 +347,7 @@ describe("BranchMergedTrace (D2 → shared SessionTrace)", () => {
       sessions: [],
     };
     const { rerender } = render(
-      <BranchMergedTrace
+      <MergedTrace
         sessionTotals={sessionTotals}
         traceItems={traceItems}
         traceState={completeState}
@@ -344,7 +356,7 @@ describe("BranchMergedTrace (D2 → shared SessionTrace)", () => {
     expect(screen.getByText(SESSION_TOTAL_RE)).toBeVisible();
 
     rerender(
-      <BranchMergedTrace
+      <MergedTrace
         sessionTotals={sessionTotals}
         traceItems={traceItems}
         traceState={{
@@ -395,7 +407,7 @@ describe("BranchMergedTrace (D2 → shared SessionTrace)", () => {
       },
     ];
 
-    render(<BranchMergedTrace traceItems={costItems} />);
+    render(<MergedTrace traceItems={costItems} />);
 
     expect(screen.getByText("$1.00")).toBeVisible();
     expect(screen.getByText("$2.00")).toBeVisible();
@@ -406,13 +418,8 @@ describe("BranchMergedTrace (D2 → shared SessionTrace)", () => {
   it("jumps to the item's row on event-row click and marks the active row", async () => {
     const onJump = vi.fn();
     const { container } = render(
-      <BranchMergedTrace
-        activeRow={2}
-        onJump={onJump}
-        traceItems={traceItems}
-      />
+      <MergedTrace activeRow={2} onJump={onJump} traceItems={traceItems} />
     );
-    // The event item is index 2 in the source trace → its row identity is 2.
     const eventRow = container.querySelector<HTMLElement>(
       '.st-sysline[data-row="2"]'
     );
@@ -431,17 +438,13 @@ describe("BranchMergedTrace (D2 → shared SessionTrace)", () => {
         captured.notify = null;
       };
     };
-    // The trace now virtualizes against the single page scroll container, so a
-    // scrub scrolls THAT element (via the virtualizer's scrollToIndex) — never
-    // the matched element via `scrollIntoView`, and never a bounded inner
-    // viewport (which no longer exists).
     const scrollEl = document.createElement("div");
     document.body.append(scrollEl);
     const scrollSpy = vi.fn();
     scrollEl.scrollTo = scrollSpy as unknown as typeof scrollEl.scrollTo;
     const scrollElementRef = { current: scrollEl };
     const { container } = render(
-      <BranchMergedTrace
+      <MergedTrace
         registerScroll={registerScroll}
         scrollElementRef={scrollElementRef}
         traceItems={traceItems}
@@ -455,8 +458,6 @@ describe("BranchMergedTrace (D2 → shared SessionTrace)", () => {
     if (eventRow) {
       eventRow.scrollIntoView = intoViewSpy;
     }
-    // The provider's `registerTraceScroll` only fires on timeline/playhead
-    // scrubs, so notifying row 2 must scroll the page container to that row.
     expect(captured.notify).not.toBeNull();
     captured.notify?.(2);
     expect(scrollSpy).toHaveBeenCalled();
@@ -467,7 +468,7 @@ describe("BranchMergedTrace (D2 → shared SessionTrace)", () => {
     const scroller = document.createElement("div");
     const onRequestMore = vi.fn();
     render(
-      <BranchMergedTrace
+      <MergedTrace
         onRequestMore={onRequestMore}
         scrollElementRef={{ current: scroller }}
         traceItems={[]}
@@ -477,6 +478,7 @@ describe("BranchMergedTrace (D2 → shared SessionTrace)", () => {
   });
 
   it("requests another page only near the scroll boundary", () => {
+    vi.useFakeTimers();
     const scroller = document.createElement("div");
     Object.defineProperties(scroller, {
       clientHeight: { value: 400 },
@@ -484,7 +486,7 @@ describe("BranchMergedTrace (D2 → shared SessionTrace)", () => {
     });
     const onRequestMore = vi.fn();
     const { unmount } = render(
-      <BranchMergedTrace
+      <MergedTrace
         onRequestMore={onRequestMore}
         scrollElementRef={{ current: scroller }}
         traceItems={traceItems}
@@ -514,7 +516,7 @@ describe("BranchMergedTrace (D2 → shared SessionTrace)", () => {
     const scrollElementRef = { current: scroller };
     const onRequestMore = vi.fn();
     const { rerender } = render(
-      <BranchMergedTrace
+      <MergedTrace
         onRequestMore={onRequestMore}
         registerScroll={registerScroll}
         scrollElementRef={scrollElementRef}
@@ -528,7 +530,7 @@ describe("BranchMergedTrace (D2 → shared SessionTrace)", () => {
     expect(onRequestMore).toHaveBeenCalledOnce();
     expect(scrollTo).not.toHaveBeenCalled();
     rerender(
-      <BranchMergedTrace
+      <MergedTrace
         registerScroll={registerScroll}
         scrollElementRef={scrollElementRef}
         traceItems={traceItems}
@@ -553,7 +555,7 @@ describe("BranchMergedTrace (D2 → shared SessionTrace)", () => {
     const scrollElementRef = { current: scroller };
     const onRequestMore = vi.fn();
     const { rerender } = render(
-      <BranchMergedTrace
+      <MergedTrace
         onRequestMore={onRequestMore}
         registerScroll={registerScroll}
         scrollElementRef={scrollElementRef}
@@ -568,7 +570,7 @@ describe("BranchMergedTrace (D2 → shared SessionTrace)", () => {
     expect(scrollTo).not.toHaveBeenCalled();
     const replacementOverview = traceItems.map((item) => ({ ...item }));
     rerender(
-      <BranchMergedTrace
+      <MergedTrace
         registerScroll={registerScroll}
         scrollElementRef={scrollElementRef}
         traceItems={traceItems}
@@ -582,7 +584,8 @@ describe("BranchMergedTrace (D2 → shared SessionTrace)", () => {
     const user = userEvent.setup();
     const onSubmitTraceComment = vi.fn();
     const { container } = render(
-      <BranchMergedTrace
+      <MergedTrace
+        mentionComposer={OrgMentionComposer}
         onSubmitTraceComment={onSubmitTraceComment}
         traceItems={traceItems}
       />
@@ -611,16 +614,9 @@ describe("BranchMergedTrace (D2 → shared SessionTrace)", () => {
   });
 
   it("windows the trace once the bounded viewport reports a height (PLN-1148 Phase 4)", () => {
-    // jsdom has no layout, so the trace renders every row by default (the
-    // measured-viewport fallback). Fake a measured viewport — a non-zero
-    // clientHeight plus a synchronous ResizeObserver — to flip SessionTrace into
-    // its virtualized branch, which sizes `.st` and positions rows absolutely.
     const heightSpy = vi
       .spyOn(HTMLElement.prototype, "clientHeight", "get")
       .mockReturnValue(400);
-    // The virtualizer installs its own ResizeObserver to measure the scroll
-    // element, so the stub must deliver a well-formed entry (with size) when it
-    // observes — not call back empty.
     vi.stubGlobal(
       "ResizeObserver",
       class {
@@ -637,24 +633,15 @@ describe("BranchMergedTrace (D2 → shared SessionTrace)", () => {
             },
           ]);
         }
-        unobserve() {
-          // no-op
-        }
-        disconnect() {
-          // no-op
-        }
+        unobserve() {}
+        disconnect() {}
       }
     );
     try {
-      const { container } = render(
-        <BranchMergedTrace traceItems={traceItems} />
-      );
+      const { container } = render(<MergedTrace traceItems={traceItems} />);
       const trace = container.querySelector<HTMLElement>(".st");
-      // The windowed branch turns `.st` into a sized, position:relative sizer
-      // with absolutely-positioned row wrappers — the fallback leaves both unset.
       expect(trace?.style.position).toBe("relative");
       expect(trace?.style.height).not.toBe("");
-      // Content near the top still renders (the trace did not blank out).
       expect(screen.getByText("Hello from the trace")).toBeInTheDocument();
     } finally {
       heightSpy.mockRestore();

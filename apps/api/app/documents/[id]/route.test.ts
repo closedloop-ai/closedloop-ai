@@ -1,11 +1,3 @@
-/**
- * Route tests for PUT /documents/[id] activity-capture wiring (FEA-3864).
- *
- * Focus: the activity receipt is atomic with the write and therefore refuses
- * the mutation when capture fails. Post-commit analytics remains best-effort
- * and cannot change a successful response. The suite also asserts capture is
- * invoked with the before/after snapshot on a real update.
- */
 import type { ApiKeyScope } from "@repo/api/src/types/api-key";
 import {
   ArtifactFieldEditField,
@@ -48,22 +40,22 @@ const mockRecordOperationReceipt = vi.hoisted(() => vi.fn());
 const mockResolveBlocks = vi.hoisted(() => vi.fn());
 const mockIndexDocumentProjection = vi.hoisted(() => vi.fn());
 
-// ISS-10993: the route opens ONE transaction for the mutation and its activity
-// receipt. Every store this suite reaches is mocked, so the real `withDb` would
-// only add a Postgres the unit lane does not have.
+vi.mock("@/app/documents/document-frozen-template-service", () => ({
+  documentFrozenTemplateService: {
+    isFrozenTemplateTarget: vi.fn(() => Promise.resolve(false)),
+  },
+}));
+
 vi.mock("@repo/database", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   withDb: (await import("@/__tests__/utils/mock-with-db")).mockWithDb(),
 }));
 
-// ISS-12552: the receipt store, mocked like every other store this suite
-// reaches. A request with no receipt context (a browser session) gets none.
 vi.mock("@/lib/operation-receipts/operation-receipt-writer", () => ({
   recordOperationReceipt: mockRecordOperationReceipt,
   recordRejectedOperationReceipt: vi.fn(),
 }));
 
-// ISS-12552: receipts are recorded only while attribution-evidence-policy is on.
 vi.mock("@/lib/attribution-evidence-policy-feature", () => ({
   isAttributionEvidenceEnabledForOrganization: vi.fn(async () => true),
 }));
@@ -89,9 +81,6 @@ vi.mock("@/lib/identifier-utils", async (importOriginal) => {
 
 vi.mock("@/app/documents/document-service", () => ({
   documentService: { delete: vi.fn(), findById: mockFindById },
-  // ISS-10993: the route indexes the search projection itself, after its own
-  // transaction resolves, because `indexDocumentProjection` issues `withDb`
-  // work that an ambient transaction would capture.
   indexDocumentProjection: mockIndexDocumentProjection,
 }));
 
@@ -139,11 +128,25 @@ vi.mock("@/app/audit/audit-emit-service", () => ({
   }),
 }));
 
-vi.mock("@/lib/assignment-notifications", () => ({
-  dispatchAssignmentNotification: vi.fn(),
+vi.mock("@/app/integrations/github/issue-sync/issue-mutation-service", () => ({
+  githubIssueMutationService: { enqueue: vi.fn(async () => undefined) },
+}));
+
+vi.mock(
+  "@/app/integrations/github/issue-sync/native-project-membership-service",
+  () => ({
+    githubNativeProjectMembershipService: {
+      enqueue: vi.fn(async () => undefined),
+    },
+  })
+);
+
+vi.mock("@/app/integrations/github/issue-sync/schedule", () => ({
+  scheduleGitHubIssueSync: vi.fn(),
 }));
 
 vi.mock("../../custom-fields/route-helpers", () => ({
+  customFieldWriteErrorResponse: vi.fn(() => null),
   customFieldsPreflightResponse: vi.fn(() => Promise.resolve(null)),
   mergeCustomFieldsIntoResponse: (...args: unknown[]) =>
     mockMergeCustomFieldsIntoResponse(...args),
@@ -255,14 +258,6 @@ describe("PUT /documents/[id] activity capture (ISS-9489 AC-3)", () => {
     );
   });
 
-  /**
-   * ISS-10993, operator ruling (Cosimo Corrigan, 2026-09-23). This case asserted
-   * 200 until that ruling: the capture was swallowed and the edit still
-   * succeeded, leaving a permanent hole in a published feed with nobody able to
-   * see it. The receipt now commits with the edit, so a capture that cannot
-   * record REFUSES the edit. Restore a `catch {}` around the capture and this
-   * returns 200 again and fails.
-   */
   it("refuses the write when the capture cannot record its receipt", async () => {
     mockCaptureArtifactUpdate.mockRejectedValueOnce(
       new Error("activity store down")
@@ -273,14 +268,6 @@ describe("PUT /documents/[id] activity capture (ISS-9489 AC-3)", () => {
     expect(res.status).toBe(500);
   });
 
-  // ISS-10993: this route, not `documentStatusMutationService`, indexes the
-  // search projection, because the projection issues `withDb` work of its own
-  // and `withDb.tx` JOINS an ambient transaction. Scheduled from inside the
-  // transaction this route holds, the projection insert runs on the caller's
-  // transaction client: queued before the commit a failure aborts the user's
-  // edit with 25P02, queued after it the statement hits a closed transaction
-  // and is swallowed. Both cases below exist because neither the 200 nor the
-  // 500 can tell you which side of the commit it ran on.
   it("indexes the search projection only after the receipt has committed", async () => {
     const order: string[] = [];
     mockCaptureArtifactUpdate.mockImplementationOnce(() => {
@@ -302,8 +289,6 @@ describe("PUT /documents/[id] activity capture (ISS-9489 AC-3)", () => {
   });
 
   it("indexes nothing for a guarded retry that wrote nothing", async () => {
-    // ISS-9486: a guarded retry whose row already holds the requested values
-    // issues no update, so there is no new projection to index.
     mockUpdateDocument.mockResolvedValueOnce(
       Result.ok({ document: UPDATED, previous: UPDATED, written: false })
     );
@@ -322,8 +307,6 @@ describe("PUT /documents/[id] activity capture (ISS-9489 AC-3)", () => {
     const res = await PUT(putReq({ status: "IN_REVIEW" }), ctx("a1"));
 
     expect(res.status).toBe(500);
-    // A projection for an edit that rolled back is a searchable row for a title
-    // the document never had.
     expect(mockIndexDocumentProjection).not.toHaveBeenCalled();
   });
 
@@ -348,9 +331,6 @@ describe("PUT /documents/[id] activity capture (ISS-9489 AC-3)", () => {
     });
   });
 
-  // The compatibility direction an already-deployed client exercises: a body
-  // with no `surface` is still a valid edit, and its event omits attribution
-  // rather than inventing a surface nobody named.
   it("PRESERVES OMISSION: no surface yields an unattributed analytics event", async () => {
     const res = await PUT(putReq({ status: "IN_REVIEW" }), ctx("a1"));
 
@@ -564,7 +544,8 @@ describe("PUT /documents/[id] status mutation errors", () => {
     expect(mockUpdateDocument).toHaveBeenCalledWith(
       "a1",
       mockAuthContext.user.organizationId,
-      { status: IssueStatus.Todo }
+      { status: IssueStatus.Todo },
+      mockAuthContext.user.id
     );
   });
 
@@ -600,7 +581,8 @@ describe("PUT /documents/[id] status mutation errors", () => {
       {
         expectedStatus: IssueStatus.Todo,
         status: IssueStatus.Done,
-      }
+      },
+      mockAuthContext.user.id
     );
     expect(res.status).toBe(409);
     expect(await res.json()).toMatchObject({
@@ -616,10 +598,6 @@ describe("PUT /documents/[id] status mutation errors", () => {
       })
     );
   });
-  // ISS-9440: the route is the only thing between the validated body and the
-  // service, so the guard reaching the service is what makes it a guard. The
-  // 409 render is asserted in the same case because a forwarded guard whose
-  // rejection is flattened to a 400 or a 500 is no better than none.
   it("forwards expectedPriority and maps a stale priority write to 409", async () => {
     mockUpdateDocument.mockResolvedValue(
       Result.err({
@@ -649,7 +627,8 @@ describe("PUT /documents/[id] status mutation errors", () => {
     expect(mockUpdateDocument).toHaveBeenCalledWith(
       "a1",
       mockAuthContext.user.organizationId,
-      { expectedPriority: Priority.Medium, priority: Priority.High }
+      { expectedPriority: Priority.Medium, priority: Priority.High },
+      mockAuthContext.user.id
     );
     expect(res.status).toBe(409);
     expect(await res.json()).toMatchObject({
@@ -677,15 +656,6 @@ describe("PUT /documents/[id] status mutation errors", () => {
   });
 });
 
-/**
- * ISS-9443 — the aggregate half of the priority receipt.
- *
- * Every case here drives the real route and asserts on the emit AFTER the
- * response, because the emit is guarded three ways inside the handler and each
- * guard is a way for the number to be wrong rather than absent.
- */
-// ISS-11195: a NUL is legal JSON and illegal in a Postgres `text` column, so a
-// title carrying one cleared the schema and failed the write as a 500.
 describe("PUT /documents/[id] NUL in text fields", () => {
   it("strips a NUL from the title before the write", async () => {
     const res = await PUT(putReq({ title: `a${NUL}b` }), ctx("a1"));
@@ -694,12 +664,12 @@ describe("PUT /documents/[id] NUL in text fields", () => {
     expect(mockUpdateDocument).toHaveBeenCalledWith(
       "a1",
       mockAuthContext.user.organizationId,
-      { title: "ab" }
+      { title: "ab" },
+      mockAuthContext.user.id
     );
   });
 
   it("forwards a title with no NUL byte for byte", async () => {
-    // An astral pair and trailing space: valid text the sanitizer must not touch.
     const title = "Plan 🚀 — v2 ";
 
     const res = await PUT(putReq({ title }), ctx("a1"));
@@ -708,7 +678,8 @@ describe("PUT /documents/[id] NUL in text fields", () => {
     expect(mockUpdateDocument).toHaveBeenCalledWith(
       "a1",
       mockAuthContext.user.organizationId,
-      { title }
+      { title },
+      mockAuthContext.user.id
     );
   });
 
@@ -793,8 +764,6 @@ describe("PUT /documents/[id] operation receipts (ISS-12552)", () => {
   });
 });
 
-// ISS-12858: `projectId: null` clears the project; an omitted key leaves it
-// alone, so it never reaches the write.
 describe("PUT /documents/[id] projectId clear (ISS-12858)", () => {
   it("clears the project when projectId is null", async () => {
     const res = await PUT(putReq({ projectId: null }), ctx("a1"));
@@ -804,7 +773,8 @@ describe("PUT /documents/[id] projectId clear (ISS-12858)", () => {
     expect(mockUpdateDocument).toHaveBeenCalledWith(
       "a1",
       mockAuthContext.user.organizationId,
-      { projectId: null }
+      { projectId: null },
+      mockAuthContext.user.id
     );
   });
 

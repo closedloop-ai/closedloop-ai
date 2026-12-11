@@ -1,17 +1,3 @@
-/**
- * ISS-10903: the per-gateway-profile sandbox field (FEA-4005 / ISS-4577) and
- * the three helpers it is built from. The field is the one place a sandbox path
- * is both SHOWN as invalid and GATES a Save, so its two predicates have to
- * agree about what "invalid" means — and each has a deliberate "unknown is not
- * invalid" arm (`exists: undefined`, an inspection that has not settled onto the
- * current value) that no lying-UI rule lets us collapse into the error case.
- *
- * Every case here drives the real exported symbol and asserts the value or the
- * rendered sentence, never that a mock was reached. The two predicates are
- * asserted in BOTH directions — a helper that returned a constant would fail
- * these as loudly as one that returned nothing.
- */
-
 import {
   act,
   cleanup,
@@ -39,7 +25,6 @@ const SANDBOX_LABEL = "Sandbox Directory";
 const BROWSE_LABEL = "Browse";
 const PATH = "/workspace/projects";
 const GLOBAL_SANDBOX = "/workspace/global";
-/** The field debounces its inspect probe by 300ms; advance past it. */
 const DEBOUNCE_MS = 300;
 
 const originalDesktopApi = Object.getOwnPropertyDescriptor(
@@ -49,8 +34,6 @@ const originalDesktopApi = Object.getOwnPropertyDescriptor(
 
 afterEach(() => {
   cleanup();
-  // Unconditional restore: a case that throws between install and teardown must
-  // not leak a frozen clock or a stub API into the rest of the file.
   vi.useRealTimers();
   if (originalDesktopApi) {
     Object.defineProperty(window, "desktopApi", originalDesktopApi);
@@ -80,7 +63,6 @@ describe("getSandboxFieldFeedback", () => {
       message: SANDBOX_RISKY_ROOT_MESSAGE,
       tone: expect.any(String),
     });
-    // Both flags set: the risky sentence is the one that renders.
     expect(
       getSandboxFieldFeedback(
         PATH,
@@ -93,7 +75,6 @@ describe("getSandboxFieldFeedback", () => {
     expect(
       getSandboxFieldFeedback(PATH, inspection({ exists: false }))?.message
     ).toBe(SANDBOX_MISSING_DIRECTORY_MESSAGE);
-    // `undefined` is a TCC-protected / older-build folder, not a missing one.
     expect(
       getSandboxFieldFeedback(PATH, inspection({ exists: undefined }))
     ).toBeNull();
@@ -103,7 +84,6 @@ describe("getSandboxFieldFeedback", () => {
     expect(
       getSandboxFieldFeedback(PATH, inspection({ isGitRepo: true }))?.message
     ).toMatch(GIT_REPO_HINT_RE);
-    // A git repo that is ALSO missing reports the missing error, not the hint.
     expect(
       getSandboxFieldFeedback(
         PATH,
@@ -135,7 +115,6 @@ describe("isSandboxValueSettledInvalid", () => {
   });
 
   it("refuses to judge an inspection that describes a different path", () => {
-    // The user has typed on; the settled inspection belongs to the old value.
     expect(
       isSandboxValueSettledInvalid(
         "/workspace/other",
@@ -248,7 +227,6 @@ describe("ProfileSandboxField", () => {
       />
     );
 
-    // Before the debounce elapses the field has nothing to say.
     expect(screen.queryByText(SANDBOX_RISKY_ROOT_MESSAGE)).toBeNull();
 
     await act(async () => {
@@ -363,7 +341,6 @@ describe("ProfileSandboxField", () => {
       />
     );
 
-    // Blank/unsettled reports valid first; only the settled risky probe flips it.
     expect(onValidityChange).toHaveBeenCalledWith(false);
 
     await act(async () => {
@@ -393,7 +370,6 @@ describe("ProfileSandboxField", () => {
     });
     expect(onChange).toHaveBeenCalledWith("/picked");
 
-    // A cancelled picker resolves null and must not clear the field.
     await act(() => {
       fireEvent.click(screen.getByRole("button", { name: BROWSE_LABEL }));
     });
@@ -423,12 +399,6 @@ describe("ProfileSandboxField", () => {
   });
 });
 
-// ISS-10903 (whitlockk review): `onValidityChange` firing `true` proves nothing
-// about the two Save buttons that are supposed to act on it — the card's own
-// test fixture always resolves `inspectSandboxPath` to `null`, so neither Save
-// predicate is ever driven by a settled result there. These cases render the
-// real GatewayProfilesCard, settle a risky/missing inspection through it, and
-// assert the Save button itself — not the callback — stays blocked.
 describe("GatewayProfilesCard — sandbox validity gates Save", () => {
   it("blocks the Selected Profile Save once its own sandbox settles risky, even though every other field is complete", async () => {
     vi.useFakeTimers();
@@ -441,8 +411,6 @@ describe("GatewayProfilesCard — sandbox validity gates Save", () => {
     const saveButton = () =>
       screen.getByRole("button", { name: SAVE_LABEL }) as HTMLButtonElement;
 
-    // Name/relay/API/app URI are all filled by the fixture; only the
-    // debounced sandbox probe is still pending.
     expect(saveButton().disabled).toBe(false);
 
     await act(async () => {
@@ -473,8 +441,6 @@ describe("GatewayProfilesCard — sandbox validity gates Save", () => {
         name: SAVE_PROFILE_LABEL,
       }) as HTMLButtonElement;
 
-    // Relay/API/app URI are seeded from global settings and the name was just
-    // filled in; only the debounced sandbox probe is still pending.
     expect(saveProfileButton().disabled).toBe(false);
 
     await act(async () => {
@@ -485,7 +451,6 @@ describe("GatewayProfilesCard — sandbox validity gates Save", () => {
   });
 });
 
-/** A settled inspection for {@link PATH}, overridable per case. */
 function inspection(
   overrides: Partial<SandboxInspectResult> = {}
 ): SandboxInspectResult {
@@ -516,33 +481,23 @@ const SAVE_LABEL = "Save";
 const SAVE_PROFILE_LABEL = "Save Profile";
 const PROFILE_NAME_LABEL = "Profile Name";
 
-/**
- * Settings for a single-profile GatewayProfilesCard. Every field the two Save
- * predicates check (`isProfileFormComplete`) is pre-filled so the sandbox is
- * the only thing left to settle. `profileSandbox` seeds the SAVED profile's
- * own sandbox value (what the Selected Profile editor renders on mount); the
- * New-profile dialog always starts with a blank sandbox regardless.
- */
 function cardSettings(profileSandbox?: string): Record<string, unknown> {
   const profile: GatewayProfileRowData = {
     apiOrigin: "https://api.prod.test",
     id: "profile-1",
     name: "Production",
-    relayOrigin: "https://relay.prod.test",
     sandboxBaseDirectory: profileSandbox,
     webAppOrigin: "https://app.prod.test",
   };
   return {
     activeConfigId: profile.id,
     apiOrigin: profile.apiOrigin,
-    relayOrigin: profile.relayOrigin,
     sandboxBaseDirectory: GLOBAL_SANDBOX,
     savedConfigs: [profile],
     webAppOrigin: profile.webAppOrigin,
   };
 }
 
-/** Scope to the New-profile dialog, which renders its own "Save Profile" button alongside the trigger of the same name. */
 function dialogScope() {
   return within(screen.getByRole("dialog"));
 }

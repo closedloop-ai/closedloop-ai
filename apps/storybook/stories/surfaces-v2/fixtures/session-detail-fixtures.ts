@@ -2,23 +2,21 @@ import {
   type AgentSessionDetail,
   SessionPrLifecycleStatus,
 } from "@repo/api/src/types/agent-session";
-import {
-  CommentSurface,
-  CommentTargetType,
-  ThreadStatus,
-  type TraceComment,
-  TraceCommentKind,
-} from "@repo/api/src/types/comment";
+import { CommentSurface } from "@repo/api/src/types/comment";
+import { traceTextAnchorToCommentAnchor } from "@repo/api/src/types/comment-anchor";
+import { CommentPolicyKey } from "@repo/api/src/types/comment-capabilities";
+import type { CommentThreadDto } from "@repo/api/src/types/comment-thread-dto";
 import { SESSION_STATUS } from "@repo/api/src/types/session-status";
 import { createAgentSessionDetailFixture } from "@repo/app/agents/components/detail/agent-session-detail-fixtures";
+import { SESSION_EXAMPLE_ROWS } from "@repo/app/documents/components/artifact-activity/activity-example-timelines.fixtures";
+import {
+  makeComment,
+  makeThread,
+} from "@repo/app/shared/components/comments/comments-pane.fixtures";
+import { createCommentsHttpFixture } from "@repo/app/shared/storybook/comments-http-fixture";
 import type { FixtureRoute } from "@repo/app/shared/storybook/fixture-fetch";
+import { activityFeedRoute } from "./branch-detail-fixtures";
 import { liveAppShellRoutes } from "./live-app-fixtures";
-
-// The live Session Detail (`apps/app/.../sessions/[id]/page.tsx`) reads the
-// session (`GET /agent-sessions/:id`) and its trace comments
-// (`GET /agent-sessions/:id/trace-comments`, a plain array). The session is
-// the shared populated detail fixture with the PRs and branch link a shipped
-// session carries.
 
 export const sessionDetailFixture: AgentSessionDetail =
   createAgentSessionDetailFixture({
@@ -39,8 +37,6 @@ export const sessionDetailFixture: AgentSessionDetail =
   });
 
 export const SESSION_DETAIL_ID = sessionDetailFixture.id;
-
-/** The same session while it is still running on the compute target. */
 export const runningSessionDetailFixture: AgentSessionDetail = {
   ...sessionDetailFixture,
   endedAt: null,
@@ -49,51 +45,7 @@ export const runningSessionDetailFixture: AgentSessionDetail = {
 
 const FIRST_PROMPT = "Please inspect the shared session detail screen.";
 
-function traceComment(
-  index: number,
-  selectedText: string,
-  body: string,
-  author: { id: string; name: string }
-): TraceComment {
-  const createdAt = new Date(Date.UTC(2026, 5, 10, 12, 30 + index));
-  const startOffset = FIRST_PROMPT.indexOf(selectedText);
-  return {
-    anchor: {
-      actor: { human: "Ada Lovelace", name: null },
-      endOffset: startOffset + selectedText.length,
-      row: 0,
-      selectedText,
-      sessionId: SESSION_DETAIL_ID,
-      sourceText: FIRST_PROMPT,
-      startOffset,
-      traceId: `${SESSION_DETAIL_ID}:row-0`,
-      turnId: `${SESSION_DETAIL_ID}:turn-0`,
-    },
-    artifactId: SESSION_DETAIL_ID,
-    authorAvatarUrl: null,
-    authorId: author.id,
-    authorName: author.name,
-    body,
-    canDelete: author.id === "user_test",
-    canEdit: author.id === "user_test",
-    createdAt: createdAt.toISOString(),
-    editedAt: null,
-    id: `trace-comment-${index}`,
-    kind: TraceCommentKind.Comment,
-    replies: [],
-    resolvedAt: null,
-    resolvedByAvatarUrl: null,
-    resolvedById: null,
-    resolvedByName: null,
-    status: ThreadStatus.Open,
-    surface: CommentSurface.SessionDetail,
-    target: { id: SESSION_DETAIL_ID, type: CommentTargetType.Session },
-    threadId: `trace-thread-${index}`,
-    updatedAt: createdAt.toISOString(),
-  };
-}
-
-export const sessionTraceCommentsFixture: TraceComment[] = [
+export const sessionTraceCommentsFixture: CommentThreadDto[] = [
   traceComment(
     1,
     "shared session detail screen",
@@ -108,18 +60,40 @@ export const sessionTraceCommentsFixture: TraceComment[] = [
   ),
 ];
 
-/** The reads the live Session Detail makes, answered for `session`. */
+const LONG_COMMENT_BODIES = [
+  "This is the branch that swallows the transport rejection. It resolves to `unavailable` before the mutation ever reaches the gateway, so the button re-enables and the panel keeps claiming the transcript can still be synced from this machine.",
+  "Second pass: the same defect shows up on the retry path, and the notice copy below it says 'you can try again', which is only true for the retryable result, not this one.",
+] as const;
+
+export const sessionLongCommentsFixture: CommentThreadDto[] =
+  sessionTraceCommentsFixture.map((thread, index) => ({
+    ...thread,
+    comments: thread.comments.map((comment) => ({
+      ...comment,
+      body:
+        LONG_COMMENT_BODIES[index % LONG_COMMENT_BODIES.length] ?? comment.body,
+    })),
+  }));
+
+/** Unified comment reads and writes through the production Session route. */
 export function sessionDetailRoutes(
   session: AgentSessionDetail,
-  comments: TraceComment[] = sessionTraceCommentsFixture
+  comments: CommentThreadDto[] = sessionTraceCommentsFixture
 ): FixtureRoute[] {
+  const api = createCommentsHttpFixture({
+    [session.id]: {
+      artifactId: session.id,
+      policyKey: CommentPolicyKey.NativeSession,
+    },
+  });
+  api.threadsByArtifact.set(session.id, comments);
   return [
     ...liveAppShellRoutes,
-    {
-      method: "GET",
-      path: `/agent-sessions/${session.id}/trace-comments`,
-      respond: () => comments,
-    },
+    ...api.routes,
+    activityFeedRoute(
+      `/agent-sessions/${session.id}/activity`,
+      SESSION_EXAMPLE_ROWS
+    ),
     {
       method: "GET",
       path: `/agent-sessions/${session.id}`,
@@ -129,3 +103,37 @@ export function sessionDetailRoutes(
 }
 
 export const sessionDetailApiRoutes = sessionDetailRoutes(sessionDetailFixture);
+
+function traceComment(
+  index: number,
+  selectedText: string,
+  body: string,
+  author: { id: string; name: string }
+): CommentThreadDto {
+  const startOffset = FIRST_PROMPT.indexOf(selectedText);
+  const id = `trace-thread-${index}`;
+  return makeThread({
+    id,
+    artifactId: SESSION_DETAIL_ID,
+    surface: CommentSurface.SessionDetail,
+    anchor: traceTextAnchorToCommentAnchor({
+      actor: { human: "Ada Lovelace", name: null },
+      endOffset: startOffset + selectedText.length,
+      row: 0,
+      selectedText,
+      sessionId: SESSION_DETAIL_ID,
+      sourceText: FIRST_PROMPT,
+      startOffset,
+      traceId: `${SESSION_DETAIL_ID}:row-0`,
+      turnId: `${SESSION_DETAIL_ID}:turn-0`,
+    }),
+    comments: [
+      makeComment({
+        id: `trace-comment-${index}`,
+        threadId: id,
+        body,
+        author: { ...author, avatarUrl: null },
+      }),
+    ],
+  });
+}

@@ -25,30 +25,21 @@ export type SortableSubtreeHandle = {
 };
 
 export type SortableSubtreeRoot = SortableSubtreeHandle & {
-  /** Pointer-only binding for a surface's approved row or title drag target. */
   pointerTargetProps: Pick<ComponentPropsWithRef<"div">, "onPointerDown">;
 };
 
 export type SortableSubtreeProps = {
   id: string;
-  /** The owning surface supplies its existing accessible reorder label. */
   handleLabel: string;
-  /** Human-readable row label used by drag orientation announcements. */
   announcementLabel?: string;
-  /** Renders the root with an accessible handle and optional wider pointer target. */
   renderRoot: (bindings: SortableSubtreeRoot) => ReactNode;
   children?: ReactNode;
-  /** Optional valid placement preview owned by the consuming hierarchy. */
   dropPosition?: "after" | "before" | "inside";
-  /** Structural wrappers must not interrupt table ownership of their rows. */
   insideAriaTable?: boolean;
-  /** Keeps a dragged row and its neighbors in place beneath a separate preview. */
   preserveSourcePosition?: boolean;
-  /** Locks the rendered drag transform to the vertical axis for vertical lists. */
   restrictToVerticalAxis?: boolean;
 };
 
-/** Title-aware dnd-kit orientation copy that never exposes internal row ids. */
 export const sortableSubtreeAnnouncements: Announcements = {
   onDragStart: ({ active }) => {
     const label = sortableSubtreeAnnouncementLabel(active);
@@ -67,7 +58,6 @@ export const sortableSubtreeAnnouncements: Announcements = {
       ? `Draggable item ${activeLabel} was moved over droppable area ${overLabel}.`
       : undefined;
   },
-  // The owning mutation announces the authoritative result after it settles.
   onDragEnd: () => undefined,
   onDragCancel: ({ active }) => {
     const label = sortableSubtreeAnnouncementLabel(active);
@@ -77,7 +67,6 @@ export const sortableSubtreeAnnouncements: Announcements = {
   },
 };
 
-/** Moves a root and its visible descendants as one unit without scaling unequal subtrees. */
 export function SortableSubtree({
   announcementLabel,
   children,
@@ -124,7 +113,7 @@ export function SortableSubtree({
         isDragging &&
           preserveSourcePosition &&
           "bg-accent/40 [&>div>*]:bg-accent/40",
-        dropPosition === "inside" && "ring-2 ring-primary ring-inset"
+        dropPosition === "inside" && "bg-accent/40 ring-2 ring-ring ring-inset"
       )}
       data-drop-position={dropPosition}
       data-dragging={isDragging ? true : undefined}
@@ -154,7 +143,7 @@ export function SortableSubtree({
         pointerTargetProps: { onPointerDown: handlePointerDown },
         })}
         {dropPosition === "inside" ? (
-          <span aria-hidden="true" className="pointer-events-none absolute inset-0 z-10 ring-2 ring-primary ring-inset" />
+          <span aria-hidden="true" className="pointer-events-none absolute inset-0 z-10 bg-accent/40 ring-2 ring-ring ring-inset" />
         ) : null}
       </div>
       {dropPosition === "before" || dropPosition === "after" ? (
@@ -174,7 +163,6 @@ export function SortableSubtree({
   );
 }
 
-/** Restores focus to the existing handle for one sortable subtree. */
 export function focusSortableSubtreeHandle(
   root: ParentNode,
   id: string
@@ -198,10 +186,6 @@ export function sortableSubtreeAnnouncementLabel(
     : undefined;
 }
 
-/**
- * The drag `data` that {@link sortableSubtreeAnnouncements} reads its label
- * from, for a draggable or droppable registered outside `SortableSubtree`.
- */
 export function sortableSubtreeAnnouncementData(label: string | undefined): {
   [SORTABLE_SUBTREE_ANNOUNCEMENT_LABEL]: string | undefined;
 } {

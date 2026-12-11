@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { isDisplayableSlug, TYPED_SLUG_PATTERN } from "./slug";
 
-// Literal slugs, not ones built from SlugPrefix: a fixture derived from the
-// same const as the pattern stays green when a prefix is dropped from both.
 describe("TYPED_SLUG_PATTERN (ISS-10984)", () => {
   it.each([
     "PRO-1",

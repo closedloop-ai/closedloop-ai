@@ -1,13 +1,3 @@
-/**
- * The snapshot's `startedOnHost`: the server-side fact the Web shell stands
- * down on for a run Desktop started (operator ruling, 2026-10-10: "web
- * shouldn't start an onboarding if desktop has started").
- *
- * Driven through the REAL service against the shared Prisma-semantics double,
- * which honours `select` — so a store that stops selecting the column fails
- * here rather than silently reporting nothing.
- */
-
 import {
   KnownFlag,
   OnboardingHost,

@@ -1,19 +1,3 @@
-/**
- * @file live-sync-harness-report.test.ts
- * @description ISS-9166 (PRD-707 FR4b) — unit coverage for the live harness's
- * verdict, `scripts/live-sync-harness-report.ts`.
- *
- * The decision is EXECUTED here against synthetic tallies, never asserted to
- * exist: every case below builds a report that differs from the clean one in
- * exactly one field and pins the sentence that difference produces, so deleting
- * any single predicate in `collectLiveSyncViolations` reddens exactly one case
- * and the clean case stays green.
- *
- * THE EXPECTED SENTENCES ARE WRITTEN OUT HERE, not imported from the module or
- * built by its own helpers. A fixture that rendered its expectation through the
- * formatter it polices would agree with any rewording of it, including one that
- * dropped the field path the synthetic-break rehearsal exists to read.
- */
 import assert from "node:assert/strict";
 import { SyncLane, SyncReason } from "@closedloop-ai/telemetry-contract/sync";
 import {
@@ -44,7 +28,6 @@ import {
   SyncLaneId,
 } from "../src/shared/sync-burndown-contract.js";
 
-// Hoisted per ultracite's useTopLevelRegex.
 const RE_NOT_DRAINED = /session lane did not drain within the 900000ms budget/;
 const RE_REJECTED_FIELD_PATH =
   /server detail: session_invalid:sessions\[0\]\.events\[3\]\.tokenCount/;
@@ -69,7 +52,6 @@ const RE_COMPONENT_UNMEASURED =
   /Lane component_inventory did not finish: state remaining_unknown, an unmeasured number of item\(s\) still owed/;
 const RE_NO_BURNDOWN_SAMPLE = /No burn-down sample completed/;
 
-/** A run in which everything went right. Every case below mutates one field. */
 function cleanReport(): LiveSyncHarnessReport {
   return {
     sessionLaneDrained: true,
@@ -97,7 +79,6 @@ function cleanReport(): LiveSyncHarnessReport {
     deadLetters: { sessions: 0, components: 0, invocationParts: 0 },
     syncFailures: [],
     rejectedDetails: [],
-    // The three lanes the harness drives, each at its own `drained` verdict.
     laneRemainders: [
       {
         lane: SyncLaneId.SessionMetadata,
@@ -137,10 +118,6 @@ describe("collectLiveSyncViolations", () => {
   });
 
   test("a lane still draining is a violation even when the session lane is caught up", () => {
-    // The whitlockk review case. `drained`/`sessionsDelivered` describe the SESSION
-    // lane; a verdict keyed on those alone passes a run that stopped with the
-    // invocation-parts queue still full, which is the one thing this harness
-    // exists to catch.
     const report = cleanReport();
     const violations = collectLiveSyncViolations({
       ...report,
@@ -160,8 +137,6 @@ describe("collectLiveSyncViolations", () => {
   });
 
   test("a lane that gave up on the rest is not caught up", () => {
-    // The falsifier for a predicate that only checked `itemsRemaining === 0`:
-    // `drained_with_dead_letters` reports an EMPTY queue and abandoned rows.
     const report = cleanReport();
     const violations = collectLiveSyncViolations({
       ...report,
@@ -200,8 +175,6 @@ describe("collectLiveSyncViolations", () => {
   });
 
   test("a run with no burn-down sample at all says so rather than passing", () => {
-    // An empty list is "we never read the queues", and `every` over it is
-    // vacuously true — the exact shape that turns an unread queue into a pass.
     const violations = collectLiveSyncViolations({
       ...cleanReport(),
       laneRemainders: [],
@@ -230,8 +203,6 @@ describe("collectLiveSyncViolations", () => {
     assert.equal(violations.length, 1);
     assert.match(violations[0], RE_ONE_BATCH_REJECTED);
     assert.match(violations[0], RE_REASON_VALIDATION_FAILED);
-    // The load-bearing half: a red that reports only a count cannot be acted on,
-    // and the synthetic-break rehearsal asserts this exact path reaches the log.
     assert.match(violations[0], RE_REJECTED_FIELD_PATH);
   });
 
@@ -285,9 +256,6 @@ describe("collectLiveSyncViolations", () => {
   });
 
   test("an unmeasured cloud side is a violation, not a pass", () => {
-    // The false-completeness guard: `cloud: null` is "we did not look", and a
-    // run that did not look must not report the same green as one that looked
-    // and found the corpus whole.
     const violations = collectLiveSyncViolations({
       ...cleanReport(),
       cloud: null,
@@ -308,9 +276,6 @@ describe("collectLiveSyncViolations", () => {
   });
 
   test("an event shortfall is reported separately from the session count", () => {
-    // Events and sessions fail independently: a lane that drops the tail of a
-    // session's events delivers every session and still loses data, so one
-    // combined check would report that run as whole.
     const violations = collectLiveSyncViolations({
       ...cleanReport(),
       cloud: { sessions: 42, events: 900 },
@@ -321,8 +286,6 @@ describe("collectLiveSyncViolations", () => {
   });
 
   test("a cloud holding MORE than the corpus is a violation too", () => {
-    // Not symmetric politeness: a surplus means a prior run's rows survived the
-    // teardown, which makes every equality below it meaningless.
     const violations = collectLiveSyncViolations({
       ...cleanReport(),
       cloud: { sessions: 43, events: 901 },
@@ -355,20 +318,10 @@ describe("collectLiveSyncViolations", () => {
       cloud: { sessions: 0, events: 0 },
     });
 
-    // drain + rejection + dead letters + one unfinished lane + tick failure +
-    // two count mismatches.
     assert.equal(violations.length, 7);
   });
 });
 
-/**
- * The drain loop's break condition, driven directly.
- *
- * It is the half of the whitlockk review the verdict cannot cover on its own: the
- * verdict judges the report the loop already decided to write, so a loop that
- * broke out early with a full invocation queue would sample nothing after the
- * break and hand the verdict whatever it last saw.
- */
 describe("allHarnessLanesDrained", () => {
   test("every driven lane at drained is the pass", () => {
     assert.equal(allHarnessLanesDrained(cleanReport().laneRemainders), true);
@@ -379,8 +332,6 @@ describe("allHarnessLanesDrained", () => {
   });
 
   test("a sample missing one driven lane is not a pass either", () => {
-    // A short sample is how an unread queue becomes invisible: the lanes that
-    // DID report are all drained, and nothing in the list says one is absent.
     assert.equal(
       allHarnessLanesDrained(cleanReport().laneRemainders.slice(0, 2)),
       false
@@ -404,9 +355,6 @@ describe("allHarnessLanesDrained", () => {
   });
 
   test("the driven set names every lane, so a new one cannot be omitted silently", () => {
-    // Pins the exhaustive-record shape: the three the harness starts are driven,
-    // and the ones it deliberately does not start are excluded BY NAME rather
-    // than by being absent from a list.
     assert.deepEqual(HARNESS_DRIVES_LANE, {
       [SyncLaneId.SessionMetadata]: true,
       [SyncLaneId.InvocationParts]: true,
@@ -416,20 +364,6 @@ describe("allHarnessLanesDrained", () => {
   });
 });
 
-/**
- * The two gateway-log lines the driver folds into the report, driven against the
- * message text the DESKTOP actually writes.
- *
- * The fixtures below are transcribed from the producing call sites, NOT built by
- * the matchers they exercise: `agent-session-sync-validation-failure.ts` (the
- * `(server detail: …)` suffix `formatServerDetailSuffix` appends, and the
- * `session_invalid:<path>` ISS-8005 puts inside it) and
- * `agent-session-sync-tick-failure-log.ts` (the `sync failed:` warn, and the two
- * abandonment arms that deliberately log at DEBUG instead). A matcher tested
- * against a string this file invented would agree with any shape, including one
- * no lane emits — which is how a harness comes to report zero rejections on a
- * run that rejected everything.
- */
 describe("the gateway-log extractors", () => {
   test("a per-session rejection yields the ISS-8005 detail, field path included", () => {
     const detail = serverRejectionDetail(
@@ -440,8 +374,6 @@ describe("the gateway-log extractors", () => {
   });
 
   test("a lane-wide deferral's detail is captured too, not only a per-row one", () => {
-    // Same suffix, a different call site. Dropping this one would lose the
-    // diagnostic on exactly the failures that stall the whole lane.
     assert.equal(
       serverRejectionDetail(
         "rejected as validation_failed (server detail: schema_version_invalid) — deferring the lane"
@@ -451,8 +383,6 @@ describe("the gateway-log extractors", () => {
   });
 
   test("an ordinary line carries no detail", () => {
-    // The falsifier: without it every case above passes on a matcher that
-    // returned the whole message.
     assert.equal(
       serverRejectionDetail("queued historical backfill for 35 agent sessions"),
       null
@@ -467,10 +397,6 @@ describe("the gateway-log extractors", () => {
       }),
       "sync failed: fetch failed"
     );
-    // `LogLevel` has no "debug" member and `gatewayLog.debug()` writes at
-    // "info" — an earlier version of this case passed `level: "debug"`, an
-    // input no producer can emit, so it proved nothing about either arm. What
-    // keeps the abandonment arms out is their MESSAGE.
     assert.equal(
       syncTickFailureMessage({
         level: "info",
@@ -489,26 +415,12 @@ describe("the gateway-log extractors", () => {
   });
 });
 
-/**
- * The gateway-log observer, driven against the REAL `GatewayLogger`.
- *
- * `MAX_BUFFER_SIZE` is not exported and is deliberately not re-declared here:
- * these cases emit well past any plausible cap and assert that the LAST line
- * still lands, which is the property that matters and the one an index-diffing
- * cursor loses. A fixture that hard-coded 500 would silently stop covering the
- * defect the day that constant moved.
- */
 describe("observeGatewayLog", () => {
   function freshObservations(): LiveSyncObservations {
     return { lanes: new Map(), syncFailures: [], rejectedDetails: [] };
   }
 
   test("a rejection past the ring buffer's cap is still observed", () => {
-    // THE REGRESSION. `GatewayLogger` hands the callback its whole CAPPED
-    // buffer on every append, so a cursor kept as an index pins at the cap and
-    // slices to nothing forever after. That version reported zero rejections on
-    // a run that rejected everything — the exact false green this harness exists
-    // to prevent — and a 15-minute drain clears the cap easily.
     const logger = new GatewayLogger();
     const observations = freshObservations();
     observeGatewayLog(logger, observations);
@@ -540,10 +452,6 @@ describe("observeGatewayLog", () => {
   });
 
   test("an identical failure repeated every tick is recorded once", () => {
-    // Not a choice this module makes: `GatewayLogger.log` drops an entry whose
-    // level:tag:message equals the previous one, so the list is distinct
-    // failures however it is built. The verdict keys on non-empty, never on the
-    // count, and its sentence says "distinct" for this reason.
     const logger = new GatewayLogger();
     const observations = freshObservations();
     observeGatewayLog(logger, observations);
@@ -567,7 +475,6 @@ describe("observeGatewayLog", () => {
   });
 
   test("clearing the log records nothing and keeps what was observed", () => {
-    // `GatewayLogger.clear()` notifies with an empty array.
     const logger = new GatewayLogger();
     const observations = freshObservations();
     observeGatewayLog(logger, observations);
@@ -580,8 +487,6 @@ describe("observeGatewayLog", () => {
   });
 
   test("an ordinary line adds nothing", () => {
-    // The falsifier: without it the cases above pass on an observer that
-    // recorded every line it saw.
     const logger = new GatewayLogger();
     const observations = freshObservations();
     observeGatewayLog(logger, observations);
@@ -596,10 +501,6 @@ describe("observeGatewayLog", () => {
   });
 });
 
-/**
- * ISS-10912: the fold from the production batch events into the report, driven
- * with the events the invocation lane's own mapper emits.
- */
 describe("tallySyncBatch", () => {
   function foldInvocationAcks(
     observations: LiveSyncObservations,
@@ -688,8 +589,6 @@ describe("tallySyncBatch", () => {
         "Lane invocation_parts did not finish: state drained_with_dead_letters, 0 item(s) still owed; 3 send(s) deferred — reason: session_missing.",
       ]
     );
-    // The deferrals belong to the invocation lane, so another undrained lane,
-    // and the invocation lane with none, carry no reason.
     assert.deepEqual(
       collectLiveSyncViolations({
         ...report,
@@ -741,7 +640,6 @@ describe("tallySyncBatch", () => {
   });
 });
 
-/** One invocation-part ack: accepted when `reason` is null, else rejected with it. */
 function invocationAck(
   reason: AgentComponentInvocationSyncRejectReason | null
 ): AgentComponentInvocationSyncClientResult {

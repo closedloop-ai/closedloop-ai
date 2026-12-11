@@ -1,17 +1,3 @@
-/**
- * Coverage for the custom-field display and validation helpers.
- *
- * `computeDisplayValue` accepts pre-loaded `options`, so every ENUM/MULTI_ENUM
- * formatting branch is reachable without a database.
- *
- * PEOPLE name formatting is NOT here: ISS-7215 moved the derivation to
- * `formatPeopleDisplayValue` in `display-value.ts` and replaced this function's
- * ordered `people` array with a keyed `peopleById` map, so those cases moved to
- * `__tests__/display-value.test.ts` with the function they describe. What
- * remains PEOPLE-shaped in this file is `validateValueType`, which is unrelated
- * to formatting.
- */
-
 import type {
   CustomFieldEnumOption,
   CustomFieldWithOptions,
@@ -93,7 +79,6 @@ describe("computeDisplayValue — TEXT and DATE", () => {
   });
 
   it("falls back to the raw string for an unparseable DATE", async () => {
-    // A corrupt stored value must render as itself, not "Invalid Date".
     expect(
       await computeDisplayValue(
         field({ fieldType: CustomFieldType.Date }),
@@ -233,7 +218,6 @@ describe("computeDisplayValue — ENUM and MULTI_ENUM", () => {
   });
 
   it("renders an unmatched ENUM id as empty, not as the raw id", async () => {
-    // Showing a raw uuid to a user would be worse than showing nothing.
     expect(
       await computeDisplayValue(
         field({ fieldType: CustomFieldType.Enum }),
@@ -285,8 +269,6 @@ describe("computeDisplayValue — ENUM and MULTI_ENUM", () => {
 
 describe("computeDisplayValue — DATE read path (ISS-8884)", () => {
   it("still renders a stored year-10000 date; the ceiling is write-only", async () => {
-    // Local-zone rendering may land on Dec 31, 9999 or Jan 1, 10000; what
-    // matters is that the read path still produces a display string.
     const rendered = await computeDisplayValue(
       field({ fieldType: CustomFieldType.Date }),
       "+010000-01-01T00:00:00.000Z"
@@ -306,8 +288,6 @@ describe("validateValueType", () => {
   it("accepts a well-typed value for each field type", () => {
     expect(() => validateValueType(CustomFieldType.Text, "x")).not.toThrow();
     expect(() => validateValueType(CustomFieldType.Number, 1)).not.toThrow();
-    // A numeric string is accepted for NUMBER — the stored column is numeric
-    // but the wire form may be a string.
     expect(() =>
       validateValueType(CustomFieldType.Number, "1.5")
     ).not.toThrow();

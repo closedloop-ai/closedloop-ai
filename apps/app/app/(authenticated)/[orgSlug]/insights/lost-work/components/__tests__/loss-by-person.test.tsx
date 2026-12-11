@@ -20,14 +20,6 @@ const HELD_STEADY = /pts, held steady/;
 const ONE_SESSION = /\b1 session\b/;
 const TWENTY_SEVEN_SESSIONS = /\b27 sessions\b/;
 
-/**
- * ISS-9714. Coverage for the per-engineer coaching table: the
- * unavailable-vs-loading-vs-populated split, the four `BaselineDelta` arms,
- * the dominant-cause present/absent cell, and real click-driven sorting
- * (including the null-baseline-sorts-last and two-nulls-fall-back-to-name
- * behavior `sortRows` pins).
- */
-
 function personRow(
   overrides: Partial<LostWorkPersonRow> = {}
 ): LostWorkPersonRow {
@@ -50,19 +42,11 @@ function personRow(
   };
 }
 
-/**
- * Resolves the on-screen order of a set of unique engineer names by their
- * first index in the rendered text, so sorting assertions read the real DOM
- * output rather than re-deriving `sortRows`.
- */
 function engineerRenderOrder(
   container: HTMLElement,
   names: readonly string[]
 ): string[] {
   const text = container.textContent ?? "";
-  // indexOf returns -1 for a name that never rendered, which would sort a
-  // dropped row to the FRONT and report the failure as a wrong order instead
-  // of as a missing row. Fail on the real problem first.
   const missing = names.filter((name) => !text.includes(name));
   if (missing.length > 0) {
     throw new Error(`Engineers not rendered: ${missing.join(", ")}`);
@@ -363,9 +347,6 @@ describe("sortRows / sortValue driven by real header clicks", () => {
 
     await user.click(screen.getByRole("button", { name: "vs own baseline" }));
 
-    // desc: non-null values ranked normally (5, then -3); both nulls (Bob,
-    // Dave) fall to the end, ordered by `engineer.localeCompare` rather than
-    // being graded as a zero.
     expect(engineerRenderOrder(container, SORT_TEST_NAMES)).toEqual([
       "Alice Adams",
       "Carol Clark",
@@ -375,11 +356,6 @@ describe("sortRows / sortValue driven by real header clicks", () => {
 
     await user.click(screen.getByRole("button", { name: "vs own baseline" }));
 
-    // asc: the two real values flip (-3 before 5), but the null pair stays
-    // "Bob Baker" before "Dave Davis" — the localeCompare tie-break does not
-    // reverse with direction. pins current behavior; looks odd because the
-    // null fallback branch never multiplies by `direction`. Filed as ISS-9716;
-    // this expectation is the one that flips when that is fixed.
     expect(engineerRenderOrder(container, SORT_TEST_NAMES)).toEqual([
       "Carol Clark",
       "Alice Adams",

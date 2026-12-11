@@ -170,10 +170,6 @@ describe("projectAgentSessionTimelineEvents", () => {
     expect(row?.detail).toBe("src/index.ts · +3/-1");
   });
 
-  // ISS-11084: `data` crosses a persisted/wire boundary, so a nested shape is
-  // reachable at runtime even though no writer emits one. The fold reads
-  // `data.diffDelta` and nothing else — a delta that only sits under
-  // `tool_input` contributes no `+add/-del` segment.
   it("ignores a diff delta that sits only under tool_input", () => {
     const events: SyncedAgentSessionEvent[] = [
       event({

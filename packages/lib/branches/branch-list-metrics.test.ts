@@ -52,7 +52,6 @@ describe("canonical Branch List metrics", () => {
       buildAdjacentBranchMetricWindows(BranchMetricPeriod.SevenDays, NOW)
     );
 
-    // Ratio of totals: (100 + 100) / (50 + 30), not a mean of ratios.
     expect(result.locPerDollar.current).toEqual(complete(2.5));
     expect(result.medianPrSize.current).toEqual(complete(60));
     expect(result.aiSpendUsd.current).toEqual(complete(80));
@@ -94,9 +93,6 @@ describe("canonical Branch List metrics", () => {
       input,
       buildAdjacentBranchMetricWindows(BranchMetricPeriod.SevenDays, NOW)
     );
-    // ISS-6543 deliberately supersedes complete-pair exclusion: all verified
-    // LOC remains in the numerator and the known cost subtotal remains in the
-    // denominator, with partial disclosure for the missing cost evidence.
     expect(result.locPerDollar.current).toEqual({
       state: BranchMetricAvailability.Partial,
       value: 205,
@@ -161,7 +157,6 @@ describe("canonical Branch List metrics", () => {
         missing,
         buildAdjacentBranchMetricWindows(BranchMetricPeriod.SevenDays, NOW)
       ).aiSpendUsd.current.state
-      // ISS-12346 C6: an unknown price stars the figure rather than hiding it.
     ).toBe(BranchMetricAvailability.Partial);
   });
 
@@ -244,12 +239,6 @@ describe("canonical Branch List metrics", () => {
     });
   });
 
-  // ISS-9970 AC-3. This case previously asserted the OPPOSITE — that a cost
-  // event no phase segment could claim was dropped from both the spend total
-  // and the LOC/$ denominator. That expectation is deliberately reversed: the
-  // dollar is total estimated cost, phase is not a dimension of it, and money
-  // the cohort demonstrably spent may not vanish from a denominator because
-  // the lifecycle classifier could not place it.
   it("counts a Session cost that sits outside Build, Review and Rework", () => {
     const input = emptyInput(1);
     input.locContributions = [loc("loc", "a", CURRENT, 50, 50)];
@@ -264,7 +253,6 @@ describe("canonical Branch List metrics", () => {
       state: BranchMetricAvailability.Complete,
       value: 10,
     });
-    // 100 lines over the full $10 — the unphased dollar is IN the denominator.
     expect(result.locPerDollar.current).toEqual({
       state: BranchMetricAvailability.Complete,
       value: 10,

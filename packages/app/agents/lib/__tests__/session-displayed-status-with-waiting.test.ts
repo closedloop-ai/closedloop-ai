@@ -2,23 +2,10 @@ import { SESSION_STATUS } from "@repo/api/src/types/session-status";
 import { resolveDisplayedSessionStatusWithWaiting } from "@repo/app/agents/lib/session-displayed-status-with-waiting";
 import { describe, expect, it } from "vitest";
 
-/**
- * ISS-6455 (whitlockk, #5099 review): originally the matrix for the Waiting/Unknown
- * projection this resolver ran ahead of the shared fold.
- *
- * ISS-10364 (operator ruling, Cosimo Corrigan, 2026-09-23/24) retired that
- * projection outright: `resolveDisplayedSessionStatusWithWaiting` is now a
- * pure alias of `resolveDisplayedSessionStatus`, so `awaitingInputSince` and
- * `endedAt` no longer influence its answer at all — only `status` does, via
- * the ordinary lifecycle fold. This file was rewritten from the pre-ISS-10364
- * suite, which pinned the retired instant-evidence matrix.
- */
-
 const HOUR_MS = 60 * 60 * 1000;
 const NOW = new Date("2026-06-17T12:00:00.000Z");
 const STARTED_AT = new Date(NOW.getTime() - 60 * HOUR_MS);
 const AWAITING_SINCE = new Date(NOW.getTime() - 30 * HOUR_MS);
-/** What `new Date(...)` yields for a malformed value from a skewed producer. */
 const UNPARSEABLE = new Date("not-a-date");
 
 function resolveFor(

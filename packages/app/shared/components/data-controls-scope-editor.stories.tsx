@@ -16,20 +16,6 @@ import type {
 } from "./directory-scope-list";
 import { POLICY_STATUS, type PolicyStatus } from "./policy-status-indicator";
 
-/**
- * ISS-12527 (PRD-806): the Settings scope editor. It composes the directory
- * scope list (ISS-12520), the sync-level picker and the policy status
- * indicator (ISS-12526), and adds an explicit draft that is saved or
- * discarded. The stories drive it through the shared fixture host, which
- * pretends to write: pending on save, then active or failed.
- *
- * Every string below is a neutral placeholder, one per copy slot, named after
- * the slot. None of it is product copy and none of it makes a product claim.
- * Placeholders here are allowed by operator ruling (Nerys, 2026-10-15),
- * ISS-12526 thread th_Dc0RuSiAdyCvLQpC_X2G4, until the owner supplies the
- * wording. The level cards inside the picker are the shipped picker's own
- * approved copy. Directories are fictional.
- */
 const PLACEHOLDER: DataControlsScopeEditorCopy = {
   scopeHeading: "Placeholder: scope heading",
   levelHeading: "Placeholder: level heading",
@@ -65,7 +51,6 @@ const PLACEHOLDER_RETRY = "Placeholder: retry";
 const PLACEHOLDER_LEAVE = "Placeholder: go to another settings tab";
 const PLACEHOLDER_SECTION = "Placeholder: data settings section heading";
 
-// Fictional directories throughout.
 const ENTRIES: readonly DirectoryScopeEntry[] = [
   {
     id: "~/code",
@@ -172,11 +157,6 @@ type Story = StoryObj<typeof meta>;
 
 const DARK = { globals: { theme: "dark" } } as const;
 
-/**
- * The saved policy, nothing unsaved. Including `~/sandbox` makes a draft:
- * the unsaved line appears and save and discard turn on; discard puts the
- * saved policy back.
- */
 export const Default: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
@@ -194,23 +174,14 @@ export const Default: Story = {
   },
 };
 
-/**
- * No policy to show, e.g. on a host without a local policy. The editor is
- * locked, as while a save is pending: there is no policy to write to.
- */
 export const Unavailable: Story = {
   args: { unavailable: true },
 };
 
-/** A draft with a directory and a level changed, not yet saved. */
 export const UnsavedChanges: Story = {
   args: { initialDraft: DRAFT },
 };
 
-/**
- * Saving: the indicator shows pending and the editor is locked until the
- * write settles, then shows active with the draft as the saved policy.
- */
 export const Saving: Story = {
   args: { initialDraft: DRAFT, saveDelayMs: 1500 },
   play: async ({ args, canvasElement }) => {
@@ -232,7 +203,6 @@ export const Saving: Story = {
   },
 };
 
-/** A save that is still pending: the editor stays locked. */
 export const SavePending: Story = {
   args: { initialDraft: DRAFT, saveOutcome: FIXTURE_SAVE_OUTCOME.HOLD },
   play: async ({ canvasElement }) => {
@@ -246,7 +216,6 @@ export const SavePending: Story = {
   },
 };
 
-/** A save that failed: the draft is kept and retry writes it again. */
 export const SaveFailed: Story = {
   args: {
     initialDraft: DRAFT,
@@ -264,10 +233,6 @@ export const SaveFailed: Story = {
   },
 };
 
-/**
- * Leaving with unsaved changes asks first: stay keeps the draft, discard and
- * leave drops it. With nothing unsaved, leaving does not ask.
- */
 export const LeaveWithUnsavedChanges: Story = {
   args: { initialDraft: DRAFT },
   play: async ({ canvasElement }) => {
@@ -282,10 +247,6 @@ export const LeaveWithUnsavedChanges: Story = {
   },
 };
 
-/**
- * In context: inside a Data settings section, under the host's own heading.
- * The section heading is a placeholder too.
- */
 export const InSettings: Story = {
   render: (args) => (
     <div className="space-y-4 rounded-lg border p-4">

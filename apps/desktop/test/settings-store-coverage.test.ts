@@ -1,9 +1,3 @@
-// ISS-10514: branch coverage for `SettingsStore` paths no neighbouring suite
-// reaches: the default store name, a corrupt `savedConfigs` container, the
-// not-found guards on each per-profile mutator, the "no active profile" early
-// returns, the less-used `update` fields, and a persisted `null` declined list.
-// Every case runs against a real electron-store file in a temp dir.
-
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -22,7 +16,6 @@ function makeStore(): { store: SettingsStore; dir: string } {
   return { store: new SettingsStore({ cwd: dir, name: "settings" }), dir };
 }
 
-/** Writes a raw (possibly invalid) value straight into the store's JSON file. */
 function writeRawKey(dir: string, key: string, value: unknown): void {
   const file = path.join(dir, "settings.json");
   const parsed: Record<string, unknown> = JSON.parse(
@@ -167,13 +160,12 @@ describe("SettingsStore saved configs", () => {
 
     assert.equal(
       store.updateActiveConfigOrigins({
-        relayOrigin: "https://relay.example.com",
         apiOrigin: "https://api.example.com",
         webAppOrigin: "https://app.example.com",
       }),
       null
     );
-    assert.equal(store.listConfigs()[0]?.relayOrigin, saved.relayOrigin);
+    assert.equal(store.listConfigs()[0]?.apiOrigin, saved.apiOrigin);
   });
 
   test("updateActiveConfigOrigins throws when the active id names no saved profile", () => {
@@ -184,7 +176,6 @@ describe("SettingsStore saved configs", () => {
     assert.throws(
       () =>
         store.updateActiveConfigOrigins({
-          relayOrigin: "https://relay.example.com",
           apiOrigin: "https://api.example.com",
           webAppOrigin: "https://app.example.com",
         }),
@@ -194,18 +185,14 @@ describe("SettingsStore saved configs", () => {
 });
 
 describe("SettingsStore.update less-used fields", () => {
-  test("persists onboardingPopupDismissedPermanent, approval rules, and default tier", () => {
+  test("persists onboardingPopupDismissedPermanent", () => {
     const { store } = makeStore();
 
     const result = store.update({
       onboardingPopupDismissedPermanent: true,
-      autoApprovalRules: { "op-a": "low" },
-      defaultApprovalTier: "medium",
     });
 
     assert.equal(result.onboardingPopupDismissedPermanent, true);
-    assert.deepEqual(result.autoApprovalRules, { "op-a": "low" });
-    assert.equal(result.defaultApprovalTier, "medium");
     assert.equal(store.getOnboardingPopupDismissedPermanent(), true);
   });
 
@@ -225,23 +212,13 @@ describe("SettingsStore.update less-used fields", () => {
   test("an update without those fields leaves their stored values alone", () => {
     const { store } = makeStore();
     store.update({
-      defaultApprovalTier: "low",
+      onboardingPopupDismissedPermanent: true,
       syncObservabilityTier: SyncObservabilityTier.Full,
     });
 
     const result = store.update({ onboardingCompleted: true });
 
-    assert.equal(result.defaultApprovalTier, "low");
+    assert.equal(result.onboardingPopupDismissedPermanent, true);
     assert.equal(result.syncObservabilityTier, SyncObservabilityTier.Full);
-  });
-});
-
-describe("SettingsStore declined distributions", () => {
-  test("a persisted null declined list reads as empty", () => {
-    const { store, dir } = makeStore();
-    writeRawKey(dir, "declinedDistributions", null);
-
-    assert.deepEqual(store.getDeclinedDistributions(), []);
-    assert.equal(store.isDistributionDeclined("dist-1"), false);
   });
 });

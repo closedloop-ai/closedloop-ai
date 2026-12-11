@@ -101,9 +101,6 @@ try {
       2
     )
   );
-  // ESM-side smoke. With `"type": "module"` in the consumer's
-  // package.json, a `.ts` file is ESM; tsc under moduleResolution: nodenext
-  // resolves via the package's "import" condition and uses the .d.ts types.
   writeFileSync(
     join(consumerDirectory, "smoke.ts"),
     [
@@ -206,12 +203,6 @@ try {
       "",
     ].join("\n")
   );
-  // CJS-side smoke. `.cts` files are CommonJS regardless of the
-  // consumer's package.json `type` field. Under moduleResolution: nodenext,
-  // tsc resolves these imports via the package's "require" condition and
-  // uses the .d.cts types. This catches the dual-mode-types bug class:
-  // if `require` resolves to ESM-typed .d.ts, tsc fails with a
-  // module-format mismatch.
   writeFileSync(
     join(consumerDirectory, "smoke.cts"),
     [
@@ -338,7 +329,6 @@ function assertExportTypesUseDist(installedPackageDirectory: string) {
   assertSampleExport(installedPackageDirectory, packageJson);
 
   for (const [exportPath, exportValue] of Object.entries(packageJson.exports)) {
-    // Top-level "types" fallback (kept for any future flat-shape entries).
     if (exportValue.types !== undefined) {
       assertTypesPathPointsAtDist(
         installedPackageDirectory,
@@ -346,7 +336,6 @@ function assertExportTypesUseDist(installedPackageDirectory: string) {
         exportValue.types
       );
     }
-    // Nested conditional types — the supported shape for code subpaths.
     for (const condition of ["import", "require"] as const) {
       const conditionValue = exportValue[condition];
       if (

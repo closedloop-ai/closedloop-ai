@@ -43,17 +43,10 @@ export type TableViewMenuProps = Readonly<{
   view?: TableViewMode;
   onChangeView?: (view: TableViewMode) => void;
   onResetView?: () => void;
-  /** Label for the generic reset action. Defaults to "Reset view". */
   resetLabel?: string;
   onResetToStackRank?: () => void;
   columnsHeading?: string;
-  /**
-   * Trigger button label. Defaults to "View"; pass a clearer word (e.g.
-   * "Columns") when a sibling control already owns the "view" concept, so two
-   * adjacent buttons don't both read as "the table's view".
-   */
   label?: string;
-  /** Popover edge to align to the trigger. Defaults to "end" (right-aligned). */
   align?: "start" | "end";
 }>;
 
@@ -80,8 +73,6 @@ function GroupBySegmented({
   options: TableViewMenuGroupOption[];
   onChange: (value: string) => void;
 }>) {
-  // "Group by" is on screen already; a `radiogroup` needs it as a real
-  // accessible name, not just an adjacent paragraph (WCAG 2.2 SC 1.3.1).
   const labelId = useId();
   return (
     <div className="px-1 pt-1 pb-4">

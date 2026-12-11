@@ -2,15 +2,6 @@ import { DocsHelpMatchField } from "@repo/app/help/lib/docs-help-payload";
 import { describe, expect, it } from "vitest";
 import { searchDocsCorpus } from "../docs-search";
 
-/**
- * ISS-10006 — web's docs index.
- *
- * The heading-first ordering is the load-bearing part: a heading hit is the ONLY
- * kind that carries a `headingSlug`, and that slug is what turns "open the page"
- * into "land on the section". A ranking that preferred a title match would leave
- * `pendingHeadingSlug` permanently null and the surface's deep-link path dead on
- * this host, with nothing anywhere reporting it.
- */
 const LOOPS = {
   body: "A loop runs until the work is correct. Ghost detection catches a stalled one.",
   group: "Mechanisms",
@@ -36,8 +27,6 @@ describe("searchDocsCorpus", () => {
     expect(hits[0]?.path).toBe(LOOPS.path);
     expect(hits[0]?.matchField).toBe(DocsHelpMatchField.Heading);
     expect(hits[0]?.headingSlug).toBe("ghost-detection");
-    // The paired positive on the loser: it is RETURNED, just second. A ranking
-    // test that only asserted the winner would pass on a search that dropped it.
     expect(hits[1]?.path).toBe(JUDGES.path);
     expect(hits[1]?.matchField).toBe(DocsHelpMatchField.Title);
     expect(hits[1]?.headingSlug).toBeUndefined();
@@ -65,15 +54,10 @@ describe("searchDocsCorpus", () => {
     const reversed = searchDocsCorpus([LOOPS], "detection ghost");
 
     expect(forward.map((hit) => hit.path)).toEqual([LOOPS.path]);
-    // The whole point of tokenizing: a raw substring match answers the second
-    // query with nothing while answering the first with the page.
     expect(reversed.map((hit) => hit.path)).toEqual([LOOPS.path]);
   });
 
   it("drops a page that carries only some of the terms", () => {
-    // "rubrics" is JUDGES-only and "loop" is LOOPS-only, so neither page holds
-    // both and AND semantics leave the set empty. Paired with the positive
-    // above, this is what separates AND from OR.
     expect(searchDocsCorpus(CORPUS, "rubrics loop")).toHaveLength(0);
   });
 
@@ -91,11 +75,8 @@ describe("searchDocsCorpus", () => {
       title: `Loops ${index}`,
     }));
 
-    // Every page matches; the default cap is desktop's `DEFAULT_LIMIT`.
     expect(searchDocsCorpus(corpus, "loop")).toHaveLength(20);
     expect(searchDocsCorpus(corpus, "loop", 5)).toHaveLength(5);
-    // Floors at 1 and ceilings at desktop's MAX_LIMIT rather than trusting the
-    // caller at either end.
     expect(searchDocsCorpus(corpus, "loop", 0)).toHaveLength(1);
     expect(searchDocsCorpus(corpus, "loop", 999)).toHaveLength(40);
   });

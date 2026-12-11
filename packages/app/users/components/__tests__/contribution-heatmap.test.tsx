@@ -3,8 +3,6 @@ import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { ContributionHeatmap } from "../contribution-heatmap";
 
-// Three consecutive days spanning a Sunday boundary: Sat 2026-03-07 (dow 6),
-// Sun 2026-03-08 (dow 0, starts a new week column), Mon 2026-03-09.
 const data: ContributionDay[] = [
   { date: "2026-03-07", count: 0 },
   { date: "2026-03-08", count: 1 },
@@ -23,10 +21,6 @@ describe("ContributionHeatmap", () => {
   it("labels each cell with a human date and count, not color alone", () => {
     render(<ContributionHeatmap data={data} />);
 
-    // Singular vs. plural, and the value is in the accessible name (and a
-    // tooltip) so SR/keyboard/mouse users can read activity that sighted users
-    // get from the color ramp. Dates read as "Mar 8, 2026", not the ISO string
-    // a screen reader spells out as digits and dashes.
     expect(
       screen.getByRole("gridcell", { name: "Mar 8, 2026: 1 contribution" })
     ).toBeInTheDocument();
@@ -47,8 +41,6 @@ describe("ContributionHeatmap", () => {
     );
     expect(tabbable).toHaveLength(1);
     for (const cell of cells) {
-      // Every cell is at least programmatically focusable (0 or -1), never
-      // untabbable/undefined.
       expect(["0", "-1"]).toContain(cell.getAttribute("tabindex"));
     }
   });
@@ -56,9 +48,6 @@ describe("ContributionHeatmap", () => {
   it("exposes weekday rows, not week-column rows", () => {
     render(<ContributionHeatmap data={data} />);
 
-    // The grid is transposed: 7 weekday rows (Sun..Sat), each holding the weeks
-    // as gridcells, so a year reads as 7 rows not ~53. Sat/Sun/Mon land in three
-    // different weekday rows.
     const rows = screen.getAllByRole("row");
     expect(rows).toHaveLength(7);
     const populatedRows = rows.filter(

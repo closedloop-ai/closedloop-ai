@@ -25,7 +25,6 @@ import type {
   ArtifactStatusView,
 } from "@repo/app/shared/lib/artifact-status-view-contract";
 
-/** Builds a champion facet while preserving the canonical fold object by identity. */
 export function artifactStatusFacet(
   vocabulary: ArtifactStatusVocabularyType,
   raw: string | null | undefined
@@ -37,7 +36,6 @@ export function artifactStatusFacet(
   };
 }
 
-/** Adds real artifact identity to a canonical status facet. */
 export function artifactStatusView(
   artifactId: string,
   vocabulary: ArtifactStatusVocabularyType,
@@ -49,7 +47,6 @@ export function artifactStatusView(
   };
 }
 
-/** Selects the persisted status vocabulary for a Document-table subtype. */
 export function documentStatusVocabulary(
   documentType: DocumentType
 ): ArtifactStatusVocabularyType {
@@ -58,7 +55,6 @@ export function documentStatusVocabulary(
     : ArtifactStatusVocabulary.Document;
 }
 
-/** Builds a Document/Issue champion facet from the owning subtype. */
 export function documentStatusFacet(
   documentType: DocumentType,
   raw: string | null | undefined
@@ -66,7 +62,6 @@ export function documentStatusFacet(
   return artifactStatusFacet(documentStatusVocabulary(documentType), raw);
 }
 
-/** Builds a Document/Issue champion view from real row identity. */
 export function documentStatusView(
   artifactId: string,
   documentType: DocumentType,
@@ -79,13 +74,6 @@ export function documentStatusView(
   );
 }
 
-/**
- * Builds a Session facet from the displayed status, keeping the producer's raw
- * value as evidence only. ISS-10364 (operator ruling: "Unparsable status are
- * already converted to Active on import. Don't distinguish"): an unrecognized
- * or absent raw status never makes a Session read Unknown, so the normalized
- * value always comes from the folded displayed status.
- */
 export function sessionStatusFacet(
   displayed: string | null | undefined,
   raw?: string | null
@@ -101,7 +89,6 @@ export function sessionStatusFacet(
   };
 }
 
-/** Adds real Session identity to the raw-plus-displayed facet. */
 export function sessionStatusView(
   artifactId: string,
   displayed: string | null | undefined,
@@ -110,7 +97,6 @@ export function sessionStatusView(
   return { ...sessionStatusFacet(displayed, raw), artifactId };
 }
 
-/** Builds the Branch view used by mixed artifact rows that carry GitHub PR state. */
 export function branchPullRequestStatusFacet(
   raw: string | null | undefined
 ): ArtifactStatusFacet {
@@ -124,7 +110,6 @@ export function branchPullRequestStatusFacet(
   };
 }
 
-/** Builds the Branch view used by mixed artifact rows that carry GitHub PR state. */
 export function branchPullRequestStatusView(
   artifactId: string,
   raw: string | null | undefined
@@ -154,7 +139,7 @@ function foldArtifactStatus(
   }
 }
 
-function isGitHubPullRequestState(
+export function isGitHubPullRequestState(
   raw: string | null | undefined
 ): raw is GitHubPRStateType {
   return (

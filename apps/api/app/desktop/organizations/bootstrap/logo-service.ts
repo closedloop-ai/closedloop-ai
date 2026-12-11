@@ -53,7 +53,6 @@ export const desktopBootstrapLogoService = {
       new GetObjectCommand({
         Bucket: config.FILE_ATTACHMENTS_BUCKET,
         Key: logoKey(bootstrapId),
-        // S3 enforces this range even if an object was replaced with larger bytes.
         Range: `bytes=0-${logo.size}`,
       })
     );
@@ -77,8 +76,5 @@ export const desktopBootstrapLogoService = {
 };
 
 function logoKey(bootstrapId: string): string {
-  // One object per bootstrap bounds staging. The existing attachments/ orphan
-  // sweep removes abandoned uploads after 15m, beyond the 5m bootstrap TTL.
-  // Hashing keeps identifiers out of storage paths and prevents path injection.
   return `attachments/desktop-bootstrap/${createHash("sha256").update(bootstrapId).digest("hex")}/logo`;
 }

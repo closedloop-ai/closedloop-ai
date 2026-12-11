@@ -5,10 +5,6 @@ import {
 } from "@repo/api/src/types/custom-field";
 import { withDb } from "@repo/database";
 
-/**
- * ISS-12552 flag-off parity: document custom fields a parity suite creates,
- * tracked so its cleanup can remove them (values first).
- */
 export function createDocumentCustomFieldTracker() {
   const fieldIds = new Set<string>();
   return {
@@ -43,7 +39,6 @@ export function createDocumentCustomFieldTracker() {
   };
 }
 
-/** What a document update left stored: its title, status and field values. */
 export async function readStoredDocument(documentId: string) {
   return await withDb(async (db) => {
     const artifact = await db.artifact.findUniqueOrThrow({

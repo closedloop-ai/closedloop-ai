@@ -1,24 +1,15 @@
-/**
- * Unit tests for documentService.batchFetchDocumentMeta method.
- *
- * Tests org-scoped slug-to-metadata lookups with mocked database.
- */
-
 import { DocumentType } from "@repo/api/src/types/document";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mockWithDbCall } from "../utils/db-helpers";
 
-vi.mock("@repo/database", () => ({
+vi.mock("@repo/database", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   withDb: Object.assign(vi.fn(), { tx: vi.fn() }),
-  ArtifactType: {
-    DOCUMENT: "DOCUMENT",
-    BRANCH: "BRANCH",
-    DEPLOYMENT: "DEPLOYMENT",
-  },
 }));
 
 import { withDb } from "@repo/database";
 import { documentService } from "@/app/documents/document-service";
+import { sourceVisibleArtifactWhere } from "@/lib/github/source-access";
 
 describe("documentService.batchFetchDocumentMeta", () => {
   beforeEach(() => {
@@ -54,6 +45,7 @@ describe("documentService.batchFetchDocumentMeta", () => {
         organizationId: "org-1",
         slug: { in: ["prd-abc", "plan-xyz"] },
         type: "DOCUMENT",
+        AND: [sourceVisibleArtifactWhere("org-1")],
       },
       select: { slug: true, name: true, subtype: true },
     });
@@ -105,8 +97,6 @@ describe("documentService.batchFetchDocumentMeta", () => {
   });
 
   it("slugs from a different organization are absent from returned map", async () => {
-    // Only org-1's artifacts are returned; org-2 artifacts are not
-    // because the query is scoped to organizationId: "org-1"
     const mockDb = {
       artifact: {
         findMany: vi
@@ -123,12 +113,10 @@ describe("documentService.batchFetchDocumentMeta", () => {
       "other-org-slug",
     ]);
 
-    // other-org-slug was not returned by DB (scoped to org-1), so it's absent
     expect(result).toEqual({
       "prd-abc": { title: "Org 1 PRD", type: DocumentType.Prd },
     });
     expect(result).not.toHaveProperty("other-org-slug");
-    // Verify the query was org-scoped
     expect(mockDb.artifact.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({ organizationId: "org-1" }),

@@ -64,7 +64,6 @@ describe("formatSessionTraceCost", () => {
   });
 
   it("keeps four places on any sub-dollar spend, including zero", () => {
-    // pins current behavior; looks odd because the docstring promises four places only below one cent
     expect(formatSessionTraceCost(0.01)).toBe("$0.0100");
     expect(formatSessionTraceCost(0.0402)).toBe("$0.0402");
     expect(formatSessionTraceCost(0.5)).toBe("$0.5000");
@@ -77,7 +76,6 @@ describe("formatSessionTraceCost", () => {
   });
 
   it("prints a negative spend after the dollar sign", () => {
-    // pins current behavior; looks odd because the sign lands after the currency symbol
     expect(formatSessionTraceCost(-0.5)).toBe("$-0.5000");
   });
 });

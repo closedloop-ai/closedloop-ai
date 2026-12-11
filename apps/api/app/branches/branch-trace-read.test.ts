@@ -105,8 +105,6 @@ describe("readCloudBranchTrace", () => {
     expect(response?.traceState?.completeness.state).toBe(
       BranchTraceCompletenessState.Complete
     );
-    // ISS-9112: three linked sessions, ONE hydration read. The literal is the
-    // whole point — it was 3 before, one per session.
     expect(
       sessionDetailReadMocks.readAgentSessionDetailInputs
     ).toHaveBeenCalledTimes(1);

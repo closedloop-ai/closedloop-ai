@@ -6,13 +6,6 @@ import {
   type DeletionEffects,
 } from "../deletion-scope-review";
 
-/**
- * ISS-12539, PR #8878 review: if the dialog ever confirms without the ids in
- * scope, the entry point must not hand the host an empty scope as if a
- * deletion had been asked for. The dialog is replaced by a stub that breaks
- * that contract, which the real dialog cannot be made to do. Strings are test
- * fixtures, not product copy.
- */
 const confirmOutcome = vi.hoisted(() => ({ value: "" }));
 
 vi.mock("../delete-confirmation-dialog", () => ({

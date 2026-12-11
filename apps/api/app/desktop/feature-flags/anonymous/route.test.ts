@@ -17,8 +17,6 @@ vi.mock("@/lib/desktop-analytics-handler", () => ({
   consumeDesktopAnalyticsPreAuthBudget: mocks.budget,
 }));
 
-// The PostHog edge, mocked BELOW the real service, so what the route returns is
-// what the shipped service builds from PostHog's answer.
 vi.mock("@repo/analytics/feature-flags", () => ({
   getAllFeatureFlagsForDistinctId: mocks.getAllFeatureFlagsForDistinctId,
   isFeatureFlagEnabledForDistinctId: mocks.isFeatureFlagEnabledForDistinctId,
@@ -32,18 +30,13 @@ describe("GET /desktop/feature-flags/anonymous (ISS-11945)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.budget.mockReturnValue(true);
-    // PostHog would answer true for ANY key this id asks about, and the whole
-    // assignment carries a key outside the allow-list.
     mocks.isFeatureFlagEnabledForDistinctId.mockResolvedValue(true);
     mocks.getAllFeatureFlagsForDistinctId.mockResolvedValue({
       "agents-nav": true,
-      "desktop-session-replay": true,
     });
   });
 
-  // The key is a literal on purpose: it names a PostHog flag (928548) this repo
-  // does not own, so a rename of the shared constant must turn this red.
-  it("answers only the allow-listed replay key, evaluated for the install's node_uuid", async () => {
+  it("answers only the retired replay assignment without querying PostHog", async () => {
     const response = await GET(anonymousRequest(NODE_UUID));
 
     expect(response.status).toBe(200);
@@ -52,27 +45,24 @@ describe("GET /desktop/feature-flags/anonymous (ISS-11945)", () => {
       resolved: true,
       flags: { "desktop-session-replay": true },
     });
-    expect(mocks.isFeatureFlagEnabledForDistinctId.mock.calls).toEqual([
-      ["desktop-session-replay", NODE_UUID],
-    ]);
+    expect(mocks.isFeatureFlagEnabledForDistinctId).not.toHaveBeenCalled();
     expect(mocks.getAllFeatureFlagsForDistinctId).not.toHaveBeenCalled();
     expect(mocks.budget).toHaveBeenCalledWith(NODE_UUID);
   });
 
-  it("reports an unanswered evaluation as resolved:false, not as the key being off", async () => {
+  it("keeps replay enabled when PostHog is unavailable", async () => {
     mocks.isFeatureFlagEnabledForDistinctId.mockResolvedValue(null);
 
     const response = await GET(anonymousRequest(NODE_UUID));
 
     expect((await response.json()).data).toEqual({
       userId: NODE_UUID,
-      resolved: false,
-      flags: {},
+      resolved: true,
+      flags: { "desktop-session-replay": true },
     });
   });
 
   it.each([
-    // Version nibble 1: a well-formed UUID, but not v4.
     ["a non-v4 UUID", "11111111-1111-1111-8111-111111111111"],
     ["a non-UUID", "../../not-a-uuid"],
     ["an empty value", ""],

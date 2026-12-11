@@ -1,12 +1,3 @@
-/**
- * Unit tests for the DOM helpers `grid-table.stories.tsx`'s `play` functions
- * read the header and body through.
- *
- * `headerColumnIds` identifies the header by ELIMINATION — the one `role="row"`
- * that is not a body row — so a render that paints no header at all would
- * otherwise return the ids of whatever row happened to come first. The guard
- * that stops it is what a passing play never reaches, so it is pinned here.
- */
 import { describe, expect, it } from "vitest";
 import {
   bodyRows,
@@ -14,7 +5,6 @@ import {
   headerColumnIds,
 } from "../stories/grid-table-play-helpers";
 
-/** A detached canvas built from markup, so no story has to mount. */
 function canvas(html: string): HTMLElement {
   const element = document.createElement("div");
   element.innerHTML = html;

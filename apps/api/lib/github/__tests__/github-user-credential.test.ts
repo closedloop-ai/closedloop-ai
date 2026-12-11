@@ -23,8 +23,6 @@ vi.mock("@repo/github/user-token-auth", () => ({
   getUserTokenOctokit: mockGetUserTokenOctokit,
 }));
 
-// PLN-1742 M5 tail: Clerk is the ONLY user-credential source, so every case
-// wires the Clerk answer it means to exercise.
 vi.mock("@repo/auth/server", () => ({
   clerkClient: vi.fn(),
 }));
@@ -35,15 +33,6 @@ import {
   resolveGitHubUserCredential,
   resolveGitHubUserIdentity,
 } from "@/lib/github/github-user-credential";
-
-/**
- * `resolveGitHubUserIdentity` is the token-free twin of
- * `resolveGitHubUserCredential`: the Clerk link flow (`clerk-link-service.ts`)
- * asks it which GitHub account a user holds without spending the credential.
- * Its callers mock it, so these cases drive its real body, and each denial is
- * checked against the credential path on the same wiring so the two answers
- * cannot drift apart.
- */
 
 const mockWithDb = withDb as unknown as ReturnType<typeof vi.fn> & {
   tx: ReturnType<typeof vi.fn>;
@@ -63,10 +52,6 @@ const REGISTRY_ROW = {
 
 const INPUT = { organizationId: "org-1", userId: "user-1", now: NOW };
 
-/**
- * The registry read/write the Clerk lane performs on its own `withDb`, and
- * the user row its Clerk id comes from.
- */
 function wireDb(connection: typeof REGISTRY_ROW | null = REGISTRY_ROW) {
   const db = {
     user: { findUnique: vi.fn().mockResolvedValue({ clerkId: "c_1" }) },

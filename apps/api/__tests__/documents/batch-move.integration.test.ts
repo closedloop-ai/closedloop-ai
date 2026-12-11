@@ -1,7 +1,3 @@
-/**
- * Integration tests for batch move artifacts service method.
- * Tests cross-project artifact moves with atomicity.
- */
 import { DocumentStatus } from "@repo/api/src/types/document";
 import { Result, Status } from "@repo/api/src/types/result";
 import { ArtifactSubtype, ArtifactType, withDb } from "@repo/database";
@@ -16,7 +12,6 @@ import {
   createTestUser,
 } from "../utils/db-helpers";
 
-// Skip integration tests if no DATABASE_URL is configured
 const env = keys();
 const hasDatabase = !!env.DATABASE_URL;
 
@@ -32,7 +27,6 @@ describe.skipIf(!hasDatabase)("batchMove artifacts", () => {
         name: "Project B",
       });
 
-      // Create 3 artifacts in project A
       const artifact1 = await withDb((db) =>
         db.artifact.create({
           data: {
@@ -78,17 +72,12 @@ describe.skipIf(!hasDatabase)("batchMove artifacts", () => {
         })
       );
 
-      // Move all 3 to project B
       const result = await documentBatchMoveService.batchMove(
         [artifact1.id, artifact2.id, artifact3.id],
         projectBId,
         orgId
       );
 
-      // ISS-9158: the service hands the route each row's project transition,
-      // read in the same transaction as the write, so the activity feed can
-      // record where the document came FROM. Matched by artifact id: the
-      // locking read orders by id, not by request order.
       if (!result.ok) {
         throw new Error(`expected ok, got ${result.error}`);
       }
@@ -111,7 +100,6 @@ describe.skipIf(!hasDatabase)("batchMove artifacts", () => {
           }))
       );
 
-      // Verify all artifacts now have projectId: projectBId
       const artifacts = await withDb((db) =>
         db.artifact.findMany({
           where: {

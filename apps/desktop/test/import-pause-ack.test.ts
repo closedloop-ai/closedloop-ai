@@ -163,7 +163,6 @@ describe("import pause acknowledgment", () => {
     const poll = vi
       .spyOn(playwrightExpect, "poll")
       .mockImplementation((probe, options) => {
-        // Playwright consumes its interval array before the assertion completes.
         if (typeof options === "string") {
           pollOptions = options;
         } else {
@@ -306,7 +305,6 @@ describe("failure diagnostic boundaries", () => {
   });
 });
 
-/** Exercise the real Playwright poller without real readiness-probe delays. */
 async function pollImportPause(probe: () => Promise<boolean>): Promise<void> {
   await playwrightExpect.poll(probe, { intervals: [0], timeout: 0 }).toBe(true);
 }

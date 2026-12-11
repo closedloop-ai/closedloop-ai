@@ -1,43 +1,16 @@
 // gardener-support: test and story data, not shipped
-/**
- * AST primitives for structural source guards (FEA-4112).
- *
- * AGENTS.md → "Test Practices": a unit test must not read TypeScript source and
- * assert on the raw text. Parsing the file with `ts.createSourceFile` and
- * asserting on the resolved AST is the sanctioned mechanism for structural
- * boundary invariants ("module X must not import Y") — it is immune to comments
- * and resilient to reformatting, neither of which is true of a regex over the
- * file text.
- *
- * Test-only: this module pulls `node:fs` and the TypeScript compiler, so it must
- * never be imported from shipped component code.
- */
+
 import { readFileSync } from "node:fs";
 import ts from "typescript6";
 
 export type SourceImport = {
-  /**
-   * For a string-literal specifier, its VALUE. For a computed one
-   * (`import(moduleName)`), the source text of the expression instead — which
-   * can never equal a real module path, so a "must not import Y" guard is
-   * unaffected while a "declares no edges" guard still sees the edge.
-   */
   specifier: string;
-  /**
-   * True when the specifier is not a string literal, so no module path can be
-   * resolved from the source alone. A computed load is still reported: dropping
-   * it would let `import(moduleName)` sail past a no-edges guard.
-   */
+
   computed: boolean;
-  /**
-   * Imported binding names. Aliased named imports report the ORIGINAL name
-   * (`import { a as b }` → `a`), since that is the contract being guarded.
-   * Empty for `export … from` and bare/dynamic loads.
-   */
+
   names: string[];
 };
 
-/** Parse a `.ts`/`.tsx` file into a `ts.SourceFile`. */
 export function parseSourceFileAt(absolutePath: string): ts.SourceFile {
   const scriptKind = absolutePath.endsWith(".tsx")
     ? ts.ScriptKind.TSX
@@ -46,17 +19,11 @@ export function parseSourceFileAt(absolutePath: string): ts.SourceFile {
     absolutePath,
     readFileSync(absolutePath, "utf8"),
     ts.ScriptTarget.Latest,
-    false,
+    true,
     scriptKind
   );
 }
 
-/**
- * Every module edge the file declares: static imports, `export … from`
- * re-exports, dynamic `import(…)`, and `require(…)` — so a guard cannot be
- * sidestepped by switching import form, nor by computing the target
- * (`import(moduleName)`), which is reported with `computed: true`.
- */
 export function importsOf(sourceFile: ts.SourceFile): SourceImport[] {
   return collectPreOrder(sourceFile, (node) => {
     const specifier = moduleSpecifierOf(node, sourceFile);
@@ -66,59 +33,12 @@ export function importsOf(sourceFile: ts.SourceFile): SourceImport[] {
   });
 }
 
-/**
- * Every identifier the file mentions, including property-access names
- * (`process.env` → `process`, `env`), JSX attribute names, and type references.
- * Names inside comments are — by construction — not here.
- */
 export function identifierNamesIn(sourceFile: ts.SourceFile): string[] {
   return collectPreOrder(sourceFile, (node) =>
     ts.isIdentifier(node) ? node.text : undefined
   );
 }
 
-/**
- * Every identifier the file REFERENCES — {@link identifierNamesIn} minus the
- * positions where an identifier is a member NAME rather than a reference to a
- * binding: the right-hand side of a property access, a property or method name
- * in an object literal, type literal, interface, or enum, and a JSX attribute
- * name.
- *
- * Use this for "this module must not touch global X" guards. `identifierNamesIn`
- * reports `process` for `metadata.process` and for `{ process: string }`, so a
- * guard built on it fails a module that never named the Node global at all
- * (whitlockk). `process.env` still reports `process`, because there the identifier
- * IS the reference — only `env` is a member name.
- *
- * It does NOT resolve shadowing: a module declaring its own `const process`
- * still reports the name, because that needs a binder rather than a walk. A
- * guard whose subject is a global should read that as the remaining gap.
- */
-export function referencedIdentifierNamesIn(
-  sourceFile: ts.SourceFile
-): string[] {
-  const names: string[] = [];
-  const visit = (node: ts.Node): void => {
-    if (ts.isIdentifier(node)) {
-      names.push(node.text);
-      return;
-    }
-    const memberName = memberNameOf(node);
-    node.forEachChild((child) => {
-      if (child !== memberName) {
-        visit(child);
-      }
-    });
-  };
-  visit(sourceFile);
-  return names;
-}
-
-/**
- * Every string-literal VALUE in the file, including template-literal chunks and
- * module specifiers. Use this for tokens that only make sense as a substring of
- * a literal (route paths, IPC channel names).
- */
 export function stringLiteralsIn(sourceFile: ts.SourceFile): string[] {
   return collectPreOrder(sourceFile, (node) =>
     isTextLiteral(node) ? node.text : undefined
@@ -130,14 +50,11 @@ function moduleSpecifierOf(
   sourceFile: ts.SourceFile
 ): ModuleSpecifier | undefined {
   if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
-    // A specifier-less `export { a }` re-exports nothing and is not an edge.
     return node.moduleSpecifier === undefined
       ? undefined
       : specifierOf(node.moduleSpecifier, sourceFile);
   }
   if (isModuleLoadCall(node)) {
-    // An argument-less `require()` is still module-load syntax; fall back to
-    // the callee so the edge is reported rather than dropped.
     return specifierOf(node.arguments[0] ?? node.expression, sourceFile);
   }
   return undefined;
@@ -194,11 +111,6 @@ function isTextLiteral(node: ts.Node): node is ts.LiteralLikeNode {
   );
 }
 
-/**
- * The one pre-order walk every collector above shares: visit a node, keep
- * whatever `pick` returns for it, then recurse. Pre-order and depth-first, so
- * results come back in source order — which is what the guards read like.
- */
 function collectPreOrder<T>(
   sourceFile: ts.SourceFile,
   pick: (node: ts.Node) => T | undefined
@@ -215,15 +127,8 @@ function collectPreOrder<T>(
   return collected;
 }
 
-/** A resolved module edge before its imported names are attached. */
 type ModuleSpecifier = Omit<SourceImport, "names">;
 
-/**
- * Reads one specifier position. A string literal reports its value; anything
- * else — an identifier, a template with substitutions, a call — reports its
- * source text and is flagged `computed`, because the alternative is dropping
- * the edge and letting the load form defeat the guard.
- */
 function specifierOf(
   node: ts.Node,
   sourceFile: ts.SourceFile
@@ -234,20 +139,6 @@ function specifierOf(
     : { computed: false, specifier: literal };
 }
 
-/**
- * The child of `node` that is a member NAME rather than a reference to a
- * binding, or `undefined` when the node has none.
- *
- * A SHORTHAND property (`{ process }`) is deliberately absent: there the single
- * identifier is both the key and the reference, so skipping it would drop a real
- * use of the binding.
- *
- * A COMPUTED name (`{ [process]: v }`) is absent for the same reason: the
- * brackets are evaluated, so every identifier inside them READS a binding. The
- * name positions that ARE member names — `a.b`, a qualified type name, a JSX
- * attribute — cannot be computed, so this only arises on the property, method,
- * and enum-member branch.
- */
 function memberNameOf(node: ts.Node): ts.Node | undefined {
   if (ts.isPropertyAccessExpression(node)) {
     return node.name;
@@ -266,13 +157,200 @@ function memberNameOf(node: ts.Node): ts.Node | undefined {
     ts.isMethodDeclaration(node) ||
     ts.isEnumMember(node)
   ) {
-    // Returning the `ComputedPropertyName` wrapper would make the walk skip the
-    // bracketed expression with it, silently dropping a real read of the
-    // binding. Yielding it instead lets the walk descend, where `[Foo.bar]`
-    // resolves through the property-access branch above and a LITERAL key
-    // (`["process"]`, `[0]`) contributes nothing, because only identifiers are
-    // collected (tamsinb review on PR #7206).
     return ts.isComputedPropertyName(node.name) ? undefined : node.name;
   }
   return undefined;
+}
+
+/**
+ * Every REFERENCE the file makes to one of `globals`, as names in source
+ * order, for "this module must not touch global X" guards (ISS-10191).
+ *
+ * Two kinds of mention are not references and are dropped:
+ * - a member NAME: the right-hand side of a property access, a property or
+ *   method name in an object literal, type literal, interface, or enum, and a
+ *   JSX attribute name. `metadata.process` and `{ process: string }` never
+ *   name the Node global (whitlockk, PR #7206); `process.env` still reports
+ *   `process`, because there the identifier IS the reference.
+ * - a SHADOWED name: one resolving to a binding the file itself declares — a
+ *   variable, parameter, function, class, or type — that stands in for the
+ *   global rather than copying it.
+ *
+ * Three bindings are not shadows and stay reported: an import (a module
+ * coupling, so dropping it would let `import { ipcRenderer }` past a guard),
+ * an ambient `declare` (it describes the real global), and a copy of a
+ * same-named member (`const process = globalThis.process`,
+ * `const { process } = globalThis`), which still reads the global.
+ *
+ * Scope comes from the compiler's binder over this one file (`noLib`, no
+ * module resolution), so a real global is simply an unresolved name. The
+ * binder only runs when one of `globals` is mentioned at all.
+ */
+export function unshadowedReferencesTo(
+  sourceFile: ts.SourceFile,
+  globals: ReadonlySet<string>
+): string[] {
+  const candidates = referenceIdentifiersIn(sourceFile).filter((identifier) =>
+    globals.has(identifier.text)
+  );
+  if (candidates.length === 0) {
+    return [];
+  }
+  const checker = singleFileChecker(sourceFile);
+  return candidates
+    .filter((identifier) => !isShadowed(checker, identifier, sourceFile))
+    .map((identifier) => identifier.text);
+}
+
+/** Every identifier in a reference position: all but member names. */
+function referenceIdentifiersIn(sourceFile: ts.SourceFile): ts.Identifier[] {
+  const identifiers: ts.Identifier[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isIdentifier(node)) {
+      identifiers.push(node);
+      return;
+    }
+    const memberName = memberNameOf(node);
+    node.forEachChild((child) => {
+      if (child !== memberName) {
+        visit(child);
+      }
+    });
+  };
+  visit(sourceFile);
+  return identifiers;
+}
+
+/**
+ * A type checker over `sourceFile` alone. With `noLib` and `noResolve` the
+ * root is the only file the program asks for, so the host serves it for any
+ * name rather than depending on how the compiler normalizes the path.
+ */
+function singleFileChecker(sourceFile: ts.SourceFile): ts.TypeChecker {
+  const options: ts.CompilerOptions = {
+    noLib: true,
+    noResolve: true,
+    target: ts.ScriptTarget.Latest,
+    jsx: ts.JsxEmit.Preserve,
+  };
+  const host: ts.CompilerHost = {
+    fileExists: () => true,
+    getCanonicalFileName: (fileName) => fileName,
+    getCurrentDirectory: () => "",
+    getDefaultLibFileName: () => "lib.d.ts",
+    getNewLine: () => "\n",
+    getSourceFile: () => sourceFile,
+    readFile: () => undefined,
+    useCaseSensitiveFileNames: () => true,
+    writeFile: () => undefined,
+  };
+  return ts
+    .createProgram([sourceFile.fileName], options, host)
+    .getTypeChecker();
+}
+
+function isShadowed(
+  checker: ts.TypeChecker,
+  identifier: ts.Identifier,
+  sourceFile: ts.SourceFile
+): boolean {
+  return (valueSymbolOf(checker, identifier)?.declarations ?? []).some(
+    (declaration) =>
+      declaration.getSourceFile() === sourceFile &&
+      !isImportBinding(declaration) &&
+      !isAmbient(declaration) &&
+      !copiesSameNamedMember(declaration)
+  );
+}
+
+/**
+ * A shorthand property and an export specifier carry their own symbol, so
+ * each is followed to the value it reads.
+ */
+function valueSymbolOf(
+  checker: ts.TypeChecker,
+  identifier: ts.Identifier
+): ts.Symbol | undefined {
+  const parent = identifier.parent;
+  if (ts.isShorthandPropertyAssignment(parent) && parent.name === identifier) {
+    return checker.getShorthandAssignmentValueSymbol(parent);
+  }
+  if (ts.isExportSpecifier(parent)) {
+    return checker.getExportSpecifierLocalTargetSymbol(parent);
+  }
+  return checker.getSymbolAtLocation(identifier);
+}
+
+function isImportBinding(declaration: ts.Declaration): boolean {
+  return (
+    ts.isImportSpecifier(declaration) ||
+    ts.isImportClause(declaration) ||
+    ts.isNamespaceImport(declaration) ||
+    ts.isImportEqualsDeclaration(declaration)
+  );
+}
+
+/** True inside a `declare` statement or a `declare global` block. */
+function isAmbient(declaration: ts.Node): boolean {
+  for (let node: ts.Node | undefined = declaration; node; node = node.parent) {
+    const modifiers = ts.canHaveModifiers(node) ? ts.getModifiers(node) : [];
+    if (
+      modifiers?.some(
+        (modifier) => modifier.kind === ts.SyntaxKind.DeclareKeyword
+      )
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * `const process = globalThis.process` and `const { process } = globalThis`
+ * bind a COPY of a member with the binding's own name — the global itself, in
+ * every case a guard cares about.
+ */
+function copiesSameNamedMember(declaration: ts.Declaration): boolean {
+  if (ts.isBindingElement(declaration)) {
+    const key = declaration.propertyName ?? declaration.name;
+    return (
+      ts.isObjectBindingPattern(declaration.parent) &&
+      ts.isIdentifier(key) &&
+      ts.isIdentifier(declaration.name) &&
+      key.text === declaration.name.text
+    );
+  }
+  if (
+    !(
+      ts.isVariableDeclaration(declaration) &&
+      ts.isIdentifier(declaration.name) &&
+      declaration.initializer
+    )
+  ) {
+    return false;
+  }
+  const source = unwrapped(declaration.initializer);
+  const member = ts.isPropertyAccessExpression(source)
+    ? source.name.text
+    : literalTextOf(
+        ts.isElementAccessExpression(source)
+          ? source.argumentExpression
+          : undefined
+      );
+  return member === declaration.name.text;
+}
+
+/** `(x)`, `x as T`, `x satisfies T`, `<T>x`, and `x!` all evaluate to `x`. */
+function unwrapped(expression: ts.Expression): ts.Expression {
+  let inner = expression;
+  while (
+    ts.isParenthesizedExpression(inner) ||
+    ts.isAsExpression(inner) ||
+    ts.isSatisfiesExpression(inner) ||
+    ts.isTypeAssertionExpression(inner) ||
+    ts.isNonNullExpression(inner)
+  ) {
+    inner = inner.expression;
+  }
+  return inner;
 }

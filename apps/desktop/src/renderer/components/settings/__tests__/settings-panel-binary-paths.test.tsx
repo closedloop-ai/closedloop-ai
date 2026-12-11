@@ -45,13 +45,6 @@ function installDesktopApi(
   });
 }
 
-/**
- * The CLI Tools card subtree.
- *
- * ISS-10246: this suite mounts `DesktopAppPanel`, which renders Security beside
- * CLI Tools, and the global sandbox card there has a "Save" button of its own.
- * Scoping keeps every assertion below a statement about the binary-path row.
- */
 function cliToolsCard(): ReturnType<typeof within> {
   const card = screen.getByText("CLI Tools").closest('[data-slot="card"]');
   if (card === null) {
@@ -65,7 +58,6 @@ function cliToolsSaveButton(): HTMLElement {
 }
 
 async function openClaudeEditor(badValue: string) {
-  // The claude row is the first listed tool; enter its edit mode.
   const editButtons = await screen.findAllByRole("button", { name: "Edit" });
   fireEvent.click(editButtons[0]);
   const input = await screen.findByLabelText("claude");
@@ -86,8 +78,6 @@ describe("Settings CLI Tools binary path loading", () => {
     });
     render(<DesktopAppPanel />);
 
-    // The loading placeholder must clear even though the IPC rejected, so the
-    // tool rows (each with an Edit button) render instead of hanging forever.
     await waitFor(() => {
       expect(screen.queryByText("Detecting tools...")).toBeNull();
     });
@@ -104,7 +94,6 @@ describe("Settings CLI Tools binary path loading", () => {
         ...desktopAppPanelMountReads(),
         detectCliTools: vi.fn(() => {
           call += 1;
-          // First call (mount) resolves; the retry click rejects.
           return call === 1
             ? Promise.resolve({})
             : Promise.reject(new Error("IPC unavailable"));
@@ -118,8 +107,6 @@ describe("Settings CLI Tools binary path loading", () => {
     });
     fireEvent.click(detectButton);
 
-    // The rejected retry must clear the loading state instead of stranding the
-    // tab on the "Detecting tools..." placeholder with the button disabled.
     await waitFor(() => {
       expect(screen.queryByText("Detecting tools...")).toBeNull();
     });
@@ -148,17 +135,12 @@ describe("Settings CLI Tools binary path loading", () => {
     expect(
       await screen.findByText("/Users/me/.claude/local/claude")
     ).toBeDefined();
-    // A known-location hit is a success — no "Not found" for that tool.
     await waitFor(() => {
       expect(screen.queryByText("Detecting tools...")).toBeNull();
     });
   });
 
   it("renders a manual override path (override wins over auto-detection) — FEA-3257", async () => {
-    // A tool with a valid manual override resolves with source "override" and a
-    // resolvedPath equal to that override. The row must display the override
-    // path, proving the operator's explicit choice takes precedence over
-    // whatever bare PATH/known-location detection would have found.
     installDesktopApi(
       vi.fn(async () => undefined),
       {
@@ -173,7 +155,6 @@ describe("Settings CLI Tools binary path loading", () => {
     render(<DesktopAppPanel />);
 
     expect(await screen.findByText("/opt/custom/claude")).toBeDefined();
-    // An override hit is a success — never "Not found" for that tool.
     await waitFor(() => {
       expect(screen.queryByText("Detecting tools...")).toBeNull();
     });
@@ -189,7 +170,6 @@ describe("Settings CLI Tools binary path loading", () => {
     render(<DesktopAppPanel />);
 
     expect((await screen.findAllByText("Not found")).length).toBeGreaterThan(0);
-    // Guidance names what's missing and points at the next steps.
     expect(screen.getAllByText(NOT_FOUND_GUIDANCE_RE).length).toBeGreaterThan(
       0
     );
@@ -208,7 +188,6 @@ describe("Settings CLI Tools binary path editing", () => {
     fireEvent.click(cliToolsSaveButton());
 
     expect(await screen.findByText(INVALID_PATH_ERROR)).toBeDefined();
-    // Row stays in edit mode so the user can correct the value.
     expect(screen.getByLabelText("claude")).toBeDefined();
     expect(cliToolsSaveButton()).toBeDefined();
   });
@@ -240,23 +219,18 @@ describe("Settings CLI Tools binary path editing", () => {
   });
 
   it("clears the override (auto-detect again) when Save is pressed with an empty value", async () => {
-    // Regression for FEA-3742: the not-found copy tells users they can "clear it
-    // to auto-detect again", so an empty Save must actually clear the override
-    // (patch null) rather than silently no-op.
     const patchBinaryPaths = vi.fn(async () => undefined);
     installDesktopApi(patchBinaryPaths, {
       claude: detectEntry("claude", "override_invalid", null, "/bad/override"),
     });
     render(<DesktopAppPanel />);
 
-    // Open the claude editor (prefilled with the invalid override) and clear it.
     await openClaudeEditor("");
 
     fireEvent.click(cliToolsSaveButton());
 
     await waitFor(() => {
       expect(patchBinaryPaths).toHaveBeenCalledWith({ claude: null });
-      // Row exits edit mode after clearing.
       expect(cliToolsCard().queryByRole("button", { name: "Save" })).toBeNull();
     });
   });

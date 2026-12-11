@@ -26,15 +26,9 @@ type SqliteDb = Awaited<ReturnType<typeof openSqliteAgentDatabase>>;
 
 const NOW = "2026-06-21T12:00:00.000Z";
 
-// claude-opus-4-5 @ 1000 input tokens prices to exactly $0.005 (see
-// token-cost.test.ts) — the value the boot pass must resolve and persist.
 const OPUS_INPUT_TOKENS = 1000;
 const OPUS_REPRICED_COST = 0.005;
-// A pre-priced row that the pass must leave untouched (it is not NULL).
 const PREPRICED_COST = 2;
-// FEA-3546: a model genai-prices can't price (`totally-made-up-model-xyz`) is no
-// longer left NULL — the boot pass reprices it at the Opus-standard fallback via
-// the same `estimateTokenCost` the importer uses. 500 input tokens → $0.0025.
 const UNKNOWN_MODEL_INPUT_TOKENS = 500;
 const UNKNOWN_MODEL_FALLBACK_COST = (() => {
   const result = estimateTokenCost({
@@ -142,10 +136,6 @@ test("boot re-pricing prices newly-priceable rows and heals both cost snapshots"
   const { db, dir } = await openTempDb();
   try {
     await insertSession(db, "sess-mixed");
-    // A model that was unpriceable at import (NULL cost) but the current pricing
-    // table now prices; a model genai-prices STILL can't map, now healed by the
-    // FEA-3546 Opus-standard fallback (previously left NULL); and a row already
-    // priced at import.
     await insertToken(
       db,
       "sess-mixed",
@@ -168,33 +158,17 @@ test("boot re-pricing prices newly-priceable rows and heals both cost snapshots"
       PREPRICED_COST
     );
 
-    // Materialize the rollup the way ingest does. est_cost / sessions cost see
-    // only the one priced row — the snapshot the dashboard KPI would undercount.
     await db.prisma.write((client) =>
       client.$transaction((tx) =>
         upsertSessionAnalyticsRollup(tx, "sess-mixed", NOW, ROLLUP_OPTS)
       )
     );
-    // Neither snapshot reports a figure, and for the same reason: two of these
-    // three rows are unpriced, so a SUM over them is the priced SUBSET's total
-    // and not the session's. `sessions.cost_usd_estimated` starts NULL (the
-    // ingest-time pass that writes it is bypassed by this raw seed) and
-    // ISS-7776's rollup-side refresh declines to fill it.
-    //
-    // ISS-7820: `est_cost` used to report PREPRICED_COST here — literally "the
-    // dashboard KPI the bug undercounts", as the seed comment above says. The
-    // column is nullable now and says unknown instead, which is the expectation
-    // this ticket changed on purpose; the repriced assertions below are what
-    // prove the real number still arrives once every row is priceable.
     assert.equal(await analyticsCost(db, "sess-mixed"), null);
     assert.equal(await sessionCost(db, "sess-mixed"), null);
 
     const logs: string[] = [];
     await repriceUnpricedTokenUsage(db.prisma, (m) => logs.push(m));
 
-    // Both newly-priceable rows are persisted (the library-priced Opus row AND
-    // the FEA-3546 fallback-priced unknown-model row); the pre-priced row is
-    // untouched.
     assert.equal(
       await tokenCost(db, "sess-mixed", "claude-opus-4-5"),
       OPUS_REPRICED_COST
@@ -208,8 +182,6 @@ test("boot re-pricing prices newly-priceable rows and heals both cost snapshots"
       PREPRICED_COST
     );
 
-    // Both materialized snapshots now include every re-priced cost, so they agree
-    // with the read-time re-pricing surfaces.
     const expected =
       PREPRICED_COST + OPUS_REPRICED_COST + UNKNOWN_MODEL_FALLBACK_COST;
     assert.equal(await analyticsCost(db, "sess-mixed"), expected);
@@ -222,18 +194,12 @@ test("boot re-pricing prices newly-priceable rows and heals both cost snapshots"
       `expected completion log, got: ${logs.join(" | ")}`
     );
 
-    // SYNC INVARIANT (FEA-3485): both rebuilt snapshots sync to the cloud as-is
-    // (`est_cost` → `estimatedCostUsd`, `sessions.cost_usd_estimated`), so the
-    // repriced session's sync watermark advances past the seed `NOW` — an install
-    // that already uploaded the stale cost re-syncs the corrected value.
     const bumped = await sessionUpdatedAt(db, "sess-mixed");
     assert.ok(
       (bumped ?? "") > NOW,
       `expected repriced session watermark to advance past ${NOW}, got ${bumped}`
     );
 
-    // Idempotent: a second run finds the row priced (no longer NULL) and changes
-    // nothing — including the watermark, which is not re-bumped.
     await repriceUnpricedTokenUsage(db.prisma, () => undefined);
     assert.equal(await analyticsCost(db, "sess-mixed"), expected);
     assert.equal(await sessionCost(db, "sess-mixed"), expected);
@@ -263,7 +229,6 @@ test("boot re-pricing is a no-op when every token_usage row is already priced", 
       await tokenCost(db, "sess-priced", "claude-sonnet-4-5"),
       PREPRICED_COST
     );
-    // No NULL rows → the pass returns before emitting a completion log.
     assert.equal(logs.length, 0);
   } finally {
     await db.close();
@@ -390,8 +355,6 @@ test("boot re-pricing spans multiple chunks across sessions", async () => {
       );
     }
 
-    // chunkSize=1 forces one transaction per session, exercising the loop
-    // boundary the default 500-chunk path never hits in test.
     await repriceUnpricedTokenUsage(db.prisma, () => undefined, 1);
 
     for (const id of sessionIds) {
@@ -407,8 +370,6 @@ test("boot re-pricing spans multiple chunks across sessions", async () => {
     await rm(dir, { recursive: true, force: true });
   }
 });
-
-// ── FEA-3232 conservation tests ──────────────────────────────────────────────
 
 async function tokenEventSum(db: SqliteDb, sessionId: string): Promise<number> {
   const rows = await db.prisma.client.$queryRawUnsafe<
@@ -441,11 +402,6 @@ test("FEA-3232: repriceUnpricedTokenUsage for tiered model applies conservation,
     const sessionId = "sess-reprice-conserve";
     const model = "gpt-5.4";
 
-    // Three 100K-input events: each below the 272K grand-total threshold
-    // (base tier), aggregate = 300K which crosses into tier-2. After import the
-    // conservation fix already stores the event sum. Nulling the cost forces
-    // repriceUnpricedTokenUsage to recompute — and it must apply conservation
-    // rather than the raw aggregate-tier price.
     const perEventCostUsd = (() => {
       const r = estimateTokenCost({
         model,
@@ -515,11 +471,8 @@ test("FEA-3232: repriceUnpricedTokenUsage for tiered model applies conservation,
 
     await db.importer.importSession(session, Harness.Claude);
 
-    // Capture the event sum before nulling the usage cost (event rows keep
-    // their own costs — only token_usage is reset to simulate a pre-priced hole).
     const dbEventSum = await tokenEventSum(db, sessionId);
 
-    // NULL the usage cost to trigger the reprice pass.
     await db.prisma.write((client) =>
       client.$executeRawUnsafe(
         "UPDATE token_usage SET cost_usd_estimated = NULL, cost_observed_at = NULL WHERE session_id = $1 AND model = $2",
@@ -531,7 +484,6 @@ test("FEA-3232: repriceUnpricedTokenUsage for tiered model applies conservation,
     const logs: string[] = [];
     await repriceUnpricedTokenUsage(db.prisma, (m) => logs.push(m));
 
-    // Conservation must apply: stored cost = event sum, not aggregate tier-2.
     const storedCost = await tokenCost(db, sessionId, model);
     assert.ok(storedCost !== null, "cost must be set after reprice");
     assert.equal(
@@ -549,7 +501,6 @@ test("FEA-3232: repriceUnpricedTokenUsage for tiered model applies conservation,
       "repriced cost must be less than aggregate tier-2"
     );
 
-    // Both cost snapshots must also be updated.
     assert.equal(
       await analyticsCost(db, sessionId),
       dbEventSum,
@@ -561,8 +512,6 @@ test("FEA-3232: repriceUnpricedTokenUsage for tiered model applies conservation,
       "sessions.cost_usd_estimated must reflect conservation"
     );
 
-    // Convergence guard: second run must leave cost_observed_at unchanged
-    // because storedCost === conserved value → the write is skipped.
     const observedAt1 = await tokenCostObservedAt(db, sessionId, model);
     assert.ok(observedAt1, "cost_observed_at must be set after first reprice");
 
@@ -588,12 +537,6 @@ test("FEA-3232: baseline_input > 0 count mismatch blocks conservation in reprice
     const sessionId = "sess-baseline-reprice";
     const model = "gpt-5.4";
 
-    // Import a single 100K-input event. After import the row has
-    // input_tokens=100K, baseline_input=0, cost = base-tier estimate.
-    // Then we simulate a compacted session: set baseline_input=200K so the
-    // effective total becomes 300K (> 272K → tier-2 aggregate), but events
-    // only cover 100K. The count mismatch (e.i ≠ u.input + u.baseline) must
-    // block conservation in both the reprice and the heal passes.
     const session = makeSession({
       sessionId,
       model,
@@ -619,8 +562,6 @@ test("FEA-3232: baseline_input > 0 count mismatch blocks conservation in reprice
 
     await db.importer.importSession(session, Harness.Claude);
 
-    // Simulate a compacted session: set baseline_input so effective = 300K,
-    // and NULL cost_usd_estimated so the reprice pass re-prices from scratch.
     const aggregateEffectiveCost = (() => {
       const r = estimateTokenCost({
         model,
@@ -647,7 +588,6 @@ test("FEA-3232: baseline_input > 0 count mismatch blocks conservation in reprice
       )
     );
 
-    // ── reprice pass: effective-total aggregate (no conservation) ──
     await repriceUnpricedTokenUsage(db.prisma, () => undefined);
 
     const repricedCost = await tokenCost(db, sessionId, model);
@@ -657,7 +597,6 @@ test("FEA-3232: baseline_input > 0 count mismatch blocks conservation in reprice
       `reprice must use effective-total aggregate (${aggregateEffectiveCost}), not event-only sum`
     );
 
-    // ── heal pass: count mismatch blocks it ──
     const costBeforeHeal = repricedCost;
     await healTokenUsageEventConservation(db.prisma, () => undefined);
 
@@ -667,7 +606,6 @@ test("FEA-3232: baseline_input > 0 count mismatch blocks conservation in reprice
       "heal must not change cost when event sum does not cover effective counts"
     );
 
-    // ── write-stable: repeated runs keep the same value ──
     await repriceUnpricedTokenUsage(db.prisma, () => undefined);
     assert.equal(
       await tokenCost(db, sessionId, model),
@@ -703,12 +641,6 @@ test("FEA-3232: pricing-table upgrade reprices NULL event rows so conservation a
     assert.ok(perEventPrice, "per-event pricing-table lookup must succeed");
     const expectedConservedCostUsd = 3 * perEventPrice.costUsd;
 
-    // Three 100K-input events: each below the 272K per-request threshold, the
-    // 300K aggregate above it — the shape where aggregate-only pricing
-    // overcharges. Import prices everything; NULLing every cost column
-    // afterwards simulates a session imported while the model was UNKNOWN to
-    // the pricing table (usage AND events NULL) that a table upgrade has now
-    // made priceable.
     const session = makeSession({
       sessionId,
       model,
@@ -773,9 +705,6 @@ test("FEA-3232: pricing-table upgrade reprices NULL event rows so conservation a
 
     await repriceUnpricedTokenUsage(db.prisma, () => undefined);
 
-    // Event rows must be repriced per-request (base tier), and the usage row
-    // must conserve to their sum — NOT the >272K aggregate-tier price the
-    // pre-review reprice would have stored.
     const eventSumAfter = await tokenEventSum(db, sessionId);
     assert.equal(
       eventSumAfter,

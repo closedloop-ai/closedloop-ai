@@ -1,59 +1,27 @@
+import type { SharedArtifactDetailTab } from "@repo/app/shared/lib/artifact-detail-tab";
 import {
   ARTIFACT_DETAIL_TABS,
   ArtifactDetailTab,
 } from "@repo/app/shared/lib/artifact-detail-tab";
 import type { Meta, StoryObj } from "@storybook/react";
-// `useArgs` only works called directly inside a story's own `render`
-// function -- Storybook's hooks context is torn down by the time React gets
-// to a nested child component, so it cannot live inside ShellHarness itself.
 import { useArgs } from "storybook/preview-api";
 import { expect, fn, userEvent, within } from "storybook/test";
 import { ArtifactDetailShell } from "./artifact-detail-shell";
 import {
   ACTIVITY_STATES,
   ActivityStateArg,
+  IDENTITY_FIXTURE_SUBTITLE,
   LONG_PANEL_ROWS,
   ShellHarness,
 } from "./artifact-detail-shell.story-fixtures";
 
-/**
- * The promoted Artifact / Details / Sessions / Activity shell (ISS-10790),
- * the shared layout every artifact detail page is built inside (Patterns
- * v2.0/Shared/Artifact Detail). Default shows it as a pattern: every slot an
- * empty, named region. The other stories prove the shell's mechanics.
- * Content-free: every panel here is story-local fixture content standing in
- * for what a real host (the prototype today, Session/Branch adapters in
- * ISS-10796/10797) supplies through `panels`. The comments slot holds inline
- * fixture content, not the real rail, which is ISS-11209's and has its own
- * stories -- this file is about the shell's tab, state and mounting
- * mechanics, not any tab's content.
- *
- * Controls table:
- * | Prop / arg | Control | Why |
- * |---|---|---|
- * | activeTab | inline-radio | real 4-value union; two-way synced, so clicking a tab in the canvas moves the control too |
- * | tabs | check | the per-type availability set (Session has no Sessions tab) |
- * | headerActionsTabs | check | which tabs show the header actions |
- * | activityState | select | story-level: drives `tabStates.activity` through the three shell-owned states |
- * | onActiveTabChange | action | handler, not a control |
- * No-control table:
- * | Prop | Reason |
- * |---|---|
- * | comments | ReactNode mount point; the rail is ISS-11209's |
- * | headerActions, headerEnd | ReactNode slots supplied by the host |
- * | panels | ReactNode bodies; content belongs to ISS-10791/10792/10793 |
- * | tabListLabel | string with one sensible value; asserted in the play functions |
- * States a control cannot reach cleanly (keep-mounted, fallback, keyboard)
- * get their own fixed stories with play functions.
- */
-
 type StoryArgs = React.ComponentProps<
-  typeof ArtifactDetailShell<ArtifactDetailTab>
+  typeof ArtifactDetailShell<SharedArtifactDetailTab>
 > & { activityState: ActivityStateArg };
 
 const meta = {
   title: "Patterns/Shared/Artifact Detail",
-  component: ArtifactDetailShell<ArtifactDetailTab>,
+  component: ArtifactDetailShell<SharedArtifactDetailTab>,
   tags: ["stable", "autodocs"],
   parameters: { layout: "fullscreen", controls: { expanded: true } },
   argTypes: {
@@ -85,6 +53,10 @@ const meta = {
     comments: { control: false, table: { category: "Comments" } },
     headerActions: { control: false, table: { category: "Header" } },
     headerEnd: { control: false, table: { category: "Header" } },
+    headerEyebrow: { control: false, table: { category: "Header" } },
+    headerSubtitle: { control: false, table: { category: "Header" } },
+    headerTitle: { control: false, table: { category: "Header" } },
+    headerTitleAdornment: { control: false, table: { category: "Header" } },
     panels: { control: false, table: { category: "Content" } },
     tabListLabel: { control: false, table: { category: "Navigation" } },
     tabStates: { control: false, table: { category: "States" } },
@@ -103,9 +75,6 @@ export default meta;
 
 type Story = StoryObj<typeof meta>;
 
-/**
- * The playground: every control is live and two-way synced with the canvas.
- */
 export const Default: Story = {
   render: () => {
     const [args, updateArgs] = useArgs<StoryArgs>();
@@ -155,10 +124,6 @@ export const ErrorNotice: Story = {
   },
 };
 
-/**
- * Partial or stale data about THIS tab: the body still renders, under a
- * notice at the host's chosen tone. A page-level alert stays above the shell.
- */
 export const StaleNotice: Story = {
   parameters: { controls: { disable: true } },
   render: () => (
@@ -194,10 +159,6 @@ export const PartialNotice: Story = {
   },
 };
 
-/**
- * Branch Activity before ISS-10980 connects it: the tab stays in the bar and says it is not connected, which reads differently
- * from an empty successful result.
- */
 export const ActivityUnsupported: Story = {
   parameters: { controls: { disable: true } },
   render: () => <ShellHarness activityState={ActivityStateArg.Unsupported} />,
@@ -218,10 +179,6 @@ export const DarkTheme: Story = {
   globals: { theme: "dark" },
 };
 
-/**
- * Header actions follow the host's `headerActionsTabs`, not a hard-coded
- * tab. Here the host shows them on Artifact and Sessions only.
- */
 export const HeaderActionsOnConfiguredTabs: Story = {
   parameters: { controls: { disable: true } },
   render: () => (
@@ -245,10 +202,6 @@ export const HeaderActionsOnConfiguredTabs: Story = {
   },
 };
 
-/**
- * The comments slot is a mount point: this host mounts nothing on Details,
- * and the shell has no opinion about it.
- */
 export const CommentsMountPointPerTab: Story = {
   parameters: { controls: { disable: true } },
   render: () => <ShellHarness />,
@@ -262,11 +215,6 @@ export const CommentsMountPointPerTab: Story = {
   },
 };
 
-/**
- * A tab keeps its state once opened: type into the Sessions fixture, leave,
- * come back, and the text is still there (the selected PR, trace scroll and
- * playhead survive the same way in production).
- */
 export const KeepsVisitedTabState: Story = {
   parameters: { controls: { disable: true } },
   render: () => <ShellHarness keepMountedTabs={[ArtifactDetailTab.Sessions]} />,
@@ -286,11 +234,6 @@ export const KeepsVisitedTabState: Story = {
   },
 };
 
-/**
- * The design-system tab primitives' own keyboard model, asserted rather than
- * assumed. ISS-10795's focus and overflow are covered by the shell tests and
- * browser spec.
- */
 export const KeyboardTabNavigation: Story = {
   parameters: { controls: { disable: true } },
   render: () => <ShellHarness />,
@@ -298,7 +241,6 @@ export const KeyboardTabNavigation: Story = {
     const canvas = within(canvasElement);
     canvas.getByRole("tab", { name: "Artifact" }).focus();
     await userEvent.keyboard("{ArrowRight}");
-    // Sessions is the second tab since ISS-12167.
     const sessionsTab = canvas.getByRole("tab", {
       name: "Sessions",
       selected: true,
@@ -308,10 +250,6 @@ export const KeyboardTabNavigation: Story = {
   },
 };
 
-/**
- * A tab the user left unmounts by default, as today's Session and Branch
- * pages do; only `keepMountedTabs` keeps one alive.
- */
 export const UnmountsInactiveTabByDefault: Story = {
   parameters: { controls: { disable: true } },
   render: () => <ShellHarness />,
@@ -323,11 +261,6 @@ export const UnmountsInactiveTabByDefault: Story = {
   },
 };
 
-/**
- * Session's header set (Refresh / Copy ID / Copy URL) plus `headerEnd` at
- * phone width: the header wraps the actions onto their own row instead of
- * overflowing the tab bar (ISS-10790 AC 3).
- */
 export const LongHeaderActionsNarrow: Story = {
   parameters: { controls: { disable: true } },
   globals: { viewport: { value: "390-844" } },
@@ -341,16 +274,6 @@ export const LongHeaderActionsNarrow: Story = {
   },
 };
 
-/**
- * Keyboard focus on the SELECTED tab: the focus ring (design-system
- * `focus-visible:ring`) shows on top of the selected underline, so focused
- * and selected read as two different states. Tab in from the button above.
- *
- * This `play` asserts focus and selection only: its runner, the jsdom story
- * sweep, loads no CSS. The visual difference (ring, underline, muted text) is
- * asserted on computed styles in a real browser by
- * `e2e/artifact-detail-shell.local-trusted.spec.ts`.
- */
 export const FocusVisibleOnSelectedTab: Story = {
   parameters: { controls: { disable: true } },
   render: () => (
@@ -405,13 +328,6 @@ export const RailClosed: Story = {
   },
 };
 
-/**
- * A tab body taller than the shell (ISS-10790 AC 3, "panel scroll"): the body
- * scrolls inside the panel and the tab bar and header actions stay where they
- * are. jsdom has no layout, so this `play` checks only that the rows render;
- * the scrolling itself is asserted in a real browser by
- * `e2e/artifact-detail-shell.local-trusted.spec.ts`, at wide and narrow widths.
- */
 export const LongPanelScrolls: Story = {
   parameters: { controls: { disable: true } },
   render: () => <ShellHarness longPanel />,
@@ -426,8 +342,24 @@ export const LongPanelScrolls: Story = {
   },
 };
 
-/** A cold selection tests visibility without an initial focus transfer (ISS-10795). */
 export const ColdActivityDeepLink: Story = {
   parameters: { controls: { disable: true } },
   render: () => <ShellHarness initialTab={ArtifactDetailTab.Activity} />,
+};
+
+export const IdentitySlots: Story = {
+  parameters: { controls: { disable: true } },
+  render: () => <ShellHarness identity />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByTestId("identity-eyebrow")).toBeVisible();
+    await expect(canvas.getByText("Component name")).toBeVisible();
+    await expect(canvas.getByTestId("identity-adornment")).toBeVisible();
+    await expect(canvas.getByText(IDENTITY_FIXTURE_SUBTITLE)).toHaveAttribute(
+      "title",
+      IDENTITY_FIXTURE_SUBTITLE
+    );
+    await userEvent.click(canvas.getByRole("tab", { name: "Details" }));
+    await expect(canvas.getByText("Component name")).toBeVisible();
+  },
 };

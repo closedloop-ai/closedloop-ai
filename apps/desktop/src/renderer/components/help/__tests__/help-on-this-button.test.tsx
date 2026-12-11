@@ -1,13 +1,3 @@
-/**
- * @description Component tests for the contextual "Help on this" header
- * affordance (FEA-3846 / PRD-555 M4). Renders {@link HelpOnThisButton} with a
- * mocked `docsHelp` flag and a stubbed navigation `Link`, and asserts:
- *   1. Flag ON + an anchor → the affordance renders as an accessible-named link
- *      deep-linking the Help view to the declared page (+ heading) via
- *      `helpPageHref`.
- *   2. Flag OFF → nothing renders (the whole Docs/Help surface stays dark).
- *   3. Flag ON but no anchor declared → nothing renders.
- */
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -15,9 +5,6 @@ vi.mock("@repo/app/shared/feature-flags/use-feature-flag-enabled", () => ({
   useFeatureFlagEnabled: vi.fn(),
 }));
 
-// The design-system Tooltip wraps the trigger in Radix portals/providers; the
-// affordance itself is what we assert, so keep Tooltip transparent (render its
-// children) to avoid pulling ResizeObserver/portal shims into this test.
 vi.mock("@closedloop-ai/design-system/components/ui/tooltip", () => ({
   Tooltip: ({ children }: { children: React.ReactNode }) => children,
   TooltipTrigger: ({ children }: { children: React.ReactNode }) => children,
@@ -25,8 +12,6 @@ vi.mock("@closedloop-ai/design-system/components/ui/tooltip", () => ({
   TooltipProvider: ({ children }: { children: React.ReactNode }) => children,
 }));
 
-// Render the surface-agnostic navigation Link as a plain anchor so we can assert
-// the href without mounting a NavigationProvider adapter.
 vi.mock("@repo/navigation/link", () => ({
   Link: ({
     href,
@@ -69,7 +54,6 @@ describe("HelpOnThisButton (FEA-3846)", () => {
     expect(link.getAttribute("href")).toBe(
       "/help?page=desktop-app%2Fgateway&heading=authentication"
     );
-    // Clickable — no error, the anchor carries the deep-link the router consumes.
     fireEvent.click(link);
   });
 
@@ -90,9 +74,6 @@ describe("HelpOnThisButton (FEA-3846)", () => {
     expect(screen.queryByRole("link")).toBeNull();
   });
 
-  // ISS-5037 (whitlockk review on PR #4341): `docsHelp` stays TRUE here. The Labs
-  // container gate above it is off, which is what withdrew the Help destination
-  // — this button must not keep offering a jump to it.
   it("renders nothing when docsHelp is on but the Labs container gate is off", () => {
     flagMock.mockImplementation(docsHelpOnlyFlags);
     const { container } = render(

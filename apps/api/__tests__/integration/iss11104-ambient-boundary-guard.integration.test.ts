@@ -13,34 +13,10 @@ import {
 } from "@/app/documents/__tests__/blocked-dependent-fixtures";
 import { blockedDependentUnblockService } from "@/app/documents/blocked-dependent-unblock-service";
 
-/**
- * ISS-11104 — the harness must refuse a case it cannot honestly cover.
- *
- * `autoRollbackTransaction` opens ONE interactive transaction around the whole
- * case, so every nested `withDb.tx` joins it and its `maxWait`/`timeout` are
- * discarded (`packages/database/index.ts`). A service that deliberately opens
- * one short transaction per chunk therefore runs as one `BEGIN … ROLLBACK`, and
- * the case cannot fail if those boundaries are deleted — a false green over the
- * single property they exist for. Found on PR #7716 / ISS-7797, where the
- * collapse surfaced as a `P2028` that read like a service defect.
- *
- * These cases drive the REAL wrapper against a real database, because the claim
- * is about the wrapper and not about the observer seam underneath it (that one
- * is `packages/database/__tests__/withdb-transaction-semantics.test.ts`).
- */
-
 const describeIfDb = hasDatabase ? describe : describe.skip;
 
 const COLLAPSE_REFUSAL = /nested withDb\.tx call\(s\) asked for their own/;
 
-/**
- * A nested budget for these cases to ask for. Deliberately FAR below the
- * integration tier's own `testTimeout`: `integration-suite-timeout-budget`
- * reads every declared bound in the tier and treats one equal to the tier's
- * number as over budget, so a 30s literal here fails that guard rather than
- * this one. What is under test is that the budget was asked for and discarded,
- * never its size.
- */
 const NESTED_BUDGET_MS = { timeout: 1000 } as const;
 
 describeIfDb("autoRollbackTransaction — collapsed transaction boundary", () => {
@@ -50,8 +26,6 @@ describeIfDb("autoRollbackTransaction — collapsed transaction boundary", () =>
       const organizationId = await tracker.create();
       const blockerId = await seedBlockedPair(organizationId);
 
-      // The shape the ticket is about: a real service that budgets each chunk,
-      // driven inside the ambient wrapper. Green before this guard existed.
       let message = "";
       await autoRollbackTransaction(() =>
         blockedDependentUnblockService.unblockDependentsOfChanged({
@@ -63,9 +37,6 @@ describeIfDb("autoRollbackTransaction — collapsed transaction boundary", () =>
       });
 
       expect(message).toMatch(COLLAPSE_REFUSAL);
-      // The site named must be the PRODUCTION caller, not the two frames that
-      // are the same on every discard — otherwise a reader is pointed at the
-      // helper rather than at the code that asked for the budget.
       expect(message).toContain("blocked-dependent-unblock-service");
       expect(message).not.toContain("db-helpers");
       expect(message).not.toContain("packages/database/");
@@ -86,7 +57,6 @@ describeIfDb("autoRollbackTransaction — collapsed transaction boundary", () =>
   });
 
   it("accepts the case when the call site states why joining is correct", async () => {
-    // The sanctioned escape: joining IS the behaviour under test, said out loud.
     const joined = await autoRollbackTransaction(
       () => withDb.tx(() => Promise.resolve("joined"), NESTED_BUDGET_MS),
       {
@@ -119,8 +89,6 @@ describeIfDb("autoRollbackTransaction — collapsed transaction boundary", () =>
   });
 
   it("does not mask the body's own failure with its refusal", async () => {
-    // The guard runs only after the body succeeded, so the failure a reader is
-    // shown is always the real one.
     await expect(
       autoRollbackTransaction(async () => {
         await withDb.tx(() => Promise.resolve(null), NESTED_BUDGET_MS);
@@ -130,7 +98,6 @@ describeIfDb("autoRollbackTransaction — collapsed transaction boundary", () =>
   });
 });
 
-/** One BLOCKED dependent behind one terminal blocker; returns the blocker. */
 async function seedBlockedPair(organizationId: string): Promise<string> {
   const blockerId = await seedArtifact({
     organizationId,

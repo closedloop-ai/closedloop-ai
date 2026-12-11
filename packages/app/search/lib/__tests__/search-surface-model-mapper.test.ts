@@ -2,14 +2,6 @@ import { describe, expect, it } from "vitest";
 import type { OfferedSearchHit } from "../search-display";
 import { searchHitsToSurfaceResults } from "../search-surface-model";
 
-/**
- * ISS-9414, marisolashgrove review. The WEB boundary mapper had no unit coverage:
- * the both-host contract mocks it, the surface suites take
- * `SearchSurfaceResult` fixtures directly, and the one thing pinning it was an
- * href assertion in `e2e/search-surface-v2.spec.ts` — which, per davetho's
- * route-mock finding, was not loading the page at all.
- */
-
 function hit(overrides: Partial<OfferedSearchHit> = {}): OfferedSearchHit {
   return {
     entityType: "agent_session",
@@ -40,11 +32,6 @@ describe("searchHitsToSurfaceResults", () => {
     expect(result?.destination).toBe("/sessions/session-7");
   });
 
-  /**
-   * The null contract, which is what keeps a click off a 404: a document whose
-   * subtype or slug is missing cannot be routed, and the row renders unlinked
-   * rather than guessing.
-   */
   it("reports a null destination for a document it cannot route", () => {
     const [result] = searchHitsToSurfaceResults([
       hit({ entityType: "document", entityId: "doc-1", slug: undefined }),

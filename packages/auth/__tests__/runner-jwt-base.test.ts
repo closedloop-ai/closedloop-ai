@@ -32,7 +32,6 @@ describe("runner-jwt-base", () => {
 
     it("uses the same diversity threshold as the exported constant", () => {
       const justBelowDiverse = "ab".repeat(MIN_SECRET_LENGTH / 2);
-      // 2 unique chars — far below MIN_UNIQUE_SECRET_CHARS
       expect(new Set(justBelowDiverse).size).toBeLessThan(
         MIN_UNIQUE_SECRET_CHARS
       );

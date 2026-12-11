@@ -9,13 +9,6 @@ import { describe, expect, it } from "vitest";
 import { createSessionTableRowFixture } from "../session-list-fixtures";
 import { SessionPriorityCell } from "../session-priority-cell";
 
-/**
- * ISS-10332: the Sessions `Priority` cell over the real write path — the
- * champion editor, the data-source port, `PATCH /agent-sessions/[id]` with the
- * priority keys ALONE plus the guard and the surface. Asserted from the test
- * body on what the transport received, not inside the fixture.
- */
-
 const ROW = createSessionTableRowFixture({
   id: "55555555-5555-4555-8555-555555555551",
   priority: Priority.Low,

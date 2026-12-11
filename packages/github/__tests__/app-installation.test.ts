@@ -76,9 +76,6 @@ describe("getAppInstallation", () => {
   });
 
   it("treats an Enterprise account as unsupported, not a wire regression", async () => {
-    // An Enterprise account carries `slug`/`name` and neither `login` nor
-    // `type`. It is an ordinary installation this flow cannot claim — not the
-    // schema break the `Error` status (and its error-level log) is for.
     fetchInstallation.mockResolvedValue({
       ...WIRE_INSTALLATION,
       account: { id: 7, slug: "acme-enterprise", name: "Acme Enterprise" },
@@ -91,8 +88,6 @@ describe("getAppInstallation", () => {
     });
   });
 
-  // cr-66737 domain_0_f0: a schema-parse failure is a wire-format regression
-  // and must stay distinguishable from an ordinary unclaimable installation.
   it("maps a malformed payload onto error, never unsupported or a crash", async () => {
     fetchInstallation.mockResolvedValue({ id: "not-a-number" });
 

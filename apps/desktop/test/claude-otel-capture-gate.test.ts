@@ -1,11 +1,3 @@
-/**
- * ISS-7352 (whitlockk review) — Claude OTel capture must honor BOTH switches.
- *
- * The gate originally read only `claudeCodeOtelCapture`, so a user who turned
- * Claude collection off in the collector UI would still have OTel rows written
- * underneath them: the UI would be promising a state the store contradicted.
- */
-
 import assert from "node:assert/strict";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,18 +10,15 @@ const DESKTOP_ROOT = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
   ".."
 );
-const COMPOSITION_ROOT_SOURCE =
-  "src/main/dashboard/agent-dashboard-design-system-runtime.ts";
+const RECEIVERS_SOURCE = "src/main/dashboard/agent-capture-receivers.ts";
+const CAPTURE_CORE_SOURCE = "src/main/dashboard/agent-capture-core.ts";
+const RECEIVERS_FACTORY = "createAgentCaptureReceivers";
 const GATE_HELPER = "claudeCaptureGate";
-/**
- * The production reader each gate argument must actually consult. Naming them
- * here is the point of the guard: a gate built from the right helper but handed
- * a constant reads no setting at all.
- */
 const REQUIRED_GATE_READERS = {
   isOtelCaptureEnabled: "isClaudeCodeOtelCaptureEnabled",
   isClaudeCollectorEnabled: "currentCollectorEnabledState",
 } as const;
+const CORE_READER_BINDINGS = ["options", "currentCollectorEnabledState"];
 
 test("ISS-7352: capture requires the OTel toggle AND the Claude collector", () => {
   const cases = [
@@ -53,8 +42,6 @@ test("ISS-7352: capture requires the OTel toggle AND the Claude collector", () =
 });
 
 test("ISS-7352: both switches are re-read on every export", () => {
-  // Captured-at-construction would keep capturing until the next app start,
-  // which is the opposite of what flipping a privacy switch must mean.
   let otel = true;
   let collector = true;
   const gate = claudeCaptureGate({
@@ -72,24 +59,14 @@ test("ISS-7352: both switches are re-read on every export", () => {
   assert.equal(gate(), true, "and turning both back on resumes capture");
 });
 
-// The behavioral tests above prove the helper, and stay green if the
-// composition root stops calling it. They also stay green if it calls it with
-// the WRONG THING: they inject their own readers, so none of them reaches the
-// production one. Pinning only the callee was the same hole one level up —
-// `isOtelCaptureEnabled: () => true` ships capture on for every install,
-// ignoring `claudeCodeOtelCapture`, and left all four suites here green. So the
-// ARGUMENT is what this pins. AST, not a text scan: `no-raw-text-source-scan`
-// bans asserting on source as raw text.
 test("ISS-7352: the composition root's capture gate reads the real switches", () => {
-  const root = parseTypeScriptFile(
-    path.join(DESKTOP_ROOT, COMPOSITION_ROOT_SOURCE)
-  );
+  const root = parseTypeScriptFile(path.join(DESKTOP_ROOT, RECEIVERS_SOURCE));
   const gate = captureGateCall(root);
 
   assert.equal(
     gate?.callee,
     GATE_HELPER,
-    `isClaudeCaptureEnabled must be built by ${GATE_HELPER}(...) in ${COMPOSITION_ROOT_SOURCE}; reading one switch inline lets OTel rows write while the collector UI says Claude collection is off`
+    `isClaudeCaptureEnabled must be built by ${GATE_HELPER}(...) in ${RECEIVERS_SOURCE}; reading one switch inline lets OTel rows write while the collector UI says Claude collection is off`
   );
   for (const [reader, required] of Object.entries(REQUIRED_GATE_READERS)) {
     const shape = gate?.readers.get(reader);
@@ -106,20 +83,57 @@ test("ISS-7352: the composition root's capture gate reads the real switches", ()
   }
 });
 
-/** What each reader passed to the gate looks like, and the gate's callee. */
+test("ISS-13452: the capture core hands the receivers its real switch readers", () => {
+  const factoryArgument = callObjectArgument(
+    parseTypeScriptFile(path.join(DESKTOP_ROOT, CAPTURE_CORE_SOURCE)),
+    RECEIVERS_FACTORY
+  );
+  assert.ok(
+    factoryArgument,
+    `${CAPTURE_CORE_SOURCE} must call ${RECEIVERS_FACTORY} with an options object`
+  );
+  for (const binding of CORE_READER_BINDINGS) {
+    assert.equal(
+      factoryArgument.properties.some(
+        (property) =>
+          ts.isShorthandPropertyAssignment(property) &&
+          property.name.text === binding
+      ),
+      true,
+      `${RECEIVERS_FACTORY} must be passed the core's own ${binding}; a replacement reads a setting the user never set`
+    );
+  }
+});
+
+function callObjectArgument(
+  source: ts.SourceFile,
+  callee: string
+): ts.ObjectLiteralExpression | null {
+  let found: ts.ObjectLiteralExpression | null = null;
+  forEachNode(source, (node) => {
+    if (
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === callee &&
+      node.arguments.length === 1 &&
+      ts.isObjectLiteralExpression(node.arguments[0])
+    ) {
+      found = node.arguments[0];
+    }
+  });
+  return found;
+}
+
 type CaptureGateCall = {
   callee: string;
   readers: Map<string, GateReaderShape>;
 };
 
 type GateReaderShape = {
-  /** Every identifier the reader's body mentions — its production source. */
   names: Set<string>;
-  /** Whether the body hardcodes `true`, directly or as a `??` fallback. */
   usesTrueLiteral: boolean;
 };
 
-/** The `isClaudeCaptureEnabled:` property's call initializer, or null. */
 function captureGateCall(source: ts.SourceFile): CaptureGateCall | null {
   let call: CaptureGateCall | null = null;
   forEachNode(source, (node) => {

@@ -1,5 +1,3 @@
-/** ISS-12048: browser, server and Desktop main flags checked for this page. */
-
 const MAX_CHECKED_KEYS = 1000;
 const MAX_CACHED_PAGES = 50;
 
@@ -11,13 +9,11 @@ const mountedBrowserFlags = new Map<string, number>();
 const serverKeysByPage = new Map<string, ReadonlySet<string>>();
 const listeners = new Set<() => void>();
 
-/** Record a read made on the current page. */
 export function recordCheckedFeatureFlags(keys: Iterable<string>): void {
   addKeys(pageReads, keys);
   rebuildChecked();
 }
 
-/** Keep a mounted browser flag available after navigation without carrying old page flags. */
 export function registerMountedCheckedFeatureFlag(flag: string): () => void {
   if (
     flag.length === 0 ||
@@ -38,7 +34,6 @@ export function registerMountedCheckedFeatureFlag(flag: string): () => void {
   };
 }
 
-/** Cache a request's checked keys by route so a cached page can show them again. */
 export function recordServerCheckedFeatureFlags(
   page: string,
   keys: Iterable<string>
@@ -59,7 +54,6 @@ export function recordServerCheckedFeatureFlags(
   }
 }
 
-/** Replace the Desktop main keys, which belong to the whole signed-in shell. */
 export function setPersistentCheckedFeatureFlags(keys: Iterable<string>): void {
   const next = new Set<string>();
   addKeys(next, keys);
@@ -67,7 +61,6 @@ export function setPersistentCheckedFeatureFlags(keys: Iterable<string>): void {
   rebuildChecked();
 }
 
-/** A route change retains mounted shell reads and restores that route's server reads. */
 export function resetCheckedFeatureFlags(page?: string): void {
   if (page === undefined) {
     currentPage = null;
@@ -82,7 +75,6 @@ export function resetCheckedFeatureFlags(page?: string): void {
   rebuildChecked();
 }
 
-/** The current record. Its identity changes only when its contents do. */
 export function readCheckedFeatureFlags(): ReadonlySet<string> {
   return checked;
 }

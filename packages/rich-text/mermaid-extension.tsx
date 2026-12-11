@@ -14,16 +14,6 @@ import {
 } from "./mermaid-theme";
 import { MermaidViewer } from "./mermaid-viewer";
 
-/**
- * `mermaid.initialize` mutates Mermaid's module-global config object. Two
- * diagrams rendering concurrently can race if each render blindly writes that
- * config before its async `render()` call executes.
- *
- * `getMermaidConfig()` intentionally returns a fresh object so callers cannot
- * mutate shared config. Cache a stable semantic key instead of object identity
- * so repeated diagrams dedupe initialization while config drift still
- * reinitializes Mermaid.
- */
 let lastInitializedConfigKey: string | null = null;
 
 function ensureMermaidInitialized(mode: MermaidThemeMode) {
@@ -82,9 +72,6 @@ export function MermaidComponent({
 
     return () => observer.disconnect();
   }, [mounted]);
-  // `resolvedTheme` is the normal production signal. The document class
-  // fallback keeps Mermaid in sync during forced-theme/hydration windows where
-  // next-themes has already updated the DOM but has not published the value.
   const isDark = mounted && (resolvedTheme === "dark" || documentDark);
   const themeMode = isDark ? MermaidThemeMode.Dark : MermaidThemeMode.Light;
 

@@ -1,14 +1,3 @@
-/**
- * @file file-created-at.test.ts
- * @description ISS-12251 (PLN-2176 T-6.2): `fileCreatedAtFromStats` keeps only
- * a usable birth time, and every file-backed parser shell stamps it as
- * `fileCreatedAt` (omitting the key when there is none) from the same stat that
- * gives `fileModifiedAt`.
- *
- * Birth time cannot be set on a real file, and some filesystems report none, so
- * the parser cases make `statSync` of the transcript report chosen times over
- * the real stat of a real temp file.
- */
 import assert from "node:assert/strict";
 import type * as NodeFs from "node:fs";
 import fs from "node:fs";
@@ -35,8 +24,6 @@ const MTIME_MS = Date.parse("2024-03-09T17:00:00.000Z");
 
 type StatTimes = { birthtimeMs: number | undefined; mtimeMs: number };
 
-// The Claude shell imports `statSync` by name, which `vi.spyOn(fs, …)` does not
-// reach; a module mock reaches the named and the default-import callers alike.
 const transcriptStat = vi.hoisted(() => ({
   filePath: undefined as string | undefined,
   timesForCall: (_call: number): StatTimes | null => null,
@@ -71,10 +58,6 @@ afterEach(async () => {
   await cleanupTempDirs();
 });
 
-/**
- * Each stat of `filePath` reports the times `timesForCall` returns for that
- * call (0-based), or throws when it returns `null`; other paths stat normally.
- */
 function stubTranscriptStat(
   filePath: string,
   timesForCall: (call: number) => StatTimes | null
@@ -117,7 +100,6 @@ type ParserCase = {
   name: string;
   write: () => string;
   parse: (filePath: string) => Promise<NormalizedSession | null>;
-  /** Stats of the transcript before the one that gives `fileModifiedAt`. */
   earlierStats: number;
 };
 
@@ -186,7 +168,6 @@ const PARSER_CASES: ParserCase[] = [
         })
       ),
     parse: (filePath) => Promise.resolve(parseChatSessionFile(filePath, null)),
-    // The size gate before the read.
     earlierStats: 1,
   },
   {

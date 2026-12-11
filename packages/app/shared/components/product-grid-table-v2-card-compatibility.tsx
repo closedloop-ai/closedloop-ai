@@ -3,6 +3,11 @@
 import { CHIP_FOCUS_RING_CLASS } from "@repo/design-system/components/ui/chip";
 import { GridTableV2TreeLead } from "@repo/design-system/components/ui/grid-table-v2-tree-lead";
 import { GroupSectionHeader } from "@repo/design-system/components/ui/group-section-header";
+import { ReplayBlockedGroup } from "@repo/design-system/components/ui/replay-blocked-group";
+import {
+  type RowContextMenu,
+  useRowContextMenu,
+} from "@repo/design-system/components/ui/row-context-menu";
 import { useGridRenderedItemsChange } from "@repo/design-system/hooks/use-grid-rendered-items-change";
 import {
   type GridTableV2TouchSelection,
@@ -33,6 +38,7 @@ import type {
   GridTableV2Props,
 } from "@repo/design-system/lib/grid-table-v2-types";
 import { cn } from "@repo/design-system/lib/utils";
+import { SESSION_REPLAY_BLOCK_PROPS } from "@repo/design-system/lib/vocabulary/session-replay-block";
 import {
   type DragEvent,
   type KeyboardEvent,
@@ -41,9 +47,8 @@ import {
   useState,
 } from "react";
 
-/** Product card renderer for captured-main parity and explicit detail opt-ins. */
 export type ProductGridTableV2CardCompatibility<T> = {
-  /** Keep cards available when the narrow-grid rollout is open. */
+  /** Use the card body at narrow widths on this host. */
   alwaysActive?: true;
   getSelectionLabel?: (item: T, selected: boolean) => string;
   render: (
@@ -53,10 +58,6 @@ export type ProductGridTableV2CardCompatibility<T> = {
   ) => ReactNode;
 };
 
-/**
- * Product-only compatibility body for captured-main parity and detail cards.
- * The shared design-system grid stays card-free.
- */
 export function ProductGridTableV2CardCompatibilityBody<T>({
   compatibility,
   props,
@@ -91,12 +92,15 @@ export function ProductGridTableV2CardCompatibilityBody<T>({
     onRenderedItemsChange,
     onRowSelectionToggle,
     renderAfterGroup,
+    renderAfterSubgroup,
     renderAfterItem,
     renderAfterRows,
+    renderRowContextMenu,
     resizableColumnIds,
     rowExpansion,
     showGroupCounts = true,
   } = props;
+  const rowContextMenu = useRowContextMenu(renderRowContextMenu);
   const [internalCollapsedGroups, setInternalCollapsedGroups] = useState<
     Set<string>
   >(() => new Set());
@@ -153,6 +157,7 @@ export function ProductGridTableV2CardCompatibilityBody<T>({
     getRowId,
     groups,
     renderAfterGroup,
+    renderAfterSubgroup,
     renderAfterItem,
     renderAfterRows,
     renderedItems,
@@ -215,6 +220,7 @@ export function ProductGridTableV2CardCompatibilityBody<T>({
       }
       onToggleExpanded={setRowExpanded}
       row={row}
+      rowContextMenu={rowContextMenu}
       selectable={selectable}
       touchSelection={touchSelection}
     />
@@ -223,9 +229,10 @@ export function ProductGridTableV2CardCompatibilityBody<T>({
 
   if (!groups) {
     return (
-      <div className="flex flex-col gap-3 p-3">
+      <div className="flex flex-col gap-3 p-3" {...SESSION_REPLAY_BLOCK_PROPS}>
         {ungroupedRows.map(renderCardItem)}
         {afterRows.rowsNode}
+        {rowContextMenu.menu}
       </div>
     );
   }
@@ -234,7 +241,15 @@ export function ProductGridTableV2CardCompatibilityBody<T>({
       {groups.map((group) => {
         const isOpen = !collapsedGroups.has(group.key);
         return (
-          <div className="flex flex-col gap-3" key={group.key}>
+          <div
+            className="flex flex-col gap-3"
+            data-grid-cell-id={
+              group.subgroups === undefined
+                ? JSON.stringify([group.key, null])
+                : undefined
+            }
+            key={group.key}
+          >
             <GroupSectionHeader
               count={resolveGroupCount(group, showGroupCounts)}
               icon={group.icon ?? groupIcon}
@@ -259,20 +274,30 @@ export function ProductGridTableV2CardCompatibilityBody<T>({
                       subgroupKey={subgroupKey}
                       toggleGroup={toggleGroup}
                     >
-                      {subgroupOpen
-                        ? expandCardSiblings(subgroup.items).map(renderCardItem)
-                        : null}
+                      {subgroupOpen ? (
+                        <ReplayBlockedGroup className="flex flex-col gap-3">
+                          {expandCardSiblings(subgroup.items).map(
+                            renderCardItem
+                          )}
+                          {afterRows.groupNodes.get(subgroupKey)}
+                        </ReplayBlockedGroup>
+                      ) : null}
                     </CompatibilityCardSubgroup>
                   );
                 })
               : null}
-            {isOpen && !group.subgroups
-              ? expandCardSiblings(group.items).map(renderCardItem)
-              : null}
-            {isOpen ? afterRows.groupNodes.get(group.key) : null}
+            {isOpen ? (
+              <ReplayBlockedGroup className="flex flex-col gap-3">
+                {group.subgroups
+                  ? null
+                  : expandCardSiblings(group.items).map(renderCardItem)}
+                {afterRows.groupNodes.get(group.key)}
+              </ReplayBlockedGroup>
+            ) : null}
           </div>
         );
       })}
+      {rowContextMenu.menu}
     </div>
   );
 }
@@ -289,6 +314,7 @@ function CompatibilityCardItem<T>({
   onPointerActivate,
   onToggleExpanded,
   row,
+  rowContextMenu,
   selectable,
   touchSelection,
 }: {
@@ -303,6 +329,7 @@ function CompatibilityCardItem<T>({
   onPointerActivate: (event: MouseEvent<HTMLDivElement>) => void;
   onToggleExpanded: (rowId: string, expanded: boolean) => void;
   row: GridRenderRow<T>;
+  rowContextMenu: RowContextMenu<T>;
   selectable: boolean;
   touchSelection: GridTableV2TouchSelection<T>;
 }) {
@@ -325,7 +352,10 @@ function CompatibilityCardItem<T>({
       onClick={(event) =>
         touchSelection.onClick(row.item, event, onPointerActivate)
       }
-      onContextMenu={touchSelection.onContextMenu}
+      onContextMenu={(event) => {
+        touchSelection.onContextMenu(event);
+        rowContextMenu.onRowContextMenu(row.item, event);
+      }}
       onKeyDown={(event) => {
         if (
           (event.key === "Enter" || event.key === " ") &&
@@ -333,10 +363,15 @@ function CompatibilityCardItem<T>({
         ) {
           event.preventDefault();
           onKeyboardSelect(event);
+          return;
         }
+        rowContextMenu.onRowKeyDown(row.item, event);
       }}
       onPointerCancel={touchSelection.onPointerCancel}
-      onPointerDown={(event) => touchSelection.onPointerDown(row.item, event)}
+      onPointerDown={(event) => {
+        rowContextMenu.onRowPointerDown(event);
+        touchSelection.onPointerDown(row.item, event);
+      }}
       onPointerMove={touchSelection.onPointerMove}
       onPointerUp={touchSelection.onPointerUp}
       role="group"
@@ -346,7 +381,7 @@ function CompatibilityCardItem<T>({
       {compatibility.render(row.item, columns, favoriteAction)}
     </div>
   ) : (
-    <div data-grid-card-id={row.rowId}>
+    <div data-grid-card-id={row.rowId} {...rowContextMenu.rowProps(row.item)}>
       {compatibility.render(row.item, columns, favoriteAction)}
     </div>
   );
@@ -398,6 +433,7 @@ function CompatibilityCardSubgroup<T>({
   return (
     <div
       className="ml-3 flex flex-col gap-3 border-l pl-3"
+      data-grid-cell-id={JSON.stringify([group.key, subgroup.key])}
       {...groupDropHandlers(group, subgroup)}
     >
       <GroupSectionHeader

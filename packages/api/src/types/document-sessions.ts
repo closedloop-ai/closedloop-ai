@@ -1,7 +1,7 @@
+import type { ATTRIBUTION_CONTRACT_VERSION } from "./attribution-evidence.ts";
 import type { BranchPageDetail } from "./branch.ts";
-import type { BranchTraceResult } from "./branch-trace.ts";
+import type { BranchTracePageResult } from "./branch-trace-paging.ts";
 
-/** The shared Sessions timeline input, without a requirement for a branch or PR. */
 export type SessionTimelineDetail = Pick<
   BranchPageDetail,
   "id" | "sessions" | "mergedTrace" | "estimatedCostUsd" | "attributedCostUsd"
@@ -19,8 +19,9 @@ export type SessionTimelineDetail = Pick<
     >
   >;
 
-/** Complete document-related population and its shared, interleaved session trace. */
 export type DocumentSessionsResponse = {
   detail: SessionTimelineDetail;
-  trace: BranchTraceResult;
+  trace: BranchTracePageResult;
+  attributionContractVersion?: typeof ATTRIBUTION_CONTRACT_VERSION;
+  contributingSessionIds?: string[];
 };

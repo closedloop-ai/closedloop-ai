@@ -6,17 +6,6 @@ import { TRACE_DURATION_MAX_CHARS } from "@repo/api/src/utils/trace-duration";
 import { describe, expect, it } from "vitest";
 import { parseDesktopAgentSessionsPayload } from "../desktop-agent-sessions-schema";
 
-/**
- * ISS-4675: the sync boundary's LENGTH BOUND on the three pre-formatted duration
- * fields (`wallClock`, `activeAgent`, `waitingUser`).
- *
- * Its own suite rather than another block in the 1,500-line handler test,
- * because it pins one narrow contract: these fields are bulk-read into the
- * 10,000-row `?sortBy=duration` candidate scan
- * (`app/agent-sessions/service/session-display-sort.ts`), so an unbounded value
- * is a read-path memory amplifier, not merely an unreadable one.
- */
-
 const validPayload = {
   schemaVersion: AGENT_SESSION_SYNC_SCHEMA_VERSION,
   batchId: "7bf9fe88-9a77-471d-a0ce-2b14a7fd5f4a",
@@ -56,8 +45,6 @@ function parseWithSessionFields(fields: Record<string, unknown>) {
 
 describe("ISS-4675 duration-field ingest bound", () => {
   it("rejects an over-long duration string before it can be stored and bulk-read", () => {
-    // The cap is checked BEFORE the trim transform, so the payload is rejected
-    // rather than trimmed and stored.
     const overLong = "9".repeat(TRACE_DURATION_MAX_CHARS + 1);
 
     expect(parseWithSessionFields({ wallClock: overLong }).ok).toBe(false);
@@ -66,10 +53,6 @@ describe("ISS-4675 duration-field ingest bound", () => {
   });
 
   it("still accepts every duration value a real producer emits, including the legacy idle suffix", () => {
-    // The bound must not clip a legitimate row. Version-skew safety also means
-    // an UNREADABLE-but-short value is still accepted and stored — the readers
-    // degrade to their own calendar fallback, the ingest boundary does not 400
-    // the whole batch because one peer is on a newer build.
     const result = parseWithSessionFields({
       wallClock: "2d 4h",
       activeAgent: "4h 54m",
@@ -87,9 +70,6 @@ describe("ISS-4675 duration-field ingest bound", () => {
   });
 
   it("keeps omission distinct from an explicit clear", () => {
-    // The cloud patch preserves omitted trace fields, while an explicit `null`
-    // (ISS-4569: the UNMEASURED component — a measured zero arrives as `"0s"`)
-    // CLEARS a stale value. The bounded schema must not collapse those two.
     const cleared = parseWithSessionFields({ wallClock: null });
 
     expect(cleared.ok).toBe(true);
@@ -97,7 +77,6 @@ describe("ISS-4675 duration-field ingest bound", () => {
       expect(cleared.payload.sessions[0]).toMatchObject({ wallClock: null });
       expect(cleared.payload.sessions[0]).not.toHaveProperty("activeAgent");
     }
-    // A blank string is not a measurement either — it normalizes to a clear.
     const blank = parseWithSessionFields({ wallClock: "  " });
     expect(blank.ok).toBe(true);
     if (blank.ok) {

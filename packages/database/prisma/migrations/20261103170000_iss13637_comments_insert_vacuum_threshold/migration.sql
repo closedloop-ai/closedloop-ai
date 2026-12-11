@@ -1,0 +1,24 @@
+-- ISS-13637: vacuum comments after a day's worth of inserts, so the visibility
+-- map keeps up and the /branches index-only scans on
+-- comments_thread_live_cover_idx stop fetching heap pages.
+--
+-- Production, read-only, 2026-11-03T16:41:51Z: comments holds 80,810 reltuples
+-- on 15,836 pages, 75.3% all-visible, last autovacuumed 2026-10-20T21:01:31Z.
+-- The 11,476 inserts since then are 830 a day over 13.82 days. The default
+-- insert trigger is 1000 + 0.2 x 80,810 = 17,162 inserts, about 20.7 days at
+-- that rate. The dead-tuple trigger, 50 + 0.1 x 80,810 = 8,131, was not
+-- reached either: n_dead_tup was 5,149 on 2026-10-27 and 5,001 on 2026-11-03,
+-- with no vacuum in between. On 2026-10-27 the 7-day /branches page made 2,674
+-- heap fetches for the 2,638 rows of its PR comments index-only scan (1,871
+-- reads, 4,846 ms).
+--
+-- 830 is that measured day of inserts, so autovacuum becomes eligible about
+-- once a day. Scale factor 0 so the trigger does not grow with the table. It is
+-- a trigger, not a cap: naptime, worker availability and cost throttling sit
+-- between it and the visibility map catching up.
+-- Storage parameters only: no data change, no result change, and Prisma's
+-- schema does not model them, so there is no drift. Changing autovacuum
+-- parameters takes SHARE UPDATE EXCLUSIVE (PostgreSQL ALTER TABLE docs), which
+-- reads and writes do not wait on.
+
+ALTER TABLE "comments" SET (autovacuum_vacuum_insert_threshold = 830, autovacuum_vacuum_insert_scale_factor = 0);

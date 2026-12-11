@@ -1,14 +1,3 @@
-/**
- * ISS-11351: a local durable read that fails reaches the monitored telemetry
- * path as `desktop.local_read.failed`, naming the read, and a cancellation, a
- * db-host lifecycle failure or a store-op deadline does not.
- *
- * Driven through the production entry points — the SQLite sync source's two
- * aggregates, the component lane's tick through `AgentSessionSyncService`, and
- * main's `DbHostClient` for what the db-host child relays — with the test's own
- * sink as the transport, so deleting a call site reddens its case rather than a
- * mocked reporter's.
- */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createSessionAttributionResolverCache } from "../src/main/agent-sync/agent-session-attribution.js";
 import { AgentSessionSyncService } from "../src/main/agent-sync/agent-session-sync-service.js";
@@ -55,7 +44,6 @@ const DRIVER_ERROR_MESSAGE = "SQLITE_CORRUPT: database disk image is malformed";
 const MAIN_VERSION = "0.0.0-iss11351";
 
 const events: EnrichedTelemetryEvent[] = [];
-/** The lane's send gate. Closed by default so the latch never sets between cases. */
 let deliverable = false;
 let previousVersion = "";
 
@@ -76,7 +64,6 @@ afterEach(() => {
   resetLocalReadFailedReports();
 });
 
-/** The `read` of every `desktop.local_read.failed` event, in emit order. */
 function reportedReads(): unknown[] {
   return events
     .filter((event) => event.category === LOCAL_READ_FAILED_CATEGORY)
@@ -107,12 +94,9 @@ const AGGREGATE_READS = {
 async function settle(run: () => unknown): Promise<void> {
   try {
     await run();
-  } catch {
-    // Every aggregate here rejects by construction; the telemetry is the subject.
-  }
+  } catch {}
 }
 
-/** One component-lane tick through the real service, with `overrides` failing a read. */
 async function runComponentTick(
   overrides: Partial<AgentSessionSyncServiceOptions>
 ): Promise<void> {
@@ -131,7 +115,6 @@ async function runComponentTick(
   service.stop();
 }
 
-/** A source whose component durable-cursor read rejects with `failure`. */
 function sourceFailingCursorHydrate(failure: unknown) {
   const componentKey = buildAgentComponentSyncSourceKey(TARGET);
   const source = new FakeSyncSource([]);
@@ -178,8 +161,6 @@ describe("desktop.local_read.failed (ISS-11351)", () => {
     }
   );
 
-  // Through a read with no classification of its own, so the reporter's guard
-  // is the only thing standing between each failure and an alert.
   it.each([
     ["a cancellation", cancellationError()],
     ["a db-host restart", new Error(`${DB_HOST_EXITED_SIGNATURE} (code: 0)`)],
@@ -196,8 +177,6 @@ describe("desktop.local_read.failed (ISS-11351)", () => {
     expect(events).toEqual([]);
   });
 
-  // ISS-8773: a deadline is load-dependent, so it must not spend the latch a
-  // real failure on the same read needs later in the process.
   it("a store-op deadline reports nothing and leaves the read's report unspent", async () => {
     deliverable = true;
     const cursorRead = COMPONENT_READS[LocalReadFailedRead.ComponentCursorRead];
@@ -226,8 +205,6 @@ describe("desktop.local_read.failed (ISS-11351)", () => {
     ]);
   });
 
-  // The aggregates run in the db-host child, whose relay always accepts while
-  // main's lane may still drop the event, so main is where the latch belongs.
   it("a db-host child forwards every failure, and main latches it once accepted", async () => {
     const posted: DbHostTelemetryResponse[] = [];
     setTelemetryRelaySink(

@@ -9,9 +9,6 @@ const EMAIL_SUBMIT = /create account with email/i;
 const EMAIL_DEFAULT_SUBMIT = /continue with email/i;
 
 describe("AuthMethods", () => {
-  // ISS-5954: the method set is a fixed contract — GitHub, Google, AND email,
-  // asserted together so a panel that failed to mount cannot pass. The per-host
-  // `showEmail` opt-out is deliberately retired; there is no fork left to test.
   it("always offers all three methods together — GitHub primary, Google, email", () => {
     render(<AuthMethods onSelect={vi.fn()} />);
     const github = screen.getByRole("button", { name: GITHUB_BUTTON });
@@ -22,7 +19,6 @@ describe("AuthMethods", () => {
     expect(
       screen.getByRole("button", { name: EMAIL_DEFAULT_SUBMIT })
     ).toBeInTheDocument();
-    // GitHub renders before Google in document order (GitHub-first hierarchy).
     const buttons = screen.getAllByRole("button");
     expect(buttons.indexOf(github)).toBeLessThan(buttons.indexOf(google));
   });
@@ -49,9 +45,6 @@ describe("AuthMethods", () => {
     expect(onSelect).toHaveBeenCalledWith("email", "dev@company.com");
   });
 
-  // The full set stays on screen while a pick is in flight — the actions
-  // disable, they never disappear. Guards the ISS-5954 invariant on the state
-  // the retired `showEmail` fork tests exercised: no render path trims the set.
   it("keeps all three methods present, disabled, while a method is pending", () => {
     render(
       <AuthMethods
@@ -108,10 +101,6 @@ describe("AuthMethods", () => {
     expect(onSelect).toHaveBeenCalledWith("email", "dev@company.com");
   });
 
-  // ISS-5954 M4 retired the `nativeAction` / `nativeMethod` /
-  // `nativeEmailInputName` props — residue of a web host that no longer exists
-  // (no production caller ever passed them). The email form is a plain
-  // controlled form: no native target, ever.
   it("renders the email form with no native form attributes", () => {
     const { container } = render(<AuthMethods onSelect={vi.fn()} />);
     const form = container.querySelector("form");

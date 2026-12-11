@@ -1,7 +1,3 @@
-/**
- * FEA-3758: unit tests for the shared per-session harness attribution used by
- * the agent-component rollup (list + detail + orphan-only paths).
- */
 import { Harness } from "@repo/api/src/types/agent-component";
 import { describe, expect, it } from "vitest";
 import {
@@ -43,8 +39,6 @@ describe("resolveComponentHarness", () => {
   });
 
   it("prefers the usage harness over the inventory harness", () => {
-    // Inventory row says claude (defaulted/stale) but the component only ran in
-    // Codex sessions — usage wins. This is the FEA-3758 fix.
     expect(resolveComponentHarness(accFrom(["codex"]), "claude")).toBe(
       Harness.Codex
     );

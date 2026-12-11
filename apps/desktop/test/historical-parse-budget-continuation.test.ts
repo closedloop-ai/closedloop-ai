@@ -1,23 +1,3 @@
-/**
- * @file historical-parse-budget-continuation.test.ts
- * @description ISS-7696 — a source whose parse exceeds the worker response
- * budget must RESUME, not restart.
- *
- * Before this ticket the request was `{type, requestId, collectorKey, source}`
- * and the clamp kept `sessions.slice(0, index)`, so there was nothing to ask
- * with and nothing to ask for: every pass re-parsed the whole source, delivered
- * the identical prefix, and `markSourceImported` refused the seal forever. The
- * reproduction is the first test below, run in the opposite direction — it
- * asserts the SESSIONS that arrive on the second pass, because a suite that only
- * checked the token's value would pass just as green against a worker that
- * ignored it.
- *
- * The first test deliberately drives the REAL runner, the REAL worker-side
- * request handler, the REAL clamp and the REAL OpenCode seal gate, because every
- * one of those was a place the continuation could be dropped and the previous
- * ticket's honesty fix is what stands between a short import and a silent one.
- */
-
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
@@ -55,18 +35,9 @@ import { CollectorRecordsDroppedReason } from "../src/main/telemetry/telemetry-p
 import type { EnrichedTelemetryEvent } from "../src/main/telemetry/telemetry-service.js";
 import { makeSession } from "./historical-parse-worker-response-support.js";
 
-/**
- * Enough sessions to need THREE windows, so the suite proves a continuation
- * rather than a single hand-off. The shape is the ISS-5854 count-bound fixture:
- * empty detail arrays (nothing for the array strategies to slice) and a `name`
- * below `MIN_RESPONSE_TEXT_CAP` (nothing for the text strategies to shorten), so
- * the only defeat left is the session COUNT — the one case that drops whole
- * sessions. Both properties are asserted in the test rather than trusted.
- */
 const COUNT_BOUND_SESSIONS = 2000;
 const COUNT_BOUND_NAME_LENGTH = 8000;
 const MAX_PASSES = 8;
-/** Which pass the manager abandons without reaching its seal gate. */
 const ABANDONED_PASS = 0;
 
 test("a budget-truncated source resumes across passes and lands every session exactly once", async () => {
@@ -83,9 +54,6 @@ test("a budget-truncated source resumes across passes and lands every session ex
       return child;
     },
   });
-  // The production seam, not a stand-in: this is the invoker `CollectorManager`
-  // builds for a harness with a worker runner, so the side-report replay that
-  // arms the seal latch is the real one.
   const collector = createOpencodeCollector({
     dataDir,
     fingerprintPath: path.join(dataDir, "fingerprint"),
@@ -102,11 +70,6 @@ test("a budget-truncated source resumes across passes and lands every session ex
     };
     deliveries.push(await parse(dbPath, () => undefined));
     if (pass === ABANDONED_PASS) {
-      // The manager ABANDONS this window: a mid-source yield to the live watcher
-      // returns from the session loop before `markSourceImported`, so nothing
-      // confirms the window and its unconsumed tail is still owed. The next pass
-      // must re-deliver it. A continuation advanced by the worker's own
-      // bookkeeping would skip it and let a later window seal over the hole.
       sealedPerPass.push(false);
       continue;
     }
@@ -122,10 +85,6 @@ test("a budget-truncated source resumes across passes and lands every session ex
   resetWorkerCollectorsForTesting();
   fs.rmSync(dataDir, { recursive: true, force: true });
 
-  // The fixture is a COUNT-bound payload, or the strategies below it would have
-  // reclaimed the bytes and nothing would have been dropped at all. Checked
-  // against production's own floor and its own budget predicate, not against a
-  // second copy of either number.
   assert.equal(
     fitsResponseBudget(all),
     false,
@@ -145,20 +104,12 @@ test("a budget-truncated source resumes across passes and lands every session ex
     "every pass but the last must refuse the seal, and the last must take it"
   );
 
-  // The abandoned window is RE-DELIVERED, not skipped. This is the edge that
-  // separates a continuation the worker advanced for itself from one the import
-  // earned: the manager returned before `markSourceImported`, so those sessions
-  // were still owed and had to arrive again.
   assert.deepEqual(
     deliveries[1]?.map((session) => session.sessionId),
     deliveries[0]?.map((session) => session.sessionId),
     "a window no pass confirmed must be re-delivered whole on the next pass"
   );
 
-  // AC: the pass after a CONFIRMED window reads the SUFFIX. Asserted on the
-  // sessions that arrived, not on the token — a runner that sent the token and
-  // ignored it would satisfy a token-only assertion while the tail stayed
-  // unimported forever.
   const confirmed = deliveries.slice(1);
   const firstWindow = confirmed[0] ?? [];
   assert.ok(
@@ -170,9 +121,6 @@ test("a budget-truncated source resumes across passes and lands every session ex
     "the pass after a confirmed window must start at the first session it did not carry"
   );
 
-  // AC: every session imported, exactly once, in order — the no-skip and the
-  // no-double-import edges, checked separately because they fail in opposite
-  // directions at the same boundary.
   const deliveredIds = confirmed.flat().map((session) => session.sessionId);
   assert.equal(
     new Set(deliveredIds).size,
@@ -185,8 +133,6 @@ test("a budget-truncated source resumes across passes and lands every session ex
     "the union of the windows must be the whole parse, in order and with no gap"
   );
 
-  // AC: re-parsing stops once the source is sealed. The negative's positive
-  // sibling is the same call before the seal, which must still list the store.
   assert.deepEqual(
     listedBeforePass[0],
     [dbPath],
@@ -217,10 +163,6 @@ test("a budget-truncated source resumes across passes and lands every session ex
     },
     "the request after a CONFIRMED window names the last session that window carried"
   );
-  // The old-main-process safety property: a response that defers sessions also
-  // states that it dropped them, so a build that strips the unknown
-  // `resumeAfter` key still refuses the seal instead of reading a short window
-  // as the whole store.
   for (const response of children.flatMap((child) => child.responses)) {
     if (response.type === HistoricalParseWorkerResponseType.Parsed) {
       assert.equal(
@@ -248,8 +190,6 @@ test("a resume token that no longer describes the parse restarts the source", as
   );
   resetWorkerCollectorsForTesting();
 
-  // The positive sibling: a token that DOES describe this parse is honoured, so
-  // the two restarts below are a decision and not a mechanism that never works.
   assert.deepEqual(deliveredIds(resumed), ["c", "d"]);
   assert.deepEqual(
     deliveredIds(stale),
@@ -276,11 +216,6 @@ test("a request that carries no continuation parses the source from the beginnin
     "the pre-ISS-7696 request shape must behave exactly as it did"
   );
   assert.equal(resolveHistoricalParseResumeOffset(sessions, undefined), 0);
-  // Version skew the other way: a worker build older than a FUTURE request field
-  // must strip it and parse, not reject the request and drop the source. The
-  // request envelope is a plain `z.object` for exactly this reason, so a strict
-  // boundary would turn a skew into a permanent `invalid historical parse
-  // request`.
   const forwardCompatible = historicalParseWorkerRequestSchema.safeParse({
     type: HistoricalParseWorkerRequestType.ParseSource,
     requestId: "historical-parse-1",
@@ -293,7 +228,6 @@ test("a request that carries no continuation parses the source from the beginnin
     Object.hasOwn(forwardCompatible.data ?? {}, "someFieldFromALaterBuild"),
     false
   );
-  // ...and the canonical-value check the request contract has always owed.
   assert.equal(
     historicalParseWorkerRequestSchema.safeParse({
       type: HistoricalParseWorkerRequestType.ParseSource,
@@ -326,11 +260,6 @@ test("a deferred window is not reported as a dropped one, and a droppable window
 
   await runner.parseSource(Harness.OpenCode, "/tmp/deferred.db");
   const dropsAfterAdvance = sessionBudgetDrops(telemetry).length;
-  // The SAME window a second time: the worker refused the token we sent and
-  // started over, so this response did not move past the last one. OpenCode
-  // selects `ORDER BY time_updated DESC` (opencode-parser.ts), so one touched
-  // session reshuffles the prefix and produces exactly this — an under-import
-  // that must not hide behind the word "deferred".
   await runner.parseSource(Harness.OpenCode, "/tmp/deferred.db", undefined, {
     sessionIndex: 1,
     sessionId: "delivered",
@@ -359,9 +288,6 @@ test("a deferred window is not reported as a dropped one, and a droppable window
     true,
     "the local log must say WHY this source stopped converging"
   );
-  // The other way to under-import, and the reason the split above is a real
-  // distinction rather than a deleted monitor: a worker too old to send a
-  // continuation at all keeps the ISS-5854 alert and its original wording.
   assert.deepEqual(
     sessionBudgetDrops(telemetry).map((drop) => drop.count),
     [42, 42]
@@ -386,7 +312,6 @@ test("the collector confirms a continuation only at the seal gate", async () => 
   const beforeSealGate = collector.resumeAfterForSource?.(dbPath);
   const sealedTruncated = collector.markSourceImported?.(dbPath);
   const afterSealGate = collector.resumeAfterForSource?.(dbPath);
-  // The final window: nothing dropped, nothing to resume from.
   await collector.applyParseSideReport?.({});
   const sealedWhole = collector.markSourceImported?.(dbPath);
   const afterCompletion = collector.resumeAfterForSource?.(dbPath);
@@ -399,8 +324,6 @@ test("the collector confirms a continuation only at the seal gate", async () => 
     undefined,
     "a continuation the import has not consumed yet must not be handed out — the manager can still abandon that window"
   );
-  // The positive sibling: reaching the seal gate is what earns it, even though
-  // the seal itself is refused because this load was short.
   assert.deepEqual(afterSealGate, resumeAfter);
   assert.equal(sealedTruncated, false, "a truncated load must not seal");
   assert.equal(sealedWhole, true, "the load that carries the tail seals");
@@ -416,22 +339,6 @@ test("the collector confirms a continuation only at the seal gate", async () => 
   );
 });
 
-/**
- * ISS-7696 (whitlockk + codex review): the worker's boundary check reads ONE
- * session, so it cannot see a prefix that changed ahead of the cursor.
- *
- * After delivering `[A, B]` the token names `B` at index 2. A store that has
- * become `[X, B, …]` still presents `B` at that index, so the worker would
- * happily resume past an `X` it never delivered, and a later whole window would
- * clear the truncation latch and seal the source over the hole. A prefix row
- * edited in place ends the same way. Neither is visible at the boundary — both
- * move the store fingerprint — so the collector binds the continuation to the
- * fingerprint it was earned against and refuses to hand it out once that moves.
- *
- * The two halves are asserted through the SAME accessor: an absence assertion
- * whose selector never matches anything would pass against a collector that
- * returned `undefined` unconditionally and had stopped resuming altogether.
- */
 test("a continuation is dropped once the store it was earned against has changed", async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "iss7696-rebind-"));
   const dbPath = path.join(dataDir, "opencode.db");
@@ -449,9 +356,6 @@ test("a continuation is dropped once the store it was earned against has changed
   });
   const whileUnchanged = collector.resumeAfterForSource?.(dbPath);
 
-  // The store moves under the cursor. A different byte LENGTH moves the
-  // `name:mtimeMs:size` fingerprint without depending on clock granularity, so
-  // this cannot pass or fail on how fast the machine ran the test.
   fs.writeFileSync(dbPath, "store-after-a-prefix-row-was-replaced");
   const afterStoreMoved = collector.resumeAfterForSource?.(dbPath);
 
@@ -478,14 +382,6 @@ test("a continuation is dropped once the store it was earned against has changed
   );
 });
 
-/**
- * ISS-7696 (synchronizing-susan review): the DATA_REVISION rebuild runs on the
- * SAME collector instances and the SAME worker as the ingest engine, and its
- * parse always starts at offset 0. Routing its report through the same courier
- * would let it land between an ingest pass's parse and that pass's seal, so the
- * seal would promote a continuation describing the REBUILD's window — a
- * different one — for a source the ingest pass is midway through.
- */
 test("the data-revision rebuild cannot overwrite an ingest pass's continuation", async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "iss7696-rebuild-"));
   const dbPath = path.join(dataDir, "opencode.db");
@@ -508,9 +404,6 @@ test("the data-revision rebuild cannot overwrite an ingest pass's continuation",
   const rebuildParse = rebuildParseSource(() => runner);
   const ingestWindow = { sessionIndex: 900, sessionId: "ingest-window-end" };
 
-  // An ingest pass parks ITS window, then the rebuild re-reads the whole store
-  // while that pass is still writing sessions, and only then does the ingest
-  // pass reach its seal gate.
   await collector.applyParseSideReport?.({
     droppedSessions: 12,
     resumeAfter: ingestWindow,
@@ -526,17 +419,9 @@ test("the data-revision rebuild cannot overwrite an ingest pass's continuation",
     ingestWindow,
     "the seal must promote the window the IMPORT parked, not the one a rebuild re-read from zero"
   );
-  // The positive sibling: the ingest pass's own truncation latch also survives
-  // the rebuild, so a short load still refuses to seal.
   assert.equal(sealed, false);
 });
 
-/**
- * ISS-7696 (synchronizing-susan, third pass): the withheld-record FAILURE latch
- * is part of the same seal gate as the continuation, so it is scoped the same
- * way. The record itself is still written for a rebuild — ISS-5266 routes it
- * here on purpose — which is why this asserts both halves.
- */
 test("a rebuild's withheld record lands without clearing the import pass's seal latch", async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "iss7696-withheld-"));
   const dbPath = path.join(dataDir, "opencode.db");
@@ -554,12 +439,10 @@ test("a rebuild's withheld record lands without clearing the import pass's seal 
     },
   });
 
-  // The import pass's own withheld write fails, which must refuse the seal.
   await collector.applyParseSideReport?.({
     withheldOpencodeSubagents: { sourcePath: dbPath, roots: [] },
   });
   const sealedAfterFailure = collector.markSourceImported?.(dbPath);
-  // A rebuild then re-reads the store and ITS write succeeds.
   recordShouldFail = false;
   await collector.applyParseSideReport?.({
     withheldOpencodeSubagents: {
@@ -581,15 +464,9 @@ test("a rebuild's withheld record lands without clearing the import pass's seal 
     false,
     "a rebuild's successful write must not answer the import pass's question about ITS OWN write"
   );
-  // ...and the rebuild's record still LANDS, which is what ISS-5266 routes it
-  // through this hook for. Scoping the latch must not silently stop that.
   assert.deepEqual(recorded, ["/rebuilt/opencode.db"]);
 });
 
-/**
- * The ISS-5854 count-bound corpus: nothing the value-level strategies can
- * reclaim, so the response budget can only be met by leaving whole sessions out.
- */
 function countBoundSessions(total: number): NormalizedSession[] {
   return Array.from({ length: total }, (_, index) => ({
     ...makeSession(`count-bound-${index}`),
@@ -597,11 +474,6 @@ function countBoundSessions(total: number): NormalizedSession[] {
   }));
 }
 
-/**
- * The collector the WORKER process resolves for a parse request. Synthetic
- * paths, hence the explicit unscoped-admission opt-out that
- * `isImportableCollectorSource` requires of injected collectors.
- */
 function workerStubCollector(sessions: NormalizedSession[]): HarnessCollector {
   return {
     key: Harness.OpenCode,
@@ -634,7 +506,6 @@ function deliveredIds(response: HistoricalParseWorkerResponse): string[] {
   return response.sessions.map((session) => session.sessionId);
 }
 
-/** A schema-valid Parsed envelope that left 42 sessions behind. */
 function truncatedResponse(
   requestId: string,
   resumeAfter?: { sessionIndex: number; sessionId: string }
@@ -648,11 +519,6 @@ function truncatedResponse(
   });
 }
 
-/**
- * Hand-built envelopes go through the real response schema before a test uses
- * them, so a fixture that the production boundary would reject cannot quietly
- * become the thing under test.
- */
 function parsedEnvelope(candidate: unknown): HistoricalParseWorkerResponse {
   const parsed = historicalParseWorkerResponseSchema.safeParse(candidate);
   if (!parsed.success) {
@@ -673,11 +539,6 @@ function sessionBudgetDrops(
   });
 }
 
-/**
- * A utility-process stand-in that answers with whatever the caller's responder
- * returns — usually the REAL worker-side handler, so the request the runner
- * built is the request the production code reads.
- */
 class FakeWorkerProcess extends EventEmitter {
   readonly stderr = new EventEmitter();
   readonly requests: HistoricalParseWorkerRequest[] = [];

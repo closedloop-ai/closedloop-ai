@@ -4,11 +4,9 @@ import { Hocuspocus } from "@hocuspocus/server";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
-/** PLN-2099 E2: the oldest Hocuspocus this service runs on. */
 const HOCUSPOCUS_FLOOR = "4.7.0";
 
 const VERSION_PATTERN = /^(\d+)\.(\d+)\.(\d+)(-.+)?$/;
-/** The lowest version a `^x.y.z`, `~x.y.z` or exact range admits. */
 const RANGE_FLOOR_PATTERN = /^[\^~]?(\d+\.\d+\.\d+(?:-.+)?)$/;
 const HOCUSPOCUS_SCOPE = "@hocuspocus/";
 const MANIFEST_PATH = fileURLToPath(
@@ -19,7 +17,6 @@ const manifestSchema = z.object({
   devDependencies: z.record(z.string(), z.string()).default({}),
 });
 
-/** Numeric `major.minor.patch`; a prerelease sorts below its release. */
 function isAtLeast(version: string, floor: string): boolean {
   const [actual, wanted] = [version, floor].map((each) => {
     const match = VERSION_PATTERN.exec(each);

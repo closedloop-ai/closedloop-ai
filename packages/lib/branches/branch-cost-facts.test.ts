@@ -20,16 +20,14 @@ import {
   branchMetricWindowKey,
 } from "./branch-pull-request-metrics";
 
-/** ISS-12346: AI spend and every LOC per $ read the producer's cost facts. */
-
 const NOW = new Date("2026-08-03T21:00:00.000Z");
 const CURRENT = "2026-08-01T12:00:00.000Z";
+const PRIOR = "2026-07-26T12:00:00.000Z";
 const WINDOWS = buildAdjacentBranchMetricWindows(
   BranchMetricPeriod.SevenDays,
   NOW
 );
 
-/** ISS-12361: a producer with no pushed LOC folds spend alone from the facts. */
 describe("AI spend facts without the pushed-LOC switch", () => {
   it("reads the spend from the facts and ignores the cost contributions", () => {
     const result = calculateBranchListMetrics(
@@ -68,7 +66,6 @@ describe("AI spend facts without the pushed-LOC switch", () => {
     const withoutFacts = calculateBranchListMetrics(input(), WINDOWS);
 
     expect(withFacts.locPerDollar).toEqual(withoutFacts.locPerDollar);
-    // 100 pushed lines over the card's $25: one spend fold behind both.
     expect(withFacts.pushedLocPerDollar?.current).toEqual({
       state: BranchMetricAvailability.Complete,
       value: 4,
@@ -123,7 +120,6 @@ describe("AI spend from producer cost facts", () => {
       value: 0,
       disclosure: BranchMetricDisclosure.CostIncomplete,
     });
-    // The series point is the same fold narrowed, so it must publish too.
     expect(result.aiSpendUsd.series?.some((point) => point !== null)).toBe(
       true
     );
@@ -201,6 +197,76 @@ describe("every LOC per $ is pushed LOC over that spend", () => {
       result.locPerDollar.current
     );
   });
+
+  it("ISS-14528 compares the canonical card against the prior window's per-window ratio", () => {
+    const base = input();
+    const result = calculateBranchListMetrics(
+      {
+        ...base,
+        locContributions: [
+          ...base.locContributions,
+          {
+            sourceEventId: "push-prior",
+            branchId: "a",
+            occurredAt: PRIOR,
+            additions: 50,
+            deletions: 0,
+            source: BranchPublicationLocSource.SuccessfulPush,
+          },
+        ],
+        costFacts: facts({ spendUsd: 25, included: 3, unusable: 0 }),
+      },
+      WINDOWS
+    );
+
+    expect(result.canonicalLocPerDollar?.comparison?.deltaPct).toEqual({
+      state: BranchMetricAvailability.Complete,
+      value: 100,
+    });
+    expect(result.canonicalLocPerDollar?.comparison).toEqual(
+      result.pushedLocPerDollar?.comparison
+    );
+  });
+
+  it.each([
+    [
+      "a prior window that cost nothing",
+      { spendUsd: 0, included: 2, unusable: 0 },
+      BranchMetricAvailability.NotApplicable,
+    ],
+    [
+      "a prior window the producer could not read",
+      undefined,
+      BranchMetricAvailability.Unavailable,
+    ],
+  ])(
+    "ISS-14528 withholds the canonical comparison over %s",
+    (_case, prior, state) => {
+      const windows = new Map(
+        branchMetricFactWindows(WINDOWS).map((entry) => [
+          branchMetricWindowKey(entry),
+          { spendUsd: 25, included: 3, unusable: 0 },
+        ])
+      );
+      const priorKey = WINDOWS.prior
+        ? branchMetricWindowKey(WINDOWS.prior)
+        : "";
+      if (prior) {
+        windows.set(priorKey, prior);
+      } else {
+        windows.delete(priorKey);
+      }
+      const result = calculateBranchListMetrics(
+        { ...input(), costFacts: { cohortHoldsEvents: true, windows } },
+        WINDOWS
+      );
+
+      expect(result.canonicalLocPerDollar?.comparison?.deltaPct).toEqual({
+        state,
+        value: null,
+      });
+    }
+  );
 
   it("names the cost as the short term when an event was unusable", () => {
     const result = metrics({ spendUsd: 25, included: 3, unusable: 1 });
@@ -282,15 +348,12 @@ describe("Pensero points per $ over the same spend", () => {
     expect(result.penseroPointsPerDollar?.current.state).toBe(
       BranchMetricAvailability.Unavailable
     );
-    // The sibling ratio over the same scalar reaches the same answer.
     expect(result.pushedLocPerDollar?.current.state).toBe(
       BranchMetricAvailability.Unavailable
     );
   });
 
   it("divides by the REQUESTED range's spend, not all-history (ISS-11117)", () => {
-    // 13 days: no preset matches, so `windows.current` is all-time and only
-    // `windows.requested` describes what the reader asked for.
     const requested = {
       startAt: "2026-07-10T00:00:00.000Z",
       endAt: "2026-07-23T00:00:00.000Z",
@@ -301,7 +364,6 @@ describe("Pensero points per $ over the same spend", () => {
       now: NOW,
     });
     const inRange = { spendUsd: 10, included: 1, unusable: 0 };
-    // $90 spent before the range, so all-time holds $100.
     const allHistory = { spendUsd: 100, included: 2, unusable: 0 };
 
     expect(windows.requested).toEqual(requested);
@@ -325,7 +387,6 @@ describe("Pensero points per $ over the same spend", () => {
         },
         windows
       ).penseroPointsPerDollar?.current.value
-      // 50 points over the range's $10. Over all-history's $100 it is 0.5.
     ).toBe(5);
   });
 });

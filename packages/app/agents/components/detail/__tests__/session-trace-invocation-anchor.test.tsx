@@ -1,8 +1,8 @@
 import { AgentComponentInvocationAnchorKind } from "@repo/api/src/types/agent-component-invocation";
+import type { SessionTraceItem } from "@repo/app/shared/components/session-trace/trace-groups";
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { SessionTrace } from "../session-trace";
-import type { SessionTraceItem } from "../session-trace-groups";
+import { SessionDetailTrace } from "../session-detail-trace";
 
 const mockUseOrganizationUsers = vi.fn();
 
@@ -42,7 +42,7 @@ describe("SessionTrace invocation anchors", () => {
       },
     ]);
     const { container } = render(
-      <SessionTrace
+      <SessionDetailTrace
         invocationAnchor={{
           kind: AgentComponentInvocationAnchorKind.Event,
           eventId: "different-cloud-event-id",

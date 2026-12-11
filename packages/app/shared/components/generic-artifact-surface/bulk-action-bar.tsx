@@ -1,5 +1,6 @@
 "use client";
 
+import { ARTIFACT_NOUN } from "@repo/app/shared/lib/artifact-noun";
 import {
   TableBulkActionBar,
   TableBulkActionButton,
@@ -10,31 +11,13 @@ import {
   TableBulkActionLifecycle,
   TableBulkActions,
   type TableBulkSelectionControls,
+  useTableBulkSelectionControls,
 } from "@repo/design-system/components/ui/table-bulk-actions";
 import { useIsomorphicLayoutEffect } from "@repo/design-system/hooks/use-isomorphic-layout-effect";
 import { type CountNoun, pluralize } from "@repo/design-system/lib/count-noun";
 import { XIcon } from "lucide-react";
 import { useRef } from "react";
 
-/**
- * The artifact bulk rail, and the live region that tells a screen-reader user
- * what is selected.
- *
- * WHY EVERY ACTION ARRIVES AS A DESCRIPTOR (ISS-9329 AC2). This used to hold a
- * private three-action list — favourite, assign owner, clear — so a host could
- * not add an operation without editing this file, while the repo's two other
- * production bars already spoke `TableBulkActionDescriptor`. A third private
- * vocabulary is the thing the shared model exists to stop.
- *
- * WHY EACH CONTROL IS ITS OWN TAB STOP. APG's toolbar pattern makes a group of
- * controls ONE tab stop with arrow keys inside it, which is right for a dense
- * always-present strip. This bar is neither: it appears only when a selection
- * exists, and it is what a keyboard user Tabs to straight out of the grid.
- * Keeping each control its own tab stop is APG's own carve-out for a small
- * toolbar, and it is what keeps every action reachable without a pointer —
- * `TableBulkActions` renders a native `<button>` or a Radix trigger per
- * descriptor.
- */
 export function ArtifactBulkActionBar({
   actions,
   getSelectionGeneration,
@@ -45,30 +28,23 @@ export function ArtifactBulkActionBar({
   rowIds,
 }: {
   actions: readonly TableBulkActionDescriptor[];
-  /** Optional for old consumers; shared selection owners expose synchronous resets. */
   getSelectionGeneration?: () => number;
-  /** Existing list rails appear at two rows; artifact hosts retain their default. */
   minimumSelectedRows?: number;
-  /** The surface's row noun; artifact hosts retain their existing default. */
   noun?: CountNoun;
   onClear: () => void;
-  /**
-   * Narrow the selection to the rows a partly-successful command did NOT
-   * change, so the retry is the same click on what is actually left. The
-   * Sessions rail's contract reused rather than a second one invented, and
-   * required rather than optional: a host that cannot narrow the selection
-   * cannot honestly offer a batch command whose parts fail independently.
-   */
   onRetainSelection: (rowIds: readonly string[]) => void;
   rowIds: readonly string[];
 }) {
-  const selection: TableBulkSelectionControls = {
-    clear: onClear,
-    retain: onRetainSelection,
-    ...(getSelectionGeneration
-      ? { getGeneration: getSelectionGeneration }
-      : {}),
-  };
+  const selection: TableBulkSelectionControls = useTableBulkSelectionControls(
+    rowIds,
+    {
+      clear: onClear,
+      retain: onRetainSelection,
+      ...(getSelectionGeneration
+        ? { getGeneration: getSelectionGeneration }
+        : {}),
+    }
+  );
   const latest = useRef({ actions, rowIds, selection });
   latest.current = { actions, rowIds, selection };
   const previousActions = useRef<readonly TableBulkActionDescriptor[]>([]);
@@ -143,25 +119,9 @@ export function ArtifactBulkActionBar({
   );
 }
 
-/**
- * The selected-count announcement, this surface's NOUN over the shared region
- * (ISS-9574). The sentence and the always-mounted rule that makes it audible
- * are `TableSelectionAnnouncer`'s, so the Sessions grid and this one cannot
- * drift into two wordings of the same fact.
- */
 export function ArtifactSelectionAnnouncer({ count }: { count: number }) {
   return <TableSelectionAnnouncer count={count} noun={ARTIFACT_NOUN} />;
 }
-
-/**
- * What one row on this surface IS. The bar's own label, its hosts' action
- * labels and the shared announcer all read it, so the visible count and the
- * announced one cannot come to disagree about the word.
- */
-export const ARTIFACT_NOUN: CountNoun = {
-  one: "artifact",
-  other: "artifacts",
-};
 
 export function selectionSentence(
   count: number,

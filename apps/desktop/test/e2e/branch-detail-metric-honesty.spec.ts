@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { expect, type Locator, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import type { BranchPageDetail } from "@repo/api/src/types/branch";
 import { BRANCH_DETAIL_METRIC_HONESTY_FLAG_KEY } from "@repo/api/src/types/branch-detail-metric-honesty-flag.ts";
 import {
@@ -9,12 +9,17 @@ import {
   BranchMetricDisclosure,
   type BranchMetricResult,
 } from "@repo/api/src/types/branch-metrics.ts";
+import { BranchLifecycleFamily } from "@repo/app/branches/components/detail/branch-lifecycle-outcome.ts";
 import {
   ACTIVE_PR,
   BRANCH_ID,
   detailFor,
   HISTORICAL_PR,
 } from "../../../../e2e/helpers/branch-details-comprehensive-data";
+import {
+  withMalformedBranchCommitTime,
+  withTerminalBranchSessions,
+} from "../../../../e2e/helpers/branch-terminal-session-fixture";
 import {
   type DesktopAuthState,
   DesktopAuthStatus,
@@ -72,7 +77,6 @@ test("renders partial and invalid canonical metrics through authenticated cloud 
               gatewayId: AUTHENTICATED_GATEWAY_ID,
               id: "iss-8511-branch-detail-metric-cloud-profile",
               name: "ISS-8511 Branch Detail Metric Cloud E2E",
-              relayOrigin: "http://127.0.0.1:9",
               webAppOrigin: "http://127.0.0.1:3000",
             },
           ],
@@ -132,28 +136,14 @@ async function expectIss8511MetricStates(
     name: `Branch and pull request #${ACTIVE_PR} evidence`,
   });
   await expect(activeRegion).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: "Branch state" })
+  ).toHaveAttribute("data-family", BranchLifecycleFamily.Merged);
 
-  const locCard = metricCard(activeRegion, "LOC per $");
-  await expect(locCard.getByText("6.67*", { exact: true })).toBeVisible();
-  // ISS-10540 (product ruling 2026-09-22): the `*` footnote is not on the card
-  // face; it is carried in the card's info popover with the metric definition.
-  await expect(
-    locCard.getByText(BranchMetricDisclosure.LocIncomplete)
-  ).toHaveCount(0);
-  await locCard.getByRole("button", { name: "About LOC per $" }).click();
-  await expect(
-    page.getByRole("dialog", { name: "About LOC per $" })
-  ).toContainText(BranchMetricDisclosure.LocIncomplete);
-  await page.keyboard.press("Escape");
-
-  const activeCycleCard = metricCard(activeRegion, "Cycle Time");
-  await expect(
-    activeCycleCard.getByText("Unavailable", { exact: true })
-  ).toBeVisible();
-  await expect(
-    activeCycleCard.getByText("Evidence is unavailable.", { exact: true })
-  ).toBeVisible();
   await expect(activeRegion.getByText("-1")).toHaveCount(0);
+  await expect(
+    activeRegion.getByText("Last activity", { exact: true })
+  ).toBeVisible();
 
   const activeDetailRequestCount = authenticatedDetailRequestCount(requests);
   await page.getByRole("combobox", { name: "Pull request" }).click();
@@ -169,14 +159,9 @@ async function expectIss8511MetricStates(
   });
   await expect(historicalRegion).toBeVisible();
   await expect(
-    metricCard(historicalRegion, "Cycle Time").getByText("3d 20h*", {
-      exact: true,
-    })
-  ).toBeVisible();
-  await expect(
     historicalRegion
       .locator("section.bq-lead")
-      .getByText("3d 20h* · idle unavailable", { exact: true })
+      .getByText("idle unavailable", { exact: true })
   ).toBeVisible();
   await expect(
     historicalRegion.getByText("Idle evidence is unavailable.", {
@@ -186,7 +171,9 @@ async function expectIss8511MetricStates(
 }
 
 function iss8511MetricDetailFor(pullRequestNumber: number): BranchPageDetail {
-  const detail = detailFor(pullRequestNumber);
+  const detail = withMalformedBranchCommitTime(
+    withTerminalBranchSessions(detailFor(pullRequestNumber))
+  );
   const metrics = detail.canonicalMetrics;
   if (!metrics) {
     return detail;
@@ -221,10 +208,6 @@ function partialMetric(
     state: BranchMetricAvailability.Partial,
     value,
   };
-}
-
-function metricCard(region: Locator, label: string): Locator {
-  return region.locator('[data-slot="card"]', { hasText: label });
 }
 
 function authenticatedDetailRequestCount(

@@ -19,6 +19,6 @@
     "@repo/vitest-config": "workspace:*",
     "fast-check": "^4.9.0",
     "typescript": "^7.0.2",
-    "vitest": "^5.0.2"
+    "vitest": "^5.0.5"
   }
 }

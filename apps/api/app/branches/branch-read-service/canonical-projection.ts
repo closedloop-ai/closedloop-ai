@@ -68,6 +68,10 @@ import {
   projectSelectedPullRequestChecks,
 } from "./selected-pull-request-checks-projection";
 import { emptyUsage, type SessionUsage, toIso } from "./session-usage-window";
+import {
+  type BranchListRowValues,
+  storedListRowValues,
+} from "./stored-list-values";
 
 type AssociatedPullRequests =
   | ReturnType<
@@ -81,11 +85,6 @@ type AssociatedPullRequests =
       >
     >;
 
-/**
- * Project one cloud list row through the V1 canonical contract, then derive the
- * compatibility fields from the same values. The mapper is pure: all database,
- * provider, and bounded-enrichment work remains in the composition owner.
- */
 export function projectCanonicalCloudBranchRow(
   row: BranchArtifactRow,
   organizationId: string,
@@ -94,6 +93,8 @@ export function projectCanonicalCloudBranchRow(
   identity: BranchIdentityProjection | undefined = undefined,
   attributedCostUsd: number | null | undefined = undefined
 ): BranchRow {
+  const associatedPullRequests =
+    projectCloudOwnedBranchAssociatedPullRequests(row);
   return projectCanonicalCloudBranchRowWithAssociatedPullRequests(
     row,
     organizationId,
@@ -101,27 +102,22 @@ export function projectCanonicalCloudBranchRow(
     usage,
     identity,
     attributedCostUsd,
-    projectCloudOwnedBranchAssociatedPullRequests(row)
+    associatedPullRequests,
+    storedListRowValues(row, associatedPullRequests.collection.items, () =>
+      statusForSelectedCloudPullRequest(
+        row.status,
+        associatedPullRequests.selected ?? null
+      )
+    )
   );
 }
 
-function projectCanonicalCloudBranchRowWithAssociatedPullRequests(
-  row: BranchArtifactRow,
-  organizationId: string,
-  tagPermissions: BranchTagPermissions | undefined,
-  usage: SessionUsage,
-  identity: BranchIdentityProjection | undefined,
-  attributedCostUsd: number | null | undefined,
-  associatedPullRequests: AssociatedPullRequests,
-  includeCanonicalProjection = true,
-  membershipSessionLimit: number | null = BRANCH_MEMBERSHIP_SESSION_LIMIT
-): BranchRow {
+function liveListRowValues(
+  row: BranchDetailArtifactRow,
+  associatedPullRequests: AssociatedPullRequests
+): BranchListRowValues {
   const selectedCandidate = associatedPullRequests.selected ?? null;
   const selectedPullRequest = selectedCandidate?.source ?? null;
-  const status = statusForSelectedCloudPullRequest(
-    row.status,
-    selectedCandidate
-  );
   const fileTotals = currentFileTotals(
     row.branch.fileChangeTotals,
     row.branch.fileCacheHeadSha,
@@ -129,12 +125,41 @@ function projectCanonicalCloudBranchRowWithAssociatedPullRequests(
     row.branch.fileCacheCapped
   );
   const loc = resolveDetailLoc(fileTotals, selectedPullRequest);
+  return {
+    status: statusForSelectedCloudPullRequest(row.status, selectedCandidate),
+    selectedPullRequest,
+    selectedPullRequestState:
+      observedPrStateForSelectedCloudPullRequest(selectedCandidate),
+    selectedItemId: associatedPullRequests.collection.selectedId,
+    associatedCount: associatedPullRequests.collection.items.length,
+    additions: loc.additions,
+    deletions: loc.deletions,
+    filesChanged: loc.filesChanged,
+    analyticsAdditions: fileTotals.additions,
+    analyticsDeletions: fileTotals.deletions,
+    lastActiveAt: projectCloudCanonicalLastActive(row),
+  };
+}
+
+function projectCanonicalCloudBranchRowWithAssociatedPullRequests(
+  row: BranchArtifactRow | BranchDetailArtifactRow,
+  organizationId: string,
+  tagPermissions: BranchTagPermissions | undefined,
+  usage: SessionUsage,
+  identity: BranchIdentityProjection | undefined,
+  attributedCostUsd: number | null | undefined,
+  associatedPullRequests: AssociatedPullRequests,
+  values: BranchListRowValues,
+  includeCanonicalProjection = true,
+  membershipSessionLimit: number | null = BRANCH_MEMBERSHIP_SESSION_LIMIT
+): BranchRow {
+  const { status, selectedPullRequest } = values;
   const tags = projectBranchTags(
     row.tagArtifacts,
     organizationId,
     tagPermissions
   );
-  const canonicalLastActiveAt = projectCloudCanonicalLastActive(row);
+  const canonicalLastActiveAt = values.lastActiveAt;
   const membershipSessions = qualifyingMembershipSessions(usage);
   const membershipSessionIds = membershipSessions.map(
     (session) => session.sessionId
@@ -153,7 +178,8 @@ function projectCanonicalCloudBranchRowWithAssociatedPullRequests(
     },
     membership: {
       sessionIds: membershipSessionIds,
-      qualifyingSessionCount: membershipSessionIds.length,
+      qualifyingSessionCount:
+        values.qualifyingSessionCount ?? membershipSessionIds.length,
       ...optionalMembershipSessions(
         usage,
         membershipSessions,
@@ -171,7 +197,10 @@ function projectCanonicalCloudBranchRowWithAssociatedPullRequests(
       availability: tags.tagAvailability ?? BranchTagAvailability.Unavailable,
       ...(tags.tagPermissions ? { permissions: tags.tagPermissions } : {}),
     },
-    pullRequests: summarizeAssociatedPullRequests(associatedPullRequests),
+    pullRequests: summarizeAssociatedPullRequests(
+      associatedPullRequests,
+      values
+    ),
     lastActiveAt: canonicalLastActiveAt,
     evidence: {
       comments: { delivery: BranchProjectionEvidenceDelivery.Lazy },
@@ -185,15 +214,15 @@ function projectCanonicalCloudBranchRowWithAssociatedPullRequests(
     status,
     dataState,
     selectedPullRequest: {
-      id: associatedPullRequests.collection.selectedId,
+      id: values.selectedItemId,
       checksStatus: row.branch.checksStatus,
       checksPassed: null,
       checksTotal: row.branch.checksDetailTotalCount,
     },
     changes: {
-      additions: loc.additions,
-      deletions: loc.deletions,
-      filesChanged: loc.filesChanged,
+      additions: values.additions,
+      deletions: values.deletions,
+      filesChanged: values.filesChanged,
     },
     cost: {
       replicatedUsd: rawBranchCost(usage),
@@ -221,12 +250,10 @@ function projectCanonicalCloudBranchRowWithAssociatedPullRequests(
       ? { collaborators: common.people.collaborators }
       : {}),
     status: list.status,
-    // ISS-10332: `null` is a real value here (no priority) and IS serialized —
-    // the contract declares the field nullable, and omission means "unknown".
     priority: row.priority,
     prNumber: selectedPullRequest?.number ?? null,
     prTitle: selectedPullRequest?.title ?? null,
-    prState: observedPrStateForSelectedCloudPullRequest(selectedCandidate),
+    prState: values.selectedPullRequestState,
     mergedAt: selectedPullRequest?.mergedAt
       ? toIso(selectedPullRequest.mergedAt)
       : null,
@@ -241,16 +268,12 @@ function projectCanonicalCloudBranchRowWithAssociatedPullRequests(
     additions: list.changes.additions,
     deletions: list.changes.deletions,
     filesChanged: list.changes.filesChanged,
-    analyticsAdditions: fileTotals.additions,
-    analyticsDeletions: fileTotals.deletions,
+    analyticsAdditions: values.analyticsAdditions,
+    analyticsDeletions: values.analyticsDeletions,
     estimatedCostUsd: list.cost.replicatedUsd,
     ...(list.cost.attributedUsd === undefined
       ? {}
       : { attributedCostUsd: list.cost.attributedUsd }),
-    // Compatibility consumers validate this string before rendering. Preserve
-    // the canonical value when available and use the established invalid/empty
-    // sentinel when it is unavailable; artifact creation/update time is not
-    // authoritative Last-active evidence.
     lastActivityAt: canonicalLastActiveAt.value ?? "",
     canonicalLastActiveAt: common.lastActiveAt,
     canonicalActivityEvidence: projectCanonicalBranchActivityEvidence(
@@ -270,7 +293,6 @@ function projectCanonicalCloudBranchRowWithAssociatedPullRequests(
   };
 }
 
-/** Build the compatibility detail row from the same canonical list projection. */
 export function projectCanonicalCloudBranchDetail(
   row: BranchDetailArtifactRow,
   organizationId: string,
@@ -297,7 +319,6 @@ export function projectCanonicalCloudBranchDetail(
   );
 }
 
-/** Build an early refresh compatibility row without claiming V1 enrichment. */
 export function projectCloudBranchRefreshDetail(
   row: BranchDetailArtifactRow,
   organizationId: string,
@@ -349,6 +370,7 @@ function projectCloudBranchDetail(
     identity,
     null,
     associatedPullRequests,
+    liveListRowValues(row, associatedPullRequests),
     includeCanonicalProjection,
     null
   );
@@ -359,10 +381,6 @@ function projectCloudBranchDetail(
   );
   const detail: BranchPageDetail = {
     ...listRow,
-    // ISS-8241 Half A: the detail speaks about ONE pull request, so its checks
-    // fields are that pull request's own measurement or nothing. `listRow`
-    // carries the BRANCH's rollup, which the list is right to show as the
-    // branch's and this surface would be presenting as the selected PR's.
     checksStatus: measuredChecks.checksStatus,
     checksPassed: measuredChecks.checksPassed,
     checksTotal: measuredChecks.checksTotal,
@@ -383,10 +401,6 @@ function projectCloudBranchDetail(
             changedFiles: selectedPullRequestDetail.changedFiles,
             additions: selectedPullRequestDetail.additions,
             deletions: selectedPullRequestDetail.deletions,
-            // ISS-8241: served straight from this PR's own columns. `row.branch`
-            // holds the branch's CURRENT base, which a branch reused for a later
-            // PR has already moved — reading it here would make every historical
-            // PR claim the newer target as a measured value.
             baseRefName: selectedPullRequestDetail.baseRefName,
             authorLogin: selectedPullRequestDetail.authorLogin,
           }
@@ -415,8 +429,6 @@ function projectCloudBranchDetail(
       : {}),
     mergedTrace: [],
     leadTime: {
-      // ISS-8821: this used to be `canonicalActivityAt`, so the branch's FIRST
-      // activity was reported at the instant of its LAST.
       firstActivityT: firstActivityTFromSessions(resolvedUsage.sessions),
       lastActivityT: canonicalActivityAt,
       idleSpans: [],
@@ -434,7 +446,6 @@ function projectCloudBranchDetail(
   return detail;
 }
 
-/** Project branch-name evidence plus exact permission-filtered Document→Branch links. */
 function projectLinkedArtifacts(row: BranchDetailArtifactRow): {
   incomplete: boolean;
   items: BranchLinkedArtifact[];
@@ -484,11 +495,6 @@ function projectLinkedArtifacts(row: BranchDetailArtifactRow): {
   return { incomplete, items: linked };
 }
 
-/**
- * ISS-12197: the Artifact row's generic Details-tab fields. Every nullable one
- * is served as an explicit `null` when the row holds nothing, which the wire
- * keeps apart from an older producer's omission.
- */
 function projectArtifactRowFields(
   row: BranchDetailArtifactRow
 ): Pick<
@@ -514,11 +520,6 @@ function projectArtifactRowFields(
   };
 }
 
-/**
- * The artifact that PRODUCES this branch — the source of the earliest inbound
- * `PRODUCES` link, read off the relation the detail select already loads for
- * {@link projectLinkedArtifacts}.
- */
 function projectBranchParent(
   row: BranchDetailArtifactRow
 ): ArtifactParentSummary | null {
@@ -535,7 +536,6 @@ function projectBranchParent(
   };
 }
 
-/** Canonical alias-aware key so FEA-* and ISS-* evidence dedupe. */
 function linkedArtifactIdentity(slug: string): string {
   return (
     expandSlugAliases(slug)
@@ -544,10 +544,6 @@ function linkedArtifactIdentity(slug: string): string {
   );
 }
 
-/**
- * Attach detail-only canonical fields after bounded enrichment completes.
- * Heavy comments, checks, files, and trace payloads remain dedicated lazy reads.
- */
 export function finalizeCanonicalCloudBranchDetail(
   detail: BranchPageDetail
 ): void {
@@ -561,9 +557,6 @@ export function finalizeCanonicalCloudBranchDetail(
   const detailSessionById = new Map(
     qualifyingSessions.map((session) => [session.sessionId, session])
   );
-  // The detail path projects every qualifying membership entry before later
-  // enrichers mutate `detail.sessions`. Key the refresh from those enriched
-  // entries so reordering cannot discard display, owner, or lifecycle evidence.
   const membershipSessions = (
     projection.common.membership.sessions ?? []
   ).flatMap((existing) => {
@@ -636,13 +629,14 @@ function attributedCostForQualifyingSessions(
 }
 
 function summarizeAssociatedPullRequests(
-  associatedPullRequests: AssociatedPullRequests
+  associatedPullRequests: AssociatedPullRequests,
+  values: BranchListRowValues
 ): CanonicalBranchProjectionCommonV1["pullRequests"] {
   const { collection } = associatedPullRequests;
   return {
-    associatedCount: collection.items.length,
+    associatedCount: values.associatedCount,
     selected:
-      collection.items.find((item) => item.id === collection.selectedId) ??
+      collection.items.find((item) => item.id === values.selectedItemId) ??
       null,
     selectionReason: collection.selectionReason,
     completeness: collection.completeness,
@@ -650,7 +644,7 @@ function summarizeAssociatedPullRequests(
 }
 
 function deriveDataState(
-  row: BranchArtifactRow,
+  row: BranchArtifactRow | BranchDetailArtifactRow,
   usage: SessionUsage
 ): BranchDataState {
   if (row.branch.syncStatus !== "idle" && !row.branch.lastSyncCompletedAt) {
@@ -662,25 +656,11 @@ function deriveDataState(
   return BranchDataState.Ready;
 }
 
-/**
- * ISS-8153: the detail page keeps the shared deterministic selector as its
- * selection (the branch-canonical fallback arm); a VALID maintained pointer
- * that disagrees is a repair signal, reported rather than silently resolved.
- * Validity is the resolver's own test (owned row, not an empty stub), so this
- * monitor and `resolveBranchCanonicalPullRequestId` share ONE divergence
- * definition — a healed-over stub or a foreign pointer is the fallback arm
- * working as designed, not a repair signal (cr-96292).
- */
 function reportDetailPointerDivergence(
   row: BranchDetailArtifactRow,
   organizationId: string,
   ownedSetSelectedId: string | null
 ): void {
-  // ISS-8902: the terminal path for the divergence/ambiguity emission bound.
-  // EVERY branch-detail read reaches here, including the overwhelming majority
-  // that do not diverge, so a burst on one branch followed by quiet is flushed
-  // into its rollup by the next read from any org rather than waiting for that
-  // same branch to diverge again. O(1) while nothing has expired.
   drainBranchCanonicalDivergenceEmissions(Date.now());
   const resolution = resolveBranchCanonicalPullRequestId({
     currentPullRequestDetailId:
@@ -709,15 +689,6 @@ function reportDetailPointerDivergence(
   }
 }
 
-/**
- * ISS-8241 Half A: carry the same measured answer into the canonical block.
- *
- * `canonicalProjection.list.selectedPullRequest` is the one place the branch's
- * rollup was named after the selected pull request in structure as well as
- * intent, and the top-level fields above are a compatibility copy of it — a
- * consumer that reads the canonical block instead would otherwise still be told
- * the branch's current answer under this pull request's name.
- */
 function selectedPullRequestChecksCanonicalProjection(
   listRow: BranchRow,
   measured: BranchDetailSelectedPullRequestChecks
@@ -742,21 +713,6 @@ function selectedPullRequestChecksCanonicalProjection(
   };
 }
 
-/**
- * ISS-8972 — the page's per-Session membership entries, or nothing.
- *
- * Emitted only when the usage actually carries Session rows, so a branch with no
- * linked Session keeps the field ABSENT rather than carrying `[]`. Absence is
- * also what a producer predating this emits, which is what lets the renderer
- * tell "this producer resolved no identities" from "this branch has none" — the
- * desktop's local read is exactly the first case, and it keeps its count chip
- * rather than rendering an empty cell over sessions it can prove exist.
- *
- * Built from one qualified sequence, so the entries and
- * `membership.sessionIds` describe the same population in the same order and
- * `qualifyingSessionCount` cannot disagree with what the column shows. List
- * callers cap described entries; detail callers retain the complete sequence.
- */
 function optionalMembershipSessions(
   usage: SessionUsage,
   sessions: readonly SessionUsage["sessions"][number][],
@@ -765,18 +721,13 @@ function optionalMembershipSessions(
   if (sessions.length === 0) {
     return {};
   }
-  // ONE instant for every entry on this branch, so two chips in the same cell
-  // cannot be judged against different staleness cutoffs.
   const now = new Date();
-  // The list is bounded per branch; the detail path passes no limit because it
-  // already showed every linked Session before this canonical projection.
   const described = limit === null ? sessions : sessions.slice(0, limit);
   return {
     sessions: described.map((s) => membershipSession(usage, s, now)),
   };
 }
 
-/** One membership entry: identity, plus whatever this producer resolved about it. */
 function membershipSession(
   usage: SessionUsage,
   session: SessionUsage["sessions"][number],
@@ -800,30 +751,11 @@ function membershipSession(
     ...(session.externalSessionId
       ? { externalSessionId: session.externalSessionId }
       : {}),
-    // An unresolved owner stays ABSENT rather than becoming an empty name: the
-    // renderer owns how "unattributed" reads, and a "" would render as a chip
-    // with blank initials that looks like a resolved identity.
     ...(profile ? { ownerName: profile.name } : {}),
     ...(profile?.avatarUrl ? { ownerAvatarUrl: profile.avatarUrl } : {}),
-    // A Session that HAS an owner nobody could resolve is not an ownerless one
-    // (`apps/api/app/branches/AGENTS.md`): without this the chip says
-    // "Unattributed" about a run that is attributed to someone we cannot name.
     ...(!profile && ownerId ? { ownerUnavailable: true } : {}),
     ...(displayInputs
       ? {
-          // Derived per read, never stored, and through the SHARED projector so
-          // a branch chip cannot tell a different story than the Sessions list
-          // about the same row: it reconciles an ended run and folds an
-          // unparseable or long-silent one to `active` (ISS-10364), exactly as
-          // `projectDisplayedSessionStatus` always has here.
-          //
-          // The fallback is defensive rather than reachable: `projectedStatus`
-          // is computed from `displayInputs` just above, inside this same
-          // `displayInputs ?` branch, and `projectDisplayedSessionStatus` always
-          // returns a recognized lifecycle value — so `isRecognizedSessionStatus`
-          // never actually fails here. Kept as the vocabulary-wide fail-open
-          // (never a fabricated "we don't know" word) in case that stops being
-          // true.
           displayedStatus:
             projectedStatus && isRecognizedSessionStatus(projectedStatus)
               ? projectedStatus
@@ -844,20 +776,12 @@ function qualifyingMembershipSessions(
   );
 }
 
-/** ISS-12453: the joined project's display name, or null for an unfiled branch. */
 function resolveBranchProjectName(row: {
   project?: { name: string } | null;
 }): string | null {
   return row.project?.name ?? null;
 }
 
-/**
- * The Owner when the identity read was skipped or failed (ISS-10297): the
- * assignee is on the row itself, so the Owner's person survives. Its GitHub
- * login and profile come only from the identity read's connection lookup, so
- * this fallback serves the ClosedLoop person. The organization check is the
- * list SQL's `users` join condition.
- */
 function rowAssigneeOwnerIdentity(
   row: Pick<BranchArtifactRow, "assignee">,
   organizationId: string

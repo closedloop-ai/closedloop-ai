@@ -1,5 +1,4 @@
 import {
-  type BranchAnalytics,
   type BranchListResponse,
   BranchViewerScope,
 } from "@repo/api/src/types/branch";
@@ -49,8 +48,6 @@ describe("HTTP Branches list pagination", () => {
 
     expect(result.lastActiveCohort).toEqual(cohort);
     expect(result.lastActiveCohort?.retainedUnavailable.value).toBe(1);
-    // ISS-10350: continuation pages carry no echoed producer instant. Every
-    // page is the same request the reader's filters describe.
     expect(
       requestedPaths.every((path) => !path.includes("evaluationNow="))
     ).toBe(true);
@@ -127,239 +124,43 @@ describe("HTTP Branches list pagination", () => {
     expect(api.get).toHaveBeenCalledOnce();
   });
 
-  it("keeps analytics full-filtered while removing list limit and offset", async () => {
-    vi.useFakeTimers();
-    try {
-      const paths: string[] = [];
-      function get<T>(path: string): Promise<T> {
-        paths.push(path);
-        return Promise.resolve(
-          (path.startsWith("/branches?") ? serverPage() : {}) as T
-        );
-      }
-      const api = { get };
-
-      const result = createHttpBranchesDataSource(api).pageData({
-        ...serverQuery(),
-        names: ["feature/x"],
-      });
-
-      await vi.advanceTimersByTimeAsync(0);
-      await result;
-
-      expect(paths).toHaveLength(2);
-      expect(paths[0]).toContain("limit=20");
-      expect(paths[0]).toContain("offset=40");
-      expect(paths[0]).not.toContain("evaluationNow=");
-      expect(paths[1]).toContain("/branches/analytics?");
-      expect(paths[1]).toContain("names=feature%2Fx");
-      expect(paths[1]).not.toContain("evaluationNow=");
-      expect(paths[1]).not.toContain("limit=");
-      expect(paths[1]).not.toContain("offset=");
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("suppresses staged analytics when the server-page list fails before dispatch", async () => {
-    vi.useFakeTimers();
-    try {
-      const paths: string[] = [];
-      function get<T>(path: string): Promise<T> {
-        paths.push(path);
-        if (path.startsWith("/branches/analytics")) {
-          return Promise.resolve({ activeBranches: 1 } as T);
-        }
-        return Promise.reject(new Error("list read failed"));
-      }
-      const api = { get };
-
-      const pageDataPromise = createHttpBranchesDataSource(api).pageData(
-        serverQuery()
-      );
-
-      await expect(pageDataPromise).rejects.toThrow("list read failed");
-      await vi.advanceTimersByTimeAsync(0);
-
-      expect(paths).toEqual([expect.stringContaining("/branches?")]);
-      expect(paths.some((path) => path.startsWith("/branches/analytics"))).toBe(
-        false
-      );
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("suppresses staged analytics when a legacy fallback replaces the server page", async () => {
-    vi.useFakeTimers();
-    try {
-      const paths: string[] = [];
-      function get<T>(path: string): Promise<T> {
-        paths.push(path);
-        if (path.startsWith("/branches/analytics")) {
-          return Promise.resolve({ activeBranches: 1 } as T);
-        }
-        if (path.includes("pageMode=server")) {
-          return Promise.resolve(makePage(0, 1) as T);
-        }
-        return Promise.resolve(makePage(getOffset(path), 1) as T);
-      }
-      const api = { get };
-
-      const result = await createHttpBranchesDataSource(api).pageData(
-        serverQuery()
-      );
-      await vi.advanceTimersByTimeAsync(0);
-
-      expect(result.analytics).toEqual({ activeBranches: 1 });
-      const analyticsPaths = paths.filter((path) =>
-        path.startsWith("/branches/analytics")
-      );
-      expect(analyticsPaths).toHaveLength(1);
-      expect(analyticsPaths[0]).not.toContain("pageMode=server");
-      expect(analyticsPaths[0]).not.toContain("evaluationNow=");
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("keeps the filtered server page when retrying a legacy analytics parser rejection", async () => {
-    vi.useFakeTimers();
-    try {
-      const paths: string[] = [];
-      const legacyAnalytics = {
-        activeBranches: 1,
-      } as unknown as BranchAnalytics;
-      // Offset repaired to 0 alongside `total: 1`: the producer's own
-      // `repairOffset` can never leave a one-row cohort on page three, and
-      // ISS-9668 made that self-inconsistency a validation failure. The
-      // expectation under test — the filtered page survives the analytics
-      // retry — is unchanged.
-      const basePage = serverPage();
-      const filteredPage = {
-        ...basePage,
-        items: [makeBranchRow("selected-owner-branch")],
-        total: 1,
-        hasMore: false,
-        pageInfo: basePage.pageInfo && {
-          ...basePage.pageInfo,
-          offset: 0,
-          requestedOffset: 0,
-        },
-      };
-      function get<T>(path: string): Promise<T> {
-        paths.push(path);
-        if (
-          path.startsWith("/branches/analytics?") &&
-          !path.includes("limit=20")
-        ) {
-          return Promise.reject(
-            new ApiError(
-              "server pages require limit=20 and an aligned offset",
-              400
-            )
-          );
-        }
-        if (path.startsWith("/branches/analytics?")) {
-          return Promise.resolve(legacyAnalytics as T);
-        }
-        if (path.startsWith("/branches?") && path.includes("pageMode=server")) {
-          return Promise.resolve(filteredPage as T);
-        }
-        return Promise.resolve(makePage(getOffset(path), 1) as T);
-      }
-      const api = { get };
-
-      const pageDataPromise = createHttpBranchesDataSource(api).pageData({
-        ...serverQuery(),
-        owners: ["closedloop:user-1"],
-        forceRefresh: true,
-      });
-      await vi.advanceTimersByTimeAsync(0);
-      const result = await pageDataPromise;
-
-      expect(result.analytics).toBe(legacyAnalytics);
-      expect(result.analyticsError).toBeUndefined();
-      expect(result.list.total).toBe(1);
-      expect(result.list.items.map((row) => row.id)).toEqual([
-        "selected-owner-branch",
-      ]);
-      expect(result.list.items.map((row) => row.id)).not.toContain("branch-0");
-      expect(paths[1]).toContain("/branches/analytics?");
-      expect(paths[1]).toContain("owners=closedloop%3Auser-1");
-      expect(paths[1]).toContain("pageMode=server");
-      expect(paths[1]).not.toContain("limit=");
-      expect(paths[1]).not.toContain("offset=");
-      expect(paths[1]).not.toContain("forceRefresh=");
-      expect(paths[2]).toContain("/branches/analytics?");
-      expect(paths[2]).toContain("owners=closedloop%3Auser-1");
-      expect(paths[2]).toContain("pageMode=server");
-      expect(paths[2]).toContain("limit=20");
-      expect(paths[2]).toContain("offset=0");
-      expect(paths[2]).not.toContain("forceRefresh=");
-      expect(
-        paths.filter((path) => path.startsWith("/branches?"))
-      ).toHaveLength(1);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("retries split analytics through the legacy server-page shape", async () => {
+  it("surfaces a server-page analytics rejection instead of retrying another shape", async () => {
     const paths: string[] = [];
-    const legacyAnalytics = { activeBranches: 1 } as unknown as BranchAnalytics;
+    const rejection = new ApiError(
+      "server pages require limit=20 and an aligned offset",
+      400
+    );
     function get<T>(path: string): Promise<T> {
       paths.push(path);
-      if (
-        path.startsWith("/branches/analytics?") &&
-        !path.includes("limit=20")
-      ) {
-        return Promise.reject(
-          new ApiError(
-            "server pages require limit=20 and an aligned offset",
-            400
-          )
-        );
-      }
-      return Promise.resolve(legacyAnalytics as T);
+      return Promise.reject(rejection);
     }
     const api = { get };
     const { limit: _limit, offset: _offset, ...analyticsQuery } = serverQuery();
 
-    const result = await createHttpBranchesDataSource(api).analytics({
-      ...analyticsQuery,
-      owners: ["closedloop:user-1"],
-    });
-
-    expect(result).toBe(legacyAnalytics);
-    expect(paths).toHaveLength(2);
-    expect(paths[0]).toContain("owners=closedloop%3Auser-1");
-    expect(paths[0]).toContain("pageMode=server");
-    expect(paths[0]).not.toContain("evaluationNow=");
-    expect(paths[0]).not.toContain("limit=");
-    expect(paths[0]).not.toContain("offset=");
-    expect(paths[1]).toContain("owners=closedloop%3Auser-1");
-    expect(paths[1]).toContain("pageMode=server");
-    expect(paths[1]).toContain("limit=20");
-    expect(paths[1]).toContain("offset=0");
+    await expect(
+      createHttpBranchesDataSource(api).analytics({
+        ...analyticsQuery,
+        owners: ["closedloop:user-1"],
+      })
+    ).rejects.toBe(rejection);
+    expect(paths).toHaveLength(1);
   });
 
-  it("refetches the complete legacy corpus only when capability metadata is absent", async () => {
+  it("rejects a server-page list read answered with a complete list", async () => {
     const startedOffsets: number[] = [];
     function get<T>(path: string): Promise<T> {
-      const offset = getOffset(path);
-      startedOffsets.push(offset);
-      if (path.includes("pageMode=server")) {
-        return Promise.resolve(makePage(40, 201) as T);
-      }
-      return Promise.resolve(makePage(offset, 201) as T);
+      startedOffsets.push(getOffset(path));
+      return Promise.resolve(makePage(40, 201) as T);
     }
     const api = { get };
 
-    const result = await createHttpBranchesDataSource(api).list(serverQuery());
-
-    expect(result.items).toHaveLength(201);
-    expect(startedOffsets).toEqual([40, 0, 100, 200]);
+    await expect(
+      createHttpBranchesDataSource(api).list(serverQuery())
+    ).rejects.toMatchObject({
+      status: 502,
+      code: BRANCH_LIST_INVALID_PAGE_RESPONSE_CODE,
+    });
+    expect(startedOffsets).toEqual([40]);
   });
 
   it.each([
@@ -391,91 +192,37 @@ describe("HTTP Branches list pagination", () => {
     }
   );
 
-  it("falls back only for the exact old-schema pageMode rejection", async () => {
-    const legacyApi = {
-      get: vi
-        .fn()
-        .mockRejectedValueOnce(new ApiError("Unrecognized key: pageMode", 400))
-        .mockResolvedValueOnce(makePage(0, 1)),
-    };
-    await expect(
-      createHttpBranchesDataSource(legacyApi).list(serverQuery())
-    ).resolves.toMatchObject({ total: 1 });
+  it("surfaces an old-schema pageMode rejection instead of re-reading", async () => {
+    const rejection = new ApiError("Unrecognized key: pageMode", 400);
+    const api = { get: vi.fn().mockRejectedValue(rejection) };
 
-    const unrelated = new ApiError("Invalid owner", 400);
-    const invalidApi = { get: vi.fn().mockRejectedValue(unrelated) };
     await expect(
-      createHttpBranchesDataSource(invalidApi).list(serverQuery())
-    ).rejects.toBe(unrelated);
+      createHttpBranchesDataSource(api).list(serverQuery())
+    ).rejects.toBe(rejection);
+    expect(api.get).toHaveBeenCalledOnce();
   });
 
-  it("falls back for an old API rejecting a v2 server page size", async () => {
+  it("surfaces a rejected v2 server page size instead of re-reading", async () => {
     const pageSize = TABLE_PAGE_SIZE_OPTIONS[0];
+    const rejection = new ApiError(
+      "server pages require limit=20 and an aligned offset",
+      400
+    );
     const paths: string[] = [];
     function get<T>(path: string): Promise<T> {
       paths.push(path);
-      if (path.includes("pageMode=server") && path.includes("limit=25")) {
-        return Promise.reject(
-          new ApiError(
-            "server pages require limit=20 and an aligned offset",
-            400
-          )
-        );
-      }
-      return Promise.resolve(makePage(0, 1) as T);
+      return Promise.reject(rejection);
     }
-    const legacyApi = { get };
+    const api = { get };
 
     await expect(
-      createHttpBranchesDataSource(legacyApi).list({
+      createHttpBranchesDataSource(api).list({
         ...serverQuery(),
         limit: pageSize,
         offset: pageSize,
       })
-    ).resolves.toMatchObject({ total: 1 });
-
-    expect(paths).toHaveLength(2);
-    expect(paths[0]).toContain("pageMode=server");
-    expect(paths[0]).toContain("limit=25");
-    expect(paths[1]).not.toContain("pageMode=server");
-    expect(paths[1]).toContain("limit=100");
-    expect(paths[1]).toContain("offset=0");
-  });
-
-  it("falls back to legacy page data when an old API rejects a v2 server page size", async () => {
-    const pageSize = TABLE_PAGE_SIZE_OPTIONS[0];
-    const paths: string[] = [];
-    const legacyAnalytics = { activeBranches: 1 } as unknown as BranchAnalytics;
-    function get<T>(path: string): Promise<T> {
-      paths.push(path);
-      if (path.includes("pageMode=server") && path.includes("limit=25")) {
-        return Promise.reject(
-          new ApiError(
-            "server pages require limit=20 and an aligned offset",
-            400
-          )
-        );
-      }
-      if (path.startsWith("/branches/analytics")) {
-        return Promise.resolve(legacyAnalytics as T);
-      }
-      return Promise.resolve(makePage(0, 1) as T);
-    }
-    const api = { get };
-
-    const result = await createHttpBranchesDataSource(api).pageData({
-      ...serverQuery(),
-      limit: pageSize,
-      offset: pageSize,
-    });
-
-    expect(result.analytics).toBe(legacyAnalytics);
-    expect(result.list.total).toBe(1);
-    expect(paths[0]).toContain("pageMode=server");
-    expect(paths[0]).toContain("limit=25");
-    expect(paths[1]).not.toContain("pageMode=server");
-    expect(paths[1]).toContain("limit=100");
-    expect(paths[1]).toContain("offset=0");
+    ).rejects.toBe(rejection);
+    expect(paths).toHaveLength(1);
   });
 
   it("bounds remaining-page concurrency and folds out-of-order responses by offset", async () => {
@@ -486,7 +233,6 @@ describe("HTTP Branches list pagination", () => {
     const startedOffsets: number[] = [];
     let inFlight = 0;
     let maxInFlight = 0;
-    const observedWork = vi.fn();
     async function get<T>(path: string): Promise<T> {
       const offset = getOffset(path);
       startedOffsets.push(offset);
@@ -516,9 +262,9 @@ describe("HTTP Branches list pagination", () => {
     }
     const api = { get };
 
-    const listPromise = createHttpBranchesDataSource(api, {
-      observeBranchListWork: observedWork,
-    }).list({ owner: "alice" });
+    const listPromise = createHttpBranchesDataSource(api).list({
+      owner: "alice",
+    });
 
     expect(startedOffsets).toEqual([0]);
     await fourPagesStarted.promise;
@@ -532,7 +278,7 @@ describe("HTTP Branches list pagination", () => {
     pendingPages.get(500)?.resolve(makePage(500, 601));
     await sixPagesStarted.promise;
     pendingPages.get(600)?.resolve({ ...makePage(600, 601), total: 999 });
-    pendingPages.get(300)?.resolve(makePage(300, 601, false));
+    pendingPages.get(300)?.resolve(makePage(300, 601));
     pendingPages.get(200)?.resolve(makePage(200, 601));
     pendingPages.get(100)?.resolve(makePage(100, 601));
 
@@ -540,29 +286,12 @@ describe("HTTP Branches list pagination", () => {
     expect(result).toMatchObject({
       total: 601,
       hasMore: false,
-      sessionCostUsd: {
-        "session-0": 0,
-        shared: 100,
-        "session-100": 100,
-        "session-200": 200,
-        "session-300": 300,
-        "session-400": 400,
-        "session-500": 500,
-        "session-600": 600,
-      },
     });
     expect(result.items).toHaveLength(601);
     for (const offset of [0, 100, 200, 300, 400, 500, 600]) {
       expect(result.items[offset]).toEqual(makeBranchRow(`branch-${offset}`));
     }
-    expect(result.lifetimeSessionCostUsd).toBeUndefined();
-    expect(result.sessionBranchCount).toBeUndefined();
     expect(maxInFlight).toBe(4);
-    expect(observedWork).toHaveBeenCalledWith({
-      peakRequestConcurrency: 4,
-      requestCount: 7,
-      rowCount: 601,
-    });
   });
 
   it("rejects a page-one failure without starting remaining requests", async () => {
@@ -716,11 +445,7 @@ function getOffset(path: string): number {
   );
 }
 
-function makePage(
-  offset: number,
-  total: number,
-  includeNewMaps = true
-): BranchListResponse {
+function makePage(offset: number, total: number): BranchListResponse {
   return {
     items: Array.from(
       {
@@ -731,16 +456,6 @@ function makePage(
     total,
     viewerScope: BranchViewerScope.Organization,
     hasMore: offset + 100 < total,
-    sessionCostUsd: {
-      ...(offset === 0 ? {} : { shared: offset }),
-      [`session-${offset}`]: offset,
-    },
-    ...(includeNewMaps
-      ? {
-          lifetimeSessionCostUsd: { [`session-${offset}`]: offset * 10 },
-          sessionBranchCount: { [`session-${offset}`]: 1 },
-        }
-      : {}),
   };
 }
 

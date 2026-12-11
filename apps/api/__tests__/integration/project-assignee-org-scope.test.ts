@@ -17,17 +17,6 @@ import {
   createTestUser,
 } from "../utils/db-helpers";
 
-/**
- * ISS-10989 — a project read projects its assignee only when that user belongs
- * to the project's own organization.
- *
- * The cross-org row is inserted straight into the table, the way a row written
- * before ISS-9487 closed the service write would sit there. Two organizations
- * and a same-org sibling on purpose: a single-org fixture cannot tell a scoped
- * projection from an unscoped one, and a guard that nulled every assignee would
- * pass the cross-org half alone.
- */
-
 const hasDatabase = !!keys().DATABASE_URL;
 
 const SLUG_QUERY = "PROJ-";
@@ -102,8 +91,6 @@ describe.skipIf(!hasDatabase)("project assignee organization scope", () => {
 
         expect(cross).toBeDefined();
         expect(cross?.assignee ?? null).toBeNull();
-        // Covers `assigneeId` too: the foreign id alone names the other
-        // tenant's user.
         expect(JSON.stringify(cross)).not.toContain(f.foreignUser.email);
         expect(JSON.stringify(cross)).not.toContain(f.foreignUser.id);
 

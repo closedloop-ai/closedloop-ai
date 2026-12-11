@@ -1,18 +1,3 @@
-/**
- * ISS-8462 — a desktop-originated PR must stay reconcilable after its first
- * successful refresh.
- *
- * Against a real Postgres, because the defect is a SQL predicate: the tier-2
- * stub arm keyed on `fetch_mechanism`, which `writeReconciledPullRequest`
- * overwrites to `graphql` on every success, so the row that had just been
- * refreshed no longer matched the arm it arrived on and was never offered
- * again. A mocked `$queryRaw` cannot see that — it returns whatever the test
- * hands it, whatever the predicate says.
- *
- * The desktop row here is created by the real ingest, not seeded, so the
- * production write of the durable marker is under test too.
- */
-
 import { mapPullRequestsByNumberResponse } from "@repo/api/src/github-pull-requests-by-number";
 import { CollaboratorArtifactType } from "@repo/api/src/types/artifact-collaborators";
 import { normalizeRepoFullName } from "@repo/api/src/types/branch";
@@ -101,13 +86,6 @@ function selectedNumbers(
   return targets.map((target) => target.number).sort((a, b) => a - b);
 }
 
-/**
- * Reduce the session's evidence to the branch push alone, which is the state
- * the tier-2 stub arm exists to rescue: a PR row the desktop produced whose
- * session carries no command-derived PR link to admit it through the first arm.
- * Leaving the PR link in place would let that first arm satisfy every
- * assertion below without the stub arm ever being consulted.
- */
 async function reduceToBranchPushEvidence(
   organizationId: string,
   branchArtifactId: string
@@ -137,12 +115,6 @@ async function reduceToBranchPushEvidence(
   }
 }
 
-/**
- * A second PR on the SAME branch, so it shares the branch-push evidence the
- * stub arm requires and differs from the desktop row only in origin. Without
- * it "the desktop row is selected" would also hold for a selector that ignored
- * origin entirely.
- */
 function seedProviderOwnedPeer(
   organizationId: string,
   branchArtifactId: string
@@ -304,8 +276,6 @@ describeIfDb("ISS-8462 desktop-origin reconcile selector", () => {
       const branchArtifactId = branch?.artifactId as string;
 
       const ingested = await findPrByBranchNumber(branchArtifactId, DESKTOP_PR);
-      // The desktop ingest itself must stamp the durable marker; nothing else
-      // ever sets it, so a selector keyed on it would be dead without this.
       expect(ingested?.desktopOriginated).toBe(true);
       expect(ingested?.fetchMechanism).toBe(GitHubFetchMechanism.DesktopSync);
 
@@ -317,10 +287,6 @@ describeIfDb("ISS-8462 desktop-origin reconcile selector", () => {
 
       await reduceToBranchPushEvidence(fx.organizationId, branchArtifactId);
 
-      // The row is reachable through the stub arm before any reconcile, and the
-      // provider-owned peer on the same branch is not. Without this positive
-      // half the debounce assertion below would pass on a selector that never
-      // returned anything at all.
       expect(
         selectedNumbers(await selectAt(fx.organizationId, RECONCILE_AT))
       ).toEqual([DESKTOP_PR]);
@@ -339,31 +305,20 @@ describeIfDb("ISS-8462 desktop-origin reconcile selector", () => {
         branchArtifactId,
         DESKTOP_PR
       );
-      // The precondition for the freeze actually occurred: the reconciler
-      // relabelled the row's last writer, and the origin marker survived it.
       expect(reconciled?.fetchMechanism).toBe(GitHubFetchMechanism.Graphql);
       expect(reconciled?.desktopOriginated).toBe(true);
       expect(reconciled?.lastVerifiedAt).toEqual(RECONCILE_AT);
 
-      // Debounce: the same tick must not offer the row again. Paired with the
-      // selection above, this is the half that keeps a durable-origin arm from
-      // becoming the every-15-minutes starvation loop ISS-8423 rejected.
       expect(
         selectedNumbers(await selectAt(fx.organizationId, RECONCILE_AT))
       ).toEqual([]);
 
-      // Past the debounce window the row is offered again. Keyed on
-      // `fetch_mechanism` this returns [] forever, which is the defect.
       expect(
         selectedNumbers(await selectAt(fx.organizationId, AFTER_DEBOUNCE))
       ).toEqual([DESKTOP_PR]);
     }, TX_BUDGET);
   });
 
-  // The durable marker never clears, so a reconciled row stays in the arm
-  // forever. That is the fix, and it is also the thing that could re-create
-  // ISS-8423's starvation — so pin that such a row takes its place by staleness
-  // rather than jumping ahead of a peer that has never been verified at all.
   it("orders a reconciled desktop row behind a never-verified peer rather than ahead of it", async () => {
     await joinAmbientTransactionForSessionSyncWrites(async () => {
       const fx = await baseFixture();
@@ -398,10 +353,6 @@ describeIfDb("ISS-8462 desktop-origin reconcile selector", () => {
         now: RECONCILE_AT,
       });
 
-      // A never-attempted, never-verified desktop peer: the ordinary arm admits
-      // it on `last_refresh_attempt_at IS NULL`, and a NULL cannot satisfy the
-      // stub cohort's `<` comparison, so both rows land in the same batch and
-      // `last_verified_at ASC NULLS FIRST` alone decides the order.
       await withDb((db) =>
         db.pullRequestDetail.create({
           data: {
@@ -422,8 +373,6 @@ describeIfDb("ISS-8462 desktop-origin reconcile selector", () => {
 
       const targets = await selectAt(fx.organizationId, AFTER_DEBOUNCE);
 
-      // Both are offered — the reconciled row is not dropped — but the
-      // never-verified one is served first.
       expect(targets.map((target) => target.number)).toEqual([
         UNVERIFIED_PEER_PR,
         DESKTOP_PR,
@@ -431,17 +380,6 @@ describeIfDb("ISS-8462 desktop-origin reconcile selector", () => {
     }, TX_BUDGET);
   });
 
-  /**
-   * chatgpt-codex-connector on #6214: cloud migrations run in the database
-   * package's build-time `prebuild`, so the PREVIOUS API deployment is still
-   * writing while the column lands. A `desktop_sync` row it inserts after the
-   * migration has taken its snapshot carries `desktop_originated = false`, and
-   * a selector keyed on the column alone drops it on the first tick after the
-   * new build activates — permanently, if that session never syncs again.
-   *
-   * The compatibility shim in the arm is what admits it. This case builds
-   * exactly that row: desktop last-writer, marker never stamped.
-   */
   it("still admits a desktop_sync row an old writer left unmarked during the rollout window", async () => {
     await joinAmbientTransactionForSessionSyncWrites(async () => {
       const fx = await baseFixture();
@@ -474,12 +412,8 @@ describeIfDb("ISS-8462 desktop-origin reconcile selector", () => {
           select: { desktopOriginated: true },
         })
       );
-      // The premise of the hazard, not an incidental detail: if this were true
-      // the row would be admitted by the durable marker and the shim untested.
       expect(skewed.desktopOriginated).toBe(false);
 
-      // A provider-owned peer on the same branch, so "the row is selected" is
-      // not also true of a selector that ignored origin altogether.
       await seedProviderOwnedPeer(fx.organizationId, branchArtifactId);
 
       expect(
@@ -503,8 +437,6 @@ describeIfDb("ISS-8462 desktop-origin reconcile selector", () => {
       );
       const branchArtifactId = branch?.artifactId as string;
 
-      // No provenance and no githubId: webhook-wins leaves this row to the
-      // desktop, so the next sync takes the UPDATE path rather than the insert.
       const adopted = await withDb((db) =>
         db.pullRequestDetail.create({
           data: {

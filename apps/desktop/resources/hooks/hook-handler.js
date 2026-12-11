@@ -1,21 +1,5 @@
 #!/usr/bin/env node
 
-/**
- * @file hook-handler.js
- * @description First-party Claude Code hook handler (FEA-1503). Replaces the
- * vendor-generated `hook-handler.js` — we now own and ship this script. Claude
- * Code invokes it once per lifecycle event (SessionStart, UserPromptSubmit,
- * PreToolUse, PostToolUse, Stop, SubagentStop, Notification, SessionEnd) with the
- * event name as the single argv arg and the event payload on stdin. It forwards
- * `{ hook_type, data }` to the in-process agent-monitor listener on the fixed
- * loopback port 4820.
- *
- * Zero-dependency, plain CommonJS, fail-silent: it runs via the Electron binary
- * as Node (ELECTRON_RUN_AS_NODE) from a userData copy, and must NEVER block or
- * fail a Claude turn. The port + path + payload envelope are a backward-compatible
- * contract baked into ~/.claude/settings.json (see FEA-1500); do not change them.
- */
-
 const http = require("node:http");
 
 const hookType = process.argv[2] || "unknown";
@@ -68,5 +52,4 @@ process.stdin.on("end", () => {
   req.end();
 });
 
-// Safety net — never let the handler linger longer than Claude's hook timeout.
 setTimeout(() => process.exit(0), 5000);

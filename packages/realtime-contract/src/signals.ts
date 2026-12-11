@@ -1,7 +1,6 @@
 import { type ZodType, z } from "zod";
 import { ChannelKind } from "./channels";
 
-/** The signal types on a `comments:{orgId}:{artifactId}` channel (ISS-11212). */
 export const CommentSignalType = {
   ThreadCreated: "thread.created",
   ThreadUpdated: "thread.updated",
@@ -9,7 +8,6 @@ export const CommentSignalType = {
 export type CommentSignalType =
   (typeof CommentSignalType)[keyof typeof CommentSignalType];
 
-/** Which thread changed, and the revision it reached; clients order by the revision. */
 export const commentThreadSignalDataSchema = z.object({
   threadId: z.uuid(),
   threadRevision: z.number().int().nonnegative(),
@@ -23,14 +21,12 @@ export type BranchSignalType =
   (typeof BranchSignalType)[keyof typeof BranchSignalType];
 export const branchSignalDataSchema = z.object({ branchId: z.uuid() });
 
-/** The signal types on a `document-versions:{orgId}:{documentId}` channel (PLN-2190). */
 export const DocumentVersionSignalType = {
   Published: "version.published",
 } as const;
 export type DocumentVersionSignalType =
   (typeof DocumentVersionSignalType)[keyof typeof DocumentVersionSignalType];
 
-/** The version number only: content is read through the document API. */
 export const documentVersionSignalDataSchema = z.object({
   version: z.number().int().positive(),
 });
@@ -38,11 +34,28 @@ export type DocumentVersionSignalData = z.infer<
   typeof documentVersionSignalDataSchema
 >;
 
-/**
- * Per-kind signal-type schemas for producers (`emitSignal`) and client
- * helpers. Never imported by the realtime service (PLN-2103 decision 6).
- * The `comments` types are owned by ISS-11212.
- */
+export const InboxSignalType = { Changed: "inbox.changed" } as const;
+export type InboxSignalType =
+  (typeof InboxSignalType)[keyof typeof InboxSignalType];
+
+export const InboxChangeKind = {
+  Created: "created",
+  Revived: "revived",
+  State: "state",
+} as const;
+export type InboxChangeKind =
+  (typeof InboxChangeKind)[keyof typeof InboxChangeKind];
+
+export const inboxSignalDataSchema = z
+  .object({
+    notificationId: z.uuid(),
+    change: z.enum(InboxChangeKind),
+  })
+  .passthrough()
+  .superRefine(rejectInboxContentFields)
+  .transform(({ notificationId, change }) => ({ notificationId, change }));
+export type InboxSignalData = z.infer<typeof inboxSignalDataSchema>;
+
 export const SignalTypes = {
   [ChannelKind.Branches]: {
     [BranchSignalType.Updated]: branchSignalDataSchema,
@@ -52,9 +65,29 @@ export const SignalTypes = {
     [CommentSignalType.ThreadUpdated]: commentThreadSignalDataSchema,
   } satisfies Record<CommentSignalType, ZodType>,
   [ChannelKind.Document]: {},
+  [ChannelKind.Notifications]: {
+    [InboxSignalType.Changed]: inboxSignalDataSchema,
+  } satisfies Record<InboxSignalType, ZodType>,
   [ChannelKind.DocumentVersions]: {
     [DocumentVersionSignalType.Published]: documentVersionSignalDataSchema,
   } satisfies Record<DocumentVersionSignalType, ZodType>,
 } as const satisfies Readonly<
   Record<ChannelKind, Readonly<Record<string, ZodType>>>
 >;
+
+function rejectInboxContentFields(
+  data: Record<string, unknown>,
+  context: z.RefinementCtx
+) {
+  for (const field of INBOX_CONTENT_FIELDS) {
+    if (field in data) {
+      context.addIssue({
+        code: "custom",
+        message: "Inbox refetch hints must not carry notification content",
+        path: [field],
+      });
+    }
+  }
+}
+
+const INBOX_CONTENT_FIELDS = ["snippet", "title", "message", "payload"];

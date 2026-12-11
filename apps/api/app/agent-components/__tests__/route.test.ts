@@ -1,32 +1,11 @@
-/**
- * T-10.2: Cloud API route integration tests for agent-components routes and
- * the desktop component-sync ingest.
- *
- * Tests:
- * - GET /agent-components: returns only calling org's components (cross-org isolation).
- * - GET /agent-components/{slug}: 200 when found, 404 when not found.
- * - POST /desktop/components/sync: rejects computeTargetId from another org (403),
- *   idempotent upsert.
- *
- * AC-009, AC-011, AC-013
- *
- * Note: These are service-backed unit tests (Prisma mocked). DB-backed integration
- * tests run in CI with a live database.
- */
 import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-
-// ---------------------------------------------------------------------------
-// Hoisted mocks — all top-level variables used inside vi.mock() factories
-// must be declared here so they are available when factories are hoisted.
-// ---------------------------------------------------------------------------
 
 const mocks = vi.hoisted(() => {
   const mockListForOrg = vi.fn();
   const mockGetDetailForOrg = vi.fn();
   const mockSync = vi.fn();
 
-  // Mutable auth context — mutated in beforeEach per test
   const authCtx = {
     userId: "user-1",
     organizationId: "org-1",
@@ -70,7 +49,6 @@ vi.mock("@/app/desktop/components/sync/service", () => ({
   },
 }));
 
-// Bypass schema validation in route tests — we test the schema separately.
 vi.mock("@/lib/desktop-agent-sessions-schema", () => ({
   desktopAgentComponentsPayloadSchema: {
     safeParse: (data: unknown) => ({ success: true, data }),
@@ -78,17 +56,9 @@ vi.mock("@/lib/desktop-agent-sessions-schema", () => ({
   AGENT_COMPONENT_SYNC_SCHEMA_VERSION: 1,
 }));
 
-// ---------------------------------------------------------------------------
-// Imports (after mocks)
-// ---------------------------------------------------------------------------
-
 import { POST as syncRoute } from "@/app/desktop/components/sync/route";
 import { GET as detailRoute } from "../[slug]/route";
 import { GET as listRoute } from "../route";
-
-// ---------------------------------------------------------------------------
-// Fixture helpers
-// ---------------------------------------------------------------------------
 
 function makeListRequest(query = "") {
   return new NextRequest(`http://localhost/agent-components${query}`, {
@@ -175,10 +145,6 @@ function buildSyncPayload() {
   };
 }
 
-// ---------------------------------------------------------------------------
-// GET /agent-components — list route tests
-// ---------------------------------------------------------------------------
-
 describe("GET /agent-components", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -233,8 +199,6 @@ describe("GET /agent-components", () => {
   });
 
   it("uses the caller's org even when org-2 data exists in the service", async () => {
-    // When org-2 is authenticated, listForOrg should be called with "org-2",
-    // not "org-1" — demonstrating cross-org isolation via auth context.
     mocks.authCtx.organizationId = "org-2";
     const org2Item = buildComponentItem({ id: "ac-org2", owner: "Bob" });
     mocks.mockListForOrg.mockResolvedValue({
@@ -246,7 +210,6 @@ describe("GET /agent-components", () => {
     const response = await listRoute(makeListRequest(), listRouteContext());
     const body = await response.json();
 
-    // listForOrg must be called with the auth user's org (org-2), not org-1
     expect(mocks.mockListForOrg).toHaveBeenCalledWith(
       "org-2",
       expect.anything()
@@ -255,19 +218,13 @@ describe("GET /agent-components", () => {
   });
 
   it("returns 400 when query params are invalid", async () => {
-    // Pass an invalid limit value to trigger Zod validation failure
     const response = await listRoute(
       makeListRequest("?limit=not-a-number"),
       listRouteContext()
     );
-    // Zod coerce will coerce non-number to NaN and fail validation → 400
     expect(response.status).toBe(400);
   });
 
-  // ISS-4942 (whitlockk): a version-skewed deploy can leave an old MCP image
-  // sending the pre-FEA-4098 `?owner=` filter at an already-advanced API. The
-  // query schema is not `.strict()`, so before the alias that param was
-  // stripped and the route answered with the UNFILTERED org inventory.
   describe("deprecated owner filter alias", () => {
     beforeEach(() => {
       mocks.mockListForOrg.mockResolvedValue({
@@ -285,7 +242,6 @@ describe("GET /agent-components", () => {
 
       const [, query] = mocks.mockListForOrg.mock.calls[0];
       expect(query.collaborator).toBe("Ada Lovelace");
-      // The stale spelling must not reach the service alongside it.
       expect(query).not.toHaveProperty("owner");
     });
 
@@ -311,10 +267,6 @@ describe("GET /agent-components", () => {
     });
   });
 });
-
-// ---------------------------------------------------------------------------
-// GET /agent-components/{slug} — detail route tests
-// ---------------------------------------------------------------------------
 
 describe("GET /agent-components/[slug]", () => {
   beforeEach(() => {
@@ -344,12 +296,9 @@ describe("GET /agent-components/[slug]", () => {
     expect(response.status).toBe(200);
     expect(body.success).toBe(true);
     expect(body.data.id).toBe("ac-uuid-1");
-    // ISS-8148: the route supplies the requester's flag identity so the
-    // read-side push-evidence gate can evaluate per user.
     expect(mocks.mockGetDetailForOrg).toHaveBeenCalledWith(
       "org-1",
-      "skill::my-skill",
-      { userId: "user-1" }
+      "skill::my-skill"
     );
   });
 
@@ -365,20 +314,6 @@ describe("GET /agent-components/[slug]", () => {
     expect(response.status).toBe(404);
   });
 
-  /**
-   * ISS-6908 deleted the case that used to sit here, "URL-decodes the slug
-   * before passing to the service". It seeded an ENCODED slug into
-   * `context.params` — a state Next cannot produce, since its route matcher
-   * `decodeURIComponent`s every captured segment first — and asserted the
-   * handler decoded it, pinning the second decode this change removes. Its
-   * plain-slug forwarding assertion survives verbatim in "returns 200 with the
-   * component detail when found" above; the two cases below carry the
-   * regression, and a percent-free slug cannot tell the two behaviours apart.
-   *
-   * A second decode read the `%20` in an already-decoded slug as an
-   * escape and looked up `skill::a b` — a silent miss, or a neighbouring row's
-   * detail, with nothing in the 404/200 saying the lookup key was rewritten.
-   */
   it("looks up a slug containing a literal percent escape verbatim", async () => {
     mocks.mockGetDetailForOrg.mockResolvedValue(null);
 
@@ -390,16 +325,10 @@ describe("GET /agent-components/[slug]", () => {
 
     expect(mocks.mockGetDetailForOrg).toHaveBeenCalledWith(
       "org-1",
-      literalPercentSlug,
-      { userId: "user-1" }
+      literalPercentSlug
     );
   });
 
-  /**
-   * ISS-6908. `decodeURIComponent("skill::100%-done")` throws
-   * `URIError: URI malformed`. Here the decode was inside the try/catch, so it
-   * degraded to a generic 500 for a slug the org may legitimately own.
-   */
   it("answers a slug with an undecodable percent instead of a 500", async () => {
     const undecodableSlug = "skill::100%-done";
     mocks.mockGetDetailForOrg.mockResolvedValue(null);
@@ -412,15 +341,10 @@ describe("GET /agent-components/[slug]", () => {
     expect(response.status).toBe(404);
     expect(mocks.mockGetDetailForOrg).toHaveBeenCalledWith(
       "org-1",
-      undecodableSlug,
-      { userId: "user-1" }
+      undecodableSlug
     );
   });
 });
-
-// ---------------------------------------------------------------------------
-// POST /desktop/components/sync — sync ingest route tests
-// ---------------------------------------------------------------------------
 
 describe("POST /desktop/components/sync", () => {
   beforeEach(() => {
@@ -462,9 +386,6 @@ describe("POST /desktop/components/sync", () => {
   });
 
   it("returns 403 when computeTargetId belongs to a different org", async () => {
-    // The ownership gate returns the numeric Status.Forbidden (403); the route
-    // maps that to a 403 response. (It must NOT be the string "forbidden" — the
-    // route compares against Status.Forbidden.)
     const { Result, Status } = await import("@repo/api/src/types/result");
     mocks.mockSync.mockResolvedValue(Result.err(Status.Forbidden));
 
@@ -506,9 +427,6 @@ describe("POST /desktop/components/sync", () => {
   });
 
   it("returns 413 when the request body exceeds the 256 KiB cap", async () => {
-    // Build a body larger than DESKTOP_COMPONENTS_SYNC_REQUEST_MAX_BYTES
-    // (262_144 bytes). The size check runs before schema validation, so the
-    // sync service must never be invoked.
     const bigDescription = "x".repeat(300_000);
     const oversized = {
       ...buildSyncPayload(),
@@ -527,8 +445,6 @@ describe("POST /desktop/components/sync", () => {
   });
 
   it("returns 400 when the request body is invalid JSON", async () => {
-    // Send a malformed JSON string (not routed through JSON.stringify) so the
-    // route's JSON.parse throws and it returns a 400 before schema validation.
     const request = new NextRequest(
       `http://localhost/desktop/components/sync?computeTargetId=${SYNC_TARGET_ID}`,
       { method: "POST", body: "{not valid json" }

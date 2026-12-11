@@ -29,7 +29,6 @@ export type BranchAnalyticsPerfFixtureGuardResult =
   | { ok: true }
   | { ok: false; error: BranchAnalyticsPerfFixtureRefusal };
 
-/** Refuse before any write unless DATABASE_URL points at a local fixture DB. */
 export function checkBranchAnalyticsPerfDatabaseUrl(
   databaseUrl: string | undefined
 ): BranchAnalyticsPerfFixtureGuardResult {
@@ -68,7 +67,6 @@ export function checkBranchAnalyticsPerfDatabaseUrl(
   return { ok: true };
 }
 
-/** Refuse destructive cleanup unless the slug resolves to the owned fixture. */
 export function checkBranchAnalyticsPerfFixtureOrganization(organization: {
   clerkId: string | null;
   name: string;

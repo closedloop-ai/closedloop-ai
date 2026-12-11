@@ -263,7 +263,6 @@ describe("HTTP routes", () => {
     }
   );
 
-  // Through the server listener: the "MCP server error" log lives in its catch.
   it.each(["//", "///"])(
     "answers 400 without an error log through the server for %s",
     async (url) => {

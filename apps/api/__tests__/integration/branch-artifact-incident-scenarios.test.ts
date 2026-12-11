@@ -34,10 +34,6 @@ const migrationBName = "20260515021500_branch_artifact_destructive_cutover";
 const localDatabaseHostErrorPattern = /local DATABASE_URL host/;
 const blockedDatabaseErrorPattern = /blocked database/;
 
-// ISS-8553: the base-migration replay is identical for every scenario in this
-// file, so it runs once here and each scenario clones it. Guarded by the same
-// capability check the scenario describes use — with no disposable database
-// reachable they skip, and there is nothing to prepare.
 beforeAll(async () => {
   if (canRunMigrationUpgradeScenario()) {
     await prepareMigrationUpgradeTemplate(migrationAName);
@@ -304,10 +300,6 @@ describe("migration-upgrade disposable database guard", () => {
     expect(canRunMigrationUpgradeScenarioExpectingFailure()).toBe(false);
   });
 
-  // Suites that write to a throwaway database gate on this predicate, so both
-  // directions are load-bearing and each fails differently. A wrong `false` on
-  // the tier's own URL is the dangerous one: the suite skips and CI stays
-  // green with nothing proven.
   it("admits the integration tier's own database and refuses a remote host", () => {
     process.env.DATABASE_URL =
       "postgresql://testuser:testpass@localhost:5432/testdb";

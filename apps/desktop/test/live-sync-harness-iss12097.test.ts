@@ -1,19 +1,3 @@
-/**
- * @file live-sync-harness-iss12097.test.ts
- * @description ISS-12097 (whitlockk review) — regression coverage for the
- * harness's fake dashboard runtime. `live-sync-harness-iss11285.test.ts`'s
- * subprocess cases all stop at the owner check or run `--verdict`, so none
- * of them reach `createDesktopSyncLanes` and call through the fake runtime
- * `getDashboardRuntime` returns. This builds a store with one owned session
- * and runs the drain phase against a stub API that answers only
- * `POST /compute-targets/register` (503 to everything else, same repro the
- * PR description used). That is enough for the harness to reach
- * `lanes.agentSessionSync.start()`, which calls
- * `isInitialSessionProjectionReady()` for real: before the fix, the fake
- * runtime had no such method and that call threw
- * `TypeError: ... isInitialSessionProjectionReady is not a function`; after
- * the fix the lanes start and the stub actually receives sync traffic.
- */
 import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import http from "node:http";
@@ -33,22 +17,9 @@ const RE_RUNTIME_METHOD_MISSING =
 const DESKTOP_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SCRIPT_PATH = join(DESKTOP_DIR, "scripts", "live-sync-harness.ts");
 
-/**
- * The harness drains against a stub API running IN THIS PROCESS, so the
- * child must be spawned with the async `spawn`, never `spawnSync`:
- * `spawnSync` blocks this process's event loop until the child exits, which
- * starves the stub server and deadlocks every request the harness makes to
- * it. `runHarness` below kills the child itself once this fires, so a
- * genuine hang fails the case instead of the suite's own timeout.
- */
 const SPAWN_TIMEOUT_MS = 60_000;
 const CASE_TIMEOUT_MS = 90_000;
 
-/**
- * Long enough for the fixed lanes to clear the register call and reach a
- * sync attempt against the stub — the same budget the PR description's
- * manual repro used.
- */
 const DRAIN_BUDGET_MS = "4000";
 
 const REGISTERED_COMPUTE_TARGET_ID = "11111111-1111-4111-8111-111111111111";
@@ -71,7 +42,6 @@ afterEach(async () => {
   await stopStub();
 });
 
-/** Drains the request and answers `register`; 503s everything else. */
 async function answerStubRequest(
   req: http.IncomingMessage,
   res: http.ServerResponse
@@ -125,13 +95,6 @@ function stopStub(): Promise<void> {
   });
 }
 
-/**
- * A store with one session an owner identity has claimed, reusing the exact
- * rehearsal helpers rather than hand-rolling the `sessions` schema: the
- * fixture insert plus the owner-claim UPDATE are the same two steps
- * `rehearsal-build-store.ts`'s own `main()` runs, minus the golden-corpus
- * import this test does not need.
- */
 async function buildOwnedStore(storeDir: string): Promise<void> {
   const db = await openRehearsalDb(storeDir);
   try {
@@ -151,7 +114,6 @@ function runHarness(reportFile: string, storeDir: string): Promise<HarnessRun> {
     CL_AUTH_API_ORIGIN: `http://127.0.0.1:${stubPort}`,
     CLOSEDLOOP_API_KEY: "sk_live_iss12097",
   };
-  Reflect.deleteProperty(env, "CL_RELAY_ORIGIN");
   return new Promise((resolve, reject) => {
     const child = spawn(
       process.execPath,
@@ -179,8 +141,6 @@ function runHarness(reportFile: string, storeDir: string): Promise<HarnessRun> {
     const timer = setTimeout(() => {
       child.kill("SIGTERM");
     }, SPAWN_TIMEOUT_MS);
-    // Required so a spawn failure rejects instead of hanging the case —
-    // see AGENTS.md → Test Practices on child_process.spawn test helpers.
     child.on("error", (error) => {
       clearTimeout(timer);
       reject(new Error(`the harness did not run: ${error.message}`));
@@ -210,10 +170,6 @@ describe("live-sync-harness drain phase against the stub-API repro", () => {
         (r) => r.method === "POST" && r.url === REGISTER_PATH
       )
     ).toBe(true);
-    // The register call alone does not prove the lanes started: with the
-    // bug, the harness crashes before issuing any other request. A sync
-    // attempt against a lane endpoint is the evidence the fake runtime's
-    // gate actually let production code run.
     expect(recordedRequests.some((r) => r.url !== REGISTER_PATH)).toBe(true);
     expect(() => readFileSync(reportFile)).not.toThrow();
   });

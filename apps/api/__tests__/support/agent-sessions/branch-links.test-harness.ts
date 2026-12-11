@@ -1,11 +1,3 @@
-/**
- * Shared transaction double for the session→branch materialization lane.
- *
- * Extracted from `branch-links-push-gate.test.ts` (ISS-8148) when ISS-8186's
- * materialization-budget suite needed the same double: a second hand-written
- * copy would let the two suites drift on what the lane is allowed to touch,
- * which is the one thing both of them assert.
- */
 import {
   GitHubFetchCredentialType,
   GitHubFetchMechanism,
@@ -18,7 +10,7 @@ import {
 } from "@repo/api/src/types/repository-default-identity";
 import { VcsProviderKind } from "@repo/api/src/types/vcs-provider-kind";
 import { vi } from "vitest";
-import type { SessionBranchRepositoryAuthorityMap } from "@/app/agent-sessions/service/artifact-links/shared";
+import type { SessionBranchRepositoryAuthorityMap } from "@/app/agent-sessions/service/artifact-links/repository-authority";
 import type { AgentSessionUpsertTx } from "@/app/agent-sessions/service/records";
 
 import { branchBatchObserver } from "./branch-batch-observer";
@@ -35,7 +27,6 @@ export type BranchLinksTxDouble = {
   queryRaw: ReturnType<typeof vi.fn>;
 };
 
-/** Eligible non-default repository authority for every name the test uses. */
 export function branchAuthorityMap(
   repositoryFullNames: readonly string[]
 ): SessionBranchRepositoryAuthorityMap {
@@ -75,11 +66,6 @@ export function branchAuthorityMap(
   ) as unknown as SessionBranchRepositoryAuthorityMap;
 }
 
-/**
- * A transaction double. `existingBranchArtifactId` stands for a branch row that
- * some other producer already materialized (webhook, PR lane, reconciler, or a
- * legacy pre-gate row).
- */
 export function makeBranchLinksTx(
   existingBranchArtifactId: string | null = null
 ): BranchLinksTxDouble {
@@ -111,7 +97,6 @@ export function makeBranchLinksTx(
       findMany: branchDetailFindMany,
       createMany: branchCreateMany,
     },
-    // ISS-12552: implementation evidence derivation reads and replaces these.
     agentSessionOperationEvidence: {
       deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
       createMany: vi.fn().mockResolvedValue({ count: 0 }),

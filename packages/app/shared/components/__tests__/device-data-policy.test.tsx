@@ -1,12 +1,3 @@
-/**
- * ISS-12531 — `DeviceDataPolicy`: a device's reported level and scope shown
- * read-only (AC-001), the not-reported state (AC-002), and no edit control
- * anywhere (AC-003).
- *
- * The copy below is test-only wording; the component owns no new strings.
- * "Current level" and the level badge labels are ISS-12523's shipped copy.
- */
-
 import {
   DATA_SYNC_LEVELS,
   DataSyncLevel,
@@ -60,7 +51,6 @@ const POLICY: DeviceReportedDataPolicy = {
 
 const EDIT_ROLES = ["button", "combobox", "radio", "checkbox", "textbox"];
 
-/** ISS-12523 shipped copy: the device-local unset message asks for a choice. */
 const DEVICE_LOCAL_UNSET_MESSAGE =
   /This device has not saved a sync choice yet/;
 

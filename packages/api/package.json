@@ -14,16 +14,15 @@
     "dist"
   ],
   "dependencies": {
-    "@closedloop-ai/loops-api": "workspace:*",
     "@repo/shared-platform": "workspace:@closedloop-ai/shared-platform@*",
-    "uuid": "^14.0.0",
-    "zod": "catalog:"
+    "zod": "catalog:",
+    "@closedloop-ai/loops-api": "workspace:*"
   },
   "devDependencies": {
     "@repo/typescript-config": "workspace:*",
     "@repo/vitest-config": "workspace:*",
     "@types/node": "^25.9.1",
     "typescript": "^7.0.2",
-    "vitest": "^5.0.2"
+    "vitest": "^5.0.5"
   }
 }

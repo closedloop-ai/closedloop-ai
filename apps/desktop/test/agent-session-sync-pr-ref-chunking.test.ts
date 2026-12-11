@@ -1,11 +1,3 @@
-/**
- * @file agent-session-sync-pr-ref-chunking.test.ts
- * @description ISS-9859 — a session's PR references reach the cloud in full.
- * The two PR lists, `prRefs` then the legacy `prs` blob, are the chunker's
- * paginated PR streams, gated on the server's `agentSessionSyncPrRefChunking`
- * capability and used only when the ordinary split (every part replicating both
- * whole lists) would dead-letter.
- */
 import assert from "node:assert/strict";
 import {
   AgentSessionSyncMode,
@@ -26,11 +18,6 @@ import { resolvePendingChunkTransition } from "../src/main/agent-sync/agent-sess
 
 describe("ISS-9859: a pinned prRef-paginated tail on capability downgrade", () => {
   test("is DISCARDED when the server no longer merges marked parts", () => {
-    // A tail whose parts are marked `prRefsPaginated` only means "merge" to a
-    // server that advertised the capability. Shipping it to one that did not
-    // makes that server REPLACE the session's PR links with a single slice —
-    // the precise loss this ticket removes. So the tail is dropped and the
-    // session re-chunks whole, exactly as the ISS-4541 tiling tail does.
     const transition = resolvePendingChunkTransition(
       {
         sessionId: "sess-pr-ref-downgrade",
@@ -40,12 +27,12 @@ describe("ISS-9859: a pinned prRef-paginated tail on capability downgrade", () =
         activityChunked: false,
         prRefChunked: true,
       },
-      /* compressionSupported */ true,
-      /* activityChunkingSupported */ true,
-      /* monitoredActivitySupported */ true,
-      /* currentDataSyncLevel */ undefined,
-      /* maxBatchBytes */ undefined,
-      /* prRefChunkingSupported */ false
+      true,
+      true,
+      true,
+      undefined,
+      undefined,
+      false
     );
 
     assert.deepEqual(transition, {
@@ -56,8 +43,6 @@ describe("ISS-9859: a pinned prRef-paginated tail on capability downgrade", () =
   });
 
   test("is KEPT when the capability still holds", () => {
-    // The counterfactual: without it, a discard that fired unconditionally
-    // would pass the case above and silently stall every paginated drain.
     const transition = resolvePendingChunkTransition(
       {
         sessionId: "sess-pr-ref-downgrade",
@@ -72,7 +57,7 @@ describe("ISS-9859: a pinned prRef-paginated tail on capability downgrade", () =
       true,
       undefined,
       undefined,
-      /* prRefChunkingSupported */ true
+      true
     );
 
     assert.equal(transition.kind, "send");
@@ -131,9 +116,9 @@ describe("ISS-9859 lock: a split that fits keeps prRefs replicated whole", () =>
       WHOLE_SESSION_CAP_BYTES,
       undefined,
       undefined,
-      /* activityChunkingSupported */ false,
+      false,
       undefined,
-      /* prRefChunkingSupported */ true
+      true
     );
 
     if (prepared.kind !== "session") {
@@ -149,9 +134,6 @@ describe("ISS-9859 lock: a split that fits keeps prRefs replicated whole", () =>
 
 describe("ISS-9859: a prs blob too large to replicate pages with the refs", () => {
   test("a session whose prs alone overflow a part ships every PR once instead of dead-lettering", () => {
-    // The refs here fit a part on their own. Only the uncapped `prs` blob is
-    // too large to replicate, which is the shape that used to dead-letter the
-    // whole session even though the capability was negotiated.
     const prRefs = buildPrRefs(5);
     const prs = buildPrs(PROLIFIC_PR_COUNT);
     const events = buildEvents(40);
@@ -200,8 +182,6 @@ describe("ISS-9859: a prs blob too large to replicate pages with the refs", () =
   });
 
   test("an empty prRefs with a huge prs still paginates, and page 0 carries prRefs: []", () => {
-    // `prRefs: []` is a real claim — the session retracted every link — so the
-    // Replace on page 0 must still state it, or the stale links survive.
     const prs = buildPrs(PROLIFIC_PR_COUNT);
     const session = buildSession({ prRefs: [], prs, events: buildEvents(40) });
 
@@ -274,19 +254,17 @@ describe("ISS-9859: a prs blob too large to replicate pages with the refs", () =
       capForcingPrsPagination(),
       undefined,
       undefined,
-      /* activityChunkingSupported */ false,
+      false,
       undefined,
-      /* prRefChunkingSupported */ true
+      true
     );
 
     assert.equal(prepared.kind, "chunked");
   });
 });
 
-/** Enough PRs that the `prs` blob cannot ride any part whole. */
 const PROLIFIC_PR_COUNT = 400;
 
-/** The production content cap's order of magnitude; a small session fits it. */
 const WHOLE_SESSION_CAP_BYTES = 256 * 1024;
 
 function buildSession(
@@ -333,7 +311,6 @@ function buildPrs(count: number): SessionPR[] {
   }));
 }
 
-/** A cap that fits the base, five refs and a few events, but not 400 prs. */
 function capForcingPrsPagination(): number {
   return (
     estimateSessionPayloadBytes(
@@ -342,14 +319,12 @@ function capForcingPrsPagination(): number {
   );
 }
 
-/** The parts carrying either PR list. */
 function prListParts(chunks: SyncedAgentSession[]): SyncedAgentSession[] {
   return chunks.filter(
     (chunk) => Object.hasOwn(chunk, "prRefs") || Object.hasOwn(chunk, "prs")
   );
 }
 
-/** Split under a server that advertised `agentSessionSyncPrRefChunking`. */
 function chunkWithPrRefChunking(
   session: SyncedAgentSession,
   maxBytes: number
@@ -359,8 +334,8 @@ function chunkWithPrRefChunking(
     maxBytes,
     undefined,
     undefined,
-    /* activityChunkingSupported */ false,
+    false,
     undefined,
-    /* prRefChunkingSupported */ true
+    true
   );
 }

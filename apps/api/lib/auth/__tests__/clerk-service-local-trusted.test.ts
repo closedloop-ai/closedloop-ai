@@ -1,14 +1,3 @@
-/**
- * ISS-11468: `clerkService` under `AUTH_MODE=local_trusted`.
- *
- * The harness has no Clerk instance, so before this the boundary sent every
- * read to a provider that answers 404 for `user_e2e_local_trusted`, and the
- * guided-onboarding snapshot (among others) answered 500. The SDK client is the
- * only stub here, so every case below is falsifiable in both directions: a
- * synthetic answer that fell through to Clerk fails on `clerkClient` having
- * been called, and a guard that answered synthetically outside the harness
- * fails on it NOT having been called.
- */
 import {
   AuthMode,
   E2E_LOCAL_TRUSTED_AUTH_ENABLED,
@@ -50,19 +39,12 @@ vi.mock("@repo/auth/server", () => ({
 import { clerkService, isClerkNotFound } from "../clerk-service";
 import { LocalTrustedClerkUnsupportedError } from "../local-trusted-clerk-service";
 
-/** The refusal `isLocalTrustedAuthActive` throws outside the e2e harness. */
 const LOCAL_TRUSTED_REFUSED = /AUTH_MODE=local_trusted refused/;
 const STRANGER_USER_ID = "user_someone_else";
 const STRANGER_ORG_ID = "org_someone_else";
-/** A real Chrome-on-Mac header, written as a literal: the header is not ours. */
 const CHROME_MAC_USER_AGENT =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.7390.54 Safari/537.36";
 
-/**
- * The identity overrides `e2e/compose.yml` forwards. Cleared on activation so an
- * exported sandbox id cannot move the synthetic identity away from the
- * defaults these cases assert against.
- */
 const IDENTITY_OVERRIDE_KEYS = [
   E2E_LOCAL_TRUSTED_ORG_ID_ENV,
   E2E_LOCAL_TRUSTED_ORG_SLUG_ENV,
@@ -73,7 +55,6 @@ const IDENTITY_OVERRIDE_KEYS = [
   E2E_LOCAL_TRUSTED_USER_LAST_NAME_ENV,
 ] as const;
 
-/** Every key this suite writes, so `afterEach` restores the exact prior state. */
 const ENV_KEYS = [
   "AUTH_MODE",
   E2E_LOCAL_TRUSTED_AUTH_ENV,
@@ -83,11 +64,6 @@ const ENV_KEYS = [
 ] as const;
 const originalEnv = new Map(ENV_KEYS.map((key) => [key, process.env[key]]));
 
-/**
- * One call per `clerkService` method, so the "never reaches Clerk" and
- * "production refuses" cases cover the whole boundary rather than a sample. A
- * method added to the service without a row here fails the completeness check.
- */
 const EVERY_METHOD: Record<keyof typeof clerkService, () => Promise<unknown>> =
   {
     updateOrganizationLogo: () =>
@@ -119,6 +95,7 @@ const EVERY_METHOD: Record<keyof typeof clerkService, () => Promise<unknown>> =
         emailAddress: "invitee@example.com",
         role: "org:member",
         inviterUserId: LOCAL_TRUSTED_USER_ID,
+        redirectUrl: "http://localhost:3000/accept-invitation",
       }),
     getUserExternalAccountProviders: () =>
       clerkService.getUserExternalAccountProviders(LOCAL_TRUSTED_USER_ID),
@@ -382,9 +359,6 @@ describe("clerkService under local_trusted", () => {
   });
 
   it("answers with the vibe stack's seeded org and owner when it names them", async () => {
-    // ISS-12135: `pnpm vibe up` names Acme Co and Maya Okafor through the
-    // display overrides, so the api's members list and profile agree with the
-    // shell; the ids stay the defaults.
     setEnv(E2E_LOCAL_TRUSTED_ORG_NAME_ENV, "Acme Co");
     setEnv(E2E_LOCAL_TRUSTED_USER_EMAIL_ENV, "maya.okafor@closedloop.ai");
     setEnv(E2E_LOCAL_TRUSTED_USER_FIRST_NAME_ENV, "Maya");
@@ -415,7 +389,6 @@ describe("clerkService under local_trusted", () => {
   });
 
   it("lists the seeded people as members when the stack names its person", async () => {
-    // ISS-12135 bug 8: Settings > Members on `pnpm vibe up`.
     setEnv(E2E_LOCAL_TRUSTED_ORG_NAME_ENV, "Acme Co");
     const seeded = [
       {
@@ -470,8 +443,6 @@ describe("clerkService under local_trusted", () => {
   });
 
   it("reports a named stack's session as live on the requesting browser", async () => {
-    // ISS-12135 bug 30: the vibe stack's Connected Devices row read "Unknown
-    // browser" and "Dec 31, 1969".
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-10-07T05:00:00.000Z"));
     setEnv(E2E_LOCAL_TRUSTED_USER_FIRST_NAME_ENV, "Jordan");
@@ -555,12 +526,6 @@ describe("clerkService outside local_trusted", () => {
   );
 });
 
-/**
- * `NODE_ENV` is set to a non-production value and `VERCEL_ENV` and the identity
- * overrides removed explicitly, so neither an inherited deploy signal nor an
- * exported sandbox id can make the synthetic cases fail for a reason unrelated
- * to the boundary.
- */
 function activateLocalTrusted(): void {
   setEnv("AUTH_MODE", AuthMode.LocalTrusted);
   setEnv(E2E_LOCAL_TRUSTED_AUTH_ENV, E2E_LOCAL_TRUSTED_AUTH_ENABLED);
@@ -571,7 +536,6 @@ function activateLocalTrusted(): void {
   }
 }
 
-/** `Reflect.set`, because `process.env.NODE_ENV` is typed read-only here. */
 function setEnv(key: string, value: string): void {
   Reflect.set(process.env, key, value);
 }

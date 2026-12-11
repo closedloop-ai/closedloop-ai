@@ -1,10 +1,3 @@
-/**
- * @file cursor-collector.ts
- * @description Cursor harness collector descriptor (FEA-1503). Drives the
- * generic boot importer / watcher through the uniform `HarnessCollector` shape:
- * `home` (path/env resolution via cursor-home) + `parser` (transcript JSONL →
- * NormalizedSession via cursor-parser) + this small descriptor.
- */
 import type { FileHarnessCollector, NormalizedSession } from "../types.js";
 import {
   getCursorProjectsDir,

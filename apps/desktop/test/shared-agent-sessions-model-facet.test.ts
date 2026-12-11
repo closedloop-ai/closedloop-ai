@@ -10,13 +10,6 @@ import {
   getSharedAgentSessionUsage,
 } from "../src/main/session/shared-agent-sessions-api.js";
 
-// FEA-4303 (threads codex P1 + whitlockk): the Model facet must be sourced from the
-// PRIMARY displayed model (`sessions.model`) on BOTH desktop usage paths — the
-// hydrate `buildUsageSummary` fold AND the O(grouped) SQL `foldUsageAggregate` —
-// and the list predicate must filter on that same primary model, NOT the
-// per-token-usage `model` (which spans secondary/subagent models). This keeps
-// the facet options, the predicate, and the Model column on one vocabulary.
-
 type SqliteDb = Awaited<ReturnType<typeof openSqliteAgentDatabase>>;
 
 async function insertSession(
@@ -52,18 +45,12 @@ async function insertToken(
   );
 }
 
-// Seed a corpus where the PRIMARY model set and the token-usage model set
-// deliberately diverge: session A's primary is claude-opus but it also spent a
-// subagent model claude-haiku; session B's primary is claude-sonnet. So the
-// primary vocabulary is {opus, sonnet} while byModel spans {opus, haiku, sonnet}.
 async function seedDivergentCorpus(db: SqliteDb): Promise<void> {
   await insertSession(db, "s-a", "claude-opus");
   await insertSession(db, "s-b", "claude-sonnet");
-  // Session with no primary model — its Model column is blank, so it must NOT
-  // produce a facet option.
   await insertSession(db, "s-c", null);
   await insertToken(db, "s-a", "claude-opus");
-  await insertToken(db, "s-a", "claude-haiku"); // subagent, primary is opus
+  await insertToken(db, "s-a", "claude-haiku");
   await insertToken(db, "s-b", "claude-sonnet");
   await insertToken(db, "s-c", "claude-opus");
 }
@@ -71,8 +58,6 @@ async function seedDivergentCorpus(db: SqliteDb): Promise<void> {
 function withoutAggregate(
   source: AgentSessionSyncSource
 ): AgentSessionSyncSource {
-  // Strip aggregateUsage so getSharedAgentSessionUsage falls back to the
-  // hydrate → buildUsageSummary path (mirrors the sibling parity test).
   return { ...source, aggregateUsage: undefined };
 }
 
@@ -103,17 +88,12 @@ test("Model facet options come from the primary model, distinct from byModel —
         `${label}: facet options are the two PRIMARY models, null dropped`
       );
 
-      // Optional on the contract since ISS-8554 (the SQL producer omits it), but
-      // the producer under test here still emits it. Narrowing on an explicit
-      // assertion keeps the parity check able to fail.
       assert.ok(usage.byModel, `${label}: byModel is produced on this path`);
       const byModelModels = usage.byModel.map((row) => row.model).sort();
-      // byModel spans every token-usage model, INCLUDING the subagent-only one.
       assert.ok(
         byModelModels.includes("claude-haiku"),
         `${label}: byModel carries the subagent-only model`
       );
-      // The load-bearing invariant: the subagent model is NEVER a facet option.
       assert.ok(
         !facetModels.includes("claude-haiku"),
         `${label}: subagent model must not be a selectable Model option`
@@ -137,9 +117,6 @@ test("List predicate filters on the primary model, not per-token-usage models (F
     await seedDivergentCorpus(db);
     const source = db.syncSource as AgentSessionSyncSource;
 
-    // Filtering by the subagent-only model returns NOTHING: it is no session's
-    // primary model, even though session s-a's token usage includes it. Before
-    // the fix this matched s-a via `tokenUsageByModel.some`.
     const haiku = await getSharedAgentSessions(source, {
       models: ["claude-haiku"],
     });
@@ -149,7 +126,6 @@ test("List predicate filters on the primary model, not per-token-usage models (F
       "claude-haiku is only a subagent model → no primary-model match"
     );
 
-    // Filtering by a real primary model returns exactly the session it paints.
     const opus = await getSharedAgentSessions(source, {
       models: ["claude-opus"],
     });

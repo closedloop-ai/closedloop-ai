@@ -15,12 +15,6 @@ import { renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useDesktopBranchesCustomFieldsController } from "../use-desktop-branches-custom-fields-controller";
 
-/**
- * ISS-12663: the desktop Branches list's half of the custom-field columns, the
- * same mode opt-in and the same withheld field-definition writes as the desktop
- * Sessions list (ISS-12455).
- */
-
 const mocks = vi.hoisted(() => ({
   useCustomFields: vi.fn(),
 }));

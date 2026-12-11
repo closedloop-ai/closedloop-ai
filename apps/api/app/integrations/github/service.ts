@@ -1,7 +1,6 @@
 import type {
   GitHubInstallationStatus as ApiGitHubInstallationStatus,
   GetBranchesResponse,
-  GetPullRequestsResponse,
   GitHubIntegrationStatus,
 } from "@repo/api/src/types/github";
 import { GitHubInstallationStatus as ApiGitHubInstallationStatusValue } from "@repo/api/src/types/github";
@@ -29,7 +28,10 @@ import {
   type InstallationClaimResult,
 } from "./service/installation-claim";
 import type { VerifiedObservedRepository } from "./service/observed-repository-read";
-import type { RepositoryPullRequestReadOptions } from "./service/pull-request-list-read";
+import type {
+  GetPullRequestsResponse,
+  RepositoryPullRequestReadOptions,
+} from "./service/pull-request-list-read";
 import { runRepositoryArtifactRelink } from "./service/repository-artifact-relink";
 import {
   readBranches,
@@ -50,22 +52,9 @@ import {
   tombstoneRepositoriesAbsentFrom,
 } from "./service/repository-sync";
 
-/**
- * Canonical repo-input shape lives in the leaf `service/repository-sync.ts`.
- * Re-exported here to preserve the historical `RepositoryInput` public surface
- * of this module.
- */
 export type { RepositoryInput } from "./service/repository-sync";
 
-/**
- * GitHub integration service - handles all business logic and database operations
- */
 export const githubService = {
-  /**
-   * Get the GitHub integration status for an organization.
-   * Returns legacy App-installation status plus the additive GitHub data
-   * connection predicate used by product-surface gating.
-   */
   async getIntegrationStatus(
     organizationId: string,
     userId?: string | null
@@ -122,10 +111,6 @@ export const githubService = {
     };
   },
 
-  /**
-   * Create or update a GitHubInstallation record.
-   * Uses upsert by installationId.
-   */
   upsertInstallation(
     installationId: string,
     data: {
@@ -173,9 +158,6 @@ export const githubService = {
     );
   },
 
-  /**
-   * Update the status field of a GitHubInstallation.
-   */
   async updateInstallationStatus(
     installationId: string,
     status: GitHubInstallationStatus,
@@ -214,11 +196,6 @@ export const githubService = {
     }
   },
 
-  /**
-   * Relink stale Branch View rows to the active credential repository chosen
-   * by the resolver, then let callers reload a pinned-active context before
-   * running any provider-backed sync writes.
-   */
   async relinkBranchViewRepositoryCredential(input: {
     organizationId: string;
     activeRepositoryId: string;
@@ -255,30 +232,16 @@ export const githubService = {
     });
   },
 
-  /**
-   * Sync repositories for an installation.
-   * Uses upsert to preserve record IDs and tombstones repos no longer in the
-   * active installation grant so historical projection FKs stay resolvable.
-   */
   syncRepositories(
     installationId: string,
     repositories: RepositoryInput[]
   ): Promise<GitHubInstallationRepository[]> {
     return withDb
       .tx(async (tx) => {
-        // Get the set of GitHub repo IDs we're syncing
         const incomingRepoIds = new Set(
           repositories.map((r) => r.githubRepoId)
         );
 
-        // ISS-4618: tombstone repos absent from the incoming set by diffing the
-        // installation's current non-removed ids in memory and updating only the
-        // difference through chunked `in` statements. The old `notIn:
-        // [...incomingRepoIds]` update bound one parameter per incoming id, which
-        // overflows Postgres's 65,535 bind-parameter ceiling on a 65k+ grant
-        // (davetho CR). Semantics are identical — precisely the repos no longer
-        // present are tombstoned — and only the delta is written, so a
-        // steady-state re-sync writes nothing.
         await tombstoneRepositoriesAbsentFrom(
           tx,
           installationId,
@@ -289,11 +252,6 @@ export const githubService = {
           return [];
         }
 
-        // ISS-4618: preserve IDs via one chunked set-based upsert (shared with
-        // addRepositories) instead of a per-row Promise.all(upsert) loop that
-        // serialized N round trips on the tx's pinned connection and would
-        // P2028-time-out on a large sync batch. Clears removed_at tombstones so
-        // a re-added repo becomes visible again (PLN-634).
         const repositoriesToUpsert =
           await filterUnclaimedRepositoryWebhookObservations(
             tx,
@@ -324,10 +282,6 @@ export const githubService = {
       });
   },
 
-  /**
-   * Add repositories to an installation (without removing existing ones).
-   * Uses upsert to handle duplicates gracefully.
-   */
   async addRepositories(
     installationId: string,
     repositories: RepositoryInput[]
@@ -338,11 +292,6 @@ export const githubService = {
     }
 
     const result = await withDb.tx(async (tx) => {
-      // ISS-4618: one chunked set-based upsert (shared with syncRepositories)
-      // instead of a per-row Promise.all(upsert) loop that serialized N round
-      // trips on the tx's pinned connection and would P2028-time-out on a large
-      // `installation_repositories` webhook batch (which GitHub redelivers on
-      // failure). Clears removed_at tombstones from a prior disconnect (PLN-634).
       const repositoriesToUpsert =
         await filterUnclaimedRepositoryWebhookObservations(
           tx,
@@ -355,12 +304,6 @@ export const githubService = {
         repositoriesToUpsert
       );
 
-      // ISS-4618: read the just-upserted rows through a chunked `in` lookup so
-      // no single findMany binds one parameter per repo id — an unbounded
-      // `in: [...ids]` list would overflow Postgres's 65,535 bind-parameter
-      // ceiling on a large `installation_repositories` webhook batch. Semantics
-      // are unchanged: the same rows are returned (ids deduped so a repeated id
-      // in the batch can't duplicate a row).
       const githubRepoIds = repositories.map((r) => r.githubRepoId);
       const addedRepositories = await findInstallationRepositoriesByIds(
         tx,
@@ -384,9 +327,6 @@ export const githubService = {
     return result;
   },
 
-  /**
-   * Find a GitHubInstallation by our internal id.
-   */
   findInstallationById(id: string): Promise<GitHubInstallation | null> {
     return withDb((db) =>
       db.gitHubInstallation.findUnique({
@@ -398,9 +338,6 @@ export const githubService = {
     );
   },
 
-  /**
-   * Find a GitHubInstallation by GitHub's installationId.
-   */
   findInstallationByInstallationId(
     installationId: string
   ): Promise<GitHubInstallation | null> {
@@ -414,10 +351,6 @@ export const githubService = {
     );
   },
 
-  /**
-   * Find the GitHub installationId for a repository fullName owned by an organization.
-   * Skips tombstoned repos (PLN-634) so dispatch never targets a removed repo.
-   */
   async findInstallationForRepoFullName(
     organizationId: string,
     fullName: string
@@ -445,12 +378,6 @@ export const githubService = {
     return repository?.installation.installationId ?? null;
   },
 
-  /**
-   * Tombstone GitHubInstallationRepository records by githubRepoId.
-   * Used when repositories are removed from an installation. Rows are
-   * preserved so historical PR/branch records and pending dirty-scope nudges
-   * keep a resolvable repository identity.
-   */
   async removeRepositories(
     installationId: string,
     githubRepoIds: string[]
@@ -480,26 +407,8 @@ export const githubService = {
     });
   },
 
-  /**
-   * Disconnect an installation from an organization.
-   *
-   * Marks the installation UNINSTALLED but preserves `organizationId` so a
-   * subsequent reconnect from the same GitHub account can reuse the row
-   * in-place (see `reconnectByAccount`). Without preservation, the cascade
-   * chain GitHubInstallation → GitHubInstallationRepository → TeamRepository
-   * (and BranchDetail / PullRequestDetail) would destroy org-level repo
-   * configuration and branch/PR history on every disconnect.
-   *
-   * Idempotent because Settings may send a DELETE from stale cached UI after
-   * another tab, webhook, or local repair has already disconnected.
-   */
   async disconnectInstallation(
     organizationId: string,
-    /**
-     * Runs on the local UNINSTALLED transition's transaction (ISS-12552),
-     * before the GitHub uninstall; not called when there is nothing to
-     * disconnect.
-     */
     recordWrite?: RecordWriteInTransaction<OrganizationWriteOutcome>
   ): Promise<void> {
     const installation = await withDb((db) =>
@@ -543,7 +452,6 @@ export const githubService = {
       return;
     }
 
-    // Uninstall from GitHub only after the org-scoped local transition wins.
     const result = await deleteInstallation(installation.installationId);
 
     if (!result.success) {
@@ -554,7 +462,6 @@ export const githubService = {
           error: result.error,
         }
       );
-      // Continue anyway - we've marked UNINSTALLED locally.
     }
 
     log.info("[github] Disconnected and uninstalled", {
@@ -565,13 +472,6 @@ export const githubService = {
     });
   },
 
-  /**
-   * Claim a GitHub App installation for an organization (PLN-1742 M5).
-   * Thin delegate: the concern module must not import this composition root
-   * back (apps/api AGENTS.md), so the two service methods it needs are
-   * injected here. `deps` overrides are test seams — realdb tests inject the
-   * app-JWT lookup and the per-caller access proofs.
-   */
   claimGitHubInstallation(
     input: { installationId: string; organizationId: string; userId: string },
     deps: Partial<ClaimGitHubInstallationDeps> = {}
@@ -585,27 +485,6 @@ export const githubService = {
     });
   },
 
-  /**
-   * Confirm and execute the different-account reset (PLN-634 Phase 3).
-   *
-   * Runs once the admin has confirmed the destructive cleanup that swaps the
-   * org from GitHub account A to account B. Side effects, all in one
-   * transaction:
-   *  - Delete `TeamRepository` rows for every team in the org.
-   *  - Tombstone `GitHubInstallationRepository` rows owned by the prior
-   *    installation. Branch / PR repository FKs remain non-null, so old
-   *    repository rows stay FK-resolvable while render recovery and explicit
-   *    relink paths restore visibility through a live installation generation.
-   *  - Clear `organizationId` on the prior `GitHubInstallation` row to
-   *    release the `@unique` slot. The row remains in the DB as an orphan.
-   *  - Claim the new installation row for the org (mark ACTIVE).
-   *  - Wipe `Project.settings.repositoryOverrides` for every project in the
-   *    org.
-   *  - Emit an audit log line with prior/new account ids and counts.
-   *
-   * `RepoBootstrapConfig` is not touched here: ISS-12435 deleted its rows,
-   * and the table stays until the drop follow-up.
-   */
   confirmDifferentAccountReset(input: {
     organizationId: string;
     userId: string;
@@ -629,10 +508,6 @@ export const githubService = {
         });
         return Result.err(Status.BadRequest);
       }
-      // Read the installation to claim from the prior row, not from the
-      // request body. The OAuth callback pins this value when it detects the
-      // mismatch, so a phished admin posting a crafted body cannot redirect
-      // the claim to an attacker-owned installation.
       if (!prior.pendingNewInstallationId) {
         log.warn(
           "[github/reset] No pending new installation pinned on prior row",
@@ -688,17 +563,11 @@ export const githubService = {
         where: { team: { organizationId: input.organizationId } },
       });
 
-      // Tombstone all repos previously linked to this installation row.
-      // `installationId` here is the FK to GitHubInstallation.id (UUID),
-      // not the GitHub App installation ID string.
       await tx.gitHubInstallationRepository.updateMany({
         where: { installationId: prior.id, removedAt: null },
         data: { removedAt: new Date() },
       });
 
-      // Releasing the @unique(organizationId) slot must happen before we
-      // claim the new row for the same org. Clearing pendingNewInstallationId
-      // here prevents a second confirm-reset call from re-firing this flow.
       await tx.gitHubInstallation.update({
         where: { id: prior.id },
         data: { organizationId: null, pendingNewInstallationId: null },
@@ -716,8 +585,6 @@ export const githubService = {
         select: { id: true },
       });
 
-      // Sibling-service call — joins the outer transaction via
-      // AsyncLocalStorage so the wipe is atomic with the installation swap.
       const projectsCleared =
         await projectsService.clearRepositorySettingsForOrganization(
           input.organizationId
@@ -740,13 +607,6 @@ export const githubService = {
     });
   },
 
-  /**
-   * The organization's ACTIVE installation repositories, and only those. The
-   * installation-free lane is `getObservedRepositories`, and the public store
-   * is reachable only through `getBranches`; a caller assembling the org's full
-   * repository list has to call both. Implementations live in
-   * `service/repository-read.ts`.
-   */
   getRepositories(
     organizationId: string,
     orderBy?: Array<{
@@ -767,33 +627,17 @@ export const githubService = {
     repositoryId: string,
     organizationId: string,
     limit = 20,
-    allowPublicFallback = true,
     readerUserId?: string
   ): Promise<GetBranchesResponse> {
-    return readBranches(
-      repositoryId,
-      organizationId,
-      limit,
-      allowPublicFallback,
-      readerUserId
-    );
+    return readBranches(repositoryId, organizationId, limit, readerUserId);
   },
 
   getPullRequests(
     repositoryId: string,
     organizationId: string,
-    projectId: string | null,
     options?: RepositoryPullRequestReadOptions,
-    costRoute?: GitHubReadCostRoute,
-    readerUserId?: string
+    costRoute?: GitHubReadCostRoute
   ): Promise<GetPullRequestsResponse> {
-    return readPullRequests(
-      repositoryId,
-      organizationId,
-      projectId,
-      options,
-      costRoute,
-      readerUserId
-    );
+    return readPullRequests(repositoryId, organizationId, options, costRoute);
   },
 };

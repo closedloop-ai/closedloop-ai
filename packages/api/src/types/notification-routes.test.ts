@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { ArtifactDetailTab } from "./artifact-detail-tab.ts";
 import {
   BranchDetailTabParam,
   getNotificationEntityPath,
@@ -34,7 +35,17 @@ describe("getNotificationEntityPath", () => {
     ).toBe("/branches/branch-7");
   });
 
-  it("appends ?tab= so a branch mention deep-links to the trace tab (FEA-3490)", () => {
+  it("builds a canonical Branch Sessions link (ISS-10799)", () => {
+    expect(
+      getNotificationEntityPath({
+        kind: NotificationEntityKind.Branch,
+        branchId: "branch-7",
+        tab: ArtifactDetailTab.Sessions,
+      })
+    ).toBe("/branches/branch-7?tab=sessions");
+  });
+
+  it("preserves already-sent legacy Branch tab links (FEA-3490)", () => {
     expect(
       getNotificationEntityPath({
         kind: NotificationEntityKind.Branch,

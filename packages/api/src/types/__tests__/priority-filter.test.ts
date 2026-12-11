@@ -42,7 +42,6 @@ describe("priority filter (ISS-10332)", () => {
     expect(matchesPriorityFilter(null, [])).toBe(true);
 
     expect(matchesPriorityFilter(null, [PRIORITY_UNSET_VALUE])).toBe(true);
-    // Omitted is "this producer does not know", which no arm may claim.
     expect(matchesPriorityFilter(undefined, [PRIORITY_UNSET_VALUE])).toBe(
       false
     );

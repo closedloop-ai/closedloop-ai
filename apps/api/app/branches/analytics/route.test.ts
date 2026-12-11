@@ -77,12 +77,6 @@ describe("GET /branches/analytics", () => {
         offset: 0,
         repo: ["repo-a"],
       },
-      // ISS-11117: the cohort's Pensero points reader, bound to this principal.
-      // The route passes a reader on every view; what the request's bounds
-      // change is the WINDOW the reader carries: `branch-pensero-window.test.ts`
-      // pins that the reader carries it, and
-      // `lib/delivery-points/__tests__/delivery-point-window.test.ts` pins how
-      // the bounds become it.
       expect.any(Function)
     );
     expect(body).toEqual({
@@ -170,9 +164,6 @@ function kpi(
   };
 }
 
-// PRD-721: the analytics read lowers `listQuery` through the same boundary as
-// the list, so the same expression reaches the service as legacy filters and
-// a refusal keeps its code.
 describe("GET /branches/analytics listQuery", () => {
   beforeEach(() => {
     vi.clearAllMocks();

@@ -1,21 +1,3 @@
-/**
- * ISS-12452: launched-app proof that applying and removing a tag from a Desktop
- * Branches row changes the row's chips without a reload.
- *
- * Desktop caches its Branch reads in a Branch-owned query client
- * (`useBranchesQueryContext`), distinct from the ambient one the tag mutations
- * default to. A write whose invalidation misses that client leaves the row
- * holding its pre-write chips: the POST succeeds and the screen never moves,
- * which is what a user reads as the tag click doing nothing. Only a launched
- * run exercises that — the provider, the shared cell, and the mutation's
- * invalidation in one tree (`apps/desktop/AGENTS.md`, UI bug fix ⇒ regression
- * e2e).
- *
- * The cloud stand-in's list factory reads the same mutable applied-tag set the
- * `/entity-tags` routes write, so a stale chip is a stale CACHE rather than a
- * stale fixture: the server already agrees with the click.
- */
-
 import fs from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import os from "node:os";
@@ -55,7 +37,6 @@ const TAGGED_BRANCH_NAME = `feature/${TAGGED_BRANCH_ID}`;
 const EDIT_TAGS_LABEL = `Edit tags for ${TAGGED_BRANCH_NAME}`;
 const TAGS_CELL = '[data-column-id="tags"]';
 const POPOVER_CONTENT = '[data-slot="popover-content"]';
-const APPLIED_SECTION_LABEL = "Applied";
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 const RECENT_ACTIVITY_AT = new Date(Date.now() - ONE_DAY_MS).toISOString();
 
@@ -100,7 +81,6 @@ test("applying and removing a tag from a Branches row changes the chips without 
               gatewayId: AUTHENTICATED_GATEWAY_ID,
               id: PROFILE_ID,
               name: "ISS-12452 Tag Apply E2E",
-              relayOrigin: "http://127.0.0.1:9",
               webAppOrigin: "http://127.0.0.1:3000",
             },
           ],
@@ -137,16 +117,13 @@ test("applying and removing a tag from a Branches row changes the chips without 
       const picker = page.locator(POPOVER_CONTENT);
       await picker.getByRole("button", { name: CLOUD_TAG.name }).click();
 
-      // The chip is drawn from the ROW, so it can only arrive by the Branch
-      // list query refetching — no navigation and no reload in between.
       await expect(editTags.getByText(CLOUD_TAG.name)).toBeVisible();
       expect(tagStore.applied()).toEqual([CLOUD_TAG.id]);
 
-      // The picker reads the same row, so the still-open list must move the
-      // tag under Applied rather than keep offering it — otherwise the next
-      // click re-applies instead of removing.
-      await expect(picker.getByText(APPLIED_SECTION_LABEL)).toBeVisible();
-      await picker.getByRole("button", { name: CLOUD_TAG.name }).click();
+      const pickerTag = picker.getByRole("button", { name: CLOUD_TAG.name });
+      await expect(pickerTag).toHaveAttribute("aria-pressed", "true");
+      await expect(pickerTag).toBeEnabled();
+      await pickerTag.click();
 
       await expect(editTags.getByText(CLOUD_TAG.name)).toHaveCount(0);
       expect(tagStore.applied()).toEqual([]);
@@ -171,13 +148,6 @@ function tagsCell(page: Page) {
     .locator(TAGS_CELL);
 }
 
-/**
- * The org's one tag, plus whether the branch row currently carries it.
- *
- * The apply and remove routes commit into the same set `listFactory` reads, so
- * the server's answer moves on the click and the row's chips are the only
- * thing that can still be stale.
- */
 function createTagStore() {
   const applied = new Set<string>();
   return {

@@ -2,28 +2,9 @@
 
 import { useEffect, useState } from "react";
 
-/**
- * Foundations pages read their values back out of the DOM instead of restating
- * them, so this layer can never drift from `packages/design-system/styles/
- * globals.css`. A token that gets renamed or dropped shows up here as "not
- * set" rather than as a stale swatch that quietly lies to whoever is reading
- * the page.
- *
- * The read has to happen after mount: the values live on `:root` and change
- * with the light/dark class the theme decorator toggles, so they are not
- * knowable at module scope.
- */
 export function useResolvedTokens(tokenNames: readonly string[]) {
   const [values, setValues] = useState<Record<string, string>>({});
 
-  /**
-   * Every caller passes a fresh array literal (`TOKENS.map(...)`), so depending
-   * on the array's identity re-runs the effect on every render, and the
-   * `setValues` inside it schedules the next render. That is an infinite loop:
-   * it pegs the CPU on these pages in the browser and hangs the story sweep
-   * before it can mount anything. Depend on the CONTENT instead, which is
-   * stable across renders as long as the token list is.
-   */
   const tokenKey = tokenNames.join(",");
 
   useEffect(() => {
@@ -40,9 +21,6 @@ export function useResolvedTokens(tokenNames: readonly string[]) {
 
     read();
 
-    // The theme decorator swaps a class on <html>, which re-resolves every
-    // token without remounting this component. Watch for it so the readout
-    // follows the toolbar instead of freezing on whatever loaded first.
     const observer = new MutationObserver(read);
     observer.observe(document.documentElement, {
       attributeFilter: ["class"],
@@ -128,7 +106,6 @@ export function ColorSwatchGrid({
   );
 }
 
-/** A token rendered as text on its paired surface, for foreground pairs. */
 export function ColorPairGrid({
   pairs,
 }: Readonly<{
@@ -147,9 +124,6 @@ export function ColorPairGrid({
           >
             The quick brown fox
           </div>
-          {/* The swatch paints `bg` as the background and `fg` as the text, so
-              the caption has to name the TEXT token first: "--primary" / "on
-              --primary-foreground" read the pair backwards. */}
           <div className="space-y-0.5 bg-card p-3">
             <p className="truncate font-mono text-xs">--{fg}</p>
             <p className="truncate font-mono text-muted-foreground text-xs">

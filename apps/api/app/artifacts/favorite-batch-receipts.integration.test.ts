@@ -45,11 +45,6 @@ import { POST as batchFavoritesV2 } from "@/app/artifacts/favorites/batch/v2/rou
 const harness = createReceiptRouteHarness();
 const ROUTE = "/artifacts/favorites/batch/v2";
 
-/**
- * ISS-12552: an API-key batch favorite change records one
- * SettingsWrite receipt per artifact it found, in the batch's own
- * transaction. An artifact already in the requested state is a no-op.
- */
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 artifact batch favorite receipts",
   () => {

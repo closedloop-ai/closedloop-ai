@@ -5,11 +5,6 @@ import type {
   CommentsListOptions,
 } from "./comments-data-source";
 
-/**
- * A read-only, in-memory port for stories of the connected panes: each list
- * answers from `read`, and every write is refused, so a play function proves
- * what the pane does with what it was given, never what a server did.
- */
 export function storyCommentsSource({
   capabilities,
   read,
@@ -37,5 +32,12 @@ export function storyCommentsSource({
     resolve: refuse,
     reopen: refuse,
     retrySync: refuse,
+    react: refuse,
+    unreact: refuse,
+    startAttachmentUpload: refuse,
+    completeAttachmentUpload: refuse,
+    removeAttachment: refuse,
+    attachmentDownloadUrl: refuse,
+    resolveAttachmentImages: refuse,
   };
 }

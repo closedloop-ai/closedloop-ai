@@ -12,13 +12,6 @@ describe("mapSelectedProviderComments", () => {
     vi.useRealTimers();
   });
 
-  /**
-   * The provider rail is one of the two halves of a single comment list, so it
-   * has to stay wired to the shared label helper rather than carry its own copy.
-   * Both the readable and the unparseable case are asserted through the mapper:
-   * swapping `formatBranchCommentTime` back out for a private formatter here
-   * fails on the fallback wording rather than passing silently.
-   */
   it("labels root and reply timestamps through the shared branch formatter", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-08-10T12:00:00.000Z"));

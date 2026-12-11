@@ -1,6 +1,5 @@
 import { type BranchRow, BranchStatus } from "@repo/api/src/types/branch";
 
-/** Build the canonical minimal Branch row used by data-source tests. */
 export function makeBranchRow(id: string): BranchRow {
   return {
     additions: null,
@@ -27,11 +26,4 @@ export function makeBranchRow(id: string): BranchRow {
     sessionIds: [],
     status: BranchStatus.Open,
   };
-}
-
-/** Build a stable page of distinct Branch rows for pagination tests. */
-export function makeBranchRows(count: number, start = 0): BranchRow[] {
-  return Array.from({ length: count }, (_, index) =>
-    makeBranchRow(`branch-${start + index}`)
-  );
 }

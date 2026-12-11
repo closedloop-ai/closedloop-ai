@@ -1,15 +1,3 @@
-/**
- * ISS-11298 — coverage-recovery unit tests for the `search_document` backfill.
- *
- * Targets branches the existing per-corpus test files never reach:
- * `toSearchBackfillClient`'s raw-SQL delegates (`upsertRowsRaw`,
- * `removeStaleAgentComponentProjectionsRaw`), including the empty-rows
- * short-circuit and both sides of each nullable-foreign-key ternary. No
- * database is used — `tx.$executeRaw` is a plain mock standing in for the
- * tagged-template call, which is all these functions need to build and issue
- * their statement. Pins current behavior exactly; no source changes.
- */
-
 import { SearchEntityType } from "@repo/api/src/types/search-entity-kind";
 import { describe, expect, it, vi } from "vitest";
 import { Prisma } from "../generated/client";
@@ -53,14 +41,6 @@ function nullForeignKeyRow(over: Partial<ProjectionRow> = {}): ProjectionRow {
   });
 }
 
-/**
- * A fake transaction whose `$executeRaw` is a plain mock standing in for the
- * tagged-template call — sufficient to drive `upsertRowsRaw` and
- * `removeStaleAgentComponentProjectionsRaw`, which only build and issue one
- * statement each. The other delegates are never invoked by these two
- * functions; they exist only so `toSearchBackfillClient`'s destructuring
- * assignment has something to bind to.
- */
 function makeFakeTransaction(executeRawResult: number): {
   tx: TransactionClient;
   executeRawStub: ReturnType<typeof vi.fn>;
@@ -108,11 +88,8 @@ describe("toSearchBackfillClient — coverage recovery", () => {
     expect(result).toBe(2);
     expect(executeRawStub).toHaveBeenCalledTimes(1);
 
-    // Rebuild the tagged-template call into the statement Prisma would send.
     const [strings, ...interpolated] = executeRawStub.mock.calls[0];
     const statement = Prisma.sql(strings, ...interpolated);
-    // A null foreign key is a literal NULL in its column slot, never a bound
-    // value.
     expect(statement.text.match(VALUES_CLAUSE)?.[1]).toBe(
       [
         `($1::uuid, $2::uuid, $3, $4::uuid, $5, $6, $7::uuid, $8::uuid, ${FRESH_DOCUMENT_STATUS(9)}, $12, $13, $14, $15, $16::uuid, $17::uuid)`,

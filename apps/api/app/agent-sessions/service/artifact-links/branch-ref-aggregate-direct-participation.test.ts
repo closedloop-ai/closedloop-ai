@@ -57,10 +57,6 @@ describe("mergeBranchRefAggregates direct-participation evidence merge", () => {
     expect(merged.directParticipationMethod).toBe(ArtifactRefMethod.GitCommand);
   });
 
-  // pins current behavior; looks odd because a strictly stronger-priority
-  // incoming ref (PR-review-feedback evidence) overwrites the existing
-  // evidence's method even though both sides rank at the SAME participation
-  // kind and there is no timestamp comparison at all for this path.
   it("lets objectively stronger equally-ranked evidence overwrite without a timestamp check", () => {
     const existing = aggregate({
       directParticipation: BranchParticipationKind.Reviewed,

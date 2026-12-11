@@ -1,12 +1,29 @@
 import { Status } from "@repo/api/src/types/result";
-import type { SessionMeshPublishInput } from "@repo/api/src/types/session-mesh";
+import {
+  type SessionMeshPublishInput,
+  SessionMeshRecipientOutcome,
+  SessionMeshRecipientPresence,
+} from "@repo/api/src/types/session-mesh";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  arrangeFreshPublish,
+  arrangeReplay,
+  deliveryRows,
+  MESSAGE_ID,
+  message,
+  NOW,
+  ORG,
+  PEER_USER,
+  peer,
+  publish,
+  storedMessage,
+  USER,
+} from "@/__tests__/support/session-mesh/publish.test-fixtures";
 import {
   type MeshDb,
   meshDbState,
   resetMeshDb,
 } from "@/__tests__/support/session-mesh/session-mesh-db.test-helpers";
-import { sessionMeshService } from "./service";
 
 vi.mock("@repo/database", async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -17,11 +34,6 @@ vi.mock("@repo/database", async (importOriginal) => ({
   ).meshWithDb(),
 }));
 
-const NOW = new Date("2026-09-25T12:00:00.000Z");
-const ORG = "0199a1b2-0000-7000-8000-000000000001";
-const USER = "0199a1b2-0000-7000-8000-000000000002";
-const PEER_USER = "0199a1b2-0000-7000-8000-000000000003";
-const MESSAGE_ID = "0199a1b2-0000-7000-8000-0000000000aa";
 const REPLY_TO = "0199a1b2-0000-7000-8000-0000000000bb";
 const ARTIFACT_A = "0199a1b2-0000-7000-8000-00000000a001";
 const ARTIFACT_B = "0199a1b2-0000-7000-8000-00000000a002";
@@ -31,67 +43,6 @@ const UUID_PATTERN =
 let db: MeshDb;
 
 type Lineage = SessionMeshPublishInput["lineage"];
-
-function message(
-  overrides: Partial<SessionMeshPublishInput> = {}
-): SessionMeshPublishInput {
-  return {
-    messageId: MESSAGE_ID,
-    idempotencyKey: "idem-1",
-    authorAgentId: "author-agent",
-    recipientAgentIds: [],
-    kind: "discovery",
-    workspace: {
-      repository: "closedloop/app",
-      revision: "rev-1",
-      paths: ["src/a.ts"],
-      symbols: ["fnA"],
-    },
-    lineage: { artifactIds: [], blocksArtifactIds: [] },
-    summary: "found something",
-    context: {},
-    sensitivity: "normal",
-    expiresInSeconds: 3600,
-    ...overrides,
-  };
-}
-
-function peer(
-  agentId: string,
-  fields: { paths?: unknown; symbols?: unknown; lineage?: unknown } = {},
-  userId = PEER_USER
-) {
-  return {
-    agentId,
-    userId,
-    paths: "paths" in fields ? fields.paths : [],
-    symbols: "symbols" in fields ? fields.symbols : [],
-    lineage: "lineage" in fields ? fields.lineage : {},
-  };
-}
-
-/** Author is live, the insert wins, and the stored message is the user's. */
-function arrangeFreshPublish() {
-  db.sessionMeshPresence.findFirst.mockResolvedValue({ id: "author" });
-  db.sessionMeshMessage.createMany.mockResolvedValue({ count: 1 });
-  db.sessionMeshMessage.findUnique.mockResolvedValue({
-    id: MESSAGE_ID,
-    authorUserId: USER,
-  });
-  db.sessionMeshSubscription.findMany.mockResolvedValue([]);
-}
-
-function publish(input: SessionMeshPublishInput = message()) {
-  return sessionMeshService.publish({
-    organizationId: ORG,
-    userId: USER,
-    message: input,
-  });
-}
-
-function deliveryRows() {
-  return db.sessionMeshDelivery.createMany.mock.calls[0]?.[0].data ?? [];
-}
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -156,6 +107,7 @@ describe("sessionMeshService.publish authorization", () => {
         message: { id: MESSAGE_ID, authorUserId: USER },
         deliveries: 0,
         idempotent: false,
+        recipients: [],
       },
     });
     expect(
@@ -198,18 +150,156 @@ describe("sessionMeshService.publish authorization", () => {
   });
 
   it("returns the stored message idempotently when the insert was a duplicate", async () => {
-    db.sessionMeshPresence.findFirst.mockResolvedValue({ id: "author" });
-    db.sessionMeshMessage.createMany.mockResolvedValue({ count: 0 });
-    const stored = { id: MESSAGE_ID, authorUserId: USER };
-    db.sessionMeshMessage.findUnique.mockResolvedValue(stored);
+    arrangeReplay(storedMessage());
 
     await expect(publish()).resolves.toEqual({
       ok: true,
-      value: { message: stored, deliveries: 0, idempotent: true },
+      value: { message: storedMessage(), deliveries: 0, idempotent: true },
     });
     expect(db.sessionMeshPresence.findMany).not.toHaveBeenCalled();
     expect(db.sessionMeshDelivery.createMany).not.toHaveBeenCalled();
     expect(db.sessionMeshMetricEvent.create).not.toHaveBeenCalled();
+  });
+
+  it("AC-10 AC-12 returns the first publish's stored outcomes and delivery count on a replay", async () => {
+    const stored = storedMessage({ recipientAgentIds: ["peer-x", "peer-y"] });
+    const outcomes = [
+      {
+        agentId: "peer-x",
+        outcome: SessionMeshRecipientOutcome.Queued,
+        presence: SessionMeshRecipientPresence.Live,
+        expiresAt: "2026-09-25T12:01:30.000Z",
+      },
+      { agentId: "peer-y", outcome: SessionMeshRecipientOutcome.UnknownAgent },
+    ];
+    arrangeReplay(stored, {
+      deliveries: [{ id: "d-1" }],
+      metadata: {
+        kind: "discovery",
+        recipients: 1,
+        recipientOutcomes: outcomes,
+      },
+    });
+
+    await expect(
+      publish(message({ recipientAgentIds: ["peer-x", "peer-y"] }))
+    ).resolves.toEqual({
+      ok: true,
+      value: {
+        message: stored,
+        deliveries: 1,
+        idempotent: true,
+        recipients: outcomes,
+      },
+    });
+    expect(db.sessionMeshDelivery.findMany).toHaveBeenCalledWith({
+      where: { organizationId: ORG, messageId: MESSAGE_ID },
+      select: { id: true },
+    });
+    expect(db.sessionMeshMetricEvent.findFirst).toHaveBeenCalledWith({
+      where: {
+        organizationId: ORG,
+        messageId: MESSAGE_ID,
+        eventType: "message_published",
+      },
+      select: { metadata: true },
+    });
+    expect(db.sessionMeshDelivery.createMany).not.toHaveBeenCalled();
+  });
+
+  it("AC-12 says nothing per recipient on a replay of a message stored before outcomes were kept", async () => {
+    arrangeReplay(storedMessage({ recipientAgentIds: ["peer-x"] }), {
+      deliveries: [{ id: "d-1" }],
+      metadata: { kind: "discovery", recipients: 1 },
+    });
+
+    const result = await publish(message({ recipientAgentIds: ["peer-x"] }));
+
+    expect(result).toMatchObject({
+      ok: true,
+      value: { deliveries: 1, idempotent: true },
+    });
+    expect(result.ok && "recipients" in result.value).toBe(false);
+  });
+
+  it("AC-14 refuses a reused key from another agent of the same user with the conflict status when the publish is a strict replay", async () => {
+    arrangeReplay(storedMessage({ authorAgentId: "other-session-agent" }));
+
+    await expect(publish(message({ strictReplay: true }))).resolves.toEqual({
+      ok: false,
+      error: Status.Conflict,
+    });
+    expect(db.sessionMeshDelivery.findMany).not.toHaveBeenCalled();
+    expect(db.sessionMeshDelivery.createMany).not.toHaveBeenCalled();
+  });
+
+  it("AC-14 refuses the same reuse from a Desktop that predates strictReplay with the forbidden status it already handles as one operation", async () => {
+    arrangeReplay(storedMessage({ authorAgentId: "other-session-agent" }));
+
+    await expect(publish()).resolves.toEqual({
+      ok: false,
+      error: Status.Forbidden,
+    });
+    expect(db.sessionMeshDelivery.findMany).not.toHaveBeenCalled();
+    expect(db.sessionMeshDelivery.createMany).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["summary", { summary: "something else" }],
+    ["recipients", { recipientAgentIds: ["peer-z"] }],
+    ["kind", { kind: "blocker" as const }],
+    ["context", { context: { note: "changed" } }],
+    ["sensitivity", { sensitivity: "restricted" as const }],
+  ])(
+    "AC-10 AC-14 refuses a strict replay whose %s differs from the stored message",
+    async (_field, changed) => {
+      arrangeReplay(storedMessage());
+
+      await expect(
+        publish(message({ ...changed, strictReplay: true }))
+      ).resolves.toEqual({ ok: false, error: Status.Conflict });
+      expect(db.sessionMeshDelivery.findMany).not.toHaveBeenCalled();
+      expect(db.sessionMeshDelivery.createMany).not.toHaveBeenCalled();
+    }
+  );
+
+  it("AC-14 compares a strict replay against the context as it was stored, sanitized", async () => {
+    arrangeReplay(storedMessage({ context: { note: "kept" } }));
+
+    await expect(
+      publish(
+        message({
+          context: { note: "kept", credentials: "dropped" },
+          strictReplay: true,
+        })
+      )
+    ).resolves.toMatchObject({ ok: true, value: { idempotent: true } });
+  });
+
+  it("replays a reworded automatic publication, which reuses its key on purpose", async () => {
+    arrangeReplay(storedMessage({ kind: "claim", summary: "Editing a.ts" }));
+
+    await expect(
+      publish(message({ kind: "claim", summary: "Editing a.ts, b.ts" }))
+    ).resolves.toMatchObject({ ok: true, value: { idempotent: true } });
+  });
+
+  it("AC-10 accepts a strict replay whose workspace moved since the first send", async () => {
+    arrangeReplay(storedMessage());
+
+    await expect(
+      publish(
+        message({
+          strictReplay: true,
+          workspace: {
+            repository: "closedloop/app",
+            revision: "rev-2",
+            paths: ["src/b.ts"],
+            symbols: [],
+          },
+        })
+      )
+    ).resolves.toMatchObject({ ok: true, value: { idempotent: true } });
   });
 });
 
@@ -232,6 +322,15 @@ describe("sessionMeshService.publish message record", () => {
         organizationId: ORG,
         authorUserId: USER,
         authorAgentId: "author-agent",
+        authorIdentity: {
+          version: 1,
+          userId: USER,
+          agentId: "author-agent",
+          harness: null,
+          externalSessionId: null,
+          lineage: null,
+          lineageValid: true,
+        },
         idempotencyKey: "idem-1",
         recipientAgentIds: ["peer-x"],
         replyToMessageId: undefined,
@@ -263,7 +362,7 @@ describe("sessionMeshService.publish message record", () => {
     expect(id).not.toBe(MESSAGE_ID);
   });
 
-  it("queries live or explicitly addressed peers, excluding the author", async () => {
+  it("AC-22 queries only the named agents for a publish that names recipients, in any repository, excluding the author", async () => {
     arrangeFreshPublish();
     db.sessionMeshPresence.findMany.mockResolvedValue([]);
 
@@ -272,8 +371,25 @@ describe("sessionMeshService.publish message record", () => {
     expect(db.sessionMeshPresence.findMany).toHaveBeenCalledWith({
       where: {
         organizationId: ORG,
+        AND: [
+          { agentId: { in: ["peer-x"] } },
+          { agentId: { not: "author-agent" } },
+        ],
+      },
+    });
+  });
+
+  it("AC-2 queries the live sessions in the sender's repository for a publish that names nobody", async () => {
+    arrangeFreshPublish();
+    db.sessionMeshPresence.findMany.mockResolvedValue([]);
+
+    await publish();
+
+    expect(db.sessionMeshPresence.findMany).toHaveBeenCalledWith({
+      where: {
+        organizationId: ORG,
         repository: "closedloop/app",
-        OR: [{ expiresAt: { gt: NOW } }, { agentId: { in: ["peer-x"] } }],
+        expiresAt: { gt: NOW },
         agentId: { not: "author-agent" },
       },
     });
@@ -284,9 +400,6 @@ describe("sessionMeshService.publish message record", () => {
   });
 
   it("omits the author exclusion for an empty author agent id", async () => {
-    // pins current behavior; looks odd because the wire validator forbids an
-    // empty authorAgentId, but the service type admits it and then drops the
-    // self-exclusion filter.
     arrangeFreshPublish();
     db.sessionMeshPresence.findMany.mockResolvedValue([]);
 
@@ -296,7 +409,7 @@ describe("sessionMeshService.publish message record", () => {
       where: {
         organizationId: ORG,
         repository: "closedloop/app",
-        OR: [{ expiresAt: { gt: NOW } }, { agentId: { in: [] } }],
+        expiresAt: { gt: NOW },
       },
     });
   });
@@ -319,7 +432,7 @@ describe("sessionMeshService.publish message record", () => {
         agentId: "author-agent",
         messageId: MESSAGE_ID,
         eventType: "message_published",
-        metadata: { kind: "discovery", recipients: 0 },
+        metadata: { kind: "discovery", recipients: 0, recipientOutcomes: [] },
       },
       select: { id: true },
     });
@@ -365,7 +478,7 @@ describe("sessionMeshService.publish fan-out", () => {
     });
     expect(
       db.sessionMeshMetricEvent.create.mock.calls[0]?.[0].data.metadata
-    ).toEqual({ kind: "discovery", recipients: 2 });
+    ).toEqual({ kind: "discovery", recipients: 2, recipientOutcomes: [] });
   });
 
   it("delivers restricted context only to explicit recipients", async () => {

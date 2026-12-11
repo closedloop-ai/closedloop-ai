@@ -252,7 +252,6 @@ describe("SessionTimeline buckets and markers", () => {
       "Jump to timeline bucket 9:05 AM–9:10 AM, no cost"
     );
     fireEvent.focus(bucketAt(0));
-    // pins current behavior; looks odd because the copy pluralizes "tool calls" for a count of 1
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
       "2 events · 1 tool calls"
     );
@@ -537,7 +536,6 @@ describe("SessionTimeline scrubber", () => {
 
     fireEvent.change(slider, { target: { value: "90" } });
 
-    // pins current behavior; looks odd because an empty trace has no row 0 to jump to
     expect(onJump).toHaveBeenCalledWith(0, 90, "instant");
   });
 

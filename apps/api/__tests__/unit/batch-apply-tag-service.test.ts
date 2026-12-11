@@ -1,15 +1,6 @@
-/**
- * The per-item tag-apply service (ISS-9464).
- *
- * The tag read, the scope read and the insert are ONE transaction over rows
- * locked `FOR KEY SHARE`, so the double below is a transaction client and each
- * case reads the statements the service actually sent. The org predicate is
- * decided from the values each statement binds rather than asserted from an
- * argument list: dropping `organization_id` from either lock leaves the fake
- * with no org to match and reds the mixed case.
- */
 import {
   BATCH_ITEM_APPLIED_STATUS,
+  BatchItemAppliedOutcome,
   BatchItemFailureCode,
   BatchItemFailureStatus,
 } from "@repo/api/src/types/batch-mutation-result";
@@ -53,12 +44,9 @@ const OTHER_ORG_ID = "11111111-1111-4111-8111-111111111112";
 const TAG_ID = "33333333-3333-4333-8333-333333333331";
 const ARTIFACT_A = "55555555-5555-4555-8555-555555555551";
 const ARTIFACT_B = "55555555-5555-4555-8555-555555555552";
-/** Belongs to OTHER_ORG_ID. */
 const FOREIGN_ARTIFACT = "55555555-5555-4555-8555-555555555553";
-/** Exists in no org. */
 const DELETED_ARTIFACT = "55555555-5555-4555-8555-555555555554";
 
-/** What each step appends to {@link steps}, in the order it ran. */
 const LOCK_TAG = "lock:tags";
 const LOCK_ARTIFACTS = "lock:artifacts";
 const INSERT = "insert:tag_artifacts";
@@ -70,14 +58,16 @@ type FakeSql = { sql: string; values: unknown[] };
 const rows = {
   artifacts: new Map<string, string>(),
   tags: new Map<string, string>(),
-  /** Artifact ids that already carry {@link TAG_ID}. */
   tagged: new Set<string>(),
 };
 
 let steps: string[] = [];
 
-function applied(id: string) {
-  return { id, status: BATCH_ITEM_APPLIED_STATUS };
+function applied(
+  id: string,
+  outcome: BatchItemAppliedOutcome = BatchItemAppliedOutcome.Added
+) {
+  return { id, status: BATCH_ITEM_APPLIED_STATUS, outcome };
 }
 
 function notFound(id: string) {
@@ -106,7 +96,6 @@ async function itemsById(entityIds: string[]) {
   return Object.fromEntries(result.value.results);
 }
 
-/** The statement each lock sent, read off the rendered `Prisma.sql` fake. */
 function lockStatements() {
   return mocks.queryRaw.mock.calls.map(([statement]) => statement as FakeSql);
 }
@@ -124,9 +113,6 @@ beforeEach(() => {
   mocks.createMany.mockImplementation(
     ({ data }: { data: { artifactId: string }[] }) => {
       steps.push(INSERT);
-      // `ON CONFLICT DO NOTHING ... RETURNING`: a row that already carried the
-      // tag is skipped and therefore NOT returned, which is exactly what makes
-      // the returned set the receipt's scope (ISS-9465 ruling 1).
       return Promise.resolve(
         data
           .filter((row) => !rows.tagged.has(row.artifactId))
@@ -153,8 +139,6 @@ beforeEach(() => {
     const requestedIds = (joined.values as FakeSql[]).map(
       (row) => row.values[0] as string
     );
-    // Sorted, as `ORDER BY "id" ASC` returns them: a service that reported or
-    // wrote in lock order rather than request order fails the cases below.
     return Promise.resolve(
       requestedIds
         .filter((id) => rows.artifacts.get(id) === organizationId)
@@ -209,9 +193,6 @@ describe("batchApplyTagService.applyPerItem (ISS-9464)", () => {
   it("decides and writes inside ONE transaction, and reconciles labels only after it commits", async () => {
     await itemsById([ARTIFACT_A, DELETED_ARTIFACT]);
 
-    // There is no separate read of `tag_artifacts` to order: the insert itself
-    // RETURNS the rows it wrote, so the receipt's scope cannot be computed
-    // against a snapshot the insert then disagrees with (ISS-9465 ruling 1).
     expect(steps).toEqual([
       LOCK_TAG,
       LOCK_ARTIFACTS,
@@ -220,8 +201,6 @@ describe("batchApplyTagService.applyPerItem (ISS-9464)", () => {
       RECONCILE,
     ]);
     expect(mocks.withDb.tx).toHaveBeenCalledTimes(1);
-    // The pooled client, un-transacted: a round-trip issued through it is a
-    // read or write outside the lock the batch is decided under.
     expect(mocks.withDb).not.toHaveBeenCalled();
   });
 
@@ -270,15 +249,11 @@ describe("batchApplyTagService.applyPerItem (ISS-9464)", () => {
     if (!result.ok) {
       return;
     }
-    // Both are `applied`, and one of them changed nothing. A count cannot tell
-    // them apart, which is why ruling 1 takes the ids the insert RETURNED.
     expect(Object.fromEntries(result.value.results)).toEqual({
-      [ARTIFACT_A]: applied(ARTIFACT_A),
+      [ARTIFACT_A]: applied(ARTIFACT_A, BatchItemAppliedOutcome.AlreadyPresent),
       [ARTIFACT_B]: applied(ARTIFACT_B),
     });
     expect(result.value.newlyTaggedIds).toEqual([ARTIFACT_B]);
-    // Reconciliation covers both applied ids so a retry repairs a missing
-    // provider label even when the database membership already existed.
     expect(
       labelReconciliation.reconcileLinkedPullRequestLabelsForArtifacts
     ).toHaveBeenCalledWith({
@@ -303,5 +278,20 @@ describe("batchApplyTagService.applyPerItem (ISS-9464)", () => {
       organizationId: ORG_ID,
       artifactIds: [ARTIFACT_A, ARTIFACT_B],
     });
+  });
+
+  it("reports a concurrent winner as already present from the INSERT result", async () => {
+    mocks.createMany.mockResolvedValue([]);
+    const result = await applyPerItem([ARTIFACT_A]);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value.newlyTaggedIds).toEqual([]);
+      expect(Object.fromEntries(result.value.results)).toEqual({
+        [ARTIFACT_A]: applied(
+          ARTIFACT_A,
+          BatchItemAppliedOutcome.AlreadyPresent
+        ),
+      });
+    }
   });
 });

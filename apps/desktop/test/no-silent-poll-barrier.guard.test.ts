@@ -4,29 +4,9 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "vitest";
 
-// FEA-2399 guard: keep the desktop `test:node` slice deterministic.
-//
-// The `desktop` CI job flaked non-deterministically because a test used a
-// count-bounded poll loop as a completion barrier over real async I/O and then
-// FELL THROUGH SILENTLY when the turn budget was exhausted — asserting a stale
-// value under load instead of failing loudly. This guard forbids that shape:
-// any async wait-for-condition helper (a function that takes a predicate
-// callback and whose body loops) MUST `throw` when it gives up, so a missed
-// signal surfaces as an explicit timeout, never a confusing stale-value
-// assertion.
-//
-// ISS-8041: a predicate callback is named by INTENT, so matching only the word
-// `predicate` left the rule unenforced. `drive(service, isDone)` shipped the
-// exact banned shape past this guard because its parameter was called `isDone`.
-//
-// It intentionally does NOT flag: fixed-count settle helpers (no predicate
-// param, e.g. settleAsyncTurns), single-flush `await new Promise(r => ...)`
-// (no loop), or the existing time-bounded helpers that already throw.
-
 const THIS_FILE = "no-silent-poll-barrier.guard.test.ts";
 const TEST_DIR = dirname(fileURLToPath(import.meta.url));
 
-// Function headers: `async function name(` or `const name = async (`.
 const FUNCTION_HEADER =
   /(?:async\s+function\s+([A-Za-z0-9_$]+)|(?:const|let|var)\s+([A-Za-z0-9_$]+)\s*=\s*async)\s*\(/g;
 const PREDICATE_PARAM =
@@ -36,17 +16,12 @@ const THROW_KEYWORD = /\bthrow\b/;
 const BLOCK_COMMENT = /\/\*[\s\S]*?\*\//g;
 const LINE_COMMENT = /(^|[^:])\/\/[^\n]*/g;
 
-/** Remove comments so their words can't mask or mimic a `throw`/predicate. */
 function stripComments(source: string): string {
   return source
     .replace(BLOCK_COMMENT, " ")
     .replace(LINE_COMMENT, (_match, prefix: string) => prefix);
 }
 
-/**
- * From an opening delimiter at `openIndex`, return the index of its matching
- * close, skipping delimiters inside string and template literals.
- */
 function matchDelimiter(
   source: string,
   openIndex: number,
@@ -81,7 +56,6 @@ function matchDelimiter(
 
 type Violation = { fn: string; reason: string };
 
-/** Find silent poll-barrier helpers (predicate param + loop, but no throw). */
 function findViolations(rawSource: string): Violation[] {
   const source = stripComments(rawSource);
   const violations: Violation[] = [];

@@ -4,7 +4,6 @@ import { createRepository } from "../fixtures/github-webhook-fixtures";
 
 const AUTHORITY_OBSERVED_AT = new Date("2026-08-11T12:00:00.000Z");
 
-/** Adds an authoritative PR-head repository snapshot before invoking the webhook. */
 export async function handleAuthoritativePullRequest(
   event: HandledPullRequestEvent
 ): Promise<void> {

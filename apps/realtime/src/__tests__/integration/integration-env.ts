@@ -4,10 +4,8 @@ import {
   type ListenerConnectionConfig,
 } from "../../signal/listener-config";
 
-/** The real services an integration suite needs, read from the shell. */
 export const integrationRedisUrl = process.env.REDIS_URL;
 
-/** Password auth against a Postgres the suite only ever LISTENs on. */
 export const integrationListener: ListenerConnectionConfig | undefined =
   process.env.REALTIME_PG_HOST &&
   process.env.REALTIME_PG_USER &&

@@ -8,19 +8,6 @@ import {
 } from "../../../../test/a11y/contrast";
 import { themeToken } from "../../../../test/a11y/theme-tokens.node";
 
-/**
- * ISS-12117 — the Session Timeline's own marker tokens, declared in
- * `styles-session-timeline.css` rather than the design system's `globals.css`
- * (which `theme-tokens.node.ts` reads), so this file reads them itself.
- *
- * Two things are pinned:
- * - each token is declared in BOTH theme blocks. Dropping the `.dark` block
- *   leaves dark mode painting the light values, a regression nothing else in
- *   jsdom would notice;
- * - each mark clears WCAG 2.2 SC 1.4.11's 3:1 against the surfaces it is drawn
- *   on: the strip's `--background`, and `--popover` for the hover card.
- */
-
 const TIMELINE_CSS = readFileSync(
   path.resolve(import.meta.dirname, "../../../../styles-session-timeline.css"),
   "utf8"
@@ -78,7 +65,6 @@ describe("Session Timeline marker tokens (ISS-12117)", () => {
   );
 });
 
-/** The value `token` is declared with in exactly `theme`'s selector block. */
 function markerToken(theme: A11yTheme, token: string): string | undefined {
   for (const match of TIMELINE_CSS.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
     if ((match[1] ?? "").trim() !== THEME_SELECTOR[theme]) {

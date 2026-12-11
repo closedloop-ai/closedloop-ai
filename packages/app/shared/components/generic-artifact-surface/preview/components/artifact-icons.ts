@@ -1,3 +1,4 @@
+import { DocumentType } from "@repo/api/src/types/document";
 import {
   BotIcon,
   FileIcon,
@@ -11,8 +12,6 @@ import {
   SquareCheckIcon,
 } from "lucide-react";
 
-// Promoted into production use as the linked-artifacts table's per-type icons
-// (Kerensa Whitlock 2026-10-09, PLN-2175 campaign).
 export const ArtifactTypeIcons = {
   Agent: BotIcon,
   Branch: GitBranchIcon,
@@ -26,3 +25,9 @@ export const ArtifactTypeIcons = {
 export const GenericArtifactIcon = Layers2Icon;
 
 export const TableFilterIcon = ListFilterIcon;
+
+export function documentTypeIcon(documentType: DocumentType): LucideIcon {
+  return documentType === DocumentType.Feature
+    ? ArtifactTypeIcons.Issue
+    : ArtifactTypeIcons.Document;
+}

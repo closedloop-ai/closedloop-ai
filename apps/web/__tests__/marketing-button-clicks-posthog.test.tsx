@@ -25,8 +25,6 @@ import {
 } from "vitest";
 import { MarketingSurfaceAnalyticsProvider } from "@/components/marketing-surface-analytics-adapter";
 
-// The posthog-js version the root provider initializes, so its own opt-out,
-// replay, and capture-time context behavior is what gets exercised.
 vi.mock("@repo/analytics/client", () => ({
   useAnalytics: () => posthog,
 }));

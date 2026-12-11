@@ -11,11 +11,6 @@ import {
   type RepositoryInput,
 } from "./repository-sync";
 
-/**
- * Persist a bounded failed/partial installation walk without tombstoning the
- * unobserved grant. Returned repositories keep their complete evidence; known
- * missing rows receive the attempt's typed poorer observation.
- */
 export async function persistIncompleteInstallationRepositoryObservation(
   installationId: string,
   repositories: RepositoryInput[],

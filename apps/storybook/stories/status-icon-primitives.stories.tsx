@@ -8,18 +8,9 @@ import {
 import type { Meta, StoryObj } from "@storybook/react";
 import type { ReactNode } from "react";
 
-/**
- * Generic, domain-agnostic building blocks for status icons. `StatusRing`
- * renders a percentage-complete arc + inner pie; `FilledStatusCircle` renders a
- * solid circle with a centered white glyph; `StatusDash` renders the muted dash
- * for a population with nothing to measure. Domain status-icon components
- * compose these to render their own status vocabularies.
- */
 const meta = {
   title: "Composites v1.0/Feedback & Status/Status Icon Primitives",
   component: StatusRing,
-  // Every story here is a side-by-side comparison swatch row, not one concept
-  // per story — kept out of the AI manifest for that reason.
   tags: ["deprecated", "autodocs", "!manifest"],
   parameters: { layout: "centered" },
 } satisfies Meta<typeof StatusRing>;
@@ -43,7 +34,6 @@ function Swatch({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-/** StatusRing at the standard percentage stops. */
 export const Ring: Story = {
   args: { percentage: 50, color: "var(--progress-foreground)", label: "Ring" },
   render: () => (
@@ -103,7 +93,6 @@ export const Ring: Story = {
   ),
 };
 
-/** FilledStatusCircle for each glyph. */
 export const Filled: Story = {
   args: {
     percentage: 100,
@@ -139,12 +128,6 @@ export const Filled: Story = {
   ),
 };
 
-/**
- * `StatusDash` - the mark for a population with nothing to measure (a zero
- * denominator), which is not the same as a real zero. It sits in a ring's slot
- * at the same box size, so a row keeps its geometry, and it separates from
- * every ring by silhouette rather than by fill, which is what survives 16px.
- */
 export const Dash: Story = {
   args: { percentage: 0, color: "var(--progress-foreground)", label: "Dash" },
   render: () => (
@@ -176,25 +159,8 @@ export const Dash: Story = {
   ),
 };
 
-/**
- * Derived, not hand-listed: a copied array of a union typechecks while one
- * short, and this row is the review surface for whether two names are
- * separable at 16px. A silently incomplete row is a review surface that lies.
- */
 const APPEARANCES = STATUS_APPEARANCE_NAMES;
 
-/**
- * The named visual vocabulary every status-icon family resolves through. A
- * domain adapter maps each of its own statuses to one of these names and
- * supplies the label; this registry decides what the mark draws.
- *
- * Mounted as one row on purpose, because whether two of these separate at 16px
- * is only visible side by side. The three terminal glyphs part by shape. The
- * two empty rings do NOT — `blank-ring` and `empty-ring` are the same
- * silhouette about 1.5:1 apart on track tone, which is inherited and recorded
- * in the ledger rather than fixed here. Do not read this row as a guarantee
- * that every pair is separable.
- */
 export const Appearances: Story = {
   args: { percentage: 50, color: "var(--progress-foreground)", label: "Ring" },
   render: () => (
@@ -224,7 +190,6 @@ export const Appearances: Story = {
   ),
 };
 
-/** The spinner replaces a ring appearance's arc; a glyph appearance ignores it. */
 export const AppearancesThinking: Story = {
   args: { percentage: 50, color: "var(--progress-foreground)", label: "Ring" },
   render: () => (

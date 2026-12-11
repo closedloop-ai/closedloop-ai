@@ -23,17 +23,10 @@ test("denominator keys share the Product publication gate (ISS-8148)", () => {
   const rows = [published, commitOnly, defaultBranch];
   const snapshot = resolveBranchProductEligibilitySnapshot(rows);
 
-  // Desktop holds no repository-default authority, so a published `main` is
-  // not excluded here; the cloud owns that verdict.
   assert.deepEqual(eligibleBranchKeys(rows, snapshot), [
     published,
     defaultBranch,
   ]);
-  // ISS-8148 (PRD-683 Ruling 2 + D7): the divisor population shares the
-  // Product publication gate — a decisively-unpublished commit-only branch no
-  // longer holds a divisor key, matching the cloud's
-  // `cloudBranchMetricDenominatorEligibilitySql`. The key set stays a
-  // separate field so the two can diverge deliberately, never by drift.
   const denominatorKeys = [
     { repoFullName, branchName: published.branchName },
     { repoFullName, branchName: defaultBranch.branchName },
@@ -89,9 +82,6 @@ test("a commit-only Branch leaves both the list and the publication-gated diviso
       list.items.map((item) => item.branchName),
       ["feature/published"]
     );
-    // ISS-8148 (PRD-683 D7): the commit-only branch is decisively unpublished
-    // so it leaves the divisor and the session splits over ONE
-    // publication-gated branch.
     assert.deepEqual(list.sessionBranchCount, { [sessionId]: 1 });
 
     const rawRows = await readLocalBranchLinkRows(db.prisma);

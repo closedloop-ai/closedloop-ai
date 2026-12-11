@@ -8,7 +8,6 @@ import { useQuery } from "@tanstack/react-query";
 import { useAgentSessionsDataSource } from "../data-source/provider";
 import { agentSessionKeys } from "./agent-session-keys";
 
-/** Use the active source; local identities must never be guessed against cloud IDs. */
 export function useSessionShellCollaborators(sessionId: string) {
   const source = useAgentSessionsDataSource();
   const query = useQuery({

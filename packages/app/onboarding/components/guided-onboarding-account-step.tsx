@@ -35,7 +35,6 @@ export function GuidedOnboardingAccountStep({
   onBack?: () => void;
   onComplete: () => void;
   onSelect: (method: AuthMethod, email?: string) => void;
-  /** Routes an EXISTING account to the host's sign-in, not to completion. */
   onSignIn: () => void;
   onSkip: () => void;
   pendingMethod: AuthMethod | null;
@@ -63,9 +62,6 @@ export function GuidedOnboardingAccountStep({
               <AuthMethods
                 emailCtaLabel="Create account with email"
                 onSelect={(method, email) => {
-                  // PRD-736 decision #14: an auth click with no subsequent
-                  // step_completed[account] is an abandoned auth attempt,
-                  // attributable per provider — invisible to completion events.
                   captureCtaClick({
                     ctaId: AUTH_METHOD_CTA_ID[method],
                     step: OnboardingPhase.Account,
@@ -99,10 +95,6 @@ export function GuidedOnboardingAccountStep({
           </p>
         )
       }
-      // ISS-11256: the eyebrow and the description switch on the same boolean
-      // the body, footer and persistent actions already switch on. A reader who
-      // already holds an account used to be told to create one, in the loudest
-      // copy on the screen, with "Account created" as its quietest line.
       eyebrow={accountCreated ? "Your account" : "Create your account"}
       footer={
         <>
@@ -191,8 +183,6 @@ export function selectAccountStepProps(
     onBack: source.onBack,
     onComplete: source.onComplete,
     onSelect: (method, email) => dispatchAccountMethod(method, email, source),
-    // Falls back to completion for Web, where completing IS the sign-in route.
-    // Desktop supplies its own; see `onSignIn` on the dialog props.
     onSignIn: source.onSignIn ?? source.onComplete,
     onSkip: source.onSkipAccount ?? source.onComplete,
     pendingMethod: source.accountPendingMethod,
@@ -200,11 +190,6 @@ export function selectAccountStepProps(
   };
 }
 
-/**
- * Routes a chosen method to the host callback that owns it, falling back to
- * `onComplete` for a provider the host did not wire. Email is the one branch
- * that can do nothing: an empty address is not a choice to act on.
- */
 function dispatchAccountMethod(
   method: AuthMethod,
   email: string | undefined,

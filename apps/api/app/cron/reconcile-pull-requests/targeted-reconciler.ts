@@ -53,12 +53,6 @@ export type TargetedReconcileResult =
       >;
     };
 
-/**
- * PRD-683 P0-A targeted tier-2 path: fetch session-linked PR numbers and
- * promote only verified rows whose branch lacks richer current provider data.
- * ISS-12292 adds OPEN rows with no session link to the same read; those are
- * written and never promoted.
- */
 export async function reconcileTargetedSessionLinkedPullRequests(input: {
   organizationId: string;
   repositoryId: string | null;
@@ -76,9 +70,6 @@ export async function reconcileTargetedSessionLinkedPullRequests(input: {
     now: input.now,
   };
   const targets = await selectSessionLinkedPullRequestTargets(scope);
-  // ISS-12292: only the room left in the one point-read request the
-  // session-linked arm already makes. A second request would be new spend, and
-  // its failure would fail the whole read, session-linked rows included.
   const unlinkedRoom =
     GITHUB_PULL_REQUEST_BY_NUMBER_BATCH_SIZE - targets.length;
   const unlinkedTargets =
@@ -187,7 +178,6 @@ async function writeAndPromoteTargetedPullRequests(
     );
     selected.push({ pullRequest, target });
   }
-  // ISS-8919: one identity read for the batch instead of one per target.
   const detailTargets = await resolveReconcileTargets(
     selected.map((entry) => entry.pullRequest.number),
     context
@@ -207,7 +197,6 @@ async function writeAndPromoteTargetedPullRequests(
       continue;
     }
     writtenCount += 1;
-    // PRD-683 D1 scopes promotion to session-linked branches.
     if (target) {
       await promoteTargetedPullRequest(context.organizationId, target);
     }

@@ -5,6 +5,8 @@ import { ArtifactStatusEditSurface } from "@repo/api/src/types/artifact-status-c
 import { BranchIdentityAvailability } from "@repo/api/src/types/branch-identity";
 import { DocumentType, IssueStatus } from "@repo/api/src/types/document";
 import { ArtifactList } from "@repo/app/artifacts/components/artifact-list";
+import type { ArtifactListCell } from "@repo/app/artifacts/components/artifact-list-cells";
+import { ARTIFACT_BOARD_CARD_TITLE_TEXT_CLASS } from "@repo/app/shared/components/generic-artifact-surface/artifact-board/artifact-board-card";
 import type {
   ArtifactListHostRendering,
   ArtifactListShellController,
@@ -16,7 +18,7 @@ import {
 import { AppCoreStoryProviders } from "@repo/app/shared/storybook/decorators";
 import { createMockDocument } from "@repo/app/shared/test-fixtures/documents";
 import { act, render } from "@testing-library/react";
-import { isValidElement } from "react";
+import { type ComponentProps, isValidElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const captured = vi.hoisted(() => ({
@@ -24,38 +26,48 @@ const captured = vi.hoisted(() => ({
   host: undefined as ArtifactListHostRendering | undefined,
   collaboratorReads: [] as { enabled?: boolean }[],
   update: vi.fn(),
+  updateAsync: vi.fn(() => Promise.resolve()),
   updateStatus: vi.fn(),
   renderRealShell: false,
+  appendingEnrichment: false,
+}));
+vi.mock("@repo/app/artifacts/hooks/use-artifact-list-roster-universes", () => ({
+  useArtifactListRosterUniverses: () => undefined,
 }));
 vi.mock("@repo/app/shared/hooks/use-artifact-collaborators", () => ({
   useArtifactCollaborators: (options: { enabled?: boolean }) => {
     captured.collaboratorReads.push(options);
+    const data = new Map([
+      [
+        "issue-1",
+        {
+          collaborators: {
+            availability: BranchIdentityAvailability.Complete,
+            people: [],
+            sources: {},
+          },
+          commentCount: 4,
+        },
+      ],
+      [
+        "issue-2",
+        {
+          collaborators: {
+            availability: BranchIdentityAvailability.Complete,
+            people: [],
+            sources: {},
+          },
+          commentCount: 0,
+        },
+      ],
+    ]);
+    if (captured.appendingEnrichment) {
+      data.delete("issue-2");
+    }
     return {
-      data: new Map([
-        [
-          "issue-1",
-          {
-            collaborators: {
-              availability: BranchIdentityAvailability.Complete,
-              people: [],
-              sources: {},
-            },
-            commentCount: 4,
-          },
-        ],
-        [
-          "issue-2",
-          {
-            collaborators: {
-              availability: BranchIdentityAvailability.Complete,
-              people: [],
-              sources: {},
-            },
-            commentCount: 0,
-          },
-        ],
-      ]),
+      data,
       isLoading: false,
+      isFetching: captured.appendingEnrichment,
     };
   },
 }));
@@ -80,6 +92,7 @@ vi.mock("@repo/app/users/hooks/use-users", () => ({
   }),
 }));
 vi.mock("@repo/app/documents/hooks/use-documents", () => ({
+  useBatchUpdateStatus: () => ({ isPending: false, mutateAsync: vi.fn() }),
   useDocuments: () => ({
     data: [],
     isLoading: false,
@@ -87,10 +100,19 @@ vi.mock("@repo/app/documents/hooks/use-documents", () => ({
     isError: false,
     refetch: vi.fn(),
   }),
-  useUpdateDocument: () => ({ mutate: captured.update, mutateAsync: vi.fn() }),
+  useUpdateDocument: () => ({
+    mutate: captured.update,
+    mutateAsync: captured.updateAsync,
+  }),
 }));
 vi.mock("@repo/app/documents/hooks/use-related-sessions", () => ({
-  useRelatedSessionsPage: () => ({ data: undefined, isLoading: false }),
+  useRelatedSessionsPage: () => ({
+    data: captured.appendingEnrichment
+      ? { results: { "issue-1": { items: [], total: 1 } } }
+      : undefined,
+    isLoading: false,
+    isFetching: captured.appendingEnrichment,
+  }),
 }));
 vi.mock("@repo/app/artifacts/components/artifact-summary", () => ({
   ArtifactSummary: () => null,
@@ -100,6 +122,7 @@ vi.mock(
   () => ({
     useDocumentsPrototypeCustomFields: () => ({
       columns: [],
+      fields: [],
       renderCell: () => undefined,
       renderDialog: () => null,
     }),
@@ -165,14 +188,10 @@ function mountBoard() {
       artifactKind={ArtifactKind.Issue}
       documents={[issue("issue-1"), issue("issue-2")]}
       editHandlers={{ onUpdateStatus: captured.updateStatus }}
-      filterText=""
       isError={false}
       isFetching={false}
       isLoading={false}
-      isServerPaged={false}
-      onFilterTextChange={vi.fn()}
       refetch={vi.fn()}
-      searchAppliedUpstream={false}
       searchParams={{}}
       setScrollContainer={vi.fn()}
       sortPersistenceKey={null}
@@ -196,10 +215,33 @@ beforeEach(() => {
   captured.update.mockClear();
   captured.updateStatus.mockClear();
   captured.renderRealShell = false;
+  captured.appendingEnrichment = false;
   localStorage.clear();
 });
 
 describe("ArtifactList board comment counts", () => {
+  it("keeps all three loaded interaction cells visible while only a new row loads", () => {
+    captured.appendingEnrichment = true;
+    const controller = mountBoard();
+    const readCell = (columnId: string, index: number) => {
+      const element = captured.host?.renderCell?.(
+        columnId,
+        controller.artifacts[index]!
+      );
+      if (!isValidElement<ComponentProps<typeof ArtifactListCell>>(element)) {
+        throw new Error("Expected the production interaction cell");
+      }
+      return element.props;
+    };
+    expect(readCell("collaborators", 0).collaboratorsLoading).toBe(false);
+    expect(readCell("comments", 0).commentCount).toBe(4);
+    expect(readCell("comments", 0).collaboratorsLoading).toBe(false);
+    expect(readCell("relatedSessions", 0).relatedSessions?.total).toBe(1);
+    expect(readCell("relatedSessions", 0).relatedLoading).toBe(false);
+    expect(readCell("collaborators", 1).collaboratorsLoading).toBe(true);
+    expect(readCell("comments", 1).commentCount).toBeUndefined();
+    expect(readCell("relatedSessions", 1).relatedLoading).toBe(true);
+  });
   it("carries each artifact's comment count onto the board cards", () => {
     const controller = mountBoard();
     expect(controller.layout).toBe("board");
@@ -209,6 +251,22 @@ describe("ArtifactList board comment counts", () => {
     expect(
       Object.fromEntries(items.map((item) => [item.id, item.commentCount]))
     ).toEqual({ "issue-1": 4, "issue-2": 0 });
+  });
+
+  it("ISS-14155 wraps and clamps the Documents and Issues board title link", () => {
+    const controller = mountBoard();
+    const artifact = controller.artifacts[0];
+    if (!artifact) {
+      throw new Error("expected a board artifact");
+    }
+    const { container } = render(
+      <AppCoreStoryProviders>
+        {captured.host?.renderBoardTitle?.(artifact, "/org/issues/issue-1")}
+      </AppCoreStoryProviders>
+    );
+    const text = container.querySelector("a > span");
+    expect(text?.textContent).toBe(artifact.title);
+    expect(text?.className).toBe(ARTIFACT_BOARD_CARD_TITLE_TEXT_CLASS);
   });
 
   it("reads interactions on the board even with the comment columns hidden", () => {
@@ -293,14 +351,16 @@ describe("ArtifactList board comment counts", () => {
       )
     );
 
-    expect(captured.update).toHaveBeenNthCalledWith(1, {
+    expect(captured.updateAsync).toHaveBeenNthCalledWith(1, {
       id: "issue-1",
       status: IssueStatus.Done,
+      recoverableErrorOwner: expect.any(Function),
       surface: ArtifactStatusEditSurface.Board,
     });
-    expect(captured.update).toHaveBeenNthCalledWith(2, {
+    expect(captured.updateAsync).toHaveBeenNthCalledWith(2, {
       id: "issue-1",
       status: IssueStatus.Done,
+      recoverableErrorOwner: expect.any(Function),
       surface: ArtifactStatusEditSurface.InlineCell,
     });
   });

@@ -1,12 +1,3 @@
-/**
- * @file opencode-materializer-test-utils.ts
- * @description Shared harness for the OpenCode materializer suites: the fake
- * in-memory filesystem the materializer's `fsImpl` seam accepts, the DB-stat
- * fixtures its fingerprint reads, and the load/linkage wrappers for its two DB
- * seams. Extracted from `opencode-materializer.test.ts` (ISS-5337) so a focused
- * sibling suite can reuse it instead of re-deriving it, and so that suite stops
- * creeping toward the 1,000-line ceiling.
- */
 import type { OpencodeSessionLoad } from "../src/main/collectors/opencode/opencode-parse-failure.js";
 import {
   type OpencodeParentLinkRead,
@@ -16,11 +7,6 @@ import {
 import type { NormalizedSession } from "../src/main/collectors/types.js";
 import { opencodeMaterializedRoot } from "../src/main/transcript-sync/opencode-materializer.js";
 
-/**
- * ISS-5238 (F3): the loader seam now returns the LOAD (sessions + the sessions it
- * had to drop), because the prune deletes every projection the load did not
- * account for. This wraps a plain session list as a LOSSLESS load.
- */
 export function loaded(sessions: NormalizedSession[]): OpencodeSessionLoad {
   return { sessions, droppedSessions: [] };
 }
@@ -47,7 +33,6 @@ export type FakeFs = {
   readdirSync: (p: string, opts?: unknown) => FakeDirent[];
 };
 
-/** Immediate children of `dir` derived from the flat file map. */
 export function listChildren(
   files: Map<string, string>,
   dir: string
@@ -125,7 +110,6 @@ export function fakeFs(
   };
 }
 
-/** True when any file lives under `dir` (so the dir "exists" for readdir). */
 export function hasDescendant(
   files: Map<string, string>,
   dir: string
@@ -139,7 +123,6 @@ export function hasDescendant(
   return false;
 }
 
-/** Stats for the DB + WAL/SHM triple keyed by their in-home paths. */
 export function dbStats(mtimeMs: number, size: number) {
   return {
     [`${HOME}/opencode.db`]: { mtimeMs, size },
@@ -150,7 +133,6 @@ export function dbStats(mtimeMs: number, size: number) {
 
 export const ROOT = opencodeMaterializedRoot(STATE_DIR);
 
-/** A SUCCESSFUL linkage read carrying `links` (ISS-4649 `readParentLinks` seam). */
 export function linked(links: OpencodeSessionLink[]): OpencodeParentLinkRead {
   return { links, status: OpencodeParentLinkReadStatus.Linked };
 }

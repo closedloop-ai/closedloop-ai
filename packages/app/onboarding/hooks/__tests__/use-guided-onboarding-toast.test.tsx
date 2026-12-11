@@ -1,21 +1,3 @@
-/**
- * PLN-1875 Step 8: what a failed `finish_tour` shows the reader.
- *
- * Nothing. `finish_tour` posts on the beat the reader presses Done or Skip on a
- * welcome tour — they asked to close a callout, not to save anything — and the
- * shared client's default handler would answer a lost write with "Operation
- * failed · The operation did not complete", which names nothing they did and
- * offers nothing they can retry. A stale revision across two tabs is enough to
- * reach it.
- *
- * Driven through the REAL shared client rather than a bare `QueryClient`,
- * because the suppression is a `meta` flag that only that client's default
- * `onError` reads: a hand-rolled client would assert the flag's presence and
- * prove nothing about the toast. The control case posts an unsuppressed
- * mutation through the same client, so a run where the toast path itself had
- * gone quiet cannot read as a pass.
- */
-
 import { OnboardingEvent } from "@repo/api/src/types/onboarding-events";
 import { OnboardingHost } from "@repo/api/src/types/onboarding-phase";
 import { QueryClientProvider, useMutation } from "@tanstack/react-query";
@@ -95,8 +77,6 @@ describe("useGuidedOnboardingTransition — a lost write", () => {
   });
 
   it("still toasts a mutation that did not ask to be silenced", async () => {
-    // The control. Same client, same failure — so the case above cannot pass on
-    // a toast path that was never wired up in this environment at all.
     const { result } = renderHook(
       () =>
         useMutation({

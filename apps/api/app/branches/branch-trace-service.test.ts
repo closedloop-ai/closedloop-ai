@@ -28,8 +28,6 @@ describe("Branch trace service", () => {
   beforeEach(() => {
     mocks.readAgentSessionDetailInputs.mockReset();
     mocks.projectAgentSessionDetail.mockReset();
-    // The read resolves a projection input per requested id; the projection is
-    // what turns one into a detail. Both defaults are overridden per case.
     mocks.readAgentSessionDetailInputs.mockImplementation(
       async ({ ids }: { ids: string[] }) => ids.map((id) => projectionInput(id))
     );
@@ -98,16 +96,6 @@ describe("Branch trace service", () => {
     ]);
   });
 
-  /**
-   * ISS-9112: `BRANCH_TRACE_SESSION_CONCURRENCY = 4` bounded how many detail
-   * reads ran AT ONCE; it never bounded how many ran. A branch with 125 linked
-   * sessions issued 125 of them, each a per-session round trip. The population
-   * is now resolved by ONE read whatever its size.
-   *
-   * The expected count is the literal 1 — not a value derived from the
-   * population or from the code under test. If the hydration ever goes back to
-   * asking per session, every row of this table fails.
-   */
   it.each([0, 1, 30, 31, 125])(
     "hydrates the complete %i-Session population in one read",
     async (count) => {
@@ -204,9 +192,6 @@ describe("Branch trace service", () => {
   });
 
   it("retains loaded rows and typed identities across mixed hydration failures", async () => {
-    // ISS-9112: a session the shared read did not return is `NotFound`; the rest
-    // are classified from the fault its own projection raised, which is why that
-    // boundary stayed per session when the read stopped being one.
     mocks.readAgentSessionDetailInputs.mockImplementation(
       async ({ ids }: { ids: string[] }) =>
         ids
@@ -280,10 +265,6 @@ describe("Branch trace service", () => {
   });
 
   it("ISS-5075: reports a trace built from a truncated Session as incomplete, not complete", async () => {
-    // The session hydrates fine, so count-based completeness sees nothing wrong
-    // — but its event stream hit the detail read's row ceiling, so it contributes
-    // only a prefix of its turns. Asserting `complete` over that would be a
-    // stronger claim than the uncapped read this replaced ever made.
     mocks.projectAgentSessionDetail.mockImplementation(
       ({ record }: { record: { artifactId: string } }) =>
         record.artifactId === "session-001"
@@ -296,7 +277,6 @@ describe("Branch trace service", () => {
       qualifyingSessions(3)
     );
 
-    // Every session loaded — only the truncation makes this incomplete.
     expect(result.sessions).toHaveLength(3);
     expect(
       result.sessions.every(
@@ -309,9 +289,6 @@ describe("Branch trace service", () => {
     expect(result.aggregateCompleteness.state).toBe(
       BranchTraceCompletenessState.Incomplete
     );
-    // Stage review: incomplete-because-truncated must be distinguishable from
-    // incomplete-because-a-session-failed-to-hydrate — the two need different
-    // words on screen, and the state alone cannot tell them apart.
     expect(result.completeness.eventsTruncated).toBe(true);
     expect(result.aggregateCompleteness.eventsTruncated).toBe(true);
   });
@@ -362,8 +339,6 @@ describe("Branch trace service", () => {
         ? partial.unreadableItemCount
         : null
     ).toBe(1);
-    // The good extents survive: this is the half of the ruling that changes what
-    // the reader gets.
     expect(
       result.items.flatMap((item) =>
         item.type === "say" && item.sessionId === "session-000"
@@ -371,7 +346,6 @@ describe("Branch trace service", () => {
           : []
       )
     ).toEqual(["before the bad extent", "after the bad extent"]);
-    // The unparseable one is dropped, never repaired into a plausible value.
     expect(
       result.items.some(
         (item) => item.type === "tools" && item.sessionId === "session-000"
@@ -403,25 +377,12 @@ describe("Branch trace service", () => {
         ? only.unreadableItemCount
         : null
     ).toBe(2);
-    // Its session-boundary marker is real evidence and still parses, so the
-    // Session is present in the trace and openly missing both of its turns.
     expect(result.items.map((item) => item.type)).toEqual(["sessionstart"]);
     expect(result.aggregateCompleteness.state).toBe(
       BranchTraceCompletenessState.Incomplete
     );
   });
 
-  /**
-   * ISS-9723 (#6884 review, davetho) — the drop site the schema partition
-   * cannot see.
-   *
-   * `buildMergedTrace` discards a turn whose `t` will not parse before it ever
-   * becomes a `MergedTraceItem`, so this item reaches no schema. Before the
-   * builder reported its own discards, this trace returned `Complete` with no
-   * count while a readable sibling of the dropped turn stayed on screen —
-   * "nothing was unreadable" and "an unreadable item was removed upstream"
-   * answering identically, which is the collapse this ticket exists to end.
-   */
   it("ISS-9723: counts a turn the builder discarded for an unreadable stamp", async () => {
     mocks.projectAgentSessionDetail.mockImplementation(
       ({ record }: { record: { artifactId: string } }) =>
@@ -448,8 +409,6 @@ describe("Branch trace service", () => {
         ? partial.unreadableItemCount
         : null
     ).toBe(1);
-    // The readable sibling still renders — this is a partial Session, not a
-    // withheld one — and the unplaceable turn is simply absent.
     expect(
       result.items.flatMap((item) =>
         item.type === "say" && item.sessionId === "session-000"
@@ -457,8 +416,6 @@ describe("Branch trace service", () => {
           : []
       )
     ).toEqual(["before the unstamped turn"]);
-    // The assertion that actually reddens without the builder's report: a trace
-    // that dropped an item may not call itself Complete.
     expect(result.completeness.state).toBe(
       BranchTraceCompletenessState.Incomplete
     );
@@ -467,12 +424,6 @@ describe("Branch trace service", () => {
     );
   });
 
-  /**
-   * The two drop sites are counted from ONE total per Session, not two competing
-   * ones. A Session losing a turn at each site must disclose 2 — a fix that
-   * overwrote the builder's seed instead of adding to it would report 1 here and
-   * still pass the single-site cases above.
-   */
   it("ISS-9723: totals both drop sites into one per-Session count", async () => {
     mocks.projectAgentSessionDetail.mockImplementation(
       ({ record }: { record: { artifactId: string } }) =>
@@ -618,7 +569,6 @@ function link(
   };
 }
 
-/** The shape `readAgentSessionDetailInputs` resolves, as this suite needs it. */
 function projectionInput(id: string) {
   return { record: { artifactId: id } };
 }
@@ -637,15 +587,6 @@ function sayTurn(text: string, offsetMs: number) {
   };
 }
 
-/**
- * ISS-9723 (#6884 review, davetho): a turn whose `t` will not parse.
- *
- * A DIFFERENT drop site from {@link unreadableToolsTurn} below, and the reason
- * this fixture exists: `buildMergedTrace` discards this one itself, so it never
- * reaches `mergedTraceItemSchema` and the schema partition cannot count it. Its
- * `tMs` is deliberately sound — only the ISO stamp the builder parses is bad —
- * so nothing else about the turn explains the loss.
- */
 function unstampedSayTurn(text: string, offsetMs: number) {
   return {
     type: "say",
@@ -657,12 +598,6 @@ function unstampedSayTurn(text: string, offsetMs: number) {
   };
 }
 
-/**
- * A `tools` turn the merged-trace contract cannot parse. `NaN` is what an absent
- * or unparseable stamp from a version-skewed producer folds to, and Zod 4's
- * `z.number()` refuses it — which is exactly the item that used to classify this
- * whole Session `Malformed`.
- */
 function unreadableToolsTurn(offsetMs: number) {
   const tMs = TRACE_START_MS + offsetMs;
   return {

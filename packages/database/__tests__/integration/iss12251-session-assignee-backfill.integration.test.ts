@@ -19,18 +19,6 @@ import {
   TEST_CEILING,
 } from "./search-document-migration-fixtures";
 
-/**
- * ISS-12251 (PLN-2176 T-2.1): what the session Owner backfill moves, against
- * real Postgres, by executing the SHIPPED migration file.
- *
- * The population is `assignee_id IS DISTINCT FROM session_detail.user_id`, not
- * `assignee_id IS NULL` (PR #8734 review): between the C1 and C2 deploys ingest
- * set assignee = uploader while PATCH/bulk `ownerUserId` still wrote only
- * `session_detail.user_id`, so a session reassigned in that window holds the
- * uploader as assignee and someone else as user_id.
- *
- * Every case runs inside a transaction that is rolled back.
- */
 const DATABASE_URL = process.env.DATABASE_URL;
 
 const MIGRATION = "20261012170000_iss12251_session_assignee_backfill";
@@ -63,8 +51,6 @@ describe.skipIf(!DATABASE_URL)("ISS-12251 session assignee backfill", () => {
 
   beforeEach(async () => {
     await client.query("BEGIN");
-    // ISS-12585 dropped the column this backfill reads; restore it for the
-    // rolled-back transaction.
     await client.query(
       'ALTER TABLE "session_detail" ADD COLUMN "user_id" uuid REFERENCES "users" ("id")'
     );
@@ -125,8 +111,6 @@ describe.skipIf(!DATABASE_URL)("ISS-12251 session assignee backfill", () => {
       entityId: session,
       assigneeId: null,
     });
-    // The same artifact id under another org: the join's organization term
-    // is what keeps it out.
     const otherOrg = await seedOrganization(client);
     const crossOrgRow = await seedProjectionRow(client, otherOrg, {
       entityType: SearchEntityType.AgentSession,

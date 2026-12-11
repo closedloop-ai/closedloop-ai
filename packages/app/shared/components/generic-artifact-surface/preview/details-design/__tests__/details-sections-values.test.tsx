@@ -5,11 +5,7 @@ import { BranchIdentityAvailability } from "@repo/api/src/types/branch-identity"
 import { DOCUMENT_ROUTE_PREFIX } from "@repo/api/src/types/document";
 import { SESSION_COST_POPULATION_NOTE } from "@repo/app/agents/components/detail/session-population-notes";
 import { DETAILS_DESIGN_HOST } from "@repo/app/documents/components/details-design/details-design-preview-host";
-import {
-  SESSION_CLAUDE_REPORTED_COST_FEATURE_FLAG_KEY,
-  SESSION_METRIC_POPULATION_DISCLOSURE_FEATURE_FLAG_KEY,
-  SESSION_TIMELINE_COVERAGE_DISCLOSURE_FEATURE_FLAG_KEY,
-} from "@repo/app/shared/lib/feature-flags";
+import { SESSION_METRIC_POPULATION_DISCLOSURE_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
 import { restoreTimeZone } from "@repo/app/shared/test-fixtures/tz-utils";
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -45,8 +41,6 @@ import {
   renderDetails,
 } from "./details-test-support";
 
-/** ISS-10792 harness: read-only values, reasons and custom cells. */
-
 const F = DetailsFieldId;
 
 describe("Collaborators (ISS-10992 input)", () => {
@@ -59,13 +53,9 @@ describe("Collaborators (ISS-10992 input)", () => {
     );
     const cell = cellOf(F.Collaborators);
 
-    // ISS-12273: the shared widget makes ONE accessibility statement — the
-    // wrapper names every collaborator and the avatars are decorative — so the
-    // whole list is asserted here rather than one person at a time.
     expect(
       within(cell).getByRole("img", { name: "Alex Rivera, Jordan Kim" })
     ).toBeInTheDocument();
-    // No add or remove: the only control is the read-only lock.
     expect(
       within(cell)
         .getAllByRole("button")
@@ -73,14 +63,6 @@ describe("Collaborators (ISS-10992 input)", () => {
     ).toEqual([expect.stringMatching(READ_ONLY_NAME)]);
   });
 
-  /*
-   * ISS-12273 removed the host's partial-list note (operator ruling,
-   * 2026-10-08). What is still true, and what this pins, is that a partial list
-   * draws the people it DID read — the sibling cases below cover the other half,
-   * that an EMPTY partial list draws the unknown glyph rather than nothing.
-   *
-   * The absence arm names the removed note, so a note coming back fails here.
-   */
   it("draws a partial list's people, with no note beside them (ISS-12273)", () => {
     const incomplete = SESSION_COLLABORATOR_FIXTURES.incomplete;
     renderDetails(sessionDetailsConfig(DETAILS_DESIGN_HOST, incomplete));
@@ -93,11 +75,6 @@ describe("Collaborators (ISS-10992 input)", () => {
   });
 
   it("keeps two different people who share a display name apart", () => {
-    // whitlockk, #8461: the stack deduped on the DISPLAY NAME, so two distinct
-    // users called "Alex Smith" drew one avatar and a count one short. Identity
-    // is the person KEY; the name is only what renders. ISS-12273 moved the
-    // dedupe into the shared widget, which states the whole list on its wrapper
-    // — so BOTH Alex Smiths appearing in that one name is the assertion.
     renderDetails(
       collaborators({
         availability: BranchIdentityAvailability.Complete,
@@ -164,7 +141,6 @@ describe("Collaborators (ISS-10992 input)", () => {
     renderDetails(branchDetailsConfig(DETAILS_DESIGN_HOST));
     const cell = cellOf(F.Collaborators);
 
-    // ISS-12273: one statement on the wrapper, so the whole list is asserted.
     expect(
       within(cell).getByRole("img", {
         name: "Sam Lee, Alex Rivera, Jordan Kim",
@@ -178,9 +154,6 @@ describe("Collaborators (ISS-10992 input)", () => {
   });
 });
 
-// The Created at assertion below is viewer-local by design, so it only means
-// something against a pinned zone: unpinned, the fixture's 14:02Z instant is
-// Sep 21 from UTC+10 eastward.
 const VIEWER_TIME_ZONE = "America/Chicago";
 const ORIGINAL_TIME_ZONE = process.env.TZ;
 
@@ -197,8 +170,6 @@ describe("Read-only reasons and custom cells", () => {
     const lock = screen.getByRole("button", {
       name: config.readOnlyName("Harness", FIXTURE_REASONS.fromHarness),
     });
-    // Out of the tab order (a never-editable field), yet the reason is the
-    // value's accessible description.
     expect(lock).toHaveAttribute("tabindex", "-1");
     expect(cellOf(F.Harness)).toHaveAccessibleDescription(
       FIXTURE_REASONS.fromHarness
@@ -248,39 +219,23 @@ describe("Read-only reasons and custom cells", () => {
     expect(cellOf(F.Cost)).not.toHaveTextContent(SESSION_COST_POPULATION_NOTE);
   });
 
-  it("pairs the estimate with Claude's figure only behind its flag", () => {
-    const { unmount } = renderDetails(
-      sessionDetailsConfig(DETAILS_DESIGN_HOST),
-      DetailsAvailability.CanEdit,
-      [SESSION_CLAUDE_REPORTED_COST_FEATURE_FLAG_KEY]
-    );
-    expect(cellOf(F.Cost)).toHaveTextContent(CLAUDE_REPORTED);
-    unmount();
-
+  it("pairs the estimate with Claude's figure", () => {
     renderDetails(
       sessionDetailsConfig(DETAILS_DESIGN_HOST),
       DetailsAvailability.CanEdit,
       []
     );
-    expect(cellOf(F.Cost)).not.toHaveTextContent(CLAUDE_REPORTED);
+    expect(cellOf(F.Cost)).toHaveTextContent(CLAUDE_REPORTED);
   });
 
-  it("shows duration evidence only behind its production flag", () => {
-    const { unmount } = renderDetails(
-      sessionDetailsConfig(DETAILS_DESIGN_HOST),
-      DetailsAvailability.CanEdit,
-      [SESSION_TIMELINE_COVERAGE_DISCLOSURE_FEATURE_FLAG_KEY]
-    );
-    expect(cellOf(F.Duration)).toHaveTextContent(DURATION_EVIDENCE);
-    unmount();
-
+  it("shows duration evidence beside the duration", () => {
     renderDetails(
       sessionDetailsConfig(DETAILS_DESIGN_HOST),
       DetailsAvailability.CanEdit,
       []
     );
     expect(cellOf(F.Duration)).toHaveTextContent("46m 37s");
-    expect(cellOf(F.Duration)).not.toHaveTextContent(DURATION_EVIDENCE);
+    expect(cellOf(F.Duration)).toHaveTextContent(DURATION_EVIDENCE);
   });
 
   it("draws the counts through the design-system count cell, zero as its em-dash", () => {
@@ -296,7 +251,6 @@ describe("Read-only reasons and custom cells", () => {
     process.env.TZ = VIEWER_TIME_ZONE;
     renderDetails(branchDetailsConfig(DETAILS_DESIGN_HOST));
 
-    // `formatDateTime`'s viewer-local spelling, never the ISO string.
     expect(cellOf(F.CreatedAt)).toHaveTextContent("Sep 20, 2026 at 9:02 AM");
     expect(cellOf(F.CreatedAt)).not.toHaveTextContent("2026-09-20T14:02:00");
     expect(
@@ -345,7 +299,6 @@ describe("Read-only reasons and custom cells", () => {
   it("points Branch linked rows at the record's production route", () => {
     renderDetails(branchDetailsConfig(DETAILS_DESIGN_HOST));
 
-    // ISS-0004 is both the Parent pill and a Linked artifacts record.
     expect(
       screen.getAllByRole("link", { name: BRANCH_ISSUE_LINK })
     ).toHaveLength(2);
@@ -358,8 +311,6 @@ describe("Read-only reasons and custom cells", () => {
     expect(
       within(links).getByRole("link", { name: BRANCH_ISSUE_LINK })
     ).toHaveAttribute("href", `/fixture-org/${DOCUMENT_ROUTE_PREFIX}/ISS-0004`);
-    // PLN-2175 M3: the branch's pull request is its field, never a row, and
-    // its linked sessions are listed (Kerensa Whitlock 2026-10-09).
     expect(within(links).queryByText(BRANCH_PR_LINK)).toBeNull();
     expect(
       within(links).getByRole("heading", {

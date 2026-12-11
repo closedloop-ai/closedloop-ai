@@ -55,15 +55,10 @@ beforeEach(() => {
   window.history.replaceState({}, "", "/insights");
 });
 
-// stubClipboard defines navigator.clipboard, which jsdom does not reset between
-// tests; restore it so the patch never leaks into unrelated specs (AGENTS.md
-// Test Practices).
 afterEach(() => {
   Reflect.deleteProperty(navigator, "clipboard");
 });
 
-// jsdom's navigator has no clipboard by default; install a spy for the copy
-// path (navigator.share stays absent, so handleShare falls back to clipboard).
 function stubClipboard(): ReturnType<typeof vi.fn> {
   const writeText = vi.fn().mockResolvedValue(undefined);
   Object.defineProperty(navigator, "clipboard", {
@@ -73,9 +68,6 @@ function stubClipboard(): ReturnType<typeof vi.fn> {
   return writeText;
 }
 
-// Minimal in-provider control to drive same-route navigation through the
-// navigation port (the memory adapter) so we can assert the URL-reactive
-// clearing of the shared dashboard.
 function NavigateButton({ to }: { to: string }) {
   const navigation = useNavigation();
   return (
@@ -141,7 +133,6 @@ describe("InsightsPage dashboard share", () => {
   });
 
   it("keeps the sibling positions when an inbound ?dash= link carries one corrupt entry", async () => {
-    // ISS-8738: the real URL → decode → useDashboardPins → DashboardGrid path.
     const token = encodeSharedDashboard({
       tiles: ["kpi:merged", "chart:prTrend"],
       layout: {
@@ -190,9 +181,6 @@ describe("InsightsPage dashboard share", () => {
       ])
     );
 
-    // Same-route navigation back to /insights with no ?dash=: the stale snapshot
-    // must clear and the grid fall back to the recipient's default dashboard,
-    // rather than staying pinned to the shared snapshot until a full reload.
     fireEvent.click(screen.getByRole("button", { name: NAVIGATE_BUTTON_NAME }));
 
     await waitFor(() =>
@@ -240,9 +228,6 @@ function renderPage({
       ? [SHARE_DASHBOARD_FEATURE_FLAG_KEY]
       : [],
   });
-  // Seed the memory navigation from the URL the test set via history so the
-  // shared-dashboard read (which now goes through the navigation port) sees the
-  // inbound ?dash= token, and later navigation stays reactive.
   const navigation = createMemoryNavigation({
     initialPath: `${window.location.pathname}${window.location.search}`,
   });

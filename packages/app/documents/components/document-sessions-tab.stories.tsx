@@ -1,12 +1,11 @@
 import type { DocumentSessionsResponse } from "@repo/api/src/types/document-sessions";
 import type { Meta, StoryObj } from "@storybook/react";
 import { expect, fn, within } from "storybook/test";
-// Shared fixtures exercise the same presentation used by Branch Sessions.
 import {
   completeSessionsTrace,
   partialSessionsTrace,
   sessionsPanelDetail,
-} from "../../branches/components/detail/branch-sessions-panel-fixtures";
+} from "../../test/fixtures/sessions-timeline/panel-fixtures";
 import {
   RELATED_SESSIONS_EMPTY_MESSAGE,
   RELATED_SESSIONS_ERROR_MESSAGE,
@@ -24,8 +23,6 @@ const data: DocumentSessionsResponse = {
   trace: completeSessionsTrace,
 };
 
-// Controls: loading and error expose host state; data is a fixed trace fixture;
-// onRetry is an action. Empty and partial populations have separate stories.
 const meta = {
   title: "Composites v1.0/Documents/Document Sessions Tab",
   tags: ["deprecated"],

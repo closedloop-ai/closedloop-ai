@@ -1,49 +1,22 @@
-/**
- * The inventory writes every invocation-derivation path performs before its rows
- * are inserted: mint the `agent_components` row each candidate is attributed to,
- * and record the definition version any candidate carried.
- *
- * Extracted from `component-invocations.ts` (grandfathered, shrink-only — see
- * root AGENTS.md on touched grandfathered files) when ISS-5260 added the
- * skill re-point that has to run immediately before the component upsert. These
- * three helpers are one cohesive unit — "decide the identity, then write the
- * inventory rows for it" — so they belong together rather than as more weight on
- * the materializer.
- *
- * `ensureInvocationComponents` owns the ISS-5260 re-point rather than leaving it
- * to each caller: the import path, the legacy bootstrap, and the stored-row
- * rebuild bridge all need it, and all three need it in exactly the same place.
- * Folding it in makes that unskippable, where three separate call sites could
- * drift — which is the failure mode ISS-4811 had to add a second copy of the
- * skill-shadow correlation helper to work around.
- */
-import { AgentComponentInvocationKind } from "@repo/api/src/types/agent-component-invocation";
+import {
+  AgentComponentInvocationEvidenceClass,
+  AgentComponentInvocationKind,
+} from "@repo/api/src/types/agent-component-invocation";
+import { sha256Hex } from "../packs/definition-variant-fold.js";
+import { bindTranscriptEvidenceToRevisions } from "./component-invocation-revision-binding.js";
+import type { RevisionFamily } from "./component-invocation-revision-rebind.js";
 import {
   type AgentComponentInvocationCandidate,
   deterministicId,
 } from "./component-invocation-row-writer.js";
 import { repointSkillInvokedCommandCandidates } from "./component-invocation-skill-repoint.js";
+import { recordOwedRevisionRebind } from "./component-revision-rebind-owed.js";
 import type { Prisma } from "./generated/client.js";
 
-/**
- * Mint the `agent_components` row each candidate is attributed to.
- *
- * ISS-5260: the attribution is settled FIRST. A slash invocation that per-
- * occurrence correlation could not pair may still BE a skill invocation — Claude
- * Code expands a slash-invoked skill without emitting a `Skill` tool_use at all —
- * so it is re-pointed onto the skill before any row is written, and no phantom
- * `command` component is minted for it.
- */
 export async function ensureInvocationComponents(
   tx: Prisma.TransactionClient,
   candidates: AgentComponentInvocationCandidate[],
   now: string,
-  /**
-   * ISS-5260: optional so the legacy-bootstrap path can stay quiet, but every
-   * caller that has a reporter should pass it — a re-point silently rewrites a
-   * `command` identity to a `skill`, and that is the one fact an operator
-   * debugging a mis-attributed component needs to see.
-   */
   log?: (message: string) => void
 ): Promise<void> {
   const repointed = await repointSkillInvokedCommandCandidates(tx, candidates);
@@ -82,47 +55,49 @@ export async function ensureInvocationComponents(
   }
 }
 
-/** Record the definition revision any candidate captured alongside its invocation. */
 export async function ensureInvocationVersions(
   tx: Prisma.TransactionClient,
   candidates: AgentComponentInvocationCandidate[],
   now: string
 ): Promise<void> {
+  const revised = new Map<string, RevisionFamily>();
   const seen = new Set<string>();
   for (const candidate of candidates) {
-    if (!(candidate.definitionHash && candidate.definitionContent)) {
+    const content = wholeFileDefinition(candidate);
+    if (content === null) {
       continue;
     }
-    const identity = `${candidate.componentKind}\u0000${candidate.componentKey}\u0000${candidate.definitionHash}`;
-    if (seen.has(identity)) {
-      continue;
-    }
-    seen.add(identity);
+    const contentHash = sha256Hex(content);
     const versionId = deterministicId(
-      `${candidate.componentKind}|${candidate.componentKey}||${candidate.definitionHash}`
-    );
-    await tx.$executeRawUnsafe(
-      `INSERT INTO agent_component_versions
-         (id, component_kind, component_key, source, content_hash, content,
-          format, first_seen_at, last_seen_at)
-       VALUES ($1, $2, $3, '', $4, $5, 'md', $6, $6)
-       ON CONFLICT (component_kind, component_key, source, content_hash)
-       DO UPDATE SET last_seen_at = excluded.last_seen_at`,
-      versionId,
-      candidate.componentKind,
-      candidate.componentKey,
-      candidate.definitionHash,
-      candidate.definitionContent,
-      now
+      `${candidate.componentKind}|${candidate.componentKey}||${contentHash}`
     );
     candidate.localComponentVersionId = versionId;
+    if (seen.has(versionId)) {
+      continue;
+    }
+    seen.add(versionId);
+    if (
+      await recordInvocationRevision(
+        tx,
+        candidate,
+        versionId,
+        contentHash,
+        content,
+        now
+      )
+    ) {
+      revised.set(versionId, {
+        componentKind: candidate.componentKind,
+        componentKey: candidate.componentKey,
+      });
+    }
+  }
+  await bindTranscriptEvidenceToRevisions(tx, candidates);
+  for (const family of revised.values()) {
+    await recordOwedRevisionRebind(tx, family, now);
   }
 }
 
-/**
- * A subagent candidate only earns an inventory row once it carries exact
- * definition evidence; every other kind is minted on sight.
- */
 function shouldEnsureInvocationComponent(
   candidate: AgentComponentInvocationCandidate
 ): boolean {
@@ -130,7 +105,59 @@ function shouldEnsureInvocationComponent(
     return true;
   }
   return (
-    candidate.definitionHash !== null &&
-    candidate.normalizerContractVersion !== null
+    candidate.evidenceClass ===
+      AgentComponentInvocationEvidenceClass.TranscriptSnapshot ||
+    (candidate.definitionHash !== null &&
+      candidate.normalizerContractVersion !== null)
   );
+}
+
+function wholeFileDefinition(
+  candidate: AgentComponentInvocationCandidate
+): string | null {
+  if (
+    candidate.evidenceClass ===
+      AgentComponentInvocationEvidenceClass.TranscriptSnapshot ||
+    !candidate.definitionHash
+  ) {
+    return null;
+  }
+  return candidate.definitionContent;
+}
+
+async function recordInvocationRevision(
+  tx: Prisma.TransactionClient,
+  candidate: AgentComponentInvocationCandidate,
+  versionId: string,
+  contentHash: string,
+  content: string,
+  now: string
+): Promise<boolean> {
+  const refreshed = await tx.$executeRawUnsafe(
+    `UPDATE agent_component_versions SET last_seen_at = $1
+      WHERE component_kind = $2 AND component_key = $3 AND source = ''
+        AND content_hash = $4`,
+    now,
+    candidate.componentKind,
+    candidate.componentKey,
+    contentHash
+  );
+  if (refreshed > 0) {
+    return false;
+  }
+  const inserted = await tx.$executeRawUnsafe(
+    `INSERT INTO agent_component_versions
+       (id, component_kind, component_key, source, content_hash, content,
+        format, first_seen_at, last_seen_at)
+     VALUES ($1, $2, $3, '', $4, $5, 'md', $6, $6)
+     ON CONFLICT (component_kind, component_key, source, content_hash)
+     DO NOTHING`,
+    versionId,
+    candidate.componentKind,
+    candidate.componentKey,
+    contentHash,
+    content,
+    now
+  );
+  return inserted > 0;
 }

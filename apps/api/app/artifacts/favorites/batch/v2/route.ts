@@ -25,7 +25,6 @@ export const batchFavoritesBodySchema = z
   })
   .strict();
 
-/** Set favorite state for up to 500 artifacts with per-item outcomes. */
 export const POST = withAnyAuth<
   BatchMutationResponse,
   "/artifacts/favorites/batch/v2"

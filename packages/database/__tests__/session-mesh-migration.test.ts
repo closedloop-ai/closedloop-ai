@@ -96,8 +96,6 @@ describe("Session Mesh migration", () => {
     }
     for (const index of indexes) {
       expect(index.name.length).toBeLessThanOrEqual(MAX_IDENTIFIER_LENGTH);
-      // These tables are created in this migration, so there are no live rows
-      // whose writes would require an outside-transaction concurrent build.
       expect(index.concurrently).toBe(false);
     }
   });

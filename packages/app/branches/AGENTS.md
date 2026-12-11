@@ -18,3 +18,11 @@ Branch-level math must not assume one pull request. A branch can carry several P
 ## Comment threading
 
 When grouping Branch View comments or replies, key on stable unified `threadId`/`commentId` values or thread-local provider identity. Do not require the optional provider `source` to match between a parent and its reply — older or partial contracts omit it, and requiring it silently drops replies.
+
+## Summary card captions
+
+Each Branches summary card's caption is its fixed scope phrase (`CardSpec.caption` in `components/approved-branches-summary-cards.tsx`); a Partial value keeps its `*` and puts its disclosure in the `(i)` popover, never on the card face (ISS-10540).
+
+## Branch requirements
+
+This is the canonical statement; `apps/api/app/branches/AGENTS.md` and `apps/desktop/src/main/branch/AGENTS.md` point here. When branch list, branch detail, branch metrics, selected-PR, Branch evidence, date-window, denominator, partial/unavailable, zero/unavailable, or web/Desktop Branch contracts are touched, check the change against the applicable PRD-600, PRD-601, and PRD-602 versions and exact requirement IDs. Do not accept review feedback or implementation shortcuts that create drift from those requirements.

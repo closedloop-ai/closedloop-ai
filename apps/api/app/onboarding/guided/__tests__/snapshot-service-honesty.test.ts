@@ -1,18 +1,3 @@
-/**
- * ISS-8375: a snapshot never reports a fact it did not measure.
- *
- * Each producer is failed in turn and the read must reject. The assertion that
- * carries the weight is the NEGATIVE one: the case proves no snapshot came back
- * with that field quietly sitting at `false`, because a `false` here is
- * indistinguishable from a measured negative and each one silently grants or
- * denies a gate.
- *
- * The single exception is `organizationHasSyncedSessionData`, whose producer
- * carries its own tri-state; its cases assert `Unknown` survives as `Unknown`,
- * with the `Yes` counterfactual so the assertion cannot pass on a service stuck
- * at a single answer.
- */
-
 import { KnownFlag } from "@repo/api/src/types/onboarding-phase";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -124,10 +109,6 @@ describe("guidedOnboardingSnapshotService.getSnapshot — a failed producer is n
   });
 
   it("refuses the whole snapshot when the team count cannot be read", async () => {
-    // Both counts decide whether an organization is already onboarded. A
-    // fallback that let an unavailable count through as 0 would classify an
-    // onboarded organization as a first run and put the blocking dialog back
-    // over its shell — a measured 0 and an unreadable one are not the same.
     db.delegates.team.count.mockRejectedValueOnce(PRODUCER_DOWN);
 
     await expect(read()).rejects.toThrow(PRODUCER_DOWN);
@@ -198,9 +179,6 @@ describe("guidedOnboardingSnapshotService.getSnapshot — a failed producer is n
 
     for (const [producer, fail] of failures) {
       fail();
-      // `.resolves` rather than `.rejects`: the defect this guards against is a
-      // snapshot that came back at all, with the failed field defaulted. Naming
-      // the producer keeps a red pointing at the one that leaked.
       const settled = await read().then(
         (snapshot) => ({ producer, snapshot }),
         () => null

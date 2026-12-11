@@ -1,14 +1,3 @@
-/**
- * `orderBatchResults` (ISS-9464), which every `/v2` batch route answers
- * through.
- *
- * PR #7353 shipped it with no test of its own, so the missing-id path added
- * during its review was pinned only indirectly, through one route test that
- * could not see the server-error report at all. What it owes is the whole
- * contract: one result per DISTINCT requested id in first-appearance order,
- * an id the service forgot degraded to `outcome_unknown` rather than dropped
- * or thrown, and that bug reported once with its count.
- */
 import { SpanErrorSource } from "@closedloop-ai/telemetry-contract/span";
 import {
   BATCH_ITEM_APPLIED_STATUS,
@@ -48,7 +37,6 @@ const DOC_A = "11111111-1111-4111-8111-111111111111";
 const DOC_B = "22222222-2222-4222-8222-222222222222";
 const DOC_C = "33333333-3333-4333-8333-333333333333";
 
-/** The sample the server-error log quotes is bounded; the count is not. */
 const LOGGED_MISSING_ID_SAMPLE_SIZE = 10;
 
 function resultsFor(results: BatchItemResult[]): Map<string, BatchItemResult> {
@@ -61,8 +49,6 @@ beforeEach(() => {
 
 describe("orderBatchResults", () => {
   it("emits one result per distinct id, in the order the caller first named it", () => {
-    // Keyed the way a service hands them back: id order, which is the lock's
-    // order and not the caller's.
     const resultsById = resultsFor([
       batchItemApplied(DOC_A),
       batchItemApplied(DOC_B),
@@ -89,8 +75,6 @@ describe("orderBatchResults", () => {
       batchItemFailed(DOC_B, BatchItemFailureCode.OutcomeUnknown),
       { id: DOC_C, status: BATCH_ITEM_APPLIED_STATUS },
     ]);
-    // Named explicitly rather than only through the builder: the whole point of
-    // the code is that the item, not the envelope, carries the server error.
     expect(ordered[1]).toMatchObject({
       code: BatchItemFailureCode.OutcomeUnknown,
       status: BatchItemFailureStatus.ServerError,

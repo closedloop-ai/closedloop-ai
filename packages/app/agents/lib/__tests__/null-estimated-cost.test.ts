@@ -15,13 +15,6 @@ import {
 } from "../cost-availability";
 import { agentSessionToSessionTableRow } from "../session-table-row";
 
-/**
- * ISS-12260: the cloud read now serves `estimatedCost: null` for a never-priced
- * session instead of `0`. Every Cost reader must land `null` on the state it
- * already rendered for the `0` older producers still send, so the change is on
- * the wire and not on screen.
- */
-
 const NOW = new Date("2026-06-17T12:00:00.000Z");
 
 const TIMED_WINDOW = {
@@ -113,8 +106,6 @@ function detailWithZeroCost(timed: boolean): AgentSessionDetail {
     summary: "Ran 1 tool",
     type: "tools" as const,
   };
-  // An untimed row is not a valid `TurnItem` by type, but it is the shape that
-  // sends `buildActivityBuckets` down its even-bucket path.
   const row: TurnItem = timed
     ? {
         ...untimedRow,

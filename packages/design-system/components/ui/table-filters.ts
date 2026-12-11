@@ -1,10 +1,5 @@
 import type { ReactNode } from "react";
 
-// Domain-agnostic table-filter primitives. The status/priority dimensions are
-// parameterized (TStatus/TPriority, defaulting to string) so this module stays
-// generic and design-system-safe; consuming surfaces supply the concrete
-// flavor (e.g. @repo/app/documents/components/table/document-table-filters
-// binds DocumentStatus/Priority).
 
 export const TableDatePreset = {
   Last24h: "LAST_24H",
@@ -77,7 +72,6 @@ export type TableFilterCurrentUser = {
 export type TableFilterOption<TValue extends string = string> = {
   id: TValue;
   label: string;
-  /** Atomic option presentation when a mark and its word share one renderer. */
   content?: ReactNode;
   sectionLabel?: string;
   count?: number;
@@ -91,16 +85,6 @@ export type TableFilterDatePresetOption = {
   label: string;
 };
 
-/**
- * A generic multi-select facet group rendered as a submenu in `FilterPopover`.
- * Lets a surface drive the filter menu from arbitrary facets (e.g. Status /
- * Owner / Repository) instead of the built-in assignee/status/priority/dates/
- * tags set, without leaking domain concepts into the design system — callers
- * supply the options + selection + toggle handler.
- *
- * `kind` defaults to the multi-select "options" variant (backward compatible —
- * groups authored without a `kind` keep rendering as option submenus).
- */
 export type FilterFacetGroup<TValue extends string = string> = {
   kind?: "options";
   id: string;
@@ -110,21 +94,9 @@ export type FilterFacetGroup<TValue extends string = string> = {
   onToggle: (value: TValue) => void;
   submenuClassName?: string;
   onSearchChange?: (search: string) => void;
-  /**
-   * Message shown as a disabled row when `options` is empty (e.g. "No models in
-   * range"). Without it an empty options facet renders as a bare search box with
-   * nothing under it, which reads as broken/loading rather than "nothing to
-   * filter by" — mirrors the built-in tags submenu's empty state.
-   */
   emptyLabel?: string;
 };
 
-/**
- * A generic numeric min/max range facet rendered as a submenu in
- * `FilterPopover` (FEA-4003). Callers own the (clamped) `min`/`max` values and
- * the `onChange` handler; `undefined` on either end means that bound is
- * unset/open. Stays domain-agnostic — the host supplies labels and semantics.
- */
 export type FilterRangeGroup = {
   kind: "range";
   id: string;
@@ -132,13 +104,11 @@ export type FilterRangeGroup = {
   min?: number;
   max?: number;
   onChange: (next: { min?: number; max?: number }) => void;
-  /** Placeholder text for the min/max inputs (e.g. "0", "Any"). */
   minPlaceholder?: string;
   maxPlaceholder?: string;
   submenuClassName?: string;
 };
 
-/** Either facet variant a host can drive through `FilterPopover`. */
 export type FilterMenuGroup<TValue extends string = string> =
   | FilterFacetGroup<TValue>
   | FilterRangeGroup;
@@ -147,10 +117,6 @@ export type TableFilterLabels = {
   filterButton?: string;
   filterSearchPlaceholder?: string;
   clearAll?: string;
-  /**
-   * Label for a SINGLE-facet clear action (e.g. the range submenu's clear
-   * button), distinct from the menu-wide `clearAll`. Defaults to "Clear".
-   */
   clear?: string;
   loading?: string;
   loadError?: string;
@@ -203,31 +169,31 @@ export type TableFiltersViewModel<
   showTags?: boolean;
   datePresets?: TableFilterDatePresetOption[];
   labels?: TableFilterLabels;
-  /**
-   * Hide the quick-toggle section (assigned-to-me / hide-completed / favorites)
-   * at the top of the menu. Used by surfaces that only want facet submenus.
-   */
   hideQuickToggles?: boolean;
-  /** Hide only the "Hide completed" quick toggle while preserving the others. */
   hideCompletedToggle?: boolean;
-  /**
-   * Hide only the "My Favorites" quick toggle while preserving the others
-   * (ISS-9346). The symmetric partner of {@link hideCompletedToggle}, and for
-   * the same reason: a surface with no favourite axis would otherwise have to
-   * choose between rendering a control that narrows nothing and dropping
-   * "Assigned to me" with `hideQuickToggles`.
-   */
   hideFavoritesToggle?: boolean;
-  /**
-   * When provided, render these generic facet submenus instead of the built-in
-   * assignee/status/priority/dates/tags set. The host owns the filter state and
-   * toggle handlers. Each entry is either a multi-select options facet
-   * (`FilterFacetGroup`) or a numeric range facet (`FilterRangeGroup`).
-   */
   facetGroups?: FilterMenuGroup[];
-  /**
-   * Extra host-defined facets appended after the built-in filters. Unlike
-   * `facetGroups`, these preserve assignee/status/priority/date/tag controls.
-   */
   additionalFacetGroups?: FilterMenuGroup[];
+};
+
+export const TABLE_FILTER_DEFAULT_LABELS: Required<TableFilterLabels> = {
+  filterButton: "Filter",
+  filterSearchPlaceholder: "Filter...",
+  clearAll: "Clear all",
+  clear: "Clear",
+  loading: "Loading...",
+  loadError: "Could not load members",
+  noTags: "No tags created yet",
+  addFilter: "Add filter",
+  assignToMe: "Assigned to me",
+  hideCompletedItems: "Hide completed items",
+  favoritesOnly: "My Favorites",
+  assignee: "Assignee",
+  status: "Status",
+  priority: "Priority",
+  dates: "Dates",
+  createdDate: "Date Created",
+  updatedDate: "Updated Date",
+  tags: "Tags",
+  unassigned: "Unassigned",
 };

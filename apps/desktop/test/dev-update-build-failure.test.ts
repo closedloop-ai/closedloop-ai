@@ -1,13 +1,3 @@
-/**
- * ISS-12479: a dev update must not leave the checkout unable to launch. The
- * desktop `build` script deletes `dist` before it writes anything, so before
- * this the first failing build step left no entry for the next `electron .` and
- * the user hit Electron's "Error launching app" until some later build
- * succeeded.
- *
- * `dev-update-commands.ts` imports `electron` at module scope, so it is loaded
- * through the recording Electron stub with a dynamic import.
- */
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -66,7 +56,6 @@ async function loadDevUpdateCommands() {
   return await import("../src/main/update/dev-update-commands.js");
 }
 
-/** Writes a bundle at `entry` standing in for the build the app is running. */
 async function seedPreviousBundle(entry: string): Promise<void> {
   await fs.mkdir(path.dirname(entry), { recursive: true });
   await fs.writeFile(entry, PREVIOUS_BUNDLE);

@@ -1,27 +1,9 @@
-/**
- * @file telemetry-renderer-health.test.ts
- * @description ISS-6331 — the `rendererHealth` diagnostics must survive BOTH
- * server boundaries a desktop renderer-health event crosses before it is logged:
- *
- *   1. `desktopTelemetryEventSchema` — the wire validator. The top-level
- *      diagnostics object strips unknown keys, and an unknown ENUM value drops
- *      the whole event as `telemetry.validation_failed`, so a producer-only
- *      `source` would make the signal vanish entirely rather than lose a field.
- *   2. `sanitizeDesktopTelemetryDiagnostics` — the redaction pass
- *      `handleTelemetryEvent` runs before logging. `detail` is the only free-text
- *      field on this family and gets the same `sanitizeTextTail` credential
- *      scrub `logTail`/`stderrTail` already get, so a producer-side regression or
- *      a version-skewed desktop build cannot put a credential-shaped line on a
- *      Datadog attribute. The desktop-side sanitizer is the first layer; this is
- *      the second, and the bounded fields around it must survive it untouched.
- */
 import { describe, expect, it } from "vitest";
 import { sanitizeDesktopTelemetryDiagnostics } from "../telemetry/emitter";
 import { RendererLoadFailureSource } from "../telemetry/renderer-load-failure-source";
 import { desktopTelemetryEventSchema } from "../telemetry/schema";
 import { TelemetryCategory } from "../telemetry/telemetry-category";
 
-/** A load failure as the desktop reporter emits it, already path-redacted. */
 const VALID_RENDERER_HEALTH = {
   reloadsInWindow: 2,
   source: RendererLoadFailureSource.DidFailLoad,
@@ -104,7 +86,6 @@ describe("rendererHealth server-side redaction (ISS-6331)", () => {
 
     const detail = sanitized?.rendererHealth?.detail;
     expect(detail).toBeDefined();
-    // Anchored on the surviving diagnosis so this cannot pass by being empty.
     expect(detail).toContain("Unable to load preload script");
     expect(detail).not.toContain("sk_live_abcdefghijklmnopqrstuvwxyz");
   });

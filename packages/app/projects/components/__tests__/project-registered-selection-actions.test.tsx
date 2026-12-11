@@ -2,6 +2,7 @@ import { ArtifactType } from "@repo/api/src/types/artifact";
 import { batchItemApplied } from "@repo/api/src/types/batch-mutation-result";
 import { BatchMutationRoute } from "@repo/api/src/types/batch-mutation-routes";
 import { DocumentStatus } from "@repo/api/src/types/document";
+import { BULK_REMOVE_TAG_ACTION_LABEL } from "@repo/app/tags/lib/bulk-tag-labels";
 import { TableBulkActionUndo } from "@repo/design-system/components/ui/table-bulk-actions";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen } from "@testing-library/react";
@@ -31,6 +32,11 @@ vi.mock("@repo/app/shared/api/use-api-client-optional", () => ({
 }));
 vi.mock("@repo/app/shared/feature-flags/use-feature-flag-enabled", () => ({
   useFeatureFlagEnabledOptional: () => true,
+  useFeatureFlagGateOptional: () => ({
+    enabled: false,
+    isReady: true,
+    isResolved: true,
+  }),
 }));
 vi.mock("@repo/app/documents/components/table/bulk-status-picker", () => ({
   BULK_STATUS_ACTION_ID: "bulk-status",
@@ -75,7 +81,7 @@ vi.mock("@repo/app/tags/components/bulk-tag-action", () => ({
       icon: null,
       id: "bulk-remove-tag",
       kind: "command",
-      label: "Remove Tag",
+      label: BULK_REMOVE_TAG_ACTION_LABEL,
       onSelect: vi.fn(),
       undo: TableBulkActionUndo.NotImplemented,
     },
@@ -124,10 +130,12 @@ describe("portable project list registry adoption", () => {
     renderSelectionActions();
     expect(screen.getByRole("button", { name: "Favorite" })).toBeVisible();
     expect(
-      screen.getByRole("button", { name: "Move to project" })
+      screen.getByRole("button", { name: "Move to Project" })
     ).toBeVisible();
     expect(screen.getByRole("button", { name: "Add Tag" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Remove Tag" })).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: BULK_REMOVE_TAG_ACTION_LABEL })
+    ).toBeVisible();
     expect(screen.getByRole("button", { name: "Assign owner" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Change Status" })).toBeVisible();
   });

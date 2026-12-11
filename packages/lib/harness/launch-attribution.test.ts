@@ -6,14 +6,6 @@ import {
   normalizeLaunchThreadSource,
 } from "./launch-attribution";
 
-/**
- * ISS-7259. The member list is written out by hand rather than derived from the
- * const object under test: deriving it would make this assertion restate whatever
- * the module currently exports, so deleting a member would keep it green. The
- * duplication IS the test — it is what makes a removed member fail here, and a
- * removed member is a value already persisted in metadata blobs and already
- * accepted by the `.strict()` worker boundary.
- */
 const EXPECTED_THREAD_SOURCES = ["user", "subagent", "unstated", "unknown"];
 
 describe("LaunchThreadSource", () => {
@@ -31,9 +23,6 @@ describe("normalizeLaunchThreadSource", () => {
   });
 
   it("reports an unrecognised value as Unknown, not as Unstated", () => {
-    // The distinction this asserts is the whole point of having both members:
-    // a harness that renames `subagent` must not become indistinguishable from
-    // one that never stamped a spawn word at all.
     expect(normalizeLaunchThreadSource("orchestrator")).toBe(
       LaunchThreadSource.Unknown
     );
@@ -44,8 +33,6 @@ describe("normalizeLaunchThreadSource", () => {
   });
 
   it("degrades a malformed non-string to Unstated instead of throwing", () => {
-    // Reachable: this value comes from transcript JSON, which the type system
-    // does not constrain.
     expect(normalizeLaunchThreadSource(7)).toBe(LaunchThreadSource.Unstated);
     expect(normalizeLaunchThreadSource(null)).toBe(LaunchThreadSource.Unstated);
     expect(normalizeLaunchThreadSource({ thread_source: "user" })).toBe(
@@ -60,9 +47,6 @@ describe("buildHarnessLaunchAttribution", () => {
   });
 
   it("does not manufacture a facet from a bare Unstated spawn word", () => {
-    // If it did, every session in the corpus would gain a metadata key that
-    // states nothing, and unattributed sessions would stop round-tripping
-    // byte-identically.
     expect(
       buildHarnessLaunchAttribution({
         threadSource: LaunchThreadSource.Unstated,
@@ -86,11 +70,6 @@ describe("buildHarnessLaunchAttribution", () => {
   });
 
   it("never emits an orphan observedSkillCount when the skill name is dropped", () => {
-    // `observedSkillCount` is documented as present whenever
-    // `firstAttributedSkill` is, and this is the shared choke point BOTH parsers
-    // route through — so the invariant is enforced where it cannot be bypassed
-    // by a future producer, not only at the Claude accumulator that feeds it.
-    // A count with no name asserts a skill was observed and cannot say which.
     expect(
       buildHarnessLaunchAttribution({
         firstAttributedSkill: "x".repeat(
@@ -102,8 +81,6 @@ describe("buildHarnessLaunchAttribution", () => {
   });
 
   it("drops an orphan count but keeps the rest of the facet", () => {
-    // The count must not take unrelated members down with it: dropping the pair
-    // is a repair of one fact, not a reason to discard the whole record.
     expect(
       buildHarnessLaunchAttribution({
         threadSource: LaunchThreadSource.Subagent,
@@ -127,8 +104,6 @@ describe("buildHarnessLaunchAttribution", () => {
       parentThreadId: "",
     });
 
-    // The desktop → cloud contract is omission: a version-skewed reader must be
-    // able to tell "not captured" from "captured as empty".
     expect(facet).toEqual({
       threadSource: LaunchThreadSource.Subagent,
       agentRole: "review-soul",
@@ -144,8 +119,6 @@ describe("buildHarnessLaunchAttribution", () => {
       agentRole: "review-soul",
     });
 
-    // Dropped, not truncated: a clipped identifier is a DIFFERENT identifier,
-    // and a wrong attribution is worse than a missing one.
     expect(facet).toEqual({
       threadSource: LaunchThreadSource.Subagent,
       agentRole: "review-soul",
@@ -153,7 +126,6 @@ describe("buildHarnessLaunchAttribution", () => {
   });
 
   it("keeps a string exactly at the cap, so the bound is inclusive", () => {
-    // The positive sibling: without it, a cap of 0 would pass the test above.
     const atCap = "x".repeat(MAX_LAUNCH_ATTRIBUTION_VALUE_CHARS);
     expect(
       buildHarnessLaunchAttribution({
@@ -167,11 +139,6 @@ describe("buildHarnessLaunchAttribution", () => {
   });
 
   it("never emits the position pair without the skill it positions", () => {
-    // ISS-7508. The index and its denominator are numbers ABOUT a skill, so the
-    // cap that drops an unnameable name has to drop them too — exactly as it
-    // drops `observedSkillCount`. An orphan "record 5 of 9" asserts that
-    // something was attributed there and cannot say what, which no reader can
-    // tell from a genuine position.
     expect(
       buildHarnessLaunchAttribution({
         firstAttributedSkill: "x".repeat(
@@ -184,9 +151,6 @@ describe("buildHarnessLaunchAttribution", () => {
   });
 
   it("keeps the position pair alongside a skill it can name", () => {
-    // The positive sibling on the same shape: the guard above must drop the pair
-    // for want of a NAME, not reject the members outright. Without this, a
-    // builder that never emitted either would pass the negative case.
     expect(
       buildHarnessLaunchAttribution({
         firstAttributedSkill: "cl-produce",
@@ -204,8 +168,6 @@ describe("buildHarnessLaunchAttribution", () => {
   });
 
   it("drops an orphan position pair without taking the rest of the facet with it", () => {
-    // Same repair rule the orphan count follows: losing one fact is not a reason
-    // to discard a Codex spawn word that was stated independently of it.
     const facet = buildHarnessLaunchAttribution({
       threadSource: LaunchThreadSource.Subagent,
       firstAttributedRecordIndex: 5,

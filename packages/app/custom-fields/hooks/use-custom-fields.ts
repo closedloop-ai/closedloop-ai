@@ -2,12 +2,10 @@
 
 import type { ArtifactStatusEditSurface } from "@repo/api/src/types/artifact-status-contract";
 import type {
-  AttachCustomFieldInput,
   CreateCustomFieldInput,
   CreateEnumOptionInput,
   CustomFieldEnumOption,
   CustomFieldReferenceSearchResponse,
-  CustomFieldSettingWithOptions,
   CustomFieldWithOptions,
   UpdateCustomFieldInput,
   UpdateEnumOptionInput,
@@ -16,8 +14,7 @@ import {
   CUSTOM_FIELD_ENTITY_API_SEGMENT,
   CustomFieldEntityType,
 } from "@repo/api/src/types/custom-field";
-// Cross-slice: custom fields attach to documents and projects, so field
-// definition/value mutations invalidate those entities' query caches.
+
 import { invalidateDocumentCustomFieldWriteViewFamilies } from "@repo/app/documents/hooks/bulk-artifact-invalidation";
 import { documentKeys } from "@repo/app/documents/hooks/document-keys";
 import { projectKeys } from "@repo/app/projects/hooks/project-keys";
@@ -35,7 +32,6 @@ import {
 } from "@tanstack/react-query";
 import { useCallback } from "react";
 
-// Query keys
 export const customFieldKeys = {
   all: ["custom-fields"] as const,
   lists: () => [...customFieldKeys.all, "list"] as const,
@@ -51,8 +47,6 @@ export const customFieldKeys = {
     [...customFieldKeys.all, "values", entityType, entityId] as const,
 };
 
-// Queries
-
 export function useCustomFields(
   options?: Omit<
     UseQueryOptions<CustomFieldWithOptions[]>,
@@ -66,21 +60,6 @@ export function useCustomFields(
     queryFn: () => apiClient.get<CustomFieldWithOptions[]>("/custom-fields"),
     ...options,
   });
-}
-
-/**
- * Returns custom fields that have the given entity type in their entityTypes array.
- * Filters client-side from the org-scoped list (small dataset, avoids extra endpoint).
- */
-export function useCustomFieldsForEntityType(
-  entityType: CustomFieldEntityType,
-  options?: { enabled?: boolean }
-) {
-  const query = useCustomFields(options);
-  const filtered = (query.data ?? []).filter((f) =>
-    (f.entityTypes ?? []).includes(entityType)
-  );
-  return { ...query, data: filtered };
 }
 
 export function useCustomFieldEnumOptions(
@@ -102,29 +81,6 @@ export function useCustomFieldEnumOptions(
     ...options,
   });
 }
-
-export function useCustomFieldSettings(
-  entityType: CustomFieldEntityType,
-  entityId: string,
-  options?: Omit<
-    UseQueryOptions<CustomFieldSettingWithOptions[]>,
-    "queryKey" | "queryFn"
-  >
-) {
-  const apiClient = useApiClient();
-
-  return useQuery({
-    queryKey: customFieldKeys.settings(entityType, entityId),
-    queryFn: () =>
-      apiClient.get<CustomFieldSettingWithOptions[]>(
-        `/${CUSTOM_FIELD_ENTITY_API_SEGMENT[entityType]}/${entityId}/custom-field-settings`
-      ),
-    enabled: !!entityType && !!entityId,
-    ...options,
-  });
-}
-
-// Mutations
 
 export function useCreateCustomField() {
   const queryClient = useQueryClient();
@@ -174,16 +130,6 @@ export function useDeleteCustomField(options?: Readonly<MutationToastOptions>) {
   });
 }
 
-/**
- * The entity detail query key whose cache a custom-field write invalidates, or
- * `null` when this entity type has no detail cache carrying custom fields.
- *
- * Sessions and Branches return `null` deliberately: their detail responses do
- * not embed `customFields` (ISS-7209 gave them a separate values sub-resource
- * instead), so there is nothing to invalidate. Returning a documents key for
- * them — which is what the old `if Project … else documents` shape did — would
- * evict an unrelated document from cache and still miss the real one.
- */
 function getEntityDetailKey(
   entityType: CustomFieldEntityType,
   entityId: string
@@ -197,56 +143,10 @@ function getEntityDetailKey(
     case CustomFieldEntityType.Branch:
       return null;
     default: {
-      // Adding an entity type must fail typecheck here rather than silently
-      // resolve to "no cache to invalidate", which reads as a working write
-      // whose stale detail view never refreshes.
       const exhaustive: never = entityType;
       return exhaustive;
     }
   }
-}
-
-export function useAttachCustomField(
-  entityType: CustomFieldEntityType,
-  entityId: string
-) {
-  const queryClient = useQueryClient();
-  const apiClient = useApiClient();
-
-  return useMutation({
-    mutationFn: (input: AttachCustomFieldInput) =>
-      apiClient.post<CustomFieldSettingWithOptions>(
-        `/${CUSTOM_FIELD_ENTITY_API_SEGMENT[entityType]}/${entityId}/custom-field-settings`,
-        input
-      ),
-    onSuccess: () => {
-      queryClient.invalidateQueries({
-        queryKey: customFieldKeys.settings(entityType, entityId),
-      });
-      invalidateEntityDetail(queryClient, entityType, entityId);
-    },
-  });
-}
-
-export function useDetachCustomField(
-  entityType: CustomFieldEntityType,
-  entityId: string
-) {
-  const queryClient = useQueryClient();
-  const apiClient = useApiClient();
-
-  return useMutation({
-    mutationFn: (customFieldId: string) =>
-      apiClient.delete<{ deleted: true }>(
-        `/${CUSTOM_FIELD_ENTITY_API_SEGMENT[entityType]}/${entityId}/custom-field-settings/${customFieldId}`
-      ),
-    onSuccess: () => {
-      queryClient.invalidateQueries({
-        queryKey: customFieldKeys.settings(entityType, entityId),
-      });
-      invalidateEntityDetail(queryClient, entityType, entityId);
-    },
-  });
 }
 
 export function useUpdateCustomFieldValue(
@@ -273,8 +173,7 @@ export function useUpdateCustomFieldValue(
         value,
         surface
       ),
-    // The entity is captured at mutate time: a rerender with another entity
-    // must not end a different entity's count.
+
     onMutate: () => {
       beginCustomFieldValueWrite(queryClient, entityType, entityId);
       return { entityId, entityType };
@@ -404,13 +303,6 @@ export function useReorderEnumOptions(fieldId: string) {
   });
 }
 
-/**
- * Whether this entity type writes its custom field values through the dedicated
- * `custom-field-values` sub-resource rather than its own entity PUT body.
- *
- * Exhaustive so a new entity type has to state which write shape it uses; the
- * server mounts only one of the two per type, and picking wrong is a 405.
- */
 function hasEntityValueSubresource(entityType: CustomFieldEntityType): boolean {
   switch (entityType) {
     case CustomFieldEntityType.Session:
@@ -420,16 +312,12 @@ function hasEntityValueSubresource(entityType: CustomFieldEntityType): boolean {
     case CustomFieldEntityType.Document:
       return false;
     default: {
-      // Adding an entity type must fail typecheck here rather than silently
-      // default to the entity PUT body, which the server does not mount for a
-      // type that has a values sub-resource — every value write would 405.
       const exhaustive: never = entityType;
       return exhaustive;
     }
   }
 }
 
-/** Invalidates an entity's detail cache, when it has one carrying custom fields. */
 function invalidateEntityDetail(
   queryClient: ReturnType<typeof useQueryClient>,
   entityType: CustomFieldEntityType,
@@ -441,7 +329,6 @@ function invalidateEntityDetail(
   }
 }
 
-/** Writes one custom field value on one entity, through the route its type mounts. */
 export function putCustomFieldValue(
   apiClient: ReturnType<typeof useApiClient>,
   entityType: CustomFieldEntityType,
@@ -451,10 +338,7 @@ export function putCustomFieldValue(
   surface?: ArtifactStatusEditSurface
 ) {
   const segment = CUSTOM_FIELD_ENTITY_API_SEGMENT[entityType];
-  // Projects and Documents carry their values in their own PUT body; they
-  // have a mutable representation to hang them off. Sessions and Branches
-  // do not, so ISS-7209 gave them a dedicated values sub-resource — writing
-  // one through the entity PUT would 405, since neither route accepts one.
+
   if (hasEntityValueSubresource(entityType)) {
     return apiClient.put(
       `/${segment}/${entityId}/custom-field-values/${fieldId}`,
@@ -467,7 +351,6 @@ export function putCustomFieldValue(
   });
 }
 
-/** Refetches what a custom field value write changes: the values and the entity detail. */
 export function invalidateCustomFieldValueReads(
   queryClient: ReturnType<typeof useQueryClient>,
   entityType: CustomFieldEntityType,
@@ -482,12 +365,6 @@ export function invalidateCustomFieldValueReads(
   }
 }
 
-/**
- * Counts one more value write in flight on an entity; each is ended by
- * {@link endCustomFieldValueWrite}. The Details tab's typed and menu editors
- * share this count (ISS-12302), so a read cannot land while either path still
- * has a write queued and replace that write's optimistic value.
- */
 export function beginCustomFieldValueWrite(
   queryClient: ReturnType<typeof useQueryClient>,
   entityType: CustomFieldEntityType,
@@ -502,7 +379,6 @@ export function beginCustomFieldValueWrite(
   counts.set(key, (counts.get(key) ?? 0) + 1);
 }
 
-/** Ends one value write; the last one out reads the entity's values again. */
 export function endCustomFieldValueWrite(
   queryClient: ReturnType<typeof useQueryClient>,
   entityType: CustomFieldEntityType,
@@ -526,8 +402,6 @@ function valueWriteKey(
   return `${entityType}:${entityId}`;
 }
 
-// An entity's entry leaves when its count reaches zero, so each client holds
-// only the entities with a write in flight.
 const valueWritesInFlight = new WeakMap<
   ReturnType<typeof useQueryClient>,
   Map<string, number>

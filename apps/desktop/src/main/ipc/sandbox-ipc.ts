@@ -11,7 +11,6 @@ type IpcMainLike = {
 };
 
 type SandboxIpcDeps = {
-  /** Reject IPC events whose sender is not the trusted renderer window. */
   isTrustedSender: (sender: unknown) => boolean;
 };
 
@@ -20,8 +19,6 @@ export function registerSandboxIpcHandlers(
   deps: SandboxIpcDeps
 ): void {
   ipcMainLike.handle(SandboxIpcChannel.PickSandboxDirectory, async (event) => {
-    // Gate on sender trust like the other desktop:* handlers so an untrusted
-    // frame cannot pop the native directory picker.
     assertTrustedIpcSender(deps.isTrustedSender, event);
     const result = await dialog.showOpenDialog({
       properties: ["openDirectory", "createDirectory"],
@@ -34,8 +31,6 @@ export function registerSandboxIpcHandlers(
   ipcMainLike.handle(
     SandboxIpcChannel.InspectSandboxPath,
     (event, targetPath) => {
-      // Gate on sender trust so an untrusted frame cannot probe arbitrary
-      // filesystem paths for git repositories via the renderer-supplied path.
       assertTrustedIpcSender(deps.isTrustedSender, event);
       if (typeof targetPath !== "string") {
         return null;

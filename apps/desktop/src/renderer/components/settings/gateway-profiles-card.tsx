@@ -22,17 +22,6 @@ import {
   type GatewayProfileRowData,
 } from "./gateway-profile-row";
 
-/**
- * ISS-7043: Settings → Relay/Gateway "Gateway Profiles" — the saved-profile
- * list plus the two editors over it (the New-profile dialog and the
- * selected-profile form), and the apply/rename/delete/save IPC around them.
- *
- * Extracted verbatim from SettingsPanel.tsx so
- * that file trends smaller per the repo file-size discipline. Profile CRUD is
- * the one part of the Relay/Gateway tab with its own dialog and its own
- * multi-row busy/error state, which is why it splits here rather than staying
- * with the tab's connection toggles.
- */
 export function GatewayProfilesCard({
   settings,
   onSettingsChange,
@@ -57,11 +46,6 @@ export function GatewayProfilesCard({
   const [selectedForm, setSelectedForm] = useState<GatewayProfileFormState>(
     () => getProfileFormState(selectedProfile, settings)
   );
-  // ISS-4577 (whitlockk review): the per-profile sandbox field reports whether its
-  // current value is a KNOWN-invalid path (settled risky root / missing dir).
-  // The New-profile dialog and the selected-profile editor each gate their Save
-  // on it so an invalid sandbox can no longer be persisted despite the inline
-  // warning. Blank (inherit the global sandbox) is never invalid.
   const [newProfileSandboxInvalid, setNewProfileSandboxInvalid] =
     useState(false);
   const [selectedProfileSandboxInvalid, setSelectedProfileSandboxInvalid] =
@@ -185,14 +169,12 @@ export function GatewayProfilesCard({
     try {
       const payload: {
         name: string;
-        relayOrigin: string;
         apiOrigin: string;
         webAppOrigin: string;
         apiKey?: string;
         sandboxBaseDirectory?: string;
       } = {
         name: newProfileForm.name,
-        relayOrigin: newProfileForm.relayOrigin,
         apiOrigin: newProfileForm.apiOrigin,
         webAppOrigin: newProfileForm.webAppOrigin,
       };
@@ -229,7 +211,6 @@ export function GatewayProfilesCard({
       const payload: {
         id: string;
         name: string;
-        relayOrigin: string;
         apiOrigin: string;
         webAppOrigin: string;
         apiKey?: string;
@@ -237,7 +218,6 @@ export function GatewayProfilesCard({
       } = {
         id: selectedProfile.id,
         name: selectedForm.name,
-        relayOrigin: selectedForm.relayOrigin,
         apiOrigin: selectedForm.apiOrigin,
         webAppOrigin: selectedForm.webAppOrigin,
       };
@@ -464,7 +444,4 @@ export function GatewayProfilesCard({
   );
 }
 
-// Same reason as GATEWAY_PROFILE_ROW_TEST_ID: the card renders the connection
-// form twice at once, so every editor query must be scoped, and a utility class
-// is not a contract.
 export const GATEWAY_PROFILE_EDITOR_TEST_ID = "gateway-profile-editor";

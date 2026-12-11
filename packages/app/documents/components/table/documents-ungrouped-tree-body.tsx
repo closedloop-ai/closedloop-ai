@@ -20,6 +20,7 @@ import {
 import type { DocumentColumn } from "@repo/app/shared/hooks/use-column-visibility";
 import type { HierarchyPlacementDirection } from "@repo/app/shared/lib/hierarchy-placement";
 import { manualReorderHandleLabel } from "@repo/app/shared/lib/manual-reorder-handle-label";
+import type { RowContextMenu } from "@repo/design-system/components/ui/row-context-menu";
 import {
   SortableSubtree,
   type SortableSubtreeRoot,
@@ -41,7 +42,7 @@ export type DocumentsUngroupedTreeBodyProps = {
   selectedIds?: ReadonlySet<string>;
   selectMode?: boolean;
   onSelectionChange?: DocumentRowSelectionChange;
-  renderRowActions?: (item: DocumentRowItem) => ReactNode;
+  contextMenu?: RowContextMenu<DocumentRowItem>;
   parentMap: ReadonlyMap<string, { title: string; href: string | null }>;
   visibleColumns: DocumentColumn[];
   showCheckbox?: boolean;
@@ -58,7 +59,6 @@ export type DocumentsUngroupedTreeBodyProps = {
   insideAriaTable?: boolean;
 };
 
-/** Ungrouped document cells adapt the grid's lineage walk and whole-subtree sortable primitive. */
 export function DocumentsUngroupedTreeBody(
   props: DocumentsUngroupedTreeBodyProps
 ) {
@@ -220,7 +220,6 @@ function handlePlacementKeyDown(
   props.onKeyboardPlacement?.(rowId, direction);
 }
 
-/** Resolve the existing keyboard placement chords for either document tree host. */
 export function placementDirection(
   event: KeyboardEvent<HTMLButtonElement>
 ): HierarchyPlacementDirection | null {
@@ -239,7 +238,6 @@ export function placementDirection(
   return event.key === "ArrowRight" ? "in" : null;
 }
 
-/** Partition the shared walk at its root boundaries without traversing descendants again. */
 function partitionRootSubtrees(
   rows: GridRenderRow<DocumentRowItem>[]
 ): GridRenderRow<DocumentRowItem>[][] {
@@ -264,7 +262,7 @@ function renderDocumentTreeRow(
     onSelectionChange,
     parentMap,
     rankInteractionMode,
-    renderRowActions,
+    contextMenu,
     selectedIds,
     selectMode,
     showCheckbox = false,
@@ -278,7 +276,7 @@ function renderDocumentTreeRow(
   const hasChildren = tree?.hasChildren ?? false;
   return (
     <DocumentRow
-      cardFallback={false}
+      contextMenu={contextMenu}
       dragHandle={isChild && !manualPlacementEnabled ? undefined : dragHandle}
       editHandlers={isDocumentRowItem(item) ? editHandlers : undefined}
       indentDepth={(tree?.level ?? FIRST_TREE_LEVEL) - FIRST_TREE_LEVEL}
@@ -287,7 +285,6 @@ function renderDocumentTreeRow(
       isSelected={selectedIds?.has(rowId) ?? false}
       item={item}
       key={rowId}
-      moreMenuContent={renderRowActions?.(item)}
       onSelectionChange={onSelectionChange}
       onToggleExpand={hasChildren ? () => toggleRow(rowId) : undefined}
       parentHref={parentMap.get(rowId)?.href}

@@ -179,8 +179,6 @@ describe("session semantics", () => {
     const { client, welcome } = await connectedClient(
       await tokenFor(ORG_A, USER_A)
     );
-    // A transport drop, not a client disconnect: only an involuntary
-    // disconnect is ever eligible for state recovery.
     const dropped = nextEvent<string>(client, "disconnect");
     client.io.engine.close();
     await dropped;
@@ -315,8 +313,6 @@ describe("rt:join, rt:leave and rt:refresh acknowledgements", () => {
       const { client } = await connectedClient(await tokenFor(ORG_A, USER_A));
       const fresh = await tokenFor(ORG_A, USER_A);
       const expired = nextEvent<unknown>(client, RealtimeEvent.Error);
-      // The service clock now reads past the fresh token's exp, so only a
-      // timer the refresh re-arms fires; the one armed at connect is ~10 min out.
       clockSkewMs = (REALTIME_TOKEN_TTL_SECONDS + 1) * 1000;
 
       await emitWithAck(client, RealtimeEvent.Refresh, { token: fresh });

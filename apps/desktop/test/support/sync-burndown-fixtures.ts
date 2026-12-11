@@ -1,16 +1,3 @@
-/**
- * @file sync-burndown-fixtures.ts
- * @description The shared burn-down test fixtures — the pinned sample instant,
- * the source keys one sample is scoped to, and a fully populated lane row for
- * the suites that call the pure detectors.
- *
- * Extracted (ISS-10060) when `sync-burndown-store.test.ts` reached the 1,000-line
- * ceiling. The source keys and the sample instant are shared rather than copied because a
- * burn-down read that is scoped to a DIFFERENT key than the rows were seeded under
- * silently measures nothing and reports zero, which is the one failure a copied
- * constant would hide.
- */
-
 import { SESSION_STATUS } from "@repo/api/src/types/session-status";
 import { AGENT_COMPONENT_INVOCATION_SYNC_SOURCE_KEY } from "../../src/main/agent-sync/agent-component-invocation-sync-constants.js";
 import type { SignedInUserIdentity } from "../../src/main/util/user-identity.js";
@@ -29,17 +16,10 @@ export const SESSION_SOURCE_KEY = "agent_sessions:ct-1";
 export const DELIVERY_SOURCE_KEY = `${AGENT_COMPONENT_INVOCATION_SYNC_SOURCE_KEY}:ct-1`;
 export const COMPONENT_SOURCE_KEY = "agent_components:v3:ct-1";
 
-/**
- * ISS-5973: the instant every sample is taken at. Pinned rather than read from
- * the wall clock, because `readyPending` is a deadline COMPARISON and a test
- * that straddles the boundary by real time is a flake waiting to happen.
- */
 export const SAMPLE_NOW = "2026-08-06T12:00:00.000Z";
 
-/** The one method these seeds need from the libSQL handle. */
 export type DbRun = { run(sql: string, ...params: unknown[]): Promise<void> };
 
-/** The query shape one burn-down sample is read with. */
 export function burndownQuery(nowIso: string = SAMPLE_NOW) {
   return {
     sessionSourceKey: SESSION_SOURCE_KEY,
@@ -52,11 +32,6 @@ export function burndownQuery(nowIso: string = SAMPLE_NOW) {
   };
 }
 
-/**
- * A drained session-lane row with a written cursor. Shared by
- * `sync-burndown-contract.test.ts` and
- * `sync-burndown-cursor-stall-steady-drain.test.ts` (ISS-10429).
- */
 export function burndownLane(
   overrides: Partial<SyncLaneBurndown> = {}
 ): SyncLaneBurndown {
@@ -86,17 +61,11 @@ export function burndownLane(
   };
 }
 
-/**
- * One template-key session that is genuinely owed: a `pending` outbox part plus
- * the cursor row the lane's own pending-template predicate joins against.
- */
 export async function seedOwedTemplateSession(
   db: DbRun,
   sessionId: string,
-  /** ISS-7096: the local session row's owner pair; omitted leaves it unstamped. */
   owner?: SignedInUserIdentity
 ): Promise<void> {
-  // Owed backlog belongs to a live parent; absent-parent templates are zombies.
   await db.run(
     "INSERT INTO sessions (id, status, user_id, organization_id) VALUES (?, ?, ?, ?)",
     sessionId,

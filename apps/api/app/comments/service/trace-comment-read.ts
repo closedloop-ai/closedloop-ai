@@ -13,12 +13,6 @@ import { TRACE_COMMENT_TARGET_THREAD_LIMIT } from "./trace-comment-thread-limit"
 
 type TraceReadClient = Pick<TransactionClient, "commentThread" | "user">;
 
-/**
- * The legacy trace-comment GET: one page of the oldest
- * {@link TRACE_COMMENT_TARGET_THREAD_LIMIT} threads on one surface, read
- * through the same row query the unified list pages with (PLN-2121
- * decision 10). Installed desktop builds read and prune against this cap.
- */
 export async function readTraceCommentPage(
   db: TraceReadClient,
   input: {
@@ -63,7 +57,6 @@ export async function readTraceCommentPage(
   );
 }
 
-/** A command's result as the legacy single `TraceComment` it has always answered. */
 export function presentTraceComment(input: {
   organizationId: string;
   viewerUserId: string;
@@ -98,7 +91,6 @@ export function presentTraceComment(input: {
   };
 }
 
-/** A sync-state command's result as the legacy refreshed collection. */
 export function presentTraceCommentPage(input: {
   organizationId: string;
   viewerUserId: string;

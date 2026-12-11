@@ -1,18 +1,3 @@
-/**
- * @file agent-component-dead-letter-durability.test.ts
- * @description ISS-8593 coverage for the DURABILITY half of the component-sync
- * dead-letter tracker, split out of `agent-component-sync-dead-letter.test.ts`
- * (which owns the ISS-4542 state machine) to keep both files under the 1000-line
- * ceiling and to give this contract its own home.
- *
- * What it pins: the snapshot carries each id's `attempts`, `tombstoned` flag and
- * absolute retry deadline; a restart RESUMES that deadline (clamped at both
- * ends) instead of restarting its clock, so time the app spent closed counts;
- * the size cap never evicts an entry nothing else can re-drive, and when it can
- * free no safe slot it refuses the admission AND holds the cursor; and the
- * persisted-record codec rejects the whole impossible set for `attempts` while
- * keeping healthy siblings.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { ComponentDeadLetterRecord } from "../src/main/agent-sync/agent-component-dead-letter-persistence.js";
@@ -47,7 +32,6 @@ const DRAIN_SOURCE_KEY = buildAgentComponentSyncSourceKey(DRAIN_TARGET);
 const POISON_ID = "poison-drained";
 const POISON_TS = "2026-08-20T10:00:00.000Z";
 
-/** Drive `id` all the way to dead-lettered on its own keyset boundary. */
 function deadLetterOnce(
   tracker: ComponentSyncDeadLetterTracker,
   id: string,
@@ -64,13 +48,10 @@ test("ISS-8593 durability: a restart RESUMES an id's backoff instead of resettin
   const tracker = new ComponentSyncDeadLetterTracker();
   const now = 11_000_000;
   deadLetterOnce(tracker, "a", now);
-  // Two failed re-attempts: "a" now sits two rungs up the doubling ladder.
   tracker.noteReattemptResult(["a"], false, now);
   tracker.noteReattemptResult(["a"], false, now);
 
   const snapshot = tracker.deadLetterState();
-  // 10 minutes: the 5-minute base doubled once for the second attempt, written
-  // out here rather than read from the ladder under test.
   const SECOND_ATTEMPT_WINDOW_MS = 10 * 60 * 1000;
   assert.deepEqual(
     snapshot,
@@ -85,7 +66,6 @@ test("ISS-8593 durability: a restart RESUMES an id's backoff instead of resettin
     "the durable snapshot carries the earned attempt count and the deadline it is waiting on, not just the id"
   );
 
-  // Restart PART-WAY through that window: one minute of it has elapsed.
   const afterRestart = new ComponentSyncDeadLetterTracker();
   const restartAt = now + 60_000;
   afterRestart.seedDeadLetters(
@@ -142,8 +122,6 @@ test("ISS-8593 durability: a restart un-quarantines a parked id at its earned ba
     restartAt,
     snapshot
   );
-  // Independently written: five attempts is the 5-minute base doubled four
-  // times — 80 minutes, still well under the 24h ceiling.
   const RESUMED_WINDOW_MS = 80 * 60 * 1000;
   assert.deepEqual(
     afterRestart.takeDueDeadLetters(restartAt, 10),
@@ -161,7 +139,6 @@ test("ISS-8593 cap: a tombstoned entry is retained while re-drivable entries giv
   const tracker = new ComponentSyncDeadLetterTracker();
   const now = 13_000_000;
   const tombstone = "uninstalled-1";
-  // Admitted FIRST, so under the old oldest-first rule it was the first victim.
   deadLetterOnce(tracker, tombstone, now, new Set([tombstone]));
   for (let i = 0; i < COMPONENT_MAX_DEAD_LETTERED_IDS + 25; i++) {
     deadLetterOnce(tracker, `live-${i}`, now);
@@ -303,9 +280,6 @@ test("ISS-8593 persistence: parseComponentDeadLetterRecords keeps a valid record
 });
 
 test("ISS-8593 persistence: an oversized dead_letter_attempts array is bounded before per-entry parsing", () => {
-  // The shape a corrupt or version-skewed row actually takes: far more entries
-  // than the tracker could ever retain, and every one of them INVALID — so a
-  // bound on the output count would still parse the whole payload.
   const oversized = Array.from(
     { length: COMPONENT_MAX_DEAD_LETTERED_IDS * 3 },
     (_unused, index) => ({ id: `id-${index}`, attempts: -1, tombstoned: false })
@@ -330,7 +304,6 @@ test("ISS-8593 persistence: an oversized dead_letter_attempts array is bounded b
     `at most the cap is READ (${parseCalls} of ${oversized.length}): entries past it could never have been retained, so parsing them is unbounded main-process work a corrupt row must not be able to spend`
   );
 
-  // The bound must not cost a healthy payload its bookkeeping.
   const healthy = Array.from(
     { length: COMPONENT_MAX_DEAD_LETTERED_IDS },
     (_unused, index) => ({ id: `ok-${index}`, attempts: 1, tombstoned: true })
@@ -342,9 +315,6 @@ test("ISS-8593 persistence: an oversized dead_letter_attempts array is bounded b
   );
 });
 
-/** Seed a tracker exactly the way `hydrateCursorFor` does, off one raw persisted
- * value, so these cases pin the composition the lane actually runs rather than a
- * hand-arranged flag. */
 function seedFromPersisted(
   ids: readonly string[],
   rawDeadLetterAttempts: unknown,
@@ -369,8 +339,6 @@ const tombstonedById = (tracker: ComponentSyncDeadLetterTracker) =>
   );
 
 test("ISS-8593 (marisolashgrove review): a DROPPED record seeds its id as tombstoned, and a surviving record still speaks for itself", () => {
-  // `corrupt` is the row the whole change exists to protect: its record is
-  // destroyed, so nothing left in the reply says it was ever tombstoned.
   const seeded = tombstonedById(
     seedFromPersisted(
       ["corrupt", "live", "stone"],
@@ -405,8 +373,6 @@ test("ISS-8593 (marisolashgrove review): a DROPPED record seeds its id as tombst
 });
 
 test("ISS-8593 (marisolashgrove review): with NOTHING dropped an unmatched id stays re-drivable, so a legacy cursor is not pinned forever", () => {
-  // The pre-migration-0080 shape: ids recorded, no bookkeeping to join to. No
-  // record was destroyed here — there was never one to destroy.
   assert.equal(
     tombstonedById(seedFromPersisted(["legacy-a", "legacy-b"], undefined)).get(
       "legacy-a"
@@ -415,8 +381,6 @@ test("ISS-8593 (marisolashgrove review): with NOTHING dropped an unmatched id st
     "an absent column is not a drop: every id seeds re-drivable, exactly as it did before ISS-8593"
   );
 
-  // A healthy array that simply does not mention every tracked id — the id was
-  // dead-lettered after the snapshot was written.
   const seeded = tombstonedById(
     seedFromPersisted(
       ["described", "newer"],
@@ -432,8 +396,6 @@ test("ISS-8593 (marisolashgrove review): with NOTHING dropped an unmatched id st
 });
 
 test("ISS-8593 (marisolashgrove review): the STORE's reported drop count fails closed, including when it is unreadable", () => {
-  // The case the separate field exists for: every entry was refused, so the
-  // records array is empty and OMITTED, while the ids still load.
   assert.equal(
     tombstonedById(seedFromPersisted(["orphan"], undefined, 3)).get("orphan"),
     true,
@@ -489,7 +451,6 @@ test("ISS-8593 persistence: a record naming an untracked id is ignored, and an i
 test("ISS-8593 cap: an entry tombstoned AFTER it was dead-lettered gains eviction protection without losing its backoff", () => {
   const tracker = new ComponentSyncDeadLetterTracker();
   const now = 17_000_000;
-  // Dead-lettered while still installed, then two failed re-attempts.
   deadLetterOnce(tracker, "a", now);
   tracker.noteReattemptResult(["a"], false, now);
   tracker.noteReattemptResult(["a"], false, now);
@@ -502,9 +463,6 @@ test("ISS-8593 cap: an entry tombstoned AFTER it was dead-lettered gains evictio
     [{ id: "a", attempts: 2, tombstoned: false }]
   );
 
-  // The user uninstalls it. The tombstone re-keys the row above the cursor, so
-  // the lane reads it again — and fails it again, this time knowing it is a
-  // tombstone.
   deadLetterOnce(tracker, "a", now, new Set(["a"]));
 
   assert.deepEqual(
@@ -517,8 +475,6 @@ test("ISS-8593 cap: an entry tombstoned AFTER it was dead-lettered gains evictio
     "the newly-learned tombstone flag is adopted while the earned attempt count is left alone"
   );
 
-  // And the protection is real, not just recorded: fill the cap with re-drivable
-  // entries and the tombstone is still the one that survives.
   for (let i = 0; i < COMPONENT_MAX_DEAD_LETTERED_IDS + 5; i++) {
     deadLetterOnce(tracker, `live-${i}`, now);
   }
@@ -534,7 +490,6 @@ test("ISS-8593 durability: time the app spent CLOSED counts toward the resumed w
   const tracker = new ComponentSyncDeadLetterTracker();
   const now = 18_000_000;
   deadLetterOnce(tracker, "a", now);
-  // Climb to attempt 8: a 640-minute window, far longer than a short app session.
   let clock = now;
   for (let i = 0; i < 8; i++) {
     clock += COMPONENT_DEAD_LETTER_RETRY_MAX_MS;
@@ -548,12 +503,10 @@ test("ISS-8593 durability: time the app spent CLOSED counts toward the resumed w
     "a quarantined entry records no finite deadline (Infinity is not a JSON number)"
   );
 
-  // Take an entry that is NOT quarantined so it carries a real deadline.
   const live = new ComponentSyncDeadLetterTracker();
   deadLetterOnce(live, "b", now);
   live.noteReattemptResult(["b"], false, now);
   const [record] = live.deadLetterState();
-  // Independently written: the first failed re-attempt's window is the 5-minute base.
   const FIVE_MINUTES_MS = 5 * 60 * 1000;
   assert.equal(
     record.retryAfterEpochMs,
@@ -561,7 +514,6 @@ test("ISS-8593 durability: time the app spent CLOSED counts toward the resumed w
     "the absolute deadline is what gets persisted, not a duration"
   );
 
-  // The app closes and reopens LATER than that deadline: the entry is due at once.
   const afterLongClose = new ComponentSyncDeadLetterTracker();
   const reopenLate = now + FIVE_MINUTES_MS + 1;
   afterLongClose.seedDeadLetters(["b"], reopenLate, [record]);
@@ -571,7 +523,6 @@ test("ISS-8593 durability: time the app spent CLOSED counts toward the resumed w
     "a deadline that elapsed while the app was closed comes back due — closed time counts"
   );
 
-  // The app reopens BEFORE the deadline: only the remainder is waited out.
   const afterShortClose = new ComponentSyncDeadLetterTracker();
   const reopenEarly = now + 60_000;
   afterShortClose.seedDeadLetters(["b"], reopenEarly, [record]);
@@ -591,7 +542,6 @@ test("ISS-8593 durability: a far-future or corrupt deadline is clamped to one wi
   const tracker = new ComponentSyncDeadLetterTracker();
   const now = 19_000_000;
   const YEAR_MS = 365 * 24 * 60 * 60 * 1000;
-  // A backwards clock change or a hand-edited row: a deadline a year out.
   tracker.seedDeadLetters(["a"], now, [
     {
       id: "a",
@@ -600,8 +550,6 @@ test("ISS-8593 durability: a far-future or corrupt deadline is clamped to one wi
       retryAfterEpochMs: now + YEAR_MS,
     },
   ]);
-  // Independently written: attempt 1's window is the 5-minute base, which is the
-  // most the clamp will honor.
   const FIVE_MINUTES_MS = 5 * 60 * 1000;
   assert.deepEqual(
     tracker.takeDueDeadLetters(now + FIVE_MINUTES_MS - 1, 10),
@@ -618,8 +566,6 @@ test("ISS-8593 durability: a far-future or corrupt deadline is clamped to one wi
 test("ISS-8593 persistence: seedDeadLetters tolerates a non-array records value from the db-host boundary", () => {
   const tracker = new ComponentSyncDeadLetterTracker();
   const now = 20_000_000;
-  // The component lane parses before seeding, but the tracker must not be the
-  // thing that throws a TypeError into the lane's tick if that ever regresses.
   tracker.seedDeadLetters(["a"], now, "not-an-array" as never);
   assert.deepEqual(
     tracker.deadLetterState().map((record) => record.id),
@@ -628,15 +574,6 @@ test("ISS-8593 persistence: seedDeadLetters tolerates a non-array records value 
   );
 });
 
-/**
- * ISS-8593 (whitlockk review): a lane over a MUTABLE in-memory `sync_state` store,
- * so a spec can tear the lane down and build a NEW one over the SAME durable
- * row — a restart, rather than a read-back inside the process that wrote it.
- *
- * `sendComponents` is switchable because the two halves of the drained-cursor
- * contract need opposite recovery outcomes from the same fixture: a rejection
- * (which advances `attempts`) and an acceptance (which removes the entry).
- */
 function makeDrainedLaneFixture(durableRows: Map<string, PersistedSyncState>) {
   const uploads: string[][] = [];
   let accept = false;
@@ -683,7 +620,6 @@ function makeDrainedLaneFixture(durableRows: Map<string, PersistedSyncState>) {
   };
 }
 
-/** Records on the durable row, keyed by id, after whatever ran last. */
 function durableRecordFor(
   durableRows: Map<string, PersistedSyncState>,
   id: string
@@ -694,10 +630,6 @@ function durableRecordFor(
   ).records.find((record) => record.id === id);
 }
 
-/**
- * Drive the poison row to dead-lettered (the cursor advances past it, which is
- * what persists the first snapshot), then drain once so the recovery pass runs.
- */
 async function driveToPostRecoveryDrain(
   fixture: ReturnType<typeof makeDrainedLaneFixture>
 ): Promise<void> {
@@ -712,16 +644,12 @@ test("ISS-8593 (whitlockk review): a FAILED drained re-attempt persists the adva
   const first = makeDrainedLaneFixture(durableRows);
   await driveToPostRecoveryDrain(first);
 
-  // The recovery pass re-attempted the id and was rejected, so the entry is now
-  // one attempt further along its ladder. That happened entirely in memory; the
-  // durable row is the only place it can survive the process.
   assert.equal(
     durableRecordFor(durableRows, POISON_ID)?.attempts,
     1,
     "the failed re-attempt reached the durable row (recovery advances no cursor, so nothing else would carry it)"
   );
 
-  // RESTART: a new lane over the same durable row, nothing shared in memory.
   const restarted = makeDrainedLaneFixture(durableRows);
   await restarted.runTick();
   await restarted.runTick();
@@ -739,7 +667,6 @@ test("ISS-8593 (whitlockk review): a SUCCEEDED drained re-attempt persists the r
   for (let i = 0; i < COMPONENT_DEAD_LETTER_FAILURE_THRESHOLD; i++) {
     await first.runTick();
   }
-  // The entry is dead-lettered at attempts 0 — due immediately once drained.
   first.acceptFromNowOn();
   await first.runTick();
 

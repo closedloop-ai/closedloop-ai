@@ -1,22 +1,3 @@
-/**
- * @file local-insights-population-residual.test.ts
- * @description ISS-9842 — the two capped category breakdowns carry the
- * population they are a prefix of, on every bucket, so the donut that draws
- * them can divide by the whole rather than by the rows that survived the LIMIT.
- *
- * `local-insights-cohort-fusion.test.ts` already pins that the KPI beside each
- * chart equals the whole population and not the displayed rows' sum. This file
- * pins the OTHER field the same window now feeds — `charts.*[i].population` —
- * and the ratio a wedge is drawn with. Kept separate because that suite is
- * 599 lines and asserts a different contract on a different field.
- *
- * Each fixture seeds MORE distinct groups than the LIMIT keeps (25 tools
- * against `LIMIT 20`, 15 event types against `LIMIT 12`), so the counterfactual
- * — divide the top wedge by the returned rows' sum — is a different number
- * from the population ratio, and a mapper that dropped the window columns
- * again would go red on every bucket.
- */
-
 import assert from "node:assert/strict";
 import { rm } from "node:fs/promises";
 import type {
@@ -45,30 +26,20 @@ afterAll(() => {
 });
 
 const NOW = new Date("2026-06-22T00:00:00.000Z");
-/** Inside the 30-day window. */
 const IN_WINDOW = "2026-06-20T10:00:00.000Z";
-/** Outside every window this suite queries. */
 const OUT_OF_WINDOW = "2025-01-05T10:00:00.000Z";
 
 const IN_SESSION = "population-in";
 const OUT_SESSION = "population-out";
 
-/** Production's `toolUsage` cap — more tools than this are seeded on purpose. */
 const TOOL_USAGE_LIMIT = 20;
-/** Production's `eventsByType` cap — more types than this are seeded. */
 const EVENTS_BY_TYPE_LIMIT = 12;
 
-/** `tool i` gets `TOOL_RUN_BASE - i` runs: strictly descending, no boundary tie. */
 const TOOL_COUNT = 25;
 const TOOL_RUN_BASE = 40;
 const toolRuns = (index: number) => TOOL_RUN_BASE - index;
 const toolName = (index: number) => `tool-${String(index).padStart(2, "0")}`;
 
-/**
- * `type i` gets `EVENT_TYPE_BASE - i` events; the LAST index is the
- * EMPTY-STRING type, which `GROUP BY` keeps as its own bucket, the LIMIT
- * discards, and the population must still count.
- */
 const EVENT_TYPE_COUNT = 15;
 const EVENT_TYPE_BASE = 30;
 const EMPTY_EVENT_TYPE_INDEX = EVENT_TYPE_COUNT - 1;
@@ -94,7 +65,6 @@ function kpiValue(
   return response.kpis.find((entry) => entry.key === key)?.value;
 }
 
-/** The population each bucket carries, in display order, for one deepEqual. */
 function populationsOf(
   buckets: readonly CategoryBucket[]
 ): (CategoryBucket["population"] | undefined)[] {
@@ -151,8 +121,6 @@ test("ISS-9842: toolUsage buckets carry the whole-population total and category 
         );
       }
     }
-    // Rows the population must NOT count: no tool name, an empty tool name,
-    // and a tool run on a session outside the window.
     await seedEvent(db, "ev-null", IN_SESSION, "Stop", null, IN_WINDOW);
     await seedEvent(db, "ev-blank", IN_SESSION, "Stop", "", IN_WINDOW);
     await seedEvent(
@@ -181,9 +149,6 @@ test("ISS-9842: toolUsage buckets carry the whole-population total and category 
     );
     assert.equal(kpiValue(agents, "tool-runs"), populationTotal);
 
-    // The wedge the ring draws for the busiest tool: its runs over the whole
-    // population. The counterfactual — over the rows that survived the LIMIT
-    // — is a strictly larger share, which is the overstatement this fixes.
     const top = displayed[0];
     assert.equal(top?.key, toolName(0));
     assert.equal(top?.population?.total, populationTotal);
@@ -235,7 +200,6 @@ test("ISS-9842: eventsByType buckets carry the whole-population total and catego
     const prefixSum = sumOf(EVENTS_BY_TYPE_LIMIT, eventTypeRuns);
 
     assert.equal(displayed.length, EVENTS_BY_TYPE_LIMIT);
-    // The empty-string type is outside the cut and inside the population.
     assert.ok(!displayed.some((bucket) => bucket.key === ""));
     assert.deepEqual(
       populationsOf(displayed),

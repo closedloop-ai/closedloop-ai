@@ -86,4 +86,26 @@ describe("BranchCommentsWorkspace read failure (ISS-12597)", () => {
       screen.getByRole("textbox", { name: "Comment on line 42" })
     ).toBeInTheDocument();
   });
+
+  it("renders the error notice in the same shell as the empty notice, not destructive text (ISS-7371)", () => {
+    const { container, rerender } = renderWorkspace({ comments: [] });
+    const emptyShell = container.querySelector(NOTICE_SHELL_SELECTOR);
+    expect(emptyShell).toHaveTextContent("No comments in this view");
+
+    rerender(
+      <BranchCommentsWorkspace
+        {...makeProps({ comments: [], hasError: true })}
+      />
+    );
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveAttribute("data-slot", "branch-comments-notice");
+    expect(alert.className).toBe(emptyShell?.className);
+    expect(alert.querySelector(".text-destructive")).toBeNull();
+    expect(alert).not.toHaveClass("text-destructive");
+    expect(alert.querySelector(WARNING_ICON_SELECTOR)).not.toBeNull();
+    expect(emptyShell?.querySelector(WARNING_ICON_SELECTOR)).toBeNull();
+  });
 });
+
+const NOTICE_SHELL_SELECTOR = '[data-slot="branch-comments-notice"]';
+const WARNING_ICON_SELECTOR = "svg.text-warning-foreground";

@@ -1,10 +1,3 @@
-/**
- * @file artifact-ref-extractor.test.ts
- * @description Unit tests for FEA-1684 artifact-ref-extractor.ts covering all ACs:
- * strict slug regex, code-fence/inline-code stripping, Closedloop URL extraction,
- * PR created-vs-referenced, MCP dual-pattern, primary selection, deduplication,
- * HARNESS_CAPABILITIES constant, and unclosed fence behaviour.
- */
 import assert from "node:assert/strict";
 import { ArtifactRefMethod } from "@repo/api/src/types/session-artifact-link";
 import { describe, test } from "vitest";
@@ -12,19 +5,13 @@ import { describe, test } from "vitest";
 const HEX_16_RE = /^[0-9a-f]{16}$/;
 
 import {
-  artifactLinkId,
   extractArtifactRefs,
-  HARNESS_CAPABILITIES,
   stripCodeFences,
 } from "../src/main/collectors/parsing/artifact-ref-extractor.js";
 import { EXTRACTOR_VERSION } from "../src/main/collectors/parsing/artifact-ref-extractor-version.js";
-import { extractLaunchMetadataRefs } from "../src/main/collectors/parsing/artifact-ref-launch-metadata.js";
+import { artifactLinkId } from "../src/main/collectors/parsing/artifact-ref-record.js";
 import type { NormalizedSession } from "../src/main/collectors/types.js";
 import { makeSession, NOW } from "./artifact-ref-session-fixture.js";
-
-// ---------------------------------------------------------------------------
-// AC 1-3: Strict slug regex positives
-// ---------------------------------------------------------------------------
 
 describe("strict slug regex — positives (AC 1-3)", () => {
   const validSlugs = [
@@ -35,9 +22,6 @@ describe("strict slug regex — positives (AC 1-3)", () => {
     "WRK-12",
     "SES-999",
     "FEA-12345",
-    // The digit run is unbounded on purpose: the family prefix is the gate, so a
-    // slug that outgrows any fixed width still extracts instead of silently
-    // vanishing from the link graph.
     "FEA-123456",
   ];
 
@@ -57,16 +41,12 @@ describe("strict slug regex — positives (AC 1-3)", () => {
   }
 });
 
-// ---------------------------------------------------------------------------
-// AC 2: Strict slug regex negatives
-// ---------------------------------------------------------------------------
-
 describe("strict slug regex — negatives (AC 2)", () => {
   const invalidSlugs = [
     "TASK-10",
     "BUG-123",
-    "fea-123", // lowercase
-    "FEA_123", // underscore separator
+    "fea-123",
+    "FEA_123",
     "HTTP-500",
     "JIRA-123",
     "AWS-456",
@@ -88,10 +68,6 @@ describe("strict slug regex — negatives (AC 2)", () => {
     });
   }
 });
-
-// ---------------------------------------------------------------------------
-// stripCodeFences — unit tests
-// ---------------------------------------------------------------------------
 
 describe("stripCodeFences", () => {
   test("removes lines inside triple-backtick fences", () => {
@@ -140,10 +116,6 @@ describe("stripCodeFences", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// AC 4: Code-fence stripping — integration with extractArtifactRefs
-// ---------------------------------------------------------------------------
-
 describe("AC 4: code-fence stripping in extractArtifactRefs", () => {
   test("slug inside triple-backtick fence in message is NOT extracted", () => {
     const session = makeSession({
@@ -184,10 +156,6 @@ describe("AC 4: code-fence stripping in extractArtifactRefs", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// AC 5: Inline code exclusion in extractArtifactRefs
-// ---------------------------------------------------------------------------
-
 describe("AC 5: inline code exclusion in extractArtifactRefs", () => {
   test("slug inside backtick inline code is NOT extracted", () => {
     const session = makeSession({
@@ -227,10 +195,6 @@ describe("AC 5: inline code exclusion in extractArtifactRefs", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// AC 7: Closedloop URL extraction with higher confidence than bare slug
-// ---------------------------------------------------------------------------
-
 describe("AC 7: Closedloop URL extraction", () => {
   test("URL in message text produces url_match confidence ref", () => {
     const session = makeSession({
@@ -253,8 +217,6 @@ describe("AC 7: Closedloop URL extraction", () => {
   });
 
   test("URL ref has higher confidence than bare slug ref for same artifact", () => {
-    // The session has both a URL (url_match) and a prose mention (slug_match_in_prose)
-    // After deduplication the url_match winner should survive
     const session = makeSession({
       messages: [
         {
@@ -266,10 +228,8 @@ describe("AC 7: Closedloop URL extraction", () => {
     });
     const refs = extractArtifactRefs(session, NOW);
     const forArtifact = refs.filter((r) => r.targetIdentity === "FEA-666");
-    // After dedup the "input|FEA-666" key should be kept with the higher confidence
     const inputRefs = forArtifact.filter((r) => r.relation === "input");
     assert.ok(inputRefs.length > 0);
-    // The surviving ref should be url_match (confidence rank 3) not slug_match_in_prose (rank 2)
     assert.equal(
       inputRefs[0].confidence,
       "url_match",
@@ -313,12 +273,6 @@ describe("AC 7: Closedloop URL extraction", () => {
     assert.ok(urlRefs.length > 0, "implementation-plans route should match");
   });
 });
-
-// ---------------------------------------------------------------------------
-// FEA-4137: Feature → Issue. The extractor accepts the canonical `ISS-` slug and
-// `/issues/` route path, while still accepting the legacy `FEA-` / `/features/`
-// forms (compat aliases resolving to the same numeric identity downstream).
-// ---------------------------------------------------------------------------
 
 describe("FEA-4137: ISS slug + /issues route extraction", () => {
   test("extracts a bare ISS-### slug from prose", () => {
@@ -377,10 +331,6 @@ describe("FEA-4137: ISS slug + /issues route extraction", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// AC 8: PR created-vs-referenced distinction
-// ---------------------------------------------------------------------------
-
 describe("AC 8: PR created-vs-referenced", () => {
   test("gh pr create output with new URL → relation=created", () => {
     const session = makeSession({
@@ -408,9 +358,6 @@ describe("AC 8: PR created-vs-referenced", () => {
           name: "Bash",
           timestamp: null,
           input: {
-            // A non-create, non-review command that merely mentions the URL —
-            // the plain "referenced" path (a `gh pr view/diff <n>` here would be
-            // a REVIEW; see the FEA-3585 block).
             command:
               "grep -r 'https://github.com/closedloop-ai/closedloop-ai/pull/77' .",
           },
@@ -424,7 +371,6 @@ describe("AC 8: PR created-vs-referenced", () => {
   });
 
   test("URL present in both input and output of gh pr create → relation=referenced", () => {
-    // When the URL is already in the input (e.g. passed as arg), it's not a creation
     const prUrl = "https://github.com/closedloop-ai/closedloop-ai/pull/55";
     const session = makeSession({
       toolUses: [
@@ -462,14 +408,14 @@ describe("AC 8: PR created-vs-referenced", () => {
 
   test("created PR uses exact --head evidence, never per-tool gitBranch", () => {
     const session = makeSession({
-      gitBranch: "main", // stale session START branch
+      gitBranch: "main",
       toolUses: [
         {
           name: "Bash",
           timestamp: null,
           input: { command: "gh pr create --head fea-real-head --fill" },
           output: "https://github.com/closedloop-ai/closedloop-ai/pull/42\n",
-          gitBranch: "fea-real-head", // the branch at creation time
+          gitBranch: "fea-real-head",
         },
       ],
     });
@@ -513,7 +459,6 @@ describe("AC 8: PR created-vs-referenced", () => {
     const refs = extractArtifactRefs(session, NOW);
     const prRef = refs.find((r) => r.targetKind === "pull_request");
     assert.equal(prRef?.relation, "referenced");
-    // A referenced PR is someone else's work — no head ref is attributed.
     assert.equal(prRef?.branchName, undefined);
   });
 
@@ -560,20 +505,11 @@ describe("AC 8: PR created-vs-referenced", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// FEA-3585: PR-review sessions link the REVIEWED PR with a `reviewed` relation,
-// not the merely-mentioned PR shown as `referenced`.
-// ---------------------------------------------------------------------------
-
 describe("FEA-3585: reviewed-PR relation", () => {
   const REPO = "closedloop-ai/closedloop-ai";
   const MENTIONS_2975 = `Please review, related to https://github.com/${REPO}/pull/2975`;
 
   test("review session links the REVIEWED PR (bare number), not the mentioned PR", () => {
-    // The dossier's exact bug shape: the session mentions #2975 (a full URL in
-    // prose/output) but actually REVIEWS #2990 via `gh pr view 2990` (bare
-    // number). Before the fix only #2975 was linked (referenced); now #2990 is
-    // linked as `reviewed`.
     const session = makeSession({
       cwd: "/work/closedloop-ai",
       artifacts: { prs: [], issues: [], repo: REPO },
@@ -596,8 +532,6 @@ describe("FEA-3585: reviewed-PR relation", () => {
     assert.equal(reviewed?.repoFullName, REPO);
     assert.equal(reviewed?.method, ArtifactRefMethod.PrReviewCommand);
 
-    // The merely-mentioned PR #2975 must NOT be the reviewed one; if present it
-    // is only `referenced`.
     const mentioned = prRefs.find((r) => r.prNumber === 2975);
     if (mentioned) {
       assert.equal(mentioned.relation, "referenced");
@@ -623,8 +557,6 @@ describe("FEA-3585: reviewed-PR relation", () => {
     const reviewed = prRefs.find((r) => r.prNumber === 2990);
     assert.ok(reviewed, "expected a reviewed PR ref");
     assert.equal(reviewed?.relation, "reviewed");
-    // No duplicate `referenced` row for the same PR (no double-count) even
-    // though the same PR may be echoed elsewhere.
     assert.equal(
       prRefs.filter((r) => r.prNumber === 2990).length,
       1,
@@ -751,7 +683,6 @@ describe("FEA-3585: reviewed-PR relation", () => {
   });
 
   test("bare-number review with NO session repo yields no synthesized ref", () => {
-    // Without a session repo, a bare number can't form a PR identity — no ref.
     const session = makeSession({
       artifacts: { prs: [], issues: [], repo: null },
       toolUses: [
@@ -774,8 +705,6 @@ describe("FEA-3585: reviewed-PR relation", () => {
         {
           name: "Bash",
           timestamp: null,
-          // The review command sits inside a quoted echo argument — a mention,
-          // not an executed review (same hardening as gh pr create detection).
           input: { command: `echo "run gh pr view 9001 to check"` },
         },
       ],
@@ -807,11 +736,6 @@ describe("FEA-3585: reviewed-PR relation", () => {
   });
 
   test("bare-number review with a bare cwd-basename repo yields NO repo-less ref", () => {
-    // FEA-3585 review fix (thread 2): extractRepoFromCwd yields a bare
-    // basename ("closedloop-ai", no owner) for session.artifacts.repo. A
-    // bare-number review must NOT borrow that as a PR identity — a repo-less
-    // "closedloop-ai#N" artifact can never reconcile to a real GitHub PR. The
-    // ref is skipped (same as the no-repo case), not minted with a bad slug.
     const session = makeSession({
       artifacts: { prs: [], issues: [], repo: "closedloop-ai" },
       toolUses: [
@@ -832,10 +756,6 @@ describe("FEA-3585: reviewed-PR relation", () => {
   });
 
   test("a PR URL in a sibling input field (description) does NOT hijack the reviewed identity", () => {
-    // FEA-3585 review fix (thread 1): the reviewed PR is the one named on the
-    // COMMAND LINE (#2990), never a URL that merely rides along in another
-    // input field such as the Bash tool's `description` (#9999). The
-    // description URL must not be substituted for the command's positional.
     const session = makeSession({
       artifacts: { prs: [], issues: [], repo: REPO },
       toolUses: [
@@ -857,7 +777,6 @@ describe("FEA-3585: reviewed-PR relation", () => {
     assert.ok(reviewed2990, "the command PR #2990 must be the reviewed one");
     assert.equal(reviewed2990?.relation, "reviewed");
 
-    // #9999 (the description-only URL) must NEVER be classified as reviewed.
     const reviewed9999 = prRefs.find(
       (r) => r.prNumber === 9999 && r.relation === "reviewed"
     );
@@ -869,23 +788,10 @@ describe("FEA-3585: reviewed-PR relation", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// FEA-3851: a bundled tool-use (`gh pr view <A> && gh pr review <B>`) must
-// attribute the review method PER SUB-COMMAND SEGMENT, not per whole command.
-// FEA-3803 already covered TWO SEPARATE commands; these cover the missing
-// bundled-command cases — the over-attribution the whole-command computation
-// caused (A inherits B's feedback-write method) and the mirror under-count (a
-// failing sibling demotes B's genuine feedback write).
-// ---------------------------------------------------------------------------
-
 describe("FEA-3851: per-PR review-method attribution in bundled commands", () => {
   const REPO = "closedloop-ai/closedloop-ai";
 
   test("`gh pr view <A> && gh pr review <B>` classifies A read-only and B feedback-write", () => {
-    // The over-attribution bug: A is merely VIEWED, B is a feedback write. The
-    // old whole-command computation matched `gh pr review` anywhere and tagged
-    // BOTH A and B as feedback-write, minting a wrong `ReviewFeedback` boundary
-    // for A. A must stay read-only.
     const session = makeSession({
       artifacts: { prs: [], issues: [], repo: REPO },
       toolUses: [
@@ -918,8 +824,6 @@ describe("FEA-3851: per-PR review-method attribution in bundled commands", () =>
   });
 
   test("bundled review by PR URL positionals classifies each PR from its own segment", () => {
-    // Same as above but the PRs are named by full URL rather than bare number,
-    // so the classification cannot lean on the session repo.
     const session = makeSession({
       artifacts: { prs: [], issues: [], repo: REPO },
       toolUses: [
@@ -948,11 +852,6 @@ describe("FEA-3851: per-PR review-method attribution in bundled commands", () =>
   });
 
   test("`gh pr review <B> && <failing-cmd>` keeps B's feedback write when the tool-use errored", () => {
-    // The mirror under-count bug: the whole tool-use is flagged isError because
-    // a LATER unrelated sub-command failed, but B's `gh pr review` genuinely
-    // wrote feedback. B is followed by an `&&`-chained segment, which only runs
-    // when B exited 0 — proving B completed before the failing suffix — so B's
-    // feedback write is preserved despite the whole-command error.
     const session = makeSession({
       artifacts: { prs: [], issues: [], repo: REPO },
       toolUses: [
@@ -981,9 +880,6 @@ describe("FEA-3851: per-PR review-method attribution in bundled commands", () =>
   });
 
   test("a single failed `gh pr review` (no bundling) still demotes to read-only", () => {
-    // Regression guard for the FEA-3803 single-command semantics kept
-    // byte-identical: a LONE feedback write that itself failed produced no
-    // feedback and stays read-only.
     const session = makeSession({
       artifacts: { prs: [], issues: [], repo: REPO },
       toolUses: [
@@ -1004,10 +900,6 @@ describe("FEA-3851: per-PR review-method attribution in bundled commands", () =>
   });
 
   test("a failed `gh pr review <n> 2>&1` (redirection, no bundling) demotes to read-only", () => {
-    // FEA-3851 review fix: a redirection `&` (`2>&1`) must NOT be treated as a
-    // command separator. Otherwise the lone review splits into two segments,
-    // `isSingleSegment` reads false, and the failed write dodges the isError
-    // demotion — landing as a wrong feedback-write. It must stay read-only.
     const session = makeSession({
       artifacts: { prs: [], issues: [], repo: REPO },
       toolUses: [
@@ -1032,12 +924,6 @@ describe("FEA-3851: per-PR review-method attribution in bundled commands", () =>
   });
 
   test("`gh pr view <A> && gh pr review <B>` that errored demotes B (B never ran or failed)", () => {
-    // FEA-3851 review fix: `segments.length > 1` did not prove the feedback
-    // segment ran. When the whole tool-use errored and the feedback segment is
-    // the LAST link of an `&&` chain, B either never ran (A failed) or B itself
-    // failed — either way it produced no feedback and must stay read-only. Only
-    // a feedback segment with an `&&`-chained SUCCESSOR is proven to have
-    // completed before the failing suffix.
     const session = makeSession({
       artifacts: { prs: [], issues: [], repo: REPO },
       toolUses: [
@@ -1066,10 +952,6 @@ describe("FEA-3851: per-PR review-method attribution in bundled commands", () =>
     );
   });
 });
-
-// ---------------------------------------------------------------------------
-// AC 9: MCP dual-pattern detection
-// ---------------------------------------------------------------------------
 
 describe("AC 9: MCP dual-pattern", () => {
   test("tool named mcp__closedloop__get-document (name prefix) is detected", () => {
@@ -1154,7 +1036,6 @@ describe("AC 9: MCP dual-pattern", () => {
     const mcpRefs = refs.filter(
       (r) => r.confidence === "mcp_call" && r.targetIdentity === "FEA-888"
     );
-    // input slug present in output too — dedup inside the extractor means only "input" ref
     const relations = mcpRefs.map((r) => r.relation);
     assert.ok(relations.includes("input"), "input ref should exist");
     assert.ok(
@@ -1163,10 +1044,6 @@ describe("AC 9: MCP dual-pattern", () => {
     );
   });
 });
-
-// ---------------------------------------------------------------------------
-// AC 12: Primary selection
-// ---------------------------------------------------------------------------
 
 describe("AC 12: primary selection", () => {
   test("single MCP ref for one artifact → isPrimary=true", () => {
@@ -1210,7 +1087,6 @@ describe("AC 12: primary selection", () => {
   });
 
   test("URL ref + branch ref to same artifact → URL method wins as primary", () => {
-    // url_in_message ranks higher (index 1) than slug_in_branch (index 4) in PRIMARY_METHOD_PRECEDENCE
     const session = makeSession({
       gitBranch: "feat/FEA-50-my-feature",
       messages: [
@@ -1238,10 +1114,6 @@ describe("AC 12: primary selection", () => {
     assert.equal(primary[0].targetIdentity, "FEA-99");
   });
 });
-
-// ---------------------------------------------------------------------------
-// Deduplication: same slug via multiple methods → one row per key, highest confidence wins
-// ---------------------------------------------------------------------------
 
 describe("deduplication", () => {
   test("same slug mentioned in prose and as URL → single input ref with url_match confidence", () => {
@@ -1291,77 +1163,9 @@ describe("deduplication", () => {
     const prRefs = refs.filter(
       (r) => r.targetKind === "pull_request" && r.prNumber === 42
     );
-    // Each tool use creates its own ref before dedup, but dedup keys on targetKind|targetIdentity|relation
-    // Both are referenced, same identity — should be deduplicated to one
     assert.equal(prRefs.length, 1);
   });
 });
-
-// ---------------------------------------------------------------------------
-// AC 13: HARNESS_CAPABILITIES constant
-// ---------------------------------------------------------------------------
-
-describe("AC 13: HARNESS_CAPABILITIES", () => {
-  test("all five harnesses are present", () => {
-    const keys = Object.keys(HARNESS_CAPABILITIES);
-    assert.ok(keys.includes("claude"));
-    assert.ok(keys.includes("codex"));
-    assert.ok(keys.includes("cursor"));
-    assert.ok(keys.includes("copilot"));
-    assert.ok(keys.includes("opencode"));
-    assert.equal(keys.length, 5);
-  });
-
-  test("each capability entry has the four required boolean fields", () => {
-    for (const [harness, caps] of Object.entries(HARNESS_CAPABILITIES)) {
-      assert.equal(
-        typeof caps.gitBranch,
-        "boolean",
-        `${harness}.gitBranch must be boolean`
-      );
-      assert.equal(
-        typeof caps.mcpServer,
-        "boolean",
-        `${harness}.mcpServer must be boolean`
-      );
-      assert.equal(
-        typeof caps.mcpMethod,
-        "boolean",
-        `${harness}.mcpMethod must be boolean`
-      );
-      assert.equal(
-        typeof caps.slug,
-        "boolean",
-        `${harness}.slug must be boolean`
-      );
-    }
-  });
-
-  test("claude has gitBranch=true and slug=true (no mcpServer/mcpMethod)", () => {
-    assert.equal(HARNESS_CAPABILITIES.claude.gitBranch, true);
-    assert.equal(HARNESS_CAPABILITIES.claude.slug, true);
-    assert.equal(HARNESS_CAPABILITIES.claude.mcpServer, false);
-    assert.equal(HARNESS_CAPABILITIES.claude.mcpMethod, false);
-  });
-
-  test("codex has mcpServer=true and mcpMethod=true (Codex preserves mcp_server field)", () => {
-    assert.equal(HARNESS_CAPABILITIES.codex.mcpServer, true);
-    assert.equal(HARNESS_CAPABILITIES.codex.mcpMethod, true);
-    assert.equal(HARNESS_CAPABILITIES.codex.gitBranch, true);
-    assert.equal(HARNESS_CAPABILITIES.codex.slug, false);
-  });
-
-  test("copilot has all capabilities false", () => {
-    assert.equal(HARNESS_CAPABILITIES.copilot.gitBranch, false);
-    assert.equal(HARNESS_CAPABILITIES.copilot.mcpServer, false);
-    assert.equal(HARNESS_CAPABILITIES.copilot.mcpMethod, false);
-    assert.equal(HARNESS_CAPABILITIES.copilot.slug, false);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Workspace context refs: gitBranch, cwd, session slug
-// ---------------------------------------------------------------------------
 
 describe("workspace context refs", () => {
   test("gitBranch containing a slug produces both a closedloop_artifact and a branch ref", () => {
@@ -1390,7 +1194,6 @@ describe("workspace context refs", () => {
     const branchRef = refs.find((r) => r.targetKind === "branch");
     assert.ok(branchRef);
     assert.equal(branchRef?.branchName, "main");
-    // No closedloop_artifact ref from branch
     const slugRef = refs.find(
       (r) =>
         r.targetKind === "closedloop_artifact" && r.method === "slug_in_branch"
@@ -1473,44 +1276,6 @@ describe("workspace context refs", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// extractLaunchMetadataRefs
-// ---------------------------------------------------------------------------
-
-describe("extractLaunchMetadataRefs", () => {
-  test("valid slug → returns one mcp_call confidence ref", () => {
-    const refs = extractLaunchMetadataRefs(
-      { sourceArtifactId: "FEA-500" },
-      NOW
-    );
-    assert.equal(refs.length, 1);
-    assert.equal(refs[0].targetIdentity, "FEA-500");
-    assert.equal(refs[0].confidence, "mcp_call");
-    assert.equal(refs[0].method, "launch_metadata");
-    assert.equal(refs[0].relation, "input");
-  });
-
-  test("null launchMetadata → empty array", () => {
-    assert.deepEqual(extractLaunchMetadataRefs(null), []);
-  });
-
-  test("a slug wider than five digits still extracts (no width cap)", () => {
-    const refs = extractLaunchMetadataRefs(
-      { sourceArtifactId: "FEA-123456" },
-      NOW
-    );
-    assert.equal(refs.length, 1);
-    assert.equal(refs[0].targetIdentity, "FEA-123456");
-  });
-
-  test("invalid slug (wrong prefix) → empty array", () => {
-    assert.deepEqual(
-      extractLaunchMetadataRefs({ sourceArtifactId: "TASK-10" }),
-      []
-    );
-  });
-});
-
 describe("artifactLinkId", () => {
   test("produces a 16-character hex string", () => {
     const id = artifactLinkId(
@@ -1565,19 +1330,11 @@ describe("artifactLinkId", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Edge: empty session produces no refs
-// ---------------------------------------------------------------------------
-
 test("empty session produces no refs", () => {
   const session = makeSession();
   const refs = extractArtifactRefs(session, NOW);
   assert.deepEqual(refs, []);
 });
-
-// ---------------------------------------------------------------------------
-// Git-command branch detection (session.gitBranch is stale; detect from cmds)
-// ---------------------------------------------------------------------------
 
 describe("git-command branch detection", () => {
   test("git worktree add -b <branch> produces branch ref", () => {
@@ -1739,8 +1496,6 @@ describe("git-command branch detection", () => {
         },
       ],
     });
-    // Pass NOW (2024) as the import/scan time so it can't be mistaken for the
-    // commit time captured from the tool-use timestamp.
     const refs = extractArtifactRefs(session, NOW);
     const commitRef = refs.find((r) => r.targetKind === "commit");
     assert.ok(commitRef, "expected a commit ref");
@@ -1765,11 +1520,8 @@ describe("git-command branch detection", () => {
       (r) => r.targetKind === "commit"
     );
     assert.ok(commitRef, "expected a commit ref");
-    // No event time → committedAt stays undefined (never the scan-time NOW), so
-    // the downstream `committed_at IS NOT NULL` read filters it out (no dot).
     assert.equal(commitRef.committedAt, undefined);
     assert.notEqual(commitRef.committedAt, NOW);
-    // The subject is still captured (independent of the timestamp).
     assert.equal(commitRef.message, "Untimed");
   });
 
@@ -1792,10 +1544,6 @@ describe("git-command branch detection", () => {
   });
 
   test("commit ref branch matches the branch ref parsed from the same output", () => {
-    // The cloud resolves a commit onto the branch row keyed by (repo, branch);
-    // that row is minted from the branch ref parsed from this same output. If the
-    // two parses diverged, the commit would be permanently unresolvable — so they
-    // MUST be identical (this is why the commit path reuses GIT_COMMIT_BRANCH_RE).
     const session = makeSession({
       toolUses: [
         {
@@ -1833,17 +1581,10 @@ describe("git-command branch detection", () => {
     );
     assert.ok(commitRef, "expected a commit ref (sha still captured)");
     assert.equal(commitRef.sha, "abc1234");
-    // No real branch: GIT_COMMIT_BRANCH_RE deliberately doesn't match
-    // `[detached HEAD …]`, so the ref carries no branch and the sync payload
-    // drops it — the correct outcome for a commit with nowhere to attach.
     assert.equal(commitRef.branchName, undefined);
   });
 
   test("root-commit summary carries no branch (shared GIT_COMMIT_BRANCH_RE limitation)", () => {
-    // `[main (root-commit) <sha>]` is not matched by GIT_COMMIT_BRANCH_RE, which
-    // the branch-detection pass shares — so NEITHER a branch ref NOR a resolvable
-    // commit branch is produced. Consistent (no orphan) and root commits are
-    // rare; documented here rather than special-cased.
     const session = makeSession({
       toolUses: [
         {
@@ -1862,10 +1603,6 @@ describe("git-command branch detection", () => {
   });
 
   test("commit subject skips husky/lint-staged status lines, reads the real summary", () => {
-    // Husky/lint-staged prints `[STARTED] …` / `[COMPLETED] …` lines BEFORE the
-    // `[branch sha] subject` line. Both share the `[label] text` shape, so the
-    // subject parser must key off the short-sha in the bracket, else it grabs a
-    // hook status line as the commit message.
     const session = makeSession({
       toolUses: [
         {
@@ -1892,13 +1629,6 @@ describe("git-command branch detection", () => {
   });
 
   test("husky stash-backup sha co-occurring with the summary line mints no commit ref (only the real sha)", () => {
-    // Regression for the v11 branch-attach: husky/lint-staged prints a stash sha
-    // when it backs up working state, in the SAME `git commit` output as the real
-    // `[branch sha]` summary line. That noise sha is 7–40 hex, so the old
-    // every-hex-token scan minted a commit for it too — and once commit refs
-    // carry a branch it inherited the real commit's branch + subject, cleared the
-    // sync gate, and would upsert a phantom CommitDetail. Only the summary-line
-    // sha may mint a commit.
     const session = makeSession({
       toolUses: [
         {
@@ -1920,8 +1650,6 @@ describe("git-command branch detection", () => {
     assert.equal(commits[0].sha, "abc1234");
     assert.equal(commits[0].branchName, "main");
     assert.equal(commits[0].message, "real: the actual commit");
-    // The stash sha never becomes a commit — so it can never inherit the branch
-    // and sync as a phantom CommitDetail.
     assert.ok(
       !commits.some((c) => c.sha === "deadbee1234567890abcdef"),
       "husky stash-backup sha must not mint a commit ref"
@@ -1929,10 +1657,6 @@ describe("git-command branch detection", () => {
   });
 
   test("two commits on different branches in one output each carry their OWN branch + subject", () => {
-    // matchAll mints a ref per summary line; the branch/subject are read from the
-    // SAME match, so the second commit is NOT mislabeled with the first line's
-    // branch. Before this was per-output-first, `def5678` would join `feat/a`
-    // (a wrong branch row that never reconciles) with subject "first".
     const session = makeSession({
       toolUses: [
         {
@@ -1964,10 +1688,6 @@ describe("git-command branch detection", () => {
   });
 
   test("all-hex branch name yields the same branchName on the branch ref and the commit ref (parity)", () => {
-    // GIT_COMMIT_BRANCH_RE (branch pass) and GIT_COMMIT_SUMMARY_RE alt A (commit
-    // pass) both key on the `[<first-token> <7-40 hex>]` shape, so a branch named
-    // like a sha (`abcdef0`) parses identically on both sides — the sha is the
-    // LAST hex run before `]`, never the branch token.
     const session = makeSession({
       toolUses: [
         {
@@ -1990,9 +1710,6 @@ describe("git-command branch detection", () => {
   });
 
   test("object hashes in commit output mint no extra commit refs (only the summary sha)", () => {
-    // A `git commit` that also echoes tree/parent object hashes (e.g. a verbose
-    // hook or a chained `git cat-file`) must still produce exactly one commit —
-    // the summary-line sha — not one per hex token.
     const session = makeSession({
       toolUses: [
         {
@@ -2081,11 +1798,6 @@ describe("git-command branch detection", () => {
     );
   });
 });
-
-// ---------------------------------------------------------------------------
-// FEA-2531: branch-ref evidence split — relation by method, failed-push gate,
-// per-ref event time, start_branch method rename, EXTRACTOR_VERSION bump.
-// ---------------------------------------------------------------------------
 
 describe("FEA-2531: branch ref relation by evidence method", () => {
   function branchRefFor(command: string, method: string, output?: string) {
@@ -2259,27 +1971,9 @@ describe("FEA-2531: start_branch rename is scoped to the branch ref", () => {
 });
 
 describe("FEA-2531: EXTRACTOR_VERSION bump", () => {
-  // Bumped to 17 by FEA-3627 (sidecar sub-agent PR/branch/commit attribution),
-  // then to 18 by FEA-3420 (recursive discovery folds nested WORKFLOW sub-agents
-  // into `session.subagents[]`, so their tool uses now attribute to the parent),
-  // then to 19 by FEA-3635 (created-PR ref stamps observedAt from the create
-  // tool-use event time so the PR-opened marker anchors to the transcript turn).
-  // FEA-3803 adds optional lifecycle sync metadata without backfilling
-  // historical layer2 stores, so the extractor version stayed at 19.
-  // Bumped to 20 by FEA-3851 (reviewed-PR method is now computed per
-  // sub-command segment of a bundled command, so historical reviewed-PR link
-  // methods re-derive on the backfill), then to 21 by the FEA-3851 review
-  // fixes (redirection `&` no longer splits a segment; a feedback write under a
-  // whole-command error is promoted only when an `&&`-chained successor proves
-  // it ran), then to 22 by FEA-4137 (the slug/URL regexes accept the canonical
-  // `ISS-` prefix and `/issues/` route path for the renamed Issue artifact,
-  // alongside the retained `FEA-` / `/features/` compat aliases).
-  // Bumped to 23 by ISS-5236 (a scan-time ref's `observed_at` is the session's
-  // own `startedAt`, not the import wall clock, so already-imported links —
-  // and the branch-lifecycle instants and `artifacts.first_pushed_at` seeds
-  // derived from them — re-derive off the source on the backfill), then to 24 by ISS-5764 + ISS-5763 (see artifact-ref-prose-refs.test.ts), then to 26 by ISS-8268 (shell-through-MCP command recognition; see artifact-ref-mcp-shell.test.ts), then to 27 by ISS-8336 (both branch-minting `gh pr create` gates moved off a private unanchored copy onto the canonical anchored pattern, so the phantom branches an unquoted MENTION minted are deleted on the backfill's re-derive; see artifact-ref-gh-pr-create-mention.test.ts), then to 28 by ISS-8338 + ISS-8432 (PR Int bounds and terminal-hyphen branch fragments), then to 29 by ISS-8175 (a created-PR ref carries the base ref gh named in its create output, so already-imported PRs re-derive one), then to 30 by ISS-8751 (`GIT_COMMIT_BRANCH_RE` keys on the real `[<branch> <7-40 hex>]` commit-summary shape instead of a single leading hex digit, so the phantom branches a commit summary minted out of the preceding word are deleted on the backfill's re-derive; see artifact-ref-commit-summary-shape.test.ts), then to 31 by ISS-8751's lower-severity siblings (`git worktree add --detach <path>` and `git checkout <file>` name a PATH, not a branch, and both minted one; see artifact-ref-branch-path-arguments.test.ts), then to 32 by ISS-9860 (the monitored-activity carrier in link evidence is no longer capped at 50 events per target / 100 per session, so already-imported sessions re-derive to recover the dropped events), then to 33 by ISS-8473 (a heredoc BODY is neutralized before any command-shape gate runs, so a body line that BEGINS with `gh pr create`, `git push` or `git checkout -b` is read as the stdin data it is and no longer mints a phantom branch; see artifact-ref-shell-quotes.test.ts), then to 34 by ISS-12855 (the ClosedLoop URL regex accepts the canonical `/documents/` route, so a `/documents/` URL ingested since the route change gains its `url_match` ref on the backfill's re-derive).
-  test("EXTRACTOR_VERSION is 34", () => {
-    assert.equal(EXTRACTOR_VERSION, 34);
+  // derived from them — re-derive off the source on the backfill), then to 24 by ISS-5764 + ISS-5763 (see artifact-ref-prose-refs.test.ts), then to 26 by ISS-8268 (shell-through-MCP command recognition; see artifact-ref-mcp-shell.test.ts), then to 27 by ISS-8336 (both branch-minting `gh pr create` gates moved off a private unanchored copy onto the canonical anchored pattern, so the phantom branches an unquoted MENTION minted are deleted on the backfill's re-derive; see artifact-ref-gh-pr-create-mention.test.ts), then to 28 by ISS-8338 + ISS-8432 (PR Int bounds and terminal-hyphen branch fragments), then to 29 by ISS-8175 (a created-PR ref carries the base ref gh named in its create output, so already-imported PRs re-derive one), then to 30 by ISS-8751 (`GIT_COMMIT_BRANCH_RE` keys on the real `[<branch> <7-40 hex>]` commit-summary shape instead of a single leading hex digit, so the phantom branches a commit summary minted out of the preceding word are deleted on the backfill's re-derive; see artifact-ref-commit-summary-shape.test.ts), then to 31 by ISS-8751's lower-severity siblings (`git worktree add --detach <path>` and `git checkout <file>` name a PATH, not a branch, and both minted one; see artifact-ref-branch-path-arguments.test.ts), then to 32 by ISS-9860 (the monitored-activity carrier in link evidence is no longer capped at 50 events per target / 100 per session, so already-imported sessions re-derive to recover the dropped events), then to 33 by ISS-8473 (a heredoc BODY is neutralized before any command-shape gate runs, so a body line that BEGINS with `gh pr create`, `git push` or `git checkout -b` is read as the stdin data it is and no longer mints a phantom branch; see artifact-ref-shell-quotes.test.ts), then to 34 by ISS-12855 (the ClosedLoop URL regex accepts the canonical `/documents/` route, so a `/documents/` URL ingested since the route change gains its `url_match` ref on the backfill's re-derive), then to 35 by ISS-14805 (the new `storybook_story` ref kind; see artifact-ref-storybook-refs.test.ts).
+  test("EXTRACTOR_VERSION is 35", () => {
+    assert.equal(EXTRACTOR_VERSION, 35);
   });
 
   test("emitted refs are stamped with the current extractorVersion", () => {
@@ -2299,32 +1993,14 @@ describe("FEA-2531: EXTRACTOR_VERSION bump", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// FEA-3420: a nested WORKFLOW sub-agent's tool uses are attributed to the PARENT.
-// Claude workflow agents live at subagents/workflows/<workflow-id>/agent-*.jsonl.
-// The parser's recursive discovery folds each nested agent as its own flat
-// `session.subagents[]` entry keyed on its `subagents/`-relative id
-// (`workflows__<id>__agent-*`), so the extractor's existing
-// `collectSessionToolUses` sweep of `session.subagents[].toolUses` picks them up.
-// This proves the multi-level/nested case is traversed (not skipped) and that
-// distinct nested agents do not collide or double-count.
-// ---------------------------------------------------------------------------
-
 describe("FEA-3420: nested workflow sub-agent PR/branch attribution", () => {
   test("a nested workflow sub-agent's `gh pr create` attributes to the parent", () => {
     const session = makeSession({
       gitBranch: "main",
       toolUses: [
-        // Parent itself produced no PR evidence.
         { name: "Read", timestamp: NOW, input: { file: "README.md" } },
       ],
       subagents: [
-        // A direct sidecar (depth 0) that only READS — no branch write — so it
-        // cannot win the nested agent's PR head-branch resolution, AND a nested
-        // workflow agent (depth 1), exactly as the recursive walk flattens them
-        // into subagents[]. Per-agent tool uses are appended contiguously, so the
-        // nested agent's own push is the nearest preceding branch write to its
-        // `gh pr create`.
         {
           id: "agent-direct",
           name: "impl",
@@ -2373,10 +2049,7 @@ describe("FEA-3420: nested workflow sub-agent PR/branch attribution", () => {
     );
     assert.equal(prRefs[0].relation, "created");
     assert.equal(prRefs[0].prNumber, 5150);
-    // Head branch resolves from the nested agent's own preceding push — proving
-    // the nested agent's tool uses were traversed (not skipped).
     assert.equal(prRefs[0].branchName, "feat/nested-workflow-work");
-    // The nested agent's push is itself attributed as a created branch ref.
     assert.ok(
       refs.some(
         (r) =>
@@ -2388,9 +2061,6 @@ describe("FEA-3420: nested workflow sub-agent PR/branch attribution", () => {
   });
 
   test("an in-line sidechain tool dual-pushed to session.toolUses is not double-counted across nested subagents", () => {
-    // Guard the no-double-count invariant under the recursive layout: a tool use
-    // that the parser dual-pushed to BOTH session.toolUses and a subagent (same
-    // id) counts once, even when other nested subagents are present.
     const dualPushed = {
       id: "toolu_inline_pr",
       name: "Bash",
@@ -2434,23 +2104,11 @@ describe("FEA-3420: nested workflow sub-agent PR/branch attribution", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// FEA-3627: sidecar sub-agent tool uses are attributed to the PARENT session.
-// A Task-spawned sub-agent's tool uses arrive via `subagents/agent-*.jsonl`
-// sidecar files, merged into `subagent.toolUses` and NEVER pushed to
-// `session.toolUses` — so before this fix a sub-agent's `gh pr create` /
-// `git push` / `git commit` left zero evidence for the extractor and its PR,
-// branch, and commit (plus the LOC that follows) were dropped from the parent.
-// In-line sidechain tool uses ARE dual-pushed to `session.toolUses` (same
-// tool-use id), so they must be deduped and not double-counted.
-// ---------------------------------------------------------------------------
-
 describe("FEA-3627: sidecar sub-agent PR/branch/commit attribution", () => {
   test("a sub-agent `gh pr create` is attributed to the parent as a created PR", () => {
     const session = makeSession({
       gitBranch: "main",
       toolUses: [
-        // Parent only ran a read tool — no PR evidence of its own.
         { name: "Read", timestamp: NOW, input: { file: "README.md" } },
       ],
       subagents: [
@@ -2525,9 +2183,6 @@ describe("FEA-3627: sidecar sub-agent PR/branch/commit attribution", () => {
   });
 
   test("an in-line sidechain PR (dual-pushed to session.toolUses) is NOT double-counted", () => {
-    // The Claude parser dual-pushes an in-line sidechain tool use to BOTH
-    // session.toolUses AND subagent.toolUses as the SAME object (same id). The
-    // extractor must attribute it exactly once.
     const dualPushed = {
       id: "toolu_inline_1",
       name: "Bash",
@@ -2557,23 +2212,10 @@ describe("FEA-3627: sidecar sub-agent PR/branch/commit attribution", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// FEA-3627 (boundary): the created-PR head-branch resolver's "nearest preceding
-// branch write" fallback must NOT cross a sub-agent block. `collectSessionTool-
-// Uses` appends each sidecar agent's tool uses contiguously with a synthetic
-// monotonic toolIndex, so a naive `toolIndex < i` walk borrows an ADJACENT
-// agent's branch write. The resolver is fenced to the create tool-use's own
-// `agentId`, so a PR raised in sub-agent B's block never inherits sub-agent A's
-// (or the parent's) branch.
-// ---------------------------------------------------------------------------
-
 describe("FEA-3627: created-PR head resolution is fenced to the same sub-agent block", () => {
   test("sub-agent B's PR (no same-tool head evidence, no own push) does NOT borrow sub-agent A's branch", () => {
     const session = makeSession({
       gitBranch: "main",
-      // Worktree flow: the session CWD branch is a non-default one but must not
-      // leak in — the resolver ranks per-line gitBranch LAST, and here B's
-      // create tool carries no gitBranch at all.
       toolUses: [],
       subagents: [
         {
@@ -2597,9 +2239,6 @@ describe("FEA-3627: created-PR head resolution is fenced to the same sub-agent b
               id: "toolu_B_create",
               name: "Bash",
               timestamp: NOW,
-              // No --head flag; output is only the PR URL (no "Creating pull
-              // request for <head>" line), so there is NO same-tool head
-              // evidence. B pushed no branch of its own.
               input: { command: "gh pr create --fill" },
               output:
                 "https://github.com/closedloop-ai/closedloop-ai/pull/5151\n",
@@ -2615,8 +2254,6 @@ describe("FEA-3627: created-PR head resolution is fenced to the same sub-agent b
     );
     assert.ok(prRef, "expected B's created PR ref");
     assert.equal(prRef?.relation, "created");
-    // The bleed: without the boundary, the nearest preceding write walk crosses
-    // agent-A's block and attributes B's PR to "feat/agent-a-branch".
     assert.notEqual(
       prRef?.branchName,
       "feat/agent-a-branch",
@@ -2649,8 +2286,6 @@ describe("FEA-3627: created-PR head resolution is fenced to the same sub-agent b
               id: "toolu_solo_create",
               name: "Bash",
               timestamp: NOW,
-              // No same-tool head evidence — head must come from the SAME
-              // agent's preceding push.
               input: { command: "gh pr create --fill" },
               output:
                 "https://github.com/closedloop-ai/closedloop-ai/pull/5252\n",
@@ -2703,11 +2338,6 @@ describe("FEA-3627: created-PR head resolution is fenced to the same sub-agent b
     );
   });
 });
-
-// ---------------------------------------------------------------------------
-// FEA-2531 review fixes: evidence-ranked dedupe (commit-then-push keeps the
-// push ref) and push-form coverage (long flags, HEAD via output, delete skip).
-// ---------------------------------------------------------------------------
 
 describe("FEA-2531: same-relation dedupe keeps the strongest branch evidence", () => {
   test("commit then push on one branch → single created ref with method git_push", () => {
@@ -2873,15 +2503,6 @@ describe("FEA-2531: push-form coverage", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// FEA-2791: argv-shaped commands must respect the same quote-aware defense.
-// `shellCommand`'s `join(" ")` erases argument boundaries, so git-command text
-// bundled inside ONE non-first argv element (a `rg` search pattern) would look
-// like bare command structure and mint a phantom branch — the exact case the
-// string form (`rg "git push origin feat/x"`) rejects. A spaceless argv element
-// is a plain token, so genuine tokenized argv pushes must still be detected.
-// ---------------------------------------------------------------------------
-
 describe("FEA-2791: argv-shaped commands respect the quote-aware defense", () => {
   function branchRefsForArgv(argv: string[], output?: string) {
     const session = makeSession({
@@ -2961,14 +2582,6 @@ describe("FEA-2791: argv-shaped commands respect the quote-aware defense", () =>
     assert.equal(refs.length, 0);
   });
 });
-
-// ---------------------------------------------------------------------------
-// FEA-2531 hardening: created-PR head branch resolves from the session's own
-// write evidence (relationships), never from CWD-derived tu.gitBranch. The
-// worktree fixture mirrors real data: session CWD on main, worktree work via
-// `cd`, PR raised from the worktree — per-line gitBranch says main and the
-// head ref must come from the push relationship instead.
-// ---------------------------------------------------------------------------
 
 const CREATE_TOOL_EVIDENCE_RE = /create_tool_evidence/;
 const PRECEDING_WRITE_RE = /preceding_write/;
@@ -3128,9 +2741,6 @@ describe("FEA-2531: created-PR head branch from write evidence", () => {
   });
 });
 
-// FEA-2789: the FEA-2531 failed-push gate must cover EVERY push method, not
-// just git_push. gh_pr_create is also a push method, so a failed
-// `gh pr create --head feat/x` mints no branch ref and is no head evidence.
 describe("FEA-2789: failed gh pr create is not push evidence", () => {
   const PR_URL = "https://github.com/closedloop-ai/closedloop-ai/pull/2789";
 

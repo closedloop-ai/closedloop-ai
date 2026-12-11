@@ -10,16 +10,6 @@ import {
   sortableColumnOptions,
 } from "../column-view-model";
 
-/**
- * ISS-9676 — the generic column view model the shared list controls read.
- *
- * The fixture below is a SYNTHETIC surface, not Branches: these assertions are
- * about the derivation rule, and pointing them at the real declaration would
- * make them agree with whatever that declaration currently says. The Branches
- * columns are pinned against independent literals in
- * `branches/lib/__tests__/branch-column-view-model.test.ts`.
- */
-
 const COLUMNS: readonly ColumnViewModel[] = [
   {
     id: "alpha",
@@ -66,8 +56,6 @@ describe("sortableColumnOptions", () => {
 });
 
 describe("groupableColumnOptions", () => {
-  // The dimension's own name, not the column header: "Alpha dimension" is what
-  // the group menu says, and reading `label` here would silently rename it.
   it("offers the groupable columns under their group label", () => {
     expect(groupableColumnOptions(COLUMNS)).toEqual([
       { id: "alpha", label: "Alpha dimension" },

@@ -48,8 +48,6 @@ describe("parseSequenceCursor", () => {
     expect(parseSequenceCursor("abc")).toBeUndefined();
   });
 
-  // ISS-11195: the cursor is bound as `::int`, so a value past the int4
-  // ceiling raised 22003 and the events route answered 500.
   it("keeps the int4 ceiling and refuses anything past it", () => {
     expect(parseSequenceCursor("2147483647")).toBe(2_147_483_647);
     expect(parseSequenceCursor("2147483648")).toBeUndefined();
@@ -79,7 +77,7 @@ describe("parseBody", () => {
   it("returns errorResponse for invalid schema", async () => {
     const request = new Request("http://localhost", {
       method: "POST",
-      body: JSON.stringify({ name: "Test" }), // missing age
+      body: JSON.stringify({ name: "Test" }),
       headers: { "Content-Type": "application/json" },
     });
 
@@ -199,8 +197,7 @@ describe("parseBody", () => {
   it("returns 500 for a coded body short of its Content-Length", async () => {
     const errorLog = vi.spyOn(log, "error").mockImplementation(() => {});
     const partialBody = '{"name":"Interrupted"';
-    // Bounded readers consume request.body UNDECODED, so Content-Length and
-    // bytesRead count the same wire bytes under a content coding too.
+
     const request = streamRequest(
       "http://localhost",
       closingBody(partialBody),
@@ -233,9 +230,6 @@ describe("parseBody", () => {
       }
     );
 
-    // errorResponse records a cause for every 5xx. A bare Error would land in
-    // the RCA population as an unfilterable "Error", which is what puts a
-    // client disconnect beside real route faults.
     expect(resolveSpanErrorType(requestBodyTruncationError(request, 1))).toBe(
       "RequestBodyTruncatedError"
     );
@@ -344,11 +338,6 @@ describe("parseBody", () => {
     }
   });
 
-  // A route that must react to one specific field's failure reads `issues`
-  // instead of re-parsing the body against a second schema that could drift
-  // from the first (ISS-6966). That only works if the issues are actually
-  // there on validation failure — and absent on the failures that never
-  // produced any, so a caller cannot mistake "unparseable" for "field wrong".
   it("exposes the zod issues behind a validation failure", async () => {
     const request = new Request("http://localhost", {
       method: "POST",
@@ -405,9 +394,6 @@ describe("parseBody", () => {
 describe("parseBody default bound", () => {
   const testSchema = z.object({ name: z.string(), age: z.number() });
 
-  // Written independently of the constant on purpose: every test below sizes
-  // its fixture FROM `DEFAULT_REQUEST_MAX_BYTES`, so without this a change to
-  // the value itself would move both the bound and its own proof together.
   it("pins the default cap at 4 MiB", () => {
     expect(DEFAULT_REQUEST_MAX_BYTES).toBe(4_194_304);
   });
@@ -428,8 +414,6 @@ describe("parseBody default bound", () => {
     });
   }
 
-  // ISS-7565 acceptance: the bound must hold for a call site that opts into
-  // NOTHING — that is what makes the next route added bounded by construction.
   it("rejects an over-cap body at a call site that passes no options", async () => {
     const result = await parseBody(
       postRequest(bodyOfExactly(DEFAULT_REQUEST_MAX_BYTES + 1)),
@@ -444,8 +428,6 @@ describe("parseBody default bound", () => {
     });
   });
 
-  // The other arm: without it, a bound that rejected EVERY body would satisfy
-  // the test above.
   it("accepts a body sitting exactly on the default cap", async () => {
     const result = await parseBody(
       postRequest(bodyOfExactly(DEFAULT_REQUEST_MAX_BYTES)),
@@ -457,9 +439,7 @@ describe("parseBody default bound", () => {
   });
 
   it("reports the cap that refused the body", async () => {
-    const warn = vi.spyOn(log, "warn").mockImplementation(() => {
-      // silence
-    });
+    const warn = vi.spyOn(log, "warn").mockImplementation(() => {});
 
     await parseBody(
       postRequest(bodyOfExactly(DEFAULT_REQUEST_MAX_BYTES + 1)),
@@ -494,10 +474,11 @@ describe("parseQueryParams", () => {
 });
 
 describe("logRequestCompleted", () => {
-  // ISS-5039: exactly ONE log line per request. Every deployed log call is
-  // billed twice in Datadog (Vercel Log Drain + agentless intake), so a second
-  // line here is two more billed events per request. The contract attributes
-  // must ride on the same line, not a `request_completed.contract` sibling.
+  // ISS-5039: exactly ONE log line per request. Every deployed log call was
+  // billed twice in Datadog (Vercel Log Drain, deleted 2026-10-21 by ISS-12796,
+  // + agentless intake), so a second line was two more billed events per
+  // request. The contract attributes must ride on the same line, not a
+  // `request_completed.contract` sibling.
   it("emits one log line carrying both the snake_case and contract fields", () => {
     const info = vi.spyOn(log, "info").mockImplementation(() => undefined);
     vi.spyOn(globalThis.performance, "now").mockReturnValue(150);

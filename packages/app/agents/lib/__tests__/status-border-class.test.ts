@@ -16,8 +16,6 @@ describe("statusBorderClass", () => {
   });
 
   it("prioritizes waiting over running (waiting wins the border)", () => {
-    // Pinning main's precedence: a subject that is both waiting and running
-    // renders as waiting, not running.
     expect(statusBorderClass(true, true)).toBe("border-l-2 border-l-warning");
   });
 });

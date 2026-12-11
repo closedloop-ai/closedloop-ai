@@ -1,25 +1,6 @@
-/**
- * ISS-11298 coverage recovery: pins branches of index.ts's getDatabase() /
- * getPool() / getSigner() left uncovered by runtime-pool.test.ts and its
- * siblings — the PGSCHEMA-set truthy side of every `schema ? … : …` in both
- * the DATABASE_URL and IAM pool branches, the IAM branch's explicit
- * PGPORT/PGDATABASE overrides, getSigner()'s missing-credentials throw, and
- * the pool/signer global-cache short-circuits.
- *
- * Same technique as runtime-pool.test.ts: mock pg/@prisma/adapter-pg/the
- * generated client/Signer so `withDb` runs its real branching logic against
- * fakes, with real env vars and the real global cache.
- *
- * Two `Number(env.PGPORT || "5432")` fallbacks (getSigner() and the IAM pool
- * builder) are NOT exercisable as a live branch and stay uncovered: `keys.ts`
- * declares `PGPORT: z.string().default("5432")`, so `env.PGPORT` coming out of
- * `keys()` is always a non-empty string — the `|| "5432"` never sees a falsy
- * left side even when `process.env.PGPORT` itself is deleted, which is what
- * the "PGPORT is unset" test below actually proves.
- */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { withDb } from "../index";
+import { withStatementDeadline } from "../statement-deadline";
 
 const ENV_KEYS = [
   "ALLOW_INSECURE_SSL",
@@ -46,6 +27,13 @@ const mocks = vi.hoisted(() => {
 
     waitingCount = 0;
 
+    // pg-pool's client class, which the unreachable retry extends (ISS-10819).
+    Client = class {
+      connect(): void {
+        // This mock hands out clients from `connect` without a handshake.
+      }
+    };
+
     constructor(config: unknown) {
       poolConfigs.push(config);
       const max = (config as { max?: number } | undefined)?.max;
@@ -71,9 +59,20 @@ const mocks = vi.hoisted(() => {
 
     options: unknown;
 
+    statements: string[] = [];
+
     constructor(pool: unknown, options?: unknown) {
       this.pool = pool;
       this.options = options;
+    }
+
+    connect() {
+      const run = (query: { sql: string }) => {
+        this.statements.push(query.sql);
+        return Promise.resolve(0);
+      };
+      const tx = { queryRaw: run, executeRaw: run };
+      return Promise.resolve({ startTransaction: () => Promise.resolve(tx) });
     }
   }
 
@@ -218,8 +217,6 @@ describe("index.ts — getDatabase/getPool/getSigner branch coverage", () => {
         options: "-c search_path=tenant_two",
       })
     );
-    // getSigner()'s own `port: Number(env.PGPORT || "5432")` is a SEPARATE
-    // occurrence from the pool config's — both must see the explicit override.
     expect(mocks.signerConfigs[0]).toEqual(
       expect.objectContaining({ port: 5433 })
     );
@@ -263,9 +260,6 @@ describe("index.ts — getDatabase/getPool/getSigner branch coverage", () => {
     await withDb(() => null);
     expect(mocks.poolConfigs).toHaveLength(1);
 
-    // Tear down only the Prisma-client global, as getDatabase() sees on every
-    // call whose cached client has been reset for some other reason — the
-    // pool global surviving is what forces getPool()'s cache check.
     resetDatabaseGlobals({ keepPool: true });
 
     await withDb(() => null);
@@ -284,12 +278,33 @@ describe("index.ts — getDatabase/getPool/getSigner branch coverage", () => {
     expect(mocks.signerConfigs).toHaveLength(1);
     expect(mocks.poolConfigs).toHaveLength(1);
 
-    // Tear down the pool (forcing getPool() to rebuild) but keep the signer
-    // global — getSigner() must find the cache instead of constructing again.
     resetDatabaseGlobals({ keepSigner: true });
 
     await withDb(() => null);
     expect(mocks.signerConfigs).toHaveLength(1);
     expect(mocks.poolConfigs).toHaveLength(2);
   });
+
+  it("bounds each transaction statement by an enclosing statement deadline (ISS-14706)", async () => {
+    process.env.DATABASE_URL = "postgresql://user:pass@localhost:5432/app";
+
+    let capturedDb: unknown;
+    await withDb((db) => {
+      capturedDb = db;
+      return null;
+    });
+    const client = capturedDb as InstanceType<typeof mocks.MockPrismaClient>;
+    const adapter = client.adapter as InstanceType<typeof mocks.MockPrismaPg>;
+    const tx = await (await adapter.connect()).startTransaction();
+    await withStatementDeadline(Date.now() + 5000, () =>
+      tx.queryRaw({ sql: "SELECT 1" })
+    );
+
+    expect(adapter.statements).toEqual([
+      expect.stringMatching(ARMED_STATEMENT),
+      "SELECT 1",
+    ]);
+  });
 });
+
+const ARMED_STATEMENT = /^SET LOCAL statement_timeout = '\d+ms'$/;

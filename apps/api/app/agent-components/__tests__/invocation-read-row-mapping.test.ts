@@ -1,11 +1,3 @@
-/**
- * ISS-9713 branch coverage for `toInvocationReadRow`, `invocationReadAnchor`,
- * `invocationContractValue`, `requiredAnchorString`, and `requiredAnchorNumber`
- * in invocation-read.ts. Drives the real `loadAgentComponentInvocationReadPage`
- * against a minimal db double returning ONE controlled row per case and
- * asserts the mapped item (or the thrown error), so each assertion pins an
- * observable output rather than merely executing a line.
- */
 import {
   AgentComponentInvocationAnchorKind,
   AgentComponentInvocationAttributionStatus,
@@ -116,13 +108,6 @@ async function readSingleRow(row: InvocationRowFixture) {
 }
 
 describe("loadAgentComponentInvocationReadPage row mapping", () => {
-  // ISS-10714 review (tamsinb): this base row is TOOL kind, and only a subagent
-  // invocation ever gets a `parent_external_invocation_id` written for it. Its
-  // null parent column therefore means "no linker runs for this kind", not
-  // "root", so the read states NO ancestry for it — the `depth: 0` this case
-  // expected was a confident false root. The positive `depth: 0` claim is still
-  // reachable and is pinned on a subagent row below; the omission contract this
-  // case is named for now holds for every optional field without exception.
   it("omits every optional field for a row with no optional data and no source occurrence", async () => {
     const item = await readSingleRow(baseInvocationRow());
 
@@ -144,9 +129,6 @@ describe("loadAgentComponentInvocationReadPage row mapping", () => {
   });
 
   it("states a root depth of 0 for a subagent row that records no parent", async () => {
-    // The positive claim the contract reserves `depth: 0` for, kept reachable:
-    // a subagent IS a kind the parent linker runs for, so its null parent column
-    // genuinely means "nothing recorded a call that reached this".
     const item = await readSingleRow(
       baseInvocationRow({
         componentKind: AgentComponentInvocationKind.Subagent,
@@ -157,10 +139,6 @@ describe("loadAgentComponentInvocationReadPage row mapping", () => {
   });
 
   it("omits ancestry entirely when the recorded parent resolves to no row", async () => {
-    // The distinction ISS-10714 exists to keep: a dangling parent pointer is
-    // "we could not tell", and must not arrive as the depth 0 that means root.
-    // SUBAGENT kind on purpose — on a tool row the omission would come from the
-    // kind gate and this case would prove nothing about a dangling pointer.
     const item = await readSingleRow(
       baseInvocationRow({
         componentKind: AgentComponentInvocationKind.Subagent,

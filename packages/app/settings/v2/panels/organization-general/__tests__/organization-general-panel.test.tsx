@@ -9,9 +9,6 @@ import { render, screen } from "@testing-library/react";
 import { Suspense } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-// The card is lazily imported so it stays out of the Settings entry bundle. Stub
-// it here: these cases are about the flag gate and the descriptor, and the card
-// has its own suite.
 vi.mock("../organization-profile-card", () => ({
   OrganizationProfileCard: () => <div data-testid="profile-card" />,
 }));
@@ -24,8 +21,6 @@ import { organizationGeneralPanel } from "../organization-general-panel";
 const PANEL_ID = SettingsPanelId.OrganizationGeneral;
 const SECTION_DESCRIPTION_COPY = /Manage the company profile/i;
 
-// The registry a composition root builds: this panel plus one other, so
-// `fallbackPanelId` has somewhere real to point.
 const registry = createSettingsPanelRegistry([
   organizationGeneralPanel,
   fixturePanel(SettingsPanelId.Profile),
@@ -48,8 +43,6 @@ const READY_CAPABILITIES = {
   status: SettingsActorCapabilityStatus.Ready,
 } as const;
 
-// `SettingsShell` mounts every panel inside a Suspense boundary, which is what
-// lets a panel body be lazy. Mirrored here so the lazy import can resolve.
 function renderPanelBody() {
   const { Panel } = organizationGeneralPanel;
 
@@ -77,9 +70,6 @@ describe("organizationGeneralPanel descriptor", () => {
   });
 });
 
-// The six outcomes are DISTINCT by contract (ISS-8362 AC1). Asserting them here,
-// against a registry that really holds this panel, is what proves this
-// descriptor participates correctly instead of collapsing two of them.
 describe("six-state resolution for the Organization General panel", () => {
   it("resolves ready for a member on web", () => {
     const resolution = resolveWith(SettingsPanelHost.Web, READY_CAPABILITIES);
@@ -152,12 +142,6 @@ describe("six-state resolution for the Organization General panel", () => {
   });
 });
 
-/**
- * ISS-10244 retired `settings-v2-organization-panel`. The two cases that pinned
- * the closed arm and the key it swapped on are gone with the gate; what the body
- * owes now is that it renders the section and the card, with no provider mounted
- * at all.
- */
 describe("panel body", () => {
   it("renders the General section and the profile card unconditionally", async () => {
     renderPanelBody();

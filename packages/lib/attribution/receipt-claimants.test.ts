@@ -111,10 +111,6 @@ describe("resolveReceiptClaimants", () => {
   });
 
   it("keeps a receipt with the only copy of a session that claims it, though it is not the canonical copy", () => {
-    // The parent's claim sits on its copy on TARGET_B; the canonical copy on
-    // TARGET_A holds none. The fork, on TARGET_A, started later. The copy rule
-    // picks among a session's own copies only, so it never hands the receipt
-    // to another session that happens to sit on a lower compute target.
     const parentCopy = claimant("parent", "session-2", TARGET_B);
     const fork = claimant("fork", "session-3", TARGET_A, {
       sessionStartedAt: FORK_START,

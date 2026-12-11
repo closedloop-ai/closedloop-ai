@@ -1,21 +1,3 @@
-/**
- * @file auth-failure-telemetry-resource.test.ts
- * @description ISS-6334: the no-identifiers contract for the auth-failure
- * signal, on the carrier its sibling suite does not read — the OTLP RESOURCE.
- *
- * `auth-failure-telemetry.test.ts` pins what the LOG RECORD may carry, which
- * `AppTelemetrySchema.strict()` enforces. That parse constrains the record and
- * nothing else. The Resource is a second, independent carrier: the SDK builds
- * ONE shared Resource holding `app.installation.id` and `device.id`, and the
- * protobuf serializer stamps it onto every export. So a suite that read only
- * record attributes would report the no-identifiers contract as proven while
- * both fleet identifiers shipped on every auth record, over the one pipe that
- * takes no credential to write to.
- *
- * These tests therefore DECODE the resource off the shipped bytes, and pin both
- * directions: the auth record must lose the identifiers, and an ordinary record
- * in the same process must keep them.
- */
 import assert from "node:assert/strict";
 import { AuthOutcome, AuthReason } from "@closedloop-ai/telemetry-contract/app";
 import {
@@ -25,15 +7,15 @@ import {
 import { metrics, trace } from "@opentelemetry/api";
 import { logs } from "@opentelemetry/api-logs";
 import { KeylessTelemetrySignal } from "@repo/shared-platform/keyless-telemetry";
-import { afterEach, describe, test } from "vitest";
 import {
   asOtlpRecordArray,
   decodeOtlpAttributes,
-} from "../src/main/otlp/decode-utilities.js";
+} from "@repo/shared-platform/otlp/decode-utilities";
 import {
   getOtlpRequestType,
   OtlpExportKind,
-} from "../src/main/otlp/proto-descriptor.js";
+} from "@repo/shared-platform/otlp/proto-descriptor";
+import { afterEach, describe, test } from "vitest";
 import {
   createDesktopOtelRuntime,
   type DesktopOtelRuntime,
@@ -47,11 +29,6 @@ import {
   type StubTransport,
 } from "./helpers/import-health-fixtures.js";
 
-/**
- * Fleet identifiers the SDK Resource really carries. Neither may appear on the
- * resource of an auth failure — while an ordinary record emitted by the SAME
- * runtime must still carry them.
- */
 const INSTALLATION_ID_MUST_NOT_SHIP = "install_auth_failure_identity";
 const DEVICE_ID_MUST_NOT_SHIP = "device_auth_failure_identity";
 const SERVICE_VERSION = "9.9.9";
@@ -85,11 +62,6 @@ describe("ISS-6334: the no-identifiers contract covers the resource too", () => 
       outcome: AuthOutcome.PairingRejected,
       reason: AuthReason.CredentialInvalid,
     });
-    // A second, ORDINARY log record from the same runtime. Without it, a change
-    // that stripped both identifiers off the SHARED SDK resource — neutering
-    // every signal's fleet attribution — would pass this test. Heartbeat
-    // because it is the lifecycle event that emits a LOG record; the others
-    // emit spans, which this suite's decoder does not read.
     runtime.emitAppLifecycleEvent({
       event: DesktopAppLifecycleEvent.Heartbeat,
       operatingMode: DesktopAppOperatingMode.SinglePlayer,
@@ -111,9 +83,6 @@ describe("ISS-6334: the no-identifiers contract covers the resource too", () => 
         undefined,
         "an auth failure must not carry device.id on its resource"
       );
-      // The de-identified resource is still ROUTABLE. Dropping these would
-      // leave the signal unattributable to a build or an environment, which is
-      // a different bug from the one this test exists to prevent.
       assert.equal(
         resource[TelemetryAttribute.ServiceName],
         TelemetryServiceName.Desktop
@@ -155,8 +124,6 @@ describe("ISS-6334: the no-identifiers contract covers the resource too", () => 
     });
     await runtime.flush();
 
-    // Byte-level, so it holds whatever field a future encoder might place an
-    // identifier in — not only the resource attributes the decoder walks.
     const authBytes = transport.shipments
       .map((shipment) => Buffer.from(shipment.body).toString("latin1"))
       .filter((text) => text.includes(AuthReason.CredentialInvalid));
@@ -174,10 +141,6 @@ describe("ISS-6334: the no-identifiers contract covers the resource too", () => 
   });
 });
 
-/**
- * Decode the RESOURCE attached to each shipped log record, partitioned by
- * whether the record is an auth failure (the `auth.outcome` discriminator).
- */
 function decodeShippedResources(transport: StubTransport): {
   auth: Record<string, unknown>[];
   other: Record<string, unknown>[];

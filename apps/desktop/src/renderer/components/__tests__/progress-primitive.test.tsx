@@ -7,16 +7,6 @@ import { afterEach, describe, expect, it } from "vitest";
 
 const LABEL = "Example progress";
 
-/**
- * ISS-5115 guards the shared `Progress` primitive's honesty contract. It lives
- * here rather than beside the component because `@closedloop-ai/design-system` ships no
- * test runner, and the desktop renderer is the surface whose startup bar
- * depends on this contract holding.
- *
- * `value` is typed `number`, but a caller deriving a ratio can still produce
- * `NaN` (0/0) or an overshoot (a total that shrank underneath a running count),
- * so these inputs are reachable at runtime and are not type-forbidden cases.
- */
 function renderProgress(props: {
   value?: number | null;
   max?: number;
@@ -45,9 +35,6 @@ describe("Progress", () => {
   });
 
   it("refuses to report an overshoot as complete", () => {
-    // Clamping 150 down to max would render a full bar with
-    // aria-valuenow="100" and data-state="complete" — an affirmative "finished"
-    // built from a number that was never valid.
     const bar = renderProgress({ value: 150 });
 
     expect(bar.hasAttribute("aria-valuenow")).toBe(false);
@@ -63,9 +50,6 @@ describe("Progress", () => {
 
     expect(bar.hasAttribute("aria-valuenow")).toBe(false);
     expect(bar.getAttribute("data-state")).toBe("indeterminate");
-    // Radix console.errors on a non-finite value it is handed, and browser code
-    // must never emit that — so the guard has to run before the forward, not
-    // rely on the transform swallowing it.
     expect(indicatorOf(bar)?.getAttribute("style")).toBeNull();
   });
 
@@ -88,8 +72,6 @@ describe("Progress", () => {
   });
 
   it("falls back to the default max rather than dividing by an unusable one", () => {
-    // A zero max would divide into a NaN transform, which the browser drops —
-    // leaving a full-width bar beside an aria-valuenow of 0.
     const bar = renderProgress({ value: 25, max: 0 });
 
     expect(bar.getAttribute("aria-valuemax")).toBe("100");
@@ -106,8 +88,6 @@ describe("Progress", () => {
   });
 
   it("keeps the hatch and drops only the sheen once paused", () => {
-    // A bare track is the most universal 0% there is, so pausing must not empty
-    // the bar — it reads as held, not as reset.
     const bar = renderProgress({ value: null, paused: true });
 
     expect(indicatorOf(bar)?.className).toContain("progress-hatch");
@@ -117,8 +97,6 @@ describe("Progress", () => {
   });
 
   it("carries a tone across the track, the fill and the indeterminate hatch", () => {
-    // Tone is a prop rather than a per-caller child selector precisely so it
-    // cannot recolour the determinate fill alone and leave the rest default.
     const determinate = renderProgress({
       value: 50,
       tone: ProgressTone.Success,
@@ -142,9 +120,6 @@ describe("Progress", () => {
   });
 
   it("sweeps a determinate bar only when the caller opts in, and never once paused", () => {
-    // `sweep` is the liveness signal for a bar whose value is known but whose
-    // updater can block the main thread. It must stay off by default so no
-    // existing determinate bar starts animating.
     const plain = renderProgress({ value: 40 });
     expect(plain.querySelector('[data-slot="progress-sheen"]')).toBeNull();
 

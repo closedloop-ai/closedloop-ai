@@ -7,19 +7,6 @@ import {
 import type { Meta, StoryObj } from "@storybook/react";
 import { useState } from "react";
 
-/**
- * The rows-per-page control that sits at the left of `TablePaginationFooter`
- * (FEA-4199), and the range readout derived beside it.
- *
- * It lives in the design system rather than in the Sessions surface that asked
- * for it because every list surface already shares that footer — a Sessions-local
- * pager would have been the fifth hand-rolled variant of a strip that was
- * consolidated precisely to stop those drifting apart.
- *
- * The label is the option text ("25 / page") rather than a separate "Rows per
- * page" caption: the strip is dense, and the trigger carries the accessible name
- * for assistive tech (WCAG 4.1.2).
- */
 const meta = {
   title: "Composites v1.0/Data Display/Tables/Table Page Size Select",
   tags: ["deprecated"],
@@ -33,16 +20,11 @@ export default meta;
 
 type Story = StoryObj<typeof meta>;
 
-/**
- * Satisfies each story's `args` type. Every story renders through its own
- * stateful harness, so nothing reads this at runtime.
- */
 const DUMMY_PAGE_SIZE_ARGS = {
   pageSize: DEFAULT_TABLE_PAGE_SIZE,
   onPageSizeChange: () => undefined,
 };
 
-/** The shared 25/50/100 ladder, starting on the default every surface shipped. */
 export const Default: Story = {
   args: DUMMY_PAGE_SIZE_ARGS,
   render: () => {
@@ -66,10 +48,6 @@ export const Default: Story = {
   },
 };
 
-/**
- * A caller may override the ladder — a surface whose rows are expensive to
- * render can offer a shorter one.
- */
 export const CustomOptions: Story = {
   args: DUMMY_PAGE_SIZE_ARGS,
   render: () => {
@@ -84,14 +62,6 @@ export const CustomOptions: Story = {
   },
 };
 
-/**
- * `buildTableRangeReadout`'s edge cases, which are the whole reason the readout
- * is derived in one place instead of formatted per surface.
- *
- * A `null` result is the honest answer, not a bug: the caller renders NO readout
- * rather than "1–0 of 0". The clamped row is what stops a stale `?page=` (or a
- * page size the user just grew) claiming a range past the end of the data.
- */
 export const RangeReadoutCases: Story = {
   args: DUMMY_PAGE_SIZE_ARGS,
   render: () => (
@@ -124,7 +94,6 @@ export const RangeReadoutCases: Story = {
   ),
 };
 
-/** Every ladder value against one population, so the strip's density is visible. */
 export const EveryLadderSize: Story = {
   args: DUMMY_PAGE_SIZE_ARGS,
   render: () => (

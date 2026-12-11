@@ -13,11 +13,6 @@ import {
   branchListOrderBySql,
 } from "./branch-list-filter-sql";
 
-/**
- * The expectations are literal, never read back from the registry the SQL is
- * derived from: an expectation computed from the declaration agrees with the
- * declaration however it is flipped.
- */
 const SHIPPED_SORT_KEYS = [
   BranchListSortKey.Name,
   BranchListSortKey.Owner,

@@ -1,6 +1,5 @@
 import { z } from "zod";
 
-/** Stable GitHub actor classifications shared by provider and Branch contracts. */
 export const GitHubActorType = {
   User: "User",
   Bot: "Bot",
@@ -12,7 +11,6 @@ export const GitHubActorType = {
 export type GitHubActorType =
   (typeof GitHubActorType)[keyof typeof GitHubActorType];
 
-/** Validates canonical actor types after normalization. */
 export const githubActorTypeValidator = z.enum(GitHubActorType);
 
 const knownGitHubActorTypeValidator = z.enum({
@@ -29,11 +27,6 @@ const githubProviderUserIdValidator = z
   .positive()
   .max(Number.MAX_SAFE_INTEGER);
 
-/**
- * Normalizes authoritative GitHub actor evidence without inferring from login or
- * display names. Missing evidence stays omitted; present unsupported or malformed
- * evidence receives the stable unknown classification.
- */
 export function normalizeGitHubActorType(
   value: unknown
 ): GitHubActorType | undefined {
@@ -45,7 +38,6 @@ export function normalizeGitHubActorType(
   return parsed.success ? parsed.data : GitHubActorType.Unknown;
 }
 
-/** Preserve only measured, positive numeric IDs shared by REST and GraphQL. */
 export function normalizeGitHubProviderUserId(
   value: unknown
 ): string | undefined {

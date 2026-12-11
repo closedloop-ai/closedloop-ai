@@ -4,7 +4,6 @@ import {
 } from "@repo/api/src/types/onboarding-analytics.ts";
 import type { DesktopBrowserSignInFailure } from "../../shared/contracts.js";
 
-/** A snapshot of one live onboarding attempt; never an install identity. */
 export type DesktopSignInAnalytics = {
   register(codeChallenge: string): void;
   failed(

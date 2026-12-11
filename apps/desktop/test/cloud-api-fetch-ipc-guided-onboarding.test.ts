@@ -1,16 +1,3 @@
-/**
- * ISS-11249: the guided onboarding run's transition command must clear the
- * non-GET IPC allowlist.
- *
- * Without the entry the renderer could READ `/onboarding/guided/snapshot` (GET
- * is not allowlist-gated) and never move the run, so every resumed checklist
- * step on a signed-in Desktop was an enabled control that did nothing — main
- * refused the write before it touched the network and the client's own
- * `onError` deliberately raises no toast. The launched-app spec
- * `guided-onboarding-settings-sync.spec.ts` is the end-to-end proof; this pins
- * the gate itself, including that opening it opened nothing else.
- */
-
 import assert from "node:assert/strict";
 import { GUIDED_ONBOARDING_TRANSITION_PATH } from "@repo/api/src/types/onboarding-guided";
 import { test } from "vitest";

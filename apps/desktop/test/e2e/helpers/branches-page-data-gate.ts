@@ -10,28 +10,24 @@ import { BranchListField } from "@repo/api/src/types/list-query-fields.ts";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const GATE_KEY = "__clE2eBranchesPageDataGate";
 
-/** Install the Branches IPC gate before the Desktop main entrypoint. */
 export function branchesPageDataGateLaunchArgs(enabled: boolean): string[] {
   return enabled
     ? ["-r", path.join(__dirname, "branches-page-data-gate-preload.cjs")]
     : [];
 }
 
-/** Start holding every future Branches page-data response. */
 export function armBranchesPageDataGate(
   app: ElectronApplication
 ): Promise<number> {
   return callGate<number>(app, { operation: "arm" });
 }
 
-/** From now on, add one unknown key inside each nested page-data object (ISS-8884). */
 export function enableBranchesPageDataSkew(
   app: ElectronApplication
 ): Promise<number> {
   return callGate<number>(app, { operation: "skew" });
 }
 
-/** Read the currently held response ids and their exact producer requests. */
 export async function readHeldBranchesPageData(
   app: ElectronApplication
 ): Promise<HeldBranchesPageData[]> {
@@ -41,7 +37,6 @@ export async function readHeldBranchesPageData(
   return held.map(withLegacyWindow);
 }
 
-/** Read cumulative Branches page-data gate counters and dispatched requests. */
 export async function readBranchesPageDataGateStats(
   app: ElectronApplication
 ): Promise<BranchesPageDataGateStats> {
@@ -51,7 +46,6 @@ export async function readBranchesPageDataGateStats(
   return { ...stats, requests: stats.requests.map(withLegacyWindow) };
 }
 
-/** Release one held response by id. */
 export function releaseHeldBranchesPageData(
   app: ElectronApplication,
   id: number
@@ -59,7 +53,6 @@ export function releaseHeldBranchesPageData(
   return callGate<number>(app, { id, operation: "release" });
 }
 
-/** Reject one held response by id. */
 export function rejectHeldBranchesPageData(
   app: ElectronApplication,
   id: number
@@ -78,7 +71,7 @@ function callGate<T>(
         | undefined;
       if (!gate) {
         throw new Error(
-          "the Branches page-data gate preload was never installed"
+          "the Branches list-page gate preload was never installed"
         );
       }
       if (input.operation === "arm") {
@@ -95,7 +88,7 @@ function callGate<T>(
       }
       if (input.id === undefined) {
         throw new Error(
-          `the Branches page-data ${input.operation} id is missing`
+          `the Branches list-page ${input.operation} id is missing`
         );
       }
       return input.operation === "release"
@@ -145,11 +138,6 @@ type BranchesPageDataGate = {
   reject: (id: number) => number;
 };
 
-/**
- * The recorded request's date window wherever the grid put it: the legacy
- * `startDate`/`endDate`, or (PRD-721, #9126) the last-activity window clause
- * of its `listQuery`, which main lowers back to those same params.
- */
 function withLegacyWindow(held: HeldBranchesPageData): HeldBranchesPageData {
   const window = held.request.listQuery?.filters?.find(
     (filter) =>

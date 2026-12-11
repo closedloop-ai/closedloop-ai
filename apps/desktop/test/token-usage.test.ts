@@ -246,11 +246,9 @@ test("parseHarnessResult: captures permission denials, dropping the raw tool inp
         {
           tool_name: "Bash",
           tool_use_id: "toolu_01",
-          // Carries the refused command verbatim — must NOT be forwarded.
           tool_input: { command: "rm -rf /etc/secrets" },
         },
         { tool_name: "Write", tool_use_id: null },
-        // Malformed entries carry no signal: skipped, never half-stored.
         { tool_use_id: "toolu_03" },
         null,
         "nonsense",
@@ -284,8 +282,6 @@ test("parseHarnessResult: absent permission_denials is unknown (null), an empty 
 
 test("parseHarnessResult: a retry appended to a reused work dir reports the LAST envelope, not the first", () => {
   const dir = makeTempDir();
-  // The harness appends to claude-output.jsonl when a work dir is reused, so a
-  // retried run's capture holds the failed attempt's envelope ahead of its own.
   writeJsonl(dir, [
     {
       type: "result",
@@ -371,7 +367,6 @@ test("parseHarnessResult: a present-but-corrupt web_search_requests drops the us
       },
     },
   ]);
-  // The CLI omits server_tool_use entirely when no server tool ran.
   assert.equal(parseHarnessResult(absentDir)?.usage?.webSearchRequests, 0);
 
   const corruptDir = makeTempDir();
@@ -405,7 +400,6 @@ test("parseHarnessResult: a corrupt per-model row is skipped, valid rows survive
           cacheCreationInputTokens: 5,
           costUSD: 1.25,
         },
-        // A zero-filled row would read downstream as a model that ran for free.
         "claude-haiku-4-5": {
           inputTokens: -1,
           outputTokens: 50,
@@ -444,7 +438,6 @@ test("parseHarnessResult: a corrupt per-model cost narrows to null while the row
 
   const row = parseHarnessResult(dir)?.modelUsage["claude-opus-4-5"];
   assert.ok(row);
-  // costUsd is nullable by contract, so UNKNOWN is representable without lying.
   assert.equal(row.costUsd, null);
   assert.equal(row.input, 100);
 });
@@ -506,17 +499,6 @@ test("parseHarnessResult: tolerates a result envelope with missing fields", () =
   assert.deepEqual(result.modelUsage, {});
 });
 
-/**
- * ISS-8565: `parseHarnessModelUsage` folded Claude Code's own
- * `claude-output.jsonl` `modelUsage` envelope onto a plain `{}`, so a model
- * literally named `__proto__` lost its whole row — and that map is serialized
- * onto the cloud reconciliation event.
- *
- * The fixture builds the key with `Object.create(null)`, not a literal: a
- * quoted `"__proto__"` in an object LITERAL is the prototype-setter form and
- * creates no own key, so `JSON.stringify` would never emit it and the test
- * would silently prove nothing.
- */
 test("ISS-8565: harness modelUsage keeps a __proto__ model", () => {
   const dir = makeTempDir();
   const modelUsage: Record<string, unknown> = Object.create(null);

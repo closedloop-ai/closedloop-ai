@@ -15,9 +15,6 @@ vi.mock("@/lib/github/github-repo-sync-state", () => ({
   markOrgRepoSyncBootstrapAttempt: vi.fn(),
 }));
 
-// The observed-repository verification pass runs in front of the bootstrap
-// loop. These cases are about the bootstrap loop, so the phase is stubbed to a
-// quiet result rather than exercised here; `verify-phase.test.ts` owns it.
 vi.mock("../verify-phase", () => ({
   runObservedRepositoryVerification: vi.fn(),
 }));
@@ -119,17 +116,12 @@ describe("githubRepoSyncStateBootstrapService", () => {
       reposMaterialized: 0,
       reposFailed: 0,
       stoppedOnDeadline: false,
-      // The verification pass reports as its own object because it selects its
-      // own orgs on its own recurring predicate; folding it into the counters
-      // above would make `orgsSelected` name two different populations at once.
       observedRepositoryVerification: QUIET_VERIFICATION,
     });
     expect(mockReconcile).not.toHaveBeenCalled();
   });
 
   it("verifies observed repositories before selecting orgs to bootstrap", async () => {
-    // Order is kept so both lanes share the route's tick-level deadline and
-    // summary contract.
     mockSelectUnbootstrapped.mockResolvedValue([]);
 
     await githubRepoSyncStateBootstrapService.run({ now: NOW });
@@ -156,8 +148,6 @@ describe("githubRepoSyncStateBootstrapService", () => {
     const summary = await githubRepoSyncStateBootstrapService.run({ now: NOW });
 
     expect(summary.observedRepositoryVerification).toEqual(verification);
-    // The verify phase is a separate population; it must not move the bootstrap
-    // loop's own counters.
     expect(summary.orgsSelected).toBe(0);
   });
 
@@ -241,15 +231,11 @@ describe("githubRepoSyncStateBootstrapService", () => {
     expect(summary.orgsPartial).toBe(1);
     expect(summary.orgsBootstrapped).toBe(1);
     expect(summary.orgsFailed).toBe(0);
-    // Only the rows that actually landed count as materialized; the rest are
-    // reported rather than dropped.
     expect(summary.reposMaterialized).toBe(11);
     expect(summary.reposFailed).toBe(3);
   });
 
   it("does not warn about a large org whose pass was only partial (ISS-6590)", async () => {
-    // The reconciler already warns with the failed-repo detail; a "bootstrapped"
-    // line here would assert a completion the marker was withheld for.
     mockSelectUnbootstrapped.mockResolvedValue(["org-large"]);
     mockReconcile.mockResolvedValue(pass(BOOTSTRAP_ORG_WARN_REPOS + 1, 1));
 
@@ -259,8 +245,6 @@ describe("githubRepoSyncStateBootstrapService", () => {
   });
 
   it("counts an unsettled zero-candidate pass as partial, never bootstrapped (ISS-6590)", async () => {
-    // The reconciler withholds the marker when it derives no repos, so calling
-    // it bootstrapped would report a completion the database never recorded.
     mockSelectUnbootstrapped.mockResolvedValue(["org-raced"]);
     mockReconcile.mockResolvedValue(pass(0));
 

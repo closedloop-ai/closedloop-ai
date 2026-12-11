@@ -14,6 +14,7 @@ import {
   AccountProvider,
   AccountStatus,
   createInitialOnboardingState,
+  KnownFlag,
   OnboardingHost,
   OnboardingPhase,
 } from "@repo/api/src/types/onboarding-phase";
@@ -50,7 +51,10 @@ describe("onboarding funnel phase indices through the analytics provider", () =>
         ),
       });
       let state = createInitialOnboardingState();
-      let context = buildOnboardingContext({ host });
+      let context = buildOnboardingContext({
+        host,
+        organizationHasSyncedSessionData: KnownFlag.Yes,
+      });
       act(() => result.current.captureFlowView(state));
       const flowId = readOnboardingFlowSession()?.flowId;
       const events: OnboardingEventInput[] = [{ type: OnboardingEvent.Start }];
@@ -77,7 +81,6 @@ describe("onboarding funnel phase indices through the analytics provider", () =>
         { type: OnboardingEvent.FinishTour }
       );
       for (const event of events) {
-        // Every step must retain its position across a persisted reload.
         state = restoreOnboardingState(
           serializeOnboardingState(state),
           host

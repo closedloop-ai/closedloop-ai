@@ -55,8 +55,6 @@ describe("ArtifactBoard drag announcements (ISS-12905)", () => {
     await waitFor(() => expect(liveRegion).toHaveTextContent(ITEM_TITLE));
     expect(liveRegion.textContent).not.toContain(ITEM_ID);
 
-    // Dropping is announced too, by title: no board host announces a settled
-    // move, so a silent drop would leave the user with no outcome at all.
     const pickedUp = liveRegion.textContent;
     fireEvent.keyDown(source, { code: "Space", key: " " });
     await waitFor(() => expect(liveRegion.textContent).not.toBe(pickedUp));

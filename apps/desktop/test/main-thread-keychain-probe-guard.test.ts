@@ -1,30 +1,3 @@
-/**
- * ISS-12120 guard: no Desktop main-thread code reaches the synchronous Keychain
- * credential probe.
- *
- * `hasKeychainCredentialCached` runs `execFileSync("/usr/bin/security", …)` for
- * up to 800 ms on a cold memo, and `detectBillingMode`, `resolveBillingMode` and
- * `resolveBillingModeForRow` reach it. On the Electron main thread that freezes
- * every window, IPC reply and timer (the ISS-6132 class). Main-thread callers
- * use the non-blocking twins in {@link NON_BLOCKING_TWIN} instead. The
- * `no-desktop-main-sync-exec` gate cannot see these callers, because the
- * blocking child lives in `anthropic-keychain.ts`, whose one counted call is
- * allowlisted for the db-host store worker.
- *
- * Unlike the binary-resolver guard this one counts value references as well as
- * calls: the telemetry bug it pins passed the detector as a default value
- * (`options.detectBillingMode ?? detectBillingMode`) and called it elsewhere.
- *
- * It does not trust its own labels. Every site it allows as a store-worker site
- * must be outside the main process's runtime import closure, computed from
- * `src/main/index.ts` with literal dynamic `import()` followed, and the closure
- * must contain known main-thread modules, so a walk that collapses fails.
- *
- * Known blind spot, tracked by ISS-12431: the walk binds by import and
- * identifier, so a synchronous link passed through an untyped hop (an `any`
- * cast, a computed property, a re-export barrel) and called elsewhere escapes
- * it, as it escapes the ISS-11596 guard and the source gate.
- */
 import assert from "node:assert/strict";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -57,7 +30,6 @@ const Probe = {
 } as const;
 type Probe = (typeof Probe)[keyof typeof Probe];
 
-/** What a main-thread caller uses instead of each synchronous link. */
 const NON_BLOCKING_TWIN: Readonly<Record<Probe, string>> = {
   [Probe.Cached]: "hasKeychainCredentialNonBlocking",
   [Probe.Detect]: "detectBillingModeNonBlocking",
@@ -72,7 +44,6 @@ const GUARDED_MODULES: GuardedModules = {
   "agent-session-token-cost-resolution.js": [Probe.ResolveRow],
 };
 
-/** The modules that declare the synchronous chain, keyed by path under `src`. */
 const DEFINING_MODULES: Readonly<Record<string, readonly Probe[]>> = {
   "main/cost/anthropic-keychain.ts": [Probe.Cached],
   "main/cost/billing-mode-detector.ts": [Probe.Detect, Probe.Resolve],
@@ -80,9 +51,7 @@ const DEFINING_MODULES: Readonly<Record<string, readonly Probe[]>> = {
 };
 
 const SiteKind = {
-  /** Runs in the db-host store worker; must be outside main's closure. */
   StoreWorker: "store-worker",
-  /** A link of the synchronous chain inside its own defining module. */
   Chain: "chain",
 } as const;
 type SiteKind = (typeof SiteKind)[keyof typeof SiteKind];
@@ -95,7 +64,6 @@ type AllowedSite = {
   reason: string;
 };
 
-/** Every use of the synchronous chain that may remain, by file, function and symbol. */
 const ALLOWED_SITES: readonly AllowedSite[] = [
   {
     file: "main/cost/billing-mode-detector.ts",
@@ -156,7 +124,6 @@ const ALLOWED_SITES: readonly AllowedSite[] = [
   },
 ];
 
-/** Main-thread modules the closure must reach, so an empty walk cannot pass. */
 const KNOWN_MAIN_THREAD_MODULES = [
   "main/telemetry/gen-ai-request-telemetry.ts",
   "main/session/shared-agent-sessions-usage-summary.ts",
@@ -180,11 +147,6 @@ function collectUses(source: ts.SourceFile, relativeFile: string) {
   });
 }
 
-/**
- * The guard's verdict for a scan: every use outside the allow table, every
- * allow-table entry with no use left, and every store-worker site the main
- * process loads.
- */
 function guardViolations(
   uses: readonly SymbolUse[],
   allowed: readonly AllowedSite[],

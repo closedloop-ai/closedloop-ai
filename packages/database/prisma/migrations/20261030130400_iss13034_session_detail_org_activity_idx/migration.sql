@@ -1,0 +1,42 @@
+-- ISS-13034 (PLN-2230 T-5.3): the population index for the Sessions list.
+--
+-- WHAT ASKS FOR IT. Phase 6 (T-6.1) compiles the Sessions population as
+-- `sd.organization_id = $org` plus the date window on `last_activity_at`, with
+-- the default order `last_activity_at DESC, session_started_at DESC` and the
+-- tiebreak `artifact_id DESC`. Until migration 20261030130000 `session_detail`
+-- had no organization column, so the list reached its org through `artifacts`
+-- and read every session in the window across all orgs (ISS-9627: 50,000 index
+-- entries read to emit 5,000). One index serves the population, the default
+-- sort's leading key and the date window (PLN-2230 D9). It supersedes the
+-- PLN-854 / ISS-9478 "no organization_id on session_detail" stance (GAP-006,
+-- Kerensa Whitlock ruling 2026-10-23).
+--
+-- MEASURED on PostgreSQL 16.15, 1,000,000 sessions over 200 organizations;
+-- the largest holds 200,000 (3,834 in a 7-day window), a mid-size one 4,020
+-- (76 in 7 days). `VACUUM (ANALYZE)` first; EXPLAIN (ANALYZE, BUFFERS), warm,
+-- LIMIT 51. BEFORE is today's shape, the org reached through `artifacts`;
+-- AFTER is the Phase 6 shape on `sd.organization_id` with this index.
+--
+--   arm                            BEFORE                  AFTER
+--   largest org, first page, 7 d   1,034 buffers, 3.5 ms   263 buffers, 0.45 ms
+--   largest org, count, 7 d        4,604 buffers, 51 ms    65 buffers, 0.63 ms
+--                                                          (Index Only Scan)
+--   mid-size org, first page, 7 d  20,106 buffers, 55 ms   263 buffers, 0.43 ms
+--   mid-size org, count, 7 d       2,603 buffers, 4.7 ms   14 buffers, 0.02 ms
+--   largest org, next page, 7 d    (no keyset today)       267 buffers, 0.8 ms
+--
+-- Without this index the Phase 6 shape falls back to the org-blind
+-- `last_activity_at` indexes: the largest org's count reads 14,958 buffers
+-- (63.6 ms), the mid-size org's first page 15,262 (17.5 ms). Every AFTER plan
+-- is an Index Scan on this index with the org as its Index Cond, and the
+-- second sort key is an Incremental Sort over the leading key. Built
+-- CONCURRENTLY in 1.25 s; 56 MB at 1,000,000 rows.
+--
+-- WHY CONCURRENTLY, AND WITHOUT IF NOT EXISTS. A plain CREATE INDEX locks
+-- `session_detail` for the whole build, and desktop sync writes that table
+-- continuously. If a CONCURRENTLY build fails, it leaves an INVALID index with
+-- the same name. `IF NOT EXISTS` would let the retry pass over it, and
+-- `scripts/lint/destructive-migrations/index-ddl.ts` requires the retry to fail
+-- closed instead.
+CREATE INDEX CONCURRENTLY "session_detail_org_last_activity_idx"
+  ON "session_detail" ("organization_id", "last_activity_at" DESC, "artifact_id" DESC);

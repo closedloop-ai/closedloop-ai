@@ -1,17 +1,8 @@
-/**
- * `apps/api/AGENTS.md` mandates these schemas as the only sanctioned JSON
- * boundary parser, so the assertions below pin the boundary itself: what a
- * caller is allowed to hand across it, and the issue path a rejection carries.
- * Error messages are hardcoded rather than imported so a message regression
- * cannot silently rewrite its own oracle.
- */
-
 import { describe, expect, it } from "vitest";
 import {
   jsonObjectSchema,
   jsonValueSchema,
   parseJsonObject,
-  stringRecordSchema,
 } from "./json-schema";
 
 const NESTED_JSON = {
@@ -136,40 +127,5 @@ describe("parseJsonObject", () => {
     const parsed = parseJsonObject(input);
     expect(parsed).toEqual(input);
     expect(parsed).not.toBe(input);
-  });
-});
-
-describe("stringRecordSchema", () => {
-  it("accepts a record whose every value is a string", () => {
-    const result = stringRecordSchema.safeParse({ a: "1", b: "" });
-    expect(result.success).toBe(true);
-    if (result.success) {
-      expect(result.data).toEqual({ a: "1", b: "" });
-    }
-  });
-
-  it("rejects a non-string value on the key that carried it", () => {
-    const result = stringRecordSchema.safeParse({ a: "b", c: 1 });
-    expect(result.success).toBe(false);
-    if (!result.success) {
-      expect(result.error.issues).toHaveLength(1);
-      expect(result.error.issues[0].code).toBe("invalid_type");
-      expect(result.error.issues[0].path).toEqual(["c"]);
-      expect(result.error.issues[0].message).toBe(
-        "Invalid input: expected string, received number"
-      );
-    }
-  });
-
-  it("rejects an array at the top level", () => {
-    const result = stringRecordSchema.safeParse(["a"]);
-    expect(result.success).toBe(false);
-    if (!result.success) {
-      expect(result.error.issues[0].code).toBe("invalid_type");
-      expect(result.error.issues[0].path).toEqual([]);
-      expect(result.error.issues[0].message).toBe(
-        "Invalid input: expected record, received array"
-      );
-    }
   });
 });

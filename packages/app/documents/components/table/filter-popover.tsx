@@ -10,7 +10,6 @@ import {
   PriorityFilterContent as DesignSystemPriorityFilterContent,
   StatusFilterContent as DesignSystemStatusFilterContent,
   TagsFilterContent as DesignSystemTagsFilterContent,
-  type TableTextFilter,
 } from "@repo/design-system/components/ui/filter-popover";
 import type { User } from "@repo/design-system/components/ui/user-select-popover";
 import { useDocumentTableFilterUi } from "./use-document-table-filter-ui";
@@ -22,19 +21,13 @@ type FilterPopoverProps = {
   teamMembersLoading: boolean;
   teamMembersError: string | null;
   hideAssignee?: boolean;
-  /** Optional free-text search rendered at the top of the filter menu. */
-  textFilter?: TableTextFilter;
 };
 
 export function FilterPopover(props: FilterPopoverProps) {
   const { controller, viewModel } = useDocumentTableFilterUi(props);
 
   return (
-    <DesignSystemFilterPopover
-      controller={controller}
-      textFilter={props.textFilter}
-      viewModel={viewModel}
-    />
+    <DesignSystemFilterPopover controller={controller} viewModel={viewModel} />
   );
 }
 

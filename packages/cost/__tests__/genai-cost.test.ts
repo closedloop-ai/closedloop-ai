@@ -7,25 +7,6 @@ import {
   TokenCostNotPricedReason,
 } from "../src/genai-cost";
 
-/**
- * Package-local correctness tests for the canonical genai-cost engine
- * (FEA-1718 / Q-F). The desktop parity test
- * (`apps/desktop/test/token-cost.test.ts`) remains the cross-package guard
- * against `@pydantic/genai-prices`' own `extractUsage`; this suite pins the
- * engine's own behavior so `pnpm -C packages/loops-api test` covers it too.
- * Dollar values are pinned against the version of `@pydantic/genai-prices` this
- * package depends on — if the library changes a rate, update these deliberately.
- */
-
-// Fixture matrix over the real-library paths: well-formed pricing (fresh +
-// additive cache) and unpriced models (no_match, empty-string unknown_model).
-// Invalid counts (negative / non-finite) refuse with `invalid_count` + null cost
-// rather than coerce to zero — covered by their own cases below (the ingest
-// parser is what keeps such values out of the DB in the first place). The
-// defensive error branches (compute_error, the
-// cache-isolation catch) can't be reached with well-formed input — the additive
-// `buildUsage` keeps uncached ≥ 0 — so they are covered with a mocked library in
-// `genai-cost.error-paths.test.ts`. Timestamped pricing has its own case below.
 const wellFormedCases: ReadonlyArray<{ name: string; input: TokenCostInput }> =
   [
     {
@@ -99,7 +80,6 @@ describe("computeTokenCost", () => {
   );
 
   it("pins known dollar values against the pinned genai-prices version", () => {
-    // claude-opus-4-5 input rate is $5/Mtok → 1000 input = $0.005.
     const opusFresh = computeTokenCost({
       model: "claude-opus-4-5",
       inputTokens: 1000,
@@ -111,8 +91,6 @@ describe("computeTokenCost", () => {
     expect(opusFresh.provider).toBe("anthropic");
     expect(opusFresh.costUsd).toBe(0.005);
 
-    // Anthropic cache is ADDITIVE: grand total = 1000 + 500 + 300 = 1800
-    // (uncached 1000 @ $5, cache_read 500 @ $0.5, cache_write 300 @ $6.25).
     const opusCache = computeTokenCost({
       model: "claude-opus-4-5",
       inputTokens: 1000,
@@ -123,9 +101,6 @@ describe("computeTokenCost", () => {
     expect(opusCache.priced).toBe(true);
     expect(opusCache.costUsd).toBe(0.007_125);
 
-    // gpt-4.1 input rate is $2/Mtok → total = input + cacheRead + cacheWrite =
-    // 1000 + 0 + 0 = 1000 → $0.002. cacheRead/cacheWrite are zero here, so the
-    // always-additive reconstruction and the raw input give the same result.
     const gptFresh = computeTokenCost({
       model: "gpt-4.1",
       inputTokens: 1000,
@@ -138,20 +113,6 @@ describe("computeTokenCost", () => {
     expect(gptFresh.costUsd).toBe(0.002);
   });
 
-  // ISS-7361: rates pinned against @pydantic/genai-prices 0.1.9 (the anthropic rows
-  // first against 0.1.6, pydantic/genai-prices PR #671) and
-  // https://platform.claude.com/docs/en/about-claude/pricing. Each
-  // bucket is priced in isolation at 1000 tokens so the four $/MTok rates read
-  // straight off the assertion. fable-5-1's cache-read rate is the point of the
-  // bump: 0.0.66 prefix-matched it to claude-fable-5 and charged $1.00/MTok
-  // instead of $0.25. opus-5 and sonnet-5 were no_match before 0.1.6, so every
-  // event on them fell to the fallback tier. opus-4-8 is unchanged and guards
-  // against a future bump silently repricing history. ISS-11736 adds the two
-  // GPT-6 rows, pinned against 0.1.9 and https://developers.openai.com/api/docs/pricing:
-  // both were no_match on 0.1.6, which is what fired the pricing-miss monitor.
-  // It also adds opus-5-5: 0.1.6 prefix-matched it to claude-opus-5 at
-  // 5 / 6.25 / 0.5 / 25, 0.1.9 gives it its own 4 / 5 / 0.2 / 20, and that move
-  // reprices stored compacted rows on the next desktop boot.
   it.each(pinnedRateCases)(
     "pins $model at $input / $cacheWrite / $cacheRead / $output $/MTok",
     ({ model, provider, input, cacheWrite, cacheRead, output }) => {
@@ -172,13 +133,7 @@ describe("computeTokenCost", () => {
     }
   );
 
-  // ISS-7361 (review): the gpt-5.5 long-context tier is the one number this bump
-  // turns on, and it is what makes a fold-then-price call site over-charge. None
-  // of the pinned rows above can catch it — each prices 3K prompt tokens, far
-  // below any tier, so the tiered GPT-6 rows read only their base rates — so a
-  // later bump that walks the threshold down would widen the over-charge with
-  // every test still green. These two pin the boundary itself.
-  it("pins the gpt-5.5 long-context threshold at 272_000 prompt tokens (ISS-7361)", () => {
+  it("pins the gpt-5.5 long-context threshold at 272_001 prompt tokens (ISS-7361)", () => {
     const below = computeTokenCost({
       model: "gpt-5.5",
       inputTokens: GPT_55_LONG_CONTEXT_THRESHOLD_TOKENS - 1,
@@ -195,8 +150,6 @@ describe("computeTokenCost", () => {
     });
     expect(below.priced).toBe(true);
     expect(atThreshold.priced).toBe(true);
-    // One token below the threshold is the base rate; the threshold itself is
-    // the tier. Both directions are pinned so a move either way fails.
     expect(
       ((below.inputCostUsd ?? 0) / (GPT_55_LONG_CONTEXT_THRESHOLD_TOKENS - 1)) *
         1_000_000
@@ -210,11 +163,6 @@ describe("computeTokenCost", () => {
   it.each(gpt55TierRateCases)(
     "pins gpt-5.5 $bucket at $below $/MTok below and $above $/MTok at the long-context tier (ISS-7361)",
     ({ bucket, below, above }) => {
-      // The threshold is measured on the PROMPT total, which `buildUsage` sums
-      // as input + cacheRead + cacheWrite. Each prompt bucket is therefore
-      // driven alone at the boundary so its own rate is what the assertion
-      // reads; `output` needs a prompt to select the tier, so it rides on an
-      // input bucket held at each side of the boundary.
       const rateAt = (promptTokens: number): number => {
         const result = computeTokenCost({
           model: "gpt-5.5",
@@ -261,7 +209,6 @@ describe("computeTokenCost", () => {
     expect(sol.provider).toBe("openai");
     expect(sol.costUsd ?? 0).toBeGreaterThan(0);
 
-    // big-pickle is unpriced by design; it stays no_match on this bump.
     const pickle = computeTokenCost({
       model: "big-pickle",
       inputTokens: 1000,
@@ -340,8 +287,6 @@ describe("computeTokenCost", () => {
   });
 
   it("treats a non-string model from a parsed payload as unknown_model", () => {
-    // A JSON row can carry any type in `model`; the type annotation does not
-    // hold at runtime, so a number must not reach the library as a model id.
     const input: TokenCostInput = JSON.parse(
       '{"model":42,"inputTokens":100,"outputTokens":0,"cacheReadTokens":0,"cacheWriteTokens":0}'
     );
@@ -352,10 +297,6 @@ describe("computeTokenCost", () => {
   });
 
   it("refuses a negative token count with invalid_count + null cost, not a lying $0", () => {
-    // Corrupt counts can't be priced correctly. Refuse with a typed reason and a
-    // null "unknown" cost — never swept to 0 and priced as if the component were
-    // absent. `invalid_count` rides the pricing-miss seam to DataDog; the caller
-    // degrades gracefully instead of crashing.
     const result = computeTokenCost({
       model: "claude-opus-4-5",
       inputTokens: -50,
@@ -397,10 +338,6 @@ describe("computeTokenCost", () => {
     } as const;
     const untimed = computeTokenCost(base);
 
-    // A `timestamp` routes through `options = { timestamp }` — a branch none of
-    // the other cases take. A fixed, current-range date resolves to the same
-    // rate as the default (un-timestamped) path, so the two must agree; pinning
-    // a literal Date keeps this off the real clock.
     const timed = computeTokenCost({
       ...base,
       timestamp: new Date("2026-07-31T00:00:00.000Z"),
@@ -417,13 +354,10 @@ describe("buildUsage always sums to the genai-prices grand total", () => {
   const counts = { input: 1000, output: 0, cacheRead: 500, cacheWrite: 300 };
 
   it("sums cache into input_tokens for every provider (no per-provider branch)", () => {
-    // Counts are always the canonical fresh shape, so input_tokens is always
-    // input + cacheRead + cacheWrite regardless of provider.
     expect(buildUsage(counts).input_tokens).toBe(1800);
   });
 });
 
-// $/MTok: input / cache-write / cache-read / output.
 const pinnedRateCases = [
   {
     model: "claude-opus-5",
@@ -489,18 +423,50 @@ const pinnedRateCases = [
     cacheRead: 0.01,
     output: 0.5,
   },
+  {
+    model: "grok-4.7",
+    provider: "x-ai",
+    input: 2,
+    cacheWrite: 2,
+    cacheRead: 0.5,
+    output: 6,
+  },
+  {
+    model: "claude-fable-5-2",
+    provider: "anthropic",
+    input: 8,
+    cacheWrite: 10,
+    cacheRead: 0.2,
+    output: 40,
+  },
+  {
+    model: "gpt-6.1-terra",
+    provider: "openai",
+    input: 1,
+    cacheWrite: 1.25,
+    cacheRead: 0.05,
+    output: 5,
+  },
+  {
+    model: "gpt-6.2-astra",
+    provider: "openai",
+    input: 8,
+    cacheWrite: 10,
+    cacheRead: 0.4,
+    output: 40,
+  },
+  {
+    model: "gpt-6.2-sol",
+    provider: "openai",
+    input: 2,
+    cacheWrite: 2.5,
+    cacheRead: 0.1,
+    output: 10,
+  },
 ] as const;
 
-/**
- * ISS-7361: the prompt-token count at which `gpt-5.5` switches to its
- * long-context tier in `@pydantic/genai-prices` 0.1.9. Measured on the PROMPT
- * total (`buildUsage` sums input + cacheRead + cacheWrite): 271_999 prices at
- * the base rate, 272_000 at the tier.
- */
-const GPT_55_LONG_CONTEXT_THRESHOLD_TOKENS = 272_000;
+const GPT_55_LONG_CONTEXT_THRESHOLD_TOKENS = 272_001;
 
-// $/MTok on each side of the gpt-5.5 long-context boundary. Measured against
-// 0.1.9; the tier doubles every prompt bucket and takes output from 30 to 45.
 const gpt55TierRateCases = [
   { bucket: "input", below: 5, above: 10 },
   { bucket: "cacheWrite", below: 5, above: 10 },

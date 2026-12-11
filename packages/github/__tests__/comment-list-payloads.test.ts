@@ -22,8 +22,6 @@ const OWNER = "acme";
 const REPO = "repo";
 const PULL_NUMBER = 12;
 
-// The list functions are credential-agnostic (PLN-1525 step 4): callers inject
-// the Octokit, so the tests do too — no App env, no auth mocking.
 const mockGraphql = vi.fn();
 const mockListIssueComments = vi.fn();
 const mockListReviewComments = vi.fn();

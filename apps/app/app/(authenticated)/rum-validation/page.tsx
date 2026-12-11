@@ -7,7 +7,6 @@ export default function RumValidationPage() {
     notFound();
   }
 
-  // plain <div>, not <main>: the shell's SidebarInset owns the page's single main landmark (no-nested-main-landmark gate).
   return (
     <div className="flex h-full flex-col items-center justify-center gap-4 p-6">
       <h1 className="font-semibold text-lg">RUM validation</h1>

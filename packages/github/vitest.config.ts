@@ -12,7 +12,6 @@ const __dirname = fileURLToPath(new URL(".", import.meta.url));
 export default defineConfig({
   test: {
     reporters: pinnedReporters(),
-    // ISS-10902 — see resolveLaneWorkers for why a lane declares its width.
     maxWorkers: resolveLaneWorkers(),
     ...shardFromEnv(),
     globals: true,

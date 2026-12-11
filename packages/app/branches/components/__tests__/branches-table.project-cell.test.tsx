@@ -1,17 +1,3 @@
-/**
- * ISS-12453: the Branches LIST cell's project write, driven through the mount
- * site a user actually stands on — a wire row through `adaptBranchRow`, then
- * `BranchesTable` → `renderApprovedBranchCell`.
- *
- * The Details suite (`branch-details-write-rows.test.tsx`) covers the control's
- * own state machine, but it enters at `branchProjectRow` and so proves nothing
- * about the adapter carrying the two wire fields or the grid handing them to
- * the cell (whitlockk review, PR #8794). The desktop case is here for the same
- * reason it is there: `DesktopBranchesSource` injects a Branch-owned query
- * client, and a list whose rows come from it keeps rendering the old project
- * unless the move invalidates that client too.
- */
-
 import { ArtifactType } from "@repo/api/src/types/artifact";
 import type { BranchRow as WireBranchRow } from "@repo/api/src/types/branch";
 import { projectKeys } from "@repo/app/projects/hooks/project-keys";
@@ -47,24 +33,16 @@ const PROJECT_B = {
   name: "Branches",
   slug: "PRO-2",
 };
-/** The word `BranchUnavailableValue` renders. */
 const UNAVAILABLE_VALUE = "Unavailable";
 const PROJECT_COLUMN_SELECTOR = `[data-column-id="${BRANCH_PROJECT_COLUMN_ID}"]`;
 
-/**
- * Families this move must refresh on the injected client, spanning
- * `ARTIFACT_VIEW_FAMILIES` rather than the Branch slice of it — the same set
- * the Details suite pins, for the reason stated there.
- */
 const INJECTED_CLIENT_FAMILY_KEYS = [
   branchRowQueryKeys.lists,
   branchRowQueryKeys.details,
-  branchRowQueryKeys.pageData,
   projectKeys.all,
   projectTreeKeys.all,
 ];
 
-/** `GET /projects` plus a capturing `POST /artifact-links/batch-move`. */
 function projectRoutes(received: { path: string; body: unknown }[]) {
   return [
     {
@@ -87,11 +65,6 @@ function projectRoutes(received: { path: string; body: unknown }[]) {
   ];
 }
 
-/**
- * The Project cell of the single data row — every `data-column-id` match that
- * is not the header, so a selector that silently stopped resolving fails here
- * instead of passing an absence assertion.
- */
 function projectCell(container: HTMLElement): HTMLElement {
   const cells = Array.from(
     container.querySelectorAll<HTMLElement>(PROJECT_COLUMN_SELECTOR)
@@ -103,7 +76,6 @@ function projectCell(container: HTMLElement): HTMLElement {
   return cell;
 }
 
-/** One approved list row, adapted from the wire the way both surfaces do. */
 function renderList(
   wireOverrides: Partial<WireBranchRow>,
   options: {
@@ -131,12 +103,6 @@ function renderList(
   );
 }
 
-/**
- * One of the picker's list items. Scoped to the option role rather than the
- * text, because a filed branch's project name is on the TRIGGER too — the
- * Details suite scopes it the same way. The popover portals out of the cell, so
- * this is a document query by design.
- */
 function projectOption(name: string) {
   return screen.findByRole("option", { name: new RegExp(`^${name}`) });
 }
@@ -144,9 +110,6 @@ function projectOption(name: string) {
 describe("the approved Branches list Project cell", () => {
   afterEach(cleanup);
 
-  // The absence half and its positive control in ONE case, so the picker query
-  // cannot be a selector that never resolved: the producer that OMITS the field
-  // must draw no control, and the one that serves `null` must draw one.
   it.each([
     {
       expectedPicker: 0,
@@ -191,8 +154,6 @@ describe("the approved Branches list Project cell", () => {
       artifactId: BRANCH_ARTIFACT_ID,
       targetProjectId: PROJECT_B.id,
       includeDownstream: false,
-      // The stale-write guard is the project THIS ROW rendered, so the value
-      // has to survive the adapter and the grid to be correct here.
       expectedProjectId: PROJECT_A.id,
       surface: ArtifactStatusEditSurface.InlineCell,
     });

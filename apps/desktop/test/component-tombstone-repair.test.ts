@@ -1,41 +1,3 @@
-/**
- * @file component-tombstone-repair.test.ts
- * @description ISS-6906 regression coverage: the one-time repair that re-enters
- * PRE-ISS-6881 tombstones into the component-sync keyset lane.
- *
- * ISS-6881 made new tombstones advance the lane's ordering key. It could not repair
- * the rows the old writers had already tombstoned — their key still sits where the
- * row was when it was INSTALLED, behind the persisted cursor, and every tombstone
- * writer is guarded by `uninstalled_at IS NULL`, so no scan can restamp them. Those
- * uninstalls never reach the cloud, and org inventory/search keep presenting a
- * removed component as installed. PR #5201 pinned that as an explicit KNOWN
- * LIMITATION test; this suite is what retires it.
- *
- * Four properties are load-bearing, and each case below is written so that
- * removing the production line it covers turns it RED:
- *
- *  1. a stranded uninstall re-enters the lane, and is delivered EXACTLY once;
- *  2. running the repair twice does not double-emit — the second run is a no-op,
- *     asserted by its return value and by the lane, not by "it did not throw";
- *  3. a tombstone that was already delivered correctly is NOT re-emitted. This is
- *     what makes the pass safe to ship rather than merely convergent, so its
- *     fixture is built by the REAL post-fix writer and never by hand;
- *  4. the ordering key is the repair's OWN scan instant — never the row's
- *     historical `uninstalled_at`, which would re-file the tombstone at a position
- *     the cursor has already passed and assert the lane saw it when it did not.
- *
- * All THREE pre-fix writer shapes are represented, because they do not agree: the MCP
- * and pack-projected writers left `last_seen_at < uninstalled_at`, the installed-plugin
- * writer bound one `now` to both columns and left them EQUAL, and a pre-column row has
- * no key at all. Covering only the first would let the predicate's `<=` weaken to `<`
- * with the suite still green while every stranded installed-plugin row stayed stranded.
- *
- * Every lane assertion drives the REAL cursor query through the shared lane
- * simulator from a DRAINED position, and each case asserts that drained precondition
- * before it asserts anything else — a fixture whose cursor sits behind the row passes
- * with or without the repair.
- */
-
 import assert from "node:assert/strict";
 import { AgentComponentKind } from "@repo/api/src/types/agent-component";
 import { test } from "vitest";
@@ -56,7 +18,6 @@ import { openTestPrisma } from "./prisma-test-utils.js";
 
 const INSTALLED_AT = "2026-01-01T00:00:00.000Z";
 const UNINSTALLED_AT = "2026-01-02T00:00:00.000Z";
-/** A later scan instant, for the post-fix writer's fixture. */
 const LATER_SCAN = "2026-01-03T00:00:00.000Z";
 
 const INSERT_COMPONENT_SQL = `INSERT INTO agent_components
@@ -64,13 +25,6 @@ const INSERT_COMPONENT_SQL = `INSERT INTO agent_components
       first_seen_at, last_seen_at, uninstalled_at)
    VALUES ($1, $2, $3, $3, $3, 'unresolved', $4, $5, $6)`;
 
-/**
- * Seed one `agent_components` row with an EXPLICIT ordering key and tombstone state.
- *
- * `lastSeenAt` is passed through including `null`, because a legacy row predating the
- * ordering-key column is one of the two stranded shapes and a helper that defaulted
- * it would make that case unreachable.
- */
 async function seedComponent(
   prisma: DesktopPrisma,
   input: {
@@ -93,15 +47,6 @@ async function seedComponent(
   );
 }
 
-/**
- * Tombstone a row the way the PRE-ISS-6881 MCP and pack-projected writers did: stamp
- * `uninstalled_at` and leave the ordering key exactly where it was.
- *
- * Deliberately raw SQL rather than a production helper — the production writer no
- * longer HAS this shape, which is the whole point of the ticket, so the only honest
- * fixture for the legacy population is the statement the old writer issued
- * (`git show 6abc720b4~1:apps/desktop/src/main/packs/component-scanner.ts`).
- */
 async function tombstoneWithoutAdvancingKey(
   prisma: DesktopPrisma,
   id: string
@@ -115,16 +60,6 @@ async function tombstoneWithoutAdvancingKey(
   );
 }
 
-/**
- * Tombstone a row the way the PRE-ISS-6881 INSTALLED-PLUGIN writer did: bind ONE
- * `now` to both columns, leaving `last_seen_at` exactly EQUAL to `uninstalled_at`.
- *
- * A separate helper because it is a separate legacy statement, and it produces the
- * third stranded shape — the TIE. That shape is what makes the repair predicate's
- * `<=` load-bearing rather than decorative: under `<` these rows match neither
- * disjunct and stay stranded forever, and every other fixture in this file is
- * strictly-less-than and would stay green.
- */
 async function tombstoneAtTheSameInstant(
   prisma: DesktopPrisma,
   id: string
@@ -157,8 +92,6 @@ test("a pre-fix tombstone re-enters the lane exactly once, and the repair is ide
       uninstalledAt: null,
     });
 
-    // The lane is fully caught up on the INSTALLED state, exactly as a real device
-    // is before it removes anything: the cursor now sits on the last of these rows.
     const lane = createSyncLaneSimulator(prisma);
     await lane.drain();
     assert.deepEqual(
@@ -170,9 +103,6 @@ test("a pre-fix tombstone re-enters the lane exactly once, and the repair is ide
     await tombstoneWithoutAdvancingKey(prisma, "stranded-a");
     await tombstoneWithoutAdvancingKey(prisma, "stranded-b");
     await lane.drain();
-    // The adversarial precondition AND the defect itself: the uninstalls exist
-    // locally and the lane cannot see them. Without this the case below would pass
-    // whether or not the repair moved anything.
     assert.deepEqual(
       lane.uninstallsDelivered,
       [],
@@ -192,9 +122,6 @@ test("a pre-fix tombstone re-enters the lane exactly once, and the repair is ide
     );
 
     const afterFirst = await readRow(prisma, "stranded-a");
-    // Idempotence, asserted on the second run's EFFECT: a repair that re-keyed the
-    // rows it had already repaired would return 2 again and the lane would take the
-    // same two uninstalls a second time.
     assert.equal(
       await repairStrandedComponentTombstones(prisma, () => undefined),
       0,
@@ -228,8 +155,6 @@ test("a tombstone the lane already received correctly is never re-emitted", asyn
     const lane = createSyncLaneSimulator(prisma);
     await lane.drain();
 
-    // Built by the REAL post-fix writer, so this fixture cannot drift from what
-    // production actually stores for a correctly-delivered uninstall.
     assert.equal(
       await applyComponentTombstone(prisma, {
         uninstalledAt: UNINSTALLED_AT,
@@ -247,9 +172,6 @@ test("a tombstone the lane already received correctly is never re-emitted", asyn
     );
     const delivered = await readRow(prisma, "delivered-1");
 
-    // THE safety property. A sweep that re-keyed every tombstoned row would be
-    // convergent and still wrong: it would re-upload uninstalls the cloud already
-    // holds, on a lane whose entire contract is that it carries only what changed.
     assert.equal(
       await repairStrandedComponentTombstones(prisma, () => undefined),
       0,
@@ -281,10 +203,6 @@ test("the repair keys a row at its OWN scan instant, not the row's historical on
       uninstalledAt: UNINSTALLED_AT,
     });
 
-    // Captured before the pass runs. Every instant in this fixture is historical, so
-    // only a key derived from the repair's own clock can clear this bound — a key
-    // taken from `uninstalled_at`, from the stale `last_seen_at`, or from the table
-    // maximum alone all sort below it.
     const beforeRepair = new Date().toISOString();
     assert.equal(
       await repairStrandedComponentTombstones(prisma, () => undefined),
@@ -309,22 +227,12 @@ test("the repair keys a row at its OWN scan instant, not the row's historical on
 test("a legacy NULL ordering key is repaired, and an installed row is left alone", async () => {
   const { prisma, close } = await openTestPrisma();
   try {
-    // A row predating the ordering-key column. `NULL` normalizes to '' in the
-    // cursor, so it sorts before EVERY live row and is invisible to any advanced
-    // cursor. A predicate written as `last_seen_at <= uninstalled_at` alone would
-    // never match it, because SQL `NULL <= x` is NULL, not true.
     await seedComponent(prisma, {
       id: "legacy-null",
       externalId: "legacy-null",
       lastSeenAt: null,
       uninstalledAt: UNINSTALLED_AT,
     });
-    // Still installed, and ALSO NULL-keyed. A dated installed row would not guard
-    // the `uninstalled_at IS NOT NULL` conjunct at all: `LATER_SCAN <= NULL` is NULL,
-    // so the remaining clauses would exclude it anyway and dropping the conjunct
-    // would stay green. With both columns NULL — a real pre-column legacy state —
-    // only that conjunct keeps the live inventory out of the repair, and dropping it
-    // re-keys and re-uploads every installed component on the device.
     await seedComponent(prisma, {
       id: "live-null",
       externalId: "live-null",
@@ -367,10 +275,6 @@ test("a legacy TIE between last_seen_at and uninstalled_at is repaired", async (
       lastSeenAt: INSTALLED_AT,
       uninstalledAt: null,
     });
-    // A live sibling seen LATER than the tie instant. It is what makes this fixture
-    // adversarial: the installed-plugin writer did stamp `now` on `last_seen_at`, so
-    // a tie row only strands once the cursor has advanced past that instant — which
-    // is the ordinary case on any device that scanned anything afterwards.
     await seedComponent(prisma, {
       id: "zz-anchor",
       externalId: "zz-anchor",
@@ -380,10 +284,6 @@ test("a legacy TIE between last_seen_at and uninstalled_at is repaired", async (
     const lane = createSyncLaneSimulator(prisma);
     await lane.drain();
 
-    // The PRE-ISS-6881 installed-plugin writer bound one `now` to both columns, so
-    // every installed-plugin row stranded before that build has `last_seen_at`
-    // EXACTLY equal to `uninstalled_at`. Under a `<` predicate such a row matches
-    // neither disjunct and stays stranded forever.
     await tombstoneAtTheSameInstant(prisma, "tied-1");
     const tied = await readRow(prisma, "tied-1");
     assert.equal(
@@ -413,17 +313,12 @@ test("a legacy TIE between last_seen_at and uninstalled_at is repaired", async (
 test("a tombstone no current key can clear is reported, not churned, and blocks nothing", async () => {
   const { prisma, close } = await openTestPrisma();
   try {
-    // Corrupt data: an `uninstalled_at` in the far future. No key this pass can
-    // reserve sorts above it, so re-keying the row would leave it STILL matching the
-    // predicate and the pass would ship the same uninstall on every boot forever.
     await seedComponent(prisma, {
       id: "corrupt-1",
       externalId: "corrupt-1",
       lastSeenAt: INSTALLED_AT,
       uninstalledAt: "2099-01-01T00:00:00.000Z",
     });
-    // Sorts AFTER the corrupt row, so it is only reached if the drain steps past a
-    // row it could not repair instead of re-selecting it forever.
     await seedComponent(prisma, {
       id: "good-2",
       externalId: "good-2",
@@ -469,21 +364,12 @@ test("a tombstone no current key can clear is reported, not churned, and blocks 
 test("a non-canonical timestamp is not silently misclassified, it is reported", async () => {
   const { prisma, close } = await openTestPrisma();
   try {
-    // The byte order LIES about this row. A whole-second `…:00Z` sorts ABOVE
-    // `…:00.500Z` (`Z` is 0x5A, `.` is 0x2E) while being the EARLIER instant, so an
-    // unguarded `last_seen_at <= uninstalled_at` reads a genuinely stranded row as
-    // already-delivered and skips it — with no trace at all, which is the part that
-    // matters.
     await seedComponent(prisma, {
       id: "noncanonical-skipped",
       externalId: "noncanonical-skipped",
       lastSeenAt: "2026-01-02T00:00:00Z",
       uninstalledAt: "2026-01-02T00:00:00.500Z",
     });
-    // The other direction, and the one that makes the GLOB guard itself falsifiable:
-    // this row's bytes DO order the way its instants do, so an unguarded predicate
-    // selects and re-keys it. Only the guard keeps a value the pass cannot order out
-    // of a classification it then acts on.
     await seedComponent(prisma, {
       id: "noncanonical-taken",
       externalId: "noncanonical-taken",
@@ -519,12 +405,6 @@ test("a non-canonical timestamp is not silently misclassified, it is reported", 
 test("a right-width timestamp that is not a real instant is rejected, not repaired", async () => {
   const { prisma, close } = await openTestPrisma();
   try {
-    // Every field of the canonical glob is a bare `[0-9]` class, so this value has
-    // the expected WIDTH and is not a date. Its bytes also order below the ordering
-    // key, so the stranded predicate selects it on shape alone — and repairing it
-    // would ship the unchanged `uninstalled_at` to a cloud whose `isoDateSchema`
-    // rejects it (`Date.parse` is non-finite), dead-lettering the batch and leaving
-    // inventory stale. It belongs in the unreadable population, not the repaired one.
     await seedComponent(prisma, {
       id: "impossible-month",
       externalId: "impossible-month",
@@ -555,10 +435,6 @@ test("a right-width timestamp that is not a real instant is rejected, not repair
 test("an out-of-range day still repairs — both engines roll it to the same instant", async () => {
   const { prisma, close } = await openTestPrisma();
   try {
-    // The guard rejects values that are not real instants, NOT every value whose
-    // fields look surprising. SQLite and `Date.parse` both roll `2026-06-31` to
-    // July 1, so the cloud accepts it and the repair must still run — otherwise the
-    // fix for the invalid case would silently strand a repairable population.
     await seedComponent(prisma, {
       id: "rolling-day",
       externalId: "rolling-day",
@@ -567,9 +443,7 @@ test("an out-of-range day still repairs — both engines roll it to the same ins
     });
 
     assert.equal(
-      await repairStrandedComponentTombstones(prisma, () => {
-        // no-op: this case asserts the repair COUNT and the row, not the report
-      }),
+      await repairStrandedComponentTombstones(prisma, () => {}),
       1,
       "a rollover date is a real instant to both engines and must still be repaired"
     );
@@ -597,8 +471,6 @@ test("chunking repairs the whole population, with strictly ordered keys per chun
     }
 
     const lane = createSyncLaneSimulator(prisma);
-    // Drain onto the LAST of these rows while they are still installed, then strand
-    // them the way the old writer did — so every one is behind the cursor.
     await lane.drain();
     for (const id of ids) {
       await tombstoneWithoutAdvancingKey(prisma, id);
@@ -610,9 +482,6 @@ test("chunking repairs the whole population, with strictly ordered keys per chun
       "fixture must be genuinely stranded before the repair runs"
     );
 
-    // One row per statement: the drain loop has to make progress across chunks, and
-    // each chunk reserves its own key. A shared key across chunks would leave the
-    // later chunks tied with the earlier ones on the composite `(key, id)` cursor.
     assert.equal(
       await repairStrandedComponentTombstones(prisma, () => undefined, 1),
       3,
@@ -651,9 +520,6 @@ test("a non-positive chunk size is clamped rather than silently repairing nothin
       uninstalledAt: UNINSTALLED_AT,
     });
 
-    // `LIMIT 0` selects nothing, so an unclamped size makes the pass a silent no-op
-    // that reports success — the shape this repo's "clamp at both ends" rule exists
-    // to stop.
     assert.equal(
       await repairStrandedComponentTombstones(prisma, () => undefined, 0),
       1
@@ -663,7 +529,6 @@ test("a non-positive chunk size is clamped rather than silently repairing nothin
   }
 });
 
-/** Ids for the scripted-failure drain, ordered so chunk N takes `fail-N`. */
 const FAILURE_DRAIN_IDS = [
   "fail-1",
   "fail-2",
@@ -673,14 +538,6 @@ const FAILURE_DRAIN_IDS = [
   "fail-6",
 ];
 
-/**
- * Chunk outcomes for the scripted-failure drain, one per chunk at `chunkSize: 1`.
- *
- * `F F S F F F` is chosen to discriminate the consecutive-failure RESET. With the
- * reset the cap is only reached at the sixth write; without it the counter still
- * stands at 2 after the success and the fourth write trips it, stopping the pass two
- * chunks early. A `F F F` script would be satisfied by both.
- */
 const FAILURE_DRAIN_SCRIPT = [false, false, true, false, false, false];
 
 test("a failing chunk steps aside for the healthy tail, and the cap counts CONSECUTIVE failures", async () => {
@@ -708,9 +565,6 @@ test("a failing chunk steps aside for the healthy tail, and the cap counts CONSE
     };
     const logs: string[] = [];
 
-    // The pass runs on the boot chain, so a store that is locked for the whole boot
-    // must not become an unbounded walk of failing writes — and must not reject into
-    // the chain, which is how a `.catch`-less future edit takes db open down.
     assert.equal(
       await repairStrandedComponentTombstones(scripted, (m) => logs.push(m), 1),
       1,
@@ -727,9 +581,6 @@ test("a failing chunk steps aside for the healthy tail, and the cap counts CONSE
       `every failed chunk must be logged; got ${JSON.stringify(logs)}`
     );
 
-    // Exactly the scripted-success row moved. Every other row is untouched, so it is
-    // still eligible next boot — a failed pass must never record a row it could not
-    // repair as repaired.
     const keys = await Promise.all(
       FAILURE_DRAIN_IDS.map(
         async (id) => (await readRow(prisma, id)).lastSeenAt
@@ -745,17 +596,6 @@ test("a failing chunk steps aside for the healthy tail, and the cap counts CONSE
   }
 });
 
-/**
- * The ISS-10027 fixture, in the shape the ISS-6906 consumer meets it: the component
- * lane's durable cursor sits AHEAD of the clock, and the `agent_components` row that
- * carried that position has been physically deleted.
- *
- * The delete is issued directly rather than through the skill-shadow phantom-command
- * sweep or migration `0045_iss4778_phantom_command_backfill` — both are real
- * producers of this state and neither is driveable from a test — so this MODELS those
- * deletes. What it pins is that the repair pass inherits the cursor floor from the
- * shared ordering-key owner rather than carrying its own derivation.
- */
 const REPAIR_CURSOR_AHEAD = "2030-01-01T00:00:00.000Z";
 const REPAIR_DELETED_CURSOR_ROW_ID = "iss10027-repair-deleted-row";
 
@@ -833,9 +673,6 @@ test("the boot-maintenance chain actually runs the repair", async () => {
       uninstalledAt: UNINSTALLED_AT,
     });
 
-    // Drives the PRODUCTION chain, not the pass in isolation: dropping the
-    // `repairStrandedComponentTombstones` step from `boot-maintenance.ts` leaves
-    // every other case in this file green while shipping a repair that never runs.
     await startBootMaintenance(prisma, () => undefined);
 
     const repaired = await readRow(prisma, "boot-wired-1");

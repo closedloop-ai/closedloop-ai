@@ -1,11 +1,3 @@
-/**
- * ISS-10335: the guided-onboarding snapshot the sidebar fetches on every
- * authenticated page load reads this list, and each read was a Clerk Backend
- * API user fetch against a 100-request/10-second allowance shared by every
- * caller. These cases pin the memo that removed that cost, and the two things
- * it must not trade away: a stale answer past the TTL, and a failure served as
- * an empty list.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -42,7 +34,6 @@ function read(userId = CLERK_USER_ID) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  // The memo is module state shared by every case in this file.
   invalidateUserExternalAccountProviders(CLERK_USER_ID);
   invalidateUserExternalAccountProviders(OTHER_CLERK_USER_ID);
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -117,8 +108,6 @@ describe("clerkService.getUserExternalAccountProviders memoization", () => {
     const outage = new Error("clerk unavailable");
     mocks.getUser.mockRejectedValueOnce(outage);
 
-    // The memo must not turn "we could not ask" into "no linked provider":
-    // that is the distinction the method's own contract is built on.
     await expect(read()).rejects.toBe(outage);
 
     mocks.getUser.mockResolvedValue(clerkUserWith(["oauth_github"]));
@@ -138,9 +127,6 @@ describe("clerkService.getUserExternalAccountProviders memoization", () => {
   });
 
   it("does not evict a newer entry when an older, already-replaced fetch rejects", async () => {
-    // The identity check in the rejection handler must compare against the
-    // CURRENT memo entry, not just "some entry exists for this user" — a
-    // coarser check would evict the second, still-live entry too.
     let rejectFirst!: (reason: unknown) => void;
     let releaseSecond!: (value: unknown) => void;
     const firstFetch = new Promise((_resolve, reject) => {
@@ -156,8 +142,6 @@ describe("clerkService.getUserExternalAccountProviders memoization", () => {
 
     const firstRead = read();
 
-    // Replace the entry firstRead installed before its fetch has settled, so
-    // the rejection below finds a DIFFERENT entry as the memo's current one.
     invalidateUserExternalAccountProviders(CLERK_USER_ID);
     const secondRead = read();
 
@@ -171,8 +155,6 @@ describe("clerkService.getUserExternalAccountProviders memoization", () => {
     releaseSecond(clerkUserWith(["oauth_google"]));
     await expect(secondRead).resolves.toEqual(["oauth_google"]);
 
-    // If the stale rejection had wrongly evicted the newer entry, this read
-    // would miss the memo and call getUser a third time.
     await expect(read()).resolves.toEqual(["oauth_google"]);
     expect(mocks.getUser).toHaveBeenCalledTimes(2);
   });

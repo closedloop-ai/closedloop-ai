@@ -1,16 +1,3 @@
-/**
- * Unit tests for the async, non-blocking audit emit path (FEA-3862 Slice 1c).
- *
- * These mock `@repo/database` and the ledger append so they exercise the emit
- * and drain control flow in isolation — no Postgres. The DB-backed proofs
- * (real gap-free seq under the advisory lock, an emitted event surviving a
- * round-trip through the outbox and verifying) live in the integration suite
- * (__tests__/integration/audit-ledger.test.ts).
- *
- * The load-bearing property here is FAILURE ISOLATION: a thrown outbox insert
- * must never surface to the caller (the user's action must still succeed), and
- * a poison outbox row must not abort a whole drain pass.
- */
 import {
   AuditAction,
   AuditActorType,
@@ -50,7 +37,6 @@ vi.mock("@repo/database", () => {
     },
   };
   return {
-    // withDb(fn) hands the caller the mock client (no real pool).
     withDb: (fn: (client: typeof db) => unknown) => fn(db),
     Prisma: {},
   };
@@ -177,7 +163,6 @@ describe("emitAuditEvent", () => {
       return Promise.resolve();
     });
 
-    // Returns void synchronously — the caller never awaits it on the hot path.
     const returned = dispatchAuditEvent({
       organizationId: ORG_ID,
       actor: userAuditActor(USER_ID),
@@ -199,8 +184,6 @@ describe("emitAuditEvent", () => {
   it("FAILURE ISOLATION: a thrown outbox insert never rejects to the caller", async () => {
     mockOutboxCreate.mockRejectedValue(new Error("db down"));
 
-    // Must resolve, not reject — the user's action must not fail because the
-    // ledger enqueue failed.
     await expect(
       emitAuditEvent({
         organizationId: ORG_ID,
@@ -213,13 +196,6 @@ describe("emitAuditEvent", () => {
     ).resolves.toBeUndefined();
   });
 
-  /**
-   * #7225 review, whitlockk. Swallowing the failure is correct; swallowing it into
-   * a prose sentence is not — a raw log is not an alert. A dropped enqueue
-   * leaves NOTHING behind: no outbox row, no drain retry, no record that an
-   * event was ever owed, so it is the one ledger failure that can only be seen
-   * if it is reported here.
-   */
   it("reports a dropped enqueue on the monitored event name", async () => {
     clearAuditOutboxEnqueueFailureThrottle();
     mockOutboxCreate.mockRejectedValue(new Error("db down"));
@@ -278,7 +254,6 @@ describe("emitAuditEvents (bulk)", () => {
       },
     ]);
 
-    // ONE pooled write for the whole batch, never one create per event.
     expect(mockOutboxCreateMany).toHaveBeenCalledTimes(1);
     expect(mockOutboxCreate).not.toHaveBeenCalled();
     const rows = mockOutboxCreateMany.mock.calls[0][0].data;
@@ -292,7 +267,6 @@ describe("emitAuditEvents (bulk)", () => {
       objectId: "doc-a",
       detail: { to: "APPROVED", batch: true },
     });
-    // Missing detail defaults to {}.
     expect(rows[2].detail).toEqual({});
   });
 
@@ -423,8 +397,6 @@ describe("drainAuditOutbox", () => {
       remaining: 0,
     });
     expect(mockAppendClaimingOutbox).toHaveBeenCalledTimes(2);
-    // The append claims by the row id and derives the input from the row
-    // (actorType coerced from the stored string).
     expect(mockAppendClaimingOutbox.mock.calls[0][0]).toBe("a");
     expect(mockAppendClaimingOutbox.mock.calls[0][1]).toMatchObject({
       organizationId: ORG_ID,
@@ -432,10 +404,7 @@ describe("drainAuditOutbox", () => {
       actorType: AuditActorType.User,
       objectType: AuditObjectType.Document,
     });
-    // The dead-letter cap is passed to the claim so the DELETE enforces it —
-    // a row past the cap is never appended, even from a stale batch snapshot.
     expect(mockAppendClaimingOutbox.mock.calls[0][2]).toBe(MAX_DRAIN_ATTEMPTS);
-    // No separate delete — the claim+delete is atomic inside the ledger tx.
     expect(mockOutboxUpdateMany).not.toHaveBeenCalled();
   });
 
@@ -444,9 +413,6 @@ describe("drainAuditOutbox", () => {
 
     await drainAuditOutbox();
 
-    // The dead-letter cap is enforced in the query, so a poison row whose
-    // attempts have reached MAX_DRAIN_ATTEMPTS is never re-claimed and cannot
-    // occupy the batch limit ahead of newer events.
     expect(mockOutboxFindMany).toHaveBeenCalledTimes(1);
     expect(mockOutboxFindMany.mock.calls[0][0]).toMatchObject({
       where: { attempts: { lt: MAX_DRAIN_ATTEMPTS } },
@@ -473,7 +439,6 @@ describe("drainAuditOutbox", () => {
     const rows = [pendingRow({ id: "taken" }), pendingRow({ id: "mine" })];
     mockOutboxFindMany.mockResolvedValue(rows);
     mockAppendClaimingOutbox
-      // First row was already claimed+appended by a concurrent drain.
       .mockResolvedValueOnce({ claimed: false })
       .mockResolvedValueOnce({ claimed: true, head: { seq: "5", hash: "h" } });
 
@@ -486,7 +451,6 @@ describe("drainAuditOutbox", () => {
       failed: 0,
       remaining: 0,
     });
-    // A skipped row is not a failure — its attempts are not bumped.
     expect(mockOutboxUpdateMany).not.toHaveBeenCalled();
   });
 
@@ -506,10 +470,6 @@ describe("drainAuditOutbox", () => {
       failed: 1,
       remaining: 0,
     });
-    // The poison row was NOT claimed/deleted; its attempts were incremented so
-    // it retries next pass without blocking the good row that followed it. The
-    // increment is a cap-guarded updateMany, so an overlapping settlement cannot
-    // push attempts past the dead-letter cap.
     expect(mockOutboxUpdateMany).toHaveBeenCalledTimes(1);
     expect(mockOutboxUpdateMany.mock.calls[0][0]).toMatchObject({
       where: { id: "poison", attempts: { lt: MAX_DRAIN_ATTEMPTS } },
@@ -527,8 +487,6 @@ describe("drainAuditOutbox", () => {
         pendingRow({ id: "r3" }),
       ];
       mockOutboxFindMany.mockResolvedValue(rows);
-      // Each append consumes the whole pass budget (contended advisory lock), so
-      // after the first row the deadline is blown and the rest are left pending.
       const passBudgetMs = 60_000;
       mockAppendClaimingOutbox.mockImplementation(() => {
         vi.setSystemTime(Date.now() + passBudgetMs);
@@ -540,8 +498,6 @@ describe("drainAuditOutbox", () => {
 
       const summary = await drainAuditOutbox(rows.length, passBudgetMs);
 
-      // Only the first row is claimed; the in-flight append is never interrupted
-      // and the two rows behind it are reported as remaining, not failed.
       expect(summary).toEqual({
         claimed: 3,
         appended: 1,

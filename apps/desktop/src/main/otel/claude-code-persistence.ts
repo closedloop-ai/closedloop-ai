@@ -45,11 +45,6 @@ export type ClaudeCodeOtelPersistenceSummary = {
 
 export const ClaudeCodeOtelPersistenceWarningKind = {
   ValidationFailed: "validation_failed",
-  /**
-   * An `llm_request` span reached the write under a `(trace_id, span_id)` a
-   * DIFFERENT row already holds. The stored observation was preserved and this
-   * one was not written — see `createLlmRequestOperation`.
-   */
   LlmRequestConflict: "llm_request_conflict",
 } as const;
 export type ClaudeCodeOtelPersistenceWarningKind =
@@ -65,37 +60,14 @@ export type ClaudeCodeOtelPersistenceWarning = {
 export type ClaudeCodeOtelPersistenceOptions = {
   warn?: (warning: ClaudeCodeOtelPersistenceWarning) => void;
   now?: () => string;
-  /**
-   * ISS-10720: the diagnostic channel the invocation-attribution refresh
-   * reports its per-session tally on. OPTIONAL, unlike the reporters
-   * `insertInvocationRows` requires, because nothing here is DROPPED when it is
-   * absent — the refresh runs and writes either way, and the line is a tally of
-   * what resolved, not the record of a discarded value. The production caller
-   * (`sqlite.ts`) wires it to the same `log` its `warn` uses.
-   */
   log?: (message: string) => void;
 };
 
 export type PersistClaudeCodeOtelSignalsInput = {
-  /**
-   * Only the queue-serialized write seam is used — the batch never reads. Kept
-   * narrow so callers (and doubles) do not have to materialize the whole
-   * {@link DesktopPrisma} surface to persist a batch.
-   */
   prisma: Pick<DesktopPrisma, "write">;
   events: unknown[];
 };
 
-/**
- * Whether an unvalidated payload claims to be a `token_usage` signal, for the
- * IPC/db-host boundary where `unknown` arrives from another process and the
- * `ClaudeCodeOtelSideTableSignal` type guarantees nothing.
- *
- * Only the discriminant is read; the full Zod contract in
- * `parseClaudeCodeOtelSignal` still decides whether the rest of a record is
- * admissible. This exists so a transcript-owned `token_usage` write is refused
- * BEFORE reaching a persister that would accept it.
- */
 export function isTokenUsageOtelSignal(signal: unknown): boolean {
   if (typeof signal !== "object" || signal === null || !("type" in signal)) {
     return false;
@@ -107,9 +79,6 @@ export async function persistClaudeCodeOtelSignals(
   input: PersistClaudeCodeOtelSignalsInput,
   options: ClaudeCodeOtelPersistenceOptions = {}
 ): Promise<ClaudeCodeOtelPersistenceSummary> {
-  // FEA-1842 owns OTLP protobuf decoding, receiver networking, and harness
-  // discrimination. This boundary owns validation and persistence after a
-  // Claude-normalized signal exists.
   const accepted: ClaudeCodeOtelSignal[] = [];
   const acceptedIndexes: number[] = [];
   let rejected = 0;
@@ -135,31 +104,12 @@ export async function persistClaudeCodeOtelSignals(
   }
 
   const now = options.now?.() ?? new Date().toISOString();
-  // ISS-7229: the session-level rollup rides the SAME batch as the events it
-  // summarizes, appended after them so it sees their writes. Atomicity is the
-  // point — a crash between the two would otherwise leave
-  // `sessions.authoritative_cost_usd` describing a set of rows that was never
-  // stored, and the column carries no marker that would let a reader tell.
-  //
-  // Only sessions this batch reported COST for are rolled up. A batch of
-  // tool-result or auth signals changes no cost total, so re-running it would
-  // be N writes to reach the value already there.
   const costEventSessionIds = distinctCostEventSessionIds(
     accepted.filter(
       (event): event is ClaudeCodeCostUsageSignal =>
         event.type === ClaudeCodeOtelSignalType.CostUsage
     )
   );
-  // AN INTERACTIVE `$transaction`, not the batch-array form it used to be. The
-  // rollup advances the shared `sessions.updated_at` cursor through
-  // `advanceSessionSyncWatermark`, which must READ the stored watermark before
-  // it can decide what advancing means — and a batch array has no point at
-  // which a read's result can steer the next statement. The alternative was a
-  // second, SQL-side spelling of semantics ISS-8758 already settled once, which
-  // is the defect rather than the fix. Atomicity is unchanged and is still the
-  // point: a crash between the events and their total would leave a figure
-  // describing rows nobody stored, and the column carries no marker that would
-  // let a reader tell.
   const preserved = await input.prisma.write((client) =>
     client.$transaction(async (tx) => {
       const conflicts = await writeAcceptedSignals(
@@ -171,13 +121,6 @@ export async function persistClaudeCodeOtelSignals(
       );
       for (const sessionId of costEventSessionIds) {
         await rollUpSessionAuthoritativeCost(tx, sessionId, now);
-        /* ISS-10720 (codex P1 on #7731): the attribution join runs on
-           CANDIDATES inside the two derivation paths, so it only ever sees the
-           counters already stored when a session was last imported — and this
-           batch IS the counters arriving afterwards, which the rollup above
-           documents as the normal order. Re-stamping the stored rows here is
-           what makes the join reach that ordering; it writes only rows whose
-           value moved and re-enqueues only when one did. */
         await refreshOtelInvocationAttribution(
           tx,
           sessionId,
@@ -189,23 +132,12 @@ export async function persistClaudeCodeOtelSignals(
     })
   );
 
-  // A preserved conflict is a signal this batch did not write, so it is
-  // reported the way a refused one is: the receiver's `rejected > 0` log is the
-  // monitored path, and a count of "accepted" that included a row the table
-  // does not hold would be the confident-but-wrong number this lane refuses to
-  // emit.
   return {
     accepted: accepted.length - preserved,
     rejected: rejected + preserved,
   };
 }
 
-/**
- * Writes every accepted signal and returns how many `llm_request` spans were
- * PRESERVED rather than written — a key collision with a row that differs,
- * which only that table's write can detect because only that table's key is
- * the producer's own (see `createLlmRequestOperation`).
- */
 async function writeAcceptedSignals(
   tx: Prisma.TransactionClient,
   accepted: readonly ClaudeCodeOtelSignal[],
@@ -238,9 +170,6 @@ async function writeAcceptedSignals(
 
 function createPersistenceOperation(
   client: Prisma.TransactionClient,
-  // `llm_request` is dispatched by `writeAcceptedSignals`, which reads the
-  // write's result; excluded here so the fall-through at the bottom cannot
-  // receive it.
   event: Exclude<ClaudeCodeOtelSignal, ClaudeCodeLlmRequestSignal>,
   now: string
 ) {
@@ -289,13 +218,6 @@ function createPersistenceOperation(
   }
 
   if (event.type === ClaudeCodeOtelSignalType.PermissionDecision) {
-    // ISS-7481: the natural key stays `(session, tool_name, observed_at)` and
-    // this write still REPLACES on conflict, so two decisions that collide
-    // across separate exports remain last-write-wins. What changed is that a
-    // collision the producer proved distinct — a differing `tool_use_id` — no
-    // longer reaches this upsert at all: the batch's collision guard refuses it
-    // and counts it in `unusable`, so the truncation announces itself instead
-    // of one allow/deny silently erasing the other.
     const detail = {
       decision: event.decision,
       source: event.source,
@@ -333,15 +255,6 @@ function createPersistenceOperation(
     });
   }
 
-  // The `update` branch rewrites EVERY measured column, `cost_usd_micros`
-  // included, so the row always describes ONE observation whole. That is why an
-  // absent micros clears the column instead of preserving what is stored:
-  // `started_at` is derived (completion less duration, at ms resolution), so a
-  // later export reaching this key is either the same record re-sent — same
-  // attributes, nothing lost — or a DIFFERENT request that collided on it, and
-  // keeping the previous exact cost beside this one's float would pair two
-  // observations in one row and manufacture the very cost disagreement the
-  // batch's collision guard exists to refuse. NULL here is UNKNOWN, never 0.
   if (event.type === ClaudeCodeOtelSignalType.ApiRequest) {
     const detail = {
       tokensInput: event.inputTokens,
@@ -351,9 +264,6 @@ function createPersistenceOperation(
       costUsd: event.costUsd.toString(),
       costUsdMicros: event.costUsdMicros ?? null,
       durationMs: event.durationMs,
-      // ISS-7352 item F — the join back to Anthropic's own record of this
-      // request, rewritten with the rest of the observation for the reason the
-      // comment above gives.
       requestId: event.requestId ?? null,
       clientRequestId: event.clientRequestId ?? null,
       ...eventCorrelationColumns(event),
@@ -478,10 +388,6 @@ function createCostEventOperation(
       },
     },
     create: {
-      // `deterministicEventId` ignores a falsy discriminator, so an
-      // unattributed row keeps the exact id it had before item E existed —
-      // rows written by the shipped build are updated in place rather than
-      // duplicated under a new identity.
       id: deterministicEventId(
         event.sessionId,
         ClaudeCodeOtelTableName.CostEvent,

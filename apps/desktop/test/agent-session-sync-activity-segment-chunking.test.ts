@@ -13,7 +13,7 @@
  *   - version skew: when multi-part is NOT supported the tiling rides the base
  *     whole (old behavior) — which either fits or yields no chunk at all, never
  *     a silent partial. ISS-9865 added a second way to reach that empty return
- *     under the capability (a tiling that exhausts the chunk budget); in both
+ *     under the capability (a tiling row no part can carry); in both
  *     cases the caller DEGRADES to a tiling-stripped, owed delivery rather than
  *     dead-lettering the session;
  *   - mutation guard: reverting to truncate-and-drop (shipping only a prefix)
@@ -52,12 +52,6 @@ function buildSession(
   };
 }
 
-/**
- * A valid tiling: contiguous, non-overlapping [startMs, endMs) spans with
- * distinct integer startMs (so each row is a natural split boundary, matching
- * the receiver's `(agentSessionId, startMs)` idempotency key). `pad` inflates
- * each row's serialized bytes so a modest row count forces multiple chunks.
- */
 function buildSegments(count: number, pad = 0): SyncedActivitySegmentRow[] {
   const padValue = pad > 0 ? "x".repeat(pad) : undefined;
   return Array.from({ length: count }, (_, i) => ({
@@ -71,7 +65,6 @@ function buildSegments(count: number, pad = 0): SyncedActivitySegmentRow[] {
   }));
 }
 
-/** ISS-10259: an EVENTS stream, so the chunker packs an events chunk ahead of the tiling. */
 function buildEvents(count: number): SyncedAgentSession["events"] {
   return Array.from({ length: count }, (_, i) => ({
     externalEventId: `evt-${i}`,
@@ -93,7 +86,7 @@ describe("ISS-4541: activity-segment tiling is chunked, never truncated", () => 
   test("paginates an oversized tiling across parts with NO row dropped (full fidelity)", () => {
     const segments = buildSegments(40, 400);
     const session = buildSession({ activitySegmentRows: segments });
-    // A cap that fits the base but not the whole tiling, forcing pagination.
+
     const maxBytes =
       estimateSessionPayloadBytes(buildSession({ activitySegmentRows: [] })) +
       2000;
@@ -113,7 +106,7 @@ describe("ISS-4541: activity-segment tiling is chunked, never truncated", () => 
         "every chunk stays within the byte cap"
       );
     }
-    // Full fidelity: every startMs is delivered exactly once, in order.
+
     const deliveredStarts = collectSegments(chunks).map((row) => row.startMs);
     assert.deepEqual(
       deliveredStarts,
@@ -137,8 +130,6 @@ describe("ISS-4541: activity-segment tiling is chunked, never truncated", () => 
       SUPPORTED
     );
 
-    // No startMs appears in two parts (disjoint), and within each part the
-    // slice is a contiguous, non-overlapping tiling (sorted, no overlap).
     const seenStarts = new Set<number>();
     for (const chunk of chunks) {
       const slice = chunk.activitySegmentRows ?? [];
@@ -173,9 +164,6 @@ describe("ISS-4541: activity-segment tiling is chunked, never truncated", () => 
       SUPPORTED
     );
 
-    // A chunk carrying events/tokenEvents (or the opening chunk) must NOT also
-    // carry the full tiling — each chunk holds at most its own slice, so the
-    // total delivered equals the input, never a multiple of it.
     const totalDelivered = collectSegments(chunks).length;
     assert.equal(
       totalDelivered,
@@ -185,18 +173,6 @@ describe("ISS-4541: activity-segment tiling is chunked, never truncated", () => 
   });
 
   test("ISS-10259: every non-tiling chunk carries an EXPLICIT empty tiling, never an absent key", () => {
-    // The cloud reads these two shapes DIFFERENTLY and the difference is the
-    // whole of ISS-10259. `persistSessionActivitySegments` treats an ABSENT
-    // `activitySegmentRows` as "leave the stored tiling untouched" and an
-    // EXPLICIT `[]` on an opening chunk as the clear that makes room for the
-    // slices behind it. Omitting the key here would leave the PREVIOUS
-    // revision's tiling in place and let this revision's slices append on top
-    // of it — a mixed tiling — while every cloud-side suite stayed green,
-    // because none of them can see what this producer emits (review,
-    // davetho P2).
-    // EVENT-BEARING, unlike the fixtures above: `appendRequiredStreamChunks`
-    // packs the events stream first, so this is what puts a NON-tiling chunk at
-    // index 0 — the chunk that has to carry the explicit clear.
     const segments = buildSegments(40, 400);
     const session = buildSession({
       activitySegmentRows: segments,
@@ -226,8 +202,7 @@ describe("ISS-4541: activity-segment tiling is chunked, never truncated", () => 
         `chunk ${index} must carry an array, empty or a slice`
       );
     }
-    // And at least one of them is the EMPTY clear, not merely a slice-bearing
-    // chunk — the events-first packing is what puts it at index 0.
+
     assert.ok(
       chunks.some((chunk) => (chunk.activitySegmentRows ?? []).length === 0),
       "no chunk carried the explicit empty tiling that clears the prior revision"
@@ -250,8 +225,6 @@ describe("ISS-4541: activity-segment tiling is chunked, never truncated", () => 
     );
     const delivered = collectSegments(chunks);
 
-    // A truncate-and-drop regression would deliver only the rows that fit one
-    // payload — strictly fewer than the input. Assert we delivered them ALL.
     assert.equal(
       delivered.length,
       segments.length,
@@ -260,8 +233,6 @@ describe("ISS-4541: activity-segment tiling is chunked, never truncated", () => 
   });
 
   test("version skew: without multi-part support the tiling rides the base whole (not paginated)", () => {
-    // A small tiling that fits the base whole. Not paginated ⇒ every emitted
-    // chunk that carries the tiling carries the WHOLE tiling (old behavior).
     const segments = buildSegments(3);
     const session = buildSession({
       activitySegmentRows: segments,
@@ -277,12 +248,11 @@ describe("ISS-4541: activity-segment tiling is chunked, never truncated", () => 
       maxBytes,
       undefined,
       undefined,
-      /* activityChunkingSupported */ false
+      false
     );
 
     assert.ok(chunks.length >= 1);
-    // Every chunk replicates the full tiling in the base (old contract) — the
-    // receiver REPLACE-ALLs it per chunk, which stays correct.
+
     for (const chunk of chunks) {
       assert.deepEqual(
         (chunk.activitySegmentRows ?? []).map((row) => row.startMs),
@@ -293,12 +263,6 @@ describe("ISS-4541: activity-segment tiling is chunked, never truncated", () => 
   });
 
   test("P1 #1: old-server bounded fallback — an oversized tiling degrades to a tiling-stripped session, NOT a whole-session dead-letter", () => {
-    // A session whose events fit but whose LARGE tiling (riding the base whole,
-    // because the server can't chunk it) pushes the base over the cap. Pre-fix
-    // this dead-lettered the WHOLE session (losing events/agents/metadata). The
-    // bounded fallback must instead ship the session with the tiling OMITTED so
-    // the rest syncs now; the tiling defers (omission is a cloud no-op, never a
-    // silent clear).
     const segments = buildSegments(200, 800);
     const session = buildSession({
       activitySegmentRows: segments,
@@ -313,7 +277,7 @@ describe("ISS-4541: activity-segment tiling is chunked, never truncated", () => 
       maxBytes,
       undefined,
       undefined,
-      /* activityChunkingSupported */ false
+      false
     );
 
     assert.notEqual(
@@ -321,8 +285,7 @@ describe("ISS-4541: activity-segment tiling is chunked, never truncated", () => 
       "dead-letter",
       "the session must NOT dead-letter — the rest of it syncs, tiling deferred"
     );
-    // Collect the sessions actually shipped and prove the tiling is absent (not
-    // truncated, not `[]`) while the events survived.
+
     const shipped = shippedSessions(prepared);
     assert.ok(shipped.length > 0, "the session must ship");
     for (const part of shipped) {
@@ -343,22 +306,40 @@ describe("ISS-4541: activity-segment tiling is chunked, never truncated", () => 
     );
   });
 
-  test("ISS-9865: a tiling that exhausts the chunk budget on a CAPABLE server strips, it does not dead-letter the session", () => {
-    // Before ISS-9865 the reader omitted any tiling past its 50,000-row ceiling,
-    // so the rest of such a session always synced. Now the tiling is read in full
-    // and paginated — which means one can exceed the shared
-    // MAX_SESSION_SYNC_CHUNKS budget and make the CAPABLE path return [] too.
-    // Dead-lettering there would withhold the events, agents and metadata that
-    // the old omit still delivered, i.e. the fix would have made this session
-    // strictly worse off. The bounded fallback must cover this path as well, and
-    // stamp the strip so the ISS-7265 debt is recorded and re-queued.
+  // ISS-14597: a session stopped at 100 parts, so a tiling this long stripped.
+  test("a tiling that needs more than 100 parts ships whole on a CAPABLE server", () => {
     const segments = buildSegments(400, 800);
+    const session = buildSession({ activitySegmentRows: segments });
+    // ~930 B per padded row against a ~2 KB row budget: about two rows per part.
+    const maxBytes =
+      estimateSessionPayloadBytes(buildSession({ activitySegmentRows: [] })) +
+      2000;
+
+    const chunks = chunkOversizedSession(
+      session,
+      maxBytes,
+      undefined,
+      undefined,
+      SUPPORTED
+    );
+
+    assert.ok(chunks.length > 100);
+    assert.deepEqual(
+      chunks.flatMap((chunk) => chunk.activitySegmentRows ?? []),
+      segments
+    );
+  });
+
+  test("ISS-9865: a tiling holding a row no part can carry strips on a CAPABLE server, it does not dead-letter the session", () => {
+    // Dead-lettering would withhold the events, agents and metadata that sync
+    // fine. The bounded fallback must cover this path as well, and stamp the
+    // strip so the ISS-7265 debt is recorded and re-queued.
+    const segments = buildSegments(3, 3000);
     const session = buildSession({
       activitySegmentRows: segments,
       events: buildEventSlice(5),
     });
-    // ~930 B per padded row against a ~2 KB row budget: about two rows per chunk,
-    // so 400 rows need far more than the 100-chunk budget.
+    // ~3.1 KB per padded row against a ~2 KB row budget: no part holds one.
     const maxBytes =
       estimateSessionPayloadBytes(buildSession({ activitySegmentRows: [] })) +
       2000;
@@ -366,7 +347,7 @@ describe("ISS-4541: activity-segment tiling is chunked, never truncated", () => 
     assert.deepEqual(
       chunkOversizedSession(session, maxBytes, undefined, undefined, SUPPORTED),
       [],
-      "precondition: the tiling really does exhaust the chunk budget"
+      "precondition: no part can carry the tiling"
     );
 
     const prepared = prepareAgentSessionPayload(
@@ -404,10 +385,6 @@ describe("ISS-4541: activity-segment tiling is chunked, never truncated", () => 
   });
 
   test("version skew: the low-level chunker refuses to truncate an oversized UNSUPPORTED tiling (returns [])", () => {
-    // A tiling too large to fit the base under the cap, with pagination OFF:
-    // chunkOversizedSession must return [] — it never ships a truncated partial
-    // tiling. (prepareAgentSessionPayload then applies the P1 #1 bounded
-    // fallback; see the next test.)
     const segments = buildSegments(200, 800);
     const session = buildSession({ activitySegmentRows: segments });
     const maxBytes =
@@ -419,7 +396,7 @@ describe("ISS-4541: activity-segment tiling is chunked, never truncated", () => 
       maxBytes,
       undefined,
       undefined,
-      /* activityChunkingSupported */ false
+      false
     );
     assert.deepEqual(
       chunks,
@@ -429,15 +406,10 @@ describe("ISS-4541: activity-segment tiling is chunked, never truncated", () => 
   });
 
   test("P1 #2: no activity chunk exceeds MAX_SYNCED_ACTIVITY_SEGMENTS rows even when the byte cap would fit more", () => {
-    // Tiny (unpadded) segments so the BYTE cap alone would pack far more than
-    // MAX_SYNCED_ACTIVITY_SEGMENTS rows into one chunk; the ROW cap must bind.
     const rowCount = MAX_SYNCED_ACTIVITY_SEGMENTS + 250;
     const segments = buildSegments(rowCount);
     const session = buildSession({ activitySegmentRows: segments });
-    // A byte cap that is huge (fits every row in one payload). Without the row
-    // cap the chunker would emit ONE chunk of `rowCount` rows, which the wire
-    // schema (`.max(MAX_SYNCED_ACTIVITY_SEGMENTS)`) rejects → re-prepared
-    // forever. With the fix each chunk carries at most the row cap.
+
     const maxBytes =
       estimateSessionPayloadBytes(buildSession({ activitySegmentRows: [] })) +
       50_000_000;
@@ -461,58 +433,11 @@ describe("ISS-4541: activity-segment tiling is chunked, never truncated", () => 
         "no chunk may exceed the receiver's per-payload row cap"
       );
     }
-    // Full fidelity is preserved — the row cap paginates, never drops.
+
     assert.equal(
       collectSegments(chunks).length,
       rowCount,
       "every segment still reaches the wire exactly once"
-    );
-  });
-
-  test("P1 #3: token events do NOT starve the required tiling of chunk budget", () => {
-    // A tiling that needs several chunks, plus a large token-event stream. The
-    // tiling is REQUIRED (dead-letter if it can't all ship); tokenEvents are
-    // best-effort. Reserving the tiling budget FIRST means the full tiling ships
-    // even when the token stream is large. Mutation guard: paginating tokens
-    // first (the pre-fix order) would let a big token stream consume the shared
-    // MAX_SESSION_SYNC_CHUNKS budget and dead-letter the whole session.
-    const segments = buildSegments(40, 400);
-    const tokenEvents: SyncedAgentSession["tokenEvents"] = Array.from(
-      { length: 60 },
-      (_, i) => ({
-        externalEventId: `tok-${i}`,
-        model: "claude-opus-4",
-        inputTokens: i,
-        outputTokens: i,
-        cacheReadTokens: 0,
-        cacheWriteTokens: 0,
-        estimatedCostUsd: 0.01,
-        createdAt: "2026-06-10T10:30:00.000Z",
-      })
-    );
-    const session = buildSession({
-      activitySegmentRows: segments,
-      tokenEvents,
-    });
-    const maxBytes =
-      estimateSessionPayloadBytes(
-        buildSession({ activitySegmentRows: [], tokenEvents: [] })
-      ) + 2000;
-
-    const chunks = chunkOversizedSession(
-      session,
-      maxBytes,
-      undefined,
-      undefined,
-      SUPPORTED
-    );
-
-    assert.ok(chunks.length > 0, "the session must not dead-letter");
-    // The FULL required tiling ships — never starved by the token stream.
-    assert.equal(
-      collectSegments(chunks).length,
-      segments.length,
-      "the required tiling reaches the wire in full despite a large token stream"
     );
   });
 
@@ -539,7 +464,6 @@ describe("ISS-4541: activity-segment tiling is chunked, never truncated", () => 
   });
 });
 
-/** The session(s) a prepared payload actually ships (empty for a dead-letter). */
 function shippedSessions(
   prepared: PreparedAgentSessionPayload
 ): SyncedAgentSession[] {

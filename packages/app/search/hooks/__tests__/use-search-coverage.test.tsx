@@ -25,18 +25,6 @@ beforeEach(() => {
 });
 
 describe("search hooks", () => {
-  /**
-   * davetho review (ISS-9414). Measured both shapes before changing anything:
-   *
-   *   - a COLD query (no data yet) returns to `pending` on retry, so `isLoading`
-   *     already goes true and the surface already leaves the failure. The
-   *     original reading held there.
-   *   - a WARM query — one that succeeded, then failed on a later fetch — keeps
-   *     its data, so `status` stays `error` and `isLoading` stays FALSE while the
-   *     retry runs. That is the case below, and without `isRetrying` the surface
-   *     kept rendering the settled failure and its retry button throughout the
-   *     retry it had just started.
-   */
   test("reports a retry of a warm failed query as in flight, not as the settled failure", async () => {
     mockApiClient.get.mockResolvedValueOnce({
       query: "alpha",
@@ -65,19 +53,15 @@ describe("search hooks", () => {
       panel.result.current.refetch();
     });
     await waitFor(() => expect(panel.result.current.isError).toBe(true));
-    // The settled failure, with the earlier page still in hand.
     expect(panel.result.current.isLoading).toBe(false);
     expect(panel.result.current.isRetrying).toBe(false);
 
-    // A retry that never settles, so the in-flight window is observable.
     mockApiClient.get.mockReturnValue(new Promise(() => undefined));
     act(() => {
       panel.result.current.refetch();
     });
 
     await waitFor(() => expect(panel.result.current.isRetrying).toBe(true));
-    // `isLoading` stays false and `isError` stays latched — which is precisely
-    // why neither of them could tell the surface a retry was running.
     expect(panel.result.current.isLoading).toBe(false);
     expect(panel.result.current.isError).toBe(true);
   });
@@ -212,8 +196,6 @@ describe("search hooks", () => {
     );
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    // `limit=NaN` parses as absent server-side, so the omitted param is what
-    // the cache key must describe -- not a NaN the key hashes to null.
     expect(mockApiClient.get).toHaveBeenCalledWith(
       "/search?q=deploy&mode=fulltext"
     );
@@ -302,8 +284,6 @@ describe("search hooks", () => {
     await waitFor(() => expect(mockApiClient.get).toHaveBeenCalledTimes(2));
   });
 
-  // PRD-795: an older API can still return a hit of the retired Loop kind; the
-  // hook keeps only the kinds this build offers, so no row has to render one.
   test("keeps only hits of an offered kind", async () => {
     mockApiClient.get.mockResolvedValue({
       query: "ok",

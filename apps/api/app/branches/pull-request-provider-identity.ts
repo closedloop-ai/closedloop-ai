@@ -5,11 +5,6 @@ import { lockPullRequestActivityIdentityInTransaction } from "./pull-request-bra
 import { acquirePullRequestProviderIdentityLockInTransaction } from "./pull-request-provider-lock";
 import { relinkPullRequestSessionLinksInTransaction } from "./pull-request-session-link-relink";
 
-/**
- * Converge every compatible App/Desktop row for one provider-independent PR
- * identity under the canonical cross-writer lock. Contradictory coordinates
- * fail before any dependent row is mutated.
- */
 export async function reconcilePullRequestProviderIdentityInTransaction(
   tx: ProviderIdentityClient,
   input: {
@@ -313,18 +308,6 @@ type ComparableReview = {
   submittedAt: Date;
 };
 
-/**
- * Everything `sameReview` compares, plus the `id` the delete/move branches key
- * on — and nothing else, so a row read from the canonical PR and a row read
- * from the duplicate are the same shape by construction.
- *
- * ONE constant for both sides is load-bearing rather than tidy: these two reads
- * are compared field-for-field against each other, and a column present on one
- * side only would make `sameReview` throw a convergence conflict for two rows
- * that are in fact identical, or accept two that are not. The `satisfies`
- * bound means dropping a compared column fails the build here rather than
- * turning into a silently-equal `undefined === undefined` at the comparison.
- */
 const convergenceReviewSelect = {
   id: true,
   githubReviewId: true,

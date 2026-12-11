@@ -102,12 +102,6 @@ type Extent = {
   malformed: boolean;
 };
 
-/**
- * Build one compact list projection without retaining raw event streams.
- * Event/token working sets are page-bounded. Canonical output cardinality still
- * permits one model bucket per distinct model and one PR ref per qualifying
- * artifact link, so those semantic outputs remain proportional to source data.
- */
 export async function buildSessionListTraceProjection(
   reader: DesktopPrismaReader,
   sessionId: string
@@ -314,8 +308,6 @@ async function scanExtentAndSources(
 
 function considerTimestamp(extent: Extent, value: string): void {
   const ms = parseIsoMs(value);
-  // Fixed-width UTC timestamps preserve Date.parse order in indexed text order.
-  // Other accepted Date.parse shapes use the exceptional legacy array sorter.
   if (!(CANONICAL_TIMESTAMP.test(value) && Number.isFinite(ms))) {
     extent.malformed = true;
     return;
@@ -668,7 +660,6 @@ async function buildMalformedProjection(
     updatedAt: session.updated_at,
     endedAt: session.ended_at,
     metadata,
-    attribution: null,
     artifactLinkBranch: resolveArtifactLinkBranch(links),
     events: eventRows,
     timelineRows: timeline,

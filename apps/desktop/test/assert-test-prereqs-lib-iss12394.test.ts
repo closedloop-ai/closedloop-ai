@@ -1,8 +1,3 @@
-/**
- * ISS-12394 — `dependencyBuildPrerequisites`' derivation on a synthetic
- * workspace: which declared dependencies earn a build-output sentinel, and how
- * `exports` / `main` / `module` / `types` targets are read.
- */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -54,8 +49,6 @@ describe("dependencyBuildPrerequisites", () => {
       },
       devDependencies: { "@repo/alpha": "workspace:^" },
     });
-    // Nested conditional exports with null and non-string leaves, plus a main
-    // pointing at the same build root: one entry, not two.
     writeManifest("packages/zeta", {
       name: "@repo/zeta",
       exports: {
@@ -73,7 +66,6 @@ describe("dependencyBuildPrerequisites", () => {
       name: "@repo/source",
       exports: { ".": "./src/index.ts" },
     });
-    // A member with a build root, declared with a non-workspace range: skipped.
     writeManifest("packages/registry", {
       name: "@repo/registry",
       main: "./dist/x.js",

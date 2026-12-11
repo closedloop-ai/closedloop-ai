@@ -1,15 +1,3 @@
-/**
- * ISS-5310 — Agents moved back into Labs behind a per-item flag nested inside
- * the ISS-5037 container gate.
- *
- * The nesting is the contract, so all FOUR combinations are asserted here rather
- * than the three that happen to be interesting: a suite that skips `Labs off +
- * Agents ON` would pass just as happily against an implementation that ORs the
- * two flags instead of ANDing them.
- *
- * Everything is located by NavId, never by index into `NAV_ENTRIES` — a reorder
- * must not silently re-point an assertion at a different destination.
- */
 import { FeatureFlagAdapterProvider } from "@repo/app/shared/feature-flags/provider";
 import { createStaticFeatureFlagAdapter } from "@repo/app/shared/feature-flags/static-feature-flag-adapter";
 import { renderHook } from "@testing-library/react";
@@ -31,13 +19,9 @@ type GateCombination = {
   visible: boolean;
 };
 
-/**
- * The full truth table. Only `both on` shows Agents — the container gate wins
- * whenever it is closed, whatever the per-item flag says.
- */
 const GATE_COMBINATIONS: readonly GateCombination[] = [
   { labsNavOn: false, agentsFlagOn: false, visible: false },
-  { labsNavOn: false, agentsFlagOn: true, visible: false },
+  { labsNavOn: false, agentsFlagOn: true, visible: true },
   { labsNavOn: true, agentsFlagOn: false, visible: false },
   { labsNavOn: true, agentsFlagOn: true, visible: true },
 ];
@@ -65,29 +49,21 @@ function enabledFlagsFor({ labsNavOn, agentsFlagOn }: GateCombination) {
   return flags;
 }
 
-describe("ISS-5310 Agents nav placement", () => {
-  it("declares and DISPLAYS Agents under Labs", () => {
-    // Two assertions on purpose. The declared section alone proves nothing:
-    // FOCUS_MODE used to override it and display Agents under `main` no matter
-    // what `section` said, so only `navSectionFor` proves the move landed.
-    expect(navSectionFor(NavId.Agents)).toBe(NavSection.Labs);
-    expect(navItemsForSection(NavSection.Labs).map((e) => e.id)).toContain(
+describe("Agents nav placement", () => {
+  it("displays Agents in Artifacts, never in Labs or the top-level group", () => {
+    expect(navSectionFor(NavId.Agents)).toBe(NavSection.Artifacts);
+    expect(navItemsForSection(NavSection.Artifacts).map((e) => e.id)).toContain(
       NavId.Agents
     );
-    // …and it is no longer a top-level entry.
+    expect(navItemsForSection(NavSection.Labs).map((e) => e.id)).not.toContain(
+      NavId.Agents
+    );
     expect(navItemsForSection(NavSection.Main).map((e) => e.id)).not.toContain(
       NavId.Agents
     );
   });
 
   it("leaves the other focus pages out of Labs", () => {
-    // Guards the blast radius of dropping Agents from FOCUSED_NAV_IDS: the edit
-    // must move ONE entry, not collapse the focus group.
-    //
-    // BEHAVIOR CHANGE (2026-09-04, restored Artifacts group): Sessions and
-    // Branches now DISPLAY under `artifacts`, the section they declare, because
-    // that section became FOCUS_MODE-exempt. They are still not in Labs, which
-    // is what this case guards; the top-level group now holds Dashboard alone.
     const mainIds = navItemsForSection(NavSection.Main).map((e) => e.id);
     expect(mainIds).toContain(NavId.Dashboard);
     expect(navSectionFor(NavId.Sessions)).toBe(NavSection.Artifacts);
@@ -95,7 +71,7 @@ describe("ISS-5310 Agents nav placement", () => {
   });
 });
 
-describe("ISS-5310 Agents gate nesting — sidebar entry", () => {
+describe("Agents per-item gate — sidebar entry", () => {
   for (const combination of GATE_COMBINATIONS) {
     const { labsNavOn, agentsFlagOn, visible } = combination;
     it(`${visible ? "shows" : "hides"} the Agents nav entry with labsNav=${labsNavOn} agentsNav=${agentsFlagOn}`, () => {
@@ -104,16 +80,12 @@ describe("ISS-5310 Agents gate nesting — sidebar entry", () => {
       });
 
       expect(result.current.hiddenNavIds.includes(NavId.Agents)).toBe(!visible);
-      // The flag the shell reads for the ROUTE decision must track the same
-      // input, or the nav and the destination can disagree.
       expect(result.current.agentsFlagOn).toBe(agentsFlagOn);
       expect(result.current.labsNavOn).toBe(labsNavOn);
     });
   }
 
   it("never hides Sessions, whatever the Labs flags say", () => {
-    // The gate must remove destinations, not reroute the nav. Without this a
-    // regression that hid everything would satisfy every case above.
     for (const combination of GATE_COMBINATIONS) {
       const { result } = renderHook(() => useDesktopNavGates(), {
         wrapper: flagWrapper(enabledFlagsFor(combination)),
@@ -123,7 +95,7 @@ describe("ISS-5310 Agents gate nesting — sidebar entry", () => {
   });
 });
 
-describe("ISS-5310 Agents gate nesting — the #/agents destination", () => {
+describe("Agents per-item gate — the #/agents destination", () => {
   for (const combination of GATE_COMBINATIONS) {
     const { labsNavOn, agentsFlagOn, visible } = combination;
     it(`${visible ? "renders" : "withholds"} #/agents with labsNav=${labsNavOn} agentsNav=${agentsFlagOn}`, () => {
@@ -135,9 +107,6 @@ describe("ISS-5310 Agents gate nesting — the #/agents destination", () => {
         pageId: NavId.Agents,
       });
 
-      // Hidden resolves to the in-shell "turned off" panel that NAMES Agents —
-      // not a 404, not a silent rewrite to Sessions. A bookmark still lands
-      // somewhere that explains itself.
       expect(outcome).toBe(
         visible ? LabsPageOutcome.Render : LabsPageOutcome.Redirect
       );
@@ -145,9 +114,6 @@ describe("ISS-5310 Agents gate nesting — the #/agents destination", () => {
   }
 
   it("holds rather than closing while the flag snapshot has not landed", () => {
-    // An unresolved default-OFF flag reads exactly like a user-disabled one;
-    // committing to the closed panel here would tell an opted-in user their own
-    // deep link is switched off, one frame before it opens.
     expect(
       resolveLabsPageOutcome({
         active: true,
@@ -172,8 +138,6 @@ describe("ISS-5310 Agents gate nesting — the #/agents destination", () => {
   });
 
   it("ignores a per-item gate on a destination outside Labs", () => {
-    // `labsItemOn` must not become a general-purpose page kill switch: it only
-    // composes with the container gate, and only for Labs destinations.
     expect(
       resolveLabsPageOutcome({
         active: true,
@@ -185,31 +149,28 @@ describe("ISS-5310 Agents gate nesting — the #/agents destination", () => {
     ).toBe(LabsPageOutcome.Render);
   });
 
-  it("applies a declared per-item gate to Documents and Issues outside Labs, whatever the container", () => {
-    for (const pageId of [NavId.Documents, NavId.Issues]) {
-      expect(
-        resolveLabsPageOutcome({
-          active: true,
-          desktopFlagsResolved: true,
-          labsItemOn: false,
-          labsNavOn: true,
-          pageId,
-        })
-      ).toBe(LabsPageOutcome.Redirect);
-      expect(
-        resolveLabsPageOutcome({
-          active: true,
-          desktopFlagsResolved: true,
-          labsItemOn: true,
-          labsNavOn: false,
-          pageId,
-        })
-      ).toBe(LabsPageOutcome.Render);
-    }
+  it("renders Issues outside Labs with no per-item gate, whatever the container (ISS-14352)", () => {
+    expect(
+      resolveLabsPageOutcome({
+        active: true,
+        desktopFlagsResolved: true,
+        labsItemOn: false,
+        labsNavOn: true,
+        pageId: NavId.Issues,
+      })
+    ).toBe(LabsPageOutcome.Render);
+    expect(
+      resolveLabsPageOutcome({
+        active: true,
+        desktopFlagsResolved: true,
+        labsItemOn: true,
+        labsNavOn: false,
+        pageId: NavId.Issues,
+      })
+    ).toBe(LabsPageOutcome.Render);
   });
 
   it("defaults `labsItemOn` to open for the container-gated-only destinations", () => {
-    // Insights has no per-item flag. Omitting the argument must not gate it off.
     expect(
       resolveLabsPageOutcome({
         active: true,

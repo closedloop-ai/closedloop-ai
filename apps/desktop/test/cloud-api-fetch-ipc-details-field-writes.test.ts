@@ -9,26 +9,6 @@ import {
   createHarness,
 } from "./cloud-api-fetch-ipc-test-harness.js";
 
-/**
- * ISS-10995: the Cloud-mode Session and Branch Details tabs write Tags through
- * `POST` / `DELETE /entity-tags`, and the bridge admits a Session `projectId`
- * body on the single artifact `PATCH`. It admits exactly those and nothing
- * around them.
- *
- * Both Details tabs now draw a Project row (operator ruling 2026-10-12), and
- * both write it through `POST /artifact-links/batch-move`, already admitted by
- * `BATCH_MUTATION_ROUTE_PATTERNS`. So the session `projectId` admission on the
- * single artifact `PATCH` has no current caller; it is PRESERVED AS SHIPPED for
- * the clients already on it (Compatibility Guardrail), not orphaned by a
- * retirement, and removing it needs explicit human approval.
- *
- * Neither half is a path gate alone. `PATCH /agent-sessions/[id]` also
- * reassigns status and owner, and the single entity-tag route takes any
- * `TagEntityType`, none of which the Details tab offers, so a path-only
- * admission would hand a compromised renderer writes no surface asks for over
- * the main-held credential.
- */
-
 const SESSION_ID = "55555555-5555-4555-8555-555555555551";
 const BRANCH_ID = "66666666-6666-4666-8666-666666666661";
 const PROJECT_ID = "77777777-7777-4777-8777-777777777771";
@@ -50,9 +30,6 @@ function detachQuery(entityType: string): string {
 test("admits attaching and detaching one artifact tag", async () => {
   for (const [method, path, body] of [
     ["POST", "/entity-tags", ATTACH_BODY],
-    // The detach carries its parameters in the QUERY. The allowlist matches
-    // `url.pathname` alone, so `entityType` is read off `url.searchParams` —
-    // the case a path-only entry has to get right.
     ["DELETE", detachQuery(TagEntityType.Artifact), undefined],
     [
       "DELETE",
@@ -77,9 +54,6 @@ test("admits attaching and detaching one artifact tag", async () => {
 });
 
 test("refuses a PROJECT or LOOP entityType on both halves", async () => {
-  // `entityTagValidator` is `z.enum(TagEntityType)`, so the route itself would
-  // take these; the Details tab only ever names an artifact, and the bridge
-  // forwards a main-held credential (ISS-10995 review).
   for (const entityType of [TagEntityType.Project, TagEntityType.Loop]) {
     for (const [method, path, body] of [
       [
@@ -109,8 +83,6 @@ test("refuses a PROJECT or LOOP entityType on both halves", async () => {
 });
 
 test("refuses an entity-tag write that names no entityType", async () => {
-  // The route answers 400 on either shape, so forwarding would spend the
-  // credential on a write that cannot land.
   for (const [method, path, body] of [
     [
       "POST",
@@ -193,9 +165,6 @@ test("refuses the paths around the entity-tag route", async () => {
   }
 });
 
-// ISS-9404 (#8671): the shared Issues/Documents tag picker creates a tag with
-// `POST /tags`, admitted on Desktop by operator ruling 2026-10-10. Only that
-// exact method and path; deleting a tag or a near-miss path stays refused.
 test("admits creating a tag and refuses everything around it", async () => {
   const created = createHarness();
   const createResult = await created.invoke({
@@ -229,9 +198,6 @@ test("admits creating a tag and refuses everything around it", async () => {
 });
 
 test("leaves the batch tag route POST-only", async () => {
-  // `/entity-tags/batch` and its v2 are admitted for POST by their own
-  // BatchMutationRoute entry. Adding the single route must not have opened
-  // them to DELETE.
   for (const path of ["/entity-tags/batch", "/entity-tags/batch/v2"]) {
     const { invoke, fetchCalls } = createHarness();
 
@@ -246,7 +212,6 @@ test("admits a session project body, including the clear", async () => {
   for (const body of [
     { projectId: PROJECT_ID },
     { expectedProjectId: null, projectId: PROJECT_ID },
-    // The route's own clear: it is tri-state, so `projectId` is nullable here.
     { projectId: null },
   ]) {
     const { invoke, fetchCalls } = createHarness();
@@ -264,9 +229,6 @@ test("admits a session project body, including the clear", async () => {
 });
 
 test("refuses a project body on the branch path", async () => {
-  // `PATCH /branches/[id]` accepts priority alone, so admitting a project body
-  // there would spend the main-held credential on a request the server
-  // refuses. Branch project writes arrive with `BranchPatchField.ProjectId`.
   const { invoke, fetchCalls } = createHarness();
 
   const result = await invoke({
@@ -281,15 +243,10 @@ test("refuses a project body on the branch path", async () => {
 
 test("refuses a project body carrying anything else", async () => {
   for (const body of [
-    // Mixed with another write: `.strict()` plus a required field on each
-    // schema makes the three mutually exclusive, as the server's own
-    // refuseMixedBody does.
     { priority: Priority.High, projectId: PROJECT_ID },
     { name: "renamed", projectId: PROJECT_ID },
-    // A key the Details tab never writes, riding along with one it does.
     { ownerUserId: SESSION_ID, projectId: PROJECT_ID },
     { projectId: PROJECT_ID, status: SESSION_STATUS.INACTIVE },
-    // Writes nothing on its own.
     { expectedProjectId: PROJECT_ID },
   ]) {
     const { invoke, fetchCalls } = createHarness();

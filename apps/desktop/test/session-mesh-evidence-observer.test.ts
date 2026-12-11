@@ -16,10 +16,6 @@ const PLACEBO = "apps/web/app/layout.tsx";
 let clock = 1_000_000;
 let observer: SessionMeshEvidenceObserver;
 
-// The hook matcher is `^(?:Edit|Write|MultiEdit|SendMessage)$`
-// (session-mesh-hook-installer-core.ts), so a Read NEVER reaches this observer
-// in production. Fixtures must build history from a tool the matcher delivers,
-// or they assert on a stream that cannot occur.
 const DEFAULT_TOOL = "Write";
 
 function tool(
@@ -46,7 +42,6 @@ function deliver(
     placebo: PLACEBO,
     arm: SessionMeshEvidenceArm.Delivered,
     claimExpiresAt: options.claimExpiresAt ?? null,
-    // Supplied by the server from relevance.pathOverlap, never inferred here.
     intentBeforeDelivery: options.intent ?? false,
   });
 }
@@ -67,9 +62,6 @@ describe("intent comes from the server, not the tool stream", () => {
     tool([SUBJECT], { name: "Edit" });
     deliver({ intent: false });
 
-    // The hook matcher cannot see a Read, which is how intent is usually
-    // expressed. Inferring it here would under-detect intent and compute the
-    // avoidance rate over a biased subset.
     expect(observer.evidence(AGENT)[0]?.intentBeforeDelivery).toBe(false);
   });
 
@@ -94,7 +86,6 @@ describe("subject adoption", () => {
     deliver();
     tool([SUBJECT]);
 
-    // Seen before AND after is ordinary continued work, not adoption.
     expect(observer.evidence(AGENT)[0]?.subjectAdopted).toBe(false);
   });
 
@@ -141,7 +132,6 @@ describe("convergence and claim window", () => {
     deliver();
     tool(["other/a.ts"]);
 
-    // Null is "did not converge", not "converged in zero trips".
     expect(observer.evidence(AGENT)[0]?.convergenceTrips).toBeNull();
   });
 
@@ -202,7 +192,6 @@ describe("controls and pricing", () => {
   });
 
   it("clamps a slower-than-baseline convergence at zero, never negative", () => {
-    // A negative would subtract real savings from other deliveries in a sum.
     expect(sessionMeshTripsSavedBy({ convergenceTrips: 20 }, 7)).toBe(0);
   });
 
@@ -233,8 +222,6 @@ describe("controls and pricing", () => {
   });
 
   it("reports zero lift when named and unnamed subjects are adopted alike", () => {
-    // At or below zero the proxy is measuring churn and must not be read as
-    // evidence of usefulness.
     expect(
       sessionMeshAdoptionLift({
         observed: 50,
@@ -253,8 +240,6 @@ describe("one tool call is one turn", () => {
     tool([SUBJECT], { name: "Edit", completed: false, toolUseId: "tu-1" });
     tool([SUBJECT], { name: "Edit", completed: true, toolUseId: "tu-1" });
 
-    // One Edit is one round-trip. The hook fires twice for it; counting events
-    // priced every delivery at twice the trips it actually took.
     expect(observer.evidence(AGENT)[0]?.convergenceTrips).toBe(1);
   });
 
@@ -276,8 +261,6 @@ describe("a saturated history cannot claim adoption", () => {
 
   it("reports adoption as null, not true, once prior use is unknowable", () => {
     saturate();
-    // Past the cap: this edit is NOT recorded in history, so at delivery the
-    // subject reads as unseen even though the session just worked on it.
     tool([SUBJECT], { toolUseId: "pre" });
     tool([PLACEBO], { toolUseId: "pre-placebo" });
     deliver();
@@ -293,7 +276,6 @@ describe("a saturated history cannot claim adoption", () => {
     saturate();
     deliver();
 
-    // Never referenced after the message: not adoption, whatever the history.
     expect(observer.evidence(AGENT)[0]?.subjectAdopted).toBe(false);
   });
 
@@ -306,8 +288,6 @@ describe("a saturated history cannot claim adoption", () => {
 });
 
 describe("completion the hook stream cannot report", () => {
-  /** Desktop installs `PreToolUse` only, so production announces an edit and
-   * never reports its outcome. */
   function announceEdit() {
     observer.observeTool({
       agentKey: AGENT,
@@ -323,10 +303,7 @@ describe("completion the hook stream cannot report", () => {
     announceEdit();
 
     const [evidence] = observer.evidence(AGENT);
-    // A `false` would claim a measured absence of abandonment on every delivery
-    // in production; a `true` would claim every announced edit was abandoned.
     expect(evidence?.abandonedInFlight).toBeNull();
-    // The edit still counts for the proxies that do not need the outcome.
     expect(evidence?.convergenceTrips).toBe(1);
     expect(evidence?.editedDuringClaim).toBe(true);
   });

@@ -1,9 +1,3 @@
-/**
- * ISS-12527 — `DataControlsScopeEditor`: the Settings scope editor's draft,
- * save, discard and leave handling, and the status it shows while saving.
- * Strings are test fixtures, not product copy: the editor takes every string
- * from its host. Directories are fictional.
- */
 import {
   type DataSyncLevel,
   DataSyncLevel as Level,
@@ -358,7 +352,6 @@ describe("DataControlsScopeEditor review fixes (PR #8876)", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(0);
       });
-      // Discarding cannot cancel the write, so it is not offered.
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
       expect(props.onLeave).not.toHaveBeenCalled();
       await act(async () => {
@@ -427,7 +420,6 @@ describe("DataControlsScopeEditor review fixes (PR #8876)", () => {
       })
     );
     rerender(editor(OTHER, active));
-    // The draft (~/code + ~/sandbox, metadata) is not replaced by OTHER.
     expect(row("~/code")).toHaveAttribute("aria-checked", "true");
     expect(row("~/sandbox")).toHaveAttribute("aria-checked", "true");
     expect(unsaved()).toHaveTextContent(COPY.unsavedChanges);
@@ -443,7 +435,6 @@ describe("DataControlsScopeEditor review fixes (PR #8876)", () => {
         <DataControlsScopeEditor
           copy={COPY}
           entries={ENTRIES}
-          // A fresh object on every render, as a mapped router blocker is.
           leaveRequest={{ onLeave, onStay: vi.fn() }}
           levels={LEVELS}
           onSave={vi.fn()}
@@ -504,7 +495,6 @@ describe("DataControlsScopeEditor review fixes (PR #8876)", () => {
     expect(row("~/sandbox").closest("section")).toHaveAttribute("inert");
     expect(screen.getByRole("radio", { name: "Off" })).toBeDisabled();
     expect(saveButton()).toBeDisabled();
-    // Discard only drops the local draft, so it stays available.
     expect(discardButton()).toBeEnabled();
   });
 

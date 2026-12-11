@@ -8,15 +8,6 @@ import {
   offeredDataSyncLevelsWithRedaction,
 } from "../data-sync-level-options";
 
-// PLN-1915 Step 4: the subset rule both data-sync surfaces read. Pure and
-// hook-free, so the rule itself is exercised here and the cross-surface parity
-// suite only has to prove both surfaces reach it.
-
-/**
- * Each offered level's position in the canonical list. Strictly increasing is
- * the only shape that says "filtered, never sorted or reversed" — comparing
- * against a re-derived expected array would just restate the implementation.
- */
 function canonicalPositions(levels: readonly DataSyncLevel[]): number[] {
   return levels.map((level) => DATA_SYNC_LEVELS.indexOf(level));
 }
@@ -43,9 +34,6 @@ describe("offered data-sync levels", () => {
   });
 
   it("keeps redacted offered when it is the current selection", () => {
-    // A profile already on `redacted` must not be orphaned by the flag: an
-    // option set that cannot express the current selection leaves the picker
-    // with nothing checked.
     const levels = offeredDataSyncLevelsWithoutRedaction(
       DataSyncLevel.Redacted
     );

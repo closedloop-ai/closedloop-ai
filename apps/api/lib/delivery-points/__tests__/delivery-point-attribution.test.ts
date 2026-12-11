@@ -1,9 +1,3 @@
-/**
- * The attribution fold on its own (ISS-9813) — the cases that are awkward to
- * reach through the two-pass read, and the accessor that keeps a caller from
- * turning "no evidence" into a measured zero.
- */
-
 import { Prisma } from "@repo/database";
 import { log } from "@repo/observability/log";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -27,9 +21,6 @@ function row(
   points: string,
   branchArtifactId: string | null,
   providerInteractionId: string | null,
-  /** ISS-11117: the day the provider dated this share. Defaults inside the
-   *  windows these cases use, so a case that does not exercise windowing keeps
-   *  reading as a lifetime fold. */
   deliveredOn: Date = ROW_DELIVERED_ON
 ): DeliveryPointAttributionRow {
   return {
@@ -41,14 +32,10 @@ function row(
   };
 }
 
-/** The default `delivered_on` for a case that says nothing about windows. */
 const ROW_DELIVERED_ON = new Date("2026-03-15T00:00:00.000Z");
 
 describe("attributeDeliveryPoints", () => {
   it("keeps rows carrying no interaction id independent of one another", () => {
-    // A row the provider models no interaction for has no siblings. Bucketing
-    // every such row under one "null" key would make two branches look like a
-    // self-contradicting interaction and suppress both.
     const attribution = attributeDeliveryPoints(
       [row("dp-1", "2.5", BRANCH_A, null), row("dp-2", "1.5", BRANCH_B, null)],
       [BRANCH_A, BRANCH_B]
@@ -82,8 +69,6 @@ describe("attributeDeliveryPoints", () => {
   });
 
   it("skips an interaction resolved to a branch the caller did not ask about", () => {
-    // Not our population, so not our missing coverage either: reporting it as
-    // unattributed would overstate how short this answer is.
     const attribution = attributeDeliveryPoints(
       [row("dp-1", "7", BRANCH_B, "int-1")],
       [BRANCH_A]
@@ -110,7 +95,6 @@ describe("attributeDeliveryPoints", () => {
   });
 
   it("sums in Decimal, so tenths do not drift the numerator", () => {
-    // 0.1 + 0.2 + 0.3 + 0.4 is 0.9999999999999999 in IEEE-754 doubles.
     const attribution = attributeDeliveryPoints(
       [
         row("dp-1", "0.1", BRANCH_A, "int-1"),
@@ -131,10 +115,6 @@ describe("attributeDeliveryPoints with a corrupt stored share", () => {
   });
 
   it("refuses a negative stored share instead of subtracting it from its siblings", () => {
-    // `DECIMAL(12,4)` carries no nonnegative constraint, so this row is
-    // reachable. Summed, `10 + -4` publishes `6` — a number nothing in the
-    // response marks as wrong. The assertion is that no such number is
-    // published at all.
     const attribution = attributeDeliveryPoints(
       [
         row("dp-1", "10", BRANCH_A, "int-corrupt"),
@@ -147,11 +127,8 @@ describe("attributeDeliveryPoints with a corrupt stored share", () => {
     expect(attribution.byBranchArtifactId.get(BRANCH_A)).toBeUndefined();
     expect(branchDeliveryPoints(attribution, BRANCH_A)).toBeNull();
     expect(attribution.unattributed.rowCount).toBe(2);
-    // The rows all named BRANCH_A, so nothing here was ambiguous. A caller that
-    // names a cause reads this, never the wider total (tamsinb, PR #7539).
     expect(attribution.unattributed.unresolvedBranchRowCount).toBe(0);
     expect(attribution.unattributed.interactionIds).toEqual(["int-corrupt"]);
-    // ISS-10608: the corrupt cause is recorded against the branch it cost.
     expect(branchCorruptStoredShareRowCount(attribution, BRANCH_A)).toBe(2);
     expect(branchUnresolvedRowCount(attribution, BRANCH_A)).toBe(0);
   });
@@ -177,8 +154,6 @@ describe("attributeDeliveryPoints with a corrupt stored share", () => {
   });
 
   it("confines the refusal to the interaction that carries the corrupt row", () => {
-    // A blanket bail would be its own lie: the clean interaction really was
-    // measured, and its branch total is not in doubt.
     const attribution = attributeDeliveryPoints(
       [
         row("dp-1", "3", BRANCH_A, "int-clean"),
@@ -209,7 +184,6 @@ describe("attributeDeliveryPoints with a corrupt stored share", () => {
       [BRANCH_A, BRANCH_B]
     );
 
-    // Same refused rows as before the split: both interactions, four rows.
     expect(attribution.unattributed.rowCount).toBe(4);
     expect(attribution.attributedPoints).toBeNull();
     expect(branchUnresolvedRowCount(attribution, BRANCH_A)).toBe(2);
@@ -285,15 +259,6 @@ describe("branchDeliveryPoints", () => {
   });
 });
 
-/**
- * ISS-11117 (tamsinb, chatgpt-codex-connector, PR #7863) — the WINDOWED fold.
- *
- * Both listings default to `Last7Days`, so a points ratio that published only
- * over a lifetime numerator published on a view nobody lands on. The fold is
- * what makes a bounded one computable: the READ stays un-windowed, so an
- * interaction still resolves from its whole row set, and only the shares the
- * provider dated inside the window are summed.
- */
 describe("attributeDeliveryPoints over a window", () => {
   it("sums only the shares the provider dated inside it", () => {
     const rows = [
@@ -304,18 +269,11 @@ describe("attributeDeliveryPoints over a window", () => {
     const windowed = attributeDeliveryPoints(rows, [BRANCH_A], JANUARY);
     const lifetime = attributeDeliveryPoints(rows, [BRANCH_A]);
 
-    // Paired deliberately: the windowed answer is only meaningful beside the
-    // lifetime one it is NOT, and a fold that ignored the window would make
-    // both assertions read `12`.
     expect(branchDeliveryPoints(windowed, BRANCH_A)?.toString()).toBe("3");
     expect(branchDeliveryPoints(lifetime, BRANCH_A)?.toString()).toBe("12");
   });
 
   it("still resolves the branch from an OUT-of-window sibling", () => {
-    // The whole reason the read is un-windowed: the creator row carries the
-    // largest share and no branch of its own, and the sibling that resolves it
-    // routinely lands in another window. Windowing the SUM keeps that sibling's
-    // resolving power while spending none of its points on this period.
     const attribution = attributeDeliveryPoints(
       [
         row("dp-creator", "8", null, "int-1", new Date("2026-01-10T00:00:00Z")),
@@ -335,9 +293,6 @@ describe("attributeDeliveryPoints over a window", () => {
   });
 
   it("is ADDITIVE: two disjoint windows sum to the lifetime total", () => {
-    // What makes a windowed numerator safe to divide by a windowed cost. A fold
-    // that selected whole INTERACTIONS by any-row-in-window would double-count
-    // this one and fail here while passing the first case above.
     const rows = [
       row("dp-jan", "3", BRANCH_A, "int-1", new Date("2026-01-10T00:00:00Z")),
       row("dp-feb", "9", BRANCH_A, "int-1", new Date("2026-02-10T00:00:00Z")),
@@ -361,9 +316,6 @@ describe("attributeDeliveryPoints over a window", () => {
   });
 
   it("includes a share dated ON either bound", () => {
-    // `delivered_on` is a `@db.Date`, so a row sits at midnight UTC of its day
-    // and the bounds a listing sends open at 00:00:00.000 and close at
-    // 23:59:59.999. An exclusive comparison would silently drop the first day.
     const attribution = attributeDeliveryPoints(
       [
         row("dp-first", "1", BRANCH_A, "int-1", JAN_1),
@@ -383,10 +335,6 @@ describe("attributeDeliveryPoints over a window", () => {
   });
 
   it("publishes a MEASURED ZERO when every share is dated outside it", () => {
-    // Not an absence: the read is un-windowed, so every share is in hand and
-    // every one is dated elsewhere. That is a known zero, and `0 Pts / $` is
-    // the honest render. Paired with a branch that has no evidence at all,
-    // which stays `null` and keeps rendering LOC/$.
     const attribution = attributeDeliveryPoints(
       [row("dp-out", "9", BRANCH_A, "int-1", new Date("2026-02-10T00:00:00Z"))],
       [BRANCH_A, BRANCH_B],
@@ -398,8 +346,6 @@ describe("attributeDeliveryPoints over a window", () => {
   });
 
   it("does not put an OUT-of-window ambiguity under an in-window number", () => {
-    // A refusal whose every share is dated elsewhere cost this window's total
-    // nothing, so it is not this answer's shortfall.
     const attribution = attributeDeliveryPoints(
       [
         row("dp-in", "3", BRANCH_A, "int-1", new Date("2026-01-10T00:00:00Z")),
@@ -411,7 +357,6 @@ describe("attributeDeliveryPoints over a window", () => {
     );
 
     expect(attribution.unattributed.unresolvedBranchRowCount).toBe(0);
-    // Same rows, no window: the refusal IS this answer's shortfall.
     expect(
       attributeDeliveryPoints(
         [

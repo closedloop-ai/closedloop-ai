@@ -8,8 +8,6 @@ import { describe, expect, it, vi } from "vitest";
 import { foldOnboardingOrganizationMembers } from "../../lib/onboarding-organization-members";
 import { GuidedOnboardingDialog } from "../guided-onboarding-dialog";
 
-// Loaded INSIDE the factory: `vi.mock` hoists above every import, so a static
-// binding to the helper is still uninitialised when the factory runs.
 vi.mock("@repo/design-system/components/ui/avatar", async (importOriginal) => {
   const { avatarImageMockModule } = await import(
     "@repo/app/test/mocks/avatar-image"
@@ -17,26 +15,8 @@ vi.mock("@repo/design-system/components/ui/avatar", async (importOriginal) => {
   return avatarImageMockModule(importOriginal);
 });
 
-/**
- * ISS-12341: the invite step's "your team is already here" strip shows each
- * teammate's PICTURE.
- *
- * Driven through the real fold, because the defect was in the fold, not the
- * strip: `toPreview()` destructured `{ id, name, initials }` off
- * `transformApiUserToSelectUser` and dropped the `avatarUrl` beside them, so a
- * strip converted to `PersonAvatar` alone would still draw initials.
- *
- * Radix gates `AvatarImage` on a real load and jsdom loads none, so the shared
- * `avatarImageMockModule` stands in; it forwards only `alt` and `src`, so these
- * cases claim nothing beyond the `src` that reached the DOM.
- */
 const SIGNER_ID = "user-signer";
 const TEAMMATE_PHOTO = "https://img.example.test/rosa.png";
-/**
- * Asserted in every case as the positive control: without it the no-photo case
- * passes just as well when the roster never rendered at all, which is what
- * makes an absence assertion worthless.
- */
 const ROSA_NAME = "Rosa";
 const DOWNLOAD_HREFS = {
   linux: "https://downloads.test/Closedloop.AppImage",
@@ -53,16 +33,12 @@ describe("Invite step roster renders teammate photos (ISS-12341)", () => {
   });
 
   it("renders no photo for a teammate the roster read has none for", () => {
-    // The counterfactual: without it the case above passes against a strip
-    // that hardcoded any `src`.
     renderRoster([rosa(null)]);
 
     expect(screen.getByText(ROSA_NAME)).not.toBeNull();
     expect(photoSources()).toEqual([]);
   });
 
-  // Two teammates, one photo: a single-member fixture cannot tell a per-person
-  // read from a strip that draws whatever the first member had.
   it("renders the photo only for the teammate who has one", () => {
     renderRoster([
       rosa(TEAMMATE_PHOTO),
@@ -79,7 +55,6 @@ function rosa(avatarUrl: string | null): User {
   return makeUser({ avatarUrl, firstName: ROSA_NAME, id: "user-rosa" });
 }
 
-/** The production mount: the real fold, inside the dialog that hosts the step. */
 function renderRoster(users: readonly User[]) {
   const members = foldOnboardingOrganizationMembers(
     { status: "resolved", users: [...users, makeUser({ id: SIGNER_ID })] },
@@ -97,7 +72,6 @@ function renderRoster(users: readonly User[]) {
   );
 }
 
-/** Every `src` the strip drew, read from the document because it portals. */
 function photoSources(): string[] {
   return Array.from(document.querySelectorAll("img")).map(
     (image) => image.getAttribute("src") ?? ""

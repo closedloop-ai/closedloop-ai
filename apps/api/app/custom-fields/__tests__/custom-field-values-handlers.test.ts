@@ -1,12 +1,3 @@
-/**
- * Route-handler tests for the custom-field VALUES factory (ISS-7209).
- *
- * The factory is what makes "valued on a Session and a Branch through the API"
- * reachable — Sessions and Branches have no PATCH body to carry values in. The
- * entityType it was built with is what keeps one surface from writing values
- * against another, so that binding is the main thing under test here, alongside
- * the service-error → HTTP status mapping.
- */
 import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -94,7 +85,6 @@ function deleteRequest(surface?: string): NextRequest {
   return new NextRequest(url, { method: "DELETE" });
 }
 
-/** Invokes a factory handler the way Next.js does, with a params promise. */
 function callHandler(
   handler: unknown,
   request: NextRequest,
@@ -275,9 +265,6 @@ describe("PUT /{entity}/:id/custom-field-values/:fieldId", () => {
   });
 
   it("maps a rejected value to 400, not to a 500", async () => {
-    // A negative duration or a disabled enum option is bad input. Letting it
-    // fall through to `errorResponse` would report the caller's mistake as a
-    // server fault and bury the message that says what was wrong.
     mocks.artifactValues.set.mockResolvedValue({
       ok: false,
       error: {
@@ -320,10 +307,6 @@ describe("PUT /{entity}/:id/custom-field-values/:fieldId", () => {
   });
 
   it("maps an infrastructure failure to 500, not to a 400", async () => {
-    // A Prisma connection failure is an `Error` too. If the 400 arm matched
-    // `Error` rather than the rejected-value class, a DB incident would answer
-    // every write with a non-retryable 400 carrying the raw driver message —
-    // and skip the logging that makes the incident visible at all.
     const prismaError = Object.assign(
       new Error("Can't reach database server at db:5432"),
       { code: "P1001", clientVersion: "6.0.0" }
@@ -337,7 +320,6 @@ describe("PUT /{entity}/:id/custom-field-values/:fieldId", () => {
     );
 
     expect(response.status).toBe(500);
-    // The driver's message must not be handed to the caller as the reason.
     await expect(response.json()).resolves.not.toMatchObject({
       error: expect.stringContaining("db:5432"),
     });
@@ -359,9 +341,6 @@ describe("GET /{entity}/:id/custom-field-values", () => {
   });
 
   it("declares no scopes, leaving withAnyAuth's method fallback to require read", async () => {
-    // Omission is the contract here, not an oversight: `withAnyAuth` derives
-    // `read` from the GET method, so restating it would be a second source for
-    // the same value.
     await callHandler(branchHandlers.GET, putRequest({}), { id: ENTITY_ID });
 
     expect(mocks.withAnyAuthOptions).toEqual([undefined]);

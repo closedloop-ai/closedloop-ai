@@ -1,12 +1,3 @@
-/**
- * ISS-8271: the per-session `dataRevision` disposition matrix.
- *
- * This module is what preserves FEA-3595's anti-poison guarantee now that the
- * ingress schema no longer rejects out-of-window revisions (rejection there was
- * batch-wide and stranded sessions permanently — see the module doc). These
- * tests pin the full matrix so a future edit cannot quietly re-admit a
- * sentinel or a poison value to the gating/commit path.
- */
 import { MAX_SUPPORTED_DATA_REVISION } from "@repo/api/src/types/agent-session";
 import { describe, expect, it } from "vitest";
 import {
@@ -14,7 +5,6 @@ import {
   WireDataRevisionSkipReason,
 } from "./wire-data-revision";
 
-/** Postgres `int4` max — the poison value FEA-3595 bounded out. */
 const POSTGRES_INT_MAX = 2_147_483_647;
 
 describe("resolveWireDataRevisionDisposition (ISS-8271)", () => {

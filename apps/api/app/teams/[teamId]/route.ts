@@ -19,9 +19,6 @@ import {
 } from "../service";
 import { updateTeamValidator } from "../validators";
 
-/**
- * GET /teams/:teamId - Get a single team by ID
- */
 export const GET = withAnyAuth<TeamWithCounts, "/teams/[teamId]">(
   async ({ user }, _, params) => {
     try {
@@ -39,9 +36,6 @@ export const GET = withAnyAuth<TeamWithCounts, "/teams/[teamId]">(
   }
 );
 
-/**
- * PUT /teams/:teamId - Update a team
- */
 export const PUT = withAuth<Team, "/teams/[teamId]">(
   async ({ user }, request, params) => {
     try {
@@ -80,9 +74,6 @@ export const PUT = withAuth<Team, "/teams/[teamId]">(
   }
 );
 
-/**
- * DELETE /teams/:teamId - Delete a team
- */
 export const DELETE = withAuth<{ deleted: true }, "/teams/[teamId]">(
   async ({ user }, _, params) => {
     try {

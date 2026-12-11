@@ -1,12 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-/**
- * ISS-12529 (PR #8877 review): the upload queue view reads its row tones from
- * the one upload-state tone map the session upload badge uses, never a copy of
- * it. The map is swapped for sentinel tones here, so a view that wrote the
- * tones out again would keep its own and fail.
- */
 vi.mock("@repo/app/shared/lib/upload-state", () => {
   const SessionUploadState = {
     LocalOnly: "local-only",

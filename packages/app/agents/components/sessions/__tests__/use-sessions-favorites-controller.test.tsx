@@ -6,12 +6,6 @@ import {
 } from "../../../../shared/test-utils";
 import { useSessionsFavoritesController } from "../use-sessions-favorites-controller";
 
-/**
- * ISS-12691: the Sessions row star, shared by the web and Desktop hosts
- * (marisolashgrove review cid 4327728360). `enabled` is the host's claim that its
- * row ids are cloud artifact ids.
- */
-
 const mocks = vi.hoisted(() => ({
   mutate: vi.fn(),
   mutateAsync: vi.fn(),
@@ -45,8 +39,6 @@ describe("useSessionsFavoritesController", () => {
   });
 
   it("supplies a controller when enabled and omits it when not", () => {
-    // Omitting it is how a host says it has no favourites concept at all —
-    // Desktop's local mode, whose session ids are not artifact ids.
     expect(renderController(true).result.current).not.toBeUndefined();
     expect(renderController(false).result.current).toBeUndefined();
   });
@@ -77,10 +69,6 @@ describe("useSessionsFavoritesController", () => {
   });
 
   it("reports a malformed response as unavailable, not as no favorites", () => {
-    // whitlockk review cid 4327674216: a body that is not an array resolves, so
-    // neither `isError` nor `isPending` reports it. An empty set with
-    // `isUnavailable: false` renders every existing favourite unstarred and
-    // sends the ADD path on a click against that false state.
     mocks.useFavoriteArtifacts.mockReturnValue({
       data: { unexpected: "shape" },
       isError: false,

@@ -33,7 +33,6 @@ vi.mock("@/lib/integration-encryption", () => ({
   buildIntegrationTokenColumns: vi.fn(),
 }));
 
-// Mock transitive service dependencies pulled in by the google service
 vi.mock("@/app/documents/document-service", () => ({
   documentService: {
     create: vi.fn(),
@@ -74,18 +73,12 @@ const mockResolveEncryptedToken = resolveEncryptedIntegrationToken as Mock;
 const _mockEncryptTokenPair = encryptTokenPair as Mock;
 const mockBuildTokenColumns = buildIntegrationTokenColumns as Mock;
 
-/** What the shared builder hands the service on its normal path: ciphertext only. */
 function encryptedColumns(
   accessTokenEncrypted: string,
   refreshTokenEncrypted: string | null
 ) {
   return { accessTokenEncrypted, refreshTokenEncrypted };
 }
-/**
- * ISS-7781: what the builder returns when the provider issued NO refresh token
- * — the refresh key ABSENT, so Prisma leaves the stored one alone. Writing
- * `null` there would delete the org's only means of refreshing.
- */
 function accessOnlyColumns(accessTokenEncrypted: string) {
   return { accessTokenEncrypted };
 }
@@ -114,10 +107,6 @@ describe("Google service encryption paths", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
-
-  // ---------------------------------------------------------------------------
-  // completeOAuthCallback — encryption on storage
-  // ---------------------------------------------------------------------------
 
   describe("completeOAuthCallback", () => {
     it("encrypts access token and refresh token before storing", async () => {
@@ -150,14 +139,11 @@ describe("Google service encryption paths", () => {
 
       expect(result).toEqual({ success: true });
 
-      // The connect path routes through the ONE shared builder, tagged so the
-      // monitored plaintext-write event can name which write produced a row.
       expect(mockBuildTokenColumns).toHaveBeenCalledWith(
         "raw-access-token",
         "raw-refresh-token"
       );
 
-      // Encrypted values must be stored in the upsert
       const upsertCall = mockDb.googleIntegration.upsert.mock.calls[0][0];
       expect(upsertCall.create.accessTokenEncrypted).toBe(
         "encrypted-access-token"
@@ -172,17 +158,12 @@ describe("Google service encryption paths", () => {
         "encrypted-refresh-token"
       );
 
-      // ISS-11096: neither upsert branch writes the legacy plaintext columns.
       for (const branch of [upsertCall.create, upsertCall.update]) {
         expect(branch).not.toHaveProperty("accessToken");
         expect(branch).not.toHaveProperty("refreshToken");
       }
     });
 
-    /**
-     * ISS-5081: a failed encrypt fails the connect and writes nothing. Before,
-     * the builder handed back plaintext columns and the upsert stored them.
-     */
     it("fails the connect and writes nothing when encryption throws", async () => {
       mockExchangeCodeForTokens.mockResolvedValue({
         accessToken: "raw-access-token",
@@ -250,9 +231,6 @@ describe("Google service encryption paths", () => {
       expect(upsertCall.update.accessTokenEncrypted).toBe(
         "encrypted-access-token"
       );
-      // ISS-7781: Google issued no refresh token, so the builder omits BOTH
-      // refresh keys and Prisma leaves the stored ones untouched. `null` here
-      // would delete the org's only means of refreshing.
       expect(upsertCall.update).not.toHaveProperty("refreshTokenEncrypted");
       expect(upsertCall.update).not.toHaveProperty("refreshToken");
     });
@@ -296,15 +274,9 @@ describe("Google service encryption paths", () => {
       expect(upsertCall.create.accessTokenEncrypted).toBe(
         "encrypted-access-token"
       );
-      // Same on the create branch: absent, not null.
       expect(upsertCall.create).not.toHaveProperty("refreshTokenEncrypted");
     });
 
-    /**
-     * ISS-11096: a reconnect with no reissued refresh token no longer reads the
-     * stored row to rescue a legacy plaintext refresh token; the builder omits
-     * the refresh column and the stored ciphertext stays.
-     */
     it("does not read the stored row on a reconnect that reissues no refresh token", async () => {
       mockExchangeCodeForTokens.mockResolvedValue({
         accessToken: "raw-access-token",
@@ -358,10 +330,6 @@ describe("Google service encryption paths", () => {
     });
   });
 
-  // ---------------------------------------------------------------------------
-  // ensureValidAccessToken — decryption on read, encryption on refresh
-  // ---------------------------------------------------------------------------
-
   describe("ensureValidAccessToken", () => {
     describe("token read path — no refresh needed", () => {
       it("decrypts accessTokenEncrypted when present and token is not expired", async () => {
@@ -369,7 +337,6 @@ describe("Google service encryption paths", () => {
 
         const integration = makeIntegration({
           accessTokenEncrypted: "encrypted-access-token",
-          // tokenExpiresAt null → treated as valid (no refresh)
         });
 
         const result = await ensureValidAccessToken(integration, ORG_ID);
@@ -383,10 +350,6 @@ describe("Google service encryption paths", () => {
         );
       });
 
-      /**
-       * ISS-11096: a row with no access-token ciphertext (a legacy
-       * plaintext-only row included) fails the read and asks for a reconnect.
-       */
       it("fails the read when the row has no access-token ciphertext", async () => {
         mockResolveEncryptedToken.mockResolvedValue(null);
 
@@ -402,10 +365,6 @@ describe("Google service encryption paths", () => {
         });
         expect(mockResolveEncryptedToken).toHaveBeenCalledWith(null);
       });
-      /**
-       * ISS-5081: a decrypt failure no longer falls back to the plaintext
-       * column beside the ciphertext; the read fails and asks for a reconnect.
-       */
       it("fails the read instead of using plaintext when decryption throws", async () => {
         mockResolveEncryptedToken.mockRejectedValueOnce(
           new Error("kms unavailable")
@@ -428,7 +387,7 @@ describe("Google service encryption paths", () => {
       it("decrypts refreshTokenEncrypted before calling refreshAccessToken", async () => {
         mockResolveEncryptedToken.mockResolvedValueOnce(
           "decrypted-refresh-token"
-        ); // refreshToken — accessToken decrypt skipped when needsRefresh
+        );
         mockRefreshAccessToken.mockResolvedValue({
           accessToken: "new-access-token",
           refreshToken: "new-refresh-token",
@@ -451,7 +410,7 @@ describe("Google service encryption paths", () => {
         const integration = makeIntegration({
           accessTokenEncrypted: "old-encrypted-access-token",
           refreshTokenEncrypted: "old-encrypted-refresh-token",
-          tokenExpiresAt: new Date(Date.now() - 3_600_000), // expired 1h ago
+          tokenExpiresAt: new Date(Date.now() - 3_600_000),
         });
 
         const result = await ensureValidAccessToken(integration, ORG_ID);
@@ -461,7 +420,6 @@ describe("Google service encryption paths", () => {
           accessToken: "new-access-token",
         });
 
-        // resolveEncryptedIntegrationToken called for refresh token with encrypted field
         expect(mockResolveEncryptedToken).toHaveBeenCalledWith(
           "old-encrypted-refresh-token"
         );
@@ -469,13 +427,11 @@ describe("Google service encryption paths", () => {
           "decrypted-refresh-token"
         );
 
-        // The refresh path routes through the same shared builder
         expect(mockBuildTokenColumns).toHaveBeenCalledWith(
           "new-access-token",
           "new-refresh-token"
         );
 
-        // Encrypted values are saved to the database
         const updateCall = mockDb.googleIntegration.update.mock.calls[0][0];
         expect(updateCall.data.accessTokenEncrypted).toBe(
           "new-encrypted-access-token"
@@ -484,17 +440,10 @@ describe("Google service encryption paths", () => {
           "new-encrypted-refresh-token"
         );
 
-        // ISS-11096: the refresh write does not touch the plaintext columns.
         expect(updateCall.data).not.toHaveProperty("accessToken");
         expect(updateCall.data).not.toHaveProperty("refreshToken");
       });
 
-      /**
-       * ISS-11096: only a refresh-token CIPHERTEXT makes an expired row
-       * refreshable. Without one the read fails with the reconnect error: it
-       * neither serves the expired access token nor spends a legacy plaintext
-       * refresh token.
-       */
       it("fails an expired row that has no refresh-token ciphertext", async () => {
         mockResolveEncryptedToken.mockImplementation((encrypted) =>
           Promise.resolve(encrypted ? "decrypted-access-token" : null)
@@ -504,7 +453,7 @@ describe("Google service encryption paths", () => {
           makeIntegration({
             accessTokenEncrypted: "old-encrypted-access-token",
             refreshTokenEncrypted: null,
-            tokenExpiresAt: new Date(Date.now() - 3_600_000), // expired
+            tokenExpiresAt: new Date(Date.now() - 3_600_000),
           }),
           ORG_ID
         );
@@ -527,7 +476,7 @@ describe("Google service encryption paths", () => {
         const integration = makeIntegration({
           accessTokenEncrypted: "old-encrypted-access-token",
           refreshTokenEncrypted: "old-encrypted-refresh-token",
-          tokenExpiresAt: new Date(Date.now() - 3_600_000), // expired
+          tokenExpiresAt: new Date(Date.now() - 3_600_000),
         });
 
         const result = await ensureValidAccessToken(integration, ORG_ID);
@@ -540,10 +489,6 @@ describe("Google service encryption paths", () => {
       });
     });
   });
-
-  // ---------------------------------------------------------------------------
-  // disconnect — decryption before revoke
-  // ---------------------------------------------------------------------------
 
   describe("disconnect", () => {
     it("decrypts accessTokenEncrypted before revoking when encrypted token is present", async () => {
@@ -607,7 +552,6 @@ describe("Google service encryption paths", () => {
 
       const result = await googleService.disconnect(ORG_ID);
 
-      // Should still succeed even if revoke failed
       expect(result).toEqual({ success: true });
       expect(mockRevokeToken).toHaveBeenCalled();
       expect(mockDb.googleIntegration.delete).toHaveBeenCalledWith({
@@ -615,13 +559,6 @@ describe("Google service encryption paths", () => {
       });
     });
 
-    /**
-     * A row with no ciphertext resolves no token. `revokeToken(null)` would no-op
-     * and leave a live OAuth grant standing after the local row is deleted, so
-     * the revoke is skipped explicitly rather than cast through. The sibling
-     * case above is the positive control: with a token present, revoke IS
-     * called, so this assertion is not vacuous.
-     */
     it("skips the revoke when no token can be resolved, and still deletes", async () => {
       mockResolveEncryptedToken.mockResolvedValue(null);
 
@@ -674,17 +611,6 @@ describe("Google service encryption paths", () => {
   });
 });
 
-/**
- * ISS-6319. Both Google integration writes pin `select: { id: true }` so
- * Postgres RETURNINGs one primary-key cell instead of every column — the row
- * carries four `@db.Text` token columns whose values are discarded by both
- * call sites.
- *
- * The source gate cannot see the shape of a write issued inside a `withDb`
- * callback, and the encryption suite above reads only `data`/`create`/`update`.
- * Without these two assertions either site can drop its `select` and silently
- * go back to `RETURNING *` with every existing test still green.
- */
 describe("Google service discarded-write narrowing", () => {
   beforeEach(() => {
     vi.clearAllMocks();

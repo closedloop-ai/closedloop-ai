@@ -1,18 +1,3 @@
-/**
- * Unit tests for the tamper-evident audit ledger core (FEA-3856).
- *
- * These are pure/in-memory: they exercise the hashing, canonical-JSON, and
- * chain-verification primitives without a database. The DB-backed
- * `verifyChain(orgId)` read and the append-only trigger are proven separately
- * in the integration suite (__tests__/integration/audit-ledger.test.ts).
- *
- * Coverage:
- *   - canonical-JSON determinism (key-order independence, nesting, arrays)
- *   - genesis hash (prevHash = 32 zero bytes) is stable and deterministic
- *   - verifyChainRows passes on a hand-built valid chain
- *   - tamper detection: mutating a historic row's detail/action/actor is caught
- *   - broken-link and sequence-gap detection
- */
 import { randomUUID } from "node:crypto";
 import {
   AUDIT_GENESIS_PREV_HASH,
@@ -41,10 +26,6 @@ type SeedEntry = {
   createdAt: Date;
 };
 
-/**
- * Build a valid chain in memory, mirroring the Slice 1b append path: monotonic
- * `seq` from 1, each `prevHash` = predecessor's `hash`, genesis for the first.
- */
 function buildChain(
   organizationId: string,
   entries: readonly SeedEntry[]
@@ -147,10 +128,6 @@ describe("canonicalJson", () => {
   });
 
   it("preserves an own-enumerable __proto__ key (no collision)", () => {
-    // JSON.parse produces `__proto__` as an own enumerable key. A serializer
-    // that rebuilds objects via `result[key] = …` would silently drop it (the
-    // bracket assignment targets the prototype slot), collapsing distinct
-    // payloads to the same string and defeating tamper detection.
     const withProto = JSON.parse('{"__proto__":{"a":1},"b":2}');
     const without = { b: 2 };
     expect(canonicalJson(withProto)).not.toBe(canonicalJson(without));
@@ -208,7 +185,6 @@ describe("computeHash", () => {
   });
 
   it("cannot be forged by shifting a field boundary", () => {
-    // ("ab","c") vs ("a","bc") for adjacent fields must not collide.
     const left = computeHash({ ...base, action: "ab", objectId: "c" });
     const right = computeHash({ ...base, action: "a", objectId: "bc" });
     expect(left).not.toBe(right);
@@ -248,8 +224,6 @@ describe("verifyChainRows — happy path", () => {
 describe("verifyChainRows — tamper detection", () => {
   it("detects a mutated historic detail (hash mismatch at that row)", () => {
     const rows = buildChain(ORG_ID, sampleEntries());
-    // Mutate row 2's detail without recomputing its hash — exactly what a
-    // direct SQL UPDATE (bypassing the append-only trigger) would do.
     const tampered = rows.map((row, index) =>
       index === 1 ? { ...row, detail: { from: "DRAFT", to: "APPROVED" } } : row
     );
@@ -286,8 +260,6 @@ describe("verifyChainRows — tamper detection", () => {
 
   it("detects a re-attributed actorType (system → user) without recomputed hash", () => {
     const rows = buildChain(ORG_ID, sampleEntries());
-    // seq=3 was authored by System (actorId null); flipping it to User leaves
-    // the stored hash stale now that actorType participates in the digest.
     const tampered = rows.map((row, index) =>
       index === 2 ? { ...row, actorType: AuditActorType.User } : row
     );
@@ -325,7 +297,6 @@ describe("verifyChainRows — tamper detection", () => {
 
   it("detects a deleted middle row as a sequence gap", () => {
     const rows = buildChain(ORG_ID, sampleEntries());
-    // Drop seq=2 → the row now at index 1 has seq=3, breaking contiguity.
     const withGap = [rows[0], rows[2]];
     expect(verifyChainRows(withGap)).toEqual({
       ok: false,

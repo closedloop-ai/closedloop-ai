@@ -1,18 +1,3 @@
-/**
- * Unit tests for attachmentsService.
- *
- * All database calls are mocked via vi.mock("@repo/database").
- * AWS S3 functions and cuid2 are also mocked.
- * Tests verify:
- *   - requestUpload calls getSignedUploadUrl with expiresIn=900 and the correct S3 key pattern
- *   - listByDocument returns records with createdAt serialized as ISO strings
- *   - deleteAttachment preserves session semantics, enforces creator ownership when requested, deletes the DB record before S3, and logs S3 errors
- *   - All methods throw "Document not found" when the ownership check returns null
- *
- * Inline images (createInlineImageAttachment, resolveInlineImages) live in
- * `attachments-service-inline-images.test.ts`, and getDownloadUrl in
- * `attachments-service-download-url.test.ts`.
- */
 import {
   afterEach,
   beforeEach,
@@ -36,12 +21,20 @@ vi.mock("@repo/database", () => {
   };
 });
 
+vi.mock("@/app/documents/attachment-byte-budget", async () =>
+  (
+    await import(
+      "@/__tests__/support/documents/attachment-byte-budget.test-mocks"
+    )
+  ).admitAllByteBudgetMock()
+);
 vi.mock("@repo/aws", () => ({
   deleteArtifact: vi.fn(),
   getSignedDownloadUrl: vi.fn(),
   getSignedDownloadUrlWithDisposition: vi.fn(),
   getSignedUploadUrl: vi.fn(),
   putAttachmentObject: vi.fn(),
+  resolveS3Credentials: vi.fn(),
 }));
 
 vi.mock("@repo/aws/keys", () => ({
@@ -75,7 +68,10 @@ import {
 } from "@repo/aws";
 import { withDb } from "@repo/database";
 import { log } from "@repo/observability/log";
-import { installArtifactScopeThen } from "@/__tests__/support/documents/attachments-service.test-db";
+import {
+  installArtifactScopeThen,
+  setupUploadDb,
+} from "@/__tests__/support/documents/attachments-service.test-db";
 import {
   ARTIFACT_ID,
   ATTACHMENT_ID,
@@ -104,41 +100,7 @@ const mockLog = log as unknown as {
   warn: Mock;
 };
 
-// ---------------------------------------------------------------------------
-// Shared test fixtures
-// ---------------------------------------------------------------------------
-
-function setupUploadDb({
-  artifactId = ARTIFACT_ID,
-  createdRecord = makeAttachmentRecord({ id: "new-attach-direct" }),
-  limitDeleteMany = vi.fn().mockResolvedValue({ count: 0 }),
-}: {
-  artifactId?: string | null;
-  createdRecord?: ReturnType<typeof makeAttachmentRecord>;
-  limitDeleteMany?: ReturnType<typeof vi.fn>;
-} = {}) {
-  mockWithDb.mockImplementation((callback: (db: unknown) => unknown) =>
-    callback({
-      artifact: {
-        findFirst: vi
-          .fn()
-          .mockResolvedValue(artifactId === null ? null : { id: artifactId }),
-      },
-      fileAttachment: {
-        create: vi.fn().mockResolvedValue(createdRecord),
-      },
-      oAuthRateLimit: {
-        deleteMany: limitDeleteMany,
-      },
-    })
-  );
-}
-
-// ---------------------------------------------------------------------------
-// requestUpload
-// ---------------------------------------------------------------------------
-
-describe("attachmentsService.requestUpload", () => {
+describe("attachmentsService.requestDirectUpload", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     process.env.FILE_ATTACHMENTS_BUCKET = "test-bucket";
@@ -146,10 +108,13 @@ describe("attachmentsService.requestUpload", () => {
     mockGetSignedUploadUrl.mockResolvedValue(
       "https://s3.example.com/upload-url"
     );
-    // ISS-12552: the row insert runs inside a transaction it joins through
-    // `withDb`, so the default transaction only has to run its callback.
     mockWithDbTx.mockImplementation((callback: (tx: unknown) => unknown) =>
-      callback({})
+      callback({
+        oAuthRateLimit: {
+          create: vi.fn().mockResolvedValue({}),
+          findUnique: vi.fn().mockResolvedValue(null),
+        },
+      })
     );
   });
 
@@ -159,13 +124,11 @@ describe("attachmentsService.requestUpload", () => {
   });
 
   it("calls getSignedUploadUrl with expiresIn=900 (not the default 3600)", async () => {
-    const createdRecord = makeAttachmentRecord({ id: "new-attach-1" });
-
-    installArtifactScopeThen({
-      create: vi.fn().mockResolvedValue(createdRecord),
+    setupUploadDb({
+      createdRecord: makeAttachmentRecord({ id: "new-attach-1" }),
     });
 
-    await attachmentsService.requestUpload(
+    await attachmentsService.requestDirectUpload(
       ARTIFACT_ID,
       ORG_ID,
       USER_ID,
@@ -185,16 +148,14 @@ describe("attachmentsService.requestUpload", () => {
 
   it("uses S3 key pattern attachments/<orgId>/<artifactId>/<cuid>", async () => {
     const expectedKey = `attachments/${ORG_ID}/${ARTIFACT_ID}/${MOCK_CUID}`;
-    const createdRecord = makeAttachmentRecord({
-      id: "new-attach-2",
-      key: expectedKey,
+    setupUploadDb({
+      createdRecord: makeAttachmentRecord({
+        id: "new-attach-2",
+        key: expectedKey,
+      }),
     });
 
-    installArtifactScopeThen({
-      create: vi.fn().mockResolvedValue(createdRecord),
-    });
-
-    await attachmentsService.requestUpload(
+    await attachmentsService.requestDirectUpload(
       ARTIFACT_ID,
       ORG_ID,
       USER_ID,
@@ -223,12 +184,9 @@ describe("attachmentsService.requestUpload", () => {
       id: "new-attach-3",
       key: expectedKey,
     });
+    setupUploadDb({ createdRecord });
 
-    installArtifactScopeThen({
-      create: vi.fn().mockResolvedValue(createdRecord),
-    });
-
-    const result = await attachmentsService.requestUpload(
+    const result = await attachmentsService.requestDirectUpload(
       ARTIFACT_ID,
       ORG_ID,
       USER_ID,
@@ -238,10 +196,13 @@ describe("attachmentsService.requestUpload", () => {
     );
 
     expect(result).toEqual({
-      attachmentId: createdRecord.id,
-      expiresAt: "2026-01-01T00:15:00.000Z",
-      uploadUrl,
-      key: expectedKey,
+      ok: true,
+      value: {
+        attachmentId: createdRecord.id,
+        expiresAt: "2026-01-01T00:15:00.000Z",
+        uploadUrl,
+        key: expectedKey,
+      },
     });
   });
 
@@ -465,7 +426,6 @@ describe("attachmentsService.requestUpload", () => {
       "incrementLimit",
     ]);
     expect(firstTransactionUpdate).not.toHaveBeenCalled();
-    // Two limiter transactions; an unrecorded row insert opens none.
     expect(mockWithDbTx).toHaveBeenCalledTimes(2);
     expect(limitUpdateMany).toHaveBeenCalledWith({
       data: { requestCount: { increment: 1 } },
@@ -742,14 +702,14 @@ describe("attachmentsService.requestUpload", () => {
     let capturedCreateArgs: Record<string, unknown> | undefined;
     const createdRecord = makeAttachmentRecord({ id: "new-attach-4" });
 
-    installArtifactScopeThen({
-      create: vi.fn((args: Record<string, unknown>) => {
+    setupUploadDb({
+      fileCreate: vi.fn((args: Record<string, unknown>) => {
         capturedCreateArgs = args;
         return Promise.resolve(createdRecord);
       }),
     });
 
-    await attachmentsService.requestUpload(
+    await attachmentsService.requestDirectUpload(
       ARTIFACT_ID,
       ORG_ID,
       USER_ID,
@@ -773,14 +733,14 @@ describe("attachmentsService.requestUpload", () => {
       purpose: AttachmentPurpose.Inline,
     });
 
-    installArtifactScopeThen({
-      create: vi.fn((args: Record<string, unknown>) => {
+    setupUploadDb({
+      fileCreate: vi.fn((args: Record<string, unknown>) => {
         capturedCreateArgs = args;
         return Promise.resolve(createdRecord);
       }),
     });
 
-    await attachmentsService.requestUpload(
+    await attachmentsService.requestDirectUpload(
       ARTIFACT_ID,
       ORG_ID,
       USER_ID,
@@ -806,7 +766,7 @@ describe("attachmentsService.requestUpload", () => {
     "rejects inline uploads at the service boundary for %s before signing or creating rows",
     async (_label, mimeType, sizeBytes) => {
       await expect(
-        attachmentsService.requestUpload(
+        attachmentsService.requestDirectUpload(
           ARTIFACT_ID,
           ORG_ID,
           USER_ID,
@@ -835,7 +795,7 @@ describe("attachmentsService.requestUpload", () => {
     Reflect.deleteProperty(process.env, "FILE_ATTACHMENTS_BUCKET");
 
     await expect(
-      attachmentsService.requestUpload(
+      attachmentsService.requestDirectUpload(
         ARTIFACT_ID,
         ORG_ID,
         USER_ID,
@@ -864,16 +824,10 @@ describe("attachmentsService.requestUpload", () => {
     mockGetSignedUploadUrl.mockRejectedValue(
       new Error("S3 signer unavailable")
     );
-    mockWithDb.mockImplementationOnce((callback: (db: unknown) => unknown) =>
-      callback({
-        artifact: {
-          findFirst: vi.fn().mockResolvedValue({ id: ARTIFACT_ID }),
-        },
-      })
-    );
+    setupUploadDb();
 
     await expect(
-      attachmentsService.requestUpload(
+      attachmentsService.requestDirectUpload(
         ARTIFACT_ID,
         ORG_ID,
         USER_ID,
@@ -897,32 +851,7 @@ describe("attachmentsService.requestUpload", () => {
     );
     expect(JSON.stringify(mockLog.error.mock.calls)).not.toContain(expectedKey);
   });
-
-  it("throws 'Artifact not found' when artifact ownership check returns null", async () => {
-    mockWithDb.mockImplementationOnce((callback: (db: unknown) => unknown) =>
-      callback({
-        artifact: {
-          findFirst: vi.fn().mockResolvedValue(null),
-        },
-      })
-    );
-
-    await expect(
-      attachmentsService.requestUpload(
-        "nonexistent-artifact",
-        ORG_ID,
-        USER_ID,
-        "file.txt",
-        "text/plain",
-        100
-      )
-    ).rejects.toThrow(DOCUMENT_NOT_FOUND_ERROR);
-  });
 });
-
-// ---------------------------------------------------------------------------
-// listByDocument
-// ---------------------------------------------------------------------------
 
 describe("attachmentsService.listByDocument", () => {
   beforeEach(() => {
@@ -994,7 +923,6 @@ describe("attachmentsService.listByDocument", () => {
         purpose: AttachmentPurpose.Context,
       },
       orderBy: { createdAt: "desc" },
-      // ISS-6325: the mapper's columns plus the two the preview presign needs.
       select: {
         id: true,
         artifactId: true,
@@ -1076,10 +1004,6 @@ describe("attachmentsService.listByDocument", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// deleteAttachment
-// ---------------------------------------------------------------------------
-
 describe("attachmentsService.deleteAttachment", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -1098,7 +1022,6 @@ describe("attachmentsService.deleteAttachment", () => {
       return Promise.resolve();
     });
 
-    // requireArtifact uses withDb
     mockWithDb.mockImplementationOnce((callback: (db: unknown) => unknown) =>
       callback({
         artifact: {
@@ -1107,7 +1030,6 @@ describe("attachmentsService.deleteAttachment", () => {
       })
     );
 
-    // deleteAttachment uses withDb.tx for atomic find + delete
     mockWithDbTx.mockImplementationOnce(
       async (callback: (tx: unknown) => unknown) =>
         callback({

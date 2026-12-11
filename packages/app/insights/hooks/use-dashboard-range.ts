@@ -13,19 +13,21 @@ import {
 export type DashboardRangeState = {
   dateRange: DashboardDateRange;
   setDateRange: (range: DashboardDateRange) => void;
+  isPending: boolean;
   period: InsightsPeriod;
   periodLabel: string;
   deltaLabel: string;
 };
 
 export function useDashboardRange(surface: string): DashboardRangeState {
-  const { dateRange, setDateRange } = useSharedDateRange(
+  const { dateRange, isPending, setDateRange } = useSharedDateRange(
     surface,
     undefined,
     DASHBOARD_DATE_RANGES
   );
   return {
     dateRange,
+    isPending,
     setDateRange,
     period: RANGE_TO_PERIOD[dateRange],
     periodLabel: dashboardPeriodLabel(dateRange),

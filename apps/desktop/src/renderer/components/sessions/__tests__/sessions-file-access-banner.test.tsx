@@ -9,11 +9,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseFileAccessBlocks } from "../../../hooks/use-file-access-blocks";
 import { SessionsFileAccessBanner } from "../sessions-file-access-banner";
 
-// The banner's older-preload copy, asserted when the reimport IPC is absent.
 const RESTART_COPY = /restart Closedloop/;
 
-// FEA-3639: the additive runtime-status field must degrade gracefully — an older
-// main process that never sends `fileAccessBlocks` keeps the prompt hidden.
 describe("parseFileAccessBlocks", () => {
   it("returns the blocks when the field is present", () => {
     const blocks = [{ harness: "codex", path: "~/.codex/sessions" }];
@@ -27,8 +24,6 @@ describe("parseFileAccessBlocks", () => {
   });
 
   it("drops malformed array entries at the IPC boundary", () => {
-    // A version-skewed main process could ship a null/partial entry; it must be
-    // dropped here rather than reaching the banner and throwing on block.harness.
     expect(parseFileAccessBlocks({ fileAccessBlocks: [null] })).toEqual([]);
     expect(
       parseFileAccessBlocks({ fileAccessBlocks: [{ harness: "codex" }] })
@@ -101,8 +96,6 @@ describe("SessionsFileAccessBanner", () => {
   });
 
   it("hides the Reload button and says to restart when the reimport IPC is unavailable", async () => {
-    // Older preload build (version skew): no `reimportAgentSessions`. The button
-    // must not render an enabled control that silently does nothing.
     Object.defineProperty(window, "desktopApi", {
       configurable: true,
       writable: true,

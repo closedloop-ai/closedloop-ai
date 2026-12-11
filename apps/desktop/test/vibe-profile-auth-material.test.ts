@@ -82,7 +82,6 @@ describe("writeVibeAuthMaterial", () => {
   });
 });
 
-/** The permission bits of a file, as `ls -l` shows them. */
 function fileMode(filePath: string): number {
   return statSync(filePath).mode % 0o1000;
 }

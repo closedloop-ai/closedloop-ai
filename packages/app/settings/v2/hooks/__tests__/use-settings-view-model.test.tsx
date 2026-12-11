@@ -89,8 +89,6 @@ describe("useSettingsDomainAccess", () => {
     );
 
     await waitFor(() => expect(result.current.status).toBe("error"));
-    // The arm carries no `grants` key at all, so a caller cannot read a denial
-    // out of a read that never answered.
     expect(result.current).toEqual({ status: "error" });
   });
 
@@ -155,11 +153,6 @@ describe("useSettingsDomainAccess", () => {
   });
 });
 
-/**
- * ISS-8370 M1 — the shell's projection of the same read. Pending and failed
- * reads reach the shell as their own capability statuses, never as a grant or
- * a denial, and the retry re-issues the request.
- */
 describe("useSettingsShellCapabilities", () => {
   it("reports pending while the aggregate is in flight", () => {
     mockApiClient.get.mockReturnValue(new Promise(() => undefined));

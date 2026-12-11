@@ -2,21 +2,26 @@ import {
   BranchMetricAvailability,
   BranchMetricId,
 } from "@repo/api/src/types/branch-metrics";
+import { MatchingTotalPhase } from "@repo/app/shared/lib/matching-total";
+import {
+  ATTRIBUTED_SESSION_COST_LABEL,
+  ATTRIBUTED_SESSION_COST_PER_ARTIFACT_LABEL,
+} from "@repo/app/shared/lib/session-cost-labels";
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import { BranchesSessionCostCardId } from "../../lib/branches-summary-card-ids";
 import { ApprovedBranchesSummaryCards } from "../approved-branches-summary-cards";
 import { makeBranchListMetrics } from "../branch-analytics-fixtures";
 
-/**
- * ISS-12664 — the reader's own hide choice. Labels are literals on purpose: a
- * label read from the dictionary would move with the card it polices.
- */
 const ALL_LABELS = [
-  "Active branches",
+  "Branches",
+  // ISS-14615 and ISS-14621.
+  "Attributed session cost",
+  "Attributed session cost per matching artifact",
   "Median PR size",
   "Total LOC pushed",
   "Merge rate",
-  "LOC per $",
+  "Pushed LOC per $",
 ];
 
 function complete(value: number) {
@@ -32,6 +37,7 @@ function renderStrip(hiddenCardIds?: ReadonlySet<string>) {
       hiddenCardIds={hiddenCardIds}
       isError={false}
       isPending={false}
+      matchingTotal={{ phase: MatchingTotalPhase.Exact, total: 12 }}
       metrics={makeBranchListMetrics({
         activeBranches: complete(12),
         medianPrSize: complete(148),
@@ -44,7 +50,7 @@ function renderStrip(hiddenCardIds?: ReadonlySet<string>) {
 }
 
 describe("ApprovedBranchesSummaryCards reader-hidden cards", () => {
-  it("paints all five when nothing is hidden", () => {
+  it("paints all seven when nothing is hidden", () => {
     renderStrip(new Set());
 
     for (const label of ALL_LABELS) {
@@ -57,14 +63,43 @@ describe("ApprovedBranchesSummaryCards reader-hidden cards", () => {
 
     expect(screen.queryByText("Median PR size")).toBeNull();
     expect(screen.queryByText("148 LOC")).toBeNull();
-    // Positive halves: the neighbours still paint the values they paint unhidden.
     expect(screen.getByText("12")).toBeInTheDocument();
     expect(screen.getByText("1,000 LOC")).toBeInTheDocument();
     expect(screen.getByText("Merge rate")).toBeInTheDocument();
   });
 
+  it("lets the reader hide the headline like any other card (ISS-14609)", () => {
+    renderStrip(new Set([BranchMetricId.ActiveBranches]));
+
+    expect(screen.queryByText("Branches")).toBeNull();
+    expect(screen.getByText("Median PR size")).toBeInTheDocument();
+  });
+
+  it("polices the shared session cost labels, not stale copies of them", () => {
+    expect(ALL_LABELS).toEqual(
+      expect.arrayContaining([
+        ATTRIBUTED_SESSION_COST_LABEL,
+        ATTRIBUTED_SESSION_COST_PER_ARTIFACT_LABEL,
+      ])
+    );
+  });
+
+  it("lets the reader hide a session cost card (ISS-14615)", () => {
+    renderStrip(new Set([BranchesSessionCostCardId.PerArtifact]));
+
+    expect(
+      screen.queryByText(ATTRIBUTED_SESSION_COST_PER_ARTIFACT_LABEL)
+    ).toBeNull();
+    expect(screen.getByText(ATTRIBUTED_SESSION_COST_LABEL)).toBeInTheDocument();
+  });
+
   it("renders no strip when every card is hidden", () => {
-    const { container } = renderStrip(new Set(Object.values(BranchMetricId)));
+    const { container } = renderStrip(
+      new Set([
+        ...Object.values(BranchMetricId),
+        ...Object.values(BranchesSessionCostCardId),
+      ])
+    );
 
     expect(container).toBeEmptyDOMElement();
   });

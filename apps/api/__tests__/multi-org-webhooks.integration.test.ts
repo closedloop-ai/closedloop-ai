@@ -1,6 +1,5 @@
 import type { OrganizationMembershipJSON } from "@repo/auth/server";
 import { describe, expect, it, vi } from "vitest";
-import { revokeDocSyncAccess } from "@/app/doc-sync/internal/revoke";
 import { organizationsService } from "@/app/organizations/service";
 import { usersService } from "@/app/users/service";
 import {
@@ -16,7 +15,8 @@ import {
 const env = process.env;
 const hasDatabase = !!env.DATABASE_URL;
 
-// Mock analytics to avoid actual tracking in tests
+const WEBHOOK_SUITE_ORG_SLUG = "multi-org-webhooks-suite-org";
+
 vi.mock("@repo/analytics/server", () => ({
   analytics: {
     identify: vi.fn(),
@@ -25,7 +25,6 @@ vi.mock("@repo/analytics/server", () => ({
   },
 }));
 
-// Mock clerk-service to avoid actual Clerk API calls
 vi.mock("@/lib/auth/clerk-service", () => ({
   clerkService: {
     getOrganization: vi.fn(),
@@ -33,16 +32,22 @@ vi.mock("@/lib/auth/clerk-service", () => ({
   },
 }));
 
-vi.mock("@/app/doc-sync/internal/revoke", () => ({
-  revokeDocSyncAccess: vi.fn(async () => undefined),
+const { docSyncRevoke } = vi.hoisted(() => ({
+  docSyncRevoke: vi.fn(async () => ({
+    ok: true,
+    value: { closedConnections: 0 },
+  })),
+}));
+
+vi.mock("@/app/doc-sync/internal/internal-client", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("@/app/doc-sync/internal/internal-client")
+  >()),
+  docSyncInternalClient: () => ({ revoke: docSyncRevoke }),
 }));
 
 import { clerkService } from "@/lib/auth/clerk-service";
 
-/**
- * Build an OrganizationMembershipJSON payload with sensible defaults.
- * Only the fields that vary between tests need to be specified.
- */
 function buildMembershipPayload(overrides: {
   id?: string;
   orgId: string;
@@ -130,7 +135,6 @@ describe.skipIf(!hasDatabase)("Multi-Org Webhook Handlers", () => {
         expect(createdUser?.lastName).toBe("Doe");
         expect(createdUser?.active).toBe(true);
 
-        // Org already existed — Clerk API should not be called
         expect(clerkService.getOrganization).not.toHaveBeenCalled();
       });
     });
@@ -152,8 +156,6 @@ describe.skipIf(!hasDatabase)("Multi-Org Webhook Handlers", () => {
         const createdOrg =
           await organizationsService.findByClerkId("org_new_456");
         expect(createdOrg).not.toBeNull();
-        // `findByClerkId` resolves identity only, so the name the handler wrote
-        // is asserted through the payload read.
         const createdOrgDetail = await organizationsService.findDetailById(
           createdOrg!.id
         );
@@ -166,7 +168,6 @@ describe.skipIf(!hasDatabase)("Multi-Org Webhook Handlers", () => {
         expect(createdUser).not.toBeNull();
         expect(createdUser?.email).toBe("jane@example.com");
 
-        // Webhook handlers should create orgs from payload, not call Clerk API
         expect(clerkService.getOrganization).not.toHaveBeenCalled();
       });
     });
@@ -176,13 +177,13 @@ describe.skipIf(!hasDatabase)("Multi-Org Webhook Handlers", () => {
         const orgId = await createTestOrganization({
           clerkId: "org_test_789",
           name: "Test Org",
-          slug: "test-org",
+          slug: WEBHOOK_SUITE_ORG_SLUG,
         });
 
         const payload = buildMembershipPayload({
           orgId: "org_test_789",
           orgName: "Test Org",
-          orgSlug: "test-org",
+          orgSlug: WEBHOOK_SUITE_ORG_SLUG,
           userId: "user_clerk_789",
           firstName: "Alice",
           lastName: "Johnson",
@@ -199,7 +200,6 @@ describe.skipIf(!hasDatabase)("Multi-Org Webhook Handlers", () => {
         expect(matchingUsers.length).toBe(1);
         expect(matchingUsers[0].email).toBe("alice@example.com");
 
-        // Org already existed — Clerk API should not be called
         expect(clerkService.getOrganization).not.toHaveBeenCalled();
       });
     });
@@ -224,7 +224,6 @@ describe.skipIf(!hasDatabase)("Multi-Org Webhook Handlers", () => {
 
         await handleOrganizationMembershipCreated(payload);
 
-        // Should NOT have called Clerk API — identifier was email-shaped
         expect(clerkService.getUser).not.toHaveBeenCalled();
 
         const createdUser = await usersService.findByClerkIdAndOrg(
@@ -245,7 +244,6 @@ describe.skipIf(!hasDatabase)("Multi-Org Webhook Handlers", () => {
           slug: "phone-test-org",
         });
 
-        // Mock getUser to return proper email when called
         vi.mocked(clerkService.getUser).mockResolvedValueOnce({
           id: "user_phone_123",
           email: "phone-user@example.com",
@@ -262,12 +260,11 @@ describe.skipIf(!hasDatabase)("Multi-Org Webhook Handlers", () => {
           userId: "user_phone_123",
           firstName: "Phone",
           lastName: "User",
-          email: "+15551234567", // Phone number as identifier
+          email: "+15551234567",
         });
 
         await handleOrganizationMembershipCreated(payload);
 
-        // Should have fetched from Clerk since identifier is not email-shaped
         expect(clerkService.getUser).toHaveBeenCalledWith("user_phone_123");
 
         const createdUser = await usersService.findByClerkIdAndOrg(
@@ -373,7 +370,7 @@ describe.skipIf(!hasDatabase)("Multi-Org Webhook Handlers", () => {
           firstName: "Delete",
           lastName: "All",
         });
-        vi.mocked(revokeDocSyncAccess).mockClear();
+        docSyncRevoke.mockClear();
 
         const deleted = await handleUserDeleted({
           object: "user",
@@ -381,7 +378,7 @@ describe.skipIf(!hasDatabase)("Multi-Org Webhook Handlers", () => {
           deleted: true,
         });
         expect(deleted.status).toBe(204);
-        const revoked = vi.mocked(revokeDocSyncAccess).mock.calls;
+        const revoked = docSyncRevoke.mock.calls;
         expect(revoked).toHaveLength(2);
         expect(revoked).toEqual(
           expect.arrayContaining([

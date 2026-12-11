@@ -44,13 +44,6 @@ describe("Branch list bad and absent value semantics", () => {
     expect(page.total).toBe(2);
   });
 
-  /**
-   * The `unavailable` column's own case, which nothing exercised before #7893:
-   * this row's Last-active metric FAILED TO LOAD, so it reaches the window as
-   * `Unavailable` rather than `Missing`, and the window reads that column for it.
-   * Flipping `BRANCH_LIST_DATE_WINDOW_VALUE_SEMANTICS.unavailable` to `Exclude`
-   * drops `metric-unavailable` here and leaves `no-activity` above untouched.
-   */
   it("retains a branch whose last-active metric could not be loaded", () => {
     const page = buildBranchServerPage(
       [
@@ -79,12 +72,6 @@ describe("Branch list bad and absent value semantics", () => {
     ]);
   });
 
-  /**
-   * ISS-9482's "never coerce a malformed value into a plausible one": an instant
-   * that cannot be true is still retained by the window — that is the graceful
-   * result and it does not change — but it is COUNTED, so corrupt stored activity
-   * is distinguishable from a branch nobody has touched.
-   */
   it("counts an impossible last-active instant without hiding the branch", () => {
     const rows = [
       branchRow({ id: "in-window", lastActivityAt: IN_WINDOW }),
@@ -108,8 +95,6 @@ describe("Branch list bad and absent value semantics", () => {
       "no-activity",
       "unparseable",
     ]);
-    // An absent instant is NOT impossible, so it is excluded from this count and
-    // included in the retained-unavailable one.
     expect(countImpossibleBranchLastActiveInstants(rows, NOW)).toBe(2);
     expect(countRetainedUnavailableBranchRows(rows, NOW)).toBe(3);
   });

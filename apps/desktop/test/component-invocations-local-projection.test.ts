@@ -1,27 +1,3 @@
-/**
- * ISS-5255: what real SQLite has to prove about an invocation import that a
- * stub or a pure-function test cannot.
- *
- * These two tests replace a 25,001-tool-use fixture that cost a measured 150s
- * (387s on a slow host, past its own 180s timeout) purely to trip the wire item
- * cap, and which took the whole `test:node` runner past its 720s wall-clock cap
- * during the Desktop v0.16.1087 release. The cap DECISION is a pure function of
- * the generation and is covered in `invocation-sync-parts-builder.test.ts`.
- *
- * What is left needs a database:
- *
- * 1. The local projection has to survive more than one insert chunk. The row
- *    writer batches at 30 rows and every other desktop DB test imports 1-5
- *    invocations, so without this the multi-chunk loop runs in no test at all.
- * 2. A local error has to actually land as a dead-lettered outbox ROW. That
- *    INSERT is a distinct statement from the decision that selects it, and it is
- *    driven here by the cheapest reachable local error rather than 25,001 rows.
- *
- * They live in a sibling suite rather than in
- * `component-invocations-materialization.test.ts` because that file is
- * grandfathered shrink-only (see `apps/desktop/test/AGENTS.md`).
- */
-
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -41,12 +17,7 @@ import { OutboxStatus } from "../src/shared/sync-lane-contract.js";
 import { makeSession } from "./normalized-session-test-utils.js";
 
 const NOW = "2026-07-22T17:00:00.000Z";
-/* Derived from the writer's real chunk width, not a copied literal: a fixture
-   pinned at 65 would silently stop spanning chunks if the width ever grew past
-   it, and this test would keep passing without exercising the loop it guards
-   (Codex review on #4448). Two full chunks plus a partial third. */
 const MULTI_CHUNK_INVOCATIONS = INVOCATION_ROWS_PER_CHUNK * 2 + 5;
-/** The tool every multi-chunk fixture row invokes. */
 const TOOL_COMPONENT_KEY = "Read";
 
 type Db = Awaited<ReturnType<typeof openSqliteAgentDatabase>>;
@@ -106,7 +77,6 @@ describe("ISS-5255 invocation local projection against real SQLite", () => {
       );
 
       assert.equal(result.incomplete, undefined);
-      // A dropped chunk shows up here as a short count.
       assert.equal(
         await invocationCount(db, sessionId),
         MULTI_CHUNK_INVOCATIONS
@@ -133,9 +103,6 @@ describe("ISS-5255 invocation local projection against real SQLite", () => {
     const db = await openDb(dir);
     try {
       const sessionId = "session-wire-dead-letter";
-      // One tool whose name alone exceeds the per-item wire byte cap. Definition
-      // content is stripped before that check, so an oversized component key is
-      // the cheapest input that reaches the local dead-letter branch.
       const oversizedToolName = "K".repeat(
         AGENT_COMPONENT_INVOCATION_SYNC_MAX_ITEM_BYTES + 1
       );
@@ -152,7 +119,6 @@ describe("ISS-5255 invocation local projection against real SQLite", () => {
       );
 
       assert.equal(result.incomplete, undefined);
-      // The wire rejection must not cost the user their local row.
       assert.equal(await invocationCount(db, sessionId), 1);
       assert.deepEqual(await readOutbox(db, sessionId), [
         {

@@ -297,9 +297,6 @@ describe("refreshTier2TargetedBranchPullRequest", () => {
       trigger: GitHubFetchTrigger.UserAction,
     });
 
-    // Contention says a concurrent sweep has the credential, not that the user
-    // has to reconnect one — remapping this to an identity outcome would tell a
-    // signed-in user with a healthy connection to go fix it.
     expect(outcome).toEqual({
       status: BranchRefreshStatus.Retryable,
       reason: BranchRefreshReason.ProviderUnavailable,
@@ -557,13 +554,6 @@ describe("shouldRefreshTier2BranchPullRequestOnRead", () => {
     ).toBe(false);
   });
 
-  // ISS-8423 pins the other direction of the producer change here. Once a
-  // factless desktop write stops stamping, its row reaches this path with BOTH
-  // clocks null, so the on-read lane takes it immediately instead of waiting on
-  // the 15-minute cron. A `state`-only stub is different and deliberately so: it
-  // DID observe something, so it carries a fresh verification stamp and waits
-  // out the ordinary staleness window like any other verified row — the
-  // reconciler's stub arm is what rescues that one.
   it("still refreshes the ISS-8423 desktop stub shapes on read", () => {
     expect(
       shouldRefreshTier2BranchPullRequestOnRead(
@@ -585,7 +575,6 @@ describe("shouldRefreshTier2BranchPullRequestOnRead", () => {
     ).toBe(false);
     expect(
       shouldRefreshTier2BranchPullRequestOnRead(
-        // The same state-only stub 16 minutes on, past the staleness window.
         repoLessBranch({
           lastVerifiedAt: new Date(now.getTime() - 16 * 60 * 1000),
           lastRefreshAttemptAt: null,

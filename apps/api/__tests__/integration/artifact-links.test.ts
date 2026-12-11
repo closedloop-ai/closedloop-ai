@@ -51,10 +51,6 @@ async function createDocumentArtifact(
   return { id: artifact.id, type: ArtifactType.Document };
 }
 
-/**
- * Seed a GitHubInstallation + Repository for the org so pull-request artifact
- * creation can satisfy `pull_request_detail_repository_id_fkey`.
- */
 async function seedGithubRepoForOrg(
   organizationId: string
 ): Promise<{ repositoryId: string }> {
@@ -89,10 +85,6 @@ async function seedGithubRepoForOrg(
   return { repositoryId: repo.id };
 }
 
-/**
- * Creates a PR-typed artifact directly via Prisma against a real
- * (test-seeded) GitHubInstallationRepository row.
- */
 function createBranchArtifact(
   orgId: string,
   projectId: string,
@@ -144,11 +136,6 @@ function createBranchArtifact(
 }
 
 describe.skipIf(!hasDatabase)("Artifact Links Integration", () => {
-  // ISS-7536. The unit suite proves the P2002 branch against a hand-built error
-  // object, which cannot show what THIS adapter puts in `meta.target`. Only a
-  // real unique-constraint violation does, so this is the test that would go red
-  // if the adapter reported a shape `isDuplicateArtifactLinkViolation` misses
-  // and a duplicate silently regressed from 409 back to 500.
   it("reports a repeated link as Conflict rather than throwing", async () => {
     await autoRollbackTransaction(async () => {
       const { testOrgId, testProjectId, testUser } = await setupTestData();
@@ -175,7 +162,6 @@ describe.skipIf(!hasDatabase)("Artifact Links Integration", () => {
         await artifactLinksService.createLink(testOrgId, input)
       );
 
-      // The retry hits `@@unique([sourceId, targetId, linkType])` in Postgres.
       await expect(
         artifactLinksService.createLink(testOrgId, input)
       ).resolves.toEqual({ ok: false, error: Status.Conflict });
@@ -239,7 +225,6 @@ describe.skipIf(!hasDatabase)("Artifact Links Integration", () => {
       expect(link.targetId).toBe(artifact2.id);
       expect(link.linkType).toBe(LinkType.Produces);
 
-      // Find bidirectional links for artifact1
       const links1 = await artifactLinksService.findLinks(
         testOrgId,
         artifact1.id
@@ -247,7 +232,6 @@ describe.skipIf(!hasDatabase)("Artifact Links Integration", () => {
       expect(links1).toHaveLength(1);
       expect(links1[0].id).toBe(link.id);
 
-      // Find bidirectional links for artifact2
       const links2 = await artifactLinksService.findLinks(
         testOrgId,
         artifact2.id
@@ -280,7 +264,6 @@ describe.skipIf(!hasDatabase)("Artifact Links Integration", () => {
         linkType: LinkType.Produces,
       });
 
-      // Source links for artifact2 (what produced it?) -> artifact1
       const sourceLinks = await artifactLinksService.findSourceLinks(
         testOrgId,
         artifact2.id,
@@ -289,7 +272,6 @@ describe.skipIf(!hasDatabase)("Artifact Links Integration", () => {
       expect(sourceLinks).toHaveLength(1);
       expect(sourceLinks[0].sourceId).toBe(artifact1.id);
 
-      // Target links for artifact1 (what did it produce?) -> artifact2
       const targetLinks = await artifactLinksService.findTargetLinks(
         testOrgId,
         artifact1.id,
@@ -298,7 +280,6 @@ describe.skipIf(!hasDatabase)("Artifact Links Integration", () => {
       expect(targetLinks).toHaveLength(1);
       expect(targetLinks[0].targetId).toBe(artifact2.id);
 
-      // Source links for artifact1 (what produced it?) -> nothing
       const noSourceLinks = await artifactLinksService.findSourceLinks(
         testOrgId,
         artifact1.id,
@@ -340,7 +321,6 @@ describe.skipIf(!hasDatabase)("Artifact Links Integration", () => {
         })
       );
 
-      // Bidirectional lookup works across artifact types
       const fromDoc = await artifactLinksService.findLinks(
         testOrgId,
         artifact.id
@@ -396,10 +376,6 @@ describe.skipIf(!hasDatabase)("Artifact Links Integration", () => {
     });
   });
 
-  // ISS-7732: the unit tests hand the projection a pre-built row from a mocked
-  // db, so they cannot prove the `assignee` relation/include is valid Prisma.
-  // This one exercises the real join, and covers the assigned and unassigned
-  // cases in one link so a hardcoded value fails one of them.
   it("hydrates the endpoint assignee from the real assignee relation", async () => {
     await autoRollbackTransaction(async () => {
       const { testOrgId, testProjectId, testUser } = await setupTestData();
@@ -417,11 +393,6 @@ describe.skipIf(!hasDatabase)("Artifact Links Integration", () => {
         { type: DocumentType.ImplementationPlan, title: "Unassigned Plan" }
       );
 
-      // `documentService.create` defaults `assigneeId` to the CREATOR when the
-      // caller passes none, so the plan is NOT unassigned as created. Clear it
-      // explicitly — otherwise "unassigned" is really the creator's own id, and
-      // the null half of this test could never fail. Both sides are set
-      // explicitly for the same reason: neither should ride that default.
       await withDb((db) =>
         db.artifact.update({
           where: { id: plan.id },
@@ -619,7 +590,6 @@ describe.skipIf(!hasDatabase)("Artifact Links Integration", () => {
           linkType: LinkType.Produces,
         });
 
-        // maxDepth=1: only direct links from A
         const shallow = await artifactLinksService.findLinkTree(
           testOrgId,
           a.id,
@@ -668,11 +638,9 @@ describe.skipIf(!hasDatabase)("Artifact Links Integration", () => {
         linkType: LinkType.RelatesTo,
       });
 
-      // All links
       const all = await artifactLinksService.findLinks(testOrgId, artifact1.id);
       expect(all).toHaveLength(2);
 
-      // Only PRODUCES links
       const produces = await artifactLinksService.findLinks(
         testOrgId,
         artifact1.id,
@@ -681,7 +649,6 @@ describe.skipIf(!hasDatabase)("Artifact Links Integration", () => {
       expect(produces).toHaveLength(1);
       expect(produces[0].linkType).toBe(LinkType.Produces);
 
-      // Only RELATES_TO links
       const relatesTo = await artifactLinksService.findLinks(
         testOrgId,
         artifact1.id,

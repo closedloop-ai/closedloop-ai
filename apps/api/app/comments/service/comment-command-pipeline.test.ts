@@ -43,7 +43,6 @@ const target = {
   artifactId: "artifact-1",
   artifactType: CommentArtifactType.Session,
 };
-/** A capability a source denies: native Branch threads grant no resolve. */
 const branchResolve = {
   target: { ...target, artifactType: CommentArtifactType.Branch },
   policyKey: CommentPolicyKey.NativeBranch,

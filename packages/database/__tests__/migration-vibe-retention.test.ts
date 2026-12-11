@@ -273,7 +273,6 @@ describe("ISS-12214: unattended migration recovery retains prototype rows", () =
   );
 });
 
-/** Drive the real recovery classifier; the reset spy models its row-erasing effect. */
 function failureFixture(code: PrismaMigrateDeployErrorCode, isNew = false) {
   const deps = makePipelineDeps({ isNew });
   const rows = ["saved row"];

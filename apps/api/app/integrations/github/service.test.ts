@@ -1,19 +1,3 @@
-/**
- * Unit tests for `githubService`.
- *
- * Covers:
- *  - `getIntegrationStatus` — connected and disconnected cases
- *  - `upsertInstallation` — create path and update path
- *  - `updateInstallationStatus` — success and database error cases
- *  - `findInstallationById` / `findInstallationByInstallationId` — found and null cases
- *  - `findInstallationForRepoFullName` — found and not-found cases
- *  - `removeRepositories` — tombstones specified repos, skips DB call when empty
- *  - `getRepositories` — active installation found and not found
- *  - `getBranches` — repository not found, org mismatch, and successful branch fetch
- *  - `getPullRequests` — repository not found, org mismatch, successful fetch with
- *    tracked PR URL resolution
- */
-
 import {
   ChecksStatus,
   ReviewDecision,
@@ -29,8 +13,6 @@ import {
 
 vi.mock("@repo/database", () => ({
   withDb: Object.assign(vi.fn(), { tx: vi.fn() }),
-  // Minimal `Prisma.sql`/`Prisma.join` so the set-based bulk-upsert path in
-  // `addRepositories` builds its statement without pulling in the real client.
   Prisma: {
     sql: (strings: TemplateStringsArray, ...values: unknown[]) => ({
       strings,
@@ -51,9 +33,6 @@ vi.mock("@repo/database", () => ({
   },
 }));
 
-// The reads are stubbed, but the provider-result status contract and the
-// failure classifier are the real ones: `acquireInstallationClient` folds a
-// rejected mint into those statuses and the callers branch on them.
 vi.mock("@repo/github", async (importOriginal) => {
   const actual = await importOriginal<typeof GitHubModule>();
   return {
@@ -105,7 +84,6 @@ import {
   GitHubOAuthRequiredReason,
 } from "@repo/api/src/types/github";
 import { GitHubInstallationStatus } from "@repo/database";
-// Import after mocks are set up
 import {
   getRepositoryBranches,
   getRepositoryPullRequestsWithMetadata,
@@ -119,10 +97,6 @@ import {
   mockRepoLookup,
   ORG_ID,
 } from "@/__tests__/support/integrations/github/repository-lookup.test-fixtures";
-import {
-  bareBranchArtifactRow,
-  trackedPrArtifactRow,
-} from "@/__tests__/support/integrations/github/tracked-artifact-rows.test-fixtures";
 import { publicRepositoryService } from "@/app/integrations/github/public-repositories/service";
 import { githubService } from "@/app/integrations/github/service";
 
@@ -138,9 +112,6 @@ const mockGetPublicRepositoryBranches =
   publicRepositoryService.getBranches as ReturnType<typeof vi.fn>;
 const STATUS_USER_ID = "status-user-1";
 const INSTALLATION_ID = "install-1";
-// Marker object the mocked resolver mints; read functions must receive it
-// as their first argument (PLN-1525: resolve once, thread down). It carries
-// the one octokit method the OAuth-callback repo seeding calls directly.
 const mockListReposAccessible = vi.fn();
 const INSTALLATION_OCTOKIT = {
   kind: "installation-octokit",
@@ -282,11 +253,6 @@ describe("githubService", () => {
     });
   });
 
-  // ISS-6666: these assert the installation record the service PRODUCES, not
-  // the `where`/`create`/`update` payload it built. `toHaveBeenCalledWith` on a
-  // Prisma call passes even when correct arguments are handed to the wrong
-  // model or the result is discarded, so the delegates below resolve `where`
-  // against a seeded corpus and a wrong filter yields a different record.
   describe("upsertInstallation", () => {
     it("creates a pending-claim installation and leaves other installations alone", async () => {
       const installations = createInstallationDelegate([
@@ -338,8 +304,6 @@ describe("githubService", () => {
     });
 
     it("updates the existing installation in place without resetting its claimed status", async () => {
-      // Every seeded value differs from the incoming one, so a field the update
-      // payload fails to carry stays visible as the stale value.
       const installations = createInstallationDelegate([
         {
           id: INSTALLATION_ID,
@@ -370,8 +334,6 @@ describe("githubService", () => {
         }
       );
 
-      // No second row: the upsert has to resolve the installation by its GitHub
-      // installation id, not mint a duplicate under a different key.
       expect(installations.rows).toHaveLength(1);
       expect(result).toEqual({
         id: INSTALLATION_ID,
@@ -385,8 +347,6 @@ describe("githubService", () => {
         events: ["push"],
         repositorySelection: "all",
         organizationId: ORG_ID,
-        // An omitted status must leave the claim intact — writing the create
-        // default here would silently un-claim a live installation.
         status: GitHubInstallationStatus.ACTIVE,
       });
     });
@@ -477,7 +437,6 @@ describe("githubService", () => {
           status: GitHubInstallationStatus.ACTIVE,
           claimedAt,
           claimedByUserId: "u-7",
-          // An explicit null clears the column; only `undefined` means "leave it".
           suspendedAt: null,
           suspendedBy: "u-9",
         })
@@ -694,15 +653,14 @@ describe("githubService", () => {
     });
 
     it("never loads a repository belonging to another organization", async () => {
-      // The org predicate lives in the query now, so another org's row is
-      // INVISIBLE rather than loaded-then-rejected. That also removes the
-      // cross-tenant oracle the old error text carried: "another org owns this
-      // id" and "no such id" are no longer distinguishable.
       mockRepoLookup(makeRepoWithInstallation({ orgId: "other-org" }));
+      mockGetPublicRepositoryBranches.mockRejectedValueOnce(
+        new Error("Repository not found")
+      );
 
-      await expect(
-        githubService.getBranches("repo-1", ORG_ID, 20, false)
-      ).rejects.toThrow("Repository not found");
+      await expect(githubService.getBranches("repo-1", ORG_ID)).rejects.toThrow(
+        "Repository not found"
+      );
       expect(mockGetInstallationOctokit).not.toHaveBeenCalled();
       expect(mockGetRepositoryBranches).not.toHaveBeenCalled();
     });
@@ -713,10 +671,13 @@ describe("githubService", () => {
           status: GitHubInstallationStatus.SUSPENDED,
         })
       );
+      mockGetPublicRepositoryBranches.mockRejectedValueOnce(
+        new Error("Repository not found")
+      );
 
-      await expect(
-        githubService.getBranches("repo-1", ORG_ID, 20, false)
-      ).rejects.toThrow("Repository not found");
+      await expect(githubService.getBranches("repo-1", ORG_ID)).rejects.toThrow(
+        "Repository not found"
+      );
       expect(mockGetRepositoryBranches).not.toHaveBeenCalled();
     });
 
@@ -741,19 +702,17 @@ describe("githubService", () => {
     });
 
     it("does not fetch provider branches for tombstoned repositories", async () => {
-      // `removedAt` is a query predicate now, so a tombstoned row is invisible
-      // to the installation lane. With the public fallback closed that surfaces
-      // as not-found, exactly as before; what must never happen either way is a
-      // provider read against a repository the org tombstoned.
       mockRepoLookup(makeRepoWithInstallation({ removedAt: new Date() }));
+      mockGetPublicRepositoryBranches.mockRejectedValueOnce(
+        new Error("Repository not found")
+      );
 
-      await expect(
-        githubService.getBranches("repo-1", ORG_ID, 20, false)
-      ).rejects.toThrow("Repository not found");
+      await expect(githubService.getBranches("repo-1", ORG_ID)).rejects.toThrow(
+        "Repository not found"
+      );
 
       expect(mockGetInstallationOctokit).not.toHaveBeenCalled();
       expect(mockGetRepositoryBranches).not.toHaveBeenCalled();
-      expect(mockGetPublicRepositoryBranches).not.toHaveBeenCalled();
     });
 
     it("falls back to public repositories when the repo is not installation-backed", async () => {
@@ -769,33 +728,6 @@ describe("githubService", () => {
         20
       );
       expect(mockGetRepositoryBranches).not.toHaveBeenCalled();
-      expect(result).toEqual({ branches });
-    });
-
-    it("fails closed for non-installation repos when public fallback is disabled", async () => {
-      mockRepoLookup(null);
-
-      await expect(
-        githubService.getBranches("repo-1", ORG_ID, 20, false)
-      ).rejects.toThrow("Repository not found");
-
-      expect(mockGetPublicRepositoryBranches).not.toHaveBeenCalled();
-      expect(mockGetRepositoryBranches).not.toHaveBeenCalled();
-    });
-
-    it("still serves installation-backed repos when public fallback is disabled", async () => {
-      const branches = [{ name: "main" }];
-      mockRepoLookup(makeRepoWithInstallation());
-      mockGetRepositoryBranches.mockResolvedValue(branches);
-
-      const result = await githubService.getBranches(
-        "repo-1",
-        ORG_ID,
-        20,
-        false
-      );
-
-      expect(mockGetPublicRepositoryBranches).not.toHaveBeenCalled();
       expect(result).toEqual({ branches });
     });
 
@@ -824,7 +756,7 @@ describe("githubService", () => {
       mockRepoLookup(null);
 
       await expect(
-        githubService.getPullRequests("repo-1", ORG_ID, null)
+        githubService.getPullRequests("repo-1", ORG_ID)
       ).rejects.toThrow("Repository not found");
     });
 
@@ -832,12 +764,12 @@ describe("githubService", () => {
       mockRepoLookup(makeRepoWithInstallation({ orgId: "other-org" }));
 
       await expect(
-        githubService.getPullRequests("repo-1", ORG_ID, null)
+        githubService.getPullRequests("repo-1", ORG_ID)
       ).rejects.toThrow("Repository not found");
       expect(mockGetRepositoryPullRequestsWithMetadata).not.toHaveBeenCalled();
     });
 
-    it("returns pull requests without tracked PR URLs when projectId is null", async () => {
+    it("returns the provider pull-request page with its paging metadata", async () => {
       const prs = [
         {
           githubId: "pr-1",
@@ -868,78 +800,10 @@ describe("githubService", () => {
         truncated: true,
         pageInfo: { hasNextPage: true, endCursor: "cursor-1" },
         stopReason: "page_limit",
-        missingTargetNumbers: [],
       });
 
-      const result = await githubService.getPullRequests(
-        "repo-1",
-        ORG_ID,
-        null
-      );
+      const result = await githubService.getPullRequests("repo-1", ORG_ID);
 
-      expect(result).toEqual({
-        pullRequests: prs,
-        hasMore: true,
-        truncated: true,
-        pageInfo: { hasNextPage: true, endCursor: "cursor-1" },
-        stopReason: "page_limit",
-        missingTargetNumbers: [],
-        trackedPrUrls: [],
-        trackedBranches: [],
-        trackedBranchKeys: [],
-      });
-    });
-
-    it("does not fetch provider pull requests for tombstoned repositories", async () => {
-      mockRepoLookup(makeRepoWithInstallation({ removedAt: new Date() }));
-
-      await expect(
-        githubService.getPullRequests("repo-1", ORG_ID, null)
-      ).rejects.toThrow("Repository not found");
-
-      expect(mockGetInstallationOctokit).not.toHaveBeenCalled();
-      expect(mockGetRepositoryPullRequestsWithMetadata).not.toHaveBeenCalled();
-    });
-
-    it("returns tracked branch state and PR URL compatibility from project artifacts when projectId is provided", async () => {
-      const prs = [{ id: "pr-1" }];
-      const prUrl = "https://github.com/org/repo/pull/42";
-
-      const mockDb = {
-        gitHubInstallationRepository: {
-          findFirst: vi.fn().mockResolvedValue(makeRepoWithInstallation()),
-        },
-        artifact: {
-          findMany: vi.fn().mockResolvedValue([
-            trackedPrArtifactRow({
-              branchName: "feature-42",
-              number: 42,
-              repositoryFullName: "org/repo",
-            }),
-            bareBranchArtifactRow({
-              branchName: "branch-only",
-              repositoryFullName: "org/repo",
-            }),
-          ]),
-        },
-      };
-      mockWithDbCall(mockDb);
-      mockGetRepositoryPullRequestsWithMetadata.mockResolvedValue({
-        pullRequests: prs,
-        hasMore: false,
-        truncated: false,
-        pageInfo: { hasNextPage: false, endCursor: null },
-        stopReason: "complete",
-        missingTargetNumbers: [],
-      });
-
-      const result = await githubService.getPullRequests(
-        "repo-1",
-        ORG_ID,
-        "proj-1"
-      );
-
-      expect(result.pullRequests).toBe(prs);
       expect(mockGetInstallationOctokit).toHaveBeenCalledWith(
         GITHUB_INSTALLATION_ID
       );
@@ -947,21 +811,28 @@ describe("githubService", () => {
         INSTALLATION_OCTOKIT,
         "org",
         "repo",
-        expect.objectContaining({
-          maxItems: 500,
-          maxPages: 20,
-          targetNumbers: [42],
-        }),
+        { state: "all", limit: 30 },
         undefined,
         expect.anything()
       );
-      expect(result.trackedPrUrls).toContain(prUrl);
-      expect(result.trackedBranches).toContainEqual({
-        branchName: "branch-only",
-        branchKey: "org/repo:branch-only",
-        htmlUrl: "https://github.com/org/repo/tree/branch-only",
-        pullRequestUrl: null,
+      expect(result).toEqual({
+        pullRequests: prs,
+        hasMore: true,
+        truncated: true,
+        pageInfo: { hasNextPage: true, endCursor: "cursor-1" },
+        stopReason: "page_limit",
       });
+    });
+
+    it("does not fetch provider pull requests for tombstoned repositories", async () => {
+      mockRepoLookup(makeRepoWithInstallation({ removedAt: new Date() }));
+
+      await expect(
+        githubService.getPullRequests("repo-1", ORG_ID)
+      ).rejects.toThrow("Repository not found");
+
+      expect(mockGetInstallationOctokit).not.toHaveBeenCalled();
+      expect(mockGetRepositoryPullRequestsWithMetadata).not.toHaveBeenCalled();
     });
 
     it("throws when getRepositoryPullRequestsWithMetadata rejects", async () => {
@@ -971,7 +842,7 @@ describe("githubService", () => {
       );
 
       await expect(
-        githubService.getPullRequests("repo-1", ORG_ID, null)
+        githubService.getPullRequests("repo-1", ORG_ID)
       ).rejects.toThrow("Failed to fetch pull requests from GitHub");
     });
   });
@@ -1030,9 +901,6 @@ describe("githubService", () => {
     it("wipes team repos and clears project repo settings on confirm", async () => {
       const mockDb = makeResetMockDb();
       mockDb.teamRepository.deleteMany.mockResolvedValue({ count: 3 });
-      // The project settings wipe lives in projectsService and uses
-      // `withDb.tx()` — mock both surfaces with the same mockDb so the
-      // inner call resolves correctly whether or not an outer tx is active.
       mockWithDbCall(mockDb);
       mockDb.project.findMany.mockResolvedValue([
         {
@@ -1070,13 +938,11 @@ describe("githubService", () => {
         where: { installationId: PRIOR_INSTALLATION_ID, removedAt: null },
         data: { removedAt: expect.any(Date) },
       });
-      // Prior row's orgId cleared and pendingNewInstallationId zeroed
       expect(mockDb.gitHubInstallation.update).toHaveBeenCalledWith({
         where: { id: PRIOR_INSTALLATION_ID },
         data: { organizationId: null, pendingNewInstallationId: null },
         select: { id: true },
       });
-      // New row claimed for the org
       expect(mockDb.gitHubInstallation.update).toHaveBeenCalledWith({
         where: { id: NEW_INSTALLATION_UUID },
         data: expect.objectContaining({
@@ -1086,7 +952,6 @@ describe("githubService", () => {
         }),
         select: { id: true },
       });
-      // p1 + p3 had repository fields, p2 did not
       expect(mockDb.project.update).toHaveBeenCalledTimes(2);
     });
 

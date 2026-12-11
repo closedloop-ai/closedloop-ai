@@ -3,10 +3,6 @@ import { StatusMetadataSection } from "@repo/design-system/components/ui/status-
 import type { User } from "@repo/design-system/components/ui/user-select-popover";
 import type { Meta, StoryObj } from "@storybook/react";
 
-// `User` requires `name` — `UserSelectPopover` renders it and derives the avatar
-// fallback from it via `getInitials(value.name)`. This fixture previously carried
-// `firstName`/`lastName` instead, which crashed both stories on mount and was
-// invisible because nothing typechecked or executed this file.
 const users: User[] = [
   {
     id: "user-1",

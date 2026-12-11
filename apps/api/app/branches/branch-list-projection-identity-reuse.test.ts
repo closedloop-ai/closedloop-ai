@@ -32,13 +32,6 @@ import { projectBranchListRows } from "./branch-list-projection";
 
 const TIMEOUT_ERROR = "canceling statement due to statement timeout";
 
-/**
- * #8602 review (tamsinb): the canonical analytics arm hands its identity
- * evidence to the windowed arm through `onIdentityData`. An unavailable read
- * substitutes empty Maps, and an empty Map is not `undefined`, so offering it
- * would stop the windowed arm from reading identity itself. These cases drive
- * the real projection so deleting the availability gate fails here.
- */
 describe("projectBranchListRows identity reuse gate", () => {
   let mockDb: ReturnType<typeof createMockDb>;
 

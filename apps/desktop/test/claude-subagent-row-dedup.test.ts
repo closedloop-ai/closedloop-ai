@@ -1,17 +1,3 @@
-/**
- * @file claude-subagent-row-dedup.test.ts
- * @description ISS-4592 (review follow-up): the `agents` write path must not
- * write two rows for one real delegation.
- *
- * Both lanes had always written a row per invocation — a `-parser-sub-*` row
- * from `session.subagents` and a `-sub-<toolUseId>` fallback row from the
- * `Agent`/`Task` tool use. Before the kickoff join the parser row carried null
- * `subagent_type`/`task`, so the pair was at least distinguishable; populating
- * those fields made the fallback row a byte-identical twin, which inflated
- * every NAMED `subagent_type` bucket to roughly 2x its true value. The write
- * path now retires the twin using `metadata.spawnedByToolUseId` — the same
- * exact-spawn correlation `agent_component_invocations` uses.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -23,18 +9,10 @@ import { makePopulatedSession as makeSession } from "./normalized-session-test-u
 const SPAWN_TOOL_USE_ID = "toolu_spawn_1";
 const NESTED_SPAWN_TOOL_USE_ID = "toolu_spawn_nested_1";
 const CHILD_ID = "agent-a7bb59fb";
-/**
- * `NormalizedSubagent.name` is REQUIRED, so a fixture that omits it describes a
- * record the collector cannot emit. The dedup under test never reads it (it keys
- * on the row id and `metadata.spawnedByToolUseId`), so a stable label per id is
- * enough — this deliberately does NOT re-derive `createSidecarSubagent`'s
- * format, which would be an unasserted copy of production logic.
- */
 function subagentDisplayName(nativeSubagentId: string): string {
   return `subagent ${nativeSubagentId}`;
 }
 
-/** A delegation present in BOTH lanes: a subagent record and its Agent call. */
 function delegatedSession(sessionId: string, spawnedByToolUseId?: string) {
   return makeSession({
     sessionId,
@@ -108,9 +86,6 @@ test("the spawn event survives, re-pointed at the row that remains", async () =>
     );
     assert.equal(result.incomplete, undefined);
 
-    // Retiring the row must not lose its spawn event: addEvent keys identity on
-    // (type, ts, tool, discriminator), never the agent id, so the event is the
-    // same row with a different agent_id.
     const events = await db.prisma.client.$queryRawUnsafe<
       { agent_id: string; tool_name: string | null }[]
     >(
@@ -130,11 +105,6 @@ test("a NESTED delegation recovers its span from the parent subagent's transcrip
   const dir = await mkdtemp(path.join(os.tmpdir(), "iss4592-dedup-"));
   const db = await openTestDb(dir);
   try {
-    // A subagent spawning another subagent: the Agent call lives in the PARENT
-    // SUBAGENT's transcript, so it lands on `subagent.toolUses` and never on
-    // `session.toolUses`. Indexing only the session's tool uses left the
-    // child's degenerate span unrepaired and persisted a 0-second delegation —
-    // 16 of the 68 subagents in the golden corpus, all in dossier 3870c244.
     const result = await db.importer.importSession(
       makeSession({
         sessionId: "dedup-nested",
@@ -159,7 +129,6 @@ test("a NESTED delegation recovers its span from the parent subagent's transcrip
             id: "agent-child001",
             name: subagentDisplayName("agent-child001"),
             type: "general-purpose",
-            // Degenerate: a folded sidecar collapses to a single instant.
             startedAt: "2026-06-07T10:01:00.000Z",
             endedAt: "2026-06-07T10:01:00.000Z",
             metadata: { spawnedByToolUseId: NESTED_SPAWN_TOOL_USE_ID },
@@ -199,10 +168,6 @@ test("an unmeasurable span persists as NULL, not a fabricated zero", async () =>
   const dir = await mkdtemp(path.join(os.tmpdir(), "iss4592-dedup-"));
   const db = await openTestDb(dir);
   try {
-    // A degenerate own span with no spawn tool use to repair it. The insights
-    // average skips an absent timestamp but counts `startedAt == endedAt` as a
-    // real zero, so persisting the equal pair would drag the per-type average
-    // down with a delegation that was never actually timed.
     const result = await db.importer.importSession(
       makeSession({
         sessionId: "dedup-unmeasured",
@@ -244,12 +209,6 @@ test("two children claiming ONE delegation is treated as unresolved", async () =
   const dir = await mkdtemp(path.join(os.tmpdir(), "iss4592-dedup-"));
   const db = await openTestDb(dir);
   try {
-    // `spawnedByToolUseId` crosses a trust boundary (a sidecar .meta.json, a
-    // tool_result payload), so two children CAN claim the same delegation.
-    // Last-write-wins here would resolve it differently than
-    // matchSpawnedSubagent's first-match find — pointing the spawn event at one
-    // child and the invocation at another while still suppressing the fallback
-    // row. Ambiguous input must retire nothing.
     const result = await db.importer.importSession(
       makeSession({
         sessionId: "dedup-dup",
@@ -304,9 +263,6 @@ test("a delegation the parser lane never claimed still writes the fallback row",
   const dir = await mkdtemp(path.join(os.tmpdir(), "iss4592-dedup-"));
   const db = await openTestDb(dir);
   try {
-    // No spawnedByToolUseId — other harnesses, and Claude parses predating the
-    // kickoff join, must keep the pre-ISS-4592 behavior rather than silently
-    // losing the delegation.
     const result = await db.importer.importSession(
       delegatedSession("dedup-3"),
       "claude"

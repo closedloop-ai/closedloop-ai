@@ -1,33 +1,3 @@
-/**
- * Launched-app regression for the operator report of 2026-10-10: "once github
- * connects; we need to go back to the desktop and complete first time
- * onboarding, currently it redirects
- * https://app.closedloop.ai/new-dmg-org-onboarding/dashboard?github=connected
- * and doesn't bring the desktop back into focus".
- *
- * The connect finishes on the web linking page, which has no channel back to
- * Desktop. The fix is in the main process: the onboarding GitHub step asks for
- * `returnToDesktop`, and main watches the account's GitHub connection after
- * opening the browser, activating the app (`app.focus({ steal: true })`, the
- * ISS-10412 sign-in return) once it reads connected after the hand-off.
- *
- * Driven through the real built app, preload, auth restore and IPC, against a
- * local cloud stand-in whose GitHub status flips to connected once the browser
- * hand-off has happened — the moment the web page would have finished the link.
- * `shell.openExternal` and `app.focus` are recorded in main rather than run, so
- * the spec opens no browser and steals no focus from the machine running it.
- *
- * Would fail before the change: nothing in Desktop re-read the connection
- * after the hand-off, so `app.focus` was never called.
- *
- * The window is REVEALED (`revealWindow`), because a suppressed window's
- * activation path returns before `app.focus` by design (`isWindowRevealSuppressed`).
- *
- * Prerequisites:
- *   - Build first: `pnpm -C apps/desktop prebuild && pnpm -C apps/desktop build`
- *   - Run via: CODEX_HOME="$(mktemp -d)" pnpm -C apps/desktop test:e2e
- */
-
 import fs from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import os from "node:os";
@@ -52,6 +22,10 @@ import {
   OrganizationMembership,
 } from "@repo/api/src/types/onboarding-phase.ts";
 import { WorkspaceExperience } from "@repo/api/src/types/workspace-experience.ts";
+import {
+  E2E_NO_REVEAL_ARG,
+  SUPPRESSED_APP_ACTIVATIONS_KEY,
+} from "../../src/main/lifecycle/window-reveal-suppression.js";
 import {
   type DesktopAuthState,
   DesktopAuthStatus,
@@ -86,11 +60,6 @@ declare global {
   }
 }
 
-/**
- * Re-typed rather than imported, for the reason
- * `guided-onboarding-github-connect-refusal.spec.ts` states: the canonical copy
- * module's extension-less imports abort the whole desktop-e2e suite at load.
- */
 const GITHUB_STEP_HEADING = "Connect GitHub to finish setup";
 const CONNECT_CTA_LABEL = "Continue with GitHub";
 
@@ -98,7 +67,6 @@ const CLOUD_PROFILE_ID = "github-connect-return-cloud-profile";
 const WEB_APP_ORIGIN = "http://127.0.0.1:3000";
 const CLERK_LINK_PATH = "/connect/github/link";
 const STEP_BUDGET_MS = 30_000;
-/** Covers the watch's 5s poll several times over. */
 const RETURN_BUDGET_MS = 30_000;
 const E2E_BUDGET_MS = 180_000;
 
@@ -136,7 +104,6 @@ for (const completesDuringHandoff of [false, true]) {
           beforeLaunch: (launchUserDataDir) => {
             seedDesktopSettings(launchUserDataDir, {
               ...cloudProfileSettings(server.origin),
-              cloudCommandsPaused: false,
             });
           },
           cloudReadReadiness: drainedCloudReadReadiness(),
@@ -145,7 +112,6 @@ for (const completesDuringHandoff of [false, true]) {
             CLAUDE_HOME: claudeHome,
             CODEX_HOME: codexHome,
           },
-          revealWindow: true,
           userDataDir,
         });
 
@@ -155,6 +121,14 @@ for (const completesDuringHandoff of [false, true]) {
           await completeDuringBrowserHandoff(app, server.origin);
         }
         await installAppFocusSpy(app);
+        const revealSuppressed = await app.evaluate(
+          (_electron, arg) => process.argv.includes(arg),
+          E2E_NO_REVEAL_ARG
+        );
+        const activations = () =>
+          revealSuppressed
+            ? suppressedAppActivations(app)
+            : appFocusSteals(app);
         await expect
           .poll(
             () => page.evaluate(() => window.desktopApi.getDesktopAuthState()),
@@ -175,7 +149,6 @@ for (const completesDuringHandoff of [false, true]) {
           .first()
           .click();
 
-        // The browser hand-off happened, to the web linking page.
         await expect
           .poll(
             async () =>
@@ -185,18 +158,24 @@ for (const completesDuringHandoff of [false, true]) {
             { timeout: STEP_BUDGET_MS }
           )
           .toBe(true);
-        // Nothing has connected yet, so nothing has been brought forward: the
-        // activation below is read against a change the connect caused.
         if (!completesDuringHandoff) {
-          expect(await appFocusSteals(app)).toBe(0);
-          // The web page finishes the link.
+          expect(await activations()).toBe(0);
           cloud.completeConnect();
         }
 
-        // The regression: Desktop activates itself.
         await expect
-          .poll(() => appFocusSteals(app), { timeout: RETURN_BUDGET_MS })
+          .poll(activations, { timeout: RETURN_BUDGET_MS })
           .toBeGreaterThan(0);
+        expect(
+          {
+            appFocusRan: (await appFocusSteals(app)) > 0,
+            recorded: (await suppressedAppActivations(app)) > 0,
+          },
+          "a suppressed launch records the activation; only a revealed one runs app.focus"
+        ).toEqual({
+          appFocusRan: !revealSuppressed,
+          recorded: revealSuppressed,
+        });
         expect(pageErrors).toEqual([]);
       } finally {
         await cleanup();
@@ -210,10 +189,6 @@ for (const completesDuringHandoff of [false, true]) {
   });
 }
 
-/**
- * Replace `app.focus` in MAIN with a recorder of `{ steal: true }` calls — the
- * activation `returnFromBrowserSignIn` performs — so the run steals no focus.
- */
 async function installAppFocusSpy(app: ElectronApplication): Promise<void> {
   await app.evaluate(({ app: electronApp }) => {
     const recorder = globalThis as unknown as { __appFocusSteals: number };
@@ -224,6 +199,13 @@ async function installAppFocusSpy(app: ElectronApplication): Promise<void> {
       }
     };
   });
+}
+
+function suppressedAppActivations(app: ElectronApplication): Promise<number> {
+  return app.evaluate((_electron, key) => {
+    const recorded: number | undefined = Reflect.get(globalThis, key);
+    return recorded ?? 0;
+  }, SUPPRESSED_APP_ACTIVATIONS_KEY);
 }
 
 function appFocusSteals(app: ElectronApplication): Promise<number> {
@@ -239,11 +221,6 @@ type GitHubStepCloud = {
   route: (request: IncomingMessage, response: ServerResponse) => boolean;
 };
 
-/**
- * The reads the GitHub step makes. The run is a Google account's first-time
- * Desktop run parked on the GitHub step — the recorded case — and the GitHub
- * status answers disconnected until {@link GitHubStepCloud.completeConnect}.
- */
 function createGitHubStepCloud(): GitHubStepCloud {
   let connected = false;
 
@@ -341,7 +318,6 @@ function cloudProfileSettings(origin: string): Record<string, unknown> {
         gatewayId: AUTHENTICATED_GATEWAY_ID,
         id: CLOUD_PROFILE_ID,
         name: "GitHub Connect Return E2E",
-        relayOrigin: "http://127.0.0.1:9",
         webAppOrigin: WEB_APP_ORIGIN,
       },
     ],
@@ -372,7 +348,6 @@ const GITHUB_STEP_PATHS = new Set([
   GUIDED_SNAPSHOT_PATH,
 ]);
 
-/** Finish the fixture link before the real opener returns to its watch. */
 async function completeDuringBrowserHandoff(
   app: ElectronApplication,
   origin: string

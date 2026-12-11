@@ -1,16 +1,3 @@
-/**
- * @file local-priority-sync-payload.test.ts
- * @description ISS-10332 / PLN-2086 Milestone 3 steps 17-19 — the desktop half
- * of the upload: a locally set priority rides the session payload and the
- * session's branch ref, and "no priority" is OMITTED from the wire, never sent
- * as a claim.
- *
- * Driven through the real SQLite → `hydrateSyncCandidates` →
- * `prepareAgentSessionPayload` path, so the SQL projection, the head
- * projection and the egress sanitizer are all the ones that ship. The cloud
- * half — the boundary schema and the seed-if-unset write — is pinned in
- * apps/api.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -69,13 +56,11 @@ async function withPushedSession(
   }
 }
 
-/** The session exactly as the sync lane would send it. */
 async function wirePayload(db: Db): Promise<SyncedAgentSession> {
   const {
     sessions: [session],
   } = await hydrateSyncCandidates(db.syncSource, [SESSION_ID], {
     attributionByCwd: new Map(),
-    launchMetadataRootByCwd: new Map(),
     repoFullNameByPath: new Map(),
   });
   if (!session) {
@@ -124,7 +109,6 @@ test("ISS-10332: a locally set priority rides the session and its branch ref", a
 
 test("ISS-10332: no priority is omitted from the wire", async () => {
   await withPushedSession(async (db) => {
-    // Never set: the stored NULL is "no priority", which the payload omits.
     const unset = await wirePayload(db);
     assert.equal(Object.hasOwn(unset, "priority"), false);
     assert.equal(Object.hasOwn(branchRef(unset), "priority"), false);

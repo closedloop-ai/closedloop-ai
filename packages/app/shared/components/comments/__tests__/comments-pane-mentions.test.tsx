@@ -30,7 +30,6 @@ const THREAD = makeThread({
   ],
 });
 
-/** A host composer that keeps the mentions it was handed, else submits the ones "picked". */
 function mentionComposer(props: CommentsPaneComposerRenderProps) {
   return (
     <button

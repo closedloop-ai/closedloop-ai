@@ -12,22 +12,6 @@ import {
   teardownEphemeralDb,
 } from "../../scripts/seed/__tests__/fixtures/ephemeral-db";
 
-/**
- * The raw `INSERT ... ON CONFLICT DO UPDATE` behind `upsertProjectionRows`,
- * against a real Postgres.
- *
- * This path is only meaningfully testable against a live database. Its risky
- * parts are all things a mock cannot judge: whether an app-generated UUIDv7 is
- * accepted by a `uuid` column, whether an absent optional id lands as SQL NULL
- * rather than the string "null", whether the conflict target really is
- * (organization_id, entity_type, entity_id), and whether the Postgres-generated
- * `tsv` column is recomputed on update. Asserting on a constructed `Prisma.sql`
- * object would prove none of them.
- *
- * Rows are written under a throwaway organization and deleted in afterAll, so
- * the suite is re-runnable and does not disturb the baseline org.
- */
-
 const ORG_ID = randomUUID();
 
 function row(overrides: Partial<ProjectionRow> = {}): ProjectionRow {
@@ -71,9 +55,6 @@ describe.skipIf(!process.env.DATABASE_URL)(
       await teardownEphemeralDb(ctx);
     });
 
-    // Columns are named and cast explicitly: `SELECT *` fails because Prisma
-    // cannot deserialize the generated `tsvector` column, and casting the uuid
-    // columns to text keeps the comparisons plain string equality.
     async function read(entityId: string) {
       const rows = await ctx.prisma.$queryRawUnsafe<
         Record<string, string | null>[]
@@ -104,10 +85,6 @@ describe.skipIf(!process.env.DATABASE_URL)(
     });
 
     it("generates a PK that Postgres accepts as a uuid, versioned 7", async () => {
-      // The raw INSERT bypasses Prisma's client-side @default(uuid(7)), so the
-      // id is generated app-side. If it were malformed the insert would fail
-      // outright; if it were v4 it would still insert, silently losing the
-      // time-ordered B-tree property.
       const r = row();
 
       await client.upsertProjectionRows([r]);
@@ -117,9 +94,6 @@ describe.skipIf(!process.env.DATABASE_URL)(
     });
 
     it("writes absent optional ids as SQL NULL, not a string", async () => {
-      // The four nullable-uuid ternaries in the VALUES tuple. A regression here
-      // writes the text "null" into a uuid column (an error) or, worse, drops a
-      // real id.
       const r = row();
 
       await client.upsertProjectionRows([r]);
@@ -148,7 +122,6 @@ describe.skipIf(!process.env.DATABASE_URL)(
     });
 
     it("is idempotent — a re-run updates in place rather than duplicating", async () => {
-      // The backfill's headline contract: re-runnable with zero net change.
       const r = row({ title: "First" });
 
       await client.upsertProjectionRows([r]);
@@ -163,13 +136,10 @@ describe.skipIf(!process.env.DATABASE_URL)(
       expect(Number(rows[0].n)).toBe(1);
       const second = await read(r.entityId);
       expect(second?.title).toBe("Second");
-      // Same conflict target ⇒ same row, so the PK must survive the update.
       expect(second?.id).toBe(first?.id);
     });
 
     it("recomputes the Postgres-owned tsv column on update", async () => {
-      // `tsv` is GENERATED ALWAYS and never named by the INSERT. If the upsert
-      // ever started writing it, this is where that breaks.
       const r = row({ body: "alpha", title: "alpha" });
 
       await client.upsertProjectionRows([r]);
@@ -185,8 +155,6 @@ describe.skipIf(!process.env.DATABASE_URL)(
     });
 
     it("separates the same entity id under different entity types", async () => {
-      // entity_type participates in the unique key, so one id appearing as both
-      // a project and a loop is two rows, not a collision.
       const entityId = randomUUID();
 
       await client.upsertProjectionRows([
@@ -217,13 +185,9 @@ describe.skipIf(!process.env.DATABASE_URL)(
     });
 
     it("short-circuits an empty page without touching the database", async () => {
-      // Guards against emitting `VALUES ()`, which is a syntax error.
       await expect(client.upsertProjectionRows([])).resolves.toBe(0);
     });
 
-    // ISS-9938: a status write that commits between the sweep's page read and
-    // this write has already been copied onto the row by its trigger (or found
-    // no row), so the page's status is stale by the time it is written.
     it("writes a document's current source status, not the page's", async () => {
       const documentId = randomUUID();
       await ctx.prisma.$executeRawUnsafe(
@@ -244,7 +208,6 @@ describe.skipIf(!process.env.DATABASE_URL)(
       ];
 
       try {
-        // Insert, then the conflict update: both must take the source's value.
         await client.upsertProjectionRows(page);
         expect(await readStatus()).toBe(IssueStatus.Done);
         await client.upsertProjectionRows(page);

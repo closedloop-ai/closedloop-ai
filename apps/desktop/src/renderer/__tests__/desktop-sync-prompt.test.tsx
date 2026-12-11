@@ -33,17 +33,12 @@ type ResolutionListener = (r: DesktopExistingUserResolution) => void;
 function setupDesktopApi(resolution: DesktopExistingUserResolution) {
   const listeners = new Set<ResolutionListener>();
   const api = {
-    // Browser sign-in is always available (FEA-4133) and the unified onboarding
-    // flow is always-on (FEA-3999), so the prompt's only gate is main's
-    // resolution state.
     getSettings: vi.fn(() => Promise.resolve({})),
-    // Auth bridge (used by useDesktopAuth inside the prompt).
     getDesktopAuthState: vi.fn(() => Promise.resolve(SIGNED_OUT)),
     onDesktopAuthStateChanged: vi.fn(() => () => undefined),
     beginDesktopSignIn: vi.fn(() => Promise.resolve({ ok: true as const })),
     cancelDesktopSignIn: vi.fn(() => Promise.resolve()),
     signOutDesktop: vi.fn(() => Promise.resolve()),
-    // Existing-user bridge.
     getExistingUserResolution: vi.fn(() => Promise.resolve(resolution)),
     dismissExistingUserPrompt: vi.fn(() => Promise.resolve()),
     onExistingUserResolutionChanged: vi.fn((cb: ResolutionListener) => {
@@ -83,7 +78,6 @@ describe("DesktopSyncPrompt", () => {
   it("shows the one-time prompt when resolution is prompt", async () => {
     setupDesktopApi(PROMPT_RESOLUTION);
     render(renderPrompt());
-    // findByText throws if the prompt never renders.
     expect(await screen.findByText(PROMPT_TEXT)).toBeTruthy();
   });
 
@@ -106,7 +100,6 @@ describe("DesktopSyncPrompt", () => {
     });
     expect(api.dismissExistingUserPrompt).toHaveBeenCalledTimes(1);
 
-    // Main pushes the settled `none` after persisting; the prompt disappears.
     act(() => {
       push({ kind: "none", dismissed: true });
     });

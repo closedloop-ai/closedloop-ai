@@ -1,13 +1,3 @@
-/**
- * Shared DB-free test fixtures for the `search_document` backfill unit tests
- * (FEA-3857 / FEA-3930 / FEA-4011). Extracted from the test file so the
- * per-corpus test suites stay under the file-size ceiling while sharing ONE
- * faithful in-memory `SearchBackfillClient` fake and its record factories.
- *
- * Not a `*.test.ts` file — it declares no tests; it is imported by the corpus
- * test files.
- */
-
 import { ArtifactType } from "@repo/api/src/types/artifact";
 import { SearchEntityType } from "@repo/api/src/types/search-entity-kind";
 import {
@@ -36,8 +26,6 @@ export type ArtifactRecord = {
   status: string | null;
   priority: string | null;
   updatedAt: Date;
-  // Latest-version content, exposed by the fake through the nested
-  // `document.versions[0].content` shape the backfill reads.
   content: string | null;
 };
 export type ProjectRecord = {
@@ -50,7 +38,6 @@ export type ProjectRecord = {
   status: string | null;
   priority: string | null;
   updatedAt: Date;
-  // Owning team ids; the backfill reads the first via `teams[0].teamId`.
   teamIds: string[];
 };
 export type CommentRecord = {
@@ -59,7 +46,6 @@ export type CommentRecord = {
   authorId: string;
   updatedAt: Date;
   deletedAt: Date | null;
-  // The owning thread carries the org SSOT and the anchored artifact (id + type).
   thread: {
     organizationId: string;
     artifactId: string;
@@ -72,8 +58,6 @@ export type PullRequestRecord = {
   title: string | null;
   body: string | null;
   branchArtifactId: string;
-  // PullRequestDetail has no updatedAt column of its own; the backfill inherits
-  // the owning branch artifact's updatedAt via the nested relation.
   branchUpdatedAt: Date;
 };
 export type BranchRecord = {
@@ -82,7 +66,6 @@ export type BranchRecord = {
   branchName: string;
   baseBranch: string | null;
   repositoryFullName: string;
-  /** The parent artifact's priority, exposed through the nested `artifact` select. */
   priority: string | null;
   updatedAt: Date;
   deletedAt: Date | null;
@@ -97,13 +80,9 @@ export type AgentComponentRecord = {
   description: string | null;
   updatedAt: Date;
   uninstalledAt: Date | null;
-  // FEA-4335: the coarse content hash the backfill projects into the routable
-  // search slug; optional so existing fixtures that omit it default to a
-  // name-level slug.
   contentHash?: string | null;
 };
 
-/** Per-corpus tally of `findMany` calls the sweep issued against the fake. */
 export type SourceReadCalls = Record<SearchBackfillSource, number>;
 
 function zeroReadCalls(): SourceReadCalls {
@@ -112,17 +91,6 @@ function zeroReadCalls(): SourceReadCalls {
   ) as SourceReadCalls;
 }
 
-/**
- * In-memory fake that mimics keyset pagination and an atomic upsert keyed on
- * `(organizationId, entityType, entityId)`. The projection store is a Map so a
- * conflicting insert overwrites in place — exactly like `ON CONFLICT DO UPDATE`.
- *
- * Every read delegate tallies into {@link SourceReadCalls}. A `findMany` on this
- * fake is side-effect-free, so "the store was not written" does NOT distinguish
- * a corpus that was skipped from one that was read and then discarded — only the
- * tally does, and a run that reads a corpus it was not asked for is exactly the
- * cost `--only` exists to avoid.
- */
 export function makeFakeClient(seed: {
   artifacts: ArtifactRecord[];
   projects: ProjectRecord[];
@@ -219,7 +187,6 @@ export function makeFakeClient(seed: {
     comment: {
       findMany: (args) => {
         readCalls[SearchBackfillSource.Comments] += 1;
-        // Mirror the production `where: { deletedAt: null }` filter.
         const live = (seed.comments ?? []).filter((c) => c.deletedAt === null);
         return Promise.resolve(
           pageById(live, args).map((c) => ({
@@ -271,7 +238,6 @@ export function makeFakeClient(seed: {
     agentComponent: {
       findMany: (args) => {
         readCalls[SearchBackfillSource.AgentComponents] += 1;
-        // Mirror the production `where: { uninstalledAt: null }` filter.
         const live = (seed.agentComponents ?? []).filter(
           (c) => c.uninstalledAt === null
         );
@@ -285,7 +251,6 @@ export function makeFakeClient(seed: {
             externalComponentId: c.externalComponentId,
             description: c.description,
             updatedAt: c.updatedAt,
-            // FEA-4335: null unless the fixture sets a hash (name-level slug).
             contentHash: c.contentHash ?? null,
           }))
         );
@@ -302,9 +267,6 @@ export function makeFakeClient(seed: {
       return Promise.resolve(rows.length);
     },
     removeStaleAgentComponentProjections: () => {
-      // Mirror the production anti-join: drop every agent_component projection
-      // whose entityId no longer maps to a live (uninstalledAt === null) seeded
-      // component. Org-agnostic like the SQL (the entity id is globally unique).
       const liveIds = new Set(
         (seed.agentComponents ?? [])
           .filter((c) => c.uninstalledAt === null)

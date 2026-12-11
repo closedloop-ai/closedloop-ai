@@ -28,25 +28,13 @@ import {
   createTestOrganization,
 } from "../utils/db-helpers";
 
-/**
- * ISS-11104 — this suite lets its ambient transaction absorb the nested
- * `withDb.tx` its production path opens, discarding that call's own budget.
- * The reason below is the whole statement: it is what a reviewer reads to tell
- * a suite that does not need the real boundary from one that is blind to it.
- */
 const joinAmbientTransaction = autoRollbackTransactionJoining(
   "this suite's own persistBatch helper budgets the transaction it opens; the cases pin the evidence rows it writes, not that boundary"
 );
 
 const hasDatabase = Boolean(keys().DATABASE_URL);
 const describeIfDb = hasDatabase ? describe : describe.skip;
-/**
- * One past the widest `createManyAndReturn` the writer may issue for
- * `BranchActivityAtom` (thirteen bound columns per row), so the insert and the
- * replay both cross a chunk boundary against the real driver.
- */
 const PAST_ONE_INSERT_CHUNK = bindParameterChunkSize(13, 0) + 1;
-/** A full desktop sync page: `MONITORED_ACTIVITY_SYNC_PAGE_EVENTS`. */
 const FULL_PAGE_EVENT_COUNT = 1000;
 const BRANCH_COUNT = 8;
 const REPOSITORY = "closedloop-ai/closedloop-ai";
@@ -110,9 +98,7 @@ describeIfDb("Branch activity batch persistence", () => {
         }),
       }));
       expect(persisted.count).toBe(PAST_ONE_INSERT_CHUNK);
-      expect(persisted.lastBranch?.lastActivityAt).toEqual(
-        new Date(lastRecord.occurredAt)
-      );
+      expect(persisted.lastBranch?.lastActivityAt).toBeNull();
     }, TRANSACTION_OPTIONS);
   });
 
@@ -146,7 +132,6 @@ describeIfDb("Branch activity batch persistence", () => {
             artifactRefs,
             pullRequestLane: {
               details: new Map(),
-              // Branch refs only, so the PR lane ran over nothing.
               deferrals: new Map(),
             },
             repositoryIdentity: {

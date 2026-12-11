@@ -38,11 +38,6 @@ export type PullRequestReviewThreadPayload = z.infer<
   typeof pullRequestReviewThreadPayloadSchema
 >;
 
-/**
- * Parse the subset of GitHub's pull_request_review_thread payload consumed by
- * resolution sync. The adapter deliberately does not require `thread.updated_at`
- * because the installed webhook type package does not expose it for this event.
- */
 export function parsePullRequestReviewThreadPayload(
   payload: unknown
 ): PullRequestReviewThreadPayload | null {

@@ -1,4 +1,3 @@
-/** The existing PullRequestDetail columns the desktop upsert inspects. */
 export type ExistingDesktopPrRow = {
   number: number;
   id: string;

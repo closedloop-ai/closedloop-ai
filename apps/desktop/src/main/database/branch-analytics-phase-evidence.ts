@@ -8,7 +8,6 @@ import {
 } from "./branch-reads.js";
 import type { DbHostPrisma } from "./prisma-client.js";
 
-/** Persisted classifier span used by the corpus-wide canonical metric fold. */
 export type BranchActivitySegmentRow = {
   sessionId: string;
   phase: string;
@@ -17,18 +16,12 @@ export type BranchActivitySegmentRow = {
   confidence: number;
 };
 
-export type BoundedBranchEvidenceRows<Row> = {
-  rows: Row[];
-  capped: boolean;
-};
-
-/** Read a fixed request-wide pool of classifier spans for Branch-linked Sessions. */
 export function readBranchAnalyticsActivitySegmentRows(
   prisma: DbHostPrisma,
   branchKeys?: readonly BranchKeyRow[]
-): Promise<BoundedBranchEvidenceRows<BranchActivitySegmentRow>> {
+): Promise<BranchActivitySegmentRow[]> {
   if (branchKeys?.length === 0) {
-    return Promise.resolve({ rows: [], capped: false });
+    return Promise.resolve([]);
   }
   const cohortScope = buildBranchCohortSqlScope(branchKeys);
   return prisma.client
@@ -44,35 +37,26 @@ export function readBranchAnalyticsActivitySegmentRows(
       `${cohortScope.cte}SELECT session_id, phase, start_ms, end_ms, confidence
        FROM session_activity_segments
        WHERE session_id IN (${cohortScope.sessionSubquery})
-       ORDER BY session_id ASC, start_ms ASC, id ASC
-       LIMIT ${BRANCH_ANALYTICS_ACTIVITY_SEGMENT_MAX_ROWS + 1}`,
+       ORDER BY session_id ASC, start_ms ASC, id ASC`,
       ...cohortScope.parameters
     )
-    .then((rows) => ({
-      rows: rows
-        .slice(0, BRANCH_ANALYTICS_ACTIVITY_SEGMENT_MAX_ROWS)
-        .map((row) => ({
-          sessionId: row.session_id,
-          phase: row.phase,
-          startMs: Number(row.start_ms),
-          endMs: Number(row.end_ms),
-          confidence: row.confidence,
-        })),
-      capped: rows.length > BRANCH_ANALYTICS_ACTIVITY_SEGMENT_MAX_ROWS,
-    }));
+    .then((rows) =>
+      rows.map((row) => ({
+        sessionId: row.session_id,
+        phase: row.phase,
+        startMs: Number(row.start_ms),
+        endMs: Number(row.end_ms),
+        confidence: row.confidence,
+      }))
+    );
 }
 
-/**
- * Read lifecycle evidence for one request's Branch cohort in one bounded scan.
- * Every production caller passes `branchKeys` (ISS-9862); omitting them widens
- * the scan to every Branch-linked Session and is for tests only.
- */
 export function readBranchAnalyticsLifecycleEventRows(
   prisma: DbHostPrisma,
   branchKeys?: readonly BranchKeyRow[]
-): Promise<BoundedBranchEvidenceRows<BranchLifecycleEventRow>> {
+): Promise<BranchLifecycleEventRow[]> {
   if (branchKeys?.length === 0) {
-    return Promise.resolve({ rows: [], capped: false });
+    return Promise.resolve([]);
   }
   const cohortScope = buildBranchCohortSqlScope(branchKeys);
   return prisma.client
@@ -129,21 +113,11 @@ export function readBranchAnalyticsLifecycleEventRows(
            AND a.repo_full_name IS NOT DISTINCT FROM bs.repo_full_name
            AND a.committed_at IS NOT NULL
        )
-       ORDER BY sal.session_id ASC, observed_at ASC, sal.id ASC
-       LIMIT ${BRANCH_ANALYTICS_LIFECYCLE_EVENT_MAX_ROWS + 1}`,
+       ORDER BY sal.session_id ASC, observed_at ASC, sal.id ASC`,
       ...cohortScope.parameters
     )
-    .then((rows) => ({
-      rows: mapBranchLifecycleEventRows(
-        rows.slice(0, BRANCH_ANALYTICS_LIFECYCLE_EVENT_MAX_ROWS)
-      ),
-      capped: rows.length > BRANCH_ANALYTICS_LIFECYCLE_EVENT_MAX_ROWS,
-    }));
+    .then((rows) => mapBranchLifecycleEventRows(rows));
 }
-
-/** Shared cap for the canonical activity-segment evidence population. */
-export const BRANCH_ANALYTICS_ACTIVITY_SEGMENT_MAX_ROWS = 50_000;
-const BRANCH_ANALYTICS_LIFECYCLE_EVENT_MAX_ROWS = 10_000;
 
 type BranchCohortSqlScope = {
   cte: string;
@@ -153,7 +127,6 @@ type BranchCohortSqlScope = {
   parameters: (string | null)[];
 };
 
-/** Build a parameterized branch-key join so exact-cohort caps apply after scoping. */
 function buildBranchCohortSqlScope(
   branchKeys: readonly BranchKeyRow[] | undefined
 ): BranchCohortSqlScope {
@@ -166,11 +139,6 @@ function buildBranchCohortSqlScope(
       parameters: [],
     };
   }
-  // ISS-9862: the cohort crosses as ONE json_each bind, never `VALUES (?, ?)`
-  // per key. A branch list request permits 20,000 branch ids, and two binds per
-  // key faults the whole read at `too many SQL variables` above the 999-variable
-  // SQLite floor — which this page would hit at 500 branches. Same shape the
-  // canonical Branch activity read uses for the same cohort (branch-activity-sql.ts).
   const requestedBranchesCte = `requested_branches(repo_full_name, branch_name) AS (
          SELECT DISTINCT
            json_extract(requested.value, '$.repoFullName'),

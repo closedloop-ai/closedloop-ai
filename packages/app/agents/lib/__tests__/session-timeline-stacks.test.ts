@@ -103,7 +103,6 @@ describe("buildTimelineModelColors", () => {
       ])
     );
     const colors = buildTimelineModelColors([makeBucket({ byModel })]);
-    // Sorted order is m0..m5; the 6th model (index 5) wraps back to slot 1.
     expect(colors.get("m0")).toBe("var(--chart-1)");
     expect(colors.get("m4")).toBe("var(--chart-5)");
     expect(colors.get("m5")).toBe("var(--chart-1)");

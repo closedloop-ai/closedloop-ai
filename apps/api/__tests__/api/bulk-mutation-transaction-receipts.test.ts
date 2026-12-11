@@ -1,17 +1,3 @@
-/**
- * ISS-9465 — one transaction identity per bulk mutation, carried in three
- * places.
- *
- * Entered at the ROUTE and run through the real side-effect modules, with only
- * the domain service, the audit outbox and the activity store faked. The
- * contract under test is the wiring between those layers: a unit test of either
- * emitter would stay green if a route stopped calling it.
- *
- * TWO routes, deliberately. Ruling 6 is a PER-ROUTE contract and ruling 3 a
- * PER-TABLE one, and a single-route fixture cannot tell a per-route
- * implementation from one global id shared by every batch the process serves —
- * it passes under exactly the mutation these cases exist to catch.
- */
 import { AuditActorType } from "@repo/api/src/types/audit";
 import {
   type BatchItemResult,
@@ -37,9 +23,6 @@ const mocks = vi.hoisted(() => ({
   captureBatchTagApplied: vi.fn(),
 }));
 
-// ISS-10993: the route opens ONE transaction for the mutation and its activity
-// receipt. Every store this suite reaches is mocked, so the real `withDb` would
-// only add a Postgres the unit lane does not have.
 vi.mock("@repo/database", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   withDb: (await import("@/__tests__/utils/mock-with-db")).mockWithDb(),
@@ -77,23 +60,12 @@ vi.mock("@/lib/artifact-activity-capture", () => ({
 import { POST as updatePriority } from "@/app/documents/batch-update-priority/v2/route";
 import { POST as assignTags } from "@/app/entity-tags/batch/v2/route";
 
-/**
- * The write's transaction client, as an opaque sentinel: the store is mocked,
- * so nothing calls a method on it and what the receipt assertions pin is that
- * the client the WRITE owns is what reaches the capture.
- */
 const TX = Symbol("tx") as unknown as never;
 
 const DOC_A = "11111111-1111-4111-8111-111111111111";
 const DOC_B = "22222222-2222-4222-8222-222222222222";
 const TAG_ID = "33333333-3333-4333-8333-333333333333";
 
-/**
- * The action and object-type values are spelled as LITERALS, never imported
- * from the const they guard: a fixture built from the constant agrees with the
- * constant's own mistake, and these strings are hashed into an append-only
- * chain where a rename is not available as a correction.
- */
 const DOCUMENT_PRIORITY_CHANGED = "document.priority_changed";
 const ARTIFACT_TAG_APPLIED = "artifact.tag_applied";
 const DOCUMENT_OBJECT_TYPE = "document";
@@ -130,10 +102,6 @@ async function runPriorityBatch(changedIds: string[]) {
 }
 
 async function runTagBatch(entityIds: string[], newlyTaggedIds: string[]) {
-  // The receipt is written by the callback the route hands the service
-  // (ISS-10993), so the stand-in has to RUN it — a mock that took the argument
-  // and dropped it would leave every receipt assertion below passing against a
-  // route that had stopped writing receipts entirely.
   mocks.applyPerItem.mockImplementation(
     async (
       _tagId: string,
@@ -239,8 +207,6 @@ describe("bulk mutation transaction identity", () => {
   });
 
   it("writes no tag entry and no tag receipt for an item that already carried the tag", async () => {
-    // The partial case ruling 1 exists for: `createMany({skipDuplicates})`
-    // reports 2 applied, and only ONE artifact actually gained the tag.
     await runTagBatch([DOC_A, DOC_B], [DOC_B]);
 
     const emitted = emittedAuditEvents();

@@ -59,10 +59,6 @@ describe("PROFILE_SETTINGS_PANEL", () => {
   });
 
   it("resolves UNAVAILABLE on desktop, never unknown", () => {
-    // The distinction is the whole point of ISS-8362's six states: `unknown`
-    // renders "that settings link doesn't point anywhere", accusing the user of
-    // following a stale link. "Not part of the desktop app" is a different
-    // fact with a different remedy.
     const resolution = resolveOn(SettingsPanelHost.Desktop);
 
     expect(resolution.status).toBe(SettingsPanelResolutionStatus.Unavailable);
@@ -84,8 +80,6 @@ describe("PROFILE_SETTINGS_PANEL", () => {
   });
 
   it("satisfies the composition root's completeness assertion for its own id", () => {
-    // ISS-8370 owns the whole-registry assertion; this pins only that `profile`
-    // is not among the ids it reports missing.
     const registry = createSettingsPanelRegistry([PROFILE_SETTINGS_PANEL]);
 
     expect(() => assertSettingsPanelRegistryComplete(registry)).toThrow(
@@ -99,11 +93,6 @@ describe("PROFILE_SETTINGS_PANEL", () => {
   });
 
   it("exposes its hosts list as a frozen array a consumer cannot mutate", () => {
-    // `defineSettingsPanel` freezes every descriptor it returns, so freezing
-    // is the registry's guarantee rather than something this panel earns. What
-    // is worth pinning is that the panel passes a real array through it: a
-    // consumer that pushed `desktop` onto this list would silently widen the
-    // panel onto a host it was never built for.
     expect(Object.isFrozen(PROFILE_SETTINGS_PANEL.hosts)).toBe(true);
     expect(() => {
       (PROFILE_SETTINGS_PANEL.hosts as SettingsPanelHost[]).push(

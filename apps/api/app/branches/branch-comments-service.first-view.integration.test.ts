@@ -1,9 +1,3 @@
-/**
- * ISS-11212 (PLN-2122 Step 6): the Branch PR comments read serves stored rows
- * only. A pull request no complete reconcile covered is reconciled on first
- * view through the stored path, and freshness follows Kerensa's 2026-10-05
- * ruling. GitHub is reached only through the mocked sync client and listers.
- */
 import {
   BranchCommentsFailureReason,
   BranchCommentsState,
@@ -320,7 +314,6 @@ describeIfDb(
   }
 );
 
-/** A repository the seeded org's installation does not list. */
 const INSTALLATIONLESS_REPO_FULL_NAME = "dev/local-repo";
 
 async function seedPullRequest(

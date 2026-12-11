@@ -34,11 +34,6 @@ function createRuntimeSpy(): {
   return { runtime, calls };
 }
 
-/**
- * Build the handler with the sanitizer bypassed. The bridge sanitizer has its
- * own coverage; what matters here is that the records the REAL producer
- * (`buildRenderCommitBridgeRecord`) emits decode correctly on the main side.
- */
 function createHandler(options: {
   records: RendererOtelBridgeRecord[];
   profilingSink?: { append(row: ProfilingRenderCommitRow): void };
@@ -138,8 +133,6 @@ describe("renderer otel render-commit profiling sink", () => {
           },
         },
         {
-          // The bare base name is never emitted (the view suffix is always
-          // appended); it must not be mistaken for a commit either.
           signal: DesktopOtelSignal.Log,
           name: RENDERER_RENDER_COMMIT_EVENT_NAME_BASE,
           attributes: {

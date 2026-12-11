@@ -83,10 +83,6 @@ type Tier2BranchPullRequestOnReadOptions = {
   pullRequestDetail?: Tier2TargetedPullRequestDetail | null;
 };
 
-/**
- * PRD-683 P2-B: refresh one repo-less, session-linked PR through the P0-A
- * point-read/write/promote path. It never enumerates repository history.
- */
 export async function refreshTier2TargetedBranchPullRequest(input: {
   organizationId: string;
   target: BranchDetailArtifactRow;
@@ -270,10 +266,6 @@ export function shouldRefreshTier2BranchPullRequestOnRead(
   );
 }
 
-/**
- * Run the on-read tier-2 refresh when one is due. ISS-12278: the caller runs it
- * after the detail response, so it reloads nothing and returns nothing.
- */
 export async function refreshTier2BranchPullRequestOnRead(
   organizationId: string,
   branchId: string,
@@ -486,8 +478,6 @@ function accessDenialOutcome(
           : {}),
         shouldReloadBranch: false,
       };
-    // A peer draw holds the pool this instant (ISS-8270) — retryable, and
-    // explicitly NOT the identity-required copy the durable denials get.
     case GitHubAccessDenialReason.Contention:
     case GitHubAccessDenialReason.Unavailable:
       return retryableProviderUnavailableOutcome(false);
@@ -552,11 +542,6 @@ function nonRefreshableOutcome(): Tier2TargetedBranchRefreshOutcome {
   };
 }
 
-/**
- * ISS-12278: an on-read refresh claimed its attempt (the stamp is newer than
- * the last verification) within the last refresh window and has not landed
- * yet, so a reader should look again for its result.
- */
 export function isTier2BranchPullRequestRefreshInFlight(
   target: BranchDetailArtifactRow,
   now: Date,

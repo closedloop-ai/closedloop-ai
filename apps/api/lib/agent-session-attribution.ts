@@ -18,11 +18,12 @@ import {
   SessionPrPurpose as SessionPrPurposeValues,
   sessionPrIdentityKey,
 } from "@repo/api/src/types/session-artifact-link";
-import { type Prisma, withDb } from "@repo/database";
+import { Prisma, withDb } from "@repo/database";
 import type { LimitFunction } from "p-limit";
 import { branchCandidatePullRequests } from "@/app/branches/branch-canonical-pull-request";
 import {
   type AttributionLensRecord,
+  type AttributionSessionRecords,
   readSessionAttributionRecords,
 } from "./agent-session-attribution-read";
 import { toNumber } from "./prisma-number";
@@ -63,24 +64,14 @@ type PrAttributionAccumulator = AttributionAccumulator & {
   purpose: SessionPrPurpose;
 };
 
-/** Aggregated branch and PR cost lenses derived from the same session rows. */
 export type AttributionLenses = {
   byBranch: AgentSessionUsageByBranch[];
   byPr: AgentSessionUsageByPr[];
 };
 
-/**
- * Builds the PR/branch attribution lenses from the matched sessions and their
- * session→PR links. Callers receive only the aggregate lenses; the read behind
- * them lives in `agent-session-attribution-read.ts`.
- *
- * ISS-7598: `limiter` is passed straight through to that read, so a caller
- * running this lens concurrently with other DB reads can hold all of them to one
- * shared connection budget.
- */
 export async function aggregateSessionAttributionLenses(
   organizationId: string,
-  where: Prisma.SessionDetailWhereInput,
+  records: AttributionSessionRecords,
   limiter?: LimitFunction
 ): Promise<AttributionLenses> {
   const branchMap = new Map<string, BranchAttributionAccumulator>();
@@ -88,7 +79,7 @@ export async function aggregateSessionAttributionLenses(
 
   for (const session of await readSessionAttributionRecords(
     organizationId,
-    where,
+    records,
     limiter
   )) {
     accumulateAttributionLensSession({ branchMap, prMap, session });
@@ -97,11 +88,6 @@ export async function aggregateSessionAttributionLenses(
   return formatAttributionLenses(branchMap, prMap);
 }
 
-/**
- * Splits a branch artifact usage summary by each session's distinct PR/branch
- * targets. The helper owns the denominator calculation so callers cannot
- * accidentally double-count N-target sessions.
- */
 export async function aggregateArtifactUsageByTargetShare(input: {
   artifactId: string;
   artifactSlug: string | null;
@@ -113,8 +99,8 @@ export async function aggregateArtifactUsageByTargetShare(input: {
   const totals: AttributionAccumulator = createAttributionAccumulator();
 
   const sessions = await readSessionAttributionRecords(input.organizationId, {
-    artifactId: { in: input.sessionArtifactIds },
-    artifact: { organizationId: input.organizationId },
+    fromSql: Prisma.sql`session_detail sd`,
+    whereSql: Prisma.sql`sd.artifact_id = ANY(${input.sessionArtifactIds}::uuid[])`,
   });
   for (const session of sessions) {
     accumulateArtifactUsageSession({
@@ -399,8 +385,6 @@ function attributionRefs(
   link: AttributionLensRecord["artifact"]["sourceLinks"][number],
   metadata: ReturnType<typeof parseSessionPrLinkMetadata>
 ): Map<string, PrAttributionRef> {
-  // ISS-5823: identities that feed a per-PR COST share come from
-  // command-derived evidence only.
   const refs = commandDerivedSessionPrRefsFromMetadata(link.metadata);
   let candidates: readonly {
     repositoryFullName: string;
@@ -524,10 +508,6 @@ function divideAttributionShare(
   };
 }
 
-// Purpose precedence (strongest first): Authored > Reviewed > Referenced. FEA-3585:
-// a Reviewed signal must survive when merged with a weaker Referenced one (a PR
-// the session reviewed AND had mentioned), but must never outrank Authored — a
-// review is not authoring output (preserves FEA-3584's Authored gating).
 function chooseStrongerSessionPrPurpose(
   left: SessionPrPurpose,
   right: SessionPrPurpose

@@ -3,28 +3,31 @@
  * production allocation chain. Usage units come from its token series
  * (`usageObservations`), recipients and qualifying operations from the
  * evidence its claims classify to (`recipientsAndOperations`), segments from
- * Desktop's activity classifier, then `associateUsage` and the kernel
- * (`allocateUsage`). Work item refs resolve only through the artifacts the
+ * Desktop's activity classifier, then the allocation statement
+ * (`runGoldenAllocation`). Work item refs resolve only through the artifacts the
  * dossier itself names by slug. Shared by the Layer 3 suite and the accuracy
  * report.
  */
-import { allocateUsage } from "@repo/lib/allocation/allocate-usage";
+
+import type { Result } from "@repo/api/src/types/result";
+import type {
+  Allocation,
+  ReconciliationFailure,
+  UnprovenUsage,
+  UsageProof,
+} from "@repo/lib/allocation/allocation-contract";
 import {
   type AllocationUsageEvent,
   recipientsAndOperations,
   usageObservations,
 } from "@repo/lib/attribution/allocation-inputs";
-import {
-  associateUsageWithReasons,
-  type UnprovenUsage,
-  type UsageProof,
-} from "@repo/lib/attribution/associate-usage";
 import { z } from "zod";
 import { classifyActivitySegments } from "../../src/main/collectors/parsing/activity-segment-classifier.js";
 import {
   HarnessValues,
   type NormalizedSession,
 } from "../../src/main/collectors/types.js";
+import { runGoldenAllocation } from "./golden-allocation-sql.js";
 import {
   type ProductionAttribution,
   productionAttribution,
@@ -40,7 +43,7 @@ export type AllocationRun = {
   proofs: UsageProof[];
   /** The units no association proves, each with its reason. */
   unproven: UnprovenUsage[];
-  allocation: ReturnType<typeof allocateUsage>;
+  allocation: Result<Allocation, ReconciliationFailure>;
   sourceTokens: number;
 };
 
@@ -73,12 +76,16 @@ export async function allocationRun(d: GoldenDossier): Promise<AllocationRun> {
   const workItemRecipients = new Map(
     [...production.idBySlug].filter(([, id]) => recipientSet.has(id))
   );
-  const { proofs, unproven } = associateUsageWithReasons({
+  const output = await runGoldenAllocation({
     units,
     segments,
     operations,
     workItemRecipients,
+    recipients,
+    pricing: null,
   });
+  const proofs = output.ok ? output.value.proofs : [];
+  const unproven = output.ok ? output.value.unproven : [];
   return {
     session,
     production,
@@ -87,7 +94,9 @@ export async function allocationRun(d: GoldenDossier): Promise<AllocationRun> {
     recipients,
     proofs,
     unproven,
-    allocation: allocateUsage({ units, recipients, provenBy: proofs }),
+    allocation: output.ok
+      ? { ok: true, value: output.value.allocation }
+      : output,
     sourceTokens: units.reduce((sum, unit) => sum + unit.tokens, 0),
   };
 }

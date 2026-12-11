@@ -1,28 +1,3 @@
-/**
- * @file invocation-telemetry-integrity.ts
- * @description ISS-4976 — the `agent_component_invocations` per-invocation
- * telemetry sanity check, the SCHEMA-COUPLED counterpart to the engine-level
- * probes in `database-integrity/`.
- *
- * The row→wire projection OMITS a per-invocation telemetry value it cannot
- * defend, which is correct for the generation hash (sending it would have the
- * cloud `.strict()` ingest boundary reject the whole part and dead-letter the
- * generation) but leaves the resulting cloud NULL indistinguishable from
- * "capture never computed it". This check is the missing half: it says a
- * collector actually WROTE an impossible value, which is a store-health fact, so
- * it rides the already-monitored FEA-1999 integrity event instead of a new sink.
- *
- * It names one of our tables, so it must NOT live in `database-integrity/` —
- * that directory is deliberately engine-level only (`PRAGMA quick_check`,
- * `sqlite_master`, WAL depth, DB-file process holders). It follows the shape
- * `token-parity.ts` established for exactly this situation: the SQL, the READ,
- * the wire SCHEMA, and the CLASSIFIER live here, and
- * {@link invocationTelemetryCheck} composes them into the probe's generic
- * optional-check descriptor so the schema-aware wiring injects the check rather
- * than the probe importing it. The dependency runs one way only — this module
- * imports `database-integrity/`, never the reverse.
- */
-
 import {
   AGENT_COMPONENT_INVOCATION_MAX_COST,
   AGENT_COMPONENT_INVOCATION_MAX_TOKENS,
@@ -38,52 +13,17 @@ import {
 } from "./database-integrity/store-integrity-probe.js";
 import type { DesktopPrisma } from "./prisma-client.js";
 
-/**
- * Bounded, content-free counts of stored invocation rows whose telemetry is
- * impossible rather than absent.
- */
 export type InvocationTelemetryIntegrityCounts = {
   outOfRangeTokenRows: number;
   outOfRangeCostRows: number;
   nonSubagentUsageRows: number;
-  /**
-   * ISS-10730: rows whose stored line attribution is IMPOSSIBLE (negative,
-   * fractional, past the safe-integer ceiling) or half-written (one column set
-   * and the other NULL), plus rows carrying lines on a kind nothing measures.
-   * A half-written delta is corruption rather than absence: the projection
-   * drops it, so without this count the resulting cloud NULL would be
-   * indistinguishable from "capture never computed it".
-   */
   invalidLineRows: number;
 };
 
-/**
- * The minimal reader surface this check needs, satisfied structurally by the
- * desktop `SqliteAgentDatabase` (and by the db-host proxy in production).
- * Optional for the same reason the probe's other optional checks are: a test
- * fake, or a version-skewed host predating this read, need not serve it.
- */
 export type InvocationTelemetryReader = {
   runInvocationTelemetryIntegrityCheck?(): Promise<InvocationTelemetryIntegrityCounts>;
 };
 
-/**
- * Field validators for the proxied tally, kept as a standalone literal so the
- * keys-covered guard can see them.
- *
- * `satisfies Record<keyof InvocationTelemetryIntegrityCounts, z.ZodTypeAny>` is
- * the compile-time guard (FEA-3701, root AGENTS.md), and it is not circular here
- * because {@link InvocationTelemetryIntegrityCounts} is declared independently
- * rather than inferred from this schema.
- *
- * This object is deliberately NOT `.strict()`, which makes the guard MORE
- * valuable, not less: a fourth count added to the type but never taught here
- * would be silently STRIPPED off the proxied value, so
- * {@link classifyInvocationTelemetry} would never see it and the impossible rows
- * it counts would go unreported forever — with the check still claiming to have
- * run clean. A `.strict()` schema would at least reject loudly. `satisfies`
- * turns that silent gap into a `tsc` failure.
- */
 const invocationTelemetryIntegrityShape = {
   outOfRangeTokenRows: z.number().int().nonnegative(),
   outOfRangeCostRows: z.number().int().nonnegative(),
@@ -91,9 +31,6 @@ const invocationTelemetryIntegrityShape = {
   invalidLineRows: z.number().int().nonnegative(),
 } satisfies Record<keyof InvocationTelemetryIntegrityCounts, z.ZodTypeAny>;
 
-/** The tally as it arrives ACROSS the db-host method proxy. A version-skewed
- *  host that cannot serve the read fails this parse, which drops the whole
- *  check (it is omitted from `checksRun`) rather than reporting it as clean. */
 export const INVOCATION_TELEMETRY_INTEGRITY_SCHEMA = z.object(
   invocationTelemetryIntegrityShape
 );
@@ -132,9 +69,6 @@ export function invocationTelemetryIntegritySql(
     .map((column) => `${column} IS NOT NULL`)
     .join(" OR ");
   const lineColumns = ["lines_added", "lines_removed"];
-  // SQLite has no integer type check, so a fractional value is detected by
-  // comparing the cell against its own truncation — the `1.5 lines` case a
-  // range check alone admits.
   const impossibleLine = lineColumns
     .map(
       (column) =>
@@ -174,8 +108,6 @@ export function runInvocationTelemetryIntegrityCheck(
       invocationTelemetryIntegritySql(
         AGENT_COMPONENT_INVOCATION_MAX_TOKENS,
         AGENT_COMPONENT_INVOCATION_MAX_COST,
-        // ISS-7795: the same set the wire boundary admits, so a row this build
-        // legally produces can never be reported here as store corruption.
         [...USAGE_BEARING_INVOCATION_KINDS],
         [...LINE_BEARING_INVOCATION_KINDS],
         AGENT_COMPONENT_INVOCATION_MAX_LINES
@@ -190,11 +122,6 @@ export function runInvocationTelemetryIntegrityCheck(
   });
 }
 
-/**
- * ISS-4976 (@whitlockk / @closedloop-ai-stage review) — report that a collector
- * WROTE an impossible per-invocation telemetry value. `object` carries a bounded
- * column identifier only, never a row value, matching the rest of this event.
- */
 export function classifyInvocationTelemetry(
   counts: InvocationTelemetryIntegrityCounts,
   issues: StoreIntegrityIssue[]
@@ -217,17 +144,6 @@ export function classifyInvocationTelemetry(
   }
 }
 
-/**
- * Compose the read + schema + classifier into the probe's generic optional-check
- * descriptor. The wiring passes the result as an `extraChecks` entry, which is
- * how the schema-agnostic probe runs a schema-aware check without importing one.
- *
- * The read is a CLOSURE, never
- * `reader.runInvocationTelemetryIntegrityCheck?.bind(reader)` — detaching a
- * method off the db-host proxy is never valid (it builds the op path
- * `…Check.bind` and posts the non-clone-safe proxy as an argument; that is how
- * ISS-4818 took Desktop down). See the proxy note on `StoreIntegrityReader`.
- */
 export function invocationTelemetryCheck(
   reader: InvocationTelemetryReader
 ): StoreIntegrityOptionalCheck {

@@ -1,10 +1,6 @@
 import { ReviewDecision } from "@repo/api/src/types/document";
 import type { TransactionClient } from "@repo/database";
 
-/**
- * Priority order for review decisions. Higher numbers take precedence.
- * DISMISSED reviews are excluded from aggregate computation (filtered before this is used).
- */
 const REVIEW_DECISION_PRIORITY = {
   [ReviewDecision.ChangesRequested]: 3,
   [ReviewDecision.Approved]: 2,
@@ -12,12 +8,6 @@ const REVIEW_DECISION_PRIORITY = {
   null: 0,
 } as const;
 
-/**
- * Compute the aggregate review decision from a list of per-reviewer states.
- * Filters out DISMISSED reviews (neutralized by admin action), then takes
- * the highest-priority value across remaining active reviewers.
- * Returns null if no active reviews exist.
- */
 export function computeAggregateReviewDecision(
   reviewStates: ReviewDecision[]
 ): ReviewDecision | null {
@@ -41,11 +31,6 @@ export function computeAggregateReviewDecision(
   return highest;
 }
 
-/**
- * Recompute aggregate reviewDecision from all per-reviewer reviews and update
- * the PR detail row. `pullRequestDetailId` is the stable
- * `PullRequestDetail.id` child identity, not the legacy PR artifact id.
- */
 export async function recomputeAndUpdateAggregate(
   tx: TransactionClient,
   pullRequestDetailId: string

@@ -17,26 +17,8 @@ import {
   DesktopInsightsProvider,
 } from "../desktop-insights-provider";
 
-/**
- * ISS-10660: the render half of the session-count site guard, for the desktop
- * dashboard Sessions tile's host (`DashboardKpiTileThisDevice`).
- *
- * `packages/app/shared/counts/__tests__/session-count-site-wiring.test.ts`
- * proves this module NAMES its site; only a mount can show the count still
- * REACHES the screen through it. The shared tile renders whatever value it is
- * handed, so what this host owns is the read: in Local mode it answers the
- * Utilization section from this machine's store over IPC. This mounts the
- * provider over a stubbed `desktopApi.db.getInsights` that only the Utilization
- * section answers with a Sessions KPI, reads it through the dashboard's own
- * hook, hands it to the dashboard's real headline-KPI row, and observes the
- * count inside the rendered Sessions card. A provider that stopped serving it,
- * or served it from another section, draws nothing and reddens here — with no
- * JSX element or host symbol named.
- */
-
 const HOST_MODULE =
   "apps/desktop/src/renderer/components/insights/desktop-insights-provider.tsx";
-/** Under 1,000 so no grouping separator, and distinct from every other figure in the row. */
 const LOCAL_SESSION_COUNT = 412;
 const PERIOD = "30";
 
@@ -66,7 +48,6 @@ vi.mock("@repo/app/shared/api/use-api-client", () => ({
 const getInsights = vi.fn(async (section: string) =>
   section === InsightsSection.Utilization
     ? {
-        // The Sessions card draws its sparkline from this series.
         charts: { eventActivity: { points: [] } },
         kpis: [
           {
@@ -98,13 +79,6 @@ afterEach(() => {
 
 const statsRow = DASHBOARD_ROWS.find((row) => row.tour === "stats");
 
-/**
- * Reads the section through the dashboard's own hook and hands it to the
- * dashboard's own headline-KPI row (`DASHBOARD_ROWS`' stats row through
- * `DashboardRowContent`, the path both shells render). The number on screen is
- * drawn by the real Sessions tile, so pulling its catalog entry or its row id
- * reddens here too (review, tamsinb).
- */
 function SessionsKpiRow() {
   const utilization = useUtilizationInsights(PERIOD, InsightsScope.Me);
   if (!(statsRow && utilization.data)) {
@@ -114,7 +88,6 @@ function SessionsKpiRow() {
     <FeatureFlagAdapterProvider adapter={createStaticFeatureFlagAdapter()}>
       <DashboardRowContent
         autonomySeries={undefined}
-        gates={{ agentCollaborationNetwork: true }}
         getTileAvailability={undefined}
         heatmap={undefined}
         modelSeries={undefined}
@@ -125,7 +98,6 @@ function SessionsKpiRow() {
   );
 }
 
-/** The rendered Sessions card: its title's nearest design-system card. */
 async function findSessionsCard(): Promise<HTMLElement> {
   const title = await screen.findByText("Sessions");
   const card = title.closest<HTMLElement>('[data-slot="card"]');

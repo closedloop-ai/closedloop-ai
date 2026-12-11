@@ -13,7 +13,7 @@ import {
 } from "../src/main/session-limits-ipc.js";
 import type { SessionLimitsSnapshot } from "../src/shared/session-limits-channel.js";
 
-const NOW = 1_784_646_000_000; // fixed "now" in epoch ms.
+const NOW = 1_784_646_000_000;
 
 function snapshot(
   utilization: number,
@@ -62,8 +62,6 @@ test("resolveSessionLimits: returns null when every sample is stale", () => {
     ],
     NOW
   );
-  // Nothing fresh, and the renderer can't yet display staleness → hide the UI
-  // rather than surfacing an old snapshot as if it were current.
   assert.equal(resolved, null);
 });
 
@@ -71,7 +69,6 @@ test("SessionLimitsSnapshotStore: keeps only the freshest per source", () => {
   const store = new SessionLimitsSnapshotStore();
   store.record(stored(SessionLimitSnapshotSource.Statusline, 30, NOW - 5000));
   store.record(stored(SessionLimitSnapshotSource.Statusline, 55, NOW - 1000));
-  // Out-of-order older sample must not clobber the fresher one.
   store.record(stored(SessionLimitSnapshotSource.Statusline, 10, NOW - 9000));
   assert.equal(store.resolve(NOW)?.fiveHour?.utilization, 55);
 });
@@ -113,7 +110,6 @@ test("IPC: exposes the reconciled store snapshot to trusted senders", async () =
     sender: {},
   })) as SessionLimitsSnapshot | null;
   assert.equal(result?.fiveHour?.utilization, 42);
-  // The reconciled snapshot reaches the renderer stamped with its source.
   assert.equal(result?.source, SessionLimitSnapshotSource.Statusline);
 });
 

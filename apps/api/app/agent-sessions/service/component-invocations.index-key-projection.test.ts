@@ -88,27 +88,14 @@ function ingest(part: AgentComponentInvocationSyncPart) {
 const TEXT_ENCODER = new TextEncoder();
 const OVER_BUDGET_ASCII = "k".repeat(3000);
 const OVER_BUDGET_MULTIBYTE = "日".repeat(1000);
-// Past the 512-byte projection budget, inside the 2704-byte index limit: the
-// shape a row written before ISS-8736 could hold verbatim.
 const LEGACY_RAW_ID = "legacy-".padEnd(600, "x");
 const RESERVED_SHORT_KEY = "Read~idxsha256:not-a-digest";
 const SKIPPED_HASH_CHECK_MESSAGE =
   "Skipped generation hash check for rewritten invocation rows";
 
-/**
- * ISS-8736: `externalInvocationId`, `componentKey` and `branchName` each land
- * on a btree index key, which Postgres caps at 2704 bytes per tuple. An
- * over-budget value is stored PROJECTED (ISS-8069) rather than making the
- * whole part throw, and the generation still activates: its hash was computed
- * over bytes the projected row no longer holds, so that one check is skipped
- * for it while the per-part hash stays verified on the raw wire.
- */
 describe("agentComponentInvocationsService.ingestPart index-key projection", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    // ISS-8736: the projection report is throttled per (org, compute target).
-    // Without this reset the FIRST case here would spend the window and every
-    // later one would assert against a suppressed emission.
     invocationIndexKeyProjectionGate.clear();
     mocks.ensureDefinitionVersion.mockResolvedValue("definition-version-1");
     mocks.recordDefinitionSourceOccurrence.mockResolvedValue(
@@ -262,8 +249,6 @@ describe("agentComponentInvocationsService.ingestPart index-key projection", () 
       partCount: 2,
     });
     await ingest(part0);
-    // Restage part0 as a build before ISS-8736 left it: as an invocation row
-    // holding the raw id (and, predating ISS-12781, nothing on the ledger row).
     expect(parts).toHaveLength(1);
     const [legacyPart] = parts;
     legacyPart.stagedItems = null;
@@ -371,7 +356,6 @@ describe("agentComponentInvocationsService.ingestPart index-key projection", () 
     });
     expect(invocations).toHaveLength(2);
     expect(generations[0]?.activeAt).not.toBeNull();
-    // ISS-4965 (tamsinb review, #8391): the skip is a monitored family member.
     expect(mocks.logWarn).toHaveBeenCalledWith(
       SKIPPED_HASH_CHECK_MESSAGE,
       expect.objectContaining({
@@ -379,25 +363,15 @@ describe("agentComponentInvocationsService.ingestPart index-key projection", () 
         externalGenerationId: part0.externalGenerationId,
       })
     );
-    // Only part0 held a projected key, so exactly one emission of one.
     expect(projectionEmissions()).toEqual([
       expect.objectContaining({ count: 1 }),
     ]);
   });
 
-  /**
-   * ISS-8736 review (whitlockk): projecting `componentKey` also changes the LOOKUP
-   * identity. An `agent_components` row written before ISS-8069 can still hold
-   * the raw 513-2704-byte value, which the projected `IN` list cannot match, so
-   * the invocation would resolve to `none` forever.
-   */
   it("resolves a projected invocation against a component row still stored raw", async () => {
     const rawComponentKey = "legacy-component-".padEnd(600, "y");
     const projectedComponentKey = projectIndexKey(rawComponentKey).value;
     const { db } = installStatefulDb();
-    // The fake ignores `where`, so discriminate on query SHAPE: the exact
-    // IN-list lookup finds nothing (the stored row is raw), and only the
-    // head-prefix probe returns it.
     db.agentComponent.findMany.mockImplementation(
       (args: { where?: { OR?: unknown[] } }) =>
         Promise.resolve(
@@ -426,7 +400,6 @@ describe("agentComponentInvocationsService.ingestPart index-key projection", () 
     const probe = db.agentComponent.findMany.mock.calls
       .map((call) => call[0] as { where?: { OR?: unknown[] } })
       .find((args) => args?.where?.OR);
-    // Probed by the RETAINED HEAD, never by the whole projected key.
     expect(probe?.where?.OR).toEqual([
       {
         componentKey: {
@@ -434,22 +407,12 @@ describe("agentComponentInvocationsService.ingestPart index-key projection", () 
         },
       },
     ]);
-    // The probe is a FALLBACK: the exact IN-list lookup runs first and only its
-    // miss reaches the prefix query. (This fake cannot observe the attribution
-    // write itself — `component-invocations-ingest-realdb.test.ts` covers that
-    // against real Postgres.)
     const shapes = db.agentComponent.findMany.mock.calls.map((call) =>
       (call[0] as { where?: { OR?: unknown[] } })?.where?.OR ? "probe" : "exact"
     );
     expect(shapes).toEqual(["exact", "probe"]);
   });
 
-  /**
-   * ISS-8736 review (chatgpt-codex-connector): the part IS the request and an
-   * authenticated desktop drives the rate, so an unbounded per-part emission is
-   * the amplification vector `apps/api/AGENTS.md` ("Emission and Abuse
-   * Control") names. These pin the bound, not the projection.
-   */
   describe("emission bound", () => {
     it("emits once per (org, compute target) window and suppresses the replay", async () => {
       installStatefulDb();
@@ -462,9 +425,6 @@ describe("agentComponentInvocationsService.ingestPart index-key projection", () 
       installStatefulDb();
       await ingest(buildPart({ allItems: [item] }));
 
-      // The replay projected again, but reported nothing new: same key, same
-      // window. Suppression is what the rule asks for; the count is not lost,
-      // it is carried on the next window's rollup.
       expect(projectionEmissions()).toHaveLength(1);
       expect(projectionWarns()).toHaveLength(1);
     });
@@ -482,7 +442,6 @@ describe("agentComponentInvocationsService.ingestPart index-key projection", () 
         part: buildPart({ allItems: [item] }),
       });
 
-      // A genuinely new tenant is never the occurrence the bound eats.
       expect(projectionEmissions()).toHaveLength(2);
     });
 
@@ -492,9 +451,6 @@ describe("agentComponentInvocationsService.ingestPart index-key projection", () 
 
       for (let index = 0; index < attempts; index += 1) {
         installStatefulDb();
-        // A fresh compute target each pass: this is the resource churn that
-        // would evict the finer key and make every request a first occurrence
-        // if the coarse org budget did not exist.
         await agentComponentInvocationsService.ingestPart({
           organizationId: ORGANIZATION_ID,
           computeTargetId: `${COMPUTE_TARGET_ID}-${index}`,
@@ -515,8 +471,6 @@ describe("agentComponentInvocationsService.ingestPart index-key projection", () 
         })
       );
 
-      // The metric alone has no Datadog generator or monitor; this facet is
-      // what an operator can key an alert on.
       expect(mocks.logWarn).toHaveBeenCalledWith(
         INVOCATION_INDEX_KEY_PROJECTED_MESSAGE,
         expect.objectContaining({
@@ -538,7 +492,6 @@ describe("agentComponentInvocationsService.ingestPart index-key projection", () 
         installStatefulDb();
         await ingest(buildPart({ allItems: [item] }));
 
-        // Past both windows, so the next occurrence rolls them over.
         nowSpy.mockReturnValue(1000 + 10 * 60_000);
         installStatefulDb();
         await ingest(buildPart({ allItems: [item] }));
@@ -546,8 +499,6 @@ describe("agentComponentInvocationsService.ingestPart index-key projection", () 
         nowSpy.mockRestore();
       }
 
-      // `sum(occurrences)` still tracks every projected part: the suppressed
-      // one is carried by the rollup, not dropped.
       const rollups = projectionWarns().filter(
         (call) => call.aggregated === true
       );
@@ -581,24 +532,9 @@ function projectionEmissions(): unknown[] {
     .filter((arg) => arg?.metric === INDEX_KEY_PROJECTED_METRIC);
 }
 
-/**
- * ISS-8200: the invocation ingest resolving its parent session.
- *
- * The HIGHEST-CONSEQUENCE row of that ticket. `part.externalSessionId` is the
- * raw wire id, but the session ingest stores the column projected, so for every
- * re-keyed session the lookup missed and `ingestPart` answered
- * `SessionMissing` — a terminal reject, so the desktop dead-lettered the whole
- * invocation generation rather than retrying it.
- */
 describe("invocation session identity (ISS-8200)", () => {
   const LEGACY_RAW_SESSION_ID = "s".repeat(INDEX_KEY_MAX_BYTES + 1);
 
-  /**
-   * A part for an over-budget session id. `buildPart` hashes its generation id
-   * over the fixture's OWN session constant, so a custom id has to rebuild both
-   * hashes or the service rejects on the generation hash before it ever reaches
-   * the session lookup this case is about.
-   */
   function partForSession(externalSessionId: string) {
     const items = [buildItem()];
     const withoutHash = {
@@ -625,7 +561,6 @@ describe("invocation session identity (ISS-8200)", () => {
     } as AgentComponentInvocationSyncPart;
   }
 
-  /** Only the session lookup is re-pointed; the rest of the fixture stands. */
   function installSessionStoredUnder(storedKey: string) {
     const fixture = installStatefulDb();
     fixture.db.sessionDetail.findFirst.mockImplementation((args: never) => {
@@ -643,10 +578,6 @@ describe("invocation session identity (ISS-8200)", () => {
     return fixture;
   }
 
-  /**
-   * The historical probe takes ONE candidate per call, so it is keyed on the
-   * candidate it was handed rather than on a union list.
-   */
   function installHistoricalSessionsUnder(
     fixture: ReturnType<typeof installStatefulDb>,
     storedKeys: string[]
@@ -685,17 +616,6 @@ describe("invocation session identity (ISS-8200)", () => {
     });
   });
 
-  /**
-   * REPLACES "rejects a migrated identity with both raw and projected
-   * historical matches" (tamsinb, #8429). That expectation is obsoleted by
-   * this diff, not weakened: a raw row and a projected row for ONE id are the
-   * SAME session, and the module header above states that the projected key
-   * wins when both exist. The old union-`IN` probe counted the pair as two
-   * matches and failed its own `COUNT(*) = 1` guard, so a session that ingests
-   * fine on its original machine could NEVER ingest from the replacement one —
-   * it dead-lettered forever. The ordered walk resolves the pair the same way
-   * the sending-machine lookup does.
-   */
   it("resolves a raw and projected historical pair to the projected row", async () => {
     const fixture = installStatefulDb({ sessionExists: false });
     const projected = projectIndexKey(LEGACY_RAW_SESSION_ID).value;
@@ -708,20 +628,16 @@ describe("invocation session identity (ISS-8200)", () => {
       ok: true,
       value: { state: AgentComponentInvocationSyncAckState.Activated },
     });
-    // Precedence, not merely "one of them": the projected candidate is probed
-    // first and the raw one is never reached.
     expect(asked).toEqual([projected]);
     expect(fixture.generations[0]?.agentSessionId).toBe("session-artifact-0");
   });
 
   it("ingests a part for a session stored under its PROJECTED key", async () => {
-    // The post-ISS-8069 session: the wire id is raw, the row is projected.
     const projected = projectIndexKey(LEGACY_RAW_SESSION_ID).value;
     installSessionStoredUnder(projected);
 
     const result = await ingest(partForSession(LEGACY_RAW_SESSION_ID));
 
-    // Before this change every one of these answered SessionMissing.
     expect(result.ok).toBe(true);
   });
 
@@ -734,9 +650,6 @@ describe("invocation session identity (ISS-8200)", () => {
   });
 
   it("still rejects SessionMissing when no candidate holds the session", async () => {
-    // The widening must not manufacture a parent: a part for a session that
-    // genuinely does not exist must still be refused, or the desktop would
-    // stage invocations against nothing.
     installSessionStoredUnder("some-other-session");
 
     const result = await ingest(partForSession(LEGACY_RAW_SESSION_ID));

@@ -1,11 +1,3 @@
-/**
- * Spec-side controls for the gateway listen gate (ISS-10291).
- *
- * The gate itself is a main-process `-r` preload — see
- * `gateway-listen-gate-preload.cjs` for WHY the seam is there and what it does
- * and does not substitute. This module is the half the spec talks to.
- */
-
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ElectronApplication } from "@playwright/test";
@@ -14,17 +6,14 @@ import { PORT_PROBE_ORDER } from "../../../src/shared/contracts.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-/** The global the preload publishes its state on, in the MAIN process. */
 const GATE_KEY = "__clE2eGatewayListenGate";
 
 const GATE_MISSING = "the gateway listen gate preload was never installed";
 
-/** Installs the shared test-only gateway bind and discovery policy. */
 export function gatewayListenGateLaunchArgs(): string[] {
   return ["-r", path.join(__dirname, "gateway-listen-gate-preload.cjs")];
 }
 
-/** Uses existing gate metadata to isolate this caller-owned profile. */
 export function gatewayListenGateEnv(
   enabled: boolean,
   userDataDir: string
@@ -39,7 +28,6 @@ export function gatewayListenGateEnv(
   };
 }
 
-/** How many gateway listens are parked right now. */
 export function parkedGatewayListens(
   app: ElectronApplication
 ): Promise<number> {
@@ -58,7 +46,6 @@ export function parkedGatewayListens(
   );
 }
 
-/** Let boot bind the gateway; resolves with how many listens were parked. */
 export function releaseGatewayListen(
   app: ElectronApplication
 ): Promise<number> {

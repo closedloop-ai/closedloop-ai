@@ -1,18 +1,3 @@
-/**
- * Merged-PR dedupe across the WHOLE Delivery response (ISS-5411).
- *
- * PLN-1535 deduped merged PRs by identity but wired only the LOC-derived facets
- * to the deduped population, so one pull request carried by two projection rows
- * still counted twice in the headline count, its delta, the state and repo
- * splits, the daily trend, and every time-to-merge interval — and the response
- * stopped reconciling with itself ("Merged PRs 3" beside "Merged PRs scanned 2").
- * These cases pin the whole response on ONE population.
- *
- * A sibling file rather than more of `service.test.ts`: that module is
- * grandfathered over-size and shrink-only, and this is one cohesive concern
- * (same reasoning as `service-merged-loc.test.ts`).
- */
-
 import { GitHubPRState as ApiGitHubPRState } from "@repo/api/src/types/github";
 import {
   InsightsPeriod,
@@ -43,7 +28,6 @@ const NOW = new Date("2026-06-09T12:00:00.000Z");
 const HOUR = 3_600_000;
 const MERGED_AT = new Date("2026-06-08T00:00:00.000Z");
 
-/** The statement of the shared fold, with the window keys it was asked for. */
 function foldStatement(rawQueries: unknown[]) {
   return rawQueries
     .map(flattenRawSql)
@@ -55,11 +39,6 @@ function windowKeysAsked(rawQueries: unknown[]): string[] {
     Array.isArray(value) ? value.map(String) : []
   );
 }
-/**
- * One full merged-PR scan row (the `fetchMergedPrs` select shape), so the
- * shape lives once. The identity-only populations (closed / prior windows)
- * stay literal — they carry identity columns only, not this shape.
- */
 function mergedPrRow(
   overrides: Partial<{
     id: string;
@@ -97,10 +76,6 @@ beforeEach(() => {
 
 describe("insightsService.getDelivery — merged-PR dedupe (ISS-5411)", () => {
   it("counts pull requests, not projection rows, across every merged-PR facet", async () => {
-    // One pull request projected TWICE: the App-adopted row plus the repo-less
-    // twin `adoptRepolessPullRequestDetail` documents leaving untouched. The
-    // twin sits on a SECOND branch artifact, so before the fix it also
-    // contributed a DIFFERENT merge interval for the same PR.
     const twinOnSecondBranch = mergedPrRow({
       id: "pr-1-desktop",
       branchArtifactId: "b1-desktop",
@@ -127,8 +102,6 @@ describe("insightsService.getDelivery — merged-PR dedupe (ISS-5411)", () => {
       repository: { name: "web" },
       branchArtifact: { createdAt: new Date(MERGED_AT.getTime() - 4 * HOUR) },
     });
-    // The closed population carries the same duplicate shape: four rows for
-    // three pull requests, so the merge-rate denominator has to dedupe too.
     const closedIdentityRows = [
       {
         id: "closed-1-app",
@@ -162,8 +135,6 @@ describe("insightsService.getDelivery — merged-PR dedupe (ISS-5411)", () => {
     const { db, wheres } = makeFakeDb({
       mergedPrs: [twinOnSecondBranch, adoptedAppRow, otherPr],
       closedPrs: closedIdentityRows,
-      // Three merged ROWS in range for two pull requests; four closed rows for
-      // three.
     });
     vi.mocked(withDb).mockImplementation((cb) =>
       Promise.resolve(cb(db as never))
@@ -177,32 +148,23 @@ describe("insightsService.getDelivery — merged-PR dedupe (ISS-5411)", () => {
 
     expectAllOrgScoped(wheres);
 
-    // Headline count: the exact uncapped row count (3) minus the duplicate the
-    // scan can see. Was 3.
     const merged = result.kpis.find((k) => k.key === "merged");
     expect(merged?.value).toBe(2);
-    // FEA-2946's surface-agnostic twin reads the same population.
     expect(result.kpis.find((k) => k.key === "mergedCount")?.value).toBe(2);
 
-    // The reconciliation the issue was filed on: the headline count and the
-    // deduped scan population no longer contradict each other.
     expect(result.kpis.find((k) => k.key === "mergedPrsScanned")?.value).toBe(
       2
     );
 
-    // State distribution is sized from the same count. Was 3.
     expect(result.charts.prByState).toEqual([
       { key: ApiGitHubPRState.Merged, label: "Merged", value: 2 },
     ]);
 
-    // Daily trend: one bar of 2 on the merge day. Was 3.
     expect(
       result.charts.prTrend.points.find((point) => point.date === "2026-06-08")
         ?.values.merged
     ).toBe(2);
 
-    // Repo split: the twin shares acme/closedloop-ai with the row that
-    // survives, so case-folding the label alone never collapsed it. Was 2.
     expect(
       result.charts.prByRepo.find((bucket) => bucket.label === "closedloop-ai")
         ?.value
@@ -211,11 +173,6 @@ describe("insightsService.getDelivery — merged-PR dedupe (ISS-5411)", () => {
       result.charts.prByRepo.reduce((total, bucket) => total + bucket.value, 0)
     ).toBe(2);
 
-    // Time to merge: ONE interval per pull request — the raw population would
-    // have medianed [10h, 2h, 4h], counting PR 1 twice. The interval measures
-    // from the EARLIEST branch creation either twin carries (the desktop
-    // artifact's, 10h) rather than the dedupe winner's own 2h, so a fact about
-    // diff stats never decides a timing figure.
     expect(result.kpis.find((k) => k.key === "ttm")?.value).toBe(
       median([10 * HOUR, 4 * HOUR])
     );
@@ -231,26 +188,15 @@ describe("insightsService.getDelivery — merged-PR dedupe (ISS-5411)", () => {
       )
     ).toBe(2);
 
-    // Merge rate divides distinct pull requests by distinct pull requests:
-    // 2 merged / (2 merged + 3 closed) = 40%. The closed side is fed 4 rows for
-    // 3 pull requests, so the two other bases are both visibly wrong here —
-    // raw/raw reads 3/(3+4) = 43%, and deduping only the numerator reads
-    // 2/(2+4) = 33%, a rate the visible "Merged PRs 2" tile cannot reproduce.
     expect(result.kpis.find((k) => k.key === "merge-rate")?.value).toBe(40);
   });
 
   it("keeps a PR's merge interval when the dedupe winner was projected after the merge", async () => {
-    // The desktop twin observed the branch 10h before the merge and holds the
-    // only valid interval — but it is unsized, so it loses the dedupe.
     const twinObservedBeforeMerge = mergedPrRow({
       id: "pr-1-desktop",
       branchArtifactId: "b1-desktop",
       branchArtifact: { createdAt: new Date(MERGED_AT.getTime() - 10 * HOUR) },
     });
-    // The sized App row wins on diff stats alone, but its branch artifact
-    // materialized an hour AFTER the merge (Artifact.createdAt is
-    // @default(now()) — a fact about projection timing, not about the branch),
-    // so its own interval is negative and the >= 0 filter drops it.
     const winnerProjectedAfterMerge = mergedPrRow({
       id: "pr-1-app",
       githubId: "gh-1",
@@ -273,11 +219,6 @@ describe("insightsService.getDelivery — merged-PR dedupe (ISS-5411)", () => {
       NOW
     );
 
-    // Before the earliest-creation basis, the winner's negative interval was
-    // dropped and the PR vanished from the TTM population entirely:
-    // branchLifespan and meanTimeToMerge fell below mergedPrsScanned, and
-    // hasTtmEvidence flipped false so "Median time to merge" rendered
-    // unavailable beside a nonzero "Merged PRs".
     expect(result.kpis.find((k) => k.key === "ttm")?.value).toBe(10 * HOUR);
     expect(result.tileAvailability?.["kpi:ttm"]).toBe(
       InsightsTileAvailabilityState.Available
@@ -307,7 +248,6 @@ describe("insightsService.getDelivery — merged-PR dedupe (ISS-5411)", () => {
       branchArtifactId: "b9",
       repository: { name: "closedloop-ai" },
     });
-    // The prior window's population: three rows, two pull requests.
     const priorIdentityRows = [
       {
         id: "prior-1-app",
@@ -347,12 +287,8 @@ describe("insightsService.getDelivery — merged-PR dedupe (ISS-5411)", () => {
 
     const merged = result.kpis.find((k) => k.key === "merged");
     expect(merged?.value).toBe(1);
-    // 1 this window vs 2 pull requests last window = -50%. Against the raw
-    // prior ROW count of 3 the same window would have read -67%.
     expect(merged?.deltaPct).toBe(-50);
 
-    // ISS-12408: the prior window is asked of the same fold as the current one,
-    // in the same statement, so it is deduped by the same twin collapse.
     expect(windowKeysAsked(rawQueries)).toEqual(
       expect.arrayContaining(["current", "prior"])
     );
@@ -379,10 +315,6 @@ describe("insightsService.getDelivery — merged-PR dedupe (ISS-5411)", () => {
   });
 });
 
-// ISS-5411 gave buildPrByRepoBuckets a second parameter, so its cases moved
-// here from the grandfathered `service.test.ts` rather than being edited in
-// place — the shrink-only rule forbids that file growing, and the counts-vs-
-// labels split these now pin is this issue's concern.
 describe("buildPrByRepoBuckets", () => {
   const row = (
     overrides: Partial<{
@@ -402,16 +334,12 @@ describe("buildPrByRepoBuckets", () => {
 
   it("merges App + desktop lanes for one repo across casing", () => {
     const lanes = [
-      // App lane: canonical-case short name.
       row({ repository: { name: "Foo-Bar" } }),
-      // Desktop repo-less lane: lowercased owner/name for the SAME repo.
       row({ repositoryFullName: "acme/foo-bar" }),
-      // A different repo.
       row({ repository: { name: "Widgets" } }),
     ];
     const buckets = buildPrByRepoBuckets(lanes, lanes);
 
-    // One bucket for the shared repo (count 2), canonical casing preserved.
     expect(buckets).toContainEqual({ label: "Foo-Bar", value: 2 });
     expect(buckets).toContainEqual({ label: "Widgets", value: 1 });
     expect(buckets).toHaveLength(2);
@@ -424,9 +352,6 @@ describe("buildPrByRepoBuckets", () => {
   });
 
   it("keeps canonical casing supplied only by a row the dedupe dropped", () => {
-    // The repo-less desktop row can win the dedupe (it is the sized one), and
-    // it only knows the lowercased owner/name. Reading the label off the
-    // surviving rows alone would downgrade the bucket to "foo-bar".
     const survivor = row({ repositoryFullName: "acme/foo-bar" });
     const droppedAppTwin = row({ repository: { name: "Foo-Bar" } });
 

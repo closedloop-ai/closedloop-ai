@@ -2,18 +2,29 @@ import { BranchActivityEvidenceCompleteness } from "@repo/api/src/types/branch-a
 import { MonitoredSessionActivityEventKind } from "@repo/api/src/types/branch-activity-kind";
 import { MonitoredTargetDisposition } from "@repo/api/src/types/monitored-activity-target";
 import { ArtifactRefTargetKind } from "@repo/api/src/types/session-artifact-link";
+import {
+  METADATA_MESSAGES_TRUNCATED_KEY,
+  sessionTranscriptMessagesTruncated,
+} from "@repo/lib/session-trace/transcript";
+import { turnItemCostBreakpointsMs } from "@repo/lib/sessions/agent-session-detail-projection";
 import { log } from "@repo/observability/log";
 import { describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import {
   buildSessionDetailRecord,
   installDb,
 } from "@/__tests__/support/agent-sessions/service.test-harness";
+import { queryRawWithTokenEventBuckets } from "@/__tests__/support/agent-sessions/token-event-buckets.test-fixtures";
+import { readLogicalSessionExtraUsage } from "./logical-session-usage";
 import {
   findAgentSessionDetail,
+  projectAgentSessionDetail,
   readAgentSessionDetailInputs,
+  SESSION_DETAIL_LOGICAL_USAGE_READ_FAILED_EVENT,
   SESSION_DETAIL_READ_BATCH_SIZE,
   SESSION_IDENTITY_READ_BATCH_SIZE,
 } from "./session-detail-read";
+import { toDetailTurnSource } from "./synced-payload";
 
 vi.mock("@repo/database", async () => {
   const { databaseModuleMock } = await import(
@@ -22,12 +33,19 @@ vi.mock("@repo/database", async () => {
   return databaseModuleMock();
 });
 
+vi.mock("./logical-session-usage", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./logical-session-usage")>()),
+  readLogicalSessionExtraUsage: vi.fn(async () => new Map()),
+}));
+
 /**
  * ISS-9112: hydrating a Session detail used to be three queries PER session —
  * the stored row, its source artifact, and its transcript archive — so the
  * Branch merged trace paid three per linked session and nothing bounded the
  * total. The reads are keyed by session identity, so the whole set is now
- * resolved by three queries whatever its size.
+ * resolved by a fixed number of queries whatever its size. ISS-13749 retired
+ * the source-artifact read with the launch lineage, leaving the stored rows and
+ * the transcript archive; the cases pin that it is not issued at all.
  *
  * The expected counts below are literals written from that contract, not
  * derived from the population or from the code under test. The population sizes
@@ -35,7 +53,7 @@ vi.mock("@repo/database", async () => {
  * branch-sized set, where the per-session shape would issue 120.
  *
  * The stored-row read is the one that stays chunked — its select carries
- * `events` and `tokenEvents` bounded PER SESSION, so an unchunked `in` over an
+ * `events` bounded PER SESSION, so an unchunked `in` over an
  * unbounded population would materialize the whole corpus of relation rows at
  * once. Nothing is dropped; the chunk bounds memory, not the population.
  */
@@ -49,7 +67,7 @@ describe("readAgentSessionDetailInputs", () => {
     [1, 1],
     [40, 2],
   ])(
-    "resolves a %i-session population in %i stored-row read(s) and one of each companion read",
+    "resolves a %i-session population in %i stored-row read(s) and one transcript read",
     async (populationSize, expectedStoredRowReads) => {
       const ids = Array.from(
         { length: populationSize },
@@ -75,13 +93,10 @@ describe("readAgentSessionDetailInputs", () => {
       );
 
       expect(inputs.map((input) => input.record.artifactId)).toEqual(ids);
-      // The stored-row read is chunked (its select is wide), so it costs one read
-      // per chunk — never one per session. The companion reads are one each for
-      // the whole population, whatever its size.
       expect(sessionDetailFindMany).toHaveBeenCalledTimes(
         expectedStoredRowReads
       );
-      expect(artifactFindMany).toHaveBeenCalledTimes(1);
+      expect(artifactFindMany).not.toHaveBeenCalled();
       expect(transcriptFindMany).toHaveBeenCalledTimes(1);
     }
   );
@@ -104,7 +119,6 @@ describe("readAgentSessionDetailInputs", () => {
     expect(sessionDetailFindMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
-          // Duplicated ids collapse — a Branch can link the same session twice.
           artifactId: { in: ["session-0", "session-1"] },
           artifact: { is: { organizationId: ORGANIZATION_ID } },
         },
@@ -166,8 +180,6 @@ describe("readAgentSessionDetailInputs", () => {
       { includeActivitySegments: false, includeAuthoritativeCost: false }
     );
 
-    // The chunk bounds the STATEMENT, not the population: every requested
-    // session is still resolved.
     expect(inputs.map((input) => input.record.artifactId)).toEqual(ids);
     const expectedChunks = Math.ceil(
       populationSize / SESSION_IDENTITY_READ_BATCH_SIZE
@@ -176,9 +188,7 @@ describe("readAgentSessionDetailInputs", () => {
     expect(widestTranscriptPredicate(transcriptFindMany)).toBeLessThanOrEqual(
       SESSION_IDENTITY_READ_BATCH_SIZE
     );
-    // The source ids collapse to one distinct artifact here, so the id list
-    // cannot be read for chunk width — the call count is what proves the loop.
-    expect(artifactFindMany).toHaveBeenCalledTimes(expectedChunks);
+    expect(artifactFindMany).not.toHaveBeenCalled();
   });
 
   it("abandons the remaining chunks when the caller aborts mid-read", async () => {
@@ -205,21 +215,10 @@ describe("readAgentSessionDetailInputs", () => {
         { signal: controller.signal }
       )
     ).rejects.toThrow();
-    // Three chunks were due; the abort landed during the first, so the other
-    // two must never have been issued.
     expect(sessionDetailFindMany).toHaveBeenCalledTimes(1);
   });
 
-  /**
-   * ISS-7229 wiring, at the call site ISS-9112 moved it to. The precedence
-   * itself is pinned by `authoritative-cost-detail-resolution.test.ts`; what
-   * these two cases pin is that this read HANDS the stored column to the
-   * resolver. Dropping `storedCostUsd` from the call leaves that suite green
-   * while every desktop-reported figure silently reverts to the loop-event
-   * answer, which is the regression #6406 exists to prevent.
-   */
-  it("serves the stored column and never reads loop events for it", async () => {
-    const loopEventFindFirst = vi.fn().mockResolvedValue(null);
+  it("serves the stored column", async () => {
     installDb({
       sessionDetail: {
         findMany: vi
@@ -230,7 +229,6 @@ describe("readAgentSessionDetailInputs", () => {
       },
       artifact: { findMany: vi.fn().mockResolvedValue([]) },
       sessionTranscript: { findMany: vi.fn().mockResolvedValue([]) },
-      loopEvent: { findFirst: loopEventFindFirst },
     });
 
     const inputs = await readAgentSessionDetailInputs({
@@ -239,11 +237,9 @@ describe("readAgentSessionDetailInputs", () => {
     });
 
     expect(inputs[0]?.authoritativeCostUsd).toBe(1.234_567);
-    expect(loopEventFindFirst).not.toHaveBeenCalled();
   });
 
   it("keeps a stored ZERO, which is a reported measurement and not an absence", async () => {
-    const loopEventFindFirst = vi.fn().mockResolvedValue(null);
     installDb({
       sessionDetail: {
         findMany: vi
@@ -252,7 +248,6 @@ describe("readAgentSessionDetailInputs", () => {
       },
       artifact: { findMany: vi.fn().mockResolvedValue([]) },
       sessionTranscript: { findMany: vi.fn().mockResolvedValue([]) },
-      loopEvent: { findFirst: loopEventFindFirst },
     });
 
     const inputs = await readAgentSessionDetailInputs({
@@ -261,11 +256,9 @@ describe("readAgentSessionDetailInputs", () => {
     });
 
     expect(inputs[0]?.authoritativeCostUsd).toBe(0);
-    expect(loopEventFindFirst).not.toHaveBeenCalled();
   });
 
-  it("reports an empty column as unknown without reading loop events (ISS-12435)", async () => {
-    const loopEventFindFirst = vi.fn().mockResolvedValue(null);
+  it("reports an empty column as unknown (ISS-12435)", async () => {
     installDb({
       sessionDetail: {
         findMany: vi
@@ -274,7 +267,6 @@ describe("readAgentSessionDetailInputs", () => {
       },
       artifact: { findMany: vi.fn().mockResolvedValue([]) },
       sessionTranscript: { findMany: vi.fn().mockResolvedValue([]) },
-      loopEvent: { findFirst: loopEventFindFirst },
     });
 
     const inputs = await readAgentSessionDetailInputs({
@@ -283,7 +275,6 @@ describe("readAgentSessionDetailInputs", () => {
     });
 
     expect(inputs[0]?.authoritativeCostUsd).toBeNull();
-    expect(loopEventFindFirst).not.toHaveBeenCalled();
   });
 
   it("reads nothing for an empty population", async () => {
@@ -360,7 +351,9 @@ describe("findAgentSessionDetail untracked repositories (PLN-2061 M5)", () => {
       sessionDetail: {
         findMany: vi.fn().mockResolvedValue([sessionRecord("session-0")]),
       },
-      $queryRaw: vi.fn().mockRejectedValue(new Error("pool timeout")),
+      $queryRaw: queryRawWithTokenEventBuckets([], () =>
+        Promise.reject(new Error("pool timeout"))
+      ),
     });
 
     try {
@@ -377,6 +370,126 @@ describe("findAgentSessionDetail untracked repositories (PLN-2061 M5)", () => {
   });
 });
 
+describe("findAgentSessionDetail merged-row usage (ISS-12817)", () => {
+  it("serves the stored totals, and logs the failure, when the merged-row usage read fails", async () => {
+    const logError = vi.spyOn(log, "error").mockImplementation(() => undefined);
+    const failure = new Error("pool timeout");
+    vi.mocked(readLogicalSessionExtraUsage).mockRejectedValueOnce(failure);
+    const record = sessionRecord("session-0");
+    installDb({
+      sessionDetail: { findMany: vi.fn().mockResolvedValue([record]) },
+    });
+
+    try {
+      const detail = await findAgentSessionDetail({
+        id: "session-0",
+        organizationId: ORGANIZATION_ID,
+      });
+
+      expect(detail?.id).toBe("session-0");
+      expect(Number(record.inputTokens)).toBeGreaterThan(0);
+      expect(detail?.inputTokens).toBe(Number(record.inputTokens));
+      expect(detail?.outputTokens).toBe(Number(record.outputTokens));
+      expect(logError).toHaveBeenCalledWith(
+        SESSION_DETAIL_LOGICAL_USAGE_READ_FAILED_EVENT,
+        expect.objectContaining({
+          organizationId: ORGANIZATION_ID,
+          sessionId: "session-0",
+        })
+      );
+    } finally {
+      logError.mockRestore();
+    }
+  });
+});
+
+describe("findAgentSessionDetail metadata.messagesTruncated (ISS-12667)", () => {
+  const cappedMessages = Array.from({ length: 100 }, () => ({
+    role: "assistant",
+    timestamp: "2026-06-15T10:00:00.000Z",
+  }));
+
+  it.each([
+    ["serves a stored mark", { [METADATA_MESSAGES_TRUNCATED_KEY]: true }, true],
+    ["serves a row stored before the key existed as uncut", {}, false],
+  ])("%s", async (_name, extra, expected) => {
+    installDb({
+      sessionDetail: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            ...sessionRecord("session-0"),
+            metadata: { messages: cappedMessages, ...extra },
+          },
+        ]),
+      },
+    });
+
+    const detail = await findAgentSessionDetail({
+      id: "session-0",
+      organizationId: ORGANIZATION_ID,
+    });
+
+    expect(detail?.metadata?.messages).toHaveLength(100);
+    expect(sessionTranscriptMessagesTruncated(detail?.metadata)).toBe(expected);
+  });
+});
+
+describe("detail turn source (ISS-14591)", () => {
+  it("cuts the bucket breakpoints from the turn source it hands the projection, plus the loaded tiling", async () => {
+    const queryRaw = queryRawWithTokenEventBuckets([]);
+    installDb({
+      sessionDetail: {
+        findMany: vi.fn().mockResolvedValue([sessionRecordWithTurns()]),
+      },
+      $queryRaw: queryRaw,
+    });
+
+    const [input] = await readAgentSessionDetailInputs({
+      organizationId: ORGANIZATION_ID,
+      ids: ["session-0"],
+    });
+
+    expect(input?.turnSource.turnInput.events.length).toBe(2);
+    expect(bucketBreakpointsSent(queryRaw)).toEqual(
+      [
+        ...turnItemCostBreakpointsMs(
+          input?.turnSource.turnInput ?? {
+            events: [],
+            agents: [],
+          }
+        ),
+        TILING_START_MS,
+        TILING_END_MS,
+      ].map(BigInt)
+    );
+  });
+
+  it("projects turn items from the input's turn source, not a re-derivation of the record", () => {
+    const record = sessionRecordWithTurns();
+    const input = {
+      organizationId: ORGANIZATION_ID,
+      record: record as unknown as Parameters<
+        typeof projectAgentSessionDetail
+      >[0]["record"],
+      transcriptRows: [],
+      tokenEventBuckets: [],
+      authoritativeCostUsd: null,
+    };
+
+    const fromOwnSource = projectAgentSessionDetail({
+      ...input,
+      turnSource: toDetailTurnSource(input.record),
+    });
+    const fromEmptySource = projectAgentSessionDetail({
+      ...input,
+      turnSource: toDetailTurnSource({ ...input.record, events: [] }),
+    });
+
+    expect(fromOwnSource.turnItems?.length).toBeGreaterThan(0);
+    expect(fromEmptySource.turnItems).toEqual([]);
+  });
+});
+
 function sessionRecord(artifactId: string): Record<string, unknown> {
   return buildSessionDetailRecord({
     artifactId,
@@ -385,13 +498,6 @@ function sessionRecord(artifactId: string): Record<string, unknown> {
   });
 }
 
-/**
- * A session whose stored `authoritative_cost_usd` is what the caller says, as
- * the driver hands it back: a Decimal, not a number. The `@repo/database` mock
- * this suite installs carries no `Prisma.Decimal`, and the resolver only ever
- * calls `toNumber()` on the value, so that one method is the whole stand-in — a
- * real Decimal would add arithmetic nothing here reads.
- */
 function sessionRecordWithStoredCost(
   artifactId: string,
   storedCostUsd: number | null
@@ -404,7 +510,6 @@ function sessionRecordWithStoredCost(
   };
 }
 
-/** The most session identities any one transcript statement's `OR` carried. */
 function widestTranscriptPredicate(
   transcriptFindMany: ReturnType<typeof vi.fn>
 ): number {
@@ -425,4 +530,63 @@ function transcriptRow(artifactId: string, fileKey: string) {
     computeTargetId: "target-1",
     externalSessionId: `external-${artifactId}`,
   };
+}
+
+const TILING_START_MS = Date.parse("2026-05-20T17:00:00.000Z");
+const TILING_END_MS = Date.parse("2026-05-20T17:10:00.000Z");
+
+function sessionRecordWithTurns(): Record<string, unknown> {
+  return {
+    ...sessionRecord("session-0"),
+    events: [
+      storedEvent("p1", "UserPromptSubmit", "2026-05-20T17:01:00.000Z"),
+      storedEvent("t1", "PostToolUse", "2026-05-20T17:02:00.000Z"),
+    ],
+    activitySegmentRows: [
+      {
+        phase: "implement",
+        startMs: BigInt(TILING_START_MS),
+        endMs: BigInt(TILING_END_MS),
+        confidence: 0.6,
+        evidenceLayers: [],
+        classifierVersion: 1,
+        workItemRef: null,
+        subagentId: null,
+      },
+    ],
+  };
+}
+
+function storedEvent(
+  externalEventId: string,
+  eventType: string,
+  createdAt: string
+) {
+  return {
+    externalEventId,
+    agentExternalId: null,
+    eventType,
+    toolName: eventType === "PostToolUse" ? "Bash" : null,
+    eventCreatedAt: new Date(createdAt),
+  };
+}
+
+const bucketQuerySchema = z.object({
+  sql: z.string().includes("width_bucket("),
+  values: z.array(z.unknown()),
+});
+
+/** The breakpoints the token-event bucket statement was sent. */
+function bucketBreakpointsSent(queryRaw: ReturnType<typeof vi.fn>): bigint[] {
+  const bucketQuery = queryRaw.mock.calls
+    .map(([query]) => bucketQuerySchema.safeParse(query))
+    .find((parsed) => parsed.success);
+  const values = bucketQuery?.data?.values ?? [];
+  return z
+    .array(z.bigint())
+    .parse(
+      values.find(
+        (value) => z.array(z.bigint()).nonempty().safeParse(value).success
+      )
+    );
 }

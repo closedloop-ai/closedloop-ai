@@ -59,9 +59,6 @@ const MAX_EXAMPLE_CHARS = 320;
 const GENERAL_SUBAGENT_PATTERN = /general|explore/i;
 const TEST_SUBAGENT_PATTERN = /test|qa|review/i;
 const HARNESS_SIGNAL_PATTERN = /bash|exec_command|agent|task|mcp|skill/i;
-// Distinct harness work modes, each with the tool-name aliases that map to it.
-// `bash`/`exec_command` are both execution; `agent`/`task` are both delegation —
-// bucketing collapses those aliases so counting modes can't double-count them.
 const WORK_MODE_PATTERNS: Array<{ mode: string; pattern: RegExp }> = [
   { mode: "execution", pattern: /bash|exec_command|shell/i },
   { mode: "delegation", pattern: /agent|task/i },
@@ -80,9 +77,6 @@ const CD_AND_COMMAND_PATTERN = /^cd\s+\S+\s+&&\s+(.+)$/s;
 const WHITESPACE_PATTERN = /\s+/;
 const NON_SLUG_CHARACTER_PATTERN = /[^a-z0-9]+/g;
 const SLUG_EDGE_PATTERN = /^-|-$/g;
-// A skill slug is a short identifier (e.g. `git-diff`, `rg-search`); cap the
-// segment count so a malformed/blobby family can never expand into a giant
-// slugified identifier leaking into the skill name (FEA-3687).
 const SLUG_MAX_SEGMENTS = 4;
 
 type Candidate = {
@@ -92,28 +86,11 @@ type Candidate = {
   representativeCommands: string[];
 };
 
-/**
- * FEA-3265: build the day's coaching tips from a scored candidate POOL, not a
- * fixed one-per-category array.
- *
- * Every builder emits zero or more candidates across dimensions (context, wall
- * time, reuse/skill, output quality, cost, harness routing, resilience). Each
- * candidate carries a grounded impact score derived from the lookback metrics —
- * so a non-skill lever can and does outrank skill-creation when the user's
- * sessions say so; there is no forced skill-creation quota and no guaranteed
- * per-category slot. The pool is then ranked by impact with a diversity
- * guarantee (at most one tip per underlying lever) and the surfaced set is
- * presented most → least impactful, so "Tip 1 of N" is the strongest lever
- * (the deck shows one tip at a time from index 0, so every tip is equally
- * close to the CTA and the highest-impact one must not be buried).
- */
 export function buildAgentCoachingTips(
   input: AgentCoachingInput
 ): AgentCoachingTip[] {
   const analytics = input.analytics;
   const workflow = input.workflow;
-  // Bail before running any builders when there is no local evidence at all —
-  // otherwise we build a pool, filter it, and throw the result away.
   if (
     (analytics?.totalSessions ?? 0) === 0 &&
     (workflow?.stats.totalSessions ?? 0) === 0 &&
@@ -141,13 +118,6 @@ export function buildAgentCoachingTips(
     buildResilienceCandidate(input, feedbackInsights),
     buildWallTimeCandidate(input, metrics, feedbackInsights),
     buildCostCandidate(input, metrics, feedbackInsights),
-    // Capability-gap returns one candidate PER detected gap (not just the
-    // top one) so the dismiss/acted-today filter below runs before the
-    // one-per-lever contest in rankCandidatePool — a dismissed plan-mode gap
-    // must not suppress a live rtk or skills gap. `reuseTipActive` lets the
-    // skills gap defer to the token-efficiency reuse tip when that tip is
-    // already telling the user to promote a repeated pattern into a skill, so
-    // the deck never shows two "make a skill" tips (one Reuse, one Unused).
     ...buildCapabilityGapCandidates(input, metrics, {
       reuseTipActive: tokenEfficiency !== null,
     }),
@@ -166,11 +136,6 @@ export function buildAgentCoachingTips(
   return rankCandidatePool(eligible, AGENT_COACHING_DAILY_TIP_LIMIT);
 }
 
-/**
- * Tip ids that must never appear in a tip set — dismissed (forever) or acted on
- * today. Shared by the heuristic model AND the harness-generated path so a
- * non-compliant generator can't re-serve a tip the user already cleared.
- */
 export function excludedCoachingTipIds(
   feedback: AgentCoachingFeedbackEvent[],
   generatedAt: Date
@@ -190,13 +155,6 @@ export function excludedCoachingTipIds(
   return ids;
 }
 
-/**
- * FEA-4179: compute every per-lever adoption signal once from the user's input.
- * These are the SAME signals the deterministic seed builders compute for their
- * own gate — extracted here so the harness-generated path can gate any lever a
- * tip carries against real usage, using the shared `agent-coaching-lever-gate`
- * predicates (no duplicated thresholds).
- */
 function computeLeverSignals(
   input: AgentCoachingInput,
   metrics: AgentCoachingGroundedMetrics
@@ -246,9 +204,6 @@ function computeLeverSignals(
       totalTokens: metrics.totalTokens,
     },
     harnessDistinctModes: countDistinctWorkModes(harnessLikeSignals),
-    // The capability-gap lever is warranted iff the SAME detection the seed
-    // builder runs finds at least one genuine gap for these metrics, so both
-    // paths gate on identical evidence.
     hasCapabilityGap: buildCapabilityGapCandidates(input, metrics).length > 0,
     hasPeakFrustration: computePeakFrustration(input.recentEvents) != null,
     reuse: {
@@ -260,13 +215,6 @@ function computeLeverSignals(
   };
 }
 
-/**
- * FEA-4179: the set of levers the user's actual usage warrants — the SAME
- * per-lever gates the deterministic seed builders enforce. Used to drop
- * harness-generated tips for levers the metrics don't justify (e.g. a
- * "you're not using plan mode" tip shown to someone who is), so the generated
- * path can't bypass the determinism gates the seed path enforces.
- */
 export function warrantedLeversForInput(
   input: AgentCoachingInput
 ): Set<AgentCoachingLever> {
@@ -280,14 +228,6 @@ export function warrantedLeversForInput(
   return warranted;
 }
 
-/**
- * FEA-4179: drop harness-generated tips whose lever isn't in the pre-computed
- * warranted set (from `warrantedLeversForInput`). The caller computes the set
- * ONCE per load and reuses it across the bounded generation rounds — the input
- * is invariant across rounds, so recomputing the metrics/peak/reuse signals per
- * round would be wasted work. The tip→lever mapping is the canonical
- * `leverForCategory`.
- */
 export function filterGeneratedTipsByWarrantedLevers(
   tips: AgentCoachingTip[],
   warrantedLevers: Set<AgentCoachingLever>
@@ -297,15 +237,6 @@ export function filterGeneratedTipsByWarrantedLevers(
   );
 }
 
-/**
- * FEA-4179: drop harness-generated tips whose lever isn't warranted by the
- * user's real usage. A nonempty generated batch REPLACES the deterministically
- * gated seed tips, so without this a lever the model emits but the metrics don't
- * justify would reach the user — the exact determinism bypass this closes.
- * Reuses the seed gate (`warrantedLeversForInput`) so the two paths stay at
- * parity. Convenience wrapper over `filterGeneratedTipsByWarrantedLevers` for
- * single-batch callers (and tests); the generation loop hoists the set instead.
- */
 export function filterGeneratedTipsByAdoptionSignal(
   tips: AgentCoachingTip[],
   input: AgentCoachingInput
@@ -375,8 +306,6 @@ function buildContextCandidate(
       },
     ],
   };
-  // Impact scales with how far this user's sessions exceed the sprawl floor:
-  // heavier per-session event and token load = more to gain from a checkpoint.
   return toCandidate(
     tip,
     "context_hygiene",
@@ -398,10 +327,6 @@ function buildWorkflowCandidate(
     (sum, skill) => sum + skill.invocationCount,
     0
   );
-  // Workflow builder pulls the shared `reuse` lever on the repeated-command or
-  // skill-usage half of the gate; the token-efficiency builder covers the
-  // shell-tool fallback half. Gate through the SSOT so the generated `reuse`
-  // filter can't diverge.
   if (
     !reuseLeverWarranted({
       hasReusableCommandCandidate: Boolean(candidate),
@@ -453,10 +378,6 @@ function buildWorkflowCandidate(
       },
     ],
   };
-  // Reuse lever — impact scales with repetition volume (a workflow amortizes
-  // over every future run). Shares the `reuse` lever with the token-efficiency
-  // skill tip, so the ranker surfaces whichever repetition signal is stronger,
-  // not both.
   return toCandidate(
     tip,
     "reuse",
@@ -516,9 +437,6 @@ function buildAccuracyCandidate(
       },
     ],
   };
-  // Test-sequencing lever — impact scales with how skewed the delegation mix is
-  // toward exploration over test/review (more explore-heavy = more accuracy to
-  // gain by moving test design earlier).
   return toCandidate(
     tip,
     "test_sequencing",
@@ -535,11 +453,6 @@ function buildHarnessCandidate(
   const harnessLikeSignals = toolCounts.filter((tool) =>
     HARNESS_SIGNAL_PATTERN.test(tool.toolName)
   );
-  // Rank on DISTINCT work modes, not raw matching-tool rows: `bash` and
-  // `exec_command` are both the execution mode, `agent`/`task` are both
-  // delegation, so counting rows lets aliases inflate the routing signal. Bucket
-  // each matching tool into its work mode and dedupe before scoring/gating —
-  // deliberate routing only pays off when genuinely different modes are in play.
   const distinctModes = countDistinctWorkModes(harnessLikeSignals);
   if (!harnessRoutingLeverWarranted(distinctModes)) {
     return null;
@@ -583,8 +496,6 @@ function buildHarnessCandidate(
       },
     ],
   };
-  // Harness-routing lever — impact scales with how many distinct work modes the
-  // tool mix shows (more distinct modes = more to gain from deliberate routing).
   return toCandidate(
     tip,
     "harness_routing",
@@ -603,8 +514,6 @@ function buildTokenEfficiencyCandidate(
   const topShellTool = toolCounts.find((tool) =>
     SHELL_TOOL_PATTERN.test(tool.toolName)
   );
-  // Token-efficiency pulls the shared `reuse` lever on the shell-tool-fallback
-  // half of the gate (the workflow builder covers repeated-command/skill usage).
   if (
     !reuseLeverWarranted({
       hasReusableCommandCandidate: Boolean(candidate),
@@ -677,24 +586,12 @@ function buildTokenEfficiencyCandidate(
         label: "Apply skill",
         mode: "confirm_then_apply",
         safety: "moderate",
-        // A repeated-command wrapper is a single new skill file — the
-        // deterministic new-file install path (FEA-3687 #4).
         kind: "create-new-file",
         result: "Writes the approved skill after confirmation.",
       },
     ],
   };
-  // Reuse lever — impact scales with observed REPETITION AND the estimated
-  // per-call savings. Only a real repeated command family (`candidate.count`)
-  // is repetition; the `topShellTool` fallback is the aggregate shell-tool count
-  // across UNRELATED commands, so feeding it to the reuse scorer would let 80
-  // one-off shell calls rank like 80 repetitions of one probe (whitlockk review).
-  // When there is no repeated family, the reuse repetition signal is 0 and the
-  // tip stands on savings alone, so a genuinely-grounded lever outranks it.
   const repeatedCallCount = candidate?.count ?? 0;
-  // Skill-creation earns its rank here like any other lever: when repetition is
-  // thin, a stronger non-skill lever (cost, wall time, context) outranks it.
-  // Shares the `reuse` lever with the workflow tip.
   return toCandidate(
     tip,
     "reuse",
@@ -703,18 +600,11 @@ function buildTokenEfficiencyCandidate(
   );
 }
 
-// FEA-3399: turn the peak-frustration signal ("your biggest crash out") into a
-// constructive, evidence-first resilience tip. Emitted only when a confident
-// peak exists (computePeakFrustration returns null otherwise), reusing the same
-// zero-evidence discipline as the other builders — no forced/fake crash-out.
 function buildResilienceCandidate(
   input: AgentCoachingInput,
   feedbackInsights: FeedbackInsights
 ): AgentCoachingCandidate | null {
   const peak = computePeakFrustration(input.recentEvents);
-  // The resilience gate is "a confident peak exists" — the null check here IS
-  // that gate, mirrored in resilienceLeverWarranted for the generated path (the
-  // inline form is kept so TS narrows `peak` for the tip body below).
   if (!(peak && resilienceLeverWarranted(Boolean(peak)))) {
     return null;
   }
@@ -761,11 +651,6 @@ function buildResilienceCandidate(
       },
     ],
   };
-  // Resilience lever — impact scales with the peak intensity and the errors
-  // clustered around it. `peak.score` already FOLDS IN nearbyErrorCount (see
-  // computePeakFrustration), so pass the text-only frustration score
-  // (score − nearbyErrorCount) as the intensity input; otherwise the nearby
-  // errors would be counted twice and over-rank resilience (whitlockk review).
   const textFrustrationScore = peak.score - peak.nearbyErrorCount;
   return toCandidate(
     tip,
@@ -775,37 +660,8 @@ function buildResilienceCandidate(
   );
 }
 
-/**
- * A field that still looks like serialized JSON (a `{...}` object or `[...]`
- * array) after we've tried to pull a real command out of it. We must never
- * classify, slugify, or interpolate such a blob into prose — that leaked the
- * raw `{"session_id":…}` JSON and the `session-id-…-command-cd-skill`
- * identifier into the UI (FEA-3687). Trailing text after a close brace still
- * counts as blobby.
- */
 const JSON_BLOB_PATTERN = /^\s*[[{]/;
 
-/**
- * Pull the real shell command out of a shell/exec event. Prefers the parsed
- * `tool_input.command` (or `command`) from `event.data` when it is serialized
- * tool JSON; otherwise falls back to a plain `summary`/`data` string. Returns
- * null when nothing usable remains OR the recovered value still looks like a
- * JSON blob — so a malformed field can never reach the slug/name/prose path.
- *
- * ISS-6709: the recovered command is redacted HERE, before it is returned, and
- * this is the redaction boundary for every command-derived value on the coaching
- * seam. It has to happen at this choke point rather than at each emit site
- * because the family classifiers (`classifyCommand` for seed tips,
- * `commandFamily` for grounded metrics) read the command's FIRST TOKEN — so an
- * env-prefixed invocation (`OPENAI_API_KEY=<credential> curl …`) makes the
- * credential itself the family string, and the family is copied into the reuse
- * tip, its derived skill name, and `repeatedCommandFamilies` before any emit-site
- * redaction runs. Every consumer (`findReusableCommandCandidate`,
- * `computeRepeatedFamilies`, `sampledShellCommands`) goes through this function,
- * so redacting on the way out is what makes the guarantee hold for all of them.
- * Character counts derived from the result therefore measure the redacted
- * command — the string that actually reaches the provider.
- */
 export function extractShellCommand(
   event: AgentCoachingInput["recentEvents"][number]
 ): string | null {
@@ -821,13 +677,6 @@ export function extractShellCommand(
   return redactSecrets(trimmed);
 }
 
-/**
- * Best-effort parse of a serialized tool-event `data` string into its command.
- * Tool events serialize as `{"tool_input":{"command":"…"}}` (or a bare
- * `{"command":"…"}`); return that string. Returns null when `data` is absent,
- * not JSON, or carries no command field — the caller then falls back to a plain
- * string, and the JSON-blob guard drops anything still blobby.
- */
 function parseCommandFromEventData(data: string | null): string | null {
   if (!data) {
     return null;
@@ -871,15 +720,8 @@ function findReusableCommandCandidate(
     if (!(event.toolName && SHELL_TOOL_PATTERN.test(event.toolName))) {
       continue;
     }
-    // Extract the actual shell command, never a raw serialized event blob.
-    // `event.data` can be the whole tool event JSON
-    // (`{"session_id":…,"tool_input":{"command":"cd …"}}`); feeding that into
-    // classify/slug/prose is exactly what produced the garbled
-    // `session-id-…-command-cd-skill` identifier and JSON-in-a-sentence output.
     const command = extractShellCommand(event);
     if (!command) {
-      // No recoverable command text (blobby/empty field) — skip rather than
-      // slug or interpolate whatever raw string was there.
       continue;
     }
     const family = classifyCommand(command);
@@ -996,8 +838,6 @@ function truncateExample(value: string): string {
   return `${value.slice(0, MAX_EXAMPLE_CHARS)}... [truncated]`;
 }
 
-// FEA-2430: LOCAL calendar day (was UTC via toISOString) so "today" for tip
-// feedback suppression flips at the user's midnight, not at 00:00 UTC.
 function toDayKey(date: Date): string {
   return formatDateForInput(date);
 }
@@ -1017,23 +857,11 @@ function slugify(value: string): string {
   );
 }
 
-/**
- * Derive a clean, human skill name from a command family. Falls back to a
- * generic name when slugification yields nothing usable, so the "…-skill" name
- * is never empty or a raw blob.
- */
 function commandSkillName(pattern: string): string {
   const slug = slugify(pattern);
   return slug ? `${slug}-skill` : "reusable-command-skill";
 }
 
-/**
- * Count the DISTINCT harness work modes present in a set of harness-like tools.
- * A tool row is bucketed into the first work mode whose pattern it matches, and
- * only the number of distinct buckets is returned — so `bash` + `exec_command`
- * (both execution) count as ONE mode, not two, and aliases can't inflate the
- * routing signal (whitlockk review, FEA-3265).
- */
 function countDistinctWorkModes(tools: Array<{ toolName: string }>): number {
   const modes = new Set<string>();
   for (const tool of tools) {

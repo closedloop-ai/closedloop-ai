@@ -20,23 +20,6 @@ import { Input } from "@repo/design-system/components/ui/input";
 import { MoreHorizontalIcon } from "lucide-react";
 import { useState } from "react";
 
-/**
- * @file tag-columns.tsx
- * @description How a tag row RENDERS and is edited in place, extracted from
- * `tags-settings-tab.tsx` so the legacy Settings tab and the Settings v2 Tags
- * panel (ISS-8367) present one identical table.
- *
- * Presentation only. The v2 panel differs in what it does around the table —
- * it classifies its read instead of defaulting to `[]`, and it reports a failed
- * rename instead of letting the row silently revert — and none of that lives
- * here.
- *
- * `handlers` is OPTIONAL, and that is the read-only mode: omit it and the name
- * and colour cells render as plain text and a static swatch instead of an
- * editor and a picker. A caller that cannot establish the actor's `edit` grant
- * must not hand the user two live write controls (ISS-8367 review, bha_p0_f1).
- */
-
 function InlineNameEditor({
   value,
   onSave,
@@ -87,12 +70,6 @@ function InlineNameEditor({
   );
 }
 
-/**
- * The colour cell when the actor may not recolour. Reads
- * {@link TAG_COLOR_CLASSES}, the same map the picker's trigger uses, so the
- * read-only cell cannot drift from the editable one. Carries its own accessible
- * name because hue alone is not a statement (WCAG 1.4.1).
- */
 function TagColorSwatch({ color }: Readonly<{ color: TagColor }>) {
   return (
     <span className="inline-flex items-center gap-2">

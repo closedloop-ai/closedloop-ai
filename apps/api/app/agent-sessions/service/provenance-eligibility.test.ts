@@ -1,12 +1,3 @@
-/**
- * ISS-7234 — the provenance eligibility query.
- *
- * The two-org cases drive the REAL query against a fake that applies Prisma's
- * own semantics: an absent `where` key constrains nothing. So deleting
- * `organizationId` from the production where clause makes org-B rows match and
- * turns the isolation tests red, which is the only thing that makes them
- * coverage rather than decoration (apps/api/AGENTS.md).
- */
 import { ArtifactType, LinkType } from "@repo/api/src/types/artifact";
 import {
   BranchLifecycleBoundaryKind,
@@ -68,18 +59,11 @@ type LinkRow = {
   linkType: string;
   sourceId: string;
   sourceOrganizationId: string;
-  /** Absent means a SESSION-typed source artifact. */
   sourceType?: string;
-  /** The `artifact_links.branch_participation` column; null on legacy rows. */
   branchParticipation?: string | null;
   metadata: unknown;
 };
 
-/**
- * Every link row targets ARTIFACT_A. Two of them are the cross-org vectors: one
- * whose LINK belongs to org B, one whose link is org A's but whose SOURCE
- * session belongs to org B. Both must be invisible to an org-A caller.
- */
 const LINK_ROWS: LinkRow[] = [
   {
     organizationId: ORG_A,
@@ -289,13 +273,6 @@ function usageMatches(row: UsageRow, where: Record<string, unknown>): boolean {
   return true;
 }
 
-/**
- * Prisma projects EXACTLY the columns `select` names, so a column the production
- * query forgets to select is absent from the row rather than silently present.
- * Honoring that here is what makes the branch-participation cases coverage: drop
- * `branchParticipation` from the real `select` and the column-sourced reviewer
- * disappears from the eligible set again.
- */
 const LINK_ROW_COLUMNS: Record<string, (row: LinkRow) => unknown> = {
   sourceId: (row) => row.sourceId,
   linkType: (row) => row.linkType,
@@ -389,12 +366,6 @@ describe("classifySessionLinkKind (ISS-7234 AC1)", () => {
   });
 });
 
-/**
- * `slug-links.ts` writes `role`/`method` on every row and `relation` only when
- * the extractor had one, so a relation-less link is COMMON, not merely legacy.
- * Reporting those as `reference` would assert "named in prose" about a link the
- * session actually read as input.
- */
 describe("classifySessionLinkKind — relation-less links (ISS-7234 AC1)", () => {
   it("uses the stated role when the link carries no relation", () => {
     const kindForRole = (role: string) =>
@@ -443,15 +414,6 @@ describe("classifySessionLinkKind — relation-less links (ISS-7234 AC1)", () =>
   });
 });
 
-/**
- * A branch/PR link states participation in FIVE places, not one: the
- * `branch_participation` column, `relationTypes`, `relation`, `method`, and
- * `branchLifecycleEvents`. `deriveBranchParticipationFromMetadata` is the
- * canonical reader of those, and it already calls `relation: workspace` +
- * `method: pr_review_feedback_command` REVIEWED participation. Classifying that
- * link as usage here made it fail `RELATED_SESSION_ELIGIBLE_KINDS` and vanish
- * from Related Sessions — a false negative that renders as an empty list.
- */
 describe("classifySessionLinkKind — branch participation (ISS-7234)", () => {
   it("classifies a review-feedback link whose relation is workspace as a comment", () => {
     expect(
@@ -675,7 +637,6 @@ describe("listEligibleSessionArtifactIds — two-org isolation (ISS-7234 AC4)", 
     expect(ids).not.toContain(SESSION_FOREIGN_LINK);
     expect(ids).not.toContain(SESSION_FOREIGN_SOURCE);
     expect(ids).not.toContain(SESSION_FOREIGN_INVOKER);
-    // Positive sibling: an empty result would satisfy the three lines above.
     expect(ids).toContain(SESSION_CONTRIBUTOR);
     expect(ids).toContain(SESSION_INVOKER_ONLY);
   });
@@ -687,8 +648,6 @@ describe("listEligibleSessionArtifactIds — two-org isolation (ISS-7234 AC4)", 
       kinds: RELATED_SESSION_ELIGIBLE_KINDS,
     });
 
-    // DOC_SOURCE is org A and carries a `created` relation, so only the
-    // source-type predicate keeps it out of a Related Sessions answer.
     expect(ids).not.toContain(DOC_SOURCE);
     expect(ids).toContain(SESSION_CONTRIBUTOR);
   });

@@ -3,7 +3,7 @@ import sitemap from "@/app/sitemap";
 import { blogPosts } from "@/lib/blog";
 import { locales } from "@/lib/site";
 
-const STATIC_ROUTE_COUNT = 5;
+const STATIC_ROUTE_COUNT = 6;
 const HOST = "closedloop.ai";
 
 afterEach(() => {
@@ -13,8 +13,6 @@ afterEach(() => {
 test("lists nothing at all when no production host is set", () => {
   vi.stubEnv("VERCEL_PROJECT_PRODUCTION_URL", "");
 
-  // Every entry is an absolute URL, so with no base there is nothing to list —
-  // an entry with a relative or guessed host is worse than no sitemap.
   expect(sitemap()).toEqual([]);
 });
 
@@ -53,4 +51,12 @@ test("dates a blog entry from its publishedAt, not the run clock", () => {
   );
 
   expect(entry?.lastModified).toEqual(new Date(post.publishedAt));
+});
+
+test("lists the contact page the footer links to", () => {
+  vi.stubEnv("VERCEL_PROJECT_PRODUCTION_URL", HOST);
+
+  expect(
+    sitemap().some((entry) => new URL(entry.url).pathname === "/contact")
+  ).toBe(true);
 });

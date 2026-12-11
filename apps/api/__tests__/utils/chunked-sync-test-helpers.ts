@@ -1,16 +1,3 @@
-/**
- * Shared integration-test fixtures for the chunked agent-session sync suites
- * (`__tests__/integration/chunked-sync-repair.integration.test.ts` and
- * `chunked-sync-atomic-apply.integration.test.ts`). Both drive the REAL cloud
- * ingress contract (`parseDesktopAgentSessionsPayload` +
- * `agentSessionsService.upsertSessions`) against Postgres and read the persisted
- * `agent_session_events` + revision/marker columns back directly, so atomicity
- * and repair are proven by the STORE, not by logs.
- *
- * Parameterized by external session id / display name / batch id so each suite
- * keeps its own identity while sharing the chunk builder, ingress helper,
- * compute-target factory, and persisted-state reader.
- */
 import {
   AGENT_SESSION_SYNC_SCHEMA_VERSION,
   AgentSessionSyncMode,
@@ -35,47 +22,16 @@ export type PersistedChunkState = {
   pendingChunkReceived: number | null;
 };
 
-/** Build `evt-0 … evt-(count-1)` external event ids. */
 export function buildEventIds(count: number): string[] {
   return Array.from({ length: count }, (_, i) => `evt-${i}`);
 }
 
-/**
- * Build one chunk of an oversized session. Every chunk replicates the session
- * metadata + revision (as the desktop chunker does) and carries a disjoint slice
- * of the event ids plus its `{ index, total }` marker.
- *
- * ISS-8131 made `chunk` and `dataRevision` optional so the same builder can
- * express the UNCHUNKED, revision-less whole-session payload an older desktop
- * sends. Both are omitted from the built object when absent, never emitted as
- * `undefined`.
- */
 export function buildSessionChunk(params: {
   externalSessionId: string;
   name: string;
   eventIds: string[];
-  /** Omit for an UNCHUNKED whole-session payload (ISS-8131). */
   chunk?: ChunkMeta | null;
-  /**
-   * Omit for a payload that carries NO `dataRevision` — the `.nullish()` wire
-   * shape an older desktop sends (ISS-8131). The key is left off the built
-   * object entirely rather than set to `undefined`, so the payload is a genuine
-   * omission on the wire.
-   *
-   * Passing `null` MEANS omit and builds the same object — this helper cannot
-   * express an explicit `"dataRevision": null` on the wire, which `.nullish()`
-   * also accepts. No behavioural gap today (every consumer tests `== null`),
-   * but do not read a null-passing case as coverage of the explicit-null shape.
-   */
   dataRevision?: number | null;
-  /**
-   * ISS-10259: the tiling stream, paginated independently of the events one.
-   * OMITTED when absent, because an absent key and an explicit `[]` mean
-   * different things to the receiver — the first leaves the stored tiling
-   * alone, the second is the clear `createChunkBuilders.baseFor` stamps on
-   * every non-tiling chunk of a paginated tiling. A caller that wants the clear
-   * must pass `[]` explicitly.
-   */
   activitySegmentRows?: readonly Record<string, unknown>[];
 }): Record<string, unknown> {
   return {
@@ -105,39 +61,13 @@ export function buildSessionChunk(params: {
   };
 }
 
-/**
- * Push one built chunk through the real cloud ingress contract and apply it. A
- * fixture build error (payload rejected by the parser) is a thrown Error, not a
- * product assertion, so this helper does no `expect` — the suites own the
- * behavioural assertions.
- *
- * Resolves to the batch's `persistedSessionIds` — the SERVER-TRUTH ack echo the
- * desktop outbox clears its row on. A chunk the gate skipped as foreign reports
- * `persisted: false` and is withheld from that list, so a suite can assert the
- * outbox actually drains rather than inferring it from the stored rows.
- */
 export async function ingestChunk(
   context: ChunkSyncContext,
   batchId: string,
   chunk: Record<string, unknown>,
-  // ISS-4754: both envelope fields this helper used to hardcode are now
-  // overridable, because the golden corpus declares different ones — its frozen
-  // fixtures carry their own `schemaVersion` and are ingested as `Backfill`,
-  // whereas the synthetic chunk suites are v-current `Incremental`. Additive and
-  // defaulted, so every existing caller keeps its exact previous wire shape.
   envelope: {
     schemaVersion?: number;
     syncMode?: AgentSessionSyncMode;
-    /**
-     * ISS-8131: opt into the row-level ack (build #4862 and newer). OMITTED by
-     * default, which is the pre-#4862 shape every caller before this parameter
-     * existed was sending — so existing suites keep their exact wire payload.
-     *
-     * It changes behaviour, not just the echo: a HOLD is only expressible to a
-     * client that echoes accepted ids, so the cloud's held arms are reachable
-     * ONLY with this set. A suite that leaves it off is testing the legacy
-     * client, whatever else it asserts.
-     */
     wantsAcceptedSessionIds?: boolean;
   } = {}
 ): Promise<string[]> {
@@ -163,7 +93,6 @@ export async function ingestChunk(
   return persistedSessionIds;
 }
 
-/** Create a compute target for the org/user under test. */
 export async function createComputeTarget(
   organizationId: string,
   userId: string,
@@ -183,11 +112,6 @@ export async function createComputeTarget(
   return target.id;
 }
 
-/**
- * Read the persisted event ids + committed revision + staged chunk-sequence
- * marker for a session. Returns `null` when no SessionDetail row exists (e.g. a
- * foreign lone chunk that was skipped before any row was created).
- */
 export async function readPersistedChunkState(
   computeTargetId: string,
   externalSessionId: string
@@ -227,17 +151,6 @@ export async function readPersistedChunkState(
   };
 }
 
-/**
- * ISS-10259: the stored tiling's `startMs` values for a session, ascending.
- *
- * Resolved through `(computeTargetId, externalSessionId)` rather than a held
- * artifact id ON PURPOSE — the ISS-8604 create-arm race replaces the artifact
- * mid-sequence, and a reader pinned to the pre-sweep id would report the swept
- * row's tiling (i.e. nothing) whatever the new row holds.
- *
- * `null` when the session has no SessionDetail row at all, so an absent row and
- * a stored-but-empty tiling stay distinguishable.
- */
 export async function readPersistedTilingStartsMs(
   computeTargetId: string,
   externalSessionId: string

@@ -1,7 +1,8 @@
+import { REALTIME_TOKEN_TTL_SECONDS } from "@repo/realtime-contract/token";
 import type pg from "pg";
 import { applyUpdate, Doc, encodeStateAsUpdate } from "yjs";
+import { HEALTH_PROBE_TIMEOUT_MS } from "../http/health-probe";
 
-/** The stored Yjs state, or `null` for a document never stored. */
 export async function loadDocumentState(
   pool: pg.Pool,
   name: string
@@ -13,11 +14,6 @@ export async function loadDocumentState(
   return rows[0] ? new Uint8Array(rows[0].state) : null;
 }
 
-/**
- * Merges `update` into the stored state, never overwriting it, so a save from
- * a stale copy cannot drop updates another writer stored, including when two
- * first saves of a document race or the row is deleted mid-save.
- */
 export async function saveDocumentState(
   pool: pg.Pool,
   name: string,
@@ -26,13 +22,19 @@ export async function saveDocumentState(
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    let attempt = 0;
-    while (!(await insertOrMerge(client, name, update))) {
-      attempt += 1;
-      if (attempt >= SAVE_ATTEMPTS) {
-        throw new Error(
-          `document_state row ${name} was deleted under ${SAVE_ATTEMPTS} consecutive saves`
-        );
+    await client.query(
+      "SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))",
+      [name]
+    );
+    if (!(await isDocumentDeleted(client, name))) {
+      let attempt = 0;
+      while (!(await insertOrMerge(client, name, update))) {
+        attempt += 1;
+        if (attempt >= SAVE_ATTEMPTS) {
+          throw new Error(
+            `document_state row ${name} was deleted under ${SAVE_ATTEMPTS} consecutive saves`
+          );
+        }
       }
     }
     await client.query("COMMIT");
@@ -44,12 +46,6 @@ export async function saveDocumentState(
   }
 }
 
-/**
- * Removes a document's stored state; `true` when a row existed. The delete
- * sticks only once the document is unloaded, because the next store of a
- * loaded document re-inserts the row: the delete command (ISS-12506) must
- * close the document's connections and unload it before calling this.
- */
 export async function deleteDocumentState(
   pool: pg.Pool,
   name: string
@@ -72,27 +68,8 @@ export async function documentStateExists(
   return (rowCount ?? 0) > 0;
 }
 
-export async function listDocumentNames(
-  pool: pg.Pool,
-  after: string | undefined,
-  limit: number
-): Promise<string[]> {
-  const { rows } = await pool.query<{ name: string }>(
-    `SELECT name FROM document_state
-     WHERE ($1::text IS NULL OR name > $1)
-     ORDER BY name
-     LIMIT $2`,
-    [after ?? null, limit]
-  );
-  return rows.map((row) => row.name);
-}
-
 const SAVE_ATTEMPTS = 3;
 
-/**
- * Inserts the row or merges into the locked one; `false` when a delete
- * committed between the insert's conflict and the lock, so nothing was stored.
- */
 async function insertOrMerge(
   client: pg.PoolClient,
   name: string,
@@ -123,10 +100,6 @@ async function insertOrMerge(
   return true;
 }
 
-/**
- * Applies both states to one garbage-collecting doc rather than
- * `mergeUpdates`, which keeps the content of text a later state deleted.
- */
 function merged(stored: Uint8Array, update: Uint8Array): Uint8Array {
   const doc = new Doc({ gc: true });
   try {
@@ -137,3 +110,78 @@ function merged(stored: Uint8Array, update: Uint8Array): Uint8Array {
     doc.destroy();
   }
 }
+
+export async function loadDocumentStateUnlessDeleted(
+  pool: pg.Pool,
+  name: string
+): Promise<Uint8Array | null> {
+  const { rows } = await pool.query<{ state: Buffer }>(
+    `SELECT state FROM document_state
+     WHERE name = $1 AND NOT EXISTS (${DELETED_WITHIN_TTL})`,
+    [name, DELETED_DOCUMENT_TTL_SECONDS]
+  );
+  return rows[0] ? new Uint8Array(rows[0].state) : null;
+}
+
+export async function markDocumentDeleted(
+  pool: pg.Pool,
+  name: string
+): Promise<void> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(
+      "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+      [name]
+    );
+    await client.query(
+      `INSERT INTO deleted_document (name) VALUES ($1)
+       ON CONFLICT (name) DO UPDATE SET deleted_at = EXCLUDED.deleted_at`,
+      [name]
+    );
+    await client.query(
+      `DELETE FROM deleted_document
+       WHERE name IN (
+         SELECT name FROM deleted_document
+         WHERE deleted_at <= now() - $1 * interval '1 second'
+         FOR UPDATE SKIP LOCKED
+       )`,
+      [DELETED_DOCUMENT_TTL_SECONDS]
+    );
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export async function isDocumentDeleted(
+  queryable: pg.Pool | pg.PoolClient,
+  name: string
+): Promise<boolean> {
+  const { rowCount } = await queryable.query(DELETED_WITHIN_TTL, [
+    name,
+    DELETED_DOCUMENT_TTL_SECONDS,
+  ]);
+  return (rowCount ?? 0) > 0;
+}
+
+export async function isDocumentDeletedBounded(
+  pool: pg.Pool,
+  name: string
+): Promise<boolean> {
+  const query = {
+    text: DELETED_WITHIN_TTL,
+    values: [name, DELETED_DOCUMENT_TTL_SECONDS],
+    query_timeout: HEALTH_PROBE_TIMEOUT_MS,
+  };
+  const { rowCount } = await pool.query(query);
+  return (rowCount ?? 0) > 0;
+}
+
+export const DELETED_DOCUMENT_TTL_SECONDS = REALTIME_TOKEN_TTL_SECONDS;
+
+const DELETED_WITHIN_TTL = `SELECT 1 FROM deleted_document
+  WHERE name = $1 AND deleted_at > now() - $2 * interval '1 second'`;

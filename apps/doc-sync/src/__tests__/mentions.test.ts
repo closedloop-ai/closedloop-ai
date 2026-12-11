@@ -8,7 +8,6 @@ import { describe, expect, it } from "vitest";
 import { Doc, XmlElement, XmlText } from "yjs";
 import { currentMentions } from "../callbacks/mentions";
 
-/** A paragraph of text and inline mention nodes, as y-prosemirror stores them. */
 function paragraph(
   ...children: (string | { node: LiveblocksSchemaName; id: string })[]
 ): XmlElement {

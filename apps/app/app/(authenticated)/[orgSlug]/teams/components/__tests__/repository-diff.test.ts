@@ -1,6 +1,9 @@
+import {
+  TeamModalTab,
+  useTeamModal,
+} from "@repo/app/teams/components/use-team-modal";
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { TeamModalTab, useTeamModal } from "../use-team-modal";
 import {
   addMemberMutation,
   addRepoMutation,
@@ -8,7 +11,6 @@ import {
   deleteTeamMutation,
   GITHUB_REPO_B,
   MEMBER_OWNER,
-  mockNavigate,
   mockUseCurrentUser,
   mockUseOrganizationUsers,
   mockUseTeamMembers,
@@ -22,14 +24,6 @@ import {
   updateRoleMutation,
   updateTeamMutation,
 } from "./support/use-team-modal-mocks";
-
-vi.mock("@repo/navigation/use-navigation", () => ({
-  useNavigation: () => ({ navigate: mockNavigate }),
-}));
-
-vi.mock("@/hooks/use-org-slug", () => ({
-  useOrgSlug: () => "acme",
-}));
 
 vi.mock("@repo/app/users/hooks/use-users", () => ({
   useCurrentUser: () => mockUseCurrentUser(),
@@ -78,7 +72,6 @@ describe("useTeamModal — repository staging", () => {
     act(() => {
       result.current.stageAddRepo(GITHUB_REPO_B);
     });
-    // The guard against staging before hydration keeps this a no-op.
     expect(result.current.repoDrafts).toBeNull();
 
     act(() => {
@@ -133,7 +126,6 @@ describe("useTeamModal — repository staging", () => {
     const newPrimary = drafts.find((d) => d.draftId === newDraftId);
 
     expect(previousPrimary).toMatchObject({ isPrimary: false });
-    // Un-primarying does not also clear isDefaultSelected.
     expect(previousPrimary).toMatchObject({ isDefaultSelected: true });
     expect(newPrimary).toMatchObject({
       isPrimary: true,
@@ -158,10 +150,6 @@ describe("useTeamModal — repository staging", () => {
   });
 });
 
-// ISS-9895, the repositories twin of ISS-9805. The read's outcomes are asserted
-// together so none can pass by collapsing into another. The stale case is why
-// the guard reads `isLoadingError` and not `isError`: a refetch failure still
-// carries the last successful list.
 describe("useTeamModal — repositories read outcomes", () => {
   function openRepositoriesTab() {
     const rendered = renderHook(() =>

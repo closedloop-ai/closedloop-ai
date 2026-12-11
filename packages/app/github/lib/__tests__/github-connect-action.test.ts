@@ -99,13 +99,6 @@ describe("resolveGitHubDataConnected", () => {
   });
 });
 
-/**
- * ISS-7866 added this resolver so every gated surface answers ONE question from
- * ONE place. Two surfaces used to answer it differently on the same evidence:
- * the dashboard gated on an unread status and prompted forever, while the
- * Sessions strip refused to prompt on anything but a definite absence and
- * showed a bare dash.
- */
 describe("isLegacyGitHubInstallationStatus", () => {
   it("recognises a payload that carries only the legacy installation field", () => {
     expect(isLegacyGitHubInstallationStatus({ connected: false })).toBe(true);
@@ -141,11 +134,6 @@ describe("resolveGitHubGateConnected", () => {
   ] as const)(
     "answers a definite false while signed out, given %s",
     (_label, status) => {
-      // Signed out is a FACT, not an unknown: with no session there is no user
-      // grant and no org installation to read, and the status fetch that would
-      // say so returns null and never resolves. Asserted across all three status
-      // shapes because the session is what decides this — a resolver that
-      // consulted the payload first would pass on the `null` row alone.
       expect(resolveGitHubGateConnected({ authenticated: false, status })).toBe(
         false
       );
@@ -180,9 +168,6 @@ describe("resolveGitHubGateConnected", () => {
   ] as const)(
     "keeps a %s status UNKNOWN while signed in, so an unread read never prompts",
     (_label, status) => {
-      // The half ISS-5958 established and ISS-7866 deliberately left intact:
-      // signed in, the status is the only evidence there is, so an unlanded read
-      // must not be reported as a disconnection.
       expect(
         resolveGitHubGateConnected({ authenticated: true, status })
       ).toBeUndefined();
@@ -309,10 +294,6 @@ describe("resolveGitHubConnectPromptAction", () => {
   it.each([GitHubConnectAction.Connect, GitHubConnectAction.SignUp, null])(
     "falls back to a first-time connect for %s",
     (action) => {
-      // The prompt renders only behind a session, so `SignUp` cannot reach it,
-      // and a `null` action means connected-or-unknown. Offering a connect the
-      // user may not need beats telling someone their access broke when it did
-      // not.
       expect(resolveGitHubConnectPromptAction(action)).toBe(
         GitHubConnectAction.Connect
       );
@@ -327,21 +308,14 @@ describe("GITHUB_CONNECT_PROMPT_COPY", () => {
 
     expect(reconnect.heading).not.toBe(connect.heading);
     expect(reconnect.body).not.toBe(connect.body);
-    // NOT the button: it names the browser handoff, which is the same event for
-    // both, so both say it the same way. The gated CTAs are where the verbs
-    // differ, and `GITHUB_CONNECT_COPY` above asserts those are all distinct.
     expect(reconnect.ctaLabel).toBe(connect.ctaLabel);
   });
 
   it("keeps the reconnect prompt off first-time-setup framing", () => {
-    // A user whose grant expired is repairing access, not setting up: "finish
-    // setup" reads to them as the app having lost work they already did.
     const reconnect = GITHUB_CONNECT_PROMPT_COPY[GitHubConnectAction.Reconnect];
     const connect = GITHUB_CONNECT_PROMPT_COPY[GitHubConnectAction.Connect];
 
     expect(reconnect.heading).not.toMatch(SETUP_FRAMING_RE);
-    // And no eyebrow at all: that slot is a progress marker for a flow with
-    // steps, which a repair does not have.
     expect(reconnect.eyebrow).toBeUndefined();
     expect(connect.eyebrow).toMatch(SETUP_FRAMING_RE);
   });
@@ -349,11 +323,6 @@ describe("GITHUB_CONNECT_PROMPT_COPY", () => {
 
 describe("GITHUB_CONNECT_COPY", () => {
   it("words a reconnect apart from a first-time connect", () => {
-    // Narrowed by ISS-7866 from "every action's label is unique". SignUp no
-    // longer has a label of its own — see the case below — so uniqueness now
-    // binds the pair that still must not read alike: a user repairing a broken
-    // grant and a user who never had one are in different situations, and
-    // "Connect" at someone whose access just lapsed reads as losing their setup.
     expect(
       GITHUB_CONNECT_COPY[GitHubConnectAction.Reconnect].ctaLabel
     ).not.toBe(GITHUB_CONNECT_COPY[GitHubConnectAction.Connect].ctaLabel);
@@ -363,10 +332,6 @@ describe("GITHUB_CONNECT_COPY", () => {
   });
 
   it("gives a signed-out card the same verb as a signed-in one (ISS-7866)", () => {
-    // Pinned, not merely tolerated: the `pre-auth-desktop-onboarding` prototype
-    // shows "Connect GitHub" on a gated card with `signedIn={false}`, so a
-    // reader who signs in must not watch the ask change words underneath them.
-    // Restoring a distinct sign-up verb here is what this case exists to catch.
     expect(GITHUB_CONNECT_COPY[GitHubConnectAction.SignUp].ctaLabel).toBe(
       GITHUB_CONNECT_COPY[GitHubConnectAction.Connect].ctaLabel
     );
@@ -386,10 +351,6 @@ describe("GITHUB_CONNECT_COPY", () => {
   it.each(Object.values(GitHubConnectAction))(
     "opens every %s explanation with that action's own verb",
     (action) => {
-      // The Insights banner and the gated card sit beside the same control, so a
-      // reader must not see two verbs for one click. Before ISS-5958 the banner
-      // line was a literal at the call site and said "Connect GitHub" whatever the
-      // button offered.
       const copy = GITHUB_CONNECT_COPY[action];
 
       expect(copy.gatedMetricExplanation.startsWith(copy.ctaLabel)).toBe(true);

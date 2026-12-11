@@ -1,9 +1,3 @@
-/**
- * ISS-12471 (marisol cid 4273664871): the shell holds ONE route-scroller slot and
- * keep-alive leaves every visited panel mounted and rendering, so whether a
- * hidden band can reach that slot is decided here and nowhere else.
- */
-
 import { render } from "@testing-library/react";
 import { useEffect } from "react";
 import { describe, expect, it, vi } from "vitest";
@@ -78,7 +72,6 @@ function renderPanel({
   );
 }
 
-/** A `GridTableListSurface` list, reduced to the one thing it publishes. */
 function Band({ band }: { band: HTMLElement }) {
   const register = useRouteScrollerRegistration();
   useEffect(() => {

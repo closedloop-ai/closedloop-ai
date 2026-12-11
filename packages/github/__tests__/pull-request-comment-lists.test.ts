@@ -354,7 +354,6 @@ function pageCalls(
   }));
 }
 
-/** A list endpoint whose first row is deleted once the first page is served. */
 function deleteFirstRowAfterFirstPage<T>(rows: T[]) {
   const current = [...rows];
   const serve = servePages(current);

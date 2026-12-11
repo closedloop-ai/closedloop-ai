@@ -3,22 +3,16 @@
 import { ArtifactType } from "@repo/api/src/types/artifact";
 import { ArtifactStatusEditSurface } from "@repo/api/src/types/artifact-status-contract";
 import { DocumentType, IssueStatus } from "@repo/api/src/types/document";
-import { ProjectStatus } from "@repo/api/src/types/project";
 import {
   ProjectArtifactPlacementPosition,
   type ProjectArtifactPlacementRootUpdates,
   ProjectArtifactPlacementSource,
 } from "@repo/api/src/types/project-artifact-placement";
-import { Button } from "@repo/design-system/components/ui/button";
-import { GridEmptyValue } from "@repo/design-system/components/ui/grid-table-card";
 import { MetricPolarity } from "@repo/design-system/components/ui/primitives/metric-polarity";
-import { ColumnFieldKind } from "@repo/design-system/lib/column-registry";
 import { useNavigation } from "@repo/navigation/use-navigation";
-import { useOrgPath } from "@repo/navigation/use-org-path";
-import { usePath } from "@repo/navigation/use-path";
-import { useSearchParamsValue } from "@repo/navigation/use-search-params-value";
 import { useEffect, useMemo, useState } from "react";
-import { issuesPrototypeColumns } from "../../artifacts/components/artifact-list-model";
+import { artifactListMenuSelection } from "../../artifacts/components/use-artifact-list-selection-menu";
+import { useArtifactListRosterUniverses } from "../../artifacts/hooks/use-artifact-list-roster-universes";
 import { useDocumentsPrototypeCustomFields } from "../../documents/components/documents-prototype-custom-fields";
 import {
   useFavoriteArtifacts,
@@ -32,33 +26,22 @@ import {
   useRelatedSessionsMatches,
   useRelatedSessionsSearch,
 } from "../../documents/hooks/use-related-sessions";
+import { useMixedBulkActionConfirmation } from "../../shared/bulk-actions/mixed-action-confirmation";
+import { genericArtifactBulkRow } from "../../shared/bulk-actions/row-kind";
 import {
   GenericArtifactKind,
   genericArtifactStatusDefaultForRoot,
   genericArtifactStatusRaw,
 } from "../../shared/components/generic-artifact-surface/generic-artifact-status";
 import type { ArtifactHierarchyDropPlacement } from "../../shared/components/generic-artifact-surface/preview/components/artifact-hierarchy";
-import { ArtifactHierarchyControls } from "../../shared/components/generic-artifact-surface/preview/components/artifact-hierarchy-controls";
-import { ArtifactHierarchyLead } from "../../shared/components/generic-artifact-surface/preview/components/artifact-hierarchy-row";
 import { artifactManualMoveTarget } from "../../shared/components/generic-artifact-surface/preview/components/artifact-hierarchy-view";
-import {
-  EditableArtifactLead,
-  GenericArtifactLead,
-} from "../../shared/components/generic-artifact-surface/preview/components/artifact-list-cells";
-import { columnWidthBounds } from "../../shared/components/generic-artifact-surface/preview/components/artifact-list-model";
 import { ArtifactListSharedToolbar } from "../../shared/components/generic-artifact-surface/preview/components/artifact-list-shared-toolbar";
-import type {
-  ArtifactListHostRendering,
-  ArtifactListShellController,
-} from "../../shared/components/generic-artifact-surface/preview/components/artifact-list-shell-content";
+import type { ArtifactListShellController } from "../../shared/components/generic-artifact-surface/preview/components/artifact-list-shell-content";
 import { useGenericArtifactListController } from "../../shared/components/generic-artifact-surface/preview/components/artifact-list-shell-controller";
 import type { GenericArtifact } from "../../shared/components/generic-artifact-surface/preview/fixtures";
-import { useFeatureFlagEnabledOptional } from "../../shared/feature-flags/use-feature-flag-enabled";
-import { useManualArtifactOrderingEnabled } from "../../shared/feature-flags/use-manual-artifact-ordering";
-import { useLinkedSearchWriter } from "../../shared/hooks/use-linked-search-writer";
 import { useScrollRestore } from "../../shared/hooks/use-scroll-restore";
-import { PROJECTS_PORTABLE_SURFACE_FEATURE_FLAG_KEY } from "../../shared/lib/feature-flags";
 import { getUserDisplayName } from "../../shared/lib/user-utils";
+import { toastMutationError } from "../../shared/query/query-client";
 import { useTeamMembers } from "../../teams/hooks/use-team-members";
 import { useCurrentUser } from "../../users/hooks/use-users";
 import {
@@ -68,14 +51,17 @@ import {
 import { useProjectArtifactGroupUpdates } from "../hooks/use-project-artifact-group-updates";
 import { useProjectArtifactListMetadata } from "../hooks/use-project-artifact-list-metadata";
 import { useProjectArtifactViewStateKey } from "../hooks/use-project-artifact-view-state-key";
-import { useSyncProjectDefaultGroupBy } from "../hooks/use-project-default-group-by";
-import {
-  type ProjectHierarchyMoveIntent,
-  useProjectHierarchyTransaction,
-} from "../hooks/use-project-hierarchy-transaction";
 import { useProjectInlineIssueCreation } from "../hooks/use-project-inline-issue-creation";
+import { useProjectArtifactRowHref } from "../hooks/use-project-nav-origin";
+import { useProjectOwnerChipLabels } from "../hooks/use-project-owner-chip-labels";
+import {
+  useProjectPeopleDetail,
+  useSyncProjectPeopleDetail,
+} from "../hooks/use-project-people-detail";
 import { useProjectsByTeam } from "../hooks/use-projects";
-import { PROJECT_LIST_PARENT_COLUMN_ID } from "../lib/project-artifact-board-list-filters";
+import { projectBoardListToolbar } from "../lib/project-artifact-board-list-filters";
+import { projectArtifactCostScope } from "../lib/project-artifact-cost-scope";
+import { projectArtifactEmptyState } from "../lib/project-artifact-empty-state";
 import { projectArtifactFilterEvidenceUnavailable } from "../lib/project-artifact-filter-evidence";
 import {
   hierarchyTargetGroupUpdates,
@@ -84,54 +70,71 @@ import {
 } from "../lib/project-artifact-group-updates";
 import {
   canPlaceProjectArtifactSubtrees,
-  submitProjectArtifactHierarchyDrop,
+  projectArtifactDragCarrierId,
+  submitProjectArtifactRowDrop,
 } from "../lib/project-artifact-hierarchy-drop";
 import { projectArtifactListRow } from "../lib/project-artifact-list-adapter";
 import {
-  PROJECT_COLUMNS,
+  PROJECT_COMMON_COLUMNS,
+  PROJECT_HIDDEN_COLUMN_IDS,
   PROJECT_HIERARCHY,
+  PROJECT_INTRODUCED_COLUMN_IDS,
   type ProjectArtifactMove,
+  projectArtifactCommentCount,
   projectArtifactFilterState,
-  projectArtifactHref,
   projectArtifactMatchesCategory,
-  projectArtifactParents,
   projectArtifactSessionOptions,
   projectRelatedSessionFilterStatus,
-  statusGroupingActive,
 } from "../lib/project-artifact-list-helpers";
-import { projectArtifactRoute } from "../lib/project-artifact-navigation";
-import { projectArtifactReadModel } from "../lib/project-artifact-read-model";
-import { projectDefaultGroupBy } from "../lib/project-default-group-by";
+import {
+  projectArtifactChildrenComplete,
+  projectArtifactHierarchyComplete,
+  projectArtifactReadModel,
+} from "../lib/project-artifact-read-model";
+import { useProjectArtifactRememberedView } from "../lib/project-artifact-remembered-view";
+import { projectArtifactRowActionTarget } from "../lib/project-artifact-row-target";
+import { writeProjectGroupFields } from "../lib/project-group-field-writes";
 import { ProjectArtifactListCell } from "./project-artifact-cells";
+import { projectArtifactDueDateColumn } from "./project-artifact-due-date-column";
 import { projectArtifactEditHandlers } from "./project-artifact-edit-handlers";
 import {
-  adjacentArtifactGroup,
-  favoriteProjectSelection,
-  moveProjectSelection,
+  ProjectArtifactLead,
+  ProjectArtifactReorderControl,
+} from "./project-artifact-lead";
+import {
   openProjectArtifactTarget,
   selectedArtifactIdsForMove,
 } from "./project-artifact-list-actions";
+import { projectArtifactListBulkActions } from "./project-artifact-list-bulk-actions";
 import {
   ProjectArtifactBoardStatusMenu,
   ProjectArtifactListTruncationNotice,
 } from "./project-artifact-list-controls";
 import type { ProjectArtifactListProps } from "./project-artifact-list-props";
-import { ProjectArtifactListResult } from "./project-artifact-list-result";
-import { ProjectArtifactNarrowLead } from "./project-artifact-narrow-lead";
 import {
+  type ProjectArtifactListHost,
+  ProjectArtifactListResult,
+} from "./project-artifact-list-result";
+import { projectArtifactParentColumn } from "./project-artifact-parent-column";
+import { projectArtifactPriorityColumn } from "./project-artifact-priority-column";
+import {
+  projectArtifactRelatedSessionsColumn,
+  SessionFilterResultsState,
+} from "./project-artifact-session-filter";
+import {
+  PROJECT_ARTIFACT_LEGACY_METRIC_ALIASES,
   PROJECT_ARTIFACT_METRICS,
   ProjectArtifactSummary,
 } from "./project-artifact-summary";
-import {
-  ProjectArtifactParents,
-  ProjectArtifactTitle,
-} from "./project-artifact-title";
 import { useProjectArtifactTitleRenderers } from "./project-artifact-titles";
-import type { ProjectArtifactTreeHost } from "./project-artifact-tree-grid";
-import { ProjectListSelectionActions } from "./project-registered-selection-actions";
+import { useAnnounceProjectLoading } from "./project-loading-announcement";
 import { useProjectHierarchyLoading } from "./project-tree-expansion-pages";
+import {
+  projectListSourceSort,
+  useProjectArtifactContinuation,
+} from "./use-project-artifact-continuation";
+import { useProjectArtifactRowMenu } from "./use-project-artifact-row-menu";
 
-/** The approved shared list renders canonical project records and server writes. */
 export function ProjectArtifactList(props: ProjectArtifactListProps) {
   const persistenceKey = useProjectArtifactViewStateKey(
     props.teamId,
@@ -157,44 +160,33 @@ function ProjectArtifactListBody({
   hasMoreRootPages,
   isLoadingMoreRootPages,
   loadMoreRootPages,
+  loadMoreRootPagesFailed,
+  rootContinuation,
   persistenceKey,
   category = "all",
+  tabs,
 }: Parameters<typeof ProjectArtifactList>[0] & {
   persistenceKey: string | null;
 }) {
-  const orgPath = useOrgPath();
   const navigation = useNavigation();
-  const path = usePath();
-  const { replaceSearch, search: query } = useLinkedSearchWriter(
-    path,
-    useSearchParamsValue(),
-    navigation.replace
-  );
-  const boardLayout = new URLSearchParams(query).get("layout") === "board";
-  const manualOrderingEnabled = useManualArtifactOrderingEnabled();
+  const rosterUniverses = useArtifactListRosterUniverses();
   const canPlaceArtifacts = useArtifactPlacementCapability(project.id);
-  const manualOrderingPermitted = manualOrderingEnabled && canPlaceArtifacts;
+  const manualOrderingPermitted = canPlaceArtifacts;
   const currentUser = useCurrentUser();
   const favorites = useFavoriteArtifacts();
   const favorite = useToggleFavoriteArtifact();
   const createInlineIssue = useProjectInlineIssueCreation();
-  const { update } = useProjectArtifactGroupUpdates();
-  const hierarchyTransaction = useProjectHierarchyTransaction(project.id);
+  const { update, setTags: setGroupTags } = useProjectArtifactGroupUpdates();
   const placement = useArtifactPlacement(project.id, canPlaceArtifacts);
   const otherProjects = useProjectsByTeam(teamId);
   const { members: teamMembers } = useTeamMembers({
     teamIds: project.teams.map((team) => team.id),
   });
   const customFields = useDocumentsPrototypeCustomFields();
-  const [search, setSearch] = useState("");
   const [sessionSearch, setSessionSearch] = useState("");
   const [selectedSessionIds, setSelectedSessionIds] = useState<string[]>([]);
   const [scrollContainer, setScrollContainer] = useState<HTMLElement | null>(
     null
-  );
-  useScrollRestore(
-    persistenceKey ? `${persistenceKey}:scroll` : null,
-    scrollContainer
   );
   const { childLoadByParentId, expandedTree, expansion, expansionLoader } =
     useProjectHierarchyLoading(project.id, tree, persistenceKey);
@@ -202,10 +194,12 @@ function ProjectArtifactListBody({
     () => projectArtifactReadModel(expandedTree),
     [expandedTree]
   );
+  const peopleDetail = useProjectPeopleDetail();
   const metadata = useProjectArtifactListMetadata({
     model,
     visibleArtifactIds: model.orderedArtifactIds,
     includePeople: true,
+    includePeopleDetail: peopleDetail.shown,
     includeRelatedSessions: true,
   });
   const eligibleSessionSourceIds = useMemo(
@@ -246,7 +240,10 @@ function ProjectArtifactListBody({
                   project.name,
                   Date.now()
                 ),
-                commentCount: metadata.peopleByArtifactId.get(id)?.commentCount,
+                commentCount: projectArtifactCommentCount(
+                  artifact,
+                  metadata.peopleByArtifactId.get(id)
+                ),
                 collaborators:
                   metadata.peopleByArtifactId
                     .get(id)
@@ -267,26 +264,15 @@ function ProjectArtifactListBody({
       ),
     [rows, model, category]
   );
+  const ownerChipLabels = useProjectOwnerChipLabels(rows);
   const { favoriteIds, isUnavailable: favoritesUnavailable } =
     useFavoriteArtifactIds(favorites);
   const pendingFavoriteIds = usePendingFavoriteArtifactIds();
-  const href = (row: GenericArtifact) => {
-    const artifact = model.artifactsById.get(row.id);
-    const route = artifact && projectArtifactRoute(artifact);
-    return projectArtifactHref(artifact?.type, route, orgPath);
-  };
-  // ISS-13035: this module's one read of `projects-portable-surface`; closed,
-  // non-document rows keep the title-only lead and the list the toolbar it had
-  // before the shared toolbar (ISS-13007).
-  const portableSurface = useFeatureFlagEnabledOptional(
-    PROJECTS_PORTABLE_SURFACE_FEATURE_FLAG_KEY
-  );
-  const defaultProjectGroupBy = projectDefaultGroupBy(manualOrderingEnabled);
+  const href = useProjectArtifactRowHref(model);
   const controller = useGenericArtifactListController({
     artifacts: categoryRows,
-    boardRootOnly: !manualOrderingEnabled,
-    routeState: { search: query, replace: replaceSearch },
-    textFilter: search,
+    showAllLoadedRows: rootContinuation !== undefined,
+    sourceSort: projectListSourceSort(tree?.hierarchy?.rootOrder),
     controlledArtifacts: true,
     controlledFavoriteIds: favoriteIds,
     controlledFavoritesUnavailable: favoritesUnavailable,
@@ -296,69 +282,39 @@ function ProjectArtifactListBody({
       name: currentUser.data ? getUserDisplayName(currentUser.data) : "",
     },
     persistenceKey,
-    ...(category === "all" && !(manualOrderingEnabled && boardLayout)
+    ownerChipLabels,
+    rememberedView: useProjectArtifactRememberedView(
+      teamId,
+      project.id,
+      rosterUniverses
+    ),
+    ...(category === "all"
       ? {
           hierarchy: {
             ...PROJECT_HIERARCHY,
-            ...(manualOrderingEnabled ? { initiallyExpanded: false } : {}),
+            initiallyExpanded: false,
             ...expansion,
           },
           manualOrdering: manualOrderingPermitted,
         }
       : { manualOrdering: false }),
-    defaultGroupBy: defaultProjectGroupBy,
-    defaultVisibleColumnIds: PROJECT_COLUMNS,
+    defaultVisibleColumnIds: PROJECT_COMMON_COLUMNS,
+    hiddenColumnIds: PROJECT_HIDDEN_COLUMN_IDS,
+    introducedColumnIds: PROJECT_INTRODUCED_COLUMN_IDS,
     additionalColumns: [
-      {
-        id: PROJECT_LIST_PARENT_COLUMN_ID,
-        label: "Parent",
-        kind: ColumnFieldKind.Reference,
-        width: columnWidthBounds(220),
-        filterable: true,
-        sortable: true,
-        filterValues: (row) =>
-          projectArtifactParents(model, row.id).map((parent) => parent.id),
-        valueLabel: (id) =>
-          model.artifactsById.get(id)?.name ??
-          [...model.parentContextByArtifactId.values()]
-            .flat()
-            .find((link) => link.parent.id === id)?.parent.name ??
-          id,
-        sortValue: (row) =>
-          projectArtifactParents(model, row.id)
-            .map((parent) => parent.name)
-            .join(", "),
-        renderCell: (row) => (
-          <ProjectArtifactParents
-            parents={projectArtifactParents(model, row.id)}
-          />
-        ),
-      },
-      ...issuesPrototypeColumns().filter((column) => column.id === "priority"),
+      projectArtifactParentColumn(model),
+      projectArtifactPriorityColumn(),
+      projectArtifactDueDateColumn(model),
       ...customFields.columns,
     ],
-    relatedSessionsColumn: {
-      id: "relatedSessions",
-      label: "Related Sessions",
-      kind: ColumnFieldKind.Reference,
-      width: columnWidthBounds(220),
-      filterable: true,
-      filterOptions: sessionOptions,
-      onFilterSearchChange: setSessionSearch,
-      matchesFilter: (row, selected) =>
-        selected.length === selectedSessionIds.length &&
-        selected.every((id) => selectedSessionIds.includes(id)) &&
-        (sessionMatches.data?.matchingArtifactIds.includes(row.id) ?? false),
-      filterValues: (row) =>
-        metadata.relatedSessions.data?.results[row.id]?.items.map(
-          (session) => session.sessionArtifactId
-        ) ?? [],
-      valueLabel: (id) =>
-        Object.values(metadata.relatedSessions.data?.results ?? {})
-          .flatMap((result) => result.items)
-          .find((session) => session.sessionArtifactId === id)?.name ?? id,
-      renderCell: () => <GridEmptyValue title="Unavailable" />,
-    },
+    relatedSessionsColumn: projectArtifactRelatedSessionsColumn({
+      appliedSessionIds: selectedSessionIds,
+      matches: sessionMatches,
+      onSearchChange: setSessionSearch,
+      options: sessionOptions,
+      relatedSessions: metadata.relatedSessions,
+    }),
+    tableQuickFilters: true,
     hasDateDimension: false,
     showDateRangeControl: false,
     showAddArtifactButton: false,
@@ -382,6 +338,7 @@ function ProjectArtifactListBody({
         (target) => navigation.navigate(target)
       ),
     onOpenArtifactHref: href,
+    legacyMetricAliases: PROJECT_ARTIFACT_LEGACY_METRIC_ALIASES,
     summaryMetricDefinitions: PROJECT_ARTIFACT_METRICS.map((metric) => ({
       ...metric,
       delta: 0,
@@ -389,6 +346,23 @@ function ProjectArtifactListBody({
     })),
     buildSummaryMetrics: () => [],
   });
+  useSyncProjectPeopleDetail(
+    controller.visibleColumnIds,
+    peopleDetail.setShown
+  );
+  const costNarrowed = controller.filtersActive || category !== "all";
+  const pagedSource = useProjectArtifactContinuation({
+    controller,
+    rootContinuation,
+    rows: categoryRows,
+    identity: [project.id, category],
+    tab: category,
+    persistenceKey,
+  });
+  useScrollRestore(
+    persistenceKey && !pagedSource ? `${persistenceKey}:scroll` : null,
+    scrollContainer
+  );
   const controllerSessionIds =
     controller.extensionFilters.relatedSessions?.selectedValues ?? [];
   const selectedSessionKey = JSON.stringify(controllerSessionIds);
@@ -414,11 +388,27 @@ function ProjectArtifactListBody({
     sessionFilterPending: sessionFilter.pending,
     sessionFilterFailed: sessionFilter.failed,
   });
+
+  const sessionFilterAnnounced = useAnnounceProjectLoading(
+    filterState.unavailable && sessionFilter.pending
+  );
   const currentProjectVersion = tree?.projectVersion;
   const manualOrderingAvailable =
-    Boolean(currentProjectVersion) &&
-    controller.manualOrderingActive &&
-    !statusGroupingActive(controller);
+    Boolean(currentProjectVersion) && controller.manualOrderingActive;
+
+  const treePlacement =
+    controller.hierarchyView.enabled && manualOrderingPermitted;
+
+  const rowDropAvailable = (
+    placement: ArtifactHierarchyDropPlacement,
+    targetId: string
+  ) =>
+    manualOrderingAvailable ||
+    (controller.sortActive &&
+      placement === ProjectArtifactPlacementPosition.Inside &&
+      Boolean(currentProjectVersion) &&
+      treePlacement &&
+      projectArtifactChildrenComplete(model, targetId));
   const selectedGroupAuthority = (
     rowId: string,
     field: string,
@@ -457,21 +447,39 @@ function ProjectArtifactListBody({
       source: input.source,
     });
   };
-  const submitFlagOffMove = (
-    intent: Omit<ProjectHierarchyMoveIntent, "sourceRevision">
-  ) => {
-    if (!tree?.hierarchyRevision) {
-      return Promise.reject(
-        new Error("Project hierarchy revision unavailable")
-      );
-    }
-    return hierarchyTransaction.mutateAsync({
-      ...intent,
-      sourceRevision: tree.hierarchyRevision,
-    });
-  };
+  // ISS-14491: the shared list's row menu owner, on top of ISS-14409's table.
+  const rowActions = useProjectArtifactRowMenu({
+    projectId: project.id,
+    teamId,
+    links: (row) => {
+      const rowHref = href(row);
+      return {
+        href: rowHref,
+        ...(rowHref
+          ? { onOpenDetail: () => controller.onOpenArtifact(row) }
+          : {}),
+      };
+    },
+    markComplete: (id) =>
+      projectArtifactEditHandlers(teamMembers, update).onUpdateStatus(
+        id,
+        IssueStatus.Done,
+        ArtifactStatusEditSurface.RowAction
+      ),
+    resolveTarget: (id) =>
+      projectArtifactRowActionTarget(model.artifactsById.get(id), project),
+    selection: artifactListMenuSelection(controller, rows),
+  });
   const selectedIds = (id: string) =>
     selectedArtifactIdsForMove(id, rows, controller.selectedArtifactIds);
+  const mixedDrop = useMixedBulkActionConfirmation();
+  const mixedSelection = {
+    confirm: mixedDrop.requestConfirmation,
+    toBulkRow: (id: string) => {
+      const row = rows.find((candidate) => candidate.id === id);
+      return row ? genericArtifactBulkRow(row) : null;
+    },
+  };
   const canPlaceHierarchySubtrees = (
     sourceId: string,
     targetId: string,
@@ -483,10 +491,12 @@ function ProjectArtifactListBody({
       targetId,
       placement
     );
-  const groupMovable = (id: string) =>
-    selectedIds(id).every(
-      (selectedId) => !model.parentByArtifactId.has(selectedId)
-    );
+
+  const fieldOnlyDropAllowed = (surface?: ArtifactStatusEditSurface) =>
+    (controller.sortActive || category !== "all") &&
+    surface !== ArtifactStatusEditSurface.Board &&
+    manualOrderingPermitted;
+
   const performGroupDrop = (
     id: string,
     field: string,
@@ -504,7 +514,6 @@ function ProjectArtifactListBody({
     if (
       !(
         row &&
-        groupMovable(id) &&
         selectedIds(id).every((selectedId) =>
           projectGroupAuthority(
             model.artifactsById.get(selectedId)?.type,
@@ -524,19 +533,41 @@ function ProjectArtifactListBody({
           ? [[secondaryField, secondaryValue]]
           : []),
       ],
-      rows
+      rows,
+      selectedIds(id)
     );
     if (!rootUpdates) {
       return;
     }
-    if (!manualOrderingEnabled) {
-      submitFlagOffMove({
-        artifactIds: selectedIds(id),
-        placement: placementPosition,
+    if (fieldOnlyDropAllowed(surface)) {
+      const settle = (
+        input: Omit<Parameters<typeof update.mutateAsync>[0], "id">,
+        artifactId: string
+      ) =>
+        update.mutateAsync({
+          ...input,
+          id: artifactId,
+          recoverableErrorOwner: () => true,
+        });
+      writeProjectGroupFields(
+        {
+          onUpdateAssignee: (artifactId, assigneeId) =>
+            settle({ assigneeId }, artifactId),
+          onUpdatePriority: (artifactId, priority) =>
+            settle({ priority }, artifactId),
+          onUpdateStatus: (artifactId, status, statusSurface) =>
+            settle({ status, surface: statusSurface }, artifactId),
+          onSetTags: (artifactId, tagIds) =>
+            setGroupTags(
+              artifactId,
+              rows.find((item) => item.id === artifactId)?.tagIds ?? [],
+              tagIds
+            ),
+        },
+        selectedIds(id),
         rootUpdates,
-        source,
-        ...(surface === ArtifactStatusEditSurface.Board ? { surface } : {}),
-      }).catch(() => undefined);
+        toastMutationError
+      );
       return;
     }
     if (
@@ -555,6 +586,18 @@ function ProjectArtifactListBody({
   };
   const applyGroupDrop: ArtifactListShellController["applyGroupDrop"] =
     performGroupDrop;
+
+  const groupDropAvailable = (
+    rootUpdates: ProjectArtifactPlacementRootUpdates | null | undefined
+  ): boolean => {
+    if (!rootUpdates) {
+      return false;
+    }
+    if (controller.layout === "board") {
+      return Boolean(currentProjectVersion) && manualOrderingPermitted;
+    }
+    return manualOrderingAvailable || fieldOnlyDropAllowed();
+  };
   const rename = (
     id: string,
     title: string,
@@ -576,7 +619,6 @@ function ProjectArtifactListBody({
     update.mutate({ id, title: title.trim() }, { onSuccess: advance });
   };
   const editHandlers = projectArtifactEditHandlers(teamMembers, update);
-  useSyncProjectDefaultGroupBy(controller, defaultProjectGroupBy, query);
   const viewController: ArtifactListShellController = {
     ...controller,
     applyGroupDrop,
@@ -677,52 +719,39 @@ function ProjectArtifactListBody({
       });
     },
   };
-  const moveSelected = async (
-    targetProjectId: string,
-    rowIds?: readonly string[]
-  ) => {
-    if (manualOrderingEnabled && !manualOrderingPermitted) {
-      return;
-    }
-    await moveProjectSelection(
-      rows,
-      new Set(rowIds ?? controller.selectedArtifactIds),
-      targetProjectId,
-      manualOrderingEnabled
-        ? (artifactIds, destinationProjectId) =>
-            submitMove({
-              artifactIds,
-              targetProjectId: destinationProjectId,
-              placement: ProjectArtifactPlacementPosition.Root,
-              source: ProjectArtifactPlacementSource.Api,
-            })
-        : (artifactIds, destinationProjectId) =>
-            submitFlagOffMove({
-              artifactIds,
-              targetProjectId: destinationProjectId,
-              placement: "end",
-              source: ProjectArtifactPlacementSource.Api,
-            }),
-      () => {
-        if (!rowIds) {
-          controller.setSelectedArtifactIds(new Set());
-        }
-      }
-    );
-  };
-  const moveProjects = (otherProjects.data ?? []).filter(
-    (item) => item.id !== project.id && item.status !== ProjectStatus.Archived
-  );
   const titleRenderers = useProjectArtifactTitleRenderers({
     artifactTypeOf: (artifactId) => model.artifactsById.get(artifactId)?.type,
     onCommit: rename,
     onOpenArtifact: controller.onOpenArtifact,
   });
+  const renderProjectLead = (
+    row: GenericArtifact,
+    context: Parameters<NonNullable<ProjectArtifactListHost["renderLead"]>>[1],
+    treeGrid: boolean
+  ) => (
+    <ProjectArtifactLead
+      context={context}
+      controller={controller}
+      editHandlers={editHandlers}
+      href={href(row)}
+      model={model}
+      performGroupDrop={performGroupDrop}
+      rename={rename}
+      row={row}
+      treeGrid={treeGrid}
+      treeReadState={
+        treeGrid
+          ? {
+              childLoadByParentId,
+              hierarchyByArtifactId: model.hierarchyByArtifactId,
+            }
+          : undefined
+      }
+      viewController={viewController}
+    />
+  );
   const host = {
-    hierarchyReadState: {
-      childLoadByParentId,
-      hierarchyByArtifactId: model.hierarchyByArtifactId,
-    },
+    pagedSource,
     ...titleRenderers,
     renderBoardStatusMenu: (row: GenericArtifact) => {
       const source = model.artifactsById.get(row.id);
@@ -733,70 +762,92 @@ function ProjectArtifactListBody({
         />
       );
     },
-    onHierarchyDrop: (row, target, placement) => {
-      if (
-        !(
-          manualOrderingAvailable &&
-          canPlaceHierarchySubtrees(row.id, target.id, placement)
-        )
-      ) {
-        return;
-      }
-      submitProjectArtifactHierarchyDrop({
-        row,
-        target,
-        placement,
-        controller,
-        rows,
-        sourceIds: selectedIds(row.id),
-        submitMove,
-      });
-    },
-    canHierarchyDrop: (row, target, placement) => {
-      return (
-        manualOrderingAvailable &&
+    groupDropWritesOrder: true,
+    rowPlacement: {
+      offered: manualOrderingPermitted,
+      enabled: treePlacement,
+      onDrop: (row, target, placement) => {
+        if (rowDropAvailable(placement, target.id)) {
+          submitProjectArtifactRowDrop({
+            row,
+            target,
+            placement,
+            controller,
+            rows,
+            sourceIds: selectedIds(row.id),
+            submitMove,
+            nestLast: controller.sortActive,
+            mixedSelection,
+          });
+        }
+      },
+
+      canDrop: (row, target, placement) =>
+        rowDropAvailable(placement, target.id) &&
         hierarchyTargetGroupUpdates(row.id, target.id, controller, rows) !==
           null &&
-        canPlaceHierarchySubtrees(row.id, target.id, placement)
-      );
+        canPlaceProjectArtifactSubtrees(
+          rows,
+          [projectArtifactDragCarrierId(rows, selectedIds(row.id), row.id)],
+          target.id,
+          placement
+        ),
     },
     ...(filterState.unavailable
       ? {
           pagination: null,
           resultsState: (
-            <div className="p-4" role="status">
-              {sessionFilter.pending ? (
-                "Loading project"
-              ) : (
-                <Button
-                  onClick={() => {
-                    onRetry();
-                    sessionMatches.refetch?.();
-                  }}
-                  variant="outline"
-                >
-                  Try again
-                </Button>
-              )}
-            </div>
+            <SessionFilterResultsState
+              columnIds={controller.visibleColumnIds}
+              onRetry={() => {
+                onRetry();
+                sessionMatches.refetch?.();
+              }}
+              pageAnnounces={sessionFilterAnnounced}
+              pending={sessionFilter.pending}
+            />
           ),
         }
-      : {}),
+      : {
+          emptyState: projectArtifactEmptyState(controller, {
+            failed,
+            hasMoreRootPages,
+            loading,
+            onRetry,
+            rowCount: categoryRows.length,
+          }),
+        }),
     resultsNotice: model.truncation ? (
-      <ProjectArtifactListTruncationNotice tree={tree} />
+      <ProjectArtifactListTruncationNotice
+        tree={tree}
+        typed={category !== "all"}
+      />
     ) : undefined,
-    search: { onChange: setSearch, value: search },
-    ...(portableSurface
-      ? {
-          renderSharedToolbar: (shell: ArtifactListShellController) => (
-            <ArtifactListSharedToolbar controller={shell} />
-          ),
-        }
-      : {}),
+    renderSharedToolbar: (shell: ArtifactListShellController) => (
+      <ArtifactListSharedToolbar
+        controller={shell}
+        foldWhenCrowded
+        leading={tabs}
+        toolbarAddField={false}
+      />
+    ),
     resultsRef: setScrollContainer,
     summary: (
       <ProjectArtifactSummary
+        category={category}
         failed={filterState.summaryFailed}
+        filterScope={
+          costNarrowed
+            ? projectArtifactCostScope({
+                category,
+                controller,
+                currentUserId: currentUser.data?.id ?? "",
+                customFields: customFields.fields,
+              })
+            : undefined
+        }
+        filtersActive={controller.filtersActive}
+        listToolbar={projectBoardListToolbar(controller, customFields.columns)}
         loading={filterState.summaryLoading}
         matchingArtifacts={controller.matchingArtifacts}
         model={model}
@@ -804,39 +855,34 @@ function ProjectArtifactListBody({
         visibleMetricKeys={controller.visibleMetricKeys}
       />
     ),
-    creation: customFields.renderDialog(
-      controller.addFieldOpen,
-      controller.setAddFieldOpen,
-      (id) => {
-        controller.setColumnOrder((order) => [...order, id]);
-        controller.setVisibleColumnIds((ids) => new Set([...ids, id]));
-      }
-    ),
-    bulkActions: (
-      <ProjectListSelectionActions
-        artifactsById={model.artifactsById}
-        favoriteIds={favoriteIds}
-        favoritesLoaded={favorites.data !== undefined}
-        moveEnabled={!manualOrderingEnabled || manualOrderingPermitted}
-        onClear={() => controller.setSelectedArtifactIds(new Set())}
-        onFavorite={() =>
-          favoriteProjectSelection(
-            controller.selectedArtifactIds,
-            favoriteIds,
-            favorite.mutate
-          )
-        }
-        onMove={moveSelected}
-        onRetain={(ids) => controller.setSelectedArtifactIds(new Set(ids))}
-        project={project}
-        projects={moveProjects}
-        selectedIds={controller.selectedArtifactIds}
-        selectedRows={rows.filter((row) =>
-          controller.selectedArtifactIds.has(row.id)
+    ...rowActions.host,
+    creation: (
+      <>
+        {rowActions.dialogs}
+        {customFields.renderDialog(
+          controller.addFieldOpen,
+          controller.setAddFieldOpen,
+          (id) => {
+            controller.setColumnOrder((order) => [...order, id]);
+            controller.setVisibleColumnIds((ids) => new Set([...ids, id]));
+          }
         )}
-        users={teamMembers}
-      />
+      </>
     ),
+    bulkActions: projectArtifactListBulkActions({
+      controller,
+      favoriteIds,
+      favorites,
+      favorite,
+      manualOrderingPermitted,
+      model,
+      otherProjects: otherProjects.data,
+      project,
+      rows,
+      submitMove,
+      teamId,
+      users: teamMembers,
+    }),
     canGroupDrop: (
       row: GenericArtifact,
       field: string,
@@ -845,21 +891,19 @@ function ProjectArtifactListBody({
       secondaryValue?: string
     ) =>
       Boolean(
-        (!manualOrderingEnabled ||
-          (controller.layout === "board"
-            ? Boolean(currentProjectVersion) && manualOrderingPermitted
-            : manualOrderingAvailable)) &&
-          groupMovable(row.id) &&
-          selectedGroupAuthority(row.id, field, secondary) &&
-          projectGroupUpdates(
-            row,
-            [
-              [field, value],
-              ...(secondary && secondaryValue !== undefined
-                ? [[secondary, secondaryValue]]
-                : []),
-            ],
-            rows
+        selectedGroupAuthority(row.id, field, secondary) &&
+          groupDropAvailable(
+            projectGroupUpdates(
+              row,
+              [
+                [field, value],
+                ...(secondary && secondaryValue !== undefined
+                  ? [[secondary, secondaryValue]]
+                  : []),
+              ],
+              rows,
+              selectedIds(row.id)
+            )
           )
       ),
     renderCell: (columnId: string, row: GenericArtifact) => (
@@ -872,123 +916,43 @@ function ProjectArtifactListBody({
         row={row}
       />
     ),
-    renderLead: (row: GenericArtifact, context) => {
-      const source = model.artifactsById.get(row.id);
-      const hierarchy = controller.hierarchyRowForArtifact(row);
-      const lead =
-        source?.type === ArtifactType.Document ? (
-          <EditableArtifactLead
-            artifact={row}
-            narrow={context.isNarrowList}
-            onCommit={rename}
-            onOpenArtifact={controller.onOpenArtifact}
-            openHref={href(row)}
-          />
-        ) : (
-          <ProjectArtifactTitle
-            external={source?.type === ArtifactType.Deployment}
-            href={href(row)}
-            lead={
-              portableSurface ||
-              (hierarchy && viewController.manualOrderingActive) ? (
-                <GenericArtifactLead artifact={row} />
-              ) : undefined
-            }
-            title={row.title}
-          />
-        );
-      const responsiveLead =
-        context.isNarrowList && source ? (
-          <ProjectArtifactNarrowLead
-            artifact={source}
-            editHandlers={editHandlers}
-          >
-            {lead}
-          </ProjectArtifactNarrowLead>
-        ) : (
-          lead
-        );
-      if (!hierarchy) {
-        return responsiveLead;
-      }
-      return (
-        <ArtifactHierarchyLead
-          artifact={row}
-          depth={hierarchy.depth}
-          expanded={controller.hierarchyView.isExpanded(row.id)}
-          hasChildren={hierarchy.hasChildren}
-          onToggleExpanded={controller.hierarchyView.toggleExpanded}
-          reorderControl={
-            viewController.manualOrderingActive ? (
-              <ArtifactHierarchyControls
-                artifact={row}
-                onMoveDown={() =>
-                  viewController.moveArtifactManually(row.id, "down")
-                }
-                onMoveGroupByOffset={
-                  controller.groupedArtifacts
-                    ? (offset) => {
-                        const adjacent = adjacentArtifactGroup(
-                          controller.groupedArtifacts ?? [],
-                          row.id,
-                          offset
-                        );
-                        if (!adjacent) {
-                          return;
-                        }
-                        performGroupDrop(
-                          row.id,
-                          controller.groupBy,
-                          adjacent.destinationKey,
-                          controller.secondaryGroupBy,
-                          adjacent.subgroupKey,
-                          "end",
-                          undefined,
-                          ProjectArtifactPlacementSource.Keyboard
-                        );
-                      }
-                    : undefined
-                }
-                onMoveIn={() =>
-                  viewController.moveArtifactManually(row.id, "in")
-                }
-                onMoveOut={() =>
-                  viewController.moveArtifactManually(row.id, "out")
-                }
-                onMoveUp={() =>
-                  viewController.moveArtifactManually(row.id, "up")
-                }
-              />
-            ) : null
-          }
-        >
-          {viewController.manualOrderingActive && !context.isNarrowList ? (
-            <div className="[&_span.flex>span:first-of-type]:w-20">{lead}</div>
-          ) : (
-            responsiveLead
-          )}
-        </ArtifactHierarchyLead>
-      );
-    },
-  } satisfies ArtifactListHostRendering & ProjectArtifactTreeHost;
+    renderLead: (row: GenericArtifact, context) =>
+      renderProjectLead(row, context, false),
+    renderRowHandle: (row: GenericArtifact) =>
+      viewController.manualOrderingActive ? (
+        <ProjectArtifactReorderControl
+          controller={controller}
+          performGroupDrop={performGroupDrop}
+          row={row}
+          viewController={viewController}
+        />
+      ) : null,
+    renderTreeLead: (row: GenericArtifact, context) =>
+      renderProjectLead(row, context, true),
+  } satisfies ProjectArtifactListHost;
   return (
-    <ProjectArtifactListResult
-      board={{
-        customFieldColumns: customFields.columns,
-        editHandlers,
-        project,
-        search,
-        teamId,
-      }}
-      controller={viewController}
-      expansionLoader={expansionLoader}
-      failed={failed}
-      hasMoreRootPages={hasMoreRootPages}
-      host={host}
-      isLoadingMoreRootPages={isLoadingMoreRootPages}
-      loading={loading}
-      loadMoreRootPages={loadMoreRootPages}
-      onRetry={onRetry}
-    />
+    <>
+      {mixedDrop.confirmationDialog}
+      <ProjectArtifactListResult
+        board={{
+          customFieldColumns: customFields.columns,
+          customFields: customFields.fields,
+          editHandlers,
+          project,
+          teamId,
+        }}
+        controller={viewController}
+        expansionLoader={expansionLoader}
+        hasMoreRootPages={hasMoreRootPages}
+        hierarchyIncomplete={
+          Boolean(model.truncation) || !projectArtifactHierarchyComplete(model)
+        }
+        host={host}
+        isLoadingMoreRootPages={isLoadingMoreRootPages}
+        loading={loading}
+        loadMoreRootPages={loadMoreRootPages}
+        loadMoreRootPagesFailed={loadMoreRootPagesFailed}
+      />
+    </>
   );
 }

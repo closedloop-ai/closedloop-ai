@@ -1,7 +1,8 @@
 "use client";
 
-import { DISPLAYED_ARTIFACT_STATUS } from "@repo/api/src/types/artifact-status";
+import { resolveListSurfacePagination } from "@repo/app/shared/lib/list-surface-pagination";
 import { orderGroupEntries } from "@repo/app/shared/lib/table-grouping";
+import { UNASSIGNED_ASSIGNEE_LABEL } from "@repo/app/shared/lib/user-utils";
 import type { GridTableV2Group as GridTableGroup } from "@repo/design-system/components/ui/grid-table-v2";
 import type { SortDirection } from "@repo/design-system/components/ui/sortable-column-header";
 import type { TableCustomFieldDefinition as CustomFieldDefinition } from "@repo/design-system/components/ui/table-add-field-dialog";
@@ -11,6 +12,7 @@ import {
   useCallback,
   useMemo,
 } from "react";
+import { genericArtifactIsCompleted } from "../../generic-artifact-completion";
 import {
   genericArtifactStatusKeyLabel,
   genericArtifactStatusMatchesAny,
@@ -21,6 +23,7 @@ import {
   type ArtifactDateDimension,
   withinArtifactDateDimension,
 } from "./artifact-date-dimension";
+import { artifactFilterKey, hasActiveFieldFilter } from "./artifact-filter-key";
 import { useArtifactHierarchyView } from "./artifact-hierarchy-view";
 import {
   compareGenericArtifactStatus,
@@ -32,6 +35,7 @@ import {
   ARTIFACT_GROUP_NO_VALUE,
   artifactGroupDefinitions,
   buildArtifactSubgroups,
+  isUnknownStatusRoot,
 } from "./artifact-list-grouping";
 import {
   type ArtifactFilters,
@@ -39,6 +43,7 @@ import {
   type ArtifactListColumnExtension,
   type ArtifactListLayout,
   buildFilterController,
+  buildFilterViewModel,
   buildSummaryMetrics,
   type CustomFieldFilter,
   type GenericArtifactListShellProps,
@@ -49,7 +54,6 @@ import {
 type ArtifactListDerivedOptions = Readonly<{
   artifacts: readonly GenericArtifact[];
   boardRootOnly?: boolean;
-  textFilter?: string;
   currentUserName?: string;
   currentUserId?: string;
   buildConfiguredSummaryMetrics: GenericArtifactListShellProps["buildSummaryMetrics"];
@@ -65,8 +69,10 @@ type ArtifactListDerivedOptions = Readonly<{
   groupOrder: ArtifactGroupOrder;
   hierarchy: GenericArtifactListShellProps["hierarchy"];
   layout: ArtifactListLayout;
+  mineIdentity?: "creator" | "owner";
   page: number;
   pageSize: number;
+  routeRestored?: boolean;
   secondaryGroupBy: string;
   secondaryGroupOrder: ArtifactGroupOrder;
   setFilters: Dispatch<SetStateAction<ArtifactFilters>>;
@@ -75,13 +81,13 @@ type ArtifactListDerivedOptions = Readonly<{
   sortActive: boolean;
   sortBy: string;
   sortDir: SortDirection;
+  tableQuickFilters?: boolean;
+  teamMembers?: ReturnType<typeof buildFilterViewModel>["teamMembers"];
 }>;
 
-/** Derives filtered, sorted, grouped, paged rows from the shell's view state. */
 export function useArtifactListShellDerived({
   artifacts,
   boardRootOnly = false,
-  textFilter,
   currentUserName = "Ottilie Eastwick",
   currentUserId,
   buildConfiguredSummaryMetrics,
@@ -97,8 +103,10 @@ export function useArtifactListShellDerived({
   groupOrder,
   hierarchy,
   layout,
+  mineIdentity = "owner",
   page,
   pageSize,
+  routeRestored = true,
   secondaryGroupBy,
   secondaryGroupOrder,
   setFilters,
@@ -107,26 +115,28 @@ export function useArtifactListShellDerived({
   sortActive,
   sortBy,
   sortDir,
+  tableQuickFilters = false,
+  teamMembers,
 }: ArtifactListDerivedOptions) {
   const filteredArtifacts = useMemo(() => {
     const updatedMinutes = updatedPresetMinutes(filters.updatedPreset);
     return artifacts.filter(
       (artifact) =>
-        (!textFilter ||
-          `${artifact.slug} ${artifact.title}`
-            .toLowerCase()
-            .includes(textFilter.toLowerCase())) &&
         withinArtifactDateDimension(
           dateDimension,
           artifact.updatedAgoMinutes
         ) &&
         (!filters.mineOnly ||
-          (artifact.ownerId === undefined
-            ? artifact.owner === currentUserName
-            : artifact.ownerId === currentUserId)) &&
+          matchesMine(
+            artifact,
+            mineIdentity,
+            currentUserId,
+            currentUserName
+          )) &&
         (!filters.favoritesOnly || favoriteArtifactIds.has(artifact.id)) &&
+        !(filters.hideCompleted && genericArtifactIsCompleted(artifact)) &&
         (filters.owners.length === 0 ||
-          filters.owners.includes(artifact.ownerId ?? artifact.owner)) &&
+          matchesOwnerFilter(artifact, filters.owners)) &&
         genericArtifactStatusMatchesAny(artifact, filters.statuses) &&
         (filters.kinds.length === 0 || filters.kinds.includes(artifact.kind)) &&
         (filters.tags.length === 0 ||
@@ -145,7 +155,6 @@ export function useArtifactListShellDerived({
     );
   }, [
     artifacts,
-    textFilter,
     currentUserName,
     currentUserId,
     customFieldFilters,
@@ -155,6 +164,7 @@ export function useArtifactListShellDerived({
     extensionFilters,
     favoriteArtifactIds,
     filters,
+    mineIdentity,
   ]);
   const summaryMetrics = useMemo(
     () =>
@@ -168,6 +178,9 @@ export function useArtifactListShellDerived({
         return compareGenericArtifactStatus(left, right, sortDir);
       }
       const extension = extensionColumns.find((column) => column.id === sortBy);
+      if (extension?.compare) {
+        return extension.compare(left, right, sortDir);
+      }
       const leftValue =
         extension?.sortValue?.(left) ??
         genericArtifactSortValue(left, sortBy, customFields, artifacts);
@@ -179,21 +192,56 @@ export function useArtifactListShellDerived({
     },
     [artifacts, customFields, extensionColumns, sortBy, sortDir]
   );
-  const filterController = useMemo(
-    () => buildFilterController(filters, setFilters),
-    [filters, setFilters]
+  const filterViewModel = useMemo(
+    () =>
+      buildFilterViewModel(
+        artifacts,
+        {
+          id: currentUserId ?? currentUserName,
+          name: currentUserName,
+        },
+        tableQuickFilters
+      ),
+    [artifacts, currentUserId, currentUserName, tableQuickFilters]
   );
-  const filtersActive =
-    Boolean(textFilter?.trim()) ||
-    filterController.activeChips.length > 0 ||
+  const filterController = useMemo(
+    () =>
+      buildFilterController(
+        filters,
+        setFilters,
+        tableQuickFilters,
+        teamMembers ?? filterViewModel.teamMembers
+      ),
+    [
+      filters,
+      setFilters,
+      tableQuickFilters,
+      teamMembers,
+      filterViewModel.teamMembers,
+    ]
+  );
+  const fieldFiltersActive =
     Object.values(customFieldFilters).some(hasActiveFieldFilter) ||
     Object.values(extensionFilters).some(hasActiveFieldFilter);
+  const filtersActive =
+    fieldFiltersActive || filterController.activeChips.length > 0;
+  const filterKey = useMemo(
+    () => artifactFilterKey(filters, customFieldFilters, extensionFilters),
+    [customFieldFilters, extensionFilters, filters]
+  );
   const hierarchyView = useArtifactHierarchyView({
     artifacts,
     compareArtifacts,
     filteredArtifacts,
+    filterKey,
     filtersActive,
     hierarchy,
+    revealMatches:
+      fieldFiltersActive ||
+      filterController.activeChips.some(
+        (chip) => chip.category !== "hideCompleted"
+      ),
+    routeRestored,
     sortActive,
   });
   const flatSortedArtifacts = useMemo(() => {
@@ -260,9 +308,8 @@ export function useArtifactListShellDerived({
     ],
     [artifacts, creationKind]
   );
-  const hasUnknownStatus = artifacts.some(
-    (artifact) =>
-      genericArtifactStatusRoot(artifact) === DISPLAYED_ARTIFACT_STATUS.Unknown
+  const hasUnknownStatus = artifacts.some((artifact) =>
+    isUnknownStatusRoot(genericArtifactStatusRoot(artifact))
   );
   const groupedArtifacts = useMemo<
     GridTableGroup<GenericArtifact>[] | undefined
@@ -307,29 +354,29 @@ export function useArtifactListShellDerived({
   const pagedArtifacts = sortedArtifacts.slice(pageStart, pageStart + pageSize);
   const displayedArtifacts =
     groupBy === "none" ? pagedArtifacts : sortedArtifacts;
+  const hierarchyPage = resolveHierarchyMatchPage(
+    hierarchyView,
+    filteredArtifacts.length,
+    page,
+    pageSize
+  );
 
   return {
     matchingArtifacts: filteredArtifacts,
     clampedPage,
     displayedArtifacts,
     filterController,
+    filterViewModel,
     filtersActive,
     groupedArtifacts,
     hierarchyView,
+    hierarchyPage,
     pageStart,
     pagedArtifacts,
     sortedArtifacts,
     summaryMetrics,
     totalPages,
   };
-}
-
-function hasActiveFieldFilter(filter: CustomFieldFilter): boolean {
-  return Boolean(
-    filter.selectedValues?.length ||
-      filter.min !== undefined ||
-      filter.max !== undefined
-  );
 }
 
 function buildGroups({
@@ -444,4 +491,58 @@ function buildGroups({
             showEmpty: showEmptySubgroups,
           }),
   }));
+}
+
+function matchesMine(
+  artifact: GenericArtifact,
+  mineIdentity: "creator" | "owner",
+  currentUserId: string | undefined,
+  currentUserName: string | undefined
+): boolean {
+  if (mineIdentity === "creator") {
+    return artifact.creatorId === currentUserId;
+  }
+  return artifact.ownerId === undefined
+    ? artifact.owner === currentUserName
+    : artifact.ownerId === currentUserId;
+}
+
+function resolveHierarchyMatchPage(
+  hierarchyView: ReturnType<typeof useArtifactHierarchyView>,
+  total: number,
+  page: number,
+  pageSize: number
+) {
+  const rootPage = resolveListSurfacePagination({
+    isGrouped: false,
+    isServerDriven: false,
+    page,
+    pageSize,
+    rows: hierarchyView.rootArtifacts,
+  });
+  const pageStart = rootPage.safePage * pageSize;
+  const sum = (counts: readonly number[]) =>
+    counts.reduce((accumulated, count) => accumulated + count, 0);
+  return {
+    ...rootPage,
+    matchesBeforePage: sum(hierarchyView.rootMatchCounts.slice(0, pageStart)),
+    matchesOnPage: sum(
+      hierarchyView.rootMatchCounts.slice(pageStart, pageStart + pageSize)
+    ),
+    total,
+  };
+}
+
+function matchesOwnerFilter(
+  artifact: GenericArtifact,
+  owners: readonly string[]
+): boolean {
+  if (artifact.ownerId) {
+    return owners.includes(artifact.ownerId);
+  }
+  return (
+    owners.includes(ARTIFACT_GROUP_NO_VALUE) ||
+    owners.includes(UNASSIGNED_ASSIGNEE_LABEL) ||
+    owners.includes(artifact.owner)
+  );
 }

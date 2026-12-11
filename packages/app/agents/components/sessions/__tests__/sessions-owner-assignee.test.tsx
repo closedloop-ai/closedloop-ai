@@ -24,17 +24,6 @@ import {
 import { collectOwners } from "../sessions-list-surface-rows";
 import { UNASSIGNED_OWNER_ID } from "../sessions-list-view-state";
 
-/**
- * ISS-12251 (PLN-2176 T-4.2): every Sessions grid reader the UI labels Owner
- * reads the assignee (operator ruling 2026-10-13, "The owner is the
- * assignee"). Rows are built through the production mapper from a wire item
- * whose assignee, recording user and creator are three different people, so a
- * reader still on `user` fails.
- *
- * AC-012: a producer that OMITS `assignee` (an older API)
- * renders as before, on `user`; a present `null` is unassigned.
- */
-
 const ASSIGNEE_NAME = "Ada Lovelace";
 const UPLOADER_NAME = "Sam Uploader";
 
@@ -120,15 +109,11 @@ describe("Sessions grid Owner reads the assignee (ISS-12251 T-4.2)", () => {
     ]);
   });
 
-  it("emits the assignee id as the Owner band's group-drop value", () => {
-    expect(
-      sessionsGroupCanonicalValue(SESSIONS_OWNER_COLUMN_ID, assigned)
-    ).toBe(SESSION_ASSIGNEE_FIXTURE.id);
-    expect(
-      sessionsGroupCanonicalValue(SESSIONS_OWNER_COLUMN_ID, unassigned)
-    ).toBe(UNASSIGNED_OWNER_ID);
-    expect(sessionsGroupCanonicalValue(SESSIONS_OWNER_COLUMN_ID, omitted)).toBe(
-      SESSION_UPLOADER_FIXTURE.id
-    );
+  it("emits no group-drop value for the read-only Owner band", () => {
+    for (const row of [assigned, unassigned, omitted]) {
+      expect(
+        sessionsGroupCanonicalValue(SESSIONS_OWNER_COLUMN_ID, row)
+      ).toBeUndefined();
+    }
   });
 });

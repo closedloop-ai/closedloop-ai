@@ -31,7 +31,6 @@ describe("Session Trace derivation", () => {
   });
 
   it("FEA-2986: clampMarkerLabel bounds labels to the shared marker-label cap", () => {
-    // The cap must match the cloud's sessionMarkerSchema.label `.max(...)`.
     expect(SESSION_TRACE_SOURCE_LIMITS.markerLabel).toBe(300);
 
     const short = "PR #42 opened: fix the thing";
@@ -45,10 +44,6 @@ describe("Session Trace derivation", () => {
     expect(clamped.length).toBe(SESSION_TRACE_SOURCE_LIMITS.markerLabel);
     expect(overlong.startsWith(clamped)).toBe(true);
 
-    // Trims before slicing so it agrees with the cloud's `.trim().max()`: a
-    // label whose real content sits behind >cap leading whitespace must not be
-    // sliced down to pure whitespace (which the cloud would trim to empty and
-    // reject via `.min(1)`).
     const leadingWhitespace = `${" ".repeat(
       SESSION_TRACE_SOURCE_LIMITS.markerLabel
     )}fixed the bug   `;
@@ -97,10 +92,6 @@ describe("Session Trace derivation", () => {
   });
 
   it("FEA-3604: keeps throttle/marker x-coordinates finite for a zero-duration session", () => {
-    // start === end makes the internal duration 0, so the observed/start ratio
-    // is non-finite (Infinity/NaN). The shared `clampPercent` SSOT coerces that
-    // to 0 rather than emitting a NaN/Infinity coordinate that breaks the
-    // timeline positioning downstream.
     const instant = "2026-06-16T10:00:00.000Z";
     const result = deriveSessionTracePresentation({
       startedAt: instant,
@@ -143,8 +134,6 @@ describe("Session Trace derivation", () => {
         {
           kind: SessionTraceCorrectionKind.ExplicitCorrection,
           observedAt: "2026-06-16T10:25:00.000Z",
-          // Longer than the marker cap — the upstream `sourceText` slice is a
-          // sibling limit, so the marker builder must clamp independently.
           label: "c".repeat(SESSION_TRACE_SOURCE_LIMITS.markerLabel + 100),
         },
       ],
@@ -248,10 +237,6 @@ describe("Session Trace derivation", () => {
     });
 
     it("ISS-5182 (review): an unparseable endedAt falls through to activity, never anchors NaN", () => {
-      // A NaN anchor is not "no end" downstream — it makes the whole trace
-      // block (wallClock, span, buckets, markers) drop OUT of the sync payload,
-      // and the cloud patch preserves omitted fields, so a row that already
-      // synced the inflated value would keep it forever.
       expect(
         resolveActivityEndMs({
           endedAt: "not-a-timestamp",
@@ -282,7 +267,6 @@ describe("Session Trace derivation", () => {
     });
 
     it("anchors to the last activity timestamp when un-ended, not the bumped updatedAt", () => {
-      // updatedAt is days after the last real activity (a re-sync touch).
       expect(
         resolveActivityEndMs({
           endedAt: null,
@@ -369,7 +353,6 @@ describe("Session Trace derivation", () => {
         },
       ],
     });
-    // endMs (10:20) is used → total duration = 20m; observedAt (10:10) is 50% of 20m
     expect(result.throttles[0]!.x0).toBe(50);
   });
 
@@ -407,12 +390,10 @@ describe("Session Trace derivation", () => {
           observedAt: "2026-06-16T10:15:00.000Z",
           statusCode: 429,
           resetAt: "2026-06-16T10:16:00.000Z",
-          // retryAfterSeconds omitted → uses resetAt
         },
       ],
     });
     expect(result.throttles).toHaveLength(1);
-    // durMin = (resetAt - observedAt) / 60_000 = 60s / 60_000 = 1 minute
     expect(result.throttles[0]!.durMin).toBeCloseTo(1);
   });
 
@@ -456,7 +437,6 @@ describe("Session Trace derivation", () => {
         },
       ],
     });
-    // Empty phaseKey is skipped; only "implement" survives
     expect(result.phases).toHaveLength(1);
     expect(result.phases[0]!.key).toBe("implement");
   });
@@ -474,7 +454,6 @@ describe("Session Trace derivation", () => {
           phaseKey: "code_review",
           startedAt: "2026-06-16T10:00:00.000Z",
           endedAt: "2026-06-16T10:05:00.000Z",
-          // no label → titleize("code_review") → "Code Review"
         },
       ],
     });
@@ -616,13 +595,13 @@ describe("Session Trace derivation", () => {
           sourceType: SessionTracePhaseSourceType.LoopPerf,
           phaseKey: "long_task",
           startedAt: "2026-06-16T10:00:00.000Z",
-          endedAt: "2026-06-16T11:30:00.000Z", // 90 minutes → "1h 30m"
+          endedAt: "2026-06-16T11:30:00.000Z",
         },
         {
           sourceType: SessionTracePhaseSourceType.LoopPerf,
           phaseKey: "exact_hour",
           startedAt: "2026-06-16T10:00:00.000Z",
-          endedAt: "2026-06-16T11:00:00.000Z", // 60 minutes → "1h"
+          endedAt: "2026-06-16T11:00:00.000Z",
         },
       ],
     });
@@ -631,15 +610,6 @@ describe("Session Trace derivation", () => {
     expect(longTask?.dur).toBe("1h 30m");
     expect(exactHour?.dur).toBe("1h");
   });
-
-  // Deliberately NOT tested: `resolveActivityEndMs`'s `preferActivityOverEnded`
-  // tail (`updatedAt ? Date.parse(updatedAt) : NaN`) with no activity and no
-  // `endedAt`. That tail is character-identical to the non-prefer path's tail,
-  // so for those inputs BOTH flag values return the same answer and no assertion
-  // can distinguish the arm — a test there would raise the branch percentage
-  // while being unable to fail (PRD-618's coverage-farming rule). The only
-  // inputs where the flag changes the result are activity-vs-`endedAt`, which
-  // the FEA-3594 cases above already pin.
 
   describe("isSessionTerminatingLabel", () => {
     it("matches bare /exit and /quit", () => {

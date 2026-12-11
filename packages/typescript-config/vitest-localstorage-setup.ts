@@ -1,11 +1,5 @@
 import { afterEach } from "vitest";
 
-// jsdom 27+ on Node 22+ no longer provides localStorage. Node's own
-// experimental localStorage requires --localstorage-file and is otherwise
-// a no-op stub. This polyfill installs an isolated in-memory Storage on
-// both globalThis and window (jsdom sets window; plain node tests skip the
-// block entirely), then clears it after every test so suites can't bleed
-// state into each other.
 function createMemoryStorage(): Storage {
   const store = new Map<string, string>();
   return {

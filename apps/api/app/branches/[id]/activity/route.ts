@@ -10,7 +10,6 @@ import {
   successResponse,
 } from "@/lib/route-utils";
 
-/** Read one Product-eligible Branch's V1 edits with the shared activity cursor. */
 export const GET = withAnyAuth<
   ArtifactActivityFeedResult,
   "/branches/[id]/activity"

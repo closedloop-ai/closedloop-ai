@@ -1,12 +1,9 @@
-/**
- * @file agent-dashboard-ipc-contract-coverage.test.ts
- * @description ISS-10514: the disabled Agent Dashboard responders for the
- * channels `agent-dashboard-disabled-ipc.test.ts` does not reach. Each case
- * installs the real responders through `installDisabledAgentDashboardDbIpcHandlers`
- * over the shared `ipcMain` double and asserts the exact neutral value a
- * renderer receives while the runtime is disabled.
- */
-
+import {
+  BranchListCapability,
+  BranchListPageMode,
+  BranchListSortDirection,
+  BranchListSortKey,
+} from "@repo/api/src/types/branch-list-contract";
 import { SESSION_STATUS } from "@repo/api/src/types/session-status";
 import { describe, expect, it } from "vitest";
 import { installDisabledAgentDashboardDbIpcHandlers } from "../src/main/dashboard/agent-dashboard-ipc-contract.js";
@@ -19,12 +16,11 @@ import {
   SHARED_AGENT_SESSIONS_IPC_CHANNELS,
 } from "../src/shared/shared-agent-sessions-contract.js";
 import {
-  emptySharedBranchesPageDataResponse,
+  emptySharedBranchesAnalytics,
+  emptySharedBranchesListResponse,
   SHARED_BRANCHES_IPC_CHANNELS,
 } from "../src/shared/shared-branches-contract.js";
 import { createIpcRegistrar } from "./helpers/ipc-registrar.js";
-
-const DISABLED_MESSAGE = "Agent Dashboard is disabled in Settings.";
 
 const EMPTY_TOKEN_ANALYTICS = {
   totalInputTokens: 0,
@@ -100,7 +96,6 @@ describe("disabled Agent Dashboard DB responders", () => {
       effectiveness: [],
     });
     expect(invoke("desktop:db:get-core-features")).toEqual({
-      packs: [],
       skills: [],
       tools: [],
       subagents: [],
@@ -113,39 +108,14 @@ describe("disabled Agent Dashboard DB responders", () => {
     const invoke = installed();
     expect(invoke("desktop:db:get-session", "id")).toBeUndefined();
     expect(invoke("desktop:db:get-session-details", "id")).toBeUndefined();
-    for (const channel of [
-      "desktop:db:get-catalog-entry",
-      "desktop:db:get-catalog-contents",
-      "desktop:db:get-plan",
-      "desktop:db:get-agent-component-detail",
-    ]) {
+    for (const channel of ["desktop:db:get-agent-component-detail"]) {
       expect(invoke(channel, "id")).toBeNull();
     }
   });
 
-  it("install and uninstall report a not-started disabled mutation", () => {
-    const invoke = installed();
-    const disabled = {
-      started: false,
-      error: { code: "AGENT_DASHBOARD_DISABLED", message: DISABLED_MESSAGE },
-    };
-    expect(invoke("desktop:db:catalog-install", "pack", "claude")).toEqual(
-      disabled
-    );
-    expect(invoke("desktop:db:catalog-uninstall", "pack", "claude")).toEqual(
-      disabled
-    );
-  });
-
   it("fire-and-forget writes and opens answer undefined", () => {
     const invoke = installed();
-    for (const channel of [
-      "desktop:db:catalog-refresh",
-      "desktop:db:confirm-plan",
-      "desktop:db:reject-plan",
-      "desktop:db:open-plan",
-      "desktop:db:open-pr",
-    ]) {
+    for (const channel of ["desktop:db:open-pr"]) {
       expect(invoke(channel, "id")).toBeUndefined();
     }
   });
@@ -194,9 +164,34 @@ describe("disabled Agent Dashboard DB responders", () => {
     expect(invoke(SHARED_AGENT_SESSIONS_IPC_CHANNELS.cancelRead)).toEqual({
       requested: false,
     });
-    expect(invoke(SHARED_BRANCHES_IPC_CHANNELS.pageData)).toEqual(
-      emptySharedBranchesPageDataResponse()
+  });
+
+  it("the Branches list answers an empty server page for a server-mode read and the empty list otherwise", () => {
+    const invoke = installed();
+    const serverRequest = {
+      pageMode: BranchListPageMode.Server,
+      limit: 100,
+      offset: 0,
+      sortKey: BranchListSortKey.LastActivity,
+      sortDir: BranchListSortDirection.Desc,
+    };
+    expect(
+      invoke(SHARED_BRANCHES_IPC_CHANNELS.list, serverRequest)
+    ).toMatchObject({
+      items: [],
+      total: 0,
+      pageInfo: {
+        capability: BranchListCapability.ServerPaginationV1,
+        limit: 100,
+        offset: 0,
+      },
+    });
+    expect(invoke(SHARED_BRANCHES_IPC_CHANNELS.list, {})).toEqual(
+      emptySharedBranchesListResponse()
     );
+    expect(
+      invoke(SHARED_BRANCHES_IPC_CHANNELS.analytics, serverRequest)
+    ).toEqual(emptySharedBranchesAnalytics());
   });
 
   it("the sessions page defaults its window when the request is missing or partial", () => {

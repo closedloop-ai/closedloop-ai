@@ -1,6 +1,5 @@
 import { TableGroupOrder } from "@repo/design-system/components/ui/table-toolbar-model";
 
-/** Partition mechanics shared by list adapters; adapters own identities and band metadata. */
 function partitionGroupEntries<
   T,
   C extends { key: string },
@@ -27,7 +26,6 @@ function partitionGroupEntries<
   return [...bands.entries()];
 }
 
-/** Preserve caller-defined ordering policy while sharing band ordering mechanics. */
 export function orderGroupEntries<T extends { label: string }>(
   entries: readonly (readonly [string, T])[],
   order: TableGroupOrder,
@@ -60,7 +58,6 @@ export function orderGroupEntries<T extends { label: string }>(
   return descending && options.reverseDescending ? ordered.reverse() : ordered;
 }
 
-/** A domain comparator can retain ordinal priorities or its established locale/tie policy. */
 export type GroupEntryOrderOptions<T> = {
   compare?: (left: readonly [string, T], right: readonly [string, T]) => number;
   reverseDescending?: boolean;
@@ -70,13 +67,16 @@ function compareGroupLabels<T extends { label: string }>(
   [, left]: readonly [string, T],
   [, right]: readonly [string, T]
 ): number {
-  return left.label.localeCompare(right.label, undefined, {
+  return compareGroupLabelText(left.label, right.label);
+}
+
+export function compareGroupLabelText(left: string, right: string): number {
+  return left.localeCompare(right, undefined, {
     numeric: true,
     sensitivity: "base",
   });
 }
 
-/** Build and order bands as one operation; list adapters supply only their domain policy. */
 export function groupRowEntries<
   T,
   C extends { key: string },
@@ -101,7 +101,6 @@ export function groupRowEntries<
   );
 }
 
-/** Ordering and canonical-value reconciliation remain caller policy. */
 type GroupRowOptions<C, B> = GroupEntryOrderOptions<B> & {
   appendContribution?: (band: B, contribution: C) => void;
   customOrder?: readonly string[];

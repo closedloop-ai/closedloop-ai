@@ -89,7 +89,6 @@ describe("persistPullRequestHeadRepositoryAuthority (branch pins)", () => {
         headRefOid: "a".repeat(40),
       })
     );
-    // The legacy-repair CAS write loses its optimistic race once, then wins.
     updateMany
       .mockResolvedValueOnce({ count: 0 })
       .mockResolvedValueOnce({ count: 1 });
@@ -107,12 +106,6 @@ describe("persistPullRequestHeadRepositoryAuthority (branch pins)", () => {
   });
 
   it("stays a no-op when the stored identity already sorts before a semantically-identical replay", async () => {
-    // Equal observation time, identical semantic authority (repo/branch/
-    // availability/completeness/reason all match), and — isolating the
-    // identity tie-break itself — the SAME provenance source on both sides.
-    // The deterministic equal-time decision then turns purely on the
-    // observation-key ordering, and the lexically SMALLER stored identity
-    // wins (stays a no-op) over the lexically greater incoming one.
     findFirst.mockResolvedValue(
       storedAuthority({
         source: RepositoryDefaultSource.PullRequestWebhook,
@@ -154,8 +147,6 @@ describe("persistPullRequestHeadRepositoryAuthority (branch pins)", () => {
     );
 
     expect(changed).toBe(true);
-    // Representative case for the org-scoped read and the CAS write: both
-    // key off `scope.organizationId`, not just `scope.pullRequestDetailId`.
     expect(findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
@@ -224,10 +215,6 @@ describe("persistPullRequestHeadRepositoryAuthority (branch pins)", () => {
   });
 
   it("keeps a null stored observation key as compatible when both sides fail equally", async () => {
-    // Both stored and incoming are Unavailable with mismatched semantic
-    // authority (stored has no repository identity at all) — the differing
-    // tie-break falls through to the observation-key localeCompare, and a
-    // NULL stored key (`?? ""`) sorts before any incoming key.
     findFirst.mockResolvedValue({
       ...storedAuthority({
         availability: RepositoryDefaultAvailability.Unavailable,
@@ -278,11 +265,6 @@ describe("persistPullRequestHeadRepositoryAuthority (branch pins)", () => {
   });
 
   it("nulls both repository identities in a conflict between two different, unprovenanced repositories", async () => {
-    // Equal time, both available/complete, but a DIFFERENT repository and
-    // branch on each side — hasSameSemanticAuthority is false, both sides
-    // available, so this is a genuine conflict. The stored side carries no
-    // reconstructable provenance (source/trigger absent), so the conflict
-    // falls back to the INCOMING provenance rather than the stored one.
     findFirst.mockResolvedValue({
       ...storedAuthority({ observedAt: new Date(firstObservedAt) }),
       headRepositoryDefaultBranchSource: null,
@@ -320,8 +302,6 @@ describe("persistPullRequestHeadRepositoryAuthority (branch pins)", () => {
         headRepositoryDefaultBranchAvailability:
           RepositoryDefaultAvailability.Unavailable,
         headRepositoryDefaultBranchReason: RepositoryDefaultReason.Conflicting,
-        // Stored provenance couldn't be reconstructed, so the conflict record
-        // carries the INCOMING observation's provenance instead.
         headRepositoryDefaultBranchSource:
           RepositoryDefaultSource.PullRequestWebhook,
         headRepositoryDefaultBranchObservationKey: "conflict-a",
@@ -330,11 +310,6 @@ describe("persistPullRequestHeadRepositoryAuthority (branch pins)", () => {
   });
 
   it("also falls back to incoming provenance when every stored field is present but the source is not a recognized value", async () => {
-    // Distinct from the "unprovenanced" case above: every field the
-    // reconstruction gate checks is present (a legacy/corrupt DB row, not an
-    // absent one), so the row PASSES the presence gate and only fails Zod
-    // validation on the `source` enum — a different failure mode of the same
-    // "stored provenance couldn't be reconstructed" outcome.
     findFirst.mockResolvedValue({
       ...storedAuthority({ observedAt: new Date(firstObservedAt) }),
       headRepositoryDefaultBranchSource: "not_a_real_source",
@@ -395,10 +370,6 @@ describe("persistPullRequestHeadRepositoryAuthority (branch pins)", () => {
     );
 
     expect(changed).toBe(true);
-    // Both sides are the SAME repository here (only the branch differs), so
-    // the identity is retained — the tie-break decides only the PROVENANCE
-    // recorded for the conflict, and the incoming key sorts before the
-    // stored one, so the incoming observation's provenance wins.
     expect(updateMany).toHaveBeenCalledWith({
       where: expect.any(Object),
       data: expect.objectContaining({
@@ -412,10 +383,6 @@ describe("persistPullRequestHeadRepositoryAuthority (branch pins)", () => {
   });
 
   it("sorts a stored row with no reconstructable identity before any incoming identity in an equal-time semantic tie", async () => {
-    // Fully matching semantic authority (repo/branch/availability/
-    // completeness/reason), but the stored row's own source and key are both
-    // null — an empty identity string sorts before any real one, so the
-    // stored row wins the tie-break and the write stays a no-op.
     findFirst.mockResolvedValue({
       ...storedAuthority({ observedAt: new Date(firstObservedAt) }),
       headRepositoryDefaultBranchSource: null,
@@ -434,10 +401,6 @@ describe("persistPullRequestHeadRepositoryAuthority (branch pins)", () => {
   });
 
   it("compares provider event time, not receipt time, when repairing a legacy head-ref pair", async () => {
-    // A delayed-but-earlier-event REST replay of the SAME observation key as
-    // stored is still an exact replay (decideHeadAuthority's top short
-    // circuit), so it falls to the legacy head-ref repair path — which reads
-    // `eventAt`, not `observedAt`, off the incoming provenance.
     findFirst.mockResolvedValue(
       storedAuthority({
         source: RepositoryDefaultSource.PullRequestRest,

@@ -40,7 +40,6 @@ const GITHUB_BRANCH_URL_RE =
 
 const evidenceObjectSchema = z.record(z.string(), z.unknown());
 
-/** Exact collector methods that can qualify as monitored Git/gh activity. */
 export const MonitoredSessionCliRefMethod = {
   GitCheckout: "git_checkout",
   GitWorktreeAdd: "git_worktree_add",
@@ -64,12 +63,6 @@ type QualifiedRef = {
   occurredAt: string | null;
 };
 
-/**
- * Add exact Git/gh/GitHub-MCP monitored activity to Branch/PR refs, then attach
- * one target-wide carrier holding every qualifying event to every surviving ref
- * for that identity. Existing ref evidence and dedup precedence remain
- * unchanged.
- */
 export function attachMonitoredSessionActivity(
   session: NormalizedSession,
   context: {
@@ -110,7 +103,6 @@ export function attachMonitoredSessionActivity(
   }
 }
 
-/** Reconcile normal refs while retaining otherwise-unlinked activity targets. */
 export function reconcileMonitoredSessionActivityRefs(
   refs: ArtifactRefRecord[]
 ): ArtifactRefRecord[] {
@@ -158,11 +150,15 @@ function qualifyExistingRefs(
     if (messageIndex !== undefined && evidence.role === "human") {
       const message = session.messages[messageIndex];
       if (message?.role === "human") {
+        const occurredAt = validMonitoredEventTimestamp(message.timestamp);
         qualified.push({
           ref,
           eventKind: MonitoredSessionActivityEventKind.UserReference,
-          producerIdentity: `message:${messageIndex}`,
-          occurredAt: validMonitoredEventTimestamp(message.timestamp),
+          producerIdentity: humanMessageProducerIdentity(
+            occurredAt,
+            message.text
+          ),
+          occurredAt,
         });
       }
       continue;
@@ -183,11 +179,12 @@ function qualifyExistingRefs(
     if (!(eventKind && toolUseProvesSuccess(ref, indexedTool.tu))) {
       continue;
     }
+    const occurredAt = validMonitoredEventTimestamp(indexedTool.tu.timestamp);
     qualified.push({
       ref,
       eventKind,
-      producerIdentity: toolProducerIdentity(indexedTool),
-      occurredAt: validMonitoredEventTimestamp(indexedTool.tu.timestamp),
+      producerIdentity: toolProducerIdentity(indexedTool, occurredAt),
+      occurredAt,
     });
   }
   return qualified;
@@ -302,8 +299,6 @@ function toolUseProvesSuccess(
     githubMonitoredActivityMethod(toolUse) ===
       GitHubMonitoredActivityTool.CreatePullRequest
   ) {
-    // The MCP-specific ref independently verifies that output proof matches the
-    // requested repository; the generic URL ref must not bypass that predicate.
     return false;
   }
   if (ref.method === ArtifactRefMethod.PrReviewFeedbackCommand) {
@@ -326,10 +321,6 @@ function addHumanUrlRefs(
     if (!(message.role === "human" && message.text)) {
       continue;
     }
-    // ISS-8659: the pr-link RECORD producer is gated, so gate the other producer
-    // of the same fact. A URL the parent's human pasted is the parent's
-    // reference; scraping it out of a replayed message let the fork claim every
-    // PR its parent had ever linked.
     if (message.isForkReplayed === true) {
       continue;
     }
@@ -456,13 +447,6 @@ function stableEventId(producerIdentity: string, targetKey: string): string {
   return `monitored_session_v1:${digest}`;
 }
 
-function toolProducerIdentity(indexed: IndexedToolUse): string {
-  const providerIdentity = indexed.tu.id ?? indexed.tu.providerToolUseId;
-  return providerIdentity
-    ? `tool:${providerIdentity}`
-    : `tool:${indexed.agentId ?? "root"}:${indexed.toolIndex}`;
-}
-
 function parseEvidenceObject(
   evidence: string
 ): Record<string, unknown> | undefined {
@@ -487,4 +471,28 @@ function decodedBranchName(value: string): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+function humanMessageProducerIdentity(
+  occurredAt: string | null,
+  text: string | null
+): string {
+  const textDigest = createHash("sha256")
+    .update(text ?? "")
+    .digest("hex");
+  return `message:${occurredAt}:${textDigest}`;
+}
+
+function toolProducerIdentity(
+  indexed: IndexedToolUse,
+  occurredAt: string | null
+): string {
+  const providerIdentity = indexed.tu.id ?? indexed.tu.providerToolUseId;
+  if (providerIdentity) {
+    return `tool:${providerIdentity}`;
+  }
+  const callDigest = createHash("sha256")
+    .update(JSON.stringify([indexed.tu.name, indexed.tu.input ?? null]))
+    .digest("hex");
+  return `tool:${indexed.agentId ?? "root"}:${occurredAt}:${callDigest}`;
 }

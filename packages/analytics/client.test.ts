@@ -6,13 +6,19 @@ import { act, cleanup, renderHook } from "@testing-library/react";
 import type { FeatureFlagsCallback } from "posthog-js";
 import type { PostHog } from "posthog-js/react";
 import { createElement } from "react";
+import { hydrateRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { FEATURE_FLAGS_FAIL_OPEN_STORAGE_KEY } from "./feature-flag-storage-contract.mts";
 
 const FALLBACK_FEATURE_FLAGS_STORAGE_KEY = "closedloop:e2e-feature-flags";
-const FEATURE_FLAGS_FAIL_OPEN_STORAGE_KEY =
-  "closedloop:feature-flags-fail-open";
 const SAMPLE_FLAG_KEY = "sample-feature-flag";
+
+it("keeps the fail-open storage key on the established local QA contract", () => {
+  expect(FEATURE_FLAGS_FAIL_OPEN_STORAGE_KEY).toBe(
+    "closedloop:feature-flags-fail-open"
+  );
+});
 
 vi.mock("@posthog/next", () => ({
   useFeatureFlag: vi.fn(),
@@ -20,10 +26,6 @@ vi.mock("@posthog/next", () => ({
 }));
 
 afterEach(() => {
-  // Unstub FIRST: two cases below remove `window`/`localStorage` entirely, and
-  // both `cleanup()` and the storage resets need the real globals back to run.
-  // (ISS-7477 made `useFeatureFlag` a real hook, so those cases now go through a
-  // renderer rather than a bare call, and the ordering started to matter.)
   vi.unstubAllGlobals();
   cleanup();
   localStorage.removeItem(FALLBACK_FEATURE_FLAGS_STORAGE_KEY);
@@ -32,14 +34,6 @@ afterEach(() => {
   vi.mocked(usePostHog).mockReset();
 });
 
-/**
- * ISS-5487. With no PostHog key there is no flag service, so these states are
- * the whole contract of the containerized E2E runner and of any
- * PostHog-disabled local build. "No fixture, no opt-in" used to resolve every
- * flag ENABLED, which inverted the closed-by-default UI policy (ISS-4779)
- * inside the suite that gates merges: a spec pinning nothing asserted the
- * flag-ON surface of a flag that ships OFF (ISS-5480, twice).
- */
 describe("useFeatureFlag fallback (PostHog disabled)", () => {
   it("resolves an unpinned flag DISABLED with no fixture and no opt-in", async () => {
     const { readFeatureFlag } = await importClientWithPostHogDisabled();
@@ -64,17 +58,15 @@ describe("useFeatureFlag fallback (PostHog disabled)", () => {
   it("gives the blanket opt-in precedence over a coexisting fixture", async () => {
     localStorage.setItem(
       FALLBACK_FEATURE_FLAGS_STORAGE_KEY,
-      JSON.stringify({ "branch-pr": false })
+      JSON.stringify({ "branch-detail-metric-honesty": false })
     );
     localStorage.setItem(FEATURE_FLAGS_FAIL_OPEN_STORAGE_KEY, "true");
 
     const { readFeatureFlag } = await importClientWithPostHogDisabled();
 
-    // Pinned `false` by the stale fixture, and unlisted in it — the blanket key
-    // opens both, or it isn't the documented "open everything" switch.
-    expect(readFeatureFlag("branch-pr")).toMatchObject({
+    expect(readFeatureFlag("branch-detail-metric-honesty")).toMatchObject({
       enabled: true,
-      key: "branch-pr",
+      key: "branch-detail-metric-honesty",
     });
     expect(readFeatureFlag(SAMPLE_FLAG_KEY)).toMatchObject({
       enabled: true,
@@ -85,14 +77,17 @@ describe("useFeatureFlag fallback (PostHog disabled)", () => {
   it("uses exact E2E fixture flags when PostHog is disabled", async () => {
     localStorage.setItem(
       FALLBACK_FEATURE_FLAGS_STORAGE_KEY,
-      JSON.stringify({ "branch-pr": true, "interactive-chat": false })
+      JSON.stringify({
+        "branch-detail-metric-honesty": true,
+        "interactive-chat": false,
+      })
     );
 
     const { readFeatureFlag } = await importClientWithPostHogDisabled();
 
-    expect(readFeatureFlag("branch-pr")).toMatchObject({
+    expect(readFeatureFlag("branch-detail-metric-honesty")).toMatchObject({
       enabled: true,
-      key: "branch-pr",
+      key: "branch-detail-metric-honesty",
     });
     expect(readFeatureFlag("interactive-chat")).toMatchObject({
       enabled: false,
@@ -109,24 +104,55 @@ describe("useFeatureFlag fallback (PostHog disabled)", () => {
 
     const { readFeatureFlag } = await importClientWithPostHogDisabled();
 
-    expect(readFeatureFlag("branch-pr")).toMatchObject({
+    expect(readFeatureFlag("branch-detail-metric-honesty")).toMatchObject({
       enabled: false,
-      key: "branch-pr",
+      key: "branch-detail-metric-honesty",
     });
   });
 
   it("ignores the whole E2E fixture when any value is not a boolean", async () => {
     localStorage.setItem(
       FALLBACK_FEATURE_FLAGS_STORAGE_KEY,
-      JSON.stringify({ "branch-pr": true, "branch-detail-page": "yes" })
+      JSON.stringify({
+        "branch-detail-metric-honesty": true,
+        "branch-detail-page": "yes",
+      })
     );
 
     const { readFeatureFlag } = await importClientWithPostHogDisabled();
 
-    expect(readFeatureFlag("branch-pr")).toMatchObject({
+    expect(readFeatureFlag("branch-detail-metric-honesty")).toMatchObject({
       enabled: false,
-      key: "branch-pr",
+      key: "branch-detail-metric-honesty",
     });
+  });
+
+  it("hydrates unresolved like the server, then applies the fixture", async () => {
+    const { useFeatureFlag } = await importClientWithPostHogDisabled();
+    const Probe = () =>
+      createElement(
+        "div",
+        useFeatureFlag(SAMPLE_FLAG_KEY)?.enabled === true
+          ? { "data-flag": "on" }
+          : null,
+        "body"
+      );
+    const container = document.createElement("div");
+    container.innerHTML = renderToString(createElement(Probe));
+    expect(container.querySelector("[data-flag]")).toBeNull();
+    localStorage.setItem(
+      FALLBACK_FEATURE_FLAGS_STORAGE_KEY,
+      JSON.stringify({ [SAMPLE_FLAG_KEY]: true })
+    );
+    document.body.append(container);
+
+    const root = await act(async () =>
+      hydrateRoot(container, createElement(Probe))
+    );
+
+    expect(container.querySelector("[data-flag='on']")).not.toBeNull();
+    act(() => root.unmount());
+    container.remove();
   });
 
   it("ignores mutable E2E fixtures when PostHog is enabled", async () => {
@@ -156,7 +182,7 @@ describe("useFeatureFlag QA fail-open (PostHog enabled but unresolved)", () => {
 
     const { readFeatureFlag } = await importClientWithPostHogEnabled();
 
-    expect(readFeatureFlag("branch-pr")).toBeUndefined();
+    expect(readFeatureFlag("branch-detail-metric-honesty")).toBeUndefined();
   });
 
   it("fails open to enabled when the blanket opt-in key is set", async () => {
@@ -165,22 +191,27 @@ describe("useFeatureFlag QA fail-open (PostHog enabled but unresolved)", () => {
 
     const { readFeatureFlag } = await importClientWithPostHogEnabled();
 
-    expect(readFeatureFlag("branch-pr")).toMatchObject({
+    expect(readFeatureFlag("branch-detail-metric-honesty")).toMatchObject({
       enabled: true,
-      key: "branch-pr",
+      key: "branch-detail-metric-honesty",
     });
   });
 
   it("uses the E2E fixture for unresolved flags even under prod PostHog", async () => {
     localStorage.setItem(
       FALLBACK_FEATURE_FLAGS_STORAGE_KEY,
-      JSON.stringify({ "branch-pr": true, "interactive-chat": false })
+      JSON.stringify({
+        "branch-detail-metric-honesty": true,
+        "interactive-chat": false,
+      })
     );
     vi.mocked(usePostHogFeatureFlag).mockReturnValue(undefined);
 
     const { readFeatureFlag } = await importClientWithPostHogEnabled();
 
-    expect(readFeatureFlag("branch-pr")).toMatchObject({ enabled: true });
+    expect(readFeatureFlag("branch-detail-metric-honesty")).toMatchObject({
+      enabled: true,
+    });
     expect(readFeatureFlag("interactive-chat")).toMatchObject({
       enabled: false,
     });
@@ -189,16 +220,16 @@ describe("useFeatureFlag QA fail-open (PostHog enabled but unresolved)", () => {
   it("gives the blanket opt-in precedence over a coexisting fixture", async () => {
     localStorage.setItem(
       FALLBACK_FEATURE_FLAGS_STORAGE_KEY,
-      JSON.stringify({ "branch-pr": false })
+      JSON.stringify({ "branch-detail-metric-honesty": false })
     );
     localStorage.setItem(FEATURE_FLAGS_FAIL_OPEN_STORAGE_KEY, "true");
     vi.mocked(usePostHogFeatureFlag).mockReturnValue(undefined);
 
     const { readFeatureFlag } = await importClientWithPostHogEnabled();
 
-    expect(readFeatureFlag("branch-pr")).toMatchObject({
+    expect(readFeatureFlag("branch-detail-metric-honesty")).toMatchObject({
       enabled: true,
-      key: "branch-pr",
+      key: "branch-detail-metric-honesty",
     });
     expect(readFeatureFlag(SAMPLE_FLAG_KEY)).toMatchObject({
       enabled: true,
@@ -265,22 +296,14 @@ describe("analytics client normalization and runtime selection", () => {
     vi.mocked(usePostHogFeatureFlag).mockReturnValue(undefined);
     const { readFeatureFlag } = await importClientWithPostHogEnabled();
 
-    expect(readFeatureFlag("branch-pr")).toBeUndefined();
+    expect(readFeatureFlag("branch-detail-metric-honesty")).toBeUndefined();
   });
 
-  // Same closed outcome from the OTHER guard on the same path — no `window` at
-  // all. It renders on the server renderer because the client one this file
-  // otherwise uses needs the `window` this case removes (ISS-7477 made
-  // `useFeatureFlag` a real hook, so there is no longer a bare-call shortcut).
-  //
-  // ISS-8997: both storage keys are seeded BEFORE the window stub so each
-  // `globalThis.window === undefined` guard is load-bearing — without the guard,
-  // `localStorage.getItem` returns the seeded value and the test fails.
   it("keeps unresolved flags closed with no window at all", async () => {
     localStorage.setItem(FEATURE_FLAGS_FAIL_OPEN_STORAGE_KEY, "true");
     localStorage.setItem(
       FALLBACK_FEATURE_FLAGS_STORAGE_KEY,
-      JSON.stringify({ "branch-pr": true })
+      JSON.stringify({ "branch-detail-metric-honesty": true })
     );
     vi.stubGlobal("window", undefined);
     vi.mocked(usePostHogFeatureFlag).mockReturnValue(undefined);
@@ -288,7 +311,11 @@ describe("analytics client normalization and runtime selection", () => {
 
     const markup = renderToString(
       createElement(() =>
-        createElement("span", null, String(useFeatureFlag("branch-pr")))
+        createElement(
+          "span",
+          null,
+          String(useFeatureFlag("branch-detail-metric-honesty"))
+        )
       )
     );
 
@@ -332,17 +359,6 @@ describe("PostHog readiness hooks", () => {
   });
 });
 
-/**
- * ISS-4566. A failed `/flags` POST is not a flag answer, but posthog-js reports
- * it through the same channel as a successful one: the request callback sets
- * `errorsLoading` and still calls `receivedFeatureFlags(json ?? {}, true)`,
- * which fires every `onFeatureFlags` handler. The response carries no flag
- * values, so the previous (anonymous) ones stay in place — while
- * `get_distinct_id()` has already flipped to the identified user. A hook that
- * re-read the id on any fire therefore reported "PostHog is answering for this
- * user" about an answer PostHog never gave, and every caller that withholds an
- * irreversible decision until then committed it on the anonymous flag set.
- */
 describe("usePostHogDistinctId across a failed post-identify flag load", () => {
   afterEach(() => {
     vi.mocked(usePostHog).mockReset();
@@ -354,21 +370,17 @@ describe("usePostHogDistinctId across a failed post-identify flag load", () => {
 
     const { result } = renderHook(() => usePostHogDistinctId());
 
-    // The anonymous bootstrap lands: flags delivered, keyed on the cookie id.
     act(() => {
       posthog.fireFeatureFlags();
     });
     expect(result.current).toBe(ANONYMOUS_DISTINCT_ID);
 
-    // identify() flips get_distinct_id() at once; the /flags POST it triggers
-    // then fails (ad blocker, proxy, 5xx, request timeout).
     posthog.setDistinctId(IDENTIFIED_DISTINCT_ID);
     act(() => {
       posthog.fireFeatureFlags({ errorsLoading: true });
     });
     expect(result.current).toBe(ANONYMOUS_DISTINCT_ID);
 
-    // Only a load that actually delivered flags settles it.
     act(() => {
       posthog.fireFeatureFlags();
     });
@@ -379,10 +391,6 @@ describe("usePostHogDistinctId across a failed post-identify flag load", () => {
 const ANONYMOUS_DISTINCT_ID = "anon_cookie_id";
 const IDENTIFIED_DISTINCT_ID = "user_identified_1";
 
-/**
- * A PostHog client stubbed down to the two members the distinct-id hook uses,
- * with the flag-callback fire driven by the test rather than by a request.
- */
 function stubPostHogFlagsClient(initialDistinctId: string) {
   let distinctId = initialDistinctId;
   let handler: FeatureFlagsCallback | undefined;
@@ -411,14 +419,6 @@ function stubPostHogFlagsClient(initialDistinctId: string) {
   };
 }
 
-/**
- * Render `useFeatureFlag` and hand back its value.
- *
- * ISS-7477 made this a genuine React hook: it now reads the customer-view
- * context, so calling it bare — which used to work only because neither runtime
- * binding happened to touch a hook — throws "Invalid hook call". The
- * expectations below are unchanged; only the way the value is obtained is.
- */
 function featureFlagReader(useFeatureFlag: (flag: string) => unknown) {
   return (flag: string) => {
     const { result, unmount } = renderHook(() => useFeatureFlag(flag));

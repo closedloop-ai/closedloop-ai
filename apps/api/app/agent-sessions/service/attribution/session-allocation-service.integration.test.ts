@@ -1,7 +1,3 @@
-/**
- * ISS-12552: a session's allocation against a real Postgres,
- * from stored token events, evidence rows and activity segments.
- */
 import { ACTIVITY_PHASE } from "@repo/api/src/types/activity-phase";
 import {
   AttributionRelationshipKind,
@@ -17,10 +13,12 @@ import { GitHubPRState } from "@repo/api/src/types/github";
 import { TokenSourceIdentityAvailability } from "@repo/api/src/types/token-cost-provenance";
 import { ArtifactSubtype, ArtifactType, Prisma, withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
-import { ReconciliationFailureKind } from "@repo/lib/allocation/allocate-usage";
+import { ReconciliationFailureKind } from "@repo/lib/allocation/allocation-contract";
 import { requestKeyFor } from "@repo/lib/harness/request-key";
 import { emitTelemetryMetric } from "@repo/observability/telemetry/metrics";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { seedCommittedCreateReceipt } from "@/__tests__/support/agent-sessions/attribution/allocation-backfill.test-db";
+import { sessionAllocationProofs } from "@/__tests__/support/agent-sessions/attribution/session-allocation-proofs.test-db";
 import {
   createCommittedTestOrganizationTracker,
   createTestProject,
@@ -31,6 +29,7 @@ import { generateSlug } from "@/app/documents/document-utils";
 import {
   ALLOCATION_RECONCILIATION_FAILED_METRIC,
   allocateSessionUsage,
+  allocateSessionUsageWindows,
 } from "./session-allocation-service";
 
 vi.mock("@repo/observability/telemetry/metrics", () => ({
@@ -69,7 +68,7 @@ describe.skipIf(!keys().DATABASE_URL)("ISS-12552 session allocation", () => {
     }
 
     expect(
-      result.value.proofs.map((proof) => [
+      (await sessionAllocationProofs(fixture)).map((proof) => [
         proof.sourceKey,
         proof.recipientKey,
         proof.method,
@@ -124,7 +123,7 @@ describe.skipIf(!keys().DATABASE_URL)("ISS-12552 session allocation", () => {
     }
 
     expect(
-      result.value.proofs.map((proof) => [
+      (await sessionAllocationProofs(fixture)).map((proof) => [
         proof.sourceKey,
         proof.recipientKey,
         proof.method,
@@ -168,7 +167,6 @@ describe.skipIf(!keys().DATABASE_URL)("ISS-12552 session allocation", () => {
       unpricedTokens: 3000,
       allocatedCostMicros: 6000,
       sessionCostGapMicros: 4000,
-      uniformRate: { tokens: 0, micros: 0 },
     });
     const { priced } = result.value;
     expect(priced?.totalMicros).toBe(6000);
@@ -237,7 +235,6 @@ describe.skipIf(!keys().DATABASE_URL)("ISS-12552 session allocation", () => {
       unpricedTokens: 1500,
       allocatedCostMicros: null,
       sessionCostGapMicros: null,
-      uniformRate: { tokens: 0, micros: 0 },
     });
   });
 
@@ -314,6 +311,38 @@ describe.skipIf(!keys().DATABASE_URL)("ISS-12552 session allocation", () => {
     }
   );
 
+  it("fails only the window holding an impossible per-event price, not a window around it", async () => {
+    const fixture = await seed();
+    await tokenEvents(fixture, [
+      { id: "before", atSeconds: 10, input: 1000n, cost: "0.003000" },
+      { id: "impossible", atSeconds: 500, input: 10n, cost: "0.000001" },
+      { id: "after", atSeconds: 1000, input: 1000n, cost: "0.003000" },
+    ]);
+    await withDb(
+      (db) => db.$executeRaw`
+        UPDATE agent_session_token_events SET estimated_cost = -0.001000
+        WHERE agent_session_id = ${fixture.agentSessionId}::uuid
+          AND external_event_id = 'impossible'`
+    );
+    const at = (seconds: number) => new Date(START + seconds * SECOND);
+
+    const result = await allocateSessionUsageWindows(fixture, [
+      { start: at(0), end: at(100) },
+      { start: at(900) },
+      { start: at(0) },
+    ]);
+
+    expect(result.ok).toBe(true);
+    const [before, after, spanning] = result.ok ? result.value : [];
+    expect(before?.ok && before.value.coverage.allocatedCostMicros).toBe(3000);
+    expect(after?.ok && after.value.coverage.allocatedCostMicros).toBe(3000);
+    expect(!spanning?.ok && spanning?.error).toEqual({
+      kind: ReconciliationFailureKind.InvalidPrice,
+      sourceKey: "event:impossible",
+      priceKey: MODEL,
+    });
+  });
+
   it("resolves a pull request ref only through an implemented branch's canonical pull request", async () => {
     const fixture = await seed();
     const strangerBranchId = await branchWithPullRequest(
@@ -359,26 +388,26 @@ describe.skipIf(!keys().DATABASE_URL)("ISS-12552 session allocation", () => {
     expect(strangerBranchId).not.toBe(fixture.branchId);
     expect(
       result.ok &&
-        result.value.proofs.map((proof) => [
+        (await sessionAllocationProofs(fixture)).map((proof) => [
           proof.sourceKey,
           proof.recipientKey,
         ])
     ).toEqual([["test:own-pr#input", fixture.branchId]]);
   });
 
-  it("reads only the session's own organization", async () => {
+  it("fails when the session belongs to another organization", async () => {
     const fixture = await seed();
     await tokenEvents(fixture, [
       { id: "own", atSeconds: 10, input: 10n, cost: "0.000030" },
     ]);
     const otherOrganizationId = await tracker.create();
 
-    const result = await allocateSessionUsage({
-      organizationId: otherOrganizationId,
-      agentSessionId: fixture.agentSessionId,
-    });
-
-    expect(result.ok && result.value.allocation.totalTokens).toBe(0);
+    await expect(
+      allocateSessionUsage({
+        organizationId: otherOrganizationId,
+        agentSessionId: fixture.agentSessionId,
+      })
+    ).rejects.toThrow("another organization");
   });
 });
 
@@ -424,12 +453,22 @@ async function seed(): Promise<Fixture> {
     });
     return { documentId: document.id, branchId: branch.id };
   });
+  receiptOrganizations.push(organizationId);
+  const createReceiptId = await withDb((db) =>
+    seedCommittedCreateReceipt(db, {
+      organizationId,
+      principalUserId: user.id,
+      createdArtifactId: documentId,
+      at: new Date(START + 50 * SECOND),
+    })
+  );
   await withDb((db) =>
     db.agentSessionOperationEvidence.createMany({
       data: [
         {
           organizationId,
           agentSessionId,
+          receiptId: createReceiptId,
           claimKey: "claude:toolu_create",
           targetArtifactId: documentId,
           relationshipKind: AttributionRelationshipKind.Creation,
@@ -475,7 +514,6 @@ async function seed(): Promise<Fixture> {
   return { organizationId, agentSessionId, documentId, branchId };
 }
 
-/** A branch (created unless given) whose canonical pull request is `repository#number`. */
 async function branchWithPullRequest(
   fixture: Fixture,
   repositoryFullName: string,
@@ -576,7 +614,6 @@ async function tokenEvents(
   );
 }
 
-/** Binds the seeded create to a receipt, naming the request that issued it. */
 async function receiptTheCreate(
   fixture: Fixture,
   requestKey: string

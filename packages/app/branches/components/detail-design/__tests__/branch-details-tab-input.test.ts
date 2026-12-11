@@ -19,7 +19,6 @@ describe("ISS-12252 Branch The Details tab page input", () => {
     const open = branchDesignDetailFor(BRANCH_DESIGN_PULL_REQUEST_IDS.Open);
     const lifetimeLines =
       lines(merged.selectedPullRequest) + lines(open.selectedPullRequest);
-    // Both cycles' lines, never the open PR's alone.
     expect(lines(merged.selectedPullRequest)).toBeGreaterThan(0);
     expect(BRANCH_DESIGN_DETAILS_INPUT.locPerDollar).toBe(
       formatLocPerDollar(lifetimeLines / (open.estimatedCostUsd ?? 0))

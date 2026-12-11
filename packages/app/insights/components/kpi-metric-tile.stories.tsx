@@ -28,13 +28,8 @@ const PinnedKpiMetricTileCanvas = () => (
   </div>
 );
 
-// ISS-4633: the same +38% reads as a win on a throughput metric and a
-// regression on spend. Both are shown side by side so the polarity contract is
-// visible in the catalog, not just in a test.
 const RisingDeltaPolarityCanvas = () => (
   <div className="flex gap-4">
-    {/* `group` sits on each tile, matching production — a shared wrapper group
-        would pop both overlays on one hover. */}
     <div className="group h-[180px] w-[300px]">
       <KpiMetricTile
         kpi={{
@@ -70,12 +65,6 @@ const RisingDeltaPolarityCanvas = () => (
   </div>
 );
 
-// Review on #4148: the three states that share a muted look — a NEUTRAL-polarity
-// delta (a real number we pass no verdict on), a flat 0% (nothing moved), and a
-// "No comparison" placeholder (no prior period at all) — shown together so their
-// distinction is reviewable in the catalog, not just described. A neutral chip
-// keeps its arrow + %, a flat chip shows the steady minus + "0%", and only the
-// placeholder reads "No comparison"; none of them should look like a failed load.
 const MutedTrioCanvas = () => (
   <div className="flex gap-4">
     <div className="group h-[180px] w-[300px]">
@@ -129,15 +118,6 @@ const MutedTrioCanvas = () => (
   </div>
 );
 
-// ISS-4995: the two absent-delta tiles side by side. The visible chip is
-// deliberately identical — only the tooltip and screen-reader sentence differ —
-// so this is the one place a reviewer can see that the shared "No comparison"
-// affordance still reads as one state while carrying two different reasons.
-//
-// Review thread on #4388: two matching chips and nothing else is the one thing
-// this story must NOT be, because the difference it exists to show is the part
-// Storybook will never reveal on its own. The play function below focuses the
-// second chip so the frame ships with its tooltip open beside the closed one.
 const NoComparisonReasonsCanvas = () => (
   <div className="flex gap-4">
     <div className="group h-[180px] w-[300px]">
@@ -192,31 +172,20 @@ type Story = StoryObj<typeof meta>;
 
 export const PinnedWithInfo: Story = {};
 
-// Two tiles compared side by side to show the polarity contract, not one
-// concept per story — kept out of the AI manifest for that reason.
 export const RisingDeltaByPolarity: Story = {
   render: () => <RisingDeltaPolarityCanvas />,
   tags: ["!manifest"],
 };
 
-// Three tiles compared side by side, not one concept per story — kept out of
-// the AI manifest for that reason.
 export const MutedStatesTrio: Story = {
   render: () => <MutedTrioCanvas />,
   tags: ["!manifest"],
 };
 
-// Two tiles compared side by side, not one concept per story — kept out of the
-// AI manifest for that reason.
 export const NoComparisonReasons: Story = {
   render: () => <NoComparisonReasonsCanvas />,
   tags: ["!manifest"],
   play: ({ canvasElement }) => {
-    // Focus, not hover: Radix opens a tooltip immediately on focus and only after
-    // the provider's 700ms delay on hover, so focusing is what puts the sentence
-    // in the frame deterministically. The SECOND chip is the "we never compute
-    // this" one; leaving the first closed is the point, since the reviewer needs
-    // to see one chip with its reason open next to an identical chip without it.
     const chips = canvasElement.querySelectorAll<HTMLButtonElement>(
       '[data-testid="kpi-delta-placeholder"]'
     );

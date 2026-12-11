@@ -29,7 +29,6 @@ import { failedPenseroDayFindFirst } from "@/__tests__/support/branches/pensero-
 import { mockWithDbCall, mockWithDbTx } from "../../__tests__/utils/db-helpers";
 import { branchReadService } from "./branch-read-service";
 
-/** The org's one day it attempted and never retrieved. */
 const FAILED_DAY = new Date("2026-06-12T00:00:00.000Z");
 const PENSERO_POINTS = {
   points: 20,
@@ -37,14 +36,6 @@ const PENSERO_POINTS = {
   hasUnreadablePointValues: false,
 };
 
-/**
- * ISS-10653, Perrin Upcott's ruling 2026-09-29: a branch card names the failed
- * day only when it falls inside that branch's own activity window.
- *
- * Two branches in ONE org against ONE ledger, because a single branch cannot
- * tell a window-bounded probe from the org-wide one. Both go through the real
- * detail read, the real ledger predicate and the real disclosure mapping.
- */
 describe("branchReadService — ISS-10653 failed-day disclosure window", () => {
   let mockDb: ReturnType<typeof createMockDb>;
 
@@ -77,10 +68,8 @@ describe("branchReadService — ISS-10653 failed-day disclosure window", () => {
       "2026-06-20T10:00:00.000Z"
     );
 
-    // The windows the probe is bounded by: each branch's earliest session.
     expect(a?.leadTime.firstActivityT).toBe("2026-06-10T10:00:00.000Z");
     expect(b?.leadTime.firstActivityT).toBe("2026-06-20T10:00:00.000Z");
-    // 20 points over each branch's own $1.
     expect(a?.canonicalMetrics?.penseroPointsPerDollar).toEqual({
       state: BranchMetricAvailability.Partial,
       value: 20,
@@ -94,8 +83,6 @@ describe("branchReadService — ISS-10653 failed-day disclosure window", () => {
   });
 
   async function detailWithSessionStartedAt(id: string, startedAt: string) {
-    // The four candidate reads `mockDetailCandidateSnapshots` queues, answered
-    // for THIS branch so its cost divisor is its own.
     for (let read = 0; read < 4; read++) {
       mockBranchCandidateIds(mockDb, [id]);
     }

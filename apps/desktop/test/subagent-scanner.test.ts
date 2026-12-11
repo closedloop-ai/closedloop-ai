@@ -72,23 +72,11 @@ test("scanSubagentTranscriptStream extracts nested Claude message tool_use block
   assert.equal(result.toolUses.length, 1);
   assert.equal(result.toolUses[0].toolName, "Bash");
   assert.equal(result.toolUses[0].toolUseId, "toolu_456");
-  // ISS-6738: the normalizer emits CANONICAL ISO, so a second-precision input
-  // gains `.000`. The fixture stamp above is deliberately left at second
-  // precision so this exercises the normalization rather than echoing it.
-  // Carried over from the deleted synchronous twin (ISS-6899), which held the
-  // only assertion of this contract at the scanner boundary.
   assert.equal(result.toolUses[0].timestamp, "2026-06-24T10:01:00.000Z");
   assert.deepEqual(result.toolUses[0].input, { command: "pwd" });
 });
 
 test("scanSubagentTranscriptStream skips a corrupt line and keeps the rest", async () => {
-  // BEHAVIOR CHANGE (ISS-6454), not a weakened assertion. This asserted
-  // `{ toolUses: [] }` — one corrupt line discarded the whole file, so the
-  // well-formed line below it was thrown away too.
-  //
-  // The corrupt line still contributes NOTHING, which was the real intent: a
-  // line failing `JSON.parse` never becomes an entry, so no half-read block can
-  // reach `extractToolUses`. What changed is that its neighbours survive it.
   const dir = makeTempDir("sub-corrupt-");
   const fp = path.join(dir, "agent-corrupt.jsonl");
   writeFileSync(
@@ -325,19 +313,6 @@ test("equal-timestamp tool actions retain source sequence before id order", asyn
   );
 });
 
-/**
- * ISS-10736 (tamsinb review of #7816). Tool calls made INSIDE a Claude subagent
- * never pass through `parse-claude-user`'s counter — they come from the sidecar
- * `agent-*.jsonl` files through this scanner — so every row
- * `appendSidecarSubagentToolCandidates` emitted reached the writer with a NULL
- * footprint while main-transcript rows filled. That is the ticket's
- * "producer exists but unreached" case, on a large share of `tool` rows, and no
- * suite covered it because the all-kinds suite builds main-transcript tool uses
- * only.
- *
- * `output` keeps its `MAX_STRINGIFIED_CHARS` bound, so the count MUST be taken
- * here, over `entry.result`, before that bound applies.
- */
 test("scanSubagentTranscriptStream counts a sidecar result before the bound", async () => {
   const dir = makeTempDir("sub-");
   const fp = path.join(dir, "agent-fp.jsonl");
@@ -362,8 +337,6 @@ test("scanSubagentTranscriptStream counts a sidecar result before the bound", as
     toolUse.outputFootprintTokens,
     estimateAgentComponentFootprintTokens(huge)
   );
-  // The carried `output` is a strict prefix, so a count over it is strictly
-  // smaller — which is the under-statement taking it here avoids.
   assert.ok(String(toolUse.output).length < huge.length);
   assert.ok(
     estimateAgentComponentFootprintTokens(String(toolUse.output)) <

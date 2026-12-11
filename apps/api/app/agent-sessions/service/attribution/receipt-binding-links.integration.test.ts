@@ -1,9 +1,3 @@
-/**
- * ISS-12552: a sync that moves a receipt onto another
- * session syncs that session's evidence links too, so a finished session that
- * never syncs again still links what its evidence now proves, against a real
- * Postgres.
- */
 import { LinkType } from "@repo/api/src/types/artifact";
 import { OperationKind } from "@repo/api/src/types/attribution-evidence";
 import { SessionArtifactLinkKind } from "@repo/api/src/types/session-pr-link-metadata";
@@ -25,7 +19,6 @@ import {
 import { createCommittedTestOrganizationTracker } from "@/__tests__/utils/db-helpers";
 import { runAttributionBackfill } from "./attribution-backfill";
 
-/** The organization's attribution flag is on. */
 vi.mock("@/lib/attribution-evidence-policy-feature", () => ({
   isAttributionEvidenceEnabledForOrganization: vi.fn(async () => true),
   evaluateAttributionEvidenceForOrganization: vi.fn(async () => true),
@@ -33,9 +26,7 @@ vi.mock("@/lib/attribution-evidence-policy-feature", () => ({
 
 const tracker = createCommittedTestOrganizationTracker();
 const organizationIds: string[] = [];
-/** Before the fixture session's own start (createTestSessionDetail's default). */
 const EARLIER_START = new Date("2026-05-14T00:00:00Z");
-/** Within a day of the claims, so the backfill finalizes nothing. */
 const BACKFILL_NOW = new Date("2026-10-16T13:00:00Z");
 
 describe.skipIf(!keys().DATABASE_URL)(
@@ -52,7 +43,6 @@ describe.skipIf(!keys().DATABASE_URL)(
       const created = await ownerDocument(fixture);
       const claim = createClaim(fixture);
       await syncClaims(canonical, fixture.organizationId, [claim]);
-      // Its late bind never ran (it failed, or raced the canonical sync).
       const receiptId = await writeReceipt(fixture, {
         clientCallId: "toolu_created",
         operationKind: OperationKind.Create,
@@ -70,8 +60,6 @@ describe.skipIf(!keys().DATABASE_URL)(
 
     it("links the parent to what it created once the backfill, visiting only the fork, binds the receipt to it", async () => {
       const fixture = await seed();
-      // The walk goes by artifact id, so the fixture's session (a fork that
-      // started later) is visited and the parent created after it is not.
       const fork = fixture.sessionId;
       const parent = await ownerSession(fixture, "parent", EARLIER_START);
       const created = await ownerDocument(fixture);

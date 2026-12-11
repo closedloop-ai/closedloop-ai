@@ -1,13 +1,5 @@
-/**
- * Operator instruction: "Documents and Issues shouldn't even show up as menu
- * items under Labs on desktop unless logged in." The sidebar omits exactly the
- * ids in `hiddenNavIds`, so this pins that set against every auth status with
- * the Labs container, Issues and Documents flags ON — the only thing left to
- * hide Issues is the account.
- */
 import { FeatureFlagAdapterProvider } from "@repo/app/shared/feature-flags/provider";
 import { createStaticFeatureFlagAdapter } from "@repo/app/shared/feature-flags/static-feature-flag-adapter";
-import { ArtifactFlag } from "@repo/app/shared/lib/artifact-flags";
 import { ShellNavigationRouteId } from "@repo/app/shared/lib/shell-navigation-contract";
 import { renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -44,11 +36,7 @@ vi.mock(
   }
 );
 
-const ALL_ON_FLAGS = [
-  DESKTOP_LABS_NAV_FEATURE_FLAG_KEY,
-  ArtifactFlag.Issues,
-  ArtifactFlag.Documents,
-];
+const ALL_ON_FLAGS = [DESKTOP_LABS_NAV_FEATURE_FLAG_KEY];
 
 function hiddenNavIds(enabledFlags: string[] = ALL_ON_FLAGS): NavId[] {
   function Wrapper({ children }: { children: ReactNode }) {
@@ -75,6 +63,7 @@ describe("signed-in-only Labs nav items", () => {
 
   it("covers Issues and whatever Desktop maps the Documents route to", () => {
     expect(SIGNED_IN_ONLY_NAV_IDS).toContain(NavId.Issues);
+    expect(SIGNED_IN_ONLY_NAV_IDS).toContain(NavId.Inbox);
     const documentsNavId =
       DESKTOP_SHELL_ROUTE_NAV_IDS[ShellNavigationRouteId.Documents];
     if (documentsNavId !== null) {
@@ -86,7 +75,6 @@ describe("signed-in-only Labs nav items", () => {
     auth.status = DesktopAuthStatus.Authenticated;
     const hidden = hiddenNavIds();
     expect(hidden).not.toContain(NavId.Issues);
-    // Other Labs items are untouched by the account gate.
     expect(hidden).not.toContain(NavId.Insights);
   });
 
@@ -103,15 +91,8 @@ describe("signed-in-only Labs nav items", () => {
     expect(hiddenNavIds()).toContain(NavId.Issues);
   });
 
-  // Kerensa Whitlock, 2026-10-21 (#9083): every issue detail opens under Documents,
-  // so a signed-in account without Documents gets no Issues row either.
-  it("hides Issues from a signed-in account while Documents is off", () => {
+  it("shows Issues to a signed-in account with no flag assignment", () => {
     auth.status = DesktopAuthStatus.Authenticated;
-    const hidden = hiddenNavIds([
-      DESKTOP_LABS_NAV_FEATURE_FLAG_KEY,
-      ArtifactFlag.Issues,
-    ]);
-    expect(hidden).toContain(NavId.Issues);
-    expect(hidden).not.toContain(NavId.Insights);
+    expect(hiddenNavIds([])).not.toContain(NavId.Issues);
   });
 });

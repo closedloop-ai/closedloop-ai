@@ -123,8 +123,6 @@ describe("goldenCandidatesService.listAll", () => {
     expect(response.total).toBe(1);
     expect(response.nextCursor).toBeNull();
 
-    // The query is org-scoped and filters to the parsing-bug classification on
-    // session targets only.
     const where = findMany.mock.calls[0]?.[0]?.where;
     expect(where.organizationId).toBe("org-1");
     expect(where.source).toBe(ThreadSource.Native);
@@ -146,10 +144,6 @@ describe("goldenCandidatesService.listAll", () => {
   });
 
   it("restricts the query to session targets so a branch-flagged parsing bug is excluded", async () => {
-    // The same SessionTrace composer is mounted on Branch View, so a branch
-    // comment can carry commentKind=parsing_bug. Its branch artifact id is not a
-    // source session, so it must never surface as a candidate: the query filters
-    // metadata.targetType to `session` at the DB level.
     const { findMany } = mockDb([parsingBugThread()]);
 
     await goldenCandidatesService.listAll({
@@ -164,7 +158,6 @@ describe("goldenCandidatesService.listAll", () => {
         equals: CommentTargetType.Session,
       },
     });
-    // And the branch target is not one of the accepted values.
     expect(where.AND).not.toContainEqual({
       metadata: {
         path: ["targetType"],
@@ -174,8 +167,6 @@ describe("goldenCandidatesService.listAll", () => {
   });
 
   it("drops a row whose metadata is not a parsing-bug classification (untagged comment)", async () => {
-    // A plain comment thread that slipped past the DB filter (e.g. commentKind
-    // omitted) must not surface as a candidate.
     const plainThread = {
       ...parsingBugThread(),
       id: "thread-plain",
@@ -273,10 +264,6 @@ describe("goldenCandidatesService.listAll", () => {
       filters: { limit: 1, offset: GOLDEN_CANDIDATE_LIST_MAX_OFFSET },
     });
 
-    // Rows remain, so this is not "exhausted" — `total` says so, and the null
-    // cursor says this pagination cannot reach them. Minting
-    // `GOLDEN_CANDIDATE_LIST_MAX_OFFSET + 1` would be a token
-    // `goldenCandidateListQuerySchema` answers 400 to.
     expect(response.total).toBe(GOLDEN_CANDIDATE_LIST_MAX_OFFSET + 500);
     expect(response.nextCursor).toBeNull();
   });

@@ -1,17 +1,3 @@
-/**
- * @file auto-update-wiring-coverage.test.ts
- * @description ISS-10514 behavior pins for `src/main/update/auto-update-wiring.ts`
- * past the request-header contract (`auto-update-request-headers.test.ts` owns
- * that half): the updater state machine, the error channel, the translocation
- * and fake-feed guards, the boot/poll failure paths, and the dev-mode nudge.
- * Background check failures (ISS-11645) are
- * `auto-update-wiring-background-failures.test.ts`'s.
- *
- * `electron-updater` is module-mocked with a recording emitter, because its
- * `MacUpdater` touches `require("electron").autoUpdater` at construction
- * (ISS-4514). The emitter keeps registration order, which is what the
- * narrowing-before-early-return pin reads. Pins CURRENT behavior.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LogMessageFactory } from "../src/main/logging/gateway-logger.js";
 import type { PackagedUpdateState } from "../src/main/update/packaged-update-state.js";
@@ -56,14 +42,12 @@ const { Observability } = await import(
   "../src/main/telemetry/observability.js"
 );
 
-/** Wire spellings, written out rather than read off the contract module. */
 const COMPUTE_TARGET_ID_HEADER = "x-desktop-compute-target-id";
 const CLIENT_VERSION_HEADER = "x-desktop-client-version";
 const READ_ONLY_VOLUME_MESSAGE =
   "Cannot update while running on a read-only volume";
 const GENERIC_UPDATER_MESSAGE = "feed returned 500";
 
-/** Runs the lazy message factory a `gatewayLog.debug` call was handed. */
 function debugMessages(spy: {
   mock: { calls: [string, LogMessageFactory][] };
 }): string[] {
@@ -74,15 +58,13 @@ function debugMessages(spy: {
 
 function startWiring(options: HarnessOptions = {}) {
   const lane = createWiringLane(options);
-  installDesktopUpdateLane(lane.deps)();
+  installDesktopUpdateLane(lane.deps).startChecks();
   return lane;
 }
 
 beforeEach(() => {
   resetWiringHarness();
-  vi.spyOn(Observability, "electronUpdateFailed").mockImplementation(() => {
-    // Recorded, not emitted: the real call reaches the telemetry transport.
-  });
+  vi.spyOn(Observability, "electronUpdateFailed").mockImplementation(() => {});
 });
 
 afterEach(() => {
@@ -113,7 +95,6 @@ describe("translocated install (FEA-2349)", () => {
       "download-progress",
       "update-downloaded",
       "update-not-available",
-      // ISS-11645's streak reset, after every handler that can throw.
       "update-available",
       "update-not-available",
     ]);
@@ -125,7 +106,6 @@ describe("translocated install (FEA-2349)", () => {
     const [narrowing, stateMachine] = handlersFor("update-available");
     stateMachine({ version: OFFERED_VERSION });
 
-    // The state machine took its early return and left the id stamped.
     expect(telemetry.checked).toHaveBeenCalledWith(OFFERED_VERSION);
     expect(telemetry.available).toHaveBeenCalledWith(OFFERED_VERSION);
     expect(telemetry.installBlocked).toHaveBeenCalledWith(OFFERED_VERSION);
@@ -162,7 +142,6 @@ describe("translocated install (FEA-2349)", () => {
       version: OFFERED_VERSION,
       readyToInstall: false,
     });
-    // The fake feed forces autoDownload off, so no download is reported.
     expect(telemetry.downloadStarted).not.toHaveBeenCalled();
     expect(readState()).toMatchObject({
       status: "downloaded",
@@ -334,7 +313,6 @@ describe("updater error channel", () => {
       GENERIC_UPDATER_MESSAGE
     );
     expect(telemetry.checkFailed).not.toHaveBeenCalled();
-    // The error patch does not clear the version, so the failure event keeps it.
     expect(Observability.electronUpdateFailed).toHaveBeenCalledWith({
       trigger: "updater-error",
       status: "error",
@@ -394,8 +372,6 @@ describe("updater error channel", () => {
   });
 
   it("reports a check that fails after a failed download as check_failed", () => {
-    // The ISS-7247 "second error" state: a download of 99.0.0 already failed.
-    // Only the updater's check detail tells this poll apart from that download.
     const { telemetry, readState } = startWiring({
       initialState: {
         status: "error",
@@ -498,15 +474,12 @@ describe("boot check failure", () => {
 
   it("counts a failed check once when the updater emits error before rejecting", async () => {
     const logged = deferred();
-    // The listener logs this error too; only the catch's line proves it ran.
     vi.spyOn(gatewayLog, "error").mockImplementation((_tag, message) => {
       if (message === `Failed to check for updates: ${TIMED_OUT_MESSAGE}`) {
         logged.resolve();
       }
     });
     const failure = new Error(TIMED_OUT_MESSAGE);
-    // electron-updater 6.8.7 emits `error` with the check detail, then rejects
-    // with the same error (AppUpdater.js:271).
     updater.stub.checkForUpdates.mockImplementationOnce(() => {
       emit("error", failure, CHECK_FAILURE_DETAIL);
       return Promise.reject(failure);

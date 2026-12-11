@@ -1,11 +1,3 @@
-/**
- * ISS-12394 — branch coverage for `scripts/node-test-lane-settings.mjs`: the
- * default-argument paths and the spellings the existing suite does not reach.
- *
- * The calls run in a plain Node child, because the node lane's c8 only
- * credits code that runs outside a Vite-transformed worker. The child gets its
- * own env, so this process's env is never mutated.
- */
 import { availableParallelism } from "node:os";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -23,7 +15,6 @@ const DESKTOP_DIR = fileURLToPath(new URL("..", import.meta.url));
 const TIMEOUT_KEY = "NODE_TEST_TIMEOUT_MS";
 const COVERAGE_KEY = "DESKTOP_NODE_COVERAGE";
 
-/** Run `body` in a child whose env drops the two keys under test, then adds `env`. */
 function runInChild<T>(body: string, env: NodeJS.ProcessEnv = {}): T {
   const childEnv: NodeJS.ProcessEnv = { ...process.env };
   Reflect.deleteProperty(childEnv, TIMEOUT_KEY);
@@ -56,12 +47,7 @@ describe("resolveTestTimeoutMs", () => {
         runInChild(
           `out(["abc", "0", "-5", "5s", "45000"].map((v) => m.resolveTestTimeoutMs({ ${TIMEOUT_KEY}: v })));`
         )
-      ).toEqual([
-        120_000, 120_000, 120_000,
-        // pins current behavior; looks odd because parseInt reads the "5s"
-        // typo as 5ms rather than rejecting it.
-        5, 45_000,
-      ]);
+      ).toEqual([120_000, 120_000, 120_000, 5, 45_000]);
     },
     CHILD_CASE_TIMEOUT_MS
   );

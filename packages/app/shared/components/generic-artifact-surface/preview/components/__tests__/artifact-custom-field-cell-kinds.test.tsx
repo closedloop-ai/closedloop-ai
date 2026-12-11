@@ -37,19 +37,16 @@ const FIELD_UPDATED = "Field updated";
 const ADD_LABEL = "Add";
 const EMPTY_SLOT = '[data-slot="grid-empty-value"]';
 
-/** The champion's name for a reference trigger that holds a target. */
 function REFERENCE_TRIGGER(source: string): RegExp {
   return new RegExp(`^Edit ${source} reference, currently `);
 }
 
-/** A four-character title keeps every title-derived default easy to read. */
 const FILLED_ROW: GenericArtifact = {
   ...genericArtifacts[0],
   id: "artifact-1",
   title: "abcd",
 };
 
-/** Trailing id digit divisible by three: the row renders its empty state. */
 const EMPTY_ROW: GenericArtifact = { ...FILLED_ROW, id: "artifact-3" };
 
 function field(
@@ -125,10 +122,6 @@ describe("CustomFieldCell single-select", () => {
       field(TableCustomFieldType.SingleSelect, { options })
     );
 
-    // ISS-9351 routes the select kinds through the shared cell, whose empty
-    // state is the design system's own sentinel rather than the preview-local
-    // "+ Add" affordance the scalar kinds still use. Whether "+ Add" should
-    // come back for selects is an open product question on #7787.
     expect(
       screen
         .getByRole("button", { name: "Set Custom" })
@@ -297,16 +290,12 @@ describe("CustomFieldCell people", () => {
         name: `Edit owner, currently ${FILLED_ROW.owner}`,
       })
     ).toHaveTextContent(
-      // One initial on every avatar (Nerys, 2026-10-22): the row's stored
-      // initials draw their first letter, beside the owner's name.
       `${FILLED_ROW.ownerInitials.charAt(0)}${FILLED_ROW.owner}`
     );
   });
 });
 
 describe("CustomFieldCell references", () => {
-  // PRD-722 (ISS-9349): the reference cell is the champion's, so its trigger
-  // is named for the targets it holds and its rows are options.
   it("selects the first rotated candidate of the declared source", () => {
     renderCell(
       FILLED_ROW,
@@ -409,7 +398,6 @@ describe("CustomFieldCell time", () => {
     fireEvent.keyDown(timeInput(), { key: "Enter" });
     fireEvent.blur(timeInput());
 
-    // pins current behavior; looks odd because Enter's own blur() re-runs commit with the pre-commit value still in scope, so one Enter raises two toasts
     expect(toastSuccess).toHaveBeenCalledTimes(2);
     expect(toastSuccess).toHaveBeenLastCalledWith(
       FIELD_UPDATED,
@@ -536,7 +524,6 @@ describe("CustomFieldCell edge inputs", () => {
   const options = ["Alpha", "Beta", "Gamma"];
 
   it("reads the empty-state marker from the whole last id segment", () => {
-    // "13" is not a multiple of three; its last digit and the middle "12" are.
     renderCell(
       { ...FILLED_ROW, id: "row-12-13" },
       field(TableCustomFieldType.SingleSelect, { options })
@@ -582,9 +569,6 @@ describe("CustomFieldCell edge inputs", () => {
       field(TableCustomFieldType.MultiSelect, { options })
     );
 
-    // Without declared colours the shared cell gives each option no chip class
-    // at all, so the picked values render as plain text rather than as
-    // uncoloured chips — the same "no colour was invented" fact, one layer out.
     const nodes = screen.getAllByText("Alpha");
     expect(nodes.length).toBeGreaterThan(0);
     for (const node of nodes) {
@@ -606,7 +590,6 @@ describe("CustomFieldCell edge inputs", () => {
     }
 
     fireEvent.click(second);
-    // The champion dispatches the commit a microtask after the pick.
     await act(async () => {
       await Promise.resolve();
       await Promise.resolve();

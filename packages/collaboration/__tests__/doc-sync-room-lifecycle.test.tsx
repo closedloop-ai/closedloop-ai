@@ -15,88 +15,15 @@ import {
   useDocSyncRoom,
 } from "../client/doc-sync-room";
 
-type FakeProviderOptions = {
-  url: string;
-  name: string;
-  token: () => Promise<string>;
-};
+import { providers } from "./support/fake-hocuspocus-provider";
 
-const { providers } = vi.hoisted(() => ({
-  providers: [] as {
-    options: FakeProviderOptions;
-    awareness: [string, unknown][];
-    emit: (event: string, payload?: unknown) => void;
-    calls: string[];
-    sent: string[];
-    socket: { status: string };
-    reconnect: () => Promise<void>;
-  }[],
-}));
-
-vi.mock("@hocuspocus/provider", () => ({
-  WebSocketStatus: { Connected: "connected" },
-  HocuspocusProvider: class {
-    readonly awareness: [string, unknown][] = [];
-    readonly calls: string[] = [];
-    readonly sent: string[] = [];
-    readonly configuration = { websocketProvider: { status: "connected" } };
-    readonly listeners = new Map<string, ((payload: unknown) => void)[]>();
-    readonly options: FakeProviderOptions;
-    constructor(options: FakeProviderOptions) {
-      this.options = options;
-      providers.push({
-        options,
-        awareness: this.awareness,
-        calls: this.calls,
-        sent: this.sent,
-        socket: this.configuration.websocketProvider,
-        emit: (event, payload) => this.emit(event, payload),
-        // The provider's own `onOpen`: authenticate, then sync regardless.
-        reconnect: async () => {
-          this.emit("open");
-          await this.sendToken();
-          this.startSync();
-        },
-      });
-    }
-    emit(event: string, payload?: unknown) {
-      for (const listener of this.listeners.get(event) ?? []) {
-        listener(payload);
-      }
-    }
-    on(event: string, listener: (payload: unknown) => void) {
-      this.listeners.set(event, [
-        ...(this.listeners.get(event) ?? []),
-        listener,
-      ]);
-    }
-    // As @hocuspocus/provider 4.7.0's `sendToken`: a token-callback rejection
-    // becomes a non-`forbidden` `authenticationFailed`, and nothing is sent.
-    async sendToken() {
-      this.calls.push("sendToken");
-      try {
-        this.sent.push(await this.options.token());
-      } catch (error) {
-        this.emit("authenticationFailed", {
-          reason: `Failed to get token during sendToken(): ${error}`,
-        });
-      }
-    }
-    startSync() {
-      this.calls.push("startSync");
-    }
-    setAwarenessField(field: string, value: unknown) {
-      this.awareness.push([field, value]);
-    }
-    destroy() {
-      // The fake opens no socket.
-    }
-  },
-}));
+vi.mock(
+  "@hocuspocus/provider",
+  () => import("./support/fake-hocuspocus-provider")
+);
 
 const ROOM_ID = "org-1:artifact:PRD-1";
 const URL = "ws://doc-sync.example";
-/** Mints another attempt cannot change: a 4xx, and a body that is not a token. */
 const UNRETRYABLE_MINTS: [string, () => Promise<unknown>][] = [
   [
     "refused",
@@ -135,7 +62,6 @@ describe("DocSyncRoom without a DocSyncConfigContext", () => {
     expect(vi.getTimerCount()).toBe(1);
     expect(providers).toEqual([]);
 
-    // The first backoff fires, fails the same way, and schedules the next.
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1000);
     });
@@ -160,10 +86,6 @@ describe("DocSyncRoom first mint settling after unmount", () => {
     expect(providers).toEqual([]);
   });
 
-  // Pins current behavior. This path has two `disposed` guards, one in the
-  // reject handler and one in scheduleRetry, and they are redundant here:
-  // deleting either one alone leaves this test green. Only deleting both
-  // fails it.
   it("schedules no retry for a failure that arrives after unmount", async () => {
     const mint = deferred();
     const fetchToken = vi.fn(() => mint.promise);
@@ -303,6 +225,44 @@ describe("DocSyncRoom after a refused re-authentication", () => {
     view.unmount();
   });
 
+  it("schedules no re-authentication for a refusal reported after unmount", async () => {
+    const { view, provider } = await openRoom();
+    view.unmount();
+
+    provider.emit("authenticationFailed", {
+      reason: RealtimeErrorCode.Forbidden,
+    });
+    expect(vi.getTimerCount()).toBe(0);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+
+    expect(provider.calls).toEqual([]);
+  });
+
+  it("sends nothing for a re-mint that answers after unmount", async () => {
+    const remint = deferred();
+    const { view, provider, fetchToken } = await mountProbedRoom(
+      () => remint.promise
+    );
+    provider.emit("authenticationFailed", {
+      reason: RealtimeErrorCode.Forbidden,
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(fetchToken).toHaveBeenCalledTimes(2);
+
+    view.unmount();
+    await act(async () => {
+      remint.resolve(token(URL, "token-2"));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(provider.calls).toEqual([]);
+    expect(provider.sent).toEqual([]);
+  });
+
   describe("when the re-mint fails", () => {
     async function openRoomRemintingWith(remint: () => Promise<unknown>) {
       const room = await mountProbedRoom(remint);
@@ -379,8 +339,6 @@ describe("DocSyncRoom when the provider mints for its own reconnect", () => {
   async function reconnectMintingWith(remint: () => Promise<unknown>) {
     const room = await mountProbedRoom(remint);
     await act(async () => {
-      // The first connection presents the first mint's token; the reconnect
-      // a revoke forces then mints through the token callback.
       await room.provider.reconnect();
       await room.provider.reconnect();
     });
@@ -422,7 +380,6 @@ describe("DocSyncRoom when the provider mints for its own reconnect", () => {
   });
 });
 
-/** First mint answers a token; every later one is `remint`. */
 async function mountProbedRoom(remint: () => Promise<unknown>) {
   let state: DocSyncRoomState | undefined;
   function Probe() {

@@ -18,7 +18,7 @@ import {
   ColumnFieldKind,
   createColumnRegistry,
 } from "@repo/design-system/lib/column-registry";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   genericArtifactStatusCapability,
   genericArtifactStatusDefaultForRoot,
@@ -37,6 +37,7 @@ import {
   buildCreatedArtifact,
   defaultArtifactCreationConfig,
 } from "./artifact-creation";
+import { ARTIFACT_DATE_FILTER_LABEL } from "./artifact-date-dimension";
 import {
   formatArtifactHierarchyMoveMessage,
   moveArtifactHierarchySelectionToProject,
@@ -46,7 +47,9 @@ import {
   type ArtifactManualMoveDirection,
   artifactManualMoveTarget,
 } from "./artifact-hierarchy-view";
+import { artifactLeadTrack } from "./artifact-lead-track";
 import { useArtifactListBulkActions } from "./artifact-list-bulk-actions";
+import { buildConfiguredColumns } from "./artifact-list-configured-columns";
 import {
   buildCustomFieldFilterGroups,
   matchesCustomFieldFilters,
@@ -55,10 +58,8 @@ import { resolveArtifactGroupDestination } from "./artifact-list-group-drop";
 import {
   type ArtifactListColumn,
   buildExtensionFilterGroups,
-  buildFilterViewModel,
   columnWidthBounds,
   type GenericArtifactListShellProps,
-  genericArtifactColumns,
   genericSummaryMetricDefinitions,
   INITIAL_TAG_DEFINITIONS,
   isCustomFieldGroupable,
@@ -71,6 +72,7 @@ import {
 import { defaultRelatedSessionsForArtifact } from "./artifact-list-related-sessions";
 import { useArtifactListShellDerived } from "./artifact-list-shell-derived";
 import { useArtifactListShellState } from "./artifact-list-shell-state";
+import { useFittedStatusColumnWidths } from "./artifact-list-status-fit";
 import { buildRelatedSessionsColumn } from "./related-sessions-column";
 import { useArtifactListGridSelection } from "./use-artifact-list-grid-selection";
 
@@ -84,19 +86,28 @@ export function useGenericArtifactListController({
   controlledFavoritesUnavailable = false,
   controlledPendingFavoriteIds,
   controlledArtifacts = false,
-  textFilter,
-  routeState,
   persistenceKey,
+  rememberedView,
   columnCapabilities,
   buildSummaryMetrics: buildConfiguredSummaryMetrics,
   creationConfig = defaultArtifactCreationConfig,
-  dateFilterLabel = "Artifact updated within time period",
+  dateFilterLabel = ARTIFACT_DATE_FILTER_LABEL,
   defaultVisibleColumnIds,
+  growIdentityColumn = false,
+  allowedExtensionFilterIds,
+  allowedVisibleColumnIds,
+  allowedSortColumnIds,
+  allowedGroupColumnIds,
   excludedColumnIds = [],
-  hierarchy,
+  filterStateMask,
+  hiddenColumnIds = [],
+  retiredColumnIds,
+  columnTooltips,
+  hierarchy: hostHierarchy,
   inlineCreate,
   manualOrdering = false,
   projectMove,
+  introducedColumnIds,
   legacyColumnAliases,
   legacyMetricAliases,
   onAddArtifactOpenChange,
@@ -112,12 +123,19 @@ export function useGenericArtifactListController({
   showAddArtifactButton = true,
   showBoardAddButton = showAddArtifactButton,
   showAddFieldButton = true,
+  showAllLoadedRows = false,
+  sourceSort,
   defaultGroupBy = "none",
+  defaultIdentityColumnWidth,
   openCreatedArtifactAfterCreate = true,
   hasDateDimension,
   defaultDateRange,
+  namesFirstWindow,
   showDateRangeControl = true,
   showSummaryCards = true,
+  tableQuickFilters = false,
+  ownerChipLabels,
+  hideCompletedByDefault = tableQuickFilters,
   variant = "page",
   summaryMetricDefinitions = genericSummaryMetricDefinitions,
 }: GenericArtifactListShellProps) {
@@ -158,26 +176,21 @@ export function useGenericArtifactListController({
       ? additionalColumns
       : [relatedSessionsColumn, ...additionalColumns]
   ).map((column) => ({ ...column, ...columnCapabilities?.[column.id] }));
-  const configuredColumns = [
-    ...genericArtifactColumns.flatMap((column) => {
-      if (
-        column.id === "comments" &&
-        !excludedColumnIds.includes(RELATED_SESSIONS_COLUMN_ID)
-      ) {
-        return [relatedSessionsColumn, column];
-      }
-      return [column];
-    }),
-    ...additionalColumns,
-  ]
-    .filter((column) => !excludedColumnIds.includes(column.id))
-    .map((column) => ({ ...column, ...columnCapabilities?.[column.id] }));
+  const unlistedColumnIds = [...excludedColumnIds, ...hiddenColumnIds];
+  const configuredColumns = buildConfiguredColumns({
+    additionalColumns,
+    columnCapabilities,
+    columnTooltips,
+    relatedSessionsColumn,
+    unlistedColumnIds,
+  });
   const {
     activeSavedViewId,
     addArtifactOpen,
     addFieldOpen,
     applySavedView,
     artifactColumnWidth,
+    artifactColumnWidthFixed,
     boardCreationStatus,
     columnOrder,
     columnWidths,
@@ -185,6 +198,7 @@ export function useGenericArtifactListController({
     setCollapsedGroups,
     customFieldFilters,
     dateDimension,
+    resetView,
     extensionFilters,
     favoriteArtifactIds: localFavoriteArtifactIds,
     filterMenuOpen,
@@ -214,6 +228,7 @@ export function useGenericArtifactListController({
     setFilterMenuOpen,
     setFilters,
     setGroupBy,
+    setGrouping,
     setGroupOrder,
     setInlineDraftContext,
     setPage,
@@ -233,56 +248,70 @@ export function useGenericArtifactListController({
     sortActive,
     sortBy,
     sortDir,
-    visibleColumnIds,
+    visibleColumnIds: storedVisibleColumnIds,
     visibleMetricKeys,
+    routeRestored,
   } = useArtifactListShellState({
-    routeState,
     persistenceKey,
+    rememberedView,
     configuredColumns,
     controlledAddArtifactOpen,
-    // One truth, resolved once. `showDateRangeControl` is the presentational
-    // predecessor and stays accepted as its alias: hiding the picker has always
-    // meant "this surface has no date dimension", and two booleans that can
-    // disagree is the defect ISS-10479 reports, not its fix.
     dateDimensionPresent: hasDateDimension ?? showDateRangeControl,
     defaultDateRange,
+    namesFirstWindow,
     defaultGroupBy,
+    defaultIdentityColumnWidth,
     defaultVisibleColumnIds,
+    allowedExtensionFilterIds,
+    allowedVisibleColumnIds,
+    allowedSortColumnIds,
+    allowedGroupColumnIds,
+    filterStateMask,
+    introducedColumnIds,
     legacyColumnAliases,
     legacyMetricAliases,
     onAddArtifactOpenChange,
+    retiredColumnIds,
     summaryMetricDefinitions,
+    tableQuickFilters,
+    hideCompletedByDefault,
   });
+  const unlistedKey = unlistedColumnIds.join("\u0000");
+  const visibleColumnIds = useMemo(
+    () =>
+      unlistedKey === ""
+        ? storedVisibleColumnIds
+        : new Set(
+            [...storedVisibleColumnIds].filter(
+              (id) => !unlistedKey.split("\u0000").includes(id)
+            )
+          ),
+    [storedVisibleColumnIds, unlistedKey]
+  );
   const favoriteArtifactIds = controlledFavoriteIds ?? localFavoriteArtifactIds;
+  const resultsRef = useRef<HTMLDivElement>(null);
+  const layoutColumnWidths = useFittedStatusColumnWidths(
+    columnWidths,
+    resultsRef
+  );
   const columnDefinitions: ArtifactListColumn[] = [
     ...configuredColumns,
     ...customFields.map((field) => ({
       filterable: true,
       groupable: isCustomFieldGroupable(field),
       id: field.id,
-      // A field the user invented at runtime: the registry cannot police what
-      // its cell holds, and this prototype's own type vocabulary is not the
-      // registry's kind set.
       kind: ColumnFieldKind.Custom,
       label: field.label,
       sortable: isCustomFieldSortable(field),
       width: columnWidthBounds(180),
     })),
   ];
-  // ISS-9315: one declaration set in, one layout out. The visible columns,
-  // their track string, their order, their widths and their move/resize
-  // capabilities all come from `resolveColumnLayout` so a column and its track
-  // cannot come apart — this shell used to derive each of them beside the
-  // others.
-  // Taken as a function of the order, so a move can resolve the layout for the
-  // order it is actually moving against rather than the one the last render
-  // happened to close over.
   const resolveLayoutForOrder = (order: string[]) =>
     resolveColumnLayout(
       createColumnRegistry(columnDefinitions),
       {
         columnOrder: order,
-        columnWidths,
+        columnWidths: layoutColumnWidths,
         hiddenColumnIds: columnDefinitions
           .filter((definition) => !visibleColumnIds.has(definition.id))
           .map((definition) => definition.id),
@@ -290,23 +319,16 @@ export function useGenericArtifactListController({
       {
         leadingTracks: [
           GRID_TABLE_V2_FAVORITE_TRACK,
-          `${artifactColumnWidth}px`,
+          artifactLeadTrack(
+            artifactColumnWidth,
+            artifactColumnWidthFixed || !growIdentityColumn
+          ),
         ],
         trailingTracks: [GRID_TABLE_V2_ADD_FIELD_TRACK],
       }
     );
   const columnLayout = resolveLayoutForOrder(columnOrder);
-  const gridColumns = columnLayout.columns.map((column) => ({
-    ...column,
-    tooltip: column.tooltip ?? "Optional column header tool tip...",
-  }));
-  // Moves are expressed against the RENDERED order and merged back through
-  // `toPersistedColumnOrder`, the same round trip the header's drag takes.
-  // Moving against the complete order made "Move left" a no-op whenever the
-  // neighbouring slot belonged to a hidden column.
-  // The updater form is load-bearing: reading the rendered `columnLayout` here
-  // meant two moves batched into one tick both merged against the pre-batch
-  // order, and the first was dropped.
+  const gridColumns = columnLayout.columns;
   const moveVisibleColumn = (
     columnId: string,
     placement: ColumnMovePlacement
@@ -317,13 +339,19 @@ export function useGenericArtifactListController({
         moveColumnPlacement(previousLayout.columnOrder, columnId, placement)
       );
     });
+  const hierarchy =
+    hostHierarchy && (hostHierarchy.layouts?.includes(layout) ?? true)
+      ? hostHierarchy
+      : undefined;
   const {
     clampedPage,
     displayedArtifacts,
     filterController,
+    filterViewModel: baseFilterViewModel,
     filtersActive,
     groupedArtifacts,
     hierarchyView,
+    hierarchyPage,
     pageStart,
     matchingArtifacts,
     pagedArtifacts,
@@ -333,7 +361,6 @@ export function useGenericArtifactListController({
   } = useArtifactListShellDerived({
     artifacts,
     boardRootOnly,
-    textFilter,
     currentUserName: currentUser.name,
     currentUserId: currentUser.id,
     buildConfiguredSummaryMetrics,
@@ -349,22 +376,31 @@ export function useGenericArtifactListController({
     groupOrder,
     hierarchy,
     layout,
-    page,
-    pageSize,
+    page: showAllLoadedRows && layout === "list" ? 0 : page,
+    pageSize:
+      showAllLoadedRows && layout === "list"
+        ? Math.max(1, artifacts.length)
+        : pageSize,
+    routeRestored,
     secondaryGroupBy,
     secondaryGroupOrder,
     setFilters,
     showEmptyGroups,
     showEmptySubgroups,
-    sortActive,
+    sortActive:
+      sortActive &&
+      (layout !== "list" ||
+        sourceSort?.by !== sortBy ||
+        sourceSort.direction !== sortDir),
     sortBy,
     sortDir,
+    tableQuickFilters,
+    teamMembers: ownerChipLabels,
   });
   const hierarchyRowForArtifact = (artifact: GenericArtifact) =>
     hierarchyView.rowByArtifactId.get(artifact.id);
-  // Manual ordering is available only while automatic sorting is cleared, so a
-  // user-chosen order can never be silently overwritten by a comparator.
-  const manualOrderingActive = manualOrdering && !sortActive;
+  const manualOrderingActive =
+    manualOrdering && !sortActive && hierarchyView.enabled;
   const moveArtifactManually = (
     artifactId: string,
     direction: ArtifactManualMoveDirection
@@ -419,10 +455,6 @@ export function useGenericArtifactListController({
     if (result.movedArtifacts.length === 0) {
       return;
     }
-    // `projectMove` carries a `currentProject`, so this list IS one project's
-    // collection: what moved to another project has left it. Concatenating the
-    // moved rows back on would leave them on screen with a rewritten project
-    // field while the receipt says they went somewhere else.
     setArtifacts(result.remainingArtifacts);
     hierarchyView.syncExpansionAfterMove(result.remainingArtifacts);
     setSelectedArtifactIds(new Set());
@@ -451,21 +483,25 @@ export function useGenericArtifactListController({
   };
   const {
     handleArtifactRowClick,
-    handleArtifactRowRangeDrag,
     handleArtifactRowKeyboardNavigate,
+    handleArtifactRowRangeDrag,
     listResultsRef,
     reconcileSelection,
     selectAllVisibleArtifacts,
     toggleArtifactSelection,
   } = useArtifactListGridSelection({
     displayedArtifacts,
+    lookupArtifacts: hierarchyView.enabled
+      ? hierarchyView.collectionArtifacts
+      : undefined,
+    listResultsRef: resultsRef,
     selectedArtifactIds,
     selectionAnchorId,
     setSelectedArtifactIds,
   });
   const filterViewModel = useMemo(
     () => ({
-      ...buildFilterViewModel(artifacts, currentUser),
+      ...baseFilterViewModel,
       additionalFacetGroups: buildCustomFieldFilterGroups(
         customFields,
         artifacts,
@@ -483,7 +519,7 @@ export function useGenericArtifactListController({
     [
       extensionColumns,
       artifacts,
-      currentUser,
+      baseFilterViewModel,
       customFieldFilters,
       customFields,
       extensionFilters,
@@ -508,11 +544,7 @@ export function useGenericArtifactListController({
               definition.label.toLowerCase() === label.toLowerCase()
           )
             ? current
-            : // ISS-6385: a new tag opens on a real canonical colour, chosen
-              // round-robin the way `pickDefaultColor` does server-side, not on
-              // the prototype-only `"none"` the deleted third palette carried.
-              // The colour picker still opens on it, so the choice is unchanged.
-              [
+            : [
                 ...current,
                 {
                   label,
@@ -797,18 +829,6 @@ export function useGenericArtifactListController({
       }
       return next;
     });
-  const setMobileArtifactSelected = (artifactId: string, selected: boolean) => {
-    setSelectedArtifactIds((current) => {
-      const next = new Set(current);
-      if (selected) {
-        next.add(artifactId);
-      } else {
-        next.delete(artifactId);
-      }
-      return next;
-    });
-    selectionAnchorId.current = artifactId;
-  };
   return {
     collapsedGroups,
     setCollapsedGroups,
@@ -827,6 +847,8 @@ export function useGenericArtifactListController({
     applyGroupDrop,
     applySavedView,
     artifactColumnWidth,
+    artifactColumnWidthFixed,
+    growIdentityColumn,
     artifacts,
     boardCreationStatus,
     bulkStatusOptions,
@@ -854,10 +876,11 @@ export function useGenericArtifactListController({
     groupOrder,
     groupedArtifacts,
     handleArtifactRowClick,
-    handleArtifactRowRangeDrag,
     handleArtifactRowKeyboardNavigate,
+    handleArtifactRowRangeDrag,
     hierarchyRowForArtifact,
     hierarchyView,
+    hierarchyPage,
     inlineCreate,
     inlineDraftContext,
     layout,
@@ -878,6 +901,8 @@ export function useGenericArtifactListController({
     reconcileSelection,
     saveCurrentView,
     savedViews,
+    resetView,
+    routeRestored,
     secondaryGroupBy,
     secondaryGroupOrder,
     selectedArtifactIds,
@@ -899,9 +924,9 @@ export function useGenericArtifactListController({
     setExtensionFilters,
     setFilterMenuOpen,
     setGroupBy,
+    setGrouping,
     setGroupOrder,
     setInlineDraftContext,
-    setMobileArtifactSelected,
     setPage,
     setPageSize,
     setSecondaryGroupBy,

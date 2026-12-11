@@ -1,29 +1,3 @@
-/**
- * @file historical-parse-worker-count-bounds.test.ts
- * @description ISS-9047 — an impossible count is refused at the boundary that
- * owns the derived-session record, and at the promotion gate that borrows it.
- *
- * `normalizedSessionSchema` typed `userMessages`, `assistantMessages` and their
- * siblings as bare `z.number()`, so `-1`, `1.5`, `Infinity` and a magnitude past
- * the safe-integer range all validated. That schema is load-bearing twice:
- * it is the parse-worker's `.strict()` response validator, and ISS-8741 made it
- * the promotion gate's borrowed validator for the DATA_REVISION rebuild. An
- * impossible count therefore crossed the worker boundary AND cleared the gate,
- * landing in session metadata under a known-good stamp.
- *
- * BOTH consumers are asserted here on purpose. Pinning only the schema would
- * leave the claim "and the gate refuses it too" resting on an import rather than
- * on a behaviour — and the gate is the consumer that stamps the result trusted.
- *
- * The values are written as literals, not derived from the schema, so a test
- * that stopped policing the bound cannot move with it.
- *
- * SCOPE: the message counts AND the four other stored numbers on the same
- * record that review found still unbounded — `observedSkillCount`, the
- * `firstAttributedRecordIndex`/`observedRecordCount` ordinal pair, and
- * `modelContextWindow`. The dual-consumer claim above is asserted for the
- * message counts only; the later cases pin the worker boundary alone.
- */
 import assert from "node:assert/strict";
 import { LaunchThreadSource } from "@repo/lib/harness/launch-attribution";
 import { describe, test } from "vitest";
@@ -39,7 +13,6 @@ const IMPOSSIBLE_COUNTS: [string, number][] = [
 ];
 
 const [sessionValidator] = SESSION_PROJECTION_VALIDATORS;
-/** The field a rejected candidate must be named by, so the reason is diagnosable. */
 const ASSISTANT_MESSAGES_PATTERN = /assistantMessages/;
 
 function gateVerdict(candidate: ReturnType<typeof makePopulatedSession>) {
@@ -70,17 +43,10 @@ describe("ISS-9047: derived-session count fields are bounded", () => {
       );
 
       assert.equal(verdict.valid, false);
-      // The gate reports the field that failed rather than an anonymous
-      // "invalid", which is what makes a rejected rebuild diagnosable.
       assert.match(verdict.reason ?? "", ASSISTANT_MESSAGES_PATTERN);
     });
   }
 
-  // davetho + whitlockk review (PR #7220): the primary message counts were the
-  // ones the first pass bounded, but the same session record carries three more
-  // numbers that reach persisted metadata — the launch-attribution tally and its
-  // 1-based position pair — plus the Codex context-window magnitude. Each was
-  // `.int()` or `.nonnegative()` only, and `Number.isInteger(1e300)` is `true`.
   for (const [label, value] of IMPOSSIBLE_COUNTS) {
     test(`the worker boundary refuses ${label} on observedSkillCount`, () => {
       const candidate = makePopulatedSession({
@@ -101,8 +67,6 @@ describe("ISS-9047: derived-session count fields are bounded", () => {
     });
   }
 
-  // The ordinal pair is bounded tighter than a count (1-BASED), so its
-  // impossible set includes `0` on top of the four above.
   for (const [label, value] of [
     ...IMPOSSIBLE_COUNTS,
     ["a zeroth position", 0],
@@ -120,9 +84,6 @@ describe("ISS-9047: derived-session count fields are bounded", () => {
     });
   }
 
-  // The opposite state on the same three subjects: a well-formed attribution and
-  // a real context window still validate, so the bounds above are bounds and not
-  // a schema that rejects the field outright.
   test("a well-formed attribution and context window still pass", () => {
     const candidate = makePopulatedSession({
       harnessLaunchAttribution: {

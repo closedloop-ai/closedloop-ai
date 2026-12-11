@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   ArtifactBoardDropPosition,
+  ArtifactBoardFieldSlot,
   type ArtifactBoardItem,
   ArtifactBoardSelectionIntent,
   artifactBoardMoveRootIds,
@@ -127,9 +128,17 @@ describe("PRD-724 AC-001/AC-004 grouped field omission", () => {
     expect(
       visibleArtifactBoardFields(
         [
-          { id: "status", label: "Status", tier: "primary" },
-          { id: "owner", label: "Owner", tier: "primary" },
-          { id: "priority", label: "Priority", tier: "secondary" },
+          {
+            id: "status",
+            label: "Status",
+            slot: ArtifactBoardFieldSlot.Detail,
+          },
+          { id: "owner", label: "Owner", slot: ArtifactBoardFieldSlot.Start },
+          {
+            id: "priority",
+            label: "Priority",
+            slot: ArtifactBoardFieldSlot.End,
+          },
         ],
         new Set(["status", "owner", "priority"]),
         "status",

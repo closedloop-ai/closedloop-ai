@@ -126,9 +126,6 @@ describe("artifact status adapters", () => {
     ).toBe(toArtifactStatusFromSession(DISPLAYED_SESSION_STATUS.INACTIVE));
   });
 
-  // ISS-10364 (operator ruling): absent, null or unrecognized raw evidence
-  // never makes a Session read Unknown; the displayed status decides, and the
-  // raw value is kept as evidence only.
   it("reads the displayed Session status whatever the raw evidence is", () => {
     for (const raw of [undefined, null, "future_session_status"]) {
       const facet = sessionStatusFacet(SESSION_STATUS.ACTIVE, raw);
@@ -149,11 +146,6 @@ describe("artifact status adapters", () => {
     );
   });
 
-  // The regression this closes: the row's raw evidence is what decides whether
-  // the facet keeps the displayed verdict or forces the unknown singleton, so a
-  // legacy stored `waiting` losing its table row moved these rows from In
-  // progress to Unknown even though the server folds them to `active`. Literal,
-  // because the input is a value a stored row holds.
   it("ISS-10364: keeps the displayed verdict for a legacy stored `waiting` row", () => {
     const facet = sessionStatusFacet(SESSION_STATUS.ACTIVE, "waiting");
     expect(facet.normalized).not.toBe(UNKNOWN_ARTIFACT_STATUS);

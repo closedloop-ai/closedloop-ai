@@ -15,10 +15,6 @@ import { cn } from "@repo/design-system/lib/utils";
 import { Link } from "@repo/navigation/link";
 import { Fragment, type ReactNode, useEffect, useState } from "react";
 
-// Shared page header and content frame for every Web Master artifact route.
-// Artifact specializations supply only their breadcrumbs, actions, and tabs;
-// this component owns the surrounding chrome so those patterns cannot drift.
-
 export type Crumb = {
   label: string;
   editableLabel?: string;
@@ -33,7 +29,6 @@ type PageChromeProps = {
   readonly breadcrumbs: readonly Crumb[];
   readonly actions?: ReactNode;
   readonly children: ReactNode;
-  /** Control rendered left-aligned, immediately after the breadcrumb. */
   readonly leadingAction?: ReactNode;
   readonly navigation?: ReactNode;
 };

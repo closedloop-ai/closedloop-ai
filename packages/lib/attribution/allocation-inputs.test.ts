@@ -1,7 +1,5 @@
-import { ACTIVITY_PHASE } from "@repo/api/src/types/activity-phase";
 import {
   AttributionRelationshipKind,
-  UsageAssociationMethod,
   UsageTokenCategory,
 } from "@repo/api/src/types/attribution-evidence";
 import {
@@ -9,63 +7,16 @@ import {
   TokenSourceIdentityUnavailableReason,
 } from "@repo/api/src/types/token-cost-provenance";
 import { describe, expect, it } from "vitest";
-import {
-  allocateUsage,
-  ReconciliationFailureKind,
-} from "../allocation/allocate-usage";
+import { UsageOperationClass } from "../allocation/allocation-contract";
 import { claudeTranscriptEntryUuidScheme } from "../harness/usage-dedup";
 import {
-  type AllocationEvidence,
-  type AllocationUsageEvent,
   branchRecipientsByName,
   claimRequestAnchors,
   crossSessionSourceKey,
   recipientsAndOperations,
-  sessionCopySourceKey,
   usageObservations,
-  withoutUsageOwnedElsewhere,
 } from "./allocation-inputs";
-import {
-  associateUsageWithReasons,
-  UnprovenUsageReason,
-  UsageOperationClass,
-} from "./associate-usage";
-
-const AT = new Date("2026-10-16T12:00:00.000Z");
-
-function event(
-  extra: Partial<AllocationUsageEvent> = {}
-): AllocationUsageEvent {
-  return {
-    externalEventId: "evt-1",
-    agentExternalId: null,
-    model: "claude-sonnet-4-20250514",
-    inputTokens: 100n,
-    outputTokens: 50n,
-    cacheReadTokens: 0n,
-    cacheWriteTokens: 0n,
-    sourceIdentity: {
-      availability: TokenSourceIdentityAvailability.Available,
-      scheme: "claude-message",
-      sourceRecordIds: ["msg_01"],
-    },
-    eventCreatedAt: AT,
-    ...extra,
-  };
-}
-
-function evidence(extra: Partial<AllocationEvidence> = {}): AllocationEvidence {
-  return {
-    targetArtifactId: "doc-1",
-    relationshipKind: AttributionRelationshipKind.Creation,
-    agentId: null,
-    invokedAt: AT,
-    effectiveAt: null,
-    receiptId: null,
-    anchors: {},
-    ...extra,
-  };
-}
+import { AT, event, evidence } from "./allocation-inputs.test-fixtures";
 
 describe("usageObservations", () => {
   it("emits one unit per non-zero category, keyed by the usage source identity", () => {
@@ -81,19 +32,6 @@ describe("usageObservations", () => {
         tokens: 50,
       }),
     ]);
-  });
-
-  it("makes two stored rows of one source usage a duplicate source (ISS-8035)", () => {
-    const units = usageObservations([
-      event(),
-      event({ externalEventId: "evt-1-copy" }),
-    ]);
-
-    const result = allocateUsage({ units, recipients: [], provenBy: [] });
-
-    expect(!result.ok && result.error.kind).toBe(
-      ReconciliationFailureKind.DuplicateSource
-    );
   });
 
   it("falls back to the event id when the source identity is unavailable", () => {
@@ -165,7 +103,7 @@ describe("branchRecipientsByName", () => {
   });
 });
 
-describe("withoutUsageOwnedElsewhere (ISS-12552 AC-020)", () => {
+describe("crossSessionSourceKey (ISS-12552 AC-020)", () => {
   const claude = (externalEventId: string, uuid: string) =>
     event({
       externalEventId,
@@ -196,44 +134,6 @@ describe("withoutUsageOwnedElsewhere (ISS-12552 AC-020)", () => {
       })
     ).toBeNull();
     expect(crossSessionSourceKey(null)).toBeNull();
-  });
-
-  it("drops a copied event another session owns and keeps the session's own", () => {
-    const copied = claude("copied", "uuid-parent");
-    const own = claude("own", "uuid-fork");
-
-    expect(
-      withoutUsageOwnedElsewhere(
-        [copied, own, otherScheme],
-        new Set([
-          crossSessionSourceKey(copied.sourceIdentity) ?? "",
-          "other.transcript.line:L12",
-        ])
-      )
-    ).toEqual([own, otherScheme]);
-  });
-
-  it("keys a copy of the session by its event id, whatever identity it carries", () => {
-    const legacy = event({
-      externalEventId: "token-event-abc",
-      sourceIdentity: {
-        availability: TokenSourceIdentityAvailability.Unavailable,
-        reason: TokenSourceIdentityUnavailableReason.LegacyRecord,
-      },
-    });
-    const own = claude("own", "uuid-own");
-
-    expect(sessionCopySourceKey(otherScheme)).toBe("event:other-L12");
-    expect(sessionCopySourceKey(legacy)).toBe("event:token-event-abc");
-    expect(
-      withoutUsageOwnedElsewhere(
-        [otherScheme, legacy, own],
-        new Set([
-          sessionCopySourceKey(otherScheme),
-          sessionCopySourceKey(legacy),
-        ])
-      )
-    ).toEqual([own]);
   });
 });
 
@@ -297,168 +197,6 @@ describe("write-to-commit join", () => {
     ]);
 
     expect(operations.map((operation) => operation.requestKey)).toEqual([null]);
-  });
-
-  it("proves a joined request for its branch, and a request that also wrote a document for neither", () => {
-    const units = [
-      ...usageObservations([
-        event({
-          externalEventId: "evt-commit",
-          sourceIdentity: {
-            availability: TokenSourceIdentityAvailability.Available,
-            scheme: "claude-message",
-            sourceRecordIds: ["msg_commit"],
-          },
-        }),
-      ]),
-      ...usageObservations([
-        event({
-          externalEventId: "evt-both",
-          sourceIdentity: {
-            availability: TokenSourceIdentityAvailability.Available,
-            scheme: "claude-message",
-            sourceRecordIds: ["msg_both"],
-          },
-        }),
-      ]),
-    ];
-    const { operations } = recipientsAndOperations([
-      implementation({
-        requestKeys: ["claude-message:msg_both", "claude-message:msg_commit"],
-      }),
-      evidence({
-        receiptId: "receipt-1",
-        anchors: { requestKey: "claude-message:msg_both" },
-      }),
-    ]);
-
-    const { proofs, unproven } = associateUsageWithReasons({
-      units,
-      segments: [],
-      operations,
-      workItemRecipients: new Map(),
-    });
-
-    expect(new Set(proofs.map((proof) => proof.recipientKey))).toEqual(
-      new Set(["branch-1"])
-    );
-    expect(
-      proofs.every((proof) =>
-        proof.sourceKey.startsWith("claude-message:msg_commit")
-      )
-    ).toBe(true);
-    expect(new Set(unproven.map((entry) => entry.reason))).toEqual(
-      new Set([UnprovenUsageReason.MultiTargetRequest])
-    );
-  });
-
-  it("proves a request joined to two branches for neither, and a request joined to one for its branch", () => {
-    const units = [
-      ...usageObservations([
-        event({
-          externalEventId: "evt-one",
-          sourceIdentity: {
-            availability: TokenSourceIdentityAvailability.Available,
-            scheme: "claude-message",
-            sourceRecordIds: ["msg_one"],
-          },
-        }),
-      ]),
-      ...usageObservations([
-        event({
-          externalEventId: "evt-two",
-          sourceIdentity: {
-            availability: TokenSourceIdentityAvailability.Available,
-            scheme: "claude-message",
-            sourceRecordIds: ["msg_two"],
-          },
-        }),
-      ]),
-    ];
-    const { operations } = recipientsAndOperations([
-      evidence({
-        targetArtifactId: "branch-1",
-        relationshipKind: AttributionRelationshipKind.Implementation,
-        invokedAt: null,
-        anchors: {
-          requestKeys: ["claude-message:msg_one", "claude-message:msg_two"],
-        },
-      }),
-      evidence({
-        targetArtifactId: "branch-2",
-        relationshipKind: AttributionRelationshipKind.Implementation,
-        invokedAt: null,
-        anchors: { requestKeys: ["claude-message:msg_two"] },
-      }),
-    ]);
-
-    const { proofs, unproven } = associateUsageWithReasons({
-      units,
-      segments: [],
-      operations,
-      workItemRecipients: new Map(),
-    });
-
-    const twoBranchUnits = units.filter((unit) =>
-      unit.sourceKey.startsWith("claude-message:msg_two")
-    );
-    expect(twoBranchUnits.length).toBeGreaterThan(0);
-    expect(
-      proofs.filter((proof) =>
-        proof.sourceKey.startsWith("claude-message:msg_two")
-      )
-    ).toEqual([]);
-    expect(
-      unproven.filter((entry) =>
-        entry.sourceKey.startsWith("claude-message:msg_two")
-      )
-    ).toEqual(
-      twoBranchUnits.map((unit) => ({
-        sourceKey: unit.sourceKey,
-        reason: UnprovenUsageReason.MultiTargetRequest,
-      }))
-    );
-    expect(
-      new Set(
-        proofs
-          .filter((proof) =>
-            proof.sourceKey.startsWith("claude-message:msg_one")
-          )
-          .map((proof) => proof.recipientKey)
-      )
-    ).toEqual(new Set(["branch-1"]));
-  });
-
-  it("puts a receipted write whose request is unknown on the agent and phase fallback", () => {
-    // A write nested in two concurrently open Codex exec calls names no
-    // request, so its evidence row carries a receipt and no request key.
-    const { operations } = recipientsAndOperations([
-      evidence({ receiptId: "receipt-nested", anchors: {} }),
-    ]);
-    const units = usageObservations([event()]);
-
-    const { proofs } = associateUsageWithReasons({
-      units,
-      segments: [
-        {
-          agentId: null,
-          phase: ACTIVITY_PHASE.Plan,
-          startMs: AT.getTime() - 1000,
-          endMs: AT.getTime() + 1000,
-          workItemRef: null,
-        },
-      ],
-      operations,
-      workItemRecipients: new Map(),
-    });
-
-    expect(operations.map((operation) => operation.requestKey)).toEqual([null]);
-    expect(new Set(proofs.map((proof) => proof.method))).toEqual(
-      new Set([UsageAssociationMethod.AgentPhaseRun])
-    );
-    expect(new Set(proofs.map((proof) => proof.recipientKey))).toEqual(
-      new Set(["doc-1"])
-    );
   });
 
   it("writes a claim's candidate requests to its anchors and reads them back for a receipted write (ISS-12552)", () => {

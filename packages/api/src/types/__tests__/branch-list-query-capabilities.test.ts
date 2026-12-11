@@ -42,7 +42,6 @@ const CAPABILITIES = {
   desktop: DESKTOP_BRANCH_LIST_QUERY_CAPABILITY,
 } as const;
 
-/** Every server-page param, as both hosts' server-page schemas accept them. */
 const SERVER_PAGE_TARGET: ListQueryLoweringTarget = {
   acceptedParams: new Set([
     ...Object.values(BRANCH_LIST_QUERY_FIELDS).flatMap((spec) => [
@@ -144,7 +143,6 @@ describe("lowerBranchListQueryExpression", () => {
         owners: ["alice"],
         locMin: 5,
         locMax: 50,
-        // ISS-9585: an offsetless bound names a UTC instant.
         startDate: "2026-10-01T00:00:00Z",
         sortKey: BranchListSortKey.PullRequest,
         sortDir: BranchListSortDirection.Desc,
@@ -177,7 +175,6 @@ describe("lowerBranchListQueryExpression", () => {
     });
   });
 
-  // The date window keeps empty rows by default; no param drops them.
   it("serves the window's own includeEmpty default and refuses the opposite", () => {
     const window = {
       field: BranchListField.LastActivity,
@@ -264,11 +261,9 @@ describe("lowerBranchListQueryExpression", () => {
   });
 });
 
-/** One served clause per filterable field and operator. */
 const SERVED_CLAUSES: readonly ListFilterClause[] = [
   anyOf(BranchListField.Name, ["feat/a"]),
   anyOf(BranchListField.Owner, ["alice"]),
-  anyOf(BranchListField.Collaborators, ["bob"]),
   anyOf(BranchListField.Status, Object.values(BranchStatus)),
   anyOf(BranchListField.PullRequest, [BranchListPullRequestPresence.Linked]),
   { field: BranchListField.PullRequest, operator: ListFilterOperator.IsEmpty },
@@ -292,7 +287,6 @@ const SERVED_CLAUSES: readonly ListFilterClause[] = [
   },
 ];
 
-/** The operators the registry has a legacy spelling for on `field`. */
 function lowerableOperators(field: BranchListField): ListFilterOperator[] {
   const spec = BRANCH_LIST_QUERY_FIELDS[field];
   return [

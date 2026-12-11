@@ -13,13 +13,6 @@ import {
 } from "vitest";
 import { seedSessionDetailParents } from "../test-helpers/session-detail-seed";
 
-/**
- * ISS-11212 (PLN-2120 Step 6, PLN-2121 Step 6): the cleanup migrations against
- * real Postgres. The database under test is already migrated, so each data step
- * is cut out of the SHIPPED file by its begin/end markers and re-run over rows
- * seeded in the pre-migration shape. Every case runs in a transaction that is
- * rolled back.
- */
 const DATABASE_URL = process.env.DATABASE_URL;
 
 const SYNC_ABANDONED_BACKFILL =
@@ -37,7 +30,6 @@ const traceMetadata = {
   surface: "session_detail",
 };
 
-/** One hand-written step of a shipped migration, verbatim, between its markers. */
 function step(migration: string, name: string): string {
   const sql = readFileSync(
     join(
@@ -129,7 +121,6 @@ describe.skipIf(!DATABASE_URL)("ISS-11212 cleanup migrations", () => {
           },
         ],
       });
-      // The row the new write path made is newer than the key, so it stands.
       expect(await readThread(client, alreadyRecorded)).toMatchObject({
         metadata: traceMetadata,
         syncStates: [expect.objectContaining({ state: "SYNCED" })],
@@ -153,8 +144,6 @@ describe.skipIf(!DATABASE_URL)("ISS-11212 cleanup migrations", () => {
       const backfill = step(SYNC_ABANDONED_BACKFILL, "sync abandoned backfill");
       await client.query(backfill);
       const first = await readThread(client, abandoned);
-      // Each statement commits on its own, so a failed apply can leave the row
-      // written and the key still in place.
       await client.query(
         `UPDATE comment_threads
             SET metadata = metadata || '{"syncAbandoned": true}'::jsonb
@@ -170,7 +159,6 @@ describe.skipIf(!DATABASE_URL)("ISS-11212 cleanup migrations", () => {
 
   describe("the orphan disposition before artifact_id becomes NOT NULL", () => {
     beforeEach(async () => {
-      // The pre-migration shape.
       await client.query(
         "ALTER TABLE comment_threads ALTER COLUMN artifact_id DROP NOT NULL"
       );
@@ -409,7 +397,6 @@ async function readThread(
   };
 }
 
-/** The artifact id of each thread that still exists. */
 async function readArtifactIds(
   client: Client,
   threadIds: string[]

@@ -1,4 +1,5 @@
 import { describeCause } from "@repo/http-service/describe-cause";
+import { InternalAuthKind } from "@repo/http-service/internal-auth";
 import { InternalOidcVerdict } from "@repo/http-service/internal-oidc";
 import {
   createOidcFixture,
@@ -27,7 +28,6 @@ import {
   INTERNAL_REQUEST_BURST,
   INTERNAL_REQUEST_FAULT_EVENT,
   INTERNAL_REQUEST_FAULT_MESSAGE,
-  InternalAuth,
   MAX_INTERNAL_BODY_BYTES,
 } from "../http/internal";
 import { recordInternalRequest } from "../telemetry/spans";
@@ -48,12 +48,6 @@ import {
   startParityServer,
   VALID_BODY,
 } from "./http-harness";
-
-/**
- * ISS-12589 (PLN-2204 Request Parity Contract), rows 6-15: `POST
- * /internal/publish` and `POST /internal/revoke`, refused in the order
- * method, bearer, rate, cap, body, bus.
- */
 
 vi.mock("../telemetry/spans", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../telemetry/spans")>()),
@@ -102,7 +96,6 @@ function send(
   });
 }
 
-/** A valid body padded with whitespace to one byte past the cap. */
 function oversized(body: unknown): string {
   const json = JSON.stringify(body);
   return json + " ".repeat(MAX_INTERNAL_BODY_BYTES - json.length + 1);
@@ -110,7 +103,7 @@ function oversized(body: unknown): string {
 
 describe.each([Publish, Revoke])("on %s", (path) => {
   const valid = { body: VALID_BODY[path] };
-  const oidc = { path, auth: InternalAuth.Oidc };
+  const oidc = { path, auth: InternalAuthKind.Oidc };
 
   describe("row 6: anything but POST is a 405, checked before auth", () => {
     it.each(["GET", "DELETE", "OPTIONS"])(
@@ -354,7 +347,7 @@ describe("row 10: one instance-wide bucket, checked before the body is read", ()
 
     expect(await framing(response, EMPTY_HEADERS)).toEqual(emptyNoStore(429));
     expect(recordedRequests()).toEqual([
-      { path: Publish, status: 429, auth: InternalAuth.Oidc },
+      { path: Publish, status: 429, auth: InternalAuthKind.Oidc },
     ]);
     expect(parity.publish).toHaveBeenCalledTimes(INTERNAL_REQUEST_BURST);
   });

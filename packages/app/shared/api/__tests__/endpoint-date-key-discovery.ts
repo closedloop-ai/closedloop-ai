@@ -9,25 +9,8 @@ import {
   walkPayloads,
 } from "./date-revival-discovery";
 
-/**
- * Per-ENDPOINT date-key discovery for the revival guard (ISS-6208).
- *
- * `date-revival-discovery.ts` answers the repo-wide question — which keys does
- * ANY response contract declare a `Date`? — and that answer is what the key
- * allowlist encodes. It cannot see a collision: half those keys are declared
- * `Date` on one route's payload and `string` on another's, and the first use
- * legitimizes the key everywhere.
- *
- * This module re-asks the same question one served URL at a time, so a key's
- * `Date`-ness can be decided against the endpoint that actually produced the
- * body. It reuses the same walk, seeded with only that URL's payloads.
- */
-
-/** The App Router file that makes a directory a served URL. */
 const ROUTE_FILE = /^route\.tsx?$/;
-/** An App Router dynamic segment, which matches any single request segment. */
 const DYNAMIC_SEGMENT = /^\[.*\]$/;
-/** The exports an App Router route file installs as request handlers. */
 const HTTP_METHOD_EXPORTS = new Set([
   "DELETE",
   "GET",
@@ -37,33 +20,16 @@ const HTTP_METHOD_EXPORTS = new Set([
   "POST",
   "PUT",
 ]);
-/** `@/…` resolves to `apps/api/…` — see the `paths` in `apps/api/tsconfig.json`. */
 const API_ALIAS_PREFIX = "@/";
 const API_ROOT = "apps/api";
-/** The endings a TypeScript import specifier resolves through. */
 const MODULE_SUFFIXES = [".ts", ".tsx", "/index.ts", "/index.tsx"];
 
-/**
- * One served URL and the keys its own payloads resolve to, independent of every
- * other route.
- */
 export type EndpointDateKeyProfile = {
-  /** URL template mirroring the App Router directory, e.g. `/branches/[id]`. */
   route: string;
-  /** Keys this endpoint's payloads declare as a `Date`. */
   dateKeys: ReadonlySet<string>;
-  /** Keys this endpoint's payloads declare as a `string`. */
   stringKeys: ReadonlySet<string>;
 };
 
-/**
- * Group the declared route payloads by served URL and walk each group on its
- * own, so a key's `Date`-ness is answered per endpoint rather than repo-wide.
- *
- * Only a directory holding a `route.ts` is reported: without one there is no URL
- * the client can call, and guessing one would risk suppressing revival on a URL
- * whose real payload declares a `Date`.
- */
 export function discoverEndpointDateKeyProfiles(
   sources: ParsedSources
 ): EndpointDateKeyProfile[] {
@@ -87,21 +53,6 @@ export function discoverEndpointDateKeyProfiles(
   return profiles.sort((left, right) => left.route.localeCompare(right.route));
 }
 
-/**
- * The endpoint-scoped suppression table: for each served URL, the allowlisted
- * keys that URL's own payloads declare as a `string` and never as a `Date`.
- *
- * A key an endpoint declares BOTH ways is deliberately absent — the reviver sees
- * one key name per response and cannot tell the two apart, so suppressing it
- * would break the `Date` half. {@link discoverEndpointDateKeyConflicts} reports
- * those separately so they cannot grow unnoticed.
- *
- * `servedRoutes` is every URL the API serves, not only the ones with a payload,
- * because of SHADOWING: `/agent-sessions/usage` is a literal sibling of the
- * dynamic `/agent-sessions/[id]`, so without an entry of its own it would match
- * that dynamic row and lose `Date`s the sibling route never declared as strings.
- * Those siblings are emitted with NO keys, which is what makes them shadow.
- */
 export function deriveEndpointStringOnlyDateKeys(
   profiles: readonly EndpointDateKeyProfile[],
   revivalKeys: ReadonlySet<string>,
@@ -117,16 +68,10 @@ export function deriveEndpointStringOnlyDateKeys(
   );
 }
 
-/** Every URL the API serves — one per App Router directory holding a route file. */
 export function discoverServedRouteUrls(sources: ParsedSources): string[] {
   return [...groupPayloadsByUrl(sources.routeSources).servedUrls].sort();
 }
 
-/**
- * Endpoints that declare an allowlisted key BOTH as a `string` and as a `Date`
- * within one response surface. These are the collisions a key-only reviver
- * cannot resolve at all.
- */
 export function discoverEndpointDateKeyConflicts(
   profiles: readonly EndpointDateKeyProfile[],
   revivalKeys: ReadonlySet<string>
@@ -138,24 +83,11 @@ export function discoverEndpointDateKeyConflicts(
   );
 }
 
-/** The URL an App Router route file serves, mirroring its directory. */
 function routeUrlForSourceFile(fileName: string): string {
   const dir = dirname(relative(ROUTE_ROOT, fileName));
   return dir === "." ? "/" : `/${dir}`;
 }
 
-/**
- * Every served URL, and the payloads the route file at that URL installs.
- *
- * Attribution follows the INSTALL, not the directory a declaration happens to
- * sit in. A route need not declare its own payload: the six trace-comment
- * endpoints under `/agent-sessions/[id]` and `/branches/[id]`, and the four
- * `custom-field-settings` endpoints, all export handlers built by factories in
- * a shared module, and giving those payloads to the factory's own directory
- * left every one of those real endpoints without a suppression row — still
- * reviving its `string` timestamps into `Date`s — while minting a row on a URL
- * (`/custom-fields`) that never serves the field at all.
- */
 function groupPayloadsByUrl(routeSources: readonly ts.SourceFile[]): {
   servedUrls: Set<string>;
   payloadsByUrl: Map<string, ts.TypeNode[]>;
@@ -181,15 +113,6 @@ function groupPayloadsByUrl(routeSources: readonly ts.SourceFile[]): {
   return { payloadsByUrl, servedUrls };
 }
 
-/**
- * The served URLs that a suppression row would capture but does not describe.
- *
- * A request path is matched segment by segment, so a dynamic row swallows every
- * literal sibling of the same length. Emitting those siblings with no keys makes
- * them win the match — the same literal-over-dynamic precedence the App Router
- * applies — so suppression never leaks onto a route whose payload was never
- * examined for it.
- */
 function shadowRoutes(
   suppressions: readonly EndpointStringOnlyDateKeys[],
   servedRoutes: readonly string[]
@@ -205,14 +128,6 @@ function shadowRoutes(
     .map((route) => ({ keys: [], route }));
 }
 
-/**
- * Whether a suppression row's segments could match SOME request served by
- * another route. A dynamic segment on either side is a wildcard: on the row
- * because it matches any value, and on the route because its real value is a
- * parameter that may happen to equal the row's literal. `/documents/by-slug/…`
- * is the case that forces the second half — a document slugged `attachments`
- * would otherwise be matched by `/documents/[id]/attachments`.
- */
 function capturesRoute(
   pattern: readonly string[],
   segments: readonly string[]
@@ -232,13 +147,6 @@ function toSegments(route: string): string[] {
   return route.split("/").filter((segment) => segment.length > 0);
 }
 
-/**
- * A route file plus every module it installs its handlers from, transitively.
- *
- * A factory chain this cannot follow costs a suppression, never a wrong one:
- * the endpoint falls back to the unscoped allowlist, which is exactly the
- * behavior before this table existed.
- */
 function installedHandlerModules(
   route: ts.SourceFile,
   byFileName: ReadonlyMap<string, ts.SourceFile>
@@ -269,12 +177,6 @@ function installedHandlerModules(
   return modules;
 }
 
-/**
- * The candidate files a module's own exported handlers are built from. On a
- * route file only the HTTP-method exports count — that is what "the route that
- * installs it" means — while inside a handler module every export is followed,
- * so a factory split across modules still resolves.
- */
 function installedModuleFiles(
   source: ts.SourceFile,
   isRoute: boolean
@@ -296,7 +198,6 @@ function installedModuleFiles(
   return files;
 }
 
-/** The extension-less path an import specifier names, when it stays in the API app. */
 function routeModuleBase(
   specifier: string,
   fromFile: string
@@ -310,7 +211,6 @@ function routeModuleBase(
   return undefined;
 }
 
-/** Each imported binding name mapped to the module specifier it came from. */
 function importedBindingModules(source: ts.SourceFile): Map<string, string> {
   const bindings = new Map<string, string>();
   for (const statement of source.statements) {
@@ -345,7 +245,6 @@ function boundNames(bindings: ts.NamedImportBindings | undefined): string[] {
   return bindings.elements.map((element) => element.name.text);
 }
 
-/** The exported declarations whose bodies name the handlers a module installs. */
 function exportedHandlerNodes(
   source: ts.SourceFile,
   isRoute: boolean

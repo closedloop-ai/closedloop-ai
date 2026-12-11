@@ -9,11 +9,11 @@ import { runWithFeatureFlagOverrides } from "../feature-flag-request-scope-auth"
 import { ServerFeatureFlagKind } from "../server-feature-flag";
 import { evaluateServerFeatureFlagForDistinctId } from "../server-feature-flag-evaluation";
 import {
-  COMPUTE_TARGET_SIGNING_SERVER_FLAG,
   DEV_MODE_SERVER_FLAG,
   listServerFeatureFlags,
-  MCP_UPLOAD_ATTACHMENT_SERVER_FLAG,
   PENSERO_INTEGRATION_SERVER_FLAG,
+  SESSION_MESH_V1_SERVER_FLAG,
+  WEB_GUIDED_ONBOARDING_REQUIRED_PHASES_SERVER_FLAG,
 } from "../server-feature-flags";
 
 const posthog = vi.hoisted(() => ({
@@ -21,10 +21,6 @@ const posthog = vi.hoisted(() => ({
   pinned: null as Record<string, boolean | string> | null,
 }));
 
-/**
- * PostHog, as `@repo/analytics/feature-flags` presents it. Only the live read
- * and the pinned read are replaced; `isPinnedFeatureFlagEnabled` stays real.
- */
 vi.mock("@repo/analytics/feature-flags", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@repo/analytics/feature-flags")>()),
   isFeatureFlagEnabledForDistinctId: vi.fn((flag: string) =>
@@ -40,8 +36,8 @@ beforeEach(() => {
   posthog.answers = new Map([
     [DEV_MODE_SERVER_FLAG.key, true],
     [PENSERO_INTEGRATION_SERVER_FLAG.key, true],
-    [MCP_UPLOAD_ATTACHMENT_SERVER_FLAG.key, false],
-    [COMPUTE_TARGET_SIGNING_SERVER_FLAG.key, true],
+    [SESSION_MESH_V1_SERVER_FLAG.key, false],
+    [WEB_GUIDED_ONBOARDING_REQUIRED_PHASES_SERVER_FLAG.key, true],
   ]);
   posthog.pinned = null;
 });
@@ -56,7 +52,6 @@ function requestWithOverrides(overrides: unknown): Request {
   });
 }
 
-/** Reads two grants for `distinctId` inside a scoped request. */
 async function readInScope(
   request: Request,
   caller: { clerkUserId: string; email: string },
@@ -73,7 +68,7 @@ async function readInScope(
           distinctId
         ),
         await evaluateServerFeatureFlagForDistinctId(
-          MCP_UPLOAD_ATTACHMENT_SERVER_FLAG,
+          SESSION_MESH_V1_SERVER_FLAG,
           distinctId
         ),
       ];
@@ -88,7 +83,7 @@ describe("Dev Tools overrides on the server (ISS-12048)", () => {
     const { reads, checked } = await readInScope(
       requestWithOverrides({
         [PENSERO_INTEGRATION_SERVER_FLAG.key]: false,
-        [MCP_UPLOAD_ATTACHMENT_SERVER_FLAG.key]: true,
+        [SESSION_MESH_V1_SERVER_FLAG.key]: true,
       }),
       STAFF
     );
@@ -97,14 +92,16 @@ describe("Dev Tools overrides on the server (ISS-12048)", () => {
     expect(checked?.split(",")).toEqual(
       expect.arrayContaining([
         PENSERO_INTEGRATION_SERVER_FLAG.key,
-        MCP_UPLOAD_ATTACHMENT_SERVER_FLAG.key,
+        SESSION_MESH_V1_SERVER_FLAG.key,
       ])
     );
   });
 
   it("ignores the header, and reports nothing, for a non-staff caller", async () => {
     const { reads, checked } = await readInScope(
-      requestWithOverrides({ [MCP_UPLOAD_ATTACHMENT_SERVER_FLAG.key]: true }),
+      requestWithOverrides({
+        [SESSION_MESH_V1_SERVER_FLAG.key]: true,
+      }),
       CUSTOMER
     );
 
@@ -116,7 +113,9 @@ describe("Dev Tools overrides on the server (ISS-12048)", () => {
     posthog.answers.set(DEV_MODE_SERVER_FLAG.key, false);
 
     const { reads, checked } = await readInScope(
-      requestWithOverrides({ [MCP_UPLOAD_ATTACHMENT_SERVER_FLAG.key]: true }),
+      requestWithOverrides({
+        [SESSION_MESH_V1_SERVER_FLAG.key]: true,
+      }),
       STAFF
     );
 
@@ -130,7 +129,7 @@ describe("Dev Tools overrides on the server (ISS-12048)", () => {
     const { reads } = await readInScope(
       requestWithOverrides({
         [DEV_MODE_SERVER_FLAG.key]: true,
-        [MCP_UPLOAD_ATTACHMENT_SERVER_FLAG.key]: true,
+        [SESSION_MESH_V1_SERVER_FLAG.key]: true,
       }),
       STAFF
     );
@@ -140,7 +139,9 @@ describe("Dev Tools overrides on the server (ISS-12048)", () => {
 
   it("applies overrides only to reads for the caller's own distinct id", async () => {
     const { reads } = await readInScope(
-      requestWithOverrides({ [MCP_UPLOAD_ATTACHMENT_SERVER_FLAG.key]: true }),
+      requestWithOverrides({
+        [SESSION_MESH_V1_SERVER_FLAG.key]: true,
+      }),
       STAFF,
       "clerk_someone_else"
     );
@@ -152,12 +153,12 @@ describe("Dev Tools overrides on the server (ISS-12048)", () => {
     let read: boolean | null = null;
     await runWithFeatureFlagOverrides(
       requestWithOverrides({
-        [COMPUTE_TARGET_SIGNING_SERVER_FLAG.key]: false,
+        [WEB_GUIDED_ONBOARDING_REQUIRED_PHASES_SERVER_FLAG.key]: false,
       }),
       STAFF,
       async () => {
         read = await evaluateServerFeatureFlagForDistinctId(
-          COMPUTE_TARGET_SIGNING_SERVER_FLAG,
+          WEB_GUIDED_ONBOARDING_REQUIRED_PHASES_SERVER_FLAG,
           STAFF.clerkUserId
         );
         return new Response("ok");
@@ -182,7 +183,7 @@ describe("the memoized gate under overrides and a pinned snapshot (ISS-12048)", 
   function createGate() {
     const publish = vi.fn(() => Promise.resolve());
     const gate = createMemoizedFeatureFlagGate({
-      flag: MCP_UPLOAD_ATTACHMENT_SERVER_FLAG,
+      flag: SESSION_MESH_V1_SERVER_FLAG,
       ttlMs: 60_000,
       unavailableBackoffMs: 5000,
       maxEntries: 10,
@@ -199,7 +200,9 @@ describe("the memoized gate under overrides and a pinned snapshot (ISS-12048)", 
 
     let overridden: boolean | null = null;
     await runWithFeatureFlagOverrides(
-      requestWithOverrides({ [MCP_UPLOAD_ATTACHMENT_SERVER_FLAG.key]: true }),
+      requestWithOverrides({
+        [SESSION_MESH_V1_SERVER_FLAG.key]: true,
+      }),
       STAFF,
       async () => {
         overridden = await gate.resolve(identity);
@@ -209,14 +212,15 @@ describe("the memoized gate under overrides and a pinned snapshot (ISS-12048)", 
 
     expect(overridden).toBe(true);
     expect(publish).not.toHaveBeenCalled();
-    // The next, unscoped read is PostHog's own answer, not the override.
     await expect(gate.resolve(identity)).resolves.toBe(false);
   });
 
   it("serves a pinned snapshot value without caching or publishing it", async () => {
     const { gate, publish } = createGate();
     const identity = { userId: "user_any", clerkUserId: "clerk_any" };
-    posthog.pinned = { [MCP_UPLOAD_ATTACHMENT_SERVER_FLAG.key]: "variant-a" };
+    posthog.pinned = {
+      [SESSION_MESH_V1_SERVER_FLAG.key]: "variant-a",
+    };
 
     await expect(gate.resolve(identity)).resolves.toBe(true);
     expect(publish).not.toHaveBeenCalled();
@@ -241,9 +245,7 @@ describe("the memoized gate under overrides and a pinned snapshot (ISS-12048)", 
       );
       expect(
         response.headers.get(FEATURE_FLAGS_CHECKED_HEADER)?.split(",")
-      ).toEqual(
-        expect.arrayContaining([MCP_UPLOAD_ATTACHMENT_SERVER_FLAG.key])
-      );
+      ).toEqual(expect.arrayContaining([SESSION_MESH_V1_SERVER_FLAG.key]));
     }
     expect(publish).toHaveBeenCalledTimes(1);
   });

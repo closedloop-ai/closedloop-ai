@@ -7,29 +7,8 @@ import {
 import { createSessionLimitsGate } from "../src/main/session-limits/session-limits-gate.js";
 import { DESKTOP_SUBSCRIPTION_SESSION_LIMITS_FEATURE_FLAG_KEY } from "../src/shared/feature-flags-labs-detail.js";
 
-/**
- * ISS-8792 — main's session-limit producers read the SAME verdict the renderer's
- * `SessionLimitsFooter` reads, and they start when it LANDS.
- *
- * BUILT IN PRODUCTION ORDER, AND THE SUBSCRIPTION IS WHAT IS UNDER TEST.
- * `DesktopApplication` creates this gate from a class field initialiser, before
- * the constructor body publishes the assignment store, so a gate that
- * subscribed at construction would bind to a `null` store and never hear the
- * verdict. `UsageApiService.start()` schedules no timer while its gate reads
- * closed, so that silence would mean capture never runs for the life of the
- * process.
- *
- * The cases below therefore call `reconcile()` ONCE — what capture startup does,
- * and what registers the listener — and then let the verdict settle WITHOUT
- * calling it again. A second `reconcile()` would start the producers directly
- * and pass whether or not the notification path works, which is exactly how the
- * first version of the Routines gate suite went green against the bug it
- * claimed to cover.
- */
-
 const SUBJECT = "user-1";
 
-/** Bounded state poll — never a fixed sleep, and it fails loudly. */
 async function flushUntil(
   predicate: () => boolean,
   label: string
@@ -42,13 +21,10 @@ async function flushUntil(
       setImmediate(resolve);
     });
   }
-  // Thrown, not asserted: an assertion in a helper outside a test body is a
-  // `noMisplacedAssertion` error, and a timeout is a harness failure.
   throw new Error(`timed out waiting for ${label}`);
 }
 
 function harness(flags: Record<string, boolean>) {
-  // Gate FIRST, store published SECOND — production order.
   let starts = 0;
   const warnings: string[] = [];
   const gate = createSessionLimitsGate({
@@ -80,8 +56,6 @@ describe("session-limits gate (ISS-8792)", () => {
       [DESKTOP_SUBSCRIPTION_SESSION_LIMITS_FEATURE_FLAG_KEY]: true,
     });
 
-    // Nothing resolved yet: a boot-time read cannot open a credential read for
-    // an account whose verdict has not been evaluated.
     assert.equal(gate.isUsageCaptureEnabled(), false);
     gate.dispose();
   });
@@ -95,7 +69,6 @@ describe("session-limits gate (ISS-8792)", () => {
 
     await store.resolveFor(SUBJECT);
 
-    // Deliberately NO second `reconcile()`.
     await flushUntil(() => startCount() === 1, "the producers to start");
     assert.equal(gate.isUsageCaptureEnabled(), true);
     gate.dispose();
@@ -139,8 +112,6 @@ describe("session-limits gate (ISS-8792)", () => {
     await flushUntil(() => true, "a turn of the event loop");
 
     assert.equal(startCount(), 0, "disposed gate hears no verdict");
-    // Positive control: the zero above is the subscription being gone, not the
-    // verdict or the producers being wrong.
     await gate.reconcile();
     assert.equal(startCount(), 1);
   });

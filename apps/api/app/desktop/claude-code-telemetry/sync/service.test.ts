@@ -1,16 +1,17 @@
-import { DesktopClaudeCodeTelemetrySyncAckReason } from "@repo/api/src/types/desktop-claude-code-telemetry-sync";
+import {
+  ClaudeCodeTranscriptAttribution,
+  DESKTOP_CLAUDE_CODE_TELEMETRY_SYNC_PROTOCOL_VERSION,
+  DesktopClaudeCodeTelemetrySyncAckReason,
+} from "@repo/api/src/types/desktop-claude-code-telemetry-sync";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { makeComputeTarget } from "@/__tests__/support/compute-targets/compute-target.test-fixtures";
 import { computeTargetsService } from "@/app/compute-targets/service";
 import { desktopClaudeCodeTelemetrySyncService } from "./service";
 
 vi.mock("@/app/compute-targets/service", () => ({
-  computeTargetsService: { findOwnedById: vi.fn() },
+  computeTargetsService: { findOwnedDeviceById: vi.fn() },
 }));
 
-// The service hands `withDb` a callback typed for the real Prisma client; this
-// suite substitutes a fake client, so the mock declares the callback's client
-// as `unknown` rather than claiming the fake is a `TransactionClient`.
 const mockWithDb = vi.hoisted(() =>
   vi.fn<(fn: (client: unknown) => unknown) => unknown>()
 );
@@ -28,10 +29,10 @@ type UpsertCall = {
   update?: Record<string, unknown>;
 };
 
-/** A breakdown table's calls, in issue order, with what each one carried. */
 type BreakdownRecorder = {
   ops: string[];
   rows: Record<string, unknown>[];
+  updates: (Record<string, unknown> | undefined)[];
   deletes: Record<string, unknown>[];
 };
 
@@ -39,11 +40,17 @@ function breakdownRecorder(): {
   recorder: BreakdownRecorder;
   table: Record<string, unknown>;
 } {
-  const recorder: BreakdownRecorder = { ops: [], rows: [], deletes: [] };
+  const recorder: BreakdownRecorder = {
+    ops: [],
+    rows: [],
+    updates: [],
+    deletes: [],
+  };
   const table = {
     upsert: vi.fn((call: UpsertCall) => {
       recorder.ops.push("upsert");
       recorder.rows.push(call.create);
+      recorder.updates.push(call.update);
       return Promise.resolve({ id: "row-1" });
     }),
     deleteMany: vi.fn((call: { where: Record<string, unknown> }) => {
@@ -59,10 +66,11 @@ function fakeDb(options: { sessionFound: boolean }) {
   const telemetryUpserts: UpsertCall[] = [];
   const dropUpserts: UpsertCall[] = [];
   const componentRows: Record<string, unknown>[] = [];
-  /** Component-table calls in the order they were issued. */
+  const componentUpdates: Record<string, unknown>[] = [];
   const componentOps: string[] = [];
   const activeTime = breakdownRecorder();
   const linesOfCode = breakdownRecorder();
+  const plugins = breakdownRecorder();
   const db = {
     sessionDetail: {
       findUnique: vi.fn(() =>
@@ -82,11 +90,17 @@ function fakeDb(options: { sessionFound: boolean }) {
         componentOps.push("deleteMany");
         return Promise.resolve({ count: 0 });
       }),
-      upsert: vi.fn((call: { create: Record<string, unknown> }) => {
-        componentOps.push("upsert");
-        componentRows.push(call.create);
-        return Promise.resolve({ id: "component-1" });
-      }),
+      upsert: vi.fn(
+        (call: {
+          create: Record<string, unknown>;
+          update: Record<string, unknown>;
+        }) => {
+          componentOps.push("upsert");
+          componentRows.push(call.create);
+          componentUpdates.push(call.update);
+          return Promise.resolve({ id: "component-1" });
+        }
+      ),
     },
     claudeCodeSignalDropCounter: {
       upsert: vi.fn((call: UpsertCall) => {
@@ -96,6 +110,7 @@ function fakeDb(options: { sessionFound: boolean }) {
     },
     claudeCodeActiveTimeTelemetry: activeTime.table,
     claudeCodeLinesOfCodeTelemetry: linesOfCode.table,
+    claudeCodePluginTelemetry: plugins.table,
   };
   mockWithDb.mockImplementation((fn) => fn(db));
   return {
@@ -103,17 +118,14 @@ function fakeDb(options: { sessionFound: boolean }) {
     telemetryUpserts,
     dropUpserts,
     componentRows,
+    componentUpdates,
     componentOps,
     activeTime: activeTime.recorder,
     linesOfCode: linesOfCode.recorder,
+    plugins: plugins.recorder,
   };
 }
 
-/**
- * The payload a current desktop build sends, written as an independent literal
- * rather than derived from the schema, so a contract change has to be reflected
- * here deliberately.
- */
 function currentBuildPayload() {
   return {
     protocolVersion: 1,
@@ -159,7 +171,7 @@ function sync(rawBody: unknown) {
 describe("desktopClaudeCodeTelemetrySyncService", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(computeTargetsService.findOwnedById).mockResolvedValue(
+    vi.mocked(computeTargetsService.findOwnedDeviceById).mockResolvedValue(
       makeComputeTarget({
         id: TARGET_ID,
         organizationId: ORG_ID,
@@ -177,9 +189,6 @@ describe("desktopClaudeCodeTelemetrySyncService", () => {
     expect(result.ok).toBe(true);
     expect(telemetryUpserts).toHaveLength(1);
     expect(componentRows[0]).toMatchObject({ skillName: "frankenstein" });
-    // The survivors' complement is deleted AFTER the upserts, never before:
-    // a delete-first pass leaves a window where the session reports zero
-    // components, which a read landing in it would publish as a real zero.
     expect(componentOps).toEqual(["upsert", "deleteMany"]);
     expect(dropUpserts[0]?.create).toMatchObject({
       reason: "normalizer_unusable",
@@ -190,10 +199,6 @@ describe("desktopClaudeCodeTelemetrySyncService", () => {
   it("stores an omitted count as null, and a present zero as zero", async () => {
     const { telemetryUpserts } = fakeDb({ sessionFound: true });
 
-    // `llmRequestCount` is omitted (the beta table this machine never fed) while
-    // `apiRequestCount` is a measured 0. If the ingest defaulted either to the
-    // other, a consumer could no longer tell an unrecorded family from an empty
-    // one — the distinction ISS-10717's completeness signal exists to keep.
     await sync(currentBuildPayload());
 
     expect(telemetryUpserts[0]?.create).toMatchObject({
@@ -211,9 +216,6 @@ describe("desktopClaudeCodeTelemetrySyncService", () => {
     });
 
     expect(result.ok).toBe(false);
-    // ProtocolUnsupported maps to a 501 the desktop reads as "defer, budget
-    // intact". ValidationFailed maps to a 400 it reads as permanent, which is
-    // what walked a whole corpus into dead letters in ISS-4976 / ISS-7795.
     expect(result.ok ? null : result.error.reason).toBe(
       DesktopClaudeCodeTelemetrySyncAckReason.ProtocolUnsupported
     );
@@ -243,17 +245,10 @@ describe("desktopClaudeCodeTelemetrySyncService", () => {
       DesktopClaudeCodeTelemetrySyncAckReason.SessionNotFound
     );
     expect(telemetryUpserts).toHaveLength(0);
-    // The completeness signal must not be lost to a session the metadata lane
-    // has not delivered yet, or it would arrive later than the data it
-    // qualifies.
     expect(dropUpserts).toHaveLength(1);
   });
 
   it("accepts a counters-only delivery and never looks for a session", async () => {
-    // The gap this closes: an export lost before any signal row is persisted
-    // moves a drop counter and dirties no session, so the desktop has nothing to
-    // ride the counter on. Refusing the counters-only shape would leave that
-    // loss on the machine forever while cloud read the machine as complete.
     const { db, telemetryUpserts, dropUpserts } = fakeDb({
       sessionFound: true,
     });
@@ -266,7 +261,6 @@ describe("desktopClaudeCodeTelemetrySyncService", () => {
     expect(result.ok).toBe(true);
     expect(result.ok && result.value.accepted).toBe(true);
     expect(result.ok && result.value.dropCountersRecorded).toBe(1);
-    // No session was named, so none is claimed in the ack.
     expect(result.ok && result.value.externalSessionId).toBeUndefined();
     expect(dropUpserts).toHaveLength(1);
     expect(telemetryUpserts).toHaveLength(0);
@@ -298,7 +292,6 @@ describe("desktopClaudeCodeTelemetrySyncService", () => {
     });
 
     expect(result.ok).toBe(true);
-    // An unreadable window is not a smaller measurement, it is an unusable one.
     expect(dropUpserts).toHaveLength(0);
     expect(result.ok ? result.value.dropCountersRecorded : null).toBe(0);
   });
@@ -314,13 +307,6 @@ describe("desktopClaudeCodeTelemetrySyncService", () => {
     async (_label, costEventUsd) => {
       fakeDb({ sessionFound: true });
 
-      // These strings land straight in Decimal(14,6). Before the wire contract
-      // carried a numeric SHAPE (they were length-capped strings), a value
-      // Prisma could not convert threw inside the service, the route answered
-      // IngestionFailed 500, and the desktop client read any 5xx as a lane-wide
-      // retry — so the same payload returned to the head of an
-      // oldest-owed-first queue every tick with nothing charged and the rest of
-      // the corpus behind it. A 400 is session-attributable and bounded.
       const payload = currentBuildPayload();
       const result = await sync({
         ...payload,
@@ -362,14 +348,8 @@ describe("desktopClaudeCodeTelemetrySyncService", () => {
       changeType: "added",
       lineCount: 412n,
     });
-    // Same ordering contract the component path has: the complement is deleted
-    // AFTER the upserts, never before, so no read can land in a window where the
-    // session reports an empty breakdown it actually has rows for.
     expect(activeTime.ops).toEqual(["upsert", "deleteMany"]);
     expect(linesOfCode.ops).toEqual(["upsert", "deleteMany"]);
-    // The lines-of-code complement is a PAIR-WISE NOT: a row is kept only when
-    // it matches a delivered `(model, changeType)` pair. A flat `notIn` on model
-    // alone would delete a legitimately different change type of the same model.
     expect(linesOfCode.deletes[0]).toMatchObject({
       NOT: [{ model: "sonnet", changeType: "added" }],
     });
@@ -385,9 +365,6 @@ describe("desktopClaudeCodeTelemetrySyncService", () => {
     const { activeTime } = fakeDb({ sessionFound: true });
     const payload = currentBuildPayload();
 
-    // The producer could not send the whole set, so the rows it did NOT send are
-    // not absent — deleting the complement here would drop a tail the cloud
-    // legitimately holds and nothing would ever restore it.
     const result = await sync({
       ...payload,
       session: {
@@ -406,11 +383,6 @@ describe("desktopClaudeCodeTelemetrySyncService", () => {
       sessionFound: true,
     });
 
-    // An older or downgraded desktop omits these fields because the BUILD cannot
-    // report them, not because the machine measured nothing. Writing `false`
-    // here on update would flip a recorded breakdown back to unknown and mark a
-    // truncated one complete, and `identityRecorded: false` plus five NULLs
-    // would delete dimensions a previous delivery stored.
     const result = await sync(currentBuildPayload());
 
     expect(result.ok).toBe(true);
@@ -449,10 +421,6 @@ describe("desktopClaudeCodeTelemetrySyncService", () => {
     fakeDb({ sessionFound: true });
     const payload = currentBuildPayload();
 
-    // One past `BIGINT`. Length-capped at 40 digits this parsed, reached the
-    // upsert, and threw INSIDE the service — a 5xx the desktop reads as a
-    // lane-wide retry, so the same payload returns to the head of an
-    // oldest-owed-first queue forever. A 400 costs one session instead.
     const result = await sync({
       ...payload,
       session: {
@@ -471,5 +439,236 @@ describe("desktopClaudeCodeTelemetrySyncService", () => {
     expect(result.ok === false && result.error.reason).toBe(
       DesktopClaudeCodeTelemetrySyncAckReason.ValidationFailed
     );
+  });
+
+  it("ISS-14302: persists harness plugin identities and the per-component evidence", async () => {
+    const { telemetryUpserts, componentRows, plugins } = fakeDb({
+      sessionFound: true,
+    });
+    const payload = currentBuildPayload();
+
+    const result = await sync({
+      ...payload,
+      protocolVersion: DESKTOP_CLAUDE_CODE_TELEMETRY_SYNC_PROTOCOL_VERSION,
+      session: {
+        ...payload.session,
+        components: [
+          {
+            ...payload.session.components[0],
+            marketplaceName: "claude-plugins-official",
+            agentTranscriptAttribution: ClaudeCodeTranscriptAttribution.Seated,
+            skillTranscriptAttribution:
+              ClaudeCodeTranscriptAttribution.Unmatched,
+          },
+        ],
+        plugins: [
+          {
+            pluginKey: "k-1",
+            pluginName: "frankenstein",
+            pluginVersion: "2.4.0",
+            marketplaceName: "claude-plugins-official",
+          },
+          { pluginKey: "k-2", pluginName: "third-party" },
+        ],
+      },
+    });
+
+    expect(result.ok && result.value.accepted).toBe(true);
+    expect(componentRows[0]).toMatchObject({
+      marketplaceName: "claude-plugins-official",
+      agentTranscriptAttribution: "seated",
+      skillTranscriptAttribution: "unmatched",
+    });
+    expect(plugins.rows).toEqual([
+      {
+        artifactId: ARTIFACT_ID,
+        pluginKey: "k-1",
+        pluginName: "frankenstein",
+        pluginVersion: "2.4.0",
+        marketplaceName: "claude-plugins-official",
+      },
+      {
+        artifactId: ARTIFACT_ID,
+        pluginKey: "k-2",
+        pluginName: "third-party",
+        pluginVersion: null,
+        marketplaceName: null,
+      },
+    ]);
+    expect(plugins.ops).toEqual(["upsert", "upsert", "deleteMany"]);
+    expect(plugins.deletes[0]).toMatchObject({
+      artifactId: ARTIFACT_ID,
+      pluginKey: { notIn: ["k-1", "k-2"] },
+    });
+    expect(telemetryUpserts[0]?.update).toMatchObject({
+      pluginsRecorded: true,
+      pluginsTruncated: false,
+    });
+  });
+
+  it("ISS-14302: an old-shape payload still syncs and leaves plugin and provenance state untouched", async () => {
+    const { telemetryUpserts, componentUpdates, plugins } = fakeDb({
+      sessionFound: true,
+    });
+
+    const result = await sync({ ...currentBuildPayload(), protocolVersion: 2 });
+
+    expect(result.ok && result.value.accepted).toBe(true);
+    expect(plugins.ops).toEqual([]);
+    const update = telemetryUpserts[0]?.update ?? {};
+    expect(Object.hasOwn(update, "pluginsRecorded")).toBe(false);
+    expect(Object.hasOwn(update, "pluginsTruncated")).toBe(false);
+    for (const key of [
+      "marketplaceName",
+      "agentTranscriptAttribution",
+      "skillTranscriptAttribution",
+    ]) {
+      expect(Object.hasOwn(componentUpdates[0] ?? {}, key)).toBe(false);
+    }
+  });
+
+  it("ISS-14302: malformed plugin and verdict values degrade instead of rejecting the batch", async () => {
+    const { telemetryUpserts, componentRows, plugins } = fakeDb({
+      sessionFound: true,
+    });
+    const payload = currentBuildPayload();
+
+    const result = await sync({
+      ...payload,
+      protocolVersion: DESKTOP_CLAUDE_CODE_TELEMETRY_SYNC_PROTOCOL_VERSION,
+      session: {
+        ...payload.session,
+        components: [
+          {
+            ...payload.session.components[0],
+            marketplaceName: "x".repeat(10_000),
+            agentTranscriptAttribution: 7,
+          },
+        ],
+        plugins: [
+          { pluginKey: "k-1", pluginVersion: { major: 2 } },
+          { pluginName: "no-key" },
+        ],
+      },
+    });
+
+    expect(result.ok && result.value.accepted).toBe(true);
+    expect(componentRows[0]).toMatchObject({ skillName: "frankenstein" });
+    expect(Object.hasOwn(componentRows[0] ?? {}, "marketplaceName")).toBe(
+      false
+    );
+    expect(
+      Object.hasOwn(componentRows[0] ?? {}, "agentTranscriptAttribution")
+    ).toBe(false);
+    expect(plugins.rows).toEqual([
+      {
+        artifactId: ARTIFACT_ID,
+        pluginKey: "k-1",
+        pluginName: null,
+        pluginVersion: null,
+        marketplaceName: null,
+      },
+    ]);
+    expect(plugins.ops).toEqual(["upsert"]);
+    expect(telemetryUpserts[0]?.update).toMatchObject({
+      pluginsRecorded: true,
+      pluginsTruncated: true,
+    });
+  });
+
+  it("ISS-14302: a redelivery with a malformed plugin version keeps the stored version", async () => {
+    const { plugins } = fakeDb({ sessionFound: true });
+    const payload = currentBuildPayload();
+    const deliver = (pluginVersion: unknown) =>
+      sync({
+        ...payload,
+        protocolVersion: DESKTOP_CLAUDE_CODE_TELEMETRY_SYNC_PROTOCOL_VERSION,
+        session: {
+          ...payload.session,
+          plugins: [
+            {
+              pluginKey: "k-1",
+              pluginName: "frankenstein",
+              pluginVersion,
+              marketplaceName: "claude-plugins-official",
+            },
+          ],
+        },
+      });
+
+    await deliver("1.2.0");
+    const redelivered = await deliver({ major: 2 });
+
+    expect(redelivered.ok && redelivered.value.accepted).toBe(true);
+    expect(plugins.updates[0]).toMatchObject({ pluginVersion: "1.2.0" });
+    expect(plugins.updates[1]).toMatchObject({
+      pluginName: "frankenstein",
+      marketplaceName: "claude-plugins-official",
+    });
+    expect(Object.hasOwn(plugins.updates[1] ?? {}, "pluginVersion")).toBe(
+      false
+    );
+  });
+
+  it("ISS-14302: a malformed truncation flag reads as truncated, so no stored plugin is deleted", async () => {
+    const { telemetryUpserts, plugins } = fakeDb({ sessionFound: true });
+    const payload = currentBuildPayload();
+
+    const result = await sync({
+      ...payload,
+      protocolVersion: DESKTOP_CLAUDE_CODE_TELEMETRY_SYNC_PROTOCOL_VERSION,
+      session: {
+        ...payload.session,
+        plugins: [{ pluginKey: "k-1", pluginName: "frankenstein" }],
+        pluginsTruncated: "true",
+      },
+    });
+
+    expect(result.ok && result.value.accepted).toBe(true);
+    expect(plugins.ops).toEqual(["upsert"]);
+    expect(telemetryUpserts[0]?.update).toMatchObject({
+      pluginsRecorded: true,
+      pluginsTruncated: true,
+    });
+  });
+
+  it("ISS-14302: a plugins field that is not an array reads as omitted", async () => {
+    const { telemetryUpserts, plugins } = fakeDb({ sessionFound: true });
+    const payload = currentBuildPayload();
+
+    const result = await sync({
+      ...payload,
+      session: { ...payload.session, plugins: "not-an-array" },
+    });
+
+    expect(result.ok && result.value.accepted).toBe(true);
+    expect(plugins.ops).toEqual([]);
+    expect(
+      Object.hasOwn(telemetryUpserts[0]?.update ?? {}, "pluginsRecorded")
+    ).toBe(false);
+  });
+
+  it("never persists a harness account id the payload carries", async () => {
+    const { telemetryUpserts } = fakeDb({ sessionFound: true });
+    const payload = currentBuildPayload();
+
+    const result = await sync({
+      ...payload,
+      session: {
+        ...payload.session,
+        identity: {
+          appVersion: "1.2.3",
+          userAccountUuid: "acct-uuid",
+          userAccountId: "acct-id",
+        },
+      },
+    });
+
+    expect(result.ok && result.value.accepted).toBe(true);
+    const written = JSON.stringify(telemetryUpserts[0], (_key, value) =>
+      typeof value === "bigint" ? value.toString() : value
+    );
+    expect(written).not.toContain("acct-uuid");
+    expect(written).not.toContain("acct-id");
   });
 });

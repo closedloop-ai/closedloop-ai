@@ -272,8 +272,6 @@ describe("settleStaleBranches ordering and resolution", () => {
 
       expect(await settleStaleBranches(db, NOW)).toBe(1);
 
-      // pins current behavior; "first" is the raw query's row order, which
-      // has no ORDER BY and follows insertion order in SQLite today.
       expect(
         (await openedPullRequests(db)).map((pr) => [pr.repo, pr.prNumber])
       ).toEqual([[TOOLKIT, 4]]);

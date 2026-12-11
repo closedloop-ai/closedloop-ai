@@ -1,10 +1,3 @@
-/**
- * @file db-host-result-transport-fixtures.ts
- * @description ISS-12022 — shared harness for the db-host result transport
- * suites: a session-detail-shaped result, the store thread's post over a real
- * `MessageChannel`, the dispatcher's real store client, and main's side of the
- * outer hop.
- */
 import { MessageChannel } from "node:worker_threads";
 import {
   type DbHostResponse,
@@ -21,7 +14,6 @@ import {
 } from "../../src/main/database/db-host/db-store-client.js";
 import type { DbStoreResponse } from "../../src/main/database/db-host/db-store-protocol.js";
 
-/** A session-detail-shaped result past three pages once encoded. */
 export function largeResult(): Record<string, unknown> {
   return {
     session: {
@@ -43,7 +35,6 @@ export function largeResult(): Record<string, unknown> {
   };
 }
 
-/** Store → dispatcher over a real port, so the transfer list is honoured. */
 export async function postFromStore(
   value: unknown
 ): Promise<{ received: unknown; storeBytesAfterPost: number }> {
@@ -65,7 +56,6 @@ export async function postFromStore(
   return { received, storeBytesAfterPost: posted?.byteLength ?? -1 };
 }
 
-/** The dispatcher's real store client settling one inner reply. */
 export function settleOnDispatcher(reply: DbStoreResponse): Promise<unknown> {
   const worker = fakeWorker();
   const client = createDbStoreClient({
@@ -77,7 +67,6 @@ export function settleOnDispatcher(reply: DbStoreResponse): Promise<unknown> {
   return executed;
 }
 
-/** The relay callbacks `createDbStoreClient` requires, all inert. */
 export function noopRelay() {
   return {
     onEmit: () => {},
@@ -93,7 +82,6 @@ export function noopRelay() {
   };
 }
 
-/** A store thread that answers only what the test emits. */
 export function fakeWorker(): {
   handle: DbStoreWorkerHandle;
   emit: (message: DbStoreResponse) => void;
@@ -112,7 +100,6 @@ export function fakeWorker(): {
   return { handle, emit: (message) => onMessage?.(message) };
 }
 
-/** Main's side of the outer hop: settles replies and queues its pulls. */
 export function mainSide() {
   const pending = new Map<number, DbHostPending>();
   const pulls: [number, number][] = [];
@@ -135,7 +122,6 @@ export function mainSide() {
         );
       }
     },
-    /** Main's pulls cross the boundary asynchronously; serve them in order. */
     servePulls(delivery: { pull: (id: number, offset: number) => void }): void {
       for (let next = pulls.shift(); next; next = pulls.shift()) {
         delivery.pull(next[0], next[1]);

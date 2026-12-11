@@ -2,8 +2,8 @@
 
 import { useOptionalAuthSnapshot } from "../../shared/auth/use-auth-snapshot";
 import { orgScopedViewStateKey } from "../../shared/lib/org-scoped-view-state-key";
+import { projectArtifactViewBaseKey } from "../lib/project-artifact-remembered-view";
 
-/** The shared list's existing saved-view store, scoped to its full owner. */
 export function useProjectArtifactViewStateKey(
   teamId: string,
   projectId: string
@@ -13,7 +13,7 @@ export function useProjectArtifactViewStateKey(
     return null;
   }
   return orgScopedViewStateKey(
-    `table:view:project-artifacts-portable:${teamId}:${projectId}`,
+    projectArtifactViewBaseKey(teamId, projectId),
     userId,
     orgId
   );

@@ -1,9 +1,3 @@
-/**
- * Fake transaction client and result builders for driving
- * `runRepositoryArtifactRelink` directly (ISS-11280). Consumers must mock
- * `@repo/database` (`createDatabaseMockModule`) so `withDb.tx` routes here.
- */
-
 import { GitHubInstallationStatus } from "@repo/database";
 import { type Mock, vi } from "vitest";
 import { mockWithDbTx } from "@/__tests__/utils/db-helpers";
@@ -86,11 +80,6 @@ export function relinkResult(
   };
 }
 
-/**
- * A transaction fake that answers each read by the repository (or pointer id)
- * the production query actually put in its `where`, so a query that drops the
- * repository term reads the wrong population instead of passing by accident.
- */
 export type RelinkTx = {
   gitHubInstallation: { findFirst: Mock };
   gitHubInstallationRepository: { findMany: Mock };

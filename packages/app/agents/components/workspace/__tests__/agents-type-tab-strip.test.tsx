@@ -17,24 +17,6 @@ import {
   AgentsTypeTabStrip,
 } from "../agents-type-tab-strip";
 
-/**
- * ISS-4803: the strip's overflow disclosure.
- *
- * The defect is a LAYOUT one, and jsdom has no layout — every element is
- * "visible" and nothing is ever clipped — so a test that renders the strip
- * narrow and then clicks a trailing tab proves nothing at all: it passes
- * identically against the broken build, where that tab is present in the DOM
- * and merely scrolled off screen where no user can reach it.
- *
- * What these tests assert instead is the thing the fix actually adds: at a
- * measured narrow width the strip STOPS rendering the tabs it cannot fit, and
- * puts them behind a named, keyboard-operable control that can activate them.
- * That control does not exist without the fix, so every assertion below fails
- * when the production change is reverted.
- */
-
-// The icons `kindMeta` supplies. Icon identity does not affect the fit — a
-// segment's estimate is label length plus a fixed 16px icon.
 const STRIP_ICONS = new Map<string, LucideIcon>([
   ["all", LayersIcon],
   ["subagent", BotIcon],
@@ -46,12 +28,6 @@ const STRIP_ICONS = new Map<string, LucideIcon>([
   ["hook", WebhookIcon],
 ]);
 
-/**
- * The real strip vocabulary, from the shared literal the production strip is
- * guarded against (`agents/__tests__/type-tab-strip-vocabulary.ts`, ISS-6271).
- * This file used to restate it, so a `SCOPED_OUT_KINDS` change left these
- * overflow tests proving the disclosure for a strip that no longer ships.
- */
 const STRIP_OPTIONS: readonly AgentsTypeTabOption[] =
   EXPECTED_TYPE_TAB_SEGMENTS.map((segment) => {
     const icon = STRIP_ICONS.get(segment.value);
@@ -61,26 +37,15 @@ const STRIP_OPTIONS: readonly AgentsTypeTabOption[] =
     return { ...segment, icon };
   });
 
-// The reported viewport (ISS-4803 evidence, `a-web-list-mobile.png`) minus the
-// row's `px-4` gutters — the CONTENT width `useContainerWidth` reports.
 const NARROW_ROW_CONTENT_WIDTH_PX = 358;
 const WIDE_ROW_CONTENT_WIDTH_PX = 1200;
 
 const RE_HOOKS = /^Hooks$/;
 const RE_ALL = /^All$/;
-// The overflow control names what it hides rather than announcing a bare count.
 const RE_OVERFLOW_BUTTON = /^\d+ more component types: /;
 
-// How many ArrowDown presses the keyboard walk is allowed before giving up —
-// bounded so a broken menu fails the assertion instead of hanging the suite.
 const MAX_MENU_ARROW_STEPS = 12;
 
-/**
- * Replaces the shared jsdom `ResizeObserver` shim (which reports a fixed 800px)
- * with one reporting `widthPx`, so `useContainerWidth` measures the row width
- * this test is about. jsdom never lays anything out, so the observer is the only
- * source of a real measurement.
- */
 function stubObservedWidth(widthPx: number) {
   vi.stubGlobal(
     "ResizeObserver",
@@ -107,12 +72,8 @@ function stubObservedWidth(widthPx: number) {
           this as unknown as ResizeObserver
         );
       }
-      unobserve() {
-        // no-op
-      }
-      disconnect() {
-        // no-op
-      }
+      unobserve() {}
+      disconnect() {}
     }
   );
 }
@@ -167,9 +128,6 @@ describe("AgentsTypeTabStrip overflow disclosure (ISS-4803)", () => {
       const overflowButton = screen.getByRole("button", {
         name: RE_OVERFLOW_BUTTON,
       });
-      // The accessible name is the affordance: a screen-reader user learns what
-      // is hidden without having to open anything. Every tab missing from the
-      // strip has to be in it, or the control is lying about what it holds.
       const stripLabels = new Set(
         onStrip.map((tab) => tab.getAttribute("aria-label"))
       );
@@ -189,7 +147,6 @@ describe("AgentsTypeTabStrip overflow disclosure (ISS-4803)", () => {
       const user = userEvent.setup();
       const { onValueChange } = renderStrip({ overflowMenuEnabled: true });
 
-      // Hooks is last in KIND_ORDER, so at this width it is off the strip.
       expect(
         screen.queryByRole("radio", { name: RE_HOOKS })
       ).not.toBeInTheDocument();
@@ -206,9 +163,6 @@ describe("AgentsTypeTabStrip overflow disclosure (ISS-4803)", () => {
       const user = userEvent.setup();
       const { onValueChange } = renderStrip({ overflowMenuEnabled: true });
 
-      // The strip is a Radix ToggleGroup — roving tabindex, so the whole
-      // segmented control is ONE tab stop. The overflow control is the next
-      // one, which is what makes the hidden kinds reachable without a pointer.
       await user.tab();
       await user.tab();
       const overflowButton = screen.getByRole("button", {
@@ -232,21 +186,14 @@ describe("AgentsTypeTabStrip overflow disclosure (ISS-4803)", () => {
     });
 
     it("keeps the selected tab on the strip even when it would not fit", () => {
-      // The selected segment is the only thing saying what the catalog below is
-      // filtered to. Letting it fall into the menu would leave every visible
-      // segment unselected, which reads as "All" — the UI lying about state.
       renderStrip({ overflowMenuEnabled: true, value: "hook" });
 
-      // Anchored to the COLLAPSED state: without the fit the strip renders
-      // everything and this would assert nothing about the pinning.
       expect(
         screen.getByRole("button", { name: RE_OVERFLOW_BUTTON })
       ).toBeInTheDocument();
       const hooksTab = screen.getByRole("radio", { name: RE_HOOKS });
       expect(hooksTab).toHaveAttribute("aria-checked", "true");
-      // ...and the always-reachable All segment is not what got displaced.
       expect(screen.getByRole("radio", { name: RE_ALL })).toBeInTheDocument();
-      // Nothing in the menu is ever the selected tab, so no menu item claims it.
       expect(
         screen.queryByRole("menuitem", { name: RE_HOOKS })
       ).not.toBeInTheDocument();
@@ -268,11 +215,21 @@ describe("AgentsTypeTabStrip overflow disclosure (ISS-4803)", () => {
     });
   });
 
+  describe("standalone band chrome", () => {
+    it.each([false, true])(
+      "keeps its own bordered, inset row by default (overflow %s)",
+      (overflowMenuEnabled) => {
+        renderStrip({ overflowMenuEnabled });
+        const row = screen
+          .getByRole("radiogroup", { name: "Component type" })
+          .closest(".border-b");
+        expect(row).toHaveClass("px-4", "pt-3");
+      }
+    );
+  });
+
   describe("before the row has been measured", () => {
     it("renders every tab rather than collapsing on a guess", () => {
-      // No ResizeObserver at all: `useContainerWidth` reports its wide default
-      // with `measured: false`, which must degrade to today's behavior (the
-      // full strip inside the scrolling track) rather than hide tabs that fit.
       vi.stubGlobal("ResizeObserver", undefined);
 
       renderStrip({ overflowMenuEnabled: true });

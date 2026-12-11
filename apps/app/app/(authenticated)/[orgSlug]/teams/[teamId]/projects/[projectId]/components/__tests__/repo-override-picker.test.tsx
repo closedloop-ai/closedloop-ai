@@ -1,10 +1,10 @@
 import type { JsonObject } from "@repo/api/src/types/common";
 import type { RepositoryOverrides } from "@repo/api/src/types/project";
+import { RepoOverridePicker } from "@repo/app/projects/components/detail/repo-override-picker";
 import type { TeamRepoWithTeamId } from "@repo/app/teams/hooks/use-team-repositories-union";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { installPointerCaptureShims } from "@/__tests__/helpers/pointer-capture-shims";
-import { RepoOverridePicker } from "../repo-override-picker";
 
 installPointerCaptureShims();
 
@@ -206,19 +206,6 @@ describe("RepoOverridePicker", () => {
     ).toBeDisabled();
   });
 
-  // Pins current behavior, and it looks wrong: with only one repo selected,
-  // unchecking it empties selectedIds and clears primaryId, which trips
-  // canSave's `selectedIds.size > 0` and `primaryId.length > 0` guards — not
-  // the `overrideMatchesResolved` dirty check, which never even gets
-  // evaluated here. The result is that once a project has a persisted
-  // override, there is no way through this UI to clear it back to
-  // team-resolved defaults: handleSave only ever writes a full
-  // `{ selectedRepoIds, primaryRepoId }` object, and RepositoryOverrides
-  // (packages/api/src/types/project.ts) has no representation for "no
-  // override" to write instead. The comment on handleToggle ("the user must
-  // pick another to save") only states the narrower rule that a new primary
-  // must be chosen — it does not mention that clearing down to zero disables
-  // Save permanently.
   it("disables Save with no way back to team-resolved defaults once the only selected repo is unchecked", () => {
     setUnion([teamRepo({ isPrimary: true, isDefaultSelected: true })]);
 

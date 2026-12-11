@@ -1,27 +1,3 @@
-/**
- * @file db-host-proxy-non-op-props.test.ts
- * @description Guards the property names the DB-host method proxy must NOT
- * answer with an op path.
- *
- * The proxy's `get` trap turns property access into a dotted op path, so by
- * default it answers EVERY string property — including `Function.prototype`'s
- * own methods. That made the ordinary idiom `db.someOp.bind(db)` silently build
- * the op path `someOp.bind` and invoke it over IPC with the proxy ITSELF as an
- * argument. The proxy is not structured-clone-safe, so `postMessage` threw
- * "An object could not be cloned"; the resulting rejected promise had no
- * `.catch`, so it reached `handleUnhandledRejection`, which shows the crash
- * dialog and calls `app.exit(1)`. Worse, the reported op name (`<op>.bind`)
- * named a DB op that does not exist rather than the caller.
- *
- * That crash shipped twice — ISS-4620 (`syncSource.advanceSyncState.bind`) and
- * again in the ISS-4818 store-integrity probe
- * (`runTokenParityCheck.bind` / `readWalProbeHealth.bind`) — so the trap itself
- * now refuses these names: a detach attempt fails as a plain, local TypeError at
- * the call site with no rejected promise to take the process down.
- *
- * `then`/`catch`/`finally` are the pre-existing members of the same set: a proxy
- * that answers `then` looks thenable, which breaks `await`.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { createDbHostAgentDatabase } from "../src/main/database/db-host/db-host-agent-database.js";
@@ -59,8 +35,6 @@ test("detaching a proxy method throws locally instead of posting an uncloneable 
     advanceSyncState: { bind: (thisArg: unknown) => unknown };
   };
 
-  // The exact ISS-4620 caller shape. It must now fail HERE, synchronously, and
-  // must not have dispatched `syncSource.advanceSyncState.bind` over IPC.
   assert.throws(
     () => source.advanceSyncState.bind(source),
     (error: unknown) => error instanceof TypeError

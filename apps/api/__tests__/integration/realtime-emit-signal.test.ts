@@ -1,10 +1,3 @@
-/**
- * PLN-2103 Step 7: `emitSignal` against a real Postgres. Postgres delivers
- * NOTIFY in commit order, so a sentinel emitted in a LATER committed
- * transaction arriving proves that anything the earlier transaction would have
- * delivered has already arrived. That is what lets the "delivers nothing" cases
- * assert absence without a fixed wait.
- */
 import { randomUUID } from "node:crypto";
 import { withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
@@ -29,7 +22,6 @@ const describeIfDb = hasDatabase ? describe : describe.skip;
 
 const FIXTURE_TYPE = "fixture.changed";
 const FIXTURE_SCHEMA = z.object({ id: z.string(), revision: z.number().int() });
-/** The document-versions entry only carries the sentinel; its cases use the shipped registry. */
 const FIXTURE_REGISTRY: SignalTypeRegistry = {
   [ChannelKind.Comments]: { [FIXTURE_TYPE]: FIXTURE_SCHEMA },
   [ChannelKind.DocumentVersions]: { [FIXTURE_TYPE]: FIXTURE_SCHEMA },
@@ -193,7 +185,6 @@ describeIfDb("emitSignal (real Postgres)", () => {
     return `${ChannelKind.Comments}:${ORG_ID}:${randomUUID()}`;
   }
 
-  /** Commits a notification marking the end of `channel`'s traffic. */
   function emitSentinel(channel: string): Promise<void> {
     return withDb.tx((tx) =>
       emitSignal(
@@ -205,7 +196,6 @@ describeIfDb("emitSignal (real Postgres)", () => {
     );
   }
 
-  /** Envelopes delivered on `channel` before its sentinel, sentinel excluded. */
   async function signalsUntilSentinel(
     channel: string
   ): Promise<SignalEnvelope[]> {

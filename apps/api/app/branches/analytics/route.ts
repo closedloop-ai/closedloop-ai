@@ -5,6 +5,11 @@ import { branchReadService } from "@/app/branches/branch-read-service";
 import { withAnyAuth } from "@/lib/auth/with-any-auth";
 import { listQueryRefusalMetadata } from "@/lib/list-query-param";
 import {
+  RequestPhase,
+  recordRequestAuthPhase,
+  timeRequestPhase,
+} from "@/lib/observability/request-span-attribution";
+import {
   errorResponse,
   parseQueryParams,
   successResponse,
@@ -12,6 +17,7 @@ import {
 
 export const GET = withAnyAuth<BranchAnalytics, "/branches/analytics">(
   async ({ clerkUserId, user }, request) => {
+    recordRequestAuthPhase();
     const { params, errorResponse: parseErrorResponse } = parseQueryParams(
       request,
       branchAnalyticsQuerySchema,
@@ -24,20 +30,15 @@ export const GET = withAnyAuth<BranchAnalytics, "/branches/analytics">(
       const response = await branchReadService.getBranchAnalytics(
         user.organizationId,
         params,
-        // ISS-11117: the cohort's Pensero points, read AFTER the branch read
-        // snapshot closes — that read must be the outermost transaction. Gated
-        // on the server display half of `pensero-points-per-dollar` inside the
-        // reader, so a principal who will render LOC/$ pays for no query.
-        //
-        // Bound to the request's own date window, so the points numerator and
-        // the windowed cost denominator span one period on every view.
         cohortPenseroReaderForRequest(
           { userId: user.id, clerkUserId },
           user.organizationId,
           params
         )
       );
-      return successResponse(response);
+      return await timeRequestPhase(RequestPhase.Serialization, () =>
+        Promise.resolve(successResponse(response))
+      );
     } catch (error) {
       return errorResponse("Failed to fetch branch analytics", error);
     }

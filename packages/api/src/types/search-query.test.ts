@@ -15,7 +15,6 @@ import {
   SearchSuggestionSource,
 } from "./search-query";
 
-// A fixed clock so relative-date resolution is deterministic.
 const NOW = new Date("2026-07-24T12:00:00.000Z");
 
 describe("parseSearchQuery — free text", () => {
@@ -161,29 +160,17 @@ describe("parseSearchQuery — priority filter (unset)", () => {
   });
 
   it("rejects an ORDERING comparison against none", () => {
-    // "unset" is not a point on LOW<MEDIUM<HIGH<URGENT, so `>=none` has no
-    // meaning. Rejecting it is what keeps the sentinel out of the ordinal CASE,
-    // where it would match nothing and look like an empty result set.
     const parsed = parseSearchQuery("priority>=none", NOW);
     expect(parsed.filters.priority).toBeUndefined();
     expect(parsed.errors[0].message).toContain(PRIORITY_UNSET_VALUE);
   });
 
   it("keeps NONE out of the ordinal map entirely", () => {
-    // The sibling structural fact: were the sentinel a member of
-    // PRIORITY_ORDINAL, `parsePriority` would accept `>=none` through the
-    // ordinal branch and the SQL CASE would silently bind it.
     expect(priorityOrdinal(PRIORITY_UNSET_VALUE)).toBeUndefined();
   });
 });
 
 describe("priorityOrdinal — direct", () => {
-  // The `NONE` case above reaches this helper, but it cannot fail on the guard:
-  // a direct `PRIORITY_ORDINAL[value]` lookup also answers `undefined` for
-  // "NONE", so reverting the guard leaves that expectation green. Only an
-  // INHERITED key separates the two implementations, and `isPriority`'s own
-  // suite exercises it one layer up — a guard dropped HERE would keep that
-  // suite green too. These cases are what fails instead.
   it("answers undefined for a prototype key a direct map lookup would return", () => {
     expect(priorityOrdinal("toString")).toBeUndefined();
     expect(priorityOrdinal("constructor")).toBeUndefined();
@@ -193,16 +180,12 @@ describe("priorityOrdinal — direct", () => {
   });
 
   it("answers undefined for a member only a newer peer knows", () => {
-    // Version skew, not a typo: a peer that has added CRITICAL sends it on the
-    // wire. It must yield no ordinal rather than rank against this build's map.
     expect(priorityOrdinal("CRITICAL")).toBeUndefined();
     expect(priorityOrdinal("BLOCKER")).toBeUndefined();
     expect(priorityOrdinal("urgent")).toBeUndefined();
   });
 
   it("still answers the ordinal for every member it does know", () => {
-    // The positive sibling: without it, a helper hardwired to `undefined`
-    // passes both cases above while silently dropping every real comparison.
     expect(priorityOrdinal(Priority.Low)).toBe(PRIORITY_ORDINAL[Priority.Low]);
     expect(priorityOrdinal(Priority.Medium)).toBe(
       PRIORITY_ORDINAL[Priority.Medium]
@@ -275,8 +258,6 @@ describe("parseSearchQuery — updated date filter", () => {
     expect(parsed.errors[0].message).toContain("Invalid :updated range");
   });
 
-  // Pins current behavior. Looks odd: parseUpdated reads only the first two
-  // `..` parts, so a trailing third part is dropped with no error.
   it("ignores a third `..` part and keeps the first two as the range", () => {
     const parsed = parseSearchQuery(
       "updated:2026-07-01..2026-07-15..junk",
@@ -348,17 +329,7 @@ describe("parseSearchQuery — exact ID/slug lookup (FEA-3930)", () => {
     expect(parsed.text).toBe("");
   });
 
-  it.each([
-    "FEA-123",
-    // FEA-4137: ISS- (canonical Issue prefix) is a known slug too; FEA- stays
-    // accepted as the compat alias.
-    "ISS-123",
-    "PRD-4",
-    "PLN-77",
-    "PRO-9",
-    // Evergreen Document artifacts (DOC-*, FEA-3949) carry a projected slug too.
-    "DOC-8",
-  ])(
+  it.each(["FEA-123", "ISS-123", "PRD-4", "PLN-77", "PRO-9", "DOC-8"])(
     "lifts a known slug %s as an idLookup and empties the free text",
     (slug) => {
       const parsed = parseSearchQuery(slug, NOW);
@@ -368,9 +339,6 @@ describe("parseSearchQuery — exact ID/slug lookup (FEA-3930)", () => {
   );
 
   it("does NOT lift a session slug (SES-###) — sessions carry no projected slug", () => {
-    // The search_document projection stores slug=null for sessions, so a
-    // SES-slug exact lookup could never match; it stays free text instead of
-    // becoming a doomed empty lookup.
     const parsed = parseSearchQuery("SES-2", NOW);
     expect(parsed.idLookup).toBeUndefined();
     expect(parsed.text).toBe("SES-2");
@@ -466,7 +434,6 @@ describe("parseSearchQuery — type: filter (FEA-4134)", () => {
     expect(parsed.errors).toEqual([
       { token: "type:widget", message: "Unknown type value: widget" },
     ]);
-    // The unknown token is dropped from the FTS text, not run as free text.
     expect(parsed.text).toBe("agent");
   });
 
@@ -539,8 +506,6 @@ describe("SEARCH_FILTER_KEYS suggestion metadata", () => {
     expect(status?.staticValues).toContain("TODO");
   });
 
-  // ISS-12435 (PRD-795 3.4): the typeahead offers no loop kind or loop status,
-  // while a saved query naming one still parses.
   it("offers no retired loop kind or status, and still parses both", () => {
     const type = SEARCH_FILTER_KEYS.find((k) => k.key === SearchFilterKey.Type);
     const status = SEARCH_FILTER_KEYS.find(

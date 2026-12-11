@@ -1,15 +1,4 @@
 // @ts-check
-/**
- * Generates the desktop-local Prisma client only when its inputs changed.
- *
- * The generated client is ignored output under src/main/database/generated.
- * A fingerprint keeps repeated dev launches from paying `prisma generate`
- * when schema/config/dependency inputs are identical.
- *
- * This file is the shell: it resolves paths and runs the generator. The
- * fingerprint and the freshness decision live in
- * `generate-prisma-client-lib.mjs` so they can be driven directly by tests.
- */
 import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";

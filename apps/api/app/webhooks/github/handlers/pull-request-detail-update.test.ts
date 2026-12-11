@@ -56,22 +56,16 @@ describe("pullRequestToDetailUpdate (PLN-1535 M0/M1)", () => {
 
     expect(result).toMatchObject({
       prState: GitHubPRState.Merged,
-      // M0: the metric's exact LOC fields, straight from the payload.
       additions: 120,
       deletions: 30,
       changedFiles: 4,
-      // M1: the watermark persists so tier-1 rows stay live.
       githubUpdatedAt: new Date("2026-02-11T09:00:00Z"),
       mergedAt: new Date("2026-02-11T09:00:00Z"),
       closedAt: new Date("2026-02-11T09:00:00Z"),
       mergeCommitSha: "def456",
-      // M3: the PR author, for the Postgres-served PR list.
       authorLogin: "octocat",
       authorProviderUserId: "123",
       authorActorType: GitHubActorType.User,
-      // ISS-8155: this PR's OWN base ref. Before it was persisted the read
-      // borrowed the owning Branch's current base, so a branch retargeted for a
-      // later PR relabelled every earlier PR on it.
       baseRefName: "main",
     });
     expect(result).not.toHaveProperty("headRefName");

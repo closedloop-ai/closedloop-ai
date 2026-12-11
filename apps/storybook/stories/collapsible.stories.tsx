@@ -6,9 +6,6 @@ import {
 import type { Meta, StoryObj } from "@storybook/react";
 import { Info } from "lucide-react";
 
-/**
- * An interactive component which expands/collapses a panel.
- */
 const meta: Meta<typeof Collapsible> = {
   title: "Primitives v1.0/Layout/Collapsible",
   component: Collapsible,
@@ -39,14 +36,8 @@ export default meta;
 
 type Story = StoryObj<typeof meta>;
 
-/**
- * The default form of the collapsible.
- */
 export const Default: Story = {};
 
-/**
- * Use the `disabled` prop to disable the interaction.
- */
 export const Disabled: Story = {
   args: {
     disabled: true,

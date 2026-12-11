@@ -22,6 +22,5 @@ export default defineConfig({
   format: ["esm", "cjs"],
   dts: true,
   clean: true,
-  // Private source is not part of the release artifact.
   sourcemap: false,
 });

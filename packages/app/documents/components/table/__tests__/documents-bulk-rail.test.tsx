@@ -1,12 +1,3 @@
-/**
- * ISS-9329: the project all-artifacts surface is `ArtifactBulkActionBar`'s
- * production host, behind the closed-by-default `artifact-bulk-action-bar` key.
- *
- * Driven through `DocumentsSelectionBar` rather than the rail directly, because
- * the thing the ticket asks for is a REAL ROUTE reaching the bar: rendering the
- * rail on its own would stay green if the selection bar stopped choosing it.
- */
-
 import { ApiKeyScope } from "@repo/api/src/types/api-key";
 import { BULK_PRIORITY_ACTION_ID } from "@repo/app/documents/components/table/bulk-priority-picker";
 import { BULK_STATUS_ACTION_ID } from "@repo/app/documents/components/table/bulk-status-picker";
@@ -14,8 +5,12 @@ import {
   type DocumentsBulkActionDescriptor,
   DocumentsBulkActionId,
 } from "@repo/app/documents/components/table/documents-bulk-action-ids";
+import { MOVE_TO_PROJECT_BULK_ACTION_LABEL } from "@repo/app/shared/bulk-actions/move-to-project-presentation";
 import { makeArtifact } from "@repo/app/shared/test-fixtures/documents";
-import { BULK_TAG_ACTION_ID } from "@repo/app/tags/lib/bulk-tag-labels";
+import {
+  BULK_REMOVE_TAG_ACTION_ID,
+  BULK_TAG_ACTION_ID,
+} from "@repo/app/tags/lib/bulk-tag-labels";
 import { TableBulkActionUndo } from "@repo/design-system/components/ui/table-bulk-actions";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
@@ -23,27 +18,17 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// `useFeatureFlagEnabledOptional` returns a plain boolean and answers `false`
-// with no provider mounted, so `false` here is the real closed state rather
-// than a stand-in for an unresolved one.
 const railGate = vi.hoisted(() => ({ enabled: false }));
 
 vi.mock("@repo/app/shared/feature-flags/use-feature-flag-enabled", () => ({
   useFeatureFlagEnabledOptional: () => railGate.enabled,
 }));
 
-/**
- * Stand-ins for the three mutation descriptors, carrying the pickers' OWN
- * exported ids and shipped labels. The real hooks read tags and mutate through
- * react-query and have their own coverage; what is under test here is which bar
- * the surface mounts and what reaches that bar. Stubbing them to `[]` would
- * have been the cheaper mock and a worse one — the rail would then never carry
- * a mutation control, so nothing here would notice if it stopped rendering them.
- */
 const MUTATION_STUBS = vi.hoisted(() => [
   { id: "bulk-status", label: "Change Status" },
   { id: "bulk-priority", label: "Change Priority" },
   { id: "bulk-tag", label: "Add Tag" },
+  { id: "bulk-remove-tag", label: "Remove Tag" },
 ]);
 
 vi.mock("@repo/app/documents/components/table/documents-bulk-actions", () => ({
@@ -113,16 +98,13 @@ function renderSelectionBar(
   );
   return {
     ...handlers,
-    // Re-renders the SAME tree, which is the whole point of the announcement
-    // cases below: a fresh `render` would mount a new region and prove nothing
-    // about what a live region says while it is already in the document.
     select: (next: readonly string[]) =>
       rerender(selectionBar(next, handlers, manualPlacementEnabled)),
   };
 }
 
 describe("legacy selection bar layout", () => {
-  it("retains the pre-manual-ordering inline spacing when the rail is off", () => {
+  it("wraps the rail-off bar's count and actions, keeping its gap-x-4 spacing", () => {
     const { container } = render(
       selectionBar(SELECTED_IDS, {
         onBulkDelete: vi.fn(),
@@ -131,9 +113,33 @@ describe("legacy selection bar layout", () => {
       })
     );
     const surface = container.querySelector(".pointer-events-auto");
-    expect(surface).toHaveClass("gap-4");
-    expect(surface).not.toHaveClass("flex-wrap");
+    expect(surface?.parentElement).toHaveClass("min-w-0");
+    expect(surface).toHaveClass(
+      "max-w-full",
+      "flex-wrap",
+      "justify-center",
+      "gap-x-4",
+      "gap-y-2"
+    );
+    expect(
+      screen.getByRole("button", { name: "Clear Selected" }).parentElement
+    ).toHaveClass("min-w-0", "flex-wrap", "justify-center");
   });
+
+  it.each([false, true])(
+    "gives the rail-off bar's shared sticky wrapper the px-3 gutter, manual placement=%s (ISS-14361)",
+    (manualPlacementEnabled) => {
+      const { container } = render(
+        selectionBar(
+          SELECTED_IDS,
+          { onBulkDelete: vi.fn(), onBulkMove: vi.fn(), onMerge: vi.fn() },
+          manualPlacementEnabled
+        )
+      );
+      const surface = container.querySelector(".pointer-events-auto");
+      expect(surface?.parentElement).toHaveClass("sticky", "px-3");
+    }
+  );
 });
 
 type Handlers = {
@@ -176,7 +182,6 @@ describe("ISS-9329 — the project surface hosts the artifact bulk bar", () => {
     renderSelectionBar();
     const toolbar = screen.getByRole("toolbar");
 
-    // The old controls remain, and the two shared actions reach the rail.
     for (const label of [
       "Change Status",
       "Change Priority",
@@ -188,11 +193,22 @@ describe("ISS-9329 — the project surface hosts the artifact bulk bar", () => {
       "Delete",
     ]) {
       const control = screen.getByRole("button", { name: label });
-      // Inside the rail specifically: a control rendered beside it would
-      // satisfy a bare name lookup while the rail itself was empty.
       expect(toolbar.contains(control)).toBe(true);
     }
   });
+
+  it.each([false, true])(
+    "draws the shared Layers2 move icon and label, rail=%s (ISS-13571)",
+    (rail) => {
+      railGate.enabled = rail;
+      renderSelectionBar();
+
+      const move = screen.getByRole("button", {
+        name: MOVE_TO_PROJECT_BULK_ACTION_LABEL,
+      });
+      expect(move.querySelector("svg.lucide-layers-2")).not.toBeNull();
+    }
+  );
 
   it("states the selected count where a screen reader can hear it", () => {
     railGate.enabled = true;
@@ -207,9 +223,6 @@ describe("ISS-9329 — the project surface hosts the artifact bulk bar", () => {
     railGate.enabled = true;
     const { select } = renderSelectionBar([]);
 
-    // 0 -> 1 is the transition the rail could not make: mounted WITH the first
-    // selection, the region arrives already holding the sentence and a live
-    // region announces nothing it did not change.
     const region = screen.getByRole("status");
     expect(region).toHaveTextContent("No artifacts selected");
     expect(screen.queryByRole("toolbar")).toBeNull();
@@ -228,8 +241,6 @@ describe("ISS-9329 — the project surface hosts the artifact bulk bar", () => {
 
     select([]);
 
-    // The rail is gone and the region is the same node, still speaking: the
-    // clear is the other moment a region unmounting with the bar loses.
     expect(screen.queryByRole("toolbar")).toBeNull();
     expect(screen.getByRole("status")).toBe(region);
     expect(region).toHaveTextContent("No artifacts selected");
@@ -239,15 +250,9 @@ describe("ISS-9329 — the project surface hosts the artifact bulk bar", () => {
     railGate.enabled = true;
     const { onBulkDelete, onBulkMove, onMerge } = renderSelectionBar();
 
-    // Scoped to the rail, not the document: the closed-gate bar carries its own
-    // "Delete" wired to the same handler, so a bare name lookup stays green even
-    // when the rail never mounted.
     const rail = within(screen.getByRole("toolbar"));
     await userEvent.click(rail.getByRole("button", { name: "Delete" }));
 
-    // `onBulkDelete` is `requestBulkDelete`, which opens the surface's delete
-    // confirmation dialog (DOC-36 R8: the one destructive action confirms
-    // before it runs). Its siblings prove the click was not a blanket fan-out.
     expect(onBulkDelete).toHaveBeenCalledTimes(1);
     expect(onBulkMove).not.toHaveBeenCalled();
     expect(onMerge).not.toHaveBeenCalled();
@@ -255,10 +260,6 @@ describe("ISS-9329 — the project surface hosts the artifact bulk bar", () => {
 });
 
 describe("ISS-9329 AC4 — every control on the rail states its permission", () => {
-  // Built from the pickers' own exported id constants, so a picker that renamed
-  // its id breaks this rather than quietly falling out of the audit. The three
-  // are the real mutation descriptors the rail carries; the production hook is
-  // mocked away above, so they are supplied here instead of being invented.
   const mutationStubs: readonly DocumentsBulkActionDescriptor[] = Object.values(
     DocumentsBulkActionId
   ).map((id) => ({
@@ -270,15 +271,12 @@ describe("ISS-9329 AC4 — every control on the rail states its permission", () 
     undo: TableBulkActionUndo.NotImplemented,
   }));
 
-  // `vi.hoisted` runs before imports, so the mock's ids have to be literals.
-  // This is what stops that from becoming a second, drifting copy: rename a
-  // picker's id and the mounted-rail cases above go red here rather than
-  // silently rendering a control the rail no longer recognises.
   it("mocks the mutation descriptors under the pickers' real ids", () => {
     expect(MUTATION_STUBS.map((stub) => stub.id)).toEqual([
       BULK_STATUS_ACTION_ID,
       BULK_PRIORITY_ACTION_ID,
       BULK_TAG_ACTION_ID,
+      BULK_REMOVE_TAG_ACTION_ID,
     ]);
   });
 
@@ -293,16 +291,9 @@ describe("ISS-9329 AC4 — every control on the rail states its permission", () 
       onMerge: () => undefined,
     });
 
-    // Length first: an empty list would satisfy a loop over nothing, which is
-    // exactly what a rail that stopped producing actions would return.
-    expect(actions).toHaveLength(6);
-    // A MISSING rule is a tsc error: the table is an exhaustive Record over
-    // `DocumentsRailActionId`, whose mutation half is spread from the hook's own
-    // closed union. What tsc does not state is the SIZE of the set a reader
-    // actually gets, so that is what this pins — six controls, every id
-    // declared, none of them dropped on the way onto the rail.
+    expect(actions).toHaveLength(7);
     const declared = new Set<string>(Object.values(DocumentsRailActionId));
-    expect(declared.size).toBe(8);
+    expect(declared.size).toBe(9);
     for (const action of actions) {
       expect(declared.has(action.id)).toBe(true);
     }
@@ -318,7 +309,6 @@ describe("ISS-9329 AC4 — every control on the rail states its permission", () 
     expect(DOCUMENTS_RAIL_ACTION_PERMISSIONS[BULK_STATUS_ACTION_ID]).toBe(
       ApiKeyScope.Write
     );
-    // ISS-11795: merge is session-only, so no scope can be stated for it.
     expect(
       DOCUMENTS_RAIL_ACTION_PERMISSIONS[DOCUMENTS_RAIL_MERGE_ACTION_ID]
     ).toBe(DOCUMENTS_RAIL_SESSION_AUTH_ONLY);
@@ -338,6 +328,28 @@ describe("ISS-9329 AC4 — every control on the rail states its permission", () 
     expect(deleteAction.id).toBe(DOCUMENTS_RAIL_DELETE_ACTION_ID);
     expect(deleteAction.undo).toBe(TableBulkActionUndo.Unsupported);
   });
+
+  it.each([
+    [undefined, TableBulkActionUndo.Supported],
+    [TableBulkActionUndo.NotImplemented, TableBulkActionUndo.NotImplemented],
+  ])(
+    "claims Move Undo only where the host builds one (moveUndo=%s)",
+    (moveUndo, expected) => {
+      const [moveAction] = documentsRailActions({
+        canBulkDelete: false,
+        canBulkMove: true,
+        canMerge: false,
+        moveUndo,
+        mutations: [],
+        onBulkDelete: () => undefined,
+        onBulkMove: () => undefined,
+        onMerge: () => undefined,
+      });
+
+      expect(moveAction.id).toBe(DOCUMENTS_RAIL_MOVE_ACTION_ID);
+      expect(moveAction.undo).toBe(expected);
+    }
+  );
 });
 
 function testQueryWrapper({ children }: { children: ReactNode }) {

@@ -22,18 +22,6 @@ import {
 } from "@closedloop-ai/design-system/lib/inline-cell-contract";
 import { describe, expect, it } from "vitest";
 
-/**
- * ISS-9348. This file pins the three things the contract's acceptance criteria
- * claim: that one prop shape expresses every approved variant, that a value
- * arriving from outside this build degrades honestly, and that the interaction
- * model is stated per variant rather than defaulted into.
- *
- * The expectation tables below are written as LITERALS on purpose. Deriving them
- * from `InlineCellVariant` or `INLINE_CELL_VARIANT_SPEC` would make this file
- * agree with whatever the module currently says, so a variant silently given
- * another variant's interaction model would still be green.
- */
-
 const WHOLE_CELL = ["whole-cell"];
 const SINGLE = ["single"];
 const MULTIPLE = ["multiple"];
@@ -57,7 +45,6 @@ const EXPECTED_VARIANT_SPEC = {
     affordances: WHOLE_CELL,
     cardinalities: SINGLE,
   },
-  // Custom fields store both forms: ENUM and MULTI_ENUM.
   enum: {
     entry: "overlay",
     commit: "selection",
@@ -88,15 +75,12 @@ const EXPECTED_VARIANT_SPEC = {
     affordances: WHOLE_CELL,
     cardinalities: MULTIPLE,
   },
-  // Documents routes a chip press to search, so its chips ride beside the
-  // picker trigger rather than inside it.
   tag: {
     entry: "overlay",
     commit: "selection",
     affordances: ["whole-cell", "adjacent-control"],
     cardinalities: MULTIPLE,
   },
-  // Custom fields store both forms: REFERENCE and REFERENCE_MULTI.
   reference: {
     entry: "overlay",
     commit: "selection",
@@ -107,20 +91,13 @@ const EXPECTED_VARIANT_SPEC = {
 
 const KNOWN_MEMBERS = ["urgent", "high", "low"] as const;
 
-/**
- * Accepts any `InlineCellContract`, whatever its value type. Each construction
- * below is the compile-time half of the first acceptance criterion: if the shape
- * could not express a variant without an extra prop, this file would not build.
- */
 function variantOf<TValue>(
   cell: InlineCellContract<TValue>
 ): InlineCellVariant {
   return cell.variant;
 }
 
-const noop = () => {
-  // A commit that neither resolves a value nor refuses one.
-};
+const noop = () => {};
 
 describe("inline cell variant vocabulary", () => {
   it("states an interaction model for every approved variant", () => {
@@ -149,8 +126,6 @@ describe("inline cell variant vocabulary", () => {
     expect(opensInlineCellOverlay(InlineCellVariant.Text)).toBe(false);
     expect(opensInlineCellOverlay(InlineCellVariant.Priority)).toBe(true);
     expect(holdsInlineCellDraft(InlineCellVariant.Number)).toBe(true);
-    // A picker has no uncommitted draft, so Escape has nothing to revert and
-    // blur has nothing to write.
     expect(holdsInlineCellDraft(InlineCellVariant.Date)).toBe(false);
     expect(holdsInlineCellDraft(InlineCellVariant.Tag)).toBe(false);
   });
@@ -264,7 +239,6 @@ describe("one contract expresses every approved variant", () => {
         editability: InlineCellEditability.Disabled,
         onCommit: noop,
       }),
-      // The second form of each variant that admits two cardinalities.
       variantOf<readonly string[]>({
         variant: InlineCellVariant.Enum,
         affordance: InlineCellAffordance.WholeCell,
@@ -294,8 +268,6 @@ describe("one contract expresses every approved variant", () => {
     const stillLoading: InlineCellValue<string> = {
       state: InlineCellValueState.Loading,
       // @ts-expect-error a value beside a non-Present state is the stale-render
-      // lie this union exists to make unrepresentable. Deleting the union's
-      // discriminant turns this line green and fails `tsc` on the directive.
       value: "a value the reader would see as live",
     };
     expect(stillLoading.state).toBe(InlineCellValueState.Loading);
@@ -305,8 +277,6 @@ describe("one contract expresses every approved variant", () => {
     const presentButNull: InlineCellValue<string | null> = {
       state: InlineCellValueState.Present,
       // @ts-expect-error nullable field data must arrive as Empty, not as a
-      // Present null; widening Present's payload back to TValue fails `tsc` on
-      // this directive.
       value: null,
     };
     expect(presentButNull.state).toBe(InlineCellValueState.Present);
@@ -349,10 +319,6 @@ describe("editability states stay distinguishable", () => {
   });
 
   it("marks only the transient blocker as transient", () => {
-    // Read-only and forbidden both need something to CHANGE before this viewer
-    // edits this row; disabled does not. This axis separates disabled from the
-    // other two and nothing more — read-only and forbidden give the same answer
-    // here, and a consumer tells them apart by the member itself.
     expect(
       INLINE_CELL_EDITABILITY_SPEC[InlineCellEditability.Disabled].transient
     ).toBe(true);
@@ -362,9 +328,6 @@ describe("editability states stay distinguishable", () => {
     expect(
       INLINE_CELL_EDITABILITY_SPEC[InlineCellEditability.Forbidden].transient
     ).toBe(false);
-    // The fourth member is the one a partial assertion drops: nothing else in
-    // the module reads `Editable.transient`, so omitting it here lets a flip to
-    // `true` survive the whole suite.
     expect(
       INLINE_CELL_EDITABILITY_SPEC[InlineCellEditability.Editable].transient
     ).toBe(false);
@@ -379,8 +342,6 @@ describe("editability states stay distinguishable", () => {
 
 describe("member ids arriving from outside this build", () => {
   it("keeps a member only a newer peer knows, as itself", () => {
-    // The version-skew case: a peer wrote a member this build has never heard
-    // of. It must not become a default member and must not vanish.
     expect(resolveInlineCellSelection("blocker", KNOWN_MEMBERS)).toEqual({
       kind: InlineCellSelectionKind.Unknown,
       memberId: "blocker",
@@ -403,9 +364,6 @@ describe("member ids arriving from outside this build", () => {
   });
 
   it("refuses shapes that cannot be a member id", () => {
-    // A blank-but-not-empty string has no honest reading: calling it absent
-    // claims nobody set a value, and calling it unknown renders whitespace as
-    // one. Same for every non-string shape a wire payload can carry.
     for (const raw of [" ", "\t", 0, 7, Number.NaN, true, {}, [], new Date()]) {
       expect(resolveInlineCellSelection(raw, KNOWN_MEMBERS)).toEqual({
         kind: InlineCellSelectionKind.Malformed,
@@ -420,8 +378,6 @@ describe("member ids arriving from outside this build", () => {
   });
 
   it("does not report a present non-list as an empty one", () => {
-    // "Something is here and it is wrong" and "nothing is here" are different
-    // claims, and only one of them is true.
     expect(resolveInlineCellSelections("high", KNOWN_MEMBERS)).toEqual([
       { kind: InlineCellSelectionKind.Malformed },
     ]);
@@ -431,8 +387,6 @@ describe("member ids arriving from outside this build", () => {
   });
 
   it("keeps one entry per member id, at its first occurrence", () => {
-    // A duplicate is not a distinct member, so drawing it twice would show a
-    // chip the stored list does not hold.
     expect(
       resolveInlineCellSelections(
         ["high", "blocker", "high", "blocker", 7, 7, "", ""],

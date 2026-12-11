@@ -1,23 +1,10 @@
-/**
- * @file tcc-protected-attribution-wiring.test.ts
- * @description ISS-11914: session attribution and repo-identity capture must not
- * read a file or spawn `git` under a TCC-protected cwd (~/Documents,
- * ~/Library/CloudStorage, …), which raises a macOS permission prompt. Each case
- * drives the production entry point against a real git checkout with real
- * Engineer launch metadata, under a fake home, and counts `git` spawns through
- * a shim. The control cases prove the same fixture resolves outside a protected
- * folder, so a passing protected case is not a fixture that could never resolve.
- */
 import assert from "node:assert/strict";
 import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, test, vi } from "vitest";
-import {
-  resolveSessionAttribution,
-  resolveSessionAttributionWithSourceAsync,
-} from "../src/main/agent-sync/agent-session-attribution.js";
+import { resolveSessionAttributionWithSourceAsync } from "../src/main/agent-sync/agent-session-attribution.js";
 import {
   AttributionRepoSource,
   resetAttributionPathMemo,
@@ -39,8 +26,6 @@ import {
 } from "./attribution-test-helpers.js";
 
 const ORG_REPO = "acme/widget";
-// `loopId` is the field launch metadata from builds before ISS-12435 carried;
-// attribution no longer forwards it.
 const LAUNCH = { artifactId: "ISS-1", loopId: "loop-1", baseBranch: "main" };
 const NOW = "2026-10-06T12:00:00.000Z";
 const PROTECTED_CHECKOUTS = [
@@ -72,75 +57,48 @@ describe("session attribution under a TCC-protected cwd", () => {
   for (const segments of PROTECTED_CHECKOUTS) {
     const label = segments.join("/");
 
-    test(`sync resolver keeps the cwd but reads no metadata and runs no git (~/${label})`, () => {
+    test(`async resolver keeps the cwd but runs no git (~/${label})`, async () => {
       const checkout = seedCheckout(segments);
-
-      const attribution = resolveSessionAttribution(
-        path.join(checkout, "src"),
-        emptyAttributionCache()
-      );
-
-      assert.deepEqual(attribution, attributionAt(checkout));
-      assert.equal(readShimCount(shim), 0);
-    });
-
-    test(`async resolver keeps the cwd but reads no metadata and runs no git (~/${label})`, async () => {
-      const checkout = seedCheckout(segments);
+      const cwd = path.join(checkout, "src");
 
       const { attribution } = await resolveSessionAttributionWithSourceAsync(
-        path.join(checkout, "src"),
+        cwd,
         emptyAttributionCache()
       );
 
-      assert.deepEqual(attribution, attributionAt(checkout));
+      assert.deepEqual(attribution, attributionAt(cwd));
       assert.equal(readShimCount(shim), 0);
     });
   }
 
-  test("a cwd that reaches a protected checkout through a symlink reads no metadata and runs no git", async () => {
+  test("a cwd that reaches a protected checkout through a symlink runs no git", async () => {
     const checkout = seedCheckout(["Documents", "proj"]);
     const link = path.join(fakeHome, "code", "link");
     mkdirSync(path.dirname(link), { recursive: true });
     symlinkSync(checkout, link);
+    const cwd = path.join(link, "src");
 
-    assert.deepEqual(
-      resolveSessionAttribution(
-        path.join(link, "src"),
-        emptyAttributionCache()
-      ),
-      attributionAt(link)
-    );
     const { attribution } = await resolveSessionAttributionWithSourceAsync(
-      path.join(link, "src"),
+      cwd,
       emptyAttributionCache()
     );
-    assert.deepEqual(attribution, attributionAt(link));
+    assert.deepEqual(attribution, attributionAt(cwd));
     assert.equal(readShimCount(shim), 0);
   });
 
-  test("control: the same checkout outside a protected folder resolves both ways", async () => {
+  test("control: the same checkout outside a protected folder resolves, ignoring the leftover launch metadata", async () => {
     const checkout = seedCheckout(["code", "proj"]);
     const resolved = {
       repositoryFullName: ORG_REPO,
-      worktreePath: checkout,
-      sourceArtifactId: LAUNCH.artifactId,
-      baseBranch: LAUNCH.baseBranch,
+      worktreePath: path.join(checkout, "src"),
     };
 
-    assert.deepEqual(
-      resolveSessionAttribution(
-        path.join(checkout, "src"),
-        emptyAttributionCache()
-      ),
-      resolved
-    );
-    assert.equal(readShimCount(shim), 1);
     const { attribution } = await resolveSessionAttributionWithSourceAsync(
       path.join(checkout, "src"),
       emptyAttributionCache()
     );
     assert.deepEqual(attribution, resolved);
-    assert.equal(readShimCount(shim), 2);
+    assert.equal(readShimCount(shim), 1);
   });
 });
 
@@ -203,7 +161,6 @@ describe("repo identity capture under a TCC-protected cwd", () => {
   });
 });
 
-/** A git checkout with an `origin` and Engineer launch metadata under the fake home. */
 function seedCheckout(segments: string[]): string {
   const dir = path.join(fakeHome, ...segments);
   mkdirSync(path.join(dir, "src"), { recursive: true });
@@ -217,13 +174,10 @@ function seedCheckout(segments: string[]): string {
   return dir;
 }
 
-/** What attribution keeps when it may not look inside the checkout. */
 function attributionAt(worktreePath: string) {
   return {
     repositoryFullName: null,
     worktreePath,
-    sourceArtifactId: null,
-    baseBranch: null,
   };
 }
 

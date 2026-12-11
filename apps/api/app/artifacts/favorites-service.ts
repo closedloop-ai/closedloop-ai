@@ -36,10 +36,6 @@ function toArtifact(row: {
     organizationId: row.organizationId,
     projectId: row.projectId,
     type: row.type as Artifact["type"],
-    // FEA-3956: normalize the persisted subtype to its canonical value. Rows
-    // never store the canonical `ISSUE` (map-in-code, PRD-560 dec. 2), but the
-    // widened Prisma enum permits it; mapping keeps a skewed direct-write value
-    // resolving to `FEATURE` instead of leaking `ISSUE` into the wire contract.
     subtype: row.subtype
       ? normalizeArtifactSubtype(row.subtype as ArtifactSubtypeInput)
       : null,
@@ -58,10 +54,6 @@ function toArtifact(row: {
   };
 }
 
-/**
- * Verify the artifact belongs to the given organization.
- * Returns `true` if it exists, `false` otherwise.
- */
 async function artifactBelongsToOrg(
   db: TransactionClient,
   artifactId: string,
@@ -74,16 +66,9 @@ async function artifactBelongsToOrg(
   return artifact !== null;
 }
 
-/** A favorite write's answer, and whether it changed the user's favorites. */
 export type FavoriteWrite = { favorited: boolean; changed: boolean };
 
 export const artifactFavoritesService = {
-  /**
-   * Add an artifact to the user's favorites (idempotent). Recorded, the
-   * favorite and `recordWrite` share one transaction, so a receipt that cannot
-   * be stored rolls the favorite back (ISS-12552); unrecorded, it is main's
-   * autocommit upsert (flag-off parity).
-   */
   addFavorite(
     artifactId: string,
     userId: string,
@@ -119,11 +104,6 @@ export const artifactFavoritesService = {
     });
   },
 
-  /**
-   * Remove an artifact from the user's favorites. Recorded, `recordWrite`
-   * runs on the delete's transaction (ISS-12552); unrecorded, it is main's
-   * autocommit delete.
-   */
   removeFavorite(
     artifactId: string,
     userId: string,
@@ -155,10 +135,6 @@ export const artifactFavoritesService = {
     });
   },
 
-  /**
-   * Find all favorite artifacts for a user within an organization.
-   * Returns artifacts ordered by when they were favorited (newest first).
-   */
   findFavoritesByUser(
     userId: string,
     organizationId: string

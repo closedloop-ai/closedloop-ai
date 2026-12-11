@@ -1,16 +1,3 @@
-// PRD-721: the list-agnostic half of lowering a canonical list query
-// expression (ISS-9476) to one list's legacy params. Factored out of the
-// ISS-9477 Sessions compiler so the Branches compiler lowers through the same
-// clause rules: a resolved expression becomes the legacy params the host's one
-// request boundary already validates, and nothing here builds a predicate.
-//
-// A list supplies its field registry, how a range bound is written, and how
-// its sorts are written; everything else (operators, emptiness, refusals) is
-// shared, so a clause cannot mean one thing on Sessions and another on
-// Branches.
-//
-// `.ts` extensions: see "Relative Imports in Emitted Helpers" in
-// `packages/api/AGENTS.md`.
 import {
   type ListQueryCapability,
   resolveListQueryCapability,
@@ -31,28 +18,19 @@ import {
   type ListSortRule,
 } from "./list-query-expression.ts";
 
-/**
- * What the schema receiving the lowered params can take. A lowered param the
- * schema does not accept is refused with the field that asked for it, rather
- * than handed on to a strict schema that would 400 with no refusal code.
- */
 export type ListQueryLoweringTarget = {
   acceptedParams: ReadonlySet<string>;
   repeatableParams: ReadonlySet<string>;
 };
 
-/** The lowered legacy params, keyed by param name. */
 export type ListQueryLoweredValues = Record<
   string,
   ListFilterScalar | string[]
 >;
 
-/** One list's half of lowering. */
 export type ListQueryLoweringList<TParam extends string> = {
   fields: Readonly<Record<string, ListFieldSpec<TParam>>>;
-  /** How one `isBetween` bound is written to its legacy param. */
   writeBound: (bound: ListFilterScalar) => ListFilterScalar;
-  /** Writes the expression's sorts, or returns the refusal. */
   writeSorts: (
     sorts: readonly ListSortRule[],
     target: ListQueryLoweringTarget,
@@ -64,10 +42,6 @@ export type ListQueryLoweringResult<TParams> =
   | { ok: true; params: TParams }
   | { ok: false; refused: ListQueryRefused };
 
-/**
- * Resolve `expression` against one host's capability, then lower it through
- * `list`. Every refusal carries an ISS-9476 `ListQueryRefusal` code.
- */
 export function lowerListQueryExpression<TParam extends string>(
   expression: ListQueryExpression,
   capability: ListQueryCapability,
@@ -81,9 +55,6 @@ export function lowerListQueryExpression<TParam extends string>(
   const params: ListQueryLoweredValues = {};
   const lowered = new Set<string>();
   for (const clause of expression.filters ?? []) {
-    // The parser refuses a repeated field, but a caller holding a built
-    // expression may not have parsed it; a second clause would overwrite the
-    // first clause's param.
     if (lowered.has(clause.field)) {
       return { ok: false, refused: malformed({ field: clause.field }) };
     }
@@ -111,7 +82,6 @@ function lowerClause<TParam extends string>(
   params: ListQueryLoweredValues,
   list: ListQueryLoweringList<TParam>
 ): ListQueryRefused | null {
-  // Own-property lookup: a field id is request text and may be `__proto__`.
   if (!Object.hasOwn(list.fields, clause.field)) {
     return unsupportedField(clause.field);
   }
@@ -156,8 +126,6 @@ function lowerAnyOf<TParam extends string>(
   if (clause.includeEmpty === undefined) {
     return writeSet(clause, lowering, values, target, params);
   }
-  // With no empty token there is no legacy spelling for "keep empty rows"; a
-  // plain set would drop that half. A plain set already excludes them.
   if (emptyToken === undefined) {
     return clause.includeEmpty
       ? unservedIncludeEmpty(clause)
@@ -168,19 +136,12 @@ function lowerAnyOf<TParam extends string>(
     const withEmpty = namesEmptyToken ? values : [...values, emptyToken];
     return writeSet(clause, lowering, withEmpty, target, params);
   }
-  // ISS-9476 handoff: naming the no-value token while excluding empty rows
-  // contradicts itself, and the resolver cannot see the token to catch it.
   if (namesEmptyToken) {
     return malformed({ field: clause.field, operator: clause.operator });
   }
   return writeSet(clause, lowering, values, target, params);
 }
 
-/**
- * Write one set lowering. `values` is `null` when the registry has no legacy
- * spelling for what the clause asked (no empty token, no closed non-empty set):
- * the host cannot serve that operator on this field.
- */
 function writeSet<TParam extends string>(
   clause: ListFilterClause,
   lowering: ListFieldSetLowering<TParam> | null,
@@ -199,9 +160,6 @@ function writeSet<TParam extends string>(
     params[param] = values;
     return null;
   }
-  // A scalar param (Sessions `quality`) takes exactly one value. The cloud
-  // capability's `maxValues: 1` guarantees it on the request path; a
-  // caller-built target must not have the rest dropped.
   const [only] = values;
   if (only === undefined || values.length > 1) {
     return {
@@ -223,8 +181,6 @@ function lowerBetween<TParam extends string>(
   if (!lowering) {
     return unsupportedOperator(clause);
   }
-  // A range param keeps or drops empty rows by the field's registry default,
-  // and no param spells the other choice.
   if (
     clause.includeEmpty !== undefined &&
     clause.includeEmpty !== lowering.includeEmptyByDefault
@@ -247,8 +203,6 @@ function lowerBetween<TParam extends string>(
   ) {
     return unsupportedField(clause.field);
   }
-  // The parser refuses a boundless window; a caller-built expression skips the
-  // parser, and writing nothing would return an unwindowed read.
   if (clause.min === undefined && clause.max === undefined) {
     return malformed({ field: clause.field, operator: clause.operator });
   }
@@ -268,10 +222,6 @@ function unsupportedOperator(clause: ListFilterClause): ListQueryRefused {
   };
 }
 
-/**
- * `includeEmpty: true` amounts to OR `isEmpty`, so it is refused under that
- * operator, as `resolveListQueryCapability` refuses an unserved one.
- */
 function unservedIncludeEmpty(clause: ListFilterClause): ListQueryRefused {
   return {
     code: ListQueryRefusal.UnsupportedOperator,

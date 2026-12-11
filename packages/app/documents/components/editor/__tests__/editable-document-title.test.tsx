@@ -28,8 +28,6 @@ beforeEach(() => {
 });
 
 describe("EditableDocumentTitle", () => {
-  // ISS-11198: the rename carries the title it replaced, so a rename that
-  // landed meanwhile is refused rather than silently overwritten.
   it("sends the title it showed as the write's guard", () => {
     const mutateAsync = vi.fn(() => new Promise(() => undefined));
     vi.mocked(useUpdateDocument).mockReturnValue({
@@ -52,12 +50,6 @@ describe("EditableDocumentTitle", () => {
     });
   });
 
-  // ISS-9590: pins this field's SUBJECT KEY, paired with the sibling case in
-  // `editable-project-title.test.tsx` — pointing either call site at the other's
-  // key changes what a user reads, and one subject alone cannot see it. It does
-  // not observe that the string came from the map: the map's entry equals the
-  // literal this call site used to hold, so reverting to that literal is
-  // value-identical and stays green (#code-review, ISS-9590).
   it("PRD-722 DT-033 keeps empty validation associated with the title", () => {
     const mutateAsync = vi.fn(() => new Promise(() => undefined));
     vi.mocked(useUpdateDocument).mockReturnValue({

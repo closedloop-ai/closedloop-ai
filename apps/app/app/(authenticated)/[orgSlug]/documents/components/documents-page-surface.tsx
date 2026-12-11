@@ -6,6 +6,7 @@ import { Header } from "../../../components/header";
 export function DocumentsPageSurface() {
   return (
     <DocumentsIndexSurface
+      nestedRows
       renderHeader={(action) => (
         <Header breadcrumbs={[{ label: "Documents" }]}>{action}</Header>
       )}

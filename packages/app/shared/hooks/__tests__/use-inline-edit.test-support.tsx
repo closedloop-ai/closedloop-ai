@@ -2,13 +2,6 @@ import { InlineEditErrorMessage } from "@repo/app/shared/components/inline-edit-
 import { useInlineEdit } from "@repo/app/shared/hooks/use-inline-edit";
 import { INLINE_EDIT_SAVE_ERROR_MESSAGE } from "@repo/app/shared/lib/inline-edit-save-error";
 
-/**
- * The shape both shipped title fields hand the hook, shared by every
- * `useInlineEdit` suite so they drive one subject. It mirrors
- * `EditableProjectTitle` and `EditableDocumentTitle` exactly on the point that
- * matters: Enter saves WITHOUT blurring, so the blur that follows is a second
- * pass over the same edit while the first mutation is still in flight.
- */
 export function TitleField({
   initialTitle = "Plan",
   label = "Title",

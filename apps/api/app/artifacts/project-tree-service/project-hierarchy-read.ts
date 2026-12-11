@@ -9,28 +9,37 @@ import {
   PROJECT_TREE_MAX_CHILD_LIMIT,
   PROJECT_TREE_MAX_ROOT_LIMIT,
   PROJECT_TREE_MAX_VISIBLE_LEVELS,
-  ProjectTreeCategory,
+  type ProjectTreeCategory,
   ProjectTreeIntegrityDiagnosticKind,
 } from "@repo/api/src/types/project-tree";
-import {
-  ArtifactSubtype,
-  ArtifactType,
-  Prisma,
-  type TransactionClient,
-} from "@repo/database";
+import { Prisma, type TransactionClient } from "@repo/database";
 import type {
   ArtifactPlacementRow,
   PlacementState,
 } from "@/app/documents/project-artifact-placement-service-support";
+import {
+  sourceVisibleArtifactSql,
+  sourceVisibleArtifactWhere,
+} from "@/lib/github/source-access";
 import { compareStackRankKeys } from "../artifact-tree-shared";
 import {
   decodeProjectHierarchyCursor,
   encodeProjectHierarchyCursor,
   hierarchyPathFor,
+  type ProjectHierarchyCursor,
   ProjectHierarchyParentUnavailableError,
   ProjectHierarchyStaleCursorError,
   type ProjectHierarchyWindow,
 } from "./hierarchy-projection";
+import {
+  readOrderedProjectRootPage,
+  rootOrderKey,
+} from "./project-hierarchy-ordered-page";
+import {
+  SortRevisionSource,
+  sortRevisionRowsSql,
+} from "./project-tree-sort-revision";
+import { projectTreeCategoryPredicate } from "./tree-category-filter";
 
 const PROJECT_TREE_MAX_WINDOW_ARTIFACTS = 5000;
 const PROJECT_VERSION_HEX_LENGTH = 32;
@@ -41,21 +50,21 @@ export type BoundedProjectHierarchyRead = {
   window: ProjectHierarchyWindow;
 };
 
-/**
- * Read one hierarchy page and its bounded visible descendants at the storage
- * layer. Canonical placement stays owned by PRD-725; this read-only projection
- * applies the same edge and stack-rank ordering to every artifact kind.
- */
 export async function readBoundedProjectHierarchy(
   tx: TransactionClient,
   projectId: string,
   organizationId: string,
-  options: ProjectTreeQueryFilters
+  options: ProjectTreeQueryFilters,
+  useStoredOrder = false
 ): Promise<BoundedProjectHierarchyRead> {
+  const parentArtifactId = options.parentArtifactId;
+  const flatCategory =
+    parentArtifactId === undefined ? options.category : undefined;
   const { hierarchyVersion, mutationVersion } = await readProjectVersions(
     tx,
     projectId,
-    organizationId
+    organizationId,
+    flatCategory
   );
   const pageSize = hierarchyPageSize(options);
   const cursor = await readCursorKey(
@@ -63,9 +72,9 @@ export async function readBoundedProjectHierarchy(
     projectId,
     organizationId,
     options,
-    hierarchyVersion
+    hierarchyVersion,
+    useStoredOrder
   );
-  const parentArtifactId = options.parentArtifactId;
   if (parentArtifactId) {
     await requireProjectArtifact(
       tx,
@@ -75,14 +84,15 @@ export async function readBoundedProjectHierarchy(
     );
   }
 
-  const peeked = await readPageRows(
+  const { rows: peeked, orderedScope } = await readHierarchyPageRows(
     tx,
     projectId,
     organizationId,
-    parentArtifactId,
-    options.category,
+    options,
     cursor,
-    pageSize + 1
+    pageSize,
+    hierarchyVersion,
+    useStoredOrder
   );
   const pageRows = peeked.slice(0, pageSize);
   const rootIds = pageRows.map((row) => row.id);
@@ -102,26 +112,26 @@ export async function readBoundedProjectHierarchy(
   }
 
   const childrenByParent = new Map<string, string[]>();
-  const flatCategoryRead =
-    parentArtifactId === undefined && options.category !== undefined;
-  const nodeBudgetHit = flatCategoryRead
-    ? false
-    : await readVisibleDescendants({
-        artifactsById,
-        canonicalParents,
-        childrenByParent,
-        organizationId,
-        projectId,
-        rootIds,
-        tx,
-      });
+  const nodeBudgetHit =
+    flatCategory === undefined
+      ? await readVisibleDescendants({
+          artifactsById,
+          canonicalParents,
+          childrenByParent,
+          organizationId,
+          projectId,
+          rootIds,
+          tx,
+        })
+      : false;
   sortChildren(childrenByParent, artifactsById);
 
-  const childCountsByParent = flatCategoryRead
-    ? new Map<string, number>()
-    : await readChildCounts(tx, projectId, organizationId, [
-        ...artifactsById.keys(),
-      ]);
+  const childCountsByParent =
+    flatCategory === undefined
+      ? await readChildCounts(tx, projectId, organizationId, [
+          ...artifactsById.keys(),
+        ])
+      : new Map<string, number>();
   const state = placementState(
     projectId,
     mutationVersion,
@@ -144,6 +154,7 @@ export async function readBoundedProjectHierarchy(
           artifactId: last.id,
           createdAt: last.createdAt,
           kind: parentArtifactId ? "child" : "root",
+          ...(orderedScope && { orderedScope }),
           ...(parentArtifactId && { parentArtifactId }),
           sortOrder: last.sortOrder,
           version: hierarchyVersion,
@@ -167,6 +178,7 @@ export async function readBoundedProjectHierarchy(
       nodeBudgetHit,
       ...(parentArtifactId && { parentArtifactId }),
       rootIds,
+      ...(options.rootOrder && { rootOrder: options.rootOrder }),
       ...(parentArtifactId
         ? nextCursor && { nextCursor }
         : nextCursor && { rootNextCursor: nextCursor }),
@@ -177,25 +189,97 @@ export async function readBoundedProjectHierarchy(
   };
 }
 
+async function readHierarchyPageRows(
+  tx: TransactionClient,
+  projectId: string,
+  organizationId: string,
+  { category, parentArtifactId, rootOrder }: ProjectTreeQueryFilters,
+  cursor: CursorKey | undefined,
+  pageSize: number,
+  hierarchyVersion: string,
+  useStoredOrder: boolean
+): Promise<{
+  rows: HierarchyReadRow[];
+  orderedScope?: ProjectHierarchyCursor["orderedScope"];
+}> {
+  const limit = pageSize + 1;
+  if (rootOrder) {
+    const orderedPage = await readOrderedProjectRootPage({
+      tx,
+      projectId,
+      organizationId,
+      category,
+      order: rootOrder,
+      cursor: cursor?.orderedScope && {
+        id: cursor.artifactId,
+        ...cursor.orderedScope,
+      },
+      limit,
+      hierarchyVersion,
+      population: hierarchyPageParentPredicate(undefined, category),
+      useStoredOrder,
+    });
+    return {
+      rows: orderedPage.rows,
+      orderedScope: orderedPage.scopeAt(pageSize - 1),
+    };
+  }
+  return {
+    rows: await readPageRows(
+      tx,
+      projectId,
+      organizationId,
+      parentArtifactId,
+      category,
+      cursor,
+      limit
+    ),
+  };
+}
+
 async function readProjectVersions(
   tx: TransactionClient,
   projectId: string,
-  organizationId: string
+  organizationId: string,
+  category: ProjectTreeCategory | undefined
 ): Promise<{ hierarchyVersion: string; mutationVersion: string }> {
   const [row] = await tx.$queryRaw<
-    Array<{ hierarchyVersion: string; mutationVersion: string }>
+    Array<{
+      hierarchyVersion: string;
+      mutationVersion: string;
+      typedRevision?: string | null;
+    }>
   >(Prisma.sql`
     SELECT
-      hierarchy_version AS "hierarchyVersion",
-      hierarchy_mutation_version AS "mutationVersion"
-    FROM projects
-    WHERE id = ${projectId}::uuid
-      AND organization_id = ${organizationId}::uuid
+      p.hierarchy_version AS "hierarchyVersion",
+      p.hierarchy_mutation_version AS "mutationVersion"
+      ${
+        category === undefined
+          ? Prisma.empty
+          : Prisma.sql`, (SELECT s.revision FROM (${sortRevisionRowsSql(
+              organizationId,
+              [[projectId, SortRevisionSource.TypedMembership]]
+            )}) s) AS "typedRevision"`
+      }
+    FROM projects p
+    WHERE p.id = ${projectId}::uuid
+      AND p.organization_id = ${organizationId}::uuid
   `);
+  const hierarchyVersion =
+    row?.hierarchyVersion ??
+    hashProjectVersionSeed("--eligible-produces-edges--\n");
   return {
     hierarchyVersion:
-      row?.hierarchyVersion ??
-      hashProjectVersionSeed("--eligible-produces-edges--\n"),
+      category === undefined
+        ? hierarchyVersion
+        : hashProjectVersionSeed(
+            JSON.stringify([
+              projectId,
+              category,
+              hierarchyVersion,
+              row?.typedRevision ?? null,
+            ])
+          ),
     mutationVersion: row?.mutationVersion ?? hashProjectVersionSeed(""),
   };
 }
@@ -227,6 +311,7 @@ function readPageRows(
     FROM artifacts a
     WHERE a.organization_id = ${organizationId}::uuid
       AND a.project_id = ${projectId}::uuid
+      AND ${sourceVisibleArtifactSql(Prisma.sql`a.id`, organizationId)}
       AND ${parentPredicate}
       ${stackRankCursorPredicate(cursor, rank)}
     ORDER BY ${rank} ASC NULLS LAST, a.created_at DESC, a.id ASC
@@ -270,6 +355,7 @@ function readBoundedChildren(
       FROM artifacts a
       WHERE a.organization_id = ${organizationId}::uuid
         AND a.project_id = ${projectId}::uuid
+      AND ${sourceVisibleArtifactSql(Prisma.sql`a.id`, organizationId)}
         AND a.canonical_parent_id = parent.parent_id
       ORDER BY a.hierarchy_rank ASC NULLS LAST, a.created_at DESC, a.id ASC
       LIMIT ${PROJECT_TREE_DEFAULT_CHILD_LIMIT}
@@ -291,11 +377,13 @@ async function readChildCounts(
   }
   const rows = await tx.$queryRaw<Array<{ count: bigint; parentId: string }>>(
     Prisma.sql`
-      SELECT id AS "parentId", canonical_child_count AS count
-      FROM artifacts
-      WHERE organization_id = ${organizationId}::uuid
-        AND project_id = ${projectId}::uuid
-        AND id IN (${uuidList(parentIds)})
+      SELECT a.canonical_parent_id AS "parentId", COUNT(*) AS count
+      FROM artifacts a
+      WHERE a.organization_id = ${organizationId}::uuid
+        AND a.project_id = ${projectId}::uuid
+        AND a.canonical_parent_id IN (${uuidList(parentIds)})
+        AND ${sourceVisibleArtifactSql(Prisma.sql`a.id`, organizationId)}
+      GROUP BY a.canonical_parent_id
     `
   );
   return new Map(rows.map((row) => [row.parentId, Number(row.count)]));
@@ -308,11 +396,12 @@ async function readDirectChildCount(
   parentArtifactId: string
 ): Promise<number> {
   const [row] = await tx.$queryRaw<Array<{ count: bigint }>>(Prisma.sql`
-    SELECT canonical_child_count AS count
-    FROM artifacts
-    WHERE organization_id = ${organizationId}::uuid
-      AND project_id = ${projectId}::uuid
-      AND id = ${parentArtifactId}::uuid
+    SELECT COUNT(*) AS count
+    FROM artifacts a
+    WHERE a.organization_id = ${organizationId}::uuid
+      AND a.project_id = ${projectId}::uuid
+      AND a.canonical_parent_id = ${parentArtifactId}::uuid
+      AND ${sourceVisibleArtifactSql(Prisma.sql`a.id`, organizationId)}
   `);
   return Number(row?.count ?? 0);
 }
@@ -400,6 +489,7 @@ function readFirstChildren(
       FROM artifacts a
       WHERE a.organization_id = ${organizationId}::uuid
         AND a.project_id = ${projectId}::uuid
+      AND ${sourceVisibleArtifactSql(Prisma.sql`a.id`, organizationId)}
         AND a.canonical_parent_id = parent.parent_id
       ORDER BY a.hierarchy_rank ASC NULLS LAST, a.created_at DESC, a.id ASC
       LIMIT 1
@@ -426,9 +516,11 @@ function readIncomingEdges(
     JOIN artifacts source ON source.id = link.source_id
       AND source.organization_id = ${organizationId}::uuid
       AND source.project_id = ${projectId}::uuid
+      AND ${sourceVisibleArtifactSql(Prisma.sql`source.id`, organizationId)}
     JOIN artifacts target ON target.id = link.target_id
       AND target.organization_id = ${organizationId}::uuid
       AND target.project_id = ${projectId}::uuid
+      AND ${sourceVisibleArtifactSql(Prisma.sql`target.id`, organizationId)}
     WHERE link.organization_id = ${organizationId}::uuid
       AND link.link_type = ${LinkType.Produces}::"LinkType"
       AND link.target_id IN (${uuidList(targetIds)})
@@ -458,6 +550,7 @@ function readAncestorEdges(
       WHERE id = ${artifactId}::uuid
         AND organization_id = ${organizationId}::uuid
         AND project_id = ${projectId}::uuid
+        AND ${sourceVisibleArtifactSql(Prisma.sql`artifacts.id`, organizationId)}
         AND canonical_parent_id IS NOT NULL
       UNION ALL
       SELECT
@@ -469,6 +562,7 @@ function readAncestorEdges(
       JOIN artifacts parent ON parent.id = ancestor_path.parent_id
         AND parent.organization_id = ${organizationId}::uuid
         AND parent.project_id = ${projectId}::uuid
+        AND ${sourceVisibleArtifactSql(Prisma.sql`parent.id`, organizationId)}
       WHERE ancestor_path.depth < ${PROJECT_TREE_MAX_WINDOW_ARTIFACTS}
         AND parent.canonical_parent_id IS NOT NULL
         AND NOT parent.canonical_parent_id = ANY(ancestor_path.visited)
@@ -484,7 +578,8 @@ async function readCursorKey(
   projectId: string,
   organizationId: string,
   options: ProjectTreeQueryFilters,
-  version: string
+  version: string,
+  useStoredOrder: boolean
 ): Promise<CursorKey | undefined> {
   const encoded = options.parentArtifactId
     ? options.childCursor
@@ -494,17 +589,27 @@ async function readCursorKey(
   }
   const cursor = decodeProjectHierarchyCursor(encoded);
   const kind = options.parentArtifactId ? "child" : "root";
+  const orderKey = options.rootOrder
+    ? rootOrderKey(projectId, options.category, options.rootOrder)
+    : undefined;
   if (
     cursor.version !== version ||
     cursor.kind !== kind ||
-    cursor.parentArtifactId !== options.parentArtifactId
+    cursor.parentArtifactId !== options.parentArtifactId ||
+    cursor.orderedScope?.key !== orderKey ||
+    Boolean(cursor.orderedScope?.storedOrder) !== useStoredOrder
   ) {
     throw new ProjectHierarchyStaleCursorError(version);
   }
   const stored = cursor.createdAt
     ? undefined
     : await tx.artifact.findFirst({
-        where: { id: cursor.artifactId, organizationId, projectId },
+        where: {
+          id: cursor.artifactId,
+          organizationId,
+          projectId,
+          AND: [sourceVisibleArtifactWhere(organizationId)],
+        },
         select: { createdAt: true, sortOrder: true },
       });
   if (!cursor.createdAt && stored?.sortOrder !== cursor.sortOrder) {
@@ -517,6 +622,7 @@ async function readCursorKey(
   return {
     artifactId: cursor.artifactId,
     createdAt,
+    orderedScope: cursor.orderedScope,
     sortOrder: cursor.sortOrder,
   };
 }
@@ -528,33 +634,16 @@ async function requireProjectArtifact(
   organizationId: string
 ): Promise<void> {
   const artifact = await tx.artifact.findFirst({
-    where: { id: artifactId, organizationId, projectId },
+    where: {
+      id: artifactId,
+      organizationId,
+      projectId,
+      AND: [sourceVisibleArtifactWhere(organizationId)],
+    },
     select: { id: true },
   });
   if (!artifact) {
     throw new ProjectHierarchyParentUnavailableError();
-  }
-}
-
-function projectTreeCategoryPredicate(
-  category: ProjectTreeCategory
-): Prisma.Sql {
-  switch (category) {
-    case ProjectTreeCategory.Prds:
-      return Prisma.sql`a.type = ${ArtifactType.DOCUMENT}::"ArtifactType"
-        AND a.subtype = ${ArtifactSubtype.PRD}::"ArtifactSubtype"`;
-    case ProjectTreeCategory.Features:
-      return Prisma.sql`a.type = ${ArtifactType.DOCUMENT}::"ArtifactType"
-        AND a.subtype = ${ArtifactSubtype.FEATURE}::"ArtifactSubtype"`;
-    case ProjectTreeCategory.Plans:
-      return Prisma.sql`a.type = ${ArtifactType.DOCUMENT}::"ArtifactType"
-        AND a.subtype = ${ArtifactSubtype.IMPLEMENTATION_PLAN}::"ArtifactSubtype"`;
-    case ProjectTreeCategory.Branches:
-      return Prisma.sql`a.type = ${ArtifactType.BRANCH}::"ArtifactType"`;
-    default: {
-      const exhaustive: never = category;
-      return exhaustive;
-    }
   }
 }
 
@@ -731,6 +820,7 @@ async function readVisibleDescendants({
 type CursorKey = {
   artifactId: string;
   createdAt: Date;
+  orderedScope?: ProjectHierarchyCursor["orderedScope"];
   sortOrder: number | null;
 };
 

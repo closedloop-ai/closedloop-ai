@@ -8,11 +8,6 @@ import {
   sessionScopeSql,
 } from "./scope";
 
-/**
- * Where clause shared by the token-usage aggregations: rows whose owning session
- * is in scope and started within [start, end]. Keep in lockstep with the raw-SQL
- * mirror in {@link fetchModelUsageRows} (see {@link sessionScopeSql}).
- */
 function tokenUsageScope(
   ctx: InsightsScopeContext,
   start: Date,
@@ -26,14 +21,6 @@ function tokenUsageScope(
   };
 }
 
-/**
- * Token-column totals for the KPI row and the token-distribution donut, summed
- * in Postgres rather than by materializing every agentSessionTokenUsage row (one
- * per session×model — unbounded for the "all" period, which starts at the epoch)
- * and reducing in JS. Token columns are BigInt (int8); the insights surfaces work
- * in JS numbers (exact up to Number.MAX_SAFE_INTEGER), so narrow the sums at this
- * boundary, matching the prior per-row Number() cast.
- */
 export async function fetchTokenTotals(
   ctx: InsightsScopeContext,
   start: Date,
@@ -58,17 +45,6 @@ export async function fetchTokenTotals(
   };
 }
 
-/**
- * Per-day per-model spend over the trend window, date-bucketed in Postgres so
- * only one aggregate row per (day, model) crosses the wire instead of every
- * token row. Mirrors {@link fetchEventVolume}, but buckets `session_started_at`
- * in the requester's timezone (FEA-2745): the column is a tz-naive `timestamp`
- * holding the UTC wall-clock, so `AT TIME ZONE 'UTC'` reinterprets it as an
- * instant and `AT TIME ZONE ${zone}` shifts it to the local calendar day. A UTC
- * zone round-trips to the original wall-clock, matching makeDayKey(undefined)'s
- * legacy UTC bucketing. estimatedCost sums to float8 (USD); the series rounds to
- * cents once at emit time.
- */
 export async function fetchModelUsageRows(
   ctx: InsightsScopeContext,
   trendStart: Date,
@@ -117,12 +93,6 @@ export async function fetchModelUsageRows(
       )
     );
 
-  // Bucket in the requester's timezone, degrading to UTC when the PG server's
-  // tzdata rejects it (see runDailyBucketedQuery). `bucketZone` is the zone the
-  // rows were actually keyed in — `timeZone` on the happy path, "UTC" when it's
-  // unset or the tzdata-skew fallback fires — so the caller enumerates chart day
-  // keys in the same zone (otherwise UTC row keys wouldn't match local-zone point
-  // keys near day boundaries and spend would be dropped or misattributed).
   const { rows: raw, bucketedZone } = await runDailyBucketedQuery(
     timeZone,
     runQuery

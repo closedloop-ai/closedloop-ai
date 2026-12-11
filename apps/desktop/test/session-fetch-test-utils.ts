@@ -1,9 +1,3 @@
-/**
- * Shared fetch stub for the Desktop session-fetch API client tests
- * (`fetchSessionJson` and its callers such as `fetchDesktopIdentity`). Returns a
- * `fetch`-shaped implementation that resolves the given `response` and records
- * each call's URL and init so tests can assert on the request shape.
- */
 export function sessionFetchStub(response: Response): {
   fetchImpl: typeof fetch;
   calls: { url: string; init: RequestInit }[];

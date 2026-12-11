@@ -81,11 +81,6 @@ export const Expanded: Story = {
   },
 };
 
-/**
- * The shell has no height ceiling: a long body renders in full and the hosting
- * page scrolls. Guards against reintroducing a clamped, internally-scrolling
- * read state, which would put a second scrollbar inside the page's own.
- */
 export const LongContent: Story = {
   args: {
     paragraphCount: 30,

@@ -5,7 +5,6 @@ import {
 import { ChecksStatus } from "@repo/api/src/types/branch-checks";
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { isValidElement, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AppCoreStoryProviders } from "../../../shared/storybook/decorators";
 import type { BranchesDataSource } from "../../data-source/branches-data-source";
@@ -14,33 +13,6 @@ import { type BranchRow, BranchRowStatus } from "../../lib/branch-row";
 import { APPROVED_BRANCH_COLUMN_SPECS } from "../approved-branches-grid-adapter";
 import { BranchesGridV2WithRowActions } from "../branches-grid-v2";
 import { BranchesTable } from "../branches-table";
-
-vi.mock("@repo/design-system/components/ui/dropdown-menu", () => ({
-  DropdownMenu: ({ children }: { children: ReactNode }) => <>{children}</>,
-  DropdownMenuTrigger: ({ children }: { children: ReactNode }) => (
-    <>{children}</>
-  ),
-  DropdownMenuContent: ({ children }: { children: ReactNode }) => (
-    <div>{children}</div>
-  ),
-  DropdownMenuItem: ({
-    children,
-    disabled,
-    onSelect,
-  }: {
-    children: ReactNode;
-    asChild?: boolean;
-    disabled?: boolean;
-    onSelect?: () => void;
-  }) =>
-    isValidElement(children) && !onSelect ? (
-      children
-    ) : (
-      <button disabled={disabled} onClick={() => onSelect?.()} type="button">
-        {children}
-      </button>
-    ),
-}));
 
 const VIEW_LINKED_SESSIONS_RE = /view linked sessions/i;
 const VISIBLE_COLUMNS = new Set(
@@ -75,6 +47,17 @@ const row: BranchRow = {
   lastActivityLabel: "2h ago",
 };
 
+/** Right-clicks the first branch row (ISS-14491: the menu has no button). */
+function openRowMenu(): void {
+  const branchRow =
+    document.querySelector(`[data-grid-row-id="${row.id}"]`) ??
+    document.querySelector("[data-grid-row]:not([data-grid-row-id])");
+  if (!branchRow) {
+    throw new Error("Missing a branch row to right-click");
+  }
+  fireEvent.contextMenu(branchRow);
+}
+
 describe("BranchesTable retained row actions", () => {
   it("preserves the shipped row actions from production row and host facts", () => {
     render(
@@ -86,11 +69,13 @@ describe("BranchesTable retained row actions", () => {
       { wrapper: AppCoreStoryProviders }
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Branch actions" }));
+    openRowMenu();
     expect(screen.getByText("Open detail")).toBeInTheDocument();
-    expect(screen.getByText("Open PR").closest("button")).toBeEnabled();
     expect(
-      screen.getByRole("link", { name: VIEW_LINKED_SESSIONS_RE })
+      screen.getByRole("menuitem", { name: "Open PR" })
+    ).not.toHaveAttribute("aria-disabled", "true");
+    expect(
+      screen.getByRole("menuitem", { name: VIEW_LINKED_SESSIONS_RE })
     ).toHaveAttribute(
       "href",
       "/branches/11111111-1111-4111-8111-111111111111/sessions"
@@ -115,7 +100,7 @@ describe("BranchesTable retained row actions", () => {
       { wrapper: AppCoreStoryProviders }
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Branch actions" }));
+    openRowMenu();
     expect(screen.queryByText("Sync")).not.toBeInTheDocument();
     expect(screen.queryByText("Edit tags")).not.toBeInTheDocument();
   });
@@ -132,9 +117,12 @@ describe("BranchesGridV2 production row-action policy", () => {
       '[data-grid-interaction-contract="pointer-hover"]'
     );
     expect(contract).not.toBeNull();
-    expect(contract).toContainElement(
-      screen.getByRole("button", { name: "Branch actions" })
+    const branchRow = container.querySelector<HTMLElement>(
+      `[data-grid-row-id="${row.id}"]`
     );
+    expect(contract).toContainElement(branchRow);
+    openRowMenu();
+    expect(screen.getByRole("menu")).toBeInTheDocument();
   });
 
   it("keeps and executes shipped actions without tag or move items on the enhanced grid", async () => {
@@ -152,30 +140,35 @@ describe("BranchesGridV2 production row-action policy", () => {
       source: sourceWithCapabilities(),
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "Branch actions" }));
-    expect(screen.queryByRole("button", { name: "Edit tags" })).toBeNull();
+    openRowMenu();
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Edit tags" })).toBeNull();
     expect(
-      screen.queryByRole("button", { name: "Move to Project" })
+      screen.queryByRole("menuitem", { name: "Move to Project" })
     ).toBeNull();
     expect(
-      screen.getByRole("button", { name: "Copy branch name" })
-    ).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Open PR" })).toBeEnabled();
-    expect(screen.getByRole("link", { name: "Open detail" })).toHaveAttribute(
-      "href",
-      "/branches/11111111-1111-4111-8111-111111111111"
-    );
+      screen.getByRole("menuitem", { name: "Copy branch name" })
+    ).not.toHaveAttribute("aria-disabled", "true");
     expect(
-      screen.getByRole("link", { name: VIEW_LINKED_SESSIONS_RE })
+      screen.getByRole("menuitem", { name: "Open PR" })
+    ).not.toHaveAttribute("aria-disabled", "true");
+    expect(
+      screen.getByRole("menuitem", { name: "Open detail" })
+    ).toHaveAttribute("href", "/branches/11111111-1111-4111-8111-111111111111");
+    expect(
+      screen.getByRole("menuitem", { name: VIEW_LINKED_SESSIONS_RE })
     ).toHaveAttribute(
       "href",
       "/branches/11111111-1111-4111-8111-111111111111?tab=sessions-timeline"
     );
-    await user.click(screen.getByRole("button", { name: "Copy branch name" }));
+    await user.click(
+      screen.getByRole("menuitem", { name: "Copy branch name" })
+    );
     expect(await globalThis.navigator.clipboard.readText()).toBe(
       actionableRow.branchName
     );
-    await user.click(screen.getByRole("button", { name: "Open PR" }));
+    openRowMenu();
+    await user.click(screen.getByRole("menuitem", { name: "Open PR" }));
     expect(openPr).toHaveBeenCalledWith(
       actionableRow.prUrl,
       "_blank",
@@ -187,21 +180,22 @@ describe("BranchesGridV2 production row-action policy", () => {
       item: actionableRow,
       source: sourceWithCapabilities({ project: true, tags: true }),
     });
-    fireEvent.click(screen.getByRole("button", { name: "Branch actions" }));
-    expect(screen.queryByRole("button", { name: "Edit tags" })).toBeNull();
+    openRowMenu();
+    expect(screen.queryByRole("menuitem", { name: "Edit tags" })).toBeNull();
     expect(
-      screen.queryByRole("button", { name: "Move to Project" })
+      screen.queryByRole("menuitem", { name: "Move to Project" })
     ).toBeNull();
     expect(
-      screen.getByRole("button", { name: "Copy branch name" })
-    ).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Open PR" })).toBeEnabled();
-    expect(screen.getByRole("link", { name: "Open detail" })).toHaveAttribute(
-      "href",
-      "/branches/11111111-1111-4111-8111-111111111111"
-    );
+      screen.getByRole("menuitem", { name: "Copy branch name" })
+    ).not.toHaveAttribute("aria-disabled", "true");
     expect(
-      screen.getByRole("link", { name: VIEW_LINKED_SESSIONS_RE })
+      screen.getByRole("menuitem", { name: "Open PR" })
+    ).not.toHaveAttribute("aria-disabled", "true");
+    expect(
+      screen.getByRole("menuitem", { name: "Open detail" })
+    ).toHaveAttribute("href", "/branches/11111111-1111-4111-8111-111111111111");
+    expect(
+      screen.getByRole("menuitem", { name: VIEW_LINKED_SESSIONS_RE })
     ).toHaveAttribute(
       "href",
       "/branches/11111111-1111-4111-8111-111111111111?tab=sessions-timeline"
@@ -218,8 +212,11 @@ describe("BranchesGridV2 production row-action policy", () => {
       source: sourceWithCapabilities(),
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "Branch actions" }));
-    expect(screen.getByRole("button", { name: "Open PR" })).toBeDisabled();
+    openRowMenu();
+    expect(screen.getByRole("menuitem", { name: "Open PR" })).toHaveAttribute(
+      "aria-disabled",
+      "true"
+    );
   });
 });
 

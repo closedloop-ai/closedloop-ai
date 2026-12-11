@@ -1,16 +1,3 @@
-/**
- * Drift guard (ISS-9857) for the published `GET /agent-sessions/{id}/events`
- * contract — the keyset page past the detail's bounded `events` prefix.
- *
- * The route is `withAnyAuth`, so API-key clients reach it, and a generated or
- * discovery client can only learn the path, its two query params, and the
- * `events`-required / `nextCursor`-optional page shape from the spec. Same
- * guard shape as `openapi-agent-sessions-status-counts.test.ts`.
- *
- * Every expectation is taken from the validator and the shared page bounds,
- * never from the document under test, so a param or bound missing from the
- * spec cannot drop out of its own expectation.
- */
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { SESSION_EVENTS_PAGE_LIMIT_BOUNDS } from "@repo/api/src/types/agent-session-events-page";
@@ -71,7 +58,6 @@ type OpenApiDoc = {
 const openApi = JSON.parse(readFileSync(openApiPath, "utf8")) as OpenApiDoc;
 const operation = openApi.paths[EVENTS_PATH]?.get;
 
-/** A `$ref`'d parameter resolved to the object a client would actually read. */
 function resolveParameter(parameter: OpenApiParameter): OpenApiParameter {
   if (parameter.$ref === undefined) {
     return parameter;
@@ -115,7 +101,7 @@ describe("openapi: GET /agent-sessions/{id}/events", () => {
     expect(limit?.schema?.minimum).toBe(1);
   });
 
-  it("serves the page schema with events required and nextCursor optional", () => {
+  it("serves the page schema with events required and nextCursor and tokenEventCostBuckets optional", () => {
     const envelope =
       operation?.responses?.["200"]?.content?.["application/json"]?.schema;
     expect(envelope?.properties?.data?.$ref).toBe(
@@ -127,8 +113,10 @@ describe("openapi: GET /agent-sessions/{id}/events", () => {
     expect(Object.keys(page?.properties ?? {}).sort()).toEqual([
       "events",
       "nextCursor",
+      "tokenEventCostBuckets",
     ]);
     expect(page?.properties?.nextCursor?.type).toBe("string");
+    expect(page?.properties?.tokenEventCostBuckets?.type).toBe("array");
   });
 
   it("publishes the 400 for a foreign cursor and the 404 for a foreign session", () => {

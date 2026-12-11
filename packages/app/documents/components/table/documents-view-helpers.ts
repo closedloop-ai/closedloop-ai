@@ -2,13 +2,17 @@ import type { DocumentRowItem } from "@repo/app/documents/components/table/docum
 import { getItemTitle } from "@repo/app/documents/components/table/document-tree";
 import type { FilterCategory } from "@repo/app/documents/components/table/filter-category";
 import type { RowTypeConfig } from "@repo/app/documents/components/table/row-type-registry";
+import type { useDocumentsViewState } from "@repo/app/documents/hooks/use-documents-view-state";
+import type { DocumentRowData } from "@repo/app/documents/lib/artifact-row-adapter";
+import {
+  type RowDelete,
+  runBulkDelete,
+} from "@repo/app/documents/lib/table-row-actions";
+import {
+  bulkDeleteConfirmationCopy,
+  reportRowBulkDelete,
+} from "@repo/app/shared/bulk-actions/bulk-delete-merge-copy";
 
-/**
- * Source emptiness per tab: the All view derives it from renderable tree
- * groups (documents + branch/session artifacts), the Branches tab from
- * collected branch rows, and the flat document categories from the filtered
- * documents list.
- */
 export function computeIsSourceEmpty({
   filterCategory,
   isGroupedView,
@@ -31,7 +35,6 @@ export function computeIsSourceEmpty({
   return filteredDocumentCount === 0;
 }
 
-/** Whether the current selected Documents view can offer Move to Project. */
 export function canBulkMoveDocumentsSelection(input: {
   canUseDocumentBulkActions: boolean;
   filterCategory: FilterCategory;
@@ -47,13 +50,6 @@ export function canBulkMoveDocumentsSelection(input: {
   );
 }
 
-/**
- * Delete-dialog copy for the two delete modes that share one dialog. A bulk
- * delete (`bulkCount > 0`) uses a generic "N items" heading with the default
- * confirmation body; a single-row delete pulls its heading and body from the
- * row-type registry (PLN-874 Task 3.5). Bulk takes precedence because
- * `handleConfirmDelete` dispatches on `pendingBulkIds.size`.
- */
 export function computeDeleteDialogCopy({
   bulkCount,
   deleteTarget,
@@ -65,8 +61,7 @@ export function computeDeleteDialogCopy({
 }): { title: string; itemName: string; description: string | undefined } {
   if (bulkCount > 0) {
     return {
-      title: "Items",
-      itemName: `${bulkCount} item${bulkCount === 1 ? "" : "s"}`,
+      ...bulkDeleteConfirmationCopy(bulkCount),
       description: undefined,
     };
   }
@@ -81,18 +76,51 @@ export function computeDeleteDialogCopy({
   };
 }
 
-/**
- * The board's band collapse, as the shared grid's port (ISS-9335).
- *
- * The board answers "is this section EXPANDED" and toggles; the grid asks "is
- * it COLLAPSED" and sets. Adapting here rather than inline keeps the inversion
- * in one place — a `!` dropped on one side of it would leave every band
- * rendering the opposite of what the reader last chose.
- *
- * The setter is guarded rather than a bare toggle: the grid states the value it
- * wants, and re-toggling on a call that already agrees would flip a band the
- * caller asked to leave alone.
- */
+/** Settle the table's confirmed single or bulk delete through its shared state. */
+export async function confirmDocumentsRowDelete({
+  actions,
+  deleteTarget,
+  documents,
+  onDelete,
+  pendingBulkIds,
+}: {
+  actions: Pick<
+    ReturnType<typeof useDocumentsViewState>["actions"],
+    | "markBulkDeletePartiallyFailed"
+    | "markBulkDeleteSucceeded"
+    | "markDeleteSucceeded"
+    | "setDeletePending"
+  >;
+  deleteTarget: DocumentRowItem | null;
+  documents: DocumentRowData[];
+  onDelete?: RowDelete;
+  pendingBulkIds: Set<string>;
+}): Promise<boolean> {
+  if (!onDelete) {
+    return false;
+  }
+  actions.setDeletePending(true);
+  try {
+    if (pendingBulkIds.size > 0) {
+      const outcome = await runBulkDelete(pendingBulkIds, documents, onDelete);
+      reportRowBulkDelete(outcome);
+      if (outcome.failedIds.length > 0) {
+        actions.markBulkDeletePartiallyFailed(outcome.failedIds);
+        return false;
+      }
+      actions.markBulkDeleteSucceeded();
+      return true;
+    }
+    if (!(deleteTarget && (await onDelete(deleteTarget)))) {
+      return false;
+    }
+    actions.markDeleteSucceeded(deleteTarget.data.id);
+    return true;
+  } finally {
+    actions.setDeletePending(false);
+  }
+}
+
 export function toBandCollapsePort(
   isSectionExpanded: (key: string) => boolean,
   toggleSection: (key: string) => void
@@ -110,11 +138,6 @@ export function toBandCollapsePort(
   };
 }
 
-/**
- * The board's tree expansion, as the shared grid's port (ISS-9335). Same shape
- * as {@link toBandCollapsePort} without the inversion — both sides say
- * "expanded" — and with the same guard on the setter.
- */
 export function toRowExpansionPort(
   isTreeGroupExpanded: (key: string) => boolean,
   toggleTreeGroup: (key: string) => void
@@ -130,4 +153,15 @@ export function toRowExpansionPort(
       }
     },
   };
+}
+
+export function isDocumentBulkSelectionEligible(
+  selectedIds: ReadonlySet<string>,
+  documents: readonly Pick<DocumentRowData, "id">[]
+): boolean {
+  if (selectedIds.size === 0) {
+    return false;
+  }
+  const documentIds = new Set(documents.map((document) => document.id));
+  return [...selectedIds].every((id) => documentIds.has(id));
 }

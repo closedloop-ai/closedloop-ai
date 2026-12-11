@@ -4,6 +4,7 @@ import type {
   RegisterComputeTargetResponse,
 } from "@repo/api/src/types/compute-target";
 import { withAnyAuth } from "@/lib/auth/with-any-auth";
+import { buildDesktopServerCapabilities } from "@/lib/desktop-server-capabilities";
 import {
   withOperationReceipt,
   withOperationReceipts,
@@ -15,23 +16,21 @@ import {
   parseBody,
   successResponse,
 } from "@/lib/route-utils";
-import {
-  computeTargetsService,
-  isComputeTargetGatewayConflictResult,
-} from "../service";
+import { computeTargetsService } from "../service";
 import { registerComputeTargetValidator } from "../validators";
 
-/**
- * POST /compute-targets/register
- * Registers or updates a compute target for the authenticated user.
- */
 export const POST = withAnyAuth<
   RegisterComputeTargetResponse,
   "/compute-targets/register"
 >(
   withOperationReceipts(
     OperationKind.OrganizationWrite,
-    async ({ user }, request, _params, receipts) => {
+    async (
+      { user, desktopSessionId, apiKeyId },
+      request,
+      _params,
+      receipts
+    ) => {
       try {
         const { body, errorResponse: parseError } = await parseBody(
           request,
@@ -46,10 +45,11 @@ export const POST = withAnyAuth<
           user.organizationId,
           user.id,
           body as RegisterComputeTargetInput,
-          recordOrganizationWrite(receipts)
+          recordOrganizationWrite(receipts),
+          { desktopSessionId, apiKeyId, request }
         );
 
-        if (isComputeTargetGatewayConflictResult(target)) {
+        if (!target.ok) {
           return conflictResponse(
             "Desktop gateway identity is already bound to another target"
           );
@@ -61,6 +61,7 @@ export const POST = withAnyAuth<
               id: target.value.id,
               machineName: target.value.machineName,
               isOnline: true,
+              serverCapabilities: buildDesktopServerCapabilities(),
             },
             receipts
           )

@@ -1,14 +1,3 @@
-/**
- * @file billing-mode.test.ts
- * @description Correctness tests for the first-party billing-mode engine
- * (`src/shared/billing-mode.ts`). FEA-1503 removed the vendor CJS twin
- * (`scripts/agent-monitor-billing/billing-mode.js`); the first-party engine is
- * now the single source of truth.
- *
- * Pins the exact ledger mapping (the reviewed invariant: which modes are metered
- * vs subscription vs unknown) and the existence-only detection rules, and asserts
- * detection never surfaces a secret value.
- */
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { test } from "vitest";
@@ -28,19 +17,8 @@ import {
 
 const HOME = "/fake/home";
 
-/** Fixture sentinel for "the Keychain item belongs to the DEFAULT profile". */
 const DEFAULT_PROFILE = "<default>";
 
-/**
- * Build detection deps with an injected env + a Set of "existing" file paths.
- * `keychainProfiles` is only wired when provided, so the default fixture shape
- * still exercises the pre-ISS-4869 caller contract (dep absent entirely).
- *
- * The dep is keyed by PROFILE, not service name: the engine passes `null` for
- * the default profile and the relocated config dir otherwise, and the real Node
- * adapter composes the (hash-suffixed) service name from that. Fixtures name
- * profiles with DEFAULT_PROFILE or the relocated dir.
- */
 function makeDeps(opts: {
   env?: Record<string, string | undefined>;
   existingFiles?: string[];
@@ -92,18 +70,12 @@ test("ledger mapping pins the exact reviewed invariant", () => {
       codex_subscription: "subscription",
       cursor_pro: "subscription",
       copilot_seat: "subscription",
-      // ISS-5445: the stored `opencode` value means "an OpenCode session whose
-      // billing we could not determine" — it records the HARNESS, not a payment
-      // method — so it belongs in the unknown ledger. New sessions no longer
-      // receive it: `detectOpencodeBillingMode` classifies from the MODEL.
       opencode: "unknown",
       unknown: "unknown",
     };
   for (const mode of BILLING_MODES) {
     assert.equal(billingLedger(mode), expected[mode], `ledger for ${mode}`);
   }
-  // A subscription mode must NEVER be classified as metered (the headline-spend
-  // safety invariant: hypothetical cost can't leak into real spend).
   for (const mode of BILLING_MODES) {
     if (billingLedger(mode) === "subscription") {
       assert.equal(isMeteredApi(mode), false, `${mode} must not be metered`);
@@ -120,7 +92,6 @@ test("normalizeBillingMode coerces legacy/garbage to unknown, passes valid throu
   }
 });
 
-// Detection fixture matrix: (harness, env, existing credential files) → mode.
 const DETECTION_FIXTURES: Array<{
   name: string;
   harness: string;
@@ -141,7 +112,6 @@ const DETECTION_FIXTURES: Array<{
     existingFiles: [ANTHROPIC_CRED],
     expected: "subscription_unknown",
   },
-  // ── ISS-4869: macOS keeps the OAuth credential in the login Keychain ───────
   {
     name: "claude + macOS Keychain credential (no file, no env) → subscription_unknown",
     harness: "claude",
@@ -173,11 +143,6 @@ const DETECTION_FIXTURES: Array<{
     env: { CLAUDE_CODE_OAUTH_TOKEN: "oauth-secret-should-never-surface" },
     expected: "subscription_unknown",
   },
-  // ── Provider / auth overrides outrank subscription credentials ─────────────
-  // Claude Code resolves provider + auth BEFORE subscription credentials, so a
-  // leftover OAuth token / credentials file / Keychain item on a Bedrock,
-  // Vertex, or gateway-authenticated machine must NOT hide separately-billed
-  // spend from the headline ledger.
   {
     name: "claude + CLAUDE_CODE_USE_BEDROCK → api (metered on AWS)",
     harness: "claude",
@@ -291,9 +256,6 @@ const DETECTION_FIXTURES: Array<{
     keychainProfiles: [DEFAULT_PROFILE],
     expected: "unknown",
   },
-  // A relocated profile still uses the Keychain, under its own hash-suffixed
-  // service. Before ISS-4869's review pass the probe was skipped outright
-  // whenever a config-dir override was set, leaving these sessions "unknown".
   {
     name: "claude + relocated CLAUDE_CONFIG_DIR, Keychain-only → subscription_unknown",
     harness: "claude",
@@ -399,11 +361,6 @@ const DETECTION_FIXTURES: Array<{
     expected: "copilot_seat",
   },
   {
-    // ISS-5445 — OpenCode is bring-your-own-key, so the harness alone proves
-    // nothing about payment. With no model evidence the honest answer is
-    // "unknown"; it must NOT fall back to the old harness-shaped constant.
-    // The model-driven branches are covered in
-    // test/billing-mode-model-classification.test.ts.
     name: "opencode + no model → unknown (no evidence, never a guess)",
     harness: "opencode",
     expected: "unknown",
@@ -427,9 +384,6 @@ test("detection matches the expected mode across the fixture matrix", () => {
 });
 
 test("ISS-4869: the Keychain dep is additive — omitting it preserves the old contract", () => {
-  // Old callers construct deps WITHOUT hasKeychainCredential. That must still
-  // typecheck and behave exactly as before: file present → subscription,
-  // nothing present → unknown. Asserted against the real detection entry point.
   const withoutDep: BillingModeDetectionDeps = {
     env: {},
     fileExists: (p: string): boolean => p === ANTHROPIC_CRED,
@@ -447,9 +401,6 @@ test("ISS-4869: the Keychain dep is additive — omitting it preserves the old c
 });
 
 test("ISS-4869: a non-boolean-true Keychain result is treated as no signal, not as a subscription", () => {
-  // A probe that throws, or returns a truthy non-`true` value, must never be
-  // read as "subscription covered" — that would move real spend off the
-  // headline ledger on a machine we could not actually verify.
   const truthyNonBoolean: BillingModeDetectionDeps = {
     env: {},
     fileExists: (): boolean => false,
@@ -460,8 +411,6 @@ test("ISS-4869: a non-boolean-true Keychain result is treated as no signal, not 
 });
 
 test("ISS-4869: a Keychain-detected subscription lands in the subscription ledger, off the headline", () => {
-  // The whole point of the fix: these sessions must stop inflating headline
-  // "real spend". Drive the production detection path, then assert the ledger.
   const mode = detect(
     "claude",
     makeDeps({ keychainProfiles: [DEFAULT_PROFILE] })
@@ -474,9 +423,6 @@ test("ISS-4869: a Keychain-detected subscription lands in the subscription ledge
 });
 
 test("a provider override keeps separately-billed spend ON the headline ledger", () => {
-  // The mirror of the Keychain test above. A Bedrock machine that also carries a
-  // stale Keychain credential must still report real spend: classifying it as
-  // subscription would silently zero out a live AWS bill.
   const mode = detect(
     "claude",
     makeDeps({
@@ -500,15 +446,12 @@ test("detection never surfaces a secret value (existence-only)", () => {
   assert.ok(!String(mode).includes(secret));
 });
 
-// ── Ledger accounting (FEA-1434 two-ledger invariant) ────────────────────────
-
 test("emptyLedgerTotals is a fresh zeroed three-bucket accumulator", () => {
   assert.deepEqual(emptyLedgerTotals(), {
     metered: 0,
     subscription: 0,
     unknown: 0,
   });
-  // Independent instances — mutating one must not affect the next call.
   const a = emptyLedgerTotals();
   a.metered = 99;
   assert.equal(emptyLedgerTotals().metered, 0);

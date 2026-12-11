@@ -1,20 +1,16 @@
+import { MY_ARTIFACTS_NAV_PATH } from "@repo/app/shared/lib/my-artifacts-nav";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { AppNavigationProvider } from "@/lib/navigation/next-adapter";
 import { Search } from "../search";
 
-// Search builds its own targets through the org-path port, so this suite
-// exercises the REAL builder (`useOrgPathBuilder`) rather than the route-param
-// shim vitest.setup.ts installs. The ISS-7344 window below — active org not yet
-// resolved while the URL slug already reads `craft-five` — is a state a
-// route-param builder cannot express, so the shim would hide the regression.
 vi.unmock("@repo/navigation/use-org-path");
 
 const routerPushMock = vi.fn();
 const routerReplaceMock = vi.fn();
 
-let pathname = "/acme/my-tasks";
+let pathname = `/acme${MY_ARTIFACTS_NAV_PATH}`;
 let searchParams = new URLSearchParams();
 
 vi.mock("next/navigation", () => ({
@@ -29,10 +25,6 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => searchParams,
 }));
 
-// ISS-6567: deliberately DIFFERENT slugs. Search builds its targets from the
-// ACTIVE org, so the existing "/acme/..." expectations below fail the moment
-// the call site reverts to the URL-slug hook. Mutable so a test can also drive
-// the ISS-7344 window where the active org has not resolved at all.
 let navOrgSlug = "acme";
 
 vi.mock("@/hooks/use-org-slug", () => ({
@@ -40,16 +32,10 @@ vi.mock("@/hooks/use-org-slug", () => ({
   useNavOrgSlug: () => navOrgSlug,
 }));
 
-// The sidebar mounts the shared prefix-mode typeahead, which calls the unified
-// FTS hook. Stub it so these tests stay focused on the sidebar's submit/clear
-// navigation behavior and do not require a live API adapter.
 vi.mock("@repo/app/search/hooks/use-search", () => ({
   useUnifiedSearch: () => ({ data: undefined, isLoading: false }),
 }));
 
-// The typeahead's inline-filter intellisense fetches org members/projects; stub
-// the controller closed so these navigation-focused tests need no auth/API
-// adapter. Its own behavior is covered in use-search-intellisense.test.tsx.
 vi.mock("@repo/app/search/hooks/use-search-intellisense", () => ({
   useSearchIntellisense: () => ({
     isOpen: false,
@@ -64,7 +50,7 @@ vi.mock("@repo/app/search/hooks/use-search-intellisense", () => ({
 describe("Search", () => {
   beforeEach(() => {
     navOrgSlug = "acme";
-    pathname = "/acme/my-tasks";
+    pathname = `/acme${MY_ARTIFACTS_NAV_PATH}`;
     searchParams = new URLSearchParams();
     routerPushMock.mockClear();
     routerReplaceMock.mockClear();
@@ -84,7 +70,7 @@ describe("Search", () => {
     ).toBeInTheDocument();
   });
 
-  test("clears active text search back to my tasks", async () => {
+  test("clears active text search back to My Artifacts", async () => {
     pathname = "/acme/search";
     searchParams = new URLSearchParams("q=alpha");
     const user = userEvent.setup();
@@ -94,13 +80,16 @@ describe("Search", () => {
     await user.click(screen.getByRole("button", { name: "Clear search" }));
 
     expect(screen.getByRole("combobox", { name: "Search" })).toHaveValue("");
-    expect(routerReplaceMock).toHaveBeenCalledWith("/acme/my-tasks", {
-      scroll: false,
-    });
+    expect(routerReplaceMock).toHaveBeenCalledWith(
+      `/acme${MY_ARTIFACTS_NAV_PATH}`,
+      {
+        scroll: false,
+      }
+    );
     expect(routerReplaceMock.mock.calls[0]?.[0]).not.toContain("?");
   });
 
-  test("clears active tag search back to my tasks", async () => {
+  test("clears active tag search back to My Artifacts", async () => {
     pathname = "/acme/search";
     searchParams = new URLSearchParams("tagId=tag-123");
     const user = userEvent.setup();
@@ -111,9 +100,12 @@ describe("Search", () => {
 
     await user.click(screen.getByRole("button", { name: "Clear search" }));
 
-    expect(routerReplaceMock).toHaveBeenCalledWith("/acme/my-tasks", {
-      scroll: false,
-    });
+    expect(routerReplaceMock).toHaveBeenCalledWith(
+      `/acme${MY_ARTIFACTS_NAV_PATH}`,
+      {
+        scroll: false,
+      }
+    );
     expect(routerReplaceMock.mock.calls[0]?.[0]).not.toContain("?");
   });
 
@@ -171,10 +163,6 @@ describe("Search", () => {
   });
 
   test("pressing Enter with a query submits and navigates to search results", async () => {
-    // Guards the typeahead's keydown handler: with a query typed and no
-    // suggestion highlighted, Enter must fall through to the native form submit
-    // (it must not preventDefault and swallow the submit). The typeahead wraps
-    // the input in role="combobox"; regressing this would break Enter→/search.
     const user = userEvent.setup();
 
     render(<Search />, { wrapper: AppNavigationProvider });
@@ -200,11 +188,6 @@ describe("Search", () => {
   });
 
   test("holds a submit made before the active org resolves, then sends it", async () => {
-    // ISS-7344 regression. The authenticated shell paints before Clerk resolves
-    // the active org, so an early Enter lands while the slug is still empty. A
-    // keypress is one-shot, so dropping it there drops it for good and the box
-    // reads as broken. The query is held and then sent to the org-scoped
-    // destination in ONE navigation — no redirect hop for the query to survive.
     navOrgSlug = "";
     const user = userEvent.setup();
 
@@ -214,8 +197,6 @@ describe("Search", () => {
     await user.type(input, "alpha beta");
     await user.keyboard("{Enter}");
 
-    // Nothing org-scoped may be named while the org is unknown — and nothing
-    // may be sent to a path that omits it either.
     expect(routerPushMock).not.toHaveBeenCalled();
 
     navOrgSlug = "acme";
@@ -228,8 +209,6 @@ describe("Search", () => {
   });
 
   test("drops a held query when the search box is cleared before the org resolves", async () => {
-    // A held submit must not fire behind the user's back after they abandoned
-    // it — clearing the box is that abandonment.
     navOrgSlug = "";
     const user = userEvent.setup();
 
@@ -256,15 +235,10 @@ describe("Search", () => {
       .getByRole("combobox", { name: "Search" })
       .closest("form");
 
-    // Absent `action` submits to the CURRENT url, which silently drops the
-    // search; "//search" would leave the origin entirely.
     expect(form).toHaveAttribute("action", "/search");
   });
 
   test('leaves a document slugged "search" out of the search route', () => {
-    // The route match is slug-independent, so it has to stay anchored to one
-    // optional leading segment — a nested `.../search` is a document, not the
-    // search page, and must not drive the sidebar box.
     pathname = "/acme/issues/search";
     searchParams = new URLSearchParams("q=alpha");
 
@@ -283,8 +257,6 @@ describe("Search", () => {
 
     render(<Search />, { wrapper: AppNavigationProvider });
 
-    // Deriving "am I on /search" from the slug blanks the user's own query in
-    // this window, because the hydration effect treats it as a non-search route.
     expect(screen.getByRole("combobox", { name: "Search" })).toHaveValue(
       "alpha"
     );

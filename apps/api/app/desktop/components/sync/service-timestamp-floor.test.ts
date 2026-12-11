@@ -1,13 +1,13 @@
-/** ISS-8735: integration coverage for the Postgres timestamp-floor pre-pass.
- * Split from service.test.ts, which is at the 1000-line Biome ceiling; both
- * share the harness under `@/__tests__/support/desktop/components/sync/`. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@repo/database", async () => {
+vi.mock("@repo/database", async (importOriginal) => {
   const { databaseModuleMock } = await import(
     "@/__tests__/support/desktop/components/sync/service.test-mocks"
   );
-  return databaseModuleMock();
+  return {
+    ...databaseModuleMock(),
+    Prisma: (await importOriginal<typeof import("@repo/database")>()).Prisma,
+  };
 });
 
 vi.mock("@/app/compute-targets/service", async () => {
@@ -72,17 +72,11 @@ import {
   degradedComponentTimestampThrottle,
 } from "./timestamp-floor-telemetry";
 
-// Tests
-
 const POISON = "-100000-01-01T00:00:00.000Z";
 const HEALTHY_LAST_SEEN = "2026-01-10T00:00:00.000Z";
 const DEGRADED_WARN =
   "Degraded desktop component timestamps below the Postgres floor";
 
-/**
- * The fixture's `SyncedComponentInput` predates `contentFirstSeenAt` and
- * `variants`, so this widens it for the sinks those two feed.
- */
 function poisoned(overrides: Record<string, unknown>) {
   return { ...buildComponent(), ...overrides } as never;
 }
@@ -98,10 +92,6 @@ function updateArg() {
 describe("desktopComponentsSyncService.sync — Postgres timestamp floor (ISS-8735)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    // The emission throttle is module-level state keyed on the harness's fixed
-    // (org, compute target). Without this reset the FIRST case here would spend
-    // the window's budget and every later one would assert against a suppressed
-    // emission — green in file order, red run alone.
     degradedComponentTimestampThrottle.clear();
     degradedComponentTimestampOrgBudget.clear();
     installOwnedTarget();
@@ -220,8 +210,6 @@ describe("desktopComponentsSyncService.sync — Postgres timestamp floor (ISS-87
     const versionCreate = mocks.versionUpsert.mock.calls[0]?.[0]?.create;
     expect(versionCreate?.firstSeenAt).toBeNull();
     expect(versionCreate?.lastSeenAt).toBeNull();
-    // The registry chain has no third link, so an all-poison component records
-    // no observation instant at all.
     expect(
       mocks.registerDefinitionVersion.mock.calls[0]?.[1]?.observedAt
     ).toBeUndefined();
@@ -267,9 +255,6 @@ describe("desktopComponentsSyncService.sync — Postgres timestamp floor (ISS-87
       );
     }
 
-    // The replay is what an authenticated desktop can drive without limit, so
-    // the bound is on the EMISSION, not on the degrade: all three requests still
-    // degraded and still answered.
     expect(mocks.upsert).toHaveBeenCalledTimes(3);
     expect(mocks.logWarn).toHaveBeenCalledTimes(1);
   });
@@ -292,8 +277,6 @@ describe("desktopComponentsSyncService.sync — Postgres timestamp floor (ISS-87
       buildInput([poisoned({ firstSeenAt: POISON })])
     );
 
-    // One first-occurrence event, then the rollup carrying the two the closed
-    // window swallowed, then the new window's own first occurrence.
     expect(mocks.logWarn).toHaveBeenCalledTimes(3);
     expect(mocks.logWarn).toHaveBeenCalledWith(
       DEGRADED_WARN,
@@ -310,9 +293,6 @@ describe("desktopComponentsSyncService.sync — Postgres timestamp floor (ISS-87
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-02-01T00:00:00.000Z"));
 
-    // Every request carries a DISTINCT computeTargetId, so the per-target key is
-    // never reused and each request is a first occurrence for it. Only the
-    // coarse org key, which the caller cannot vary, bounds this.
     const churnedRequests = DEGRADED_COMPONENT_TIMESTAMP_ORG_BUDGET * 3;
     for (let attempt = 0; attempt < churnedRequests; attempt += 1) {
       await desktopComponentsSyncService.sync({
@@ -355,8 +335,6 @@ describe("desktopComponentsSyncService.sync — Postgres timestamp floor (ISS-87
         flushedBy: EmissionRollupCause.Window,
       })
     );
-    // The total spans every target the org owns, so naming one would attribute
-    // it to whichever happened to be last.
     expect(rollup?.[1]).not.toHaveProperty("computeTargetId");
   });
 });

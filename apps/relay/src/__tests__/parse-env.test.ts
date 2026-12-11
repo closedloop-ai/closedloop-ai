@@ -1,14 +1,3 @@
-/**
- * Coverage for the relay's binding of the shared timer clamp.
- *
- * The clamp algorithm itself is owned and exhaustively covered by
- * `packages/shared-platform/src/__tests__/parse-env-ms.test.ts`. What is
- * relay-specific, and what these cases pin, is the WIRING: the invalid-value
- * warning must reach the structured, Datadog-exported `log.warn`, not bare
- * stderr, and the binding must pass the name/default through untouched so the
- * returned value still bounds the `setTimeout`/`setInterval` delay it feeds.
- */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parsePositiveEnvMs } from "../parse-env.js";
 
@@ -35,9 +24,7 @@ describe("parsePositiveEnvMs (relay binding)", () => {
   beforeEach(() => {
     previous = process.env[ENV_NAME];
     mockLogWarn.mockReset();
-    consoleWarnSpy = vi.spyOn(console, "warn").mockImplementation(() => {
-      // Present only to prove the binding does NOT fall through to it.
-    });
+    consoleWarnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
   });
 
   afterEach(() => {

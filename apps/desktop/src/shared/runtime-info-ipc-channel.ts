@@ -1,4 +1,3 @@
-/** IPC channel names the runtime-info handler registers and the preload bridge invokes. */
 export const RuntimeInfoIpcChannel = {
   GetAppVersion: "desktop:get-app-version",
   GetAllFlags: "desktop:get-all-flags",

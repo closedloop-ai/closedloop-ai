@@ -1,8 +1,3 @@
-/**
- * @file claude-sidecar-token-merge.test.ts
- * @description Subagent transcript merge (FEA-1459 Fix 2).
- * Split out of the former fea1459-attribution-accuracy.test.ts (FEA-2235 D2).
- */
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -10,10 +5,6 @@ import path from "node:path";
 import { test } from "vitest";
 import { parseSessionFile as parseClaudeFile } from "../src/main/collectors/claude/claude-parser.js";
 import { writeClaudeTranscript } from "./normalized-session-test-utils.js";
-
-// ═══════════════════════════════════════════════════════════════════════════
-// AREA 2: Subagent transcript merge (Fix 2)
-// ═══════════════════════════════════════════════════════════════════════════
 
 test("Claude parser merges subagent transcript tokens into parent session", async () => {
   const filePath = writeClaudeTranscript(
@@ -78,11 +69,6 @@ test("Claude parser merges subagent transcript tokens into parent session", asyn
   const parsed = await parseClaudeFile(filePath);
   assert.ok(parsed);
 
-  // Main (100/50/10/5) + subagent (50/30/5/3) merged per model.
-  // FEA-3419: the sidecar's TTL subdivision (1/2) rides mergeFoldedUsage into
-  // the parent's per-model typed split — main (3/2) + subagent (1/2) => 4/4.
-  // The 5m+1h sum (8) equals cacheWrite, proving the subdivision covers the
-  // folded canonical total without under-reporting or double-counting.
   assert.deepEqual(parsed.tokensByModel["claude-opus-4-5"], {
     input: 150,
     output: 80,
@@ -91,7 +77,6 @@ test("Claude parser merges subagent transcript tokens into parent session", asyn
     cacheWriteTtl: { fiveM: 4, oneH: 4 },
   });
 
-  // tokenSeries includes subagent records, each with its own per-event split.
   assert.equal(parsed.tokenSeries.length, 2);
   assert.deepEqual(
     parsed.tokenSeries.map((r) => r.cacheWriteTtl),
@@ -101,11 +86,8 @@ test("Claude parser merges subagent transcript tokens into parent session", asyn
     ]
   );
 
-  // No events/messages derived from subagent files.
   assert.equal(parsed.assistantMessages, 1);
 
-  // FEA-3419: the session-level blob is gone — typed fields are the single
-  // source of truth for the split.
   assert.equal(
     (parsed.usageExtras as Record<string, unknown>).cache_creation,
     undefined
@@ -113,10 +95,6 @@ test("Claude parser merges subagent transcript tokens into parent session", asyn
 });
 
 test("Claude parser drops an unsafe subagent token snapshot and keeps the parent tokens", async () => {
-  // The subagent's lone usage snapshot carries a JS-unsafe `cache_read` counter
-  // (`InvalidTokenCountError`). Before FEA-2717's graceful degradation this
-  // aborted the whole merged session; now that subagent event's usage is dropped
-  // and the parent session still renders with its own (valid) token totals.
   const filePath = writeClaudeTranscript(
     "sess-unsafe-subagent",
     [
@@ -170,15 +148,12 @@ test("Claude parser drops an unsafe subagent token snapshot and keeps the parent
 
   const parsed = await parseClaudeFile(filePath);
   assert.ok(parsed);
-  // Parent tokens are intact; the bad subagent snapshot contributes nothing
-  // (dropped, not aborted).
   assert.deepEqual(parsed.tokensByModel["claude-opus-4-5"], {
     input: 100,
     output: 50,
     cacheRead: 10,
     cacheWrite: 5,
   });
-  // Only the parent's usage record survives (subagent's was dropped).
   assert.equal(parsed.tokenSeries.length, 1);
 });
 
@@ -251,7 +226,6 @@ test("Claude parser: corrupt subagent file is fail-silent", async () => {
     "utf8"
   );
 
-  // Create corrupt subagent file.
   const subDir = path.join(projDir, sessionId, "subagents");
   mkdirSync(subDir, { recursive: true });
   writeFileSync(
@@ -262,7 +236,6 @@ test("Claude parser: corrupt subagent file is fail-silent", async () => {
 
   const parsed = await parseClaudeFile(filePath);
   assert.ok(parsed);
-  // Main tokens are still present.
   assert.equal(parsed.tokensByModel["claude-opus-4-5"]?.input, 100);
 });
 

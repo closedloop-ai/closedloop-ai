@@ -75,18 +75,6 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-// FEA-4270 (per-event rework, davetho P1): a usage/analytics date filter is a
-// PER-EVENT SPEND WINDOW. The original fix windowed by session START — a
-// long-running session that began before the range contributed ZERO even for the
-// turns it ran inside it, and a session that began just inside counted its ENTIRE
-// lifetime spend. The rework windows each usage EVENT by its own
-// `eventCreatedAt` (`AgentSessionTokenEvent`), so a session's spend SPLITS across
-// windows by turn: only its in-window events count. Identity stays LIFETIME (the
-// full link set is read; `sessionIds`/`dataState`/owner never window — a branch
-// active in-window whose sessions all ran before it must NOT read as
-// `NoSessions`; P1 chatgpt-codex #3667842008). These tests return the FULL
-// lifetime link set from the mock AND per-event token rows, then assert the
-// SERVICE narrows spend per-event in-JS.
 describe("branchReadService per-event date-windowed AI spend (FEA-4270)", () => {
   let mockDb: ReturnType<typeof createMockDb>;
 
@@ -108,10 +96,6 @@ describe("branchReadService per-event date-windowed AI spend (FEA-4270)", () => 
   const beforeWindow = new Date("2026-06-20T01:00:00.000Z");
   const ownerAId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 
-  // Every LIFETIME session linked to the branch, ALWAYS returned in full (the
-  // service windows spend per-event). The sessions carry LIFETIME cost on the
-  // SessionDetail row, but under a window that lifetime figure is IGNORED — spend
-  // comes only from the per-event rows below.
   function candidateLinks() {
     return [
       makeSessionLink(branchId, "s-split", "99.00", null, null, null, {
@@ -124,11 +108,6 @@ describe("branchReadService per-event date-windowed AI spend (FEA-4270)", () => 
     ];
   }
 
-  // Per-event rows. `s-split` is a long-running session that STARTED before the
-  // window but has turns BOTH inside and outside it: two in-window events ($1
-  // each) and one pre-window event ($50). Only the $2 in-window spend must count —
-  // NOT its $99 lifetime cost, NOT the $50 pre-window turn. `s-before` has a
-  // single pre-window event ($4): fully out of window → excluded.
   function candidateEvents() {
     return [
       makeTokenEvent("s-split", inWindow, {
@@ -167,14 +146,8 @@ describe("branchReadService per-event date-windowed AI spend (FEA-4270)", () => 
       endDate: windowEnd,
     });
 
-    // Only `s-split`'s two in-window events ($1 each) count. Its $50 pre-window
-    // event, its $99 lifetime SessionDetail cost, and `s-before`'s wholly
-    // pre-window $4 event are all excluded.
     expect(response.totalEstimatedCost).toBeCloseTo(2, 10);
-    // Tokens window per-event too: only the two in-window events (7 + 5 = 12
-    // input tokens), never the 1000-token pre-window turns.
     expect(response.totalInputTokens).toBe(12);
-    // The per-event read is scoped by eventCreatedAt in the query itself.
     const evidenceQuery = evidenceQueryCalls(mockDb).at(-1)?.[0];
     expect(renderSql(evidenceQuery)).toContain("event.event_created_at >=");
     expect(renderSql(evidenceQuery)).toContain("event.event_created_at <=");
@@ -184,10 +157,6 @@ describe("branchReadService per-event date-windowed AI spend (FEA-4270)", () => 
   });
 
   it("keeps lifetime session metadata on a branch whose only events predate the window", async () => {
-    // P1 (chatgpt-codex #3667842008): a branch selected on last_activity_at whose
-    // linked sessions have only pre-window EVENTS must still report its sessions
-    // (Ready / non-empty sessionIds), only with zero windowed spend — it must NOT
-    // collapse to NoSessions with a null owner.
     mockBranchCandidatePage(mockDb, [branchId]);
     mockDb.artifact.findMany.mockResolvedValue([makeBranchRow()]);
     mockDb.artifactLink.findMany.mockResolvedValue([
@@ -215,49 +184,18 @@ describe("branchReadService per-event date-windowed AI spend (FEA-4270)", () => 
     });
 
     const row = response.items[0];
-    // Session identity remains lifetime, but Branch Owner requires exact
-    // qualifying push evidence and is not inferred from Session ownership.
     expect(row.sessionIds).toEqual(["s-before-1"]);
     expect(row.dataState).toBe(BranchDataState.Ready);
     expect(row.owner).toBeNull();
-    // Spend is WINDOWED per-event: the session's only event is pre-window, so the
-    // row's AI-spend caption is null (never the $4 event/lifetime cost) — an
-    // honest "no in-window spend", not a computed $0.00.
     expect(row.estimatedCostUsd).toBeNull();
-    // The per-session cost map still LISTS the session (its identity is lifetime),
-    // but at ZERO windowed cost — so the client's filtered re-derivation adds
-    // nothing for it under this window.
     expect(response.sessionCostUsd).toEqual({ "s-before-1": 0 });
-    // ISS-4632 (davetho review): under an ACTIVE window the two maps must
-    // diverge — `sessionCostUsd` is windowed (0 here, the pre-window event) while
-    // `lifetimeSessionCostUsd` carries the session's LIFETIME $4, the Value-per-$
-    // denominator basis. A regression that omits this field or accidentally
-    // windows it (making it equal `sessionCostUsd`) fails HERE, at the cloud
-    // producer boundary, not only in the client projection tests.
     expect(response.lifetimeSessionCostUsd).toEqual({ "s-before-1": 4 });
-    // ISS-4689 — the wire also carries each session's GLOBAL branch count, the
-    // window-independent even-split divisor for the client's Value-per-$
-    // denominator. The ids come from the LIFETIME usage map, so a session with no
-    // in-window spend (this one) still gets a divisor instead of silently falling
-    // back to the client's in-set count.
     expect(response.sessionBranchCount).toEqual({ "s-before-1": 1 });
   });
 
-  // ISS-4689 (review of this PR): `getSessionBranchCounts` is fed ids collected
-  // from the LIFETIME usage map rather than the windowed one. That choice is a
-  // no-op TODAY and deliberately so — `usage.sessionIds` is identity, pushed by
-  // `accumulateSessionLink` before any window gating, and both folds run over the
-  // same links — but "the two maps always agree" is an invariant of the fold, not
-  // something the two call sites show. Pin it here: if a future change ever
-  // windows identity (or gates the lifetime fold differently), the sets diverge
-  // and this fails at the producer, making the lifetime source load-bearing
-  // instead of silently wrong.
   it("carries the SAME session-id set in the windowed and lifetime usage maps", async () => {
     mockBranchCandidatePage(mockDb, [branchId]);
     mockDb.artifact.findMany.mockResolvedValue([makeBranchRow()]);
-    // Two sessions on one branch straddling the window boundary in OPPOSITE
-    // directions: one spent only BEFORE it, one only INSIDE it. Windowed spend
-    // therefore differs per session while identity must not.
     mockDb.artifactLink.findMany.mockResolvedValue([
       makeSessionLink(branchId, "s-before-1", "4.00", ownerAId, null, null, {
         sessionStartedAt: beforeWindow,
@@ -280,7 +218,6 @@ describe("branchReadService per-event date-windowed AI spend (FEA-4270)", () => 
     });
 
     const expectedSessionIds = ["s-before-1", "s-inside-1"];
-    // The spend VALUES diverge — that is the windowed/lifetime split working.
     expect(response.sessionCostUsd).toEqual({
       "s-before-1": 0,
       "s-inside-1": 6,
@@ -289,9 +226,6 @@ describe("branchReadService per-event date-windowed AI spend (FEA-4270)", () => 
       "s-before-1": 4,
       "s-inside-1": 6,
     });
-    // The session-id KEY SET does not. This is the equality the divisor read
-    // relies on: every priced session reaches the wire with a divisor, from
-    // whichever map the ids were collected off.
     expect(Object.keys(response.sessionCostUsd ?? {}).sort()).toEqual(
       expectedSessionIds
     );
@@ -304,10 +238,6 @@ describe("branchReadService per-event date-windowed AI spend (FEA-4270)", () => 
   });
 
   it("excludes an event with a NULL timestamp under an active window", async () => {
-    // A per-event row whose `eventCreatedAt` is null cannot be proven inside a
-    // bounded window, so a date-bounded spend metric drops it rather than miscount
-    // it (AGENTS.md date-bounded null-exclusion). The windowed total therefore
-    // reconciles with the events actually shown.
     mockBranchCandidateIds(mockDb, [branchId]);
     mockDb.artifact.findMany.mockResolvedValue([makeBranchRow()]);
     mockDb.artifactLink.findMany.mockResolvedValue([
@@ -320,7 +250,6 @@ describe("branchReadService per-event date-windowed AI spend (FEA-4270)", () => 
         inputTokens: 3,
         estimatedCost: "1.00",
       }),
-      // Null timestamp → excluded, even though it belongs to an in-window session.
       makeTokenEvent("s-null", null, {
         inputTokens: 100,
         estimatedCost: "8.00",
@@ -334,16 +263,11 @@ describe("branchReadService per-event date-windowed AI spend (FEA-4270)", () => 
       endDate: windowEnd,
     });
 
-    // Only the one dated in-window event ($1, 3 tokens) — the null-timestamp $8
-    // event is dropped, so the total reconciles with the shown event.
     expect(response.totalEstimatedCost).toBeCloseTo(1, 10);
     expect(response.totalInputTokens).toBe(3);
   });
 
   it("excludes an orphaned session (no SessionDetail) from a windowed metric", async () => {
-    // P2 (chatgpt-codex #3667842018): a linked SESSION with no `SessionDetail`
-    // row is not a valid session — `accumulateSessionLink` skips it up front — so
-    // under a window it contributes neither cost nor tokens (nor a session id).
     mockBranchCandidatePage(mockDb, [branchId]);
     mockDb.artifact.findMany.mockResolvedValue([makeBranchRow()]);
     mockDb.artifactLink.findMany.mockResolvedValue([
@@ -368,7 +292,6 @@ describe("branchReadService per-event date-windowed AI spend (FEA-4270)", () => 
     });
 
     const row = response.items[0];
-    // Only the two valid in-window sessions — the orphan never enters sessionIds.
     expect([...row.sessionIds].sort()).toEqual(["s-in-1", "s-in-2"]);
     expect(row.estimatedCostUsd).toBeCloseTo(2, 10);
     expect(Object.keys(response.sessionCostUsd ?? {}).sort()).toEqual([
@@ -386,9 +309,6 @@ describe("branchReadService per-event date-windowed AI spend (FEA-4270)", () => 
       offset: 0,
     });
 
-    // No date filter → every VALID linked session counts its LIFETIME
-    // SessionDetail cost: $99 (s-split) + $4 (s-before) = $103 (the orphan
-    // contributes nothing). The separate event read classifies completeness.
     expect(response.totalEstimatedCost).toBeCloseTo(103, 10);
     const evidenceQuery = evidenceQueryCalls(mockDb).at(-1)?.[0];
     expect(collectSqlValues(evidenceQuery)).toEqual(
@@ -396,9 +316,6 @@ describe("branchReadService per-event date-windowed AI spend (FEA-4270)", () => 
     );
   });
 
-  // ISS-12346: analytics spend is the card's SQL figure, so the route reads no
-  // session-usage links and no per-event aggregate of its own. Windowed spend
-  // correctness is pinned by branch-cost-window-metrics.integration.test.ts.
   it("reads no session usage for the analytics KPIs", async () => {
     mockBranchCandidateIds(mockDb, [branchId]);
     mockBranchCandidateIds(mockDb, [branchId]);
@@ -417,13 +334,6 @@ describe("branchReadService per-event date-windowed AI spend (FEA-4270)", () => 
     expect(evidenceQueryCalls(mockDb)).toHaveLength(0);
   });
 
-  // ISS-4686 — the CLOUD half of the baseline-scope guard (the desktop mirror is
-  // `apps/desktop/test/branch-analytics-baseline-scope.test.ts`). This producer's
-  // `locPerDollar` is a corpus aggregate, but the branch-detail card that reads
-  // it shows ONE branch's ratio; a baseline that does not say which population it
-  // covers is what would let the card print a verdict about the org. No baseline
-  // is computed here yet, and the day one is, `BranchKpiWithBaseline` requires
-  // the scope at compile time — this pins the emitted payload at runtime.
   it("emits no 30-day baseline without the scope it was measured over", async () => {
     mockBranchCandidateIds(mockDb, [branchId]);
     mockDb.artifact.findMany.mockResolvedValue([
@@ -439,7 +349,6 @@ describe("branchReadService per-event date-windowed AI spend (FEA-4270)", () => 
       { limit: 50, offset: 0 }
     );
 
-    // It carries no baseline, and claims no scope it doesn't have.
     expect(analytics.locPerDollar.baseline30d).toBeNull();
     expect(analytics.locPerDollar.deltaPct).toBeNull();
     expect(analytics.locPerDollar.comparisonScope).toBeUndefined();

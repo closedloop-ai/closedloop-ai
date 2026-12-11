@@ -11,40 +11,23 @@ import {
   VibeEnvironmentOrgChoice,
 } from "../constants";
 
-/**
- * ISS-12056: the stage Clerk identity a seeded vibe environment is bound to.
- * The skill knows the person's email, not their Clerk ids, so this resolves
- * them here with the stage Clerk secret the API already holds. Read-only: it
- * never changes anything in Clerk.
- */
-
 export type PersonClerkIdentity = {
   clerkUserId: string;
   clerkOrgId: string;
-  /** ISS-12135 bug 47: that org's name, for the finalize result. */
   clerkOrgName: string;
-  /** Their Clerk role in that org is an admin role. */
   isOrgAdmin: boolean;
-  /** ISS-12135: why this org, for the run's log. */
   chosenBy: VibeEnvironmentOrgChoice;
 };
 
-/** A stage Clerk org the person belongs to, as a refusal reports it. */
 export type PersonClerkOrg = {
   id: string;
   name: string;
-  /** ISS-12135 bug 42: whether their role there is an admin role. */
   isAdmin: boolean;
 };
 
 export type PersonIdentityRefusal = {
   refused: string;
-  /** The failure `code` the route answers with, when the skill can act on it. */
   code?: string;
-  /**
-   * The orgs that code is about, by name and id, so the skill can ask the
-   * person which one by name (or tell them they admin none).
-   */
   clerkOrgs?: PersonClerkOrg[];
 };
 
@@ -57,22 +40,9 @@ export type ClerkMembership = {
 export type ClerkLookup = {
   findUserIdsByEmail: (email: string) => Promise<string[]>;
   listMemberships: (userId: string) => Promise<ClerkMembership[]>;
-  /** ISS-12135: `undefined` when no session had an org active; may throw. */
   lastActiveOrgId: (userId: string) => Promise<string | undefined>;
 };
 
-/**
- * The person's one stage Clerk user, and the org to bind: `requestedOrgId`
- * when given and they belong to it, otherwise their only org, otherwise (Daveth
- * Oakhurst's rule, ISS-12135) their only admin org, otherwise the org their Clerk
- * session last had active when they administer it. `boundOrgIds` (the Clerk
- * orgs an existing environment already holds) settles it first, so a later
- * request lands in the org finalize bound. Anything else is refused
- * with the reason, never guessed. With `requireAdmin` (a seeded environment is
- * bound to an org the person administers), an org where they are not an admin
- * is refused, and only their admin orgs are offered as choices (ISS-12135 bug
- * 42).
- */
 export async function resolvePersonClerkIdentity(
   email: string,
   requestedOrgId: string | undefined,
@@ -118,7 +88,6 @@ type ChosenMembership = {
   chosenBy: VibeEnvironmentOrgChoice;
 };
 
-/** Why the last active org could not settle the choice, for the refusal. */
 type LastActiveRead = { orgId: string } | { missing: string };
 
 function chooseRequestedMembership(
@@ -142,10 +111,6 @@ function chooseRequestedMembership(
   return { membership: match, chosenBy: VibeEnvironmentOrgChoice.Requested };
 }
 
-/**
- * The last active org is read only when it is needed (two or more admin
- * orgs), and counts only when it is one of those admin orgs.
- */
 async function chooseUnrequestedMembership(
   memberships: ClerkMembership[],
   requireAdmin: boolean,
@@ -211,7 +176,6 @@ function toPersonClerkOrg(membership: ClerkMembership): PersonClerkOrg {
   };
 }
 
-/** A Clerk failure here falls back to asking, so it never fails the request. */
 async function readLastActiveOrgId(
   lookup: ClerkLookup,
   clerkUserId: string
@@ -230,7 +194,6 @@ async function readLastActiveOrgId(
   }
 }
 
-/** The choices that need no Clerk read beyond the memberships. */
 function settleWithoutLastActive(
   memberships: ClerkMembership[],
   admins: ClerkMembership[],

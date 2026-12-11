@@ -1,13 +1,3 @@
-/**
- * ISS-5303, re-pointed by ISS-10005 — the docs heading anchor the Help reader
- * stamps is the one the bundle generator persisted.
- *
- * The reader now lives in `@repo/app` and composes two halves: `getTextContent`
- * flattens react-markdown's children, and the HOST's `slugifyHeading` turns that
- * text into the id. This asserts the composition the surface actually performs,
- * against the generator's own `slugify` — the reconciliation that keeps
- * search-jump-to-heading landing on the right section.
- */
 import { getTextContent } from "@repo/app/help/lib/heading-text";
 import { createElement, type ReactNode } from "react";
 import { describe, expect, it } from "vitest";

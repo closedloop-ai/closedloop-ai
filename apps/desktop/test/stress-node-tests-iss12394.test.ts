@@ -1,16 +1,3 @@
-/**
- * ISS-12394 — branch coverage for `scripts/stress-node-tests.mjs`.
- *
- * The branches left open are the ones a real `pnpm` cannot reach on this
- * host: the win32 `pnpm.cmd` name, and the defensive `??` fallbacks for a
- * spawn result whose output or status is missing. Each case runs the real
- * entrypoint in a child with a preload that pins `process.platform` and
- * replaces `child_process.spawnSync` with a double returning a scripted
- * result. The double records each command it was handed on stderr. The
- * preload also swaps the script's census import for a stub with no Vitest
- * files, so a case does not pay for a parse of the whole `test/` tree; every
- * file then routes to the node:test lane, still one `pnpm` invocation.
- */
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -128,7 +115,6 @@ describe("stress-node-tests.mjs on win32", () => {
       expect(run.status).toBe(0);
       expect(run.commands).toEqual(["pnpm.cmd"]);
       expect(run.stdout).toContain("[stress-node-tests] 1/1 iterations passed");
-      // The census stub answered, so no case parsed the real tree.
       expect(run.stdout).toContain(
         `(${StressLane.Vitest}: 0, ${StressLane.NodeTest}: 2;`
       );
@@ -196,9 +182,6 @@ describe("stress-node-tests.mjs with missing spawn output", () => {
         results: [{ status: null, signal: null, stdout: "", stderr: "" }],
       });
       expect(run.status).toBe(1);
-      // pins current behavior; looks odd because the missing status is
-      // treated as a failure (status ?? 1) but the message prints the raw
-      // null rather than the 1 it was judged by.
       expect(run.stderr).toContain(
         "[stress-node-tests] FAILED on iteration 1/1 (exit null)"
       );

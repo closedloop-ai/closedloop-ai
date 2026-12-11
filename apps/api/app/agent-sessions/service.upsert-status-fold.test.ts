@@ -1,20 +1,3 @@
-/**
- * ISS-5648: the cloud ingest folds the RETIRED session statuses before they
- * reach `artifacts.status`.
- *
- * ISS-4654's backfill collapsed the stored `completed`/`abandoned` rows once,
- * but the ingest stored the client's status verbatim, so a version-skewed
- * Desktop build (pre-#4092 producer) re-introduced the spelling on its next
- * sync. Gate 3 ("no live rows carry completed/abandoned") therefore could not
- * stay met by backfilling alone.
- *
- * Covers the REAL upsert code path (service.ts) through the shared
- * agent-sessions harness: the create arm, the update arm, and the terminal-wins
- * arm where the value being written comes off the PERSISTED row rather than the
- * payload. The narrow fold's preserved cases (`waiting`, unrecognized) are
- * asserted here too, because folding them would persist a lifecycle claim the
- * payload never made.
- */
 import {
   AGENT_SESSION_SYNC_SCHEMA_VERSION,
   AgentSessionSyncMode,
@@ -62,10 +45,6 @@ const CONTEXT = {
   computeTargetId: "target-1",
 };
 
-/**
- * The persisted row `sessionDetail.findUnique` returns, carrying the artifact
- * status that decides which `resolveGuardedStatus` branch the apply takes.
- */
 function buildExistingRow(persistedArtifactStatus: string) {
   return {
     artifactId: PERSISTED_ARTIFACT_ID,
@@ -88,12 +67,6 @@ function buildPayload(...sessions: SyncedAgentSession[]) {
   };
 }
 
-/**
- * Drive one apply and report the status each upsert arm would write. The
- * session carries no artifactRefs, prRefs, or attribution, so the branch/PR and
- * project lanes are no-ops, and no events are supplied so `maxEventCreatedAt`
- * is null and the reopen path cannot fire.
- */
 async function upsertAndReadStatuses(
   existingRow: ReturnType<typeof buildExistingRow> | null,
   incomingStatus: string
@@ -121,10 +94,6 @@ async function upsertAndReadStatuses(
     buildPayload(buildSyncedSession({ status: incomingStatus }))
   );
 
-  // A THROW rather than an `expect`: an assertion inside a helper is a lint
-  // violation, and — more to the point — reaching here without exactly one
-  // upsert means the harness never drove the path under test. That is a setup
-  // failure, not a failed expectation.
   if (upsert.mock.calls.length !== 1) {
     throw new Error(
       `expected exactly one sessionDetail.upsert, saw ${upsert.mock.calls.length}`
@@ -137,12 +106,6 @@ async function upsertAndReadStatuses(
   };
 }
 
-/**
- * Drive one apply over a MULTI-session payload — the shape the ingest schema
- * still accepts for version skew, and the one the fold counter is aggregated
- * over. Every session is new (`findUnique` → null), so each takes the create arm
- * independently.
- */
 async function upsertBatch(
   incomingStatuses: string[],
   options: { failAfterFirstSlice?: Error } = {}
@@ -164,13 +127,8 @@ async function upsertBatch(
   });
 
   if (options.failAfterFirstSlice) {
-    // The FIRST slice commits through the real harness path so its fold is
-    // genuinely recorded; the second transaction then fails, which is the
-    // partial-batch shape the `finally` emission exists for.
     const realTx = mocks.withDb.tx.getMockImplementation();
     if (!realTx) {
-      // A setup failure, not a failed expectation: without the harness's own
-      // implementation the first slice never runs and the test proves nothing.
       throw new Error("installDb did not install a withDb.tx implementation");
     }
     mocks.withDb.tx
@@ -188,28 +146,6 @@ async function upsertBatch(
   );
 }
 
-/*
- * ISS-5981: the fold's fail-open branch is a coercion of a value this build
- * cannot interpret, so the root `AGENTS.md` rule on bad data requires it reach a
- * monitor rather than being absorbed. Before the total fold it was
- * self-reporting — the raw spelling stayed on the column and rendered "Unknown".
- *
- * These pin that it is counted, that it is counted SEPARATELY from the retired
- * drain gate, and that it is aggregated per batch rather than per row.
- */
-/*
- * ISS-5981: the ingest's persist fold, asserted through the real service.
- *
- * These five contracts were deleted alongside the retired-status describe during
- * ISS-5592 and had nothing to do with `completed`/`abandoned` — they pin the
- * TOTAL fold and the create/update arm split, both still live. Restored here,
- * retargeted off the retired spellings, after the review found every one of them
- * absent from the repo with no replacement.
- *
- * `statuses.update` is read here and nowhere else: it is the only assertion that
- * the service runs the PERSISTED status through `resolveGuardedStatus` and writes
- * the guarded value on the update arm.
- */
 describe("upsertSessions — ISS-5981 persist fold", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -237,16 +173,12 @@ describe("upsertSessions — ISS-5981 persist fold", () => {
   });
 
   it("still lets a terminal row win over a non-terminal incoming status", async () => {
-    // FEA-3477 D4, driven through the service rather than the unit: the persisted
-    // ERROR must survive a late non-terminal retry on the UPDATE arm...
     const statuses = await upsertAndReadStatuses(
       buildExistingRow(SESSION_STATUS.ERROR),
       SESSION_STATUS.ACTIVE
     );
 
     expect(statuses.update).toBe(SESSION_STATUS.ERROR);
-    // ...while the CREATE arm still uses the INCOMING status, never the persisted
-    // one — the delete-race split, in the same drive.
     expect(statuses.create).toBe(SESSION_STATUS.ACTIVE);
   });
 });
@@ -259,8 +191,6 @@ describe("upsertSessions — ISS-5981 unmodelled-status telemetry", () => {
   it("counts a spelling this build does not model", async () => {
     const statuses = await upsertAndReadStatuses(null, UNRECOGNIZED_STATUS);
 
-    // Proves the fold actually rewrote it, so the emission below is about a
-    // real coercion rather than a status that passed through untouched.
     expect(statuses.create).toBe(SESSION_STATUS.ACTIVE);
     expect(mocks.emitTelemetryMetric).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -285,21 +215,9 @@ describe("upsertSessions — ISS-5981 unmodelled-status telemetry", () => {
     );
   });
 
-  it.each([
-    "completed",
-    "abandoned",
-    // ISS-5592 (2026-08-15) retired these two ALIASES the same way, once the
-    // desktop stopped manufacturing `failed`. A producer still sending either
-    // is now visible on the same counter instead of being silently accepted.
-    "running",
-    "failed",
-  ])(
+  it.each(["completed", "abandoned", "running", "failed"])(
     "counts the unmodelled spelling %s now that nothing folds it",
     async (retired) => {
-      // ISS-5592 removed the retired fold AND its `RetiredStatusFolded` drain
-      // metric. This is what replaces that signal: the spelling is unrecognized,
-      // so it takes the fail-open branch and is counted here WITH its raw text in
-      // the samples — a straggler producer stays visible, under one metric.
       await upsertAndReadStatuses(null, retired);
 
       expect(mocks.emitTelemetryMetric).toHaveBeenCalledWith(
@@ -312,11 +230,6 @@ describe("upsertSessions — ISS-5981 unmodelled-status telemetry", () => {
   );
 
   it("carries the raw spellings so the documented fix is actionable", async () => {
-    // whitlockk (#5047): the counter alone says skew is happening but not WHICH
-    // spelling a producer is sending, so it cannot be acted on. ISS-5592
-    // deleted the alias map the original note named as the place to add one —
-    // the actionable response now is to fix the producer, which still needs the
-    // raw word.
     await upsertBatch([UNRECOGNIZED_STATUS, "another-unmodelled-status"]);
 
     expect(mocks.emitTelemetryMetric).toHaveBeenCalledWith(
@@ -331,9 +244,6 @@ describe("upsertSessions — ISS-5981 unmodelled-status telemetry", () => {
   });
 
   it("bounds the samples — caller-supplied text cannot grow the log", async () => {
-    // `session.status` is `z.string().trim().min(1)` with NO `.max()`, so both
-    // dimensions are attacker-controlled: how many distinct spellings a batch
-    // carries, and how long each one is. Eight distinct, one of them very long.
     const longStatus = `x${"y".repeat(500)}`;
     await upsertBatch([
       longStatus,
@@ -346,7 +256,6 @@ describe("upsertSessions — ISS-5981 unmodelled-status telemetry", () => {
         (candidate) =>
           candidate?.metric === SessionSyncMetric.UnmodelledStatusFolded
       );
-    // The COUNT is unbounded on purpose — it is a number, and it is the signal.
     expect(emission.count).toBe(8);
     expect(emission.unmodelledStatusSamples.length).toBeLessThanOrEqual(5);
     for (const sample of emission.unmodelledStatusSamples) {
@@ -383,9 +292,6 @@ describe("upsertSessions — ISS-5981 unmodelled-status telemetry", () => {
   });
 
   it("emits ONCE per batch with the aggregate count", async () => {
-    // `apps/api/AGENTS.md` ("Emission and Abuse Control"): the schema accepts up
-    // to 200 sessions per request, so a per-row emit on this authenticated path
-    // is an amplification vector. The count stays additive.
     await upsertBatch([
       UNRECOGNIZED_STATUS,
       SESSION_STATUS.ACTIVE,
@@ -403,12 +309,6 @@ describe("upsertSessions — ISS-5981 unmodelled-status telemetry", () => {
   });
 
   it("still reports the committed slices when a later one rejects", async () => {
-    // The emission lives in a `finally`, and this is the only case that proves
-    // it (whitlockk, #5075). The partial-batch case was covered against
-    // `RetiredStatusFolded` and went with it; without a replacement, moving the
-    // emit below the loop would silently drop telemetry for slices that DID
-    // commit, and every other test here would stay green because their batches
-    // never fail.
     await expect(
       upsertBatch([UNRECOGNIZED_STATUS, UNRECOGNIZED_STATUS], {
         failAfterFirstSlice: new Error("second slice rejected"),

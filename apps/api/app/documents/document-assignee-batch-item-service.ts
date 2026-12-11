@@ -5,16 +5,13 @@ import { Prisma, type TransactionClient } from "@repo/database";
 import { batchResultsByFound } from "@/lib/batch-mutation-response";
 import { normalizeUuid } from "@/lib/is-uuid";
 import { isUserInOrganization } from "@/lib/user-org-membership";
+import { notFrozenTemplateSql } from "./frozen-template";
 
 type LockedAssigneeRow = {
   id: string;
   assigneeId: string | null;
-  name: string;
-  slug: string;
-  subtype: string;
 };
 
-/** Lock and update the eligible document/issue subset within the caller's transaction. */
 export async function batchUpdateDocumentAssignee(
   tx: TransactionClient,
   documentIds: readonly string[],
@@ -27,9 +24,6 @@ export async function batchUpdateDocumentAssignee(
     artifactId: string;
     before: string | null;
     after: string | null;
-    name: string;
-    slug: string;
-    subtype: string;
   }>;
 }> {
   if (documentIds.length > BATCH_MUTATION_ENTITY_LIMIT) {
@@ -47,11 +41,12 @@ export async function batchUpdateDocumentAssignee(
     normalizedIds.length === 0
       ? []
       : await tx.$queryRaw<LockedAssigneeRow[]>(Prisma.sql`
-          SELECT "id", "assignee_id" AS "assigneeId", "name", "slug", "subtype"
+          SELECT "id", "assignee_id" AS "assigneeId"
           FROM "artifacts"
           WHERE "id" IN (${Prisma.join(normalizedIds.map((id) => Prisma.sql`${id}::uuid`))})
             AND "organization_id" = ${organizationId}::uuid
             AND "type" = ${ArtifactType.Document}::"ArtifactType"
+            ${notFrozenTemplateSql()}
           ORDER BY "id" ASC
           FOR NO KEY UPDATE
         `);
@@ -78,9 +73,6 @@ export async function batchUpdateDocumentAssignee(
       artifactId: row.id,
       before: row.assigneeId,
       after: assigneeId,
-      name: row.name,
-      slug: row.slug,
-      subtype: row.subtype,
     })),
   };
 }

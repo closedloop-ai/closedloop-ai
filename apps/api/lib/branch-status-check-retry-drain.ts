@@ -23,15 +23,9 @@ export type CheckRunRetryDrainSummary = {
   deadLettered: number;
   discarded: number;
   missing: number;
-  /** Every rescheduled or dead-lettered claim, bounded by the claim batch limit. */
   failures: CheckRunRetryDrainFailure[];
 };
 
-/**
- * Drain due check-run retry rows. Claims happen in a short transaction, GitHub
- * calls run outside database transactions, and each result is settled in a
- * fresh transaction so a failed provider call cannot poison the claim write.
- */
 export async function drainDueCheckRunRetries(
   now = new Date(),
   limit = 25
@@ -42,9 +36,6 @@ export async function drainDueCheckRunRetries(
   const summary = emptyDrainSummary(claims.length);
 
   for (const claim of claims) {
-    // A failed client acquisition is classified as this claim's own provider
-    // failure, so one claim's auth failure settles that claim instead of
-    // aborting the batch.
     const providerResult = await readWithInstallationClient(
       claim.installationId,
       (octokit) =>
@@ -181,7 +172,6 @@ function emptyDrainSummary(claimed: number): CheckRunRetryDrainSummary {
   };
 }
 
-/** One claim whose provider read failed this run. */
 export type CheckRunRetryDrainFailure = {
   branchArtifactId: string;
   organizationId: string;

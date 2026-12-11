@@ -5,11 +5,8 @@ import type { SettingsLocalDeviceState } from "../../../../shared/settings-host/
  * Which registered Desktop row, if any, is the machine the user is looking at
  * (PLN-1915 Step 3).
  *
- * `computeTargetId` is the correlation key when the host has one; it is OMITTED
- * rather than nulled when this desktop is not currently online in the cloud, so
- * `machineName` is the offline fallback — a cloud compute-target row is unique
- * per owner and machine name, and the list this runs against is already
- * filtered to rows the viewer owns.
+ * A live or verified retained `computeTargetId` takes precedence. When the
+ * host has no ID, `machineName` remains the fallback for the viewer's devices.
  *
  * A projection that is not `Ready` correlates with NOTHING. A pending or
  * unavailable host read is not evidence that a row is or is not this machine,

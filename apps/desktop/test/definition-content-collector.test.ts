@@ -1,12 +1,3 @@
-/**
- * @file definition-content-collector.test.ts
- * @description Unit tests for the FEA-2923 content producer
- * (`collectDefinitionContent`): seeds a tmpdir with skill / sub-agent / command
- * definition files, runs the collector against an ephemeral migrated libSQL
- * store, and asserts it upserts real `content` + `content_hash` keyed so the row
- * ATTACHES to the event-driven identity (no duplicate) for the same component.
- */
-
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import {
@@ -21,9 +12,6 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { computeDefinitionHash } from "@repo/api/src/definition-fingerprint";
-// The DISPLAY harness contract ({claude,codex,both}) — the same union the
-// collector persists and the read path coerces to (FEA-4028). NOT the wider
-// `@repo/lib/harness/types` parser-source set.
 import {
   AgentComponentKind,
   Harness,
@@ -62,7 +50,6 @@ type HarnessRow = {
   harness: string | null;
 };
 
-// Hoisted so the regex literals are compiled once (biome useTopLevelRegex).
 const SKILL_BODY_RE = /Do the thing\./;
 const COMMAND_BODY_RE = /Ship it safely\./;
 const SUBAGENT_BODY_RE = /Review the code carefully\./;
@@ -226,12 +213,6 @@ test("focused command capture shares fallback identity and normalization", () =>
 });
 
 test("focused live capture reads through a SYMLINKED ancestor of the scan root", () => {
-  // Admission is containment (real path under the real root), NOT string
-  // equality against the candidate path. A symlinked ANCESTOR is ordinary and
-  // must still capture: macOS `$TMPDIR` (`/var` → `/private/var`), a symlinked
-  // `~/.claude`, a worktree under `/tmp`. String equality silently dropped ALL
-  // evidence on those installs (and reddened this suite on the macOS release
-  // runner while the Linux PR gate stayed green).
   const root = mkdtempSync(path.join(os.tmpdir(), "defcapture-symlinked-"));
   const realRoot = path.join(root, "real");
   const skillFile = path.join(realRoot, "skills", "review", "SKILL.md");
@@ -239,8 +220,6 @@ test("focused live capture reads through a SYMLINKED ancestor of the scan root",
   writeFileSync(skillFile, "---\nname: review\n---\nVersion B\n");
   const modifiedAt = new Date("2026-07-22T10:00:00.000Z");
   utimesSync(skillFile, modifiedAt, modifiedAt);
-  // <root>/link → <root>/real, so the scan root reached through the link
-  // resolves elsewhere on disk while staying self-contained.
   symlinkSync(realRoot, path.join(root, "link"), "dir");
   const session = createNormalizedSession({
     sessionId: "symlinked-root-session",
@@ -260,10 +239,6 @@ test("focused live capture reads through a SYMLINKED ancestor of the scan root",
 });
 
 test("focused live capture rejects a definition whose real path escapes the root", () => {
-  // The invariant the containment check exists for (whitlockk review, FEA-3294): a
-  // repo-committed link under `.claude/` must never exfiltrate a file from
-  // outside the scan root as definition evidence — whether the link is the
-  // definition file itself or one of its parent directories.
   const root = mkdtempSync(path.join(os.tmpdir(), "defcapture-escape-"));
   const outside = path.join(root, "outside");
   mkdirSync(outside, { recursive: true });
@@ -272,12 +247,9 @@ test("focused live capture rejects a definition whose real path escapes the root
     writeFileSync(path.join(outside, name), `# ${name}\nSecret.\n`);
     utimesSync(path.join(outside, name), modifiedAt, modifiedAt);
   }
-  // `commands/` is itself a link out of the root: the leaf is a real file, so
-  // only a containment check can reject it.
   const escapingRoot = path.join(root, "scan");
   mkdirSync(escapingRoot, { recursive: true });
   symlinkSync(outside, path.join(escapingRoot, "commands"), "dir");
-  // The leaf-symlink form of the same escape.
   const linkedLeafRoot = path.join(root, "leaf");
   mkdirSync(path.join(linkedLeafRoot, "commands"), { recursive: true });
   symlinkSync(
@@ -389,7 +361,6 @@ test("collectDefinitionContent upserts content+hash for skills, agents, commands
     assert.equal(skill.external_id, "my-skill");
     assert.equal(skill.component_key, "my-skill");
     assert.match(skill.content ?? "", SKILL_BODY_RE);
-    // content_hash is the sha256 of the FULL file text.
     assert.equal(
       skill.content_hash,
       createHash("sha256")
@@ -399,7 +370,6 @@ test("collectDefinitionContent upserts content+hash for skills, agents, commands
 
     const command = byKind.get("command");
     assert.ok(command);
-    // Keyed `/<name>` to match the event-driven component_key.
     assert.equal(command.external_id, "/deploy");
     assert.equal(command.component_key, "/deploy");
     assert.match(command.content ?? "", COMMAND_BODY_RE);
@@ -415,12 +385,8 @@ test("collectDefinitionContent upserts content+hash for skills, agents, commands
 });
 
 test("collectDefinitionContent derives scope from install path (user vs project)", async () => {
-  // Two homes so we can exercise both user- and project-scoped derivation:
-  // `home` is the fake `$HOME` (its `.claude` → user scope); `proj` is a
-  // separate project root (its `.claude` → project scope).
   const home = mkdtempSync(path.join(os.tmpdir(), "defscope-home-"));
   const proj = mkdtempSync(path.join(os.tmpdir(), "defscope-proj-"));
-  // User-global skill under <home>/.claude/skills.
   mkdirSync(path.join(home, ".claude", "skills", "user-skill"), {
     recursive: true,
   });
@@ -428,7 +394,6 @@ test("collectDefinitionContent derives scope from install path (user vs project)
     path.join(home, ".claude", "skills", "user-skill", "SKILL.md"),
     "---\nname: user-skill\n---\nUser thing.\n"
   );
-  // Project-local sub-agent + command under <proj>/.claude.
   mkdirSync(path.join(proj, ".claude", "agents"), { recursive: true });
   writeFileSync(
     path.join(proj, ".claude", "agents", "proj-agent.md"),
@@ -469,15 +434,7 @@ test("collectDefinitionContent derives scope from install path (user vs project)
 });
 
 test("collectDefinitionContent attributes Codex skills to Codex, not Claude (FEA-4028)", async () => {
-  // A Codex-home skill MUST persist `harness=codex`, a Claude-home skill
-  // `harness=claude`, and a harness-agnostic root's skill MUST stay NULL (never
-  // guessed). Attribution is by the scan ROOT's `harness`, not a path segment,
-  // so a relocated `$CODEX_HOME` with no literal `.codex` in its path still
-  // attributes codex (codex review). The Codex root is placed under a
-  // deliberately non-`.codex` directory to prove that.
   const home = mkdtempSync(path.join(os.tmpdir(), "defharness-home-"));
-  // Relocated Codex home (no `.codex` segment) — attribution comes from the
-  // root tag, not the path.
   const codexRoot = path.join(home, "relocated-codex", "skills");
   mkdirSync(path.join(codexRoot, "codex-skill"), { recursive: true });
   writeFileSync(
@@ -490,7 +447,6 @@ test("collectDefinitionContent attributes Codex skills to Codex, not Claude (FEA
     path.join(claudeRoot, "claude-skill", "SKILL.md"),
     "---\nname: claude-skill\n---\nClaude thing.\n"
   );
-  // Harness-agnostic root (untagged) — stays unattributed.
   const agnosticRoot = path.join(home, ".agents", "skills");
   mkdirSync(path.join(agnosticRoot, "shared-skill"), { recursive: true });
   writeFileSync(
@@ -504,7 +460,6 @@ test("collectDefinitionContent attributes Codex skills to Codex, not Claude (FEA
       skillRoots: [
         { dir: codexRoot, harness: Harness.Codex },
         { dir: claudeRoot, harness: Harness.Claude },
-        // Agnostic root omits `harness` → definitions stay NULL.
         agnosticRoot,
       ],
       homeDir: home,
@@ -526,7 +481,6 @@ test("collectDefinitionContent attributes Codex skills to Codex, not Claude (FEA
     assert.ok(claudeSkill);
     assert.equal(claudeSkill.harness, Harness.Claude);
 
-    // Never guessed for a harness-agnostic root.
     const sharedSkill = byExt.get("shared-skill");
     assert.ok(sharedSkill);
     assert.equal(sharedSkill.harness, null);
@@ -537,10 +491,6 @@ test("collectDefinitionContent attributes Codex skills to Codex, not Claude (FEA
 });
 
 test("collectDefinitionContent folds a dual-installed skill to Both (FEA-4028)", async () => {
-  // The SAME skill name installed under BOTH the Claude and Codex homes must
-  // NOT read back as Claude just because the Claude root is scanned first
-  // (whitlockk review). Per-name dedup used to drop the Codex copy; now the two
-  // discoveries fold to `both`.
   const home = mkdtempSync(path.join(os.tmpdir(), "deffold-home-"));
   const claudeRoot = path.join(home, ".claude", "skills");
   const codexRoot = path.join(home, ".codex", "skills");
@@ -555,14 +505,12 @@ test("collectDefinitionContent folds a dual-installed skill to Both (FEA-4028)",
   const { prisma, close } = await openTestPrisma();
   try {
     const summary = await collectDefinitionContent(prisma, {
-      // Claude root FIRST (production order) — the fold must still reach `both`.
       skillRoots: [
         { dir: claudeRoot, harness: Harness.Claude },
         { dir: codexRoot, harness: Harness.Codex },
       ],
       homeDir: home,
     });
-    // Deduped to one row (one identity), not two.
     assert.equal(summary.upserted, 1);
 
     const rows = await prisma.write((client) =>
@@ -579,13 +527,6 @@ test("collectDefinitionContent folds a dual-installed skill to Both (FEA-4028)",
 });
 
 test("collectDefinitionContent discovers OpenCode agents+commands as opencode components (ISS-4386)", async () => {
-  // OpenCode agents/commands live under its config home in PLURAL dirs
-  // (`agents/`, `commands/`); each is discovered as a subagent/command component
-  // attributed `harness=opencode` by the scan root — NOT defaulted to Claude by
-  // the read path. Attribution is by the `openCodeRoots` entry's `harness`, so a
-  // relocated OpenCode config home (no literal `.opencode` in its path) still
-  // attributes opencode. The root is placed under a deliberately
-  // non-`.opencode` directory to prove that.
   const home = mkdtempSync(path.join(os.tmpdir(), "defopencode-home-"));
   const openCodeRoot = path.join(home, "relocated-opencode");
   mkdirSync(path.join(openCodeRoot, "agents"), { recursive: true });
@@ -616,7 +557,6 @@ test("collectDefinitionContent discovers OpenCode agents+commands as opencode co
     assert.equal(agent.component_kind, AgentComponentKind.Subagent);
     assert.match(agent.content ?? "", OPENCODE_AGENT_BODY_RE);
 
-    // Commands are keyed `/<name>` to match the event-driven component_key.
     const command = byExt.get("/explore");
     assert.ok(command);
     assert.equal(command.component_kind, AgentComponentKind.Command);
@@ -637,10 +577,6 @@ test("collectDefinitionContent discovers OpenCode agents+commands as opencode co
 });
 
 test("collectDefinitionContent reads OpenCode's singular agent/+command/ backwards-compat aliases (ISS-4386)", async () => {
-  // OpenCode keeps SINGULAR `agent/`/`command/` as a backwards-compat alias for
-  // the plural default dirs; a definition under EITHER alias must still be
-  // discovered. Seed both so dropping `command` from OPENCODE_COMMAND_SUBDIRS
-  // would fail this test (davetho).
   const home = mkdtempSync(path.join(os.tmpdir(), "defopencode-alias-"));
   const openCodeRoot = path.join(home, ".config", "opencode");
   mkdirSync(path.join(openCodeRoot, "agent"), { recursive: true });
@@ -671,7 +607,6 @@ test("collectDefinitionContent reads OpenCode's singular agent/+command/ backwar
     assert.equal(agent.component_kind, AgentComponentKind.Subagent);
     assert.match(agent.content ?? "", OPENCODE_ALIAS_AGENT_BODY_RE);
 
-    // The command alias is keyed `/<name>`.
     const command = byExt.get("/ship");
     assert.ok(command);
     assert.equal(command.component_kind, AgentComponentKind.Command);
@@ -700,7 +635,6 @@ test("collectDefinitionContent appends a new version row when content changes", 
       skillRoots: [path.join(root, "skills")],
       claudeRoots: [],
     });
-    // Edit the definition → a new content hash → a new revision row.
     writeFileSync(
       skillFile,
       "---\nname: my-skill\n---\n# My Skill\nDo a DIFFERENT thing.\n"
@@ -716,7 +650,6 @@ test("collectDefinitionContent appends a new version row when content changes", 
          WHERE component_kind = 'skill' AND component_key = 'my-skill'`
       )
     );
-    // Two distinct revisions retained; the inventory row holds the latest.
     assert.equal(versions.length, 2);
     const current = await prisma.write((client) =>
       client.$queryRawUnsafe<{ content: string }[]>(
@@ -735,7 +668,6 @@ test("collectDefinitionContent ATTACHES content to an existing event-driven row 
   const root = seedDefinitionFiles();
   const { prisma, close } = await openTestPrisma();
   try {
-    // Simulate the event-driven inventory row (usage-discovered, no content).
     await prisma.write((client) =>
       client.$executeRawUnsafe(
         `INSERT INTO agent_components
@@ -753,7 +685,6 @@ test("collectDefinitionContent ATTACHES content to an existing event-driven row 
     const skills = (await allComponents(prisma)).filter(
       (r) => r.component_kind === "skill"
     );
-    // Still exactly one skill row — content was attached, not duplicated.
     assert.equal(skills.length, 1);
     assert.equal(skills[0].external_id, "my-skill");
     assert.match(skills[0].content ?? "", SKILL_BODY_RE);
@@ -763,11 +694,6 @@ test("collectDefinitionContent ATTACHES content to an existing event-driven row 
     rmSync(root, { recursive: true, force: true });
   }
 });
-
-// ---------------------------------------------------------------------------
-// F1 (FEA-3290 / PRD-527 Slice 4) — resolution state + definition-backed gate
-// (AC-4/AC-5/AC-6/AC-7).
-// ---------------------------------------------------------------------------
 
 type ResolvedRow = { external_id: string; resolved_state: string };
 
@@ -780,10 +706,6 @@ function resolvedStates(prisma: DesktopPrisma): Promise<ResolvedRow[]> {
   );
 }
 
-// The EXACT SQL the event-driven mint (`upsertEventDrivenComponents` in
-// write-core) runs for a label-only row with no captured definition. Mirrored
-// here so this contract test locks the gate: unresolved on mint, never demoted
-// on re-mint.
 async function mintLabelOnly(
   prisma: DesktopPrisma,
   kind: string,
@@ -812,7 +734,6 @@ async function mintLabelOnly(
 test("AC-7/AC-4: a label-minted row with no definition stays 'unresolved'", async () => {
   const { prisma, close } = await openTestPrisma();
   try {
-    // A runtime usage LABEL with no user definition — the anonymous-label case.
     await mintLabelOnly(
       prisma,
       "skill",
@@ -822,7 +743,6 @@ test("AC-7/AC-4: a label-minted row with no definition stays 'unresolved'", asyn
     const rows = await resolvedStates(prisma);
     assert.equal(rows.length, 1);
     assert.equal(rows[0].external_id, "phantom-label");
-    // Never a *configured* (resolved) component without a captured definition.
     assert.equal(rows[0].resolved_state, "unresolved");
   } finally {
     await close();
@@ -833,7 +753,6 @@ test("AC-6: collector promotes a label-minted 'unresolved' row to 'resolved'", a
   const root = seedDefinitionFiles();
   const { prisma, close } = await openTestPrisma();
   try {
-    // Pre-mint the event-driven label-only row (unresolved).
     await mintLabelOnly(
       prisma,
       "skill",
@@ -843,7 +762,6 @@ test("AC-6: collector promotes a label-minted 'unresolved' row to 'resolved'", a
     let rows = await resolvedStates(prisma);
     assert.equal(rows[0].resolved_state, "unresolved");
 
-    // Exact definition evidence arrives → promotion.
     await collectDefinitionContent(prisma, {
       skillRoots: [path.join(root, "skills")],
       claudeRoots: [],
@@ -862,7 +780,6 @@ test("AC-7: re-minting a resolved row does NOT demote it (no data loss)", async 
   const root = seedDefinitionFiles();
   const { prisma, close } = await openTestPrisma();
   try {
-    // Capture exact content → resolved.
     await collectDefinitionContent(prisma, {
       skillRoots: [path.join(root, "skills")],
       claudeRoots: [],
@@ -872,7 +789,6 @@ test("AC-7: re-minting a resolved row does NOT demote it (no data loss)", async 
     );
     assert.equal(skill?.resolved_state, "resolved");
 
-    // A later usage event re-mints the SAME (kind, key) label with no content.
     await mintLabelOnly(
       prisma,
       "skill",
@@ -882,7 +798,6 @@ test("AC-7: re-minting a resolved row does NOT demote it (no data loss)", async 
     skill = (await resolvedStates(prisma)).find(
       (r) => r.external_id === "my-skill"
     );
-    // The mint must never clobber a resolved definition back to unresolved.
     assert.equal(skill?.resolved_state, "resolved");
   } finally {
     await close();
@@ -891,7 +806,6 @@ test("AC-7: re-minting a resolved row does NOT demote it (no data loss)", async 
 });
 
 test("AC-5: classifyDefinitionAccess distinguishes inaccessible (EACCES) from missing (ENOENT)", () => {
-  // A path that does not exist → missing (ENOENT).
   const gone = path.join(
     os.tmpdir(),
     `defclass-gone-${Date.now()}`,
@@ -899,23 +813,18 @@ test("AC-5: classifyDefinitionAccess distinguishes inaccessible (EACCES) from mi
   );
   assert.equal(classifyDefinitionAccess(gone), "missing");
 
-  // A readable file → accessible.
   const dir = mkdtempSync(path.join(os.tmpdir(), "defclass-ok-"));
   const file = path.join(dir, "SKILL.md");
   writeFileSync(file, "---\nname: x\n---\nbody\n");
   try {
     assert.equal(classifyDefinitionAccess(file), "accessible");
-    // A directory read with R_OK succeeds, but a path whose PARENT lacks a
-    // segment (ENOENT under it) is missing — asserted above. An unreadable file
-    // (chmod 000) is inaccessible on POSIX where the test runner is non-root.
     if (process.platform !== "win32" && process.getuid?.() !== 0) {
       const locked = path.join(dir, "locked.md");
       writeFileSync(locked, "secret\n");
       chmodSync(locked, 0o000);
       assert.equal(classifyDefinitionAccess(locked), "inaccessible");
-      chmodSync(locked, 0o644); // restore so cleanup can remove it
+      chmodSync(locked, 0o644);
     }
-    // A null install path cannot assert "missing" — never fabricates a deletion.
     assert.equal(classifyDefinitionAccess(null), "inaccessible");
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -924,25 +833,22 @@ test("AC-5: classifyDefinitionAccess distinguishes inaccessible (EACCES) from mi
 
 test("AC-5: reconcile flips a resolved row to inaccessible on EACCES, preserving content", async () => {
   if (process.platform === "win32" || process.getuid?.() === 0) {
-    return; // POSIX permission semantics only; skip as non-applicable.
+    return;
   }
   const root = seedDefinitionFiles();
   const skillFile = path.join(root, "skills", "my-skill", "SKILL.md");
   const { prisma, close } = await openTestPrisma();
   try {
-    // First pass captures content → resolved.
     await collectDefinitionContent(prisma, {
       skillRoots: [path.join(root, "skills")],
       claudeRoots: [],
     });
-    // Make the file unreadable, then re-run: not re-observed as readable, so the
-    // reconcile pass classifies it inaccessible (EACCES), NOT missing.
     chmodSync(skillFile, 0o000);
     await collectDefinitionContent(prisma, {
       skillRoots: [path.join(root, "skills")],
       claudeRoots: [],
     });
-    chmodSync(skillFile, 0o644); // restore for cleanup
+    chmodSync(skillFile, 0o644);
 
     const rows = await prisma.write((client) =>
       client.$queryRawUnsafe<
@@ -953,7 +859,6 @@ test("AC-5: reconcile flips a resolved row to inaccessible on EACCES, preserving
       )
     );
     assert.equal(rows[0].resolved_state, "inaccessible");
-    // Last-known-good content preserved (never cleared on inaccessible).
     assert.ok(rows[0].content);
     assert.match(rows[0].content ?? "", SKILL_BODY_RE);
   } finally {
@@ -971,7 +876,6 @@ test("AC-5: reconcile flips a resolved row to missing on ENOENT, preserving cont
       skillRoots: [path.join(root, "skills")],
       claudeRoots: [],
     });
-    // Delete the definition file (ENOENT) then re-run.
     rmSync(skillDir, { recursive: true, force: true });
     await collectDefinitionContent(prisma, {
       skillRoots: [path.join(root, "skills")],
@@ -986,9 +890,7 @@ test("AC-5: reconcile flips a resolved row to missing on ENOENT, preserving cont
          WHERE component_kind = 'skill' AND external_id = 'my-skill'`
       )
     );
-    // missing is DISTINCT from inaccessible (AC-5).
     assert.equal(rows[0].resolved_state, "missing");
-    // Last-known-good content preserved even when the file is gone.
     assert.ok(rows[0].content);
     assert.match(rows[0].content ?? "", SKILL_BODY_RE);
   } finally {

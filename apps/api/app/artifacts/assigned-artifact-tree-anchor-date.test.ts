@@ -46,14 +46,6 @@ import { branchProductEligibilityService } from "@/app/branches/branch-product-e
 import { branchProviderFallbackService } from "@/app/branches/branch-provider-fallback-service";
 import { assignedArtifactTreeService } from "./assigned-artifact-tree-service";
 
-/**
- * ISS-10471: the date window, the only facet that is a RANGE rather than set
- * membership.
- *
- * Two things here cannot be seen in the returned rows and so are asserted on the
- * emitted query: WHICH timestamp the window reads, and whether each end is
- * inclusive. Both produce a plausible set of rows when wrong.
- */
 const WINDOW_FROM = new Date("2026-06-01T00:00:00.000Z");
 const WINDOW_TO = new Date("2026-06-30T23:59:59.999Z");
 const AFTER_WINDOW = new Date("2026-07-15T00:00:00.000Z");
@@ -91,22 +83,20 @@ describe("assignedArtifactTreeService date window", () => {
       []
     );
 
-    const result = await assignedArtifactTreeService.getAssignedArtifactTree(
-      ASSIGNEE_ID,
-      ORGANIZATION_ID,
-      VIEWER_USER_ID,
-      {
-        dateWindow: {
-          field: ArtifactDateField.CreatedAt,
-          from: WINDOW_FROM,
-          to: WINDOW_TO,
-        },
-      }
-    );
+    const result =
+      await assignedArtifactTreeService.getManuallyOrderedAssignedArtifactTree(
+        ASSIGNEE_ID,
+        ORGANIZATION_ID,
+        VIEWER_USER_ID,
+        {
+          dateWindow: {
+            field: ArtifactDateField.CreatedAt,
+            from: WINDOW_FROM,
+            to: WINDOW_TO,
+          },
+        }
+      );
 
-    // The two BOUNDARY rows are the test. A half-open upper bound drops the row
-    // created exactly at `to`, which is the row a reader checking their filter
-    // looks for first.
     const emitted = anchorDateWindow(harness.anchorCall());
     expect(emitted?.column).toBe("created_at");
     expect(emitted?.fromInclusive).toBe(true);
@@ -120,13 +110,11 @@ describe("assignedArtifactTreeService date window", () => {
   it("reads updated_at when that field is asked for, not created_at", async () => {
     harness.seedGraph(
       [
-        // In the window by `updated_at`, OUT of it by `created_at`.
         artifact(ROOT_ID, {
           assigneeId: ASSIGNEE_ID,
           createdAt: AFTER_WINDOW,
           updatedAt: WINDOW_FROM,
         }),
-        // The mirror image, so neither column can satisfy both rows.
         artifact(ASSIGNED_ID, {
           assigneeId: ASSIGNEE_ID,
           createdAt: WINDOW_FROM,
@@ -136,18 +124,19 @@ describe("assignedArtifactTreeService date window", () => {
       []
     );
 
-    const result = await assignedArtifactTreeService.getAssignedArtifactTree(
-      ASSIGNEE_ID,
-      ORGANIZATION_ID,
-      VIEWER_USER_ID,
-      {
-        dateWindow: {
-          field: ArtifactDateField.UpdatedAt,
-          from: WINDOW_FROM,
-          to: WINDOW_TO,
-        },
-      }
-    );
+    const result =
+      await assignedArtifactTreeService.getManuallyOrderedAssignedArtifactTree(
+        ASSIGNEE_ID,
+        ORGANIZATION_ID,
+        VIEWER_USER_ID,
+        {
+          dateWindow: {
+            field: ArtifactDateField.UpdatedAt,
+            from: WINDOW_FROM,
+            to: WINDOW_TO,
+          },
+        }
+      );
 
     expect(anchorDateWindow(harness.anchorCall())?.column).toBe("updated_at");
     expect(collectArtifactIds(result)).toEqual([ROOT_ID]);
@@ -156,7 +145,7 @@ describe("assignedArtifactTreeService date window", () => {
   it("binds the window as instants, not as strings", async () => {
     harness.seedGraph([], []);
 
-    await assignedArtifactTreeService.getAssignedArtifactTree(
+    await assignedArtifactTreeService.getManuallyOrderedAssignedArtifactTree(
       ASSIGNEE_ID,
       ORGANIZATION_ID,
       VIEWER_USER_ID,
@@ -169,8 +158,6 @@ describe("assignedArtifactTreeService date window", () => {
       }
     );
 
-    // A `Date` reaches Postgres as a timestamp; a pre-formatted string invites
-    // the driver or the column to reinterpret it in another zone.
     const emitted = anchorDateWindow(harness.anchorCall());
     expect(emitted?.from).toBeInstanceOf(Date);
     expect(emitted?.from.toISOString()).toBe(WINDOW_FROM.toISOString());
@@ -183,11 +170,12 @@ describe("assignedArtifactTreeService date window", () => {
       []
     );
 
-    const result = await assignedArtifactTreeService.getAssignedArtifactTree(
-      ASSIGNEE_ID,
-      ORGANIZATION_ID,
-      VIEWER_USER_ID
-    );
+    const result =
+      await assignedArtifactTreeService.getManuallyOrderedAssignedArtifactTree(
+        ASSIGNEE_ID,
+        ORGANIZATION_ID,
+        VIEWER_USER_ID
+      );
 
     expect(harness.anchorQueryText()).not.toContain("a.created_at >=");
     expect(anchorDateWindow(harness.anchorCall())).toBeNull();

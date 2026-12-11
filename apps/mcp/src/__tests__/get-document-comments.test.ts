@@ -370,10 +370,8 @@ const TEXT_ANCHOR = {
   quote: { exact: "quoted", prefix: "", suffix: "" },
 };
 
-/** No text anchor maps here, so reading it proves the metadata path ran. */
 const METADATA_FALLBACK_STATUS = DocumentThreadAnchorStatus.ArtifactLevel;
 
-/** A state a newer API could send that this build's schema does not know. */
 const UNKNOWN_ANCHOR_STATE = "DRIFTED";
 
 function typedAnchorThread(fields: Record<string, unknown>) {

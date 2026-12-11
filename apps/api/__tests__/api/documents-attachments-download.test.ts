@@ -1,9 +1,3 @@
-/**
- * `GET /api/artifacts/:id/attachments/:attachmentId`, the signed download URL
- * route. Split out of `documents-attachments.test.ts`, which owns upload,
- * listing, inline-image resolve and delete, so that grandfathered file shrinks
- * rather than grows.
- */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { GET as GetDownloadUrl } from "@/app/documents/[id]/attachments/[attachmentId]/route";
 import { attachmentsService } from "@/app/documents/attachments-service";
@@ -48,7 +42,6 @@ vi.mock("@/app/documents/attachments-service", () => ({
     resolveInlineImages: vi.fn(),
   },
 }));
-// Mock @repo/aws with factory to prevent S3Client instantiation (requires AWS_REGION at module level)
 vi.mock("@repo/aws", () => ({
   deleteArtifact: vi.fn(),
   getSignedDownloadUrlWithDisposition: vi.fn(),

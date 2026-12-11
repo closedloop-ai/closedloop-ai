@@ -1,20 +1,13 @@
 "use client";
 
+import type { TableDateRangeOption } from "@repo/design-system/components/ui/table-toolbar-toggles-v2";
 import type { Dispatch, SetStateAction } from "react";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
+import { useRememberedSetter } from "../../../../remembered-view/use-remembered-setter";
 import { DATE_RANGES } from "./artifact-list-model";
 
 export const DEFAULT_ARTIFACT_DATE_RANGE = "30d";
 
-/**
- * Absence is a whole shape, not a flag. A surface that declares no date
- * dimension carries no range at all, so nothing downstream can initialize,
- * apply, persist or serialize one — the absent variant has no `range` to read
- * and no `setRange` to call. A second boolean beside the presentational prop
- * is precisely the defect ISS-10479 reports: hiding the picker left the shell
- * filtering a project collection by a window the route contract says it must
- * never read or retain, with no control on screen to see or clear it.
- */
 export type ArtifactDateDimension =
   | { readonly present: false }
   | {
@@ -27,18 +20,34 @@ const ABSENT_ARTIFACT_DATE_DIMENSION: ArtifactDateDimension = {
   present: false,
 };
 
+export type RememberedArtifactDateRange = {
+  readonly range: string | null;
+  readonly setRange: (range: string) => void;
+};
+
 export function useArtifactDateDimension(
   present: boolean,
-  defaultRange = DEFAULT_ARTIFACT_DATE_RANGE
+  defaultRange: string,
+  remembered: RememberedArtifactDateRange
 ): ArtifactDateDimension {
-  const [range, setRange] = useState(defaultRange);
+  const range = validArtifactDateRange(remembered.range, defaultRange);
+  const setRange = useRememberedSetter(range, remembered.setRange);
   return useMemo(
     () =>
       present
         ? ({ present: true, range, setRange } as const)
         : ABSENT_ARTIFACT_DATE_DIMENSION,
-    [present, range]
+    [present, range, setRange]
   );
+}
+
+export function validArtifactDateRange(
+  value: unknown,
+  fallback: string
+): string {
+  return typeof value === "string" && isArtifactDateRange(value)
+    ? value
+    : fallback;
 }
 
 export function isArtifactDateRange(value: string | null): value is string {
@@ -59,12 +68,6 @@ export function withinArtifactDateDimension(
   return updatedAgoMinutes <= days * 24 * 60;
 }
 
-/**
- * A delta is still measured on a surface with no date dimension — only the
- * window it is measured over is unnamed, which is the same thing "all time"
- * already means. Naming a window the surface does not have would be a
- * confident false claim about the number beside it.
- */
 export function artifactDateComparisonLabel(
   dimension: ArtifactDateDimension
 ): string {
@@ -73,3 +76,12 @@ export function artifactDateComparisonLabel(
   }
   return `vs. prior ${dimension.range.slice(0, -1)} days`;
 }
+
+export const ARTIFACT_DATE_RANGE_OPTIONS: readonly TableDateRangeOption[] =
+  DATE_RANGES.map((range) => ({
+    label: range.label,
+    shortLabel: range.value === "all" ? "All" : range.value,
+    value: range.value,
+  }));
+
+export const ARTIFACT_DATE_FILTER_LABEL = "Artifact updated within time period";

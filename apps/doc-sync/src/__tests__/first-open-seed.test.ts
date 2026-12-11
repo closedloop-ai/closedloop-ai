@@ -5,6 +5,8 @@ import { fragmentPlainText } from "@repo/document-schema/comment-anchor";
 import { OIDC_CONFIG } from "@repo/http-service/test-support/oidc-fixture";
 import { log } from "@repo/observability/log";
 import {
+  CommentAnchorPlaceMode,
+  CommentAnchorPlacementState,
   DocSyncDocumentCommand,
   FirstOpenSeedState,
 } from "@repo/realtime-contract/doc-sync-internal";
@@ -27,8 +29,7 @@ import {
 import { DEFAULT_DOC_SYNC_SHUTDOWN_DEADLINE_MS } from "../env";
 import { createDocSyncServer } from "../server";
 import type { DocumentStorage } from "../storage/document-storage";
-import { createTombstones, type Tombstones } from "../storage/tombstones";
-import { DOCUMENT_NAME, PUBLIC_KEYS } from "./auth/test-tokens";
+import { DOCUMENT_NAME, PUBLIC_KEYS } from "../test-support/test-tokens";
 import { waitFor } from "./integration/test-schema";
 import { appendParagraph, documentState } from "./support/documents";
 import { memoryStorage } from "./support/memory-storage";
@@ -75,7 +76,7 @@ type Started = {
   commands: DocSyncCommands;
   rows: Map<string, Uint8Array>;
   storage: DocumentStorage;
-  tombstones: Tombstones;
+  tombstones: Set<string>;
   tracker: NeverStoredTracker;
   shutdown: () => Promise<void>;
 };
@@ -94,12 +95,10 @@ afterEach(async () => {
   await Promise.all(started.splice(0).map(({ shutdown }) => shutdown()));
 });
 
-/** A server whose storage's reads and `store` are spies, set before the server wraps them. */
 async function start(seed: [string, Uint8Array][] = []): Promise<Started> {
-  const { storage, rows } = memoryStorage(seed);
+  const { storage, rows, deleted: tombstones } = memoryStorage(seed);
   vi.spyOn(storage, "exists");
   vi.spyOn(storage, "fetch");
-  const tombstones = createTombstones();
   const server = createDocSyncServer(
     {
       port: 0,
@@ -112,7 +111,6 @@ async function start(seed: [string, Uint8Array][] = []): Promise<Started> {
     {
       onAuthenticate: () => Promise.resolve(),
       flushLogs: () => Promise.resolve(),
-      tombstones,
     }
   );
   await server.server.listen();
@@ -125,7 +123,6 @@ async function start(seed: [string, Uint8Array][] = []): Promise<Started> {
   return result;
 }
 
-/** Loads the document through a real provider, which writes nothing on connect. */
 async function openEditor({ server }: Started): Promise<HocuspocusProvider> {
   const provider = new HocuspocusProvider({
     url: `ws://127.0.0.1:${server.address.port}`,
@@ -404,6 +401,64 @@ describe("seedIfNeverStored", () => {
     ]);
     expect(JSON.stringify(errors.mock.calls)).not.toContain(SECRET_TEXT);
   });
+});
+
+describe("a comment-anchor edit of a loaded, never-stored document", () => {
+  it.each([
+    [
+      "remove",
+      (commands: DocSyncCommands) =>
+        commands.removeCommentAnchors(DOCUMENT_NAME, { threadIds: ["th_a"] }),
+      { removed: [] },
+    ],
+    [
+      "rename",
+      (commands: DocSyncCommands) =>
+        commands.renameCommentAnchors(DOCUMENT_NAME, {
+          mapping: [{ from: "th_a", to: "th_b" }],
+        }),
+      { renamed: [] },
+    ],
+    [
+      "place",
+      (commands: DocSyncCommands) =>
+        commands.placeCommentAnchors(DOCUMENT_NAME, {
+          mode: CommentAnchorPlaceMode.Full,
+          anchors: [
+            {
+              threadId: "th_a",
+              quote: { exact: "not in the document", prefix: "", suffix: "" },
+            },
+          ],
+        }),
+      {
+        results: [
+          { threadId: "th_a", state: CommentAnchorPlacementState.Orphaned },
+        ],
+      },
+    ],
+  ])(
+    "opens no direct connection for a %s that changes nothing, so the seed still applies",
+    async (_command, run, expected) => {
+      const running = await start();
+      await openEditor(running);
+      const open = vi.spyOn(running.server.hocuspocus, "openDirectConnection");
+
+      await expect(run(running.commands)).resolves.toEqual({
+        kind: CommandOutcome.Done,
+        ...expected,
+      });
+
+      expect(open).not.toHaveBeenCalled();
+      expect(running.rows.has(DOCUMENT_NAME)).toBe(false);
+      await expect(
+        running.commands.probeFirstOpenSeed(DOCUMENT_NAME)
+      ).resolves.toMatchObject({ state: FirstOpenSeedState.NeedsSeed });
+      await expect(
+        running.commands.seedIfNeverStored(DOCUMENT_NAME, SEED)
+      ).resolves.toMatchObject({ applied: true });
+    }
+  );
 });
 
 describe("the never-stored tracker", () => {

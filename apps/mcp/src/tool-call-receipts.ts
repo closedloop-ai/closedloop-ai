@@ -14,21 +14,6 @@ import { asRecord } from "./tools/tool-utils.js";
 
 const TOOLS_CALL_METHOD = "tools/call";
 
-/**
- * ISS-12552: the one choke point for operation evidence, on the session
- * transport rather than on each tool. Call it once, after `server.connect`.
- *
- * Each incoming `tools/call` runs inside its own call context, so the API
- * client sends the harness's call id and a fingerprint of the call's raw
- * arguments with every write. The SDK starts the handler's promise chain, and
- * the `send` of its result, synchronously inside `onmessage`, so the context
- * reaches both. The receipt a write returns lands inside the JSON body of that
- * call's text result (where `upload_artifact.py` and other parsers already
- * read the response), never as a separate line.
- *
- * Reading `_meta` here, not from the SDK's per-call `extra`, keeps every tool
- * handler free of `extra` (see `no-mcp-server-initiated-send`).
- */
 export function withToolCallEvidence(transport: Transport): void {
   const receive = transport.onmessage;
   if (!receive) {
@@ -52,7 +37,6 @@ export function withToolCallEvidence(transport: Transport): void {
   };
 }
 
-/** Put the receipt inside each JSON object text body and the structured body. */
 export function attachOperationReceipt(
   result: unknown,
   operationReceipt: OperationReceipt
@@ -90,8 +74,8 @@ const toolCallRequestSchema = z.object({
   params: z
     .object({
       name: z.string().catch(""),
-      _meta: z.unknown(),
-      arguments: z.unknown(),
+      _meta: z.unknown().optional(),
+      arguments: z.unknown().optional(),
     })
     .catch({ name: "", _meta: undefined, arguments: undefined }),
 });
@@ -105,8 +89,6 @@ function readToolCallContext(message: JSONRPCMessage): ToolCallContext | null {
   return {
     requestId: request.id,
     clientCallId: readClientCallId(params._meta),
-    // The raw arguments, as the harness sent and recorded them; a call with
-    // none hashes as `{}`. A fingerprint that cannot be computed is omitted.
     requestFingerprint: computeRequestFingerprint(
       params.name,
       params.arguments ?? {}
@@ -142,14 +124,6 @@ function parseJsonObject(text: string): Record<string, unknown> | null {
 
 const plainObjectSchema = z.record(z.string(), z.unknown());
 
-/**
- * ISS-12552: the key {@link attachOperationReceipt} adds to a tool's
- * `structuredContent`. Every tool that declares an `outputSchema` spreads this
- * into it: the SDK advertises that schema with `additionalProperties: false`,
- * and an MCP SDK client rejects a result carrying a key the schema does not
- * declare (`Client.callTool`, "Structured content does not match the tool's
- * output schema").
- */
 export const operationReceiptOutputShape = {
   operationReceipt: operationReceiptSchema.optional(),
 };

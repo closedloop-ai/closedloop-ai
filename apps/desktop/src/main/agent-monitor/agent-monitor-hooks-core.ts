@@ -1,10 +1,3 @@
-// Electron-free core of the Agent Monitor hook installer. Path resolution,
-// `app.getPath()`, `electron-store`, and the `gatewayLog` logger live in the
-// outer `agent-monitor-hooks.ts` shell; this module owns only the
-// settings-file manipulation, hook-entry generation, and idempotent merge
-// logic so the behavior can be exercised under `tsx --test` without an
-// Electron runtime.
-
 import {
   existsSync,
   mkdirSync,
@@ -13,6 +6,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 import type {
   AgentMonitorHooksResult,
@@ -26,8 +20,6 @@ import {
 
 export const CLAUDE_HANDLER_FILENAME = "hook-handler.js";
 
-// Mirrors the upstream install-hooks.js contract: same event set, same
-// matcher rule. Re-verify on every upstream bump.
 export const HOOKS_WITH_MATCHER = [
   "PreToolUse",
   "PostToolUse",
@@ -42,10 +34,6 @@ export const HOOKS_WITHOUT_MATCHER = [
 ] as const;
 export const HOOK_TYPES = [...HOOKS_WITH_MATCHER, ...HOOKS_WITHOUT_MATCHER];
 
-/**
- * Filename-boundary check: matches a path token equal to `filename` preceded
- * by a path separator, so a handler filename only matches its own entries.
- */
 function commandReferences(entry: unknown, filename: string): boolean {
   if (!entry || typeof entry !== "object") {
     return false;
@@ -73,11 +61,6 @@ export function isClaudeEntry(entry: unknown): boolean {
   return commandReferences(entry, CLAUDE_HANDLER_FILENAME);
 }
 
-/**
- * Returns the shell-ready hook command. Caller supplies `execPath` (typically
- * `process.execPath`) so the command spawns the Electron binary as Node via
- * `ELECTRON_RUN_AS_NODE=1` — no system `node` is required.
- */
 export function makeHookCommand(
   execPath: string,
   handler: string,
@@ -112,11 +95,6 @@ export function readSettingsFile(file: string): Record<string, unknown> {
   return JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
 }
 
-/**
- * Atomic-rename write: stage to a sibling `.tmp` file, then `rename` so a
- * crash mid-write never leaves a half-written settings file the user's
- * tooling has to recover from.
- */
 export function writeSettingsFile(file: string, settings: unknown): void {
   const dir = path.dirname(file);
   mkdirSync(dir, { recursive: true });
@@ -129,22 +107,12 @@ export function writeSettingsFile(file: string, settings: unknown): void {
 }
 
 export type ApplyHooksInput = {
-  /** Path to the JSON settings file to mutate. */
   file: string;
-  /** Hook event names to install. */
   hookTypes: readonly string[];
-  /** Identity predicate: returns true for an entry owned by this installer. */
   isOurEntry: (entry: unknown) => boolean;
-  /** Factory: produce the canonical entry for one hook type. */
   makeEntry: (hookType: string) => Record<string, unknown>;
 };
 
-/**
- * Idempotent in-place install: replaces a stale entry of ours (self-heals a
- * moved handler path) or appends a fresh one. Mirrors upstream
- * `install-hooks.js`. Returns the number of entries installed plus the
- * number repaired.
- */
 export function applyHookInstall(input: ApplyHooksInput): {
   installed: number;
   repaired: number;
@@ -153,35 +121,36 @@ export function applyHookInstall(input: ApplyHooksInput): {
   const hooks = (settings.hooks ??= {}) as Record<string, unknown[]>;
   let installed = 0;
   let repaired = 0;
+  let changed = false;
 
   for (const hookType of input.hookTypes) {
     const list = (hooks[hookType] ??= []);
     const idx = list.findIndex(input.isOurEntry);
     const entry = input.makeEntry(hookType);
     if (idx >= 0) {
-      list[idx] = entry;
-      repaired += 1;
+      if (!isDeepStrictEqual(list[idx], JSON.parse(JSON.stringify(entry)))) {
+        list[idx] = entry;
+        repaired += 1;
+        changed = true;
+      }
     } else {
       list.push(entry);
       installed += 1;
+      changed = true;
     }
   }
-  writeSettingsFile(input.file, settings);
+  if (changed) {
+    writeSettingsFile(input.file, settings);
+  }
   return { installed, repaired };
 }
 
 export type ApplyUninstallInput = {
-  /** Path to the JSON settings file to clean. No-op if missing. */
   file: string;
-  /** Identity predicate: returns true for an entry owned by this installer. */
   isOurEntry: (entry: unknown) => boolean;
+  hookTypes?: readonly string[];
 };
 
-/**
- * Removes only entries identified by `isOurEntry`. Preserves other entries.
- * Deletes empty per-event arrays and the outer `hooks` block when nothing
- * remains, so the file stays clean.
- */
 export function applyHookUninstall(input: ApplyUninstallInput): {
   removed: number;
 } {
@@ -194,7 +163,7 @@ export function applyHookUninstall(input: ApplyUninstallInput): {
     return { removed: 0 };
   }
   let removed = 0;
-  for (const hookType of Object.keys(hooks)) {
+  for (const hookType of input.hookTypes ?? Object.keys(hooks)) {
     const list = hooks[hookType];
     if (!Array.isArray(list)) {
       continue;
@@ -211,6 +180,9 @@ export function applyHookUninstall(input: ApplyUninstallInput): {
     } else {
       delete hooks[hookType];
     }
+  }
+  if (removed === 0) {
+    return { removed };
   }
   if (Object.keys(hooks).length === 0) {
     settings.hooks = undefined;
@@ -280,14 +252,6 @@ export type AgentMonitorHooksLifecycleInput = {
   onWarning: (warning: AgentMonitorHooksWarning) => void;
   onError: (message: string) => void;
   onBootRepairError: (message: string) => void;
-  /**
-   * FEA-3729 kill switch. When it returns `false` the Claude live hook path is
-   * gated OFF: the master toggle reports disabled and enabling is inert, while
-   * boot self-heals any previously-installed entries by uninstalling them.
-   * Defaults to always-on so existing callers and tests are unchanged. The
-   * persisted toggle intent (`getEnabled`) is left untouched, so flipping the
-   * switch back on restores whatever the user had configured.
-   */
   isHookPathEnabled?: () => boolean;
 };
 
@@ -299,17 +263,12 @@ export function createAgentMonitorHooksLifecycle(
   syncAgentMonitorHooksOnBoot: () => void;
 } {
   const isHookPathEnabled = input.isHookPathEnabled ?? (() => true);
-  // FEA-3729: the master toggle only reports enabled when BOTH the kill switch
-  // is on and the user opted in. This is the value `currentHooksState().claude`
-  // reads, so a killed hook resolves the collection mode to `"watcher"`.
   const isAgentMonitorHooksEnabled = () =>
     isHookPathEnabled() && input.getEnabled() === true;
 
   return {
     isAgentMonitorHooksEnabled,
     setAgentMonitorHooksEnabled: (enabled) => {
-      // FEA-3729: kill switch off → the toggle is inert. Report disabled without
-      // installing or mutating the persisted intent; boot owns the uninstall.
       if (!isHookPathEnabled()) {
         return { ok: true, enabled: false };
       }
@@ -335,9 +294,6 @@ export function createAgentMonitorHooksLifecycle(
       }
     },
     syncAgentMonitorHooksOnBoot: () => {
-      // FEA-3729: kill switch off → self-heal by removing any hook entries a
-      // prior build wrote (the persisted flag may still be `true`), so stale
-      // hook commands stop POSTing. Leave the persisted intent untouched.
       if (!isHookPathEnabled()) {
         try {
           logLifecycleWarnings(input.uninstallHooks(), input.onWarning);
@@ -373,4 +329,18 @@ function logLifecycleWarnings(
   for (const warning of warnings) {
     onWarning(warning);
   }
+}
+
+export function hasOwnedHookEntry(input: ApplyUninstallInput): boolean {
+  let hooks: unknown;
+  try {
+    hooks = readSettingsFile(input.file).hooks;
+  } catch {
+    return false;
+  }
+  const byEvent = new Map(Object.entries(hooks ?? {}));
+  return (input.hookTypes ?? [...byEvent.keys()]).some((hookType) => {
+    const list: unknown = byEvent.get(hookType);
+    return Array.isArray(list) && list.some(input.isOurEntry);
+  });
 }

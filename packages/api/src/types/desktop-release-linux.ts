@@ -27,7 +27,6 @@ export function isDesktopReleaseLinuxUpdaterAssetName(
   );
 }
 
-/** A feed must name the requested artifact for its own version. */
 export function getDesktopReleaseLinuxUpdaterAssetNameFromFeed(
   feedText: string,
   requestedAssetName: string

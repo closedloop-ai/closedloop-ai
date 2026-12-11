@@ -1,16 +1,3 @@
-/**
- * The create-then-pick-colour flow driven through a real MOUNT SITE rather than
- * through `TagPicker` on its own (ISS-6385).
- *
- * The branches table is the only surface that reaches `TagPicker` in the
- * DESKTOP renderer (`BranchesView` → `BranchesListSurfaceV2` → this table), so it is
- * where the flow is worth driving: the row's own trigger, the props this table
- * derives from `tagPermissions`, and the picker's mutations, in one pass. The
- * sibling suite in `tags/components/__tests__/tag-picker.test.tsx` covers the
- * picker's own state machine; this one covers that a user standing on a branch
- * row can actually reach it — and, at the bottom, when they must NOT.
- */
-
 import { BranchTagAvailability } from "@repo/api/src/types/branch";
 import type { Tag, TagSummary } from "@repo/api/src/types/tag";
 import { TagColor } from "@repo/api/src/types/tag";
@@ -48,7 +35,6 @@ const CREATED_TAG: Tag = {
   updatedAt: new Date("2026-01-01"),
 };
 
-/** Colours the PATCH route received, so a dropped write is visible. */
 const patchedColors: string[] = [];
 
 const TAG_ROUTES: FixtureRoute[] = [
@@ -95,7 +81,6 @@ function renderBranchesTable(enabledFlags: readonly string[]) {
   );
 }
 
-/** Opens the row's tag editor and names a tag that does not exist yet. */
 async function createTagFromTheRow() {
   fireEvent.click(screen.getByRole("button", { name: EDIT_TAGS_LABEL }));
   const input = await screen.findByPlaceholderText(SEARCH_PLACEHOLDER);
@@ -137,19 +122,6 @@ describe("approved branches tags cell", () => {
   });
 });
 
-/**
- * ISS-12452: this table is the documented desktop mount site for `TagPicker`
- * (file header above), and desktop injects a Branch-owned query client here
- * (`BranchesDataSourceProvider`/`useBranchesQueryContext`) distinct from the
- * ambient one. Mirrors `useUpdateBranchPriority`'s own regression test
- * (`use-update-branch-priority.test.tsx`, ISS-9491) for the same defect class:
- * a write that invalidates the wrong client never reaches the row.
- *
- * Unlike a priority write, a tag write also moves families only the ambient
- * client caches — the picker's tag list, Documents, Sessions — so both clients
- * are asserted here rather than one at the other's expense (marisolashgrove
- * review, PR #8793).
- */
 const EXISTING_TAG: TagSummary = {
   id: "tag-existing",
   name: "infra-existing",
@@ -175,8 +147,6 @@ describe("approved branches tags cell writes through the injected Branch client 
     for (const client of [branchClient, ambientClient]) {
       client.setQueryData(listKey, { items: [], total: 0 });
     }
-    // A family the Branch client never caches, so it is what a write routed to
-    // that client alone would leave stale.
     const documentListKey = documentKeys.list({});
     ambientClient.setQueryData(documentListKey, { items: [], total: 0 });
     const source = {} as unknown as BranchesDataSource;
@@ -207,19 +177,6 @@ describe("approved branches tags cell writes through the injected Branch client 
   });
 });
 
-/**
- * ISS-9215 (whitlockk review): a reader granted `canRemove` and nothing else, on a
- * row with nothing applied. The grant reaches no applied tag, so the picker it
- * used to open could apply nothing and remove nothing — a control that opens
- * and does nothing.
- *
- * Driven through BOTH production mounts of the approved-branches grid adapter,
- * because that is the seam where an inert picker would come back: the V1
- * `BranchesTable` and the V2 `BranchesListSurfaceV2`, each of which the web
- * page and the desktop renderer mount behind the grid-table-v2 gate. The
- * companion case with one tag applied is what stops the first from passing on
- * a row that simply renders no editor at all.
- */
 const APPLIED_TAG: TagSummary = {
   id: "tag-applied",
   name: "infra",
@@ -263,9 +220,6 @@ function renderBranchesSurfaceV2Row(row: BranchRow) {
         sortBy="lastActivity"
         sortDir="desc"
         {...branchesListSurfaceV2SummaryPropsFixture()}
-        // ISS-9225: the surface composes its OWN toolbar from these arguments,
-        // so this mount is the whole production surface — toolbar included —
-        // rather than the table under an inert placeholder node.
         toolbar={branchesToolbarPropsFixture({
           rows: [row],
           visibleColumns: TAGS_ONLY_COLUMNS,
@@ -290,8 +244,6 @@ describe.each([
     expect(
       screen.queryByRole("button", { name: EDIT_TAGS_LABEL })
     ).not.toBeInTheDocument();
-    // Scoped to the tags cell (ISS-12453 added a second popover trigger, the
-    // Project cell's, elsewhere in the row).
     expect(
       container.querySelector(
         "[data-column-id='tags'] button[data-slot='popover-trigger']"

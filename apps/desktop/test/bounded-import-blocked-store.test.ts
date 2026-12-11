@@ -1,36 +1,3 @@
-/**
- * @file bounded-import-blocked-store.test.ts
- * @description ISS-7256 (whitlockk review) — the re-arm, proven over the real proxy,
- * with the store thread genuinely blocked.
- *
- * The review finding this answers: "The DB-host path cannot answer this while the
- * store thread is inside the long synchronous write that put this session in the
- * queue. `hasUndispatchedWrite` waits 5s, resolves false, and takes the old
- * expiry path, so the production topology still drops the waiter."
- *
- * That was correct, and the unit coverage in `bounded-import-session.test.ts`
- * could not have caught it: it hands `importSessionBounded` a synthetic importer
- * that answers instantly, which is exactly the topology the defect is NOT in. So
- * this suite assembles the real path instead —
- *
- *   `importSessionBounded`
- *     → `createDbHostAgentDatabase` (the real property-path proxy)
- *     → `DbHostClient.invoke` (the real correlation + IPC post)
- *     → `dispatchDbHostInvoke` (the real dispatch, real `createDbHostOpLanes`)
- *     → `createWriteDispatchMirror` (the real mirror)
- *
- * — and models the store thread the only way that makes the test mean anything:
- * `runOnStore` NEVER settles. Nothing that has to reach the store can be answered
- * for the whole test, which is precisely the window the bound asks its question
- * in. A fake store that answered would prove nothing, because the bug was that
- * the real one does not.
- *
- * The counterfactual that makes this a real guard: route the probe through
- * `runOnStore` (delete the dispatcher-local branch) and the re-arm assertion goes
- * red — no answer arrives, the caller's `IMPORT_EVICTION_CLASSIFY_TIMEOUT_MS`
- * backstop fires, and the bound expires. Which is the shipped behavior whitlockk was
- * describing.
- */
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "vitest";
 import { importSessionBounded } from "../src/main/collectors/engine/bounded-import-session.js";
@@ -65,12 +32,6 @@ const SESSION_ID = "queued-behind-a-blocked-store";
 const REARM_LOG_PATTERN = /without its write dispatching/;
 const UNMARKED_LOG_PATTERN = /left unmarked/;
 
-/**
- * The fallback if the proxy ever answered `undefined` for the hook.
- *
- * `Absent` and not `Queued`, so a broken proxy path makes the re-arm assertion
- * FAIL rather than pass on a fabricated answer.
- */
 const UNANSWERED_PROBE: WriteDispatchProbe = {
   state: WriteDispatchState.Absent,
   taskSeq: null,
@@ -78,30 +39,12 @@ const UNANSWERED_PROBE: WriteDispatchProbe = {
 
 type BlockedStoreHarness = {
   client: DbHostClient;
-  /**
-   * An importer whose optional hooks go through the REAL db-host proxy, with
-   * `importSession` supplied by the test.
-   *
-   * Written as an explicit get-then-apply delegation rather than a spread of the
-   * proxy: the proxy's `get` trap answers every path, but it traps nothing else,
-   * so spreading it yields an EMPTY object and the hook under test would silently
-   * not exist. `import-health-telemetry.ts` forwards the same way, for the same
-   * reason.
-   */
   importerWith: (importSession: Importer["importSession"]) => Importer;
-  /** Ops the dispatcher forwarded to the (blocked, never-answering) store. */
   forwardedToStore: string[];
-  /** Tell the mirror what the store's write queue did before it blocked. */
   observe: (phase: WriteQueueTaskPhase, taskSeq: number) => void;
   dispose: () => void;
 };
 
-/**
- * The real main → dispatcher path, with a store thread that answers nothing.
- *
- * The dispatcher half runs inside the fake child's `postMessage`, which is where
- * the production worker's `parentPort` listener would call the same function.
- */
 function blockedStoreHarness(): BlockedStoreHarness {
   const forwardedToStore: string[] = [];
   const mirror = createWriteDispatchMirror();
@@ -111,10 +54,6 @@ function blockedStoreHarness(): BlockedStoreHarness {
   const deps = (id: number): DbHostInvokeDeps => ({
     lanes,
     isOpen: () => true,
-    // THE BLOCKED STORE. `@libsql/client` executes synchronously, so while the
-    // store thread is inside a statement its loop does not turn and an `Execute`
-    // waiting on the inner port is picked up by nobody. A promise that never
-    // settles is that, exactly.
     runOnStore: (op: string) => {
       forwardedToStore.push(op);
       return new Promise<unknown>(() => undefined);
@@ -166,9 +105,7 @@ function blockedStoreHarness(): BlockedStoreHarness {
         })
       );
     },
-    kill() {
-      // no-op for the fake
-    },
+    kill() {},
   };
 
   const client = new DbHostClient({
@@ -177,9 +114,6 @@ function blockedStoreHarness(): BlockedStoreHarness {
     fork: () => child,
   });
 
-  // The production importer in DB-host mode is exactly this proxy — no
-  // hand-written stand-in, so the `importer.hasUndispatchedWrite` op path is the
-  // one the proxy really builds.
   const proxied = createDbHostAgentDatabase(client).importer;
 
   return {
@@ -212,16 +146,11 @@ test("ISS-7256 (whitlockk): the re-arm arrives over the proxy while the store th
   const harness = blockedStoreHarness();
   await harness.client.start({ dataDir: "/tmp/agent-dashboard" });
 
-  // What the store's write queue reported BEFORE it blocked: this session's
-  // write is enqueued and has never dispatched. That notice is what the
-  // dispatcher still holds while the thread that sent it is parked.
   harness.observe(WriteQueueTaskPhase.Queued, 9);
 
   const wedged = deferred<never>();
   const logs: string[] = [];
   const pending = importSessionBounded(
-    // The import itself is the thing waiting on the blocked store, so it never
-    // returns for the whole test — as it would not in production.
     harness.importerWith(() => wedged.promise),
     (message) => logs.push(message),
     makeSession({ sessionId: SESSION_ID }),
@@ -231,9 +160,6 @@ test("ISS-7256 (whitlockk): the re-arm arrives over the proxy while the store th
   );
 
   nodeTestTimers.tick(TIMEOUT_MS);
-  // Let the probe cross main → dispatcher → main. Deliberately NOT advanced past
-  // `IMPORT_EVICTION_CLASSIFY_TIMEOUT_MS`: the point is that the answer arrives
-  // on its own, not that a backstop rescued it.
   for (let turn = 0; turn < 10; turn++) {
     await new Promise((resolve) => setImmediate(resolve));
   }
@@ -258,11 +184,6 @@ test("ISS-7256 (whitlockk): the re-arm arrives over the proxy while the store th
   harness.dispose();
 });
 
-/**
- * The same path, with the mirror reporting a DISPATCHED write. The ISS-4410 wedge
- * must still trip at the first bound — a dispatcher-local answer must not become
- * a way for every timed-out session to buy extra windows.
- */
 test("ISS-7256: over the same proxy, a DISPATCHED write is not granted a re-arm", async () => {
   const harness = blockedStoreHarness();
   await harness.client.start({ dataDir: "/tmp/agent-dashboard" });

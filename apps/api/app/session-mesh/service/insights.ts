@@ -2,8 +2,11 @@ import { InsightsScope } from "@repo/api/src/types/insights";
 import { sessionMeshInsightsValidator } from "@repo/api/src/types/session-mesh";
 import { sessionMeshSavings } from "@repo/api/src/types/session-mesh-savings";
 import { Prisma, withDb } from "@repo/database";
+import { parseError } from "@repo/observability/error";
+import { log } from "@repo/observability/log";
 import { z } from "zod";
 import { FEEDBACK_EVENT_TYPE } from "../feedback-event-type";
+import { readClaireInsights } from "./claire-insights";
 import {
   readCollisionDensity,
   SESSION_MESH_COLLISION_PREDICATE,
@@ -14,7 +17,6 @@ import { readRoundTripCost } from "./round-trip-cost";
 
 const DAY_MS = 86_400_000;
 const RETENTION_DAYS = 90;
-/** Read from the canonical map so a new feedback kind cannot be silently uncounted. */
 const FEEDBACK_EVENT_TYPES = Object.values(FEEDBACK_EVENT_TYPE);
 const count = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const measurement = z.number().nonnegative().nullable();
@@ -45,7 +47,6 @@ const trendSchema = z.array(
   })
 );
 
-/** Aggregation happens in PostgreSQL: no capped sample is presented as a total. */
 export async function readSessionMeshInsights(
   organizationId: string,
   requestedWindow?: { from?: Date; to?: Date },
@@ -57,11 +58,6 @@ export async function readSessionMeshInsights(
   if (!isRetainedReportingWindow(from, to, now)) {
     throw new Error("Invalid bounded Session Mesh reporting window");
   }
-  // `first_replies` matches a request by the window its FIRST REPLY landed in, so
-  // the request itself may predate `from`. It still may not predate retention:
-  // without this bound the self-join considered every request the organization
-  // had ever recorded, which is what pushed the transaction past its 5s budget
-  // (ISS-11812). Retention is the widest the answer can legitimately reach back.
   const retainedFrom = new Date(now.getTime() - RETENTION_DAYS * DAY_MS);
   const { totals, trend } = await withDb.tx(
     async (db) => {
@@ -103,6 +99,7 @@ export async function readSessionMeshInsights(
            AND event.organization_id = ${organizationId}::uuid
            AND event.user_id = cohort.recipient_user_id
            AND event.event_type IN (${Prisma.join(FEEDBACK_EVENT_TYPES)})
+           AND event.event_type <> ${FEEDBACK_EVENT_TYPE.coordination_overhead}
            AND event.created_at BETWEEN ${retainedFrom} AND ${now}
         ), judged_totals AS (
           SELECT COUNT(DISTINCT id) FILTER (WHERE event_type = ${FEEDBACK_EVENT_TYPE.useful})::double precision AS useful,
@@ -129,14 +126,22 @@ export async function readSessionMeshInsights(
                  COUNT(*) FILTER (WHERE invalid OR minutes < 0 OR cost < 0 OR overhead < 0)::double precision AS invalid
           FROM feedback
         ), first_replies AS (
-          SELECT request.id, request.created_at AS requested_at, MIN(reply.created_at) AS replied_at
+          -- A later reply must not pull an already-answered request into the window.
+          SELECT request.id, request.created_at AS requested_at, first_reply.created_at AS replied_at
           FROM session_mesh_messages request
-          JOIN session_mesh_messages reply ON reply.reply_to_message_id = request.id AND reply.organization_id = request.organization_id AND reply.kind = 'reply'
+          JOIN LATERAL (
+            SELECT reply.created_at
+            FROM session_mesh_messages reply
+            WHERE reply.reply_to_message_id = request.id
+              AND reply.organization_id = request.organization_id
+              AND reply.kind = 'reply'
+              AND reply.created_at <= ${to}
+            ORDER BY reply.created_at
+            LIMIT 1
+          ) first_reply ON first_reply.created_at >= ${from}
           WHERE request.organization_id = ${organizationId}::uuid AND request.kind = 'request'
-            AND request.created_at BETWEEN ${retainedFrom} AND ${to} AND reply.created_at <= ${to}
+            AND request.created_at BETWEEN ${retainedFrom} AND ${to}
             ${userId ? Prisma.sql`AND request.author_user_id = ${userId}::uuid` : Prisma.empty}
-          GROUP BY request.id, request.created_at
-          HAVING MIN(reply.created_at) BETWEEN ${from} AND ${to}
         )
         SELECT participation.active, participation.eligible, deliveries.attempted, deliveries.delivered, deliveries.acknowledged,
                deliveries."recipientActions", deliveries.routed, judged_totals.useful,
@@ -170,16 +175,12 @@ export async function readSessionMeshInsights(
     },
     { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead }
   );
-  // Deliberately OUTSIDE the transaction above. This is a cost measurement over a
-  // different table; it needs no RepeatableRead consistency with the Mesh counts,
-  // and inside the transaction it spent that transaction's 5s budget (ISS-11812).
-  const [roundTripCost, collisionDensity] = await Promise.all([
+  const [roundTripCost, collisionDensity, claire] = await Promise.all([
     readRoundTripCost(organizationId, from, to, userId),
     readCollisionDensity(organizationId, from, to, userId),
+    readOptionalClaireInsights(organizationId, from, to, userId),
   ]);
   if (!totals || totals.invalidAttributions > 0) {
-    // Route errorResponse feeds the existing request-error monitor. Never turn
-    // corrupt persisted attribution into a plausible zero/savings amount.
     throw new Error("Invalid persisted Session Mesh attribution");
   }
   const judgedTotal = totals.useful + totals.notUseful + totals.cantTell;
@@ -206,22 +207,17 @@ export async function readSessionMeshInsights(
       acknowledged: totals.acknowledged,
       useful: totals.useful,
       conflictsResolved: totals.conflictsResolved,
-      // `judged` is the value ternary's own denominator, so the reporting side
-      // can say "0 judged of N delivered" instead of the untrue "0 useful".
       judged: judgedTotal,
       notUseful: totals.notUseful,
       cantTell: totals.cantTell,
       recipientActions: totals.recipientActions,
     },
-    // Multiplied over ENGAGED deliveries, not every delivery: a delivery nobody
-    // acted on saved nobody anything. `tripsSaved` has no production producer
-    // yet (ISS-11761), so it reports unknown rather than a guessed distribution
-    // — the round-trip price beside it is measured and is published regardless.
     savings: sessionMeshSavings({
       engagedDeliveries: totals.acknowledged,
       tripsSaved: { median: null, mean: null, p90: null, observations: 0 },
       costPerRoundTripUsd: roundTripCost.costPerRoundTripUsd,
     }),
+    claire,
     collisionDensity,
     requestResponseLatencyMs: totals.requestResponseLatencyMs,
     estimatedTimeSavedMinutes: totals.estimatedTimeSavedMinutes,
@@ -250,4 +246,23 @@ export async function readSessionMeshInsights(
       ],
     },
   });
+}
+
+// The claire block is optional in the response, so its failure must not take
+// down the mesh insights that do not depend on it.
+async function readOptionalClaireInsights(
+  organizationId: string,
+  from: Date,
+  to: Date,
+  userId?: string
+) {
+  try {
+    return await readClaireInsights(organizationId, from, to, userId);
+  } catch (error) {
+    log.error("session_mesh_claire_insights_failed", {
+      organizationId,
+      error: parseError(error),
+    });
+    return undefined;
+  }
 }

@@ -28,18 +28,6 @@ import {
 } from "@/lib/route-utils";
 import { batchMoveDocumentsValidator } from "../validators";
 
-/**
- * POST /documents/batch-move
- * Move multiple documents to a target project atomically.
- * Accepts an array of document IDs and a target project ID.
- *
- * DOC-36 R15 makes this route the bulk change-project implementation and R16
- * assigns that action the `write` scope. Declared below rather than left to
- * `withAnyAuth`'s method-inferred default, which resolves to the same value:
- * an inferred default is not a stated rule. Read from the shared table rather
- * than respelled, so a later scope change cannot leave the rule and the route
- * disagreeing.
- */
 export const POST = withAnyAuth<
   string[],
   typeof BatchMutationRoute.DocumentsMove
@@ -56,18 +44,16 @@ export const POST = withAnyAuth<
           return parseError;
         }
 
-        const plan = await resolveBatchSelection(body, user.organizationId);
+        const plan = await resolveBatchSelection(body, {
+          organizationId: user.organizationId,
+          viewerUserId: user.id,
+        });
         if (!plan.ok) {
           return batchSelectionErrorResponse(plan.error);
         }
 
         const transactionId = newBulkTransactionId();
         const recordReceipts = batchMoveReceiptRecorder(receipts);
-        // ISS-10993: the move and its activity receipt share ONE transaction.
-        // `withDb.tx` joins an ambient transaction, so the service's own
-        // `withDb.tx` runs on this one and a receipt that cannot be written rolls
-        // the move back with it. ISS-9579 puts the selection lock on that same
-        // transaction, ahead of the service call.
         const outcome = await withLockedBatchSelection(
           plan.value,
           user.organizationId,
@@ -104,8 +90,6 @@ export const POST = withAnyAuth<
           return successResponse(result.value.movedIds);
         }
 
-        // Same split as /artifact-links/batch-move: a missing document is 404,
-        // a missing target project is 400.
         if (result.error === Status.NotFound) {
           return notFoundResponse("Document");
         }

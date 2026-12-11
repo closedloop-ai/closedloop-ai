@@ -1,8 +1,3 @@
-/**
- * ISS-10167: the Layer 1 sidecar guard must FAIL on a planted sidecar. Runs
- * over a synthetic corpus under a temp dir — never the frozen corpus, which is
- * read-only and must never hold a sidecar even briefly.
- */
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

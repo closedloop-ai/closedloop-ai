@@ -66,8 +66,6 @@ describe("ISS-4975 deployment-event history migration", () => {
     expect(uniqueIndexes[0]).toContain(
       '"deployment_events"("organization_id", "source", "external_event_id")'
     );
-    // A nullable column in the identity would let ON CONFLICT DO NOTHING through
-    // and double-count deployments.
     for (const nullableColumn of [
       "environment_url",
       "sha",
@@ -80,10 +78,6 @@ describe("ISS-4975 deployment-event history migration", () => {
   it("creates no read index, because this migration ships no reader", async () => {
     const indexes = (await readExecutableSql()).match(ANY_INDEX_RE) ?? [];
 
-    // packages/database/AGENTS.md: an index needs a concrete CURRENT access
-    // path. The dedupe unique index has one (the ingest ON CONFLICT target);
-    // the DORA read indexes belong to the PR that adds the DORA queries, sized
-    // to the predicates those queries actually filter and order on.
     expect(indexes).toHaveLength(1);
     expect(indexes[0]).toContain("CREATE UNIQUE INDEX");
   });
@@ -95,8 +89,6 @@ describe("ISS-4975 deployment-event history migration", () => {
     expect(orgFk).toBeDefined();
     expect(orgFk).toContain('REFERENCES "organizations"("id")');
     expect(orgFk).toContain("ON DELETE CASCADE");
-    // History must survive deletion of the mutable records it describes, so no
-    // artifact/project/repository FK may be introduced.
     expect(sql.match(/ADD CONSTRAINT/g) ?? []).toHaveLength(1);
   });
 
@@ -113,10 +105,6 @@ async function readMigration(): Promise<string> {
   return await readFile(MIGRATION_PATH, "utf8");
 }
 
-/**
- * The migration with its `--` comment lines removed, so a phrase quoted inside
- * the rationale header cannot satisfy an assertion about executable SQL.
- */
 async function readExecutableSql(): Promise<string> {
   const sql = await readMigration();
   return sql

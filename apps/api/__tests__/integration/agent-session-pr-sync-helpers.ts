@@ -1,10 +1,3 @@
-/**
- * Shared real-Postgres fixtures for the desktop PR-sync integration suites
- * (FEA-2732 base sync + FEA-3917 cross-branch identity). Extracted so both
- * `agent-session-pull-request-sync.test.ts` and
- * `agent-session-pull-request-cross-branch.test.ts` reuse one seeding/sync
- * surface instead of duplicating it (AGENTS.md: shared test fixtures over copy).
- */
 import { randomUUID } from "node:crypto";
 import {
   AGENT_SESSION_SYNC_SCHEMA_VERSION,
@@ -15,6 +8,7 @@ import { ArtifactType } from "@repo/api/src/types/artifact";
 import {
   ArtifactRefRelation,
   type SyncedArtifactRef,
+  type SyncedSessionPrRef,
 } from "@repo/api/src/types/session-artifact-link";
 import { SlugPrefix } from "@repo/api/src/types/slug-prefix";
 import { withDb } from "@repo/database";
@@ -55,7 +49,6 @@ export function createComputeTarget(organizationId: string, userId: string) {
   );
 }
 
-/** A Document artifact in the project so the session attributes to a project. */
 export async function createSourceArtifact(
   organizationId: string,
   projectId: string
@@ -76,7 +69,6 @@ export async function createSourceArtifact(
   );
 }
 
-/** Seed an ACTIVE installation + one repo (App-installed repo). */
 export async function seedRepo(organizationId: string, fullName: string) {
   const suffix = randomUUID().replaceAll("-", "").slice(0, 12);
   const installation = await withDb((db) =>
@@ -112,7 +104,6 @@ export async function seedRepo(organizationId: string, fullName: string) {
   return { repositoryId: repo.id, fullName: repo.fullName };
 }
 
-/** Seed canonical public-repository authority without an App installation. */
 export function seedPublicRepo(organizationId: string, fullName: string) {
   return withDb((db) =>
     db.publicRepository.upsert({
@@ -174,6 +165,7 @@ export async function syncSession(input: {
   sourceArtifactId: string;
   externalSessionId?: string;
   artifactRefs: SyncedArtifactRef[];
+  prRefs?: SyncedSessionPrRef[];
 }): Promise<void> {
   const repositoryFullNames = new Set(
     input.artifactRefs.flatMap((ref) =>
@@ -211,6 +203,7 @@ export async function syncSession(input: {
     tokenUsageByModel: [],
     attribution: { sourceArtifactId: input.sourceArtifactId },
     artifactRefs: input.artifactRefs,
+    ...(input.prRefs ? { prRefs: input.prRefs } : {}),
   };
   await agentSessionsService.upsertSessions(
     {

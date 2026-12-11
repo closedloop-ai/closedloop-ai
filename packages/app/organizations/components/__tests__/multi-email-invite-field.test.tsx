@@ -11,11 +11,6 @@ const EMPTY_PLACEHOLDER =
   "Paste a list of emails, separated by commas or new lines";
 const NEXT_PLACEHOLDER = "Add another";
 
-/**
- * ISS-8348 acceptance criteria for the reusable composer: pasted/comma/newline
- * input with duplicates and malformed domains handled accessibly, and no
- * onboarding coupling, so Settings can mount it on its own.
- */
 describe("MultiEmailInviteField", () => {
   it("splits typed input on commas and spaces, and dedupes case-insensitively", () => {
     const onSubmit = vi.fn();
@@ -30,9 +25,6 @@ describe("MultiEmailInviteField", () => {
   });
 
   it("splits a NEWLINE-separated list pasted from a spreadsheet", () => {
-    // Newlines only ever reach this field through the clipboard: a single-line
-    // `<input>` strips CR/LF from `value` on the way in, so the paste handler is
-    // the whole newline path, not a convenience over the typed one.
     const onSubmit = vi.fn();
     render(<MultiEmailInviteField onSubmit={onSubmit} />);
 
@@ -80,8 +72,6 @@ describe("MultiEmailInviteField", () => {
       </>
     );
 
-    // The ids were module-level constants, so both labels pointed at whichever
-    // input mounted first — the collision that blocked Settings reuse.
     const inputs = screen.getAllByRole("textbox", WORK_EMAILS);
     expect(inputs).toHaveLength(2);
     const ids = inputs.map((input) => input.getAttribute("id"));
@@ -115,7 +105,6 @@ describe("MultiEmailInviteField", () => {
     fireEvent.change(input, { target: { value: "a@x.com " } });
 
     expect(screen.getByText("Invite service down")).not.toBeNull();
-    // A server rejection is not a parse error; the addresses are still valid.
     expect(input.getAttribute("aria-invalid")).toBe("false");
     expect(screen.queryByText(PARSE_ERROR)).toBeNull();
   });

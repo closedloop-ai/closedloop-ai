@@ -18,7 +18,6 @@ import {
   FIRST_PUSHED_AT,
   personKey,
   REPOSITORY,
-  readSql,
   seedBranch,
   seedExternalAuthor,
   seedPullRequest,
@@ -161,9 +160,6 @@ describe.skipIf(!keys().DATABASE_URL)(
         expect(identities.get(id)?.collaborators.people.map(personKey)).toEqual(
           people
         );
-        expect((await readSql(organizationId, id)).collaboratorKeys).toEqual(
-          people
-        );
       }
       const first = batch.results.find((item) => item.artifactId === branchId);
       const later = batch.results.find(
@@ -275,9 +271,6 @@ describe.skipIf(!keys().DATABASE_URL)(
       expect(batch.results[0]?.collaborators.people.map(personKey)).toEqual([
         closedloopKey(human.id),
       ]);
-      expect(
-        (await readSql(organizationId, branchId)).collaboratorKeys
-      ).toEqual([closedloopKey(human.id)]);
       const entry = batch.results[0];
       if (entry?.artifactType !== CollaboratorArtifactType.Branch) {
         throw new Error("Branch batch omitted its stored commenters");

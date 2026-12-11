@@ -8,25 +8,14 @@ import { SignalTypes } from "@repo/realtime-contract/signals";
 import { useRealtimeClient } from "../../../shared/realtime/realtime-provider";
 import { useCoalescedReload } from "../../../shared/realtime/use-coalesced-reload";
 import { useSignals } from "../../../shared/realtime/use-signals";
-// The comments channel is addressed by the organization's id, which the
-// current user carries; the Branch read does not.
 import { useCurrentUser } from "../../../users/hooks/use-users";
 
 export type BranchCommentsSignalRefreshProps = {
   branchId: string;
-  /** See `RealtimeChannelListener.dataLoadedAt`. */
   dataLoadedAt: () => number | undefined;
-  /** Reloads the Branch comments; resolves once the reload settles. */
   onCommentsChanged: () => Promise<unknown>;
 };
 
-/**
- * ISS-11212 (Kerensa, 2026-10-05: realtime signals only, no polling): reloads the
- * Branch comments when a thread on the branch's `comments` channel changes,
- * which is how a first-view reconcile that outlived its budget reaches an open
- * rail. Renders nothing, and joins nothing, where no realtime client is
- * mounted.
- */
 export function BranchCommentsSignalRefresh(
   props: BranchCommentsSignalRefreshProps
 ) {
@@ -63,7 +52,6 @@ function CommentsChannelSubscription({
   return null;
 }
 
-/** `null` where the channel cannot be addressed, e.g. a local branch id. */
 function branchCommentsChannel(
   organizationId: string | undefined,
   branchId: string

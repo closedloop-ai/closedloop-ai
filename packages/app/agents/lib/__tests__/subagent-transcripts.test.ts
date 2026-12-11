@@ -30,12 +30,6 @@ function file(
   };
 }
 
-/**
- * ISS-5762: the transport verbs the reconciliation caption must never use.
- * "Archived"/"uploaded" read as "moved out of view", and all three assert the
- * bytes reached a remote archive — false for a desktop-local session, whose
- * files are `Available` with `uploadedAt: null` and never left the disk.
- */
 const TRANSPORT_VERB = /archived|synced|uploaded/i;
 
 function sidechains(count: number): TranscriptAvailabilitySummary[] {
@@ -63,9 +57,6 @@ describe("resolveSubagentCount (ISS-4677)", () => {
     ).toBe(0);
   });
 
-  // The distinction the whole feature turns on: a loaded session ALWAYS has its
-  // own main agent row, so `agentCount < 1` is "the rows haven't arrived", not
-  // "zero subagents". Returning 0 here would be a confident lie.
   it("reports unknown — not zero — when the agent rows have not arrived", () => {
     expect(
       resolveSubagentCount({ agentCount: 0 } as Pick<
@@ -164,8 +155,6 @@ describe("buildSubagentTranscriptSummary (ISS-4677)", () => {
     expect(subagentTranscriptReconciliation(summary)).toBeNull();
   });
 
-  // Never invent a shortfall out of missing data: an unknown metric must not
-  // become "N of null" or a fabricated gap.
   it("invents no shortfall when the Subagents metric is unknown", () => {
     const summary = buildSubagentTranscriptSummary({
       files: [file("main"), ...sidechains(9)],
@@ -175,9 +164,6 @@ describe("buildSubagentTranscriptSummary (ISS-4677)", () => {
     expect(subagentTranscriptReconciliation(summary)).toBeNull();
   });
 
-  // "Still uploading" promises the bytes are coming. That is true ONLY of an
-  // `uploadPending` file — a failed upload, a missing row and a permanently
-  // skipped file are all "unavailable" and must not borrow the time word.
   it("counts only an in-flight upload as still uploading", () => {
     const summary = buildSubagentTranscriptSummary({
       files: [
@@ -194,11 +180,6 @@ describe("buildSubagentTranscriptSummary (ISS-4677)", () => {
     expect(summary.unavailableCount).toBe(3);
     expect(summary.readableCount).toBe(4);
     expect(hasUnreadableSubagentTranscripts(summary)).toBe(true);
-    // 8 sidechains exist but only 4 are readable, so the count clause reports
-    // the readable four against the reported eight. The count clause binds with
-    // a comma and the FILE clauses with " · ", so the three file tallies
-    // partition the population exactly (4 + 1 + 3 = 8) without the subagent
-    // count reading as a fourth peer.
     expect(subagentTranscriptReconciliation(summary)).toBe(
       "8 subagents, 4 transcripts available · 1 still uploading · 3 unavailable"
     );
@@ -228,11 +209,6 @@ describe("buildSubagentTranscriptSummary (ISS-4677)", () => {
       ],
       reportedSubagentCount: 5,
     });
-    // One readable, one unavailable: a reader adding the " · "-joined FILE
-    // clauses gets 2, which is how many sidechains there are. The 5 is bound to
-    // its own noun by a comma and is not one of those addends. Counting the
-    // failed file as readable too would report it inside both file clauses and
-    // sum to 3 of 2.
     expect(summary.readableCount).toBe(1);
     expect(subagentTranscriptReconciliation(summary)).toBe(
       "5 subagents, 1 transcript available · 1 unavailable"
@@ -246,8 +222,6 @@ describe("buildSubagentTranscriptSummary (ISS-4677)", () => {
     });
     expect(summary.excessTranscriptCount).toBe(6);
     expect(summary.missingTranscriptCount).toBe(0);
-    // Without this the header printed a confident "(9)" beside a Subagents
-    // MetricCard reading 3, with nothing reconciling the two.
     expect(shouldShowSubagentFileCount(summary)).toBe(false);
     expect(subagentTranscriptReconciliation(summary)).toBe(
       "3 subagents, 9 transcripts available"
@@ -270,8 +244,6 @@ describe("buildSubagentTranscriptSummary (ISS-4677)", () => {
       files: [file("main"), file("subagent:agent-1"), file("sidecar:notes")],
       reportedSubagentCount: 1,
     });
-    // Bucketing on "not main" would call `sidecar:notes` a sidechain, inflating
-    // the header count and deflating the shortfall — while giving it no label.
     expect(summary.subagentFiles).toHaveLength(1);
     expect(summary.otherFiles.map((entry) => entry.fileKey)).toEqual([
       "sidecar:notes",
@@ -317,9 +289,6 @@ describe("resolveSubagentCount — agent-row derivation (ISS-4677)", () => {
   });
 
   it("counts every row when the session has no main row to subtract", () => {
-    // An unhealed session whose root row was deleted keeps `agentCount` equal to
-    // `agents.length`. A blind `agentCount - 1` reported 1, while the Overview
-    // tally rendered chips for 2 — the same off-by-one, flipped in sign.
     expect(
       resolveSubagentCount({
         agentCount: 2,
@@ -370,8 +339,6 @@ describe("buildSubagentTranscriptLabels (ISS-4677)", () => {
     expect(labels.get("subagent:a1")).toBe("code-reviewer");
   });
 
-  // An ambiguous friendly label is worse than an opaque id: two chips both
-  // reading "code-reviewer" would misidentify one of the transcripts.
   it("disambiguates a colliding name instead of mixing two label systems", () => {
     const labels = buildSubagentTranscriptLabels({
       files,
@@ -381,8 +348,6 @@ describe("buildSubagentTranscriptLabels (ISS-4677)", () => {
         agent("a3", { subagentType: "explorer" }),
       ],
     });
-    // Dropping the colliding chips back to "Subagent a1" put two naming systems
-    // in one drawer; every MATCHED chip now reads the same way.
     expect(labels.get("subagent:a1")).toBe("code-reviewer a1");
     expect(labels.get("subagent:a2")).toBe("code-reviewer a2");
     expect(labels.get("subagent:a3")).toBe("explorer");
@@ -396,8 +361,6 @@ describe("buildSubagentTranscriptLabels (ISS-4677)", () => {
         ["subagent:a2", "architect"],
       ])
     );
-    // Sorting on the raw key while rendering names lands the named chips in an
-    // order the reader can see no reason for.
     expect(ordered.map((entry) => entry.fileKey)).toEqual([
       "subagent:a2",
       "subagent:a1",
@@ -420,13 +383,6 @@ describe("buildSubagentTranscriptLabels (ISS-4677)", () => {
   });
 });
 
-/**
- * ISS-5762 — the fold PARTITIONS the served files; it never bounds them.
- *
- * Sized above every row cap in the tree a future edit could plausibly reach for
- * (50, 100, 122 observed), because a fixture that fits under the cap passes
- * while the bug is live — the exact way ISS-5520 and ISS-5521 survived review.
- */
 describe("buildSubagentTranscriptSummary — completeness (ISS-5762)", () => {
   const OBSERVED_SIDECHAIN_COUNT = 122;
   const OBSERVED_REPORTED_SUBAGENTS = 72;
@@ -440,8 +396,6 @@ describe("buildSubagentTranscriptSummary — completeness (ISS-5762)", () => {
     expect(summary.subagentFiles).toHaveLength(OBSERVED_SIDECHAIN_COUNT);
     expect(summary.readableCount).toBe(OBSERVED_SIDECHAIN_COUNT);
     expect(summary.mainFiles).toHaveLength(1);
-    // The three availability buckets still partition the WHOLE population, so a
-    // cap could not hide inside a bucket either.
     expect(
       summary.readableCount + summary.pendingCount + summary.unavailableCount
     ).toBe(OBSERVED_SIDECHAIN_COUNT);
@@ -457,9 +411,6 @@ describe("buildSubagentTranscriptSummary — completeness (ISS-5762)", () => {
     expect(caption).toBe(
       `${OBSERVED_REPORTED_SUBAGENTS} subagents, ${OBSERVED_SIDECHAIN_COUNT} transcripts available`
     );
-    // "archived" is this codebase's word for "uploaded to storage", but a reader
-    // hears "moved out of view" — an admission of the silent subsetting this
-    // surface does not do.
     expect(caption).not.toMatch(TRANSPORT_VERB);
     expect(summary.excessTranscriptCount).toBe(
       OBSERVED_SIDECHAIN_COUNT - OBSERVED_REPORTED_SUBAGENTS
@@ -467,21 +418,7 @@ describe("buildSubagentTranscriptSummary — completeness (ISS-5762)", () => {
   });
 });
 
-/**
- * ISS-5762 (review follow-up) — the caption is mounted by the DESKTOP renderer
- * too, over files that were never uploaded anywhere.
- *
- * `resolveLocalTranscriptSummaries`
- * (`apps/desktop/src/main/dashboard/local-transcript-detail-gate.ts`) reports
- * each locally-readable `.jsonl` as `Available` with `uploadedAt: null` — no
- * archive identity exists, and the bytes are served off disk over the read
- * bridge rather than from S3. It does that whether or not transcript sync is
- * enabled. So any caption verb asserting the bytes reached a remote archive
- * ("synced", "archived", "uploaded") is false on exactly this shape, and the
- * mismatch branch is the only branch that renders it.
- */
 describe("subagentTranscriptReconciliation — desktop-local files (ISS-5762)", () => {
-  /** The exact summary shape the desktop main process emits. */
   function localFile(fileKey: string): TranscriptAvailabilitySummary {
     return {
       fileKey,

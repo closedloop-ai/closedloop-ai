@@ -1,13 +1,3 @@
-/**
- * ISS-10502 (#7748 review): pins the PRODUCTION `page_viewed` call site — the
- * shell's `useDesktopPageViewedEvent` wiring in `App.tsx`. The hook's own unit
- * suite drives a synthetic harness, so without this test deleting the App.tsx
- * block keeps every suite green (root AGENTS.md: a new helper owes an
- * assertion that its production caller invokes it). Chrome and route views are
- * mocked to light markers, exactly as `app-shell-live-route-switch.test.tsx`
- * does — routing/emission is under test, not the view internals.
- */
-
 import {
   OnboardingAnalyticsEvent,
   OnboardingAnalyticsPageName,
@@ -35,9 +25,6 @@ vi.mock("../components/desktop-session-expired-banner", () => ({
 }));
 vi.mock("../components/desktop-sync-prompt", () => ({
   DesktopSyncPrompt: () => null,
-}));
-vi.mock("../components/opt-in-distributions-banner", () => ({
-  OptInDistributionsBanner: () => null,
 }));
 vi.mock("../components/command-palette/command-palette", () => ({
   CommandPalette: () => null,
@@ -152,8 +139,6 @@ function pageViewedNames(capture: ReturnType<typeof vi.fn>): unknown[] {
 }
 
 describe("App shell page_viewed wiring (ISS-10502)", () => {
-  // The shell, not a first run: the guest landing replaces the shell when no
-  // first-run key is stored.
   setupReturningInstallStorage();
 
   beforeEach(() => {

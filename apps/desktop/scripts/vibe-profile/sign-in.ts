@@ -13,9 +13,9 @@ import type { DesktopSessionRecord } from "../../src/main/session/desktop-sessio
 import { dataSyncLevelToBooleans } from "../../src/shared/data-sync-level.js";
 import { E2E_DESKTOP_SETTINGS_SEED } from "../../test/e2e/helpers/e2e-desktop-settings-seed";
 import { readVibeAuthMaterial } from "./auth-material";
+import { withKeychainMode } from "./keychain-mode";
 import {
   resolveElectronBinary,
-  VIBE_UNROUTABLE_RELAY_ORIGIN,
   type VibeProfileOrigins,
   vibeProfileLaunchEnv,
 } from "./launch-env";
@@ -41,24 +41,6 @@ export type VibeSignInOrigins = VibeProfileOrigins & {
   readonly originKind: VibeOriginKind;
 };
 
-/**
- * Signs the prepared profile in to the local stack or a stage branch preview:
- *
- * 1. Refreshes the seeded session once through the Desktop's own client
- *    (`refreshDesktopSession`, PoP-signed with the profile's key). This proves
- *    the API holds the session rows for this profile's auth material (written
- *    by `stages/desktop-auth.ts` locally, or from `auth-claim` on a preview)
- *    and yields the account the record names, and it rotates the token the way
- *    every launch does.
- * 2. Encrypts the rotated record and the signing key with Electron safeStorage
- *    (`safe-storage-encrypt.mjs`) and writes them where `DesktopSessionStore`
- *    and `GatewaySigningKeyStore` read them, as the authenticated e2e fixture
- *    does (`seedAuthenticatedDesktopSession`).
- * 3. Points the profile's saved config at the origins, with the relay on an
- *    unroutable address, as control's authenticated fixture does.
- *
- * The next launch of the profile restores through the production refresh lane.
- */
 export async function signInVibeProfile(
   profileDir: string,
   origins: VibeSignInOrigins,
@@ -115,28 +97,6 @@ export async function signInVibeProfile(
   return { userId: tokens.userId, organizationId: tokens.organizationId };
 }
 
-/**
- * The settings patch control's authenticated Desktop fixture applies, with two
- * differences for a vibe profile (ISS-12135 bug 48).
- *
- * Its data sync level is Off, persisted with the connectivity flags Off
- * derives (`dataSyncLevelToBooleans`) and the seed's recorded consent answer
- * left as it is: the state the standard Electron E2E seed boots into
- * (`test/settings-migration-e2e-seed-consent.test.ts`). Neither a vibe stack
- * nor a branch preview runs a relay, and session sync names its compute target
- * from the relay's hello, so nothing from this Desktop could reach either
- * backend; Off says so, where an enabled connection to an unroutable relay left
- * the startup banner reporting a degraded cloud forever. Reads are unaffected: the renderer
- * reads the cloud whenever it is signed in and online.
- *
- * And the top-level `relayOrigin` is written beside `apiOrigin`. Without it the
- * boot migration reads a lone `apiOrigin` as a legacy relay URL, moves it into
- * `relayOrigin` and resets `apiOrigin` to the build's default.
- *
- * The seeded organization's invite spotlight is answered too (bug 50), the way
- * the seed marks the org's other onboarding done: a vibe renderer is served
- * from a new origin each launch, so its own `localStorage` answer never lasts.
- */
 export function vibeDesktopSettings(
   origins: VibeSignInOrigins,
   gatewayId: string,
@@ -149,14 +109,12 @@ export function vibeDesktopSettings(
     activeConfigId: target.configId,
     apiOrigin: origins.apiOrigin,
     inviteSpotlightAnsweredOrganizationIds: [organizationId],
-    relayOrigin: VIBE_UNROUTABLE_RELAY_ORIGIN,
     savedConfigs: [
       {
         apiOrigin: origins.apiOrigin,
         gatewayId,
         id: target.configId,
         name: target.configName ?? origins.apiOrigin,
-        relayOrigin: VIBE_UNROUTABLE_RELAY_ORIGIN,
         webAppOrigin: origins.webOrigin,
       },
     ],
@@ -186,14 +144,6 @@ async function refreshSeededSession(
   return result.value;
 }
 
-/**
- * A dev API compiles a route on its first request, and a preview's function
- * may start cold; either can outlast the Desktop client's request timeout. A
- * refresh that times out client-side but completes on the server rotates the
- * token out from under this profile, and presenting the old one again revokes
- * the whole family, so the route is woken first by a request with no effect
- * (GET on a POST-only route).
- */
 async function warmRefreshRoute(
   apiOrigin: string,
   timeoutMs: number
@@ -255,16 +205,6 @@ function encryptWithSafeStorage(
   });
 }
 
-/**
- * The safe-storage helper's Electron arguments (ISS-12043). On Linux they lead
- * with `--no-sandbox`, as Playwright's Electron loader does for every Desktop
- * E2E launch, because a CI runner's `chrome-sandbox` is not root-owned with
- * mode 4755 and Electron aborts before the helper runs. They also select
- * basic_text, the backend the walk's Playwright launch decrypts with (its
- * loader appends `--password-store=basic`); a headless keyring has no default
- * collection, and creating one opens a prompt nobody answers. The helper
- * enables plain-text encryption itself (`safe-storage-encrypt.mjs`).
- */
 export function safeStorageHelperArgs(
   helper: string,
   launchArgs: readonly string[],
@@ -272,7 +212,7 @@ export function safeStorageHelperArgs(
 ): string[] {
   const linux =
     platform === "linux" ? ["--no-sandbox", "--password-store=basic"] : [];
-  return [...linux, helper, ...launchArgs];
+  return [...linux, helper, ...withKeychainMode(launchArgs, platform)];
 }
 
 type SignInTarget = {
@@ -283,12 +223,6 @@ type SignInTarget = {
   readonly refreshFailureHint: string;
 };
 
-/**
- * Per origin kind. The loopback entry is what `sign-in` always wrote. A
- * preview gets its own saved-config id so a profile never mistakes one for
- * the other, and a shorter warmup: nothing compiles there, so a minute without
- * an answer means the preview is not serving.
- */
 const SIGN_IN_TARGET: Record<VibeOriginKind, SignInTarget> = {
   [VibeOriginKind.Loopback]: {
     configId: "vibe-local-stack",
@@ -308,13 +242,11 @@ const SIGN_IN_TARGET: Record<VibeOriginKind, SignInTarget> = {
   },
 };
 
-/** Data sync level Off and the three connectivity flags it derives. */
 function vibeSyncOff(): Record<string, unknown> {
   const off = dataSyncLevelToBooleans(DataSyncLevel.Off);
   return {
     dataSyncLevel: DataSyncLevel.Off,
     cloudConnectionEnabled: off.cloudConnectionEnabled,
-    cloudCommandsPaused: off.cloudCommandsPaused,
     transcriptSyncEnabled: off.transcriptSyncEnabled,
   };
 }

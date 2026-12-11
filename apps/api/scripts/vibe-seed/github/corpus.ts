@@ -4,12 +4,6 @@ import { readStoreLinks, type StoreLink } from "./store-links";
 import type { PullRequestFacts, PullRequestFactsLookup } from "./store-refs";
 import { type BranchWork, branchWorkKey, readBranchWork } from "./store-work";
 
-/**
- * ISS-12017: the golden store's GitHub-side story, read once per stage: every
- * resolvable branch, pull request, and commit link, and the work each pushed
- * branch carries. Deterministic for a given store and `now`, so the stages
- * that read it separately agree.
- */
 export type GoldenGitHubCorpus = {
   readonly storePath: string;
   readonly links: readonly StoreLink[];
@@ -33,7 +27,6 @@ export function readGoldenGitHubCorpus(
   return { storePath, links, work: readBranchWork(storePath, links, shift) };
 }
 
-/** The work recorded for one branch, by repository and branch name. */
 export function branchWorkFor(
   corpus: GoldenGitHubCorpus,
   repositoryFullName: string,
@@ -42,7 +35,6 @@ export function branchWorkFor(
   return corpus.work.get(branchWorkKey(repositoryFullName, branchName));
 }
 
-/** The derived facts of every pull request a golden session opened. */
 export function pullRequestFactsLookup(
   corpus: GoldenGitHubCorpus
 ): PullRequestFactsLookup {

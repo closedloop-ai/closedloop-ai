@@ -1,6 +1,7 @@
 import { ResetConnection } from "@hocuspocus/common";
 import { HocuspocusProvider } from "@hocuspocus/provider";
 import type { Server } from "@hocuspocus/server";
+import { DOCUMENT_FRAGMENT_FIELD } from "@repo/document-schema/collaboration-field";
 import { createInternalOidcVerifier } from "@repo/http-service/internal-oidc";
 import {
   createOidcFixture,
@@ -13,7 +14,6 @@ import {
   DocSyncInternalErrorCode,
   docSyncDocumentPath,
 } from "@repo/realtime-contract/doc-sync-internal";
-import { generateDocumentRoomId } from "@repo/realtime-contract/document-room";
 import { RealtimeErrorCode } from "@repo/realtime-contract/error-codes";
 import { GrantAccess } from "@repo/realtime-contract/grants";
 import type pg from "pg";
@@ -44,9 +44,8 @@ import { MIGRATIONS_DIR, runMigrations } from "../storage/migrate";
 import {
   DOCUMENT_NAME,
   documentToken,
-  ORG,
   PUBLIC_KEYS,
-} from "./auth/test-tokens";
+} from "../test-support/test-tokens";
 import { integrationPg } from "./integration/integration-env";
 import {
   createTestSchema,
@@ -58,7 +57,6 @@ import { appendParagraph, documentState } from "./support/documents";
 const UNLOAD_DEADLINE_MS = 200;
 const AUTH_TIMEOUT_MS = 5000;
 
-/** While `hold` is set, the real token verify waits on `release` after calling `started`. */
 const authorizeGate = vi.hoisted(
   (): { hold?: { started: () => void; release: Promise<void> } } => ({})
 );
@@ -88,7 +86,6 @@ let fixture: OidcFixture;
 const servers: Started[] = [];
 const providers: HocuspocusProvider[] = [];
 
-/** Real token authentication, so a deleted document's refusal is the production one. */
 async function startServer(storage: DocumentStorage): Promise<Started> {
   const { server, shutdown } = createDocSyncServer(
     {
@@ -232,7 +229,6 @@ describe.skipIf(!integrationPg)("the delete command", () => {
       async () => (await loadDocumentState(pool, DOCUMENT_NAME)) !== null,
       "the first edit to be stored"
     );
-    // Inside the 2 s debounce: this edit is pending when the delete arrives.
     await editAndSync(editor.provider, "pending at the delete");
 
     const response = await call(port, "DELETE", pathOf(DOCUMENT_NAME));
@@ -324,25 +320,21 @@ describe.skipIf(!integrationPg)("the delete command", () => {
 
     const response = await deleting;
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ deleted: true, wasLoaded: true });
+    expect(await response.json()).toEqual({ deleted: false, wasLoaded: true });
     await shutdown();
     await expect(loadDocumentState(pool, DOCUMENT_NAME)).resolves.toBeNull();
   });
 
   it("unloads and deletes a document whose stores fail forever", async () => {
     const pool = testPool();
-    const real = pgDocumentStorage(testPool());
-    let failing = false;
     let failedStores = 0;
     const { server, port, shutdown } = await startServer({
-      ...real,
-      store: (name, state) => {
-        if (!failing) {
-          return real.store(name, state);
-        }
-        failedStores += 1;
-        return Promise.reject(new Error("store unavailable"));
-      },
+      ...pgDocumentStorage(testPool()),
+      store: (name, state) =>
+        saveDocumentState(pool, name, state).catch((error: unknown) => {
+          failedStores += 1;
+          throw error;
+        }),
     });
     const editor = connect(port, await documentToken(GrantAccess.Write));
     await editor.authentication;
@@ -351,7 +343,7 @@ describe.skipIf(!integrationPg)("the delete command", () => {
       async () => (await loadDocumentState(pool, DOCUMENT_NAME)) !== null,
       "the first edit to be stored"
     );
-    failing = true;
+    await pool.query(REFUSE_DOCUMENT_STATE_WRITES);
     await editAndSync(editor.provider, "never stored");
     await waitFor(() => failedStores > 0, "a store to fail");
 
@@ -380,38 +372,6 @@ describe.skipIf(!integrationPg)("the delete command", () => {
     });
   });
 
-  it("lists stored names across two pages", async () => {
-    const pool = testPool();
-    const names = ["PLN-1", "PLN-2", "PLN-3"].map((slug) =>
-      generateDocumentRoomId(ORG, slug)
-    );
-    for (const name of names) {
-      await saveDocumentState(pool, name, documentState(name));
-    }
-    const { port } = await startServer(pgDocumentStorage(testPool()));
-
-    const first = await call(
-      port,
-      "GET",
-      `${DOC_SYNC_INTERNAL_DOCUMENTS_PATH}?limit=2`
-    );
-    const firstPage = await first.json();
-    const second = await call(
-      port,
-      "GET",
-      `${DOC_SYNC_INTERNAL_DOCUMENTS_PATH}?limit=2&after=${encodeURIComponent(firstPage.nextAfter)}`
-    );
-
-    expect(firstPage).toEqual({
-      names: names.slice(0, 2),
-      nextAfter: names[1],
-    });
-    expect(await second.json()).toEqual({
-      names: names.slice(2),
-      nextAfter: null,
-    });
-  });
-
   it("answers 503 unload_timeout while an open direct connection holds the document, and keeps the row", async () => {
     const pool = testPool();
     await saveDocumentState(pool, DOCUMENT_NAME, documentState("held open"));
@@ -429,4 +389,137 @@ describe.skipIf(!integrationPg)("the delete command", () => {
     ).resolves.not.toBeNull();
     await holder.disconnect();
   });
+
+  it("refuses the store and the connections of a second process that never saw the delete", async () => {
+    const pool = testPool();
+    const deleting = await startServer(pgDocumentStorage(testPool()));
+    const real = pgDocumentStorage(testPool());
+    const stores: Promise<void>[] = [];
+    const holding = await startServer({
+      ...real,
+      store: (name, state) => {
+        const stored = real.store(name, state);
+        stores.push(stored);
+        return stored;
+      },
+    });
+    const token = await documentToken(GrantAccess.Write);
+    const editor = connect(holding.port, token);
+    await editor.authentication;
+    await editAndSync(editor.provider, "stored before the delete");
+    await waitFor(
+      async () => (await loadDocumentState(pool, DOCUMENT_NAME)) !== null,
+      "the first edit to be stored"
+    );
+
+    const response = await call(deleting.port, "DELETE", pathOf(DOCUMENT_NAME));
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ deleted: true, wasLoaded: false });
+    const storesBeforeEdit = stores.length;
+    await editAndSync(editor.provider, "edited on the other process");
+    await waitFor(
+      () => stores.length > storesBeforeEdit,
+      "the second process to store the edit"
+    );
+    await Promise.all(stores);
+    await expect(loadDocumentState(pool, DOCUMENT_NAME)).resolves.toBeNull();
+
+    const latecomer = connect(holding.port, token);
+    await expect(latecomer.authentication).resolves.toEqual({
+      authenticated: false,
+      reason: RealtimeErrorCode.Unauthorized,
+    });
+    await holding.shutdown();
+    await expect(loadDocumentState(pool, DOCUMENT_NAME)).resolves.toBeNull();
+  });
+
+  it("fetches nothing on a second process while the delete that tombstoned the name keeps its row", async () => {
+    const pool = testPool();
+    await saveDocumentState(pool, DOCUMENT_NAME, documentState("held open"));
+    const deleting = await startServer(pgDocumentStorage(testPool()));
+    const other = await startServer(pgDocumentStorage(testPool()));
+    const holder =
+      await deleting.server.hocuspocus.openDirectConnection(DOCUMENT_NAME);
+
+    const response = await call(deleting.port, "DELETE", pathOf(DOCUMENT_NAME));
+
+    expect(response.status).toBe(503);
+    await expect(
+      loadDocumentState(pool, DOCUMENT_NAME)
+    ).resolves.not.toBeNull();
+    const opened =
+      await other.server.hocuspocus.openDirectConnection(DOCUMENT_NAME);
+    expect(
+      opened.document?.getXmlFragment(DOCUMENT_FRAGMENT_FIELD).length
+    ).toBe(0);
+    await opened.disconnect();
+    const text = await call(
+      other.port,
+      "GET",
+      pathOf(DOCUMENT_NAME, DocSyncDocumentCommand.Text)
+    );
+    expect(text.status).toBe(410);
+    await holder.disconnect();
+  });
+
+  it("still refuses a deleted document after a restart", async () => {
+    const pool = testPool();
+    await saveDocumentState(pool, DOCUMENT_NAME, documentState("deleted"));
+    const before = await startServer(pgDocumentStorage(testPool()));
+    const response = await call(before.port, "DELETE", pathOf(DOCUMENT_NAME));
+    expect(response.status).toBe(200);
+    await before.shutdown();
+
+    const restarted = await startServer(pgDocumentStorage(testPool()));
+
+    const latecomer = connect(
+      restarted.port,
+      await documentToken(GrantAccess.Write)
+    );
+    await expect(latecomer.authentication).resolves.toEqual({
+      authenticated: false,
+      reason: RealtimeErrorCode.Unauthorized,
+    });
+    const opened =
+      await restarted.server.hocuspocus.openDirectConnection(DOCUMENT_NAME);
+    await opened.transact((document) =>
+      appendParagraph(document, "written after the restart")
+    );
+    await opened.disconnect();
+    await expect(loadDocumentState(pool, DOCUMENT_NAME)).resolves.toBeNull();
+    const cleared = await call(
+      restarted.port,
+      "POST",
+      pathOf(DOCUMENT_NAME, DocSyncDocumentCommand.Clear)
+    );
+    expect(cleared.status).toBe(410);
+  });
+
+  it("refuses a delete of a malformed name 400 and tombstones nothing", async () => {
+    const pool = testPool();
+    const { port } = await startServer(pgDocumentStorage(testPool()));
+
+    const response = await call(
+      port,
+      "DELETE",
+      `${DOC_SYNC_INTERNAL_DOCUMENTS_PATH}/not-a-room-id`
+    );
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      code: DocSyncInternalErrorCode.InvalidDocumentName,
+    });
+    const { rows } = await pool.query<{ count: number }>(
+      "SELECT count(*)::int AS count FROM deleted_document"
+    );
+    expect(rows).toEqual([{ count: 0 }]);
+  });
 });
+
+const REFUSE_DOCUMENT_STATE_WRITES = `
+  CREATE FUNCTION refuse_document_state_write() RETURNS trigger
+    LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'store unavailable'; END $$;
+  CREATE TRIGGER refuse_document_state_write
+    BEFORE INSERT OR UPDATE ON document_state
+    FOR EACH ROW EXECUTE FUNCTION refuse_document_state_write();`;

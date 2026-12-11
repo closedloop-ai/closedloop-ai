@@ -1,9 +1,3 @@
-/**
- * ISS-11212 (PLN-2121 Step 5, production wiring): each unified route file,
- * through its handler and the service's request adapter, resolves its target
- * and calls its command with the parsed input. The commands and the target
- * resolvers are mocked; the routes, handlers and adapter are real.
- */
 import {
   CommentSurface,
   ThreadSource,
@@ -133,7 +127,6 @@ const anchor = {
   endOffset: 8,
 };
 
-/** What a command receives from the adapter besides the parsed input. */
 const actor = {
   viewer,
   target,
@@ -225,8 +218,9 @@ describe("POST /artifacts/:id/comments/threads", () => {
     vi.mocked(createThread).mockResolvedValue(Result.ok(thread));
     const body = {
       anchor,
-      body: "note",
+      body: "@Ann note",
       mentions: [USER_ID],
+      mentionRanges: [{ userId: USER_ID, start: 0, end: 4 }],
       surface: CommentSurface.SessionDetail,
       kind: TraceCommentKind.ParsingBug,
       clientId: "client-1",
@@ -304,7 +298,12 @@ describe("thread routes", () => {
 
   it("POST .../replies resolves the thread, then replies with the parsed body", async () => {
     vi.mocked(reply).mockResolvedValue(Result.ok(thread));
-    const body = { body: "reply", mentions: [USER_ID], clientId: "client-2" };
+    const body = {
+      body: "@Ann reply",
+      mentions: [USER_ID],
+      mentionRanges: [{ userId: USER_ID, start: 0, end: 4 }],
+      clientId: "client-2",
+    };
 
     const response = await call(replyRoute, {
       path: `/comments/threads/${THREAD_ID}/replies`,
@@ -405,7 +404,12 @@ describe("comment routes", () => {
 
   it("PATCH resolves the comment's artifact, then edits against the expected revision", async () => {
     vi.mocked(editComment).mockResolvedValue(Result.ok(thread));
-    const body = { body: "edited", mentions: [], expectedRevision: 2 };
+    const body = {
+      body: "@Ann edited",
+      mentions: [USER_ID],
+      mentionRanges: [{ userId: USER_ID, start: 0, end: 4 }],
+      expectedRevision: 2,
+    };
 
     const response = await call(editCommentRoute, {
       path,

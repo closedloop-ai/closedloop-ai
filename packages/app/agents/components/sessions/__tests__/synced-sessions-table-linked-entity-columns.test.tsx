@@ -26,32 +26,11 @@ import { renderWithFlags } from "./synced-sessions-table.test-helpers";
 
 vi.mock("@repo/design-system/components/ui/tooltip", () => tooltipMockModule);
 
-/**
- * FEA-4209 / FEA-4210: the `Projects` and `Linked issues` columns.
- *
- * Cells are located by `data-column-id`, never by header text or accessible
- * name. Every Sessions header cell carries a reorder grip, so a
- * header's accessible name is NOT its label, and matching on it silently reads
- * the wrong track.
- */
-
 const SESSION_NAME = "Linked entity row";
 const ORG_SLUG = "acme";
-/** Comfortably above `CARD_FALLBACK_BREAKPOINT` (768), so the grid path renders. */
 const GRID_CONTAINER_WIDTH_PX = 1200;
-/**
- * Enough `FEA-####` chips that the measured fit cannot show them all at
- * {@link GRID_CONTAINER_WIDTH_PX} — the estimate is ~90px per chip, so a dozen
- * is already past it and twenty leaves no doubt.
- */
 const OVERFLOWING_ISSUE_COUNT = 20;
-/**
- * `pl-3` (12) + `pr-3` (12) on a grid body cell — see `GridTableCell`. ISS-5812
- * removed the extra `pl-9` grip lane a reorderable column used to carry, so a
- * reorderable cell spends the same 24px as any other.
- */
 const GRID_CELL_PADDING_PX = 24;
-/** The overflow control names what it hides, rather than announcing a bare count. */
 const OVERFLOW_NAME_REGEX = /^\d+ more issues: FEA-/;
 
 let restoreContainerWidth: (() => void) | null = null;
@@ -85,10 +64,6 @@ function renderTable(
     linkedArtifacts?: SessionLinkedArtifact[];
     project?: { id: string; name: string; slug: string | null } | null;
     optIn?: boolean;
-    /**
-     * Pins the layout instead of depending on an unmeasured container:
-     * `expanded` is always the grid, `compact` always the card fallback.
-     */
     mode?: GridTableMode;
   }> = {}
 ) {
@@ -136,19 +111,12 @@ describe("Sessions table — linked-entity columns (FEA-4209 / FEA-4210)", () =>
     expect(
       screen.getByText(SESSIONS_PROJECTS_COLUMN_LABEL)
     ).toBeInTheDocument();
-    // The VALUE, in the right track — not merely "rendered somewhere".
     expect(cellFor(SESSIONS_PROJECTS_COLUMN_ID)).toHaveTextContent(
       "Platform Core"
     );
   });
 
   it("discloses a project name in full even though the track truncates it", () => {
-    // A contract ISS-12454 changed the MECHANISM of, not the substance: the name
-    // renders in a `truncate` span inside a narrow track, so a long one is
-    // clipped, and BOTH halves of the disclosure have to survive the move off
-    // the chip — the tooltip for whoever is looking at it, the accessible name
-    // for whoever is not. Asserting only the second is what let the first go
-    // missing in this change's first draft (design pass, note 2).
     const longName = "Platform Core Infrastructure and Developer Tooling";
     renderTable({ project: { id: "project-1", name: longName, slug: null } });
 
@@ -162,13 +130,6 @@ describe("Sessions table — linked-entity columns (FEA-4209 / FEA-4210)", () =>
   });
 
   it("keeps the sentinel on an UNFILED session AND makes it a control", () => {
-    // Both, not either — the dichotomy this case was first written with ("picker
-    // OR empty cell") was wrong, and the sibling editable cells in this same
-    // grid already settle it: `EntityTagsCell` and `ArtifactPriorityEditor` put
-    // the dash INSIDE the button, so the column keeps stating the fact and is
-    // still actionable. A column of "Select project…" down every unfiled row is
-    // a list of instructions where a list of values belongs (design pass, note
-    // 3).
     renderTable({ project: null });
 
     const cell = cellFor(SESSIONS_PROJECTS_COLUMN_ID);
@@ -183,8 +144,6 @@ describe("Sessions table — linked-entity columns (FEA-4209 / FEA-4210)", () =>
     expect(screen.getByText(SESSIONS_ISSUES_COLUMN_LABEL)).toBeInTheDocument();
     const cell = cellFor(SESSIONS_ISSUES_COLUMN_ID);
     expect(cell).toHaveTextContent("FEA-654");
-    // Content AND destination. A chip that "renders" proves nothing if the
-    // resolver returned the wrong route, or no route at all.
     const link = cell.querySelector("a");
     expect(link).not.toBeNull();
     expect(link).toHaveAttribute("href", `/${ORG_SLUG}/issues/FEA-654`);
@@ -203,9 +162,6 @@ describe("Sessions table — linked-entity columns (FEA-4209 / FEA-4210)", () =>
 
     const cell = cellFor(SESSIONS_ISSUES_COLUMN_ID);
     expect(cell).toHaveTextContent("FEA-654");
-    // A column headed "Linked issues" that lists a PRD is a mislabel, not a
-    // bonus. Asserted on the CELL, so a PRD rendered in some other column does
-    // not fail this and a PRD rendered here cannot pass it.
     expect(cell).not.toHaveTextContent("PRD-557");
     expect(cell).not.toHaveTextContent("PLN-1034");
   });
@@ -213,7 +169,6 @@ describe("Sessions table — linked-entity columns (FEA-4209 / FEA-4210)", () =>
   it("renders an inert chip, not a dead link, when no route resolves for an issue", () => {
     renderWithFlags(
       <SyncedSessionsTable
-        // No `getIssueHref`: the host could not resolve a destination.
         getSessionHref={(item) => `/sessions/${item.id}`}
         items={[
           createAgentSessionListItemFixture({
@@ -232,10 +187,6 @@ describe("Sessions table — linked-entity columns (FEA-4209 / FEA-4210)", () =>
   });
 
   it("names every hidden issue on the overflow control rather than announcing a bare count", () => {
-    // A measured width, via the shared shim, so the fit is exercised against a
-    // real number rather than jsdom's absent layout — and comfortably above
-    // `CARD_FALLBACK_BREAKPOINT`, because the card path is deliberately uncapped
-    // and would render no counter at all.
     restoreContainerWidth = stubContainerWidthPx(GRID_CONTAINER_WIDTH_PX);
     const slugs = Array.from(
       { length: OVERFLOWING_ISSUE_COUNT },
@@ -247,16 +198,10 @@ describe("Sessions table — linked-entity columns (FEA-4209 / FEA-4210)", () =>
       ),
     });
 
-    // A real `<button>`, reachable by keyboard and touch — not a hover-only
-    // secret on a role-less span.
     const overflow = screen.getByTestId(SESSION_LINKED_ISSUES_OVERFLOW_TEST_ID);
     expect(overflow.tagName).toBe("BUTTON");
     const accessibleName = overflow.getAttribute("aria-label") ?? "";
-    // `+N` announced alone is not a fact anybody can act on, so the control's
-    // own name lists what it is hiding.
     expect(accessibleName).toMatch(OVERFLOW_NAME_REGEX);
-    // The LAST slug cannot have fitted, so it must be named by the control and
-    // must not also be sitting in the row as a visible chip.
     const lastSlug = slugs.at(-1) ?? "";
     expect(accessibleName).toContain(lastSlug);
     expect(
@@ -266,11 +211,6 @@ describe("Sessions table — linked-entity columns (FEA-4209 / FEA-4210)", () =>
   });
 
   it("floors both tracks wide enough to hold a chip AND its overflow counter", () => {
-    // The floor's whole job. A grid body cell spends `pl-3` (12) + `pr-3` (12)
-    // = 24px before any content (ISS-5812 removed the extra `pl-9` grip lane a
-    // reorderable cell used to carry). Subtracting the wrong padding is what
-    // made the first draft of this floor 30px short, so the check runs the real
-    // arithmetic instead of restating a number.
     const contentBoxPx =
       SESSIONS_LINKED_ENTITY_COLUMN_MIN_WIDTH_PX - GRID_CELL_PADDING_PX;
     expect(contentBoxPx).toBeGreaterThanOrEqual(
@@ -279,17 +219,6 @@ describe("Sessions table — linked-entity columns (FEA-4209 / FEA-4210)", () =>
   });
 
   it("clips the capped grid track but WRAPS the uncapped card track", () => {
-    // The card path is uncapped: every chip lands in `visible` and no `+N`
-    // renders, so there is no overflow control left to reach a clipped chip by.
-    // Keeping the grid track's single-line `overflow-hidden` there made every
-    // chip past the card field's width unreachable — the defect this pairs
-    // against.
-    //
-    // jsdom has no layout, so the clipping itself is unobservable; the layout
-    // RULES are the falsifiable part. Both modes are asserted so neither
-    // absence can pass vacuously: `overflow-hidden` must be present on the grid
-    // track for its absence on the card track to mean anything, and `flex-wrap`
-    // must be absent on the grid track for its presence on the card track to.
     const slugs = Array.from(
       { length: OVERFLOWING_ISSUE_COUNT },
       (_unused, index) => `FEA-${9900 + index}`
@@ -311,9 +240,6 @@ describe("Sessions table — linked-entity columns (FEA-4209 / FEA-4210)", () =>
     const cardTrack = screen.getByTestId(trackTestId);
     expect(cardTrack.className).toContain("flex-wrap");
     expect(cardTrack.className).not.toContain("overflow-hidden");
-    // The premise of the whole assertion: the card mode really did render
-    // uncapped, so no `+N` exists and wrapping is the only way any of these
-    // links stays reachable.
     expect(
       screen.queryByTestId(SESSION_LINKED_ISSUES_OVERFLOW_TEST_ID)
     ).toBeNull();
@@ -323,10 +249,6 @@ describe("Sessions table — linked-entity columns (FEA-4209 / FEA-4210)", () =>
   });
 
   it("bounds the overflow popover to the room Radix measured, so its tail is reachable", () => {
-    // `linkedArtifacts` is not a handful in the tail — the projection test
-    // carries 27 — and an unbounded list runs past the viewport and strands the
-    // links below the fold, which is the exact unreachability the popover exists
-    // to fix.
     restoreContainerWidth = stubContainerWidthPx(GRID_CONTAINER_WIDTH_PX);
     renderTable({
       linkedArtifacts: Array.from(
@@ -339,9 +261,6 @@ describe("Sessions table — linked-entity columns (FEA-4209 / FEA-4210)", () =>
     fireEvent.click(trigger);
 
     const panel = screen.getByRole("dialog");
-    // Both halves, because either alone is inert: a max-height that never
-    // scrolls just hides the tail, and a scroll container with no bound never
-    // scrolls.
     expect(panel.className).toContain(
       "max-h-(--radix-popover-content-available-height)"
     );
@@ -349,9 +268,6 @@ describe("Sessions table — linked-entity columns (FEA-4209 / FEA-4210)", () =>
   });
 
   it("renders neither column for a host that did not opt in, even with the flag on", () => {
-    // The desktop Sessions list: its local producer emits neither `project` nor
-    // `linkedArtifacts`, so it must not grow two tracks of em dashes when the
-    // Labs toggle for the shared key is flipped.
     renderTable({
       linkedArtifacts: [issue("artifact-1", "FEA-654")],
       optIn: false,

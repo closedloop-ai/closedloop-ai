@@ -7,7 +7,6 @@ import {
   type ProjectArtifactPlacementGroupField as ProjectArtifactPlacementGroupFieldValue,
 } from "./project-artifact-placement.ts";
 
-/** Whether an artifact kind owns the field written by a board lane move. */
 export function projectArtifactTypeSupportsGroupField(
   type: ArtifactTypeValue | undefined,
   field: ProjectArtifactPlacementGroupFieldValue
@@ -35,8 +34,13 @@ const PROJECT_ARTIFACT_GROUP_AUTHORITY: Record<
     [ProjectArtifactPlacementGroupField.Status]: false,
   },
   [ArtifactType.Session]: {
-    [ProjectArtifactPlacementGroupField.AssigneeId]: true,
+    [ProjectArtifactPlacementGroupField.AssigneeId]: false,
     [ProjectArtifactPlacementGroupField.Priority]: true,
+    [ProjectArtifactPlacementGroupField.Status]: false,
+  },
+  [ArtifactType.StorybookStory]: {
+    [ProjectArtifactPlacementGroupField.AssigneeId]: false,
+    [ProjectArtifactPlacementGroupField.Priority]: false,
     [ProjectArtifactPlacementGroupField.Status]: false,
   },
 };

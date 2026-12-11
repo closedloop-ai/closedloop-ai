@@ -16,9 +16,8 @@
  * bucket. `bucket_width=1d` matches the reconciliation day grain.
  *
  * Auth is the org Admin key in the `x-api-key` header plus `anthropic-version`;
- * the key never appears in the URL. Pagination follows `next_page`; if the page
- * count would exceed the cap we throw rather than return a partial (and thus
- * understated) bill that would manufacture false drift.
+ * the key never appears in the URL. Pagination follows `next_page` until the
+ * vendor reports no more pages.
  */
 import {
   type AdminFetchLike,
@@ -31,35 +30,29 @@ import {
   requestAdminJson,
   utcDayFromRfc3339,
   type VendorBilledEntry,
+  walkAdminPages,
 } from "./admin-billing.js";
 
 const COST_REPORT_URL = `https://${ANTHROPIC_API_HOST}/v1/organizations/cost_report`;
 const ANTHROPIC_VERSION = "2023-06-01";
-/** Time buckets (days) requested per page. Pagination covers longer windows. */
+
 const BUCKET_LIMIT = 31;
-/** Hard cap on pages to prevent an unbounded loop; exceeding it is an error. */
-const DEFAULT_MAX_PAGES = 100;
 
 export type AnthropicAdminClientOptions = {
-  /** Org Admin key (`sk-ant-admin…`). Sent only in the x-api-key header. */
   apiKey: string;
-  /** Injectable fetch for tests; defaults to global fetch. */
+
   fetch?: AdminFetchLike;
-  /** Pagination safety cap (default 100). */
-  maxPages?: number;
 };
 
 export type AnthropicCostReportQuery = {
-  /** Inclusive lower bound, RFC 3339 (e.g. `2026-05-01T00:00:00Z`). */
   startingAt: string;
-  /** Exclusive upper bound, RFC 3339. Optional. */
+
   endingAt?: string;
 };
 
 export class AnthropicAdminClient {
   private readonly apiKey: string;
   private readonly fetchImpl: AdminFetchLike;
-  private readonly maxPages: number;
 
   constructor(options: AnthropicAdminClientOptions) {
     if (options.apiKey.trim().length === 0) {
@@ -67,48 +60,32 @@ export class AnthropicAdminClient {
     }
     this.apiKey = options.apiKey;
     this.fetchImpl = options.fetch ?? DEFAULT_ADMIN_FETCH;
-    this.maxPages = options.maxPages ?? DEFAULT_MAX_PAGES;
   }
 
-  /**
-   * Fetch the full cost report for the window, following pagination. Returns one
-   * VendorBilledEntry per result row (the worker aggregates per day×model).
-   */
   async fetchCostReport(
     query: AnthropicCostReportQuery
   ): Promise<VendorBilledEntry[]> {
-    const entries: VendorBilledEntry[] = [];
-    let page: string | undefined;
-    for (let pageCount = 0; pageCount < this.maxPages; pageCount += 1) {
-      const url = this.buildUrl(query, page);
-      assertAllowedAdminHost(url, ANTHROPIC_API_HOST);
-      const payload = await requestAdminJson(
-        url,
-        {
-          "x-api-key": this.apiKey,
-          "anthropic-version": ANTHROPIC_VERSION,
-          "content-type": "application/json",
-        },
-        this.fetchImpl,
-        "Anthropic"
-      );
-      const parsed = parseCostReportPage(payload);
-      entries.push(...parsed.entries);
-      if (!parsed.hasMore) {
-        return entries;
-      }
-      // has_more is true: a missing/non-string cursor means we cannot fetch the
-      // rest, so returning now would silently understate the bill. Fail loud on
-      // the malformed (untrusted) payload instead.
-      if (!parsed.nextPage) {
-        throw new Error(
-          "Anthropic cost report claimed more pages (has_more) but returned no page cursor; aborting to avoid a partial (understated) bill"
+    return await walkAdminPages(
+      {
+        subject: "Anthropic cost report",
+        partialResult: "a partial (understated) bill",
+      },
+      async (page, signal) => {
+        const url = this.buildUrl(query, page);
+        assertAllowedAdminHost(url, ANTHROPIC_API_HOST);
+        const payload = await requestAdminJson(
+          url,
+          {
+            "x-api-key": this.apiKey,
+            "anthropic-version": ANTHROPIC_VERSION,
+            "content-type": "application/json",
+          },
+          this.fetchImpl,
+          "Anthropic",
+          signal
         );
+        return parseCostReportPage(payload);
       }
-      page = parsed.nextPage;
-    }
-    throw new Error(
-      "Anthropic cost report exceeded the page cap; aborting to avoid a partial (understated) bill"
     );
   }
 
@@ -119,7 +96,7 @@ export class AnthropicAdminClient {
       url.searchParams.set("ending_at", query.endingAt);
     }
     url.searchParams.set("bucket_width", "1d");
-    // Bracketed array param (verified): groups results so each carries a model.
+
     url.searchParams.append("group_by[]", "description");
     url.searchParams.set("limit", String(BUCKET_LIMIT));
     if (page) {
@@ -129,7 +106,6 @@ export class AnthropicAdminClient {
   }
 }
 
-/** Parse one cost_report page into normalized entries; strict about money. */
 function parseCostReportPage(payload: unknown): ParsedBillingPage {
   const root = asRecord(payload);
   if (!(root && Array.isArray(root.data))) {
@@ -137,7 +113,7 @@ function parseCostReportPage(payload: unknown): ParsedBillingPage {
       "Anthropic cost report: malformed response (missing data[])"
     );
   }
-  const entries: VendorBilledEntry[] = [];
+  const items: VendorBilledEntry[] = [];
   for (const bucketRaw of root.data) {
     const bucket = asRecord(bucketRaw);
     if (!bucket) {
@@ -161,11 +137,11 @@ function parseCostReportPage(payload: unknown): ParsedBillingPage {
       const model = typeof result.model === "string" ? result.model : null;
       const label =
         typeof result.cost_type === "string" ? result.cost_type : null;
-      entries.push({ day, model, amountMicroCents, label });
+      items.push({ day, model, amountMicroCents, label });
     }
   }
   return {
-    entries,
+    items,
     hasMore: root.has_more === true,
     nextPage: typeof root.next_page === "string" ? root.next_page : null,
   };

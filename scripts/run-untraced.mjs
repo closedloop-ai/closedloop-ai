@@ -1,32 +1,6 @@
-/**
- * ISS-8775 — run a build command with the dd-trace preload taken back out of
- * `NODE_OPTIONS`.
- *
- * The CI lanes that run `pnpm test` set
- * `NODE_OPTIONS=-r dd-trace/ci/init --import dd-trace/register.js` so the tracer
- * instruments Vitest. Turbo hands that whole environment to every task in the
- * graph it walks, and the `test` graph pulls dependency `build` tasks in with
- * it. Those builds shell out to TypeScript 7's `bin/tsc`, which is ESM: the
- * dd-trace require-rewriter compiles it through `Module.prototype._compile`,
- * Node refuses the resulting `require(esm)` inside the loader cycle, and the
- * build dies with `ERR_REQUIRE_CYCLE_MODULE` before `tsc` reads a source file.
- *
- * A compile is not a traced runtime, so the tracer had nothing to collect here
- * in the first place. The strip lives at the command rather than in one job's
- * env because turbo caching decides which job actually executes the build: a
- * cache hit skips it and the check goes green, so whichever lane won the race to
- * a cold cache entry determined whether a PR went red. Fixing it here covers
- * every context the build runs in — PR lanes, the merge queue, Dagger, a local
- * shell that happens to export the preload.
- *
- * Sibling of `scripts/vitest-setup-strip-tracer.ts`, which applies the same rule
- * inside a Vitest worker; both strip through
- * `scripts/tracer-preload-tokens.mjs`.
- */
-
 import { spawn } from "node:child_process";
 import { pathToFileURL } from "node:url";
-import { withoutTracerPreload } from "./tracer-preload-tokens.mjs";
+import { withoutTracerPreload } from "../packages/vitest-config/tracer-preload-tokens.mjs";
 
 /**
  * Turn a command line into the arguments `spawn` needs on this platform.
@@ -97,9 +71,6 @@ function main() {
     process.exit(1);
   });
 
-  // A signalled child reports `code === null`; turning that into 0 would report
-  // a killed compile as a successful build, which is the failure mode this whole
-  // change exists to remove.
   child.on("exit", (code, signal) => {
     process.exit(code ?? (signal === null ? 1 : 128));
   });
@@ -107,9 +78,6 @@ function main() {
 
 const COMMAND_SHELL_METACHARACTER = /[\s"^&|<>()%!]/;
 
-// Only spawn when run as a program. The regression guard imports this module for
-// `spawnPlanFor`, and the Windows branch is unreachable from a POSIX runner in
-// any other way.
 if (
   process.argv[1] !== undefined &&
   pathToFileURL(process.argv[1]).href === import.meta.url

@@ -112,12 +112,6 @@ describe("getRepositoryPullRequestsByNumberWithProviderResult", () => {
     expect(mockOctokit.graphql).toHaveBeenCalledTimes(1);
   });
 
-  // ISS-8287 (raised by davetho on #6073, adjudicated against `main`): one
-  // deleted PR in the batch made GitHub throw with every OTHER alias already
-  // populated in `error.data`, and the catch discarded the whole response. The
-  // targeted reconciler batches up to 25 session-linked numbers through this
-  // function, so a single gone PR blocked 24 healthy reads on every tick and
-  // never recorded the gone one as missing.
   it("salvages the aliases GitHub did resolve when one PR is gone", async () => {
     mockOctokit.graphql.mockRejectedValueOnce({
       data: {
@@ -150,21 +144,13 @@ describe("getRepositoryPullRequestsByNumberWithProviderResult", () => {
 
     expect(result.status).toBe(GitHubProviderResultStatus.Success);
     if (result.status === GitHubProviderResultStatus.Success) {
-      // The co-batched healthy numbers are refreshed...
       expect(result.value.pullRequests.map((pr) => pr.number)).toEqual([7, 9]);
-      // ...and the gone one is recorded as missing rather than left unattempted,
-      // which is what lets the caller stop asking for it.
       expect(result.value.missingNumbers).toEqual([8]);
       expect(result.value.attemptedNumbers).toEqual([7, 8, 9]);
       expect(result.value.unattemptedNumbers).toEqual([]);
     }
   });
 
-  // Review finding (MEDIUM): `INTERNAL`, `SERVICE_UNAVAILABLE` and a per-node
-  // `FORBIDDEN` produce the SAME 200 + populated-`data` + `errors[]` shape as a
-  // deleted PR, and the alias is null in `data` either way. Calling one of those
-  // "missing" makes `stampMissingTargetAttempts` write `lastRefreshAttemptAt` on
-  // a PR nothing was read for, debouncing its next refresh.
   it("does not call a transiently failed alias missing", async () => {
     mockOctokit.graphql.mockRejectedValueOnce({
       data: {
@@ -198,18 +184,13 @@ describe("getRepositoryPullRequestsByNumberWithProviderResult", () => {
     expect(result.status).toBe(GitHubProviderResultStatus.Success);
     if (result.status === GitHubProviderResultStatus.Success) {
       expect(result.value.pullRequests.map((pr) => pr.number)).toEqual([7, 9]);
-      // 8 was NOT proven absent — it was never read.
       expect(result.value.missingNumbers).toEqual([]);
       expect(result.value.attemptedNumbers).toEqual([7, 9]);
-      // So it stays retryable rather than being stamped and debounced.
       expect(result.value.unattemptedNumbers).toEqual([8]);
       expect(result.value.truncated).toBe(true);
     }
   });
 
-  // whitlockk on #8018: GraphQL error paths are optional, so a path-less entry
-  // attributed to no alias and the null alias was reported missing — and
-  // debounced — although GitHub never read it.
   it("keeps every null alias unattempted when an error names no alias", async () => {
     mockOctokit.graphql.mockRejectedValueOnce({
       data: {
@@ -243,9 +224,6 @@ describe("getRepositoryPullRequestsByNumberWithProviderResult", () => {
     }
   });
 
-  // ISS-10489: a nested `response.data.data` payload keeps its errors at
-  // `response.data.errors`, not `error.errors`. Reading the latter found none,
-  // so the INTERNAL alias was reported missing and debounced unread.
   it("classifies a nested envelope's aliases by that envelope's errors", async () => {
     mockOctokit.graphql.mockRejectedValueOnce(
       Object.assign(
@@ -290,8 +268,6 @@ describe("getRepositoryPullRequestsByNumberWithProviderResult", () => {
     );
   });
 
-  // ISS-10489 review: a page-shaped wrapper whose errors live on a DIFFERENT
-  // wrapper would classify with none, reporting the INTERNAL alias missing.
   it("does not salvage a payload whose own wrapper carries no errors", async () => {
     mockOctokit.graphql.mockRejectedValueOnce({
       errors: [{ type: "INTERNAL", path: ["repository", "pr1"] }],
@@ -314,9 +290,6 @@ describe("getRepositoryPullRequestsByNumberWithProviderResult", () => {
     });
   });
 
-  // Review finding (LOW): a recovered partial can carry the aliases without the
-  // `rateLimit` root; overwriting a real measurement with `Unknown` loses the
-  // budget this call observed and stops the BudgetLow break firing.
   it("keeps the budget it observed when a recovered payload carries none", async () => {
     const firstBatch = Array.from(
       { length: GITHUB_PULL_REQUEST_BY_NUMBER_BATCH_SIZE },
@@ -346,7 +319,6 @@ describe("getRepositoryPullRequestsByNumberWithProviderResult", () => {
     expect(result.status).toBe(GitHubProviderResultStatus.Success);
     if (result.status === GitHubProviderResultStatus.Success) {
       expect(result.value.rateLimit.remaining).toBe(300);
-      // The second batch's gone PR is still reported as genuinely missing.
       expect(result.value.missingNumbers).toEqual([
         GITHUB_PULL_REQUEST_BY_NUMBER_BATCH_SIZE + 1,
       ]);
@@ -363,8 +335,6 @@ describe("getRepositoryPullRequestsByNumberWithProviderResult", () => {
       [7, 8]
     );
 
-    // A transport failure resolved nothing, so reporting a Success with two
-    // missing numbers would be a measurement nobody made.
     expect(result.status).not.toBe(GitHubProviderResultStatus.Success);
   });
 
@@ -386,9 +356,6 @@ describe("getRepositoryPullRequestsByNumberWithProviderResult", () => {
       [7, 8]
     );
 
-    // Recovering this as a plain Success would stamp 8 as attempted-and-missing
-    // when the limit is what stopped it resolving, so the caller would debounce
-    // a number it never actually read.
     expect(result.status).toBe(GitHubProviderResultStatus.ProviderRateLimit);
   });
 
@@ -459,7 +426,6 @@ describe("getRepositoryPullRequestsByNumberWithProviderResult", () => {
 
     expect(result.status).toBe(GitHubProviderResultStatus.Success);
     if (result.status === GitHubProviderResultStatus.Success) {
-      // Only 8 is blamed; 9's null alias is not swept in as unattempted.
       expect(result.value.unattemptedNumbers).toEqual([8]);
       expect(result.value.missingNumbers).toEqual([9]);
     }

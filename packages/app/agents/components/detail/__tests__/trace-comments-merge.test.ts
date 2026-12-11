@@ -15,18 +15,6 @@ import {
   makeTraceCommentReply,
 } from "./trace-comments-test-helpers";
 
-/**
- * Direct coverage for the merge algebra extracted from `use-trace-comments.ts`
- * (ISS-5022). It arbitrates the constant race between a poll that was already in
- * flight and a local mutation, so its rules are asserted here on their own rather
- * than only incidentally through the hook.
- *
- * Tombstone and create-marker expiry is clock-boundary behavior, so the clock is
- * pinned rather than read live: on a paused or slow worker a wall-clock offset
- * could drift across the boundary between constructing the fixture and asserting
- * on it.
- */
-
 const FIXED_NOW = new Date("2026-08-04T12:00:00.000Z");
 
 beforeEach(() => {
@@ -103,8 +91,6 @@ describe("mergeTraceCommentList", () => {
   });
 
   it("preserves a locally-created comment a raced poll has not seen yet", () => {
-    // The poll's list predates the create; without the marker the just-created
-    // comment would flicker away until the next poll.
     const created = makeTraceComment("just created", { id: "comment-new" });
     const markers = new Map([
       ["comment-new", Date.now() + TRACE_COMMENT_CREATE_MARKER_TTL_MS],
@@ -120,8 +106,6 @@ describe("mergeTraceCommentList", () => {
   });
 
   it("re-attaches a locally-created REPLY that a raced poll omitted", () => {
-    // A reply write does not bump the root's updatedAt server-side, so the
-    // pre-reply thread ties on freshness and would otherwise win and drop it.
     const cached = makeTraceComment("thread", {
       replies: [makeTraceCommentReply("reply-new", "just replied")],
     });

@@ -1,13 +1,7 @@
-/**
- * @file auto-update-wiring-background-failures.test.ts
- * @description ISS-11645 pins for `src/main/update/auto-update-wiring.ts`: a
- * check failure no caller is waiting on stays off the banner until background
- * checks have failed for 24 h, which network errors are held back that way
- * (ISS-12174), and the failures that still surface at once.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   isUpdateBannerVisible,
+  type UpdateBannerState,
   updateBannerMessage,
 } from "../src/renderer/components/update-banner-state.js";
 import { deferred } from "./deferred.js";
@@ -18,6 +12,7 @@ import {
   createWiringLane,
   DOWNLOAD_FAILURE_DETAIL,
   emit,
+  failCheckLikeUpdater,
   type HarnessOptions,
   NETWORK_MESSAGE,
   OFFERED_VERSION,
@@ -50,34 +45,42 @@ const { Observability } = await import(
 );
 
 const NETWORK_IO_SUSPENDED_MESSAGE = "net::ERR_NETWORK_IO_SUSPENDED";
-/** ISS-12174: a network change, and Chromium's spellings of held-back Node codes. */
+/**
+ * ISS-12174: a network change and Chromium's spellings of held-back Node codes,
+ * plus ERR_SOCKET_NOT_CONNECTED, which Linux Electron reports for a reset feed
+ * and which has no Node counterpart in NETWORK_ERROR_RE (ISS-14691).
+ */
 const NETWORK_CHANGED_AND_CONNECTION_MESSAGES = [
   "net::ERR_NETWORK_CHANGED",
   "net::ERR_CONNECTION_RESET",
   "net::ERR_CONNECTION_REFUSED",
   "net::ERR_CONNECTION_TIMED_OUT",
+  "net::ERR_SOCKET_NOT_CONNECTED",
 ];
 const FEED_NOT_FOUND_MESSAGE = "HttpError: 404 Not Found";
-/** The existing banner string for a timed-out check (ISS-11645 adds no copy). */
-const TIMED_OUT_BANNER_MESSAGE = "Update error: net::ERR_TIMED_OUT";
-/**
- * Perrin's 24 h example threshold (ISS-11645). A literal, not the production
- * constant, so a change to that constant fails this suite instead of moving with it.
- */
+
+const TIMED_OUT_BANNER_VIEW = {
+  status: "error",
+  error: TIMED_OUT_MESSAGE,
+  message: updateBannerMessage({
+    status: "error",
+    updateAvailable: false,
+    readyToInstall: false,
+  }),
+};
+
 const PERSISTENT_FAILURE_MS = 24 * 60 * 60 * 1000;
 const STREAK_START_MS = Date.parse("2026-09-30T00:00:00.000Z");
 
 function startWiring(options: HarnessOptions = {}) {
   const lane = createWiringLane(options);
-  installDesktopUpdateLane(lane.deps)();
+  installDesktopUpdateLane(lane.deps).startChecks();
   return lane;
 }
 
 beforeEach(() => {
   resetWiringHarness();
-  vi.spyOn(Observability, "electronUpdateFailed").mockImplementation(() => {
-    // Recorded, not emitted: the real call reaches the telemetry transport.
-  });
+  vi.spyOn(Observability, "electronUpdateFailed").mockImplementation(() => {});
 });
 
 afterEach(() => {
@@ -109,7 +112,7 @@ describe("background check failures (ISS-11645)", () => {
       status: "error",
       error: TIMED_OUT_MESSAGE,
     });
-    expect(updateBannerMessage(readBanner())).toBe(TIMED_OUT_BANNER_MESSAGE);
+    expect(bannerView(readBanner())).toEqual(TIMED_OUT_BANNER_VIEW);
     expect(Observability.electronUpdateFailed).toHaveBeenCalledTimes(1);
     expect(Observability.electronUpdateFailed).toHaveBeenCalledWith(
       expect.objectContaining({ trigger: "updater-error" })
@@ -132,7 +135,7 @@ describe("background check failures (ISS-11645)", () => {
     const success = STREAK_START_MS + PERSISTENT_FAILURE_MS + PAST_ONE_POLL_MS;
     vi.setSystemTime(success);
     emit("update-not-available", { version: STUB_APP_VERSION });
-    // The next run starts at its own first failure, not at the success.
+
     const nextFailure = success + PERSISTENT_FAILURE_MS + 1;
     failCheckWithNoCallerAt(nextFailure);
 
@@ -141,7 +144,7 @@ describe("background check failures (ISS-11645)", () => {
 
     failCheckWithNoCallerAt(nextFailure + PERSISTENT_FAILURE_MS);
 
-    expect(updateBannerMessage(readBanner())).toBe(TIMED_OUT_BANNER_MESSAGE);
+    expect(bannerView(readBanner())).toEqual(TIMED_OUT_BANNER_VIEW);
     expect(Observability.electronUpdateFailed).toHaveBeenCalledTimes(2);
   });
 
@@ -150,7 +153,7 @@ describe("background check failures (ISS-11645)", () => {
 
     failCheckWithNoCallerAt(STREAK_START_MS);
     emit("update-available", { version: OFFERED_VERSION });
-    // The offer's download fails, so nothing is in flight for the next check.
+
     emit("error", new Error(TIMED_OUT_MESSAGE), DOWNLOAD_FAILURE_DETAIL);
     failCheckWithNoCallerAt(STREAK_START_MS + PERSISTENT_FAILURE_MS + 1);
 
@@ -177,7 +180,7 @@ describe("background check failures (ISS-11645)", () => {
       TIMED_OUT_MESSAGE
     );
     expect(telemetry.checkFailed).not.toHaveBeenCalled();
-    expect(updateBannerMessage(readBanner())).toBe(TIMED_OUT_BANNER_MESSAGE);
+    expect(bannerView(readBanner())).toEqual(TIMED_OUT_BANNER_VIEW);
     expect(Observability.electronUpdateFailed).toHaveBeenCalledTimes(1);
   });
 
@@ -193,7 +196,7 @@ describe("background check failures (ISS-11645)", () => {
     ).toThrow("renderer gone");
     failCheckWithNoCallerAt(STREAK_START_MS + PERSISTENT_FAILURE_MS + 1);
 
-    expect(updateBannerMessage(readBanner())).toBe(TIMED_OUT_BANNER_MESSAGE);
+    expect(bannerView(readBanner())).toEqual(TIMED_OUT_BANNER_VIEW);
     expect(Observability.electronUpdateFailed).toHaveBeenCalledTimes(1);
   });
 
@@ -218,7 +221,7 @@ describe("background check failures (ISS-11645)", () => {
       checkForStampedUpdates(() => COMPUTE_TARGET_ID)
     ).rejects.toThrow(TIMED_OUT_MESSAGE);
 
-    expect(updateBannerMessage(readBanner())).toBe(TIMED_OUT_BANNER_MESSAGE);
+    expect(bannerView(readBanner())).toEqual(TIMED_OUT_BANNER_VIEW);
     expect(Observability.electronUpdateFailed).toHaveBeenCalledTimes(1);
 
     failCheckWithNoCallerAt(STREAK_START_MS + PAST_ONE_POLL_MS);
@@ -256,7 +259,7 @@ describe("background check failures (ISS-11645)", () => {
       checkForStampedUpdates(() => COMPUTE_TARGET_ID)
     ).rejects.toThrow(TIMED_OUT_MESSAGE);
 
-    expect(updateBannerMessage(readBanner())).toBe(TIMED_OUT_BANNER_MESSAGE);
+    expect(bannerView(readBanner())).toEqual(TIMED_OUT_BANNER_VIEW);
     expect(telemetry.checkFailed).toHaveBeenCalledTimes(3);
     expect(Observability.electronUpdateFailed).toHaveBeenCalledTimes(1);
   });
@@ -338,7 +341,7 @@ describe("background check failures (ISS-11645)", () => {
 
   it("exclude a poll's check that a manual check joined", async () => {
     const { readBanner } = await startWiringWithBootSettled();
-    // electron-updater hands a second caller the check already in flight.
+
     const shared = deferred<null>();
     updater.stub.checkForUpdates.mockImplementation(() => shared.promise);
     await vi.advanceTimersByTimeAsync(PAST_ONE_POLL_MS);
@@ -350,12 +353,11 @@ describe("background check failures (ISS-11645)", () => {
 
     await expect(manualCheck).rejects.toBe(failure);
     expect(updater.stub.checkForUpdates).toHaveBeenCalledTimes(3);
-    expect(updateBannerMessage(readBanner())).toBe(TIMED_OUT_BANNER_MESSAGE);
+    expect(bannerView(readBanner())).toEqual(TIMED_OUT_BANNER_VIEW);
     expect(Observability.electronUpdateFailed).toHaveBeenCalledTimes(1);
   });
 });
 
-/** Start the lane on a fake clock and wait out its boot check, so no caller is waiting. */
 async function startWiringWithBootSettled(options: HarnessOptions = {}) {
   vi.useFakeTimers();
   vi.setSystemTime(STREAK_START_MS);
@@ -364,7 +366,6 @@ async function startWiringWithBootSettled(options: HarnessOptions = {}) {
   return lane;
 }
 
-/** A check failure no caller is waiting on, as the updater reports it, at `time`. */
 function failCheckWithNoCallerAt(
   time: number,
   message: string = TIMED_OUT_MESSAGE
@@ -373,9 +374,10 @@ function failCheckWithNoCallerAt(
   emit("error", new Error(message), CHECK_FAILURE_DETAIL);
 }
 
-/** electron-updater 6.8.7's failed check: `error` with the check detail, then reject. */
-function failCheckLikeUpdater(message = TIMED_OUT_MESSAGE): Promise<unknown> {
-  const failure = new Error(message);
-  emit("error", failure, CHECK_FAILURE_DETAIL);
-  return Promise.reject(failure);
+function bannerView(banner: UpdateBannerState) {
+  return {
+    status: banner.status,
+    error: banner.error,
+    message: updateBannerMessage(banner),
+  };
 }

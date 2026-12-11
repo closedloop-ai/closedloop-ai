@@ -1,18 +1,3 @@
-/**
- * @file autonomy-calibration-report.test.ts
- * @description ISS-5303 — behaviour coverage for the autonomy calibration
- * report renderer (`scripts/autonomy-calibration-report.ts`). The report IS the
- * deliverable of the calibration harness: FEA-3781 moved the tier boundaries on
- * the strength of the tables this file prints, and FEA-3266 moved them the wrong
- * way on the strength of an earlier reading. So the assertions here are on the
- * rendered strings and the real computed numbers — bucket edges, percentile
- * indices, the `?? 0` steering coalesce, the dead-tier marker — not on the shape
- * of the output.
- *
- * The module is pure over `ScoredSession[]` and has no module-level side
- * effects, so importing it is safe. Its sibling `autonomy-calibration.ts` has an
- * unguarded top-level `await main()` and is deliberately never imported here.
- */
 import assert from "node:assert/strict";
 import { describe, test } from "vitest";
 import {
@@ -47,17 +32,12 @@ function scoredSession(
   };
 }
 
-/** Sessions differing only in autonomy score, ids derived from the score. */
 function sessionsScored(scores: (number | null)[]): ScoredSession[] {
   return scores.map((autonomy, index) =>
     scoredSession({ id: `s${index}`, autonomy })
   );
 }
 
-/**
- * The lines of one report section: everything between its `== header ==` and
- * the next blank separator (or end of report, for the final section).
- */
 function sectionLines(report: string, header: string): string[] {
   const lines = report.split("\n");
   const headerIndex = lines.indexOf(header);
@@ -112,10 +92,6 @@ describe("renderCalibrationReport: report frame", () => {
 
 describe("renderCalibrationReport: score histogram", () => {
   test("buckets by tens, pins 100 and null in their own rows, and sorts them", () => {
-    // 100 is deliberately NOT folded into 090-99: "scores pinned at the ceiling"
-    // is the exact pathology FEA-3781 was hunting, so it must stay visible as a
-    // row of its own. 0-9 renders as "000-9" (the floor is zero-padded, the top
-    // of the bucket is not) — pinned here because the report is read by eye.
     const report = renderCalibrationReport(
       "store",
       sessionsScored([null, 100, 0, 7, 10, 95])
@@ -133,9 +109,6 @@ describe("renderCalibrationReport: score histogram", () => {
 
 describe("renderCalibrationReport: percentiles", () => {
   test("sorts the scored values and reports the ceiling-pinned share", () => {
-    // Input order is shuffled so the sort is load-bearing. Index math is
-    // floor(fraction * n) clamped to n-1: for n=6 that is p25 -> values[1],
-    // p50 -> values[3], p75 -> values[4].
     const report = renderCalibrationReport(
       "store",
       sessionsScored([100, 7, 0, 100, 95, 10])
@@ -185,10 +158,6 @@ describe("renderCalibrationReport: tier split", () => {
   });
 
   test("the ancestor section classifies on the ancestor score, not the live one", () => {
-    // The whole point of the ancestor table is cross-repo divergence: every
-    // session here is `high` under this repo's score and `guided`/`unknown`
-    // under the ancestor's. A renderer that reused `autonomy` for both would
-    // print two identical tables and hide the divergence it exists to show.
     const scored = [10, 20, null].map((ancestor, index) =>
       scoredSession({ id: `s${index}`, autonomy: 90, ancestor })
     );
@@ -212,10 +181,6 @@ describe("renderCalibrationReport: tier split", () => {
 
 describe("renderCalibrationReport: steering cross-tab", () => {
   test("means each steering bucket, coalescing null steering into the 0 bucket", () => {
-    // This is the table that proves the metric is not inverted, so its
-    // population rules matter: a null steering count reads as zero episodes
-    // (it joins the `0` bucket), while a null AUTONOMY score is excluded
-    // outright — averaging it in as 0 would fabricate a downward slope.
     const report = renderCalibrationReport("store", [
       scoredSession({ id: "s1", steeringEpisodes: 0, autonomy: 100 }),
       scoredSession({ id: "s2", steeringEpisodes: 0, autonomy: 80 }),
@@ -237,8 +202,6 @@ describe("renderCalibrationReport: steering cross-tab", () => {
 
 describe("renderCalibrationReport: candidate cut-points", () => {
   test("splits the corpus at each candidate pair", () => {
-    // 95 / 75 / 60 / 20 straddles all four candidate pairs differently, so a
-    // sweep that ignored one of its two boundaries would move a count here.
     const report = renderCalibrationReport(
       "store",
       sessionsScored([95, 75, 60, 20, null])
@@ -253,9 +216,6 @@ describe("renderCalibrationReport: candidate cut-points", () => {
   });
 
   test("marks a pair that empties a tier, and only that pair", () => {
-    // 88/70 leaves `mixed` empty on this corpus — the exact defect FEA-3781
-    // found in the shipped boundaries. The other three pairs populate all
-    // three tiers, so a marker that fired on every row would be worthless.
     const report = renderCalibrationReport(
       "store",
       sessionsScored([95, 60, 20])

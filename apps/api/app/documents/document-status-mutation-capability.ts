@@ -1,6 +1,7 @@
 import { ApiKeyScope } from "@repo/api/src/types/api-key";
 import {
   type DocumentDetail,
+  type DocumentWithProject,
   statusOptionsForSubtype,
 } from "@repo/api/src/types/document";
 import {
@@ -11,21 +12,6 @@ import {
 import { hasApiKeyScopes } from "@/lib/auth/api-key-scopes";
 import type { AuthContext } from "@/lib/auth/with-auth";
 
-/**
- * The scopes each status write demands, keyed exhaustively by operation so a
- * new one cannot ship without stating its requirement.
- *
- * Neither route imports this table, which is deliberate rather than duplication
- * nobody noticed: `undo-registry-routes.test.ts` reads `requiredScopes` off the
- * route's AST and understands only string literals, so an imported constant
- * there parses as zero scopes and the route reads as enforcing none. Drift is
- * caught instead by a route-scope test PER OPERATION, each pinning the same
- * hand-written `["write"]` this table states —
- * `document-status-single-route-scope.test.ts` on `PUT /documents/[id]`,
- * `document-status-bulk-route-scope.test.ts` on the bulk route — alongside
- * `document-status-mutation-capability.test.ts` on the table itself, so the
- * advertisement and the enforcement cannot move apart unnoticed.
- */
 export const DOCUMENT_STATUS_MUTATION_REQUIRED_SCOPES: Record<
   DocumentStatusMutationOperation,
   readonly ApiKeyScope[]
@@ -58,11 +44,6 @@ export function buildDocumentStatusMutation(
   };
 }
 
-/**
- * What the caller holding this credential may actually do, resolved through the
- * same fail-closed scope check the routes enforce with — never a second
- * resolver that could drift back to fail-open.
- */
 export function documentStatusMutationPermissionsForAuth(
   context: AuthContext
 ): DocumentStatusMutationPermissions {
@@ -77,5 +58,17 @@ export function documentStatusMutationPermissionsForAuth(
         DocumentStatusMutationOperation.Bulk
       ],
     ]),
+  };
+}
+
+export function withListStatusMutationPermissions<
+  Page extends { items: DocumentWithProject[] },
+>(page: Page, permissions: DocumentStatusMutationPermissions): Page {
+  return {
+    ...page,
+    items: page.items.map((row) => ({
+      ...row,
+      statusMutation: buildDocumentStatusMutation(row.type, permissions),
+    })),
   };
 }

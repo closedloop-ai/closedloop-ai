@@ -1,11 +1,3 @@
-/**
- * These schemas are the shared constraint for every repo-input surface (e.g.
- * document creation's `repositorySelection`), so a drift here silently makes
- * two surfaces disagree about what round-trips.
- * Error messages are hardcoded rather than imported from the module under test
- * so the assertion cannot rewrite its own oracle.
- */
-
 import { BRANCH_NAME_MAX_LENGTH } from "@repo/api/src/types/artifact";
 import { describe, expect, it } from "vitest";
 import {

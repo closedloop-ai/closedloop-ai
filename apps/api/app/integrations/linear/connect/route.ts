@@ -6,18 +6,10 @@ import { errorResponse, parseBody, successResponse } from "@/lib/route-utils";
 import { linearService } from "../service";
 import { connectLinearValidator } from "../validators";
 
-/**
- * POST /integrations/linear/connect
- *
- * Completes Linear OAuth by exchanging the authorization code for tokens.
- * The app handles OAuth initiation and callback, then sends the code here.
- * Token exchange happens here to keep client_secret in the API only.
- */
 export const POST = withAuth<
   ConnectLinearResponse,
   "/integrations/linear/connect"
 >(async ({ clerkOrgId, clerkUserId }, request) => {
-  // Parse and validate request body
   const { body, errorResponse: parseError } = await parseBody(
     request,
     connectLinearValidator
@@ -27,17 +19,14 @@ export const POST = withAuth<
     return parseError;
   }
 
-  // Find the organization
   const organization = await organizationsService.findByClerkId(clerkOrgId);
 
   if (!organization) {
     return errorResponse("Organization not found", null, 404);
   }
 
-  // Build redirect URI (must match what was used in OAuth initiation)
   const redirectUri = `${env.NEXT_PUBLIC_APP_URL}/api/integrations/linear/callback`;
 
-  // Complete OAuth callback using service
   const result = await linearService.completeOAuthCallback(
     body.code,
     body.codeVerifier,
@@ -50,7 +39,6 @@ export const POST = withAuth<
     return errorResponse(result.error, null, 400);
   }
 
-  // Get the integration to return the organization name
   const status = await linearService.getIntegrationStatus(organization.id);
 
   if (!(status.success && status.connected)) {

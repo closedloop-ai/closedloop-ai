@@ -21,11 +21,6 @@ function capabilitiesFor(role: SettingsActorRole) {
   }).capabilities;
 }
 
-/**
- * ISS-10244 retired `settings-device-panels`. The gate cases are gone with the
- * contract; the descriptor and policy cases below are what the shell resolves
- * against and are unaffected by the retirement.
- */
 describe("DEVICE_SETTINGS_PANELS", () => {
   it("registers Connected Devices unconditionally", () => {
     const registry = createSettingsPanelRegistry(DEVICE_SETTINGS_PANELS);
@@ -38,9 +33,6 @@ describe("the Connected Devices descriptor", () => {
   const [panel] = DEVICE_SETTINGS_PANELS;
 
   it("offers the panel on BOTH hosts (D1)", () => {
-    // Every read here goes through the shared api client, and
-    // `currentSessionKnown` was built for the Desktop transport specifically —
-    // declaring this Web-only would strand a field designed for this consumer.
     expect(panel?.hosts).toContain(SettingsPanelHost.Web);
     expect(panel?.hosts).toContain(SettingsPanelHost.Desktop);
   });
@@ -63,9 +55,6 @@ describe("Connected Devices resolved against the real role policy", () => {
   }
 
   it("opens for Member, Admin and Owner on both hosts", () => {
-    // `SETTINGS_DOMAIN_ACCESS_POLICY[Devices]` is open to every role, mirrored
-    // off the real routes. The permissive rows are the claim, so a policy row
-    // tightened later fails here rather than in production.
     for (const role of [
       SettingsActorRole.Member,
       SettingsActorRole.Admin,

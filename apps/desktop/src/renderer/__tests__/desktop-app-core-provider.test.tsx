@@ -28,9 +28,6 @@ describe("DesktopAppCoreProvider", () => {
           list: vi.fn(async () => agentSessionList()),
           usage: vi.fn(async () => agentSessionUsage()),
         },
-        // Agent components IPC (FEA-2923 / T-16.2): provider is now mounted;
-        // add stubs so the data source is constructible even if not exercised
-        // by the session-focused tests here.
         db: {
           listAgentComponents: vi.fn(async () => ({ items: [], total: 0 })),
           getAgentComponentDetail: vi.fn(async () => null),
@@ -57,9 +54,6 @@ describe("DesktopAppCoreProvider", () => {
   });
 
   it("hands the local Agents source through with its date-window declaration INTACT (ISS-6888)", () => {
-    // This provider must NOT gate the capability, and that is a real contract
-    // rather than an omission. The rollout gate lives in
-    // `DesktopAgentsDateWindowGate` and is tested there in both directions.
     const source = renderHook(() => useAgentComponentsDataSource(), {
       wrapper: DesktopAppCoreProvider,
     });
@@ -123,7 +117,6 @@ function agentSessionListItem(): AgentSessionListItem {
     project: null,
     repositoryFullName: null,
     slug: null,
-    sourceArtifact: null,
     sourceArtifactId: null,
     sourceLoopId: null,
     startedAt: timestamp,

@@ -18,10 +18,6 @@ type ExternalAuthorResolutionCacheEntry = {
   resolved: ResolvedExternalGitHubAuthor;
 };
 
-/**
- * Creates a transaction-scoped author resolver that avoids repeated identity
- * queries without discarding actor evidence added by a later payload.
- */
 export function createExternalGitHubAuthorResolutionCache(
   db: ExternalAuthorResolutionDb,
   organizationId: string

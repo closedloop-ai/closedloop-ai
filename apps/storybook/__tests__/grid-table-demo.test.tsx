@@ -1,14 +1,3 @@
-/**
- * Behavior tests for the Grid Table demos' own state, which the story sweep
- * mounts but never drives.
- *
- * Three demos own a reducer the sweep leaves at its initial value: `Sortable`'s
- * comparator (direction and the null-value fallback), `ReorderableAndHideable`'s
- * hidden-column set, and `LeadingUtilityColumn`'s selection set. Each of those
- * is a two-armed branch, so every case below drives it BOTH ways — a test that
- * only hides a column, or only checks a row, leaves the removal half unpinned
- * and a toggle that never un-toggles still passes it.
- */
 import { composeStory } from "@storybook/react";
 import { userEvent, within } from "storybook/test";
 import { describe, expect, it } from "vitest";
@@ -30,14 +19,12 @@ const CHECKED = "true";
 const UNCHECKED = "false";
 const CASE_TIMEOUT_MS = 20_000;
 
-/** Row name → the owner and model the fixture gives it, for readable ordering. */
 const ROW_NAMES = {
   refactor: "agent/refactor-auth-guard",
   seed: "agent/seed-generator",
   tokenRounding: "fix/token-rounding",
 } as const;
 
-/** The lead-cell name of every painted body row, in painted order. */
 function renderedRowNames(): string[] {
   return bodyRows(document.body).map((row) => {
     const name = Object.values(ROW_NAMES).find((candidate) =>
@@ -54,7 +41,6 @@ function columnHeader(label: string) {
   return within(document.body).getByRole("button", { name: label });
 }
 
-/** Every column switch in the view menu as `switch id → checked`. */
 function columnSwitchStates(): Record<string, string | null> {
   return Object.fromEntries(
     within(document.body)
@@ -67,7 +53,6 @@ describe("grid table Sortable demo", () => {
   it("starts sorted by owner, ascending", async () => {
     await Sortable.run();
 
-    // Alex Rivera, Pascoe Birchall, Sam Chen.
     expect(renderedRowNames()).toEqual([
       ROW_NAMES.seed,
       ROW_NAMES.refactor,
@@ -80,8 +65,6 @@ describe("grid table Sortable demo", () => {
     async () => {
       await Sortable.run();
 
-      // Model is the column with a null value, so both presses also exercise
-      // the comparator's empty-string fallback for the row that has none.
       await userEvent.click(columnHeader("Model"));
       expect(renderedRowNames()).toEqual([
         ROW_NAMES.seed,
@@ -90,9 +73,6 @@ describe("grid table Sortable demo", () => {
       ]);
 
       await userEvent.click(columnHeader("Model"));
-      // The null model sorts as "" and therefore leads the ascending pass —
-      // pins current behavior; an unavailable model reads as the lowest value
-      // rather than being held out of the ordering.
       expect(renderedRowNames()).toEqual([
         ROW_NAMES.tokenRounding,
         ROW_NAMES.refactor,
@@ -117,8 +97,6 @@ describe("grid table ReorderableAndHideable demo", () => {
         within(document.body).getByRole("switch", { name: "Model" })
       );
 
-      // Every switch is read, not just the clicked one: a toggle that flipped
-      // all columns still flips the target and would pass a single assertion.
       expect(columnSwitchStates()).toEqual({
         ...before,
         [MODEL_SWITCH_ID]: UNCHECKED,
@@ -138,7 +116,6 @@ describe("grid table ReorderableAndHideable demo", () => {
 });
 
 describe("grid table LeadingUtilityColumn demo", () => {
-  /** Every row checkbox as `accessible name → checked`. */
   function rowCheckboxStates(): Record<string, string | null> {
     return Object.fromEntries(
       within(document.body)
@@ -155,8 +132,6 @@ describe("grid table LeadingUtilityColumn demo", () => {
     async () => {
       await LeadingUtilityColumn.run();
       const initial = rowCheckboxStates();
-      // The fixture seeds one row as already selected, so a single case can
-      // drive both arms of the toggle.
       expect(initial[`Select ${ROW_NAMES.seed}`]).toBe(CHECKED);
       expect(initial[`Select ${ROW_NAMES.refactor}`]).toBe(UNCHECKED);
 
@@ -209,8 +184,6 @@ describe("grid table LeadingUtilityColumn demo", () => {
       expect(rowCheckboxStates()).toEqual({
         [SELECT_ALL_LABEL]: UNCHECKED,
         [`Select ${ROW_NAMES.refactor}`]: UNCHECKED,
-        // Clearing drops the row the fixture had pre-selected too, rather than
-        // returning the selection to its seeded state.
         [`Select ${ROW_NAMES.seed}`]: UNCHECKED,
         [`Select ${ROW_NAMES.tokenRounding}`]: UNCHECKED,
       });

@@ -12,19 +12,6 @@ import {
 } from "../sessions-host-view-change";
 import type { SessionsHostViewState } from "../sessions-list-view-adapter";
 
-/**
- * ISS-8909 — the write ORDER a `SessionsListSurfaceV2` update has to land in,
- * and the one thing that changed when this router moved out of the web page:
- * `markPageReset` is now OPTIONAL, because it answers a question only a host
- * with a lagging page index has.
- *
- * Optional is the risky direction. A host that supplies the marker must still
- * get it called (dropping the call silently reinstates the ISS-8335 defect
- * where a re-sort left the reader on a page of an order that no longer
- * existed), and a host that omits it must get every OTHER write unchanged
- * rather than a thrown render.
- */
-
 const CURRENT = {
   dateRange: DEFAULT_DATE_RANGE,
   facets: DEFAULT_SESSION_FACET_FILTERS,
@@ -43,9 +30,6 @@ const SORT_MOVED: SessionsHostViewState = {
   groupBy: CURRENT.groupBy,
   page: CURRENT.pageIndex,
   scopeUserId: null,
-  // ISS-8966: nothing is searched in any case below — this router reads the
-  // sort, scope, column and page axes and never the term — so the fixture says
-  // so with the axis's own "no search" spelling rather than inventing one.
   search: "",
   secondarySorts: [],
   sortDir: "desc",
@@ -74,9 +58,6 @@ describe("applySessionsHostViewChange", () => {
     expect(spies.replacePage).toHaveBeenCalledWith(0);
   });
 
-  // A host with no lagging index (the desktop renderer reads its page straight
-  // back out of the hash URL it just wrote) omits the marker entirely. The
-  // page reset itself is NOT optional — only the marking of it is.
   it("still resets the page for a host that omits the marker", () => {
     const { markPageReset: _omitted, ...withoutMarker } = handlers();
     expect(() =>
@@ -89,9 +70,6 @@ describe("applySessionsHostViewChange", () => {
     expect(withoutMarker.replacePage).toHaveBeenCalledWith(0);
   });
 
-  // ISS-4728 / ISS-5355: a scope change already wrote its own page reset
-  // carrying the NEW facets, so a second page write would copy the same
-  // pre-click search-params snapshot and put the cleared facets back.
   it("skips the page write when the scope branch fired", () => {
     const spies = handlers();
     const nextFacets = {
@@ -103,53 +81,6 @@ describe("applySessionsHostViewChange", () => {
       CURRENT,
       spies
     );
-    expect(spies.onScopeChange).toHaveBeenCalledWith({
-      clearScopeUser: false,
-      search: null,
-      dateRange: null,
-      facets: nextFacets,
-    });
-    expect(spies.replacePage).not.toHaveBeenCalled();
-  });
-
-  /**
-   * ISS-9822: the host is holding a clear for an axis this router does not
-   * compare — an explicit `?from=`/`?to=` window, a `?search=` term — on an
-   * update that moved nothing else. Without the synthesized write the clear
-   * never reaches the URL, and the trailing page branch writes instead: two
-   * writes off one pre-click snapshot, which is the ISS-4728 trap.
-   */
-  it("synthesizes one scope write for a pending clear that moved no axis", () => {
-    const spies = handlers();
-    applySessionsHostViewChange(
-      { ...SORT_MOVED, page: 0, sortKey: CURRENT.sortKey },
-      CURRENT,
-      spies,
-      { pendingScopeClear: true }
-    );
-    expect(spies.onScopeChange).toHaveBeenCalledTimes(1);
-    expect(spies.onScopeChange).toHaveBeenCalledWith({
-      clearScopeUser: false,
-      search: null,
-      dateRange: null,
-      facets: CURRENT.facets,
-    });
-    expect(spies.replacePage).not.toHaveBeenCalled();
-  });
-
-  it("still writes the scope once when a pending clear rides a real delta", () => {
-    const spies = handlers();
-    const nextFacets = {
-      ...DEFAULT_SESSION_FACET_FILTERS,
-      statuses: ["error"],
-    };
-    applySessionsHostViewChange(
-      { ...SORT_MOVED, facets: nextFacets, page: 0, sortKey: CURRENT.sortKey },
-      CURRENT,
-      spies,
-      { pendingScopeClear: true }
-    );
-    expect(spies.onScopeChange).toHaveBeenCalledTimes(1);
     expect(spies.onScopeChange).toHaveBeenCalledWith({
       clearScopeUser: false,
       search: null,

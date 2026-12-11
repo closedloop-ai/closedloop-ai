@@ -16,7 +16,6 @@ async function invoke(hookType: string, body: string) {
   writeFileSync(path.join(directory, "local-token"), "a".repeat(64));
   const server = http.createServer((_request, response) => {
     response.setHeader("Content-Type", "application/json");
-    // Multiple chunks reproduce the former prefix-only accumulation failure.
     const bytes = Buffer.from(body);
     for (let offset = 0; offset < bytes.length; offset += 32 * 1024) {
       response.write(bytes.subarray(offset, offset + 32 * 1024));

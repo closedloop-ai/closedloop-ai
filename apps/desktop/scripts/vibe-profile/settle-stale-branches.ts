@@ -17,22 +17,6 @@ import {
   computeIdentityKey,
 } from "../../src/main/enrichment/identity-key.js";
 
-/**
- * ISS-12135: a corpus branch its sessions pushed but never opened a pull
- * request for stays Open forever, so the Branches "Active branches" card
- * (every branch not merged or closed, whatever the window) counted
- * weeks-old branches the date-windowed list leaves out. The vibe store gives
- * each such branch the pull request its pushing session opened a few minutes
- * after its last push, recorded as the session's own `pr_create_output`
- * link, so the web seed's replay settles it like every corpus pull request
- * (merged or closed after review) and the vibe Desktop, which syncs this
- * store, reports the same link instead of dropping it. A branch pushed within
- * the last week keeps no pull request and stays Open, inside every window.
- * Only branches in the vibe org's own repositories are settled; work in any
- * other repository is never replayed as a branch.
- */
-
-/** How long a pushed branch with no pull request stays open: a week, the Branches list's shortest window. */
 export const STALE_BRANCH_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 const OPENED_AFTER_PUSH_MS = 5 * 60 * 1000;
 
@@ -151,9 +135,6 @@ function lastPushes(
     ) {
       continue;
     }
-    // Most corpus branch artifacts carry no remote; a pull request naming the
-    // branch, else the session's checkout, names the repository, in the order
-    // the web seed's link reader (`store-links.ts`) resolves it.
     const repository =
       link.repoFullName ??
       repositoryByBranch.get(link.branchName) ??
@@ -176,7 +157,6 @@ function lastPushes(
   return latest;
 }
 
-/** A number a prose mention names never becomes a pull request row; every other ref's does. */
 function highestPullRequestNumbers(
   links: readonly LinkRow[]
 ): Map<string, number> {

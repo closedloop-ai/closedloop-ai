@@ -1,19 +1,6 @@
 import { inspect } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-/**
- * ISS-9108. `packages/database` resolved credentials through Vercel OIDC only,
- * which throws outside Vercel and so kept a containerized `apps/api` from ever
- * reaching the database.
- *
- * The load-bearing case here is the FIRST one: this is the credential path for
- * every `apps/api` request, so a suite that only proved the new fallback works
- * would let a regression silently move production onto a different credential
- * source. Both providers are mocked with distinguishable secrets so an
- * assertion cannot be satisfied by "the other provider happened to resolve
- * too".
- */
-
 const OIDC_CREDENTIALS = {
   accessKeyId: "AKIA-OIDC-ONLY",
   secretAccessKey: "oidc-secret-do-not-log",
@@ -49,11 +36,6 @@ vi.mock("@aws-sdk/credential-provider-node", () => ({
 
 const CONSOLE_METHODS = ["log", "info", "warn", "error", "debug"] as const;
 
-/**
- * Saved and restored rather than deleted: the runner may have inherited either
- * value, and a worker that leaves them cleared hands every later file in it a
- * different deployment mode than it started with.
- */
 const VERCEL_ENV_KEYS = ["VERCEL", "VERCEL_ENV", "VERCEL_OIDC_TOKEN"] as const;
 
 describe("createRdsCredentialsProvider", () => {
@@ -69,9 +51,7 @@ describe("createRdsCredentialsProvider", () => {
     awsCredentialsProvider.mockClear();
     defaultProvider.mockClear();
     consoleSpies = CONSOLE_METHODS.map((method) =>
-      vi.spyOn(console, method).mockImplementation(() => {
-        // Swallowed so a stray log is proven by the spy rather than printed.
-      })
+      vi.spyOn(console, method).mockImplementation(() => {})
     );
   });
 
@@ -134,7 +114,6 @@ describe("createRdsCredentialsProvider", () => {
   });
 
   it("latches the winning provider so a later OIDC failure cannot silently switch sources", async () => {
-    // Already expired, so the second call waits on the source.
     const expired = { ...OIDC_CREDENTIALS, expiration: expiresIn(-1) };
     oidcProvider.mockResolvedValueOnce(expired);
     const provider = await loadProvider();
@@ -149,18 +128,13 @@ describe("createRdsCredentialsProvider", () => {
   });
 
   it("runs one selection for a burst of concurrent first calls", async () => {
-    let releaseChain: (value: typeof CHAIN_CREDENTIALS) => void = () => {
-      // Replaced synchronously by the promise executor below.
-    };
+    let releaseChain: (value: typeof CHAIN_CREDENTIALS) => void = () => {};
     chainProvider.mockReturnValue(
       new Promise((resolve) => {
         releaseChain = resolve;
       })
     );
 
-    // No role ARN, so selection is the chain alone: a burst that arrives while
-    // the first selection is still in flight has exactly one observable
-    // outcome to count, with no OIDC attempt in the way.
     const provider = await loadProviderWithoutRole();
     const burst = [provider(), provider(), provider(), provider()];
     releaseChain(CHAIN_CREDENTIALS);
@@ -176,8 +150,6 @@ describe("createRdsCredentialsProvider", () => {
   });
 
   it("reuses resolved credentials for every new connection until they near expiry", async () => {
-    // ISS-10507: the OIDC provider is an STS call per invocation, and pg.Pool
-    // invokes this once per new connection.
     oidcProvider.mockResolvedValue({
       ...OIDC_CREDENTIALS,
       expiration: expiresIn(60 * 60 * 1000),
@@ -219,12 +191,8 @@ describe("createRdsCredentialsProvider", () => {
   });
 
   it("serves unexpired credentials while a stalled refresh runs behind them", async () => {
-    // ISS-10507's trace: one STS call got no response for 15.3s. A connection
-    // opened inside the refresh window must not wait on it.
     const nearExpiry = { ...OIDC_CREDENTIALS, expiration: expiresIn(60_000) };
-    let failStalledRefresh: (error: Error) => void = () => {
-      // Replaced synchronously by the promise executor below.
-    };
+    let failStalledRefresh: (error: Error) => void = () => {};
     oidcProvider.mockResolvedValueOnce(nearExpiry).mockReturnValueOnce(
       new Promise((_, reject) => {
         failStalledRefresh = reject;
@@ -237,14 +205,12 @@ describe("createRdsCredentialsProvider", () => {
       Promise.race([provider(), afterPendingMicrotasks()])
     ).resolves.toBe(nearExpiry);
 
-    // A failed refresh leaves the cache in place instead of clearing it.
     failStalledRefresh(new Error("STS timed out"));
     await afterPendingMicrotasks();
     await expect(provider()).resolves.toBe(nearExpiry);
   });
 
   it("reuses credentials that carry no expiration for every new connection", async () => {
-    // Static credentials (environment keys, a profile) have no expiration.
     const provider = await loadProviderWithoutRole();
 
     await provider();
@@ -255,8 +221,6 @@ describe("createRdsCredentialsProvider", () => {
   });
 
   it("shares one refresh across a burst of new connections", async () => {
-    // The prod trace behind ISS-10507 opened eight connections in one request
-    // and made eight STS calls.
     oidcProvider.mockResolvedValue({
       ...OIDC_CREDENTIALS,
       expiration: expiresIn(60_000),
@@ -321,10 +285,6 @@ describe("createRdsCredentialsProvider", () => {
   });
 
   it("names the SDK code and HTTP status so identical CredentialsProviderErrors stay apart", async () => {
-    // No task role attached, AccessDenied on the assume, and a wrong region are
-    // all reported by the chain as a bare `CredentialsProviderError`. Without
-    // these two fields the three produce byte-identical text, which is a bisect
-    // rather than a fix during a database outage.
     oidcProvider.mockRejectedValue(
       Object.assign(new Error("redacted"), {
         name: "CredentialsProviderError",
@@ -362,9 +322,6 @@ describe("createRdsCredentialsProvider", () => {
 
     const provider = await loadProvider();
     const error = await provider().catch((thrown: unknown) => thrown);
-    // What a caller logs is the whole error, and Node's formatter walks
-    // `cause` -- so the assertion has to be against the serialized form, not
-    // against `.message` alone.
     const serialized = inspect(error, { depth: null });
 
     for (const secret of [
@@ -405,10 +362,6 @@ function expiresIn(ms: number): Date {
   return new Date(Date.now() + ms);
 }
 
-/**
- * Settles only after every pending microtask has run, so a call that resolves
- * without waiting on I/O wins a race against it.
- */
 function afterPendingMicrotasks(): Promise<typeof STILL_WAITING> {
   return new Promise((resolve) => {
     setImmediate(() => resolve(STILL_WAITING));

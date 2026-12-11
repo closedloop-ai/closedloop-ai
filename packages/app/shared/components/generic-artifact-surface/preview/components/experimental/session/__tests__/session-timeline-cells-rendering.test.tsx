@@ -5,7 +5,6 @@ import type { SessionActorEntry } from "../session-actor-colors";
 import {
   bucketCost,
   CostBarCell,
-  clockLabel,
   DOT_GROUP_ORDER,
   MarkerGroupDot,
   type TimelineBucket,
@@ -108,22 +107,6 @@ function styleOf(element: Element | null | undefined): CSSStyleDeclaration {
   return element.style;
 }
 
-describe("clockLabel", () => {
-  it("formats minutes past midnight as a 12-hour clock", () => {
-    expect(clockLabel(0)).toBe("12:00 AM");
-    expect(clockLabel(9 * 60 + 5)).toBe("9:05 AM");
-    expect(clockLabel(11 * 60 + 59)).toBe("11:59 AM");
-    expect(clockLabel(12 * 60)).toBe("12:00 PM");
-    expect(clockLabel(23 * 60 + 59)).toBe("11:59 PM");
-  });
-
-  it("floors fractional minutes and wraps across days in both directions", () => {
-    expect(clockLabel(9 * 60 + 5.9)).toBe("9:05 AM");
-    expect(clockLabel(1440 + 60)).toBe("1:00 AM");
-    expect(clockLabel(-30)).toBe("11:30 PM");
-  });
-});
-
 describe("bucketCost", () => {
   it("sums input, output and cache cost", () => {
     expect(bucketCost(buildBucket({ cCache: 0.25, cIn: 1, cOut: 2 }))).toBe(
@@ -212,7 +195,6 @@ describe("CostBarCell", () => {
     );
 
     const tooltip = await openTooltip(button);
-    // pins current behavior; looks odd because every other grouping drops zero-cost segments
     expect(tooltipRows(tooltip)).toEqual([
       ["activity phase", "cost"],
       ["Planning", formatCostPrecise(1)],

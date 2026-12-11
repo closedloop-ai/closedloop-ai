@@ -19,6 +19,10 @@ describe("resolveNavReferrerSurface", () => {
     );
   });
 
+  it("accepts the known inbox referrer surface", () => {
+    expect(resolveNavReferrerSurface("inbox")).toBe(NavReferrerSurface.Inbox);
+  });
+
   it("rejects an unknown value so callers keep their static back behavior", () => {
     expect(resolveNavReferrerSurface("https://evil.example")).toBeUndefined();
     expect(resolveNavReferrerSurface("/absolute/path")).toBeUndefined();

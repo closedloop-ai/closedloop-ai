@@ -49,14 +49,6 @@ import { Loader2Icon, PlusIcon } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { env } from "@/env";
 
-/**
- * This panel's treatment for each status. Kept here rather than in the shared
- * helper because the Settings v2 panel deliberately draws the same three
- * statuses with the low-tint variants; only the status derivation is shared, so
- * the two cannot disagree about WHICH state a key is in. Exhaustive over
- * `ApiKeyStatus`, so a new status fails `tsc` here rather than rendering
- * unstyled.
- */
 const API_KEY_STATUS_VARIANT: Record<
   ApiKeyStatus,
   "default" | "secondary" | "destructive"
@@ -94,17 +86,8 @@ function CreateApiKeyDialog({
       setName("");
       onOpenChange(false);
       onCreated(response);
-      // The plaintext now lives in the panel's `createdKey` state, which is what
-      // the one-time dialog renders and what dismissing it clears. Drop the
-      // mutation cache's own copy immediately: this dialog stays MOUNTED for the
-      // life of the panel, so without this the secret outlived the disclosure it
-      // was shown in and survived every later dismissal (#6392, whitlockk). Reset
-      // here rather than at dismissal because from this line on the cached copy
-      // is redundant, and nothing reads it.
       createApiKey.reset();
-    } catch {
-      // Reported by the mutation's `onError` above.
-    }
+    } catch {}
   };
 
   return (
@@ -265,10 +248,6 @@ const MCP_TOOL_GROUPS = [
     tools: ["get-github-status", "get-linear-status", "get-google-status"],
   },
   {
-    label: "Planning",
-    tools: ["list-templates"],
-  },
-  {
     label: "Other",
     tools: ["list-users", "ping"],
   },
@@ -359,9 +338,7 @@ export function ApiKeysSettingsPanel() {
     try {
       await revokeApiKey.mutateAsync(revokeTarget.id);
       toast.success("API key revoked");
-    } catch {
-      // Reported by the mutation's `onError` above.
-    }
+    } catch {}
     setRevokeTarget(null);
   };
 

@@ -11,8 +11,6 @@ import {
 } from "@repo/app/shared/test-fixtures/documents";
 import { describe, expect, it } from "vitest";
 
-// Fixtures
-
 const OTHER_USER = { ...TEST_USER, id: "user-2", firstName: "Grace" } as const;
 
 function docRow(
@@ -21,16 +19,11 @@ function docRow(
   return { kind: "document", data: makeArtifact(overrides) };
 }
 
-/**
- * Context where no row has a parent (the common empty case), with the constant
- * Assignee/Project rule opted in (the single-scope "My Issues" view).
- */
 const NO_PARENT: ColumnCollapseContext = {
   hasParent: () => false,
   collapseConstantColumns: true,
 };
 
-/** Same context but with the constant rule off (the general artifacts table). */
 const CONSTANT_RULE_OFF: ColumnCollapseContext = {
   hasParent: () => false,
   collapseConstantColumns: false,
@@ -43,8 +36,6 @@ const ALL_COLUMNS = [
   Col.Priority,
   Col.Parent,
 ];
-
-// Tests
 
 describe("collapseUninformativeColumns — constant columns (FEA-3945)", () => {
   it("hides Assignee when every row has the same assignee", () => {

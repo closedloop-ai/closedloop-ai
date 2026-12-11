@@ -1,14 +1,3 @@
-/**
- * ISS-6451: the SQLite read behind `getPullRequests`, extracted from
- * `dashboard-queries.ts` so the windowed
- * query can carry its ordering/paging contract without growing it. The consumer
- * keeps only the JS map from a row to a `DashboardPullRequestSummary`.
- */
-
-/**
- * FEA-1899 / ISS-6451: one row per PR artifact — the strongest-link winner plus
- * the branch resolution, exactly the columns the summary fold reads.
- */
 export type SqlitePullRequestRow = {
   artifact_id: string;
   session_id: string | null;
@@ -22,47 +11,6 @@ export type SqlitePullRequestRow = {
   observed_at: string | null;
 };
 
-/**
- * FEA-1899: PRs live as `kind='pull_request'` rows in the canonical artifacts
- * table, joined to the sessions that captured them via the pure
- * `session_artifact_links` join. One row per PR artifact: when a PR links to
- * multiple sessions the `ROW_NUMBER()` window keeps the strongest link (created
- * > primary > oldest) so the dashboard never double-counts a PR.
- *
- * ISS-6451: the read is WINDOWED, and the order is the QUERY's, not the JS
- * fold's. The sort key is `unixepoch(observed_at, 'subsec')` — an INSTANT, not
- * the raw bytes — because that is what the `compareIsoDesc` fold it replaces
- * compared, and the two disagree on the values this column can still hold. Every
- * writer of `artifacts.observed_at` canonicalizes to ISO-8601 UTC (ISS-5427,
- * contract in FEA-3743), so a bare lexical `DESC` is right for every row written
- * since — but rows written BEFORE it are not backfilled, and a session whose
- * source transcript is gone is skipped by the DATA_REVISION re-derive, so an
- * offset-form value survives indefinitely: `2026-06-20T10:00:00+02:00` is really
- * 08:00Z and sorts AHEAD of a canonical 09:00:00Z by bytes and BEHIND it by
- * instant. `unixepoch` reads the offset (verified against the live store) and
- * yields NULL for a value it cannot parse, which `NULLS LAST` then puts at the
- * tail — where `Date.parse`'s NaN put it, and where a bare `DESC` would instead
- * have put it at the very HEAD of page 1. The one place the two deliberately
- * DISAGREE is a zone-less timestamp (`2026-06-20 09:00:00`): `Date.parse` reads
- * it as the operator's local time and `unixepoch` as UTC. UTC is the settled
- * convention for this column (ISS-5496), so that shift is the point, not a
- * regression.
- *
- * `artifact_id` is the tiebreaker, and the `pr` join is DEDUPED to one row per
- * (session, repo, number) so it cannot reintroduce a tie: `pull_requests` is
- * keyed on a hash of the raw `pr_url`, with no uniqueness on that triple, so
- * `.../pull/7` and `.../pull/7/files` in one session are two rows that agree on
- * every `ORDER BY` term. `LIMIT`/`OFFSET` over the resulting non-total order
- * would let the duplicate eat a page slot and drop the artifact it displaced
- * from every page — and a duplicate row also breaks the one-row-per-artifact
- * contract the golden `agg.core.pull_requests_one_per_artifact` gate asserts,
- * which is why the dedupe is here rather than left to the JS fold.
- *
- * `deliveryPopulationClause` — rendered by `excludeNonDeliveryOnlyArtifacts`
- * from ids the caller just read out of this same store — is the only
- * interpolation; the window rides in as positional parameters, `$1` limit and
- * `$2` offset, in that textual order.
- */
 export function buildDashboardPullRequestSql(
   deliveryPopulationClause: string
 ): string {

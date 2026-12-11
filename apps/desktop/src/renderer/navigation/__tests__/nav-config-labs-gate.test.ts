@@ -1,16 +1,3 @@
-/**
- * ISS-5037 — the desktop Labs container gate, at the nav-model level.
- *
- * `App.tsx` hides every id `navItemsForSection(NavSection.Labs)` returns and
- * resolves each page through {@link resolveLabsPageOutcome}. These cases pin the
- * two halves of that contract:
- *
- *   1. the hidden set is the DISPLAYED Labs set, so FOCUS_MODE-folded pages are
- *      covered too — a half-hidden section is still a visible section;
- *   2. a Labs destination stops rendering when the gate is off, and "closed" and
- *      "not resolved yet" produce DIFFERENT outcomes — collapsing them is the
- *      bug the outcome enum exists to prevent.
- */
 import {
   SHELL_DESKTOP_LABS_NAV_GATE_KEY,
   SHELL_NAVIGATION_ITEMS,
@@ -40,16 +27,8 @@ describe("ISS-5037 Labs container gate — nav model", () => {
       (entry) => entry.id
     );
 
-    // Guard against a vacuous pass if the section were ever empty.
     expect(labsIds.length).toBeGreaterThan(0);
-    // Insights declares `section: labs`; Approvals is a page the 2026-09-03
-    // Gateway fold moved in. Both must be in the gated set. (Packs used to be
-    // the folded example here — it declared `section: artifacts` and displayed
-    // under Labs; the 2026-09-04 Artifacts fix moved its DECLARATION to `labs`,
-    // so it no longer demonstrates the fold.)
     expect(labsIds).toContain(NavId.Insights);
-    expect(labsIds).toContain(NavId.Approvals);
-    expect(labsIds).toContain(NavId.Packs);
     for (const id of labsIds) {
       expect(navSectionFor(id)).toBe(NavSection.Labs);
     }
@@ -74,15 +53,12 @@ describe("ISS-5037 Labs container gate — nav model", () => {
         active: false,
         desktopFlagsResolved: true,
         labsNavOn: false,
-        pageId: NavId.Packs,
+        pageId: NavId.Insights,
       })
     ).toBe(LabsPageOutcome.Unmount);
   });
 
   it("holds, rather than closing, while the flag snapshot has not landed", () => {
-    // The startup race: an unresolved default-OFF flag reads exactly like a
-    // user-disabled one, and committing to the closed surface on that reading
-    // would tell an opted-in user their own deep link is switched off.
     expect(
       resolveLabsPageOutcome({
         active: true,
@@ -94,7 +70,7 @@ describe("ISS-5037 Labs container gate — nav model", () => {
   });
 
   it("renders a Labs destination normally once the gate is on", () => {
-    for (const pageId of [NavId.Insights, NavId.Packs]) {
+    for (const pageId of [NavId.Insights]) {
       expect(
         resolveLabsPageOutcome({
           active: true,
@@ -107,15 +83,6 @@ describe("ISS-5037 Labs container gate — nav model", () => {
   });
 
   it("never gates a non-Labs destination, gate off or on", () => {
-    // Sessions is the default; Settings proves the one remaining
-    // FOCUS_MODE-exempt section (`account`) is untouched too — the gate must
-    // remove ONE section, not reroute the nav.
-    //
-    // ISS-8759 (desktop mirror) took Approvals out of this list, and that is a
-    // BEHAVIOR change rather than a weakened case: Approvals used to be the
-    // exempt-section example precisely because `gateway` was exempt, and the
-    // operator's 2026-09-03 direction folded that section into Labs. It is now
-    // a gated Labs destination, asserted as one in the case below.
     for (const pageId of [NavId.Sessions, NavId.Branches, NavId.Settings]) {
       for (const labsNavOn of [false, true]) {
         expect(
@@ -184,32 +151,12 @@ function shellRouteIdForDesktopNavId(
   return (routeIds[0] as ShellNavigationRouteId | undefined) ?? null;
 }
 
-/**
- * ISS-9715 / ISS-9731 — the per-item Labs gates, at the nav-model level.
- *
- * `resolveLabsPageOutcome` takes `labsItemOn` as a VALUE, so a destination with
- * its own gate is only as gated as the caller remembers to make it. Audit was
- * not: `#/audit` resolved with the default `true`, and the page-level switch
- * substituted the Sessions list under an "Audit Bot" breadcrumb. ISS-9715 fixed
- * Audit by NAMING it, which left Routines and Help — two more declared gates —
- * still unresolved. These cases pin the contract-derived pairing that replaced
- * it: every gate the shared contract declares for desktop is resolved by nav id,
- * and the container gate still wins over an open per-item one.
- */
 describe("ISS-9715 / ISS-9731 per-item Labs gates", () => {
-  /**
-   * Every surface the shared contract declares a desktop per-item gate for,
-   * with its flag key. Written out rather than derived from the same map the
-   * resolver reads — a fixture derived from the thing under test cannot fail
-   * when that thing drops a member, which is the exact regression ISS-9731 is
-   * about.
-   */
   const PER_ITEM_SURFACES = [
     { pageId: NavId.Agents, key: DESKTOP_AGENTS_NAV_FEATURE_FLAG_KEY },
     { pageId: NavId.Help, key: DESKTOP_DOCS_HELP_FEATURE_FLAG_KEY },
   ] as const;
 
-  /** Every per-item key open EXCEPT `closed` — so reading the wrong one passes true and fails. */
   function gatesWithout(closed: string): Record<string, boolean> {
     const gates: Record<string, boolean> = {};
     for (const surface of PER_ITEM_SURFACES) {
@@ -262,24 +209,12 @@ describe("ISS-9715 / ISS-9731 per-item Labs gates", () => {
   });
 
   it("treats a DECLARED gate with no resolved value as closed, never open", () => {
-    // The SSOT hole ISS-9731 closed: a fifth surface declared in the contract
-    // but unread by the hook must withdraw visibly, not resolve open by default
-    // the way the old `default: return true` did.
     for (const { pageId } of PER_ITEM_SURFACES) {
       expect(resolveLabsItemGate({ labsItemGates: {}, pageId })).toBe(false);
     }
   });
 
-  // NOT asserted here: container-off with a per-item gate on. That composition
-  // is `resolveLabsPageOutcome`'s, not this resolver's, and it is already proven
-  // for every Labs id by "stops rendering every Labs destination once the gate
-  // resolves closed" above and for Agents by `agents-labs-gate.test.tsx`.
-
   it("answers a not-yet-rolled-out surface with Blank, which is NOT Unmount", () => {
-    // ISS-9731 (visual QA on this PR): both render nothing, but they answer
-    // different questions — Unmount means "you are not on this page", Blank
-    // means "you are, and this surface's panel is not rolled out yet". The enum
-    // exists because collapsing two states into one value is the bug.
     const outcome = resolveLabsPageOutcome({
       active: true,
       closedItemOutcome: LabsPageOutcome.Blank,
@@ -294,9 +229,7 @@ describe("ISS-9715 / ISS-9731 per-item Labs gates", () => {
   });
 
   it("leaves container-gated-only Labs destinations open with every per-item gate off", () => {
-    // Insights, Packs and Plans carry no per-item gate. Closing them here would
-    // withdraw the section rather than the one destination whose gate is off.
-    for (const pageId of [NavId.Insights, NavId.Packs, NavId.Plans]) {
+    for (const pageId of [NavId.Insights]) {
       expect(resolveLabsItemGate({ labsItemGates: {}, pageId })).toBe(true);
     }
   });

@@ -28,16 +28,12 @@ import {
   GitHubProviderResultStatus,
 } from "./provider-result";
 
-/** PRD-683 P0-A: batch point reads by PR number without scanning repo history. */
 export const GITHUB_PULL_REQUEST_BY_NUMBER_BATCH_SIZE = 25;
 
 export type GitHubPullRequestsByNumberResult =
   GitHubBundledPullRequestsResult & {
-    /** Numbers included in an actual provider query. */
     attemptedNumbers: number[];
-    /** Attempted numbers proven absent from a reachable repository. */
     missingNumbers: number[];
-    /** Normalized targets skipped because the shared GraphQL budget went low. */
     unattemptedNumbers: number[];
   };
 
@@ -50,7 +46,6 @@ type PullRequestsByNumberGraphqlResponse = {
   repository?: Record<string, BundledPullRequestNode | null | undefined> | null;
 };
 
-/** Fetch session-linked PR numbers directly from `repository.pullRequest(number:)`. */
 export async function getRepositoryPullRequestsByNumberWithProviderResult(
   octokit: Octokit,
   owner: string,
@@ -91,19 +86,6 @@ export async function getRepositoryPullRequestsByNumberWithProviderResult(
         buildPullRequestsByNumberVariables(owner, repo, batchNumbers)
       );
     } catch (error) {
-      // ISS-8287, and the resolver order is the sibling single-shot read's
-      // (`pull-requests-by-number.ts`): repo-access, then rate limit, then
-      // partial. A repo this credential cannot reach also answers a partial
-      // SHAPE, so recovering first would report "nothing to heal" for a repo we
-      // cannot see; a rate limit outranks recovery because stamping every
-      // requested number as attempted would debounce the ones the limit stopped
-      // us from resolving.
-      //
-      // What is left is the case this batch read could not survive before: one
-      // deleted PR makes GitHub answer 200 with every OTHER alias populated and
-      // an `errors[]` entry for that one, and octokit throws on it. Discarding
-      // the throw failed all 25 co-batched numbers because one was gone — on
-      // every tick, forever — and never recorded the gone one as missing.
       const repositoryAccessFailure = classifyRepositoryAccessFailure(
         error,
         attemptedNumbers.length > 0 ? 1 : 0
@@ -132,16 +114,10 @@ export async function getRepositoryPullRequestsByNumberWithProviderResult(
       );
       response = partial.data;
     }
-    // An alias GitHub failed on for a TRANSIENT reason was not read, so it is
-    // neither attempted nor missing — it stays unattempted and gets retried.
-    // Only an alias that resolved to nothing with no error, or with a
-    // `NOT_FOUND`, is "proven absent from a reachable repository", which is what
-    // `missingNumbers` claims and what debounces the target downstream.
     attemptedNumbers.push(
       ...batchNumbers.filter((number) => !transientNumbers.has(number))
     );
     rateLimit = observedRateLimit(response, rateLimit);
-    // The FULL batch, so alias indices still line up with their numbers.
     const batchPullRequests = mapPullRequestsByNumberBatch(
       response,
       batchNumbers,
@@ -197,7 +173,6 @@ export async function getRepositoryPullRequestsByNumberWithProviderResult(
   };
 }
 
-/** Legacy nullable wrapper for callers that do not need the failure discriminant. */
 export async function getRepositoryPullRequestsByNumber(
   octokit: Octokit,
   owner: string,
@@ -322,19 +297,6 @@ function pullRequestAlias(index: number): string {
   return `pr${index}`;
 }
 
-/**
- * A pull request that no longer resolves — deleted, or moved out of reach —
- * makes GitHub answer HTTP 200 with every OTHER alias populated plus an
- * `errors[]` entry for that one, and octokit throws on the errors.
- *
- * The targeted reconciler batches up to
- * {@link GITHUB_PULL_REQUEST_BY_NUMBER_BATCH_SIZE} session-linked numbers
- * through one call, so discarding that response is a starvation bug: one gone PR
- * blocks its co-batched numbers from being refreshed on every tick, and the gone
- * one is never recorded as missing either. Recovering the payload maps the
- * aliases that DID resolve and leaves only the unresolved ones in
- * `missingNumbers` — the same salvage `pull-requests-by-number.ts` performs.
- */
 function recoverPartialPullRequests(error: unknown) {
   return recoverPartialGraphqlEnvelope(error, isPullRequestsByNumberResponse);
 }
@@ -350,22 +312,12 @@ function isPullRequestsByNumberResponse(
   );
 }
 
-/** Matches the `prN` aliases {@link pullRequestAlias} builds. */
 const PULL_REQUEST_ALIAS_PATTERN = /^pr(\d+)$/;
 
-/** GitHub's per-field error type meaning the node genuinely does not exist. */
 const NOT_FOUND_GRAPHQL_ERROR_TYPE = "NOT_FOUND";
 
 const EMPTY_TRANSIENT_NUMBERS: ReadonlySet<number> = new Set();
 
-/**
- * Keep the budget we actually OBSERVED.
- *
- * A recovered partial can carry the aliases without the `rateLimit` root, and
- * overwriting a real measurement with `Unknown` loses the budget this call
- * genuinely saw — which would also stop the `BudgetLow` break firing for the
- * remaining batches. An absent budget is "not observed", not "unknown now".
- */
 function observedRateLimit(
   response: PullRequestsByNumberGraphqlResponse,
   previous: GitHubRateLimitBudget
@@ -373,24 +325,6 @@ function observedRateLimit(
   return response.rateLimit ? mapRateLimitBudget(response.rateLimit) : previous;
 }
 
-/**
- * The batch's numbers whose alias GitHub answered with a per-field error that is
- * NOT "this pull request does not exist".
- *
- * `INTERNAL`, `SERVICE_UNAVAILABLE` and a per-node `FORBIDDEN` all produce the
- * same HTTP 200 + populated `data` + `errors[]` shape as a deleted PR, and the
- * alias is null in `data` either way — so without reading the error entry, a
- * transient failure is indistinguishable from an absence. Reporting one as
- * `missingNumbers` makes the reconciler stamp `lastRefreshAttemptAt` on a PR
- * nothing was read for and debounce its next refresh, which is the same class of
- * false measurement the rate-limit branch above is deliberately excluded for.
- *
- * GraphQL makes an error's `path` optional, so an entry can name no alias at
- * all (whitlockk on #8018). Such an entry keeps EVERY null alias in the batch
- * unattempted rather than attributing to nobody — the same rule
- * `refusedPullRequestNodes` applies to a refusal that names no node. The
- * aliases that did resolve are still real readings and stay attempted.
- */
 function transientlyUnresolvedNumbers(
   errors: readonly unknown[],
   batchNumbers: readonly number[],
@@ -421,7 +355,6 @@ function graphqlErrorType(entry: unknown): string | null {
   return typeof type === "string" ? type : null;
 }
 
-/** The batch numbers an error entry's `path` points at, via its `prN` alias. */
 function aliasedNumbers(
   entry: unknown,
   batchNumbers: readonly number[]

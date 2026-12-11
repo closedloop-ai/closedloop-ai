@@ -1,3 +1,4 @@
+import type { AgentSessionEventsPage } from "@repo/api/src/types/agent-session-events-page";
 import { QueryClient } from "@tanstack/react-query";
 import { act, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -23,8 +24,7 @@ let originalHiddenDescriptor: PropertyDescriptor | undefined;
 beforeEach(() => {
   vi.useFakeTimers();
   hiddenValue = false;
-  // Capture the original own-descriptor (jsdom defines `hidden` on the
-  // prototype, so this is normally undefined) to restore it verbatim afterward.
+
   originalHiddenDescriptor = Object.getOwnPropertyDescriptor(
     document,
     "hidden"
@@ -50,6 +50,8 @@ function liveFakeSource(withSubscribe: boolean) {
   let calls = 0;
   const source: AgentSessionsDataSource = {
     scope: "local",
+    listPage: () => Promise.reject(new Error("listPage unused")),
+    listGroups: () => Promise.reject(new Error("listGroups unused")),
     list: () => {
       calls += 1;
       return Promise.resolve({ items: [], total: calls, viewerScope: "self" });
@@ -83,7 +85,6 @@ function ListProbe({
   return null;
 }
 
-/** Advance fake timers inside `act` so query refetches settle cleanly. */
 async function advance(ms: number) {
   await act(async () => {
     await vi.advanceTimersByTimeAsync(ms);
@@ -124,22 +125,16 @@ describe("AgentSessionsLiveBridge", () => {
     await advance(INVALIDATION_THROTTLE_MS);
     expect(fake.listCalls()).toBe(1);
 
-    // First change flushes promptly and stamps `lastInvalidatedAt`. Advance only
-    // a tick (not a full window) so the next change lands *inside* the throttle
-    // window rather than a full window later.
     fake.emit({ sessionId: "a" });
     await advance(1);
     expect(fake.listCalls()).toBe(2);
 
-    // A second change inside the window must wait out the remaining window rather
-    // than refetch immediately — this exercises the positive-remainder wait path
-    // that the full-window advances elsewhere never reach.
     fake.emit({ sessionId: "b" });
     await advance(INVALIDATION_THROTTLE_MS / 2);
-    expect(fake.listCalls()).toBe(2); // still suppressed mid-window
+    expect(fake.listCalls()).toBe(2);
 
     await advance(INVALIDATION_THROTTLE_MS);
-    expect(fake.listCalls()).toBe(3); // flushed once the window elapsed
+    expect(fake.listCalls()).toBe(3);
   });
 
   it("collapses a burst of changes into a single refetch", async () => {
@@ -154,7 +149,6 @@ describe("AgentSessionsLiveBridge", () => {
     fake.emit({ sessionId: "b" });
     await advance(INVALIDATION_THROTTLE_MS);
 
-    // One trailing invalidation for the whole burst, not one per event.
     expect(fake.listCalls()).toBe(2);
   });
 
@@ -168,12 +162,12 @@ describe("AgentSessionsLiveBridge", () => {
 
     fake.emit({});
     await advance(INVALIDATION_THROTTLE_MS);
-    expect(fake.listCalls()).toBe(1); // no offscreen refetch
+    expect(fake.listCalls()).toBe(1);
 
     hiddenValue = false;
     document.dispatchEvent(new Event("visibilitychange"));
     await advance(INVALIDATION_THROTTLE_MS);
-    expect(fake.listCalls()).toBe(2); // backlog flushed
+    expect(fake.listCalls()).toBe(2);
   });
 
   it("is a no-op for a source without subscribe", async () => {
@@ -189,7 +183,9 @@ describe("AgentSessionsLiveBridge", () => {
     let emitChange: (change: AgentSessionsChange) => void = () => undefined;
     const source: AgentSessionsDataSource = {
       scope: "local",
-      // The first live refetch (call #2) fails transiently; later calls succeed.
+      listPage: () => Promise.reject(new Error("listPage unused")),
+      listGroups: () => Promise.reject(new Error("listGroups unused")),
+
       list: () => {
         calls += 1;
         if (calls === 2) {
@@ -215,15 +211,15 @@ describe("AgentSessionsLiveBridge", () => {
     renderBridge(source);
 
     await advance(INVALIDATION_THROTTLE_MS);
-    expect(calls).toBe(1); // initial load
+    expect(calls).toBe(1);
 
-    emitChange({}); // refetch #2 → fails
+    emitChange({});
     await advance(INVALIDATION_THROTTLE_MS);
-    expect(calls).toBe(2); // single attempt, no retry storm (retry: false)
+    expect(calls).toBe(2);
 
-    emitChange({}); // next change → refetch #3 → succeeds
+    emitChange({});
     await advance(INVALIDATION_THROTTLE_MS);
-    expect(calls).toBe(3); // recovered on its own, no error loop
+    expect(calls).toBe(3);
   });
 
   it("retains selected-user filters through live refresh and recovery", async () => {
@@ -232,6 +228,8 @@ describe("AgentSessionsLiveBridge", () => {
     let emitChange: (change: AgentSessionsChange) => void = () => undefined;
     const source: AgentSessionsDataSource = {
       scope: "local",
+      listPage: () => Promise.reject(new Error("listPage unused")),
+      listGroups: () => Promise.reject(new Error("listGroups unused")),
       list: (filters) => {
         calls += 1;
         capturedFilters.push(filters);
@@ -307,21 +305,15 @@ describe("AgentSessionsLiveBridge invalidation scoping", () => {
     const keys = invalidatedKeys();
     expect(keys).toContain(JSON.stringify(agentSessionKeys.lists()));
     expect(keys).toContain(JSON.stringify(agentSessionKeys.usages()));
-    // FEA-4157: the Sessions views read list + summary through `pageData`, so a
-    // live event must invalidate the combined read or the table/cards go stale.
+
     expect(keys).toContain(JSON.stringify(agentSessionKeys.pageDataRoot()));
-    // Detail keys are scope-qualified; the live fake source's scope is "local".
+
     expect(keys).toContain(
       JSON.stringify(agentSessionKeys.detail("local", "s1"))
     );
-    // ISS-9553 (davetho review): analytics used to be asserted here as never
-    // invalidated. It IS now — it is the sessions list's Repository-facet
-    // fallback while the usage summary reports no repositories, and excluding it
-    // left that facet on pre-sync options until remount. The read is gated
-    // `enabled` on the fallback actually being needed, and `invalidateQueries`
-    // refetches only ACTIVE queries, so this costs nothing on the other path.
+
     expect(keys).toContain(JSON.stringify(agentSessionKeys.analyticsRoot()));
-    // A scoped event still never sweeps the whole detail namespace.
+
     expect(keys).not.toContain(JSON.stringify(agentSessionKeys.details()));
   });
 
@@ -339,10 +331,9 @@ describe("AgentSessionsLiveBridge invalidation scoping", () => {
     expect(keys).toContain(JSON.stringify(agentSessionKeys.usages()));
     expect(keys).toContain(JSON.stringify(agentSessionKeys.pageDataRoot()));
     expect(keys).toContain(JSON.stringify(agentSessionKeys.details()));
-    // ISS-9553: see the scoped case above — analytics converges now.
+
     expect(keys).toContain(JSON.stringify(agentSessionKeys.analyticsRoot()));
-    // Transcripts stay excluded: content-addressed, so a re-upload lands under a
-    // new key rather than needing the old one invalidated.
+
     expect(keys).not.toContain(JSON.stringify(agentSessionKeys.transcripts()));
   });
 });
@@ -350,9 +341,9 @@ describe("AgentSessionsLiveBridge invalidation scoping", () => {
 /**
  * ISS-9857: the walk past a detail's event prefix is `enabled: false`, so an
  * invalidation marks it and never refetches it — and a tail append that leaves
- * the prefix boundary unchanged re-keys nothing. The bridge RESETS the walk
- * instead, so a session at exhaustion goes back to "nothing loaded yet" and the
- * transcript panel's control returns.
+ * the prefix boundary unchanged re-keys nothing. The bridge reopens an
+ * exhausted walk at its last page on a scoped change (ISS-14591) and resets
+ * every walk on a broad one, so a session at exhaustion reports more to load.
  */
 describe("AgentSessionsLiveBridge events-page walk reset", () => {
   const FIRST_CURSOR = "first-cursor";
@@ -371,6 +362,7 @@ describe("AgentSessionsLiveBridge events-page walk reset", () => {
     const walk = useAgentSessionEventsPages({
       sessionId,
       firstCursor: FIRST_CURSOR,
+      walk: false,
     });
     onState(sessionId, { hasMore: walk.hasMore });
     return null;
@@ -400,7 +392,7 @@ describe("AgentSessionsLiveBridge events-page walk reset", () => {
     return { hasMore: (sessionId: string) => latest.get(sessionId)?.hasMore };
   }
 
-  it("resets only the changed session's exhausted walk on a scoped change", async () => {
+  it("reopens only the changed session's exhausted walk on a scoped change", async () => {
     const fake = liveFakeSource(true);
     const walks = renderWalks(fake.source, ["s1", "s2"]);
     await advance(INVALIDATION_THROTTLE_MS);
@@ -424,5 +416,56 @@ describe("AgentSessionsLiveBridge events-page walk reset", () => {
 
     expect(walks.hasMore("s1")).toBe(true);
     expect(walks.hasMore("s2")).toBe(true);
+  });
+
+  it("re-reads only the last page of a running walk on a scoped change, keeping the pages before it", async () => {
+    const fake = liveFakeSource(true);
+    const tailCursor = "tail-cursor";
+    const eventsPage = vi.fn((_request: { cursor?: string }) =>
+      Promise.resolve<AgentSessionEventsPage>({ events: [] })
+    );
+    const source: AgentSessionsDataSource = { ...fake.source, eventsPage };
+    const pageCounts: number[] = [];
+    function RunningWalkProbe() {
+      const walk = useAgentSessionEventsPages({
+        sessionId: "s1",
+        firstCursor: FIRST_CURSOR,
+        walk: true,
+      });
+      pageCounts.push(walk.pages.length);
+      return null;
+    }
+    render(
+      <AppCoreStoryProviders
+        queryData={[
+          [
+            agentSessionKeys.eventsPages(source.scope, "s1", FIRST_CURSOR),
+            {
+              pages: [{ events: [], nextCursor: tailCursor }, { events: [] }],
+              pageParams: [
+                firstSessionEventsPageParam(FIRST_CURSOR),
+                firstSessionEventsPageParam(tailCursor),
+              ],
+            },
+          ],
+        ]}
+      >
+        <AgentSessionsDataSourceProvider dataSource={source}>
+          <AgentSessionsLiveBridge />
+          <RunningWalkProbe />
+        </AgentSessionsDataSourceProvider>
+      </AppCoreStoryProviders>
+    );
+    await advance(INVALIDATION_THROTTLE_MS);
+    expect(eventsPage).not.toHaveBeenCalled();
+
+    fake.emit({ sessionId: "s1" });
+    await advance(INVALIDATION_THROTTLE_MS);
+
+    expect(eventsPage.mock.calls.map(([request]) => request.cursor)).toEqual([
+      tailCursor,
+    ]);
+    expect(Math.min(...pageCounts)).toBe(1);
+    expect(pageCounts.at(-1)).toBe(2);
   });
 });

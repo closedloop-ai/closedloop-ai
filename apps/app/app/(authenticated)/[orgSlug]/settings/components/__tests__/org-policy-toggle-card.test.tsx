@@ -40,13 +40,6 @@ const NOT_CONFIRMED_RE = /couldn't confirm that change saved/i;
 
 const SAVE_ERROR_RE = /couldn't save that change/i;
 
-/**
- * Every settings toggle rides the same optional-field contract (ISS-4624), so the
- * deploy-skew states are proven once per card through this table. ISS-11449
- * retired the second entry, `SessionSyncPolicyCard`, with the org session-sync
- * policy it wrote; the table stays a table because the contract is the card
- * shell's, not one card's.
- */
 const CARDS = [
   {
     name: "TranscriptSearchCard",
@@ -85,8 +78,6 @@ describe.each(CARDS)(
     });
 
     it("renders the unavailable state when a previous API strips the field", () => {
-      // Old/stripped-field shape: the org read settled, but this API build
-      // predates the policy field so it never sent one.
       mocks.useOrganization.mockReturnValue(settledOrganization({}));
 
       render(<Component isAdmin />);
@@ -94,9 +85,7 @@ describe.each(CARDS)(
       expect(screen.getByText(title)).toBeInTheDocument();
       expect(screen.getByText(UNKNOWN_BADGE_LABEL)).toBeInTheDocument();
       expect(screen.getByText(UNAVAILABLE_EXPLANATION_RE)).toBeInTheDocument();
-      // The whole point: unavailable is not a confident OFF switch...
       expect(screen.queryByRole("switch")).toBeNull();
-      // ...and it is not the loading state either.
       expect(screen.queryByText(LOADING_RE)).toBeNull();
     });
 
@@ -219,8 +208,6 @@ describe.each(CARDS)(
     });
 
     it("clears the warning once a follow-up read shows the requested value", () => {
-      // The write landed but a stale replica answered without the field. The
-      // refetched org proves it applied, so the card must not keep nagging.
       mocks.useOrganization.mockReturnValue(
         settledOrganization({ [field]: true })
       );
@@ -270,11 +257,6 @@ describe.each(CARDS)(
     });
 
     it("holds the requested value and keeps the switch disabled while the reread lands after the PUT settles", () => {
-      // PUT has settled (isPending false) and the echo already confirmed the new
-      // value, but the invalidated org query is still refetching and holds the
-      // pre-write false. The switch must stay ON and disabled until the reread
-      // catches up — following isPending alone would snap it back to false and
-      // re-enable it mid-refetch.
       mocks.useOrganization.mockReturnValue({
         ...settledOrganization({ [field]: false }),
         isFetching: true,
@@ -295,8 +277,6 @@ describe.each(CARDS)(
     });
 
     it("re-enables the switch and follows the server once the reread agrees", () => {
-      // The refetch landed with the requested value, so the write is confirmed:
-      // the switch reflects the server and the control unlocks again.
       mocks.useOrganization.mockReturnValue(
         settledOrganization({ [field]: true })
       );
@@ -316,9 +296,6 @@ describe.each(CARDS)(
     });
 
     it("ignores a mutation whose variables belong to a different organization", () => {
-      // Org switch without a remount: TanStack still holds the previous org's
-      // pending true-write. This org's card must not read it as pending, must not
-      // paint its switch ON, and must not surface a save warning for it.
       mocks.useOrganization.mockReturnValue(
         settledOrganization({ [field]: false })
       );
@@ -339,10 +316,6 @@ describe.each(CARDS)(
     });
 
     it("ignores a sibling field's echo when judging this card's save", () => {
-      // A DIFFERENT key on the same update contract. `active` rather than another
-      // `OrgPolicyField` because ISS-11449 left one member in that const, and the
-      // contract under test is "an echo naming a key this card does not own is not
-      // confirmation of this card's write" — which any sibling key states.
       const siblingKey = "active";
       mocks.useUpdateOrganization.mockReturnValue({
         mutate: DEFAULT_MUTATE,

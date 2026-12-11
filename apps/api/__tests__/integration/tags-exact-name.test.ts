@@ -9,14 +9,6 @@ import {
 
 const hasDatabase = !!keys().DATABASE_URL;
 
-/**
- * ISS-7461: `tagService.findByExactName` is raw SQL matched against the
- * `tags_organization_id_name_ci_key` expression index
- * (`(organization_id, lower(name))`) — a unit test with a mocked `$queryRaw`
- * can assert the statement's shape, but only a real Postgres proves the
- * statement actually EXECUTES against that index and that `lower(...)`
- * really does fold case.
- */
 describe.skipIf(!hasDatabase)(
   "tagService.findByExactName Integration (ISS-7461)",
   () => {

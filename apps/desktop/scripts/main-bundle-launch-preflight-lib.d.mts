@@ -1,4 +1,3 @@
-/** One import a main-bundle chunk makes that would fail to load. */
 export type UnresolvedBundleImport = {
   importer: string;
   specifier: string;

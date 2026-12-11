@@ -6,32 +6,25 @@ import {
 } from "@repo/api/src/types/comment";
 import { commentApiPaths } from "@repo/api/src/types/comment-thread-dto";
 
-/**
- * Stands in for the id while a path builder is turned into a pattern.
- * `encodeURIComponent` leaves it unchanged, so it appears in the built path
- * exactly once.
- */
 const ROUTE_ID_PLACEHOLDER = "ROUTEID";
 
-/**
- * One encoded id segment. `%2F` stays percent-encoded in the raw pathname, so
- * a segment cannot span a real separator.
- */
 const ID_SEGMENT = "[^/]+";
 
-/**
- * `/comments/:commentId/...` shares its prefix with the `/comments/threads/...`
- * and `/comments/attachments/...` families, so the comment id may be neither
- * `threads` nor `attachments`, whatever follows it.
- */
 const COMMENT_ID_SEGMENT = `(?!(?:threads|attachments)(?:/|$))${ID_SEGMENT}`;
 
-/**
- * The unified comment write routes the desktop renderer may reach over the
- * cloud bridge (PLN-2162 M5.1, decision 11). Each pattern is built from the
- * route's own `commentApiPaths` builder, so the allowlist cannot drift from the
- * paths the shared HTTP source requests. Reads are GETs and need no entry.
- */
+export const COMMENT_ATTACHMENT_UPLOAD_ROUTE = routePattern(
+  commentApiPaths.commentAttachments,
+  COMMENT_ID_SEGMENT
+);
+
+export const COMMENT_DRAFT_ATTACHMENT_UPLOAD_ROUTE = routePattern(
+  commentApiPaths.artifactDraftAttachments
+);
+
+export const COMMENT_ATTACHMENTS_RESOLVE_ROUTE = routePattern(
+  commentApiPaths.artifactAttachmentsResolve
+);
+
 export const UNIFIED_COMMENT_WRITE_ROUTES = {
   POST: [
     routePattern(commentApiPaths.artifactThreads),
@@ -39,24 +32,21 @@ export const UNIFIED_COMMENT_WRITE_ROUTES = {
     routePattern(commentApiPaths.threadResolve),
     routePattern(commentApiPaths.threadReopen),
     routePattern(commentApiPaths.threadRetrySync),
-    // PLN-2187 T-2.8: an upload starts on the comment and is confirmed on the
-    // attachment; the file itself goes straight to its signed URL.
-    routePattern(commentApiPaths.commentAttachments, COMMENT_ID_SEGMENT),
+    COMMENT_ATTACHMENT_UPLOAD_ROUTE,
     routePattern(commentApiPaths.attachmentComplete),
+    COMMENT_DRAFT_ATTACHMENT_UPLOAD_ROUTE,
+    routePattern(commentApiPaths.draftAttachmentComplete),
+    COMMENT_ATTACHMENTS_RESOLVE_ROUTE,
   ],
   PUT: [commentReactionPattern()],
   PATCH: [routePattern(commentApiPaths.comment, COMMENT_ID_SEGMENT)],
   DELETE: [
     routePattern(commentApiPaths.comment, COMMENT_ID_SEGMENT),
     commentReactionPattern(),
+    routePattern(commentApiPaths.attachment),
   ],
 } as const satisfies Record<string, readonly RegExp[]>;
 
-/**
- * The legacy trace-comment rail's retry door (ISS-10382), on both owner kinds.
- * Desktop sends every comment write over HTTP since PLN-2162 M5.2, so this POST
- * now reaches the bridge.
- */
 export const TRACE_COMMENT_RETRY_SYNC_ROUTE = traceCommentRoutePattern(
   traceCommentRetrySyncPath
 );
@@ -73,7 +63,6 @@ function routePattern(
   return new RegExp(`^${prefix}${idSegment}${suffix}$`);
 }
 
-/** `/comments/:commentId/reactions/:emoji`, the one route carrying two ids. */
 function commentReactionPattern(): RegExp {
   const parts = commentApiPaths
     .commentReaction(ROUTE_ID_PLACEHOLDER, ROUTE_ID_PLACEHOLDER)

@@ -11,10 +11,6 @@ import {
   ShareExceptionPrecedence,
 } from "../session-share-exception-list";
 
-/**
- * ISS-12535. Strings here are test fixtures, not product copy: the list takes
- * every string from its host.
- */
 const COPY: SessionShareExceptionListCopy = {
   heading: "fixture heading",
   emptyText: "fixture empty",
@@ -151,7 +147,6 @@ describe("SessionShareExceptionList", () => {
     expect(
       within(row).queryByTestId("session-upload-state-badge")
     ).not.toBeInTheDocument();
-    // A row outside any excluded directory is untouched by the rule.
     expect(
       within(rowFor(SHARED.sessionName)).getByTestId(
         "session-upload-state-badge"

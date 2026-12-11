@@ -4,14 +4,6 @@ import type { LucideIcon } from "lucide-react";
 import type { ReactNode, Ref } from "react";
 import { useId } from "react";
 
-/**
- * One of the three producers Connected Devices renders, as a labelled region
- * (PLN-1915 Step 3, D5).
- *
- * `h3` is deliberate: `SettingsPanelSection` supplies the panel's `h2` under the
- * modal's `h1`, so a group opening at `h2` would put two peers at one level and
- * flatten the outline a screen-reader user navigates by.
- */
 export function DevicePanelGroup({
   title,
   description,
@@ -21,11 +13,6 @@ export function DevicePanelGroup({
   title: string;
   description: string;
   children: ReactNode;
-  /**
-   * The labelled REGION, for a caller that scrolls this group into view. The
-   * heading and its description live here and not in `children`, so a caller
-   * holding only its own content scrolls to a point below them.
-   */
   ref?: Ref<HTMLElement>;
 }>) {
   const headingId = useId();

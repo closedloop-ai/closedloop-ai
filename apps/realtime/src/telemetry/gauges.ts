@@ -6,19 +6,10 @@ export const RealtimeGauge = {
   Degraded: "realtime_degraded",
 } as const;
 
-/**
- * One sample per server-sent resync: the sockets it reached, for ISS-11210
- * finalize item 4's resync-rate monitor.
- */
 export const RealtimeCount = {
   Resyncs: "realtime_resyncs",
 } as const;
 
-/**
- * PLN-2105 step 2: one sample per fanned-out signal, from its envelope's `ts`,
- * up to `SIGNAL_DELAY_SAMPLES_PER_MINUTE` per instance from fan-outs with no
- * recipients (ISS-12703).
- */
 export const RealtimeHistogram = {
   SignalEmitToDeliveryMs: "realtime_signal_emit_to_delivery_ms",
 } as const;
@@ -28,11 +19,6 @@ export type GaugeSources = {
   degraded: () => boolean;
 };
 
-/**
- * PLN-2104 step 10: the live-connection and degraded gauges, sampled on an
- * interval. They carry no org or connection tag (ISS-11210 requirement 15).
- * Returns the stop function.
- */
 export function startGaugeReporter(
   sources: GaugeSources,
   intervalMs = GAUGE_INTERVAL_MS

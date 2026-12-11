@@ -1,13 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * PRD-736 (ISS-10500) — the CARD's production wiring: a checklist item that
- * flips to complete while `OnboardingChecklist` is mounted reaches the
- * surface-analytics port. The hook's own suite cannot prove this — without a
- * provider the hook no-ops, so deleting the wiring line would leave every
- * other checklist test green.
- */
-
 import {
   ChecklistItemId,
   type OnboardingChecklistItem,

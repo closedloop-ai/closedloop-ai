@@ -42,7 +42,6 @@ const ARTIFACT_STATUS_TARGET_FOLD: Readonly<
   [Vocabulary.Session]: toArtifactStatusFromSession,
 });
 
-/** Group only valid raw targets, with selectable roots before their own details. */
 export function groupArtifactStatusTargets(
   targets: readonly ArtifactStatusRawValue[],
   vocabulary: ArtifactStatusVocabulary

@@ -13,13 +13,6 @@ import {
 } from "@repo/design-system/lib/column-order";
 import { describe, expect, it } from "vitest";
 
-/**
- * FEA-4021: unit coverage for the generic column-order helpers powering the
- * design-system `GridTable` drag/keyboard reorder. Colocated in `@repo/app`
- * because `@repo/design-system` has no test runner and this package is the
- * helper's consumer (Branches adoption).
- */
-
 type Column = { id: string; label: string };
 
 const COLUMNS: readonly Column[] = [
@@ -93,8 +86,6 @@ describe("orderColumns", () => {
   });
 
   it("appends columns absent from the order at the end in natural order", () => {
-    // A persisted order predating a newly-added column: the unknown column keeps
-    // its natural position at the end instead of vanishing.
     expect(
       orderColumns(COLUMNS, ["c", "a"]).map((column) => column.id)
     ).toEqual(["c", "a", "b"]);
@@ -111,8 +102,6 @@ describe("mergeColumnOrder", () => {
   const ALL = ["a", "b", "c", "d"] as const;
 
   it("preserves a hidden column's slot when the visible subset is reordered", () => {
-    // "c" is hidden; the user drags the visible subset [a,b,d] into [b,a,d].
-    // "c" must keep its natural position (index 2), NOT be appended at the end.
     expect(mergeColumnOrder(ALL, ["b", "a", "d"])).toEqual([
       "b",
       "a",
@@ -131,12 +120,10 @@ describe("mergeColumnOrder", () => {
   });
 
   it("keeps multiple hidden columns in their own slots", () => {
-    // Only [a,d] visible, reordered to [d,a]; "b" and "c" hold their slots.
     expect(mergeColumnOrder(ALL, ["d", "a"])).toEqual(["d", "b", "c", "a"]);
   });
 
   it("appends a visible id the complete order does not know about", () => {
-    // Version skew: the persisted complete order predates column "e".
     expect(mergeColumnOrder(ALL, ["a", "b", "c", "d", "e"])).toEqual([
       "a",
       "b",
@@ -151,8 +138,6 @@ describe("mergeColumnOrder", () => {
   });
 });
 
-// FEA-4168: generic column-width resize helpers powering the GridTable resize
-// handle. Colocated here for the same reason as the order helpers above.
 describe("clampColumnWidth", () => {
   it("returns a width above the floor unchanged (rounded to a whole px)", () => {
     expect(clampColumnWidth(180.4)).toBe(180);
@@ -207,13 +192,6 @@ describe("applyColumnWidths", () => {
   });
 });
 
-/**
- * ISS-5282 (review cid 3731452653): `orderColumns` appends anything a persisted
- * order predates at the END, which is the wrong degradation for a NEW column
- * shipping into an existing product — every saved view lists every OTHER id, so
- * the new column lands last for exactly the users who have drag-reordered
- * before, on a table that already overflows.
- */
 describe("withMissingColumnsAtCanonicalSlots", () => {
   const CANONICAL = ["owner", "status", "cost", "signals", "repo", "branch"];
 
@@ -230,9 +208,6 @@ describe("withMissingColumnsAtCanonicalSlots", () => {
   });
 
   it("places it relative to the user's own arrangement, not at a fixed index", () => {
-    // The user moved every canonical predecessor to the end, so the new column
-    // follows them there rather than landing at canonical index 3 in an
-    // arrangement nobody actually has.
     const persisted = ["repo", "branch", "owner", "status", "cost"];
     expect(withMissingColumnsAtCanonicalSlots(CANONICAL, persisted)).toEqual([
       "repo",
@@ -245,9 +220,6 @@ describe("withMissingColumnsAtCanonicalSlots", () => {
   });
 
   it("leads a column whose canonical predecessors are all absent too", () => {
-    // Every id before `repo` is missing, so all four are restored — and because
-    // they are resolved in canonical order, each becomes the anchor for the next
-    // rather than all four piling up at the front in reverse.
     const persisted = ["repo", "branch"];
     expect(withMissingColumnsAtCanonicalSlots(CANONICAL, persisted)).toEqual([
       "owner",

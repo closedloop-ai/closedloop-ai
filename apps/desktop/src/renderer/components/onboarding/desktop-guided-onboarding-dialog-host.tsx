@@ -68,27 +68,14 @@ export function DesktopGuidedOnboardingDialogHost() {
   const syncConsentRecorded = canOfferAccount(guest)
     ? deviceSyncConsentRecordedFlag(syncConsent.record)
     : syncConsentRecordedFlag(syncConsent.record, auth.state.organizationId);
-  // ISS-10492: the desktop startup pass drives the one ambient bar. That diff
-  // deleted the `StartupReadinessPanel` that used to render it; its data and its
-  // visibility gate moved to `useStartupReadiness`, so the bar appears where that
-  // panel did and states the same stages.
   const startupReadiness = useStartupReadiness({
     analysis: { discovery: discovery.discovery, progress: discovery.progress },
     syncElected:
       auth.state.status === DesktopAuthStatus.Authenticated &&
       electedCloudSync(syncConsent.record, auth.state.organizationId),
   });
-  // Undefined where no shell is reserving space for the bar, which is what keeps
-  // a fixed-position bar from being mounted over the content it describes.
   const reportAnalysisBannerHeight = useAnalysisBannerHeightReporter();
-  // The Account step serves every guest "Create account" entry point (ISS-11480),
-  // so a pick shows busy and a failed sign-in is reported, as Settings does.
   const signIn = useDesktopSignIn(DesktopAuthFraming.SignUp);
-  // PRD-736 `account_mode` (ISS-10913). Folded here, at the one renderer
-  // boundary that reads the main-process auth state, so both desktop paths
-  // that complete the Account step report the same set — and so an auth state
-  // from a gateway that predates the field folds to `["unknown"]` instead of
-  // the property going missing.
   const accountMode = onboardingAccountModesForOutcome(
     auth.state.accountOutcome
   );
@@ -122,8 +109,6 @@ export function DesktopGuidedOnboardingDialogHost() {
     },
     []
   );
-  // ISS-10195 follow-up: a settled signed-out guest has no server run to read,
-  // so the run is local.
   const guestRun = useGuestGuidedOnboardingRun({
     accountMethod: signIn.pendingMethod,
     active: canOfferAccount(guest) || auth.state.awaitingOrganization === true,
@@ -133,29 +118,17 @@ export function DesktopGuidedOnboardingDialogHost() {
     organizationAwaiting: auth.state.awaitingOrganization === true,
     syncConsentRecorded,
   });
-  // ...and the instant that guest signs in, the local run is handed to a server
-  // attempt before the server becomes the source. Without this the mount falls
-  // back to a server that has no attempt for a brand-new account, which answers
-  // a first run and replays Welcome and Session Discovery over a guest who just
-  // finished them.
   const handoffRun = useGuestGuidedOnboardingHandoff({
     accountMode,
     active: auth.state.status === DesktopAuthStatus.Authenticated,
     analysisStarted: discovery.started,
     onDashboardAvailable: navigateToDashboard,
-    // This host is not keyed by account, so it survives a sign-out and back in
-    // and an organization switch. The handoff needs the identity to know whose
-    // position a held run describes.
     organizationId: auth.state.organizationId,
     syncConsentRecorded,
     userId: auth.state.userId,
   });
 
   const run = guestRun ?? handoffRun;
-  // This host lives as long as the shell, so a failure reported on the Account
-  // step would otherwise greet the guest the next time they open it. Cleared
-  // whenever the run is anywhere but Account; a sign-in in flight unmounts the
-  // guest run, but its failure lands before the step returns, so it still shows.
   const runPhase = run?.snapshot
     ? restoreOnboardingState(run.snapshot.state, OnboardingHost.Desktop).state
         .phase
@@ -187,24 +160,9 @@ export function DesktopGuidedOnboardingDialogHost() {
       clearSignInError();
     }
   }, [clearSignInError, runPhase]);
-  // ISS-11251: published for the sidebar's server-owned checklist card, which is
-  // in another tree and would otherwise offer a resume this mount cannot show.
-  //
-  // LAYOUT-timed, for the reason `blocking-onboarding-modal-store.ts` states for
-  // the same crossing: the card is a shell SIBLING that renders in this same
-  // commit, and a passive publish lands after it, so the card would spend its
-  // first render believing the run is the server's and fire the very snapshot
-  // request the override exists to suppress.
-  //
-  // The store compares runs BY FIELD, so this republishing on every render is a
-  // no-op rather than churn; neither source memoizes its return.
   useLayoutEffect(() => {
     setGuidedOnboardingRunOverride(run);
   }, [run]);
-  // Cleared on UNMOUNT only — an empty dependency list, and the ref is what lets
-  // the teardown name the run it actually published rather than the one captured
-  // at mount. A clear on every effect re-run would reintroduce the transient
-  // `undefined` the card's `run === undefined` gate reads.
   const publishedRun = useRef(run);
   publishedRun.current = run;
   useLayoutEffect(
@@ -228,12 +186,6 @@ export function DesktopGuidedOnboardingDialogHost() {
       dashboardActive={pathname === dashboardHref}
       desktopMode={true}
       discovery={discovery.discovery}
-      // ISS-10990: the terminal outcome, not just the in-flight one. Reading
-      // `connectState` for `Pending` alone discarded `Failed` and
-      // `SignInRequired`, so a handoff the main process refused ran the spinner
-      // and then restored the screen unchanged — the silent dead click this
-      // step is the ONLY connect surface that still had. Settings already
-      // renders this exact message beside the same prompt.
       githubConnectError={desktopGitHubConnectFailureMessage(
         githubConnect.connectState,
         DesktopGitHubConnectSurface.Panel
@@ -243,10 +195,6 @@ export function DesktopGuidedOnboardingDialogHost() {
       }
       githubStatus={githubStatus ?? null}
       host={OnboardingHost.Desktop}
-      // An awaiting-organization bootstrap has no org-bound identity to read
-      // yet. `organizationChosen` below is the authoritative empty fact for
-      // that path; this optional projection stays reserved for a normal session
-      // whose organization identity read is still settling.
       joinableOrganization={
         organizationName
           ? { name: organizationName, status: "available" }
@@ -261,21 +209,12 @@ export function DesktopGuidedOnboardingDialogHost() {
       }}
       onCreateOrganization={createBootstrapOrganization}
       onDashboardAvailable={navigateToDashboard}
-      // ISS-10570: the dashboard mounts behind this modal, and its first-launch
-      // tour would otherwise spend its one shot on a run nobody can see.
       onOpenChange={setBlockingOnboardingModalOpen}
-      // "Already have an account? Sign in" on the Account step. Without this it
-      // falls back to the dialog's `onComplete`, which only posts a transition
-      // for an ESTABLISHED account — so a guest pressing it navigated beneath a
-      // dialog that never closed and never reached `beginSignIn`. SignIn
-      // framing, not SignUp: this door is for an account that already exists.
       onSignIn={() => {
         auth
           .beginSignIn(undefined, undefined, DesktopAuthFraming.SignIn)
           .catch(() => undefined);
       }}
-      // The raw promise, not a swallowed one: the shared host clears the
-      // onboarding flow session only when the sign-out actually resolves.
       onSignOut={() => auth.signOut()}
       organizationChosen={Boolean(auth.state.organizationId)}
       organizationName={organizationName}
@@ -288,13 +227,6 @@ export function DesktopGuidedOnboardingDialogHost() {
   );
 }
 
-/**
- * ISS-10890: an accepted Welcome Start, for guests and signed-in readers alike,
- * records this device's agreement to local analysis, which releases the
- * main-process boot gate (ISS-10950). Idempotent in main; a failed call is
- * retried the next time the host mounts on a run past Welcome. Optional on the
- * bridge because the browser mirror does not carry it.
- */
 function recordSessionAnalysisAgreement(): void {
   window.desktopApi?.recordSessionAnalysisAgreement?.().catch(() => undefined);
 }

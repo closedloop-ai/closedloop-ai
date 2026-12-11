@@ -11,15 +11,6 @@ type MetricFacts = readonly [
   Awaited<ReturnType<typeof readCohortCostFacts>>,
 ];
 
-/**
- * What `settle` hands the projection: the facts, or `undefined` for each when
- * the read had no answer.
- *
- * `undefined` leaves exactly the cards that read these facts Unavailable —
- * Median PR size, Merge rate, AI spend and the LOC per $ ratios over it — and
- * leaves Active branches, Last active and LOC pushed on the evidence the
- * snapshot already produced.
- */
 type SettledMetricFacts = readonly [
   MetricFacts[0] | undefined,
   MetricFacts[1] | undefined,
@@ -35,9 +26,11 @@ type SettledMetricFacts = readonly [
  * where `.then` was called: attached inside, `withDb` would join the snapshot's
  * transaction and queue behind it again.
  *
- * A retried snapshot (`readBranchListFailingOpen`) can end on a different cohort
- * or clock than the one these started on, so `settle` reuses them only for the
- * ids and instant the projection will use, and reads again otherwise.
+ * They start on S1's candidate ids, before hydration (ISS-13945). Hydration can
+ * drop a candidate, and a retried snapshot (`readBranchListFailingOpen`) can end
+ * on a different cohort or clock than the one these started on, so `settle`
+ * reuses them only for the ids and instant the projection will use, and reads
+ * again otherwise.
  *
  * `settle` FAILS OPEN (H2, marisolashgrove review on #8791). These reads take their
  * own connections, outside `withBranchProductReadSnapshot` and its FullCorpus
@@ -67,8 +60,7 @@ export function startMetricFactsOnCohort(
       ])
     );
   const started = cohort.then(({ ids, now }) => read(ids, now));
-  // A snapshot that fails after providing the cohort leaves nothing awaiting
-  // this; `settle` still sees the rejection.
+
   started.catch(() => undefined);
   return {
     provide(ids: readonly string[], now: Date) {

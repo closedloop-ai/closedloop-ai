@@ -1,16 +1,3 @@
-/**
- * ISS-9567 — the DESKTOP half of the Sessions column-width axis.
- *
- * `packages/app`'s `use-sessions-view-state-column-widths.test.tsx` owns the
- * axis itself. What is desktop's own and provable nowhere else is the fact this
- * shell's adapter decides: the axis lands under the desktop's OWN storage key
- * (`sessions:desktop`, per-user).
- *
- * Deliberately the REAL hook against REAL `localStorage`, the way
- * `sessions-desktop-view-state-persistence.test.tsx` beside it works: a mocked
- * `useSessionsViewState` would assert the mock's shape, not the shell's.
- */
-
 import { sessionsCustomFieldColumnId } from "@repo/app/agents/components/sessions/sessions-list-custom-fields";
 import { useSessionsViewState } from "@repo/app/agents/hooks/use-sessions-view-state";
 import { SessionSortDir } from "@repo/app/agents/lib/session-sort-group";
@@ -24,10 +11,6 @@ const DESKTOP_PERSIST_KEY = "sessions:desktop";
 const PER_USER_KEY = `sessions:saved-view:${DESKTOP_PERSIST_KEY}:u:user-1`;
 const RESIZED_COLUMN_ID = "cost";
 const RESIZED_WIDTH_PX = 277;
-/**
- * ISS-10356: a custom-field column id, which the record holds a WIDTH for —
- * built from a UUID, as `CustomField.id` is.
- */
 const CUSTOM_FIELD_COLUMN_ID = sessionsCustomFieldColumnId(
   "0197f3c2-0000-7000-8000-000000000001"
 );
@@ -58,9 +41,6 @@ describe("Sessions column widths on the desktop shell (ISS-9567)", () => {
       result.current.setColumnWidth(RESIZED_COLUMN_ID, RESIZED_WIDTH_PX);
     });
 
-    // The desktop key, not web's: the two shells share one hook and
-    // deliberately NOT one record, so a layout dragged in the Electron
-    // window does not move the browser's.
     const stored = JSON.parse(localStorage.getItem(PER_USER_KEY) ?? "{}");
     expect(stored.columnWidths).toEqual({
       [RESIZED_COLUMN_ID]: RESIZED_WIDTH_PX,
@@ -80,8 +60,6 @@ describe("Sessions column widths on the desktop shell (ISS-9567)", () => {
     });
     first.unmount();
 
-    // A fresh mount reads it back from the desktop key alone, so this is the
-    // restore a relaunch of the Electron window performs.
     const { result } = mountDesktopViewState();
 
     expect(result.current.columnWidths).toEqual({

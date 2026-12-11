@@ -1,7 +1,5 @@
 "use client";
 
-// Grid Table Toolbar v2 promotion candidate, derived from the approved Generic
-// Artifact prototype's list controls.
 
 import { Button } from "@closedloop-ai/design-system/components/ui/button";
 import {
@@ -29,7 +27,6 @@ import {
   TableSavedViewScope,
 } from "./table-toolbar-model";
 
-/** The scope sections, in the order the menu lists them. */
 const SAVED_VIEW_SCOPE_SECTIONS: readonly {
   label: string;
   scope: TableSavedViewScope;
@@ -39,23 +36,6 @@ const SAVED_VIEW_SCOPE_SECTIONS: readonly {
   { scope: TableSavedViewScope.Project, label: "Project views" },
 ];
 
-/**
- * The toolbar's saved-views control: apply a named view, or save the current
- * filter / sort / grouping / column configuration as a new one.
- *
- * The trigger shows the ACTIVE view's name rather than a static "Views", so the
- * toolbar answers "what am I looking at" without being opened — the single most
- * useful thing a saved-views control can do, and the reason it sits in the
- * toolbar rather than a page menu.
- *
- * A scope section with no views renders nothing at all, so an organization that
- * only uses personal views never sees two empty headings.
- *
- * This is the prototype's lighter apply-or-save menu: it has no update,
- * rename, delete or modified indicator. The select-shaped switcher that had
- * those lost its last mounts, in both Branches toolbars, in ISS-10209 (#7257)
- * and was deleted by ISS-11562, so this menu is the only saved-views control.
- */
 export function TableSavedViewsMenu({
   activeViewId,
   align = "end",
@@ -63,7 +43,6 @@ export function TableSavedViewsMenu({
   onSave,
   views,
 }: {
-  /** Currently applied view, or `null` when the configuration is unsaved. */
   activeViewId: string | null;
   align?: "start" | "center" | "end";
   onApply: (viewId: string) => void;
@@ -110,9 +89,6 @@ export function TableSavedViewsMenu({
                     key={view.id}
                     onSelect={() => onApply(view.id)}
                   >
-                    {/* Always rendered, only faded when inactive: a checkmark
-                        that appears and disappears shifts every label in the
-                        list sideways as the selection moves. */}
                     <CheckIcon
                       className={cn(
                         "size-3.5",

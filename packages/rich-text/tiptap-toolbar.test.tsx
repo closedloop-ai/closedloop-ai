@@ -108,10 +108,6 @@ describe("TiptapToolbar toggleLink", () => {
   });
 
   it("never sets a link for whitespace-only input", () => {
-    // Whitespace-only input is never stored as an href; it either clears the
-    // link or is skipped, but setLink must not fire. (Asserting only the
-    // invariant keeps this test stable across the toolbar's unset/skip
-    // handling of whitespace.)
     vi.stubGlobal(
       "prompt",
       vi.fn(() => "   ")
@@ -217,7 +213,7 @@ describe("TiptapToolbar editor state", () => {
     render(
       <TiptapToolbar
         editor={editor as unknown as Editor}
-        hasLiveblocksExtension
+        onAddComment={vi.fn()}
         onPasteMarkdown={vi.fn()}
         onUploadInlineImage={vi.fn()}
         readOnly
@@ -234,7 +230,7 @@ describe("TiptapToolbar editor state", () => {
 });
 
 describe("TiptapToolbar optional controls", () => {
-  it("omits Paste Markdown and Add Comment when no handler or Liveblocks is present", () => {
+  it("omits Paste Markdown and Add Comment when no handler is present", () => {
     const { editor } = createEditorMock();
     render(<TiptapToolbar editor={editor as unknown as Editor} />);
 
@@ -255,49 +251,6 @@ describe("TiptapToolbar optional controls", () => {
     fireEvent.click(screen.getByRole("button", { name: "Paste Markdown" }));
 
     expect(onPasteMarkdown).toHaveBeenCalledOnce();
-  });
-
-  it("routes Add Comment to the Liveblocks addPendingComment command", () => {
-    const { editor } = createEditorMock(undefined, { from: 1, to: 4 });
-    const addPendingComment = vi.fn();
-    Object.assign(editor, { commands: { addPendingComment } });
-    render(
-      <TiptapToolbar
-        editor={editor as unknown as Editor}
-        hasLiveblocksExtension
-      />
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: "Add Comment" }));
-
-    expect(addPendingComment).toHaveBeenCalledOnce();
-  });
-
-  it("treats a missing addPendingComment command as a no-op", () => {
-    const { editor } = createEditorMock(undefined, { from: 1, to: 4 });
-    Object.assign(editor, { commands: {} });
-    render(
-      <TiptapToolbar
-        editor={editor as unknown as Editor}
-        hasLiveblocksExtension
-      />
-    );
-
-    // React 19 reports a handler error through window "error" instead of
-    // rethrowing, so a throw from the click shows up only on that event.
-    const handlerErrors: unknown[] = [];
-    const onError = (event: ErrorEvent) => {
-      handlerErrors.push(event.error);
-      event.preventDefault();
-    };
-    window.addEventListener("error", onError);
-    try {
-      fireEvent.click(screen.getByRole("button", { name: "Add Comment" }));
-    } finally {
-      window.removeEventListener("error", onError);
-    }
-
-    expect(handlerErrors).toEqual([]);
   });
 });
 
@@ -357,6 +310,29 @@ describe("TiptapToolbar inline image upload", () => {
     fireEvent.click(screen.getByRole("button", { name: "Insert Image" }));
 
     expect(click).toHaveBeenCalledOnce();
+  });
+});
+
+describe("TiptapToolbar groups (ISS-14493 IL-8)", () => {
+  it("puts every button in a divider-led group inside a horizontal clip, with no standalone divider", () => {
+    const { container } = render(
+      <TiptapToolbar editor={null} onPasteMarkdown={vi.fn()} />
+    );
+    const groups = Array.from(
+      container.querySelectorAll<HTMLElement>('[data-slot="toolbar-group"]')
+    );
+    expect(groups).toHaveLength(7);
+    for (const group of groups) {
+      expect(group.classList).toContain("border-l");
+    }
+    const buttons = screen.getAllByRole("button");
+    for (const button of buttons) {
+      expect(button.closest('[data-slot="toolbar-group"]')).not.toBeNull();
+    }
+    expect(groups[0]?.parentElement?.parentElement?.classList).toContain(
+      "overflow-x-clip"
+    );
+    expect(container.querySelector(".bg-border")).toBeNull();
   });
 });
 

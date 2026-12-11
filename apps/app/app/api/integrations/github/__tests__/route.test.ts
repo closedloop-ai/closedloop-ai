@@ -1,7 +1,6 @@
 import { GITHUB_ERROR_CODES } from "@repo/api/src/types/github-status";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
-// Mock dependencies
 const mockAuth = vi.fn();
 const mockCookiesSet = vi.fn();
 const githubUtilsMocks = vi.hoisted(() => ({
@@ -62,13 +61,11 @@ vi.mock("../github-utils", () => ({
     `http://localhost:3000/settings?github=error&code=${code}`,
 }));
 
-// PLN-1742 M3 moved the canonicalizer into its own crypto-free module.
 vi.mock("../github-return-path", () => ({
   getCanonicalBranchViewReturnPath:
     githubUtilsMocks.getCanonicalBranchViewReturnPath,
 }));
 
-// Import after mocks
 const { GET } = await import("../route");
 
 function createRequest(searchParams?: Record<string, string>) {
@@ -78,7 +75,6 @@ function createRequest(searchParams?: Record<string, string>) {
       url.searchParams.set(key, value);
     }
   }
-  // NextRequest needs a nextUrl property with searchParams
   const request = new Request(url.toString());
   Object.defineProperty(request, "nextUrl", { value: url });
   return request as Parameters<typeof GET>[0];
@@ -98,10 +94,6 @@ describe("GET /api/integrations/github", () => {
     });
   });
 
-  // PLN-1742 M5: the in-house authorize flow is retired. Authorize-mode
-  // requests (old desktop builds, bookmarks, pre-M5 bundles) redirect to the
-  // Clerk linking page with the RAW returnTo preserved -- canonicalization is
-  // the page's job -- and set no cookies.
   test("redirects authorize-mode requests to the Clerk linking page", async () => {
     const response = await GET(createRequest());
 

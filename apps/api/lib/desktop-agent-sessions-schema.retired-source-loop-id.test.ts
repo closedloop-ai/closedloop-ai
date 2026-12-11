@@ -8,12 +8,6 @@ import { toNonNullAttributionPatch } from "@/app/agent-sessions/service/persist-
 import { toIndexBoundAttributionColumns } from "@/app/agent-sessions/service/session-slice-detail-columns";
 import { parseDesktopAgentSessionsPayload } from "./desktop-agent-sessions-schema";
 
-/**
- * ISS-12435: a Desktop build older than the Loops removal still sends
- * `attribution.sourceLoopId`. The batch must parse, and the value must reach
- * neither arm of the session detail upsert.
- */
-
 const OLD_DESKTOP_SOURCE_LOOP_ID = "0199e7a2-1243-4000-a000-000000012435";
 const SOURCE_ARTIFACT_ID = "0199e7a2-1243-4000-a000-000000000001";
 
@@ -68,6 +62,6 @@ describe("ISS-12435 old Desktop attribution.sourceLoopId", () => {
     expect(columns).not.toHaveProperty("sourceLoopId");
     expect(updatePatch).not.toHaveProperty("sourceLoopId");
     expect(Object.values(columns)).not.toContain(OLD_DESKTOP_SOURCE_LOOP_ID);
-    expect(updatePatch).toEqual({ sourceArtifactId: SOURCE_ARTIFACT_ID });
+    expect(updatePatch).toEqual({});
   });
 });

@@ -1,8 +1,3 @@
-/**
- * @file sync-source-branch-participation.test.ts
- * @description FEA-3821 — desktop sync emits explicit branch participation for
- * write-evidence branch refs while omitting it for read/workspace refs.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -15,7 +10,6 @@ import { openSqliteAgentDatabase } from "../src/main/database/sqlite.js";
 function emptyAttributionCache() {
   return {
     attributionByCwd: new Map(),
-    launchMetadataRootByCwd: new Map(),
     repoFullNameByPath: new Map(),
   };
 }

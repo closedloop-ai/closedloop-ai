@@ -12,11 +12,6 @@ import {
 import { useAgentSessionsDataSourceOptional } from "../../data-source/provider";
 import { sessionTitle } from "../../lib/session-title";
 
-/**
- * The Session Details tab's custom-field rows (ISS-12302), read through the
- * active source's optional `customFieldValues`. Desktop Local mode's source
- * has none, so it draws no Custom fields section and reads nothing.
- */
 export function SessionShellCustomFieldRows({
   children,
   session,

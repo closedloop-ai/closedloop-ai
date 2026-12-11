@@ -1,7 +1,3 @@
-// The 2.0.x releases and the 1.0.0 baseline, newest first, appended after the
-// 3.x entries in `start-here-version-history.stories.tsx`. These entries name
-// the roots as they were then: their "v2.0" roots are today's plain ones, and
-// their plain roots are today's "v1.0" ones.
 export const V2_RELEASES = [
   {
     version: "2.0.31",

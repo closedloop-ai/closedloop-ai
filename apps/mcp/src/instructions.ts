@@ -1,18 +1,5 @@
 import { WEBAPP_URL } from "./tools/tool-utils.js";
 
-/**
- * What a reader must be told about an org-less `webUrl` (ISS-6570).
- *
- * Declared ABOVE `SERVER_INSTRUCTIONS` rather than at the bottom of the file
- * because the template literal below reads it at module evaluation.
- *
- * It is a constant, and not just a sentence inlined into the instructions,
- * because the published MCP reference must state the same thing. Since ISS-10525
- * deleted the parity guard that held every reference page to this exact text,
- * editing it here means editing the pages in the same change; the pages are what
- * an integrator actually reads, and for a while they promised an org segment this
- * server had already made conditional (ISS-6769).
- */
 export const ORG_LESS_WEB_URL_CAVEAT =
   "The org slug is omitted when the server cannot confirm it for the current session, leaving an org-less path such as `/documents/ISS-1035`. The browser resolves that URL against whichever org the reader is signed into — it is a redirect, not a tenant-bound link — so do not describe it as pointing at a specific organization, never read an org segment out of a `webUrl` as a tenant identifier, and never add a slug back to fix one.";
 

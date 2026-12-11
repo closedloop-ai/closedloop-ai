@@ -3,17 +3,6 @@ import type { Prisma, TransactionClient } from "@repo/database";
 import { sessionPrLinkFromSessions } from "@/lib/session-pr-links";
 
 export const GITHUB_DELIVERY_COVERAGE_LINK_SCAN_PAGE_SIZE = 500;
-/**
- * ISS-8263: a runaway stop, NOT a measurement cap. The scanned population is
- * every session→PR link the org has ever written for the repo, so it grows
- * monotonically with history and no ceiling sized to today's data stays valid.
- * The original 5,000 was already below the primary repo on the day the emitter
- * shipped — `closedloop-ai/closedloop-ai` measured 5,001 on every tick from
- * 2026-08-26T23:45Z on, so its coverage ratio was never once computed and the
- * unavailable monitor paged every ~3h instead. Sized here to leave that repo
- * room to keep growing; the tick emits `scannedSessionLinkCount` on measured
- * ticks so the headroom is a Datadog series rather than the next page.
- */
 export const GITHUB_DELIVERY_COVERAGE_LINK_SCAN_LIMIT = 100_000;
 export const GITHUB_DELIVERY_COVERAGE_SESSION_LINK_SCAN_LIMIT_EXCEEDED_REASON =
   "session_link_scan_limit_exceeded" as const;

@@ -1,9 +1,3 @@
-/**
- * ISS-8351 / PLN-1875 Step 2: the spotlight arithmetic, lifted out of the tour
- * so it can be exercised without mounting it. Every number here is one a
- * misplaced ring or a scrolled-past anchor would come from.
- */
-
 import { describe, expect, it } from "vitest";
 import {
   anchorScrollTop,
@@ -28,22 +22,14 @@ describe("spotlightHole", () => {
   });
 
   it("has no hole to cut when nothing was measured", () => {
-    // The caller renders a full-dim scrim on `null` rather than a ring around
-    // the top-left corner, so an unmeasured anchor must not become a rect.
     expect(spotlightHole(null)).toBeNull();
   });
 
   it("has no hole to cut for an anchor that measured as zero", () => {
-    // The case a user actually hits: a row that unmounts mid-step is still the
-    // element the measure interval holds, and a detached node measures 0x0
-    // rather than going null. Padded, that is a 16x16 ring at (-8, -8) — a lit
-    // corner of the viewport under a 9999px scrim.
     expect(spotlightHole({ top: 0, left: 0, width: 0, height: 0 })).toBeNull();
   });
 
   it("has no hole to cut for a collapsed anchor that still reports a position", () => {
-    // A row collapsed to zero height keeps its `top`/`left`, so the zero check
-    // has to be on the dimensions, not on the whole rect being blank.
     expect(
       spotlightHole({ top: 240, left: 40, width: 200, height: 0 })
     ).toBeNull();
@@ -58,16 +44,11 @@ describe("anchorScrollTop", () => {
       anchorTop: 500,
     });
 
-    // 300 + (500 - 80) = 720 puts the anchor flush against the container top;
-    // the headroom is what keeps it clear of the header above it.
     expect(top).toBeLessThan(720);
     expect(top).toBeGreaterThan(0);
   });
 
   it("never asks for a negative scroll position", () => {
-    // An anchor already at the top of a container scrolled to 0 computes a
-    // negative target; `scrollTo` would clamp it, but the floor keeps the
-    // measured re-scroll from fighting that clamp on every tick.
     expect(
       anchorScrollTop({
         containerScrollTop: 0,
@@ -83,7 +64,6 @@ describe("skipTranslation", () => {
     const callout: Rect = { top: 100, left: 100, width: 200, height: 100 };
     const target: Rect = { top: 400, left: 500, width: 40, height: 40 };
 
-    // callout centre (200, 150) -> target centre (520, 420).
     expect(skipTranslation(callout, target)).toEqual({ dx: 320, dy: 270 });
   });
 });
@@ -111,7 +91,6 @@ describe("getScrollParent", () => {
     document.body.append(anchor);
 
     try {
-      // `null` is what makes the tour skip the scroll and measure in place.
       expect(getScrollParent(anchor)).toBeNull();
     } finally {
       anchor.remove();

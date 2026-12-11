@@ -12,7 +12,7 @@ import {
 
 const sessionsViewHooks = sessionsViewHookMocks();
 
-describe("SessionsView coaching gate and page fallback", () => {
+describe("SessionsView coaching gate", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     applyDefaultSessionsViewHooks();
@@ -37,18 +37,5 @@ describe("SessionsView coaching gate and page fallback", () => {
     await renderSessionsView();
 
     expect(screen.getByTestId("agent-coaching-tips")).toBeTruthy();
-  });
-
-  it("falls back an invalid page query to the first server window", async () => {
-    sessionsViewHooks.useSearchParamsValue.mockReturnValue(
-      new URLSearchParams("page=invalid")
-    );
-
-    await renderSessionsView();
-
-    expect(sessionsViewHooks.useAgentSessionsPageData).toHaveBeenCalledWith(
-      expect.objectContaining({ limit: 25, offset: 0 }),
-      expect.anything()
-    );
   });
 });

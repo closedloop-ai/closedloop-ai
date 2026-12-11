@@ -106,9 +106,6 @@ function dbForSession(input: {
           where.actorType.in.includes(row.actorType)
       )
   );
-  // Comment threads are projected into this feed too (ISS-11004); these cases
-  // pin the route, so the model is present and empty. Its rows are covered by
-  // `stored-event-activity-feed.test.ts`.
   mockWithDbCall({
     artifact: { findFirst },
     artifactActivityEvent: { findMany },

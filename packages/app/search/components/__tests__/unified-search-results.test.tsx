@@ -11,7 +11,6 @@ import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
-// Mock the navigation port's Link to avoid a NavigationProvider in the test.
 vi.mock("@repo/navigation/link", () => ({
   Link: ({ children, href }: { children: React.ReactNode; href: string }) => (
     <a href={href}>{children}</a>
@@ -29,8 +28,6 @@ const RE_ALPHA_PROJECT = /Alpha project/;
 const RE_SEARCH_ERROR = /Couldn't load results/;
 const RE_REMOVE_FILTER = /Remove .* filter/;
 const ACTIVE_TYPE_FILTERS = "Active type filters";
-// The "no results" empty state, matched by BOTH its title and its description so
-// renaming either one still trips the assertion rather than passing vacuously.
 const RE_NO_RESULTS = /No results|Nothing matched your query/;
 
 function hit(overrides: Partial<OfferedSearchHit> = {}): OfferedSearchHit {
@@ -80,7 +77,6 @@ describe("UnifiedSearchResults", () => {
     const link = screen.getByRole("link", { name: RE_ALPHA_PROJECT });
     expect(link).toHaveAttribute("href", "/acme/teams/team-1/projects/proj-1");
 
-    // The highlighted token is wrapped in a <mark>.
     const mark = screen.getByText("alpha");
     expect(mark.tagName).toBe("MARK");
   });
@@ -118,7 +114,6 @@ describe("UnifiedSearchResults", () => {
     }
   });
 
-  // PRD-795: the retired Loop kind is accepted by the API but never offered.
   it("offers no facet chip for a kind that is not offered", () => {
     renderResults();
 
@@ -185,12 +180,10 @@ describe("UnifiedSearchResults", () => {
           title: "Orphan doc",
           entityType: SearchEntityType.Document,
           entitySubtype: "PRD",
-          // No slug → cannot build a safe route.
         }),
       ],
     });
 
-    // The title still renders, but there is no link that would 404.
     expect(screen.getByText("Orphan doc")).toBeInTheDocument();
     expect(screen.queryByRole("link")).toBeNull();
   });
@@ -229,7 +222,6 @@ describe("UnifiedSearchResults", () => {
       hideTypeFacets: true,
     });
 
-    // Neither the picker chip nor the removable active-facet chip renders.
     expect(
       screen.queryByRole("button", {
         name: SEARCH_ENTITY_TYPE_LABELS[SearchEntityType.Document],
@@ -250,7 +242,6 @@ describe("UnifiedSearchResults", () => {
       activeTypes: [SearchEntityType.Project],
     });
 
-    // The removable chip carries the accessible "Remove <label> filter" name.
     await user.click(
       screen.getByRole("button", { name: "Remove Project filter" })
     );
@@ -270,17 +261,10 @@ describe("UnifiedSearchResults", () => {
       filterErrorMessage: "Unknown priority value: huge",
     });
 
-    // The specific, safe-to-show reason is shown as an alert.
     expect(screen.getByRole("alert")).toHaveTextContent(
       "Unknown priority value: huge"
     );
-    // The generic error copy is suppressed when the specific message is shown.
     expect(screen.queryByText(RE_SEARCH_ERROR)).toBeNull();
-    // ...and so is the empty state (ISS-4665). An empty `results` beside a
-    // filter message is the ONLY shape the hook produces for a 400 — the
-    // rejected query gets a fresh key that never resolves to data — so this is
-    // the branch a real user lands on, and "No results" there blames the corpus
-    // for a query the server refused to run.
     expect(screen.queryAllByText(RE_NO_RESULTS)).toHaveLength(0);
   });
 });

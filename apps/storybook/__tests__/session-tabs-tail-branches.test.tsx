@@ -1,9 +1,3 @@
-/**
- * Branch tests for the Session Detail Artifact tab demo
- * (`stories/composites-v2/v2-session-detail-tabs.tsx`): the story sweep mounts
- * it but never presses a timeline control, so neither answer of its jump
- * handler runs.
- */
 import { formatTime } from "@repo/app/shared/lib/date-utils";
 import { render, screen } from "@testing-library/react";
 import { userEvent } from "storybook/test";
@@ -11,8 +5,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionArtifactTabDemo } from "../stories/composites-v2/v2-session-detail-tabs";
 
 const HUMAN_STEERING = { name: "Jump to Human steering" } as const;
-// The bucket label is viewer-local (`formatTime`), so build it from the
-// fixture's UTC instant rather than one zone's reading of it.
 const IDLE_BUCKET = {
   name: `Activity bucket ${formatTime(new Date("2026-06-10T12:05:00.000Z"))}`,
 } as const;

@@ -1,38 +1,3 @@
-/**
- * ISS-9938 (PLN-2065 §6.4) — a status-filtered search answers with the status
- * the production writers just committed.
- *
- * `search_document.status` is the ANSWER to a `status:` search: that token
- * routes the request to the projection-backed unified search, which never
- * joins back to `artifacts`. None of the writers driven below
- * reindexes the projection. The first four cases pass only because the
- * `*_search_document_status_sync` triggers copy the status inside the write's
- * own transaction, so dropping those triggers turns those four red; the last
- * case does not depend on them. The last two cases cover the indexer's own
- * writes. A re-index a concurrent edit
- * schedules lands after the status write carrying the status it captured
- * before it, and must not undo the trigger's value. A first index that lands
- * after a status write finds nothing the trigger updated, so its insert must
- * read the status the source holds now, not the one it captured.
- *
- * Each case drives the real service a route calls and reads back through
- * `searchFtsService.searchUnified` with filters from the real
- * `parseSearchQuery`, which is what a user's `timeline status:DONE` reaches.
- * Projection rows are seeded through the production `documentProjection`
- * builder and `searchIndexService.upsert`, so the
- * `entity_type` they carry is the one the app writes.
- *
- * Real Postgres (self-skips without DATABASE_URL); every case runs in an
- * auto-rollback transaction. The audit ledger and activity-feed emitters are
- * stubbed because they write through `waitUntil`, which would escape that
- * rollback; neither decides a status.
- *
- * Run explicitly:
- *
- *   DATABASE_URL=... NODE_ENV=test pnpm --filter api exec vitest run \
- *     --config vitest.config.integration.mts --no-file-parallelism \
- *     __tests__/integration/iss9938-search-status-filter-wiring.integration.test.ts
- */
 import { randomUUID } from "node:crypto";
 import { IssueStatus } from "@repo/api/src/types/document";
 import { SearchMode } from "@repo/api/src/types/search";
@@ -79,23 +44,12 @@ import {
 } from "@/app/search/search-index-service";
 import { newBulkTransactionId } from "@/lib/bulk-mutation-transaction";
 
-/**
- * ISS-11104 — this suite lets its ambient transaction absorb the nested
- * `withDb.tx` its production path opens, discarding that call's own budget.
- * The reason below is the whole statement: it is what a reviewer reads to tell
- * a suite that does not need the real boundary from one that is blind to it.
- */
 const joinAmbientTransaction = autoRollbackTransactionJoining(
   "these cases pin that a status write is reflected by the search filter, not the unblock resolver's per-chunk commit boundary, which is covered by the committed fixture in app/documents/blocked-dependent-unblock-chunk-boundary.integration.test.ts"
 );
 
 const describeIfDb = hasDatabase ? describe : describe.skip;
 
-/**
- * The stored `entity_type` values, as literals: these assert against rows the
- * triggers matched, so they must not be derived from the constant whose drift
- * they exist to catch.
- */
 const DOCUMENT_ENTITY = "document";
 const LOOP_ENTITY = "loop";
 
@@ -139,8 +93,6 @@ describeIfDb(
           seedIndexedDocument(organizationId, term, IssueStatus.InProgress),
         ]);
 
-        // `refused` carries a stale expected status, so v2 refuses that item and
-        // writes the other.
         const outcome = await documentStatusBatchItemService.batchUpdateStatus(
           [applied, refused],
           IssueStatus.Done,
@@ -182,8 +134,6 @@ describeIfDb(
           targetId: dependent,
         });
 
-        // The bulk route's two halves, in its order: the guarded write, then the
-        // post-commit side effects that run the unblock.
         const result = await documentStatusMutationService.batchUpdateStatus(
           [blocker],
           IssueStatus.Done,
@@ -244,7 +194,6 @@ describeIfDb(
         expect(
           await searchByStatus(organizationId, term, IssueStatus.InProgress)
         ).toEqual([]);
-        // The rest of the row is still the re-index's to write.
         expect(await readDocumentRowTitle(organizationId, documentId)).toBe(
           renamed
         );
@@ -272,8 +221,6 @@ describeIfDb(
         );
         expect(result.ok).toBe(true);
 
-        // The row did not exist when that write fired its trigger, so only the
-        // insert itself can bring the new status in.
         expect(capturedDocument.status).toBe(IssueStatus.InProgress);
         await searchIndexService.upsertMany([capturedDocument]);
 
@@ -286,10 +233,6 @@ describeIfDb(
       });
     });
 
-    // ISS-12435: rows an old API wrote under the retired `loop` kind can outlive
-    // the data step. They must not reach the over-fetch: three higher-ranked
-    // leftover loop rows would otherwise fill a one-hit page's candidate window
-    // and push the document out of it.
     it("a leftover loop row neither surfaces nor crowds out a document", async () => {
       await joinAmbientTransaction(async () => {
         const organizationId = await createTestOrganization();
@@ -315,7 +258,6 @@ describeIfDb(
   }
 );
 
-/** A token unique to one case, so a search can only see that case's rows. */
 function searchTerm(): string {
   return `iss9938x${randomUUID().replaceAll("-", "").slice(0, 12)}`;
 }
@@ -330,7 +272,6 @@ function sortHits(hits: Hit[]): Hit[] {
   return [...hits].sort((a, b) => a.entityId.localeCompare(b.entityId));
 }
 
-/** The unified search a user's `<term> status:<STATUS>` query reaches. */
 async function searchByStatus(
   organizationId: string,
   term: string,
@@ -376,7 +317,6 @@ async function seedIndexedDocument(
   return id;
 }
 
-/** The projection row the app's indexer builds from the document as stored. */
 async function readDocumentProjection(
   organizationId: string,
   id: string
@@ -424,7 +364,6 @@ async function readDocumentRowTitle(
   return row.title;
 }
 
-/** One-hit page of the unified search, so the candidate window is three rows. */
 function searchOnePage(
   organizationId: string,
   term: string,
@@ -454,10 +393,6 @@ function hitsOf(response: {
   );
 }
 
-/**
- * Projection rows under the retired `loop` kind, ranked above the document (the
- * term repeats) and newer than it, as an old API could still write them.
- */
 async function seedLeftoverLoopRows(
   organizationId: string,
   term: string,

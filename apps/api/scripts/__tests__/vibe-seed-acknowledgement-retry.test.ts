@@ -1,10 +1,3 @@
-/**
- * ISS-12054: the vibe seed re-sends what the ingest fold left unacknowledged.
- *
- * The fold here is a fake that persists a fixed number of sessions per call,
- * the way the production fold stops at its work budget, so each case can say
- * exactly which sessions every delivery carried.
- */
 import {
   type DesktopAgentSessionsAck,
   DesktopAgentSessionsAckReason,
@@ -144,7 +137,6 @@ describe("retryUnacknowledgedSessions", () => {
   });
 });
 
-/** A fold that persists the next budget's worth of sessions, in order, per call. */
 function budgetedFold(budgets: number[]) {
   const deliveries: string[][] = [];
   const payloads: Record<string, unknown>[] = [];

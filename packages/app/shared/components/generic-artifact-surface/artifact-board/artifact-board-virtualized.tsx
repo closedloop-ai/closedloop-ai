@@ -1,6 +1,8 @@
 "use client";
 
+import { nearEndOfList } from "@repo/app/shared/lib/list-near-end";
 import {
+  KANBAN_BOARD_PADDING_PX,
   KANBAN_COLUMN_GAP_PX,
   KANBAN_COLUMN_WIDTH_PX,
   KanbanBoardLayout,
@@ -10,6 +12,7 @@ import {
   type ReactNode,
   type Ref,
   useCallback,
+  useEffect,
   useMemo,
   useState,
 } from "react";
@@ -58,6 +61,8 @@ export function ArtifactBoardLaneWindow({
     enabled: virtualized,
     estimateSize: () => KANBAN_COLUMN_WIDTH_PX,
     gap: KANBAN_COLUMN_GAP_PX,
+    paddingEnd: KANBAN_BOARD_PADDING_PX,
+    paddingStart: KANBAN_BOARD_PADDING_PX,
     getScrollElement: () => scrollElement,
     horizontal: true,
     initialRect: {
@@ -71,8 +76,8 @@ export function ArtifactBoardLaneWindow({
   if (!virtualized) {
     return (
       <KanbanBoardLayout
-        className="min-h-96 flex-1"
-        contentClassName="min-h-96"
+        className={artifactBoardScrollAreaClassName}
+        contentClassName="h-full"
       >
         {lanes.map(renderLane)}
       </KanbanBoardLayout>
@@ -81,8 +86,8 @@ export function ArtifactBoardLaneWindow({
 
   return (
     <KanbanBoardLayout
-      className="min-h-96 flex-1"
-      contentClassName="relative min-h-96"
+      className={artifactBoardScrollAreaClassName}
+      contentClassName="relative h-full"
       contentStyle={{ width: virtualizer.getTotalSize() }}
       viewportRef={setScrollElement}
     >
@@ -93,14 +98,16 @@ export function ArtifactBoardLaneWindow({
         }
         return (
           <div
+            className="pb-4"
             data-artifact-board-lane-virtual-index={virtualLane.index}
             data-index={virtualLane.index}
             key={virtualLane.key}
             ref={virtualizer.measureElement}
             style={{
+              bottom: 0,
               left: 0,
               position: "absolute",
-              top: 0,
+              top: KANBAN_BOARD_PADDING_PX,
               transform: `translateX(${virtualLane.start}px)`,
               width: virtualLane.size,
             }}
@@ -114,13 +121,17 @@ export function ArtifactBoardLaneWindow({
 }
 
 export function ArtifactBoardCardWindow({
+  autoLoadRemaining,
   endSlot,
+  onNearEnd,
   pinnedRootIds,
   renderColumn,
   renderRoot,
   roots,
 }: Readonly<{
+  autoLoadRemaining?: boolean;
   endSlot: ReactNode;
+  onNearEnd?: () => void;
   pinnedRootIds: ReadonlySet<string>;
   renderColumn: (
     children: ReactNode,
@@ -132,6 +143,16 @@ export function ArtifactBoardCardWindow({
   const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(
     null
   );
+  useEffect(() => {
+    if (
+      autoLoadRemaining &&
+      scrollElement &&
+      onNearEnd &&
+      (roots.length === 0 || nearEndOfList(scrollElement))
+    ) {
+      onNearEnd();
+    }
+  }, [autoLoadRemaining, onNearEnd, roots.length, scrollElement]);
   const virtualized = shouldVirtualizeArtifactBoardCards(roots.length);
   const pinnedIndexes = useMemo(
     () =>
@@ -172,6 +193,7 @@ export function ArtifactBoardCardWindow({
   return renderColumn(
     <>
       <div
+        className="shrink-0"
         data-artifact-board-card-window
         style={{ height: virtualizer.getTotalSize(), position: "relative" }}
       >
@@ -204,3 +226,6 @@ export function ArtifactBoardCardWindow({
     setScrollElement
   );
 }
+
+const artifactBoardScrollAreaClassName =
+  "min-h-96 flex-1 overflow-hidden [&>[data-slot=scroll-area-viewport]>div]:h-full [&>[data-slot=scroll-area-viewport]>div]:!block";

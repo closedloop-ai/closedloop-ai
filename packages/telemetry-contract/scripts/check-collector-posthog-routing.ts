@@ -22,18 +22,6 @@ import {
   PosthogIdentityAttribute,
 } from "./generate-collector-posthog-routing";
 
-/**
- * Drift guard (FEA-1991): fail the build when the committed PostHog-routing
- * artifacts no longer match the contract's product-signal marker SSOT
- * ({@link CollectorProductSignalAttributeKeys}). This turns a silently
- * mis-routed PostHog leg — sending nothing, or leaking non-product spans — into
- * a red build.
- *
- * `evaluateCollectorPosthogRouting` is pure so it is unit-testable without disk;
- * the CLI wrapper reads the committed artifacts and emits GitHub error
- * annotations resolved from the repository root.
- */
-
 type EvaluateInput = {
   expectedKeys: readonly string[];
   identityFragmentSource?: string;
@@ -48,10 +36,6 @@ const REGENERATE_HINT =
 export function evaluateCollectorPosthogRouting(
   input: EvaluateInput
 ): CollectorGuardFinding[] {
-  // An empty marker set cannot produce a routing filter (the generator throws to
-  // prevent a drop-everything fragment). Surface that as a finding rather than
-  // letting the fresh-render comparison below throw — the guard's contract is to
-  // return findings, never raise.
   if (input.expectedKeys.length === 0) {
     return [
       {
@@ -88,9 +72,6 @@ export function evaluateCollectorPosthogRouting(
     ...checkIdentityFragmentStructure(identityFragmentSource)
   );
 
-  // Byte-identity against a fresh render catches header/formatting/ordering
-  // drift that the structural checks alone would miss, and is the actionable
-  // "you forgot to regenerate" signal.
   if (input.manifestSource !== fresh.manifestJson) {
     findings.push({
       file: CollectorPosthogRoutingPath.Manifest,
@@ -201,9 +182,6 @@ function checkFragmentStructure(
     ];
   }
 
-  // Every marker key must be referenced by the drop condition, else a product
-  // signal would be filtered out of (or a non-product span leaked into) the
-  // PostHog leg. The generator emits each as `attributes["<key>"]`.
   const conditionText = spanConditions.join(" ");
   const missing = [...expected]
     .filter((key) => !conditionText.includes(`attributes["${key}"]`))

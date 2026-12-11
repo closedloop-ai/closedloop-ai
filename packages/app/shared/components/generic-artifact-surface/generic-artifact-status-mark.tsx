@@ -19,7 +19,6 @@ import {
 type StatusSourceWithId = GenericArtifactStatusSource &
   Readonly<{ id: string }>;
 
-/** Canonical read-only status treatment for a Generic Artifact fixture row. */
 export function GenericArtifactStatusMark({
   artifact,
   variant = ArtifactStatusVariant.CompactCell,
@@ -38,7 +37,6 @@ export function GenericArtifactStatusMark({
   );
 }
 
-/** Canonical editor that translates raw commit targets back to preview aliases. */
 export function GenericArtifactStatusEditor({
   ariaLabel,
   artifact,

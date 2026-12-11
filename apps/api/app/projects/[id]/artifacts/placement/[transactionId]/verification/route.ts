@@ -10,7 +10,6 @@ import { recordPlacementReceipts } from "@/app/projects/project-artifact-order-r
 import { withAnyAuth } from "@/lib/auth/with-any-auth";
 import type { AuthContext } from "@/lib/auth/with-auth";
 import { resolveProjectId } from "@/lib/identifier-utils";
-import { isManualArtifactOrderingEnabled } from "@/lib/manual-artifact-ordering-feature";
 import { withOperationReceipts } from "@/lib/operation-receipts/operation-receipt-recorder";
 import {
   badRequestResponse,
@@ -23,15 +22,11 @@ import {
 type VerificationRoute =
   "/projects/[id]/artifacts/placement/[transactionId]/verification";
 
-/** Verify a placement receipt against the current canonical hierarchy. */
 export const GET = withAnyAuth<
   ProjectArtifactPlacementVerificationResponse,
   VerificationRoute
 >(async (auth, _request, params) => {
   try {
-    if (!(await isManualArtifactOrderingEnabled(auth))) {
-      return notFoundResponse("Artifact placement receipt");
-    }
     const { id, transactionId } = await params;
     const resolved = await resolveParams(auth, { id, transactionId });
     if (!resolved) {
@@ -47,7 +42,6 @@ export const GET = withAnyAuth<
   }
 });
 
-/** Restore a drifted hierarchy to the placement receipt's durable after-state. */
 export const POST = withAnyAuth<
   ProjectArtifactPlacementVerificationResponse,
   VerificationRoute
@@ -56,9 +50,6 @@ export const POST = withAnyAuth<
     OperationKind.Move,
     async (auth, request, params, receipts) => {
       try {
-        if (!(await isManualArtifactOrderingEnabled(auth))) {
-          return notFoundResponse("Artifact placement receipt");
-        }
         const { id, transactionId } = await params;
         const resolved = await resolveParams(auth, { id, transactionId });
         if (!resolved) {
@@ -71,8 +62,6 @@ export const POST = withAnyAuth<
         if (parseError) {
           return parseError;
         }
-        // ISS-12552: one receipt per restored artifact, so the response
-        // carries none of its own.
         return placementResultResponse(
           await projectArtifactPlacementVerificationService.recoverProjectArtifactPlacement(
             {

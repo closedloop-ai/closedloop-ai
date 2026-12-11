@@ -10,21 +10,6 @@ import {
   findInstallationRepositoryId,
 } from "@/lib/github/installation-repository-lookup";
 
-/**
- * ISS-6578: the sibling unit suite fakes `Prisma.sql` and can only prove the
- * TEXT of these statements. It cannot prove the statements RUN — a mistyped
- * column, a uuid bind PostgreSQL refuses to coerce, or a mismatched enum cast
- * would ship green there and take out tier-1 credential selection and the
- * reconciler's repository resolution outright. So this tier executes the real
- * exported readers against a real Postgres and asserts the rows they return.
- *
- * That the planner actually picks
- * `github_installation_repositories_inst_lower_full_name_idx` for this
- * predicate is asserted separately, against a fixture sized for a cost-based
- * planner, in
- * `packages/database/__tests__/integration/repository-authority-lower-name-indexes.integration.test.ts`.
- */
-
 const hasDatabase = Boolean(process.env.DATABASE_URL);
 const describeWithDatabase = hasDatabase ? describe : describe.skip;
 
@@ -32,7 +17,6 @@ const seededOrganizationIds: string[] = [];
 
 type SeedOptions = {
   status?: GitHubInstallationStatus;
-  /** Written verbatim, so a case-insensitive match is a real match. */
   storedFullName?: string;
   removedAt?: Date | null;
 };
@@ -93,8 +77,6 @@ describeWithDatabase("installation-repository lookups (integration)", () => {
       await expect(
         findCoveringInstallation(other.organizationId, "acme/widgets")
       ).resolves.toBeNull();
-      // The row really is reachable — the null above is the org scope, not a
-      // predicate that matches nothing.
       await expect(
         findCoveringInstallation(owner.organizationId, "acme/widgets")
       ).resolves.toEqual({ installationId: owner.installationIdValue });
@@ -124,9 +106,6 @@ describeWithDatabase("installation-repository lookups (integration)", () => {
         storedFullName: "Acme/Widgets",
       });
 
-      // The documented divergence from findCoveringInstallation: a suspended
-      // or uninstalled installation's rows stay FK-resolvable so historical
-      // projection detail can still be attached and rendered.
       await expect(
         findInstallationRepositoryId(seeded.organizationId, "acme/widgets")
       ).resolves.toBe(seeded.repositoryId);

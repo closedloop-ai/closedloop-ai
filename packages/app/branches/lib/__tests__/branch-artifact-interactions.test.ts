@@ -40,4 +40,20 @@ describe("Branch common artifact interaction projection", () => {
       )[0].commentCount
     ).toBe(0);
   });
+  it("keeps covered rows' counts and marks only uncovered rows loading on a new cohort's first read", () => {
+    const covered = branchRow({ id: "covered" });
+    const uncovered = branchRow({ id: "uncovered" });
+    const [entry] = unavailableArtifactCollaboratorBatchResponse(
+      CollaboratorArtifactType.Branch,
+      [covered.id]
+    ).results;
+    const [coveredResult, uncoveredResult] = branchRowsWithArtifactInteractions(
+      [covered, uncovered],
+      new Map([[covered.id, { ...entry, commentCount: 2 }]]),
+      true
+    );
+    expect(coveredResult.commentCount).toBe(2);
+    expect(coveredResult.commentCountLoading).toBeUndefined();
+    expect(uncoveredResult.commentCountLoading).toBe(true);
+  });
 });

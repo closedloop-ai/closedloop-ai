@@ -8,12 +8,6 @@ import {
   stableUtcWindowElapsedEnd,
 } from "./stable-utc-window";
 
-/**
- * ISS-10583 — the one producer every window on both shells is resolved from, so
- * its edges are pinned here rather than only through its three consumers.
- *
- * Every expectation is a hand-written instant obtained by counting UTC days.
- */
 describe("stableUtcDayStart", () => {
   it("floors to the UTC midnight opening the offset day", () => {
     const now = new Date("2026-09-17T12:34:56.789Z");
@@ -26,23 +20,18 @@ describe("stableUtcDayStart", () => {
   });
 
   it("carries across a month boundary", () => {
-    // Sep 3 back 6 days lands in August, which only normalizes correctly
-    // because the day component is allowed to go negative.
     expect(
       stableUtcDayStart(new Date("2026-09-03T08:00:00.000Z"), -6).toISOString()
     ).toBe("2026-08-28T00:00:00.000Z");
   });
 
   it("carries across a year boundary and a non-leap February", () => {
-    // Mar 1 2026 back 90 days: Feb has 28 days in 2026, Jan 31, Dec 31.
     expect(
       stableUtcDayStart(new Date("2026-03-01T23:00:00.000Z"), -89).toISOString()
     ).toBe("2025-12-02T00:00:00.000Z");
   });
 
   it("is unaffected by a civil DST transition", () => {
-    // Europe/London moved its clocks on 2026-03-29; UTC did not, so the window
-    // opening 7 days earlier is exactly 7 * 24h back and not 7 * 24h - 1h.
     const before = stableUtcDayStart(new Date("2026-03-29T12:00:00.000Z"), -6);
     expect(before.toISOString()).toBe("2026-03-23T00:00:00.000Z");
   });
@@ -96,9 +85,6 @@ describe("stableUtcWindowElapsedEnd", () => {
   });
 
   it("stops at the window end once the clock reaches it", () => {
-    // The arm the consumers never take, because they derive `end` from the same
-    // `now` — it exists so a caller that does not cannot run the axis past the
-    // window.
     const past = new Date("2026-09-18T06:00:00.000Z");
     expect(stableUtcWindowElapsedEnd(end, past).toISOString()).toBe(
       "2026-09-17T23:59:59.999Z"
@@ -129,8 +115,6 @@ describe("stableUtcPriorWindow", () => {
     expect(prior.end.getTime() - prior.start.getTime()).toBe(
       now.getTime() - start.getTime()
     );
-    // Same weekday and same hour — the property that keeps ordinary diurnal
-    // shape out of the percentage.
     expect(prior.start.getUTCDay()).toBe(start.getUTCDay());
     expect(prior.start.getUTCHours()).toBe(start.getUTCHours());
   });
@@ -139,7 +123,6 @@ describe("stableUtcPriorWindow", () => {
     expect(requirePriorWindow().end.getTime()).toBeLessThan(start.getTime());
   });
 
-  /** Throws rather than narrowing with a cast, so a null here fails loudly. */
   function requirePriorWindow(): { start: Date; end: Date } {
     const prior = stableUtcPriorWindow(start, end, now);
     if (prior === null) {

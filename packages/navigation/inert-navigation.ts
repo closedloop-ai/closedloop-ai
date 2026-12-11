@@ -5,12 +5,6 @@ import type {
   RouteParams,
 } from "./navigation-adapter";
 
-/**
- * Stand-ins for a tree mounted with no navigation provider (Storybook, unit
- * mounts, the provider-free desktop guard). A hook selects one of these in place
- * of the adapter's own `use*` member once per mount, so each is module-level and
- * referentially stable: that is what keeps the caller's hook order fixed.
- */
 export const INERT_NAVIGATION: NavigationActions = {
   navigate: () => undefined,
   replace: () => undefined,

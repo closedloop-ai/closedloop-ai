@@ -1,12 +1,3 @@
-/**
- * ISS-9436 — what a CLAIMED edit surface is allowed to become.
- *
- * Two decisions live in `resolveStatusProvenance` and nowhere else, so they are
- * proved here rather than through a route:
- *  - a grouped surface (`board`, `bulk`) always leaves with a commit group;
- *  - a non-first-party caller's claimed surface is DROPPED, so an API key
- *    cannot forge UI provenance onto a receipt or onto the analytics event.
- */
 import { ArtifactStatusEditSurface } from "@repo/api/src/types/artifact-status-contract";
 import { describe, expect, it } from "vitest";
 import { resolveStatusProvenance } from "../artifact-status-provenance";
@@ -65,9 +56,6 @@ describe("resolveStatusProvenance", () => {
     ArtifactStatusEditSurface.InlineCell,
     ArtifactStatusEditSurface.RowAction,
   ])("DROPS a %s surface forged by an API-key caller", (surface) => {
-    // The whole taxonomy, not just the grouped pair: an `sk_live_*` script can
-    // put any member in the body, and none of them describes a UI a human
-    // touched. Unattributed is the honest record.
     expect(
       resolveStatusProvenance({ surface, authMethod: "api_key" })
     ).toBeUndefined();

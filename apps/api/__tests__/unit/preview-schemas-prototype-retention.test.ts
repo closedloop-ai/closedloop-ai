@@ -1,16 +1,3 @@
-/**
- * ISS-11924 (PRD-783 FR6): the daily sweep never drops a `functional-prototype/`
- * schema for inactivity, while every other branch and the merge-queue TTL
- * behave as before. ISS-12214 (Perrin Upcott, 2026-10-09): `prototype/` and
- * `functional-prototype/` schemas are kept exactly where a `vibe/` schema is,
- * so the orphan-branch pass and the null-branch fallback keep them too, and
- * `andy/` is not kept.
- *
- * Driven through `runDailySweep`, the cron route's entry point, against a
- * by-name registry fake so each assertion names exactly which schemas dropped.
- * Branch names are literals: they are git refs, not values this repo owns.
- */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { mockWithDb, mockWithMigratorClient, mockListAllBranchNames } =
@@ -66,10 +53,6 @@ function ago(ms: number): string {
   return new Date(NOW.getTime() - ms).toISOString();
 }
 
-/**
- * Seeds the registry and the live-branch list. Every schema has a registry
- * row, so none is an orphan and the grace-window path stays out of the way.
- */
 function seed(rows: Record<string, RegistryRow>, liveBranches: string[]): void {
   registry = new Map(Object.entries(rows));
   mockListAllBranchNames.mockResolvedValue(liveBranches);

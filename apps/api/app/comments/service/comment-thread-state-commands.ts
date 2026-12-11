@@ -10,7 +10,8 @@ import {
 import { CommentErrorCode } from "@repo/api/src/types/comment-error-code";
 import { Result } from "@repo/api/src/types/result";
 import type { TransactionClient } from "@repo/database";
-import { branchHasCloudEligibility } from "@/app/branches/cloud-branch-eligibility";
+import { branchHasCloudEligibility } from "@/app/branches/branch-stored-gate-sql";
+import { emitThreadStatusChanged } from "@/app/notifications/thread-status-signal";
 import type { RecordWriteInTransaction } from "@/lib/record-write-in-transaction";
 import {
   type CommentLiveState,
@@ -53,13 +54,8 @@ type CommandActor = {
   liveState?: CommentLiveState;
 };
 
-/** The dead-letter row names a root comment, or the thread that root opens. */
 export type SyncStateLocator = { commentId: string } | { threadId: string };
 
-/**
- * ISS-10382: records that the desktop outbox spent this root comment's
- * delivery budget. Author only and root only.
- */
 export function markSyncAbandoned<T>(
   input: CommandActor & {
     comment: SyncStateLocator;
@@ -75,7 +71,6 @@ export function markSyncAbandoned<T>(
   );
 }
 
-/** The author's recovery door: re-pends the dead letter so delivery re-runs. */
 export function retrySync<T>(
   input: CommandActor & {
     comment: SyncStateLocator;
@@ -105,10 +100,6 @@ export function reopenCommentThread<T>(
   return setThreadStatus(input, ThreadStatus.Open, recordWrite);
 }
 
-/**
- * Internal: replaces a thread's anchor and its placement. A connector calls it
- * when the provider reports the anchored position moved or went stale.
- */
 export async function reanchor(input: {
   organizationId: string;
   threadId: string;
@@ -122,7 +113,11 @@ export async function reanchor(input: {
     return located;
   }
   const { target, source } = located.value;
-  const policyKey = commentPolicyKeyFor(target.artifactType, source);
+  const policyKey = commentPolicyKeyFor(
+    target.artifactType,
+    source,
+    target.surface
+  );
   if (!policyKey) {
     return Result.err(CommentErrorCode.ArtifactTypeNotSupported);
   }
@@ -168,7 +163,6 @@ type ThreadStatusInput<T> = {
   viewer: CommentViewer;
   threadId: string;
   present: CommentPresenter<T>;
-  /** The thread's target, when the caller already resolved it for this request. */
   located?: SourcedCommentTarget;
   liveState?: CommentLiveState;
   policies?: CommentSourcePolicies;
@@ -189,7 +183,11 @@ async function setThreadStatus<T>(
     return located;
   }
   const { target, source } = located.value;
-  const policyKey = commentPolicyKeyFor(target.artifactType, source);
+  const policyKey = commentPolicyKeyFor(
+    target.artifactType,
+    source,
+    target.surface
+  );
   if (!policyKey) {
     return Result.err(CommentErrorCode.ArtifactTypeNotSupported);
   }
@@ -227,16 +225,16 @@ async function setThreadStatus<T>(
           viewerUserId: input.viewer.userId,
           commentAuthorId: origin.authorId,
           threadAuthorId: origin.authorId,
-          threadParticipantIds: new Set(
-            thread.comments.map((comment) => comment.authorId)
+          threadParticipantIds: await findThreadParticipantIds(
+            tx,
+            target,
+            thread
           ),
         }
       );
       if (!granted) {
         return Result.err(CommentErrorCode.CapabilityDenied);
       }
-      // Guarded on the current status so a repeat keeps the first resolver and
-      // signals nothing, as the document path's thread-resolution does.
       const { count } = await tx.commentThread.updateMany({
         where: { id: thread.id, status: { not: status } },
         data:
@@ -248,6 +246,9 @@ async function setThreadStatus<T>(
               }
             : { status, resolvedAt: null, resolvedById: null },
       });
+      if (count > 0) {
+        await emitThreadStatusChanged(tx, thread.id);
+      }
       return Result.ok({
         changes:
           count === 0
@@ -259,16 +260,6 @@ async function setThreadStatus<T>(
   });
 }
 
-/**
- * The dead-letter row's write, guarded alike for marking and retrying. The grant
- * is the thread author's, and the root comment's author is the thread's; the
- * targeted comment's author is checked before it is required to be the root,
- * so a reply id is `capability_denied` for anyone but its author and
- * `not_found` for its author, as the legacy routes answer. A branch that is
- * not cloud-eligible is `not_found`, checked before the write because the
- * transaction commits a callback that returns. A write that returns `false`
- * changed nothing, so the thread's revision stays where it was.
- */
 function writeSyncState<T>(
   input: CommandActor & {
     comment: SyncStateLocator;
@@ -278,7 +269,7 @@ function writeSyncState<T>(
   write: (tx: TransactionClient, comment: EditableComment) => Promise<boolean>
 ): Promise<Result<T, CommentErrorCode>> {
   const { viewer, target } = input;
-  const policyKey = nativeCommentPolicyKey(target.artifactType);
+  const policyKey = nativeCommentPolicyKey(target.artifactType, target.surface);
   return runCommentCommand({
     target,
     policyKey,
@@ -313,7 +304,6 @@ function writeSyncState<T>(
   });
 }
 
-/** A branch's comments are served only while it is cloud-eligible. */
 async function isTargetStillServed(
   tx: TransactionClient,
   target: CommentTarget
@@ -326,6 +316,28 @@ async function isTargetStillServed(
       target.artifactId
     ))
   );
+}
+
+async function findThreadParticipantIds(
+  tx: TransactionClient,
+  target: CommentTarget,
+  thread: { id: string; comments: readonly { authorId: string }[] }
+): Promise<Set<string>> {
+  const participantIds = new Set(
+    thread.comments.map((comment) => comment.authorId)
+  );
+  if (target.artifactType !== CommentArtifactType.Document) {
+    return participantIds;
+  }
+  const authors = await tx.comment.findMany({
+    where: { threadId: thread.id },
+    select: { authorId: true },
+    distinct: ["authorId"],
+  });
+  for (const { authorId } of authors) {
+    participantIds.add(authorId);
+  }
+  return participantIds;
 }
 
 async function findSyncStateComment(

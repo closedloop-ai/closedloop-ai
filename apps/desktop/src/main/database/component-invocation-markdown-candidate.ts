@@ -1,16 +1,7 @@
-/**
- * The shared candidate-shaping factory for `agent_component_invocations`.
- *
- * `markdownCandidate` is already injected into the sibling candidate producers
- * (`component-invocation-command-candidates.ts`,
- * `component-invocation-subagent-candidates.ts`) rather than called through
- * `component-invocations.ts`, so the shaping concern had outgrown that module's
- * ownership. Extracted here (ISS-7795) so the one place a candidate's shape is
- * decided — including which evidence it carries and which telemetry rides with
- * it — has its own home and its own test surface.
- */
-
-import { computeDefinitionHash } from "@repo/api/src/definition-fingerprint";
+import {
+  embeddedBodyDigest,
+  harnessEmbeddedDefinitionBody,
+} from "@repo/api/src/agent-component-embedded-body";
 import {
   AGENT_COMPONENT_FOOTPRINT_SOURCE,
   type AgentComponentFootprint,
@@ -68,30 +59,12 @@ export type MarkdownCandidateInput = {
   transcriptFileId?: string | null;
   parentExternalInvocationId: string | null;
   succeeded?: boolean | null;
-  /**
-   * ISS-10736: the resolved context footprint, for the kinds whose source text
-   * this factory cannot see. Omitted for `skill` and `command`, whose footprint
-   * IS the definition body resolved here.
-   */
   footprint?: AgentComponentFootprint;
-  /**
-   * ISS-7795: usage the parser measured for THIS invocation from the harness's
-   * per-turn attribution stamp. Absent for every kind the stamp does not name.
-   */
   usage?: NormalizedComponentUsage;
-  /**
-   * ISS-7361: the round-trips `usage` was folded from, when the producer still
-   * has them, so the money column prices each at its own tier.
-   */
   usageRecords?: readonly NormalizedTokenRecord[];
   now: string;
 };
 
-/**
- * The `markdownCandidate` factory signature, exported so sibling candidate
- * builders (e.g. `component-invocation-command-candidates.ts`) can receive it by
- * injection rather than duplicating the shared candidate-shaping logic.
- */
 export type MarkdownCandidateFn = (
   input: MarkdownCandidateInput
 ) => AgentComponentInvocationCandidate;
@@ -122,7 +95,7 @@ export function markdownCandidate(
     anchorKind: input.anchorKind,
     anchorValue: input.anchorValue,
     providerToolUseId: input.providerToolUseId,
-    attributionStatus: evidence
+    attributionStatus: evidence?.definitionHash
       ? AgentComponentInvocationAttributionStatus.Matched
       : AgentComponentInvocationAttributionStatus.Unresolved,
     evidenceClass:
@@ -151,10 +124,6 @@ export function markdownCandidate(
     normalizerContractVersion: evidence?.normalizerContractVersion ?? null,
     definitionContent: evidence?.content ?? null,
     succeeded: input.succeeded ?? null,
-    // ISS-10736: the two kinds whose footprint IS their definition body resolve
-    // it here, from the very content this factory just decided the row carries,
-    // so the declaration and the value cannot drift. Every other kind's source
-    // lives outside this factory and arrives already resolved.
     ...footprintFor(input, evidence?.content ?? null),
     ...(input.usage ? { usage: input.usage } : {}),
     ...(input.usageRecords ? { usageRecords: input.usageRecords } : {}),
@@ -192,19 +161,10 @@ export function baseCandidate(input: {
   footprint?: AgentComponentFootprint;
   usage?: NormalizedComponentUsage;
   usageRecords?: readonly NormalizedTokenRecord[];
-  /**
-   * ISS-10730: the tool call's own per-edit line delta, when this candidate was
-   * built from one. Projected through `invocationLineColumns`, which is the one
-   * place the kind gate and the validity predicate are applied — every other
-   * candidate producer leaves it undefined and gets NULL columns.
-   */
   diffDelta?: { add: number; del: number };
   now: string;
 }): AgentComponentInvocationCandidate {
   return {
-    // ISS-10720: which source attributed this row. Always NULL at derivation
-    // — `stampOtelInvocationAttribution` re-derives it from the live cost rows
-    // on every pass, so a stale attribution can never survive a re-import.
     attributionSource: null,
     externalInvocationId: input.externalInvocationId,
     externalSourceId: input.externalSourceId,
@@ -253,9 +213,6 @@ export function baseCandidate(input: {
       componentKind: input.componentKind,
       diffDelta: input.diffDelta,
     }),
-    // ISS-10725: the findings funnel is attributed after the whole candidate set
-    // exists, since the join is per component across a session's code-review
-    // runs; every candidate is born unmeasured.
     ...NO_INVOCATION_FINDINGS,
     createdAt: input.now,
     updatedAt: input.now,
@@ -270,57 +227,45 @@ function exactEvidence(
 ): {
   evidenceClass: EvidenceClass;
   pointer: EvidencePointer;
-  content: string;
-  definitionHash: string;
-  normalizerContractVersion: number;
+  content: string | null;
+  definitionHash: string | null;
+  normalizerContractVersion: number | null;
 } | null {
+  const file = focusedMatches(focused, expectedKind, expectedComponentKey)
+    ? focused
+    : null;
   if (
     snapshot?.kind === expectedKind &&
     snapshot.normalizedName === expectedComponentKey
   ) {
-    const fingerprint = computeDefinitionHash({
-      frontmatter: "",
-      body: snapshot.content,
-      kind: snapshot.kind,
-    });
+    const embeddedBodyHash = embeddedBodyDigest(
+      snapshot.content,
+      snapshot.kind
+    );
+    if (
+      file &&
+      embeddedBodyDigest(
+        harnessEmbeddedDefinitionBody(file.content),
+        file.kind
+      ) === embeddedBodyHash
+    ) {
+      return collectorEvidence(file);
+    }
     return {
       evidenceClass: AgentComponentInvocationEvidenceClass.TranscriptSnapshot,
       pointer: {
         definitionFormat: "md",
         ...(snapshot.capturedAt ? { capturedAt: snapshot.capturedAt } : {}),
+        embeddedBodyHash,
       },
-      content: snapshot.content,
-      ...fingerprint,
+      content: null,
+      definitionHash: null,
+      normalizerContractVersion: null,
     };
   }
-  if (
-    !focused ||
-    focused.kind !== expectedKind ||
-    focused.normalizedName !== expectedComponentKey
-  ) {
-    return null;
-  }
-  return {
-    evidenceClass: AgentComponentInvocationEvidenceClass.CollectorSnapshot,
-    pointer: {
-      definitionFormat: focused.definitionFormat,
-      sourcePath: focused.sourcePath,
-      sourceModifiedAt: focused.sourceModifiedAt,
-      capturedAt: focused.capturedAt,
-    },
-    content: focused.content,
-    definitionHash: focused.definitionHash,
-    normalizerContractVersion: focused.normalizerContractVersion,
-  };
+  return file ? collectorEvidence(file) : null;
 }
 
-/**
- * The `skill`/`command` footprint: counted from the definition body this factory
- * resolved, unless the caller already supplied one. A kind declaring a source
- * OTHER than the definition body must never have one invented from that body
- * instead, which is why this reads the declaration rather than testing for a
- * non-null `definitionContent`.
- */
 function footprintFor(
   input: MarkdownCandidateInput,
   definitionContent: string | null
@@ -340,23 +285,6 @@ function footprintFor(
   return footprint ? { footprint } : {};
 }
 
-/**
- * The definition body a `skill`/`command` occurrence carried, when
- * `exactEvidence` declined to promote it to `definitionContent`.
- *
- * Those are two different questions and ISS-10736 needs the second. Evidence
- * matching also compares the snapshot's un-normalized `normalizedName` against
- * the NORMALIZED component key, so a `/design` entry whose snapshot says
- * `design` resolves to no evidence at all — the ISS-5260 population that already
- * needed `commandDefinitionWitness` to stay visible. That command still injected
- * its body into the turn, so refusing to count it would leave `command` at zero
- * for exactly the rows the key normalization touches.
- *
- * KIND is still checked, because it is the half that guards against attribution
- * error: counting a `skill` snapshot as a `command`'s footprint would put one
- * component's text on another's row. A name that differs only by normalization
- * does not; the snapshot came off this very occurrence.
- */
 function injectedDefinitionBody(input: MarkdownCandidateInput): string | null {
   return input.snapshot?.kind === input.componentKind
     ? (input.snapshot.content ?? null)
@@ -384,4 +312,40 @@ export function classifyToolInvocationKind(
     return AgentComponentInvocationKind.Orchestration;
   }
   return AgentComponentInvocationKind.Tool;
+}
+
+function focusedMatches(
+  focused: NormalizedInvocationDefinitionEvidence | undefined,
+  expectedKind: InvocationKind,
+  expectedComponentKey: string
+): focused is NormalizedInvocationDefinitionEvidence {
+  return (
+    focused !== undefined &&
+    focused.kind === expectedKind &&
+    focused.normalizedName === expectedComponentKey
+  );
+}
+
+function collectorEvidence(focused: NormalizedInvocationDefinitionEvidence) {
+  const git = focused.gitProvenance;
+  return {
+    evidenceClass: git
+      ? AgentComponentInvocationEvidenceClass.RepositoryCommit
+      : AgentComponentInvocationEvidenceClass.CollectorSnapshot,
+    pointer: {
+      definitionFormat: focused.definitionFormat,
+      sourcePath: git ? git.repositoryPath : focused.sourcePath,
+      sourceModifiedAt: focused.sourceModifiedAt,
+      capturedAt: focused.capturedAt,
+      ...(git
+        ? {
+            repositoryFullName: git.repositoryFullName,
+            repositoryCommit: git.repositoryCommit,
+          }
+        : {}),
+    },
+    content: focused.content,
+    definitionHash: focused.definitionHash,
+    normalizerContractVersion: focused.normalizerContractVersion,
+  };
 }

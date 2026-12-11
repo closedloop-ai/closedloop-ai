@@ -9,7 +9,6 @@ import {
 } from "@repo/api/src/types/batch-mutation-result";
 import { BatchMutationRoute } from "@repo/api/src/types/batch-mutation-routes";
 import { Status } from "@repo/api/src/types/result";
-import { SESSIONS_ARTIFACT_TAGS_FLAG_KEY } from "@repo/api/src/types/sessions-artifact-tags-flag";
 import { TagColor, TagEntityType } from "@repo/api/src/types/tag";
 import { toast } from "@repo/design-system/components/ui/sonner";
 import type {
@@ -47,6 +46,7 @@ import { FeatureFlagAdapterProvider } from "../../../shared/feature-flags/provid
 import { createStaticFeatureFlagAdapter } from "../../../shared/feature-flags/static-feature-flag-adapter";
 import { AppCoreStoryProviders } from "../../../shared/storybook/decorators";
 import type { FixtureRoute } from "../../../shared/storybook/fixture-fetch";
+import { createDeferred } from "../../../shared/test-fixtures/deferred";
 import { createTestQueryClient } from "../../../shared/test-utils";
 import {
   BULK_REMOVE_TAG_ACTION_LABEL,
@@ -56,7 +56,6 @@ import {
   BulkTagMutation,
   type BulkTagMutation as BulkTagMutationValue,
 } from "../../lib/bulk-tag-mutation";
-import { createDeferred } from "../../test-fixtures/deferred";
 
 const ROW_IDS = ["row-a", "row-b", "row-c"];
 const TAGS = [
@@ -97,13 +96,16 @@ afterEach(() => {
 describe.each(["sessions", "branches"] as const)(
   "%s interaction lifetime (DT-R01-R11)",
   (entity) => {
+    const endings = ENDINGS.filter(
+      (ending) => entity === "branches" || ending !== "withdraw"
+    );
     it.each(
-      ENDINGS.flatMap((ending) => [
+      endings.flatMap((ending) => [
         { ending, succeeds: true },
         { ending, succeeds: false },
       ])
     )(
-      "suppresses late UI after $ending, success=$succeeds without cancelling same-auth writes",
+      "suppresses the late picker after $ending, success=$succeeds, reporting only a landed same-account write",
       async ({ ending, succeeds }) => {
         const fixture = setup(entity);
         if (ending === "replace") {
@@ -129,16 +131,13 @@ describe.each(["sessions", "branches"] as const)(
             entityIds: artifactIds(entity),
           },
         ]);
-        expect(success).not.toHaveBeenCalled();
+        const landedForThisAccount =
+          succeeds && ending !== "auth" && ending !== "user";
+        expect(success).toHaveBeenCalledTimes(landedForThisAccount ? 1 : 0);
         expect(
           fixture.client.getQueryState(SESSION_CACHE_KEY)?.isInvalidated
-        ).toBe(succeeds && ending !== "auth" && ending !== "user");
-        if (
-          entity === "branches" &&
-          succeeds &&
-          ending !== "auth" &&
-          ending !== "user"
-        ) {
+        ).toBe(landedForThisAccount);
+        if (entity === "branches" && landedForThisAccount) {
           expect(fixture.branchInvalidation).toHaveBeenCalledWith({
             queryKey: branchRowQueryKeys.lists,
           });
@@ -170,9 +169,6 @@ describe.each(["sessions", "branches"] as const)(
       }
     );
 
-    // Operator ruling on the ISS-12305 review (Asana precedent): closing the
-    // picker does not cancel the save, and the write never changes the
-    // selection.
     it("lands a save the picker was closed on and keeps the selection", async () => {
       const fixture = setup(entity);
       await fixture.submit();
@@ -359,7 +355,7 @@ describe.each(["sessions", "branches"] as const)(
       }
     );
 
-    it.each(ENDINGS)(
+    it.each(endings)(
       "clears an already-established obsolete failure after %s (DT-R02)",
       async (ending) => {
         const fixture = setup(entity);
@@ -528,7 +524,6 @@ function setup(
   ];
   let props = {
     change: undefined as TargetChange | undefined,
-    enabled: true,
     orgId: "org_test",
     userId: "user_test",
     present: true,
@@ -550,9 +545,7 @@ function setup(
       >
         <FeatureFlagAdapterProvider
           adapter={createStaticFeatureFlagAdapter({
-            enabledFlags: props.enabled
-              ? [SESSIONS_ARTIFACT_TAGS_FLAG_KEY]
-              : [],
+            enabledFlags: [],
           })}
         >
           <TooltipProvider>
@@ -613,10 +606,7 @@ function setup(
         props = { ...props, present: false };
       }
       if (ending === "withdraw") {
-        props =
-          entity === "sessions"
-            ? { ...props, enabled: false }
-            : { ...props, readOnly: true };
+        props = { ...props, readOnly: true };
       }
       if (ending === "auth") {
         props = { ...props, orgId: "org_other" };
@@ -627,7 +617,7 @@ function setup(
       view.rerender(tree());
     },
     remount: () => {
-      props = { ...props, present: true, enabled: true, readOnly: false };
+      props = { ...props, present: true, readOnly: false };
       view.rerender(tree());
     },
     submit: async () => {

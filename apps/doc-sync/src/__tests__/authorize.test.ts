@@ -15,7 +15,7 @@ import {
   SLUG,
   signToken,
   USER_ID,
-} from "./auth/test-tokens";
+} from "../test-support/test-tokens";
 
 const NO_REVOCATIONS = createRevocations();
 

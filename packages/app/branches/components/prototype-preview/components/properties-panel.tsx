@@ -1,18 +1,5 @@
 "use client";
 
-// DS-GAP: local stand-in for a proposed <PropertiesPanel> primitive.
-// Not in @repo/design-system yet. The catalog "MetadataPanel" is a right-hand
-// sidebar container (w-80, border-l), NOT this pattern: a collapsible
-// "Properties" disclosure whose open body is a muted card with a two-column
-// auto-fit label/value grid. The pattern currently lives only as raw
-// `.sd3-props` / `.prd-props` CSS in packages/app/styles.css, shared by the
-// session-detail and branch-detail surfaces. Before productionizing, promote it
-// via /componentize-prototype in promotion mode (or, as the alternative, a
-// standalone design-system PR: component + story + catalog:sync), then swap
-// this local stand-in for the real import and delete this marker. See the
-// DS-GAP note in .claude/skills/prototype/SKILL.md ("When no catalog component
-// fits").
-
 import { cn } from "@repo/design-system/lib/utils";
 import { ChevronRightIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";

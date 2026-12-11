@@ -8,14 +8,11 @@ import { AgentSessionsDataSourceProvider } from "../provider";
 
 const MISSING_ADAPTER_RE = /AdapterProvider/;
 
-/**
- * A minimal non-HTTP data source. Only `list` is exercised here; the other
- * reads reject so any accidental call surfaces loudly. `scope` is what isolates
- * this source's cache entries from another's.
- */
 function fakeSource(scope: string, total: number): AgentSessionsDataSource {
   return {
     scope,
+    listPage: () => Promise.reject(new Error("listPage unused")),
+    listGroups: () => Promise.reject(new Error("listGroups unused")),
     list: () => Promise.resolve({ items: [], total, viewerScope: "self" }),
     detail: () => Promise.reject(new Error("detail unused")),
     usage: () => Promise.reject(new Error("usage unused")),
@@ -33,12 +30,6 @@ function ListTotalProbe({ testId }: { testId: string }) {
 
 describe("agent sessions data source provider", () => {
   it("scopes the cache by source so two sources under one QueryClient never cross-contaminate (FEA-1834)", async () => {
-    // Both probes read the same filters (`{}`) under the same QueryClient. The
-    // left subtree injects a local source (total 7); the right falls through to
-    // the HTTP default (total 99). Without the per-source scope segment in the
-    // query key these would collide on one cache entry and the second to render
-    // would show the first's rows. The injected source is also proven to be
-    // used as-is (no HTTP call) by the left probe resolving to its own total.
     render(
       <AppCoreStoryProviders
         apiRoutes={[
@@ -63,11 +54,6 @@ describe("agent sessions data source provider", () => {
   });
 
   it("requires the API/auth stack even when a non-HTTP source is injected (documented contract)", () => {
-    // The accessor always constructs the fallback HTTP client (Rules of Hooks),
-    // so an injected source still needs the auth/API adapters above it. This is
-    // intentional — desktop keeps the stack mounted for the eventual
-    // authenticated-backend path — and is pinned here so the contract can't
-    // silently regress.
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },

@@ -3,9 +3,6 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { StandingSection } from "../standing-section";
 
-// FEA-4108: the Standing section renders the streak tile only when real streak
-// data exists, and hides entirely (no fake zero) when the user has no streak.
-
 describe("StandingSection (FEA-4108)", () => {
   it("hides the whole section when the streak is null (no fake zero)", () => {
     const { container } = render(
@@ -49,8 +46,6 @@ describe("StandingSection (FEA-4108)", () => {
     render(
       <StandingSection isError={false} isLoading={false} standing={standing} />
     );
-    // No "0 days" current-streak lead under the flame — the section leads with
-    // the true positive signal (best) and states the broken run as support.
     expect(screen.getByText("Personal best")).toBeInTheDocument();
     expect(screen.getByText("12")).toBeInTheDocument();
     expect(screen.getByText("No active streak right now")).toBeInTheDocument();
@@ -74,7 +69,6 @@ describe("StandingSection (FEA-4108)", () => {
       <StandingSection isError={true} isLoading={false} standing={null} />
     );
     expect(screen.getByText("Couldn't load standing")).toBeInTheDocument();
-    // The streak numbers are NOT rendered on the error path.
     expect(screen.queryByText("Current streak")).toBeNull();
   });
 
@@ -82,9 +76,6 @@ describe("StandingSection (FEA-4108)", () => {
     const { container } = render(
       <StandingSection isError={false} isLoading={true} standing={null} />
     );
-    // Most users have no streak, so the section renders nothing for them; it
-    // must not promise a "Standing" heading + skeleton mid-load that then
-    // disappears once the query resolves to nothing.
     expect(container).toBeEmptyDOMElement();
     expect(screen.queryByRole("heading", { name: "Standing" })).toBeNull();
   });

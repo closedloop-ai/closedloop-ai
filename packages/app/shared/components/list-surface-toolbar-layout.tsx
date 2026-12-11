@@ -23,12 +23,10 @@ import {
 import { LIST_TOOLBAR_ADD_FIELD_LABEL } from "./list-toolbar-copy";
 
 /**
- * The layout every list-surface toolbar shares, with the pieces that differ
- * between the shared toolbar and the pre-ISS-13007 fork handed in as slots, so
- * neither wrapper reads a flag in here and none is passed down (ISS-13035).
+ * The layout the list-surface toolbar draws, with its varying pieces handed in
+ * as slots (ISS-13035).
  *
  * @see ListSurfaceToolbar the shared shape
- * @see ListSurfaceToolbarV2 the one `gridview-adoption` read that picks
  */
 export function ListSurfaceToolbarLayout({
   activeFilters,
@@ -38,6 +36,7 @@ export function ListSurfaceToolbarLayout({
   dateRangeOptions,
   filterPopover,
   framed,
+  header,
   layoutToggle,
   leadingSearch,
   leadingTrailing,
@@ -58,28 +57,30 @@ export function ListSurfaceToolbarLayout({
 }: {
   activeFilters?: ReactNode;
   columns: readonly TableToggleOption[];
-  /** Omit it on a page with no time dimension: the range control is absent. */
+
   dateRange?: string;
   dateRangeLabel?: string;
   dateRangeOptions?: readonly TableDateRangeOption[];
-  /** The filter menu, already built for the shape being drawn. */
+
   filterPopover: ReactNode;
-  /** Draws the `border-b px-4 py-3` band for a host with no list surface. */
+
   framed?: boolean;
+
+  header?: ReactNode;
   layoutToggle?: ListSurfaceLayoutToggle;
-  /** First in the leading cluster. */
+
   leadingSearch?: ReactNode;
   leadingTrailing?: ReactNode;
   metrics?: readonly TableToggleOption[];
   mode?: GridTableListSurfaceMode;
-  /** Omit to hide Add field, wide and folded. */
+
   onAddField?: () => void;
   onDateRangeChange?: (value: string) => void;
   onToggleColumn: (columnId: string) => void;
   onToggleMetric?: (metricKey: string) => void;
   optionsTrailing?: ReactNode;
   primary?: ReactNode;
-  /** Saved-views menu, after Options wide and before View when folded. */
+
   savedViews?: ReactNode;
   sortGrouping?: ListSurfaceSortGrouping;
   sortPlacement?: "all" | "compact";
@@ -88,11 +89,7 @@ export function ListSurfaceToolbarLayout({
   visibleMetricKeys?: ReadonlySet<string>;
 }) {
   const grouping = resolveListSurfaceGrouping(sortGrouping);
-  // ONE prop set, rendered at whichever width asks for it. Two literals is the
-  // exact drift this module exists to stop: `GridTableToolbar` renders
-  // `expanded` and `compact` as sibling slots with CSS hiding one, so a prop
-  // added to one copy and not the other silently drops a capability at the `md`
-  // boundary.
+
   const renderOptionsMenu = (align: "start" | "end") => (
     <TableOptionsMenu
       align={align}
@@ -121,6 +118,7 @@ export function ListSurfaceToolbarLayout({
               columns={columns}
               grouping={grouping?.grouping}
               groupOptions={grouping?.groupOptions}
+              maxGroupLevels={sortGrouping.maxGroupLevels}
               maxSortRules={sortGrouping.maxSortRules}
               metrics={metrics}
               onAddField={onAddField}
@@ -131,6 +129,7 @@ export function ListSurfaceToolbarLayout({
               onToggleColumn={onToggleColumn}
               onToggleMetric={onToggleMetric}
               sortBy={sortGrouping.sortBy}
+              sortClearable={sortGrouping.sortClearable}
               sortOptions={sortGrouping.sortOptions}
               sorts={sortGrouping.sorts}
               trailing={optionsTrailing}
@@ -138,10 +137,6 @@ export function ListSurfaceToolbarLayout({
               visibleMetricKeys={visibleMetricKeys}
             />
           ) : (
-            // `end` matches `TableCompactViewMenu`'s own default for this slot,
-            // and the slot is `ml-auto`-right-aligned: opening from the start
-            // edge at phone width runs the menu off the screen. The wide mount
-            // keeps the catalog's `start` default, which is what Sessions ships.
             renderOptionsMenu("end")
           )}
         </>
@@ -153,6 +148,7 @@ export function ListSurfaceToolbarLayout({
             <>
               {sortPlacement === "all" ? (
                 <TableSortMenu
+                  clearable={sortGrouping.sortClearable}
                   maxSortRules={sortGrouping.maxSortRules}
                   onClear={sortGrouping.onClearSort}
                   onSort={sortGrouping.onSort}
@@ -166,6 +162,8 @@ export function ListSurfaceToolbarLayout({
                 <TableGroupMenu
                   allowEmptyGroups={sortGrouping.allowEmptyGroups}
                   grouping={grouping.grouping}
+                  groupOrderable={sortGrouping.groupOrderable}
+                  maxGroupLevels={sortGrouping.maxGroupLevels}
                   onGroupingChange={grouping.onGroupingChange}
                   options={grouping.groupOptions}
                 />
@@ -202,5 +200,13 @@ export function ListSurfaceToolbarLayout({
       trailing={trailing}
     />
   );
-  return framed ? <div className="border-b px-4 py-3">{toolbar}</div> : toolbar;
+  const band = header ? (
+    <div className="flex flex-col gap-2">
+      {header}
+      {toolbar}
+    </div>
+  ) : (
+    toolbar
+  );
+  return framed ? <div className="border-b px-4 py-3">{band}</div> : band;
 }

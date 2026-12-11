@@ -10,11 +10,10 @@ import {
   ArtifactStatusVocabulary,
 } from "@repo/api/src/types/artifact-status-contract";
 import { ARTIFACT_STATUS_DISPLAY_LABELS } from "@repo/api/src/types/artifact-status-display";
-import { statusDisplayRank } from "@repo/api/src/types/artifact-status-display-order";
+import { documentStatusFacetKeys } from "@repo/api/src/types/artifact-status-keys";
 import { BranchStatus } from "@repo/api/src/types/branch";
-import { branchStatusRank } from "@repo/api/src/types/branch-status-order";
-import { SESSION_STATUS } from "@repo/api/src/types/session-status";
-import { sessionStatusRank } from "@repo/api/src/types/session-status-rank";
+import { GitHubPRState } from "@repo/api/src/types/github";
+import { artifactStatusFullLabel } from "@repo/app/shared/components/artifact-status/artifact-status-presentation";
 import { describe, expect, it } from "vitest";
 import {
   GenericArtifactKind,
@@ -33,9 +32,9 @@ import {
   genericArtifactStatusKey,
   genericArtifactStatusKeyLabel,
   genericArtifactStatusLabel,
+  genericArtifactStatusLabelRank,
   genericArtifactStatusMatchesKey,
   genericArtifactStatusOptions,
-  genericArtifactStatusRawRank,
   genericArtifactStatusRouteKey,
   isGenericArtifactStatusKey,
 } from "../generic-artifact-status";
@@ -264,6 +263,42 @@ describe("generic artifact filter and lane identities", () => {
       genericArtifactStatusMatchesKey(
         rootOnlyIssue,
         ARTIFACT_STATUS_ROOT.InReview
+      )
+    ).toBe(true);
+  });
+
+  it("selects a Document row under its key and its parent, as the server does", () => {
+    for (const status of genericArtifactStatusOptions(
+      GenericArtifactKind.Document
+    )) {
+      const source = { kind: GenericArtifactKind.Document, status };
+      const serverKeys = documentStatusFacetKeys(
+        genericArtifactStatusFacet(source).normalized
+      );
+      for (const key of [
+        ...Object.values(ARTIFACT_STATUS_ROOT),
+        ...Object.values(ARTIFACT_STATUS_DETAIL),
+      ]) {
+        expect(
+          genericArtifactStatusMatchesKey(source, key),
+          `${status} ${key}`
+        ).toBe(serverKeys.includes(key));
+      }
+    }
+  });
+
+  it("keeps an Issue detail out of its parent", () => {
+    const blocked = {
+      kind: GenericArtifactKind.Issue,
+      status: GenericArtifactStatus.Blocked,
+    };
+    expect(
+      genericArtifactStatusMatchesKey(blocked, ARTIFACT_STATUS_ROOT.InProgress)
+    ).toBe(false);
+    expect(
+      genericArtifactStatusMatchesKey(
+        blocked,
+        ARTIFACT_STATUS_DETAIL.IssueBlocked
       )
     ).toBe(true);
   });
@@ -560,36 +595,79 @@ describe("generic artifact status edge resolution", () => {
     ).toBe(false);
   });
 
-  it("ranks raw values by the vocabulary's own order", () => {
+  it("ranks Status by the visible label, A to Z, with unknown unranked", () => {
+    const rank = (kind: GenericArtifactKind, status: GenericArtifactStatus) =>
+      genericArtifactStatusLabelRank({ kind, status });
+    const canceled = rank(
+      GenericArtifactKind.Issue,
+      GenericArtifactStatus.Canceled
+    );
+    const done = rank(GenericArtifactKind.Issue, GenericArtifactStatus.Done);
+    const todo = rank(GenericArtifactKind.Issue, GenericArtifactStatus.Todo);
+    const triage = rank(
+      GenericArtifactKind.Issue,
+      GenericArtifactStatus.Triage
+    );
+    expect(canceled).not.toBeNull();
+    expect(canceled ?? 0).toBeLessThan(done ?? 0);
+    expect(done ?? 0).toBeLessThan(todo ?? 0);
+    expect(todo ?? 0).toBeLessThan(triage ?? 0);
     expect(
-      genericArtifactStatusRawRank({
-        kind: GenericArtifactKind.Branch,
-        status: GenericArtifactStatus.InReview,
-      })
-    ).toBe(branchStatusRank(BranchStatus.Review));
-    expect(
-      genericArtifactStatusRawRank({
-        kind: GenericArtifactKind.Document,
-        status: GenericArtifactStatus.Completed,
-      })
-    ).toBe(statusDisplayRank(DocumentStatus.Executed));
-    expect(
-      genericArtifactStatusRawRank({
-        kind: GenericArtifactKind.Issue,
-        status: GenericArtifactStatus.Blocked,
-      })
-    ).toBe(statusDisplayRank(IssueStatus.Blocked));
-    expect(
-      genericArtifactStatusRawRank({
-        kind: GenericArtifactKind.Session,
-        status: GenericArtifactStatus.Failed,
-      })
-    ).toBe(sessionStatusRank(SESSION_STATUS.ERROR));
-    expect(
-      genericArtifactStatusRawRank({
-        kind: GenericArtifactKind.Issue,
-        status: GenericArtifactStatus.Failed,
-      })
+      rank(GenericArtifactKind.Issue, GenericArtifactStatus.Failed)
     ).toBeNull();
   });
 });
+
+describe("genericArtifactStatusLabelRank agrees with the rendered label (ISS-13971)", () => {
+  const sources = [
+    ...Object.values(GenericArtifactKind).flatMap((kind) =>
+      Object.values(GenericArtifactStatus).map((status) => ({ kind, status }))
+    ),
+    ...Object.values(GitHubPRState).map((statusRaw) => ({
+      kind: GenericArtifactKind.Branch,
+      status: GenericArtifactStatus.Active,
+      statusRaw,
+    })),
+  ];
+  const rendered = sources.flatMap((source) => {
+    const rank = genericArtifactStatusLabelRank(source);
+    return rank === null
+      ? []
+      : [
+          {
+            label: artifactStatusFullLabel(genericArtifactStatusFacet(source)),
+            rank,
+          },
+        ];
+  });
+
+  it("gives one rank to every row that renders the same label", () => {
+    const rankByLabel = new Map<string, number>();
+    for (const { label, rank } of rendered) {
+      expect(rankByLabel.get(label) ?? rank).toBe(rank);
+      rankByLabel.set(label, rank);
+    }
+  });
+
+  it("orders ranks as the rendered labels order, root then detail", () => {
+    for (const left of rendered) {
+      for (const right of rendered) {
+        if (left.rank < right.rank) {
+          expect(compareRenderedLabels(left.label, right.label)).toBeLessThan(
+            0
+          );
+        }
+      }
+    }
+  });
+});
+
+function compareRenderedLabels(left: string, right: string): number {
+  const [leftRoot = "", leftDetail = ""] = left.split(LABEL_SEPARATOR);
+  const [rightRoot = "", rightDetail = ""] = right.split(LABEL_SEPARATOR);
+  return (
+    leftRoot.localeCompare(rightRoot) || leftDetail.localeCompare(rightDetail)
+  );
+}
+
+const LABEL_SEPARATOR = ", ";

@@ -49,10 +49,6 @@ describe("isTrustedOrigin", () => {
   });
 
   it("rejects arbitrary *.vercel.app origins, including app- prefixed ones", () => {
-    // Regression: the previous fallback `hostname.endsWith('.vercel.app')
-    // && hostname.startsWith('app-')` accepted Vercel projects published
-    // by any third-party team. Legitimate previews live under
-    // *.preview.stage.example, so the vercel.app fallback is gone.
     expect(isTrustedOrigin("https://app-evil-otherteam.vercel.app")).toBe(
       false
     );
@@ -68,7 +64,7 @@ describe("isTrustedOrigin", () => {
     expect(isTrustedOrigin("http://localhost:54321")).toBe(true);
 
     vi.stubEnv("NODE_ENV", "production");
-    expect(isTrustedOrigin("http://localhost:3000")).toBe(true); // still in default allowlist
+    expect(isTrustedOrigin("http://localhost:3000")).toBe(true);
     expect(isTrustedOrigin("http://localhost:54321")).toBe(false);
   });
 });

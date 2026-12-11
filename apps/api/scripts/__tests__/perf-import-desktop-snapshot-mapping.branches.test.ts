@@ -1,9 +1,3 @@
-/**
- * ISS-11280 — branch-pinning coverage for the pure row-to-wire mapping in
- * `perf-import-desktop-snapshot-mapping.ts`. The module takes no database and
- * no filesystem, so every case here drives `mapSnapshotSession` directly with
- * hand-built `SnapshotSessionBundle` rows — no sqlite fixture required.
- */
 import { describe, expect, it } from "vitest";
 import {
   mapSnapshotSession,
@@ -205,8 +199,6 @@ describe("mapSnapshotSession — token usage rows", () => {
   it("omits the cacheWrite TTL subdivision when only one half of the pair is stored", () => {
     const tally: SkipTally = {};
     const bundle = emptyBundle();
-    // The TTL split is a PAIR — only `cacheWrite5mTokens` is present here, so
-    // the pair-completeness check must refuse it even though ONE half parses.
     bundle.tokenUsage = [
       { ...baseTokenUsageRow, cacheWriteTokens: 100, cacheWrite5mTokens: 60 },
     ];
@@ -243,8 +235,6 @@ describe("mapSnapshotSession — token usage rows", () => {
   it("omits the cacheWrite TTL subdivision when the halves exceed the parent total", () => {
     const tally: SkipTally = {};
     const bundle = emptyBundle();
-    // Both halves parse individually, but 70 + 40 exceeds the 100 the parent
-    // `cacheWriteTokens` reports — a subdivision cannot exceed its own total.
     bundle.tokenUsage = [
       {
         ...baseTokenUsageRow,
@@ -270,9 +260,6 @@ describe("mapSnapshotSession — token usage rows", () => {
     const rows = result?.tokenUsageByModel as Record<string, unknown>[];
 
     expect(rows).toHaveLength(1);
-    // Asserting the surrounding fields too, not just the omission, is what
-    // catches the row collapsing to an empty object rather than genuinely
-    // keeping everything but the one bad field.
     expect(rows[0]).toMatchObject({
       model: "claude-3",
       inputTokens: 10,
@@ -337,8 +324,6 @@ describe("mapSnapshotSession — activity segment rows", () => {
     const rows = result?.activitySegmentRows as Record<string, unknown>[];
 
     expect(rows[0]?.evidenceLayers).toStrictEqual([]);
-    // No `confidence` was stored on this row either — pinning the clamp's own
-    // fallback (0), not just the sibling evidenceLayers fallback.
     expect(rows[0]?.confidence).toBe(0);
   });
 
@@ -373,11 +358,6 @@ describe("mapSnapshotSession — component usage rows", () => {
 
 describe("mapSnapshotSession — analytics rollup", () => {
   it("reports a non-representable rollup counter as a measured zero", () => {
-    // pins current behavior; looks odd because a malformed sqlite counter
-    // ("oops", not a number) is silently coerced into a believable 0 rather
-    // than omitted — the exact "confident but wrong measurement" shape
-    // AGENTS's Handling Bad Data rule names as wrong. Pinned as-is per this
-    // PR's main-is-the-spec rule; the coercion is a production follow-up.
     const tally: SkipTally = {};
     const bundle = emptyBundle();
     bundle.analytics = {
@@ -404,9 +384,6 @@ describe("mapSnapshotSession — analytics rollup", () => {
     const rollup = result?.sessionAnalytics as Record<string, unknown>;
 
     expect(rollup.humanTurns).toBe(0);
-    // The malformed counter is only ONE key among many the rollup carries —
-    // asserting the surrounding fields too is what catches the whole rollup
-    // literal collapsing rather than just the one counter's fallback.
     expect(rollup).toMatchObject({
       status: "active",
       harness: "claude-code",

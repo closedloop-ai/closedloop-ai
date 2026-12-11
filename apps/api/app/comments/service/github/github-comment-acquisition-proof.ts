@@ -12,10 +12,8 @@ import type {
 
 export type ReconcileListKey = Exclude<keyof ReconcileLists, "listedAt">;
 
-/** The provider result status of each list the provider failed. */
 export type ReconcileListFailures = Partial<Record<ReconcileListKey, string>>;
 
-/** Comments each lane's cleanup deleted. */
 export type LaneRetractions = Partial<Record<PullRequestCommentLane, number>>;
 
 export type LaneOutcome = {
@@ -27,12 +25,10 @@ export type LaneOutcome = {
 };
 
 export type AcquisitionProof = {
-  /** When the lists were read; NULL when none was, recorded at the database clock. */
   listedAt: Date | null;
   lanes: LaneOutcome[];
 };
 
-/** Error codes for a reconcile that threw rather than returned. */
 export const AcquisitionFailureCode = {
   ReadFailed: "read_failed",
   ApplyFailed: "apply_failed",
@@ -63,11 +59,6 @@ export function laneForThreadKind(
   return LANE_OF_THREAD_KIND[threadKind];
 }
 
-/**
- * Each lane's outcome once its list was applied: a failed list is `FAILED`
- * with its provider status, an incomplete one `SHIFTED` or `CEILING`, and a
- * complete one, whose upserts and cleanup loop both finished, `COMPLETE`.
- */
 export function laneOutcomes(
   lists: ReconcileLists,
   failures: ReconcileListFailures,
@@ -81,10 +72,6 @@ export function laneOutcomes(
   };
 }
 
-/**
- * Every lane `FAILED`: no list was read or applied in full. A lane the
- * provider failed keeps its own status; the rest carry `errorCode`.
- */
 export function failedAcquisitionProof(
   errorCode: string,
   failures: ReconcileListFailures = {},
@@ -102,13 +89,6 @@ export function failedAcquisitionProof(
   };
 }
 
-/**
- * Upserts each lane's proof for the claimed pull request. The caller runs it
- * in the transaction that released this run's lease, and only when that
- * release matched, so a run that outlived its lease never overwrites a newer
- * generation. A complete lane resets the incomplete streak; any other extends
- * it and keeps the last complete observation.
- */
 export async function recordAcquisitionProof(
   tx: TransactionClient,
   pullRequest: { id: string; organizationId: string },
@@ -198,17 +178,12 @@ function isReconcileListKey(key: string): key is ReconcileListKey {
   return Object.hasOwn(LANE_OF_LIST, key);
 }
 
-/** Exhaustive, so a new lane fails `tsc` until it is classified. */
 const LANE_REQUIRED_FOR_COMPLETE_PROOF: Record<PullRequestCommentLane, true> = {
   [PullRequestCommentLane.ISSUE_COMMENTS]: true,
   [PullRequestCommentLane.REVIEW_COMMENTS]: true,
   [PullRequestCommentLane.REVIEWS]: true,
 };
 
-/**
- * Every lane a pull request's comment proof must hold `COMPLETE` to be
- * complete, as read by `pullRequestCommentProofIncompleteSql`.
- */
 export const REQUIRED_PULL_REQUEST_COMMENT_LANES: readonly PullRequestCommentLane[] =
   Object.values(PullRequestCommentLane).filter(
     (lane) => LANE_REQUIRED_FOR_COMPLETE_PROOF[lane]

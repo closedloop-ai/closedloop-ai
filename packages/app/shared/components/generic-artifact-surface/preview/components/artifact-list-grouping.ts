@@ -1,8 +1,19 @@
 import { DISPLAYED_ARTIFACT_STATUS } from "@repo/api/src/types/artifact-status";
 import { ArtifactStatusVocabulary } from "@repo/api/src/types/artifact-status-contract";
+import {
+  compareListQueryText,
+  ListQueryTextOrdering,
+} from "@repo/api/src/types/list-query-ordering-semantics";
 import { artifactStatusLabel } from "@repo/app/shared/components/artifact-status/artifact-status-presentation";
-import { orderGroupEntries } from "@repo/app/shared/lib/table-grouping";
+import {
+  compareGroupLabelText,
+  orderGroupEntries,
+} from "@repo/app/shared/lib/table-grouping";
 import type { GridTableV2Group as GridTableGroup } from "@repo/design-system/components/ui/grid-table-v2";
+import {
+  type TableGroupingState,
+  TableGroupOrder,
+} from "@repo/design-system/components/ui/table-toolbar-model";
 import { genericArtifactRootFacets } from "../../generic-artifact-status";
 import { ArtifactKind, type GenericArtifact } from "../fixtures";
 import type { ArtifactGroupOrder } from "./artifact-list-model";
@@ -18,6 +29,21 @@ type ArtifactGroupBucket = {
   label: string;
 };
 
+export function unknownStatusGroupDefinition(): ArtifactGroupDefinition {
+  return {
+    key: DISPLAYED_ARTIFACT_STATUS.Unknown,
+    label: artifactStatusLabel({
+      normalized: { root: DISPLAYED_ARTIFACT_STATUS.Unknown },
+      raw: null,
+      vocabulary: ArtifactStatusVocabulary.Issue,
+    }),
+  };
+}
+
+export function isUnknownStatusRoot(root: string): boolean {
+  return root === DISPLAYED_ARTIFACT_STATUS.Unknown;
+}
+
 export function artifactGroupDefinitions(
   fieldId: string,
   representedKinds: readonly ArtifactKind[] = Object.values(ArtifactKind),
@@ -32,40 +58,32 @@ export function artifactGroupDefinitions(
       })
     );
     return includeUnknown
-      ? [
-          ...definitions,
-          {
-            key: DISPLAYED_ARTIFACT_STATUS.Unknown,
-            label: artifactStatusLabel({
-              normalized: { root: DISPLAYED_ARTIFACT_STATUS.Unknown },
-              raw: null,
-              vocabulary: ArtifactStatusVocabulary.Issue,
-            }),
-          },
-        ]
+      ? [...definitions, unknownStatusGroupDefinition()]
       : definitions;
   }
   if (fieldId === "owner") {
     if (ownerArtifacts?.some((artifact) => artifact.ownerId !== undefined)) {
-      return [
-        ...new Map(
-          ownerArtifacts
-            .filter((artifact) => artifact.ownerId)
-            .map((artifact) => [
-              artifact.ownerId,
-              { key: artifact.ownerId as string, label: artifact.owner },
-            ])
-        ).values(),
+      const owners = new Map<string, ArtifactGroupDefinition>();
+      for (const artifact of ownerArtifacts) {
+        if (artifact.ownerId && !owners.has(artifact.ownerId)) {
+          owners.set(artifact.ownerId, {
+            key: artifact.ownerId,
+            label: artifact.owner,
+          });
+        }
+      }
+      return orderOwnerGroupDefinitions([
+        ...owners.values(),
         { key: ARTIFACT_GROUP_NO_VALUE, label: "Unassigned" },
-      ];
+      ]);
     }
-    return [
+    return orderOwnerGroupDefinitions([
       ...EDITABLE_OWNERS.map((owner) => ({
         key: owner.name,
         label: owner.name,
       })),
       { key: ARTIFACT_GROUP_NO_VALUE, label: "Unassigned" },
-    ];
+    ]);
   }
   return [];
 }
@@ -113,3 +131,52 @@ export function buildArtifactSubgroups({
 }
 
 export const ARTIFACT_GROUP_NO_VALUE = "No value";
+
+export function orderOwnerGroupDefinitions<T extends ArtifactGroupDefinition>(
+  definitions: readonly T[],
+  isNamed: (definition: T) => boolean = () => true
+): T[] {
+  const owners = definitions.filter(
+    (definition) => definition.key !== ARTIFACT_GROUP_NO_VALUE
+  );
+  const named = owners
+    .filter(isNamed)
+    .sort(
+      (left, right) =>
+        compareGroupLabelText(left.label, right.label) ||
+        compareListQueryText(
+          left.label,
+          right.label,
+          ListQueryTextOrdering.CodeUnit
+        ) ||
+        compareListQueryText(
+          left.key,
+          right.key,
+          ListQueryTextOrdering.CodeUnit
+        )
+    );
+  const unnamed = owners.filter((definition) => !isNamed(definition));
+  const unassigned = definitions.filter(
+    (definition) => definition.key === ARTIFACT_GROUP_NO_VALUE
+  );
+  return [...named, ...unnamed, ...unassigned];
+}
+
+export function withOwnerSubgroupResting(
+  current: TableGroupingState,
+  next: TableGroupingState,
+  secondaryOrderChosen = false
+): TableGroupingState {
+  const ownerNewlySecond =
+    next.secondary.fieldId === "owner" &&
+    current.primary.fieldId !== "owner" &&
+    current.secondary.fieldId !== "owner";
+  return ownerNewlySecond &&
+    !secondaryOrderChosen &&
+    next.secondary.order === TableGroupOrder.Ascending
+    ? {
+        ...next,
+        secondary: { ...next.secondary, order: TableGroupOrder.Custom },
+      }
+    : next;
+}

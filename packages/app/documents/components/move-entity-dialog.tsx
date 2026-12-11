@@ -1,14 +1,29 @@
 "use client";
 
+import type {
+  BatchMoveArtifactsInput,
+  BatchMoveArtifactsResult,
+} from "@repo/api/src/types/artifact";
 import { ArtifactStatusEditSurface } from "@repo/api/src/types/artifact-status-contract";
+import { BATCH_MUTATION_ENTITY_LIMIT } from "@repo/api/src/types/batch-mutation-limits";
 import {
   ProjectArtifactPlacementPosition,
   ProjectArtifactPlacementSource,
 } from "@repo/api/src/types/project-artifact-placement";
-import { useBatchMoveArtifacts } from "@repo/app/documents/hooks/use-batch-move-artifacts";
+import {
+  invalidateBatchMovedArtifacts,
+  useBatchMoveArtifacts,
+} from "@repo/app/documents/hooks/use-batch-move-artifacts";
+import { batchMoveUndoCalls } from "@repo/app/documents/lib/batch-move-undo";
 import { useArtifactPlacement } from "@repo/app/projects/hooks/use-artifact-placement";
 import { useProjectTree } from "@repo/app/projects/hooks/use-project-tree";
 import { useProjects } from "@repo/app/projects/hooks/use-projects";
+import { ApiError } from "@repo/app/shared/api/api-error";
+import {
+  bulkUndoAction,
+  toastBulkResult,
+  useRunBulkUndo,
+} from "@repo/app/shared/bulk-actions/bulk-undo";
 import { Button } from "@repo/design-system/components/ui/button";
 import {
   Dialog,
@@ -27,6 +42,7 @@ import {
   SelectValue,
 } from "@repo/design-system/components/ui/select";
 import { toast } from "@repo/design-system/components/ui/sonner";
+import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { Loader2Icon } from "lucide-react";
 import { useState } from "react";
 
@@ -40,7 +56,9 @@ type MoveEntityDialogProps = {
   entities?: MovableEntity[];
   teamId?: string | null;
   currentProjectId?: string | null;
-  /** Use one atomic hierarchy-placement request for a selection-toolbar move. */
+  /** Also refresh a host data source that reads from an injected client. */
+  extraQueryClients?: readonly QueryClient[];
+
   placementSourceProjectId?: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -52,6 +70,7 @@ export function MoveEntityDialog({
   entities,
   teamId,
   currentProjectId,
+  extraQueryClients,
   placementSourceProjectId,
   open,
   onOpenChange,
@@ -70,7 +89,16 @@ export function MoveEntityDialog({
   const primaryEntity = entitiesToMove[0];
 
   const { data: projects = [] } = useProjects(teamId ?? undefined);
-  const batchMove = useBatchMoveArtifacts();
+  const batchMove = useBatchMoveArtifacts(extraQueryClients);
+  const queryClient = useQueryClient();
+  const runUndo = useRunBulkUndo();
+  const moveUndoAction = (receipts: readonly BatchMoveArtifactsResult[]) =>
+    bulkUndoAction(
+      runUndo,
+      batchMoveUndoCalls(receipts, selectedProjectId),
+      () =>
+        invalidateBatchMovedArtifacts(queryClient, extraQueryClients, receipts)
+    );
   const placement = useArtifactPlacement(
     placementSourceProjectId ?? "",
     placementSourceProjectId !== undefined
@@ -82,8 +110,11 @@ export function MoveEntityDialog({
     enabled: Boolean(placementSourceProjectId),
   });
 
-  const entityProjectId = primaryEntity?.projectId ?? currentProjectId;
-  const availableProjects = projects.filter((p) => p.id !== entityProjectId);
+  const sharedProjectId = sharedSourceProjectId(
+    entitiesToMove,
+    currentProjectId
+  );
+  const availableProjects = projects.filter((p) => p.id !== sharedProjectId);
   const isMovePending =
     batchMove.isPending ||
     placement.isPending ||
@@ -135,8 +166,12 @@ export function MoveEntityDialog({
         surface: ArtifactStatusEditSurface.RowAction,
       },
       {
-        onSuccess: () => {
-          toast.success("Moved with all downstream items");
+        onSuccess: (receipt) => {
+          toastBulkResult(
+            "success",
+            "Moved with all downstream items",
+            moveUndoAction([receipt])
+          );
           setSelectedProjectId("");
           onOpenChange(false);
           onSuccess?.();
@@ -145,37 +180,123 @@ export function MoveEntityDialog({
     );
   };
 
+  const moveBulk = (
+    input: Pick<
+      BatchMoveArtifactsInput,
+      "artifactId" | "additionalArtifactIds"
+    >,
+    receipts: BatchMoveArtifactsResult[]
+  ) =>
+    batchMove
+      .mutateAsync(
+        {
+          ...input,
+          targetProjectId: selectedProjectId,
+          includeDownstream: true,
+          surface: ArtifactStatusEditSurface.Bulk,
+        },
+        {
+          onError: () => undefined,
+        }
+      )
+      .then((receipt) => {
+        receipts.push(receipt);
+        return receipt;
+      });
+
+  const movePerItem = async (
+    items: readonly MovableEntity[],
+    receipts: BatchMoveArtifactsResult[]
+  ) => {
+    const results = await Promise.allSettled(
+      items.map((item) => moveBulk({ artifactId: item.id }, receipts))
+    );
+    // ISS-14491 E: a row already in the destination is a no-op the server
+    // reports with nothing moved; it is neither a move nor a failure. A
+    // selected child its parent's request moved counts as moved once, and a
+    // root already there counts when its own request moved its downstream,
+    // as the server counts it in movedRootIds.
+    const movedIds = new Set(
+      results.flatMap((r) =>
+        r.status === "fulfilled"
+          ? r.value.movedArtifacts.map(({ id }) => id)
+          : []
+      )
+    );
+    const succeeded = items.filter((item, index) => {
+      const own = results[index];
+      return (
+        movedIds.has(item.id) ||
+        (own?.status === "fulfilled" && own.value.movedArtifacts.length > 0)
+      );
+    }).length;
+    const failed = items.filter(
+      (item, index) =>
+        results[index]?.status === "rejected" && !movedIds.has(item.id)
+    ).length;
+    return { succeeded, total: succeeded + failed };
+  };
+
+  const moveSelection = async (
+    first: MovableEntity,
+    rest: readonly MovableEntity[],
+    receipts: BatchMoveArtifactsResult[]
+  ) => {
+    let refusal: unknown = null;
+    const receipt = await moveBulk(
+      {
+        artifactId: first.id,
+        additionalArtifactIds: rest.map((item) => item.id),
+      },
+      receipts
+    ).catch((error: unknown) => {
+      refusal = error;
+      return null;
+    });
+    if (!receipt) {
+      if (refusal instanceof ApiError && refusal.isNotFound()) {
+        const others = await movePerItem(rest, receipts);
+        return { succeeded: others.succeeded, total: 1 + others.total };
+      }
+      return { succeeded: 0, total: rest.length + 1 };
+    }
+    if (receipt.movedRootIds) {
+      const notFound = receipt.notFoundArtifactIds?.length ?? 0;
+      return {
+        succeeded: receipt.movedRootIds.length,
+        total: receipt.movedRootIds.length + notFound,
+      };
+    }
+    const others = await movePerItem(rest, receipts);
+    return { succeeded: 1 + others.succeeded, total: 1 + others.total };
+  };
+
   const executeBulkMove = async () => {
-    if (!(selectedProjectId && entitiesToMove.length > 0)) {
+    const [first, ...rest] = entitiesToMove;
+    if (!(selectedProjectId && first)) {
       return;
     }
     setIsBulkMoving(true);
+    const receipts: BatchMoveArtifactsResult[] = [];
     try {
-      const results = await Promise.allSettled(
-        entitiesToMove.map((item) =>
-          batchMove.mutateAsync(
-            {
-              artifactId: item.id,
-              targetProjectId: selectedProjectId,
-              includeDownstream: true,
-              surface: ArtifactStatusEditSurface.Bulk,
-            },
-            {
-              // Suppress the per-item default error toast so a batch failure
-              // surfaces as a single aggregated summary toast below, not N
-              // toasts. A per-call onError overrides the global default.
-              onError: () => undefined,
-            }
-          )
-        )
-      );
-      const succeeded = results.filter((r) => r.status === "fulfilled").length;
-      const failed = results.length - succeeded;
-      if (failed === 0) {
-        toast.success(`Moved ${succeeded} items successfully`);
+      const { succeeded, total } =
+        entitiesToMove.length > BATCH_MUTATION_ENTITY_LIMIT
+          ? await movePerItem(entitiesToMove, receipts)
+          : await moveSelection(first, rest, receipts);
+      const failed = total - succeeded;
+      if (total === 0) {
+        toast.info(ALREADY_IN_PROJECT_MESSAGE);
+      } else if (failed === 0) {
+        toastBulkResult(
+          "success",
+          movedItemsMessage(succeeded),
+          moveUndoAction(receipts)
+        );
       } else if (succeeded > 0) {
-        toast.warning(
-          `Moved ${succeeded} of ${results.length} items. ${failed} failed.`
+        toastBulkResult(
+          "warning",
+          `Moved ${succeeded} of ${total} items. ${failed} failed.`,
+          moveUndoAction(receipts)
         );
       } else {
         toast.error("Failed to move items. Please try again.");
@@ -185,7 +306,6 @@ export function MoveEntityDialog({
       onOpenChange(false);
       onSuccess?.();
     } catch {
-      /* global onError handles toast */
     } finally {
       setIsBulkMoving(false);
     }
@@ -201,7 +321,7 @@ export function MoveEntityDialog({
       }}
       open={open}
     >
-      <DialogContent>
+      <DialogContent data-preserve-artifact-selection="">
         <DialogHeader>
           <DialogTitle>Move to Project</DialogTitle>
           <DialogDescription>
@@ -222,7 +342,7 @@ export function MoveEntityDialog({
               >
                 <SelectValue placeholder="Choose a project" />
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent data-preserve-artifact-selection="">
                 {availableProjects.length === 0 ? (
                   <SelectItem disabled value="no-projects">
                     No available projects
@@ -267,4 +387,37 @@ export function MoveEntityDialog({
       </DialogContent>
     </Dialog>
   );
+}
+
+/**
+ * ISS-14491 E (Daveth Oakhurst, 2026-11-24, "option 2"): the one project every
+ * selected row is already in, which a move there would not change; a row
+ * without a project counts as the dialog's current project.
+ */
+function sharedSourceProjectId(
+  entities: readonly MovableEntity[],
+  currentProjectId: string | null | undefined
+): string | null | undefined {
+  if (entities.length === 0) {
+    return currentProjectId;
+  }
+  const projectIds = new Set(
+    entities.map((entity) => entity.projectId ?? currentProjectId)
+  );
+  return projectIds.size === 1 ? [...projectIds][0] : undefined;
+}
+
+/**
+ * ISS-14491 E case 15: Daveth Oakhurst, 2026-11-24, "for the zero case, shouldn't
+ * we instead show some template like \"All items already in selected
+ * project\"", then "shorten this if there's better wording"; the fleet
+ * orchestrator chose this wording under that delegation.
+ */
+const ALREADY_IN_PROJECT_MESSAGE = "Already in that project";
+
+/** ISS-14491 E case 14 (Daveth Oakhurst, 2026-11-24): one row reads singular. */
+function movedItemsMessage(count: number): string {
+  return count === 1
+    ? "Moved 1 item successfully"
+    : `Moved ${count} items successfully`;
 }

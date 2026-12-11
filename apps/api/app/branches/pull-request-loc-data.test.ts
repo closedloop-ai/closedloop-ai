@@ -61,7 +61,6 @@ describe("pullRequestLocData", () => {
     const result = pullRequestLocData({
       additions: 7,
       deletions: null,
-      // changedFiles intentionally omitted (undefined)
     });
 
     expect(result).toEqual({ additions: 7, deletions: null });

@@ -22,14 +22,6 @@ export const settingsViewModelKeys = {
   viewModel: () => [...settingsViewModelKeys.all, "view-model"] as const,
 };
 
-/**
- * The actor's Settings authorization projection (`GET /settings/view-model`,
- * ISS-8378). ONE read for the whole surface — the shell's panel resolution and
- * every panel body share this query key, so mounting Settings costs a single
- * membership round-trip no matter how many panels ask.
- *
- * It carries AUTHORIZATION only. Panels still fetch their own payloads.
- */
 export function useSettingsViewModel(
   options?: Omit<UseQueryOptions<SettingsViewModel>, "queryKey" | "queryFn">
 ) {
@@ -42,28 +34,11 @@ export function useSettingsViewModel(
   });
 }
 
-/**
- * What one domain's access question turned out to be, for a panel body that
- * needs to gate a control on a rung finer than the one the shell already
- * enforced to let it mount at all.
- *
- * Three arms, never folded: a read still in flight, a read that FAILED, and a
- * settled answer. Only the settled arm carries grants — a failed read has no
- * grants to report, and `NO_SETTINGS_DOMAIN_GRANTS` handed to a caller here
- * would render as a confident denial (PRD-692 forbids exactly that).
- */
 export type SettingsDomainAccessState =
   | { status: "pending" }
   | { status: "error" }
   | { status: "settled"; grants: SettingsDomainGrants };
 
-/**
- * The shell's half of the same read (ISS-8370 M1): the actor projection in the
- * shape `resolveSettingsPanel` consumes, plus the retry the capability-error
- * screen offers. `Pending` while the read is in flight and `Error` when it
- * failed — never a fabricated grant or denial — so the shell renders those as
- * their own screens (PRD-692).
- */
 export function useSettingsShellCapabilities(): {
   capabilities: SettingsActorCapabilities;
   retry: () => void;
@@ -90,8 +65,6 @@ export function useSettingsDomainAccess(
   if (isPending) {
     return { status: "pending" };
   }
-  // A transport failure and a domain the server could not decide are the same
-  // fact to a panel: nobody can say what this actor may do here.
   if (isError || data === undefined) {
     return { status: "error" };
   }

@@ -7,7 +7,6 @@ import {
 import { withSessionMeshAuth } from "../auth";
 import { sessionMeshService } from "../service";
 
-/** Bounded native context command: related peers plus receipt history. */
 export const GET = withSessionMeshAuth(async ({ user }, request) => {
   try {
     const suppliedAgentId = request.nextUrl.searchParams.get("agentId")?.trim();
@@ -39,18 +38,15 @@ export const GET = withSessionMeshAuth(async ({ user }, request) => {
       );
     }
     const [roster, inbox, subscription] = await Promise.all([
-      // Revision is intentionally optional: cross-branch same-file work is a
-      // conflict candidate. Omitting it stays repository-scoped, never org-wide.
       sessionMeshService.rosterPage(
         user.organizationId,
         {
           repository: current.repository,
           revision,
         },
-        cursors.data.cursor
+        cursors.data.cursor,
+        user.id
       ),
-      // Explicit context lookup includes delivered/acknowledged history;
-      // automatic native polling remains pending-only.
       sessionMeshService.deliveryHistoryPage({
         organizationId: user.organizationId,
         userId: user.id,

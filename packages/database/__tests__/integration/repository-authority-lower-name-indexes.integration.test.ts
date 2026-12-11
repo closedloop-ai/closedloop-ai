@@ -13,46 +13,7 @@ import {
 } from "../test-helpers/explain-plan";
 import { settleAll } from "../test-helpers/settle-all";
 
-/**
- * ISS-6452 — migration 20260815120000 builds three `lower(<repo full name>)`
- * expression indexes for `readLockedAuthorityRows`
- * (apps/api/app/agent-sessions/service/artifact-links/shared.ts), the
- * repository-authority read that runs inside every desktop session-ingest write
- * transaction.
- *
- * The sibling static test proves the migration's SQL TEXT is what we think it
- * is. It cannot prove the only thing that actually fixes the ticket: that
- * PostgreSQL PICKS these indexes for the real predicates. Two of the three are
- * partial, so the planner has to prove the partial predicate from the query's
- * own clauses before it may use them — on `pull_request_detail` that proof runs
- * through a strict `lower()` under a strict `= ANY(...)`. If that proof failed,
- * or if the planner simply preferred the org-only index, the migration would pay
- * write amplification on three continuously-written tables and fix nothing, and
- * every static assertion would stay green.
- *
- * So this suite runs against a real Postgres with `prisma migrate deploy`
- * applied, and asserts:
- *
- *  1. each index exists with the exact shape the migration declares (`indexdef`);
- *  2. the planner really pushes each `LOWER(...) IN (...)` predicate into it
- *     instead of discarding the rest of the partition with a post-scan filter;
- *  3. the indexes are PLAN-ONLY — each query returns a byte-identical result set
- *     with the index present and with it dropped, for the populated case and for
- *     the all-NULL `head_repository_full_name` case that is today's production
- *     reality for most `pull_request_detail` rows.
- *
- * Rows are written under throwaway organizations and removed in `afterAll`.
- */
-
 const PULL_REQUEST_TABLE = "pull_request_detail";
-/**
- * The authority read self-joins `pull_request_detail` (the CTE's scan plus the
- * outer id lookup), so the relation name alone matches two plan nodes and the
- * fail-closed readers correctly refuse to pick one. PostgreSQL disambiguates the
- * two identical `pull_request` aliases by suffixing the second range-table entry,
- * so this targets the CTE's scan — the only one the new index can serve; the
- * outer node is a primary-key lookup no index change affects.
- */
 const PULL_REQUEST_CTE_SCAN = "pull_request_detail pull_request_1";
 const PUBLIC_REPOSITORY_TABLE = "public_repositories";
 const INSTALLATION_REPOSITORY_TABLE = "github_installation_repositories";
@@ -63,22 +24,12 @@ const PUBLIC_REPOSITORY_INDEX = "public_repositories_org_lower_full_name_idx";
 const INSTALLATION_REPOSITORY_INDEX =
   "github_installation_repositories_inst_lower_full_name_idx";
 
-/**
- * Eleven decoy organizations alongside the one under test, so the org under test
- * is ~8% of each table. The reasoning is the ISS-6104 fixture's: a cost-based
- * planner prefers a sequential scan when the org predicate merely halves a small
- * table, and the plan assertions would then be measuring the fixture instead of
- * the index. Every decoy carries the SAME repository names, so a plan that ever
- * dropped the org/installation scoping would return 12x the rows and fail the
- * equivalence cases outright.
- */
 const ORG_ID = randomUUID();
 const DECOY_ORG_IDS: readonly string[] = Array.from({ length: 11 }, () =>
   randomUUID()
 );
 const ALL_ORG_IDS: readonly string[] = [ORG_ID, ...DECOY_ORG_IDS];
 
-/** Independently generated so no id can alias another table's row. */
 const BRANCH_ARTIFACT_IDS: ReadonlyMap<string, string> = new Map(
   ALL_ORG_IDS.map((orgId) => [orgId, randomUUID()])
 );
@@ -86,19 +37,12 @@ const INSTALLATION_IDS: ReadonlyMap<string, string> = new Map(
   ALL_ORG_IDS.map((orgId) => [orgId, randomUUID()])
 );
 
-/** Per-org row counts, sized to the shape the migration's EXPLAIN was measured at. */
 const PULL_REQUESTS_PER_ORG = 4000;
 const INSTALLATION_REPOSITORIES_PER_ORG = 900;
 const PUBLIC_REPOSITORIES_PER_ORG = 600;
 
-/** Distinct head-repository names a PR row can carry, before lowercasing. */
 const HEAD_REPOSITORY_NAME_CARDINALITY = 400;
 
-/**
- * The names the ingest asks for. `collectNormalizedRepositoryNames` lowercases
- * via `normalizeRepoFullName`, while the stored columns keep provider casing —
- * which is the whole reason the predicate is function-wrapped.
- */
 const REQUESTED_PR_NAMES: readonly string[] = [
   "acme/repo-1",
   "acme/repo-2",
@@ -115,12 +59,6 @@ const REQUESTED_PUBLIC_NAMES: readonly string[] = [
   "acme/pub-3",
 ];
 
-/**
- * Upper bound on rows a scan may discard after the fact. The healthy plans push
- * the name predicate into the index, so the only post-scan filter left is the
- * authority-column OR-chain over the handful of matching rows. Before the index,
- * the `pull_request_detail` scan discarded ~3,973 — the org's whole partition.
- */
 const MAX_ROWS_REMOVED_BY_FILTER = 64;
 
 type IdRow = { id: string };
@@ -139,10 +77,6 @@ describe.skipIf(!process.env.DATABASE_URL)(
       if (!ctx) {
         return;
       }
-      // `setupEphemeralDb` opens a PrismaClient and a pg.Pool against the SHARED
-      // database, so a failing cleanup step must not leak either for the rest of
-      // the run. `settleAll` runs every step and surfaces all their errors,
-      // rather than `finally` replacing the first error with the teardown's.
       await settleAll(
         [
           () =>
@@ -190,13 +124,9 @@ describe.skipIf(!process.env.DATABASE_URL)(
         PULL_REQUEST_INDEX
       );
 
-      // Column order is load-bearing: organization_id must lead so the index
-      // serves the org-scoped equality prefix before the name lookup.
       expect(def).toContain(
         "(organization_id, lower(head_repository_full_name))"
       );
-      // Partial, so the index stays small while nearly every row's
-      // head_repository_full_name is still NULL (the column landed in ISS-5826).
       expect(def).toContain("WHERE (head_repository_full_name IS NOT NULL)");
       expect(def).not.toContain("UNIQUE");
     });
@@ -209,8 +139,6 @@ describe.skipIf(!process.env.DATABASE_URL)(
       );
 
       expect(def).toContain("(organization_id, lower(full_name))");
-      // full_name is NOT NULL here, so there is nothing for a partial predicate
-      // to exclude — an added WHERE would be dead weight, not a size win.
       expect(def).not.toContain("WHERE");
       expect(def).not.toContain("UNIQUE");
     });
@@ -222,9 +150,6 @@ describe.skipIf(!process.env.DATABASE_URL)(
         INSTALLATION_REPOSITORY_INDEX
       );
 
-      // installation_id leads even though the query never filters it directly:
-      // it is bound from the joined installation row. Dropping it regresses the
-      // plan to a BitmapAnd that touches other tenants' rows before the join.
       expect(def).toContain("(installation_id, lower(full_name))");
       expect(def).toContain("WHERE (removed_at IS NULL)");
       expect(def).not.toContain("UNIQUE");
@@ -237,17 +162,9 @@ describe.skipIf(!process.env.DATABASE_URL)(
       ]);
 
       expect(plan).toContain(PULL_REQUEST_INDEX);
-      // Both reads are scoped to the CTE's own scan node. Reading them off the
-      // whole plan would bind them to whichever node sorts first.
       const indexCond = requireIndexPredicate(plan, PULL_REQUEST_CTE_SCAN);
       expect(indexCond).toContain("organization_id");
       expect(indexCond).toContain("lower(head_repository_full_name)");
-      // The scan must not walk the org's whole PR partition. The healthy plan
-      // DOES report this metric — the fixture seeds name-matching rows that carry
-      // no authority snapshot, so the OR-chain discards a handful of them — which
-      // means its absence signals a different plan ran, and
-      // `requireRowsRemovedByFilter` throws rather than reading zero from a line
-      // that was never printed. Before the index this node discarded ~3,973.
       expect(
         requireRowsRemovedByFilter(requireScanNode(plan, PULL_REQUEST_CTE_SCAN))
       ).toBeLessThanOrEqual(MAX_ROWS_REMOVED_BY_FILTER);
@@ -276,23 +193,10 @@ describe.skipIf(!process.env.DATABASE_URL)(
         plan,
         INSTALLATION_REPOSITORY_TABLE
       );
-      // Both columns in one Index Cond is the whole point of leading with
-      // installation_id — a name-only index degrades to a BitmapAnd here.
       expect(indexCond).toContain("installation_id");
       expect(indexCond).toContain("lower(full_name)");
     });
 
-    /**
-     * ISS-6578: the GitHub sync ladder is a SECOND consumer of this index. Its
-     * three hot lookups (credential draw, tier classification, reconciler
-     * repo-id resolution) ask for ONE name, so their predicate is a scalar
-     * `LOWER(full_name) = $2` rather than the authority read's `= ANY($2)`.
-     * They previously used Prisma's `mode: "insensitive"`, which compiles to
-     * `ILIKE` and cannot be matched to this index at all. A scalar equality is
-     * not automatically index-servable just because the array form is — the
-     * `LIMIT 1` alone changes the costing — so the fix is only real if the
-     * planner picks the index for THIS shape too.
-     */
     it("pushes the single-name sync-ladder predicate into the same index", async () => {
       const plan = await explain(ctx, INSTALLATION_REPOSITORY_COVERAGE_SQL, [
         ORG_ID,
@@ -337,18 +241,12 @@ describe.skipIf(!process.env.DATABASE_URL)(
           [...names]
         );
 
-        // Non-empty matters: an equivalence check over two empty sets proves
-        // nothing about whether the partial index can hide a matching row.
         expect(withIndex.length).toBeGreaterThan(0);
         expect(withIndex).toEqual(withoutIndex);
       }
     );
 
     it("returns an identical empty result set for a head repository nobody has recorded", async () => {
-      // The all-NULL / no-match state most pull_request_detail rows are in today.
-      // Guards the partial predicate from the other side: the honest answer is
-      // the empty set, and it must stay the empty set rather than becoming
-      // unreachable rows the index quietly excluded.
       const { withIndex, withoutIndex } = await compareWithAndWithoutIndex(
         ctx,
         PULL_REQUEST_AUTHORITY_SQL,
@@ -362,13 +260,6 @@ describe.skipIf(!process.env.DATABASE_URL)(
   }
 );
 
-/**
- * The three predicates from `readLockedAuthorityRows`
- * (apps/api/app/agent-sessions/service/artifact-links/shared.ts). The WHERE
- * clauses, the CTE, the window, and `FOR SHARE` are verbatim, because those are
- * what the plan is being asserted about; the SELECT lists are trimmed to `id`,
- * which changes no scan node and keeps the fixture readable.
- */
 const PULL_REQUEST_AUTHORITY_SQL = `WITH candidate_authorities AS (
   SELECT
     pull_request.id,
@@ -414,12 +305,6 @@ WHERE repository.organization_id = $1::uuid
   AND LOWER(repository.full_name) = ANY($2::text[])
 FOR SHARE OF repository`;
 
-/**
- * ISS-6578's tier-1 coverage probe, from
- * `apps/api/lib/github/installation-repository-lookup.ts`. Copied verbatim for
- * the same reason the three above are: the plan is what is under assertion, and
- * a plan can only be read off the statement text the planner was given.
- */
 const INSTALLATION_REPOSITORY_COVERAGE_SQL = `SELECT installation.installation_id AS "installationId"
 FROM github_installation_repositories repository
 INNER JOIN github_installations installation
@@ -440,16 +325,11 @@ WHERE installation.organization_id = $1::uuid
   AND LOWER(repository.full_name) = ANY($2::text[])
 FOR SHARE OF repository, installation`;
 
-/** The same predicate ordered by id, so equivalence is a plain deep equality. */
 function orderedById(sql: string): string {
   const [body, lockClause] = splitLockClause(sql);
   return `${body}\nORDER BY id\n${lockClause}`;
 }
 
-/**
- * `FOR SHARE` must stay the last clause, so the ORDER BY is spliced in ahead of
- * it rather than appended.
- */
 function splitLockClause(sql: string): [string, string] {
   const at = sql.lastIndexOf("FOR SHARE OF");
   return [sql.slice(0, at).trimEnd(), sql.slice(at)];
@@ -488,12 +368,6 @@ async function explain(
   );
 }
 
-/**
- * Run a predicate twice inside one transaction — once as the migrated database
- * plans it, then again with the index dropped — and roll back so the index
- * survives for the next case. `DROP INDEX` is transactional in PostgreSQL, which
- * is what makes a real before/after comparison possible inside a test.
- */
 async function compareWithAndWithoutIndex(
   ctx: EphemeralDbContext,
   sql: string,
@@ -519,8 +393,6 @@ async function compareWithAndWithoutIndex(
       { timeout: 60_000 }
     );
   } catch (error) {
-    // Anything other than our own sentinel is a real failure — most usefully the
-    // DROP INDEX erroring because the migration never built the index.
     if (!(error instanceof RollbackSignal)) {
       throw error;
     }
@@ -573,21 +445,6 @@ async function seedAuthoritySources(ctx: EphemeralDbContext): Promise<void> {
   await ctx.prisma.$executeRawUnsafe("ANALYZE github_installations");
 }
 
-/**
- * Three row classes, all of which exist in production and each of which the
- * assertions depend on:
- *
- *  - `g % 7 = 0` — no head-repository snapshot at all, the shape of every row
- *    written before ISS-5826 added the column. These are what the PARTIAL index
- *    excludes, so the fixture must contain them or the partial predicate is
- *    never exercised.
- *  - `g % 11 = 0` — a head repository name but NO default-branch authority, so
- *    the row clears the index predicate and is then discarded by the authority
- *    OR-chain. This is what makes `Rows Removed by Filter` present and small on
- *    the healthy plan; without it the metric is absent and the bound cannot be
- *    read at all.
- *  - the rest — name plus authority, the rows the read actually returns.
- */
 async function seedPullRequests(
   ctx: EphemeralDbContext,
   orgId: string
@@ -610,7 +467,6 @@ async function seedPullRequests(
   );
 }
 
-/** Two percent tombstoned, so the `removed_at IS NULL` partial predicate matters. */
 async function seedInstallationRepositories(
   ctx: EphemeralDbContext,
   orgId: string
@@ -665,7 +521,6 @@ function requireChildId(
   return id;
 }
 
-/** Sentinel used to roll back the drop-the-index comparison transaction. */
 class RollbackSignal extends Error {
   constructor() {
     super("iss6452: intentional rollback");

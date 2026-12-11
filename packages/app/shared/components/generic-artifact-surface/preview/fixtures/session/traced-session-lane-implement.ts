@@ -471,7 +471,7 @@ export function emitImplementLane(
     agent: "ag-2",
     parentAgent: MAIN,
     kind: AgentComponentInvocationKind.Skill,
-    key: "componentize-prototype",
+    key: "storybook",
     at: 695_000,
     tokens: {
       inputTokens: 18_200,

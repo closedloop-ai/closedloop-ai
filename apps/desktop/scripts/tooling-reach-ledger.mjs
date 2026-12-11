@@ -1,42 +1,5 @@
 // @ts-check
-/**
- * ISS-5303 — the tooling-partition reach ledger.
- *
- * The `tooling` partition (desktop-relative `scripts/`) is measured by the c8
- * node lane, which reports only files loaded at runtime. A script no test ever
- * imports contributes nothing and simply vanishes from the numbers — the
- * partition percentage looks healthy while most of the directory is unmeasured.
- * PRD-618 rule 4 forbids that: a file outside the measurement must be NAMED,
- * never silently omitted.
- *
- * This module is that naming. Each entry declares one `scripts/` file the node
- * lane cannot execute and says why, and `diffToolingReach` reconciles the
- * declared set against what the run actually measured.
- *
- * TWO RULES GOVERN AN ENTRY, and both exist because the easy failure mode is
- * laundering an inconvenient number into an "exclusion":
- *
- *   1. A reason must be a FILE-SPECIFIC IMPOSSIBILITY — this file cannot be
- *      executed by a node-lane test. A low or awkward branch percentage is
- *      NEVER a reason. If a file is coverable, it gets covered; if covering it
- *      lowers the partition average, PRD-618 rule 3 says that is honest
- *      denominator growth ("progress, not regression") and it gets disclosed.
- *   2. An entry is a claim about the tree, so it can rot. `diffToolingReach`
- *      reports an entry whose file is gone AND an entry whose file turned out
- *      to be executed after all, so a stale exclusion cannot outlive its reason.
- *
- * The ledger REPORTS; it does not gate. `report-coverage.mjs` folds these
- * entries into the emitted `validityLedger` and prints any gap, but adds no new
- * exit code: `coverage-main.yml`'s lane step has no `continue-on-error`, so
- * making a reach gap fatal would redden main's own base-publish job on every
- * push and break the `coverage-base` artifact that every PR compares against.
- */
 
-/**
- * The partition this ledger describes. Owned here so the reporter and the
- * tests agree on one spelling; it matches the `tooling` rule in
- * PARTITION_RULES (report-coverage-lib.mjs), whose prefix is `scripts/`.
- */
 export const TOOLING_PARTITION = "tooling";
 
 /**
@@ -58,9 +21,9 @@ export const TOOLING_REACH_LEDGER = [
       "A `build:main` invocation. Every statement is a call into the bundler with fixed arguments; executing it from a test would run a real main-process build for no assertion.",
   },
   {
-    path: "scripts/rehearsal-verify.ts",
+    path: "scripts/regen-golden-sync-payloads.ts",
     reason:
-      "The rehearsal entrypoint: reads a live rehearsal store and shells out. Its check logic is already extracted to scripts/rehearsal-verify-checks.ts and covered by test/rehearsal-verify-checks.test.ts; what remains is store I/O and process exit.",
+      "The golden sync-payload regen entrypoint: imports each dossier into a temp SQLite via the production importer, runs the real sync-source and payload preparer, and publishes derived fixtures to apps/api/__tests__/fixtures/golden-web-sync/ (NOT to packages/golden-sessions/**, which it only reads). Its decision logic — dossier classification, the manifest sanity screen, orphan pruning — is extracted to scripts/regen-golden-sync-checks.ts and covered by test/regen-golden-sync-checks.test.ts; what remains here is temp-store I/O, filesystem publication, and process exit. ISS-4754 corrected the earlier claim that this script writes the oracle.",
   },
   {
     path: "scripts/assert-e2e-results.mjs",
@@ -68,13 +31,6 @@ export const TOOLING_REACH_LEDGER = [
       "Gates the REQUIRED desktop-e2e check and is fail-closed by design. Its behaviour is already covered end-to-end: scripts/lint/desktop-e2e-exit-code-workflow-source.test.ts subprocess-drives this exact script across the clean, failing, missing, truncated, changed-contract, runner-error and nothing-ran fixtures. That suite runs in the repo-root vitest lane, so it does not mark the file executed in the desktop c8 lane — but writing a second desktop-lane copy of the same assertions would duplicate a test to move a reach counter rather than cover a risk.",
   },
 
-  // ISS-5303 — drained entrypoint shells. Each of these had its decision logic
-  // extracted into a sibling `-lib` module that IS executed and tested; what
-  // remains is a shell that does its whole job at module scope (spawn, download,
-  // delete, or rasterize), so importing it from a test would perform that job.
-  // Where the shell cannot be driven as a subprocess either, the extraction's
-  // wiring is pinned with the sanctioned ts.createSourceFile AST route so a
-  // re-added local copy of a helper cannot silently shadow the import.
   {
     path: "scripts/autonomy-calibration.ts",
     reason:
@@ -124,6 +80,23 @@ export const TOOLING_REACH_LEDGER = [
     path: "scripts/vibe-profile/safe-storage-encrypt.mjs",
     reason:
       "An Electron main-process entry, launched only by scripts/vibe-profile/sign-in.ts through the Electron binary. It calls `app.setName` and `app.whenReady` at module scope, and under plain Node the `electron` import resolves to the binary's path string, so importing it from the node lane throws before any line runs. Driving it for real needs an Electron process with a working OS keyring for safeStorage, which the c8 node lane does not instrument.",
+  },
+
+  {
+    path: "scripts/attribution-accuracy-report.ts",
+    reason:
+      "Writes packages/golden-sessions/reports/attribution-accuracy.{json,md} at module scope into ACCURACY_REPORT_DIR, an imported constant with no override. Importing or subprocess-driving it from the node lane would rewrite those checked-in golden files while test/golden-attribution-derived-files.utc.test.ts reads them. That suite executes the producer, accuracyReportFiles in test/golden/golden-attribution-accuracy-files.ts, and compares its output byte for byte with the checked-in report; what remains here is mkdir and writeFile.",
+  },
+  {
+    path: "scripts/regen-attribution-contract-fixtures.ts",
+    reason:
+      "Writes packages/golden-sessions/contract-fixtures/attribution-v1/ and attribution-v1-heldout/ at module scope into CONTRACT_FIXTURE_DIR and HELD_OUT_CONTRACT_FIXTURE_DIR, imported constants with no override. Importing or subprocess-driving it from the node lane would rewrite those checked-in golden fixtures while test/golden-attribution-derived-files.utc.test.ts reads them. That suite executes the producers, contractFixtureFiles and heldOutContractFixtureFiles in test/golden/derive-attribution-contract-fixtures.ts, and compares their output byte for byte with the checked-in fixtures; what remains here is mkdir and writeFile.",
+  },
+
+  {
+    path: "scripts/package-closedloop-cli.mjs",
+    reason:
+      "Builds the `closedloop` release tarball at module scope with no CLI seam: it refuses to start without a built dist/main/closedloop.js, `pnpm pack`s workspace members, runs two `pnpm install --prod` passes into a temp stage, then `tar`s the result into dist/. Importing it from the node lane would run that whole packaging job. The bundle closure walk moved to scripts/closedloop-cli-closure.mjs, executed and covered by test/closedloop-cli-closure.test.ts. resolveStageDependencies stays here and no test reaches it: it throws when the bundle imports a package apps/desktop does not declare, packs a workspace member instead of using the registry, and pins `resolved` over `version`.",
   },
 ];
 

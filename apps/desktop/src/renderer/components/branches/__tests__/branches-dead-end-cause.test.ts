@@ -1,12 +1,3 @@
-/**
- * @file branches-dead-end-cause.test.ts
- * @description ISS-9725: the four no-data states the Branches list can be in
- * must stay four different records. The point of these cases is not that a
- * failure produces SOMETHING — it is that a failure, a filtered-away result, a
- * genuinely empty org and an unsettled read cannot be confused for one another
- * downstream, which is the only way "how often does a reader hit a broken
- * Branches list" is answerable at all.
- */
 import { describe, expect, it } from "vitest";
 import {
   DeadEndFlowReason,
@@ -33,11 +24,6 @@ function inputs(
 }
 
 describe("resolveBranchesListDeadEnd (ISS-9725)", () => {
-  // The ONE case that spells the wire values out. Everything below references
-  // the contract consts, per the repo's enum-reference rule; this case is the
-  // deliberate exception, because a test that only ever compares the consts to
-  // themselves cannot notice a rename that silently retires a shipped
-  // treatment for every dashboard already querying it.
   it("pins the wire literals a renamed member would silently change", () => {
     expect(resolveBranchesListDeadEnd(inputs({ isError: true }))).toEqual({
       treatment: "branches_list_unavailable",
@@ -97,9 +83,6 @@ describe("resolveBranchesListDeadEnd (ISS-9725)", () => {
   });
 
   it("keeps a failed read unavailable even while a filter is narrowing", () => {
-    // The precedence that matters: a read that failed establishes nothing about
-    // the population, so a filter being active cannot downgrade it to "no
-    // matches" — a false all-clear over an outage.
     const cause = resolveBranchesListDeadEnd(
       inputs({ hasActiveFilters: true, hasWindow: true, isError: true })
     );
@@ -137,10 +120,7 @@ describe("resolveBranchesListDeadEnd (ISS-9725)", () => {
   });
 
   it("reports nothing while the read is unsettled", () => {
-    // A spinner in the first seconds is the product working, and Branches runs
-    // no stall detector that could establish otherwise.
     expect(resolveBranchesListDeadEnd(inputs({ isPending: true }))).toBeNull();
-    // The paired positive: the same inputs with the read SETTLED do report.
     expect(
       resolveBranchesListDeadEnd(inputs({ isPending: false }))
     ).not.toBeNull();
@@ -150,7 +130,6 @@ describe("resolveBranchesListDeadEnd (ISS-9725)", () => {
     expect(
       resolveBranchesListDeadEnd(inputs({ isError: true, visibleRowCount: 3 }))
     ).toBeNull();
-    // The paired positive: drop the rows and the same failure IS reported.
     expect(
       resolveBranchesListDeadEnd(inputs({ isError: true, visibleRowCount: 0 }))
     ).not.toBeNull();

@@ -16,19 +16,12 @@ import {
   seedBranchTestContext,
 } from "./branch-artifact-test-helpers";
 
-/**
- * ISS-11104 — this suite lets its ambient transaction absorb the nested
- * `withDb.tx` its production path opens, discarding that call's own budget.
- * The reason below is the whole statement: it is what a reviewer reads to tell
- * a suite that does not need the real boundary from one that is blind to it.
- */
 const joinAmbientTransaction = autoRollbackTransactionJoining(
   "these cases pin what the pull-request webhook produces as branch activity, not the commit boundary its handler's transaction opens"
 );
 
 const mocks = vi.hoisted(() => ({
   parseArtifactReferences: vi.fn().mockReturnValue([]),
-  publishDirtyScopes: vi.fn().mockResolvedValue(undefined),
   reconcileLabels: vi.fn().mockResolvedValue(undefined),
 }));
 
@@ -42,10 +35,6 @@ vi.mock(
     reconcilePullRequestLabelsForWebhook: mocks.reconcileLabels,
   })
 );
-
-vi.mock("@/app/webhooks/github/handlers/dirty-scope-publisher", () => ({
-  publishGitHubDirtyScopes: mocks.publishDirtyScopes,
-}));
 
 const hasDatabase = Boolean(keys().DATABASE_URL);
 
@@ -108,7 +97,6 @@ describe.skipIf(!hasDatabase)(
                 organizationId: ctx.organizationId,
                 branchArtifactId: branch.artifactId,
                 source: BranchActivitySource.PullRequestLifecycle,
-                // ISS-7018: keyed by the occurrence, not by `deliveryId`.
                 sourceEventId: `${pullRequestDetailId}:opened`,
               },
             },
@@ -120,7 +108,7 @@ describe.skipIf(!hasDatabase)(
           attributionKind: BranchActivityAttributionKind.PullRequest,
           pullRequestDetailId,
         });
-        expect(branch.lastActivityAt).toEqual(new Date(pullRequestCreatedAt));
+        expect(branch.lastActivityAt).toBeNull();
       });
     });
 
@@ -129,8 +117,6 @@ describe.skipIf(!hasDatabase)(
         const ctx = await seedBranchTestContext();
         const branchName = "iss-7018-cross-lane-branch";
         const pullRequestCreatedAt = "2026-08-11T08:15:00.000Z";
-        // Second-precision, the way GitHub actually sends it, so the close key
-        // only converges if both lanes normalize before keying.
         const pullRequestClosedAt = "2026-08-11T10:30:00Z";
 
         await withDb((db) =>
@@ -192,8 +178,6 @@ describe.skipIf(!hasDatabase)(
           throw new Error("webhook did not create the pull request detail");
         }
 
-        // The non-webhook lane the GitHub App backfill and tombstoned-repo
-        // settlement both go through, replaying the same real-world events.
         await withDb((db) =>
           persistPullRequestLifecycleActivityInTransaction(db, {
             organizationId: ctx.organizationId,

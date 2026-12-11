@@ -14,9 +14,6 @@ import {
 
 describe("numerator provider seam", () => {
   it("describes every member of the closed provider set", () => {
-    // The compile-time guard is the `Record<NumeratorProvider, …>` annotation
-    // on the map itself. This is its runtime twin: it catches the case the
-    // type cannot, a descriptor copy-pasted under the wrong key.
     for (const providerId of Object.values(NumeratorProvider)) {
       const descriptor = NUMERATOR_PROVIDER_DESCRIPTORS[providerId];
       expect(descriptor.id).toBe(providerId);
@@ -33,8 +30,6 @@ describe("numerator provider seam", () => {
   });
 
   it("marks an externally sourced provider as needing association", () => {
-    // The flag is what tells a surface that "no value" may mean "not yet
-    // backfilled" rather than a measured zero.
     expect(
       numeratorProviderDescriptor(NumeratorProvider.Pensero).requiresAssociation
     ).toBe(true);
@@ -52,8 +47,6 @@ describe("numerator provider seam", () => {
   });
 
   it("refuses to substitute the default for an unrecognized provider", () => {
-    // Defaulting here would render one provider's numbers under another's
-    // unit — the exact confusion the basis discriminator exists to prevent.
     expect(parseNumeratorProvider("jira")).toBeNull();
     expect(parseNumeratorProvider(undefined)).toBeNull();
     expect(parseNumeratorProvider(7)).toBeNull();
@@ -64,9 +57,6 @@ describe("numerator provider seam", () => {
 });
 
 describe("ISS-9814 per-dollar labels", () => {
-  // Pinned as INDEPENDENT literals, not re-derived from the descriptor map the
-  // functions read: a test that rebuilds its expectation from the same const it
-  // polices passes for any value that const takes, including a wrong one.
   it("spells each provider's spaced per-dollar label", () => {
     expect(perDollarLabelFor(NumeratorProvider.Loc)).toBe("LOC / $");
     expect(perDollarLabelFor(NumeratorProvider.Pensero)).toBe(
@@ -87,23 +77,16 @@ describe("ISS-9814 per-dollar labels", () => {
   });
 
   it("ISS-11117: keeps the SHORT LOC arm on the canonical LOC/$ label", () => {
-    // A listing that adopts the short label must render the identical LOC
-    // string it renders today — AC2's "exactly as today" at the label.
     expect(perDollarShortLabelFor(NumeratorProvider.Loc)).toBe(
       LOC_PER_DOLLAR_LABEL
     );
   });
 
   it("keeps the LOC arm byte-identical to the canonical LOC/$ label", () => {
-    // The two owners are deliberately not wired together at runtime (this
-    // module stays dependency-free), so this assertion is the only thing
-    // stopping them drifting apart.
     expect(perDollarLabelFor(NumeratorProvider.Loc)).toBe(LOC_PER_DOLLAR_LABEL);
   });
 
   it("never labels one provider's ratio with another's unit", () => {
-    // AC6: the label travels with the value. A shared or empty unit here would
-    // let a Pensero number render under a LOC label somewhere downstream.
     const labels = Object.values(NumeratorProvider).map(perDollarLabelFor);
     expect(new Set(labels).size).toBe(labels.length);
     expect(perDollarLabelFor(NumeratorProvider.Pensero)).not.toContain(

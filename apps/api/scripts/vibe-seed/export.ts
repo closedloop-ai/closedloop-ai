@@ -1,18 +1,3 @@
-/**
- * ISS-12056: CLI that packs a seeded local vibe database for the vibe
- * environment workflow to load into a branch's preview schema through the
- * stage API (`/preview-schemas/vibe-environment/*`).
- *
- * Usage (from `apps/api`; refuses anything but a local control_* database,
- * exactly as the seed does):
- *   pnpm vibe:export --database-url postgresql://…@localhost:5432/control_x --out <dir>
- *
- * Writes `<dir>/manifest.json` plus one file per row batch (`rows/*.json`, the
- * JSON array text Postgres produced, never parsed into JavaScript numbers) and
- * one file per uploaded transcript (`objects/*`, read back from the local
- * object store the seed uploaded to). Prints the manifest's counts on stdout.
- */
-
 import { realpathSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -26,13 +11,8 @@ import pg from "pg";
 import { z } from "zod";
 import { checkVibeDatabaseUrl } from "./guards";
 
-/**
- * A batch's rows as JSON text stay under this, so the request that carries
- * them as an escaped JSON string stays under the rows route's 4 MiB cap.
- */
 export const EXPORT_BATCH_MAX_ESCAPED_BYTES = 3 * 1024 * 1024;
 
-/** Every byte of a transcript object; S3 and MinIO answer with the whole object. */
 const WHOLE_OBJECT_BYTES = Number.MAX_SAFE_INTEGER;
 
 export type RowBatch = { table: string; json: string; count: number };
@@ -42,11 +22,6 @@ export type ExportManifest = {
   objects: { file: string; key: string; checksumCrc64Nvme: string }[];
 };
 
-/**
- * Packs one table's row texts into JSON arrays whose escaped size stays under
- * `maxEscapedBytes`. A single row that cannot fit is an error, not a silent
- * drop: the environment would come up missing it.
- */
 export function batchRows(
   table: string,
   rows: readonly string[],

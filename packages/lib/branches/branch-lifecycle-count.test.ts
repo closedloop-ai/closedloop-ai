@@ -26,9 +26,6 @@ describe("derivePrLifecycle", () => {
   });
 
   it("lets merge evidence (mergedAt) win over a stale OPEN state — FEA-4333", () => {
-    // The core bug: a PR whose stored state is still OPEN but which carries a
-    // non-null mergedAt is merged by GitHub semantics. It must classify as merged,
-    // NOT active, so it can never be double-counted.
     expect(
       derivePrLifecycle({
         prState: GitHubPRState.Open,
@@ -54,12 +51,10 @@ describe("derivePrLifecycle", () => {
 describe("countPrLifecycle", () => {
   it("a stale-open-but-merged PR counts ONLY as merged, never active — FEA-4333", () => {
     const counts = countPrLifecycle([
-      // stale-open + mergedAt → merged only
       {
         prState: GitHubPRState.Open,
         mergedAt: new Date("2026-07-03T09:13:00.000Z"),
       },
-      // genuinely open (no mergedAt) → active only
       { prState: GitHubPRState.Open, mergedAt: null },
     ]);
     expect(counts.merged).toBe(1);
@@ -76,12 +71,9 @@ describe("countPrLifecycle", () => {
         mergedAt: new Date("2026-07-03T09:13:00.000Z"),
       },
       { prState: GitHubPRState.Closed, mergedAt: null },
-      // no connected PR → counted in no bucket
       { prState: null, mergedAt: null },
     ]);
     expect(counts).toEqual({ active: 1, merged: 2, closed: 1 });
-    // Mutual exclusivity: the buckets sum to the number of connected PRs (4), the
-    // no-PR branch excluded.
     expect(counts.active + counts.merged + counts.closed).toBe(4);
   });
 

@@ -1,17 +1,3 @@
-/**
- * @file transcript-inventory-worker-runner.test.ts
- * @description ISS-8376 — the worker transport's own failure modes.
- *
- * Every other suite in this feature injects `runSweep` as a stub, so without
- * this file the runner's whole contract — settle once, never reject, degrade on
- * a dead worker — ships unexercised. The `forkWorker` DI seam exists for exactly
- * this.
- *
- * The contract under test is NEVER REJECTS: the source's honest answer for "no
- * measurement" is the `unavailable` inventory variant, so every failure here
- * must resolve `null` rather than escape as a rejection some caller forgets to
- * catch.
- */
 import assert from "node:assert/strict";
 import type { Worker } from "node:worker_threads";
 import { describe, test } from "vitest";
@@ -21,7 +7,6 @@ import { inventory as validInventory } from "./transcript-analysis-eta-fixtures.
 
 type Listener = (value: unknown) => void;
 
-/** A worker stand-in that records what it was told and replays chosen events. */
 function fakeWorker(
   script: (emit: (event: string, value?: unknown) => void) => void
 ) {
@@ -39,7 +24,6 @@ function fakeWorker(
       listeners.set(event, existing);
     },
     postMessage: () => {
-      // The runner posts after wiring its listeners, so replay from here.
       script(emit);
     },
     terminate: () => {
@@ -94,7 +78,6 @@ describe("transcript inventory worker runner (ISS-8376)", () => {
   });
 
   test("a fork that throws degrades instead of escaping to the caller", async () => {
-    // The worker entry missing from the build, or threads unavailable.
     const result = await runTranscriptInventorySweep("/tmp/s", {
       forkWorker: () => {
         throw new Error("no such worker entry");
@@ -108,8 +91,6 @@ describe("transcript inventory worker runner (ISS-8376)", () => {
     const inventory = validInventory({ revision: 9 });
     const { worker, terminated } = fakeWorker((emit) => {
       emit("message", { ok: true, inventory });
-      // A dying worker emits `exit` after answering; the settle-once latch must
-      // not turn a delivered measurement into a null.
       emit("exit", 0);
       emit("error", new Error("late"));
     });
@@ -123,8 +104,6 @@ describe("transcript inventory worker runner (ISS-8376)", () => {
   });
 
   test("a malformed worker message is treated as no measurement", async () => {
-    // The worker payload crosses a thread boundary, so its shape is not
-    // guaranteed by the types at runtime.
     const { worker } = fakeWorker((emit) => emit("message", "not an object"));
 
     assert.equal(
@@ -134,9 +113,6 @@ describe("transcript inventory worker runner (ISS-8376)", () => {
   });
 
   test("an `ok` reply carrying an unusable inventory is not a measurement", async () => {
-    // The shape that used to reach the source and throw on the first read:
-    // truthy, so the old `response.ok === true` cast stored it, but with no
-    // `enumeratedHarnesses` for the projection to map over.
     const { worker } = fakeWorker((emit) =>
       emit("message", { ok: true, inventory: {} })
     );
@@ -162,9 +138,6 @@ describe("transcript inventory worker runner (ISS-8376)", () => {
   });
 
   test("an inventory naming a harness this build does not know is refused", async () => {
-    // Left unchecked this survives the projection as `undefined`, which the
-    // renderer's closed enum then rejects — blanking the WHOLE measurement
-    // with no signal, indistinguishable from "no sweep yet".
     const { worker } = fakeWorker((emit) =>
       emit("message", {
         ok: true,
@@ -179,8 +152,6 @@ describe("transcript inventory worker runner (ISS-8376)", () => {
   });
 
   test("an inventory whose session count is impossible is refused", async () => {
-    // The whole impossible set for a count, not just negative and non-finite:
-    // each renders downstream as a confident number of sessions if accepted.
     for (const sessionCount of [
       -1,
       1.5,
@@ -211,11 +182,6 @@ describe("transcript inventory worker runner (ISS-8376)", () => {
   });
 
   test("an inventory naming the same harness twice is refused", async () => {
-    // A COLLECTION-level invariant no per-entry check can see: both rows are
-    // individually valid. The producer folds over a Map keyed by harness so it
-    // cannot emit this today — which is the point, since a boundary validator
-    // that takes the producer's word for it is not one. Downstream both rows
-    // render and both are summed into the stated total.
     const { worker } = fakeWorker((emit) =>
       emit("message", {
         ok: true,
@@ -269,9 +235,6 @@ describe("transcript inventory worker runner (ISS-8376)", () => {
       onMalformedReply: report("malformed"),
     });
 
-    // `ok: false` is the sweep itself throwing — a real machine condition the
-    // `unavailable` state already describes. Reporting it would drown the
-    // signal that means OUR contract broke.
     const threw = fakeWorker((emit) =>
       emit("message", { ok: false, error: "EACCES" })
     );

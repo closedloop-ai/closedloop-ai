@@ -10,7 +10,6 @@ export type ScriptOutput = {
   error: (...parts: unknown[]) => Promise<void>;
 };
 
-/** Write one newline-terminated script output record and wait for the stream. */
 export function writeScriptLine(
   stream: ScriptWritable,
   line: string

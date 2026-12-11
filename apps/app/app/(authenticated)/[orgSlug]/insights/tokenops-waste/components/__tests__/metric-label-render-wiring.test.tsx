@@ -1,4 +1,3 @@
-import { ONE_LABEL_PER_METRIC_FLAG_KEY } from "@repo/api/src/types/one-label-per-metric-flag";
 import type { ModelRightSizingRow } from "@repo/api/src/types/session-analytics";
 import { ModelVerdict } from "@repo/api/src/types/session-analytics";
 import { TOTAL_ESTIMATED_COST_LABEL } from "@repo/api/src/types/total-estimated-cost-copy";
@@ -8,13 +7,6 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { ModelRightSizing } from "../model-right-sizing";
 import { WidgetState } from "../widget-state";
-
-/**
- * ISS-10691: renders the real component through the real feature-flag port, so
- * deleting the flag read reddens this file rather than leaving it green. The
- * legacy word and the canonical phrase are different strings here, so a plain
- * text assertion tells a live read from a hardcoded one.
- */
 
 const LEGACY_SPEND_LABEL = "Spend";
 
@@ -30,12 +22,10 @@ const ROW: ModelRightSizingRow = {
   verdict: ModelVerdict.RightSized,
 };
 
-function renderWithFlag(enabled: boolean) {
+function renderTable() {
   render(
     <FeatureFlagAdapterProvider
-      adapter={createStaticFeatureFlagAdapter({
-        enabledFlags: enabled ? [ONE_LABEL_PER_METRIC_FLAG_KEY] : [],
-      })}
+      adapter={createStaticFeatureFlagAdapter({ enabledFlags: [] })}
     >
       <ModelRightSizing
         minGradedSessions={undefined}
@@ -47,23 +37,13 @@ function renderWithFlag(enabled: boolean) {
 }
 
 describe("model right-sizing cost column label", () => {
-  it("renders the canonical phrase with the gate on", () => {
-    renderWithFlag(true);
+  it("renders the canonical phrase", () => {
+    renderTable();
     expect(
       screen.getByRole("columnheader", { name: TOTAL_ESTIMATED_COST_LABEL })
     ).toBeInTheDocument();
     expect(
       screen.queryByRole("columnheader", { name: LEGACY_SPEND_LABEL })
-    ).toBeNull();
-  });
-
-  it("keeps the legacy word with the gate off", () => {
-    renderWithFlag(false);
-    expect(
-      screen.getByRole("columnheader", { name: LEGACY_SPEND_LABEL })
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("columnheader", { name: TOTAL_ESTIMATED_COST_LABEL })
     ).toBeNull();
   });
 });

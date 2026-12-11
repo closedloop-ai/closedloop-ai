@@ -33,14 +33,11 @@ describe("rankCandidatePool (FEA-3265)", () => {
 
     const tips = rankCandidatePool(pool, 5);
 
-    // The deck shows one tip at a time from index 0, so the strongest lever is
-    // "Tip 1 of N" — most impactful first, least last.
     expect(tips.map((tip) => tip.id)).toEqual(["high", "mid", "low"]);
   });
 
   it("keeps at most one tip per lever — the higher-impact one (diversity)", () => {
     const pool = [
-      // Two candidates on the SAME lever (reuse): only the stronger survives.
       candidate("reuse-weak", "reuse", "token_efficiency", 20),
       candidate("reuse-strong", "reuse", "speed_of_delivery", 80),
       candidate("cost", "cost", "cost", 60),
@@ -49,18 +46,13 @@ describe("rankCandidatePool (FEA-3265)", () => {
     const tips = rankCandidatePool(pool, 5);
     const ids = tips.map((tip) => tip.id);
 
-    // Only one reuse tip, and it is the higher-impact one.
     expect(ids).toContain("reuse-strong");
     expect(ids).not.toContain("reuse-weak");
-    // The surfaced levers are all distinct.
     const levers = tips.map((tip) => tip.category);
     expect(new Set(levers).size).toBe(levers.length);
   });
 
   it("does NOT force one tip per category / no skill quota", () => {
-    // A pool that is ALL reuse (skill/workflow) candidates collapses to ONE
-    // surfaced tip under diversity — proving there is no forced 5-slot fill and
-    // no guaranteed skill-creation quota.
     const pool = [
       candidate("reuse-a", "reuse", "token_efficiency", 70),
       candidate("reuse-b", "reuse", "speed_of_delivery", 60),
@@ -85,8 +77,6 @@ describe("rankCandidatePool (FEA-3265)", () => {
 
     const tips = rankCandidatePool(pool, 5);
 
-    // Top-5 by impact, presented most→least impactful. The weakest of the six
-    // (harness_routing @70) is dropped.
     expect(tips).toHaveLength(5);
     expect(tips.map((tip) => tip.id)).toEqual(["a", "b", "c", "d", "e"]);
   });
@@ -133,7 +123,6 @@ describe("dimension scorers rank non-skill vs skill by evidence (FEA-3265)", () 
     });
 
     const cost = costImpactScore(metrics.totalTokens, metrics.estimatedCostUsd);
-    // Thin repetition: only 3 observed calls, modest savings.
     const reuse = reuseSkillImpactScore(3, 35, metrics);
 
     expect(cost).toBeGreaterThan(reuse);
@@ -157,37 +146,23 @@ describe("dimension scorers rank non-skill vs skill by evidence (FEA-3265)", () 
   });
 });
 
-// whitlockk review: the scorers must not manufacture impact from volume/aggregate
-// signals that don't actually describe the lever.
 describe("scorer correctness guards (whitlockk review, FEA-3265)", () => {
   it("test-sequencing scores 0 for a test-only history despite high volume", () => {
-    // 40 test delegations, 0 explore: negative/zero exploration skew. This
-    // history already DOES what the tip advises, so volume alone must not lift
-    // it above 0.
     expect(testSequencingImpactScore(0, 40)).toBe(0);
-    // A balanced mix (skew 0) is also 0 regardless of volume.
     expect(testSequencingImpactScore(20, 20)).toBe(0);
-    // A genuine explore skew still scores, and more volume amplifies it.
     expect(testSequencingImpactScore(18, 2)).toBeGreaterThan(
       testSequencingImpactScore(9, 1)
     );
   });
 
   it("resilience does not double-count nearby errors", () => {
-    // The caller passes the TEXT-ONLY frustration score (peak.score −
-    // nearbyErrorCount) as intensity; a fixed text score with more nearby
-    // errors should rise ONCE (via errorPressure), never twice.
     const fewErrors = resilienceImpactScore(4, 1);
     const manyErrors = resilienceImpactScore(4, 5);
     expect(manyErrors).toBeGreaterThan(fewErrors);
-    // With zero text frustration, impact comes only from the error pressure —
-    // capped, not inflated by an intensity term that folded the errors in.
     expect(resilienceImpactScore(0, 5)).toBeCloseTo(30);
   });
 
   it("harness routing scores distinct modes, so 1 mode ranks 0", () => {
-    // The builder passes DISTINCT work modes, so a single mode (however many
-    // aliased tool rows produced it) is not a routing opportunity.
     expect(harnessRoutingImpactScore(1)).toBeGreaterThan(0);
     expect(harnessRoutingImpactScore(5)).toBeGreaterThan(
       harnessRoutingImpactScore(2)
@@ -198,7 +173,6 @@ describe("scorer correctness guards (whitlockk review, FEA-3265)", () => {
 describe("dedupeGeneratedTipsByLever (FEA-3265, codex P1)", () => {
   it("keeps one tip per lever, preserving generator order", () => {
     const tips = [
-      // speed_of_delivery and token_efficiency both pull the `reuse` lever.
       makeTip("gen-speed", "speed_of_delivery"),
       makeTip("gen-tokens", "token_efficiency"),
       makeTip("gen-cost", "cost"),
@@ -207,7 +181,6 @@ describe("dedupeGeneratedTipsByLever (FEA-3265, codex P1)", () => {
     const deduped = dedupeGeneratedTipsByLever(tips, 5);
     const ids = deduped.map((tip) => tip.id);
 
-    // Only the FIRST reuse-lever tip survives; order is preserved.
     expect(ids).toEqual(["gen-speed", "gen-cost"]);
   });
 
@@ -221,13 +194,7 @@ describe("dedupeGeneratedTipsByLever (FEA-3265, codex P1)", () => {
   });
 });
 
-// ISS-10696: the feedback tallies over what the local store actually holds —
-// rows written by an older build can carry an action or a category this build
-// no longer knows. The category tallies ignore both; the per-tip tally is
-// category-blind and still counts the row under its tip.
 describe("feedback tallies over persisted rows", () => {
-  // Built from LOCAL components: `toDayKey` folds to the local calendar day,
-  // and TODAY is a local day key, so a UTC instant would drift a day west.
   const TODAY_AT = new Date(2026, 5, 18, 9).toISOString();
   const YESTERDAY_AT = new Date(2026, 5, 17, 9).toISOString();
   const generatedAt = new Date(TODAY_AT);
@@ -237,7 +204,6 @@ describe("feedback tallies over persisted rows", () => {
       feedbackEvent("skill-a", "details_opened", YESTERDAY_AT),
       feedbackEvent("skill-b", "action_clicked", YESTERDAY_AT),
       feedbackEvent("skill-c", "dismissed", YESTERDAY_AT),
-      // A tip engaged today: not yet a prior engagement.
       feedbackEvent("skill-d", "action_clicked", TODAY_AT),
     ];
 
@@ -293,8 +259,6 @@ describe("feedback tallies over persisted rows", () => {
       prefix: "",
       why: "",
     });
-    // The per-tip tally is category-blind: a dismissal under a category this
-    // build no longer knows still reframes the tip it was recorded against.
     expect(tipFollowUp("skill-b", stale, generatedAt).prefix).toBe(
       "Reframed after prior dismissal: "
     );
@@ -313,8 +277,6 @@ describe("scorer inputs the corpus can hand over", () => {
     expect(testSequencingImpactScore(0, 0)).toBe(0);
   });
 
-  // pins current behavior (ISS-10703); looks odd because a NaN operand is folded to a
-  // confident zero-pressure score rather than refused as unmeasured.
   it("treats a NaN ratio as no pressure at all", () => {
     expect(wallTimeImpactScore(Number.NaN)).toBe(0);
     expect(costImpactScore(Number.NaN, Number.NaN)).toBe(0);

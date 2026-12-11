@@ -12,14 +12,6 @@ import { HTTP_DATA_SOURCE_SCOPE } from "../../../data-source/agent-sessions-data
 import { agentSessionKeys } from "../../../hooks/agent-session-keys";
 import { SessionNameHeading } from "../session-name-heading";
 
-/**
- * ISS-8718: Session detail's heading must answer the SAME gate as the list's
- * lead cell — a session renameable in one place and not the other is the
- * cross-surface inconsistency `packages/app/AGENTS.md` forbids. The viewer is
- * seeded for the reason the lead-cell suite seeds it: an absence asserted while
- * `GET /me` is still in flight passes whatever the gate does.
- */
-
 const VIEWER_ID = "11111111-1111-4111-8111-111111111111";
 const SESSION_ID = "55555555-5555-4555-8555-555555555551";
 const SESSION_NAME = "agent/refactor-auth-guard";
@@ -30,7 +22,6 @@ const SESSION_DETAIL_KEY = agentSessionKeys.detail(
 );
 const SEEDED_VIEWER = [[userKeys.currentUser(), { id: VIEWER_ID }]] as const;
 
-/** `BasicUser` carries no display name of its own — the row mapper derives one. */
 function basicUser(id: string): BasicUser {
   return {
     avatarUrl: null,
@@ -119,9 +110,6 @@ describe("SessionNameHeading", () => {
   });
 
   it("offers no control for a session that has only an external id to show", () => {
-    // The heading falls back to the external session id, which is an IDENTIFIER
-    // standing in for a name. Seeding an editor with it would pre-fill a rename
-    // with something the owner never chose.
     render(
       <AppCoreStoryProviders queryData={SEEDED_VIEWER}>
         <SessionNameHeading
@@ -149,17 +137,11 @@ describe("SessionNameHeading", () => {
       </AppCoreStoryProviders>
     );
 
-    // The half the `<h1>` ruling is about, and it is named from REAL TEXT —
-    // `textContent`, not an accname quirk over an empty heading. One `<h1>`,
-    // for the owner exactly as for everyone else.
     const h1 = screen.getByRole("heading", { level: 1, name: SESSION_NAME });
     expect(h1).toHaveTextContent(SESSION_NAME);
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
 
     const user = userEvent.setup();
-    // The owner's title is editable inline, which is the other half of the
-    // ruling: the resting heading carries the pencil, and activating it swaps
-    // the text for the field.
     await user.click(screen.getByRole("button", EDIT_CONTROL));
     const field = screen.getByRole("textbox", EDIT_CONTROL);
     await user.clear(field);
@@ -284,7 +266,6 @@ describe("SessionNameHeading", () => {
     expect(screen.getByRole("alert")).toBeInTheDocument();
   });
 
-  /** A name has no clear-to-unset reading, so the shared name cell cancels it. */
   it("refuses a cleared name instead of writing one, and keeps the previous name", async () => {
     const received: { body: unknown }[] = [];
     render(
@@ -311,7 +292,6 @@ describe("SessionNameHeading", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  /** Whitespace only is the same cancellation after the cell trims the draft. */
   it("refuses a whitespace-only name", async () => {
     const received: { body: unknown }[] = [];
     render(
@@ -338,11 +318,6 @@ describe("SessionNameHeading", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  /**
-   * A padded name is no rename, so it spends no request — the same answer the
-   * list cell gives, so one gesture cannot write on one surface and not the
-   * other.
-   */
   it("writes nothing for a name that differs only by surrounding whitespace", async () => {
     const received: { body: unknown }[] = [];
     render(

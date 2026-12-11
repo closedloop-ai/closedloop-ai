@@ -2,19 +2,6 @@ import { SpanTelemetrySchema } from "@closedloop-ai/telemetry-contract/span";
 import { describe, expect, it } from "vitest";
 import { resolveSpanErrorType } from "../telemetry/span-error-cause";
 
-/**
- * ISS-7217. Two contracts, and the tests below have to hold BOTH:
- *
- *   1. A 5xx span carries a USABLE cause — a caught error yields a class name,
- *      and a machine code widens it into something RCA can act on.
- *   2. NO USER CONTENT reaches the span — the message, the path, the address,
- *      the credential that rode in on the error all resolve to nothing.
- *
- * A test for (2) alone would pass against a function that returns `undefined`
- * unconditionally, so every leak case here is paired with a positive control
- * proving the resolver is not inert.
- */
-
 class PrismaClientKnownRequestError extends Error {
   code = "P2002";
   constructor() {
@@ -53,9 +40,6 @@ describe("resolveSpanErrorType", () => {
   });
 
   it("names the subclass of a custom error that never assigns its own name", () => {
-    // The inherited `Error.prototype.name` is `"Error"`, so a resolver that
-    // reads `name` before the constructor reports every one of these as a bare
-    // `Error` and loses the failure class the attribute promises.
     class DocumentGenerationFailure extends Error {}
 
     expect(resolveSpanErrorType(new DocumentGenerationFailure("boom"))).toBe(
@@ -64,9 +48,6 @@ describe("resolveSpanErrorType", () => {
   });
 
   it("keeps an explicitly assigned name over the constructor name", () => {
-    // `this.name`/`e.name` is a deliberate declaration by whoever threw, so it
-    // stays authoritative — preferring the constructor unconditionally would
-    // throw away the more specific answer.
     class WrappedFailure extends Error {}
     const error = new WrappedFailure("boom");
     error.name = "UpstreamTimeout";
@@ -75,20 +56,11 @@ describe("resolveSpanErrorType", () => {
   });
 
   it("falls back to the inherited name when the constructor is anonymous", () => {
-    // An anonymous class expression has an empty `constructor.name`, so the
-    // "prefer the constructor" rule must not turn a nameable `Error` into
-    // nothing.
     const error = new (class extends Error {})("boom");
 
     expect(resolveSpanErrorType(error)).toBe("Error");
   });
 
-  /**
-   * Totality. This reducer runs inside `errorResponse` and every auth wrapper's
-   * `catch`, so a value whose accessors throw must not make the attribution
-   * path throw — that would replace the intended JSON 500 with a rejected
-   * handler. A field that cannot be read is a field the span does not carry.
-   */
   describe("hostile accessors", () => {
     it.each(["name", "constructor", "code"] as const)(
       "survives an error with a throwing %s getter",
@@ -101,8 +73,6 @@ describe("resolveSpanErrorType", () => {
           },
         });
 
-        // Still resolves the class it CAN read, rather than degrading to
-        // nothing the moment one field is hostile.
         expect(() => resolveSpanErrorType(error)).not.toThrow();
         expect(resolveSpanErrorType(error)).toBe("Error");
       }
@@ -126,12 +96,6 @@ describe("resolveSpanErrorType", () => {
     });
   });
 
-  /**
-   * The load-bearing case. Every string here is a shape real user content takes
-   * when it rides an error into the failing layer. None may survive, and none
-   * may survive PARTIALLY REDACTED either — a `[redacted]`-bearing remnant still
-   * carries whatever the pattern did not recognize.
-   */
   it.each([
     ["prose from a message", "Invalid document id supplied"],
     ["a filesystem path", "/Users/someone/notes/plan.md"],
@@ -151,10 +115,6 @@ describe("resolveSpanErrorType", () => {
       code: "sk_live_A1b2C3d4E5f6G7h8",
     });
 
-    // Not `Error.sk_live_…`, and not `Error.[redacted]` either: the sanitizer
-    // is a detector here, so a touched candidate is dropped whole. The class
-    // name alone is deliberately NOT salvaged — the value that matched is the
-    // one the code claimed to be, and half an answer would read as a real one.
     expect(resolveSpanErrorType(error)).toBeUndefined();
   });
 
@@ -191,11 +151,6 @@ describe("resolveSpanErrorType", () => {
     expect(resolveSpanErrorType(error)).toBe("Error");
   });
 
-  /**
-   * Whatever this resolver emits must still satisfy the published contract —
-   * otherwise the `.strict()` span parse would reject the payload and drop
-   * every attribute on the line, not just this one.
-   */
   it("only ever emits values the span schema accepts", () => {
     for (const thrown of [
       new TypeError("boom"),

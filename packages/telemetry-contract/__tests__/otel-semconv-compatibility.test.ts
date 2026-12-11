@@ -71,13 +71,6 @@ describe("OTel semantic convention compatibility", () => {
     }
   });
 
-  // ISS-7277: the compatibility set is DERIVED from the ownership records, not
-  // restated beside them. The hand-maintained `EXPECTED_COMPATIBILITY_ATTRIBUTES`
-  // pin that used to live here carried the same justifications the producer
-  // inventory already states, and its failure named a Set-size delta rather than
-  // the attribute — so an author who had written a complete justification still
-  // had to diff two sets by hand (#5444, #5448). Every assertion below names the
-  // offending attribute.
   it("justifies every compatibility attribute from its ownership record", () => {
     for (const attribute of Object.values(ClosedLoopCompatibilityAttribute)) {
       expect(
@@ -105,9 +98,6 @@ describe("OTel semantic convention compatibility", () => {
     }
   });
 
-  // The converse direction, which the dropped pin's set equality used to supply:
-  // an attribute declared ClosedLoop-owned must actually be a member of the
-  // derived set, so it cannot be marked non-OTel and then skip every check above.
   it("keeps every ClosedLoop-owned attribute in the derived compatibility set", () => {
     const compatibilityAttributes = new Set<string>(
       Object.values(ClosedLoopCompatibilityAttribute)
@@ -126,12 +116,6 @@ describe("OTel semantic convention compatibility", () => {
     }
   });
 
-  // ISS-7265: the producer inventory spells `sync.payload_shaping` out as a
-  // closed enum, and that enumeration is what an operator reads to learn which
-  // values the attribute can carry. It drifted silently when the fifth member
-  // landed, because every other assertion here only checks the reason is
-  // non-empty. Walk the exported enum instead of pinning the prose, so a sixth
-  // member fails here rather than in a reader's head.
   it("enumerates every SyncPayloadShaping value in the producer attestation", () => {
     const attestedReason =
       CompatibilityAttributeProducerMapping[
@@ -143,13 +127,6 @@ describe("OTel semantic convention compatibility", () => {
     }
   });
 
-  // ISS-6313: `duration_ms` joined the routine/audit group while its producer
-  // inventory still named a single lane, so the one place a future producer
-  // looks for ownership said the key belonged to someone else. That is the same
-  // silent prose drift as the SyncPayloadShaping case above, and the same
-  // remedy: walk the exported group rather than pin the sentence, so an
-  // attribute spread into this group without an inventory update fails here
-  // instead of in a reader's head.
   it("names the routine/audit group in every one of its producer attestations", () => {
     for (const attribute of RoutineAuditTelemetryAttributes) {
       const attestedProducer =
@@ -179,9 +156,6 @@ describe("OTel semantic convention compatibility", () => {
     const groupedAttributes = new Set<string>([
       ...ResourceTelemetryAttributes,
       ...AppTelemetryAttributes,
-      // ISS-8748: the api-span group was absent here only because every member
-      // was compatibility-owned until `user.id` joined it. It is a schema group
-      // like any other — the sibling case below has always counted it.
       ...ApiSpanTelemetryAttributes,
       ...HttpSpanTelemetryAttributes,
       ...CodeSpanTelemetryAttributes,

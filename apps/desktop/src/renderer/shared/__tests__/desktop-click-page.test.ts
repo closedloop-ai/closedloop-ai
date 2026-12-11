@@ -10,11 +10,7 @@ describe("desktop click page routing", () => {
     [NavId.Branches, Page.Branches],
     [NavId.Issues, Page.Issues],
     [NavId.Agents, Page.Agents],
-    [NavId.Packs, Page.Packs],
     [NavId.Insights, Page.Insights],
-    [NavId.Plans, Page.Plans],
-    [NavId.Approvals, Page.Approvals],
-    [NavId.Requests, Page.Requests],
     [NavId.Diagnostics, Page.Diagnostics],
     [NavId.Settings, Page.Settings],
     [NavId.Help, Page.Help],
@@ -28,7 +24,7 @@ describe("desktop click page routing", () => {
     ["/sessions/customer-session", Page.SessionDetail],
     ["/branches/customer-branch", Page.BranchDetail],
     ["/agents/customer-agent", Page.AgentDetail],
-    ["/packs/customer-pack", Page.PackDetail],
+    ["/packs/customer-pack", Page.NotFound],
     ["/no-such-page", Page.NotFound],
   ])("uses the route table's decision for %s", (path, page) => {
     expect(pageNameForDesktopRoute(matchRoute(path))).toBe(page);

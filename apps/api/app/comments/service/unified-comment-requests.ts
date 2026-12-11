@@ -1,9 +1,10 @@
-/**
- * ISS-11212 (PLN-2121 Step 5): the unified comment routes' requests, each
- * resolved and org-scoped to its target before it reaches a command, and
- * answered as the unified thread DTO.
- */
-
+import type { ResolveInlineImagesResponse } from "@repo/api/src/types/attachment";
+import type {
+  CommentAttachmentUpload,
+  CommentDraftAttachmentCompleted,
+  CommentDraftAttachmentUpload,
+  CreateCommentDraftAttachmentRequest,
+} from "@repo/api/src/types/comment-attachment-transfer";
 import { CommentErrorCode } from "@repo/api/src/types/comment-error-code";
 import type {
   CommentReactionEmoji,
@@ -14,16 +15,16 @@ import type {
 } from "@repo/api/src/types/comment-thread-dto";
 import { Result } from "@repo/api/src/types/result";
 import { withDb } from "@repo/database";
-import { branchHasCloudEligibility } from "@/app/branches/cloud-branch-eligibility";
+import { branchHasCloudEligibility } from "@/app/branches/branch-stored-gate-sql";
 import type { RecordWriteInTransaction } from "@/lib/record-write-in-transaction";
 import type { CreateCommentAttachmentRequest } from "../comment-attachment-request";
 import {
   attachmentDownloadUrl,
-  type CommentAttachmentUpload,
   type CommentAttachmentUploadError,
   completeUpload,
   createUpload,
 } from "./comment-attachment-commands";
+import { removeUpload } from "./comment-attachment-removal";
 import {
   type CommentViewer,
   createCommentLiveState,
@@ -31,13 +32,17 @@ import {
 import type { CommentWritten } from "./comment-command-pipeline";
 import { createThread, reply } from "./comment-commands";
 import {
+  completeDraftUpload,
+  createDraftUpload,
+  resolveCommentAttachments,
+} from "./comment-draft-attachment-commands";
+import {
   type CommentDeleteResult,
   deleteComment,
   editComment,
 } from "./comment-edit-commands";
 import { addReaction, removeReaction } from "./comment-reaction-commands";
 import { presentCommentThreadDto } from "./comment-read";
-import { resolveAndLatchDocumentCommentsSwitch } from "./comment-store-switch";
 import {
   CommentArtifactType,
   type CommentTarget,
@@ -54,7 +59,6 @@ import {
 
 type ThreadResult = Promise<Result<CommentThreadDto, CommentErrorCode>>;
 
-/** The route's in-transaction receipt for a comment write (ISS-12552). */
 type RecordComment = RecordWriteInTransaction<CommentWritten>;
 
 export const unifiedCommentRequests = {
@@ -66,7 +70,7 @@ export const unifiedCommentRequests = {
     },
     recordWrite?: RecordComment
   ): ThreadResult {
-    const resolved = await writableOnly(
+    const resolved = await servedOnly(
       await resolveCommentTarget({
         organizationId: input.viewer.organizationId,
         artifactId: input.artifactId,
@@ -83,8 +87,11 @@ export const unifiedCommentRequests = {
         anchor: request.anchor,
         body: request.body,
         mentions: request.mentions,
+        mentionRanges: request.mentionRanges,
         kind: request.kind,
         clientId: request.clientId,
+        attachmentIds: request.attachmentIds,
+        destination: request.destination,
       },
       recordWrite
     );
@@ -108,7 +115,10 @@ export const unifiedCommentRequests = {
         thread: { threadId: input.threadId },
         body: input.request.body,
         mentions: input.request.mentions,
+        mentionRanges: input.request.mentionRanges,
         clientId: input.request.clientId,
+        attachmentIds: input.request.attachmentIds,
+        destination: input.request.destination,
       },
       recordWrite
     );
@@ -132,7 +142,9 @@ export const unifiedCommentRequests = {
         commentId: input.commentId,
         body: input.request.body,
         mentions: input.request.mentions,
+        mentionRanges: input.request.mentionRanges,
         expectedRevision: input.request.expectedRevision,
+        attachmentIds: input.request.attachmentIds,
       },
       recordWrite
     );
@@ -237,6 +249,92 @@ export const unifiedCommentRequests = {
     );
   },
 
+  async removeCommentAttachmentById(
+    input: {
+      viewer: CommentViewer;
+      attachmentId: string;
+    },
+    recordWrite?: RecordComment
+  ): ThreadResult {
+    const located = await locateAttachment(input);
+    if (!located.ok) {
+      return located;
+    }
+    return removeUpload(
+      {
+        ...actorOn(input.viewer, located.value),
+        attachmentId: input.attachmentId,
+      },
+      recordWrite
+    );
+  },
+
+  async createCommentDraftAttachmentUpload(
+    input: {
+      viewer: CommentViewer;
+      artifactId: string;
+      request: CreateCommentDraftAttachmentRequest;
+    },
+    recordWrite?: RecordComment
+  ): Promise<
+    Result<CommentDraftAttachmentUpload, CommentAttachmentUploadError>
+  > {
+    const resolved = await servedOnly(
+      await resolveCommentTarget({
+        organizationId: input.viewer.organizationId,
+        artifactId: input.artifactId,
+      })
+    );
+    if (!resolved.ok) {
+      return resolved;
+    }
+    return createDraftUpload(
+      { viewer: input.viewer, target: resolved.value, request: input.request },
+      recordWrite
+    );
+  },
+
+  async completeCommentDraftAttachmentUploadById(
+    input: {
+      viewer: CommentViewer;
+      attachmentId: string;
+    },
+    recordWrite?: RecordComment
+  ): Promise<Result<CommentDraftAttachmentCompleted, CommentErrorCode>> {
+    const located = await locateOwnDraft(input);
+    if (!located.ok) {
+      return located;
+    }
+    return completeDraftUpload(
+      {
+        viewer: input.viewer,
+        target: located.value,
+        attachmentId: input.attachmentId,
+      },
+      recordWrite
+    );
+  },
+
+  async resolveCommentAttachmentsByArtifactId(input: {
+    viewer: CommentViewer;
+    artifactId: string;
+    attachmentIds: readonly string[];
+  }): Promise<Result<ResolveInlineImagesResponse, CommentErrorCode>> {
+    const resolved = await resolveCommentTarget({
+      organizationId: input.viewer.organizationId,
+      artifactId: input.artifactId,
+    });
+    if (!resolved.ok) {
+      return resolved;
+    }
+    const images = await resolveCommentAttachments({
+      viewer: input.viewer,
+      target: resolved.value,
+      attachmentIds: input.attachmentIds,
+    });
+    return images ? Result.ok(images) : Result.err(CommentErrorCode.NotFound);
+  },
+
   getCommentAttachmentDownloadUrl(input: {
     viewer: CommentViewer;
     attachmentId: string;
@@ -311,7 +409,6 @@ export const unifiedCommentRequests = {
   },
 };
 
-/** The viewer acting on a resolved target, with one live state for the request. */
 function actorOn(viewer: CommentViewer, target: CommentTarget) {
   const liveState = createCommentLiveState(viewer);
   return {
@@ -333,8 +430,8 @@ async function locateThread(input: {
   if (!located.ok) {
     return located;
   }
-  const writable = await writableOnly(Result.ok(located.value.target));
-  return writable.ok ? located : writable;
+  const served = await servedOnly(Result.ok(located.value.target));
+  return served.ok ? located : served;
 }
 
 async function locateComment(input: {
@@ -345,10 +442,9 @@ async function locateComment(input: {
     organizationId: input.viewer.organizationId,
     commentId: input.commentId,
   });
-  return writableOnly(located.ok ? Result.ok(located.value.target) : located);
+  return servedOnly(located.ok ? Result.ok(located.value.target) : located);
 }
 
-/** The comment an attachment hangs on, located as a comment-id route locates it. */
 async function locateAttachment(input: {
   viewer: CommentViewer;
   attachmentId: string;
@@ -362,15 +458,37 @@ async function locateAttachment(input: {
       select: { commentId: true },
     })
   );
-  return owner
+  return owner?.commentId
     ? locateComment({ viewer: input.viewer, commentId: owner.commentId })
     : Result.err(CommentErrorCode.NotFound);
 }
 
-/**
- * A Branch the product no longer serves answers not_found to every write, as
- * its read does and the legacy branch routes do (PLN-2121 pipeline step 1).
- */
+async function locateOwnDraft(input: {
+  viewer: CommentViewer;
+  attachmentId: string;
+}): Promise<Result<CommentTarget, CommentErrorCode>> {
+  const draft = await withDb((db) =>
+    db.commentAttachment.findFirst({
+      where: {
+        id: input.attachmentId,
+        commentId: null,
+        draftOwnerId: input.viewer.userId,
+        artifact: { organizationId: input.viewer.organizationId },
+      },
+      select: { artifactId: true },
+    })
+  );
+  if (!draft?.artifactId) {
+    return Result.err(CommentErrorCode.NotFound);
+  }
+  return servedOnly(
+    await resolveCommentTarget({
+      organizationId: input.viewer.organizationId,
+      artifactId: draft.artifactId,
+    })
+  );
+}
+
 async function servedOnly(
   resolved: Result<CommentTarget, CommentErrorCode>
 ): Promise<Result<CommentTarget, CommentErrorCode>> {
@@ -385,27 +503,6 @@ async function servedOnly(
     branchHasCloudEligibility(db, organizationId, artifactId)
   );
   return served ? resolved : Result.err(CommentErrorCode.NotFound);
-}
-
-/**
- * Every request here that locates a target writes to it. A write must be on a
- * target the product serves, and a Document only once its org has switched to
- * unified document comments (PLN-2187 T-2.6); until then it answers
- * `artifact_type_not_supported`, as it did before Documents resolved. Reads
- * are not gated.
- */
-async function writableOnly(
-  resolved: Result<CommentTarget, CommentErrorCode>
-): Promise<Result<CommentTarget, CommentErrorCode>> {
-  const served = await servedOnly(resolved);
-  if (
-    !served.ok ||
-    served.value.artifactType !== CommentArtifactType.Document ||
-    (await resolveAndLatchDocumentCommentsSwitch(served.value.organizationId))
-  ) {
-    return served;
-  }
-  return Result.err(CommentErrorCode.ArtifactTypeNotSupported);
 }
 
 type ReactionRequest = {

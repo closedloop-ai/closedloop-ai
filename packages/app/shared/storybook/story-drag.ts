@@ -1,6 +1,5 @@
-import { fireEvent } from "storybook/test";
+import { expect, fireEvent } from "storybook/test";
 
-/** Build a drag payload for Storybook's DOM and real browser runtimes. */
 export function createStoryDataTransfer() {
   if (typeof globalThis.DataTransfer === "function") {
     return new globalThis.DataTransfer();
@@ -18,7 +17,6 @@ export function createStoryDataTransfer() {
   };
 }
 
-/** Preserve pointer coordinates where a DOM runtime lacks DragEvent. */
 export function fireStoryDrag(
   row: HTMLElement,
   type: "dragstart" | "dragover" | "drop",
@@ -36,7 +34,6 @@ export function fireStoryDrag(
   fireEvent(row, event);
 }
 
-/** Give a JSDOM row the same nonzero geometry the drop contract uses in a browser. */
 export function storyRowDropRect(row: HTMLElement): DOMRect {
   const measured = row.getBoundingClientRect();
   if (measured.height > 0 && measured.bottom > measured.top) {
@@ -53,4 +50,18 @@ export function storyRowDropRect(row: HTMLElement): DOMRect {
     y: 100,
     toJSON: () => ({}),
   } as DOMRect;
+}
+
+export async function assertDragChipGripAt(
+  chip: HTMLElement | null,
+  pointer: { x: number; y: number }
+) {
+  await expect(chip?.style.left).toBe(`${pointer.x}px`);
+  await expect(chip?.style.top).toBe(`${pointer.y}px`);
+  const grip = chip?.querySelector("svg")?.getBoundingClientRect();
+  if (!grip || grip.width === 0) {
+    return;
+  }
+  await expect(grip.left + grip.width / 2).toBe(pointer.x);
+  await expect(grip.top + grip.height / 2).toBe(pointer.y);
 }

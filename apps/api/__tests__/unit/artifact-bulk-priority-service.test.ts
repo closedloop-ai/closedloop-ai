@@ -1,22 +1,3 @@
-/**
- * The bulk priority write's own logic, with the database faked: the route test
- * mocks this service away, so without these the id validation, the changedIds
- * split and the prior-value capture had no coverage at all.
- *
- * WHY THE FAKE EVALUATES `where` (ISS-9094 review). An earlier version stubbed
- * `findMany` with a fixed resolved value, so it ignored the predicate entirely
- * — removing `organizationId` from the service would still have passed every
- * test. This fake holds rows for TWO organizations and filters them the way
- * Prisma would, which makes the tenancy scoping load-bearing: the cross-org
- * case below fails if that clause is dropped.
- *
- * ISS-9440 moved the deciding read onto `$queryRaw` so it can take a row lock,
- * so the fake now evaluates that statement's BIND VALUES instead — positionally,
- * in the order `lockArtifactPriorityRows` fixes them (the id list, then the
- * organization, then the artifact type). That keeps every clause load-bearing:
- * drop any one of the three and this fake stops matching rows at all, and the
- * whole file goes red rather than one case.
- */
 import { randomUUID } from "node:crypto";
 import { ArtifactPriorityMutationErrorCode } from "@repo/api/src/types/artifact-priority-mutation";
 import { Priority } from "@repo/api/src/types/common";
@@ -29,18 +10,11 @@ const DB = vi.hoisted(() => {
     type: string;
     priority: string | null;
   };
-  /** One bind value of the locked read: a joined id list, or a scalar. */
   type Bind = { joined: { values: string[] }[] } | string;
   type Where = {
     type?: string;
     organizationId?: string;
     id?: string | { in?: string[] };
-    /**
-     * ISS-9440: the fake EVALUATES this, which is what makes the optimistic
-     * guard load-bearing here. A fake that ignored it would write the row
-     * regardless and every guard assertion below would pass with the predicate
-     * deleted. `null` is a real value to match (SQL `IS NULL`), not "absent".
-     */
     priority?: string | null;
   };
 
@@ -123,7 +97,6 @@ const DB = vi.hoisted(() => {
 });
 
 vi.mock("@repo/database", () => ({
-  // `documentWhere` reads this to pin the artifact type.
   ArtifactType: { DOCUMENT: "DOCUMENT" },
   Prisma: {
     join: (items: { values: string[] }[]) => ({ joined: items }),
@@ -185,9 +158,6 @@ describe("artifactBulkPriorityService.batchUpdatePriority", () => {
     expect(priorityOf(ID_A)).toBe(Priority.Low);
   });
 
-  // The tenancy guard, and the reason this fake evaluates `where`: the id is a
-  // real artifact, just someone else's. Dropping `organizationId` from the
-  // service's predicate turns this from a 400 into a cross-tenant write.
   it("treats an artifact in another organization as missing, and leaves it alone", async () => {
     const result = await artifactBulkPriorityService.batchUpdatePriority(
       [ID_A, ID_OTHER_ORG],
@@ -233,9 +203,6 @@ describe("artifactBulkPriorityService.batchUpdatePriority", () => {
     }
   });
 
-  // The defect the removed `getPrioritiesByIds` snapshot used to guard: losing
-  // the null made a first-time priority set indistinguishable from an artifact
-  // that does not exist, so the feed recorded nothing for it.
   it("reports an unset prior priority as a present key holding null", async () => {
     DB.state.rows = [
       { id: ID_A, organizationId: ORG, type: "DOCUMENT", priority: null },
@@ -280,11 +247,6 @@ describe("artifactBulkPriorityService.batchUpdatePriority", () => {
     }
   });
 
-  // ISS-9094 review (davetho): the prior values must come from the SAME read
-  // that decides `changedIds`, inside the write's transaction. Snapshotting
-  // them in a second read — as the route used to — lets an update commit in
-  // between and makes the activity feed state a `before` that was already
-  // stale. One read is the structural guarantee, so assert there is one.
   it("reads the rows once, so no second snapshot can skew the prior values", async () => {
     await artifactBulkPriorityService.batchUpdatePriority(
       [ID_A, ID_B],
@@ -295,15 +257,6 @@ describe("artifactBulkPriorityService.batchUpdatePriority", () => {
     expect(DB.state.lockedReadCalls).toBe(1);
   });
 
-  // ISS-9440. This REPLACES the ISS-9094 case that asserted a 409 when a row
-  // vanished between the read and the write. That contract is retired, not
-  // weakened: the deciding read now holds `FOR NO KEY UPDATE` on every target
-  // row, so a concurrent delete blocks until this transaction ends and the
-  // window the old case described no longer exists. What has to be asserted
-  // instead is that the lock is actually taken, and taken in id order — the
-  // canonical order is what stops two concurrent batches over an overlapping
-  // selection deadlocking, and it is the same order the status batch uses on
-  // this table so the two routes cannot deadlock against each other either.
   it("takes a row lock in id order before deciding anything", async () => {
     await artifactBulkPriorityService.batchUpdatePriority(
       [ID_A, ID_B],
@@ -320,8 +273,6 @@ describe("artifactBulkPriorityService.batchUpdatePriority", () => {
       [ID_A, ID_B],
       Priority.High,
       ORG,
-      // ID_A genuinely holds LOW; ID_B holds URGENT, so this expectation is
-      // wrong and must take ID_A — a row that WOULD have matched — down with it.
       { [ID_A]: Priority.Low, [ID_B]: Priority.Medium }
     );
 
@@ -343,9 +294,6 @@ describe("artifactBulkPriorityService.batchUpdatePriority", () => {
     expect(priorityOf(ID_B)).toBe(Priority.Urgent);
   });
 
-  // `null` is an ASSERTION ("this artifact holds no priority"), not the absence
-  // of one. The two cases are asserted together so a fold of null onto
-  // "unguarded" fails the second half.
   it("treats a null expectation as a guard on the unset state", async () => {
     DB.state.rows = [
       { id: ID_A, organizationId: ORG, type: "DOCUMENT", priority: null },
@@ -385,9 +333,6 @@ describe("artifactBulkPriorityService.batchUpdatePriority", () => {
     expect(priorityOf(ID_B)).toBe(Priority.Low);
   });
 
-  // Version skew, old client -> new server: no map at all is last-write-wins,
-  // exactly as before ISS-9440. The sibling case below covers a map that
-  // mentions only SOME of the selected ids.
   it("writes unguarded when the caller sends no expectation map", async () => {
     const result = await artifactBulkPriorityService.batchUpdatePriority(
       [ID_A],
@@ -399,9 +344,6 @@ describe("artifactBulkPriorityService.batchUpdatePriority", () => {
     expect(priorityOf(ID_A)).toBe(Priority.Urgent);
   });
 
-  // ISS-9486 ruling 2: a retry still carries the expectation its first attempt
-  // moved the row off. ID_B already holds URGENT, so it is not stale; ID_A's
-  // guard is wrong and still takes the batch down.
   it("never refuses a row that already holds the target, and still refuses a stale one", async () => {
     const retried = await artifactBulkPriorityService.batchUpdatePriority(
       [ID_B],
@@ -438,8 +380,6 @@ describe("artifactBulkPriorityService.batchUpdatePriority", () => {
       [ID_A, ID_B],
       Priority.High,
       ORG,
-      // ID_B is unmentioned: its URGENT value would fail any guard, so it must
-      // be written anyway or the omission was not honored.
       { [ID_A]: Priority.Low }
     );
 

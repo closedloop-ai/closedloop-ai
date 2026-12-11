@@ -51,7 +51,6 @@ describe("sanitizeTextValue", () => {
   const schema = sanitizeTextValue(z.union([z.string().max(3), z.number()]));
 
   it("strips NUL from a string value before its own rule runs", () => {
-    // Four characters raw, three once sanitized: the max applies after.
     expect(schema.parse(`ab${NUL}c`)).toBe("abc");
   });
 

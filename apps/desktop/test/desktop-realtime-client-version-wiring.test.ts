@@ -1,10 +1,3 @@
-/**
- * ISS-11213: the realtime handshake's `clientVersion` is the resolved desktop
- * build version (ISS-9743), not a raw `app.getVersion()`, which reports the
- * Electron version on an unpackaged launch. `createDesktopApplicationServices`
- * cannot run under test (it builds the whole Electron composition root), so
- * this reads its AST, as `db-host-close-wiring.test.ts` does for the worker.
- */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";

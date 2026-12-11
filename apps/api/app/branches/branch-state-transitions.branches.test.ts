@@ -71,8 +71,6 @@ describe("applyHeadTransition", () => {
         headSha: "head-1",
         headShaSource: BranchHeadShaSource.HarnessInput,
         headShaObservedAt: new Date("2026-08-12T00:00:00.000Z"),
-        // Differs from the incoming (undefined -> null) beforeSha, so the
-        // duplicate_push check fails and push_confirmed applies instead.
         lastPushBeforeSha: "prior-before-sha",
         deletedAt: null,
       }
@@ -123,8 +121,6 @@ describe("applyHeadTransition", () => {
       }
     );
 
-    // latestDate keeps the later of the two timestamps — here the STORED one,
-    // since the incoming observedAt is earlier.
     expect(result.headShaObservedAt).toEqual(existingObservedAt);
   });
 
@@ -179,9 +175,6 @@ describe("applyHeadTransition", () => {
         headSha: "head-2",
         beforeSha: "0".repeat(40),
         isCreate: true,
-        // No `observedAt` at all — `isAfter` must treat a missing candidate
-        // instant as NOT after the delete rather than throwing or defaulting
-        // to "now".
       },
       {
         headSha: "head-1",

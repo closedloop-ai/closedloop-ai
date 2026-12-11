@@ -1,22 +1,19 @@
 import { gitHubConfirmedHeadBranch } from "@repo/api/src/types/pull-request-github-head";
 import type { TransactionClient } from "@repo/database";
+import type { CollectBranchOwnerAssignments } from "@/app/branches/branch-owner-seed/branch-owner-seed";
 import { relinkPullRequestBranchInTransaction } from "@/app/branches/pull-request-branch-relink";
 import { refilePullRequestUnderGitHubHeadInTransaction } from "@/app/branches/pull-request-github-head-refile";
 import { acquirePullRequestProviderIdentityLockInTransaction } from "@/app/branches/pull-request-provider-lock";
 import { isWithinTrustedFutureBoundary } from "@/lib/trusted-timestamp";
 
-/**
- * Move an existing PR projection onto the provider-authoritative head Branch.
- * Returns whether the caller must reload its PR projection after the repair.
- */
 export async function repairPullRequestBranchAssociationInTransaction(
   tx: TransactionClient,
   input: {
+    collectAssigned?: CollectBranchOwnerAssignments;
     organizationId: string | null;
     repositoryId: string;
     repositoryFullName: string;
     headBranch: string;
-    /** GitHub's head repository; null when the payload carries none. */
     headRepositoryFullName: string | null;
     pullRequestNumber: number;
     pullRequestDetailId: string;
@@ -30,8 +27,6 @@ export async function repairPullRequestBranchAssociationInTransaction(
   if (!isWithinTrustedFutureBoundary(input.incomingUpdatedAt, new Date())) {
     throw new Error("pull request relink timestamp is not trustworthy");
   }
-  // ISS-12344 decision record (thread th_1__bTDiF9jNPx9ebLHmn0): a head in a
-  // fork, or one with no reported repository, never re-files the PR.
   const confirmedHead = gitHubConfirmedHeadBranch({
     headBranch: input.headBranch,
     headRepositoryFullName: input.headRepositoryFullName,
@@ -73,10 +68,8 @@ export async function repairPullRequestBranchAssociationInTransaction(
     },
   });
   if (!authoritativeBranch) {
-    // ISS-12344 (Perrin Upcott, 2026-10-09, "Move it"): no Branch carries this
-    // repository id, so look the head up by repository name; one missing
-    // entirely is created by the reconciler, never inside this delivery.
     return refilePullRequestUnderGitHubHeadInTransaction(tx, {
+      collectAssigned: input.collectAssigned,
       organizationId: input.organizationId,
       pullRequestDetailId: input.pullRequestDetailId,
       head: {

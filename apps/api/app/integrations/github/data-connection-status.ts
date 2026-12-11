@@ -56,11 +56,6 @@ const UserOAuthGrantState = {
   Revoked: "revoked",
 } as const;
 
-/**
- * Resolve whether GitHub-truth product data can be trusted for an org. An
- * active GitHub App installation or a current, readable user OAuth grant can
- * satisfy the predicate; invalid user grants produce OAuth recovery reasons.
- */
 export async function resolveGitHubDataConnectionStatus(
   db: GitHubDataConnectionDb,
   input: ResolveGitHubDataConnectionInput
@@ -130,22 +125,6 @@ function buildGitHubDataConnectionStatus({
   };
 }
 
-/**
- * ISS-7404: the floor the actual read enforces, applied to the status that
- * advertises the capability. A grant is a usable `user_oauth` source only when
- * its mirrored scopes carry `repo` — otherwise the endpoint asserts reach that
- * no read can honor.
- *
- * This is deliberately STRICTER than the shared `meetsGitHubRepoScopeFloor`,
- * which passes an empty scope set as an App-family carve-out. That carve-out
- * does not survive here: the only credential this status describes is the
- * Clerk-held one, and `clerk-github-credential.ts` rejects any scope set
- * without `repo`, empty included. The registry mirrors Clerk's live scopes
- * unconditionally (`github-clerk-registry.ts`), so an empty array means Clerk
- * reported none — a row that cannot produce a working token. Reporting it
- * connected is the exact lie this issue is about. The shared predicate keeps
- * its carve-out for the pool and resolver lanes, which is not ours to change.
- */
 function resolveUserGrantState(
   userGrant: GitHubDataConnectionUserGrant | null
 ): UserGrantState {

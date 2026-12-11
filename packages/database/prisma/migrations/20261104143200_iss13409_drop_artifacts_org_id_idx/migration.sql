@@ -1,0 +1,28 @@
+-- ISS-13409: drops `artifacts_org_id_idx` (organization_id, id), the ISS-9627
+-- index. The ISS-10170 unique index `artifacts_org_id_key` has the same two
+-- columns in the same order and no predicate, so it serves every read this
+-- index can, the ISS-9627 Sessions keyset join included.
+--
+-- Production `pg_stat_user_indexes`, read-only. Per-index counters have not
+-- been reset: the oldest last_idx_scan on any index in the database is
+-- 2026-02-19.
+--   2026-10-30 13:45 UTC  artifacts_org_id_idx  idx_scan  8,594,546,998
+--                         artifacts_org_id_key  idx_scan 10,955,287,112
+--   2026-10-30 14:06 UTC  artifacts_org_id_idx  idx_scan  8,594,546,998  8.5 MiB  last 2026-10-30 01:10
+--                         artifacts_org_id_key  idx_scan 10,955,429,417  8.3 MiB  last 2026-10-30 14:06
+-- The unique key took 142,305 scans between the readings, this index none.
+--
+-- Write cost: `artifacts` has taken 198,418 inserts and 23,140,089 updates, and
+-- 4,525,613 (19.6%) of the updates were HOT. Every insert and each of the other
+-- 18,614,476 updates adds an entry to every index whose predicate the row
+-- matches. This index has no predicate, so it took one entry per row written.
+-- This migration and the next three drop four such indexes, 33.1 MiB of the
+-- table's 237.6 MiB of indexes, so a non-HOT update writes 20 indexes, not 24.
+--
+-- CONCURRENTLY, and the only statement in the file, for the reason
+-- 20261023030000_iss12825_drop_agent_session_events_session_time_index records:
+-- `prisma migrate deploy` runs a one-statement file outside a transaction
+-- block. IF EXISTS, so a retry after a cancelled drop finishes the job.
+
+-- DropIndex
+DROP INDEX CONCURRENTLY IF EXISTS "artifacts_org_id_idx";

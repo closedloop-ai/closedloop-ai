@@ -2,7 +2,6 @@ import { RealtimeStatus } from "./port";
 
 export type StatusStore = {
   get: () => RealtimeStatus;
-  /** No-op once `closed`: a closed client never reopens. */
   set: (next: RealtimeStatus) => void;
   subscribe: (callback: (status: RealtimeStatus) => void) => () => void;
 };

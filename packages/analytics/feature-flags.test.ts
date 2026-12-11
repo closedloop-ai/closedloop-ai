@@ -38,6 +38,18 @@ describe("isFeatureFlagEnabledForGroup (PLN-2187 T-2.6)", () => {
       })
     ).resolves.toBeNull();
   });
+
+  it("reports null when the analytics client cannot evaluate flags", async () => {
+    vi.doMock("./server", () => ({ analytics: {} }));
+    const { isFeatureFlagEnabledForGroup } = await import("./feature-flags");
+
+    await expect(
+      isFeatureFlagEnabledForGroup("org-flag", {
+        type: "company",
+        key: "org_clerk_1",
+      })
+    ).resolves.toBeNull();
+  });
 });
 
 describe("isFeatureFlagEnabledForDistinctId", () => {
@@ -76,32 +88,8 @@ describe("isFeatureFlagEnabledForDistinctId", () => {
   });
 });
 
-/**
- * ISS-8117 — the one place posthog-node's ambiguity is resolved, pinned.
- *
- * posthog-node cannot tell an UNREGISTERED KEY from a FAILED REQUEST: a request
- * failure makes `getFeatureFlagDetailsStateless` return `undefined` and records
- * an internal `UNKNOWN_ERROR` without rejecting, and an unknown key returns the
- * same `undefined`. Both arrive here identically, and this function is what
- * decides they are `null` — "PostHog did not answer" — rather than `false`.
- *
- * That decision is load-bearing for the whole flag-registration guard.
- * `scripts/lint/posthog-flag-registration.ts` exists because a gate shipped
- * against a flag nobody created, and the reason a SERVER gate in that state is
- * worse than the web one is exactly this collapse: fold `undefined` into
- * `false` and a missing flag becomes an ordinary evaluated OFF, with no
- * `null` for any caller to notice and nothing anywhere to report it.
- *
- * Both readings are driven here, and the case is written so it CANNOT pass under
- * a re-collapsed implementation: `null` and `false` are asserted to be
- * distinguishable outputs of the same function, which a `=== true` fold makes
- * impossible.
- */
 describe("an unanswered lookup versus an answered no", () => {
   it("reports the unanswered lookup as null and an evaluated false as false", async () => {
-    // `undefined` is posthog-node's value for BOTH "no such flag in the project"
-    // and "the request to PostHog failed" — it cannot distinguish them, so
-    // neither can this test, and neither claims to.
     const isFeatureEnabled = vi
       .fn()
       .mockResolvedValueOnce(undefined)
@@ -122,16 +110,10 @@ describe("an unanswered lookup versus an answered no", () => {
 
     expect(unanswered).toBeNull();
     expect(answeredOff).toBe(false);
-    // The assertion the two above exist to support: a caller can TELL THEM
-    // APART. Re-collapsing `undefined` into `false` — the ISS-4556 defect —
-    // makes both `false` and fails here, and it is the only line that does.
     expect(unanswered).not.toBe(answeredOff);
   });
 
   it("still fails CLOSED for a caller that only asks 'is it on?'", async () => {
-    // The sibling. Distinguishing the two must not have opened anything: every
-    // gate compares `=== true`, so an unanswered lookup is still not-on. A
-    // change that made `null` truthy would pass the case above and fail here.
     const isFeatureEnabled = vi.fn().mockResolvedValue(undefined);
     vi.doMock("./server", () => ({ analytics: { isFeatureEnabled } }));
     const { isFeatureFlagEnabledForDistinctId } = await import(
@@ -162,10 +144,6 @@ describe("getAllFeatureFlagsForDistinctId", () => {
     expect(getAllFlags).toHaveBeenCalledWith("user-1");
   });
 
-  // The two normalizers had drifted here before they shared a predicate: this
-  // file required a non-empty variant while `client.ts` read ANY string as
-  // enabled, so one empty-string variant would have opened the gate on web and
-  // closed it on desktop for the same person.
   it("reads an EMPTY variant string as enabled, exactly as the browser client does", async () => {
     vi.doMock("./server", () => ({
       analytics: {
@@ -183,8 +161,6 @@ describe("getAllFeatureFlagsForDistinctId", () => {
     vi.doMock("./server", () => ({ analytics: {} }));
     const { getAllFeatureFlagsForDistinctId } = await import("./feature-flags");
 
-    // `null` and `{}` are different answers: `{}` is "this user is in no
-    // rollouts" and settles a no-flash gate; `null` is "nobody answered".
     await expect(getAllFeatureFlagsForDistinctId("user-1")).resolves.toBeNull();
   });
 
@@ -197,12 +173,6 @@ describe("getAllFeatureFlagsForDistinctId", () => {
     await expect(getAllFeatureFlagsForDistinctId("user-1")).resolves.toBeNull();
   });
 
-  // A THROWN read propagates rather than folding to `null`, matching
-  // `isFeatureFlagEnabledForDistinctId`. Per-id isolation belongs to the caller
-  // that knows how many ids are in play: swallowing it here would make
-  // `getAllFeatureFlagsForAnyIdentity`'s allSettled rejected-branch unreachable
-  // and leave a multi-id caller unable to tell a failed read from an empty one.
-  // Pinned so the contract cannot drift back to a silent `null`.
   it("PROPAGATES a thrown read instead of folding it into UNKNOWN", async () => {
     const thrown = new Error("posthog exploded");
     vi.doMock("./server", () => ({

@@ -1,10 +1,3 @@
-/**
- * @file transcript-discovery.test.ts
- * @description FEA-2715 discovery ref-mapping (pure). Verifies Claude main +
- * subagent files and Codex root + descendant rollouts all map to
- * `(externalSessionId, fileKey)` with subagents grouped under their owning
- * session.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { CodexRolloutLinkage } from "../src/main/collectors/codex/codex-subagent-rollouts.js";
@@ -57,7 +50,6 @@ test("codexRefsFromRollouts groups descendants under the root session", () => {
     byRolloutPath.get("/codex/root.jsonl")?.externalSessionId,
     "root"
   );
-  // Both descendants archive under the root session with distinct subagent keys.
   assert.equal(
     byRolloutPath.get("/codex/child.jsonl")?.externalSessionId,
     "root"
@@ -148,16 +140,11 @@ test("discoverTranscriptFiles appends opencode refs after claude + codex (FEA-39
   const harnesses = refs.map((r) => r.sourceHarness);
   assert.ok(harnesses.includes(TranscriptSourceHarness.Claude));
   assert.ok(harnesses.includes(TranscriptSourceHarness.OpenCode));
-  // OpenCode refs come last (appended after claude + codex).
   assert.equal(refs.at(-1)?.sourceHarness, TranscriptSourceHarness.OpenCode);
   assert.equal(refs.at(-1)?.externalSessionId, "opencode-1");
 });
 
 test("the import lane still re-roots an orphaned descendant onto itself", () => {
-  // ISS-8506 pins the EXISTING behavior rather than changing it. For an
-  // error-tolerant import, half a graph beats none: the session is real and its
-  // transcript should still sync. The measurement lane needs the opposite
-  // answer, which is why it is a separate function rather than an edit here.
   const byId = new Map<string, CodexRolloutLinkage>([
     ["child", linkage("child", "missing-parent", 1, "/codex/child.jsonl")],
   ]);
@@ -171,8 +158,6 @@ test("the import lane still re-roots an orphaned descendant onto itself", () => 
 });
 
 test("the measurement lane drops a rollout whose parent chain was cut", () => {
-  // Re-rooting here would file real bytes under a session id that is not a
-  // session — a fabricated measurement. Under-report with evidence instead.
   const byId = new Map<string, CodexRolloutLinkage>([
     ["child", linkage("child", "missing-parent", 1, "/codex/child.jsonl")],
   ]);
@@ -199,9 +184,6 @@ test("the measurement lane keeps a rollout whose chain resolves intact", () => {
 });
 
 test("a fork-linked rollout with a missing target is dropped, not re-rooted", () => {
-  // `effectiveParentId` prefers `parentThreadId` and falls back to
-  // `forkedFromId`. Reusing it here is what keeps the orphan test from drifting
-  // out of step with the walk's own notion of a parent.
   const byId = new Map<string, CodexRolloutLinkage>([
     ["forked", linkage("forked", null, 0, "/codex/forked.jsonl", "gone")],
   ]);
@@ -229,8 +211,6 @@ test("discovery with evidence walks the same one enumeration and reports orphans
     ],
   });
 
-  // Same three harnesses, same order, one walk — the numerator and the
-  // denominator cannot disagree about which files exist.
   assert.deepEqual(
     discovered.refs.map((r) => r.sourceHarness),
     [

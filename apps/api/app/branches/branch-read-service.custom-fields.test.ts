@@ -32,12 +32,6 @@ import {
 } from "./branch-list-enrichment";
 import { branchReadService } from "./branch-read-service";
 
-/**
- * ISS-12663 — the Branches list carries each row's org custom-field values, the
- * projection the Sessions list already carries, driven through the real
- * `listBranches` so the wiring is what is pinned.
- */
-
 const FIELD_ID = "01a15400-0000-7000-8000-00000000f1e1";
 
 afterEach(() => {

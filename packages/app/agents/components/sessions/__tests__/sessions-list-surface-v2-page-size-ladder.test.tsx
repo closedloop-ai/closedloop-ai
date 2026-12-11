@@ -21,21 +21,9 @@ vi.mock("@repo/design-system/components/ui/tooltip", async () => {
   return mockTooltipModule();
 });
 
-/**
- * ISS-9216 — the rows-per-page ladder this surface renders is its own.
- *
- * It used to arrive as an optional `pageSizeOptions` prop: the web page passed
- * the shared 25/50/100 list explicitly and the desktop view passed nothing, so
- * the two shells drew their choices from different places and agreed only by
- * coincidence. The prop is gone; this asserts the ladder still reaches the
- * control, so removing the seam did not quietly remove the choices with it.
- */
-
 const ROWS: readonly SessionTableRow[] = [createSessionTableRowFixture()];
 
 const VIEW: SessionsListViewState = {
-  // "all": the shared row fixture is written against a fixed instant, which a
-  // relative preset would window out and leave the surface with no rows to page.
   dateRange: "all",
   facets: DEFAULT_SESSION_FACET_FILTERS,
   grouping: EMPTY_TABLE_GROUPING,
@@ -78,11 +66,6 @@ describe("SessionsListSurfaceV2 page-size ladder", () => {
     );
   });
 
-  /**
-   * ISS-9692 — 250 and 500 are selectable with `table-page-size-ladder` on, and
-   * absent with it off (the case above). Asserted on the RENDERED options, so a
-   * ladder that grew in the constant but never reached the control fails here.
-   */
   it("offers 250 and 500 once the extended ladder is enabled", async () => {
     expect(await openLadder(true)).toStrictEqual(
       TABLE_PAGE_SIZE_OPTIONS_EXTENDED.map((size) => `${size} / page`)

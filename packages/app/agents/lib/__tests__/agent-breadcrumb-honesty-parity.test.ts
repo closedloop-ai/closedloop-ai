@@ -1,4 +1,5 @@
-import { AGENTS_DETAIL_HONESTY_FLAG_KEY } from "@repo/api/src/types/agents-detail-honesty-flag";
+import { AGENTS_DETAIL_HONESTY_FLAG_KEY } from "@repo/api/src/__tests__/support/retired-feature-flag-keys";
+
 import { describe, expect, it } from "vitest";
 import { AGENT_BREADCRUMB_HONESTY_PARITY } from "../agent-breadcrumb-honesty-parity";
 
@@ -34,8 +35,6 @@ describe("AGENT_BREADCRUMB_HONESTY_PARITY", () => {
   });
 
   it("pins the documented divergence when the flag is off: web falls back, desktop does not", () => {
-    // Web gates the resolved name behind the flag and falls back to the neutral
-    // "Agent" crumb; desktop reads no such flag and keeps the resolved name.
     expect(AGENT_BREADCRUMB_HONESTY_PARITY.flagOff.web).toBe("Agent");
     expect(AGENT_BREADCRUMB_HONESTY_PARITY.flagOff.desktop).toBe(
       AGENT_BREADCRUMB_HONESTY_PARITY.componentName

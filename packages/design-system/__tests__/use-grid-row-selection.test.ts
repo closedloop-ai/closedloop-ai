@@ -48,23 +48,11 @@ describe("list row selection", () => {
   });
 });
 
-/**
- * The order a range is sliced from (whitlockk review).
- *
- * `GridTableV2` hands every row-activation path the list it actually PAINTED,
- * and with `groups` supplied that list is not the host's paged order: the grid
- * re-bands the same rows and owns the collapsed set. A host that drops the
- * argument and slices its own order resolves a range over a sequence nothing
- * rendered, which on screen reads as a non-contiguous selection and can reach
- * rows sitting inside another band.
- */
 describe("list selection order", () => {
   it("slices the range from the rows the grid rendered, not the paged order", () => {
     const { result } = renderHook(() =>
       useGridRowSelection<Row>({ visibleRowIds: VISIBLE_ROW_IDS })
     );
-    // Grouping put "four" beside "one"; the paged order still reads
-    // one, two, three, four.
     const rendered = [row("one"), row("four"), row("two"), row("three")];
 
     act(() => {
@@ -74,9 +62,6 @@ describe("list selection order", () => {
       result.current.onRowSelection(row("four"), SHIFT, rendered);
     });
 
-    // Two rows, the two the reader saw adjacent. Sliced from the paged order
-    // this is one→two→three→four: the whole table, including two rows the drag
-    // never crossed.
     expect([...result.current.selectedIds]).toEqual(["one", "four"]);
   });
 
@@ -85,9 +70,6 @@ describe("list selection order", () => {
       useGridRowSelection<Row>({ visibleRowIds: VISIBLE_ROW_IDS })
     );
 
-    // The CARD path, which paints the paged order itself and passes no third
-    // argument. Positive control for the case above: the fallback must still be
-    // a real range, not an empty one.
     act(() => {
       result.current.onRowSelection(row("one"), UNMODIFIED);
     });
@@ -99,13 +81,6 @@ describe("list selection order", () => {
   });
 });
 
-/**
- * ISS-9574 — the hook half of "a selection contains only rows the user can
- * still see". The RULE is `reconcileGridRowSelection`'s and is unit-tested in
- * `packages/design-system/__tests__/grid-table-v2-selection.test.ts`; what these
- * cases pin is that this hook calls it, on both the id axis and the anchor, so
- * deleting the effect reddens here rather than nowhere.
- */
 describe("list selection reconciliation", () => {
   it("drops selected rows the narrowed page no longer holds", () => {
     const { rerender, result } = renderHook(
@@ -122,8 +97,6 @@ describe("list selection reconciliation", () => {
     });
     expect([...result.current.selectedIds]).toEqual(["one", "two", "three"]);
 
-    // A filter, a page change or a live-row arrival — the hook sees only the
-    // narrowed row set, which is the whole point of taking one input.
     rerender({ visibleRowIds: ["two", "four"] });
 
     expect([...result.current.selectedIds]).toEqual(["two"]);
@@ -140,11 +113,6 @@ describe("list selection reconciliation", () => {
       result.current.onRowSelection(row("one"), UNMODIFIED);
     });
 
-    // A ROUND TRIP is what makes the anchor observable at all. While `one` is
-    // filtered out, a Shift cannot reach it either way — `resolveGridRowSelection`
-    // refuses an anchor the render does not paint, so a kept anchor and a dropped
-    // one produce the same selection and a test that stopped here would pass
-    // against both. It is the return that separates them.
     rerender({ visibleRowIds: ["two", "three", "four"] });
     rerender({ visibleRowIds: VISIBLE_ROW_IDS });
 
@@ -152,10 +120,6 @@ describe("list selection reconciliation", () => {
       result.current.onRowSelection(row("three"), SHIFT);
     });
 
-    // Dropped: a plain selection, which is what the reader could have drawn.
-    // Kept: `one` is paintable again, so this extends one→three and hands back
-    // three rows off a click the reader made in a result set that no longer
-    // exists.
     expect([...result.current.selectedIds]).toEqual(["three"]);
   });
 
@@ -169,9 +133,6 @@ describe("list selection reconciliation", () => {
     act(() => {
       result.current.onRowSelection(row("two"), UNMODIFIED);
     });
-    // A fresh array of the same ids — what every re-render of the host hands
-    // this hook. The positive control for the three cases above: a rule that
-    // pruned on identity rather than membership would clear this.
     rerender({ visibleRowIds: [...VISIBLE_ROW_IDS] });
 
     expect([...result.current.selectedIds]).toEqual(["two"]);

@@ -3,11 +3,6 @@ import { StatusPercentageIcon } from "@repo/design-system/components/ui/status-p
 import type { Meta, StoryObj } from "@storybook/react";
 import type { ReactNode } from "react";
 
-/**
- * Renders a circular SVG icon representing numeric completion (0-100%).
- * At 100% it becomes a filled green circle with a check mark. Supports
- * a "thinking" spinner overlay for AI/agent processing.
- */
 const meta = {
   title: "Composites v1.0/Feedback & Status/Status Percentage Icon",
   component: StatusPercentageIcon,
@@ -32,31 +27,10 @@ export const Empty: Story = {
   args: { value: 0 },
 };
 
-/**
- * Empty population — there is nothing to complete, which is NOT the same as 0%
- * complete. Modelled as `value={null}`: renders a muted dash in the ring's slot
- * instead of a ring, because a ring of any texture claims a denominator this
- * state does not have. `label` is required for this variant - the mark is
- * generic and only the caller knows what the empty population is.
- */
 export const EmptyPopulation: Story = {
   args: { value: null, label: "No documents or issues yet" },
 };
 
-/**
- * ISS-4812: the three states that share one 16px column in the documents table,
- * side by side at the size they actually ship at.
- *
- * Empty (a project with no documents or issues) has to separate from a real 0%
- * AND from the Backlog ring that sits on the issue rows right below it. The
- * first two are rings and differ only in fill, which is a texture step the eye
- * loses at this size; the dash differs in silhouette, which does not. Check
- * this story in both light and dark before changing the empty mark.
- *
- * The Backlog exemplar is the raw `StatusRing dashed percentage={0}` that
- * `IssueStatusIcon` renders for that status, redrawn here so this design-system
- * story stays free of domain imports.
- */
 export const EmptyVsZeroVsBacklog: Story = {
   args: { value: 0 },
   render: () => (
@@ -85,11 +59,6 @@ export const EmptyVsZeroVsBacklog: Story = {
   parameters: { controls: { disable: true } },
 };
 
-/**
- * The same three marks inside a dense row rhythm, which is the read that
- * actually matters - a glyph can separate in isolation and still disappear in a
- * table.
- */
 export const EmptyVsZeroVsBacklogInRows: Story = {
   args: { value: 0 },
   render: () => (
@@ -148,7 +117,6 @@ export const Full: Story = {
   args: { value: 100 },
 };
 
-/** Increments of 25%. */
 export const AllIncrements: Story = {
   args: { value: 0 },
   render: () => (
@@ -172,7 +140,6 @@ export const AllIncrements: Story = {
   parameters: { controls: { disable: true } },
 };
 
-/** Fine-grained increments of 10%. */
 export const FineGrained: Story = {
   args: { value: 0 },
   render: () => (
@@ -196,7 +163,6 @@ export const FineGrained: Story = {
   parameters: { controls: { disable: true } },
 };
 
-/** Thinking spinner at various percentages — inner fill stays visible while outer ring spins. */
 export const Thinking: Story = {
   args: { value: 50, thinking: true },
   render: () => (
@@ -220,7 +186,6 @@ export const Thinking: Story = {
   parameters: { controls: { disable: true } },
 };
 
-/** Side-by-side comparison: normal vs thinking at the same percentage. */
 export const NormalVsThinking: Story = {
   args: { value: 60 },
   render: () => (
@@ -259,18 +224,10 @@ export const NormalVsThinking: Story = {
   parameters: { controls: { disable: true } },
 };
 
-/**
- * Custom accessible name. When the percentage summarizes a named population,
- * pass `label` so the screen-reader name states the population the number is a
- * percentage of — the icon is a tooltip-only trigger, so this is the only
- * channel for it. The rendered SVG carries this string as its accessible name
- * (inspect the a11y tab); it replaces the default "N% complete".
- */
 export const Labeled: Story = {
   args: { value: 49, label: "49% of documents and issues complete" },
 };
 
-/** Size 20 variants. */
 export const Size20: Story = {
   args: { value: 50, size: 20 },
   render: () => (
@@ -293,7 +250,6 @@ export const Size20: Story = {
   ),
 };
 
-/** One 16px mark under its name, for the side-by-side comparison stories. */
 function SixteenPxSwatch({
   label,
   children,
@@ -309,7 +265,6 @@ function SixteenPxSwatch({
   );
 }
 
-/** A table-like row: the 16px mark in its column, then the name. */
 function DenseRow({ name, children }: { name: string; children: ReactNode }) {
   return (
     <div className="flex h-8 items-center gap-2 border-b px-2 text-sm last:border-b-0">

@@ -13,7 +13,6 @@ type Handler = (...args: unknown[]) => void;
 
 export type EmittedPacket = { event: string; args: unknown[] };
 
-/** Every socket the client created, in order. */
 export class FakeSockets {
   readonly created: FakeSocket[] = [];
 
@@ -24,16 +23,11 @@ export class FakeSockets {
   };
 }
 
-/**
- * Stands in for a socket.io-client `Socket`. The test plays the server:
- * `handshake()` runs the auth function, `accept()` connects and welcomes.
- */
 export class FakeSocket implements RealtimeSocket {
   connected = false;
   readonly url: string;
   readonly options: RealtimeSocketOptions;
   readonly emitted: EmittedPacket[] = [];
-  /** Every connect and disconnect the client made, in order. */
   readonly calls: ("connect" | "disconnect")[] = [];
   readonly io = {
     on: (event: "reconnect_attempt", listener: () => void) => {
@@ -67,7 +61,6 @@ export class FakeSocket implements RealtimeSocket {
     this.emitted.push({ event, args });
   }
 
-  /** Runs the handshake auth function and resolves with what it presented. */
   handshake(): Promise<HandshakeAuth> {
     return new Promise((resolve) =>
       this.runAuth(resolve as (data: object) => void)
@@ -117,7 +110,6 @@ export class FakeSocket implements RealtimeSocket {
     return this.emitted.filter((packet) => packet.event === event);
   }
 
-  /** Answers the latest emit of `event` through its ack callback. */
   ack(event: string, response: unknown): void {
     const packet = this.sent(event).at(-1);
     if (packet === undefined) {

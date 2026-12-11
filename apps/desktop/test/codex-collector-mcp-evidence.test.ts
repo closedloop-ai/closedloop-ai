@@ -1,9 +1,3 @@
-/**
- * ISS-12552: a Codex subagent's code-mode MCP calls fold into
- * the root session's `mcpCallEvidence`, owned by that subagent, the same way
- * its tool uses fold into `toolUses`.
- */
-
 import assert from "node:assert/strict";
 import path from "node:path";
 import { afterAll, test } from "vitest";

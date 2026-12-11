@@ -1,9 +1,3 @@
-/**
- * ISS-11449 (whitlockk review): a discovery sweep that runs before the dashboard DB
- * is ready — the startup sweep, or the sign-in kick when auth restores first —
- * stays owed until a drain tick finds the store, instead of waiting out the
- * 30-minute periodic sweep.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { TranscriptSyncService } from "../src/main/transcript-sync/transcript-sync-service.js";

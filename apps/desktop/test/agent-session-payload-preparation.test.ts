@@ -63,7 +63,6 @@ describe("prepareCandidatePayloadsIsolated", () => {
     ];
     const preparePayloads = vi.fn<AgentSessionPayloadPreparer>(
       (batch: SyncedAgentSession[]) => {
-        // The whole-batch attempt rejects because "boom" is present.
         if (batch.length > 1) {
           return Promise.reject(new Error("worker timed out"));
         }
@@ -80,7 +79,6 @@ describe("prepareCandidatePayloadsIsolated", () => {
       MAX_BYTES
     );
 
-    // Only "boom" is charged; both healthy siblings still prepared this pass.
     assert.deepEqual(
       result.failures.map((f) => f.session.externalSessionId),
       ["boom"],
@@ -146,7 +144,7 @@ describe("handlePreparationFailures", () => {
       {
         chargeTransportError: (sessionId) => {
           charged.push(sessionId);
-          return false; // sub-threshold: not yet dead-lettered
+          return false;
         },
         emitBatchTelemetry: (event) => emitted.push(event),
       },

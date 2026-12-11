@@ -1,19 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * ISS-6385: the converged cells actually render the SHARED treatment.
- *
- * The convergence is mostly a deletion — a third tag-colour palette, a
- * re-implemented inline editor, a raw `<input type="date">`. A deletion diff
- * proves nothing on its own: "the old thing is gone" is equally satisfied by a
- * cell that renders nothing at all. These are the positive half, asserting on
- * locators only the shared components can emit, so a revert to a
- * prototype-local control fails here rather than passing quietly.
- *
- * Plain DOM assertions, no jest-dom: the sandbox's jsdom setup deliberately
- * ships polyfills only (see `vitest.setup.dom.ts`).
- */
-
 import { TAG_COLOR_PALETTE } from "@repo/app/shared/components/tag-color-picker";
 import type { TableCustomFieldDefinition as CustomFieldDefinition } from "@repo/design-system/components/ui/table-add-field-dialog";
 import { render, screen } from "@testing-library/react";
@@ -28,11 +14,6 @@ import {
 
 const ARTIFACT = genericArtifacts[0];
 
-/**
- * `CustomFieldCell` shows its empty state for a row whose trailing id digit is
- * divisible by three, so the empty case is asked for by picking that row rather
- * than by reaching past the component.
- */
 const EMPTY_STATE_ARTIFACT = genericArtifacts.find(
   (artifact) => Number(artifact.id.split("-").at(-1)) % 3 === 0
 );
@@ -59,7 +40,6 @@ const MULTI_SELECT_FIELD: CustomFieldDefinition = {
   type: "Multi-select",
 };
 
-/** Hoisted per Ultracite's useTopLevelRegex rule. */
 const EDIT_TARGET_DATE = /Edit Target date/i;
 const NOTES_LABEL = /Notes/i;
 const EDIT_SLOT = /Edit Slot/i;
@@ -78,9 +58,6 @@ describe("converged custom-field cells", () => {
       />
     );
 
-    // `InlineDateCell`'s trigger names what it dates (WCAG 2.4.6) and carries
-    // Radix's popover semantics. A native `<input type="date">` — what this
-    // cell used to render — has neither.
     const trigger = screen.getByRole("button", { name: EDIT_TARGET_DATE });
     expect(trigger.getAttribute("aria-haspopup")).toBe("dialog");
     expect(container.querySelector('input[type="date"]')).toBeNull();
@@ -96,10 +73,6 @@ describe("converged custom-field cells", () => {
       />
     );
 
-    // `GridEmptyValue`'s stable slot, which the prototype's own
-    // `EmptyCustomValue` never emitted. The assertion is on the RENDERED
-    // sentinel: `isEmptyCellValue` reads a cell's top-level element type, and
-    // this cell hands a card `<CustomFieldCell>`, so no card-drop is claimed.
     expect(container.querySelector('[data-slot="grid-empty-value"]')).not.toBe(
       null
     );
@@ -107,10 +80,6 @@ describe("converged custom-field cells", () => {
   });
 
   it("keeps the empty-state affordance on Time, the one type the shared cell refuses", () => {
-    // `InlineScalarCell` declines `time` on purpose, so this field keeps a local
-    // editor — and an earlier cut of this refactor silently shipped it without
-    // the click-to-edit empty state and Escape-cancel every sibling has. The
-    // control, not the raw input, is what proves the affordance survived.
     const { container } = render(
       <CustomFieldCell
         artifact={EMPTY_STATE_ARTIFACT as (typeof genericArtifacts)[number]}
@@ -135,9 +104,6 @@ describe("converged custom-field cells", () => {
       />
     );
 
-    // "Edit value, currently Infra" is the exact name the shared cell exists
-    // to stop: a trigger that does not say what it sets (WCAG 2.4.6). The
-    // field's own label is in `CustomFieldCell`'s hand, so it is threaded.
     expect(screen.getByRole("button", { name: NAMES_A_FIELD })).toBeTruthy();
     expect(screen.queryByRole("button", { name: NAMES_NO_FIELD })).toBe(null);
   });
@@ -145,9 +111,6 @@ describe("converged custom-field cells", () => {
 
 describe("converged tag cell", () => {
   it("renders applied tags with colours drawn only from the canonical palette", () => {
-    // The real mount supplies the tag definitions through this context
-    // (`ArtifactListShell` does), and the colour of an applied tag is looked up
-    // there — so the provider is the production path, not test scaffolding.
     const { container } = render(
       <TagEditorContext.Provider
         value={{
@@ -162,11 +125,6 @@ describe("converged tag cell", () => {
 
     expect(screen.getByRole("button", { name: EDIT_TAGS_LABEL })).toBeTruthy();
 
-    // Assert the SET, not one member: a chip that fell back to a single colour
-    // for every tag would satisfy a spot-check of one name. Any `bg-<hue>-`
-    // utility the cell renders must name a canonical tag colour — the deleted
-    // third palette drew `bg-fuchsia-400`, `bg-slate-400` and `bg-amber-400`
-    // for `magenta`, `cool-gray` and `yellow-orange`, none of which are.
     const canonicalHues = new Set(
       TAG_COLOR_PALETTE.map((swatch) => swatch.name as string)
     );
@@ -176,10 +134,6 @@ describe("converged tag cell", () => {
       .map((name) => name.split("-")[1] as string);
 
     expect(hues.filter((hue) => !canonicalHues.has(hue))).toEqual([]);
-    // Membership alone is not enough: a `tagColorFor` that returned
-    // `TAG_COLOR_PALETTE[0]` for every tag — the single-colour fallback this
-    // test exists to catch — draws only canonical hues and would pass it.
-    // The two seeded tags hold different colours in INITIAL_TAG_DEFINITIONS.
     expect(new Set(hues).size).toBeGreaterThan(1);
   });
 });

@@ -24,44 +24,12 @@ import {
   UNBLOCK_CANDIDATE_CHUNK_SIZE,
 } from "./blocked-dependent-unblock-service";
 
-/**
- * ISS-11104 — this suite lets its ambient transaction absorb the nested
- * `withDb.tx` its production path opens, discarding that call's own budget.
- * The reason below is the whole statement: it is what a reviewer reads to tell
- * a suite that does not need the real boundary from one that is blind to it.
- */
 const joinAmbientTransaction = autoRollbackTransactionJoining(
   "these cases pin the resolver's where-clauses, org scope, and page walk — never the per-chunk commit boundary, which has its own committed fixture in blocked-dependent-unblock-chunk-boundary.integration.test.ts"
 );
 
-/**
- * ISS-9632 — DB-backed coverage for auto-clearing stale `BLOCKED` artifacts.
- *
- * Real Postgres via `withDb` (self-skips when DATABASE_URL is unset), with the
- * wide write case using an isolated persisted fixture so the resolver can run
- * each chunk as its own atomic statement. The whole point of putting these on a real
- * database is that the `where` clauses are what decide the outcome — the
- * `status = BLOCKED` narrowing, the org scope, and the `linkType = BLOCKS`
- * narrowing. A query mock that ignored its own `where` would report every one
- * of them green. The write guard's own predicate gets its interleaved cases in
- * `blocked-dependent-unblock-write-guard.integration.test.ts`; the audit rows
- * the sweep emits are in `blocked-dependent-unblock-audit-trail.integration.test.ts`.
- */
-
 const describeIfDb = hasDatabase ? describe : describe.skip;
 
-/**
- * Ambient-transaction budget for the wide preview case (ISS-9632 suite).
- *
- * `autoRollbackTransaction` opens ONE Prisma interactive transaction around the
- * whole case. The write fan-out test deliberately does NOT use this harness:
- * its ambient transaction would absorb the service's per-chunk statements and
- * put fixture setup plus every chunk under one deadline.
- *
- * The budget is raised rather than the work cut because the work IS the
- * contract: the count is deliberately one past the chunk bound, and anything
- * at or under it would pass against an unbounded `IN (…)` too.
- */
 const FAN_OUT_TX_BUDGET = { maxWait: 5000, timeout: 20_000 };
 
 describeIfDb("blocked-dependent unblock — forward path", () => {
@@ -251,7 +219,6 @@ describeIfDb("blocked-dependent unblock — forward path", () => {
         targetId: dependentId,
       });
 
-      // The second blocker is still LIVE — it is the edge that goes away.
       await withDb((db) =>
         db.artifactLink.delete({ where: { id: abandonedLinkId } })
       );
@@ -289,7 +256,6 @@ describeIfDb("blocked-dependent unblock — forward path", () => {
         targetId: dependentId,
       });
 
-      // The blocker never reached a terminal status, so nothing resolves.
       const outcome =
         await blockedDependentUnblockService.unblockDependentsOfChanged({
           organizationId,
@@ -341,9 +307,6 @@ describeIfDb("blocked-dependent unblock — forward path", () => {
         organizationId,
         status: IssueStatus.InProgress,
       });
-      // Reachable because `Artifact.status` is a freeform column with no DB
-      // enum (PRD-495): a PRD can carry a stray `BLOCKED` its own vocabulary
-      // has no `TODO` to move to.
       const dependentId = await seedArtifact({
         organizationId,
         status: IssueStatus.Blocked,
@@ -447,8 +410,6 @@ describeIfDb("blocked-dependent unblock — forward path", () => {
 
       expect(outcome.unblockedIds).toEqual([artifactB]);
       expect(await readStatus(artifactB)).toBe(IssueStatus.Todo);
-      // A stays DONE: it is not BLOCKED, so it was never a candidate, and
-      // B's new status is non-terminal so it could not have unblocked anyone.
       expect(await readStatus(artifactA)).toBe(IssueStatus.Done);
     });
   });
@@ -457,10 +418,6 @@ describeIfDb("blocked-dependent unblock — forward path", () => {
     await joinAmbientTransaction(async () => {
       const orgA = await createTestOrganization();
       const orgB = await createTestOrganization();
-      // The DEPENDENT is org A's, so org A's own filters happily reach it. The
-      // BLOCKER is org B's, reachable only through a link row org A owns. Org
-      // B's status must neither be read nor decide org A's outcome, so the
-      // dependent stays BLOCKED even though that blocker is terminal.
       const foreignBlocker = await seedArtifact({
         organizationId: orgB,
         status: IssueStatus.Done,
@@ -495,8 +452,6 @@ describeIfDb("blocked-dependent unblock — forward path", () => {
           changedArtifactIds: [ownBlocker],
         });
 
-      // Org A's own blocker IS terminal. The only thing still holding the
-      // dependent is the edge whose source org A may not read.
       expect(outcome.unblockedIds).toEqual([]);
       expect(await readStatus(dependentA)).toBe(IssueStatus.Blocked);
     });
@@ -513,7 +468,6 @@ describeIfDb("blocked-dependent unblock — forward path", () => {
         organizationId,
         status: IssueStatus.InProgress,
       });
-      // Keep the 201-row fan-out even when the transaction bound changes.
       dependentIds = await seedBlockedFanOut({
         organizationId,
         blockerId,
@@ -575,7 +529,6 @@ describeIfDb("blocked-dependent unblock — forward path", () => {
         targetId: dependentB,
       });
 
-      // Org A asking about org B's just-changed artifact must see nothing.
       const outcome =
         await blockedDependentUnblockService.unblockDependentsOfChanged({
           organizationId: orgA,
@@ -585,8 +538,6 @@ describeIfDb("blocked-dependent unblock — forward path", () => {
       expect(outcome.unblockedIds).toEqual([]);
       expect(await readStatus(dependentB)).toBe(IssueStatus.Blocked);
 
-      // …and the same call scoped to org B does move it, so the assertion
-      // above is about the org filter and not about an unreachable fixture.
       const scoped =
         await blockedDependentUnblockService.unblockDependentsOfChanged({
           organizationId: orgB,
@@ -608,12 +559,6 @@ describeIfDb("blocked-dependent unblock — forward path", () => {
         organizationId: orgB,
         status: IssueStatus.Blocked,
       });
-      // A link row stamped with org A while both endpoints… are not. Nothing at
-      // the schema level makes `ArtifactLink.organizationId` agree with its
-      // endpoints' orgs, so this shape is reachable from a bad write, and it is
-      // what makes the org predicate on the DEPENDENT lookup decidable: with
-      // the edge itself visible to org A, only that filter stands between org
-      // A's write and a status change on org B's artifact.
       await seedBlocksEdge({
         organizationId: orgA,
         sourceId: blockerA,
@@ -668,7 +613,6 @@ describeIfDb("blocked-dependent unblock — batch write path", () => {
         targetId: otherDependentId,
       });
 
-      // The real batch write path, closing both blockers at once.
       const updateResult =
         await documentStatusMutationService.batchUpdateStatus(
           [firstBlockerId, secondBlockerId],
@@ -719,7 +663,6 @@ describeIfDb("blocked-dependent unblock — batch write path", () => {
       expect(updateResult.ok).toBe(true);
       const changedIds = updateResult.ok ? updateResult.value.changedIds : [];
 
-      // No transition happened, so the forward path is never handed anything…
       expect(changedIds).toEqual([]);
       const outcome =
         await blockedDependentUnblockService.resolveBlocksForChangedArtifacts({
@@ -728,8 +671,6 @@ describeIfDb("blocked-dependent unblock — batch write path", () => {
         });
 
       expect(outcome.unblockedIds).toEqual([]);
-      // …and the dependent stays put, even though its blocker IS terminal.
-      // The sweep below is what reconciles a row in this shape.
       expect(await readStatus(dependentId)).toBe(IssueStatus.Blocked);
     });
   });
@@ -776,7 +717,6 @@ describeIfDb("stale BLOCKED reconciliation sweep", () => {
         });
       expect(preview.resolvedIds).toEqual([staleDependentId]);
       expect(preview.unblockedIds).toEqual([]);
-      // A preview writes nothing.
       expect(await readStatus(staleDependentId)).toBe(IssueStatus.Blocked);
 
       const first =
@@ -787,8 +727,6 @@ describeIfDb("stale BLOCKED reconciliation sweep", () => {
       expect(first.unblockedIds).toEqual([staleDependentId]);
       expect(await readStatus(staleDependentId)).toBe(IssueStatus.Todo);
       expect(await readStatus(genuinelyBlockedId)).toBe(IssueStatus.Blocked);
-      // A BLOCKED artifact with no BLOCKS edge at all is somebody's manual
-      // block, not a stale one — the sweep must not reinterpret it.
       expect(await readStatus(unmodelledBlockedId)).toBe(IssueStatus.Blocked);
 
       const second =
@@ -813,9 +751,6 @@ describeIfDb("stale BLOCKED reconciliation sweep", () => {
         count: UNBLOCK_CANDIDATE_CHUNK_SIZE + 1,
       });
 
-      // `pageSize` is caller-supplied and clamped only at the bottom, so a page
-      // can exceed the chunk bound. Preview must chunk it the same way the
-      // applying path does rather than rely on the two constants being equal.
       const preview =
         await blockedDependentUnblockService.previewStaleBlockedArtifacts({
           organizationId,
@@ -824,7 +759,6 @@ describeIfDb("stale BLOCKED reconciliation sweep", () => {
 
       expect(preview.resolvedIds).toHaveLength(dependentIds.length);
       expect(preview.unblockedIds).toEqual([]);
-      // A preview still writes nothing, however wide the page.
       expect(await readStatus(dependentIds[0] as string)).toBe(
         IssueStatus.Blocked
       );
@@ -834,12 +768,6 @@ describeIfDb("stale BLOCKED reconciliation sweep", () => {
   it("does not scan artifacts outside the DOCUMENT population", async () => {
     await joinAmbientTransaction(async () => {
       const organizationId = await createTestOrganization();
-      // `Artifact.status` is one freeform column across every artifact type, so
-      // a BRANCH row can carry the string `BLOCKED` — but `BLOCKED` belongs to
-      // the Document-subtype vocabulary (PRD-495), so such a row is not in this
-      // sweep's population. Pinning it also keeps the scan on
-      // `[organizationId, type, status]`, the only status-bearing Artifact
-      // index: drop `type` and the scan loses its equality prefix.
       await withDb((db) =>
         db.artifact.create({
           data: {
@@ -883,8 +811,6 @@ describeIfDb("stale BLOCKED reconciliation sweep", () => {
         dependentIds.push(dependentId);
       }
 
-      // Page size below the population: an offset-paginated sweep would skip
-      // the rows that shift down as earlier pages are moved out of BLOCKED.
       const outcome =
         await blockedDependentUnblockService.reconcileStaleBlockedArtifacts({
           organizationId,

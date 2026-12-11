@@ -1,19 +1,5 @@
 import ts from "typescript6";
 
-/**
- * Whether `code` renders the component `moduleSpecifier` exports as
- * `exportName`, resolving the IMPORTED BINDING rather than a literal tag name so
- * an aliased import cannot hide it.
- *
- * Read from the AST, not text-scanned: `no-raw-text-source-scan` bans scanning
- * implementation source and points at `ts.createSourceFile`. It matters beyond
- * compliance for the root layout, whose docstrings name components in prose —
- * exactly what a text scan false-positives on.
- *
- * Shared by the root-layout wiring suites (RUM view tracking, ISS-6383; query
- * cache identity, ISS-7442), which assert the same property about the same file
- * and would otherwise each carry their own copy of this walk.
- */
 export function rendersImportedComponent(
   code: string,
   moduleSpecifier: string,
@@ -22,14 +8,6 @@ export function rendersImportedComponent(
   return renderedPositionOf(code, moduleSpecifier, exportName) !== undefined;
 }
 
-/**
- * Source offset of the first JSX tag rendering that imported binding, or
- * `undefined` when it is never rendered.
- *
- * Offsets order siblings: React renders them in source order, so a component
- * whose job is to run BEFORE its siblings can be pinned by comparing two of
- * these rather than by asserting a tag exists somewhere in the file.
- */
 export function renderedPositionOf(
   code: string,
   moduleSpecifier: string,
@@ -60,7 +38,6 @@ export function renderedPositionOf(
   return earliest;
 }
 
-/** Local binding names a module's named export is imported under, aliases included. */
 export function localNamesFor(
   source: ts.SourceFile,
   moduleSpecifier: string,

@@ -1,6 +1,7 @@
 import {
   ARTIFACT_COLLABORATOR_BATCH_MAX_IDS,
   ARTIFACT_COLLABORATOR_BATCH_TOO_LARGE,
+  ARTIFACT_COLLABORATOR_COMMENT_COUNT_FIELD,
   type ArtifactCollaboratorBatchResponse,
   type CollaboratorArtifactType,
   normalizeArtifactCollaboratorBatchResponse,
@@ -11,11 +12,11 @@ type CollaboratorHttpClient = {
   get(path: string): Promise<unknown>;
 };
 
-/** Read complete requested ID pages through the shared cloud contract. */
 export async function readArtifactCollaborators(
   api: CollaboratorHttpClient,
   artifactType: CollaboratorArtifactType,
-  artifactIds: readonly string[]
+  artifactIds: readonly string[],
+  options: { commentCountOnly?: boolean } = {}
 ): Promise<ArtifactCollaboratorBatchResponse | null> {
   const uniqueIds = [...new Set(artifactIds)];
   const results: ArtifactCollaboratorBatchResponse["results"] = [];
@@ -32,7 +33,9 @@ export async function readArtifactCollaborators(
     const requestedPageIds = new Set(ids);
     let raw: unknown;
     try {
-      raw = await readCollaboratorIdGroup(api, artifactType, ids);
+      raw = options.commentCountOnly
+        ? await readCommentCountIdGroup(api, artifactType, ids)
+        : await readCollaboratorIdGroup(api, artifactType, ids);
     } catch (error) {
       if (
         error instanceof ApiError &&
@@ -59,7 +62,31 @@ export async function readArtifactCollaborators(
   return { results };
 }
 
-/** Split only the server's explicit budget failure; every requested ID remains in the result. */
+async function readCommentCountIdGroup(
+  api: CollaboratorHttpClient,
+  artifactType: CollaboratorArtifactType,
+  ids: readonly string[]
+): Promise<ArtifactCollaboratorBatchResponse> {
+  const params = new URLSearchParams({
+    artifactType,
+    fields: ARTIFACT_COLLABORATOR_COMMENT_COUNT_FIELD,
+  });
+  for (const id of ids) {
+    params.append("artifactIds", id);
+  }
+  try {
+    return normalizeArtifactCollaboratorBatchResponse(
+      await api.get(`/artifacts/collaborators?${params.toString()}`),
+      artifactType
+    );
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 400) {
+      return readCollaboratorIdGroup(api, artifactType, ids);
+    }
+    throw error;
+  }
+}
+
 async function readCollaboratorIdGroup(
   api: CollaboratorHttpClient,
   artifactType: CollaboratorArtifactType,

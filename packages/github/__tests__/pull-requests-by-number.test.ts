@@ -8,26 +8,9 @@ vi.mock("@repo/observability/log", () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 
-/**
- * ISS-7892. The self-heal batch is read by number now, so its failure modes are
- * the ones that decide whether a target can ever be filled.
- */
-
 const OWNER = "acme";
 const REPO = "widgets";
 
-/**
- * The shape GitHub actually returns for an alias it cannot resolve, written out
- * by hand from a live probe against `closedloop-ai/closedloop-ai` rather than
- * derived from the code under test: HTTP 200, every other alias populated, plus
- * an `errors[]` entry — which octokit raises as a throw.
- */
-/**
- * The same partial shape, but the unresolved alias failed because the query hit
- * the rate limit rather than because the PR is gone. GitHub still answers 200
- * with the resolved aliases populated, so this is indistinguishable from the
- * case above by data shape alone — only `errors[].type` separates them.
- */
 function rateLimitedPartialResponseError() {
   const error = partialResponseError();
   error.errors = [
@@ -81,8 +64,6 @@ describe("queryPullRequestsByNumberWithProviderResult", () => {
       [7, 999_999]
     );
 
-    // Failing the batch here is the starvation bug: one deleted PR would block
-    // every other target in it, forever, on every tick.
     expect(result.status).toBe(GitHubProviderResultStatus.Success);
     if (result.status === GitHubProviderResultStatus.Success) {
       expect(result.value.pullRequests.map((pr) => pr.number)).toEqual([7]);
@@ -94,8 +75,6 @@ describe("queryPullRequestsByNumberWithProviderResult", () => {
     }
   });
 
-  // ISS-10489: a nested `response.data.data` payload keeps its errors at
-  // `response.data.errors`, so counting `error.errors` logged 0 for it.
   it("logs the error count of the envelope it salvaged", async () => {
     vi.mocked(log.warn).mockClear();
     const { data, errors } = partialResponseError();
@@ -121,7 +100,6 @@ describe("queryPullRequestsByNumberWithProviderResult", () => {
   });
 
   it("classifies a repo-rooted NOT_FOUND through the production seam", async () => {
-    // Not a direct helper test: a deleted call site here has to redden this.
     const graphql = vi.fn().mockRejectedValue(
       Object.assign(new Error("Could not resolve to a Repository"), {
         errors: [
@@ -200,11 +178,6 @@ describe("queryPullRequestsByNumberWithProviderResult", () => {
     expect(query).toContain("pullRequest(number: 30)");
   });
 
-  // tamsinb review. Partial recovery used to run BEFORE the failure was
-  // classified, so a RATE_LIMITED alias came back as a plain Success. The
-  // caller then treated every requested number as attempted and stamped the
-  // debounce over the ones the rate limit had stopped it from resolving, which
-  // then waited out the window before anything retried them.
   it("reports a rate limit rather than recovering it as partial success", async () => {
     const graphql = vi
       .fn()

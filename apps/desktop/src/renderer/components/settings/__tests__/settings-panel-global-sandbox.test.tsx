@@ -10,19 +10,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { DesktopAppPanel } from "../../../settings-v2/panels/desktop-app-panel";
 import { desktopAppPanelMountReads } from "./desktop-app-panel-mount-reads";
 
-// ISS-4577: the GLOBAL sandbox base directory — the value onboarding writes via
-// settingsStore.update({ sandboxBaseDirectory }) — is now viewable + editable in
-// the Settings Security block (GlobalSandboxCard). These tests mount the real
-// DesktopAppPanel and assert:
-//   - the current global sandbox path renders in the editable field,
-//   - saving an edited value threads sandboxBaseDirectory through the EXISTING
-//     updateSettings IPC (the same save path onboarding uses) and re-reads
-//     settings,
-//   - a known-missing directory surfaces the inline validation error and
-//     disables Save (never a lying UI).
-// The card is distinct from the per-gateway-profile ProfileSandboxField
-// (FEA-4005) covered by settings-panel-gateway-sandbox.test.tsx.
-
 const originalDesktopApi = Object.getOwnPropertyDescriptor(
   window,
   "desktopApi"
@@ -72,9 +59,6 @@ async function awaitSecuritySection(): Promise<void> {
 }
 
 function getSandboxInput(): HTMLInputElement {
-  // The section heading names the field; the input carries an sr-only label of
-  // the same name so the visible name is said once (whitlockk review, ISS-4577).
-  // Target the textbox by role so the same-text section heading is not matched.
   return screen.getByRole("textbox", {
     name: "Sandbox Directory",
   }) as HTMLInputElement;
@@ -109,17 +93,12 @@ describe("Settings global sandbox card (ISS-4577)", () => {
     render(<DesktopAppPanel />);
     await awaitSecuritySection();
 
-    // Wait for the field to hydrate from the async-loaded settings first, so the
-    // save assertion cannot race the seed effect.
     await waitFor(() => {
       expect(getSandboxInput().value).toBe(GLOBAL_SANDBOX);
     });
     fireEvent.change(getSandboxInput(), {
       target: { value: EDITED_SANDBOX },
     });
-    // Save is gated on the debounced inspection settling for the current value,
-    // so wait until it enables before clicking (a click while disabled is a
-    // no-op). This mirrors the real UX: the user can only save a validated path.
     await waitFor(() => {
       expect(
         (screen.getByRole("button", { name: "Save" }) as HTMLButtonElement)
@@ -136,16 +115,6 @@ describe("Settings global sandbox card (ISS-4577)", () => {
   });
 
   it("treats the updateSettings response as authoritative and does not re-read via getSettings (shafty review)", async () => {
-    // shafty: a committed write must not be reported as failed by a transient
-    // failure of a *separate* readback. The save now consumes the updateSettings
-    // response directly — there is no post-write getSettings round-trip that
-    // could fail after the filesystem boundary already changed. We prove this by
-    // making getSettings throw on any call after the initial hydration: a save
-    // must still succeed with no error surfaced.
-    // Armed only once the field is on screen holding the hydrated value: the
-    // panel and the Data Collection card each read the record on mount, so a
-    // latch that rejected every call after the FIRST would fail one of those
-    // instead of the post-write readback this case is about.
     let rejectReads = false;
     const getSettings = vi.fn(() => {
       if (rejectReads) {
@@ -185,20 +154,12 @@ describe("Settings global sandbox card (ISS-4577)", () => {
         sandboxBaseDirectory: EDITED_SANDBOX,
       });
     });
-    // The write committed; no readback fired, so the (rejecting) getSettings was
-    // never called again and no save error surfaced.
     expect(getSettings.mock.calls.length).toBe(getSettingsCallsAfterHydration);
     expect(screen.queryByText(SAVE_FAILED_RE)).toBeNull();
   });
 
   it("blocks save while the inspection for the current value has not settled", async () => {
-    // whitlockk + codex: the inspection is debounced + an async IPC round trip, so
-    // immediately after an edit the previous value's inspection (or null) is
-    // still in effect. Saving in that window would persist an unvalidated path.
     const updateSettings = vi.fn(async () => undefined);
-    // Inspect for the newly-typed MISSING path resolves exists:false, but only
-    // after we let the debounce fire; before that, Save must be disabled because
-    // the current inspection does not describe the current value.
     installDesktopApi({
       updateSettings,
       inspectSandboxPath: vi.fn(async (targetPath: string) => ({
@@ -219,9 +180,6 @@ describe("Settings global sandbox card (ISS-4577)", () => {
       target: { value: MISSING_SANDBOX },
     });
 
-    // Synchronously (before the 300 ms debounce fires and IPC resolves) the
-    // inspection still describes the previous value, so Save is disabled and an
-    // immediate click cannot reach the IPC.
     const saveButton = screen.getByRole("button", {
       name: "Save",
     }) as HTMLButtonElement;
@@ -229,8 +187,6 @@ describe("Settings global sandbox card (ISS-4577)", () => {
     fireEvent.click(saveButton);
     expect(updateSettings).not.toHaveBeenCalled();
 
-    // Once the inspection for the current (missing) value settles, the
-    // known-invalid error surfaces and Save stays disabled.
     await screen.findByText(MISSING_DIRECTORY_RE);
     expect(
       (screen.getByRole("button", { name: "Save" }) as HTMLButtonElement)
@@ -267,18 +223,11 @@ describe("Settings global sandbox card (ISS-4577)", () => {
     }) as HTMLButtonElement;
     expect(saveButton.disabled).toBe(true);
 
-    // The user can still click a disabled-intent Save; assert it never reaches
-    // the IPC for a known-invalid path.
     fireEvent.click(saveButton);
     expect(updateSettings).not.toHaveBeenCalled();
   });
 
   it("does not clobber the edited value while an in-flight save resolves (shafty review)", async () => {
-    // shafty: while a save of A is in flight, the re-seed effect must not reset
-    // the field and the input must be disabled so no divergent edit can be typed.
-    // We hold updateSettings open with a deferred promise to pin the in-flight
-    // window and assert the field/input state inside it. On resolve, the save
-    // consumes the updateSettings response (the just-persisted A = EDITED).
     let resolveUpdate: (() => void) | undefined;
     const updateSettings = vi.fn(
       () =>
@@ -311,9 +260,6 @@ describe("Settings global sandbox card (ISS-4577)", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
-    // Save is in flight (deferred promise unresolved): the input is disabled so
-    // no divergent B can be typed, and the field keeps the submitted A — the
-    // readback re-seed is suppressed while saving.
     await waitFor(() => {
       expect(getSandboxInput().disabled).toBe(true);
     });
@@ -322,7 +268,6 @@ describe("Settings global sandbox card (ISS-4577)", () => {
       sandboxBaseDirectory: EDITED_SANDBOX,
     });
 
-    // Let the save complete; the input re-enables and the value stands.
     await act(async () => {
       resolveUpdate?.();
       await Promise.resolve();
@@ -345,7 +290,6 @@ describe("Settings global sandbox card (ISS-4577)", () => {
     await waitFor(() => {
       expect(getSandboxInput().value).toBe(GLOBAL_SANDBOX);
     });
-    // No confirmation before any save.
     expect(screen.queryByText(SAVED_RE)).toBeNull();
     fireEvent.change(getSandboxInput(), {
       target: { value: EDITED_SANDBOX },
@@ -358,11 +302,8 @@ describe("Settings global sandbox card (ISS-4577)", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
-    // The weighty save is confirmed inline once the persisted settings return.
     await screen.findByText(SAVED_RE);
 
-    // A subsequent edit clears the stale confirmation so it can't imply the new
-    // (unsaved) value was persisted.
     fireEvent.change(getSandboxInput(), {
       target: { value: GLOBAL_SANDBOX },
     });
@@ -372,9 +313,6 @@ describe("Settings global sandbox card (ISS-4577)", () => {
   });
 
   it("shows Not set (never a placeholder path) when the stored value is empty", async () => {
-    // whitlockk (blocking): the field must not render a plausible-looking placeholder
-    // path as if it were the confined folder. For an unset sandbox the field is
-    // empty and the helper line says "Not set".
     installDesktopApi({
       getSettings: vi.fn(async () => ({
         sandboxBaseDirectory: "",
@@ -388,7 +326,6 @@ describe("Settings global sandbox card (ISS-4577)", () => {
     await waitFor(() => {
       expect(getSandboxInput().value).toBe("");
     });
-    // No misleading grey placeholder path stands in for the real value.
     expect(getSandboxInput().getAttribute("placeholder")).toBeNull();
   });
 });

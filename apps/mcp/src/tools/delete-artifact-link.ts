@@ -3,16 +3,6 @@ import { z } from "zod";
 import type { ApiClient } from "../api-client.js";
 import { encodePathSegment, withErrorHandling } from "./tool-utils.js";
 
-/**
- * The inverse of `create-artifact-link`.
- *
- * Identified by the link's own `id` rather than the `(sourceId, targetId,
- * linkType)` triple: the id round-trips from `list-artifact-links`, and naming
- * the exact edge keeps a destructive operation from matching more than the
- * caller meant. `DELETE /artifact-links/{id}` deletes by `deleteMany`, so a
- * link that is already gone reports success rather than erroring — retries and
- * concurrent cleanups are safe.
- */
 export function registerDeleteArtifactLink(
   server: McpServer,
   apiClient: ApiClient
@@ -47,5 +37,4 @@ export function registerDeleteArtifactLink(
   );
 }
 
-/** `DELETE /artifact-links/{id}` returns the shared delete acknowledgement. */
 type DeleteArtifactLinkResponse = { deleted: true };

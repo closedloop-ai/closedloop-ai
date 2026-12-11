@@ -3,7 +3,6 @@ import {
   withAppSpan,
 } from "@repo/observability/tracing/spans";
 
-/** Return the non-date cohort when a metric request carries a date boundary. */
 export function resolveCanonicalMetricCohort<Row, Query extends object>(
   query: Query & { startDate?: unknown; endDate?: unknown },
   windowedRows: Row[],
@@ -33,7 +32,6 @@ export function resolveCanonicalMetricCohort<Row, Query extends object>(
   });
 }
 
-/** Preserve selected-PR LOC as the canonical gross-LOC numerator. */
 export function selectedPullRequestLoc(
   pullRequest:
     | { additions: number | null; deletions: number | null }

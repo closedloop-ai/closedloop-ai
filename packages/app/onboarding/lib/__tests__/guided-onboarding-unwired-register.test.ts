@@ -1,42 +1,3 @@
-/**
- * ISS-11147: the UNWIRED register's under-report guard.
- *
- * Its two siblings in
- * `../../components/__tests__/guided-onboarding-honest-data.test.tsx` check that
- * every entry has an owner, a surface, and a matching fixture. Nothing checked
- * that a registered field was still FAKE, so the register could only ever
- * over-report — and it did, for seven fields, telling a reader asking "is this
- * number real yet?" that shipped data was a placeholder.
- *
- * The list below is written out BY HAND rather than derived from
- * `UNWIRED_GUIDED_ONBOARDING_DATA`, because a fixture built from the very const
- * it polices stays green when an entry is deleted. The duplication is the test.
- *
- * Each field below has its own production producer EXECUTED through
- * {@link FIELD_PRODUCERS}, so the list cannot rot into a claim nobody checks:
- * delete a producer and the same case fails from the other direction.
- *
- * WHAT THAT DOES AND DOES NOT ESTABLISH (tamsinb review). Every probe here
- * calls a FOLD on inputs this file builds, so it proves the producer exists and
- * yields a value, and it proves the six names stay out of the register. It does
- * not touch a host, so on its own it would stay green if the value never
- * reached the user. The arrival half is
- * `../../components/__tests__/guided-onboarding-wired-field-arrival.test.tsx`,
- * which renders the real shared host and reads the sentence the folded value
- * produced — delete `members={members}` or `discovery={discovery}` from
- * `guided-onboarding-dialog-host.tsx` and that file reddens.
- *
- * Two hops stay outside both files, named rather than implied. `account.email`
- * is retired on the same rule but absent below, because its producers are
- * Clerk's `useUser` in
- * `apps/app/app/(authenticated)/components/guided-onboarding-dialog-host.tsx`
- * and the identity bridge in
- * `apps/desktop/src/renderer/components/onboarding/desktop-guided-onboarding-dialog-host.tsx`.
- * The desktop host's own `discovery={discovery.discovery}` is likewise in
- * `apps/desktop`. Neither is reachable from this package, so this guard's reach
- * is the six below and the shared host's hop for them.
- */
-
 import type { User } from "@repo/api/src/types/user";
 import { ApproverRole } from "@repo/api/src/types/user";
 import { describe, expect, it } from "vitest";
@@ -60,10 +21,6 @@ const ANALYZED_SESSIONS = 17;
 const LOG_BYTES = 1_234_567;
 const REMAINING_MINUTES = 9;
 
-/**
- * Every field ISS-11147 retired and can prove retired from this package. A field
- * here must NOT appear in the register.
- */
 const PRODUCER_BACKED_FIELDS = [
   "discovery.estimate",
   "discovery.logBytes",
@@ -87,11 +44,6 @@ describe("unwired-data register, under-report guard", () => {
   });
 
   it("still names the halves no producer feeds", () => {
-    // Paired control: the assertion above is satisfied by an empty register, so
-    // one that drops a genuinely unwired field has to fail too. Both survivors
-    // are a missing HALF — an invitation the visitor is not yet a member of, and
-    // a company inferred from the email domain — and each production path feeds
-    // the other half instead.
     expect(Object.keys(UNWIRED_GUIDED_ONBOARDING_DATA).sort()).toEqual([
       "joinableOrganization.name",
       "organizationName",
@@ -99,14 +51,6 @@ describe("unwired-data register, under-report guard", () => {
   });
 });
 
-/**
- * One probe per field, each executing that field's own production producer.
- *
- * A `Record` keyed by the field union rather than a lookup over `string`: a
- * member added to {@link PRODUCER_BACKED_FIELDS} cannot compile without its own
- * probe here, so the list can never carry a field whose producer was silently
- * never consulted.
- */
 const FIELD_PRODUCERS: Record<ProducerBackedField, () => unknown> = {
   "discovery.estimate": () => {
     const estimate = measuredDiscovery()?.estimate;
@@ -121,7 +65,6 @@ const FIELD_PRODUCERS: Record<ProducerBackedField, () => unknown> = {
   "members.preview": () => knownMembers()?.preview,
 };
 
-/** The production discovery fold over one host's measurements. */
 function measuredDiscovery(): Extract<
   OnboardingSessionDiscovery,
   { status: "measured" }
@@ -142,7 +85,6 @@ function measuredDiscovery(): Extract<
   return discovery.status === "measured" ? discovery : null;
 }
 
-/** The production roster fold over a resolved `GET /users` read. */
 function knownMembers(): Extract<
   OnboardingOrganizationMembers,
   { status: "known" }

@@ -31,33 +31,8 @@ import {
 } from "./browser-session-revoke-outcome";
 import { DevicePanelInlineEmptyState } from "./device-panel-group";
 
-/**
- * The browser sign-in rows of Connected Devices (PLN-1915 Step 3, D5).
- *
- * One of the panel's three producers and the only one with a control: the
- * session the user is holding is not revocable, and the route says so with a
- * 409 rather than trusting the client, so the row simply offers nothing.
- */
-
 const SESSION_SUBJECT = "your browser sessions";
 
-/**
- * Sent on the wire on every request rather than left to the route's default.
- * The query key is keyed by these, and a page whose size the caller never
- * stated cannot be reconciled against `totalCount` afterwards.
- *
- * THE CONTRACT'S MAXIMUM, not its default. This panel offers no paging control,
- * so the one page it asks for is the whole set a user can reach; at the default
- * 20 a user signed in on a 21st device had rows they could not see and could not
- * sign out. Asking for the ceiling is the cap raise, deliberately without a
- * paging UI — the coverage note above the list still reports a `Truncated` page
- * honestly, so a population past this bound is stated rather than hidden.
- *
- * NOT clamped here. `apps/api/lib/validators/pagination.ts` is the one clamp in
- * the repo and the route echoes the bounds it actually used; a second opinion
- * about the limits could only round differently and would hide a caller bug the
- * route's 400 would have surfaced.
- */
 const SESSION_PAGE_BOUNDS = {
   limit: BROWSER_SESSION_PAGE_LIMIT_MAX,
   offset: 0,
@@ -173,10 +148,6 @@ function BrowserSessionRow({
   );
 }
 
-/**
- * The two CODED refusals get this domain's own sentence; everything else goes
- * to the shared alert, which owns one sentence per outcome for all of Settings.
- */
 function RevokeOutcomeAlert({ error }: Readonly<{ error: unknown }>) {
   if (!error) {
     return null;

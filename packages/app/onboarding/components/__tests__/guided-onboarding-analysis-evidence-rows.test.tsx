@@ -14,17 +14,6 @@ import {
 } from "../guided-onboarding-data";
 import { GuidedOnboardingDialog } from "../guided-onboarding-dialog";
 
-/**
- * ISS-11591. The analysis step listed EVERY harness the collector registry
- * scans, so Cursor, Copilot and OpenCode rendered an empty track beside "Not
- * reported" on a machine that had only Claude Code and Codex — three claims a
- * reader cannot tell apart, above the two rows carrying real counts.
- *
- * The rows are now exactly the ones the host holds positive evidence about, so
- * these cases run the PRODUCTION FOLD rather than a hand-built source list: the
- * defect lived in what the fold emitted, and a fixture typed straight into the
- * component would stay green with the fold unchanged.
- */
 const NOT_REPORTED = "Not reported";
 const CLAUDE_ROW_COUNTS = /131 found\s*·\s*130 analyzed/;
 const CODEX_ROW_COUNTS = /6 found\s*·\s*6 analyzed/;
@@ -64,8 +53,6 @@ describe("the analysis step's source list (ISS-11591)", () => {
   });
 
   it("keeps a proven-absent harness, which is a different claim", () => {
-    // The ISS-8678 evidence rule is untouched: a host that LOOKED and found no
-    // Cursor still says so. Only the uninspected row goes.
     renderDiscovery(
       foldOnboardingSessionDiscovery({
         absent: ["cursor"],
@@ -85,8 +72,6 @@ describe("the analysis step's source list (ISS-11591)", () => {
   });
 
   it("falls back to the shipped empty state when nothing was reported", () => {
-    // The screen the ticket's own empty case needs: already shipped, human
-    // written, and reached by a fold that now emits no rows at all.
     renderDiscovery({ status: "unknown" });
 
     expect(screen.getByText("No session sources reported yet")).toBeVisible();
@@ -105,7 +90,6 @@ const HARNESS_LABELS: Record<string, string> = {
   cursor: "Cursor",
 };
 
-/** What each SOURCE bar announces, in list order — the summary bar excluded. */
 function sourceBarNames(): string[] {
   return screen
     .getAllByRole("progressbar")

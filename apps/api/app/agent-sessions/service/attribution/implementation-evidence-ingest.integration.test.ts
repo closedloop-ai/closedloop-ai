@@ -1,8 +1,3 @@
-/**
- * ISS-12552: session ingest re-derives a session's
- * implementation evidence when its slice can change it (a new evidence
- * snapshot, or branch refs), and only then, against a real Postgres.
- */
 import { Harness } from "@repo/api/src/types/agent-component";
 import {
   AGENT_SESSION_SYNC_SCHEMA_VERSION,
@@ -40,14 +35,10 @@ import {
 import { generateSlug } from "@/app/documents/document-utils";
 import { upsertSessionsBatch } from "../upsert-sessions-batch";
 
-/**
- * The flag is on (PRD-800), for derivation and for the link sync alike:
- * with the link sync off the links digest stays stale, so the second slice
- * would rebuild the snapshot and re-derive.
- */
 vi.mock("@/lib/attribution-evidence-policy-feature", () => ({
   isAttributionEvidenceEnabledForOrganization: vi.fn(async () => true),
   evaluateAttributionEvidenceForOrganization: vi.fn(async () => true),
+  isAttributionEvidenceReadOnForOrganization: vi.fn(() => true),
 }));
 
 const REPOSITORY = "acme/implementation-ingest";
@@ -80,7 +71,6 @@ describe.skipIf(!keys().DATABASE_URL)(
         },
       ]);
 
-      // A re-derive now would delete the row, so a slice that skips it leaves it.
       await withDb((db) =>
         db.artifactLink.updateMany({
           where: {
@@ -107,7 +97,6 @@ type Fixture = {
   context: { organizationId: string; userId: string; computeTargetId: string };
 };
 
-/** An issue whose branch already exists, in an org with the repository's authority. */
 async function seed(): Promise<Fixture> {
   const organizationId = await tracker.create();
   const user = await createTestUser(organizationId);

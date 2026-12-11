@@ -21,14 +21,6 @@ import {
 import { describe, expect, it } from "vitest";
 import { hasValidPartHash } from "@/app/agent-sessions/service/component-invocation-helpers";
 
-/**
- * ISS-6889. The server verifies `partHash` against the object the shared schema
- * PARSED, and that schema trims. These drive the real `hasValidPartHash` over a
- * batch parsed exactly as `route.ts` parses it, so what is asserted here is the
- * verdict production reaches: reject the pre-canonical hash a Desktop build
- * before this change signed, accept the canonical one. Content binding is
- * covered where it is mutated, in the producer's own suite.
- */
 describe("component invocation part hash canonicalization", () => {
   it("rejects a padded part hashed before canonicalization", () => {
     const part = signedPart(paddedItems(), { canonicalize: false });
@@ -42,11 +34,6 @@ describe("component invocation part hash canonicalization", () => {
     expect(hasValidPartHash(ingest(part))).toBe(true);
   });
 
-  // ISS-9174 added rejecting refines to every string and timestamp family of
-  // this schema. This is the case that would catch one of them written as a
-  // transform or a trim instead: a canonical part carrying every string field,
-  // an anchor, and all four timestamps must come back from the boundary
-  // byte-identical, and its producer-signed hash must still verify.
   it("hands back a canonical part carrying every field unchanged, hash intact", () => {
     const part = signedPart(everyFieldItems(), {
       canonicalize: true,
@@ -61,7 +48,6 @@ describe("component invocation part hash canonicalization", () => {
   });
 });
 
-/** What `route.ts` hands the service: the batch parsed by the shared boundary. */
 function ingest(
   part: AgentComponentInvocationSyncPart
 ): AgentComponentInvocationSyncPart {
@@ -135,14 +121,6 @@ function paddedItems(): AgentComponentInvocationSyncItem[] {
 
 const PADDED_SESSION_ID = "  session-1  ";
 
-/**
- * A skill invocation carrying every string field, an anchor with both strings,
- * the three item timestamps (the part supplies `sourceUpdatedAt`) and the full
- * telemetry set. Skill because the provenance
- * fields are refused on tool-kind items and the telemetry on non-usage-bearing
- * kinds; `matched` because that status is what makes `definitionHash` and
- * `normalizerContractVersion` legal. Already canonical: nothing here trims.
- */
 function everyFieldItems(): AgentComponentInvocationSyncItem[] {
   return [
     {

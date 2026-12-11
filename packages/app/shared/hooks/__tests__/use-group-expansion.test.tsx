@@ -11,15 +11,6 @@ afterEach(() => {
   localStorage.removeItem(STORAGE_KEY);
 });
 
-/**
- * Seeds are the EXACT bytes localStorage holds, because that is what `JSON.parse`
- * receives — `5` is the number five, not the string "5".
- *
- * RED cases fail against unfixed `main`: `new Set(5)` and `new Set({a:1})` throw
- * `TypeError: ... is not iterable` DURING RENDER, so the grouped table hits the error
- * boundary and blanks until the user clears site data. PIN cases already pass and
- * guard against a fix that is wrong in the other direction.
- */
 describe("useGroupExpansion", () => {
   it("keeps expansion callbacks stable when no preference is persisted", () => {
     const { result, rerender } = renderHook(() =>
@@ -51,8 +42,6 @@ describe("useGroupExpansion", () => {
   });
 
   it("PIN: a stored null still renders as nothing-expanded", () => {
-    // `new Set(null)` is a legal empty Set and never threw, so this case is green
-    // today. It guards a coercion that breaks the one malformed value that worked.
     localStorage.setItem(STORAGE_KEY, "null");
 
     const { result } = renderHook(() => useGroupExpansion(STORAGE_KEY));
@@ -61,9 +50,6 @@ describe("useGroupExpansion", () => {
   });
 
   it("PIN(cf): a stored array of numbers expands nothing", () => {
-    // Already false today, because `new Set([1,2]).has("1")` is a strict-equality
-    // miss. The mutation it kills is a coercion that STRINGIFIES members, which
-    // would resurrect a key the user never toggled.
     localStorage.setItem(STORAGE_KEY, "[1,2]");
 
     const { result } = renderHook(() => useGroupExpansion(STORAGE_KEY));
@@ -72,8 +58,6 @@ describe("useGroupExpansion", () => {
   });
 
   it("PIN: a valid stored array keeps exactly the toggled keys", () => {
-    // The constraint the whole ticket is bounded by: a VALID stored value must
-    // behave identically. Kills a coercion that throws valid state away.
     localStorage.setItem(STORAGE_KEY, '["a","b"]');
 
     const { result } = renderHook(() => useGroupExpansion(STORAGE_KEY));
@@ -99,8 +83,6 @@ describe("useGroupExpansion", () => {
   });
 
   it("RED: defaultExpanded inverts a malformed value to everything-expanded", () => {
-    // The hook's two modes read the SAME set with opposite meaning, so a fix that
-    // returns the wrong empty value is only visible in this arm.
     localStorage.setItem(STORAGE_KEY, "5");
 
     const { result } = renderHook(() =>
@@ -122,10 +104,6 @@ describe("useGroupExpansion", () => {
   });
 
   it("RED: toggling from a malformed stored value writes a clean array", () => {
-    // Setup order is load-bearing. Seeding `5` before the first render makes that
-    // render throw, so `toggleGroup` is never reachable — the write path has to be
-    // entered from a mounted hook whose key is overwritten underneath it. That path
-    // is a SECOND `new Set(prev)` over the same unvalidated value.
     const { result } = renderHook(() => useGroupExpansion(STORAGE_KEY));
     localStorage.setItem(STORAGE_KEY, "5");
 

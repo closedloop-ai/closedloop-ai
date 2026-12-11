@@ -1,40 +1,12 @@
-/**
- * @file plan-store.ts
- * @description SQLite persistence + extraction for captured plans. Combines
- * the old plan-store.js, plan-extractor.js, and plan-backfill.js into a single
- * first-party ESM module for the design-system dashboard runtime.
- *
- * Schema is owned by Prisma + the migration runner — no schema creation here.
- * The store runs on the single DesktopPrisma client (typed delegates for reads,
- * raw SQL via `prisma.write` for the hand-tuned upserts).
- *
- * Part of CLOSEDLOOP plan-extraction (FEA-1189 / PLN-613).
- */
-
 import { createHash, randomUUID } from "node:crypto";
 import { type Dirent, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import type {
-  PlanRecord,
-  PlanVersionRecord,
-} from "../../shared/agent-db-contract.js";
-import type { DbHostPrisma, DesktopPrisma } from "../database/prisma-client.js";
+import type { DesktopPrisma } from "../database/prisma-client.js";
 
-// The whole plan store runs on the single DesktopPrisma client. The write path
-// (findExistingPlan/upsertPlan/upsertPlanVersion) keeps its hand-tuned SQL —
-// null-safe lookups (IS NOT DISTINCT FROM), set-if-null COALESCE backfills, CASE
-// ordering — verbatim via Prisma's raw escape hatch, run INSIDE `prisma.write`
-// so the dedup read and every insert/update serialize through the shared write
-// queue as one unit. `RawSqlClient` is the slice of the write-callback client
-// those helpers use; confirm/reject use the typed `updateMany` delegate instead.
 type RawSqlClient = {
   $queryRawUnsafe<T = unknown>(query: string, ...values: unknown[]): Promise<T>;
   $executeRawUnsafe(query: string, ...values: unknown[]): Promise<number>;
 };
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
 
 function nowIso(): string {
   return new Date().toISOString();
@@ -53,10 +25,6 @@ function sha256(text: string | null | undefined): string {
 function nonEmpty(s: unknown): s is string {
   return typeof s === "string" && s.trim().length > 0;
 }
-
-// ---------------------------------------------------------------------------
-// Plan key derivation (from plan-store.js)
-// ---------------------------------------------------------------------------
 
 function firstPlanLine(markdown: string | null | undefined): string | null {
   if (typeof markdown !== "string") {
@@ -107,10 +75,6 @@ export function planKeyFor(capture: PlanCapture): string {
   return `${sessionKey}:${keyPart}`;
 }
 
-// ---------------------------------------------------------------------------
-// Title extraction (from plan-extractor.js)
-// ---------------------------------------------------------------------------
-
 const HEADING_RE = /^\s{0,3}#\s+([\s\S]*)$/;
 const WHITESPACE_RE = /\s/;
 const LINE_TERMINATOR_RE = /[\n\r\u{2028}\u{2029}]/u;
@@ -126,10 +90,6 @@ function stripHeadingClosers(body: string): string {
   while (end > 0 && WHITESPACE_RE.test(body[end - 1])) {
     end--;
   }
-  // Not a defensive guard: HEADING_RE's greedy `\s+` means body[0] is never
-  // whitespace, so end reaches 0 only when body is all `#`. Keeping one char
-  // reproduces the old regex, which returned "#" for "# ###". A caller whose
-  // body can start with whitespace would get a bare space back.
   return body.slice(0, Math.max(1, end));
 }
 
@@ -157,10 +117,6 @@ export function titleFromMarkdown(
   return fallback;
 }
 
-// ---------------------------------------------------------------------------
-// Plan file path detection (from plan-extractor.js)
-// ---------------------------------------------------------------------------
-
 function basenameNoExt(filePath: string | null | undefined): string | null {
   if (typeof filePath !== "string") {
     return null;
@@ -171,10 +127,6 @@ function basenameNoExt(filePath: string | null | undefined): string | null {
   }
   return base.replace(/\.mdx?$/i, "");
 }
-
-// ---------------------------------------------------------------------------
-// PlanCapture shape (the normalized object that all extraction paths emit)
-// ---------------------------------------------------------------------------
 
 export type PlanCapture = {
   harness: string;
@@ -226,10 +178,6 @@ export function makeCapture(opts: {
   };
 }
 
-// ---------------------------------------------------------------------------
-// Extraction: from ~/.claude/plans/ directory (file capture)
-// ---------------------------------------------------------------------------
-
 export function extractPlansFromPlansDir(plansDir: string): PlanCapture[] {
   const out: PlanCapture[] = [];
   let entries: Dirent[];
@@ -270,10 +218,6 @@ export function extractPlansFromPlansDir(plansDir: string): PlanCapture[] {
   }
   return out;
 }
-
-// ---------------------------------------------------------------------------
-// DB: find existing plan row
-// ---------------------------------------------------------------------------
 
 interface ExistingPlanRow extends Record<string, unknown> {
   id: string;
@@ -318,10 +262,6 @@ async function findExistingPlan(
   return rows[0] ?? null;
 }
 
-// ---------------------------------------------------------------------------
-// DB: upsertPlan (upsertPlanCapture)
-// ---------------------------------------------------------------------------
-
 type UpsertPlanResult = {
   planId: string;
   versionId: string | null;
@@ -330,11 +270,6 @@ type UpsertPlanResult = {
   created: boolean;
 };
 
-// Core upsert of one capture against an already-open write client `c`. Kept
-// separate from `upsertPlan`/`upsertPlans` so BOTH the single-capture entry
-// point and the batch backfill can run this logic inside a `prisma.write`
-// callback — the batch shares one write-queue entry per bounded chunk of
-// captures instead of paying a queue round-trip per file (FEA-4154).
 async function upsertPlanWithin(
   c: RawSqlClient,
   capture: PlanCapture
@@ -361,7 +296,6 @@ async function upsertPlanWithin(
     const latest = latestRows[0] ?? null;
 
     if (latest && latest.content_sha256 === capture.content_sha256) {
-      // Identical content — no-op for versioning, backfill links if missing.
       if (capture.file_path || capture.source_log_path) {
         await c.$executeRawUnsafe(
           `UPDATE plans
@@ -394,9 +328,6 @@ async function upsertPlanWithin(
   } else {
     planId = uuid();
     await c.$executeRawUnsafe(
-      // PLN-1562 (WS4): `sync_state` used to be written here as the constant
-      // 'local_only' and read by nothing — a vestigial column implying a plan
-      // sync lane that never existed. Dropped from the table in migration 0048.
       `INSERT INTO plans
           (id, title, status, source,
            capture_method, harness, created_from_session_id, created_from_event_id,
@@ -421,7 +352,6 @@ async function upsertPlanWithin(
     created = true;
   }
 
-  // Determine next version number
   const nextRows = await c.$queryRawUnsafe<{ n: number }[]>(
     `SELECT COALESCE(MAX(version_number), 0) AS n
        FROM plan_versions WHERE plan_id = $1`,
@@ -447,7 +377,6 @@ async function upsertPlanWithin(
     ts
   );
 
-  // Refresh the plan's latest-capture signals.
   await c.$executeRawUnsafe(
     `UPDATE plans
          SET title = COALESCE($1, title),
@@ -485,33 +414,11 @@ export function upsertPlan(
   prisma: DesktopPrisma,
   capture: PlanCapture
 ): Promise<UpsertPlanResult> {
-  // One serialized write unit: the dedup read plus every insert/update run on
-  // the same client inside the write queue, so nothing interleaves between the
-  // "is this a duplicate?" check and the writes that depend on it.
   return prisma.write((c) => upsertPlanWithin(c, capture));
 }
 
-// How many captures share a single `prisma.write` (one write-queue entry). A
-// backfill sweep must NOT hold the SOLE SQLite writer for the whole batch:
-// `plans.backfill` runs after the renderer and hook listener are live, so live
-// ingestion and user mutations (which also serialize through `prisma.write`)
-// would stall behind an unbounded critical section over a large plans directory.
-// Chunking bounds that section — the writer queue is released between chunks so
-// other writers interleave — while still collapsing ~CHUNK per-file round-trips
-// into one entry, keeping the bulk of the FEA-4154 savings.
 const UPSERT_PLANS_CHUNK_SIZE = 25;
 
-// Persist a batch of captures (e.g. the `plans.backfill` sweep over a plans
-// directory) in bounded chunks: each chunk of up to `UPSERT_PLANS_CHUNK_SIZE`
-// captures shares ONE `prisma.write` (one write-queue entry) rather than one per
-// capture, eliminating most of the per-file write-queue round-trips the old loop
-// paid (FEA-4154) — without holding the sole writer for the entire sweep.
-// `prisma.write` serializes via the write queue (queue.run), not a DB
-// `$transaction`: statements autocommit and `synchronous=NORMAL` doesn't fsync
-// the WAL per commit. Captures are applied in order with the same
-// dedup/versioning semantics as `upsertPlan` (each chunk commits before the next
-// reads, so cross-chunk dedup still resolves). Returns one result per input
-// capture; an empty batch does no write.
 export async function upsertPlans(
   prisma: DesktopPrisma,
   captures: PlanCapture[]
@@ -531,10 +438,6 @@ export async function upsertPlans(
   return results;
 }
 
-// ---------------------------------------------------------------------------
-// DB: upsertPlanVersion
-// ---------------------------------------------------------------------------
-
 export type PlanVersionInput = {
   plan_id: string;
   content_markdown: string;
@@ -552,7 +455,6 @@ export function upsertPlanVersion(
 ): Promise<{ versionId: string; versionNumber: number; deduped: boolean }> {
   const contentSha = version.content_sha256 ?? sha256(version.content_markdown);
 
-  // One serialized write unit: dedup read + insert + updated_at refresh.
   return prisma.write(async (c) => {
     const latestRows = await c.$queryRawUnsafe<
       { content_sha256: string; version_number: number }[]
@@ -594,7 +496,6 @@ export function upsertPlanVersion(
       ts
     );
 
-    // Refresh the plan's updated_at timestamp.
     await c.$executeRawUnsafe(
       "UPDATE plans SET updated_at = $1 WHERE id = $2",
       ts,
@@ -603,167 +504,4 @@ export function upsertPlanVersion(
 
     return { versionId, versionNumber, deduped: false };
   });
-}
-
-// ---------------------------------------------------------------------------
-// DB: list / get / count
-// ---------------------------------------------------------------------------
-
-type PlanListFilters = {
-  sessionId?: string | null;
-  needsConfirmation?: boolean | null;
-  limit?: number;
-  offset?: number;
-};
-
-/**
- * Map a Prisma `plan` row (with its latest version + version count included)
- * to the renderer `PlanRecord` DTO. Replaces the old snake_case row mapper —
- * Prisma already returns camelCase via @map.
- */
-function planRecordFromModel(plan: {
-  id: string;
-  title: string | null;
-  status: string;
-  source: string | null;
-  captureMethod: string | null;
-  harness: string | null;
-  createdFromSessionId: string | null;
-  filePath: string | null;
-  sourceLogPath: string | null;
-  needsConfirmation: boolean;
-  confidence: number;
-  createdAt: string | null;
-  updatedAt: string | null;
-  versions: { contentMarkdown: string | null }[];
-  _count: { versions: number };
-}): PlanRecord {
-  return {
-    id: plan.id,
-    title: plan.title,
-    status: plan.status,
-    source: plan.source,
-    captureMethod: plan.captureMethod,
-    harness: plan.harness,
-    sessionId: plan.createdFromSessionId,
-    filePath: plan.filePath,
-    sourceLogPath: plan.sourceLogPath,
-    needsConfirmation: plan.needsConfirmation,
-    confidence: plan.confidence,
-    createdAt: plan.createdAt,
-    updatedAt: plan.updatedAt,
-    latestContent: plan.versions[0]?.contentMarkdown ?? null,
-    versionCount: plan._count.versions,
-  };
-}
-
-export async function listPlans(
-  prisma: DbHostPrisma,
-  opts: PlanListFilters = {}
-): Promise<PlanRecord[]> {
-  const { limit = 100, offset = 0 } = opts;
-  const rows = await prisma.client.plan.findMany({
-    where: {
-      ...(opts.sessionId ? { createdFromSessionId: opts.sessionId } : {}),
-      ...(typeof opts.needsConfirmation === "boolean"
-        ? { needsConfirmation: opts.needsConfirmation }
-        : {}),
-    },
-    orderBy: { updatedAt: "desc" },
-    take: limit,
-    skip: offset,
-    // Inline include (not a shared const) so Prisma infers `versions`/`_count`
-    // onto the result type.
-    include: {
-      versions: {
-        orderBy: { versionNumber: "desc" },
-        take: 1,
-        select: { contentMarkdown: true },
-      },
-      _count: { select: { versions: true } },
-    },
-  });
-  return rows.map(planRecordFromModel);
-}
-
-export async function getPlanVersions(
-  prisma: DbHostPrisma,
-  planId: string
-): Promise<PlanVersionRecord[]> {
-  const rows = await prisma.client.planVersion.findMany({
-    where: { planId },
-    orderBy: { versionNumber: "asc" },
-  });
-  return rows.map((row) => ({
-    id: row.id,
-    planId: row.planId,
-    versionNumber: row.versionNumber,
-    contentMarkdown: row.contentMarkdown,
-    contentSha256: row.contentSha256,
-    authorType: row.authorType,
-    captureMethod: row.captureMethod,
-    createdAt: row.createdAt,
-  }));
-}
-
-export async function getPlan(
-  prisma: DbHostPrisma,
-  id: string
-): Promise<PlanRecord | null> {
-  const plan = await prisma.client.plan.findUnique({
-    where: { id },
-    include: {
-      versions: {
-        orderBy: { versionNumber: "desc" },
-        take: 1,
-        select: { contentMarkdown: true },
-      },
-      _count: { select: { versions: true } },
-    },
-  });
-  return plan ? planRecordFromModel(plan) : null;
-}
-
-// ---------------------------------------------------------------------------
-// DB: confirm / reject
-// ---------------------------------------------------------------------------
-
-// confirm/reject are single-statement UPDATEs, so they use the typed
-// `updateMany` delegate (cleaner than raw) — still routed through `prisma.write`
-// like the rest of the plan write path, so all plan writes share one
-// serialization domain. `updateMany().count` preserves the prior
-// `affectedRows > 0` "did a row match?" boolean.
-
-export async function confirmPlan(
-  prisma: DesktopPrisma,
-  id: string
-): Promise<boolean> {
-  const result = await prisma.write((c) =>
-    c.plan.updateMany({
-      where: { id },
-      data: {
-        needsConfirmation: false,
-        status: "confirmed",
-        updatedAt: nowIso(),
-      },
-    })
-  );
-  return result.count > 0;
-}
-
-export async function rejectPlan(
-  prisma: DesktopPrisma,
-  id: string
-): Promise<boolean> {
-  const result = await prisma.write((c) =>
-    c.plan.updateMany({
-      where: { id },
-      data: {
-        needsConfirmation: false,
-        status: "rejected",
-        updatedAt: nowIso(),
-      },
-    })
-  );
-  return result.count > 0;
 }

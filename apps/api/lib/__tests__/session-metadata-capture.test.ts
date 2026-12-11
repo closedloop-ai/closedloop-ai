@@ -117,18 +117,15 @@ describe("captureSessionGroupingChanges", () => {
       before: {
         status: SESSION_STATUS.ACTIVE,
         projectId: null,
-        ownerUserId: null,
       },
       after: {
         status: SESSION_STATUS.INACTIVE,
         projectId: "project-1",
-        ownerUserId: "owner-1",
       },
     });
 
-    expect(recordActivityEvent).toHaveBeenCalledTimes(3);
-    expect(recordActivityEvent).toHaveBeenNthCalledWith(
-      1,
+    expect(recordActivityEvent).toHaveBeenCalledTimes(2);
+    expect(recordActivityEvent).toHaveBeenCalledWith(
       expect.objectContaining({
         actorType: ArtifactActivityActorType.User,
         actorId: "user-1",
@@ -138,8 +135,7 @@ describe("captureSessionGroupingChanges", () => {
       }),
       tx
     );
-    expect(recordActivityEvent).toHaveBeenNthCalledWith(
-      2,
+    expect(recordActivityEvent).toHaveBeenCalledWith(
       expect.objectContaining({
         action: ArtifactActivityAction.FieldChange,
         before: {
@@ -150,25 +146,6 @@ describe("captureSessionGroupingChanges", () => {
         after: {
           field: SessionMetadataActivityField.ProjectId,
           value: "project-1",
-          valueClassification: ArtifactFieldEditValueClassification.Reference,
-          result: ArtifactStatusCommitResult.Committed,
-        },
-      }),
-      tx
-    );
-    expect(recordActivityEvent).toHaveBeenNthCalledWith(
-      3,
-      expect.objectContaining({
-        action: ArtifactActivityAction.Assignment,
-        // ISS-12251 D-1: the generic assignee envelope documents use.
-        before: {
-          field: SessionMetadataActivityField.AssigneeId,
-          value: null,
-          valueClassification: ArtifactFieldEditValueClassification.Absent,
-        },
-        after: {
-          field: SessionMetadataActivityField.AssigneeId,
-          value: "owner-1",
           valueClassification: ArtifactFieldEditValueClassification.Reference,
           result: ArtifactStatusCommitResult.Committed,
         },
@@ -186,12 +163,10 @@ describe("captureSessionGroupingChanges", () => {
       before: {
         status: SESSION_STATUS.ACTIVE,
         projectId: null,
-        ownerUserId: null,
       },
       after: {
         status: SESSION_STATUS.ACTIVE,
         projectId: null,
-        ownerUserId: null,
       },
     });
 

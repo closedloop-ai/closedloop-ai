@@ -1,27 +1,3 @@
-/**
- * ISS-9464 AC-003 — bulk-assign `/v2` stays all-or-nothing against a real
- * Postgres.
- *
- * NOT wrapped in `autoRollbackTransaction`, and that is load-bearing rather than
- * an omission — the same reason `app/agent-sessions/session-write.integration
- * .test.ts` commits for real. `withDb.tx` JOINS an ambient transaction through
- * AsyncLocalStorage (`packages/database/index.ts`), so under an outer test
- * transaction the write's `SessionWriteRefusal` unwinds nothing: `runSessionWrite`
- * catches it and the ambient transaction carries the partial `updateMany` on.
- * "Nothing was written" proved that way would be proving the harness backwards
- * — it would report a write that production rolls back as one that survived.
- * Every case here commits against tracked organizations and `afterEach` removes
- * them.
- *
- * BOTH assignment fields are covered. The refused write cannot say which id was
- * bad (it only sees a row-count shortfall), so the service re-reads
- * reachability afterwards with the write's own predicate. Both fields write the
- * SESSION artifact row (the Owner as its assignee, ISS-12251 D-1), so a session
- * with no `session_detail` row is reachable on either field.
- *
- * The other five per-item services live in the sibling
- * `batch-item-results.integration.test.ts`, which CAN use the rollback harness.
- */
 import { randomUUID } from "node:crypto";
 import { BatchItemFailureCode } from "@repo/api/src/types/batch-mutation-result";
 import { SESSION_STATUS } from "@repo/api/src/types/session-status";
@@ -74,7 +50,6 @@ function seedSession(world: World, label: string): Promise<string> {
   });
 }
 
-/** A SESSION artifact with no `session_detail` row — the half-synced shape. */
 function seedSessionWithoutDetail(
   world: World,
   label: string
@@ -90,16 +65,6 @@ function seedSessionWithoutDetail(
       select: { id: true },
     });
     return session.id;
-  });
-}
-
-function readSessionAssigneeId(id: string): Promise<string | null | undefined> {
-  return withDb(async (db) => {
-    const row = await db.artifact.findUnique({
-      where: { id },
-      select: { assigneeId: true },
-    });
-    return row?.assigneeId;
   });
 }
 
@@ -145,25 +110,19 @@ describe.skipIf(!hasDatabase)(
       await expect(readArtifactProjectId(foreignSession)).resolves.toBeNull();
     });
 
-    it("writes no owner, names the unreachable id, and refuses a session with no detail row as a sibling", async () => {
+    it("writes no project, names the unreachable id, and refuses a session with no detail row as a sibling", async () => {
       const [world, foreign] = await Promise.all([seedWorld(), seedWorld()]);
       const [reachable, detachedSession, foreignSession] = await Promise.all([
-        seedSession(world, "owner-reachable"),
-        seedSessionWithoutDetail(world, "owner-detached"),
-        seedSession(foreign, "owner-foreign"),
+        seedSession(world, "project-reachable"),
+        seedSessionWithoutDetail(world, "project-detached"),
+        seedSession(foreign, "project-foreign"),
       ]);
-      const sessions = [reachable, detachedSession, foreignSession];
-      // ISS-12251: a seeded session starts owned by its uploader, as ingest
-      // creates it, so "no owner written" is "the assignee did not move".
-      const assigneesBefore = await Promise.all(
-        sessions.map(readSessionAssigneeId)
-      );
 
       const result = await sessionBulkAssignItemService.bulkAssign({
         organizationId: world.organizationId,
         sessionIds: [reachable, foreignSession, detachedSession],
-        field: AgentSessionBulkAssignField.Owner,
-        value: world.otherUserId,
+        field: AgentSessionBulkAssignField.Project,
+        value: world.projectId,
       });
 
       expect(result.ok).toBe(true);
@@ -183,31 +142,28 @@ describe.skipIf(!hasDatabase)(
         });
       }
 
-      expect(assigneesBefore).not.toContain(world.otherUserId);
-      await expect(
-        Promise.all(sessions.map(readSessionAssigneeId))
-      ).resolves.toEqual(assigneesBefore);
+      for (const id of [reachable, detachedSession, foreignSession]) {
+        await expect(readArtifactProjectId(id)).resolves.toBeNull();
+      }
     });
 
-    it("assigns the owner of a session with no detail row", async () => {
+    it("assigns the project of a session with no detail row", async () => {
       const world = await seedWorld();
       const [reachable, detachedSession] = await Promise.all([
-        seedSession(world, "owner-applied"),
-        seedSessionWithoutDetail(world, "owner-applied-detached"),
+        seedSession(world, "project-applied"),
+        seedSessionWithoutDetail(world, "project-applied-detached"),
       ]);
 
       const result = await sessionBulkAssignItemService.bulkAssign({
         organizationId: world.organizationId,
         sessionIds: [reachable, detachedSession],
-        field: AgentSessionBulkAssignField.Owner,
-        value: world.otherUserId,
+        field: AgentSessionBulkAssignField.Project,
+        value: world.projectId,
       });
 
       expect(result.ok).toBe(true);
       for (const id of [reachable, detachedSession]) {
-        await expect(readSessionAssigneeId(id)).resolves.toBe(
-          world.otherUserId
-        );
+        await expect(readArtifactProjectId(id)).resolves.toBe(world.projectId);
       }
     });
   }

@@ -37,17 +37,6 @@ import {
   createTestOrganization,
 } from "../utils/db-helpers";
 
-/**
- * ISS-5081 and ISS-11096, through the real service path: the real
- * `integration-encryption` builder and resolver, the real telemetry, and a real
- * Postgres row. Only the KMS transport and the two OAuth providers are faked.
- * The fake KMS is reversible, so a stored ciphertext really decrypts back to
- * its token.
- *
- * ISS-11096 dropped the legacy `access_token` / `refresh_token` columns, so a
- * row without ciphertext holds no credential at all and must fail closed.
- */
-
 const hasDatabase = !!keys().DATABASE_URL;
 
 const kms = vi.hoisted(() => ({ failEncrypt: false, failDecrypt: false }));
@@ -181,7 +170,6 @@ describe.skipIf(!hasDatabase)("Google OAuth token cutover (ISS-5081)", () => {
         await decryptIntegrationToken(row.refreshTokenEncrypted ?? "")
       ).toBe(NEW_REFRESH);
 
-      // And the read path recovers the token from the ciphertext.
       const read = await ensureValidAccessToken(
         { ...row, tokenExpiresAt: NOT_EXPIRED },
         orgId
@@ -209,12 +197,6 @@ describe.skipIf(!hasDatabase)("Google OAuth token cutover (ISS-5081)", () => {
     });
   });
 
-  /**
-   * The ISS-11096 contract: a row with no access-token ciphertext holds no
-   * credential. It fails the read with the existing reconnect error, and the
-   * `integration_tokens_unencrypted` gauge counts the row, which is what a
-   * monitor watches. EXPIRED, so the refresh branch is exercised too.
-   */
   it("fails a row with no ciphertext closed, and the gauge counts it", async () => {
     await autoRollbackTransaction(async () => {
       const orgId = await createTestOrganization();
@@ -242,7 +224,6 @@ describe.skipIf(!hasDatabase)("Google OAuth token cutover (ISS-5081)", () => {
     });
   });
 
-  /** The resolver reads an empty ciphertext as missing, so the gauge counts it. */
   it("fails an empty-ciphertext row closed, and the gauge counts it", async () => {
     await autoRollbackTransaction(async () => {
       const orgId = await createTestOrganization();
@@ -333,10 +314,6 @@ describe.skipIf(!hasDatabase)("Google OAuth token cutover (ISS-5081)", () => {
     });
   });
 
-  /**
-   * Google omits `refresh_token` on a refresh once consent is granted, so the
-   * write must leave the stored refresh ciphertext exactly where it is.
-   */
   it("refreshes a ciphertext row, keeping the refresh token Google did not reissue", async () => {
     await autoRollbackTransaction(async () => {
       const orgId = await createTestOrganization();
@@ -371,9 +348,6 @@ describe.skipIf(!hasDatabase)("Google OAuth token cutover (ISS-5081)", () => {
     });
   });
 
-  /**
-   * Fail-closed on the READ side: ciphertext present, KMS unable to decrypt.
-   */
   it("refuses a row whose ciphertext will not decrypt", async () => {
     await autoRollbackTransaction(async () => {
       const orgId = await createTestOrganization();
@@ -503,7 +477,6 @@ describe.skipIf(!hasDatabase)("Linear OAuth token cutover (ISS-5081)", () => {
     });
   });
 
-  /** The Linear half of the ISS-11096 contract. */
   it("fails a row with no ciphertext closed, and the gauge counts it", async () => {
     await autoRollbackTransaction(async () => {
       const orgId = await createTestOrganization();
@@ -589,7 +562,6 @@ describe.skipIf(!hasDatabase)("Linear OAuth token cutover (ISS-5081)", () => {
     });
   });
 
-  /** The Linear half of the same fail-closed read. */
   it("refuses a row whose ciphertext will not decrypt", async () => {
     await autoRollbackTransaction(async () => {
       const orgId = await createTestOrganization();

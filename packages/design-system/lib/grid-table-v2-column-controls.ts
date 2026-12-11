@@ -24,7 +24,6 @@ type ColumnControls = {
   resize?: TableGridHeaderV2Resize;
 };
 
-/** Resolve rendered columns and their optional reorder and resize controls. */
 export function resolveGridTableV2ColumnControls({
   columnOrder,
   columnWidths,

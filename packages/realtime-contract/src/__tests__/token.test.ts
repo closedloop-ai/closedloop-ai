@@ -19,8 +19,7 @@ import {
   verifyRealtimeToken,
 } from "../token";
 
-const ORG = "0190f6a1-5b2c-7d3e-8f40-6a7b8c9d0e1f";
-/** The shape of the retired REALTIME_TOKEN_SECRETS value (ISS-11966). */
+const ORG = "68df578d-c667-7e21-8131-c2dd9071b493";
 const SHARED_SECRET = "current-secret-with-enough-entropy-0001";
 const grants: Grant[] = [
   { pattern: `comments:${ORG}:*`, access: GrantAccess.Read },
@@ -47,7 +46,6 @@ function signRaw(payload: Record<string, unknown>): Promise<string> {
     .sign(RSA_PAIR.privateKey);
 }
 
-/** Signed as apps/api signed before ISS-11966: HS256 with the shared secret. */
 function signHs256(): Promise<string> {
   return new SignJWT({ org: ORG, grants })
     .setProtectedHeader({ alg: "HS256" })

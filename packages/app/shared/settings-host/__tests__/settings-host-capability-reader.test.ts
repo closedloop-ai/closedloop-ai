@@ -29,7 +29,6 @@ const SNAPSHOT = {
   gatewayReachable: true,
 };
 
-/** An adapter whose in-flight read this test resolves by hand. */
 function deferredAdapter(): {
   adapter: SettingsHostAdapter;
   settle: (projection: SettingsLocalDeviceProjection) => void;
@@ -77,7 +76,6 @@ describe("settings host capability reader (ISS-8379)", () => {
     reader.switchScope(ALICE_OTHER_ORG);
     settle(settingsLocalDeviceReady(SNAPSHOT));
 
-    // Applying it would show the previous workspace's device under the new one.
     expect(await inFlight).toEqual({
       outcome: SettingsHostReadOutcome.ScopeChanged,
     });
@@ -103,9 +101,6 @@ describe("settings host capability reader (ISS-8379)", () => {
         Promise.resolve(settingsLocalDeviceReady(SNAPSHOT)),
     });
 
-    // Both reads claim their generation synchronously, so the second overtakes
-    // the first with no clock involved. Same scope both times — the outcome must
-    // NOT be reported as a scope change.
     const first = reader.read(ALICE);
     const second = reader.read(ALICE);
 
@@ -131,7 +126,6 @@ describe("settings host capability reader (ISS-8379)", () => {
     expect(await reader.read(ALICE)).toEqual({
       outcome: SettingsHostReadOutcome.Disposed,
     });
-    // The post-dispose read must not reach the host at all.
     expect(calls()).toBe(1);
   });
 

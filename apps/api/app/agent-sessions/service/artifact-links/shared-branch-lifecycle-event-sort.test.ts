@@ -1,7 +1,7 @@
 import { BranchLifecycleBoundaryKind } from "@repo/api/src/types/branch";
 import type { SyncedBranchLifecycleEvent } from "@repo/api/src/types/session-artifact-link";
 import { describe, expect, it } from "vitest";
-import { mergeBranchLifecycleEvents } from "./shared";
+import { mergeBranchLifecycleEvents } from "./branch-lifecycle-events";
 
 describe("mergeBranchLifecycleEvents ordering", () => {
   it("sorts evidenceless events strictly ascending by observedAt even when given in reverse order", () => {

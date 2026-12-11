@@ -3,23 +3,8 @@ import {
   PackagedUpdateInstallBlockedReason,
   type PackagedUpdateInstallBlockedReason as PackagedUpdateInstallBlockedReasonValue,
 } from "../../shared/packaged-update-install-blocked-reason";
+import { isTransientUpdateNetworkError } from "../../shared/update-network-error";
 
-/**
- * Renderer-side model of the desktop auto-update banner.
- *
- * Mirrors the main-process PackagedUpdateStatusPayload
- * (src/main/packaged-update-state.ts) but is kept local so the renderer stays
- * decoupled from main-process modules. The pure reducers/selectors here are the
- * single source of truth for banner visibility and the apply gate, so they can
- * be unit-tested without a DOM (see test/update-banner-state.test.ts).
- *
- * Two IPC-bridged window events feed this state:
- *  - `desktop:update-status`    -> the canonical PackagedUpdateStatusPayload
- *  - `desktop:update-available` -> a lighter nudge ({ updateAvailable, version,
- *                                   readyToInstall } when packaged; the
- *                                   checkForUpdate() result in dev) with no
- *                                   `status` field.
- */
 export type UpdateBannerStatus =
   | "idle"
   | "available"
@@ -77,11 +62,6 @@ function asInstallBlockedReason(
     : undefined;
 }
 
-/**
- * Applies a `desktop:update-status` event (the canonical
- * PackagedUpdateStatusPayload) over the previous banner state. Payloads without
- * a recognized `status` field are ignored (untrusted IPC boundary).
- */
 export function reduceUpdateStatusEvent(
   prev: UpdateBannerState,
   detail: unknown
@@ -102,11 +82,6 @@ export function reduceUpdateStatusEvent(
   };
 }
 
-/**
- * Applies a `desktop:update-available` nudge. This event carries no `status`
- * field, so we only escalate to "available" and never regress a more advanced
- * downloading/downloaded state observed via `desktop:update-status`.
- */
 export function reduceUpdateAvailableEvent(
   prev: UpdateBannerState,
   detail: unknown
@@ -132,7 +107,6 @@ export function reduceUpdateAvailableEvent(
   };
 }
 
-/** The banner is only shown for actionable/visible update states. */
 export function isUpdateBannerVisible(state: UpdateBannerState): boolean {
   if (state.status === "error") {
     return true;
@@ -143,7 +117,6 @@ export function isUpdateBannerVisible(state: UpdateBannerState): boolean {
   return state.updateAvailable || state.readyToInstall;
 }
 
-/** True when installation is blocked until macOS moves the app bundle. */
 export function isUpdateInstallBlocked(state: UpdateBannerState): boolean {
   return (
     state.status === "error" &&
@@ -152,12 +125,6 @@ export function isUpdateInstallBlocked(state: UpdateBannerState): boolean {
   );
 }
 
-/**
- * The Apply / Restart action is only enabled once the update is fully
- * downloaded. This mirrors the main-process invariant
- * (assertPackagedUpdateReadyToInstall) so the renderer never offers an apply
- * action the main process would reject.
- */
 export function isUpdateApplyEnabled(state: UpdateBannerState): boolean {
   return (
     !isUpdateInstallBlocked(state) &&
@@ -166,7 +133,6 @@ export function isUpdateApplyEnabled(state: UpdateBannerState): boolean {
   );
 }
 
-/** Human-readable banner message for the current state. */
 export function updateBannerMessage(state: UpdateBannerState): string {
   if (isUpdateInstallBlocked(state)) {
     return UPDATE_INSTALL_BLOCKED_BANNER_MESSAGE;
@@ -190,7 +156,7 @@ export function updateBannerMessage(state: UpdateBannerState): string {
         ? `Version ${state.version} is available and downloading.`
         : "A new version is available.";
     case "error":
-      return state.error
+      return state.error && !isTransientUpdateNetworkError(state.error)
         ? `Update error: ${state.error}`
         : "Update failed. It will retry automatically.";
     default:
@@ -198,9 +164,4 @@ export function updateBannerMessage(state: UpdateBannerState): string {
   }
 }
 
-/**
- * Handle for the ready-to-install strip. The strip is a `role="status"` line and
- * so are its siblings, so a role query alone cannot pick it out — the renderer
- * suite and the Electron regression both need to address this exact state.
- */
 export const UPDATE_BANNER_READY_TEST_ID = "update-banner-ready";

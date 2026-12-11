@@ -5,6 +5,7 @@ import {
   type ReadableSpan,
   SimpleSpanProcessor,
 } from "@opentelemetry/sdk-trace-node";
+import { InternalAuthKind } from "@repo/http-service/internal-auth";
 import { log } from "@repo/observability/log";
 import {
   resetSpanFlushHook,
@@ -25,7 +26,6 @@ import {
   it,
   vi,
 } from "vitest";
-import { InternalAuth } from "../http/internal";
 import { RealtimeGauge, startGaugeReporter } from "../telemetry/gauges";
 import {
   MAX_CLIENT_VERSION_LENGTH,
@@ -223,7 +223,7 @@ describe("recordInternalRequest", () => {
     recordInternalRequest({
       path: "/internal/revoke",
       status: 202,
-      auth: InternalAuth.Oidc,
+      auth: InternalAuthKind.Oidc,
     });
     recordInternalRequest({
       path: "/internal/revoke",

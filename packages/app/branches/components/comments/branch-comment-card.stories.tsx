@@ -109,15 +109,6 @@ export const ThreadWithoutAnchor: Story = {
   },
 };
 
-/*
- * ISS-10383: the two states the dead-letter affordance adds to the metadata
- * row, which sits beside the timestamp and is therefore the line that crowds
- * first. The suites around this card pin STRINGS; `packages/app/AGENTS.md` is
- * explicit that narrow-width crowding and tone pairing are pinned here instead,
- * and the Sessions rail never got a story either, so this is the shared
- * component's only rendered-state coverage on either surface (marisolashgrove
- * review).
- */
 export const SyncAbandonedWithRetry: Story = {
   args: {
     thread: {
@@ -128,12 +119,6 @@ export const SyncAbandonedWithRetry: Story = {
   },
 };
 
-/*
- * The honest render for a row nothing can move — a provider thread, whose
- * source never exposes `retrySync`. Badge, no door. Rendered at the rail's real
- * floor rather than the default `max-w-md`, because that is the width at which
- * the badge, the button and the timestamp have to share one line.
- */
 export const SyncAbandonedWithoutRetryAtMinWidth: Story = {
   decorators: [
     (Story) => (

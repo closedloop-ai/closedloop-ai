@@ -1,6 +1,5 @@
 import { log } from "@repo/observability/log";
 
-/** What `/ready` waits on (PLN-2104 step 8; the bus subscriber, PLN-2105 step 5). */
 export const Dependency = {
   Redis: "redis",
   Bus: "bus",
@@ -10,19 +9,11 @@ export type Dependency = (typeof Dependency)[keyof typeof Dependency];
 
 export type Readiness = {
   markUp(dependency: Dependency): void;
-  /** `cause` is a code or error name, never a message. */
   markDown(dependency: Dependency, cause: string): void;
-  /** Latched: true from the first moment every dependency was up at once. */
   isReady(): boolean;
-  /** A dependency lost after first readiness. `/health` never reads this. */
   isDegraded(): boolean;
 };
 
-/**
- * PLN-2104 step 8 and ISS-11210 requirement 3: readiness latches, so losing a
- * dependency afterwards degrades the instance instead of taking it out of the
- * load balancer.
- */
 export function createReadiness(
   dependencies: readonly Dependency[]
 ): Readiness {

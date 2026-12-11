@@ -29,8 +29,6 @@ describe("formatMarkerTime", () => {
   });
 
   it("returns an empty label for an empty string (no text to fall back to that is meaningful, per the parse failure path)", () => {
-    // "" fails Date parsing (NaN), so it takes the fallback-to-original-text
-    // branch and returns the original (empty) string.
     expect(formatMarkerTime("")).toBe("");
   });
 });

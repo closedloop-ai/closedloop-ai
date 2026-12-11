@@ -9,12 +9,6 @@ import {
   routableComponentHashKey,
 } from "../agent-component-analytics";
 
-// This codec is a cross-surface CONTRACT: desktop (`apps/desktop`) and cloud
-// (`apps/api`) must encode/decode the org-identity slug identically or component
-// identities silently mismatch between the two surfaces. These tests pin the
-// `::` separator and the `(componentKey ?? name ?? "").toLowerCase().trim()`
-// normalization so the SSOT can never drift from either consumer (FEA-3039).
-
 describe("normalizeComponentKey", () => {
   it("prefers componentKey, lowercases and trims", () => {
     expect(normalizeComponentKey("  MyKey  ")).toBe("mykey");
@@ -78,15 +72,8 @@ describe("decodeComponentSlug", () => {
   });
 });
 
-// FEA-3117: `apps/api/app/agent-components/service.ts` previously carried a
-// byte-identical local copy of this codec (`orgIdentitySlug` /
-// `identitySlugFromSlug`) that has been removed in favour of this SSOT. These
-// cases pin the exact call shapes that cloud consumer relies on so the
-// consolidation stays behaviour-preserving and can never silently drift.
 describe("encodeComponentSlug — consolidated cloud-consumer call shapes", () => {
   it("is idempotent for already-normalized keys (callers pass normKey)", () => {
-    // The list-view fold pre-normalizes the key before encoding; re-normalizing
-    // an already-normalized value must be a no-op.
     const normKey = normalizeComponentKey("  Reviewer  ");
     expect(normKey).toBe("reviewer");
     expect(encodeComponentSlug("subagent", normKey, "Reviewer")).toBe(
@@ -95,7 +82,6 @@ describe("encodeComponentSlug — consolidated cloud-consumer call shapes", () =
   });
 
   it("matches the removed orgIdentitySlug output across a (kind, key) matrix", () => {
-    // Reference implementation = the exact logic deleted from service.ts.
     const legacy = (
       kind: string,
       key: string | null,
@@ -116,35 +102,22 @@ describe("encodeComponentSlug — consolidated cloud-consumer call shapes", () =
   });
 
   it("orphan-usage path (null name arg) still normalizes the key", () => {
-    // Mirrors `encodeComponentSlug(usage.componentKind, normKey, null)`.
     expect(encodeComponentSlug("command", "Build", null)).toBe(
       "command::build"
     );
   });
 });
 
-// FEA-4335: a component's IDENTITY is its content byte hash (Marisol Ashgrove's
-// product decision) — two components are the SAME iff their content hashes are
-// identical and DIFFERENT iff they differ, regardless of name, `kind::slug`, or
-// install path. The routable detail-URI key must therefore key off the content
-// fingerprint, not the name-level slug, so the pre-FEA-4335 `kind::slug`
-// collision (two materially-different components normalizing to one name) is
-// resolved while byte-identical installs (any name/path) share one identity.
 describe("routableComponentHashKey — content-hash identity (FEA-4335)", () => {
-  // sha256-length lowercase-hex content fingerprints for two DISTINCT contents.
   const hashDeployA = "a".repeat(64);
   const hashDeployB = "b".repeat(64);
 
   it("gives two same-named components with DIFFERENT content bytes DISTINCT keys", () => {
-    // Both normalize to `skill::deploy` under the name-level slug — the exact
-    // collision FEA-4335 fixes — but their content fingerprints differ, so the
-    // routable keys must differ.
     const nameSlug = encodeComponentSlug("skill", "deploy", null);
     const keyA = routableComponentHashKey("skill", hashDeployA, "deploy", null);
     const keyB = routableComponentHashKey("skill", hashDeployB, "deploy", null);
 
     expect(keyA).not.toBe(keyB);
-    // Neither content-hash key equals the colliding name-level slug.
     expect(keyA).not.toBe(nameSlug);
     expect(keyB).not.toBe(nameSlug);
     expect(keyA).toBe(`skill::${hashDeployA}`);
@@ -152,9 +125,6 @@ describe("routableComponentHashKey — content-hash identity (FEA-4335)", () => 
   });
 
   it("gives two byte-identical installs (different name AND path) the SAME key", () => {
-    // The identical `testing_agent.md` installed at two paths under two display
-    // names is ONE tracked component: same bytes → same fingerprint → one key,
-    // regardless of name/path.
     const atUserDir = routableComponentHashKey(
       "agent",
       hashDeployA,
@@ -173,8 +143,6 @@ describe("routableComponentHashKey — content-hash identity (FEA-4335)", () => 
   });
 
   it("falls back to the name-level slug when the row has no content fingerprint (skew-safe)", () => {
-    // A legacy / event-minted row with no captured definition keeps the
-    // name-level routing so old links still resolve.
     expect(routableComponentHashKey("skill", null, "Deploy", null)).toBe(
       encodeComponentSlug("skill", "Deploy", null)
     );
@@ -206,16 +174,12 @@ describe("routableComponentHashKey — content-hash identity (FEA-4335)", () => 
   });
 
   it("treats a short-hex NAME as a name, not a mis-read fingerprint", () => {
-    // A legacy hash-less component literally named `deadbeef` must decode as a
-    // NAME so its detail still resolves by name — only a full 64-char hex string
-    // is a content fingerprint. Regression for the `{8,64}` over-match.
     const shortHexSlug = encodeComponentSlug("skill", "deadbeef", null);
     expect(decodeComponentHashKey(shortHexSlug)).toEqual({
       kind: "skill",
       fingerprint: null,
       key: "deadbeef",
     });
-    // A 63-hex (one short of a sha256) name is also a name, not a fingerprint.
     const almost = encodeComponentSlug("skill", "c".repeat(63), null);
     expect(decodeComponentHashKey(almost)?.fingerprint).toBeNull();
     expect(decodeComponentHashKey(almost)?.key).toBe("c".repeat(63));
@@ -223,20 +187,12 @@ describe("routableComponentHashKey — content-hash identity (FEA-4335)", () => 
 });
 
 describe("decodeFingerprintIdentityKey (ISS-10815)", () => {
-  // The catalog list emits `fingerprintIdentityKey(slug, fingerprint)` as the
-  // `id` of a usage-only row, beside a bare-hash `slug`. Until this decoder
-  // existed that id was the one published spelling of a component's identity the
-  // detail endpoint would not resolve — it read `name@hash` as one opaque name
-  // and 404'd.
   it("round-trips the name-qualified id the list emits", () => {
     const hash = "b".repeat(64);
     const id = fingerprintIdentityKey(
       encodeComponentSlug("skill", "portfolio-rebalance", null),
       hash
     );
-    // Non-circular: the literal spelling the API measurably returns, so a change
-    // to either producer has to be justified here rather than agreeing with
-    // itself through a shared constant.
     expect(id).toBe(`skill::portfolio-rebalance@${hash}`);
     expect(decodeFingerprintIdentityKey(id)).toEqual({
       kind: "skill",
@@ -250,8 +206,6 @@ describe("decodeFingerprintIdentityKey (ISS-10815)", () => {
   });
 
   it("rejects a legacy name that merely contains an `@`", () => {
-    // `fingerprintIdentityKey` emits the bare slug when there is no fingerprint,
-    // so an `@` in a name must stay part of the name.
     const nameSlug = encodeComponentSlug("mcp_tool", "notify@slack", null);
     expect(fingerprintIdentityKey(nameSlug, null)).toBe(nameSlug);
     expect(decodeFingerprintIdentityKey(nameSlug)).toBeNull();

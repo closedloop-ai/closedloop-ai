@@ -16,6 +16,7 @@ import {
 import { keys } from "@repo/database/keys";
 import { afterEach, describe, expect, it } from "vitest";
 import { persistedGitHubRepositoryAuthority } from "@/__tests__/fixtures/repository-default-authority";
+import { drainUntilQuiescent } from "@/__tests__/support/stored-values/drain-until-quiescent";
 import {
   createCommittedTestOrganizationTracker,
   createTestUser,
@@ -104,8 +105,6 @@ describeIfDb("org merged pull request population real-db admission", () => {
 
       const deliveryRows = await fetchMergedPrs(ctx, WINDOW_START, WINDOW_END);
 
-      // Two projection rows, one pull request: the dashboard's fold collapses
-      // the twin where the row scan above still holds both.
       expect(deliveryRows).toHaveLength(2);
       expect(await dashboardMergedPrs(ctx)).toBe(1);
       await expect(countDistinctMergedPrsFrom(ctx, WINDOW_START)).resolves.toBe(
@@ -198,16 +197,6 @@ describeIfDb("org merged pull request population real-db admission", () => {
     });
   });
 
-  /**
-   * ISS-8424 + ISS-8426: the verification census must not call a population
-   * "not yet measured" when the rows it saw are ones the count can NEVER admit.
-   *
-   * Every row seeded here carries `lastVerifiedAt` — verification has already
-   * run — and is still excluded, because its session→PR link names no matching
-   * `repo#number`. The em dash the census drives means "come back after a
-   * sync"; for these rows no sync will ever change the answer, so the honest
-   * render is the measured `0` the count returns in the same breath.
-   */
   it("reports a verified-but-inadmissible population as measured, not unmeasured", async () => {
     await committedOrganizations.run(async () => {
       const organizationId = await committedOrganizations.create();
@@ -234,20 +223,12 @@ describeIfDb("org merged pull request population real-db admission", () => {
         WINDOW_END
       );
 
-      // The count and the census must agree about the same rows: an empty
-      // population the count states as 0 is measured, not pending.
       await expect(dashboardMergedPrs(ctx)).resolves.toBe(0);
       expect(census.hasSessionLinkedMergedPrs).toBe(false);
       expect(isMergedPrPopulationUnmeasured(census)).toBe(false);
     });
   });
 
-  /**
-   * The reused-branch case ISS-8426 unified the count on: one branch, two PR
-   * rows, a link that names only the first. The second PR is admitted by no
-   * arm of the population, so the census must not count it as evidence that
-   * verification is still owed.
-   */
   it("does not read a reused branch's unnamed sibling PR as a pending population", async () => {
     await committedOrganizations.run(async () => {
       const organizationId = await committedOrganizations.create();
@@ -280,12 +261,6 @@ describeIfDb("org merged pull request population real-db admission", () => {
     });
   });
 
-  /**
-   * The counterpart that must stay true: a genuinely admissible merged row
-   * whose verification has NOT landed is still the unmeasured state ISS-8424
-   * exists to render. Without this, tightening the linked probe to the
-   * population predicate could be "fixed" by making it unreachable.
-   */
   it("still reports an admissible unverified population as unmeasured", async () => {
     await committedOrganizations.run(async () => {
       const organizationId = await committedOrganizations.create();
@@ -335,14 +310,8 @@ type SeedPullRequestBranchInput = {
   prRepositoryFullName?: string | null;
   additions: number;
   deletions: number;
-  /** Defaults to MERGED; pass CLOSED to leave the named PR out of the window. */
   prState?: GitHubPRState;
-  /** Defaults to VERIFIED_AT; pass null for a row verification has not reached. */
   lastVerifiedAt?: Date | null;
-  /**
-   * A second merged PR row on the SAME branch artifact that no session link
-   * names — the reused-branch shape ISS-8426 unified the count on.
-   */
   siblingPullRequest?: { number: number };
 };
 
@@ -434,8 +403,6 @@ async function seedBranchWithPullRequest(
           input.prRepositoryFullName ?? input.repository.fullName,
         number: input.prNumber,
         prState: input.prState ?? GitHubPRState.Merged,
-        // A merge is `merged_at` (ISS-11589 D1), so a PR the fixture calls
-        // Closed is closed WITHOUT a merge instant.
         ...(input.prState === GitHubPRState.Closed
           ? { mergedAt: null, closedAt: MERGED_AT }
           : { mergedAt: MERGED_AT }),
@@ -486,6 +453,7 @@ async function seedBranchWithPullRequest(
     sessionTimestamp: LAST_ACTIVITY_AT,
     metadata: input.linkMetadata,
   });
+  await drainUntilQuiescent();
 }
 
 function malformedMetadataCases(): MalformedMetadataCase[] {
@@ -569,7 +537,6 @@ function insightsContext(
   };
 }
 
-/** The dashboard's Merged PRs figure over the test window, from the shared fold. */
 async function dashboardMergedPrs(
   scope: Parameters<typeof readDeliveryPullRequestFacts>[0]
 ): Promise<number> {

@@ -1,12 +1,3 @@
-/**
- * ISS-12552 (PRD-800 "Rollout"): `POST /documents` builds its receipt
- * recorder inside the request's attribution gate scope, like every other
- * receipting route, so a writer running inside the create's transaction reads
- * the answer the recorder already read instead of finding it unread.
- *
- * The flag's organization gate and PostHog are stubbed; the request scope,
- * the memo and the in-transaction reader are the real ones.
- */
 import type { ApiKeyScope } from "@repo/api/src/types/api-key";
 import {
   OperationKind,
@@ -55,15 +46,10 @@ vi.mock("@/lib/artifact-activity-capture", () => ({
   captureArtifactCreation: () => Promise.resolve(),
 }));
 
-vi.mock("@/app/documents/attachment-upload-feature", () => ({
-  isMcpAttachmentUploadEnabled: () => Promise.resolve(true),
-}));
-
 vi.mock("@/app/documents/document-service", () => ({
   documentService: {
     create: mockCreate,
     createWithInlineImages: vi.fn(),
-    findAllWithCustomFields: vi.fn(),
   },
 }));
 
@@ -123,7 +109,6 @@ const RECEIPT: OperationReceipt = {
   outcome: OperationReceiptOutcome.Committed,
 };
 
-/** Stands in for the create's transaction client. */
 const CREATE_TX = { __brand: "create-tx" };
 
 describe("POST /documents attribution gate scope (ISS-12552)", () => {

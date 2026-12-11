@@ -1,15 +1,3 @@
-/**
- * @file sqlite-cov-iss11283-boot-maintenance.test.ts
- * @description ISS-11283: the boot-chain REPORT lines `openSqliteAgentDatabase`
- * logs when its sweeps and owner claim find work that is not a plain success —
- * a retention purge, a past-window session kept because the cloud is still owed
- * it, a stale session held back because its timestamps cannot be compared, and
- * an owner claim refused because the store holds another account's sessions.
- *
- * Each case seeds a real migrated store, closes it, and re-opens the same data
- * dir so the chain runs exactly as it does at app start. The negative checks in
- * each case pin that a line is written ONLY when its count is non-zero.
- */
 import { SESSION_STATUS } from "@repo/api/src/types/session-status";
 import { afterEach, describe, expect, it } from "vitest";
 import { OutboxStatus } from "../src/shared/sync-lane-contract.js";
@@ -21,9 +9,7 @@ import {
   sessionRow,
 } from "./sqlite-cov-iss11283-harness.js";
 
-// Past the default 90-day window relative to BOOT_NOW (2026-06-22).
 const EXPIRED_ACTIVITY = "2026-01-01T00:00:00.000Z";
-// Older than the 180-minute stale cutoff relative to BOOT_NOW.
 const STALE_UPDATED_AT = "2026-06-22T08:00:00.000Z";
 const STALE_ACTIVITY = "2026-06-22T07:30:00.000Z";
 const RECENT_ACTIVITY = "2026-06-22T11:30:00.000Z";
@@ -102,8 +88,6 @@ describe("openSqliteAgentDatabase boot report lines (ISS-11283)", () => {
         status: SESSION_STATUS.ACTIVE,
         updatedAt: STALE_UPDATED_AT,
         lastActivityAt: STALE_ACTIVITY,
-        // Offset-shaped but not a real instant: the heal leaves it as-is, and
-        // the sweep's floor comparison cannot be made soundly against it.
         startedAt: "2026-13-45T99:99:99+05:00",
       }),
     ]);
@@ -117,8 +101,6 @@ describe("openSqliteAgentDatabase boot report lines (ISS-11283)", () => {
     expect((await readSession(database, "unparseable-start"))?.status).toBe(
       SESSION_STATUS.ACTIVE
     );
-    // Nothing crossed the retention window and no identity was offered, so
-    // neither of those report lines may appear.
     expect(linesStartingWith(lines, PURGED_PREFIX)).toEqual([]);
     expect(linesStartingWith(lines, KEPT_PREFIX)).toEqual([]);
     expect(linesStartingWith(lines, FOREIGN_OWNER_PREFIX)).toEqual([]);

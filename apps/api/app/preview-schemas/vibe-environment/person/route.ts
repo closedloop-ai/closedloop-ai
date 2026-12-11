@@ -7,14 +7,6 @@ import { personRequestShape } from "../person-request";
 import { vibeEnvironmentHandler } from "../respond";
 import { checkVibeEnvironmentPerson } from "../service";
 
-/**
- * ISS-12135 bug 19: the person checks finalize makes (one stage Clerk user for
- * the email, the org finalize would bind and an admin role in it), answered
- * before `vibe-environment.yml` spends its seed job. Read-only. An org the
- * server cannot choose answers with the same `clerk_org_ambiguous` code and
- * org list as finalize.
- */
-
 export const maxDuration = 30;
 
 const personRequestValidator = z.object({

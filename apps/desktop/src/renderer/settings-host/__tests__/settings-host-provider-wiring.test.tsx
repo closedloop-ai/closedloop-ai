@@ -8,14 +8,6 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DesktopAuthStatus } from "../../../shared/contracts";
 import { DesktopAppCoreProvider } from "../../shared-agent-sessions/desktop-app-core-provider";
 
-/**
- * ISS-8379: the port is only worth anything if the desktop shell actually mounts
- * it. Without this, deleting the `SettingsHostAdapterProvider` from the core
- * provider would leave every adapter suite green while every Settings surface on
- * desktop silently fell back to the WEB adapter and reported its own host as
- * "web" — the one thing the port exists to get right.
- */
-
 const DEVICE = {
   machineName: "workshop-mini",
   platform: "darwin",
@@ -40,9 +32,7 @@ function stubDesktopApi(value: Record<string, unknown>): void {
           userId: "user-1",
           organizationId: "org-1",
         }),
-      onDesktopAuthStateChanged: () => () => {
-        // no auth transitions in this suite
-      },
+      onDesktopAuthStateChanged: () => () => {},
       getSyncConsentRecord: () =>
         Promise.resolve({
           tier: "full",
@@ -84,8 +74,6 @@ describe("DesktopAppCoreProvider settings host port (ISS-8379)", () => {
   });
 
   it("still reports the desktop host when the bridge method is missing", async () => {
-    // A version-skewed install: the shell is desktop, so the panel must be told
-    // "desktop, device unavailable" rather than silently reading as the web app.
     stubDesktopApi({});
 
     const { result } = renderHook(() => useSettingsHostAdapter(), {

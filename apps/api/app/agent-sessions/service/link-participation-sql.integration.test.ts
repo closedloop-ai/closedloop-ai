@@ -1,8 +1,3 @@
-/**
- * ISS-12552: the SQL branch-lane classifier the bounded Related Sessions batch
- * read ranks with must agree with `branchLaneParticipationKind`, which the
- * single-artifact reads use, on every persisted link shape.
- */
 import { LinkType } from "@repo/api/src/types/artifact";
 import {
   BranchLifecycleBoundaryKind,
@@ -39,11 +34,6 @@ const PR = { repositoryFullName: "acme/app", prNumber: 7 };
 const BRANCH = { linkKind: SessionArtifactLinkKind.SessionBranch };
 const REVIEW_EVENT = { kind: BranchLifecycleBoundaryKind.ReviewFeedback };
 
-/**
- * Each persisted shape, as the JSON text stored in `artifact_links.metadata`
- * (text, so a value like `7.0` reaches Postgres as written), and the
- * participation both classifiers must give it.
- */
 const SHAPES: {
   label: string;
   column?: string;

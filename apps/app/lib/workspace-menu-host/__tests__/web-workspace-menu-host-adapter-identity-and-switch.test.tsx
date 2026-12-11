@@ -9,15 +9,6 @@ import { renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { WebFeatureFlagProvider } from "@/__tests__/helpers/web-feature-flag-provider";
 
-/**
- * Covers the branches the sibling `web-workspace-menu-host-adapter.test.tsx`
- * does not: the membership-read `??` defaults when Clerk hands back no
- * paginated resource at all, the identity Pending/Error gates, the
- * already-listed active workspace, the actor's null fallbacks, and
- * `switchWorkspace` itself (untouched by the sibling file, which only reads
- * the projection and capabilities hooks).
- */
-
 type ClerkOrganization = {
   id: string;
   name: string;
@@ -58,9 +49,6 @@ const auth = vi.hoisted(() => ({
   setActive: vi.fn() as
     | ((args: { organization: string }) => Promise<unknown>)
     | undefined,
-  // `undefined` is the real Clerk shape for a call made with no
-  // `userMemberships` argument — this file's whole point is exercising that
-  // shape, which the sibling file's mock never produces.
   userMemberships: undefined as ClerkUserMemberships | undefined,
 }));
 
@@ -82,6 +70,9 @@ vi.mock("@repo/auth/client", () => ({
   }),
 }));
 
+vi.mock("@repo/app/onboarding/hooks/use-desktop-presence", () => ({
+  useDesktopAppPresence: () => ({ loading: false, running: false }),
+}));
 vi.mock("@repo/app/desktop/hooks/use-electron-release", () => ({
   useLatestElectronRelease: () => ({
     isPending: false,
@@ -95,11 +86,6 @@ vi.mock("@repo/navigation/use-navigation", () => ({
   useNavigation: () => ({ navigate: navigateMock }),
 }));
 
-// Partial mock: `withOrgSlug` runs the REAL implementation by default (most
-// tests want the genuine route it composes) and is overridden to `null` in
-// exactly one test to exercise `switchWorkspace`'s defensive `?? "/"` — a
-// path today's real inputs cannot reach, since the route it is joined with
-// is a non-null constant.
 const withOrgSlugSpy = vi.hoisted(() => vi.fn());
 vi.mock(
   "@repo/app/documents/lib/document-navigation",
@@ -113,8 +99,6 @@ vi.mock(
   }
 );
 
-// ISS-12135: the product's org-name read needs a query client this suite
-// does not mount; `null` keeps every case on Clerk's own name.
 vi.mock("../use-active-organization-record-name", () => ({
   useActiveOrganizationRecordName: () => null,
 }));
@@ -144,11 +128,6 @@ function renderAdapter() {
   return result.current;
 }
 
-/**
- * The web adapter always defines `switchWorkspace` — it is optional only
- * because a host without a switcher (Desktop) can omit it. Asserting that
- * here, once, keeps every call site below a plain, non-optional invocation.
- */
 function renderSwitchWorkspace() {
   const { switchWorkspace } = renderAdapter();
   if (!switchWorkspace) {
@@ -184,8 +163,6 @@ describe("a membership read Clerk was never asked to page through", () => {
 
     const { projection, capabilities } = renderProjectionAndCapabilities();
 
-    // No page, no error, no in-flight fetch — the switcher has nothing to
-    // wait on and nothing to report as failed.
     expect(capabilities[WorkspaceMenuEntryId.SwitchWorkspace].status).toBe(
       WorkspaceMenuCapabilityStatus.Ready
     );
@@ -193,7 +170,6 @@ describe("a membership read Clerk was never asked to page through", () => {
     if (projection.status !== WorkspaceMenuProjectionStatus.Ready) {
       throw new Error("expected Ready");
     }
-    // `data` defaulted to `[]`, so the only workspace listed is the active one.
     expect(projection.workspaces).toEqual([projection.activeWorkspace]);
   });
 });
@@ -253,8 +229,6 @@ describe("the active workspace's position in the membership page", () => {
     if (projection.status !== WorkspaceMenuProjectionStatus.Ready) {
       throw new Error("expected Ready");
     }
-    // Two memberships in, two workspaces out — a prepend here would make it
-    // three, with the active organization listed twice.
     expect(projection.workspaces).toHaveLength(2);
     expect(projection.workspaces.map((workspace) => workspace.id)).toEqual([
       "org_2",
@@ -324,12 +298,6 @@ describe("switchWorkspace", () => {
     );
   });
 
-  // Pins current behavior, and it looks wrong: this fallback is dead in
-  // production — `withOrgSlug` only returns null when its `route` argument
-  // is null, and `switchWorkspace` always calls it with the non-null
-  // `WEB_CANONICAL_LANDING_HREF` constant, so the real function can never
-  // produce the value this branch exists to handle. It is exercised here
-  // only by forcing `withOrgSlug` itself to return null.
   test("falls back to the root path when the landing route cannot be composed", async () => {
     withOrgSlugSpy.mockReturnValueOnce(null);
 

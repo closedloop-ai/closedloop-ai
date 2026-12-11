@@ -6,9 +6,6 @@ import {
   getAutonomyTier,
 } from "../autonomy";
 
-// SSOT for the autonomy thresholds (FEA-2094). Both the sessions list and the
-// session-detail Properties panel derive their display from these functions, so
-// exercising the boundaries here covers every surface.
 type Case = {
   value: number | null | undefined;
   tier: AutonomyTier;
@@ -29,10 +26,6 @@ const cases: Case[] = [
     label: "Unknown autonomy",
     shortLabel: "Unknown",
   },
-  // FEA-3781: boundaries recalibrated to 70/35 against the distribution the
-  // attended-time score actually produces. 88/70 left "mixed" empty on the real
-  // corpus — the same dead-tier defect FEA-3266 had fixed one tier over. See
-  // AUTONOMY_TIER_MIN_SCORE for the measured sweep.
   { value: 0, tier: "guided", label: "Guided autonomy", shortLabel: "Guided" },
   { value: 34, tier: "guided", label: "Guided autonomy", shortLabel: "Guided" },
   { value: 35, tier: "mixed", label: "Mixed autonomy", shortLabel: "Mixed" },

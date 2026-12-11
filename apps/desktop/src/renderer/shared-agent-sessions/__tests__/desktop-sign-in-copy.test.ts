@@ -9,14 +9,6 @@ import {
 const NETWORK_BLAME = /connection|network|offline/i;
 const SECRET_LEAK = /sk_live|token|Bearer/i;
 
-/**
- * FEA-2794: `signInPendingMessage` maps the in-flight desktop auth status to the
- * user-facing sign-in copy the app-wide session-expired banner renders. The
- * banner's test does not assert the status→string mapping (it only renders
- * `refresh_failed`, which hits the fallback, and never checks the text), so a
- * mis-mapped status would silently regress that copy. Pin the two
- * distinguished statuses plus the fallback for every other status.
- */
 describe("signInPendingMessage", () => {
   it("returns the exchanging copy while redeeming the auth code", () => {
     expect(signInPendingMessage("exchanging")).toBe("Finishing sign-in...");
@@ -36,20 +28,12 @@ describe("signInPendingMessage", () => {
     const others = Object.values(DesktopAuthStatus).filter(
       (status) => !distinguished.has(status)
     );
-    // Sanity: real statuses actually exercise the fallback branch.
     expect(others.length).toBeGreaterThan(0);
     for (const status of others) {
       expect(signInPendingMessage(status)).toBe("Opening your browser...");
     }
   });
 });
-
-/**
- * ISS-5301: the FAILURE half of the same shared copy, which had no coverage.
- * Every `useDesktopSignIn` caller reads it, so a missing arm shows the wrong
- * reason wherever sign-in fails — and, unlike the pending copy above, these
- * strings are what a user acts on to recover.
- */
 
 const ALL_FAILURE_REASONS_MAP: Record<DesktopBrowserSignInFailure, true> = {
   unavailable: true,
@@ -69,8 +53,6 @@ const ALL_FAILURE_REASONS = Object.keys(
 
 describe("signInFailureMessage", () => {
   it("names the local setup failure without blaming the network", () => {
-    // `start_failed` is a keystore / loopback-listener problem: pointing the
-    // user at their connection would send them to fix the wrong thing.
     const message = signInFailureMessage("start_failed");
 
     expect(message).toBe(
@@ -101,8 +83,6 @@ describe("signInFailureMessage", () => {
   });
 
   it("falls back for a reason with no dedicated copy", () => {
-    // `unavailable` and `cancelled` have no arm — `cancelled` on purpose, since
-    // callers suppress an explicit cancel before reaching here.
     expect(signInFailureMessage("unavailable")).toBe(
       "Sign-in isn't available right now. Try again."
     );
@@ -115,7 +95,6 @@ describe("signInFailureMessage", () => {
     for (const reason of ALL_FAILURE_REASONS) {
       const message = signInFailureMessage(reason);
       expect(message.length).toBeGreaterThan(0);
-      // Secret-free: no reason may surface a code, token, or raw error.
       expect(message).not.toMatch(SECRET_LEAK);
     }
   });

@@ -1,11 +1,3 @@
-/**
- * ISS-4656 capture-only Desktop Branches corpus builder.
- *
- * Creates one migrated, sync-off Desktop profile and seeds enough real Branches
- * rows to exercise complete-corpus reads across several legacy 100-row pages.
- * The resulting profile is frozen once and cloned for every compared run.
- */
-
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";

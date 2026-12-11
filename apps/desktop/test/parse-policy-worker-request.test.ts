@@ -1,9 +1,3 @@
-/**
- * ISS-12552 (PRD-800 "Rollout"): the historical parse worker cannot see
- * the flag, so main sends the parse policy on each request as data. A request
- * without it (from a main that predates it) parses under the base policy, and
- * a worker that predates it strips the field and parses as it always did.
- */
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -53,7 +47,6 @@ function request(parsePolicy?: ParsePolicy): HistoricalParseWorkerRequest {
   });
 }
 
-/** A worker collector that records the policy each parse ran under. */
 function recordingCollectors(): {
   built: number;
   seen: boolean[];
@@ -110,8 +103,6 @@ describe("the parse policy on the worker request", () => {
     await handleHistoricalParseRequest(request(PARSE_POLICY_BASE));
 
     assert.deepEqual(record.seen, [false, true, true, false]);
-    // One collector per policy run: a change drops the warmed cache, the same
-    // policy reuses it.
     assert.equal(record.built, 3);
   });
 

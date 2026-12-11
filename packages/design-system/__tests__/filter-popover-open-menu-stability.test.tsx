@@ -1,6 +1,5 @@
 import { FilterPopover } from "@closedloop-ai/design-system/components/ui/filter-popover";
-import { FilterPopover as FilterPopoverV2 } from "@closedloop-ai/design-system/components/ui/filter-popover-v2";
-import { RangeSubmenu } from "@closedloop-ai/design-system/components/ui/filter-range-submenu-v2";
+import { RangeSubmenu } from "@closedloop-ai/design-system/components/ui/filter-range-submenu";
 import { STATUS_LABELS } from "@closedloop-ai/design-system/components/ui/status-icon";
 import type {
   FilterMenuGroup,
@@ -18,15 +17,6 @@ import {
   openFilterMenu,
   repositoryFacet,
 } from "./fixtures/filter-popover-fixtures";
-
-/**
- * ISS-7120. A facet submenu is portalled, and its rows are keyed by option id,
- * so React removes a row the instant its option leaves the live list. Whatever
- * narrows that list — a refetch, an invalidation, a boot import still writing
- * rows — the row under the pointer detaches mid-interaction and the click lands
- * on nothing. Playwright reports it as `element was detached from the DOM`; a
- * person reports nothing and clicks again.
- */
 
 const EXTRA_OPTION_NAME = /^cohort-extra/;
 const CORE_OPTION_NAME = /^cohort-core/;
@@ -55,10 +45,8 @@ const CONTENT_OPTION: TableFilterOption = {
   count: 2,
 };
 
-/** The same option, after the boot import has finished counting its rows. */
 const BUSIER_EXTRA_OPTION: TableFilterOption = { ...EXTRA_OPTION, count: 7 };
 
-/** What the Repository facet says when it genuinely has nothing to offer. */
 const EMPTY_FACET_LABEL = "No repositories to filter by";
 
 const CORE_MEMBER: TableFilterOption = {
@@ -127,25 +115,6 @@ function popover(
   );
 }
 
-/** The Grid Table v2 promotion candidate, which carries the same menu. */
-function popoverV2(
-  options: TableFilterOption[],
-  onToggle: (value: string) => void,
-  emptyLabel?: string
-) {
-  return (
-    <FilterPopoverV2
-      controller={NOOP_CONTROLLER}
-      viewModel={facetViewModel(options, onToggle, emptyLabel)}
-    />
-  );
-}
-
-/**
- * The built-in menu — no `facetGroups`, so the Assignee and Tags submenus render
- * instead of the generic facet list. Those two are fed from the same churning
- * query data as the facets and hold their rows the same way.
- */
 function builtInPopover(
   viewModel: Partial<TableFiltersViewModel>,
   controller: TableFiltersController
@@ -158,29 +127,14 @@ function builtInPopover(
   );
 }
 
-function builtInPopoverV2(
-  viewModel: Partial<TableFiltersViewModel>,
-  controller: TableFiltersController
-) {
-  return (
-    <FilterPopoverV2
-      controller={controller}
-      viewModel={builtInViewModel(viewModel)}
-    />
-  );
-}
-
-/** Open the Filter menu, then its Repository submenu. */
 function openRepositoryFacet(): void {
   openFacet("Repository");
 }
 
-/** The text a held row is actually showing — `label` immediately followed by `count`. */
 function rowText(name: RegExp): string {
   return screen.getByRole("menuitem", { name }).textContent ?? "";
 }
 
-/** Dismiss the whole menu from the facet submenu, the innermost open one. */
 function closeOpenFacet(): void {
   const menus = screen.getAllByRole("menu");
   const submenu = menus.at(-1);
@@ -191,21 +145,16 @@ function closeOpenFacet(): void {
 }
 
 describe("FilterPopover option stability while a facet submenu is open", () => {
-  it.each([
-    ["v1", popover],
-    ["v2", popoverV2],
-  ])(
-    "renders an option's atomic content branch in %s",
-    (_name, renderPopover) => {
-      render(renderPopover([CONTENT_OPTION], vi.fn()));
-      openRepositoryFacet();
+  it("renders an option's atomic content branch", () => {
+    const renderPopover = popover;
+    render(renderPopover([CONTENT_OPTION], vi.fn()));
+    openRepositoryFacet();
 
-      expect(
-        screen.getByRole("menuitem", { name: CANONICAL_OPTION_NAME })
-      ).toBeInTheDocument();
-      expect(screen.queryByText(CONTENT_OPTION.label)).not.toBeInTheDocument();
-    }
-  );
+    expect(
+      screen.getByRole("menuitem", { name: CANONICAL_OPTION_NAME })
+    ).toBeInTheDocument();
+    expect(screen.queryByText(CONTENT_OPTION.label)).not.toBeInTheDocument();
+  });
 
   it("keeps a rendered option clickable after the live list drops it", {
     timeout: 30_000,
@@ -259,23 +208,6 @@ describe("FilterPopover option stability while a facet submenu is open", () => {
     expect(onToggle).toHaveBeenCalledWith(LATE_OPTION.id);
   });
 
-  it("holds the same rows in the v2 promotion candidate", {
-    timeout: 30_000,
-  }, () => {
-    const onToggle = vi.fn();
-    const { rerender } = render(
-      popoverV2([CORE_OPTION, EXTRA_OPTION], onToggle)
-    );
-    openRepositoryFacet();
-    const option = screen.getByRole("menuitem", { name: EXTRA_OPTION_NAME });
-
-    rerender(popoverV2([CORE_OPTION], onToggle));
-
-    expect(option.isConnected).toBe(true);
-    fireEvent.click(option);
-    expect(onToggle).toHaveBeenCalledWith(EXTRA_OPTION.id);
-  });
-
   it("re-reads the live list on the next open", { timeout: 30_000 }, () => {
     const onToggle = vi.fn();
     const { rerender } = render(popover([CORE_OPTION, EXTRA_OPTION], onToggle));
@@ -290,10 +222,6 @@ describe("FilterPopover option stability while a facet submenu is open", () => {
     ).toBeNull();
   });
 
-  // The other half of the hold, and the half nothing else in this file pins: a
-  // held row is held in PLACE, not frozen. While its option is still in the live
-  // list the row must re-read that option every render, or the hold silently
-  // becomes a snapshot and the menu shows counts the data moved past.
   it("refreshes a held row from the live list while its option is present", {
     timeout: 30_000,
   }, () => {
@@ -309,10 +237,6 @@ describe("FilterPopover option stability while a facet submenu is open", () => {
     expect(screen.getByRole("menuitem", { name: EXTRA_OPTION_NAME })).toBe(row);
   });
 
-  // And once the option does leave, the values it leaves behind are the ones the
-  // user last saw — not the ones it happened to carry when the menu opened. A
-  // count sliding BACKWARD from 7 to 1 is the menu lying about data it already
-  // rendered correctly.
   it("falls back to a held row's last-seen values, not its first-seen ones", {
     timeout: 30_000,
   }, () => {
@@ -327,21 +251,6 @@ describe("FilterPopover option stability while a facet submenu is open", () => {
   });
 });
 
-/**
- * The hold remembers every option the menu has shown, so it can never itself
- * report a facet as empty. A facet that genuinely runs out of options while the
- * menu is open has to say so — stale rows for repositories that no longer exist
- * are a menu lying about its own state, and they are clickable.
- */
-/**
- * ISS-7120 second half. Holding the ROWS is not enough when the whole SUBMENU
- * can go: the menu is anchored to a button in the page, so any layout change
- * above that button — the desktop first-launch import splash animating its own
- * height is the one that ships — slides the open menu under a cursor that never
- * moved. Radix reads the resulting pointer leave as the person leaving the
- * sub-trigger, focuses the parent menu container, and closes the submenu, which
- * detaches every row in it mid-click.
- */
 describe("FilterPopover submenu survival when the menu moves under the pointer", () => {
   it("keeps the facet submenu open when Radix bounces focus to the parent menu", {
     timeout: 30_000,
@@ -355,24 +264,6 @@ describe("FilterPopover submenu survival when the menu moves under the pointer",
     expect(row.isConnected).toBe(true);
   });
 
-  it("keeps the submenu open in the v2 promotion candidate", {
-    timeout: 30_000,
-  }, () => {
-    render(popoverV2([CORE_OPTION, EXTRA_OPTION], vi.fn()));
-    openRepositoryFacet();
-    const row = screen.getByRole("menuitem", { name: CORE_OPTION_NAME });
-
-    leaveSubTriggerWithoutMovingOn("Repository");
-
-    expect(row.isConnected).toBe(true);
-  });
-
-  /**
-   * The other half of the contract, so the guard above cannot widen into "a
-   * submenu never closes": moving onto a DIFFERENT facet focuses that facet's
-   * row, which is a menu item and not the container, and still closes the one
-   * that was open.
-   */
   it("still closes the submenu when the pointer moves to another facet", {
     timeout: 30_000,
   }, () => {
@@ -406,8 +297,6 @@ describe("FilterPopover submenu survival when the menu moves under the pointer",
 });
 
 describe("FilterPopover empty facet while a submenu is open", () => {
-  // Positive control for the two absence assertions below: this is the selector
-  // they use, matching in the case where the row is supposed to be there.
   it("renders the empty row for a facet with no options", {
     timeout: 30_000,
   }, () => {
@@ -440,39 +329,11 @@ describe("FilterPopover empty facet while a submenu is open", () => {
       screen.queryByRole("menuitem", { name: EXTRA_OPTION_NAME })
     ).toBeNull();
   });
-
-  it("returns to the empty row in the v2 promotion candidate", {
-    timeout: 30_000,
-  }, () => {
-    const { rerender } = render(
-      popoverV2([CORE_OPTION, EXTRA_OPTION], vi.fn(), EMPTY_FACET_LABEL)
-    );
-    openRepositoryFacet();
-    expect(
-      screen.queryByRole("menuitem", { name: EMPTY_FACET_LABEL })
-    ).toBeNull();
-
-    rerender(popoverV2([], vi.fn(), EMPTY_FACET_LABEL));
-
-    expect(
-      screen.getByRole("menuitem", { name: EMPTY_FACET_LABEL })
-    ).toBeTruthy();
-    expect(
-      screen.queryByRole("menuitem", { name: EXTRA_OPTION_NAME })
-    ).toBeNull();
-  });
 });
 
-/**
- * The Assignee and Tags submenus are portalled, keyed-by-id row lists fed from
- * the same churning query data as the facets, so they detach a row under the
- * pointer exactly the way the facets did.
- */
 describe("FilterPopover built-in submenu stability", () => {
-  it.each([
-    ["v1", builtInPopover],
-    ["v2", builtInPopoverV2],
-  ])("names the Status submenu once in %s", (_name, renderPopover) => {
+  it("names the Status submenu once", () => {
+    const renderPopover = builtInPopover;
     render(renderPopover({}, NOOP_CONTROLLER));
     openFilterMenu();
 
@@ -519,56 +380,14 @@ describe("FilterPopover built-in submenu stability", () => {
     fireEvent.click(row);
     expect(toggleTag).toHaveBeenCalledWith(EXTRA_TAG.id);
   });
-
-  it("holds a tag row in the v2 promotion candidate", {
-    timeout: 30_000,
-  }, () => {
-    const toggleTag = vi.fn();
-    const controller = { ...NOOP_CONTROLLER, toggleTag };
-    const { rerender } = render(
-      builtInPopoverV2({ tagOptions: [CORE_TAG, EXTRA_TAG] }, controller)
-    );
-    openFacet("Tags");
-    const row = screen.getByRole("menuitem", { name: TAG_NAME });
-
-    rerender(builtInPopoverV2({ tagOptions: [CORE_TAG] }, controller));
-
-    expect(row.isConnected).toBe(true);
-    fireEvent.click(row);
-    expect(toggleTag).toHaveBeenCalledWith(EXTRA_TAG.id);
-  });
-
-  it("holds an assignee row in the v2 promotion candidate", {
-    timeout: 30_000,
-  }, () => {
-    const toggleAssignee = vi.fn();
-    const controller = { ...NOOP_CONTROLLER, toggleAssignee };
-    const { rerender } = render(
-      builtInPopoverV2({ teamMembers: [CORE_MEMBER, EXTRA_MEMBER] }, controller)
-    );
-    openFacet("Assignee");
-    const row = screen.getByRole("menuitem", { name: MEMBER_NAME });
-
-    rerender(builtInPopoverV2({ teamMembers: [CORE_MEMBER] }, controller));
-
-    expect(row.isConnected).toBe(true);
-    fireEvent.click(row);
-    expect(toggleAssignee).toHaveBeenCalledWith(EXTRA_MEMBER.id);
-  });
 });
 
-/**
- * The pointer never moved — the menu did. Chromium re-fires the boundary events
- * at the unchanged cursor position for every frame that the anchored menu
- * slides, and this is the one Radix acts on.
- */
 function leaveSubTriggerWithoutMovingOn(name: string | RegExp): void {
   fireEvent.pointerLeave(screen.getByRole("menuitem", { name }), {
     pointerType: "mouse",
   });
 }
 
-/** A second facet, so moving to another facet has somewhere to go. */
 const OTHER_FACET: FilterMenuGroup = {
   id: "owner",
   label: "Owner",

@@ -1,19 +1,3 @@
-/**
- * @file live-hook-terminal-subagent-close.test.ts
- * @description ISS-6902: a live hook that declares a session terminal must leave
- * no agent of that session still running.
- *
- * `Stop(stop_reason=error)` used to close the main agent only.
- * `sweepStaleActiveSessions` selects `status = 'active'` rows, so the session the
- * Stop just moved to `error` is outside every later sweep — a subagent left
- * `working` was stranded there permanently, and `sync-source.ts` reads
- * `agents.status` straight onto the wire, so the cloud was told `working` too.
- *
- * Status values below are written as literals on purpose: they are the persisted
- * column values and the wire values the cloud reads, so asserting them through
- * the same const the production statement interpolates would stay green if that
- * const's value changed.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { createSqliteLifecycle } from "../src/main/database/live-hook.js";
@@ -26,24 +10,16 @@ import { getAgent, getSession, NOW } from "./session-sweep-fixtures.js";
 
 const SESSION_ID = "iss6902-session";
 const MAIN_AGENT_ID = `${SESSION_ID}-main`;
-/** Strictly before {@link NOW}, so an end stamped here is distinguishable. */
 const SUBAGENT_STOP_AT = "2026-06-22T11:00:00.000Z";
-/** Strictly AFTER {@link NOW}: a SubagentStop that lands past the terminal Stop. */
 const LATE_SUBAGENT_STOP_AT = "2026-06-22T13:00:00.000Z";
 const FIRST_SUBAGENT = "first subagent";
 const SECOND_SUBAGENT = "second subagent";
-/** Matches no spawned subagent's name, type, or task. */
 const UNKNOWN_SUBAGENT = "a subagent this session never spawned";
 
 type AgentRow = { id: string; name: string; status: string; ended_at: string };
 
 type Lifecycle = ReturnType<typeof createSqliteLifecycle>;
 
-/**
- * A lifecycle whose clock the caller moves, so two hooks in one run stamp two
- * distinguishable instants. Without that, "the SubagentStop's own end survived"
- * and "the terminal close overwrote it" are the same string.
- */
 function lifecycleWithMovableClock(prisma: OpenTestPrisma["prisma"]): {
   lifecycle: Lifecycle;
   setNow: (value: string) => void;
@@ -91,13 +67,6 @@ async function startSessionWithSubagent(
   );
 }
 
-/**
- * The `agent_id` each recorded `SubagentStop` event carries, oldest first.
- *
- * This is the observable the attribution contract is written on: an unmatched
- * stop is still INSERTED, just with a null agent, so "the event exists" proves
- * nothing and only the column distinguishes matched from unattributed.
- */
 async function subagentStopAgentIds(
   store: OpenTestPrisma["db"]
 ): Promise<(string | null)[]> {
@@ -108,7 +77,6 @@ async function subagentStopAgentIds(
   return result.rows.map((row) => row.agent_id);
 }
 
-/** SessionStart + a user turn, after which the main agent is `working`. */
 async function openSession(lifecycle: Lifecycle): Promise<void> {
   await lifecycle.processEvent(
     "SessionStart",
@@ -129,8 +97,6 @@ test("ISS-6902: Stop(error) closes the session's subagents, not just the main ag
     await openSession(lifecycle);
     await startSessionWithSubagent(lifecycle, FIRST_SUBAGENT);
 
-    // Proves the fixture really strands something: "nothing is stuck at
-    // working" is vacuously true of a session that never spawned a subagent.
     const before = await selectSubagents(store);
     assert.equal(before.length, 1, "the fixture spawned exactly one subagent");
     assert.equal(
@@ -146,7 +112,6 @@ test("ISS-6902: Stop(error) closes the session's subagents, not just the main ag
     );
     assert.equal(processed, true, "the Stop hook transaction committed");
 
-    // The terminal declaration this hook is responsible for still happens.
     assert.equal((await getSession(store, SESSION_ID))?.status, "error");
     assert.equal(
       (await getAgent(store, MAIN_AGENT_ID))?.status,
@@ -161,8 +126,6 @@ test("ISS-6902: Stop(error) closes the session's subagents, not just the main ag
       "working",
       "no agent of a terminal session may still be running"
     );
-    // `completed`, not `error`: the run failed, this subagent did not — the same
-    // call `sweepStaleChunk` makes for the subagents of an error-ending session.
     assert.equal(subagent.status, "completed");
     assert.equal(
       subagent.ended_at,
@@ -174,11 +137,6 @@ test("ISS-6902: Stop(error) closes the session's subagents, not just the main ag
   }
 });
 
-/*
- * The half the ticket is actually about: "and they sync that way". The payload is
- * hydrated from `agents` at drain time, so a session already sitting in the
- * outbox picks the corrected row up — but only if the row was corrected at all.
- */
 test("ISS-6902: the cloud payload for an errored session carries no working agent", async () => {
   const { db: store, prisma, close } = await openTestPrisma();
   try {
@@ -226,12 +184,6 @@ test("ISS-6902: the cloud payload for an errored session carries no working agen
   }
 });
 
-/*
- * The inverse failure, and the reason the close carries a `NOT IN` guard: a
- * subagent that reported its OWN outcome must keep it. Without the guard the
- * broom would overwrite that subagent's real end with the Stop's clock — the
- * same wrong-value-on-the-wire defect this ticket exists to remove, inverted.
- */
 test("ISS-6902: a subagent that already stopped keeps its own end when Stop(error) lands", async () => {
   const { db: store, prisma, close } = await openTestPrisma();
   try {
@@ -240,7 +192,6 @@ test("ISS-6902: a subagent that already stopped keeps its own end when Stop(erro
     await startSessionWithSubagent(lifecycle, FIRST_SUBAGENT);
     await startSessionWithSubagent(lifecycle, SECOND_SUBAGENT);
 
-    // Only the SECOND one reports its own stop, at its own instant.
     setNow(SUBAGENT_STOP_AT);
     await lifecycle.processEvent(
       "SubagentStop",
@@ -271,14 +222,10 @@ test("ISS-6902: a subagent that already stopped keeps its own end when Stop(erro
       "claude"
     );
 
-    // The positive half: the still-running one IS closed, at the Stop's clock.
     const first = await getAgent(store, firstBefore.id);
     assert.equal(first?.status, "completed");
     assert.equal(first?.ended_at, NOW, "the stranded subagent is closed now");
 
-    // The guarded half: the self-reported one is untouched. Asserting its END
-    // rather than its status is what makes this test kill the mutation — both
-    // rows read `completed`, so only the timestamp distinguishes them.
     const second = await getAgent(store, secondBefore.id);
     assert.equal(second?.status, "completed");
     assert.equal(
@@ -292,12 +239,6 @@ test("ISS-6902: a subagent that already stopped keeps its own end when Stop(erro
   }
 });
 
-/*
- * The arm the shared helper was extracted FROM. Every pre-existing SessionEnd
- * suite drives a subagent that already reached `completed` via SubagentStop, so
- * none of them observes a subagent crossing from `working` to terminal inside
- * SessionEnd — the extraction would be unproven without this.
- */
 test("ISS-6902: SessionEnd still closes a running subagent after the shared extraction", async () => {
   const { db: store, prisma, close } = await openTestPrisma();
   try {
@@ -332,18 +273,6 @@ test("ISS-6902: SessionEnd still closes a running subagent after the shared extr
   }
 });
 
-/*
- * The cost of closing the subagents, and the reason `matchSubagent` had to widen
- * with them. Before this ticket a late `SubagentStop` carrying no native
- * subagent id found its row in `matchSubagent`'s non-native candidate set,
- * because that set is `working`-only and the Stop had left the subagent there.
- * Closing the subagent empties that set, so the same stop would resolve to a
- * NULL agent — losing the event's attribution and, with it, the whole
- * `if (agentId && data.transcript_path)` sidecar-transcript ingest below it.
- *
- * The fix searches the `completed` rows too — the set the native-id path has
- * always searched — so the close no longer costs the match.
- */
 test("ISS-6902: a late non-native SubagentStop still resolves after Stop(error) closed its row", async () => {
   const { db: store, prisma, close } = await openTestPrisma();
   try {
@@ -357,10 +286,6 @@ test("ISS-6902: a late non-native SubagentStop still resolves after Stop(error) 
       "claude"
     );
 
-    // The precondition the match now has to survive. Asserting it here is what
-    // stops this test passing for the boring reason: if the broom ever stopped
-    // closing subagents, the stop below would match a `working` row and the
-    // widened search would never be exercised at all.
     const [subagent] = await selectSubagents(store);
     assert.equal(
       subagent?.status,
@@ -368,8 +293,6 @@ test("ISS-6902: a late non-native SubagentStop still resolves after Stop(error) 
       "the terminal Stop closed the subagent, emptying the working candidate set"
     );
 
-    // No native id anywhere in the payload, so `extractNativeSubagentId`
-    // returns null and this takes the non-native path under test.
     setNow(LATE_SUBAGENT_STOP_AT);
     const processed = await lifecycle.processEvent(
       "SubagentStop",
@@ -383,8 +306,6 @@ test("ISS-6902: a late non-native SubagentStop still resolves after Stop(error) 
       [subagent.id],
       "the late stop is attributed to the subagent it names, not recorded against a null agent"
     );
-    // The same `agentId` gates sidecar ingest, and it is the only thing that
-    // does — so a null there is not a cosmetic attribution loss.
     assert.equal(
       (await getAgent(store, subagent.id))?.ended_at,
       LATE_SUBAGENT_STOP_AT,
@@ -395,13 +316,6 @@ test("ISS-6902: a late non-native SubagentStop still resolves after Stop(error) 
   }
 });
 
-/*
- * The other half of "narrow". Widening the candidate set without also pinning
- * the positional last resort would let an unidentifiable stop be charged to
- * whichever closed subagent happened to start most recently. A guess among
- * `working` rows is a fallback; a guess among finished ones is a misattribution,
- * so this stop must stay unattributed.
- */
 test("ISS-6902: an unidentifiable stop is not charged to an arbitrary closed subagent", async () => {
   const { db: store, prisma, close } = await openTestPrisma();
   try {

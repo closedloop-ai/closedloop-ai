@@ -10,7 +10,6 @@ import {
   MAX_TRUSTED_FUTURE_SKEW_MS,
 } from "@/lib/trusted-timestamp";
 
-/** Persisted atom fields needed by the cloud canonical Last-active read. */
 export type CanonicalCloudBranchActivityAtom = {
   version: number;
   source: string;
@@ -24,11 +23,6 @@ export type CanonicalCloudBranchActivityAtom = {
   createdAt?: Date;
 };
 
-/**
- * Exhaustive by key, so a new `BranchActivitySource` member fails typecheck
- * here until someone classifies it, instead of defaulting silently to excluded
- * the way a hand-listed array does.
- */
 const canonicalBranchActivitySourceAdmission: Record<
   BranchActivitySource,
   boolean
@@ -38,25 +32,20 @@ const canonicalBranchActivitySourceAdmission: Record<
   [BranchActivitySource.PullRequestReview]: true,
   [BranchActivitySource.GitHubWebhook]: true,
   [BranchActivitySource.MonitoredSession]: true,
-  // ISS-10009: a push is LOC evidence, not Last-active evidence. Admitting it
-  // would let a push set `last_activity_at` and reorder the Branches list.
   [BranchActivitySource.PushLoc]: false,
   [BranchActivitySource.Unknown]: false,
 };
 
-/** Source lanes approved by PRD-600 COMMON-004 for canonical activity reads. */
 export const canonicalBranchActivitySources: readonly BranchActivitySource[] =
   Object.values(BranchActivitySource).filter(
     (source) => canonicalBranchActivitySourceAdmission[source]
   );
 
-/** Completeness values that represent usable immutable evidence. */
 export const canonicalBranchActivityCompleteness = [
   BranchActivityEvidenceCompleteness.Complete,
   BranchActivityEvidenceCompleteness.Partial,
 ] as const;
 
-/** Canonical persisted-row eligibility shared by readers and aggregates. */
 export function canonicalBranchActivityAtomEligibilitySql(
   ownerOrganizationId: Prisma.Sql,
   ownerBranchArtifactId: Prisma.Sql
@@ -108,7 +97,6 @@ type CanonicalActivityOwner = {
   branch: { activityAtoms: readonly CanonicalCloudBranchActivityAtom[] };
 };
 
-/** Select the newest eligible atom without allowing malformed newer rows to mask it. */
 export function latestEligibleCloudBranchActivityAtom(
   row: CanonicalActivityOwner
 ): CanonicalCloudBranchActivityAtom | undefined {

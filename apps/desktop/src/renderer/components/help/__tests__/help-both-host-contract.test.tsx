@@ -1,11 +1,3 @@
-/**
- * ISS-10005 — the DESKTOP half of `HELP_BOTH_HOST_CONTRACT`, run against the
- * shell's real mount: both flag reads, the host adapter, the docs-help IPC over
- * `window.desktopApi`, and the surface they feed.
- *
- * The shared fixtures and expectations live in `@repo/app`; this file supplies
- * only what is desktop's — the gate mocks and the IPC stand-in.
- */
 import {
   type DocsHelpHostFixture,
   HELP_BOTH_HOST_CONTRACT,
@@ -17,23 +9,15 @@ import {
 import { render } from "@testing-library/react";
 import { afterEach, vi } from "vitest";
 
-// The three gates this route is behind, forced ON. `docsHelp` and the Labs
-// container are PRD-555's destination gate and predate this ticket; ISS-9218's
-// bar on mocking a desktop Labs entry beside a shared key is about a second half
-// of the SURFACE's gate, and there is none — `help-complete-surface` is the
-// whole of that.
 vi.mock("@repo/app/shared/feature-flags/use-feature-flag-enabled", () => ({
   useFeatureFlagEnabled: (key: string) =>
     key === "help-complete-surface" || key === "docsHelp" || key === "labsNav",
 }));
 
-// No deep-link params: the contract's cases exercise the host's own default
-// selection, which is what a reader opening #/help gets.
 vi.mock("@repo/navigation/use-search-params-value", () => ({
   useSearchParamsValue: () => new URLSearchParams(),
 }));
 
-// react-markdown is not what this contract speaks for.
 vi.mock(
   "@closedloop-ai/design-system/components/ui/primitives/markdown-content",
   () => ({

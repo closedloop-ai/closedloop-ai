@@ -1,17 +1,3 @@
-/**
- * @file session-analytics-tool-invocations.test.ts
- * The `tool_invocations` rollup counts a tool event only when `tool_name` is a
- * NON-EMPTY string. A hook can emit a tool event with an empty `tool_name` (not
- * just NULL), and the rollup's `tool_name <> ''` guard is the only thing keeping
- * it out of the count — which feeds the substantive/idle classification.
- *
- * Driven through the production `upsertSessionAnalyticsRollup` on purpose: this
- * guard previously lived in the Owner-facet suite asserting against a hand-copied
- * duplicate of the rollup SQL, so deleting the production guard left it green.
- * Its own file because the suite that owns rollups
- * (`session-analytics-backfill-batch.test.ts`) is a shrink-only grandfathered file.
- */
-
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";

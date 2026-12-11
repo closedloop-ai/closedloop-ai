@@ -14,18 +14,7 @@ type ActiveFiltersBarProps = {
   teamMembersLoading: boolean;
   teamMembersError: string | null;
   hideAssignee?: boolean;
-  /**
-   * Surface-owned chips rendered alongside the managed facet chips — for a
-   * narrowing that is a server request parameter rather than a client-side
-   * facet, and so has no place in `TableFiltersReturn`, but must still be
-   * visible and removable like any other filter (My Tasks' recency window).
-   */
   extraChips?: ReactNode;
-  /**
-   * Whether the add/clear controls render. Defaults to on; pass
-   * `filtersReturn.isAnyFilterActive` when the bar can be on screen for
-   * {@link ActiveFiltersBarProps.extraChips} alone.
-   */
   showFilterControls?: boolean;
 };
 

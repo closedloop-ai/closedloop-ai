@@ -55,9 +55,6 @@ function clientReturning(rows: readonly ReturnType<typeof atomRow>[]) {
 }
 
 describe("loadBranchPushLocAtoms", () => {
-  // The query is newest-first (so the cap sheds the OLDEST pushes), but callers
-  // want occurrence order — so the rows arrive descending here and must come
-  // back ascending.
   it("groups a branch's captured pushes in occurrence order", async () => {
     const { db } = clientReturning([
       atomRow({
@@ -82,14 +79,6 @@ describe("loadBranchPushLocAtoms", () => {
     expect(evidence.truncatedBranchIds.size).toBe(0);
   });
 
-  // The cap must shed the pushes captured EARLIEST. Dropping the latest would
-  // shed the atom whose `afterSha` names a merged PR's head, and the projection
-  // would then keep that PR's whole diff AND the surviving earlier push deltas
-  // — double-counting, while the truncation gap claims a short total.
-  //
-  // Ordered on `createdAt`, the server write clock, NOT the client-controlled
-  // `occurredAt`: a rebase that back-dates the final push would otherwise sort
-  // it below the cut and reintroduce exactly that inflation.
   it("orders the cap on the server write clock, not the client commit date", async () => {
     const { db, findMany } = clientReturning([]);
 
@@ -101,16 +90,12 @@ describe("loadBranchPushLocAtoms", () => {
     ]);
   });
 
-  // The ordering above only helps if the SLICE keeps the head of the result.
-  // This pins WHICH atoms survive, not just how many: reverse the slice and the
-  // newest-captured push — the one covering a merged PR head — disappears.
   it("keeps the newest-captured pushes and discloses when a chunk fills the budget", async () => {
     const rows = Array.from(
       { length: BRANCH_PUSH_LOC_ATOM_READ_MAX + 1 },
       (_, index) =>
         atomRow({
           sourceEventId: `delivery-${index}`,
-          // Descending, exactly as the server returns them.
           createdAt: new Date(Date.UTC(2026, 7, 1) - index * 1000),
           occurredAt: new Date(Date.UTC(2026, 7, 1) - index * 1000),
         })
@@ -127,19 +112,13 @@ describe("loadBranchPushLocAtoms", () => {
     const keptIds = new Set(kept.map((atom) => atom.sourceEventId));
 
     expect(kept).toHaveLength(BRANCH_PUSH_LOC_ATOM_READ_MAX);
-    // The newest-captured survived…
     expect(keptIds.has("delivery-0")).toBe(true);
-    // …and the single oldest-captured is the one that was shed.
     expect(keptIds.has(`delivery-${BRANCH_PUSH_LOC_ATOM_READ_MAX}`)).toBe(
       false
     );
     expect(evidence.truncatedBranchIds).toEqual(new Set(["branch-1"]));
   });
 
-  // A sha-less atom cannot be placed on a range, so it contributes no lines —
-  // but it is CARRIED as unusable rather than discarded, so the projection can
-  // disclose it. Silently dropping it would let a branch read Complete while
-  // that push's lines are missing.
   it("carries an atom with no sha range as unusable rather than discarding it", async () => {
     const { db } = clientReturning([
       atomRow({ sourceEventId: "no-range", beforeSha: null }),
@@ -160,8 +139,6 @@ describe("loadBranchPushLocAtoms", () => {
     ).toEqual(["no-range"]);
   });
 
-  // Even an exact fill cannot prove completeness without a lookahead row.
-  // The literal transport ceiling takes priority; unread chunks disclose too.
   it("discloses the budget-filling chunk and unread chunks without probing beyond the cap", async () => {
     const overflowing = Array.from(
       { length: BRANCH_PUSH_LOC_ATOM_READ_MAX },
@@ -306,7 +283,6 @@ describe("withBranchPushLocEvidence", () => {
       unusablePushLocAtoms: [],
       pushLocEvidenceTruncated: true,
     });
-    // The sibling that makes the flag per-branch rather than per-cohort.
     expect(attached[1]?.branch).toEqual({
       branchName: "feat/b",
       pushLocAtoms: [],
@@ -317,11 +293,6 @@ describe("withBranchPushLocEvidence", () => {
 });
 
 describe("loadBranchPushLocAtomsFailingOpen", () => {
-  // This read enriches the LOC cards, so it must not reject a response whose
-  // rows already computed. Degrading has to REPORT, though: empty evidence is
-  // indistinguishable downstream from a cohort that has genuinely captured
-  // nothing, so a permanent defect would render as an ordinary "no pushes yet"
-  // forever with nothing for a monitor to fire on.
   it("degrades to empty evidence and reports the failure", async () => {
     const failure = new Error("connection terminated");
     const findMany = vi.fn().mockRejectedValue(failure);
@@ -343,8 +314,6 @@ describe("loadBranchPushLocAtomsFailingOpen", () => {
     );
   });
 
-  // The sibling that keeps the assertion above from passing on any read: a
-  // successful one reports nothing.
   it("reports nothing when the read succeeds", async () => {
     const { db } = clientReturning([atomRow()]);
 

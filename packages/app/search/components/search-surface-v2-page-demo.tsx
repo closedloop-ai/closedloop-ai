@@ -23,29 +23,6 @@ import {
 import { SearchSurfaceModeKind } from "./search-surface-v2-props";
 import { SearchTypeControl } from "./search-type-control";
 
-/**
- * ISS-10345 — the mock host for the real, prop-driven `SearchSurfaceV2`
- * (`mode: Page`), for a prototype route with no backend.
- *
- * Composes the real content surface with the real `SearchTypeControl`, the real
- * `SearchResultCountStrip`, and the canonical `parseSearchQuery` grammar, so
- * the only prototype-only glue is the query input and the demo-state switcher —
- * everything a reviewer sees of the RESULTS (rows, states, the count sentence,
- * type/status/priority filtering, filter-error messages) is the real production
- * code, not a local re-implementation of it.
- *
- * Lives in `packages/app` rather than the prototype's own file tree because a
- * production-bound prototype route may mount only allowlisted portable
- * surfaces with NO local markup of its own
- * (`scripts/lint/production-bound-prototype-route.ts` fails on the first JSX
- * tag in the prototype's files that isn't bound to an exact-path allowlisted
- * import — composing a query bar, a type control, a count strip AND the
- * results surface directly in the prototype route would each need their own
- * allowlist entry and still fail on the layout markup around them). This demo
- * is the ONE allowlisted surface `apps/prototypes/app/p/search-results/page.tsx`
- * mounts, matching the `SessionsListSurfaceV2Preview` precedent in
- * `../../agents/components/sessions/sessions-list-surface-v2-demo.tsx`.
- */
 export function SearchSurfaceV2PageDemo() {
   const [demoState, setDemoState] = useState<SearchDemoState>(
     SearchDemoState.Results
@@ -53,8 +30,6 @@ export function SearchSurfaceV2PageDemo() {
   const [committedQuery, setCommittedQuery] = useState("agent");
   const [draftQuery, setDraftQuery] = useState("agent");
 
-  // The COMMITTED query is what the body reflects, exactly as the real page
-  // renders `urlQuery` rather than the in-flight input value.
   const parsed = useMemo(
     () => parseSearchQuery(committedQuery),
     [committedQuery]
@@ -76,9 +51,6 @@ export function SearchSurfaceV2PageDemo() {
     setCommittedQuery(meta.query);
   };
 
-  // Re-running the query derives the demo state from it, so the body never
-  // contradicts the bar: an empty bar lands the on-ramp, a non-empty bar runs
-  // a live result. Mirrors the real page's `commitQuery`.
   const commitQuery = (next: string) => {
     setDraftQuery(next);
     setCommittedQuery(next);
@@ -106,10 +78,6 @@ export function SearchSurfaceV2PageDemo() {
       <DemoStateSwitcher onSelect={selectDemoState} value={demoState} />
 
       <div className="flex items-start gap-2">
-        {/* The real page commits on Enter and on native form submit through
-            `SearchTypeahead` (which owns `useUnifiedSearch` and so cannot be
-            mounted here); this bar mirrors that commit contract and adds no
-            affordance of its own. */}
         <form
           className="relative flex-1"
           onSubmit={(event) => {
@@ -167,9 +135,6 @@ export function SearchSurfaceV2PageDemo() {
   );
 }
 
-// A prototype-only affordance: lets a reviewer jump to any state
-// `SearchSurfaceV2` renders. Does NOT exist in the production surface; there,
-// the ladder is derived from a real query result, never picked.
 function DemoStateSwitcher({
   value,
   onSelect,
@@ -203,15 +168,6 @@ function DemoStateSwitcher({
   );
 }
 
-/**
- * The two reads a query can never produce on its own. Everything else a
- * reviewer can select — the on-ramp, a live result set, a no-match query, a
- * malformed filter token — is DERIVED from the committed query below, so the
- * switcher cannot put the body in a state the bar contradicts.
- *
- * Exhaustive by construction: an eighth `SearchDemoState` fails `tsc` on this
- * map rather than silently rendering as Ready (#7344 review).
- */
 const SEARCH_DEMO_STATE_FORCED_READ: Readonly<
   Record<SearchDemoState, "loading" | "unavailable" | null>
 > = {
@@ -224,11 +180,6 @@ const SEARCH_DEMO_STATE_FORCED_READ: Readonly<
   [SearchDemoState.TooMany]: null,
 };
 
-/**
- * Which demo states stand in for a corpus larger than the page has loaded, so
- * the shared count strip says `N+` instead of asserting a total this host
- * cannot compute. Exhaustive for the same reason as the map above.
- */
 const SEARCH_DEMO_STATE_HAS_MORE: Readonly<Record<SearchDemoState, boolean>> = {
   [SearchDemoState.Results]: false,
   [SearchDemoState.Empty]: false,
@@ -276,9 +227,6 @@ function toReadState(
   return {
     hasRun: derived.hasQuery,
     isLoading: false,
-    // A malformed inline filter is the query failing, so the surface names it
-    // and offers no retry — the same split the real page makes between its
-    // 400 body and a transport failure.
     isUnavailable: derived.filterErrorMessage !== null,
     resultCount: derived.resultCount,
     unavailableReason: derived.filterErrorMessage,

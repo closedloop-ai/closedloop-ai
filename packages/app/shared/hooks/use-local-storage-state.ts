@@ -3,7 +3,6 @@
 import { useCallback, useRef, useSyncExternalStore } from "react";
 import { subscribeToStorageKey } from "./subscribe-to-storage-key";
 
-// Sentinel to distinguish "never read" from "read but key absent" (null).
 const UNINITIALIZED = Symbol("uninitialized");
 
 /**
@@ -45,8 +44,6 @@ export function useLocalStorageState<T>(
   const validateRef = useRef(validate);
   validateRef.current = validate;
 
-  // Cache the raw string and parsed value so getSnapshot returns a stable
-  // reference for non-primitive types (required by useSyncExternalStore).
   const cacheRef = useRef<{
     raw: typeof UNINITIALIZED | string | null;
     parsed: T;
@@ -70,8 +67,6 @@ export function useLocalStorageState<T>(
     } catch {
       return defaultRef.current;
     }
-    // Outside the catch on purpose: a validator that throws is our bug, not bad data,
-    // so it propagates instead of being silently converted into the default.
     const validateStored = validateRef.current;
     return validateStored
       ? validateStored(parsed, defaultRef.current)
@@ -85,9 +80,6 @@ export function useLocalStorageState<T>(
     } catch {
       return defaultRef.current;
     }
-    // An absent key means the caller's current default, not the default from
-    // the first render. Feature-gated surfaces can legitimately change their
-    // default after asynchronous flag hydration without persisting a choice.
     if (raw === null) {
       cacheRef.current.raw = null;
       return defaultRef.current;
@@ -104,11 +96,6 @@ export function useLocalStorageState<T>(
 
   const setValue = useCallback(
     (next: T | ((prev: T) => T)) => {
-      // The catch wraps ONLY the storage read. Wrapping `deserialize` too would
-      // swallow a throwing validator and then PERSIST the default below. Without a
-      // validator `deserialize` has no reachable throw (it catches its own
-      // `JSON.parse`), so this is behaviourally identical for every caller that
-      // passes none.
       let raw: string | null = null;
       try {
         raw = localStorage.getItem(key);
@@ -128,13 +115,9 @@ export function useLocalStorageState<T>(
         key,
         newValue: serialized,
       });
-      // StorageEvent constructor doesn't accept storageArea in all environments
-      // (e.g. jsdom), so assign it separately for spec-compliant listeners.
       try {
         Object.defineProperty(event, "storageArea", { value: localStorage });
-      } catch {
-        // Non-critical; same-window dispatch works without it.
-      }
+      } catch {}
       globalThis.dispatchEvent(event);
     },
     [key, deserialize]

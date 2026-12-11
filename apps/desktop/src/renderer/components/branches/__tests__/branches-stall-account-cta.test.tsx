@@ -45,8 +45,6 @@ describe("BranchesStallAccountCta (ISS-10249)", () => {
     ).toBeDefined();
   });
 
-  // ISS-11480 (PLN-2126 Step 7): the press reopens the guided onboarding at its
-  // Account step by resuming the published guest run.
   it("resumes the published guest run at the Account step", () => {
     guestRun = publishRecordingGuestRun();
     render(<BranchesStallAccountCta />);

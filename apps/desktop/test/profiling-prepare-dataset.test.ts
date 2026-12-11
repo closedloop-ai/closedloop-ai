@@ -32,7 +32,6 @@ afterAll(() => {
   rmSync(workDir, { recursive: true, force: true });
 });
 
-/** A WAL-mode SQLite file with rows still sitting in the -wal, like the real one. */
 function createFixtureDatabase(dir: string): string {
   mkdirSync(dir, { recursive: true });
   const dbPath = path.join(dir, "agent-dashboard.sqlite");
@@ -73,22 +72,16 @@ describe("perf dataset preparation", () => {
     const sanitized = toSandboxSettings({
       dataSyncLevel: "full",
       cloudConnectionEnabled: true,
-      cloudCommandsPaused: false,
       transcriptSyncEnabled: true,
       syncObservabilityTier: "full",
       verboseLogging: true,
       sandboxBaseDirectory: "/home/someone/Workspace",
     });
 
-    // The full safe-state group `dataSyncLevelToBooleans(DataSyncLevel.Off)`
-    // derives — writing the level alone would leave the flags the runtime
-    // actually reads still pointing at the cloud.
     assert.equal(sanitized.dataSyncLevel, "off");
     assert.equal(sanitized.cloudConnectionEnabled, false);
-    assert.equal(sanitized.cloudCommandsPaused, true);
     assert.equal(sanitized.transcriptSyncEnabled, false);
     assert.equal(sanitized.syncObservabilityTier, "local");
-    // Unrelated preferences survive so the sandbox still behaves like a profile.
     assert.equal(sanitized.verboseLogging, true);
   });
 
@@ -186,8 +179,6 @@ describe("perf dataset preparation", () => {
     const copied = copyTranscripts(sourceHome, sandboxHome, 3);
 
     assert.equal(copied, 3);
-    // `claude-home.ts` resolves transcripts at
-    // `<CLAUDE_HOME>/projects/<project>/<sessionId>.jsonl`.
     assert.ok(
       existsSync(
         path.join(
@@ -230,8 +221,6 @@ describe("perf dataset preparation", () => {
     );
   });
 
-  // ISS-7785: size alone never said whether a snapshot is usable. These pin the
-  // count and the age the operator now sees at prep time.
   test("session count and newest activity are read off a snapshot", () => {
     const dbPath = path.join(workDir, "stats-with-activity.sqlite");
     const db = new DatabaseSync(dbPath);
@@ -259,8 +248,6 @@ describe("perf dataset preparation", () => {
     );
     db.close();
 
-    // Zero is a fact about the dataset and the reason a run must be refused;
-    // `null` would say "could not read", which is a different problem.
     assert.deepEqual(readSessionStats(dbPath), {
       sessionCount: 0,
       newestLastActivityAt: null,
@@ -274,8 +261,6 @@ describe("perf dataset preparation", () => {
     db.prepare("INSERT INTO sessions (id) VALUES (?)").run("a");
     db.close();
 
-    // The diagnostic degrades to what it could learn rather than failing a prep
-    // that already produced a valid snapshot.
     assert.deepEqual(readSessionStats(dbPath), {
       sessionCount: 1,
       newestLastActivityAt: null,

@@ -623,8 +623,6 @@ describe("attachment MCP tools", () => {
         purpose: null,
         createdAt: null,
         createdById: null,
-        // previewUrl is omitted (not null) for non-image attachments — see
-        // the shaper's mapItem in list-attachments.ts.
       },
     ]);
   });

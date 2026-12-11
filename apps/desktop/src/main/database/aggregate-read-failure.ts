@@ -5,7 +5,6 @@ import { LocalReadFailedRead } from "../telemetry/local-read-failed-diagnostics.
 import { reportLocalReadFailed } from "../telemetry/local-read-failed-telemetry.js";
 import { USAGE_AGGREGATE_UNAVAILABLE_MESSAGE } from "./session-usage-aggregate.js";
 
-/** The local aggregate reads this boundary guards. */
 export type AggregateRead =
   | typeof LocalReadFailedRead.UsageAggregate
   | typeof LocalReadFailedRead.AnalyticsAggregate;
@@ -16,14 +15,6 @@ const UNAVAILABLE_MESSAGE: Record<AggregateRead, string> = {
     ANALYTICS_AGGREGATE_UNAVAILABLE_MESSAGE,
 };
 
-/**
- * The rejection a failed local aggregate read settles with. Cancellation
- * (ISS-9802) and db-host lifecycle failures (ISS-4483 / ISS-5808) come back
- * UNCHANGED, because both are positively classified downstream. Anything else is
- * logged to the store log beside the read that failed, handed to the monitored
- * telemetry reporter (ISS-11351, which owns what reports), and replaced by that
- * read's sanitized unavailable message so no driver text reaches the renderer.
- */
 export function aggregateReadFailure(
   error: unknown,
   read: AggregateRead,

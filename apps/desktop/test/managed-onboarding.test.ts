@@ -7,38 +7,68 @@ import {
   withSingleManagedOnboardingRetry,
 } from "../src/main/onboarding/managed-onboarding.js";
 
-test("parseTrustedDesktopConfig accepts the exact trusted config contract", () => {
+test("parseTrustedDesktopConfig accepts the contract without relayOrigin", () => {
   const result = parseTrustedDesktopConfig({
     apiOrigin: "https://api.closedloop.ai/v1",
-    relayOrigin: "https://relay.closedloop.ai/socket",
     onboardingProtocolVersion: DESKTOP_ONBOARDING_PROTOCOL_VERSION,
   });
 
-  assert.equal(result.ok, true);
-  assert.deepEqual(result.ok ? result.config : null, {
-    apiOrigin: "https://api.closedloop.ai",
-    relayOrigin: "https://relay.closedloop.ai",
-    onboardingProtocolVersion: DESKTOP_ONBOARDING_PROTOCOL_VERSION,
+  assert.deepEqual(result, {
+    ok: true,
+    config: {
+      apiOrigin: "https://api.closedloop.ai",
+      onboardingProtocolVersion: DESKTOP_ONBOARDING_PROTOCOL_VERSION,
+    },
   });
 });
 
-test("parseTrustedDesktopConfig rejects missing or extra fields", () => {
-  assert.deepEqual(
-    parseTrustedDesktopConfig({
+test("parseTrustedDesktopConfig accepts and ignores relayOrigin of any value", () => {
+  const withoutRelay = parseTrustedDesktopConfig({
+    apiOrigin: "https://api.closedloop.ai/v1",
+    onboardingProtocolVersion: DESKTOP_ONBOARDING_PROTOCOL_VERSION,
+  });
+
+  for (const relayOrigin of ["https://relay.closedloop.ai/socket", "", 42]) {
+    assert.deepEqual(
+      parseTrustedDesktopConfig({
+        apiOrigin: "https://api.closedloop.ai/v1",
+        relayOrigin,
+        onboardingProtocolVersion: DESKTOP_ONBOARDING_PROTOCOL_VERSION,
+      }),
+      withoutRelay
+    );
+  }
+});
+
+test("parseTrustedDesktopConfig rejects any other key set", () => {
+  for (const body of [
+    {
       apiOrigin: "https://api.closedloop.ai",
       relayOrigin: "https://relay.closedloop.ai",
       onboardingProtocolVersion: DESKTOP_ONBOARDING_PROTOCOL_VERSION,
       bootstrapToken: "secret",
-    }),
-    { ok: false, reason: "invalid_response" }
-  );
+    },
+    {
+      apiOrigin: "https://api.closedloop.ai",
+      onboardingProtocolVersion: DESKTOP_ONBOARDING_PROTOCOL_VERSION,
+      bootstrapToken: "secret",
+    },
+    {
+      relayOrigin: "https://relay.closedloop.ai",
+      onboardingProtocolVersion: DESKTOP_ONBOARDING_PROTOCOL_VERSION,
+    },
+  ]) {
+    assert.deepEqual(parseTrustedDesktopConfig(body), {
+      ok: false,
+      reason: "invalid_response",
+    });
+  }
 });
 
 test("parseTrustedDesktopConfig rejects unsupported protocol versions", () => {
   assert.deepEqual(
     parseTrustedDesktopConfig({
       apiOrigin: "https://api.closedloop.ai",
-      relayOrigin: "https://relay.closedloop.ai",
       onboardingProtocolVersion: "0",
     }),
     { ok: false, reason: "unsupported_protocol" }
@@ -113,7 +143,6 @@ test("fetchTrustedDesktopConfig allows loopback HTTP development origins", async
       return new Response(
         JSON.stringify({
           apiOrigin: "https://api.closedloop.ai",
-          relayOrigin: "https://relay.closedloop.ai",
           onboardingProtocolVersion: DESKTOP_ONBOARDING_PROTOCOL_VERSION,
         }),
         { status: 200 }

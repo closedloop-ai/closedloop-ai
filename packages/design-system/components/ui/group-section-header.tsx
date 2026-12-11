@@ -7,21 +7,18 @@ import type { ReactNode } from "react";
 type GroupSectionHeaderProps = Readonly<{
   icon: ReactNode;
   label: string;
-  /**
-   * Rows in this group. Omit when the caller only holds a PAGE of a larger set:
-   * a bare number beside the label reads as the population, so no number is
-   * more honest than one that silently means "on this page".
-   */
   count?: number;
-  /**
-   * This group's rows began on an earlier page. Without the marker, a group too
-   * large for one page renders the same header twice in a row and reads as two
-   * groups sharing a name.
-   */
   isContinued?: boolean;
   isOpen: boolean;
   onToggle: () => void;
   className?: string;
+  /**
+   * ISS-14493 IL-29: keep the chevron, label and count at the scroller's left
+   * edge while the band scrolls sideways, as the pinned name column does
+   * (Asana precedent, observed 2026-11-19). The inset the label rests at is
+   * `--group-label-inset`, so a caller indents through that variable.
+   */
+  pinLabel?: boolean;
 }>;
 
 export function GroupSectionHeader({
@@ -32,18 +29,10 @@ export function GroupSectionHeader({
   isOpen,
   onToggle,
   className,
+  pinLabel = false,
 }: GroupSectionHeaderProps) {
-  return (
-    <button
-      aria-expanded={isOpen}
-      className={cn(
-        "flex w-full items-center gap-2.5 border-b bg-muted/50 py-2.5 pr-4 pl-3.5 font-medium text-sm hover:bg-accent/50",
-        className
-      )}
-      data-grid-group-toggle=""
-      onClick={onToggle}
-      type="button"
-    >
+  const content = (
+    <>
       {isOpen ? (
         <ChevronDownIcon className="h-4 w-4 shrink-0 text-muted-foreground" />
       ) : (
@@ -51,9 +40,6 @@ export function GroupSectionHeader({
       )}
       {icon}
       <span className="min-w-0 truncate">{label}</span>
-      {/* Before the count, not after: "In Review 7 (continued)" scans as one
-          phrase and reads as "7 continued", which inverts what the number
-          means. The marker qualifies the header; the number lands last. */}
       {isContinued ? (
         <span className="shrink-0 text-muted-foreground text-xs">
           (continued)
@@ -61,6 +47,31 @@ export function GroupSectionHeader({
       ) : null}
       {count === undefined ? null : (
         <span className="shrink-0 text-muted-foreground text-xs">{count}</span>
+      )}
+    </>
+  );
+  return (
+    <button
+      aria-expanded={isOpen}
+      className={cn(
+        "flex w-full items-center gap-2.5 border-b bg-muted/50 py-2.5 pr-4 pl-3.5 font-medium text-sm hover:bg-accent/50 data-[group-drop=target]:bg-accent/40 data-[group-drop=target]:ring-2 data-[group-drop=target]:ring-ring data-[group-drop=target]:ring-inset",
+        pinLabel &&
+          "pl-(--group-label-inset) [--group-label-inset:--spacing(3.5)]",
+        className
+      )}
+      data-grid-group-toggle=""
+      onClick={onToggle}
+      type="button"
+    >
+      {pinLabel ? (
+        <span
+          className="sticky left-(--group-label-inset) flex min-w-0 items-center gap-2.5"
+          data-group-label-pinned=""
+        >
+          {content}
+        </span>
+      ) : (
+        content
       )}
     </button>
   );

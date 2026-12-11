@@ -1,15 +1,22 @@
-/**
- * Unit tests for the unauthenticated AuthLayout component.
- * Verifies Closedloop branding, logo rendering, child rendering, the wordmark
- * link target, and the single main landmark.
- */
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { AuthLayoutContent } from "@/app/(unauthenticated)/auth-layout-content";
 import AuthLayout from "@/app/(unauthenticated)/layout";
 import { env } from "@/env";
+import { resolveDesktopBootstrapBrowserRun } from "@/lib/desktop-bootstrap-run";
+import { buildDesktopLoginCancelHref } from "@/lib/desktop-login-cancel";
+
+vi.mock("@/lib/desktop-bootstrap-run", () => ({
+  resolveDesktopBootstrapBrowserRun: vi.fn(),
+}));
+
+beforeEach(() => {
+  vi.mocked(resolveDesktopBootstrapBrowserRun).mockResolvedValue(null);
+});
 
 const CLERK_FAILURE_NOTICE_TEST_ID = "clerk-load-failure-notice";
 const CLERK_FAILURE_GATE_TEST_ID = "hide-when-clerk-failed";
+const CANCEL_LINK_NAME = /^Cancel$/;
 
 vi.mock("@/app/(unauthenticated)/clerk-load-failure-notice", () => ({
   ClerkLoadFailureNotice: () => (
@@ -20,26 +27,16 @@ vi.mock("@/app/(unauthenticated)/clerk-load-failure-notice", () => ({
   ),
 }));
 
-// @repo/navigation/link is stubbed globally in vitest.setup.ts.
-
 describe("AuthLayout — Closedloop branding", () => {
   it("renders the logo images with correct alt text", () => {
-    render(
-      <AuthLayout>
-        <div>child</div>
-      </AuthLayout>
-    );
+    render(AuthLayoutContent({ children: <div>child</div> }));
 
     const logos = screen.getAllByRole("img", { name: "Closedloop logo" });
     expect(logos.length).toBe(2);
   });
 
   it("renders the product screenshot", () => {
-    render(
-      <AuthLayout>
-        <div>child</div>
-      </AuthLayout>
-    );
+    render(AuthLayoutContent({ children: <div>child</div> }));
 
     expect(
       screen.getByRole("img", { name: "Closedloop product screenshot" })
@@ -48,33 +45,23 @@ describe("AuthLayout — Closedloop branding", () => {
 
   it("renders children in the content area", () => {
     render(
-      <AuthLayout>
-        <div data-testid="page-content">sign in form</div>
-      </AuthLayout>
+      AuthLayoutContent({
+        children: <div data-testid="page-content">sign in form</div>,
+      })
     );
 
     expect(screen.getByTestId("page-content")).toBeInTheDocument();
   });
 
   it("wraps the page in a single main landmark", () => {
-    render(
-      <AuthLayout>
-        <div>child</div>
-      </AuthLayout>
-    );
+    render(AuthLayoutContent({ children: <div>child</div> }));
 
     expect(screen.getByRole("main")).toBeInTheDocument();
   });
 
   it("points the wordmark at the marketing site, not the app root", () => {
-    render(
-      <AuthLayout>
-        <div>child</div>
-      </AuthLayout>
-    );
+    render(AuthLayoutContent({ children: <div>child</div> }));
 
-    // `/` redirects a signed-out visitor into sign-up; the wordmark must go to
-    // the marketing site instead.
     expect(
       screen.getByRole("link", { name: "Closedloop home" })
     ).toHaveAttribute("href", env.NEXT_PUBLIC_WEB_URL);
@@ -83,15 +70,7 @@ describe("AuthLayout — Closedloop branding", () => {
 
 describe("AuthLayout — Clerk load failure (ISS-11429)", () => {
   it("mounts the Clerk load-failure notice so every auth screen is covered", () => {
-    // Mounted on the LAYOUT rather than on each page: `/sign-up`, `/sign-in`,
-    // `/sso-callback` and `/connect/github` all render inside this group, and the
-    // measured failures hit more than one of them. Per-page mounts would leave
-    // whichever page was forgotten showing a permanently empty card.
-    render(
-      <AuthLayout>
-        <div>child</div>
-      </AuthLayout>
-    );
+    render(AuthLayoutContent({ children: <div>child</div> }));
 
     expect(
       screen.getByTestId(CLERK_FAILURE_NOTICE_TEST_ID)
@@ -99,17 +78,45 @@ describe("AuthLayout — Clerk load failure (ISS-11429)", () => {
   });
 
   it("routes the page's own content through the failure gate", () => {
-    // The notice REPLACES the page rather than sitting beside it: `/sso-callback`
-    // and `/connect/github` keep a busy `AuthTransitionPanel` up through a Clerk
-    // failure, so an ungated child left the screen asserting both states at once.
     render(
-      <AuthLayout>
-        <div data-testid="page-content">child</div>
-      </AuthLayout>
+      AuthLayoutContent({
+        children: <div data-testid="page-content">child</div>,
+      })
     );
 
     expect(screen.getByTestId(CLERK_FAILURE_GATE_TEST_ID)).toContainElement(
       screen.getByTestId("page-content")
     );
+  });
+});
+
+describe("AuthLayout — pending Desktop cancellation", () => {
+  it("offers a state-bound Cancel link beside the auth failure boundary", async () => {
+    vi.mocked(resolveDesktopBootstrapBrowserRun).mockResolvedValue({
+      issuedAt: 1,
+      bootstrapSupported: false,
+      state: "pending-state",
+      codeChallenge: "challenge",
+      codeChallengeMethod: "S256",
+      gatewayId: "gateway",
+      gatewayPublicKeyPem: "key",
+      redirectUri: "http://127.0.0.1:49517/cb",
+    });
+    const tree = await AuthLayout({ children: <div>Sign in</div> });
+    render(<AuthLayoutContent {...tree.props} />);
+    const cancel = screen.getByRole("link", { name: CANCEL_LINK_NAME });
+    expect(cancel).toHaveAttribute(
+      "href",
+      buildDesktopLoginCancelHref("pending-state")
+    );
+    expect(screen.getByTestId(CLERK_FAILURE_GATE_TEST_ID)).not.toContainElement(
+      cancel
+    );
+  });
+
+  it("does not offer Desktop cancellation for an ordinary web login", async () => {
+    const tree = await AuthLayout({ children: <div>Sign in</div> });
+    render(<AuthLayoutContent {...tree.props} />);
+    expect(screen.queryByRole("link", { name: CANCEL_LINK_NAME })).toBeNull();
   });
 });

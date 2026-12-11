@@ -62,13 +62,6 @@ type TraceCommentRoute =
   | "/agent-sessions/[id]/trace-comments/[commentId]/sync-abandoned"
   | "/branches/[id]/trace-comments/[commentId]/sync-abandoned";
 
-/**
- * Org-scoped aggregate list of trace comments across all sessions/branches
- * (`GET /trace-comments`, FEA-3550). ISS-8022 retired the session-monitoring
- * gate this read used to carry, along with the `desktop-agent-session-sync`
- * PostHog flag behind it. Org-scoping is enforced at the DB layer, so a caller
- * only ever sees comments in their organization.
- */
 export function createTraceCommentsAggregateGetHandler() {
   return withAnyAuth<TraceCommentListResponse, TraceCommentRoute>(
     async ({ user }, request) => {
@@ -365,20 +358,6 @@ export function createTraceCommentsDeleteHandler(
   );
 }
 
-/**
- * ISS-10382: the two sides of a trace comment's dead-letter lifecycle.
- *
- * `POST .../sync-abandoned` is the producer half: a client that owns a delivery
- * queue reports that this comment spent its terminal ITEM budget. Its only
- * caller is the desktop.
- *
- * `POST .../retry-sync` is the author's recovery door — the web half of the
- * ISS-8597 door desktop already had. It REMOVES the marker rather than adding
- * anything.
- *
- * Both answer with the target's refreshed list, so one round trip both settles
- * the state and re-renders the rail.
- */
 export function createTraceCommentsRetrySyncPostHandler(
   targetType: CommentTargetType
 ) {
@@ -421,8 +400,6 @@ function createTraceCommentSyncStateHandler(
           commentId,
         };
         try {
-          // The answer is the target's whole list, so the receipt is recorded
-          // but not attached (ISS-12552).
           const result = await runTraceCommentSyncTransition(
             transition,
             serviceInput,
@@ -453,10 +430,6 @@ async function getRouteTarget(
   return { type, id };
 }
 
-/**
- * ISS-11190: `comment.id` is `@db.Uuid` and Postgres raises on a non-UUID, so a
- * malformed segment is `null` here and the caller answers not-found.
- */
 async function getRouteCommentId(
   params: Promise<Record<string, string>>
 ): Promise<string | null> {
@@ -475,7 +448,6 @@ const branchTraceCommentRouteQuerySchema =
     computeTargetId: z.string().optional(),
   });
 
-/** The collection GET alone also takes the addressed-thread param (ISS-11004). */
 const branchTraceCommentReadQuerySchema =
   branchTraceCommentRouteQuerySchema.extend({
     [TRACE_COMMENT_INCLUDE_THREAD_PARAM]:
@@ -494,10 +466,6 @@ function runTraceCommentSyncTransition(
     : traceCommentsService.markSyncAbandoned(input, recordWrite);
 }
 
-/**
- * ISS-11113: the `by-client-id` segment, parsed by the schema the create
- * accepted it under. `undefined` on the collection route, which has none.
- */
 async function getRouteClientId(params: Promise<Record<string, string>>) {
   const { clientId } = await params;
   return clientId === undefined
@@ -505,7 +473,6 @@ async function getRouteClientId(params: Promise<Record<string, string>>) {
     : traceCommentClientIdSchema.safeParse(clientId);
 }
 
-/** ISS-12282: opt-in batch selector is only accepted on the Branch collection GET. */
 const branchTraceCommentBatchReadQuerySchema =
   branchTraceCommentRouteQuerySchema.extend({
     surface: z.literal(CommentSurface.BranchTimeline),

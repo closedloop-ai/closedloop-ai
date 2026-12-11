@@ -15,11 +15,6 @@ import {
   userEvent,
 } from "./fixtures/agent-coaching-input";
 
-// ISS-10696: how a repeated shell command is classified into the family the
-// reuse tip names, and the fallbacks the seed builders take when analytics is
-// absent. `agent-coaching-model.test.ts` owns the pool ranking and feedback
-// contracts; this file pins the command classifier through the tip it drives.
-
 describe("command family classification", () => {
   it.each([
     ["gh pr view 12 --comments", "github-pr-review-preflight"],
@@ -39,8 +34,6 @@ describe("command family classification", () => {
   it("reads the family past an rtk wrapper, and hands wrapped probes to the workflow tip", () => {
     const tips = tipsFor(repeated("rtk gh api /user"));
 
-    // The two reuse-lever builders name the same family; with nothing left to
-    // unwrap the workflow tip outranks the skill tip and takes the lever.
     expect(reuseTip(tips)).toBeUndefined();
     expect(tipById(tips, WORKFLOW_TIP_ID)?.body).toContain(
       "3 repeated gh api signals"
@@ -53,9 +46,6 @@ describe("command family classification", () => {
       ...repeated("rtk node scripts/build.mjs", 4),
     ]);
 
-    // Wrapped probes hand the reuse lever to the workflow tip (see above), and
-    // that tip asks for the review families first — so the three-strong review
-    // family beats the four-strong build one.
     expect(reuseTip(tips)).toBeUndefined();
     expect(tipById(tips, WORKFLOW_TIP_ID)?.evidence).toContain(
       "3 repeated github-pr-review-preflight command events"
@@ -83,11 +73,6 @@ describe("command family classification", () => {
     ]);
 
     expect(reuseTip(tips)).toBeUndefined();
-    // The workflow tip still surfaces on skill usage alone, and names no
-    // family: a low-value probe must not reach it as a repeated command either.
-    // pins current behavior (ISS-10701); looks odd because the no-family fallback pattern
-    // "repeated review workflow" is fed into "N repeated <pattern> command
-    // events", doubling the word and reporting a count of zero as evidence.
     expect(tipById(tips, WORKFLOW_TIP_ID)?.evidence).toContain(
       "0 repeated repeated review workflow command events"
     );

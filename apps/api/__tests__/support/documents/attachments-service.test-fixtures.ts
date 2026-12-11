@@ -1,14 +1,3 @@
-/**
- * Shared identifiers and the `FileAttachment` row builder for the
- * attachments-service suites.
- *
- * They live here rather than inside one suite because the attachment tests are
- * split by concern — `attachments-service.test.ts` owns upload, listing and
- * delete, its `-inline-images` and `-download-url` siblings own those paths,
- * and `attachments-service-org-scope.test.ts` owns the cross-organization
- * guard — and all of them drive the same row shape.
- */
-
 import { AttachmentPurpose } from "@repo/api/src/types/attachment";
 
 export const ARTIFACT_ID = "artifact-123";

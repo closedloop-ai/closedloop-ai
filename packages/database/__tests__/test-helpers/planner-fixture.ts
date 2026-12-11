@@ -1,69 +1,18 @@
-/**
- * Fixture machinery shared by the planner/access-path guards.
- *
- * Every one of those suites needs the same three things, and until this module
- * existed each re-derived all three (davetho on #6972, counting three copies):
- * enough decoy tenants that the org predicate is genuinely selective, a
- * prefix-keyed purge that reclaims residue a killed run left behind, and fresh
- * statistics on both sides of the fixture's life.
- *
- * WHY NOT `explain-plan.ts`, which is where the rest of the plan-guard helpers
- * live: that module's own header records that it is deliberately free of a
- * database so its fail-closed readers can be unit-tested without one. These
- * helpers execute SQL. Co-locating them here keeps that claim true while still
- * giving the suites one owner for the fixture half.
- *
- * NOTHING HERE PARSES A PLAN. The assertions stay in the suites, where the
- * property being guarded is stated alongside the statement it guards.
- */
 import { randomUUID } from "node:crypto";
 import { settleAll } from "./settle-all";
 
-/**
- * The narrow slice of the client these helpers need.
- *
- * Structural rather than imported so this module does not depend on the
- * ephemeral-db fixture (which lives under `scripts/seed/`) and cannot drag a
- * seeding cycle into a suite that only wants to clean up after itself.
- */
 type RawExecutor = {
   $executeRawUnsafe(sql: string, ...values: unknown[]): Promise<number>;
 };
 
-/**
- * Eleven decoys, so the tenant under test holds ~1/12 of the table.
- *
- * Scan choice is costed against the TABLE's absolute size AND the org
- * predicate's selectivity, so a single-tenant fixture measures itself rather
- * than the plan: the predicate that "narrows" to the only org in the table
- * narrows nothing, and the planner's answer says nothing about production. Eleven
- * is the number `agent-components-pack-id-index.integration.test.ts` established
- * and `iss7804-artifact-reference-search-indexes` and
- * `iss9760-documents-search-access-path` inherited.
- */
 export const PLANNER_DECOY_ORG_COUNT = 11;
 
-/** Fresh decoy organisation ids, one per {@link PLANNER_DECOY_ORG_COUNT}. */
 export function makePlannerDecoyOrgIds(
   count: number = PLANNER_DECOY_ORG_COUNT
 ): readonly string[] {
   return Array.from({ length: count }, () => randomUUID());
 }
 
-/**
- * `ANALYZE` each table, so the planner is choosing from statistics that describe
- * the rows actually present.
- *
- * Needed after seeding: without it the planner costs every shape against an
- * empty table and picks a sequential scan, which makes each assertion a
- * statement about the fixture rather than about the access path. The other end
- * of a fixture's life is not this helper's job: the fixture's statistics
- * OUTLIVE its rows, and {@link purgeFixtureOrganizations} compacts every table
- * it deletes from, so a teardown needs no ANALYZE of its own.
- *
- * Table names are interpolated, so they must be suite-owned literals — never
- * anything derived from a query result.
- */
 export async function analyzeTables(
   db: RawExecutor,
   tables: readonly string[]
@@ -95,10 +44,23 @@ export async function analyzeTables(
  * WHY IT COMPACTS (ISS-11155). The deleted rows stay behind as dead pages, and
  * statistics taken over them record ~0 live rows, so whichever suite runs next
  * plans against one-row estimates; see {@link compactTables}. Every table a
- * statement deletes from is compacted here, so no call site has to remember it.
- * That needs `db` to OWN those tables: VACUUM on a table the caller does not
- * own is skipped with a WARNING and reports success (ISS-5978), so ownership is
- * checked first and a non-owner connection fails the purge instead.
+ * statement deleted rows from is compacted here, so no call site has to
+ * remember it, and right after its last DELETE, before its parents' (ISS-15064).
+ * A parent DELETE runs a foreign-key check or cascade into each child per row,
+ * and a child whose purged rows are still dead pages, once anything ANALYZEs
+ * them (autovacuum can, between two statements), is planned at ~0 rows: the
+ * ISS-10826 purge's 60,000-row `artifacts` DELETE then spent 22.8 s in
+ * `artifact_links_target_id_fkey` and 8.2 s in `session_detail_artifact_id_fkey`,
+ * against 0.15 s and 0.36 s with those two tables vacuumed first (postgres:16,
+ * one connection, a transaction held open in another database). A table no
+ * statement deleted from holds no dead rows of this purge's making and is left
+ * alone, and a purge that deleted nothing — the usual sweep before a seed —
+ * compacts nothing: `VACUUM FULL` takes an ACCESS EXCLUSIVE lock on shared
+ * tables the other workers are using (Perrin Upcott, 2026-11-21, "Vacuum only
+ * purged tables"). That needs `db` to OWN the tables it compacts: VACUUM on a
+ * table the caller does not own is skipped with a WARNING and reports success
+ * (ISS-5978), so ownership is checked first and a non-owner connection fails
+ * the purge instead.
  *
  * @param db An owner connection. Under the ISS-5978 role split that is the
  *   fixture connection, not the one the app under test uses. Not inside a
@@ -123,26 +85,19 @@ export async function purgeFixtureOrganizations(
     values?: readonly unknown[];
   }
 ): Promise<void> {
-  const values = options.values ?? [];
-  const statements = [
-    ...options.leafDeletes,
-    `DELETE FROM organizations WHERE id IN (${options.selector})`,
-  ];
-  const emptiedTables = [...new Set(statements.map(deletedTable))];
-  await settleAll(
-    [
-      ...statements.map(
-        (statement) => () => db.$executeRawUnsafe(statement, ...values)
-      ),
-      () => compactOwnedTables(db, emptiedTables, options.label),
+  await purgeFixtureTables(db, {
+    deletes: [
+      ...options.leafDeletes,
+      `DELETE FROM organizations WHERE id IN (${options.selector})`,
     ],
-    options.label
-  );
+    label: options.label,
+    values: options.values,
+  });
 }
 
 /**
  * `VACUUM (FULL, ANALYZE)` the tables, so their size matches their live rows.
- * {@link purgeFixtureOrganizations} runs it on every table it deletes from,
+ * {@link purgeFixtureOrganizations} runs it on every table it deleted rows from,
  * because after a purge a bare {@link analyzeTables} is not enough: the purged
  * rows are still dead pages in the heap, so ANALYZE records ~0 live rows over
  * thousands of pages and the next suite's planner costs every scan of those
@@ -151,6 +106,20 @@ export async function purgeFixtureOrganizations(
  * ISS-11155 measured it after the ISS-9455 teardown: the blocked-dependent
  * unblock guard's 32-row UPDATE ran 11.4 s as a Nested Loop Anti Join that
  * rescanned `artifacts` 6,432 times, and 5 ms once the statistics were honest.
+ *
+ * The purge runs it after {@link vacuumOwnedTables} (ISS-15064). Alone, VACUUM
+ * FULL keeps every row deleted after the oldest transaction still running in
+ * ANY database of the cluster, because its own snapshot holds the horizon, and
+ * the integration tier runs four workers' databases on one cluster: with one
+ * transaction open in another database it found "0 removable, 204000
+ * nonremovable row versions" in a purged `artifact_links`, rewrote them all,
+ * and its ANALYZE wrote the ~0-row statistics this exists to prevent. The plain
+ * VACUUM before it counts only this database's sessions and removed all
+ * 204,000 under the same open transaction, so the rewrite has none left to keep
+ * and rebuilds the indexes, which a plain VACUUM leaves at their full size:
+ * after the ISS-12825 purge with only a plain VACUUM, `agent_session_events`
+ * was 0 pages and its covering index 29,134, and the next file's index-only
+ * read planned a Seq Scan.
  *
  * Owner-only like ANALYZE, and not allowed inside a transaction block. Table
  * names are interpolated, so they must be suite-owned literals.
@@ -162,7 +131,27 @@ export async function compactTables(
   await db.$executeRawUnsafe(`VACUUM (FULL, ANALYZE) ${tables.join(", ")}`);
 }
 
-/** A {@link RawExecutor} that can also read, for the ownership check. */
+/**
+ * `VACUUM (ANALYZE, PARALLEL 0)` the tables: it removes their dead rows whatever
+ * another database's transactions hold (see {@link compactTables}), deletes the
+ * index pages that emptied, truncates trailing empty pages and records what is
+ * left. PARALLEL 0: a parallel index vacuum asks for a 64 MB dynamic shared
+ * memory segment, which a default Docker Postgres's 64 MB `/dev/shm` cannot
+ * hold.
+ *
+ * Owner-only like ANALYZE, and not allowed inside a transaction block. Table
+ * names are interpolated, so they must be suite-owned literals or identifiers
+ * the catalog quoted with `format('%I', …)`.
+ */
+async function vacuumTables(
+  db: RawExecutor,
+  tables: readonly string[]
+): Promise<void> {
+  await db.$executeRawUnsafe(
+    `VACUUM (ANALYZE, PARALLEL 0) ${tables.join(", ")}`
+  );
+}
+
 type OwnerExecutor = RawExecutor & {
   $queryRawUnsafe<T>(sql: string, ...values: unknown[]): Promise<T>;
 };
@@ -180,14 +169,6 @@ function deletedTable(statement: string): string {
   return table;
 }
 
-/**
- * The tables in `tables` that `db`'s role does not own, and so would silently
- * skip in a VACUUM or ANALYZE.
- *
- * `pg_has_role`, not `relowner = current_user`: membership in the owning role
- * is ownership as far as VACUUM and ANALYZE are concerned, and that is how a
- * split whose runtime role inherits from the migrator would legitimately pass.
- */
 export async function findUnownedTables(
   db: OwnerExecutor,
   tables: readonly string[]
@@ -202,7 +183,11 @@ export async function findUnownedTables(
   return unowned.map((row) => row.tableName);
 }
 
-async function compactOwnedTables(
+/**
+ * {@link vacuumTables}, refusing tables `db` does not own instead of letting
+ * VACUUM skip them with only a WARNING (ISS-5978).
+ */
+export async function vacuumOwnedTables(
   db: OwnerExecutor,
   tables: readonly string[],
   label: string
@@ -210,8 +195,49 @@ async function compactOwnedTables(
   const unowned = await findUnownedTables(db, tables);
   if (unowned.length > 0) {
     throw new Error(
-      `${label}: the purge cannot compact ${unowned.join(", ")}, because this connection does not own them and VACUUM would skip them without an error. Purge on the fixture (owner) connection.`
+      `${label}: cannot vacuum ${unowned.join(", ")}, because this connection does not own them and VACUUM would skip them without an error. Run it on the fixture (owner) connection.`
     );
   }
-  await compactTables(db, tables);
+  await vacuumTables(db, tables);
+}
+
+export async function purgeFixtureTables(
+  db: OwnerExecutor,
+  options: {
+    deletes: readonly string[];
+    label: string;
+    values?: readonly unknown[];
+  }
+): Promise<void> {
+  const values = options.values ?? [];
+  const deletes = options.deletes.map((statement) => ({
+    statement,
+    table: deletedTable(statement),
+  }));
+  const lastDeleteOfTable = new Map(
+    deletes.map(({ table }, index) => [table, index])
+  );
+  const emptiedTables = new Set<string>();
+  await settleAll(
+    deletes.flatMap(({ statement, table }, index) => {
+      const deleteStep = async () => {
+        if ((await db.$executeRawUnsafe(statement, ...values)) > 0) {
+          emptiedTables.add(table);
+        }
+      };
+      if (lastDeleteOfTable.get(table) !== index) {
+        return [deleteStep];
+      }
+      return [
+        deleteStep,
+        async () => {
+          if (emptiedTables.has(table)) {
+            await vacuumOwnedTables(db, [table], options.label);
+            await compactTables(db, [table]);
+          }
+        },
+      ];
+    }),
+    options.label
+  );
 }

@@ -12,21 +12,14 @@ type DesktopTelemetryReceiveInput = {
   userId: string;
 };
 
-/**
- * FEA-3425 (PLN-1437 Phase 3): verifies compute-target ownership per request,
- * which is what makes `authenticatedTargetId` trustworthy, then delegates to
- * `handleTelemetryEvent` (validation, targetId match, sanitization, enriched
- * structured log). A handler rejection maps to the coded 400 envelope.
- */
 export const desktopTelemetryService = {
   async receive(
     input: DesktopTelemetryReceiveInput
   ): Promise<Result<DesktopTelemetryReceiveResponse, StatusCode>> {
-    const target = await computeTargetsService.findOwnedById(
+    const target = await computeTargetsService.findOwnedDeviceById(
       input.computeTargetId,
       input.organizationId,
-      input.userId,
-      input.clerkUserId
+      input.userId
     );
     if (!target) {
       return Result.err(Status.Forbidden);

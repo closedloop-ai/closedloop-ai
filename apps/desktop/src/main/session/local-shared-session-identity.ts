@@ -8,11 +8,6 @@ const LOCAL_AGENT_SESSION_ORIGIN = "DESKTOP_SYNC" satisfies NonNullable<
   AgentSessionListItem["origin"]
 >;
 
-/**
- * Projects the stable identity fields for a Desktop-backed shared session.
- * Raw lifecycle evidence is retained separately from its served display status
- * so version-skewed values can reach the universal status fallback honestly.
- */
 export function buildLocalSessionIdentity(
   session: SyncedAgentSession,
   attribution: SyncedAgentSession["attribution"] | null,
@@ -47,8 +42,6 @@ export function buildLocalSessionIdentity(
     name: session.name ?? null,
     rawStatus: session.status,
     status,
-    // ISS-10332: omitted only for a session built without the column, which
-    // must not read as "no priority".
     ...(session.priority === undefined ? {} : { priority: session.priority }),
     origin: LOCAL_AGENT_SESSION_ORIGIN,
     harness: session.harness ?? "unknown",

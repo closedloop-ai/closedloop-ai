@@ -1,19 +1,3 @@
-/**
- * @file session-analytics-chunking.ts
- * @description Pure chunk packing for the session-analytics rollup.
- *
- * Extracted from `write-core.ts` (ISS-4592) so that file shrinks rather than
- * grows. This is pure, exhaustively unit-tested logic
- * with no DB dependency, so it does not belong in the importer.
- */
-
-/**
- * FEA-3132 (D6): pure greedy packer — group `idBytes` (order-preserving) into
- * chunks whose summed `bytes` ≤ `maxBytes` AND length ≤ `maxCount`. A single id
- * whose `bytes` already exceeds `maxBytes` forms its own chunk. Every id appears
- * in exactly one chunk (no drop, no duplication) — the invariant the rollup
- * depends on. Separated from the DB lookup so it is exhaustively unit-testable.
- */
 export function packIdsByMetadataBudget(
   idBytes: readonly { id: string; bytes: number }[],
   maxBytes: number,

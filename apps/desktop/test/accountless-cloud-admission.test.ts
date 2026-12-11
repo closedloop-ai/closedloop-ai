@@ -1,46 +1,88 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { CloudSocketService } from "../src/main/cloud/cloud-socket.js";
-import { createStubOptions } from "./helpers/cloud-socket-fixtures.js";
+import type { CloudSocketStatus } from "../src/main/cloud/cloud-protocol.js";
+import { createElectronComputeTargetRegistrar } from "../src/main/cloud/electron-compute-target-registrar.js";
+import type { DesktopAccountAdmission } from "../src/main/session/desktop-account-admission.js";
+import { CloudSocketState } from "../src/shared/cloud-socket-error.js";
 
-test("an API key alone cannot start the command socket without an account", async () => {
-  const statuses: string[] = [];
-  const service = new CloudSocketService(
-    createStubOptions({
-      getAccountAdmission: () => null,
+const ACCOUNT_A = { userId: "user-a", organizationId: "org-a", generation: 1 };
+const ACCOUNT_B = { userId: "user-b", organizationId: "org-b", generation: 2 };
+
+function pairedOnlyRegistrar(
+  getAccountAdmission: () => DesktopAccountAdmission | null,
+  onFetch: () => void = () => undefined
+) {
+  const statuses: CloudSocketStatus[] = [];
+  const registered: string[] = [];
+  let fetches = 0;
+  const registrar = createElectronComputeTargetRegistrar({
+    getAccessTokenIssuedBy: () => Promise.resolve(null),
+    onUnauthorized: () => undefined,
+    getApiOrigin: () => "https://api.test",
+    getAccountAdmission,
+    apiKeyStore: {
       getApiKey: () => "sk_live_paired_only",
-      onStatusChange: (status) => statuses.push(status.state),
-    })
+      getApiKeyDiagnostic: () => "available",
+      getApiKeyProvenance: () => "USER_CREATED",
+    },
+    signDesktopRequest: () => null,
+    onDesktopPopUnavailable: () => undefined,
+    getGatewayId: () => null,
+    machineName: "machine-1",
+    pluginVersion: undefined,
+    desktopClientVersion: "0.17.500",
+    reportAuthFailure: () => undefined,
+    onRegistered: (id) => registered.push(id),
+    onStatusChange: (status) => statuses.push(status),
+    onConnectionLost: () => undefined,
+    fetchImpl: () => {
+      fetches += 1;
+      onFetch();
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({ success: true, data: { id: "target-1" } }),
+          { status: 200 }
+        )
+      );
+    },
+  });
+  return { registrar, statuses, registered, fetches: () => fetches };
+}
+
+test("an API key alone cannot start cloud registration without an account", async () => {
+  const paired = pairedOnlyRegistrar(() => ACCOUNT_A);
+  paired.registrar.restart();
+  await paired.registrar.settled();
+  paired.registrar.stop();
+  assert.equal(
+    paired.fetches(),
+    1,
+    "positive control: the same key registers once an account is admitted"
   );
 
-  await service.start();
+  const accountless = pairedOnlyRegistrar(() => null);
+  accountless.registrar.restart();
+  await accountless.registrar.settled();
 
-  assert.deepEqual(statuses, ["idle"]);
+  assert.equal(accountless.fetches(), 0);
+  assert.deepEqual(accountless.registered, []);
+  assert.equal(accountless.registrar.getStatus().state, CloudSocketState.Idle);
+  accountless.registrar.stop();
 });
 
-test("a stale socket start cannot authorize itself through a newer account", () => {
-  const accountA = { userId: "user-a", organizationId: "org-a", generation: 1 };
-  const accountB = { userId: "user-b", organizationId: "org-b", generation: 2 };
-  let current = accountA;
-  const service = new CloudSocketService(
-    createStubOptions({ getAccountAdmission: () => current })
-  );
-  const internals = service as unknown as Record<string, unknown>;
-  internals.stopped = false;
-  internals.startGeneration = 1;
-  internals.accountAdmission = accountA;
-  const isStartCurrent = (
-    Object.getPrototypeOf(service) as {
-      isStartCurrent: (
-        generation: number,
-        admission: typeof accountA
-      ) => boolean;
+test("a registration started for one account cannot authorize itself through a newer account", async () => {
+  let current: DesktopAccountAdmission = ACCOUNT_A;
+  const switched = pairedOnlyRegistrar(
+    () => current,
+    () => {
+      current = ACCOUNT_B;
     }
-  ).isStartCurrent.bind(service);
+  );
+  switched.registrar.restart();
+  await switched.registrar.settled();
 
-  assert.equal(isStartCurrent(1, accountA), true);
-  current = accountB;
-  internals.startGeneration = 2;
-  internals.accountAdmission = accountB;
-  assert.equal(isStartCurrent(1, accountA), false);
+  assert.equal(switched.fetches(), 1);
+  assert.deepEqual(switched.registered, []);
+  assert.equal(switched.registrar.getStatus().state, CloudSocketState.Idle);
+  switched.registrar.stop();
 });

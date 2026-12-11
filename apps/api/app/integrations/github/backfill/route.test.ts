@@ -22,19 +22,10 @@ vi.mock("@repo/observability/log", () => ({
     warn: vi.fn(),
     info: vi.fn(),
     debug: vi.fn(),
-    // `errorResponse` schedules a flush; without this the 500 path throws
-    // inside the response helper instead of returning the declared shape.
     flush: vi.fn(() => Promise.resolve()),
   },
 }));
 
-/**
- * The route's Apply-mode retry gate is a module-level Map keyed by
- * organization, and it survives every request this module serves — that is the
- * production behavior on a warm serverless instance, not a test artifact. A
- * claim it never releases (a sweep still in flight) therefore 429s every later
- * Apply request for the SAME org, so each Apply case below runs as its own org.
- */
 let authOrganizationId = "org-1";
 
 vi.mock("@/lib/auth/with-any-auth", () => ({
@@ -55,13 +46,7 @@ vi.mock("@/app/integrations/github/backfill-service", () => ({
 const { GET, POST } = await import("./route");
 
 const EMPTY_CONTEXT = { params: Promise.resolve({}) };
-/**
- * A never-resolving sweep stands in for the real one, which measured 90s-180s.
- * If the route ever awaits it again the response never arrives, so these cases
- * carry an explicit short timeout rather than leaning on the runner default.
- */
 const NON_BLOCKING_ASSERTION_TIMEOUT_MS = 1000;
-/** Mirrors the route's private `BACKFILL_RETRY_COOLDOWN_MS` (30 * 1000). */
 const BACKFILL_RETRY_COOLDOWN_SECONDS = 30;
 
 describe("/integrations/github/backfill route", () => {
@@ -87,8 +72,6 @@ describe("/integrations/github/backfill route", () => {
     });
   });
 
-  // Unconditional, so a case that throws between installing and restoring a
-  // fake clock cannot hand a frozen one to the rest of this worker.
   afterEach(() => {
     vi.useRealTimers();
   });
@@ -100,8 +83,6 @@ describe("/integrations/github/backfill route", () => {
     );
     const body = await response.json();
 
-    // Dry run keeps its 200: it writes nothing and the diff IS the product, so
-    // a caller handed a 202 would have no way to read the preview it asked for.
     expect(response.status).toBe(200);
     expect(body.data.summary.repositoryCount).toBe(1);
     expect(runPostConnectBackfillMock).toHaveBeenCalledWith({
@@ -116,8 +97,6 @@ describe("/integrations/github/backfill route", () => {
     "POST apply returns 202 without waiting for the sweep to finish",
     async () => {
       authOrganizationId = "org-non-blocking";
-      // The SWEEP never resolves; the claim does. The assertion is that the
-      // response depends on the claim and not on the sweep.
       startPostConnectBackfillMock.mockResolvedValue({
         claimed: true,
         completion: new Promise(() => undefined),
@@ -151,10 +130,6 @@ describe("/integrations/github/backfill route", () => {
     "POST apply still returns 202 when the background sweep fails",
     async () => {
       authOrganizationId = "org-background-failure";
-      // The cooldown below is measured against the route's own `Date.now()`.
-      // Left on the wall clock, a slow worker between the two POSTs can let the
-      // 30s window lapse and turn the 429 back into a 202. `afterEach` restores
-      // real timers unconditionally, so a throw here cannot leak the fake clock.
       vi.useFakeTimers();
       vi.setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
       startPostConnectBackfillMock.mockResolvedValue({
@@ -168,8 +143,6 @@ describe("/integrations/github/backfill route", () => {
       );
       await waitUntilMock.mock.calls[0]?.[0];
 
-      // Nothing is left to return the failure to, so it has to reach an
-      // operator here or nowhere.
       expect(response.status).toBe(202);
       expect(logErrorMock).toHaveBeenCalledWith(
         "github.backfill.background_run_failed",
@@ -181,9 +154,6 @@ describe("/integrations/github/backfill route", () => {
         EMPTY_CONTEXT
       );
 
-      // The completed failure releases the 20-minute in-flight lease. Current
-      // behavior deliberately keeps only the short post-run cooldown, which the
-      // route sets to BACKFILL_RETRY_COOLDOWN_MS (30s) from the release instant.
       expect(retried.status).toBe(429);
       expect(retried.headers.get("Retry-After")).toBe(
         String(BACKFILL_RETRY_COOLDOWN_SECONDS)
@@ -216,8 +186,6 @@ describe("/integrations/github/backfill route", () => {
       EMPTY_CONTEXT
     );
 
-    // The first request has already returned. What holds the gate is the run
-    // still in flight in the waitUntil lane, not an unfinished response.
     expect(first.status).toBe(202);
     expect(second.status).toBe(429);
     expect(second.headers.get("Retry-After")).toBeTruthy();
@@ -243,9 +211,6 @@ describe("/integrations/github/backfill route", () => {
         backfillRequest({ mode: GitHubBackfillMode.Apply }),
         EMPTY_CONTEXT
       );
-      // Wait for the claim to be REACHED before judging the response. Without
-      // this the assertion below passes on `parseBody`'s own async latency
-      // alone, and stays green even if the route answers before claiming.
       await vi.waitFor(() =>
         expect(startPostConnectBackfillMock).toHaveBeenCalled()
       );
@@ -256,9 +221,6 @@ describe("/integrations/github/backfill route", () => {
       });
       await new Promise((resolve) => setTimeout(resolve, 0));
 
-      // The claim is what makes the status surface report `running`. If the 202
-      // could be written before it commits, the client's first poll could read
-      // the PREVIOUS run's terminal status and stop polling for good.
       expect(responded).toBe(false);
 
       resolveClaim?.();
@@ -269,9 +231,6 @@ describe("/integrations/github/backfill route", () => {
 
   it("releases the retry gate when the durable claim throws", async () => {
     authOrganizationId = "org-claim-throws";
-    // Persistent, not `…Once`: `clearAllMocks` clears calls but NOT queued
-    // one-shot implementations, so an unconsumed `Once` would leak into the
-    // next case. `beforeEach` re-sets the persistent impl, so this cannot.
     startPostConnectBackfillMock.mockRejectedValue(new Error("db down"));
 
     const failed = await POST(
@@ -285,11 +244,6 @@ describe("/integrations/github/backfill route", () => {
       EMPTY_CONTEXT
     );
 
-    // Still deferred — releasing hands back a short cooldown, not an open gate.
-    // The LENGTH is the finding (#5689 review): an unreleased claim holds its
-    // 20-minute in-flight lease, so this would tell the caller to wait ~1200s
-    // after a transient failure that already cleared. Released, the only thing
-    // left is the seconds-scale post-run cooldown.
     expect(retried.status).toBe(429);
     const retryAfterSeconds = Number(retried.headers.get("Retry-After"));
     expect(retryAfterSeconds).toBeGreaterThan(0);
@@ -309,7 +263,6 @@ describe("/integrations/github/backfill route", () => {
     );
     const body = await response.json();
 
-    // A run IS sweeping for this org, so the caller's intent is satisfied.
     expect(response.status).toBe(202);
     expect(body.data.status).toBe(GitHubBackfillStatus.Running);
     expect(waitUntilMock).not.toHaveBeenCalled();

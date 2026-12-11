@@ -55,9 +55,6 @@ describe("trace-truncation-copy constants", () => {
   });
 
   it("deliberately diverges the branch-trace wording from the shared fragment", () => {
-    // Per the module docstring: the branch combined-trace cut is interior to
-    // the merged rows, not at their end, so it must NOT reuse the "later
-    // events truncated" phrasing that implies a trailing cut.
     expect(TRACE_BRANCH_EVENTS_TRUNCATED_NOTE).toBe("some events not read");
     expect(TRACE_BRANCH_EVENTS_TRUNCATED_NOTE).not.toBe(
       TRACE_EVENTS_TRUNCATED_NOTE
@@ -77,8 +74,6 @@ describe("trace-truncation-copy constants", () => {
     expect(TRACE_EVENTS_TRUNCATED_CAPTION).toBe("Later events truncated");
   });
 
-  // ISS-9858: a different fact (the activity tiling, which sizes the axis) from
-  // the event-stream caption, so it must not restate that caption's words.
   it("pins the tiling legend as a hedged sentence distinct from the events caption", () => {
     expect(TRACE_LATER_ACTIVITY_UNREAD_LEGEND).toBe(
       "Later activity was not read, so the timeline may end early."

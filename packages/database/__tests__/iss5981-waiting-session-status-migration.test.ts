@@ -17,16 +17,8 @@ const MIGRATION_PATH = path.join(
 
 const LINE_COMMENT_RE = /^\s*--.*$/gm;
 const WHITESPACE_RUN_RE = /\s+/g;
-/**
- * A clock reading. Nothing in this migration may invent a timestamp.
- */
 const FABRICATED_CLOCK_RE =
   /\bnow\s*\(|\bcurrent_timestamp\b|\blocaltimestamp\b|\bstatement_timestamp\s*\(|\bclock_timestamp\s*\(/i;
-/**
- * Every status literal the migration WRITES: the plain assignment plus both arms
- * of the terminal `CASE`. Deliberately does not match the `a."status" = '…'`
- * predicate, which reads the retired spelling rather than writing one.
- */
 const WRITTEN_STATUS_LITERAL_RE = /(?:SET "status" = |THEN |ELSE )'([a-z_]+)'/g;
 
 describe("ISS-5981 stored-`waiting` backfill migration", () => {
@@ -40,15 +32,6 @@ describe("ISS-5981 stored-`waiting` backfill migration", () => {
     expect(liveUpdate).toContain('AND sd."awaiting_input_since" IS NOT NULL');
   });
 
-  /**
-   * An ended run written `active` is read three incompatible ways:
-   * `projectDisplayedSessionStatus` badges it Active/Stale,
-   * `deriveAgentSessionFallbackState` calls the same row Completed, and
-   * `resolveSessionDurationWindow` treats `active` as Running and measures the
-   * duration to `now()` forever. The terminal value is resolved from the row's
-   * own `ends_with_error`, the same column and the same split the stale-session
-   * reaper already uses to declare a run over.
-   */
   it("classifies an ENDED row terminal from its own persisted verdict, never `active`", async () => {
     const [, endedUpdate] = await readStatements();
 
@@ -72,13 +55,6 @@ describe("ISS-5981 stored-`waiting` backfill migration", () => {
     }
   });
 
-  /**
-   * The whole point of the review that produced this shape: `last_activity_at`
-   * and `session_started_at` record when a session was ALIVE or BEGAN, never
-   * when it ASKED for input. Persisting either as the anchor would make the
-   * elapsed-waiting display present a proxy as an exact fact. The strongest
-   * statement of that is not "no `now()`" but "no write to the column at all".
-   */
   it("writes no awaiting-input anchor at all, so no timestamp can be synthesized for a row that has none", async () => {
     for (const statement of await readStatements()) {
       expect(statement).not.toContain('"awaiting_input_since" =');
@@ -138,12 +114,6 @@ describe("ISS-5981 stored-`waiting` backfill migration", () => {
   });
 });
 
-/**
- * The migration's executable statements, comment-stripped and whitespace-
- * normalized so an assertion cannot be satisfied by the surrounding prose —
- * which necessarily spells out `waiting`, `active`, and the column names it is
- * explaining.
- */
 async function readStatements(): Promise<string[]> {
   const sql = await readFile(MIGRATION_PATH, "utf8");
   return sql

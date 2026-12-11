@@ -1,22 +1,5 @@
-/**
- * ISS-12435 (PRD-795): behavioural coverage for the Loops data step:
- * `20261013180100_iss12435_backfill_session_cost_from_loops` then
- * `20261013180200_iss12435_empty_loops_data`.
- *
- * Runs the committed migration SQL verbatim against a REAL Postgres (the
- * migrated database the CI `test-shard` job provisions), inside a transaction
- * that is always rolled back. Only a real database can prove what matters
- * here: the session cost and cost-split ledger are copied out of the Loop rows
- * BEFORE those rows are deleted, a stored figure is never overwritten, a
- * free-text pointer or malformed block does not raise, and the RESTRICT self
- * reference on `loops.parent_loop_id` does not block the delete.
- *
- * The behavioural cases skip when DATABASE_URL is unset (local runs without a
- * database); the text pin over the three migration files always runs.
- */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { DesktopCommandStatus } from "@repo/api/src/types/compute-target";
 import { SearchEntityType } from "@repo/api/src/types/search-entity-kind";
 import { SESSION_FRUSTRATION_SETTING_KEY } from "@repo/api/src/types/settings";
 import { Client } from "pg";
@@ -29,7 +12,6 @@ import {
   expect,
   it,
 } from "vitest";
-import { PreferredComputeMode } from "../generated/enums";
 
 function readMigration(name: string): string {
   return readFileSync(
@@ -73,33 +55,19 @@ const TARGET_ID = "019f1243-0000-7000-8000-000000000003";
 const DOCUMENT_ID = "019f1243-0000-7000-8000-000000000004";
 const OTHER_ORG_ID = "019f1243-0000-7000-8000-000000000005";
 const OTHER_USER_ID = "019f1243-0000-7000-8000-000000000006";
-/**
- * Claimed by the subscription loop; no stored cost yet. Its pointer is upper
- * case, which the cost read matched (it compared lower case) and the cost-split
- * classifier did not (an exact-text Map lookup).
- */
 const CLAIMED_SESSION_ID = "019f1243-0000-7000-8000-000000000010";
-/** Claimed by the metered loop; already carries a Desktop figure. */
 const STORED_SESSION_ID = "019f1243-0000-7000-8000-000000000011";
-/** A pointer that is not a uuid at all. */
 const FREE_TEXT_SESSION_ID = "019f1243-0000-7000-8000-000000000012";
-/** A Desktop session with no loop: must come through untouched. */
 const DESKTOP_SESSION_ID = "019f1243-0000-7000-8000-000000000013";
-/** Points at the subscription loop in its canonical spelling; not claimed. */
 const POINTER_SESSION_ID = "019f1243-0000-7000-8000-000000000014";
 const SUBSCRIPTION_LOOP_ID = "019f1243-0000-7000-8000-000000000020";
 const METERED_LOOP_ID = "019f1243-0000-7000-8000-000000000021";
 const CHILD_LOOP_ID = "019f1243-0000-7000-8000-000000000022";
-/** First synced by older API code after the backfill ran, before the cleanup. */
 const LATE_SESSION_ID = "019f1243-0000-7000-8000-000000000015";
 const LATE_LOOP_ID = "019f1243-0000-7000-8000-000000000023";
 const LOOP_SEARCH_ROW_ID = "019f1243-0000-7000-8000-000000000030";
 const DOCUMENT_SEARCH_ROW_ID = "019f1243-0000-7000-8000-000000000031";
 
-/**
- * One claimed session per backfill edge case, each with its own loop. Every
- * case seeds a figure the backfill must NOT copy unless the case says so.
- */
 const NEWEST_NO_FIGURE = edgeCase(0x40);
 const REPORTED_ZERO = edgeCase(0x41);
 const STRING_NUMBER = edgeCase(0x42);
@@ -108,9 +76,7 @@ const SCALAR_BLOCK = edgeCase(0x44);
 const ARRAY_DATA = edgeCase(0x45);
 const UNSAFE_TURNS = edgeCase(0x46);
 const NON_COMPLETED_NEWER = edgeCase(0x47);
-/** Claimed by a loop in another organization. */
 const CROSS_ORG = edgeCase(0x48);
-/** Claimed by its own loop, but its pointer names the metered loop. */
 const MISMATCHED_POINTER = edgeCase(0x49);
 
 const LOOP_COMMAND_ID = "019f1243-0000-7000-8000-000000000070";
@@ -119,10 +85,11 @@ const CATALOG_ITEM_ID = "019f1243-0000-7000-8000-000000000072";
 const AGENT_ID = "019f1243-0000-7000-8000-000000000073";
 const DISMISSAL_ID = "019f1243-0000-7000-8000-000000000074";
 const BOOTSTRAP_CONFIG_ID = "019f1243-0000-7000-8000-000000000075";
-/** An operation id old Desktop builds still advertise; not Loop's. */
 const SURVIVING_OPERATION_ID = "git_action";
 const RETIRED_OPERATION_ID = "symphony_loop";
 const SEEDED_UPDATED_AT = "2026-01-01T00:00:00Z";
+const DESKTOP_COMMAND_QUEUED = "queued";
+const DESKTOP_COMMAND_EXPIRED = "expired";
 
 const STORED_COST = "1.500000";
 const OLDER_REPORTED_COST = 9;
@@ -145,7 +112,7 @@ describe.skipIf(!DATABASE_URL)("ISS-12435 Loops data step migrations", () => {
 
   beforeEach(async () => {
     await client.query("BEGIN");
-    await createDroppedRoutineTables(client);
+    await createDroppedTables(client);
     await seedFixture(client);
   });
 
@@ -164,7 +131,6 @@ describe.skipIf(!DATABASE_URL)("ISS-12435 Loops data step migrations", () => {
     expect(sessions.get(STORED_SESSION_ID)?.authoritative_cost_usd).toBe(
       STORED_COST
     );
-    // Points at the subscription loop, which claims a different session.
     expect(sessions.get(POINTER_SESSION_ID)?.authoritative_cost_usd).toBeNull();
   });
 
@@ -228,7 +194,6 @@ describe.skipIf(!DATABASE_URL)("ISS-12435 Loops data step migrations", () => {
       MISMATCHED_POINTER.sessionId
     );
     expect(session?.authoritative_cost_usd).toBeNull();
-    // The ledger follows the pointer, as the classifier did.
     expect(session?.legacy_loop_cost_ledger).toBe("metered");
   });
 
@@ -256,8 +221,6 @@ describe.skipIf(!DATABASE_URL)("ISS-12435 Loops data step migrations", () => {
 
   it("copies the cost and ledger of a session first synced after the backfill, before its loop goes", async () => {
     await client.query(BACKFILL_SQL);
-    // Older API code keeps accepting `source_loop_id` until the new deploy
-    // serves, so a session can land between step 2 and step 3.
     await seedSession(client, LATE_SESSION_ID, {
       origin: "LOOP",
       sourceLoopId: LATE_LOOP_ID,
@@ -320,8 +283,6 @@ describe.skipIf(!DATABASE_URL)("ISS-12435 Loops data step migrations", () => {
   });
 
   it("drops the loop status sync trigger and function and keeps the document one", async () => {
-    // A migrated database has already lost the trigger, so put back the one
-    // ISS-9938 shipped (rolled back with the rest) for the drop to act on.
     await client.query(
       `DROP TRIGGER IF EXISTS "loops_search_document_status_sync" ON "loops";
        DROP FUNCTION IF EXISTS "sync_search_document_loop_status"();`
@@ -344,9 +305,6 @@ describe.skipIf(!DATABASE_URL)("ISS-12435 Loops data step migrations", () => {
     expect(functions.rows).toEqual([]);
   });
 
-  // The deploy window: the previous API keeps serving after this migration
-  // until the new one is promoted. These are objects its reads name; each must
-  // still exist (the query would raise otherwise) and hold no loop data.
   it("keeps the Loop tables and nulled Loop columns in place, empty", async () => {
     await client.query(BACKFILL_SQL);
     await client.query(EMPTY_SQL);
@@ -423,12 +381,12 @@ describe.skipIf(!DATABASE_URL)("ISS-12435 Loops data step migrations", () => {
     expect(commands.rows).toEqual([
       {
         id: LOOP_COMMAND_ID,
-        status: DesktopCommandStatus.Expired,
+        status: DESKTOP_COMMAND_EXPIRED,
         finished: true,
       },
       {
         id: OTHER_COMMAND_ID,
-        status: DesktopCommandStatus.Queued,
+        status: DESKTOP_COMMAND_QUEUED,
         finished: false,
       },
     ]);
@@ -612,7 +570,6 @@ async function seedBackfillEdgeCases(client: Client): Promise<void> {
     completed({
       usageReconciliation: {
         ...reconciliation(UNCOPIED_COST),
-        // Integral, but past the safe-integer range zod's `.int()` accepts.
         harnessNumTurns: 1e21,
       },
     }),
@@ -655,10 +612,10 @@ async function seedLoopPointersAndSettings(client: Client): Promise<void> {
   await client.query(
     `UPDATE "users"
         SET "claude_api_key_encrypted" = 'encrypted', "claude_api_key_last_four" = '1234',
-            "claude_api_key_set_at" = now(), "preferred_compute_mode" = $2::"PreferredComputeMode",
-            "preferred_compute_target_id" = $3, "preferred_harness" = 'claude'
+            "claude_api_key_set_at" = now(), "preferred_compute_mode" = 'CLOUD',
+            "preferred_compute_target_id" = $2, "preferred_harness" = 'claude'
       WHERE "id" = $1`,
-    [USER_ID, PreferredComputeMode.CLOUD, TARGET_ID]
+    [USER_ID, TARGET_ID]
   );
   await client.query(
     `UPDATE "organizations"
@@ -684,13 +641,7 @@ async function seedLoopPointersAndSettings(client: Client): Promise<void> {
       `INSERT INTO "desktop_commands" ("id", "compute_target_id", "request_fingerprint",
          "operation_id", "request_payload", "status")
        VALUES ($1, $2, $3, $4, '{}'::jsonb, $5)`,
-      [
-        id,
-        TARGET_ID,
-        `fingerprint-${id}`,
-        operationId,
-        DesktopCommandStatus.Queued,
-      ]
+      [id, TARGET_ID, `fingerprint-${id}`, operationId, DESKTOP_COMMAND_QUEUED]
     );
   }
   await client.query(
@@ -742,7 +693,6 @@ async function seedFixture(client: Client): Promise<void> {
   );
   await seedSession(client, CLAIMED_SESSION_ID, {
     origin: "LOOP",
-    // Upper case on purpose: the read matched the pointer case-insensitively.
     sourceLoopId: SUBSCRIPTION_LOOP_ID.toUpperCase(),
     storedCost: null,
   });
@@ -777,7 +727,6 @@ async function seedFixture(client: Client): Promise<void> {
     apiKeySource: "organization",
     parentLoopId: null,
   });
-  // A RESTRICT self reference between two rows the delete removes.
   await seedLoop(client, CHILD_LOOP_ID, {
     sessionArtifactId: null,
     apiKeySource: null,
@@ -888,13 +837,14 @@ async function seedCompletedEvent(
   );
 }
 
-/**
- * `20261013180200_iss12435_empty_loops_data` updates `routines` and
- * `routine_runs`, which PRD-797 later dropped. Temporary stand-ins with the
- * columns that migration touches let its SQL run verbatim against a database
- * migrated past the drop; the transaction rollback discards them.
- */
-async function createDroppedRoutineTables(client: Client): Promise<void> {
+async function createDroppedTables(client: Client): Promise<void> {
+  await client.query(
+    `CREATE TYPE "PreferredComputeMode" AS ENUM ('LOCAL', 'CLOUD')`
+  );
+  await client.query(
+    `ALTER TABLE "users" ADD COLUMN "preferred_compute_mode" "PreferredComputeMode",
+       ADD COLUMN "preferred_compute_target_id" uuid`
+  );
   await client.query(
     `CREATE TEMP TABLE IF NOT EXISTS "routine_runs" (
        "id" uuid PRIMARY KEY,
@@ -914,6 +864,17 @@ async function createDroppedRoutineTables(client: Client): Promise<void> {
        "source_id" text,
        "cloud_dispatch_failures" integer NOT NULL DEFAULT 0,
        "cloud_schedule_parked_until" timestamptz
+     )`
+  );
+  await client.query(
+    `CREATE TEMP TABLE IF NOT EXISTS "desktop_commands" (
+       "id" uuid PRIMARY KEY,
+       "compute_target_id" uuid NOT NULL,
+       "request_fingerprint" text NOT NULL,
+       "operation_id" text NOT NULL,
+       "request_payload" jsonb NOT NULL,
+       "status" text NOT NULL,
+       "finished_at" timestamptz
      )`
   );
 }

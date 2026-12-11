@@ -1,14 +1,3 @@
-/**
- * @file sync-burndown-gauges.test.ts
- * @description ISS-9246 — the device-side sync burn-down reaches the metrics
- * pipeline, and an UNMEASURED figure stays absent rather than arriving as a `0`.
- *
- * The assertions read the data points a real `MeterProvider` collected after a
- * real {@link SyncBurndownReporter} sampled a fake store, and they are made from
- * the test body. No spy on `recordSyncBurndownSample` — a spy would stay green
- * on a gauge the strict attribute schema rejected, and on a reporter that never
- * called the sink at all.
- */
 import assert from "node:assert/strict";
 import { TelemetryAttribute } from "@closedloop-ai/telemetry-contract/attributes";
 import {
@@ -58,9 +47,6 @@ function startMeterProvider(): void {
     readers: [
       new PeriodicExportingMetricReader({
         exporter,
-        // Long enough that nothing exports on its own timer: every collection in
-        // this suite is the explicit `forceFlush()` below, so a case can never
-        // pass on a point a neighbouring case's timer happened to ship.
         exportIntervalMillis: 600_000,
       }),
     ],
@@ -75,8 +61,6 @@ async function collectPoints(): Promise<CollectedPoint[]> {
   const provider = activeProvider;
   const exporter = activeExporter;
   if (!(provider && exporter)) {
-    // Thrown rather than asserted: this is fixture wiring, and an assertion in a
-    // helper outside a `test()` body is what `noMisplacedAssertion` forbids.
     throw new Error("meter provider was not started");
   }
   await provider.forceFlush();
@@ -98,18 +82,6 @@ async function collectPoints(): Promise<CollectedPoint[]> {
   return points;
 }
 
-/**
- * The metric pipeline `startDesktopOtelSdk` builds on its local-buffer path: the
- * production exporter, behind the production fleet-scoping wrapper, behind a
- * real `PeriodicExportingMetricReader`.
- *
- * Used instead of {@link startMeterProvider} wherever TEMPORALITY is what is
- * under test. An `InMemoryMetricExporter(DELTA)` answers DELTA for every
- * instrument type, so a suite built on it cannot observe the carry-forward that
- * `DesktopOtelMetricExporter.selectAggregationTemporality` is what prevents —
- * it would pass identically against an exporter that had never been taught the
- * distinction.
- */
 function startProductionMetricPipeline(): void {
   const buffer = new DesktopOtelLocalBuffer(1000);
   const provider = new MeterProvider({
@@ -128,17 +100,10 @@ function startProductionMetricPipeline(): void {
   activeBuffer = buffer;
 }
 
-/**
- * Force one collection and take the points it appended, clearing the buffer so
- * the next call reports that collection ALONE. A carried-forward series is
- * re-exported on every cycle, so a test that read the buffer cumulatively could
- * not tell one from a point that was recorded again.
- */
 async function collectExportedPoints(): Promise<CollectedPoint[]> {
   const provider = activeProvider;
   const buffer = activeBuffer;
   if (!(provider && buffer)) {
-    // See collectPoints(): fixture wiring, so thrown rather than asserted.
     throw new Error("production metric pipeline was not started");
   }
   await provider.forceFlush();
@@ -167,7 +132,6 @@ function gaugeValue(
   )?.value;
 }
 
-/** A store sample with a real, aged session-metadata backlog. */
 function sampleWithSessionBacklog(): SyncBurndownStoreSample {
   const sample = emptySample();
   return {
@@ -177,7 +141,6 @@ function sampleWithSessionBacklog(): SyncBurndownStoreSample {
       pending: 7,
       readyPending: 7,
       deadLettered: 3,
-      // The harness clock is 2026-08-06T12:00:00Z, so this is exactly 90s old.
       oldestPendingSinceIso: "2026-08-06T11:58:30.000Z",
     },
   };
@@ -193,9 +156,6 @@ test("ISS-9246: a reporter sample reaches the metrics pipeline as per-lane gauge
   await harness.reporter.sampleOnce();
   const points = await collectPoints();
 
-  // The three figures ISS-5387 already computed and only ever logged, asserted
-  // by VALUE from the test body. Remove the `onSample` call in
-  // `SyncBurndownReporter.emit` and all three of these go undefined.
   assert.equal(
     gaugeValue(
       points,
@@ -221,8 +181,6 @@ test("ISS-9246: a reporter sample reaches the metrics pipeline as per-lane gauge
     3
   );
 
-  // Every lane the reporter sampled is present and separately attributed, so a
-  // fleet-wide rollup cannot silently sum incompatible populations.
   assert.deepEqual(
     new Set(
       points
@@ -235,10 +193,6 @@ test("ISS-9246: a reporter sample reaches the metrics pipeline as per-lane gauge
 
 test("ISS-9246: an UNMEASURED dead-letter count is absent, not a zero", async () => {
   startMeterProvider();
-  // No session source key: `sync-burndown-store.ts` short-circuits before it
-  // queries anything, so the lane's `deadLetteredCount` of 0 is a placeholder
-  // and not a measurement. This is the exact `0`-that-means-unmeasured the
-  // repo's bad-data rule forbids putting on a monitored channel.
   const harness = buildHarness({
     sample: sampleWithSessionBacklog(),
     onSample: recordSyncBurndownSample,
@@ -258,9 +212,6 @@ test("ISS-9246: an UNMEASURED dead-letter count is absent, not a zero", async ()
     "an unmeasured dead-letter count must not be published at all"
   );
 
-  // The other half of the distinction, in the SAME collection so the assertion
-  // above cannot pass on a pipeline that simply published nothing: a lane whose
-  // zero IS measured still reports it.
   assert.equal(
     gaugeValue(
       points,
@@ -282,10 +233,6 @@ test("ISS-9246: a drained lane publishes a measured zero age, not silence", asyn
   await harness.reporter.sampleOnce();
   const points = await collectPoints();
 
-  // The metrics pipeline is CUMULATIVE, so a series that stops being recorded is
-  // re-exported at its last value rather than going absent. A lane that measured
-  // an empty queue therefore has to say "0" out loud; falling silent would leave
-  // the previous backlog age standing and latch any monitor over it.
   assert.equal(
     gaugeValue(
       points,
@@ -305,11 +252,6 @@ test("ISS-9246: a drained lane publishes a measured zero age, not silence", asyn
 });
 
 test("ISS-9246: the gauge attribute schema is strict, so an unknown key cannot ride along", () => {
-  // The version-skew rule that bit this repo before: a `.strict()` boundary
-  // rejects the WHOLE record on an unrecognised key, so an attribute added to
-  // the producer and not taught to the contract would not lose one field - it
-  // would silently drop every burn-down point. Proving the rejection here is
-  // what makes `recordLaneBurndown`'s single `parse` the place that fails.
   assert.equal(
     SyncBurndownGaugeSchema.safeParse({
       [TelemetryAttribute.SyncLane]: SyncLane.SessionMetadata,
@@ -323,8 +265,6 @@ test("ISS-9246: the gauge attribute schema is strict, so an unknown key cannot r
     }).success,
     false
   );
-  // A lane value this build does not know is rejected rather than published as
-  // free text, which is what keeps the attribute's cardinality closed.
   assert.equal(
     SyncBurndownGaugeSchema.safeParse({
       [TelemetryAttribute.SyncLane]: "lane_from_a_newer_build",
@@ -335,9 +275,6 @@ test("ISS-9246: the gauge attribute schema is strict, so an unknown key cannot r
 
 test("ISS-9246: a lane payload missing the optional ISS-7401/7096/7246 fields still publishes", async () => {
   startMeterProvider();
-  // A version-skewed store reply that carries none of the additive optional
-  // counts. The burn-down must degrade to publishing what it DID measure rather
-  // than throwing or fabricating the absent figures.
   const sample = sampleWithSessionBacklog();
   const skewed: SyncBurndownStoreSample = {
     ...sample,
@@ -367,12 +304,6 @@ test("ISS-9246: a lane payload missing the optional ISS-7401/7096/7246 fields st
 
 test("ISS-9246: a lane the store never queried publishes NO depth and NO age, not zeros", async () => {
   startMeterProvider();
-  // The production shape of an unpaired or signed-out install. With no source
-  // key `sync-burndown-store.ts` short-circuits before it runs a statement, and
-  // the unread group rows fold to `pending: 0` with a null oldest-pending
-  // timestamp — byte-identical to a lane that counted its queue and found it
-  // empty. Both lanes whose counts come from that fold are dropped here at once;
-  // the component lane already answers `null` for the same case in the store.
   const harness = buildHarness({
     sample: emptySample(),
     onSample: recordSyncBurndownSample,
@@ -395,10 +326,6 @@ test("ISS-9246: a lane the store never queried publishes NO depth and NO age, no
     );
   }
 
-  // POSITIVE CONTROL, in the same collection and off the same all-zero sample:
-  // the transcript lane has no source key to lose, so it WAS queried and its
-  // zeros are measurements. Without this the assertions above pass just as
-  // happily against a pipeline that published nothing at all.
   assert.equal(
     gaugeValue(
       points,
@@ -427,10 +354,6 @@ test("ISS-9246: losing a source key retracts the lane instead of re-exporting it
   await harness.reporter.sampleOnce();
   const measured = await collectExportedPoints();
 
-  // Precondition, not decoration: the transition under test does not exist
-  // unless a REAL value was published first. A suite that starts unmeasured
-  // observes only the never-published case, which is green with or without the
-  // temporality selection this asserts.
   assert.equal(
     gaugeValue(
       measured,
@@ -448,8 +371,6 @@ test("ISS-9246: losing a source key retracts the lane instead of re-exporting it
     7
   );
 
-  // The install signs out or unpairs: the key is gone, and the store now
-  // short-circuits to the all-zero fold for that lane.
   harness.setSourceKeys({ session: null });
   harness.setSample(emptySample());
   await harness.reporter.sampleOnce();
@@ -467,8 +388,6 @@ test("ISS-9246: losing a source key retracts the lane instead of re-exporting it
     );
   }
 
-  // POSITIVE CONTROL: the pipeline is still exporting in this same second
-  // collection, so the absences above are the retraction and not a dead reader.
   assert.equal(
     gaugeValue(
       unmeasured,
@@ -481,12 +400,6 @@ test("ISS-9246: losing a source key retracts the lane instead of re-exporting it
 
 test("ISS-10082: a resume-blocked lane publishes NO backlog age, not a measured zero", async () => {
   startMeterProvider();
-  // The gauge half of the distinction the log line already pins. This lane's
-  // counts genuinely are zero and genuinely were counted, but every pass is
-  // abandoned before it can enqueue, so a published `0` backlog age asserts a
-  // drain over a wedged device. Driven through `recordSessionResumeOutcome`,
-  // the production tee, rather than a hand-built lane row — the call site under
-  // test is `measuredOldestPendingAgeMs`, reached only via the real reporter.
   const harness = buildHarness({
     sample: emptySample(),
     onSample: recordSyncBurndownSample,
@@ -506,10 +419,6 @@ test("ISS-10082: a resume-blocked lane publishes NO backlog age, not a measured 
     "a lane whose resume read is failing has measured no backlog age, so none may be published"
   );
 
-  // POSITIVE CONTROL, in the same collection and off the same all-zero sample:
-  // only the session lane carries the resume fault, so the transcript lane's
-  // zeros are a counted drain and still publish. Without this the assertion
-  // above is equally green against a pipeline that published nothing at all.
   assert.equal(
     gaugeValue(
       points,

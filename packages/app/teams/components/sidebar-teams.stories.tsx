@@ -38,7 +38,12 @@ const user: User = {
 
 type TeamsFixtureState = "populated" | "empty" | "error";
 
-function TeamsFixture({ host }: { host: "web" | "desktop" }) {
+function TeamsFixture({
+  host,
+}: {
+  host: "web" | "desktop";
+  state: TeamsFixtureState;
+}) {
   return (
     <SidebarProvider>
       <div className="w-64">
@@ -56,21 +61,24 @@ const meta = {
   title: "Composites/Your Teams/Sidebar Teams",
   component: TeamsFixture,
   tags: ["stable"],
-  args: { host: "web" },
+  args: { host: "web", state: "populated" },
   argTypes: {
     host: { control: "inline-radio", options: ["web", "desktop"] },
+    state: {
+      control: "inline-radio",
+      options: ["populated", "empty", "error"],
+    },
   },
-  parameters: { appCore: teamsAppCore("populated") },
+  parameters: {
+    appCoreFromArgs: ({ state }: { state: TeamsFixtureState }) =>
+      teamsAppCore(state),
+  },
 } satisfies Meta<typeof TeamsFixture>;
 export default meta;
 type Story = StoryObj<typeof meta>;
 export const Default: Story = {};
-export const Empty: Story = {
-  parameters: { appCore: teamsAppCore("empty") },
-};
-export const Unavailable: Story = {
-  parameters: { appCore: teamsAppCore("error") },
-};
+export const Empty: Story = { args: { state: "empty" } };
+export const Unavailable: Story = { args: { state: "error" } };
 export const Desktop: Story = { args: { host: "desktop" } };
 
 function teamsAppCore(state: TeamsFixtureState): {

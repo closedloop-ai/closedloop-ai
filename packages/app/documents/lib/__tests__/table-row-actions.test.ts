@@ -73,21 +73,43 @@ describe("collectBulkMoveEntities", () => {
 describe("runBulkDelete", () => {
   it("deletes every resolvable item and reports success", async () => {
     const performDelete = vi.fn().mockResolvedValue(true);
-    const ok = await runBulkDelete(new Set(["doc-1"]), [DOC], performDelete);
-    expect(ok).toBe(true);
-    expect(performDelete).toHaveBeenCalledTimes(1);
+    const outcome = await runBulkDelete(
+      new Set(["doc-1"]),
+      [DOC],
+      performDelete
+    );
+    expect(outcome).toEqual({ deletedIds: ["doc-1"], failedIds: [] });
+    expect(performDelete).toHaveBeenCalledExactlyOnceWith(toRowItem(DOC), {
+      silent: true,
+    });
   });
 
   it("reports failure when an id is missing or a delete fails", async () => {
     const performDelete = vi.fn().mockResolvedValue(true);
     expect(
       await runBulkDelete(new Set(["doc-1", "missing"]), [DOC], performDelete)
-    ).toBe(false);
+    ).toEqual({ deletedIds: ["doc-1"], failedIds: ["missing"] });
 
     const failingDelete = vi.fn().mockResolvedValue(false);
-    expect(await runBulkDelete(new Set(["doc-1"]), [DOC], failingDelete)).toBe(
-      false
-    );
+    expect(
+      await runBulkDelete(new Set(["doc-1"]), [DOC], failingDelete)
+    ).toEqual({ deletedIds: [], failedIds: ["doc-1"] });
+  });
+
+  it("keeps the rows that did delete when another row's request rejects (ISS-13808)", async () => {
+    const other = createMockDocument({ id: "doc-2" });
+    const refusal = new Error("TEST ONLY: delete refused");
+    const performDelete = vi
+      .fn()
+      .mockResolvedValueOnce(true)
+      .mockRejectedValueOnce(refusal);
+    expect(
+      await runBulkDelete(
+        new Set(["doc-1", "doc-2"]),
+        [DOC, other],
+        performDelete
+      )
+    ).toEqual({ deletedIds: ["doc-1"], failedIds: ["doc-2"], error: refusal });
   });
 });
 

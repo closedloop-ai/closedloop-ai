@@ -9,12 +9,6 @@ import {
   projectCloudBranchRefreshDetail,
 } from "./canonical-projection";
 
-/**
- * ISS-12197: the Branch detail's generic Artifact-row fields and its parent.
- * Both detail entry points share `projectCloudBranchDetail`, so the refresh
- * compatibility row is pinned beside the canonical one.
- */
-
 const ORGANIZATION_ID = "11111111-1111-4111-8111-111111111111";
 const ASSIGNEE = {
   id: "user-assignee",

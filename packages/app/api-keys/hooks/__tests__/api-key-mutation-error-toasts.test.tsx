@@ -26,12 +26,6 @@ vi.mock("@repo/app/shared/api/use-api-client", () => ({
 
 const REJECTION = new Error("upstream failure");
 
-/**
- * Each hook's failure toast belongs to its caller, so a caller that passes no
- * options gets no toast from the shared client's default `mutations.onError`
- * (ISS-11410). Driven through the PRODUCTION `makeQueryClient()`, whose default
- * handler is live.
- */
 const HOOKS = [
   {
     name: "useCreatePlatformApiKey",

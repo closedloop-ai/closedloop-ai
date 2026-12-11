@@ -1,5 +1,3 @@
-// ISS-12332: every entry in the page tree lists Default, then the shared
-// states in one fixed order, then page-specific states, then variants.
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -45,7 +43,6 @@ describe("sharedStateRank", () => {
     expect(sharedStateRank("Failed Retrieval Narrow")).toBe(
       storybookSharedStateOrder.indexOf("Error")
     );
-    // Comments Pane's error story (tamsinb, #8653).
     expect(sharedStateRank("Failed Load With Retry")).toBe(
       storybookSharedStateOrder.indexOf("Error")
     );
@@ -88,7 +85,6 @@ describe("expectedStateOrder", () => {
   });
 
   it("keeps the first story first when it is a shared state and none is named Default", () => {
-    // TAXONOMY.md: the first story plays Default (whitlockk, #8653).
     expect(expectedStateOrder(["Error", "Loading"])).toEqual([
       "Error",
       "Loading",
@@ -129,8 +125,6 @@ describe("checkStateOrder", () => {
   });
 
   it("fails the real Sessions List order this PR fixed", () => {
-    // Copied from origin/main before ISS-12332: Not Connected sat between
-    // Loading and Empty, and Error came after two variants.
     const fixture = path.join(
       import.meta.dirname,
       "fixtures",
@@ -180,7 +174,6 @@ describe("checkStateOrder", () => {
   });
 
   it("fails an exempt entry that is already in order: the exemption is stale", () => {
-    // marisolashgrove, #8653: the list must clean itself up.
     const file = storyFile("Surfaces/Fixture/Exempt", [
       "Default",
       "Loading",

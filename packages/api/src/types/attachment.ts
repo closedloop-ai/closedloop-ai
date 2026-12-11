@@ -11,6 +11,7 @@ import {
   MAX_MEDIA_FILE_SIZE_BYTES as SHARED_MAX_MEDIA_FILE_SIZE_BYTES,
   MEDIA_MIME_TYPES as SHARED_MEDIA_MIME_TYPES,
   type AllowedAttachmentMimeType as SharedAllowedAttachmentMimeType,
+  type AttachmentByteBudgetExceededError as SharedAttachmentByteBudgetExceededError,
   AttachmentPurpose as SharedAttachmentPurpose,
   AttachmentPurposeSelector as SharedAttachmentPurposeSelector,
   AttachmentUploadError as SharedAttachmentUploadError,
@@ -23,15 +24,11 @@ import {
   buildInlineAttachmentRef as sharedBuildInlineAttachmentRef,
   chunkInlineImageAttachmentIds as sharedChunkInlineImageAttachmentIds,
   extractInlineImageAttachmentIds as sharedExtractInlineImageAttachmentIds,
-  isDocumentMimeType as sharedIsDocumentMimeType,
   isImageMimeType as sharedIsImageMimeType,
   isMediaMimeType as sharedIsMediaMimeType,
   maxAttachmentSizeBytesForMimeType as sharedMaxAttachmentSizeBytesForMimeType,
   replaceInlineImageAttachmentRefs as sharedReplaceInlineImageAttachmentRefs,
 } from "@closedloop-ai/loops-api/attachment";
-
-// Attachment types for API contract
-// These are explicitly defined to keep packages/api independent of database
 
 export const AttachmentPurpose = SharedAttachmentPurpose;
 export type AttachmentPurpose =
@@ -41,6 +38,8 @@ export type AttachmentPurposeSelector =
   (typeof AttachmentPurposeSelector)[keyof typeof AttachmentPurposeSelector];
 export const AttachmentUploadError = SharedAttachmentUploadError;
 export type AttachmentUploadError = SharedAttachmentUploadErrorType;
+export type AttachmentByteBudgetExceededError =
+  SharedAttachmentByteBudgetExceededError;
 export const AttachmentUploadResponseErrorCode =
   SharedAttachmentUploadResponseErrorCode;
 export type AttachmentUploadResponseErrorCode =
@@ -71,7 +70,6 @@ export const MAX_INLINE_IMAGE_ATTACHMENT_REQUEST_BODY_BYTES =
 export const MAX_INLINE_IMAGE_RESOLVE_BATCH_SIZE =
   SHARED_MAX_INLINE_IMAGE_RESOLVE_BATCH_SIZE;
 export const INLINE_ATTACHMENT_REF_PREFIX = SHARED_INLINE_ATTACHMENT_REF_PREFIX;
-export const isDocumentMimeType = sharedIsDocumentMimeType;
 export const isImageMimeType = sharedIsImageMimeType;
 export const buildInlineAttachmentRef = sharedBuildInlineAttachmentRef;
 export const buildInlineAttachmentMarkdownImage =
@@ -95,31 +93,19 @@ export type FileAttachment = {
   previewUrl?: string;
 };
 
-/**
- * Response returned after initiating a file upload.
- * The client should PUT the file to uploadUrl, then confirm via the API.
- */
 export type CreateAttachmentResponse = {
   attachmentId: string;
   uploadUrl: string;
   key: string;
-  /** API-owned upload URL expiry. Optional for version-skewed producers. */
   expiresAt?: string;
 };
 
-/**
- * Response returned after creating an inline image attachment from API-owned bytes.
- * The response intentionally omits storage keys and never echoes the base64 input.
- */
 export type CreateInlineImageAttachmentResponse = {
   attachmentId: string;
   attachmentRef: `${typeof INLINE_ATTACHMENT_REF_PREFIX}${string}`;
   attachment: FileAttachment;
 };
 
-/**
- * Response returned when requesting a download URL for an attachment.
- */
 export type AttachmentDownloadResponse = {
   downloadUrl: string;
 };
@@ -152,9 +138,4 @@ export type ResolveInlineImagesResponse = {
   skipped: SkippedInlineImage[];
 };
 
-/**
- * Comma-separated list of allowed file extensions for use in HTML <input accept=""> attributes.
- * Derived from the allow-list itself (ISS-10415) rather than hand-listed here, so a MIME added
- * without an extension fails `tsc` instead of silently leaving the picker unable to offer it.
- */
 export const ALLOWED_EXTENSIONS = SHARED_ALLOWED_EXTENSIONS;

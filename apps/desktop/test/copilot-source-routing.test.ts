@@ -1,11 +1,3 @@
-/**
- * @file copilot-source-routing.test.ts
- * @description ISS-11281: pins the Copilot source listings — which VS Code
- * `workspaceStorage/<hash>/chatSessions/*.json` files and which CLI
- * `session-state/<id>/events.jsonl` files are enumerated, what is skipped, and
- * how a hash dir's `workspace.json` resolves to a workspace path — and how the
- * collector routes a source path to the chat or CLI parser, listed or not.
- */
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -192,7 +184,6 @@ const CLI_EVENTS = `${JSON.stringify({
   payload: { text: "hi" },
 })}\n`;
 
-/** One listed chat file, one listed CLI file, and the env pointing at both. */
 function seedSources(): { chatFile: string; cliFile: string } {
   const storage = makeTempDir("copilot-collector-");
   const home = makeTempDir("copilot-collector-");

@@ -1,13 +1,3 @@
-/**
- * ISS-8761: the day planner behind the scheduled Pensero delivery backfill.
- *
- * Every expectation here is a LITERAL day written independently of the
- * implementation — the dates are counted by hand from the stated "today", not
- * re-derived with the same arithmetic the planner uses. A test that computes
- * its expectation the way the code does cannot fail when that arithmetic is
- * wrong, which is the whole class of day-boundary bug this file exists for.
- */
-
 import { describe, expect, it } from "vitest";
 import {
   advanceBackwardCursor,
@@ -36,8 +26,6 @@ describe("planBackfillDays", () => {
       day: "2026-09-02",
       reason: BackfillDayReason.Today,
     });
-    // Backward starts at YESTERDAY: today is served by its own lane, and the
-    // walk anchors on today only because nothing has been attempted yet.
     expect(daysOf(plan)).toEqual([
       "2026-09-02",
       "2026-09-01",
@@ -108,8 +96,6 @@ describe("planBackfillDays", () => {
       backwardDaysPerRun: 1,
     });
 
-    // The cursor sits on the newest attempted day, so the next recheck is the
-    // OLDEST — not "nothing left to do", which would freeze the round robin.
     expect(daysOf(plan)).toEqual(["2026-09-02", "2026-08-29", "2026-08-30"]);
   });
 
@@ -117,8 +103,6 @@ describe("planBackfillDays", () => {
     const plan = planBackfillDays({
       today: TODAY,
       cursors: { backwardCursor: "2026-09-02", recheckCursor: null },
-      // Today is in the attempted set, so the recheck lane could otherwise
-      // re-pick the day the today lane already claimed.
       attemptedDays: ["2026-09-01", "2026-09-02"],
       maxDays: 4,
       backwardDaysPerRun: 1,
@@ -142,9 +126,6 @@ describe("planBackfillDays", () => {
   });
 
   it("clamps a negative or non-finite budget instead of planning nothing", () => {
-    // `Math.min` alone would let these through, and an empty plan reads exactly
-    // like a completed run — the failure mode `requireDayCount` exists for in
-    // the sibling segment planner.
     const negative = planBackfillDays({
       today: TODAY,
       cursors: { backwardCursor: null, recheckCursor: null },
@@ -178,18 +159,6 @@ describe("planBackfillDays", () => {
   });
 });
 
-/**
- * These cases changed shape in #6492 because the CONTRACT was wrong, not
- * because they were inconvenient.
- *
- * The previous signature took an undifferentiated list of every day that
- * succeeded and returned its minimum, and the case named "does NOT advance past
- * a day that failed" never contained a failed BACKWARD day at all — it passed
- * an all-success list with the backward days simply absent, which the minimum
- * also satisfies. It could not fail on the defect it was named for. The cases
- * below pass the backward lane's attempts in walk order, with a failure IN the
- * list, which is the only shape that can distinguish the two behaviours.
- */
 describe("advanceBackwardCursor", () => {
   it("advances over a contiguous run of successes", () => {
     expect(
@@ -201,10 +170,6 @@ describe("advanceBackwardCursor", () => {
   });
 
   it("STOPS at the first failed backward day, even when an older one succeeded", () => {
-    // The shipped defect (codex + whitlockk, #6492): Aug 29 fails, Aug 28 succeeds.
-    // Taking the minimum moves the cursor to Aug 28 and the backward lane — which
-    // only ever plans days strictly older than the cursor — never asks Aug 29
-    // again. A permanent hole in the ledger wearing a green tick.
     expect(
       advanceBackwardCursor("2026-08-30", [
         { day: "2026-08-29", succeeded: false },
@@ -222,8 +187,6 @@ describe("advanceBackwardCursor", () => {
   });
 
   it("stays put when the backward lane attempted nothing", () => {
-    // Today and recheck successes reach this function no longer — but even an
-    // empty lane must leave the cursor exactly where it was.
     expect(advanceBackwardCursor("2026-08-30", [])).toBe("2026-08-30");
   });
 
@@ -253,11 +216,6 @@ describe("advanceRecheckCursor", () => {
   });
 
   it("uses the last day WALKED, not the largest, when the lane wrapped", () => {
-    // The shipped defect (whitlockk, #6492). The lane started at Aug 4, ran off the
-    // end and wrapped to Aug 1, Aug 2. The largest of those is the day it
-    // STARTED on, so storing it makes the next run wrap again and re-ask Aug 1
-    // and Aug 2 immediately while Aug 3 keeps waiting — the round robin repeats
-    // a prefix instead of advancing.
     expect(
       advanceRecheckCursor("2026-08-03", [
         "2026-08-04",

@@ -1,13 +1,3 @@
-/**
- * Shared `TurnItem` row builders for the FEA-4252 timeline-row-space suites.
- * Extracted so the row-translation tests split into cohesive sibling files
- * (`timeline-row-space.test.ts` — the staged strong-id/group-tag/skeleton
- * matching, and `timeline-row-space-nearest-time.test.ts` — the nearest-time
- * fallback and its plausibility/tie/epoch/subagent-scoping guards) without either
- * re-declaring these builders. Every builder mints a single row in the DB or
- * cloud `session.turnItems` projection so a suite can compose a divergent pair.
- */
-
 import type { TurnItem } from "@repo/api/src/types/agent-session";
 
 export function promptRow(
@@ -40,7 +30,6 @@ export function sayRow(row: number, text: string): TurnItem {
   };
 }
 
-/** A say row whose only identity is a same-instant timestamp + ordinal. */
 export function idlessSay(
   row: number,
   timestamp: string,
@@ -130,7 +119,6 @@ export function subagentWithEventId(
   };
 }
 
-/** A tools turn that only carries the subagent's group tag (no strong id). */
 export function subagentToolGroup(
   row: number,
   externalAgentId: string
@@ -158,7 +146,6 @@ export function subagentToolGroup(
   };
 }
 
-/** A subagent turn carrying only its group tag, at a caller-chosen HH:MM:SS. */
 export function subagentGroupAt(
   row: number,
   externalAgentId: string,
@@ -184,7 +171,6 @@ export function subagentGroupAt(
   };
 }
 
-/** A subagent group-tag turn with NO usable timestamp (nearest-time yields null). */
 export function subagentGroupUntimed(
   row: number,
   externalAgentId: string
@@ -208,7 +194,6 @@ export function subagentGroupUntimed(
   };
 }
 
-/** A say turn with no usable timestamp and no strong id. */
 export function untimedSay(row: number, text: string): TurnItem {
   return {
     type: "say",
@@ -222,11 +207,6 @@ export function untimedSay(row: number, text: string): TurnItem {
   };
 }
 
-/**
- * A say turn whose only timestamp is the Unix-epoch sentinel (`0` /
- * `1970-01-01T00:00:00.000Z`) some producers emit for a missing instant, with no
- * strong id. `turnItemMs` must treat it as no-usable-time, not a real 1970 instant.
- */
 export function epochSentinelSay(row: number): TurnItem {
   return {
     type: "say",

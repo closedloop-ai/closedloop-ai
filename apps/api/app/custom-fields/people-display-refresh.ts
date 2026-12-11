@@ -90,14 +90,8 @@ export async function refreshPeopleDisplayValuesForUserWithDb(
   return rewritten;
 }
 
-/** Value rows read per statement; bounds rows, not people per row. */
 export const PEOPLE_DISPLAY_REFRESH_PAGE_SIZE = 1000;
 
-/**
- * Person ids per `resolvePeopleMap` call: one bind per id, plus the single
- * `organizationId` bind as the statement's own fixed cost. Prisma's implicit
- * binds are reserved inside the helper, not here.
- */
 const PEOPLE_LOOKUP_CHUNK_SIZE = bindParameterChunkSize(1, 1);
 
 type PeopleValueRow = {
@@ -124,17 +118,6 @@ async function resolvePeopleInChunks(
   return byId;
 }
 
-/**
- * Re-reads of a page after a compare-and-set miss. A miss means another writer
- * moved the row between this refresh's read and its UPDATE; the retry re-reads
- * the row AND the users, so it either writes the now-current key or finds the
- * row already holds it. Bounded because two refreshes for the same user can
- * keep missing each other only as long as renames keep arriving faster than
- * either can land. Past the bound this refresh KNOWS the row is still stale
- * and could not make it true, so it takes the module's one failure policy
- * rather than returning success over it: log the contended ids, then throw so
- * the caller's delivery is retried and the redelivery repairs the column.
- */
 export const PEOPLE_DISPLAY_REFRESH_MAX_RETRIES = 2;
 
 async function rewritePage(
@@ -147,8 +130,6 @@ async function rewritePage(
   const byId = await resolvePeopleInChunks(distinctIds, organizationId);
   const changed = page.flatMap((row) => {
     const next = formatPeopleSortKey(row.peopleValueIds, byId);
-    // `display_value` is nullable; a NULL column and an all-nameless key are
-    // the same "nothing to show", not a change to write on every call.
     return (row.displayValue ?? "") === next
       ? []
       : [
@@ -169,8 +150,6 @@ async function rewritePage(
     return written.size;
   }
   if (attempt >= PEOPLE_DISPLAY_REFRESH_MAX_RETRIES) {
-    // The ids go in the log, where the context is richest and the payload is
-    // unbounded; the throw carries only the count.
     log.error(
       "[custom-fields] PEOPLE sort-key refresh gave up on contended rows",
       {
@@ -183,10 +162,6 @@ async function rewritePage(
       `PEOPLE sort-key refresh left ${missed.length} row(s) stale after ${attempt + 1} attempts in organization ${organizationId}`
     );
   }
-  // Narrower than the page read on purpose: the ids came from a page already
-  // filtered to PEOPLE rows in this org, and a row a concurrent write emptied
-  // of the user is still recomputed from its CURRENT ids, which is the same
-  // idempotent repair.
   const reread = await db.customFieldValue.findMany({
     where: { id: { in: missed }, organizationId },
     select: { id: true, peopleValueIds: true, displayValue: true },
@@ -203,21 +178,11 @@ type ChangedRow = {
   next: string;
 };
 
-/**
- * One set-based UPDATE whose predicate is a compare-and-set on BOTH columns
- * the key was derived from and written to. The id array guards against a
- * concurrent value write; the previous display string guards against a
- * concurrent REFRESH, so the one that read the users earlier can never land
- * its older key over a newer one. Returns the ids that matched; a caller
- * re-reads the rest.
- */
 async function compareAndSetDisplayValues(
   db: TransactionClient,
   organizationId: string,
   changed: ChangedRow[]
 ): Promise<Set<string>> {
-  // Same clock rule as `writeNumberDisplayValues`: Prisma stamps `@updatedAt`
-  // from the client clock, so this write stays monotonic against it.
   const updatedAt = new Date();
   const rows = await db.$queryRaw<{ id: string }[]>(Prisma.sql`
     UPDATE "custom_field_values" AS cfv

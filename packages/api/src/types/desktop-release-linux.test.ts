@@ -83,8 +83,6 @@ describe("Linux updater artifact contract", () => {
   });
 });
 
-// Frozen from published Desktop 0.17.427 at
-// a884a3a1a2c006f738b09797761e10bef10f0057, not derived from the new schema.
 const previousVersionRegex = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const previousMacSchema = z.object({
   owner: z.literal("closedloop-ai"),

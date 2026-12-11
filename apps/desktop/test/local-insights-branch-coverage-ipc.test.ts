@@ -24,14 +24,6 @@ vi.mock("electron", async () => {
   return { ...stub, default: stub.default };
 });
 
-/**
- * ISS-12256 — the production Local-mode Dashboard read: the registered
- * `GetInsights` handler fills the Delivery Branch coverage chart through the
- * Local Branches page's own read, which reaches the db-host's
- * `branches.listSnapshot` store op, and leaves every other section as the
- * db-host built it.
- */
-
 const EVENT = { sender: {} };
 const LIST_SNAPSHOT_OP = "branches.listSnapshot";
 
@@ -71,6 +63,94 @@ describe("Local Dashboard GetInsights handler (ISS-12256)", () => {
       expect(result.tileAvailability?.["chart:branchesWithoutPr"]).toBe(
         InsightsTileAvailabilityState.Available
       );
+    }));
+
+  it("fills Branch coverage without the analytics evidence reads", () =>
+    withAcDb(async (db) => {
+      await seedBranch(db);
+      const metricEvidence = vi.fn(db.readBranchMetricEventEvidence);
+      register(
+        { ...db, readBranchMetricEventEvidence: metricEvidence },
+        vi.fn(async () => emptyDelivery()),
+        snapshotStoreOp(db)
+      );
+
+      const result = (await invokeInsights(
+        InsightsSection.Delivery
+      )) as DeliveryInsightsResponse;
+
+      expect(metricEvidence).not.toHaveBeenCalled();
+      expect(result.charts.branchesWithoutPr).toEqual([
+        expect.objectContaining({
+          key: BranchCoverageBucketKey.HasPullRequest,
+          value: 0,
+        }),
+        expect.objectContaining({
+          key: BranchCoverageBucketKey.NoPullRequest,
+          value: 1,
+        }),
+      ]);
+    }));
+
+  it("fills Branch coverage on every read of a cached Insights result without the analytics evidence reads", () =>
+    withAcDb(async (db) => {
+      await seedBranch(db);
+      const cached = emptyDelivery();
+      const getInsights = vi.fn(async () => cached);
+      const metricEvidence = vi.fn(db.readBranchMetricEventEvidence);
+      const read = snapshotStoreOp(db);
+      register(
+        { ...db, readBranchMetricEventEvidence: metricEvidence },
+        getInsights,
+        read
+      );
+
+      const first = (await invokeInsights(
+        InsightsSection.Delivery
+      )) as DeliveryInsightsResponse;
+      const second = (await invokeInsights(
+        InsightsSection.Delivery
+      )) as DeliveryInsightsResponse;
+
+      expect(getInsights).toHaveBeenCalledTimes(2);
+      expect(read).toHaveBeenCalledTimes(2);
+      for (const [, args] of read.mock.calls) {
+        expect(args?.[0]).toMatchObject({ facetsOnly: true });
+      }
+      expect(metricEvidence).not.toHaveBeenCalled();
+      for (const result of [first, second]) {
+        expect(result.charts.branchesWithoutPr).toEqual([
+          expect.objectContaining({
+            key: BranchCoverageBucketKey.HasPullRequest,
+            value: 0,
+          }),
+          expect.objectContaining({
+            key: BranchCoverageBucketKey.NoPullRequest,
+            value: 1,
+          }),
+        ]);
+      }
+      expect(cached.charts.branchesWithoutPr).toEqual([]);
+    }));
+
+  it("asks the list snapshot for facets only and gets no token or count reads", () =>
+    withAcDb(async (db) => {
+      await seedBranch(db);
+      await seeder(db).tokens("s1", 100);
+      const read = snapshotStoreOp(db);
+      register(
+        db,
+        vi.fn(async () => emptyDelivery()),
+        read
+      );
+
+      await invokeInsights(InsightsSection.Delivery);
+
+      const [, args] = read.mock.calls[0] ?? [];
+      expect(args?.[0]).toMatchObject({ facetsOnly: true });
+      const snapshot = await read.mock.results[0]?.value;
+      expect(snapshot.tokenRows).toEqual([]);
+      expect(snapshot.sessionBranchCountEntries).toEqual([]);
     }));
 
   it("returns another section exactly as the db-host built it", () =>

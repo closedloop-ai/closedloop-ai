@@ -1,8 +1,3 @@
-// ISS-10991: publishes `storybook#build`'s output at `/storybook` instead of
-// running a second Storybook build here. Only a turbo run guarantees that
-// output is this commit's: turbo runs or restores `storybook#build` first, and
-// sets `TURBO_HASH` for every task it runs. Run bare, this would copy whatever
-// `storybook-static` was left on disk, however old.
 import { cpSync, existsSync, rmSync } from "node:fs";
 import path from "node:path";
 

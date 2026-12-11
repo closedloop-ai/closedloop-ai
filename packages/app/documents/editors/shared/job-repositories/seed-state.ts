@@ -14,7 +14,6 @@ export type SeedState = {
   sources: Record<string, RepoSource>;
 };
 
-// Builds the seed state for the section's local state.
 export function computeSeedState({
   seedPrimary,
   seedAdditional,
@@ -36,9 +35,6 @@ export function computeSeedState({
   };
 }
 
-// Fingerprint encoding the inputs that drive `computeSeedState`. Used as the
-// inner component's `key` so a new seed identity remounts with a fresh
-// initial state.
 export function computeSeedKey(
   seedPrimary: ResolvedRepo | null,
   seedAdditional: ResolvedRepo[]

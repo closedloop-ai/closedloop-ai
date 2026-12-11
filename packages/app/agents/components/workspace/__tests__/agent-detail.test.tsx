@@ -3,7 +3,13 @@ import {
   AgentComponentKind,
   Harness,
 } from "@repo/api/src/types/agent-component";
+import { kindMeta } from "@repo/app/agents/lib/component-meta";
 import { ApiError } from "@repo/app/shared/api/api-error";
+import {
+  DETAILS_TAB_AGENT_DETAILS_TITLE,
+  DetailsTabGroupId,
+  detailsTabGroupSelector,
+} from "@repo/app/shared/components/generic-artifact-surface/preview/details-design/details-tab-model";
 import { createMemoryNavigation } from "@repo/navigation/memory-adapter";
 import { NavigationProvider } from "@repo/navigation/provider";
 import { useNavigation } from "@repo/navigation/use-navigation";
@@ -29,25 +35,15 @@ import { agentComponentKeys } from "../../../hooks/use-agent-components";
 import { agentDetailSource, makeDetail } from "../agent-component-fixtures";
 import { AgentDetail } from "../agent-detail";
 
-// Fixture helpers
-
-// A genuine 404: the HTTP/local sources reject a missing slug with an
-// `ApiError(status 404)`, which `classifyDetailError` reads as NotPresent.
 function notFoundSource(): AgentComponentsDataSource {
   return {
     scope: "test-not-found",
     honorsDateWindow: false,
     list: () => Promise.reject(new Error("list unused")),
-    // A genuine 404 arrives as an ApiError(status: 404) — the detail hook's
-    // contract (throwOnError:false) surfaces it as isError with this error,
-    // which classifyDetailError reads as NotPresent → the not-found state.
     detail: () => Promise.reject(new ApiError("Not Found", 404)),
   };
 }
 
-// A transient provider failure (gateway down / API 5xx). `classifyDetailError`
-// reads this as ProviderError, so the body must render "unavailable", NOT claim
-// the component doesn't exist (FEA-3987).
 function providerErrorSource(): AgentComponentsDataSource {
   return {
     scope: "test-provider-error",
@@ -57,8 +53,6 @@ function providerErrorSource(): AgentComponentsDataSource {
   };
 }
 
-// A detail read that never settles, so the query stays pending and the shared
-// body renders its loading state (FEA-3987 skeleton).
 function pendingSource(): AgentComponentsDataSource {
   return {
     scope: "test-pending",
@@ -84,13 +78,6 @@ function Wrapper({
   );
 }
 
-// Top-level regex constants (biome/performance/useTopLevelRegex)
-
-/**
- * ISS-4805: any rendered text still rooted on the capturing machine. Asserting
- * the ABSENCE of this shape (rather than the absence of one literal) is what
- * makes the disclosure guard hold for a path the fixture did not anticipate.
- */
 const RE_MACHINE_ROOTED_PATH = /(^|\s)(\/Users\/|\/home\/|~\/|[A-Za-z]:\\)/;
 const RE_PROMPT_TEXT = /You are an expert orchestrator agent/;
 const RE_NO_CONTENT = /no definition captured/i;
@@ -106,10 +93,8 @@ const RE_ORCHESTRATES = /orchestrates/i;
 const RE_MAX_CONCURRENCY = /max concurrency/i;
 const RE_SERVER_URL = /server url/i;
 
-// T-10.7: AgentDetail component tests
-
 describe("AgentDetail", () => {
-  it("renders the Properties panel with key fields", async () => {
+  it("renders the Details group with key fields", async () => {
     const detail = makeDetail();
 
     render(
@@ -118,13 +103,22 @@ describe("AgentDetail", () => {
       </Wrapper>
     );
 
-    // Properties panel header
     await userEvent.click(await screen.findByRole("tab", { name: "Details" }));
-    expect(await screen.findByText("Properties")).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", {
+        name: DETAILS_TAB_AGENT_DETAILS_TITLE,
+      })
+    ).toBeInTheDocument();
 
-    // Kind label rendered in the Properties panel (there may be multiple, use getAllBy)
-    const agentLabels = screen.getAllByText("Agent");
-    expect(agentLabels.length).toBeGreaterThan(0);
+    const group = document.querySelector<HTMLElement>(
+      detailsTabGroupSelector(DetailsTabGroupId.AgentDetails)
+    );
+    if (!group) {
+      throw new Error("the Details group did not render");
+    }
+    expect(
+      within(group).getByText(kindMeta(detail.kind).label)
+    ).toBeInTheDocument();
   });
 
   it("renders per-kind definition properties when present", async () => {
@@ -151,7 +145,11 @@ describe("AgentDetail", () => {
     );
 
     await userEvent.click(await screen.findByRole("tab", { name: "Details" }));
-    expect(await screen.findByText("Properties")).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", {
+        name: DETAILS_TAB_AGENT_DETAILS_TITLE,
+      })
+    ).toBeInTheDocument();
     expect(screen.getByText("opus")).toBeInTheDocument();
     expect(screen.getByText(RE_ALLOWED_TOOLS)).toBeInTheDocument();
     expect(screen.getByText("Read")).toBeInTheDocument();
@@ -175,23 +173,20 @@ describe("AgentDetail", () => {
     );
 
     await userEvent.click(await screen.findByRole("tab", { name: "Details" }));
-    expect(await screen.findByText("Properties")).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", {
+        name: DETAILS_TAB_AGENT_DETAILS_TITLE,
+      })
+    ).toBeInTheDocument();
     expect(screen.queryByText(RE_ALLOWED_TOOLS)).not.toBeInTheDocument();
     expect(screen.queryByText(RE_SERVER_URL)).not.toBeInTheDocument();
     expect(screen.queryByText(RE_MAX_CONCURRENCY)).not.toBeInTheDocument();
 
-    // Source value lives in the Properties panel.
     expect(screen.getByText("acme/repo")).toBeInTheDocument();
-    // Harness identity belongs to the Artifact header, not the property rows.
-    await userEvent.click(screen.getByRole("tab", { name: "Artifact" }));
     const claudeLabels = screen.getAllByText("Claude");
     expect(claudeLabels).toHaveLength(1);
   });
 
-  // FEA-4255: the harness must be surfaced in the always-visible header eyebrow
-  // (alongside the kind), not only inside the Properties panel — so it reads on
-  // every tab/section. The header eyebrow is the heading's sibling that carries
-  // the kind label, so it must contain the harness label too.
   it("surfaces the harness in the header eyebrow next to the kind", async () => {
     const detail = makeDetail({
       kind: AgentComponentKind.Command,
@@ -205,25 +200,15 @@ describe("AgentDetail", () => {
       </Wrapper>
     );
 
-    // The visible header title; the page h1 is the hidden PageHeading.
     const title = await screen.findByText("Deep Review", { selector: "p" });
-    // The eyebrow is the title row's preceding sibling in the header column.
     const eyebrow = title.parentElement?.previousElementSibling;
     expect(eyebrow?.textContent).toContain("Command");
-    // `Both` surfaces as "Multiple harnesses" (T3/T9), not "Claude + Codex".
     expect(eyebrow?.textContent).toContain("Multiple harnesses");
   });
 
-  // whitlockk review: the harness value is NOT closed to the `Harness` union at
-  // runtime — desktop's `toHarness` passes arbitrary non-empty collector strings
-  // through. A stored harness that collides with an Object.prototype key
-  // (`constructor`, `toString`, …) must NOT take the HARNESS_META branch via the
-  // prototype-walking `in` operator (which would resolve to `undefined.label`
-  // and blank the eyebrow); the own-key check falls back to the raw value.
   it("falls back to the raw harness value for a prototype-key-named harness", async () => {
     const detail = makeDetail({
       kind: AgentComponentKind.Command,
-      // A non-Harness string that is an inherited Object.prototype key.
       harness: "constructor" as Harness,
       name: "Odd Harness",
     });
@@ -236,7 +221,6 @@ describe("AgentDetail", () => {
 
     const title = await screen.findByText("Odd Harness", { selector: "p" });
     const eyebrow = title.parentElement?.previousElementSibling;
-    // The eyebrow prints the raw fallback, not a blank segment.
     expect(eyebrow?.textContent).toContain("Command");
     expect(eyebrow?.textContent).toContain("constructor");
   });
@@ -273,7 +257,6 @@ describe("AgentDetail", () => {
       </Wrapper>
     );
 
-    // Definition panel header and body
     expect(
       await screen.findByRole("heading", { name: "Definition" })
     ).toBeInTheDocument();
@@ -313,7 +296,6 @@ describe("AgentDetail", () => {
     expect(
       await screen.findByRole("heading", { name: "Definition" })
     ).toBeInTheDocument();
-    // Defaults to the current revision's content + shows the selector.
     expect(screen.getByText("Current revision text.")).toBeInTheDocument();
     expect(screen.getByRole("combobox")).toBeInTheDocument();
   });
@@ -346,9 +328,6 @@ describe("AgentDetail", () => {
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
   });
 
-  // FEA-4255: a prompt-carrying kind whose body was never captured (`prompt`
-  // null, no revisions) must still render the Definition section with an honest
-  // empty state — never silently drop it, which made the page a dead end.
   it("shows an honest Definition empty state when a Command kind has no captured body", async () => {
     const detail = makeDetail({
       kind: AgentComponentKind.Command,
@@ -362,17 +341,12 @@ describe("AgentDetail", () => {
       </Wrapper>
     );
 
-    // The Definition section header renders (not dropped)...
     expect(
       await screen.findByRole("heading", { name: "Definition" })
     ).toBeInTheDocument();
-    // ...and it shows the honest "no definition" empty state, not a blank panel.
     expect(screen.getByText(RE_NO_CONTENT)).toBeInTheDocument();
   });
 
-  // FEA-4255: version history can exist for a revision whose body was not
-  // captured. The selector still renders, but the body area degrades to the
-  // same honest empty state rather than showing a blank box.
   it("shows the Definition empty state when the current revision has no body", async () => {
     const detail = makeDetail({
       kind: AgentComponentKind.Skill,
@@ -401,9 +375,6 @@ describe("AgentDetail", () => {
     expect(screen.getByText(RE_NO_CONTENT)).toBeInTheDocument();
   });
 
-  // FEA-4255 (review): when history exists but the SELECTED revision has no
-  // body, the empty state names that revision so paging the dropdown reads as
-  // "THIS revision is empty" — not the same generic line on every one.
   it("names the selected revision in the empty state when history exists", async () => {
     const detail = makeDetail({
       kind: AgentComponentKind.Skill,
@@ -434,9 +405,6 @@ describe("AgentDetail", () => {
       </Wrapper>
     );
 
-    // The current (empty) revision is selected by default; its label — the same
-    // "Current · #<hash>" the dropdown uses — is named in the empty copy, and
-    // the generic no-history line is NOT shown.
     expect(
       await screen.findByText(RE_REVISION_NAMED_EMPTY)
     ).toBeInTheDocument();
@@ -457,7 +425,6 @@ describe("AgentDetail", () => {
 
     await screen.findByRole("tab", { name: "Artifact" });
 
-    // No Definition section for Config kind
     expect(
       screen.queryByRole("heading", { name: "Definition" })
     ).not.toBeInTheDocument();
@@ -492,9 +459,6 @@ describe("AgentDetail", () => {
 
     await screen.findByRole("tab", { name: "Artifact" });
 
-    // Should render metric card labels (from componentMetrics).
-    // There may be multiple elements (metric card + tab trigger both say "Sessions")
-    // so use getAllByText to handle multiple matches.
     const sessionsElements = screen.getAllByText("Sessions");
     expect(sessionsElements.length).toBeGreaterThan(0);
 
@@ -512,12 +476,9 @@ describe("AgentDetail", () => {
     await waitFor(() => {
       expect(screen.getByText(RE_NOT_FOUND)).toBeInTheDocument();
     });
-    // A genuine 404 reads as not-found, never the transient "unavailable" copy.
     expect(screen.queryByText(RE_UNAVAILABLE)).not.toBeInTheDocument();
   });
 
-  // FEA-3987: a transient provider failure (5xx / gateway down) must render a
-  // distinct "unavailable" state, never claim the component doesn't exist.
   it("shows 'Component unavailable' (not 'not found') when the source rejects with a 5xx", async () => {
     render(
       <Wrapper dataSource={providerErrorSource()}>
@@ -529,14 +490,11 @@ describe("AgentDetail", () => {
       expect(screen.getByText(RE_UNAVAILABLE)).toBeInTheDocument();
     });
     expect(screen.queryByText(RE_NOT_FOUND)).not.toBeInTheDocument();
-    // Still a way back out of the transient state.
     expect(
       screen.getByRole("link", { name: RE_BACK_TO_AGENTS })
     ).toHaveAttribute("href", "/acme/agents");
   });
 
-  // FEA-3987: the not-found state threads the surface-injected backHref into the
-  // shared EmptyState's "Back to Agents" link so the user has a way back.
   it("renders a 'Back to Agents' link in the not-found state when backHref is injected", async () => {
     render(
       <Wrapper dataSource={notFoundSource()}>
@@ -552,8 +510,6 @@ describe("AgentDetail", () => {
     ).toHaveAttribute("href", "/acme/agents");
   });
 
-  // FEA-3987: while the detail is loading the shared body renders a <Skeleton>,
-  // not the bare centered "Loading…" text it used before.
   it("renders a skeleton while loading (never the bare 'Loading…' text)", () => {
     render(
       <Wrapper dataSource={pendingSource()}>
@@ -581,8 +537,6 @@ describe("AgentDetail", () => {
     ).toBeInTheDocument();
   });
 
-  // FEA-3978: the header subtitle must add information the title does not — it
-  // must never be the exact same string as the title.
   it("renders a header subtitle distinct from the title (path)", async () => {
     const detail = makeDetail({
       name: "My Orchestrator Agent",
@@ -598,21 +552,14 @@ describe("AgentDetail", () => {
     const title = await screen.findByText("My Orchestrator Agent", {
       selector: "p",
     });
-    // The path is shown as the subtitle and is not the title element.
     const subtitle = screen.getByText(".claude/agents/orchestrator.md");
     expect(subtitle).toBeInTheDocument();
     expect(subtitle).not.toBe(title);
-    // The name is shown once (title only), never duplicated as subtitle. The
-    // hidden page h1 carries it too, so it is excluded from the count.
     expect(
       screen.getAllByText("My Orchestrator Agent", { ignore: VISIBLE_ONLY })
     ).toHaveLength(1);
   });
 
-  // ISS-4805: the header still names a location for the common production case
-  // (an absolute `installPath`) — it renders the PORTABLE TAIL of that path, the
-  // part that is the same anchor on every machine, and never the machine-rooted
-  // prefix that carries the capturing user's name and directory layout.
   it("renders the portable tail of a machine-absolute definition path", async () => {
     const detail = makeDetail({
       name: "My Orchestrator Agent",
@@ -635,9 +582,6 @@ describe("AgentDetail", () => {
     expect(screen.queryByText(RE_MACHINE_ROOTED_PATH)).toBeNull();
   });
 
-  // ISS-4805: a machine-absolute path with NO portable anchor has nothing safe
-  // to publish, so the subtitle falls through to the identity key rather than
-  // printing the private prefix.
   it("falls back to the identity key when no part of the path is portable", async () => {
     const detail = makeDetail({
       name: "My Orchestrator Agent",
@@ -659,13 +603,8 @@ describe("AgentDetail", () => {
     expect(screen.queryByText(RE_MACHINE_ROOTED_PATH)).toBeNull();
   });
 
-  // FEA-3978: when the path would equal the title, the subtitle falls back to
-  // the identity key (the `::`-suffix of the raw slug) rather than repeating the
-  // name — and never our internal `kind::` identity.
   it("falls back to the identity key when path equals the name", async () => {
     const detail = makeDetail({
-      // The DTO slug is the raw org identity (`kind::key`); the key here is a
-      // distinct locator, not a repeat of the display name.
       name: "Add comment to issue",
       slug: "tool::_add_comment_to_issue",
       properties: { path: "Add comment to issue", format: "md" },
@@ -678,23 +617,14 @@ describe("AgentDetail", () => {
     );
 
     await screen.findByRole("tab", { name: "Artifact" });
-    // Title renders the name once (the hidden page h1 excluded).
     expect(
       screen.getAllByText("Add comment to issue", { ignore: VISIBLE_ONLY })
     ).toHaveLength(1);
-    // Subtitle is the identity key — distinct, and not the `kind::` identity.
     const subtitle = screen.getByText("_add_comment_to_issue");
     expect(subtitle).toBeInTheDocument();
     expect(subtitle.textContent ?? "").not.toContain("::");
   });
 
-  // FEA-3520 regression: a Skill-component detail page crashed on web because a
-  // record whose `versions[].hash` / `usageSessions[].versionHash` reached the
-  // renderer as a non-string threw `TypeError: …slice is not a function` from
-  // the version-label path (same class as the #3208 `sessionStartedAt` fix,
-  // and until ISS-10202 a freeze rather than an error page). The whole
-  // detail page (Definition panel + Sessions "Version" column) must render without
-  // throwing for such a malformed Skill record.
   it("renders a Skill detail with malformed non-string version hashes without crashing", async () => {
     const detail = makeDetail({
       kind: AgentComponentKind.Skill,
@@ -703,7 +633,6 @@ describe("AgentDetail", () => {
       prompt: "Skill prompt text.",
       versions: [
         {
-          // Non-string hash — the malformed stage shape that took the page down.
           hash: 12_345_678 as unknown as string,
           source: "",
           format: "md",
@@ -725,7 +654,6 @@ describe("AgentDetail", () => {
           sessionId: "s1",
           branchName: "main",
           invocationCount: 1,
-          // Non-string versionHash on the Sessions-tab Version column path.
           versionHash: 12_345_678 as unknown as string,
         },
       ],
@@ -737,7 +665,6 @@ describe("AgentDetail", () => {
       </Wrapper>
     );
 
-    // The page renders (header + Definition panel) rather than the degraded state.
     expect(
       await screen.findByText("claude-api", { selector: "p" })
     ).toBeInTheDocument();
@@ -745,25 +672,9 @@ describe("AgentDetail", () => {
       screen.getByRole("heading", { name: "Definition" })
     ).toBeInTheDocument();
     expect(screen.getByText("Skill prompt text.")).toBeInTheDocument();
-    // The version selector is present and its labels coerced the numeric hash
-    // into a usable #prefix instead of throwing.
     expect(screen.getByRole("combobox")).toBeInTheDocument();
   });
 
-  // whitlockk review: the Definition panel's `selectedHash` is local state that must
-  // NOT survive same-component navigation. On desktop the detail view can swap
-  // `data` in place (cached B replaces A without unmounting AgentDetail). If A's
-  // selection carries over to B, B's Select value is not one of B's options and
-  // B can render "No definition captured" even when its current revision has
-  // content. Keying the panel by `slug` resets the selection on identity change.
-  //
-  // A's default selection is its own current revision (`#aaaaaaa…`), which is
-  // NOT one of B's option hashes. Without the reset, that stale hash leaks into
-  // B: `activeIndex` is -1 → `active` undefined → B falls through to its null
-  // top-level prompt → the honest empty state, and the Select trigger shows no
-  // valid B revision. With the reset, B selects and shows its OWN current
-  // revision. This asserts across the swap without opening the Radix dropdown
-  // (jsdom lacks pointer-capture), so it stays deterministic.
   it("resets the selected revision when navigating to a different component in place", async () => {
     const detailA = makeDetail({
       id: "uuid-A",
@@ -790,10 +701,6 @@ describe("AgentDetail", () => {
         },
       ],
     });
-    // Component B: a DIFFERENT slug whose current revision carries content but
-    // whose top-level prompt is null. If A's selected hash (its current,
-    // `#aaaaaaa…`) leaked, B would resolve to no active revision and fall
-    // through to its null prompt → the empty state.
     const detailB = makeDetail({
       id: "uuid-B",
       slug: "skill::component-b",
@@ -820,18 +727,11 @@ describe("AgentDetail", () => {
       ],
     });
 
-    // Reproduce whitlockk's exact "navigate to CACHED B" path: preseed both details
-    // into the QueryClient (infinite staleTime) so the A→B swap is SYNCHRONOUS —
-    // no loading gap unmounts the subtree. AgentDetail and the Definition panel
-    // stay mounted while `data` swaps, so a leaked `selectedHash` would carry
-    // over exactly as it does on desktop. The provider tree is a single stable
-    // instance; only the `slug` prop changes.
     const scope = "test-inplace-nav";
     const source: AgentComponentsDataSource = {
       scope,
       honorsDateWindow: false,
       list: () => Promise.reject(new Error("list unused")),
-      // Never actually hit — both details are cache hits.
       detail: () => Promise.reject(new Error("detail should be cache-served")),
     };
     const seededWrapper = ({ children }: { children: ReactNode }) => (
@@ -852,35 +752,22 @@ describe("AgentDetail", () => {
       { wrapper: seededWrapper }
     );
 
-    // A shows its current revision by default (selection = A's current hash).
     await screen.findByText("A current text.");
     expect(screen.getByRole("combobox").textContent).toContain("#aaaaaaa");
 
-    // Navigate in place to cached B: same provider tree + AgentDetail instance,
-    // only the slug prop changes; B is served from cache with no loading gap.
     rerender(<AgentDetail backHref="/acme/agents" slug={detailB.id} />);
 
-    // B renders its own CURRENT revision content, never A's leaked selection
-    // (which would resolve to B's empty state) or A's stale text.
     await waitFor(() => {
       expect(screen.getByText("B current text.")).toBeInTheDocument();
     });
     expect(screen.queryByText(RE_NO_CONTENT)).not.toBeInTheDocument();
     expect(screen.queryByText("A current text.")).not.toBeInTheDocument();
-    // The Select trigger shows B's current revision hash, not A's orphaned one.
     const combo = screen.getByRole("combobox").textContent ?? "";
     expect(combo).toContain("#ddddddd");
     expect(combo).not.toContain("#aaaaaaa");
   });
 });
 
-// FEA-3557/FEA-3294: Invocations tab permalink
-
-/**
- * A nav-configurable wrapper (the shared `AppCoreStoryProviders` fixes its own
- * memory nav and hides the href) so these tests can seed an initial `?tab=` and
- * read the resulting URL back.
- */
 function renderDetailWithNav(options: {
   detail: AgentComponentDetail;
   initialPath: string;
@@ -937,7 +824,9 @@ describe("AgentDetail artifact shell routing (ISS-12645)", () => {
     expect(
       screen.getByRole("heading", { name: "Definition" })
     ).toBeInTheDocument();
-    expect(screen.queryByText("Properties")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: DETAILS_TAB_AGENT_DETAILS_TITLE })
+    ).not.toBeInTheDocument();
     expect(nav.getCurrentHref()).toContain("metrics=components,authors");
   });
 
@@ -972,7 +861,9 @@ describe("AgentDetail artifact shell routing (ISS-12645)", () => {
       name: "Artifact detail sections",
     });
     await user.click(within(shell).getByRole("tab", { name: "Details" }));
-    await screen.findByText("Properties");
+    await screen.findByRole("heading", {
+      name: DETAILS_TAB_AGENT_DETAILS_TITLE,
+    });
     expect(tabQuery(nav.getCurrentHref())).toBe("details");
     expect(nav.getHistory()).toHaveLength(2);
     await user.click(within(shell).getByRole("tab", { name: "Sessions" }));
@@ -985,14 +876,18 @@ describe("AgentDetail artifact shell routing (ISS-12645)", () => {
     expect(nav.getCurrentHref()).toContain("columns=owner");
     expect(nav.getCurrentHref()).toContain("metrics=authors");
     act(() => history.back());
-    await screen.findByText("Properties");
+    await screen.findByRole("heading", {
+      name: DETAILS_TAB_AGENT_DETAILS_TITLE,
+    });
     act(() => history.forward());
     expect(screen.getByRole("tab", { name: "Evidence" })).toHaveAttribute(
       "aria-selected",
       "true"
     );
     act(() => history.back());
-    await screen.findByText("Properties");
+    await screen.findByRole("heading", {
+      name: DETAILS_TAB_AGENT_DETAILS_TITLE,
+    });
     act(() => history.back());
     expect(
       await screen.findByRole("heading", { name: "Definition" })
@@ -1010,5 +905,4 @@ describe("AgentDetail artifact shell routing (ISS-12645)", () => {
   });
 });
 
-/** Text queries that skip the hidden page h1 above the shell. */
 const VISIBLE_ONLY = "script, style, h1";

@@ -1,54 +1,17 @@
 "use client";
-
-/**
- * @file The dashboard's empty surface — the product's shape before data arrives
- * (ISS-10567).
- *
- * PROMOTED from `packages/app/shell/v2/components/web-master-preview/components/dashboard-empty-surface.tsx`,
- * which is the approved Web Master v2 design and stays the normative source for
- * this surface. Its card order, rhythm and per-widget empty copy are carried
- * across; its mock plumbing is not, and neither is its date-range toggle — the
- * operator narrowed this to a skeleton on 2026-09-17, and on the hosts that
- * mount it the range control already lives in the page header, so a second one
- * here would be a control with nothing behind it and a second owner of range.
- *
- * It replaces a 42-line blank slate. A reader with genuinely zero sessions is
- * the audience onboarding exists for, and showing them the shape they are about
- * to fill is what makes "the app is usable while your data streams in" true.
- *
- * WHERE THE PROTOTYPE'S NAMES DID NOT COME WITH IT. The prototype invented its
- * own labels, and a skeleton whose cards rename themselves the moment data
- * lands is not the shape of the thing that fills it. So every name here is read
- * from the SAME owner the populated card reads (`StatsKpiRow` /
- * `OverviewKpiCard`): the tile catalog, on every surface. The impact row
- * is `AiImpactCard` itself — mounted with no sections — which also gets that
- * card's own `—` absence glyph instead of a second spelling of "no value".
- *
- * AND WHERE A NAME IS NOT ENOUGH. Three of the five headline tiles are GitHub
- * truth, and two of those a LOCAL read can never satisfy however healthy the
- * connection (`CLOUD_ONLY_TILE_IDS`). Captioning those "No merged PRs yet"
- * reports a lookup that never ran, so this surface takes the host's availability
- * resolver and renders the same gated ask or unavailable sentence the populated
- * row does (whitlockk). See {@link EmptyMetricCard}.
- *
- * The Recent Sessions sentence comes from the blank slate rather than the
- * prototype, because ISS-6972 is a capability and not decoration: a zero read
- * from the CLOUD may not be called an empty Mac.
- *
- * Draws no `data-tour` anchor, deliberately: ISS-9992 pins that an empty
- * dashboard is anchorless so the guided tour cannot open over nothing.
- */
-
-import { INSIGHTS_LOC_TERMINOLOGY_FLAG_KEY } from "@repo/api/src/types/insights-loc-terminology-flag";
 import type { GitHubConnectTarget } from "@repo/app/github/lib/github-connect-target";
-// ISS-11346: the local empty state names the same scanned sources as the
-// onboarding consent line, so both read the onboarding-owned list.
-import { formatAnalyzedSessionSources } from "@repo/app/onboarding/lib/analyzed-session-sources";
+import {
+  ANALYZED_SESSION_SOURCES,
+  ANALYZED_SESSION_SOURCES_WITHOUT_GROK,
+  formatAnalyzedSessionSources,
+} from "@repo/app/onboarding/lib/analyzed-session-sources";
 import { useFeatureFlagEnabledOptional } from "@repo/app/shared/feature-flags/use-feature-flag-enabled";
+import { GROK_SESSION_COLLECTION_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
 import { CategoryBarChart } from "@repo/design-system/components/ui/category-bar-chart";
 import { EmptyState } from "@repo/design-system/components/ui/empty-state";
 import { MetricCard } from "@repo/design-system/components/ui/primitives/metric-card";
 import { TimeSeriesAreaChart } from "@repo/design-system/components/ui/time-series-area-chart";
+import type { Harness } from "@repo/lib/harness/types";
 import { ActivityIcon, Clock3Icon } from "lucide-react";
 import { type ReactNode, useCallback } from "react";
 import type { InsightsTileAvailability } from "../../lib/tile-availability";
@@ -72,16 +35,20 @@ const DASHBOARD_EMPTY_LOCAL_TITLE = "No agent sessions yet";
 
 const DASHBOARD_EMPTY_CLOUD_TITLE = "No sessions in this workspace yet";
 
-const LOCAL_EMPTY_DESCRIPTION = `Start using ${formatAnalyzedSessionSources("disjunction")} on this Mac and your sessions will appear here automatically — computed locally, nothing uploaded.`;
+const describeLocalEmpty = (sources: readonly Harness[]): string =>
+  `Start using ${formatAnalyzedSessionSources(sources, "disjunction")} on this Mac and your sessions will appear here automatically — computed locally, nothing uploaded.`;
+
+const LOCAL_EMPTY_DESCRIPTION = describeLocalEmpty(
+  ANALYZED_SESSION_SOURCES_WITHOUT_GROK
+);
+
+const LOCAL_EMPTY_DESCRIPTION_WITH_GROK = describeLocalEmpty(
+  ANALYZED_SESSION_SOURCES
+);
 
 const CLOUD_EMPTY_DESCRIPTION =
   "Sessions appear here once a connected device has synced them. Anything still uploading from this Mac isn't counted yet.";
 
-/**
- * The five headline tiles, in the order the populated stats row draws them
- * (`DASHBOARD_ROWS`' `stats` entry). Only the empty caption is authored here —
- * the label is the catalog's, so the tile cannot rename itself on first data.
- */
 const EMPTY_METRICS = [
   { tileId: "kpi:sessions", detail: "No sessions synced yet" },
   { tileId: "kpi:cost", detail: "No priced usage yet" },
@@ -101,16 +68,6 @@ const NO_POINTS: never[] = [];
 
 const NO_CATEGORIES: never[] = [];
 
-/**
- * Card heights matched to the populated rows (`dashboard-rows.tsx`), so the
- * page does not grow under the reader when the first data lands.
- */
-/**
- * The models row draws its heading inside the chart rather than on the card, so
- * there is no catalog tile to read this from; it is byte-identical to that
- * card's `expandLabel` (`dashboard-rows.tsx`), which is the name the reader
- * sees once the chart has data.
- */
 const MODEL_COST_CARD_TITLE = "Model cost over time";
 
 const MODEL_CARD_HEIGHT = "h-[340px]";
@@ -122,13 +79,16 @@ export function DashboardEmptySurface({
   getTileAvailability,
   githubConnect,
 }: Readonly<{
-  /** The page read the workspace, not this device's own database (ISS-6972). */
   readsCloud: boolean;
-  /** The host's availability resolver, so a gated tile is not called a zero. */
   getTileAvailability?: (tile: TileDescriptor) => InsightsTileAvailability;
   githubConnect?: GitHubConnectTarget;
 }>) {
   const tileTitle = useTileTitle();
+  const localEmptyDescription = useFeatureFlagEnabledOptional(
+    GROK_SESSION_COLLECTION_FEATURE_FLAG_KEY
+  )
+    ? LOCAL_EMPTY_DESCRIPTION_WITH_GROK
+    : LOCAL_EMPTY_DESCRIPTION;
   const chartAvailability = (tileId: string): ReactNode =>
     renderTileAvailabilityOverride({
       availability: tileAvailability({ getTileAvailability, tileId }),
@@ -178,7 +138,7 @@ export function DashboardEmptySurface({
         <EmptyState
           className="min-h-52 py-8"
           description={
-            readsCloud ? CLOUD_EMPTY_DESCRIPTION : LOCAL_EMPTY_DESCRIPTION
+            readsCloud ? CLOUD_EMPTY_DESCRIPTION : localEmptyDescription
           }
           icon={Clock3Icon}
           title={
@@ -257,19 +217,6 @@ function tileAvailability({
   return tile ? getTileAvailability?.(tile) : undefined;
 }
 
-/**
- * One headline tile of the skeleton, folded exactly as the POPULATED row folds
- * it (`StatsKpiRow`), because the two are the same card either side of first
- * data and a skeleton that resolves these differently is not the shape of the
- * thing that fills it.
- *
- * Gated or unavailable wins (whitlockk): three of these five — `kpi:merged`,
- * `kpi:kloc`, `kpi:pr-size` — are GitHub truth, and a local read can never
- * satisfy the latter two (`CLOUD_ONLY_TILE_IDS`). Captioning those "No merged
- * PRs yet" states a completed lookup that never ran, so the ask or
- * `TILE_UNAVAILABLE_MESSAGE` takes the caption slot instead. The label is the
- * CATALOG's title either way, as it is on the populated card.
- */
 function EmptyMetricCard({
   detail,
   getTileAvailability,
@@ -285,7 +232,6 @@ function EmptyMetricCard({
   const availabilityDetail = renderTileAvailabilityDetail({
     availability: tileAvailability({ getTileAvailability, tileId }),
     githubConnect,
-    // Same dashboard cards as `dashboard-rows.tsx`, in the empty surface.
     withSupportingCopy: true,
   });
   if (availabilityDetail) {
@@ -308,32 +254,12 @@ function EmptyMetricCard({
   );
 }
 
-/**
- * The tile's name as the reader sees it. Vocabulary-resolved, because the
- * POPULATED row resolves it the same way (`dashboard-rows.tsx`) and the raw
- * catalog read made this card rename itself the moment data landed — the one
- * thing the header above says cannot happen (tamsinb, ISS-12638).
- *
- * The id stands in when the catalog does not carry the tile: a visible id is a
- * bug report the reader can quote, where a hand-written fallback name would be
- * a second spelling drifting silently.
- */
 function useTileTitle(): (tileId: string) => string {
-  const locTerminologyEnabled = useFeatureFlagEnabledOptional(
-    INSIGHTS_LOC_TERMINOLOGY_FLAG_KEY
-  );
-  return useCallback(
-    (tileId: string): string => {
-      const tile = getTile(tileId);
-      if (!tile) {
-        return tileId;
-      }
-      return resolveTileVocabulary(
-        tile,
-        (key) =>
-          key === INSIGHTS_LOC_TERMINOLOGY_FLAG_KEY && locTerminologyEnabled
-      ).title;
-    },
-    [locTerminologyEnabled]
-  );
+  return useCallback((tileId: string): string => {
+    const tile = getTile(tileId);
+    if (!tile) {
+      return tileId;
+    }
+    return resolveTileVocabulary(tile).title;
+  }, []);
 }

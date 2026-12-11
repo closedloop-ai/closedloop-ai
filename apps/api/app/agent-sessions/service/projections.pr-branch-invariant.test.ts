@@ -1,20 +1,3 @@
-// FEA-4188 (recurrence): read-boundary PR⇒Branch invariant for the cloud
-// agent-session projection. A rendered session with ≥1 PR MUST carry a non-null
-// Branch identifying the corresponding head branch (PR present ⇒ Branch
-// present). A session that surfaces a PR but resolves NO head branch is an
-// impossible artifact relationship — it breaks session→branch→PR
-// attribution/navigation.
-//
-// The prior fix (#3801) closed this only on the DESKTOP SQLite local read path
-// (orphaned authored PR-write EXTRACTION); the CLOUD projection still let a PR
-// associated via desktop-reported legacy JSON — or the sync/enrichment
-// source-link lanes — render with Branch = None. The cloud read boundary
-// (`toSessionListItem`, shared by list + detail) must SUPPRESS the orphaned PR
-// so no surface shows a PR write without its required branch.
-//
-// Split out of projections.pull-requests.test.ts to keep that file under the
-// 1000-line ceiling; this file owns the PR⇒Branch invariant cases.
-
 import { ArtifactType } from "@repo/api/src/types/artifact";
 import { BranchParticipationKind } from "@repo/api/src/types/branch";
 import { PullRequestState } from "@repo/api/src/types/document";
@@ -37,6 +20,13 @@ vi.mock("@repo/database", async () => {
   return databaseModuleMock();
 });
 
+vi.mock("./session-list-compiled-read", async () => {
+  const { compiledSessionListReadModuleMock } = await import(
+    "@/__tests__/support/agent-sessions/service.test-mocks"
+  );
+  return compiledSessionListReadModuleMock();
+});
+
 vi.mock("@repo/observability/telemetry/metrics", async () => {
   const { telemetryModuleMock } = await import(
     "@/__tests__/support/agent-sessions/service.test-mocks"
@@ -44,10 +34,6 @@ vi.mock("@repo/observability/telemetry/metrics", async () => {
   return telemetryModuleMock();
 });
 
-// A session→PR sourceLink whose BRANCH target carries the PR head-ref `name`
-// the branch back-fill (`deriveLinkedPrHeadBranch`) reads. Mirrors the fixture
-// in projections.pull-requests.test.ts; kept local so this focused file stays
-// self-contained.
 function prHeadRefSourceLink({
   headRef,
   prNumber,
@@ -85,10 +71,6 @@ function prHeadRefSourceLink({
   };
 }
 
-// A session→BRANCH sourceLink (branch-links.ts's RELATES_TO edge). Mirrors the
-// fixture in projections.branch-link.test.ts. `branchName` sets the target's
-// `name` — the head-branch name the invariant resolves; pass null to model a
-// branch link whose target resolved no usable name (still carries an id).
 function sessionBranchLink({
   id,
   branchName,
@@ -118,10 +100,6 @@ function sessionBranchLink({
 }
 
 describe("agent-session projection — PR⇒Branch invariant (FEA-4188)", () => {
-  // The recurrence: session 019fa508-… showed repo PR #3837 with Branch None,
-  // associated via the cloud path AFTER #3801 shipped. With baseBranch null and
-  // no branch-resolving PR source link, the cloud read boundary must
-  // SUPPRESS the orphaned PR rather than render it with Branch = None.
   it("suppresses a legacy-JSON PR when the session resolves no branch", async () => {
     installDb({
       sessionDetail: {
@@ -140,7 +118,6 @@ describe("agent-session projection — PR⇒Branch invariant (FEA-4188)", () => 
               status: "completed",
               slug: "SES-4188",
               project: null,
-              // No branch-resolving source link — nothing back-fills a branch.
               sourceLinks: [],
             },
           }),
@@ -154,15 +131,11 @@ describe("agent-session projection — PR⇒Branch invariant (FEA-4188)", () => 
       filters: {},
     });
 
-    // No branch resolved → the PR is suppressed rather than shown Branch: None.
     expect(result.items[0]?.branch).toBeNull();
     expect(result.items[0]?.prs).toEqual([]);
     expect(result.items[0]?.prsMerged).toBe(0);
   });
 
-  // The invariant only suppresses ORPHANED PRs — a PR alongside a resolved
-  // branch (here the linked PR's own head ref back-fills the branch) stays
-  // visible. Guards against over-suppression regressing the common case.
   it("keeps a legacy-JSON PR when a linked head ref resolves the branch", async () => {
     installDb({
       sessionDetail: {
@@ -209,17 +182,11 @@ describe("agent-session projection — PR⇒Branch invariant (FEA-4188)", () => 
     ]);
   });
 
-  // Thread 1 (whitlockk): `baseBranch` is the PR's base/target ref, NOT its head.
-  // With the harness default `baseBranch: "main"` left in place — the realistic
-  // launch-metadata shape — an orphaned PR that resolves no head branch must
-  // still be SUPPRESSED. `baseBranch` is a display fallback only; it does not
-  // satisfy the PR⇒Branch invariant, so `main` cannot masquerade as the head.
-  it("suppresses an orphaned PR even when baseBranch is main", async () => {
+  it("suppresses an orphaned PR even when the record carries a base branch", async () => {
     installDb({
       sessionDetail: {
         findMany: vi.fn().mockResolvedValue([
           buildSessionListRecord({
-            // baseBranch NOT overridden — harness default is "main".
             pullRequests: [
               {
                 num: 3837,
@@ -245,19 +212,12 @@ describe("agent-session projection — PR⇒Branch invariant (FEA-4188)", () => 
       filters: {},
     });
 
-    // `baseBranch` still renders as the display branch, but the PR is suppressed
-    // because no HEAD branch resolved — the invariant does not accept the base.
-    expect(result.items[0]?.branch).toBe("main");
-    expect(result.items[0]?.baseBranch).toBe("main");
+    expect(result.items[0]?.branch).toBeNull();
+    expect(result.items[0]?.baseBranch).toBeNull();
     expect(result.items[0]?.prs).toEqual([]);
     expect(result.items[0]?.prsMerged).toBe(0);
   });
 
-  // Thread 2 (whitlockk): a branch-artifact id alone does NOT make the branch
-  // non-null. A legacy PR plus a session_branch link whose target resolved no
-  // branch NAME lands with branch null while the id keeps the PR rendered — the
-  // row shows "Branch: None" alongside a PR. The invariant must gate on the
-  // resolved head-branch NAME, so this PR is suppressed even though the id resolves.
   it("suppresses an orphaned PR when the branch link resolves an id but no name", async () => {
     installDb({
       sessionDetail: {
@@ -295,18 +255,12 @@ describe("agent-session projection — PR⇒Branch invariant (FEA-4188)", () => 
       filters: {},
     });
 
-    // The id still surfaces for navigation, but branch is None and the PR is
-    // suppressed — a bare id does not satisfy the invariant.
     expect(result.items[0]?.branch).toBeNull();
     expect(result.items[0]?.branchArtifactId).toBe("branch-artifact-nameless");
     expect(result.items[0]?.prs).toEqual([]);
     expect(result.items[0]?.prsMerged).toBe(0);
   });
 
-  // Thread 2 (converse): a session_branch link that DOES resolve a branch name
-  // back-fills the head branch, so a PR alongside it stays visible — the id and
-  // the name come from the same link, so the invariant and the branch display
-  // never disagree.
   it("keeps a PR when a session_branch link resolves the branch name", async () => {
     installDb({
       sessionDetail: {

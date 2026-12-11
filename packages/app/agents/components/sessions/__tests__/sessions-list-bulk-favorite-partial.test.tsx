@@ -15,19 +15,6 @@ const TOAST = vi.hoisted(() => ({
 }));
 vi.mock("@repo/design-system/components/ui/sonner", () => ({ toast: TOAST }));
 
-/**
- * ISS-8335 (whitlockk review cid 3880964961) — a bulk favorite that PARTLY landed.
- *
- * The batch is N independent per-artifact mutations, so "some succeeded" is a
- * real outcome and not an edge case. The bar used to take a boolean from the
- * command: a run whose last mutation failed reported a total failure and kept
- * the whole selection, over a server that had already taken the rest. The
- * reader was told nothing changed while their favourites had changed, with no
- * way to tell which — a UI stating the opposite of the data underneath it.
- *
- * These drive the real button and assert from the test body afterwards.
- */
-
 const ROWS = [
   createSessionTableRowFixture({ id: "session-1", name: "session/one" }),
   createSessionTableRowFixture({ id: "session-2", name: "session/two" }),
@@ -91,12 +78,8 @@ describe("bulk favorite partial outcomes", () => {
         expect.anything()
       )
     );
-    // Neither of the two lies the old shape told: not a success over three, and
-    // not a failure over any.
     expect(TOAST.success).not.toHaveBeenCalled();
     expect(TOAST.error).not.toHaveBeenCalled();
-    // The selection now IS what still needs doing, so the retry is this same
-    // click on the row that failed.
     expect(onRetainSelection).toHaveBeenCalledWith(["session-3"]);
     expect(onClear).not.toHaveBeenCalled();
   });
@@ -165,8 +148,6 @@ describe("bulk favorite partial outcomes", () => {
       screen.getByRole("button", { name: FAVORITE_BUTTON_NAME })
     );
 
-    // A host that cannot split the batch resolved, so every row landed — the
-    // all-or-nothing seam every existing caller still uses.
     await waitFor(() => expect(onClear).toHaveBeenCalledTimes(1));
     expect(TOAST.success).toHaveBeenCalledWith(
       "Added to favorites for 3 sessions",
@@ -192,8 +173,6 @@ describe("bulk favorite partial outcomes", () => {
         "Couldn't update favorite sessions"
       )
     );
-    // A rejection says nothing about which rows landed, so narrowing the
-    // selection off it would be an invented claim.
     expect(onClear).not.toHaveBeenCalled();
     expect(onRetainSelection).not.toHaveBeenCalled();
   });

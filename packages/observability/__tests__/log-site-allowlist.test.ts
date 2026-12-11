@@ -1,14 +1,3 @@
-// ISS-5261. The agentless log sink builds `https://http-intake.logs.${DD_SITE}
-// /api/v2/logs` and attaches DD-API-KEY, so an unrecognised DD_SITE sends both
-// the key and the contents of every buffered log line to whatever that value
-// resolves to. `telemetry/series.ts` allowlisted its own sender first; an
-// allowlist that covers one Datadog sender and not the other is not a control,
-// it just moves which request leaks the key.
-//
-// The failure this pins is specifically a userinfo authority:
-// `https://http-intake.logs.datadoghq.com@attacker.example/...` is a valid URL
-// whose HOST is attacker.example. Prefix or substring matching accepts it.
-
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { importLogWithFetch } from "./test-helpers";
 
@@ -21,9 +10,7 @@ afterEach(() => {
 });
 
 function silenceConsoleError() {
-  return vi.spyOn(console, "error").mockImplementation(() => {
-    // the sink under assertion
-  });
+  return vi.spyOn(console, "error").mockImplementation(() => {});
 }
 
 describe("log export site allowlist", () => {
@@ -55,24 +42,16 @@ describe("log export site allowlist", () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 });
     await importLogWithFetch(fetchMock);
 
-    // Local only. Reporting via this module's own log.* would queue the notice
-    // for the very sink being refused.
     expect(errorSpy).toHaveBeenCalled();
     expect(String(errorSpy.mock.calls[0][0])).toContain("log export disabled");
-    // The refusal notice must not carry the key it is protecting.
     expect(JSON.stringify(errorSpy.mock.calls)).not.toContain(API_KEY);
   });
 
   it("still writes to the console when the sink is closed by the allowlist", async () => {
-    // Closing the sink must not cost local observability — otherwise a
-    // misconfigured site would make the process silent instead of merely
-    // non-exporting.
     vi.stubEnv("DD_API_KEY", API_KEY);
     vi.stubEnv("DD_SITE", "evil.example");
     silenceConsoleError();
-    const infoSpy = vi.spyOn(console, "info").mockImplementation(() => {
-      // silence
-    });
+    const infoSpy = vi.spyOn(console, "info").mockImplementation(() => {});
 
     const log = await importLogWithFetch(
       vi.fn().mockResolvedValue({ ok: true, status: 200 })
@@ -83,8 +62,6 @@ describe("log export site allowlist", () => {
   });
 
   it("ships to an allowed site, so the guard is not vacuous", async () => {
-    // Without this, deleting the allowlist call entirely would leave the suite
-    // above green only because nothing ever shipped.
     vi.stubEnv("DD_API_KEY", API_KEY);
     vi.stubEnv("DD_SITE", "datadoghq.eu");
 

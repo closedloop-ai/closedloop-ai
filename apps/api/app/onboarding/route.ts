@@ -3,9 +3,6 @@ import { withAnyAuth } from "@/lib/auth/with-any-auth";
 import { errorResponse, successResponse } from "@/lib/route-utils";
 import { onboardingService } from "./service";
 
-/**
- * GET /onboarding - Get onboarding status for the current organization
- */
 export const GET = withAnyAuth<OnboardingStatus, "/onboarding">(
   async ({ user }) => {
     try {

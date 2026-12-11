@@ -4,6 +4,7 @@ import {
 } from "@repo/api/src/types/artifact-collaborators";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { artifactCollaboratorBatchFixture } from "../../__tests__/fixtures/artifact-collaborators";
 import { artifactCommentKeys } from "../../comments/artifact-comments-cache";
 import {
   createTestQueryClient,
@@ -38,6 +39,61 @@ describe("shared artifact participation read", () => {
         CollaboratorArtifactType.Document,
         [id]
       )
+    );
+  });
+
+  it("retains collaborator people and comment counts while requesting only appended identities", async () => {
+    const nextId = "00000000-0000-4000-8000-000000000002";
+    let finishSecond:
+      | ((value: ReturnType<typeof artifactCollaboratorBatchFixture>) => void)
+      | undefined;
+    held.read.mockResolvedValueOnce(
+      artifactCollaboratorBatchFixture(CollaboratorArtifactType.Document, [id])
+    );
+    held.read.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishSecond = resolve;
+        })
+    );
+    const { result, rerender } = renderHook(
+      ({ ids }) =>
+        useArtifactCollaborators({
+          artifactType: CollaboratorArtifactType.Document,
+          artifactIds: ids,
+        }),
+      {
+        wrapper: createWrapperWithClient(createTestQueryClient()),
+        initialProps: { ids: [id] },
+      }
+    );
+    await waitFor(() =>
+      expect(result.current.data?.get(id)?.commentCount).toBe(1)
+    );
+    rerender({ ids: [id, nextId, id] });
+    await waitFor(() => expect(held.read).toHaveBeenCalledTimes(2));
+    expect(held.read).toHaveBeenLastCalledWith(
+      held.api,
+      CollaboratorArtifactType.Document,
+      [nextId]
+    );
+    expect(result.current.data?.get(id)?.commentCount).toBe(1);
+    expect(result.current.data?.get(id)?.collaborators.people).toHaveLength(2);
+    finishSecond?.(
+      artifactCollaboratorBatchFixture(CollaboratorArtifactType.Document, [
+        nextId,
+      ])
+    );
+    await waitFor(() =>
+      expect(result.current.data?.get(nextId)?.commentCount).toBe(1)
+    );
+    expect(result.current.data?.get(id)?.collaborators.people).toHaveLength(2);
+    held.read.mockRejectedValueOnce(new Error("later page failed"));
+    rerender({ ids: [id, nextId, "00000000-0000-4000-8000-000000000003"] });
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(result.current.data?.get(id)?.commentCount).toBe(1);
+    expect(result.current.data?.get(nextId)?.collaborators.people).toHaveLength(
+      2
     );
   });
 

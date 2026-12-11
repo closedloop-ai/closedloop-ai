@@ -7,19 +7,29 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import { ApiError } from "../api/api-error";
 import type { CommentsPaneCallbacks } from "../components/comments/comments-pane-contract";
 import {
+  attachActionKey,
   deleteActionKey,
   editDraftKey,
   NEW_THREAD_DRAFT_KEY,
+  openAttachmentActionKey,
+  reactionActionKey,
+  removeAttachmentActionKey,
   reopenActionKey,
   replyDraftKey,
   resolveActionKey,
   retrySyncActionKey,
 } from "../components/comments/comments-pane-model";
+import { mentionRangesField } from "../lib/mentions";
+import { openDownloadUrl } from "../lib/open-download-url";
 import type { ArtifactCommentsTarget } from "./artifact-comments-cache";
 import {
   type ArtifactCommentsStore,
   refreshThread,
 } from "./artifact-comments-store";
+import {
+  repliedCommentId,
+  uploadCommentAttachments,
+} from "./comment-attachment-uploads";
 import type { CommentsDataSource } from "./comments-data-source";
 
 type ArtifactCommentWriteKey =
@@ -31,23 +41,18 @@ type ArtifactCommentWriteKey =
   | "onReopen"
   | "onRetrySync";
 
-/** The pane's write callbacks, each returning the write's promise. */
-export type ArtifactCommentWrites = {
-  [Key in ArtifactCommentWriteKey]-?: (
-    ...args: Parameters<NonNullable<CommentsPaneCallbacks[Key]>>
+type WriteCallbacks<Key extends keyof CommentsPaneCallbacks> = {
+  [K in Key]-?: (
+    ...args: Parameters<NonNullable<CommentsPaneCallbacks[K]>>
   ) => Promise<void>;
 };
 
-/**
- * PLN-2162 M2.3 writes. One promise per pane key: a second submit while the
- * first is in flight gets the same promise, never a second request, and the
- * in-flight keys are what the pane renders as pending. Each write patches the
- * thread from its response. A failure rejects, so the pane keeps the draft,
- * and goes through the shared client's default mutation error toast, the one
- * today's failed trace-comment edit shows (PLN-2162 decision 8). A
- * `stale_revision` edit first re-reads the thread, so the newer revision
- * renders beside the kept draft.
- */
+export type ArtifactCommentWrites = WriteCallbacks<ArtifactCommentWriteKey>;
+
+export type ArtifactCommentItemWrites = WriteCallbacks<
+  "onToggleReaction" | "onOpenAttachment"
+>;
+
 export function useArtifactCommentWrites({
   dataSource,
   store,
@@ -58,12 +63,14 @@ export function useArtifactCommentWrites({
   store: ArtifactCommentsStore;
   target: ArtifactCommentsTarget;
   artifactId: string | null;
-}): { writes: ArtifactCommentWrites; pendingKeys: readonly string[] } {
+}): {
+  writes: ArtifactCommentWrites & ArtifactCommentItemWrites;
+  pendingKeys: readonly string[];
+} {
   const identity = `${target.id}|${target.surface ?? ""}`;
   const inFlight = useRef(new Map<string, Promise<void>>());
-  const clientIds = useRef(
-    new Map<string, { submission: string; clientId: string }>()
-  );
+  const clientIds = useRef(new Map<string, SentSubmission>());
+  const attachBatches = useRef(0);
   const [pending, setPending] = useState<readonly string[]>([]);
   const { mutateAsync } = useMutation({
     mutationFn: (write: () => Promise<void>) => write(),
@@ -88,34 +95,74 @@ export function useArtifactCommentWrites({
     [identity, mutateAsync]
   );
 
-  const writes = useMemo<ArtifactCommentWrites>(() => {
+  const writes = useMemo<
+    ArtifactCommentWrites & ArtifactCommentItemWrites
+  >(() => {
     const patch = async (request: () => Promise<CommentThreadDto>) => {
       const start = store.begin();
       store.upsert(start, await request());
     };
-    /**
-     * One idempotency id per submitted draft until it lands: a retry of the
-     * same submission is deduplicated, and a changed draft gets a new id, so
-     * the server never answers it with an earlier submission that committed.
-     */
-    const clientIdFor = (key: string, submission: object) => {
+    const sendFor = (
+      key: string,
+      submission: object,
+      readHeld: () => readonly string[] = () => []
+    ): SentSubmission => {
       const scopedKey = `${identity}|${key}`;
       const submitted = JSON.stringify(submission);
       const existing = clientIds.current.get(scopedKey);
       if (existing?.submission === submitted) {
-        return existing.clientId;
+        return existing;
       }
-      const minted = globalThis.crypto.randomUUID();
-      clientIds.current.set(scopedKey, {
+      const minted = {
         submission: submitted,
-        clientId: minted,
-      });
+        clientId: globalThis.crypto.randomUUID(),
+        heldCommentIds: readHeld(),
+      };
+      clientIds.current.set(scopedKey, minted);
       return minted;
     };
     const landed = (key: string) =>
       clientIds.current.delete(`${identity}|${key}`);
+    const attachTo = (
+      commentId: string | undefined,
+      files?: readonly File[]
+    ) => {
+      if (!files?.length) {
+        return;
+      }
+      attachBatches.current += 1;
+      submit(
+        attachActionKey(commentId ?? "", attachBatches.current),
+        async () => {
+          if (!commentId) {
+            throw new Error("The written comment was not in its response.");
+          }
+          const start = store.begin();
+          await uploadCommentAttachments(
+            dataSource,
+            commentId,
+            files,
+            (thread) => store.upsert(start, thread)
+          );
+        }
+      ).catch(() => undefined);
+    };
+    const detach = (attachmentIds?: readonly string[]) => {
+      for (const attachmentId of attachmentIds ?? []) {
+        submit(removeAttachmentActionKey(attachmentId), () =>
+          patch(() => dataSource.removeAttachment(attachmentId))
+        ).catch(() => undefined);
+      }
+    };
     return {
-      onCreateThread: ({ anchor, body, kind, mentions }) =>
+      onCreateThread: ({
+        anchor,
+        attachments,
+        body,
+        kind,
+        mentions,
+        mentionRanges,
+      }) =>
         submit(NEW_THREAD_DRAFT_KEY, async () => {
           const start = store.begin();
           const draft = {
@@ -123,29 +170,55 @@ export function useArtifactCommentWrites({
             body,
             ...(kind ? { kind } : {}),
             ...(mentions ? { mentions } : {}),
+            ...mentionRangesField(mentionRanges),
             ...(target.surface ? { surface: target.surface } : {}),
           };
           const created = await dataSource.createThread(
             artifactId ?? target.id,
-            { ...draft, clientId: clientIdFor(NEW_THREAD_DRAFT_KEY, draft) }
+            {
+              ...draft,
+              clientId: sendFor(NEW_THREAD_DRAFT_KEY, draft).clientId,
+            }
           );
           landed(NEW_THREAD_DRAFT_KEY);
           store.upsert(start, created);
+          attachTo(created.comments[0]?.id, attachments);
         }),
-      onReply: (threadId, { body, mentions }) => {
+      onReply: (threadId, { attachments, body, mentions, mentionRanges }) => {
         const key = replyDraftKey(threadId);
         return submit(key, async () => {
-          const draft = { body, ...(mentions ? { mentions } : {}) };
-          await patch(() =>
-            dataSource.reply(threadId, {
-              ...draft,
-              clientId: clientIdFor(key, draft),
-            })
+          const draft = {
+            body,
+            ...(mentions ? { mentions } : {}),
+            ...mentionRangesField(mentionRanges),
+          };
+          const sent = sendFor(key, draft, () =>
+            heldCommentIds(store, threadId)
           );
+          const start = store.begin();
+          const replied = await dataSource.reply(threadId, {
+            ...draft,
+            clientId: sent.clientId,
+          });
+          store.upsert(start, replied);
           landed(key);
+          attachTo(
+            repliedCommentId(sent.heldCommentIds, replied) ?? undefined,
+            attachments
+          );
         });
       },
-      onEdit: (commentId, { body, expectedRevision, mentions }) =>
+      onEdit: (
+        commentId,
+        {
+          attachments,
+          body,
+          expectedRevision,
+          mentions,
+          mentionRanges,
+          removedAttachmentIds,
+        }
+      ) =>
         submit(editDraftKey(commentId), async () => {
           const start = store.begin();
           try {
@@ -155,25 +228,24 @@ export function useArtifactCommentWrites({
                 body,
                 expectedRevision,
                 ...(mentions ? { mentions } : {}),
+                ...mentionRangesField(mentionRanges),
               })
             );
           } catch (error) {
             const threadId = staleRevisionThreadId(error, store, commentId);
             if (threadId) {
-              // A failed re-read keeps the held revision; the edit's own
-              // error is what the viewer hears either way.
               await refreshThread(dataSource, store, threadId).catch(
                 () => undefined
               );
             }
             throw error;
           }
+          detach(removedAttachmentIds);
+          attachTo(commentId, attachments);
         }),
       onDelete: ({ commentId, threadId }) =>
         submit(deleteActionKey(commentId), async () => {
           await dataSource.delete(commentId);
-          // The delete landed; a failed re-read keeps the held thread rather
-          // than reporting the delete as failed.
           await refreshThread(dataSource, store, threadId).catch(
             () => undefined
           );
@@ -190,11 +262,21 @@ export function useArtifactCommentWrites({
         submit(retrySyncActionKey(threadId), () =>
           patch(() => dataSource.retrySync(threadId))
         ),
+      onToggleReaction: ({ commentId, emoji, reacted }) =>
+        submit(reactionActionKey(commentId, emoji), () =>
+          patch(() =>
+            reacted
+              ? dataSource.unreact(commentId, emoji)
+              : dataSource.react(commentId, emoji)
+          )
+        ),
+      onOpenAttachment: ({ id }) =>
+        submit(openAttachmentActionKey(id), async () => {
+          openDownloadUrl(await dataSource.attachmentDownloadUrl(id));
+        }),
     };
   }, [artifactId, dataSource, identity, store, submit, target]);
 
-  // In-flight keys stay scoped by target, so a write still running on the
-  // previous target neither blocks nor overwrites this one's.
   const pendingKeys = useMemo(
     () =>
       pending.flatMap((entry) =>
@@ -208,7 +290,6 @@ export function useArtifactCommentWrites({
   return { writes, pendingKeys };
 }
 
-/** The thread to re-read when an edit lost to a newer revision. */
 function staleRevisionThreadId(
   error: unknown,
   store: ArtifactCommentsStore,
@@ -227,4 +308,22 @@ function staleRevisionThreadId(
       held.comments.some((comment) => comment.id === commentId)
     );
   return thread?.id ?? null;
+}
+
+type SentSubmission = {
+  submission: string;
+  clientId: string;
+  heldCommentIds: readonly string[];
+};
+
+function heldCommentIds(
+  store: ArtifactCommentsStore,
+  threadId: string
+): readonly string[] {
+  return (
+    store
+      .held()
+      ?.threads.find((held) => held.id === threadId)
+      ?.comments.map(({ id }) => id) ?? []
+  );
 }

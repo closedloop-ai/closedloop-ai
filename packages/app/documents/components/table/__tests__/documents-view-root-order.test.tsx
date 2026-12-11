@@ -1,5 +1,7 @@
 import { ArtifactType } from "@repo/api/src/types/artifact";
 import { ArtifactSectionOrdering } from "@repo/api/src/types/artifact-group-by-mode";
+import { ARTIFACT_STATUS_DETAIL } from "@repo/api/src/types/artifact-status";
+import { ARTIFACT_STATUS_DETAIL_LABELS } from "@repo/api/src/types/artifact-status-display";
 import type { DocumentWithProject } from "@repo/api/src/types/document";
 import { DocumentStatus } from "@repo/api/src/types/document";
 import { GitHubPRState } from "@repo/api/src/types/github";
@@ -19,16 +21,6 @@ import { render } from "@repo/app/shared/test-fixtures/render-with-nav";
 import { screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-/**
- * ISS-9437 production wiring — `DocumentsView` reads the ordering keys ITSELF
- * and threads the result through every pipeline call it makes.
- *
- * Three cases, one per call site: `buildFlatItems` (a flat category tab),
- * `buildSortedGroups` (the ungrouped "all" tree), and `buildDocumentGridGroups`
- * (the section headers). Dropping the `ordering` argument from any one of them
- * leaves that case rendering today's order while the flag is on, which is what
- * these assert against.
- */
 const mocks = vi.hoisted(() => ({
   useProjectTree: vi.fn(),
   useFeatureFlagEnabled: vi.fn(),
@@ -48,8 +40,6 @@ vi.mock("@repo/app/projects/hooks/use-project-tree", () => ({
 vi.mock(
   "@repo/app/shared/feature-flags/use-feature-flag-enabled",
   async (orig) => ({
-    // Partial: the surface reaches through more of this module than the three
-    // reads overridden here, and a total factory drops them.
     ...(await orig<Record<string, unknown>>()),
     useFeatureFlagEnabled: mocks.useFeatureFlagEnabled,
     useFeatureFlagEnabledOptional: mocks.useFeatureFlagEnabledOptional,
@@ -75,8 +65,6 @@ vi.mock("@repo/app/documents/hooks/use-context-group-expansion", () => ({
 vi.mock("@repo/navigation/use-org-path", () => ({
   useOrgPath: () => (path: string) => `/acme${path}`,
 }));
-// The subject is row ORDER, not the row's own chrome; a real `DocumentRow`
-// pulls in the auth, api-client and navigation providers an app root supplies.
 vi.mock(
   "@repo/app/documents/components/table/document-row",
   async (importOriginal) => {
@@ -104,11 +92,6 @@ vi.mock("@repo/app/documents/components/table/cells/name-cell", () => ({
 
 import { DocumentsView } from "@repo/app/documents/components/table/documents-view";
 
-/**
- * `GARBAGE` is in no status vocabulary, which is the routine case for the branch
- * and session rows this table also mixes. Today it ranks with every other miss;
- * root-first puts it last, behind the `done` band.
- */
 function statusRow(id: string, status: string): DocumentWithProject {
   return {
     ...makeArtifact({ id, title: id, slug: id }),
@@ -122,19 +105,13 @@ const ROWS = [
   statusRow("row-draft", DocumentStatus.Draft),
 ];
 
-/**
- * Descending is where the two orders separate: today the unranked row floats to
- * the TOP, and root-first parks it last in both directions.
- */
-const FLAG_OFF_DESC_ORDER = ["row-garbage", "row-executed", "row-draft"];
-const ROOT_FIRST_DESC_ORDER = ["row-executed", "row-draft", "row-garbage"];
+const LABEL_DESC_ORDER = ["row-draft", "row-executed", "row-garbage"];
 
 const SECTION_ROWS = [
   statusRow("row-obsolete", DocumentStatus.Obsolete),
   statusRow("row-executed", DocumentStatus.Executed),
 ];
 
-/** One branch tree root whose `MERGED` status is in no document vocabulary. */
 function mergedBranchTree(): ProjectTreeResponse {
   return {
     nodes: [
@@ -214,7 +191,7 @@ describe("DocumentsView reads the root-order keys itself", () => {
     setFlags({ rootOrder: false });
   });
 
-  it("orders a flat category tab by today's rank while the key is OFF", () => {
+  it("orders a flat category tab by visible label while the key is OFF", () => {
     render(
       <DocumentsView
         {...BASE_PROPS}
@@ -223,11 +200,10 @@ describe("DocumentsView reads the root-order keys itself", () => {
         treeData={emptyTree()}
       />
     );
-    expect(renderedRowIds()).toEqual(FLAG_OFF_DESC_ORDER);
+    expect(renderedRowIds()).toEqual(LABEL_DESC_ORDER);
   });
 
-  it("orders a flat category tab root-first once the key is ON", () => {
-    // Pins the `buildFlatItems` call site.
+  it("orders a flat category tab by visible label once the key is ON", () => {
     setFlags({ rootOrder: true });
     render(
       <DocumentsView
@@ -237,16 +213,10 @@ describe("DocumentsView reads the root-order keys itself", () => {
         treeData={emptyTree()}
       />
     );
-    expect(renderedRowIds()).toEqual(ROOT_FIRST_DESC_ORDER);
+    expect(renderedRowIds()).toEqual(LABEL_DESC_ORDER);
   });
 
-  it("defers to the ordering the server NAMED over its own key", () => {
-    // ISS-10472 (whitlockk, PR #9091): a server-paged caller hands down the
-    // ordering the response carried, because the server resolved its own
-    // PostHog read and packed the page that way. With the browser key ON and
-    // the response naming `vocabulary`, the rows read the server's plan — the
-    // caller's section totals were keyed in it, and a view ordering by its own
-    // answer bands rows under keys no total was computed for.
+  it("orders by visible label when the server NAMED the vocabulary ordering", () => {
     setFlags({ rootOrder: true });
     render(
       <DocumentsView
@@ -257,11 +227,10 @@ describe("DocumentsView reads the root-order keys itself", () => {
         treeData={emptyTree()}
       />
     );
-    expect(renderedRowIds()).toEqual(FLAG_OFF_DESC_ORDER);
+    expect(renderedRowIds()).toEqual(LABEL_DESC_ORDER);
   });
 
-  it("orders the ungrouped 'all' tree root-first once the key is ON", () => {
-    // Pins the `buildSortedGroups` call site, which the flat tab never reaches.
+  it("orders the ungrouped 'all' tree by visible label once the key is ON", () => {
     setFlags({ rootOrder: true });
     render(
       <DocumentsView
@@ -271,10 +240,10 @@ describe("DocumentsView reads the root-order keys itself", () => {
         treeData={emptyTree()}
       />
     );
-    expect(renderedRowIds()).toEqual(ROOT_FIRST_DESC_ORDER);
+    expect(renderedRowIds()).toEqual(LABEL_DESC_ORDER);
   });
 
-  it("orders the ungrouped 'all' tree by today's rank while the key is OFF", () => {
+  it("orders the ungrouped 'all' tree by visible label while the key is OFF", () => {
     render(
       <DocumentsView
         {...BASE_PROPS}
@@ -283,13 +252,10 @@ describe("DocumentsView reads the root-order keys itself", () => {
         treeData={emptyTree()}
       />
     );
-    expect(renderedRowIds()).toEqual(FLAG_OFF_DESC_ORDER);
+    expect(renderedRowIds()).toEqual(LABEL_DESC_ORDER);
   });
 
   it("orders the section HEADERS root-first once the key is ON", () => {
-    // Pins the `buildDocumentGridGroups` call site. A branch row is needed here:
-    // every DOCUMENT status already ranks in root order, so only a row from
-    // another vocabulary can separate the two section orders at all.
     setFlags({ rootOrder: true });
     render(
       <DocumentsView
@@ -300,9 +266,11 @@ describe("DocumentsView reads the root-order keys itself", () => {
         treeData={mergedBranchTree()}
       />
     );
-    // `MERGED` is a raw-rank miss inside the `done` band, so it sits beside
-    // `Executed` and ahead of the `canceled` band.
-    expect(sectionLabels()).toEqual(["Executed", "MERGED", "Obsolete"]);
+    expect(sectionLabels()).toEqual([
+      EXECUTED_LABEL,
+      MERGED_LABEL,
+      SUPERSEDED_LABEL,
+    ]);
   });
 
   it("orders the section headers by today's rank while the key is OFF", () => {
@@ -315,21 +283,22 @@ describe("DocumentsView reads the root-order keys itself", () => {
         treeData={mergedBranchTree()}
       />
     );
-    // Today the miss ranks after every named status, so it trails `Obsolete`.
-    expect(sectionLabels()).toEqual(["Executed", "Obsolete", "MERGED"]);
+    expect(sectionLabels()).toEqual([
+      EXECUTED_LABEL,
+      SUPERSEDED_LABEL,
+      MERGED_LABEL,
+    ]);
   });
 });
 
-const SECTION_LABELS = ["Executed", "Obsolete", "MERGED"];
+const EXECUTED_LABEL =
+  ARTIFACT_STATUS_DETAIL_LABELS[ARTIFACT_STATUS_DETAIL.DocumentExecuted];
+const SUPERSEDED_LABEL =
+  ARTIFACT_STATUS_DETAIL_LABELS[ARTIFACT_STATUS_DETAIL.DocumentSuperseded];
+const MERGED_LABEL =
+  ARTIFACT_STATUS_DETAIL_LABELS[ARTIFACT_STATUS_DETAIL.BranchMerged];
+const SECTION_LABELS = [EXECUTED_LABEL, SUPERSEDED_LABEL, MERGED_LABEL];
 
-/**
- * The section header labels the reader sees, in render order.
- *
- * Matched by label rather than by `aria-expanded` alone: the sortable Name
- * column header is also a disclosure button, so the attribute by itself picks it
- * up too. The caller asserts the full expected sequence, so a section this
- * predicate failed to match would shorten the list and fail there.
- */
 function sectionLabels(): string[] {
   return screen
     .getAllByRole("button")

@@ -61,10 +61,6 @@ vi.mock("@/app/audit/audit-emit-service", () => ({
   userAuditActor: (userId: string) => ({ actorType: "user", actorId: userId }),
 }));
 
-vi.mock("@/lib/assignment-notifications", () => ({
-  dispatchAssignmentNotification: vi.fn(),
-}));
-
 vi.mock("@/lib/observability/request-span-attribution", () => ({
   recordRequestArtifact: vi.fn(),
   recordRequestErrorCause: vi.fn(),

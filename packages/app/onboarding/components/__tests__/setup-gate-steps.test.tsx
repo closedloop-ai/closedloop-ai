@@ -12,8 +12,6 @@ import { GuidedOnboardingDialog } from "../guided-onboarding-dialog";
 import type { GuidedOnboardingDialogProps } from "../guided-onboarding-types";
 import { SetupGateStepList, SyncPolicyGateNotice } from "../setup-gate-steps";
 
-// Host-supplied words (the components carry none of their own), deliberately
-// unlike any shipped string so an assertion can only pass on what was passed.
 const COPY = {
   downloaded: "test-copy: download acknowledged",
   explanation: "test-copy: why sessions are not here yet",
@@ -93,7 +91,6 @@ describe("the sync step's gate notice (ISS-12363)", () => {
     });
     expect(screen.getByText(COPY.downloaded)).toBeVisible();
     expect(screen.getByText(COPY.explanation)).toBeVisible();
-    // Unset means nothing is pre-chosen for the reader, so Continue waits.
     expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
   });
 
@@ -113,7 +110,6 @@ describe("the sync step's gate notice (ISS-12363)", () => {
   });
 
   it("renders no gate content when the host supplies none", () => {
-    // Every production host today: the step must render exactly as before.
     renderDialog({ phase: OnboardingPhase.SyncPolicy, syncLevel: null });
     expect(screen.queryByText(COPY.downloaded)).toBeNull();
     expect(screen.getByRole("radiogroup")).toBeVisible();

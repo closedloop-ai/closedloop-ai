@@ -1,21 +1,3 @@
-/**
- * ISS-7130 against a real Postgres: the unit suites prove the bounds are
- * PASSED, not that they WORK. `pg_advisory_xact_lock` only blocks for real
- * against a real lock manager, and the failure being closed here — the waiter's
- * own transaction expiring mid-wait and taking its write with it — is invisible
- * to a mocked `withDb.tx`.
- *
- * The ISS-6980 suite next door does not cover it either: its holders release
- * immediately, so nothing there ever waits past Prisma's default. This case
- * holds the production lock LONGER than that default and no longer than the
- * configured bound, then drives a changed outer writer into it.
- *
- * Scope: what is proven here is that a real waiter survives a real hold past
- * the default it used to die at. The +5s reserved beyond the holder ceiling is
- * an arithmetic invariant, asserted in `pull-request-provider-lock.test.ts` —
- * reproducing it would need a ~30s hold, which is the whole integration tier's
- * per-test budget.
- */
 import { GitHubPRState } from "@repo/api/src/types/github";
 import { withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
@@ -37,14 +19,8 @@ const runCommittedBranchTest = createCommittedBranchTestRunner(
   () => Promise.resolve()
 );
 
-/** Prisma's interactive-transaction default — the bound the fix escapes. */
 const PRISMA_DEFAULT_TRANSACTION_TIMEOUT_MS = 5000;
 
-/**
- * How long the holder keeps the lock. Past the default a waiter would die at,
- * and well inside the configured bound, so the case is decided by the bound
- * under test rather than by how loaded the box is. Asserted below, not assumed.
- */
 const HOLDER_LOCK_HOLD_MS = PRISMA_DEFAULT_TRANSACTION_TIMEOUT_MS + 2000;
 
 const PULL_REQUEST_NUMBER = 7130;
@@ -74,9 +50,6 @@ describe.skipIf(!hasDatabase)("ISS-7130 PR-provider lock wait", () => {
       }, pullRequestProviderLockHolderTxOptions);
       await held.promise;
 
-      // A changed outer writer: `upsertBranchArtifactOnce` opens the outermost
-      // transaction and takes this same lock, because the input carries a PR
-      // and a repository id.
       let settled = false;
       const waiter = branchService.upsertBranchArtifact({
         organizationId: ctx.organizationId,
@@ -105,20 +78,8 @@ describe.skipIf(!hasDatabase)("ISS-7130 PR-provider lock wait", () => {
           setTimeout(resolve, HOLDER_LOCK_HOLD_MS);
         });
 
-        // NOT the assertion that goes red on the old bounds — measured, not
-        // assumed: Prisma does not interrupt a query already in flight, so an
-        // expired waiter still sits in `pg_advisory_xact_lock` here (`settled`
-        // is false either way) and only rejects on its FIRST query AFTER the
-        // lock is granted. That is the `findUnique` inside `upsertBranchArtifact`,
-        // so the old bounds fail this case at the write below.
-        //
-        // What this pins is the precondition that makes that write the subject:
-        // the waiter is genuinely queued on the lock rather than sailing past an
-        // acquisition that never blocked.
         expect(settled).toBe(false);
       } finally {
-        // Released even on a failed assertion: an open holder would otherwise
-        // outlive the test and reject unhandled, masking the real failure.
         release.resolve();
         await Promise.allSettled([holder, observed]);
       }

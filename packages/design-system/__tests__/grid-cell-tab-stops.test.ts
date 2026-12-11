@@ -81,7 +81,6 @@ describe("suppressGridCellTabStops", () => {
 
     const controller = suppressGridCellTabStops(gridBody);
     const cells = gridBody.querySelectorAll("[data-grid-cell]");
-    // The first cell has tabIndex=0 — it should NOT be suppressed
     expect(cells[0].getAttribute("tabindex")).toBe("0");
     expect(cells[0].hasAttribute(GRID_SUPPRESSED_TAB_STOP_ATTRIBUTE)).toBe(
       false
@@ -95,14 +94,12 @@ describe("suppressGridCellTabStops", () => {
     cleanupFn = cleanup;
 
     const button = gridBody.querySelector("button")!;
-    // Button has no explicit tabindex (native 0)
     const originalTabIndex = button.getAttribute("tabindex");
 
     const controller = suppressGridCellTabStops(gridBody);
     expect(button.getAttribute("tabindex")).toBe("-1");
 
     controller.dispose();
-    // Button with no original tabindex attribute gets it removed
     expect(button.getAttribute("tabindex")).toBe(originalTabIndex);
   });
 
@@ -140,7 +137,6 @@ describe("suppressGridCellTabStops", () => {
     button.disabled = true;
 
     const controller = suppressGridCellTabStops(gridBody);
-    // Disabled buttons don't match ENTERABLE_CONTENT_SELECTOR
     expect(button.hasAttribute(GRID_SUPPRESSED_TAB_STOP_ATTRIBUTE)).toBe(false);
 
     controller.dispose();
@@ -195,8 +191,6 @@ describe("ENTERABLE_CONTENT_SELECTOR", () => {
     const button = document.createElement("button");
     button.disabled = true;
     button.setAttribute(GRID_SUPPRESSED_TAB_STOP_ATTRIBUTE, "");
-    // Disabled button matches button:not([disabled]) = false, but the
-    // suppressed selector has :not([disabled]) too
     expect(button.matches(ENTERABLE_CONTENT_SELECTOR)).toBe(false);
   });
 

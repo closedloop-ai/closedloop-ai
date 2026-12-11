@@ -16,8 +16,6 @@ describe("STATUS_DISPLAY_ORDER", () => {
   });
 
   it("lists the shared IN_REVIEW status exactly once", () => {
-    // DocumentStatus.InReview and IssueStatus.InReview are the same string
-    // ("IN_REVIEW") -- the combined order must not repeat it.
     expect(DocumentStatus.InReview).toBe(IssueStatus.InReview);
     const occurrences = STATUS_DISPLAY_ORDER.filter(
       (status) => status === DocumentStatus.InReview

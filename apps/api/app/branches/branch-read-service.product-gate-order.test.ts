@@ -25,6 +25,7 @@ vi.mock("./tier2-targeted-branch-refresh", () => ({
   shouldRefreshTier2BranchPullRequestOnRead: vi.fn(() => false),
 }));
 
+import { tokenEventStatements } from "@/__tests__/support/branches/activity-attribution-mock";
 import {
   branchId,
   createMockDb,
@@ -32,20 +33,11 @@ import {
   makeSessionLink,
   mockBranchCandidateIds,
   organizationId,
+  renderSql,
 } from "@/__tests__/support/branches/branch-read-service.test-helpers";
 import { mockWithDbCall, mockWithDbTx } from "../../__tests__/utils/db-helpers";
 import { branchReadService } from "./branch-read-service";
 
-/**
- * ISS-7140: the Product gate depends only on (organizationId, branchId), so it
- * is resolved alongside the detail's parallel identity/commit/PR reads rather
- * than after the projection. An ineligible Branch must therefore return null
- * BEFORE the global even-split divisor pager, the activity-segment read, and
- * the phase-attribution projection spend work the handler then discards.
- *
- * This lives in a sibling file because `branch-read-service.test.ts` is
- * grandfathered and shrink-only.
- */
 describe("branchReadService detail Product gate ordering", () => {
   let mockDb: ReturnType<typeof createMockDb>;
 
@@ -60,14 +52,11 @@ describe("branchReadService detail Product gate ordering", () => {
   function seedLinkedSessionDetail() {
     mockDb.artifact.findFirst.mockResolvedValue(makeBranchRow());
     mockDb.artifactLink.findMany
-      // (1) usage: session s1 links to this branch.
       .mockResolvedValueOnce([makeSessionLink(branchId, "s1", "1.00")])
-      // (2) the divisor's branch-count read, reached only past the gate.
       .mockResolvedValueOnce([{ sourceId: "s1", targetId: branchId }]);
   }
 
   it("returns null before the divisor pager and activity reads when the gate fails", async () => {
-    // The two candidate reads inside findBranchArtifact, then the gate.
     mockBranchCandidateIds(mockDb, [branchId]);
     mockBranchCandidateIds(mockDb, [branchId]);
     mockBranchCandidateIds(mockDb, []);
@@ -79,9 +68,8 @@ describe("branchReadService detail Product gate ordering", () => {
     );
 
     expect(detail).toBeNull();
-    // Only the identity/usage read ran; the divisor's branch-count read did not.
     expect(mockDb.artifactLink.findMany).toHaveBeenCalledTimes(1);
-    expect(mockDb.agentSessionActivitySegment.findMany).not.toHaveBeenCalled();
+    expect(tokenEventStatements(mockDb, renderSql)).toHaveLength(0);
   });
 
   it("still runs the divisor pager and activity reads when the gate passes", async () => {
@@ -98,6 +86,6 @@ describe("branchReadService detail Product gate ordering", () => {
 
     expect(detail).not.toBeNull();
     expect(mockDb.artifactLink.findMany).toHaveBeenCalledTimes(2);
-    expect(mockDb.agentSessionActivitySegment.findMany).toHaveBeenCalled();
+    expect(tokenEventStatements(mockDb, renderSql)).toHaveLength(1);
   });
 });

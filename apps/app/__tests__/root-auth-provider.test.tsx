@@ -1,10 +1,3 @@
-/**
- * ISS-12054: the root layout mounts the server-resolved local-trusted identity
- * INSTEAD of Clerk's provider only when the `AUTH_MODE=local_trusted` guard
- * passed, and Clerk's provider everywhere else. Both halves are pinned: which
- * provider `RootAuthProvider` picks for a given identity, and that the layout
- * hands it an identity only when the guard says so.
- */
 import type { LocalTrustedIdentity } from "@repo/auth/auth-mode";
 import { LocalTrustedIdentityProvider } from "@repo/auth/local-trusted-client";
 import { AuthProvider } from "@repo/auth/provider";
@@ -38,6 +31,7 @@ vi.mock("@/lib/deployment-pin", () => ({
 }));
 
 import RootLayout from "../app/layout";
+import { DESKTOP_LOGIN_CANCEL_PATHNAME } from "../lib/desktop-login-cancel";
 import { RootAuthProvider } from "../lib/root-auth-provider";
 
 const GUARDED_IDENTITY: LocalTrustedIdentity = {
@@ -67,6 +61,7 @@ describe("RootAuthProvider", () => {
 
     expect(tree.type).toBe(AuthProvider);
     expect(tree.props.nonce).toBe("nonce-1");
+    expect(tree.props.afterSignOutUrl).toBe(DESKTOP_LOGIN_CANCEL_PATHNAME);
   });
 });
 

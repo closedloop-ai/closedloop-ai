@@ -1,9 +1,3 @@
-/**
- * ISS-12017: the domain stages' fixed payloads against the contracts the API
- * enforces on them, and the stage slot's wiring. The saved views must pass the
- * PUT /settings/grid-preferences validator, and the slot must claim exactly the
- * models this work package fills.
- */
 import {
   GridPreferenceGridKey,
   GridPreferenceKind,
@@ -110,15 +104,12 @@ describe("domain STAGES", () => {
     expect(new Set(domainWork.flatMap((stage) => stage.models))).toStrictEqual(
       new Set([
         "ArtifactActivityEvent",
-        "CatalogItemVersion",
         "CustomFieldValueReference",
         "DeliveryPoint",
-        "Distribution",
-        "DistributionTargetStatus",
-        "DistributionTargetingEntry",
         "FavoriteArtifact",
         "FavoriteProject",
         "GridPreference",
+        "Notification",
         "Tag",
         "TagArtifact",
         "TagProject",

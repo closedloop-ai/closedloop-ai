@@ -3,6 +3,7 @@ import {
   buildAgentSessionDbMock,
   installDb,
 } from "@/__tests__/support/agent-sessions/service.test-harness";
+import { sessionSummarySqlMock } from "@/__tests__/support/agent-sessions/session-summary-sql.test-mocks";
 import { agentSessionsService } from "../service";
 
 vi.mock("@repo/database", async () => {
@@ -19,15 +20,8 @@ vi.mock("@repo/observability/telemetry/metrics", async () => {
   return telemetryModuleMock();
 });
 
-// ISS-7343: the gate is what makes this deterministic rather than timing-based.
-// The cost split parks until the delivery scan has actually STARTED, so the only
-// interleaving that can complete the read is a concurrent one. If the two are ever
-// re-serialized (cost split awaited before the delivery scan is issued), the scan
-// never starts, the gate never opens, and the case fails on its explicit timeout.
 const gate = vi.hoisted(() => {
-  let resolveStarted: () => void = () => {
-    /* replaced by reset() before every case */
-  };
+  let resolveStarted: () => void = () => {};
   let started = Promise.resolve();
   return {
     order: [] as string[],
@@ -92,8 +86,9 @@ const END = "2026-07-14T23:59:59.999Z";
 
 function installDbWithSessions() {
   installDb({
-    sessionDetail: buildAgentSessionDbMock({
-      aggregate: vi.fn().mockResolvedValue({
+    sessionDetail: buildAgentSessionDbMock(),
+    $queryRaw: sessionSummarySqlMock({
+      totals: {
         _count: { _all: 10 },
         _sum: {
           inputTokens: 100,
@@ -104,10 +99,8 @@ function installDbWithSessions() {
         },
         _min: { sessionStartedAt: new Date(START) },
         _max: { sessionStartedAt: new Date(END) },
-      }),
-      groupBy: vi.fn().mockResolvedValue([]),
+      },
     }),
-    agentSessionTokenUsage: { groupBy: vi.fn().mockResolvedValue([]) },
     computeTarget: { findMany: vi.fn().mockResolvedValue([]) },
     user: { findMany: vi.fn().mockResolvedValue([]) },
   });
@@ -127,11 +120,6 @@ describe("agentSessionsService.getUsageSummary — read concurrency (ISS-7343)",
       filters: { startDate: START, endDate: END },
     });
 
-    // All THREE reads must have started before the cost split resolves. Asserting
-    // the set-before-`cost:end` rather than an exact sequence catches any one of
-    // them being pulled back out of the `Promise.all` — the sequential shape this
-    // endpoint's p75 paid for before ISS-7343 — without breaking on a harmless
-    // reordering of the members themselves.
     const costEndIndex = gate.order.indexOf("cost:end");
     expect(costEndIndex).toBeGreaterThan(-1);
     expect([...gate.order.slice(0, costEndIndex)].sort()).toEqual([
@@ -139,12 +127,7 @@ describe("agentSessionsService.getUsageSummary — read concurrency (ISS-7343)",
       "delivery:start",
       "owner:start",
     ]);
-    // Positive sibling: the interleaving above is only meaningful if the read
-    // still produced a real summary, so a thrown/short-circuited path cannot
-    // satisfy the ordering assertion by never completing the fold.
     expect(summary.totalSessions).toBe(10);
-    // `mergedPrCount` is emitted only by the delivery fold, so its presence
-    // proves the fold ran on the scan this case interleaved.
     expect(summary).toHaveProperty("mergedPrCount", null);
   }, 10_000);
 });

@@ -11,13 +11,6 @@ type RootErrorBoundaryState = {
   error: Error | null;
 };
 
-/**
- * Top-level error boundary for the desktop renderer.
- *
- * A render throw anywhere below the root would otherwise white-screen the
- * entire desktop app. This boundary catches it, surfaces a minimal fallback,
- * and lets the user reload the window to recover.
- */
 export class RootErrorBoundary extends Component<
   RootErrorBoundaryProps,
   RootErrorBoundaryState
@@ -32,9 +25,6 @@ export class RootErrorBoundary extends Component<
   }
 
   componentDidCatch(error: Error, errorInfo: ErrorInfo): void {
-    // No console line: React already prints a caught render error to devtools,
-    // and a second copy would never reach the aggregator. `reportException` is
-    // the path that does.
     this.props.reportException?.(error, errorInfo.componentStack ?? undefined);
   }
 

@@ -1,6 +1,6 @@
 # Closedloop Desktop
 
-Electron desktop app providing a localhost HTTP gateway for the Closedloop platform.
+Electron desktop app for the Closedloop platform. Its loopback server (ports 19432–19435) serves only `GET /health`.
 
 ## Versioning
 
@@ -41,15 +41,11 @@ This produces:
 | `CLOSEDLOOP_API_KEY` | Closedloop platform API key. Checked before safeStorage; if set, takes precedence over the encrypted key store. |
 | `SYMPHONY_API_KEY` | Symphony API key. Fallback if `CLOSEDLOOP_API_KEY` is not set and no key is stored in safeStorage. |
 
-### Gateway Auth (dev-only)
-
-These only take effect when `app.isPackaged` is false (i.e., running from source).
+### Loopback Server
 
 | Variable | Description |
 |---|---|
-| `CL_LOCAL_GATEWAY_DEBUG_AUTH=1` | Enable debug token minting in the Electron UI. Allows generating short-lived session tokens for manual `curl` testing. |
-| `CL_LOCAL_GATEWAY_NO_AUTH=1` | Disable all gateway authentication. All gateway routes become open. |
-| `CL_LOCAL_GATEWAY_PROD_ORIGINS_ONLY=1` | Restrict gateway requests to the configured production `webAppOrigin` only. Blocks dev-origin traffic. |
+| `CL_LOCAL_GATEWAY_PROD_ORIGINS_ONLY=1` | Drop loopback (dev) web origins from the loopback server's CORS allowlist; the configured `webAppOrigin` and the first-party stage/preview origins stay allowed. |
 
 ### Origin Overrides
 
@@ -57,16 +53,8 @@ Override the default service URLs. Useful for local development or staging envir
 
 | Variable | Default | Description |
 |---|---|---|
-| `CL_RELAY_ORIGIN` | `https://relay.closedloop.ai` | Cloud relay server origin |
 | `CL_WEB_APP_ORIGIN` | `https://app.closedloop.ai` | Web app origin (used for CORS and origin validation) |
 | `CL_AUTH_API_ORIGIN` | `https://api.closedloop.ai` | Auth API origin |
-
-### Symphony / Worktree
-
-| Variable | Description |
-|---|---|
-| `SYMPHONY_GATEWAY_FALLBACK_ORIGIN` | Fallback origin for the gateway service, used when the primary is unavailable. |
-| `SYMPHONY_WORKTREE_PARENT_DIR` | Custom parent directory for git worktrees created by Symphony sessions. Defaults to a sibling directory of the repo. |
 
 ### Golden Corpus Mode (dev-only)
 

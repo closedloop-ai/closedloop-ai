@@ -25,14 +25,6 @@ import { hasAnsweredSyncConsent } from "../../../shared/sync-consent";
 import { cleanIpcError } from "../../clean-ipc-error";
 import { parseSyncConsentRecord } from "../../shared/sync-consent-record-boundary";
 
-/**
- * FEA-3907 — the graduated "data sync level" control (Settings → Data & Sync).
- * A single radio-group that is the product-grade SSOT for how much data goes to
- * the cloud, superseding the scattered Cloud Connection / Transcript Sync /
- * Cloud Commands Paused Labs toggles. The main process derives those booleans
- * from the chosen level; this surface only reads/persists the level via IPC.
- * Built to the `desktop-data-sync-level` prototype the design pass agreed on.
- */
 export function DataSyncTab() {
   const [currentLevel, setCurrentLevel] = useState<DataSyncLevel | null>(null);
   const [selected, setSelected] = useState<DataSyncLevel | null>(null);
@@ -40,9 +32,6 @@ export function DataSyncTab() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  // The directional confirmation shown after a successful Apply ("Raised to
-  // …" / "Lowered to …"), the payoff of the interaction on the one screen whose
-  // job is telling people how much data leaves their machine.
   const [confirmation, setConfirmation] = useState<string | null>(null);
 
   useEffect(() => {
@@ -69,8 +58,6 @@ export function DataSyncTab() {
         setSelected(level);
       })
       .catch(() => {
-        // A privacy control must not assert a level it has not read; surface an
-        // error rather than defaulting the switches to a guessed state.
         if (!cancelled) {
           setLoadFailed(true);
         }
@@ -85,15 +72,6 @@ export function DataSyncTab() {
     };
   }, []);
 
-  // ISS-4779 closed-by-default: the "Redacted sessions" option is gated behind a
-  // Labs flag (off by default) because its redaction lane is not plumbed yet.
-  // The `redacted` VALUE stays valid everywhere else (copy, boolean mapping,
-  // migration); only the picker's rendered option set is gated.
-  //
-  // The subset rule itself moved to `@repo/app/shared/lib/data-sync-level-options`
-  // (PLN-1915 Step 4) — the two functions called just below — so the Settings v2
-  // Connected Devices panel, which offers the same choice on the same machine,
-  // cannot come to a different answer.
   const showRedacted = useFeatureFlagEnabledOptional(
     DESKTOP_SHOW_REDACTED_SYNC_LEVEL_FEATURE_FLAG_KEY
   );
@@ -148,13 +126,10 @@ export function DataSyncTab() {
           onSelect: (value) => {
             setSelected(value);
             setSaveError(null);
-            // A new pending choice supersedes the last apply's confirmation.
             setConfirmation(null);
           },
           onApply: () => {
-            handleApply().catch(() => {
-              // handleApply already surfaces the error via saveError.
-            });
+            handleApply().catch(() => {});
           },
         })}
       </Section>
@@ -162,13 +137,9 @@ export function DataSyncTab() {
   );
 }
 
-// Rendered inside the Section. Split out so the load-failed / loading / ready
-// branches are early returns rather than a nested ternary in the JSX.
 function renderDataSyncBody(props: {
   loadFailed: boolean;
   loading: boolean;
-  /** The levels to render as options — the Redacted level is filtered out here
-   * unless its Labs flag is on or the user is already on it. */
   levels: readonly DataSyncLevel[];
   currentLevel: DataSyncLevel | null;
   selected: DataSyncLevel | null;
@@ -247,13 +218,6 @@ function renderDataSyncBody(props: {
   );
 }
 
-/**
- * The directional confirmation shown after a successful Apply. Compares the new
- * level against the previous one by ranked exposure (least → most) so the copy
- * names the direction ("Raised to …" / "Lowered to …") rather than repeating a
- * state the badge already shows, and appends the one detail neither the badge
- * nor the save-state carries: the sync lanes reconcile on the next evaluation.
- */
 function describeLevelChange(
   previous: DataSyncLevel | null,
   next: DataSyncLevel

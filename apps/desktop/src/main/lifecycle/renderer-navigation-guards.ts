@@ -1,3 +1,4 @@
+import { isPublicStorybookFrameUrl } from "@repo/api/src/types/storybook-origins";
 import { type BrowserWindow, shell } from "electron";
 import { openDocumentAssetDownload } from "../ipc/document-asset-proxy.js";
 import { isAllowedRendererExternalUrl } from "../settings/external-url-allowlist.js";
@@ -6,10 +7,8 @@ type RendererNavigationGuardOptions = {
   browserWindow: BrowserWindow;
   isAllowedNavigation: (url: string) => boolean;
   isCurrentWindow: () => boolean;
-  resolveWebAppOrigin: () => string | null;
 };
 
-/** Install deny-by-default navigation and external-open policy for one window. */
 export function installRendererNavigationGuards(
   options: RendererNavigationGuardOptions
 ): void {
@@ -25,7 +24,7 @@ export function installRendererNavigationGuards(
     ) {
       return { action: "deny" };
     }
-    if (isAllowedRendererExternalUrl(url, readWebAppOrigin(options))) {
+    if (isAllowedRendererExternalUrl(url)) {
       shell.openExternal(url).catch(() => undefined);
     }
     return { action: "deny" };
@@ -37,18 +36,11 @@ export function installRendererNavigationGuards(
     }
   });
   browserWindow.webContents.on("will-frame-navigate", (details) => {
+    if (!details.isMainFrame && isPublicStorybookFrameUrl(details.url)) {
+      return;
+    }
     if (!options.isAllowedNavigation(details.url)) {
       details.preventDefault();
     }
   });
-}
-
-function readWebAppOrigin(
-  options: RendererNavigationGuardOptions
-): string | null {
-  try {
-    return options.resolveWebAppOrigin();
-  } catch {
-    return null;
-  }
 }

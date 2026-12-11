@@ -8,7 +8,7 @@ import type {
 } from "@repo/api/src/types/custom-field";
 import { CustomFieldType } from "@repo/api/src/types/custom-field";
 import { isDurationFormattedField } from "@repo/app/custom-fields/lib/duration-field";
-import { CUSTOM_FIELD_DURATION_FORMAT_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
+import { CUSTOM_FIELD_DURATION_FORMAT_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/custom-field-feature-flags";
 import type { ScalarCustomFieldType } from "@repo/lib/custom-fields/custom-field-editor";
 import { dateValueAsDate } from "@repo/lib/custom-fields/date-value";
 import type { ReactNode } from "react";
@@ -20,13 +20,6 @@ import {
   TextFieldEditor,
 } from "./custom-field-scalar-value-editors";
 
-/**
- * Which control each scalar type is edited with. Exhaustive over
- * {@link ScalarCustomFieldType} rather than over the three literals, so
- * promoting a field type to `Scalar` fails `tsc` here until this panel has a
- * control for it — the registry alone would have sent it to a `switch` that
- * silently rendered nothing.
- */
 const SCALAR_CONTROL = {
   [CustomFieldType.Text]: "text",
   [CustomFieldType.Number]: "number",
@@ -38,24 +31,20 @@ type ScalarControl = (typeof SCALAR_CONTROL)[ScalarCustomFieldType];
 const SCALAR_CONTROL_BY_FIELD_TYPE: Record<string, ScalarControl> =
   Object.assign(Object.create(null), SCALAR_CONTROL);
 
-export type ScalarEditorRenderArgs = {
+type ScalarEditorRenderArgs = {
   customField: CustomFieldWithOptions;
   entityId: string;
   entityType: CustomFieldEntityType;
   surface?: ArtifactStatusEditSurface;
-  /** The Details tab's save behavior (ISS-12302); absent on the Issue page. */
-  inlineCommit?: boolean;
   isDurationField: boolean;
   value?: CustomFieldValueDetail;
 };
 
-/** The one TEXT / NUMBER / DATE / duration dispatch, for every panel. */
-export function renderScalarCustomFieldEditor({
+function renderScalarCustomFieldEditor({
   customField,
   entityId,
   entityType,
   surface,
-  inlineCommit,
   isDurationField,
   value,
 }: ScalarEditorRenderArgs): ReactNode {
@@ -66,7 +55,6 @@ export function renderScalarCustomFieldEditor({
         entityType={entityType}
         fieldId={customField.id}
         fieldName={customField.name}
-        inlineCommit={inlineCommit}
         surface={surface}
         value={value}
       />
@@ -82,7 +70,6 @@ export function renderScalarCustomFieldEditor({
           entityType={entityType}
           fieldId={customField.id}
           fieldName={customField.name}
-          inlineCommit={inlineCommit}
           surface={surface}
           value={value}
         />
@@ -96,7 +83,6 @@ export function renderScalarCustomFieldEditor({
           entityType={entityType}
           fieldId={customField.id}
           fieldName={customField.name}
-          inlineCommit={inlineCommit}
           numberFormat={customField.numberFormat}
           precision={customField.precision}
           surface={surface}
@@ -110,7 +96,6 @@ export function renderScalarCustomFieldEditor({
           entityType={entityType}
           fieldId={customField.id}
           initialValue={dateValueAsDate(value)}
-          inlineCommit={inlineCommit}
           surface={surface}
         />
       );
@@ -119,17 +104,11 @@ export function renderScalarCustomFieldEditor({
   }
 }
 
-/**
- * A scalar field's editor as a component that reads the ISS-8213 duration
- * flag itself, for a host that renders one field rather than the Issue page's
- * panel (the Details tab, ISS-12302).
- */
 export function CustomFieldScalarEditor({
   customField,
   entityId,
   entityType,
   surface,
-  inlineCommit,
   value,
 }: Readonly<Omit<ScalarEditorRenderArgs, "isDurationField">>) {
   const durationFormatEnabled = useFeatureFlagEnabledOptional(
@@ -140,14 +119,12 @@ export function CustomFieldScalarEditor({
     entityId,
     entityType,
     surface,
-    inlineCommit,
     isDurationField:
       durationFormatEnabled === true && isDurationFormattedField(customField),
     value,
   });
 }
 
-/** The scalar half of the editor-registry guard: a fourth control. */
 function assertNoUnhandledScalarControl(control: never): never {
   throw new Error(`Unhandled scalar custom-field control: ${String(control)}`);
 }

@@ -1,0 +1,595 @@
+import { DaemonScenario } from "./daemon-parity-platforms.js";
+import { DaemonParityTicket } from "./daemon-parity-tickets.js";
+
+export const ClaimCategory = {
+  Collection: "collection",
+  Identity: "identity",
+  Sync: "sync",
+  Hook: "hook",
+  Telemetry: "telemetry",
+  Mesh: "mesh",
+  Mcp: "mcp",
+  Lifecycle: "lifecycle",
+} as const;
+export type ClaimCategory = (typeof ClaimCategory)[keyof typeof ClaimCategory];
+
+export const ClaimStatus = {
+  Implemented: "implemented",
+  Partial: "partial",
+  NotImplemented: "not-implemented",
+} as const;
+export type ClaimStatus = (typeof ClaimStatus)[keyof typeof ClaimStatus];
+
+export type DaemonParityClaim = {
+  id: string;
+  category: ClaimCategory;
+  status: ClaimStatus;
+  owner: DaemonParityTicket;
+  authority: string;
+  producer: string;
+  model: string;
+  transport: string;
+  authorization: string;
+  primaryConsumers: string;
+  failureRecovery: string;
+  performanceBound: string;
+  diagnostics: string;
+  realSurfaceProof: DaemonScenario;
+  sources: readonly string[];
+};
+
+const UNDECLARED = "Not declared in source";
+const STATUS_AND_LOGS = "closedloop status and closedloop logs";
+const T = DaemonParityTicket;
+const C = ClaimCategory;
+
+export const DAEMON_PARITY_CLAIMS: readonly DaemonParityClaim[] = [
+  {
+    id: "collection.transcript-capture",
+    category: C.Collection,
+    status: ClaimStatus.Implemented,
+    owner: T.ParityQualification,
+    authority:
+      "collection-mode getActiveCollectionMode over SettingsStore.getCollectorEnabledState",
+    producer:
+      "shared AgentCaptureCore and CollectorManager, composed by daemon-capture",
+    model: "NormalizedSession imported into the daemon's SQLite store",
+    transport: "local transcript files under each harness home",
+    authorization:
+      "session-analysis consent gate starts collectors only after the local agreement",
+    primaryConsumers:
+      "agent session, component-invocation and transcript sync lanes",
+    failureRecovery:
+      "store open retries on STORE_OPEN_RETRY_BACKOFF_MS, then capture.state failed with a reason",
+    performanceBound: UNDECLARED,
+    diagnostics: "closedloop status capture.* and closedloop logs",
+    realSurfaceProof: DaemonScenario.ParityHarnessEvents,
+    sources: [
+      "apps/desktop/src/daemon/daemon-capture.ts",
+      "apps/desktop/src/main/dashboard/agent-capture-host-options.ts",
+      "apps/desktop/src/main/collectors/engine/collection-mode.ts",
+    ],
+  },
+  {
+    id: "collection.analysis-consent-gate",
+    category: C.Collection,
+    status: ClaimStatus.Implemented,
+    owner: T.PrivacyQualification,
+    authority:
+      "SettingsStore.getSessionAnalysisAgreed (device-scoped, latched)",
+    producer: "createSessionAnalysisConsentGate in daemon-root",
+    model: "sessionAnalysisAgreed boolean in the daemon settings store",
+    transport: "in-process",
+    authorization:
+      "record-consent control command over the owner-only control socket",
+    primaryConsumers: "collector start in daemon-root",
+    failureRecovery:
+      "collectors stay stopped until agreement; consent reconcile re-runs on record",
+    performanceBound: UNDECLARED,
+    diagnostics: "closedloop status consent.sessionAnalysisAgreed",
+    realSurfaceProof: DaemonScenario.PrivacyParseGate,
+    sources: [
+      "apps/desktop/src/main/onboarding/session-analysis-consent-gate.ts",
+      "apps/desktop/src/daemon/daemon-control-handlers.ts",
+    ],
+  },
+  {
+    id: "identity.device-code-login",
+    category: C.Identity,
+    status: ClaimStatus.Implemented,
+    owner: T.OnboardingQualification,
+    authority:
+      "device-onboarding request, approval and exchange in apps/api/app/desktop/device-onboarding",
+    producer: "daemon-login device-code flow",
+    model: "device request with user code, expiry and polling interval",
+    transport: "HTTPS to the API origin; browser approval on any machine",
+    authorization: "server binds the approving user and active organization",
+    primaryConsumers: "DaemonSessionRuntime credentials",
+    failureRecovery:
+      "denial, expiry, cancellation and retryable poll failures end or retry the run",
+    performanceBound:
+      "poll request timeout 10 s; poll interval floor 1 s; server expiry",
+    diagnostics: "terminal output, then closedloop status signIn",
+    realSurfaceProof: DaemonScenario.OnboardingBrowserless,
+    sources: [
+      "apps/desktop/src/daemon/daemon-login.ts",
+      "packages/api/src/types/onboarding.ts",
+    ],
+  },
+  {
+    id: "identity.daemon-client-context",
+    category: C.Identity,
+    status: ClaimStatus.NotImplemented,
+    owner: T.DeviceRequestContext,
+    authority:
+      "device-onboarding service in apps/api/app/desktop/device-onboarding (no client-kind input at HEAD)",
+    producer: "daemon-login",
+    model:
+      "optional validated client context on the shared onboarding contract",
+    transport: "device-onboarding start, lookup, approval and exchange",
+    authorization:
+      "unchanged server membership binding; context grants nothing",
+    primaryConsumers: "browser approval surface and onboarding completion",
+    failureRecovery: "missing or unknown context follows Desktop behavior",
+    performanceBound: UNDECLARED,
+    diagnostics: UNDECLARED,
+    realSurfaceProof: DaemonScenario.OnboardingAccountBranches,
+    sources: [
+      "packages/api/src/types/onboarding.ts",
+      "apps/desktop/src/daemon/daemon-login.ts",
+    ],
+  },
+  {
+    id: "identity.account-org-continuation",
+    category: C.Identity,
+    status: ClaimStatus.NotImplemented,
+    owner: T.AccountOrgContinuation,
+    authority: "existing Clerk sign-up and organization membership operations",
+    producer:
+      "apps/app desktop connect pages and the guided onboarding dialog host",
+    model:
+      "non-secret pending device request carried through account and org tasks",
+    transport: "browser navigation",
+    authorization: "membership authority; no email-domain inference",
+    primaryConsumers: "device approval",
+    failureRecovery:
+      "the unscoped apps/app connect page links to / without the request at HEAD",
+    performanceBound: UNDECLARED,
+    diagnostics: UNDECLARED,
+    realSurfaceProof: DaemonScenario.OnboardingAccountBranches,
+    sources: [
+      "packages/auth/components/sign-up.tsx",
+      "packages/app/onboarding/lib/desktop-authorize-consent-path.ts",
+      "packages/app/onboarding/lib/first-user-setup-gate.ts",
+    ],
+  },
+  {
+    id: "identity.persistent-web-completion",
+    category: C.Identity,
+    status: ClaimStatus.NotImplemented,
+    owner: T.OnboardingCompletion,
+    authority:
+      "server guided-onboarding snapshot in apps/api/app/onboarding/guided",
+    producer: "daemon consent and setup acknowledgement",
+    model: "per-user daemon-setup and explicit-choice completion facts",
+    transport: "HTTPS to the API origin",
+    authorization: "authenticated user and organization; never another device",
+    primaryConsumers: "first-user setup gate on the ordinary workspace",
+    failureRecovery:
+      "gate requires desktopAppDownloaded plus syncPolicy at HEAD",
+    performanceBound: UNDECLARED,
+    diagnostics: UNDECLARED,
+    realSurfaceProof: DaemonScenario.OnboardingDurableAccess,
+    sources: [
+      "packages/app/onboarding/lib/first-user-setup-gate.ts",
+      "packages/api/src/types/onboarding-completion.ts",
+      "apps/desktop/src/daemon/cli/cli-consent.ts",
+    ],
+  },
+  {
+    id: "identity.keychain-credentials",
+    category: C.Identity,
+    status: ClaimStatus.Implemented,
+    owner: T.LifecycleQualification,
+    authority: "daemon keychain safe storage (service ai.closedloop.daemon)",
+    producer: "macOS security CLI or Linux secret-tool backend",
+    model:
+      "store encryption key in the OS keychain; encrypted session store on disk",
+    transport: "local keychain command",
+    authorization: "the signed-in OS user's keychain",
+    primaryConsumers: "DaemonSessionRuntime and daemon stores",
+    failureRecovery:
+      "KeychainUnavailableError; whether every caller refuses a plaintext fallback is unverified",
+    performanceBound: UNDECLARED,
+    diagnostics: STATUS_AND_LOGS,
+    realSurfaceProof: DaemonScenario.LifecycleLocalFailures,
+    sources: [
+      "apps/desktop/src/daemon/keychain/keychain-safe-storage.ts",
+      "apps/desktop/src/daemon/keychain/macos-keychain-backend.ts",
+      "apps/desktop/src/daemon/keychain/linux-secret-tool-backend.ts",
+    ],
+  },
+  {
+    id: "identity.device-key-pop",
+    category: C.Identity,
+    status: ClaimStatus.Implemented,
+    owner: T.OnboardingQualification,
+    authority: "DaemonDeviceIdentity",
+    producer: "signing key in the daemon signing-key store",
+    model: "gateway id and proof-of-possession signer",
+    transport: "signed API requests",
+    authorization: "identity rotated on logout",
+    primaryConsumers: "DaemonSessionRuntime",
+    failureRecovery: "identity reload on reload-session",
+    performanceBound: UNDECLARED,
+    diagnostics: STATUS_AND_LOGS,
+    realSurfaceProof: DaemonScenario.OnboardingFailures,
+    sources: [
+      "apps/desktop/src/daemon/daemon-device-identity.ts",
+      "apps/desktop/src/daemon/daemon-logout.ts",
+    ],
+  },
+  {
+    id: "sync.session-component-invocation-lanes",
+    category: C.Sync,
+    status: ClaimStatus.Implemented,
+    owner: T.ParityQualification,
+    authority: "shared Desktop sync lane composition",
+    producer: "composeDaemonLanes",
+    model: "session, component-inventory and invocation-parts payloads",
+    transport: "HTTPS to the API origin under the compute target",
+    authorization: "organization-bound sync consent and signed-in identity",
+    primaryConsumers: "cloud session and component projections",
+    failureRecovery: "lane retry and backfill; lane activity recorded",
+    performanceBound: UNDECLARED,
+    diagnostics: "closedloop status sessionSync and lanes",
+    realSurfaceProof: DaemonScenario.ParityCloudPayloads,
+    sources: [
+      "apps/desktop/src/daemon/daemon-cloud.ts",
+      "apps/desktop/src/main/agent-sync/desktop-sync-lane-deps.ts",
+      "apps/desktop/test/daemon-desktop-sync-parity.test.ts",
+    ],
+  },
+  {
+    id: "sync.transcript-lane",
+    category: C.Sync,
+    status: ClaimStatus.Implemented,
+    owner: T.ParityQualification,
+    authority: "dataSyncLevelAllowsTranscripts (Full only)",
+    producer: "transcript sync service started by daemon-cloud",
+    model: "transcript file deltas",
+    transport: "HTTPS to cloud storage through the API",
+    authorization: "Full level with organization-bound consent",
+    primaryConsumers: "cloud transcript archive",
+    failureRecovery: UNDECLARED,
+    performanceBound: UNDECLARED,
+    diagnostics: "closedloop status transcriptSync",
+    realSurfaceProof: DaemonScenario.ParityCloudPayloads,
+    sources: [
+      "apps/desktop/src/daemon/daemon-cloud.ts",
+      "apps/desktop/src/main/transcript-sync/transcript-sync-service.ts",
+      "packages/api/src/types/data-sync-level.ts",
+    ],
+  },
+  {
+    id: "sync.org-bound-consent",
+    category: C.Sync,
+    status: ClaimStatus.Implemented,
+    owner: T.PrivacyQualification,
+    authority:
+      "SettingsStore sync consent record (tier plus organization binding)",
+    producer: "closedloop consent -> record-consent -> lanes.applyConsent",
+    model: "DataSyncLevel Full, Redacted, Metadata or Off",
+    transport: "owner-only local control socket",
+    authorization: "record-consent with a level requires a signed-in identity",
+    primaryConsumers: "sync lane gates and transcript sync",
+    failureRecovery:
+      "not_signed_in error; level re-requestable after an organization change",
+    performanceBound: "control request timeout 30 s",
+    diagnostics: "closedloop status consent",
+    realSurfaceProof: DaemonScenario.PrivacyLevelTransitions,
+    sources: [
+      "apps/desktop/src/daemon/cli/cli-consent.ts",
+      "apps/desktop/src/daemon/daemon-control-handlers.ts",
+      "apps/desktop/src/daemon/daemon-control-client.ts",
+      "apps/desktop/src/shared/sync-consent.ts",
+    ],
+  },
+  {
+    id: "hook.claude-live-capture",
+    category: C.Hook,
+    status: ClaimStatus.NotImplemented,
+    owner: T.ClaudeHookLifecycle,
+    authority:
+      "agent-monitor hooks lifecycle behind CLAUDE_LIVE_HOOK_ENABLED (false at HEAD)",
+    producer: "Desktop agent-monitor-hooks adapter only; no daemon adapter",
+    model: "Claude settings.json hook entries running hook-handler.js",
+    transport: "loopback hook listener",
+    authorization: "local user files",
+    primaryConsumers:
+      "hook listener (drops Claude payloads while the constant is false)",
+    failureRecovery: "setter returns ok:false; boot repair logs the error",
+    performanceBound: UNDECLARED,
+    diagnostics: "Desktop gateway log",
+    realSurfaceProof: DaemonScenario.ParityHarnessEvents,
+    sources: [
+      "apps/desktop/src/main/agent-monitor/agent-monitor-hooks-core.ts",
+      "apps/desktop/src/main/agent-monitor/agent-monitor-hooks.ts",
+      "apps/desktop/src/main/dashboard/agent-capture-receivers.ts",
+    ],
+  },
+  {
+    id: "hook.daemon-local-controls",
+    category: C.Hook,
+    status: ClaimStatus.NotImplemented,
+    owner: T.LocalControls,
+    authority:
+      "daemon control protocol (status, record-consent, pause, resume, reload-session, shutdown at HEAD)",
+    producer: "closedloop CLI dispatcher",
+    model: "typed control request and status reply",
+    transport: "owner-only local control socket",
+    authorization: "local socket trust",
+    primaryConsumers: "customer terminal",
+    failureRecovery:
+      "invalid_request, not_signed_in and command_failed replies",
+    performanceBound: "control line limit 256 KiB; request timeout 30 s",
+    diagnostics: "closedloop status",
+    realSurfaceProof: DaemonScenario.ParityLocalControls,
+    sources: [
+      "apps/desktop/src/daemon/daemon-control-protocol.ts",
+      "apps/desktop/src/daemon/daemon-control-handlers.ts",
+      "apps/desktop/src/daemon/cli/cli-run.ts",
+    ],
+  },
+  {
+    id: "telemetry.codex-otel-config",
+    category: C.Telemetry,
+    status: ClaimStatus.NotImplemented,
+    owner: T.CodexOtelReconcile,
+    authority: "codex-otel-config-core owned block",
+    producer: "Mesh reconcile when given a receiver state; daemon passes null",
+    model: "OTLP exporter block in CODEX_HOME/config.toml",
+    transport: "OTLP/HTTP to the loopback receiver",
+    authorization: "local user files",
+    primaryConsumers: "shared OTLP receiver Codex callback",
+    failureRecovery: "warnings logged by reconcile",
+    performanceBound: UNDECLARED,
+    diagnostics: "closedloop logs",
+    realSurfaceProof: DaemonScenario.ParityHarnessEvents,
+    sources: [
+      "apps/desktop/src/main/telemetry/codex-otel-config-core.ts",
+      "apps/desktop/src/daemon/daemon-root.ts",
+      "apps/desktop/src/main/telemetry/otlp-http-receiver.ts",
+    ],
+  },
+  {
+    id: "telemetry.claude-code-otel-receiver",
+    category: C.Telemetry,
+    status: ClaimStatus.Implemented,
+    owner: T.ParityQualification,
+    authority:
+      "claudeCaptureGate: internal claudeCodeOtelCapture flag (default off) and collectClaudeEnabled",
+    producer: "shared OTLP receiver in agent-capture-receivers",
+    model: "claude_code_* signal rows",
+    transport: "OTLP/HTTP on 127.0.0.1",
+    authorization: "loopback only",
+    primaryConsumers: "local store",
+    failureRecovery: "bind failure logged; backpressure drops recorded",
+    performanceBound: UNDECLARED,
+    diagnostics: "closedloop logs",
+    realSurfaceProof: DaemonScenario.ParityHarnessEvents,
+    sources: [
+      "apps/desktop/src/main/dashboard/agent-capture-receivers.ts",
+      "apps/desktop/src/main/telemetry/otlp-receiver-wiring.ts",
+      "apps/desktop/src/shared/claude-code-otel-capture-flag.ts",
+    ],
+  },
+  {
+    id: "telemetry.daemon-operational",
+    category: C.Telemetry,
+    status: ClaimStatus.Partial,
+    owner: T.SetupReadiness,
+    authority: "daemon-telemetry router",
+    producer: "startDaemonTelemetry and the app OTel runtime",
+    model: "sync batch events, app exceptions and analytics",
+    transport: "API OTLP telemetry transport",
+    authorization: "policy-governed operational diagnostics",
+    primaryConsumers: "Closedloop operations",
+    failureRecovery: "best-effort export",
+    performanceBound: "flush timeout 2 s on stop",
+    diagnostics: "no setup-stage completion or failure events at HEAD",
+    realSurfaceProof: DaemonScenario.LifecycleInterruptedSetup,
+    sources: [
+      "apps/desktop/src/daemon/daemon-telemetry.ts",
+      "apps/desktop/src/main/telemetry/app-otel-runtime.ts",
+    ],
+  },
+  {
+    id: "mesh.account-controller",
+    category: C.Mesh,
+    status: ClaimStatus.Implemented,
+    owner: T.ParityQualification,
+    authority: "shared session-mesh composition",
+    producer: "createAccountSessionMeshController in daemon-root",
+    model: "Mesh registration, presence, messages and wake",
+    transport: "Mesh hook events from the capture core; cloud Mesh requests",
+    authorization: "signed-in account and Mesh local token",
+    primaryConsumers: "harness sessions through hooks and the Mesh CLI tool",
+    failureRecovery:
+      "controller stops on shutdown; hook reconcile failures logged",
+    performanceBound: UNDECLARED,
+    diagnostics: "closedloop logs",
+    realSurfaceProof: DaemonScenario.ParityMeshMcp,
+    sources: [
+      "apps/desktop/src/main/session-mesh/session-mesh-composition.ts",
+      "apps/desktop/src/daemon/daemon-root.ts",
+      "apps/desktop/src/daemon/daemon-capture.ts",
+    ],
+  },
+  {
+    id: "mcp.registration",
+    category: C.Mcp,
+    status: ClaimStatus.Implemented,
+    owner: T.ParityQualification,
+    authority: "registerClosedloopMcp",
+    producer: "closedloop setup MCP step and closedloop mcp install",
+    model: "closedloop server entry with the MCP URL only",
+    transport: "harness CLI mcp add or JSON config merge",
+    authorization: "each client runs its own OAuth; no credential written",
+    primaryConsumers: "Claude, Codex, Cursor, OpenCode and Copilot CLI",
+    failureRecovery: "attempts every harness; existing entries left unchanged",
+    performanceBound: UNDECLARED,
+    diagnostics: "closedloop mcp status",
+    realSurfaceProof: DaemonScenario.ParityMeshMcp,
+    sources: [
+      "apps/desktop/src/daemon/mcp/closedloop-mcp-registration.ts",
+      "apps/desktop/src/daemon/cli/cli-mcp.ts",
+    ],
+  },
+  {
+    id: "lifecycle.service-manager",
+    category: C.Lifecycle,
+    status: ClaimStatus.Implemented,
+    owner: T.LifecycleQualification,
+    authority: "resolveServiceManager",
+    producer: "Homebrew services, launchd LaunchAgent or systemd --user",
+    model: "per-user service running closedloop daemon",
+    transport: "service manager commands",
+    authorization: "the signed-in OS user",
+    primaryConsumers: "closedloop setup ensureRunning",
+    failureRecovery:
+      "Homebrew service restarts after failure, not after a clean stop",
+    performanceBound: "Homebrew service throttle and restart delay 30 s",
+    diagnostics: STATUS_AND_LOGS,
+    realSurfaceProof: DaemonScenario.LifecycleService,
+    sources: [
+      "apps/desktop/src/daemon/service/resolve-service-manager.ts",
+      "apps/desktop/packaging/homebrew/closedloop.rb.template",
+    ],
+  },
+  {
+    id: "lifecycle.upgrade-detection",
+    category: C.Lifecycle,
+    status: ClaimStatus.Implemented,
+    owner: T.LifecycleQualification,
+    authority: "watchHomebrewInstall",
+    producer: "daemon install watch",
+    model: "Homebrew opt symlink and executing Node binary",
+    transport: "filesystem watch",
+    authorization: "local",
+    primaryConsumers: "daemon-main restart-required exit",
+    failureRecovery: "service manager restarts the daemon on the new version",
+    performanceBound: UNDECLARED,
+    diagnostics: "closedloop logs",
+    realSurfaceProof: DaemonScenario.LifecycleUpgrade,
+    sources: [
+      "apps/desktop/src/daemon/cli/daemon-install-watch.ts",
+      "apps/desktop/src/daemon/daemon-main.ts",
+    ],
+  },
+  {
+    id: "lifecycle.exclusive-ownership",
+    category: C.Lifecycle,
+    status: ClaimStatus.Implemented,
+    owner: T.LifecycleQualification,
+    authority: "cross-process instance lock",
+    producer: "acquireInstanceLock in daemon-root",
+    model: "lock record naming the Desktop or daemon holder",
+    transport: "local lock file",
+    authorization: "local",
+    primaryConsumers: "daemon start and the setup Session Mesh step",
+    failureRecovery: "daemon start returns held; setup reports the holder",
+    performanceBound: UNDECLARED,
+    diagnostics: "terminal output",
+    realSurfaceProof: DaemonScenario.LifecycleLocalFailures,
+    sources: [
+      "apps/desktop/src/main/lifecycle/cross-process-instance-lock.ts",
+      "apps/desktop/src/daemon/daemon-root.ts",
+      "apps/desktop/src/daemon/daemon-paths.ts",
+    ],
+  },
+  {
+    id: "lifecycle.pause-resume",
+    category: C.Lifecycle,
+    status: ClaimStatus.Implemented,
+    owner: T.LifecycleQualification,
+    authority: "daemon control handlers and pause marker",
+    producer: "closedloop pause and resume",
+    model: "importPaused, collection hold, cloud connection and pause marker",
+    transport: "owner-only local control socket",
+    authorization: "local socket trust",
+    primaryConsumers: "capture core and sync lanes",
+    failureRecovery: "restart and successful login resume a paused daemon",
+    performanceBound: "control request timeout 30 s",
+    diagnostics: "closedloop status capture.importPaused",
+    realSurfaceProof: DaemonScenario.LifecyclePauseResume,
+    sources: [
+      "apps/desktop/src/daemon/daemon-control-handlers.ts",
+      "apps/desktop/src/daemon/daemon-pause-marker.ts",
+    ],
+  },
+  {
+    id: "lifecycle.setup-readiness",
+    category: C.Lifecycle,
+    status: ClaimStatus.Partial,
+    owner: T.SetupReadiness,
+    authority: "runSetupCommand",
+    producer: "login, consent, Session Mesh step, MCP step, ensureRunning",
+    model: "staged setup with first-failure stop",
+    transport: "terminal and local control socket",
+    authorization: "device-code identity and recorded consent",
+    primaryConsumers: "customer terminal",
+    failureRecovery:
+      "stops at the first failed step; rerun resumes recorded answers",
+    performanceBound: UNDECLARED,
+    diagnostics:
+      "setup prints completion after ensureRunning without an integration inventory",
+    realSurfaceProof: DaemonScenario.LifecycleInterruptedSetup,
+    sources: [
+      "apps/desktop/src/daemon/cli/cli-setup.ts",
+      "apps/desktop/src/daemon/cli/cli-setup-steps.ts",
+      "apps/desktop/src/daemon/daemon-status.ts",
+    ],
+  },
+  {
+    id: "lifecycle.bootstrap-entry",
+    category: C.Lifecycle,
+    status: ClaimStatus.NotImplemented,
+    owner: T.Bootstrap,
+    authority: "existing Homebrew formula",
+    producer: "none at HEAD",
+    model: "first-party bootstrap that hands off to closedloop setup",
+    transport: "HTTPS-hosted script",
+    authorization: "never consumes piped input as consent",
+    primaryConsumers: "new customers",
+    failureRecovery: UNDECLARED,
+    performanceBound: UNDECLARED,
+    diagnostics: UNDECLARED,
+    realSurfaceProof: DaemonScenario.OnboardingInstall,
+    sources: [
+      "apps/desktop/packaging/homebrew/closedloop.rb.template",
+      "apps/web/content/docs/workflows/closedloop-cli.mdx",
+    ],
+  },
+  {
+    id: "lifecycle.release-candidate",
+    category: C.Lifecycle,
+    status: ClaimStatus.Partial,
+    owner: T.ReleaseCandidate,
+    authority: "closedloop release workflows",
+    producer: "package-closedloop-cli staging and closure check",
+    model: "one tarball with darwin/linux arm64/x64 glibc native prebuilds",
+    transport: "GitHub release plus Homebrew tap",
+    authorization: "separated build and privileged publish workflows",
+    primaryConsumers: "Homebrew formula",
+    failureRecovery: UNDECLARED,
+    performanceBound: UNDECLARED,
+    diagnostics: "formula test checks --version only",
+    realSurfaceProof: DaemonScenario.ReleaseSmoke,
+    sources: [
+      "apps/desktop/scripts/package-closedloop-cli.mjs",
+      "apps/desktop/scripts/closedloop-cli-closure.mjs",
+      ".github/workflows/closedloop-release-publish.yml",
+    ],
+  },
+];

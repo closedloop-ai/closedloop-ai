@@ -14,10 +14,6 @@ import { DashboardTourAnchor } from "../dashboard-tour-anchors";
 import { InsightsOverviewDashboard } from "../insights-overview-dashboard";
 import { withDashboardQueryClient } from "./dashboard-query-client";
 
-// The anchors under test are emitted by the shell itself, not by a row body, so
-// the heavy row renderer and sessions table are stubbed exactly as the sibling
-// orchestration suite stubs them — every `data-tour` asserted below still comes
-// from the production `InsightsOverviewDashboard`.
 const hooks = vi.hoisted(() => ({
   useDeliveryInsights: vi.fn(),
   useUtilizationInsights: vi.fn(),
@@ -25,11 +21,6 @@ const hooks = vi.hoisted(() => ({
   useAgentSessions: vi.fn(),
 }));
 
-// `importOriginal` so every OTHER export of this module — `insightsKeys` and
-// the scoped-retry hook the dashboard calls — survives the mock. A factory that
-// enumerates only the three section hooks replaces the module wholesale, so the
-// next export added there breaks this file with a mock error that says nothing
-// about the change that caused it (ISS-10486 review).
 vi.mock("@repo/app/insights/hooks/use-insights", async (importOriginal) => ({
   ...(await importOriginal<
     typeof import("@repo/app/insights/hooks/use-insights")
@@ -57,8 +48,6 @@ const agents = {
   kpis: [],
   charts: { modelUsageOverTime: emptySeries, modelBreakdown: [] },
 };
-// The cloud Insights API omits the activity heatmap today, which is what makes
-// `recentSessionsAnchor` fall back to the stats row.
 const utilizationWithoutHeatmap = {
   kpis: [],
   charts: { eventActivity: emptySeries },
@@ -71,12 +60,6 @@ const utilizationWithHeatmap = {
   },
 };
 
-// The six anchors the ISS-8351 tour rings. Web mounts the tour as of PLN-1875
-// Step 8 (`DashboardTourHost` renders `Tour` for a settled v2 reader), and
-// `dashboard-tour-steps.ts` defines a beat for all six — so these are the
-// elements the spotlight lands on, not inert selectors. What this suite pins is
-// WHICH element carries each anchor; the step set itself is
-// `dashboard-tour-host.test.tsx`.
 const EXPECTED_ANCHORS = [
   DashboardTourAnchor.Stats,
   DashboardTourAnchor.Impact,
@@ -86,13 +69,10 @@ const EXPECTED_ANCHORS = [
   DashboardTourAnchor.Prs,
 ] as const;
 
-/** What `RecentSessions` puts on screen in place of the table on a failed read. */
 const SESSIONS_ERROR_COPY = "Recent sessions are temporarily unavailable.";
 
-/** The empty branch's heading — an independent literal, not read off the shell. */
 const EMPTY_STATE_TITLE = "No agent sessions yet";
 
-/** A stand-in for whatever control the route hands down; the label is arbitrary. */
 const EMPTY_ACTION_LABEL = "Connect something";
 
 describe("InsightsOverviewDashboard tour anchors", () => {
@@ -121,11 +101,6 @@ describe("InsightsOverviewDashboard tour anchors", () => {
     }
   });
 
-  // Both `recentSessionsAnchor` branches, because the row Recent Sessions hangs
-  // under is resolved at runtime: `activity` while the heatmap exists (or
-  // Utilization is still loading), `stats` otherwise. Anchoring `sessions` on
-  // either row would therefore lose the anchor in the other branch, so each case
-  // asserts WHICH row carries it rather than only that it exists somewhere.
   it("anchors recent sessions under the activity row when the heatmap is present", () => {
     hooks.useUtilizationInsights.mockReturnValue(
       succeeded(utilizationWithHeatmap)
@@ -137,11 +112,6 @@ describe("InsightsOverviewDashboard tour anchors", () => {
     expect(siblingSessionsAnchor(DashboardTourAnchor.Stats)).toBeNull();
   });
 
-  // Each of the six beats must ring its own section. The row anchor used to be
-  // the keyed block, which made the impact card and the session table its
-  // CHILDREN — so `stats` measured all three, steps 2 and 4 re-lit what step 1
-  // had already lit, and the resulting hole was tall enough that the scrim
-  // (an outset box-shadow around it) dimmed almost nothing.
   it("rings the metrics row alone, not the cards stacked beneath it", () => {
     renderDashboard();
 
@@ -167,18 +137,11 @@ describe("InsightsOverviewDashboard tour anchors", () => {
   });
 
   it("withholds the recent-sessions anchor when that read failed, and keeps every other one", () => {
-    // The beat behind this anchor promises the reader the full story of any
-    // session; a failed read draws an error treatment where the table would be.
-    // `resolveDashboardTourSteps` consults nothing but the DOM, so withholding
-    // the anchor is what drops that one step — and the reason the content-state
-    // report can call this page READY instead of cancelling the run over it.
     hooks.useAgentSessions.mockReturnValue(failed());
 
     renderDashboard();
 
     expect(anchorElement(DashboardTourAnchor.Sessions)).toBeNull();
-    // The card itself still renders, so this is the anchor being withheld and
-    // not the whole block disappearing.
     expect(document.body.textContent).toContain(SESSIONS_ERROR_COPY);
     expect(anchorElement(DashboardTourAnchor.Stats)).not.toBeNull();
     expect(anchorElement(DashboardTourAnchor.Impact)).not.toBeNull();
@@ -187,34 +150,20 @@ describe("InsightsOverviewDashboard tour anchors", () => {
   });
 
   it("anchors the empty state so a zero-session org has something to ring", () => {
-    // ISS-9727. The empty branch REPLACES the body, so a brand-new org used to
-    // be the one page the tour could measure nothing on — and the tour host,
-    // reading a page with no anchor, ended the run without ever opening it. The
-    // cohort onboarding exists for was the cohort it never reached.
     hooks.useAgentSessions.mockReturnValue(succeeded({ total: 0, items: [] }));
 
     renderDashboard();
 
     expect(anchorElement(DashboardTourAnchor.GettingStarted)).not.toBeNull();
-    // It IS the empty state and not an inert wrapper elsewhere on the page: the
-    // copy the reader sees is inside the ringed element, which is what the
-    // spotlight will actually cut a hole around.
     expect(
       anchorElement(DashboardTourAnchor.GettingStarted)?.textContent
     ).toContain(EMPTY_STATE_TITLE);
-    // And the canonical six are gone with the body, so the reduced run is the
-    // only one this page could have opened.
     for (const anchor of EXPECTED_ANCHORS) {
       expect(anchorElement(anchor)).toBeNull();
     }
   });
 
   it("puts the surface's own action inside the ringed empty state", () => {
-    // ISS-9727: the beat that rings this anchor asks the reader to download
-    // Desktop (PLN-2216 R5), so the control that does it has to be INSIDE the
-    // hole the spotlight cuts — a control the scrim dims is a beat asking for
-    // something the reader cannot reach. The route supplies the node; what this
-    // pins is that the dashboard renders it, and renders it there.
     hooks.useAgentSessions.mockReturnValue(succeeded({ total: 0, items: [] }));
 
     renderDashboard(<button type="button">{EMPTY_ACTION_LABEL}</button>);
@@ -226,18 +175,6 @@ describe("InsightsOverviewDashboard tour anchors", () => {
   });
 
   it("emits no action SLOT at all when the surface supplies none", () => {
-    // The sibling, and the ISS-7866 shape this must preserve: a surface with no
-    // honest destination gets the ask alone rather than a control that goes
-    // nowhere. Without this, the case above passes for a dashboard that renders
-    // some button of its own.
-    //
-    // THE SLOT, not just the control inside it, and that distinction is the bug
-    // this pins. `EmptyState` keys its action slot on the PROP being truthy, and
-    // a React element is truthy however it renders — so a caller that gated by
-    // passing a component which returns `null` still emitted an `EmptyContent`
-    // node, and `Empty`'s `gap-6` put visible space under the description for
-    // every reader the program has not enrolled. Asserting only "no button"
-    // stays green through exactly that leak, because the leaked node is empty.
     hooks.useAgentSessions.mockReturnValue(succeeded({ total: 0, items: [] }));
 
     renderDashboard();
@@ -248,11 +185,6 @@ describe("InsightsOverviewDashboard tour anchors", () => {
   });
 
   it("emits no getting-started anchor on a dashboard that drew its rows", () => {
-    // The sibling of the case above, and what stops it being satisfied by an
-    // anchor emitted unconditionally. A drawn dashboard that also carried this
-    // anchor would let the reduced beat ring a page full of data — and, since
-    // `querySelector` takes whichever comes first in document order, could
-    // shadow a real row's anchor.
     renderDashboard();
 
     expect(anchorElement(DashboardTourAnchor.GettingStarted)).toBeNull();
@@ -262,7 +194,6 @@ describe("InsightsOverviewDashboard tour anchors", () => {
 
 function succeeded(data: unknown) {
   return {
-    // ISS-10414: settled AND answering for the key that was asked for.
     isPlaceholderData: false,
     isSuccess: true,
     isError: false,
@@ -286,16 +217,6 @@ function anchorElement(anchor: DashboardTourAnchor) {
   return document.querySelector(`[data-tour="${anchor}"]`);
 }
 
-/**
- * The recent-sessions anchor in the same row BLOCK as the named row's anchor.
- *
- * A sibling, not a descendant, since PLN-1875 Step 8 moved the row anchor onto
- * a child that wraps only the row itself: nesting the sessions table inside the
- * row's own anchor made the `stats` spotlight measure both at once, so a beat
- * about the headline metrics lit the session list too. The positional contract
- * the two cases below pin is unchanged — WHICH row the table hangs under — so
- * only how it is addressed moved.
- */
 function siblingSessionsAnchor(row: DashboardTourAnchor): Element | null {
   const block = document.querySelector(`[data-tour="${row}"]`)?.parentElement;
   if (!block) {

@@ -83,10 +83,7 @@ describe("DesktopConnectApproval error feedback", () => {
     renderPending();
     clickApprove();
 
-    // The shared default-error toast is suppressed for this mutation, so the
-    // component must surface its own feedback for transient errors.
     expect(mockToastError).toHaveBeenCalledTimes(1);
-    // The request stays approvable.
     expect(
       screen.getByRole("button", { name: APPROVE_BUTTON })
     ).toBeInTheDocument();
@@ -98,9 +95,6 @@ describe("DesktopConnectApproval error feedback", () => {
     clickApprove();
 
     expect(screen.getByText("Desktop connected")).toBeInTheDocument();
-    // ISS-10412: this case only asserted that the link EXISTED, which is how it
-    // stayed green for the whole life of a button pointing at a scheme no
-    // desktop build registers. The destination is the contract.
     expect(
       screen.getByRole("link", { name: RETURN_TO_DESKTOP })
     ).toHaveAttribute("href", DESKTOP_DEEP_LINK_URL);

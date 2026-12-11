@@ -44,8 +44,6 @@ vi.mock(
       await import("@/__tests__/support/lib/operation-receipt-route.test-mocks")
     ).failingReceiptWriterMock(await importOriginal())
 );
-// Clerk is the system of record for the invitation and for the caller's role;
-// these cases are about the receipt that follows a send.
 vi.mock("@/lib/auth/clerk-service", () => ({
   clerkService: {
     createOrganizationInvitation: clerk.createOrganizationInvitation,
@@ -62,11 +60,6 @@ const INVITATIONS_ROUTE = "/organizations/invitations";
 const NO_PARAMS = receiptRouteParams({});
 const INVITE_BODY = { emailAddresses: ["teammate@example.com"] };
 
-/**
- * ISS-12552: an API-key invitation send that
- * invited someone records one fail-open organization receipt after the Clerk
- * calls.
- */
 describe.skipIf(!keys().DATABASE_URL)("ISS-12552 invitation receipts", () => {
   beforeEach(() => {
     clerk.createOrganizationInvitation.mockReset();

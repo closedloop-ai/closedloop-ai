@@ -30,11 +30,6 @@ import {
 
 const PAGE_SIZE = 25;
 
-/**
- * Bounded Desktop Insights surface. Local full-history aggregate scans can
- * block the Electron renderer on large histories, so this view starts with a
- * paged list-only query and keeps aggregate analysis out of the click path.
- */
 export function DesktopInsightsBoundedView() {
   const sessionMeshEnabled = useFeatureFlagEnabled(
     SESSION_MESH_V1_FEATURE_FLAG_KEY
@@ -62,11 +57,6 @@ export function DesktopInsightsBoundedView() {
     refetchAsUser(sessionsQuery.refetch).catch(() => undefined);
   };
 
-  // FEA-3989: one page subtitle (INSIGHTS_PAGE_DESCRIPTION) instead of a
-  // subtitle plus a card heading plus a card paragraph all restating "recent
-  // synced session activity". The Refresh control moves to the PageShell header;
-  // the sessions list + pagination render directly as PageShell children so the
-  // shell owns the 24px vertical rhythm (no competing space-y wrapper).
   return (
     <PageShell
       actions={
@@ -103,11 +93,6 @@ export function DesktopInsightsBoundedView() {
               {from.toLocaleString()}-{to.toLocaleString()} of{" "}
               {total.toLocaleString()}
             </div>
-            {/* ISS-11412: the v2 pager stays mounted on a single page by
-                design, so a settled one-page (or empty) list shows it with
-                both boundaries locked. With no data yet (first load, a page
-                still loading, an error with nothing retained) `total` is only
-                the 0 default, and the pager stays out as it did before. */}
             {sessionsQuery.data ? (
               <TablePagination
                 className="justify-start sm:justify-end"

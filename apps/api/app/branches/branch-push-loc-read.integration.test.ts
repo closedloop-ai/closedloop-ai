@@ -28,20 +28,10 @@ function branchId(index: number): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-/**
- * Real Prisma/pg emission, not a handwritten equivalent of the read. The
- * isolated table carries the selected columns and production migration index;
- * it does not model foreign keys or test full-schema migration compatibility.
- * No planner switch forces an index and no machine-dependent timing is gated.
- */
 describe.skipIf(!process.env.DATABASE_URL)(
   "push LOC emitted-query plan",
   () => {
     beforeAll(async () => {
-      // The isolated schema, its table and its statistics are the FIXTURE's:
-      // creating a schema and ANALYZEing a table is owner work the ISS-5978
-      // role split took off the runtime role. `pool` below — the connection the
-      // read under test actually emits on — stays on DATABASE_URL.
       control = new pg.Client({
         connectionString: requireFixtureDatabaseUrl(
           "the push-LOC plan fixture schema"
@@ -49,13 +39,6 @@ describe.skipIf(!process.env.DATABASE_URL)(
       });
       await control.connect();
       await control.query(`CREATE SCHEMA "${schema}"`);
-      // `pool` below reads this schema as the RUNTIME role, through the PGSCHEMA
-      // stub at the end of this block. `CREATE SCHEMA` grants USAGE to nobody
-      // but its owner, and ALTER DEFAULT PRIVILEGES cannot carry schema USAGE at
-      // all — it covers tables, sequences, functions and types — so under the
-      // ISS-5978 split the read could not resolve the table, let alone select
-      // from it. Granted to PUBLIC because the fixture does not know the runtime
-      // role's name, and this schema is the test's own: `afterAll` DROPs it.
       await control.query(`GRANT USAGE ON SCHEMA "${schema}" TO PUBLIC`);
       await control.query(`SET search_path TO "${schema}"`);
       await control.query(`CREATE TABLE branch_activity_atoms (
@@ -67,11 +50,7 @@ describe.skipIf(!process.env.DATABASE_URL)(
       before_sha varchar(64), after_sha varchar(64),
       lines_added integer, lines_removed integer
     )`);
-      // Same reason as the schema USAGE above: the table is the migrator's, and
-      // the read under test arrives on the runtime role.
       await control.query("GRANT SELECT ON branch_activity_atoms TO PUBLIC");
-      // 1,000 branches, 300 pushes each: two requested branches are selective,
-      // whereas the normal 200-ID chunk covers 20% of this synthetic table.
       await control.query(
         `INSERT INTO branch_activity_atoms
       SELECT md5('id-' || n)::uuid, $1::uuid, md5('branch-' || (n % 1000))::uuid, 'push_loc',
@@ -157,8 +136,6 @@ describe.skipIf(!process.env.DATABASE_URL)(
     it("bounds a 200-ID cohort without claiming its plan is always indexed", async () => {
       const ids = Array.from({ length: 200 }, (_, index) => branchId(index));
       const { evidence, plan } = await explainRead(ids);
-      // A broad cohort may choose a sequential scan. Require the real global
-      // ordering and transport result, not one machine's cost-based scan choice.
       expect(plan).toContain("Limit");
       expect(plan).toMatch(GLOBAL_SORT);
       expect([...evidence.byBranchId.values()].flat()).toHaveLength(20_000);

@@ -1,4 +1,5 @@
 import {
+  ArtifactType,
   BranchFileCacheStatus,
   BranchHeadShaSource,
   type BranchPushSource,
@@ -16,15 +17,11 @@ import {
 import {
   branchCostEvidenceByteBudget,
   branchCostEvidenceFixedRowBytes,
-  branchCostEvidenceRowBudget,
 } from "@repo/api/src/types/branch-usage";
 import { GitHubPRState } from "@repo/api/src/types/github";
-import {
-  type ArtifactSubtype,
-  type ArtifactType,
-  GitHubInstallationStatus,
-} from "@repo/database";
+import { type ArtifactSubtype, GitHubInstallationStatus } from "@repo/database";
 import { type Mock, vi } from "vitest";
+import { z } from "zod";
 import { resolveMockPullRequestDetails } from "@/__tests__/fixtures/branch-pull-request-details";
 import {
   EMPTY_BRANCH_FILE_CHANGE_TOTALS_FIXTURE,
@@ -32,26 +29,22 @@ import {
   seedRowFileChanges,
 } from "@/__tests__/support/branches/branch-file-change-totals.test-helpers";
 import { branchServerPageMockRows } from "@/__tests__/support/branches/branch-server-page.test-mocks";
+import { withStoredListValues } from "@/__tests__/support/branches/canonical-projection.test-fixtures";
 import { mockPullRequestCommentProofRows } from "@/__tests__/support/branches/pull-request-comment-proof.test-mocks";
 import type { PersistedBranchActivityAtom } from "@/app/branches/branch-activity-evidence";
 import type { BranchDetailArtifactRow } from "@/app/branches/branch-read-service/persisted-row-read";
+import type { BranchStoredListValues } from "@/app/branches/branch-read-service/stored-list-values";
+import {
+  activityAttributionAnswer,
+  isActivityAttributionStatement,
+} from "./activity-attribution-mock";
 import {
   makePushSessionLink as buildPushSessionLink,
   makeSessionLink as buildSessionLink,
   makeSuccessfulReviewSessionLink as buildSuccessfulReviewSessionLink,
 } from "./branch-evidence-link.test-fixtures";
 
-// Shared canned fixtures + mock-DB builder for the branchReadService test suites.
-// Extracted from `branch-read-service.test.ts` (FEA-4270) so the focused
-// `branch-read-service.date-window.test.ts` sibling reuses the exact same
-// fixture wiring without duplicating it — and so the grandfathered main test
-// file shrinks back toward its ceiling. Pure fixtures only; no `vi.mock`/hoisted
-// module mocks (those stay per-suite because they are file-scoped and hoisted).
-
 export const branchId = "11111111-1111-4111-8111-111111111111";
-// FEA-4331 — a SECOND page branch for the multi-branch even-split cost tests: one
-// session links to both `branchId` and `branchIdB`, so its cost must split across
-// them (branch-read-service.cost.test.ts).
 export const branchIdB = "33333333-3333-4333-8333-333333333333";
 export const contributorUserId = "22222222-2222-7222-8222-222222222222";
 export const organizationId = "org-1";
@@ -75,8 +68,6 @@ export type MockPrDetail = {
   repository: { fullName: string; githubRepoId: string } | null;
   isCurrent: boolean;
   number: number;
-  // Nullable, like the column: a PR row nobody fetched carries no title, and
-  // ISS-8422 reads that absence as evidence the row observed nothing.
   title: string | null;
   htmlUrl: string;
   body: string;
@@ -96,16 +87,12 @@ export type MockPrDetail = {
   headRefName: string | null;
   headRefOid: string | null;
   headRepositoryFullName: string | null;
-  /** ISS-11752: PR authorship is branch-owner evidence on every branch read. */
   authorLogin: string | null;
   lastVerifiedAt: Date | null;
   lastRefreshAttemptAt: Date | null;
 };
 
-// The mock Prisma surface the branch reads touch. An explicit shape (rather than
-// an inferred one) keeps `ReturnType<typeof createMockDb>` portable across the
 // module boundary — the inferred `@vitest/spy` Mock type is not nameable in a
-// consuming file (TS2742).
 export type MockDb = {
   $queryRaw: Mock;
   artifact: { count: Mock; findMany: Mock; findFirst: Mock; updateMany: Mock };
@@ -128,6 +115,7 @@ export type MockDb = {
     updateMany: Mock;
   };
   repositoryDefaultObservationReceipt: { createMany: Mock };
+  sessionDetail: { findMany: Mock };
   user: { findMany: Mock };
   agentSessionActivitySegment: { findMany: Mock };
   agentSessionTokenEvent: { findMany: Mock; groupBy: Mock };
@@ -140,13 +128,6 @@ const branchCandidateRawResponses = new WeakMap<MockDb, unknown[][]>();
 
 export function createMockDb(): MockDb {
   const mockDb: MockDb = {
-    // FEA-4225: the by-id detail read gates on `branchHasLinkedSession`, a
-    // `$queryRaw` EXISTS that must return a row for a branch the test has already
-    // mocked as present via `artifact.findFirst`. Default to one eligibility row so
-    // every existing detail/trace/refresh test (which seeds a valid session link
-    // through `artifactLink.findMany`) stays eligible. List/facet/analytics tests
-    // override this per call with `mockResolvedValueOnce` (which takes precedence),
-    // and the FEA-4225 eligibility test asserts the zero-session path explicitly.
     $queryRaw: vi.fn(),
     artifact: {
       count: vi.fn(),
@@ -157,19 +138,11 @@ export function createMockDb(): MockDb {
     artifactLink: {
       findMany: vi.fn().mockResolvedValue([]),
     },
-    // ISS-10298: the branch reads fold file-cache LOC in SQL instead of loading
-    // per-file rows, so this answers from the branch rows the test already
-    // seeded on the artifact mocks. Returning a fixed `[]` instead would blank
-    // every fixture's LOC and quietly turn the LOC assertions across this suite
-    // into assertions about an empty cache.
     branchFileChange: {
       groupBy: vi.fn((args: unknown) =>
         seededFileChangeGroups(mockDb.artifact, args)
       ),
     },
-    // ISS-10009 part 2: the per-push LOC read. Defaults to NO captured pushes,
-    // the pre-capture state every pre-existing fixture here describes; seeding a
-    // push instead would silently move this suite's LOC assertions.
     branchActivityAtom: {
       findMany: vi.fn().mockResolvedValue([]),
     },
@@ -178,7 +151,9 @@ export function createMockDb(): MockDb {
     },
     branchDetail: {
       updateMany: vi.fn(),
-      findMany: vi.fn().mockResolvedValue([]),
+      findMany: vi.fn((args: unknown) =>
+        divisorLinkEndRows(args, ArtifactType.Branch)
+      ),
     },
     branchPushContribution: {
       findMany: vi.fn().mockResolvedValue([]),
@@ -218,15 +193,14 @@ export function createMockDb(): MockDb {
     repositoryDefaultObservationReceipt: {
       createMany: vi.fn().mockResolvedValue({ count: 1 }),
     },
-    // Owner attribution (FEA-3457): the batched, org-scoped display-name lookup.
-    // Defaults to no users so owner resolves to null unless a test seeds it.
+    sessionDetail: {
+      findMany: vi.fn((args: unknown) =>
+        divisorLinkEndRows(args, ArtifactType.Session)
+      ),
+    },
     user: {
       findMany: vi.fn().mockResolvedValue([]),
     },
-    // FEA-2276: the activity-segment tiling + per-turn spend reads
-    // attachBranchActivitySegments issues on every non-empty getBranchDetail.
-    // Default to none so existing detail tests exercise the no-tiling path; the
-    // rollup tests below seed rows per-case.
     agentSessionActivitySegment: {
       findMany: vi.fn().mockResolvedValue([]),
     },
@@ -234,8 +208,6 @@ export function createMockDb(): MockDb {
       findMany: vi.fn().mockResolvedValue([]),
       groupBy: vi.fn().mockResolvedValue([]),
     },
-    // ISS-12663: the list's custom-field value read. Defaults to no values, so
-    // every list row carries the successful-and-empty `customFields: []`.
     customFieldValue: {
       findMany: vi.fn().mockResolvedValue([]),
     },
@@ -298,12 +270,6 @@ export function makeBaseCurrentPullRequestDetail(): MockPrDetail {
     githubId: null,
     reviewDecision: null,
     reviews: [],
-    // ISS-8422: the base fixture models an OBSERVED pull request. A row with no
-    // lifecycle evidence at all reads `pr_state` off its `@default(OPEN)`, and
-    // the read path now reports that as no observed state rather than as Open,
-    // so a fixture left at null would silently exercise the unobserved path in
-    // every suite that only wants an ordinary PR. Override it to null in the
-    // cases that are about observation.
     githubCreatedAt: now,
     closedAt: null,
     mergedAt: null,
@@ -354,36 +320,21 @@ export function makeBranchRow(
     id?: string;
     branchName?: string;
     currentPullRequestDetail?: MockPrDetail | null;
-    // `additions`/`deletions` are `Int?` (BranchFileChange) — nullable per-file
-    // until that file's LOC enriches, so a partial cache is representable.
     fileChanges?: {
       additions: number | null;
       deletions: number | null;
       path: string;
     }[];
-    // ISS-6127: the provider's completeness verdict, stored beside freshness.
-    // Defaults false so existing fixtures read as complete, exactly as the
-    // column's own default does for rows written before the migration.
     fileCacheCapped?: boolean;
     fileCacheFileCount?: number;
     fileCacheStatus?: BranchFileCacheStatus;
     firstPushedAt?: Date | null;
     activityAtoms?: PersistedBranchActivityAtom[];
-    /** ISS-11915: the candidate snapshot's linked-session Last-active fallback. */
     linkedSessionActivityAt?: Date | null;
     headSha?: string | null;
-    // The head the file-cache LOC was last refreshed FOR (FEA-4268). Defaults to
-    // the branch's own `headSha` so a populated `fileChanges` cache reads as
-    // CURRENT — the normal enriched-branch case that feeds `currentFileTotals`.
-    // A deliberately-STALE fixture sets this to an OLD sha (or null) so the cache
-    // is gated out and display/analytics fall back, mirroring a failed/pending
-    // refresh that `refreshBranchFileChangeCache` left on the prior sha.
     fileCacheHeadSha?: string | null;
     headShaSource?: BranchHeadShaSource | null;
     headShaObservedAt?: Date | null;
-    // ISS-8241 Half A: the stored current-head checks projection. Defaults leave
-    // it UNWRITTEN (`checksDetailHeadSha: null`), which is the honest state for
-    // every fixture that never claimed to have measured a head's checks.
     checksStatus?: ChecksStatus;
     checksDetailTotalCount?: number;
     checksDetailHeadSha?: string | null;
@@ -402,8 +353,6 @@ export function makeBranchRow(
     lastSyncCompletedAt?: Date | null;
     pullRequestDetails?: MockPrDetail[];
     pushSource?: BranchPushSource | null;
-    // `null` models a non-App branch (PRD-510 D2/FR8): no installation-repo row,
-    // identity carried solely by repositoryFullName.
     repositoryId?: string | null;
     repositoryFullName?: string;
     repositoryRemovedAt?: Date | null;
@@ -431,15 +380,15 @@ export function makeBranchRow(
         externalUrl: string | null;
       };
     }>;
-    // ISS-12197: the Artifact row's Details-tab fields; unset by default.
     slug?: string | null;
     updatedAt?: Date;
     dueDate?: Date | null;
     assignee?: BranchDetailArtifactRow["assignee"];
     createdBy?: BranchDetailArtifactRow["createdBy"];
     project?: BranchDetailArtifactRow["project"];
+    storedListValues?: Partial<BranchStoredListValues>;
   } = {}
-): BranchDetailArtifactRow {
+): BranchDetailArtifactRow & { branch: BranchStoredListValues } {
   const id = overrides.id ?? branchId;
   const resolvedHeadSha =
     "headSha" in overrides ? (overrides.headSha ?? null) : "abc";
@@ -467,9 +416,6 @@ export function makeBranchRow(
   );
   const row = {
     id,
-    // Top-level Artifact.organizationId — the org SSOT the by-id branch reads
-    // assert against (FEA-2734). Defaults to the owning org so resolver mocks
-    // pass resolveOrgScope(); cross-org cases override it explicitly.
     organizationId: overrides.organizationId ?? organizationId,
     projectId:
       "projectId" in overrides
@@ -498,8 +444,6 @@ export function makeBranchRow(
       baseBranch: "main",
       deletedAt: null,
       headSha: resolvedHeadSha,
-      // Current-by-default: a populated `fileChanges` cache describes the branch's
-      // current head unless a fixture opts into a stale/absent sha (FEA-4268).
       fileCacheHeadSha:
         "fileCacheHeadSha" in overrides
           ? (overrides.fileCacheHeadSha ?? null)
@@ -512,8 +456,6 @@ export function makeBranchRow(
         "headShaObservedAt" in overrides
           ? (overrides.headShaObservedAt ?? null)
           : now,
-      // FR12 visibility SSOT — default null (unpushed); tests opt into push
-      // visibility explicitly, mirroring the set-once producer stamp.
       firstPushedAt:
         "firstPushedAt" in overrides ? (overrides.firstPushedAt ?? null) : null,
       pushSource:
@@ -552,27 +494,17 @@ export function makeBranchRow(
       fileCacheStatus:
         overrides.fileCacheStatus ?? BranchFileCacheStatus.Absent,
       fileCacheFileCount: overrides.fileCacheFileCount ?? 0,
-      // ISS-10298: deliberately the UNKNOWN value, never the fixture's own
-      // totals. `applyBranchFileChangeTotals` is the only production source, so
-      // a fixture that answered here would keep every LOC assertion in the suite
-      // green after that attach was deleted. The files go to the mocked
-      // `branchFileChange.groupBy` instead, via `seedRowFileChanges` below.
       fileChangeTotals: EMPTY_BRANCH_FILE_CHANGE_TOTALS_FIXTURE,
     },
     pullRequestDetails,
   };
   seedRowFileChanges(row, overrides.fileChanges ?? []);
-  return row;
+  return withStoredListValues(row, overrides);
 }
-/** Compatibility entrypoint for the shared link fixture. */
 export function makeSessionLink(...args: Parameters<typeof buildSessionLink>) {
   return buildSessionLink(...args);
 }
 
-// A session→branch link whose source SESSION has NO `SessionDetail` row
-// (`source.session === null`): an orphaned/half-synced link that is not a valid
-// session. `accumulateSessionLink` skips it up front, so it contributes neither a
-// sessionId nor cost/tokens — windowed or not (FEA-4263 / FEA-4270).
 export function makeOrphanSessionLink(targetId: string) {
   return {
     targetId,
@@ -583,12 +515,6 @@ export function makeOrphanSessionLink(targetId: string) {
   };
 }
 
-/**
- * FEA-4270: one `AgentSessionTokenEvent` row as `resolveWindowedSpendBySession`
- * selects it — the per-EVENT token/cost the windowed branch-spend read sums.
- * `eventCreatedAt` is the per-turn instant the window keys on. A `null` timestamp
- * models an event that cannot be placed in a bounded window (excluded).
- */
 export function makeTokenEvent(
   agentSessionId: string,
   eventCreatedAt: Date | null,
@@ -619,22 +545,18 @@ export function makeTokenEvent(
   };
 }
 
-/**
- * Make both token-event query shapes return the given per-event rows, scoped to
- * the requested session ids and optional event timestamp window. The aggregate
- * mock mirrors Prisma's per-session sums; the row mock supplies bounded cost
- * evidence samples for completeness classification.
- */
 export function mockTokenEvents(
   mockDb: ReturnType<typeof createMockDb>,
   events: ReturnType<typeof makeTokenEvent>[]
 ) {
   mockDb.$queryRaw.mockImplementation((query) => {
     const sql = renderSql(query);
+    const isActivityAttribution = isActivityAttributionStatement(sql);
     if (
       !(
         sql.includes("WITH requested_sessions AS MATERIALIZED") ||
-        sql.includes("WITH evidence_size AS MATERIALIZED")
+        sql.includes("WITH evidence_size AS MATERIALIZED") ||
+        isActivityAttribution
       )
     ) {
       return Promise.resolve([mockCandidateSnapshotRow(branchId)]);
@@ -660,6 +582,9 @@ export function mockTokenEvents(
         ...(dates.length === 0 ? {} : { eventCreatedAt }),
       },
     });
+    if (isActivityAttribution) {
+      return activityAttributionAnswer(mockDb, values, filtered);
+    }
     if (sql.includes("WITH requested_sessions AS MATERIALIZED")) {
       return Promise.resolve(aggregateMockTokenEventRows(filtered));
     }
@@ -670,10 +595,7 @@ export function mockTokenEvents(
         branchCostEvidenceFixedRowBytes,
       0
     );
-    if (
-      filtered.length > branchCostEvidenceRowBudget ||
-      retainedBytes > branchCostEvidenceByteBudget
-    ) {
+    if (retainedBytes > branchCostEvidenceByteBudget) {
       return Promise.resolve([
         mockCloudEvidenceMetadataRow(filtered.length, retainedBytes),
       ]);
@@ -760,6 +682,9 @@ function defaultBranchReadQueryRaw(
   query: unknown
 ) {
   const sql = renderSql(query);
+  if (isActivityAttributionStatement(sql)) {
+    return activityAttributionAnswer(mockDb, collectSqlValues(query));
+  }
   if (sql.includes("WITH requested_sessions AS MATERIALIZED")) {
     return Promise.resolve([]);
   }
@@ -778,8 +703,6 @@ function defaultBranchReadQueryRaw(
   if (proofRows) {
     return Promise.resolve(proofRows);
   }
-  // ISS-9404: the direct-participation read also joins `branch_detail b`, so it
-  // must be answered before the candidate queue or it consumes a queued page.
   if (sql.includes("direct_comments AS (")) {
     return Promise.resolve([]);
   }
@@ -862,19 +785,12 @@ function minMockTokens(
   );
 }
 
-// A minimal structural view of a Prisma.sql fragment as the DB mock records it:
-// the interleaved `strings`/`values`, or a joined fragment's `separator`/`values`.
 type MockSql = {
   separator?: string;
   strings: readonly string[];
   values?: readonly unknown[];
 };
 
-// Flattens every `$queryRaw` fragment the mock captured into one rendered string
-// so candidate-SQL suites can assert on the emitted predicate/ordering shape
-// (the sanctioned SQL-shape assertion, not a TS source-text guard). Shared so the
-// main branchReadService suite and its focused visibility sibling render SQL the
-// exact same way without duplicating the walker.
 export function branchCandidateSql(
   mockDb: ReturnType<typeof createMockDb>
 ): string {
@@ -900,12 +816,6 @@ export function renderSql(value: unknown): string {
     .join("");
 }
 
-/**
- * Collapse a rendered statement's whitespace so a suite can assert an ORDER BY
- * or a join as one literal without re-encoding the source's line breaks.
- * It lives beside `renderSql` because every SQL-shape suite needs both, and
- * four of them had each grown a slightly different collapse of their own.
- */
 export function normalizeRenderedSql(value: unknown): string {
   return renderSql(value).replaceAll(SQL_WHITESPACE_RUN, " ").trim();
 }
@@ -930,9 +840,6 @@ export function mockCandidateSnapshotRow(
   id: string | null,
   total = 0,
   activity?: PersistedBranchActivityAtom,
-  // ISS-8016: the collapsed cohort read selects the publication test as a
-  // column and partitions on it, so a row that stands for a Product branch has
-  // to carry it. Pass false for a denominator-only (never-published) branch.
   productEligible = true
 ) {
   return {
@@ -940,6 +847,7 @@ export function mockCandidateSnapshotRow(
     productEligible,
     repositorySortKey: id === null ? null : "closedloop-ai/closedloop-ai",
     branchSortKey: id === null ? null : "feature",
+    lastActivityAt: activity?.occurredAt ?? null,
     atomVersion: activity?.version ?? null,
     atomSource: activity?.source ?? null,
     atomSourceEventId: activity?.sourceEventId ?? null,
@@ -954,36 +862,21 @@ export function mockCandidateSnapshotRow(
   };
 }
 
-/**
- * The candidate reads one Branch DETAIL response issues: the branch's own
- * snapshot, the same snapshot CONFIRMED after `findBranchArtifact`'s org-scope
- * check, the Product gate, then the global even-split divisor cohort.
- */
 export function mockDetailCandidateSnapshots(
   mockDb: ReturnType<typeof createMockDb>,
   globalEligibleBranchIds: string[]
 ) {
-  // Queued in the order getBranchDetail reads them: the two candidate reads
-  // inside findBranchArtifact, then the Product gate (resolved alongside the
-  // detail's parallel identity/commit/PR reads, before any projection work),
-  // then the global even-split divisor pager.
-  //
-  // Every slot has to be queued even though a short queue still looks green: an
-  // exhausted queue falls back to a default single-row candidate, so dropping
-  // the gate's slot silently hands the divisor the gate's page.
   mockBranchCandidateIds(mockDb, [branchId]);
   mockBranchCandidateIds(mockDb, [branchId]);
   mockBranchCandidateIds(mockDb, [branchId]);
   mockBranchCandidateIds(mockDb, globalEligibleBranchIds);
 }
-/** Compatibility entrypoint for the shared link fixture. */
 export function makeSuccessfulReviewSessionLink(
   ...args: Parameters<typeof buildSuccessfulReviewSessionLink>
 ) {
   return buildSuccessfulReviewSessionLink(...args);
 }
 
-/** Compatibility entrypoint for the shared link fixture. */
 export function makePushSessionLink(
   ...args: Parameters<typeof buildPushSessionLink>
 ) {
@@ -991,3 +884,29 @@ export function makePushSessionLink(
 }
 
 const SQL_WHITESPACE_RUN = /\s+/g;
+
+const divisorLinkEndReadSchema = z.object({
+  where: z.object({ artifactId: z.object({ in: z.array(z.string()) }) }),
+  select: z.object({
+    artifact: z.object({
+      select: z.object({
+        organizationId: z.literal(true),
+        type: z.literal(true),
+      }),
+    }),
+  }),
+});
+
+function divisorLinkEndRows(args: unknown, type: ArtifactType) {
+  const read = divisorLinkEndReadSchema.safeParse(args);
+  if (!read.success) {
+    return Promise.resolve([]);
+  }
+  return Promise.resolve(
+    read.data.where.artifactId.in.map((artifactId) => ({
+      artifactId,
+      canonicalCopyId: null,
+      artifact: { organizationId, type },
+    }))
+  );
+}

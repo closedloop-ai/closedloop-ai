@@ -1,16 +1,16 @@
 import {
-  AttachmentPurpose,
-  type AttachmentUploadError,
+  type AttachmentByteBudgetExceededError,
+  AttachmentUploadError,
   type CreateAttachmentResponse,
   type FileAttachment,
 } from "@repo/api/src/types/attachment";
 import { OperationKind } from "@repo/api/src/types/attribution-evidence";
 import { log } from "@repo/observability/log";
 import {
+  attachmentBodyRejectionLogFields,
+  attachmentByteBudgetExceededResponse,
   attachmentUploadRateLimitResponse,
-  forbiddenAttachmentUploadResponse,
 } from "@/app/documents/attachment-route-responses";
-import { isMcpAttachmentUploadEnabled } from "@/app/documents/attachment-upload-feature";
 import {
   attachmentsService,
   DOCUMENT_NOT_FOUND_ERROR,
@@ -68,66 +68,47 @@ async function readCreateAttachmentDiagnostics(
   }
 }
 
-function isInlineAttachmentAttempt(
-  diagnostics: CreateAttachmentDiagnostics
-): boolean {
-  return diagnostics.purpose === AttachmentPurpose.Inline;
-}
-
 export const POST = withAnyAuth<
   CreateAttachmentResponse,
   "/documents/[id]/attachments"
 >(
   withOperationReceipts(
     OperationKind.Attach,
-    async ({ authMethod, clerkUserId, user }, request, params, receipts) => {
+    async ({ user }, request, params, receipts) => {
       try {
         const { id } = await params;
         const diagnostics = await readCreateAttachmentDiagnostics(request);
         const resolvedId = await resolveDocumentId(id, user.organizationId);
         if (!resolvedId) {
-          if (isInlineAttachmentAttempt(diagnostics)) {
-            log.warn(
-              "[documents/attachments] Inline attachment upload document not found",
-              {
-                documentId: id,
-                ...diagnostics,
-                reason: "document_not_found",
-              }
-            );
-          }
+          log.warn(
+            "[documents/attachments] Attachment upload document not found",
+            {
+              documentId: id,
+              ...diagnostics,
+              reason: "document_not_found",
+            }
+          );
           return notFoundResponse("Document");
         }
 
-        const { body, errorResponse: parseError } = await parseBody(
-          request,
-          createAttachmentValidator
-        );
+        const {
+          body,
+          errorResponse: parseError,
+          issues,
+        } = await parseBody(request, createAttachmentValidator);
         if (parseError) {
-          if (isInlineAttachmentAttempt(diagnostics)) {
-            log.warn(
-              "[documents/attachments] Inline attachment upload validation rejected",
-              {
-                documentId: resolvedId,
-                ...diagnostics,
-                reason: "validation_rejected",
-              }
-            );
-          }
+          log.warn(
+            "[documents/attachments] Attachment upload validation rejected",
+            {
+              documentId: resolvedId,
+              ...diagnostics,
+              ...attachmentBodyRejectionLogFields(parseError.status, issues),
+            }
+          );
           return parseError;
         }
 
         const { filename, mimeType, purpose, sizeBytes } = body;
-
-        if (
-          authMethod === "api_key" &&
-          !(await isMcpAttachmentUploadEnabled({
-            clerkUserId,
-            userId: user.id,
-          }))
-        ) {
-          return forbiddenAttachmentUploadResponse();
-        }
 
         const result = await attachmentsService.requestDirectUpload(
           resolvedId,
@@ -201,6 +182,11 @@ export const GET = withAnyAuth<FileAttachment[], "/documents/[id]/attachments">(
   }
 );
 
-function mapAttachmentUploadFailure(error: AttachmentUploadError) {
+function mapAttachmentUploadFailure(
+  error: AttachmentUploadError | AttachmentByteBudgetExceededError
+) {
+  if (error.type === AttachmentUploadError.ByteBudgetExceeded) {
+    return attachmentByteBudgetExceededResponse(error);
+  }
   return attachmentUploadRateLimitResponse(error.retryAfterSeconds);
 }

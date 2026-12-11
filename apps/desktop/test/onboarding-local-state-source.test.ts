@@ -1,12 +1,3 @@
-/**
- * @file onboarding-local-state-source.test.ts
- * @description ISS-8376 — the snapshot source's honesty branches.
- *
- * The source is electron-free precisely so these run under `test:node`: the
- * pre-sweep branch is the one EVERY machine takes for the first seconds of
- * onboarding, and `transcript-sync-lane-absent-status.ts` records why a branch
- * that can only be read and not executed is not covered at all.
- */
 import assert from "node:assert/strict";
 import { describe, test } from "vitest";
 import {
@@ -86,7 +77,6 @@ describe("onboarding local-state source (ISS-8376)", () => {
       snapshot.inventory.status,
       OnboardingInventoryStatus.Unavailable
     );
-    // A byte total of 0 here would be a measurement nobody took.
     assert.equal(Object.hasOwn(snapshot.inventory, "discoveredBytes"), false);
     assert.equal(snapshot.analysisEta.kind, AnalysisEtaKind.Unavailable);
     assert.equal(
@@ -96,10 +86,6 @@ describe("onboarding local-state source (ISS-8376)", () => {
   });
 
   test("the pre-sweep revision is a sentinel a real inventory always outranks", async () => {
-    // The hazard this pins: minting a revision per read would burn the shared
-    // monotone counter, and the real inventory would then arrive carrying a
-    // LOWER revision than the renderer had already accepted — dropped for ever
-    // by the hook's stale-revision guard in `describesCurrentRead`.
     const source = makeSource(async () => inventoryAt(1));
 
     const before = source.read();
@@ -132,8 +118,6 @@ describe("onboarding local-state source (ISS-8376)", () => {
     source.read();
     source.read();
 
-    // The sweep costs 638 ms at 10k entries and ~4 s at the cap; a per-read
-    // sweep is the whole cost this design exists to pay exactly once.
     assert.equal(sweeps, 1);
   });
 
@@ -180,8 +164,6 @@ describe("onboarding local-state source (ISS-8376)", () => {
     }
     assert.equal(snapshot.inventory.discoveredBytes, 2048);
     assert.equal(snapshot.inventory.inventoryRevision, 4);
-    // The fold closes over the revision for its whole life, so a payload whose
-    // inventory and ETA name different sweeps means the fold was never rebased.
     assert.equal(
       snapshot.analysisEta.inventoryRevision,
       snapshot.inventory.inventoryRevision
@@ -189,10 +171,6 @@ describe("onboarding local-state source (ISS-8376)", () => {
   });
 
   test("the measured payload carries exactly the keys the witness names", async () => {
-    // Ties the compile-time witness to the RUNTIME payload. The witness alone
-    // proves the projection accounts for every producer field; this proves the
-    // projection actually emits them, so a key named in the witness and then
-    // dropped from `projectInventory` cannot pass unnoticed.
     const source = makeSource(() => Promise.resolve(inventoryAt(1)));
     source.read();
     await Promise.resolve();
@@ -231,10 +209,6 @@ describe("onboarding local-state source (ISS-8376)", () => {
   });
 
   test("the malformed-reply reporter reaches the sweep runner", async () => {
-    // The one hop a stubbed `runSweep` would otherwise hide. Without it the
-    // reporter is wired at the composition root, threaded through this source,
-    // and dropped here — and the only symptom is a monitor that stays silent
-    // while onboarding is permanently unmeasured.
     const reported: string[] = [];
     const source = createOnboardingLocalStateSource({
       transcriptStateDir: () => "/tmp/iss-8376",
@@ -253,12 +227,6 @@ describe("onboarding local-state source (ISS-8376)", () => {
   });
 
   test("with no byte-movement producer the estimate is exactly three states", async () => {
-    // WITHOUT `readParseProgress` — the shape this source had until ISS-8346
-    // gave the fold a producer, and still the shape on any composition that
-    // omits the dep. Nothing reports movement, so `measured` is unreachable
-    // here and no case in this block may imply otherwise. The wired transport
-    // is the sibling block below, which is where a minute count is earned
-    // rather than fabricated.
     const served = async (
       overrides: Partial<TranscriptByteInventory>
     ): Promise<string> => {
@@ -269,31 +237,22 @@ describe("onboarding local-state source (ISS-8376)", () => {
       return source.read().analysisEta.kind;
     };
 
-    // A lane that measured nothing has no denominator to divide.
     assert.equal(
       await served({
         parseCompleteness: TranscriptInventoryCompleteness.Unavailable,
       }),
       AnalysisEtaKind.Unavailable
     );
-    // ISS-8346 ruling 2026-09-04: a lane that measured SOME of the corpus does
-    // have a denominator, so it serves the same state a whole lane serves. This
-    // is the defect the ruling names — one impaired probe used to drop the
-    // estimate sentence, the percentage and the completion title.
     assert.equal(
       await served({
         parseCompleteness: TranscriptInventoryCompleteness.Partial,
       }),
       AnalysisEtaKind.Calculating
     );
-    // A REAL completion: the lane is whole and there is nothing to parse.
     assert.equal(
       await served({ eligibleParseBytes: 0 }),
       AnalysisEtaKind.Complete
     );
-    // Bytes to parse, no movement reported yet. Distinct from a `remainingMs`
-    // of 0 — "we do not know yet" and "there is almost none left" are the two
-    // facts the whole ETA ticket exists to keep apart.
     assert.equal(await served({}), AnalysisEtaKind.Calculating);
   });
 

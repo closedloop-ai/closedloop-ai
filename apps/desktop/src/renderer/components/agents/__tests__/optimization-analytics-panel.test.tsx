@@ -1,13 +1,3 @@
-/**
- * @description Unit tests for the desktop OptimizationAnalyticsPanel
- * (FEA-2923 / AC-022 / §E).
- *
- * Proves the previously-orphaned optimization-analytics IPC methods
- * (getComponentModelTrend / getSubagentFrequency / isSkillLoaded) now have a
- * live renderer consumer that renders their data. These tests FAIL if the
- * panel does not call the IPC or does not render the returned trend/frequency.
- */
-
 import type {
   ComponentModelTrendResponse,
   SkillLoadedResponse,
@@ -121,7 +111,6 @@ describe("OptimizationAnalyticsPanel (AC-022)", () => {
       expect(screen.getByTestId("subagent-frequency-card")).toBeDefined()
     );
     expect(getSubagentFrequency).toHaveBeenCalledWith("bug-hunter", 30);
-    // 3 + 2 = 5 sessions total.
     expect(screen.getByText(ACROSS_5_SESSIONS)).toBeDefined();
   });
 
@@ -186,15 +175,11 @@ describe("OptimizationAnalyticsPanel (AC-022)", () => {
   });
 });
 
-// ISS-4403: content-scoped reads + version-honest UI.
 describe("OptimizationAnalyticsPanel content scope (ISS-4403)", () => {
   const FINGERPRINT = "a".repeat(64);
   const SHORT = "aaaaaaaa";
 
   it("does NOT append a trailing fingerprint arg when unscoped (legacy arity)", async () => {
-    // The historical call shapes: an older preload forwards a trailing explicit
-    // `undefined` as an extra IPC argument, so an unscoped target must use the
-    // pre-ISS-4403 arity — 4 / 2 / 1 args — with NO trailing undefined.
     const getComponentModelTrend = vi.fn().mockResolvedValue(makeTrend());
     const getSubagentFrequency = vi.fn().mockResolvedValue(makeFrequency());
     const isSkillLoaded = vi.fn().mockResolvedValue(makeSkillLoaded());
@@ -331,7 +316,6 @@ describe("OptimizationAnalyticsPanel content scope (ISS-4403)", () => {
       />
     );
 
-    // Neutral, scope-honest copy — never the name-level "Not loading" alarm.
     await waitFor(() =>
       expect(screen.getByText(RE_NO_USAGE_VERSION)).toBeDefined()
     );

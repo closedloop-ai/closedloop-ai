@@ -1,9 +1,3 @@
-/**
- * Endpoint tests for POST /desktop/bootstrap/claim.
- *
- * Covers the PLN-319 v10 claim contract, including strict preferred-key
- * validation, legacy null-bound compatibility, and attempt consumption rules.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   stubTrustedOriginEnv,
@@ -20,18 +14,11 @@ import { desktopOnboardingAttemptsService } from "@/app/desktop/onboarding-attem
 import { usersService } from "@/app/users/service";
 import { createMockRequest } from "../utils/auth-helpers";
 
-const mockIsFeatureEnabled = vi.hoisted(() => vi.fn());
-
 vi.mock("@/app/api-keys/service");
 vi.mock("@/app/desktop/onboarding-attempt/service");
 vi.mock("@/app/users/service", () => ({
   usersService: {
     findById: vi.fn(),
-  },
-}));
-vi.mock("@repo/analytics/server", () => ({
-  analytics: {
-    isFeatureEnabled: mockIsFeatureEnabled,
   },
 }));
 vi.mock("@/lib/auth/ed25519-spki-pem", () => ({
@@ -45,7 +32,6 @@ describe("POST /desktop/bootstrap/claim", () => {
     vi.setSystemTime(new Date("2026-04-23T17:30:00.000Z"));
     vi.clearAllMocks();
     stubTrustedOriginEnv();
-    mockIsFeatureEnabled.mockResolvedValue(true);
     vi.mocked(desktopOnboardingAttemptsService.get).mockResolvedValue({
       attemptId: "attempt-123",
       organizationId: "org-1",
@@ -111,6 +97,35 @@ describe("POST /desktop/bootstrap/claim", () => {
       gatewayId: "550e8400-e29b-41d4-a716-446655440000",
       boundPublicKey: "normalized-pem",
     });
+  });
+
+  it("refuses a claim whose attempt user is inactive without consuming the attempt", async () => {
+    vi.mocked(usersService.findById).mockResolvedValue({
+      id: "user-1",
+      clerkId: "clerk-user-1",
+      organizationId: "org-1",
+      active: false,
+    } as Awaited<ReturnType<typeof usersService.findById>>);
+
+    const response = await POST(
+      createMockRequest({
+        method: "POST",
+        body: {
+          onboardingAttemptId: "attempt-123",
+          webAppOrigin: TRUSTED_APP_ORIGIN,
+          gatewayId: "550e8400-e29b-41d4-a716-446655440000",
+          gatewayPublicKeyPem: "valid-pem",
+        },
+      })
+    );
+
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({
+      code: "DESKTOP_SECURITY_UPGRADE_DISABLED",
+      retryable: false,
+    });
+    expect(desktopOnboardingAttemptsService.consume).not.toHaveBeenCalled();
+    expect(apiKeysService.rotateDesktopManagedKey).not.toHaveBeenCalled();
   });
 
   it("returns 400 for malformed request bodies", async () => {
@@ -256,8 +271,6 @@ describe("POST /desktop/bootstrap/claim", () => {
   });
 
   it("returns 403 when the attempt origin does not match the claim request", async () => {
-    // The claimed origin is allowlisted but differs from the origin recorded on
-    // the attempt, so only the attempt-mismatch branch can reject this.
     const response = await POST(
       createMockRequest({
         method: "POST",
@@ -279,11 +292,6 @@ describe("POST /desktop/bootstrap/claim", () => {
   });
 
   it("rejects a non-allowlisted claim origin before loading the attempt", async () => {
-    // The body is otherwise well-formed, so the 400 cannot come from schema
-    // validation, and the attempt is never loaded — which distinguishes this
-    // from the attempt-origin-mismatch 403 above. Drop the
-    // canonicalizeTrustedOrigin call from the claim service and this request
-    // reaches the attempt lookup instead of being turned away.
     const response = await POST(
       createMockRequest({
         method: "POST",

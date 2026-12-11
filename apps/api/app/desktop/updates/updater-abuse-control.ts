@@ -1,3 +1,5 @@
+import { clientAddressFrom } from "@/lib/client-address";
+
 export const DesktopUpdaterRateLimitRoute = {
   Feed: "feed",
   Asset: "asset",
@@ -57,13 +59,6 @@ type RateLimitCheck = {
 
 const DesktopUpdaterRateLimitWindowMs = 60_000;
 const UnknownDesktopUpdaterClientKey = "unknown";
-const ClientAddressHeaders = [
-  "x-vercel-forwarded-for",
-  "x-forwarded-for",
-  "x-real-ip",
-  "cf-connecting-ip",
-  "fly-client-ip",
-] as const;
 
 class DesktopUpdaterFixedWindowLimiter {
   private readonly entries = new Map<string, RateLimitEntry>();
@@ -191,21 +186,5 @@ export function setDesktopUpdaterRateLimiterNowForTests(
 }
 
 function getDesktopUpdaterClientKey(headers: Headers): string {
-  for (const header of ClientAddressHeaders) {
-    const value = normalizeClientAddress(headers.get(header));
-    if (value !== null) {
-      return value;
-    }
-  }
-
-  return UnknownDesktopUpdaterClientKey;
-}
-
-function normalizeClientAddress(value: string | null): string | null {
-  const firstValue = value?.split(",")[0]?.trim().toLowerCase();
-  if (!firstValue) {
-    return null;
-  }
-
-  return firstValue.slice(0, 128);
+  return clientAddressFrom(headers) ?? UnknownDesktopUpdaterClientKey;
 }

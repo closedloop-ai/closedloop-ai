@@ -1,11 +1,3 @@
-/**
- * @file onboarding-handoff-cov-iss11283-validation.test.ts
- * @description ISS-11283 lane F — branch coverage for
- * `onboarding-handoff.ts`'s field-level validation branches in
- * `parsePendingOnboardingHandoff` and the `readPendingOnboardingHandoff`
- * read-failure / delete-after-invalid-content branches that the existing
- * `onboarding-handoff.test.ts` does not reach.
- */
 import assert from "node:assert/strict";
 import { promises as fs } from "node:fs";
 import os from "node:os";
@@ -18,8 +10,6 @@ import {
 
 const tempDirs: string[] = [];
 
-// chmod-based failure injection needs POSIX permission semantics, which root
-// bypasses; those cases skip rather than pass vacuously there.
 const PERMISSION_DENIAL_ENFORCED =
   process.platform !== "win32" && process.getuid?.() !== 0;
 
@@ -147,7 +137,6 @@ describe("readPendingOnboardingHandoff read failures", () => {
 
   test("reports read_failed for a non-ENOENT read error", async () => {
     const dir = await makeTempDir();
-    // A directory path handed to fs.readFile fails with EISDIR, not ENOENT.
     const result = await readPendingOnboardingHandoff(dir);
 
     assert.deepEqual(result, { kind: "ignored", reason: "read_failed" });

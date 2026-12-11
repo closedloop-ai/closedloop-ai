@@ -1,7 +1,4 @@
 import { afterEach, describe, expect, it } from "vitest";
-// Relative, not `@repo/api`: this package does not depend on that one, and the
-// trip-wire at the bottom of this file exists precisely to keep the copy honest
-// WITHOUT adding the dependency that would make the copy unnecessary.
 import {
   LOCAL_TRUSTED_DEFAULT_ORG_ID,
   LOCAL_TRUSTED_DEFAULT_USER_ID,
@@ -30,14 +27,6 @@ import {
   resolveLocalTrustedIdentity,
   resolveLocalTrustedUserProfile,
 } from "../auth-mode";
-
-// FEA-4334: the whole security boundary of the local_trusted feature lives in
-// isLocalTrustedAuthActive. These tests prove: (1) it NEVER grants a synthetic
-// session in production/stage/preview — the guard-OFF branch throws rather than
-// falling back silently — and (2) it DOES resolve synthetic auth only when the
-// explicit non-production signal is set. The env keys these mutate are restored
-// EXACTLY in afterEach (deleted when originally unset; never assigned
-// "undefined").
 
 const MUTATED_ENV_KEYS = [
   "AUTH_MODE",
@@ -78,12 +67,6 @@ function setEnv(key: string, value: string | undefined): void {
   }
 }
 
-/**
- * Put the process into a clean, fully-explicit non-production local_trusted
- * state: AUTH_MODE=local_trusted, the opt-in signal on, NODE_ENV=test, and no
- * Vercel deploy env. Individual tests then flip exactly one dimension to prove
- * that dimension gates.
- */
 function enableLocalTrusted(): void {
   setEnv("AUTH_MODE", AuthMode.LocalTrusted);
   setEnv(E2E_LOCAL_TRUSTED_AUTH_ENV, "1");
@@ -91,11 +74,6 @@ function enableLocalTrusted(): void {
   setEnv("VERCEL_ENV", undefined);
 }
 
-/**
- * Snapshot + clear the keys under test before each case so inherited local/CI
- * state (a real AUTH_MODE, NODE_ENV=production, a VERCEL_ENV) cannot satisfy an
- * earlier branch and mask a regression.
- */
 function isolateEnv(): void {
   for (const key of MUTATED_ENV_KEYS) {
     if (!originalEnv.has(key)) {
@@ -146,7 +124,6 @@ describe("auth-mode local_trusted guard", () => {
     setEnv("NODE_ENV", "production");
 
     expect(isNonProductionEnvironment()).toBe(false);
-    // Guard-OFF branch: must throw, not fall back to clerk and not return true.
     expect(() => isLocalTrustedAuthActive()).toThrow(REFUSED_PATTERN);
   });
 
@@ -170,8 +147,6 @@ describe("auth-mode local_trusted guard", () => {
     expect(() => isLocalTrustedAuthActive()).toThrow(REFUSED_PATTERN);
   });
 
-  // ISS-12054: off Vercel the guard used to reduce to NODE_ENV plus the two
-  // opt-ins, so a deployed task that never set NODE_ENV would grant the session.
   it("THROWS on an ECS-like task with NODE_ENV unset (AWS_EXECUTION_ENV set)", () => {
     isolateEnv();
     enableLocalTrusted();
@@ -216,7 +191,6 @@ describe("auth-mode local_trusted guard", () => {
     isolateEnv();
     setEnv("AUTH_MODE", AuthMode.LocalTrusted);
     setEnv("NODE_ENV", "test");
-    // E2E_LOCAL_TRUSTED_AUTH intentionally unset.
 
     expect(isNonProductionEnvironment()).toBe(false);
     expect(() => isLocalTrustedAuthActive()).toThrow(REFUSED_PATTERN);
@@ -232,10 +206,6 @@ describe("auth-mode local_trusted guard", () => {
   });
 });
 
-// ISS-10335: the synthetic identity became configurable so the Clerk-free e2e
-// lane can BE the seeded sandbox org. The overrides must never be a second way
-// in — they are read only past the guard above, which is why the production and
-// preview cases below set them and still get a throw rather than an identity.
 describe("resolveLocalTrustedIdentity", () => {
   afterEach(() => {
     for (const [key, value] of originalEnv) {
@@ -274,8 +244,6 @@ describe("resolveLocalTrustedIdentity", () => {
     setSeededOverrides();
     setEnv(E2E_LOCAL_TRUSTED_AUTH_ENV, "1");
     setEnv("NODE_ENV", "test");
-    // AUTH_MODE intentionally unset — this is a Clerk deployment that happens to
-    // carry a stale override, and it must not become a half-applied identity.
 
     expect(resolveLocalTrustedIdentity()).toEqual(DEFAULT_IDENTITY);
   });
@@ -287,8 +255,6 @@ describe("resolveLocalTrustedIdentity", () => {
     setEnv(E2E_LOCAL_TRUSTED_ORG_SLUG_ENV, "   ");
     setEnv(E2E_LOCAL_TRUSTED_USER_ID_ENV, SEEDED_USER_ID);
 
-    // The compose file forwards `${SEED_SANDBOX_CLERK_ORG_ID:-}`, so "supplied
-    // but empty" is the everyday unprovisioned shape, not a malformed one.
     expect(resolveLocalTrustedIdentity()).toEqual({
       ...DEFAULT_IDENTITY,
       userId: SEEDED_USER_ID,
@@ -322,11 +288,6 @@ describe("resolveLocalTrustedIdentity", () => {
   });
 });
 
-// ISS-10335: the Playwright tree cannot import a named export from this
-// CommonJS package at runtime, so `packages/api/src/types/local-trusted-auth.ts`
-// carries a readable copy of the two default ids for the e2e suite to key a
-// saved view by. This is the trip-wire that keeps the copy honest — the module
-// above stays the producer, and a change to either value must reach both.
 describe("the e2e-readable copy of the default identity", () => {
   it("matches the ids the synthetic session actually reports", () => {
     expect(LOCAL_TRUSTED_USER_ID).toBe(LOCAL_TRUSTED_DEFAULT_USER_ID);
@@ -334,8 +295,6 @@ describe("the e2e-readable copy of the default identity", () => {
   });
 });
 
-// ISS-12135: `pnpm vibe up` names the seeded org and owner through display
-// overrides; every other lane leaves them unset and must see no change at all.
 describe("local_trusted display overrides", () => {
   afterEach(() => {
     for (const [key, value] of originalEnv) {

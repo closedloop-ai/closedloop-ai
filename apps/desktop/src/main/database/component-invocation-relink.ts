@@ -1,13 +1,3 @@
-/**
- * @file component-invocation-relink.ts
- * @description Re-resolve each stored invocation row's component/version links
- * and its attribution status from the current `agent_components` inventory.
- *
- * Extracted whole from component-invocations.ts (ISS-8180), a grandfathered
- * over-size file, on the ISS-7449 precedent: the write this owns had to change
- * and that file must not grow. Its three callers there import it back
- * one-directionally.
- */
 import { AgentComponentInvocationAttributionStatus } from "@repo/api/src/types/agent-component-invocation";
 import type { Prisma } from "./generated/client.js";
 
@@ -23,14 +13,6 @@ export async function relinkInvocationRows(
   const matchedParam = `$${sessionIds.length + 2}`;
   const unmatchedParam = `$${sessionIds.length + 3}`;
   const unresolvedParam = `$${sessionIds.length + 4}`;
-  // ISS-8180: joined via `UPDATE … FROM`, not correlated subqueries. The previous
-  // form probed `component_matches` five times per row (`match_count` four of
-  // them), which cost 23s on a 20k-invocation session. The join is row-scope
-  // equivalent because the CTE is derived from THIS table under the SAME
-  // `session_id` filter and grouped by `invocation.id`, so every row the old
-  // `WHERE session_id IN (…)` reached has exactly one match row. Keep those two
-  // filters in step: if the CTE's WHERE ever narrows past the UPDATE's, this
-  // silently stops updating the difference instead of failing.
   await tx.$executeRawUnsafe(
     `WITH component_matches AS (
        SELECT invocation.id AS invocation_id,
@@ -54,10 +36,9 @@ export async function relinkInvocationRows(
                 THEN NULL
               ELSE (
                 SELECT av.id FROM agent_component_versions av
-                 WHERE av.component_kind = agent_component_invocations.component_kind
+                 WHERE av.id = agent_component_invocations.local_component_version_id
+                   AND av.component_kind = agent_component_invocations.component_kind
                    AND av.component_key = agent_component_invocations.component_key
-                   AND av.content_hash = agent_component_invocations.definition_hash
-                 ORDER BY av.id LIMIT 1
               )
             END,
             attribution_status = CASE

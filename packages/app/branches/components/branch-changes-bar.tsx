@@ -3,15 +3,6 @@
 import type { ReactNode } from "react";
 import { BranchUnavailableValue } from "./branch-unavailable-value";
 
-/**
- * Additions/deletions changes bar (Epic B / B3), sized for the list's 130px
- * column and reused by the Epic D detail panel. additions/deletions come from
- * enrichment columns that are NULL until FEA-1899 populates them, so the `null`
- * path renders the shared unavailable word — never a fabricated +0/−0.
- *
- * The design-system `SegmentedBar` carries a multi-column legend that overflows
- * a table cell, so this composes a compact inline proportion bar instead.
- */
 export type BranchChangesBarProps = {
   additions: number | null;
   deletions: number | null;
@@ -30,10 +21,10 @@ export function BranchChangesBar({
   return (
     <span className="flex min-w-0 flex-col gap-1">
       <span className="flex items-center gap-2 font-mono text-xs tabular-nums">
-        <span className="text-emerald-600 dark:text-emerald-400">
+        <span className="text-emerald-700 dark:text-emerald-400">
           +{additions}
         </span>
-        <span className="text-rose-600 dark:text-rose-400">−{deletions}</span>
+        <span className="text-rose-700 dark:text-rose-400">−{deletions}</span>
       </span>
       <span className="flex h-1 w-full overflow-hidden rounded-full bg-muted/50">
         <span

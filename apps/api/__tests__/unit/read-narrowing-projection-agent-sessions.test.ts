@@ -55,13 +55,6 @@ import { readSessionUsageRollup } from "@/app/agent-sessions/service/session-usa
 import { transcriptReadService } from "@/app/agent-sessions/transcript-read-service";
 import { mockWithDbAll } from "../utils/db-helpers";
 
-/**
- * ISS-9189 — the agent-session reads narrowed in this change, characterized
- * through {@link createModelDouble} so the `select` is actually APPLIED and a
- * wrong-or-absent one becomes an observable output change rather than a silent
- * superset the mappers happen to name their way out of.
- */
-
 const ORG_ID = "org-1";
 const SESSION_ARTIFACT_ID = "artifact-1";
 const NOW = new Date("2026-09-04T12:00:00.000Z");
@@ -79,8 +72,6 @@ describe("session usage rollup read", () => {
     const agentSessionUsageRollup = createModelDouble([
       {
         artifactId: SESSION_ARTIFACT_ID,
-        // The rollup carries no organizationId column — the read scopes through
-        // the session -> artifact join, so the fixture embeds that related row.
         session: { artifact: { organizationId: ORG_ID } },
         startedAt: NOW,
         startedDay: "2026-09-04",
@@ -111,9 +102,6 @@ describe("session usage rollup read", () => {
       sessionArtifactId: SESSION_ARTIFACT_ID,
     });
 
-    // Exact: `artifactId` is the caller's own input and `lastSyncedAt`,
-    // `createdAt`, `updatedAt` are cloud bookkeeping the view never exposes, so
-    // an absent select would hand all four to a consumer that asked for none.
     expect(agentSessionUsageRollup.returnedColumns).toEqual([
       [
         "startedAt",
@@ -142,16 +130,7 @@ describe("session usage rollup read", () => {
 
 describe("transcript descriptor read", () => {
   it("keeps the upload machinery out of the descriptor response", async () => {
-    const sessionDetail = createModelDouble([
-      {
-        artifactId: SESSION_ARTIFACT_ID,
-        artifact: { organizationId: ORG_ID },
-        computeTargetId: "target-1",
-        externalSessionId: "ext-1",
-      },
-    ]);
-    const sessionTranscript = createModelDouble([transcriptRow()]);
-    mockWithDbAll({ sessionDetail, sessionTranscript });
+    const sessionTranscript = mockTranscriptDescriptorRows();
 
     const response = await transcriptReadService.findTranscriptAccess({
       id: SESSION_ARTIFACT_ID,
@@ -159,7 +138,6 @@ describe("transcript descriptor read", () => {
       deps: { mintDownloadUrl: () => Promise.resolve("https://signed") },
     });
 
-    // Guard first: with no read at all the exclusion below is vacuously true.
     expect(sessionTranscript.returnedColumns).toHaveLength(1);
     for (const column of [
       "pendingUploadId",
@@ -175,24 +153,12 @@ describe("transcript descriptor read", () => {
     ]) {
       expect(sessionTranscript.returnedColumns.flat()).not.toContain(column);
     }
-    // `storedEtag` and `objectStorageKey` are the two columns the descriptor
-    // never echoes but the URL mint depends on, so only a behavioural
-    // assertion catches them leaving the select.
     expect(response?.files[0]?.url).toBe("https://signed");
     expect(response?.files[0]?.byteSize).toBe(2048);
   });
 
   it("addresses the mint with the narrowed object key and etag", async () => {
-    const sessionDetail = createModelDouble([
-      {
-        artifactId: SESSION_ARTIFACT_ID,
-        artifact: { organizationId: ORG_ID },
-        computeTargetId: "target-1",
-        externalSessionId: "ext-1",
-      },
-    ]);
-    const sessionTranscript = createModelDouble([transcriptRow()]);
-    mockWithDbAll({ sessionDetail, sessionTranscript });
+    mockTranscriptDescriptorRows();
     const mintDownloadUrl = vi.fn(() => Promise.resolve("https://signed"));
 
     await transcriptReadService.findTranscriptAccess({
@@ -211,9 +177,6 @@ describe("transcript descriptor read", () => {
 describe("staged invocation part ledger read", () => {
   it("re-checks an already-persisted part from the ledger columns alone", async () => {
     const { db, parts } = installStatefulDb(mocks.withDb.tx);
-    // Project the ledger read the way Postgres does. The stateful store's own
-    // `findUnique` ignores `select`, which is exactly the mock that cannot
-    // characterize a narrowing; the rest of its model set stays as-is.
     const ledgerDouble = createModelDouble(parts as unknown as Row[]);
     db.agentComponentInvocationPart.findUnique =
       ledgerDouble.findUnique as (typeof db.agentComponentInvocationPart)["findUnique"];
@@ -225,16 +188,9 @@ describe("staged invocation part ledger read", () => {
     await ingest(part);
     const replay = await ingest(part);
 
-    // The first ingest creates the part and matches nothing, so the single
-    // recorded projection is the replay's ledger re-check. `id`,
-    // `generationId`, `partIndex` and `receivedAt` are never read by
-    // `partLedgerMatches`, so an absent select would return all of them.
     expect(ledgerDouble.returnedColumns).toEqual([
       ["partHash", "itemCount", "payloadBytes"],
     ]);
-    // A replay must be accepted, not counted as a conflicting part: dropping
-    // any of the three columns makes the stored side `undefined`, the ledger
-    // comparison fail, and this become a `part_conflict` rejection.
     expect(replay.ok).toBe(true);
     expect(db.agentComponentInvocationPart.create).toHaveBeenCalledTimes(1);
   });
@@ -246,6 +202,25 @@ function ingest(part: AgentComponentInvocationSyncPart) {
     computeTargetId: COMPUTE_TARGET_ID,
     part,
   });
+}
+
+function mockTranscriptDescriptorRows() {
+  const sessionTranscript = createModelDouble([transcriptRow()]);
+  mockWithDbAll({
+    sessionDetail: {
+      findFirst: vi.fn().mockResolvedValue({
+        artifactId: SESSION_ARTIFACT_ID,
+        artifact: { createdById: "owner-1" },
+        canonicalCopyId: null,
+        mergedLastActivityAt: null,
+        dataSyncLevel: null,
+        computeTargetId: "target-1",
+        externalSessionId: "ext-1",
+      }),
+    },
+    sessionTranscript,
+  });
+  return sessionTranscript;
 }
 
 function transcriptRow(overrides: Row = {}): Row {

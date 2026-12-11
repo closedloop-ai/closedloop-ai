@@ -1,13 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { isAnomalousSpendTotal, reportableSpendUsd } from "./spend-kpi";
 
-/**
- * ISS-4737 — the null-on-zero rule the three AI-spend producers share. Each
- * producer has its own regression covering the zero-sum case end to end
- * (`branch-read-service`, `branch-analytics-projection`,
- * `filtered-branch-analytics`); this pins the rule itself so a future edit
- * cannot quietly loosen it for all three at once.
- */
 describe("reportableSpendUsd", () => {
   it("reports a positive total unchanged", () => {
     expect(reportableSpendUsd(12.34)).toBe(12.34);
@@ -36,13 +29,6 @@ describe("reportableSpendUsd", () => {
   });
 });
 
-/**
- * ISS-4737 (#4244 review) — the anomaly half. `reportableSpendUsd` collapses a
- * corrupt total into the SAME `null` a legitimate no-data corpus produces, so
- * this predicate is what keeps the two distinguishable for the Node producers'
- * monitored logs. It must fire on exactly the impossible values and stay silent
- * on the ordinary ones, or the signal is noise.
- */
 describe("isAnomalousSpendTotal", () => {
   it("flags a negative total", () => {
     expect(isAnomalousSpendTotal(-5)).toBe(true);

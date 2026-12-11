@@ -4,7 +4,6 @@ import {
 } from "@closedloop-ai/telemetry-contract/emit";
 import { log } from "../log";
 
-/** Logger metadata keys controlled by @repo/observability, not callers. */
 export const ReservedLoggerMetadataKey = {
   Origin: "origin",
   Message: "message",
@@ -16,7 +15,6 @@ export const ReservedLoggerMetadataKey = {
   Timestamp: "timestamp",
 } as const;
 
-/** Literal union of metadata keys stripped from contract emit payloads. */
 export type ReservedLoggerMetadataKey =
   (typeof ReservedLoggerMetadataKey)[keyof typeof ReservedLoggerMetadataKey];
 
@@ -30,10 +28,8 @@ const telemetryContractLogChannel: TelemetryEmitChannel = {
   },
 };
 
-/** Typed telemetry-contract emitter bound to the existing log.info channel. */
 export const emit = createEmit(telemetryContractLogChannel);
 
-/** Removes reserved logger metadata so payload attributes cannot spoof logs. */
 export function stripReservedLoggerMetadata(
   meta: Record<string, unknown>
 ): Record<string, unknown> {

@@ -1,17 +1,3 @@
-/**
- * Unit tests for attachmentReconcileService.
- *
- * S3 helpers (listObjects/deleteObjects), the bucket key resolver, and the
- * database are all mocked. Tests verify:
- *   - orphaned objects (no backing fileAttachment row) are deleted, referenced
- *     ones are kept
- *   - the orphan lookup is scoped to the swept bucket
- *   - orphans are removed in one batched DeleteObjects call per page
- *   - objects newer than the presigned-upload window are skipped (in-flight)
- *   - the sweep paginates across continuation tokens
- *   - a sweep error yields exitCode 1 (so the cron route alerts + returns 500)
- *   - a missing bucket short-circuits to a successful no-op
- */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@repo/aws", () => ({
@@ -44,7 +30,6 @@ import { log } from "@repo/observability/log";
 import { attachmentReconcileService } from "../attachment-reconcile-service";
 
 const NOW = new Date("2026-06-27T12:00:00.000Z");
-// Comfortably older than NOW − 900s, so these objects are past the upload window.
 const OLD = new Date("2026-06-01T00:00:00.000Z");
 
 beforeEach(() => {
@@ -86,13 +71,11 @@ describe("attachmentReconcileService.runReconcileSweep", () => {
 
     const result = await attachmentReconcileService.runReconcileSweep(NOW);
 
-    // Orphan lookup is scoped to the swept bucket (defense-in-depth).
     expect(findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({ bucket: "test-bucket" }),
       })
     );
-    // Single batched delete carrying only the orphaned key.
     expect(deleteObjects).toHaveBeenCalledTimes(1);
     expect(deleteObjects).toHaveBeenCalledWith(
       ["attachments/org/doc/orphan"],
@@ -133,7 +116,6 @@ describe("attachmentReconcileService.runReconcileSweep", () => {
   it("skips objects still within the presigned-upload window", async () => {
     vi.mocked(listObjects).mockResolvedValueOnce({
       objects: [
-        // 60s before NOW → inside the 900s grace window, must be ignored.
         {
           key: "attachments/org/doc/fresh",
           lastModified: new Date(NOW.getTime() - 60 * 1000),
@@ -171,7 +153,6 @@ describe("attachmentReconcileService.runReconcileSweep", () => {
     expect(vi.mocked(listObjects).mock.calls[1][0]).toMatchObject({
       continuationToken: "token-2",
     });
-    // One batched delete per page.
     expect(deleteObjects).toHaveBeenCalledTimes(2);
     expect(result).toMatchObject({
       scanned: 2,

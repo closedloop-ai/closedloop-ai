@@ -1,15 +1,3 @@
-/**
- * @file component-invocation-findings-run-references.test.ts
- * @description ISS-11238 review (#7978): WHICH run directories a session is
- * allowed to name, and where each one resolves to.
- *
- * A focused sibling of `component-invocations-findings-attribution.test.ts`,
- * which drives the whole importer. These cases pin the reference scan itself,
- * because both of its failure modes are silent: a relative prefix thrown away
- * reads a same-named run out of the wrong tree, and a run named only in a search
- * tool's OUTPUT attributes a checkout's whole review history to one session.
- * Neither shows up as an error — each produces a confident wrong number.
- */
 import assert from "node:assert/strict";
 import path from "node:path";
 import { describe, test } from "vitest";
@@ -19,12 +7,6 @@ import { makeSession } from "./normalized-session-test-utils.js";
 const NOW = "2026-09-26T12:00:00.000Z";
 const CWD = path.join(path.sep, "repos", "closedloop-ai");
 
-/**
- * The same set of paths, named either as the session's own `Read` inputs (one
- * tool use each, the way a session that worked in those directories records it)
- * or as one search tool's OUTPUT listing (the way a `Glob` records directories
- * the session never touched).
- */
 function sessionNaming(paths: readonly string[], where: "input" | "output") {
   const base = {
     sessionId: "session-11238-references",
@@ -115,21 +97,10 @@ describe("ISS-11238 code-review run references", () => {
         "review_result.json"
       ),
     ];
-    // PRESENT when the session itself named the paths...
     assert.deepEqual(filesNamedIn(enumerated, "input").length, 2);
-    // ...and ABSENT when a search tool merely listed it. The pair is what makes
-    // the absence meaningful: a scan that resolved nothing would satisfy the
-    // empty assertion on its own.
     assert.deepEqual(filesNamedIn(enumerated, "output"), []);
   });
 
-  // ISS-10911: the scan runs synchronously on the store thread inside the
-  // writer transaction. A leading `[^…]*` capture re-scanned the rest of each
-  // separator-free run from every start position, so this 256 KB payload held
-  // the thread for about two minutes. The run shares its token with a reference,
-  // so skipping marker-free tokens cannot be what keeps it fast. Linear, it is
-  // milliseconds; the timeout is the ceiling it misses by orders of magnitude,
-  // never a latency budget.
   test("a reference inside a large separator-free payload still resolves", {
     timeout: 30_000,
   }, () => {
@@ -165,9 +136,6 @@ describe("ISS-11238 code-review run references", () => {
     );
   });
 
-  // ISS-10911 review (tamsinb on #8030): the old single regex's greedy prefix
-  // settled on the LAST reference in a token. Taking the first match instead
-  // would read cr-1 under `a/` here.
   test("two references in one token resolve to the last, under the whole prefix before it", () => {
     const outer = path.join("a", ".closedloop-ai", "code-review", "cr-1", "b");
     const token = path.join(outer, ".closedloop-ai", "code-review", "cr-2");

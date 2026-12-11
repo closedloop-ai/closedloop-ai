@@ -21,17 +21,10 @@ import {
   useBranchSavedViews,
   useBranchSavedViewsStore,
 } from "../use-branch-saved-views";
-import { useBranchViewState } from "../use-branch-view-state";
-
-/**
- * ISS-9582 — which grouping bands a reader collapsed round-trips through a
- * Branches view, beside the grouping axis it belongs to (ISS-9676).
- *
- * Drives the two stores that own a view — the live persisted view and the named
- * saved views — and asserts the collapse record survives each, including the
- * version-skew reads: a view written before the field existed, a view carrying
- * a key only a newer build names, and a corrupt record.
- */
+import {
+  BranchesMemoryNavigation,
+  useComposedBranchView,
+} from "./composed-branch-view";
 
 const PERSIST_KEY = "group-collapse-round-trip";
 const TEST_USER_ID = "user_test";
@@ -58,33 +51,12 @@ function wrapper({ children }: { children: ReactNode }) {
         userId: TEST_USER_ID,
       })}
     >
-      {children}
+      <BranchesMemoryNavigation>{children}</BranchesMemoryNavigation>
     </AuthAdapterProvider>
   );
 }
 
 describe("the live persisted Branches view", () => {
-  it("restores the collapsed bands the reader left the list on", async () => {
-    const first = renderHook(() => useBranchViewState(PERSIST_KEY, true), {
-      wrapper,
-    });
-    await waitFor(() => expect(first.result.current.isViewReady).toBe(true));
-
-    act(() => first.result.current.setGrouping(GROUPED_BY_OWNER));
-    act(() => first.result.current.setCollapsedGroups(COLLAPSED));
-    first.unmount();
-
-    // A fresh mount against the same key — the reload, not a re-render.
-    const second = renderHook(() => useBranchViewState(PERSIST_KEY, true), {
-      wrapper,
-    });
-
-    await waitFor(() =>
-      expect(second.result.current.collapsedGroups).toEqual(COLLAPSED)
-    );
-    expect(second.result.current.grouping).toEqual(GROUPED_BY_OWNER);
-  });
-
   it("restores every band open from a view stored before the field existed", async () => {
     localStorage.setItem(
       LIVE_VIEW_STORAGE_KEY,
@@ -99,18 +71,16 @@ describe("the live persisted Branches view", () => {
       })
     );
 
-    const { result } = renderHook(() => useBranchViewState(PERSIST_KEY, true), {
+    const { result } = renderHook(() => useComposedBranchView(PERSIST_KEY), {
       wrapper,
     });
 
-    // The other axes restoring is what proves the stored view was READ; a
-    // collapse record of `{}` alone would also be the untouched default.
     await waitFor(() =>
-      expect(result.current.grouping).toEqual(GROUPED_BY_OWNER)
+      expect(result.current.server.grouping).toEqual(GROUPED_BY_OWNER)
     );
-    expect(result.current.dateRange).toBe("30d");
-    expect(result.current.sortKey).toBe(BranchSortKey.Name);
-    expect(result.current.collapsedGroups).toEqual(
+    expect(result.current.view.dateRange).toBe("30d");
+    expect(result.current.view.sortKey).toBe(BranchSortKey.Name);
+    expect(result.current.server.collapsedGroups).toEqual(
       EMPTY_TABLE_COLLAPSED_GROUPS
     );
   });
@@ -130,19 +100,17 @@ describe("the live persisted Branches view", () => {
         sortKey: BranchSortKey.Name,
       })
     );
-    const { result } = renderHook(() => useBranchViewState(PERSIST_KEY, true), {
+    const { result } = renderHook(() => useComposedBranchView(PERSIST_KEY), {
       wrapper,
     });
     await waitFor(() =>
-      expect(result.current.collapsedGroups).toEqual({
+      expect(result.current.server.collapsedGroups).toEqual({
         [OWNER_AXIS]: ["Alex"],
       })
     );
 
-    act(() => result.current.setCollapsedGroups(COLLAPSED));
+    act(() => result.current.server.commitCollapsedGroups(COLLAPSED));
 
-    // The bytes on disk after this build's own write, not what the parse
-    // returned: a key dropped from `extras` is deleted on exactly this flush.
     await waitFor(() => {
       const persisted = JSON.parse(
         localStorage.getItem(LIVE_VIEW_STORAGE_KEY) ?? "{}"
@@ -154,7 +122,6 @@ describe("the live persisted Branches view", () => {
   });
 
   it.each([
-    ["a string", "Alex"],
     ["an array", ["Alex"]],
     [
       "axes with no usable keys",
@@ -177,18 +144,15 @@ describe("the live persisted Branches view", () => {
         })
       );
 
-      const { result } = renderHook(
-        () => useBranchViewState(PERSIST_KEY, true),
-        {
-          wrapper,
-        }
-      );
+      const { result } = renderHook(() => useComposedBranchView(PERSIST_KEY), {
+        wrapper,
+      });
 
       await waitFor(() =>
-        expect(result.current.grouping).toEqual(GROUPED_BY_OWNER)
+        expect(result.current.server.grouping).toEqual(GROUPED_BY_OWNER)
       );
-      expect(result.current.dateRange).toBe("30d");
-      expect(result.current.collapsedGroups).toEqual(
+      expect(result.current.view.dateRange).toBe("30d");
+      expect(result.current.server.collapsedGroups).toEqual(
         EMPTY_TABLE_COLLAPSED_GROUPS
       );
     }
@@ -238,8 +202,6 @@ describe("a named Branches saved view", () => {
     );
     expect(stored.views[0].arrangement.collapsedGroups).toEqual(COLLAPSED);
     expect(applied.at(-1)?.collapsedGroups).toEqual(COLLAPSED);
-    // "Default view" opens every band, so the middle application proves the two
-    // states are distinguishable through this path.
     expect(applied.at(-2)?.collapsedGroups).toEqual(
       EMPTY_TABLE_COLLAPSED_GROUPS
     );

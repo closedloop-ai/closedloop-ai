@@ -6,7 +6,6 @@ export function startDesktopBrowserBridgeServer(options: {
   clientToken: string;
   hostToken: string;
   httpServer: HttpServer | HttpsServer;
-  /** Defaults to `Date.now`; injected so a suite can drive the rejoin window. */
   now?: () => number;
 }): {
   close: () => Promise<void>;

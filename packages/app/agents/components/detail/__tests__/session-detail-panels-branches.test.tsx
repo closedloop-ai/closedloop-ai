@@ -16,8 +16,6 @@ import {
   SessionToolInvocationsPanel,
 } from "../session-detail-panels";
 
-// The styled tooltip portals its content out of jsdom; the shared mock keeps the
-// trigger's classes and renders the content inline so both can be asserted.
 vi.mock("@repo/design-system/components/ui/tooltip", () => tooltipMockModule);
 
 describe("SessionSummaryMetrics", () => {
@@ -95,10 +93,6 @@ describe("SessionMetadataPanel truncation measurement", () => {
   }
 
   afterEach(() => {
-    // scrollWidth/clientWidth are inherited from Element.prototype, so their own
-    // descriptors on HTMLElement.prototype are normally undefined — restoring an
-    // undefined descriptor would leave the stubs installed and leak the forced
-    // geometry into later tests. Delete the own property in that case.
     if (originalScrollWidth) {
       Object.defineProperty(
         HTMLElement.prototype,
@@ -373,7 +367,6 @@ describe("SessionOverviewSection", () => {
     );
 
     expect(screen.getByText("compact 2")).toHaveClass("bg-warning/14");
-    // The ordinary type keeps the outline chip, not the warning one.
     expect(screen.getByText("reviewer 3")).toHaveClass("bg-input");
     expect(screen.getByText("reviewer 3")).not.toHaveClass("bg-warning/14");
     expect(

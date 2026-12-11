@@ -1,12 +1,3 @@
-/**
- * ISS-9436: the aggregate half of the status receipt.
- *
- * What is proved here is what a route test cannot see: the exact event name and
- * property shape that reaches PostHog (a wire contract, renaming either
- * orphans a dashboard), that the send is AWAITED through `waitUntil` rather
- * than queued and abandoned, and that a delivery failure stays off the caller's
- * write path.
- */
 import { ArtifactStatusCommitResult } from "@repo/api/src/types/artifact-activity";
 import { ArtifactStatusEditSurface } from "@repo/api/src/types/artifact-status-contract";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -19,8 +10,6 @@ vi.mock("@repo/analytics/server", () => ({
   analytics: { capture, captureImmediate },
 }));
 
-// Records what was handed to `waitUntil` so a test can assert the send was
-// scheduled off the response path AND await its settlement.
 vi.mock("@vercel/functions", () => ({
   waitUntil: vi.fn((promise: Promise<unknown>) => {
     scheduled.push(Promise.resolve(promise).catch(() => undefined));
@@ -83,9 +72,6 @@ describe("captureArtifactStatusChangeAnalytics", () => {
   });
 
   it("AWAITS the real send instead of the queue-and-forget capture", async () => {
-    // `capture()` returns void and only enqueues, so awaiting it resolves at
-    // once and a serverless function may freeze with the event undelivered.
-    // Swapping this module back to `capture` fails here.
     captureArtifactStatusChangeAnalytics(BASE);
     await settle();
 
@@ -96,8 +82,6 @@ describe("captureArtifactStatusChangeAnalytics", () => {
   it("schedules the send OFF the response path", () => {
     captureArtifactStatusChangeAnalytics(BASE);
 
-    // One promise handed to waitUntil, and the emit has not been awaited by the
-    // caller, the function returned before the send settled.
     expect(scheduled).toHaveLength(1);
   });
 
@@ -113,8 +97,6 @@ describe("captureArtifactStatusChangeAnalytics", () => {
     await settle();
 
     const { properties } = captureImmediate.mock.calls[0][0];
-    // Absent, not null: null already claims "held no status", and a mixed bulk
-    // commit reported that way corrupts every transition funnel.
     expect("from" in properties).toBe(false);
   });
 

@@ -1,4 +1,3 @@
-/** ISS-10713: omitted timing is unknown; zero is a measured instant. */
 export function invocationDurationFields(
   value: unknown
 ): AgentComponentInvocationDurationFields {
@@ -16,8 +15,6 @@ export function invocationDurationFields(
   return { durationMs };
 }
 
-/** Shared timing shape for invocation sync and both read adapters. */
 export type AgentComponentInvocationDurationFields = {
-  /** ISS-10713: elapsed milliseconds between this call and its matched result. */
   durationMs?: number;
 };

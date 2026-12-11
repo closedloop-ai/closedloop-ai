@@ -10,19 +10,6 @@ import {
   session,
 } from "./shared-agent-sessions-test-helpers.js";
 
-/**
- * Goal stage 1 — the Status facet on the SQL cursor page, pinned at the PUBLIC
- * entry point (`getSharedAgentSessions`).
- *
- * WHY HERE AND NOT WITH THE OTHER STATUS TESTS (whitlockk, PR #4835). The SQLite
- * coverage calls `listSessionCursorPage` directly, and the existing public
- * status suites all assert ITEMS, which the capped full-corpus hydration
- * fallback produces just as correctly as the cursor page does. So every one of
- * them stays green if the admission predicate goes back to rejecting a status
- * selection — and full-corpus hydration on every list poll, the thing this
- * change exists to remove, silently returns. These tests assert the ROUTE the
- * read took, which is the only thing that fails when it regresses.
- */
 describe("shared agent sessions status facet on the cursor page", () => {
   function activeAndInactiveSource() {
     return createFakeSource({
@@ -57,10 +44,6 @@ describe("shared agent sessions status facet on the cursor page", () => {
       active.items.map((item) => item.id),
       ["live-session"]
     );
-    // The route, not just the rows. `listAllSessionCursorRows` IS the capped
-    // full-corpus fallback: if the admission predicate starts rejecting a status
-    // selection again, the read still returns the right item and only this
-    // assertion goes red.
     const kinds = source.calls.map((call) => call.kind);
     assert.ok(
       kinds.includes("listSessionCursorPage"),
@@ -70,9 +53,6 @@ describe("shared agent sessions status facet on the cursor page", () => {
       !kinds.includes("listAllSessionCursorRows"),
       "a status-filtered read must not hydrate the whole corpus"
     );
-    // The facet actually reached the SQL request, rather than the page being
-    // taken with the status quietly dropped (which would return the same single
-    // row here only because the fixture is small).
     const pageCall = source.calls.find(
       (call) => call.kind === "listSessionCursorPage"
     );
@@ -102,9 +82,6 @@ describe("shared agent sessions status facet on the cursor page", () => {
   });
 
   test("an unfiltered read still pages in SQL while the parity gate is ON", async () => {
-    // The carve-out above must be scoped to a STATUS selection. If it widened to
-    // every read, the gate would silently put the whole list back on full-corpus
-    // hydration — a much bigger regression than the one it prevents.
     const source = activeAndInactiveSource();
 
     await getSharedAgentSessions(source, {
@@ -119,11 +96,6 @@ describe("shared agent sessions status facet on the cursor page", () => {
   });
 
   test("a row that leaves the facet between selection and hydration is dropped from the page", async () => {
-    // whitlockk, PR #4835: selection (`listSessionCursorPage`) and hydration
-    // (`loadSyncedSessions`) are separate db-host invokes. Status is the one
-    // selected dimension that changes on its own while the user is looking at
-    // the list, so model exactly that: SQL selects the row as Active, and by the
-    // time it hydrates the session has ended.
     const base = createFakeSource({
       cursorRows: [cursor("transitioning-session"), cursor("live-session")],
       sessions: {
@@ -165,9 +137,6 @@ describe("shared agent sessions status facet on the cursor page", () => {
       sortBy: SessionListCursorSortKey.LastActivity,
     });
 
-    // Without the post-hydration recheck the response carries the ended row
-    // under an Active filter, and `mapListItem` renders it with its NEW status —
-    // an "Inactive" row inside an Active-filtered list.
     assert.deepEqual(
       active.items.map((item) => item.id),
       ["live-session"]

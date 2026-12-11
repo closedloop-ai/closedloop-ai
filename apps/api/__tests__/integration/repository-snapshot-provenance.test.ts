@@ -15,22 +15,10 @@ import {
   createTestUser,
 } from "../utils/db-helpers";
 
-/**
- * ISS-8164: `repository_snapshot` used to stamp a project-level guess and keep
- * it forever, so repo-scoped rollups read a repository the work never touched
- * as a measured fact. This case reads the STORED column back after the
- * production write path runs — a helper returning the right object proves
- * nothing about what the row ends up holding.
- */
-
 const hasDatabase = Boolean(process.env.DATABASE_URL);
 
 type SeededRepository = { repositoryId: string; repositoryFullName: string };
 
-/**
- * One org holds at most one GitHub installation, so every repository a case
- * needs is seeded under the same installation.
- */
 async function seedRepositories(
   organizationId: string,
   count: number
@@ -151,8 +139,6 @@ describe.skipIf(!hasDatabase)(
           defaulted.repositoryFullName,
         ]);
         expect(stored.source).toBe("project_defaults");
-        // AC-5: the marking is what stops a repo-scoped rollup counting this
-        // guess as measured.
         expect(isPrimaryRepoObserved(stored.source)).toBe(false);
       });
     });

@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 
+import { readFileSync } from "node:fs";
 import { GridInteractionContract } from "@repo/design-system/components/ui/grid-interaction-contract";
 import { ColumnFieldKind } from "@repo/design-system/lib/column-registry";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { genericArtifacts } from "../../fixtures";
 import {
@@ -18,7 +19,11 @@ import {
 const artifact = genericArtifacts[0]!;
 const EDIT_NAME = `Edit artifact name for ${artifact.slug}`;
 
-function renderLead(openHref?: string, narrow = false) {
+function renderLead(
+  openHref?: string,
+  narrow = false,
+  preferTitleSpace = false
+) {
   const onCommit = vi.fn();
   const onOpenArtifact = vi.fn();
   render(
@@ -28,6 +33,7 @@ function renderLead(openHref?: string, narrow = false) {
       onCommit={onCommit}
       onOpenArtifact={onOpenArtifact}
       openHref={openHref}
+      {...(preferTitleSpace ? { preferTitleSpace: true } : {})}
     />
   );
   return { onCommit, onOpenArtifact };
@@ -38,7 +44,119 @@ function startEditing(): HTMLInputElement {
   return screen.getByRole<HTMLInputElement>("textbox", { name: EDIT_NAME });
 }
 
+describe("EditableArtifactLead pencil clearance (ISS-13043 C)", () => {
+  it("clips the wide title link so a narrow lead cell never runs it under the edit pencil", () => {
+    renderLead("/artifacts/one");
+
+    const link = screen.getByRole("link");
+    expect(link).toHaveClass("overflow-hidden");
+    expect(link).toHaveClass("max-w-[calc(100%-4rem)]");
+    expect(document.querySelector("[data-row-selection-surface]")).toHaveClass(
+      "min-w-8"
+    );
+    expect(
+      link.compareDocumentPosition(
+        screen.getByRole("button", { name: EDIT_NAME })
+      )
+    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it("lets an opted-in wide title reclaim selection space", () => {
+    renderLead("/artifacts/one", false, true);
+
+    expect(screen.getByRole("link")).toHaveClass("max-w-[calc(100%-3rem)]");
+    expect(document.querySelector("[data-row-selection-surface]")).toHaveClass(
+      "min-w-4"
+    );
+  });
+
+  it("ISS-14032 AC-3 keeps the hover pencil's own box and hit area after the reclaimed title", () => {
+    renderLead("/artifacts/one", false, true);
+
+    const link = screen.getByRole("link");
+    const pencil = screen.getByRole("button", { name: EDIT_NAME });
+    expect(link).toHaveClass("max-w-[calc(100%-3rem)]", "overflow-hidden");
+    expect(link.compareDocumentPosition(pencil)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING
+    );
+    expect(pencil).toHaveClass("size-7", "shrink-0", "ml-1");
+    expect(pencil).not.toHaveClass("absolute");
+    expect(pencil).not.toHaveClass("pointer-events-none");
+    // Hover reveals it by opacity only, so its box is laid out (and the title
+    // ends before it) whether or not the row is hovered.
+    expect(pencil.closest("[data-grid-contextual-action]")).toHaveClass(
+      "opacity-0",
+      "group-hover/lead:opacity-100"
+    );
+    expect(startEditing()).toHaveFocus();
+  });
+});
+
+describe("EditableArtifactLead title floor (ISS-14404)", () => {
+  it("keeps a floor of width under both the title and the slug", () => {
+    renderLead("/artifacts/one");
+
+    expect(screen.getByText(artifact.title)).toHaveClass(
+      "min-w-8",
+      "basis-8",
+      "grow",
+      "truncate"
+    );
+    const slug = screen.getByText(artifact.slug);
+    expect(slug).toHaveClass("min-w-3", "truncate");
+    expect(slug).not.toHaveClass("shrink-0");
+    expect(slug.parentElement).toHaveClass("overflow-hidden");
+  });
+});
+
 describe("EditableArtifactLead", () => {
+  it("keeps the original link name and shows its identifier on collapsed focus", () => {
+    const sheet = document.createElement("style");
+    sheet.textContent = readFileSync(
+      new URL(
+        import.meta.resolve(
+          "@repo/design-system/styles/grid-table-v2-lead-collapse.css"
+        )
+      ),
+      "utf8"
+    );
+    document.head.append(sheet);
+    try {
+      const { container } = render(
+        <div data-grid-lead-collapse="" data-grid-lead-shifting="">
+          <EditableArtifactLead
+            artifact={artifact}
+            collapseOnScroll
+            onCommit={vi.fn()}
+            onOpenArtifact={vi.fn()}
+          />
+        </div>
+      );
+      const name = (value: string) =>
+        value === `${artifact.slug} ${artifact.title}` ||
+        value === `${artifact.slug}${artifact.title}`;
+      const link = screen.getByRole("link", { name });
+      const normal = within(link).getByText(artifact.title).parentElement;
+      if (!normal) {
+        throw new Error("Missing original title and identifier");
+      }
+      const slug = within(normal).getByText(artifact.slug, { exact: true });
+
+      container.firstElementChild?.setAttribute("data-grid-lead-collapsed", "");
+      expect.soft(screen.queryByRole("link", { name })).toBe(link);
+      expect(slug).not.toBeVisible();
+
+      act(() => link.focus());
+      // jsdom keeps computed styles cached across a focus change alone.
+      container.firstElementChild?.setAttribute("data-grid-lead-collapsed", "");
+      expect(link).toHaveFocus();
+      expect(slug).toBeVisible();
+      expect(screen.getByRole("link", { name })).toBe(link);
+    } finally {
+      sheet.remove();
+    }
+  });
+
   it("opens the artifact in place and links to the resolved or placeholder href", () => {
     const { onOpenArtifact } = renderLead("/artifacts/1");
     const link = screen.getByRole("link");

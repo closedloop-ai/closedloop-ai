@@ -1,10 +1,3 @@
-/**
- * @file iss12251-session-created-at-migration.test.ts
- * @description ISS-12251 (PLN-2176 T-6.3): the migration adding
- * `sessions.created_at`, run against a store one migration behind it that
- * already holds a session. The upgrade must keep the row intact and leave its
- * `created_at` NULL for a later import to fill.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";

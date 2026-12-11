@@ -24,6 +24,12 @@ const mockResolveBlocks = vi.hoisted(() => vi.fn());
 const mockCapturePriorityChange = vi.hoisted(() => vi.fn());
 const mockCaptureStatusChange = vi.hoisted(() => vi.fn());
 
+vi.mock("@/app/documents/document-frozen-template-service", () => ({
+  documentFrozenTemplateService: {
+    isFrozenTemplateTarget: vi.fn(() => Promise.resolve(false)),
+  },
+}));
+
 vi.mock("@repo/database", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   withDb: (await import("@/__tests__/utils/mock-with-db")).mockWithDb(),
@@ -100,18 +106,30 @@ vi.mock("@/app/audit/audit-emit-service", () => ({
   userAuditActor: (userId: string) => ({ actorType: "user", actorId: userId }),
 }));
 
-vi.mock("@/lib/assignment-notifications", () => ({
-  dispatchAssignmentNotification: vi.fn(),
-}));
-
-// ISS-12552: the receipt store, mocked like every other store this suite
-// reaches; an API-key update records one, and this suite asserts analytics only.
 vi.mock("@/lib/operation-receipts/operation-receipt-writer", () => ({
   recordOperationReceipt: vi.fn(() => Promise.resolve(null)),
   recordRejectedOperationReceipt: vi.fn(),
 }));
 
+vi.mock("@/app/integrations/github/issue-sync/issue-mutation-service", () => ({
+  githubIssueMutationService: { enqueue: vi.fn(async () => undefined) },
+}));
+
+vi.mock(
+  "@/app/integrations/github/issue-sync/native-project-membership-service",
+  () => ({
+    githubNativeProjectMembershipService: {
+      enqueue: vi.fn(async () => undefined),
+    },
+  })
+);
+
+vi.mock("@/app/integrations/github/issue-sync/schedule", () => ({
+  scheduleGitHubIssueSync: vi.fn(),
+}));
+
 vi.mock("../../custom-fields/route-helpers", () => ({
+  customFieldWriteErrorResponse: vi.fn(() => null),
   customFieldsPreflightResponse: (...args: unknown[]) =>
     mockCustomFieldsPreflightResponse(...args),
   mergeCustomFieldsIntoResponse: (...args: unknown[]) =>
@@ -236,7 +254,8 @@ describe("PUT /documents/[id] priority analytics", () => {
     expect(mockUpdateDocument).toHaveBeenCalledWith(
       "a1",
       mockAuthContext.user.organizationId,
-      { priority: Priority.Urgent }
+      { priority: Priority.Urgent },
+      mockAuthContext.user.id
     );
   });
 

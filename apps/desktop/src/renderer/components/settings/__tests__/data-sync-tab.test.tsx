@@ -29,12 +29,6 @@ import {
 } from "../../../__tests__/ipc-wrapper-error-fixture";
 import { DataSyncTab } from "../data-sync-tab";
 
-// FEA-3907: mount the real DataSyncTab with a stubbed window.desktopApi and
-// assert it (1) reads the current level on mount, (2) renders the Recommended
-// pill on the most-permissive level and no chip anywhere else, most-permissive
-// first (ISS-5318), and (3) persists a picked level through setDataSyncLevel on
-// Apply.
-
 const originalDesktopApi = Object.getOwnPropertyDescriptor(
   window,
   "desktopApi"
@@ -45,17 +39,10 @@ const READ_FAILURE_RE = /Couldn't read your data sync level/i;
 const RAISED_CONFIRMATION_RE = /Raised to Full transcripts/i;
 const RADIOGROUP_NAME_RE = /data & sync level/i;
 const REDACTED_RE = /Redacted sessions/i;
-// ISS-6147: each option's accessible name is now its level TITLE (the shared
-// picker labels the radio), not the whole card body — so "Off" is matched
-// exactly rather than by a line from its description.
 const OFF_OPTION_RE = /^off$/i;
 const LOWERED_CONFIRMATION_RE = /Lowered to Off/i;
-// The approved green the ISS-5318 pill must use: the design-system `success`
-// Badge variant, not a hand-rolled color.
 const SUCCESS_BADGE_CLASS = "text-success";
 
-// Mounts DataSyncTab under a feature-flag adapter that resolves the
-// show-Redacted Labs flag to `enabled` (every other flag stays off).
 function renderWithRedactedFlag(enabled: boolean): void {
   const adapter = {
     useFeatureFlagEnabled: (key: string) =>
@@ -69,9 +56,6 @@ function renderWithRedactedFlag(enabled: boolean): void {
   render(<DataSyncTab />, { wrapper });
 }
 
-// The levels in RENDERED order, read off each radio's `<radioName>-<level>` id.
-// Asserting the order (not just presence) is the only way the most-permissive
-// first presentation can fail a test: every option is present either way.
 function renderedLevelOrder(): string[] {
   return screen
     .getAllByRole("radio")
@@ -161,7 +145,6 @@ describe("DataSyncTab graduated selector", () => {
     const api = installDesktopApi();
     render(<DataSyncTab />);
     await waitFor(() => expect(api.getDataSyncLevel).toHaveBeenCalled());
-    // The most-permissive level renders with its Recommended pill.
     await screen.findByText("Recommended");
   });
 
@@ -171,14 +154,9 @@ describe("DataSyncTab graduated selector", () => {
 
     const recommended = await screen.findByText("Recommended");
     expect(recommended.className).toContain(SUCCESS_BADGE_CLASS);
-    // The shield was the elevated-RISK affordance; an endorsement pill must not
-    // carry it.
     expect(recommended.querySelector("svg")).toBeNull();
-    // No chip marks the level a fresh install lands on.
     expect(screen.queryByText("Default")).toBeNull();
     expect(screen.getByText("Full transcripts")).not.toBeNull();
-    // "Metadata only" appears in both the radio card and the current-level
-    // badge, so at least one occurrence must be present.
     expect(screen.getAllByText("Metadata only").length).toBeGreaterThan(0);
   });
 
@@ -200,13 +178,11 @@ describe("DataSyncTab graduated selector", () => {
 
     await screen.findByText("Recommended");
 
-    // On the current (unchanged) level, Apply is disabled.
     const applyButton = screen.getByRole("button", {
       name: "Apply changes",
     }) as HTMLButtonElement;
     expect(applyButton.disabled).toBe(true);
 
-    // Pick the elevated "Full transcripts" radio, then Apply.
     fireEvent.click(screen.getByRole("radio", { name: FULL_TRANSCRIPTS_RE }));
     await waitFor(() => expect(applyButton.disabled).toBe(false));
     fireEvent.click(applyButton);
@@ -222,7 +198,6 @@ describe("DataSyncTab graduated selector", () => {
     });
     render(<DataSyncTab />);
     await screen.findByText(READ_FAILURE_RE);
-    // No radio group rendered when the read failed.
     expect(screen.queryByRole("radio")).toBeNull();
   });
 
@@ -230,7 +205,6 @@ describe("DataSyncTab graduated selector", () => {
     installDesktopApi();
     render(<DataSyncTab />);
     await screen.findByText("Recommended");
-    // Screen readers announce the group's purpose, not four unlabeled options.
     expect(
       screen.getByRole("radiogroup", { name: RADIOGROUP_NAME_RE })
     ).not.toBeNull();
@@ -241,12 +215,9 @@ describe("DataSyncTab graduated selector", () => {
     render(<DataSyncTab />);
     await screen.findByText("Recommended");
 
-    // Raise from Metadata → Full and apply.
     fireEvent.click(screen.getByRole("radio", { name: FULL_TRANSCRIPTS_RE }));
     fireEvent.click(screen.getByRole("button", { name: "Apply changes" }));
 
-    // A directional "Raised to …" line confirms the change (the payoff of the
-    // interaction), not just the Saved. save-state.
     await screen.findByText(RAISED_CONFIRMATION_RE);
   });
 
@@ -255,8 +226,6 @@ describe("DataSyncTab graduated selector", () => {
     render(<DataSyncTab />);
     await screen.findByText("Recommended");
 
-    // Metadata → Off is a LOWERING even though Off renders last: the direction
-    // reads the canonical exposure ranking, not the rendered order.
     fireEvent.click(screen.getByRole("radio", { name: OFF_OPTION_RE }));
     fireEvent.click(screen.getByRole("button", { name: "Apply changes" }));
 
@@ -266,8 +235,6 @@ describe("DataSyncTab graduated selector", () => {
   it("hides the Redacted option when the show-Redacted Labs flag is off", async () => {
     installDesktopApi();
     renderWithRedactedFlag(false);
-    // Wait for the current level to load (the Recommended pill) so the absence
-    // below is a real gate, not just the loading skeleton.
     await screen.findByText("Recommended");
     expect(screen.queryByText(REDACTED_RE)).toBeNull();
   });
@@ -279,8 +246,6 @@ describe("DataSyncTab graduated selector", () => {
   });
 
   it("keeps a persisted Redacted level visible even when the flag is off", async () => {
-    // A migrated/persisted `redacted` value must not become an orphaned
-    // selection: the level the user is already on stays in the picker.
     installDesktopApi({
       getDataSyncLevel: vi.fn(async () => ({ level: DataSyncLevel.Redacted })),
     });
@@ -289,12 +254,6 @@ describe("DataSyncTab graduated selector", () => {
   });
 });
 
-/**
- * ISS-7599: the Apply catch renders the caught message, so a rejection that
- * crossed `ipcRenderer.invoke` must be cleaned before it lands in the alert —
- * otherwise the private `setDataSyncLevel` channel name is shown to the user on
- * a failure they are already trying to make sense of.
- */
 describe("DataSyncTab — Electron IPC wrapper never reaches the user", () => {
   it("cleans a wrapped setDataSyncLevel rejection", async () => {
     installDesktopApi({
@@ -311,7 +270,6 @@ describe("DataSyncTab — Electron IPC wrapper never reaches the user", () => {
     const message = await screen.findByText("config file is read-only");
     expect(message.textContent).not.toContain(LEAKY_IPC_CHANNEL);
     expect(message.textContent).not.toContain(IPC_WRAPPER_PHRASE);
-    // The raw wrapper is nowhere on the panel, not just absent from this node.
     expect(screen.queryByText(new RegExp(LEAKY_IPC_CHANNEL))).toBeNull();
   });
 });

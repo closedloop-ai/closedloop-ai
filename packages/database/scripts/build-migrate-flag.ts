@@ -1,24 +1,12 @@
-/** Named once so the predicate and the skip line cannot drift apart. */
 const BUILD_MIGRATE_ENABLED_VAR = "BUILD_MIGRATE_ENABLED";
 
-/**
- * Explicit falsy tokens that disable the build-time migrate. Anything else —
- * including unset — leaves it enabled.
- */
 const BUILD_MIGRATE_DISABLED_VALUES = new Set(["0", "false", "no", "off"]);
 
-/** Fields the skip line carries; all non-sensitive env, never the signed database URL. */
 export type BuildMigrateSkipLineInput = {
-  /** The schema the build would have migrated (`null` = the `public` schema). */
   schema: string | null;
   env?: NodeJS.ProcessEnv;
 };
 
-/**
- * The build-time migrate is ON unless `BUILD_MIGRATE_ENABLED` is an explicit
- * falsy token. See the module header for why the polarity is inverted relative
- * to `isPreviewMigratorEnabled`.
- */
 export function isBuildMigrateEnabled(
   env: NodeJS.ProcessEnv = process.env
 ): boolean {
@@ -32,7 +20,8 @@ export function isBuildMigrateEnabled(
 /**
  * One structured line naming why the build did not migrate. This is what the
  * Phase-4 verification gate reads out of the build log to prove a build made no
- * `:5432` traffic, and it reaches Datadog through the existing Vercel log drain.
+ * `:5432` traffic. It reached Datadog through the Vercel log drain until
+ * ISS-12796 deleted the drain on 2026-10-21.
  *
  * Deliberately NOT a `migrate_deploy` telemetry event: that contract's `outcome`
  * is the terminal state of a run that actually happened, and its rows are what

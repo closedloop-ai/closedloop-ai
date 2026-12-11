@@ -54,9 +54,7 @@ describe("useMemberSuggestions", () => {
 
     const { result } = renderHook(() => useMemberSuggestions(true));
 
-    // The fetch is gated on the surface being active.
     expect(mockUseOrganizationUsers).toHaveBeenCalledWith({ enabled: true });
-    // The committed token is the stable GitHub handle the parser resolves by.
     expect(result.current.options).toEqual([
       { value: "alice-gh", label: "Alice Anderson", detail: "alice-gh" },
     ]);
@@ -96,8 +94,6 @@ describe("useProjectSuggestions", () => {
     const { result } = renderHook(() => useProjectSuggestions(true));
 
     expect(mockUseProjects).toHaveBeenCalledWith(undefined, { enabled: true });
-    // The slug is the resolvable value; it differs from the display name, so it
-    // shows as the secondary detail line.
     expect(result.current.options).toEqual([
       { value: "acme", label: "Acme", detail: "acme" },
     ]);

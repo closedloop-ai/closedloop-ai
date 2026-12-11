@@ -3,17 +3,10 @@ import { WCAG_AA_TAGS } from "../../packages/app/test/a11y/axe";
 
 type WcagAaOptions = {
   criticalOnly?: boolean;
-  /** Selectors inside `scope` that the rules skip, with their subtrees. */
   exclude?: readonly string[];
   scope?: string;
 };
 
-/**
- * Runs the shared WCAG 2.0-2.2 A/AA axe rules against an authenticated page.
- *
- * The caller resolves and reads axe-core from the runtime it is validating so
- * this browser helper never silently selects a different package instance.
- */
 export async function expectWcagAaClean(
   page: Page,
   axeSource: string,

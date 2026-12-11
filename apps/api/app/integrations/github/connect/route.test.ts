@@ -67,11 +67,6 @@ vi.mock("../service", () => ({
 const { POST } = await import("./route");
 
 const EMPTY_CONTEXT = { params: Promise.resolve({}) };
-/**
- * The real sweep measured 90s-180s. A case that stands in a never-resolving
- * one asserts the response does not depend on it, so it needs its own short
- * deadline rather than the runner default.
- */
 const NON_BLOCKING_ASSERTION_TIMEOUT_MS = 1000;
 
 describe("POST /integrations/github/connect", () => {
@@ -155,25 +150,17 @@ describe("POST /integrations/github/connect", () => {
       connected: true,
       backfill: { status: GitHubBackfillStatus.Running },
     });
-    // PLN-1742 M5: the claim carries no OAuth code — a stale deploy's `code`
-    // in the request body is stripped by the validator, never forwarded.
     expect(claimGitHubInstallationMock).toHaveBeenCalledWith({
       installationId: "123",
       organizationId: "org-1",
       userId: "user-1",
     });
-    // ISS-7408: exactly ONE run, in the background lane. The bounded
-    // `repositoryLimit: 1` first slice this route used to await is gone — it
-    // cost 32s avg / 70s p95 on the OAuth callback and then the lane below
-    // swept the same repository a second time.
     expect(startPostConnectBackfillMock).toHaveBeenCalledTimes(1);
     expect(startPostConnectBackfillMock).toHaveBeenCalledWith({
       approvedForVisibleWrites: true,
       bypassCooldown: true,
       organizationId: "org-1",
     });
-    // The durable claim is awaited and only the sweep is backgrounded, so the
-    // all-in-one entry point must NOT be what this route reaches for.
     expect(runPostConnectBackfillMock).not.toHaveBeenCalled();
     expect(waitUntilMock).toHaveBeenCalledTimes(1);
   });
@@ -181,9 +168,6 @@ describe("POST /integrations/github/connect", () => {
   it(
     "returns before the backfill finishes",
     async () => {
-      // The SWEEP never resolves; the durable claim does. Re-introducing an
-      // await on the sweep hangs this case instead of reddening it, which is
-      // why it carries an explicit short timeout.
       startPostConnectBackfillMock.mockResolvedValue({
         claimed: true,
         completion: new Promise(() => undefined),
@@ -225,10 +209,6 @@ describe("POST /integrations/github/connect", () => {
     const response = await POST(connectRequest(), EMPTY_CONTEXT);
     const body = await response.json();
 
-    // The installation is already claimed by this point, so a throw here must
-    // not answer with a 500 the callback renders as "connection failed" for an
-    // org that IS connected (#5689 review). The backfill degraded, not the
-    // connection, and the response says exactly that.
     expect(response.status).toBe(200);
     expect(body.data).toEqual({
       connected: true,
@@ -251,16 +231,12 @@ describe("POST /integrations/github/connect", () => {
     const body = await response.json();
     await waitUntilMock.mock.calls[0]?.[0];
 
-    // The claim succeeded; a provider failure in the sweep that follows it must
-    // not turn a connected installation into a failed connect.
     expect(response.status).toBe(200);
     expect(body.data).toEqual({
       connected: true,
       backfill: { status: GitHubBackfillStatus.Running },
     });
     expect(waitUntilMock).toHaveBeenCalledTimes(1);
-    // Previously swallowed by `.catch(() => undefined)`. Nobody is waiting on
-    // this lane, so an operator is the only remaining reader.
     expect(logErrorMock).toHaveBeenCalledWith(
       "github.connect.background_backfill_failed",
       expect.objectContaining({ organizationId: "org-1" })

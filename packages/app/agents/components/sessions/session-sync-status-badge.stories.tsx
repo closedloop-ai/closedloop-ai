@@ -5,22 +5,6 @@ import { SessionSyncStatusBadge } from "@repo/app/agents/components/sessions/ses
 import type { Meta, StoryObj } from "@storybook/react";
 import type { ReactNode } from "react";
 
-/**
- * ISS-5036 (whitlockk): the states this badge actually reasons about, rendered.
- *
- * This badge returns `null` for a row with no attention verdict, and the row's
- * chip set suppresses it again on an uploading row whose cloud chip already
- * names the verdict (`disclosureNamesTheVerdict` in
- * `useSessionRowQualifiers`). A silent-drop shape with a hover-only tooltip is
- * exactly the kind of affordance nobody sees again until it goes missing in
- * production, and no story we ship reached it: on a folded row the parent
- * suppresses the whole inline cluster anyway.
- *
- * So this file mounts the badge directly, one row per verdict — including the
- * no-verdict case, whose correct rendering is nothing. The badge is
- * unconditional (ISS-5366 retired its gate), so a verdict is now the only thing
- * that decides whether it renders.
- */
 const SYNCING = createAgentSessionListItemFixture({
   id: "session-syncing",
   transcriptDisposition: TranscriptDisposition.Syncing,
@@ -58,10 +42,6 @@ function Row({ children, label }: { children: ReactNode; label: string }) {
 
 const SessionSyncStatusBadgeGallery = () => (
   <div className="space-y-3">
-    {/* Hover this one: ISS-5036 gave the uploading verdict the canonical
-        `TranscriptSyncing` disclosure, so the row keeps the specific "in the
-        cloud, transcript still uploading" sentence the dropped cloud chip
-        used to carry — not just the bare vocabulary word. */}
     <Row label="syncing — carries the disclosure tooltip (hover)">
       <SessionSyncStatusBadge session={SYNCING} />
     </Row>
@@ -71,9 +51,6 @@ const SessionSyncStatusBadgeGallery = () => (
     <Row label={'failedPermanent — "Sync failed", danger tone'}>
       <SessionSyncStatusBadge session={FAILED_PERMANENT} />
     </Row>
-    {/* ISS-9884: same `failedTransient` disposition as the row above — the
-        `environment_unavailable` reason is what resolves it to "Upload
-        paused" in warning tone instead of "Sync failed, retrying". */}
     <Row
       label={
         'failedTransient + environmentUnavailable — "Upload paused", warning tone'
@@ -84,9 +61,6 @@ const SessionSyncStatusBadgeGallery = () => (
     <Row label="stale — keeps its own chip, no tooltip">
       <SessionSyncStatusBadge session={STALE} />
     </Row>
-    {/* A healthy row is the steady state, and a dense list shows the
-        exception: `synced` renders nothing here by design — the freshness
-        lives on the detail Properties Sync row. */}
     <Row label="synced — renders nothing (steady state)">
       <SessionSyncStatusBadge session={SYNCED} />
     </Row>

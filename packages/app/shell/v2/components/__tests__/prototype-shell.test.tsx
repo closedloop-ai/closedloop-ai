@@ -17,11 +17,10 @@ afterEach(cleanup);
 
 const SESSIONS_NAME = /^Sessions$/;
 const BRANCHES_NAME = /^Branches$/;
+const PACKS_NAME = /^Packs$/;
 const SWITCH_WORKSPACE_NAME = new RegExp(
   `^${WORKSPACE_MENU_ENTRY_LABEL[WorkspaceMenuEntryId.SwitchWorkspace]}$`
 );
-// Named from the same fixture the shell's adapter projects, so a renamed
-// workspace cannot leave this matching nothing.
 const OTHER_WORKSPACE = READY_WORKSPACE_MENU_PROJECTION.workspaces.find(
   (workspace) =>
     workspace.id !== READY_WORKSPACE_MENU_PROJECTION.activeWorkspace.id
@@ -33,7 +32,7 @@ function navRow(name: RegExp): HTMLElement {
 }
 
 describe("PrototypeShell", () => {
-  it("mounts the fixture nav, the breadcrumb trail, and the content", () => {
+  it("AC-2 mounts the fixture nav without Packs, plus the breadcrumb trail and content", () => {
     render(
       <PrototypeShell
         activePath="/sessions"
@@ -47,11 +46,10 @@ describe("PrototypeShell", () => {
     );
 
     expect(screen.getByText("Prototype content")).toBeInTheDocument();
-    // The current crumb is a page, not a link — the only crumb that is not
-    // navigable.
     expect(screen.getByText("Cost")).toHaveAttribute("aria-current", "page");
     expect(navRow(SESSIONS_NAME)).toHaveAttribute("data-active", "true");
     expect(navRow(BRANCHES_NAME)).toHaveAttribute("data-active", "false");
+    expect(screen.queryByRole("link", { name: PACKS_NAME })).toBeNull();
   });
 
   it("moves the active row to the one that was clicked", async () => {
@@ -64,9 +62,6 @@ describe("PrototypeShell", () => {
 
     await user.click(navRow(BRANCHES_NAME));
 
-    // The memory adapter cancels browser navigation and updates its own path.
-    // Reading `activePath` from the prop instead of that store left Sessions
-    // highlighted here, so the nav looked interactive without reflecting state.
     expect(navRow(BRANCHES_NAME)).toHaveAttribute("data-active", "true");
     expect(navRow(SESSIONS_NAME)).toHaveAttribute("data-active", "false");
   });
@@ -154,8 +149,6 @@ describe("PrototypeShell", () => {
     for (const id of destinationIds) {
       expect(PROTOTYPE_SHELL_NAVIGATION_ICONS).toHaveProperty(id);
     }
-    // Every nav row carries a rendered glyph, so a destination whose icon went
-    // missing is visible here as a blank row, not only at `tsc`.
     const labels = PROTOTYPE_SHELL_NAVIGATION_SECTIONS.flatMap((section) =>
       section.entries.map((entry) => entry.label)
     );
@@ -198,7 +191,6 @@ describe("PrototypeShell", () => {
       });
       expect(trigger).toHaveTextContent("Closedloop");
 
-      // Where production puts it (`workspaceHeader`), not the old footer.
       const order = [...document.querySelectorAll("a, button")];
       expect(order.indexOf(trigger)).toBeLessThan(
         order.indexOf(navRow(SESSIONS_NAME))
@@ -230,8 +222,6 @@ describe("PrototypeShell", () => {
         await screen.findByRole("menuitemradio", { name: OTHER_WORKSPACE_NAME })
       );
 
-      // The fixture is stateful on purpose: an offered action that resolves
-      // without moving the projection is the menu lying about what it did.
       expect(
         screen.getByRole("button", { name: WORKSPACE_MENU_TRIGGER_LABEL })
       ).toHaveTextContent(OTHER_WORKSPACE_NAME);
@@ -245,9 +235,6 @@ describe("PrototypeShell", () => {
         screen.getByRole("button", { name: WORKSPACE_MENU_TRIGGER_LABEL })
       );
 
-      // Positive controls on the same locator: entries that DO resolve are
-      // present, so the two absences below are a projection decision rather
-      // than a query that never matched anything.
       expect(
         await screen.findByRole("menuitem", { name: SWITCH_WORKSPACE_NAME })
       ).toBeInTheDocument();

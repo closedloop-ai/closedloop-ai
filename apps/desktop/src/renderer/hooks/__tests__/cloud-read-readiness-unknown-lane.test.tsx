@@ -1,20 +1,3 @@
-/**
- * ISS-10375 step 1: a readiness payload from a NEWER main process, one that
- * reports a lane this renderer predates, driven through the renderer's
- * production route — `window.desktopApi.getRuntimeStatus` → the shared
- * runtime-status poll → `useCloudSyncBacklog` → the History Sync cell copy.
- *
- * The renderer used to validate an EXACT lane set, so one extra lane failed the
- * whole snapshot and every surface read "Checking…" for as long as the skew
- * lasted. The operator ruled (2026-09-16) that the renderer must tolerate an
- * unknown lane before any main process sends one. Tolerating it must not cost
- * the completeness claim, so the unknown lane is COUNTED by its own reported
- * state: dropping it would let "Up to date" render over work it still owes.
- *
- * Lane ids are literals on purpose. The payload is another build's wire output,
- * and deriving it from this build's `SYNC_LANE_IDS` would let a change to that
- * constant silently change what these cases expect.
- */
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -33,15 +16,12 @@ import {
 } from "../use-cloud-sync-progress";
 import { __resetRuntimeStatusPollForTests } from "../use-runtime-status-poll";
 
-// Closed unless a case opens it, which is what ships. Both exports are mocked
-// because a subtree reaching for the other variant throws on a missing export.
 const enabledFlags = vi.hoisted(() => new Set<string>());
 vi.mock("@repo/app/shared/feature-flags/use-feature-flag-enabled", () => ({
   useFeatureFlagEnabled: (key: string) => enabledFlags.has(key),
   useFeatureFlagEnabledOptional: (key: string) => enabledFlags.has(key),
 }));
 
-/** The lanes this build reports, as the wire spells them. */
 const CURRENT_LANE_IDS = [
   "session_metadata",
   "invocation_parts",
@@ -49,7 +29,6 @@ const CURRENT_LANE_IDS = [
   "component_inventory",
 ] as const;
 
-/** A lane a newer main process could add and this renderer does not know. */
 const NEWER_LANE_ID = "future_lane";
 
 const CAUGHT_UP: CloudSyncProgress = {
@@ -79,7 +58,6 @@ function wireLane(lane: string, overrides: WireLane = {}): WireLane {
   };
 }
 
-/** Every current lane drained, with `overrides` applied by lane id. */
 function currentLanes(
   overrides: Partial<Record<(typeof CURRENT_LANE_IDS)[number], WireLane>> = {}
 ): WireLane[] {
@@ -97,13 +75,8 @@ function runtimeStatus(lanes: readonly WireLane[]): Record<string, unknown> {
   };
 }
 
-/** Serve `status` from the preload and read what the hook resolves it to. */
 async function readBacklog(status: unknown): Promise<CloudSyncBacklog> {
-  // The poll is module-level and caches its last payload, so a case reading two
-  // payloads would get the first one back for the second read.
   __resetRuntimeStatusPollForTests();
-  // `ipcRenderer.invoke` hands the renderer a structured clone, never the main
-  // process's own object.
   const getRuntimeStatus = vi.fn(() =>
     Promise.resolve(structuredClone(status))
   );
@@ -118,20 +91,12 @@ async function readBacklog(status: unknown): Promise<CloudSyncBacklog> {
   });
   const backlog = result.current;
   unmount();
-  // A poll that never ran also resolves the unknown backlog, which would let
-  // every rejection case below pass without reading its payload.
   if (getRuntimeStatus.mock.calls.length !== 1) {
     throw new Error("the runtime-status payload was never served");
   }
   return backlog;
 }
 
-/**
- * whitlockk review on #7402: `vi.restoreAllMocks()` restores spies, never property
- * descriptors, so `window.desktopApi` installed by a case outlives it and every
- * later file sharing this worker inherits it. Captured before each case and put
- * back after — or removed, when the case installed it on a window that had none.
- */
 let desktopApiDescriptor: PropertyDescriptor | undefined;
 
 beforeEach(() => {
@@ -184,7 +149,6 @@ describe("a readiness payload from a newer main process (ISS-10375)", () => {
       ])
     );
 
-    // Dropping the lane would read Drained here: the known lanes are.
     expect(backlog.state).toBe(CloudSyncBacklogState.Outstanding);
     expect(backlog.itemsRemaining).toBe(4);
     expect(describeCloudSyncStatus(CAUGHT_UP, backlog)).toMatchObject({
@@ -229,8 +193,6 @@ describe("a readiness payload from a newer main process (ISS-10375)", () => {
 
   it("names the unknown lane's remainder in the generic unit, after the lanes it knows", async () => {
     enabledFlags.add(DESKTOP_STOPPED_LANE_READINESS_FEATURE_FLAG_KEY);
-    // The unknown lane comes FIRST on the wire; the breakdown must still lead
-    // with the lanes this build can order.
     const backlog = await readBacklog(
       runtimeStatus([
         wireLane(NEWER_LANE_ID, {
@@ -278,20 +240,6 @@ describe("a readiness payload from a newer main process (ISS-10375)", () => {
     expect(describeCloudSyncStatus(CAUGHT_UP, backlog).label).toBe("Checking…");
   });
 
-  /**
-   * davetho review on #7402: the same payload on the SHIPPED default, where
-   * `stoppedLaneReadiness` is closed.
-   *
-   * With that gate closed a lane that never ran and measured nothing settles
-   * `drained`, because `cloudReadLaneOwesWork` is deliberately state-agnostic —
-   * that gate IS the staged product change that stops a stopped lane rounding
-   * the aggregate up, and this PR neither opened that hole nor may close it for
-   * one lane. The operator ruled (2026-09-16) that an unknown lane is counted by
-   * its OWN reported state, so it has to settle exactly as the known lane in the
-   * identical state does. Both halves are read in one case so a change that
-   * splits them fails here rather than growing a second rule for a lane whose
-   * only unknown is its name.
-   */
   it("settles a never-started unknown lane exactly as a never-started known one, with the shipped flag off", async () => {
     const unknownLaneStopped = await readBacklog(
       runtimeStatus([
@@ -312,11 +260,6 @@ describe("a readiness payload from a newer main process (ISS-10375)", () => {
   });
 });
 
-/**
- * The tolerance is for a lane ALONGSIDE the known set, not a loosening of the
- * set. Each of these resolves to the unknown backlog, which a parser rejecting
- * everything would also do — the first two cases above are their counterfactual.
- */
 describe("what the renderer still rejects from a newer main process (ISS-10375)", () => {
   it("an unknown lane standing in for a missing known lane", async () => {
     const backlog = await readBacklog(
@@ -367,14 +310,6 @@ describe("what the renderer still rejects from a newer main process (ISS-10375)"
     expect(backlog.state).toBe(CloudSyncBacklogState.Unknown);
   });
 
-  /**
-   * davetho review on #7402: the blank check must not normalize the id.
-   * `z.string().trim()` rewrote `" session_metadata "` into the canonical id
-   * before the known-set check ran, so a payload that never carried
-   * `session_metadata` satisfied the exact-known-lane requirement and — every
-   * other lane drained — reached "Up to date". A padded id is an id this build
-   * does not know, and it cannot stand in for the lane it resembles.
-   */
   it("a known lane id carrying whitespace, in place of the lane it resembles", async () => {
     const backlog = await readBacklog(
       runtimeStatus([

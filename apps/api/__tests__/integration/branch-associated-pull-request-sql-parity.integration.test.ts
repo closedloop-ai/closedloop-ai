@@ -9,19 +9,6 @@ import { projectCloudOwnedBranchAssociatedPullRequests } from "@/app/branches/br
 import { branchSelectedPullRequestLateralSql } from "@/app/branches/branch-associated-pull-request-sql";
 import { branchArtifactSelectForOrganization } from "@/app/branches/branch-read-selects";
 
-/**
- * ISS-10298 — the in-database associated-PR selector and the TypeScript one are
- * declared twins, and the Branch list's Status and Pull-request facet counts now
- * come from the SQL half while the rendered row still comes from the TypeScript
- * half. A disagreement is therefore directly visible: a row counted under one
- * status while its own card shows another.
- *
- * Each case seeds one branch's `pull_request_detail` rows, runs BOTH selectors
- * over them, and asserts they agree — the expectation is the TypeScript
- * selector's own answer, never a hand-written id, so the test cannot drift into
- * restating whichever implementation was edited last.
- */
-
 const hasDatabase = Boolean(keys().DATABASE_URL);
 const describeIfDb = hasDatabase ? describe : describe.skip;
 const committedOrganizations = createCommittedTestOrganizationTracker();
@@ -42,47 +29,17 @@ type SeedPullRequest = {
   lastVerifiedAt?: Date | null;
   title?: string | null;
   repositoryFullName?: string;
-  /**
-   * Give this snapshot its OWN installation-repository row rather than the
-   * denormalized name. Two snapshots of one pull request are only reachable
-   * that way: `pull_request_detail` is unique on `(repository_id, number)` and,
-   * for rows with no `repository_id`, on
-   * `(organization_id, repository_full_name, number)` — so duplicates exist
-   * exactly when two repository rows share a normalized full name.
-   */
   viaRepositoryRow?: boolean;
 };
 
 type ParityCase = {
   name: string;
   branchRepositoryFullName?: string;
-  /**
-   * Point the BRANCH at an installation-repository row whose `full_name`
-   * differs from its denormalized `repository_full_name`. Ownership reads the
-   * relation first, so the two names disagreeing is what makes the precedence
-   * decidable rather than coincidental.
-   */
   branchRepositoryRowFullName?: string;
   pullRequests: SeedPullRequest[];
-  /**
-   * Whether the two selectors must name the same `pull_request_detail` ROW.
-   *
-   * They always agree on the pull request SELECTED — its identity, number,
-   * lifecycle and observation. They can disagree on WHICH tied snapshot of it
-   * is the newest, because `compareSnapshotRecency` breaks an observation tie
-   * on `JSON.stringify(item)` code units and the SQL twin breaks it on `id`.
-   * That is reachable only between snapshots this test has already proven
-   * lifecycle-identical, so nothing the Branch list reads can move; the row id
-   * is not part of the list contract.
-   */
   comparesSelectedSnapshotId?: false;
 };
 
-/**
- * Every shape the two selectors could disagree on, drawn from the divergences
- * ISS-10298 closed: duplicate-snapshot grouping, the conflicting-duplicate drop,
- * the `parseRepositoryFullName` identity test, and recency ties.
- */
 const PARITY_CASES: ParityCase[] = [
   {
     name: "one observed open pull request",
@@ -393,11 +350,6 @@ async function seedBranch(
   });
 }
 
-/**
- * One installation repository, so a snapshot can carry a `repository_id`.
- * `github_installations` is unique per organization, so the installation is
- * created once and every repository row hangs off it.
- */
 async function createInstallationRepository(
   organizationId: string,
   uniqueSuffix: string,
@@ -451,7 +403,6 @@ describeIfDb("associated pull-request selector — SQL twin parity", () => {
       ]);
 
       if (parityCase.comparesSelectedSnapshotId === false) {
-        // Both must still SELECT, and select the same pull request.
         expect(sqlSelection.id).not.toBeNull();
         expect(typeScriptSelection.selected).not.toBeNull();
       } else {
@@ -493,9 +444,6 @@ describeIfDb("associated pull-request selector — SQL twin parity", () => {
 
     const sqlSelection = await readSqlSelection(branchArtifactId);
 
-    // The positive control for every `null` above: a conflict empties BOTH the
-    // selection and the associated collection, where an ordinary duplicate
-    // (covered above) empties neither.
     expect(sqlSelection.id).toBeNull();
     expect(sqlSelection.associated_count).toBe(0);
   });

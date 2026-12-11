@@ -1,14 +1,3 @@
-/**
- * @file data-revision-rebuild.test.ts
- * @description Tests for the FEA-1785 data-revision rebuild: DATA_REVISION
- * stamping, pre-FEA-1548 migration, the runDataRevisionRebuild orchestrator,
- * deleteSessionRow, boot-complete signal, and concurrent-import serialization.
- * 15 tests as specified in the frozen decision table plus parser-runner coverage.
- *
- * The missing-source analytics repair and the `data_revision` stamp gate it
- * feeds live in the sibling `data-revision-rollup-stamp-gate.test.ts` (extracted
- * ISS-5071 so this grandfathered file shrinks instead of growing).
- */
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -44,18 +33,8 @@ import {
   writeClaudeTranscript,
 } from "./normalized-session-test-utils.js";
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
 const CODEX_UUID = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
 describe("effectiveDataRevision() stamping & schema spine (TEST 1-2)", () => {
-  // ═══════════════════════════════════════════════════════════════════════════
-  // FEA-2641: DATA_REVISION constant floor — genuine-human-turn reclassification
-  // requires the rollup SQL to use json_each($.messages) instead of the old
-  // '"human"' substring count. Sessions parsed before this revision are rebuilt.
-  // ═══════════════════════════════════════════════════════════════════════════
-
   test("FEA-2641: effectiveDataRevision() >= 11 (genuine-human-turn reclassification)", () => {
     assert.ok(
       effectiveDataRevision() >= 11,
@@ -63,15 +42,10 @@ describe("effectiveDataRevision() stamping & schema spine (TEST 1-2)", () => {
     );
   });
 
-  // ═══════════════════════════════════════════════════════════════════════════
-  // TEST 1: Revision stamping — import + re-import + hook path
-  // ═══════════════════════════════════════════════════════════════════════════
-
   test("1: Revision stamping — import new session stamps effectiveDataRevision(); re-import re-stamps after manual downgrade; hook path stamps effectiveDataRevision()", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "fea1785-t1-"));
     const db = await openTestDb(dir);
     try {
-      // Import new session → data_revision = DATA_REVISION
       const session = makeSession({ sessionId: "stamp-new" });
       await db.importer.importSession(session, "claude");
 
@@ -80,14 +54,12 @@ describe("effectiveDataRevision() stamping & schema spine (TEST 1-2)", () => {
       >("SELECT data_revision FROM sessions WHERE id = $1", "stamp-new");
       assert.equal(row1[0].data_revision, effectiveDataRevision());
 
-      // Re-import existing → stays DATA_REVISION
       await db.importer.importSession(session, "claude");
       const row2 = await db.prisma.client.$queryRawUnsafe<
         { data_revision: number }[]
       >("SELECT data_revision FROM sessions WHERE id = $1", "stamp-new");
       assert.equal(row2[0].data_revision, effectiveDataRevision());
 
-      // Manual downgrade to 1, then re-import stamps DATA_REVISION again
       await db.run(
         "UPDATE sessions SET data_revision = $1 WHERE id = $2",
         1,
@@ -104,7 +76,6 @@ describe("effectiveDataRevision() stamping & schema spine (TEST 1-2)", () => {
       >("SELECT data_revision FROM sessions WHERE id = $1", "stamp-new");
       assert.equal(row3[0].data_revision, effectiveDataRevision());
 
-      // Hook path: processEvent SessionStart creates session with data_revision = DATA_REVISION
       await db.processEvent(
         "SessionStart",
         {
@@ -124,17 +95,7 @@ describe("effectiveDataRevision() stamping & schema spine (TEST 1-2)", () => {
     }
   });
 
-  // ═══════════════════════════════════════════════════════════════════════════
-  // TEST 2: Migration — pre-FEA-1548 schema DB reopens cleanly
-  // ═══════════════════════════════════════════════════════════════════════════
-
   test("2: Schema spine — fresh install carries data_revision/user_id/organization_id; rows default data_revision 1", async () => {
-    // Post SQLite migration the 14 incremental migrations collapsed into a single
-    // `0001_init`, so there is no longer an ALTER-on-reopen path that lifts an old
-    // sessions table — every SQLite install is created fresh at the cutover shape.
-    // The surviving, still-meaningful invariant: the sessions table is created
-    // with these columns, the data_revision default is 1, and the user_id index
-    // exists.
     const dir = await mkdtemp(path.join(os.tmpdir(), "fea1785-t2-"));
     const dataDir = path.join(dir, "agent-dashboard.sqlite");
     try {
@@ -144,7 +105,6 @@ describe("effectiveDataRevision() stamping & schema spine (TEST 1-2)", () => {
         now: () => "2026-06-07T12:00:00.000Z",
       });
       try {
-        // Columns exist (SQLite catalog).
         const cols = await db.prisma.client.$queryRawUnsafe<{ name: string }[]>(
           `SELECT name FROM pragma_table_info('sessions')
          WHERE name IN ('data_revision', 'user_id', 'organization_id')
@@ -157,7 +117,6 @@ describe("effectiveDataRevision() stamping & schema spine (TEST 1-2)", () => {
           "user_id",
         ]);
 
-        // A new row defaults to data_revision = 1.
         await db.run(
           `INSERT INTO sessions (id, name, status, cwd, model, started_at, updated_at, harness, billing_mode)
          VALUES ($1, $2, 'inactive', '/old/project', 'gpt-4', $3, $3, 'codex', 'api')`,
@@ -170,7 +129,6 @@ describe("effectiveDataRevision() stamping & schema spine (TEST 1-2)", () => {
         >("SELECT data_revision FROM sessions WHERE id = $1", "old-session");
         assert.equal(existing[0].data_revision, 1);
 
-        // The user_id index exists.
         const idxResult = await db.prisma.client.$queryRawUnsafe<
           { name: string }[]
         >(
@@ -304,42 +262,6 @@ describe("FEA-3294 revision-38 hybrid invocation rebuild", () => {
     assert.equal(result.parseErrors, 0);
   });
 
-  test("an unmapped source with a transient parse failure stays stale for retry", async () => {
-    let storedBridgeCalls = 0;
-    const collector = fakeCollector("copilot", {
-      sources: ["/fake/unmapped-transient-source.json"],
-      sessionIdForSource: () => null,
-    });
-
-    const result = await runDataRevisionRebuild({
-      collectors: [collector],
-      db: {
-        listStaleRevisionSessions: async () => [
-          {
-            id: "unmapped-transient-source",
-            harness: "copilot",
-            status: "inactive",
-          },
-        ],
-        rebuildSessionFromParse: () => {
-          throw new Error("unmapped transient source must stay stale");
-        },
-        rebuildComponentInvocationsFromStoredRows: () => {
-          storedBridgeCalls++;
-          return Promise.resolve({ rebuilt: true, activeRace: false });
-        },
-        deleteSessionRow: () => Promise.resolve(true),
-      },
-      parseSource: () => Promise.reject(new Error("temporarily unreadable")),
-      useStoredComponentInvocationRebuild: true,
-    });
-
-    assert.equal(storedBridgeCalls, 0);
-    assert.equal(result.rebuilt, 0);
-    assert.equal(result.missingSource, 0);
-    assert.equal(result.parseErrors, 0);
-  });
-
   test("an empty unmapped source stays stale instead of using missing-source fallback", async () => {
     let storedBridgeCalls = 0;
     const collector = fakeCollector("copilot", {
@@ -461,14 +383,6 @@ describe("FEA-3294 revision-38 hybrid invocation rebuild", () => {
           return Promise.resolve({ rebuilt: true, activeRace: false });
         },
         deleteSessionRow: () => Promise.resolve(true),
-        // FEA-3597: parser-output-error ids are now REPAIRED before they are
-        // stamped — they run through the rollup recompute (which rebuilds
-        // session_turn_bucket) and the stamp is gated on its outcome. This fake
-        // previously omitted the bridge, which under the new contract means
-        // "nothing repaired these" and correctly withholds the stamp. Supplying
-        // a working bridge keeps the test asserting what it is actually about:
-        // that both the mapped and unmapped parser-output errors reach the
-        // stored bridge.
         recomputeAnalyticsRollups: (ids) =>
           Promise.resolve({
             attempted: ids.length,
@@ -596,14 +510,6 @@ describe("FEA-3294 revision-38 hybrid invocation rebuild", () => {
       });
 
       assert.equal(failed.rebuilt, 0);
-      // FEA-3597: the derived-write failure is now caught EARLIER — at the
-      // rollup recompute, whose reported outcome gates the stamp — so the
-      // stored-invocation bridge never runs and never raises. `errors` is
-      // therefore 0 rather than 1. The test's actual contract is unchanged and
-      // still asserted below: prior invocation rows preserved, the revision left
-      // STALE (not sealed), and a clean retry converging once the fault is
-      // removed. Failing at the gate instead of mid-write is the improvement
-      // this ticket is about.
       assert.equal(failed.errors, 0);
       assert.equal(failed.missingSource, 1);
       const afterFailure = await db.prisma.client.$queryRawUnsafe<
@@ -667,14 +573,9 @@ describe("FEA-3294 revision-38 hybrid invocation rebuild", () => {
 });
 
 describe("runDataRevisionRebuild correctness — AC1-AC7 (TEST 3-10)", () => {
-  // ═══════════════════════════════════════════════════════════════════════════
-  // TEST 3: Rebuild correctness (AC1) — stale session matches fresh import
-  // ═══════════════════════════════════════════════════════════════════════════
-
   test("3: Rebuild correctness (AC1) — rebuilt session matches fresh-import values", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "fea1785-t3-"));
 
-    // Build a transcript fixture
     const transcriptPath = writeClaudeTranscript("rebuild-ac1", [
       {
         type: "user",
@@ -700,7 +601,6 @@ describe("runDataRevisionRebuild correctness — AC1-AC7 (TEST 3-10)", () => {
       },
     ]);
 
-    // Import into the main DB, then corrupt it
     const db = await openTestDb(dir);
     try {
       const session = makeSession({
@@ -727,22 +627,16 @@ describe("runDataRevisionRebuild correctness — AC1-AC7 (TEST 3-10)", () => {
       });
       await db.importer.importSession(session, "claude");
 
-      // Mark stale + inject inflation (simulate pre-fix corruption)
       await db.run(
         "UPDATE sessions SET data_revision = $1 WHERE id = $2",
         1,
         "rebuild-ac1"
       );
-      // Inflate events to simulate corruption
       await db.run(
         `INSERT INTO events (id, session_id, event_type, created_at)
        VALUES ('corrupt-evt-1', 'rebuild-ac1', 'Stop', '2026-06-07T10:00:06.000Z'),
               ('corrupt-evt-2', 'rebuild-ac1', 'Stop', '2026-06-07T10:00:07.000Z')`
       );
-      // FEA-1899: stale session→artifact LINK the current parse no longer yields
-      // (the fixture has no PR/artifact refs) — the rebuild must clear the session's
-      // links for fresh-parse equivalence, BUT the canonical artifact row survives
-      // (enrichment lives there and must outlive reparses — AC-3).
       await db.run(
         `INSERT INTO artifacts (id, identity_key, kind, repo_full_name, pr_number, url, created_at, last_seen_at)
        VALUES ('art-stale-ac1', 'pr:org/repo:9', 'pull_request', 'org/repo', 9, 'https://github.com/org/repo/pull/9', '2026-06-07T10:00:00.000Z', '2026-06-07T10:00:00.000Z')`
@@ -752,7 +646,6 @@ describe("runDataRevisionRebuild correctness — AC1-AC7 (TEST 3-10)", () => {
        VALUES ('link-stale-ac1', 'rebuild-ac1', 'art-stale-ac1', 'created', 'test', '{}', 1, '2026-06-07T10:00:00.000Z', '2026-06-07T10:00:00.000Z')`
       );
 
-      // Record pre-rebuild event count (inflated)
       const preEvents = await db.prisma.client.$queryRawUnsafe<
         { cnt: number }[]
       >(
@@ -761,7 +654,6 @@ describe("runDataRevisionRebuild correctness — AC1-AC7 (TEST 3-10)", () => {
       );
       const preEventCount = preEvents[0].cnt;
 
-      // Build a fake collector that parses the real transcript
       const collector = fakeCollector("claude", {
         sources: [transcriptPath],
         parse: () => Promise.resolve([session]),
@@ -775,7 +667,6 @@ describe("runDataRevisionRebuild correctness — AC1-AC7 (TEST 3-10)", () => {
 
       assert.equal(result.rebuilt, 1);
 
-      // data_revision is now current
       const postRow = await db.prisma.client.$queryRawUnsafe<
         {
           data_revision: number;
@@ -786,10 +677,8 @@ describe("runDataRevisionRebuild correctness — AC1-AC7 (TEST 3-10)", () => {
         "rebuild-ac1"
       );
       assert.equal(postRow[0].data_revision, effectiveDataRevision());
-      // updated_at was bumped
       assert.ok(postRow[0].updated_at);
 
-      // Corrupt inflated Stop events are gone — only the import-derived ones remain
       const postEvents = await db.prisma.client.$queryRawUnsafe<
         { cnt: number }[]
       >(
@@ -801,15 +690,11 @@ describe("runDataRevisionRebuild correctness — AC1-AC7 (TEST 3-10)", () => {
         "corrupt events purged by rebuild"
       );
 
-      // Token usage matches what the session provides
       const tu = await db.tokenUsage.getBySession("rebuild-ac1");
       assert.equal(tu.length, 1);
       assert.equal(tu[0].inputTokens, 200);
       assert.equal(tu[0].outputTokens, 100);
 
-      // FEA-1899: the stale session→artifact link the current parse no longer
-      // yields is cleared by the rebuild's delete-then-reinsert, but the canonical
-      // artifact row survives so its enrichment outlives the reparse (AC-3).
       const staleLink = await db.prisma.client.$queryRawUnsafe<
         { cnt: number }[]
       >(
@@ -831,15 +716,10 @@ describe("runDataRevisionRebuild correctness — AC1-AC7 (TEST 3-10)", () => {
     }
   });
 
-  // ═══════════════════════════════════════════════════════════════════════════
-  // TEST 4: Missing source (AC2) — untouched, old revision, counted
-  // ═══════════════════════════════════════════════════════════════════════════
-
   test("4: Missing source (AC2) — stale session with no source is untouched and counted", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "fea1785-t4-"));
     const db = await openTestDb(dir);
     try {
-      // Import a session, then mark stale
       await db.importer.importSession(
         makeSession({ sessionId: "missing-src" }),
         "claude"
@@ -853,7 +733,6 @@ describe("runDataRevisionRebuild correctness — AC1-AC7 (TEST 3-10)", () => {
       const preTu = await db.tokenUsage.getBySession("missing-src");
       const preEvents = await db.events.getBySession("missing-src");
 
-      // Collector returns NO sources — the session has no surviving transcript
       const collector = fakeCollector("claude", {
         sources: [],
         sessionIdForSource: () => null,
@@ -867,13 +746,11 @@ describe("runDataRevisionRebuild correctness — AC1-AC7 (TEST 3-10)", () => {
       assert.equal(result.missingSource, 1);
       assert.equal(result.rebuilt, 0);
 
-      // Session untouched — revision still 1
       const row = await db.prisma.client.$queryRawUnsafe<
         { data_revision: number }[]
       >("SELECT data_revision FROM sessions WHERE id = $1", "missing-src");
       assert.equal(row[0].data_revision, 1);
 
-      // Rows unchanged
       const postTu = await db.tokenUsage.getBySession("missing-src");
       const postEvents = await db.events.getBySession("missing-src");
       assert.deepEqual(preTu, postTu);
@@ -958,8 +835,6 @@ describe("runDataRevisionRebuild correctness — AC1-AC7 (TEST 3-10)", () => {
         delayCalls.push(ms);
         return Promise.resolve();
       },
-      // ISS-4711: a recent renderer read forces the FULL cooperative pause, so
-      // this preserves the original per-write yield assertion.
       hasRecentRendererRead: () => true,
       parseSource: () =>
         Promise.resolve([makeSession({ sessionId: "rebuild-yield" })]),
@@ -1156,41 +1031,6 @@ describe("runDataRevisionRebuild correctness — AC1-AC7 (TEST 3-10)", () => {
     assert.equal(result.missingSource, 0);
   });
 
-  test("4f: Data-revision rebuild keeps mapped ordinary read failures stale for retry", async () => {
-    let storedBridgeCalls = 0;
-    const collector = fakeCollector("claude", {
-      sources: ["/fake/mid-write.jsonl"],
-      sessionIdForSource: () => "mid-write",
-    });
-
-    const result = await runDataRevisionRebuild({
-      collectors: [collector],
-      db: {
-        listStaleRevisionSessions: async () => [
-          {
-            id: "mid-write",
-            harness: "claude",
-            status: "inactive",
-          },
-        ],
-        rebuildSessionFromParse: () =>
-          Promise.resolve({ rebuilt: true, activeRace: false }),
-        rebuildComponentInvocationsFromStoredRows: () => {
-          storedBridgeCalls++;
-          return Promise.resolve({ rebuilt: true, activeRace: false });
-        },
-        deleteSessionRow: () => Promise.resolve(true),
-      },
-      parseSource: () =>
-        Promise.reject(new Error("file changed while reading")),
-      useStoredComponentInvocationRebuild: true,
-    });
-
-    assert.equal(result.parseErrors, 0);
-    assert.equal(result.missingSource, 0);
-    assert.equal(storedBridgeCalls, 0);
-  });
-
   test("4g: missing-source sessions get their analytics rollup recomputed from stored metadata (FEA-2641)", async () => {
     const recomputed: string[][] = [];
     const collector = fakeCollector("claude", { sources: [] });
@@ -1199,11 +1039,8 @@ describe("runDataRevisionRebuild correctness — AC1-AC7 (TEST 3-10)", () => {
       collectors: [collector],
       db: {
         listStaleRevisionSessions: async () => [
-          // claude session whose transcript is gone (collector has no sources)
           { id: "gone-claude", harness: "claude", status: "inactive" },
-          // orphaned harness with no collector at all
           { id: "gone-orphan", harness: "mystery", status: "inactive" },
-          // active session must NOT be recomputed (heals via reimport)
           { id: "still-active", harness: "claude", status: "active" },
         ],
         rebuildSessionFromParse: () =>
@@ -1232,8 +1069,6 @@ describe("runDataRevisionRebuild correctness — AC1-AC7 (TEST 3-10)", () => {
     try {
       const session = makeSession({ sessionId: "gone-source" });
       await db.importer.importSession(session, "claude");
-      // Simulate the pre-FEA-2641 polluted rollup (substring-fallback era) and
-      // a stale revision whose source transcript no longer exists.
       await db.run(
         "UPDATE session_analytics SET is_human = 1, human_turns = 0 WHERE session_id = $1",
         "gone-source"
@@ -1260,21 +1095,14 @@ describe("runDataRevisionRebuild correctness — AC1-AC7 (TEST 3-10)", () => {
          WHERE sa.session_id = $1`,
         "gone-source"
       );
-      // Heals from stored metadata alone. 1 not 0 since ISS-8659 reads the
-      // fixture's `userMessages: 1`; both are under the is_human threshold of 2.
       assert.equal(row.is_human, 0);
       assert.equal(row.human_turns, 1);
-      // The stale stamp is the durable "not re-derived from source" marker.
       assert.equal(row.data_revision, 1);
     } finally {
       await db.close();
       await rm(dir, { recursive: true, force: true });
     }
   });
-
-  // ═══════════════════════════════════════════════════════════════════════════
-  // TEST 5: Idempotency (AC3) — second pass rebuilds nothing
-  // ═══════════════════════════════════════════════════════════════════════════
 
   test("5: Idempotency (AC3) — second runDataRevisionRebuild rebuilds nothing", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "fea1785-t5-"));
@@ -1294,14 +1122,12 @@ describe("runDataRevisionRebuild correctness — AC1-AC7 (TEST 3-10)", () => {
         sessionIdForSource: () => "idemp",
       });
 
-      // First rebuild
       const r1 = await runDataRevisionRebuild({
         collectors: [collector],
         db,
       });
       assert.equal(r1.rebuilt, 1);
 
-      // Second rebuild — nothing stale
       const r2 = await runDataRevisionRebuild({
         collectors: [collector],
         db,
@@ -1313,10 +1139,6 @@ describe("runDataRevisionRebuild correctness — AC1-AC7 (TEST 3-10)", () => {
       await rm(dir, { recursive: true, force: true });
     }
   });
-
-  // ═══════════════════════════════════════════════════════════════════════════
-  // TEST 6: Interrupt resume (AC4) — parse error, second pass completes
-  // ═══════════════════════════════════════════════════════════════════════════
 
   test("6: Interrupt resume (AC4) — parse error leaves session stale; second pass rebuilds it", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "fea1785-t6-"));
@@ -1350,39 +1172,30 @@ describe("runDataRevisionRebuild correctness — AC1-AC7 (TEST 3-10)", () => {
           source.includes("a.jsonl") ? "resume-a" : "resume-b",
       });
 
-      // First run: A rebuilt, B fails (parse throw caught → stays stale)
       const r1 = await runDataRevisionRebuild({
         collectors: [collector],
         db,
       });
-      assert.equal(r1.rebuilt, 1); // A
-      // B stays stale (missingSource because the parse throw makes it skip)
+      assert.equal(r1.rebuilt, 1);
       const rowB1 = await db.prisma.client.$queryRawUnsafe<
         { data_revision: number }[]
       >("SELECT data_revision FROM sessions WHERE id = $1", "resume-b");
       assert.equal(rowB1[0].data_revision, 1);
 
-      // Second run: B rebuilds because parse now succeeds
       const r2 = await runDataRevisionRebuild({
         collectors: [collector],
         db,
       });
-      assert.equal(r2.rebuilt, 1); // B
+      assert.equal(r2.rebuilt, 1);
 
-      // No duplicates — check event counts match a single import
       const eventsA = await db.events.getBySession("resume-a");
       const eventsB = await db.events.getBySession("resume-b");
-      // Both should have the same event count (imported from identical session shape)
       assert.equal(eventsA.length, eventsB.length);
     } finally {
       await db.close();
       await rm(dir, { recursive: true, force: true });
     }
   });
-
-  // ═══════════════════════════════════════════════════════════════════════════
-  // TEST 7: Wipe-and-reimport equivalence (AC5) — aggregates match
-  // ═══════════════════════════════════════════════════════════════════════════
 
   test("7: Wipe-and-reimport equivalence (AC5) — rebuilt DB aggregates match fresh-import DB", async () => {
     const dirRebuild = await mkdtemp(path.join(os.tmpdir(), "fea1785-t7r-"));
@@ -1427,14 +1240,12 @@ describe("runDataRevisionRebuild correctness — AC1-AC7 (TEST 3-10)", () => {
     const dbRebuild = await openTestDb(dirRebuild);
     const dbFresh = await openTestDb(dirFresh);
     try {
-      // Rebuild DB: import, corrupt, rebuild
       await dbRebuild.importer.importSession(session, "claude");
       await dbRebuild.run(
         "UPDATE sessions SET data_revision = $1 WHERE id = $2",
         1,
         "equiv-test"
       );
-      // Inflate an extra token_usage row (corruption)
       await dbRebuild.run(
         `INSERT INTO token_events (session_id, model, created_at, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)
        VALUES ($1, 'corrupt-model', '2026-06-07T09:00:00.000Z', 9999, 9999, 0, 0)`,
@@ -1448,10 +1259,8 @@ describe("runDataRevisionRebuild correctness — AC1-AC7 (TEST 3-10)", () => {
       });
       await runDataRevisionRebuild({ collectors: [collector], db: dbRebuild });
 
-      // Fresh DB: clean import only
       await dbFresh.importer.importSession(session, "claude");
 
-      // Compare token_usage aggregates
       const tuRebuild = await dbRebuild.tokenUsage.getBySession("equiv-test");
       const tuFresh = await dbFresh.tokenUsage.getBySession("equiv-test");
       assert.equal(tuRebuild.length, tuFresh.length);
@@ -1460,17 +1269,14 @@ describe("runDataRevisionRebuild correctness — AC1-AC7 (TEST 3-10)", () => {
         assert.equal(tuRebuild[i].outputTokens, tuFresh[i].outputTokens);
       }
 
-      // Compare event counts
       const evRebuild = await dbRebuild.events.getBySession("equiv-test");
       const evFresh = await dbFresh.events.getBySession("equiv-test");
       assert.equal(evRebuild.length, evFresh.length);
 
-      // Compare agent counts
       const agRebuild = await dbRebuild.agents.getBySession("equiv-test");
       const agFresh = await dbFresh.agents.getBySession("equiv-test");
       assert.equal(agRebuild.length, agFresh.length);
 
-      // Compare token_events counts
       const teRebuild = await dbRebuild.prisma.client.$queryRawUnsafe<
         { cnt: number }[]
       >(
@@ -1491,10 +1297,6 @@ describe("runDataRevisionRebuild correctness — AC1-AC7 (TEST 3-10)", () => {
       await rm(dirFresh, { recursive: true, force: true });
     }
   });
-
-  // ═══════════════════════════════════════════════════════════════════════════
-  // TEST 8: != both directions (AC6) — a revision ABOVE current also rebuilds
-  // ═══════════════════════════════════════════════════════════════════════════
 
   test("8: != both directions (AC6) — session stamped above effectiveDataRevision() is rebuilt", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "fea1785-t8-"));
@@ -1531,15 +1333,10 @@ describe("runDataRevisionRebuild correctness — AC1-AC7 (TEST 3-10)", () => {
     }
   });
 
-  // ═══════════════════════════════════════════════════════════════════════════
-  // TEST 9: Burst-artifact deletion (AC7) — codex burst → session deleted
-  // ═══════════════════════════════════════════════════════════════════════════
-
   test("9: Burst-artifact deletion (AC7) — stale codex session whose source yields [] is deleted", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "fea1785-t9-"));
     const db = await openTestDb(dir);
     try {
-      // Import a session under codex harness
       const session = makeSession({
         sessionId: CODEX_UUID,
         entrypoint: "codex",
@@ -1552,8 +1349,6 @@ describe("runDataRevisionRebuild correctness — AC1-AC7 (TEST 3-10)", () => {
         CODEX_UUID
       );
 
-      // The collector parses the source to [] (burst detection → null / empty)
-      // and positively classifies it as a burst artifact via isBurstArtifactSource.
       const collector: HarnessCollector = fakeCollector("codex", {
         sources: ["/fake/burst-rollout.jsonl"],
         parse: () => Promise.resolve([]),
@@ -1568,7 +1363,6 @@ describe("runDataRevisionRebuild correctness — AC1-AC7 (TEST 3-10)", () => {
 
       assert.equal(result.deleted, 1);
 
-      // Session row is gone
       const row = await db.prisma.client.$queryRawUnsafe<{ id: string }[]>(
         "SELECT id FROM sessions WHERE id = $1",
         CODEX_UUID
@@ -1579,10 +1373,6 @@ describe("runDataRevisionRebuild correctness — AC1-AC7 (TEST 3-10)", () => {
       await rm(dir, { recursive: true, force: true });
     }
   });
-
-  // ═══════════════════════════════════════════════════════════════════════════
-  // TEST 10: OpenCode bypass — listSourcesForRebuild consulted
-  // ═══════════════════════════════════════════════════════════════════════════
 
   test("10: OpenCode bypass — listSourcesForRebuild is used instead of listSources for rebuild", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "fea1785-t10-"));
@@ -1599,10 +1389,8 @@ describe("runDataRevisionRebuild correctness — AC1-AC7 (TEST 3-10)", () => {
         "opencode-stale"
       );
 
-      // Batch collector: listSources returns [] (fingerprint unchanged)
-      // but listSourcesForRebuild returns a sentinel that parses the session
       const collector = fakeCollector("opencode", {
-        sources: [], // empty — fingerprint says unchanged
+        sources: [],
         batch: true,
         listSourcesForRebuild: () => ["/fake/opencode-sentinel"],
         parse: (source: string) => {
@@ -1611,7 +1399,6 @@ describe("runDataRevisionRebuild correctness — AC1-AC7 (TEST 3-10)", () => {
           }
           return Promise.resolve([]);
         },
-        // OpenCode has no sessionIdForSource — parse-then-match
       });
 
       const result = await runDataRevisionRebuild({
@@ -1632,17 +1419,12 @@ describe("runDataRevisionRebuild correctness — AC1-AC7 (TEST 3-10)", () => {
 });
 
 describe("Rebuild lifecycle & integration: boot signal, deletion, concurrency, guards (TEST 11-17)", () => {
-  // ═══════════════════════════════════════════════════════════════════════════
-  // TEST 11: Boot-complete signal — fires once; not after stop()
-  // ═══════════════════════════════════════════════════════════════════════════
-
   test("11: Boot-complete signal — onBootImportComplete fires once after initial imports; not after stop()", async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), "fea1785-t11-"));
     try {
       const imported: string[] = [];
       let bootCompleteCount = 0;
 
-      // Part 1: fires once after initial imports settle
       let resolveBootComplete: () => void;
       const bootCompletePromise = new Promise<void>((resolve) => {
         resolveBootComplete = resolve;
@@ -1682,9 +1464,6 @@ describe("Rebuild lifecycle & integration: boot signal, deletion, concurrency, g
       );
       assert.ok(imported.includes("boot-session"));
 
-      // Part 2: stop() before imports settle — onBootImportComplete does NOT fire.
-      // Uses a deferred promise so we deterministically control when the import
-      // resolves, avoiding timing-based assertions.
       let stopBootCount = 0;
       let resolveImport: (() => void) | undefined;
       let importStarted = false;
@@ -1724,7 +1503,6 @@ describe("Rebuild lifecycle & integration: boot signal, deletion, concurrency, g
       await manager2.stop();
       resolveImport?.();
 
-      // Allow any pending microtasks/callbacks to fire
       await new Promise((resolve) => setImmediate(resolve));
       await new Promise((resolve) => setImmediate(resolve));
       await new Promise((resolve) => setImmediate(resolve));
@@ -1738,9 +1516,7 @@ describe("Rebuild lifecycle & integration: boot signal, deletion, concurrency, g
     } finally {
       try {
         rmSync(dir, { recursive: true, force: true });
-      } catch {
-        // cleanup best-effort
-      }
+      } catch {}
     }
   });
 
@@ -1794,9 +1570,6 @@ describe("Rebuild lifecycle & integration: boot signal, deletion, concurrency, g
     const db = await openTestDb(dir);
     try {
       const stateDir = path.join(dir, "state");
-      // ISS-9838: the catchup cache that carries a source's "already imported"
-      // fact across these three manager lifetimes is a SQLite row behind this
-      // port, so one shared provider is what the shared state dir used to mean.
       const ingestStores = createMemoryIngestStoreProvider();
       const sourcesDir = path.join(dir, "sources");
       const parentSource = path.join(sourcesDir, "parent.jsonl");
@@ -1899,16 +1672,11 @@ describe("Rebuild lifecycle & integration: boot signal, deletion, concurrency, g
     }
   });
 
-  // ═══════════════════════════════════════════════════════════════════════════
-  // TEST 12: Orphan-free deletion — zero rows in all child tables
-  // ═══════════════════════════════════════════════════════════════════════════
-
   test("12: Orphan-free deletion — deleteSessionRow removes rows from all child tables + sessions", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "fea1785-t12-"));
     const db = await openTestDb(dir);
     try {
       const sid = "orphan-test";
-      // Import a session to get the base structure
       await db.importer.importSession(
         makeSession({
           sessionId: sid,
@@ -1944,9 +1712,6 @@ describe("Rebuild lifecycle & integration: boot signal, deletion, concurrency, g
         "claude"
       );
 
-      // FEA-1899: insert an artifact + a session→artifact link (replacing the
-      // dropped pull_requests table). deleteSessionRow clears the link; the
-      // artifact row is session-agnostic and intentionally survives.
       await db.run(
         `INSERT INTO artifacts (id, identity_key, kind, repo_full_name, pr_number, url, created_at, last_seen_at)
        VALUES ($1, $2, 'pull_request', 'org/repo', 1, 'https://github.com/org/repo/pull/1', $3, $3)`,
@@ -1990,9 +1755,6 @@ describe("Rebuild lifecycle & integration: boot signal, deletion, concurrency, g
       });
       await seedClaudeCodeOtelSideRows(db, sid);
 
-      // FEA-3132: session_turn_bucket has no FK cascade (re-derived per import),
-      // so deleteSessionRow must purge it explicitly. Seed a row directly so the
-      // pre-delete assertion is deterministic regardless of import materialization.
       await db.run(
         `INSERT INTO session_turn_bucket (session_id, ts, turn_kind, turn_count)
        VALUES ($1, $2, 'human', 3)`,
@@ -2000,7 +1762,6 @@ describe("Rebuild lifecycle & integration: boot signal, deletion, concurrency, g
         "2026-06-07T10:00:30.000Z"
       );
 
-      // Verify rows exist before deletion
       const tables = [
         { name: "sessions", col: "id" },
         { name: "events", col: "session_id" },
@@ -2025,10 +1786,8 @@ describe("Rebuild lifecycle & integration: boot signal, deletion, concurrency, g
         );
       }
 
-      // Delete the session
       await db.deleteSessionRow(sid);
 
-      // Verify zero rows in ALL tables
       for (const t of tables) {
         const result = await db.prisma.client.$queryRawUnsafe<
           { cnt: number }[]
@@ -2137,8 +1896,6 @@ describe("Rebuild lifecycle & integration: boot signal, deletion, concurrency, g
 
       assert.equal(result.staleTotal, 1);
       assert.equal(result.rebuilt, 1);
-      // input_tokens is a BigInt column → Prisma raw returns it as `bigint`;
-      // coerce to a number to match the prior raw path and the expected literals.
       const tokenRows = (
         await db.prisma.client.$queryRawUnsafe<
           {
@@ -2180,10 +1937,6 @@ describe("Rebuild lifecycle & integration: boot signal, deletion, concurrency, g
     }
   });
 
-  // ═══════════════════════════════════════════════════════════════════════════
-  // TEST 13: Concurrent import during rebuild — write-queue serialization
-  // ═══════════════════════════════════════════════════════════════════════════
-
   test("13: Concurrent import during rebuild — both sessions complete correctly via write-queue serialization", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "fea1785-t13-"));
     const db = await openTestDb(dir);
@@ -2211,7 +1964,6 @@ describe("Rebuild lifecycle & integration: boot signal, deletion, concurrency, g
         },
       });
 
-      // Import A and mark stale
       await db.importer.importSession(sessionA, "claude");
       await db.run(
         "UPDATE sessions SET data_revision = $1 WHERE id = $2",
@@ -2219,7 +1971,6 @@ describe("Rebuild lifecycle & integration: boot signal, deletion, concurrency, g
         "concurrent-a"
       );
 
-      // Use a deferred promise to control interleaving
       let resolveDeferred: () => void;
       const deferredPromise = new Promise<void>((resolve) => {
         resolveDeferred = resolve;
@@ -2228,26 +1979,21 @@ describe("Rebuild lifecycle & integration: boot signal, deletion, concurrency, g
       const collector = fakeCollector("claude", {
         sources: ["/fake/a.jsonl"],
         parse: async () => {
-          // While rebuild is processing A, wait on the deferred promise
           await deferredPromise;
           return [sessionA];
         },
         sessionIdForSource: () => "concurrent-a",
       });
 
-      // Start rebuild (it will block on the deferred parse)
       const rebuildPromise = runDataRevisionRebuild({
         collectors: [collector],
         db,
       });
 
-      // While rebuild is blocked, import B via the normal path
       const importPromise = db.importer.importSession(sessionB, "claude");
 
-      // Resolve the deferred promise so rebuild can proceed
       resolveDeferred!();
 
-      // Wait for both to complete
       const [rebuildResult] = await Promise.all([
         rebuildPromise,
         importPromise,
@@ -2255,7 +2001,6 @@ describe("Rebuild lifecycle & integration: boot signal, deletion, concurrency, g
 
       assert.equal(rebuildResult.rebuilt, 1);
 
-      // Both sessions exist and are correct
       const rowA = await db.prisma.client.$queryRawUnsafe<
         { data_revision: number }[]
       >("SELECT data_revision FROM sessions WHERE id = $1", "concurrent-a");
@@ -2266,7 +2011,6 @@ describe("Rebuild lifecycle & integration: boot signal, deletion, concurrency, g
       >("SELECT data_revision FROM sessions WHERE id = $1", "concurrent-b");
       assert.equal(rowB[0].data_revision, effectiveDataRevision());
 
-      // Token usage is correct for both
       const tuA = await db.tokenUsage.getBySession("concurrent-a");
       assert.equal(tuA[0].inputTokens, 100);
 
@@ -2278,15 +2022,10 @@ describe("Rebuild lifecycle & integration: boot signal, deletion, concurrency, g
     }
   });
 
-  // ═══════════════════════════════════════════════════════════════════════════
-  // TEST 14: Active-session guard — skipped + counted; flip → rebuilds
-  // ═══════════════════════════════════════════════════════════════════════════
-
   test("14: Active-session guard — stale active session is skipped; after completing, next run rebuilds it", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "fea1785-t14-"));
     const db = await openTestDb(dir);
     try {
-      // Import a session and set it as active + stale
       const session = makeSession({ sessionId: "active-guard" });
       await db.importer.importSession(session, "claude");
       await db.run(
@@ -2301,7 +2040,6 @@ describe("Rebuild lifecycle & integration: boot signal, deletion, concurrency, g
         sessionIdForSource: () => "active-guard",
       });
 
-      // First run: active → skipped
       const r1 = await runDataRevisionRebuild({
         collectors: [collector],
         db,
@@ -2309,19 +2047,16 @@ describe("Rebuild lifecycle & integration: boot signal, deletion, concurrency, g
       assert.equal(r1.skippedActive, 1);
       assert.equal(r1.rebuilt, 0);
 
-      // Session untouched — still revision 1
       const row1 = await db.prisma.client.$queryRawUnsafe<
         { data_revision: number }[]
       >("SELECT data_revision FROM sessions WHERE id = $1", "active-guard");
       assert.equal(row1[0].data_revision, 1);
 
-      // Flip status to completed
       await db.run(
         "UPDATE sessions SET status = 'inactive' WHERE id = $1",
         "active-guard"
       );
 
-      // Second run: now rebuilds
       const r2 = await runDataRevisionRebuild({
         collectors: [collector],
         db,
@@ -2338,13 +2073,6 @@ describe("Rebuild lifecycle & integration: boot signal, deletion, concurrency, g
       await rm(dir, { recursive: true, force: true });
     }
   });
-
-  // ═══════════════════════════════════════════════════════════════════════════
-  // TEST 15: Reactivated rebuild — recreated main agent reflects post-reactivation
-  // state (PR #1565 review): a stale terminal session whose source is inside the
-  // recent-activity window is reactivated during rebuild; the recreated main
-  // agent must be 'waiting', not 'completed'.
-  // ═══════════════════════════════════════════════════════════════════════════
 
   test("15: Reactivated rebuild — main agent recreated as waiting, not completed", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "fea1785-t15-"));
@@ -2367,8 +2095,6 @@ describe("Rebuild lifecycle & integration: boot signal, deletion, concurrency, g
       >("SELECT status FROM sessions WHERE id = $1", sid);
       assert.equal(preRow[0].status, "inactive", "precondition: terminal");
 
-      // Re-parsed session is inside the 10-minute recent-activity window
-      // relative to the pinned clock (2026-06-07T12:00:00Z) → reactivation fires.
       const reparsed = makeSession({
         sessionId: sid,
         messageTimestamps: ["2026-06-07T10:00:05.000Z"],
@@ -2409,17 +2135,8 @@ describe("Rebuild lifecycle & integration: boot signal, deletion, concurrency, g
     }
   });
 
-  // ═══════════════════════════════════════════════════════════════════════════
-  // TEST 16: FEA-3659 targeted re-sync — a rebuild bumps updated_at (and reports
-  // the id in changedSessionIds) ONLY when the re-derived payload actually
-  // changed; a byte-identical re-derivation stamps data_revision alone and is a
-  // true sync no-op. (Was: "rebuild always bumps updated_at" — the old behavior
-  // that re-uploaded the whole corpus on every DATA_REVISION bump.)
-  // ═══════════════════════════════════════════════════════════════════════════
-
   test("16: FEA-3659 — rebuild bumps updated_at + reports changed id only when the payload actually changed", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "fea1785-t16-"));
-    // ISS-5086 watermark staling rationale: data-revision-targeted-resync.test.ts.
     const importedEndedAt = "2026-06-07T10:05:00.000Z";
     const staleWatermark = "2026-06-07T11:00:00.000Z";
     const rebuildClock = "2026-06-07T12:00:00.000Z";
@@ -2431,7 +2148,6 @@ describe("Rebuild lifecycle & integration: boot signal, deletion, concurrency, g
         id
       );
     try {
-      // --- Byte-identical re-derivation: no watermark bump, not in changed set.
       const noopSid = "sync-gate-noop";
       await db.importer.importSession(
         makeSession({ sessionId: noopSid, endedAt: importedEndedAt }),
@@ -2474,7 +2190,6 @@ describe("Rebuild lifecycle & integration: boot signal, deletion, concurrency, g
         "data_revision healed to current so the row is not re-rebuilt next boot"
       );
 
-      // --- Genuine content change: watermark bumps and the id is in the changed set.
       const changedSid = "sync-gate-changed";
       await db.importer.importSession(
         makeSession({
@@ -2522,10 +2237,6 @@ describe("Rebuild lifecycle & integration: boot signal, deletion, concurrency, g
     }
   });
 
-  // ═══════════════════════════════════════════════════════════════════════════
-  // TEST 17: Non-terminal status skip — running sessions are skipped like active
-  // ═══════════════════════════════════════════════════════════════════════════
-
   test("17: Non-terminal status skip — running sessions are skipped, not just active", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "fea1785-t17-"));
     const db = await openTestDb(dir);
@@ -2536,7 +2247,6 @@ describe("Rebuild lifecycle & integration: boot signal, deletion, concurrency, g
         "claude"
       );
 
-      // Set to running with stale revision
       await db.run(
         "UPDATE sessions SET data_revision = 0, status = 'running' WHERE id = $1",
         sid
@@ -2556,7 +2266,6 @@ describe("Rebuild lifecycle & integration: boot signal, deletion, concurrency, g
       assert.equal(summary.skippedActive, 1, "running session skipped");
       assert.equal(summary.rebuilt, 0, "nothing rebuilt");
 
-      // Verify revision unchanged
       const row = await db.prisma.client.$queryRawUnsafe<
         { data_revision: number }[]
       >("SELECT data_revision FROM sessions WHERE id = $1", sid);

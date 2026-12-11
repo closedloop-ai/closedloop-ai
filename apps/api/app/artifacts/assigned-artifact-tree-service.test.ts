@@ -62,7 +62,7 @@ import { assignedArtifactTreeService } from "./assigned-artifact-tree-service";
 
 let harness: AssignedTreeHarness;
 
-describe("assignedArtifactTreeService.getAssignedArtifactTree", () => {
+describe("assignedArtifactTreeService.getManuallyOrderedAssignedArtifactTree", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     harness = createAssignedTreeHarness();
@@ -84,11 +84,12 @@ describe("assignedArtifactTreeService.getAssignedArtifactTree", () => {
       [link(ROOT_ID, MIDDLE_ID), link(MIDDLE_ID, ASSIGNED_ID)]
     );
 
-    const result = await assignedArtifactTreeService.getAssignedArtifactTree(
-      ASSIGNEE_ID,
-      ORGANIZATION_ID,
-      VIEWER_USER_ID
-    );
+    const result =
+      await assignedArtifactTreeService.getManuallyOrderedAssignedArtifactTree(
+        ASSIGNEE_ID,
+        ORGANIZATION_ID,
+        VIEWER_USER_ID
+      );
 
     expect(result.nodes).toHaveLength(1);
     const [node] = result.nodes;
@@ -106,10 +107,7 @@ describe("assignedArtifactTreeService.getAssignedArtifactTree", () => {
       true
     );
     expect(result.externalParents).toEqual([]);
-    // A complete read makes no truncation claim at all — the field is absent,
-    // never a `false` an older client would have to know how to read.
     expect(result.truncation).toBeUndefined();
-    // The anchor query bound BOTH the caller's organization and the assignee.
     expect(harness.anchorQueryValues()).toEqual(
       expect.arrayContaining([ORGANIZATION_ID, ASSIGNEE_ID])
     );
@@ -119,18 +117,17 @@ describe("assignedArtifactTreeService.getAssignedArtifactTree", () => {
     harness.seedGraph(
       [
         artifact(ASSIGNED_ID, { assigneeId: ASSIGNEE_ID, sortOrder: 100 }),
-        // Someone else's plan, produced by the issue the user owns. An
-        // ancestors-only walk turns the issue row into a childless leaf.
         artifact(SECOND_ASSIGNED_ID, { assigneeId: null, sortOrder: 200 }),
       ],
       [link(ASSIGNED_ID, SECOND_ASSIGNED_ID)]
     );
 
-    const result = await assignedArtifactTreeService.getAssignedArtifactTree(
-      ASSIGNEE_ID,
-      ORGANIZATION_ID,
-      VIEWER_USER_ID
-    );
+    const result =
+      await assignedArtifactTreeService.getManuallyOrderedAssignedArtifactTree(
+        ASSIGNEE_ID,
+        ORGANIZATION_ID,
+        VIEWER_USER_ID
+      );
 
     expect(result.nodes.map((node) => node.root.id)).toEqual([ASSIGNED_ID]);
     expect(result.nodes[0]?.children.map((child) => child.id)).toEqual([
@@ -151,16 +148,6 @@ describe("assignedArtifactTreeService.getAssignedArtifactTree", () => {
         link(ROOT_ID, SECOND_ASSIGNED_ID, { sortOrder: 1000 }),
       ]
     );
-
-    const unflagged = await assignedArtifactTreeService.getAssignedArtifactTree(
-      ASSIGNEE_ID,
-      ORGANIZATION_ID,
-      VIEWER_USER_ID
-    );
-    expect(unflagged.nodes[0]?.children.map(({ id }) => id)).toEqual([
-      ASSIGNED_ID,
-      SECOND_ASSIGNED_ID,
-    ]);
 
     const result =
       await assignedArtifactTreeService.getManuallyOrderedAssignedArtifactTree(
@@ -220,30 +207,26 @@ describe("assignedArtifactTreeService.getAssignedArtifactTree", () => {
   it("does NOT return a cross-organization artifact reached through a parent chain", async () => {
     harness.seedGraph(
       [
-        // Same id space, different tenant: only an org-scoped `where` keeps it out.
         artifact(FOREIGN_PARENT_ID, {
           organizationId: OTHER_ORGANIZATION_ID,
           name: "another tenant's PRD",
         }),
         artifact(ASSIGNED_ID, { assigneeId: ASSIGNEE_ID }),
       ],
-      // The link row itself is in the caller's org — the leak vector is the
-      // artifact hop, which must be org-scoped at the DB layer, not filtered
-      // afterwards.
       [link(FOREIGN_PARENT_ID, ASSIGNED_ID)]
     );
 
-    const result = await assignedArtifactTreeService.getAssignedArtifactTree(
-      ASSIGNEE_ID,
-      ORGANIZATION_ID,
-      VIEWER_USER_ID
-    );
+    const result =
+      await assignedArtifactTreeService.getManuallyOrderedAssignedArtifactTree(
+        ASSIGNEE_ID,
+        ORGANIZATION_ID,
+        VIEWER_USER_ID
+      );
 
     const returnedIds = collectArtifactIds(result);
     expect(returnedIds).toContain(ASSIGNED_ID);
     expect(returnedIds).not.toContain(FOREIGN_PARENT_ID);
     expect(result.externalParents).toEqual([]);
-    // Every artifact read carried the caller's organization.
     for (const call of harness.mockDb.artifact.findMany.mock.calls) {
       expect(call[0].where.organizationId).toBe(ORGANIZATION_ID);
     }
@@ -255,15 +238,15 @@ describe("assignedArtifactTreeService.getAssignedArtifactTree", () => {
   it("keeps the assigned artifact when its parent row is missing entirely", async () => {
     harness.seedGraph(
       [artifact(ASSIGNED_ID, { assigneeId: ASSIGNEE_ID })],
-      // Dangling link: the parent artifact was deleted.
       [link(ROOT_ID, ASSIGNED_ID)]
     );
 
-    const result = await assignedArtifactTreeService.getAssignedArtifactTree(
-      ASSIGNEE_ID,
-      ORGANIZATION_ID,
-      VIEWER_USER_ID
-    );
+    const result =
+      await assignedArtifactTreeService.getManuallyOrderedAssignedArtifactTree(
+        ASSIGNEE_ID,
+        ORGANIZATION_ID,
+        VIEWER_USER_ID
+      );
 
     expect(result.nodes.map((node) => node.root.id)).toEqual([ASSIGNED_ID]);
     expect(result.nodes[0]?.children).toEqual([]);
@@ -276,15 +259,15 @@ describe("assignedArtifactTreeService.getAssignedArtifactTree", () => {
         artifact(ROOT_ID, { sortOrder: 100 }),
         artifact(ASSIGNED_ID, { assigneeId: ASSIGNEE_ID, sortOrder: 200 }),
       ],
-      // A produces B and B produces A — a user-writable cycle.
       [link(ROOT_ID, ASSIGNED_ID), link(ASSIGNED_ID, ROOT_ID)]
     );
 
-    const result = await assignedArtifactTreeService.getAssignedArtifactTree(
-      ASSIGNEE_ID,
-      ORGANIZATION_ID,
-      VIEWER_USER_ID
-    );
+    const result =
+      await assignedArtifactTreeService.getManuallyOrderedAssignedArtifactTree(
+        ASSIGNEE_ID,
+        ORGANIZATION_ID,
+        VIEWER_USER_ID
+      );
 
     expect(result.nodes).toHaveLength(1);
     expect(result.nodes[0]?.root.id).toBe(ROOT_ID);
@@ -305,20 +288,18 @@ describe("assignedArtifactTreeService.getAssignedArtifactTree", () => {
       ],
       [
         link(ROOT_ID, ASSIGNED_ID),
-        // Duplicate edge for the same (child, parent) pair.
         link(ROOT_ID, ASSIGNED_ID),
         link(ROOT_ID, SECOND_ASSIGNED_ID),
       ]
     );
 
-    const result = await assignedArtifactTreeService.getAssignedArtifactTree(
-      ASSIGNEE_ID,
-      ORGANIZATION_ID,
-      VIEWER_USER_ID
-    );
+    const result =
+      await assignedArtifactTreeService.getManuallyOrderedAssignedArtifactTree(
+        ASSIGNEE_ID,
+        ORGANIZATION_ID,
+        VIEWER_USER_ID
+      );
 
-    // The out-of-project parent is reported as an external parent and NOT
-    // promoted to a top-level row, matching the per-project tree.
     expect(result.nodes.map((node) => node.root.id)).toEqual([
       ASSIGNED_ID,
       SECOND_ASSIGNED_ID,
@@ -332,9 +313,6 @@ describe("assignedArtifactTreeService.getAssignedArtifactTree", () => {
   });
 
   it("keeps a same-project chain AND the external link when a child declares both parents", async () => {
-    // Two declared PRODUCES parents for one child. The external edge is
-    // declared FIRST, so a walk that keeps only the earliest loadable edge
-    // loses the same-project chain entirely.
     harness.seedGraph(
       [
         artifact(FOREIGN_PARENT_ID, {
@@ -354,18 +332,17 @@ describe("assignedArtifactTreeService.getAssignedArtifactTree", () => {
       ]
     );
 
-    const result = await assignedArtifactTreeService.getAssignedArtifactTree(
-      ASSIGNEE_ID,
-      ORGANIZATION_ID,
-      VIEWER_USER_ID
-    );
+    const result =
+      await assignedArtifactTreeService.getManuallyOrderedAssignedArtifactTree(
+        ASSIGNEE_ID,
+        ORGANIZATION_ID,
+        VIEWER_USER_ID
+      );
 
-    // The same-project chain survives...
     expect(result.nodes.map((node) => node.root.id)).toEqual([ROOT_ID]);
     expect(result.nodes[0]?.children.map((child) => child.id)).toEqual([
       ASSIGNED_ID,
     ]);
-    // ...and the external edge is still reported rather than dropped.
     expect(
       result.externalParents.map((entry) => [entry.childId, entry.parent.id])
     ).toEqual([[ASSIGNED_ID, FOREIGN_PARENT_ID]]);
@@ -394,15 +371,13 @@ describe("assignedArtifactTreeService.getAssignedArtifactTree", () => {
       ]
     );
 
-    const result = await assignedArtifactTreeService.getAssignedArtifactTree(
-      ASSIGNEE_ID,
-      ORGANIZATION_ID,
-      VIEWER_USER_ID
-    );
+    const result =
+      await assignedArtifactTreeService.getManuallyOrderedAssignedArtifactTree(
+        ASSIGNEE_ID,
+        ORGANIZATION_ID,
+        VIEWER_USER_ID
+      );
 
-    // Three anchors. A per-artifact walk would issue at least one link query
-    // per artifact per level; the batched walk issues one per LEVEL and per
-    // DIRECTION, so the count is bounded by depth, not by anchor count.
     const targetIdCalls =
       harness.mockDb.artifactLink.findMany.mock.calls.filter(
         (call) => call[0].where.targetId !== undefined
@@ -433,14 +408,13 @@ describe("assignedArtifactTreeService.getAssignedArtifactTree", () => {
       [link(ROOT_ID, ASSIGNED_ID)]
     );
 
-    const result = await assignedArtifactTreeService.getAssignedArtifactTree(
-      ASSIGNEE_ID,
-      ORGANIZATION_ID,
-      VIEWER_USER_ID
-    );
+    const result =
+      await assignedArtifactTreeService.getManuallyOrderedAssignedArtifactTree(
+        ASSIGNEE_ID,
+        ORGANIZATION_ID,
+        VIEWER_USER_ID
+      );
 
-    // "No project" is not a project to group on, so the two must not share a
-    // root. The link is still reported, as an external parent.
     expect(result.nodes.map((node) => node.root.id)).toEqual([ASSIGNED_ID]);
     expect(result.nodes[0]?.children).toEqual([]);
     expect(
@@ -457,11 +431,12 @@ describe("assignedArtifactTreeService.getAssignedArtifactTree", () => {
       [link(ROOT_ID, ASSIGNED_ID)]
     );
 
-    const result = await assignedArtifactTreeService.getAssignedArtifactTree(
-      ASSIGNEE_ID,
-      ORGANIZATION_ID,
-      VIEWER_USER_ID
-    );
+    const result =
+      await assignedArtifactTreeService.getManuallyOrderedAssignedArtifactTree(
+        ASSIGNEE_ID,
+        ORGANIZATION_ID,
+        VIEWER_USER_ID
+      );
 
     expect(result.nodes.map((node) => node.root.id)).toEqual([ASSIGNED_ID]);
     expect(result.externalParents.map((entry) => entry.parent.id)).toEqual([
@@ -476,32 +451,26 @@ describe("assignedArtifactTreeService.getAssignedArtifactTree", () => {
     );
     const artifacts = chainIds.map((id, index) =>
       artifact(id, {
-        // The deepest id is the assigned leaf; everything above it is an ancestor.
         assigneeId: index === chainIds.length - 1 ? ASSIGNEE_ID : null,
         sortOrder: index,
       })
     );
-    // Straight line: chainIds[i] produces chainIds[i + 1]. No cycle, so only the
-    // depth bound can terminate the walk.
     const links = chainIds
       .slice(0, -1)
       .map((id, index) => link(id, chainIds[index + 1] as string));
     harness.seedGraph(artifacts, links);
 
-    const result = await assignedArtifactTreeService.getAssignedArtifactTree(
-      ASSIGNEE_ID,
-      ORGANIZATION_ID,
-      VIEWER_USER_ID
-    );
+    const result =
+      await assignedArtifactTreeService.getManuallyOrderedAssignedArtifactTree(
+        ASSIGNEE_ID,
+        ORGANIZATION_ID,
+        VIEWER_USER_ID
+      );
 
     expect(result.nodes).toHaveLength(1);
-    // Bounded, not exhausted: the chain is longer than the cap, so the walk
-    // must stop short of the true root rather than run the full length.
     const childCount = result.nodes[0]?.children.length ?? 0;
     expect(childCount).toBeLessThan(DEEP_CHAIN_LENGTH - 1);
     expect(childCount).toBeGreaterThan(0);
-    // The node it DID pick is not the real root, so the response must say the
-    // tree is partial rather than let My Tasks render a false complete tree.
     expect(result.truncation?.reasons).toContain(TreeTruncationReason.DepthCap);
     expect(log.warn).toHaveBeenCalledWith(
       "assigned_artifact_tree_truncated",
@@ -527,27 +496,24 @@ describe("assignedArtifactTreeService.getAssignedArtifactTree", () => {
       []
     );
 
-    const result = await assignedArtifactTreeService.getAssignedArtifactTree(
-      ASSIGNEE_ID,
-      ORGANIZATION_ID,
-      VIEWER_USER_ID
-    );
+    const result =
+      await assignedArtifactTreeService.getManuallyOrderedAssignedArtifactTree(
+        ASSIGNEE_ID,
+        ORGANIZATION_ID,
+        VIEWER_USER_ID
+      );
 
     expect(result.nodes).toHaveLength(MAX_TREE_ANCHORS_BOUND);
     expect(result.truncation?.reasons).toContain(
       TreeTruncationReason.AnchorCap
     );
     expect(result.truncation?.anchorsIncluded).toBe(MAX_TREE_ANCHORS_BOUND);
-    // A FLOOR, never presented as an exact "of N".
     expect(result.truncation?.anchorsMatchedAtLeast).toBeGreaterThan(
       MAX_TREE_ANCHORS_BOUND
     );
   });
 
   it("chunks a frontier wider than the bind chunk instead of binding it in one IN", async () => {
-    // 300 anchors that each produce 3 children: the DESCENDANT frontier is 900
-    // ids, well past the chunk size, which is the shape that would otherwise
-    // walk toward PostgreSQL's bind-parameter limit and 500 the whole read.
     const anchorCount = 300;
     const childrenPerAnchor = 3;
     const artifacts: TestArtifact[] = [];
@@ -568,7 +534,7 @@ describe("assignedArtifactTreeService.getAssignedArtifactTree", () => {
     }
     harness.seedGraph(artifacts, links);
 
-    await assignedArtifactTreeService.getAssignedArtifactTree(
+    await assignedArtifactTreeService.getManuallyOrderedAssignedArtifactTree(
       ASSIGNEE_ID,
       ORGANIZATION_ID,
       VIEWER_USER_ID
@@ -577,8 +543,6 @@ describe("assignedArtifactTreeService.getAssignedArtifactTree", () => {
     const idPredicateSizes = harness.mockDb.artifact.findMany.mock.calls.map(
       (call) => call[0].where.id?.in?.length ?? 0
     );
-    // The 900-id frontier had to be split, and no single predicate exceeded the
-    // chunk size.
     expect(idPredicateSizes.length).toBeGreaterThan(1);
     expect(Math.max(...idPredicateSizes)).toBeLessThanOrEqual(500);
 
@@ -592,9 +556,6 @@ describe("assignedArtifactTreeService.getAssignedArtifactTree", () => {
     expect(Math.max(...linkPredicateSizes)).toBeLessThanOrEqual(500);
   });
 
-  // ISS-12463: branches are not tasks. The assertions are on the QUERY, not
-  // only the fixture: the fixture would report the same empty result for a
-  // predicate that still paid for a contributor `EXISTS`.
   it("excludes BRANCH and issues no contributor EXISTS", async () => {
     harness.seedGraph(
       [
@@ -607,23 +568,21 @@ describe("assignedArtifactTreeService.getAssignedArtifactTree", () => {
       []
     );
 
-    const result = await assignedArtifactTreeService.getAssignedArtifactTree(
-      ASSIGNEE_ID,
-      ORGANIZATION_ID,
-      VIEWER_USER_ID
-    );
+    const result =
+      await assignedArtifactTreeService.getManuallyOrderedAssignedArtifactTree(
+        ASSIGNEE_ID,
+        ORGANIZATION_ID,
+        VIEWER_USER_ID
+      );
 
-    expect(harness.anchorQueryText()).not.toContain("EXISTS");
-    // BRANCH is still BOUND — as the excluded type, not the admitted one — so
-    // the value assertion alone cannot tell the arms apart and the operator is
-    // pinned in the text.
+    expect(harness.anchorQueryText()).toContain(SOURCE_VISIBILITY_EXISTS);
+    expect(
+      harness.anchorQueryText().replaceAll(SOURCE_VISIBILITY_EXISTS, "")
+    ).not.toContain("EXISTS");
     expect(harness.anchorTypeComparisons().excluded).toEqual([
       ArtifactType.BRANCH,
       ArtifactType.SESSION,
     ]);
-    // SESSION is inlined, never bound: a bound enum cast cannot prove the
-    // partial index's `type <> 'SESSION'` predicate, so binding it would put
-    // the scan back on every session the assignee owns.
     expect(harness.anchorQueryValues()).not.toContain(ArtifactType.SESSION);
     expect(harness.anchorQueryValues()).toEqual(
       expect.arrayContaining([
@@ -635,10 +594,6 @@ describe("assignedArtifactTreeService.getAssignedArtifactTree", () => {
     expect(result.nodes).toEqual([]);
   });
 
-  // marisolashgrove, PR #7953: `pruneBranchSubtrees` drops BRANCH and nothing
-  // else, so an anchor predicate narrower than that puts the two reads meant to
-  // produce the same board on different rules. A DOCUMENT-only predicate passes
-  // every other case in this file and fails only this one.
   it("still anchors an assigned non-document", async () => {
     harness.seedGraph(
       [
@@ -650,11 +605,12 @@ describe("assignedArtifactTreeService.getAssignedArtifactTree", () => {
       []
     );
 
-    const result = await assignedArtifactTreeService.getAssignedArtifactTree(
-      ASSIGNEE_ID,
-      ORGANIZATION_ID,
-      VIEWER_USER_ID
-    );
+    const result =
+      await assignedArtifactTreeService.getManuallyOrderedAssignedArtifactTree(
+        ASSIGNEE_ID,
+        ORGANIZATION_ID,
+        VIEWER_USER_ID
+      );
 
     expect(collectArtifactIds(result)).toContain(DEPLOYMENT_ID);
   });
@@ -662,14 +618,17 @@ describe("assignedArtifactTreeService.getAssignedArtifactTree", () => {
   it("returns an empty tree without walking any chain when nothing is assigned", async () => {
     harness.seedGraph([], []);
 
-    const result = await assignedArtifactTreeService.getAssignedArtifactTree(
-      ASSIGNEE_ID,
-      ORGANIZATION_ID,
-      VIEWER_USER_ID
-    );
+    const result =
+      await assignedArtifactTreeService.getManuallyOrderedAssignedArtifactTree(
+        ASSIGNEE_ID,
+        ORGANIZATION_ID,
+        VIEWER_USER_ID
+      );
 
     expect(result).toEqual({ nodes: [], externalParents: [] });
     expect(harness.mockDb.artifactLink.findMany).not.toHaveBeenCalled();
     expect(harness.mockDb.artifact.findMany).not.toHaveBeenCalled();
   });
 });
+
+const SOURCE_VISIBILITY_EXISTS = "NOT EXISTS";

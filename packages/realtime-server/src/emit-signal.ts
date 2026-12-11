@@ -23,20 +23,6 @@ export type ChannelSignal = {
   signal: RealtimeSignal;
 };
 
-/**
- * Queues a realtime signal on `channel` through `pg_notify`. Call it inside the
- * caller's domain transaction: Postgres delivers the notification only when
- * that transaction commits, so a rolled-back write never reaches a socket.
- *
- * Throws, and so aborts the caller's transaction, when the address is
- * malformed, `type` is not declared for the channel's kind in `registry`,
- * `data` fails that type's schema, or the envelope exceeds
- * `MAX_SIGNAL_PAYLOAD_BYTES`. Writes no table.
- *
- * The envelope's `ts` is emit time, not commit time, and feeds only the
- * emit-to-delivery metric; the service strips it before any client sees it.
- * Never order signals by it: ordering comes from the revision in `data`.
- */
 export async function emitSignal(
   tx: Pick<TransactionClient, "$executeRaw">,
   channel: string,
@@ -47,12 +33,6 @@ export async function emitSignal(
   await tx.$executeRaw`SELECT pg_notify(${REALTIME_SIGNAL_CHANNEL}, ${payload})`;
 }
 
-/**
- * `emitSignal` for several signals in ONE statement, so a write that touches N
- * channels pays one round-trip instead of N. Every signal is validated before
- * anything is queued: one invalid signal throws and notifies nothing. Sends no
- * statement for an empty list.
- */
 export async function emitSignals(
   tx: Pick<TransactionClient, "$executeRaw">,
   signals: readonly ChannelSignal[],
@@ -94,7 +74,6 @@ function signalPayload(
 
 const W3C_TRACEPARENT_VERSION = "00";
 
-/** The schema `registry` declares for `type` on `kind`; undefined when it declares none. */
 export function lookupSignalSchema(
   registry: SignalTypeRegistry,
   kind: string,

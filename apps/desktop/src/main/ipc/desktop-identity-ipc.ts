@@ -15,15 +15,6 @@ import {
 } from "../session/desktop-account-admission.js";
 import { isTrustedIpcSender } from "./ipc-trusted-sender.js";
 
-/**
- * Account-scoped cloud reads exposed to the renderer: the signed-in desktop
- * identity, the connected GitHub integration status, and (ISS-8024) the user's
- * PostHog feature-flag assignment, which a signed-out install reads in its
- * anonymous mode (ISS-11945). All resolve the access token + API origin in
- * the main process (never crossing them to the renderer) and return `null` —
- * rather than throwing — for an untrusted sender, matching the renderer's
- * optional-account contract.
- */
 export const DesktopIdentityIpcChannels = {
   GetGitHubIntegrationStatus: GitHubIntegrationStatusIpcChannel.Get,
   GetDesktopIdentity: DesktopIdentityIpcChannel.Get,
@@ -38,7 +29,6 @@ type IpcMainLike = {
 };
 
 export type DesktopIdentityIpcDeps = {
-  /** Reject IPC events whose sender is not the trusted renderer window. */
   isTrustedSender: (sender: unknown) => boolean;
   getAccessToken: () => Promise<string | null>;
   getApiOrigin: () => string;
@@ -67,7 +57,6 @@ export function registerDesktopIdentityIpcHandlers(
     if (!isTrustedIpcSender(deps.isTrustedSender, event)) {
       return null;
     }
-    // ISS-11945: no admitted account takes the node_uuid-keyed anonymous mode.
     if (deps.getAccountAdmission?.() === null) {
       return fetchAnonymousDesktopFeatureFlags();
     }
@@ -106,12 +95,6 @@ function isIdentityAdmissionCurrent(
   );
 }
 
-/**
- * The account-scoped reads the GitHub connect return watch makes: the same
- * status read the renderer's IPC answers, folded to the one connection
- * predicate, and a check that the account that opened the connect is still the
- * one signed in.
- */
 export function accountGitHubConnectionReads(
   deps: DesktopIdentityIpcDeps
 ): Pick<GitHubConnectReturnWatchDeps, "captureAccount" | "readConnected"> {

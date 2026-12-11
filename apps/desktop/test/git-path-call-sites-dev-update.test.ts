@@ -1,13 +1,3 @@
-/**
- * ISS-11596 characterization: the dev-mode (unpackaged) update commands keep
- * their observable behavior when their git resolutions (S16 `checkForDevUpdate`
- * before `fetch` and before `rev-parse`; S17 `applyDevUpdate` before `pull`;
- * numbered as in PLN-2165) move to `await getResolvedGitPathAsync()`. Every
- * assertion must pass UNCHANGED on `origin/main` and on the branch.
- *
- * `dev-update-commands.ts` imports `electron` at module scope, so it is loaded
- * through the recording Electron stub with a dynamic import.
- */
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -62,14 +52,12 @@ async function loadDevUpdateCommands() {
   return await import("../src/main/update/dev-update-commands.js");
 }
 
-/** Which git subcommand makes the override unusable after it runs. */
 const RevokeAfter = {
   Never: "never",
   Fetch: "fetch",
 } as const;
 type RevokeAfter = (typeof RevokeAfter)[keyof typeof RevokeAfter];
 
-/** A fake git that logs each argv line and answers `rev-parse` with a hash. */
 function configureFakeGit(revokeAfter: RevokeAfter): {
   git: RevocableBinary;
   logFile: string;

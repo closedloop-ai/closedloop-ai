@@ -13,7 +13,6 @@ export const TableCellValueState = {
 export type TableCellValueState =
   (typeof TableCellValueState)[keyof typeof TableCellValueState];
 
-/** Approved visible label for an unavailable table-cell value. */
 export const TABLE_CELL_UNAVAILABLE_LABEL = "Unavailable";
 
 export type TableCellValueStateMetadata = {

@@ -1,8 +1,3 @@
-/**
- * ISS-8734: the `offset` ceiling. The assertion is the Zod issue PATH, not
- * `success === false` — a schema that rejected for any other reason would
- * satisfy the weaker shape (ISS-7545).
- */
 import { describe, expect, it } from "vitest";
 import {
   GOLDEN_CANDIDATE_LIST_MAX_OFFSET,

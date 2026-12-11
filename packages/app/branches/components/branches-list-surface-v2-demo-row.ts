@@ -51,7 +51,6 @@ export type PreviewBranchRowInput = {
   projectName?: string | null;
 };
 
-/** Project mock-friendly row values into the canonical Branch row contract. */
 export function createPreviewBranchRow(
   input: PreviewBranchRowInput
 ): BranchRow {

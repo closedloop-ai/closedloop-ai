@@ -58,11 +58,6 @@ describe("resolveSessionEvidenceCoverage", () => {
     ).toBe(SessionEvidenceCoverage.MetadataOnly);
   });
 
-  /**
-   * Isolated from the rollup and subagent clauses on purpose: all three are
-   * independent OR arms, so a case that satisfies two of them proves nothing
-   * about the third.
-   */
   it("classifies a terminally absent main archive with only synced event rows as metadataOnly", () => {
     expect(
       resolveSessionEvidenceCoverage(input({ derivedEventCount: 216 }))
@@ -77,17 +72,6 @@ describe("resolveSessionEvidenceCoverage", () => {
     ).toBe(SessionEvidenceCoverage.MetadataOnly);
   });
 
-  /**
-   * whitlockk, #5584: the session span is metadata-lane evidence on the same
-   * footing as the rollup. `toSessionListItem` serves `startedAt`/`endedAt` and
-   * the detail's Duration row renders elapsed time from them, so a terminally
-   * absent main with ZERO tokens and ZERO events is still a read where the user
-   * is shown a metadata-lane number the dead archive never backed. Counting it
-   * as `noEvidence` undercounted exactly the cohort this fold measures.
-   *
-   * Deliberately isolated from every other OR arm — this case satisfies the
-   * span clause and nothing else, so it cannot pass on a sibling's back.
-   */
   it("classifies a terminally absent main archive with only a session span as metadataOnly", () => {
     const coverage = resolveSessionEvidenceCoverage(
       input({
@@ -114,11 +98,6 @@ describe("resolveSessionEvidenceCoverage", () => {
   });
 
   it("moves an environmentally-abandoned transcript OUT of the mixed-evidence cohort into pending (ISS-9884 §8)", () => {
-    // The cohort move §8 names, driven from the reason rather than restated at
-    // the disposition: the same session with the same independent metadata was
-    // `metadataOnly` while the reason derived `failedPermanent`, and is now
-    // `pending` because the transcript may still arrive. `retries_exhausted` is
-    // the control — an un-upgraded desktop's label must stay in the cohort.
     function coverageForReason(reason: TranscriptSkipReason) {
       return resolveSessionEvidenceCoverage(
         input({
@@ -154,11 +133,6 @@ describe("resolveSessionEvidenceCoverage", () => {
     ).toBe(SessionEvidenceCoverage.MainReadable);
   });
 
-  /**
-   * The collapse under repair: a reader that cannot tell these apart reads a
-   * partial-coverage total as a measured one, or a measured zero as missing
-   * data. All three are reachable with an identical rendered `0`.
-   */
   it("keeps unavailable, a true zero, and a partial-coverage total as three distinct states", () => {
     const trueZero = resolveSessionEvidenceCoverage(
       input({ transcriptDisposition: TranscriptDisposition.Synced })
@@ -293,13 +267,6 @@ describe("reportSessionEvidenceCoverage", () => {
     expect(warn).toHaveBeenCalledTimes(2);
   });
 
-  /**
-   * whitlockk, #5584: `SessionDetail.harness` is free-text sync input — a bare
-   * `String` column the ingest schema trims but never caps or enumerates — so a
-   * bad or version-skewed producer can push arbitrary high-cardinality text
-   * straight into this payload. It must be folded to the closed
-   * {@link Harness} set before it is recorded.
-   */
   it("records an unrecognized harness as the bounded unknown value, never the raw text", () => {
     const hostileHarness = `claude-${"x".repeat(4096)}-\u0000-${Date.now()}`;
 
@@ -315,10 +282,6 @@ describe("reportSessionEvidenceCoverage", () => {
     expect(fields.harness).not.toContain("x");
   });
 
-  /**
-   * A prototype-polluting key is untrusted-input-as-lookup-key, the exact case
-   * a bare `{}` membership table answers truthily.
-   */
   it("does not treat an inherited Object member as a recognized harness", () => {
     for (const key of ["__proto__", "constructor", "toString"]) {
       warn.mockClear();
@@ -346,13 +309,6 @@ describe("reportSessionEvidenceCoverage", () => {
     expect(fields.harness).toBe(Harness.Opencode);
   });
 
-  /**
-   * tamsinb, #5584: the budget key must actually carry the disposition its
-   * docstring claims. It is redundant today — `metadataOnly` is reachable from
-   * only the `failedPermanent` arm — but a new {@link TranscriptDisposition}
-   * hand-classified as `metadataOnly` at the exhaustive switch would otherwise
-   * share `failedPermanent`'s bucket and be throttled away unseen.
-   */
   it("gives each transcript disposition its own budget within one org", () => {
     reportSessionEvidenceCoverage(
       SessionEvidenceCoverage.MetadataOnly,

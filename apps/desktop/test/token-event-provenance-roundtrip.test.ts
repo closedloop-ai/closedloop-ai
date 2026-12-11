@@ -473,9 +473,6 @@ test("mapSyncedTokenEvent omits estimatedCostUsd for non-finite, negative, over-
   );
   assert.equal(valid.estimatedCostUsd, 0.5);
 
-  // ISS-9076 review (marisolashgrove): routing through the shared guard newly
-  // canonicalizes this field to the `Decimal(14, 6)` column width. `0.5` is
-  // identical either way, so it cannot tell canonicalization from passthrough.
   const canonicalized = mapSyncedTokenEvent(
     "cost-guard-session",
     sqliteTokenRow({

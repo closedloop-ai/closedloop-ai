@@ -1,12 +1,3 @@
-/**
- * ISS-12520 — `DirectoryScopeList`: every row state the data-control flows
- * need (AC-001), inherited selection through the CheckboxTree contract
- * (AC-002), and ISS-11914 automatic exclusions drawn read-only (AC-003).
- *
- * Expectations are written out by hand from the fixture. The copy below is
- * test-only wording; the component owns no strings.
- */
-
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -55,7 +46,6 @@ const AUTO_EXCLUDED: readonly AutoExcludedDirectory[] = [
 
 const ALL_OPEN = ["~/code"];
 
-/** An unavailable row is named by its label, its badge and its reason. */
 const LAB_NAME = "/Volumes/scratch/lab Fixture-offline Fixture: not reachable";
 
 function renderList(
@@ -116,8 +106,6 @@ describe("DirectoryScopeList row states (AC-001)", () => {
   });
 
   it("revokes an offline child along with its unchecked parent", () => {
-    // Marisol's review scenario on #8841: ~/client-work included, quill offline.
-    // Unchecking the parent must not write quill back into the set.
     const onChange = renderList(["~/client-work"], {
       defaultExpandedIds: ["~/client-work"],
       entries: [

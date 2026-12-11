@@ -1,6 +1,5 @@
 import {
-  type BranchAnalytics,
-  type BranchesPageData,
+  type BranchListResponse,
   type BranchUsageSummary,
   BranchViewerScope,
 } from "@repo/api/src/types/branch";
@@ -17,6 +16,7 @@ import {
   BRANCH_NAME_COLUMN_ID,
   branchColumnLabel,
 } from "@repo/app/branches/lib/branch-column-view-model";
+import { BRANCHES_LIST_LOADING_LABEL } from "@repo/app/branches/lib/branches-list-loading-labels";
 import { act, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -35,9 +35,6 @@ vi.mock("@repo/app/branches/components/branches-summary-cards", () => ({
   },
 }));
 
-// ISS-8909: the v2 list surface is the only Branches arm, and it spreads this
-// host's one toolbar prop set into `BranchesListToolbarV2`. The capture moved
-// here from the retired v1 `BranchesToolbar`, which no longer renders.
 vi.mock(
   "@repo/app/branches/components/branches-list-toolbar-v2",
   async (importOriginal) => ({
@@ -72,11 +69,6 @@ vi.mock("../use-desktop-github-connect", async (importOriginal) => {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  // The cohort notice renders only while a visible row's Last active is
-  // untrustworthy, which `resolveBranchCohortNotice` decides by comparing the
-  // row against the local clock (ISS-10350 retired the echoed producer
-  // instant). Freeze Date at this fixture's declared instant so the
-  // deliberately one-day-ahead row keeps reading as future.
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date(RESPONSE_EVALUATION_NOW));
   Object.defineProperty(window, "desktopApi", {
@@ -91,19 +83,19 @@ afterEach(() => {
 
 describe("BranchesView server placeholder presentation (ISS-7197)", () => {
   it("withholds previous data through out-of-order responses and shows only the latest range", async () => {
-    const sevenDay = deferredPageData();
-    const thirtyDay = deferredPageData();
-    const pageData = vi
-      .fn<BranchesDataSource["pageData"]>()
-      .mockResolvedValueOnce(serverPageData("feature/previous-90d"))
+    const sevenDay = deferredList();
+    const thirtyDay = deferredList();
+    const list = vi
+      .fn<BranchesDataSource["list"]>()
+      .mockResolvedValueOnce(serverPageList("feature/previous-90d"))
       .mockReturnValueOnce(sevenDay.promise)
       .mockReturnValueOnce(thirtyDay.promise);
 
-    renderServerView(pageData);
+    renderServerView(list);
     expect(await screen.findByText("feature/previous-90d")).toBeTruthy();
 
     selectRange("7d");
-    expect(await screen.findByText("Loading branches…")).toBeTruthy();
+    expect(await screen.findByText(BRANCHES_LIST_LOADING_LABEL)).toBeTruthy();
     expect(screen.queryByText("feature/previous-90d")).toBeNull();
     expect(summaryCardsProps()).toMatchObject({
       analytics: undefined,
@@ -111,24 +103,24 @@ describe("BranchesView server placeholder presentation (ISS-7197)", () => {
     });
     expect(toolbarProps()).toMatchObject({ facets: undefined, rows: [] });
     expect(
-      screen.queryByRole("button", {
+      screen.getByRole("button", {
         name: branchColumnLabel(BRANCH_NAME_COLUMN_ID),
       })
-    ).toBeNull();
+    ).toBeTruthy();
     expect(screen.queryByText(NET_NEW_BANNER_COPY)).toBeNull();
     expect(screen.queryByText(COHORT_CLAIM_PATTERN)).toBeNull();
-    expect(screen.queryByText("1–1 of 1")).toBeNull();
+    expect(heldRange("1–1 of 1")).toEqual(HELD_AND_HIDDEN);
 
     selectRange("30d");
-    await waitFor(() => expect(pageData).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(3));
     await act(async () => {
-      thirtyDay.resolve(serverPageData("feature/latest-30d"));
+      thirtyDay.resolve(serverPageList("feature/latest-30d"));
       await thirtyDay.promise;
     });
     expect(await screen.findByText("feature/latest-30d")).toBeTruthy();
     expect(screen.queryByText("feature/obsolete-7d")).toBeNull();
     expect(screen.queryByText("feature/previous-90d")).toBeNull();
-    expect(screen.queryByText("Loading branches…")).toBeNull();
+    expect(screen.queryByText(BRANCHES_LIST_LOADING_LABEL)).toBeNull();
     expect(screen.getByRole("button", { name: "Name" })).toBeTruthy();
     expect(screen.queryByText(NET_NEW_BANNER_COPY)).toBeNull();
     expect(screen.queryByText(COHORT_CLAIM_PATTERN)).toBeNull();
@@ -144,28 +136,28 @@ describe("BranchesView server placeholder presentation (ISS-7197)", () => {
     });
 
     await act(async () => {
-      sevenDay.resolve(serverPageData("feature/obsolete-7d"));
+      sevenDay.resolve(serverPageList("feature/obsolete-7d"));
       await sevenDay.promise;
     });
     expect(screen.getByText("feature/latest-30d")).toBeTruthy();
     expect(screen.queryByText("feature/obsolete-7d")).toBeNull();
     expect(screen.queryByText("feature/previous-90d")).toBeNull();
-    expect(screen.queryByText("Loading branches…")).toBeNull();
+    expect(screen.queryByText(BRANCHES_LIST_LOADING_LABEL)).toBeNull();
     expect(screen.getByText("1–1 of 1")).toBeTruthy();
     expect(screen.queryByText(NET_NEW_BANNER_COPY)).toBeNull();
   });
 
   it("shows error and Retry without restoring rejected previous-key data", async () => {
-    const sevenDay = deferredPageData();
-    const pageData = vi
-      .fn<BranchesDataSource["pageData"]>()
-      .mockResolvedValueOnce(serverPageData("feature/previous-90d"))
+    const sevenDay = deferredList();
+    const list = vi
+      .fn<BranchesDataSource["list"]>()
+      .mockResolvedValueOnce(serverPageList("feature/previous-90d"))
       .mockReturnValueOnce(sevenDay.promise);
 
-    renderServerView(pageData);
+    renderServerView(list);
     expect(await screen.findByText("feature/previous-90d")).toBeTruthy();
     selectRange("7d");
-    expect(await screen.findByText("Loading branches…")).toBeTruthy();
+    expect(await screen.findByText(BRANCHES_LIST_LOADING_LABEL)).toBeTruthy();
 
     await act(async () => {
       sevenDay.reject(new Error("selected range unavailable"));
@@ -177,7 +169,7 @@ describe("BranchesView server placeholder presentation (ISS-7197)", () => {
       screen.getByRole("button", { name: RETRY_BUTTON_NAME_PATTERN })
     ).toBeTruthy();
     expect(screen.queryByText("feature/previous-90d")).toBeNull();
-    expect(screen.queryByText("Loading branches…")).toBeNull();
+    expect(screen.queryByText(BRANCHES_LIST_LOADING_LABEL)).toBeNull();
     expect(
       screen.queryByRole("button", {
         name: branchColumnLabel(BRANCH_NAME_COLUMN_ID),
@@ -188,78 +180,69 @@ describe("BranchesView server placeholder presentation (ISS-7197)", () => {
   });
 
   it("renders matching-key cached data when returning to the settled range", async () => {
-    const sevenDay = deferredPageData();
-    const pageData = vi
-      .fn<BranchesDataSource["pageData"]>()
-      .mockResolvedValueOnce(serverPageData("feature/cached-90d"))
+    const sevenDay = deferredList();
+    const list = vi
+      .fn<BranchesDataSource["list"]>()
+      .mockResolvedValueOnce(serverPageList("feature/cached-90d"))
       .mockReturnValueOnce(sevenDay.promise);
 
-    renderServerView(pageData);
+    renderServerView(list);
     expect(await screen.findByText("feature/cached-90d")).toBeTruthy();
     selectRange("7d");
-    expect(await screen.findByText("Loading branches…")).toBeTruthy();
+    expect(await screen.findByText(BRANCHES_LIST_LOADING_LABEL)).toBeTruthy();
 
     selectRange("90d");
     expect(await screen.findByText("feature/cached-90d")).toBeTruthy();
-    expect(screen.queryByText("Loading branches…")).toBeNull();
-    expect(pageData).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText(BRANCHES_LIST_LOADING_LABEL)).toBeNull();
+    expect(list).toHaveBeenCalledTimes(2);
   });
 
   it("withholds previous legacy fallback rows during default range changes", async () => {
-    const sevenDay = deferredPageData();
-    const pageData = vi
-      .fn<BranchesDataSource["pageData"]>()
-      .mockResolvedValueOnce(legacyPageData("feature/legacy-90d"))
+    const sevenDay = deferredList();
+    const list = vi
+      .fn<BranchesDataSource["list"]>()
+      .mockResolvedValueOnce(legacyPageList("feature/legacy-90d"))
       .mockReturnValueOnce(sevenDay.promise);
 
-    renderView({ ...baseDataSource, pageData });
+    renderView({ ...baseDataSource, list });
     expect(await screen.findByText("feature/legacy-90d")).toBeTruthy();
     selectRange("7d");
 
-    expect(await screen.findByText("Loading branches…")).toBeTruthy();
+    expect(await screen.findByText(BRANCHES_LIST_LOADING_LABEL)).toBeTruthy();
     expect(screen.queryByText("feature/legacy-90d")).toBeNull();
   });
 
   it("withholds a previous server page by default", async () => {
-    const sevenDay = deferredPageData();
-    const pageData = vi
-      .fn<BranchesDataSource["pageData"]>()
-      .mockResolvedValueOnce(serverPageData("feature/server-before-toggle"))
+    const sevenDay = deferredList();
+    const list = vi
+      .fn<BranchesDataSource["list"]>()
+      .mockResolvedValueOnce(serverPageList("feature/server-before-toggle"))
       .mockReturnValueOnce(sevenDay.promise);
 
-    renderView({ ...baseDataSource, pageData });
+    renderView({ ...baseDataSource, list });
     expect(
       await screen.findByText("feature/server-before-toggle")
     ).toBeTruthy();
     selectRange("7d");
 
-    expect(await screen.findByText("Loading branches…")).toBeTruthy();
+    expect(await screen.findByText(BRANCHES_LIST_LOADING_LABEL)).toBeTruthy();
     expect(screen.queryByText("feature/server-before-toggle")).toBeNull();
-    expect(screen.queryByText("1–1 of 1")).toBeNull();
+    expect(heldRange("1–1 of 1")).toEqual(HELD_AND_HIDDEN);
   });
 
-  /**
-   * ISS-9887: this shell has to HAND the summary row the reload fact, not merely
-   * happen to withhold the payload that would have carried it. The withholding
-   * above and the fold in the row are two independent decisions, and the web page
-   * reaches this same row from a path where the payload is NOT withheld — so if
-   * the shell stopped passing this, desktop and web would answer the reload
-   * question differently again with nothing failing.
-   */
   it("tells the summary row the read is serving the previous scope", async () => {
-    const sevenDay = deferredPageData();
-    const pageData = vi
-      .fn<BranchesDataSource["pageData"]>()
-      .mockResolvedValueOnce(serverPageData("feature/previous-90d"))
+    const sevenDay = deferredList();
+    const list = vi
+      .fn<BranchesDataSource["list"]>()
+      .mockResolvedValueOnce(serverPageList("feature/previous-90d"))
       .mockReturnValueOnce(sevenDay.promise);
 
-    renderServerView(pageData);
+    renderServerView(list);
     expect(await screen.findByText("feature/previous-90d")).toBeTruthy();
-    // Settled on the scope in view: nothing to disclose as a reload.
     expect(summaryCardsProps()).toMatchObject({ isReloading: false });
 
     selectRange("7d");
-    expect(await screen.findByText("Loading branches…")).toBeTruthy();
+    expect(await screen.findByText(BRANCHES_LIST_LOADING_LABEL)).toBeTruthy();
     expect(summaryCardsProps()).toMatchObject({ isReloading: true });
   });
 });
@@ -273,13 +256,11 @@ const baseDataSource: BranchesDataSource = {
   comments: () => new Promise<never>(() => undefined),
   trace: () => Promise.resolve(unavailableBranchTraceResult()),
   usage: () => new Promise<BranchUsageSummary>(() => undefined),
-  analytics: () => new Promise<BranchAnalytics>(() => undefined),
-  cohortAnalytics: () => Promise.resolve(null),
-  pageData: () => new Promise<never>(() => undefined),
+  analytics: () => Promise.resolve(makeBranchAnalytics()),
 };
 
-function renderServerView(pageData: BranchesDataSource["pageData"]): void {
-  renderView({ ...baseDataSource, pageData }, undefined, [
+function renderServerView(list: BranchesDataSource["list"]): void {
+  renderView({ ...baseDataSource, list }, undefined, [
     BRANCHES_COHORT_TRANSPARENCY_FLAG_KEY,
   ]);
 }
@@ -307,21 +288,21 @@ function toolbarProps(): unknown {
   return props;
 }
 
-function deferredPageData(): {
-  promise: Promise<BranchesPageData>;
-  resolve: (value: BranchesPageData) => void;
+function deferredList(): {
+  promise: Promise<BranchListResponse>;
+  resolve: (value: BranchListResponse) => void;
   reject: (reason: unknown) => void;
 } {
-  let resolvePromise: (value: BranchesPageData) => void = () => undefined;
+  let resolvePromise: (value: BranchListResponse) => void = () => undefined;
   let rejectPromise: (reason: unknown) => void = () => undefined;
-  const promise = new Promise<BranchesPageData>((resolve, reject) => {
+  const promise = new Promise<BranchListResponse>((resolve, reject) => {
     resolvePromise = resolve;
     rejectPromise = reject;
   });
   return { promise, resolve: resolvePromise, reject: rejectPromise };
 }
 
-function serverPageData(branchName: string): BranchesPageData {
+function serverPageList(branchName: string): BranchListResponse {
   const nameFacet = {
     availability: BranchListFacetAvailability.Complete,
     options: [{ id: branchName, label: branchName, count: 1 }],
@@ -331,71 +312,84 @@ function serverPageData(branchName: string): BranchesPageData {
     options: [],
   };
   return {
-    list: {
-      items: [
-        {
-          ...wireRow,
-          id: `owner%2Frepo::${branchName}`,
-          branchName,
-          lastActivityAt: ROW_LAST_ACTIVITY_AT,
-          prNumber: null,
-          prState: null,
-          prTitle: null,
-          prUrl: null,
-        },
-      ],
-      total: 1,
-      viewerScope: BranchViewerScope.Self,
-      pageInfo: {
-        capability: BranchListCapability.ServerPaginationV1,
-        limit: BRANCH_LIST_SERVER_PAGE_SIZE,
-        offset: 0,
-        requestedOffset: 0,
-        now: RESPONSE_EVALUATION_NOW,
+    items: [
+      {
+        ...wireRow,
+        id: `owner%2Frepo::${branchName}`,
+        branchName,
+        lastActivityAt: ROW_LAST_ACTIVITY_AT,
+        prNumber: null,
+        prState: null,
+        prTitle: null,
+        prUrl: null,
       },
-      facets: {
-        names: nameFacet,
-        owners: emptyFacet,
-        collaborators: emptyFacet,
-        statuses: emptyFacet,
-        pullRequests: emptyFacet,
-        lastActiveRanges: emptyFacet,
-        repositories: emptyFacet,
-        tags: emptyFacet,
-      },
+    ],
+    total: 1,
+    viewerScope: BranchViewerScope.Self,
+    pageInfo: {
+      capability: BranchListCapability.ServerPaginationV1,
+      limit: BRANCH_LIST_SERVER_PAGE_SIZE,
+      offset: 0,
+      requestedOffset: 0,
+      now: RESPONSE_EVALUATION_NOW,
     },
-    analytics: makeBranchAnalytics(),
+    facets: {
+      names: nameFacet,
+      owners: emptyFacet,
+      collaborators: emptyFacet,
+      statuses: emptyFacet,
+      pullRequests: emptyFacet,
+      lastActiveRanges: emptyFacet,
+      repositories: emptyFacet,
+      tags: emptyFacet,
+    },
   };
 }
 
-function legacyPageData(branchName: string): BranchesPageData {
+function legacyPageList(branchName: string): BranchListResponse {
   return {
-    list: {
-      items: [
-        {
-          ...wireRow,
-          id: `owner%2Frepo::${branchName}`,
-          branchName,
-          lastActivityAt: ROW_LAST_ACTIVITY_AT,
-          prNumber: null,
-          prState: null,
-          prTitle: null,
-          prUrl: null,
-        },
-      ],
-      total: 1,
-      viewerScope: BranchViewerScope.Self,
-    },
-    analytics: makeBranchAnalytics(),
+    items: [
+      {
+        ...wireRow,
+        id: `owner%2Frepo::${branchName}`,
+        branchName,
+        lastActivityAt: ROW_LAST_ACTIVITY_AT,
+        prNumber: null,
+        prState: null,
+        prTitle: null,
+        prUrl: null,
+      },
+    ],
+    total: 1,
+    viewerScope: BranchViewerScope.Self,
   };
 }
 
-// The instant this fixture pins the clock to, and a row one day ahead of it so
-// its Last active reads as untrustworthy and the cohort notice has something
-// truthful to claim.
 const RESPONSE_EVALUATION_NOW = "2026-08-19T12:00:00.000Z";
 const ROW_LAST_ACTIVITY_AT = "2026-08-20T12:00:00.000Z";
 const COHORT_CLAIM_PATTERN =
   /Updating Branches for|Couldn't update Branches for/i;
 const NET_NEW_BANNER_COPY =
   "These branches are tracked locally with no linked pull request yet — the metrics shown are net-new.";
+
+function heldRange(range: string): {
+  copies: number;
+  hidden: boolean;
+  inStatusRegion: boolean;
+  shownCopies: number;
+} {
+  const copies = screen.queryAllByText(range);
+  return {
+    copies: copies.length,
+    hidden: copies[0]?.classList.contains("invisible") ?? false,
+    inStatusRegion: copies[0]?.closest('[role="status"]') != null,
+    shownCopies: copies.filter((copy) => !copy.closest(".invisible")).length,
+  };
+}
+
+const HELD_AND_HIDDEN = {
+  copies: 1,
+  hidden: true,
+  inStatusRegion: true,
+  shownCopies: 0,
+};

@@ -1,17 +1,11 @@
-/**
- * ISS-9181: the LINKS phase hands the PR lane's OWN deferral report to the
- * monitored-activity classifier, and nothing downstream re-derives it.
- *
- * Both ends of that hand-off have their own suites, and every one of them
- * supplies the lane result by hand — so emptying `pullRequestLane.deferrals`
- * here leaves them all green while each deferred target stops being
- * lane-owned, falls to the existence read, comes back `IntentionallyAbsent`,
- * and acknowledges a Session whose monitored-activity evidence the desktop
- * never resends. This file owns the seam itself: both ends run for real, and
- * only the locked authority read — an input to the seam rather than part of
- * it — is stubbed.
- */
-import type { SyncedArtifactRef } from "@repo/api/src/types/session-artifact-link";
+import {
+  ArtifactRefMethod,
+  ArtifactRefRelation,
+  ArtifactRefTargetKind,
+  SessionArtifactLinkKind,
+  type SyncedArtifactRef,
+} from "@repo/api/src/types/session-artifact-link";
+import { PRODUCTION_STORYBOOK_BASE_URL } from "@repo/api/src/types/storybook-origins";
 import { describe, expect, it, vi } from "vitest";
 import {
   AUTHORITATIVE_REPOSITORY,
@@ -31,21 +25,17 @@ import {
 } from "./monitored-session-activity-persistence";
 import { persistSessionSliceLinks } from "./session-slice-links";
 
-vi.mock("./artifact-links/shared", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("./artifact-links/shared")>()),
+vi.mock("./artifact-links/repository-authority", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("./artifact-links/repository-authority")
+  >()),
   resolveSessionRepositoryIdentity: vi.fn(() =>
     Promise.resolve(AUTHORITATIVE_REPOSITORY)
   ),
 }));
 
-/**
- * After `EVENT.occurredAt`, so the carrier is not future-quarantined — and
- * ISS-11427: inside the monitored-activity hold ceiling, so a case naming a HOLD
- * still measures the classifier rather than the new wall-clock bound.
- */
 const SYNC_TIMESTAMP = WITHIN_HOLD_CEILING;
 
-/** One minute past the ceiling, measured from `EVENT.occurredAt`. */
 const PAST_HOLD_CEILING = new Date(
   Date.parse(EVENT.occurredAt) + MONITORED_ACTIVITY_HOLD_CEILING_MS + 60_000
 );
@@ -66,28 +56,16 @@ describe("persistSessionSliceLinks", () => {
         artifactId: SESSION_ARTIFACT_ID,
         computeTargetId: "compute-target-1",
         organizationId: ORGANIZATION_ID,
-        projectId: null,
-        // ISS-11427: a session the cloud stored well before this delivery, so
-        // the hold-ceiling floor is satisfied and the case still measures the
-        // classifier's hold rather than the wall-clock bound.
         monitoredActivityHeldSince: LONG_STANDING_HOLD_START,
-        // Provider-verifiable and carrying no head branch name: the shape the
-        // lane defers as `AwaitingDesktopDelivery`, recorded before it
-        // consults repository authority.
         session: buildSyncedSession({ artifactRefs: [pullRequestRef()] }),
         shouldUpdatePullRequestLinks: false,
+        shouldUpdateStorybookStoryLinks: true,
         slugMap: new Map(),
         syncTimestamp: SYNC_TIMESTAMP,
       }
     );
 
     expect(links.retryRequired).toBe(true);
-    // The disposition too, not the boolean alone: an empty map at the call
-    // site settles this target on the existence read instead, which answers
-    // `IntentionallyAbsent` and lands the candidate in a different outcome.
-    // `TargetRetryRequired` is the held population and
-    // `TargetNotMaterialized` its breakdown, so one candidate is tallied in
-    // both on purpose.
     expect(links.monitoredActivityOutcomeCounts).toEqual({
       ...emptyMonitoredActivityOutcomeCounts(),
       [MonitoredActivityOutcome.TargetNotMaterialized]: 1,
@@ -112,19 +90,15 @@ describe("persistSessionSliceLinks", () => {
         artifactId: SESSION_ARTIFACT_ID,
         computeTargetId: "compute-target-1",
         organizationId: ORGANIZATION_ID,
-        projectId: null,
-        // NOT held yet — an old session whose first monitored candidate arrives
-        // now, or one whose previous delivery released the hold.
         monitoredActivityHeldSince: null,
         session: buildSyncedSession({ artifactRefs: [pullRequestRef()] }),
         shouldUpdatePullRequestLinks: false,
+        shouldUpdateStorybookStoryLinks: true,
         slugMap: new Map(),
         syncTimestamp: SYNC_TIMESTAMP,
       }
     );
 
-    // The wiring itself: without this call the column is never written, the
-    // ceiling's floor is permanently null, and the bound never binds.
     expect(update).toHaveBeenCalledTimes(1);
     expect(update.mock.calls[0][0]).toMatchObject({
       where: { artifactId: SESSION_ARTIFACT_ID },
@@ -133,11 +107,6 @@ describe("persistSessionSliceLinks", () => {
   });
 
   it("lets the ceiling bind across a split whose first part carries no carrier", async () => {
-    // ISS-12031: a split session ships its event part first with every carrier
-    // stripped (`sessionWithoutMonitoredActivity`), then the monitored page.
-    // When the page is ack-omitted the desktop re-sends from part 0, so this
-    // pair repeats on every retry. The carrier-less part must not close the
-    // hold, or the page re-opens it at "now" and the ceiling never binds.
     const { tx } = persistenceTx();
     let storedHeldSince: Date | null = LONG_STANDING_HOLD_START;
     const update = vi.fn(
@@ -161,13 +130,13 @@ describe("persistSessionSliceLinks", () => {
         artifactId: SESSION_ARTIFACT_ID,
         computeTargetId: "compute-target-1",
         organizationId: ORGANIZATION_ID,
-        projectId: null,
         monitoredActivityHeldSince: storedHeldSince,
         session: buildSyncedSession({
           artifactRefs,
           chunk: { index, total: 2 },
         }),
         shouldUpdatePullRequestLinks: false,
+        shouldUpdateStorybookStoryLinks: true,
         slugMap: new Map(),
         syncTimestamp: PAST_HOLD_CEILING,
       });
@@ -175,8 +144,6 @@ describe("persistSessionSliceLinks", () => {
     await deliver(0, [carrierlessRef]);
     const page = await deliver(1, [pullRequestRef()]);
 
-    // One write: the page's release at the ceiling. The carrier-less part
-    // wrote nothing, so the page still measured from the long-standing start.
     expect(update).toHaveBeenCalledTimes(1);
     expect(storedHeldSince).toBeNull();
     expect(page.retryRequired).toBe(false);
@@ -185,5 +152,47 @@ describe("persistSessionSliceLinks", () => {
         MonitoredActivityOutcome.TargetHoldExpired
       ]
     ).toBe(1);
+  });
+
+  it("leaves the story links of a newer snapshot alone when this one is stale", async () => {
+    // A stale delivery must not reach the story lane at all. The mock has no
+    // story-detail delegate, so a lane that ran its find-or-create would throw.
+    const { tx } = persistenceTx();
+    const deleteMany = vi.fn().mockResolvedValue({ count: 0 });
+    const storyRef: SyncedArtifactRef = {
+      kind: ArtifactRefTargetKind.StorybookStory,
+      storyId: "primitives-badge",
+      deploymentUrl: PRODUCTION_STORYBOOK_BASE_URL,
+      method: ArtifactRefMethod.UrlInMessage,
+      relation: ArtifactRefRelation.Input,
+    };
+
+    await persistSessionSliceLinks(
+      {
+        ...tx,
+        artifactLink: {
+          deleteMany,
+          createMany: vi.fn().mockResolvedValue({ count: 0 }),
+        },
+      } as never,
+      {
+        artifactId: SESSION_ARTIFACT_ID,
+        computeTargetId: "compute-target-1",
+        organizationId: ORGANIZATION_ID,
+        monitoredActivityHeldSince: null,
+        session: buildSyncedSession({ artifactRefs: [storyRef] }),
+        shouldUpdatePullRequestLinks: false,
+        shouldUpdateStorybookStoryLinks: false,
+        slugMap: new Map(),
+        syncTimestamp: SYNC_TIMESTAMP,
+      }
+    );
+
+    const storyLaneSweeps = deleteMany.mock.calls.filter(
+      ([args]) =>
+        args?.where?.metadata?.equals ===
+        SessionArtifactLinkKind.SessionStorybookStory
+    );
+    expect(storyLaneSweeps).toEqual([]);
   });
 });

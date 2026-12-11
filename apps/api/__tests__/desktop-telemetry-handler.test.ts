@@ -5,8 +5,8 @@ import {
 } from "@repo/observability/redact-correlation";
 import { Origin } from "@repo/observability/telemetry/origin";
 import {
+  desktopTelemetryDiagnosticsSchema,
   desktopTelemetryEventSchema,
-  telemetryDiagnosticsSchema,
 } from "@repo/observability/telemetry/schema";
 import {
   TelemetryCategory,
@@ -26,19 +26,6 @@ import {
 } from "./utils/desktop-telemetry-fixtures";
 import { stubLogExporterEnv } from "./utils/telemetry-env";
 
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// (a) handleTelemetryEvent — handler always enriches origin to Origin.Desktop
-//
-// Even when a pre-parsed event object carrying `origin: "api"` is passed
-// directly to handleTelemetryEvent(), the handler overwrites origin with
-// Origin.Desktop before emitting the log. This verifies the enrichment path
-// is not bypassable by injecting a payload that already has an origin field.
-// ---------------------------------------------------------------------------
-
 describe("handleTelemetryEvent — origin enrichment overwrites injected origin", () => {
   afterEach(() => {
     vi.restoreAllMocks();
@@ -47,10 +34,6 @@ describe("handleTelemetryEvent — origin enrichment overwrites injected origin"
   it("emits log.info with origin: Origin.Desktop even when payload contains origin: 'api'", () => {
     const infoSpy = vi.spyOn(log, "info").mockImplementation(() => {});
 
-    // Inject origin: "api" into the payload that will be parsed by the handler.
-    // desktopTelemetryEventSchema.transform strips unknown keys (including origin),
-    // so the parsed output will not carry origin. The handler then explicitly
-    // sets origin: Origin.Desktop in the log call.
     const payloadWithInjectedOrigin = {
       ...validDesktopWirePayload,
       origin: "api",
@@ -63,7 +46,6 @@ describe("handleTelemetryEvent — origin enrichment overwrites injected origin"
 
     expect(result.ok).toBe(true);
 
-    // Find the "Desktop telemetry event received" call (not warn calls)
     const infoCall = infoSpy.mock.calls.find(
       (args) => args[0] === "Desktop telemetry event received"
     );
@@ -149,18 +131,6 @@ describe("handleTelemetryEvent — origin enrichment overwrites injected origin"
   });
 });
 
-// ---------------------------------------------------------------------------
-// (b) buildEntry() — meta.origin: Origin.Desktop overrides ORIGIN constant
-//
-// When log.info is called with meta { origin: Origin.Desktop }, the built
-// Datadog entry carries origin: Origin.Desktop even though ORIGIN === Origin.Api
-// in the test harness (DD_SERVICE is not set at setup time for apps/api tests,
-// but the module ORIGIN defaults to Origin.Unknown — either way it is not Desktop).
-//
-// Pattern mirrors packages/observability/__tests__/log-ddtags.test.ts:
-// vi.resetModules() + vi.stubGlobal("fetch") + dynamic import.
-// ---------------------------------------------------------------------------
-
 describe("buildEntry() — valid meta.origin overrides ORIGIN", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
@@ -186,24 +156,14 @@ describe("buildEntry() — valid meta.origin overrides ORIGIN", () => {
     const body = JSON.parse(callArgs[1].body as string) as Array<{
       origin: string;
     }>;
-    // Find the "test" entry (ignoring any module-load warnings that may have fired)
     const testEntry = body.find(
       (e) => (e as { message?: string }).message === "test"
     );
     expect(testEntry).toBeDefined();
     expect(testEntry?.origin).toBe(Origin.Desktop);
-    // ORIGIN === Origin.Api in this module context — confirm Desktop wins
     expect(testEntry?.origin).not.toBe(Origin.Api);
   });
 });
-
-// ---------------------------------------------------------------------------
-// (c) buildEntry() — invalid meta.origin silently falls back to ORIGIN
-//
-// When meta.origin is not a known Origin value, buildEntry() falls back to
-// the module-level ORIGIN constant (Origin.Api when DD_SERVICE=api) with no
-// thrown exception and no console warning.
-// ---------------------------------------------------------------------------
 
 describe("buildEntry() — invalid meta.origin falls back to ORIGIN silently", () => {
   afterEach(() => {
@@ -237,7 +197,6 @@ describe("buildEntry() — invalid meta.origin falls back to ORIGIN silently", (
     expect(testEntry).toBeDefined();
     expect(testEntry?.origin).toBe(Origin.Api);
 
-    // No buildEntry-level warning — the fallback is silent
     const buildEntryWarnings = warnSpy.mock.calls.filter((args) => {
       const msg = String(args[0]);
       return msg.includes("origin") && msg.includes("invalid");
@@ -245,14 +204,6 @@ describe("buildEntry() — invalid meta.origin falls back to ORIGIN silently", (
     expect(buildEntryWarnings).toHaveLength(0);
   });
 });
-
-// ---------------------------------------------------------------------------
-// (d) desktopTelemetryEventSchema — drops unknown keys (AC-004 Zod defense)
-//
-// safeParse on a payload that includes origin: "api" succeeds, but the parsed
-// output does not carry origin — Zod's transform strips all unknown keys.
-// This documents that the schema-layer cannot be used to inject an origin override.
-// ---------------------------------------------------------------------------
 
 describe("desktopTelemetryEventSchema — drops unknown keys including injected origin", () => {
   it("safeParse succeeds for a payload with origin: 'api' but result.data.origin is undefined", () => {
@@ -267,21 +218,6 @@ describe("desktopTelemetryEventSchema — drops unknown keys including injected 
     }
   });
 });
-
-// ---------------------------------------------------------------------------
-// (e) handleTelemetryEvent — catch block fallback when trace enrichment throws
-//
-// Exercises AC-1.5 of FEA-486. When buildTelemetryTraceContext throws, the
-// handler must (i) still emit the event with origin: Origin.Desktop and an
-// unenriched trace, (ii) log a telemetry.enrichment_failed warning carrying
-// only the bounded-cardinality fields (commandId, gatewaySessionId, category,
-// errorClass) and no PII, and (iii) never drop the event. Prior to this test
-// the catch branch had no coverage — it was defensive code never observed.
-//
-// Pattern mirrors the (b)/(c) describes above: vi.doMock the context module
-// so its buildTelemetryTraceContext throws, vi.resetModules(), then dynamic
-// imports so the handler closes over the mocked export.
-// ---------------------------------------------------------------------------
 
 describe("handleTelemetryEvent — enrichment failure fallback", () => {
   afterEach(() => {
@@ -324,7 +260,6 @@ describe("handleTelemetryEvent — enrichment failure fallback", () => {
 
     expect(result.ok).toBe(true);
 
-    // (i) Event is emitted via log.info with origin=Desktop and the UNENRICHED trace
     const infoCall = infoSpy.mock.calls.find(
       (args) => args[0] === "Desktop telemetry event received"
     );
@@ -334,15 +269,10 @@ describe("handleTelemetryEvent — enrichment failure fallback", () => {
     expect(infoMeta.category).toBe(validDesktopWirePayload.category);
     expect(infoMeta.severity).toBe(validDesktopWirePayload.severity);
 
-    // The emitted trace is event.trace (post-schema-transform, so sessionId is
-    // renamed to loopSessionId by desktopTelemetryEventSchema) — NOT the trace
-    // returned by the thrown buildTelemetryTraceContext call.
     expect(infoMeta.trace).toMatchObject({
       commandId: validDesktopWirePayload.trace.commandId,
       operationId: validDesktopWirePayload.trace.operationId,
       computeTargetId: validDesktopWirePayload.trace.computeTargetId,
-      // gatewaySessionId is hashed even on the fallback path; the raw token is
-      // never logged.
       gatewaySessionId: redactGatewaySessionId(
         validDesktopWirePayload.trace.gatewaySessionId
       ),
@@ -350,13 +280,10 @@ describe("handleTelemetryEvent — enrichment failure fallback", () => {
     expect(infoMeta.trace).not.toMatchObject({
       gatewaySessionId: validDesktopWirePayload.trace.gatewaySessionId,
     });
-    // Critically — none of the server-enrichment fields are present, proving
-    // the fallback path bypassed buildTelemetryTraceContext.
     expect(infoMeta.trace).not.toHaveProperty("serverVersion");
     expect(infoMeta.trace).not.toHaveProperty("environment");
     expect(infoMeta.trace).not.toHaveProperty("pluginVersion");
 
-    // (ii) telemetry.enrichment_failed warn fires with only bounded-cardinality fields
     const warnCall = warnSpy.mock.calls.find(
       (args) => args[0] === "telemetry.enrichment_failed"
     );
@@ -371,7 +298,6 @@ describe("handleTelemetryEvent — enrichment failure fallback", () => {
       errorClass: "TypeError",
     });
 
-    // (iii) No PII / unbounded fields leak into the warning
     expect(warnMeta).not.toHaveProperty("gatewaySessionId");
     expect(warnMeta).not.toHaveProperty("diagnostics");
     expect(warnMeta).not.toHaveProperty("message");
@@ -379,11 +305,7 @@ describe("handleTelemetryEvent — enrichment failure fallback", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// (f) Expanded diagnostics schema — new fields pass through validation
-// ---------------------------------------------------------------------------
-
-describe("telemetryDiagnosticsSchema — expanded fields", () => {
+describe("desktopTelemetryDiagnosticsSchema — expanded fields", () => {
   it("validates diagnostics with new fields (stderrTail, exitSignal, elapsedMs, spawnMeta, abortReason)", () => {
     const diagnostics = {
       logTail: "some log output",
@@ -411,7 +333,7 @@ describe("telemetryDiagnosticsSchema — expanded fields", () => {
       },
     };
 
-    const result = telemetryDiagnosticsSchema.safeParse(diagnostics);
+    const result = desktopTelemetryDiagnosticsSchema.safeParse(diagnostics);
     expect(result.success).toBe(true);
     if (result.success) {
       expect(result.data.stderrTail).toBe("error on stderr");
@@ -436,7 +358,7 @@ describe("telemetryDiagnosticsSchema — expanded fields", () => {
       },
     };
 
-    const result = telemetryDiagnosticsSchema.safeParse(diagnostics);
+    const result = desktopTelemetryDiagnosticsSchema.safeParse(diagnostics);
     expect(result.success).toBe(true);
     if (result.success) {
       expect(result.data.stderrTail).toBeUndefined();
@@ -447,10 +369,6 @@ describe("telemetryDiagnosticsSchema — expanded fields", () => {
     }
   });
 });
-
-// ---------------------------------------------------------------------------
-// (g) handleTelemetryEvent — organizationId/userId from context appear in log
-// ---------------------------------------------------------------------------
 
 describe("handleTelemetryEvent — organizationId/userId enrichment", () => {
   afterEach(() => {
@@ -545,10 +463,6 @@ describe("handleTelemetryEvent — organizationId/userId enrichment", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// (h) handleTelemetryEvent — decision-table verification diagnostics reach Datadog
-// ---------------------------------------------------------------------------
-
 describe("handleTelemetryEvent — decision-table verification telemetry", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
@@ -610,15 +524,6 @@ describe("handleTelemetryEvent — decision-table verification telemetry", () =>
   });
 });
 
-// ---------------------------------------------------------------------------
-// (k1) handleTelemetryEvent — loop.perf.agent category pass-through (AC-001)
-//
-// Verifies that the handler is category-agnostic: a synthetic loop.perf.agent
-// event flows through without filtering and reaches the Datadog HTTP intake
-// with origin: Origin.Desktop and the category string preserved. Asserts on
-// the flushed Datadog entry per AGENTS.md "assert on observable behavior".
-// ---------------------------------------------------------------------------
-
 describe("handleTelemetryEvent — loop.perf.agent category pass-through", () => {
   beforeEach(() => {
     stubLogExporterEnv();
@@ -667,18 +572,6 @@ describe("handleTelemetryEvent — loop.perf.agent category pass-through", () =>
   });
 });
 
-// ---------------------------------------------------------------------------
-// (k2) handleTelemetryEvent — loopPerf payload-preservation across all 9 event types (AC-006)
-//
-// For loop.perf.agent: emits a synthetic event with a fully-populated
-// diagnostics.loopPerf payload and asserts every field appears in the
-// flushed Datadog entry under diagnostics.loopPerf.*.
-//
-// Parametric variants exercise the remaining 8 event discriminators:
-// run, phase, iteration, pipeline_step (step: 8.5), tool (null sentinels),
-// skill, spawn, and parse_failure.
-// ---------------------------------------------------------------------------
-
 describe("handleTelemetryEvent — loopPerf payload-preservation (AC-006)", () => {
   beforeEach(() => {
     stubLogExporterEnv();
@@ -693,7 +586,6 @@ describe("handleTelemetryEvent — loopPerf payload-preservation (AC-006)", () =
     vi.restoreAllMocks();
   });
 
-  // (k2-a) Fully-populated agent event — verifies every field preserved
   it("preserves all diagnostics.loopPerf fields for a fully-populated loop.perf.agent event", async () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 });
     const { freshLog, freshHandler } =
@@ -747,7 +639,6 @@ describe("handleTelemetryEvent — loopPerf payload-preservation (AC-006)", () =
     expect(loopPerf).toMatchObject(agentPayload);
   });
 
-  // (k2-b) Parametric: all 9 loopPerf event discriminators
   const loopPerfVariants: Array<{
     label: string;
     category: TelemetryCategory;
@@ -905,7 +796,6 @@ describe("handleTelemetryEvent — loopPerf payload-preservation (AC-006)", () =
       const parsedLoopPerf = entry?.diagnostics?.loopPerf;
       expect(parsedLoopPerf).toBeDefined();
 
-      // Every key supplied in the fixture must appear in the logged metadata
       for (const [key, value] of Object.entries(loopPerf)) {
         expect(parsedLoopPerf).toHaveProperty(key);
         expect(parsedLoopPerf?.[key]).toStrictEqual(value);
@@ -913,10 +803,6 @@ describe("handleTelemetryEvent — loopPerf payload-preservation (AC-006)", () =
     }
   );
 
-  // (k2-c) PRD-254 §FR-6 producer-additivity: an unknown loopPerf.event value
-  // (desktop-version skew, e.g. post_loop_review) must be forwarded to Datadog
-  // as an opaque payload. Loops are retired (ISS-12435), so an old Desktop's
-  // loopPerf payload is accepted and forwarded with no drift warning.
   it("forwards unknown loopPerf event variants to Datadog without a drift warning", async () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 });
     const { freshLog, freshHandler } =
@@ -952,7 +838,6 @@ describe("handleTelemetryEvent — loopPerf payload-preservation (AC-006)", () =
       diagnostics?: { loopPerf?: Record<string, unknown> };
     }>;
 
-    // The original payload was forwarded with all fields preserved
     const passthroughEntry = body.find(
       (e) => e.category === TelemetryCategory.LoopPerfTool
     );
@@ -964,9 +849,6 @@ describe("handleTelemetryEvent — loopPerf payload-preservation (AC-006)", () =
     expect(body.some((e) => e.level === "warn")).toBe(false);
   });
 
-  // (k2-d) PRD-254 §FR-6 fail-open: a loopPerf payload with the discriminator
-  // missing entirely (e.g. desktop bug or future field rename) must also flow
-  // through to Datadog.
   it("forwards loopPerf payloads with missing `event` field", async () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 });
     const { freshLog, freshHandler } =
@@ -999,7 +881,6 @@ describe("handleTelemetryEvent — loopPerf payload-preservation (AC-006)", () =
       diagnostics?: { loopPerf?: Record<string, unknown> };
     }>;
 
-    // The original eventless payload was forwarded unchanged
     const passthroughEntry = body.find(
       (e) => e.category === TelemetryCategory.LoopPerfTool
     );
@@ -1055,18 +936,6 @@ describe("handleTelemetryEvent — loopPerf payload-preservation (AC-006)", () =
   });
 });
 
-// ---------------------------------------------------------------------------
-// (k) validation-failure paths carry category: TelemetryValidationFailed
-//
-// The handler's two rejection sites (schema parse failure and
-// computeTargetId mismatch) both log.warn with category in meta so the
-// documented Datadog query @category:"telemetry.validation_failed" matches
-// regardless of whether the failure came from the server emitter.ts path or
-// this handler. Observes the flushed Datadog entry rather than spying on
-// log.warn, matching the "assert on observable behavior" convention in
-// AGENTS.md.
-// ---------------------------------------------------------------------------
-
 describe("handleTelemetryEvent — validation failures emit category attribute", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
@@ -1082,8 +951,6 @@ describe("handleTelemetryEvent — validation failures emit category attribute",
 
   it("(a) schema parse failure flushes entry with category: TelemetryValidationFailed", async () => {
     stubLogExporterEnv();
-    // Populate version + git_sha so log.ts's module-load fallback warnings
-    // do not displace the validation-failed entry in the flushed batch.
     vi.stubEnv("RELEASE_VERSION", "1.0.0");
     vi.stubEnv("VERCEL_GIT_COMMIT_SHA", "testsha");
 
@@ -1091,7 +958,6 @@ describe("handleTelemetryEvent — validation failures emit category attribute",
     const { freshLog, freshHandler } =
       await importFreshHandlerWithFetch(fetchMock);
 
-    // Missing required schemaVersion — triggers the parse-failure branch.
     const invalidPayload = {
       category: TelemetryCategory.JobStarted,
       severity: TelemetrySeverity.Info,
@@ -1158,14 +1024,6 @@ describe("handleTelemetryEvent — validation failures emit category attribute",
     expect(entry?.level).toBe("warn");
   });
 });
-
-// ---------------------------------------------------------------------------
-// (l) handleTelemetryEvent — onboarding popup telemetry round-trip (AC-003)
-//
-// Verifies all 5 onboarding popup telemetry categories flow through
-// handleTelemetryEvent to the Datadog-flushed metadata with
-// origin: Origin.Desktop and the correct category string preserved.
-// ---------------------------------------------------------------------------
 
 describe("handleTelemetryEvent — onboarding popup telemetry (AC-003)", () => {
   beforeEach(() => {
@@ -1240,13 +1098,6 @@ describe("handleTelemetryEvent — onboarding popup telemetry (AC-003)", () => {
     }
   );
 });
-
-// ---------------------------------------------------------------------------
-// (m) handleTelemetryEvent — gatewaySessionId is hashed in every log sink
-//
-// The "Desktop telemetry event received" trace log must carry only the
-// redacted hash, never the raw session token (FEA-2277).
-// ---------------------------------------------------------------------------
 
 describe("handleTelemetryEvent — gatewaySessionId redaction", () => {
   afterEach(() => {

@@ -14,7 +14,6 @@ import {
   monitoredActivityRefFor as refFor,
 } from "./support/monitored-session-activity-fixtures.js";
 
-/** ISS-9860 retired the per-target carrier cap; the case below exceeds it. */
 const RETIRED_TARGET_EVENT_CAP = 50;
 
 describe("ISS-6060 monitored Session activity extraction", () => {

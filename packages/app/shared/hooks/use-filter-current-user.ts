@@ -7,11 +7,6 @@ import { useMemo } from "react";
 
 export type FilterCurrentUser = TableFilterCurrentUser;
 
-/**
- * Memoize the lightweight filter shape used by FilterPopover and
- * ActiveFiltersBar. Falls back to the email when the user has no first
- * or last name set.
- */
 export function useFilterCurrentUser(
   currentUser: User | undefined | null
 ): FilterCurrentUser | null {

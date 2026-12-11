@@ -1,7 +1,3 @@
-// ISS-11284 branch coverage for binary-paths-tab.tsx: the startEdit prefill
-// fallback chain (override ?? resolvedPath ?? ""), the inline Save-error
-// render guard, and the editor's Enter/Escape keydown branches.
-
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BinaryResolveSource } from "../../../../shared/cli-binary-tools";
@@ -191,7 +187,6 @@ describe("BinaryPathsTab — editor keydown branches", () => {
     const input = await screen.findByLabelText("claude");
     fireEvent.keyDown(input, { key: "a" });
 
-    // Neither save nor cancel fires: the editor stays open and Save is untouched.
     expect(screen.getByLabelText("claude")).not.toBeNull();
     expect(patchBinaryPaths).not.toHaveBeenCalled();
   });

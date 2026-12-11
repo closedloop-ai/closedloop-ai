@@ -5,7 +5,6 @@ import { withAnyAuth } from "@/lib/auth/with-any-auth";
 import { isUuid } from "@/lib/is-uuid";
 import { errorResponse, successResponse } from "@/lib/route-utils";
 
-/** Resolve a legacy deep link without exposing cross-organization existence. */
 export const GET = withAnyAuth<
   BranchCompatibilityResolution,
   "/branches/[id]/compatibility"

@@ -1,22 +1,15 @@
 import {
-  type ArtifactLinkWithEndpoints,
-  ArtifactType,
   LinkDirection,
   LinkQueryMode,
   LinkType,
 } from "@repo/api/src/types/artifact";
-import { Priority } from "@repo/api/src/types/common";
-import {
-  type DocumentDetail,
-  DocumentStatus,
-  IssueStatus,
-} from "@repo/api/src/types/document";
+import { type DocumentDetail, IssueStatus } from "@repo/api/src/types/document";
+import type { DocumentRowItem } from "@repo/app/documents/components/table/document-row";
 import { documentKeys } from "@repo/app/documents/hooks/document-keys";
 import {
   artifactLinkKeys,
   useCreateArtifactLink,
   useDeleteArtifactLink,
-  useLinkedPlanId,
   useResolvedArtifactLinks,
 } from "@repo/app/documents/hooks/use-artifact-links";
 import { useDocumentContent } from "@repo/app/documents/hooks/use-document-content";
@@ -28,11 +21,17 @@ import {
   useDocumentsPage,
   useEnsureDocumentBySlug,
 } from "@repo/app/documents/hooks/use-documents";
+import { useDocumentsPageTurn } from "@repo/app/documents/hooks/use-documents-page-turn";
 import { useDocumentsViewState } from "@repo/app/documents/hooks/use-documents-view-state";
 import { useInlineEditMode } from "@repo/app/documents/hooks/use-inline-edit-mode";
 import { useTableViewPagination } from "@repo/app/documents/hooks/use-table-view-pagination";
 import { GroupByMode } from "@repo/app/documents/lib/group-by";
 import { projectTreeKeys } from "@repo/app/projects/hooks/project-tree-keys";
+import { projectArtifactBoardPageKeys } from "@repo/app/projects/hooks/use-project-artifact-board-page";
+import {
+  makeQueryClient,
+  setQueryCacheScope,
+} from "@repo/app/shared/query/query-client";
 import {
   createMockDocument,
   makeArtifact,
@@ -64,9 +63,6 @@ vi.mock("@repo/app/shared/api/use-api-client", () => ({
 vi.mock(
   "@repo/app/shared/feature-flags/use-feature-flag-enabled",
   async (orig) => ({
-    // Partial: `useTableViewPagination` also resolves the ISS-9437 ordering keys
-    // through this module (`useFeatureFlagGateOptional`), and a total factory
-    // drops every export it does not name.
     ...(await orig<Record<string, unknown>>()),
     useFeatureFlagEnabled: () => mocks.stackRankEnabled,
   })
@@ -96,6 +92,62 @@ beforeEach(() => {
 });
 
 describe("document query hooks", () => {
+  test("a scheduled page read ignores a cache scope change before its frame", async () => {
+    const params = { projectId: "project-1", limit: 10, offset: 0 };
+    const queryClient = makeQueryClient();
+    setQueryCacheScope(queryClient, "first");
+    const { result } = renderHook(
+      () => useDocumentsPageTurn(params, { enabled: true }),
+      { wrapper: createWrapperWithClient(queryClient) }
+    );
+    await waitFor(() => expect(result.current.query.isSuccess).toBe(true));
+    const scheduledRead = result.current.startRead;
+
+    setQueryCacheScope(queryClient, "second");
+    expect(scheduledRead({ ...params, offset: 10 })).toBeUndefined();
+    expect(mocks.apiClient.get).toHaveBeenCalledTimes(1);
+  });
+
+  test("a fast failure on an early page read reaches the destination and retries once on request", async () => {
+    const error = new Error("Requested page failed");
+    const params = { projectId: "project-1", limit: 10 };
+    const next = { ...params, offset: 10 };
+    const path =
+      "/documents?projectId=project-1&limit=10&offset=10&includeTotal=true";
+    const document = createMockDocument({ id: "doc-2" });
+    const queryClient = createTestQueryClient();
+    const view = renderHook(
+      ({ offset }) =>
+        useDocumentsPageTurn({ ...params, offset }, { enabled: true }),
+      {
+        initialProps: { offset: 0 },
+        wrapper: createWrapperWithClient(queryClient),
+      }
+    );
+    await waitFor(() => expect(view.result.current.query.isSuccess).toBe(true));
+    mocks.apiClient.get
+      .mockRejectedValueOnce(error)
+      .mockResolvedValueOnce([document]);
+    await act(async () => view.result.current.startRead(next));
+
+    expect(mocks.apiClient.get).toHaveBeenLastCalledWith(path);
+    expect(view.result.current.query.isSuccess).toBe(true);
+
+    view.rerender({ offset: 10 });
+    await waitFor(() => expect(view.result.current.query.error).toBe(error));
+    expect(
+      mocks.apiClient.get.mock.calls.filter(([url]) => url === path)
+    ).toHaveLength(1);
+
+    await act(async () => view.result.current.query.refetch());
+    await waitFor(() =>
+      expect(view.result.current.query.data?.items).toEqual([document])
+    );
+    expect(
+      mocks.apiClient.get.mock.calls.filter(([url]) => url === path)
+    ).toHaveLength(2);
+  });
+
   test("serializes defined list filters and normalizes legacy page responses", async () => {
     const document = createMockDocument({ id: "doc-1" });
     mocks.apiClient.get
@@ -137,10 +189,6 @@ describe("document query hooks", () => {
   });
 
   test("emits a repeated status occurrence per value, and none for an empty set (ISS-6778)", async () => {
-    // `Array.prototype.toString()` would comma-join these, which the route
-    // rejects as one unknown status — so the array branch is what makes the
-    // filter reach the server at all, and a passthrough to the scalar branch
-    // fails here rather than in production (tamsinb review).
     const document = createMockDocument({ id: "doc-1" });
     mocks.apiClient.get.mockResolvedValue([document]);
     const wrapper = createWrapperWithClient(createTestQueryClient());
@@ -160,8 +208,6 @@ describe("document query hooks", () => {
       `/documents?status=${IssueStatus.Todo}&status=${IssueStatus.InProgress}`
     );
 
-    // Nothing selected is NOT a blank `?status=`, which the boundary rejects as
-    // malformed. It is no occurrence at all, and the unnarrowed list.
     const none = renderHook(() => useDocuments({ status: [] }), { wrapper });
     await waitFor(() => expect(none.result.current.data).toEqual([document]));
     expect(mocks.apiClient.get).toHaveBeenNthCalledWith(2, "/documents?");
@@ -238,11 +284,6 @@ describe("document query hooks", () => {
       { queryKey: documentKeys.bySlug(detail.slug) },
       { queryKey: documentKeys.versions("doc-1") },
       { queryKey: documentKeys.lists() },
-      // ISS-8936: saving a version bumps `latestVersion` and `updatedAt`, two of
-      // the four operands the Documents summary band counts, so the band is
-      // invalidated with the lists. `summaries()` is a SIBLING of `lists()` and
-      // does not come along for free — this row is the behavior change, not a
-      // widened expectation.
       { queryKey: documentKeys.summaries() },
       { queryKey: projectTreeKeys.all },
     ];
@@ -283,28 +324,7 @@ describe("artifact link hooks", () => {
     expect(mocks.apiClient.get).toHaveBeenCalledTimes(2);
   });
 
-  test("selects only a document target produced by the requested feature", async () => {
-    const links = [
-      makeResolvedLink({ sourceId: "other", targetId: "doc-other" }),
-      makeResolvedLink({ sourceId: "feature-1", targetId: "doc-1" }),
-    ];
-    mocks.apiClient.get.mockResolvedValue(links);
-    const { result } = renderHook(() => useLinkedPlanId("feature-1"), {
-      wrapper: createWrapperWithClient(createTestQueryClient()),
-    });
-
-    await waitFor(() => expect(result.current.resolvedLinks).toEqual(links));
-    expect(result.current.linkedPlanLink).toBe(links[1]);
-    expect(result.current.linkedPlanId).toBe("doc-1");
-  });
-
-  /**
-   * Batch move left this case with ISS-9578: it stopped carrying its own
-   * four-key list and now drives the shared registry from `movedArtifacts`, so
-   * an exact call sequence is the wrong shape for it. `bulk-invalidation-
-   * agreement.test.tsx` covers it against real cache state instead.
-   */
-  test("invalidates link and tree caches after create and delete", async () => {
+  test("invalidates link, tree, board and document list caches after create and delete", async () => {
     mocks.apiClient.post.mockResolvedValue({ id: "link-1" });
     const queryClient = createTestQueryClient();
     const invalidate = vi.spyOn(queryClient, "invalidateQueries");
@@ -316,7 +336,7 @@ describe("artifact link hooks", () => {
       create.result.current.mutateAsync({
         sourceId: "feature-1",
         targetId: "doc-1",
-        linkType: LinkType.Produces,
+        linkType: LinkType.Blocks,
       })
     );
     await act(() => remove.result.current.mutateAsync("link-1"));
@@ -326,27 +346,28 @@ describe("artifact link hooks", () => {
     );
     expect(invalidate.mock.calls.map(([options]) => options)).toEqual([
       { queryKey: artifactLinkKeys.lists() },
+      { queryKey: artifactLinkKeys.linkedBranches() },
       { queryKey: projectTreeKeys.all },
+      { queryKey: documentKeys.lists() },
       { queryKey: artifactLinkKeys.all },
       { queryKey: projectTreeKeys.all },
+      { queryKey: projectArtifactBoardPageKeys.all },
+      { queryKey: documentKeys.lists() },
     ]);
   });
 });
 
 describe("document editing hooks", () => {
-  test("does not publish unchanged content and publishes edits with callbacks", async () => {
+  test("does not publish unchanged content and publishes edits with a version callback", async () => {
     const initial = makeDocumentDetail("saved");
     const published = makeDocumentDetail("published");
     mocks.apiClient.post.mockResolvedValue(published);
-    const setEditorContent = vi.fn();
     const onVersionCreated = vi.fn();
-    const onSuccess = vi.fn();
     const { result } = renderHook(
       () =>
         useDocumentContent({
           artifact: initial,
           isLatestVersion: true,
-          setEditorContent,
           onVersionCreated,
         }),
       { wrapper: createWrapperWithClient(createTestQueryClient()) }
@@ -358,122 +379,93 @@ describe("document editing hooks", () => {
 
     act(() => result.current.updateContent("edited"));
     expect(result.current.hasUnsavedChanges).toBe(true);
-    act(() => result.current.saveContent(undefined, false, onSuccess));
+    act(() => result.current.saveContent());
     await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalled());
     expect(mocks.apiClient.post).toHaveBeenCalledWith(
       "/documents/artifact-123/versions?reset-room=false",
       { content: "edited" }
     );
-    expect(setEditorContent).toHaveBeenCalledWith("published");
     expect(onVersionCreated).toHaveBeenCalledWith(published);
-    expect(onSuccess).toHaveBeenCalledOnce();
   });
 
-  test("restores latest content locally and historical content as a new version", async () => {
+  test("restores latest content through the live-draft reset and historical content as a new version", async () => {
     const artifact = makeDocumentDetail(null);
     mocks.apiClient.post.mockResolvedValue(artifact);
-    const latestEditor = vi.fn();
     const latest = renderHook(
-      () =>
-        useDocumentContent({
-          artifact,
-          isLatestVersion: true,
-          setEditorContent: latestEditor,
-        }),
+      () => useDocumentContent({ artifact, isLatestVersion: true }),
       { wrapper: createWrapperWithClient(createTestQueryClient()) }
     );
     act(() => latest.result.current.restoreVersion());
-    expect(latestEditor).toHaveBeenCalledWith("");
-    expect(mocks.apiClient.post).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(mocks.apiClient.post).toHaveBeenCalledWith(
+        "/documents/artifact-123/live-draft/reset",
+        {}
+      )
+    );
+    mocks.apiClient.post.mockClear();
 
-    const historicalEditor = vi.fn();
     const historical = renderHook(
-      () =>
-        useDocumentContent({
-          artifact,
-          isLatestVersion: false,
-          setEditorContent: historicalEditor,
-        }),
+      () => useDocumentContent({ artifact, isLatestVersion: false }),
       { wrapper: createWrapperWithClient(createTestQueryClient()) }
     );
     act(() => historical.result.current.restoreVersion());
     await waitFor(() => expect(mocks.apiClient.post).toHaveBeenCalled());
-    expect(historicalEditor).toHaveBeenCalledWith("");
     expect(mocks.apiClient.post).toHaveBeenCalledWith(
       "/documents/artifact-123/versions?reset-room=true",
       { content: "" }
     );
   });
 
-  test("focuses inline editing at click coordinates or the document end", () => {
-    const editor = makeEditor(7);
-    const { result } = renderHook(() =>
-      useInlineEditMode({ readOnly: false, editor, isEditorReady: true })
-    );
-
-    act(() =>
-      result.current.enterEditMode({ clientX: 10, clientY: 20 } as MouseEvent)
-    );
-    expect(result.current.isEditing).toBe(true);
-    expect(editor.view.posAtCoords).toHaveBeenCalledWith({ left: 10, top: 20 });
-    expect(editor.commands.focus).toHaveBeenCalledWith(7);
-
-    act(() => result.current.exitEditMode());
-    expect(result.current.isEditing).toBe(false);
-    act(() => result.current.enterEditMode());
-    expect(editor.commands.focus).toHaveBeenLastCalledWith("end");
-  });
-
-  test("read-only and destroyed editors cannot enter or read coordinates", () => {
-    const destroyed = makeEditor(null, true);
+  test("edit mode follows readOnly and never focuses a destroyed editor", () => {
+    const destroyed = makeEditor(true);
     const readOnly = renderHook(() =>
       useInlineEditMode({
         readOnly: true,
         editor: destroyed,
         isEditorReady: true,
-        initialEditing: true,
+        focusOnOpen: true,
       })
     );
-    act(() =>
-      readOnly.result.current.enterEditMode({
-        clientX: 1,
-        clientY: 2,
-      } as MouseEvent)
-    );
     expect(readOnly.result.current.isEditing).toBe(false);
-    expect(destroyed.view.posAtCoords).not.toHaveBeenCalled();
+    expect(destroyed.commands.focus).not.toHaveBeenCalled();
 
     const editable = renderHook(
       ({ editor }: { editor: TiptapEditor }) =>
-        useInlineEditMode({ readOnly: false, editor, isEditorReady: true }),
+        useInlineEditMode({
+          readOnly: false,
+          editor,
+          isEditorReady: true,
+          focusOnOpen: true,
+        }),
       { initialProps: { editor: destroyed } }
-    );
-    act(() =>
-      editable.result.current.enterEditMode({
-        clientX: 1,
-        clientY: 2,
-      } as MouseEvent)
     );
     expect(editable.result.current.isEditing).toBe(true);
     expect(destroyed.commands.focus).not.toHaveBeenCalled();
 
-    const replacement = makeEditor(null);
+    const replacement = makeEditor();
     editable.rerender({ editor: replacement });
-    expect(replacement.commands.focus).toHaveBeenCalledWith("end");
+    editable.rerender({ editor: replacement });
+    expect(replacement.commands.focus).toHaveBeenCalledExactlyOnceWith("end");
   });
 
-  // The scaffold keeps the body `invisible` until the editor is ready, and the
-  // browser refuses focus there; a re-render in that window (the version-signal
-  // resync refetch) must not spend the one-time focus (ISS-4382).
+  test("an editable version without focusOnOpen never takes focus", () => {
+    const editor = makeEditor();
+    const { result } = renderHook(() =>
+      useInlineEditMode({ readOnly: false, editor, isEditorReady: true })
+    );
+    expect(result.current.isEditing).toBe(true);
+    expect(editor.commands.focus).not.toHaveBeenCalled();
+  });
+
   test("initial edit mode waits for the editor body to be ready before focusing", () => {
-    const editor = makeEditor(null);
+    const editor = makeEditor();
     const { rerender } = renderHook(
       ({ isEditorReady }: { isEditorReady: boolean }) =>
         useInlineEditMode({
           readOnly: false,
           editor,
           isEditorReady,
-          initialEditing: true,
+          focusOnOpen: true,
         }),
       { initialProps: { isEditorReady: false } }
     );
@@ -533,7 +525,6 @@ describe("documents view state and pagination", () => {
         documents,
         treeData: undefined,
         filterCategory: "documents",
-        filterText: "",
         isFilterActive: false,
         groupBy: GroupByMode.None,
         sortPersistenceKey: "coverage",
@@ -563,15 +554,21 @@ describe("documents view state and pagination", () => {
     const base = {
       treeData: undefined,
       filterCategory: "documents" as const,
-      isFilterActive: false,
       groupBy: GroupByMode.None,
       sortPersistenceKey: "coverage",
       pageSize: 1,
     };
+    const keepTwo = (items: DocumentRowItem[]) =>
+      items.filter((item) => item.data.id === "two");
     const { result, rerender } = renderHook(
-      ({ rows, filterText }) =>
-        useTableViewPagination({ ...base, documents: rows, filterText }),
-      { initialProps: { rows: documents, filterText: "" } }
+      ({ rows, isFilterActive }) =>
+        useTableViewPagination({
+          ...base,
+          applyProjectFilters: isFilterActive ? keepTwo : undefined,
+          documents: rows,
+          isFilterActive,
+        }),
+      { initialProps: { rows: documents, isFilterActive: false } }
     );
     expect(result.current).toMatchObject({
       page: 0,
@@ -583,9 +580,9 @@ describe("documents view state and pagination", () => {
 
     act(() => result.current.setPage(2));
     expect(result.current.page).toBe(2);
-    rerender({ rows: documents.slice(0, 1), filterText: "" });
+    rerender({ rows: documents.slice(0, 1), isFilterActive: false });
     expect(result.current.page).toBe(0);
-    rerender({ rows: documents, filterText: "two" });
+    rerender({ rows: documents, isFilterActive: true });
     expect(result.current.page).toBe(0);
     expect(result.current.total).toBe(1);
   });
@@ -606,55 +603,9 @@ function makeDocumentDetail(content: string | null): DocumentDetail {
   };
 }
 
-function makeResolvedLink({
-  sourceId,
-  targetId,
-}: {
-  sourceId: string;
-  targetId: string;
-}): ArtifactLinkWithEndpoints {
-  const now = new Date("2026-08-20T00:00:00Z");
-  const endpoint = {
-    id: targetId,
-    organizationId: "org-1",
-    projectId: "project-1",
-    type: ArtifactType.Document,
-    subtype: null,
-    name: "Plan",
-    slug: "PLN-1",
-    externalUrl: null,
-    status: DocumentStatus.Draft,
-    priority: Priority.Medium,
-    assigneeId: null,
-    assignee: null,
-    createdById: "user-1",
-    dueDate: null,
-    sortOrder: null,
-    createdAt: now,
-    updatedAt: now,
-  };
-  return {
-    id: `link-${targetId}`,
-    organizationId: "org-1",
-    sourceId,
-    targetId,
-    linkType: LinkType.Produces,
-    metadata: null,
-    createdAt: now,
-    source: { ...endpoint, id: sourceId, type: ArtifactType.Document },
-    target: endpoint,
-  };
-}
-
-function makeEditor(
-  position: number | null,
-  isDestroyed = false
-): TiptapEditor {
+function makeEditor(isDestroyed = false): TiptapEditor {
   return {
     isDestroyed,
-    view: {
-      posAtCoords: vi.fn(() => (position === null ? null : { pos: position })),
-    },
     commands: { focus: vi.fn() },
   } as unknown as TiptapEditor;
 }

@@ -1,12 +1,6 @@
 import { LinkType } from "@repo/api/src/types/artifact";
 import type { TransactionClient } from "@repo/database";
 
-/**
- * ISS-12552: the persisted branch fields an upsert onto an existing
- * branch can move, as named on its receipt's `changedFields`. An upsert that
- * moves none of them is a no-op (PRD-800 "An update or saved version that
- * changes no content and no persisted field is a no-op").
- */
 export const BranchUpsertField = {
   BaseBranch: "baseBranch",
   BaseBranchSource: "baseBranchSource",
@@ -28,11 +22,6 @@ type BranchFieldValues = {
   } | null;
 };
 
-/**
- * Whether the upsert is about to add a PRODUCES link from `sourceArtifactId`
- * to the branch, read before the upsert writes it so a newly added source link
- * counts as a moved field.
- */
 export async function addsBranchSourceLink(
   tx: TransactionClient,
   sourceArtifactId: string | null | undefined,
@@ -54,7 +43,6 @@ export async function addsBranchSourceLink(
   return link === null;
 }
 
-/** The fields that moved between the branch as read before and after. */
 export function branchUpsertChangedFields(
   before: BranchFieldValues,
   after: BranchFieldValues,

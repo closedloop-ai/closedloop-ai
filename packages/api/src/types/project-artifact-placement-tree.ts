@@ -1,21 +1,29 @@
 import { type Artifact, LinkType } from "./artifact";
 import type { PlaceProjectArtifactsRequest } from "./project-artifact-placement";
 import { ProjectArtifactPlacementPosition } from "./project-artifact-placement";
-import type { ProjectTreeResponse, TreeChild } from "./project-tree";
+import type {
+  ArtifactHierarchyState,
+  ProjectTreeResponse,
+  TreeChild,
+} from "./project-tree";
 
 type PlacementIntent = Pick<
   PlaceProjectArtifactsRequest,
-  "destinationProjectId" | "position" | "sourceArtifactIds" | "targetArtifactId"
+  | "destinationProjectId"
+  | "position"
+  | "rootUpdates"
+  | "sourceArtifactIds"
+  | "targetArtifactId"
 >;
 
 type PlacementNode = {
   artifact: Artifact;
   children: PlacementNode[];
+  hierarchy?: ArtifactHierarchyState;
   linkType: LinkType;
   parent: PlacementNode | null;
 };
 
-/** Apply one stable-id hierarchy placement to the bounded project-tree cache. */
 export function applyPlacementToProjectTree(
   tree: ProjectTreeResponse,
   input: PlacementIntent,
@@ -69,11 +77,11 @@ export function applyPlacementToProjectTree(
   for (const source of sourceNodes) {
     source.parent = destination.parent;
     source.linkType = LinkType.Produces;
+    applyRootUpdates(source, input.rootUpdates, nodesById);
   }
   return { ...tree, nodes: serializePlacementForest(roots) };
 }
 
-/** Apply a cross-project move to both cached trees without dropping the destination copy. */
 export function applyPlacementAcrossProjectTrees(
   sourceTree: ProjectTreeResponse,
   destinationTree: ProjectTreeResponse,
@@ -116,11 +124,66 @@ export function applyPlacementAcrossProjectTrees(
   };
 }
 
+function applyRootUpdates(
+  node: PlacementNode,
+  updates: PlacementIntent["rootUpdates"],
+  nodesById: ReadonlyMap<string, PlacementNode>
+): void {
+  if (!updates) {
+    return;
+  }
+  const artifacts = [...nodesById.values()].map(
+    (candidate) => candidate.artifact
+  );
+  const patch: Partial<Artifact> & { tags?: unknown } = {};
+  if (updates.status !== undefined) {
+    patch.status = updates.status;
+  }
+  if (updates.priority !== undefined) {
+    patch.priority = updates.priority;
+  }
+  if (updates.assigneeId !== undefined) {
+    patch.assigneeId = updates.assigneeId;
+    patch.assignee =
+      updates.assigneeId === null
+        ? null
+        : (artifacts.find(
+            (candidate) => candidate.assigneeId === updates.assigneeId
+          )?.assignee ?? node.artifact.assignee);
+  }
+  if (updates.tagIds !== undefined) {
+    const known = new Map(
+      artifacts.flatMap((candidate) => taggedEntries(candidate))
+    );
+    const tags = updates.tagIds.map((id) => known.get(id));
+    if (tags.every((tag) => tag !== undefined)) {
+      patch.tags = tags;
+    }
+  }
+  node.artifact = { ...node.artifact, ...patch };
+}
+
+function taggedEntries(artifact: Artifact): [string, unknown][] {
+  const tags: unknown = "tags" in artifact ? artifact.tags : undefined;
+  if (!Array.isArray(tags)) {
+    return [];
+  }
+  return tags.flatMap((tag): [string, unknown][] =>
+    typeof tag === "object" &&
+    tag !== null &&
+    "id" in tag &&
+    typeof tag.id === "string"
+      ? [[tag.id, tag]]
+      : []
+  );
+}
+
 function buildPlacementForest(tree: ProjectTreeResponse): PlacementNode[] {
   return tree.nodes.map((treeNode) => {
     const root: PlacementNode = {
       artifact: treeNode.root,
       children: [],
+      hierarchy: treeNode.hierarchy,
       linkType: LinkType.Produces,
       parent: null,
     };
@@ -129,6 +192,7 @@ function buildPlacementForest(tree: ProjectTreeResponse): PlacementNode[] {
       local.set(child.id, {
         artifact: child,
         children: [],
+        hierarchy: child.hierarchy,
         linkType: child.linkType,
         parent: null,
       });
@@ -248,6 +312,7 @@ function serializePlacementForest(
   return roots.map((root) => ({
     root: root.artifact,
     children: serializeChildren(root),
+    ...(root.hierarchy ? { hierarchy: root.hierarchy } : {}),
   }));
 }
 
@@ -260,6 +325,7 @@ function serializeChildren(root: PlacementNode): TreeChild[] {
         depth,
         linkType: child.linkType,
         parentId: parent.artifact.id,
+        ...(child.hierarchy ? { hierarchy: child.hierarchy } : {}),
       });
       visit(child, depth + 1);
     }

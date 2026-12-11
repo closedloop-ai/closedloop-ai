@@ -9,20 +9,8 @@ import {
   SESSIONS_UNAVAILABLE_REASON,
 } from "../components/lost-sessions-table";
 
-/**
- * The behavioral contract of the lost-session list (ISS-4987), which the
- * page-client suite renders but never exercises: the sort interaction, the
- * caption's population-vs-capped branches, and the three settled states that
- * have to read as three different truths.
- *
- * Raised in review (comment 3709038622): a styling or refactor pass could
- * collapse any of these without a single test going red.
- */
-
-// Module-level per the repo's useTopLevelRegex rule.
 const LAST_ACTIVITY_HEADER = /last activity/i;
 const POPULATION_57 = /57 sessions in range/i;
-/** The component caps the visible list at 12 rows. */
 const CAPPED_12 = /showing the 12 costliest/i;
 const ANY_POPULATION = /sessions in range/i;
 const SHOWING_3 = /showing the 3 costliest/i;
@@ -67,7 +55,6 @@ const ROWS: LostWorkSessionRow[] = [
   }),
 ];
 
-/** Row titles in render order, which is what the sort actually controls. */
 function renderedTitles(): string[] {
   const rows = screen.getAllByRole("row").slice(1);
   return rows.map(
@@ -99,8 +86,6 @@ describe("the lost-session list", () => {
       />
     );
 
-    // Sorting by last activity is the only other interaction on this screen,
-    // and nothing else exercises the handler.
     fireEvent.click(screen.getByRole("button", { name: LAST_ACTIVITY_HEADER }));
 
     const byDate = renderedTitles();
@@ -140,8 +125,6 @@ describe("the lost-session list", () => {
       />
     );
 
-    // No population sentence: the caption must not invent a total it does not
-    // have, and must not imply the list IS the population.
     expect(screen.queryByText(ANY_POPULATION)).toBeNull();
     expect(screen.getByText(SHOWING_3)).toBeInTheDocument();
   });
@@ -167,15 +150,12 @@ describe("the lost-session list", () => {
         totalLostSessions={null}
       />
     );
-    // Settled WITHOUT a value: a reason, never an empty table that would read
-    // as "no lost sessions".
     expect(screen.getByText(SESSIONS_UNAVAILABLE_REASON)).toBeInTheDocument();
     expect(screen.queryByRole("table")).toBeNull();
 
     rerender(
       <LostSessionsTable loading={false} sessions={[]} totalLostSessions={0} />
     );
-    // A genuine zero is the best answer this table can give, and says so.
     expect(screen.getByText(EMPTY_COPY)).toBeInTheDocument();
     expect(screen.queryByText(SESSIONS_UNAVAILABLE_REASON)).toBeNull();
 
@@ -199,8 +179,6 @@ describe("the lost-session list", () => {
       />
     );
 
-    // All three classes are present in the fixture; each has to be
-    // distinguishable, not collapsed into a single styling.
     const table = screen.getByRole("table");
     expect(within(table).getByText(ACTIONABLE_LABEL)).toBeInTheDocument();
     expect(within(table).getByText(SYSTEMIC_LABEL)).toBeInTheDocument();

@@ -6,12 +6,6 @@ import {
 } from "@repo/realtime-contract/doc-sync-internal";
 import { XmlElement, type XmlFragment } from "yjs";
 
-/**
- * PLN-2200 T-7.3: the user and group mentions in `fragment`, deduped by kind
- * and id, in document order, at most `max`; `truncated` when more distinct
- * ones exist, or one has an id `docSyncCallbackIdSchema` refuses, which is
- * left out. Only the mention node's `id` attribute is read.
- */
 export function currentMentions(
   fragment: XmlFragment,
   max: number

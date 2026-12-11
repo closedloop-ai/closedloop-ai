@@ -29,16 +29,20 @@ import {
   Table as TableIcon,
   Undo,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { sanitizeLinkUrl } from "./sanitize-link-url";
 import type { TiptapEditor } from "./types";
 
 export type TiptapToolbarProps = {
   editor: Editor | null;
   readOnly?: boolean;
-  hasLiveblocksExtension?: boolean;
   onPasteMarkdown?: () => void;
-  /** Prototype/local commenting hook for editors without Liveblocks. */
   onAddComment?: () => void;
   onUploadInlineImage?: (file: File) => void;
   className?: string;
@@ -47,7 +51,6 @@ export type TiptapToolbarProps = {
 export function TiptapToolbar({
   editor,
   readOnly = false,
-  hasLiveblocksExtension = false,
   onPasteMarkdown,
   onAddComment,
   onUploadInlineImage,
@@ -101,8 +104,6 @@ export function TiptapToolbar({
       return;
     }
 
-    // Trim before the empty check so a whitespace-only entry ("   ") clears the
-    // link, matching sanitizeLinkUrl()'s own trim-then-validate behavior.
     if (url.trim() === "") {
       editor?.chain().extendMarkRange("link").unsetLink().run();
       return;
@@ -110,9 +111,6 @@ export function TiptapToolbar({
 
     const safeUrl = sanitizeLinkUrl(url);
     if (safeUrl === null) {
-      // sanitizeLinkUrl rejected the input (empty after trimming, or a blocked
-      // scheme like javascript:/data:/vbscript:). Tell the user the link was
-      // not applied so a rejected entry isn't mistaken for a successful one.
       // biome-ignore lint/suspicious/noAlert: matches the prompt() used above.
       globalThis.alert(
         "That link could not be added. Enter a valid URL — javascript:, data: and vbscript: links are not allowed."
@@ -127,154 +125,154 @@ export function TiptapToolbar({
     ? undefined
     : (onUploadInlineImage ?? editorUploadHandler);
 
+  const addCommentButton = onAddComment ? (
+    <ToolbarButton
+      disabled={readOnly || !hasTextSelection}
+      icon={MessageSquarePlus}
+      label="Add Comment"
+      onClick={onAddComment}
+    />
+  ) : null;
+
   return (
     <TooltipProvider>
-      <div
-        className={cn(
-          "flex flex-wrap gap-1 border-b bg-background p-2",
-          className
-        )}
-      >
-        <ToolbarButton
-          disabled={readOnly || !canUndo}
-          icon={Undo}
-          label="Undo"
-          onClick={() => editor?.commands.undo()}
-        />
-        <ToolbarButton
-          disabled={readOnly || !canRedo}
-          icon={Redo}
-          label="Redo"
-          onClick={() => editor?.commands.redo()}
-        />
-        <ToolbarDivider />
-        <ToolbarButton
-          disabled={readOnly}
-          icon={Heading1}
-          label="Heading 1"
-          onClick={() => editor?.commands.toggleHeading({ level: 1 })}
-        />
-        <ToolbarButton
-          disabled={readOnly}
-          icon={Heading2}
-          label="Heading 2"
-          onClick={() => editor?.commands.toggleHeading({ level: 2 })}
-        />
-        <ToolbarButton
-          disabled={readOnly}
-          icon={Heading3}
-          label="Heading 3"
-          onClick={() => editor?.commands.toggleHeading({ level: 3 })}
-        />
-        <ToolbarDivider />
-        <ToolbarButton
-          disabled={readOnly}
-          icon={Bold}
-          label="Bold"
-          onClick={() => editor?.commands.toggleBold()}
-        />
-        <ToolbarButton
-          disabled={readOnly}
-          icon={Italic}
-          label="Italic"
-          onClick={() => editor?.commands.toggleItalic()}
-        />
-        <ToolbarButton
-          disabled={readOnly}
-          icon={Code}
-          label="Inline Code"
-          onClick={() => editor?.commands.toggleCode()}
-        />
-        <ToolbarDivider />
-        <ToolbarButton
-          disabled={readOnly}
-          icon={List}
-          label="Bullet List"
-          onClick={() => editor?.commands.toggleBulletList()}
-        />
-        <ToolbarButton
-          disabled={readOnly}
-          icon={ListOrdered}
-          label="Numbered List"
-          onClick={() => editor?.commands.toggleOrderedList()}
-        />
-        <ToolbarDivider />
-        <ToolbarButton
-          disabled={readOnly}
-          icon={Quote}
-          label="Blockquote"
-          onClick={() => editor?.commands.toggleBlockquote()}
-        />
-        <ToolbarButton
-          disabled={readOnly}
-          icon={LinkIcon}
-          label="Link"
-          onClick={toggleLink}
-        />
-        <ToolbarButton
-          disabled={readOnly}
-          icon={TableIcon}
-          label="Insert Table"
-          onClick={() =>
-            editor?.commands.insertTable({
-              rows: 3,
-              cols: 3,
-              withHeaderRow: true,
-            })
-          }
-        />
-        {uploadHandler && (
-          <ToolbarButton
-            disabled={readOnly}
-            icon={ImagePlus}
-            label="Insert Image"
-            onClick={() => imageInputRef.current?.click()}
-          />
-        )}
-        <ToolbarDivider />
-        <ToolbarButton
-          disabled={readOnly}
-          icon={Network}
-          label="Insert Mermaid Diagram"
-          onClick={() =>
-            editor?.commands.insertContent({
-              type: "mermaid",
-              attrs: { content: "graph TD\n    A[Start] --> B[End]" },
-            })
-          }
-        />
-        {onPasteMarkdown && (
-          <>
-            <ToolbarDivider />
-            <ToolbarButton
-              disabled={readOnly}
-              icon={FileText}
-              label="Paste Markdown"
-              onClick={onPasteMarkdown}
-            />
-          </>
-        )}
-        {(hasLiveblocksExtension || onAddComment) && (
-          <ToolbarButton
-            disabled={readOnly || !hasTextSelection}
-            icon={MessageSquarePlus}
-            label="Add Comment"
-            onClick={() => {
-              if (onAddComment) {
-                onAddComment();
-                return;
-              }
-              // addPendingComment is added by the Liveblocks extension at
-              // runtime; guard the call so a missing/unregistered extension
-              // is a no-op rather than a TypeError.
-              (
-                editor?.commands as
-                  | { addPendingComment?: () => void }
-                  | undefined
-              )?.addPendingComment?.();
-            }}
-          />
-        )}
+      <div className={cn("border-b bg-background p-2", className)}>
+        {/* ISS-14493 IL-8: each group carries its own leading divider, and the
+            divider that would start a wrapped line sits outside this clip, so
+            no line starts or ends on a divider. The 3px pad keeps the focus
+            ring of a line's first and last button visible; the 9px pull is a
+            group's ml-1, border and pl-1. */}
+        <div className="-mx-0.75 overflow-x-clip px-0.75">
+          <div className="-ml-2.25 flex flex-wrap gap-y-1">
+            <ToolbarGroup>
+              <ToolbarButton
+                disabled={readOnly || !canUndo}
+                icon={Undo}
+                label="Undo"
+                onClick={() => editor?.commands.undo()}
+              />
+              <ToolbarButton
+                disabled={readOnly || !canRedo}
+                icon={Redo}
+                label="Redo"
+                onClick={() => editor?.commands.redo()}
+              />
+            </ToolbarGroup>
+            <ToolbarGroup>
+              <ToolbarButton
+                disabled={readOnly}
+                icon={Heading1}
+                label="Heading 1"
+                onClick={() => editor?.commands.toggleHeading({ level: 1 })}
+              />
+              <ToolbarButton
+                disabled={readOnly}
+                icon={Heading2}
+                label="Heading 2"
+                onClick={() => editor?.commands.toggleHeading({ level: 2 })}
+              />
+              <ToolbarButton
+                disabled={readOnly}
+                icon={Heading3}
+                label="Heading 3"
+                onClick={() => editor?.commands.toggleHeading({ level: 3 })}
+              />
+            </ToolbarGroup>
+            <ToolbarGroup>
+              <ToolbarButton
+                disabled={readOnly}
+                icon={Bold}
+                label="Bold"
+                onClick={() => editor?.commands.toggleBold()}
+              />
+              <ToolbarButton
+                disabled={readOnly}
+                icon={Italic}
+                label="Italic"
+                onClick={() => editor?.commands.toggleItalic()}
+              />
+              <ToolbarButton
+                disabled={readOnly}
+                icon={Code}
+                label="Inline Code"
+                onClick={() => editor?.commands.toggleCode()}
+              />
+            </ToolbarGroup>
+            <ToolbarGroup>
+              <ToolbarButton
+                disabled={readOnly}
+                icon={List}
+                label="Bullet List"
+                onClick={() => editor?.commands.toggleBulletList()}
+              />
+              <ToolbarButton
+                disabled={readOnly}
+                icon={ListOrdered}
+                label="Numbered List"
+                onClick={() => editor?.commands.toggleOrderedList()}
+              />
+            </ToolbarGroup>
+            <ToolbarGroup>
+              <ToolbarButton
+                disabled={readOnly}
+                icon={Quote}
+                label="Blockquote"
+                onClick={() => editor?.commands.toggleBlockquote()}
+              />
+              <ToolbarButton
+                disabled={readOnly}
+                icon={LinkIcon}
+                label="Link"
+                onClick={toggleLink}
+              />
+              <ToolbarButton
+                disabled={readOnly}
+                icon={TableIcon}
+                label="Insert Table"
+                onClick={() =>
+                  editor?.commands.insertTable({
+                    rows: 3,
+                    cols: 3,
+                    withHeaderRow: true,
+                  })
+                }
+              />
+              {uploadHandler && (
+                <ToolbarButton
+                  disabled={readOnly}
+                  icon={ImagePlus}
+                  label="Insert Image"
+                  onClick={() => imageInputRef.current?.click()}
+                />
+              )}
+            </ToolbarGroup>
+            <ToolbarGroup>
+              <ToolbarButton
+                disabled={readOnly}
+                icon={Network}
+                label="Insert Mermaid Diagram"
+                onClick={() =>
+                  editor?.commands.insertContent({
+                    type: "mermaid",
+                    attrs: { content: "graph TD\n    A[Start] --> B[End]" },
+                  })
+                }
+              />
+              {onPasteMarkdown ? null : addCommentButton}
+            </ToolbarGroup>
+            {onPasteMarkdown ? (
+              <ToolbarGroup>
+                <ToolbarButton
+                  disabled={readOnly}
+                  icon={FileText}
+                  label="Paste Markdown"
+                  onClick={onPasteMarkdown}
+                />
+                {addCommentButton}
+              </ToolbarGroup>
+            ) : null}
+          </div>
+        </div>
         {uploadHandler && (
           <input
             accept="image/jpeg,image/png,image/gif,image/webp"
@@ -332,6 +330,14 @@ function ToolbarButton({
   );
 }
 
-function ToolbarDivider() {
-  return <div className="h-8 w-px bg-border" />;
+/** One run of buttons, led by the divider that separates it from the last. */
+function ToolbarGroup({ children }: Readonly<{ children: ReactNode }>) {
+  return (
+    <div
+      className="ml-1 flex items-center gap-1 border-border border-l pl-1"
+      data-slot="toolbar-group"
+    >
+      {children}
+    </div>
+  );
 }

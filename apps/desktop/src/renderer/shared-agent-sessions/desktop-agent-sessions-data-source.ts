@@ -20,13 +20,17 @@ import {
   AgentSessionCapability,
   agentSessionSourceSupports,
 } from "@repo/app/agents/data-source/agent-sessions-data-source";
-import { ApiError } from "@repo/app/shared/api/api-error";
 import {
+  asError,
+  isAuthenticationOrAuthorizationError,
+  readCloudPrimaryKeysetPage,
+} from "./desktop-cloud-primary-keyset-page";
+import {
+  acceptDesktopSessionsItems,
   CLOUD_FRESH_SESSIONS_SOURCE_STATE,
   CLOUD_PARTIAL_SESSIONS_SOURCE_STATE,
   DesktopSessionsStableIdentityError,
   markDesktopSessionsListSourceState,
-  quarantineInvalidDesktopSessionsRows,
   reconcileDesktopSessionsFallback,
   toDesktopCachedCloudFallbackList,
   toDesktopLocalFallbackList,
@@ -34,17 +38,11 @@ import {
 } from "./desktop-session-source-precedence";
 
 const MAX_CACHED_SESSION_SCOPES = 16;
-const MAX_REMEMBERED_ROW_SOURCES = 8000;
 export const DESKTOP_CLOUD_PRIMARY_SESSIONS_SCOPE_PREFIX =
   "desktop-cloud-primary";
 const desktopCloudPrimarySources = new WeakSet<AgentSessionsDataSource>();
 let desktopCloudPrimarySourceSequence = 0;
 
-/**
- * Composes the existing cloud and local ports for Desktop cloud mode. Cloud is
- * authoritative when it succeeds; local and last-good cloud rows are retained
- * only as explicitly partial evidence after a cloud failure.
- */
 export function createDesktopCloudPrimaryAgentSessionsDataSource({
   cloudSource,
   identity,
@@ -90,7 +88,7 @@ export function createDesktopCloudPrimaryAgentSessionsDataSource({
           response.response
         );
       }
-      rememberRows(rowSourceById, response.response, cloudSource);
+      rememberRows(rowSourceById, response.response, cloudSource, cloudSource);
     }
     return response.response;
   };
@@ -123,6 +121,7 @@ export function createDesktopCloudPrimaryAgentSessionsDataSource({
       if (!cachedCloud) {
         const fallback = toDesktopLocalFallbackList(localResponse);
         rememberRowsForCurrentRequest({
+          cloudSource,
           currentGenerationByScope,
           request,
           response: localResponse,
@@ -154,6 +153,7 @@ export function createDesktopCloudPrimaryAgentSessionsDataSource({
       }
       if (cachedCloud) {
         rememberRowsForCurrentRequest({
+          cloudSource,
           currentGenerationByScope,
           request,
           response: cachedCloud,
@@ -223,7 +223,12 @@ export function createDesktopCloudPrimaryAgentSessionsDataSource({
             validatedList.response
           );
         }
-        rememberRows(rowSourceById, validatedList.response, cloudSource);
+        rememberRows(
+          rowSourceById,
+          validatedList.response,
+          cloudSource,
+          cloudSource
+        );
       }
       return { ...response, list: validatedList.response };
     } catch (cloudError) {
@@ -265,6 +270,16 @@ export function createDesktopCloudPrimaryAgentSessionsDataSource({
       return capabilities;
     },
     list,
+    listPage: (request, options) =>
+      readCloudPrimaryKeysetPage({
+        cloudSource,
+        localSource,
+        options,
+        reportCloudReadFailure,
+        request,
+        rememberPageRows: (page, source) =>
+          rememberRows(rowSourceById, page, source, cloudSource),
+      }),
     pageData,
     detail: (id, options) =>
       sourceForSessionId(rowSourceById, cloudSource, id).detail(id, options),
@@ -339,6 +354,19 @@ export function createDesktopCloudPrimaryAgentSessionsDataSource({
             )(request);
           }
         : undefined,
+    bulkUpdatePriority: cloudSource.bulkUpdatePriority
+      ? (input) =>
+          requiredSourceCapability(
+            input.ids.every(
+              (id) =>
+                sourceForSessionId(rowSourceById, cloudSource, id) ===
+                cloudSource
+            )
+              ? cloudSource.bulkUpdatePriority?.bind(cloudSource)
+              : undefined,
+            "bulk priority update"
+          )(input)
+      : undefined,
     updatePriority: cloudSource.updatePriority
       ? (id, input) => {
           const source = sourceForSessionId(rowSourceById, cloudSource, id);
@@ -355,7 +383,6 @@ export function createDesktopCloudPrimaryAgentSessionsDataSource({
   return dataSource;
 }
 
-/** True only for the flag-on Desktop composite, never for legacy HTTP. */
 export function isDesktopCloudPrimaryAgentSessionsDataSource(
   source: AgentSessionsDataSource
 ): boolean {
@@ -402,15 +429,13 @@ function acceptDesktopSessionsList(
   response: AgentSessionListResponse,
   reportFailure: ((error: Error) => void) | undefined
 ) {
-  const validation = quarantineInvalidDesktopSessionsRows(response);
-  if (!validation.issue) {
-    return validation;
-  }
-  if (response.items.length > 0 && validation.response.items.length === 0) {
-    throw validation.issue;
-  }
-  reportFailure?.(validation.issue);
-  return validation;
+  const { issue, items } = acceptDesktopSessionsItems(
+    response.items,
+    reportFailure
+  );
+  return issue
+    ? { issue, response: { ...response, items } }
+    : { issue: undefined, response };
 }
 
 function sessionsListCacheKey(
@@ -423,19 +448,25 @@ function sessionsListCacheKey(
 
 function rememberRows(
   remembered: Map<string, AgentSessionsDataSource>,
-  response: AgentSessionListResponse,
-  source: AgentSessionsDataSource
+  response: { items: readonly { id: string }[] },
+  source: AgentSessionsDataSource,
+  cloudSource: AgentSessionsDataSource
 ): void {
   for (const item of response.items) {
-    remembered.delete(item.id);
-    remembered.set(item.id, source);
+    rememberRowSource(remembered, item.id, source, cloudSource);
   }
-  while (remembered.size > MAX_REMEMBERED_ROW_SOURCES) {
-    const oldestId = remembered.keys().next().value;
-    if (oldestId === undefined) {
-      break;
-    }
-    remembered.delete(oldestId);
+}
+
+function rememberRowSource(
+  remembered: Map<string, AgentSessionsDataSource>,
+  id: string,
+  source: AgentSessionsDataSource,
+  cloudSource: AgentSessionsDataSource
+): void {
+  if (source === cloudSource) {
+    remembered.delete(id);
+  } else {
+    remembered.set(id, source);
   }
 }
 
@@ -483,12 +514,14 @@ function isCurrentSessionsListRequest(
 }
 
 function rememberRowsForCurrentRequest({
+  cloudSource,
   currentGenerationByScope,
   request,
   response,
   rowSourceById,
   source,
 }: {
+  cloudSource: AgentSessionsDataSource;
   currentGenerationByScope: ReadonlyMap<string, number>;
   request: SessionsListRequest;
   response: AgentSessionListResponse;
@@ -496,7 +529,7 @@ function rememberRowsForCurrentRequest({
   source: AgentSessionsDataSource;
 }): void {
   if (isCurrentSessionsListRequest(currentGenerationByScope, request)) {
-    rememberRows(rowSourceById, response, source);
+    rememberRows(rowSourceById, response, source, cloudSource);
   }
 }
 
@@ -522,15 +555,12 @@ function rememberReconciledRowsForCurrentRequest({
   }
   const localRows = new Set(localResponse.items);
   for (const item of response.items) {
-    rowSourceById.delete(item.id);
-    rowSourceById.set(item.id, localRows.has(item) ? localSource : cloudSource);
-  }
-  while (rowSourceById.size > MAX_REMEMBERED_ROW_SOURCES) {
-    const oldestId = rowSourceById.keys().next().value;
-    if (oldestId === undefined) {
-      break;
-    }
-    rowSourceById.delete(oldestId);
+    rememberRowSource(
+      rowSourceById,
+      item.id,
+      localRows.has(item) ? localSource : cloudSource,
+      cloudSource
+    );
   }
 }
 
@@ -641,14 +671,4 @@ function requiredSourceCapability<
     throw new Error(`The selected Sessions source cannot serve ${label}.`);
   }
   return capability;
-}
-
-function asError(error: unknown): Error {
-  return error instanceof Error ? error : new Error(String(error));
-}
-
-function isAuthenticationOrAuthorizationError(error: unknown): boolean {
-  return (
-    error instanceof ApiError && (error.isUnauthorized() || error.isForbidden())
-  );
 }

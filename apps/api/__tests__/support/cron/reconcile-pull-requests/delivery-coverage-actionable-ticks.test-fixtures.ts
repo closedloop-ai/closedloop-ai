@@ -11,13 +11,6 @@ type LoggedActionableTick = readonly [
   enrichedOrVisiblePrCount: number,
 ];
 
-/**
- * ISS-12033 replay: all 39 prod repo ticks logged with
- * `@actionableZeroWriteWithSessionLinkedTargets:true` from 2026-10-03T16:20Z to
- * 2026-10-05T16:20Z (`pup logs search`, of 3,283 ticks), oldest first. Values
- * are the logged literals; repo names and every org id but the one ISS-12033
- * cites are dropped.
- */
 export const ISS_12033_LOGGED_ACTIONABLE_TICKS: readonly LoggedActionableTick[] =
   [
     ["019d7347", "deferred", "budget", 0, 0, 4, 1],

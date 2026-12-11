@@ -1,14 +1,3 @@
-/**
- * ISS-5288 — what the snapshot importer does when a session's related rows
- * exceed a PER-PAYLOAD wire cap.
- *
- * Split out of `perf-import-desktop-snapshot.test.ts` (1,000-line ceiling), and
- * kept together because both caps answer the same question: this lane hands a
- * whole session to the fold in ONE payload, so it cannot paginate the way the
- * desktop producer does — and a prefix slice is the one answer that lies. Each
- * suite pins the invariant the DESKTOP enforces, because a perf corpus that
- * disagrees with real sync output measures the wrong database.
- */
 import type { DatabaseSync } from "node:sqlite";
 import {
   MAX_SYNCED_ACTIVITY_SEGMENTS,
@@ -33,9 +22,6 @@ function seedActivitySegments(db: DatabaseSync, count: number): void {
         version, work_item_ref, observed_at, subagent_id)
      VALUES (?, ?, 'implement', ?, ?, 0.9, '[]', 4, NULL, NULL, NULL)`
   );
-  // One transaction, not 5,000 — an implicit commit per row makes a cap-sized
-  // seed take tens of seconds and the suite reads as a hang. Every seeder here
-  // does this; it is the difference between milliseconds and a timeout.
   db.exec("BEGIN");
   for (let index = 0; index < count; index++) {
     statement.run(`seg-${index}`, SESSION_ID, index * 10, index * 10 + 10);
@@ -43,10 +29,6 @@ function seedActivitySegments(db: DatabaseSync, count: number): void {
   db.exec("COMMIT");
 }
 
-/**
- * `groupCount` groups of `branchesPerGroup` per-branch rows each, in the
- * `(kind, key, branch)` order the desktop's own sync-source read imposes.
- */
 function seedComponentUsage(
   db: DatabaseSync,
   groupCount: number,
@@ -95,10 +77,6 @@ describe("activity tiling above the per-payload cap", () => {
       seedActivitySegments(db, MAX_SYNCED_ACTIVITY_SEGMENTS + 1);
     }, mapSnapshot);
 
-    // ISS-4541: the desktop paginates an over-cap tiling across sync parts and
-    // dead-letters rather than shipping a prefix, because the cloud cannot tell
-    // a truncated tiling from a complete one. This lane cannot paginate, so the
-    // only honest answer is the wire's no-claim: omit the key.
     expect(sessions[0]).not.toHaveProperty("activitySegmentRows");
     expect(skips).toStrictEqual({
       [SkipReason.ActivityTilingOverPayloadCap]: 1,
@@ -111,9 +89,6 @@ describe("activity tiling above the per-payload cap", () => {
       seedActivitySegments(db, MAX_SYNCED_ACTIVITY_SEGMENTS + 250);
     }, mapSnapshot);
 
-    // Omission is the only answer that is BOTH honest and shippable: sending
-    // the full tiling would fail `.max(MAX_SYNCED_ACTIVITY_SEGMENTS)` and take
-    // the whole batch (up to 100 sessions) down with it.
     expect(sessions[0]).not.toHaveProperty("activitySegmentRows");
     const parsed = desktopAgentSessionsPayloadObjectSchema.safeParse(
       buildBatchPayload(sessions)
@@ -136,8 +111,6 @@ describe("component usage above the per-payload cap", () => {
 
     const components = sessions[0]?.components as { componentKey: string }[];
     expect(components.length).toBeLessThanOrEqual(MAX_SYNCED_COMPONENT_USAGE);
-    // The defect a prefix slice causes: a split group makes the cloud treat the
-    // surviving branches as the group's whole branch set and prune the rest.
     const perGroup = new Map<string, number>();
     for (const row of components) {
       perGroup.set(row.componentKey, (perGroup.get(row.componentKey) ?? 0) + 1);
@@ -149,9 +122,6 @@ describe("component usage above the per-payload cap", () => {
   });
 
   it("lets a later small group take the budget an over-budget group left", async () => {
-    // One group too large to ever fit, then small groups that do. Skipping the
-    // oversized group and CONTINUING (rather than breaking) is what keeps the
-    // small ones from being starved on every run.
     const { sessions, skips } = await withSnapshot((db) => {
       insertSession(db, { id: SESSION_ID });
       const statement = db.prepare(

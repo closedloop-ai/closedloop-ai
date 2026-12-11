@@ -18,22 +18,14 @@ const QUERY_INPUT = "Search query";
 const NO_MATCH_QUERY = "zzzz";
 const ON_RAMP_EXAMPLE = "priority>=HIGH status:BLOCKED";
 const MALFORMED_FILTER_QUERY = "agent status:huge";
-// Not imported from a constant on purpose: the message under test is the
-// canonical parser's own wire text (the search route 400s with
-// `parsed.errors[0].message`), so building the expectation from our own source
-// would agree with our own mistake.
 const RE_PARSER_FILTER_ERROR = /Unknown status value: huge/;
 const RE_COUNT_STRIP = /results for/;
 const RE_TYPE_TRIGGER = /Filter by type/;
 
-// `toHaveTextContent` matches a SUBSTRING, so an unanchored `4 results for`
-// is satisfied by the un-narrowed `14 results for` — the exact mutation these
-// assertions exist to catch. Anchor the count at the start of the sentence.
 function countStripRe(count: number): RegExp {
   return new RegExp(`^${count} results for`);
 }
 
-/** The `N+` shape, for a host that still has a cursor and cannot know the total. */
 function tooManyCountStripRe(count: number): RegExp {
   return new RegExp(`^${count}\\+ results for`);
 }
@@ -44,8 +36,6 @@ function matchCount(query: string): number {
     .length;
 }
 
-// The prototype route mounts this demo inside `PrototypeShell`, which owns the
-// same mock-only memory adapter; the rows' `useOrgPath` needs one either way.
 function renderDemo() {
   return render(
     <NavigationProvider
@@ -153,11 +143,6 @@ describe("SearchSurfaceV2PageDemo (ISS-10345)", () => {
     const user = userEvent.setup();
     const { container } = renderDemo();
 
-    // Not `queryByRole("button", { name: "Search" })`: that pins one label, so
-    // re-adding the affordance under any other word passes. The bar's contract
-    // is that the FORM carries exactly one control — the in-field Clear — and
-    // commits on Enter/native submit, as `SearchTypeahead` does on the real
-    // page. The Type control is the form's sibling, not inside it.
     const form = container.querySelector("form");
     expect(form).not.toBeNull();
     expect(within(form as HTMLFormElement).getAllByRole("button")).toHaveLength(
@@ -187,7 +172,6 @@ describe("SearchSurfaceV2PageDemo (ISS-10345)", () => {
     await user.type(input, `${MALFORMED_FILTER_QUERY}{Enter}`);
 
     expect(await screen.findByText(RE_PARSER_FILTER_ERROR)).toBeInTheDocument();
-    // The strip must not assert a count beside a query that failed.
     expect(screen.queryByText(RE_COUNT_STRIP, { selector: "p" })).toBeNull();
   });
 
@@ -202,8 +186,6 @@ describe("SearchSurfaceV2PageDemo (ISS-10345)", () => {
     await user.click(await screen.findByRole("button", { name: "Document" }));
 
     const narrowed = matchCount("agent type:document");
-    // More than one, so the strip's singular/plural rule is not what is under
-    // test here — the narrowing is.
     expect(narrowed).toBeGreaterThan(1);
     expect(narrowed).toBeLessThan(SEARCH_DEMO_HITS.length);
     expect(

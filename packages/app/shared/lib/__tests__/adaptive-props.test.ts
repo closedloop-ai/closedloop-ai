@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { AdaptiveDensity, resolveAlwaysShowActions } from "../adaptive-props";
 
-// FEA-3872: the RN-parity component contract. `resolveAlwaysShowActions` is the
-// one behavioral helper the action-cell components share, so it carries the
-// coverage; the rest of the module is types (compile-time only).
-
 describe("resolveAlwaysShowActions (FEA-3872)", () => {
   it("returns false when the flag is undefined so the surface keeps its pointer-aware hover-reveal default", () => {
     expect(resolveAlwaysShowActions(undefined)).toBe(false);

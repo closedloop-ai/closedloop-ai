@@ -8,25 +8,12 @@ import { readCanonicalHierarchyMetadata } from "@/app/artifacts/project-tree-ser
 import { fitsDepthLimit } from "@/app/documents/project-artifact-placement-helpers";
 import { readAllKindsPlacementState } from "@/app/documents/project-artifact-placement-service-support";
 
-/**
- * The namespace the `artifact_links_reject_produces_cycle` trigger locks
- * (migration 20261022022500). Taking it here first makes this check and the
- * trigger read one serialized organization graph, so a refusal is reported as a
- * value instead of surfacing as the trigger's exception.
- */
 const PRODUCES_ADMISSION_LOCK_NAMESPACE = 9001;
 
 export type ProducesLinkRefusal =
   | typeof ProjectArtifactPlacementErrorReason.Cycle
   | typeof ProjectArtifactPlacementErrorReason.MaxDepth;
 
-/**
- * Refuses a PRODUCES edge whose source is already reachable from its target
- * (ISS-12929 726-F4, ISS-9514). UNION expands each artifact once however many
- * paths reach it, so shared children cost the graph's size, not its paths. Call it last before the insert: the trigger
- * takes this lock at insert time, after the project and sibling-rank locks, and
- * every writer has to take them in that same order.
- */
 export async function refuseProducesLinkCycle(
   tx: TransactionClient,
   organizationId: string,
@@ -55,13 +42,6 @@ export async function refuseProducesLinkCycle(
   return row?.closesCycle ? ProjectArtifactPlacementErrorReason.Cycle : null;
 }
 
-/**
- * Refuses a same-project PRODUCES edge that would push that project's tree past
- * four levels, with placement's own depth rule (ISS-12929 726-F4; ISS-6560 reqs
- * 2, 6 and 18). A cross-project edge is lineage, not a tree edge, and gets only
- * the cycle check. An edge that cannot become the target's canonical parent
- * leaves the tree as it is, so it is admitted.
- */
 export async function refuseProducesLinkDepth(
   tx: TransactionClient,
   organizationId: string,

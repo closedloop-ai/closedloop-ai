@@ -1,5 +1,4 @@
 import { ArtifactType } from "@repo/api/src/types/artifact";
-import { BranchPhaseAttributionCompletenessReason } from "@repo/api/src/types/branch-phase-attribution";
 import { GitHubPRState } from "@repo/api/src/types/github";
 import {
   SessionArtifactLinkKind,
@@ -9,17 +8,11 @@ import { describe, expect, it, vi } from "vitest";
 import { sessionLinkedPullRequestLinkWhere } from "@/lib/pull-request-population";
 import { sessionBranchPrPopulationLinkWhere } from "@/lib/session-pr-links";
 import { getGlobalBranchMetricDivisorCandidates } from "../branch-candidate-read";
-import { getSessionBranchCounts } from "../session-branch-divisor";
 import {
   createGlobalDivisorCandidateMemo,
-  loadCanonicalDetailDivisor,
   loadGlobalDivisorCandidates,
   loadOrgMergedPullRequestAdmissionForRows,
 } from "./canonical-metric-populations";
-
-vi.mock("../session-branch-divisor", () => ({
-  getSessionBranchCounts: vi.fn(),
-}));
 
 vi.mock("../branch-candidate-read", () => ({
   getGlobalBranchMetricDivisorCandidates: vi.fn(),
@@ -31,10 +24,7 @@ describe("loadGlobalDivisorCandidates", () => {
     const getGlobalCandidates = vi.mocked(
       getGlobalBranchMetricDivisorCandidates
     );
-    getGlobalCandidates.mockResolvedValue({
-      ids: ["global-a"],
-      coverageComplete: true,
-    });
+    getGlobalCandidates.mockResolvedValue(["global-a"]);
     const db = mockCanonicalMetricClient();
     const memo = createGlobalDivisorCandidateMemo();
     const first = await loadGlobalDivisorCandidates(
@@ -60,62 +50,6 @@ describe("loadGlobalDivisorCandidates", () => {
   });
 });
 
-describe("loadCanonicalDetailDivisor", () => {
-  it("fails closed with no branch counts when global divisor authority is capped", async () => {
-    vi.clearAllMocks();
-    vi.mocked(getGlobalBranchMetricDivisorCandidates).mockResolvedValueOnce({
-      ids: ["visible-a"],
-      coverageComplete: false,
-    });
-    const db = mockCanonicalMetricClient();
-
-    const result = await loadCanonicalDetailDivisor(
-      db,
-      "org-1",
-      ["session-1"],
-      { limit: 50, offset: 0 }
-    );
-
-    expect(result).toEqual({
-      branchCounts: new Map(),
-      coverageReasons: [
-        BranchPhaseAttributionCompletenessReason.CoverageCapped,
-      ],
-    });
-    expect(getSessionBranchCounts).not.toHaveBeenCalled();
-  });
-
-  it("reads session branch counts scoped to the eligible ids when global authority is complete", async () => {
-    vi.clearAllMocks();
-    vi.mocked(getGlobalBranchMetricDivisorCandidates).mockResolvedValueOnce({
-      ids: ["visible-a", "visible-b"],
-      coverageComplete: true,
-    });
-    vi.mocked(getSessionBranchCounts).mockResolvedValueOnce(
-      new Map([["visible-a", 3]])
-    );
-    const db = mockCanonicalMetricClient();
-
-    const result = await loadCanonicalDetailDivisor(
-      db,
-      "org-1",
-      ["session-1", "session-2"],
-      { limit: 50, offset: 0 }
-    );
-
-    expect(getSessionBranchCounts).toHaveBeenCalledWith(
-      db,
-      "org-1",
-      ["session-1", "session-2"],
-      ["visible-a", "visible-b"]
-    );
-    expect(result).toEqual({
-      branchCounts: new Map([["visible-a", 3]]),
-      coverageReasons: [],
-    });
-  });
-});
-
 describe("loadOrgMergedPullRequestAdmissionForRows", () => {
   it("uses the shared org merged-PR link predicate for hydrated Branch metric rows", async () => {
     const findMany = vi.fn().mockResolvedValue([
@@ -134,7 +68,7 @@ describe("loadOrgMergedPullRequestAdmissionForRows", () => {
       },
     ]);
     const db = { artifactLink: { findMany } } as unknown as Parameters<
-      typeof loadCanonicalDetailDivisor
+      typeof loadGlobalDivisorCandidates
     >[0];
     const rows = [
       {
@@ -195,7 +129,7 @@ describe("loadOrgMergedPullRequestAdmissionForRows", () => {
   it("admits a branch to the read whose only verified pull request is Closed rather than Merged", async () => {
     const findMany = vi.fn().mockResolvedValue([]);
     const db = { artifactLink: { findMany } } as unknown as Parameters<
-      typeof loadCanonicalDetailDivisor
+      typeof loadGlobalDivisorCandidates
     >[0];
     const rows = [
       {
@@ -215,8 +149,6 @@ describe("loadOrgMergedPullRequestAdmissionForRows", () => {
 
     await loadOrgMergedPullRequestAdmissionForRows(db, "org-1", rows);
 
-    // A verified Closed (never-merged) PR still qualifies the branch for the
-    // link scan — the candidate check does not require Merged specifically.
     expect(findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
@@ -228,10 +160,10 @@ describe("loadOrgMergedPullRequestAdmissionForRows", () => {
 });
 
 function mockCanonicalMetricClient(): Parameters<
-  typeof loadCanonicalDetailDivisor
+  typeof loadGlobalDivisorCandidates
 >[0] {
   return {
     $queryRaw: vi.fn(),
     artifactLink: { findMany: vi.fn() },
-  } as unknown as Parameters<typeof loadCanonicalDetailDivisor>[0];
+  } as unknown as Parameters<typeof loadGlobalDivisorCandidates>[0];
 }

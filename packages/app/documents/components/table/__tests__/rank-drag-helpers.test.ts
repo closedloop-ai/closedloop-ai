@@ -30,7 +30,6 @@ describe("resolveDragMove (PLN-755 Phase E)", () => {
   });
 
   it("dragging upward picks `before` the reference", () => {
-    // C (index 2) onto A (index 0) → place C before A.
     expect(resolveDragMove(fakeEvent("c", "a"), ITEMS)).toEqual({
       artifactId: "c",
       position: MovePosition.Before,
@@ -39,7 +38,6 @@ describe("resolveDragMove (PLN-755 Phase E)", () => {
   });
 
   it("dragging downward picks `after` the reference", () => {
-    // A (index 0) onto C (index 2) → place A after C.
     expect(resolveDragMove(fakeEvent("a", "c"), ITEMS)).toEqual({
       artifactId: "a",
       position: MovePosition.After,

@@ -1,17 +1,3 @@
-/**
- * Serialization round-trip and the version-skew recovery contract.
- *
- * The load-bearing assertion in every failure case is that recovery lands on
- * Welcome — never on a completed phase. A failed read must not hand a user a
- * Dashboard they did not earn.
- *
- * The ONE exception, and it earns the Dashboard from the payload rather than
- * being trusted with it: a state the machine can only have produced by RESUMING
- * a step carries proof that the run already reached the Dashboard, so a host
- * that cannot render that step recovers to the settled run instead of a fresh
- * one. `cross-host recovery` below pins both halves.
- */
-
 import { describe, expect, it } from "vitest";
 import {
   ONBOARDING_STATE_VERSION,
@@ -28,13 +14,6 @@ import {
   OnboardingPhase,
 } from "./onboarding-phase.ts";
 
-/**
- * A genuinely reachable mid-flow state that both hosts render: a returning user
- * whose account was already established went straight from Welcome to the
- * organization choice, then on to invitations. The earlier fixture walked
- * Account -> InviteTeam, which the machine has no edge for, so it could not
- * survive the reachability check restore now applies.
- */
 const midFlow: OnboardingMachineState = {
   phase: OnboardingPhase.InviteTeam,
   history: [OnboardingPhase.Welcome, OnboardingPhase.ChooseOrganization],
@@ -259,15 +238,6 @@ describe("cross-host recovery", () => {
     expect(restored.outcome).toBe(OnboardingRestoreOutcome.UnreachableOnHost);
   });
 
-  /**
-   * ISS-11249 review (@whitlockk). A Desktop reader resuming the sync election
-   * writes `{sync_policy, [dashboard_available], resuming}` to the run BOTH
-   * hosts share. Web cannot render that phase, and the general fallback would
-   * hand a reader who finished onboarding the blocking first-run takeover — then
-   * post that fresh run over the Desktop one still mid-answer, losing the
-   * completed run for good. The resumed shape proves the Dashboard was reached,
-   * so Web keeps it.
-   */
   it("keeps the settled run behind a resumed step the host cannot render", () => {
     const restored = restoreOnboardingState(
       serializeOnboardingState({
@@ -290,12 +260,6 @@ describe("cross-host recovery", () => {
     });
   });
 
-  /**
-   * The falsifying half. `resuming` alone must not buy the Dashboard: this
-   * payload sets the flag on a chain no resumed step can produce, so it is not
-   * proof of anything and takes the conservative fresh run. Without this case a
-   * guard that keyed on the flag alone would stay green.
-   */
   it("still recovers a fresh run when resuming is set on an unreachable chain", () => {
     const restored = restoreOnboardingState(
       serializeOnboardingState({
@@ -322,13 +286,6 @@ describe("cross-host recovery", () => {
   });
 });
 
-/**
- * ISS-8349 review (T2/T6). Shape validity and host validity between them still
- * admit states no run of the machine can produce. Restoring one bypasses the
- * blocking flow it claims to be past, so it takes the same safe recovery as an
- * unreadable payload. These payloads all carry the CURRENT version and pass the
- * schema and the host check.
- */
 describe("impossible-state recovery", () => {
   function currentVersionPayload(state: OnboardingMachineState) {
     return serializeOnboardingState(state);
@@ -343,7 +300,6 @@ describe("impossible-state recovery", () => {
         resuming,
         organizationEstablished: true,
       });
-      // The payload really is shape-valid and current-version.
       expect(payload.version).toBe(ONBOARDING_STATE_VERSION);
 
       const restored = restoreOnboardingState(payload, OnboardingHost.Web);
@@ -356,7 +312,7 @@ describe("impossible-state recovery", () => {
   it("recovers a history that skips an edge the machine cannot take", () => {
     const restored = restoreOnboardingState(
       currentVersionPayload({
-        phase: OnboardingPhase.InviteTeam,
+        phase: OnboardingPhase.ConnectGitHub,
         history: [OnboardingPhase.Welcome, OnboardingPhase.Account],
         accountProvider: AccountProvider.Email,
         resuming: false,

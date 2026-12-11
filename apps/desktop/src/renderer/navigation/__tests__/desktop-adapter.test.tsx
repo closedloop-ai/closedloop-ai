@@ -1,10 +1,16 @@
-import { useTabParam } from "@repo/app/shared/hooks/use-tab-param";
+import { ARTIFACT_STATUS_ROOT } from "@repo/api/src/types/artifact-status";
+import { useLinkedSearchWriter } from "@repo/app/shared/hooks/use-linked-search-writer";
+import {
+  TabHistoryMode,
+  useTabParam,
+} from "@repo/app/shared/hooks/use-tab-param";
 import { Link } from "@repo/navigation/link";
 import { NavigationProvider } from "@repo/navigation/provider";
 import { useNavigation } from "@repo/navigation/use-navigation";
 import { useOrgPath } from "@repo/navigation/use-org-path";
 import { usePath } from "@repo/navigation/use-path";
 import { useRouteParams } from "@repo/navigation/use-route-params";
+import { useSearchParamsValue } from "@repo/navigation/use-search-params-value";
 import {
   act,
   fireEvent,
@@ -141,10 +147,6 @@ describe("createDesktopNavigation", () => {
     expect(navigation.getHref()).toBe("/dashboard");
   });
 
-  // A Settings subpath has no route-table entry of its own, so without the
-  // guard's normalization it is unmapped and the navigation is DROPPED. These
-  // two cover navigate and replace independently: each fails on its own
-  // normalization being removed, so neither action can be reverted silently.
   it("normalizes a Settings subpath passed to navigate, preserving non-tab query fields", () => {
     const host = createFakeHashHost("#/dashboard");
     const navigation = createDesktopNavigation(host);
@@ -187,8 +189,6 @@ describe("createDesktopNavigation", () => {
     );
     expect(result.current.path).toBe("/settings");
     expect(host.getHash()).toBe("#/settings?from=command&panel=desktop-app");
-    // replace swaps the current entry rather than pushing, so the landing
-    // entry it replaced is gone and there is nothing to go back to.
     expect(navigation.canGoBack()).toBe(false);
   });
 
@@ -202,11 +202,7 @@ describe("createDesktopNavigation", () => {
       </NavigationProvider>
     );
     const anchor = screen.getByRole("link", { name: "agent" });
-    // A modifier/middle/right-click defers to the browser: the rendered href
-    // is the hash form the desktop hash-store adapter resolves, not a bare
-    // `/agents/…` document nav the Electron guard blocks.
     expect(anchor.getAttribute("href")).toBe("#/agents/my-agent");
-    // A plain left-click still navigates the internal path through the adapter.
     fireEvent.click(anchor);
     expect(navigation.getHref()).toBe("/agents/my-agent");
     expect(host.getHash()).toBe("#/agents/my-agent");
@@ -260,17 +256,90 @@ describe("createDesktopNavigation", () => {
     expect(navigation.getHistory()).toEqual(["/dashboard", "/branches"]);
   });
 
+  it("keeps a pending external Documents route ahead of a stale same-route replace", () => {
+    const host = createQueuedHashHost("#/dashboard");
+    const navigation = createDesktopNavigation(host);
+    const { result } = renderHook(
+      () => {
+        const actions = useNavigation();
+        const writer = useLinkedSearchWriter(
+          usePath(),
+          useSearchParamsValue(),
+          actions.replace
+        );
+        return { actions, writer };
+      },
+      { wrapper: navigationWrapper(navigation) }
+    );
+    const boardHref = `/documents?range=all&group=status&layout=board&statuses=${ARTIFACT_STATUS_ROOT.Todo}`;
+
+    act(() => {
+      result.current.actions.navigate("/documents");
+      host.flushHashChanges();
+    });
+    act(() => {
+      host.externallySetHash(`#${boardHref}`);
+      result.current.writer.replaceSearch("range=7d");
+    });
+    expect(host.getHash()).toBe(`#${boardHref}`);
+
+    act(() => {
+      host.flushHashChanges();
+    });
+    expect(navigation.getHref()).toBe(boardHref);
+    expect(
+      new URLSearchParams(result.current.writer.search).get("layout")
+    ).toBe("board");
+  });
+
+  it("keeps a pending external Documents route ahead of a push tab and permits a push after adoption", () => {
+    const host = createQueuedHashHost("#/dashboard");
+    const navigation = createDesktopNavigation(host);
+    const { result } = renderHook(
+      () => ({
+        actions: useNavigation(),
+        tab: useTabParam({
+          defaultTab: "overview",
+          historyMode: TabHistoryMode.Push,
+          validTabs: ["overview", "events"] as const,
+        }),
+      }),
+      { wrapper: navigationWrapper(navigation) }
+    );
+    const boardHref = `/documents?range=all&group=status&layout=board&statuses=${ARTIFACT_STATUS_ROOT.Todo}`;
+
+    act(() => {
+      result.current.actions.navigate("/documents");
+      host.flushHashChanges();
+    });
+    const priorHistory = navigation.getHistory();
+    act(() => {
+      host.externallySetHash(`#${boardHref}`);
+      result.current.tab.setActiveTab("events");
+    });
+    expect(host.getHash()).toBe(`#${boardHref}`);
+    expect(navigation.getHistory()).toEqual(priorHistory);
+
+    act(() => {
+      host.flushHashChanges();
+    });
+    expect(navigation.getHref()).toBe(boardHref);
+    expect(result.current.tab.activeTab).toBe("overview");
+    act(() => {
+      result.current.tab.setActiveTab("events");
+    });
+    expect(navigation.getHref()).toBe(`${boardHref}&tab=events`);
+    expect(host.getHash()).toBe(`#${boardHref}&tab=events`);
+  });
+
   it("does not throw on malformed percent-encoded hashes (startup, external, navigate)", () => {
-    // Startup: malformed persisted hash falls back to the default view.
     const host = createFakeHashHost("#/sessions/%");
     const navigation = createDesktopNavigation(host);
     expect(navigation.getHref()).toBe("/dashboard");
 
-    // External hashchange: ignored, view stays put.
     host.externallySetHash("#/sessions/%");
     expect(navigation.getHref()).toBe("/dashboard");
 
-    // Programmatic navigation: dropped by the unmapped guard.
     const { result } = renderHook(() => useNavigation(), {
       wrapper: navigationWrapper(navigation),
     });
@@ -314,10 +383,6 @@ describe("createDesktopNavigation", () => {
   });
 });
 
-// AC-021.3 proof (PLN-866 T4.1): a shared @repo/app component using the
-// port-based view-state hook works under the desktop adapter — tab state
-// round-trips through the hash and back() restores it, with no web URL
-// mechanism involved.
 describe("shared view-state hooks under the desktop adapter (AC-021.3)", () => {
   function TabbedView() {
     const { activeTab, setActiveTab } = useTabParam({
@@ -352,7 +417,6 @@ describe("shared view-state hooks under the desktop adapter (AC-021.3)", () => {
     expect(screen.getByRole("status")).toHaveProperty("textContent", "events");
     expect(host.getHash()).toBe("#/sessions/s-1?tab=events");
 
-    // A fresh adapter over the persisted hash restores the tab (reload).
     const restored = createDesktopNavigation(
       createFakeHashHost(host.getHash())
     );

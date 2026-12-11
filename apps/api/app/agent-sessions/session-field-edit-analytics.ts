@@ -16,10 +16,8 @@ export type SessionGroupingAnalyticsChange = {
 type SessionGroupingValues = {
   status?: string;
   projectId?: string | null;
-  ownerUserId?: string | null;
 };
 
-/** Build field-scoped outcomes from values already read under the write lock. */
 export function buildSessionGroupingAnalyticsChanges(
   before: SessionGroupingValues,
   after: SessionGroupingValues
@@ -39,19 +37,9 @@ export function buildSessionGroupingAnalyticsChanges(
       after: after.projectId,
     });
   }
-  if (after.ownerUserId !== undefined) {
-    changes.push({
-      field: ArtifactFieldEditField.AssigneeId,
-      ...(before.ownerUserId === undefined
-        ? {}
-        : { before: before.ownerUserId }),
-      after: after.ownerUserId,
-    });
-  }
   return changes;
 }
 
-/** Map a multi-field stale envelope to only the fields its details names. */
 export function buildSessionConflictAnalyticsChanges(
   error: AgentSessionFieldMutationError,
   requested: SessionGroupingValues
@@ -72,19 +60,9 @@ export function buildSessionConflictAnalyticsChanges(
       after: requested.projectId,
     });
   }
-  if (
-    error.details.staleOwnerUserIds?.length &&
-    requested.ownerUserId !== undefined
-  ) {
-    changes.push({
-      field: ArtifactFieldEditField.AssigneeId,
-      after: requested.ownerUserId,
-    });
-  }
   return changes;
 }
 
-/** Emit bounded outcomes after the enclosing session transaction completes. */
 export function emitSessionGroupingAnalytics(params: {
   organizationId: string;
   userId: string;

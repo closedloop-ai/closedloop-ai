@@ -10,7 +10,6 @@ const TRACER_NAME = "closedloop.application";
 
 type SpanBody<T> = () => T | Promise<T>;
 
-/** Run work in an application child span when an active trace is recording. */
 export function withAppSpan<T>(
   name: string,
   body: () => Promise<T>,

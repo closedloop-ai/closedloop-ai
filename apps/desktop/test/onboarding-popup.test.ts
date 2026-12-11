@@ -54,21 +54,6 @@ test("fetchOnboardingStatus bounds the request with a timeout signal", async () 
 test("fetchOnboardingStatus fails open when the API hangs", {
   timeout: 5000,
 }, async () => {
-  // Without a signal a wedged API never settles this promise and the onboarding
-  // reminder silently never appears; the whole point of the bound is that the
-  // caller still gets a `failed` result it can fail open on.
-  //
-  // NOT on fake timers, and not by choice (whitlockk, PR #6487). The repo's contract
-  // is to pin timeout behavior with a faked clock, but `AbortSignal.timeout` is
-  // driven by Node's INTERNAL timers, which neither `mock.timers` nor
-  // `vi.useFakeTimers` patches — measured: a signal from `AbortSignal.timeout(10)`
-  // stays unaborted across `advanceTimersByTimeAsync(50)`. So the wall-clock
-  // dependency is removed instead: the budget is 0, which arms the abort on the
-  // next turn of the loop, no assertion here compares against a duration, and
-  // `fetchImpl` re-checks `aborted` before subscribing so an abort that beat
-  // the listener cannot wedge the test. The case cap is not an assertion about
-  // duration: it is there so that DELETING the bound reports as a named test
-  // timeout rather than wedging the whole lane with no verdict.
   const result = await fetchOnboardingStatus({
     apiOrigin: "https://api.closedloop.ai",
     apiKey: "sk_live_test_key",
@@ -77,10 +62,6 @@ test("fetchOnboardingStatus fails open when the API hangs", {
       new Promise((_resolve, reject) => {
         const signal = init?.signal;
         if (signal === undefined || signal === null) {
-          // Deliberately left pending: with no signal there is nothing to fail
-          // open ON, and the case cap below names that as the failure. Rejecting
-          // here instead would make the test pass under the exact deletion it
-          // exists to catch.
           return;
         }
         if (signal.aborted) {
@@ -107,8 +88,6 @@ test("fetchOnboardingStatus fails open when the API hangs", {
 });
 
 test("fetchOnboardingStatus reports a stalled body read as request_failed", async () => {
-  // undici aborts the RESPONSE BODY on the same signal, so a server that answers
-  // headers and then stalls must not be misreported as an invalid response.
   const result = await fetchOnboardingStatus({
     apiOrigin: "https://api.closedloop.ai",
     apiKey: "sk_live_test_key",

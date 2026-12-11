@@ -16,11 +16,6 @@ import {
   userEvent,
 } from "./fixtures/agent-coaching-input";
 
-// ISS-10696: the lookback reducer's fallbacks and tie-breaks. The headline
-// derivations live in `agent-coaching-generation.test.ts`; this file pins the
-// arms a well-formed fixture never reaches — an absent field, a malformed
-// timestamp, an equal score.
-
 describe("lookback window label", () => {
   it("uses the caller's positive request when the payload reports no window", () => {
     const metrics = summarizeLookback(noWindowInput(), 7);
@@ -189,8 +184,6 @@ describe("session cadence", () => {
         ),
       })
     );
-    // One in five events after midnight sits under the night-owl threshold,
-    // and the tie resolves to the earliest hour.
     expect(midnightTie.sessionCadence?.label).toBe(
       "most active around 12am on Wednesday"
     );
@@ -256,7 +249,6 @@ describe("shell command sampling", () => {
   });
 });
 
-/** The default input with a payload that reports no window of its own. */
 function noWindowInput(): AgentCoachingInput {
   return makeInputWithTokens({ windowDays: 0 });
 }

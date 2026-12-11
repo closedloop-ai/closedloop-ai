@@ -1,6 +1,4 @@
 // @vitest-environment node
-// `main.ts` calls `fileURLToPath(new URL(..., import.meta.url))` at module
-// scope; under jsdom that URL is not `file:`, so this suite runs under node.
 import { fileURLToPath } from "node:url";
 import { createFilter, type Plugin, type UserConfig } from "vite";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -161,7 +159,6 @@ describe("storybook main.ts viteFinal", () => {
     );
   });
 
-  // ISS-12676: docgen runs ahead of the transform phase in production only.
   describe("precompute-docgen wiring", () => {
     it("adds the precompute plugin and wraps the docgen transform in production", async () => {
       const original = vi.fn();
@@ -219,10 +216,6 @@ describe("storybook main.ts viteFinal", () => {
   });
 });
 
-// ISS-12145: the docgen plugin roots its TypeScript program at
-// `globSync(include, { cwd: apps/storybook, ignore: exclude })`, run with the
-// glob it depends on, and filters its transform with `createFilter(include,
-// exclude)`. Both are replayed here with the plugin's own copies.
 describe("storybook main.ts docgen program roots", () => {
   it("roots every include match except test and story files, in every workspace", () => {
     const { include, exclude } = docgenScope();

@@ -4,47 +4,15 @@ import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { JSDOM } from "jsdom";
 
-/**
- * ISS-11059: re-measure, on every build, the static 500 document whose
- * unnonced scripts ISS-10063 accepted, and fail when a fact that acceptance
- * rests on stops being true. The document is Next's synthetic `_global-error`,
- * built with no request, so its scripts cannot carry the per-request nonce and
- * the enforcing policy blocks them. It is acceptable only while:
- *
- * - its only control is a form submit that retries the url without JavaScript;
- * - it is still that synthetic copy, mapped at `/500` as the only pages-router
- *   entry — a Next change to how it is built means measuring again, not
- *   assuming.
- *
- * The manifest also pins a `next start` fact: with no `/_document` or `/_app`,
- * `next start` cannot load `/500` and answers a crash with a plain-text 500
- * (measured on 16.3.3). On Vercel, a page crash outside app-render's recovery
- * serves this document regardless (ISS-11059).
- */
-
 const EXPECTED_PAGES_MANIFEST = { "/500": "pages/500.html" };
 const INTERACTIVE_ELEMENTS =
   "a[href], button, input, select, textarea, [contenteditable], [tabindex]";
 const SUBMISSION_OVERRIDES = ["action", "method", "formaction", "formmethod"];
 const EVENT_HANDLER_ATTRIBUTE = /^on/i;
 const JAVASCRIPT_URL = /^\s*javascript:/i;
-// ISS-12054 re-measured 19 -> 18: the `@repo/auth/client` graph change regrouped
-// the same client code (1,204,882 vs 1,204,838 bytes across the external
-// chunks) into 16 external chunks instead of 17; still 0 nonced, the same two
-// inline flight scripts, and the form submit as the only control.
-// ISS-12940 re-measured 18 -> 19: Next 16.4.1 (#9089) defaults
-// `experimental.turbopackSharedRuntime` to true, which inlines the chunk-group
-// bootstrap (`<script id="_R_">`, 475 bytes, no nonce) that 16.3.6 loaded as an
-// external chunk; still 16 external chunks, 0 nonced, the same two inline
-// flight scripts, and the form submit as the only control.
 const EXPECTED_SCRIPT_COUNT = 19;
 const EXPECTED_NONCED_SCRIPT_COUNT = 0;
 
-/**
- * `readFileSync`, but a missing file is AC2 (Next stops emitting one of the
- * files this acceptance is measured against) — a finding to re-measure, not a
- * raw ENOENT stack out of a next-build CI lane.
- */
 function readOptional(filePath, findings) {
   try {
     return readFileSync(filePath);
@@ -59,7 +27,6 @@ function readOptional(filePath, findings) {
   }
 }
 
-/** Findings against the built server output in `serverDir` (`.next/server`). */
 export function inspectStatic500(serverDir) {
   const findings = [];
 
@@ -105,11 +72,6 @@ export function inspectStatic500(serverDir) {
   };
 }
 
-/**
- * Findings for drift from the exact counts ISS-11059 measured. A predicate
- * pass with a changed count means the acceptance's premises changed too —
- * logging the number is not the same as failing on it.
- */
 export function measurementDriftFindings(scripts, noncedScripts) {
   const findings = [];
   if (scripts !== EXPECTED_SCRIPT_COUNT) {
@@ -160,13 +122,6 @@ function controlFindings(document) {
   return findings;
 }
 
-/**
- * A `<fieldset disabled>` ancestor disables its descendants without setting
- * their own `disabled` IDL attribute — except descendants of that fieldset's
- * first `<legend>` child, which the HTML spec exempts. Reading `.disabled`
- * alone misses the fieldset case; reading only the fieldset misses a directly
- * disabled control.
- */
 function isEffectivelyDisabled(control) {
   if (control.disabled) {
     return true;

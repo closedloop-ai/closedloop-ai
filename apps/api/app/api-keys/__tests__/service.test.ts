@@ -1,15 +1,13 @@
-/**
- * Unit tests for apiKeysService.
- *
- * All database calls are mocked via vi.mock("@repo/database").
- * Tests verify:
- *   - generate() key format, hash storage, and plaintext return
- *   - list() admin vs regular-user scoping
- *   - revoke() org-scoped update and boolean return value
- *   - verifyKey() null for missing/expired/revoked, context for valid keys
- */
 import { createHash } from "node:crypto";
-import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  type Mock,
+  vi,
+} from "vitest";
 import { DesktopManagedKeyRotationConflictError } from "../service";
 
 const mocks = vi.hoisted(() => {
@@ -21,13 +19,21 @@ const mocks = vi.hoisted(() => {
     DESKTOP_MANAGED: "DESKTOP_MANAGED",
   } as const;
   const logError = vi.fn();
+  const readApiKeyAuthorization = vi.fn();
 
-  return { withDb, ApiKeySource, logError };
+  return { withDb, ApiKeySource, logError, readApiKeyAuthorization };
 });
 
 vi.mock("@repo/database", () => ({
   ApiKeySource: mocks.ApiKeySource,
   withDb: mocks.withDb,
+}));
+
+vi.mock("@repo/database/api-key-authorization", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("@repo/database/api-key-authorization")
+  >()),
+  readApiKeyAuthorization: mocks.readApiKeyAuthorization,
 }));
 
 vi.mock("@repo/observability/log", () => ({
@@ -40,7 +46,11 @@ vi.mock("@repo/observability/log", () => ({
 }));
 
 import { API_KEY_SCOPES_UNRESOLVABLE_EVENT } from "@repo/api/src/utils/api-key-scope-resolution";
-import { withDb } from "@repo/database";
+import { ApiKeySource, withDb } from "@repo/database";
+import {
+  type ApiKeyAuthorization,
+  ApiKeyAuthorizationStatus,
+} from "@repo/database/api-key-authorization";
 import { ClerkOrgRoleFixture } from "@/__tests__/utils/auth-helpers";
 import { apiKeysService } from "../service";
 
@@ -49,12 +59,7 @@ const mockWithDb = withDb as unknown as Mock & { tx: Mock };
 const SK_LIVE_REGEX = /^sk_live_[0-9a-f]{64}$/;
 const SK_LIVE_PREFIX_REGEX = /^sk_live_/;
 
-// ---------------------------------------------------------------------------
-// Shared test fixtures
-// ---------------------------------------------------------------------------
-
 const ORG_ID = "org-abc";
-/** `ApiKey.id` is `@db.Uuid`, so `revoke` refuses anything that is not one. */
 const REVOKE_KEY_ID = "0199a000-0000-7000-8000-000000000204";
 const USER_ID = "user-xyz";
 
@@ -91,10 +96,6 @@ function makeApiKeyRecord(
     ...overrides,
   };
 }
-
-// ---------------------------------------------------------------------------
-// generate()
-// ---------------------------------------------------------------------------
 
 describe("apiKeysService.generate", () => {
   beforeEach(() => {
@@ -150,13 +151,11 @@ describe("apiKeysService.generate", () => {
     });
     const returnedPlaintext = result.plaintext;
 
-    // The hash stored must equal sha256(plaintext)
     const expectedHash = createHash("sha256")
       .update(returnedPlaintext)
       .digest("hex");
     expect(storedHash).toBe(expectedHash);
 
-    // The plaintext itself must not be stored as the keyHash
     expect(storedHash).not.toBe(returnedPlaintext);
   });
 
@@ -276,10 +275,6 @@ describe("apiKeysService.generate", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// rotateDesktopManagedKey()
-// ---------------------------------------------------------------------------
-
 describe("apiKeysService.rotateDesktopManagedKey", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -397,10 +392,6 @@ describe("apiKeysService.rotateDesktopManagedKey", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// list()
-// ---------------------------------------------------------------------------
-
 describe("apiKeysService.list", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -424,7 +415,6 @@ describe("apiKeysService.list", () => {
     await apiKeysService.list(ORG_ID, USER_ID, ClerkOrgRoleFixture.Admin);
 
     expect(capturedWhere).toEqual({ organizationId: ORG_ID });
-    // userId must NOT be present so admins see all keys in the org
     expect(capturedWhere).not.toHaveProperty("userId");
   });
 
@@ -492,10 +482,6 @@ describe("apiKeysService.list", () => {
     expect(results[0].organizationId).toBe(record.organizationId);
   });
 });
-
-// ---------------------------------------------------------------------------
-// revoke()
-// ---------------------------------------------------------------------------
 
 describe("apiKeysService.revoke", () => {
   beforeEach(() => {
@@ -567,25 +553,56 @@ describe("apiKeysService.revoke", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// verifyKey()
-// ---------------------------------------------------------------------------
-
 describe("apiKeysService.verifyKey", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
-  it("returns null when no record matches the hash (revoked, expired, or unknown key)", async () => {
-    // Two withDb calls: findFirst returns null, update is never called
-    mockWithDb.mockImplementationOnce((callback: (db: unknown) => unknown) => {
-      const mockDb = {
-        apiKey: {
-          findFirst: vi.fn().mockResolvedValue(null),
-        },
-      };
-      return callback(mockDb);
-    });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function mockLookup(
+    outcome: ApiKeyAuthorization,
+    updateMany = vi.fn(async () => ({ count: 1 }))
+  ) {
+    mocks.readApiKeyAuthorization.mockResolvedValueOnce(outcome);
+    mockWithDb
+      .mockImplementationOnce((callback: (db: unknown) => unknown) =>
+        callback({})
+      )
+      .mockImplementationOnce((callback: (db: unknown) => unknown) =>
+        callback({ apiKey: { updateMany } })
+      );
+    return updateMany;
+  }
+
+  function authorizedAs(
+    record: ReturnType<typeof makeApiKeyRecord>,
+    key: Partial<{
+      source: ApiKeySource;
+      gatewayId: string | null;
+      boundPublicKey: string | null;
+    }> = {}
+  ): ApiKeyAuthorization {
+    return {
+      status: ApiKeyAuthorizationStatus.Authorized,
+      key: {
+        id: record.id,
+        userId: record.userId,
+        organizationId: record.organizationId,
+        scopes: record.scopes,
+        source: key.source ?? ApiKeySource.USER_CREATED,
+        gatewayId: key.gatewayId ?? null,
+        boundPublicKey: key.boundPublicKey ?? null,
+        clerkUserId: "clerk-user",
+        organizationClerkId: "clerk-org",
+      },
+    };
+  }
+
+  it("returns null when the shared authorization finds no usable key", async () => {
+    mockLookup({ status: ApiKeyAuthorizationStatus.KeyUnusable });
 
     const result = await apiKeysService.verifyKey("sk_live_invalid");
 
@@ -595,59 +612,26 @@ describe("apiKeysService.verifyKey", () => {
   it("looks up the key by its SHA-256 hash, not the plaintext", async () => {
     const plaintext = "sk_live_testkey1234";
     const expectedHash = createHash("sha256").update(plaintext).digest("hex");
-    let capturedWhere: Record<string, unknown> | undefined;
-
-    mockWithDb
-      .mockImplementationOnce((callback: (db: unknown) => unknown) => {
-        const mockDb = {
-          apiKey: {
-            findFirst: vi.fn((args: { where: Record<string, unknown> }) => {
-              capturedWhere = args.where;
-              return Promise.resolve(
-                makeApiKeyRecord({ keyHash: expectedHash })
-              );
-            }),
-          },
-        };
-        return callback(mockDb);
-      })
-      .mockImplementationOnce((callback: (db: unknown) => unknown) => {
-        const mockDb = {
-          apiKey: { update: vi.fn().mockResolvedValue({}) },
-        };
-        return callback(mockDb);
-      });
+    mockLookup(authorizedAs(makeApiKeyRecord({ keyHash: expectedHash })));
 
     await apiKeysService.verifyKey(plaintext);
 
-    expect(capturedWhere).toEqual(
-      expect.objectContaining({ keyHash: expectedHash })
+    expect(mocks.readApiKeyAuthorization).toHaveBeenCalledWith(
+      {},
+      expectedHash,
+      expect.any(Date)
     );
   });
 
   it("returns userId and organizationId for a valid key", async () => {
-    const plaintext = "sk_live_validkey9999";
     const record = makeApiKeyRecord({
       userId: "user-verified",
       organizationId: "org-verified",
       scopes: ["read", "write"],
     });
+    mockLookup(authorizedAs(record));
 
-    mockWithDb
-      .mockImplementationOnce((callback: (db: unknown) => unknown) => {
-        const mockDb = {
-          apiKey: { findFirst: vi.fn().mockResolvedValue(record) },
-        };
-        return callback(mockDb);
-      })
-      .mockImplementationOnce((callback: (db: unknown) => unknown) => {
-        const mockDb = {
-          apiKey: { update: vi.fn().mockResolvedValue({}) },
-        };
-        return callback(mockDb);
-      });
-
-    const result = await apiKeysService.verifyKey(plaintext);
+    const result = await apiKeysService.verifyKey("sk_live_validkey9999");
 
     expect(result).toEqual({
       userId: "user-verified",
@@ -656,9 +640,23 @@ describe("apiKeysService.verifyKey", () => {
     });
   });
 
-  // ISS-4905: a stored scope set that cannot be resolved is missing data, not a
-  // grant. The credential is refused at the verification boundary — never
-  // widened to full access, and never quietly downgraded without a signal.
+  it.each([
+    ApiKeyAuthorizationStatus.UserInactive,
+    ApiKeyAuthorizationStatus.OrganizationInactive,
+  ])("refuses a %s key without touching it", async (status) => {
+    const updateMany = mockLookup({
+      status,
+      apiKeyId: "key-1",
+      userId: USER_ID,
+      organizationId: ORG_ID,
+    });
+
+    await expect(
+      apiKeysService.verifyKeyOutcome("sk_live_departed")
+    ).resolves.toEqual({ status });
+    expect(updateMany).not.toHaveBeenCalled();
+  });
+
   it.each<[string, string[] | null, string]>([
     ["an empty scope array (the DB column default)", [], "empty"],
     ["a null scopes column", null, "absent"],
@@ -668,26 +666,16 @@ describe("apiKeysService.verifyKey", () => {
       "all_unrecognized",
     ],
   ])("refuses a key with %s", async (_label, scopes, expectedReason) => {
-    const plaintext = "sk_live_unresolvablescopes";
     const record = makeApiKeyRecord({
       scopes: scopes as string[],
     });
+    const updateMany = mockLookup(authorizedAs(record));
 
-    const update = vi.fn().mockResolvedValue({});
-    // Only the lookup is expected: resolution fails before the lastUsedAt
-    // write, so a second withDb call would itself be the regression.
-    mockWithDb.mockImplementationOnce((callback: (db: unknown) => unknown) => {
-      const mockDb = {
-        apiKey: { findFirst: vi.fn().mockResolvedValue(record), update },
-      };
-      return callback(mockDb);
-    });
-
-    const result = await apiKeysService.verifyKey(plaintext);
+    const result = await apiKeysService.verifyKey("sk_live_unresolvablescopes");
 
     expect(result).toBeNull();
     expect(mockWithDb).toHaveBeenCalledTimes(1);
-    expect(update).not.toHaveBeenCalled();
+    expect(updateMany).not.toHaveBeenCalled();
     expect(mocks.logError).toHaveBeenCalledWith(
       API_KEY_SCOPES_UNRESOLVABLE_EVENT,
       expect.objectContaining({
@@ -699,28 +687,16 @@ describe("apiKeysService.verifyKey", () => {
   });
 
   it("accepts DESKTOP_MANAGED keys without extra PoP checks in Phase A", async () => {
-    const plaintext = "sk_live_desktopmanagedkey";
-    const record = makeApiKeyRecord({
-      source: "DESKTOP_MANAGED",
-      gatewayId: "gateway-123",
-      boundPublicKey: "public-key-pem",
-    });
-
-    mockWithDb
-      .mockImplementationOnce((callback: (db: unknown) => unknown) => {
-        const mockDb = {
-          apiKey: { findFirst: vi.fn().mockResolvedValue(record) },
-        };
-        return callback(mockDb);
+    const record = makeApiKeyRecord();
+    mockLookup(
+      authorizedAs(record, {
+        source: ApiKeySource.DESKTOP_MANAGED,
+        gatewayId: "gateway-123",
+        boundPublicKey: "public-key-pem",
       })
-      .mockImplementationOnce((callback: (db: unknown) => unknown) => {
-        const mockDb = {
-          apiKey: { update: vi.fn().mockResolvedValue({}) },
-        };
-        return callback(mockDb);
-      });
+    );
 
-    const result = await apiKeysService.verifyKey(plaintext);
+    const result = await apiKeysService.verifyKey("sk_live_desktopmanagedkey");
 
     expect(result).toEqual({
       userId: record.userId,
@@ -729,90 +705,71 @@ describe("apiKeysService.verifyKey", () => {
     });
   });
 
-  it("updates lastUsedAt after successful verification", async () => {
-    const plaintext = "sk_live_keywithlastused";
-    const record = makeApiKeyRecord();
-    let updateArgs: Record<string, unknown> | undefined;
+  it.each([
+    [
+      "the last instant of a quarter-hour",
+      "2026-10-28T20:14:59.999Z",
+      "2026-10-28T20:00:00.000Z",
+    ],
+    [
+      "the first instant of the next one",
+      "2026-10-28T20:15:00.000Z",
+      "2026-10-28T20:15:00.000Z",
+    ],
+  ])(
+    "at %s, writes lastUsedAt only where the stored value predates that quarter-hour",
+    async (_label, now, windowStart) => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(now));
+      const record = makeApiKeyRecord();
+      const updateMany = mockLookup(
+        authorizedAs(record),
+        vi.fn().mockResolvedValue({ count: 1 })
+      );
 
-    mockWithDb
-      .mockImplementationOnce((callback: (db: unknown) => unknown) => {
-        const mockDb = {
-          apiKey: { findFirst: vi.fn().mockResolvedValue(record) },
-        };
-        return callback(mockDb);
-      })
-      .mockImplementationOnce((callback: (db: unknown) => unknown) => {
-        const mockDb = {
-          apiKey: {
-            update: vi.fn(
-              (args: {
-                where: Record<string, unknown>;
-                data: Record<string, unknown>;
-              }) => {
-                updateArgs = args;
-                return Promise.resolve({});
-              }
-            ),
-          },
-        };
-        return callback(mockDb);
+      await apiKeysService.verifyKey("sk_live_keywithlastused");
+
+      expect(updateMany).toHaveBeenCalledTimes(1);
+      expect(updateMany).toHaveBeenCalledWith({
+        where: {
+          id: record.id,
+          OR: [
+            { lastUsedAt: null },
+            { lastUsedAt: { lt: new Date(windowStart) } },
+          ],
+        },
+        data: { lastUsedAt: new Date(now) },
       });
+    }
+  );
 
-    await apiKeysService.verifyKey(plaintext);
-
-    expect(updateArgs?.where).toEqual({ id: record.id });
-    expect(updateArgs?.data).toHaveProperty("lastUsedAt");
-    const updateData = updateArgs?.data;
-    expect(updateData).toBeDefined();
-    expect((updateData as Record<string, unknown>).lastUsedAt).toBeInstanceOf(
-      Date
+  it("touchLastUsedAt applies the same quarter-hour predicate", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-10-28T20:06:04.000Z"));
+    const updateMany = vi.fn().mockResolvedValue({ count: 0 });
+    mockWithDb.mockImplementationOnce((callback: (db: unknown) => unknown) =>
+      callback({ apiKey: { updateMany } })
     );
+
+    await apiKeysService.touchLastUsedAt("key-1");
+
+    expect(updateMany).toHaveBeenCalledWith({
+      where: {
+        id: "key-1",
+        OR: [
+          { lastUsedAt: null },
+          { lastUsedAt: { lt: new Date("2026-10-28T20:00:00.000Z") } },
+        ],
+      },
+      data: { lastUsedAt: new Date("2026-10-28T20:06:04.000Z") },
+    });
   });
 
   it("returns stored scopes unchanged when record has ['read'] scopes", async () => {
-    const plaintext = "sk_live_readscopeonly";
-    const record = makeApiKeyRecord({ scopes: ["read"] });
+    mockLookup(authorizedAs(makeApiKeyRecord({ scopes: ["read"] })));
 
-    mockWithDb
-      .mockImplementationOnce((callback: (db: unknown) => unknown) => {
-        const mockDb = {
-          apiKey: { findFirst: vi.fn().mockResolvedValue(record) },
-        };
-        return callback(mockDb);
-      })
-      .mockImplementationOnce((callback: (db: unknown) => unknown) => {
-        const mockDb = {
-          apiKey: { update: vi.fn().mockResolvedValue({}) },
-        };
-        return callback(mockDb);
-      });
-
-    const result = await apiKeysService.verifyKey(plaintext);
+    const result = await apiKeysService.verifyKey("sk_live_readscopeonly");
 
     expect(result).toMatchObject({ scopes: ["read"] });
-  });
-
-  it("queries with revokedAt: null and expiresAt null-or-future guard", async () => {
-    const plaintext = "sk_live_expirycheckkey";
-    let capturedWhere: Record<string, unknown> | undefined;
-
-    mockWithDb.mockImplementationOnce((callback: (db: unknown) => unknown) => {
-      const mockDb = {
-        apiKey: {
-          findFirst: vi.fn((args: { where: Record<string, unknown> }) => {
-            capturedWhere = args.where;
-            return Promise.resolve(null);
-          }),
-        },
-      };
-      return callback(mockDb);
-    });
-
-    await apiKeysService.verifyKey(plaintext);
-
-    expect(capturedWhere).toMatchObject({
-      revokedAt: null,
-      OR: [{ expiresAt: null }, { expiresAt: { gt: expect.any(Date) } }],
-    });
   });
 });

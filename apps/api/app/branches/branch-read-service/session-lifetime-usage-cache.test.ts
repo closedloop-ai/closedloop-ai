@@ -7,10 +7,6 @@ import type { SessionBranchIdentityEvidence } from "./session-usage-window";
 
 type CacheReadInput = Parameters<typeof readCachedBranchLifetimeUsage>[0];
 
-/**
- * One entry per term of `lifetimeUsageCacheKey`. Each override changes that
- * term and nothing else relative to {@link cacheKeyBaseInput}.
- */
 const CACHE_KEY_TERM_VARIANTS: {
   term: string;
   override: Partial<Omit<CacheReadInput, "read">>;
@@ -163,8 +159,6 @@ describe("readCachedBranchLifetimeUsage", () => {
       await readCachedBranchLifetimeUsage(variant);
       expect(read).toHaveBeenCalledTimes(2);
 
-      // Replaying both inputs reads nothing new, so each call above was
-      // cache-eligible and the second read came from the key term alone.
       await readCachedBranchLifetimeUsage(base);
       await readCachedBranchLifetimeUsage(variant);
       expect(read).toHaveBeenCalledTimes(2);
@@ -198,8 +192,6 @@ describe("readCachedBranchLifetimeUsage", () => {
       read,
     });
 
-    // The failed slot must not linger as a cached rejection: a second request
-    // for the identical key issues a fresh read rather than reusing it.
     expect(read).toHaveBeenCalledTimes(2);
   });
 
@@ -271,8 +263,6 @@ describe("readCachedBranchLifetimeUsage", () => {
       read,
     });
 
-    // Only the rejected identity slot needed a retry; the sibling
-    // non-identity slot for the SAME key must still be served from cache.
     expect(read).toHaveBeenCalledTimes(2);
   });
 
@@ -294,8 +284,6 @@ describe("readCachedBranchLifetimeUsage", () => {
       needsIdentityEvidence: false,
       read,
     });
-    // The entry is gone from the cache before the read below rejects, so the
-    // rejection handler must not throw trying to mutate a missing entry.
     clearBranchLifetimeUsageCacheForTests();
     reject(new Error("read failed"));
 
@@ -328,8 +316,6 @@ describe("readCachedBranchLifetimeUsage", () => {
       read,
     });
 
-    // Past the 5s TTL, the settled slot must be pruned and the whole
-    // now-empty entry removed rather than reused stale.
     expect(read).toHaveBeenCalledTimes(2);
   });
 
@@ -392,8 +378,6 @@ describe("readCachedBranchLifetimeUsage", () => {
       read,
     });
 
-    // The 33rd insert pushed the cache one over its 32-entry cap, so the
-    // FIRST (oldest) scope key must have been evicted and re-read.
     expect(read.mock.calls.length).toBe(callsAfterFill + 1);
     const callsAfterOldestReplay = read.mock.calls.length;
 
@@ -407,10 +391,6 @@ describe("readCachedBranchLifetimeUsage", () => {
       read,
     });
 
-    // The most recently inserted scope key is still served from cache, so
-    // this replay must not trigger another read — asserted separately from
-    // the oldest-key replay above so a newest-first (or any non-oldest)
-    // eviction order cannot pass by netting the same combined total.
     expect(read.mock.calls.length).toBe(callsAfterOldestReplay);
   });
 
@@ -420,8 +400,6 @@ describe("readCachedBranchLifetimeUsage", () => {
     await readCachedBranchLifetimeUsage({
       organizationId: "org-1",
       branchIds: largeBranchIds(),
-      // Only pins that two windows omitting endDate collide. That endDate is
-      // a key term at all is pinned by the per-term separation cases.
       dateWindow: {
         cacheScopeKey: "sample-start-only",
         startDate: new Date("2026-08-17T00:00:00.000Z"),
@@ -453,8 +431,6 @@ describe("readCachedBranchLifetimeUsage", () => {
     await readCachedBranchLifetimeUsage({
       organizationId: "org-1",
       branchIds: largeBranchIds(),
-      // Only pins that two windows omitting startDate collide. That startDate
-      // is a key term at all is pinned by the per-term separation cases.
       dateWindow: {
         cacheScopeKey: "sample-end-only",
         endDate: new Date("2026-08-23T23:59:59.999Z"),

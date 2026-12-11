@@ -17,19 +17,21 @@ import {
   ARTIFACT_STATUS_DETAIL_LABELS,
   ARTIFACT_STATUS_DISPLAY_LABELS,
 } from "@repo/api/src/types/artifact-status-display";
-import { statusDisplayRank } from "@repo/api/src/types/artifact-status-display-order";
+import { documentStatusFacetKeys } from "@repo/api/src/types/artifact-status-keys";
+import { artifactStatusLabelRankOrNull } from "@repo/api/src/types/artifact-status-label-order";
 import {
   artifactStatusRootRank,
   artifactStatusRootRankOrNull,
 } from "@repo/api/src/types/artifact-status-rank";
-import { BranchStatus } from "@repo/api/src/types/branch";
-import { branchStatusRank } from "@repo/api/src/types/branch-status-order";
+import { BranchStatus, isBranchStatus } from "@repo/api/src/types/branch";
 import { SESSION_STATUS } from "@repo/api/src/types/session-status";
-import { sessionStatusRank } from "@repo/api/src/types/session-status-rank";
-import { artifactStatusFacet } from "@repo/app/shared/lib/artifact-status-adapter";
+import {
+  artifactStatusFacet,
+  branchPullRequestStatusFacet,
+} from "@repo/app/shared/lib/artifact-status-adapter";
+import { artifactStatusDetailBelongsTo } from "@repo/app/shared/lib/artifact-status-appearance";
 import type { ArtifactStatusFacet } from "@repo/app/shared/lib/artifact-status-view-contract";
 
-/** Artifact kinds represented by the mock-only Generic Artifact preview. */
 export const GenericArtifactKind = {
   Agent: "Agent",
   Branch: "Branch",
@@ -42,7 +44,6 @@ export const GenericArtifactKind = {
 export type GenericArtifactKind =
   (typeof GenericArtifactKind)[keyof typeof GenericArtifactKind];
 
-/** The preserved fixture spellings. Their semantics come only from the adapter below. */
 export const GenericArtifactStatus = {
   Active: "Active",
   Approved: "Approved",
@@ -75,7 +76,6 @@ type StatusProfile = Readonly<{
   vocabulary: ArtifactStatusVocabularyType;
 }>;
 
-/** Fold one fixture row through the same canonical table production consumers use. */
 export function genericArtifactStatusFacet(
   source: GenericArtifactStatusSource
 ): ArtifactStatusFacet {
@@ -87,12 +87,18 @@ export function genericArtifactStatusFacet(
       vocabulary: profile.vocabulary,
     };
   }
+  if (
+    source.kind === GenericArtifactKind.Branch &&
+    source.statusRaw !== undefined &&
+    !isBranchStatus(source.statusRaw)
+  ) {
+    return branchPullRequestStatusFacet(source.statusRaw);
+  }
   const raw =
     source.statusRaw ?? profile.aliases[source.status] ?? source.status;
   return artifactStatusFacet(profile.vocabulary, raw);
 }
 
-/** Exact root/detail identity used by filters and saved-view state. */
 export function genericArtifactStatusKey(
   source: GenericArtifactStatusSource
 ): string {
@@ -100,7 +106,6 @@ export function genericArtifactStatusKey(
   return normalized.detail ?? normalized.root;
 }
 
-/** Human label for a root or namespaced detail key stored in view state. */
 export function genericArtifactStatusKeyLabel(key: string): string {
   const legacyStatus = legacyGenericArtifactStatusFromKey(key);
   if (legacyStatus !== null) {
@@ -119,7 +124,6 @@ export function genericArtifactStatusKeyLabel(key: string): string {
   return ARTIFACT_STATUS_DISPLAY_LABELS.unknown;
 }
 
-/** Admit canonical keys plus namespaced exact aliases restored from old URLs. */
 export function isGenericArtifactStatusKey(key: string): boolean {
   return (
     GENERIC_ARTIFACT_STATUS_KEYS.has(key) ||
@@ -127,7 +131,6 @@ export function isGenericArtifactStatusKey(key: string): boolean {
   );
 }
 
-/** Preserve an old fixture-word URL as an exact namespaced compatibility key. */
 export function genericArtifactStatusRouteKey(value: string): string | null {
   if (isGenericArtifactStatusKey(value)) {
     return value;
@@ -137,14 +140,12 @@ export function genericArtifactStatusRouteKey(value: string): string | null {
     : null;
 }
 
-/** Root identity used by groups and board lanes. */
 export function genericArtifactStatusRoot(
   source: GenericArtifactStatusSource
 ): string {
   return genericArtifactStatusFacet(source).normalized.root;
 }
 
-/** Semantic root order, never localized-label order. */
 export function genericArtifactStatusRank(
   source: GenericArtifactStatusSource
 ): number | null {
@@ -153,7 +154,18 @@ export function genericArtifactStatusRank(
   );
 }
 
-/** Root-only, detail, and legacy compatibility selections are all exact. */
+export function genericArtifactStatusLabelRank(
+  source: GenericArtifactStatusSource
+): number | null {
+  const { normalized, vocabulary } = genericArtifactStatusFacet(source);
+  const detail =
+    normalized.detail != null &&
+    artifactStatusDetailBelongsTo(normalized.detail, vocabulary)
+      ? normalized.detail
+      : undefined;
+  return artifactStatusLabelRankOrNull({ root: normalized.root, detail });
+}
+
 export function genericArtifactStatusMatchesKey(
   source: GenericArtifactStatusSource,
   key: string
@@ -163,12 +175,14 @@ export function genericArtifactStatusMatchesKey(
     return source.status === legacyStatus;
   }
   const normalized = genericArtifactStatusFacet(source).normalized;
+  if (source.kind === GenericArtifactKind.Document) {
+    return documentStatusFacetKeys(normalized).includes(key);
+  }
   return normalized.detail
     ? key === normalized.detail
     : key === normalized.root;
 }
 
-/** Multiple status selections are an OR over exact roots/details. */
 export function genericArtifactStatusMatchesAny(
   source: GenericArtifactStatusSource,
   keys: readonly string[]
@@ -179,14 +193,12 @@ export function genericArtifactStatusMatchesAny(
   );
 }
 
-/** Kind-valid fixture options, with duplicate aliases removed at the profile boundary. */
 export function genericArtifactStatusOptions(
   kind: GenericArtifactKind
 ): readonly GenericArtifactStatus[] {
   return GENERIC_ARTIFACT_STATUS_PROFILES[kind].options;
 }
 
-/** The five root facets used by mixed board lanes. */
 export function genericArtifactRootFacets(
   representedKinds: readonly GenericArtifactKind[]
 ): ArtifactStatusFacet[] {
@@ -212,7 +224,6 @@ export function genericArtifactRootFacets(
   );
 }
 
-/** One root-only facet for a mixed board/group heading. */
 export function genericArtifactRootFacet(
   root: string,
   representedKinds: readonly GenericArtifactKind[] = Object.values(
@@ -234,7 +245,6 @@ export function genericArtifactRootFacet(
   );
 }
 
-/** Resolve a stored exact filter key back to a canonical facet. */
 export function genericArtifactFacetForKey(
   representedKinds: readonly GenericArtifactKind[],
   key: string
@@ -254,7 +264,6 @@ export function genericArtifactFacetForKey(
   return null;
 }
 
-/** Ordered filter values: each root immediately followed by its exact details. */
 export function genericArtifactFilterKeys(
   representedKinds: readonly GenericArtifactKind[],
   includeUnknown = false
@@ -283,7 +292,6 @@ export function genericArtifactFilterKeys(
   return ordered;
 }
 
-/** Map a canonical editor target back to the fixture alias stored by the preview. */
 export function genericArtifactStatusFromRaw(
   kind: GenericArtifactKind,
   raw: string
@@ -294,7 +302,6 @@ export function genericArtifactStatusFromRaw(
   );
 }
 
-/** Resolve a root move without erasing an existing detail or inventing one. */
 export function genericArtifactStatusForRoot(
   source: GenericArtifactStatusSource,
   root: string
@@ -314,7 +321,6 @@ export function genericArtifactStatusForRoot(
   );
 }
 
-/** Kind-valid default used when creation starts from a root rather than a row. */
 export function genericArtifactStatusDefaultForRoot(
   kind: GenericArtifactKind,
   root: string
@@ -329,7 +335,6 @@ export function genericArtifactStatusDefaultForRoot(
   );
 }
 
-/** Fixture alias for an exact root/detail key restored from filters or views. */
 export function genericArtifactStatusForKey(
   kind: GenericArtifactKind,
   key: string
@@ -341,7 +346,6 @@ export function genericArtifactStatusForKey(
   );
 }
 
-/** Resolve only an exact raw target; a parent cannot imply a document detail. */
 export function genericArtifactStatusForSelection(
   source: GenericArtifactStatusSource,
   key: string
@@ -351,7 +355,6 @@ export function genericArtifactStatusForSelection(
     : null;
 }
 
-/** Canonical bulk options shared by every selected editable vocabulary. */
 export function genericArtifactCompatibleStatusOptions(
   sources: readonly GenericArtifactStatusSource[]
 ): readonly Readonly<{ facet: ArtifactStatusFacet; key: string }>[] {
@@ -375,7 +378,6 @@ export function genericArtifactCompatibleStatusOptions(
   });
 }
 
-/** Per-row editability and canonical targets for the preview's champion editor. */
 export function genericArtifactStatusCapability(
   source: GenericArtifactStatusSource
 ): ArtifactStatusCapability {
@@ -405,7 +407,6 @@ export function genericArtifactStatusCapability(
   };
 }
 
-/** Current raw evidence for a fixture row, including provider-derived overrides. */
 export function genericArtifactStatusRaw(
   source: GenericArtifactStatusSource
 ): string | null {
@@ -607,39 +608,10 @@ const GENERIC_ARTIFACT_ROOT_DEFAULTS: Readonly<
   [GenericArtifactKind.Session]: Object.freeze({}),
 });
 
-/** Canonical display copy for one fixture alias or exact raw value. */
 export function genericArtifactStatusLabel(
   source: GenericArtifactStatusSource
 ): string {
   return genericArtifactStatusKeyLabel(genericArtifactStatusKey(source));
-}
-
-/** Canonical per-vocabulary order beneath a shared normalized root. */
-export function genericArtifactStatusRawRank(
-  source: GenericArtifactStatusSource
-): number | null {
-  const facet = genericArtifactStatusFacet(source);
-  const raw = genericArtifactStatusRaw(source);
-  if (facet.normalized === UNKNOWN_ARTIFACT_STATUS || raw === null) {
-    return null;
-  }
-  switch (facet.vocabulary) {
-    case ArtifactStatusVocabulary.Branch:
-      return branchStatusRank(raw);
-    case ArtifactStatusVocabulary.Document:
-    case ArtifactStatusVocabulary.Issue:
-      return statusDisplayRank(raw);
-    case ArtifactStatusVocabulary.Session:
-      return sessionStatusRank(raw);
-    case ArtifactStatusVocabulary.Project:
-      return null;
-    default:
-      return assertNeverArtifactStatusVocabulary(facet.vocabulary);
-  }
-}
-
-function assertNeverArtifactStatusVocabulary(value: never): never {
-  throw new Error(`Unhandled artifact status vocabulary: ${value}`);
 }
 
 function legacyGenericArtifactStatusFromKey(

@@ -1,4 +1,11 @@
 import { TraceCommentKind } from "@repo/api/src/types/comment";
+import {
+  COMMENT_BUTTON_NAME_RE,
+  sayItem,
+  selectRenderedText,
+} from "@repo/app/shared/components/session-trace/__tests__/trace-test-helpers";
+import { ParsingBugFlagProvider } from "@repo/app/shared/components/session-trace/parsing-bug-flag-provider";
+import type { TraceCommentDraft } from "@repo/app/shared/components/session-trace/trace-comments";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
@@ -11,21 +18,8 @@ import {
   type Mock,
   vi,
 } from "vitest";
-import { ParsingBugFlagProvider } from "../../../data-source/parsing-bug-flag-provider";
-import { SessionTrace } from "../session-trace";
-import type { TraceCommentDraft } from "../trace-comments";
-import {
-  COMMENT_BUTTON_NAME_RE,
-  sayItem,
-  selectRenderedText,
-} from "./session-trace-test-helpers";
+import { SessionDetailTrace } from "../session-detail-trace";
 
-// FEA-4171: the trace composer carries an optional parsing/data-bug flag that
-// feeds the golden-dataset CANDIDATE pipeline. The inline composer renders the
-// org-member @-mention picker, so stub `useOrganizationUsers` like the sibling
-// SessionTrace suite does.
-// FEA-4347: the flag is staff-only — `ParsingBugFlagProvider` injects the
-// per-surface staff signal, defaulting to hidden when no provider is mounted.
 const mockUseOrganizationUsers = vi.fn();
 vi.mock("@repo/app/users/hooks/use-users", () => ({
   useOrganizationUsers: (options?: { enabled?: boolean }) =>
@@ -42,16 +36,13 @@ afterEach(() => {
   cleanup();
 });
 
-// Renders SessionTrace, opening the composer on a selected passage. `canFlag`
-// controls the injected staff signal; `undefined` mounts NO provider so the
-// context default (customer / un-updated caller) applies.
 async function openComposer(
   onSubmitTraceComment: Mock<(draft: TraceCommentDraft) => void>,
   canFlag: boolean | undefined
 ): Promise<{ user: ReturnType<typeof userEvent.setup> }> {
   const user = userEvent.setup();
   const trace = (
-    <SessionTrace
+    <SessionDetailTrace
       items={[sayItem(3, "Select this exact passage for review.")]}
       onSubmitTraceComment={onSubmitTraceComment}
     />

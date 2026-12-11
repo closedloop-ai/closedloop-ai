@@ -62,10 +62,6 @@ const SELECTOR = {
 };
 const RESET_PATH = `${GRID_PREFERENCES_ROUTE}?${new URLSearchParams(SELECTOR)}`;
 
-/**
- * ISS-12552: an API-key grid preference write records a
- * settings receipt in the write's own transaction.
- */
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 grid preference receipts",
   () => {
@@ -147,11 +143,6 @@ describe.skipIf(!keys().DATABASE_URL)(
   }
 );
 
-/**
- * ISS-12552: flag-off behavior equals main for grid preference writes. With
- * `attribution-evidence-policy` off, or for a session caller, the statement
- * and any conflict read run outside a transaction.
- */
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 grid preference writes match main with attribution evidence off",
   () => {

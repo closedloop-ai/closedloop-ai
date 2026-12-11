@@ -1,165 +1,139 @@
-/**
- * ISS-12552: one session's usage and cost allocated across
- * the artifacts it wrote and the branches it implemented, by the shared
- * kernel, before any listing filter (AC-020). Computed on read, never stored.
- *
- * Tokens are allocated for every event and cost only for events with a stored
- * cost; unpriced tokens and the gap between the allocated cost and the
- * session's own stored cost are reported as coverage, never folded into the
- * shares (PRD-800; Daveth Oakhurst, 2026-10-20). A reconciliation
- * failure (a duplicate source event, a source usage two of the owner's
- * sessions that started together both hold, proven usage above the measured
- * total, an impossible price) is logged naming the session and bucket and
- * returned as the failure, never as a number. Callers in this PR are the comparison report and
- * the golden Layer 3 and Layer 5 tests; card adoption is follow-up work.
- */
 import { AttributionRelationshipKind } from "@repo/api/src/types/attribution-evidence";
 import { Result } from "@repo/api/src/types/result";
-import { withDb } from "@repo/database";
+import { Prisma, withDb } from "@repo/database";
+import type {
+  AssociationSegment,
+  PricedAllocation,
+} from "@repo/lib/allocation/allocation-contract";
 import {
   type Allocation,
-  allocateUsage,
   type ReconciliationFailure,
   ReconciliationFailureKind,
-} from "@repo/lib/allocation/allocate-usage";
-import {
-  type PricedAllocation,
-  priceAllocation,
-} from "@repo/lib/allocation/price-allocation";
+} from "@repo/lib/allocation/allocation-contract";
 import {
   type AllocationEvidence,
   branchRecipientsByName,
   recipientsAndOperations,
-  usageObservations,
-  withoutUsageOwnedElsewhere,
 } from "@repo/lib/attribution/allocation-inputs";
-import {
-  type AssociationSegment,
-  associateUsage,
-  type UsageProof,
-} from "@repo/lib/attribution/associate-usage";
 import { emitTelemetryMetric } from "@repo/observability/telemetry/metrics";
-import {
-  type AllocationTokenEvent,
-  allocationPriceKey,
-  categoryPricer,
-  MICROS_PER_USD,
-  sessionTotalMicros,
-  uniformRateUsage,
-  unpricedTokens,
-} from "./session-allocation-inputs";
-import { readUsageOwnedElsewhere } from "./session-allocation-owned-usage";
+import { mapWithDbConcurrency } from "@/lib/db-fanout";
+import { getPrismaRawQuerySqlState } from "@/lib/db-utils";
+import { receiptBoundEvidenceSql } from "../evidence-provenance";
+import type { AllocationDayShare } from "./session-allocation-buckets";
+import { logicalSessionCopies } from "./session-allocation-copies";
+import { MICROS_PER_USD } from "./session-allocation-inputs";
 import {
   canonicalPullRequestRefs,
   pullRequestRefKey,
 } from "./session-allocation-pull-requests";
+import {
+  runSessionAllocationSql,
+  SessionAllocationBudgetExhaustedError,
+  type SessionAllocationSqlOutput,
+  SessionAllocationStatementTimeoutError,
+} from "./session-allocation-sql";
+import type { SessionAllocationInputs } from "./session-allocation-statement";
 
 export const ALLOCATION_RECONCILIATION_FAILED_METRIC =
   "agent_sessions.attribution.allocation_reconciliation_failed";
 
-/** Rows per token-event page; the read follows pages to the end. */
-const TOKEN_EVENT_PAGE_SIZE = 5000;
 const PULL_REQUEST_REF_RE = /^(.+)#(\d+)$/;
 const SLUG_REF_RE = /^[A-Z]+-\d+$/;
 
 export type SessionUsageAllocation = {
   allocation: Allocation;
-  /** Null, never zero, when no event has a stored cost. */
   priced: PricedAllocation | null;
-  proofs: UsageProof[];
   coverage: SessionAllocationCoverage;
+  unitCount: number;
+  sourceEventWindow: { earliest: Date | null; latest: Date | null };
+  dayShares: AllocationDayShare[];
+  evidenceVersion: number | null;
 };
 
 export type SessionAllocationCoverage = {
-  /** Tokens allocated with no cost, from events with no stored cost. */
   unpricedTokens: number;
-  /**
-   * Events with a stored cost whose model the engine cannot price per
-   * category, which the pricer prices at a per-model uniform rate.
-   */
-  uniformRate: { tokens: number; micros: number };
-  /**
-   * The allocated per-event cost in micro-dollars, the contract's
-   * `allocatedCostMicros`; null, never zero, when no event is priced.
-   */
   allocatedCostMicros: number | null;
-  /**
-   * `session_detail.estimated_cost` minus the allocated per-event cost, in
-   * micro-dollars; null when either is unknown.
-   */
   sessionCostGapMicros: number | null;
 };
 
-export async function allocateSessionUsage(input: {
-  organizationId: string;
-  agentSessionId: string;
-}): Promise<Result<SessionUsageAllocation, ReconciliationFailure>> {
-  const [storedEvents, evidence, segments] = await Promise.all([
-    readTokenEvents(input),
-    readEvidence(input),
-    readSegments(input),
-  ]);
-  const elsewhere = await readUsageOwnedElsewhere(input, storedEvents);
-  const [ambiguousSource] = [...elsewhere.ambiguous].sort();
-  if (ambiguousSource !== undefined) {
-    return reportFailure(input, {
-      kind: ReconciliationFailureKind.AmbiguousSource,
-      sourceKey: ambiguousSource,
-    });
-  }
-  const events = withoutUsageOwnedElsewhere(storedEvents, elsewhere.owned);
-  const invalidPrice = invalidEventPrice(events);
-  if (invalidPrice) {
-    return reportFailure(input, invalidPrice);
-  }
-  const { recipients, operations } = recipientsAndOperations(evidence);
-  const recipientSet = new Set(recipients);
-  const workItemRecipients = await resolveWorkItemRefs(
-    input.organizationId,
-    segments,
-    evidence,
-    recipientSet
+export type AllocationWindow = { start?: Date; end?: Date };
+
+export type WindowAllocation = Result<
+  SessionUsageAllocation,
+  ReconciliationFailure
+>;
+
+export async function allocateSessionUsage(
+  input: {
+    organizationId: string;
+    agentSessionId: string;
+  },
+  statementDeadline?: number
+): Promise<Result<SessionUsageAllocation, ReconciliationFailure>> {
+  const allocated = await allocateSessionUsageWindows(
+    input,
+    [{}],
+    statementDeadline
   );
-  const units = usageObservations(events, allocationPriceKey);
-  const proofs = associateUsage({
-    units,
-    segments,
-    operations,
-    workItemRecipients,
-  });
-  const allocation = allocateUsage({ units, recipients, provenBy: proofs });
-  if (!allocation.ok) {
-    return reportFailure(input, allocation.error);
+  return allocated.ok ? allocated.value[0] : allocated;
+}
+
+export async function allocateSessionUsageWindows(
+  input: { organizationId: string; agentSessionId: string },
+  windows: readonly AllocationWindow[],
+  statementDeadline?: number
+): Promise<Result<WindowAllocation[], ReconciliationFailure>> {
+  const { inputs, storedMicros, evidenceVersion } =
+    await readSessionAllocationInputs(input, earliestStart(windows));
+  const allocated = await mapWithDbConcurrency(windows, (window) =>
+    runSessionAllocationSql(input, { ...inputs, window }, statementDeadline)
+  );
+  const ambiguous = allocated.find(
+    (result) =>
+      !result.ok &&
+      result.error.kind === ReconciliationFailureKind.AmbiguousSource
+  );
+  if (ambiguous && !ambiguous.ok) {
+    return reportFailure(input, ambiguous.error);
   }
-  const totalMicros = sessionTotalMicros(events);
-  const priced =
-    totalMicros === null
-      ? null
-      : priceAllocation(allocation.value, categoryPricer(events), totalMicros);
-  if (priced && !priced.ok) {
-    return reportFailure(input, priced.error);
+  return Result.ok(
+    allocated.map((result, index): WindowAllocation => {
+      if (!result.ok) {
+        return reportFailure(input, result.error);
+      }
+      return Result.ok(
+        windowAllocation(result.value, {
+          storedMicros,
+          evidenceVersion,
+          bounded: isBounded(windows[index] ?? {}),
+        })
+      );
+    })
+  );
+}
+
+function isBounded(window: AllocationWindow): boolean {
+  return window.start !== undefined || window.end !== undefined;
+}
+
+function earliestStart(windows: readonly AllocationWindow[]): Date | undefined {
+  let earliest: Date | undefined;
+  for (const { start } of windows) {
+    if (!start) {
+      return;
+    }
+    earliest = earliest && earliest < start ? earliest : start;
   }
-  const storedMicros = await readSessionCostMicros(input);
-  return Result.ok({
-    allocation: allocation.value,
-    priced: priced?.value ?? null,
-    proofs,
-    coverage: {
-      unpricedTokens: unpricedTokens(events),
-      uniformRate: uniformRateUsage(events),
-      allocatedCostMicros: totalMicros,
-      sessionCostGapMicros:
-        storedMicros === null || totalMicros === null
-          ? null
-          : storedMicros - totalMicros,
-    },
-  });
+  return earliest;
 }
 
 function reportFailure(
   session: { organizationId: string; agentSessionId: string },
   failure: ReconciliationFailure
 ): Result<never, ReconciliationFailure> {
+  if (recentlyEmitted(session, failure.kind)) {
+    return Result.err(failure);
+  }
   emitTelemetryMetric({
     metric: ALLOCATION_RECONCILIATION_FAILED_METRIC,
     level: "warn",
@@ -176,7 +150,30 @@ function reportFailure(
   return Result.err(failure);
 }
 
-/** The session's own stored cost in micro-dollars, or null. */
+function recentlyEmitted(
+  session: { organizationId: string; agentSessionId: string },
+  kind: ReconciliationFailureKind
+): boolean {
+  const now = Date.now();
+  const key = `${session.organizationId}|${session.agentSessionId}|${kind}`;
+  const emittedAt = emittedFailures.get(key);
+  if (emittedAt !== undefined && now - emittedAt < FAILURE_EMISSION_TTL_MS) {
+    return true;
+  }
+  if (emittedFailures.size >= FAILURE_EMISSION_MAX_KEYS) {
+    for (const [stale, at] of emittedFailures) {
+      if (now - at >= FAILURE_EMISSION_TTL_MS) {
+        emittedFailures.delete(stale);
+      }
+    }
+    if (emittedFailures.size >= FAILURE_EMISSION_MAX_KEYS) {
+      emittedFailures.clear();
+    }
+  }
+  emittedFailures.set(key, now);
+  return false;
+}
+
 async function readSessionCostMicros(session: {
   organizationId: string;
   agentSessionId: string;
@@ -195,84 +192,52 @@ async function readSessionCostMicros(session: {
     : null;
 }
 
-async function readTokenEvents(session: {
-  organizationId: string;
-  agentSessionId: string;
-}): Promise<AllocationTokenEvent[]> {
-  const events: AllocationTokenEvent[] = [];
-  let cursor: string | undefined;
-  for (;;) {
-    const page = await withDb((db) =>
-      db.agentSessionTokenEvent.findMany({
-        where: {
-          agentSessionId: session.agentSessionId,
-          session: { artifact: { organizationId: session.organizationId } },
-        },
-        orderBy: { id: "asc" },
-        take: TOKEN_EVENT_PAGE_SIZE,
-        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-        select: {
-          id: true,
-          externalEventId: true,
-          agentExternalId: true,
-          model: true,
-          inputTokens: true,
-          outputTokens: true,
-          cacheReadTokens: true,
-          cacheWriteTokens: true,
-          estimatedCost: true,
-          sourceIdentity: true,
-          eventCreatedAt: true,
-        },
-      })
-    );
-    events.push(...page);
-    cursor = page.at(-1)?.id;
-    if (page.length < TOKEN_EVENT_PAGE_SIZE) {
-      return events;
-    }
-  }
-}
-
-/**
- * The evidence of the logical session: this record and every copy of it (the
- * same owner, harness and external session id, synced from another compute
- * target). The request-to-receipt join reads it whole, so a receipt
- * one copy holds proves the usage the other copy holds; each usage is still
- * allocated once, to the copy that owns it. Only one copy's row holds a
- * receipt, so a write is never counted twice.
- */
 async function readEvidence(session: {
   organizationId: string;
   agentSessionId: string;
-}): Promise<AllocationEvidence[]> {
-  const sessionIds = await logicalSessionRecords(session);
-  return await withDb((db) =>
-    db.agentSessionOperationEvidence.findMany({
-      where: {
-        organizationId: session.organizationId,
-        agentSessionId: { in: sessionIds },
-        targetArtifactId: { not: null },
-        relationshipKind: {
-          in: [
-            AttributionRelationshipKind.Creation,
-            AttributionRelationshipKind.Revision,
-            AttributionRelationshipKind.Implementation,
-          ],
-        },
-      },
-      select: {
-        targetArtifactId: true,
-        relationshipKind: true,
-        agentId: true,
-        invokedAt: true,
-        effectiveAt: true,
-        receiptId: true,
-        anchors: true,
-      },
-    })
+}): Promise<VersionedAllocationEvidence[]> {
+  const copies = await logicalSessionCopies(session.organizationId, [
+    session.agentSessionId,
+  ]);
+  const sessionIds = copies.get(session.agentSessionId) ?? [
+    session.agentSessionId,
+  ];
+  return await withDb(
+    (db) => db.$queryRaw<VersionedAllocationEvidence[]>`
+      SELECT target_artifact_id AS "targetArtifactId",
+        relationship_kind AS "relationshipKind",
+        agent_id AS "agentId",
+        invoked_at AS "invokedAt",
+        effective_at AS "effectiveAt",
+        receipt_id AS "receiptId",
+        anchors,
+        extractor_version AS "extractorVersion"
+      FROM agent_session_operation_evidence
+      WHERE organization_id = ${session.organizationId}::uuid
+        AND agent_session_id = ANY(${sessionIds}::uuid[])
+        AND target_artifact_id IS NOT NULL
+        AND relationship_kind = ANY(${ALLOCATION_EVIDENCE_KINDS}::text[])
+        AND ${receiptBoundEvidenceSql()}
+    `
   );
 }
+
+function lowestExtractorVersion(
+  evidence: readonly VersionedAllocationEvidence[]
+): number | null {
+  let lowest: number | null = null;
+  for (const row of evidence) {
+    if (row.extractorVersion < EARLIEST_REAL_EXTRACTOR_VERSION) {
+      continue;
+    }
+    if (lowest === null || row.extractorVersion < lowest) {
+      lowest = row.extractorVersion;
+    }
+  }
+  return lowest;
+}
+
+const EARLIEST_REAL_EXTRACTOR_VERSION = 1;
 
 async function readSegments(session: {
   organizationId: string;
@@ -302,19 +267,18 @@ async function readSegments(session: {
   }));
 }
 
-/**
- * A segment's work item ref is a ClosedLoop slug, `owner/repo#number` for a
- * pull request (through its branch's canonical pull request), or a branch
- * name. Each resolves only to a recipient.
- */
 async function resolveWorkItemRefs(
   organizationId: string,
   segments: readonly AssociationSegment[],
   evidence: readonly AllocationEvidence[],
-  recipients: ReadonlySet<string>
+  recipients: ReadonlySet<string>,
+  requestedRefs: readonly string[] = []
 ): Promise<Map<string, string>> {
   const refs = [
-    ...new Set(segments.flatMap((segment) => segment.workItemRef ?? [])),
+    ...new Set([
+      ...segments.flatMap((segment) => segment.workItemRef ?? []),
+      ...requestedRefs,
+    ]),
   ];
   const slugs = refs.filter((ref) => SLUG_REF_RE.test(ref));
   const [artifacts, pullRequestRefs] = await Promise.all([
@@ -352,68 +316,154 @@ async function resolveWorkItemRefs(
   return resolved;
 }
 
-/**
- * A stored per-event cost that is negative or not finite is an impossible
- * price (PRD-800 'Allocation fails only for impossible values').
- * Checked per event, so it fails the allocation instead of netting against
- * the other events of its bucket.
- */
-function invalidEventPrice(
-  events: readonly AllocationTokenEvent[]
-): ReconciliationFailure | undefined {
-  const event = events.find(
-    ({ estimatedCost }) =>
-      estimatedCost !== null &&
-      !(estimatedCost.isFinite() && estimatedCost.greaterThanOrEqualTo(0))
+const FAILURE_EMISSION_TTL_MS = 15 * 60 * 1000;
+const FAILURE_EMISSION_MAX_KEYS = 10_000;
+const emittedFailures = new Map<string, number>();
+
+type VersionedAllocationEvidence = AllocationEvidence & {
+  extractorVersion: number;
+};
+
+export async function readSessionAllocationInputs(
+  input: { organizationId: string; agentSessionId: string },
+  readFrom: Date | undefined,
+  requestedRefs: readonly string[] = []
+): Promise<{
+  inputs: Omit<SessionAllocationInputs, "window">;
+  storedMicros: number | null;
+  evidenceVersion: number | null;
+}> {
+  const [evidence, segments] = await Promise.all([
+    readEvidence(input),
+    readSegments(input),
+  ]);
+  const { recipients, operations } = recipientsAndOperations(evidence);
+  const workItemRecipients = await resolveWorkItemRefs(
+    input.organizationId,
+    segments,
+    evidence,
+    new Set(recipients),
+    requestedRefs
   );
-  return event
-    ? {
-        kind: ReconciliationFailureKind.InvalidPrice,
-        sourceKey: `event:${event.externalEventId}`,
-        priceKey: event.model,
-      }
-    : undefined;
+  return {
+    inputs: {
+      segments,
+      operations,
+      workItemRecipients,
+      recipients,
+      readFrom,
+    },
+    storedMicros: await readSessionCostMicros(input),
+    evidenceVersion: lowestExtractorVersion(evidence),
+  };
 }
 
-/** This record and its copies; just this record when it has no owner. */
-async function logicalSessionRecords(session: {
-  organizationId: string;
-  agentSessionId: string;
-}): Promise<string[]> {
-  const own = await withDb((db) =>
-    db.sessionDetail.findFirst({
-      where: {
-        artifactId: session.agentSessionId,
-        artifact: { organizationId: session.organizationId },
-      },
-      select: {
-        harness: true,
-        externalSessionId: true,
-        artifact: { select: { createdById: true } },
-      },
-    })
-  );
-  const owner = own?.artifact.createdById;
-  if (!(own && owner)) {
-    return [session.agentSessionId];
+function windowAllocation(
+  value: SessionAllocationSqlOutput,
+  session: {
+    storedMicros: number | null;
+    evidenceVersion: number | null;
+    bounded: boolean;
   }
-  const copies = await withDb((db) =>
-    db.sessionDetail.findMany({
-      where: {
-        harness: own.harness,
-        externalSessionId: own.externalSessionId,
-        artifact: {
-          organizationId: session.organizationId,
-          createdById: owner,
-        },
-      },
-      select: { artifactId: true },
-    })
+): SessionUsageAllocation {
+  const { totalMicros, minAtMs, maxAtMs } = value;
+  return {
+    allocation: value.allocation,
+    priced: value.priced,
+    evidenceVersion: session.evidenceVersion,
+    unitCount: value.unitCount,
+    sourceEventWindow: {
+      earliest: minAtMs === null ? null : new Date(minAtMs),
+      latest: maxAtMs === null ? null : new Date(maxAtMs),
+    },
+    dayShares: value.dayShares,
+    coverage: {
+      unpricedTokens: value.unpricedTokens,
+      allocatedCostMicros: totalMicros,
+      sessionCostGapMicros:
+        session.storedMicros === null || totalMicros === null || session.bounded
+          ? null
+          : session.storedMicros - totalMicros,
+    },
+  };
+}
+
+const ALLOCATION_EVIDENCE_KINDS: readonly AttributionRelationshipKind[] = [
+  AttributionRelationshipKind.Creation,
+  AttributionRelationshipKind.Revision,
+  AttributionRelationshipKind.Implementation,
+];
+
+export async function allocateSessionUsageForWorkItem(
+  input: { organizationId: string; agentSessionId: string },
+  workItemRef: string,
+  window: Required<AllocationWindow>,
+  statementDeadline: number
+): Promise<
+  Result<
+    {
+      recipientArtifactId: string | null;
+      usage: SessionUsageAllocation | null;
+    },
+    ReconciliationFailure
+  >
+> {
+  const { inputs, storedMicros, evidenceVersion } =
+    await readBudgetedWorkItemInputs(
+      input,
+      window.start,
+      workItemRef,
+      statementDeadline
+    );
+  const recipientArtifactId = inputs.workItemRecipients.get(workItemRef);
+  if (!recipientArtifactId) {
+    return Result.ok({ recipientArtifactId: null, usage: null });
+  }
+  const result = await runSessionAllocationSql(
+    input,
+    { ...inputs, window, includeRecipientPricingCoverage: true },
+    statementDeadline
   );
-  return [
-    ...new Set([
-      session.agentSessionId,
-      ...copies.map((copy) => copy.artifactId),
-    ]),
-  ];
+  if (!result.ok) {
+    return reportFailure(input, result.error);
+  }
+  return Result.ok({
+    recipientArtifactId,
+    usage: windowAllocation(result.value, {
+      storedMicros,
+      evidenceVersion,
+      bounded: true,
+    }),
+  });
+}
+
+async function readBudgetedWorkItemInputs(
+  input: { organizationId: string; agentSessionId: string },
+  start: Date,
+  workItemRef: string,
+  deadline: number
+) {
+  const remaining = Math.floor(deadline - Date.now());
+  if (remaining < 1) {
+    throw new SessionAllocationBudgetExhaustedError(
+      "Mesh allocation input deadline passed"
+    );
+  }
+  try {
+    return await withDb.tx(
+      async (db) => {
+        await db.$executeRaw`SET LOCAL statement_timeout = ${Prisma.raw(String(remaining))}`;
+        return readSessionAllocationInputs(input, start, [workItemRef]);
+      },
+      { timeout: remaining, maxWait: Math.min(remaining, 5000) }
+    );
+  } catch (error) {
+    if (getPrismaRawQuerySqlState(error) === "57014") {
+      throw new SessionAllocationStatementTimeoutError(
+        "Mesh allocation inputs reached the deadline",
+        { cause: error }
+      );
+    }
+    throw error;
+  }
 }

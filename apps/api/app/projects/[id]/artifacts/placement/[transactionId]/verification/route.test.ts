@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 let mockAuthContext: import("@/lib/auth/with-auth").AuthContext;
 const mocks = vi.hoisted(() => ({
-  featureEnabled: vi.fn(),
   recover: vi.fn(),
   verify: vi.fn(),
 }));
@@ -15,9 +14,6 @@ vi.mock("@/lib/auth/with-any-auth", () => ({
 }));
 vi.mock("@/lib/identifier-utils", () => ({
   resolveProjectId: vi.fn(),
-}));
-vi.mock("@/lib/manual-artifact-ordering-feature", () => ({
-  isManualArtifactOrderingEnabled: mocks.featureEnabled,
 }));
 vi.mock(
   "@/app/documents/project-artifact-placement-verification-service",
@@ -76,23 +72,10 @@ function verificationResponse() {
 beforeEach(() => {
   vi.clearAllMocks();
   mockAuthContext = createTestAuthContext();
-  mocks.featureEnabled.mockResolvedValue(true);
   vi.mocked(resolveProjectId).mockResolvedValue(PROJECT_ID);
 });
 
 describe("project artifact placement verification route", () => {
-  it("hides verification when manual ordering is not enabled", async () => {
-    mocks.featureEnabled.mockResolvedValue(false);
-
-    const response = await GET(
-      createMockRequest({ method: "GET" }),
-      routeContext()
-    );
-
-    expect(response.status).toBe(Status.NotFound);
-    expect(mocks.verify).not.toHaveBeenCalled();
-  });
-
   it("verifies a receipt through the authenticated project scope", async () => {
     mocks.verify.mockResolvedValue(Result.ok(verificationResponse()));
 

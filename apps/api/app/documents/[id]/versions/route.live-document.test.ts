@@ -1,38 +1,40 @@
-/**
- * PLN-2190 T-4.3: every publish path runs the real `resetDocumentRoom`, which
- * seeds the doc-sync document and then signals, below the route. Only the
- * transports at its edges (Liveblocks, the doc-sync client, `emitSignal`) are
- * mocked.
- */
 import type { DocumentDetail } from "@repo/api/src/types/document";
 import { DocumentType } from "@repo/api/src/types/document";
 import { ChannelKind } from "@repo/realtime-contract/channels";
-import { generateDocumentRoomId } from "@repo/realtime-contract/document-room";
 import { DocumentVersionSignalType } from "@repo/realtime-contract/signals";
+import {
+  RealtimeCallFailure,
+  type RealtimeCallResult,
+} from "@repo/realtime-server/internal-client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createMockRequest,
   createMockRouteContext,
   createTestAuthContext,
 } from "@/__tests__/utils/auth-helpers";
+import { DocSyncDrainOutcome } from "@/app/doc-sync/outbox/drain-outcome";
 import type { AuthContext } from "@/lib/auth/with-auth";
 
 let mockAuthContext: AuthContext;
 const mockCreateNewVersion = vi.hoisted(() => vi.fn());
 const mockCreateNewVersionWithInlineImages = vi.hoisted(() => vi.fn());
-const mockSeedVersion = vi.hoisted(() => vi.fn());
+const mockDrainPublishLatestForArtifact = vi.hoisted(() => vi.fn());
 const mockEmitSignal = vi.hoisted(() => vi.fn());
+const mockRealtimePublish = vi.hoisted(() =>
+  vi.fn<() => Promise<RealtimeCallResult>>()
+);
 
-// ISS-12552: these cases record no operation receipt.
+vi.mock("@/app/documents/document-frozen-template-service", () => ({
+  documentFrozenTemplateService: {
+    isFrozenTemplateTarget: vi.fn(() => Promise.resolve(false)),
+  },
+}));
+
 vi.mock("@/lib/attribution-evidence-policy-feature", () => ({
   isAttributionEvidenceEnabledForOrganization: vi.fn(async () => false),
 }));
 vi.mock("@repo/observability/log", () => ({
   log: { error: vi.fn(), flush: vi.fn(async () => undefined), info: vi.fn() },
-}));
-
-vi.mock("@/app/documents/attachment-upload-feature", () => ({
-  isMcpAttachmentUploadEnabled: vi.fn(),
 }));
 
 vi.mock("@/lib/auth/with-any-auth", () => ({
@@ -55,19 +57,12 @@ vi.mock("../../document-version-service", () => ({
   },
 }));
 
-vi.mock("@/lib/liveblocks", () => ({
-  resetLiveblocksRoom: vi.fn(async () => ({ success: true })),
-  updateLiveblocksRoomMetadata: vi.fn(async () => ({ success: true })),
-  broadcastLiveblocksRoomEvent: vi.fn(async () => ({ success: true })),
-  createLiveblocksRoom: vi.fn(),
-  deleteLiveblocksRoom: vi.fn(),
+vi.mock("@/app/doc-sync/internal/publish-latest-drain", () => ({
+  drainPublishLatestForArtifact: mockDrainPublishLatestForArtifact,
 }));
 
-vi.mock("@/app/doc-sync/internal/internal-client", () => ({
-  docSyncInternalClient: () => ({ seedVersion: mockSeedVersion }),
-}));
-
-vi.mock("@repo/database", () => ({
+vi.mock("@repo/database", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   withDb: (fn: (db: unknown) => unknown) => fn({}),
 }));
 
@@ -75,11 +70,14 @@ vi.mock("@repo/realtime-server/emit-signal", () => ({
   emitSignal: mockEmitSignal,
 }));
 
+vi.mock("@/app/realtime/internal/server-client", () => ({
+  realtimeServerClient: () => ({ publish: mockRealtimePublish }),
+}));
+
 const { POST } = await import("./route");
 
 const ORG_ID = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
 const DOCUMENT_ID = "01a140d8-7298-7688-8841-0a3cc7d38719";
-const STORED_CONTENT = "# Stored\n\nsanitized body";
 
 function publishedDocument(): DocumentDetail {
   return {
@@ -88,7 +86,7 @@ function publishedDocument(): DocumentDetail {
     slug: "PLN-7",
     type: DocumentType.ImplementationPlan,
     latestVersion: 5,
-    latestVersionContent: STORED_CONTENT,
+    latestVersionContent: "# Stored",
   } as DocumentDetail;
 }
 
@@ -103,19 +101,25 @@ function publish(query: string) {
   );
 }
 
+const PUBLISHED_SIGNAL = [
+  expect.anything(),
+  `${ChannelKind.DocumentVersions}:${ORG_ID}:${DOCUMENT_ID}`,
+  { type: DocumentVersionSignalType.Published, data: { version: 5 } },
+];
+
 beforeEach(() => {
   vi.clearAllMocks();
   mockAuthContext = createTestAuthContext();
   mockCreateNewVersion.mockResolvedValue(publishedDocument());
-  mockSeedVersion.mockResolvedValue({
-    ok: true,
-    value: { applied: true, stale: false, updateBytes: 40 },
-  });
+  mockDrainPublishLatestForArtifact.mockResolvedValue(
+    DocSyncDrainOutcome.Drained
+  );
   mockEmitSignal.mockResolvedValue(undefined);
+  mockRealtimePublish.mockResolvedValue(NOT_CONFIGURED);
 });
 
 describe("POST /documents/:id/versions, live document", () => {
-  it("an API-key publish with no reset-room parameter (agent, MCP) seeds and signals", async () => {
+  it("an API-key publish with no reset-room parameter (agent, MCP) records its publish request, drains it and signals", async () => {
     mockAuthContext = createTestAuthContext({
       apiKeyScopes: ["write"],
       authMethod: "api_key",
@@ -124,18 +128,23 @@ describe("POST /documents/:id/versions, live document", () => {
     const response = await publish("");
 
     expect(response.status).toBe(200);
-    expect(mockSeedVersion).toHaveBeenCalledWith(
-      generateDocumentRoomId(ORG_ID, "PLN-7"),
-      { markdown: STORED_CONTENT, version: 5 }
+    expect(mockCreateNewVersion).toHaveBeenCalledWith(
+      DOCUMENT_ID,
+      mockAuthContext.user.organizationId,
+      mockAuthContext.user.id,
+      "request body",
+      undefined,
+      { publishLatest: true }
     );
-    expect(mockEmitSignal).toHaveBeenCalledWith(
-      expect.anything(),
-      `${ChannelKind.DocumentVersions}:${ORG_ID}:${DOCUMENT_ID}`,
-      { type: DocumentVersionSignalType.Published, data: { version: 5 } }
+    expect(mockDrainPublishLatestForArtifact).toHaveBeenCalledExactlyOnceWith(
+      DOCUMENT_ID
+    );
+    await vi.waitFor(() =>
+      expect(mockEmitSignal).toHaveBeenCalledWith(...PUBLISHED_SIGNAL)
     );
   });
 
-  it("an inline-image publish seeds the stored content, not the pre-sanitization body", async () => {
+  it("an inline-image publish records its publish request with the version too", async () => {
     mockCreateNewVersionWithInlineImages.mockResolvedValue({
       ok: true,
       value: {
@@ -166,18 +175,76 @@ describe("POST /documents/:id/versions, live document", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(mockCreateNewVersionWithInlineImages).toHaveBeenCalled();
-    expect(mockSeedVersion).toHaveBeenCalledWith(
-      generateDocumentRoomId(ORG_ID, "PLN-7"),
-      { markdown: STORED_CONTENT, version: 5 }
+    expect(mockCreateNewVersionWithInlineImages).toHaveBeenCalledWith(
+      DOCUMENT_ID,
+      mockAuthContext.user.organizationId,
+      mockAuthContext.user.id,
+      "body [[diagram]]",
+      expect.any(Array),
+      undefined,
+      { publishLatest: true }
+    );
+    expect(mockDrainPublishLatestForArtifact).toHaveBeenCalledExactlyOnceWith(
+      DOCUMENT_ID
     );
   });
 
-  it("reset-room=false (Save Version) neither seeds nor signals", async () => {
+  it("answers 2xx when the drain leaves the request for the cron (PLN-2245 D-4)", async () => {
+    mockDrainPublishLatestForArtifact.mockResolvedValue(
+      DocSyncDrainOutcome.Rescheduled
+    );
+
+    const response = await publish("");
+
+    expect(response.status).toBe(200);
+    await vi.waitFor(() =>
+      expect(mockEmitSignal).toHaveBeenCalledWith(...PUBLISHED_SIGNAL)
+    );
+  });
+
+  it("answers while the realtime publish is still pending, and signals after the response", async () => {
+    let finishPublish: () => void = () => undefined;
+    mockRealtimePublish.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishPublish = () =>
+          resolve({ ok: false, failure: RealtimeCallFailure.Unreachable });
+      })
+    );
+
+    let answered = false;
+    const responded = publish("").then((response) => {
+      answered = true;
+      return response;
+    });
+    await vi.waitFor(() => expect(answered).toBe(true));
+    expect(mockRealtimePublish).toHaveBeenCalledTimes(1);
+    expect(mockEmitSignal).not.toHaveBeenCalled();
+    finishPublish();
+
+    expect((await responded).status).toBe(200);
+    await vi.waitFor(() =>
+      expect(mockEmitSignal).toHaveBeenCalledWith(...PUBLISHED_SIGNAL)
+    );
+  });
+
+  it("reset-room=false (Save Version) records no publish request, and neither drains nor signals", async () => {
     const response = await publish("?reset-room=false");
 
     expect(response.status).toBe(200);
-    expect(mockSeedVersion).not.toHaveBeenCalled();
+    expect(mockCreateNewVersion).toHaveBeenCalledWith(
+      DOCUMENT_ID,
+      mockAuthContext.user.organizationId,
+      mockAuthContext.user.id,
+      "request body",
+      undefined,
+      { publishLatest: false }
+    );
+    expect(mockDrainPublishLatestForArtifact).not.toHaveBeenCalled();
     expect(mockEmitSignal).not.toHaveBeenCalled();
   });
 });
+
+const NOT_CONFIGURED: RealtimeCallResult = {
+  ok: false,
+  failure: RealtimeCallFailure.NotConfigured,
+};

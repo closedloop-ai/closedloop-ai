@@ -1,12 +1,3 @@
-/**
- * @file write-core-pull-requests-branch-preservation.test.ts
- * @description cr-11829 [P1]: a REFERENCED PR must not wipe a stored head ref.
- *
- * `persistNormalizedPullRequests` only receives a head branch for a PR the
- * session created. Once observed, that value is retained as evidence; repository
- * authority, not a name heuristic in this writer, decides product eligibility.
- */
-
 import assert from "node:assert/strict";
 import { SESSION_STATUS } from "@repo/api/src/types/session-status";
 import { test } from "vitest";
@@ -33,8 +24,6 @@ async function persistReference(
       issues: [],
     },
   });
-  // Empty created-head-branch map => this PR is REFERENCED, not created, so the
-  // writer passes branch_name = NULL.
   return await prisma.write((client) =>
     client.$transaction((tx) =>
       persistNormalizedPullRequests(
@@ -75,8 +64,6 @@ test("a referenced PR does not wipe a stored default-branch head ref", async () 
     await seedSession(store, "s-11829");
     assert.equal(await persistReference(prisma, "s-11829"), 1);
 
-    // A confirmed head ref that happens to BE a default branch — the case the
-    // dropped `enrichment_state = 'final'` arm used to protect.
     await store.query(
       "UPDATE artifacts SET branch_name = 'main' WHERE kind = 'pull_request'"
     );

@@ -22,19 +22,23 @@ import { clearSelection } from "./artifact-list-bulk-actions";
 
 type SelectionOptions = Readonly<{
   displayedArtifacts: readonly GenericArtifact[];
+  lookupArtifacts?: readonly GenericArtifact[];
+  listResultsRef?: RefObject<HTMLDivElement | null>;
   selectedArtifactIds: ReadonlySet<string>;
   selectionAnchorId: RefObject<string | null>;
   setSelectedArtifactIds: Dispatch<SetStateAction<Set<string>>>;
 }>;
 
-/** Bridges the shared grid's rendered-row selection contract to this list's state. */
 export function useArtifactListGridSelection({
   displayedArtifacts,
+  lookupArtifacts,
+  listResultsRef: callerListResultsRef,
   selectedArtifactIds,
   selectionAnchorId,
   setSelectedArtifactIds,
 }: SelectionOptions) {
-  const listResultsRef = useRef<HTMLDivElement>(null);
+  const ownListResultsRef = useRef<HTMLDivElement>(null);
+  const listResultsRef = callerListResultsRef ?? ownListResultsRef;
 
   const handleArtifactSelection = (
     artifact: GenericArtifact,
@@ -76,6 +80,16 @@ export function useArtifactListGridSelection({
       event,
       renderedRows.map((row) => row.id)
     );
+  const handleArtifactRowRangeDrag = (
+    artifact: GenericArtifact,
+    modifiers: GridSelectionModifiers,
+    renderedRows: readonly GenericArtifact[]
+  ) =>
+    handleArtifactSelection(
+      artifact,
+      modifiers,
+      renderedRows.map((row) => row.id)
+    );
   const toggleArtifactSelection = (artifact: GenericArtifact) => {
     setSelectedArtifactIds(
       (current) =>
@@ -108,9 +122,6 @@ export function useArtifactListGridSelection({
     [selectedArtifactIds, selectionAnchorId, setSelectedArtifactIds]
   );
 
-  // The grid owns bare Space and select-all. Shift+Space and Escape remain a
-  // host-scoped shortcut, after the focused cell and any entered control have
-  // had first refusal; only painted rows are eligible for the range.
   const handleSelectionKeyDown = (event: globalThis.KeyboardEvent) => {
     const results = listResultsRef.current;
     if (
@@ -137,7 +148,9 @@ export function useArtifactListGridSelection({
     }
     const artifactId =
       event.target.closest<HTMLElement>("[data-grid-row]")?.dataset.gridRowId;
-    const artifact = displayedArtifacts.find((row) => row.id === artifactId);
+    const artifact = (lookupArtifacts ?? displayedArtifacts).find(
+      (row) => row.id === artifactId
+    );
     if (!artifact) {
       return;
     }
@@ -155,17 +168,8 @@ export function useArtifactListGridSelection({
 
   return {
     handleArtifactRowClick,
-    handleArtifactRowRangeDrag: (
-      artifact: GenericArtifact,
-      modifiers: GridSelectionModifiers,
-      rows: readonly GenericArtifact[]
-    ) =>
-      handleArtifactSelection(
-        artifact,
-        modifiers,
-        rows.map((row) => row.id)
-      ),
     handleArtifactRowKeyboardNavigate,
+    handleArtifactRowRangeDrag,
     listResultsRef,
     reconcileSelection,
     selectAllVisibleArtifacts,

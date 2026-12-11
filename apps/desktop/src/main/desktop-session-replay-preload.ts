@@ -5,11 +5,6 @@ type IpcInvokeLike = {
   invoke: (channel: string, ...args: unknown[]) => Promise<unknown>;
 };
 
-/**
- * ISS-12257: the replay recording report, assembled here so
- * `preload-common.ts` gains one spread rather than a method body.
- * `test/desktop-session-replay-preload-hop.test.ts` covers the spread.
- */
 export function createDesktopSessionReplayDesktopApi(
   ipcRendererLike: IpcInvokeLike
 ): Required<DesktopSessionReplayBridge> {

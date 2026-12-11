@@ -17,21 +17,6 @@ import { cleanup, render } from "@testing-library/react";
 import { vi } from "vitest";
 import { WebHelpSurfaceHost } from "../components/help-surface-host";
 
-/**
- * ISS-10006 — the WEB half of the Help both-host contract, the runner
- * `packages/app/help/__tests__/help-both-host-contract.ts` was written owing.
- *
- * Until this file existed the contract had one runner, and its own docstring
- * said so: "web has no Help route to mount, so the honest state is 'no web
- * runner', not 'web is excused'." Web mounts one now, and this is the pass —
- * every case, no `divergence` entry. Help has no device-only capability, so
- * there is nothing for web to be excused from.
- *
- * ONLY THE TRANSPORT IS REPLACED. The three reads become `fetch` outcomes, and
- * every state below is then produced by the host's own wiring and the shipped
- * surface — which is the point: a mock of the source would prove the surface
- * renders a `DocsHelpSource`, a thing its own suite already proves.
- */
 const HTTP_NOT_FOUND = 404;
 const HTTP_UNAVAILABLE = 503;
 
@@ -56,14 +41,6 @@ function jsonResponse(body: unknown): Response {
   });
 }
 
-/**
- * The fixture, expressed as this host's transport rather than as its state.
- *
- * `available: false` is the NAV read failing, because that is the only thing web
- * has that answers "is there a readable corpus at all" — desktop asks
- * `status.available` over IPC, and web's equivalent is whether the deployment
- * could parse the pages it ships.
- */
 function installTransport(fixture: DocsHelpHostFixture): void {
   vi.stubGlobal("fetch", (input: RequestInfo | URL) => {
     const url = String(input);
@@ -78,11 +55,6 @@ function installTransport(fixture: DocsHelpHostFixture): void {
           new Response("nope", { status: HTTP_UNAVAILABLE })
         );
       }
-      // The fixture carries desktop's `getPage` RESULT — `{ kind, page }` — so
-      // it is unwrapped into web's wire shape here rather than the contract
-      // being reshaped around one host. `missing` is the 404 this host's route
-      // handler answers with; anything else is a 200 carrying the page, malformed
-      // payloads included, which is what the shared guard is there to refuse.
       const result = fixture.page as { kind?: string; page?: unknown } | null;
       if (result?.kind === "missing") {
         return Promise.resolve(
@@ -107,9 +79,6 @@ runBothHostContract<DocsHelpHostFixture>({
     cleanup();
     vi.unstubAllGlobals();
     installTransport(fixture);
-    // A FRESH client per case: the corpus is cached for the session in
-    // production, which is right there and wrong here — the second fixture would
-    // be answered from the first one's cache.
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });

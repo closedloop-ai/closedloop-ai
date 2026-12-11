@@ -1,12 +1,3 @@
-/**
- * @file catchup-cache.test.ts
- * @description Unit tests for the catchup cache, specifically verifying that
- * extraMtimeMs survives persist+reload (FEA-1459 Fix A).
- *
- * ISS-9838: the cache persists through an injected {@link IngestStorePort}
- * backed by SQLite rather than a JSON file, so these drive it through the
- * in-memory port fake and assert on the snapshot it wrote back.
- */
 import assert from "node:assert/strict";
 import {
   appendFileSync,
@@ -30,13 +21,6 @@ import {
   makeTempDir,
 } from "./normalized-session-test-utils.js";
 
-/**
- * The catchup-cache format version this suite expects to survive a reload.
- * Declared HERE, independently of the store's own `PERSIST_VERSION`, so the
- * discard test below fails if that constant is deleted or its comparison is
- * removed — a test that read its expectation from the constant it polices
- * could not.
- */
 const CATCHUP_PERSIST_VERSION = 2;
 
 afterEach(cleanupTempDirs);
@@ -45,11 +29,9 @@ test("catchup-cache: extraMtimeMs survives persist + reload", () => {
   const dir = makeTempDir("catchup-cache-test-");
   const store = createMemoryIngestStore();
 
-  // Create a fake source file to stat.
   const sourceFile = path.join(dir, "session.jsonl");
   writeFileSync(sourceFile, "content\n", "utf8");
 
-  // Phase 1: create cache, mark file seen with extraMtimeMs, flush.
   const cache1 = createCatchupCache({ store });
   const { stat } = cache1.isUnchanged(sourceFile);
   assert.ok(stat, "stat should be non-null for an existing file");
@@ -61,10 +43,8 @@ test("catchup-cache: extraMtimeMs survives persist + reload", () => {
     "the snapshot is stamped with the current format version"
   );
 
-  // Phase 2: reload from the persisted snapshot — extraMtimeMs is restored.
   const cache2 = createCatchupCache({ store });
 
-  // Same (mtime, size, extraMtime) → unchanged.
   const result = cache2.isUnchanged(sourceFile, 1_700_000_000_000);
   assert.equal(
     result.unchanged,
@@ -72,7 +52,6 @@ test("catchup-cache: extraMtimeMs survives persist + reload", () => {
     "identical extraMtimeMs should be unchanged after reload"
   );
 
-  // Newer extraMtime → changed (subagent file updated).
   const resultNewer = cache2.isUnchanged(sourceFile, 1_700_000_001_000);
   assert.equal(
     resultNewer.unchanged,
@@ -80,7 +59,6 @@ test("catchup-cache: extraMtimeMs survives persist + reload", () => {
     "newer extraMtimeMs should be detected as changed"
   );
 
-  // No extraMtime arg (non-subagent check) → unchanged (only mtime+size matter).
   const resultNoExtra = cache2.isUnchanged(sourceFile);
   assert.equal(
     resultNoExtra.unchanged,
@@ -89,20 +67,6 @@ test("catchup-cache: extraMtimeMs survives persist + reload", () => {
   );
 });
 
-/**
- * ISS-12036: the no-session mark survives persist + reload, and is scoped to the
- * bytes it was recorded against.
- *
- * Durability is the whole point. A Codex root rollout the burst classifier drops
- * is re-listed by the orphan self-heal on EVERY launch, so a mark that lived
- * only in memory would hold for one process and the loop would resume on the
- * next — which is the shape ISS-12036 measured, 48h of a backfill that never
- * drained.
- *
- * MUTATION: drop the `noSession` branch from `parseSeenEntry` and the reloaded
- * cache forgets the mark; drop it from `markSeenWith` and nothing is persisted
- * to forget.
- */
 test("catchup-cache: a no-session mark survives persist + reload and is keyed on the bytes", () => {
   const dir = makeTempDir("catchup-cache-no-session-");
   const store = createMemoryIngestStore();
@@ -124,7 +88,6 @@ test("catchup-cache: a no-session mark survives persist + reload and is keyed on
     "the mark is restored from the persisted snapshot"
   );
 
-  // The exit: changed bytes drop the mark with the entry it rode on.
   appendFileSync(sourceFile, "more\n", "utf8");
   assert.deepEqual(
     (({ unchanged, yieldedNoSession }) => ({ unchanged, yieldedNoSession }))(
@@ -134,20 +97,12 @@ test("catchup-cache: a no-session mark survives persist + reload and is keyed on
     "a changed transcript is offered again, with no mark to skip it"
   );
 
-  // Re-marking a source that NOW yields a session clears the mark, because the
-  // entry is rebuilt on every mark rather than merged into.
   const restat = cache2.isUnchanged(sourceFile).stat;
   assert.ok(restat);
   cache2.markSeenWith(sourceFile, restat);
   assert.equal(cache2.isUnchanged(sourceFile).yieldedNoSession, false);
 });
 
-/**
- * ISS-12036 (whitlockk review): the mark is also scoped to the collector's runtime
- * parse settings. Codex re-reads its burst thresholds on every parse, so a
- * raised record minimum can turn a dropped burst into a session with no change
- * to the file; the mark must stop skipping it then.
- */
 test("catchup-cache: a no-session mark lapses when the zero-session parse key changes", () => {
   const dir = makeTempDir("catchup-cache-no-session-key-");
   const store = createMemoryIngestStore();
@@ -206,21 +161,17 @@ test("catchup-cache: load without extraMtimeMs (absent in persisted data) works"
   const dir = makeTempDir("catchup-cache-test-");
   const store = createMemoryIngestStore();
 
-  // Create a fake source file.
   const sourceFile = path.join(dir, "session.jsonl");
   writeFileSync(sourceFile, "content\n", "utf8");
 
-  // Phase 1: mark seen WITHOUT extraMtimeMs.
   const cache1 = createCatchupCache({ store });
   cache1.markSeen(sourceFile);
   cache1.flush();
 
-  // Phase 2: reload — should work fine without extraMtimeMs.
   const cache2 = createCatchupCache({ store });
   const result = cache2.isUnchanged(sourceFile);
   assert.equal(result.unchanged, true, "basic mtime+size check still works");
 
-  // Passing extraMtime triggers the "newer than cached 0" check.
   const resultWithExtra = cache2.isUnchanged(sourceFile, 1);
   assert.equal(
     resultWithExtra.unchanged,
@@ -230,19 +181,12 @@ test("catchup-cache: load without extraMtimeMs (absent in persisted data) works"
 });
 
 test("catchup-cache: persisted cache from an older PERSIST_VERSION is discarded", () => {
-  // PR #1511 review (P1): a version-1 cache written by the pre-FEA-1459
-  // pipeline must not let unchanged historical transcripts skip the new
-  // dedup/subagent/token_events parsing — stale-version entries are dropped
-  // wholesale, forcing a one-time full reimport.
   const dir = makeTempDir("catchup-cache-test-");
   const store = createMemoryIngestStore();
 
   const sourceFile = path.join(dir, "session.jsonl");
   writeFileSync(sourceFile, "content\n", "utf8");
 
-  // Simulate a snapshot at another version that already knows this exact
-  // (mtime, size). ISS-9837 R3: the discard is WHOLE-STORE, so every entry goes
-  // regardless of its own shape.
   const seeded = createCatchupCache({ store });
   seeded.markSeen(sourceFile);
   seeded.flush();
@@ -253,8 +197,6 @@ test("catchup-cache: persisted cache from an older PERSIST_VERSION is discarded"
     entries: persisted.entries,
   });
 
-  // Reload: the older-version entries must be ignored — the file reads as
-  // changed.
   const reloaded = createCatchupCache({ store });
   assert.equal(reloaded.size(), 0, "stale-version entries are discarded");
   const result = reloaded.isUnchanged(sourceFile);
@@ -264,7 +206,6 @@ test("catchup-cache: persisted cache from an older PERSIST_VERSION is discarded"
     "file must be reparsed after a PERSIST_VERSION bump"
   );
 
-  // Current-version round-trip still works.
   reloaded.markSeen(sourceFile);
   reloaded.flush();
   const reloaded2 = createCatchupCache({ store });
@@ -276,9 +217,6 @@ test("catchup-cache: persisted cache from an older PERSIST_VERSION is discarded"
 });
 
 test("catchup-cache: a snapshot from a FUTURE version is discarded too", () => {
-  // ISS-9838: the discard is a version INEQUALITY, not "older than". A snapshot
-  // written by a newer build that rolled back must not be read with this
-  // build's entry semantics either.
   const dir = makeTempDir("catchup-cache-future-");
   const sourceFile = path.join(dir, "session.jsonl");
   writeFileSync(sourceFile, "content\n", "utf8");
@@ -471,12 +409,6 @@ test("codex collector reuses prepared rollout metadata for per-source hooks", as
 });
 
 test("codex rollout classification reads only the bounded first-line prefix, not the whole transcript", () => {
-  // Behavioral guard for the perf invariant that classification reads a bounded
-  // metadata prefix (the first session_meta line) rather than full-reading and
-  // splitting the entire transcript. The authoritative session_meta is line 1;
-  // a CONFLICTING session_meta is buried past the bounded prefix behind >64KiB
-  // of filler. A full-file read (readFileSync + split) would surface the decoy
-  // and corrupt the linkage; a bounded first-line read must never see it.
   const dir = makeTempDir("codex-bounded-read-");
   const rolloutId = "ffffffff-ffff-4fff-8fff-ffffffffffff";
   const realParent = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -500,8 +432,6 @@ test("codex rollout classification reads only the bounded first-line prefix, not
       },
     });
 
-  // Filler well beyond MAX_CODEX_META_PREFIX_BYTES (64KiB) so the decoy meta
-  // lands outside any bounded read.
   const filler =
     `${JSON.stringify({ type: "event", note: "x".repeat(512) })}\n`.repeat(300);
   writeFileSync(
@@ -526,11 +456,6 @@ test("codex rollout classification reads only the bounded first-line prefix, not
 });
 
 test("catchup-cache: with no store port the cache is memory-only and writes nothing", () => {
-  // The engine constructs a cache with no store port for sources that have no
-  // durable home to key off. That cache must still answer correctly for the
-  // life of the process AND must not invent a file on disk — a stray cache
-  // written next to a collector's data would be re-read as if it were the
-  // collector's own state.
   const dir = makeTempDir("catchup-cache-memory-");
   const sourceFile = path.join(dir, "session.jsonl");
   writeFileSync(sourceFile, "content\n", "utf8");
@@ -550,19 +475,12 @@ test("catchup-cache: with no store port the cache is memory-only and writes noth
     ["session.jsonl"],
     "flush() on a memory-only cache writes no file anywhere"
   );
-  // ...and because nothing was written, a restart re-parses rather than
-  // skipping: memory-only is honest about what it can promise.
   const rebuilt = createCatchupCache();
   assert.equal(rebuilt.size(), 0);
   assert.equal(rebuilt.isUnchanged(sourceFile).unchanged, false);
 });
 
 test("catchup-cache: a persisted entry that is not a (mtimeMs, size) pair is dropped, not trusted", () => {
-  // The persisted payload is foreign JSON by the time it is re-read (an older
-  // build, a hand-edit). An entry whose numbers are missing or are the wrong
-  // type cannot be compared against a stat, and letting one through would make
-  // `isUnchanged` answer from `undefined === stat.mtimeMs` — a silent SKIP of a
-  // file that was never actually imported.
   const dir = makeTempDir("catchup-cache-malformed-");
   const goodFile = path.join(dir, "good.jsonl");
   writeFileSync(goodFile, "content\n", "utf8");
@@ -583,9 +501,6 @@ test("catchup-cache: a persisted entry that is not a (mtimeMs, size) pair is dro
       "/missing-size.jsonl": { mtimeMs: 1 },
       "/string-mtime.jsonl": { mtimeMs: "1", size: 2 },
       "/null-entry.jsonl": null,
-      // A well-formed pair whose OPTIONAL extra mtime is unusable keeps the
-      // entry and drops only that field — the subagent check then reads as
-      // "no extra mtime seen" instead of discarding a valid stat pair.
       "/bad-extra.jsonl": { mtimeMs: 3, size: 4, extraMtimeMs: "nope" },
     },
   });
@@ -601,8 +516,6 @@ test("catchup-cache: a persisted entry that is not a (mtimeMs, size) pair is dro
     true,
     "the well-formed entry still skips its file"
   );
-  // Marking anything makes the cache dirty, so this flush rewrites the snapshot
-  // from the RESTORED set — the malformed entries must not come back out.
   cache.markSeen(goodFile);
   cache.flush();
   const reloaded = store.peek();
@@ -620,9 +533,6 @@ test("catchup-cache: a persisted entry that is not a (mtimeMs, size) pair is dro
 });
 
 test("catchup-cache: markSeen on a path that cannot be stat'd records nothing", () => {
-  // A file listed and then deleted before it is marked must not leave an entry
-  // behind: a fabricated (mtime, size) would let a LATER file at that same path
-  // be skipped as already-imported.
   const dir = makeTempDir("catchup-cache-unstattable-");
   const vanished = path.join(dir, "vanished.jsonl");
 
@@ -630,7 +540,6 @@ test("catchup-cache: markSeen on a path that cannot be stat'd records nothing", 
   assert.doesNotThrow(() => cache.markSeen(vanished));
   assert.equal(cache.size(), 0, "no entry is invented for an unreadable path");
 
-  // The file arrives later — it must still read as changed and be parsed.
   writeFileSync(vanished, "content\n", "utf8");
   assert.equal(cache.isUnchanged(vanished).unchanged, false);
 });
@@ -639,8 +548,6 @@ test("catchup-cache: a refusing store port degrades to memory-only instead of fa
   const dir = makeTempDir("catchup-cache-unwritable-");
   const sourceFile = path.join(dir, "session.jsonl");
   writeFileSync(sourceFile, "content\n", "utf8");
-  // ISS-9838: the port that used to be an unwritable path is now one that
-  // throws synchronously — the same un-stubbed failure on the persistence path.
   const store = createFailingIngestStore();
 
   const cache = createCatchupCache({ store });
@@ -650,11 +557,6 @@ test("catchup-cache: a refusing store port degrades to memory-only instead of fa
     "a failed persist must never fail the import tick"
   );
   assert.equal(store.attempts(), 1, "the write was attempted and refused");
-  // The reason swallowing is safe: the in-memory answer is unaffected, so this
-  // process keeps skipping unchanged files. NOTE (ISS-5302): `flush()` clears
-  // `dirty` BEFORE the write, so a later flush after the obstruction clears is
-  // a no-op and the entry never lands — deliberate per the "best-effort
-  // persistence" comment, and asserted here so a change to it is visible.
   assert.equal(cache.isUnchanged(sourceFile).unchanged, true);
   assert.equal(cache.size(), 1);
   cache.flush();

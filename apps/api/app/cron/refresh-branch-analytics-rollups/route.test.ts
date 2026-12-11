@@ -37,9 +37,6 @@ vi.mock("@repo/observability/log", () => ({
 import type { BranchAnalyticsRollupDueSummary } from "@/app/branches/branch-analytics-rollup-contract";
 import { GET, maxDuration } from "./route";
 
-// Typed, not a bare literal: this fixture IS the route's response body, so a
-// contract field added or renamed must fail typecheck here rather than let the
-// route keep asserting a shape it no longer returns.
 const refreshSummary: BranchAnalyticsRollupDueSummary = {
   organizations: 1,
   batches: 1,

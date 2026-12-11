@@ -26,7 +26,6 @@ declare global {
     | undefined;
 }
 
-/** Clock only the real seeded launch; bootstrap remains the original helper. */
 export async function launchClockedAuthenticatedDesktopApp(
   options: Parameters<typeof launchOriginal>[0]
 ) {
@@ -67,7 +66,6 @@ export async function launchClockedAuthenticatedDesktopApp(
   return launched;
 }
 
-/** Request one canonical period without delaying the original HTTP deadline. */
 export function advanceTelemetryCadence(
   app: Awaited<ReturnType<typeof launchOriginal>>["app"]
 ) {
@@ -80,7 +78,6 @@ export function advanceTelemetryCadence(
   });
 }
 
-/** Reject clock-fixture errors after the unchanged final product assertions. */
 export function verifyTelemetryClockCompleted(
   app: Awaited<ReturnType<typeof launchOriginal>>["app"]
 ) {
@@ -105,7 +102,6 @@ export function verifyTelemetryClockCompleted(
   });
 }
 
-/** Reuse the real runtime status within the original upload observer deadline. */
 export async function requestFirstTelemetryCadenceWhenReady(
   page: Page,
   app: Awaited<ReturnType<typeof launchOriginal>>["app"]

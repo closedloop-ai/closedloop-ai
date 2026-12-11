@@ -9,17 +9,12 @@ import {
   ARTIFACT_DETAIL_TAB_LABELS,
   ARTIFACT_DETAIL_TABS,
   ArtifactDetailTab,
+  DOCUMENT_DETAIL_TABS_WITH_COMPONENTS,
 } from "@repo/app/shared/lib/artifact-detail-tab";
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-
-/**
- * ISS-10790. Every assertion goes through the accessibility tree or visible
- * text, because the adoption tickets (ISS-10796/10797) depend on what a user
- * and a screen reader get, not on the shell's internals.
- */
 
 const ALL_TABS = [
   ArtifactDetailTab.Artifact,
@@ -27,13 +22,11 @@ const ALL_TABS = [
   ArtifactDetailTab.Details,
   ArtifactDetailTab.Activity,
 ] as const;
-/** A type that does not configure the Sessions tab, whatever else it has. */
 const TABS_WITHOUT_SESSIONS = [
   ArtifactDetailTab.Artifact,
   ArtifactDetailTab.Details,
   ArtifactDetailTab.Activity,
 ] as const;
-/** Session's own set: it hides Artifact and keeps Sessions (ISS-12167). */
 const SESSION_TABS = [
   ArtifactDetailTab.Sessions,
   ArtifactDetailTab.Details,
@@ -77,9 +70,10 @@ function Harness<Tab extends ArtifactDetailTab>(
 
 describe("tab constants", () => {
   it("orders every tab key exactly once, each with a label", () => {
-    expect([...ARTIFACT_DETAIL_TABS].sort()).toEqual(
+    expect([...DOCUMENT_DETAIL_TABS_WITH_COMPONENTS].sort()).toEqual(
       Object.values(ArtifactDetailTab).sort()
     );
+    expect(ARTIFACT_DETAIL_TABS).not.toContain(ArtifactDetailTab.Components);
     expect(Object.keys(ARTIFACT_DETAIL_TAB_LABELS).sort()).toEqual(
       Object.values(ArtifactDetailTab).sort()
     );
@@ -243,8 +237,6 @@ describe("ArtifactDetailShell", () => {
     await user.click(screen.getByRole("tab", { name: "Sessions" }));
     await user.click(screen.getByRole("tab", { name: "Details" }));
 
-    // Matches today's Session and Branch pages: a tab the user left does not
-    // keep its subtree (and its queries) alive.
     expect(screen.queryByText("sessions body")).not.toBeInTheDocument();
     expect(screen.getByText("details body")).toBeVisible();
   });
@@ -311,11 +303,9 @@ describe("ArtifactDetailShell", () => {
 
     await user.click(screen.getByRole("tab", { name: "Activity" }));
 
-    // The shell renders only the host's wording; it ships none of its own.
     expect(screen.getByText("host title")).toBeVisible();
     expect(screen.getByText("host description")).toBeVisible();
     expect(screen.queryByText("activity body")).not.toBeInTheDocument();
-    // The tab itself stays in the bar -- unsupported is never hidden.
     expect(screen.getByRole("tab", { name: "Activity" })).toBeInTheDocument();
   });
 
@@ -361,8 +351,6 @@ describe("ArtifactDetailShell", () => {
 
     const alert = screen.getByRole("alert");
     expect(alert).toHaveTextContent("host error notice");
-    // The shell passes the host's tone straight to the Alert variant rather
-    // than downgrading every notice to a warning.
     expect(alert.className).toContain("bg-destructive/12");
     expect(alert.className).not.toContain("bg-warning/12");
   });

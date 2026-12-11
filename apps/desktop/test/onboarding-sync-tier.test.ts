@@ -28,8 +28,6 @@ function makeStore(seed: Record<string, unknown> = {}): SettingsStore {
   return new SettingsStore({ cwd: tmpDir, name: storeName });
 }
 
-// --- PRD-532 (M4): syncObservabilityTier setting ---
-
 test("getSyncObservabilityTier defaults to null before the user chooses", () => {
   const store = makeStore();
   assert.equal(
@@ -55,17 +53,6 @@ test("getSyncObservabilityTier reads a persisted value from the store", () => {
   const store = makeStore({ syncObservabilityTier: "metadata" });
   assert.equal(store.getSyncObservabilityTier(), "metadata");
 });
-
-// --- PRD-532 (M4): normalizeSyncObservabilityTier server-side validation ---
-//
-// The `desktop:set-sync-observability-tier` IPC handler validates the
-// renderer-supplied tier through this pure helper before persisting it. FEA-4103:
-// the handler is now thin over the CANONICAL path — assertTrustedSender →
-// normalize → syncObservabilityTierToDataSyncLevel → applyDataSyncLevel — so it
-// can no longer set the tier in isolation. The store's `setSyncObservabilityTier`
-// accessor (round-tripped below) stays a low-level primitive; testing the
-// validator + that accessor separately keeps this suite free of the `electron`
-// import that the IPC module pulls in.
 
 test("normalizeSyncObservabilityTier accepts each of the three literals", () => {
   for (const tier of ["full", "metadata", "local"] as const) {

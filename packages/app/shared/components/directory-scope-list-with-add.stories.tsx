@@ -35,7 +35,6 @@ function resolvesTo(picked: PickedDirectory | null) {
   return adapterFor(() => Promise.resolve(picked));
 }
 
-/** Holds entries and the included set in story state, the way a host would. */
 function StatefulDirectoryScopeListWithAdd(
   props: DirectoryScopeListWithAddProps
 ) {
@@ -83,7 +82,6 @@ function trigger(canvasElement: HTMLElement): HTMLElement {
   return button;
 }
 
-/** Clicks Add and waits for the outcome the story's pick resolves to. */
 function playsTo(outcome: AddDirectoryStatus): Story["play"] {
   return async ({ canvasElement }) => {
     await userEvent.click(trigger(canvasElement));
@@ -148,15 +146,12 @@ type Story = StoryObj<typeof meta>;
 
 const DARK = { globals: { theme: "dark" } } as const;
 
-/** Desktop, before any pick. */
 export const Default: Story = {};
 
-/** Nothing was discovered yet; adding is the only way in. */
 export const Empty: Story = {
   args: { autoExcluded: [], entries: [], includedIds: [] },
 };
 
-/** The native picker is open; the trigger waits for it. */
 export const Picking: Story = {
   args: { add: adapterFor(() => new Promise(() => undefined)) },
   play: async (context) => {
@@ -165,7 +160,6 @@ export const Picking: Story = {
   },
 };
 
-/** AC-001: the picked directory joins the list as a new row, not included. */
 export const Added: Story = {
   play: async (context) => {
     await playsTo(AddDirectoryStatus.Added)?.(context);
@@ -176,29 +170,21 @@ export const Added: Story = {
   },
 };
 
-/** AC-002: the picked directory is already listed, here as a nested row. */
 export const Duplicate: Story = {
   args: { add: resolvesTo(FIXTURE_PICKS[AddDirectoryOutcome.Duplicate]) },
   play: playsToRefusal(AddDirectoryOutcome.Duplicate),
 };
 
-/** AC-002: the picked directory exists but cannot be opened. */
 export const Unreadable: Story = {
   args: { add: resolvesTo(FIXTURE_PICKS[AddDirectoryOutcome.Unreadable]) },
   play: playsToRefusal(AddDirectoryOutcome.Unreadable),
 };
 
-/**
- * AC-002: the picked folder is macOS-protected. It already sits in the
- * read-only group below, so it is refused rather than added; the alert carries
- * that group's lock.
- */
 export const Protected: Story = {
   args: { add: resolvesTo(FIXTURE_PICKS[AddDirectoryOutcome.Protected]) },
   play: playsToRefusal(AddDirectoryOutcome.Protected),
 };
 
-/** Cancelling the picker changes nothing. */
 export const Cancelled: Story = {
   args: { add: resolvesTo(null) },
   play: async ({ canvasElement }) => {
@@ -212,7 +198,6 @@ export const Cancelled: Story = {
   },
 };
 
-/** AC-003: web has no local filesystem, so the host passes no picker. */
 export const Web: Story = {
   args: { add: undefined },
   play: async ({ canvasElement }) => {

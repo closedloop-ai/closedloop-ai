@@ -7,6 +7,12 @@ import {
   NumberFormat,
 } from "@repo/api/src/types/custom-field";
 import { useUpdateCustomFieldValue } from "@repo/app/custom-fields/hooks/use-custom-fields";
+import {
+  formatDateForInput,
+  formatUtcDateForInput,
+  parseDateLocal,
+  parseDateUtc,
+} from "@repo/app/shared/lib/date-utils";
 import { DatePickerPopover } from "@repo/design-system/components/ui/date-picker-popover";
 import { InlineEditFeedback } from "@repo/design-system/components/ui/inline-edit-feedback";
 import { Input } from "@repo/design-system/components/ui/input";
@@ -20,27 +26,9 @@ import { useInlineCommit } from "../hooks/use-inline-commit";
 import { customFieldValueRejectionMessage } from "../lib/value-rejection-message";
 import type { BaseEditorProps } from "./custom-field-editor-props";
 
-/**
- * The controls behind `CustomFieldEditor.Scalar` in the detail panel: one typed
- * draft each, committed on blur. `inlineCommit` adds the Details tab's save
- * behavior (ISS-12302, {@link useInlineCommit}); without it each editor
- * behaves as the Issue page's always has.
- *
- * Split out of `custom-field-value-editor.tsx` when the registry dispatch
- * landed there (ISS-9484) — the dispatcher and the choice/people pickers are a
- * separate responsibility, and the file was already near the size ceiling.
- *
- * Every one of these opens on {@link CustomFieldValueCodec.toDraft} and commits
- * through the matching `parse`, so the panel and the grid cannot disagree about
- * what a stored value looks like or what a draft means.
- */
-
-// TextFieldEditor — blur-to-save Input
-
 type TextFieldEditorProps = BaseEditorProps & {
   value?: CustomFieldValueDetail;
   fieldName: string;
-  inlineCommit?: boolean;
 };
 
 export function TextFieldEditor({
@@ -50,18 +38,15 @@ export function TextFieldEditor({
   surface,
   value,
   fieldName,
-  inlineCommit = false,
 }: Readonly<TextFieldEditorProps>) {
   const initialText = customFieldScalarCodec(CustomFieldType.Text).toDraft(
     value
   );
   const [text, setText] = useState(initialText);
   const focusedRef = useRef(false);
-  const cancellingRef = useRef(false);
   const mutation = useUpdateCustomFieldValue(entityType, entityId, surface);
-  const inline = useInlineCommit(inlineCommit, initialText, setText);
+  const inline = useInlineCommit(initialText, setText);
 
-  // Sync from server when value changes, but only when not actively editing
   useEffect(() => {
     if (!focusedRef.current) {
       setText(initialText);
@@ -70,10 +55,6 @@ export function TextFieldEditor({
 
   const handleBlur = () => {
     focusedRef.current = false;
-    if (cancellingRef.current) {
-      cancellingRef.current = false;
-      return;
-    }
     if (!inline.shouldWrite()) {
       return;
     }
@@ -92,23 +73,12 @@ export function TextFieldEditor({
       onFocus={() => {
         focusedRef.current = true;
       }}
-      onKeyDown={(event) => {
-        if (event.key === "Escape" && !inlineCommit) {
-          event.preventDefault();
-          cancellingRef.current = true;
-          setText(initialText);
-          event.currentTarget.blur();
-          return;
-        }
-        inline.onKeyDown(event);
-      }}
+      onKeyDown={inline.onKeyDown}
       placeholder="Enter text..."
       value={text}
     />
   );
 }
-
-// NumberFieldEditor — formatted display when unfocused, raw number when editing
 
 type NumberFieldEditorProps = BaseEditorProps & {
   value?: CustomFieldValueDetail;
@@ -117,7 +87,6 @@ type NumberFieldEditorProps = BaseEditorProps & {
   customLabel: string | null;
   customLabelPosition: string | null;
   fieldName: string;
-  inlineCommit?: boolean;
 };
 
 function formatNumber(
@@ -156,7 +125,6 @@ export function NumberFieldEditor({
   customLabel,
   customLabelPosition,
   fieldName,
-  inlineCommit = false,
 }: Readonly<NumberFieldEditorProps>) {
   const initialValue = value?.numberValue ?? null;
   const displayValue = value?.displayValue ?? null;
@@ -166,15 +134,13 @@ export function NumberFieldEditor({
   const [focused, setFocused] = useState(false);
   const [raw, setRaw] = useState(initialRaw);
   const [error, setError] = useState<string | null>(null);
-  const cancellingRef = useRef(false);
   const mutation = useUpdateCustomFieldValue(entityType, entityId, surface);
   const errorId = `${useId()}-error`;
-  const inline = useInlineCommit(inlineCommit, initialRaw, (draft) => {
+  const inline = useInlineCommit(initialRaw, (draft) => {
     setRaw(draft);
     setError(null);
   });
 
-  // Sync from server when value changes, but only when not actively editing
   useEffect(() => {
     if (!focused) {
       setRaw(initialRaw);
@@ -218,22 +184,11 @@ export function NumberFieldEditor({
   }
 
   const handleBlur = () => {
-    if (cancellingRef.current) {
-      cancellingRef.current = false;
-      setFocused(false);
-      return;
-    }
     if (!inline.shouldWrite()) {
       setFocused(false);
       setError(null);
       return;
     }
-    // The canonical NUMBER codec (ISS-9484), so this editor and the grid cell
-    // cannot disagree about which drafts are values. `Infinity` survives
-    // `isNaN` and serializes to JSON `null`, the "clear this field" payload,
-    // and a partial parse like "12abc" would persist 12; the codec refuses
-    // both, and a refusal keeps the typed text on screen next to the error
-    // rather than writing anything.
     const parsed = customFieldScalarCodec(CustomFieldType.Number).parse(raw);
     if (parsed.outcome === CustomFieldValueParseOutcome.Rejected) {
       setError(customFieldValueRejectionMessage(parsed.reason, raw));
@@ -274,17 +229,7 @@ export function NumberFieldEditor({
             inline.markTouched();
           }}
           onFocus={() => setFocused(true)}
-          onKeyDown={(event) => {
-            if (!inlineCommit && event.key === "Escape") {
-              event.preventDefault();
-              cancellingRef.current = true;
-              setRaw(initialRaw);
-              setError(null);
-              event.currentTarget.blur();
-              return;
-            }
-            inline.onKeyDown(event);
-          }}
+          onKeyDown={inline.onKeyDown}
           placeholder="0"
           type="text"
           value={focused ? raw : displayText}
@@ -300,12 +245,9 @@ export function NumberFieldEditor({
   );
 }
 
-// DurationFieldEditor — human span text ("1h 12m"), stored as milliseconds
-
 type DurationFieldEditorProps = BaseEditorProps & {
   value?: CustomFieldValueDetail;
   fieldName: string;
-  inlineCommit?: boolean;
 };
 
 export function DurationFieldEditor({
@@ -315,22 +257,18 @@ export function DurationFieldEditor({
   surface,
   value,
   fieldName,
-  inlineCommit = false,
 }: Readonly<DurationFieldEditorProps>) {
   const initialRaw = CUSTOM_FIELD_DURATION_CODEC.toDraft(value);
   const [focused, setFocused] = useState(false);
   const [raw, setRaw] = useState(initialRaw);
   const [error, setError] = useState<string | null>(null);
-  const cancellingRef = useRef(false);
   const mutation = useUpdateCustomFieldValue(entityType, entityId, surface);
   const errorId = `duration-error-${fieldId}`;
-  const inline = useInlineCommit(inlineCommit, initialRaw, (draft) => {
+  const inline = useInlineCommit(initialRaw, (draft) => {
     setRaw(draft);
     setError(null);
   });
 
-  // Sync from server when value changes, but only when not actively editing —
-  // matches NumberFieldEditor's raw/focused pattern above.
   useEffect(() => {
     if (!focused) {
       setRaw(initialRaw);
@@ -339,11 +277,6 @@ export function DurationFieldEditor({
   }, [initialRaw, focused]);
 
   const handleBlur = () => {
-    if (cancellingRef.current) {
-      cancellingRef.current = false;
-      setFocused(false);
-      return;
-    }
     if (!inline.shouldWrite()) {
       setFocused(false);
       setError(null);
@@ -351,9 +284,6 @@ export function DurationFieldEditor({
     }
     const parsed = CUSTOM_FIELD_DURATION_CODEC.parse(raw);
     if (parsed.outcome === CustomFieldValueParseOutcome.Rejected) {
-      // Leave the invalid text on screen next to the error instead of
-      // reverting it or silently writing garbage — the UI must not lie about
-      // what is actually stored.
       setError(customFieldValueRejectionMessage(parsed.reason, raw));
       return;
     }
@@ -386,17 +316,7 @@ export function DurationFieldEditor({
           inline.markTouched();
         }}
         onFocus={() => setFocused(true)}
-        onKeyDown={(event) => {
-          if (!inlineCommit && event.key === "Escape") {
-            event.preventDefault();
-            cancellingRef.current = true;
-            setRaw(initialRaw);
-            setError(null);
-            event.currentTarget.blur();
-            return;
-          }
-          inline.onKeyDown(event);
-        }}
+        onKeyDown={inline.onKeyDown}
         placeholder="e.g. 1h 12m"
         type="text"
         value={raw}
@@ -406,11 +326,8 @@ export function DurationFieldEditor({
   );
 }
 
-// DateFieldEditor — reuses DatePickerPopover
-
 type DateFieldEditorProps = BaseEditorProps & {
   initialValue: Date | null;
-  inlineCommit?: boolean;
 };
 
 export function DateFieldEditor({
@@ -419,25 +336,27 @@ export function DateFieldEditor({
   entityId,
   surface,
   initialValue,
-  inlineCommit = false,
 }: Readonly<DateFieldEditorProps>) {
-  const [date, setDate] = useState<Date | null>(initialValue);
+  const [date, setDate] = useState<Date | null>(() =>
+    calendarDayInLocalZone(initialValue)
+  );
   const mutation = useUpdateCustomFieldValue(entityType, entityId, surface);
   const dateKey = initialValue?.getTime() ?? null;
-  const inline = useInlineCommit(
-    inlineCommit,
-    initialValue?.toISOString() ?? "",
-    (draft) => setDate(draft === "" ? null : new Date(draft))
+  const inline = useInlineCommit(initialValue?.toISOString() ?? "", (draft) =>
+    setDate(draft === "" ? null : calendarDayInLocalZone(new Date(draft)))
   );
 
-  // Sync from server when value changes (use stable primitive dep to avoid re-firing on every render)
   useEffect(() => {
-    setDate(dateKey === null ? null : new Date(dateKey));
+    setDate(
+      dateKey === null ? null : calendarDayInLocalZone(new Date(dateKey))
+    );
   }, [dateKey]);
 
   const handleSelect = (selected: Date | null) => {
     setDate(selected);
-    const value = selected ? selected.toISOString() : null;
+    const value = selected
+      ? parseDateUtc(formatDateForInput(selected)).toISOString()
+      : null;
     inline.commit(mutation, { fieldId, value }, value ?? "");
   };
 
@@ -449,4 +368,8 @@ export function DateFieldEditor({
       value={date}
     />
   );
+}
+
+function calendarDayInLocalZone(date: Date | null): Date | null {
+  return date ? parseDateLocal(formatUtcDateForInput(date)) : null;
 }

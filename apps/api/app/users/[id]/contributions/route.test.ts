@@ -50,7 +50,6 @@ describe("GET /users/[id]/contributions (FEA-4064)", () => {
   it("returns the fixed-window heatmap without taking any range param", async () => {
     const response = await GET(
       request(
-        // A stray startDate param must be ignored — this widget is unranged.
         "https://api.example.test/users/user-2/contributions?startDate=2026-05-01T00:00:00.000Z"
       ),
       routeContext("user-2")
@@ -58,8 +57,6 @@ describe("GET /users/[id]/contributions (FEA-4064)", () => {
 
     expect(response.status).toBe(200);
     expect(mocks.getUserContributionHeatmap).toHaveBeenCalledTimes(1);
-    // Only (userId, organizationId) — no startDate is threaded through, so the
-    // toggle can never re-scope this read.
     expect(mocks.getUserContributionHeatmap).toHaveBeenCalledWith(
       "user-2",
       "org-1"

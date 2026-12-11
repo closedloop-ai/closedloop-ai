@@ -1,17 +1,9 @@
-/**
- * ISS-12552: run the historical attribution backfill.
- * Resumes this policy and extractor version pair's unfinished run, if any.
- *
- * Usage:
- *   tsx scripts/attribution-backfill.ts --org <organization id> \
- *     [--page-size <n>] [--max-pages <n>]
- *
- * `--max-pages` stops early, leaving the run resumable; omit it to finish.
- * Refuses to run for an organization `attribution-evidence-policy` is off for
- * (PRD-800 "Rollout").
- */
 import { fileURLToPath } from "node:url";
-import { runAttributionBackfill } from "../app/agent-sessions/service/attribution/attribution-backfill";
+import {
+  backfillArchivedCreations,
+  runAttributionBackfill,
+} from "../app/agent-sessions/service/attribution/attribution-backfill";
+import { creationAttributionReport } from "../app/agent-sessions/service/attribution/creation-attribution-report";
 import { assertAttributionEvidenceOnForOrganizations } from "./attribution-script-gate";
 
 function numberFlag(name: string): number | undefined {
@@ -43,10 +35,25 @@ export async function main(): Promise<void> {
   await assertAttributionEvidenceOnForOrganizations(
     organizationId ? [organizationId] : []
   );
+  const sessionId = stringFlag("--archive-session");
+  const audit = process.argv.includes("--audit-creations");
+  if (audit || sessionId) {
+    if (!organizationId || (audit && sessionId)) {
+      throw new Error(
+        "Supply --org and one of --audit-creations or --archive-session <session artifact UUID>"
+      );
+    }
+    const result = sessionId
+      ? await backfillArchivedCreations(organizationId, sessionId)
+      : await creationAttributionReport(organizationId);
+    process.stdout.write(`${JSON.stringify(result)}\n`);
+    return;
+  }
   const outcome = await runAttributionBackfill({
     pageSize: numberFlag("--page-size"),
     maxPages: numberFlag("--max-pages"),
     organizationId,
+    deferAllocationRecompute: process.argv.includes("--defer-recompute"),
   });
   process.stdout.write(`${JSON.stringify(outcome)}\n`);
 }

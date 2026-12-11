@@ -1,11 +1,3 @@
-/**
- * @file operation-claims-repository-activity.test.ts
- * @description ISS-12552 (PRD-800): the production
- * importer runs the write-to-commit join on the Desktop and keeps only its
- * per-branch result: the branch and its request keys. No file path is stored
- * in the session's claims or reaches the sync payload, at any data-sync level
- * (Daveth Oakhurst, 2026-10-20).
- */
 import "./support/attribution-parse-policy.js";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -135,7 +127,6 @@ describe("ISS-12552 implementation join on import", () => {
   });
 });
 
-/** The one session a single-part payload ships; a chunked one is not expected here. */
 function shippedSession(prepared: PreparedAgentSessionPayload | undefined) {
   if (prepared?.kind !== "session") {
     throw new Error(`expected one unchunked session, got ${prepared?.kind}`);

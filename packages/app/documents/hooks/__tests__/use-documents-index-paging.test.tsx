@@ -9,24 +9,16 @@ import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   type DocumentsIndexPagingIdentity,
+  type DocumentsIndexRememberedPageSize,
   useDocumentsIndexPageClamp,
   useDocumentsIndexPaging,
 } from "../use-documents-index-paging";
 
-/**
- * ISS-9157 — the paged index's cursor bindings: the offset it derives, when it
- * resets, what it persists, and when the post-response clamp is allowed to
- * move the reader.
- */
 const mocks = vi.hoisted(() => ({
-  useViewStatePersistence: vi.fn(),
   useTablePageSizeOptions: vi.fn(),
-  setPersistedPageSize: vi.fn(),
+  rememberPageSize: vi.fn(),
 }));
 
-vi.mock("@repo/app/shared/hooks/use-view-state-persistence", () => ({
-  useViewStatePersistence: mocks.useViewStatePersistence,
-}));
 vi.mock("@repo/app/shared/hooks/use-table-page-size-options", () => ({
   useTablePageSizeOptions: mocks.useTablePageSizeOptions,
 }));
@@ -37,8 +29,7 @@ const LARGEST_EXTENDED_RUNG = TABLE_PAGE_SIZE_OPTIONS_EXTENDED.at(-1) as number;
 const LARGEST_CLOSED_RUNG = TABLE_PAGE_SIZE_OPTIONS.at(-1) as number;
 
 const IDENTITY: DocumentsIndexPagingIdentity = {
-  pageSizeStorageKey: "org-a::table:page-size:documents-index",
-  search: undefined,
+  viewKey: "org-a::documents-index-artifacts",
   sortBy: "stackRank",
   sortDir: "asc",
 };
@@ -61,14 +52,31 @@ function givenLadder({
   }));
 }
 
-function givenPersistedPageSize(size: number | undefined) {
-  mocks.useViewStatePersistence.mockImplementation(
-    (_key: string | null, defaultValue: number) => [
-      size ?? defaultValue,
-      mocks.setPersistedPageSize,
-      vi.fn(),
-    ]
+let remembered: DocumentsIndexRememberedPageSize;
+
+function givenRememberedPageSize(size: number, isReady = true) {
+  const pageSize = TABLE_PAGE_SIZE_OPTIONS_EXTENDED.find(
+    (rung) => rung === size
   );
+  if (pageSize === undefined) {
+    throw new Error(`${size} is not a rung of the shared ladder`);
+  }
+  remembered = {
+    isReady,
+    setPageSize: mocks.rememberPageSize,
+    value: { pageSize },
+  };
+}
+
+function usePaging(
+  identity: DocumentsIndexPagingIdentity,
+  scrollContainer: HTMLElement | null = null
+) {
+  return useDocumentsIndexPaging({
+    identity,
+    remembered,
+    scrollContainer,
+  });
 }
 
 function scrollable(scrollTop: number): HTMLElement {
@@ -80,14 +88,12 @@ function scrollable(scrollTop: number): HTMLElement {
 beforeEach(() => {
   vi.clearAllMocks();
   givenLadder();
-  givenPersistedPageSize(undefined);
+  givenRememberedPageSize(PAGE_SIZE);
 });
 
 describe("useDocumentsIndexPaging", () => {
   it("starts on the first page at the resolved default size", () => {
-    const { result } = renderHook(() =>
-      useDocumentsIndexPaging({ identity: IDENTITY, scrollContainer: null })
-    );
+    const { result } = renderHook(() => usePaging(IDENTITY));
 
     expect(result.current).toMatchObject({
       page: 0,
@@ -98,9 +104,7 @@ describe("useDocumentsIndexPaging", () => {
   });
 
   it("derives the offset from the page and the size", () => {
-    const { result } = renderHook(() =>
-      useDocumentsIndexPaging({ identity: IDENTITY, scrollContainer: null })
-    );
+    const { result } = renderHook(() => usePaging(IDENTITY));
 
     act(() => result.current.onPageChange(3, PAGE_SIZE));
 
@@ -109,13 +113,8 @@ describe("useDocumentsIndexPaging", () => {
   });
 
   it("strides a turn by the size the server served, not the size asked for", () => {
-    // A version-skewed API that narrows the requested 50 to 25: the next page
-    // starts where the served one ended, or rows 26–50 never render (whitlockk
-    // review, #7568). The request still ASKS for 50.
-    givenPersistedPageSize(LARGER_PAGE_SIZE);
-    const { result } = renderHook(() =>
-      useDocumentsIndexPaging({ identity: IDENTITY, scrollContainer: null })
-    );
+    givenRememberedPageSize(LARGER_PAGE_SIZE);
+    const { result } = renderHook(() => usePaging(IDENTITY));
     expect(result.current.pageSize).toBe(LARGER_PAGE_SIZE);
 
     act(() => result.current.onPageChange(1, PAGE_SIZE));
@@ -129,30 +128,26 @@ describe("useDocumentsIndexPaging", () => {
 
   it("resets to the first page in the same render that the identity changes", () => {
     const { result, rerender } = renderHook(
-      ({ identity }) =>
-        useDocumentsIndexPaging({ identity, scrollContainer: null }),
+      ({ identity }) => usePaging(identity),
       { initialProps: { identity: IDENTITY } }
     );
     act(() => result.current.onPageChange(2, PAGE_SIZE));
 
-    rerender({ identity: { ...IDENTITY, search: "runbook" } });
+    rerender({ identity: { ...IDENTITY, recencyDays: 7 } });
 
-    // Asserted on the very first render after the change: an effect-based
-    // reset would let one read go out at the old offset first.
     expect(result.current.page).toBe(0);
     expect(result.current.offset).toBe(0);
   });
 
   it("treats the organization key, the sort, and the size as identity too", () => {
     const changes: Partial<DocumentsIndexPagingIdentity>[] = [
-      { pageSizeStorageKey: "org-b::table:page-size:documents-index" },
+      { viewKey: "org-b::documents-index-artifacts" },
       { sortBy: "title" },
       { sortDir: "desc" },
     ];
     for (const change of changes) {
       const { result, rerender } = renderHook(
-        ({ identity }) =>
-          useDocumentsIndexPaging({ identity, scrollContainer: null }),
+        ({ identity }) => usePaging(identity),
         { initialProps: { identity: IDENTITY } }
       );
       act(() => result.current.onPageChange(1, PAGE_SIZE));
@@ -166,44 +161,35 @@ describe("useDocumentsIndexPaging", () => {
   it("scrolls the container to the top on a page turn and on an identity change that moved the cursor, but not on mount", () => {
     const container = scrollable(120);
     const { result, rerender } = renderHook(
-      ({ identity }) =>
-        useDocumentsIndexPaging({ identity, scrollContainer: container }),
+      ({ identity }) => usePaging(identity, container),
       { initialProps: { identity: IDENTITY } }
     );
-    // Mount leaves a restored offset alone: `useScrollRestore` owns it.
     expect(container.scrollTop).toBe(120);
 
     act(() => result.current.onPageChange(1, PAGE_SIZE));
     expect(container.scrollTop).toBe(0);
 
     container.scrollTop = 80;
-    rerender({ identity: { ...IDENTITY, search: "runbook" } });
+    rerender({ identity: { ...IDENTITY, recencyDays: 7 } });
     expect(container.scrollTop).toBe(0);
   });
 
   it("leaves the scroll position alone when the identity changes on the first page", () => {
-    // The reader never left page 0, so the reset re-reads the page they are
-    // on; their offset into it is still theirs. This is also what keeps the
-    // shipped unbounded arm untouched: it mounts this hook and never turns a
-    // page, so a sort or search change there must not move the container.
     const container = scrollable(120);
     const { rerender } = renderHook(
-      ({ identity }) =>
-        useDocumentsIndexPaging({ identity, scrollContainer: container }),
+      ({ identity }) => usePaging(identity, container),
       { initialProps: { identity: IDENTITY } }
     );
 
     rerender({ identity: { ...IDENTITY, sortBy: "title" } });
     expect(container.scrollTop).toBe(120);
 
-    rerender({ identity: { ...IDENTITY, sortBy: "title", search: "runbook" } });
+    rerender({ identity: { ...IDENTITY, sortBy: "title", recencyDays: 7 } });
     expect(container.scrollTop).toBe(120);
   });
 
   it("re-reads from the first page at the new size, and does nothing for a size that resolves to the current one", () => {
-    const { result } = renderHook(() =>
-      useDocumentsIndexPaging({ identity: IDENTITY, scrollContainer: null })
-    );
+    const { result } = renderHook(() => usePaging(IDENTITY));
     act(() => result.current.onPageChange(2, PAGE_SIZE));
 
     act(() => result.current.onPageSizeChange(LARGER_PAGE_SIZE));
@@ -214,43 +200,34 @@ describe("useDocumentsIndexPaging", () => {
     });
 
     act(() => result.current.onPageChange(1, LARGER_PAGE_SIZE));
-    // With the closed ladder a 500 resolves to the largest closed rung, which
-    // is not the current size, so it IS a change…
     act(() => result.current.onPageSizeChange(LARGEST_EXTENDED_RUNG));
     expect(result.current.pageSize).toBe(LARGEST_CLOSED_RUNG);
     expect(result.current.page).toBe(0);
     act(() => result.current.onPageChange(1, LARGEST_CLOSED_RUNG));
-    // …and asking for it again resolves to the same rung: a no-op, so the
-    // reader stays where they were.
     act(() => result.current.onPageSizeChange(LARGEST_EXTENDED_RUNG));
     expect(result.current.page).toBe(1);
   });
 
   it("persists a size change only when the extended ladder is on", () => {
     givenLadder({ extended: false });
-    const closed = renderHook(() =>
-      useDocumentsIndexPaging({ identity: IDENTITY, scrollContainer: null })
-    );
+    const closed = renderHook(() => usePaging(IDENTITY));
     act(() => closed.result.current.onPageSizeChange(LARGER_PAGE_SIZE));
-    expect(mocks.setPersistedPageSize).not.toHaveBeenCalled();
+    expect(mocks.rememberPageSize).not.toHaveBeenCalled();
     expect(closed.result.current.pageSize).toBe(LARGER_PAGE_SIZE);
 
     givenLadder({ extended: true });
-    const open = renderHook(() =>
-      useDocumentsIndexPaging({ identity: IDENTITY, scrollContainer: null })
-    );
+    const open = renderHook(() => usePaging(IDENTITY));
     act(() => open.result.current.onPageSizeChange(LARGER_PAGE_SIZE));
-    expect(mocks.setPersistedPageSize).toHaveBeenCalledWith(LARGER_PAGE_SIZE);
+    expect(mocks.rememberPageSize).toHaveBeenCalledWith(LARGER_PAGE_SIZE);
   });
 
   it("does not carry a size chosen in one organization into the next one's first read", () => {
     const orgB: DocumentsIndexPagingIdentity = {
       ...IDENTITY,
-      pageSizeStorageKey: "org-b::table:page-size:documents-index",
+      viewKey: "org-b::documents-index-artifacts",
     };
     const { result, rerender } = renderHook(
-      ({ identity }) =>
-        useDocumentsIndexPaging({ identity, scrollContainer: null }),
+      ({ identity }) => usePaging(identity),
       { initialProps: { identity: IDENTITY } }
     );
     act(() => result.current.onPageSizeChange(LARGER_PAGE_SIZE));
@@ -259,47 +236,36 @@ describe("useDocumentsIndexPaging", () => {
 
     rerender({ identity: orgB });
 
-    // Asserted on the first render after the switch: this is the size and
-    // offset the new organization's first request is built from.
     expect(result.current).toMatchObject({
       page: 0,
       offset: 0,
       pageSize: PAGE_SIZE,
     });
 
-    // Back in the organization the choice was made in, it still holds.
     rerender({ identity: IDENTITY });
     expect(result.current.pageSize).toBe(LARGER_PAGE_SIZE);
   });
 
   it("reads a persisted size the ladder no longer offers at the largest rung it does", () => {
-    givenPersistedPageSize(LARGEST_EXTENDED_RUNG);
+    givenRememberedPageSize(LARGEST_EXTENDED_RUNG);
     givenLadder({ extended: false });
-    const { result } = renderHook(() =>
-      useDocumentsIndexPaging({ identity: IDENTITY, scrollContainer: null })
-    );
+    const { result } = renderHook(() => usePaging(IDENTITY));
 
     expect(result.current.pageSize).toBe(LARGEST_CLOSED_RUNG);
   });
 
   it("reports the size as not ready while the ladder flag is unresolved", () => {
     givenLadder({ isReady: false });
-    const { result } = renderHook(() =>
-      useDocumentsIndexPaging({ identity: IDENTITY, scrollContainer: null })
-    );
+    const { result } = renderHook(() => usePaging(IDENTITY));
 
     expect(result.current.isPageSizeReady).toBe(false);
   });
 
-  it("hands the persistence hook the org-scoped key it was given, null included", () => {
-    renderHook(() =>
-      useDocumentsIndexPaging({
-        identity: { ...IDENTITY, pageSizeStorageKey: null },
-        scrollContainer: null,
-      })
-    );
+  it("reports the size as not ready until the remembered record has been read", () => {
+    givenRememberedPageSize(PAGE_SIZE, false);
+    const { result } = renderHook(() => usePaging(IDENTITY));
 
-    expect(mocks.useViewStatePersistence).toHaveBeenCalledWith(null, PAGE_SIZE);
+    expect(result.current.isPageSizeReady).toBe(false);
   });
 });
 

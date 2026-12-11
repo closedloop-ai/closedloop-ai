@@ -4,24 +4,7 @@ import {
   observeAmbientTransactionOptionDiscards,
 } from "../ambient-transaction-observer";
 import { withDb } from "../index";
-
-/**
- * Transaction/AsyncLocalStorage semantics of `withDb` and `withDb.tx`.
- *
- * Uses the technique this package's AGENTS.md documents: inject a mock
- * PrismaClient into the `globalForPrisma` global cache so `getDatabase()`
- * returns it without building a pool. Real AsyncLocalStorage still runs, so the
- * ambient-transaction propagation being asserted here is the production
- * mechanism, not a stand-in for it.
- *
- * The case that matters most is the ISS-4669 fail-closed guard: requesting an
- * `isolationLevel` while an ambient transaction is already open must THROW.
- * Postgres fixes isolation at BEGIN, so a nested request can neither strengthen
- * the outer level nor prove it already matches — silently joining a
- * default-READ-COMMITTED outer transaction would hand back a weaker snapshot
- * than the caller asked for, which is exactly the relink undercount/double-count
- * that ticket closed.
- */
+import { DB_TRANSACTION_MAX_WAIT_MS } from "../pool-config";
 
 const globalForPrisma = globalThis as unknown as {
   prisma: unknown;
@@ -65,8 +48,6 @@ describe("withDb — outside a transaction", () => {
   });
 
   it("supports a synchronous callback", async () => {
-    // The signature allows `T | Promise<T>`; a sync callback must not be
-    // treated as a thenable-less failure.
     expect(await withDb(() => "sync")).toBe("sync");
   });
 });
@@ -106,8 +87,6 @@ describe("withDb / withDb.tx — joining an ambient transaction", () => {
     );
 
     expect(seen.inner).toBe(seen.outer);
-    // One transaction total — the nested call joined rather than opening a
-    // second one.
     expect(transactionCalls).toHaveLength(1);
   });
 
@@ -121,22 +100,16 @@ describe("withDb / withDb.tx — joining an ambient transaction", () => {
   });
 
   it("ignores maxWait/timeout on the nested call", async () => {
-    // Those options belong to whoever opened the transaction; the nested call
-    // simply joins, and only ONE set of options ever reaches Prisma.
     await withDb.tx(() =>
       withDb.tx(() => Promise.resolve(null), { maxWait: 999, timeout: 999 })
     );
 
     expect(transactionCalls).toHaveLength(1);
-    expect(transactionCalls[0]).toBeUndefined();
+    expect(transactionCalls[0]).toEqual({
+      maxWait: DB_TRANSACTION_MAX_WAIT_MS,
+    });
   });
 
-  /**
-   * ISS-11104 — the discard above is correct in production and catastrophic in a
-   * test, where the ambient transaction is the harness's own and the boundary
-   * the nested call asked for therefore never existed. Reporting it is what lets
-   * `autoRollbackTransaction` fail such a case instead of passing it.
-   */
   describe("reporting the discarded budget", () => {
     let seen: AmbientTransactionOptionsDiscard[];
     let stopObserving: () => void;
@@ -179,14 +152,12 @@ describe("withDb / withDb.tx — joining an ambient transaction", () => {
     });
 
     it("stays silent for a nested call that asked for no budget", async () => {
-      // Joining is the normal, correct case — only a DISCARDED request is news.
       await withDb.tx(() => withDb.tx(() => Promise.resolve(null)));
 
       expect(seen).toEqual([]);
     });
 
     it("stays silent for the OUTERMOST transaction's own options", async () => {
-      // Nothing was discarded there: Prisma received them.
       await withDb.tx(() => Promise.resolve(null), { timeout: 999 });
 
       expect(seen).toEqual([]);
@@ -204,8 +175,6 @@ describe("withDb / withDb.tx — joining an ambient transaction", () => {
   });
 
   it("THROWS when an isolationLevel is requested inside an ambient transaction", async () => {
-    // ISS-4669 fail-closed: the outer level is fixed at BEGIN and may be weaker
-    // than requested, so returning a silently-wrong snapshot is not an option.
     await expect(
       withDb.tx(() =>
         withDb.tx(() => Promise.resolve(null), {
@@ -216,7 +185,6 @@ describe("withDb / withDb.tx — joining an ambient transaction", () => {
   });
 
   it("names the requested level in the refusal", async () => {
-    // The caller needs to know WHICH guarantee could not be honored.
     await expect(
       withDb.tx(() =>
         withDb.tx(() => Promise.resolve(null), {
@@ -237,8 +205,6 @@ describe("withDb / withDb.tx — joining an ambient transaction", () => {
   });
 
   it("propagates the ambient tx through an intermediate await", async () => {
-    // The store must survive a microtask boundary — this is the property that
-    // makes service methods composable without threading a `tx` parameter.
     const seen = await withDb.tx(async (outer) => {
       await Promise.resolve();
       return withDb((inner) => Promise.resolve({ outer, inner }));

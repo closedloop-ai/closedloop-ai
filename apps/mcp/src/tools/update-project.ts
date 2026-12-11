@@ -64,25 +64,12 @@ export function registerUpdateProject(
         if (name !== undefined) {
           body.name = name;
         }
-        // Forwarded as the caller's whole set, never a single id wrapped in an
-        // array: `projectsService.update` deletes every ProjectTeam row and
-        // recreates only what it is given, so a one-id shape would silently drop
-        // a multi-team project's other teams — turning ISS-6559's invisible
-        // project into a wrong one.
-        //
-        // Omission is preserved rather than sent as null: the API treats an
-        // absent teamIds ("leave the teams alone") and a present one ("replace
-        // them") differently, and it rejects an empty array outright, so old and
-        // new server versions must both read this the same way.
         if (teamIds !== undefined) {
           body.teamIds = teamIds;
         }
         if (description !== undefined) {
           body.description = description;
         }
-        // `!== undefined` rather than a truthiness check: ISS-9441 made an
-        // explicit `null` the clear, and omission still means "leave it alone",
-        // so the two must not collapse into one body.
         if (priority !== undefined) {
           body.priority = priority;
         }

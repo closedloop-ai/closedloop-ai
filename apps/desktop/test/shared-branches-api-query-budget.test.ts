@@ -1,109 +1,132 @@
 import assert from "node:assert/strict";
 import { describe, test } from "vitest";
-import { getSharedBranchesPageData } from "../src/main/branch/shared-branches-api.js";
+import { getSharedBranchAnalytics } from "../src/main/branch/branch-analytics-read.js";
+import {
+  type BranchSyncSource,
+  getSharedBranchesServerPage,
+} from "../src/main/branch/shared-branches-api.js";
 import { BRANCH_COST_SLICES_SQL_TAG } from "../src/main/database/branch-cost-window-reads.js";
 import { link, makeSource } from "./shared-branches-test-helpers.js";
 
-describe("getSharedBranchesPageData canonical query budget", () => {
-  test("shares bounded evidence reads instead of repeating them", async () => {
-    const labels: string[] = [];
-    let canonicalActivityParameters: readonly unknown[] | undefined;
-    const source = makeSource(
-      { links: [link({ branch_name: "a", session_id: "s1" })] },
-      (label, parameters) => {
-        labels.push(label);
-        if (label === "canonicalActivity") {
-          canonicalActivityParameters = parameters;
-        }
-      }
+const ROW_CEILING_PATTERN = /\bLIMIT\s+(?!1\b)\d+/i;
+
+describe("Branches read canonical query budget", () => {
+  test("the server page reads each list input once and no analytics evidence", async () => {
+    const { labels, canonicalActivityParameters } = await recordReads(
+      getSharedBranchesServerPage
     );
 
-    await getSharedBranchesPageData(source);
-
-    // ISS-12361: 12 reads plus the one SQL read that folds AI spend.
-    assert.equal(labels.length, 13);
-    assert.equal(
-      labels.filter((label) => label.includes(BRANCH_COST_SLICES_SQL_TAG))
-        .length,
-      1
-    );
-    assert.equal(
-      labels.filter((label) => label === "canonicalActivity").length,
-      1
-    );
+    assert.equal(labels.length, 6);
+    assert.equal(count(labels, isCanonicalActivity), 1);
     assert.deepEqual(canonicalActivityParameters, ["acme/web", "a"]);
-    // ISS-10324 moved the list link read off the typed delegate onto a raw
-    // statement, so it reports as its SQL like the other raw reads below. The
-    // contract is unchanged: exactly ONE list link read per page load.
+    assert.deepEqual(listInputReadCounts(labels), LIST_INPUTS_READ_ONCE);
     assert.equal(
-      labels.filter((label) => label.includes("latest_push_observed_at"))
-        .length,
+      count(labels, (label) => label.includes("GROUP BY l.repo_full_name")),
       1
     );
-    assert.equal(
-      labels.filter(
-        (label) =>
-          label.includes("FROM pull_requests") &&
-          !label.includes("pr_branch AS (")
-      ).length,
-      1
+    assert.equal(count(labels, isCostSlices), 0);
+    assert.equal(count(labels, isUsageTokens), 0);
+    assert.equal(count(labels, isRawMetricEvents), 0);
+    assert.equal(count(labels, isLifecycle), 0);
+  });
+
+  test("the analytics read reads each bounded evidence input once", async () => {
+    const { labels, canonicalActivityParameters } = await recordReads(
+      getSharedBranchAnalytics
     );
-    assert.equal(
-      labels.filter(
-        (label) =>
-          label.includes("kind = 'commit'") && !label.includes("pr_branch AS (")
-      ).length,
-      1
+
+    assert.equal(labels.length, 10);
+    assert.equal(count(labels, isCostSlices), 1);
+    assert.equal(count(labels, isCanonicalActivity), 1);
+    assert.deepEqual(canonicalActivityParameters, ["acme/web", "a"]);
+    assert.deepEqual(listInputReadCounts(labels), LIST_INPUTS_READ_ONCE);
+    assert.equal(count(labels, isUsageTokens), 1);
+    assert.equal(count(labels, isRawMetricEvents), 0);
+    assert.equal(count(labels, isEvidenceWithWindowSums), 1);
+    const segmentReads = labels.filter((label) =>
+      label.includes("FROM session_activity_segments")
     );
-    assert.equal(
-      labels.filter((label) => label.includes("GROUP BY l.repo_full_name"))
-        .length,
-      1
-    );
-    assert.equal(labels.filter((label) => label === "usageTokens").length, 1);
-    assert.equal(
-      labels.filter(
-        (label) =>
-          label.includes("FROM token_events") &&
-          !label.includes("canonical_outside_events AS") &&
-          !label.includes(BRANCH_COST_SLICES_SQL_TAG)
-      ).length,
-      1
-    );
-    assert.equal(
-      labels.filter(
-        (label) =>
-          label.includes("FROM session_activity_segments") &&
-          label.includes("LIMIT 50001")
-      ).length,
-      1
-    );
-    assert.equal(
-      labels.filter(
-        (label) =>
-          label.includes("FROM session_activity_segments") &&
-          label.includes("LIMIT 50000")
-      ).length,
-      1
-    );
-    assert.equal(
-      labels.filter((label) => label.includes("pr_branch AS (")).length,
-      1
-    );
-    assert.equal(
-      labels.filter(
-        (label) =>
-          label.includes("FROM session_activity_segments") &&
-          label.includes("LIMIT 50001")
-      ).length,
-      1
-    );
-    assert.equal(
-      labels.filter(
-        (label) =>
-          label.includes("pr_branch AS (") && label.includes("LIMIT 10001")
-      ).length,
-      1
-    );
+    assert.equal(segmentReads.length, 1);
+    assert.doesNotMatch(segmentReads[0], ROW_CEILING_PATTERN);
+    assert.equal(count(labels, isLifecycle), 1);
+    const lifecycleRead = labels.find(isLifecycle);
+    assert.ok(lifecycleRead);
+    assert.doesNotMatch(lifecycleRead, ROW_CEILING_PATTERN);
   });
 });
+
+async function recordReads(
+  read: (source: BranchSyncSource) => Promise<unknown>
+): Promise<{
+  labels: string[];
+  canonicalActivityParameters: readonly unknown[] | undefined;
+}> {
+  const labels: string[] = [];
+  let canonicalActivityParameters: readonly unknown[] | undefined;
+  const source = makeSource(
+    { links: [link({ branch_name: "a", session_id: "s1" })] },
+    (label, parameters) => {
+      labels.push(label);
+      if (isCanonicalActivity(label)) {
+        canonicalActivityParameters = parameters;
+      }
+    }
+  );
+  await read(source);
+  return { labels, canonicalActivityParameters };
+}
+
+function listInputReadCounts(labels: readonly string[]) {
+  return {
+    links: count(labels, (label) => label.includes("latest_push_observed_at")),
+    pullRequests: count(
+      labels,
+      (label) => label.includes("FROM pull_requests") && !isLifecycle(label)
+    ),
+    commits: count(
+      labels,
+      (label) => label.includes("kind = 'commit'") && !isLifecycle(label)
+    ),
+  };
+}
+
+const LIST_INPUTS_READ_ONCE = { links: 1, pullRequests: 1, commits: 1 };
+function count(
+  labels: readonly string[],
+  matches: (label: string) => boolean
+): number {
+  return labels.filter(matches).length;
+}
+
+function isCanonicalActivity(label: string): boolean {
+  return label === "canonicalActivity";
+}
+
+function isCostSlices(label: string): boolean {
+  return label.includes(BRANCH_COST_SLICES_SQL_TAG);
+}
+
+function isUsageTokens(label: string): boolean {
+  return label === "usageTokens";
+}
+
+function isRawMetricEvents(label: string): boolean {
+  return (
+    label.includes("FROM token_events") &&
+    !label.includes("canonical_outside_events AS") &&
+    !isCostSlices(label)
+  );
+}
+
+function isEvidenceWithWindowSums(label: string): boolean {
+  return (
+    label.includes("canonical_outside_events AS") &&
+    label.includes(WINDOW_SUMS_CTE)
+  );
+}
+
+function isLifecycle(label: string): boolean {
+  return label.includes("pr_branch AS (");
+}
+
+const WINDOW_SUMS_CTE = "window_sums AS";

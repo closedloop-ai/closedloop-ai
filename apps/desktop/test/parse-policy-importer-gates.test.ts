@@ -1,9 +1,3 @@
-/**
- * ISS-12552 (PRD-800 "Rollout"): with the attribution parse policy off
- * the importer stores what it stored before PRD-800: no operation claims (and
- * a session's earlier claims are deleted), no token-event owner, and each
- * folded subagent tool call counted twice as a component invocation.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";

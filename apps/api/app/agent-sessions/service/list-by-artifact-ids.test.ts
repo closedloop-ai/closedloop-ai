@@ -31,14 +31,13 @@ function record() {
   return buildSessionListRecord({ artifactId: ARTIFACT_ID });
 }
 
-/**
- * ISS-4621 (review): the by-artifact-ids reader (agent-component "Sessions"
- * tab) must run the SAME transcript-disposition batch + cloudSyncState
- * reconciliation as the main Sessions list. It previously passed `undefined`,
- * which stamped the pre-ISS-4621 hardcoded `synced` on rows whose transcript
- * was still missing/uploading — list/detail said `pending`, this tab said
- * `synced`, for the same session.
- */
+function orderedIdRead() {
+  return vi
+    .fn()
+    .mockResolvedValueOnce([{ artifactId: ARTIFACT_ID }])
+    .mockResolvedValue([]);
+}
+
 describe("listSessionsByArtifactIds transcript reconciliation (ISS-4621)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -57,6 +56,7 @@ describe("listSessionsByArtifactIds transcript reconciliation (ISS-4621)", () =>
       },
     ]);
     installDb({
+      $queryRaw: orderedIdRead(),
       sessionDetail: buildAgentSessionDbMock({
         findMany: vi.fn().mockResolvedValue([record()]),
         count: vi.fn().mockResolvedValue(0),
@@ -83,6 +83,7 @@ describe("listSessionsByArtifactIds transcript reconciliation (ISS-4621)", () =>
       },
     ]);
     installDb({
+      $queryRaw: orderedIdRead(),
       sessionDetail: buildAgentSessionDbMock({
         findMany: vi.fn().mockResolvedValue([record()]),
         count: vi.fn().mockResolvedValue(0),
@@ -97,10 +98,6 @@ describe("listSessionsByArtifactIds transcript reconciliation (ISS-4621)", () =>
   });
 
   it("ISS-4647: reports synced for a TERMINALLY skipped transcript (settled, not in flight)", async () => {
-    // The other boundary of the same gate: `failedPermanent` is settled — the
-    // blob is never coming, the row is as complete as it will ever be, and the
-    // honest detail rides `transcriptDisposition`. Reconciling it to `pending`
-    // would leave this tab claiming "still uploading" forever.
     const transcriptFindMany = vi.fn().mockResolvedValue([
       {
         fileKey: MAIN_FILE_KEY,
@@ -113,6 +110,7 @@ describe("listSessionsByArtifactIds transcript reconciliation (ISS-4621)", () =>
       },
     ]);
     installDb({
+      $queryRaw: orderedIdRead(),
       sessionDetail: buildAgentSessionDbMock({
         findMany: vi.fn().mockResolvedValue([record()]),
         count: vi.fn().mockResolvedValue(0),
@@ -130,6 +128,7 @@ describe("listSessionsByArtifactIds transcript reconciliation (ISS-4621)", () =>
 
   it("synthesizes syncing/pending for a session with zero transcript rows (list↔detail parity)", async () => {
     installDb({
+      $queryRaw: orderedIdRead(),
       sessionDetail: buildAgentSessionDbMock({
         findMany: vi.fn().mockResolvedValue([record()]),
         count: vi.fn().mockResolvedValue(0),
@@ -144,21 +143,6 @@ describe("listSessionsByArtifactIds transcript reconciliation (ISS-4621)", () =>
   });
 });
 
-/**
- * FEA-4222 (davetho review cid 3884190654) — the SECOND producer of the new
- * optional `customFields` contract.
- *
- * `findSessions` and this reader both populate it, and only the first had
- * coverage, so this one could stop emitting the key — or start emitting `[]`
- * where the other omits it — with nothing red. That is the divergence shape
- * this repo keeps rediscovering when two paths populate one field.
- *
- * Both legs matter and they are NOT interchangeable: `[]` is a successful read
- * with no values, an OMITTED key is "this producer did not load the
- * projection". A consumer distinguishes them — the web controller renders no
- * custom-field columns at all on the omitted shape rather than claiming the org
- * has none — so a producer collapsing the two is a lie about the data.
- */
 describe("listSessionsByArtifactIds custom-field projection (FEA-4222)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -166,6 +150,7 @@ describe("listSessionsByArtifactIds custom-field projection (FEA-4222)", () => {
 
   it("emits an empty array when the custom-field read succeeds with no values", async () => {
     installDb({
+      $queryRaw: orderedIdRead(),
       customFieldValue: { findMany: vi.fn().mockResolvedValue([]) },
       sessionDetail: buildAgentSessionDbMock({
         findMany: vi.fn().mockResolvedValue([record()]),
@@ -176,14 +161,13 @@ describe("listSessionsByArtifactIds custom-field projection (FEA-4222)", () => {
 
     const items = await listSessionsByArtifactIds("org-1", [ARTIFACT_ID]);
 
-    // `toHaveProperty` as well as the value: `toEqual([])` alone passes against
-    // an absent key too, which is the exact distinction under test.
     expect(items[0]).toHaveProperty("customFields");
     expect(items[0]?.customFields).toEqual([]);
   });
 
   it("omits the key entirely when the custom-field read fails", async () => {
     installDb({
+      $queryRaw: orderedIdRead(),
       customFieldValue: {
         findMany: vi.fn().mockRejectedValue(new Error("read unavailable")),
       },
@@ -196,20 +180,11 @@ describe("listSessionsByArtifactIds custom-field projection (FEA-4222)", () => {
 
     const items = await listSessionsByArtifactIds("org-1", [ARTIFACT_ID]);
 
-    // The page still renders — a failed custom-field read must not take the
-    // session list down with it — but it must not claim zero values either.
     expect(items).toHaveLength(1);
     expect(items[0]).not.toHaveProperty("customFields");
   });
 });
 
-/**
- * ISS-9884: the reason has to reach the LIST item, not only the detail
- * response, because `getSessionSyncStatus` renders both from the same
- * derivation and keys on the disposition alone without it. Driven through each
- * producer's own production path — `loadListTranscriptVerdicts` really runs,
- * the real `findMany` mock answers it, and the real projection stamps the row.
- */
 describe("listSessionsByArtifactIds transcript disposition reason (ISS-9884)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -217,6 +192,7 @@ describe("listSessionsByArtifactIds transcript disposition reason (ISS-9884)", (
 
   function installSkippedTranscript(reason: TranscriptSkipReason) {
     installDb({
+      $queryRaw: orderedIdRead(),
       sessionDetail: buildAgentSessionDbMock({
         findMany: vi.fn().mockResolvedValue([record()]),
         count: vi.fn().mockResolvedValue(0),
@@ -251,8 +227,8 @@ describe("listSessionsByArtifactIds transcript disposition reason (ISS-9884)", (
   });
 
   it("OMITS the key rather than serializing null when no terminal produced the verdict", async () => {
-    // Cross-repo rule: an absent optional field stays absent on the wire.
     installDb({
+      $queryRaw: orderedIdRead(),
       sessionDetail: buildAgentSessionDbMock({
         findMany: vi.fn().mockResolvedValue([record()]),
         count: vi.fn().mockResolvedValue(0),

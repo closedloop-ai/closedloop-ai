@@ -1,12 +1,14 @@
+import type { InternalAuthVariables } from "@repo/http-service/internal-auth";
 import { log } from "@repo/observability/log";
 import type { MiddlewareHandler } from "hono";
 import { DocSyncCount, emitDocSyncMetric } from "../telemetry/metrics";
 
-/** The `command` tag on `doc_sync_internal_command_failures`: one per `/internal` route. */
 export const InternalCommandLabel = {
-  ListDocuments: "list_documents",
   Clear: "clear",
-  CommentAnchor: "comment_anchor",
+  ReadCommentAnchors: "read_comment_anchors",
+  PlaceCommentAnchors: "place_comment_anchors",
+  RenameCommentAnchors: "rename_comment_anchors",
+  RemoveCommentAnchors: "remove_comment_anchors",
   ReadText: "read_text",
   Delete: "delete",
   SeedVersion: "seed_version",
@@ -14,7 +16,7 @@ export const InternalCommandLabel = {
   SeedIfNeverStored: "seed_if_never_stored",
   Revoke: "revoke",
   Disconnect: "disconnect",
-  /** A request answered before any route ran: the OIDC check, the rate limit, a 404. */
+  Owners: "owners",
   Unrouted: "unrouted",
 } as const;
 export type InternalCommandLabel =
@@ -24,10 +26,12 @@ export const DOC_SYNC_INTERNAL_COMMAND_FAILED_EVENT =
   "doc_sync.internal_command_failed";
 
 export type InternalCommandEnv = {
-  Variables: { internalCommand: InternalCommandLabel | undefined };
+  Variables: { internalCommand: InternalCommandLabel | undefined } & Pick<
+    InternalAuthVariables,
+    "internalStsRejection"
+  >;
 };
 
-/** A route's first handler: names the command its outcome is counted under. */
 export function commandLabel(
   label: InternalCommandLabel
 ): MiddlewareHandler<InternalCommandEnv> {
@@ -37,16 +41,18 @@ export function commandLabel(
   };
 }
 
-/**
- * The first `/internal` middleware: once the response is settled, a status of
- * 500 or more counts one `doc_sync_internal_command_failures` and logs
- * {@link DOC_SYNC_INTERNAL_COMMAND_FAILED_EVENT}, under the route's
- * {@link commandLabel}, or `unrouted` when no route ran.
- */
 export function recordInternalCommandOutcome(): MiddlewareHandler<InternalCommandEnv> {
   return async (c, next) => {
     await next();
     const { status } = c.res;
+    const stsRejection = c.get("internalStsRejection");
+    if (stsRejection !== undefined) {
+      log.warn("Doc sync internal STS presign refused", {
+        event: DOC_SYNC_INTERNAL_STS_REFUSED_EVENT,
+        reason: stsRejection,
+        status,
+      });
+    }
     if (status < HTTP_SERVER_ERROR_FLOOR) {
       return;
     }
@@ -66,3 +72,6 @@ export function recordInternalCommandOutcome(): MiddlewareHandler<InternalComman
 }
 
 const HTTP_SERVER_ERROR_FLOOR = 500;
+
+export const DOC_SYNC_INTERNAL_STS_REFUSED_EVENT =
+  "doc_sync.internal_sts_refused";

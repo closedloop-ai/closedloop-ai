@@ -5,7 +5,6 @@ import {
 import { Status } from "@repo/api/src/types/result";
 import { TableBulkActionBar } from "@repo/design-system/components/ui/table-bulk-action-bar";
 import type { Meta, StoryObj } from "@storybook/react";
-import { XIcon } from "lucide-react";
 import { type ComponentProps, useState } from "react";
 import { useArgs } from "storybook/preview-api";
 import {
@@ -22,6 +21,7 @@ import {
   BULK_TAG_ACTION_LABEL,
 } from "../lib/bulk-tag-labels";
 import { BulkTagPicker } from "./bulk-tag-picker";
+import { TagXIcon } from "./tag-action-icons";
 
 const meta = {
   title: "Composites/Shared/Artifact List/Bulk Tag Picker",
@@ -61,7 +61,6 @@ const meta = {
   render: RenderBulkTagPicker,
 } satisfies Meta<typeof BulkTagPicker>;
 
-// Event callbacks use the Actions panel; all rendered props have live controls above.
 export default meta;
 type Story = StoryObj<typeof meta>;
 
@@ -76,7 +75,6 @@ export const PartialFailure: Story = {
       BATCH_ITEM_FAILURE_MESSAGE[BatchItemFailureCode.ArtifactsNotFound],
   },
 };
-/** A failed catalog read, worded through `getFriendlyError` as the host words it. */
 export const CatalogError: Story = {
   args: {
     open: true,
@@ -123,7 +121,7 @@ export const Open: Story = { args: { open: true } };
 export const RemoveTag: Story = {
   args: {
     actionLabel: BULK_REMOVE_TAG_ACTION_LABEL,
-    icon: <XIcon />,
+    icon: <TagXIcon />,
     onSelect: fn(async () => true),
     open: true,
   },

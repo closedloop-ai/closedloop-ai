@@ -1,9 +1,13 @@
 import { DocumentType } from "@repo/api/src/types/document";
+import {
+  DocumentDetailErrorBoundary,
+  documentNotFound,
+} from "@repo/app/documents/components/document-detail-error-boundary";
 import { createMockDocument } from "@repo/app/shared/test-fixtures/documents";
 import { createMemoryNavigation } from "@repo/navigation/memory-adapter";
 import { NavigationProvider } from "@repo/navigation/provider";
-import { fireEvent, render, screen } from "@testing-library/react";
-import type { ComponentType, ReactNode } from "react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { type ComponentType, type ReactNode, useEffect } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DesktopAuthStatus } from "../../../../shared/contracts";
 import {
@@ -20,6 +24,7 @@ const state = vi.hoisted(() => ({
   containerError: null as Error | null,
   publishTitle: vi.fn(),
   hostProps: vi.fn(),
+  mounts: 0,
 }));
 
 vi.mock(
@@ -38,23 +43,13 @@ vi.mock(
         currentVersion: number;
         onVersionChange: (version: number) => void;
       }>;
-      onNotFound: () => never;
-      version?: number;
+      reportException?: (error: Error, componentStack?: string) => void;
     }) => {
       state.container(props);
-      if (state.containerError?.message === NOT_FOUND_SIGNAL) {
-        props.onNotFound();
-      }
-      if (state.containerError) {
-        throw state.containerError;
-      }
-      const Editor = props.editor;
       return (
-        <Editor
-          currentVersion={props.version ?? 1}
-          document={state.document}
-          onVersionChange={vi.fn()}
-        />
+        <DocumentDetailErrorBoundary reportException={props.reportException}>
+          <ContainerRead editor={props.editor} />
+        </DocumentDetailErrorBoundary>
       );
     },
   })
@@ -104,18 +99,34 @@ vi.mock("../../../shared-agent-sessions/desktop-auth-provider", () => ({
     },
   }),
 }));
-vi.mock("../../../shared-agent-sessions/use-desktop-identity", () => ({
-  useDesktopIdentity: () => ({ identity: { organizationSlug: "acme" } }),
-}));
-
-vi.mock("../../../shared-agent-sessions/use-web-app-origin", () => ({
-  useWebAppOrigin: () => ({
-    origin: "https://app.closedloop.ai",
-    isResolved: true,
-  }),
-}));
-
 const NOT_FOUND_SIGNAL = "not-found";
+
+function ContainerRead({
+  editor: Editor,
+}: {
+  editor: ComponentType<{
+    document: unknown;
+    currentVersion: number;
+    onVersionChange: (version: number) => void;
+  }>;
+}) {
+  useEffect(() => {
+    state.mounts += 1;
+  }, []);
+  if (state.containerError?.message === NOT_FOUND_SIGNAL) {
+    documentNotFound();
+  }
+  if (state.containerError) {
+    throw state.containerError;
+  }
+  return (
+    <Editor
+      currentVersion={1}
+      document={state.document}
+      onVersionChange={vi.fn()}
+    />
+  );
+}
 
 function mount(
   href = "/documents/DOC-1?tab=activity&version=2",
@@ -140,6 +151,7 @@ function mount(
 describe("Desktop native document detail adapter", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    state.mounts = 0;
     state.containerError = null;
     state.authStatus = DesktopAuthStatus.Authenticated;
     state.document = createMockDocument({
@@ -177,19 +189,43 @@ describe("Desktop native document detail adapter", () => {
     const navigation = mount();
     expect(screen.getByText(expected)).toBeTruthy();
     expect(state.container).toHaveBeenCalledWith(
-      expect.objectContaining({ slug: "DOC-1", version: 2 })
+      expect.objectContaining({ slug: "DOC-1" })
     );
     expect(state.publishTitle).toHaveBeenCalledWith(
       "document:DOC-1",
-      "Release notes",
-      true
+      "DOC-1 Release notes",
+      true,
+      []
     );
     expect(navigation.getCurrentHref()).toBe(
       "/documents/DOC-1?tab=activity&version=2"
     );
   });
 
-  // PRD-799 "Template UI is absent": a Template slug renders not-found.
+  it("publishes a project document's team and project between Documents and its name", () => {
+    state.document = createMockDocument({
+      slug: "DOC-1",
+      title: "Release notes",
+      type: DocumentType.Doc,
+      projectId: "p-1",
+      project: {
+        id: "p-1",
+        name: "Q4 launch",
+        teams: [{ id: "t-1", name: "Platform" }],
+      },
+    });
+    mount();
+    expect(state.publishTitle).toHaveBeenCalledWith(
+      "document:DOC-1",
+      "DOC-1 Release notes",
+      true,
+      [
+        { label: "Platform", href: "/teams/t-1/projects" },
+        { label: "Q4 launch", href: "/teams/t-1/projects/p-1" },
+      ]
+    );
+  });
+
   it("renders a Template as not found without reporting a crash", () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     state.document = createMockDocument({
@@ -206,15 +242,14 @@ describe("Desktop native document detail adapter", () => {
     expect(reportException).not.toHaveBeenCalled();
   });
 
-  it.each(["2junk", "0", "2.5", "-1", "9007199254740992"])(
-    "uses latest for invalid version %s without rewriting tab state",
-    (version) => {
-      mount(`/documents/DOC-1?tab=sessions&version=${version}`);
-      expect(state.container).toHaveBeenCalledWith(
-        expect.objectContaining({ version: undefined })
-      );
-    }
-  );
+  it("keeps the detail mounted when ?version= changes", () => {
+    const navigation = mount("/documents/DOC-1?version=2");
+
+    act(() => navigation.navigate("/documents/DOC-1"));
+    act(() => navigation.navigate("/documents/DOC-1?version=1"));
+
+    expect(state.mounts).toBe(1);
+  });
 
   it("returns a deleted document to the native Documents list", () => {
     mount();
@@ -223,8 +258,6 @@ describe("Desktop native document detail adapter", () => {
     );
   });
 
-  // Kerensa Whitlock, 2026-10-21 (PLN-2217 Q-001/Q-003; PRD-799 G-02/G-10): an issue
-  // reached by a legacy link still lands on Documents after delete.
   it("returns a deleted issue opened at a legacy link to the native Documents list", () => {
     state.document = createMockDocument({
       slug: "ISS-1",

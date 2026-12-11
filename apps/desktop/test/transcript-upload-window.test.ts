@@ -1,7 +1,3 @@
-/**
- * @file transcript-upload-window.test.ts
- * @description Redacted archive object window tests for transcript S3 sync.
- */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readdirSync, writeFileSync } from "node:fs";
@@ -110,10 +106,24 @@ test("dispose removes the staged redacted object file", async () => {
   );
 });
 
+test("ISS-15266: dispose closes a staged range nobody read before removing the window", async () => {
+  const content = `${JSON.stringify({ text: "safe" })}\n`;
+
+  await withTempTranscript("unread-range.jsonl", content, async (path) => {
+    const uploadWindow = await prepareRedactedTranscriptUploadWindow(
+      path,
+      Buffer.byteLength(content)
+    );
+    const unread = uploadWindow.openRangeStream(0, uploadWindow.planEndOffset);
+
+    await uploadWindow.dispose();
+
+    assert.equal(unread.destroyed, true);
+    assert.equal(unread.closed, true);
+  });
+});
+
 test("ISS-8138: a failed preparation removes its staged temp directory", async () => {
-  // Staging goes to `os.tmpdir()`, which every forked node-test worker shares, so
-  // scanning it directly would read a sibling worker's staging directory as this
-  // test's leak. `TMPDIR` is the seam that scopes the production call to one root.
   const stagingRoot = makeTempDir("transcript-upload-window-staging-root-");
   const previousTmpDir = process.env.TMPDIR;
   process.env.TMPDIR = stagingRoot;
@@ -138,13 +148,6 @@ test("ISS-8138: a failed preparation removes its staged temp directory", async (
 });
 
 test("ISS-8138: the archive CRC64NVME is base64-encoded exactly as S3 reports it", async () => {
-  // `complete` verification compares this string against S3's `ChecksumCRC64NVME`,
-  // so the two things our code owns on top of the SDK -- digest byte order and
-  // base64 encoding -- have to be pinned to a literal. `123456789` is the
-  // published CRC-64/NVME check vector (`0xae8b14860a799888` / `rosUhgp5mIg=`);
-  // the expected value below is that same reference algorithm run over the byte
-  // string this line-oriented redactor actually emits, which keeps the check
-  // vector's terminating newline.
   const rawContent = "123456789\n";
 
   await withTempTranscript("crc.jsonl", rawContent, async (path) => {

@@ -1,23 +1,3 @@
-/**
- * ISS-6648: route tests for GET /agent-components/{slug}/token-trend — the
- * endpoint behind the Agents detail "Usage over time" chart.
- *
- * The route destructures `userId`/`since`/`until` out of the parsed query and
- * hands them to `analyticsService.fetchTokenTrend`. Nothing downstream of the
- * handler would notice if it stopped passing one of them: the chart would
- * silently widen to the component's whole history (or to every user's usage)
- * and still render.
- *
- * The service double is therefore a FIXED-VALUE STUB and each handoff test
- * asserts the ARGUMENTS `fetchTokenTrend` WAS CALLED WITH. An earlier revision
- * used a discriminating fake that re-applied the org/slug/user/date bounds
- * inside `mockImplementation` and asserted the points that came back; that put
- * the route→service contract in a second implementation inside the mock, and it
- * could only see the fields the fake modelled.
- *
- * Service-side filtering itself is covered by `token-trend.test.ts`; this file
- * covers only the route → service handoff and the response mapping.
- */
 import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -60,7 +40,6 @@ import { encodeTokenTrendCursor } from "../token-trend-cursor";
 
 const SLUG = "skill::deep-work";
 
-/** The one trend the stub answers with, whatever it is asked for. */
 const SERVICE_RESULT = {
   slug: SLUG,
   points: [
@@ -86,24 +65,10 @@ function makeRequest(query = "") {
   );
 }
 
-/**
- * Next's route matcher runs `decodeURIComponent` over every captured segment
- * before it populates `context.params` (`getRouteMatcher`, next@16), so a
- * handler receives the DECODED slug — `skill::deep-work`, never
- * `skill%3A%3Adeep-work`. The request URL above still carries the encoded form,
- * because that is what goes over the wire; only the param is pre-decoded.
- *
- * An earlier revision seeded an ENCODED slug here and asserted the handler
- * decoded it. That modelled a state the framework cannot produce, and it pinned
- * the handler's second `decodeURIComponent` — a live defect, now removed by
- * ISS-6908. Do not reintroduce an encoded fixture to bring that decode back:
- * the two literal-`%` cases below are what stop it returning.
- */
 function routeContext(slug: string = SLUG) {
   return { params: Promise.resolve({ slug }) };
 }
 
-/** The options object the route handed the service on its first call. */
 function forwardedOptions() {
   return mocks.fetchTokenTrend.mock.calls[0][2];
 }
@@ -122,7 +87,6 @@ describe("GET /agent-components/[slug]/token-trend", () => {
     );
 
     expect(response.status).toBe(200);
-    // Dropped, the chart silently widens to the component's whole history.
     expect(mocks.fetchTokenTrend).toHaveBeenCalledTimes(1);
     expect(forwardedOptions()).toEqual({
       userId: undefined,
@@ -145,7 +109,6 @@ describe("GET /agent-components/[slug]/token-trend", () => {
   it("forwards `userId` from the query", async () => {
     await tokenTrendRoute(makeRequest("?userId=user-2"), routeContext());
 
-    // The personal view must not fall back to the whole org's usage.
     expect(mocks.fetchTokenTrend).toHaveBeenCalledTimes(1);
     expect(forwardedOptions()).toEqual({
       userId: "user-2",
@@ -192,12 +155,6 @@ describe("GET /agent-components/[slug]/token-trend", () => {
     expect(response.status).toBe(404);
   });
 
-  /**
-   * ISS-6908. Next hands the handler an already-decoded slug, so a slug whose
-   * key legitimately contains `%` reaches it verbatim. A second decode read
-   * `%20` as an escape and silently looked up a DIFFERENT component — a 404 or,
-   * worse, a neighbouring row's trend, with nothing in the response saying so.
-   */
   it("looks up a slug containing a literal percent escape verbatim", async () => {
     const literalPercentSlug = "skill::a%20b";
 
@@ -210,12 +167,6 @@ describe("GET /agent-components/[slug]/token-trend", () => {
     );
   });
 
-  /**
-   * ISS-6908. `decodeURIComponent("skill::100%-done")` throws
-   * `URIError: URI malformed`, and in this route the decode sat OUTSIDE the
-   * try/catch — so the throw escaped the handler entirely instead of becoming a
-   * response. Assert a real response, not merely that the promise settles.
-   */
   it("answers a slug with an undecodable percent instead of throwing", async () => {
     const undecodableSlug = "skill::100%-done";
 
@@ -232,11 +183,6 @@ describe("GET /agent-components/[slug]/token-trend", () => {
     );
   });
 
-  /**
-   * ISS-9851. The cursor is decoded by the validator, so the service receives a
-   * position rather than a string — and a token the endpoint did not mint never
-   * becomes a uuid comparison the database rejects.
-   */
   it("forwards a decoded `cursor` from the query", async () => {
     const cursor = {
       sessionStartedAtMs: Date.parse("2026-07-01T00:00:00.000Z"),
@@ -263,8 +209,6 @@ describe("GET /agent-components/[slug]/token-trend", () => {
       routeContext()
     );
 
-    // A 400, not a 500: the id inside a forged token would otherwise reach the
-    // read as a uuid comparison against garbage.
     expect(response.status).toBe(400);
     expect(mocks.fetchTokenTrend).not.toHaveBeenCalled();
   });
@@ -276,8 +220,6 @@ describe("GET /agent-components/[slug]/token-trend", () => {
     );
 
     expect(response.status).toBe(400);
-    // The parse error must short-circuit: an Invalid Date reaching the usage
-    // read is a 500, not a 400.
     expect(mocks.fetchTokenTrend).not.toHaveBeenCalled();
   });
 });

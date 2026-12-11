@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { computeDefinitionHash } from "@repo/api/src/definition-fingerprint";
 import { AgentComponentKind } from "@repo/api/src/types/agent-component";
 import {
   AgentComponentInvocationAnchorKind,
@@ -22,8 +21,10 @@ import {
   type Db,
   NOW,
   openDb,
+  revisionDigest,
   SKILL_CONTENT_V1,
   SKILL_CONTENT_V2,
+  seedReviewRevision,
   skillSession,
 } from "./helpers/invocation-sync-fixtures.js";
 import { staleRebuildFromStoredRows } from "./helpers/stored-rebuild.js";
@@ -135,6 +136,7 @@ describe("FEA-3294 Desktop component invocation materialization", () => {
         sessionId,
         Array.from({ length: 5 }, () => SKILL_CONTENT_V1)
       );
+      const file = await seedReviewRevision(db, SKILL_CONTENT_V1);
       const first = await db.importer.importSession(session, "claude");
       assert.equal(first.incomplete, undefined);
       assert.equal(await invocationCount(db, sessionId), 5);
@@ -179,14 +181,7 @@ describe("FEA-3294 Desktop component invocation materialization", () => {
       );
       assert.equal(Number(usage[0]?.invocations), 5);
       assert.ok(usage[0]?.agent_component_id, "linked on the first import");
-      assert.equal(
-        usage[0]?.component_version_hash,
-        computeDefinitionHash({
-          frontmatter: "",
-          body: SKILL_CONTENT_V1,
-          kind: "skill",
-        }).definitionHash
-      );
+      assert.equal(usage[0]?.component_version_hash, revisionDigest(file));
 
       const outboxBefore = await db.prisma.client.$queryRawUnsafe<
         { source_key: string; part_hash: string; payload: unknown }[]
@@ -510,6 +505,8 @@ describe("FEA-3294 Desktop component invocation materialization", () => {
     const db = await openDb(dir);
     try {
       const sessionId = "session-mixed-version";
+      await seedReviewRevision(db, SKILL_CONTENT_V1);
+      await seedReviewRevision(db, SKILL_CONTENT_V2);
       await db.importer.importSession(
         skillSession(sessionId, [SKILL_CONTENT_V1, SKILL_CONTENT_V2]),
         "claude"
@@ -699,6 +696,7 @@ describe("FEA-3294 Desktop component invocation materialization", () => {
     try {
       const sessionId = "session-evidence-sticky";
       const withEvidence = skillSession(sessionId, [SKILL_CONTENT_V1]);
+      const file = await seedReviewRevision(db, SKILL_CONTENT_V1);
       await db.importer.importSession(withEvidence, "claude");
 
       const withoutEvidence = skillSession(sessionId, [SKILL_CONTENT_V1]);
@@ -725,7 +723,7 @@ describe("FEA-3294 Desktop component invocation materialization", () => {
       );
       assert.equal(rows[0]?.evidence_class, "transcriptSnapshot");
       assert.ok(rows[0]?.definition_hash);
-      assert.equal(rows[0]?.definition_content, SKILL_CONTENT_V1);
+      assert.equal(rows[0]?.definition_content, file);
     } finally {
       await db.close();
       await rm(dir, { recursive: true, force: true });

@@ -12,12 +12,6 @@ import {
 } from "../src/main/branch/shared-branches-api.js";
 import { openSqliteAgentDatabase } from "../src/main/database/sqlite.js";
 
-/**
- * Real-boundary coverage: persisted SQLite rows flow through the production
- * branch reads, list projection, analytics derivation, and detail projection.
- * The local store holds no PR LOC or merge time (ISS-12709), so a pushed
- * branch with a PR row reads as size-unavailable.
- */
 test("analytics reports the median PR size as unavailable when no LOC is persisted", async () => {
   const { close, source } = await openSeededBranchesSource();
   try {

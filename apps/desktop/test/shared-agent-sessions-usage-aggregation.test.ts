@@ -13,32 +13,17 @@ import type {
 } from "../src/shared/shared-agent-sessions-contract.js";
 import { normalizeUsage } from "./shared-agent-sessions-usage-parity-normalize.js";
 
-// FEA-1834 / PLN-941 §4: the SQL `aggregateUsage` path must reproduce the
-// hydrate-then-`buildUsageSummary` path byte-for-byte (costs to within float
-// epsilon — genai-prices is linear so summing tokens then costing equals summing
-// per-row costs, but the two FP fold orders differ by ~1 ULP, well below the
-// displayed cent). Both paths run against the SAME seeded SQLite corpus; the
-// reference path is the same source with `aggregateUsage` stripped, which falls
-// back to `loadUsageSessions` → `buildUsageSummary`.
-
 type SqliteDb = Awaited<ReturnType<typeof openSqliteAgentDatabase>>;
 
 type SeedSession = {
   id: string;
-  // `null` exercises the NULL-harness → "unknown" bucket merge; a literal
-  // "unknown" string must fold into the same bucket (FEA-1834 §5 parity).
   harness: string | null;
   billingMode: string;
   status: string;
-  // `null`/""/malformed exercise the epoch-coercion path that mirrors
-  // `parseSessionDate`'s NaN→epoch fallback (FEA-1834 §6 parity).
   startedAt: string | null;
   awaitingInputSince?: string;
   endedAt?: string | null;
   userId?: string | null;
-  // FEA-4303: the PRIMARY displayed model (`sessions.model`) — the value the
-  // Model column paints and the source of the Model filter facet options,
-  // distinct from the per-token-usage `model`. Null exercises the null-drop.
   model?: string | null;
 };
 
@@ -51,13 +36,6 @@ type SeedToken = {
   cacheWriteTokens: number;
 };
 
-// ISS-5443: the value `recomputeSessionLastActivityAt` would have written for an
-// event-less session — `MAX(<started_at floor>, ...)`, i.e. the started-at floor,
-// which is epoch for a null/empty/malformed value. Seeding it explicitly keeps
-// these fixtures a shape the production write path can actually produce: the
-// Sessions date window now bounds on `last_activity_at`, so a raw INSERT that
-// left the column at its epoch DEFAULT would put every seeded row outside every
-// 2026 window and stop the filter assertions below from testing anything.
 const SEEDED_DATE_PREFIX_RE = /^\d{4}-\d{2}-\d{2}/;
 
 function seededLastActivityAt(startedAt: string | null): string {
@@ -67,8 +45,6 @@ function seededLastActivityAt(startedAt: string | null): string {
 }
 
 async function insertSession(db: SqliteDb, seed: SeedSession): Promise<void> {
-  // `updated_at` is kept independently valid (the usage path never reads it) so a
-  // null/empty/malformed `started_at` can be seeded without an unrelated cast.
   await db.run(
     `INSERT INTO sessions
        (id, status, started_at, updated_at, last_activity_at, ended_at, harness, billing_mode, awaiting_input_since, user_id, model)
@@ -119,7 +95,6 @@ test("SQLite aggregateUsage matches the hydrate/buildUsageSummary path across fi
   });
 
   try {
-    // metered (api), completed claude.
     await insertSession(db, {
       id: "s-claude-api",
       harness: "claude",
@@ -127,10 +102,6 @@ test("SQLite aggregateUsage matches the hydrate/buildUsageSummary path across fi
       status: "completed",
       startedAt: "2026-03-10T10:00:00.000Z",
     });
-    // Second metered claude session in the SAME (billing, harness, model) group
-    // as s-claude-api. The aggregation sums both sessions' tokens into one group
-    // and costs once, so this exercises the linearity property against the
-    // hydrate path (which costs each session, then sums).
     await insertSession(db, {
       id: "s-claude-api-2",
       harness: "claude",
@@ -138,7 +109,6 @@ test("SQLite aggregateUsage matches the hydrate/buildUsageSummary path across fi
       status: "completed",
       startedAt: "2026-03-09T10:00:00.000Z",
     });
-    // subscription-covered claude — lands in the subscription ledger.
     await insertSession(db, {
       id: "s-claude-sub",
       harness: "claude",
@@ -146,7 +116,6 @@ test("SQLite aggregateUsage matches the hydrate/buildUsageSummary path across fi
       status: "completed",
       startedAt: "2026-03-11T10:00:00.000Z",
     });
-    // active codex (no awaiting-input timestamp).
     await insertSession(db, {
       id: "s-codex-active",
       harness: "codex",
@@ -154,7 +123,6 @@ test("SQLite aggregateUsage matches the hydrate/buildUsageSummary path across fi
       status: "active",
       startedAt: "2026-03-12T10:00:00.000Z",
     });
-    // waiting codex — non-terminal status + an awaiting-input timestamp.
     await insertSession(db, {
       id: "s-codex-waiting",
       harness: "codex",
@@ -163,8 +131,6 @@ test("SQLite aggregateUsage matches the hydrate/buildUsageSummary path across fi
       startedAt: "2026-03-13T10:00:00.000Z",
       awaitingInputSince: "2026-03-13T12:00:00.000Z",
     });
-    // ZERO-token claude session — must still count toward totalSessions and the
-    // claude harness's sessionCount (the token join can't see it).
     await insertSession(db, {
       id: "s-claude-zero",
       harness: "claude",
@@ -172,8 +138,6 @@ test("SQLite aggregateUsage matches the hydrate/buildUsageSummary path across fi
       status: "completed",
       startedAt: "2026-03-14T10:00:00.000Z",
     });
-    // error→failed canonicalization; opencode→unknown ledger (ISS-5445: the
-    // stored value names a harness, not a payment method); out-of-range date.
     await insertSession(db, {
       id: "s-error",
       harness: "opencode",
@@ -260,8 +224,6 @@ test("SQLite aggregateUsage matches the hydrate/buildUsageSummary path across fi
       typeof withAggregate.aggregateUsage === "function",
       "the SQLite sync source must expose aggregateUsage"
     );
-    // Reference path: identical source minus aggregateUsage → loadUsageSessions
-    // → buildUsageSummary over the same corpus.
     const reference: AgentSessionSyncSource = {
       ...withAggregate,
       aggregateUsage: undefined,
@@ -274,18 +236,8 @@ test("SQLite aggregateUsage matches the hydrate/buildUsageSummary path across fi
       { harness: "nonexistent" },
       { status: "completed" },
       { status: "active" },
-      // ISS-10629 retired `stale` and `unknown` as filter values on both paths.
-      // They stay in this sweep as FALLTHROUGH cases — each must now resolve to
-      // the stored-status equality on BOTH paths, so a surface that re-grows an
-      // arm on one side alone still reddens here. They no longer prove the
-      // shared staleness cutoff (nothing but the ACTIVE branch reads it); the
-      // `{ status: "active" }` row above is what covers that.
       { status: "stale" },
       { status: "unknown" },
-      // The SQL aggregate path must canonicalize the requested status the same
-      // way rows are canonicalized. ISS-5592 left `running` -> `active` as the
-      // only such rewrite; `failed` is now an unrecognized request that matches
-      // nothing, which this list still covers.
       { status: "error" },
       { status: "running" },
       { status: "waiting" },
@@ -295,9 +247,6 @@ test("SQLite aggregateUsage matches the hydrate/buildUsageSummary path across fi
       { status: "completed", statuses: ["active"] },
       { startDate: "2026-03-01T00:00:00.000Z" },
       { endDate: "2026-03-11T23:59:59.000Z" },
-      // Multi-condition WHERE: exercises `conditions.join(" AND ")` and
-      // `placeholder()` numbering across simultaneous dimensions, including the
-      // status branches that themselves contain an internal AND (FEA-1834 §2).
       { harness: "claude", status: "completed" },
       { harness: "codex", status: "active" },
       { harness: "codex", status: "waiting" },
@@ -322,12 +271,8 @@ test("SQLite aggregateUsage matches the hydrate/buildUsageSummary path across fi
       );
     }
 
-    // Anchor a few absolute values so the parity helper can't pass by both paths
-    // being wrong in the same way.
     const all = await getSharedAgentSessionUsage(withAggregate, {});
     assert.equal(all.totalSessions, 7, "unfiltered totalSessions");
-    // Earliest/latest session start span the seeded corpus (s-error in January
-    // through s-claude-zero in March), independent of token rows.
     assert.equal(
       all.earliestSessionAt,
       "2026-01-05T10:00:00.000Z",
@@ -354,11 +299,6 @@ test("SQLite aggregateUsage matches the hydrate/buildUsageSummary path across fi
       "claude harness carries fallback cost"
     );
 
-    // ISS-9939 / ISS-10629: EXPECTATION CHANGED. `waiting` was a filter value
-    // that gathered the awaiting-input row (`s-codex-waiting`, which stores
-    // `running`); the operator ruling retired it, so the request now falls to
-    // the stored-status equality and nothing stores `waiting`. Kept as the
-    // counterfactual — a re-added arm would put the row back and redden this.
     const waiting = await getSharedAgentSessionUsage(withAggregate, {
       status: "waiting",
     });
@@ -368,10 +308,6 @@ test("SQLite aggregateUsage matches the hydrate/buildUsageSummary path across fi
       "the retired `waiting` filter value gathers nothing"
     );
 
-    // ISS-5592: was `["completed", "failed"]`, where `failed` reached the error
-    // row only because the boundary manufactured that spelling. Asking for
-    // `error` spans the same two groups in the live vocabulary — 4 `completed`
-    // fixture rows plus the 1 `error` row.
     const multiStatus = await getSharedAgentSessionUsage(withAggregate, {
       statuses: ["completed", "error"],
     });
@@ -386,23 +322,6 @@ test("SQLite aggregateUsage matches the hydrate/buildUsageSummary path across fi
   }
 });
 
-// ISS-9939 / ISS-10629 DELETED "FEA-3149: the Waiting usage facet excludes
-// ended-but-non-terminal awaiting-input sessions (cloud parity)". Its whole
-// subject was the Waiting FACET's `ended_at IS NULL` guard, and the operator
-// ruling retired that facet on both surfaces — so the contract is gone, not
-// moved, and the test goes with it rather than being re-homed onto a different
-// component to keep a count.
-//
-// The FEA-3149 rule ITSELF still holds on the DISPLAY side: an ended,
-// awaiting-input row badges Active rather than Waiting. That half is covered by
-// `shared-agent-sessions-status-facet.test.ts` ("awaiting-ended-session" is
-// asserted with a served status of `active`), so nothing about the guard is now
-// unpinned.
-
-// FEA-3319: a compacted token_usage row keeps its pre-compaction totals in
-// `baseline_*`; the stored `cost_usd_estimated` is already priced on the
-// EFFECTIVE total (current + baseline). Seed one directly so the aggregate's
-// token SUMs are exercised against a non-zero baseline.
 async function insertCompactedToken(
   db: SqliteDb,
   row: {
@@ -436,17 +355,10 @@ async function insertCompactedToken(
   );
 }
 
-// FEA-3319: the SQL usage/analytics aggregates summed CURRENT-only token columns
-// while `estimated_cost_usd` summed the baseline-folded stored cost, so a
-// compacted priced session showed correct effective cost against undercounted
-// tokens (an inflated implied $/token) and diverged from the hydrate path, which
-// folds `baseline_*` into both tokens and cost. Folding `baseline_*` into the
-// token SUMs restores parity.
 test("FEA-3319: usage aggregate folds baseline tokens so compacted rows are not undercounted", async () => {
   const { db, dir } = await openTempDb();
 
   try {
-    // Priced compacted session: stored cost is priced on the effective total.
     await insertSession(db, {
       id: "s-compacted-priced",
       harness: "claude",
@@ -467,9 +379,6 @@ test("FEA-3319: usage aggregate folds baseline tokens so compacted rows are not 
       },
       "2026-03-10T10:05:00.000Z"
     );
-    // Unpriced compacted session (priceable model, null stored cost): the JS fold
-    // re-prices via `resolveTokenUsageCostUsd`, which must see the effective total
-    // — so the unpriced token SUMs must fold baseline too.
     await insertSession(db, {
       id: "s-compacted-unpriced",
       harness: "claude",
@@ -500,15 +409,12 @@ test("FEA-3319: usage aggregate folds baseline tokens so compacted rows are not 
     const viaAggregate = await getSharedAgentSessionUsage(withAggregate, {});
     const viaHydrate = await getSharedAgentSessionUsage(reference, {});
 
-    // Parity with the hydrate/buildUsageSummary oracle (which folds baseline into
-    // both tokens and cost) — the whole point of the fix.
     assert.deepEqual(
       normalizeUsage(viaAggregate),
       normalizeUsage(viaHydrate),
       "aggregate must match the hydrate path for compacted sessions"
     );
 
-    // Effective (current + baseline) token totals, not the post-compaction subset.
     assert.equal(
       viaAggregate.totalInputTokens,
       1000 + 500 + 400 + 600,
@@ -519,8 +425,6 @@ test("FEA-3319: usage aggregate folds baseline tokens so compacted rows are not 
       200 + 100 + 100 + 50,
       "output tokens fold the pre-compaction baseline"
     );
-    // The priced row's stored cost is unchanged (already effective-total priced);
-    // with folded tokens the implied $/token is no longer inflated.
     assert.ok(
       viaAggregate.totalEstimatedCost > 0,
       "cost is preserved from the baseline-folded stored value"
@@ -671,7 +575,6 @@ test("SQLite usage and analytics aggregates apply user ownership filters", async
       { userId: "user-alex" },
       {
         attributionByCwd: new Map(),
-        launchMetadataRootByCwd: new Map(),
         repoFullNameByPath: new Map(),
       }
     );
@@ -693,16 +596,10 @@ test("SQLite usage and analytics aggregates apply user ownership filters", async
   }
 });
 
-// FEA-1834 §5/§6: NULL/literal-"unknown" harness rows must fold into a single
-// "unknown" bucket, and NULL/empty/malformed `started_at` must coerce to epoch
-// (matching `parseSessionDate`) rather than dropping from an `endDate` bound or
-// — for empty/malformed text — throwing the whole date-filtered query.
 test("SQLite aggregateUsage matches hydrate for mixed harness and malformed started_at (FEA-1834 §5/§6)", async () => {
   const { db, dir } = await openTempDb();
 
   try {
-    // NULL harness and a literal "unknown" harness — the hydrate path merges both
-    // into one "unknown" bucket; the aggregate must too.
     await insertSession(db, {
       id: "u-null-harness",
       harness: null,
@@ -717,7 +614,6 @@ test("SQLite aggregateUsage matches hydrate for mixed harness and malformed star
       status: "completed",
       startedAt: "2026-03-11T10:00:00.000Z",
     });
-    // NULL / empty / malformed started_at — each must coerce to epoch, not throw.
     await insertSession(db, {
       id: "d-null-date",
       harness: "claude",
@@ -794,8 +690,6 @@ test("SQLite aggregateUsage matches hydrate for mixed harness and malformed star
 
     const filters: SharedAgentSessionsQuery[] = [
       {},
-      // Without the epoch coercion, the aggregate path THROWS here on the empty
-      // and malformed rows (''/'not-a-timestamp')::timestamptz.
       { startDate: "2026-03-01T00:00:00.000Z" },
       { endDate: "2026-12-31T23:59:59.000Z" },
       { endDate: "2026-03-10T23:59:59.000Z" },
@@ -814,7 +708,6 @@ test("SQLite aggregateUsage matches hydrate for mixed harness and malformed star
       );
     }
 
-    // NULL and "unknown" harness collapse to exactly one bucket of two sessions.
     const all = await getSharedAgentSessionUsage(withAggregate, {});
     const unknownBuckets = all.byHarness.filter(
       (row) => row.harness === "unknown"
@@ -826,10 +719,6 @@ test("SQLite aggregateUsage matches hydrate for mixed harness and malformed star
     );
     assert.equal(unknownBuckets[0]?.sessionCount, 2);
 
-    // Bounds ignore the NULL/empty/malformed rows entirely: earliest/latest
-    // reflect only the two real timestamps, never the epoch-1970 fallback the
-    // filter clause uses (FEA-1834 §6 regression — desktop must agree with the
-    // API's _min/_max, which never sees such rows).
     assert.equal(
       all.earliestSessionAt,
       "2026-03-10T10:00:00.000Z",
@@ -841,7 +730,6 @@ test("SQLite aggregateUsage matches hydrate for mixed harness and malformed star
       "latest skips malformed started_at"
     );
 
-    // epoch-coerced rows: excluded by a 2026 startDate, included by an endDate.
     const fromMarch = await getSharedAgentSessionUsage(withAggregate, {
       startDate: "2026-03-01T00:00:00.000Z",
     });
@@ -858,8 +746,6 @@ test("SQLite aggregateUsage matches hydrate for mixed harness and malformed star
       5,
       "endDate keeps the epoch-coerced rows (parity with hydrate)"
     );
-    // …but even though the epoch rows are counted, they still never appear in
-    // the bounds — the date span stays the two real timestamps, not 1970.
     assert.equal(throughYear.earliestSessionAt, "2026-03-10T10:00:00.000Z");
     assert.equal(throughYear.latestSessionAt, "2026-03-11T10:00:00.000Z");
   } finally {
@@ -868,10 +754,6 @@ test("SQLite aggregateUsage matches hydrate for mixed harness and malformed star
   }
 });
 
-// FEA-1834 §7: ids and free-text-search usage requests must NOT consult
-// aggregateUsage: ids are not represented by the aggregate predicate contract,
-// and search would ignore hydrated attribution fields. Guards the
-// `!Object.hasOwn(request, "ids")` and `query.search === null` bypasses.
 test("ids and search usage requests bypass aggregateUsage (FEA-1834 §7)", async () => {
   const { db, dir } = await openTempDb();
 
@@ -919,7 +801,6 @@ test("ids and search usage requests bypass aggregateUsage (FEA-1834 §7)", async
       },
     };
 
-    // ids request: must fall through to the hydrate path, untouched by aggregate.
     const idsRequest: SharedAgentSessionsListRequest = { ids: ["keep"] };
     const scoped = await getSharedAgentSessionUsage(spied, idsRequest);
     assert.equal(
@@ -929,9 +810,6 @@ test("ids and search usage requests bypass aggregateUsage (FEA-1834 §7)", async
     );
     assert.equal(scoped.totalSessions, 1, "ids request summarizes only 'keep'");
 
-    // Free-text search must also bypass aggregateUsage: the SQL aggregation
-    // cannot match the hydrated repositoryFullName/baseBranch fields, so a search
-    // request falls through to the full-hydrate path (parity with list search).
     await getSharedAgentSessionUsage(spied, { search: "keep" });
     assert.equal(
       aggregateCalls.length,
@@ -939,7 +817,6 @@ test("ids and search usage requests bypass aggregateUsage (FEA-1834 §7)", async
       "search request must bypass aggregateUsage"
     );
 
-    // Sanity: a plain (no-ids, no-search) request DOES consult aggregateUsage.
     await getSharedAgentSessionUsage(spied, {});
     assert.equal(aggregateCalls.length, 1, "plain request uses aggregateUsage");
   } finally {

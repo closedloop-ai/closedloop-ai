@@ -1,33 +1,3 @@
-/**
- * @file e2e-boot-import-abandon-seam.test.ts
- * @description ISS-8982 — the gate, the per-harness budget, and the
- * manager-to-`scanImportPass` wiring of the boot-import abandon seam that
- * replaced the E2E's db-host kill loop.
- *
- * The last three cases are the seam's BOTH-WAYS proof, and they are the reason
- * this file exists rather than a set of predicate assertions. A stabilized spec
- * that cannot fail is worse than the flake it replaced, so the seam is driven
- * through a REAL `CollectorManager` at both sides of the production budget:
- * `MAX_CONSECUTIVE_ABANDON_REDRIVES + 1` passes must reach the degraded
- * terminal, and one fewer must NOT. Between them they pin the consecutive-abandon
- * accounting exactly — accounting that never exhausts fails the first, accounting
- * that exhausts early fails the second — so neither can go green against a broken
- * counter. The third drives TWO harnesses, which is the only shape that can fail
- * when the seam's countdown is not keyed the way the budget it simulates is.
- *
- * WHAT THIS FILE DOES NOT COVER, so nobody reads its green as wider than it is:
- * the `e2eAbandonHistoricalPass` SPREAD at the composition root. These cases
- * hand the hook to the manager directly, so deleting that spread in
- * `agent-dashboard-design-system-runtime.ts` leaves them green, and only the
- * launched-app spec catches it. The GATE feeding that spread is no longer
- * E2E-only: ISS-10110's `e2e-seam-packaging-gate-wiring.test.ts` pins that the
- * composition root passes `app.isPackaged` there rather than a literal. What
- * these cases do pin is everything from
- * `CollectorManagerOptions` inward, `getIngestProgress` included. The Electron
- * E2E adds the transport and render half — the `desktop:get-runtime-status` IPC,
- * preload, `useIngestProgress`, `isBootImportDegraded`, the rendered surface.
- */
-
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -48,16 +18,6 @@ import { makeSession } from "./helpers/collector-manager-fixtures.js";
 const PACKAGED = true;
 const UNPACKAGED = false;
 
-/**
- * The production budget, restated here as a literal ON PURPOSE.
- *
- * `MAX_CONSECUTIVE_ABANDON_REDRIVES` is module-private to
- * `collector-manager-ingest-progress.ts`, and exporting it so this file could
- * derive the number would make both sides of the proof below move together: a
- * change that widened the budget would silently re-aim these cases at the new
- * one and they would stay green without anyone deciding that was intended. The
- * pair is meant to fail when the budget changes.
- */
 const PASSES_TO_EXHAUST = 4;
 
 test("the seam stays closed for a packaged build, whatever the environment says", () => {
@@ -141,14 +101,6 @@ test("the fault throws a RECOVERABLE db-host exit exactly N times, then goes ine
   );
 });
 
-/**
- * The budget is keyed the way `IngestProgressTracker.consecutiveAbandons` is.
- *
- * A single shared countdown would scatter its injections across whichever
- * harnesses happened to open a pass — the manager runs five — and leave no key
- * accumulating the consecutive abandons the terminal needs. That is invisible in
- * a suite that seeds one harness, which is exactly why it is pinned here.
- */
 test("each harness gets its own budget, because the budget it mirrors is per harness", () => {
   const fault = createE2eBootImportAbandonFault(1);
 
@@ -192,15 +144,6 @@ test("the seam drives a real boot import to its degraded terminal in exactly the
   );
 });
 
-/**
- * The counterfactual half. One abandon short of the budget must NOT reach the
- * terminal, so a green from the case above cannot be bought by accounting that
- * exhausts on any abandon at all.
- *
- * It also proves the seam leaves a working app behind rather than a permanently
- * broken one: the fourth pass finds the fault inert, imports the corpus, and
- * settles complete.
- */
 test("one abandon short of the budget completes instead, so the terminal is earned and not assumed", async () => {
   const run = await runBootImportWithAbandons(PASSES_TO_EXHAUST - 1);
 
@@ -216,28 +159,6 @@ test("one abandon short of the budget completes instead, so the terminal is earn
   );
 });
 
-/**
- * The per-harness keying, proven through the PRODUCTION path rather than on the
- * closure.
- *
- * `IngestProgressTracker.consecutiveAbandons` is keyed by `collector.key` and
- * `scanImportPass` runs once per collector, so a countdown that is NOT keyed the
- * same way stops reproducing the condition it claims to: two harnesses with
- * sources interleave their passes, the four injections split between them, and
- * neither key accumulates the four CONSECUTIVE abandons the terminal needs — so
- * both imports quietly succeed and the terminal never arrives. That is the whole
- * deliverable of a deflake PR failing silently, which is why it is pinned here
- * and not only as a unit assertion on the closure.
- *
- * Two collectors is the shape that proves it. The launched-app spec cannot: its
- * harness homes are isolated (ISS-7731), so only one harness ever has a
- * non-empty pending set there and a shared counter would pass.
- *
- * The expectation is stated as its own literal — `retriesExhausted` must be
- * true — rather than derived from the budget or the harness count. A case that
- * computed what to expect from the thing it polices cannot be failed by breaking
- * that thing.
- */
 test("two harnesses each reach the terminal, because the budget is keyed per harness", async () => {
   const run = await runBootImportWithAbandons(PASSES_TO_EXHAUST, [
     "codex",
@@ -261,19 +182,6 @@ type BootImportRun = {
   progress: ReturnType<CollectorManager["getIngestProgress"]>;
 };
 
-/**
- * Drive a real `CollectorManager` over a real on-disk corpus with the seam armed
- * for `abandons` passes, and snapshot what the boot lifecycle claimed.
- *
- * Synchronized on the lifecycle's own terminal hooks rather than a poll loop
- * (`apps/desktop/AGENTS.md`): whichever of the two fires resolves the gate, so
- * the wait ends on a real completion signal and the ASSERTIONS discriminate
- * which terminal it was.
- *
- * The corpus is three files rather than the 200 the kill fixture needed: the
- * abandon no longer has to be raced against a pass that might settle first, so
- * the size that mattered there carries no meaning here.
- */
 async function runBootImportWithAbandons(
   abandons: number,
   harnessKeys: readonly Harness[] = ["codex"]
@@ -293,17 +201,11 @@ async function runBootImportWithAbandons(
         importSession: () => ({ skipped: false, reactivated: false }),
       },
       stateDir: dir,
-      emit: () => {
-        // unused
-      },
+      emit: () => {},
       getCollectionMode: () => "watcher",
       historicalImportDelayMs: 0,
-      // No missed-event sweep: the re-drive chain under test must be the only
-      // thing re-queueing the historical pass.
       catchupPollMs: null,
-      log: () => {
-        // unused
-      },
+      log: () => {},
       onBootImportComplete: () => {
         completeCalls++;
         settled.resolve();
@@ -329,9 +231,6 @@ async function runBootImportWithAbandons(
       await settled.promise;
       return { completeCalls, progress: manager.getIngestProgress() };
     } finally {
-      // ALWAYS stop the manager. A rejected wait would otherwise leave the
-      // import loop running and hang the whole test FILE instead of failing
-      // this case.
       await manager.stop();
     }
   } finally {
@@ -339,7 +238,6 @@ async function runBootImportWithAbandons(
   }
 }
 
-/** What `invoke` threw, or null when it returned — never a swallowed throw. */
 function captureThrow(invoke: () => void): unknown {
   try {
     invoke();

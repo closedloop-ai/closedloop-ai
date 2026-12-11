@@ -10,15 +10,11 @@
  */
 
 export type TypecheckProject = {
-  /** Short label used in runner output. */
   readonly name: string;
-  /** The tsconfig passed to `tsc -p`. */
   readonly project: string;
-  /** Incremental state file, relative to apps/desktop. */
   readonly tsBuildInfoFile: string;
 };
 
-/** Every `tsc` project the desktop typecheck gate must cover. */
 export const TYPECHECK_PROJECTS: readonly TypecheckProject[];
 
 /**

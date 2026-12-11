@@ -1,12 +1,3 @@
-/**
- * FEA-3788 (PRD-536 D3): the wire contract accepts the optional per-chunk
- * `{ index, total }` marker used to make a chunked apply repairable, and rejects
- * a malformed marker (index >= total) so a bad marker can never mis-gate the
- * cloud's first-chunk delete / last-chunk revision-commit logic.
- *
- * DB-free: exercises only `parseDesktopAgentSessionsPayload` (the pure ingress
- * contract), so it runs without a Postgres connection.
- */
 import { AgentSessionSyncMode } from "@repo/api/src/types/agent-session";
 import { describe, expect, it } from "vitest";
 import { parseDesktopAgentSessionsPayload } from "./desktop-agent-sessions-schema";
@@ -57,7 +48,6 @@ describe("desktop sync schema — chunk marker (FEA-3788)", () => {
     const parsed = parseDesktopAgentSessionsPayload(buildPayload(undefined));
     expect(parsed.ok).toBe(true);
     if (parsed.ok) {
-      // No marker: the cloud treats it as first AND last chunk (0 of 1).
       expect(parsed.payload.sessions[0].chunk ?? null).toBeNull();
     }
   });
@@ -75,4 +65,18 @@ describe("desktop sync schema — chunk marker (FEA-3788)", () => {
     );
     expect(parsed.ok).toBe(false);
   });
+});
+
+it("ISS-14798 preserves the optional expanded-evidence marker and ignores an unknown value", () => {
+  for (const value of [true, "future", false]) {
+    const parsed = parseDesktopAgentSessionsPayload(
+      buildPayload({ index: 100, total: 101, operationEvidencePages: value })
+    );
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(parsed.payload.sessions[0]?.chunk?.operationEvidencePages).toBe(
+        value === true ? true : undefined
+      );
+    }
+  }
 });

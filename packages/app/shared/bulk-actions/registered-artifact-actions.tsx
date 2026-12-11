@@ -13,6 +13,7 @@ import {
 import { toast } from "@repo/design-system/components/ui/sonner";
 import {
   type TableBulkActionDescriptor,
+  TableBulkActionMenu,
   type TableBulkActionOption,
   TableBulkActionUndo,
   type TableBulkCommandDescriptor,
@@ -20,18 +21,34 @@ import {
   type TableBulkSelectionControls,
 } from "@repo/design-system/components/ui/table-bulk-actions";
 import type { User } from "@repo/design-system/components/ui/user-select-popover";
+import { FAVORITE_STAR_SELECTED_CLASS } from "@repo/design-system/lib/favorite-star";
 import { StarIcon, UserRoundIcon } from "lucide-react";
+import { watchSignedInIdentity } from "../auth/signed-in-identity";
 import { UNASSIGNED_ASSIGNEE_LABEL } from "../lib/user-utils";
-import { batchMutationSelectionOutcome } from "./batch-mutation-selection";
-import { BULK_SELECTION_CHANGED_MESSAGE } from "./bulk-selection-copy";
+import {
+  batchMutationSelectionOutcome,
+  undoableAppliedIds,
+} from "./batch-mutation-selection";
+import { BULK_OWNER_ACTION_LABEL } from "./bulk-selection-copy";
+import {
+  applicableBulkSelection,
+  confirmOrRunBulkAction,
+} from "./bulk-selection-execution";
+import {
+  BULK_FIELD_UNDO_KIND,
+  bulkUndoAction,
+  toastBulkResult,
+} from "./bulk-undo";
 import type { MixedBulkActionRequest } from "./mixed-action-confirmation";
-import type {
-  ArtifactBulkActionEntry,
-  ArtifactBulkExecution,
-  ArtifactBulkExecutor,
-} from "./registry";
+import {
+  favoriteCompletion,
+  fieldCompletion,
+  type RegisteredActionCompletion,
+  type RegisteredBulkUndo,
+  registeredUndoCalls,
+} from "./registered-action-completion";
+import type { ArtifactBulkActionEntry, ArtifactBulkExecutor } from "./registry";
 
-/** Adapt existing picker executors without maintaining another kind-support list. */
 export function descriptorBulkExecutor(
   descriptor: TableBulkActionDescriptor,
   selection: TableBulkSelectionControls
@@ -48,7 +65,7 @@ export function descriptorBulkExecutor(
       };
     }
     const option = descriptor.options.find(
-      (candidate) => candidate.id === value
+      (candidate) => bulkOptionValue(candidate) === value
     );
     let reportedResult:
       | { appliedIds: readonly string[]; failedIds: readonly string[] }
@@ -68,8 +85,8 @@ export function descriptorBulkExecutor(
   };
 }
 
-/** Render registry-selected controls while retaining each host's existing picker. */
 export function registeredArtifactDescriptors(input: {
+  managedActions?: readonly ArtifactBulkActionValue[];
   entries: readonly ArtifactBulkActionEntry[];
   presentations: Partial<
     Record<ArtifactBulkActionValue, TableBulkActionDescriptor>
@@ -77,12 +94,11 @@ export function registeredArtifactDescriptors(input: {
   extras?: readonly TableBulkActionDescriptor[];
   favoriteIds: ReadonlySet<string>;
   users: readonly User[];
-  onCommitted: (
-    ids: readonly string[],
-    action: ArtifactBulkActionValue
-  ) => void;
+  onCommitted: BulkCommitHandler;
+  undo?: RegisteredBulkUndo;
   onMixedSelection?: (request: MixedBulkActionRequest) => boolean;
 }): TableBulkActionDescriptor[] {
+  const host: SettleHost = { onCommitted: input.onCommitted, undo: input.undo };
   return input.entries.flatMap((entry) => {
     if (entry.id === ArtifactBulkAction.ChangeFavorite) {
       const presentation =
@@ -98,19 +114,14 @@ export function registeredArtifactDescriptors(input: {
             favoriteDescriptor(
               entry,
               input.favoriteIds,
-              input.onCommitted,
+              host,
               input.onMixedSelection
             )),
       ];
     }
     if (entry.id === ArtifactBulkAction.ChangeOwner) {
       return [
-        ownerDescriptor(
-          entry,
-          input.users,
-          input.onCommitted,
-          input.onMixedSelection
-        ),
+        ownerDescriptor(entry, input.users, host, input.onMixedSelection),
       ];
     }
     const descriptor =
@@ -121,8 +132,11 @@ export function registeredArtifactDescriptors(input: {
         registryPickerDescriptor(
           entry,
           descriptor,
-          input.onCommitted,
-          input.onMixedSelection
+          host,
+          input.onMixedSelection,
+          input.managedActions?.includes(
+            entry.id as ArtifactBulkActionValue
+          ) === true
         ),
       ];
     }
@@ -152,7 +166,10 @@ function registryCommandDescriptor(
           descriptor.label,
           selection,
           () => {
-            descriptor.onSelect(entry.supportedIds, selection);
+            descriptor.onSelect(
+              entry.supportedIds,
+              applicableBulkSelection(entry.partition, selection)
+            );
             return Promise.resolve(true);
           },
           onMixedSelection
@@ -165,11 +182,9 @@ function registryCommandDescriptor(
 function registryPickerDescriptor(
   entry: ArtifactBulkActionEntry,
   descriptor: Extract<TableBulkActionDescriptor, { kind: "picker" }>,
-  onCommitted: (
-    ids: readonly string[],
-    action: ArtifactBulkActionValue
-  ) => void,
-  onMixedSelection?: (request: MixedBulkActionRequest) => boolean
+  host: SettleHost,
+  onMixedSelection?: (request: MixedBulkActionRequest) => boolean,
+  managed = false
 ): TableBulkActionDescriptor {
   return {
     ...descriptor,
@@ -178,26 +193,33 @@ function registryPickerDescriptor(
         ? (context) =>
             descriptor.render?.({ ...context, rowIds: entry.supportedIds })
         : undefined,
+    railRender:
+      descriptor.railRender && entry.supportedIds.length > 0
+        ? (context) =>
+            descriptor.railRender?.({ ...context, rowIds: entry.supportedIds })
+        : unsupportedSelectionMenu(descriptor),
     onSelect: (_ids, option, selection) =>
       confirmOrRunRegisteredAction(
         entry,
         descriptor.label,
         selection,
         () => {
-          if (descriptor.undo === TableBulkActionUndo.Supported) {
+          if (managed || descriptor.canRetrySelection) {
             return Promise.resolve(
               descriptor.onSelect(
                 entry.supportedIds,
                 option,
-                applicableSelectionControls(entry, selection)
+                applicableBulkSelection(entry.partition, selection)
               )
             );
           }
           return settleRegisteredArtifactAction(
             entry,
-            option.id,
+            bulkOptionValue(option),
             selection,
-            onCommitted
+            host.onCommitted,
+            fieldCompletionFor(entry, option),
+            host.undo
           );
         },
         onMixedSelection
@@ -205,23 +227,51 @@ function registryPickerDescriptor(
   };
 }
 
+function unsupportedSelectionMenu(
+  descriptor: TableBulkPickerDescriptor
+): TableBulkPickerDescriptor["railRender"] {
+  if (
+    !descriptor.railRender ||
+    descriptor.search ||
+    descriptor.onCreateOption ||
+    descriptor.options.length === 0
+  ) {
+    return undefined;
+  }
+  return ({ selectOption }) => (
+    <TableBulkActionMenu
+      disabled={descriptor.isPending}
+      icon={descriptor.icon}
+      label={descriptor.label}
+      options={descriptor.options}
+      selectOption={selectOption}
+    />
+  );
+}
+
 function favoriteDescriptor(
   entry: ArtifactBulkActionEntry,
   favoriteIds: ReadonlySet<string>,
-  onCommitted: (
-    ids: readonly string[],
-    action: ArtifactBulkActionValue
-  ) => void,
+  host: SettleHost,
   onMixedSelection?: (request: MixedBulkActionRequest) => boolean
 ): TableBulkActionDescriptor {
   const allFavorite = entry.supportedIds.every((id) => favoriteIds.has(id));
+  const capturedEntry = favoriteUndoEntry(entry, favoriteIds);
   const presentation = {
-    icon: <StarIcon />,
+    icon: (
+      <StarIcon
+        className={allFavorite ? FAVORITE_STAR_SELECTED_CLASS : undefined}
+        fill={allFavorite ? "currentColor" : "none"}
+      />
+    ),
     id: ArtifactBulkAction.ChangeFavorite,
     kind: "command",
     label: "Favorite",
     pressed: allFavorite,
-    undo: TableBulkActionUndo.NotImplemented,
+    undo: registeredUndoSupport(
+      capturedEntry,
+      ArtifactBulkAction.ChangeFavorite
+    ),
   } satisfies Omit<TableBulkCommandDescriptor, "onSelect">;
   return {
     ...presentation,
@@ -236,10 +286,12 @@ function favoriteDescriptor(
           selection,
           () =>
             settleRegisteredArtifactAction(
-              entry,
+              capturedEntry,
               !allFavorite,
               selection,
-              onCommitted
+              host.onCommitted,
+              favoriteCompletion(!allFavorite),
+              host.undo
             ),
           onMixedSelection
         )
@@ -251,10 +303,7 @@ function favoriteDescriptor(
 function ownerDescriptor(
   entry: ArtifactBulkActionEntry,
   users: readonly User[],
-  onCommitted: (
-    ids: readonly string[],
-    action: ArtifactBulkActionValue
-  ) => void,
+  host: SettleHost,
   onMixedSelection?: (request: MixedBulkActionRequest) => boolean
 ): TableBulkActionDescriptor {
   const presentation = {
@@ -262,12 +311,12 @@ function ownerDescriptor(
     icon: <UserRoundIcon />,
     id: ArtifactBulkAction.ChangeOwner,
     kind: "picker",
-    label: "Assign owner",
+    label: BULK_OWNER_ACTION_LABEL,
     options: [
       { id: "", label: UNASSIGNED_ASSIGNEE_LABEL },
       ...users.map((user) => ({ id: user.id, label: user.name })),
     ],
-    undo: TableBulkActionUndo.NotImplemented,
+    undo: registeredUndoSupport(entry, ArtifactBulkAction.ChangeOwner),
   } satisfies Omit<TableBulkPickerDescriptor, "onSelect">;
   return {
     ...presentation,
@@ -285,7 +334,9 @@ function ownerDescriptor(
             entry,
             option.id || null,
             selection,
-            onCommitted
+            host.onCommitted,
+            fieldCompletion(option.label, BULK_FIELD_UNDO_KIND.owner),
+            host.undo
           ),
         onMixedSelection
       ),
@@ -299,56 +350,93 @@ function confirmOrRunRegisteredAction(
   execute: () => Promise<boolean>,
   onMixedSelection?: (request: MixedBulkActionRequest) => boolean
 ): Promise<boolean> | boolean {
-  const generation = selection.getGeneration?.();
-  const executeCurrentSelection = () => {
-    if (
-      generation !== undefined &&
-      selection.getGeneration?.() !== generation
-    ) {
-      toast.error(BULK_SELECTION_CHANGED_MESSAGE);
-      return Promise.resolve(false);
-    }
-    return execute();
-  };
-  const partition = entry.partition;
-  if (partition && partition.inapplicableRows.length > 0) {
-    return (
-      onMixedSelection?.({
-        ...partition,
-        actionLabel,
-        execute: executeCurrentSelection,
-      }) ?? false
-    );
-  }
-  return executeCurrentSelection();
+  return confirmOrRunBulkAction(
+    entry.partition,
+    actionLabel,
+    selection,
+    execute,
+    onMixedSelection
+  );
 }
 
-/** Apply one registry entry and reconcile its per-item result with selection. */
 export async function settleRegisteredArtifactAction(
   entry: ArtifactBulkActionEntry,
   value: string | boolean | null,
   selection: TableBulkSelectionControls,
-  onCommitted: (ids: readonly string[], action: ArtifactBulkActionValue) => void
+  onCommitted: BulkCommitHandler,
+  completion?: RegisteredActionCompletion,
+  undo?: RegisteredBulkUndo
 ): Promise<boolean> {
   const generation = selection.getGeneration?.();
-  let execution: ArtifactBulkExecution | undefined;
+  const identity = watchSignedInIdentity();
+  const isCurrent = () =>
+    identity.isCurrent() && selection.getGeneration?.() === generation;
+  const action = entry.id as ArtifactBulkActionValue;
   try {
-    execution = await entry.execute(value);
-  } catch {
-    execution = undefined;
-  }
-  if (!execution) {
-    toast.error(
-      BATCH_ITEM_FAILURE_MESSAGE[BatchItemFailureCode.OutcomeUnknown]
+    const execution = await Promise.resolve()
+      .then(() => entry.execute(value))
+      .catch(() => undefined);
+    if (!identity.isCurrent()) {
+      return false;
+    }
+    if (!execution) {
+      toast.error(
+        completion?.failure ??
+          BATCH_ITEM_FAILURE_MESSAGE[BatchItemFailureCode.OutcomeUnknown]
+      );
+      return false;
+    }
+    const outcome = batchMutationSelectionOutcome(
+      execution.results,
+      entry.supportedIds
     );
-    return false;
-  }
-  const outcome = batchMutationSelectionOutcome(
-    execution.results,
-    entry.supportedIds
-  );
-  onCommitted(outcome.appliedIds, entry.id as ArtifactBulkActionValue);
-  if (selection.getGeneration?.() === generation) {
+    const converged = await Promise.resolve()
+      .then(() => onCommitted(outcome.appliedIds, action))
+      .then(
+        () => true,
+        () => false
+      );
+    if (!identity.isCurrent()) {
+      return false;
+    }
+    if (!converged) {
+      toast.error(
+        BATCH_ITEM_FAILURE_MESSAGE[BatchItemFailureCode.OutcomeUnknown]
+      );
+      return false;
+    }
+    const applied = outcome.appliedIds.length;
+    const failed = outcome.failedIds.length;
+    const undoAction = bulkUndoAction(
+      undo?.run,
+      registeredUndoCalls({
+        entry,
+        action,
+        undoKind: completion?.undoKind,
+        appliedIds: undoableAppliedIds(execution.results, outcome.appliedIds),
+        value,
+        transactionIds: execution.transactionIds,
+      }),
+      () => undo?.refresh(outcome.appliedIds)
+    );
+    if (outcome.failureCode && completion && applied > 0) {
+      toastBulkResult(
+        "warning",
+        completion.partial(applied, failed),
+        undoAction
+      );
+    } else if (outcome.failureCode) {
+      toast.error(
+        completion?.failure ??
+          execution.failureMessage ??
+          BATCH_ITEM_FAILURE_MESSAGE[outcome.failureCode]
+      );
+    } else if (completion) {
+      toastBulkResult("success", completion.success(applied), undoAction);
+    }
+    if (!isCurrent()) {
+      return false;
+    }
     const remaining = new Set([
       ...outcome.failedIds,
       ...(entry.partition?.inapplicableRows.map((row) => row.id) ?? []),
@@ -361,14 +449,10 @@ export async function settleRegisteredArtifactAction(
     } else {
       selection.clear();
     }
+    return failed === 0;
+  } finally {
+    identity.dispose();
   }
-  if (outcome.failureCode) {
-    toast.error(
-      execution.failureMessage ??
-        BATCH_ITEM_FAILURE_MESSAGE[outcome.failureCode]
-    );
-  }
-  return outcome.failedIds.length === 0;
 }
 
 function descriptorExecutionResults(
@@ -395,26 +479,59 @@ function descriptorExecutionResults(
   );
 }
 
-function applicableSelectionControls(
+type BulkCommitHandler = (
+  ids: readonly string[],
+  action: ArtifactBulkActionValue
+) => void | Promise<void>;
+
+function bulkOptionValue(option: TableBulkActionOption) {
+  return option.value === undefined ? option.id : option.value;
+}
+
+type SettleHost = { onCommitted: BulkCommitHandler; undo?: RegisteredBulkUndo };
+
+function fieldCompletionFor(
   entry: ArtifactBulkActionEntry,
-  selection: TableBulkSelectionControls
-): TableBulkSelectionControls {
-  const partition = entry.partition;
-  if (!partition || partition.inapplicableRows.length === 0) {
-    return selection;
+  option: TableBulkActionOption
+): RegisteredActionCompletion | undefined {
+  if (entry.id === ArtifactBulkAction.ChangeStatus) {
+    return fieldCompletion(option.label, BULK_FIELD_UNDO_KIND.status);
   }
-  const inapplicableIds = new Set(
-    partition.inapplicableRows.map((row) => row.id)
-  );
-  const selectedIds = partition.selectedRows.map((row) => row.id);
-  const retainWithInapplicable = (rowIds: readonly string[]) => {
-    const remainingIds = new Set([...rowIds, ...inapplicableIds]);
-    selection.retain(selectedIds.filter((id) => remainingIds.has(id)));
-  };
+  if (entry.id === ArtifactBulkAction.ChangePriority) {
+    return fieldCompletion(option.label, BULK_FIELD_UNDO_KIND.priority);
+  }
+  return undefined;
+}
+
+export function registeredUndoSupport(
+  entry: ArtifactBulkActionEntry,
+  action: ArtifactBulkActionValue
+): TableBulkActionUndo {
+  return entry.partition?.applicableRows.every(
+    (row) => row.prior?.[action] !== undefined
+  )
+    ? TableBulkActionUndo.Supported
+    : TableBulkActionUndo.NotImplemented;
+}
+
+function favoriteUndoEntry(
+  entry: ArtifactBulkActionEntry,
+  favoriteIds: ReadonlySet<string>
+): ArtifactBulkActionEntry {
+  if (!entry.partition) {
+    return entry;
+  }
   return {
-    clear: () => retainWithInapplicable([]),
-    getGeneration: selection.getGeneration,
-    reportResult: selection.reportResult,
-    retain: retainWithInapplicable,
+    ...entry,
+    partition: {
+      ...entry.partition,
+      applicableRows: entry.partition.applicableRows.map((row) => ({
+        ...row,
+        prior: {
+          ...row.prior,
+          [ArtifactBulkAction.ChangeFavorite]: favoriteIds.has(row.id),
+        },
+      })),
+    },
   };
 }

@@ -1,15 +1,3 @@
-/**
- * Shared, dependency-free constants for the telemetry-contract codegen and
- * verification scripts (collector allow-list, PostHog routing, tail-sampling)
- * and their tests. Extracted from the former `check-schema-update-gates.ts`
- * so the collector drift checks and package tests no longer depend on the
- * deleted PR schema-gate / trusted-preflight apparatus.
- *
- * Package-internal: these are consumed only by this package's own `scripts/`
- * and `__tests__/`. Not part of the package's published surface (`exports`) —
- * external consumers should not import from here.
- */
-
 export const TelemetryContractPath = {
   PackageRoot: "packages/telemetry-contract",
   PackageManifest: "packages/telemetry-contract/package.json",

@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { hookComponentKey, normalizeHookCommand } from "./hook-identity";
 
-// The literal `${CLAUDE_PLUGIN_ROOT}` placeholder, assembled from parts so the
-// source has no `${…}` sequence Biome flags as a mistaken template string.
 const PLUGIN_ROOT = `$${"{CLAUDE_PLUGIN_ROOT}"}`;
 const NO_HOME_INTERIOR = /testuser6/;
 
@@ -77,7 +75,6 @@ describe("normalizeHookCommand (FEA-4093)", () => {
   });
 
   it("does not rewrite an unrelated interior /home substring", () => {
-    // No path boundary before /home, and no trailing slash after the token.
     expect(normalizeHookCommand("echo nohomehere")).toBe("echo nohomehere");
   });
 });

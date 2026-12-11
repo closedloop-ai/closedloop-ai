@@ -6,10 +6,8 @@ import { scheduleLogFlush } from "@/lib/route-utils";
 
 const ROUTE_TAG = "[refresh-branch-analytics-rollups]";
 
-/** The rollup refresh reserves transaction and log-flush time inside this route limit. */
 export const maxDuration = 300;
 
-/** Refresh bounded Branch analytics aggregate batches for due organizations. */
 export const GET = async (request: Request): Promise<Response> => {
   const denied = validateCronSecret(request, ROUTE_TAG);
   if (denied) {
@@ -18,8 +16,6 @@ export const GET = async (request: Request): Promise<Response> => {
 
   try {
     const summary = await refreshDueBranchAnalyticsRollups();
-    // `@failedOrganizations:>0` on this tag is what infrastructure's
-    // branch-analytics-rollup-refresh-failed monitor counts.
     if (summary.failedOrganizations > 0) {
       log.warn(
         `${ROUTE_TAG} refresh finished with failed organizations`,

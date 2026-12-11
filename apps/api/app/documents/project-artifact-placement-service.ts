@@ -16,6 +16,7 @@ import { Prisma, type TransactionClient, withDb } from "@repo/database";
 import { parseError } from "@repo/observability/error";
 import { log } from "@repo/observability/log";
 import { lockProjectRank } from "@/app/documents/document-sort-order";
+import { isFrozenTemplateType } from "@/app/documents/frozen-template";
 import {
   captureMovedProjectChanges,
   recordPlacementActivity,
@@ -23,13 +24,11 @@ import {
 import { commitProjectArtifactPlacement } from "@/app/documents/project-artifact-placement-commit";
 import {
   collectSubtrees,
-  compareSnapshotRows,
   fitsDepthLimit,
   hashPlacementRequest,
   mapRequestedSourcesToRoots,
   neighborhoodKey,
   normalizeSourceRoots,
-  parseNeighborhoodKey,
   placementWouldCreateCycle,
   resolveDestinationParentId,
   resolveHierarchyInsertionIndex,
@@ -50,7 +49,12 @@ import {
   applyPlacementPlan,
   type PlacementParentProjection,
   type PlacementPlan,
+  verifiedArtifactIds,
 } from "@/app/documents/project-artifact-placement-persistence";
+import {
+  neighborhoodRankOrders,
+  placementRankWrites,
+} from "@/app/documents/project-artifact-placement-rank-writes";
 import {
   lockPlacementReceipt,
   readPlacementReceipt,
@@ -74,7 +78,6 @@ import {
   readPlacementState,
   receiptCreatedParentIds,
   receiptExistingParentIds,
-  siblingsFor,
   snapshotRows,
 } from "@/app/documents/project-artifact-placement-service-support";
 import {
@@ -90,7 +93,6 @@ export type PlacementError = {
   detail: ProjectArtifactPlacementConflictDetail;
 };
 
-/** Stable data exposed to a caller-specific hierarchy validator inside the placement transaction. */
 export type ProjectArtifactPlacementValidationContext = {
   readonly tx: TransactionClient;
   readonly routeProjectId: string;
@@ -102,16 +104,10 @@ export type ProjectArtifactPlacementValidationContext = {
   readonly affectedProjectIds: readonly string[];
 };
 
-/**
- * Optional caller-owned policy for a Place request. It runs after the core
- * hierarchy and stale-view checks but before the idempotency claim or any
- * placement write, using the same transaction supplied to the core.
- */
 export type ProjectArtifactPlacementValidator = (
   context: ProjectArtifactPlacementValidationContext
 ) => PlacementError | null | Promise<PlacementError | null>;
 
-/** Input for the transaction-composable placement core. */
 export type ApplyProjectArtifactPlacementInTransactionParams = {
   routeProjectId: string;
   organizationId: string;
@@ -120,13 +116,7 @@ export type ApplyProjectArtifactPlacementInTransactionParams = {
   requestHash?: string;
   validatePlacement?: ProjectArtifactPlacementValidator;
   onRootFieldsCommitted?: (commit: PlacementRootFieldCommit) => void;
-  /** Include every artifact kind in hierarchy placement. */
   includeAllTypes?: boolean;
-  /**
-   * Fence on the flag-off hierarchy revision, which also hashes row fields.
-   * Defaults to `includeAllTypes`; the flag-on route passes false so its fence
-   * matches the version the tree, board and placement state reads report.
-   */
   fieldRevisions?: boolean;
   rootInsertion?: "start" | "end";
   rootParentArtifactId?: string | null;
@@ -139,7 +129,6 @@ type UndoReceipt = {
   sourceArtifactIds: string[];
 };
 
-/** Apply one atomic stable-id placement or restore a prior placement receipt. */
 async function placeProjectArtifacts(
   routeProjectId: string,
   organizationId: string,
@@ -207,11 +196,6 @@ async function placeProjectArtifacts(
   return result;
 }
 
-/**
- * Apply placement inside a caller-owned transaction. The function acquires
- * deterministic project rank locks, validates the actor and stale-view fence,
- * and writes the receipt, hierarchy, ranks, and activity atomically.
- */
 export async function applyProjectArtifactPlacementInTransaction(
   tx: TransactionClient,
   params: ApplyProjectArtifactPlacementInTransactionParams
@@ -336,7 +320,6 @@ export async function applyProjectArtifactPlacementInTransaction(
   );
 }
 
-/** Restore a verified receipt snapshot inside a caller-owned transaction. */
 export async function recoverProjectArtifactPlacementSnapshotInTransaction(
   tx: TransactionClient,
   params: {
@@ -361,7 +344,6 @@ export async function recoverProjectArtifactPlacementSnapshotInTransaction(
   }
   const plan = planResult.value;
   await applyPlacementPlan(tx, params.organizationId, plan);
-  // Placement receipts are all-kind (ISS-12929), so recovery reads every kind.
   const after = await readAllKindsPlacementState(
     tx,
     params.organizationId,
@@ -434,7 +416,11 @@ function buildPlacementPlan(
   const requestedSources = input.sourceArtifactIds.map((sourceId) =>
     state.artifactsById.get(sourceId)
   );
-  if (requestedSources.some((source) => !source)) {
+  if (
+    requestedSources.some(
+      (source) => !source || isFrozenTemplateType(source.subtype)
+    )
+  ) {
     return placementFailure(
       Status.NotFound,
       "Artifact not found",
@@ -526,16 +512,11 @@ function buildPlacementPlan(
     neighborhoodKey(input.destinationProjectId, destinationParentId)
   );
 
-  const rankOrders = new Map<string, string[]>();
-  for (const key of affectedNeighborhoods) {
-    const [projectId, parentId] = parseNeighborhoodKey(key);
-    rankOrders.set(
-      key,
-      siblingsFor(state, projectId, parentId).filter(
-        (artifactId) => !sourceArtifactIds.includes(artifactId)
-      )
-    );
-  }
+  const rankOrders = neighborhoodRankOrders(
+    state,
+    affectedNeighborhoods,
+    sourceArtifactIds
+  );
   const destinationKey = neighborhoodKey(
     input.destinationProjectId,
     destinationParentId
@@ -556,26 +537,24 @@ function buildPlacementPlan(
   destinationOrder.splice(insertionIndex, 0, ...sourceArtifactIds);
   rankOrders.set(destinationKey, destinationOrder);
 
-  const snapshotIds = new Set(movedArtifactIds);
-  for (const order of rankOrders.values()) {
-    for (const artifactId of order) {
-      snapshotIds.add(artifactId);
-    }
-  }
-  const beforeState = snapshotRows(snapshotIds, state);
-  if (beforeState.length > PROJECT_ARTIFACT_PLACEMENT_MAX_EXPANDED_ARTIFACTS) {
+  const rankWrites = placementRankWrites(state, rankOrders, sourceArtifactIds);
+  const affectedArtifactIds = sortedUnique([
+    ...movedArtifactIds,
+    ...rankWrites.map(({ artifactId }) => artifactId),
+  ]);
+  if (
+    verifiedArtifactIds({ affectedArtifactIds, rankOrders }).length >
+    PROJECT_ARTIFACT_PLACEMENT_MAX_EXPANDED_ARTIFACTS
+  ) {
     return expandedArtifactLimitFailure();
   }
+  const beforeState = snapshotRows(new Set(affectedArtifactIds), state);
   const movedRootParents = sourceArtifactIds.map((artifactId) => ({
     artifactId,
     sourceIds: state.canonicalParents.get(artifactId)?.parentId
       ? [state.canonicalParents.get(artifactId)?.parentId as string]
       : [],
   }));
-  const affectedArtifactIds = sortedUnique([
-    ...movedArtifactIds,
-    ...Array.from(rankOrders.values()).flat(),
-  ]);
   const projectedIds = options.includeAllTypes
     ? movedArtifactIds
     : sourceArtifactIds;
@@ -618,6 +597,9 @@ function buildPlacementPlan(
       ])
     ),
     movedArtifactIds,
+    frozenTemplateIds: movedArtifactIds.filter((artifactId) =>
+      isFrozenTemplateType(state.artifactsById.get(artifactId)?.subtype)
+    ),
     sourceArtifactIds,
     sourceRootMappings,
     parentProjections: buildParentProjections(
@@ -635,6 +617,7 @@ function buildPlacementPlan(
         : {}),
     },
     rankOrders,
+    rankWrites,
   });
 }
 
@@ -728,15 +711,6 @@ function buildUndoPlan(
     ids.push(row.artifactId);
     rankOrders.set(key, ids);
   }
-  for (const [key, ids] of rankOrders) {
-    const byId = new Map(
-      storedBeforeState.rankRows.map((row) => [row.artifactId, row])
-    );
-    ids.sort((left, right) =>
-      compareSnapshotRows(byId.get(left), byId.get(right))
-    );
-    rankOrders.set(key, ids);
-  }
   const first = storedBeforeState.rankRows.find((row) =>
     sourceArtifactIds.includes(row.artifactId)
   );
@@ -813,6 +787,7 @@ function buildUndoPlan(
       position: ProjectArtifactPlacementPosition.Root,
     },
     rankOrders,
+    rankWrites: [],
     restoreState: storedBeforeState,
   });
 }
@@ -953,11 +928,6 @@ function buildParentProjections(
   return projections;
 }
 
-/**
- * `recordPlaced` runs on the placement's transaction after a placement that
- * was not a replay, so a receipt that cannot be stored rolls the placement
- * back (ISS-12552).
- */
 type PlaceProjectArtifactsOptions = Pick<
   ApplyProjectArtifactPlacementInTransactionParams,
   "includeAllTypes" | "rootInsertion" | "rootParentArtifactId" | "requestHash"
@@ -965,7 +935,6 @@ type PlaceProjectArtifactsOptions = Pick<
   recordPlaced?: RecordWriteInTransaction<ProjectArtifactPlacementResponse>;
 };
 
-/** The flag-off revision fence applies unless the caller opts out of it. */
 function placementFieldRevisions(
   params: Pick<
     ApplyProjectArtifactPlacementInTransactionParams,
@@ -975,11 +944,6 @@ function placementFieldRevisions(
   return params.fieldRevisions ?? params.includeAllTypes;
 }
 
-/**
- * The unchanged-placement short-circuit belongs to the flag-off hierarchy
- * adapter. A board lane move writes its field after placement, so it always
- * keeps a receipt and its Undo even when the rank does not move.
- */
 function mayShortCircuitUnchangedPlacement(
   includeAllTypes: boolean | undefined,
   input: ProjectArtifactPlacementRequest

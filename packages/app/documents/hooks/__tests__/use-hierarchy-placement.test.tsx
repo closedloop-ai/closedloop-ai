@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 
 import type { DragEndEvent, DragMoveEvent } from "@dnd-kit/core";
-import { MANUAL_ARTIFACT_ORDERING_FLAG_KEY } from "@repo/api/src/types/manual-artifact-ordering-flag";
 import {
   ProjectArtifactPlacementPosition,
   ProjectArtifactPlacementSource,
@@ -45,12 +44,9 @@ describe("useHierarchyPlacement", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    useFeatureFlagEnabledOptional.mockImplementation(
-      (key: string) => key === MANUAL_ARTIFACT_ORDERING_FLAG_KEY
-    );
   });
 
-  it("AC-006 enables only the exact flag on an eligible project hierarchy", () => {
+  it("AC-006 enables placement on an eligible project hierarchy", () => {
     const { result } = renderHook(() =>
       useHierarchyPlacement({
         projectId: "project-1",
@@ -61,17 +57,13 @@ describe("useHierarchyPlacement", () => {
         treeRoots: [ROOT],
       })
     );
-    expect(useFeatureFlagEnabledOptional).toHaveBeenCalledWith(
-      MANUAL_ARTIFACT_ORDERING_FLAG_KEY
-    );
     expect(result.current.enabled).toBe(true);
 
-    useFeatureFlagEnabledOptional.mockReturnValue(false);
     const disabled = renderHook(() =>
       useHierarchyPlacement({
         projectId: "project-1",
         projectVersion: "project-version-1",
-        currentOrderingEnabled: true,
+        currentOrderingEnabled: false,
         renderedItems: [ROOT],
         selectedIds: new Set(),
         treeRoots: [ROOT],

@@ -1,10 +1,3 @@
-/**
- * FEA-2730 (PLN-1297 Phase 5): integration tests for the token-analytics sync
- * lane — raw per-event token rows (AgentSessionTokenEvent, G1) and the 1:1
- * per-session usage rollup (AgentSessionUsageRollup, G10). Runs against a real
- * Postgres because it exercises the CTI write path (upsertSessions) plus the
- * BigInt/Decimal columns and the join-reached read accessors.
- */
 import {
   AGENT_SESSION_SYNC_SCHEMA_VERSION,
   AgentSessionSyncMode,
@@ -167,11 +160,6 @@ describeIfDb("FEA-2730 token analytics sync", () => {
         context,
         buildPayload([session])
       );
-      // Re-sync the exact same token events. persistSessionTokenEvents uses
-      // createMany(skipDuplicates) on the (agentSessionId, externalEventId)
-      // unique, so this must be a no-op — not a duplicate insert, and not a
-      // unique-violation that aborts the whole upsert transaction. (Analytics
-      // 1:1 upsert-in-place is covered separately below.)
       await agentSessionsService.upsertSessions(
         context,
         buildPayload([session])
@@ -201,7 +189,6 @@ describeIfDb("FEA-2730 token analytics sync", () => {
         computeTargetId: computeTarget.id,
       };
 
-      // First sync: the event priced at the pre-TTL five-minute rate.
       const staleEvent = buildTokenEvent({
         externalEventId: "e-repriced",
         estimatedCostUsd: 0.5,
@@ -217,10 +204,6 @@ describeIfDb("FEA-2730 token analytics sync", () => {
         ])
       );
 
-      // Desktop reprices the event IN PLACE (updateTokenEventCost — e.g. the
-      // rev-38 TTL correction); identity (counts/timestamp → externalEventId)
-      // is unchanged, only the cost differs. The re-sync must UPDATE the
-      // existing cloud row, not skip it (stale cost) and not duplicate it.
       const repricedEvent = buildTokenEvent({
         externalEventId: "e-repriced",
         estimatedCostUsd: 0.8018,
@@ -245,8 +228,6 @@ describeIfDb("FEA-2730 token analytics sync", () => {
       expect(rows).toHaveLength(1);
       expect(Number(rows[0]?.estimatedCost)).toBeCloseTo(0.8018, 6);
 
-      // Idempotent: re-syncing the SAME corrected cost is a zero-write no-op
-      // (the IS DISTINCT FROM guard) — still one row, same cost.
       await agentSessionsService.upsertSessions(
         context,
         buildPayload([
@@ -262,10 +243,6 @@ describeIfDb("FEA-2730 token analytics sync", () => {
       expect(after).toHaveLength(1);
       expect(Number(after[0]?.estimatedCost)).toBeCloseTo(0.8018, 6);
 
-      // A delayed retry from the older Desktop build has the same immutable
-      // event identity but an older session freshness watermark and the stale
-      // five-minute price. It may re-send the event, but must not mutate the
-      // corrected cloud cost back to last-request-wins.
       await agentSessionsService.upsertSessions(
         context,
         buildPayload([
@@ -381,7 +358,7 @@ describeIfDb("FEA-2730 token analytics sync", () => {
         sourceIdentity: null,
         costCompleteness: null,
       });
-      expect(Number(byId.get("truthful-zero")?.estimatedCost)).toBe(0);
+      expect(byId.get("truthful-zero")?.estimatedCost?.toNumber()).toBe(0);
       expect(Number(byId.get("truthful-zero")?.apiEstimatedCost)).toBe(0);
       expect(byId.get("mixed-lanes")?.sourceIdentity).toEqual(sourceIdentity);
       expect(byId.get("mixed-lanes")?.costCompleteness).toBe(
@@ -397,15 +374,6 @@ describeIfDb("FEA-2730 token analytics sync", () => {
         costCompleteness: TokenCostCompleteness.Unavailable,
         costCompletenessReason: TokenCostCompletenessReason.UnsupportedSource,
       });
-
-      const readRows = (
-        await agentSessionsService.getSessionTokenEvents({
-          organizationId,
-          sessionArtifactId: artifactId,
-        })
-      ).events;
-      expect(readRows[0]?.estimatedCostUsd).toBeNull();
-      expect(readRows[1]?.estimatedCostUsd).toBe(0);
     });
   });
 
@@ -442,8 +410,6 @@ describeIfDb("FEA-2730 token analytics sync", () => {
         buildPayload([buildSession({ tokenEvents: [enriched] })])
       );
 
-      // A legacy producer omitting the structured summary must not erase or
-      // contradict provenance/completeness already stored by a newer shape.
       const legacyReplay = buildTokenEvent({
         externalEventId: enriched.externalEventId,
         estimatedCostUsd: 0.9,
@@ -458,7 +424,6 @@ describeIfDb("FEA-2730 token analytics sync", () => {
         ])
       );
 
-      // Equal content with a different transport id is a distinct event.
       await agentSessionsService.upsertSessions(
         context,
         buildPayload([
@@ -541,8 +506,6 @@ describeIfDb("FEA-2730 token analytics sync", () => {
                 estimatedCostUsd: 1.5,
               },
               {
-                // Absent provenance (legacy / non-Claude): fields omitted →
-                // persisted NULL, distinguishable from a reported zero.
                 model: "gpt-5-codex",
                 inputTokens: 10,
                 outputTokens: 5,
@@ -601,9 +564,6 @@ describeIfDb("FEA-2730 token analytics sync", () => {
           inputTokens: 2_500_000_000,
           cacheReadTokens: 3_000_000_000,
           estimatedCostUsd: 12_345.678_901,
-          // FEA-2852: wall-clock runtime for a session left open ~30 days
-          // exceeds int4's 2,147,483,647 ceiling. runtime_ms is BigInt, so the
-          // upsert must not throw "integer out of range" here.
           runtimeMs: 2_592_000_000,
         }),
       });
@@ -617,20 +577,21 @@ describeIfDb("FEA-2730 token analytics sync", () => {
         session.externalSessionId
       );
 
-      // Assert through the read accessors — the code under test. They narrow
-      // BigInt/Decimal to JS numbers, and an exact value here also proves the
-      // ingest stored it without truncation (an int4 column would have thrown
-      // on insert for a value >2^31, failing the upsert above).
-      const [tokenEvent] = (
-        await agentSessionsService.getSessionTokenEvents({
-          organizationId,
-          sessionArtifactId: artifactId,
+      const tokenEvent = await withDb((db) =>
+        db.agentSessionTokenEvent.findFirst({
+          where: { agentSessionId: artifactId },
+          select: {
+            inputTokens: true,
+            cacheReadTokens: true,
+            cacheWriteTokens: true,
+            estimatedCost: true,
+          },
         })
-      ).events;
-      expect(tokenEvent?.inputTokens).toBe(2_500_000_000);
-      expect(tokenEvent?.cacheReadTokens).toBe(3_000_000_000);
-      expect(tokenEvent?.cacheWriteTokens).toBe(4_000_000_000);
-      expect(tokenEvent?.estimatedCostUsd).toBe(12_345.678_901);
+      );
+      expect(tokenEvent?.inputTokens).toBe(BigInt(2_500_000_000));
+      expect(tokenEvent?.cacheReadTokens).toBe(BigInt(3_000_000_000));
+      expect(tokenEvent?.cacheWriteTokens).toBe(BigInt(4_000_000_000));
+      expect(Number(tokenEvent?.estimatedCost)).toBe(12_345.678_901);
 
       const analytics = await agentSessionsService.getSessionAnalytics({
         organizationId,
@@ -643,7 +604,7 @@ describeIfDb("FEA-2730 token analytics sync", () => {
     });
   });
 
-  it("isolates token events + analytics across orgs via the session join", async () => {
+  it("isolates analytics across orgs via the session join", async () => {
     await joinAmbientTransactionForSessionSyncWrites(async () => {
       const orgA = await createTestOrganization();
       const userA = await createTestUser(orgA);
@@ -676,15 +637,6 @@ describeIfDb("FEA-2730 token analytics sync", () => {
       const artifactA = await findArtifactId(targetA.id, "sess-a");
       const artifactB = await findArtifactId(targetB.id, "sess-b");
 
-      // Org A reads its own session.
-      expect(
-        (
-          await agentSessionsService.getSessionTokenEvents({
-            organizationId: orgA,
-            sessionArtifactId: artifactA,
-          })
-        ).events
-      ).toHaveLength(1);
       expect(
         await agentSessionsService.getSessionAnalytics({
           organizationId: orgA,
@@ -692,15 +644,6 @@ describeIfDb("FEA-2730 token analytics sync", () => {
         })
       ).not.toBeNull();
 
-      // Org A cannot reach Org B's session — zero cross-org rows via the join.
-      expect(
-        (
-          await agentSessionsService.getSessionTokenEvents({
-            organizationId: orgA,
-            sessionArtifactId: artifactB,
-          })
-        ).events
-      ).toEqual([]);
       expect(
         await agentSessionsService.getSessionAnalytics({
           organizationId: orgA,
@@ -780,8 +723,6 @@ describeIfDb("FEA-2730 token analytics sync", () => {
           }),
         ])
       );
-      // A later sync that omits tokenEvents/sessionAnalytics must not clear them
-      // (mirrors the tokenUsage "omission never clears" rule).
       await agentSessionsService.upsertSessions(
         context,
         buildPayload([buildSession({ status: "completed" })])
@@ -807,20 +748,7 @@ describeIfDb("FEA-2730 token analytics sync", () => {
   });
 });
 
-/**
- * FEA-4276 (shafty review, thread F): the Sessions LIST cost and the session
- * DETAIL cost must agree for the SAME record, proven end-to-end against real
- * Postgres — one session seeded ONCE through `upsertSessions`, then read through
- * `findSessions` and `findSessionDetail`. The unit parity test fabricates list
- * and detail from two independent mock records and stays green if sync
- * persistence, Decimal conversion, or the Prisma aggregate/select drifts; this
- * seeds the real write path and reads back through the real query path, so a
- * drift in any of those breaks it.
- */
 describeIfDb("FEA-4276 list/detail cost parity (real Postgres)", () => {
-  // Committed, not rolled back: `findSessions` opens its own RepeatableRead
-  // snapshot (ISS-12881), and `withDb.tx` refuses an isolation level inside an
-  // ambient transaction (ISS-4669).
   const committedOrganizations = createCommittedTestOrganizationTracker();
 
   afterEach(() => committedOrganizations.cleanup());
@@ -836,11 +764,6 @@ describeIfDb("FEA-4276 list/detail cost parity (real Postgres)", () => {
     const user = await createTestUser(organizationId);
     const computeTarget = await createComputeTarget(organizationId, user.id);
 
-    // Kept equal to the seeded events' own token counts so the fixture stays
-    // internally consistent. Pre-ISS-7176 this fed a completeness cross-check
-    // that decided whether the per-event sum could override the rollup; that
-    // mechanism is gone (the rollup is read directly on both surfaces now), so
-    // these totals no longer influence which cost value displays.
     const rollupInputTokens = input.tokenEvents.reduce(
       (sum, e) => sum + e.inputTokens,
       0
@@ -855,8 +778,6 @@ describeIfDb("FEA-4276 list/detail cost parity (real Postgres)", () => {
       buildPayload([
         buildSession({
           tokenEvents: input.tokenEvents,
-          // The rollup diverges from the per-event sum (the 41x dossier case);
-          // the rollup is the value both surfaces now display (ISS-7176).
           sessionAnalytics: buildAnalytics({
             inputTokens: rollupInputTokens,
             outputTokens: rollupOutputTokens,
@@ -885,7 +806,6 @@ describeIfDb("FEA-4276 list/detail cost parity (real Postgres)", () => {
   it("shows the same reconciled cost on list and detail for a normal record", async () => {
     await committedOrganizations.run(async () => {
       const { listCost, detailCost } = await seedAndReadBothCosts({
-        // Rollup agrees with the per-event sum here.
         rollupCostUsd: 0.5,
         tokenEvents: [
           buildTokenEvent({ externalEventId: "n1", estimatedCostUsd: 0.15 }),
@@ -904,13 +824,7 @@ describeIfDb("FEA-4276 list/detail cost parity (real Postgres)", () => {
 
   it("shows the ROLLUP on both surfaces when the per-event stream disagrees 41x", async () => {
     await committedOrganizations.run(async () => {
-      // ISS-7176 re-decided this: the rollup is correct, not the per-event sum.
-      // A stream is only ever a lower bound on a whole session (it omits
-      // line items not billed per token, e.g. web search) — see the sibling
-      // unit-level fixture (cost-list-detail-parity.test.ts) for the full
-      // history. This case previously asserted $33.24 on both surfaces.
       const { listCost, detailCost } = await seedAndReadBothCosts({
-        // The per-event stream sums to $33.24; the rollup ($1,378.39) wins now.
         rollupCostUsd: 1378.39,
         tokenEvents: [
           buildTokenEvent({ externalEventId: "d1", estimatedCostUsd: 5 }),
@@ -931,7 +845,6 @@ describeIfDb("FEA-4276 list/detail cost parity (real Postgres)", () => {
           }),
         ],
       });
-      // Neither surface may show the per-event sum — both show the rollup.
       expect(listCost).toBe("$1,378.39");
       expect(detailCost).toBe("$1,378.39");
       expect(listCost).toBe(detailCost);

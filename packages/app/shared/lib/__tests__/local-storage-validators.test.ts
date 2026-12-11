@@ -6,7 +6,6 @@ import {
   stringUnionOrFallback,
 } from "../local-storage-validators";
 
-/** Every JSON type a stored value can be, none of which is the expected shape. */
 const MALFORMED_JSON_VALUES = [
   5,
   null,
@@ -18,9 +17,6 @@ const MALFORMED_JSON_VALUES = [
 
 describe("booleanOrFallback", () => {
   it("returns a stored true and a stored false unchanged", () => {
-    // `false` is the case a `value === true` implementation gets wrong. At the
-    // dev-mode switch that flips a deliberate customer-view choice back to the
-    // internal view, behind a rollout gate that hides the way out.
     expect(booleanOrFallback(true, false)).toBe(true);
     expect(booleanOrFallback(false, true)).toBe(false);
   });
@@ -39,14 +35,10 @@ describe("stringMembersOrEmpty", () => {
   });
 
   it("drops non-string members rather than the whole array", () => {
-    // The mutation this kills: an `Array.isArray`-only guard. A stored [1,2]
-    // compares equal to no string key, so it reads as "nothing toggled" silently.
     expect(stringMembersOrEmpty([1, "a", null, "b"], [])).toEqual(["a", "b"]);
   });
 
   it("reaches the fallback ONLY for a non-array, never for a bad member", () => {
-    // The split contract. Indistinguishable where the fallback is itself [], which
-    // is why this case uses a non-empty one.
     const fallback = ["seed"];
     expect(stringMembersOrEmpty(5, fallback)).toBe(fallback);
     expect(stringMembersOrEmpty({ a: 1 }, fallback)).toBe(fallback);
@@ -59,34 +51,22 @@ describe("booleanRecordOrFallback", () => {
   const FALLBACK = { alpha: true, beta: false };
 
   it("returns an all-boolean record BY IDENTITY", () => {
-    // Identity, not equality: the hook caches this result and useSyncExternalStore
-    // requires a stable reference, so a validator that rebuilt the object would
-    // still pass toEqual while breaking the snapshot contract.
     const stored = { alpha: false, beta: true };
     expect(booleanRecordOrFallback(stored, FALLBACK)).toBe(stored);
   });
 
   it("keeps a legitimately PARTIAL record", () => {
-    // A record written before a column existed omits that key. "Partial" is about
-    // which KEYS are present and is valid; only a VALUE's type makes it corrupt.
     const partial = { beta: true };
     expect(booleanRecordOrFallback(partial, FALLBACK)).toBe(partial);
   });
 
   it("falls back WHOLESALE on one non-boolean member, not member-wise", () => {
-    // Member-wise filtering would hand the column menu a record missing the key
-    // while the backfilled copy still shows the column — an unchecked switch for a
-    // visible column.
     expect(
       booleanRecordOrFallback({ alpha: "false", beta: true }, FALLBACK)
     ).toBe(FALLBACK);
   });
 
   it("falls back WHOLESALE on a non-boolean under a computed __proto__ key", () => {
-    // A quoted "__proto__" in an object literal creates NO own key, so it would be a
-    // vacuous fixture. JSON.parse does create one — and z.record(z.string(),
-    // z.boolean()) SILENTLY DROPS it before validating, reporting success, which is
-    // why this validator reads own keys directly instead of using a schema.
     const hostile = JSON.parse(
       '{"__proto__":"notabool","alpha":true}'
     ) as unknown;

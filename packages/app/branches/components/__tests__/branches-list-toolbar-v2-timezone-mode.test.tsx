@@ -10,14 +10,6 @@ import { BranchesListToolbarV2 } from "../branches-list-toolbar-v2";
 import type { BranchesToolbarProps } from "../branches-toolbar-model";
 import { branchesToolbarPropsFixture } from "./branches-toolbar-props.fixtures";
 
-/**
- * ISS-9619 — the day-boundary control on the GRID-TABLE-V2 Branches toolbar.
- *
- * Same reason as the Sessions v2 suite: this generation renders the control from
- * its own expression, so the v1 Branches test cannot speak for it. Without these
- * cases the control can be deleted here with every other suite green.
- */
-
 const VISIBLE_COLUMNS = new Set(["owner", "status", "repo"]);
 
 function renderToolbar(overrides: Partial<BranchesToolbarProps> = {}) {
@@ -41,7 +33,6 @@ describe("BranchesListToolbarV2 day-boundary control (ISS-9619)", () => {
     ).not.toBeInTheDocument();
   });
 
-  /** Kills: deleting `TimezoneModeFilter` from this toolbar's leading slot. */
   it("renders the control and reports the mode the reader picks", async () => {
     const user = userEvent.setup();
     const onTimezoneModeChange = vi.fn();

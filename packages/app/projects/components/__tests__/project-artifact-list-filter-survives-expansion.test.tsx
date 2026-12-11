@@ -4,6 +4,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import { createLaggingNavigation } from "../../../shared/test-fixtures/lagging-navigation";
+import { openFilterFields } from "../../../shared/test-fixtures/toolbar-popover";
 import {
   artifact,
   childArtifact,
@@ -18,8 +19,6 @@ import {
 } from "./support/project-artifact-list-live-harness";
 
 const mocks = projectArtifactListMocks();
-// Each case drives Radix menus through a full list mount, which runs past the 5s
-// default on a loaded box.
 const UI_TEST_TIMEOUT_MS = 30_000;
 const STATUS_OPTION = /^(To Do|Todo)/;
 
@@ -48,7 +47,6 @@ describe("Project Detail artifact list filters and linked hierarchy expansion", 
   timeout: UI_TEST_TIMEOUT_MS,
 }, () => {
   it("AC-1: Applying a filter facet value on Project Detail's artifact list keeps the filter applied and present in the URL", () => {
-    mocks.flagEnabled = true;
     const navigation = mountLagging("group=none", hierarchyTree);
 
     act(() => {
@@ -69,7 +67,6 @@ describe("Project Detail artifact list filters and linked hierarchy expansion", 
   });
 
   it("AC-1: Picking a Status filter through the Filters menu survives the automatic expansion of the matching path, in the URL and in the list", async () => {
-    mocks.flagEnabled = true;
     mocks.realView = true;
     const childId = "88888888-8888-4888-8888-888888888888";
     const nestedTree = {
@@ -88,12 +85,12 @@ describe("Project Detail artifact list filters and linked hierarchy expansion", 
     const navigation = mountLagging("group=none", nestedTree);
     const user = userEvent.setup();
 
-    await user.click(screen.getAllByRole("button", { name: "Filters" })[0]);
+    await openFilterFields(user, "Filters");
     await user.click(await screen.findByRole("menuitem", { name: "Status" }));
     await user.click(
       await screen.findByRole("menuitem", { name: STATUS_OPTION })
     );
-    await user.keyboard("{Escape}{Escape}");
+    await user.keyboard("{Escape}{Escape}{Escape}");
     act(() => navigation.landReplaces());
 
     await waitFor(() =>
@@ -106,7 +103,6 @@ describe("Project Detail artifact list filters and linked hierarchy expansion", 
   });
 
   it("AC-4: Collapsing a parent while a filter keeps it open settles instead of re-rendering without end, while the router reflects each write late", async () => {
-    mocks.flagEnabled = true;
     mocks.realView = true;
     const childId = "88888888-8888-4888-8888-888888888888";
     const nestedTree = {
@@ -146,7 +142,6 @@ describe("Project Detail artifact list filters and linked hierarchy expansion", 
   });
 
   it("AC-1: After a Status filter and its automatic expansion, switching to the Board layout still writes layout to the URL and keeps the filter and the expansion", async () => {
-    mocks.flagEnabled = true;
     mocks.realView = true;
     const childId = "88888888-8888-4888-8888-888888888888";
     const nestedTree = {
@@ -167,12 +162,12 @@ describe("Project Detail artifact list filters and linked hierarchy expansion", 
     const user = userEvent.setup();
 
     try {
-      await user.click(screen.getAllByRole("button", { name: "Filters" })[0]);
+      await openFilterFields(user, "Filters");
       await user.click(await screen.findByRole("menuitem", { name: "Status" }));
       await user.click(
         await screen.findByRole("menuitem", { name: STATUS_OPTION })
       );
-      await user.keyboard("{Escape}{Escape}");
+      await user.keyboard("{Escape}{Escape}{Escape}");
       await waitFor(() =>
         expect(
           new URLSearchParams(navigation.getCurrentHref().split("?")[1]).getAll(
@@ -201,7 +196,6 @@ describe("Project Detail artifact list filters and linked hierarchy expansion", 
   });
 
   it("R16: An outside navigation to another Status filter is applied and never overwritten with the previous filter", async () => {
-    mocks.flagEnabled = true;
     const mounted = ARTIFACT_STATUS_DETAIL.DocumentDrafting;
     const navigated = ARTIFACT_STATUS_DETAIL.DocumentApproved;
     const navigation = mountLagging(

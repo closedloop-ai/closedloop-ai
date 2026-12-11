@@ -183,7 +183,6 @@ describe("comments pane Branch scope", () => {
         tab: "details",
       })
     ).toBe(true);
-    // Each condition alone is not enough.
     expect(
       threadInBranchScope(thread, {
         ...scope,

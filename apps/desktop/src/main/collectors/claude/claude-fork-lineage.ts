@@ -1,20 +1,3 @@
-/**
- * ISS-12552 (AC-020): find the history a headless Claude fork copied.
- *
- * `claude --resume <id> --fork-session` writes a new transcript that starts
- * with the parent's whole history, every entry keeping its uuid and
- * timestamp with only `sessionId` (and `promptId`) rewritten, and carries no
- * `forkedFrom` stamp. Nothing inside the file marks the copy (measured on the
- * golden corpus: older-than-head timestamps, enqueue/prompt structure and
- * shared prompt ids all occur in ordinary sessions too), so the copy is found
- * the way the Codex collector finds a fork's parent rollout: by reading the
- * sibling transcript it came from.
- *
- * Two transcripts in one project directory that share entry uuids share
- * history. The copy is the one whose own first timestamped record was written
- * after every shared entry: a fork can only start once the history it copies
- * exists, while the original's first record precedes its history.
- */
 import { createReadStream, type Stats } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
@@ -27,9 +10,7 @@ import { TRANSCRIPT_MAX_READ_BYTES } from "../parsing/transcript-read-limit.js";
 type TranscriptHead = {
   mtimeMs: number;
   size: number;
-  /** The first user or assistant entry's uuid; null while the file has none. */
   firstEntryUuid: string | null;
-  /** The first timestamped record's time, in file order. */
   headMs: number | null;
 };
 
@@ -39,9 +20,7 @@ type DirectoryIndex = {
 };
 
 const ENTRY_TYPES: ReadonlySet<string> = new Set(["user", "assistant"]);
-/** A head this many lines in with no entry is not a transcript worth pairing. */
 const MAX_HEAD_LINES = 200;
-/** Directories whose index is kept; the oldest is dropped past this. */
 const MAX_INDEXED_DIRECTORIES = 256;
 
 const recordSchema = z
@@ -52,20 +31,11 @@ const recordSchema = z
   })
   .loose();
 
-/** Files whose lineage result is kept for reuse. */
 const MAX_MEMOIZED_LINEAGES = 1024;
-/** Transcripts whose entry times are kept; a fork reads its parent's each time. */
 const MAX_CACHED_ENTRY_TIMES = 64;
 
 const directoryIndexes = new Map<string, DirectoryIndex>();
 
-/**
- * The last result per file, reused while the inputs it was read from are
- * unchanged, so a caller keyed on the replayed set's identity (the transcript
- * token cache) keeps hitting. A fork's copied history is written when the fork
- * starts, before any of its own turns, so the fork's own growth cannot change
- * which entries are copies: the key is its head plus each sibling's state.
- */
 const lineageMemo = new BoundedMap<
   string,
   { key: string; result: ClaudeLineageReplay | undefined }
@@ -76,11 +46,6 @@ const entryTimesCache = new BoundedMap<
   { mtimeMs: number; size: number; entries: Map<string, number> }
 >(MAX_CACHED_ENTRY_TIMES);
 
-/**
- * The entries `filePath` copied from a sibling transcript, or undefined when
- * it copied none. The parent is named only when the sibling it shares the
- * most history with is not itself a copy.
- */
 export async function resolveClaudeForkLineage(
   filePath: string
 ): Promise<ClaudeLineageReplay | undefined> {
@@ -113,7 +78,6 @@ type Sibling = {
   headMs: number | null;
 };
 
-/** Siblings sharing the file's first entry, freshly stat'ed and within the read cap. */
 async function currentSiblings(
   index: DirectoryIndex,
   filePath: string,
@@ -179,7 +143,6 @@ async function computeLineage(
     : { parentSessionId: parent?.sessionId ?? null, entryUuids: replayed };
 }
 
-/** Test seam: forget every directory index. */
 export function clearClaudeForkLineageCache(): void {
   directoryIndexes.clear();
   lineageMemo.clear();
@@ -226,7 +189,6 @@ async function rebuildIndex(
   return { dirMtimeMs: dirStats.mtimeMs, heads };
 }
 
-/** A file indexed before its first entry was written is read again. */
 async function refreshEmptyHeads(index: DirectoryIndex): Promise<void> {
   for (const [file, head] of index.heads) {
     if (head.firstEntryUuid === null || head.headMs === null) {

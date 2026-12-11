@@ -20,16 +20,12 @@ test("process exception bridge queues before runtime binding and emits main afte
   assert.deepEqual(emitted, []);
 
   bridge.bindRuntime(runtime);
-  // ISS-6330 behavior change: binding alone no longer opens the raw channel,
-  // because the runtime it binds is not started yet and would discard the emit.
   bridge.emitProcessException(new Error("during bind to start"));
   assert.deepEqual(emitted, []);
 
   bridge.markRuntimeStarted();
   bridge.emitProcessException(mainError);
 
-  // The two pre-start crashes left as sanitized attributes at drain, so only
-  // the post-start one appears on this raw-input channel.
   assert.deepEqual(emitted, [
     {
       error: mainError,
@@ -83,8 +79,6 @@ test("process exception bridge preserves explicit origins and clearRuntime retur
   bridge.clearRuntime();
   bridge.emitProcessException(new Error("after clear"));
 
-  // The pre-init window is one-way: after clearRuntime the shutdown-path
-  // exception is a no-op again, NOT re-queued into a buffer nothing drains.
   assert.deepEqual(emitted, [
     {
       error: preInitError,

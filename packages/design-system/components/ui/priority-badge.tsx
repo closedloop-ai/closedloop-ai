@@ -30,13 +30,9 @@ type Priority = PriorityValue;
 interface PriorityBadgeProps
   extends Omit<React.HTMLAttributes<HTMLSpanElement>, "children">,
     VariantProps<typeof priorityBadgeVariants> {
-  /** The priority level to display */
   priority: Priority;
 }
 
-/**
- * PriorityBadge displays a color-coded badge for project priority levels
- */
 function PriorityBadge({ priority, className, ...props }: PriorityBadgeProps) {
   return (
     <span

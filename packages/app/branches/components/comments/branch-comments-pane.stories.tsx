@@ -49,29 +49,11 @@ const SESSION_THREADS = [
   }),
 ];
 
-/**
- * The Branch's connected comments pane (PLN-2162 M6.2), against an in-memory
- * read-only port. Branch details lists GitHub and native Branch threads; the
- * Sessions tab lists the timeline's and every rendered Session's.
- *
- * Controls table:
- * | Prop / arg | Control | Why |
- * |---|---|---|
- * | activeTab | select | which shell tab the pane serves |
- * | selectedPullRequestKey | text | the Branch details PR scope |
- * | renderedSessions | object | the timeline's Sessions and coverage note |
- * | selectTabThenReveal, onRevealTraceAnchor | action | the shell's reveal and jump |
- * No-control table:
- * | Prop | Reason |
- * |---|---|
- * | dataSource, organizationId, branchArtifactId, composerTarget, returnFocusRef | fixed by the fixture port |
- */
 const meta = {
   title: "Composites v1.0/Branches/Branch Comments Pane",
   component: BranchCommentsPaneContent,
   tags: ["deprecated", "autodocs"],
   parameters: { layout: "fullscreen" },
-  // The pane's saved state is per viewer; each story starts from the default.
   beforeEach: () => {
     for (const key of [
       CommentsPaneOpenKey.BranchArtifact,
@@ -128,7 +110,6 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** A Session thread's reveal selects the Sessions tab before the timeline scrolls. */
 export const SessionsRevealSelectsTheTab: Story = {
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement);
@@ -148,7 +129,6 @@ export const SessionsRevealSelectsTheTab: Story = {
   },
 };
 
-/** Branch details: GitHub threads beside the native Branch ones. */
 export const BranchDetails: Story = {
   args: { activeTab: ArtifactDetailTab.Artifact },
   play: async ({ canvasElement }) => {

@@ -1,41 +1,27 @@
 // @vitest-environment jsdom
 
-import { GroupMentionNode, MentionNode } from "@liveblocks/react-tiptap";
 import { createDocumentExtensions } from "@repo/document-schema/extensions";
 import {
   LiveblocksCommentMark,
   LiveblocksGroupMentionNode,
   LiveblocksMentionNode,
-  LiveblocksSchemaName,
   liveblocksSchemaExtensions,
 } from "@repo/document-schema/liveblocks";
-import { type AnyExtension, getSchema, Mark } from "@tiptap/core";
+import { type AnyExtension, getSchema } from "@tiptap/core";
 import type { MarkType, NodeType, Schema } from "@tiptap/pm/model";
-import { describe, expect, it, vi } from "vitest";
-import {
-  findExtension,
-  resolveLiveblocksExtensions,
-} from "./support/liveblocks-extension-harness";
-
-vi.mock("@liveblocks/react", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  ...(await import("./support/liveblocks-extension-harness"))
-    .liveblocksReactOverrides,
-}));
-
-vi.mock("@liveblocks/react/_private", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  ...(await import("./support/liveblocks-extension-harness"))
-    .liveblocksReactPrivateOverrides,
-}));
+import { describe, expect, it } from "vitest";
 
 /**
- * y-prosemirror 1.3.7 never writes `ychange` into Yjs (`sync-plugin.js` skips
- * it), so the shared schema leaves it out (PLN-2188 Implementation Notes).
+ * The names and specs below are what `@liveblocks/react-tiptap` 3.24.5 wrote
+ * into every stored document, read from the SDK before it was removed
+ * (ISS-14087). They are literals on purpose: the shared schema must keep
+ * decoding those documents, so a change here is a change to stored data.
  */
-const UNPERSISTED_LIVEBLOCKS_MARKS = new Set(["ychange"]);
+const STORED_COMMENT_MARK = "liveblocksCommentMark";
+const STORED_MENTION = "liveblocksMention";
+const STORED_GROUP_MENTION = "liveblocksGroupMention";
 
-const COMMENTS_EXTENSION = "liveblocksComments";
+const MENTION_PRIORITY = 101;
 
 function buildSchema(extensions: AnyExtension[]): Schema {
   return getSchema([
@@ -70,70 +56,71 @@ function markSummary(type: MarkType | undefined) {
 
 function addedNames(schema: Schema, base: Schema) {
   return {
-    marks: Object.keys(schema.marks).filter(
-      (name) => !(name in base.marks || UNPERSISTED_LIVEBLOCKS_MARKS.has(name))
-    ),
+    marks: Object.keys(schema.marks).filter((name) => !(name in base.marks)),
     nodes: Object.keys(schema.nodes).filter((name) => !(name in base.nodes)),
   };
 }
 
-function commentMarkExtension(extensions: AnyExtension[]): Mark {
-  const comments = findExtension(extensions, COMMENTS_EXTENSION);
-  const addExtensions = comments.config.addExtensions as
-    | (() => AnyExtension[])
-    | undefined;
-  const comment = findExtension(
-    addExtensions?.() ?? [],
-    LiveblocksSchemaName.CommentMark
-  );
-  if (!(comment instanceof Mark)) {
-    throw new Error("Liveblocks' comment extension is not a Tiptap mark");
-  }
-  return comment;
-}
+const inlineAtom = {
+  atom: true,
+  group: "inline",
+  inline: true,
+  selectable: true,
+};
 
-describe("shared Liveblocks schema matches @liveblocks/react-tiptap", () => {
-  it("adds the same schema names as the Liveblocks extension", async () => {
+describe("shared schema keeps the stored Liveblocks names", () => {
+  it("adds exactly the stored mark and node names", () => {
     const base = buildSchema([]);
-    const liveblocks = buildSchema(await resolveLiveblocksExtensions());
     const shared = buildSchema(liveblocksSchemaExtensions);
 
-    expect(addedNames(shared, base)).toEqual(addedNames(liveblocks, base));
+    expect(addedNames(shared, base)).toEqual({
+      marks: [STORED_COMMENT_MARK],
+      nodes: [STORED_MENTION, STORED_GROUP_MENTION],
+    });
   });
 
-  it.each([LiveblocksSchemaName.Mention, LiveblocksSchemaName.GroupMention])(
-    "defines %s with the same node spec",
-    async (name) => {
-      const liveblocks = buildSchema(await resolveLiveblocksExtensions());
-      const shared = buildSchema(liveblocksSchemaExtensions);
-
-      expect(nodeSummary(shared.nodes[name])).toEqual(
-        nodeSummary(liveblocks.nodes[name])
-      );
-    }
-  );
-
-  it("defines the comment mark with the same mark spec", async () => {
-    const liveblocks = buildSchema(await resolveLiveblocksExtensions());
+  it("defines the mention node with the stored spec", () => {
     const shared = buildSchema(liveblocksSchemaExtensions);
 
-    expect(markSummary(shared.marks[LiveblocksSchemaName.CommentMark])).toEqual(
-      markSummary(liveblocks.marks[LiveblocksSchemaName.CommentMark])
-    );
+    expect(nodeSummary(shared.nodes[STORED_MENTION])).toEqual({
+      ...inlineAtom,
+      attrs: [
+        { name: "id", hasDefault: true, default: null },
+        { name: "notificationId", hasDefault: true, default: null },
+      ],
+    });
+  });
+
+  it("defines the group mention node with the stored spec", () => {
+    const shared = buildSchema(liveblocksSchemaExtensions);
+
+    expect(nodeSummary(shared.nodes[STORED_GROUP_MENTION])).toEqual({
+      ...inlineAtom,
+      attrs: [
+        { name: "id", hasDefault: true, default: null },
+        { name: "userIds", hasDefault: true, default: undefined },
+        { name: "notificationId", hasDefault: true, default: null },
+      ],
+    });
+  });
+
+  it("defines the comment mark with the stored spec", () => {
+    const shared = buildSchema(liveblocksSchemaExtensions);
+
+    expect(markSummary(shared.marks[STORED_COMMENT_MARK])).toEqual({
+      attrs: [
+        { name: "orphan", hasDefault: true, default: false },
+        { name: "threadId", hasDefault: true, default: "" },
+      ],
+      excludes: "",
+      inclusive: false,
+    });
   });
 
   // Extension priority and keepOnSplit never reach the built schema spec.
-  it("keeps the mention priority and the comment mark's keepOnSplit", async () => {
-    const comment = commentMarkExtension(await resolveLiveblocksExtensions());
-
-    expect(LiveblocksMentionNode.config.priority).toBe(
-      MentionNode.config.priority
-    );
-    expect(LiveblocksGroupMentionNode.config.priority).toBe(
-      GroupMentionNode.config.priority
-    );
-    expect(LiveblocksCommentMark.config.keepOnSplit).toBe(
-      comment.config.keepOnSplit
-    );
+  it("keeps the mention priority and the comment mark's keepOnSplit", () => {
+    expect(LiveblocksMentionNode.config.priority).toBe(MENTION_PRIORITY);
+    expect(LiveblocksGroupMentionNode.config.priority).toBe(MENTION_PRIORITY);
+    expect(LiveblocksCommentMark.config.keepOnSplit).toBe(true);
   });
 });

@@ -1,23 +1,7 @@
-/**
- * ISS-5288 — the READ half of the desktop-snapshot import: the SQLite queries
- * that turn a snapshot file into per-session row bundles.
- *
- * Separated from `perf-import-desktop-snapshot-mapping.ts`, which decides what
- * a row BECOMES on the wire. The seam is the column alias: every query here
- * aliases the desktop's snake_case physical columns to the camelCase keys the
- * mapping reads, so the SQL owns "where the value lives" and the mapping owns
- * "what the value means". Keeping them apart also lets the mapping be tested
- * against hand-built bundles with no database at all.
- *
- * Column names are aliased to camelCase in SQL rather than carried as
- * snake_case row keys, per the repo's camelCase-identifier rule.
- */
 import { DatabaseSync } from "node:sqlite";
 
-/** One row as `node:sqlite` returns it: keys are the query's own aliases. */
 export type SqliteRow = Record<string, unknown>;
 
-/** A snapshot session and every related row the wire payload can carry. */
 export type SnapshotSessionBundle = {
   session: SqliteRow;
   agents: SqliteRow[];
@@ -51,15 +35,10 @@ const SESSION_SELECT = `
   FROM sessions
 `;
 
-/** Open the snapshot READ-ONLY. A perf import must never mutate its source. */
 export function openSnapshot(path: string): DatabaseSync {
   return new DatabaseSync(path, { readOnly: true });
 }
 
-/**
- * Every session id in the snapshot, in a stable order so a re-run batches the
- * same sessions together and the summary is comparable across runs.
- */
 export function readSnapshotSessionIds(db: DatabaseSync): string[] {
   const rows = db
     .prepare("SELECT id FROM sessions ORDER BY started_at ASC, id ASC")
@@ -67,7 +46,6 @@ export function readSnapshotSessionIds(db: DatabaseSync): string[] {
   return rows.map((row) => String(row.id));
 }
 
-/** Load one slice of sessions plus all their related rows, keyed by session. */
 export function loadSnapshotBundles(
   db: DatabaseSync,
   sessionIds: string[]
@@ -183,7 +161,6 @@ export function loadSnapshotBundles(
   });
 }
 
-/** Bucket a related-table result by the `sessionId` alias every query selects. */
 function groupBySession(
   db: DatabaseSync,
   sql: string,

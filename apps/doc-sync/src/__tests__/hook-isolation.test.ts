@@ -7,7 +7,7 @@ import { DEFAULT_DOC_SYNC_SHUTDOWN_DEADLINE_MS } from "../env";
 import { DOC_SYNC_HOOK_FAILED_EVENT } from "../hooks/hook-guard";
 import { HealthPath } from "../http/health";
 import { createDocSyncServer } from "../server";
-import { PUBLIC_KEYS } from "./auth/test-tokens";
+import { PUBLIC_KEYS } from "../test-support/test-tokens";
 import { memoryStorage } from "./support/memory-storage";
 
 const THROWING = "doc-a";
@@ -36,7 +36,6 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-/** Every hook a client can drive after admission throws, for {@link THROWING} only. */
 function throwingFor(documentName: string): Extension {
   const fail = (name: string) => {
     if (name === documentName) {
@@ -73,7 +72,6 @@ async function start(): Promise<string> {
   return `127.0.0.1:${started.server.address.port}`;
 }
 
-/** A provider with its own socket, resolved once it has synced. */
 function connect(host: string, name: string): Promise<HocuspocusProvider> {
   return new Promise((resolve) => {
     const provider = new HocuspocusProvider({
@@ -92,7 +90,6 @@ function disconnect(provider: HocuspocusProvider): void {
   provider.destroy();
 }
 
-/** The hook named by each `doc_sync.hook_failed` line. */
 function failedHooks(): unknown[] {
   return vi
     .mocked(log.error)

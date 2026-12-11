@@ -24,8 +24,8 @@ const mocks = vi.hoisted(() => ({
   costs: vi.fn(),
 }));
 
-vi.mock("../../../shared/feature-flags/use-manual-artifact-ordering", () => ({
-  useManualArtifactOrderingEnabled: () => true,
+vi.mock("@repo/app/artifacts/hooks/use-artifact-list-roster-universes", () => ({
+  useArtifactListRosterUniverses: () => undefined,
 }));
 vi.mock("../../hooks/use-artifact-placement", () => ({
   useArtifactPlacement: () => ({ mutateAsync: vi.fn() }),
@@ -37,9 +37,6 @@ vi.mock("../../hooks/use-project-artifact-group-updates", () => ({
     applyGroupUpdates: vi.fn(),
   }),
 }));
-vi.mock("../../hooks/use-project-hierarchy-transaction", () => ({
-  useProjectHierarchyTransaction: () => ({ mutateAsync: vi.fn() }),
-}));
 vi.mock(
   "../../../shared/components/generic-artifact-surface/preview/components/artifact-shells",
   () => ({
@@ -50,6 +47,7 @@ vi.mock(
   })
 );
 vi.mock("../../../documents/hooks/use-documents", () => ({
+  useBatchUpdateStatus: () => ({ isPending: false, mutateAsync: vi.fn() }),
   useCreateDocument: () => ({ mutateAsync: vi.fn() }),
   useUpdateDocument: () => ({ mutate: vi.fn() }),
 }));
@@ -62,6 +60,7 @@ vi.mock("../../../documents/components/favorite-button", () => ({
 }));
 vi.mock("../../../users/hooks/use-users", () => ({
   useCurrentUser: () => ({ data: undefined }),
+  useOrganizationUsers: () => ({ data: [], isLoading: false }),
 }));
 vi.mock("../../../teams/hooks/use-team-members", () => ({
   useTeamMembers: () => ({ members: [] }),

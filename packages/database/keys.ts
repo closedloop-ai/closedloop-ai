@@ -5,10 +5,8 @@ export const keys = () =>
   createEnv({
     emptyStringAsUndefined: true,
     server: {
-      // Local development: use DATABASE_URL with password auth
       DATABASE_URL: z.url().optional(),
 
-      // Vercel deployments: use OIDC + RDS IAM authentication
       AWS_ROLE_ARN: z.string().optional(),
       AWS_REGION: z.string().optional(),
       PGHOST: z.string().optional(),

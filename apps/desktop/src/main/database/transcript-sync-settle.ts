@@ -1,29 +1,13 @@
-/**
- * @file transcript-sync-settle.ts
- * @description ISS-4815 (whitlockk, #4253): the archive lane's TERMINAL-SETTLE and
- * STRANDED-RECOVERY shapes, split out of `transcript-sync-store.ts` so that
- * hand-written module stays inside the file-size discipline in root AGENTS.md.
- *
- * Two cohesive responsibilities live here, both pure and DB-free (they build
- * Prisma `data`/`where` objects, they never execute):
- *
- *  - the settle contract — {@link TranscriptSettle} and the single
- *    {@link settleUpdateData} builder every per-file store method and the
- *    batched `recordBatchSettled` share, so a batched settle can never drift
- *    from the equivalent single write;
- *  - the recovery predicates — {@link strandedCursorWhere} and
- *    {@link strandedCloudAckWhere}, which decide whether a settled row is
- *    genuinely stranded FOR THE CURRENT COMPUTE TARGET.
- *
- * The store keeps the execution: the factory, the queries, the write turns.
- */
-
 import type { TranscriptSkipReason } from "@repo/api/src/types/transcript-skip-reason-constants";
 import { TranscriptSyncStatus } from "../../shared/transcript-sync-status-contract.js";
-import { redactedArchiveCursorTargetId } from "../transcript-sync/transcript-sync-types.js";
+import { TranscriptArchiveOwedCause } from "../transcript-sync/transcript-archive-owed.js";
+import {
+  redactedArchiveCursorTargetId,
+  TRANSCRIPT_OVERSIZED_DEAD_LETTER_PREFIX,
+  TRANSCRIPT_SYNC_MAX_FILE_BYTES,
+} from "../transcript-sync/transcript-sync-types.js";
 import type { Prisma } from "./generated/client.js";
 
-/** Server-verified state to persist after a successful `complete`. */
 export type TranscriptUploadedInput = {
   externalSessionId: string;
   fileKey: string;
@@ -31,72 +15,55 @@ export type TranscriptUploadedInput = {
   syncedSha256: string | null;
   storedEtag: string | null;
   syncedComputeTargetId: string | null;
-  /** True when the synced window reached the file's current end. */
   caughtUp: boolean;
   now: string;
 };
 
-/** Failure bookkeeping for the backoff / dead-letter policy. */
 export type TranscriptFailureInput = {
   externalSessionId: string;
   fileKey: string;
   retryCount: number;
-  /**
-   * FEA-3555: the consecutive missing-source count to persist. A missing-source
-   * miss passes the incremented run length; every other (transient upload)
-   * failure passes 0, breaking the run so it can't feed the `source_gone`
-   * threshold. Always explicit — the caller decides whether this outcome
-   * belongs to the missing-source run.
-   */
   missingSourceCount: number;
   dead: boolean;
   nextAttemptAt: string | null;
   lastError: string;
-  /**
-   * ISS-7097: the start of the unbroken LANE-WIDE failure run this outcome
-   * belongs to, or `null` when it does not belong to one. A lane-wide failure
-   * (5xx/429 — the cloud is down, not this row) does not advance `retryCount`,
-   * so this timestamp carries the wall-clock bound that keeps the terminal path
-   * reachable in its place. A row-attributable failure passes `null`: the server
-   * answered, so whatever stall was running is over.
-   */
   laneStalledSince: string | null;
   /**
-   * ISS-9884: the {@link TranscriptSkipReason} the cloud ACKNOWLEDGED for this
-   * row's terminal skip, when `dead` is true — `null` otherwise, and ignored
-   * when it is. It is the reason the server reported PERSISTING, not the one
-   * requested (the two differ when the version-skew fallback fired or the
-   * server's precedence rule kept a hard reason already on the row), so the
-   * local column and the cloud's `permanentFailureReason` describe the same
-   * terminal rather than two guesses at it. Also `null` when the cloud settled
-   * it as a label this build cannot name.
+   * The {@link TranscriptSkipReason} of this row's terminal skip when `dead`
+   * is true; `null` otherwise, and ignored when it is. Two arms write it:
+   *  - ISS-9884, a `skipped` answer: the reason the server reported
+   *    PERSISTING, not the one requested (the two differ when the version-skew
+   *    fallback fired or the server's precedence rule kept a hard reason
+   *    already on the row), so the local column and the cloud's
+   *    `permanentFailureReason` describe the same terminal. `null` when the
+   *    cloud settled it as a label this build cannot name.
+   *  - ISS-14763, an `uploaded` answer over an archive that stops short of the
+   *    file: the cloud recorded no skip, so this is the lane's own reason for
+   *    giving up, not anything the cloud persisted.
    */
   terminalSkipReason: TranscriptSkipReason | null;
   /**
-   * ISS-9884: the compute target whose cloud acknowledged that terminal skip,
-   * when `dead` is true — `null` otherwise, and ignored when it is. The lane
-   * recovery revives an `environment_unavailable` row only under this target,
-   * so a pause one identity recorded is never uploaded under another.
+   * The compute target that answered this terminal skip when `dead` is true;
+   * `null` otherwise, and ignored when it is. On a `skipped` answer it is the
+   * target whose cloud acknowledged the skip (ISS-9884); on an `uploaded`
+   * answer over a short archive it is the target that answered, which
+   * recorded no skip (ISS-14763). The lane recovery revives an
+   * `environment_unavailable` row only under this target, so a pause one
+   * identity recorded is never uploaded under another.
    */
   terminalSkipComputeTargetId: string | null;
+  /**
+   * ISS-14763: why the cloud archive is behind this file, when this failure
+   * shows it: a line over the redaction ceiling, an attempt the cloud's plan
+   * asked for bytes, or an `uploaded` skip answer that reads behind. Omitted
+   * leaves the recorded cause as it is.
+   */
+  archiveOwedCause?: TranscriptArchiveOwedCause;
+  /** ISS-14763: the compute target `archiveOwedCause` is recorded under. */
+  archiveOwedCauseComputeTargetId?: string | null;
   now: string;
 };
 
-/**
- * ISS-4723 PR2: a single file's TERMINAL settle mutation, captured as data so a
- * drain batch's settles can be COALESCED into ONE `prisma.write` transaction
- * (see {@link TranscriptSyncStore.recordBatchSettled}) instead of one write per
- * file through the shared db-host write queue. Each variant is exactly one of
- * the terminal transitions the per-file executor emits — `uploaded`
- * (`recordUploaded`), `idle` (`markIdle`), `cloudUploaded`
- * (`markCloudUploaded`), `dead` (`markDead`), `failure`
- * (`recordFailure`) — and carries precisely the fields that transition
- * persists, so a batched settle is byte-for-byte the same write as the
- * equivalent per-file call (the shared `settleUpdateData` builder is the SSOT).
- * This is a write-COALESCING shape, NOT a new terminal semantic. The up-front
- * `markUploading` claim is deliberately NOT a settle: it is the FEA-2827
- * growth-signal guard and stays a separate per-file write BEFORE the batch.
- */
 export type TranscriptSettle =
   | ({ kind: "uploaded" } & TranscriptUploadedInput)
   | ({ kind: "failure" } & TranscriptFailureInput)
@@ -106,44 +73,19 @@ export type TranscriptSettle =
       externalSessionId: string;
       fileKey: string;
       now: string;
-      /**
-       * The compute target whose cloud gave the `uploaded` acknowledgement. The
-       * ack is only a statement about THAT target's archive, so it is persisted
-       * and the stranded recovery scopes its exclusion to it. `null` when the
-       * target is unknown, which leaves the row eligible for recovery.
-       */
       computeTargetId: string | null;
     }
   | ({ kind: "dead" } & TranscriptDeadInput);
 
-/**
- * ISS-4815: clear BOTH halves of a cloud acknowledgement. Every settle that
- * supersedes a prior ack spreads this, so the timestamp and the target that gave
- * it can never drift out of sync (a stale target with a null timestamp, or the
- * reverse, would make the stranded-recovery predicate read a row wrong).
- */
 export const CLEARED_CLOUD_ACK = {
   cloudUploadedAt: null,
   cloudUploadedComputeTargetId: null,
 } as const;
 
-/**
- * ISS-7097: release the durable upload claim. EVERY settle spreads this, without
- * exception: a settle is the end of the attempt `markUploading` opened, so a
- * lease that outlives it describes an upload that is no longer running. Leaving
- * one behind would make the reclaim predicate wait a full lease window before
- * re-arming a row that was already free — the same silent-drift failure mode
- * {@link CLEARED_CLOUD_ACK} exists to prevent on the acknowledgement pair.
- */
 export const CLEARED_UPLOAD_LEASE = {
   uploadingSince: null,
 } as const;
 
-/**
- * ISS-7097: end the current lane-wide stall run. Spread by every settle EXCEPT
- * `failure`, which decides for itself (a lane-wide failure carries the run
- * forward, a row-attributable one ends it — a 4xx is proof the lane answered).
- */
 export const CLEARED_LANE_STALL = {
   laneStalledSince: null,
 } as const;
@@ -155,7 +97,7 @@ export const CLEARED_LANE_STALL = {
  * a give-up off a row that has since recovered. `failure` decides for itself
  * (its dead arm stamps one), and `dead` is the one settle that writes one.
  *
- * The reason and the target whose cloud acknowledged it are one fact, cleared as
+ * The reason and the target whose cloud answered it are one fact, cleared as
  * a pair for the reason {@link CLEARED_CLOUD_ACK} clears its own: a surviving
  * target would scope a revival to a terminal the row no longer has. The one
  * exception is a REVIVED pause still owed its upload: the revival keeps the
@@ -169,9 +111,20 @@ export const CLEARED_TERMINAL_SKIP_REASON = {
 } as const;
 
 /**
- * The canonical `data` payload for reviving a `dead` row back to `queued` —
- * shared by `redriveDeadLettered` (FEA-3932) and `reviveForForcedSync`
- * (FEA-3489). Both mutations mean the same thing by "revived" (clear the failure
+ * ISS-14763: the owed cause and the compute target it was recorded under are
+ * one fact, cleared and written as a pair.
+ */
+const CLEARED_ARCHIVE_OWED_CAUSE = {
+  archiveOwedCause: null,
+  archiveOwedCauseComputeTargetId: null,
+} as const;
+
+/**
+ * The canonical `data` payload for reviving a row back to `queued`, shared by
+ * `redriveDeadLettered` (FEA-3932), which revives `dead` rows, and
+ * `reviveForForcedSync` (FEA-3489), which revives the rows
+ * `forcedSyncRevivableWhere` matches (a whole-file-cap dead row, or a `failed`
+ * `line_over_cap` row over the cap, ISS-14763). Both mutations mean the same thing by "revived" (clear the failure
  * counters + backoff + last error and re-queue), so keeping the literal in one
  * place stops the two call sites from drifting if what "revived" means ever
  * changes (e.g. an added counter). Typed as the Prisma update input so a schema
@@ -182,14 +135,11 @@ export function revivedRowData(
 ): Prisma.TranscriptSyncStateUpdateManyMutationInput {
   return {
     ...scopeKeepingRevivedRowData(now),
-    // ISS-9884: a revived row is no longer terminal, so neither the reason it
-    // died of nor the target that acknowledged it may survive into the state it
-    // no longer describes — same discipline as the cleared acknowledgement.
+    // died of nor the target that answered it may survive into the state it
     ...CLEARED_TERMINAL_SKIP_REASON,
   };
 }
 
-/** Compound-key `where` for the single `(externalSessionId, fileKey)` row. */
 export function transcriptRowWhere(
   externalSessionId: string,
   fileKey: string
@@ -197,22 +147,6 @@ export function transcriptRowWhere(
   return { externalSessionId_fileKey: { externalSessionId, fileKey } };
 }
 
-/**
- * ISS-4723 PR2: the canonical `data` payload for each TERMINAL settle
- * transition, keyed off the settle kind. This is the SINGLE SOURCE OF TRUTH for
- * what "uploaded / idle / dead / failure" persists, shared by BOTH the per-file
- * store methods (`recordUploaded`/`markIdle`/`markDead`/`recordFailure`) and the
- * batched {@link TranscriptSyncStore.recordBatchSettled}, so a batched settle
- * can never drift from the equivalent single write. Typed as the Prisma update
- * input so a schema rename fails typecheck here. The exhaustive switch means a
- * new `TranscriptSettle` variant fails to compile until it is mapped.
- *
- * ISS-4815: `cloudUploadedAt` is written by EVERY transition, not just the one
- * that sets it — `cloudUploaded` stamps it and every other settle clears it. A
- * settle is the row's new truth, so a stale acknowledgement from an earlier
- * cycle must never survive into a state it no longer describes (which would
- * silently exclude a genuinely stranded row from recovery).
- */
 export function settleUpdateData(
   settle: TranscriptSettle
 ): Prisma.TranscriptSyncStateUpdateInput {
@@ -227,7 +161,6 @@ export function settleUpdateData(
         storedEtag: settle.storedEtag,
         syncedComputeTargetId: settle.syncedComputeTargetId,
         retryCount: 0,
-        // FEA-3555: a successful upload/noop breaks the missing-source run.
         missingSourceCount: 0,
         nextAttemptAt: null,
         lastError: null,
@@ -235,9 +168,11 @@ export function settleUpdateData(
         ...CLEARED_CLOUD_ACK,
         ...CLEARED_UPLOAD_LEASE,
         ...CLEARED_LANE_STALL,
-        // ISS-9884: an upload is never a terminal, so the reason always goes.
-        // The target goes only once the row is caught up: a partial window
-        // leaves it queued, still owed to a revived pause's own target.
+        // ISS-14763: a caught-up archive owes nothing, so the one-shot upgrade
+        // re-arm is spent too; a partial window still owes both.
+        ...(settle.caughtUp
+          ? { ...CLEARED_ARCHIVE_OWED_CAUSE, ...CLEARED_ARCHIVE_REARM }
+          : {}),
         ...(settle.caughtUp
           ? CLEARED_TERMINAL_SKIP_REASON
           : { terminalSkipReason: null }),
@@ -245,9 +180,10 @@ export function settleUpdateData(
     case "idle":
       return {
         status: TranscriptSyncStatus.Idle,
-        // FEA-3555: idling is a non-missing outcome; break the missing run.
         missingSourceCount: 0,
         updatedAt: settle.now,
+        ...CLEARED_ARCHIVE_OWED_CAUSE,
+        ...CLEARED_ARCHIVE_REARM,
         ...CLEARED_CLOUD_ACK,
         ...CLEARED_UPLOAD_LEASE,
         ...CLEARED_LANE_STALL,
@@ -255,26 +191,17 @@ export function settleUpdateData(
       };
     case "cloudUploaded":
       return {
-        // ISS-4815: the queue state is honestly `idle` — nothing is left to
-        // upload — and `cloudUploadedAt` records the authoritative cloud
-        // acknowledgement that makes it idle, so the stranded-blob recovery
-        // leaves it settled instead of re-arming it every launch.
         status: TranscriptSyncStatus.Idle,
         missingSourceCount: 0,
         nextAttemptAt: null,
-        // whitlockk (#4253): this is a SUCCESSFUL settle, so it must retire the
-        // failure ladder the same way `uploaded` does. `getStatusSnapshot`
-        // forwards `lastError` verbatim, so leaving the retry count and the
-        // last attempt's message attached would surface an authoritative
-        // "the cloud already holds it" row as idle-with-a-stale-upload-error.
         retryCount: 0,
         lastError: null,
         updatedAt: settle.now,
         cloudUploadedAt: settle.now,
-        // Scope the acknowledgement to the target that gave it, so a later
-        // switch to a different compute target re-arms the row instead of
-        // treating another cloud's archive as proof this one holds the file.
         cloudUploadedComputeTargetId: settle.computeTargetId,
+        // ISS-14763: only a row that owes nothing settles here.
+        ...CLEARED_ARCHIVE_OWED_CAUSE,
+        ...CLEARED_ARCHIVE_REARM,
         ...CLEARED_UPLOAD_LEASE,
         ...CLEARED_LANE_STALL,
         ...CLEARED_TERMINAL_SKIP_REASON,
@@ -284,10 +211,12 @@ export function settleUpdateData(
         status: TranscriptSyncStatus.Dead,
         nextAttemptAt: null,
         lastError: settle.reason,
-        // ISS-9884: the machine-readable half of the same terminal.
         terminalSkipReason: settle.terminalSkipReason,
         terminalSkipComputeTargetId: settle.terminalSkipComputeTargetId,
-        // FEA-3555: terminal row; the missing run is over.
+        ...archiveOwedCauseData(settle),
+        // ISS-14763: the upgrade re-arm was owed to the frozen state; a fresh
+        // terminal replaces it, and only a file change revives it from here.
+        ...CLEARED_ARCHIVE_REARM,
         missingSourceCount: 0,
         updatedAt: settle.now,
         ...CLEARED_CLOUD_ACK,
@@ -303,25 +232,21 @@ export function settleUpdateData(
         missingSourceCount: settle.missingSourceCount,
         nextAttemptAt: settle.nextAttemptAt,
         lastError: settle.lastError,
-        // ISS-9884: a reason is written ONLY on the arm that actually
-        // dead-letters. A retryable failure is not terminal, so stamping one
-        // there would make the local verdict read a give-up off a row still on
-        // the ladder, and a row re-armed after an earlier terminal must not
-        // carry that terminal's reason forward. The dead arm writes its target
-        // with it; a retryable failure leaves the column alone, because on a
-        // revived pause it is the upload scope the row is still owed under.
         terminalSkipReason: settle.dead ? settle.terminalSkipReason : null,
         ...(settle.dead
-          ? { terminalSkipComputeTargetId: settle.terminalSkipComputeTargetId }
+          ? {
+              terminalSkipComputeTargetId: settle.terminalSkipComputeTargetId,
+              // ISS-14763: as `dead` does.
+              ...CLEARED_ARCHIVE_REARM,
+            }
           : {}),
         updatedAt: settle.now,
         ...CLEARED_CLOUD_ACK,
         ...CLEARED_UPLOAD_LEASE,
-        // ISS-7097: the ONE arm that does not blanket-clear the stall run — a
-        // lane-wide failure carries it forward so the wall-clock ceiling can see
-        // how long this row has been stalled. `dead` is terminal, so the run
-        // ends there regardless of what the caller passed.
         laneStalledSince: settle.dead ? null : settle.laneStalledSince,
+        ...(settle.archiveOwedCause === undefined
+          ? {}
+          : archiveOwedCauseData(settle)),
       };
     default: {
       const exhaustive: never = settle;
@@ -330,28 +255,6 @@ export function settleUpdateData(
   }
 }
 
-/**
- * ISS-4647: the "the cloud holds no readable bytes for THIS compute target"
- * half of the stranded-blob predicate, shared by
- * `TranscriptSyncStore.requeueStrandedMissingBlobs`.
- *
- * `syncedByteOffset > 0` alone does not prove the current target's cloud row has
- * content: the cursor may describe bytes uploaded under a PREVIOUS compute
- * target, or a pre-FEA-3735 raw-domain cursor. `planObservation` already treats
- * such a cursor as stale (`transcriptCursorMatchesComputeTarget`), so the
- * recovery must too — otherwise a vanished source whose only bytes live on the
- * old target is excluded from the re-arm and idles forever while the current
- * target's cloud row reads `missing`/`syncing`.
- *
- * Offline (`computeTargetId === null`) the cursor's domain is unknowable, so the
- * predicate narrows back to `syncedByteOffset = 0` rather than re-arming healthy
- * rows on a guess. The explicit `null` arm is deliberate: SQL `<>` does not match
- * NULL, so a null cursor must be named rather than left to `not`.
- *
- * `redactedArchiveCursorTargetId` is the same value
- * `transcriptCursorMatchesComputeTarget` compares against, so the SQL scope and
- * the in-memory predicate cannot drift.
- */
 export function strandedCursorWhere(
   computeTargetId: string | null
 ): Prisma.TranscriptSyncStateWhereInput {
@@ -368,29 +271,6 @@ export function strandedCursorWhere(
   };
 }
 
-/**
- * ISS-4815: the stranded-recovery clause that keeps a CLOUD-ACKNOWLEDGED row
- * settled — scoped to the target that gave the acknowledgement.
- *
- * An `uploaded` ack is only ever a statement about the archive held by the
- * compute target that answered. Excluding on `cloudUploadedAt` alone would make
- * one target's ack settle the row forever: after the user switches
- * accounts/compute targets the new target's cloud holds nothing, the local
- * cursor is still 0 (the desktop never uploaded a byte of a missing source), and
- * the row would be excluded from the only path that could re-arm it — so the
- * transcript would never reach the new target. Same per-target reasoning
- * ISS-4647 applied to the byte cursor in {@link strandedCursorWhere}.
- *
- * Eligible (i.e. still recoverable) when the row was never acknowledged, when
- * the ack came from a DIFFERENT target, or when it is unattributable (a null
- * target id) — the last case erring toward re-arming, because failing to reach
- * the cloud is worse than one redundant skip round-trip.
- *
- * When the CURRENT target is null (offline) the comparison is unknowable, so
- * every acknowledged row stays excluded rather than re-armed on a guess — the
- * same stance `strandedCursorWhere` takes for a null target, and a re-arm here
- * could not upload anyway.
- */
 export function strandedCloudAckWhere(
   computeTargetId: string | null
 ): Prisma.TranscriptSyncStateWhereInput {
@@ -406,39 +286,41 @@ export function strandedCloudAckWhere(
   };
 }
 
-/**
- * `TranscriptSyncState` is keyed on the compound `@@id([externalSessionId,
- * fileKey])` and has no `id` column, so this select IS the whole primary key.
- */
 export const TRANSCRIPT_ROW_SELECT = {
   externalSessionId: true,
   fileKey: true,
 } as const;
 
-/**
- * A deliberate terminal skip (`markDead`). Named fields, like
- * {@link TranscriptFailureInput}, because `terminalSkipComputeTargetId` and
- * `now` are both strings a positional call could transpose without a type error.
- */
 export type TranscriptDeadInput = {
   externalSessionId: string;
   fileKey: string;
-  /** The free-text operator message written to `lastError`. */
   reason: string;
   /**
-   * ISS-9884: the acknowledged {@link TranscriptSkipReason}, persisted so the
+   * The {@link TranscriptSkipReason} of this terminal, persisted so the
    * desktop-local verdict can tell an environmental give-up from a hard
-   * terminal. `null` when the cloud acknowledged a terminal this build cannot
-   * name, which every read maps to the conservative `failedPermanent` — the
-   * same verdict the cloud derives from an unrecognized label.
+   * terminal. On a `skipped` answer it is the reason the cloud acknowledged
+   * (ISS-9884), and `null` when the cloud acknowledged a terminal this build
+   * cannot name, which every read maps to the conservative `failedPermanent`,
+   * the same verdict the cloud derives from an unrecognized label. On an
+   * `uploaded` answer over an archive that stops short of the file
+   * (ISS-14763) the cloud recorded no skip, and it is the lane's own reason.
    */
   terminalSkipReason: TranscriptSkipReason | null;
   /**
-   * ISS-9884: the compute target whose cloud acknowledged this skip — the scope
-   * the lane recovery's revival matches on. `null` when unknown, which no
+   * The compute target that answered this terminal: the one whose cloud
+   * acknowledged the skip (ISS-9884), or, on an `uploaded` answer over a short
+   * archive, the one that answered and recorded no skip (ISS-14763). It is the
+   * scope the lane recovery's revival matches on. `null` when unknown, which no
    * revival matches.
    */
   terminalSkipComputeTargetId: string | null;
+  /**
+   * ISS-14763: why the cloud archive is behind this file, when that is why it
+   * died. Omitted on every other terminal, which clears any earlier cause.
+   */
+  archiveOwedCause?: TranscriptArchiveOwedCause;
+  /** ISS-14763: the compute target `archiveOwedCause` is recorded under. */
+  archiveOwedCauseComputeTargetId?: string | null;
   now: string;
 };
 
@@ -447,7 +329,7 @@ export type TranscriptDeadInput = {
  * `terminalSkipComputeTargetId`, for the two re-queues whose row may be a revived
  * `environment_unavailable` pause: the lane recovery's own revival, and a revoked
  * attempt. Such a row is owed its upload only under the target whose cloud
- * acknowledged the pause, and that column is the only record of which target
+ * answered the pause, and that column is the only record of which target
  * that is, so clearing it would hand the transcript to whichever target drains
  * next.
  */
@@ -462,10 +344,67 @@ export function scopeKeepingRevivedRowData(
     lastError: null,
     updatedAt: now,
     terminalSkipReason: null,
-    // ISS-4815: a revived row is about to be re-attempted from scratch, so any
-    // prior cloud acknowledgement no longer describes what the lane will do.
     ...CLEARED_CLOUD_ACK,
     ...CLEARED_UPLOAD_LEASE,
     ...CLEARED_LANE_STALL,
   };
 }
+
+/** ISS-14763: a settle's owed cause written with its target, or both cleared. */
+function archiveOwedCauseData(settle: {
+  archiveOwedCause?: TranscriptArchiveOwedCause;
+  archiveOwedCauseComputeTargetId?: string | null;
+}): {
+  archiveOwedCause: TranscriptArchiveOwedCause | null;
+  archiveOwedCauseComputeTargetId: string | null;
+} {
+  if (settle.archiveOwedCause === undefined) {
+    return CLEARED_ARCHIVE_OWED_CAUSE;
+  }
+  return {
+    archiveOwedCause: settle.archiveOwedCause,
+    archiveOwedCauseComputeTargetId:
+      settle.archiveOwedCauseComputeTargetId ?? null,
+  };
+}
+
+/**
+ * The rows a user's force-archive (FEA-3489) revives: a `dead` row whose
+ * `lastError` carries the whole-file-cap prefix, and a `failed` row at offset 0
+ * with `line_over_cap` recorded on a file over the whole-file cap (ISS-14763):
+ * its last observed size, or `fileOverCapNow`, the caller's fresh stat. A force
+ * attempt that meets a redacted line over the per-line limit leaves its row in
+ * the second state, and a later click must reach it. The stored size alone is
+ * not enough: observe writes it, and a file that crossed the cap after its last
+ * observation is capped by the executor's fresh stat while the row still holds
+ * the older size. Other dead-letters (`source_gone`, a line-cap skip at the end
+ * of the automatic ladder) stay out: the bypass cannot fix them.
+ */
+export function forcedSyncRevivableWhere(
+  fileOverCapNow = false
+): Prisma.TranscriptSyncStateWhereInput {
+  return {
+    OR: [
+      {
+        status: TranscriptSyncStatus.Dead,
+        lastError: { startsWith: TRANSCRIPT_OVERSIZED_DEAD_LETTER_PREFIX },
+      },
+      {
+        status: TranscriptSyncStatus.Failed,
+        archiveOwedCause: TranscriptArchiveOwedCause.LineOverCap,
+        syncedByteOffset: 0n,
+        ...(fileOverCapNow
+          ? {}
+          : { lastSize: { gt: BigInt(TRANSCRIPT_SYNC_MAX_FILE_BYTES) } }),
+      },
+    ],
+  };
+}
+
+/**
+ * ISS-14763: spends the one-shot upgrade re-arm (migration
+ * `20261126000520_iss14763_rearm_frozen_archives`). A settle that leaves the
+ * row caught up, or at a fresh terminal, ends the frozen state the flag was
+ * owed to, so the sweep must not re-queue or revive it on the flag later.
+ */
+const CLEARED_ARCHIVE_REARM = { archiveRearmOwed: false } as const;

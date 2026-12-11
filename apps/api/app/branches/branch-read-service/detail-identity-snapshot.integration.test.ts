@@ -1,9 +1,3 @@
-/**
- * ISS-11767: Branch detail reads stored PR comments and their lane proof as
- * separate statements, so they must share one snapshot. A reconcile that
- * commits a new comment plus complete proof after the identity read has begun
- * must be invisible to the rest of that read, never half-seen.
- */
 import { BranchPushSource } from "@repo/api/src/types/artifact";
 import {
   BranchCollaboratorSource,
@@ -20,6 +14,7 @@ import {
   seedStoredGitHubComments,
 } from "@/__tests__/support/branches/pull-request-comment-proof.test-fixtures";
 import { GITHUB_TEST_REPOSITORY } from "@/__tests__/support/comments/github-apply-external.test-fixtures";
+import { drainUntilQuiescent } from "@/__tests__/support/stored-values/drain-until-quiescent";
 import {
   createCommittedTestOrganizationTracker,
   createTestUser,
@@ -57,8 +52,6 @@ const identityReadBarrier = vi.hoisted(() => {
   };
 });
 
-// The identity read's first statement; pausing after it leaves the snapshot
-// pinned and the comment and proof reads still to run.
 vi.mock("./session-usage-window", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("./session-usage-window")>();
@@ -113,6 +106,7 @@ describeIfDb("Branch detail identity snapshot", () => {
       branchArtifactId: scope.branchArtifactId,
       label: "detail-identity-snapshot",
     });
+    await drainUntilQuiescent();
     const readDetail = () =>
       branchReadService.getBranchDetail(
         scope.organizationId,
@@ -141,7 +135,6 @@ describeIfDb("Branch detail identity snapshot", () => {
       availability: BranchIdentityAvailability.Incomplete,
       hasCommenter: false,
     });
-    // The commit landed: a read that starts after it sees both halves.
     expect(
       pullRequestCommentState((await readDetail())?.collaborators, commenter.id)
     ).toEqual({

@@ -4,24 +4,13 @@ import { DocumentType } from "@repo/api/src/types/document";
 import { TagEntityType } from "@repo/api/src/types/tag";
 import { tagService } from "@/app/tags/service";
 import type { ActivityActor } from "@/lib/artifact-activity-capture";
+import { seedTagId } from "../core/seed-ids";
 import type { VibeSeedContext } from "../stage";
 import { SEED_TAGS } from "./content";
 
-/**
- * ISS-12017: tags and their links, written through `tagService.create` and
- * `tagService.applyTag`, the paths `POST /tags` and the tag-artifact route
- * call. `applyTag` treats an existing link as a no-op, so a re-run adds nothing.
- */
-
-/** How many of each entity kind carry a tag; a slice of the org, not all of it. */
 const TAGGED_DOCUMENT_COUNT = 24;
 const TAGGED_SESSION_COUNT = 6;
 const TAGGED_PROJECT_COUNT = 6;
-/**
- * ISS-12135: a document carries the tag its project's work is about, and the
- * urgent and high-priority ones also carry the launch tag, so chips match the
- * page they sit on.
- */
 const DOCUMENT_TAG_BY_PROJECT: Readonly<Record<string, string>> = {
   "Billing Platform": "billing",
   "Mobile Onboarding": "onboarding",
@@ -76,7 +65,9 @@ async function ensureSeedTags(context: VibeSeedContext): Promise<string[]> {
     const created = await tagService.create(
       context.organizationId,
       context.userId,
-      { name: tag.name, color: tag.color }
+      { name: tag.name, color: tag.color },
+      undefined,
+      seedTagId(context.organizationId, tag.name)
     );
     ids.push(created.id);
   }

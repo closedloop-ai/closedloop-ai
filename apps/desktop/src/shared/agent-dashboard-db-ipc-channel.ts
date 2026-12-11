@@ -1,8 +1,3 @@
-/**
- * The `desktop:db:*` read and action channels the design-system dashboard
- * registers through `withDb` in main and invokes from the preload bridge.
- * Shared so a rename fails both sides at compile time (ISS-11406).
- */
 export const AgentDashboardDbIpcChannel = {
   GetSessions: "desktop:db:get-sessions",
   GetSessionsPage: "desktop:db:get-sessions-page",
@@ -22,31 +17,13 @@ export const AgentDashboardDbIpcChannel = {
   GetAnalytics: "desktop:db:get-analytics",
   GetWorkflowData: "desktop:db:get-workflow-data",
   GetCoreFeatures: "desktop:db:get-core-features",
-  GetPacks: "desktop:db:get-packs",
   GetSkills: "desktop:db:get-skills",
   GetTools: "desktop:db:get-tools",
   GetSubagents: "desktop:db:get-subagents",
   GetPlans: "desktop:db:get-plans",
   GetPullRequests: "desktop:db:get-pull-requests",
-  GetCatalog: "desktop:db:get-catalog",
-  GetCatalogEntry: "desktop:db:get-catalog-entry",
-  GetCatalogContents: "desktop:db:get-catalog-contents",
-  GetCatalogHistory: "desktop:db:get-catalog-history",
-  CatalogInstall: "desktop:db:catalog-install",
-  CatalogUninstall: "desktop:db:catalog-uninstall",
-  CatalogRefresh: "desktop:db:catalog-refresh",
-  GetInstallRuns: "desktop:db:get-install-runs",
-  GetInstalledPacks: "desktop:db:get-installed-packs",
-  GetPackDetail: "desktop:db:get-pack-detail",
-  GetPackSessions: "desktop:db:get-pack-sessions",
   GetAllSkills: "desktop:db:get-all-skills",
   GetSkillInvocations: "desktop:db:get-skill-invocations",
-  GetPlansList: "desktop:db:get-plans-list",
-  GetPlan: "desktop:db:get-plan",
-  GetPlanVersions: "desktop:db:get-plan-versions",
-  ConfirmPlan: "desktop:db:confirm-plan",
-  RejectPlan: "desktop:db:reject-plan",
-  OpenPlan: "desktop:db:open-plan",
   GetPrStats: "desktop:db:get-pr-stats",
   GetPrSessions: "desktop:db:get-pr-sessions",
   GetPrList: "desktop:db:get-pr-list",

@@ -15,20 +15,11 @@ import type { TransactionClient } from "@repo/database";
 import type { BulkRankWrite } from "@/app/documents/artifact-bulk-rank-service";
 import type { OperationReceiptRecorder } from "@/lib/operation-receipts/operation-receipt-recorder";
 
-/**
- * What a committed placement, hierarchy transaction or placement recovery
- * wrote: the artifacts it moved, and the artifacts the caller asked to move.
- */
 export type PlacementWrite = {
   movedArtifactIds: readonly string[];
   requestedArtifactIds: readonly string[];
 };
 
-/**
- * ISS-12552: one move receipt per root a bulk rank rewrote, on
- * the rank's own transaction. A root already at its slot did not change, so
- * its receipt is a no-op, as `POST /projects/[id]/artifacts/move` records it.
- */
 export async function recordBulkRankReceipts(
   tx: TransactionClient,
   receipts: OperationReceiptRecorder,
@@ -53,11 +44,6 @@ export async function recordBulkRankReceipts(
   }
 }
 
-/**
- * ISS-12552: one move receipt per artifact a placement moved, on the
- * placement's own transaction. A placement that moved nothing records a no-op
- * for each artifact the caller asked to move.
- */
 export async function recordPlacementReceipts(
   tx: TransactionClient,
   receipts: OperationReceiptRecorder,
@@ -78,10 +64,6 @@ export async function recordPlacementReceipts(
   }
 }
 
-/**
- * What `POST /projects/[id]/artifacts/placement` wrote. An undo names no
- * artifacts in its request, so a no-op undo records nothing.
- */
 export function placementWrite(
   placed: ProjectArtifactPlacementResponse,
   input: ProjectArtifactPlacementRequest
@@ -95,7 +77,6 @@ export function placementWrite(
   };
 }
 
-/** What `POST /projects/[id]/artifacts/hierarchy-transactions` wrote. */
 export function hierarchyPlacementWrite(
   placed: ProjectArtifactPlacementResponse,
   input: ProjectHierarchyTransactionRequest

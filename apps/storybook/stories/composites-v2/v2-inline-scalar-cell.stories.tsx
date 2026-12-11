@@ -1,11 +1,3 @@
-// Composites copy of stories/inline-scalar-cell.stories.tsx (Composites
-// v1.0/Data Display/Inline Scalar Cell), so the current Storybook can change
-// without touching v1.0. The Documents, Sessions and generic artifact lists all
-// mount it, so it sits under Shared/Artifact List (TAXONOMY.md, "The page
-// tree"). Empty, Write Rejects, Retained Save Failure, Date Write Rejects,
-// Retained Date Save Failure, Read Only, Narrow and Dark are new here
-// (ISS-12642, moved out of v1.0 by ISS-12914).
-
 import { INLINE_EDIT_SAVE_ERROR_MESSAGE } from "@repo/app/shared/lib/inline-edit-save-error";
 import { INLINE_SCALAR_NUMBER_INVALID_MESSAGE } from "@repo/app/shared/lib/inline-scalar-invalid-message";
 import { InlineScalarCell } from "@repo/design-system/components/ui/inline-scalar-cell";
@@ -18,22 +10,6 @@ const DATE_LABEL = "Due date";
 const COMMITTED_DATE_NAME = "Due date: Aug 17, 2026";
 const RETRIED_DATE_NAME = "Due date: Aug 15, 2026";
 
-/**
- * The champion grid editor for a scalar the user sets: text, number, and date
- * (`type="date"`, which renders Inline Date Cell). Enter and blur commit,
- * Escape reverts, and a refused write either restores the confirmed value
- * (the default, compatibility policy) or, with `retainRejectedDraft` and the
- * host's `saveErrorMessage`, keeps the draft marked invalid beside the message.
- *
- * States that do not apply, and why:
- *
- * - **Hover and focus-visible** are CSS only (field chrome on hover, the shared
- *   focus ring); Default and Empty assert the focus a keyboard user lands on.
- * - **Loading** has no state of its own: the cell shows the draft while the
- *   write is in flight, and the ledger settles it.
- * - **Disabled and no permission** are both `readOnly` here: a viewer who
- *   cannot write gets the value with no control (Read Only).
- */
 const meta = {
   title: "Composites/Shared/Artifact List/Inline Scalar Cell",
   component: InlineScalarCell,
@@ -44,25 +20,16 @@ const meta = {
   argTypes: {
     label: { control: "text" },
     value: { control: "text" },
-    // A variant, not a state: each type has its own stories (Default, States,
-    // Dates), and switching one in place leaves a value the type cannot read.
     type: { control: false },
     readOnly: { control: "boolean" },
     alignEnd: { control: "boolean" },
-    // Handlers and host wiring, not appearance.
     onCommit: { control: false },
     onFailureCleared: { control: false },
     className: { control: false },
-    // Only Inline Name Cell mounts the field already open.
     selectOnMount: { control: false },
-    // Resolved from the canonical message for `number` by the story harness.
     invalidMessage: { control: false },
-    // The failure policy is its own named stories, and its message is the
-    // host's shared constant: switching it on without a message, or blanking
-    // the message, is a programmer error the cell throws on.
     retainRejectedDraft: { control: false },
     saveErrorMessage: { control: false },
-    // The host's formatted text for the committed value (Formatted At Rest).
     restingValue: { control: "text" },
     restingValueMatches: { control: false },
   },
@@ -76,10 +43,6 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/**
- * A text cell holding a value. Escape reverts without writing; Enter commits
- * exactly once and keeps the field.
- */
 export const Default: Story = {
   render: (args) => (
     <div className="w-48">
@@ -103,10 +66,6 @@ export const Default: Story = {
   },
 };
 
-/**
- * No value: a real control named for what it does ("Set Estimate"), which
- * opens the field and hands it focus.
- */
 export const Empty: Story = {
   args: { value: "" },
   render: (args) => (
@@ -125,11 +84,6 @@ export const Empty: Story = {
   },
 };
 
-/**
- * A number resting on the host's formatted text ("$1,234.50") while the field
- * is unfocused and holds the committed value. Focus shows the bare value to
- * edit; the field is described by the formatted text.
- */
 export const FormattedAtRest: Story = {
   args: {
     label: "Budget",
@@ -153,11 +107,6 @@ export const FormattedAtRest: Story = {
   },
 };
 
-/**
- * A refused write under the compatibility policy: the field puts the confirmed
- * value back rather than leaving the refused one on screen looking saved, and
- * renders no message of its own.
- */
 export const WriteRejects: Story = {
   render: (args) => (
     <div className="w-48">
@@ -179,10 +128,6 @@ export const WriteRejects: Story = {
   },
 };
 
-/**
- * A refused write under the retained policy: the draft stays, the field is
- * marked invalid, and the host's message is its accessible description.
- */
 export const RetainedSaveFailure: Story = {
   args: {
     retainRejectedDraft: true,
@@ -199,10 +144,6 @@ export const RetainedSaveFailure: Story = {
   play: playRetainedTextFailure,
 };
 
-/**
- * A refused date under the compatibility policy: the trigger returns to the
- * confirmed day.
- */
 export const DateWriteRejects: Story = {
   render: () => (
     <div className="w-48">
@@ -225,11 +166,6 @@ export const DateWriteRejects: Story = {
   },
 };
 
-/**
- * A refused date under the retained policy: the picked day stays on the
- * trigger, marked invalid and described by the host's message. Picking again
- * retries; Escape restores the confirmed day.
- */
 export const RetainedDateSaveFailure: Story = {
   args: {
     retainRejectedDraft: true,
@@ -265,10 +201,6 @@ export const RetainedDateSaveFailure: Story = {
   },
 };
 
-/**
- * Read-only, which is also how a viewer without write permission sees the
- * cell: the value as text, or the shared em-dash, and no control at all.
- */
 export const ReadOnly: Story = {
   args: { readOnly: true },
   render: (args) => (
@@ -288,11 +220,6 @@ export const ReadOnly: Story = {
   },
 };
 
-/**
- * The state matrix. An empty editable cell is a real control named for what it
- * does ("Set Estimate"), not a decorated dash; an empty read-only cell is the
- * shared em-dash with no control at all.
- */
 export const States: Story = {
   tags: ["!manifest"],
   render: () => (
@@ -319,24 +246,6 @@ export const States: Story = {
   ),
 };
 
-/**
- * The `date` variant, which is a `DatePickerPopover` and deliberately NOT an
- * `<input type="date">`: the native control ships the browser's own unstyled,
- * untokenized calendar, differently shaped on every platform and unreachable by
- * the design system.
- *
- * Its cancel semantics differ from the text branch's, and that is the point.
- * The text field needs an interlock because Escape reverts and then blurs out
- * through the commit path; a popover has no draft and no blur-commit, so
- * Escape, an outside click, and a re-focus write nothing by construction.
- * Clicking the day that is already selected is the picker's own single-mode
- * toggle and CLEARS the date, the same thing the documents grid's due-date
- * cell has always done on this popover, preserved rather than suppressed.
- *
- * `value` is an ISO `yyyy-MM-dd` calendar day, parsed and formatted in local
- * time: a UTC parse would render the 17th as the 16th anywhere west of
- * Greenwich, which is how a due date silently moves a day.
- */
 export const Dates: Story = {
   tags: ["!manifest"],
   render: () => (
@@ -365,35 +274,10 @@ export const Dates: Story = {
   ),
 };
 
-/**
- * The choreography this component exists to own. Type into the field, then:
- *
- * - **Enter** commits exactly once and keeps focus on the field.
- * - **Tab / click away** commits.
- * - **Escape** reverts without writing anything.
- *
- * The log below records every `onCommit`, so a double or phantom commit is
- * visible rather than inferred.
- */
 export const CommitAndCancel: Story = {
   render: () => <CommitLog />,
 };
 
-/**
- * The two behaviours the docstring calls load-bearing, and the whole reason not
- * to hand-roll this.
- *
- * - **Rejected write.** The commit below always rejects. The field puts the
- *   previous value back rather than leaving the new one on screen looking
- *   saved.
- * - **Unparseable number.** Type `12e` into the numeric field. The browser
- *   blanks its own `value` for anything it cannot parse, which is
- *   indistinguishable from a deliberate clear; the cell reads `badInput`,
- *   declines to persist the erasure, keeps focus on Enter, and announces the
- *   adapter's `invalidMessage`, resolved by
- *   `INLINE_SCALAR_NUMBER_INVALID_MESSAGE` (ISS-9590) so this story shows the words
- *   production shows.
- */
 export const FailureModes: Story = {
   tags: ["!manifest"],
   render: () => (
@@ -410,10 +294,6 @@ export const FailureModes: Story = {
   ),
 };
 
-/**
- * The retained failure in a narrow column: the message holds to one line
- * under the field and its full sentence stays in `title`.
- */
 export const Narrow: Story = {
   args: {
     retainRejectedDraft: true,
@@ -435,7 +315,6 @@ export const Narrow: Story = {
   },
 };
 
-/** The retained failure in the dark theme. */
 export const Dark: Story = {
   ...RetainedSaveFailure,
   globals: { theme: "dark" },
@@ -458,12 +337,9 @@ async function playRetainedTextFailure({
   ).toBeInTheDocument();
 }
 
-/** Opens a date cell's picker and picks the 15th of the month it shows. */
 async function pickDay(trigger: HTMLElement) {
   await userEvent.click(trigger);
   const dialog = await screen.findByRole("dialog");
-  // A text query, not a gridcell role query: naming every cell of the month
-  // grid is slow enough to stall the sweep (inline-date-cell.test.tsx).
   await userEvent.click(within(dialog).getByText("15"));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 }
@@ -481,21 +357,16 @@ function ControlledCell({
   value: string;
   alignEnd?: boolean;
   readOnly?: boolean;
-  /** Fixture formatting for the value the story starts on. */
   restingValue?: string;
   type?: "date" | "number" | "text";
   onCommit?: (next: string) => void;
 }>) {
   const [value, setValue] = useState(initial);
-  // The Controls panel is a second author of this value, so the arg outranks
-  // what the cell has committed (the same rule as Inline Select Cell's story).
   useEffect(() => setValue(initial), [initial]);
   const commit = (next: string) => {
     setValue(next);
     onCommit?.(next);
   };
-  // ISS-9590: a numeric cell cannot be given no words, so the story reaches the
-  // canonical resolver rather than the constant beneath it.
   if (type === "number") {
     return (
       <InlineScalarCell
@@ -523,8 +394,6 @@ function ControlledCell({
 }
 
 function CommitLog() {
-  // The same value can legitimately be committed twice, so each entry carries
-  // its own identity rather than borrowing its position in the list.
   const [commits, setCommits] = useState<{ id: number; value: string }[]>([]);
   return (
     <div className="flex w-96 flex-col gap-4">

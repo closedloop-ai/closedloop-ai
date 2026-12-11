@@ -5,20 +5,10 @@ import type { SeedRoster } from "./base-seed-plan";
 import { resolveHomeTeamId } from "./org-setup";
 import { VIBE_SEED_TEAMMATES } from "./seed-people";
 
-/**
- * ISS-12135: who the seeded work belongs to. The ONE place that names the
- * signed-in person (locally the local-trusted user; on Vercel the row the
- * person running the session adopts at finalize) and the org owner, so a
- * change to which rows those are touches only {@link signedInPersonId} and
- * {@link homeTeamOwnerId}.
- */
-
-/** The row the signed-in person uses: the stack's local-trusted user. */
 export function signedInPersonId(context: VibeSeedContext): string {
   return context.userId;
 }
 
-/** The org owner: the earliest active OWNER of the home team, if any. */
 export async function homeTeamOwnerId(
   context: VibeSeedContext
 ): Promise<string | null> {
@@ -35,7 +25,6 @@ export async function homeTeamOwnerId(
   return owner?.userId ?? null;
 }
 
-/** Engineers and tech leads both take plans and issues. */
 const ROLE_POOLS: Readonly<Record<ApproverRole, keyof RosterPools | null>> = {
   [ApproverRole.Pm]: "pms",
   [ApproverRole.Engineer]: "engineers",
@@ -46,10 +35,6 @@ const ROLE_POOLS: Readonly<Record<ApproverRole, keyof RosterPools | null>> = {
 
 type RosterPools = Pick<SeedRoster, "pms" | "engineers" | "designers">;
 
-/**
- * The seeded teammates, by role, resolved to their rows in this org. The
- * signed-in person is never in a pool: their slice is assigned on purpose.
- */
 export async function loadSeedRoster(
   context: VibeSeedContext
 ): Promise<SeedRoster> {

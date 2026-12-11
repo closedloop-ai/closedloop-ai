@@ -1,11 +1,3 @@
-/**
- * ISS-12552: who already holds, contests or waits on a receipt a session's
- * claims could bind, read and settled the same way by sync reconciliation, the
- * late receipt binder and the historical backfill. Who keeps a receipt is
- * `resolveReceiptClaimants` (receipt-claimants.ts): the copy rule within one
- * session (PRD-800 "Proving usage") and the fork rule between
- * sessions of one owner.
- */
 import { OperationEvidenceOutcome } from "@repo/api/src/types/attribution-evidence";
 import {
   type OperationClaim,
@@ -37,10 +29,10 @@ import {
   releasedReceiptUpdate,
 } from "@/lib/operation-receipts/receipt-binding-update";
 import type { AgentSessionUpsertTx } from "../records";
+import { recordSessionAllocationInvalidation } from "./allocation-invalidation-sink";
 
 type SessionScope = { organizationId: string; agentSessionId: string };
 
-/** A session record as the copy and fork rules read it. */
 export type SessionRuleIdentity = SessionCopyIdentity & {
   sessionStartedAt: Date | null;
 };
@@ -59,11 +51,6 @@ export async function loadHeldElsewhere(
     receipts.map((receipt) => [receipt.id, receipt.clientCallId])
   );
   const own = await readSessionIdentity(tx, session.agentSessionId);
-  // Organization-wide, not owner-scoped: a receipt is bound to at most one
-  // claim (agent_session_operation_evidence_receipt_key), so every holder must
-  // be seen here or the bind below would fail the sync on that index. Only the
-  // owner's sessions are copies of this one. A claim that tied for a receipt
-  // still contests it after the tie released it.
   const rows = await tx.agentSessionOperationEvidence.findMany({
     where: {
       organizationId: session.organizationId,
@@ -94,8 +81,6 @@ export async function loadHeldElsewhere(
     const receiptId = row.receiptId ?? row.contestedReceiptId;
     const otherOwner = row.session.artifact.createdById !== owner;
     const seen = receiptId ? holders.get(receiptId) : undefined;
-    // An owner's holder or tie is settled before another member's row, which
-    // is only ever displaced.
     if (!receiptId || seen?.tied || (seen && otherOwner)) {
       continue;
     }
@@ -131,7 +116,6 @@ export async function loadHeldElsewhere(
   return holders;
 }
 
-/** An unbound MCP write claim waiting in another session of the owner. */
 export type RivalClaim = {
   evidenceId: string;
   agentSessionId: string;
@@ -144,11 +128,6 @@ export type RivalClaim = {
   sessionStartedAt: Date | null;
 };
 
-/**
- * The unbound MCP write claims the owner's other sessions (copies and forks
- * alike) hold for the same calls, by call id or fingerprint, so a receipt is
- * settled among all of them whichever session is read first.
- */
 export async function loadRivalClaims(
   tx: AgentSessionUpsertTx,
   session: SessionScope,
@@ -198,26 +177,17 @@ export async function loadRivalClaims(
   }));
 }
 
-/** A claim settled among a receipt's claimants; the caller's own has no row id. */
 export type SettledClaimant = ReceiptClaimant & {
   evidenceId: string | null;
-  /** The claim's row holds the receipt now. */
   heldReceipt: boolean;
 };
 
-/** What a rival's candidate test reads from a receipt. */
 export type ClaimableReceipt = BindableReceipt & {
   clientCallId: string | null;
   requestFingerprint: string | null;
   requestedAt: Date;
 };
 
-/**
- * The rivals for the same call as `claim` that could bind the receipt
- * themselves: the same operation, and its call id, else its fingerprint
- * requested inside the rival's call window. A rival that cannot bind this
- * receipt is another call, so it neither takes the receipt nor yields to it.
- */
 export function rivalsFor(
   rivals: readonly RivalClaim[],
   claim: { providerCallId: string | null; requestFingerprint: string | null },
@@ -238,7 +208,6 @@ export function rivalsFor(
     }));
 }
 
-/** The holder of a receipt, as a claimant the rules can weigh against others. */
 export function holderClaimant(holder: ReceiptHolder): SettledClaimant {
   return {
     evidenceId: holder.evidenceId,
@@ -251,12 +220,6 @@ export function holderClaimant(holder: ReceiptHolder): SettledClaimant {
   };
 }
 
-/**
- * Writes a resolution to the claimants' rows: losers first, so the receipt's
- * unique holder index is free when the winner binds. The caller's own claim
- * (no row id) is the caller's to write. Returns the sessions whose evidence
- * changed, with their links marked stale until the post-commit link sync.
- */
 export async function applyClaimantResolution(
   tx: AgentSessionUpsertTx,
   organizationId: string,
@@ -303,14 +266,14 @@ export async function applyClaimantResolution(
       where: { organizationId, agentSessionId: { in: [...touched] } },
       data: { linksSyncedDigest: null },
     });
+    await recordSessionAllocationInvalidation({
+      organizationId,
+      sessionIds: [...touched],
+    });
   }
   return [...touched];
 }
 
-/**
- * When a claim's call window ends: its anchored result time, else its call
- * time. NaN when neither is a time.
- */
 export function claimWindowEnd(row: {
   anchors: unknown;
   invokedAt: Date | null;
@@ -329,15 +292,6 @@ export function readSessionIdentity(
   });
 }
 
-/**
- * Sync's half of the rules for receipts other sessions wait on. A receipt a
- * synced write claim bound is settled against the unbound claims the owner's
- * other sessions hold for the same call, as the late binder would have
- * settled it had it seen them all (PRD-800: "an entry both copies
- * hold ... belongs to the copy on the lowest compute target id"; the fork
- * rule between sessions). Holders are already settled by reconciliation, so
- * only waiting claims are read here.
- */
 export async function settleSyncedClaimsWithRivals(
   tx: AgentSessionUpsertTx,
   session: SessionScope,
@@ -406,7 +360,6 @@ export async function settleSyncedClaimsWithRivals(
 
 const anchorsSchema = z.object({ resultAt: z.string().optional() }).loose();
 
-/** A claim already settled against another claimant binds nothing. */
 const SETTLED_OUTCOMES = [
   OperationEvidenceOutcome.DuplicateInLineage,
   OperationEvidenceOutcome.Ambiguous,
@@ -419,7 +372,6 @@ const SESSION_IDENTITY_SELECT = {
   sessionStartedAt: true,
 } as const;
 
-/** The same call in another session: the same call id, else the same fingerprint. */
 function isSameCall(
   rival: RivalClaim,
   claim: { providerCallId: string | null; requestFingerprint: string | null }

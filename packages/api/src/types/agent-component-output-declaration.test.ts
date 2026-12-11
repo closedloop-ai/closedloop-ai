@@ -1,20 +1,3 @@
-/**
- * @file agent-component-output-declaration.test.ts
- * @description Pins ISS-10728's declaration against NON-CIRCULAR LITERALS.
- *
- * DELIBERATE DEVIATION from AGENTS.md → Code Style ("import the contract
- * constant, do not repeat the string"), and the reason is the whole point of
- * this file. A fixture built from the very const it polices agrees with that
- * const's mistakes: deleting a kind, adding a kind, or flipping one kind's
- * declared family all stay green when the expectation is spelled
- * `AgentComponentOutputFamily.None`. The duplication IS the test — it is the
- * only mechanism that can observe the table changing. The contract's own
- * constants are exercised through the production entry points below
- * (`resolveAgentComponentOutputValue` and the compile-time exhaustiveness
- * guard), so this file is the trip-wire on top of that coverage rather than the
- * only coverage, which is the sanctioned shape in AGENTS.md → Test Practices.
- */
-
 import { describe, expect, it } from "vitest";
 import {
   AgentComponentKind,
@@ -39,10 +22,6 @@ const EVERY_INVOCATION_KIND = [
   "tool",
 ];
 
-/**
- * Every kind's declared output, spelled out. A kind resolving per component
- * key is written `by_component_key` because it has no family of its own.
- */
 const DECLARED_OUTPUT_BY_KIND: readonly (readonly [
   AgentComponentInvocationKind,
   string,
@@ -81,10 +60,7 @@ describe("the kind table is exhaustive by construction", () => {
       | AgentComponentInvocationKind
       | "synthetic_new_kind";
 
-    // The proof itself: the table cannot satisfy a union carrying one more
-    // member. If someone loosens the Record to an index signature, this
     // `@ts-expect-error` becomes unused and `pnpm typecheck` goes red — so the
-    // guarantee cannot be removed silently in either direction.
     // @ts-expect-error — `synthetic_new_kind` is unclassified, which is the point.
     const widened: Record<
       SyntheticallyWidenedKind,
@@ -155,9 +131,6 @@ describe("subagents resolve by componentKey, not by kind", () => {
 });
 
 describe("a kind this build does not know degrades, it does not throw", () => {
-  // `component_kind` is a bare String column, so a retired spelling or a kind a
-  // newer desktop build emits reaches this contract at runtime whatever the
-  // annotation says (AGENTS.md: types do not constrain persisted rows).
   it.each(["retired_kind_nobody_writes_anymore", "__proto__"])(
     "resolves the unrecognized kind %s as unclassified",
     (componentKind) => {
@@ -198,8 +171,6 @@ describe("no consumer can render a zero for a kind that declares none", () => {
       });
 
       expect(value.state).toBe(expectedState);
-      // The assertion that actually stops the defect: there is no numeric
-      // field to render, so a surface cannot print `0` by reading one.
       expect(Object.hasOwn(value, "value")).toBe(false);
       expect(Object.hasOwn(value, "family")).toBe(false);
     }
@@ -246,8 +217,6 @@ describe("no consumer can render a zero for a kind that declares none", () => {
         measuredCount,
       });
 
-      // Labelled `unusable`, NOT folded into the ordinary `not_reported` gap:
-      // a corrupt row and a missing one are different upstream facts.
       expect(value).toEqual({
         state: "not_measured",
         family: "production",
@@ -258,22 +227,6 @@ describe("no consumer can render a zero for a kind that declares none", () => {
 });
 
 describe("the declaration does not contradict the existing LOC/$ ruling", () => {
-  /**
-   * FEA-4052's `LOC_PER_DOLLAR_VERIFIABILITY` is the repo's other exhaustive
-   * per-kind numerator ruling, and the module above claims to adopt rather than
-   * reopen it. That claim was prose only. This makes it falsifiable: a kind
-   * whose LOC/$ is verifiable HAS a production numerator, so declaring it no
-   * output would have two tables answering the same question differently.
-   * `agent-component.ts:1196` names the trigger — "re-add them here once
-   * session partitioning exists" — so this reddens when that day comes.
-   *
-   * THE CHECK IS MADE AT THE GRAIN THE KIND RESOLVES AT. `subagent` is both the
-   * only LOC/$-verifiable kind today and the only kind that resolves per
-   * `componentKey`, so asking the KIND what it declares returns
-   * `by_component_key` and answers nothing — the shape this sweep used to have,
-   * which made its one live case vacuous. The contradiction for such a kind
-   * lives in the per-key table, so that is where it is asserted.
-   */
   const LOC_PER_DOLLAR_VERIFIABLE_KINDS_TODAY = Object.values(
     AgentComponentKind
   ).filter(isLocPerDollarVerifiableKind);
@@ -286,10 +239,6 @@ describe("the declaration does not contradict the existing LOC/$ ruling", () => 
     "never declares the LOC/$-verifiable kind %s to have no output",
     (kind) => {
       if (!Object.hasOwn(AGENT_COMPONENT_KIND_OUTPUT_RULE, kind)) {
-        // An INVENTORY-only kind: it never runs, so it has no invocation-grain
-        // declaration that could contradict. Pinned rather than silently
-        // skipped, so this branch can only be taken by a kind that really is
-        // outside the invocation union.
         expect(EVERY_INVOCATION_KIND).not.toContain(kind);
         return;
       }
@@ -301,9 +250,6 @@ describe("the declaration does not contradict the existing LOC/$ ruling", () => 
         return;
       }
 
-      // Resolves per component key, so the kind itself declares nothing to
-      // contradict. What WOULD contradict is a per-key table in which no key
-      // can carry the production numerator LOC/$ verifiability promises.
       expect(
         Object.values(SUBAGENT_COMPONENT_OUTPUT_DECLARATION).filter(
           (family) => family === "production"
@@ -314,9 +260,6 @@ describe("the declaration does not contradict the existing LOC/$ ruling", () => 
 });
 
 describe("the critique numerator reaches the key it is actually persisted as", () => {
-  // `@repo/lib/code-review/findings-funnel-attribution` emits the WORKER key as
-  // the matched subagent `componentKey` for every reviewer role, so declaring
-  // only the role name would leave the confirmed-findings funnel unreachable.
   it.each([
     "code-review:code-review-worker",
     "code-review:code-review-worker-graph",
@@ -362,8 +305,6 @@ describe("both tables are built on a null prototype", () => {
     "gives the %s table no inherited members a direct index read could hit",
     (_label, table) => {
       expect(Object.getPrototypeOf(table)).toBeNull();
-      // The defect the null prototype prevents: a bare index read on a plain
-      // object returns `Object.prototype.constructor` here, not `undefined`.
       expect((table as Record<string, unknown>).constructor).toBeUndefined();
     }
   );

@@ -3,6 +3,10 @@ import {
   internalOidcConfigFromEnv,
 } from "@repo/http-service/internal-oidc";
 import {
+  type InternalStsConfig,
+  internalStsConfigFromEnv,
+} from "@repo/http-service/internal-sts";
+import {
   blankAsUndefined,
   type EnvSource,
   EnvValidationError,
@@ -13,9 +17,10 @@ import {
 } from "@repo/observability/boot-env";
 import type { RealtimeTokenPublicKeys } from "@repo/realtime-contract/token";
 import { parseRealtimeTokenPublicKeys } from "@repo/realtime-contract/token-public-keys";
+import type { RedisIamConfig } from "@repo/redis-iam";
 import { z } from "zod";
 import type { ConnectionCaps } from "./redis/connections";
-import { type RedisIamConfig, redisIamConfigFromEnv } from "./redis/iam-auth";
+import { redisIamConfigFromEnv } from "./redis/iam-env";
 import {
   ListenerAuth,
   type ListenerConnectionConfig,
@@ -24,64 +29,39 @@ import {
 
 export const DEFAULT_REALTIME_PORT = 3040;
 
-/**
- * A SIGTERM-triggered drain runs inside ECS's default 30 s stop timeout; this
- * leaves 10 s of it for closing stragglers, ending the LISTEN connection
- * (bounded at 2 s) and the flush (bounded at 5 s). Stays well under the load
- * balancer's deregistration delay (ISS-11210).
- */
 export const DEFAULT_DRAIN_WINDOW_MS = 20_000;
 
-/** ISS-11210 AC6 (Perrin Upcott, 2026-10-07): prod's 30-day peak of 13 tabs + 2 desktops, doubled for the INSTANCE_TTL_MS in which a crashed task's counts still count. */
 export const DEFAULT_MAX_CONNECTIONS_PER_USER = 30;
-/** ISS-11210 AC6 (Perrin Upcott, 2026-10-07): 2,000 sockets per task × max_capacity 6 × (1 − 50% headroom). */
 export const DEFAULT_MAX_CONNECTIONS_PER_ORG = 6000;
 
 export const REALTIME_ENV_INVALID_EVENT = "realtime.env_invalid";
 
 export type RealtimeEnv = {
   port: number;
-  /** RS256 keys by `kid`, the only grant tokens accepted (ISS-11966). */
   tokenPublicKeys: RealtimeTokenPublicKeys;
   redisUrl: string;
-  /** ElastiCache IAM auth for every Redis connection; unset connects with `redisUrl` alone. */
   redisIam: RedisIamConfig | undefined;
-  /** Exact browser origins; a request with no `Origin` is always allowed. */
   allowedOrigins: readonly string[];
-  /** Unset leaves the socket server's default in force. */
   pingTimeoutMs: number | undefined;
   drainWindowMs: number;
-  /** Set by ECS on a task; unset elsewhere, where SIGTERM alone starts the drain. */
   ecsMetadataUri: string | undefined;
   connectionCaps: ConnectionCaps;
-  /**
-   * The dedicated `LISTEN realtime_signal` connection (PLN-2105 step 1).
-   * Unset when no REALTIME_PG_* key is: the service runs and never becomes
-   * ready. Any key set requires the rest.
-   */
   listener: ListenerConnectionConfig | undefined;
-  /**
-   * ISS-11966: the claims the Vercel OIDC bearer on `/internal/*` must carry,
-   * the only credential it accepts. Every REALTIME_INTERNAL_OIDC_* key is
-   * required.
-   */
   internalOidc: InternalOidcConfig;
+  internalSts?: InternalStsConfig;
 };
 
-/**
- * Validates the service's environment. A blank value is read as unset, the
- * convention every env schema in this repo follows. Issues name the key and
- * never echo the value, since most of these are secrets.
- */
 export function parseRealtimeEnv(source: EnvSource): RealtimeEnv {
   const parsed = realtimeEnvSchema.safeParse(source);
   const internalOidc = internalOidcEnvSchema.safeParse(source);
-  if (!(parsed.success && internalOidc.success)) {
+  const internalSts = internalStsEnvSchema.safeParse(source);
+  if (!(parsed.success && internalOidc.success && internalSts.success)) {
     throw new EnvValidationError(
       "realtime",
       envIssuesFrom([
         ...(parsed.error?.issues ?? []),
         ...(internalOidc.error?.issues ?? []),
+        ...(internalSts.error?.issues ?? []),
       ])
     );
   }
@@ -101,10 +81,12 @@ export function parseRealtimeEnv(source: EnvSource): RealtimeEnv {
     },
     listener: env.listener,
     internalOidc: internalOidc.data,
+    ...(internalSts.data === undefined
+      ? {}
+      : { internalSts: internalSts.data }),
   };
 }
 
-/** Boot entry: a missing, blank or invalid value logs a structured fatal and exits 1. */
 export function loadRealtimeEnvOrExit(
   source: EnvSource,
   deps?: FatalExitDeps
@@ -137,7 +119,6 @@ const connectionCapSchema = (fallback: number) =>
   );
 
 const MAX_TCP_PORT = 65_535;
-/** Node's timer ceiling; a longer delay fires after 1 ms. */
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
 
 const envSchema = z.object({
@@ -202,10 +183,6 @@ const envSchema = z.object({
 
 const optionalString = z.preprocess(blankAsUndefined, z.string().optional());
 
-/**
- * Each optional on its own: `listenerConfigFromEnv` requires the set
- * together, or none of it.
- */
 export const listenerEnvSchema = z.object({
   REALTIME_PG_AUTH: z.preprocess(
     blankAsUndefined,
@@ -222,9 +199,7 @@ export const listenerEnvSchema = z.object({
   ),
   REALTIME_PG_USER: optionalString,
   REALTIME_PG_DATABASE: optionalString,
-  /** Required when REALTIME_PG_AUTH=password. */
   REALTIME_PG_PASSWORD: optionalString,
-  /** Required when REALTIME_PG_AUTH=iam; ECS sets it on every task. */
   AWS_REGION: optionalString,
 });
 
@@ -279,7 +254,6 @@ const internalOidcEnvShape = z.object({
   ECS_CONTAINER_METADATA_URI_V4: optionalString,
 });
 
-/** Parsed apart from the rest, which only adds its issues. */
 const internalOidcEnvSchema = internalOidcEnvShape.transform((env, ctx) => {
   const config = internalOidcConfigFromEnv(env, "REALTIME_INTERNAL_OIDC");
   if (config.success) {
@@ -294,3 +268,23 @@ const internalOidcEnvSchema = internalOidcEnvShape.transform((env, ctx) => {
   }
   return z.NEVER;
 });
+
+const internalStsEnvSchema = z
+  .object({
+    REALTIME_INTERNAL_STS_ROLE_ARNS: optionalString,
+    AWS_REGION: optionalString,
+  })
+  .transform((env, ctx) => {
+    const config = internalStsConfigFromEnv(env, "REALTIME_INTERNAL_STS");
+    if (config.success) {
+      return config.data;
+    }
+    for (const issue of config.error.issues) {
+      ctx.addIssue({
+        code: "custom",
+        path: issue.path,
+        message: issue.message,
+      });
+    }
+    return z.NEVER;
+  });

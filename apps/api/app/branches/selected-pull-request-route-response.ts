@@ -15,7 +15,6 @@ type SelectedPullRequestReadResponse =
 
 const CLIENT_CLOSED_REQUEST_STATUS = 499;
 
-/** Preserve the typed success envelope and advertise local acquisition retry delay. */
 export function selectedPullRequestReadResponse<
   Result extends SelectedPullRequestReadResponse,
 >(result: Result): NextResponse<ApiResult<Result>> {
@@ -29,7 +28,6 @@ export function selectedPullRequestReadResponse<
   return response;
 }
 
-/** Settle a caller-aborted route without misclassifying it as auth or API failure. */
 export function selectedPullRequestCancelledResponse(): NextResponse<
   ApiResult<never>
 > {

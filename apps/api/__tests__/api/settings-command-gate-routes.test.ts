@@ -1,26 +1,3 @@
-/**
- * ISS-8716 — every MIGRATED Settings mutation boundary refuses through the REAL
- * `authorizeSettingsCommand`. Migrated, not every admin-gated write in
- * `apps/api`: `settings-command.ts` enumerates both the ten wired here and
- * the ones deliberately left on `getOrgAdminStatus`.
- *
- * ISS-8378 landed the guard with no production caller: deleting it changed no
- * enforcement and its suite stayed green. This file is what makes it
- * load-bearing. The Clerk client is stubbed and the REAL gate runs behind each
- * REAL handler — stubbing `requireSettingsCommand` itself would prove only that
- * a mock returns what it was told to.
- *
- * THE EXPECTED POLICY IS PINNED WITH INDEPENDENT LITERALS, deliberately. No
- * case reads `SETTINGS_DOMAIN_ACCESS_POLICY`, because a fixture that imports
- * the table it polices cannot fail when that table is widened. Roles likewise
- * come from `ClerkOrgRoleFixture`, the suites' hand-written oracle for Clerk's
- * wire values.
- *
- * Each row asserts the GATED EFFECT, not just the status: a 403 whose write
- * still reached the service would pass a status-only assertion, and the
- * admitted case is what proves the stubbed role genuinely drives the outcome
- * rather than the handler refusing everyone.
- */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 let mockAuthContext: import("@/lib/auth/with-auth").AuthContext;
@@ -67,9 +44,6 @@ vi.mock("@/lib/auth/clerk-service", () => ({
   clerkService: {
     getOrganizationMembershipRole: mocks.getOrganizationMembershipRole,
   },
-  // Not reached today — no case here drives a Clerk failure. Present so the day
-  // one does, it fails on the assertion it came for rather than on a missing
-  // mock export, which Vitest only rejects at property access.
   isClerkNotFound: () => false,
 }));
 
@@ -121,6 +95,20 @@ vi.mock("@/app/custom-fields/enum-options-service", () => ({
   enumOptionsService: mocks.enumOptionsService,
 }));
 
+vi.mock(
+  "@/app/integrations/github/issue-sync/project-field-mutation-service",
+  () => ({
+    githubNativeProjectFieldService: {
+      recordDefinitionWrite: async (
+        _organizationId: string,
+        _actorId: string,
+        _customFieldId: string,
+        record?: unknown
+      ) => record,
+    },
+  })
+);
+
 import { CustomFieldType } from "@repo/api/src/types/custom-field";
 import { PENSERO_INTEGRATION_PATH } from "@repo/api/src/types/pensero-integration";
 import { ADMIN_GATE_REQUESTS } from "@/__tests__/support/auth/admin-gate-routes.test-fixtures";
@@ -157,11 +145,6 @@ mockAuthContext = createTestAuthContext({
   clerkUserId: CLERK_USER_ID,
 });
 
-/**
- * Every Settings mutation boundary ISS-8716 wired, with the privileged work it
- * guards. `gatedEffect` is the falsifier: without it a handler that answered
- * 403 while still writing would satisfy the status assertions.
- */
 const wiredBoundaries: {
   name: string;
   invoke: () => Promise<Response>;
@@ -367,7 +350,6 @@ describe("Settings mutation boundaries run the real authorizeSettingsCommand", (
         success: false,
         code: OrgAdminGateErrorCode.RoleUnresolved,
       });
-      // Fail CLOSED: an undecidable role still writes nothing.
       expect(gatedEffect()).not.toHaveBeenCalled();
     }
   );
@@ -384,9 +366,6 @@ describe("Settings mutation boundaries run the real authorizeSettingsCommand", (
     }
   );
 
-  // A membership row whose role is blank is corrupt provider data, not the
-  // settled "no membership" answer. Reporting it as a denial would tell a real
-  // admin they had been removed from their organization.
   it.each(wiredBoundaries)(
     "$name answers 503 for a present-but-unusable role",
     async ({ invoke, gatedEffect }) => {
@@ -399,8 +378,6 @@ describe("Settings mutation boundaries run the real authorizeSettingsCommand", (
     }
   );
 
-  // Without these the whole suite would pass against a gate that refused
-  // everyone, which is the failure mode a refusal-only file cannot see.
   it.each(
     wiredBoundaries.flatMap((boundary) =>
       PRIVILEGED_CLERK_ORG_ROLES.map((role) => ({ ...boundary, role }))

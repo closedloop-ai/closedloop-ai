@@ -1,8 +1,3 @@
-/**
- * Desktop's producer-side displayed-status projection. It shares the canonical
- * three-value fold with cloud; the Status facet reads stored lifecycle evidence.
- */
-
 import {
   type DisplayedSessionStatus,
   resolveDisplayedSessionStatus,
@@ -10,7 +5,6 @@ import {
 import type { SyncedAgentSession } from "../agent-sync/agent-session-sync-contract.js";
 import { canonicalSharedStatus } from "./session-status-filter-match.js";
 
-/** Fold local stored status to the canonical value a new list row serves. */
 export function projectDisplayedSharedStatus(
   session: SyncedAgentSession,
   now?: Date
@@ -22,7 +16,6 @@ export function projectDisplayedSharedStatus(
   });
 }
 
-/** The canonical value `mapListItem` puts on the Desktop list wire. */
 export function servedSharedSessionStatus(
   session: SyncedAgentSession,
   now?: Date
@@ -30,7 +23,6 @@ export function servedSharedSessionStatus(
   return projectDisplayedSharedStatus(session, now);
 }
 
-/** Compatibility mirror for the displayed status; ISS-10364 made it idempotent. */
 export function resolveDisplayedSharedSessionStatus(
   session: SyncedAgentSession,
   now?: Date

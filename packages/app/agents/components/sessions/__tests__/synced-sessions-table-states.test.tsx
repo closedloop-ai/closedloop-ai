@@ -1,3 +1,6 @@
+import { SESSION_STATUS } from "@repo/api/src/types/session-status";
+import { artifactStatusFullLabel } from "@repo/app/shared/components/artifact-status/artifact-status-presentation";
+import { sessionStatusView } from "@repo/app/shared/lib/artifact-status-adapter";
 import { expectCriticalAxeClean } from "@repo/app/test/a11y/axe";
 import {
   A11yTheme,
@@ -66,10 +69,17 @@ describe("SyncedSessionsTable — data and accessibility", () => {
         background: themeBackground(theme),
         label: `sessions row label ${theme}`,
       });
-      expectElementContrast(screen.getAllByText("Active")[0], {
-        background: themeBackground(theme),
-        label: `sessions status chip ${theme}`,
-      });
+      expectElementContrast(
+        screen.getAllByLabelText(SESSION_ACTIVE_STATUS_NAME)[0],
+        {
+          background: themeBackground(theme),
+          label: `sessions status chip ${theme}`,
+        }
+      );
     }
   );
 });
+
+const SESSION_ACTIVE_STATUS_NAME = artifactStatusFullLabel(
+  sessionStatusView("status-label", SESSION_STATUS.ACTIVE)
+);

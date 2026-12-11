@@ -1,11 +1,8 @@
-// ISS-9477 / PRD-721: the `listQuery` param at a list read boundary. Runs as
-// the first preprocess step of a list's read schema, so the lowered legacy
-// params meet the same strict element schemas and the same refinements a
-// legacy request does. List-agnostic: Sessions (`app/agent-sessions/`) and
-// Branches (`app/branches/`) each bind it to their own registry, capability and
-// compiler.
-
 import type { JsonObject } from "@repo/api/src/types/common";
+import {
+  type ListQueryCapability,
+  resolveListQueryCapability,
+} from "@repo/api/src/types/list-query-capability";
 import {
   LIST_QUERY_EXPRESSION_PARAM,
   type ListQueryExpression,
@@ -22,32 +19,20 @@ import { z } from "zod";
 import { recordRequestListQueryRefusal } from "@/lib/observability/request-span-attribution";
 import { isRecord } from "@/lib/type-guards";
 
-/** The zod issue `params` key a refusal travels under to the route. */
 const REFUSAL_ISSUE_PARAM = "listQueryRefused";
 
-/** One list's half of the boundary. */
 export type ListQueryBoundaryList = {
-  /** The field a legacy param is an axis of, for the Malformed refusal. */
   fieldByLegacyParam: ReadonlyMap<string, string>;
-  /** Whether a param sent beside `listQuery` is refused rather than merged. */
   isMixedParam: (name: string) => boolean;
-  /** The lowering target for this request (the rest of its params). */
   targetFor: (
     rest: Readonly<Record<string, unknown>>
   ) => ListQueryLoweringTarget;
-  /** Resolve and lower a parsed expression against the cloud capability. */
   lower: (
     expression: ListQueryExpression,
     target: ListQueryLoweringTarget
   ) => ListQueryLoweringResult<Readonly<Record<string, unknown>>>;
 };
 
-/**
- * The preprocess step for one list read schema. A request without `listQuery`
- * passes through untouched; one with it is replaced by the legacy params it
- * lowers to, or fails with a single refusal issue. Zod's pipe aborts on that
- * issue, so no later step reads a half-lowered request.
- */
 export function createListQueryBoundaryPreprocess(
   list: ListQueryBoundaryList
 ): (value: unknown, ctx: z.RefinementCtx) => unknown {
@@ -65,11 +50,40 @@ export function createListQueryBoundaryPreprocess(
   };
 }
 
-/**
- * The `ApiResult` `code` / `details` for a failed parse whose failure is a
- * list query refusal, or `undefined` for any other failure, which keeps its
- * existing zod-message-only 400.
- */
+export type ListPageBoundaryList = {
+  capabilityFor: (expression: ListQueryExpression) => ListQueryCapability;
+  fieldByLegacyParam: ReadonlyMap<string, string>;
+  isMixedParam: (name: string) => boolean;
+};
+
+export function createListPageBoundaryPreprocess(
+  list: ListPageBoundaryList
+): (value: unknown, ctx: z.RefinementCtx) => unknown {
+  return createListQueryBoundaryPreprocess({
+    fieldByLegacyParam: list.fieldByLegacyParam,
+    isMixedParam: list.isMixedParam,
+    targetFor: () => KEYSET_LOWERING_TARGET,
+    lower: (expression) => {
+      const checked = resolveListQueryCapability(
+        expression,
+        list.capabilityFor(expression)
+      );
+      if (!checked.ok) {
+        return checked;
+      }
+      return {
+        ok: true,
+        params: { [LIST_QUERY_EXPRESSION_PARAM]: expression },
+      };
+    },
+  });
+}
+
+const KEYSET_LOWERING_TARGET: ListQueryLoweringTarget = {
+  acceptedParams: new Set(),
+  repeatableParams: new Set(),
+};
+
 export function listQueryRefusalMetadata(
   issues: readonly z.core.$ZodIssue[]
 ): { code: string; details: JsonObject } | undefined {
@@ -100,7 +114,6 @@ function lowerRequest(
       refused: malformed(field === undefined ? {} : { field }),
     };
   }
-  // A repeated `listQuery` arrives as an array: there is no one expression to read.
   if (typeof raw !== "string") {
     return { ok: false, refused: malformed({}) };
   }

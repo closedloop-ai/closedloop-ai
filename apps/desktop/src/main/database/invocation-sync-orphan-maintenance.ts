@@ -1,8 +1,3 @@
-/**
- * ISS-12165: invocation sync state is derived from a local session. Once that
- * parent is gone, retaining its templates/deliveries only manufactures retries.
- * This is maintenance deletion, never an acknowledgement or delivered watermark.
- */
 import {
   AGENT_COMPONENT_INVOCATION_SYNC_BACKFILL_SESSION_ID,
   AGENT_COMPONENT_INVOCATION_SYNC_INTEGRITY_SESSION_ID,
@@ -13,7 +8,6 @@ import { INVOCATION_SYNC_CANONICALIZATION_SESSION_ID } from "./invocation-sync-c
 import { INVOCATION_SYNC_VALIDATION_REDRIVE_SESSION_ID } from "./invocation-sync-validation-redrive.js";
 import type { DesktopPrisma } from "./prisma-client.js";
 
-/** Bounds the number of parent identities repaired in one prepare transaction. */
 export const INVOCATION_ORPHAN_REPAIR_SESSION_LIMIT = 100;
 
 const laneSentinelIds = [
@@ -24,7 +18,6 @@ const laneSentinelIds = [
   INVOCATION_SYNC_VALIDATION_REDRIVE_SESSION_ID,
 ];
 
-/** Caller owns the parent deletion transaction; remove every target's copies. */
 export async function deleteInvocationSyncStateForSessions(
   tx: Prisma.TransactionClient,
   sessionIds: string[]
@@ -34,11 +27,6 @@ export async function deleteInvocationSyncStateForSessions(
   await tx.agentComponentInvocationSyncCursor.deleteMany({ where });
 }
 
-/**
- * Recurring rather than sentinel-guarded: converge an old backlog over ticks and
- * also heal any later orphan. Selection and deletion share the serialized writer
- * transaction, so a concurrent import cannot race the parent absence check.
- */
 export function purgeOrphanedInvocationSyncState(
   prisma: Pick<DesktopPrisma, "write">
 ): Promise<number> {

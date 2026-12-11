@@ -1,14 +1,3 @@
-/**
- * ISS-9414 AC2 and AC3 — the state ladder, and the keyboard contract in each
- * mode.
- *
- * AC2 is the false-green home for this ticket: three of the five states render
- * "nothing to show" and an assertion satisfied by the wrong one proves nothing.
- * So every state case asserts its own copy AND the absence of the two it is
- * confusable with, and every absence has a sibling that positively asserts the
- * same locator. Both MODES get that treatment, because the palette is the shell
- * where the distinctions did not previously exist at all.
- */
 import {
   Command,
   CommandInput,
@@ -21,9 +10,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const navigateMock = vi.hoisted(() => vi.fn());
 
-// The navigation port, standing in for each shell's adapter. Which PREFIX a
-// shell adds is the both-host contract's business; that a row NAVIGATES at all
-// is this file's.
 vi.mock("@repo/navigation/link", () => ({
   Link: ({
     children,
@@ -86,7 +72,6 @@ const OVERLAY_MODE: SearchSurfaceMode = {
   notRunPrompt: "Type to search the documentation.",
 };
 
-/** A read with every axis stated, so a test only overrides what it is about. */
 function read(
   overrides: Partial<{
     hasRun: boolean;
@@ -149,14 +134,12 @@ function renderOverlay(
   return { onActivateResult, onRetry };
 }
 
-/** The claims AC2 forbids collapsing, as the copy each one renders. */
 const NOT_RUN_PAGE = "Search everything";
 const NOT_RUN_OVERLAY = "Type to search the documentation.";
 const NO_RESULTS = "No results";
 const UNAVAILABLE = "Couldn't load results";
 const REJECTED_QUERY = "Couldn't run that query";
 const RETRY = "Try again";
-/** The no-results copy must echo the QUERY, not just say "no results". */
 const RE_QUERY_ECHO = /Nothing matched “alpha”/;
 const RE_OVERLAY_REJECTED =
   /Couldn't run that query: Unknown priority value: huge/;
@@ -166,8 +149,6 @@ const RE_REMOVING_A_FILTER = /removing a filter/;
 
 describe("SearchSurfaceV2 page state ladder (AC2)", () => {
   it("says the query has not run — and does NOT say the corpus is empty or broken", () => {
-    // The exact shape that produced the defect: zero results, because nothing
-    // was asked. A surface that reads `resultCount` first renders "No results".
     renderPage({ read: read({ hasRun: false, resultCount: 0 }) });
 
     expect(screen.getByText(NOT_RUN_PAGE)).toBeInTheDocument();
@@ -196,8 +177,6 @@ describe("SearchSurfaceV2 page state ladder (AC2)", () => {
   });
 
   it("names a rejected query with the server's own reason and offers NO retry", () => {
-    // The malformed-filter 400. Retrying an unchanged bad query cannot fix it,
-    // so the affordance the transport failure gets is withheld here.
     renderPage({
       read: read({
         hasRun: true,
@@ -218,8 +197,6 @@ describe("SearchSurfaceV2 page state ladder (AC2)", () => {
   });
 
   it("shows progress while a retry is in flight rather than freezing on the failure", () => {
-    // `isUnavailable` is still latched from the failed attempt; the in-flight
-    // read outranks it, or the retry button sits under its own spinner.
     renderPage({
       read: read({
         hasRun: true,
@@ -235,9 +212,6 @@ describe("SearchSurfaceV2 page state ladder (AC2)", () => {
   });
 
   it("keeps an unasked query unasked even while the host reports loading AND failure", () => {
-    // `NotRun` outranks everything: a query nobody issued cannot be in flight
-    // and cannot have failed. Both stale axes are set at once, so neither
-    // precedence edge can pass on the other's account.
     renderPage({
       read: read({
         hasRun: false,
@@ -264,8 +238,6 @@ describe("SearchSurfaceV2 page state ladder (AC2)", () => {
 });
 
 describe("SearchSurfaceV2 overlay state ladder (AC2)", () => {
-  // The palette is the shell where these distinctions are NEW: before ISS-9414
-  // a rejected docs IPC and an empty corpus were the same `hits: []`.
   it("prompts for a query — and does NOT claim the corpus is empty or broken", () => {
     renderOverlay({ read: read({ hasRun: false, resultCount: 0 }) });
 
@@ -274,11 +246,6 @@ describe("SearchSurfaceV2 overlay state ladder (AC2)", () => {
     expect(screen.queryByText(UNAVAILABLE)).not.toBeInTheDocument();
   });
 
-  /**
-   * marisolashgrove review: the empty body suggested "removing a filter" in BOTH
-   * modes, and the palette has no filter to remove — a next move the reader
-   * cannot make.
-   */
   it("does not tell a palette reader to remove a filter it does not have", () => {
     renderOverlay({ read: read({ hasRun: true, resultCount: 0 }) });
 
@@ -303,8 +270,6 @@ describe("SearchSurfaceV2 overlay state ladder (AC2)", () => {
     expect(screen.getByText(UNAVAILABLE)).toBeInTheDocument();
     expect(screen.queryByText(NO_RESULTS)).not.toBeInTheDocument();
 
-    // REACHABLE, not merely present: a loose button inside a cmdk listbox is
-    // invisible to the arrow keys the palette is actually driven by.
     const palette = document.querySelector("[cmdk-root]");
     await waitFor(() => {
       expect(selectedRowText()).toContain(RETRY);
@@ -341,9 +306,6 @@ describe("SearchSurfaceV2 keyboard and focus (AC3)", () => {
       "/acme/plns/first",
       "/acme/sessions/second",
     ]);
-    // Reachable by Tab: a page has no roving selection, so the rows ARE the
-    // keyboard contract. The overlay sibling below asserts the opposite on the
-    // same attribute, so neither reading is trivially satisfied.
     for (const row of rows) {
       expect(row).not.toHaveAttribute("tabindex", "-1");
     }
@@ -363,11 +325,6 @@ describe("SearchSurfaceV2 keyboard and focus (AC3)", () => {
   });
 
   it("navigates to the selected row's destination when the palette's Enter fires", async () => {
-    // THE ASSERTION IS THE DESTINATION, not the dismiss callback. cmdk handles
-    // Enter by preventing the default and dispatching a private event on the
-    // OPTION, which never reaches a descendant anchor — so a row carrying only
-    // an href would close the palette and navigate nowhere, and a test watching
-    // `onActivateResult` alone would stay green through exactly that.
     const { onActivateResult } = renderOverlay({
       read: read({ resultCount: 2 }),
       results: [FIRST, SECOND],
@@ -390,8 +347,6 @@ describe("SearchSurfaceV2 keyboard and focus (AC3)", () => {
   });
 
   it("navigates exactly once when a palette row is clicked", () => {
-    // The mouse path belongs to the anchor; the option must not navigate a
-    // second time off the same click.
     const { onActivateResult } = renderOverlay({
       read: read({ resultCount: 2 }),
       results: [FIRST, SECOND],
@@ -403,12 +358,6 @@ describe("SearchSurfaceV2 keyboard and focus (AC3)", () => {
     expect(navigateMock).not.toHaveBeenCalled();
   });
 
-  /**
-   * davetho review: the dismiss ran before `Link` decided whether the browser
-   * should take the click, so Cmd/Ctrl/Shift/Alt and middle clicks opened the
-   * real href AND closed the palette, clearing the query behind it — against the
-   * row's own promise of modifier/middle-click support.
-   */
   it.each([
     ["meta", { metaKey: true }],
     ["ctrl", { ctrlKey: true }],
@@ -424,13 +373,10 @@ describe("SearchSurfaceV2 keyboard and focus (AC3)", () => {
     fireEvent.click(screen.getByText(SECOND.title), modifier);
 
     expect(onActivateResult).not.toHaveBeenCalled();
-    // Still not the option's job either — the anchor keeps the click.
     expect(navigateMock).not.toHaveBeenCalled();
   });
 
   it("keeps overlay rows out of the tab order so focus stays on the palette input", () => {
-    // The counterpart of the page assertion above: a focusable anchor inside a
-    // cmdk list lets Tab walk the selection and the focus ring apart.
     renderOverlay({
       read: read({ resultCount: 2 }),
       results: [FIRST, SECOND],
@@ -449,8 +395,6 @@ describe("SearchSurfaceV2 rows", () => {
       results: [{ ...FIRST, destination: null }, SECOND],
     });
 
-    // One link, not two: the routeless result is present as text and absent as
-    // a link, and the sibling result proves the list still links what it can.
     expect(screen.getByText(FIRST.title)).toBeInTheDocument();
     expect(
       screen.getAllByRole("link").map((row) => row.getAttribute("href"))
@@ -458,7 +402,6 @@ describe("SearchSurfaceV2 rows", () => {
   });
 });
 
-/** The palette row cmdk currently has selected, by its text. */
 function selectedRowText(): string {
   return document.querySelector('[aria-selected="true"]')?.textContent ?? "";
 }

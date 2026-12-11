@@ -25,6 +25,10 @@ import {
   TreeTruncationReason,
 } from "@repo/api/src/types/project-tree";
 import {
+  encodeProjectTreeRootOrder,
+  PROJECT_TREE_ROOT_ORDER_PARAM,
+} from "@repo/api/src/types/project-tree-root-order";
+import {
   type QueryKey,
   type UseQueryOptions,
   useInfiniteQuery,
@@ -35,6 +39,7 @@ import {
 } from "@tanstack/react-query";
 import { useCallback, useMemo } from "react";
 import { useApiClient } from "../../shared/api/use-api-client";
+import { continueAfterFailedPage } from "../../shared/hooks/use-paged-list-source";
 import { currentQueryCacheScope } from "../../shared/query/query-client";
 
 import { projectTreeKeys } from "./project-tree-keys";
@@ -66,21 +71,6 @@ export function useProjectTree(
   });
 }
 
-/**
- * Mutation hook backing the project page's stack-rank reorder UI (PRD-421).
- * Calls `POST /projects/:id/artifacts/move`, the single-item primitive used
- * by drag-drop, keyboard reorder, and the row-menu Move-to-top / Move-to-
- * bottom actions.
- *
- * Optimistic update: applies the new root ordering to the cached
- * `ProjectTreeResponse.nodes` array immediately, rolls back if the server
- * rejects the move, and re-fetches `projectTreeKeys.detail(projectId)` on
- * settle so the canonical sortOrder values from the server win. The update
- * targets every cache entry under the project's detail-key prefix, so both
- * the plain tree and the with-details variant reorder together.
- *
- * Children are untouched — stack rank is a root-only concept per PRD-421.
- */
 export function useMoveArtifact(projectId: string) {
   const apiClient = useApiClient();
   const queryClient = useQueryClient();
@@ -130,9 +120,6 @@ export function useMoveArtifact(projectId: string) {
         return;
       }
       for (const [index, [queryKey, data]] of context.previous.entries()) {
-        // A newer optimistic update or refetch owns its value; an older
-        // rejection must not replace it with this move's earlier snapshot.
-        // The count also catches a newer write with structurally shared data.
         if (
           queryClient.getQueryData(queryKey) ===
             context.optimistic[index]?.[1] &&
@@ -151,11 +138,6 @@ export function useMoveArtifact(projectId: string) {
   });
 }
 
-/**
- * Pure helper for the optimistic cache update: returns a new nodes array with
- * the moved artifact spliced into the requested slot. Exported for unit tests
- * so the cache logic can be verified without spinning up a QueryClient.
- */
 export function applyMoveToTree(
   nodes: ProjectTreeResponse["nodes"],
   input: MoveArtifactRequest
@@ -194,12 +176,6 @@ export function applyMoveToTree(
   ];
 }
 
-/**
- * Project tree with artifact-level view details (tags and document versions)
- * enriched onto every node (PLN-874). The project page's documents table
- * renders from this one query instead of pairing `useProjectTree` with a
- * separate `/documents?projectId=` fetch.
- */
 export function useProjectTreeWithDetails(
   projectId: string,
   options?: Omit<
@@ -225,37 +201,45 @@ export function useProjectTreeWithDetails(
   });
 }
 
-/** Read hierarchy root pages on demand and retain each root-subtree unit. */
 export function useProjectTreeRootPages(
   projectId: string,
   options?: {
     enabled?: boolean;
     filters?: ProjectTreeQueryFilters;
+    /** Separates the continuous walk from the retained numbered pager. */
+    scrollScope?: string;
   }
 ) {
   const apiClient = useApiClient();
   const filters = options?.filters;
+  const scrollScope = options?.scrollScope;
   const query = useInfiniteQuery({
     queryKey: [
       ...projectTreeKeys.withDetails(projectId, filters),
       "root-pages",
+      ...(scrollScope === undefined ? [] : [scrollScope]),
     ],
     initialPageParam: undefined as string | undefined,
-    queryFn: async ({ pageParam }) =>
-      parseProjectTreeDetailsResponse(
-        await apiClient.get<unknown>(
-          projectTreePath(
-            projectId,
-            {
-              ...filters,
-              hierarchy: true,
-              ...(pageParam && { rootCursor: pageParam }),
-            },
-            ProjectTreeInclude.Details
-          )
-        )
-      ),
-    getNextPageParam: (lastPage) => lastPage.hierarchy?.rootNextCursor,
+    queryFn: async ({ pageParam, signal }) => {
+      const path = projectTreePath(
+        projectId,
+        {
+          ...filters,
+          hierarchy: true,
+          ...(pageParam && { rootCursor: pageParam }),
+        },
+        ProjectTreeInclude.Details
+      );
+      const response =
+        scrollScope === undefined
+          ? await apiClient.get<unknown>(path)
+          : await apiClient.get<unknown>(path, { signal });
+      return parseProjectTreeDetailsResponse(response);
+    },
+    getNextPageParam: (lastPage, _pages, _cursor, previousCursors) => {
+      const cursor = lastPage.hierarchy?.rootNextCursor;
+      return cursor && !previousCursors.includes(cursor) ? cursor : undefined;
+    },
     enabled: Boolean(projectId) && options?.enabled !== false,
   });
   const data = useMemo(
@@ -267,14 +251,39 @@ export function useProjectTreeRootPages(
     return mergeProjectTreeRootPages(result.data?.pages);
   }, [query.refetch]);
   const loadMore = useCallback(() => {
-    if (query.hasNextPage && !(query.isFetching || query.isError)) {
-      query.fetchNextPage({ cancelRefetch: false });
+    if (query.hasNextPage && !query.isFetching) {
+      if (scrollScope !== undefined && query.isFetchNextPageError) {
+        // An edited result (409) invalidates the previous walk.
+        continueAfterFailedPage(
+          {
+            error: query.error,
+            fetchNextPage: query.fetchNextPage,
+            refetch: query.refetch,
+          },
+          409
+        );
+      } else {
+        query.fetchNextPage({ cancelRefetch: false });
+      }
     }
-  }, [query.fetchNextPage, query.hasNextPage, query.isError, query.isFetching]);
-  return { ...query, data, loadMore, refetchMerged };
+  }, [
+    query.error,
+    query.fetchNextPage,
+    query.hasNextPage,
+    query.isFetching,
+    query.isFetchNextPageError,
+    query.refetch,
+    scrollScope,
+  ]);
+  return {
+    ...query,
+    data,
+    loadedVersion: query.data?.pages.length ?? 0,
+    loadMore,
+    refetchMerged,
+  };
 }
 
-/** Fetch every cursor page for each expanded parent with incomplete children. */
 export function useProjectTreeExpansionBatch(
   projectId: string,
   parentArtifactIds: readonly string[]
@@ -298,7 +307,7 @@ export function useProjectTreeExpansionBatch(
   });
 }
 
-function projectTreePath(
+export function projectTreePath(
   projectId: string,
   filters?: ProjectTreeQueryFilters,
   include?: ProjectTreeInclude
@@ -333,6 +342,12 @@ function projectTreePath(
   }
   if (filters?.childLimit !== undefined) {
     params.set(PROJECT_TREE_CHILD_LIMIT_PARAM, String(filters.childLimit));
+  }
+  if (filters?.rootOrder !== undefined) {
+    params.set(
+      PROJECT_TREE_ROOT_ORDER_PARAM,
+      encodeProjectTreeRootOrder(filters.rootOrder)
+    );
   }
   if (filters?.rootCursor !== undefined) {
     params.set(PROJECT_TREE_ROOT_CURSOR_PARAM, filters.rootCursor);
@@ -439,7 +454,6 @@ function mergeRootPageHierarchy(
   };
 }
 
-/** The order {@link useProjectTreeExpansionBatch} returns its queries in. */
 export function projectTreeExpansionParentIds(
   parentArtifactIds: readonly string[]
 ): string[] {

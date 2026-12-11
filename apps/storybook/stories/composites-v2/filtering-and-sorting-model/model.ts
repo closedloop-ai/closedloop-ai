@@ -1,13 +1,16 @@
 import { SESSION_STATUS } from "@repo/api/src/types/session-status";
 import { SESSION_STATUS_LABELS } from "@repo/api/src/types/session-status-display";
-import { SESSION_STATUS_RANK } from "@repo/api/src/types/session-status-rank";
+import { sessionStatusLabelRank } from "@repo/api/src/types/session-status-root-order";
 import {
   type SortConfig,
   sortTableData,
 } from "@repo/app/shared/lib/table-utils";
 import type { GridTableV2Group } from "@repo/design-system/components/ui/grid-table-v2";
 import type { SortDirection } from "@repo/design-system/components/ui/sortable-column-header";
-import type { TableFiltersController } from "@repo/design-system/components/ui/table-filters";
+import type {
+  TableDateFilter,
+  TableFiltersController,
+} from "@repo/design-system/components/ui/table-filters";
 import {
   EMPTY_TABLE_GROUPING,
   type TableGroupingState,
@@ -92,7 +95,6 @@ export function metricValue(
   return String(rows.length);
 }
 
-/** Build the two-level group tree the production table consumes. */
 export function buildDemoGroups(
   rows: readonly SessionRow[],
   grouping: TableGroupingState
@@ -143,36 +145,75 @@ export function toggleSetMember(
   return next;
 }
 
+export type DemoQuickFilters = {
+  assigneeIds: string[];
+  assignToMe: boolean;
+  date: TableDateFilter | null;
+  favoritesOnly: boolean;
+  hideCompletedItems: boolean;
+  priorities: string[];
+  tagIds: string[];
+};
+
+export const EMPTY_DEMO_QUICK_FILTERS: DemoQuickFilters = {
+  assigneeIds: [],
+  assignToMe: false,
+  date: null,
+  favoritesOnly: false,
+  hideCompletedItems: false,
+  priorities: [],
+  tagIds: [],
+};
+
 export function buildFilterController({
   onClearAll,
+  quickFilters,
   setOwners,
+  setQuickFilters,
   setStatuses,
   statuses,
 }: {
   onClearAll: () => void;
+  quickFilters: DemoQuickFilters;
   setOwners: (next: string[]) => void;
+  setQuickFilters: (next: DemoQuickFilters) => void;
   setStatuses: (next: string[]) => void;
   statuses: readonly string[];
 }): TableFiltersController {
   return {
-    filters: {
-      assigneeIds: [],
-      assignToMe: false,
-      hideCompletedItems: false,
-      favoritesOnly: false,
-      statuses: [...statuses],
-      priorities: [],
-      date: null,
-      tagIds: [],
-    },
-    toggleAssignee: () => undefined,
-    toggleAssignToMe: () => undefined,
-    toggleHideCompletedItems: () => undefined,
-    toggleFavoritesOnly: () => undefined,
+    filters: { ...quickFilters, statuses: [...statuses] },
+    toggleAssignee: (id) =>
+      setQuickFilters({
+        ...quickFilters,
+        assigneeIds: toggleValue(quickFilters.assigneeIds, id),
+      }),
+    toggleAssignToMe: () =>
+      setQuickFilters({
+        ...quickFilters,
+        assignToMe: !quickFilters.assignToMe,
+      }),
+    toggleHideCompletedItems: () =>
+      setQuickFilters({
+        ...quickFilters,
+        hideCompletedItems: !quickFilters.hideCompletedItems,
+      }),
+    toggleFavoritesOnly: () =>
+      setQuickFilters({
+        ...quickFilters,
+        favoritesOnly: !quickFilters.favoritesOnly,
+      }),
     toggleStatus: (status) => setStatuses(toggleValue(statuses, status)),
-    togglePriority: () => undefined,
-    setDateFilter: () => undefined,
-    toggleTag: () => undefined,
+    togglePriority: (priority) =>
+      setQuickFilters({
+        ...quickFilters,
+        priorities: toggleValue(quickFilters.priorities, priority),
+      }),
+    setDateFilter: (date) => setQuickFilters({ ...quickFilters, date }),
+    toggleTag: (tagId) =>
+      setQuickFilters({
+        ...quickFilters,
+        tagIds: toggleValue(quickFilters.tagIds, tagId),
+      }),
     clearCategoryFilter: (category) => {
       if (category === "status") {
         setStatuses([]);
@@ -228,7 +269,8 @@ function sortConfigForField(
   if (field.kind === SessionSortKind.Status) {
     return {
       comparator: (left, right) =>
-        SESSION_STATUS_RANK[left.status] - SESSION_STATUS_RANK[right.status],
+        (sessionStatusLabelRank(left.status) ?? 0) -
+        (sessionStatusLabelRank(right.status) ?? 0),
       key: field.key,
       tieBreak: compareSessionIds,
     };

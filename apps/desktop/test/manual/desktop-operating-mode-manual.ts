@@ -22,7 +22,6 @@ import {
   launchDesktopApp,
   seedDesktopSettings,
 } from "../e2e/helpers/desktop-app.js";
-import { startAuthenticatedCloudRelay } from "../e2e/helpers/fake-cloud-relay.js";
 import {
   seedNoPullRequestBranch,
   seedSessionsList,
@@ -37,7 +36,6 @@ import {
   assertOfflineRequestsDeferred,
   assertPreservedDatabaseState,
   assertProjectionEvidence,
-  assertRelayUnchanged,
   measureGuestSessions,
   readJsonFile,
   readPreservedSettings,
@@ -50,7 +48,6 @@ import {
   isCleanupPending,
   MANUAL_ASSERTION_DEADLINE_MS,
   readPreservedDatabaseState,
-  relayLedger,
   SYNTHETIC_BRANCH,
   SYNTHETIC_REPO,
   SYNTHETIC_SESSION_ID,
@@ -103,7 +100,6 @@ async function runHarness(args: string[]): Promise<void> {
   const phasePath = path.join(run.evidenceDir, "phases.jsonl");
   const manifestPath = path.join(run.evidenceDir, "manifest.json");
   const summaryPath = path.join(run.evidenceDir, "summary.json");
-  const relay = await startAuthenticatedCloudRelay({ agentSessionSync: true });
   const bff = await startSyntheticBff();
   let launched: Awaited<ReturnType<typeof launchDesktopApp>> | null = null;
   const pageErrors: Error[] = [];
@@ -134,7 +130,7 @@ async function runHarness(args: string[]): Promise<void> {
     const initialEncryptedKey = readJsonFile(
       path.join(run.userDataDir, "desktop-secrets.json")
     ).encryptedApiKey;
-    seedProfile(run.userDataDir, bff.origin, relay.origin);
+    seedProfile(run.userDataDir, bff.origin);
     await seedSessionsList(run.userDataDir, [
       {
         sessionId: SYNTHETIC_SESSION_ID,
@@ -195,8 +191,8 @@ async function runHarness(args: string[]): Promise<void> {
       "authenticated_enablement_failed"
     );
     await waitForCondition(
-      () => relay.helloCount() > 0,
-      "authenticated_enablement_failed: relay hello was not observed"
+      () => bff.registerCount() > 0,
+      "authenticated_enablement_failed: compute-target registration was not observed"
     );
     await waitForCondition(
       () =>
@@ -240,7 +236,7 @@ async function runHarness(args: string[]): Promise<void> {
     recordPhase(phasePath, "authenticated-online", "passed", {
       userId: signedIn.userId,
       organizationId: signedIn.organizationId,
-      relayHellos: relay.helloCount(),
+      registrations: bff.registerCount(),
       claudeUploads: bff.claudeUploads(),
       claudeWatermarks: await readClaudeTelemetryWatermarks(
         run.userDataDir,
@@ -337,7 +333,6 @@ async function runHarness(args: string[]): Promise<void> {
       () => bff.isRevokePending(),
       "auth_boundary_timeout: deferred revoke was not observed"
     );
-    const relayBoundary = relayLedger(relay);
     recordPhase(phasePath, "sign-out", "passed", {
       authStatus: DesktopAuthStatus.SignedOut,
       revokePending: bff.isRevokePending(),
@@ -417,10 +412,6 @@ async function runHarness(args: string[]): Promise<void> {
       MANUAL_ASSERTION_DEADLINE_MS,
       "accountless_hydration_observed: local Branch was not visible"
     );
-    // The deadlines above prove the local row renders; only the ledger proves
-    // it rendered without accountless egress. The post-revoke
-    // `assertNoForbiddenRequests` below cannot cover this window — it slices
-    // from the revoke boundary, which this phase precedes.
     const branchesRequests = bff.requests
       .slice(branchesRequestBoundary)
       .filter(
@@ -475,7 +466,6 @@ async function runHarness(args: string[]): Promise<void> {
           )
       );
     assertNoForbiddenRequests(forbiddenRequests);
-    assertRelayUnchanged(relay, relayBoundary);
     const preservedAfter = await withDeadline(
       readPreservedDatabaseState(run.userDataDir),
       MANUAL_ASSERTION_DEADLINE_MS,
@@ -489,7 +479,7 @@ async function runHarness(args: string[]): Promise<void> {
     await launched.cleanup();
     launched = null;
     seedPendingCleanupJournal(run.userDataDir);
-    const replayHelloCount = relay.helloCount();
+    const replayRegisterCount = bff.registerCount();
     launched = await launchDesktopApp({
       userDataDir: run.userDataDir,
       keepUserDataDir: true,
@@ -502,9 +492,9 @@ async function runHarness(args: string[]): Promise<void> {
       "cleanup_replay_failed: boot replay left the cleanup marker pending"
     );
     assertEqualNumber(
-      relay.helloCount(),
-      replayHelloCount,
-      "cleanup_replay_failed: cleanup replay revived the socket"
+      bff.registerCount(),
+      replayRegisterCount,
+      "cleanup_replay_failed: cleanup replay revived registration"
     );
     recordPhase(phasePath, "cleanup-replay", "passed", {});
 
@@ -522,13 +512,13 @@ async function runHarness(args: string[]): Promise<void> {
       refreshToken: "iss-10574-fresh-refresh",
     });
     await freshBootstrap.cleanup();
-    seedProfile(run.userDataDir, bff.origin, relay.origin, false);
+    seedProfile(run.userDataDir, bff.origin, false);
     bff.setIdentity(
       "iss-10574-fresh-user",
       "iss-10574-fresh-org",
       "iss-10574-fresh-refresh"
     );
-    const freshHelloCount = relay.helloCount();
+    const freshRegisterCount = bff.registerCount();
     launched = await launchDesktopApp({
       userDataDir: run.userDataDir,
       keepUserDataDir: true,
@@ -550,8 +540,8 @@ async function runHarness(args: string[]): Promise<void> {
       "fresh_key_provision_failed: no automatic managed-key provision"
     );
     await waitForCondition(
-      () => relay.helloCount() > freshHelloCount,
-      "fresh_key_provision_failed: fresh account did not reconnect"
+      () => bff.registerCount() > freshRegisterCount,
+      "fresh_key_provision_failed: fresh account did not re-register"
     );
     const freshSecrets = readJsonFile(
       path.join(run.userDataDir, "desktop-secrets.json")
@@ -560,7 +550,7 @@ async function runHarness(args: string[]): Promise<void> {
     recordPhase(phasePath, "fresh-sign-in", "passed", {
       userId: "iss-10574-fresh-user",
       organizationId: "iss-10574-fresh-org",
-      relayHellos: relay.helloCount(),
+      registrations: bff.registerCount(),
       provisionRequests: bff.provisionCount(),
     });
     const summary = {
@@ -568,14 +558,7 @@ async function runHarness(args: string[]): Promise<void> {
       cleanupCommand: recoveryCommand,
       homes: run.homes,
       bffOrigin: bff.origin,
-      relayOrigin: relay.origin,
-      relay: {
-        connections: relay.connectionCount(),
-        hellos: relay.helloCount(),
-        acknowledgements: relay.ackCount(),
-        commands: relay.commandCount(),
-        presence: relay.presenceCount(),
-      },
+      registrations: bff.registerCount(),
       bffRequests: bff.requests.map((request) => ({
         method: request.method,
         path: request.pathname,
@@ -628,7 +611,7 @@ async function runHarness(args: string[]): Promise<void> {
   } finally {
     bff.releaseRevoke();
     await launched?.cleanup().catch(() => undefined);
-    await Promise.allSettled([relay.close(), bff.close()]);
+    await bff.close().catch(() => undefined);
     if (!keepEvidence) {
       cleanupDesktopOperatingModeRun(run.root, run.runId);
     }
@@ -660,7 +643,6 @@ function createIsolatedRun(): ReturnType<typeof createDesktopOperatingModeRun> {
 function seedCloudEnabledSettings(userDataDir: string): void {
   seedDesktopSettings(userDataDir, {
     cloudConnectionEnabled: true,
-    cloudCommandsPaused: false,
     dataSyncLevel: DataSyncLevel.Full,
   });
 }

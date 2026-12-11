@@ -1,9 +1,5 @@
 import type { Artifact } from "@repo/api/src/types/artifact";
 import type { TreeNode } from "@repo/api/src/types/project-tree";
-// Intentional cross-slice dependency: a project tree links to its document
-// artifacts, so projects/lib reuses the documents slice's canonical artifact
-// route resolver rather than duplicating routing rules. Keep this pointed at
-// the one generic resolver (getArtifactRoute), not document-specific helpers.
 import {
   getArtifactRoute,
   withOrgSlug,
@@ -11,10 +7,6 @@ import {
 
 export type ParentEntry = { title: string; href: string | null };
 
-/**
- * Populate `map` with child-id → immediate-parent entries for one tree node.
- * Uses `parentId` on each TreeChild to resolve the immediate parent.
- */
 export function addNodeParentEntries(
   node: TreeNode,
   map: Map<string, ParentEntry>,

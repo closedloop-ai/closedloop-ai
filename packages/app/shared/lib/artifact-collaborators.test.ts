@@ -12,6 +12,101 @@ import { readArtifactCollaborators } from "./artifact-collaborators";
 const ARTIFACT_ID = "55555555-5555-4555-8555-555555555551";
 const OTHER_ID = "55555555-5555-4555-8555-555555555552";
 
+describe("readArtifactCollaborators comment counts only", () => {
+  it("asks for the commentCount field and returns the counts (AC-5)", async () => {
+    const get = vi.fn((path: string) => {
+      const params = new URL(path, "https://api.example.test").searchParams;
+      return Promise.resolve({
+        results: params.getAll("artifactIds").map((artifactId) => ({
+          artifactId,
+          artifactType: CollaboratorArtifactType.Branch,
+          commentCount: 3,
+          collaborators: {},
+        })),
+      });
+    });
+    const result = await readArtifactCollaborators(
+      { get },
+      CollaboratorArtifactType.Branch,
+      [ARTIFACT_ID],
+      { commentCountOnly: true }
+    );
+    expect(result?.results[0]?.commentCount).toBe(3);
+    expect(get).toHaveBeenCalledTimes(1);
+    const params = new URL(
+      get.mock.calls[0]?.[0] ?? "",
+      "https://api.example.test"
+    ).searchParams;
+    expect(params.get("fields")).toBe("commentCount");
+  });
+
+  it("falls back to the full read when an older server rejects the field with 400 (AC-5)", async () => {
+    const get = vi.fn((path: string) => {
+      const params = new URL(path, "https://api.example.test").searchParams;
+      if (params.has("fields")) {
+        return Promise.reject(new ApiError("Bad request", 400));
+      }
+      return Promise.resolve(
+        unavailableArtifactCollaboratorBatchResponse(
+          CollaboratorArtifactType.Branch,
+          params.getAll("artifactIds")
+        )
+      );
+    });
+    const result = await readArtifactCollaborators(
+      { get },
+      CollaboratorArtifactType.Branch,
+      [ARTIFACT_ID],
+      { commentCountOnly: true }
+    );
+    expect(result?.results.map((entry) => entry.artifactId)).toEqual([
+      ARTIFACT_ID,
+    ]);
+    expect(get).toHaveBeenCalledTimes(2);
+    const retried = new URL(
+      get.mock.calls[1]?.[0] ?? "",
+      "https://api.example.test"
+    ).searchParams;
+    expect(retried.has("fields")).toBe(false);
+  });
+
+  it("accepts an older server that ignores the field and answers the full payload with 200 (AC-5)", async () => {
+    const get = vi.fn((path: string) =>
+      Promise.resolve(
+        unavailableArtifactCollaboratorBatchResponse(
+          CollaboratorArtifactType.Branch,
+          new URL(path, "https://api.example.test").searchParams.getAll(
+            "artifactIds"
+          )
+        )
+      )
+    );
+    const result = await readArtifactCollaborators(
+      { get },
+      CollaboratorArtifactType.Branch,
+      [ARTIFACT_ID],
+      { commentCountOnly: true }
+    );
+    expect(result?.results.map((entry) => entry.artifactId)).toEqual([
+      ARTIFACT_ID,
+    ]);
+    expect(get).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not retry a non-400 failure of the count read (AC-5)", async () => {
+    const get = vi.fn().mockRejectedValue(new ApiError("Server error", 500));
+    await expect(
+      readArtifactCollaborators(
+        { get },
+        CollaboratorArtifactType.Branch,
+        [ARTIFACT_ID],
+        { commentCountOnly: true }
+      )
+    ).rejects.toThrow("Server error");
+    expect(get).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("readArtifactCollaborators", () => {
   it("splits an oversized ID group without losing either artifact or retrying unrelated failures", async () => {
     const get = vi.fn((path: string) => {

@@ -54,9 +54,6 @@ afterEach(() => {
 
 describe("connect", () => {
   it("sends GitHub to the shared authorize seam instead of re-running the link flow here", async () => {
-    // `/connect/github/link` has been the sole authorize front door since
-    // PLN-1742 M5 and owns the registry sync. Calling `createExternalAccount`
-    // here would be a second copy of that flow that skips the sync.
     const assign = stubLocation();
     const createExternalAccount = vi.fn();
     const { result } = renderActions(fakeUser({ createExternalAccount }));
@@ -78,10 +75,6 @@ describe("connect", () => {
 
     await act(() => result.current.connect(DesktopSignInProvider.Google));
 
-    // Deliberate literal, matching the precedent at
-    // `connect/github/__tests__/github-connect-redirect-client.test.tsx:44-50`:
-    // this is the value that leaves for Clerk, so the assertion has to fail
-    // when CLERK_OAUTH_STRATEGY changes rather than move with it.
     expect(createExternalAccount).toHaveBeenCalledWith(
       expect.objectContaining({ strategy: "oauth_google" })
     );
@@ -104,9 +97,6 @@ describe("connect", () => {
   });
 
   it("refreshes the user when Clerk created the account but returned no consent url", async () => {
-    // Clerk HAS created the account by then, and `createExternalAccount`
-    // returns only the new resource. Without this reload the row still reads
-    // "not connected" and the next Connect adds a SECOND unverified identity.
     stubLocation();
     const reload = vi.fn().mockResolvedValue(undefined);
     const createExternalAccount = vi
@@ -122,8 +112,6 @@ describe("connect", () => {
   });
 
   it("reports an unreconciled state when that post-create refresh also fails", async () => {
-    // The account exists and the panel cannot restate the provider, which is a
-    // different fact from the plain "we could not start the flow" error.
     stubLocation();
     const reload = vi.fn().mockRejectedValue(new Error("offline"));
     const createExternalAccount = vi
@@ -157,8 +145,6 @@ describe("connect", () => {
 
 describe("in-flight latching", () => {
   it("makes exactly one Clerk call when two clicks land in the same tick", async () => {
-    // The latch has to be a ref, not state: React batches the pending update,
-    // so both handlers would read `pending: false` and both would fire.
     stubLocation();
     let release: (() => void) | undefined;
     const createExternalAccount = vi.fn().mockReturnValue(
@@ -216,9 +202,6 @@ describe("in-flight latching", () => {
 
 describe("disconnect", () => {
   it("hands a second select the in-flight promise instead of an instant resolve", async () => {
-    // Disconnect fires on menu select with no confirm step, so a double click
-    // lands two calls in one tick. The second must ride the first destroy(),
-    // not report done while it is still running.
     stubLocation();
     let release: (() => void) | undefined;
     const account = fakeAccount(DesktopSignInProvider.GitHub);
@@ -271,9 +254,6 @@ describe("disconnect", () => {
   });
 
   it("destroys EVERY identity for the provider, not only the one the row shows", async () => {
-    // A row is about a PROVIDER. Acting on just the displayed account leaves
-    // the other identity in place, so the dialog reports a removal the user can
-    // still see on the next render.
     stubLocation();
     const stale = fakeAccount(DesktopSignInProvider.GitHub, "unverified");
     const live = fakeAccount(DesktopSignInProvider.GitHub, "verified");
@@ -286,9 +266,6 @@ describe("disconnect", () => {
   });
 
   it("destroys both of TWO VERIFIED accounts for one provider, and no other provider's", async () => {
-    // The display rule prefers a verified account, so with two of them it
-    // returns the first. A mutation reusing that choice removes one identity,
-    // reports success, and leaves the provider connected.
     stubLocation();
     const first = fakeAccount(DesktopSignInProvider.Google, "verified");
     const second = fakeAccount(DesktopSignInProvider.Google, "verified");
@@ -305,8 +282,6 @@ describe("disconnect", () => {
   });
 
   it("refreshes the user when only SOME of the identities were removed", async () => {
-    // One identity is gone and one is not. Reporting the bare failure would
-    // leave the row asserting an account that no longer exists.
     stubLocation();
     const removed = fakeAccount(DesktopSignInProvider.Google, "verified");
     const kept = fakeAccount(DesktopSignInProvider.Google, "verified");
@@ -342,9 +317,6 @@ describe("disconnect", () => {
   });
 
   it("resolves after recording the error on the row, never rejecting into the menu", async () => {
-    // The caller is a menu `onSelect`, which nothing awaits. A rejection here
-    // would be an unhandled promise; the row's error state is the only place
-    // the refusal can land.
     stubLocation();
     const account = fakeAccount(DesktopSignInProvider.GitHub);
     account.destroy.mockRejectedValue({
@@ -393,9 +365,6 @@ describe("retry", () => {
   });
 
   it("refuses an unsupported provider WITHOUT destroying its account", async () => {
-    // The blocker this guard exists for: destroy-then-validate deleted a
-    // sign-in identity the panel has no strategy to re-create, then reported
-    // "can't be changed from here" about an account that was already gone.
     stubLocation();
     const account = fakeAccount("gitlab");
     const createExternalAccount = vi.fn();
@@ -411,8 +380,6 @@ describe("retry", () => {
   });
 
   it("refreshes the user when the re-create fails after the destroy succeeded", async () => {
-    // The account is gone at that point, so leaving the stale user in place
-    // would keep the row asserting an identity that no longer exists.
     stubLocation();
     const account = fakeAccount(DesktopSignInProvider.Google);
     const reload = vi.fn().mockResolvedValue(undefined);
@@ -433,9 +400,6 @@ describe("retry", () => {
   });
 
   it("reports an unreconciled state when the post-destroy reload also fails", async () => {
-    // Destroy succeeded, re-create failed, refresh failed: the panel cannot say
-    // what this provider's state is, and a bare "that failed" would imply the
-    // account survived.
     stubLocation();
     const account = fakeAccount(DesktopSignInProvider.Google, "unverified");
     const reload = vi.fn().mockRejectedValue(new Error("offline"));
@@ -454,10 +418,6 @@ describe("retry", () => {
   });
 
   it("destroys a stale Google account before creating a fresh one", async () => {
-    // Clerk will not verify an existing unverified account retroactively, so
-    // recreating without destroying leaves the stale one in place forever.
-    // The ORDER is the contract, so it is asserted: call counts alone stay
-    // green if the two awaits are swapped or run through Promise.all.
     const assign = stubLocation();
     const order: string[] = [];
     const account = fakeAccount(DesktopSignInProvider.Google);
@@ -484,9 +444,6 @@ describe("retry", () => {
   });
 
   it("clears every stale identity for the provider before creating a fresh one", async () => {
-    // Leaving a duplicate behind keeps the row reading "not finished" after a
-    // retry that did complete, because the derivation still sees an unverified
-    // account for the provider.
     const assign = stubLocation();
     const first = fakeAccount(DesktopSignInProvider.Google, "unverified");
     const second = fakeAccount(DesktopSignInProvider.Google, "unverified");
@@ -500,10 +457,6 @@ describe("retry", () => {
   });
 
   it("refuses a provider whose name collides with an Object prototype member", async () => {
-    // `"constructor" in CLERK_OAUTH_STRATEGY` is TRUE. If the strategy lookup
-    // used `in` rather than `Object.hasOwn`, this would hand Clerk the Object
-    // constructor as a sign-in strategy. `"gitlab"` cannot catch that — it is
-    // absent under either form.
     stubLocation();
     const createExternalAccount = vi.fn();
     const { result } = renderActions(fakeUser({ createExternalAccount }));

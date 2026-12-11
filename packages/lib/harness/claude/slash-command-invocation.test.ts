@@ -1,10 +1,3 @@
-/**
- * ISS-4767: unit tests for the shared slash-command block recognizer — the one
- * reading of `<command-name>/<command-message>/<command-args>` that both the
- * desktop DB importer (via `parse-claude`'s `slashCommands` metadata) and the
- * cloud session-detail trace chip run, so the two cannot drift.
- */
-
 import { describe, expect, it } from "vitest";
 import {
   findSlashCommandInvocations,
@@ -12,7 +5,6 @@ import {
   normalizeSlashCommandName,
 } from "./slash-command-invocation";
 
-/** The verbatim `/resume` turn text captured on session SES-73062. */
 const RESUME_INVOCATION =
   "<command-name>/resume</command-name>\n            <command-message>resume</command-message>\n            <command-args></command-args>";
 
@@ -88,27 +80,18 @@ describe("findSlashCommandInvocations", () => {
     ).toEqual([]);
   });
 
-  // ISS-4767 extraction parity: the regex this recognizer replaced
-  // (`/<command-name>([^<]+)<\/command-name>/g`) matched a whitespace-only body
-  // and normalized it to a meaningless `"/"` command. That entry is KEPT, so the
-  // recognizer changes no persisted value and no ARRAY POSITION — `slashCommands`
-  // indices are fed to `commandUserTurnId` and persisted as anchor values, so
-  // dropping one would renumber every later userTurnId-less command.
   it("keeps a whitespace-only command name, matching the replaced scan", () => {
     expect(
       findSlashCommandInvocations("<command-name>   </command-name>")
     ).toEqual([{ name: "/", message: null, args: null, start: 0, end: 32 }]);
   });
 
-  // Empty is not whitespace: the old `[^<]+` needed at least one character, so a
-  // truly empty tag produced no entry and must still produce none.
   it("emits nothing for a genuinely empty command name", () => {
     expect(
       findSlashCommandInvocations("<command-name></command-name>")
     ).toEqual([]);
   });
 
-  // The degenerate entry exists for positional parity, not for display.
   it("marks a bare-slash invocation as unnamed for renderers", () => {
     const [blank] = findSlashCommandInvocations(
       "<command-name> </command-name>"
@@ -121,8 +104,6 @@ describe("findSlashCommandInvocations", () => {
     expect(isNamedSlashCommandInvocation(named)).toBe(true);
   });
 
-  // Everything the harness DOES emit keeps the old scan's count and order, so
-  // already-imported sessions need no re-derivation.
   it("matches the replaced scan's count and order on realistic transcripts", () => {
     const text = `${RESUME_INVOCATION}\nthen later\n<command-name>clear</command-name>\n<command-args>--all</command-args>`;
     const legacy = [...text.matchAll(/<command-name>([^<]+)<\/command-name>/g)]
@@ -134,10 +115,6 @@ describe("findSlashCommandInvocations", () => {
     );
   });
 
-  // whitlockk (#4248): the renderer only ever sees `NormalizedMessage.text` after
-  // the 4,096-byte cap, and that cut can land inside the run's last field. The
-  // orphaned tail must stay part of the SAME invocation — otherwise the caller's
-  // generic unterminated-tag folding renders one command as two chips.
   it("absorbs a trailing command field whose closer truncation removed", () => {
     const text =
       "<command-name>/review</command-name>\n<command-args>--fix packages/ap";
@@ -161,8 +138,6 @@ describe("findSlashCommandInvocations", () => {
     expect(invocation.end).toBe(text.length);
   });
 
-  // A repeated tag starts the NEXT invocation; truncation must not smuggle a
-  // second command's field into the first one's block.
   it("does not absorb a trailing field the run already carries", () => {
     const text =
       "<command-name>/review</command-name>\n<command-args>--fix</command-args>\n<command-args>--all";
@@ -172,8 +147,6 @@ describe("findSlashCommandInvocations", () => {
     expect(invocation.end).toBe(text.indexOf("</command-args>") + 15);
   });
 
-  // A half-read command name would name a command the user may not have typed,
-  // so it stays generic harness noise rather than becoming a confident chip.
   it("does not turn a truncated command-name into an invocation", () => {
     expect(findSlashCommandInvocations("<command-name>/rev")).toEqual([]);
   });

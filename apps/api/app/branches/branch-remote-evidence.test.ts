@@ -82,10 +82,6 @@ describe("getOwnedCurrentPullRequestDetail", () => {
     ).toBeNull();
   });
 
-  // FEA-2732 / PRD-510: a desktop-produced branch and PR in a non-App repo both
-  // carry no installation-repo id, and `null === null` is the match that pairs
-  // them. An over-eager null guard on either side silently unpairs every
-  // desktop non-App branch from its own PR.
   it("matches a desktop non-App branch and PR that both carry no repository id", () => {
     const desktopDetail = detail({ repositoryId: null });
     expect(
@@ -149,13 +145,6 @@ describe("getOwnedCurrentPullRequestDetail", () => {
     ).toBe(listed);
   });
 
-  // Several entries CAN qualify at once: `@@index([branchArtifactId,
-  // isCurrent])` is not unique, and `@@unique([repositoryId, number])` only
-  // separates them by number. The case above already pins precedence BETWEEN
-  // the two sources. What nothing pinned is the order WITHIN
-  // `pullRequestDetails`: reversing that array alone changes which PR a branch
-  // reports and every other case stays green. This pins first-match there, and
-  // claims nothing about which qualifying row the select delivers first.
   it("takes the first qualifying entry when several pullRequestDetails match", () => {
     const first = detail({ id: "detail-first" });
     const second = detail({ id: "detail-second" });

@@ -4,12 +4,13 @@ import {
   collectAggregatedCsvExportRows,
 } from "./csv-export";
 import type { SessionUsageInput } from "./records";
-import { buildUsageSummaryWhere } from "./usage-summary-where";
+import { compileSessionSummaryCohorts } from "./session-summary-cohort";
+import { readSessionSummaryCohortIds } from "./session-summary-sql";
 
 export async function findAgentSessionExportRows(
   input: SessionUsageInput
 ): Promise<{ rows: AgentSessionCsvExportRow[]; orgSlug: string | null }> {
-  const where = await buildUsageSummaryWhere(input);
+  const { cohort } = await compileSessionSummaryCohorts(input);
 
   const [organization, rows] = await Promise.all([
     withDb((db) =>
@@ -18,7 +19,9 @@ export async function findAgentSessionExportRows(
         select: { slug: true },
       })
     ),
-    collectAggregatedCsvExportRows(where),
+    readSessionSummaryCohortIds(cohort).then((sessionIds) =>
+      collectAggregatedCsvExportRows(input.organizationId, sessionIds)
+    ),
   ]);
 
   return { rows, orgSlug: organization?.slug ?? null };

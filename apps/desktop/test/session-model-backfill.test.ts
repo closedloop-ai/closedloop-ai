@@ -1,22 +1,3 @@
-/**
- * @file session-model-backfill.test.ts
- * @description ISS-4649 finding 8 — the null-`sessions.model` backfill must pick
- * the latest token record by TIMESTAMP, not by position.
- *
- * The regression these guard: both subagent folds (`foldCodexDescendants` and
- * `foldOpencodeSubagents`) APPEND a folded child's `tokenSeries` after the root's
- * own, in child-enumeration order — OpenCode enumerates sessions
- * `time_updated DESC`, so the LAST element of a folded root's series is routinely
- * the OLDEST record. Reading `tokenSeries.at(-1)` therefore backfilled a
- * multi-model session with whichever child happened to be folded last.
- *
- * Plus the three constraints on WHICH records may be selected at all, and the
- * repair of rows the old heuristic already mis-filled — see the review threads on
- * PR #4286: the aggregate vocabulary (`codex-auto-review` is in `tokenSeries` but
- * deliberately not in `tokensByModel`), parent-vs-subagent provenance, and
- * "no chronology ⇒ unknown" rather than an arbitrary pick.
- */
-
 import assert from "node:assert/strict";
 import { createNormalizedSession } from "@repo/lib/harness/types";
 import { test } from "vitest";
@@ -72,8 +53,6 @@ function recordingTx(): {
 }
 
 test("latestTokenRecordModel picks by timestamp, not position", () => {
-  // A folded root: the root's own newest turn first, then a child's OLDER turns
-  // appended by the fold. `.at(-1)` would answer "child-model".
   const series = [
     record("2026-01-02T00:00:00.000Z", "root-model"),
     record("2026-01-01T00:00:00.000Z", "child-model"),
@@ -109,9 +88,6 @@ test("latestTokenRecordModel ignores records with a blank or whitespace model", 
 });
 
 test("latestTokenRecordModel skips a series model the aggregate does not vouch for", () => {
-  // parse-codex.ts remaps `codex-auto-review` out of tokensByModel because it is
-  // a reviewer label, not a model — but leaves it in tokenSeries. Selecting it
-  // would walk straight back into the bug FEA-1459 Fix 9 closed.
   const series = [
     record("2026-01-01T00:00:00.000Z", "gpt-5-codex"),
     record("2026-01-09T00:00:00.000Z", "codex-auto-review"),
@@ -123,9 +99,6 @@ test("latestTokenRecordModel skips a series model the aggregate does not vouch f
 });
 
 test("latestTokenRecordModel prefers the parent's own round trips over a folded subagent's", () => {
-  // The multi-key case is frequently entered BECAUSE of the fold
-  // (mergeTokensByModel merges the child's aggregate into the root), so without
-  // this the child both causes the branch and answers it.
   const series = [
     record("2026-01-01T00:00:00.000Z", "root-model"),
     record("2026-01-05T00:00:00.000Z", "child-model", "subagent-1"),
@@ -156,8 +129,6 @@ test("latestTokenRecordModel returns the single distinct model without needing a
 });
 
 test("latestTokenRecordModel returns null when several models have no parseable chronology", () => {
-  // Both "the last one positionally" and "the first aggregate key" are arbitrary
-  // here, and an arbitrary pick would be persisted and then made sticky.
   const series = [record("not-a-date", "older"), record("also-bad", "newer")];
   assert.equal(
     latestTokenRecordModel(series, aggregate("older", "newer")),
@@ -228,8 +199,6 @@ test("backfillSessionModel never writes the codex-auto-review reviewer label", a
   const tx = recordingTx();
   const session = createNormalizedSession({
     sessionId: "codex-root",
-    // buildTokensByModel remapped the reviewer label's tokens onto the real
-    // models, so it is absent here — but it is still in the series.
     tokensByModel: { "gpt-5-codex": COUNTS, "gpt-5": COUNTS },
   });
   await backfillSessionModel(
@@ -274,12 +243,9 @@ test("backfillSessionModel leaves a multi-model session unknown when no timestam
     [record("not-a-date", "key-a"), record("also-bad", "key-b")],
     "2026-01-02T01:00:00.000Z"
   );
-  // The clear statement is scoped so it only ever touches a previously-derived
-  // value; a NULL row stays NULL and its sync watermark is not bumped.
   assert.equal(tx.calls.length, 1);
   assert.match(tx.calls[0].sql, CLEAR_MODEL_SQL);
   assert.match(tx.calls[0].sql, CLEAR_KEY_PLACEHOLDERS_SQL);
-  // Aggregate keys and series models coincide here, so the repair set is both.
   assert.deepEqual(tx.calls[0].params.slice(2), ["key-a", "key-b"]);
 });
 
@@ -308,9 +274,6 @@ test("backfillSessionModel repairs a row the old positional heuristic mis-filled
     ],
     "2026-01-02T01:00:00.000Z"
   );
-  // Without this the stored "child-model" would survive: the session upsert
-  // writes `model = COALESCE(model, $2)` with a null $2, and `AND model IS NULL`
-  // alone would skip the row on every re-import and every rebuild.
   const { sql, params } = tx.calls[0];
   assert.match(sql, REPAIR_PREDICATE_SQL);
   assert.equal(params[0], "root-model");
@@ -329,9 +292,6 @@ test("backfillSessionModel can repair a stored codex-auto-review label", async (
   ];
   await backfillSessionModel(tx, session, series, "2026-01-09T01:00:00.000Z");
 
-  // The old code read tokenSeries.at(-1)?.model directly, so it could persist
-  // the reviewer label — which is NOT a tokensByModel key. Keying the repair on
-  // the aggregate alone would leave exactly those rows stuck forever.
   const { params } = tx.calls[0];
   assert.equal(params[0], "gpt-5-codex");
   assert.ok(params.slice(3).includes("codex-auto-review"));
@@ -368,8 +328,6 @@ test("backfillSessionModel will not overwrite a model outside the session's aggr
     ],
     "2026-01-02T01:00:00.000Z"
   );
-  // The IN-list is exactly the aggregate keys, so a stored value this derivation
-  // did not produce is never a repair target.
   assert.deepEqual(tx.calls[0].params.slice(3), ["key-a", "key-b"]);
 });
 

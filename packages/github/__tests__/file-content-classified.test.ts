@@ -18,8 +18,6 @@ import {
   octokit,
 } from "./file-content-fixtures";
 
-// GitHub wraps base64 content at fixed line lengths, so the decoder must treat
-// the wrapping whitespace as absent rather than as data.
 const WRAPPED_TEXT = "wrapped base64 text";
 
 describe("getClassifiedBoundedFileContentAtRef", () => {

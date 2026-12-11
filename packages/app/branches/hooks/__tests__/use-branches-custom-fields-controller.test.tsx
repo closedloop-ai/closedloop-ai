@@ -14,11 +14,6 @@ import { type BranchRow, BranchRowStatus } from "../../lib/branch-row";
 import { branchRowQueryKeys } from "../branch-query-keys";
 import { useBranchesCustomFieldsController } from "../use-branches-custom-fields-controller";
 
-/**
- * ISS-12663 — the Branches list reads and writes custom fields through the
- * shared list controller, addressed by each row's Branch ARTIFACT.
- */
-
 const mocks = vi.hoisted(() => ({
   createField: vi.fn(),
   updateField: vi.fn(),
@@ -129,9 +124,6 @@ describe("useBranchesCustomFieldsController", () => {
     });
     expect(invalidate).toHaveBeenCalledWith({
       queryKey: branchRowQueryKeys.lists,
-    });
-    expect(invalidate).toHaveBeenCalledWith({
-      queryKey: branchRowQueryKeys.pageData,
     });
   });
 

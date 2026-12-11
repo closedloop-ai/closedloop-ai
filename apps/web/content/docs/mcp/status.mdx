@@ -1,63 +1,133 @@
 ---
-title: Integration Status
-description: 'Check the connection status of the GitHub, Google, and Linear integrations'
+title: Connection and Integration Status
+description: 'Check that the MCP connection works and whether GitHub, Linear, and Google are connected'
 ---
 
 ## Overview
 
-These read-only tools report whether an external integration is connected for the organization. Use them to confirm an integration is ready before invoking dependent workflows (for example, checking GitHub connectivity before creating a branch artifact).
+These tools take no parameters. `ping` checks that your client can reach the server. The three status tools report whether your organization has connected GitHub, Linear, or Google. They only read status; connecting or disconnecting an integration is done in the Closedloop app.
 
-Each tool returns the raw integration status payload from the corresponding `/integrations/*` endpoint.
+| Tool | Scope | Purpose |
+|------|-------|---------|
+| `ping` | none | Connectivity check |
+| `get-github-status` | `read` | GitHub integration status |
+| `get-linear-status` | `read` | Linear integration status |
+| `get-google-status` | `read` | Google integration status |
 
-<Callout>
-  Like every Closedloop MCP tool, these run against the org resolved from your authenticated connection — complete the OAuth flow with your `sk_live_...` API key first (see the [MCP Server Overview](./introduction#connecting-an-ai-agent)). They take no arguments and report status for that org only.
-</Callout>
+`ping` is offered to every authenticated session, whatever its scopes. The status tools need `read`.
+
+The status tools return JSON text. A failure comes back as a tool result with `isError: true` whose text carries a title, a description, any remediation steps, and the error `code`, `message`, and `timestamp` when the API supplied them.
 
 ---
 
-## GitHub Status
+## Ping
+
+**Tool**: `ping`
+**Scope**: none
+**Underlying API**: none. The MCP server answers without calling the API.
+
+### Returns
+
+The text `pong`.
+
+### Example
+
+```
+ping()
+```
+
+---
+
+## Get GitHub Status
 
 **Tool**: `get-github-status`
+**Scope**: `read`
 **Underlying API**: `GET /integrations/github`
+
+### Returns
+
+The API's response, unshaped. When the GitHub App is installed, `connected` is `true` and `installation` describes it:
+
+```json
+{
+  "connected": true,
+  "installation": {
+    "id": "e3b0c442-98fc-4c14-9afb-f4c8996fb924",
+    "installationId": "51234567",
+    "accountLogin": "acme",
+    "accountType": "Organization",
+    "status": "ACTIVE",
+    "repositorySelection": "selected",
+    "repositoryCount": 12,
+    "claimedAt": "2026-04-02T12:00:00.000Z",
+    "createdAt": "2026-04-02T11:58:00.000Z"
+  },
+  "githubDataConnection": {
+    "connected": true,
+    "sources": ["github_app"],
+    "oauthRequiredReasons": []
+  }
+}
+```
+
+When it is not, the response is `connected: false` with no `installation`.
+
+- `installation.status` is `PENDING_CLAIM`, `ACTIVE`, `SUSPENDED`, or `UNINSTALLED`.
+- `githubDataConnection` is optional. It reports whether GitHub data can be read at all, which can be true through a user's GitHub OAuth grant even without the App. `sources` lists `github_app` and/or `user_oauth`. `oauthRequiredReasons` lists why a GitHub sign-in may still be needed: `no_app_installation`, `no_user_grant`, `credential_expired`, `credential_revoked`, `credential_insufficient_scope`, or `reconsent_required`. When the field is absent, rely on `connected`.
+
+### Example
 
 ```
 get-github-status()
 ```
 
-Reports the GitHub integration connection status for the organization.
-
 ---
 
-## Google Status
-
-**Tool**: `get-google-status`
-**Underlying API**: `GET /integrations/google`
-
-```
-get-google-status()
-```
-
-Reports the Google integration connection status for the organization.
-
----
-
-## Linear Status
+## Get Linear Status
 
 **Tool**: `get-linear-status`
+**Scope**: `read`
 **Underlying API**: `GET /integrations/linear`
+
+### Returns
+
+The API's response, unshaped:
+
+```json
+{
+  "connected": true,
+  "organizationName": "Acme",
+  "defaultTeamId": "lin_team_123",
+  "teams": [{ "id": "lin_team_123", "name": "Platform", "key": "PLT" }]
+}
+```
+
+Only `connected` is always present. `organizationName`, `defaultTeamId`, and `teams` are optional.
+
+### Example
 
 ```
 get-linear-status()
 ```
 
-Reports the Linear integration connection status for the organization.
-
 ---
 
-## Example
+## Get Google Status
+
+**Tool**: `get-google-status`
+**Scope**: `read`
+**Underlying API**: `GET /integrations/google`
+
+### Returns
+
+```json
+{ "connected": true, "email": "dana@example.com" }
+```
+
+When Google is not connected, the response is `{ "connected": false, "email": null }`. `email` can also be `null` when connected.
+
+### Example
 
 ```
-# Confirm GitHub is connected before creating a branch artifact
-get-github-status()
-  → if connected, proceed to create_branch_artifact(...)
+get-google-status()
 ```

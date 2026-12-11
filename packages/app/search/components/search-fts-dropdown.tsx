@@ -13,14 +13,6 @@ import {
 } from "../lib/search-display";
 import { SnippetHighlight } from "./snippet-highlight";
 
-/**
- * FEA-3873 prefix-mode FTS suggestion dropdown for the sidebar search box,  * extracted from `search-typeahead.tsx` so the intellisense surface and the
- * free-text-suggestion surface each own one file. Renders ranked cross-entity
- * hits (type chip + highlighted snippet + deep link) as the ARIA listbox popup
- * attached to the combobox input; interactivity stays on that input via
- * `aria-activedescendant`.
- */
-
 type SearchFtsDropdownProps = {
   suggestions: OfferedSearchHit[];
   isLoading: boolean;
@@ -40,8 +32,6 @@ export function SearchFtsDropdown({
   optionId,
   onSelectHit,
 }: SearchFtsDropdownProps) {
-  // Chrome only. The owning `SearchTypeahead` positions the popup layer around
-  // this (ISS-8777), so the placement lives in one file instead of two.
   return (
     <div className="flex min-h-0 flex-col overflow-hidden rounded-md border border-border bg-popover shadow-md">
       {isLoading && suggestions.length === 0 ? (
@@ -68,9 +58,6 @@ export function SearchFtsDropdown({
           aria-label="Search suggestions"
           className="max-h-80 min-h-0 overflow-auto py-1"
           id={listboxId}
-          // The owning input carries role="combobox" + aria-controls to this id;
-          // interactivity stays on that input via aria-activedescendant, so this
-          // ARIA listbox popup is intentional.
           // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: intentional ARIA combobox listbox popup, see note above.
           role="listbox"
         >
@@ -121,10 +108,6 @@ function FtsItem({
     </>
   );
 
-  // A hit missing the route fields it needs (a document without its slug/subtype,
-  // a project without its team) yields a null route and renders as a plain,
-  // non-link row so a click never lands on a 404 — mirrors UnifiedSearchResults
-  // and the Enter-to-navigate gate in SearchTypeahead.
   const route = searchHitOrgRelativeRoute(hit);
   const content =
     route === null ? (

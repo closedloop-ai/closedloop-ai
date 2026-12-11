@@ -3,11 +3,6 @@ import { DocumentStatus } from "@repo/api/src/types/document";
 import { ArtifactRefRelation } from "@repo/api/src/types/session-artifact-link";
 import { ArtifactType, withDb } from "@repo/database";
 
-/**
- * Seeders for the DB-backed Related Sessions suites. Every write goes through
- * `withDb`, so inside `autoRollbackTransaction` it joins the ambient
- * transaction and rolls back with it.
- */
 export function createDocumentArtifact(
   organizationId: string,
   name: string

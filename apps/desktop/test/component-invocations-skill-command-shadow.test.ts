@@ -71,11 +71,6 @@ describe("ISS-4775 skill/command shadow suppression", () => {
     );
   });
 
-  // whitlockk (PR #4193): a legacy `Skill` tool_use carries normalizedName "Skill"
-  // (the tool identity) with the invoked skill in `skillName`. With no
-  // `session.skills` entry, suppression must still key off `skillName` so the
-  // phantom `/review` command is dropped — keying off normalizedName would add
-  // "Skill" to the set and leave the phantom.
   test("tool-use-only legacy Skill (normalizedName 'Skill') still suppresses its phantom command", () => {
     assert.deepEqual(
       commandKeys("legacy-skill-tool-use-only", {
@@ -96,10 +91,6 @@ describe("ISS-4775 skill/command shadow suppression", () => {
     );
   });
 
-  // codex / closedloop-ai-stage (PR #4193): a `/foo` that resolved against a
-  // real `.claude/commands/foo.md` (carrying a definitionSnapshot) is a genuine
-  // command even when a same-named skill was also invoked; suppression must not
-  // drop it, or the session's Command count loses a correct row.
   test("a resolved command sharing a skill's bare name still emits", () => {
     assert.deepEqual(
       commandKeys("resolved-command-name-collision", {
@@ -132,11 +123,6 @@ describe("ISS-4775 skill/command shadow suppression", () => {
   });
 });
 
-// ISS-4810 (closedloop-ai-stage, PR #4193): suppression must pair each slash
-// invocation to its OWN Skill tool_use, not drop every same-named command in the
-// session. Three `/foo` user turns against two `foo` Skill invocations must
-// leave ONE Command row, or the components view undercounts against the very
-// turns it derives from.
 describe("ISS-4810 per-occurrence skill/command shadow correlation", () => {
   const FIRST = "2026-07-22T17:00:01.000Z";
   const ESCAPED = "2026-07-22T17:00:02.000Z";
@@ -191,8 +177,6 @@ describe("ISS-4810 per-occurrence skill/command shadow correlation", () => {
         candidate.componentKind === AgentComponentInvocationKind.Command
     );
     assert.equal(survivors.length, 1);
-    // The escaped turn is the one with no Skill invocation between it and the
-    // next slash turn — pairing is by occurrence, not by array position.
     assert.equal(survivors[0]?.invokedAt, ESCAPED);
     assert.equal(
       candidates.filter(
@@ -204,9 +188,6 @@ describe("ISS-4810 per-occurrence skill/command shadow correlation", () => {
   });
 
   test("a skills entry and its legacy Skill tool_use count as ONE occurrence", () => {
-    // Both lists describe the same invocation and dedupe to a single Skill
-    // candidate, so they must claim a single slash invocation — counting the raw
-    // lists would suppress both `/foo` turns.
     assert.deepEqual(
       commandKeys("skill-and-tool-use-same-invocation", {
         messages: [
@@ -231,18 +212,10 @@ describe("ISS-4810 per-occurrence skill/command shadow correlation", () => {
     );
   });
 
-  // whitlockk-adjacent review threads (chatgpt-codex-connector + closedloop-ai-stage,
-  // PR #4255): the `earliestUnclaimed` fallback existed for occurrences with NO
-  // timestamp, but as written it also fired for a fully-positioned Skill that
-  // strictly PRECEDES every unclaimed slash turn — claiming a command forward in
-  // time and deleting the exact user turn ISS-4810 exists to preserve.
   test("a Skill invocation that precedes the slash turn does NOT claim it", () => {
     assert.deepEqual(
       commandKeys("skill-before-escaped-slash", {
         messages: [{ role: "human", timestamp: SECOND, text: "/foo" }],
-        // The model fired `foo` autonomously FIRST; the user then typed `/foo`
-        // and escaped before the Skill tool could fire. Two independent facts,
-        // so the Command row must stand.
         slashCommands: [{ name: "/foo", timestamp: SECOND }],
         skills: [
           { name: "foo", timestamp: FIRST, providerToolUseId: "toolu_foo_pre" },
@@ -253,7 +226,6 @@ describe("ISS-4810 per-occurrence skill/command shadow correlation", () => {
   });
 
   test("a Skill invocation still claims the slash turn that precedes it", () => {
-    // The guard above must not break the ordinary case it is bounding.
     assert.deepEqual(
       commandKeys("skill-after-slash", {
         messages: [{ role: "human", timestamp: FIRST, text: "/foo" }],
@@ -270,9 +242,6 @@ describe("ISS-4810 per-occurrence skill/command shadow correlation", () => {
     );
   });
 
-  // chatgpt-codex-connector (PR #4255): slash invocations are attributed to the
-  // MAIN agent, so a subagent independently invoking `foo` is not evidence about
-  // the user's `/foo` turn and must not claim it.
   test("a SUBAGENT's skill invocation does not claim the main agent's slash turn", () => {
     assert.deepEqual(
       commandKeys("subagent-skill-vs-main-slash", {

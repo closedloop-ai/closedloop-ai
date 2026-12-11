@@ -6,70 +6,37 @@ import { useFeatureFlagEnabledOptional } from "@repo/app/shared/feature-flags/us
 import { ActorTurnSide } from "@repo/app/shared/lib/actor-color-domain";
 import { BRANCH_DETAIL_METRIC_HONESTY_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
 import { formatDurationMs } from "@repo/app/shared/lib/format-duration-ms";
+import { computeBurstSpans } from "@repo/app/shared/lib/sessions-timeline/burst-spans";
+import { formatCompactDurationMs } from "@repo/app/shared/lib/sessions-timeline/format-compact-duration-ms";
+import {
+  actorForSession,
+  buildActorColorDomain,
+  deriveActorsFromSessions,
+  type TimelineActorColorDomain,
+} from "@repo/app/shared/lib/sessions-timeline/timeline-actor-domain";
+import {
+  fractionOf,
+  type TimeRange,
+  timeRange,
+} from "@repo/app/shared/lib/sessions-timeline/timeline-range";
 import { EmptyState } from "@repo/design-system/components/ui/empty-state";
 import { Skeleton } from "@repo/design-system/components/ui/skeleton";
 import { cn } from "@repo/design-system/lib/utils";
 import { Link } from "@repo/navigation/link";
 import { RotateCwIcon, ShieldCheckIcon, SparklesIcon } from "lucide-react";
 import { memo, useMemo } from "react";
-import {
-  actorForSession,
-  type BranchActorColorDomain,
-  buildActorColorDomain,
-  deriveActorsFromSessions,
-} from "../lib/branch-actor-domain";
-import { computeBurstSpans } from "../lib/branch-burst-spans";
-import {
-  fractionOf,
-  type TimeRange,
-  timeRange,
-} from "../lib/branch-timeline-range";
-import { formatBranchDurationMs } from "../lib/format-branch-duration-ms";
 
-/**
- * Actor Gantt swimlane (Epic E / E4) — the design handoff's `BQLanes`. One lane
- * per linked session (ordered by start), tinted with the shared E0 actor color so
- * lanes match the E1 timeline. Active bursts (the complement of idle spans within
- * each session window, via `branch-burst-spans`) render as solid segments along
- * the shared axis; inter-burst idle is IMPLICIT (no idle/gap elements — V2). CI
- * and resumed badges read the contract's `sessionstart.actor` flags directly
- * (`ci` / `isResumed`), falling back to `harness === "ci"` and idle→active
- * transitions. An optional `activeTimestamp` draws a playhead line across lanes;
- * clicking a burst scrubs the trace via `onScrubTimestamp`.
- *
- * Positioning uses the shared page `range` (the E1 timeline span) when provided,
- * so the playhead and bursts line up horizontally with the timeline, playhead
- * scrubber, and event-dot rail above. Without it, the lanes fall back to a
- * standalone axis derived from their own session/burst extents.
- */
 export type BranchPrSessionSwimlaneProps = {
   detail: BranchPageDetail;
-  /** Inject the parent's shared domain so lane colors match E1; else derived. */
-  actorDomain?: BranchActorColorDomain;
-  /** Shared axis (from E1) so lanes align with the bars; else derived internally. */
+  actorDomain?: TimelineActorColorDomain;
   range?: TimeRange | null;
   activeTimestamp?: string | null;
   onScrubTimestamp?: (t: string) => void;
-  /**
-   * FEA-4257: build the org-relative session-detail href for a lane's session so
-   * the lane identity navigates to that session (the branch→session seam).
-   * Receives the lane's `sessionId` (the session artifact id — the same value
-   * the Sessions table's `getSessionHref` keys on). The web and desktop shells
-   * inject their own path shape. Omitted → the lane label stays plain text; the
-   * burst segments remain scrub-only regardless, so the timeline scrub is never
-   * broken.
-   */
   getSessionHref?: (sessionId: string) => string;
   isLoading?: boolean;
   className?: string;
 };
 
-/**
- * A burst with its ISO endpoints pre-parsed to epoch ms once (in the memoized
- * `buildLanes`), so the per-scrub render path positions segments with plain
- * arithmetic instead of re-`Date.parse`-ing every burst on every playhead move
- * (PLN-1148 Phase 4).
- */
 type LaneBurst = {
   startT: string;
   endT: string;
@@ -92,7 +59,7 @@ type SwimlaneLane = {
 
 function buildLanes(
   detail: BranchPageDetail,
-  domain: BranchActorColorDomain
+  domain: TimelineActorColorDomain
 ): { lanes: SwimlaneLane[]; axis: TimeRange | null } {
   const actorBySession = new Map<string, string | null>();
   const startActorBySession = new Map<
@@ -182,8 +149,6 @@ export const BranchPrSessionSwimlane = memo(function BranchPrSessionSwimlane({
     () => buildLanes(detail, domain),
     [detail, domain]
   );
-  // Prefer the shared page range so lanes align with the E1 timeline/playhead;
-  // fall back to the standalone session/burst extent when it isn't supplied.
   const axis = range ?? internalAxis;
 
   if (isLoading) {
@@ -234,22 +199,12 @@ function SwimlaneRow({
   axis: TimeRange | null;
   playheadPercent: number | null;
   onScrubTimestamp?: (t: string) => void;
-  /** FEA-4257: org-relative session-detail href for this lane, or null (non-link). */
   sessionHref?: string | null;
 }) {
-  // ISS-6958 (ISS-4779 closed-by-default): one duration treatment for the whole
-  // Branch detail screen, so a long-running lane does not read in raw minutes
-  // beside a headline card that scales.
   const honest = useFeatureFlagEnabledOptional(
     BRANCH_DETAIL_METRIC_HONESTY_FEATURE_FLAG_KEY
   );
-  const format = honest ? formatBranchDurationMs : formatDurationMs;
-  // The lane's static content (its extent band + active-burst buttons) depends
-  // only on the lane and the shared axis — never on the playhead. Memoize it so
-  // a scrub, which changes only `playheadPercent`, reuses these elements and
-  // React updates just the playhead line instead of rebuilding every burst
-  // button on every pointer move (PLN-1148 Phase 4). Positions read the burst's
-  // pre-parsed ms, so there's no `Date.parse` on this path.
+  const format = honest ? formatCompactDurationMs : formatDurationMs;
   const track = useMemo(() => {
     const first = lane.bursts[0];
     const last = lane.bursts.at(-1);
@@ -296,14 +251,6 @@ function SwimlaneRow({
     );
   }, [lane, axis, onScrubTimestamp, format]);
 
-  // FEA-4257: the whole identity cluster — the actor icon, the actor name, and
-  // the session sub-label — is the single navigation target, so the hit area is
-  // the whole labelled unit (not one 12px word) and the link's accessible name
-  // is exactly its visible text ("<name> <sub>"), with no `aria-label` to drift
-  // from what's shown (a link named after text it doesn't contain is a
-  // label-in-name failure). The CI tag and the "resumed" pill are lane metadata,
-  // not identity, so they sit outside the link. No href → a plain, non-link
-  // cluster.
   const identity = (
     <>
       <span

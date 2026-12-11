@@ -1,28 +1,3 @@
-/**
- * ISS-6675 — every committed catalog entry points at a file that is really there.
- *
- * `component-catalog.ts` is the second-highest-churn file in the repo, and its
- * churn is overwhelmingly resyncs after components move or are deleted
- * (`63796383d`, `2a1c00892`). `validate:catalog` runs in CI, but it never touches
- * the filesystem for `sourcePath`: it diffs the committed file against a
- * regenerated one and then runs every title check against the REGENERATED
- * entries. A stale `sourcePath` therefore survives as long as the generator
- * would emit the same stale value — which, for the `appComponentSurfaces`
- * hand-maintained list, is exactly what happens when a component is moved.
- *
- * So this stats the files, and it stats the entry's OWN path rather than
- * globbing for something that looks like it — a glob finds a same-named sibling
- * and reports the catalog true when it is pointing somewhere else. Two further
- * traps this deliberately closes:
- *
- *  - `existsSync` is case-INSENSITIVE on macOS (APFS) while CI runs on Linux, so
- *    a wrong-case `sourcePath` passes locally and fails Storybook's own resolver
- *    in CI. EVERY segment is checked against its parent's directory listing —
- *    a basename-only check reports a miscased DIRECTORY as fine, because the
- *    miscased directory still lists correctly-cased children.
- *  - a path that resolves to a DIRECTORY is not a component source, so `isFile()`
- *    is asserted, not mere existence.
- */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import ts from "typescript6";
@@ -54,15 +29,8 @@ const CATALOGS: ReadonlyArray<
   ["desktopComponentCatalog", desktopComponentCatalog],
 ];
 
-/**
- * `storybookComponentCatalog` spreads the three above, so checking it as well
- * would duplicate every finding — it is covered transitively, and the guard
- * below is what stops it (or a genuinely new fifth catalog) drifting out of that
- * relationship unnoticed.
- */
 const TRANSITIVELY_COVERED = "storybookComponentCatalog";
 
-/** The one exported array literal that is not a catalog. */
 const NON_CATALOG_ARRAY_EXPORT = "canonicalStorybookLevels";
 
 const ALL_ENTRIES = CATALOGS.flatMap(([catalog, entries]) =>
@@ -71,11 +39,6 @@ const ALL_ENTRIES = CATALOGS.flatMap(([catalog, entries]) =>
 
 describe("component-catalog sourcePath resolution", () => {
   it("covers every catalog the module exports", () => {
-    // Guards the guard. Every per-entry loop below iterates a hand-named list,
-    // so a catalog added to `component-catalog.ts` and not added here would get
-    // ZERO coverage with the whole file still green — the same silent-omission
-    // failure this file exists to close, one level up. Read from the module's
-    // AST rather than restated (`scripts/lint/rules/no-raw-text-source-scan.ts`).
     const exported = exportedCatalogNames();
     const covered = new Set([
       ...CATALOGS.map(([name]) => name),
@@ -130,16 +93,9 @@ describe("component-catalog sourcePath resolution", () => {
 
     for (const { catalog, entry } of ALL_ENTRIES) {
       const absolute = path.join(REPO_ROOT, entry.sourcePath);
-      // A path that resolves NOWHERE is the test above's finding; reporting it
-      // here too would double every failure. On macOS a miscased path still
-      // resolves, which is precisely the gap this test exists to close; on Linux
-      // it does not, and the test above is already red for it.
       if (!existsSync(absolute)) {
         continue;
       }
-      // EVERY segment, not just the basename: `.../Components/ui/badge.tsx`
-      // resolves on APFS and its directory listing yields the correctly-cased
-      // leaf, so a basename-only check reports a miscased DIRECTORY as fine.
       const badSegment = firstMiscasedSegment(entry.sourcePath);
       if (badSegment !== null) {
         miscased.push(
@@ -177,8 +133,6 @@ describe("component-catalog storyTitle composition", () => {
       const root = entry.version
         ? storybookVersionedRoot(entry.level, entry.version)
         : storybookBaselineRoot(entry.level);
-      // A Pattern is a page's own layout, so its title is the page's path
-      // with no label (TAXONOMY.md, "The page tree").
       const composed = [
         root,
         ...entry.pathSegments,
@@ -191,21 +145,10 @@ describe("component-catalog storyTitle composition", () => {
       }
     }
 
-    // `validate-story-titles.mjs` compares storyTitle against the STORY FILE's
-    // `meta.title`; nothing checks it against the entry's own section and
-    // pathSegments, which are what the catalog UI navigates by. Drift between
-    // them sends the sidebar and the source link to two different places.
     expect(drifted).toEqual([]);
   });
 });
 
-/**
- * The first path segment whose case does not match the filesystem, or null when
- * every one matches. Descends from the repo root asking each parent for its own
- * listing, because a case-insensitive filesystem answers `readdirSync` for a
- * miscased directory with the correctly-cased children — so only the segment
- * being descended INTO can be checked, one level at a time.
- */
 function firstMiscasedSegment(sourcePath: string): string | null {
   let cursor = REPO_ROOT;
   for (const segment of sourcePath.split("/")) {
@@ -213,7 +156,6 @@ function firstMiscasedSegment(sourcePath: string): string | null {
     try {
       siblings = readdirSync(cursor);
     } catch {
-      // Unreadable parent: the resolution test above owns that finding.
       return null;
     }
     if (!siblings.includes(segment)) {
@@ -224,12 +166,6 @@ function firstMiscasedSegment(sourcePath: string): string | null {
   return null;
 }
 
-/**
- * Names of the exported `const`s in `component-catalog.ts` initialized with an
- * array literal — i.e. the catalogs. `canonicalStorybookLevels` is one too, and is
- * excluded by name rather than by shape: a shape sniff would also silently drop
- * a real catalog whose entries stopped matching whatever it sniffed for.
- */
 function exportedCatalogNames(): string[] {
   const source = ts.createSourceFile(
     CATALOG_SOURCE,
@@ -264,7 +200,6 @@ function exportedCatalogNames(): string[] {
   return names;
 }
 
-/** Strips the `as const` / `satisfies …` wrappers each catalog literal carries. */
 function unwrapAssertions(
   node: ts.Expression | undefined
 ): ts.Expression | undefined {

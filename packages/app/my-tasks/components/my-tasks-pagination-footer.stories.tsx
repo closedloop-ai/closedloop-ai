@@ -6,22 +6,6 @@ import {
 } from "../lib/my-tasks-range-readout";
 import { MyTasksPaginationFooter } from "./my-tasks-pagination-footer";
 
-/**
- * ISS-4683 — the My Tasks footer's readout/pager combinations, on a canvas.
- *
- * This is the strip both My Tasks views mount, and it is the one part of the
- * screen whose whole job is to make a claim about the user's queue. The states
- * worth seeing side by side are therefore the ones where that claim changes
- * shape rather than changes wording: a single page (where the pager renders
- * nothing and the readout stands alone), a page in the middle of several, and a
- * total that is a floor and so drags a second disclosure line under it.
- *
- * Every sentence here comes from `../lib/my-tasks-range-readout`, the same pure
- * helpers the product calls. A story that hand-typed "Showing 1-50 of 137
- * tasks" would keep rendering the old wording for as long as it took someone to
- * notice, which is precisely the drift this component was consolidated to stop.
- */
-
 const COMPLETE_TOTAL = resolveMyTasksRangeReadout({
   from: 1,
   isTotalPartial: false,
@@ -63,12 +47,6 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/**
- * A whole queue that fits on one page. `TablePaginationFooter` mounts no pager
- * at `totalPages <= 1`, so the strip is the readout alone — which is the point of
- * mounting this footer unconditionally rather than behind a `totalPages > 1`
- * guard: the reader still gets told what they are looking at.
- */
 export const SinglePage: Story = {
   args: {
     readout: resolveMyTasksRangeReadout({
@@ -82,10 +60,8 @@ export const SinglePage: Story = {
   },
 };
 
-/** The first of several pages: Previous is inert, Next is live. */
 export const MultiPage: Story = {};
 
-/** Mid-queue, so both directions are live and the window shows its neighbours. */
 export const MiddlePage: Story = {
   args: {
     page: 4,
@@ -100,12 +76,6 @@ export const MiddlePage: Story = {
   },
 };
 
-/**
- * The total is a FLOOR — the underlying read was bounded (FEA-4373) — so the
- * count is marked `+` and the disclosure naming the bound takes its own line
- * beneath it. The `+` and the note are derived together by
- * `resolveMyTasksTruncation`, so neither can appear here without the other.
- */
 export const TruncatedTotal: Story = {
   args: {
     readout: PARTIAL_TOTAL,
@@ -113,13 +83,6 @@ export const TruncatedTotal: Story = {
   },
 };
 
-/**
- * The same two lines in a column too narrow to hold them, which is where the
- * readout's own wrapping and the `items-start` alignment earn their keep: the
- * range and its caveat stay left-aligned against each other instead of
- * centering into a ragged block. Below the `sm:` breakpoint the strip also
- * stacks the pager under the readout — resize the canvas to see that half.
- */
 export const NarrowColumn: Story = {
   args: {
     readout: PARTIAL_TOTAL,

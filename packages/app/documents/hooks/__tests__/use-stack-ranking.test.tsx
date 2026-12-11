@@ -19,7 +19,6 @@ vi.mock("@repo/app/projects/hooks/use-project-tree", () => ({
 
 import { useStackRanking } from "@repo/app/documents/hooks/use-stack-ranking";
 
-// Minimal row/group fixtures — only `kind` and `data.id` are read by the hook.
 function row(id: string, kind: DocumentRowItem["kind"] = "document") {
   return { kind, data: { id } } as DocumentRowItem;
 }
@@ -101,10 +100,7 @@ describe("useStackRanking (PLN-755)", () => {
   it("offers the menu for any artifact root, never for children or projects", () => {
     const { result } = setup();
     expect(result.current.isRankableMenuItem(row("root-1"))).toBe(true);
-    // Non-root child id (not in the rank id set).
     expect(result.current.isRankableMenuItem(row("child-9"))).toBe(false);
-    // Stack rank is type-agnostic: any artifact kind that is a root is
-    // rankable (FEA-1763 Phase 2) — only project rows are excluded.
     expect(result.current.isRankableMenuItem(row("root-1", "branch"))).toBe(
       true
     );
@@ -143,7 +139,6 @@ describe("useStackRanking (PLN-755)", () => {
     const { result } = setup({
       renderedItems: [row("a"), row("b"), row("c")],
     });
-    // Drag a (index 0) onto c (index 2) → place a after c.
     result.current.handleDragEnd(fakeDragEvent("a", "c"));
     expect(mutate).toHaveBeenCalledWith({
       artifactId: "a",

@@ -18,8 +18,6 @@ import {
   useCompleteAgentComponents,
 } from "../use-agent-components";
 
-// Fixtures
-
 function makeComponent(
   overrides: Partial<AgentComponent> = {}
 ): AgentComponent {
@@ -64,8 +62,6 @@ function makeDetail(
     tokenEfficiencyDelta: null,
     efficiencyTrend: [],
     mergedPrs: null,
-    qualityScore: null,
-    qualityDelta: null,
   };
 }
 
@@ -74,8 +70,6 @@ function makeListResponse(
 ): AgentComponentListResponse {
   return { items, total: items.length };
 }
-
-// Spy source factory
 
 type SpySource = AgentComponentsDataSource & {
   listSpy: ReturnType<typeof vi.fn>;
@@ -98,8 +92,6 @@ function spyingSource(scope = "test"): SpySource {
     detailSpy,
   };
 }
-
-// agentComponentKeys — query key factory
 
 describe("agentComponentKeys", () => {
   it("root uses 'agent-components' (not 'agents') to avoid cache collisions", () => {
@@ -146,8 +138,6 @@ describe("agentComponentKeys", () => {
     ]);
   });
 });
-
-// useAgentComponents
 
 describe("useAgentComponents", () => {
   it("delegates list to the injected source with the given filters", async () => {
@@ -214,8 +204,6 @@ describe("useAgentComponents", () => {
     });
   });
 });
-
-// useAgentComponentDetail
 
 describe("useAgentComponentDetail", () => {
   it("disabled when slug is empty — does not call detail", () => {
@@ -290,22 +278,10 @@ describe("useAgentComponentDetail", () => {
   });
 });
 
-// useCompleteAgentComponents (ISS-6891)
-
-/** Page size the paging cases request, small enough to force several pages. */
 const PAGE_SIZE = 10;
-/**
- * A population deliberately larger than one page, so keeping the first page and
- * calling it the inventory is observably wrong. The last id is only reachable
- * once the pages are followed.
- */
 const POPULATION_SIZE = 34;
 const LAST_ID = `component-${POPULATION_SIZE - 1}`;
 
-/**
- * A source that pages honestly: it slices its own population on the requested
- * `limit`/`offset` and reports the population's real `total`/`hasMore`.
- */
 function pagingSource(populationSize: number, scope = "paging"): SpySource {
   const population = Array.from({ length: populationSize }, (_unused, index) =>
     makeComponent({ id: `component-${index}` })
@@ -359,18 +335,11 @@ describe("useCompleteAgentComponents", () => {
 
     renderPopulationProbe(source);
 
-    // Pinned to independent literals, not re-derived from the paging helper: a
-    // first-page-only read returns 10 items and never reaches `component-33`.
     await waitFor(() =>
       expect(screen.getByTestId("population")).toHaveTextContent(
         `34|34|false|${LAST_ID}`
       )
     );
-    // #6483: TWO requests, and the second asks for the whole population from
-    // offset 0 rather than for the next window. A page walk was four requests
-    // stitched from four independent server snapshots, which is both how a
-    // boundary-shifted row got counted twice and why each further page cost
-    // another full population rebuild on the server.
     expect(source.listSpy).toHaveBeenCalledTimes(2);
     expect(source.listSpy).toHaveBeenNthCalledWith(1, {
       limit: PAGE_SIZE,
@@ -387,9 +356,6 @@ describe("useCompleteAgentComponents", () => {
 
     renderPopulationProbe(source);
 
-    // The compatibility path: an older source omits `hasMore` and reports a
-    // `total` its single page already satisfies. Degrading to one page is right;
-    // spinning on a missing field is not.
     await waitFor(() =>
       expect(screen.getByTestId("population")).toHaveTextContent(
         "1|1|false|uuid-0001"
@@ -408,9 +374,6 @@ describe("useCompleteAgentComponents", () => {
 
     renderPopulationProbe(source);
 
-    // A source that says "no more" while its own `total` says otherwise is
-    // believed about stopping — but the population it returned is NOT the whole
-    // one, and saying so is the honest answer.
     await waitFor(() =>
       expect(screen.getByTestId("population")).toHaveTextContent(
         "1|9|true|only-one"
@@ -422,9 +385,6 @@ describe("useCompleteAgentComponents", () => {
   it("keeps its own cache branch under `lists()` so the live bridge invalidates it", () => {
     const key = agentComponentKeys.population("http", { limit: PAGE_SIZE });
 
-    // Nested under `lists()` (prefix-matched by the bridge's invalidation) but
-    // distinct from a single-page `list` entry for the same filters, so neither
-    // can be served from the other's cache.
     expect(key.slice(0, 2)).toEqual([...agentComponentKeys.lists()]);
     expect(key).not.toEqual(
       agentComponentKeys.list("http", { limit: PAGE_SIZE })

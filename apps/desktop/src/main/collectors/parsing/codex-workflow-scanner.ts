@@ -1,15 +1,3 @@
-/**
- * @file codex-workflow-scanner.ts
- * @description Codex Workflow tool run journal scanner (Gap 9). Identifies
- * workflow journals by path convention (<sessionDir>/workflow-*.jsonl) and
- * parses inner-agent token usage. Merges the extracted token counts back into
- * the parent session's totals so cost attribution captures inner-agent spend.
- *
- * Codex Workflow sessions are distinct from regular Codex sessions: they run
- * tools that spawn sub-agents whose token consumption is recorded in separate
- * journal files rather than the main session transcript.
- */
-
 import { readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import {
@@ -37,29 +25,13 @@ export type WorkflowScanResult = {
   totalOutput: number;
   totalCacheRead: number;
   totalCacheWrite: number;
-  /**
-   * FEA-2979: parse-quality signal for the workflow journal itself, at parity
-   * with the main rollout (FEA-2907) and the Claude subagent sidecars
-   * (FEA-2905). A malformed inner-agent line silently drops that turn's folded
-   * token usage, so the count must be surfaced to the parent session's
-   * `parseQuality` rather than swallowed.
-   */
   totalLines: number;
   malformedLines: number;
-  /**
-   * Whether the final non-blank line was malformed — the benign shape of a
-   * truncated in-progress write. Callers discount it when folding into the
-   * parent so only genuine mid-file corruption inflates the malformed count.
-   */
   truncatedFinalLine: boolean;
 };
 
 const WORKFLOW_JOURNAL_GLOB = /^workflow-.+\.jsonl$/i;
 
-/**
- * Detect workflow journal files in a session directory. Returns absolute paths
- * for every file matching the workflow journal naming convention.
- */
 export function findWorkflowJournals(sessionDir: string): string[] {
   let entries: string[];
   try {
@@ -75,18 +47,12 @@ export function findWorkflowJournals(sessionDir: string): string[] {
         if (statSync(absPath).isFile()) {
           journals.push(absPath);
         }
-      } catch {
-        /* race — skip */
-      }
+      } catch {}
     }
   }
   return journals;
 }
 
-/**
- * Parse a single Codex workflow journal file and extract inner-agent
- * token usage records.
- */
 export async function scanWorkflowJournal(
   filePath: string
 ): Promise<WorkflowScanResult> {
@@ -97,9 +63,6 @@ export async function scanWorkflowJournal(
   }
 
   const entries: WorkflowJournalEntry[] = [];
-  // FEA-2979: stream through the shared parse-quality scanner so malformed
-  // inner-agent lines are counted (not silently swallowed by a JSON.parse
-  // try/catch) and can be folded into the parent session's parseQuality.
   const scan = createParseQualityScan();
   for await (const { entry } of readJsonlLinesWithQuality(filePath, scan)) {
     const parsed = parseWorkflowEntry(entry);

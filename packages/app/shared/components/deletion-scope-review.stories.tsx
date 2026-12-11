@@ -8,21 +8,6 @@ import {
   type DeletionScopeItem,
 } from "./deletion-scope-review";
 
-/**
- * ISS-12537 (PRD-808): the deletion scope review, shown where it ships: inside
- * the shared `DeleteConfirmationDialog` through its `scopeReview` prop.
- *
- * Every string below is a neutral placeholder, one per copy slot, so a
- * designer can see which slot is which. None of it is product copy and none
- * of it says what a deletion does or when. The proposed wording, including
- * the four effect statements (subject to technical verification, PRD-796),
- * lives on the ticket for owner review, in ISS-12537 thread
- * th_PHguDGnk2nrZcbgq8m68y. The dialog takes all of it as props.
- *
- * Placeholders here are allowed by operator ruling (Nerys, 2026-10-15),
- * ISS-12537 thread th_qU6J96Cqnz_SwM0T3SVe_, until the owner supplies the
- * wording.
- */
 const PLACEHOLDER_ITEMS: DeletionScopeItem[] = [
   {
     id: "dir-1",
@@ -95,10 +80,6 @@ type ScopeReviewStoryProps = {
   onOpenChange: (open: boolean) => void;
 };
 
-/**
- * The dialog with its scope held in story state, so unchecking an item narrows
- * the scope the way a host's state would.
- */
 function ScopeReviewDialog({
   items,
   initialSelectedIds,
@@ -128,7 +109,6 @@ function ScopeReviewDialog({
   );
 }
 
-/** The item the Narrowed story unchecks, matched by its fixture label. */
 const NARROWED_ITEM = PLACEHOLDER_ITEMS[3];
 
 const ALL_IDS = PLACEHOLDER_ITEMS.map((item) => item.id);
@@ -169,10 +149,8 @@ type Story = StoryObj<typeof meta>;
 
 const DARK = { globals: { theme: "dark" } } as const;
 
-/** Two directories and two sessions in scope, all selected. */
 export const Default: Story = {};
 
-/** Everything unchecked: Delete is disabled until something is in scope. */
 export const Empty: Story = {
   args: { initialSelectedIds: [] },
   play: async ({ canvasElement }) => {
@@ -181,10 +159,8 @@ export const Empty: Story = {
   },
 };
 
-/** The user narrows the scope by unchecking one session. */
 export const Narrowed: Story = {
   play: async ({ canvasElement }) => {
-    // The dialog portals into document.body.
     const body = within(canvasElement.ownerDocument.body);
     const session = body.getByRole("checkbox", {
       name: new RegExp(NARROWED_ITEM.label),
@@ -195,13 +171,8 @@ export const Narrowed: Story = {
   },
 };
 
-/** A confirmed request in flight: the existing dialog's pending state. */
 export const Deleting: Story = { args: { isPending: true } };
 
-/**
- * A long scope scrolls inside the list, and the review body scrolls between
- * the dialog's header and footer, so Delete stays in view at any height.
- */
 export const LongList: Story = {
   args: {
     items: PLACEHOLDER_LONG_ITEMS,
@@ -211,7 +182,6 @@ export const LongList: Story = {
 
 export const Dark: Story = { ...DARK };
 
-/** Below `sm` the shared dialog becomes a bottom sheet. */
 export const Narrow: Story = {
   globals: { viewport: { value: "390-844" } },
 };

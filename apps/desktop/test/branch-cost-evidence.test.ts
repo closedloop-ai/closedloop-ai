@@ -257,9 +257,6 @@ describe("Desktop Branch cost evidence", () => {
       inputTokens: row.inputTokens,
       sourceIdentity: availableSourceIdentity([`overflow-${index}`]),
       costSummary: {
-        // Same reason as `availableSourceIdentity` above: `costSummary` is a
-        // discriminated union, so spreading `eventRow(...).costSummary` drops
-        // the `completeness` discriminant rather than inheriting it. State it.
         completeness: TokenCostCompleteness.Complete,
         subtotalUsd: 0.5,
         lanes: [
@@ -375,14 +372,6 @@ function tokenRow(
   };
 }
 
-/**
- * The Available `sourceIdentity` branch with a caller-chosen record id.
- *
- * Spreading `eventRow(...).sourceIdentity` cannot express this: the field is a
- * discriminated union that also admits `undefined`, so the spread collapses to a
- * bare `{ sourceRecordIds }` carrying neither discriminant, and the row stops
- * being a `BranchUsageTokenRow`. Build the branch instead of re-deriving it.
- */
 function availableSourceIdentity(
   sourceRecordIds: string[]
 ): BranchUsageTokenRow["sourceIdentity"] {

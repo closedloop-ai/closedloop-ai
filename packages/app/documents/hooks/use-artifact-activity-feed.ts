@@ -2,24 +2,12 @@
 
 import type { ArtifactActivityFeedResult } from "@repo/api/src/types/artifact-activity-feed";
 import { ARTIFACT_ACTIVITY_FEED_DEFAULT_LIMIT } from "@repo/api/src/types/artifact-activity-feed";
-import { useInfiniteQuery } from "@tanstack/react-query";
+import {
+  type InfiniteData,
+  type QueryClient,
+  useInfiniteQuery,
+} from "@tanstack/react-query";
 import { useApiClient } from "../../shared/api/use-api-client";
-
-/**
- * Artifact activity FEED query hook (FEA-3875 / FEA-3535 Slice 4).
- *
- * Reads the merged, actor-normalized, newest-first, cursor-paginated activity
- * timeline for one artifact from `GET /documents/[id]/activity` (the aggregate
- * endpoint shipped in FEA-3864). Powers the `Activity` feed source in the
- * document feed rail.
- *
- * Cross-surface: goes through `useApiClient` (the surface-agnostic transport +
- * auth port), so it works unchanged in both the web app and the desktop
- * renderer. Pagination is delegated to TanStack's `useInfiniteQuery` — each
- * page carries the prior page's opaque `nextCursor`; the query stops when
- * `nextCursor` is null. `select` flattens every fetched page into one
- * newest-first item array so consumers never reason about page boundaries.
- */
 
 export const artifactActivityFeedKeys = {
   all: ["artifact-activity-feed"] as const,
@@ -27,7 +15,6 @@ export const artifactActivityFeedKeys = {
     [...artifactActivityFeedKeys.all, documentId] as const,
 };
 
-/** The opaque page cursor; `null` on the first page. */
 type ActivityCursor = string | null;
 
 export function useArtifactActivityFeed(
@@ -39,20 +26,99 @@ export function useArtifactActivityFeed(
   return useInfiniteQuery({
     queryKey: artifactActivityFeedKeys.detail(documentId),
     queryFn: ({ pageParam }: { pageParam: ActivityCursor }) => {
-      const params = new URLSearchParams({
-        limit: String(ARTIFACT_ACTIVITY_FEED_DEFAULT_LIMIT),
-      });
-      if (pageParam) {
-        params.set("cursor", pageParam);
-      }
       return apiClient.get<ArtifactActivityFeedResult>(
-        `/documents/${documentId}/activity?${params.toString()}`
+        artifactActivityFeedPath(documentId, pageParam)
       );
     },
     initialPageParam: null as ActivityCursor,
     getNextPageParam: (lastPage): ActivityCursor => lastPage.nextCursor,
-    select: (data) => data.pages.flatMap((page) => page.items),
+    select: (data) => {
+      const seen = new Set<string>();
+      return data.pages
+        .flatMap((page) => page.items)
+        .filter((item) => {
+          if (seen.has(item.id)) {
+            return false;
+          }
+          seen.add(item.id);
+          return true;
+        });
+    },
     enabled: options?.enabled ?? !!documentId,
     staleTime: 30 * 1000,
   });
+}
+
+export function artifactActivityFeedPagesRead(
+  queryClient: QueryClient,
+  documentId: string
+): number {
+  return (
+    queryClient.getQueryData<
+      InfiniteData<ArtifactActivityFeedResult, ActivityCursor>
+    >(artifactActivityFeedKeys.detail(documentId))?.pages.length ?? 0
+  );
+}
+
+export async function refreshArtifactActivityFeed(
+  queryClient: QueryClient,
+  documentId: string,
+  fetchLatest: () => Promise<ArtifactActivityFeedResult>
+): Promise<void> {
+  const queryKey = artifactActivityFeedKeys.detail(documentId);
+  const cached =
+    queryClient.getQueryData<
+      InfiniteData<ArtifactActivityFeedResult, ActivityCursor>
+    >(queryKey);
+  if (!cached) {
+    return;
+  }
+  try {
+    const latest = await fetchLatest();
+    queryClient.setQueryData<
+      InfiniteData<ArtifactActivityFeedResult, ActivityCursor>
+    >(queryKey, (current) => {
+      if (!current) {
+        return current;
+      }
+      const currentHead = current.pages[0]?.items[0];
+      const latestHead = latest.items[0];
+      if (
+        currentHead &&
+        latestHead &&
+        new Date(currentHead.createdAt).getTime() >
+          new Date(latestHead.createdAt).getTime()
+      ) {
+        return current;
+      }
+      const latestIds = new Set(latest.items.map((item) => item.id));
+      const retainedFirstPageItems =
+        current.pages[0]?.items.filter((item) => !latestIds.has(item.id)) ?? [];
+      return {
+        ...current,
+        pages: [
+          {
+            ...latest,
+            items: [...latest.items, ...retainedFirstPageItems],
+          },
+          ...current.pages.slice(1),
+        ],
+      };
+    });
+  } catch {
+    await queryClient.invalidateQueries({ queryKey, refetchType: "none" });
+  }
+}
+
+export function artifactActivityFeedPath(
+  documentId: string,
+  pageParam: ActivityCursor
+): string {
+  const params = new URLSearchParams({
+    limit: String(ARTIFACT_ACTIVITY_FEED_DEFAULT_LIMIT),
+  });
+  if (pageParam) {
+    params.set("cursor", pageParam);
+  }
+  return `/documents/${documentId}/activity?${params.toString()}`;
 }

@@ -3,7 +3,6 @@ import path from "node:path";
 import { describe, it } from "vitest";
 import {
   USER_DATA_DIR_ARG,
-  VIBE_UNROUTABLE_RELAY_ORIGIN,
   vibeProfileLaunchEnv,
 } from "../scripts/vibe-profile/launch-env";
 import {
@@ -87,8 +86,8 @@ describe("vibeProfileHarnessHomes", () => {
 });
 
 describe("vibeProfileLaunchEnv", () => {
-  it("sets the harness homes, the local origins, the unroutable relay and the profile", () => {
-    const launch = vibeProfileLaunchEnv("/synthetic/p", ORIGINS);
+  it("sets the harness homes, the local origins and the profile", () => {
+    const launch = vibeProfileLaunchEnv("/synthetic/p", ORIGINS, "linux");
     for (const [key, dir] of Object.entries(
       vibeProfileHarnessHomes("/synthetic/p")
     )) {
@@ -96,7 +95,6 @@ describe("vibeProfileLaunchEnv", () => {
     }
     assert.equal(launch.env.CL_AUTH_API_ORIGIN, ORIGINS.apiOrigin);
     assert.equal(launch.env.CL_WEB_APP_ORIGIN, ORIGINS.webOrigin);
-    assert.equal(launch.env.CL_RELAY_ORIGIN, VIBE_UNROUTABLE_RELAY_ORIGIN);
     assert.deepEqual(launch.args, [
       `${USER_DATA_DIR_ARG}${path.resolve("/synthetic/p")}`,
       E2E_EPHEMERAL_LOOPBACK_PORTS_ARG,

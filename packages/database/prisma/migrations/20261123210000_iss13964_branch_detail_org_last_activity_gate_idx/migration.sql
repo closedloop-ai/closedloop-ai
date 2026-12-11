@@ -1,0 +1,25 @@
+-- ISS-13964 (PLN-2267 T-8.4): the population index for the stored Branches list.
+--
+-- WHAT ASKS FOR IT. Under PLN-2267 P8 the Branches list page reads, for one
+-- organization, the Branches that pass the stored Product gate
+-- `has_wrote_session AND verified_publication AND repository_authority_eligible`
+-- (`cloudBranchProductEligibilitySql`, BranchDetail aliased `b`, in
+-- `apps/api/app/branches/branch-stored-gate-sql.ts`) inside a date window on
+-- their stored `last_activity_at`: `b.organization_id = $org AND (last_activity_at
+-- IS NULL OR last_activity_at > $now OR last_activity_at >= $start)`
+-- (`branch-list-stored-dimension-sql.ts`, `branchCandidateActivityPredicates`).
+-- Each arm of that OR is a range on (organization_id, last_activity_at), and the
+-- predicate is the gate, so the index holds only the Branches the page can show.
+-- The page orders its whole windowed population itself (it counts every facet
+-- over it), so the index serves the window, not the sort.
+--
+-- MEASURED (PLN-2267 T-8.7, local PostgreSQL 16, 10 organizations of 8,000
+-- gated Branches each, activity over 120 days): the 7- and 30-day pages scan
+-- this index for the `>= $start` arm (482 and 1,983 rows); the 90-day page,
+-- which keeps 75% of the organization, reads the organization's rows instead.
+--
+-- CONCURRENTLY and without IF NOT EXISTS for the reasons on
+-- 20261030130400_iss13034_session_detail_org_activity_idx.
+
+-- CreateIndex
+CREATE INDEX CONCURRENTLY "branch_detail_org_last_activity_gate_idx" ON "branch_detail"("organization_id", "last_activity_at" DESC, "artifact_id") WHERE "has_wrote_session" AND "verified_publication" AND "repository_authority_eligible";

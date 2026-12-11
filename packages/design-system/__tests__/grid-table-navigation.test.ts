@@ -1,10 +1,3 @@
-/**
- * Pure-DOM coverage for the GridTable v2 keyboard navigation contract
- * (`packages/design-system/lib/grid-table-navigation.ts`). No React, so a
- * synthetic `data-grid-body` / `data-grid-row` / `data-grid-cell` tree stands
- * in for a rendered grid.
- */
-
 import {
   focusCellFromRowClick,
   GRID_PAGE_ROW_COUNT,
@@ -290,7 +283,6 @@ describe("resolveNextGridCell — Ctrl+Home/Ctrl+End are grid extremes", () => {
 });
 
 describe("resolveNextGridCell — PageUp/PageDown clamp instead of leaving the grid", () => {
-  // 15 rows so a page (GRID_PAGE_ROW_COUNT = 10) both moves cleanly and clamps.
   it("PageDown moves GRID_PAGE_ROW_COUNT rows down when that lands inside the grid", () => {
     const { cells } = buildGrid(new Array(15).fill(2));
     const result = resolveNextGridCell(cells[3][1], GridNavigationKey.PageDown);
@@ -350,7 +342,6 @@ describe("resolveNextGridCell — defensive branches with no reachable answer", 
     const cell = document.createElement("div");
     cell.setAttribute("data-grid-cell", "");
     row.appendChild(cell);
-    // Deliberately NOT wrapped in a [data-grid-body] element.
     document.body.appendChild(row);
 
     const result = resolveNextGridCell(cell, GridNavigationKey.ArrowRight);
@@ -381,14 +372,9 @@ describe("resolveNextGridCell — short destination row column resolution (ISS-8
     identityCell.setAttribute("data-grid-cell", "");
     identityCell.setAttribute("aria-colindex", "2");
     fullRow.append(favoriteCell, identityCell);
-    // identityCell is at DOM index 1 in fullRow.
 
     const shortRow = document.createElement("div");
     shortRow.setAttribute("data-grid-row", "");
-    // The LOGICAL match (aria-colindex 2) sits at DOM index 0 here, and a decoy
-    // cell sits at DOM index 1 — the DOM index a naive fallback would pick for
-    // a move starting from identityCell. If the fallback ever won over the
-    // aria-colindex match, this assertion would catch it by landing on decoyCell.
     const affordanceCell = document.createElement("div");
     affordanceCell.setAttribute("data-grid-cell", "");
     affordanceCell.setAttribute("aria-colindex", "2");
@@ -418,8 +404,6 @@ describe("resolveNextGridCell — short destination row column resolution (ISS-8
     shortRow.append(otherCell, targetCellAtIndex1);
     (rows[0].parentElement as HTMLElement).appendChild(shortRow);
 
-    // Source cell is index 1 (middle of 3); destination row has 2 cells, so
-    // index 1 exists there too.
     const result = resolveNextGridCell(
       cells[0][1],
       GridNavigationKey.ArrowDown
@@ -436,8 +420,6 @@ describe("resolveNextGridCell — short destination row column resolution (ISS-8
     shortRow.appendChild(onlyCell);
     (rows[0].parentElement as HTMLElement).appendChild(shortRow);
 
-    // Source cell is index 2 (last of 3); destination row has only 1 cell, so
-    // index 2 does not exist there and the DOM-index fallback also misses.
     const result = resolveNextGridCell(
       cells[0][2],
       GridNavigationKey.ArrowDown
@@ -572,12 +554,6 @@ describe("ownsItsOwnKeys", () => {
   });
 });
 
-/**
- * The index half of a row-wise move (ISS-12288). The DOM walk above resolves
- * against the rows a body PAINTED; a windowed body resolves against the rows it
- * HAS, and these two answers have to agree wherever both are defined — which is
- * why the walk reads this function rather than carrying its own copy.
- */
 describe("resolveRowWiseDestinationIndex", () => {
   const destination = (
     key: string,

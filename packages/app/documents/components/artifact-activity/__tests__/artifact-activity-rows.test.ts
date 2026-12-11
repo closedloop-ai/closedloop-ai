@@ -14,18 +14,6 @@ import {
   toArtifactActivityRows,
 } from "../artifact-activity-rows";
 
-/**
- * ISS-11004 / ISS-10980: the read API projects comments beside every other
- * source, so this module maps one feed page onto rows, for every artifact that
- * mounts an Activity tab. The API owns the order and the paging;
- * what is tested here is which ROW KIND each item becomes and where a comment
- * row points.
- *
- * An earlier revision merged a separately-read comment collection and clamped
- * it to the loaded activity window. Those cases are gone with the clamp: the
- * server pages comments now, so there is no client-side window to clamp and no
- * such contract left to pin.
- */
 const href = ({ surface, threadId }: ArtifactCommentAddress) =>
   `/sessions/s-1?tab=${surface ?? "none"}&comment=${threadId}`;
 
@@ -88,6 +76,7 @@ describe("toArtifactActivityRows", () => {
     expect(rows).toEqual([
       {
         authorId: "u-2",
+        authorKind: ActivityFeedActorKind.Human,
         createdAt: new Date("2026-10-02T00:00:00.000Z"),
         href: "/sessions/s-1?tab=none&comment=c-9",
         id: "comment:c-9",
@@ -96,11 +85,6 @@ describe("toArtifactActivityRows", () => {
     ]);
   });
 
-  /**
-   * The payload crosses the wire, so a comment whose `threadId` is missing or
-   * not a string has no link to offer. It still happened, so it stays in the
-   * stream as an activity card rather than vanishing from the reader's history.
-   */
   it.each([
     ["a missing payload", null],
     ["a payload with no threadId", { status: "OPEN" }],
@@ -133,16 +117,35 @@ describe("toArtifactActivityRows", () => {
     );
   });
 
+  it("carries an external author's kind and name to the comment row", () => {
+    const bot: ArtifactActivityFeedItem = {
+      ...comment("c-1", "2026-10-02T00:00:00.000Z"),
+      actor: {
+        externalName: "vercel[bot]",
+        id: "shadow-1",
+        kind: ActivityFeedActorKind.Agent,
+      },
+    };
+
+    const [row] = toArtifactActivityRows({
+      buildCommentHref: href,
+      events: [bot],
+    });
+
+    expect(row).toMatchObject({
+      authorExternalName: "vercel[bot]",
+      authorId: "shadow-1",
+      authorKind: ActivityFeedActorKind.Agent,
+      kind: ActivityTimelineRowKind.Comment,
+    });
+  });
+
   it("maps an empty page to no rows", () => {
     expect(
       toArtifactActivityRows({ buildCommentHref: href, events: [] })
     ).toEqual([]);
   });
 
-  /**
-   * ISS-10980: the host decides which tab a comment row addresses from the
-   * thread's surface, so the mapper must hand it over rather than drop it.
-   */
   it("hands the host the surface the feed stated", () => {
     const rows = toArtifactActivityRows({
       buildCommentHref: href,
@@ -160,11 +163,6 @@ describe("toArtifactActivityRows", () => {
     );
   });
 
-  /**
-   * The payload crosses the wire, so an absent surface and one a newer server
-   * knows and this client does not are both "we cannot say" — never coerced
-   * into a surface this client happens to have.
-   */
   it.each([
     ["no surface key", { threadId: "c-1" }],
     ["an unknown surface", { surface: "branch_future", threadId: "c-1" }],

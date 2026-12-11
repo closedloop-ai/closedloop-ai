@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { LinkType } from "@repo/api/src/types/artifact";
 import { BranchStatus } from "@repo/api/src/types/branch";
 import { DocumentStatus } from "@repo/api/src/types/document";
+import { SessionListField } from "@repo/api/src/types/list-query-fields";
 import { ArtifactType, withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
 import { describe, expect, it } from "vitest";
@@ -15,16 +16,7 @@ import {
 } from "@/__tests__/utils/db-helpers";
 import { buildProjectFacetOptions } from "./project-facet-options";
 import type { SessionUsageInput } from "./records";
-import { buildUsageSummaryWhere } from "./usage-summary-where";
-
-/**
- * ISS-11895 — the Project facet's counts against real Postgres.
- *
- * The counts are a SQL aggregate (`sessionProjectCountsSql`) while the list
- * filters by a Prisma `where` (`buildProjectLinkWhere`), so these pin that the
- * two spellings of the edge agree, that the aggregate keeps the facet's
- * exclusions, and that the read no longer ships a row per link.
- */
+import { compileSessionSummaryCohorts } from "./session-summary-cohort";
 
 const hasDatabase = Boolean(keys().DATABASE_URL);
 const describeIfDb = hasDatabase ? describe : describe.skip;
@@ -42,10 +34,7 @@ describeIfDb("Project facet counts (ISS-11895)", () => {
       await seedUnlistedEdges(fixture);
       await seedForeignEdges(fixture);
 
-      const options = await buildProjectFacetOptions(
-        fixture.organizationId,
-        await buildUsageSummaryWhere(usageInput(fixture))
-      );
+      const options = await projectFacetOptions(usageInput(fixture));
 
       expect(options).toEqual([
         { projectId: fixture.alpha, projectName: "Alpha", sessionCount: 2 },
@@ -59,17 +48,16 @@ describeIfDb("Project facet counts (ISS-11895)", () => {
       const fixture = await seedFixture();
       await seedUnlistedEdges(fixture);
 
-      const options = await buildProjectFacetOptions(
-        fixture.organizationId,
-        await buildUsageSummaryWhere(usageInput(fixture))
-      );
+      const options = await projectFacetOptions(usageInput(fixture));
 
       const listed = await Promise.all(
         options.map(async (option) => {
-          const where = await buildUsageSummaryWhere(
+          const { cohort } = await compileSessionSummaryCohorts(
             usageInput(fixture, [option.projectId])
           );
-          return withDb((db) => db.sessionDetail.count({ where }));
+          return (
+            await withDb((db) => db.$queryRaw<{ id: string }[]>(cohort.idSql))
+          ).length;
         })
       );
       expect(options.length).toBeGreaterThan(0);
@@ -77,14 +65,11 @@ describeIfDb("Project facet counts (ISS-11895)", () => {
     });
   });
 
-  it("reads one row per session and one per project, however many links each session has", async () => {
+  it("reads one row per project in one statement, however many links each session has", async () => {
     await autoRollbackTransaction(async () => {
       const fixture = await seedFixture();
-      const where = await buildUsageSummaryWhere(usageInput(fixture));
       const read = () =>
-        observeStatements(() =>
-          buildProjectFacetOptions(fixture.organizationId, where)
-        );
+        observeStatements(() => projectFacetOptions(usageInput(fixture)));
       const before = await read();
 
       for (const sessionId of fixture.alphaSessions) {
@@ -97,8 +82,7 @@ describeIfDb("Project facet counts (ISS-11895)", () => {
 
       const shape = (observed: typeof before) =>
         observed.statements.map((statement) => statement.rows);
-      // Three in-window sessions, then Alpha and Beta.
-      expect(shape(before)).toEqual([3, 2]);
+      expect(shape(before)).toEqual([2]);
       expect(shape(after)).toEqual(shape(before));
       expect(after.result).toEqual(before.result);
     });
@@ -110,9 +94,7 @@ type Fixture = {
   userId: string;
   alpha: string;
   beta: string;
-  /** The two in-window sessions Alpha counts. */
   alphaSessions: string[];
-  /** In window, with no link the facet counts. */
   unlinkedSession: string;
 };
 
@@ -130,10 +112,6 @@ function usageInput(
   };
 }
 
-/**
- * S1 links three Alpha documents (one session, not three); S2 links one Alpha
- * and one Beta document; S3 links nothing; S4, before the window, links Alpha.
- */
 async function seedFixture(): Promise<Fixture> {
   const organizationId = await createTestOrganization();
   const { id: userId } = await createTestUser(organizationId);
@@ -182,11 +160,6 @@ async function seedFixture(): Promise<Fixture> {
   return fixture;
 }
 
-/**
- * Edges neither the facet nor the list filter counts, from an in-window session
- * of this org: a PRODUCES link to a Beta document, a link to an unparented
- * document, and a link to a non-document artifact in Alpha.
- */
 async function seedUnlistedEdges(fixture: Fixture): Promise<void> {
   const { organizationId, alpha, beta, unlinkedSession: s3 } = fixture;
   await seedLink(
@@ -211,12 +184,6 @@ async function seedUnlistedEdges(fixture: Fixture): Promise<void> {
   await seedLink(organizationId, s3, branch.id);
 }
 
-/**
- * Edges the facet does not count, as the link read it replaces did not: from an
- * in-window session of this org, a link to a document whose project belongs to
- * another org, and a link stamped with another org to an Alpha document; and a
- * link stamped with this org from another org's in-window session.
- */
 async function seedForeignEdges(fixture: Fixture): Promise<void> {
   const { organizationId, alpha, unlinkedSession: s3 } = fixture;
   const foreignOrganizationId = await createTestOrganization();
@@ -275,5 +242,13 @@ async function seedLink(
       data: { organizationId, sourceId, targetId, linkType },
       select: { id: true },
     })
+  );
+}
+
+async function projectFacetOptions(input: SessionUsageInput) {
+  const { excluding } = await compileSessionSummaryCohorts(input);
+  return buildProjectFacetOptions(
+    input.organizationId,
+    excluding(SessionListField.ProjectIds).idSql
   );
 }

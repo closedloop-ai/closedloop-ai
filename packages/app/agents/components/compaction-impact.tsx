@@ -8,11 +8,6 @@ import { MetricCard } from "@repo/design-system/components/ui/primitives/metric-
 import { RankedBar } from "@repo/design-system/components/ui/primitives/ranked-bar";
 import { formatCompactNumber } from "@repo/design-system/components/ui/utils";
 
-/**
- * Both cards below take a required non-nullable count off `data`, so neither can
- * reach `MetricCard`'s no-data slot — the gate is wired for consistency but has
- * nothing to hide here unless that shape becomes optional.
- */
 export function CompactionImpact({
   data,
 }: {

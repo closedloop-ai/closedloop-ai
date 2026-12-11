@@ -1,16 +1,3 @@
-/**
- * ISS-10195 follow-up: a guest's guided onboarding run must survive the moment
- * they sign in.
- *
- * The defect these pin: `useGuestGuidedOnboardingRun` goes `undefined` as soon
- * as the account settles, the server has no attempt for a brand-new account, so
- * it answers a first run at Welcome — and the guest who just finished Welcome
- * and Session Discovery is shown both again while their local record sits
- * unread on disk. The fix is a handoff, so what is asserted here is the COMMAND
- * that carries the stored position onto the server, the record lifecycle around
- * it, and — ISS-10340 — what a FAILED handoff leaves the host to read.
- */
-
 import { OnboardingAccountMode } from "@repo/api/src/types/onboarding-analytics";
 import { OnboardingEvent } from "@repo/api/src/types/onboarding-events";
 import type { GuidedOnboardingSnapshot } from "@repo/api/src/types/onboarding-guided";
@@ -44,9 +31,6 @@ const mocks = vi.hoisted(() => ({
   useGuidedOnboardingTransition: vi.fn(),
 }));
 
-// `importOriginal` so everything else in the module — the query keys, the
-// refusal predicates the hook classifies with — stays real; only the two hooks
-// this suite drives by hand are stubbed.
 vi.mock(
   "@repo/app/onboarding/hooks/use-guided-onboarding",
   async (importOriginal) => ({
@@ -67,10 +51,6 @@ vi.mock("@repo/app/shared/auth/use-auth-snapshot", () => ({
   }),
 }));
 
-// The production read reaches `globalThis.localStorage` through
-// `dashboard-storage-keys`, so the store is stubbed there rather than behind a
-// module seam — a seam would let this suite pass against a reader that never
-// touches storage at all.
 beforeEach(() => {
   stubLocalStorage();
   vi.clearAllMocks();
@@ -110,9 +90,6 @@ describe("useGuestGuidedOnboardingHandoff", () => {
 
     const { result } = renderHandoff();
 
-    // Not the local snapshot: its context says there is no account, which is no
-    // longer true of this reader. `null` is the honest answer, and it keeps the
-    // dialog from flashing the Welcome step being handed away.
     expect(result.current?.snapshot).toBeNull();
     expect(result.current?.isLoading).toBe(true);
   });
@@ -124,17 +101,12 @@ describe("useGuestGuidedOnboardingHandoff", () => {
 
     expect(mocks.mutate).toHaveBeenCalledTimes(1);
     const [command] = mocks.mutate.mock.calls[0];
-    // The guest's position, not the server's fresh Welcome — this is the whole
-    // regression.
     expect(command.snapshot.state.phase).toBe(OnboardingPhase.Account);
     expect(command.snapshot.state.history).toEqual([
       OnboardingPhase.Welcome,
       OnboardingPhase.SessionDiscovery,
     ]);
-    // Revision 0 is what makes the transition service CREATE the row instead of
-    // arbitrating a conflict.
     expect(command.snapshot.revision).toBe(0);
-    // The context stays the server's measured one.
     expect(command.snapshot.context.accountStatus).toBe(
       AccountStatus.Established
     );
@@ -144,12 +116,6 @@ describe("useGuestGuidedOnboardingHandoff", () => {
     });
   });
 
-  /**
-   * ISS-11480: the host mounts at app start, long before a guest who resumes
-   * the Account step signs in. A mount-time read handed off the Dashboard
-   * position instead, which the machine rejects, so the resumed step and the
-   * organization tail after it never reached the server.
-   */
   it("hands off the position the guest reached by sign-in, not the one at mount", () => {
     seedDashboardRecord();
     const { rerender } = renderHandoff({ active: false });
@@ -198,7 +164,6 @@ describe("useGuestGuidedOnboardingHandoff", () => {
     expect(
       localStorage.getItem(desktopGuestGuidedOnboardingStorageKey)
     ).toBeNull();
-    // Source switched: the host re-enables its own server read.
     expect(result.current).toBeUndefined();
   });
 
@@ -211,23 +176,12 @@ describe("useGuestGuidedOnboardingHandoff", () => {
     });
     rerender();
 
-    // The only durable description of where this guest was. Dropping it here
-    // would turn a recoverable lost write into discarded progress.
     expect(
       localStorage.getItem(desktopGuestGuidedOnboardingStorageKey)
     ).not.toBeNull();
     expect(mocks.mutate).toHaveBeenCalledTimes(1);
   });
 
-  /**
-   * ISS-10340: a failed handoff must not replay steps the guest finished.
-   *
-   * Settling was unconditional, so the mount was handed back to the server read
-   * on failure — and for this brand-new account that read is an absent attempt
-   * at Welcome. What these pin is that the guest's POSITION is what the host
-   * reads back instead, under the server's measured context, so the next
-   * accepted transition still creates the row at `revision: 0`.
-   */
   it("leaves the guest's position as the run the host reads when the write is lost", () => {
     seedGuestRecord();
     const { result, rerender } = renderHandoff();
@@ -238,34 +192,16 @@ describe("useGuestGuidedOnboardingHandoff", () => {
     rerender();
 
     const held = result.current?.snapshot;
-    // The guest's position, not the server's fresh Welcome — the whole point.
     expect(held?.state.phase).toBe(OnboardingPhase.Account);
     expect(held?.state.history).toEqual([
       OnboardingPhase.Welcome,
       OnboardingPhase.SessionDiscovery,
     ]);
-    // Still the server's measured context, so nothing here claims this reader
-    // has no account.
     expect(held?.context.accountStatus).toBe(AccountStatus.Established);
-    // Revision 0 is what makes the reader's next transition CREATE the row the
-    // lost handoff would have.
     expect(held?.revision).toBe(0);
-    // Offered as a run, not a loading frame: the dialog renders the step the
-    // guest is actually on rather than restoring forever.
     expect(result.current?.isLoading).toBe(false);
   });
 
-  /**
-   * ISS-10339 review: `onError` is not only lost writes.
-   *
-   * A determinate answer — the API refusing the command, a 409 whose winner the
-   * shared hook re-reads, or the client machine rejecting an
-   * `account_established` that is not an edge from where this guest stopped —
-   * is the server (or the machine) ruling on this command. Holding the guest
-   * position through one of those caches a guest's state under an account
-   * context and skips the organization, sync and invite tail the account still
-   * owes, or replaces the run that won a conflict with the one that lost it.
-   */
   it.each([
     ["a refusal", () => new ApiError("refused", 400)],
     ["a conflict", () => new ApiError("stale revision", 409)],
@@ -291,8 +227,6 @@ describe("useGuestGuidedOnboardingHandoff", () => {
     });
     rerender();
 
-    // The server owns the run now and answered with it; re-offering the pre-
-    // transition snapshot over that response would move the account backwards.
     expect(result.current).toBeUndefined();
   });
 
@@ -316,16 +250,12 @@ describe("useGuestGuidedOnboardingHandoff", () => {
           provider: AccountProvider.GitHub,
           type: OnboardingEvent.AccountEstablished,
         },
-        // ISS-10502: the held poster forwards the caller's step-outcome facts
-        // to the shared transition hook's capture site.
         { analytics: { invitesSentCount: 3 } }
       );
     });
 
     expect(mocks.mutate).toHaveBeenCalledTimes(2);
     const [command] = mocks.mutate.mock.calls[1];
-    // Against the HELD snapshot at revision 0, so the accepted transition
-    // CREATES the row the lost handoff would have.
     expect(command.snapshot.revision).toBe(0);
     expect(command.snapshot.state.phase).toBe(OnboardingPhase.Account);
     expect(command.analytics).toEqual({ invitesSentCount: 3 });
@@ -335,8 +265,6 @@ describe("useGuestGuidedOnboardingHandoff", () => {
     });
     rerender();
 
-    // Released: the host re-enables its own read against the snapshot the
-    // shared transition hook just wrote for this key.
     expect(result.current).toBeUndefined();
     expect(
       localStorage.getItem(desktopGuestGuidedOnboardingStorageKey)
@@ -344,14 +272,6 @@ describe("useGuestGuidedOnboardingHandoff", () => {
     expect(mocks.onDashboardAvailable).toHaveBeenCalledTimes(1);
   });
 
-  /**
-   * ISS-10339 review: a LOST write can still have COMMITTED.
-   *
-   * The handoff's response was lost, so this mount holds revision 0 — but the
-   * server recorded the attempt, and the reader's next event against that held
-   * snapshot is answered 409. Releasing only on success re-posts revision 0 for
-   * that event and every one after it until the host remounts.
-   */
   it("releases the held position once an event finds the server already owns the run", () => {
     seedGuestRecord();
     const { result, rerender } = renderHandoff();
@@ -376,11 +296,7 @@ describe("useGuestGuidedOnboardingHandoff", () => {
     });
     rerender();
 
-    // Source handed back, so the host's own read resolves against the run the
-    // shared hook's invalidate-and-re-read just fetched.
     expect(result.current).toBeUndefined();
-    // And the record no longer describes anything: the server owns this
-    // position, so a relaunch must not re-attempt the handoff.
     expect(
       localStorage.getItem(desktopGuestGuidedOnboardingStorageKey)
     ).toBeNull();
@@ -410,20 +326,12 @@ describe("useGuestGuidedOnboardingHandoff", () => {
     });
     rerender();
 
-    // Nothing was decided, so releasing here would hand the mount to the same
-    // absent-attempt Welcome this whole path exists to stop replaying.
     expect(result.current?.snapshot?.state.phase).toBe(OnboardingPhase.Account);
     expect(
       localStorage.getItem(desktopGuestGuidedOnboardingStorageKey)
     ).not.toBeNull();
   });
 
-  /**
-   * ISS-10339 review: the desktop host is not keyed by account, so it stays
-   * mounted across a sign-out and back in and across an organization switch. A
-   * hold left from the previous identity wins over the new one's snapshot query
-   * and renders the prior account's measured onboarding state.
-   */
   it.each([
     ["the organization changes", { organizationId: "org_other" }],
     ["the account changes", { userId: "user_other" }],
@@ -435,8 +343,6 @@ describe("useGuestGuidedOnboardingHandoff", () => {
       settleMutation({ error: lostWrite() });
     });
     rerender();
-    // Positive control on the same locator: the hold IS offered to the identity
-    // it was composed for, so the assertion below can only be the switch.
     expect(result.current?.snapshot?.state.phase).toBe(OnboardingPhase.Account);
 
     rerender(switched);
@@ -458,13 +364,32 @@ describe("useGuestGuidedOnboardingHandoff", () => {
     const { result, rerender } = renderHandoff();
     rerender();
 
-    // Replaying a guest record over a run the account already moved through
-    // would move it backwards.
     expect(mocks.mutate).not.toHaveBeenCalled();
     expect(
       localStorage.getItem(desktopGuestGuidedOnboardingStorageKey)
     ).toBeNull();
     expect(result.current).toBeUndefined();
+  });
+
+  it("carries a failed server read on the run, with a Retry, and posts nothing", () => {
+    seedGuestRecord();
+    const refetch = vi.fn().mockResolvedValue(undefined);
+    mocks.useGuidedOnboardingSnapshot.mockReturnValue({
+      data: undefined,
+      errorUpdatedAt: 1,
+      isError: true,
+      isFetching: false,
+      refetch,
+    });
+
+    const { result } = renderHandoff();
+    result.current?.readFailure?.onRetry();
+
+    // Still loading on the run: the dialog host decides whether to show the
+    // failure, behind `onboarding-sync-improvements`.
+    expect(result.current?.isLoading).toBe(true);
+    expect(refetch).toHaveBeenCalledOnce();
+    expect(mocks.mutate).not.toHaveBeenCalled();
   });
 
   it("holds the mount rather than posting before the server read arrives", () => {
@@ -483,8 +408,6 @@ describe("useGuestGuidedOnboardingHandoff", () => {
 
 function renderHandoff(overrides: HandoffOverrides = {}) {
   return renderHook(
-    // Defaulted to the initial overrides so a bare `rerender()` re-renders the
-    // same props rather than silently resetting them to this helper's baseline.
     (props: HandoffOverrides = overrides) =>
       useGuestGuidedOnboardingHandoff({
         accountMode: [OnboardingAccountMode.SignedIn],
@@ -504,7 +427,6 @@ type HandoffOverrides = Partial<
   Parameters<typeof useGuestGuidedOnboardingHandoff>[0]
 >;
 
-/** Run the callbacks the hook handed `mutate`, the way react-query would. */
 function settleMutation(
   {
     error,
@@ -513,8 +435,6 @@ function settleMutation(
     error?: unknown;
     success?: boolean;
   },
-  // Which posted command to answer. `0` is the handoff itself; a later index is
-  // an event the reader posted through the run this hook held.
   call = 0
 ): void {
   const [, callbacks] = mocks.mutate.mock.calls[call];
@@ -526,16 +446,10 @@ function settleMutation(
   callbacks.onSettled?.();
 }
 
-/**
- * A write whose fate nobody knows. `createApiClient` mints a network failure
- * and a client deadline at status 0, which is what makes this — and not a 4xx —
- * the case the guest's position is held through.
- */
 function lostWrite(): ApiError {
   return new ApiError("Network error", 0);
 }
 
-/** What the server answers once the run reaches the end. */
 function serverRunAtDashboard(): GuidedOnboardingSnapshot {
   return {
     ...firstRunServerSnapshot(),
@@ -550,11 +464,6 @@ function serverRunAtDashboard(): GuidedOnboardingSnapshot {
   };
 }
 
-/**
- * ISS-10913. This handoff posts a converting guest's ONLY
- * `account_established`, so `account_mode` has to ride it — otherwise the one
- * desktop completion that matters most carries no auth outcome at all.
- */
 describe("account_mode on the handoff (ISS-10913)", () => {
   it("carries the caller's folded auth facts on the handoff command", () => {
     seedGuestRecord();
@@ -577,8 +486,6 @@ describe("account_mode on the handoff (ISS-10913)", () => {
   });
 
   it("carries an unknown fold rather than dropping the property", () => {
-    // The version-skew case: an auth state from a gateway that predates the
-    // additive field folds to `["unknown"]`, and that still has to be reported.
     seedGuestRecord();
 
     renderHandoff({ accountMode: [OnboardingAccountMode.Unknown] });

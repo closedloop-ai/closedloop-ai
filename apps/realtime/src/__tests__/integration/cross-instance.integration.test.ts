@@ -41,7 +41,6 @@ import { integrationListener, integrationRedisUrl } from "./integration-env";
 
 const DOC_1 = `comments:${ORG_A}:doc-1`;
 const DOC_2 = `comments:${ORG_A}:doc-2`;
-/** A kind and a signal type no code in the service names. */
 const PROBE = `probe:${ORG_A}:x`;
 const PROBE_TYPE = "probe.fired";
 const TYPE = "comment.created";
@@ -91,7 +90,6 @@ function delivered(signal: TestSignal): [string, SignalPayload] {
   return [RealtimeEvent.Signal, signal];
 }
 
-/** Commits a sentinel and waits for it: every earlier notification has been fanned out. */
 async function settle(client: ClientSocket, channel: string): Promise<void> {
   const sentinel = signalOn(channel, "sentinel");
   const arrived = nextEvent<SignalPayload>(client, RealtimeEvent.Signal);

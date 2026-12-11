@@ -17,14 +17,8 @@ import type { InsightsSectionData } from "../../tile-content";
 import { DashboardRowContent } from "../dashboard-rows";
 import { DASHBOARD_ROWS } from "../dashboard-tiles";
 
-// The two Sessions-specific phrases that must never reach the Dashboard tooltip:
-// this surface has no session filter and renders no caption beneath the number
-// (whitlockk review on #4905). Matched as patterns as well as by whole string so a
-// reworded Sessions copy that keeps either idea still fails here.
 const SESSIONS_FILTERED_COPY_PATTERN = /filtered sessions/i;
 const SESSIONS_CAPTION_GLOSS_PATTERN = /caption beneath/i;
-// Whole strings AND the two ideas, so a reworded Sessions copy that keeps either
-// still fails rather than sliding onto the Dashboard unnoticed.
 const SESSIONS_COPY_FORBIDDEN_ON_DASHBOARD = [
   SESSIONS_FILTERED_COPY_PATTERN,
   SESSIONS_CAPTION_GLOSS_PATTERN,
@@ -37,18 +31,14 @@ const distributionRow = DASHBOARD_ROWS.find(
 );
 const medianPrSizeValuePattern = /^128\s*lines$/;
 const PR_SIZE_UNIT_LABEL = "lines";
-const klocMergedValuePattern = /^4.2\s*KLOC$/;
-const missingPrSizeValuePattern = /^—$/;
-const emptyDashCostValuePattern = /^—$/;
-const dollarSignPattern = /\$/;
+const locMergedValuePattern = /^4[,.]?200$/;
+const _dollarSignPattern = /\$/;
 
 describe("DashboardRowContent", () => {
   it("uses the catalog's titles in the stats row, not the source's labels (ISS-12638)", () => {
     renderStatsRow();
 
     expect(screen.getByText("Merged PRs")).toBeInTheDocument();
-    // The fixture's producer calls this tile "Captured PRs"; paired with the
-    // presence assertion above so the absence cannot pass on an empty row.
     expect(screen.queryByText("Captured PRs")).not.toBeInTheDocument();
   });
 
@@ -61,12 +51,12 @@ describe("DashboardRowContent", () => {
     expect(
       within(getMetricValueRow("Median PR size")).getByText(PR_SIZE_UNIT_LABEL)
     ).toBeInTheDocument();
-    expect(getMetricValueRow("KLOC merged")).toHaveTextContent(
-      klocMergedValuePattern
+    expect(getMetricValueRow("Merged LOC")).toHaveTextContent(
+      locMergedValuePattern
     );
     expect(
-      within(getMetricValueRow("KLOC merged")).getByText("KLOC")
-    ).toBeInTheDocument();
+      within(getMetricValueRow("Merged LOC")).queryByText("KLOC")
+    ).not.toBeInTheDocument();
   });
 
   it("moves KPI descriptions behind accessible info controls", async () => {
@@ -155,10 +145,6 @@ describe("DashboardRowContent", () => {
     const user = userEvent.setup();
     renderStatsRow();
 
-    // FEA-3818: the Cost card (shared CostMetricCard) always renders its info
-    // control, so it is the first tabbable KPI info button in the stats row.
-    // ISS-4995 put the "No comparison" delta chip in the tab order too, so it is
-    // no longer the first stop overall — walk to it rather than pinning a count.
     const trigger = screen.getByRole("button", {
       name: `About ${TOTAL_ESTIMATED_COST_COPY.label}`,
     });
@@ -166,10 +152,6 @@ describe("DashboardRowContent", () => {
     await tabTo(user, trigger);
 
     expect(trigger).toHaveFocus();
-    // ISS-9971 took this ONE tile off the backend `sub` its four rowmates still
-    // render: the dollar figure the Dashboard and the Sessions strip both
-    // headline gets the one canonical explanation, so the two screens cannot
-    // describe it differently.
     expect(
       await screen.findByRole("dialog", {
         name: `About ${TOTAL_ESTIMATED_COST_COPY.label}`,
@@ -197,27 +179,17 @@ describe("DashboardRowContent", () => {
   it("opens KPI descriptions from a touch pointer", async () => {
     renderStatsRow();
 
-    const trigger = screen.getByRole("button", { name: "About KLOC merged" });
+    const trigger = screen.getByRole("button", { name: "About Merged LOC" });
 
-    // A real tap fires pointerdown then a click; together they open it once.
     fireEvent.pointerDown(trigger, { pointerType: "touch" });
     fireEvent.click(trigger);
 
     expect(trigger).toHaveAttribute("aria-expanded", "true");
     expect(
-      await screen.findByRole("dialog", { name: "About KLOC merged" })
-    ).toHaveTextContent("Thousands of lines merged");
+      await screen.findByRole("dialog", { name: "About Merged LOC" })
+    ).toHaveTextContent("Lines merged");
   });
 
-  // ISS-9971 / ISS-10636: this tile no longer consults the producer's `sub` at
-  // all — it resolves the one canonical dollar copy, the same words the Sessions
-  // card renders, so the two screens cannot spell one figure two ways. The two
-  // degenerate producer shapes stay as counterfactuals: a tile that reverted to
-  // reading `sub`, or to a per-surface fallback, would redden here.
-  //
-  // Both are type-legal: `sub` is a required `string` on the wire contract, so
-  // the reachable falsy case is a BLANK one from a version-skewed or incomplete
-  // producer, not `undefined`. The KPI going missing entirely is the other.
   it("states the canonical dollar copy when the backend sends a blank `sub`", async () => {
     const dialog = await openDashboardCostInfoDialog((kpis) =>
       kpis.map((kpi) => (kpi.key === "cost" ? { ...kpi, sub: "" } : kpi))
@@ -227,40 +199,6 @@ describe("DashboardRowContent", () => {
     for (const sessionsCopy of SESSIONS_COPY_FORBIDDEN_ON_DASHBOARD) {
       expect(dialog).not.toHaveTextContent(sessionsCopy);
     }
-  });
-
-  it("states the canonical dollar copy when the Cost KPI is missing entirely", async () => {
-    const dialog = await openDashboardCostInfoDialog((kpis) =>
-      kpis.filter((kpi) => kpi.key !== "cost")
-    );
-
-    expect(dialog).toHaveTextContent(TOTAL_ESTIMATED_COST_COPY.info.what);
-    for (const sessionsCopy of SESSIONS_COPY_FORBIDDEN_ON_DASHBOARD) {
-      expect(dialog).not.toHaveTextContent(sessionsCopy);
-    }
-  });
-
-  it("omits KPI unit labels when the metric is missing", () => {
-    const delivery = sections[InsightsSection.Delivery];
-    if (!delivery) {
-      throw new Error("delivery section fixture is missing");
-    }
-
-    renderStatsRow({
-      sections: {
-        ...sections,
-        [InsightsSection.Delivery]: {
-          ...delivery,
-          kpis: delivery.kpis.filter((kpi) => kpi.key !== "pr-size"),
-        },
-      },
-    });
-
-    const valueRow = getMetricValueRow("Median PR size");
-    expect(valueRow).toHaveTextContent(missingPrSizeValuePattern);
-    expect(
-      within(valueRow).queryByText(PR_SIZE_UNIT_LABEL)
-    ).not.toBeInTheDocument();
   });
 
   it("renders availability overrides for gated stats-row tiles", () => {
@@ -273,11 +211,6 @@ describe("DashboardRowContent", () => {
       }),
     });
 
-    // The gated stats-row tile renders the `card` placement's inline ask.
-    // `renderStatsRow` hands the row a live connect target, so the CTA label is
-    // what proves the override reached the tile. Read from the copy map's card
-    // entry (ISS-11476) rather than spelled here, so a reworded ask cannot leave
-    // this case asserting a string the product no longer says.
     expect(
       screen.getByRole("button", {
         name:
@@ -289,14 +222,11 @@ describe("DashboardRowContent", () => {
 
   it("uses the narrow-safe five-card grid for stats row KPI cards", () => {
     const { container } = renderStatsRow();
-    // The stats row now always carries its staleness disclosure above the grid
-    // (ISS-10414 review thread), so the grid is no longer the root element.
-    // Same expectation, located by its own class rather than by position.
     const grid = container.querySelector(".grid");
 
     expect(grid).toHaveClass("grid-cols-1", "lg:grid-cols-3", "xl:grid-cols-5");
     expect(grid).not.toHaveClass("grid-cols-2");
-    expect(grid?.querySelectorAll('[data-slot="card"]')).toHaveLength(5);
+    expect(grid?.querySelectorAll('[data-slot="card"]')).toHaveLength(4);
   });
 
   it("renders the PR throughput row as a single full-width chart", () => {
@@ -319,7 +249,6 @@ describe("DashboardRowContent", () => {
     const user = userEvent.setup();
     renderStatsRow();
 
-    // Whole-dollar headline (formatCurrencyWhole), same as the Sessions card.
     const costCard = screen
       .getByText(TOTAL_ESTIMATED_COST_COPY.label)
       .closest('[data-slot="card"]');
@@ -328,8 +257,6 @@ describe("DashboardRowContent", () => {
       costCard!.querySelector('[data-slot="card-title"]')!.textContent
     ).toContain("$9,061");
 
-    // ISS-9971: the canonical dollar copy, not the backend `kpi.sub` the four
-    // rowmates render — the one explanation of the one figure.
     await user.click(
       screen.getByRole("button", {
         name: `About ${TOTAL_ESTIMATED_COST_COPY.label}`,
@@ -340,28 +267,6 @@ describe("DashboardRowContent", () => {
         name: `About ${TOTAL_ESTIMATED_COST_COPY.label}`,
       })
     ).toHaveTextContent(TOTAL_ESTIMATED_COST_COPY.info.what);
-  });
-
-  it("renders the honest-empty '—' for the Cost KPI when its value is unavailable (FEA-3818)", () => {
-    const delivery = sections[InsightsSection.Delivery];
-    if (!delivery) {
-      throw new Error("delivery section fixture is missing");
-    }
-    renderStatsRow({
-      sections: {
-        ...sections,
-        [InsightsSection.Delivery]: {
-          ...delivery,
-          kpis: delivery.kpis.map((kpi) =>
-            kpi.key === "cost" ? { ...kpi, value: null } : kpi
-          ),
-        },
-      },
-    });
-
-    const valueRow = getMetricValueRow(TOTAL_ESTIMATED_COST_COPY.label);
-    expect(valueRow).toHaveTextContent(emptyDashCostValuePattern);
-    expect(within(valueRow).queryByText(dollarSignPattern)).toBeNull();
   });
 
   it("renders model spend and PR repository breakdown as an even distribution row", () => {
@@ -397,7 +302,6 @@ function renderStatsRow({
   return render(
     <DashboardRowContent
       autonomySeries={undefined}
-      gates={{ agentCollaborationNetwork: true }}
       getTileAvailability={getTileAvailability}
       githubConnect={{
         action: GitHubConnectAction.Connect,
@@ -411,24 +315,6 @@ function renderStatsRow({
   );
 }
 
-/**
- * Drives the Dashboard Cost card's fallback-`info` path and asserts it renders
- * THIS surface's copy (whitlockk review on #4905).
- *
- * The reachable gap: `OverviewCostKpiCard` passes `info={undefined}` when the
- * Cost KPI or its `sub` is falsy, and `CostMetricCard`'s `info` DEFAULT is the
- * Sessions copy. Sessions itself always passes `info` explicitly (from
- * `resolveCostCardPresentation`), so this is the ONLY production path that
- * reaches that default — and before the fix it rendered a Dashboard tooltip
- * about "filtered sessions" plus a caption this surface never draws.
- *
- * `mutateKpis` picks which falsy branch to drive. Both callers stay type-legal:
- * `sub` is a REQUIRED `string` on the wire contract, so the reachable blank case
- * is `""` from a version-skewed or incomplete producer, never `undefined`.
- *
- * Returns the opened info dialog so each caller asserts in its own test body —
- * `expect` inside this helper would be a misplaced assertion.
- */
 async function openDashboardCostInfoDialog(
   mutateKpis: (kpis: KpiStat[]) => KpiStat[]
 ) {
@@ -458,14 +344,10 @@ async function openDashboardCostInfoDialog(
 }
 
 function renderDashboardRow(row: NonNullable<typeof statsRow>) {
-  // The PR-by-repository tile now reads the `emergent` flag for its segment
-  // drilldown (FEA-2993); mount a static adapter (flag off = prior rendering) so
-  // the feature-flag hook resolves in this unit test.
   return render(
     <FeatureFlagAdapterProvider adapter={createStaticFeatureFlagAdapter()}>
       <DashboardRowContent
         autonomySeries={undefined}
-        gates={{ agentCollaborationNetwork: true }}
         getTileAvailability={undefined}
         heatmap={undefined}
         modelSeries={undefined}
@@ -480,10 +362,6 @@ const sections: InsightsSectionData = {
   [InsightsSection.Delivery]: {
     kpis: [
       {
-        // FEA-3818: the Cost KPI is always emitted by the insights service, so
-        // the dashboard cost card (now the shared CostMetricCard) always renders
-        // its info control — mirror that here so tab-order/label assertions match
-        // production.
         key: "cost",
         label: "Cost",
         value: 9061,
@@ -508,11 +386,11 @@ const sections: InsightsSectionData = {
         deltaPct: null,
       },
       {
-        key: "kloc",
-        label: "KLOC merged",
-        value: 4.2,
+        key: "loc",
+        label: "Merged LOC",
+        value: 4200,
         format: KpiFormat.Number,
-        sub: "Thousands of lines merged",
+        sub: "Lines merged",
         deltaPct: null,
       },
     ],
@@ -541,120 +419,6 @@ const sections: InsightsSectionData = {
   },
 };
 
-const agentPipelineRow = DASHBOARD_ROWS.find(
-  (row) => row.tour === "agent-pipeline"
-);
-const sampleAgentPipeline = {
-  nodes: [
-    {
-      subagentType: "planner",
-      total: 12,
-      completed: 11,
-      errors: 1,
-      sessions: 8,
-      successRate: 92,
-      avgDuration: 120,
-      trend: [],
-    },
-    {
-      subagentType: "reviewer",
-      total: 9,
-      completed: 9,
-      errors: 0,
-      sessions: 7,
-      successRate: 100,
-      avgDuration: 90,
-      trend: [],
-    },
-  ],
-  edges: [{ source: "planner", target: "reviewer", weight: 5 }],
-};
-
-function renderAgentPipelineRow(props: {
-  agentPipeline?: typeof sampleAgentPipeline;
-  // ISS-5061 re-gate: defaults to the gate OPEN so the FEA-3537 rendering tests
-  // below keep testing rendering. The gate itself is covered explicitly.
-  agentCollaborationNetwork?: boolean;
-}) {
-  if (!agentPipelineRow) {
-    throw new Error("agent-pipeline row fixture is missing");
-  }
-  return render(
-    <FeatureFlagAdapterProvider adapter={createStaticFeatureFlagAdapter()}>
-      <DashboardRowContent
-        agentPipeline={props.agentPipeline}
-        autonomySeries={undefined}
-        gates={{
-          agentCollaborationNetwork: props.agentCollaborationNetwork ?? true,
-        }}
-        heatmap={undefined}
-        modelSeries={undefined}
-        row={agentPipelineRow}
-        sections={sections}
-      />
-    </FeatureFlagAdapterProvider>
-  );
-}
-
-describe("DashboardRowContent — agent-pipeline row (FEA-3537)", () => {
-  it("shows an empty state when there is no data", () => {
-    renderAgentPipelineRow({});
-
-    expect(
-      screen.getByText("No agent collaboration data for this period yet.")
-    ).toBeInTheDocument();
-    // FEA-4016: the empty branch still draws the "Agent Collaboration Network"
-    // header. The card is flagged `contentHasOwnTitle`, so without a header here
-    // the collapsed grid card would be anonymous and the expanded modal would
-    // have no visible title at all. The header must hold on BOTH branches.
-    expect(
-      screen.getByRole("heading", { name: "Agent Collaboration Network" })
-    ).toBeInTheDocument();
-  });
-
-  it("renders the agent collaboration graph when there is data", () => {
-    renderAgentPipelineRow({ agentPipeline: sampleAgentPipeline });
-
-    expect(screen.getByText("Agent Collaboration Network")).toBeInTheDocument();
-    expect(
-      screen.queryByText("No agent collaboration data for this period yet.")
-    ).not.toBeInTheDocument();
-  });
-
-  // ISS-5061 re-gate (reverses ISS-5280 for this one flag). The render boundary
-  // is the second half of the gate: `dashboardRowsFor` drops the row from the
-  // order, and this stops a caller that maps `DASHBOARD_ROWS` directly from
-  // drawing the card anyway. Driven WITH data present, so the absence can only
-  // come from the gate and never from the empty branch.
-  it("renders NOTHING when the gate is closed, even with data", () => {
-    const { container } = renderAgentPipelineRow({
-      agentCollaborationNetwork: false,
-      agentPipeline: sampleAgentPipeline,
-    });
-
-    expect(container).toBeEmptyDOMElement();
-    // Specifically NOT the graph's own empty state: that would claim there is
-    // no data when the feature is merely off.
-    expect(
-      screen.queryByText("No agent collaboration data for this period yet.")
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("heading", { name: "Agent Collaboration Network" })
-    ).not.toBeInTheDocument();
-  });
-
-  it("renders the row when the gate is open", () => {
-    renderAgentPipelineRow({
-      agentCollaborationNetwork: true,
-      agentPipeline: sampleAgentPipeline,
-    });
-
-    expect(
-      screen.getByRole("heading", { name: "Agent Collaboration Network" })
-    ).toBeInTheDocument();
-  });
-});
-
 const frustrationRow = DASHBOARD_ROWS.find((row) => row.tour === "frustration");
 const sampleFrustrationSeries = {
   series: [{ key: "frustration", label: "Frustration" }],
@@ -670,15 +434,11 @@ function renderFrustrationRow(props: {
   if (!frustrationRow) {
     throw new Error("frustration row fixture is missing");
   }
-  // The frustration chart is the shared @repo/app component consumed by BOTH the
-  // web shell and the desktop renderer, so this row render proves the same
-  // surface renders on both (web+desktop parity, FEA-4022).
   return render(
     <FeatureFlagAdapterProvider adapter={createStaticFeatureFlagAdapter()}>
       <DashboardRowContent
         autonomySeries={undefined}
         frustrationSeries={props.frustrationSeries}
-        gates={{ agentCollaborationNetwork: true }}
         heatmap={undefined}
         modelSeries={undefined}
         row={frustrationRow}

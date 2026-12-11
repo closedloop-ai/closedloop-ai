@@ -1,16 +1,9 @@
-/**
- * The tree's `category` population filter, and the property that makes it the
- * fix for filter-after-paginate: it applies BEFORE the `limit` bound.
- *
- * The defect it regresses against: the client filtered the BOUNDED read, so
- * `?limit=` counted mixed roots. A project whose PRDs all ranked past the
- * bound reported "no PRDs" ("1–9 of 9+ PRDs — counted from the first 500
- * top-level artifacts"), and a filtered page under-filled ("1–93 of 148
- * issues" on a 100-row page). With the filter server-side, the bound and every
- * count describe the population the tab renders.
- */
-
 import { beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@/app/artifacts/project-tree-service/enrichment-reads", () => ({
+  readBranchCanonicalStatusesBestEffort: vi.fn(async () => new Map()),
+  readCommentCountsBestEffort: vi.fn(async () => new Map()),
+}));
 
 vi.mock("@repo/database", async () => {
   const { createDatabaseMockModule } = await import(
@@ -23,6 +16,9 @@ vi.mock("@/app/tags/tag-projection-select", () => ({
   mapTagRelations: vi.fn(() => []),
 }));
 
+vi.mock("@/app/documents/project-artifact-placement-state", () => ({
+  readProjectPlacementVersion: vi.fn(async () => undefined),
+}));
 vi.mock("@/lib/db-utils", () => ({
   basicUserSelect: { select: { id: true, name: true } },
 }));
@@ -66,10 +62,6 @@ function makeArtifact(
   };
 }
 
-/**
- * The client-visible defect shape: six branches OUTRANK three PRDs, so any
- * bound of six that counts mixed roots serves zero PRDs.
- */
 function branchesAheadOfPrds() {
   return [
     ...Array.from({ length: 6 }, (_unused, i) =>
@@ -103,22 +95,18 @@ describe("project tree — category filter applies before the root bound", () =>
   });
 
   it("finds every match even when they all rank past the bound", async () => {
-    // The regression case: bound 6, six branches ahead of every PRD. Bounding
-    // first served zero PRDs; filtering first serves all three, unbounded.
-    const result = await projectTreeService.getProjectTree(
+    const result = await projectTreeService.getManuallyOrderedProjectTree(
       projectId,
       organizationId,
       { category: ProjectTreeCategory.Prds, limit: 6 }
     );
 
     expect(rootIds(result.nodes)).toEqual(["prd-00", "prd-01", "prd-02"]);
-    // Three matches fit inside a bound of six — this read is COMPLETE, and the
-    // contract reserves the field's absence as the claim of completeness.
     expect(result).not.toHaveProperty("truncation");
   });
 
   it("bounds the FILTERED population and counts it in truncation", async () => {
-    const result = await projectTreeService.getProjectTree(
+    const result = await projectTreeService.getManuallyOrderedProjectTree(
       projectId,
       organizationId,
       { category: ProjectTreeCategory.Branches, limit: 4 }
@@ -130,8 +118,6 @@ describe("project tree — category filter applies before the root bound", () =>
       "branch-02",
       "branch-03",
     ]);
-    // Both figures describe branches — the population the tab renders — never
-    // the project's mixed root count.
     expect(result.truncation).toMatchObject({
       anchorsIncluded: 4,
       anchorsMatchedAtLeast: 6,
@@ -148,25 +134,40 @@ describe("project tree — category filter applies before the root bound", () =>
         ArtifactType.DOCUMENT,
         ArtifactSubtype.ImplementationPlan
       ),
-      // Neither TEMPLATE nor DOC belongs to any filtered tab.
       makeArtifact("tmpl", 3, ArtifactType.DOCUMENT, ArtifactSubtype.Template),
       makeArtifact("doc", 4, ArtifactType.DOCUMENT, ArtifactSubtype.Doc),
       makeArtifact("branch", 5, ArtifactType.BRANCH, null),
     ]);
 
     const [prds, features, plans, branches] = await Promise.all([
-      projectTreeService.getProjectTree(projectId, organizationId, {
-        category: ProjectTreeCategory.Prds,
-      }),
-      projectTreeService.getProjectTree(projectId, organizationId, {
-        category: ProjectTreeCategory.Features,
-      }),
-      projectTreeService.getProjectTree(projectId, organizationId, {
-        category: ProjectTreeCategory.Plans,
-      }),
-      projectTreeService.getProjectTree(projectId, organizationId, {
-        category: ProjectTreeCategory.Branches,
-      }),
+      projectTreeService.getManuallyOrderedProjectTree(
+        projectId,
+        organizationId,
+        {
+          category: ProjectTreeCategory.Prds,
+        }
+      ),
+      projectTreeService.getManuallyOrderedProjectTree(
+        projectId,
+        organizationId,
+        {
+          category: ProjectTreeCategory.Features,
+        }
+      ),
+      projectTreeService.getManuallyOrderedProjectTree(
+        projectId,
+        organizationId,
+        {
+          category: ProjectTreeCategory.Plans,
+        }
+      ),
+      projectTreeService.getManuallyOrderedProjectTree(
+        projectId,
+        organizationId,
+        {
+          category: ProjectTreeCategory.Branches,
+        }
+      ),
     ]);
 
     expect(rootIds(prds.nodes)).toEqual(["prd"]);
@@ -190,29 +191,20 @@ describe("project tree — category filter applies before the root bound", () =>
       },
     ]);
 
-    const result = await projectTreeService.getProjectTree(
+    const result = await projectTreeService.getManuallyOrderedProjectTree(
       projectId,
       organizationId,
       { category: ProjectTreeCategory.Prds }
     );
 
-    // A PRD nested under an issue chain is still a PRD the tab must find.
     expect(rootIds(result.nodes)).toEqual(["prd"]);
     expect(result.nodes[0].children).toEqual([]);
-    // A promoted child must not serialize a chain position the response no
-    // longer contains.
     expect(result.nodes[0].root).not.toHaveProperty("linkType");
     expect(result.nodes[0].root).not.toHaveProperty("depth");
     expect(result.nodes[0].root).not.toHaveProperty("parentId");
   });
 
   it("keeps the promoted match's parent as flat parent context", async () => {
-    // whitlockk, PR #6745: the promotion sheds `parentId`, which is one of the two
-    // things the Parent column is rebuilt from — the other being a `children`
-    // array a flat root does not have. Without the parent travelling alongside
-    // the flat result, this row's Parent cell is blank on a filtered tab and
-    // shows "issue" on the All tab, and a tab where EVERY cell is blank drops
-    // the column entirely.
     mockDb.artifact.findMany.mockResolvedValue([
       makeArtifact("issue", 0, ArtifactType.DOCUMENT, ArtifactSubtype.Feature),
       makeArtifact("prd", 1, ArtifactType.DOCUMENT, ArtifactSubtype.Prd),
@@ -227,7 +219,7 @@ describe("project tree — category filter applies before the root bound", () =>
       },
     ]);
 
-    const result = await projectTreeService.getProjectTree(
+    const result = await projectTreeService.getManuallyOrderedProjectTree(
       projectId,
       organizationId,
       { category: ProjectTreeCategory.Prds }
@@ -244,8 +236,6 @@ describe("project tree — category filter applies before the root bound", () =>
   });
 
   it("carries flat parent context on the detailed tree the page actually reads", async () => {
-    // The project page's tabs read `?include=details`, so a field only the
-    // plain response carried would fix the Parent column on no real surface.
     mockDb.artifact.findMany.mockResolvedValue([
       makeArtifact("issue", 0, ArtifactType.DOCUMENT, ArtifactSubtype.Feature),
       makeArtifact("prd", 1, ArtifactType.DOCUMENT, ArtifactSubtype.Prd),
@@ -260,19 +250,18 @@ describe("project tree — category filter applies before the root bound", () =>
       },
     ]);
 
-    const result = await projectTreeService.getProjectTreeWithDetails(
-      projectId,
-      organizationId,
-      { category: ProjectTreeCategory.Prds }
-    );
+    const result =
+      await projectTreeService.getManuallyOrderedProjectTreeWithDetails(
+        projectId,
+        organizationId,
+        { category: ProjectTreeCategory.Prds }
+      );
 
     expect(result.flatParents?.map((entry) => entry.childId)).toEqual(["prd"]);
   });
 
   it("omits flat parent context entirely on an unfiltered read", async () => {
-    // Absence, not `[]`: the unfiltered response must stay key-for-key what it
-    // was before the field existed, so a client that predates it is unaffected.
-    const unfiltered = await projectTreeService.getProjectTree(
+    const unfiltered = await projectTreeService.getManuallyOrderedProjectTree(
       projectId,
       organizationId,
       {}
@@ -282,9 +271,6 @@ describe("project tree — category filter applies before the root bound", () =>
   });
 
   it("drops flat parent context for a match the bound cut", async () => {
-    // Same contract `externalParents` is narrowed by: an entry names a childId
-    // the response promises to carry, and one whose child was bounded away
-    // would leave the client resolving a parent for a row it never received.
     mockDb.artifact.findMany.mockResolvedValue([
       makeArtifact("issue", 0, ArtifactType.DOCUMENT, ArtifactSubtype.Feature),
       makeArtifact("prd-00", 1, ArtifactType.DOCUMENT, ArtifactSubtype.Prd),
@@ -307,7 +293,7 @@ describe("project tree — category filter applies before the root bound", () =>
       },
     ]);
 
-    const result = await projectTreeService.getProjectTree(
+    const result = await projectTreeService.getManuallyOrderedProjectTree(
       projectId,
       organizationId,
       { category: ProjectTreeCategory.Prds, limit: 1 }
@@ -335,7 +321,6 @@ describe("project tree — category filter applies before the root bound", () =>
       ),
       makeArtifact("branch", 2, ArtifactType.BRANCH, null),
     ]);
-    // Both issues PRODUCE the same branch, so it is a child in two subtrees.
     mockDb.artifactLink.findMany.mockResolvedValue([
       {
         createdAt: SAME_INSTANT,
@@ -353,7 +338,7 @@ describe("project tree — category filter applies before the root bound", () =>
       },
     ]);
 
-    const result = await projectTreeService.getProjectTree(
+    const result = await projectTreeService.getManuallyOrderedProjectTree(
       projectId,
       organizationId,
       { category: ProjectTreeCategory.Branches }
@@ -363,14 +348,12 @@ describe("project tree — category filter applies before the root bound", () =>
   });
 
   it("leaves the read untouched when no category is given", async () => {
-    const unfiltered = await projectTreeService.getProjectTree(
+    const unfiltered = await projectTreeService.getManuallyOrderedProjectTree(
       projectId,
       organizationId,
       {}
     );
 
-    // Nine mixed roots, nesting preserved — byte-identical to the read every
-    // caller issued before the parameter existed.
     expect(unfiltered.nodes).toHaveLength(9);
     expect(unfiltered).not.toHaveProperty("truncation");
   });
@@ -387,14 +370,12 @@ describe("project tree — category filter applies before the root bound", () =>
       },
     ]);
 
-    const result = await projectTreeService.getProjectTree(
+    const result = await projectTreeService.getManuallyOrderedProjectTree(
       projectId,
       organizationId,
       { category: ProjectTreeCategory.Prds }
     );
 
-    // The contract promises every `childId` is present in `nodes`; the branch
-    // this entry points at was filtered away with its category.
     const returnedRootIds = new Set(rootIds(result.nodes));
     for (const entry of result.externalParents) {
       expect(returnedRootIds.has(entry.childId)).toBe(true);
@@ -402,11 +383,12 @@ describe("project tree — category filter applies before the root bound", () =>
   });
 
   it("filters the detailed (`?include=details`) tree the same way", async () => {
-    const result = await projectTreeService.getProjectTreeWithDetails(
-      projectId,
-      organizationId,
-      { category: ProjectTreeCategory.Prds, limit: 6 }
-    );
+    const result =
+      await projectTreeService.getManuallyOrderedProjectTreeWithDetails(
+        projectId,
+        organizationId,
+        { category: ProjectTreeCategory.Prds, limit: 6 }
+      );
 
     expect(rootIds(result.nodes)).toEqual(["prd-00", "prd-01", "prd-02"]);
     expect(result).not.toHaveProperty("truncation");

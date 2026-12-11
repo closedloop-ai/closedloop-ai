@@ -1,12 +1,3 @@
-/**
- * @file claude-sidechain-subagents.test.ts
- * @description Subagent identity across the two representations the harness writes: inline `isSidechain` entries in the parent transcript, and sibling `agent-*.jsonl` sidecar files. Covers parent linkage, the self-parent guard, tool-use de-duplication where both representations carry one call, and the sandbox rule that a symlinked sidecar outside the session directory is not folded.
- *
- * Carved out of `collectors-parsers.test.ts`, which now covers the remaining
- * four harnesses (Copilot, OpenCode, Codex, Cursor) in one grandfathered file,
- * so the Claude parser's contract is readable from the file tree. Behavior is
- * unchanged — these are the same tests, relocated.
- */
 import assert from "node:assert/strict";
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -335,9 +326,6 @@ describe("Claude parser sidechain + sidecar subagents", () => {
       (subagent) => subagent.id === nativeSubagentId
     )?.toolUses?.[0];
     assert.equal(toolUse?.id, "toolu_one_read");
-    // ISS-6480 retired the drop this used to pin. The contract under test is
-    // the fold itself: completion evidence survives for a tool use whose input
-    // exceeds the old bound — which now also survives.
     assert.deepEqual(toolUse?.input, oversizedInput);
     assert.equal(toolUse?.output, "finished");
     assert.equal(toolUse?.resultTimestamp, "2026-08-17T20:00:01.000Z");

@@ -33,9 +33,6 @@ export type HeadTransitionResult = HeadTransitionState & {
 const baseBranchSourcePriority: Record<BranchBaseBranchSource, number> = {
   [BranchBaseBranchSource.PullRequestBase]: 50,
   [BranchBaseBranchSource.HarnessInput]: 40,
-  // ISS-8175, operator decision 2026-08-28: below HarnessInput. Above McpInput
-  // because it is gh's own answer rather than an agent's assertion, below
-  // PullRequestBase because it can be stale by the time it syncs.
   [BranchBaseBranchSource.DesktopPullRequestBase]: 35,
   [BranchBaseBranchSource.McpInput]: 30,
   [BranchBaseBranchSource.MigrationPrBase]: 20,
@@ -71,7 +68,6 @@ export function parseGitHubPRState(value: string | null | undefined) {
   }
 }
 
-/** Maps branch, PR, and delete state to the parent artifact status. */
 export function decideBranchStatus(input: {
   isDelete?: boolean;
   pullRequestState?: GitHubPRStateValue | null;
@@ -88,7 +84,6 @@ export function decideBranchStatus(input: {
   return parseGitHubPRState(input.currentStatus) ?? GitHubPRState.Open;
 }
 
-/** Applies base-branch source priority without weakening stored provenance. */
 export function resolveBaseProvenance(
   input: {
     baseBranch?: string | null;
@@ -125,7 +120,6 @@ export function resolveBaseProvenance(
   };
 }
 
-/** Applies the ordered and replay-safe branch-head transition contract. */
 export function applyHeadTransition(
   input: {
     headSha?: string | null;
@@ -218,7 +212,6 @@ export function applyHeadTransition(
   return { ...current, accepted: false, reason: "stale_push" };
 }
 
-/** Applies branch-delete state without forcing a file-cache refresh. */
 export function applyDeleteTransition(input: {
   isDelete?: boolean;
   deletedAt?: Date | null;
@@ -243,7 +236,6 @@ export function applyDeleteTransition(input: {
   };
 }
 
-/** Resolves whether a provider push should schedule file-cache refresh. */
 export function scheduleFileChangeCacheRefresh(input: {
   isDelete?: boolean;
   headTransition: HeadTransitionResult;
@@ -265,7 +257,6 @@ export function scheduleFileChangeCacheRefresh(input: {
   };
 }
 
-/** GitHub's "nothing on this side" marker — the `before` of a branch create. */
 export function isGitHubZeroSha(value: string | null | undefined): boolean {
   return value === "0000000000000000000000000000000000000000";
 }

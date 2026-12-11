@@ -44,8 +44,6 @@ describe("seed rng — uncovered error and boundary branches", () => {
   });
 
   it("expands a non-zero total into one repeated bucket index per allocated unit", () => {
-    // distributeLongTail(3, 2) allocates [3, 0] (all weight to the head
-    // bucket), so bucket 0 repeats 3 times and bucket 1 contributes nothing.
     expect(buildLongTailIndexSequence(3, 2)).toEqual([0, 0, 0]);
   });
 });

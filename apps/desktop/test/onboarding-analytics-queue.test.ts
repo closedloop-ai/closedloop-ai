@@ -386,7 +386,6 @@ test("identical discards each reach the persistent logger sink", () => {
   const { router, state } = fixture();
   const lines: string[] = [];
   routeDurableLogsToSink((_level, line) => lines.push(line));
-  // Installing the sink first drains logs buffered before this test.
   lines.length = 0;
   router.sendAnalytics(event());
   router.sendAnalytics(event());

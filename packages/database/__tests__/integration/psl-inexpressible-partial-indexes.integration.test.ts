@@ -5,50 +5,29 @@ import {
   teardownEphemeralDb,
 } from "../../scripts/seed/__tests__/fixtures/ephemeral-db";
 
-/**
- * ISS-7476 — the partial indexes Prisma still cannot see, and therefore cannot
- * protect.
- *
- * Since the `partialIndexes` preview feature was enabled, every partial index
- * whose key columns PSL can express is declared in `schema.prisma` with
- * `where: raw(...)`, and the CI "Verify Prisma dev drift" job fails if one is
- * added without a declaration or removed without a migration.
- *
- * The indexes below are partial AND EXPRESSION indexes (`lower(...)`,
- * `COALESCE(...)`). PSL cannot express an expression key at all, so `db pull`
- * reports them as unsupported and the differ ignores them entirely — they are
- * invisible to the flag in both directions. They live only in migration SQL,
- * and nothing else in the repo would notice if a `CREATE INDEX` statement were
- * dropped, renamed, or had its key or predicate quietly changed. This suite is
- * the guard that replaces the differ for them.
- *
- * It runs against a real Postgres that has had `prisma migrate deploy` applied,
- * so the objects under test are the ones the migrations actually create.
- */
-
 type InexpressibleIndex = {
-  /** Index name, as the migration creates it. */
   readonly name: string;
-  /** Table the index is built on. */
   readonly table: string;
-  /** Migration that owns the statement. */
   readonly migration: string;
-  /** Key fragments that must appear in `indexdef`, expression included. */
   readonly keyFragments: readonly string[];
-  /** The partial predicate, verbatim as Postgres normalizes it. */
   readonly predicate: string;
-  /** Whether the index is UNIQUE (a lost UNIQUE is a lost invariant). */
   readonly unique: boolean;
 };
 
-/**
- * The COMPLETE set of partial expression indexes in the schema. The first case
- * below reads the catalog and asserts equality against these names, so a new
- * hand-written one fails here until it is listed — and an entry that becomes
- * declarable in PSL (an expression key Prisma learns to express) must be moved
- * into `schema.prisma` and deleted from this list.
- */
 const INEXPRESSIBLE_INDEXES: readonly InexpressibleIndex[] = [
+  {
+    name: "agent_session_token_events_first_source_record_id_idx",
+    table: "agent_session_token_events",
+    migration:
+      "20261112210558_iss14053_token_events_first_source_record_id_idx",
+    keyFragments: [
+      "USING hash",
+      "(((source_identity -> 'sourceRecordIds'::text) ->> 0))",
+    ],
+    predicate:
+      "WHERE ((source_identity ->> 'availability'::text) = 'available'::text)",
+    unique: false,
+  },
   {
     name: "artifact_activity_events_monitored_retained_target_idx",
     table: "artifact_activity_events",
@@ -80,6 +59,19 @@ const INEXPRESSIBLE_INDEXES: readonly InexpressibleIndex[] = [
     unique: false,
   },
   {
+    name: "session_detail_org_logical_last_activity_idx",
+    table: "session_detail",
+    migration:
+      "20261103180450_iss12817_session_detail_logical_last_activity_idx",
+    keyFragments: [
+      "organization_id",
+      "COALESCE(merged_last_activity_at, last_activity_at) DESC",
+      "artifact_id DESC",
+    ],
+    predicate: "WHERE (canonical_copy_id IS NULL)",
+    unique: false,
+  },
+  {
     name: "search_document_org_lower_slug_idx",
     table: "search_document",
     migration: "20260724010000_fea3930_search_document_slug_lookup_index",
@@ -105,11 +97,6 @@ const INEXPRESSIBLE_INDEXES: readonly InexpressibleIndex[] = [
   },
 ];
 
-/**
- * Partial (`indpred`) AND expression (`indexprs`) indexes in the connection's
- * schema. Both catalog columns are how Postgres itself distinguishes the two
- * properties, so this cannot drift from a textual guess about `indexdef`.
- */
 const PARTIAL_EXPRESSION_INDEX_SQL = `SELECT index_class.relname AS name,
        table_class.relname AS "table",
        pg_get_indexdef(index_rel.indexrelid) AS indexdef

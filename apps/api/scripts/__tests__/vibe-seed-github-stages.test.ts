@@ -1,9 +1,3 @@
-/**
- * ISS-12017: the vibe seed's GitHub stages sit where their inputs exist and
- * their outputs are needed, and the session-links re-delivery hands the fold
- * only the sessions it has refs for.
- */
-
 import {
   ArtifactRefRelation,
   ArtifactRefTargetKind,

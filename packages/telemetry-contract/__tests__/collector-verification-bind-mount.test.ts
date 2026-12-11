@@ -10,18 +10,10 @@ import {
   runVerification,
 } from "../collector-verification/run-verification";
 
-// ISS-9883: the bind-mount source followed the caller's cwd, so a run from a
-// /private/tmp worktree mounted a dir a VM-backed daemon (Dory) cannot see and
-// otelcol died with "cannot resolve the configuration". These cases drive the
-// real `runVerification` against a scripted `docker` — each case names the
-// subcommand that fails and the daemon's text — and read the decision off the
-// argv. No live daemon is involved.
 const docker = vi.hoisted(() => ({
   calls: [] as string[][],
   failures: {} as Record<string, string>,
-  /** Set for a runtime that answers `cp` from the image layer, not the mount. */
   imageLayerBody: undefined as string | undefined,
-  /** What `docker port` prints per "<port>/tcp"; absent means no mapping. */
   portStdout: {} as Record<string, string>,
 }));
 
@@ -38,8 +30,6 @@ vi.mock("node:child_process", () => ({
       return;
     }
     if (args[0] === "cp") {
-      // A daemon that applied the bind streams back the host file; one serving
-      // the image layer streams whatever the image shipped at that path.
       callback(null, { stdout: cpTarStream(args[1] ?? ""), stderr: "" });
       return;
     }
@@ -61,10 +51,6 @@ const MOUNTS_DENIED =
   "Error response from daemon: Mounts denied: \nThe path /private/tmp/x is not shared from the host and is not known to Docker.\nYou can configure shared paths from Docker -> Preferences... -> Resources -> File Sharing.";
 const UNSHARED_MOUNT = "cannot see the bind-mount source";
 
-// `docker cp <container>:<path> -` streams an uncompressed tar; the probe only
-// looks for its token inside it, so a header-ish prefix around the body is
-// enough here. The body comes from the real bind source unless the case asks
-// for the image layer, which is what makes the token assertion non-tautological.
 function cpTarStream(source: string): string {
   const containerPath = source.slice(source.indexOf(":") + 1);
   const body =
@@ -73,7 +59,6 @@ function cpTarStream(source: string): string {
   return `${basename(containerPath)}\u0000tar-header\u0000${body}\u0000`;
 }
 
-/** The host dir the `create` call bound at the collector's config dir. */
 function mountedSource(): string {
   const create = docker.calls.find((args) => args[0] === "create") ?? [];
   const mount = create.find((arg) => arg.endsWith(CONFIG_MOUNT_SUFFIX)) ?? "";
@@ -144,8 +129,6 @@ describe("collector verification bind-mount source (ISS-9883)", () => {
         "cp",
         "rm",
       ]);
-      // The probe reads the per-run token file, never the config the image
-      // also ships at that path.
       expect(docker.calls.find((args) => args[0] === "cp")?.[1]).toMatch(
         new RegExp(`:${PROBE_PATH}$`)
       );
@@ -211,8 +194,6 @@ describe("collector verification bind-mount source (ISS-9883)", () => {
     const run = runVerification({
       counts: { errors: 1, serverErrors: 1, slow: 1, baseline: 1 },
     });
-    // The stub streams back the real file from the mounted dir, so reaching
-    // `start` proves the token was written there and matched on the way out.
     await expect(run).rejects.not.toBeInstanceOf(BindMountNotVisibleError);
     expect(docker.calls.map((args) => args[0])).toContain("start");
   });
@@ -230,7 +211,6 @@ describe("collector verification bind-mount source (ISS-9883)", () => {
     let readinessProbes = 0;
     vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
       const method = init?.method ?? "GET";
-      // The first readiness probe finds the collector still booting.
       const bootingStatus = readinessProbes++ === 0 ? 503 : 200;
       requests.push({
         url,
@@ -257,7 +237,6 @@ describe("collector verification bind-mount source (ISS-9883)", () => {
         contentType: "application/json",
       },
     ]);
-    // A started collector's logs are captured before the container is removed.
     expect(docker.calls.map((args) => args[0])).toEqual([
       "pull",
       "create",

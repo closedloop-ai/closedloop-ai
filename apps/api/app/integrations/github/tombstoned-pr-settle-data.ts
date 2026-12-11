@@ -3,7 +3,6 @@ import type { GitHubSinglePullRequestResult } from "@repo/github";
 import { buildPullRequestDetailUpdate } from "@/app/branches/github-projection-writer";
 import type { GitHubFetchProvenance } from "@/lib/github-fetch-provenance";
 
-/** Map a tombstoned PR refresh without promoting a superseded row. */
 export function tombstonedPullRequestSettleData(
   pullRequest: GitHubSinglePullRequestResult,
   now: Date,
@@ -36,7 +35,6 @@ export function tombstonedPullRequestSettleData(
   };
 }
 
-/** Preserve the provider's missing date as an explicit absent lifecycle time. */
 export function parseNullableDate(value: string | null): Date | null {
   return value ? new Date(value) : null;
 }

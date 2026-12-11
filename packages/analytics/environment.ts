@@ -19,11 +19,9 @@ export type EnvironmentInputs = {
   siteUrl?: string;
 };
 
-/** Shared telemetry policy; preserve the app's precedence for every consumer. */
 export function resolveAppEnvironment(
   inputs: EnvironmentInputs
 ): AppEnvironment {
-  // The public value is inlined for browser consumers by the app's Next config.
   const deployment =
     inputs.publicDeploymentEnvironment ?? inputs.deploymentEnvironment;
   if (deployment === "preview") {
@@ -43,7 +41,6 @@ export function resolveAppEnvironment(
       break;
   }
   const siteUrl = inputs.siteUrl ?? "";
-  // Retain existing app telemetry behavior, including its localhost substring check.
   if (siteUrl.includes("localhost")) {
     return AppEnvironment.Development;
   }
@@ -52,7 +49,6 @@ export function resolveAppEnvironment(
     : AppEnvironment.Stage;
 }
 
-// Exact hosts protect the production slice from deployment aliases and suffix matches.
 export function isProductionHost(
   siteUrl: string,
   surface: EnvironmentInputs["surface"] = Surface.Web

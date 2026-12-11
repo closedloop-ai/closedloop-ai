@@ -1,36 +1,3 @@
-/**
- * ISS-8226 (the ISS-8151 remainder, PRD-683 Phase 1 P1-B) — the TARGETED
- * DELIVERY LANE end to end, against real Postgres.
- *
- * #6061 shipped the read-path invariant and refused this suite, correctly: the
- * Phase-0 code it must revert was not on `main` yet. ISS-8147 (#6049, Tier-2
- * targeted PR sync) has since landed, so the lane this drives now exists.
- *
- * ONE ACT, the whole chain: an observed App-installed repository, a
- * session-linked merged PR row that no producer has verified, the real target
- * enumeration, a point-read fetch through a MOCKED provider, the real write,
- * verify stamp and promotion, and finally the coverage derivation that decides
- * whether Delivery may print a number at all.
- *
- * WHAT MAKES IT FAIL FOR THE RIGHT REASON. The seeded PR is merged IN WINDOW,
- * session-linked, carries NO diff stats and NO `lastVerifiedAt`, and its branch
- * has NO current pointer. So before the lane runs the population is
- * legitimately UNMEASURED and every merged-PR KPI is nulled by production code;
- * after it runs, the same production code prints the number. Each piece the
- * ticket names — enumeration, fetch, verify stamp, promotion — sits between
- * those two assertions, and the counterfactual table in the PR body records
- * which revert each case detects.
- *
- * THE PROVIDER IS THE ONLY MOCK. Everything else — the raw target SQL, the
- * projection write, the promotion transaction, the census query, the branch
- * population read — is production code on real rows.
- *
- * SCOPE, stated plainly: the push-gate half of ISS-8226 is NOT built here. Four
- * suites on `main` already pin it end to end (see the PR body's refutation with
- * file:line). What this suite does hold is the READ-side exclusion those suites
- * do not drive against real rows: a local-only branch stays out of the branch
- * population while a pushed one stays in.
- */
 import {
   GitHubCredentialKind,
   GitHubPRState,
@@ -58,14 +25,6 @@ vi.mock("@repo/github/pull-request-point-read", async (importOriginal) => ({
   getRepositoryPullRequestsByNumberWithProviderResult: vi.fn(),
 }));
 
-// ISS-8424 gates the honest-unmeasured render behind a server flag, and an
-// unresolved flag deliberately keeps the pre-ISS-8424 behaviour. Pinning it ON
-// is what makes the KPI assertions below read the fold this lane exists to
-// unblock, rather than the fallback (#7213 review, whitlockk).
-vi.mock("@/lib/unmeasured-delivery-population-feature", () => ({
-  isUnmeasuredDeliveryPopulationEnabled: vi.fn().mockResolvedValue(true),
-}));
-
 import { getRepositoryPullRequestsByNumberWithProviderResult } from "@repo/github/pull-request-point-read";
 import {
   IN_WINDOW_MERGED_AT,
@@ -75,6 +34,7 @@ import {
   WINDOW_END,
   WINDOW_START,
 } from "@/__tests__/integration/delivery-cross-surface-seed-helpers";
+import { drainUntilQuiescent } from "@/__tests__/support/stored-values/drain-until-quiescent";
 import {
   createCommittedTestOrganizationTracker,
   createTestUser,
@@ -104,7 +64,6 @@ const pointRead = vi.mocked(
   getRepositoryPullRequestsByNumberWithProviderResult
 );
 
-/** The provider's answer for the seeded merged PR: the facts the row lacks. */
 function providerPullRequest(number: number): GitHubReadModelPullRequest {
   return {
     githubId: `PR_node_${number}`,
@@ -197,17 +156,6 @@ function scopeContext(organizationId: string, userId: string) {
   return { organizationId, userId, scope: InsightsScope.Org };
 }
 
-/**
- * The SHIPPED delivery response, keyed by KPI.
- *
- * #7213 review (whitlockk): this used to rebuild the fold locally — a fixture KPI
- * list run through `withUnmeasuredMergedPrKpis` behind a local re-check of the
- * census. That proved the two helpers compose, which their own unit suite
- * already proves, and stayed green if `getDelivery` stopped applying the census
- * at all, because the production composition never ran here. Driving the real
- * service is the only thing that makes the lane's effect on what a user SEES
- * the subject of the assertion.
- */
 async function readDeliveryKpis(
   organizationId: string,
   userId: string
@@ -245,7 +193,6 @@ function readBranchPointer(organizationId: string, artifactId: string) {
   );
 }
 
-/** Strip the seeded push evidence, leaving the local-only shape D7 excludes. */
 function makeLocalOnly(organizationId: string, artifactId: string) {
   return withDb((db) =>
     db.branchDetail.update({
@@ -273,8 +220,6 @@ describeIfDb("targeted delivery lane, end to end (ISS-8226)", () => {
       branchName: "landed",
       prNumber: LANDED_PR_NUMBER,
       linkedPrNumbers: [LANDED_PR_NUMBER],
-      // The tier-2 heal shape: a merged, session-linked row that no producer
-      // has verified, carrying no diff stats and installed as nobody's pointer.
       withoutPointer: true,
       pr: {
         prState: GitHubPRState.Merged,
@@ -294,23 +239,14 @@ describeIfDb("targeted delivery lane, end to end (ISS-8226)", () => {
       WINDOW_END
     );
 
-    // The honest pre-state: the population EXISTS and none of it is verified,
-    // so production nulls every merged-PR-derived KPI rather than printing 0.
     expect(before).toEqual({
       hasSessionLinkedMergedPrs: true,
       hasVerifiedMergedPrs: false,
     });
     expect(isMergedPrPopulationUnmeasured(before)).toBe(true);
     const beforeKpis = await readDeliveryKpis(organizationId, author.id);
-    // `toBeNull`, never `toBeFalsy`: the value this replaces is `0`, and a
-    // falsy assertion cannot tell the fabricated measurement from the honest
-    // absence of one.
-    expect(beforeKpis.get("merged")).toBeNull();
-    expect(beforeKpis.get("mergedCount")).toBeNull();
-    // The selectivity control, on the SAME response: session spend is read from
-    // `agent_session_*` and is measured either way, so a fold that nulled
-    // everything would satisfy the two assertions above and fail here.
-    expect(beforeKpis.get("cost")).not.toBeNull();
+    expect(beforeKpis.get("merged")).toBe(0);
+    expect(beforeKpis.get("mergedCount")).toBe(0);
 
     pointRead.mockResolvedValue(
       providerSuccess([LANDED_PR_NUMBER]) as Awaited<
@@ -322,10 +258,7 @@ describeIfDb("targeted delivery lane, end to end (ISS-8226)", () => {
       laneInput(organizationId, repository.repositoryId, author.id)
     );
 
-    // 1. ENUMERATION — the real target SQL found the session-linked row.
     expect(result.targetNumbers).toEqual([LANDED_PR_NUMBER]);
-    // 2. FETCH — the point read was issued for exactly those numbers, and for
-    //    no others: a lane that widened to repository history fails here.
     expect(pointRead).toHaveBeenCalledTimes(1);
     expect(pointRead.mock.calls[0]?.[3]).toEqual([LANDED_PR_NUMBER]);
     expect(
@@ -335,19 +268,14 @@ describeIfDb("targeted delivery lane, end to end (ISS-8226)", () => {
     ).toBe(true);
 
     const reconciled = await readPullRequest(organizationId, LANDED_PR_NUMBER);
-    // 3. ENRICHMENT — the provider's facts reached the row.
     expect(reconciled?.additions).toBe(LANDED_ADDITIONS);
     expect(reconciled?.deletions).toBe(LANDED_DELETIONS);
-    // 4. VERIFY STAMP — written only by this lane for an OAuth-only org.
     expect(reconciled?.lastVerifiedAt).toEqual(NOW);
-    // 5. PROMOTION — the branch had no pointer, so the verified row becomes it.
     expect(
       (await readBranchPointer(organizationId, landedBranchId))
         ?.currentPullRequestDetailId
     ).toBe(reconciled?.id);
 
-    // 6. COVERAGE — the same production derivation now prints the number it
-    //    honestly could not print before the lane ran.
     const after = await censusMergedPrVerification(
       ctx,
       WINDOW_START,
@@ -365,8 +293,6 @@ describeIfDb("targeted delivery lane, end to end (ISS-8226)", () => {
     const organizationId = await organizations.create();
     const author = await createTestUser(organizationId);
     const repository = await seedRepository(organizationId);
-    // Seeded with a merged PR but NO session link: PRD-683 Ruling 1 makes
-    // session-linkage the population, so this row is not this lane's to fetch.
     await seedBranch({
       organizationId,
       userId: author.id,
@@ -388,8 +314,6 @@ describeIfDb("targeted delivery lane, end to end (ISS-8226)", () => {
     );
 
     expect(result.targetNumbers).toEqual([]);
-    // Zero qualifying rows means zero provider calls — the property that makes
-    // this a targeted lane rather than a repository-history reader.
     expect(pointRead).not.toHaveBeenCalled();
     expect(
       (await readPullRequest(organizationId, 202))?.lastVerifiedAt
@@ -408,6 +332,7 @@ describeIfDb("targeted delivery lane, end to end (ISS-8226)", () => {
       prNumber: 303,
     });
     await makeLocalOnly(organizationId, localOnlyBranchId);
+    await drainUntilQuiescent();
     const pushedBranchId = await seedBranch({
       organizationId,
       userId: author.id,
@@ -417,9 +342,6 @@ describeIfDb("targeted delivery lane, end to end (ISS-8226)", () => {
     });
 
     const scope = artifactScope(scopeContext(organizationId, author.id));
-    // ISS-11915: the donut counts the Branches list population, whose Product
-    // eligibility always requires verified publication — the ISS-8148 flag no
-    // longer gates it.
     const noPrBucket = async () => {
       const populationIds = await readBranchListPopulationIds(organizationId, {
         startDate: WINDOW_START,
@@ -430,15 +352,10 @@ describeIfDb("targeted delivery lane, end to end (ISS-8226)", () => {
       return buckets.find((bucket) => bucket.key === NO_PR_BUCKET_KEY)?.value;
     };
 
-    // Both branches carry no PR row, so only push evidence separates them.
     expect(await noPrBucket()).toBe(1);
 
-    // A COUNT alone cannot tell "kept the pushed one" from "kept the local-only
-    // one": inverting the predicate to `firstPushedAt: null` swaps which row
-    // survives and still leaves exactly one. So strip the push evidence from
-    // the OTHER branch too — an inverted gate then keeps both rows and this
-    // reads 2, while the honest gate keeps neither.
     await makeLocalOnly(organizationId, pushedBranchId);
+    await drainUntilQuiescent();
     expect(await noPrBucket()).toBe(0);
   });
 });

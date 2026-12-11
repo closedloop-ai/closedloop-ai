@@ -1,9 +1,3 @@
-/**
- * The sticky ceiling (#8737): a target an earlier delivery's ceiling settled
- * stays acknowledged on re-offer, and only an OWN-AGE expiry settles it
- * (operator ruling 2026-10-12: "Give B its own hold").
- */
-
 import { ArtifactActivityAction } from "@repo/api/src/types/artifact-activity";
 import {
   MonitoredHoldExpiryCause,
@@ -40,9 +34,6 @@ import type { MonitoredActivityCandidate } from "./monitored-session-activity-sh
 import { effectiveMonitoredTargetDisposition } from "./monitored-session-transport-resolution";
 
 describe("a target an earlier delivery's ceiling already settled", () => {
-  // Monitor 315255487 (2026-10-12): the desktop re-sends the carrier snapshot,
-  // so the expired candidate came back on the next delivery, re-opened a fresh
-  // thirty minutes, and a live session was acknowledged once per half hour.
   const FIVE_MINUTES_LATER = new Date(PAST_CEILING.getTime() + 5 * 60_000);
   const freshEvent = (sourceEventId: string) => ({
     ...EVENT,
@@ -66,8 +57,6 @@ describe("a target an earlier delivery's ceiling already settled", () => {
     ).toBe(1);
 
     const reOffered = await persistMonitoredSessionActivity(tx as never, {
-      // The expiring delivery released the hold, so the next one arrives
-      // unheld: without the earlier retention it would open a fresh hold.
       ...heldDelivery(FIVE_MINUTES_LATER, null),
       artifactRefs: [
         pullRequestRef(),
@@ -103,8 +92,6 @@ describe("a target an earlier delivery's ceiling already settled", () => {
   });
 
   it("still holds a target an earlier delivery retained for a terminal reason", async () => {
-    // A row retained as out of scope says nothing about a later delivery in
-    // which the same target is retry-owned again, e.g. after the App install.
     const { tx } = unresolvableTx();
     const candidate: MonitoredActivityCandidate = {
       target: {
@@ -140,9 +127,6 @@ describe("a target an earlier delivery's ceiling already settled", () => {
   });
 
   it("supersedes a terminal row when the same mention later expires, so the re-send is settled", async () => {
-    // #8737 review (tamsinb): the retained row id ignores the disposition, so
-    // the HoldExpired insert hit `skipDuplicates` and the row kept saying
-    // RepositoryOutOfScope; the next re-send then opened a fresh hold.
     const { tx, retained } = unresolvableTx();
     const candidate: MonitoredActivityCandidate = {
       target: {
@@ -224,8 +208,6 @@ describe("a target an earlier delivery's ceiling already settled", () => {
 });
 
 it("leaves an already-acknowledged disposition alone", () => {
-  // There is no hold to expire, and rewriting it would lose the reason the
-  // retained row carries.
   expect(
     effectiveMonitoredTargetDisposition({
       disposition: MonitoredTargetDisposition.RepositoryOutOfScope,
@@ -235,8 +217,6 @@ it("leaves an already-acknowledged disposition alone", () => {
 });
 
 it("expires an UNCLASSIFIED target too", () => {
-  // `undefined` is retry-owned, and it is the one hold with no disposition to
-  // name — leaving it out would leave it unbounded.
   expect(
     effectiveMonitoredTargetDisposition({
       disposition: undefined,

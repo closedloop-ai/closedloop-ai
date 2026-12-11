@@ -1,27 +1,14 @@
-/**
- * Branch-arm coverage for `handlePullRequest` (ISS-11280): PR-detail relink
- * and resolution arms the `webhook-pull-request*.test.ts` siblings never
- * send — a relink whose row vanishes on reload, an orphaned PR detail with no
- * owning artifact, a PR detail with only one of owner relation/artifact id, a
- * PR detail materialized by linkage, a reused PR number carrying a new GitHub
- * id, and a null document slug on the resolved PR detail row. Split from the
- * former single pull-request-handler.branches.test.ts (713 lines) by concern;
- * see the sibling `.lifecycle-and-relink-authority.` and
- * `.branch-fallback-and-linkage.` files for the other arms. Every
- * collaborator that owns its own write is mocked so each case asserts
- * exactly what this module decides and hands on.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   parseArtifactReferences: vi.fn(),
   reconcileIdentity: vi.fn(),
   repairAssociation: vi.fn(),
+  dispatchOwnership: vi.fn(),
   writeProjection: vi.fn(),
   applyAction: vi.fn(),
   materializeBranch: vi.fn(),
   persistActivity: vi.fn(),
-  publishDirtyScopes: vi.fn(),
   reconcileLabels: vi.fn(),
 }));
 
@@ -52,6 +39,10 @@ vi.mock("./pull-request-branch-association-repair", () => ({
   repairPullRequestBranchAssociationInTransaction: mocks.repairAssociation,
 }));
 
+vi.mock("@/lib/ownership-notifications", () => ({
+  dispatchInferredOwnershipNotifications: mocks.dispatchOwnership,
+}));
+
 vi.mock("./pull-request-projection", () => ({
   writeExistingWebhookPullRequestProjection: mocks.writeProjection,
 }));
@@ -67,10 +58,6 @@ vi.mock("./pull-request-branch-materialization", () => ({
 vi.mock("./branch-activity-producer", () => ({
   GitHubBranchActivityEventName: { PullRequest: "pull_request" },
   persistGitHubBranchActivity: mocks.persistActivity,
-}));
-
-vi.mock("./dirty-scope-publisher", () => ({
-  publishGitHubDirtyScopes: mocks.publishDirtyScopes,
 }));
 
 vi.mock("./pull-request-label-reconciliation", () => ({
@@ -114,7 +101,6 @@ describe("handlePullRequest branch arms — relink and resolution", () => {
     mocks.applyAction.mockResolvedValue(undefined);
     mocks.materializeBranch.mockResolvedValue(null);
     mocks.persistActivity.mockResolvedValue(undefined);
-    mocks.publishDirtyScopes.mockResolvedValue(undefined);
     mocks.reconcileLabels.mockResolvedValue(undefined);
   });
 
@@ -122,9 +108,50 @@ describe("handlePullRequest branch arms — relink and resolution", () => {
     vi.restoreAllMocks();
   });
 
+  it("dispatches ownership collected by the repository-name repair after the transaction", async () => {
+    stubPrDetailLookups(tx, [prDetailRow({})]);
+    const rows = [{ artifactId: "repaired-head", assigneeId: "owner" }];
+    mocks.repairAssociation.mockImplementation((_tx, input) => {
+      input.collectAssigned?.(rows);
+      expect(mocks.dispatchOwnership).not.toHaveBeenCalled();
+      return false;
+    });
+
+    let finishTransactionBody!: () => void;
+    const transactionBodyFinished = new Promise<void>((resolve) => {
+      finishTransactionBody = resolve;
+    });
+    let commitTransaction!: () => void;
+    const commit = new Promise<void>((resolve) => {
+      commitTransaction = resolve;
+    });
+    const runTransaction = getMockWithDb().tx.getMockImplementation();
+    if (!runTransaction) {
+      throw new Error("transaction mock is not installed");
+    }
+    getMockWithDb().tx.mockImplementationOnce(async (...args) => {
+      const result = await runTransaction(...args);
+      finishTransactionBody();
+      await commit;
+      return result;
+    });
+
+    const handling = handlePullRequest(buildEvent("synchronize"));
+    await transactionBodyFinished;
+    try {
+      expect(mocks.dispatchOwnership).not.toHaveBeenCalled();
+    } finally {
+      commitTransaction();
+      await handling;
+    }
+
+    expect(mocks.dispatchOwnership).toHaveBeenCalledExactlyOnceWith(
+      ORG_ID,
+      rows
+    );
+  });
+
   it("continues with the reloaded PR detail after a repaired relink", async () => {
-    // Before the repair nothing matches the number; the repair relinks the PR
-    // and the reload finds it under its new branch artifact.
     stubPrDetailLookups(tx, [
       null,
       null,
@@ -144,13 +171,8 @@ describe("handlePullRequest branch arms — relink and resolution", () => {
 
     await handlePullRequest(buildEvent("synchronize"));
 
-    // pins current behavior; looks odd because organizationId is null and
-    // pullRequestDetailId is "" here — this repair call fires BEFORE the
-    // reload, when no PR detail row had been found yet for this number, so
-    // there is no prior artifact to derive an org from and no existing
-    // detail id to pass (production derives both from the PRE-repair
-    // `prDetail`, which is null in this scenario).
     expect(mocks.repairAssociation).toHaveBeenCalledWith(tx, {
+      collectAssigned: expect.any(Function),
       organizationId: null,
       repositoryId: REPO_ID,
       repositoryFullName: REPO_FULL_NAME,
@@ -172,7 +194,6 @@ describe("handlePullRequest branch arms — relink and resolution", () => {
       "synchronize",
       undefined
     );
-    expect(mocks.publishDirtyScopes).toHaveBeenCalledTimes(1);
   });
 
   it("maps a linked document with a null slug on the PR detail row to an empty slug", async () => {
@@ -224,13 +245,8 @@ describe("handlePullRequest branch arms — relink and resolution", () => {
         currentBranchArtifactId: null,
       })
     );
-    // No owner, so no existing PR: the projection writer is never reached and
-    // the materialized re-read yields no activity attribution either.
     expect(mocks.writeProjection).not.toHaveBeenCalled();
     expect(mocks.persistActivity).not.toHaveBeenCalled();
-    // pins current behavior; looks odd because nothing was written, yet the
-    // missing-PR linkage arm reports success and a dirty scope is published.
-    expect(mocks.publishDirtyScopes).toHaveBeenCalledTimes(1);
   });
 
   it.each([

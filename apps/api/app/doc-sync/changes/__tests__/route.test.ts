@@ -3,14 +3,16 @@ import { ArtifactType } from "@repo/database";
 import { log } from "@repo/observability/log";
 import {
   DOC_SYNC_CALLBACK_AUDIENCE,
-  DOC_SYNC_CALLBACK_SIGNATURE_TTL_SECONDS,
-  DocSyncCallbackHeader,
   type DocSyncChangeCallback,
   DocSyncChangeSource,
   DocSyncMentionKind,
-  STS_GET_CALLER_IDENTITY_QUERY,
 } from "@repo/realtime-contract/doc-sync-internal";
 import { generateDocumentRoomId } from "@repo/realtime-contract/document-room";
+import {
+  STS_CALLER_SIGNATURE_TTL_SECONDS,
+  STS_GET_CALLER_IDENTITY_QUERY,
+  StsCallerHeader,
+} from "@repo/realtime-contract/sts-caller";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mockWithDbCall } from "@/__tests__/utils/db-helpers";
 
@@ -51,9 +53,10 @@ const SLUG = "PLN-1";
 const BRANCH_SLUG = "PLN-2";
 const SIGNED_HEADERS = [
   "host",
-  DocSyncCallbackHeader.Audience,
-  DocSyncCallbackHeader.BodySha256,
+  StsCallerHeader.Audience,
+  StsCallerHeader.BodySha256,
 ].join(";");
+const ISO_SEPARATORS_AND_MILLIS = /[-:]|\.\d{3}/g;
 
 type Row = {
   id: string;
@@ -62,7 +65,6 @@ type Row = {
   type: ArtifactType;
 };
 
-/** Evaluates `findFirst`'s `where` as Prisma does: a field it leaves out matches any value. */
 function artifactsTable(rows: Row[]) {
   const findFirst = vi.fn(({ where }: { where: Partial<Row> }) =>
     Promise.resolve(
@@ -97,11 +99,6 @@ function sha256(body: string): string {
   return createHash("sha256").update(body).digest("hex");
 }
 
-/**
- * A presigned STS URL as doc-sync's signer builds it. The stub STS below
- * stands in for SigV4 by reading the signed body hash out of
- * `X-Amz-Signature`.
- */
 function stsUrl(
   signedBodySha256: string,
   host = "sts.us-east-1.amazonaws.com"
@@ -109,7 +106,10 @@ function stsUrl(
   const url = new URL(`https://${host}/`);
   for (const [key, value] of Object.entries({
     ...STS_GET_CALLER_IDENTITY_QUERY,
-    "X-Amz-Expires": String(DOC_SYNC_CALLBACK_SIGNATURE_TTL_SECONDS),
+    "X-Amz-Date": new Date()
+      .toISOString()
+      .replace(ISO_SEPARATORS_AND_MILLIS, ""),
+    "X-Amz-Expires": String(STS_CALLER_SIGNATURE_TTL_SECONDS),
     "X-Amz-SignedHeaders": SIGNED_HEADERS,
     "X-Amz-Signature": signedBodySha256,
   })) {
@@ -125,9 +125,9 @@ function request(
   const sent: Record<string, string> = {};
   for (const [key, value] of Object.entries({
     "content-type": "application/json",
-    [DocSyncCallbackHeader.Audience]: DOC_SYNC_CALLBACK_AUDIENCE,
-    [DocSyncCallbackHeader.BodySha256]: sha256(body),
-    [DocSyncCallbackHeader.StsUrl]: stsUrl(sha256(body)),
+    [StsCallerHeader.Audience]: DOC_SYNC_CALLBACK_AUDIENCE,
+    [StsCallerHeader.BodySha256]: sha256(body),
+    [StsCallerHeader.StsUrl]: stsUrl(sha256(body)),
     ...headers,
   })) {
     if (value !== undefined) {
@@ -141,15 +141,13 @@ function request(
   });
 }
 
-/** STS: 403 unless the replayed headers match what was signed, else the caller's ARN. */
 function stubSts(callerArn: string) {
   const sts = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input));
     const headers = new Headers(init?.headers);
     const signed =
-      headers.get(DocSyncCallbackHeader.Audience) ===
-        DOC_SYNC_CALLBACK_AUDIENCE &&
-      headers.get(DocSyncCallbackHeader.BodySha256) ===
+      headers.get(StsCallerHeader.Audience) === DOC_SYNC_CALLBACK_AUDIENCE &&
+      headers.get(StsCallerHeader.BodySha256) ===
         url.searchParams.get("X-Amz-Signature");
     return Promise.resolve(
       signed
@@ -262,8 +260,8 @@ describe("POST /doc-sync/changes", () => {
   });
 
   it.each([
-    ["the audience", DocSyncCallbackHeader.Audience],
-    ["the body hash", DocSyncCallbackHeader.BodySha256],
+    ["the audience", StsCallerHeader.Audience],
+    ["the body hash", StsCallerHeader.BodySha256],
   ])(
     "answers 401 without fetching to a presign that does not sign %s",
     async (_label, header) => {
@@ -278,7 +276,7 @@ describe("POST /doc-sync/changes", () => {
       );
 
       const response = await POST(
-        request(body, { [DocSyncCallbackHeader.StsUrl]: unsigned.toString() })
+        request(body, { [StsCallerHeader.StsUrl]: unsigned.toString() })
       );
 
       expect(response.status).toBe(401);
@@ -293,7 +291,7 @@ describe("POST /doc-sync/changes", () => {
     doubled.searchParams.append("Action", "AssumeRole");
 
     const response = await POST(
-      request(body, { [DocSyncCallbackHeader.StsUrl]: doubled.toString() })
+      request(body, { [StsCallerHeader.StsUrl]: doubled.toString() })
     );
 
     expect(response.status).toBe(401);
@@ -306,7 +304,7 @@ describe("POST /doc-sync/changes", () => {
 
     const response = await POST(
       request(body, {
-        [DocSyncCallbackHeader.BodySha256]: sha256("another body"),
+        [StsCallerHeader.BodySha256]: sha256("another body"),
       })
     );
 
@@ -320,7 +318,7 @@ describe("POST /doc-sync/changes", () => {
 
     const response = await POST(
       request(body, {
-        [DocSyncCallbackHeader.StsUrl]: stsUrl(sha256("the signed body")),
+        [StsCallerHeader.StsUrl]: stsUrl(sha256("the signed body")),
       })
     );
 
@@ -332,7 +330,7 @@ describe("POST /doc-sync/changes", () => {
 
     const response = await POST(
       request(JSON.stringify(change()), {
-        [DocSyncCallbackHeader.Audience]: undefined,
+        [StsCallerHeader.Audience]: undefined,
       })
     );
 
@@ -350,7 +348,7 @@ describe("POST /doc-sync/changes", () => {
 
     const response = await POST(
       request(body, {
-        [DocSyncCallbackHeader.StsUrl]: stsUrl(sha256(body), host),
+        [StsCallerHeader.StsUrl]: stsUrl(sha256(body), host),
       })
     );
 
@@ -364,7 +362,7 @@ describe("POST /doc-sync/changes", () => {
 
     const response = await POST(
       request(body, {
-        [DocSyncCallbackHeader.StsUrl]: stsUrl(
+        [StsCallerHeader.StsUrl]: stsUrl(
           sha256(body),
           "sts.us-gov-west-1.amazonaws.com"
         ),
@@ -410,11 +408,11 @@ describe("POST /doc-sync/changes", () => {
     const longLived = new URL(stsUrl(sha256(body)));
     longLived.searchParams.set(
       "X-Amz-Expires",
-      String(DOC_SYNC_CALLBACK_SIGNATURE_TTL_SECONDS + 1)
+      String(STS_CALLER_SIGNATURE_TTL_SECONDS + 1)
     );
 
     const response = await POST(
-      request(body, { [DocSyncCallbackHeader.StsUrl]: longLived.toString() })
+      request(body, { [StsCallerHeader.StsUrl]: longLived.toString() })
     );
 
     expect(response.status).toBe(401);

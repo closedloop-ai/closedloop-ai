@@ -18,8 +18,6 @@ vi.mock("@repo/github/installation-auth", () => ({
   getInstallationOctokit: vi.fn(),
 }));
 
-// PLN-1742 M5: Clerk is consulted for every org, so these stored-credential
-// cases wire it to a stated "no linked account" denial (see beforeEach).
 vi.mock("@repo/auth/server", () => ({
   clerkClient: vi.fn(),
 }));
@@ -47,10 +45,6 @@ import {
 const mockWithDb = withDb as unknown as WithDbMock;
 const mockClerkClient = clerkClient as unknown as ReturnType<typeof vi.fn>;
 
-// Probe outcomes on a cache miss: classification of each probe result,
-// verdict persistence (granularity, TTLs, best-effort), and probe
-// single-flighting. Cache READ semantics live in
-// github-client-resolver-cache.test.ts.
 describe("getGitHubClient (probe outcomes)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -71,8 +65,6 @@ describe("getGitHubClient (probe outcomes)", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const probeUrl = String(fetchMock.mock.calls[0]?.[0]);
     expect(probeUrl).toContain("/repos/Acme/Widgets");
-    // The verdict persists at REPO granularity (normalized) — one repo's
-    // probe outcome must never govern its siblings under the same owner.
     expect(db.gitHubAccessCapability.create).toHaveBeenCalledWith({
       data: {
         githubUserConnectionId: "connection-1",
@@ -86,10 +78,8 @@ describe("getGitHubClient (probe outcomes)", () => {
         checkedAt: NOW,
         expiresAt: new Date(NOW.getTime() + GitHubCapabilityTtlMs.Positive),
       },
-      // ISS-6322 narrowed this discarded write's RETURNING to the primary key.
       select: { id: true },
     });
-    // And the folded cache read filters at the same granularity.
     const readArg = db.gitHubUserConnection.findUnique.mock.calls[0]?.[0];
     expect(readArg?.select?.capabilities?.where).toEqual({
       normalizedTargetOwner: "acme",
@@ -119,7 +109,6 @@ describe("getGitHubClient (probe outcomes)", () => {
         normalizedTargetOwner: "acme",
         targetRepo: null,
       }),
-      // ISS-6322 narrowed this discarded write's RETURNING to the primary key.
       select: { id: true },
     });
   });
@@ -146,16 +135,11 @@ describe("getGitHubClient (probe outcomes)", () => {
         targetRepo: "widgets",
         expiresAt: new Date(NOW.getTime() + GitHubCapabilityTtlMs.Negative),
       }),
-      // ISS-6322 narrowed this discarded write's RETURNING to the primary key.
       select: { id: true },
     });
   });
 
   it("returns revoked on a 401 probe and caches nothing", async () => {
-    // The revocation write this used to assert was a compare-and-set on the
-    // stored cipher, and PLN-1742's M5 tail removed the stored credential —
-    // Clerk owns the token, so a 401 is not ours to record against the row.
-    // The DENIAL the caller sees is unchanged.
     const db = makeResolverDb({ ...APP_USER_CONNECTION, lastUsedAt: NOW });
     wireDb(mockWithDb, db);
     const fetchMock = vi.fn(() =>
@@ -172,7 +156,6 @@ describe("getGitHubClient (probe outcomes)", () => {
       error: { reason: GitHubAccessDenialReason.Revoked },
     });
     expect(db.gitHubUserConnection.updateMany).not.toHaveBeenCalled();
-    // Transient credential death is never cached as a capability verdict.
     expect(db.gitHubAccessCapability.create).not.toHaveBeenCalled();
   });
 
@@ -273,8 +256,6 @@ describe("getGitHubClient (probe outcomes)", () => {
   });
 
   it("returns the usable client even when verdict persistence fails", async () => {
-    // Verdict caching is best-effort: a cache-write hiccup must not turn a
-    // successful probe into a failure.
     const db = makeResolverDb({ ...APP_USER_CONNECTION, lastUsedAt: NOW });
     db.gitHubAccessCapability.updateMany.mockRejectedValue(
       new Error("db unavailable")

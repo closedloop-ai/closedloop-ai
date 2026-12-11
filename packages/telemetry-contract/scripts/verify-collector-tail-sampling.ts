@@ -9,24 +9,6 @@ import {
 } from "../collector-verification/run-verification";
 import { InconclusiveVerificationError } from "../collector-verification/tail-sampling-metrics";
 
-/**
- * CLI for the collector tail-sampling mechanical verification (FEA-2182).
- *
- * Boots a real otelcol-contrib collector with the committed `tail_sampling`
- * fragment, drives synthetic OTLP traffic through each policy leg, and reports
- * the result against the collector's own decision metrics + the file-exporter
- * ground truth.
- *
- *   pnpm --filter @closedloop-ai/telemetry-contract verify:collector-tail-sampling
- *   pnpm --filter @closedloop-ai/telemetry-contract verify:collector-tail-sampling --write
- *
- * `--write` regenerates the committed `collector-verification/VERIFICATION.md`
- * evidence artifact. Exits 0 on pass (or when Docker is unavailable — the run is
- * skipped, not failed), 1 on a failing leg, on an inconclusive run whose
- * export file never settled or did not parse cleanly, and when the daemon
- * cannot see the bind-mount source.
- */
-
 const ARTIFACT_PATH = new URL(
   "../collector-verification/VERIFICATION.md",
   import.meta.url
@@ -133,8 +115,6 @@ async function main(): Promise<number> {
       console.error(`${error.message} — skipping (nothing to do).`);
       return 0;
     }
-    // Inconclusive, not a policy failure — but nothing was verified, so it
-    // cannot exit 0 either, and no record is written.
     if (error instanceof InconclusiveVerificationError) {
       console.error(`INCONCLUSIVE: ${error.message}`);
       return 1;
@@ -147,7 +127,6 @@ async function main(): Promise<number> {
   }
 
   if (write) {
-    // Stamp the date outside the pure renderer (kept clock-free for testing).
     const isoDate = new Date().toISOString().slice(0, 10);
     writeFileSync(
       fileURLToPath(ARTIFACT_PATH),
@@ -170,12 +149,6 @@ if (process.argv[1]?.endsWith("verify-collector-tail-sampling.ts")) {
     });
 }
 
-/**
- * What the per-leg table's numbers mean, emitted verbatim into the record. The
- * slow leg's count is the one that needs saying: the parser scores a slow trace
- * only when it arrived WHOLE, so the number is not a span count and a partial
- * export cannot render as a pass.
- */
 const RETENTION_SEMANTICS = `Errors, HTTP 5xx, and slow (> threshold) traces are retained at 100%; baseline
 (normal) traces are sampled to a strict subset by the probabilistic policy.
 

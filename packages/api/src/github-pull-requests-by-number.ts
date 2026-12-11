@@ -12,24 +12,8 @@ import {
   type GitHubRepositoryDefaultObservationContext,
 } from "./types/github-read-model.ts";
 
-/**
- * ISS-7892: fetch specific pull requests BY NUMBER instead of scanning the
- * updated-at window until they happen to appear.
- *
- * The reconcile sweep's self-heal batch (terminal rows missing LOC) used to
- * ride the paged window read as a stop condition, which meant a target deeper
- * than the page budget was never returned at all — and, because the loop only
- * exits early once EVERY target is found, one unreachable target kept the sweep
- * paging its full budget on every tick forever. A direct read costs one round
- * trip regardless of how far back the target sits, and reaches targets the
- * window never could.
- *
- * `statusCheckRollup` is deliberately absent: these targets are terminal, and
- * the reconcile write path does not persist check state.
- */
 const GITHUB_PULL_REQUEST_ALIAS_PREFIX = "pr_";
 
-/** Bound on aliases per request, so one query cannot be grown without measure. */
 export const GITHUB_PULL_REQUESTS_BY_NUMBER_MAX_ALIASES = 50;
 
 export type PullRequestsByNumberGraphqlResponse = {
@@ -41,11 +25,6 @@ export type PullRequestsByNumberGraphqlResponse = {
   repository?: Record<string, BundledPullRequestNode | null> | null;
 };
 
-/**
- * Numbers reaching this builder come from stored rows, so they are validated
- * rather than trusted: a non-integer would be interpolated straight into the
- * query document.
- */
 export function normalizePullRequestNumbers(
   numbers: readonly number[]
 ): number[] {

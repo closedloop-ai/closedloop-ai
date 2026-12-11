@@ -1,13 +1,14 @@
 import {
+  ArtifactBoardCardAssignee,
+  ArtifactBoardCardDate,
+} from "@repo/app/shared/components/generic-artifact-surface/artifact-board/artifact-board-card";
+import {
   type ArtifactBoardItem,
   type ArtifactBoardMoveTarget,
   ArtifactBoardMutationState,
 } from "@repo/app/shared/components/generic-artifact-surface/artifact-board/artifact-board-model";
-import {
-  TableChoiceCell,
-  TableDateCell,
-  TablePersonCell,
-} from "@repo/design-system/components/ui/table-cell-primitives";
+import { STORY_PEOPLE } from "@repo/app/shared/storybook/story-people";
+import { TableChoiceCell } from "@repo/design-system/components/ui/table-cell-primitives";
 import {
   TablePriority,
   TablePriorityCell,
@@ -34,8 +35,7 @@ const PROJECT_ITEMS: readonly ArtifactBoardItem[] = [
       owner: "Marisol Ashgrove",
       priority: TablePriority.Medium,
       status: "Draft",
-      tags: ["Design system"],
-      updated: "Yesterday",
+      updated: "2026-11-24T16:20:00.000Z",
     },
   },
   {
@@ -50,8 +50,7 @@ const PROJECT_ITEMS: readonly ArtifactBoardItem[] = [
       owner: "Daveth Oakhurst",
       priority: TablePriority.High,
       status: "In Progress",
-      tags: ["Design system"],
-      updated: "2h ago",
+      updated: "2026-11-25T07:40:00.000Z",
     },
   },
   {
@@ -66,8 +65,7 @@ const PROJECT_ITEMS: readonly ArtifactBoardItem[] = [
       owner: "Daveth Oakhurst",
       priority: TablePriority.Medium,
       status: "In Progress",
-      tags: [],
-      updated: "just now",
+      updated: "2026-11-25T09:40:00.000Z",
     },
   },
 ];
@@ -107,9 +105,8 @@ const meta = {
     renderTypeIcon: renderProjectTypeIcon,
     selectedIds: [],
     visibleFieldIds: [
-      ProjectArtifactBoardField.Priority,
       ProjectArtifactBoardField.Owner,
-      ProjectArtifactBoardField.Tags,
+      ProjectArtifactBoardField.Priority,
       ProjectArtifactBoardField.Updated,
     ],
   },
@@ -138,7 +135,6 @@ export const ReadOnlyStatus: Story = {
     visibleFieldIds: [
       ProjectArtifactBoardField.Status,
       ProjectArtifactBoardField.Owner,
-      ProjectArtifactBoardField.Tags,
       ProjectArtifactBoardField.Updated,
     ],
   },
@@ -160,11 +156,17 @@ function renderProjectField(item: ArtifactBoardItem, field: { id: string }) {
     case ProjectArtifactBoardField.Priority:
       return <TablePriorityCell priority={value as TablePriority} />;
     case ProjectArtifactBoardField.Owner:
-      return <TablePersonCell person={{ name: String(value) }} />;
+      return (
+        <ArtifactBoardCardAssignee
+          person={
+            Object.values(STORY_PEOPLE).find(
+              (person) => person.name === String(value)
+            ) ?? null
+          }
+        />
+      );
     case ProjectArtifactBoardField.Updated:
-      return <TableDateCell value={String(value)} />;
-    case ProjectArtifactBoardField.Tags:
-      return <span>{(Array.isArray(value) ? value : []).join(" · ")}</span>;
+      return <ArtifactBoardCardDate value={String(value)} />;
     default:
       return null;
   }

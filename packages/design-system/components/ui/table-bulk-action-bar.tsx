@@ -16,12 +16,6 @@ export function TableBulkActionBar({
   className?: string;
 }) {
   const inFlow = useContext(TableBulkActionBarInFlowContext);
-  // In flow, from `md` up the rail sits in its own band with the pagination
-  // band's padding; below `md` it floats like every other bar, so a phone list
-  // loses no height to it (operator ruling on the ISS-12305 iPhone retest).
-  // Floating, the wrapper is `contents` so the bar positions against the
-  // viewport. The same elements either way, so a mode change never remounts
-  // the toolbar under the reader's focus.
   return (
     <div
       className={
@@ -31,13 +25,6 @@ export function TableBulkActionBar({
       }
     >
       <div
-        // Named, so a screen-reader user who Tabs in is told what the toolbar
-        // acts on before they hear the first button. NOT `aria-live`
-        // (ISS-9574): this bar is mounted conditionally by every host, so it is
-        // absent at the two moments its count matters most, and a second live
-        // region saying the same sentence as {@link TableSelectionAnnouncer}
-        // announces it twice. The artifact surface's own bar already carries
-        // this note verbatim.
         aria-label={actionLabel}
         className={cn(
           "z-50 flex h-14 items-center overflow-x-auto rounded-xl bg-foreground px-2 text-background shadow-lg md:gap-1 md:rounded-full md:px-4",
@@ -67,7 +54,6 @@ export function TableBulkActionButton({
 }: {
   children: ReactNode;
   className?: string;
-  /** This action's own mutation is in flight — never "unavailable here". */
   disabled?: boolean;
   label: string;
   onClick: () => void;
@@ -95,42 +81,17 @@ export function TableBulkActionButton({
 export const TABLE_BULK_ACTION_BUTTON_CLASS_NAME =
   "flex size-10 shrink-0 items-center justify-center rounded-full text-background/85 transition-colors hover:bg-background/10 hover:text-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-background/70 disabled:pointer-events-none disabled:opacity-50 [&>svg]:size-[18px]";
 
-/**
- * The selected-count statement that SURVIVES the bar (ISS-9574).
- *
- * {@link TableBulkActionBar} USED to be the live region and is no longer, which
- * is the whole reason this exists: a live region announces only what changes
- * while it is ALREADY in the document, and every host mounts that bar
- * conditionally on having a selection worth acting on. So the two moments a
- * reader most needs told were the two the bar could not tell them — its first
- * appearance, and its disappearance when the selection empties or when a
- * filter, a page change or an arriving row drops the selection below the host's
- * threshold. That last one is the point: a selection can shrink without the
- * reader touching a row.
- *
- * Render it beside the bar, unconditionally, wherever the host has a selection
- * to state at all. `sr-only`, because the bar already says the same count on
- * screen — this is the one statement in the accessibility tree that CHANGES,
- * and leaving the bar live as well would announce every change twice.
- */
 export function TableSelectionAnnouncer({
   count,
   noun,
 }: {
   count: number;
-  /**
-   * What one row IS. {@link CountNoun}, the shape every other counted surface in
-   * this package already declares — not a tuple, so `.other` reads as the plural
-   * rather than an index, and an invariant noun can be a bare string.
-   */
   noun: CountNoun;
 }) {
   const announcement =
     count === 0
       ? `No ${pluralize(noun, 0)} selected`
       : `${count} ${pluralize(noun, count)} selected`;
-  // `<output>` carries an implicit `role="status"` — polite, so a selection
-  // the reader made themselves never interrupts them mid-sentence.
   return (
     <output
       aria-label={announcement}

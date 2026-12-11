@@ -66,11 +66,9 @@ export function CreateProjectModal({
 
   const { data: currentUser } = useCurrentUser({ enabled: open });
 
-  // Memoize teamIds to avoid unnecessary re-fetches
   const teamIds = useMemo(() => [teamId], [teamId]);
   const { members: teamMembers } = useTeamMembers({ teamIds, enabled: open });
 
-  // Default owner to current user when dialog opens
   useEffect(() => {
     if (open && !assigneeInitialized && currentUser) {
       setAssignee({
@@ -103,15 +101,9 @@ export function CreateProjectModal({
 
     setIsSubmitting(true);
     try {
-      // Await so the modal only closes + resets on success; on failure it
-      // stays mounted with the user's input intact (the global mutation
-      // error handler still toasts the failure).
       await onCreateProject?.(projectData);
       handleClose();
     } catch {
-      // Keep the dialog open with all fields retained. The rejection is
-      // surfaced by the mutation's global onError toast; do not swallow it
-      // with a local toast.
     } finally {
       setIsSubmitting(false);
     }
@@ -119,7 +111,6 @@ export function CreateProjectModal({
 
   const handleClose = () => {
     setOpen(false);
-    // Reset form
     setName("");
     setDescription("");
     setPriority(Priority.Medium);
@@ -130,8 +121,8 @@ export function CreateProjectModal({
   return (
     <Dialog onOpenChange={setOpen} open={open}>
       <DialogTrigger asChild>
-        <Button>
-          <PlusIcon className="h-4 w-4" />
+        <Button size="sm">
+          <PlusIcon aria-hidden />
           Add Project
         </Button>
       </DialogTrigger>

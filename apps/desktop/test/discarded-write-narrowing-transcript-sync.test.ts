@@ -1,28 +1,3 @@
-/**
- * @file discarded-write-narrowing-transcript-sync.test.ts
- * @description ISS-6321 (batch 5/6) — the six discarded `transcriptSyncState`
- * updates in `database/transcript-sync-store.ts`, run against a real libSQL
- * store. Split from the other database sites so neither suite approaches the
- * file-size ceiling.
- *
- * Every one keeps its `update` and takes
- * `select: { externalSessionId: true, fileKey: true }` — `TranscriptSyncState`
- * is keyed on the compound `@@id([externalSessionId, fileKey])` and has NO `id`
- * column, so two cells replace 21.
- *
- * NONE becomes `updateMany`, and this file is the clearest case in the batch
- * for why. The store ALREADY draws that line itself: `recordBatchSettled` and
- * `requeueUnsettledBatch` use `updateMany` with an in-code comment calling it
- * "zero-row-safe … NOT a P2025 throw that would abort the autocommit mid-batch",
- * while these six single-row settles deliberately keep `update`. Converting
- * them would erase a distinction the file states in prose.
- *
- * It is also the lane `apps/desktop/src/main/sync/AGENTS.md` governs, where
- * stranded local data is named the worst failure mode. `markDead` and
- * `recordFailure` ARE the dead-letter and retry-budget decisions; a silent
- * `{count: 0}` there would report a transcript as settled that no retry will
- * ever pick up again.
- */
 import assert from "node:assert/strict";
 import { TranscriptSkipReason } from "@repo/api/src/types/transcript-skip-reason-constants";
 import { test } from "vitest";
@@ -43,15 +18,6 @@ import { openTestPrisma } from "./prisma-test-utils.js";
 const SESSION = "sess-1";
 const FILE_KEY = "main";
 const T1 = "2026-07-09T01:00:00.000Z";
-/**
- * `TranscriptSyncState` is `@@id([externalSessionId, fileKey])` — no `id`.
- *
- * Deliberately restated here rather than importing the production
- * `TRANSCRIPT_ROW_SELECT`: importing it would make every assertion below compare
- * the constant against itself, so changing the production select to the WRONG
- * key would still pass. The expectation has to be an independent statement of
- * the schema's primary key for the test to be able to fail.
- */
 const BY_IDENTITY = { externalSessionId: true, fileKey: true } as const;
 
 type Harness = {
@@ -61,7 +27,6 @@ type Harness = {
   close: () => Promise<void>;
 };
 
-/** Open a store over a recording prisma, with the canonical row already observed. */
 async function withSeededStore(): Promise<Harness> {
   const opened = await openTestPrisma();
   const recorded = recordDesktopWrites(opened.prisma);
@@ -82,7 +47,6 @@ async function withSeededStore(): Promise<Harness> {
   };
 }
 
-/** A store with NO row observed — every settle below targets a missing row. */
 async function withEmptyStore(): Promise<{
   store: TranscriptSyncStore;
   close: () => Promise<void>;
@@ -119,7 +83,6 @@ const failureInput = {
   now: T1,
 };
 
-/** The six settles, each driven through its real store method. */
 const SETTLES: ReadonlyArray<{
   name: string;
   line: number;
@@ -189,12 +152,6 @@ for (const settle of SETTLES) {
     }
   });
 
-  /**
-   * The refusal, proven per site: with no row present the settle still REJECTS
-   * with P2025 rather than resolving. `updateMany` would resolve `{count: 0}`
-   * here and the caller — a drain worker deciding retry vs dead-letter — would
-   * treat an untouched transcript as successfully settled.
-   */
   test(`PARITY: ${settle.name} (${settle.line}) still rejects P2025 when the row is absent`, async () => {
     const { store, close } = await withEmptyStore();
     try {
@@ -228,11 +185,6 @@ for (const settle of SETTLES) {
   });
 }
 
-/**
- * The distinction this batch must not collapse, asserted directly: the BATCH
- * settle path is `updateMany` and is zero-row-safe BY DESIGN, while the
- * single-row settles above throw. Both behaviours must survive the narrowing.
- */
 test("PARITY: recordBatchSettled stays zero-row-safe while single settles throw", async () => {
   const { store, close } = await withEmptyStore();
   try {

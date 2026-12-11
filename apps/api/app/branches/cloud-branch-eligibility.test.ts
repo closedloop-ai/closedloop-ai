@@ -12,29 +12,15 @@ import {
   RepositoryDefaultSource,
 } from "@repo/api/src/types/repository-default-identity";
 import { VcsProviderKind } from "@repo/api/src/types/vcs-provider-kind";
+import { Prisma } from "@repo/database";
 import { describe, expect, it } from "vitest";
 import { renderSql } from "@/__tests__/support/branches/branch-read-service.test-helpers";
+import { branchProductWroteExistsSql } from "./branch-contribution-sql";
 import {
-  branchHasCloudEligibility,
-  cloudBranchMetricDenominatorEligibilitySql,
+  cloudBranchEligibilitySql,
   isCloudBranchEligible,
+  verifiedBranchPublicationSql,
 } from "./cloud-branch-eligibility";
-
-// ISS-8016 — the Branches analytics read resolves the visible and denominator
-// cohorts from ONE scan of the denominator predicate, treating every row it
-// returns as Product-eligible too. That is sound only because ISS-8148 folded
-// verified publication INTO the denominator gate. Asserting the two renders
-// are equal would be vacuous (the denominator delegates to Product, so it
-// compares a value to itself); what can actually break is the publication
-// test going missing from the shared gate, which would let the single scan
-// report unpublished branches as Product rows.
-describe("cloudBranchMetricDenominatorEligibilitySql", () => {
-  it("carries the publication test the collapsed cohort scan relies on", () => {
-    const denominator = renderSql(cloudBranchMetricDenominatorEligibilitySql());
-
-    expect(denominator).toContain("b.first_pushed_at IS NOT NULL");
-  });
-});
 
 describe("isCloudBranchEligible", () => {
   it("admits only a non-default branch with complete exact authority", () => {
@@ -181,23 +167,12 @@ describe("isCloudBranchEligible", () => {
     ).toBe(false);
   });
 
-  it("scopes the by-id twin and every persisted authority source to one organization", async () => {
-    let captured: unknown;
-    const eligible = await branchHasCloudEligibility(
-      {
-        $queryRaw: <T>(query: unknown) => {
-          captured = query;
-          return Promise.resolve([
-            { id: "22222222-2222-4222-8222-222222222222" },
-          ] as T);
-        },
-      },
-      "11111111-1111-4111-8111-111111111111",
-      "22222222-2222-4222-8222-222222222222"
+  it("scopes every persisted authority source of the live gate parts to one organization", () => {
+    const sql = renderSql(
+      Prisma.sql`${branchProductWroteExistsSql()}
+        AND ${verifiedBranchPublicationSql()}
+        AND ${cloudBranchEligibilitySql()}`
     );
-
-    const sql = renderSql(captured);
-    expect(eligible).toBe(true);
     expect(sql).toContain("a.organization_id");
     expect(sql).toContain("pr.organization_id = a.organization_id");
     expect(sql).toContain("installation.organization_id = a.organization_id");
@@ -237,24 +212,8 @@ describe("isCloudBranchEligible", () => {
     expect(sql).toContain("COALESCE(BOOL_AND");
   });
 
-  it("renders the current-PR arm as presence, identity and pointer integrity", async () => {
-    let captured: unknown;
-    await branchHasCloudEligibility(
-      {
-        $queryRaw: <T>(query: unknown) => {
-          captured = query;
-          return Promise.resolve([] as T);
-        },
-      },
-      "11111111-1111-4111-8111-111111111111",
-      "22222222-2222-4222-8222-222222222222"
-    );
-
-    const sql = renderSql(captured);
-    // ISS-8422: three separate tests, and the HAVING must consult all three.
-    // Deleting a CTE while leaving its arm (or the reverse) fails here; the
-    // causal proof that each one changes a verdict is the real-Postgres suite
-    // in __tests__/integration/branch-cloud-eligibility-realdb.test.ts.
+  it("renders the current-PR arm as presence, identity and pointer integrity", () => {
+    const sql = renderSql(cloudBranchEligibilitySql());
     expect(sql).toContain("current_pull_request_observed_authority AS (");
     expect(sql).toContain("current_pull_request_pointer AS (");
     expect(sql).toContain(

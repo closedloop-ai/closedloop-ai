@@ -21,17 +21,6 @@ import {
   upsertGitHubThreadProjection,
 } from "./github-projection-thread-write";
 
-/**
- * The GitHub projection writer. Every export here is called only from
- * `applyExternal` (PLN-2122 Step 3), which applies the ordering and
- * terminal-delete rules before any of these writes run.
- */
-
-/**
- * Upsert one GitHub issue comment into the shared comment projection tables.
- * The remote GitHub comment id is mandatory because branch-view serialization
- * must never synthesize public ids from local Comment ids.
- */
 export async function upsertGitHubIssueCommentThread(
   tx: GitHubProjectionDb,
   input: UpsertGitHubIssueCommentThreadInput
@@ -43,10 +32,6 @@ export async function upsertGitHubIssueCommentThread(
   });
 }
 
-/**
- * Upsert one review's summary body as its own thread (PLN-2122 decision 6):
- * the review id is both the thread's root and its one comment's remote id.
- */
 export async function upsertGitHubReviewSummaryThread(
   tx: GitHubProjectionDb,
   input: UpsertGitHubReviewSummaryThreadInput
@@ -59,10 +44,6 @@ export async function upsertGitHubReviewSummaryThread(
   });
 }
 
-/**
- * Upsert one GitHub review thread and its comments into the shared projection
- * tables. Callers provide already-resolved FEA-1195 author user ids.
- */
 export async function upsertGitHubReviewCommentThread(
   tx: GitHubProjectionDb,
   input: UpsertGitHubReviewCommentThreadInput
@@ -115,10 +96,6 @@ async function upsertSingleCommentThread(
   });
 }
 
-/**
- * A comment id stored under another scope refuses the event before anything
- * is written, so the refusal leaves no thread behind.
- */
 async function upsertGitHubThread(
   tx: GitHubProjectionDb,
   input: UpsertGitHubThreadInput

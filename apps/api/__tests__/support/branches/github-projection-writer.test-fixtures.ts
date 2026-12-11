@@ -1,6 +1,5 @@
 import { GitHubPRState } from "@repo/api/src/types/github";
 
-/** Shared PR projection input for writer and payload contract tests. */
 export function pullRequestInput() {
   return {
     organizationId: "org-1",

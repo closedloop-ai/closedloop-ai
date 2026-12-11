@@ -1,30 +1,12 @@
 import type { AvatarSize } from "@repo/design-system/components/ui/avatar";
-import { PersonAvatar } from "@repo/design-system/components/ui/person-avatar";
+import {
+  PersonAvatar,
+  PersonOverflowChip,
+  PersonOverflowChipAccessibility,
+} from "@repo/design-system/components/ui/person-avatar";
 import type { Meta, StoryObj } from "@storybook/react";
+import { Cog } from "lucide-react";
 import { expect, within } from "storybook/test";
-
-// Avatar, as Figma has it (Avatar component set, Nerys 2026-10-22):
-// `PersonAvatar`, the avatar every person in the app gets, in seven sizes,
-// a photo or a one-letter placeholder, and an optional online dot. Every
-// person avatar uses the same placeholder colours: Zinc/200 behind Zinc/950
-// in light, Zinc/700 behind Zinc/50 in dark; the dot is Green/600 (light)
-// or Green/800 (dark), ringed in Zinc/300. Was "Person Avatar" until
-// 2026-10-22; the old v1.0 Avatar entry stays under Primitives v1.0.
-//
-// Controls table:
-// | Prop | Control | Why |
-// |---|---|---|
-// | size | select | the seven Figma sizes; the circle and the letter follow it |
-// | online | boolean | the status dot |
-// | name | text | the placeholder draws its first letter |
-// | avatarUrl | text | a photo; empty shows the letter |
-// | initials | text | a record's own initials; drawn as one letter |
-// | ariaLabel, decorative, imageAlt | text / boolean | the naming contract |
-// No-control table:
-// | Prop | Reason |
-// |---|---|
-// | className, imageClassName, fallbackClassName | sizes and colours are the avatar's own |
-// | role | a role without ariaLabel is unnamed; the named state pins the pair |
 
 const SIZES: readonly AvatarSize[] = [
   "2xs",
@@ -40,6 +22,8 @@ const PHOTO_URL =
   "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%23e9d5c4'/%3E%3Ccircle cx='32' cy='25' r='11' fill='%23356b62'/%3E%3Cpath d='M10 64c3-16 11-23 22-23s19 7 22 23' fill='%23356b62'/%3E%3C/svg%3E";
 const FAILED_PHOTO_URL = "data:image/png;base64,broken";
 const ONLY_A = /^A$/;
+const OVERFLOW_PEOPLE = [{ name: "Blake Diaz" }, { name: "Casey Ford" }];
+const OVERFLOW_NAMES = "Blake Diaz, Casey Ford";
 
 const meta = {
   title: "Primitives/Data Display/Avatar",
@@ -54,7 +38,11 @@ const meta = {
     online: false,
   },
   argTypes: {
-    size: { control: "select", options: SIZES, table: { category: "Size" } },
+    size: {
+      control: "select",
+      options: ["2xs", "xs", "sm", "md", "lg", "xl", "2xl"],
+      table: { category: "Size" },
+    },
     online: { control: "boolean", table: { category: "Status" } },
     name: { control: "text", table: { category: "Identity" } },
     avatarUrl: { control: "text", table: { category: "Image" } },
@@ -66,13 +54,13 @@ const meta = {
     imageClassName: { control: false, table: { category: "Appearance" } },
     fallbackClassName: { control: false, table: { category: "Appearance" } },
     role: { control: false, table: { category: "Accessibility" } },
+    fallback: { control: false, table: { category: "Identity" } },
   },
 } satisfies Meta<typeof PersonAvatar>;
 
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** The placeholder: the name's first letter on the shared avatar colours. */
 export const Default: Story = {
   play: async ({ canvasElement }) => {
     await expect(within(canvasElement).getByRole("img")).toHaveTextContent(
@@ -81,16 +69,12 @@ export const Default: Story = {
   },
 };
 
-/** The photo; the letter underneath shows only if it fails. */
 export const Photo: Story = { args: { avatarUrl: PHOTO_URL } };
 
-/** A photo that fails to load falls back to the letter. */
 export const FailedPhoto: Story = { args: { avatarUrl: FAILED_PHOTO_URL } };
 
-/** Online: the dot sits bottom right, sized to the avatar. */
 export const Online: Story = { args: { online: true } };
 
-/** A record's own two-letter initials still draw one letter. */
 export const OneInitial: Story = {
   args: { initials: "AC" },
   play: async ({ canvasElement }) => {
@@ -100,7 +84,33 @@ export const OneInitial: Story = {
   },
 };
 
-/** Every size side by side, as the Figma frame lays them out. */
+export const GlyphFallback: Story = {
+  args: { fallback: <Cog aria-hidden className="size-4" /> },
+  play: async ({ canvasElement }) => {
+    const avatar = within(canvasElement).getByRole("img");
+    await expect(avatar.querySelector("svg")).not.toBeNull();
+    await expect(avatar).not.toHaveTextContent(ONLY_A);
+  },
+};
+
+export const OverflowChip: Story = {
+  render: (args) => (
+    <div className="flex items-center -space-x-1">
+      <PersonAvatar {...args} />
+      <PersonOverflowChip
+        accessibility={PersonOverflowChipAccessibility.Named}
+        className="flex size-8 items-center justify-center rounded-full border-2 border-background bg-muted font-medium text-xs"
+        people={OVERFLOW_PEOPLE}
+      />
+    </div>
+  ),
+  play: async ({ canvasElement }) => {
+    await expect(
+      within(canvasElement).getByRole("img", { name: OVERFLOW_NAMES })
+    ).toHaveTextContent("+2");
+  },
+};
+
 export const AllSizes: Story = {
   render: (args) => (
     <div className="flex flex-col gap-8">
@@ -124,15 +134,11 @@ export const AllSizes: Story = {
   play: async ({ canvasElement }) => {
     const avatars = within(canvasElement).getAllByRole("img");
     await expect(avatars).toHaveLength(SIZES.length * 4);
-    // The circle follows the size: 16px (size-4) for 2xs up to 64px
-    // (size-16) for 2xl. Classes, not measurements: the jsdom sweep has no
-    // layout.
     await expect(avatars[0]).toHaveClass("size-4");
     await expect(avatars[SIZES.length - 1]).toHaveClass("size-16");
   },
 };
 
-/** Beside a person's name and email, as Figma's examples show it. */
 export const InPersonRow: Story = {
   args: { ariaLabel: undefined, decorative: true, role: undefined },
   render: (args) => (
@@ -150,7 +156,6 @@ export const InPersonRow: Story = {
   ),
 };
 
-/** Every size in dark: Zinc/700 behind a Zinc/50 letter, a Green/800 dot. */
 export const Dark: Story = {
   ...AllSizes,
   globals: { theme: "dark" },

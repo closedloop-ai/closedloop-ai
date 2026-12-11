@@ -22,7 +22,7 @@ import type {
   PullRequestLaneDeferral,
   SessionPullRequestLaneDeferralMap,
 } from "@/app/agent-sessions/service/artifact-links/pull-request-lane-deferral";
-import type { SessionRepositoryIdentityProbe } from "@/app/agent-sessions/service/artifact-links/shared";
+import type { SessionRepositoryIdentityProbe } from "@/app/agent-sessions/service/artifact-links/repository-authority";
 import { MONITORED_ACTIVITY_HOLD_CEILING_MS } from "@/app/agent-sessions/service/monitored-activity-hold-ceiling";
 import {
   emptyMonitoredActivityOutcomeCounts,
@@ -36,17 +36,11 @@ export const REPOSITORY = "closedloop-ai/closedloop-ai";
 export const REPOSITORY_ID = "019ff900-0000-7000-8000-000000000006";
 export const PR_NUMBER = 6060;
 
-/**
- * The repository WAS read for and no identity came back — the answer that lets
- * the classifier acknowledge, not the silence of a name nobody looked up. The
- * two are distinct on purpose (ISS-9181), so a fixture has to pick one.
- */
 export const NO_REPOSITORY_AUTHORITY: SessionRepositoryIdentityProbe = {
   authorities: new Map(),
   probedNames: new Set([REPOSITORY]),
 };
 
-/** No read covered the repository at all. */
 export const UNPROBED_REPOSITORY: SessionRepositoryIdentityProbe = {
   authorities: new Map(),
   probedNames: new Set(),
@@ -59,26 +53,10 @@ export const EVENT = {
   completeness: BranchActivityEvidenceCompleteness.Complete,
 } satisfies SyncedMonitoredSessionActivityEvent;
 
-/**
- * ISS-11427: a delivery clock INSIDE the monitored-activity hold ceiling,
- * derived from {@link EVENT} and the ceiling itself rather than written as a
- * literal.
- *
- * Every suite that drives a HELD candidate needs one, because `receivedAt`
- * defaults to `new Date()` — real wall clock, and by now far past the ceiling for
- * this fixture event, so an un-pinned case measures the expiry arm while its name
- * claims the classifier. Derived so lowering the ceiling cannot leave four
- * hand-written copies silently on the wrong side of it.
- */
 export const WITHIN_HOLD_CEILING = new Date(
   Date.parse(EVENT.occurredAt) + MONITORED_ACTIVITY_HOLD_CEILING_MS / 2
 );
 
-/**
- * ISS-11427: a `monitoredActivityHeldSince` far enough back that the hold has
- * certainly outlived the ceiling, so a case measures `occurredAt` rather than
- * how long the cloud has been holding.
- */
 export const LONG_STANDING_HOLD_START = new Date(
   Date.parse(EVENT.occurredAt) - 24 * 60 * 60 * 1000
 );
@@ -115,16 +93,6 @@ export function repositoryAuthority(input: {
   };
 }
 
-/**
- * The source a fixture's identity would have come from in production, so a
- * case that says nothing about provenance still describes a repository the
- * organization can reach rather than one it merely observed.
- *
- * `repositoryId` pins its source exactly — the installation read is the only
- * one that writes it. A conflict carries none because both reconcilers clear
- * the set when two sources disagree, so a fixture claiming otherwise would be
- * a shape `resolveSessionRepositoryIdentity` cannot produce.
- */
 function impliedIdentitySources(input: {
   repositoryId?: string;
   providerRepositoryId?: string;
@@ -139,7 +107,6 @@ function impliedIdentitySources(input: {
   return input.providerRepositoryId ? [RepositoryIdentitySource.Public] : [];
 }
 
-/** The PR lane's output for the same refs — what attribution now reads. */
 export const RESOLVED_PR_DETAILS: SessionPullRequestDetailMap = new Map([
   [
     sessionPullRequestDetailKey(REPOSITORY, PR_NUMBER),
@@ -148,16 +115,9 @@ export const RESOLVED_PR_DETAILS: SessionPullRequestDetailMap = new Map([
 ]);
 export const NO_PR_DETAILS: SessionPullRequestDetailMap = new Map();
 
-/**
- * The PR lane deferred nothing: every unresolved PR target is one it resolved
- * or never ran over, so the existence read settles it. NOT the same as "the
- * lane did not run" — the classifier cannot tell those apart and must not,
- * which is why the input is required rather than defaulted.
- */
 export const NO_PR_LANE_DEFERRALS: SessionPullRequestLaneDeferralMap =
   new Map();
 
-/** The lane's report for one or more targets, keyed the way the lane keys it. */
 export function laneDeferrals(
   ...entries: readonly {
     repositoryFullName: string;
@@ -188,7 +148,6 @@ export const AUTHORITATIVE_REPOSITORY: SessionRepositoryIdentityProbe = {
   probedNames: new Set([REPOSITORY]),
 };
 
-/** `AUTHORITATIVE_REPOSITORY`, plus a second name read for and not found. */
 export function probedAlongside(
   ...otherNames: readonly string[]
 ): SessionRepositoryIdentityProbe {
@@ -198,18 +157,6 @@ export function probedAlongside(
   };
 }
 
-/**
- * `AUTHORITATIVE_REPOSITORY`, plus a second name whose ONLY identity is a
- * verified observation — ISS-10628's production shape, confirmed on
- * 2026-09-18: one `github_observed_repository` row in state `verified`
- * carrying a real `github_repo_id`, and no installation, public row or PR
- * head anywhere in the organization.
- *
- * Deliberately paired with an installation-backed name in ONE probe: a
- * single-repository fixture cannot tell a per-repository authority predicate
- * from a global one, so it would pass under the exact mutation the predicate
- * exists to catch (PLN-2061 M1).
- */
 export function observedOnlyAlongside(
   observedFullName: string
 ): SessionRepositoryIdentityProbe {
@@ -230,12 +177,10 @@ export function observedOnlyAlongside(
   };
 }
 
-/** The provider id a verified observation supplies, and the whole of what it supplies. */
 export const OBSERVED_ONLY_PROVIDER_REPOSITORY_ID = "204033634";
 
 export const SESSION_ARTIFACT_ID = "019ff900-0000-7000-8000-000000000004";
 
-/** Exactly one outcome non-zero, so a double-counted population fails here. */
 export function onlyOutcome(
   outcome: MonitoredActivityOutcome,
   count: number
@@ -279,11 +224,6 @@ export function branchRef(
   };
 }
 
-/**
- * One persisted `ArtifactActivityEvent` row as the double records it. The
- * primary key is the idempotence key ISS-9182 relies on, so the double refuses
- * a duplicate `id` exactly as `ON CONFLICT DO NOTHING` does.
- */
 export type StoredActivityEventRow = {
   id: string;
   organizationId: string;
@@ -291,12 +231,10 @@ export type StoredActivityEventRow = {
   actorType: string;
   actorId: string | null;
   action: string;
-  /** Narrower than the column: retention is this tx's only event writer. */
   after: MonitoredActivityRetainedSnapshot;
   createdAt: Date;
 };
 
-/** One persisted `BranchActivityAtom` row as the double records it. */
 type StoredActivityAtomRow = {
   version: number;
   organizationId: string;
@@ -340,25 +278,9 @@ export type MonitoredActivityPersistenceHarness = {
   stored: () => StoredActivityAtomRow | undefined;
   allStored: () => StoredActivityAtomRow[];
   allRows: () => StoredActivityAtomRow[];
-  /** The ISS-9182 retention rows this tx holds, in write order. */
   retained: () => StoredActivityEventRow[];
 };
 
-/**
- * The monitored-activity persistence transaction double, shared by
- * `monitored-session-activity.test.ts` (the writer's happy paths) and
- * `monitored-session-activity-quarantine.test.ts` (the quarantine error arms).
- * Moved here verbatim by ISS-8131 when the second consumer appeared — one
- * harness, so the two suites cannot drift on what the tx does.
- *
- * A case that needs a persisted row the production writers cannot emit (a
- * corrupt quarantine anchor) overrides `monitoredSessionActivityQuarantine`'s
- * `findMany` per case rather than reaching into the closed-over arrays.
- *
- * Identity checks go through Sets, not `Array#some`: the chunking cases
- * (ISS-9860) push tens of thousands of rows through this double, and a
- * quadratic dedupe turned each of them into a multi-second stall.
- */
 export function persistenceTx(): MonitoredActivityPersistenceHarness {
   const stored: StoredActivityAtomRow[] = [];
   const storedIdentities = new Set<string>();
@@ -393,9 +315,6 @@ export function persistenceTx(): MonitoredActivityPersistenceHarness {
       updateMany: vi.fn().mockResolvedValue({ count: 1 }),
     },
     pullRequestDetail: {
-      // Attribution for a ref the PR lane handled is threaded, never re-derived
-      // (ISS-6450), so the only read left on this path is the atom batch's
-      // id-keyed one. Residual-target tests override this per case.
       findMany: vi
         .fn()
         .mockImplementation(({ where }) =>
@@ -490,10 +409,6 @@ export function persistenceTx(): MonitoredActivityPersistenceHarness {
           }
           return { count };
         }),
-      // Two readers with different `where` shapes: the retention write's
-      // id-keyed verification, and the retraction's action-keyed scan of one
-      // session artifact. Each predicate is applied only when its key is
-      // present, so neither silently answers the other's question.
       findMany: vi.fn().mockImplementation(({ where }) => {
         const wanted =
           where.id === undefined ? undefined : new Set<string>(where.id.in);
@@ -520,8 +435,6 @@ export function persistenceTx(): MonitoredActivityPersistenceHarness {
         return { count: removed.length };
       }),
     },
-    // The retained-row read is answered from this tx's own rows; every other
-    // statement keeps the canned resolution answer.
     $queryRaw: vi
       .fn()
       .mockImplementation((query: unknown) =>
@@ -544,7 +457,6 @@ export function persistenceTx(): MonitoredActivityPersistenceHarness {
   };
 }
 
-/** The `(branch, source, sourceEventId)` identity a stored atom row is keyed by in these doubles. */
 export function storedAtomIdentity(row: {
   branchArtifactId: string;
   source: string;

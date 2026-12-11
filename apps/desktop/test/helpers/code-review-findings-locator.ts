@@ -1,19 +1,3 @@
-/**
- * @file code-review-findings-locator.ts
- * @description The production-path fixtures both code-review findings locators
- * drive: a real SQLite store, a session that names a run directory, envelopes of
- * each interesting shape, and the read-back of the persisted funnel columns.
- *
- * Extracted from `component-invocations-findings-attribution.test.ts` by
- * ISS-11325, which needed the same fixtures for the DISPOSITION states and found
- * that file 155 logical lines under the 1,000-line ceiling — too close to carry a
- * second set of cases. Every consumer imports `db.importer.importSession`
- * through these, so the two suites cannot drift into testing different paths.
- *
- * WORKER_COMPONENT_KEY is spelled as a literal and NOT imported from the
- * attributor's own reviewer map, so a fixture cannot be satisfied by the very
- * table it is policing.
- */
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -22,10 +6,6 @@ import { makeSession } from "../normalized-session-test-utils.js";
 
 export const NOW = "2026-09-26T12:00:00.000Z";
 export const RUN_ID = "cr-60054";
-/* The subagent type the plugin spawns every non-graph reviewer role as. Spelled
-   as the literal the envelope's reviewer ids resolve to, NOT imported from the
-   attributor's own map, so a test fixture cannot be satisfied by the very
-   table it is policing. */
 export const WORKER_COMPONENT_KEY = "code-review:code-review-worker";
 
 export type Db = Awaited<ReturnType<typeof openSqliteAgentDatabase>>;
@@ -34,7 +14,6 @@ export type StoredFindingsRow = {
   component_key: string;
   findings_emitted: bigint | number | null;
   findings_invalidated: bigint | number | null;
-  /** ISS-11325: WHY that pair reads what it reads, as the column holds it. */
   findings_disposition: string | null;
 };
 
@@ -50,10 +29,6 @@ export function openDb(
   });
 }
 
-/**
- * A session that ran one code-review, naming the run directory it worked in.
- * One subagent invocation per entry in `workerKeys`, in that order.
- */
 export function reviewSession(
   sessionId: string,
   cwd: string,
@@ -99,17 +74,9 @@ export async function writeEnvelope(cwd: string, body: string): Promise<void> {
   await writeFile(path.join(runDir, "review_result.json"), body, "utf8");
 }
 
-/**
- * One REJECTED plus i+1 CONFIRMED findings for the i-th named reviewer, plus one
- * that never reached a verdict — so the first producer's `emitted` is 2 and not
- * 3, and the second's is 3.
- */
 export function envelopeNaming(...reviewers: readonly string[]): string {
   return JSON.stringify({
     review_id: "review-11238",
-    /* Reviewer i gets i+1 CONFIRMED findings, so two producers resolving to one
-       component key carry DIFFERENT funnels and a test can tell which row took
-       which. Equal counts would pass whatever the placement did. */
     verified: reviewers.flatMap((reviewer, index) => [
       ...Array.from({ length: index + 1 }, (_unused, ordinal) => ({
         reviewer,
@@ -161,14 +128,6 @@ export async function importWithEnvelope(
   return await findingsRows(db, sessionId);
 }
 
-/**
- * One reviewer, `confirmed` CONFIRMED findings and exactly one REJECTED — so
- * `emitted` is `confirmed + 1` and `invalidated` is 1.
- *
- * Distinct from {@link envelopeNaming} because the cases below need two runs
- * carrying DIFFERENT funnels: a placement bug is invisible when both slots hold
- * the same pair.
- */
 export function envelopeWithConfirmedCount(
   reviewer: string,
   confirmed: number,
@@ -190,7 +149,6 @@ export function envelopeWithConfirmedCount(
   });
 }
 
-/** A session that worked in two named run directories, with two subagents. */
 export function twoRunSession(
   sessionId: string,
   cwd: string,
@@ -228,13 +186,6 @@ export function twoRunSession(
   });
 }
 
-/**
- * One reviewer's two adjudicated findings padded to `entries` total entries with
- * verdict-less filler the attributor counts and never folds.
- *
- * Small in BYTES and large in ENTRIES, which is the only shape that reaches the
- * count gate without first tripping the byte gate.
- */
 export function paddedEnvelope(reviewer: string, entries: number): string {
   return JSON.stringify({
     review_id: `review-${reviewer}`,
@@ -257,7 +208,6 @@ export async function writeRunEnvelope(
   await writeFile(path.join(runDir, "review_result.json"), body, "utf8");
 }
 
-/** A fresh temp directory for one case, named after the ticket it belongs to. */
 export function locatorTempDir(prefix: string): Promise<string> {
   return mkdtemp(path.join(os.tmpdir(), prefix));
 }

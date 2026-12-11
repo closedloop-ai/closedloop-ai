@@ -6,11 +6,6 @@ import { assertTrustedIpcSender } from "./ipc-trusted-sender.js";
 
 const ISO_DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
-/**
- * Runtime-validate an optional reconciliation list query from IPC. Unknown
- * fields are dropped; malformed values are ignored rather than throwing so the
- * diagnostics view degrades to "all rows" instead of erroring.
- */
 function parseReconciliationQuery(
   value: unknown
 ): ReconciliationQuery | undefined {
@@ -31,11 +26,6 @@ function parseReconciliationQuery(
   return Object.keys(query).length > 0 ? query : undefined;
 }
 
-/**
- * Extract the Claude Code analytics query from an untrusted IPC payload. Only a
- * numeric `windowDays` is read; the service clamps it to a sane range, so any
- * other shape becomes `undefined` (the service then uses its default window).
- */
 function parseClaudeCodeAnalyticsQuery(
   value: unknown
 ): { windowDays?: number } | undefined {
@@ -60,7 +50,6 @@ type IpcMainLike = {
 };
 
 type CostReconciliationIpcDeps = {
-  /** Reject IPC events whose sender is not the trusted renderer window. */
   isTrustedSender: (sender: unknown) => boolean;
   costReconciliation: CostReconciliationService;
   claudeCodeAnalytics: ClaudeCodeAnalyticsService;
@@ -82,9 +71,6 @@ export function registerCostReconciliationIpcHandlers(
     (_event, query) =>
       deps.costReconciliation.listRows(parseReconciliationQuery(query))
   );
-  // FEA-1436: Claude Code per-user usage (Anthropic's own estimate). Read-only;
-  // uses the same Anthropic Admin key. The query is runtime-validated (untrusted
-  // IPC) and the result carries no key material — only per-actor usage rows.
   ipcMainLike.handle(
     CostReconciliationIpcChannel.GetClaudeCodeAnalytics,
     (_event, query) =>

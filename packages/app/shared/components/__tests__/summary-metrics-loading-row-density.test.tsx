@@ -10,15 +10,6 @@ import {
   type TrackStubDescriptors,
 } from "./summary-card-track-stub";
 
-/**
- * ISS-10540 (operator ruling, Tamsin, 2026-09-21): the loading strip both
- * listing hosts render PINS the Compact density tier, the same pin the settled
- * strips carry, so the skeleton-to-cards swap does not change rhythm mid-load.
- * The pin is only observable at a track where the measured tier would resolve
- * Comfortable — five cards fit roomy at 5 × 260 + 4 × 16 = 1364px — so the case
- * stands the row there; an unmeasured jsdom row folds to Compact on its own and
- * would pass with the prop deleted.
- */
 const FIVE_CARD_COMFORTABLE_TRACK = 1364;
 
 const CARDS = [

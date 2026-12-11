@@ -13,7 +13,6 @@ import {
 import { BranchMetricAvailability } from "@repo/api/src/types/branch-metrics";
 import {
   BranchPhaseAttributionCompleteness,
-  BranchPhaseAttributionCompletenessReason,
   BranchVisibleLifecyclePhase,
 } from "@repo/api/src/types/branch-phase-attribution";
 import { GitHubPRState } from "@repo/api/src/types/github";
@@ -27,7 +26,6 @@ import {
   attachDesktopCanonicalDetailMetrics,
   projectDesktopCanonicalMetrics,
 } from "../src/main/branch/branch-canonical-metric-projection.js";
-import { buildPhaseEvidence } from "../src/main/branch/branch-canonical-phase-evidence.js";
 import { desktopPublicationLocEvidence } from "../src/main/branch/branch-publication-loc-projection.js";
 import type { BranchLinkRow } from "../src/main/database/branch-reads.js";
 import {
@@ -93,7 +91,6 @@ test("desktop canonical metrics use the full persisted cohort", () => {
   assert.equal(metrics.cohortSize, 2);
   assert.equal(metrics.activeBranches.current.value, 1);
   assert.equal(metrics.medianPrSize.current.value, 12);
-  // Session end/start is not authoritative Last-active evidence.
   assert.equal(metrics.lastActiveAt.value, "2026-08-01T00:00:00.000Z");
 });
 
@@ -160,8 +157,7 @@ test("desktop list LOC per $ counts a visible shared Session once while LOC stay
     true,
     true,
     [recent, older],
-    links,
-    true
+    links
   );
 
   assert.deepEqual(metrics.locPerDollar.current, {
@@ -206,7 +202,6 @@ test("desktop matches the exact-cohort cross-surface metric fixture", () => {
     [usageEvent()],
     new Map([["session-1", 1]]),
     phaseEvidence(branchName),
-    undefined,
     undefined,
     undefined,
     undefined,
@@ -587,28 +582,6 @@ test("desktop canonical metrics keep cohort and PR completeness independent", ()
   );
 });
 
-test("capped phase evidence remains explicit at the projection boundary", () => {
-  for (const [activityCapped, lifecycleCapped] of [
-    [true, false],
-    [false, true],
-  ] as const) {
-    const evidence = buildPhaseEvidence(
-      { rows: [], capped: activityCapped },
-      { rows: [], capped: lifecycleCapped }
-    );
-
-    assert.deepEqual(evidence.coverageReasons, [
-      BranchPhaseAttributionCompletenessReason.CoverageCapped,
-    ]);
-  }
-
-  assert.deepEqual(
-    buildPhaseEvidence({ rows: [], capped: false }, { rows: [], capped: false })
-      .coverageReasons,
-    []
-  );
-});
-
 test("desktop detail retains the compatibility selected-PR fallback without lifetime evidence", () => {
   const detail: Pick<
     BranchPageDetail,
@@ -680,8 +653,6 @@ test("desktop detail retains the compatibility selected-PR fallback without life
 });
 
 test("ISS-6949: desktop detail metrics use the branch's attributed cost", () => {
-  // Same contract as the cloud attacher: the card total is the canonical
-  // attributed cost, never the phase-rollup residue.
   const detail: Pick<
     BranchPageDetail,
     | "associatedPullRequests"
@@ -747,7 +718,6 @@ function publicationLink(branchName: string): BranchLinkRow {
   };
 }
 
-/** The window's spend as the SQL fold would hand it over for one priced event. */
 function aiSpendFactsOf(costUsd: number | null) {
   return costFactsFromContributions(
     [

@@ -1,11 +1,3 @@
-/**
- * ISS-8424: the read-triggered resync, and the bound that keeps it from
- * becoming ISS-8423's unbounded rescue arm.
- *
- * The trigger fires from a Dashboard READ, so the interesting property is not
- * "it runs" — it is that a second read cannot run it again, and that a FAILING
- * org is bounded exactly like a succeeding one. Each case pins one of those.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@vercel/functions", () => ({
@@ -32,10 +24,6 @@ import {
 
 const ORG = "org-1";
 
-/**
- * `waitUntil` is stubbed to return the promise it is given, so a case can await
- * the background work instead of racing it. Nothing here relies on a timer.
- */
 function scheduled(): Promise<unknown> {
   const [promise] = vi.mocked(waitUntil).mock.calls.at(-1) ?? [];
   return promise instanceof Promise ? promise : Promise.resolve();
@@ -72,8 +60,6 @@ describe("scheduleUnmeasuredDeliveryResync", () => {
     scheduleUnmeasuredDeliveryResync(ORG);
     await scheduled();
 
-    // The bound. Without it every Dashboard read of an unverifiable org would
-    // start another five-repo GitHub sweep.
     expect(runPostConnectObservedSync).not.toHaveBeenCalled();
   });
 
@@ -85,8 +71,6 @@ describe("scheduleUnmeasuredDeliveryResync", () => {
     scheduleUnmeasuredDeliveryResync(ORG);
     await scheduled();
 
-    // Releasing only on success would re-admit a permanently unverifiable org
-    // as soon as the lease expired, which is the starvation shape ISS-8423 hit.
     expect(releaseOrganizationRun).toHaveBeenCalledWith(
       ORG,
       expect.objectContaining({
@@ -106,8 +90,6 @@ describe("scheduleUnmeasuredDeliveryResync", () => {
   });
 
   it("bounds the read-triggered arm to one pass per org per hour", () => {
-    // Pinned as a value, not a shape: the connect lane's own gate is a minute,
-    // and inheriting that here is the mistake this constant exists to prevent.
     expect(UNMEASURED_DELIVERY_RESYNC_COOLDOWN_MS).toBe(60 * 60 * 1000);
   });
 });

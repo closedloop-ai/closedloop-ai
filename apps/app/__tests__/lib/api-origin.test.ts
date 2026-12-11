@@ -161,12 +161,6 @@ describe("resolveApiOrigin", () => {
   });
 });
 
-/**
- * ISS-9797: the same rewrite, read as a question about the address the browser
- * is on. The shell uses this to say what a per-deployment preview link is
- * instead of rendering `Teams unavailable` and `— Unavailable` over data it
- * never reached.
- */
 describe("isUnreachableApiPreviewHost", () => {
   it("reports a per-deployment preview alias as unreachable", () => {
     expect(
@@ -186,8 +180,6 @@ describe("isUnreachableApiPreviewHost", () => {
     ).toBe(false);
   });
 
-  // ISS-11921: the pin alias scripts/ci/prototype-pin-alias.ts assigns to a
-  // functional prototype's app-stage preview.
   it("accepts a prototype pin alias, whose pinned API twin exists", () => {
     expect(
       isUnreachableApiPreviewHost(
@@ -240,8 +232,6 @@ function stubServerContext() {
 
 describe("resolveBrowserApiOrigin", () => {
   it("names the public API origin, never the container-internal one", () => {
-    // Set on every server that runs in Docker; a browser cannot open a socket
-    // to it, so a connection hint naming it would warm nothing.
     mockEnv.SERVER_API_URL = "http://api:3002";
 
     expect(resolveBrowserApiOrigin()).toBe("https://api.stage.example");
@@ -261,8 +251,6 @@ describe("resolvePreconnectApiOrigin", () => {
   ])(
     "hints nothing on the preview host %s, even with a configured origin",
     (host) => {
-      // Reads from that page go to its derived `api-` twin, not to the
-      // configured stage origin, so a hint naming stage would warm nothing.
       expect(resolvePreconnectApiOrigin(host)).toBeNull();
     }
   );

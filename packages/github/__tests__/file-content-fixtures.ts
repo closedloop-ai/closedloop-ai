@@ -1,8 +1,6 @@
 import type { Octokit } from "@octokit/rest";
 import { type Mock, vi } from "vitest";
 
-// The module is credential-agnostic: callers inject the Octokit, so the tests
-// do too — no App env, no auth mocking.
 export const mockCompareCommitsWithBasehead: Mock = vi.fn();
 export const mockReposGetContent: Mock = vi.fn();
 export const mockGitGetBlob: Mock = vi.fn();

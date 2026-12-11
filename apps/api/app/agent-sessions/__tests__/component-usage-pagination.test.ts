@@ -1,19 +1,3 @@
-/**
- * @file component-usage-pagination.test.ts
- * @description ISS-6884 — the CLOUD half of the component-usage pagination
- * contract. The desktop now splits an over-cap usage set across sync parts on
- * whole `(componentKind, componentKey)` boundaries instead of truncating it to a
- * permanent subset. That is only safe because `persistSessionComponentUsage`
- * prunes per GROUP, never per session: for a group PRESENT in a part it drops the
- * branch buckets that part omits, and a group ABSENT from a part is left
- * untouched.
- *
- * These tests pin that property directly, because it is what makes the split
- * lossless on a NEW and an OLD server alike — no capability negotiation, no wire
- * schema change. If the prune ever widened to the session (a replace-all), a
- * later part would silently delete the rows an earlier part just wrote, turning
- * pagination into data loss.
- */
 import { AgentComponentKind } from "@repo/api/src/types/agent-component";
 import type { SyncedComponentUsage } from "@repo/api/src/types/agent-session";
 import { describe, expect, it, vi } from "vitest";
@@ -54,10 +38,6 @@ import { persistSessionComponentUsage } from "../service/component-usage";
 
 const COMPUTE_TARGET_ID = "target-pagination-1";
 const SESSION_ARTIFACT_ID = "session-artifact-pagination-1";
-// MIRRORS the column list in `persistSessionComponentUsage`'s raw INSERT. It is
-// positional, so a column added there without widening this shifts every field
-// by one and the failures read as pagination bugs rather than a stale stride.
-// ISS-7259 took it from 12 to 13 (`is_first_attributed_skill`).
 const VALUES_PER_ROW = 13;
 
 type PruneClause = {
@@ -90,12 +70,6 @@ function buildUsage(
   };
 }
 
-/**
- * A transaction stub that records what the persist actually asked the database
- * to delete and to write. Only the three surfaces this path touches are
- * implemented; a usage set with no slash-keyed command rows never reads the
- * skill-shadow inventory.
- */
 function buildTx() {
   const pruneClauses: PruneClause[] = [];
   const writtenRows: WrittenRow[] = [];
@@ -108,11 +82,6 @@ function buildTx() {
       strings: TemplateStringsArray | readonly string[],
       ...expressions: unknown[]
     ) => {
-      // ISS-8062: the FEA-2990 prune is a raw DELETE now, not a `deleteMany`.
-      // Route it back through the same recorder so the prune assertions below
-      // keep reading the clauses they always did — the SHARED decoder, so this
-      // stub and the sync harness can never disagree about the statement's
-      // meaning.
       if (isBranchBucketPrune(strings)) {
         deleteMany(decodeBranchBucketPrune(expressions));
         return Promise.resolve(0);
@@ -153,7 +122,6 @@ async function applyPart(
   components: SyncedComponentUsage[]
 ): Promise<void> {
   await persistSessionComponentUsage(
-    // The persist only reaches the three surfaces the stub implements.
     tx as never,
     COMPUTE_TARGET_ID,
     SESSION_ARTIFACT_ID,
@@ -174,8 +142,6 @@ describe("ISS-6884: component-usage pagination is lossless cloud-side", () => {
     const prunedKeys = harness.pruneClauses.map(
       (clause) => clause.componentKey
     );
-    // Part two's prune must not name part one's groups — otherwise the later
-    // part deletes the rows the earlier part just wrote.
     expect(prunedKeys.sort()).toEqual(["tool-a", "tool-b", "tool-c", "tool-d"]);
     for (const clause of harness.pruneClauses) {
       expect(clause.gitBranch.notIn).toEqual([""]);
@@ -212,8 +178,6 @@ describe("ISS-6884: component-usage pagination is lossless cloud-side", () => {
 
     await applyPart(harness.tx, wholeGroup);
 
-    // The prune keeps exactly the branch set the part declared: a group split
-    // across parts would have declared a SUBSET here and deleted the rest.
     expect(harness.pruneClauses).toHaveLength(1);
     expect(harness.pruneClauses[0]?.gitBranch.notIn.sort()).toEqual([
       "feat/one",

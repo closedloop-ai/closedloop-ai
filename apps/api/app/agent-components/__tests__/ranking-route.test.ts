@@ -1,24 +1,3 @@
-/**
- * ISS-6650: route tests for GET /agent-components/ranking.
- *
- * Deliberately narrow. The leaderboard SERVICE is covered by `ranking.test.ts`
- * and `ranking-list-parity.test.ts`, the read is org-visible and side-effect
- * free, and no production UI calls it today — so this file covers only what the
- * handler itself decides: which org it reads for, and whether the `kind`/`limit`
- * facets survive the parse.
- *
- * The service double is a FIXED-VALUE STUB and every test asserts the ARGUMENT
- * OBJECT `getRanking` WAS CALLED WITH, rather than re-deriving a leaderboard
- * inside `mockImplementation` and inspecting the rows that came back. A fake
- * that re-applies the facets only proves the fields it models, so a handler
- * that forwarded them and also pinned an unmodelled field kept the suite green.
- *
- * NOT asserted here: that `requiredScopes: ["read"]` is enforced. `withAnyAuth`
- * falls back to `{ requiredScopes: ["read"] }` for any GET when a route passes
- * no options (`with-any-auth.ts`), so deleting the option from this route
- * changes no reachable behavior — a test pinning it would redden on a no-op and
- * would still not prove enforcement, which belongs to `withApiKeyAuth`.
- */
 import { AgentComponentKind } from "@repo/api/src/types/agent-component";
 import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -60,7 +39,6 @@ vi.mock("../ranking/service", () => ({
 
 import { GET as rankingRoute } from "../ranking/route";
 
-/** The one leaderboard the stub answers with, whatever it is asked for. */
 const SERVICE_RESULT = {
   items: [
     {
@@ -131,8 +109,6 @@ describe("GET /agent-components/ranking", () => {
   it("rejects a non-positive `limit` and never reaches the service", async () => {
     const response = await rankingRoute(makeRequest("?limit=0"), emptyContext);
 
-    // A zero/NaN limit that slipped through became a `slice(0, …)` that silently
-    // emptied the leaderboard, so the parse error must short-circuit here.
     expect(response.status).toBe(400);
     expect(mocks.getRanking).not.toHaveBeenCalled();
   });

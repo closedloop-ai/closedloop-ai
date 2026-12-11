@@ -19,27 +19,9 @@ import {
 } from "@/app/custom-fields/validators";
 import { customFieldValuesService } from "@/app/custom-fields/values-service";
 
-/**
- * ISS-11104 — this suite lets its ambient transaction absorb the nested
- * `withDb.tx` its production path opens, discarding that call's own budget.
- * The reason below is the whole statement: it is what a reviewer reads to tell
- * a suite that does not need the real boundary from one that is blind to it.
- */
 const joinAmbientTransaction = autoRollbackTransactionJoining(
   "these cases pin how custom-field reference values resolve and refresh, not the commit boundary the field-update transaction opens"
 );
-
-/**
- * DB-backed coverage for REFERENCE custom fields (ISS-7208) and their
- * resolve-on-read display rule (ISS-7214).
- *
- * A real database is the point, not incidental. Two of the guarantees under
- * test are enforced by Postgres rather than by application code — the
- * `ON DELETE CASCADE` from `custom_field_value_references.target_artifact_id`
- * to `artifacts`, and the absence of any cached string to go stale. A mocked
- * `withDb` cannot produce either, so a fake-backed sibling suite would report
- * green against a schema that had neither the FK nor the cascade.
- */
 
 const hasDatabase = Boolean(keys().DATABASE_URL);
 const describeIfDb = hasDatabase ? describe : describe.skip;
@@ -156,16 +138,12 @@ describeIfDb("REFERENCE custom field values", () => {
 
   it("rejects a target whose type the field does not permit, and stores nothing", async () => {
     await joinAmbientTransaction(async () => {
-      // Field is sourced to Issues; a SESSION artifact is a legal artifact id
-      // but an illegal value for this field.
       const scope = await seedIssueReferenceField();
 
       await expect(
         writeReference(scope, scope.sessionArtifactId)
       ).rejects.toBeInstanceOf(InvalidReferenceTargetError);
 
-      // The rejection must be a rejection, not a rollback of the visible half:
-      // no value row, and no reference row, may survive it.
       const stored = await readValues(scope);
       expect(stored).toHaveLength(0);
 
@@ -206,9 +184,6 @@ describeIfDb("REFERENCE custom field values", () => {
         ReferenceTargetSource.Artifact,
       ]);
 
-      // A second tenant with an artifact that would otherwise satisfy the
-      // source contract. Cross-org reachability is the thing under test, so it
-      // is seeded rather than mocked.
       const otherOrgId = await createTestOrganization();
       const otherUser = await createTestUser(otherOrgId);
       const foreign = await withDb((db) =>
@@ -272,9 +247,6 @@ describeIfDb("REFERENCE custom field values", () => {
 });
 
 describe("createCustomFieldValidator — referenceTargetSources", () => {
-  // Pure Zod parses, so they belong outside the DB gate: the arm each one
-  // covers is what keeps `isTargetAllowed`'s fail-closed branch unreachable,
-  // and that guarantee must be checked on a machine with no database too.
   it("rejects a reference field created with no target sources", () => {
     const result = createCustomFieldValidator.safeParse({
       name: "Sourceless",
@@ -307,9 +279,6 @@ describe("createCustomFieldValidator — referenceTargetSources", () => {
   });
 
   it("accepts a non-reference field that declares no target sources", () => {
-    // The positive control for the arm above. Without it, widening the
-    // sources-required check to every field type leaves both rejections green
-    // while every TEXT, NUMBER and ENUM field becomes uncreatable.
     const result = createCustomFieldValidator.safeParse({
       name: "Plain text",
       fieldType: CustomFieldType.Text,
@@ -323,11 +292,6 @@ describe("createCustomFieldValidator — referenceTargetSources", () => {
 describeIfDb(
   "reference field DEFINITION round-trips through the service",
   () => {
-    // The suites above seed CustomField rows directly, which is exactly why the
-    // create/update path could drop `referenceTargetSources` unnoticed: Zod
-    // strips undeclared keys, so a field created through the API accepted every
-    // artifact type. These drive the real validator + service instead.
-
     it("persists and reads back the declared target sources", async () => {
       await joinAmbientTransaction(async () => {
         const organizationId = await createTestOrganization();
@@ -410,7 +374,6 @@ describeIfDb("REFERENCE displayValue is resolved on read (ISS-7214)", () => {
       const [before] = await readValues(scope);
       expect(before.referenceValues[0].name).toBe("Original issue title");
 
-      // Rename the TARGET only. Nothing touches custom_field_values.
       await withDb((db) =>
         db.artifact.update({
           where: { id: scope.issueArtifactId },
@@ -430,9 +393,6 @@ describeIfDb("REFERENCE displayValue is resolved on read (ISS-7214)", () => {
       const scope = await seedIssueReferenceField();
       await writeReference(scope, scope.issueArtifactId);
 
-      // The stored column is what would go stale. It must stay empty, so that
-      // even a reader that bypassed the strategy could not surface a cached
-      // title.
       const row = await withDb((db) =>
         db.customFieldValue.findFirstOrThrow({
           where: {
@@ -463,7 +423,6 @@ describeIfDb("REFERENCE displayValue is resolved on read (ISS-7214)", () => {
         db.artifact.delete({ where: { id: scope.issueArtifactId } })
       );
 
-      // The FK cascade — not a cleanup job — is what makes this zero.
       expect(
         await withDb((db) =>
           db.customFieldValueReference.count({

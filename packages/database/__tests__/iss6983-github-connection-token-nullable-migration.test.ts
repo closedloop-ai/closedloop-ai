@@ -17,16 +17,10 @@ const MIGRATION_PATH = path.join(
 
 const LINE_COMMENT_RE = /^\s*--.*$/gm;
 const WHITESPACE_RUN_RE = /\s+/g;
-/**
- * Anything that would touch stored rows. This migration must be pure DDL:
- * every existing cipher stays exactly as it is.
- */
 const ROW_MUTATION_RE = /\b(UPDATE|DELETE|INSERT|TRUNCATE)\b/i;
 
 describe("ISS-6983 github_user_connections token-nullable migration", () => {
   it("drops NOT NULL on the stored access token, and only that", async () => {
-    // PLN-1742 M1 turns the row into a token-less REGISTRY entry when the
-    // credential lives in Clerk, so the cipher column has to admit null.
     const statements = await readStatements();
 
     expect(statements).toEqual([
@@ -35,9 +29,6 @@ describe("ISS-6983 github_user_connections token-nullable migration", () => {
   });
 
   it("never re-adds the constraint and never rewrites a stored row", async () => {
-    // A later edit that re-tightened the column would strand every registry
-    // row the Clerk lane wrote; one that touched rows would be rewriting
-    // encrypted credentials during a schema migration.
     const sql = await readMigrationSql();
 
     expect(sql).not.toContain("SET NOT NULL");

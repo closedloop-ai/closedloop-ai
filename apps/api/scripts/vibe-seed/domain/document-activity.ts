@@ -20,25 +20,8 @@ import {
 import { loadSeedRoster } from "../core/base-seed-roster";
 import type { VibeSeedContext } from "../stage";
 
-/**
- * ISS-12017, ISS-12135 (bug 23): activity feeds filled by real document edits.
- * Every planned document gets its creation receipt and then walks the rest of
- * its status history (`base-seed-plan.ts`) through the `PUT /documents/[id]`
- * write, `documentStatusMutationService.updateDocument`, with its activity
- * receipt `captureArtifactUpdate` on the same transaction, so
- * `artifact_activity_events` holds exactly what that route would have written.
- * Owners move their own work; approvals and change requests come from the
- * reviewer the plan names.
- *
- * Neither writer takes a time, so afterwards the receipts are spread across
- * the document's life and its planned `updatedAt` is put back. Progress is
- * read from the receipts already written, so a re-run finishes what an earlier
- * run left and edits nothing that is done.
- */
-
 type DocumentEdit = Omit<UpdateDocumentInput, "id">;
 
-/** Statuses a reviewer sets on someone else's document. */
 const REVIEW_DECISIONS: ReadonlySet<string> = new Set([
   DocumentStatus.Approved,
   DocumentStatus.ChangesRequested,
@@ -47,9 +30,7 @@ const REVIEW_DECISIONS: ReadonlySet<string> = new Set([
 type PlannedRow = {
   readonly id: string;
   readonly document: PlannedDocument;
-  /** Whether the creation receipt is already written. */
   readonly created: boolean;
-  /** Status changes already recorded for it. */
   readonly recordedChanges: number;
 };
 
@@ -75,10 +56,6 @@ export async function seedDocumentActivity(
   );
 }
 
-/**
- * The statuses still to walk, given how many changes an earlier run already
- * recorded: a run that stopped part way picks up where it left off.
- */
 export function remainingHistory(
   history: readonly ArtifactStatus[],
   recordedChanges: number
@@ -153,11 +130,6 @@ function actorFor(userId: string): ActivityActor {
   return { userId, authMethod: "session" };
 }
 
-/**
- * Receipts in write order, spaced evenly from creation to the last change;
- * the edits stamped the row with the seed's clock, so its planned time is
- * restored.
- */
 async function backdate(
   context: VibeSeedContext,
   id: string,

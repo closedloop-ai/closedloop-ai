@@ -1,25 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-/**
- * ISS-7533 — two-org isolation for the two `teamsService` predicates this
- * change adds: `hasRole` and `existsInOrganization`. (`delete` is covered by
- * ISS-7535, which reduced it to one org-scoped statement on the FK cascade.)
- *
- * The five route suites under `__tests__/api/` all `vi.mock("@/app/teams/service")`,
- * so a case there that stubs a null team and asserts 404 proves only that the
- * route maps a value to a status — deleting `organizationId` from production
- * leaves every one of them green. That is the ISS-6748 shape
- * (`apps/api/AGENTS.md`), and it is why the org guarantees live here instead.
- *
- * The fake models Prisma's own semantics: **an absent `where` key constrains
- * nothing**. A fake that filtered on the caller's `organizationId` argument
- * rather than on what the service actually put in the `where` would reintroduce
- * the same false green one layer down. Note the relation-filter twist the scalar
- * precedents (`app/projects/__tests__/service-org-scoping.test.ts`) do not have:
- * these branches key on `where.team?.organizationId`, so dropping the whole
- * `team` clause is what reddens them.
- */
-
 vi.mock("@repo/database", async () => {
   const { createDatabaseMockModule } = await import(
     "@/__tests__/fixtures/mock-modules"
@@ -51,7 +31,6 @@ type ScalarWhere = {
 let teams: TeamRow[];
 let members: MemberRow[];
 
-/** An absent `team` key constrains nothing — Prisma's rule, and the causal hinge. */
 function teamClauseMatches(where: ScalarWhere, teamId: string): boolean {
   const wanted = where.team?.organizationId;
   if (wanted === undefined) {

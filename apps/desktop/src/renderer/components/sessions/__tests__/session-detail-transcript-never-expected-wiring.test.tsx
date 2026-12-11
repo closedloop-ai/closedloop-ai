@@ -1,5 +1,4 @@
 import { TranscriptAvailability } from "@repo/api/src/types/desktop-transcripts";
-import { SESSION_TRANSCRIPT_NEVER_EXPECTED_FLAG_KEY } from "@repo/api/src/types/session-transcript-never-expected-flag";
 import { FeatureFlagAdapterProvider } from "@repo/app/shared/feature-flags/provider";
 import { createStaticFeatureFlagAdapter } from "@repo/app/shared/feature-flags/static-feature-flag-adapter";
 import { createMemoryNavigation } from "@repo/navigation/memory-adapter";
@@ -16,26 +15,7 @@ import { DesktopAppCoreProvider } from "../../../shared-agent-sessions/desktop-a
 import { SessionDetailView } from "../SessionDetailView";
 import { sessionDetail } from "./fixtures/session-detail-fixture";
 
-/**
- * @description ISS-7516 — the PRODUCTION WIRING, driven through the shipped
- * desktop shell.
- *
- * The decision is graded three other places: pure inputs
- * (`apps/desktop/test/transcript-never-expected.test.ts`), the hook's live
- * reads (`renderer/hooks/__tests__/use-transcript-never-expected.test.tsx`),
- * and the shared render
- * (`packages/app/.../__tests__/session-transcript-never-expected.test.tsx`).
- * All three would stay green if `SessionDetailView` stopped calling the hook,
- * stopped forwarding its result, or passed the WRONG session's compute-target
- * id — which is the one thing only this file can fail on.
- *
- * The two cases differ in exactly one input: the compute target the session
- * came from. The positive sibling is load-bearing, not decoration — without it,
- * a shell that hard-coded `true` would pass the first case.
- */
-
 const SESSION_ID = "never-expected-wiring-session";
-/** The fixture's own compute target — the machine this test's device claims to be. */
 const THIS_DEVICE = "local-desktop";
 const OTHER_DEVICE = "someone-elses-mac";
 const NEVER_EXPECTED_TITLE = "Transcript stays on this machine";
@@ -57,10 +37,6 @@ function neverExpectedSession() {
     id: SESSION_ID,
     name: "Never Expected Session",
     overrides: {
-      // A cloud-backed detail carries the FR8 availability summary, and
-      // `missing` is what the server synthesizes when it holds no
-      // `SessionTranscript` row at all — which is every session a
-      // transcript-excluding machine produces.
       transcripts: [
         {
           fileKey: "main",
@@ -78,8 +54,6 @@ function statusSnapshot(): TranscriptSyncStatusSnapshot {
   return {
     enabled: true,
     online: true,
-    // A transcript-excluding level closes the lane, which is exactly the
-    // machine this disclosure describes.
     tierGate: TranscriptEgressGate.Denied,
     storeReady: true,
     computeTargetId: THIS_DEVICE,
@@ -105,9 +79,6 @@ function installDesktopApi(): void {
         getTools: vi.fn(),
         getWorkflowData: vi.fn(),
       },
-      // The shell reads the cloud in this configuration (authenticated, online,
-      // a metadata level that still permits session metadata), so the detail
-      // arrives over the cloud transport, not the IPC stub.
       cloudApiFetch: vi.fn(() =>
         Promise.resolve({
           kind: "response" as const,
@@ -128,7 +99,6 @@ function installDesktopApi(): void {
         })
       ),
       getRuntimeStatus: vi.fn(() => new Promise(() => undefined)),
-      // The device's own answer: a level that keeps transcripts local.
       getSyncConsentRecord: vi.fn(() =>
         Promise.resolve({
           tier: "metadata",
@@ -144,16 +114,9 @@ function installDesktopApi(): void {
 function renderDesktopShell() {
   return render(
     <DesktopAppCoreProvider>
-      {/*
-       * INSIDE the app-core provider on purpose: that provider mounts its own
-       * all-off static adapter for the slice above `App`, and in production
-       * `DesktopFeatureFlagProvider` mounts inside it for every view. Wrapping
-       * from outside would be silently overridden and this suite would assert
-       * the flag-off path under a flag-on name.
-       */}
       <FeatureFlagAdapterProvider
         adapter={createStaticFeatureFlagAdapter({
-          enabledFlags: [SESSION_TRANSCRIPT_NEVER_EXPECTED_FLAG_KEY],
+          enabledFlags: [],
         })}
       >
         <NavigationProvider
@@ -195,9 +158,6 @@ describe("SessionDetailView — never-expected transcript wiring (ISS-7516)", ()
   }, 20_000);
 
   it("renders the not-yet-arrived state for a session recorded elsewhere", async () => {
-    // Same shell, same flag, same missing transcript — only the machine the
-    // session came from differs. This is what proves the shell forwards a
-    // COMPUTED verdict for THIS session rather than a constant.
     Object.assign(window.desktopApi as object, {
       getTranscriptSyncStatus: vi.fn(() =>
         Promise.resolve({ ...statusSnapshot(), computeTargetId: OTHER_DEVICE })

@@ -1,30 +1,6 @@
--- FEA-2854 — enumerate duplicate branch-identity groups (READ-ONLY).
---
--- Context: migration 20260709210000_branch_identity_d2_key_and_push_state
--- fails loud when the new D2 key (organization_id, repository_full_name,
--- branch_name) collapses branch_detail rows the old (repository_id, branch_name)
--- key kept distinct. This query reproduces the migration's grouping EXACTLY and
--- reports, per row, the COMPLETE dependent footprint so an operator can tell an
--- empty re-install shadow (safe auto-delete) from a row carrying real history
--- (author-guided merge).
---
--- "Complete" matters: an artifact has many ON DELETE CASCADE children beyond the
--- branch tables (favorites, tags, comment threads, ratings, evaluations, file
--- attachments, …). A blind delete would silently take those too. So dep_total is
--- computed by walking pg_constraint for EVERY FK that points at artifacts(id),
--- plus the branch grandchildren that key on branch_detail(artifact_id).
--- artifact_links is EXCLUDED (every row has a structural parent link; the merge
--- script repoints it to the survivor, it is not lost).
---
--- Safe to run against prod: SELECT-only. Run this FIRST.
---   psql "$PROD_DATABASE_URL" -f fea-2854-enumerate-branch-dups.sql
 
 \set ON_ERROR_STOP on
 
--- Complete dependent count for an artifact id: every FK that references
--- artifacts(id) (any on-delete action, single-column), EXCEPT artifact_links
--- (repointed) and branch_detail's own id (the row itself), PLUS the branch
--- grandchildren keyed on branch_detail(artifact_id).
 CREATE OR REPLACE FUNCTION pg_temp.fea2854_dep_count(aid uuid) RETURNS bigint AS $fn$
 DECLARE r record; total bigint := 0; c bigint;
 BEGIN
@@ -48,9 +24,6 @@ BEGIN
   RETURN total;
 END $fn$ LANGUAGE plpgsql;
 
--- Sanity: branch rows with NULL repository_id are invisible to the D2 grouping
--- (which joins the installation repo). Pre-Phase-0 this must be 0; surfaced so
--- the operator knows the enumeration is complete.
 SELECT count(*) AS branch_rows_with_null_repository_id
 FROM branch_detail WHERE repository_id IS NULL;
 
@@ -63,7 +36,6 @@ WITH keyed AS (
     bd.repository_id,
     a.created_at,
     (bd.deleted_at IS NOT NULL)                                      AS soft_deleted,
-    -- human-readable branch payload breakdown
     (SELECT count(*) FROM branch_status_checks x WHERE x.branch_artifact_id = bd.artifact_id) AS status_checks,
     (SELECT count(*) FROM branch_file_changes  x WHERE x.branch_artifact_id = bd.artifact_id) AS file_changes,
     (SELECT count(*) FROM pull_request_detail  x WHERE x.branch_artifact_id = bd.artifact_id) AS pr_details,
@@ -84,8 +56,6 @@ SELECT k.repo_full_name, k.branch_name, k.artifact_id, k.repository_id, k.create
 FROM keyed k JOIN dups d USING (org_id, repo_full_name, branch_name)
 ORDER BY k.repo_full_name, k.branch_name, k.created_at, k.artifact_id;
 
--- Classification: a loser is a safe auto-delete only when dep_total_complete = 0
--- (a pure empty shadow — only its branch_detail row + repointable links).
 WITH keyed AS (
   SELECT bd.artifact_id,
     a.organization_id AS org_id,

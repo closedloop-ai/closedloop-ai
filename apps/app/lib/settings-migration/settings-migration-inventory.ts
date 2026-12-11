@@ -1,31 +1,3 @@
-/**
- * @file settings-migration-inventory.ts
- * @description ISS-8380 — the OPEN half of the Settings legacy-to-v2 migration
- * matrix: the routes, endpoints, commands, role checks, and data fields the
- * legacy Settings surface owns, each with the v2 owner that inherits it. The
- * closed tab↔panel ownership maps are the sibling
- * `./settings-migration-matrix.ts`.
- *
- * An INVENTORY, not a closed set: nothing mechanical proves the list is
- * complete, and that is stated rather than implied. Two things about it ARE
- * mechanical, and are asserted in `__tests__/settings-migration-inventory.test.ts`
- * against the tree rather than against this file:
- *
- *   1. every `legacyOwner` resolves to a real file, and
- *   2. every endpoint row's {@link SettingsMigrationEntry.methods} equals the
- *      HTTP methods that route file actually exports.
- *
- * The second is why each endpoint row names ONE route file: the grouped rows
- * this replaced ("GET /settings/api-keys, /settings/api-keys/org, …") read as
- * fact and were wrong in four places — `/organizations/{id}` takes `PUT` and
- * never `PATCH`, `/settings/api-keys/{org,user}` have no `GET` at all,
- * `/api-keys/{id}` has no `GET`, and `/compute-targets/{id}/sharing` takes
- * `PATCH` and not `PUT`. A matrix a reader cannot check is a matrix that drifts.
- *
- * Sibling sub-routes that share a row's owner and compatibility class are named
- * in its `note`; those are prose and are NOT machine-checked.
- */
-
 import type { SettingsPanelId } from "@repo/api/src/types/settings-panel";
 import { SettingsPanelId as SettingsPanelIdValues } from "@repo/api/src/types/settings-panel";
 
@@ -40,7 +12,6 @@ export const SettingsMigrationSubject = {
 export type SettingsMigrationSubject =
   (typeof SettingsMigrationSubject)[keyof typeof SettingsMigrationSubject];
 
-/** The HTTP methods a Next route module may export. */
 export const SettingsMigrationHttpMethod = {
   Get: "GET",
   Post: "POST",
@@ -55,22 +26,9 @@ export type SettingsMigrationHttpMethod =
 export const SETTINGS_MIGRATION_HTTP_METHODS: readonly SettingsMigrationHttpMethod[] =
   Object.values(SettingsMigrationHttpMethod);
 
-/**
- * What this entry's contract does during the rollout and rollback window.
- *
- * None of the three permits a removal. `RetainedAlias` is the strongest claim
- * in the matrix and it still only means "kept until the removal gate is
- * satisfied and a human approves".
- */
 export const SettingsMigrationCompatibility = {
-  /** v2 consumes the identical identifier; nothing to alias. */
   Unchanged: "unchanged",
-  /**
-   * Legacy identifier retained for clients that cannot be upgraded in step —
-   * bookmarks, shipped Desktop builds, in-flight OAuth round trips.
-   */
   RetainedAlias: "retained-alias",
-  /** Introduced by v2, therefore optional on the wire for every older client. */
   V2Additive: "v2-additive",
 } as const;
 
@@ -79,35 +37,14 @@ export type SettingsMigrationCompatibility =
 
 export type SettingsMigrationEntry = {
   subject: SettingsMigrationSubject;
-  /** The legacy identifier: a path, an API route, an event name, a column. */
   legacy: string;
-  /** Repo-relative path of the module that owns it today. */
   legacyOwner: string;
-  /**
-   * The v2 panel that inherits it, or `null` when no panel owns it.
-   *
-   * `null` is load-bearing rather than cosmetic: a row with no v2 owner is a
-   * legacy surface whose subject matter would have nowhere to go, so it BLOCKS
-   * removal of whatever carries it. Fill this in only against a panel that
-   * actually implements the row — a plausible-looking owner that cannot render
-   * the subject is worse than an honest gap, because the gate then reads as
-   * satisfied. The unowned rows are enumerated in
-   * `docs/runbooks/settings-v2-legacy-removal-checklist.md`.
-   */
   v2Panel: SettingsPanelId | null;
   compatibility: SettingsMigrationCompatibility;
-  /**
-   * For an endpoint row: the HTTP methods `legacyOwner` exports, checked
-   * against the route module itself. Absent on every other subject.
-   */
   methods?: readonly SettingsMigrationHttpMethod[];
   note: string;
 };
 
-/**
- * The inventory. Every `legacyOwner` is a real path on `main` so a reader can
- * check a row rather than trust it.
- */
 export const SETTINGS_MIGRATION_INVENTORY: readonly SettingsMigrationEntry[] = [
   {
     subject: SettingsMigrationSubject.Route,
@@ -306,34 +243,6 @@ export const SETTINGS_MIGRATION_INVENTORY: readonly SettingsMigrationEntry[] = [
   },
   {
     subject: SettingsMigrationSubject.Endpoint,
-    legacy: "/compute-targets/{id}/sharing",
-    legacyOwner: "apps/api/app/compute-targets/[id]/sharing/route.ts",
-    v2Panel: null,
-    compatibility: SettingsMigrationCompatibility.Unchanged,
-    methods: [SettingsMigrationHttpMethod.Patch],
-    note: "Org sharing for one machine. Retired by ISS-12617: a 410 tombstone kept for older clients. PATCH, not PUT — a client that respells the verb gets a 405.",
-  },
-  {
-    subject: SettingsMigrationSubject.Endpoint,
-    legacy: "/compute-targets/{id}/commands",
-    legacyOwner: "apps/api/app/compute-targets/[id]/commands/route.ts",
-    v2Panel: null,
-    compatibility: SettingsMigrationCompatibility.Unchanged,
-    methods: [SettingsMigrationHttpMethod.Post],
-    note: "Backs the update-and-restart control.",
-  },
-  {
-    subject: SettingsMigrationSubject.Endpoint,
-    legacy: "/compute-targets/{id}/commands/{commandId}",
-    legacyOwner:
-      "apps/api/app/compute-targets/[id]/commands/[commandId]/route.ts",
-    v2Panel: null,
-    compatibility: SettingsMigrationCompatibility.Unchanged,
-    methods: [SettingsMigrationHttpMethod.Get],
-    note: "Poll one issued command to completion.",
-  },
-  {
-    subject: SettingsMigrationSubject.Endpoint,
     legacy: "/organizations/{id}",
     legacyOwner: "apps/api/app/organizations/[id]/route.ts",
     v2Panel: SettingsPanelIdValues.OrganizationGeneral,
@@ -487,14 +396,6 @@ export const SETTINGS_MIGRATION_INVENTORY: readonly SettingsMigrationEntry[] = [
     v2Panel: SettingsPanelIdValues.OtherLabs,
     compatibility: SettingsMigrationCompatibility.Unchanged,
     note: "Free-form org settings bag.",
-  },
-  {
-    subject: SettingsMigrationSubject.DataField,
-    legacy: "User.preferredComputeMode, User.preferredComputeTargetId",
-    legacyOwner: "packages/database/prisma/schema.prisma",
-    v2Panel: null,
-    compatibility: SettingsMigrationCompatibility.Unchanged,
-    note: "Per-user compute preference. Retired with Loops (PRD-795, ISS-12435): no surface reads or writes it.",
   },
   {
     subject: SettingsMigrationSubject.DataField,

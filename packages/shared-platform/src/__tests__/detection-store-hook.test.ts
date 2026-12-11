@@ -7,10 +7,6 @@ import {
 } from "../detection-store";
 import type { GatewayDetectionState } from "../types";
 
-// The package ships no React renderer, so the two hooks `useGatewayDetection`
-// calls are replaced with recorders: the store read returns the live client
-// snapshot, and the effect is captured so a test can inspect its dependency
-// list and run it by hand.
 const reactCalls = vi.hoisted(() => ({
   effects: [] as { run: () => unknown; deps: unknown[] | undefined }[],
   stores: [] as {
@@ -86,8 +82,6 @@ function runLastEffect(): unknown {
 }
 
 beforeEach(() => {
-  // The store only probes in a browser; an empty window is enough to get past
-  // that guard.
   vi.stubGlobal("window", {});
   resetGatewayDetectionForTests();
   reactCalls.effects.length = 0;
@@ -121,8 +115,6 @@ describe("useGatewayDetection", () => {
     expect(store?.getSnapshot).toBe(getGatewayDetectionSnapshot);
     const serverSnapshot = store?.getServerSnapshot();
     expect(serverSnapshot).toEqual({ ...DISABLED_STATE, loading: true });
-    // useSyncExternalStore requires a cached snapshot, so the server read must
-    // hand back the same object every time.
     expect(store?.getServerSnapshot()).toBe(serverSnapshot);
   });
 
@@ -156,8 +148,6 @@ describe("useGatewayDetection", () => {
     useGatewayDetection(true, { fastPoll: true });
 
     const cleanup = runLastEffect();
-    // The first probe runs synchronously; this settles the `.then(scheduleNext)`
-    // chain behind it so the next poll timer is armed before cleanup.
     await vi.advanceTimersByTimeAsync(0);
     expect(mockProbeGateway).toHaveBeenCalledTimes(1);
     expect(vi.getTimerCount()).toBe(1);

@@ -2,6 +2,7 @@ import { parseChannelAddress } from "@repo/realtime-contract/channels";
 import {
   type InternalPublishBody,
   internalPublishBodySchema,
+  REALTIME_INTERNAL_STS_AUDIENCE,
   RealtimeInternalPath,
   type RevokeTarget,
   revokeTargetSchema,
@@ -19,49 +20,40 @@ import {
   parseInternalServiceConfig,
 } from "./internal-call";
 
-/**
- * `url` is `REALTIME_INTERNAL_URL`, the service as `apps/api` reaches it;
- * `oidcAudience` is `REALTIME_INTERNAL_OIDC_AUDIENCE`, the audience of the
- * bearer (ISS-11966).
- */
 export type RealtimeInternalConfig = InternalServiceConfig;
 
-/**
- * Reads the caller's `REALTIME_INTERNAL_URL` and
- * `REALTIME_INTERNAL_OIDC_AUDIENCE`, which this package never reads from
- * `process.env` itself. An unusable URL, or no audience, returns undefined,
- * and a client built on that answers every call `not_configured` without a
- * request. An audience that is Vercel's default is dropped, never sent.
- */
 export function parseRealtimeInternalConfig(env: {
   internalUrl: string | undefined;
   oidcAudience: string | undefined;
+  stsRegion?: string | undefined;
 }): RealtimeInternalConfig | undefined {
-  return parseInternalServiceConfig(env);
+  return parseInternalServiceConfig({
+    internalUrl: env.internalUrl,
+    oidcAudience: env.oidcAudience,
+    ...(env.stsRegion === undefined
+      ? {}
+      : {
+          sts: {
+            audience: REALTIME_INTERNAL_STS_AUDIENCE,
+            region: env.stsRegion,
+          },
+        }),
+  });
 }
 
 export const RealtimeCallFailure = InternalCallFailure;
 export type RealtimeCallFailure = InternalCallFailure;
 
-/** Local rather than `@repo/api`'s `Result`, which this package does not depend on. */
 export type RealtimeCallResult =
   | { ok: true }
   | { ok: false; failure: RealtimeCallFailure; status?: number };
 
 export type RealtimeServerClient = {
-  /**
-   * Best effort, with no gap detection: a client that misses it is not
-   * resynced. For a domain write, `emitSignal` inside the transaction is the
-   * default; this is for a signal with no transaction to ride. `signal.data`
-   * is checked against the type `registry` declares for the channel's kind,
-   * as `emitSignal` checks it.
-   */
   publish(
     channel: string,
     signal: RealtimeSignal,
     registry?: SignalTypeRegistry
   ): Promise<RealtimeCallResult>;
-  /** Closes the target's channels on every instance with `forbidden`. */
   revoke(target: RevokeTarget): Promise<RealtimeCallResult>;
 };
 
@@ -71,13 +63,6 @@ export type RealtimeServerClientOptions = {
   timeoutMs?: number;
 };
 
-/**
- * PLN-2105 step 7: `publish` and `revoke` through the service's internal
- * endpoints. Neither ever throws into the caller's request; each resolves a
- * {@link RealtimeCallResult}. A failure logs
- * {@link REALTIME_INTERNAL_CALL_FAILED_EVENT}, and an unconfigured client logs
- * {@link REALTIME_INTERNAL_NOT_CONFIGURED_EVENT} once.
- */
 export function createRealtimeServerClient(
   options: RealtimeServerClientOptions
 ): RealtimeServerClient {
@@ -163,10 +148,8 @@ function publishBody(
 
 const HTTP_ACCEPTED = 202;
 
-/** Short enough that a caller awaiting it inside a request is not held up by a stalled service. */
 export const REALTIME_INTERNAL_CALL_TIMEOUT_MS = 2000;
 
-/** Every failed publish or revoke; ISS-11210's "internal publish failures seen from apps/api" monitor targets it. */
 export const REALTIME_INTERNAL_CALL_FAILED_EVENT =
   "realtime.internal_call_failed";
 export const REALTIME_INTERNAL_NOT_CONFIGURED_EVENT =

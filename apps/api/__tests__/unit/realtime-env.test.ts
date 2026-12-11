@@ -1,11 +1,5 @@
 // @vitest-environment node
 
-/**
- * ISS-11210 requirement 10: the realtime keys in apps/api's env schema, driven
- * through the real schema with SKIP_ENV_VALIDATION cleared (under it
- * `createEnv` validates nothing).
- */
-
 import { generateKeyPairSync } from "node:crypto";
 import {
   afterEach,
@@ -24,6 +18,7 @@ const KMS_KEY_ID_KEY = "REALTIME_TOKEN_KMS_KEY_ID";
 const SIGNER_ROLE_ARN_KEY = "REALTIME_TOKEN_SIGNER_ROLE_ARN";
 const LOCAL_KEY_KEY = "REALTIME_TOKEN_LOCAL_PRIVATE_KEY";
 const DOC_SYNC_CALLBACK_ROLE_ARN_KEY = "DOC_SYNC_CALLBACK_ROLE_ARN";
+const DOC_SYNC_LOCAL_KEY_KEY = "DOC_SYNC_INTERNAL_LOCAL_PRIVATE_KEY";
 const VERCEL_ENV_KEY = "VERCEL_ENV";
 const ECS_METADATA_URI_KEY = "ECS_CONTAINER_METADATA_URI_V4";
 const SKIP_KEY = "SKIP_ENV_VALIDATION";
@@ -35,6 +30,7 @@ const MANAGED_KEYS = [
   SIGNER_ROLE_ARN_KEY,
   LOCAL_KEY_KEY,
   DOC_SYNC_CALLBACK_ROLE_ARN_KEY,
+  DOC_SYNC_LOCAL_KEY_KEY,
   VERCEL_ENV_KEY,
   ECS_METADATA_URI_KEY,
   SKIP_KEY,
@@ -50,8 +46,6 @@ const KMS_KEY_ID = "0b2c4d6e-1f3a-4b5c-8d7e-9f0a1b2c3d4e";
 const KMS_KEY_ARN = `arn:aws:kms:eu-west-1:123456789012:key/${KMS_KEY_ID}`;
 const SIGNER_ROLE_ARN =
   "arn:aws:iam::123456789012:role/example-stage-realtime-token-signer";
-// The runtimes that refuse the local key. ECS sets no VERCEL_ENV; it injects
-// the metadata URI into every container.
 const DEPLOYED_RUNTIMES = [
   ["on Vercel production", { [VERCEL_ENV_KEY]: "production" }],
   [
@@ -61,8 +55,6 @@ const DEPLOYED_RUNTIMES = [
 ] as const;
 
 let originalValues: ReadonlyMap<string, string | undefined>;
-// t3-env prints the per-key issues, then throws a generic error; the printed
-// issues are the only place that names the key.
 let consoleError: MockInstance;
 
 beforeEach(() => {
@@ -70,9 +62,7 @@ beforeEach(() => {
   for (const key of MANAGED_KEYS) {
     Reflect.deleteProperty(process.env, key);
   }
-  consoleError = vi.spyOn(console, "error").mockImplementation(() => {
-    // the expected validation report
-  });
+  consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
 });
 
 afterEach(() => {
@@ -298,6 +288,44 @@ describe("REALTIME_TOKEN_LOCAL_PRIVATE_KEY (ISS-11966)", () => {
     await expect(
       loadEnv({ [LOCAL_KEY_KEY]: "-----BEGIN PRIVATE KEY-----" })
     ).rejects.toThrow(INVALID_ENVIRONMENT_VARIABLES);
+  });
+});
+
+describe("DOC_SYNC_INTERNAL_LOCAL_PRIVATE_KEY (PLN-2296 D1, ISS-11966 ruling)", () => {
+  it("reads the key into its kid and RSA private key off Vercel and off ECS, as in test stacks", async () => {
+    const env = await loadEnv({
+      [DOC_SYNC_LOCAL_KEY_KEY]: JSON.stringify(LOCAL_JWK),
+    });
+
+    expect(env.DOC_SYNC_INTERNAL_LOCAL_PRIVATE_KEY?.kid).toBe(LOCAL_KID);
+    expect(env.DOC_SYNC_INTERNAL_LOCAL_PRIVATE_KEY?.privateKey.type).toBe(
+      "private"
+    );
+  });
+
+  it.each(DEPLOYED_RUNTIMES)(
+    "refuses the key %s, naming it",
+    async (_label, runtime) => {
+      await expect(
+        loadEnv({
+          [DOC_SYNC_LOCAL_KEY_KEY]: JSON.stringify(LOCAL_JWK),
+          ...runtime,
+        })
+      ).rejects.toThrow(INVALID_ENVIRONMENT_VARIABLES);
+      expect(reportedIssueKeys()).toEqual([DOC_SYNC_LOCAL_KEY_KEY]);
+    }
+  );
+
+  it("refuses the public half, naming the key", async () => {
+    await expect(
+      loadEnv({
+        [DOC_SYNC_LOCAL_KEY_KEY]: JSON.stringify({
+          ...LOCAL_RSA.publicKey.export({ format: "jwk" }),
+          kid: LOCAL_KID,
+        }),
+      })
+    ).rejects.toThrow(INVALID_ENVIRONMENT_VARIABLES);
+    expect(reportedIssueKeys()).toEqual([DOC_SYNC_LOCAL_KEY_KEY]);
   });
 });
 

@@ -41,26 +41,9 @@ export async function seedIntegrationEntities(
 
   seedLog("Seeding integration entities (GitHub)…");
 
-  // GitHubInstallation and GitHubInstallationRepository are owned exclusively
-  // by seedCoreEntities (because BranchDetail's FK chain requires them to
-  // exist before any branch artifact). Their IDs flow in via `coreResult` —
-  // this module no longer recomputes the deterministicUuid keys or holds a
-  // parallel `create` block that could drift. Per PR review comment #8.
-
-  // External-ID placeholders. Every column with a global UNIQUE constraint
-  // (PullRequestDetail.githubId, GitHubPRReview.githubReviewId,
-  // LinearIssue.linearId, LinearSubtask.linearId) must include
-  // `organizationId` so seeding a second organization into the same database
-  // doesn't collide with the first. Per PR review comment #10.
   const githubUserPlaceholder = `seed-gh-user-${organizationId}`;
   const githubPrPlaceholder = `seed-gh-pr-${organizationId}-1`;
   const githubReviewPlaceholder = `seed-gh-review-${organizationId}-1`;
-
-  // ---------------------------------------------------------------------------
-  // GitHubUserConnection — one per org/user, scoped to the seed user.
-  // githubUserId uses a syntactically valid numeric-string placeholder. The
-  // row is token-less: the GitHub credential lives in Clerk (PLN-1742).
-  // ---------------------------------------------------------------------------
 
   const userConnectionId = deterministicUuid(
     `github-user-connection:${organizationId}:${userId}`
@@ -98,11 +81,6 @@ export async function seedIntegrationEntities(
     counts,
   });
 
-  // ---------------------------------------------------------------------------
-  // PullRequestDetail — linked to the seeded BRANCH artifact.
-  // githubId uses a syntactically valid numeric-string placeholder.
-  // ---------------------------------------------------------------------------
-
   const pullRequestDetailId = deterministicUuid(
     `pull-request-detail:${organizationId}:seed-pr-1`
   );
@@ -136,11 +114,6 @@ export async function seedIntegrationEntities(
     counts,
   });
 
-  // ---------------------------------------------------------------------------
-  // GitHubPRReview — one review on the seeded PR.
-  // githubReviewId uses a syntactically valid numeric-string placeholder.
-  // ---------------------------------------------------------------------------
-
   const prReviewId = deterministicUuid(
     `github-pr-review:${organizationId}:seed-review-1`
   );
@@ -170,12 +143,6 @@ export async function seedIntegrationEntities(
     counts,
   });
 
-  // NOTE: the legacy inline PR-review-comment model and its state enum were
-  // removed from the schema by main commit `7ba6cf2dc Remove legacy PR review
-  // comment table`. Inline review comments are now persisted via the unified
-  // comment projections (CommentThread/Comment, source=GITHUB) seeded in
-  // customization.ts — no separate seed step needed here.
-
   logUpsertSummary(counts);
 
   await seedSlackEntities(prisma, context);
@@ -201,11 +168,6 @@ async function seedSlackEntities(
   const counts = createUpsertCounts();
 
   seedLog("Seeding Slack integration entities…");
-
-  // ---------------------------------------------------------------------------
-  // SlackIntegration — one per organization, scoped by the unique organizationId.
-  // accessToken, botUserId, teamId, and teamName use placeholder values (not real secrets).
-  // ---------------------------------------------------------------------------
 
   const slackIntegrationId = deterministicUuid(
     `slack-integration:${organizationId}:seed`

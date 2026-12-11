@@ -101,8 +101,6 @@ describe("useDashboardPins", () => {
   });
 
   it("drops only the corrupt tile position from a stored v7 layout", () => {
-    // ISS-8738: one h:0 entry used to fail the whole envelope and reset the
-    // dashboard to defaults. Only that tile's saved position may go.
     localStorage.setItem(
       KEY,
       JSON.stringify({
@@ -144,8 +142,6 @@ describe("useDashboardPins", () => {
 
     const { result } = renderHook(() => useDashboardPins("org-a"));
 
-    // Surviving tiles sit at varying x, so the single-column-stack reset does
-    // not fire and the customized multi-column layout carries forward.
     expect(result.current.tiles).toEqual([
       "kpi:input-tokens",
       "kpi:output-tokens",
@@ -161,8 +157,6 @@ describe("useDashboardPins", () => {
   });
 
   it("classifies a v6 single-column stack on the raw layout, not the sanitized one", () => {
-    // The only non-zero-x entry is the corrupt one. Dropping it first would
-    // leave two x:0 entries, read as the pre-fix stack, and reset the layout.
     localStorage.setItem(
       KEY,
       JSON.stringify({
@@ -186,9 +180,6 @@ describe("useDashboardPins", () => {
   });
 
   it("resets a v6 single-column stack whose third entry is unreadable", () => {
-    // marisolashgrove (#6698): an entry no column can be read from used to veto
-    // the whole classification, so one junk entry beside two x:0 tiles carried
-    // the pre-fix stack forward instead of resetting it.
     localStorage.setItem(
       KEY,
       JSON.stringify({
@@ -330,7 +321,6 @@ describe("useDashboardPins", () => {
       JSON.stringify({
         version: 6,
         tiles: ["kpi:input-tokens", "kpi:output-tokens", "chart:prTrend"],
-        // Pre-fix corruption: every tile rewritten to a full-width stack at x:0.
         layout: {
           "kpi:input-tokens": { x: 0, y: 0, w: 12, h: 2 },
           "kpi:output-tokens": { x: 0, y: 2, w: 12, h: 2 },
@@ -390,9 +380,6 @@ describe("useDashboardPins", () => {
     );
 
     const { result } = renderHook(() => useDashboardPins("org-a"));
-    // Tiles sit at varying x — not the corrupted single-column stack — so the
-    // customized arrangement must survive the v6 -> v7 upgrade while retired
-    // sessions-by-status tile state is removed.
     expect(result.current.layout).toEqual(cleanLayout);
     expect(result.current.tiles).toEqual([
       "kpi:input-tokens",
@@ -477,9 +464,7 @@ describe("useDashboardPins", () => {
 
       act(() => result.current.togglePin("kpi:sessions"));
 
-      // The edit is reflected in the live (shared) view...
       expect(result.current.isPinned("kpi:sessions")).toBe(true);
-      // ...but localStorage still holds the recipient's own dashboard.
       expect(localStorage.getItem(KEY)).toBe(storedValue);
     });
 
@@ -507,13 +492,9 @@ describe("useDashboardPins", () => {
         { initialProps: { override: OVERRIDE } }
       );
 
-      // Edit while previewing dashboard A.
       act(() => result.current.togglePin("kpi:sessions"));
       expect(result.current.isPinned("kpi:sessions")).toBe(true);
 
-      // Switching to a different shared dashboard (e.g. ?dash=A -> ?dash=B) must
-      // drop A's ephemeral edits and render B's snapshot verbatim, not A's edits
-      // painted over B.
       rerender({ override: overrideB });
 
       expect(result.current.tiles).toEqual(overrideB.tiles);

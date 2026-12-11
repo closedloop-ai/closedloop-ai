@@ -1,20 +1,3 @@
-/**
- * ISS-9532 — the WEB half of the Sessions state matrix.
- *
- * The cases (unknown status, partial enrichment, finished-and-old, permission,
- * narrow, page two, Tags flag on/off) live once in
- * `@repo/app/agents/components/sessions/__tests__/sessions-state-matrix-contract`;
- * the Desktop half runs the identical cases over the identical fixtures. This
- * file owns only the web adapter: `SessionsListV2Host`, its providers and the
- * controlled view the page would persist.
- *
- * OFFLINE is a Desktop-only capability. The web host has no connectivity-driven
- * source swap, so the last case below records the gap by asserting the write
- * affordances (star and tags editor) stay offered while the browser reports itself offline. The day
- * the web host grows an offline mode, that case reddens instead of the gap
- * going unrecorded.
- */
-
 import {
   editTagsName,
   favoriteControlName,
@@ -73,7 +56,7 @@ function mountMatrixFixture(fixture: StateMatrixFixture) {
     dateRange: DEFAULT_DATE_RANGE,
     facets: DEFAULT_SESSION_FACET_FILTERS,
     groupBy: SessionGroupBy.None,
-    page: fixture.pageIndex ?? 0,
+    page: 0,
     scopeUserId: null,
     search: "",
     secondarySorts: [],
@@ -95,9 +78,9 @@ function mountMatrixFixture(fixture: StateMatrixFixture) {
       listReadState={SessionsListReadState.Settled}
       onHostViewChange={vi.fn()}
       onResetView={vi.fn()}
-      pageSize={fixture.pageSize ?? DEFAULT_PAGE_SIZE}
+      pageSize={DEFAULT_PAGE_SIZE}
       summaryIsLoading={false}
-      total={fixture.total ?? fixture.items.length}
+      total={fixture.items.length}
       usage={undefined}
     />,
     { wrapper }

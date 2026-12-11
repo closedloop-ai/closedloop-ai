@@ -15,7 +15,6 @@ describe("agentComponentInvocationFindingsFields", () => {
       agentComponentInvocationFindingsFields({
         funnel: { findingsEmitted: 6, findingsInvalidated: 2 },
       })
-      // Literal, not the constant: a renamed wire value must redden here.
     ).toEqual({
       findingsState: "measured",
       findingsEmitted: 6,
@@ -40,8 +39,6 @@ describe("agentComponentInvocationFindingsFields", () => {
     expect(notMeasured).toEqual({});
     expect(notApplicable).toEqual({ findingsState: "not_applicable" });
 
-    // The three are pairwise different ON THE WIRE, which is the contract a
-    // consumer depends on — not merely different in this process.
     const wire = [measuredZero, notMeasured, notApplicable].map((fields) =>
       JSON.stringify(fields)
     );
@@ -84,9 +81,6 @@ describe("agentComponentInvocationFindingsFields", () => {
     expect(Object.keys(fields).sort()).toEqual(
       ["findingsEmitted", "findingsInvalidated", "findingsState"].sort()
     );
-    // ISS-11325 added `findingsDisposition` to the projection's key set. It is
-    // absent from the FIELDS above because this source declares no disposition,
-    // which is the point: the key is emitted only when something recorded one.
     expect([...AGENT_COMPONENT_INVOCATION_FINDINGS_READ_KEYS].sort()).toEqual(
       [
         "findingsDisposition",
@@ -98,7 +92,6 @@ describe("agentComponentInvocationFindingsFields", () => {
   });
 
   it("publishes a recorded disposition beside the counts and on a withheld row, and refuses one the counts refute", () => {
-    // Measured, with the statement that the counts are this run's own.
     expect(
       agentComponentInvocationFindingsFields({
         funnel: { findingsEmitted: 6, findingsInvalidated: 2 },
@@ -106,7 +99,6 @@ describe("agentComponentInvocationFindingsFields", () => {
       }).findingsDisposition
     ).toBe("carried-forward");
 
-    // THE ROW THE COLUMN EXISTS FOR: no counts, and a reason for that.
     const withheld = agentComponentInvocationFindingsFields({
       funnel: null,
       disposition: "withheld-byte-gated",
@@ -115,9 +107,6 @@ describe("agentComponentInvocationFindingsFields", () => {
     expect(Object.hasOwn(withheld, "findingsEmitted")).toBe(false);
     expect(Object.hasOwn(withheld, "findingsState")).toBe(false);
 
-    // A withheld label beside real counts is refused rather than published: the
-    // counts are evidence and the label is a claim they refute. Omission reads
-    // `unrecorded`, which is a different fact from either.
     expect(
       Object.hasOwn(
         agentComponentInvocationFindingsFields({
@@ -128,7 +117,6 @@ describe("agentComponentInvocationFindingsFields", () => {
       )
     ).toBe(false);
 
-    // And so is `unrecorded` itself, plus a member this build cannot place.
     for (const cell of ["unrecorded", "withheld-from-a-newer-build", null]) {
       expect(
         Object.hasOwn(
@@ -156,9 +144,6 @@ describe("readAgentComponentInvocationFindings", () => {
       findingsEmitted: 6,
       findingsInvalidated: 2,
       findingsConfirmed: 4,
-      // ISS-10739: every Measured reading carries how the count was obtained.
-      // The wire row has no label, which reads `Unresolved` — a distinct fact
-      // from either real source, not a default onto the stronger one.
       findingsProvenance: AgentComponentFindingsProvenance.Unresolved,
     });
   });
@@ -216,9 +201,6 @@ describe("readAgentComponentInvocationFindings", () => {
   });
 
   it("keeps a skewed peer's real counts over its contradictory declaration", () => {
-    // The producer here never emits this pair together; a version-skewed one
-    // can, and dropping the counts would remove a reporting invocation from
-    // both the numerator and the population of every rate built on this fold.
     expect(
       readAgentComponentInvocationFindings({
         findingsState: AgentComponentFindingsFunnelState.NotApplicable,
@@ -230,12 +212,8 @@ describe("readAgentComponentInvocationFindings", () => {
       findingsEmitted: 4,
       findingsInvalidated: 1,
       findingsConfirmed: 3,
-      // ISS-10739 made the label mandatory on every Measured reading. The wire
-      // row carries no label, so a skewed peer's counts are kept AND honestly
-      // labelled `Unresolved` — never promoted to a route nobody recorded.
       findingsProvenance: AgentComponentFindingsProvenance.Unresolved,
     });
-    // An INADMISSIBLE pair is not a measurement, so the declaration stands.
     expect(
       readAgentComponentInvocationFindings({
         findingsState: AgentComponentFindingsFunnelState.NotApplicable,

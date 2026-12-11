@@ -11,25 +11,16 @@ import {
   parseExportedScenarioCounts,
 } from "../collector-verification/tail-sampling-metrics";
 
-// ISS-10129: the file exporter's JSONL and the collector's Prometheus text are
-// both parse boundaries, so malformed shapes ARE reachable at runtime and each
-// skip path is pinned here. The sibling collector-verification.unit.test.ts
-// covers the well-formed contract and is already past the file-size smell.
-
 const names = CollectorTailSamplingPolicy.policyNames;
 
 const METRIC = "otelcol_processor_tail_sampling_count_traces_sampled";
 
-/** A keep leg whose counts could not be read scores 0/N against both sources. */
 const KEEP_LEG_BOTH_MISSING =
   /^expected 100% retention via keep-error-status: file 0\/3 \(MISMATCH\), decision sampled=true 0\/3 \(MISMATCH\)$/;
-/** A baseline leg that sent nothing renders a 0.0% fraction, not NaN. */
 const BASELINE_ZERO_SENT =
   /^expected a strict sampled subset \(target 10%\): file 0\/0 \(0\.0%, OUT OF BAND\), decision sampled=true 0\/50 \(OUT OF BAND\)$/;
-/** A retained count with nothing sent is out of band on the sent guard alone. */
 const BASELINE_RETAINED_WITHOUT_SENT =
   /^expected a strict sampled subset \(target 10%\): file 1\/0 \(0\.0%, OUT OF BAND\), decision sampled=true 5\/50 \(ok\)$/;
-/** The cutoff is a strict `<`, so retaining exactly half fails on the file arm alone. */
 const BASELINE_EXACTLY_HALF =
   /^expected a strict sampled subset \(target 10%\): file 50\/100 \(50\.0%, OUT OF BAND\), decision sampled=true 11\/109 \(ok\)$/;
 
@@ -57,7 +48,6 @@ describe("decision metrics parser boundaries", () => {
   });
 
   it("skips a decision line whose value is not a finite number", () => {
-    // `e` alone satisfies the metric regex's value class but is NaN.
     const text = [
       `${METRIC}{policy="baseline",sampled="true"} e`,
       `${METRIC}{policy="baseline",sampled="true"} 4`,
@@ -69,8 +59,6 @@ describe("decision metrics parser boundaries", () => {
   });
 
   it("rounds a fractional value and adds a negative one as-is", () => {
-    // Pins current behavior; looks odd because the only value guard is
-    // Number.isFinite, so `0.6` scores a decision and `-1` subtracts one.
     const text = [
       `${METRIC}{policy="baseline",sampled="true"} 0.6`,
       `${METRIC}{policy="baseline",sampled="false"} -1`,
@@ -82,8 +70,6 @@ describe("decision metrics parser boundaries", () => {
   });
 
   it("records a policy at zero when its sampled label is neither true nor false", () => {
-    // Pins current behavior; looks odd because a third label value leaves the
-    // policy present but counted at zero instead of being skipped.
     const metrics = parseDecisionMetrics(
       `${METRIC}{policy="baseline",sampled="maybe"} 9`
     );
@@ -150,8 +136,6 @@ describe("exported scenario counter boundaries", () => {
   });
 
   it("counts a scenario string the manifest never names under that string", () => {
-    // Pins current behavior; looks odd because `scenarioOf` only checks for a
-    // string, so an unknown scenario escapes the parse as a map key.
     const content = exportLine({
       traceId: "aa",
       name: "x",

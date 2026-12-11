@@ -13,7 +13,6 @@ import {
 } from "./instance-harness";
 import { integrationListener, integrationRedisUrl } from "./integration-env";
 
-/** The header and value apps/api sent before ISS-11966 retired the shared secret. */
 const RETIRED_SECRET_HEADER = {
   "x-realtime-service-secret": "current-internal-secret",
 };

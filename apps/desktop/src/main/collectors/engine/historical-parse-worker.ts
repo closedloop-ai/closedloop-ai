@@ -1,3 +1,4 @@
+import "../../utility-process/install-node-parent-port.js";
 import { handleHistoricalParseRequest } from "./historical-parse-source.js";
 import {
   createHistoricalParseWorkerFailedResponse,
@@ -18,10 +19,7 @@ process.parentPort.on("message", (messageEvent) => {
           workerErrorMessage(error)
         )
       );
-    } catch {
-      // The IPC channel is already unavailable; the main process timeout is the
-      // only remaining signal path.
-    }
+    } catch {}
   });
 });
 

@@ -5,14 +5,12 @@
 
 import {
   type Artifact,
-  type ArtifactEvaluation,
   ArtifactType,
   type Comment,
   CommentBodyFormat,
   type CustomField,
   CustomFieldType,
   DocumentStatus,
-  EvaluationReportType,
   type GitHubInstallation,
   GitHubInstallationStatus,
   type LinearIntegration,
@@ -182,17 +180,5 @@ export function customFieldRow(
     isSortable: false,
     createdAt: ROW_TIMESTAMP,
     updatedAt: ROW_TIMESTAMP,
-  };
-}
-
-export function artifactEvaluationRow(
-  fields: Pick<ArtifactEvaluation, "id" | "reportId">
-): ArtifactEvaluation {
-  return {
-    ...fields,
-    organizationId: BASELINE_ORG_ID,
-    artifactId: "artifact-1",
-    reportType: EvaluationReportType.PLAN,
-    createdAt: ROW_TIMESTAMP,
   };
 }

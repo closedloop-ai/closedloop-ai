@@ -5,8 +5,14 @@ import { OnboardingPhase } from "@repo/api/src/types/onboarding-phase";
 import { Button } from "@repo/design-system/components/ui/button";
 import { DialogDescription } from "@repo/design-system/components/ui/dialog";
 import type { ComponentProps, ReactNode } from "react";
+import { useFeatureFlagEnabledOptional } from "../../shared/feature-flags/use-feature-flag-enabled";
+import { GROK_SESSION_COLLECTION_FEATURE_FLAG_KEY } from "../../shared/lib/feature-flags";
 import { useOnboardingCtaAnalytics } from "../hooks/use-onboarding-analytics";
-import { formatAnalyzedSessionSources } from "../lib/analyzed-session-sources";
+import {
+  ANALYZED_SESSION_SOURCES,
+  ANALYZED_SESSION_SOURCES_WITHOUT_GROK,
+  formatAnalyzedSessionSources,
+} from "../lib/analyzed-session-sources";
 import {
   GUIDED_ONBOARDING_STEP_BODY_CLASS,
   GUIDED_ONBOARDING_STEP_SCROLL_CLASS,
@@ -17,6 +23,11 @@ import type { GuidedOnboardingPhaseSource } from "./guided-onboarding-types";
 import {
   DESKTOP_WELCOME_CTA_LABEL,
   WEB_WELCOME_CTA_LABEL,
+  WELCOME_PRIVACY_LABEL,
+  WELCOME_PRIVACY_POLICY_LINK_LABEL,
+  WELCOME_WHAT_WE_DO_LABEL,
+  welcomePrivacyCopy,
+  welcomeWhatWeDoCopy,
 } from "./guided-onboarding-welcome-copy";
 
 export function GuidedOnboardingWelcomeStep({
@@ -33,7 +44,11 @@ export function GuidedOnboardingWelcomeStep({
   privacyHref: string;
 }) {
   const { captureCtaClick } = useOnboardingCtaAnalytics();
-  const analyzedSources = formatAnalyzedSessionSources();
+  const analyzedSources = formatAnalyzedSessionSources(
+    useFeatureFlagEnabledOptional(GROK_SESSION_COLLECTION_FEATURE_FLAG_KEY)
+      ? ANALYZED_SESSION_SOURCES
+      : ANALYZED_SESSION_SOURCES_WITHOUT_GROK
+  );
   return (
     <div className={GUIDED_ONBOARDING_STEP_BODY_CLASS}>
       <div className={GUIDED_ONBOARDING_STEP_SCROLL_CLASS}>
@@ -51,21 +66,15 @@ export function GuidedOnboardingWelcomeStep({
           <DialogDescription className="mt-4 min-h-14 w-full text-base leading-7">
             <span className="block">
               <strong className="font-semibold text-foreground">
-                What we do:
+                {WELCOME_WHAT_WE_DO_LABEL}
               </strong>{" "}
-              Closedloop analyzes your {analyzedSources} sessions to show how
-              agents are helping you build. Create a team account to share the
-              agents, skills, and commands that work for you and learn from your
-              teammates.
+              {welcomeWhatWeDoCopy(analyzedSources)}
             </span>
             <span className="relative mt-4 block">
               <strong className="font-semibold text-foreground">
-                Privacy:
+                {WELCOME_PRIVACY_LABEL}
               </strong>{" "}
-              Only your {analyzedSources} sessions are analyzed. Closedloop can
-              not see or analyze Chat conversations from ChatGPT or Claude. Your
-              session logs and private data never leave your machine unless you
-              choose to share them.{" "}
+              {welcomePrivacyCopy(analyzedSources)}{" "}
               <a
                 className="text-muted-foreground underline decoration-muted-foreground/40 underline-offset-4 transition-colors hover:text-foreground hover:decoration-foreground/60"
                 href={privacyHref}
@@ -78,7 +87,7 @@ export function GuidedOnboardingWelcomeStep({
                 rel="noreferrer"
                 target="_blank"
               >
-                Full Privacy Policy
+                {WELCOME_PRIVACY_POLICY_LINK_LABEL}
               </a>
             </span>
           </DialogDescription>

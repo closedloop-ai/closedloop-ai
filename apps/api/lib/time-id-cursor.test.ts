@@ -1,10 +1,3 @@
-/**
- * The shared `(timestamp, id)` keyset codec. A cursor is a token the server
- * minted and a client replayed, so every case here is about what happens when
- * what comes back is NOT that token: the decode is the boundary where a bad
- * value becomes `null` instead of a query predicate.
- */
-
 import { describe, expect, it } from "vitest";
 import { decodeTimeIdCursor, encodeTimeIdCursor } from "./time-id-cursor";
 
@@ -24,8 +17,6 @@ describe("time-id cursor", () => {
   });
 
   it("keeps an id containing the separator whole", () => {
-    // The id is everything after the FIRST colon: a source-qualified feed id
-    // (`version:abc`) must not be truncated at its own separator.
     const qualified = "version:abc:def";
 
     expect(decodeTimeIdCursor(encodeTimeIdCursor(MS, qualified))?.id).toBe(
@@ -48,13 +39,10 @@ describe("time-id cursor", () => {
   });
 
   it("refuses a blank timestamp instead of reading it as the epoch", () => {
-    // `Number("")` is 0, which is a real instant. A token that names no time
-    // must not decode to one.
     expect(decodeTimeIdCursor(tokenFor(`:${ID}`))).toBeNull();
   });
 
   it("refuses a timestamp that is not written as an integer", () => {
-    // `Number` accepts all of these; none is a timestamp this codec emitted.
     expect(decodeTimeIdCursor(tokenFor(`1e3:${ID}`))).toBeNull();
     expect(decodeTimeIdCursor(tokenFor(`1.5:${ID}`))).toBeNull();
     expect(decodeTimeIdCursor(tokenFor(` 12:${ID}`))).toBeNull();
@@ -64,7 +52,6 @@ describe("time-id cursor", () => {
   it("refuses a timestamp outside the representable date range", () => {
     expect(decodeTimeIdCursor(tokenFor(`8640000000000001:${ID}`))).toBeNull();
     expect(decodeTimeIdCursor(tokenFor(`-8640000000000001:${ID}`))).toBeNull();
-    // The exact edge is still a date, so it still decodes.
     expect(decodeTimeIdCursor(tokenFor(`8640000000000000:${ID}`))).toEqual({
       ms: 8_640_000_000_000_000,
       id: ID,

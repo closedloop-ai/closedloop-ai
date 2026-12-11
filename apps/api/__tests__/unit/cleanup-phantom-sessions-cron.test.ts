@@ -1,19 +1,4 @@
-/**
- * FEA-3286: unit tests for GET /api/cron/cleanup-phantom-sessions.
- *
- * Verifies the route's auth gate and the alert integration:
- * (a) exitCode: 0 (clean sweep) returns 200, logs swept ids, and does NOT alert
- * (b) exitCode: 1 (sweep error) returns 500 and alerts notifySlack with route
- *     identifier "cleanup-phantom-sessions:daily"
- * (c) Slack-never-throws — notifySlack rejecting does not prevent the 500
- * (d) a missing/invalid CRON_SECRET bearer short-circuits before the sweep
- */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-// ---------------------------------------------------------------------------
-// Hoisted mocks — must precede all imports
-// ---------------------------------------------------------------------------
 
 const {
   mockRunPhantomSweep,
@@ -51,10 +36,6 @@ vi.mock("@/lib/route-utils", () => ({
   scheduleLogFlush: vi.fn(),
   scheduleLogFlushAfter: vi.fn(),
 }));
-
-// ---------------------------------------------------------------------------
-// Imports — after mocks
-// ---------------------------------------------------------------------------
 
 import { GET } from "@/app/cron/cleanup-phantom-sessions/route";
 
@@ -108,8 +89,6 @@ describe("GET /api/cron/cleanup-phantom-sessions", () => {
       expect.any(String),
       expect.objectContaining({
         deleted: 7,
-        // ISS-10171: the operator-facing shortfall counter is pinned here, so
-        // dropping the route's `spared` field reddens this case.
         spared: 2,
         deletedSessionIds: ["session-1", "session-2"],
         deletedSessionIdsComplete: true,

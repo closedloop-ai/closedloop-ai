@@ -1,13 +1,3 @@
-/**
- * Branch coverage for `document-service.ts`'s creation-time surface:
- * `createDocumentRecord` (including the internal
- * `resolveRepositorySnapshot`), and the `find*` read helpers on
- * `documentService`. `withDb` is mocked (its own tests cover the wrapper);
- * `createDocumentRecord` is driven directly with a hand-rolled `tx` since it
- * already accepts one as a parameter, matching the pattern in the sibling
- * `document-service-issue-alias.test.ts`.
- */
-
 import {
   type CreateDocumentInput,
   DocumentType,
@@ -21,6 +11,7 @@ const mockParseStoredSnapshot = vi.hoisted(() => vi.fn());
 const mockBuildSnapshotFromRepositorySelection = vi.hoisted(() => vi.fn());
 const mockBuildSnapshotFromProjectDefaults = vi.hoisted(() => vi.fn());
 const mockInheritSnapshotFromParent = vi.hoisted(() => vi.fn());
+const mockEnqueueNewIssue = vi.hoisted(() => vi.fn());
 
 vi.mock("@repo/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
@@ -51,6 +42,10 @@ vi.mock("../repository-snapshot-helpers", () => ({
   parseStoredSnapshot: mockParseStoredSnapshot,
 }));
 
+vi.mock("@/app/integrations/github/issue-sync/issue-create-intake", () => ({
+  githubIssueCreateIntake: { enqueueNewIssue: mockEnqueueNewIssue },
+}));
+
 import { createDocumentRecord, documentService } from "../document-service";
 
 const ORGANIZATION_ID = "org-1";
@@ -58,7 +53,13 @@ const USER_ID = "user-1";
 const PROJECT_ID = "project-1";
 
 type ArtifactCreateArgs = {
-  data: { subtype?: string; projectId?: string; sortOrder?: number };
+  data: {
+    subtype?: string;
+    projectId?: string;
+    sortOrder?: number;
+    assigneeId?: string | null;
+    id?: string;
+  };
 };
 
 function makeCreatedArtifact(overrides?: Partial<{ subtype: string }>) {
@@ -228,28 +229,24 @@ describe("createDocumentRecord field resolution", () => {
     expect(findFirstCalls).toContain("approver-1");
   });
 
-  it("forces a Template's project to undefined even when a projectId is supplied, and skips sort-order computation", async () => {
-    const tx = makeTx();
+  it("returns null for a Template create and writes nothing, with or without a projectId", async () => {
+    for (const projectId of [undefined, PROJECT_ID]) {
+      const tx = makeTx();
 
-    await createDocumentRecord(
-      tx as never,
-      ORGANIZATION_ID,
-      USER_ID,
-      makeCreateInput({ type: DocumentType.Template, projectId: PROJECT_ID })
-    );
+      const result = await createDocumentRecord(
+        tx as never,
+        ORGANIZATION_ID,
+        USER_ID,
+        makeCreateInput({ type: DocumentType.Template, projectId })
+      );
 
-    const createArgs = tx.artifact.create.mock
-      .calls[0][0] as ArtifactCreateArgs;
-    expect(createArgs.data.projectId).toBeUndefined();
-    expect(tx.artifact.aggregate).not.toHaveBeenCalled();
+      expect(result).toBeNull();
+      expect(tx.artifact.create).not.toHaveBeenCalled();
+    }
   });
 
   it("sanitizes a null body when content is not supplied by a loosely-typed in-code caller", async () => {
     const tx = makeTx();
-    // pins current behavior: `CreateDocumentInput.content` is typed required,
-    // but `createDocumentRecord` defensively coalesces it with `?? null`
-    // because in-code callers (plan-from-local, context-attachment) build this
-    // input by hand per the docstring above `createDocumentRecord`.
     const input = {
       ...makeCreateInput(),
       content: undefined,
@@ -549,5 +546,71 @@ describe("documentService find* helpers", () => {
     await expect(
       documentService.findSlugById("doc-1", ORGANIZATION_ID)
     ).resolves.toBe("DOC-1");
+  });
+});
+
+describe("createDocumentRecord creation options", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGenerateArtifactSlug.mockResolvedValue("ISS-1");
+    mockWithDb.mockImplementation(
+      async (callback: (db: unknown) => unknown) =>
+        await callback({
+          user: { findFirst: () => Promise.resolve({ id: USER_ID }) },
+        })
+    );
+  });
+
+  it("defaults the assignee to the creator and publishes a new issue", async () => {
+    const tx = makeTx();
+
+    await createDocumentRecord(
+      tx as never,
+      ORGANIZATION_ID,
+      USER_ID,
+      makeCreateInput({ type: DocumentType.Feature, projectId: PROJECT_ID })
+    );
+
+    expect(tx.artifact.create.mock.calls[0][0].data.assigneeId).toBe(USER_ID);
+    expect(mockEnqueueNewIssue).toHaveBeenCalledWith(
+      ORGANIZATION_ID,
+      USER_ID,
+      "doc-created-1",
+      undefined
+    );
+  });
+
+  it("honours explicit project, assignee and publication options", async () => {
+    const tx = makeTx();
+
+    const result = await createDocumentRecord(
+      tx as never,
+      ORGANIZATION_ID,
+      USER_ID,
+      makeCreateInput({ type: DocumentType.Feature, projectId: undefined }),
+      {
+        allowMissingProject: true,
+        defaultAssigneeToCreator: false,
+        publishToGitHub: false,
+      }
+    );
+
+    expect(result).not.toBeNull();
+    expect(tx.artifact.create.mock.calls[0][0].data.assigneeId).toBeNull();
+    expect(mockEnqueueNewIssue).not.toHaveBeenCalled();
+  });
+
+  it("creates the artifact with the requested seed id", async () => {
+    const tx = makeTx();
+
+    await createDocumentRecord(
+      tx as never,
+      ORGANIZATION_ID,
+      USER_ID,
+      makeCreateInput({ projectId: PROJECT_ID }),
+      { seedId: "seed-1" }
+    );
+
+    expect(tx.artifact.create.mock.calls[0][0].data.id).toBe("seed-1");
   });
 });

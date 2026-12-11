@@ -1,22 +1,25 @@
 "use client";
 
 import { SharedAnalyticsComponent } from "@repo/api/src/types/surface-analytics";
-import { UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY } from "@repo/api/src/types/universal-artifact-status-flag";
+import { useAgentSessionsDataSourceScope } from "@repo/app/agents/data-source/provider";
 import type { SessionsSeamCellRenderer } from "@repo/app/agents/lib/session-list-row";
-import { ProductGridTableListSurface } from "@repo/app/shared/components/product-grid-table-v2";
+import { useOptionalAuthSnapshot } from "@repo/app/shared/auth/use-auth-snapshot";
+import { ListSurface } from "@repo/app/shared/components/list-surface/list-surface";
+import { useRetainedMatchingTotal } from "@repo/app/shared/hooks/use-retained-matching-total";
 import {
-  useFeatureFlagEnabledOptional,
-  useFeatureFlagGateOptional,
-} from "@repo/app/shared/feature-flags/use-feature-flag-enabled";
-import { SESSIONS_FOCUS_RESTORATION_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
+  OtherLevelDrops,
+  priorityDropGridProps,
+  rowsMovedByDrag,
+} from "@repo/app/shared/lib/priority-group-drop";
 import { TABLE_DATE_RANGE_OPTIONS } from "@repo/app/shared/lib/table-date-range-options";
 import { DEFAULT_TABLE_PAGE_SIZE } from "@repo/design-system/components/ui/table-page-size-select";
 import { EMPTY_TABLE_GROUPING } from "@repo/design-system/components/ui/table-toolbar-model";
-import { GridInteractionState } from "@repo/design-system/lib/grid-interaction-contract";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { LEAD_CELL_COLUMN_KEY } from "@repo/design-system/lib/grid-table-v2-rows";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { ListSurfacePaginationFooter } from "../../../shared/components/list-surface-pagination-footer";
+import { PagedListLoading } from "../../../shared/components/paged-list-loading";
 import { useCoarseNow } from "../../../shared/hooks/use-coarse-now";
-import { CompleteSurfaceState } from "../../../shared/lib/complete-surface-contract";
+import { useStatusColumnContentWidth } from "../../../shared/hooks/use-status-column-content-width";
 import {
   DateRange,
   DEFAULT_DATE_RANGE,
@@ -30,6 +33,7 @@ import {
   isSessionsListReadPending,
   SessionsListReadState,
   selectSessionsListSurfaceState,
+  sessionsListMatchingTotal,
   sessionsListReadModelFromState,
 } from "../../lib/sessions-list-read-state";
 import { sessionsRangeSentence } from "../../lib/sessions-range-readout";
@@ -40,9 +44,12 @@ import {
   SESSIONS_STATUS_COLUMN_ID,
   SESSIONS_TAGS_COLUMN_ID,
 } from "../../lib/sessions-table-columns";
-import { renderSessionsListBody } from "./sessions-list-body-v2";
+import {
+  renderSessionsListBody,
+  renderSessionsListContinuationError,
+  SessionsListSkeletonTableContext,
+} from "./sessions-list-body-v2";
 import { useSessionsListBulkSelection } from "./sessions-list-bulk-actions";
-import { createSessionsListCardCompatibility } from "./sessions-list-card-compatibility";
 import {
   buildSessionsCustomFieldColumns,
   isSessionsCustomFieldGroupable,
@@ -50,6 +57,11 @@ import {
 } from "./sessions-list-custom-fields";
 import { SessionsListGridV2 } from "./sessions-list-grid-v2";
 import { useSessionsInlineCreate } from "./sessions-list-inline-create";
+import {
+  keysetBandRowCount,
+  useSessionsKeysetGridGroups,
+} from "./sessions-list-keyset-groups";
+import { SESSIONS_LIST_LOADING_LABEL } from "./sessions-list-loading-labels";
 import { renderSummaryMetricBand } from "./sessions-list-summary-band";
 import {
   resolveGroupDropHandler,
@@ -74,6 +86,14 @@ import {
   GROUP_OPTIONS,
 } from "./sessions-list-surface-rows";
 import type { SessionsListSurfaceV2Props } from "./sessions-list-surface-v2-props";
+import {
+  isRowSetLoading,
+  isSessionsListReadError,
+  isSessionsListReadFailure,
+  resolveSessionsGridInteractionState,
+  SessionsLiveUpdateStatus,
+  withoutGroupedColumn,
+} from "./sessions-list-surface-v2-read-state";
 import { SessionsListToolbarV2 } from "./sessions-list-toolbar-v2";
 import {
   EMPTY_SESSIONS_CUSTOM_FIELD_FILTERS,
@@ -81,16 +101,17 @@ import {
   resolveSessionsSearchTerm,
   useSessionsListView,
 } from "./sessions-list-view-state";
+import { SessionsPriorityDropScope } from "./sessions-priority-drop";
 import {
   areAllSummaryCardsHidden,
   resolveHiddenSummaryCardIds,
   SESSIONS_SUMMARY_CARD_LABELS,
 } from "./sessions-summary-card-visibility";
-import { useSessionStatusColumnWidth } from "./use-session-status-column-width";
 import {
   resolveSessionsFocusRestoration,
   useSessionsFocusRestoration,
 } from "./use-sessions-focus-restoration";
+import { useSessionsGroupedScrollAnchor } from "./use-sessions-grouped-scroll-anchor";
 import { useSessionsListAnalytics } from "./use-sessions-list-analytics";
 import { useSessionsListColumns } from "./use-sessions-list-columns";
 import { useSessionsListFilterModel } from "./use-sessions-list-filter-model";
@@ -99,13 +120,8 @@ import {
   sessionsLiveUpdateViewKey,
   useSessionsLiveUpdateAnnouncement,
 } from "./use-sessions-live-update-announcement";
+import { useSessionsRowMenu } from "./use-sessions-row-menu";
 
-/**
- * Portable Sessions list composed from the production row model, summary
- * cards, and Grid Table v2. Hosts may supply the navigation, linked-entity,
- * persistence, mutation, and server-query seams; otherwise the surface owns a
- * complete client-side view.
- */
 export function SessionsListSurfaceV2({
   bulkActions,
   className,
@@ -133,7 +149,6 @@ export function SessionsListSurfaceV2({
   isLoading = false,
   isPending = false,
   isPlaceholderPage = false,
-  customDateWindow,
   isSyncing = false,
   loadingLabel,
   maxOffset,
@@ -142,7 +157,7 @@ export function SessionsListSurfaceV2({
   onAddField,
   onColumnOrderChange,
   onColumnWidthChange,
-  onCustomDateWindowChange,
+  onGroupedViewChange,
   onPageSizeChange,
   onResetView,
   onRetry,
@@ -151,6 +166,8 @@ export function SessionsListSurfaceV2({
   onboardingAction,
   pageInfo,
   pageSize = DEFAULT_TABLE_PAGE_SIZE,
+  pagedSource,
+  groupLinkMemory,
   renderIssues,
   renderPriority,
   renderProjects,
@@ -179,11 +196,6 @@ export function SessionsListSurfaceV2({
     () => customFieldColumns.map((column) => column.id),
     [customFieldColumns]
   );
-  // The host's built-in set, not `GROUP_OPTIONS` directly: a CONTROLLED host
-  // persists only the dimensions its own view state can round-trip, and an
-  // option it cannot store is a control that moves and snaps back. Groupable
-  // custom fields are appended either way — they come from the host's own field
-  // definitions, so a host that supplied them can always store them.
   const groupOptions = useMemo(
     () => [
       ...hostGroupOptions,
@@ -194,8 +206,6 @@ export function SessionsListSurfaceV2({
     [customFieldColumns, hostGroupOptions]
   );
   const [uncontrolledPageSize, setUncontrolledPageSize] = useState(pageSize);
-  // The ROWS region, not the scroll band: focus restoration resolves the grid's
-  // own roving tab stop, and the band also holds the toolbar and the footer.
   const listRegionRef = useRef<HTMLDivElement | null>(null);
   const [addFieldOpen, setAddFieldOpen] = useState(false);
   const addFieldAction =
@@ -206,8 +216,6 @@ export function SessionsListSurfaceV2({
     uncontrolledPageSize,
     Boolean(onPageSizeChange)
   );
-  // Which seam-required columns THIS MOUNT can fill. A property of the host, not
-  // of the build — see {@link SESSIONS_SEAM_REQUIRED_COLUMN_IDS}.
   const seamRenderers = useMemo(() => {
     const renderers = new Map<string, SessionsSeamCellRenderer>();
     if (renderProjects) {
@@ -252,27 +260,36 @@ export function SessionsListSurfaceV2({
     () => withoutGroupedColumn(visibleColumnIds, grouping.primary.fieldId),
     [grouping.primary.fieldId, visibleColumnIds]
   );
-  // ISS-8966: resolved ONCE, so the row filter, the active-filter count and the
-  // chip cannot disagree about whether a term is a term. See
-  // {@link resolveSessionsSearchTerm}.
   const searchTerm = resolveSessionsSearchTerm(view.search);
-  // ISS-8216: an absent key is a view that predates this axis, not one that
-  // selected nothing — see `SessionsListViewState.customFieldFilters`. Both
-  // narrow nothing, so both resolve to the same shared empty map here.
   const customFieldFilters =
     view.customFieldFilters ?? EMPTY_SESSIONS_CUSTOM_FIELD_FILTERS;
-  // Clamped so the header arrow, the client-side `sortRows` and the menu cannot
-  // disagree with each other about an order a capped host never applied.
+  const { orgId, userId } = useOptionalAuthSnapshot();
+  const sourceScope = useAgentSessionsDataSourceScope();
+  const populationKey = JSON.stringify([
+    sourceScope,
+    orgId,
+    userId,
+    dateRange,
+    timezoneMode,
+    facets,
+    [...customFieldFilters],
+    scopeUserId,
+    searchTerm,
+  ]);
+  const paginationCohortKey = JSON.stringify([
+    populationKey,
+    grouping,
+    view.sortBy,
+    view.sortDir,
+    view.sorts,
+    resolvedPageSize,
+  ]);
   const sorts = useMemo(() => {
     const resolved = resolveSessionsListSorts(view);
     return maxSortRules === undefined
       ? resolved
       : resolved.slice(0, maxSortRules);
   }, [view, maxSortRules]);
-  // FEA-4217: the host's own `hiddenSummaryCards` still seeds the strip. The
-  // view state is what a READER's toggle writes, so it wins once there is one;
-  // until then a host that persists hidden ids keeps being honoured rather than
-  // silently rendering every card.
   const hiddenSummaryCardIds = resolveHiddenSummaryCardIds(
     view.hiddenSummaryCardIds,
     hiddenSummaryCards
@@ -283,7 +300,7 @@ export function SessionsListSurfaceV2({
   const isServerDriven =
     controlledReadState !== undefined || serverTotalRows !== undefined;
 
-  const statusColumnWidth = useSessionStatusColumnWidth(listRegionRef);
+  const statusColumnWidth = useStatusColumnContentWidth(listRegionRef);
   const {
     canChangeColumnOrder,
     columns,
@@ -314,16 +331,6 @@ export function SessionsListSurfaceV2({
     visibleColumnIds: renderedVisibleColumnIds,
   });
 
-  // Re-filtering and re-sorting a server-supplied page would narrow ONE page of
-  // an already-narrowed result and re-rank it by a comparator that is not the
-  // server's — dropping rows the server matched and reordering the rest.
-  // ISS-8217: the window bound is time-relative, and this memo's inputs can stay
-  // referentially stable indefinitely (TanStack structural sharing hands back
-  // the same page across refetches), so reading the clock INSIDE the derivation
-  // would freeze the window at whatever it said on the last real input change.
-  // The instant is therefore an input, exactly as `useCoarseNow` documents. No
-  // timer runs while the window cannot move (server-driven, or `all`), and
-  // leaving `all` re-reads the clock instead of resuming from the mount instant.
   const windowNow = useCoarseNow(
     SESSIONS_DATE_WINDOW_TICK_MS,
     !isServerDriven && dateRange !== "all"
@@ -356,9 +363,6 @@ export function SessionsListSurfaceV2({
     ]
   );
 
-  // Read BEFORE the paging block: `changePageSize` is what the footer's page-size
-  // control runs, and `resolveSessionsListSurfacePaging` decides whether to offer
-  // it at all.
   const {
     applySavedView,
     applySort,
@@ -373,7 +377,6 @@ export function SessionsListSurfaceV2({
   } = useSessionsListViewActions({
     grouping,
     hiddenSummaryCards,
-    onCustomDateWindowChange,
     onPageSizeChange,
     onToggleSummaryCard,
     savedViews,
@@ -383,22 +386,7 @@ export function SessionsListSurfaceV2({
     view,
   });
 
-  // Client-side, grouping and pagination are mutually exclusive: the whole
-  // population is in `rows`, so every group renders whole, and a page boundary
-  // cutting through one would render a section header with rows missing
-  // beneath it.
-  //
-  // Server-driven the population is NOT in hand — `rows` is one page of it — so
-  // a grouped view is page-scoped, which is what the desktop host does today.
-  // That is why the groups state no COUNT there: a page is not the population.
-  // It is also why the paginator has to STAY (review cid 3845403843): scoping
-  // the groups to a page while removing the only control that reaches the other
-  // pages strands the reader on whichever page grouping was switched on from.
-  // Whether grouping should instead mean the whole result set is a product
-  // question ISS-7865 escalated rather than answered.
   const isGrouped = grouping.primary.fieldId !== null;
-  // Server-driven, the page count comes from the SERVER's settled total; an
-  // unknown total must not be folded into a confident page-1 clamp.
   const readState = resolveSessionsListSurfaceReadState({
     controlledReadState,
     isError,
@@ -413,6 +401,10 @@ export function SessionsListSurfaceV2({
     isServerDriven ? serverTotalRows : sorted.length
   );
   const isListReadPending = isPending || isSessionsListReadPending(readState);
+  const matchingTotal = useRetainedMatchingTotal(
+    populationKey,
+    sessionsListMatchingTotal(readModel)
+  );
   const isListReadSyncing =
     isSyncing || readState === SessionsListReadState.Syncing;
   const {
@@ -440,41 +432,54 @@ export function SessionsListSurfaceV2({
     serverTotalRows,
   });
   const isPageCorrectionPending = isServerDriven && safePage !== page;
-  // Client-side the clamp also governed the slice, so correcting the footer
-  // corrected the rows. Server-driven there is no slice: the host built its read
-  // from its OWN page, so a page the rows did not come from has to be reported
-  // back or the footer says "3 of 3" over the empty answer to a request for
-  // page 12.
   useEffect(() => {
     if (isPageCorrectionPending && !isListReadPending) {
       updateView({ page: safePage });
     }
   });
-  /*
-   * ISS-9555: has this surface stopped moving its own page index?
-   *
-   * `safePage` is DERIVED, and it moves for reasons that are not the reader: a
-   * clamp that only becomes a clamp once the total lands, a producer echo naming
-   * a different page, and the write-back above correcting an out-of-range
-   * request down to the last real page. Each of those settles ONTO the page the
-   * reader is looking at, so the focus resume must not read any of them as the
-   * reader turning away — that spent the resume on a cold return to a deep page
-   * and cleared the very row that had just been painted.
-   *
-   * Both halves are load-bearing. A read still in flight has no page index worth
-   * believing, and a clamp that has not yet agreed with the host's own `page` is
-   * one write-back away from moving again.
-   */
   const isViewPageSettled = !(isListReadPending || isPageCorrectionPending);
+  const keysetGroups = useSessionsKeysetGridGroups({
+    cellRowIds: pagedSource?.cellRowIds,
+    customFields,
+    grouping,
+    pagedSource,
+    resolveOwnerName,
+    rows: sorted,
+    usage,
+  });
+  const listedRowCount = keysetGroups
+    ? Math.max(sorted.length, keysetBandRowCount(keysetGroups))
+    : sorted.length;
   const legacyGroups = useMemo(
-    () => resolveCustomFieldGroups(isGrouped, sorted, grouping, customFields),
-    [customFields, grouping, isGrouped, sorted]
+    () =>
+      keysetGroups
+        ? undefined
+        : resolveCustomFieldGroups(isGrouped, sorted, grouping, customFields),
+    [customFields, grouping, isGrouped, keysetGroups, sorted]
   );
   const presentedGroups = useUniversalSessionGridGroups(legacyGroups, grouping);
   const groups = useMemo(
-    () => applyGroupDropWiring(presentedGroups, grouping, groupDrop),
-    [groupDrop, grouping, presentedGroups]
+    () =>
+      applyGroupDropWiring(
+        keysetGroups ?? presentedGroups,
+        grouping,
+        groupDrop
+      ),
+    [groupDrop, grouping, keysetGroups, presentedGroups]
   );
+  const { groupedContinuation, registerScrollContainer: groupedScrollRef } =
+    useSessionsGroupedScrollAnchor({
+      continuation: keysetGroups ? pagedSource?.groupedContinuation : undefined,
+      enabled:
+        grouping.primary.fieldId === SESSIONS_STATUS_COLUMN_ID &&
+        keysetGroups !== undefined,
+      layoutKey: JSON.stringify([
+        keysetGroups?.map((group) => [group.key, group.items.length]),
+        [...(pagedSource?.loadingCellIds ?? [])].sort(),
+      ]),
+      queryKey: JSON.stringify([grouping, pagedSource?.queryIdentity]),
+      tableScrollRef,
+    });
   const {
     activeFiltersViewModel,
     filterController,
@@ -485,7 +490,6 @@ export function SessionsListSurfaceV2({
     showAllTimeOffered,
   } = useSessionsListFilterModel({
     clearAllFilters,
-    customDateWindow,
     customFieldColumns,
     customFieldFilters,
     customFields,
@@ -508,15 +512,10 @@ export function SessionsListSurfaceV2({
     hasCompletePopulation:
       readModel.hasKnownTotal && readModel.totalRows === sorted.length,
     readModel,
-    visibleRowCount: sorted.length,
+    visibleRowCount: listedRowCount,
   });
-  const isListReadError = isSessionsListReadError(surfaceState, sorted.length);
+  const isListReadError = isSessionsListReadError(surfaceState, listedRowCount);
 
-  // No producer can sort by session NAME: it is absent from
-  // `AGENT_SESSION_SORT_COLUMNS` and from `SessionSortKey`. Client-side
-  // `sortRows` reads it, so the lead column sorts for real; server-driven it
-  // would light the header arrow and the Sort menu over the server's untouched
-  // default order.
   const { leadSortKey, sortOptions } =
     resolveSessionsSortControls(isServerDriven);
   const availableSortOptions = isServerDriven
@@ -528,28 +527,17 @@ export function SessionsListSurfaceV2({
           .map((column) => ({ id: column.id, label: column.label })),
       ];
   const groupCollapse = useSessionsGroupLink({
-    view,
     grouping,
-    groupOptions,
     groups,
-    updateView,
+    onGroupedViewChange,
+    memory: groupLinkMemory,
   });
   const handleGroupDrop = resolveGroupDropHandler(groupDrop, grouping);
-  // ISS-9555: where the reader's keyboard goes when the rows underneath it are
-  // replaced. The gate picks between three whole shapes HERE, at its one read
-  // site, and what crosses the boundary below is a cell KEY or nothing — never
-  // the booleans, which would turn one answer into several that can settle at
-  // different moments (`scripts/lint/rules/no-threaded-feature-flag.ts`).
-  //
-  // The GATE reader, not the bare one: `useFeatureFlagEnabledOptional` reports
-  // `false` while PostHog has not answered, and on web that answer lands after
-  // mount. The resume below is read from a module store exactly once per visit,
-  // so a gate that reads closed at that instant loses the reader's row for the
-  // whole visit even after the flag flips on. `isReady` is that distinction, and
-  // its deadline is why a flag service that never answers still settles closed.
-  const focusRestorationGate = useFeatureFlagGateOptional(
-    SESSIONS_FOCUS_RESTORATION_FEATURE_FLAG_KEY
-  );
+  const focusRestorationGate = {
+    enabled: true,
+    isReady: true,
+    isResolved: true,
+  };
   const focusRestoration =
     resolveSessionsFocusRestoration(focusRestorationGate);
   const preferredActiveCellKey = useSessionsFocusRestoration({
@@ -566,9 +554,7 @@ export function SessionsListSurfaceV2({
       seamRenderers,
     }
   );
-  const universalArtifactStatusEnabled = useFeatureFlagEnabledOptional(
-    UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY
-  );
+
   const inlineCreateRows = useSessionsInlineCreate({
     controller: inlineCreate,
     gridTemplateColumns,
@@ -576,11 +562,6 @@ export function SessionsListSurfaceV2({
   });
 
   const changeDateRange = (next: DateRange) => {
-    // The explicit window supersedes the preset, and while one is active NO
-    // preset reads as selected — so the preset the reader clicks may equal the
-    // stored `dateRange` and move nothing. The window is dropped first so that
-    // click is never a dead control.
-    onCustomDateWindowChange?.(null);
     updateView({ dateRange: next, page: 0 });
   };
   const body = renderSessionsListBody({
@@ -598,7 +579,7 @@ export function SessionsListSurfaceV2({
     onClearFilters: clearAllFilters,
     onRetry,
     onShowAllTime: () => changeDateRange(DateRange.AllTime),
-    rowCount: sorted.length,
+    rowCount: listedRowCount,
     showAllTimeOffered,
     stallPhase,
   });
@@ -608,22 +589,13 @@ export function SessionsListSurfaceV2({
     favorites,
     reconcileVisibleRows: body !== null,
     rows: pagedRows,
+    rowsIncomplete: pagedSource?.hasUnloadedCells === true,
+    rowsLoading: isRowSetLoading(pagedSource),
   });
-  const cardCompatibility = createSessionsListCardCompatibility({
-    customFieldColumns,
-    customFields,
-    getSelectionLabel:
-      rowSelection.gridSelection?.getCompatibilityCardSelectionLabel,
+  const renderRowContextMenu = useSessionsRowMenu({
+    contextSelection: rowSelection.contextSelection,
     getSessionHref,
-    seamRenderers,
-    showStatus: !(
-      universalArtifactStatusEnabled &&
-      grouping.primary.fieldId === SESSIONS_STATUS_COLUMN_ID
-    ),
   });
-  // The READ's own failure, not the surface's presentation verdict: an empty
-  // page past the end of the list is a successful read awaiting page
-  // correction, which `isListReadError` also folds in (whitlockk review, #9123).
   useSessionsListAnalytics({
     isError: isSessionsListReadFailure(readState),
     isPending: !isViewPageSettled,
@@ -640,7 +612,6 @@ export function SessionsListSurfaceV2({
     rows: pagedRows,
     total: footerTotalRows,
     viewKey: sessionsLiveUpdateViewKey({
-      customDateWindow,
       customFieldFilters,
       dateRange,
       facets,
@@ -650,48 +621,84 @@ export function SessionsListSurfaceV2({
       sorts,
     }),
   });
-  const listContent = (
-    <SessionsListGridV2
-      cardCompatibility={cardCompatibility}
-      columnOrder={renderedSpecs.map((spec) => spec.id)}
-      columns={columns}
-      columnWidths={columnWidths}
-      favorites={favorites}
-      gridTemplateColumns={gridTemplateColumns}
-      groupCollapse={groupCollapse}
-      groups={groups}
-      headerActions={{
-        getFilterContent: getHeaderFilterContent,
-        onGroup: groupFromHeader,
-        onMove: canChangeColumnOrder ? moveColumnFromHeader : undefined,
-      }}
-      interactionState={resolveSessionsGridInteractionState({
-        isError: isListReadError,
-        isPlaceholderPage,
-      })}
-      items={groups ? [] : [...pagedRows]}
-      leadingColumnWidth={leadingColumnWidth}
-      leadingSortKey={leadSortKey}
-      mode={mode}
-      onAddField={addFieldAction}
-      onColumnOrderChange={
-        canChangeColumnOrder ? handleColumnOrderChange : undefined
+  const isRowSelected = rowSelection.gridSelection?.isRowSelected;
+  const renderListContent = (loadingRows?: ReactNode) => (
+    <SessionsPriorityDropScope
+      grouping={grouping}
+      rowsMovedBy={(row) =>
+        rowsMovedByDrag(row, isRowSelected, groups, pagedRows)
       }
-      onColumnWidthChange={handleColumnWidthChange}
-      onGroupDrop={handleGroupDrop}
-      onLeadingColumnWidthChange={setLeadingColumnWidth}
-      onSort={(fieldId, direction) => applySort(fieldId, direction)}
-      preferredActiveCellKey={preferredActiveCellKey}
-      renderAfterGroup={inlineCreateRows.renderAfterGroup}
-      renderAfterRows={inlineCreateRows.renderAfterRows}
-      renderCell={renderGridCell}
-      renderLead={renderGridLead}
-      selection={rowSelection.gridSelection}
-      showGroupCounts={!isServerDriven}
-      sortBy={sortBy}
-      sortDir={sortDir}
-    />
+    >
+      {(priorityDrop) => {
+        const drop = priorityDropGridProps(priorityDrop, {
+          getRowLabel: (row) => row.name,
+          groups,
+          otherLevel: OtherLevelDrops.Keep,
+          otherLevelDrop: handleGroupDrop,
+        });
+        return (
+          <SessionsListGridV2
+            canDropOnGroup={drop.canDropOnGroup}
+            columnOrder={renderedSpecs.map((spec) => spec.id)}
+            columns={columns}
+            columnWidths={columnWidths}
+            favorites={favorites}
+            gridTemplateColumns={gridTemplateColumns}
+            groupCollapse={groupCollapse}
+            groups={loadingRows ? undefined : drop.groups}
+            headerActions={{
+              getFilterContent: getHeaderFilterContent,
+              onGroup: groupFromHeader,
+              onMove: canChangeColumnOrder ? moveColumnFromHeader : undefined,
+            }}
+            interactionState={resolveSessionsGridInteractionState({
+              isError: isListReadError,
+              isPlaceholderPage,
+            })}
+            items={loadingRows || groups ? [] : [...pagedRows]}
+            leadingColumnWidth={leadingColumnWidth}
+            leadingSortKey={leadSortKey}
+            mode={mode}
+            onAddField={addFieldAction}
+            onColumnOrderChange={
+              canChangeColumnOrder ? handleColumnOrderChange : undefined
+            }
+            onColumnWidthChange={handleColumnWidthChange}
+            onGroupDrop={drop.onGroupDrop}
+            onLeadingColumnWidthChange={setLeadingColumnWidth}
+            onSort={(fieldId, direction) => applySort(fieldId, direction)}
+            pagedLoading={pagedSource}
+            preferredActiveCellKey={preferredActiveCellKey}
+            renderAfterGroup={
+              loadingRows ? undefined : inlineCreateRows.renderAfterGroup
+            }
+            renderAfterRows={loadingRows ?? inlineCreateRows.renderAfterRows}
+            renderCell={renderGridCell}
+            renderLead={renderGridLead}
+            renderRowContextMenu={renderRowContextMenu}
+            rowDrag={drop.rowDrag}
+            selection={rowSelection.gridSelection}
+            showGroupCounts={!isServerDriven || keysetGroups !== undefined}
+            sortBy={sortBy}
+            sortDir={sortDir}
+          />
+        );
+      }}
+    </SessionsPriorityDropScope>
   );
+  const listContent = renderListContent();
+  const skeletonTable =
+    body === null
+      ? null
+      : renderListContent(
+          <PagedListLoading
+            columnIds={[
+              LEAD_CELL_COLUMN_KEY,
+              ...renderedSpecs.map((spec) => spec.id),
+            ]}
+            label={SESSIONS_LIST_LOADING_LABEL}
+          />
+        );
   const summaryCardMetrics = summaryCardMetricOptions(
     hiddenSummaryCards,
     onToggleSummaryCard,
@@ -701,109 +708,114 @@ export function SessionsListSurfaceV2({
 
   return (
     <>
-      <ProductGridTableListSurface
-        bulkActions={rowSelection.selectionBand}
-        className={className}
-        metrics={renderSummaryMetricBand({
-          allHidden: areAllSummaryCardsHidden(hiddenSummaryCardIds),
-          hiddenSummaryCards: hiddenSummaryCardIds,
-          isLoading,
-          summaryCards,
-          usage,
-        })}
-        pagination={
-          // Genuinely `null`, not an element that renders null: the surface
-          // wraps a truthy `pagination` in a bordered footer, so returning null
-          // from inside would leave an empty bordered strip under the table.
-          showPagination ? (
-            <ListSurfacePaginationFooter
-              formatRange={sessionsRangeSentence}
-              isPlaceholderPage={isPlaceholderPage}
-              isRangeUnsettled={isRangeUnsettled}
-              onPageChange={(next) => updateView({ page: next })}
-              onPageSizeChange={footerOnPageSizeChange}
-              page={safePage}
-              pageSize={resolvedPageSize}
-              rowsOnPage={pagedRows.length}
-              total={footerTotalRows}
-              totalPages={totalPages}
+      <ListSurface
+        capabilities={{
+          bulk: rowSelection.selectionBand,
+          frame: { className },
+          summary: renderSummaryMetricBand({
+            allHidden: areAllSummaryCardsHidden(hiddenSummaryCardIds),
+            hiddenSummaryCards: hiddenSummaryCardIds,
+            isLoading,
+            matchingTotal,
+            summaryCards,
+            usage,
+          }),
+          pagination: {
+            grouped: groupedContinuation,
+            paged: pagedSource,
+            retained: pagedSource
+              ? undefined
+              : {
+                  cohortKey: paginationCohortKey,
+                  isKnownTotal: readModel.hasKnownTotal,
+                  isPending: isListReadPending,
+                  isPlaceholderPage,
+                  isReadError: readState === SessionsListReadState.Error,
+                  pageSize: resolvedPageSize,
+                  total: footerTotalRows,
+                  totalPages,
+                  showPagination,
+                  render: (presentation) =>
+                    presentation.showPagination ? (
+                      <ListSurfacePaginationFooter
+                        formatRange={sessionsRangeSentence}
+                        isPlaceholderPage={presentation.isPlaceholderPage}
+                        isRangeUnsettled={isRangeUnsettled}
+                        onPageChange={(next) => updateView({ page: next })}
+                        onPageSizeChange={footerOnPageSizeChange}
+                        page={safePage}
+                        pageSize={resolvedPageSize}
+                        rowsOnPage={pagedRows.length}
+                        total={presentation.total}
+                        totalPages={presentation.totalPages}
+                      />
+                    ) : null,
+                },
+          },
+          scroll: { label: "Sessions", ref: groupedScrollRef },
+          table: (
+            <div
+              data-testid={SESSIONS_HISTORY_LIST_TEST_ID}
+              ref={listRegionRef}
+            >
+              <SessionsLiveUpdateStatus
+                announcement={liveUpdateAnnouncement}
+                besideRows={body === null}
+              />
+              <SessionsListSkeletonTableContext.Provider value={skeletonTable}>
+                {tableContent}
+              </SessionsListSkeletonTableContext.Provider>
+              {renderSessionsListContinuationError({
+                besideRows: body === null,
+                pagedSource,
+              })}
+            </div>
+          ),
+          toolbar: (
+            <SessionsListToolbarV2
+              activeFiltersViewModel={
+                filtersActive ? activeFiltersViewModel : undefined
+              }
+              columns={toggleableColumns}
+              dateRange={dateRange}
+              dateRangeOptions={TABLE_DATE_RANGE_OPTIONS}
+              exportItem={exportItem}
+              filterController={filterController}
+              filterViewModel={filterViewModel}
+              hiddenSummaryCardIds={hiddenSummaryCardIds}
+              onAddField={addFieldAction}
+              onApplySavedView={applySavedView}
+              onClearFilters={clearAllFilters}
+              onDateRangeChange={(next) =>
+                changeDateRange(parseDateRange(next))
+              }
+              onResetView={onResetView}
+              onSaveView={saveCurrentView}
+              onTimezoneModeChange={onTimezoneModeChange}
+              onToggleColumn={toggleColumn}
+              onToggleSummaryCard={toggleSummaryCard}
+              savedViews={savedViews}
+              sortGrouping={{
+                grouping,
+                groupOptions,
+                maxSortRules,
+                onClearSort: clearSort,
+                onGroupingChange: (next) =>
+                  updateView({ grouping: next, page: 0 }),
+                onSort: applySort,
+                onSortsChange: applySorts,
+                sortBy,
+                sortOptions: availableSortOptions,
+                sorts,
+              }}
+              summaryCards={summaryCardMetrics}
+              timezoneMode={timezoneMode}
+              toolbarPrimary={toolbarPrimary}
+              toolbarTrailing={toolbarTrailing}
+              visibleColumnIds={visibleColumnIds}
             />
-          ) : null
-        }
-        table={
-          <div data-testid={SESSIONS_HISTORY_LIST_TEST_ID} ref={listRegionRef}>
-            <SessionsLiveUpdateStatus
-              announcement={liveUpdateAnnouncement}
-              besideRows={body === null}
-            />
-            {tableContent}
-          </div>
-        }
-        tableScrollRef={tableScrollRef}
-        toolbar={
-          <SessionsListToolbarV2
-            activeFiltersViewModel={
-              filtersActive ? activeFiltersViewModel : undefined
-            }
-            columns={toggleableColumns}
-            customDateWindow={customDateWindow}
-            dateRange={dateRange}
-            dateRangeOptions={TABLE_DATE_RANGE_OPTIONS}
-            exportItem={exportItem}
-            filterController={filterController}
-            filterViewModel={filterViewModel}
-            hiddenSummaryCardIds={hiddenSummaryCardIds}
-            onAddField={addFieldAction}
-            onApplySavedView={applySavedView}
-            onClearFilters={clearAllFilters}
-            onCustomDateWindowChange={
-              onCustomDateWindowChange === undefined
-                ? undefined
-                : (next) => {
-                    onCustomDateWindowChange(next);
-                    // Always followed by a view change, so a host folding a
-                    // CLEAR into `onChange` is never left holding an unspent
-                    // one. That does not exempt a PICK from the one-write rule:
-                    // a host whose window callback has already written the URL,
-                    // page reset included, must not read this `page: 0` as a
-                    // move still to make, or it writes a second time off the
-                    // pre-click params and drops the window. Page 0 because the
-                    // row set moves underneath: page N of one window is not
-                    // page N of another.
-                    updateView({ page: 0 });
-                  }
-            }
-            onDateRangeChange={(next) => changeDateRange(parseDateRange(next))}
-            onResetView={onResetView}
-            onSaveView={saveCurrentView}
-            onTimezoneModeChange={onTimezoneModeChange}
-            onToggleColumn={toggleColumn}
-            onToggleSummaryCard={toggleSummaryCard}
-            savedViews={savedViews}
-            search={{
-              onChange: (next) => updateView({ page: 0, search: next }),
-              value: view.search ?? "",
-            }}
-            sortGrouping={{
-              grouping,
-              groupOptions,
-              maxSortRules,
-              onClearSort: clearSort,
-              onGroupingChange: (next) =>
-                updateView({ grouping: next, page: 0 }),
-              onSort: applySort,
-              onSortsChange: applySorts,
-              sortBy,
-              sortOptions: availableSortOptions,
-              sorts,
-            }}
-            summaryCards={summaryCardMetrics}
-            timezoneMode={timezoneMode}
-            toolbarPrimary={toolbarPrimary}
-            toolbarTrailing={toolbarTrailing}
-            visibleColumnIds={visibleColumnIds}
-          />
-        }
+          ),
+        }}
       />
       <SessionsAddFieldDialog
         controller={customFields}
@@ -814,85 +826,4 @@ export function SessionsListSurfaceV2({
   );
 }
 
-/**
- * The Sessions listing's stable anchor on the ROWS region — skeleton, empty
- * state and grid alike — as distinct from the scrolling band around it
- * (`GRID_TABLE_SCROLL_BAND_TEST_ID`).
- *
- * ISS-7052 Part A: this is the same anchor the v1 host renders, and it has to
- * survive the surface swap. The flag decides which listing mounts, not whether
- * the listing can be addressed: every Sessions e2e scopes its row assertions
- * through this id, so a v2 surface without it makes each of them resolve
- * against nothing the moment `grid-table-v2` opens. Exported so the v1 host
- * spells it once rather than keeping a second copy.
- */
 export const SESSIONS_HISTORY_LIST_TEST_ID = "sessions-history-list";
-
-function withoutGroupedColumn(
-  visibleColumnIds: ReadonlySet<string>,
-  groupedColumnId: string | null
-): ReadonlySet<string> {
-  if (!(groupedColumnId && visibleColumnIds.has(groupedColumnId))) {
-    return visibleColumnIds;
-  }
-  const next = new Set(visibleColumnIds);
-  next.delete(groupedColumnId);
-  return next;
-}
-
-function isSessionsListReadError(
-  surfaceState: CompleteSurfaceState,
-  visibleRowCount: number
-): boolean {
-  // A zero-row partial read cannot license either canonical empty narrative.
-  return (
-    surfaceState === CompleteSurfaceState.Error ||
-    surfaceState === CompleteSurfaceState.Unavailable ||
-    (surfaceState === CompleteSurfaceState.Partial && visibleRowCount === 0)
-  );
-}
-
-function resolveSessionsGridInteractionState({
-  isError,
-  isPlaceholderPage,
-}: {
-  isError: boolean;
-  isPlaceholderPage: boolean;
-}): GridInteractionState | undefined {
-  if (isPlaceholderPage) {
-    return GridInteractionState.Loading;
-  }
-  return isError ? GridInteractionState.Error : undefined;
-}
-
-/**
- * An implicit `status` role, not `aria-live`: Radix's hideOthers keeps every
- * `[aria-live]` ancestor exposed, so an explicit attribute left this whole page
- * readable behind a modal. Mounted only beside rows, the only state a
- * replacement can be announced over.
- */
-function SessionsLiveUpdateStatus({
-  announcement,
-  besideRows,
-}: Readonly<{ announcement: string | null; besideRows: boolean }>) {
-  if (!besideRows) {
-    return null;
-  }
-  return (
-    <output
-      aria-atomic="true"
-      className="sr-only"
-      data-testid="sessions-live-update-status"
-    >
-      {announcement}
-    </output>
-  );
-}
-
-/** Whether the list READ itself failed, as distinct from an empty page. */
-function isSessionsListReadFailure(readState: SessionsListReadState): boolean {
-  return (
-    readState === SessionsListReadState.Error ||
-    readState === SessionsListReadState.Unavailable
-  );
-}

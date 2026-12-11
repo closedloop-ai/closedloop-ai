@@ -1,5 +1,6 @@
 import {
   type BranchAnalytics,
+  type BranchRow,
   encodeBranchId,
 } from "@repo/api/src/types/branch";
 import { BranchListPageMode } from "@repo/api/src/types/branch-list-contract";
@@ -25,9 +26,7 @@ import { projectBranchAnalytics } from "./branch-analytics-projection.js";
 import {
   filterCanonicalDesktopCohort,
   projectDesktopCanonicalMetrics,
-  selectExactBranchCohort,
 } from "./branch-canonical-metric-projection.js";
-import { buildPhaseEvidence } from "./branch-canonical-phase-evidence.js";
 import { readDesktopCohortAiSpendFacts } from "./branch-cohort-cost-facts.js";
 import {
   type DesktopBranchLastActiveProjection,
@@ -57,12 +56,6 @@ import {
   isDateWindowActive,
 } from "./shared-branches-window.js";
 
-type ExactCohortOptions = {
-  branchIds: readonly string[];
-  onMatchedBranchIds: (branchIds: string[]) => void;
-};
-
-/** Project fetched Branch and usage evidence into canonical Desktop analytics. */
 export async function buildBranchAnalyticsResult(
   prisma: Parameters<typeof readSessionBranchCounts>[0],
   linkRows: Awaited<ReturnType<typeof readLocalBranchLinkRows>>,
@@ -72,13 +65,12 @@ export async function buildBranchAnalyticsResult(
   usageTokenRows: Awaited<ReturnType<typeof readBranchAnalyticsTokenRows>>,
   request: SharedBranchesQuery,
   metricEventRead: CanonicalBranchMetricEventRead,
-  activitySegmentEvidence: Awaited<
+  activitySegmentRows: Awaited<
     ReturnType<typeof readBranchAnalyticsActivitySegmentRows>
   >,
-  lifecycleEvidence: Awaited<
+  lifecycleEventRows: Awaited<
     ReturnType<typeof readBranchAnalyticsLifecycleEventRows>
   >,
-  cohortOptions?: ExactCohortOptions,
   eligibilitySnapshot?: BranchDefaultEligibilitySnapshot,
   operationLastActiveByBranch?: DesktopBranchLastActiveProjection
 ): Promise<BranchAnalytics> {
@@ -115,36 +107,23 @@ export async function buildBranchAnalyticsResult(
     [],
     lastActiveByBranch
   );
-  const serverFilteredItems =
-    request.pageMode === BranchListPageMode.Server
-      ? selectBranchServerRows(
-          eligibleItems,
-          {
-            ...toDesktopBranchServerPageQuery(request),
-            startDate: undefined,
-            endDate: undefined,
-          },
-          requestBoundary.toISOString()
-        )
-      : eligibleItems;
-  const selectedItems = cohortOptions
-    ? selectExactBranchCohort(serverFilteredItems, cohortOptions.branchIds)
-    : serverFilteredItems;
-  const windowedItems = filterBranchItemsByWindow(selectedItems, request);
-  // Exact cohort identity is settled before metric windows. Ordinary List
-  // analytics retain the established Last-active-windowed population.
-  const analyticsItems = cohortOptions ? selectedItems : windowedItems;
+  const analyticsItems = filterBranchItemsByWindow(
+    scopeToServerPage(eligibleItems, request, requestBoundary),
+    request
+  );
   const analyticsSessionIds = collectSessionIds(analyticsItems);
   const denominatorKeys = denominatorEligibleBranchKeys(resolvedEligibility);
   const denominatorIdSet = new Set(denominatorKeys.map(encodeBranchId));
   const denominatorLinkRows = linkRows.filter((row) =>
     denominatorIdSet.has(encodeBranchId(row))
   );
-  const denominatorItems = selectDesktopDenominatorItems(
-    allItems.filter((item) => denominatorIdSet.has(item.id)),
-    selectedItems,
-    request,
-    Boolean(cohortOptions)
+  const denominatorItems = filterCanonicalDesktopCohort(
+    scopeToServerPage(
+      allItems.filter((item) => denominatorIdSet.has(item.id)),
+      request,
+      requestBoundary
+    ),
+    request
   );
   const denominatorItemIds = new Set(denominatorItems.map((item) => item.id));
   const scopedDenominatorLinkRows = denominatorLinkRows.filter((row) =>
@@ -176,13 +155,6 @@ export async function buildBranchAnalyticsResult(
   ];
   const [branchCountBySession, aiSpendFacts] = await Promise.all([
     readSessionBranchCounts(prisma, canonicalSessionIds, denominatorKeys),
-    // `denominatorKeys`, not `denominatorItems`: the even-split divisor is the
-    // whole publication-gated eligible set, which is what web passes
-    // (`branchMetricDenominatorIdsSql` under `branchListQuerySchema.parse({})`,
-    // apps/api/app/branches/branch-cohort-cost-facts.ts). `denominatorItems`
-    // carries the request's repo/owner/status/search/loc filters, so narrowing
-    // the list would shrink the divisor with it and report a shared session's
-    // whole cost against the one branch that survived the filter.
     readDesktopCohortAiSpendFacts(
       prisma,
       branchKeyRows(filterCanonicalDesktopCohort(analyticsItems, request)),
@@ -190,9 +162,6 @@ export async function buildBranchAnalyticsResult(
       request,
       requestBoundary
     ).catch((error: unknown) => {
-      // Fail open to an Unavailable spend card, the way web's cost read settles
-      // rather than rejects: a throw inside this `Promise.all` would reject the
-      // whole builder, and `getSharedBranchesPageData` would drop EVERY card.
       writePersistentLog(
         "warn",
         "branch-analytics",
@@ -210,14 +179,11 @@ export async function buildBranchAnalyticsResult(
     requestBoundary,
     eventRows,
     branchCountBySession,
-    buildPhaseEvidence(activitySegmentEvidence, lifecycleEvidence),
+    { activitySegmentRows, lifecycleEventRows },
     isEligibilityCoverageCompleteForCohort(resolvedEligibility),
     resolvedEligibility.pullRequestCoverageComplete,
     denominatorItems,
     scopedDenominatorLinkRows,
-    !cohortOptions,
-    // ISS-9956: the session-deduped total of the windowed usage rows, which the
-    // canonical LOC per $ divides.
     totalSpendUsd ?? undefined,
     aiSpendFacts
   );
@@ -225,8 +191,26 @@ export async function buildBranchAnalyticsResult(
   const spendKpis = canonicalSpendKpis(canonicalMetrics);
   analytics.totalSpendUsd = spendKpis.totalSpendUsd;
   analytics.locPerDollar = spendKpis.locPerDollar;
-  cohortOptions?.onMatchedBranchIds(selectedItems.map((item) => item.id));
   return analytics;
+}
+
+function scopeToServerPage(
+  items: BranchRow[],
+  request: SharedBranchesQuery,
+  requestBoundary: Date
+): BranchRow[] {
+  if (request.pageMode !== BranchListPageMode.Server) {
+    return items;
+  }
+  return selectBranchServerRows(
+    items,
+    {
+      ...toDesktopBranchServerPageQuery(request),
+      startDate: undefined,
+      endDate: undefined,
+    },
+    requestBoundary.toISOString()
+  );
 }
 
 function branchKeyRows(
@@ -236,19 +220,4 @@ function branchKeyRows(
     repoFullName: item.repoFullName,
     branchName: item.branchName,
   }));
-}
-
-/** Keep exact-cohort cost on exact identities; never widen by repository. */
-export function selectDesktopDenominatorItems(
-  authorityItems: Readonly<ReturnType<typeof projectBranchListItems>>,
-  selectedItems: Readonly<ReturnType<typeof projectBranchListItems>>,
-  request: SharedBranchesQuery,
-  exactCohort: boolean
-) {
-  const filtered = filterCanonicalDesktopCohort(authorityItems, request);
-  if (!exactCohort) {
-    return filtered;
-  }
-  const selectedIds = new Set(selectedItems.map((item) => item.id));
-  return filtered.filter((item) => selectedIds.has(item.id));
 }

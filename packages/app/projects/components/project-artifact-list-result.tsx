@@ -1,5 +1,6 @@
 "use client";
 
+import type { CustomFieldWithOptions } from "@repo/api/src/types/custom-field";
 import type { ProjectWithDetails } from "@repo/api/src/types/project";
 import { parseProjectTreeResponse } from "@repo/api/src/types/project-tree";
 import { Button } from "@repo/design-system/components/ui/button";
@@ -12,117 +13,130 @@ import type {
   ArtifactListHostRendering,
   ArtifactListShellController,
 } from "../../shared/components/generic-artifact-surface/preview/components/artifact-list-shell-content";
+import { ArtifactListToolbar } from "../../shared/components/generic-artifact-surface/preview/components/artifact-list-toolbar";
 import { GenericArtifactListView } from "../../shared/components/generic-artifact-surface/preview/components/artifact-shells";
-import { useManualArtifactOrderingEnabled } from "../../shared/feature-flags/use-manual-artifact-ordering";
 import { projectTreeKeys } from "../hooks/project-tree-keys";
-import { PROJECT_ARTIFACT_LIST_RETRY_LABEL } from "../lib/project-artifact-list-copy";
+import { projectBoardListToolbar } from "../lib/project-artifact-board-list-filters";
+import {
+  PROJECT_ARTIFACT_LIST_RETRY_LABEL,
+  PROJECT_LOADING_LABEL,
+} from "../lib/project-artifact-list-copy";
 import { ProjectArtifactListBoard } from "./project-artifact-list-board";
 import { ProjectListLayout } from "./project-artifact-list-layout";
 import { ProjectSelectionActions } from "./project-artifact-selection-actions";
-import {
-  ProjectArtifactTreeGrid,
-  type ProjectArtifactTreeHost,
-} from "./project-artifact-tree-grid";
+import { ProjectArtifactsLoading } from "./project-artifacts-loading";
+import { useAnnounceProjectLoading } from "./project-loading-announcement";
 import { ProjectListSelectionActions } from "./project-registered-selection-actions";
 
-/** Render the shared list and bounded root continuation after read settlement. */
+export type ProjectArtifactListHost = ArtifactListHostRendering & {
+  renderTreeLead: NonNullable<ArtifactListHostRendering["renderLead"]>;
+};
+
 export function ProjectArtifactListResult({
   board,
   controller,
   expansionLoader,
-  failed,
   hasMoreRootPages,
+  hierarchyIncomplete = false,
   host,
   isLoadingMoreRootPages,
   loadMoreRootPages,
+  loadMoreRootPagesFailed,
   loading,
-  onRetry,
 }: {
   board: Readonly<{
-    /** The list's custom-field columns, whose filters the board applies. */
     customFieldColumns: readonly ArtifactListColumnExtension[];
+    customFields?: readonly CustomFieldWithOptions[];
     editHandlers: RowEditHandlers;
     project: ProjectWithDetails;
-    /** The list's text search, which the board applies too. */
-    search: string;
     teamId: string;
   }>;
   controller: ArtifactListShellController;
   expansionLoader: ReactNode;
-  failed: boolean;
   hasMoreRootPages?: boolean;
-  host: ArtifactListHostRendering & ProjectArtifactTreeHost;
+  hierarchyIncomplete?: boolean;
+  host: ProjectArtifactListHost;
   isLoadingMoreRootPages?: boolean;
   loadMoreRootPages?: () => void;
+  loadMoreRootPagesFailed?: boolean;
   loading: boolean;
-  onRetry: () => void;
 }) {
-  const manualOrderingEnabled = useManualArtifactOrderingEnabled();
-  if (loading || failed) {
+  const pageAnnounces = useAnnounceProjectLoading(loading);
+  const listHost: ProjectArtifactListHost = loading
+    ? {
+        ...host,
+        loadingRowsLabel: PROJECT_LOADING_LABEL,
+        loadingRowsSilent: pageAnnounces,
+        pagination: null,
+      }
+    : host;
+  if (loading && controller.layout === "board") {
     return (
-      <div className="p-4" role="status">
-        {failed ? (
-          <Button onClick={onRetry} variant="outline">
-            {PROJECT_ARTIFACT_LIST_RETRY_LABEL}
-          </Button>
-        ) : (
-          "Loading project"
-        )}
-      </div>
+      <>
+        <ArtifactListToolbar controller={{ ...controller, host }} />
+        <ProjectArtifactsLoading
+          announce={!pageAnnounces}
+          columnIds={controller.visibleColumnIds}
+        />
+      </>
     );
   }
   const showHierarchyTree =
-    manualOrderingEnabled &&
     controller.hierarchyView.enabled &&
     controller.layout === "list" &&
-    // Grouping is the shell grid's, as on Documents: with Group set the list
-    // renders its group headers instead of the flat tree.
     controller.groupBy === "none" &&
-    !("resultsState" in host);
+    !("resultsState" in host || host.emptyState);
   const artifactList = (
     <GenericArtifactListView
       controller={controller}
       host={
         showHierarchyTree
           ? {
-              ...host,
+              ...listHost,
+              hierarchyGrid: true,
+              isHierarchyTotalPartial:
+                hasMoreRootPages === true || hierarchyIncomplete,
+              compactTreeLead: true,
+              renderLead: host.renderTreeLead,
               bulkActions: controller.manualOrderingActive ? (
                 <HierarchySelectionReadiness actions={host.bulkActions} />
               ) : (
                 host.bulkActions
               ),
-              resultsState: (
-                <ProjectArtifactTreeGrid controller={controller} host={host} />
-              ),
             }
-          : host
+          : listHost
       }
     />
   );
   const list = (
     <>
       {expansionLoader}
-      {showHierarchyTree ? (
-        <div
-          className="flex min-h-0 w-full min-w-0 max-w-[100dvw] flex-1 flex-col overflow-hidden"
-          data-testid="project-hierarchy-host"
-        >
-          {artifactList}
-        </div>
-      ) : (
-        artifactList
-      )}
-      {hasMoreRootPages && loadMoreRootPages && (
-        <div className="flex justify-center px-4 pb-4">
-          <Button
-            disabled={isLoadingMoreRootPages}
-            onClick={loadMoreRootPages}
-            variant="outline"
-          >
-            {isLoadingMoreRootPages ? "Loading..." : "Load more"}
-          </Button>
-        </div>
-      )}
+      <div
+        className={
+          showHierarchyTree
+            ? "flex min-h-0 w-full min-w-0 max-w-[100dvw] flex-1 flex-col overflow-hidden"
+            : "contents"
+        }
+        data-testid={showHierarchyTree ? "project-hierarchy-host" : undefined}
+      >
+        {artifactList}
+      </div>
+      {hasMoreRootPages &&
+        loadMoreRootPages &&
+        (!host.pagedSource || loadMoreRootPagesFailed) && (
+          <div className="flex justify-center px-4 pb-4">
+            <Button
+              disabled={isLoadingMoreRootPages}
+              onClick={loadMoreRootPages}
+              variant="outline"
+            >
+              {rootContinuationLabel(
+                isLoadingMoreRootPages,
+                loadMoreRootPagesFailed
+              )}
+            </Button>
+          </div>
+        )}
     </>
   );
   return (
@@ -130,13 +144,11 @@ export function ProjectArtifactListResult({
       board={
         <ProjectArtifactListBoard
           {...board}
-          toolbar={{
-            customFieldRangeColumnIds: rangeColumnIds(board.customFieldColumns),
-            dateDimension: controller.dateDimension,
-            extensionFilters: controller.extensionFilters,
-            filters: controller.filters,
-            search: board.search,
-          }}
+          groupBy={controller.groupBy}
+          toolbar={projectBoardListToolbar(
+            controller,
+            board.customFieldColumns
+          )}
           visibleColumnIds={controller.visibleColumnIds}
         />
       }
@@ -183,13 +195,12 @@ function HierarchySelectionReadiness({ actions }: { actions: ReactNode }) {
   });
 }
 
-/** Custom-field columns the list filters by range rather than by label. */
-function rangeColumnIds(
-  columns: readonly ArtifactListColumnExtension[]
-): ReadonlySet<string> {
-  return new Set(
-    columns
-      .filter((column) => column.filterRange !== undefined)
-      .map((column) => column.id)
-  );
+function rootContinuationLabel(
+  loading: boolean | undefined,
+  failed: boolean | undefined
+): string {
+  if (loading) {
+    return "Loading...";
+  }
+  return failed ? PROJECT_ARTIFACT_LIST_RETRY_LABEL : "Load more";
 }

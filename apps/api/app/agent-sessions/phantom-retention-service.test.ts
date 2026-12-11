@@ -62,27 +62,12 @@ describe("phantomSessionWhere", () => {
 
   it("requires idle AND aged AND no-PR AND no pending chunk AND desktop-sync origin", () => {
     const where = phantomSessionWhere(cutoff, null);
-    // Origin gate: LOOP-materialized sessions are never swept here.
     expect(where.origin).toBe(SessionOrigin.DESKTOP_SYNC);
-    // The idle SSOT predicate is ANDed verbatim — purge/read/sync agree on
-    // "phantom".
     expect(where.AND).toContainEqual(SESSION_IDLE_WHERE);
-    // The no-PR guard is the NEGATION of the has-PR predicate: a session that
-    // produced a PR is spared even if its rollup reads zero.
     expect(where.AND).toContainEqual({ NOT: SESSION_HAS_PR_WHERE });
-    // The age guard: last activity older than the cutoff. ISS-6463
-    // made `lastActivityAt` NOT NULL, so this is one comparison on the anchor
-    // column rather than a disjunction with a `sessionStartedAt` fallback.
     expect(where.AND).toContainEqual({ lastActivityAt: { lt: cutoff } });
-    // A session being rebuilt across chunk transactions can transiently look
-    // idle even when it is real. The open-sequence marker keeps it out of the
-    // destructive sweep until the final chunk clears the marker.
     expect(where.AND).toContainEqual({ pendingChunkRevision: null });
-    // ISS-5801: a STAGED (not-yet-active) invocation generation keeps
-    // component_invocation_count at 0, so the idle predicate cannot see the
-    // in-flight work — any generation row spares its parent from the sweep.
     expect(where.AND).toContainEqual({ invocationGenerations: { none: {} } });
-    // No org scope when orgId is null.
     expect(where.artifact).toBeUndefined();
   });
 
@@ -123,11 +108,12 @@ describe("purgePhantomSessionsBatch", () => {
         ]),
       },
       sessionTranscript: {
-        findMany: vi.fn().mockResolvedValue([
-          { objectStorageKey: "transcripts/a1/main" },
-          // Empty keys (never-uploaded rows) are filtered out.
-          { objectStorageKey: "" },
-        ]),
+        findMany: vi
+          .fn()
+          .mockResolvedValue([
+            { objectStorageKey: "transcripts/a1/main" },
+            { objectStorageKey: "" },
+          ]),
         deleteMany: vi.fn().mockResolvedValue({ count: 2 }),
       },
       artifact: { deleteMany: vi.fn().mockResolvedValue({ count: 2 }) },
@@ -145,10 +131,6 @@ describe("purgePhantomSessionsBatch", () => {
       deletedSessionIdsComplete: true,
       transcriptKeys: ["transcripts/a1/main"],
     });
-    // The selection uses the full phantom predicate — the safety gates travel
-    // with every batch — and carries the ISS-10171 total ordering, so a
-    // `take`-bounded page has a defined answer when rows tie on
-    // `lastActivityAt`.
     expect(db.sessionDetail.findMany).toHaveBeenCalledWith({
       where: phantomSessionWhere(cutoff, null),
       select: {
@@ -159,11 +141,6 @@ describe("purgePhantomSessionsBatch", () => {
       orderBy: [{ lastActivityAt: "asc" }, { artifactId: "asc" }],
       take: 10,
     });
-    // ISS-8200: `externalSessionId` here came OUT of `SessionDetail`, so the
-    // transcript match is over every key that identity could be stored under —
-    // a pre-ISS-8125 transcript row still holds the RAW value while its session
-    // was re-keyed by ISS-8069. An id inside the byte budget yields exactly one
-    // candidate, so the predicate is unchanged for ordinary traffic.
     const identityWhere = {
       OR: [
         { computeTargetId: "ct1", externalSessionId: { in: ["s1"] } },
@@ -173,19 +150,12 @@ describe("purgePhantomSessionsBatch", () => {
     expect(db.sessionTranscript.deleteMany).toHaveBeenCalledWith({
       where: identityWhere,
     });
-    // The DELETE re-checks the open-sequence marker: a chunk-0 apply that
-    // commits between the findMany and this statement is visible under READ
-    // COMMITTED, so an id-only delete would sweep it anyway.
     expect(db.artifact.deleteMany).toHaveBeenCalledWith({
       where: {
         id: { in: ["a1", "a2"] },
         session: { is: { pendingChunkRevision: null } },
       },
     });
-    // Transcripts are reclaimed AFTER the artifact delete, because which rows
-    // the delete-time recheck actually removed is not known until it returns.
-    // `SessionTranscript` keeps its own identity columns, so the rows stay
-    // findable once the SetNull FK clears.
     expect(
       db.sessionTranscript.deleteMany.mock.invocationCallOrder[0]
     ).toBeGreaterThan(db.artifact.deleteMany.mock.invocationCallOrder[0]);
@@ -200,10 +170,7 @@ describe("purgePhantomSessionsBatch", () => {
       sessionDetail: {
         findMany: vi
           .fn()
-          // Selection sees both rows...
           .mockResolvedValueOnce(phantoms)
-          // ...and after the delete, a2 is still present: its chunk-0 apply
-          // committed in the select→delete gap, so the recheck spared it.
           .mockResolvedValueOnce([{ artifactId: "a2" }]),
       },
       sessionTranscript: {
@@ -224,13 +191,6 @@ describe("purgePhantomSessionsBatch", () => {
       deletedSessionIdsComplete: false,
       transcriptKeys: ["transcripts/a1/main"],
     });
-    // The spared session keeps its transcript row and its S3 object — only the
-    // identity of the row that actually went away is purged.
-    // ISS-8200: `externalSessionId` here came OUT of `SessionDetail`, so the
-    // transcript match is over every key that identity could be stored under —
-    // a pre-ISS-8125 transcript row still holds the RAW value while its session
-    // was re-keyed by ISS-8069. An id inside the byte budget yields exactly one
-    // candidate, so the predicate is unchanged for ordinary traffic.
     const identityWhere = {
       OR: [{ computeTargetId: "ct1", externalSessionId: { in: ["s1"] } }],
     };
@@ -291,8 +251,6 @@ describe("purgePhantomSessionsBatch", () => {
               externalSessionId: "s2",
             },
           ])
-          // A concurrent sweep took one row; which one is not observable, so the
-          // batch refuses to claim either id as proven-deleted.
           .mockResolvedValueOnce([]),
       },
       sessionTranscript: {
@@ -318,11 +276,6 @@ describe("phantomRetentionService", () => {
   });
 
   it("re-finds candidates inside each delete transaction (late-chunk safety)", async () => {
-    // A session that was idle at selection but received a substantive chunk
-    // before the delete transaction ran must NOT be purged. Model this by
-    // returning the phantom on the first tx find and NOTHING on the second: the
-    // sweep converges (deletes the still-phantom batch, then the empty re-find
-    // stops the loop) and never deletes a row the second find excluded.
     const now = new Date("2026-06-26T00:00:00.000Z");
     let findCall = 0;
     const db = {
@@ -360,7 +313,6 @@ describe("phantomRetentionService", () => {
         Array.from({ length: 100 }, (_, i) => `a${i}`)
       );
       expect(result.deletedSessionIdsComplete).toBe(false);
-      // Two finds: the full batch, then the empty re-find that stops the loop.
       expect(db.sessionDetail.findMany).toHaveBeenCalledTimes(2);
     } finally {
       txSpy.mockRestore();
@@ -368,9 +320,6 @@ describe("phantomRetentionService", () => {
   });
 
   it("keeps sweeping when a full batch deletes short of its candidate count", async () => {
-    // 500 candidates, 499 deleted: one row was spared by the delete-time marker
-    // recheck (or taken by an overlapping worker). Terminating on `deleted`
-    // would strand every remaining candidate until the next daily run.
     const now = new Date("2026-06-26T00:00:00.000Z");
     const db = createShortDeleteSweepDb();
     const txSpy = vi
@@ -382,7 +331,6 @@ describe("phantomRetentionService", () => {
     try {
       const result = await phantomRetentionService.runPhantomSweep(now, 24);
       expect(result.exitCode).toBe(0);
-      // 499 from the short batch plus the 1 the second batch reached.
       expect(result.deleted).toBe(500);
       expect(db.artifact.deleteMany).toHaveBeenCalledTimes(2);
     } finally {
@@ -391,10 +339,6 @@ describe("phantomRetentionService", () => {
   });
 
   it("reports spared candidates as a counted shortfall, not an inference", async () => {
-    // ISS-10171: 500 selected, 499 deleted. The one the delete-time marker
-    // recheck (or an overlapping sweep) kept is a REAL number an operator can
-    // watch, and it is counted only from the batch whose candidates it
-    // describes — the second batch deletes everything it selected and adds none.
     const now = new Date("2026-06-26T00:00:00.000Z");
     const db = createShortDeleteSweepDb();
     const txSpy = vi
@@ -512,13 +456,6 @@ describe("phantomRetentionService", () => {
   });
 });
 
-/**
- * The 500-selected / 499-deleted sweep fixture: a full batch whose DELETE falls
- * one short — the delete-time `pendingChunkRevision` recheck spared a row, or an
- * overlapping sweep took it — followed by a second batch that drains the rest of
- * the backlog. Two cases read different facts off this one shape (that the sweep
- * keeps going, and what it counts as spared), so the shape lives here once.
- */
 function createShortDeleteSweepDb() {
   const fullBatch = Array.from({ length: 500 }, (_, i) => ({
     artifactId: `a${i}`,
@@ -530,9 +467,7 @@ function createShortDeleteSweepDb() {
       findMany: vi
         .fn()
         .mockResolvedValueOnce(fullBatch)
-        // Survivor re-read for the short batch: a499 was spared.
         .mockResolvedValueOnce([{ artifactId: "a499" }])
-        // The sweep continues into the remaining backlog.
         .mockResolvedValueOnce([
           {
             artifactId: "b1",

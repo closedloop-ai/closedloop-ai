@@ -77,10 +77,6 @@ describe("GET /api/integrations/google", () => {
     expect(mockGeneratePKCE).not.toHaveBeenCalled();
   });
 
-  // Asserted as a whole object, not parameter by parameter: dropping
-  // access_type or prompt costs the refresh token, and dropping response_type
-  // or the scope breaks the grant, but each survives a spot check of the
-  // parameters someone thought to name.
   it("sends the same state to Google that it stores in the cookie", async () => {
     const response = await GET();
 

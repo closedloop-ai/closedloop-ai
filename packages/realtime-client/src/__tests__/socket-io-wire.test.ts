@@ -59,7 +59,6 @@ describe("createSocketIoRealtimeClient against a real socket.io server", () => {
         onConnection: (socket) => {
           welcome(socket);
           acceptJoins(socket, () => {
-            // An event this client has no handler for must not disturb it.
             socket.emit("rt:presence", { who: "someone" });
             const signal: SignalPayload = {
               channel: CHANNEL,
@@ -242,7 +241,6 @@ type ServerOptions = {
   onConnection: (socket: Socket) => void;
 };
 
-/** Serves socket.io the way apps/realtime does: the contract's path, websocket only. */
 async function startServer(options: ServerOptions): Promise<string> {
   const httpServer = createServer();
   const io = new Server(httpServer, {

@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   state: { status: "authenticated", organizationId: "org-1" as string | null },
   beginSignIn: vi.fn(),
   listing: vi.fn(),
+  listingProps: vi.fn(),
 }));
 vi.mock("../../../shared-agent-sessions/desktop-auth-provider", () => ({
   useDesktopAuth: () => ({
@@ -16,9 +17,11 @@ vi.mock("../../../shared-agent-sessions/desktop-auth-provider", () => ({
 }));
 vi.mock("@repo/app/documents/components/index/documents-index-surface", () => ({
   DocumentsIndexSurface: (props: {
+    nestedRows?: boolean;
     renderHeader: (action: ReactNode) => ReactNode;
   }) => {
     mocks.listing();
+    mocks.listingProps(props);
     return (
       <>
         {props.renderHeader(<button type="button">Add document</button>)}
@@ -64,5 +67,11 @@ describe("native Documents listing", () => {
     render(<DocumentsView />);
     expect(screen.getByText("Shared Documents listing")).toBeDefined();
     expect(screen.queryByRole("button", { name: "Reorder row" })).toBeNull();
+  });
+  it("ISS-14196 renders the shared list's nests as a tree, like Web", () => {
+    render(<DocumentsView />);
+    expect(mocks.listingProps).toHaveBeenCalledWith(
+      expect.objectContaining({ nestedRows: true })
+    );
   });
 });

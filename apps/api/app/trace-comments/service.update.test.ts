@@ -23,19 +23,25 @@ vi.mock("@repo/database", async () => {
   });
 });
 
+vi.mock(
+  "@/app/integrations/github/issue-sync/comment-publication-service",
+  () => ({ publicationService: { enqueue: vi.fn() } })
+);
+
+vi.mock("@/app/notifications/service/deleted-comments", () => ({
+  refreshCommentNotificationSnippets: vi.fn(),
+  scrubDeletedCommentNotifications: vi.fn(),
+}));
+
 vi.mock("@/app/compute-targets/service", () => ({
   computeTargetsService: {
     findOwnedById: vi.fn(),
   },
 }));
 
-vi.mock("@/lib/mention-notifications", () => ({
-  dispatchMentionNotifications: vi.fn(),
-}));
-
 import { storedSessionTraceThreadColumns as storedThreadColumns } from "@/__tests__/support/trace-comments/trace-comment-thread.test-fixtures";
 import { computeTargetsService } from "@/app/compute-targets/service";
-import { dispatchMentionNotifications } from "@/lib/mention-notifications";
+import { publicationService } from "@/app/integrations/github/issue-sync/comment-publication-service";
 import { getMockWithDb } from "../../__tests__/utils/db-helpers";
 import { traceCommentsService } from "./service";
 
@@ -90,7 +96,6 @@ describe("traceCommentsService edits", () => {
           },
         ],
       })
-      // ISS-11216 (#8875): `findThreadOrigin` reads the thread's opening comment.
       .mockResolvedValueOnce({
         createdById: "user-1",
         comments: [{ id: "comment-1", authorId: "user-1" }],
@@ -118,6 +123,7 @@ describe("traceCommentsService edits", () => {
     });
     mockWithDb.tx.mockImplementation((callback) =>
       callback({
+        $queryRaw: vi.fn().mockResolvedValue([]),
         commentThread: {
           update: vi.fn().mockResolvedValue({ revision: 1 }),
           findFirst: commentThreadFindFirst,
@@ -172,6 +178,13 @@ describe("traceCommentsService edits", () => {
         where: { id: "comment-1" },
       })
     );
+    expect(publicationService.enqueue).toHaveBeenCalledWith(
+      expect.objectContaining({
+        artifactId: "session-artifact-1",
+        commentId: "comment-1",
+        operation: "update",
+      })
+    );
   });
 
   it("replaces mentions on an edit that passes an explicit empty list (FEA-3490)", async () => {
@@ -219,7 +232,6 @@ describe("traceCommentsService edits", () => {
           },
         ],
       })
-      // ISS-11216 (#8875): `findThreadOrigin` reads the thread's opening comment.
       .mockResolvedValueOnce({
         createdById: "user-1",
         comments: [{ id: "comment-1", authorId: "user-1" }],
@@ -243,33 +255,27 @@ describe("traceCommentsService edits", () => {
           },
         ],
       });
-    // findUnique IS consulted on every edit now (FEA-3490): the prior mentions
-    // are the baseline for the notification delta. Here the comment previously
-    // mentioned user-2, and the edit clears mentions to [].
     const commentFindUnique = vi.fn().mockResolvedValue({
       body: { type: "doc", content: [], mentions: ["user-2"] },
     });
     mockWithDb.tx.mockImplementation((callback) =>
       callback({
+        $queryRaw: vi.fn().mockResolvedValue([]),
         commentThread: {
           findFirst: commentThreadFindFirst,
           update: vi.fn().mockResolvedValue({ revision: 1 }),
         },
         comment: { update: commentUpdate, findUnique: commentFindUnique },
         user: {
-          findMany: vi
-            .fn()
-            // scopeMentionsToOrg: explicit [] short-circuits, so this is the
-            // author-resolution query only.
-            .mockResolvedValue([
-              {
-                id: "user-1",
-                firstName: "Test",
-                lastName: "User",
-                email: "test@example.com",
-                avatarUrl: null,
-              },
-            ]),
+          findMany: vi.fn().mockResolvedValue([
+            {
+              id: "user-1",
+              firstName: "Test",
+              lastName: "User",
+              email: "test@example.com",
+              avatarUrl: null,
+            },
+          ]),
         },
       })
     );
@@ -286,15 +292,9 @@ describe("traceCommentsService edits", () => {
     });
 
     expect(result).toMatchObject({ ok: true });
-    // The delta baseline is read, but scopeMentionsToOrg still short-circuits on
-    // the explicit [] (no member-scoping query), and the cleared body carries no
-    // mentions.
     expect(commentFindUnique).toHaveBeenCalled();
     expect(editedBody).toMatchObject({ type: "doc" });
     expect(editedBody).not.toHaveProperty("mentions");
-    // Clearing mentions removes user-2 (nothing is newly added), so nobody is
-    // pinged.
-    expect(dispatchMentionNotifications).not.toHaveBeenCalled();
   });
 
   it("rejects trace comment edit and delete for non-authors", async () => {

@@ -3,9 +3,13 @@ import { GitHubActorType } from "@repo/api/src/types/github-actor";
 import { GitHubFetchTrigger } from "@repo/api/src/types/github-read-model";
 import { BranchSignalType } from "@repo/realtime-contract/signals";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { seedBranchOwners } from "@/app/branches/branch-owner-seed/branch-owner-seed";
+import { dispatchInferredOwnershipNotifications } from "@/lib/ownership-notifications";
 
-// ISS-12463: the branch-owner seed is raw SQL this stubbed database does not
-// model; its wiring is pinned by the real-Postgres seed-wiring suite.
+vi.mock("@/lib/ownership-notifications", () => ({
+  dispatchInferredOwnershipNotifications: vi.fn(),
+}));
+
 vi.mock("@/app/branches/branch-owner-seed/branch-owner-seed", () => ({
   seedBranchOwners: vi.fn().mockResolvedValue(0),
 }));
@@ -93,10 +97,6 @@ const mockPersistHeadAuthority =
 const NOW = new Date("2026-08-03T12:00:00.000Z");
 const FETCH_UPDATED_AT = new Date("2026-08-02T00:00:00Z");
 
-/**
- * The filed Branch defaults to the `pr()` head in the PR's own repository, so
- * no ISS-12344 move is due.
- */
 let detailRow: {
   id: string;
   filedBranchName?: string;
@@ -115,7 +115,6 @@ beforeEach(() => {
   vi.clearAllMocks();
   detailRow = null;
   failureRows = [];
-  // Identity, provider watermark, and branch owner share the batched read.
   findFirst.mockResolvedValue(null);
   executeRaw.mockResolvedValue(1);
   findMany.mockImplementation(
@@ -199,8 +198,6 @@ describe("writeReconciledPullRequest (detail-only, monotonic)", () => {
     const wrote = await writeReconciledPullRequest(pr(), CONTEXT);
 
     expect(wrote).toBe(true);
-    // App-repo identity: the shared batched read, keyed on (repositoryId,
-    // number) and org-scoped. ISS-8919 retired the per-PR findUnique.
     expect(findMany).toHaveBeenCalledWith({
       where: {
         organizationId: "org-1",
@@ -211,8 +208,6 @@ describe("writeReconciledPullRequest (detail-only, monotonic)", () => {
       select: IDENTITY_SELECT,
     });
     expect(findUnique).not.toHaveBeenCalled();
-    // The metric fields + M1 watermark/head oid feed the detail update, and the
-    // reconciler NEVER sets isCurrent (setCurrent: false).
     expect(mockBuild).toHaveBeenCalledWith(
       expect.objectContaining({
         prState: "MERGED",
@@ -224,13 +219,10 @@ describe("writeReconciledPullRequest (detail-only, monotonic)", () => {
         verifiedAt: NOW,
         mergedAt: FETCH_UPDATED_AT,
         closedAt: FETCH_UPDATED_AT,
-        // M3: the read-model author threads through to the projection row.
         authorLogin: "octocat",
       }),
       { setCurrent: false }
     );
-    // Detail-only UPDATE on the resolved row, guarded monotonically. No branch
-    // pointer / head / status-check side effects.
     expect(updateManyAndReturn).toHaveBeenCalledWith({
       select: { branchArtifactId: true },
       where: {
@@ -294,7 +286,6 @@ describe("writeReconciledPullRequest (detail-only, monotonic)", () => {
       branchArtifactId: oldBranchId,
       githubUpdatedAt: new Date("2026-08-01T00:00:00Z"),
     };
-    // The identity read saw A; the guarded write lands on the row now under B.
     updateManyAndReturn.mockResolvedValueOnce([
       { branchArtifactId: currentBranchId },
     ]);
@@ -408,9 +399,6 @@ describe("writeReconciledPullRequest (detail-only, monotonic)", () => {
 
     await writeReconciledPullRequest(pr(), { ...CONTEXT, repositoryId: null });
 
-    // The where clause must NOT filter isCurrent — a superseded (isCurrent=false)
-    // merged row still holds LOC the metric needs and this is its only refresh
-    // path. The partial-unique already guarantees a single repo-less row.
     const [call] = findMany.mock.calls;
     expect(call[0].where).not.toHaveProperty("isCurrent");
   });
@@ -463,8 +451,6 @@ describe("writeReconciledPullRequest (detail-only, monotonic)", () => {
 
   it("reports no write when the monotonic guard matches zero rows", async () => {
     detailRow = { id: "detail-1" };
-    // A newer webhook already advanced the watermark, so the guarded updateManyAndReturn
-    // no-ops (count 0) — the sweep's write count must not treat that as a write.
     updateManyAndReturn.mockResolvedValueOnce([]);
 
     const wrote = await writeReconciledPullRequest(pr(), CONTEXT);
@@ -532,8 +518,6 @@ describe("writeReconciledPullRequest (detail-only, monotonic)", () => {
     expect(refilePullRequestUnderGitHubHead).not.toHaveBeenCalled();
   });
 
-  // ISS-12344 review (PR #8704): a same-named Branch of another repository is
-  // not this PR's head Branch, so the name match alone must not skip the move.
   it("re-files a PR filed under a same-named Branch of another repository", async () => {
     detailRow = {
       id: "detail-1",
@@ -593,11 +577,7 @@ describe("writeReconciledPullRequestFailures (per-row write boundaries)", () => 
     const written = await writeReconciledPullRequestFailures(FAILURE_INPUT);
 
     expect(written).toBe(3);
-    // The read stays ONE batched query however many numbers the caller passes.
     expect(findMany).toHaveBeenCalledTimes(1);
-    // ISS-8919: the refresh lane batched its own per-PR identity lookup onto
-    // this same read, so both lanes now share one query — hence the stable
-    // `id ASC` order and the `number` the refresh lane keys its map by.
     expect(findMany).toHaveBeenCalledWith({
       where: {
         organizationId: "org-1",
@@ -607,9 +587,6 @@ describe("writeReconciledPullRequestFailures (per-row write boundaries)", () => 
       orderBy: { id: "asc" },
       select: IDENTITY_SELECT,
     });
-    // ISS-6604: each compare-and-swap write gets its own short boundary, so a
-    // slow or contended row cannot exhaust one shared 5s transaction budget and
-    // roll the whole batch back.
     expect(mockWithDb.tx).not.toHaveBeenCalled();
     expect(mockWithDb).toHaveBeenCalledTimes(4);
     expect(mockPersistFailure).toHaveBeenCalledTimes(3);
@@ -633,9 +610,6 @@ describe("writeReconciledPullRequestFailures (per-row write boundaries)", () => 
 
     const written = await writeReconciledPullRequestFailures(FAILURE_INPUT);
 
-    // The rows before the failure committed on their own boundaries (nothing
-    // rolls them back) AND the rows behind it still got their observation, so
-    // one contended row cannot starve the tail of the batch next tick.
     expect(written).toBe(2);
     expect(mockPersistFailure).toHaveBeenCalledTimes(3);
     expect(mockPersistFailure.mock.calls.map((call) => call[1])).toEqual([
@@ -689,7 +663,6 @@ describe("writeReconciledPullRequestFailures (per-row write boundaries)", () => 
   });
 });
 
-/** The batched identity read's select, which carries the filed Branch. */
 const IDENTITY_SELECT = {
   id: true,
   number: true,
@@ -713,7 +686,45 @@ function filedUnder(
   };
 }
 
-/** A read whose head GitHub reports in the PR's own repository. */
 const SAME_REPOSITORY_HEAD = {
   headRepository: { repository: { fullName: "acme/widgets" } },
 };
+
+it("dispatches changed inferred owners only after the reconcile transaction commits", async () => {
+  detailRow = {
+    id: "pr-detail",
+    branchArtifactId: "branch",
+    githubUpdatedAt: FETCH_UPDATED_AT,
+  };
+  const rows = [{ artifactId: "branch", assigneeId: "owner" }];
+  vi.mocked(seedBranchOwners).mockImplementationOnce(
+    (_tx, _org, _ids, collect) => {
+      collect?.(rows);
+      expect(dispatchInferredOwnershipNotifications).not.toHaveBeenCalled();
+      return Promise.resolve(1);
+    }
+  );
+  await writeReconciledPullRequest(pr(), CONTEXT);
+  expect(dispatchInferredOwnershipNotifications).toHaveBeenCalledWith(
+    CONTEXT.organizationId,
+    rows
+  );
+});
+
+it("does not dispatch collected owners when the reconcile transaction rolls back", async () => {
+  detailRow = {
+    id: "pr-detail",
+    branchArtifactId: "branch",
+    githubUpdatedAt: FETCH_UPDATED_AT,
+  };
+  vi.mocked(seedBranchOwners).mockImplementationOnce(
+    (_tx, _org, _ids, collect) => {
+      collect?.([{ artifactId: "branch", assigneeId: "owner" }]);
+      return Promise.reject(new Error("rollback"));
+    }
+  );
+  await expect(writeReconciledPullRequest(pr(), CONTEXT)).rejects.toThrow(
+    "rollback"
+  );
+  expect(dispatchInferredOwnershipNotifications).not.toHaveBeenCalled();
+});

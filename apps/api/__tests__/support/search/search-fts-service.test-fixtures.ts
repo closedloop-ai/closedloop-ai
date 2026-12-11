@@ -4,14 +4,8 @@ import { withDb } from "@repo/database";
 import { type Mock, vi } from "vitest";
 import type { UnifiedSearchParams } from "@/app/search/search-fts-service";
 
-/**
- * Shared doubles for the `search-fts-service` suites. Each suite mocks
- * `@repo/database` itself, so `withDb` here is that suite's mock.
- */
-
 export const mockWithDb = withDb as unknown as Mock;
 export const ORG = "11111111-1111-1111-1111-111111111111";
-/** The `entity_id = …` equality predicate only the EXACT id/slug lane emits. */
 export const EXACT_ID_PREDICATE = /entity_id"?\s*=/;
 
 export type Candidate = {
@@ -27,11 +21,6 @@ export type Candidate = {
   anchor_entity_id: string | null;
 };
 
-/**
- * Flatten a mocked Prisma.sql fragment tree to raw SQL text so the `$queryRaw`
- * fake can tell the EXACT id/slug lane (`entity_id = …::uuid` / `lower("slug")`)
- * apart from the FTS candidate scan.
- */
 export function sqlText(node: unknown): string {
   if (node === null || node === undefined) {
     return "";
@@ -55,23 +44,13 @@ export function sqlText(node: unknown): string {
   return "";
 }
 
-/**
- * Install a fake `withDb` whose db exposes `$queryRaw` (returns the given
- * candidates) and `artifact/project.findMany` (returns only the ids present
- * in `visible[type]`) — the source-of-truth re-auth mock. Records the ids each
- * source table was queried with so a test can assert re-auth is set-based.
- */
 export function installDb(options: {
   candidates: Candidate[];
   visible: Partial<Record<string, string[]>>;
   onFind?: (type: string, ids: string[]) => void;
-  /** Org's `searchIncludeTranscripts` value returned by organization.findUnique. */
   transcriptGateOn?: boolean;
-  /** Rows the EXACT id/slug lookup lane returns (defaults to none). */
   exactCandidates?: Candidate[];
-  /** Users the `@owner` resolver returns (defaults to none). */
   ownerUserIds?: string[];
-  /** Projects the `:project` resolver returns (defaults to none). */
   projectRows?: Array<{ id: string }>;
 }): FakeSearchDb {
   const findFor = (type: string) =>
@@ -86,8 +65,6 @@ export function installDb(options: {
       }
     );
 
-  // agent_session re-auth queries SessionDetail by `artifactId` and returns
-  // `{ artifactId }` rows, so it needs its own shaped fake.
   const sessionFindMany = vi.fn(
     (args: { where: { artifactId: { in: string[] } } }) => {
       const requested = args.where.artifactId.in;
@@ -103,8 +80,6 @@ export function installDb(options: {
     }
   );
 
-  // Comment re-auth queries `comment.findMany` scoped through the owning thread
-  // (`thread.is.organizationId`) + `deletedAt: null`, returning `{ id }` rows.
   const commentFindMany = vi.fn(
     (args: { where: { id: { in: string[] }; [key: string]: unknown } }) => {
       const requested = args.where.id.in;
@@ -116,8 +91,6 @@ export function installDb(options: {
     }
   );
 
-  // Branch re-auth queries `branchDetail.findMany` by `artifactId`, returning
-  // `{ artifactId }` rows.
   const branchFindMany = vi.fn(
     (args: { where: { artifactId: { in: string[] } } }) => {
       const requested = args.where.artifactId.in;
@@ -131,9 +104,6 @@ export function installDb(options: {
     }
   );
 
-  // The EXACT id/slug lane and the FTS candidate scan both hit `$queryRaw`; route
-  // by SQL shape (the exact lane carries `entity_id = …::uuid` / `lower("slug")`
-  // and never a `tsv @@` match).
   const queryRaw = vi.fn((node: unknown) => {
     const text = sqlText(node);
     const isExactLane =
@@ -145,7 +115,6 @@ export function installDb(options: {
 
   const projectFindMany = vi.fn(
     (args: { where: { id?: { in: string[] }; organizationId?: string } }) => {
-      // `:project` resolver (id-less where) vs the project re-auth lane (id.in).
       if (args.where.id?.in) {
         const requested = args.where.id.in;
         options.onFind?.(SearchEntityType.Project, requested);
@@ -173,8 +142,6 @@ export function installDb(options: {
     comment: { findMany: commentFindMany },
     pullRequestDetail: { findMany: findFor(SearchEntityType.PullRequest) },
     branchDetail: { findMany: branchFindMany },
-    // agent_component re-auth (FEA-4011 Slice A) queries `agentComponent.findMany`
-    // by `id` scoped to the org, returning `{ id }` rows — same shape as findFor.
     agentComponent: { findMany: findFor(SearchEntityType.AgentComponent) },
     organization: {
       findUnique: vi.fn().mockResolvedValue({

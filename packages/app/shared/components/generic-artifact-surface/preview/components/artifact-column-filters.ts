@@ -10,11 +10,6 @@ import {
   datePresetLabel,
 } from "./artifact-list-model";
 
-/**
- * Column-id keyed facets for grid header menus. They reuse the same controller
- * as the table-level Filters menu, so both entry points update one canonical
- * state and active-filter count.
- */
 export function buildBaseColumnFilterGroups(
   controller: ArtifactFilterController,
   viewModel: TableFiltersViewModel<string, ArtifactKind>

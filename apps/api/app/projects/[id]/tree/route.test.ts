@@ -28,7 +28,13 @@ vi.mock("@repo/observability/log", () => ({
 }));
 vi.mock("@vercel/functions", () => ({ waitUntil: vi.fn() }));
 
+import { ProjectArtifactBoardSortDirection } from "@repo/api/src/types/project-artifact-board-page";
 import { ProjectTreeCategory } from "@repo/api/src/types/project-tree";
+import {
+  encodeProjectTreeRootOrder,
+  PROJECT_TREE_ROOT_ORDER_PARAM,
+  ProjectTreeRootSort,
+} from "@repo/api/src/types/project-tree-root-order";
 import { log } from "@repo/observability/log";
 import { projectTreeService } from "@/app/artifacts/project-tree-service";
 import { ProjectHierarchyReadErrorCode } from "@/app/artifacts/project-tree-service/hierarchy-projection";
@@ -43,6 +49,13 @@ import { GET } from "./route";
 const projectId = "11111111-1111-7111-8111-111111111111";
 const parentId = "22222222-2222-7222-8222-222222222222";
 const getTree = vi.mocked(projectTreeService.getProjectTreeResult);
+const rootOrder = {
+  by: ProjectTreeRootSort.Title,
+  direction: ProjectArtifactBoardSortDirection.Asc,
+};
+const titleOrderParam = new URLSearchParams({
+  [PROJECT_TREE_ROOT_ORDER_PARAM]: encodeProjectTreeRootOrder(rootOrder),
+});
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -105,6 +118,40 @@ describe("GET /projects/[id]/tree hierarchy options", () => {
     );
   });
 
+  it("passes the typed list's order to the root reader", async () => {
+    const response = await GET(
+      request(`?hierarchy=true&category=prds&limit=1&${titleOrderParam}`),
+      createMockRouteContext({ id: projectId })
+    );
+    expect(response.status).toBe(200);
+    expect(getTree).toHaveBeenCalledWith(
+      projectId,
+      mockAuthContext.user.organizationId,
+      expect.objectContaining({
+        category: ProjectTreeCategory.Prds,
+        hierarchy: true,
+        limit: 1,
+        rootOrder,
+      })
+    );
+  });
+
+  it("keeps a root read available for a newer named sort", async () => {
+    const response = await GET(
+      request(
+        `?hierarchy=true&limit=1&${PROJECT_TREE_ROOT_ORDER_PARAM}=future:asc`
+      ),
+      createMockRouteContext({ id: projectId })
+    );
+
+    expect(response.status).toBe(200);
+    expect(getTree).toHaveBeenCalledWith(
+      projectId,
+      mockAuthContext.user.organizationId,
+      expect.not.objectContaining({ rootOrder: expect.anything() })
+    );
+  });
+
   it.each([
     "?childLimit=5",
     `?parentArtifactId=${parentId}`,
@@ -113,6 +160,11 @@ describe("GET /projects/[id]/tree hierarchy options", () => {
     `?hierarchy=true&contributorUserId=${parentId}`,
     "?rootCursor=opaque-root",
     `?hierarchy=true&parentArtifactId=${parentId}&rootCursor=opaque-root`,
+    `?${titleOrderParam}`,
+    `?hierarchy=true&parentArtifactId=${parentId}&${titleOrderParam}`,
+    `?hierarchy=true&${PROJECT_TREE_ROOT_ORDER_PARAM}=title:invalid`,
+    `?${PROJECT_TREE_ROOT_ORDER_PARAM}=future:asc`,
+    `?hierarchy=true&${PROJECT_TREE_ROOT_ORDER_PARAM}=future:asc:extra`,
   ])("rejects unsupported hierarchy query %s", async (query) => {
     const response = await GET(
       request(query),

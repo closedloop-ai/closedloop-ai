@@ -3,6 +3,7 @@ import { BranchStatus } from "@repo/api/src/types/branch";
 import { CommentAnchorKind } from "@repo/api/src/types/comment-anchor-kind";
 import { STAFF_EMAIL_DOMAIN } from "@repo/api/src/types/staff-email";
 import { ArtifactType, type TransactionClient, withDb } from "@repo/database";
+import { drainUntilQuiescent } from "@/__tests__/support/stored-values/drain-until-quiescent";
 import { createEligibleBranch } from "@/__tests__/support/trace-comments/legacy-route.test-fixtures";
 import {
   type createCommittedTestOrganizationTracker,
@@ -29,7 +30,6 @@ export type CommentOrgTracker = ReturnType<
 
 const ACTIVITY_AT = new Date("2026-07-01T00:00:00.000Z");
 
-/** One org with an author, a second member, a staff member, a Session and a Branch. */
 export async function seedCommentTestOrg(
   tracker: CommentOrgTracker
 ): Promise<CommentTestOrg> {
@@ -51,8 +51,6 @@ export async function seedCommentTestOrg(
         type: ArtifactType.SESSION,
         name: `session-${suffix}`,
         status: BranchStatus.Open,
-        // Ingest stamps the uploader as Created by, which the external-id
-        // lookup scopes on (ISS-12251 D-4).
         createdById: author.id,
       },
       select: { id: true },
@@ -68,6 +66,7 @@ export async function seedCommentTestOrg(
     });
     await db.sessionDetail.create({
       data: {
+        organizationId,
         artifactId: session.id,
         computeTargetId: computeTarget.id,
         externalSessionId: `ext-${suffix}`,
@@ -86,6 +85,7 @@ export async function seedCommentTestOrg(
     );
     return { sessionArtifactId: session.id, branchArtifactId };
   });
+  await drainUntilQuiescent();
   const viewer = (userId: string) => ({ organizationId, userId });
   return {
     organizationId,
@@ -105,12 +105,6 @@ export async function seedCommentTestOrg(
   };
 }
 
-/**
- * Work released from inside a command's transaction that still runs on a pooled
- * connection of its own, as a concurrent request would. `withDb` joins the
- * transaction in its async context, and a promise continuation runs in the
- * context it was registered in, so call this before the transaction opens.
- */
 export function onOwnConnection<T>(
   work: (db: TransactionClient) => Promise<T>
 ): { run: () => Promise<T> } {
@@ -127,7 +121,6 @@ export function onOwnConnection<T>(
   };
 }
 
-/** The Postgres backend serving `db`, which tells two connections apart. */
 export async function backendPid(db: TransactionClient): Promise<number> {
   const [row] = await db.$queryRaw<
     { pid: number }[]

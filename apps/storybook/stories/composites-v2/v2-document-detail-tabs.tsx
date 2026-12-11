@@ -7,10 +7,6 @@ import {
 import { TooltipProvider } from "@repo/design-system/components/ui/tooltip";
 import type { ReactNode } from "react";
 
-// The Document Detail page's tab bodies (PRD-751, ISS-12586), each in a
-// page-height frame so it scrolls as it does on the page. Shared by the
-// Composites tab stories under Labs/Documents/Document Detail.
-
 function TabFrame({ children }: { children: ReactNode }) {
   return (
     <TooltipProvider>
@@ -19,7 +15,6 @@ function TabFrame({ children }: { children: ReactNode }) {
   );
 }
 
-/** Artifact: the document canvas, alone; its page-level actions are inert here. */
 export function DocumentArtifactTabDemo() {
   return (
     <TabFrame>

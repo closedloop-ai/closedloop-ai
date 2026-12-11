@@ -17,10 +17,6 @@ const { verifyApiKeyMock, checkApiReachableMock, logInfoMock, dbBarrier } =
     verifyApiKeyMock: vi.fn(),
     checkApiReachableMock: vi.fn(),
     logInfoMock: vi.fn(),
-    // Lets a case pin N handlers between their capacity claim and their
-    // admission. `createMcpServer` awaits exactly one `withDb` call, after the
-    // claim and before the map is touched, so a handler held here is holding a
-    // real in-flight server — the arrival shape the count bound has to survive.
     dbBarrier: {
       waitFor: 0,
       arrived: 0,
@@ -29,8 +25,6 @@ const { verifyApiKeyMock, checkApiReachableMock, logInfoMock, dbBarrier } =
     },
   }));
 
-// Also silences the per-request `[http] request` / `[mcp] session-*` lines that
-// otherwise bury this suite's real output under a burst of MAX_SESSIONS.
 vi.mock("@repo/observability/log", () => ({
   log: {
     debug: vi.fn(),
@@ -43,8 +37,6 @@ vi.mock("@repo/observability/log", () => ({
 
 vi.mock("../api-client.js", () => ({
   verifyApiKey: verifyApiKeyMock,
-  // Mirrors the real module, where verifyApiKeyDetailed is the source of truth
-  // and verifyApiKey collapses it.
   verifyApiKeyDetailed: async (plaintextKey: string) => {
     const context = await verifyApiKeyMock(plaintextKey);
     return context
@@ -65,10 +57,6 @@ vi.mock("@repo/database", () => {
     async <T>(fn: (client: typeof db) => Promise<T> | T): Promise<T> => {
       if (dbBarrier.waitFor > 0) {
         dbBarrier.arrived += 1;
-        // Safety valve. If more handlers get past their claim than the cap
-        // allows, stop holding them: the case then fails on its status
-        // assertion, which names the defect, instead of on a timeout, which
-        // does not.
         if (dbBarrier.arrived > dbBarrier.waitFor) {
           dbBarrier.open?.();
         }
@@ -137,9 +125,6 @@ function disarmDbBarrier(): void {
   dbBarrier.open = undefined;
 }
 
-// `session-capacity-refused` is a POST for both causes, so `reason` is the only
-// facet a monitor can group on to tell an initialize refusal from a shed
-// rebuild — and apps/mcp/README.md tells operators to triage by exactly that.
 function refusalReasons(): string[] {
   return logInfoMock.mock.calls
     .map(([line]) => String(line))
@@ -169,8 +154,6 @@ const TEST_ENV: Record<string, string> = {
 const previousEnv = new Map<string, string | undefined>();
 
 beforeAll(async () => {
-  // `pool: threads` shares process.env across suites in a worker, so every
-  // mutation is restored in afterAll rather than leaked to the next file.
   for (const [key, value] of Object.entries(TEST_ENV)) {
     previousEnv.set(key, process.env[key]);
     process.env[key] = value;
@@ -199,9 +182,6 @@ beforeAll(async () => {
   mcpSessions = testables.mcpSessions;
   resetInMemorySecurityState = testables.resetInMemorySecurityState;
 
-  // A setup precondition, not an assertion: if the env override did not take
-  // effect the cap tests below would run against the 200 default and pass while
-  // proving nothing, so fail loudly here instead.
   if (testables.MCP_MAX_SESSIONS !== MAX_SESSIONS) {
     throw new Error(
       `MCP_MAX_SESSIONS override did not apply: expected ${MAX_SESSIONS}, got ${testables.MCP_MAX_SESSIONS}`
@@ -238,21 +218,6 @@ beforeEach(() => {
   );
 });
 
-// A real listening server, not the mock-http doubles: those answer the MCP
-// protocol handshake with 400 (see api-key-scope-fail-closed.test.ts), so no
-// session is ever created through them and a cap assertion over them would be
-// vacuous. Only a real req/res pair completes initialize and registers a
-// session, which is the exact step this bound has to constrain.
-// `sessionId` names a session the task does not hold, which is what routes the
-// POST to the stateless rebuild instead of the initialize path — so this is
-// only an initialize when no `sessionId` is given, hence `postMcp` rather than
-// the name it carried when the rebuild had no case. `rpcMethod` is what real
-// rebuild traffic varies: an established client resumes with `tools/call` or
-// `tools/list`, not with another handshake.
-//
-// `retryAfter` comes back alongside the status because the refusal contract is
-// a 503 AND the retry it tells the client to make; asserting only the status
-// leaves the second half of that contract unpinned.
 const INITIALIZE_PARAMS = {
   protocolVersion: "2025-03-26",
   capabilities: {},
@@ -280,8 +245,6 @@ async function postMcp(
       params: rpcMethod === "initialize" ? INITIALIZE_PARAMS : {},
     }),
   });
-  // The initialize response is an SSE stream; release it so the socket does not
-  // stay open and hold the suite past its assertions.
   await response.body?.cancel();
   return {
     status: response.status,
@@ -289,12 +252,8 @@ async function postMcp(
   };
 }
 
-// Unconditional: a case that throws between useFakeTimers and a trailing
-// restore would otherwise leak a frozen clock into every later test.
 afterEach(() => {
   stopMcpSessionSweep();
-  // A case that throws while the barrier is armed would otherwise leave every
-  // later handler blocked on a gate nobody opens.
   disarmDbBarrier();
   vi.useRealTimers();
 });
@@ -312,17 +271,10 @@ describe("MCP session retention is bounded in count", () => {
     }
 
     expect(mcpSessions.size).toBe(MAX_SESSIONS);
-    // Every session displaced by the cap had its server closed, so the
-    // McpServer it carried is released rather than merely unreferenced.
     expect(closedSessionIds).toHaveLength(burst - MAX_SESSIONS);
   });
 
   it("evicts the least recently used session, not the oldest admitted", () => {
-    // Insertion order and recency order are deliberately DIFFERENT here.
-    // "busy" is admitted first and starts as the least-recently-used, so an
-    // eviction that simply takes the head of the map — or that reads
-    // lastActivityMs as it stood at admission — picks "busy" and fails this
-    // case. Only re-reading recency at eviction time picks "target".
     admitMcpSession("busy", makeSession("busy", 1000));
     admitMcpSession("target", makeSession("target", 1500));
     for (let index = 0; index < MAX_SESSIONS - 2; index += 1) {
@@ -364,8 +316,6 @@ describe("MCP session sweep runs without request traffic", () => {
     startMcpSessionSweep();
     mcpSessions.set("idle", makeSession("idle", Date.now() - (TTL_MS + 1000)));
 
-    // No request arrives in this window; before the interval existed the only
-    // sweep call site was the request handler, so this session stayed resident.
     vi.advanceTimersByTime(SWEEP_INTERVAL_MS + 1000);
 
     expect(mcpSessions.has("idle")).toBe(false);
@@ -409,15 +359,10 @@ describe("MCP session sweep runs without request traffic", () => {
 
     vi.advanceTimersByTime(SWEEP_INTERVAL_MS * 4);
 
-    // A leaked second interval would survive the single stop and reap this.
     expect(mcpSessions.has("idle")).toBe(true);
   });
 });
 
-// The suites above drive admitMcpSession directly, so on their own they stay
-// green if the production handler goes back to calling mcpSessions.set. This
-// one drives real POST /mcp initialize requests through dispatchHttpRequest,
-// so the call site itself is pinned.
 describe("the /mcp initialize path enforces the bound", () => {
   it("holds the cap across a real reconnect burst", async () => {
     const httpServer = startHttpServer(0);
@@ -431,9 +376,6 @@ describe("the /mcp initialize path enforces the bound", () => {
       const burst = MAX_SESSIONS + 8;
       for (let index = 0; index < burst; index += 1) {
         const { status } = await postMcp(address.port);
-        // Pins that the burst is real traffic. Without this, an auth or
-        // transport regression would leave the map empty and the cap
-        // assertion below would pass while proving nothing.
         expect({ index, status }).toEqual({ index, status: 200 });
       }
 
@@ -444,13 +386,6 @@ describe("the /mcp initialize path enforces the bound", () => {
   });
 
   it("refuses the surplus of a concurrent burst rather than building a server for each", async () => {
-    // The settled map size proves nothing about a concurrent burst: eviction at
-    // admission alone already lands on the cap once everything drains. What has
-    // to be pinned is the PEAK, so this case holds MAX_SESSIONS handlers open
-    // between their claim and their admission and asks what the surplus gets
-    // while every slot is committed to a server that exists but is not yet in
-    // the map. Granting them is one McpServer per in-flight request on the
-    // heap, which is the spike this bound exists to prevent.
     const httpServer = startHttpServer(0);
     try {
       await once(httpServer, "listening");
@@ -475,23 +410,15 @@ describe("the /mcp initialize path enforces the bound", () => {
         Array.from({ length: surplus }, () => postMcp(address.port))
       );
 
-      // 503, not 200 and not a session-missing error: the client was shed for
-      // capacity and the retry it is being told to make will work. The retry is
-      // half that contract, so the header is pinned with the status — a refusal
-      // that ships no Retry-After leaves the client no told-to-retry at all.
       expect(surplusResponses).toEqual(
         Array.from({ length: surplus }, () => ({
           status: 503,
           retryAfter: "1",
         }))
       );
-      // These are new clients turned away. The rebuild case below sheds an
-      // established one, and `method` is POST for both.
       expect(refusalReasons()).toEqual(
         Array.from({ length: surplus }, () => "reason=initialize")
       );
-      // Nothing was evicted to serve them either — with the table empty there
-      // is nothing to evict, which is precisely why refusing is the only bound.
       expect(closedSessionIds).toEqual([]);
       expect(mcpSessions.size).toBe(0);
 
@@ -507,11 +434,6 @@ describe("the /mcp initialize path enforces the bound", () => {
   }, 20_000);
 });
 
-// A POST carrying a session id this task does not hold rebuilds the same
-// 49-tool McpServer an admitted session holds. Before ISS-8394 it took no
-// claim, so the cap counted the sessions it admitted rather than the servers
-// resident — and every routine miss (restart, TTL expiry, eviction, non-sticky
-// load balancer) allocated outside it.
 describe("the /mcp stateless fallback is bound by the same capacity", () => {
   async function withRunningServer(
     run: (port: number) => Promise<void>
@@ -532,9 +454,6 @@ describe("the /mcp stateless fallback is bound by the same capacity", () => {
 
   it("claims a slot for the rebuild, evicting to make room for it", async () => {
     await withRunningServer(async (port) => {
-      // Fresh timestamps: the handler sweeps expired sessions before routing,
-      // so stale ones would be gone before the claim and the eviction below
-      // would be indistinguishable from a TTL reap.
       const admittedAtMs = Date.now();
       for (let index = 0; index < MAX_SESSIONS; index += 1) {
         admitMcpSession(
@@ -548,11 +467,7 @@ describe("the /mcp stateless fallback is bound by the same capacity", () => {
         sessionId: "session-this-task-lacks",
       });
 
-      // A precondition, not the point: the 200 is what today's unbounded path
-      // already returns, so it proves the traffic is real and nothing more.
       expect(status).toBe(200);
-      // The point. Taking the claim is the only thing that can displace a
-      // session here, so an unaccounted rebuild leaves the table untouched.
       expect(closedSessionIds).toEqual(["held-0"]);
       expect(mcpSessions.size).toBe(MAX_SESSIONS - 1);
     });
@@ -560,9 +475,6 @@ describe("the /mcp stateless fallback is bound by the same capacity", () => {
 
   it("refuses the rebuild when every slot is committed to a server being built", async () => {
     await withRunningServer(async (port) => {
-      // Every slot held by an initialize mid-build, so the table is empty and
-      // there is nothing left to evict — the state in which granting the
-      // rebuild is one more McpServer on the heap in exchange for nothing.
       armDbBarrier(MAX_SESSIONS);
       const held = Array.from({ length: MAX_SESSIONS }, () => postMcp(port));
       await vi.waitFor(
@@ -572,28 +484,13 @@ describe("the /mcp stateless fallback is bound by the same capacity", () => {
         { timeout: 10_000 }
       );
 
-      // `tools/list`, not another handshake: real rebuild traffic is an
-      // established client resuming a call. The claim is taken before dispatch,
-      // so the body cannot change the outcome — which is the point. A rebuild
-      // carrying any JSON-RPC method is shed identically, so an operator reading
-      // `session-capacity-refused` is not only seeing new clients turned away.
       const { status, retryAfter } = await postMcp(port, {
         sessionId: "session-this-task-lacks",
         rpcMethod: "tools/list",
       });
 
-      // 503 with a retry, not a 404 "reinitialize": this client's session was
-      // never here to lose, and the retry it is told to make will work. Both
-      // halves are pinned — a 503 that ships no Retry-After, or one that names
-      // an hour, tells the client something the refusal contract does not.
       expect({ status, retryAfter }).toEqual({ status: 503, retryAfter: "1" });
-      // Same status and same event as an initialize refusal, so only this facet
-      // separates "no client could connect" from "an established client's call
-      // was shed" when the two spike together.
       expect(refusalReasons()).toEqual(["reason=stateless-rebuild"]);
-      // The refused rebuild never reached `withDb`, so the claim was taken
-      // BEFORE the server was built. Claiming after the build would leave the
-      // heap already committed by the time the bound got a say.
       expect(dbBarrier.arrived).toBe(MAX_SESSIONS);
       expect(closedSessionIds).toEqual([]);
 
@@ -606,10 +503,6 @@ describe("the /mcp stateless fallback is bound by the same capacity", () => {
 
   it("gives the slot back, so repeated rebuilds do not exhaust the bound", async () => {
     await withRunningServer(async (port) => {
-      // Nothing is retained past the response, so a claim that is never
-      // released only ever accumulates: `pendingMcpSessions` would reach the
-      // cap after MAX_SESSIONS rebuilds and then refuse every request — both
-      // rebuilds and initializes — until the task restarts.
       const statuses: number[] = [];
       for (let index = 0; index <= MAX_SESSIONS; index += 1) {
         const { status } = await postMcp(port, {
@@ -628,9 +521,6 @@ describe("the /mcp stateless fallback is bound by the same capacity", () => {
 
 describe("the server lifecycle owns the retention sweep", () => {
   it("reaps an idle session on the interval without any request traffic", () => {
-    // The sweep cases above call startMcpSessionSweep directly, so deleting the
-    // call in startHttpServer leaves them green while idle sessions stay
-    // resident in production until the next request happens to arrive.
     vi.useFakeTimers();
     const httpServer = startHttpServer(0);
     try {
@@ -647,10 +537,6 @@ describe("the server lifecycle owns the retention sweep", () => {
   });
 });
 
-// The cap check at admission runs after `createMcpServer` has already built all
-// 49 tools, so a concurrent burst can hold one server per in-flight request
-// while the map is still under the cap. These pin the claim being taken up
-// front, which is the only point at which the heap has not been committed yet.
 describe("session capacity is reserved before the server is built", () => {
   function fillToCapacity(): void {
     for (let index = 0; index < MAX_SESSIONS; index += 1) {
@@ -677,20 +563,13 @@ describe("session capacity is reserved before the server is built", () => {
     fillToCapacity();
 
     const claims = Array.from({ length: MAX_SESSIONS }, () => claimSlot());
-    // Each claim evicted one session to make room for itself, so the table is
-    // now empty and every slot is committed to a server mid-build.
     expect(mcpSessions.size).toBe(0);
     expect(closedSessionIds).toHaveLength(MAX_SESSIONS);
 
-    // Counting the in-flight servers is what makes this reachable; refusing is
-    // what makes it a bound. Granting it would be the (MAX_SESSIONS + 1)-th
-    // live McpServer with nothing left to evict in exchange.
     expect(reserveMcpSessionCapacity()).toBeUndefined();
     expect(closedSessionIds).toHaveLength(MAX_SESSIONS);
 
     releaseMcpSessionCapacity(claims[0]);
-    // A released slot is immediately re-claimable, so the refusal is a bound,
-    // not a latch that wedges the server once a burst has hit it.
     const reclaimed = reserveMcpSessionCapacity();
     expect(reclaimed).toBeDefined();
 
@@ -707,8 +586,6 @@ describe("session capacity is reserved before the server is built", () => {
 
     const reservations = [claimSlot(), claimSlot(), claimSlot()];
 
-    // Three handlers are mid-build. Live servers are map entries plus claims, so
-    // room has to exist for all three at once, not one at a time.
     expect(mcpSessions.size).toBe(MAX_SESSIONS - 3);
 
     for (const reservation of reservations) {
@@ -721,8 +598,6 @@ describe("session capacity is reserved before the server is built", () => {
     const reservation = claimSlot();
 
     admitMcpSession("admitted", makeSession("admitted", 9999), reservation);
-    // The handler's `finally` always fires; releasing a consumed claim a second
-    // time must not hand a free slot to some other in-flight request.
     releaseMcpSessionCapacity(reservation);
 
     const afterAdmit = mcpSessions.size;

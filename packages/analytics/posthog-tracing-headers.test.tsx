@@ -1,27 +1,6 @@
-/**
- * ISS-11929: which requests the browser's PostHog session headers ride on.
- *
- * Driven through the posthog-js copy `@posthog/next` initializes in production
- * (this package's `vitest.config.ts` aliases `posthog-js` to it), initialized
- * with the `clientOptions` the real `AnalyticsProvider` renders, plus the
- * `tracing-headers.js` script that copy lazy-loads from PostHog's asset host.
- * So a renamed option the shipped copy ignores, or a host list wider than the
- * cl-api host, turns these red.
- */
-import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
-import { runInThisContext } from "node:vm";
 import { render } from "@testing-library/react";
 import posthog, { type PostHog } from "posthog-js";
-import {
-  afterEach,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IN_PROCESS_POSTHOG_OPTIONS } from "./posthog-test-harness";
 import { POSTHOG_TRACING_HEADERS } from "./posthog-tracing-headers";
 
@@ -54,23 +33,6 @@ vi.mock("./keys", () => ({
 let instanceCounter = 0;
 let sent: Request[] = [];
 
-beforeAll(async () => {
-  // The script posthog-js fetches from `/static/tracing-headers.js` at runtime,
-  // as published with the version production initializes. Evaluated as the
-  // browser would a classic script: it is not a module, it installs its patch
-  // on `window`.
-  const fromPostHogNext = createRequire(
-    createRequire(import.meta.url).resolve("@posthog/next")
-  );
-  runInThisContext(
-    readFileSync(
-      fromPostHogNext.resolve("posthog-js/dist/tracing-headers.js"),
-      "utf8"
-    )
-  );
-  await import("./provider");
-});
-
 beforeEach(() => {
   vi.clearAllMocks();
   sent = [];
@@ -96,8 +58,6 @@ describe("PostHog session headers on browser requests", () => {
     expect(request.headers.get(POSTHOG_TRACING_HEADERS.SessionId)).toBe(
       client.get_session_id()
     );
-    // apps/api's CORS allowlist is built from this constant; a header the
-    // shipped posthog-js sends beyond it would fail every preflight.
     expect(postHogHeaderNames(request)).toEqual(
       Object.values(POSTHOG_TRACING_HEADERS)
         .map((name) => name.toLowerCase())

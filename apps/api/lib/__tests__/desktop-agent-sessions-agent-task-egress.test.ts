@@ -3,12 +3,6 @@ import { parseDesktopAgentSessionsPayload } from "../desktop-agent-sessions-sche
 import { validDesktopAgentSessionsPayload as validPayload } from "./desktop-agent-sessions-handler-fixtures";
 
 describe("parseDesktopAgentSessionsPayload — agent task text (ISS-6894)", () => {
-  /**
-   * ISS-6894: delegated `task` text is prohibited on the sync wire, so the key
-   * is gone from the agent schema. An installed desktop still sends it, and the
-   * schema is deliberately not `.strict()` — these pin the STRIP rather than a
-   * rejection, because rejecting would dead-letter every pre-cutover client.
-   */
   const payloadWithAgent = (agent: Record<string, unknown>) => ({
     ...validPayload,
     sessions: [{ ...validPayload.sessions[0], agents: [agent] }],

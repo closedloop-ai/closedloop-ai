@@ -1,33 +1,3 @@
-/**
- * ISS-9244 — the root layout takes its `bootstrapFeatureFlags` decision from
- * `bootstrapsFeatureFlags`, and hands it the two LIVE env reads.
- *
- * `lib/analytics/__tests__/feature-flag-bootstrap.test.ts` proves the predicate.
- * It cannot prove the app CONSUMES it: nothing there loads the root layout, so
- * restoring the literal `bootstrapFeatureFlags` at the one mount site leaves all
- * of it green while the deployed lane silently goes back to booting the
- * signed-in persona's real assignment into the RSC payload — which is the
- * failure this ticket exists to end, and which reports as an unrelated
- * assertion about page size rather than as a flag.
- *
- * The ARGUMENTS are pinned, not just the callee. All three are `env` property
- * reads, and any one replaced by a literal typechecks and keeps a callee-only
- * assertion green: `bootstrapsFeatureFlags(env.E2E_…, "stage", env.NEXT_PUBLIC_APP_URL)`
- * would defeat the declaration refusal on every deployment forever, and a
- * literal third argument would defeat the canonical-production-host refusal on
- * the one deployment it exists for. So the detector renders the whole call and
- * the test compares that string.
- *
- * Read from the AST, not text-scanned: `no-raw-text-source-scan` bans scanning
- * implementation source and points at `ts.createSourceFile`. It matters beyond
- * compliance for the root layout, whose docstrings name components in prose —
- * exactly what a text scan false-positives on.
- *
- * The detector is pinned by synthetic fixtures in both directions, matching the
- * sibling RUM suite: one that regressed to always returning the expected string
- * would report this layout wired forever.
- */
-
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import ts from "typescript6";
@@ -80,8 +50,6 @@ describe("the wiring detector itself", () => {
     expect(bootstrapCallDescriptor(declaration)).not.toBe(WIRED_CALL);
     expect(bootstrapCallDescriptor(declaration)).toContain('"stage"');
 
-    // The host argument is the independent production refusal (whitlockk, #6683);
-    // a literal there would defeat it on the one deployment it exists for.
     const host = wrap(
       `${BOOTSTRAP_ATTRIBUTE}={${PREDICATE_EXPORT}(env.E2E_SUPPRESS_FEATURE_FLAG_BOOTSTRAP, env.NEXT_PUBLIC_APP_ENVIRONMENT, "https://app.stage.example")}`
     );
@@ -104,12 +72,6 @@ describe("the wiring detector itself", () => {
   });
 });
 
-/**
- * The provider's `bootstrapFeatureFlags` value rendered as
- * `<predicate>(<arg>, <arg>)`, resolving the callee and the `env` binding
- * through their IMPORTS so an alias cannot hide either — or a marker naming what
- * was found instead, so a regression fails with a readable reason.
- */
 function bootstrapCallDescriptor(code: string): string {
   const source = ts.createSourceFile(
     "layout.tsx",
@@ -150,7 +112,6 @@ function bootstrapCallDescriptor(code: string): string {
   return `${callee}(${args})`;
 }
 
-/** `env.KEY` when the argument reads the imported env object, else its source text. */
 function renderArgument(
   argument: ts.Expression,
   source: ts.SourceFile,

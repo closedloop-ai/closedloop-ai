@@ -1,18 +1,3 @@
-/**
- * The `exportExternalRecords` half of the desktop OTel runtime — renderer-owned
- * records crossing into the main-process local buffer — split out of
- * `app-otel-runtime.test.ts`.
- *
- * Its own file because the parent suite is on the shrink-only
- * `noExcessiveLinesPerFile` grandfather list in `biome.jsonc`, and because
- * external-record ingest is a self-contained responsibility: it is the only
- * runtime surface that re-parents foreign trace ids under a main-owned
- * activity root, and the only one whose result reports a per-call
- * `droppedRecordsCount` distinct from the buffer's cumulative total.
- *
- * Relay/OTLP wire output for these same records lives in
- * `app-otel-runtime-relay.test.ts`; this file asserts the local-buffer path.
- */
 import assert from "node:assert/strict";
 import {
   SpanKind,
@@ -327,7 +312,6 @@ test("exportExternalRecords reports per-call dropped count, not cumulative", asy
     name,
   });
 
-  // Fills the buffer to its limit without evicting anything.
   assert.deepEqual(
     runtime.exportExternalRecords([record("r1"), record("r2")]),
     {
@@ -337,7 +321,6 @@ test("exportExternalRecords reports per-call dropped count, not cumulative", asy
     }
   );
 
-  // Evicts the two oldest; delta for THIS call is 2.
   assert.deepEqual(
     runtime.exportExternalRecords([record("r3"), record("r4")]),
     {
@@ -347,9 +330,6 @@ test("exportExternalRecords reports per-call dropped count, not cumulative", asy
     }
   );
 
-  // Evicts two more. The buffer's cumulative dropped count is now 4, but the
-  // per-call delta must still report 2 — proving the response is not the
-  // cumulative since-reset total.
   assert.deepEqual(
     runtime.exportExternalRecords([record("r5"), record("r6")]),
     {
@@ -364,17 +344,11 @@ test("exportExternalRecords dropped delta excludes pre-existing main-process dro
   const runtime = createTestRuntime({ bufferLimit: 2 });
   await runtime.start();
 
-  // Main-process spans overflow the buffer first, accumulating a cumulative
-  // drop count that predates any renderer export.
   const tracer = trace.getTracer("desktop-otel-test");
   tracer.startSpan("m1").end();
   tracer.startSpan("m2").end();
   tracer.startSpan("m3").end();
 
-  // This renderer export evicts exactly one record. The response must report
-  // that single per-call eviction, NOT the buffer's cumulative total (which
-  // already includes the main-process drop). A regression to returning the
-  // cumulative count would surface here as droppedRecordsCount: 2.
   const result = runtime.exportExternalRecords([
     { signal: DesktopOtelSignal.Trace, name: "renderer.span" },
   ]);

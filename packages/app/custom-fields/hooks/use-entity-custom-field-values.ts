@@ -11,11 +11,6 @@ export type ReadEntityCustomFieldValues = (
   entityId: string
 ) => Promise<readonly CustomFieldValueDetail[]>;
 
-/**
- * One entity's custom-field values, under the key every value write
- * invalidates. Disabled while the host has no reader (desktop Local mode,
- * ISS-12302), so nothing is fetched there.
- */
 export function useEntityCustomFieldValues({
   entityType,
   entityId,

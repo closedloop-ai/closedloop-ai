@@ -20,12 +20,9 @@ import {
 
 const CONFIRMED = "CONFIRMED";
 const REJECTED = "REJECTED";
-/** Alone in a run, this reviewer's single candidate key IS its invocation. */
 const EXACT_REVIEWER = "bha_p0";
 const EXACT_COMPONENT_KEY = "code-review:code-review-worker";
-/** A graph role spans two worker keys across releases: never exact. */
 const AMBIGUOUS_REVIEWER = "bhb";
-/** Shares `EXACT_REVIEWER`'s primary key, which makes BOTH ambiguous. */
 const SHARING_REVIEWER = "auditor";
 
 function findings(
@@ -39,11 +36,6 @@ function findings(
   }));
 }
 
-/**
- * One run, two matched producers with the SAME confirmed count and very
- * different emitted populations, plus one deterministic helper and one producer
- * the join does not know.
- */
 function twoProducerRun(): { runId: string; envelope: unknown } {
   return {
     runId: "cr-1",
@@ -64,7 +56,6 @@ function twoProducerRun(): { runId: string; envelope: unknown } {
   };
 }
 
-/** A second run whose producer left two findings without a verdict. */
 function pendingRun(): { runId: string; envelope: unknown } {
   return {
     runId: "cr-2",
@@ -81,7 +72,6 @@ function pendingRun(): { runId: string; envelope: unknown } {
   };
 }
 
-/** Two reviewers the plugin spawns as the SAME subagent type, in one run. */
 function sharedKeyRun(): { runId: string; envelope: unknown } {
   return {
     runId: "cr-3",
@@ -152,9 +142,6 @@ describe("codeReviewFindingsRatios", () => {
         },
       }
     );
-    // The graph role resolves to two candidate worker keys, so no query could
-    // name its invocation; asking anyway would either hand back another
-    // reviewer's dollars or bury it in `invocationsWithoutSpend`.
     expect(asked).toEqual([
       {
         runId: "cr-1",
@@ -185,9 +172,6 @@ describe("codeReviewFindingsRatios", () => {
         },
       }
     );
-    // Both roles are spawned as `code-review:code-review-worker`, as separate
-    // invocations. One query per reviewer against one key would return the
-    // same row's dollars twice and double the waste.
     expect(asked).toEqual([]);
     expect(ratios.ambiguousProducers).toBe(2);
     for (const reviewerId of [EXACT_REVIEWER, SHARING_REVIEWER]) {
@@ -218,9 +202,6 @@ describe("codeReviewFindingsRatios", () => {
         },
       }
     );
-    // Deliberately unlike `resolveSpend`: carried findings belong to the
-    // findings, so a deterministic helper and an unmatched reviewer are both
-    // asked, with a null key.
     expect(asked).toEqual([
       {
         runId: "cr-1",
@@ -242,8 +223,6 @@ describe("codeReviewFindingsRatios", () => {
     expect(noisy.findingsCarried).toBe(1);
     expect(noisy.findingsConfirmed).toBe(3);
     expect(noisy.carriedRate).toBeCloseTo(1 / 3, 12);
-    // The producer the callback declined still reads unknown, so one answer
-    // cannot stand in for the whole run.
     expect(producerNamed(ratios, EXACT_REVIEWER).carriedRate).toEqual({
       known: false,
       reason: AgentComponentFindingsRatioUnknownReason.CarriedNotProduced,
@@ -273,8 +252,6 @@ describe("codeReviewFindingsRatios", () => {
     if (!waste.known) {
       throw new Error("both exactly matched producers were given a spend");
     }
-    // cr-2's producer refuted all three adjudicated findings but has two
-    // without a verdict, so its dollar goes to the bound rather than to waste.
     expect(waste.whollyRefutedInvocations).toBe(0);
     expect(waste.invocationsAwaitingVerdict).toBe(1);
     expect(waste.boundedWasteInvocations).toBe(1);
@@ -322,8 +299,6 @@ describe("codeReviewFindingsRatios", () => {
         },
       ])
     );
-    // A precision published beside a silent "one run of three was unreadable"
-    // is a rate over a population the consumer cannot see.
     expect(ratios.unreadableRuns).toBe(1);
     expect(ratios.unattributedFindings).toBe(1);
     expect(ratios.fullyAdjudicated).toBe(false);
@@ -346,8 +321,6 @@ describe("codeReviewFindingsRatios count-capped shortfall (ISS-11310)", () => {
         },
       ])
     );
-    // The run is neither folded nor counted as unreadable, so without these two
-    // fields the result is indistinguishable from a pass that saw nothing wrong.
     expect(capped.producers).toEqual([]);
     expect(capped.unreadableRuns).toBe(0);
     expect(capped.countCappedRuns).toBe(1);

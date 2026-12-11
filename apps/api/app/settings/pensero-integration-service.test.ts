@@ -49,16 +49,6 @@ type Row = {
   setAt: Date;
 };
 
-/**
- * An org-keyed fake of the `penseroIntegration` delegate.
- *
- * This is deliberately a real store rather than a `vi.fn()` returning a fixed
- * row: a stub that answers the same way regardless of the `where` clause proves
- * nothing about org scoping, and the cross-org test below would pass just as
- * happily against a service that never filtered at all. Every method here
- * THROWS when the caller omits `where.organizationId`, so dropping the scope
- * from the service is a loud failure and not a silent widening.
- */
 function createFakeDelegate(seed: Row[]) {
   const rows = new Map<string, Row>(rowsById(seed));
 
@@ -151,11 +141,6 @@ beforeEach(() => {
 });
 
 describe("penseroIntegrationService org scoping", () => {
-  /**
-   * The positive sibling. Without it the cross-org test below is vacuous — a
-   * service that returned "not configured" for EVERY org would satisfy the
-   * negative on its own.
-   */
   it("reads back the credential belonging to the requesting org", async () => {
     install([makeRow(ORG_A, TOKEN_A_LAST_FOUR)]);
 
@@ -212,11 +197,6 @@ describe("penseroIntegrationService org scoping", () => {
 });
 
 describe("penseroIntegrationService secret handling", () => {
-  /**
-   * Booleans, not `not.toContain(TOKEN_A)`: a containment matcher renders its
-   * subject into stdout and the HTML report when it fails, which would print a
-   * credential on exactly the run where something went wrong.
-   */
   it("never includes the plaintext token in what it returns to a caller", async () => {
     install([]);
 
@@ -277,10 +257,6 @@ describe("penseroIntegrationService base URL handling", () => {
     );
   });
 
-  /**
-   * Replacing a credential without a base URL must CLEAR the previous override
-   * rather than silently keep pointing at a host the admin removed.
-   */
   it("clears a previous override when a replacement omits the base URL", async () => {
     const fake = install([]);
 
@@ -308,13 +284,6 @@ describe("penseroIntegrationService base URL handling", () => {
 describe("penseroIntegrationService team narrowing", () => {
   const STORED_TEAMS = ["Engineering", "Platform"];
 
-  /**
-   * The defect (codex + whitlockk, #6492): the team list is behind a
-   * closed-by-default flag, so the card OMITS it while the control is hidden.
-   * Under whole-configuration semantics that omission was written through as
-   * `[]`, and an admin rotating a token silently widened their org's scheduled
-   * poll to every Pensero team — with no screen anywhere showing what changed.
-   */
   it("preserves the stored narrowing when the write omits the field", async () => {
     const fake = install([
       makeRow(ORG_A, TOKEN_A_LAST_FOUR, [...STORED_TEAMS]),
@@ -329,8 +298,6 @@ describe("penseroIntegrationService team narrowing", () => {
   });
 
   it("clears the narrowing on an EXPLICIT empty list", async () => {
-    // The distinction has to stay expressible, or preserving it above would
-    // just be a different way of taking the choice away.
     const fake = install([
       makeRow(ORG_A, TOKEN_A_LAST_FOUR, [...STORED_TEAMS]),
     ]);
@@ -358,8 +325,6 @@ describe("penseroIntegrationService team narrowing", () => {
   });
 
   it("defaults a FIRST write with no list to not-narrowed", async () => {
-    // On create there is no stored list to preserve, so the omission is the
-    // documented default rather than a preservation.
     const fake = install([]);
 
     const created = await penseroIntegrationService.setOrgCredential(ORG_A, {

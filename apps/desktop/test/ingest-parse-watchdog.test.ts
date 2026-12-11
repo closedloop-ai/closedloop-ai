@@ -31,13 +31,9 @@ import { deferred } from "./deferred.js";
 import { createMemoryIngestStoreProvider } from "./ingest-store-test-utils.js";
 import { fakeCollector, makeSession } from "./normalized-session-test-utils.js";
 
-// A tiny parse bound keeps the test fast: the wedged parse never settles, so the
-// ONLY way the loop advances is via the timeout path.
 const TEST_PARSE_TIMEOUT_MS = 40;
 
-async function noopCooperativeDelay(): Promise<void> {
-  // No pacing pauses — keep the import loop tight for the test.
-}
+async function noopCooperativeDelay(): Promise<void> {}
 
 test("ISS-4444: a parse that never settles is bounded and dead-lettered; the loop advances to later sources", async () => {
   const dir = mkdtempSync(join(tmpdir(), "iss-4444-parse-watchdog-"));
@@ -45,17 +41,11 @@ test("ISS-4444: a parse that never settles is bounded and dead-lettered; the loo
   const goodSource = join(dir, "good.jsonl");
   writeFileSync(wedgedSource, "{}\n");
   writeFileSync(goodSource, "{}\n");
-  // The loop processes newest-mtime first, so make the WEDGED source the newest —
-  // it is the "stuck at 1/N" first item. Without the parse bound its unresolved
-  // parse blocks the loop before the good source is reached.
   utimesSync(goodSource, new Date(1_000_000), new Date(1_000_000));
   utimesSync(wedgedSource, new Date(2_000_000), new Date(2_000_000));
 
   const wedged = deferred<ReturnType<typeof makeSession>[]>();
   const completedImports: string[] = [];
-  // Completion signal: the importSession mock resolves this the moment the good
-  // source lands, so the test synchronizes on the effect under test rather than
-  // polling — the loop must reach the good source despite the wedged first parse.
   const goodImported = deferred();
 
   try {
@@ -82,18 +72,16 @@ test("ISS-4444: a parse that never settles is bounded and dead-lettered; the loo
             source === wedgedSource ? "wedged-session" : "good-session",
           parse: (source) =>
             source === wedgedSource
-              ? wedged.promise // never resolves — the CPU-spin reproduction
+              ? wedged.promise
               : Promise.resolve([makeSession({ sessionId: "good-session" })]),
         }),
       ],
     });
 
     manager.start();
-    // The loop must reach and complete the GOOD source despite the wedged first
-    // parse — the whole point of the bound.
     await goodImported.promise;
     await manager.stop();
-    wedged.resolve([]); // let the abandoned parse settle harmlessly
+    wedged.resolve([]);
 
     assert.deepEqual(completedImports, ["good-session"]);
   } finally {
@@ -109,8 +97,6 @@ test("ISS-4444: after N wedging passes the source is quarantined (persisted) and
 
   const wedged = deferred<ReturnType<typeof makeSession>[]>();
   let parseAttempts = 0;
-  // Completion signal for the first launch: onBootImportComplete resolves this
-  // once the boot import settles (the wedged source dead-lettered + quarantined).
   const firstComplete = deferred();
 
   try {
@@ -124,7 +110,6 @@ test("ISS-4444: after N wedging passes the source is quarantined (persisted) and
       getCollectionMode: () => "watcher",
       cooperativeDelay: noopCooperativeDelay,
       historicalParseTimeoutMs: TEST_PARSE_TIMEOUT_MS,
-      // Quarantine on the FIRST wedge so a single pass persists the quarantine.
       parseQuarantineMaxAttempts: 1,
       onBootImportComplete: () => firstComplete.resolve(),
       collectors: [
@@ -133,15 +118,13 @@ test("ISS-4444: after N wedging passes the source is quarantined (persisted) and
           sessionIdForSource: () => "wedged-session",
           parse: () => {
             parseAttempts += 1;
-            return wedged.promise; // never resolves
+            return wedged.promise;
           },
         }),
       ],
     });
 
     manager.start();
-    // The boot import settles to complete despite the wedged source — it is
-    // dead-lettered, then quarantined, so the pass finishes.
     await firstComplete.promise;
     await manager.stop();
     wedged.resolve([]);
@@ -167,8 +150,6 @@ test("ISS-4444: after N wedging passes the source is quarantined (persisted) and
       "the source was parsed exactly once this pass"
     );
 
-    // A SECOND manager over the same stateDir must SKIP the quarantined source —
-    // it is never parsed again — so a poison transcript can't re-wedge each boot.
     let secondPassParses = 0;
     const secondComplete = deferred();
     const secondManager = new CollectorManager({
@@ -215,10 +196,6 @@ test("ISS-4444: after N wedging passes the source is quarantined (persisted) and
 });
 
 test("ISS-4444: a wedging BATCH collector (OpenCode) is quarantined so it stops re-running the kill cycle every launch", async () => {
-  // whitlockk review: OpenCode is a batch collector; before the fix batch collectors
-  // got no quarantine store, so a wedging `opencode.db` timeout left
-  // recordSourceTimeout with undefined and re-ran the 90s kill cycle every boot and
-  // every catch-up, never quarantining. It must now be quarantined + skipped.
   const dir = mkdtempSync(join(tmpdir(), "iss-4444-opencode-quarantine-"));
   const wedgedDb = join(dir, "opencode.db");
   writeFileSync(wedgedDb, "{}\n");
@@ -247,7 +224,7 @@ test("ISS-4444: a wedging BATCH collector (OpenCode) is quarantined so it stops 
           sources: [wedgedDb],
           parse: () => {
             parseAttempts += 1;
-            return wedged.promise; // the poison opencode.db never settles
+            return wedged.promise;
           },
         }),
       ],
@@ -271,7 +248,6 @@ test("ISS-4444: a wedging BATCH collector (OpenCode) is quarantined so it stops 
     );
     assert.equal(parseAttempts, 1);
 
-    // Next launch over the same stateDir must NOT re-parse the quarantined DB.
     let secondPassParses = 0;
     const secondComplete = deferred();
     const secondManager = new CollectorManager({
@@ -360,8 +336,6 @@ test("ISS-4444: boot import settles to complete with a good source imported and 
     wedged.resolve([]);
 
     const progress = manager.getIngestProgress();
-    // The whole point: the import COMPLETES (so store-integrity runs and the
-    // always-available cards resolve) even though one source was quarantined.
     assert.equal(progress.complete, true);
     assert.equal(
       progress.timedOut,

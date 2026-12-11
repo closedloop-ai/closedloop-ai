@@ -12,12 +12,6 @@ import {
   storedRowToSyncItem,
 } from "../src/main/database/component-invocation-sync-item.js";
 
-/**
- * ISS-10725 producer half. The funnel columns are a PAIR, so unlike the token
- * counts beside them a row holding one and not the other must emit NEITHER: half
- * a pair fails the cloud's `.strict()` item schema, which rejects the whole part
- * and re-rejects it on every retry rather than dropping the one field.
- */
 describe("stored invocation row -> sync item findings funnel", () => {
   it("emits a complete stored pair", () => {
     const item = storedRowToSyncItem(
@@ -46,8 +40,6 @@ describe("stored invocation row -> sync item findings funnel", () => {
 
     assert.equal(Object.hasOwn(item, "findingsEmitted"), false);
     assert.equal(Object.hasOwn(item, "findingsInvalidated"), false);
-    // A legacy row must serialize exactly as it did before the fields existed,
-    // or its generation identity changes and the whole set re-syncs.
     assert.equal(
       JSON.stringify(item),
       JSON.stringify(storedRowToSyncItem(row({})))
@@ -68,7 +60,6 @@ describe("stored invocation row -> sync item findings funnel", () => {
 
   it("omits a pair the ingest boundary would reject outright", () => {
     for (const stored of [
-      // `invalidated > emitted` would make the derived `confirmed` negative.
       { findings_emitted: 2n, findings_invalidated: 3n },
       { findings_emitted: -1n, findings_invalidated: 0n },
       {
@@ -120,13 +111,10 @@ function row(overrides: Partial<StoredInvocationRow>): StoredInvocationRow {
     estimated_cost: null,
     footprint_tokens: null,
     usage_measurement: null,
-    // ISS-10730: a findings fixture carries no line delta; the merge that added
-    // these columns must not make this row's wire shape change.
     lines_added: null,
     lines_removed: null,
     findings_emitted: null,
     findings_invalidated: null,
-    // ISS-11325: no disposition recorded on a fixture the findings ingest never reached.
     findings_disposition: null,
     ...overrides,
   };

@@ -9,13 +9,16 @@ import {
 } from "@repo/app/shared/components/table-toolbar-controls";
 import { Button } from "@repo/design-system/components/ui/button";
 import { RangeSubmenu } from "@repo/design-system/components/ui/filter-range-submenu";
-import type { TableDateRangeOption } from "@repo/design-system/components/ui/table-toolbar-toggles-v2";
+import type { GridTableListSurfaceMode } from "@repo/design-system/components/ui/grid-table-list-surface";
+import { TableResetViewMenuItem } from "@repo/design-system/components/ui/table-options-menu-v2";
 import { PlusIcon } from "lucide-react";
+import type { ReactNode } from "react";
+import { useFoldWhenCrowded } from "../../../../hooks/use-fold-when-crowded";
+import { ARTIFACT_DATE_RANGE_OPTIONS } from "./artifact-date-dimension";
 import {
   ARTIFACT_CUSTOM_FIELD_CAPABILITIES,
   ArtifactSavedViewsMenu,
 } from "./artifact-list-control-adapters";
-import { DATE_RANGES } from "./artifact-list-model";
 import type { ArtifactListHostRendering } from "./artifact-list-shell-content";
 import type { useGenericArtifactListController } from "./artifact-list-shell-controller";
 
@@ -23,22 +26,27 @@ type ArtifactListShellController = ReturnType<
   typeof useGenericArtifactListController
 > & { host?: ArtifactListHostRendering };
 
-const ARTIFACT_DATE_RANGE_OPTIONS: readonly TableDateRangeOption[] =
-  DATE_RANGES.map((range) => ({
-    label: range.label,
-    shortLabel: range.value === "all" ? "All" : range.value,
-    value: range.value,
-  }));
-
 /**
- * ISS-13007: the Documents / Issues / project-detail list toolbar under
- * `gridview-adoption`, handed to the one shared list toolbar. This maps the
+ * ISS-13007: the Documents / Issues / project-detail list toolbar, handed to
+ * the one shared list toolbar. This maps the
  * artifact controller onto that toolbar's fields and callbacks; it owns no
  * layout of its own.
  */
 export function ArtifactListSharedToolbar({
   controller,
-}: Readonly<{ controller: ArtifactListShellController }>) {
+  foldWhenCrowded = false,
+  leading,
+  toolbarAddField = true,
+}: Readonly<{
+  controller: ArtifactListShellController;
+
+  foldWhenCrowded?: boolean;
+
+  leading?: ReactNode;
+
+  toolbarAddField?: boolean;
+}>) {
+  const fold = useFoldWhenCrowded<HTMLDivElement>(foldWhenCrowded);
   const {
     activeSavedViewId,
     applySavedView,
@@ -53,6 +61,7 @@ export function ArtifactListSharedToolbar({
     groupBy,
     groupOrder,
     layout,
+    resetView,
     saveCurrentView,
     savedViews,
     secondaryGroupBy,
@@ -63,13 +72,8 @@ export function ArtifactListSharedToolbar({
     setCustomFieldFilters,
     setExtensionFilters,
     setFilterMenuOpen,
-    setGroupBy,
-    setGroupOrder,
+    setGrouping,
     setPage,
-    setSecondaryGroupBy,
-    setSecondaryGroupOrder,
-    setShowEmptyGroups,
-    setShowEmptySubgroups,
     setSortActive,
     setSortBy,
     setSortDir,
@@ -81,6 +85,7 @@ export function ArtifactListSharedToolbar({
     showEmptySubgroups,
     sortActive,
     sortBy,
+    sortDir,
     summaryMetricDefinitions,
     variant,
     visibleColumnIds,
@@ -90,7 +95,7 @@ export function ArtifactListSharedToolbar({
     group: Parameters<typeof RangeSubmenu>[0]["group"],
     clearLabel: string
   ) => <RangeSubmenu clearLabel={clearLabel} group={group} />;
-  return (
+  const toolbar = (
     <ListSurfaceToolbar
       columns={buildColumnOptions(configuredColumns, customFields)}
       dateRange={dateDimension.present ? dateDimension.range : undefined}
@@ -110,8 +115,14 @@ export function ArtifactListSharedToolbar({
           ? { onChange: setArtifactListLayout, value: layout }
           : undefined
       }
+      leadingTrailing={leading}
       metrics={buildMetricOptions(summaryMetricDefinitions)}
-      onAddField={showAddFieldButton ? () => setAddFieldOpen(true) : undefined}
+      mode={foldWhenCrowded ? foldMode(fold.folded) : undefined}
+      onAddField={
+        showAddFieldButton && toolbarAddField
+          ? () => setAddFieldOpen(true)
+          : undefined
+      }
       onClearFilters={() => {
         filterController.clearAllFilters();
         setCustomFieldFilters({});
@@ -127,6 +138,7 @@ export function ArtifactListSharedToolbar({
       }
       onToggleColumn={(key) => toggleSetValue(setVisibleColumnIds, key)}
       onToggleMetric={(key) => toggleSetValue(setVisibleMetricKeys, key)}
+      optionsTrailing={<TableResetViewMenuItem onSelect={resetView} />}
       savedViews={
         <ArtifactSavedViewsMenu
           activeViewId={activeSavedViewId}
@@ -135,7 +147,6 @@ export function ArtifactListSharedToolbar({
           views={savedViews}
         />
       }
-      search={controller.host?.search}
       sortGrouping={buildToolbarSortGrouping({
         columns: configuredColumns,
         customFieldCapabilities: ARTIFACT_CUSTOM_FIELD_CAPABILITIES,
@@ -152,18 +163,14 @@ export function ArtifactListSharedToolbar({
           setSortBy(column);
           setSortDir(direction);
         },
+        onGroupingChange: setGrouping,
         secondaryGroupBy,
         secondaryGroupOrder,
-        setGroupBy,
-        setGroupOrder,
-        setSecondaryGroupBy,
-        setSecondaryGroupOrder,
-        setShowEmptyGroups,
-        setShowEmptySubgroups,
         showEmptyGroups,
         showEmptySubgroups,
         sortActive,
         sortBy,
+        sortDirection: sortDir,
       })}
       trailing={
         showAddArtifactButton ? (
@@ -177,4 +184,9 @@ export function ArtifactListSharedToolbar({
       visibleMetricKeys={visibleMetricKeys}
     />
   );
+  return foldWhenCrowded ? <div ref={fold.ref}>{toolbar}</div> : toolbar;
+}
+
+function foldMode(folded: boolean): GridTableListSurfaceMode {
+  return folded ? "compact" : "expanded";
 }

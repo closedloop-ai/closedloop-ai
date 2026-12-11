@@ -1,8 +1,3 @@
-/**
- * ISS-12394 — `write-build-info-lib.mjs` on the inputs the existing suite does
- * not drive in-process: a package.json without a usable version, and the write
- * branch for an absent or stale output file.
- */
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";

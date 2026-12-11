@@ -14,17 +14,13 @@ afterEach(async () => {
   for (const srv of serversToClose) {
     try {
       await srv.stop();
-    } catch {
-      /* already stopped */
-    }
+    } catch {}
   }
   serversToClose.length = 0;
   for (const p of tempPathsToClean) {
     try {
       await fs.rm(p, { recursive: true });
-    } catch {
-      /* best effort */
-    }
+    } catch {}
   }
   tempPathsToClean.length = 0;
 });
@@ -45,7 +41,6 @@ function createTestServer(opts?: {
     machineName: "test",
     version: "0.0.1",
     capabilities: EMPTY_CAPABILITIES,
-    getAllowedDirectories: () => ["/tmp"],
     discoveryFilePath: path.join(tmpDir, "electron-port"),
     onUnexpectedClose: opts?.onUnexpectedClose,
   });
@@ -79,21 +74,17 @@ test("stop() resolves with stale (non-listening) server handle", async () => {
   const srv = createTestServer();
   await srv.start();
 
-  // Grab the internal http.Server handle and close it directly to simulate stale state
   const internal = (srv as unknown as { server: http.Server | null }).server;
   assert.ok(internal, "internal server should exist");
 
-  // Close it out-of-band (simulates OS-level close)
   await new Promise<void>((resolve) => {
     internal!.closeAllConnections();
     internal!.close(() => resolve());
   });
 
-  // Re-inject the stale handle (the close handler would have nulled it)
   (srv as unknown as { server: http.Server | null }).server = internal;
   (srv as unknown as { alive: boolean }).alive = true;
 
-  // stop() should resolve without throwing even though the handle is stale
   await assert.doesNotReject(() => srv.stop());
 });
 
@@ -107,7 +98,6 @@ test("onUnexpectedClose fires on unexpected close", async () => {
   await srv.start();
   assert.equal(srv.isAlive(), true);
 
-  // Grab internal handle and close it to simulate crash
   const internal = (srv as unknown as { server: http.Server | null }).server;
   assert.ok(internal);
 

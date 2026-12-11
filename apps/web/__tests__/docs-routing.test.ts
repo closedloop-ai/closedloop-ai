@@ -10,9 +10,6 @@ vi.mock("next/navigation", () => ({
   useRouter: vi.fn(),
 }));
 
-// The config aliases only the generated MDX input to support/docs-source.ts.
-// Keep the real Fumadocs loader and our source configuration under test.
-
 import { WebRootProvider } from "@/components/web-root-provider";
 import { getDocsSource } from "@/lib/docs";
 import { publicPathname } from "@/lib/public-pathname";

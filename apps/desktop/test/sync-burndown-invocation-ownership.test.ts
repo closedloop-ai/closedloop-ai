@@ -1,15 +1,3 @@
-/**
- * @file sync-burndown-invocation-ownership.test.ts
- * @description ISS-7096 parity for the burn-down: the invocation lane's owed
- * remainder must leave out template sessions another identity owns, because
- * promotion never sends them. Counting them left a remainder no pass could
- * drain, and the lane paged `no_progress` on it every idle stretch (monitor
- * 315255487, 2026-10-12: one install reported 159 owed on all 41 events across
- * three days).
- *
- * Against real SQLite, on both store branches that run the template probe:
- * paired (a delivery key) and never-promoted (no delivery key).
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -29,15 +17,8 @@ import {
 const SIGNED_IN = { userId: "user-signed-in", organizationId: "org-signed-in" };
 const OTHER_ENVIRONMENT = { userId: "user-other", organizationId: "org-other" };
 const OWN_SESSIONS = 2;
-/**
- * More foreign sessions than the probe reads, all sorting BEFORE the owned ones
- * (`foreign-` < `own-`), so a filter applied after the `LIMIT` would see only
- * foreign rows and report nothing owed.
- */
 const FOREIGN_SESSIONS_PAST_LIMIT = PENDING_TEMPLATE_PROBE_LIMIT + 5;
-/** Few enough that the probe's window holds every session. */
 const FOREIGN_SESSIONS_WITHIN_LIMIT = 3;
-/** Never stamped, so the ISS-6168 boot claim may still make it ours: owed. */
 const UNSTAMPED_SESSIONS = 1;
 
 async function sampleTemplateSessions(

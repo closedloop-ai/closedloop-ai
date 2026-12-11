@@ -19,35 +19,17 @@ export type VibeLaunchCommand = {
   readonly env: NodeJS.ProcessEnv;
 };
 
-/** How the launched command ended: Node's `exit` event `(code, signal)` pair. */
 export type VibeLaunchExit = {
   readonly code: number | null;
   readonly signal: NodeJS.Signals | null;
 };
 
 export type VibeLaunchDeps = {
-  /** Runs the command to completion and resolves with how it ended. */
   readonly run: (launch: VibeLaunchCommand) => Promise<VibeLaunchExit>;
-  /** The Electron binary's path, or null when it is not installed. */
   readonly electronBinary: () => string | null;
   readonly baseEnv: NodeJS.ProcessEnv;
 };
 
-/**
- * Opens the real Desktop app on a signed-in vibe profile: the dev launcher
- * with the browser bridge (`pnpm run dev:browser`, scripts/dev-launch.mjs),
- * the profile's `--user-data-dir` after `--` and `launch-env`'s environment,
- * the way `vibe up` starts its bridge (.claude/skills/control/scripts/vibe/up.ts).
- * The window is the bridge host, and the launcher prints the
- * `Desktop browser URL: ...` line a vibe session opens as a browser tab
- * (ISS-12182). The dev launcher builds what it needs itself (`build:deps`,
- * `build:main:dev`, a Vite renderer), so no packaged build is required; only
- * the Electron binary is.
- *
- * Stopping Desktop with SIGTERM or SIGINT, the way the vibe skill stops it, is
- * a clean stop and resolves with `stoppedBy`; any other non-zero exit, or a
- * crash signal, is a failure.
- */
 export async function launchVibeProfile(
   profileDir: string,
   origins: VibeProfileOrigins,
@@ -93,10 +75,6 @@ export function vibeProfileLaunchCommand(
   };
 }
 
-/**
- * The child's stdout goes to this process's stderr: the CLI's stdout carries
- * only its one result object.
- */
 export const defaultVibeLaunchDeps: VibeLaunchDeps = {
   run: (launch) =>
     new Promise((resolve, reject) => {
@@ -117,7 +95,6 @@ export const defaultVibeLaunchDeps: VibeLaunchDeps = {
 
 const STDERR_FD = 2;
 
-/** The signals the vibe skill stops Desktop with. */
 export const VibeStopSignal = {
   Sigint: "SIGINT",
   Sigterm: "SIGTERM",
@@ -128,13 +105,6 @@ export type VibeStopSignal =
 const SIGNAL_EXIT_CODE_BASE = 128;
 const GENERIC_FAILURE_EXIT_CODE = 1;
 
-/**
- * The stop signal behind `exit`, or null. The signal reaches this process two
- * ways: as the `signal` of a `pnpm` child it killed outright, or as the POSIX
- * `128 + n` status the dev launcher exits with when Electron dies by it
- * (`resolveLauncherExitCode` in `scripts/dev-launch-exit.mjs`), which `pnpm`
- * passes on as its own exit code.
- */
 export function vibeLaunchStopSignal(
   exit: VibeLaunchExit
 ): VibeStopSignal | null {

@@ -8,7 +8,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { createAgentSessionDetailFixture } from "../agent-session-detail-fixtures";
-import { AgentSessionDetailView } from "../agent-session-detail-view";
+import { AgentSessionShellView } from "../agent-session-shell-view";
 import { buildSessionDetailContent } from "../detail-content";
 import { withProviders } from "./agent-session-detail-view.test-helpers";
 
@@ -19,7 +19,7 @@ const RESOLVED_REMOTE = "closedloop-ai/closedloop-ai";
 function renderDetail(session: AgentSessionDetail) {
   return render(
     withProviders(
-      <AgentSessionDetailView
+      <AgentSessionShellView
         backHref="/sessions"
         isLoading={false}
         session={session}
@@ -28,36 +28,12 @@ function renderDetail(session: AgentSessionDetail) {
   );
 }
 
-/** The expanded Properties panel's Repository row. Open the panel first. */
-function repositoryPropertyRow(): HTMLElement {
-  const row = Array.from(document.querySelectorAll(".prd-prop")).find(
-    (candidate) => candidate.textContent?.startsWith("Repository")
+function repositoryPropertyRow() {
+  return document.querySelector<HTMLElement>(
+    '[data-details-field="repository"]'
   );
-  if (!row) {
-    throw new Error("Repository row missing from the Properties panel");
-  }
-  return row as HTMLElement;
 }
 
-/** The collapsed Properties preview — the default, always-visible surface. */
-function propertiesPreviewText(): string {
-  return document.querySelector(".sd3-props-preview")?.textContent ?? "";
-}
-
-/**
- * How the Properties panel's Repository row is *styled* — a resolved remote is
- * a mono value, an unresolved one is muted body text (FEA-3780), matching the
- * Sessions list's empty repo cell.
- */
-function repositoryPropertyStyling(): { mono: boolean; muted: boolean } {
-  const row = repositoryPropertyRow();
-  return {
-    mono: row.querySelector(".mono") !== null,
-    muted: row.querySelector(".text-muted-foreground") !== null,
-  };
-}
-
-/** The Repository entry of the detail content's metadata list. */
 function metadataRepositoryValue(session: AgentSessionDetail): string {
   const entry = buildSessionDetailContent(session).metadata.find(
     (item) => item.label === "Repository"
@@ -69,7 +45,7 @@ function metadataRepositoryValue(session: AgentSessionDetail): string {
 }
 
 describe("FEA-3780: session detail never presents a directory as the repository", () => {
-  it("renders Unknown — not the cwd — when no Git remote resolved", async () => {
+  it("does not present the cwd as a repository when no Git remote resolved", async () => {
     const user = userEvent.setup();
     renderDetail(
       createAgentSessionDetailFixture({
@@ -80,28 +56,15 @@ describe("FEA-3780: session detail never presents a directory as the repository"
       })
     );
 
-    // The defect surfaced on the collapsed preview before any interaction.
-    expect(propertiesPreviewText()).toContain(SESSION_REPOSITORY_UNKNOWN_LABEL);
-    expect(propertiesPreviewText()).not.toContain(UNRESOLVED_REMOTE_CWD);
-
-    await user.click(screen.getByRole("button", { name: "Properties" }));
-
-    expect(repositoryPropertyRow()).toHaveTextContent(
-      `Repository${SESSION_REPOSITORY_UNKNOWN_LABEL}`
-    );
     expect(screen.queryByText(UNRESOLVED_REMOTE_CWD)).not.toBeInTheDocument();
 
-    // Absent data must not render like a value sitting next to real repo names.
-    expect(repositoryPropertyStyling()).toEqual({ mono: false, muted: true });
-    // The preview chip's tooltip exists to reveal a truncated name; with
-    // nothing to reveal it would just repeat the visible word.
-    expect(
-      document.querySelector(".sd3-props-preview [title]")
-    ).not.toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "Details" }));
+
+    expect(repositoryPropertyRow()).toBeNull();
+    expect(screen.queryByText(UNRESOLVED_REMOTE_CWD)).not.toBeInTheDocument();
   });
 
-  it("renders Unknown for a session run at the filesystem root", async () => {
-    // The originally reported symptom: a bare "/" in the repository field.
+  it("does not treat the filesystem root as a repository", async () => {
     const user = userEvent.setup();
     renderDetail(
       createAgentSessionDetailFixture({
@@ -112,16 +75,11 @@ describe("FEA-3780: session detail never presents a directory as the repository"
       })
     );
 
-    expect(propertiesPreviewText()).toContain(SESSION_REPOSITORY_UNKNOWN_LABEL);
-
-    await user.click(screen.getByRole("button", { name: "Properties" }));
-
-    expect(repositoryPropertyRow()).toHaveTextContent(
-      `Repository${SESSION_REPOSITORY_UNKNOWN_LABEL}`
-    );
+    await user.click(screen.getByRole("tab", { name: "Details" }));
+    expect(repositoryPropertyRow()).toBeNull();
   });
 
-  it("renders Unknown for a degenerate stored repository value", async () => {
+  it("omits a degenerate stored repository value rather than presenting it as a remote", async () => {
     const user = userEvent.setup();
     renderDetail(
       createAgentSessionDetailFixture({
@@ -131,11 +89,10 @@ describe("FEA-3780: session detail never presents a directory as the repository"
       })
     );
 
-    await user.click(screen.getByRole("button", { name: "Properties" }));
+    await user.click(screen.getByRole("tab", { name: "Details" }));
 
-    expect(repositoryPropertyRow()).toHaveTextContent(
-      `Repository${SESSION_REPOSITORY_UNKNOWN_LABEL}`
-    );
+    expect(repositoryPropertyRow()).toBeNull();
+    expect(screen.queryByText(UNRESOLVED_REMOTE_CWD)).not.toBeInTheDocument();
   });
 
   it("still renders a resolved remote", async () => {
@@ -148,18 +105,13 @@ describe("FEA-3780: session detail never presents a directory as the repository"
       })
     );
 
-    expect(propertiesPreviewText()).toContain(RESOLVED_REMOTE);
-    // A real name keeps its reveal-on-truncation tooltip.
-    expect(
-      document.querySelector(`.sd3-props-preview [title="${RESOLVED_REMOTE}"]`)
-    ).toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "Properties" }));
+    await user.click(screen.getByRole("tab", { name: "Details" }));
 
     expect(repositoryPropertyRow()).toHaveTextContent(
       `Repository${RESOLVED_REMOTE}`
     );
-    expect(repositoryPropertyStyling()).toEqual({ mono: true, muted: false });
+    expect(repositoryPropertyRow()?.querySelector(".font-mono")).not.toBeNull();
+    expect(screen.queryByText(UNRESOLVED_REMOTE_CWD)).not.toBeInTheDocument();
   });
 });
 
@@ -175,9 +127,6 @@ describe("FEA-3780: list and detail describe the same session identically", () =
       worktreePath: null,
     });
 
-    // The list resolves `null` and its cell renders the shared Unknown label;
-    // the detail surfaces render that label directly. Both must agree, and
-    // neither may fall back to the directory.
     const listLabel = resolveSessionRepoLabel(session);
     expect(listLabel).toBe(null);
     expect(agentSessionToSessionTableRow(session, listLabel).repo).toBe(null);

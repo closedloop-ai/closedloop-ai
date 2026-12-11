@@ -18,8 +18,6 @@ import { PluginsSettingsPanel } from "../plugins-settings-panel";
 
 const toastCalls: { kind: string; message: string }[] = [];
 
-// The Google Drive card reads its own status endpoint and is covered in
-// `plugins/__tests__`.
 vi.mock("../plugins/google-drive-card", () => ({
   GoogleDriveCard: () => <div data-testid="google-drive-card" />,
 }));
@@ -73,8 +71,6 @@ describe("PluginsSettingsPanel Google Drive", () => {
     flagged.unmount();
 
     renderPanel();
-    // `render` flushes the flag gate's mount effect inside `act`, so the
-    // absence below is read after the gate has decided.
     expect(screen.getByText("Plugins")).toBeInTheDocument();
     expect(screen.queryByTestId("google-drive-card")).not.toBeInTheDocument();
   });

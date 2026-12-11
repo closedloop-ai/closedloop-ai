@@ -1,8 +1,13 @@
 import type { DeploymentStatusEvent } from "@octokit/webhooks-types";
-import { LinkType } from "@repo/api/src/types/artifact";
+import {
+  ARTIFACT_LINK_ORIGIN_METADATA_KEY,
+  ArtifactLinkOrigin,
+  LinkType,
+} from "@repo/api/src/types/artifact";
 import { withDb } from "@repo/database";
 import { log } from "@repo/observability/log";
 import { NextResponse } from "next/server";
+import { stampArtifactLinkOrigin } from "@/app/artifact-links/link-origin-stamp";
 import { nextProducesLinkSortOrder } from "@/app/artifact-links/produces-link-sort-order";
 import {
   deploymentService,
@@ -15,25 +20,6 @@ import {
 } from "./branch-activity-producer";
 import { activeInstallationRepositoryWhere } from "./installation-repository-scope";
 
-/**
- * Handle GitHub deployment_status webhook events.
- *
- * When Vercel (or another provider) completes a deployment with a non-empty
- * `environment_url`, the matching branch artifact gets a DEPLOYMENT artifact
- * upserted on that URL so the preview link appears in the Closedloop UI.
- *
- * ISS-12780 (Perrin Upcott, 2026-10-21: "Stop writing, keep the table"): this
- * handler no longer appends to `deployment_events`; the table and its rows stay.
- *
- * Flow:
- * 1. Look up the GitHub repository (and its organization) inside THIS delivery's
- *    installation tenant
- * 2. Find an existing branch artifact matching the deployment ref
- * 3. Persist the delivery as branch activity, attributed to that branch only
- *    when its organization is the installation's
- * 4. For "success" deployments with a URL whose branch still points at this SHA,
- *    create/refresh the deployment record linked to that branch
- */
 export async function handleDeploymentStatus(
   event: DeploymentStatusEvent,
   observationContext?: GitHubWebhookObservationContext
@@ -57,12 +43,6 @@ export async function handleDeploymentStatus(
 
   const { branch, repo } = await withDb(async (db) => {
     const foundRepo = await db.gitHubInstallationRepository.findFirst({
-      // `GitHubInstallationRepository` is unique only by
-      // (installationId, githubRepoId), so the same repo can carry one row per
-      // installation — and each installation resolves to its own organization.
-      // Scoping on the delivery's installation id keeps the branch match, and
-      // every write that follows from it, in this delivery's tenant; without it
-      // `findFirst` picks an arbitrary row.
       where: activeInstallationRepositoryWhere({
         githubRepoId: String(event.repository.id),
         fullName: event.repository.full_name,
@@ -71,8 +51,6 @@ export async function handleDeploymentStatus(
             ? undefined
             : String(deliveryInstallationId),
       }),
-      // The installation's organization gates the branch-activity attribution
-      // below.
       select: { id: true, installation: { select: { organizationId: true } } },
     });
 
@@ -80,10 +58,6 @@ export async function handleDeploymentStatus(
       return { repo: null, branch: null };
     }
 
-    // Resolved by ref alone, without the head-SHA guard (ISS-4975): the
-    // branch-activity attribution below uses this match. The SHA guard stays on
-    // the mutable current-state path below, where a stale preview URL must not
-    // overwrite the branch's current deployment.
     const foundBranchDetails = await db.branchDetail.findMany({
       where: {
         repositoryId: foundRepo.id,
@@ -150,7 +124,6 @@ export async function handleDeploymentStatus(
         : undefined,
   });
 
-  // Current state below covers only successful deploys that carry a preview URL.
   if (state !== "success" || !environmentUrl) {
     log.debug(
       "[handleDeploymentStatus] Skipping non-success or empty-URL deployment",
@@ -162,10 +135,6 @@ export async function handleDeploymentStatus(
     });
   }
 
-  // ISS-4975: the head-SHA guard the branch query used to carry, applied here
-  // instead so it constrains ONLY the mutable current-state write. A branch whose
-  // head has since moved on must not have its current deployment overwritten by a
-  // late status for the superseded SHA.
   const branchHeadMatchesDeployment =
     branch !== null &&
     (!sha || branch.headSha === null || branch.headSha === sha);
@@ -190,10 +159,6 @@ export async function handleDeploymentStatus(
   const branchRef = branch.branchName;
   const title = `${branchRef} deployed to ${deployment.environment}`;
 
-  // FEA-3466: `recordDeployment` joins this ambient transaction, so the advisory
-  // lock it takes (and its transaction timeout) live on THIS tx — the inner
-  // `withDb.tx` options are ignored once nested. Carry the same timeout here so a
-  // lock wait on a redelivered webhook cannot trip Prisma's 5s default.
   const created = await withDb.tx(async (tx) => {
     const recorded = await deploymentService.recordDeployment({
       organizationId: branch.organizationId,
@@ -215,8 +180,6 @@ export async function handleDeploymentStatus(
     }
     const deploymentArtifact = recorded.value;
 
-    // Link the deployment artifact to the branch artifact. The polymorphic
-    // sourceType/targetType fields were dropped in the cutover.
     const existingLink = await tx.artifactLink.findFirst({
       where: {
         organizationId: branch.organizationId,
@@ -226,7 +189,14 @@ export async function handleDeploymentStatus(
       },
       select: { id: true },
     });
-    if (!existingLink) {
+    if (existingLink) {
+      await stampArtifactLinkOrigin(
+        tx,
+        branch.organizationId,
+        existingLink.id,
+        ArtifactLinkOrigin.GithubDeployment
+      );
+    } else {
       const sortOrder = await nextProducesLinkSortOrder(
         tx,
         branch.organizationId,
@@ -239,6 +209,10 @@ export async function handleDeploymentStatus(
           targetId: deploymentArtifact.id,
           linkType: LinkType.Produces,
           sortOrder,
+          metadata: {
+            [ARTIFACT_LINK_ORIGIN_METADATA_KEY]:
+              ArtifactLinkOrigin.GithubDeployment,
+          },
         },
         select: { id: true },
       });
@@ -248,9 +222,6 @@ export async function handleDeploymentStatus(
   }, recordDeploymentTxOptions);
 
   if (!created) {
-    // Only reachable when the branch artifact is unparented, which the
-    // branch-service guard and the artifacts project CHECK constraint
-    // prevent. Skip with a 2xx so GitHub does not surface a delivery failure.
     log.warn(
       "[handleDeploymentStatus] Skipped deployment record for unparented branch",
       { ref, sha, branchArtifactId: branch.id }

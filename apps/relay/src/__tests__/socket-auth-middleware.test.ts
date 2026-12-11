@@ -1,20 +1,5 @@
-/**
- * Tests for the socket auth middleware registered on the /desktop-gateway
- * namespace: API key extraction, validateApiKeyViaApi refusal ladder,
- * clerkUserId handling, forwardSocketEvent non-validate fallback paths,
- * isAllowedSocketOrigin, emitConnectionState gatewaySessionId coercion,
- * safeEmitConnectionStateCount non-Error throw, and getHeaderValue edge cases.
- *
- * Uses the same mock pattern as connection-events.test.ts (vi.resetModules +
- * dynamic import, createMockHttpServerFactory for node:http).  No real port
- * is bound — never call reserveTestPort here.
- */
 import { DesktopHelloNackReason } from "@repo/api/src/types/compute-target";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-// ---------------------------------------------------------------------------
-// Types mirroring what index.ts registers on the namespace
-// ---------------------------------------------------------------------------
 
 type NextFn = (err?: Error) => void;
 type SocketMiddlewareFn = (socket: MockSocket, next: NextFn) => void;
@@ -23,17 +8,9 @@ type SocketEventHandler = (...args: unknown[]) => void;
 type CorsOriginCb = (err: Error | null, allow: boolean) => void;
 type CorsOriginFn = (origin: string | undefined, cb: CorsOriginCb) => void;
 
-// ---------------------------------------------------------------------------
-// Captured handler references (populated by mocked namespace)
-// ---------------------------------------------------------------------------
-
 let capturedMiddleware: SocketMiddlewareFn | null = null;
 let capturedConnectionHandler: ConnectionHandlerFn | null = null;
 let capturedCorsOriginFn: CorsOriginFn | null = null;
-
-// ---------------------------------------------------------------------------
-// Mock socket type — headers allow string | string[] for array-header tests
-// ---------------------------------------------------------------------------
 
 type MockSocket = {
   id: string;
@@ -75,20 +52,12 @@ function makeMockSocket(id: string): MockSocket {
   return socket;
 }
 
-// ---------------------------------------------------------------------------
-// Hoisted mock state
-// ---------------------------------------------------------------------------
-
 const { mockEmitProtocolMetric, mockLogWarn, mockFlushLogsWithDeadline } =
   vi.hoisted(() => ({
     mockEmitProtocolMetric: vi.fn(),
     mockLogWarn: vi.fn(),
     mockFlushLogsWithDeadline: vi.fn().mockResolvedValue(undefined),
   }));
-
-// ---------------------------------------------------------------------------
-// Module mocks
-// ---------------------------------------------------------------------------
 
 vi.mock("socket.io", () => {
   const mockNamespace = {
@@ -103,8 +72,6 @@ vi.mock("socket.io", () => {
   };
   return {
     Server: class MockServer {
-      // Engine.IO stub: index.ts attaches a `connection_error` listener to
-      // `io.engine` at module load, so a Server double without one crashes on import.
       engine = { on: vi.fn() };
       constructor(_server: unknown, options: { cors?: { origin?: unknown } }) {
         if (typeof options?.cors?.origin === "function") {
@@ -150,23 +117,13 @@ vi.mock("@repo/observability/shutdown", () => ({
   flushLogsWithDeadline: mockFlushLogsWithDeadline,
 }));
 
-// ---------------------------------------------------------------------------
-// Test constants
-// ---------------------------------------------------------------------------
-
 const TEST_SECRET = "test-secret-sam";
 const TEST_API_URL = "http://127.0.0.1:19879";
-// A second, DIFFERENT origin, so a stamp that quietly used the configured url
-// cannot satisfy the redirect assertion below (ISS-9081, #6587).
 const REDIRECTED_API_ORIGIN = "http://127.0.0.1:19880";
 const TEST_ORG_ID = "org-sam-1";
 const TEST_USER_ID = "user-sam-1";
 const TEST_TARGET_ID = "target-sam-1";
 const TEST_GW_SESSION = "gw-sam-001";
-
-// ---------------------------------------------------------------------------
-// Setup and teardown
-// ---------------------------------------------------------------------------
 
 const ORIGINAL_ENV = { ...process.env };
 const ORIGINAL_FETCH = globalThis.fetch;
@@ -191,15 +148,9 @@ beforeEach(async () => {
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
-  // vi.restoreAllMocks() does not undo a direct `globalThis.fetch = ...`
-  // assignment, so the real fetch is put back explicitly.
   globalThis.fetch = ORIGINAL_FETCH;
   process.env = { ...ORIGINAL_ENV };
 });
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
 
 function makeSuccessAuthResponse(
   overrides: { success?: boolean; data?: unknown; clerkUserId?: string } = {}
@@ -230,11 +181,6 @@ function makeSuccessAuthResponse(
   } as unknown as Response;
 }
 
-/**
- * The verification call the middleware actually made. Asserting on the
- * forwarded `key` — rather than on "fetch was called" — is what proves the
- * extraction picked the right handshake field and did not mangle the token.
- */
 function verifyCallFromFetch(): { url: string; key: unknown } {
   const mock = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
   const [url, init] = mock.mock.calls[0] as [string, { body: string }];
@@ -249,10 +195,6 @@ function runMiddleware(socket: MockSocket): Promise<Error | undefined> {
     (capturedMiddleware as SocketMiddlewareFn)(socket, (err) => resolve(err));
   });
 }
-
-// ---------------------------------------------------------------------------
-// 1. API key extraction
-// ---------------------------------------------------------------------------
 
 describe("socket auth middleware — API key extraction", () => {
   it("uses auth.token as the API key when present", async () => {
@@ -312,7 +254,6 @@ describe("socket auth middleware — API key extraction", () => {
 
     expect(err).toBeUndefined();
     expect(globalThis.fetch).toHaveBeenCalledOnce();
-    // Proves the "Bearer " prefix is stripped, not forwarded verbatim.
     expect(verifyCallFromFetch().key).toBe("sk_bearer_abc");
   });
 
@@ -337,13 +278,11 @@ describe("socket auth middleware — API key extraction", () => {
 
     expect(err).toBeInstanceOf(Error);
     expect((err as Error).message).toBe("Unauthorized");
-    // Key extraction failed — API was never contacted
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 
   it("calls next(Unauthorized) when no API key exists in any field", async () => {
     const socket = makeMockSocket("sock-nokey-1");
-    // No auth.token, auth.apiKey, or authorization header
     globalThis.fetch = vi.fn();
 
     const err = await runMiddleware(socket);
@@ -353,10 +292,6 @@ describe("socket auth middleware — API key extraction", () => {
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 });
-
-// ---------------------------------------------------------------------------
-// 2. validateApiKeyViaApi refusal ladder
-// ---------------------------------------------------------------------------
 
 describe("socket auth middleware — validateApiKeyViaApi refusal ladder", () => {
   it("rejects when success=false with an object payload (covers object payloadKeys ternary arm)", async () => {
@@ -461,10 +396,6 @@ describe("socket auth middleware — validateApiKeyViaApi refusal ladder", () =>
   });
 });
 
-// ---------------------------------------------------------------------------
-// 3. clerkUserId handling
-// ---------------------------------------------------------------------------
-
 describe("socket auth middleware — clerkUserId handling", () => {
   it("includes clerkUserId in socket.data.auth when the API response provides it", async () => {
     const socket = makeMockSocket("sock-clerk-present-1");
@@ -491,28 +422,13 @@ describe("socket auth middleware — clerkUserId handling", () => {
     const err = await runMiddleware(socket);
 
     expect(err).toBeUndefined();
-    // Property must not exist — not merely undefined
     expect("clerkUserId" in (socket.data.auth as Record<string, unknown>)).toBe(
       false
     );
   });
 });
 
-// ---------------------------------------------------------------------------
-// 4. forwardSocketEvent — non-validate fallback paths (via desktop.hello)
-// ---------------------------------------------------------------------------
-
 describe("forwardSocketEvent — non-validate fallback", () => {
-  // ISS-7976 changed the behaviour these two cases pin. They previously
-  // asserted that a failed hello forward left the socket connected with
-  // nothing emitted -- which is precisely the zombie the ticket is about:
-  // connected, unregistered, heartbeat-less and silent, buffering to the 100
-  // cap and then nacking forever with nothing re-driving hello. The relay now
-  // answers the desktop and closes, matching what the identical call already
-  // did on a network failure. The expectations are inverted here for that
-  // reason, not to accommodate a regression; the deliverable contract is
-  // covered end to end in worker-registration-lifecycle.test.ts.
-
   it("nacks and disconnects on a non-2xx response instead of going silent", async () => {
     vi.useFakeTimers();
     const socket = makeMockSocket("sock-fwd-nok-1");
@@ -520,9 +436,7 @@ describe("forwardSocketEvent — non-validate fallback", () => {
 
     globalThis.fetch = vi
       .fn()
-      // Auth validation → success
       .mockResolvedValueOnce(makeSuccessAuthResponse())
-      // desktop.hello → non-2xx
       .mockResolvedValueOnce({
         ok: false,
         status: 400,
@@ -577,10 +491,6 @@ describe("forwardSocketEvent — non-validate fallback", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// 5. isAllowedSocketOrigin (via captured cors.origin callback)
-// ---------------------------------------------------------------------------
-
 describe("isAllowedSocketOrigin — cors origin callback", () => {
   it("allows connections with no Origin header (Node.js desktop client)", () => {
     expect(capturedCorsOriginFn).not.toBeNull();
@@ -624,17 +534,12 @@ describe("isAllowedSocketOrigin — cors origin callback", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// 6. emitConnectionState — gatewaySessionId ?? undefined coercion
-// ---------------------------------------------------------------------------
-
 describe("emitConnectionState — gatewaySessionId coercion", () => {
   it("emits metric with gatewaySessionId=undefined (not null) when session id is absent from hello response", async () => {
     vi.useFakeTimers();
     const socket = makeMockSocket("sock-gw-absent-1");
     socket.handshake.auth.apiKey = "sk_test";
 
-    // Hello response contains targetId but NO gatewaySessionId field
     globalThis.fetch = vi
       .fn()
       .mockResolvedValueOnce(makeSuccessAuthResponse())
@@ -660,7 +565,6 @@ describe("emitConnectionState — gatewaySessionId coercion", () => {
         (call[0] as { metric: string }).metric === "connection_state_count"
     );
     expect(stateCountCalls.length).toBeGreaterThanOrEqual(1);
-    // gatewaySessionId ?? undefined fires the ?? branch — value must not be null
     for (const call of stateCountCalls) {
       expect(
         (call[0] as { gatewaySessionId?: unknown }).gatewaySessionId
@@ -672,14 +576,9 @@ describe("emitConnectionState — gatewaySessionId coercion", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// 7. safeEmitConnectionStateCount — non-Error exception swallowed
-// ---------------------------------------------------------------------------
-
 describe("safeEmitConnectionStateCount — non-Error exception handling", () => {
   it("swallows a thrown non-Error value and logs via String(error) not error.message", async () => {
     vi.useFakeTimers();
-    // Throw a plain string to exercise the `String(error)` ternary arm
     mockEmitProtocolMetric.mockImplementation((metric: { metric: string }) => {
       if (metric.metric === "connection_state_count") {
         // biome-ignore lint/style/useThrowOnlyError: intentional non-Error throw to exercise String(error) ternary arm
@@ -728,15 +627,10 @@ describe("safeEmitConnectionStateCount — non-Error exception handling", () => 
   });
 });
 
-// ---------------------------------------------------------------------------
-// 8. getHeaderValue — array and whitespace extraction
-// ---------------------------------------------------------------------------
-
 describe("getHeaderValue — header value edge cases", () => {
   it("takes the first element when a desktop PoP header has an array value", async () => {
     const socket = makeMockSocket("sock-header-array-1");
     socket.handshake.auth.apiKey = "sk_test";
-    // x-desktop-gateway-id is a recognized PoP header name (lowercase variant)
     socket.handshake.headers["x-desktop-gateway-id"] = [
       "first-gateway-id",
       "should-be-ignored",
@@ -751,14 +645,12 @@ describe("getHeaderValue — header value edge cases", () => {
       }
     ).mock.calls[0];
     const reqHeaders = fetchCall[1].headers as Record<string, string>;
-    // getHeaderValue takes headerValue[0] for array inputs
     expect(reqHeaders["X-Desktop-Gateway-Id"]).toBe("first-gateway-id");
   });
 
   it("omits a header entirely when its value is whitespace-only", async () => {
     const socket = makeMockSocket("sock-header-whitespace-1");
     socket.handshake.auth.apiKey = "sk_test";
-    // Whitespace-only string → getHeaderValue returns undefined → not included
     socket.handshake.headers["x-desktop-gateway-id"] = "   ";
     globalThis.fetch = vi.fn().mockResolvedValueOnce(makeSuccessAuthResponse());
 
@@ -774,19 +666,7 @@ describe("getHeaderValue — header value edge cases", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// ISS-9081: the relay states the API it resolved the target against
-// ---------------------------------------------------------------------------
-
 describe("ISS-9081: mintingApiOrigin on a forwarded hello ack", () => {
-  /**
-   * The relay is the only participant that knows which environment minted the
-   * target: the desktop dials `relayOrigin` and posts data to `apiOrigin`, two
-   * independent settings, while the row is created wherever this process's
-   * `CLOSEDLOOP_API_URL` points. Without the statement the desktop stamps the
-   * origin it happens to be pointed at, which is how an id minted in one
-   * environment gets adopted as another's.
-   */
   it("stamps the API url it called onto the ack, and onto nothing else", async () => {
     vi.useFakeTimers();
     const socket = makeMockSocket("sock-iss9081-stamp");
@@ -830,30 +710,16 @@ describe("ISS-9081: mintingApiOrigin on a forwarded hello ack", () => {
     socket._trigger("desktop.hello", { targetId: TEST_TARGET_ID });
     await vi.advanceTimersByTimeAsync(0);
 
-    // The whole payload, not just the added key: an ack the stamp rebuilt
-    // wrongly would still contain `mintingApiOrigin`.
     expect(socket.emit).toHaveBeenCalledWith("desktop.hello.ack", {
       computeTargetId: TEST_TARGET_ID,
       sessionId: TEST_GW_SESSION,
       mintingApiOrigin: TEST_API_URL,
     });
-    // Every other frame in the same batch is forwarded untouched. Stamping the
-    // whole emit array would satisfy the assertion above and put an API origin
-    // on every command the relay delivers.
     expect(socket.emit).toHaveBeenCalledWith("desktop.command", {
       commandId: "cmd-iss9081",
     });
   });
 
-  /**
-   * The stamp has to name the origin that MINTED the row, and that is the one
-   * the call landed on rather than the one it was aimed at (davetho, #6587).
-   * `fetch` follows a 307/308 cross-origin redirect transparently, so a relay
-   * configured for A whose API redirects to B has its target minted by B.
-   * Stating A there hands the desktop a B-minted id labelled A's — the exact
-   * crossed pairing this field exists to refuse, reintroduced by the field
-   * meant to close it.
-   */
   it("states the origin the call LANDED on, not the one it was aimed at", async () => {
     vi.useFakeTimers();
     const socket = makeMockSocket("sock-iss9081-redirect");
@@ -865,8 +731,6 @@ describe("ISS-9081: mintingApiOrigin on a forwarded hello ack", () => {
       .mockResolvedValueOnce({
         ok: true,
         status: 200,
-        // `Response.url` is the FINAL url after redirects, so this is what a
-        // cross-origin 307 out of the configured `TEST_API_URL` looks like.
         url: `${REDIRECTED_API_ORIGIN}/internal/relay/socket-event`,
         text: () =>
           Promise.resolve(
@@ -898,8 +762,6 @@ describe("ISS-9081: mintingApiOrigin on a forwarded hello ack", () => {
     expect(socket.emit).toHaveBeenCalledWith("desktop.hello.ack", {
       computeTargetId: TEST_TARGET_ID,
       sessionId: TEST_GW_SESSION,
-      // The redirect target, reduced to a bare origin — not `TEST_API_URL`,
-      // and not the full response url with its path still on it.
       mintingApiOrigin: REDIRECTED_API_ORIGIN,
     });
   });

@@ -18,7 +18,6 @@ const LazyDesktopInsightsBoundedView = lazy(() =>
   }))
 );
 
-/** Desktop wrapper for shared local agent-session analytics. */
 export function InsightsView() {
   const [insightsLoaded, setInsightsLoaded] = useState(false);
 

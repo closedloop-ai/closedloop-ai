@@ -1,20 +1,3 @@
-/**
- * ISS-9483 (PRD-721 R10-S08) — version-skewed and unknown Sessions list
- * requests, run by both halves of the parity harness.
- *
- * Two lists:
- *   - {@link SESSION_LIST_PARITY_REFUSALS}: an expression neither host can
- *     read — a newer version, an unknown key, field or operator, a value
- *     outside a closed set. Each host refuses it with the same ISS-9476 code,
- *     never by dropping the part it cannot read.
- *   - {@link SESSION_LIST_PARITY_LEGACY_REQUESTS}: requests without
- *     `listQuery`, in the params older clients and saved links send, read
- *     against the conform scenario's rows (`session-list-parity-conform.ts`).
- *     Both hosts return the same keys. Retired status spellings
- *     (`RETIRED_DISPLAY_FACET_SPELLINGS`, ISS-10364) are among them.
- *
- * Pure data: no test runner, no database, no Electron.
- */
 import {
   LIST_QUERY_EXPRESSION_VERSION,
   ListFilterOperator,
@@ -29,12 +12,10 @@ import {
 
 export type SessionListParityRefusalRequest = {
   name: string;
-  /** The `listQuery` value as it arrives: JSON text on the cloud, an object over IPC. */
   listQuery: Record<string, unknown>;
   refusal: ListQueryRefusal;
 };
 
-/** A field id neither Sessions host declares. */
 const UNDECLARED_FIELD = "mood";
 const [RETIRED_STATUS] = RETIRED_DISPLAY_FACET_SPELLINGS;
 
@@ -120,7 +101,6 @@ export const SESSION_LIST_PARITY_REFUSALS: readonly SessionListParityRefusalRequ
     },
   ];
 
-/** Legacy params as a client sends them: a repeated param is an array. */
 export type SessionListParityLegacyParams = Readonly<
   Record<string, string | readonly string[]>
 >;

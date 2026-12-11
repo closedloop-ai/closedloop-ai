@@ -40,19 +40,10 @@ export type DocSyncTokenFailure =
 export type IssuedDocSyncToken = {
   issued: IssuedRealtimeToken;
   slug: string;
-  /** Omitted when the first-open seed is confirmed. */
   firstOpenSeed?: DocSyncFirstOpenSeed;
 };
 
 export const docSyncTokenService = {
-  /**
-   * Mints a per-document token carrying one `document:{orgId}:{slug}` grant
-   * at `write` (PLN-2099 E4). Every org member edits every document today, so
-   * the access is always `write` (PLN-2186 GAP-001). Only the canonical room
-   * id of the stored slug is accepted: the legacy `document` namespace and an
-   * alias slug name the same document a second way, and would fork it into a
-   * second Hocuspocus document.
-   */
   issueToken,
 };
 
@@ -106,16 +97,9 @@ async function issueToken({
     },
     signing
   );
-  // PR #9079 review: access is re-read only after `issueRealtimeToken` has
-  // stamped `iat`. A deactivation committed before this read refuses the mint;
-  // one committed after it is followed by a revoke whose time is after `iat`,
-  // so the revoke binds the token.
   if (!(await hasLiveAccess(user))) {
     return Result.err({ status: Status.Forbidden });
   }
-  // ISS-12508, Kerensa Whitlock 2026-10-22 (option A): every mint seeds a
-  // never-stored document before its token returns; a failed seed still
-  // issues the token (PLN-2229 A-1), and says so (OQ-3, Kerensa Whitlock 2026-10-23).
   const seed = await seedLatestVersionOnFirstOpen({
     organizationId: user.organizationId,
     slug,
@@ -136,7 +120,6 @@ const INVALID_ROOM: DocSyncTokenFailure = {
   code: DocSyncTokenErrorCode.InvalidRoom,
 };
 
-/** `parseDocumentRoomId` throws on a malformed room id. */
 function parseRoomOrNull(
   room: string
 ): { organizationId: string; slug: string } | null {

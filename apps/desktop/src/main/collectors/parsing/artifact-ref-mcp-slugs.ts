@@ -1,29 +1,12 @@
-/**
- * @file artifact-ref-mcp-slugs.ts
- * @description ClosedLoop MCP tool detection and slug extraction, split from
- * artifact-ref-extractor.ts (a shrink-only grandfathered file). The extractor's
- * highest-confidence pass reads these to mint `mcp_tool_call` refs.
- */
 import { buildSlugPrefixAlternation } from "@repo/api/src/types/slug-prefix";
 import type { NormalizedToolUse } from "../types.js";
 import { flattenTextValues } from "./parser-utils.js";
 
-// The accepted prefix alphabet is driven from the single
-// REFERENCEABLE_SLUG_PREFIXES SSOT in @repo/api (the same derivation feeds the
-// extractor's URL regex, the cloud sync-schema validator, and the branch-name
-// parser), so a future prefix never has to be added in six places.
 export const CLOSEDLOOP_SLUG_RE = new RegExp(
   String.raw`\b(${buildSlugPrefixAlternation()})-(\d+)\b`,
   "g"
 );
 
-/**
- * True when a tool call targets the ClosedLoop MCP server. Checks BOTH
- * conventions: the Claude-style `mcp__closedloop__` name prefix AND Codex's
- * separate `mcpServer === "closedloop"` field (Codex tool names carry no `mcp__`
- * prefix). The SSOT for this discrimination — a bare name-prefix check silently
- * misses every Codex ClosedLoop call.
- */
 export function isClosedloopMcpTool(tu: NormalizedToolUse): boolean {
   return (
     tu.name.startsWith("mcp__closedloop__") || tu.mcpServer === "closedloop"

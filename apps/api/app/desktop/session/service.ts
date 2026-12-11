@@ -10,20 +10,6 @@ import { desktopOnboardingAttemptsService } from "@/app/desktop/onboarding-attem
 import { verifyDesktopSessionPop } from "@/lib/auth/desktop-session-pop";
 import { hashToken } from "@/lib/auth/token-hash";
 
-/**
- * First-party desktop session credential service (FEA-1514 / FEA-2216).
- *
- * Turns an approved browser device-onboarding session into a desktop session
- * (short-lived access JWT from `@repo/auth/desktop-session-jwt` plus a rotating,
- * hash-only refresh token), and keeps it fresh. Exchange and refresh both
- * require a device proof-of-possession signature bound to the desktop public
- * key, so a stolen refresh token alone cannot mint a new access token.
- *
- * Never logs or returns refresh tokens, device-session secrets, access tokens,
- * or PoP signatures — log payloads carry ids and reasons only.
- */
-
-/** Refresh-token / session sliding window. Rotated on every refresh. */
 export const DESKTOP_REFRESH_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 export type DesktopSessionTokens = {
@@ -71,9 +57,6 @@ async function revokeFamilyAndSession(input: {
   sessionId: string;
   now: Date;
 }): Promise<void> {
-  // No threaded `tx` parameter (AGENTS.md): withDb.tx joins the caller's
-  // ambient transaction via ALS when there is one, and opens its own otherwise,
-  // so the two writes stay atomic whether called standalone or nested.
   await withDb.tx(async (tx) => {
     await tx.desktopRefreshToken.updateMany({
       where: { familyId: input.familyId, revokedAt: null },
@@ -86,27 +69,17 @@ async function revokeFamilyAndSession(input: {
   });
 }
 
-/** Display-only device metadata persisted on the session (JSON, never auth). */
 export type DesktopSessionMetadata = Record<string, string>;
 
 export type DesktopSessionIssuanceInput = {
   userId: string;
   organizationId: string;
   gatewayId: string;
-  /** Device Ed25519 SPKI PEM the session + refresh family bind to for PoP. */
   boundPublicKey: string;
   metadata: DesktopSessionMetadata;
   now: Date;
 };
 
-/**
- * Create a first-party desktop session + rotating refresh-token family and mint
- * the first access token, returning the full token set. The writes run in a
- * `withDb.tx` that joins the caller's ambient transaction (ALS), so a caller can
- * gate issuance behind a one-time consume — an onboarding-attempt claim
- * (device-onboarding exchange) or an authorization-code redeem (OAuth loopback
- * flow) — and have the gate and the issuance commit atomically.
- */
 export async function issueDesktopSessionCredentials(
   input: DesktopSessionIssuanceInput
 ): Promise<DesktopSessionTokens> {
@@ -153,23 +126,12 @@ export async function issueDesktopSessionCredentials(
   };
 }
 
-/** The device-binding fields of an active desktop session, for PoP verification. */
 export type ActiveDeviceSession = {
   id: string;
   gatewayId: string;
-  /** PEM-encoded Ed25519 SPKI public key the device signs PoP challenges with. */
   boundPublicKey: string;
 };
 
-/**
- * Look up the newest non-revoked, unexpired desktop session for a given
- * user/org/gateway. Used by session-authenticated device operations (e.g. the
- * PR-K DESKTOP_MANAGED key provisioning endpoint) that must prove the caller
- * still holds the device private key bound to their live session — the returned
- * `boundPublicKey` is fed to {@link verifyDesktopSessionPop}. Returns `null`
- * when no live session exists for that device (revoked, expired, or never
- * established), so callers fail closed rather than minting an unbound key.
- */
 export async function findActiveDeviceSession(input: {
   userId: string;
   organizationId: string;
@@ -194,12 +156,6 @@ export async function findActiveDeviceSession(input: {
 }
 
 export const desktopSessionService = {
-  /**
-   * Exchange an approved device-onboarding session for first-party desktop
-   * credentials. The one-time onboarding-attempt consume and the session/token
-   * creation run in a single transaction, so if issuance fails the consume
-   * rolls back and the device can retry rather than being locked out.
-   */
   async exchange(
     input: DesktopSessionExchangeInput
   ): Promise<Result<DesktopSessionTokens, DesktopSessionExchangeError>> {
@@ -210,9 +166,6 @@ export const desktopSessionService = {
           id: input.deviceSessionId,
           deviceSessionSecretHash: hashToken(input.deviceSessionSecret),
         },
-        // The secret hash is a WHERE predicate, never a value this flow needs
-        // back; leaving it in the RETURNING list put a live credential digest
-        // in memory for no read.
         select: DEVICE_SESSION_EXCHANGE_SELECT,
       })
     );
@@ -251,8 +204,6 @@ export const desktopSessionService = {
     const gatewayId = deviceSession.gatewayId;
     const onboardingAttemptId = deviceSession.onboardingAttemptId;
 
-    // The onboarding row was approved earlier; re-read live account state so a
-    // user or organization deactivated since approval cannot mint credentials.
     const activeAccount = await withDb((db) =>
       db.user.findFirst({
         where: {
@@ -269,9 +220,6 @@ export const desktopSessionService = {
     }
 
     const issuedTokens = await withDb.tx(async () => {
-      // One-time gate joins this transaction (ambient tx via ALS), so a failure
-      // below rolls the consume back. Same primitive the legacy API-key
-      // bootstrap consumes -> one approval yields exactly one credential.
       const consumed = await desktopOnboardingAttemptsService.consume(
         onboardingAttemptId,
         { gatewayId }
@@ -300,11 +248,6 @@ export const desktopSessionService = {
     return Result.ok(issuedTokens);
   },
 
-  /**
-   * Rotate a refresh token. Validates session/user/org state and device PoP,
-   * issues a new access + refresh token, and revokes the whole family if a
-   * previously-rotated (reused) token is presented.
-   */
   async refresh(
     input: DesktopSessionRefreshInput
   ): Promise<Result<DesktopSessionTokens, DesktopSessionRefreshError>> {
@@ -326,8 +269,6 @@ export const desktopSessionService = {
       return Result.err("invalid");
     }
 
-    // Reuse detection: a revoked or already-rotated token must never refresh.
-    // Presenting one signals theft -> revoke the entire family and session.
     if (current.revokedAt || current.replacedByTokenId) {
       await revokeFamilyAndSession({
         familyId: current.familyId,
@@ -348,9 +289,6 @@ export const desktopSessionService = {
     if (session.revokedAt || session.expiresAt <= now) {
       return Result.err("invalid");
     }
-    // User and org must still be active and the user must still belong to the
-    // session's org — a 30-day refresh window must not outlive either being
-    // deactivated.
     if (
       !(session.user.active && session.organization.active) ||
       session.user.organizationId !== session.organizationId
@@ -380,15 +318,11 @@ export const desktopSessionService = {
     const gatewayId = session.gatewayId;
 
     const rotated = await withDb.tx(async (tx) => {
-      // Optimistic single-flight claim: only the first rotation of this token
-      // wins. A concurrent second rotation is treated as reuse.
       const claimed = await tx.desktopRefreshToken.updateMany({
         where: { id: current.id, revokedAt: null },
         data: { revokedAt: now, lastUsedAt: now },
       });
       if (claimed.count !== 1) {
-        // Joins this ambient tx via ALS, so the claim + family revoke commit
-        // together.
         await revokeFamilyAndSession({
           familyId: current.familyId,
           sessionId: current.sessionId,
@@ -404,9 +338,6 @@ export const desktopSessionService = {
           expiresAt: refreshTokenExpiresAt,
           rotatedFromTokenId: current.id,
         },
-        // ISS-9195: only the new row's id is read, to back-link the token it
-        // replaced. Matches the issuance create above; unnarrowed this one
-        // returned the stored refresh-token hash for no reader.
         select: { id: true },
       });
       await tx.desktopRefreshToken.update({
@@ -441,11 +372,6 @@ export const desktopSessionService = {
     });
   },
 
-  /**
-   * Sign-out: revoke the desktop session and its entire refresh-token family.
-   * Idempotent — an unknown token resolves to success. Requires device PoP so a
-   * stolen refresh token cannot be used to grief other devices.
-   */
   async revoke(
     input: DesktopSessionRevokeInput
   ): Promise<Result<true, DesktopSessionRevokeError>> {
@@ -486,7 +412,6 @@ export const desktopSessionService = {
   },
 };
 
-/** The columns `exchange` reads off the approved device-onboarding row. */
 type DeviceSessionExchangeRow = {
   id: string;
   status: string;

@@ -5,24 +5,6 @@ import {
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
-/**
- * Pins current behavior of `CategoryBarChart`. Recharts (3.x, Redux-backed)
- * does not compute laid-out SVG geometry under jsdom's no-layout environment,
- * but it DOES render axis ticks, bar rectangles and reference lines, so these
- * tests assert at that boundary rather than at the wrapper.
- *
- * Three props have no observable output here and are deliberately NOT covered
- * rather than covered vacuously: `showValueLabels` (LabelList needs laid-out
- * bar geometry), `colorByKey` (the bar rectangles render empty, so no `fill`
- * reaches the DOM) and `onDatumClick` (Recharts derives the active index from
- * pointer coordinates jsdom never produces, so the handler cannot be driven).
- * A test that mounts them and asserts the shared wrapper passes with the wiring
- * deleted, which is what this file used to do.
- *
- * Read-only characterization — never change `category-bar-chart.tsx` to make
- * one of these pass.
- */
-
 afterEach(cleanup);
 
 const DATA: CategoryDatum[] = [
@@ -80,9 +62,6 @@ describe("CategoryBarChart", () => {
   });
 
   it("hides the numeric axis in horizontal layout, keeping the category labels", () => {
-    // Horizontal passes `hide` to the numeric XAxis, so its ticks stop
-    // rendering while the category labels move to the YAxis. Asserting the
-    // ticks is what separates the two layouts: both mount the same wrapper.
     render(<CategoryBarChart data={DATA} horizontal />);
 
     expect(screen.getByText("Claude")).toBeInTheDocument();
@@ -103,8 +82,6 @@ describe("CategoryBarChart", () => {
     );
 
     expect(screen.getByText("$32")).toBeInTheDocument();
-    // The unformatted tick must be GONE, or the formatter could be ignored and
-    // this would still pass on the raw axis.
     expect(screen.queryByText("32")).not.toBeInTheDocument();
   });
 

@@ -1,10 +1,3 @@
-/**
- * ISS-12135: a fatal-error box in an off-screen test launch goes to stderr, not
- * to a native modal on whatever screen the machine has. The presenter decides;
- * the wiring half holds every `dialog.showErrorBox` in the main process to the
- * one module that routes through it.
- */
-
 import assert from "node:assert/strict";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,11 +14,6 @@ const DESKTOP_ROOT = path.resolve(
 );
 const SCANNED_DIRS = ["src/main", "src/server"];
 const ROUTED_MODULE = "src/main/lifecycle/native-error-box.ts";
-/**
- * Direct calls that predate this guard, which may only shrink. `app.ts`'s
- * update-blocked box is reached only by a packaged build, where the presenter
- * shows the box unchanged, and `app.ts` is grandfathered shrink-only.
- */
 const KNOWN_DIRECT_CALLERS = ["src/main/app.ts"];
 const TITLE = "Closedloop encountered a fatal error";
 const BODY = "An unexpected error occurred.";
@@ -82,8 +70,6 @@ describe("native error box wiring (ISS-12135)", () => {
   });
 
   test("the crash paths reach the box through the routed module", () => {
-    // The scan above is satisfied by deleting a call; this pins that the two
-    // crash paths still present one, through the module that can suppress it.
     for (const entry of ["src/main/index.ts", "src/main/startup.ts"]) {
       assert.ok(
         importsShowNativeErrorBox(

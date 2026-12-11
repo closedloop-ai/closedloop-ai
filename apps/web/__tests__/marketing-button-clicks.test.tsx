@@ -132,10 +132,7 @@ describe("marketing button clicks", () => {
 
     expect(
       clicks().map((properties) => properties[Property.ButtonName])
-    ).toEqual(
-      // Untransformed here, so the sheet trigger takes its generic name.
-      ["Pricing", "Pricing", "Toggle details"]
-    );
+    ).toEqual(["Pricing", "Pricing", "Toggle details"]);
   });
 
   it("ignores disabled controls and text editing", () => {

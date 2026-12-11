@@ -58,7 +58,6 @@ describe("Desktop Branch list projection", () => {
       }),
       null
     );
-    // Only completeness is checked, so corrupt persisted counts pass through.
     assert.deepEqual(
       completeArtifactLoc({
         linesAdded: -1,
@@ -73,9 +72,6 @@ describe("Desktop Branch list projection", () => {
     );
   });
 
-  // ISS-9456: the local store has no cloud Branch artifact, so the key stays
-  // off the row. An artifact-keyed read (Related Sessions) keys on it and must
-  // find it missing here, never present with a local stand-in.
   test("emits rows with no artifactId key", () => {
     const rows = projectBranchListItems(
       [link({ repoFullName: "acme/web", branchName: "feature/a" })],
@@ -204,11 +200,6 @@ describe("Desktop Branch list projection", () => {
     const acme = { repoFullName: "ACME/Web", branchName: "feature/b" };
     const zeta = { repoFullName: "zeta/repo", branchName: "feature/a" };
     const zetaId = encodeBranchId(zeta);
-    // The malformed timestamp enters through the producer boundary that can
-    // actually emit one — a persisted SQLite activity row — rather than a
-    // hand-built projection value. `calculateBranchLastActiveMetric` discards
-    // an unparseable instant, so a projection carrying a raw corrupt string is
-    // a state production never reaches.
     const lastActiveByBranch = projectDesktopBranchLastActive(
       [encodeBranchId(acme), zetaId],
       [
@@ -242,13 +233,6 @@ describe("Desktop Branch list projection", () => {
   });
 
   test("forwards corrupt persisted LOC counts to the Branch row", () => {
-    // Pins current behavior, and it looks wrong: `completeArtifactLoc` is a
-    // completeness gate, not a value screen. `boundedNonNegativeInt` screens
-    // the persisted count at the sync and PR-ref writers, but neither
-    // `mapBranchLinkRows` nor `mapBranchPrRawRows` applies it, so a negative,
-    // fractional, or int4-overflowing stored count becomes user-visible LOC
-    // unchanged. Flagged by whitlockk on PR #5520; ISS-7347 is coverage-only, so
-    // the guard is not moved here — this assertion is the tripwire.
     const branch = { repoFullName: "acme/web", branchName: "feature/a" };
     const rows = projectBranchListItems(
       [
@@ -269,22 +253,7 @@ describe("Desktop Branch list projection", () => {
     assert.equal(rows[0]?.filesChanged, Number.MAX_SAFE_INTEGER);
   });
 
-  /**
-   * ISS-9585 (whitlockk, PR #7954): the identity tie-break this projection falls to
-   * when no row carries a canonical Last-active instant. The ordering suite this
-   * PR added drives `shared-branches-window.ts` only, so nothing reached the
-   * comparator here and reverting it — or replacing it outright — stayed green.
-   *
-   * Each fixture's collated order is the REVERSE of its UTF-16 order, so the arm
-   * reds if it is re-ranked by code unit (the `C` collation the SQL mirror names
-   * for identifiers). It does not pin the ruling's locale half: `Collated` and a
-   * bare `localeCompare()` agree on an `en` runner, and `Intl` resolves its
-   * default locale once at startup, so no in-process stub separates them.
-   */
   test("collates the repository tie-break when no row has a canonical instant", () => {
-    // Normalized lowercase, so case cannot discriminate here. Collated ranks
-    // "ä" at the primary weight of "a", so "acme/ärger" leads; by code unit
-    // 0xe4 is last, giving beta, zeta, ärger.
     const rows = projectBranchListItems(
       [
         link({ repoFullName: "acme/zeta", branchName: "feature/a" }),
@@ -303,8 +272,6 @@ describe("Desktop Branch list projection", () => {
   });
 
   test("collates the branch-name tie-break within one repository", () => {
-    // By code unit this is Beta, Zeta, alpha: every uppercase letter precedes
-    // every lowercase one.
     const rows = projectBranchListItems(
       [
         link({ branchName: "Zeta" }),

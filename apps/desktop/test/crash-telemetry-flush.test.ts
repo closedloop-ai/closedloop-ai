@@ -1,18 +1,3 @@
-/**
- * @file crash-telemetry-flush.test.ts
- * @description ISS-6328 — the crash handlers must drain telemetry before exit.
- *
- * Production ships app exceptions through Batch processors (~5s delay), and the
- * crash handlers emit and then call `app.exit()`, which skips `before-quit` and
- * so drains nothing. The result was that Datadog received zero crash events
- * fleet-wide: the event was emitted into a batch that never left the process.
- *
- * These tests drive the real `handleUncaughtException` /
- * `handleUnhandledRejection` and assert the ORDER — flush strictly before exit
- * — plus the time cap that keeps a wedged transport from turning a crash into a
- * hang. Timers are faked; nothing here reads a real clock.
- */
-
 import assert from "node:assert/strict";
 import { afterEach, test, vi } from "vitest";
 import {
@@ -64,9 +49,6 @@ function createCrashRun(flush: () => Promise<void>): CrashRun {
 test("an uncaught exception flushes telemetry before it exits", async () => {
   let flushResolved = false;
   const run = createCrashRun(async () => {
-    // A real flush is not instantaneous; resolve on a later microtask so an
-    // implementation that merely CALLS flush without awaiting it would exit
-    // with `flushResolved` still false.
     await Promise.resolve();
     flushResolved = true;
   });
@@ -99,8 +81,6 @@ test("an unhandled Error rejection flushes telemetry before it exits", async () 
 });
 
 test("a non-Error rejection flushes even though it does not exit", async () => {
-  // This branch keeps the app running, so the emitted event would otherwise sit
-  // in the batch until some unrelated export happened to carry it.
   const run = createCrashRun(() => Promise.resolve());
 
   await handleUnhandledRejection("plain string reason", run.deps);
@@ -110,8 +90,6 @@ test("a non-Error rejection flushes even though it does not exit", async () => {
 });
 
 test("a never-resolving flush is capped and still exits (ISS-6328)", async () => {
-  // The whole reason the cap exists: a wedged relay socket must not convert a
-  // crash into a hang. Fake timers so this asserts the cap, not the wall clock.
   nodeTestTimers.enable(["setTimeout"]);
   const run = createCrashRun(() => new Promise<void>(() => undefined));
 
@@ -140,7 +118,6 @@ test("a rejected flush does not stop the crash path", async () => {
 });
 
 test("a handler with no flush dependency still exits", async () => {
-  // Pre-init crashes have no runtime bound, so `flushTelemetry` is absent.
   const order: string[] = [];
   const exits: number[] = [];
 
@@ -159,12 +136,8 @@ test("a handler with no flush dependency still exits", async () => {
 });
 
 test("the bridge flushes through the bound runtime, and no-ops without one", async () => {
-  // Production wiring: startup passes `processExceptionTelemetryBridge
-  // .flushTelemetry` as the handler's flush, so this proves the crash path
-  // reaches the runtime rather than a local stub.
   const bridge = createProcessExceptionTelemetryBridge();
 
-  // Unbound (pre-init): resolves without waiting on anything.
   await bridge.flushTelemetry();
 
   const flush = vi.fn(() => Promise.resolve());

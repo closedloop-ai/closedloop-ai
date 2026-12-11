@@ -1,14 +1,3 @@
-/**
- * @file harness-watcher.test.ts
- * @description Watcher-layer coverage split out of `ingest-orchestrator.test.ts`:
- * `createHarnessWatcher` live/historical import scheduling, and the
- * `sourcePathsForWatcherEvents` containment mapping. The orchestrator suite owns
- * `CollectorManager`; this suite owns the watcher that feeds it.
- *
- * The watcher's ISS-8600 watch-lost seam is its own sibling suite,
- * `harness-watcher-watch-lost.test.ts`.
- */
-
 import assert from "node:assert/strict";
 import {
   appendFileSync,
@@ -268,7 +257,6 @@ test("first-party HarnessWatcher recovers live delivery after an attached watch 
     const watcher = createHarnessWatcher({
       roots: () => [dir],
       match: (filename) => filename.endsWith(".jsonl"),
-      // No poll: a catch-up sweep here can only have come from the re-attach.
       catchupPollMs: null,
       watchDirectory: (_root, listener) => {
         const handle = recordingFsWatcher();
@@ -327,10 +315,6 @@ test("first-party HarnessWatcher recovers live delivery after an attached watch 
       "the re-attached watch must actually deliver live events again"
     );
 
-    // The retry loop must STOP on success. Left armed it re-fires every
-    // RETRY_MS, and because `attach()` short-circuits on an already-attached
-    // root each tick sweeps the whole transcript tree — the exact cost the
-    // low-frequency poll exists to avoid.
     nodeTestTimers.tick(4000);
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(
@@ -339,9 +323,6 @@ test("first-party HarnessWatcher recovers live delivery after an attached watch 
       "a successful re-attach must disarm the retry loop, not keep sweeping"
     );
 
-    // A repeat error on the handle already dropped must not splice a HEALTHY
-    // one out of `watchers` (an unguarded indexOf of -1 removes the last entry)
-    // nor arm a second recovery.
     handles[0]?.emitError(new Error("EMFILE"));
     nodeTestTimers.tick(4000);
     await new Promise((resolve) => setImmediate(resolve));
@@ -369,9 +350,6 @@ test("first-party HarnessWatcher recovers live delivery after an attached watch 
 
 test("first-party HarnessWatcher sweeps for a root that recovered while a sibling root is still absent", async () => {
   const parent = mkdtempSync(join(tmpdir(), "harness-watcher-multi-root-"));
-  // Copilot's real shape: VS Code workspace storage AND ~/.copilot/session-state.
-  // A user who only runs Copilot inside VS Code never has the CLI root, so it is
-  // absent for the whole life of the process — it is NOT a root that died.
   const presentRoot = join(parent, "vscode-workspace-storage");
   const absentRoot = join(parent, "copilot-session-state");
   try {
@@ -384,7 +362,6 @@ test("first-party HarnessWatcher sweeps for a root that recovered while a siblin
     const watcher = createHarnessWatcher({
       roots: () => [presentRoot, absentRoot],
       match: (filename) => filename.endsWith(".jsonl"),
-      // No poll: a historical sweep here can only have come from the re-attach.
       catchupPollMs: null,
       watchDirectory: (root, listener) => {
         const handle = recordingFsWatcher();
@@ -413,8 +390,6 @@ test("first-party HarnessWatcher sweeps for a root that recovered while a siblin
       "boot sweep only"
     );
 
-    // The root that DID attach now dies. This is the distinction the bug turned
-    // on: it was live and lost its handle, unlike the sibling that never was.
     handles[0]?.emitError(new Error("EMFILE"));
     assert.equal(
       handles[0]?.closeCount(),
@@ -435,10 +410,6 @@ test("first-party HarnessWatcher sweeps for a root that recovered while a siblin
       "recovering one root must sweep ITS blind window even though a sibling root is still absent — otherwise those events wait for the 30 minute catch-up"
     );
 
-    // The counterweight to the assertion above: the sweep is owed to a root that
-    // just came back, NOT to every tick of a loop still armed for the sibling.
-    // An unconditional sweep here would re-scan the whole transcript tree every
-    // RETRY_MS, which is the cost the low-frequency poll exists to avoid.
     nodeTestTimers.tick(4000);
     await new Promise((resolve) => setImmediate(resolve));
     assert.deepEqual(
@@ -493,9 +464,6 @@ test("first-party HarnessWatcher still re-attaches on the catch-up poll after th
     await watcher.start();
     assert.equal(handles.length, 0, "a missing root cannot be attached");
 
-    // Past MAX_RETRY_ATTEMPTS * RETRY_MS (75 * 4000ms). Pinned as literals on
-    // purpose: reading the production constants back would make this assert
-    // whatever the code currently does.
     nodeTestTimers.tick(6 * 60_000);
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(
@@ -546,8 +514,6 @@ test("first-party HarnessWatcher delivers a file created in a directory that did
     const watcher = createHarnessWatcher({
       roots: () => [dir],
       match: (filename) => filename.endsWith(".jsonl"),
-      // Neither a boot sweep nor a poll can import here, so a delivery below is
-      // attributable to the live fs.watch channel and to nothing else.
       runInitialImport: false,
       catchupPollMs: null,
       runImport: (events) => {
@@ -586,17 +552,9 @@ test("first-party HarnessWatcher delivers a file created in a directory that did
   }
 });
 
-/** Ceiling on a real platform event, well inside the lane's per-test timeout. */
 const LIVE_DELIVERY_TIMEOUT_MS = 30_000;
-/** Re-touch cadence — `fs.watch` arms asynchronously, so one write can be missed. */
 const LIVE_DELIVERY_RETRY_MS = 250;
 
-/**
- * Keep making the change until the live channel reports it, then resolve; on
- * expiry, fail naming what never arrived. A bounded event wait rather than a
- * fixed sleep: repeating an append cannot make a watch that does not cover the
- * path deliver it, so this removes the arming race without weakening the claim.
- */
 function changeUntilDelivered(
   change: () => void,
   delivered: Promise<void>,

@@ -19,6 +19,10 @@ import {
   syncBranchRefs,
 } from "@/__tests__/support/agent-sessions/branch-ingest.test-harness";
 import {
+  decodePrLinkRows,
+  prLinkUpserts,
+} from "@/__tests__/support/agent-sessions/pr-link-writes.test-helpers";
+import {
   buildDefaultAgentSessionEventMocks,
   buildDefaultAgentSessionMocks,
   buildSlugCounterMock,
@@ -61,7 +65,16 @@ describe("agentSessionsService", () => {
   });
 
   it("deletes session_pr artifact links on present-empty prRefs replay", async () => {
-    const artifactLinkDeleteMany = vi.fn().mockResolvedValue({ count: 1 });
+    const artifactLinkFindMany = vi
+      .fn()
+      .mockImplementation((args: { select?: { metadata?: boolean } }) =>
+        Promise.resolve(
+          args.select?.metadata
+            ? []
+            : [{ id: "stale-link-1", targetId: "stale-branch-1" }]
+        )
+      );
+    const executeRaw = vi.fn().mockResolvedValue(1);
     installDb({
       computeTarget: {
         findFirst: vi.fn().mockResolvedValue({ id: "target-1" }),
@@ -69,7 +82,8 @@ describe("agentSessionsService", () => {
       },
       slugCounter: buildSlugCounterMock(),
       sessionDetail: buildDefaultAgentSessionMocks(),
-      artifactLink: { deleteMany: artifactLinkDeleteMany },
+      artifactLink: { findMany: artifactLinkFindMany },
+      $executeRaw: executeRaw,
       agentSessionEvent: buildDefaultAgentSessionEventMocks(),
       agentSessionTokenUsage: {
         deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
@@ -95,18 +109,13 @@ describe("agentSessionsService", () => {
       }
     );
 
-    expect(artifactLinkDeleteMany).toHaveBeenCalledWith({
+    expect(artifactLinkFindMany).toHaveBeenCalledWith({
+      select: { id: true, targetId: true },
       where: {
         organizationId: "org-1",
         sourceId: "persisted-session-1",
         linkType: LinkType.RelatesTo,
-        // ISS-5823: the replacement sweep runs at the Evidence audience, so it
-        // owns the weak prose tier too — a sweep blind to those rows would
-        // orphan every prose-derived link it should have replaced.
         ...sessionPrLinkKindWhere(SessionPrLinkAudience.Evidence),
-        // FEA-2729: spare rows that also carry session_branch evidence.
-        // ISS-9859: NULL-safe, so a row with no `branchLinked` key — every
-        // PR-only link this lane writes — is matched and deleted.
         AND: [
           {
             OR: [
@@ -117,6 +126,13 @@ describe("agentSessionsService", () => {
         ],
       },
     });
+    const [deleteStrings, , deletedIds] = executeRaw.mock.calls.find(
+      ([strings]) =>
+        Array.isArray(strings) &&
+        strings.join("").includes("DELETE FROM artifact_links")
+    ) ?? [[], undefined, undefined];
+    expect(deleteStrings.join("")).toContain("id = ANY(");
+    expect(deletedIds).toEqual(["stale-link-1"]);
   });
   it("merges branch evidence onto an existing session_pr link without losing PR markers (merge-into-one-edge)", async () => {
     const m = installBranchIngestDb({
@@ -164,8 +180,8 @@ describe("agentSessionsService", () => {
     expect(metadata.branchLinked).toBe(true);
   });
   it("persists every same-branch PR identity with per-PR relation types", async () => {
-    const artifactLinkDeleteMany = vi.fn().mockResolvedValue({ count: 0 });
-    const artifactLinkUpsert = vi.fn().mockResolvedValue({});
+    const artifactLinkFindMany = vi.fn().mockResolvedValue([]);
+    const executeRaw = vi.fn().mockResolvedValue(1);
     const pullRequestDetailFindMany = vi.fn().mockResolvedValue([
       {
         id: "prd-1",
@@ -197,9 +213,9 @@ describe("agentSessionsService", () => {
       slugCounter: buildSlugCounterMock(),
       sessionDetail: buildDefaultAgentSessionMocks(),
       artifactLink: {
-        deleteMany: artifactLinkDeleteMany,
-        upsert: artifactLinkUpsert,
+        findMany: artifactLinkFindMany,
       },
+      $executeRaw: executeRaw,
       agentSessionEvent: buildDefaultAgentSessionEventMocks(),
       agentSessionTokenUsage: {
         deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
@@ -262,7 +278,7 @@ describe("agentSessionsService", () => {
       }
     );
 
-    expect(artifactLinkUpsert).toHaveBeenCalledTimes(1);
+    expect(prLinkUpserts(executeRaw)).toHaveLength(1);
     expect(pullRequestDetailFindMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
@@ -282,9 +298,13 @@ describe("agentSessionsService", () => {
       })
     );
     expect(pullRequestDetailFindMany.mock.invocationCallOrder[0]).toBeLessThan(
-      artifactLinkUpsert.mock.invocationCallOrder[0] ?? Number.POSITIVE_INFINITY
+      executeRaw.mock.invocationCallOrder[
+        executeRaw.mock.calls.findIndex(
+          (call) => decodePrLinkRows(call).length > 0
+        )
+      ] ?? Number.POSITIVE_INFINITY
     );
-    const upsertArg = artifactLinkUpsert.mock.calls[0][0];
+    const upsertArg = prLinkUpserts(executeRaw)[0];
     expect(upsertArg.create).toMatchObject({
       sourceId: "persisted-session-1",
       targetId: "branch-artifact-1",
@@ -329,15 +349,18 @@ describe("agentSessionsService", () => {
     expect(upsertArg.create.metadata.prRefs).not.toContainEqual(
       expect.objectContaining({ prNumber: 44 })
     );
-    const prDeleteCall = artifactLinkDeleteMany.mock.calls.find(
-      (call: unknown[]) =>
-        (call[0] as { where: { OR?: unknown[] } }).where.OR !== undefined
+    const prDeleteCall = artifactLinkFindMany.mock.calls.find(
+      (call: unknown[]) => {
+        const arg = call[0] as {
+          where: { OR?: unknown[] };
+          select?: { metadata?: boolean };
+        };
+        return arg.where.OR !== undefined && !arg.select?.metadata;
+      }
     );
     expect(prDeleteCall).toBeDefined();
     const prDeleteArgs = prDeleteCall?.[0];
     expect(prDeleteArgs).toBeDefined();
-    // ISS-9859: the branch-evidence exclusion is NULL-safe now, so a row with
-    // no `branchLinked` key is deleted and only `branchLinked: true` is spared.
     expect((prDeleteArgs as { where: { AND?: unknown } }).where.AND).toEqual([
       {
         OR: [
@@ -348,7 +371,7 @@ describe("agentSessionsService", () => {
     ]);
   });
   it("PR metadata updates preserve existing branch lifecycle metadata on merged edges", async () => {
-    const artifactLinkUpsert = vi.fn().mockResolvedValue({});
+    const executeRaw = vi.fn().mockResolvedValue(1);
     const existingMetadata = {
       linkKind: SessionArtifactLinkKind.SessionPr,
       linkKinds: [
@@ -368,16 +391,16 @@ describe("agentSessionsService", () => {
         },
       ],
     };
-    const artifactLinkFindMany = vi.fn().mockImplementation((args) =>
-      args.select?.targetId
-        ? Promise.resolve([
-            {
-              targetId: "branch-artifact-1",
-              metadata: existingMetadata,
-            },
-          ])
-        : Promise.resolve([])
-    );
+    const queryRaw = vi
+      .fn()
+      .mockImplementation((strings: unknown) =>
+        Promise.resolve(
+          Array.isArray(strings) &&
+            strings.join("").includes("FROM artifact_links")
+            ? [{ targetId: "branch-artifact-1", metadata: existingMetadata }]
+            : []
+        )
+      );
     installDb({
       computeTarget: {
         findFirst: vi.fn().mockResolvedValue({ id: "target-1" }),
@@ -387,9 +410,9 @@ describe("agentSessionsService", () => {
       sessionDetail: buildDefaultAgentSessionMocks(),
       artifactLink: {
         deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
-        findMany: artifactLinkFindMany,
-        upsert: artifactLinkUpsert,
       },
+      $executeRaw: executeRaw,
+      $queryRaw: queryRaw,
       agentSessionEvent: buildDefaultAgentSessionEventMocks(),
       agentSessionTokenUsage: {
         deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
@@ -449,7 +472,7 @@ describe("agentSessionsService", () => {
       }
     );
 
-    const metadata = artifactLinkUpsert.mock.calls[0][0].create.metadata;
+    const metadata = prLinkUpserts(executeRaw)[0].create.metadata;
     expect(metadata.branchLinked).toBe(true);
     expect(metadata.method).toBe("git_push");
     expect(metadata.relation).toBe(ArtifactRefRelation.Created);
@@ -471,7 +494,7 @@ describe("agentSessionsService", () => {
     ]);
   });
   it("ignores forged prUrl when resolving canonical prRefs identity", async () => {
-    const artifactLinkUpsert = vi.fn().mockResolvedValue({});
+    const executeRaw = vi.fn().mockResolvedValue(1);
     const repoFindMany = vi.fn().mockResolvedValue([
       {
         id: "repo-canonical",
@@ -495,8 +518,8 @@ describe("agentSessionsService", () => {
       sessionDetail: buildDefaultAgentSessionMocks(),
       artifactLink: {
         deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
-        upsert: artifactLinkUpsert,
       },
+      $executeRaw: executeRaw,
       agentSessionEvent: buildDefaultAgentSessionEventMocks(),
       agentSessionTokenUsage: {
         deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
@@ -566,8 +589,8 @@ describe("agentSessionsService", () => {
         }),
       })
     );
-    expect(artifactLinkUpsert).toHaveBeenCalledTimes(1);
-    const upsertArg = artifactLinkUpsert.mock.calls[0][0];
+    expect(prLinkUpserts(executeRaw)).toHaveLength(1);
+    const upsertArg = prLinkUpserts(executeRaw)[0];
     expect(upsertArg.create).toMatchObject({
       sourceId: "persisted-session-1",
       targetId: "branch-artifact-canonical",
@@ -649,35 +672,16 @@ describe("agentSessionsService", () => {
   });
 });
 
-/**
- * ISS-4946 (review, PR #4327): the legacy `pullRequests` blob and the session→PR
- * artifact links describe ONE PR state, and the read boundary splits across them
- * — `toSessionPullRequestProjection` seeds `prs` from the blob while
- * `verifiedMergedCount` and the authored-PR LOC arm are computed from the links.
- * Gating only the blob left a stale redelivery able to keep the newer blob and
- * still wipe the links, so the row settled into blob-plus-zero-links: every blob
- * entry unadjudicated, which the authoring gate reads as "no link rejects this,
- * keep it", and the pills and the merge count disagree on one record.
- *
- * These are service-level, not `toTraceDetailPatch`-level, precisely because the
- * invariant is about the two lanes agreeing across one apply.
- */
 describe("agentSessionsService — PR blob and session_pr links share one gate (ISS-4946)", () => {
   const STALE_STORED_UPDATED_AT = new Date("2026-05-20T17:10:00.000Z");
-  // Strictly older than SESSION_UPDATED_AT: an in-order resync that advances the
-  // row. Named rather than inlined so it is not mistaken for a start timestamp.
   const FRESHER_STORED_UPDATED_AT = new Date("2026-05-20T17:00:00.000Z");
 
-  // `mocks.emitTelemetryMetric` is module-level state that `installDb` does not
-  // reset, and the `clearAllMocks` above lives inside a DIFFERENT describe. The
-  // negative telemetry assertions below would otherwise be reading calls left by
-  // whichever test ran last — passing on ordering luck rather than on behavior.
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
   function installPrLaneDb(storedUpdatedAt: Date) {
-    const artifactLinkDeleteMany = vi.fn().mockResolvedValue({ count: 0 });
+    const artifactLinkFindMany = vi.fn().mockResolvedValue([]);
     const sessionDetailUpsert = vi
       .fn()
       .mockResolvedValue(persistedSessionDetail("persisted-session-1"));
@@ -688,9 +692,6 @@ describe("agentSessionsService — PR blob and session_pr links share one gate (
       },
       slugCounter: buildSlugCounterMock(),
       sessionDetail: buildDefaultAgentSessionMocks({
-        // An already-persisted row is what makes this the update arm, and its
-        // `sessionUpdatedAt` is the watermark the incoming batch is judged
-        // against.
         findUnique: vi.fn().mockResolvedValue({
           artifactId: "persisted-session-1",
           agents: [],
@@ -706,7 +707,7 @@ describe("agentSessionsService — PR blob and session_pr links share one gate (
         upsert: sessionDetailUpsert,
       }),
       artifactLink: {
-        deleteMany: artifactLinkDeleteMany,
+        findMany: artifactLinkFindMany,
         upsert: vi.fn().mockResolvedValue({}),
       },
       agentSessionEvent: buildDefaultAgentSessionEventMocks(),
@@ -718,7 +719,7 @@ describe("agentSessionsService — PR blob and session_pr links share one gate (
         findFirst: vi.fn().mockResolvedValue(null),
       },
     });
-    return { artifactLinkDeleteMany, sessionDetailUpsert };
+    return { artifactLinkFindMany, sessionDetailUpsert };
   }
 
   function syncSession(overrides: Partial<SyncedAgentSession>) {
@@ -738,18 +739,22 @@ describe("agentSessionsService — PR blob and session_pr links share one gate (
     );
   }
 
-  function countSessionPrDeletes(deleteMany: Mock): number {
-    return deleteMany.mock.calls.filter((call: unknown[]) => {
+  function countSessionPrDeletes(findMany: Mock): number {
+    return findMany.mock.calls.filter((call: unknown[]) => {
       const arg = call[0] as
         | {
             where?: {
               OR?: Array<{ metadata?: { equals?: string } }>;
             };
+            select?: { metadata?: boolean };
           }
         | undefined;
-      return arg?.where?.OR?.some(
-        (clause) =>
-          clause.metadata?.equals === SessionArtifactLinkKind.SessionPr
+      return (
+        !arg?.select?.metadata &&
+        arg?.where?.OR?.some(
+          (clause) =>
+            clause.metadata?.equals === SessionArtifactLinkKind.SessionPr
+        )
       );
     }).length;
   }
@@ -760,7 +765,7 @@ describe("agentSessionsService — PR blob and session_pr links share one gate (
   }
 
   it("skips BOTH lanes on a stale redelivery", async () => {
-    const { artifactLinkDeleteMany, sessionDetailUpsert } = installPrLaneDb(
+    const { artifactLinkFindMany, sessionDetailUpsert } = installPrLaneDb(
       STALE_STORED_UPDATED_AT
     );
 
@@ -769,10 +774,7 @@ describe("agentSessionsService — PR blob and session_pr links share one gate (
     expect(Object.hasOwn(updateArm(sessionDetailUpsert), "pullRequests")).toBe(
       false
     );
-    expect(countSessionPrDeletes(artifactLinkDeleteMany)).toBe(0);
-    // An ordinary stale skip is the regression this issue FIXES, not an accepted
-    // loss — and it is the commoner event. Emitting the tie signal here would
-    // drown the case that signal exists to surface.
+    expect(countSessionPrDeletes(artifactLinkFindMany)).toBe(0);
     expect(mocks.emitTelemetryMetric).not.toHaveBeenCalledWith(
       expect.objectContaining({
         metric: SessionSyncMetric.PrStatePreservedOnTie,
@@ -780,13 +782,8 @@ describe("agentSessionsService — PR blob and session_pr links share one gate (
     );
   });
 
-  // whitlockk's tie case: pre-3bc26f527 Desktop builds commit the session row and
-  // the PR/link phases separately under one `updatedAt`, so an empty pre-link
-  // snapshot and a populated post-link snapshot compare EQUAL to the stored
-  // watermark. Sync can reorder, so the empty one must not be allowed to land
-  // last and clear the newer PR state.
   it("skips BOTH lanes for an equal-watermark snapshot carrying no PR evidence", async () => {
-    const { artifactLinkDeleteMany, sessionDetailUpsert } =
+    const { artifactLinkFindMany, sessionDetailUpsert } =
       installPrLaneDb(SESSION_UPDATED_AT);
 
     await syncSession({ prRefs: [] });
@@ -794,12 +791,7 @@ describe("agentSessionsService — PR blob and session_pr links share one gate (
     expect(Object.hasOwn(updateArm(sessionDetailUpsert), "pullRequests")).toBe(
       false
     );
-    expect(countSessionPrDeletes(artifactLinkDeleteMany)).toBe(0);
-    // The tie-break's accepted loss: this same shape is indistinguishable on the
-    // wire from a genuine retraction, and on an ended session no later batch
-    // moves the watermark to relitigate it. AGENTS.md forbids absorbing that
-    // silently, so the skip is reported to the same monitored path the
-    // poisoned-watermark repair uses.
+    expect(countSessionPrDeletes(artifactLinkFindMany)).toBe(0);
     expect(mocks.emitTelemetryMetric).toHaveBeenCalledWith(
       expect.objectContaining({
         metric: SessionSyncMetric.PrStatePreservedOnTie,
@@ -807,12 +799,8 @@ describe("agentSessionsService — PR blob and session_pr links share one gate (
     );
   });
 
-  // The counter measures what the tie-break COSTS, so a tie that suppressed
-  // nothing must stay out of it. A pre-link-extraction build sends neither shape:
-  // the blob patch omits the column and the link lane early-returns on an
-  // undefined ref list, so both lanes skip without preserving anything.
   it("does not report a tie-preserve when the snapshot carries neither PR shape", async () => {
-    const { artifactLinkDeleteMany, sessionDetailUpsert } =
+    const { artifactLinkFindMany, sessionDetailUpsert } =
       installPrLaneDb(SESSION_UPDATED_AT);
 
     await syncSession({});
@@ -820,7 +808,7 @@ describe("agentSessionsService — PR blob and session_pr links share one gate (
     expect(Object.hasOwn(updateArm(sessionDetailUpsert), "pullRequests")).toBe(
       false
     );
-    expect(countSessionPrDeletes(artifactLinkDeleteMany)).toBe(0);
+    expect(countSessionPrDeletes(artifactLinkFindMany)).toBe(0);
     expect(mocks.emitTelemetryMetric).not.toHaveBeenCalledWith(
       expect.objectContaining({
         metric: SessionSyncMetric.PrStatePreservedOnTie,
@@ -829,7 +817,7 @@ describe("agentSessionsService — PR blob and session_pr links share one gate (
   });
 
   it("runs BOTH lanes for an equal-watermark snapshot that carries PR evidence", async () => {
-    const { artifactLinkDeleteMany, sessionDetailUpsert } =
+    const { artifactLinkFindMany, sessionDetailUpsert } =
       installPrLaneDb(SESSION_UPDATED_AT);
 
     await syncSession({
@@ -846,19 +834,14 @@ describe("agentSessionsService — PR blob and session_pr links share one gate (
     expect(updateArm(sessionDetailUpsert).pullRequests).toEqual([
       { num: 7, title: "PR #7", status: "merged" },
     ]);
-    expect(countSessionPrDeletes(artifactLinkDeleteMany)).toBe(1);
+    expect(countSessionPrDeletes(artifactLinkFindMany)).toBe(1);
   });
 
-  // whitlockk's second edge case: `updatedAt` is Desktop-produced and unvalidated,
-  // so a bad clock can persist a watermark years ahead. Max-wins then keeps it
-  // forever and every legitimate sync compares older, freezing the PR lanes (and
-  // every other guarded column) on that row. A plausible batch must be able to
-  // unstick it.
   it("runs BOTH lanes when the stored watermark is implausibly future (poisoned-clock repair)", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-05-20T17:30:00.000Z"));
     try {
-      const { artifactLinkDeleteMany, sessionDetailUpsert } = installPrLaneDb(
+      const { artifactLinkFindMany, sessionDetailUpsert } = installPrLaneDb(
         new Date("2031-05-20T17:00:00.000Z")
       );
 
@@ -876,14 +859,10 @@ describe("agentSessionsService — PR blob and session_pr links share one gate (
       expect(updateArm(sessionDetailUpsert).pullRequests).toEqual([
         { num: 7, title: "PR #7", status: "merged" },
       ]);
-      expect(countSessionPrDeletes(artifactLinkDeleteMany)).toBe(1);
-      // The repair also replaces the poisoned column, so the row stops needing
-      // the escape hatch on every subsequent sync.
+      expect(countSessionPrDeletes(artifactLinkFindMany)).toBe(1);
       expect(updateArm(sessionDetailUpsert).sessionUpdatedAt).toEqual(
         SESSION_UPDATED_AT
       );
-      // AGENTS.md "Handling Bad or Nonsensical Data": the repair must stay on
-      // the monitored path, so pin the emission a refactor would otherwise drop.
       expect(mocks.emitTelemetryMetric).toHaveBeenCalledWith(
         expect.objectContaining({
           metric: SessionSyncMetric.PoisonedWatermarkRepaired,
@@ -895,24 +874,18 @@ describe("agentSessionsService — PR blob and session_pr links share one gate (
   });
 
   it("runs BOTH lanes for a strictly fresher retraction so the clear still lands", async () => {
-    const { artifactLinkDeleteMany, sessionDetailUpsert } = installPrLaneDb(
+    const { artifactLinkFindMany, sessionDetailUpsert } = installPrLaneDb(
       FRESHER_STORED_UPDATED_AT
     );
 
     await syncSession({ prRefs: [] });
 
     expect(updateArm(sessionDetailUpsert).pullRequests).toBe(Prisma.DbNull);
-    expect(countSessionPrDeletes(artifactLinkDeleteMany)).toBe(1);
+    expect(countSessionPrDeletes(artifactLinkFindMany)).toBe(1);
   });
 
-  // The split state the OR'd evidence flag would have reintroduced from inside
-  // the gate: the two desktop producers have independent caps and different
-  // admission predicates, so `prs` populated with `prRefs: []` is a shape the
-  // wire genuinely carries. Under one shared boolean the blob's evidence let the
-  // link lane through, and its delete-and-recreate wiped every session_pr row —
-  // populated blob, zero links, exactly what this issue exists to prevent.
   it("does not let the blob's evidence open the link lane at an equal watermark", async () => {
-    const { artifactLinkDeleteMany, sessionDetailUpsert } =
+    const { artifactLinkFindMany, sessionDetailUpsert } =
       installPrLaneDb(SESSION_UPDATED_AT);
 
     await syncSession({
@@ -920,12 +893,10 @@ describe("agentSessionsService — PR blob and session_pr links share one gate (
       prRefs: [],
     });
 
-    // The blob carries its own evidence, so it writes.
     expect(updateArm(sessionDetailUpsert).pullRequests).toEqual([
       { num: 7, title: "PR #7", status: "merged" },
     ]);
-    // The link lane has nothing to write, so it must PRESERVE rather than wipe.
-    expect(countSessionPrDeletes(artifactLinkDeleteMany)).toBe(0);
+    expect(countSessionPrDeletes(artifactLinkFindMany)).toBe(0);
     expect(mocks.emitTelemetryMetric).toHaveBeenCalledWith(
       expect.objectContaining({
         metric: SessionSyncMetric.PrStatePreservedOnTie,
@@ -933,10 +904,8 @@ describe("agentSessionsService — PR blob and session_pr links share one gate (
     );
   });
 
-  // The mirror image, and the reason the gate is per-lane rather than per-shape:
-  // link evidence must not authorize the blob's destructive CLEAR either.
   it("does not let the link lane's evidence open the blob at an equal watermark", async () => {
-    const { artifactLinkDeleteMany, sessionDetailUpsert } =
+    const { artifactLinkFindMany, sessionDetailUpsert } =
       installPrLaneDb(SESSION_UPDATED_AT);
 
     await syncSession({
@@ -952,6 +921,6 @@ describe("agentSessionsService — PR blob and session_pr links share one gate (
     expect(Object.hasOwn(updateArm(sessionDetailUpsert), "pullRequests")).toBe(
       false
     );
-    expect(countSessionPrDeletes(artifactLinkDeleteMany)).toBe(1);
+    expect(countSessionPrDeletes(artifactLinkFindMany)).toBe(1);
   });
 });

@@ -13,11 +13,6 @@ const RADIUS_TOKENS = [
   { note: "Pills and avatars.", token: "radius-full" },
 ] as const;
 
-// Every `--z-*` token in globals.css, in the ascending order their values put
-// them in — a ladder read out of order is not a ladder. `z-pinned-column` was
-// missing (review on PR #7288, davetho): pinned grid cells are a real
-// product layer, and omitting it from the page that claims to list them all
-// told consumers there was no valid token for the job.
 const Z_TOKENS = [
   { note: "Ordinary page content.", token: "z-base" },
   {
@@ -99,11 +94,6 @@ const RadiusElevationPage = () => (
   </FoundationsPage>
 );
 
-/**
- * Corner radius and z-index tokens for every layer in the product, so you
- * pick a rounding or stacking value from the scale instead of a one-off
- * number.
- */
 const meta = {
   title: "Foundations v1.0/Radius & Elevation",
   tags: ["deprecated"],

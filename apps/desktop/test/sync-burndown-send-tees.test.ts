@@ -1,14 +1,3 @@
-/**
- * @file sync-burndown-send-tees.test.ts
- * @description ISS-5387 — the burn-down's "work completed" counters must be
- * incremented only inside the branch where delivery actually happened.
- *
- * These counters are what `detectCursorStall` reads before asserting that
- * uploads are succeeding while the durable cursor stands still. Counting an
- * ATTEMPT instead of a RESULT turned an ordinary failed send — a 500, a 429, an
- * expired token, all of which deliberately leave the cursor unchanged — into a
- * `sync.durable_cursor.stalled` alert claiming the exact opposite.
- */
 import assert from "node:assert/strict";
 import {
   AGENT_COMPONENT_INVOCATION_SYNC_PROTOCOL_VERSION,
@@ -30,11 +19,6 @@ const COMPONENT_DONE_RE =
   /component_inventory\].*sinceLastPass: done=([0-9.]+)/;
 const INVOCATION_DONE_RE = /invocation_parts\].*sinceLastPass: done=(\d+)/;
 
-/**
- * A reporter whose emitted lines are the observable: the counters are private,
- * so the assertions read the `done=` figure off the lane line the reporter
- * actually prints rather than reaching into internals.
- */
 function buildReporter(): {
   reporter: SyncBurndownReporter;
   sample: () => Promise<string>;

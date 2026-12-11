@@ -1,34 +1,3 @@
-/**
- * @file timestamp-format-heal-rowid-keying.test.ts
- * @description ISS-5491: the FEA-3743 boot heal's KEYING choice for the Codex
- * OTel per-event columns (`codex_trace_span.start_time` / `.end_time`,
- * `token_usage.created_at`).
- *
- * These three carry a per-event instant, so their values are near-unique per
- * row and the DISTINCT-value count tracks the ROW count. On the value-keyed
- * path that meant one `UPDATE … WHERE <col> = <value>` per row — each its own
- * `prisma.write`, i.e. its own entry on the serialized write queue plus a
- * throttled WAL checkpoint — and the heal is AWAITED in `openSqliteAgentDatabase`
- * ahead of the stale-session and retention sweeps, so a large legacy OTel
- * history stalled boot behind it. (Two of the three are also unindexed, making
- * each of those statements a full table scan, but the queue-entry count is the
- * half an index cannot fix.)
- *
- * So the contract these cases pin is not "the values end up canonical" — the
- * value-keyed path did that too — it is that the COST is bounded by the number
- * of PAGES rather than by the number of distinct values. `makeRecordingQueue`
- * counts write-queue entries, and only `prisma.write` routes through it
- * (`prisma.client` reads do not), so `queue.runs` is exactly the number of
- * boot-blocking write-queue turns — each one the queue serialization plus its
- * throttled WAL-checkpoint turn.
- *
- * `queue.runs` is deliberately NOT a count of SQLite transactions (review):
- * `prisma.write` serializes its callback but opens no transaction of its own,
- * and `rewritePage` issues each `$executeRawUnsafe` without `$transaction`, so
- * a page still autocommits one UPDATE at a time. The boot cost this change
- * bounds is the queue-and-checkpoint turn, which is what these assertions
- * measure; the per-statement autocommit count is unchanged and is not claimed.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { isCanonicalUtcTimestamp } from "../src/main/database/session-timestamp-form.js";
@@ -40,7 +9,6 @@ import { makeRecordingQueue, openTestPrisma } from "./prisma-test-utils.js";
 
 const HEAL_NOW = "2026-06-23T00:00:00.000Z";
 
-/** Canonical throughout, so the session rows contribute no writes of their own. */
 const CANONICAL = "2026-06-22T08:00:00.000Z";
 
 const SEED_SESSION_SQL =
@@ -54,11 +22,6 @@ const SEED_SPAN_SQL = `INSERT INTO codex_trace_span
 const SEED_USAGE_SQL =
   "INSERT INTO token_usage (session_id, model, created_at) VALUES ($1, $2, $3)";
 
-/**
- * `2026-06-22T05:MM:SS-05:00` — an offset form, so it is a heal candidate, and
- * distinct per index so N rows carry N distinct values. Each re-expresses as
- * `2026-06-22T10:MM:SS.000Z`, the same instant. Valid for `i < 3600`.
- */
 function offsetFormAt(i: number): string {
   return `2026-06-22T05:${clockPartsAt(i)}-05:00`;
 }
@@ -73,11 +36,6 @@ function clockPartsAt(i: number): string {
   return `${mm}:${ss}`;
 }
 
-// One row past a full page, so the sweep must take a SECOND page to converge.
-// Sizing the fixture off the production constant is what makes this a paging
-// assertion rather than a single-batch one: a fixture that fits in one page
-// stays green even if the `LIMIT` is dropped entirely, which would restore the
-// whole-column hydration the keyset pager exists to prevent.
 const SPAN_COUNT = ROW_HEAL_PAGE_SIZE + 1;
 
 test("ISS-5491: distinct codex_trace_span.end_time values cost one write per PAGE, not one per value", async () => {
@@ -86,9 +44,6 @@ test("ISS-5491: distinct codex_trace_span.end_time values cost one write per PAG
   try {
     await store.query(SEED_SESSION_SQL, ["s-spans", CANONICAL]);
     for (let i = 0; i < SPAN_COUNT; i += 1) {
-      // `start_time` is seeded CANONICAL so this case isolates `end_time`, the
-      // column with no index of its own (`idx_codex_trace_span_start_time`
-      // covers only its sibling) and the worst case in the ticket.
       await store.query(SEED_SPAN_SQL, [
         "t-1",
         `span-${i}`,
@@ -157,18 +112,11 @@ test("ISS-5491: token_usage.created_at heals on rowid, and a converged column wr
       assert.equal(row.created_at, canonicalFormAt(i));
     }
 
-    // The heal does NOT bump the owning session's sync cursor, and does not
-    // need to: `selectTokenUsageRows` reads `created_at` only for the local
-    // `resolveTokenUsageCostUsd` pricing pick — `SyncedAgentSessionTokenUsage`
-    // carries no timestamp, so no re-spelled text is stranded in the cloud.
-    // Pinned so a future owner-bump arm cannot be added here by accident.
     const owner = await prisma.client.$queryRawUnsafe<{ updated_at: string }[]>(
       "SELECT updated_at FROM sessions WHERE id = 's-usage'"
     );
     assert.equal(owner[0].updated_at, CANONICAL);
 
-    // Steady state: a converged column must cost ZERO write-queue turns, so a
-    // re-boot never re-enters the write queue at all.
     const runsBefore = queue.runs;
     const second = await normalizeStoredTimestampFormats(
       prisma,
@@ -182,26 +130,14 @@ test("ISS-5491: token_usage.created_at heals on rowid, and a converged column wr
   }
 });
 
-// Enough distinct values that the value-keyed path is unambiguously separable
-// from the row-keyed one (N queue turns vs 1), and small enough that this case
-// stays a KEYING assertion — the page-boundary crossing is `end_time`'s job
-// above, and repeating it here would only re-pay its seed cost.
 const START_TIME_SPAN_COUNT = 5;
 
-// The `end_time` case above cannot catch this one: it seeds `start_time`
-// canonical, so dropping `healByRowId` from the `codex_trace_span.start_time`
-// registry entry leaves it green. `start_time` is near-unique per row exactly
-// like its sibling, and having an index (`idx_codex_trace_span_start_time`) is
-// not a reason to key it by value — the index removes the scan, not the
-// per-distinct-value queue turn (see the ISS-5491 note on `healByRowId`).
 test("ISS-5491: codex_trace_span.start_time heals on rowid too, despite its index", async () => {
   const queue = makeRecordingQueue();
   const { db: store, prisma, close } = await openTestPrisma(queue);
   try {
     await store.query(SEED_SESSION_SQL, ["s-starts", CANONICAL]);
     for (let i = 0; i < START_TIME_SPAN_COUNT; i += 1) {
-      // Mirror of the `end_time` case: the offending column is seeded
-      // offset-form and its sibling canonical, so only `start_time` heals.
       await store.query(SEED_SPAN_SQL, [
         "t-2",
         `span-${i}`,

@@ -16,22 +16,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const AP_PATTERN = /^\d{1,2}:\d{2}:\d{2}\s?[AP]M$/;
 const AP_2_PATTERN = /^[A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2}\s?[AP]M$/;
 
-/**
- * ISS-7349. `components/ui/utils.ts` is the package's shared value-formatting
- * layer — every one of these functions decides what a reader SEES for a value
- * the caller could not vet. The story sweep runs each of them exactly once,
- * down the happy path, which is the path that was never in doubt. What is in
- * doubt is the other side of each guard: an unparseable date, a non-finite
- * duration, a width too small to hold an ellipsis, a token count sitting on a
- * rounding boundary. Those are the branches that decide between a correct
- * string and a confidently wrong one, so they are what this suite pins.
- *
- * Every assertion here pins CURRENT merged behavior; nothing below is a claim
- * about what the formatters ought to do.
- */
-
-// 2026-08-20T12:00:00Z. Fixed so the relative-label boundaries are arithmetic
-// rather than a race with the wall clock.
 const NOW = new Date("2026-08-20T12:00:00.000Z");
 
 describe("getBadgeVariant", () => {
@@ -48,14 +32,10 @@ describe("getBadgeVariant", () => {
   });
 
   it("defaults to the muted variant when no tone is supplied", () => {
-    // The parameter default, not the trailing fallback — an omitted tone is a
-    // caller that has no opinion, and muted is the non-committal render.
     expect(getBadgeVariant()).toBe("muted");
   });
 
   it("falls back to muted for a tone outside the union", () => {
-    // Types do not constrain a runtime value arriving from persisted state or a
-    // version-skewed caller; the trailing `return "muted"` is that floor.
     expect(getBadgeVariant("not-a-tone" as never)).toBe("muted");
   });
 });
@@ -85,8 +65,6 @@ describe("formatRelativeLabel", () => {
   });
 
   it("returns the input unchanged when it is not a parseable date", () => {
-    // The no-op fallback matters more than the happy path: it is what stops a
-    // malformed timestamp rendering as "Invalid Date" in a table cell.
     expect(formatRelativeLabel("not-a-date")).toBe("not-a-date");
   });
 
@@ -131,11 +109,6 @@ describe("formatRelativeLabel", () => {
   });
 
   it("rounds the half-minute boundary asymmetrically between past and future", () => {
-    // Pins current behavior; looks odd because the rounding is applied to the
-    // SIGNED minute delta. `Math.round` breaks ties toward +Infinity, so a
-    // 30s-ago offset rounds -0.5 to -0 ("just now") while an identical 30s-ahead
-    // offset rounds 0.5 to 1 ("1m from now"). The same distance from now reads
-    // as two different labels depending on which side it falls.
     const past = new Date(NOW.getTime() - 30_000).toISOString();
     const future = new Date(NOW.getTime() + 30_000).toISOString();
 
@@ -152,8 +125,6 @@ describe("formatDateTime", () => {
   it("renders a parseable timestamp as month/day plus a wall time", () => {
     const rendered = formatDateTime("2026-08-20T12:00:00.000Z");
 
-    // Formatted in the runner's zone, so assert the SHAPE rather than a fixed
-    // clock reading — a date part and a time part, never the raw ISO string.
     expect(rendered).not.toBe("2026-08-20T12:00:00.000Z");
     expect(rendered).toMatch(AP_2_PATTERN);
   });
@@ -178,14 +149,11 @@ describe("truncateMiddle", () => {
   });
 
   it("returns just the ellipsis when the budget cannot hold any characters", () => {
-    // max <= 3 leaves nothing visible after the ellipsis; the guard returns the
-    // ellipsis alone rather than slicing with a negative length.
     expect(truncateMiddle("abcdefgh", 3)).toBe("...");
     expect(truncateMiddle("abcdefgh", 1)).toBe("...");
   });
 
   it("keeps a head-only slice when the budget rounds the tail to zero", () => {
-    // visible = 1 -> head 1, tail 0, so the suffix branch yields "".
     expect(truncateMiddle("abcdefgh", 4)).toBe("a...");
   });
 });
@@ -197,12 +165,6 @@ describe("formatDurationSeconds", () => {
     ["NaN", Number.NaN],
     ["Infinity", Number.POSITIVE_INFINITY],
   ])("renders %s as 0s", (_label, value) => {
-    // Pins current behavior. It looks odd because NaN/Infinity mean "no
-    // duration known", and folding them into the same "0s" that a real zero
-    // produces renders an unknown as a measurement — the shape AGENTS.md's
-    // bad-data contract argues against. Main does it anyway, and a
-    // coverage PR does not change behavior in either direction; the assertion
-    // is the tripwire, so whoever rules on this sees the test go red.
     expect(formatDurationSeconds(value)).toBe("0s");
   });
 
@@ -244,8 +206,6 @@ describe("formatTokenCount", () => {
   });
 
   it("promotes to M when the thousands figure would round to 1000k", () => {
-    // 999_995 / 1000 = 999.995, which `toFixed(2)` would print as "1000.00k".
-    // The guard promotes the unit instead, so the mantissa stays under 1000.
     expect(formatTokenCount(999_995)).toBe("1.00M");
   });
 
@@ -260,9 +220,6 @@ describe("formatTokenCount", () => {
 
 describe("formatLocalTime", () => {
   it("returns an empty string for an unparseable timestamp", () => {
-    // Unlike the other two parsers this one does NOT echo its input back; it
-    // renders nothing at all. Pins current behavior — the asymmetry with
-    // formatDateTime/formatRelativeLabel looks odd but is what main does.
     expect(formatLocalTime("nope")).toBe("");
   });
 
@@ -288,8 +245,6 @@ describe("lastPathSegment", () => {
   });
 
   it("ignores a trailing separator rather than returning an empty segment", () => {
-    // The `.filter(Boolean)` is what makes this true; without it the trailing
-    // slash would yield "".
     expect(lastPathSegment("/home/ada/repo/")).toBe("repo");
   });
 
@@ -298,8 +253,6 @@ describe("lastPathSegment", () => {
   });
 
   it("returns the input when it is nothing but separators", () => {
-    // Every segment filters out, so `.at(-1)` is undefined and the `?? path`
-    // fallback echoes the original.
     expect(lastPathSegment("///")).toBe("///");
   });
 });

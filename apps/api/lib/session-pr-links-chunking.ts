@@ -1,27 +1,8 @@
-// ISS-6136 — the shared IN-list chunking bound and the helpers that run the
-// slices, split out of `session-pr-links.ts`. That file owns the session→PR
-// predicates and the merged-PR classification; how an id list is partitioned and
-// how the partitions are executed is a concern of its own, with its own callers
-// (five, only one of which is `session-pr-links.ts`) and its own suite,
-// `session-pr-links-chunking.test.ts`.
-
 import type { LimitFunction } from "p-limit";
 import { mapWithDbConcurrency } from "./db-fanout";
 
-/**
- * Ceiling on a single `IN (…)` list, so no id-keyed read below can push past the
- * driver's bind-parameter limit and turn a wide window into a rejected statement.
- * Exported so a caller composing its own id-keyed read chunks on the SAME bound
- * rather than picking a second one — see {@link readInIdChunks}.
- */
 export const LINK_BRANCH_QUERY_CHUNK_SIZE = 500;
 
-/**
- * Splits an id list into {@link LINK_BRANCH_QUERY_CHUNK_SIZE}-wide slices.
- *
- * The one place the `IN`-list bound is applied, so every id-keyed read chunks on
- * the same number instead of each picking its own.
- */
 export function chunkQueryIds(ids: readonly string[]): string[][] {
   const chunks: string[][] = [];
   for (
@@ -58,9 +39,9 @@ export function chunkQueryIds(ids: readonly string[]): string[][] {
  * sibling already sent comes back `25P02` — one legible error becomes N. A
  * transactional caller must pass `pLimit(1)` as `limiter`, built per call;
  * `readOrgMergedPullRequestAdmissionByBranchId` in `pull-request-population.ts`
- * is the worked example. No caller does it today — both live callers are on the
- * non-transactional usage path — but the hazard is a property of this helper,
- * not of theirs.
+ * is the worked example, and `findMergedPrsLinkedToSessions` does the same since
+ * ISS-7694 put it in a snapshot transaction. The hazard is a property of this
+ * helper, not of its callers.
  *
  * `loadSessionLocCost` (`agent-components/loc-per-dollar.ts`) still chunks
  * strictly serially and its test pins that on purpose; this change deliberately
@@ -91,11 +72,6 @@ export async function readInIdChunks<Row>(
   );
   const rows: Row[] = [];
   for (const rowsForChunk of chunkRows) {
-    // Appended one at a time rather than spread into `push`. Chunking bounds the
-    // ID LIST, not the row count — neither caller's `read` supplies a `take`,
-    // deliberately — and a spread passes every row as an argument, so one
-    // chunk's ~125k rows throw `RangeError: Maximum call stack size exceeded`
-    // instead of returning. Behaviour-identical on every input.
     for (const row of rowsForChunk) {
       rows.push(row);
     }
@@ -103,13 +79,6 @@ export async function readInIdChunks<Row>(
   return rows;
 }
 
-/**
- * Sums `count` over the same chunks. The chunks partition the id list, so the
- * sum is the whole-population count — not an approximation of one.
- *
- * Concurrency and the `limiter` argument carry the same meaning as
- * {@link readInIdChunks}.
- */
 export async function countInIdChunks(
   ids: readonly string[],
   count: (chunk: string[]) => Promise<number>,

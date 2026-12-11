@@ -13,16 +13,6 @@ import {
 } from "vitest";
 import { seedSessionDetailParents } from "../test-helpers/session-detail-seed";
 
-/**
- * ISS-11212 (PLN-2120 Step 2): what the comment-contract migration does against
- * real Postgres.
- *
- * The database under test is already migrated, so the two data steps are cut
- * out of the SHIPPED file by their begin/end markers and re-run over rows seeded
- * in the pre-migration shape. Reading the bytes means an edit to the migration
- * is what this suite checks, not a transcription of it. Every case runs in a
- * transaction that is rolled back.
- */
 const DATABASE_URL = process.env.DATABASE_URL;
 
 const MIGRATION = "20260930150000_iss11212_comment_contract_core";
@@ -63,7 +53,6 @@ function shippedMigrationSql(migration: string = MIGRATION): string {
   );
 }
 
-/** One data step of the shipped file, verbatim, between its markers. */
 function dataStep(step: 1 | 2): string {
   const sql = shippedMigrationSql();
   const begin = `-- ISS-11212 data step ${step} begin`;
@@ -90,8 +79,6 @@ describe.skipIf(!DATABASE_URL)("ISS-11212 comment contract core", () => {
 
   beforeEach(async () => {
     await client.query("BEGIN");
-    // The pre-migration shape: threads could carry no artifact until
-    // 20261006120100_iss11212_comment_thread_artifact_required.
     await client.query(
       "ALTER TABLE comment_threads ALTER COLUMN artifact_id DROP NOT NULL"
     );
@@ -111,7 +98,6 @@ describe.skipIf(!DATABASE_URL)("ISS-11212 comment contract core", () => {
 
   describe("data step 1: body_format backfill", () => {
     beforeEach(async () => {
-      // The pre-migration shape: the column exists but holds nothing yet.
       await client.query(
         "ALTER TABLE comments ALTER COLUMN body_format DROP NOT NULL"
       );
@@ -153,9 +139,7 @@ describe.skipIf(!DATABASE_URL)("ISS-11212 comment contract core", () => {
         },
         null
       );
-      // A deleted Liveblocks comment is stored as `{}`.
       const liveblocksEmpty = await seedComment(client, liveblocks, {}, null);
-      // The JSON-root rules run before the source fallback.
       const liveblocksDoc = await seedComment(
         client,
         liveblocks,
@@ -165,7 +149,6 @@ describe.skipIf(!DATABASE_URL)("ISS-11212 comment contract core", () => {
         },
         null
       );
-      // Already classified: only NULL rows are touched.
       const alreadySet = await seedComment(
         client,
         native,
@@ -206,9 +189,7 @@ describe.skipIf(!DATABASE_URL)("ISS-11212 comment contract core", () => {
         null,
         text
       );
-      // No plain_text to rebuild from: left for step 1's invariant to report.
       const noText = await seedComment(client, native, legacyBody, null, null);
-      // The same shape on a Liveblocks thread is a Liveblocks body.
       const liveblocksBody = await seedComment(
         client,
         liveblocks,
@@ -251,7 +232,6 @@ describe.skipIf(!DATABASE_URL)("ISS-11212 comment contract core", () => {
         },
         null
       );
-      // Neither a doc nor markdown, and not on a Liveblocks thread: no rule.
       await seedComment(client, github, { type: "paragraph" }, null);
 
       await client.query("SAVEPOINT before_step");
@@ -295,7 +275,6 @@ describe.skipIf(!DATABASE_URL)("ISS-11212 comment contract core", () => {
         commentKind: "parsing_bug",
         syncAbandoned: true,
       });
-      // A data move, not an edit: the list order keyed on updated_at holds.
       expect(after.updated_at).toEqual(before.updated_at);
     });
 
@@ -389,7 +368,6 @@ describe.skipIf(!DATABASE_URL)("ISS-11212 comment contract core", () => {
       });
       await insertSyncState(client, organizationId, { threadId: thread });
       await insertSyncState(client, organizationId, { commentId: comment });
-      // Another direction or provider is another row.
       await insertSyncState(client, organizationId, {
         threadId: thread,
         direction: "OUTBOUND",

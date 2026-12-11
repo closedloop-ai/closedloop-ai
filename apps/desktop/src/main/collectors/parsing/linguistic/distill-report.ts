@@ -1,26 +1,3 @@
-/**
- * @file distill-report.ts
- * @description FEA-2274 (PRD-488): the PURE core of the offline distillation
- * measurement. Given each corpus session's classified segments (state +
- * confidence + attributed spend) and the prose inside each residual window, it
- * measures how much residual `other`/low-confidence spend carries a recognizable
- * natural-language signature — expressed as a COVERAGE UPLIFT via the FEA-2266
- * metric module (the SSOT), overall and per cohort — and tallies which
- * linguistic rules would capture it.
- *
- * HONEST UPPER BOUND: the "after" coverage assumes every matched relabel is
- * CORRECT and would be captured by a promoted deterministic rule. The corpus has
- * no per-segment activity ground-truth, so this measures *how much residual spend
- * is linguistically recognizable*, NOT that the labels are right. It is a
- * prioritization signal for which signatures deserve promotion into FEA-2269 — a
- * human judgment — never an automatic classifier change. The per-rule support
- * tallies (distinct sessions, spend) exist precisely so a one-session,
- * over-fitted cue is visible and not mistaken for a robust rule.
- *
- * Pure/in-memory: no DB, no fs, no model. Deterministic — identical input yields
- * a deep-equal report (the harness's reproducibility contract).
- */
-
 import type { ActivityPhase } from "@repo/api/src/types/activity-phase";
 import { microCentsToUsd, usdToMicroCents } from "../../../cost/cost-math.js";
 import {
@@ -39,36 +16,26 @@ import {
 } from "./linguistic-features.js";
 import { isResidualSegment } from "./residual-selector.js";
 
-/** One classified segment plus the prose inside its window (empty when none). */
 export type DistillSegmentInput = {
   state: ActivityState;
-  /** Raw classifier confidence (0..1). */
   confidence: number;
-  /** USD spend attributed to this segment (≥ 0). */
   spendUsd: number;
-  /** Natural-language text within this segment's window; scanned only if residual. */
   prose: string;
 };
 
-/** One corpus session's classified segments + cohort tags + out-of-segment gap spend. */
 export type DistillSessionInput = {
   sessionId: string;
   cohort: SessionCohort;
   segments: readonly DistillSegmentInput[];
-  /** Spend in turns covered by no segment (implicit `other`); counts toward total. */
   gapSpendUsd: number;
 };
 
-/** Per-rule support: how broadly and how much residual spend a signature would capture. */
 export type RuleSupport = {
   ruleId: string;
   phase: ActivityPhase;
   cue: string;
-  /** Distinct sessions the rule fired in (breadth — the anti-over-fitting signal). */
   sessions: number;
-  /** Residual segments the rule matched. */
   segments: number;
-  /** Residual spend (USD) the rule would move into a covered bucket (upper bound). */
   residualSpendUsd: number;
 };
 
@@ -78,13 +45,10 @@ export type DistillationReport = {
   residualSegmentCount: number;
   totalSpendUsd: number;
   residualSpendUsd: number;
-  /** Residual spend carrying a recognized linguistic signature (upper-bound capturable). */
   matchedResidualSpendUsd: number;
   before: CoverageResult;
   after: CoverageResult;
-  /** after.overall.coverage − before.overall.coverage (the headline uplift). */
   overallCoverageUplift: number;
-  /** Proposed rules, most residual spend first (deterministic tiebreak on id). */
   proposedRules: RuleSupport[];
 };
 
@@ -93,14 +57,9 @@ type RuleTally = {
   cue: string;
   sessions: Set<string>;
   segments: number;
-  /** Residual spend in integer micro-cents (exact — mirrors the Coverage sum). */
   residualSpendMicro: number;
 };
 
-// Spend is accumulated in integer MICRO-CENTS (never float), the same convention
-// `computeCoverage` uses, so the report's `totalSpendUsd`/`residualSpendUsd`
-// reconcile exactly with the Coverage totals instead of drifting a few
-// micro-cents on float accumulation.
 type Stats = {
   segments: number;
   residualSegments: number;
@@ -117,7 +76,6 @@ function toClassified(segment: DistillSegmentInput): ClassifiedSegment {
   };
 }
 
-/** A residual segment relabeled to its signal phase at the confident floor. */
 function relabeled(
   segment: DistillSegmentInput,
   phase: ActivityPhase
@@ -172,7 +130,6 @@ function finalizeTallies(tallies: Map<string, RuleTally>): RuleSupport[] {
   return rules;
 }
 
-/** Split one session into its before/after coverage inputs, updating tallies+stats. */
 function processSession(
   session: DistillSessionInput,
   tallies: Map<string, RuleTally>,
@@ -209,10 +166,6 @@ function processSession(
   };
 }
 
-/**
- * Measure residual-coverage uplift and the linguistic rules that drive it across
- * the corpus. The single entry point the offline harness calls.
- */
 export function buildDistillationReport(
   sessions: readonly DistillSessionInput[]
 ): DistillationReport {

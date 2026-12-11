@@ -1,7 +1,3 @@
-// ISS-11906 — the rollup's integration, resolved through `Commit.checkSuites`
-// instead of the `CheckSuite.app` GitHub refuses to `GITHUB_TOKEN` on a private
-// app.
-
 import { beforeEach, describe, expect, it } from "vitest";
 import { resolveCheckSuiteIntegrations } from "../check-suite-integrations";
 import { listOpenPullRequestHeads } from "../never-scheduled-runs";
@@ -17,7 +13,6 @@ import {
 const ACTIONS = 15_368;
 const VERCEL = 8329;
 
-/** GitHub's own shapes, written as literals: a third-party payload. */
 function checkRun(name: string, suiteId: string) {
   return {
     __typename: "CheckRun",
@@ -70,7 +65,6 @@ describe("resolveCheckSuiteIntegrations", () => {
         [
           checkRun("test", "suite-actions"),
           checkRun("Vercel Preview Comments", "suite-vercel"),
-          // A private app's suite: listed under no required integration.
           checkRun("Datadog PR Gates / No new flaky tests", "suite-datadog"),
           STATUS_CONTEXT,
         ],

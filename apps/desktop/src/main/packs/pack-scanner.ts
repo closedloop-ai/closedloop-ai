@@ -1,21 +1,3 @@
-/**
- * @file pack-scanner.ts — filesystem-driven discovery of agent skill packs
- * (GStack + BMad Method + catalog detection adapters) for the first-party
- * Electron Agent Dashboard.
- *
- * Ported from the legacy sidecar CJS modules (pack-scanner.js +
- * catalog-detector.js) into a single TypeScript ESM module. The pack-store
- * upsert functions are async (SQLite), so every scanner function is async too.
- * The `fs` calls stay synchronous — they are filesystem probing, not
- * performance-critical.
- *
- * Runs after the SQLite schema has been applied (schema lives in sqlite.ts).
- * Walks well-known skills roots (`~/.claude/skills`, `~/.codex/skills`) and
- * active project roots (distinct `sessions.cwd` from recent rows) and upserts
- * into `agent_packs`, `skills`, and `project_pack_associations`. Idempotent —
- * re-running bumps `last_seen_at` but never produces duplicate rows.
- */
-
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileNonBlocking } from "../../server/non-blocking-exec.js";
@@ -35,6 +17,7 @@ import { resolveClaudeHome, resolveCodexHome } from "./claude-home.js";
 import {
   RESERVED_PLUGIN_PACK_IDS,
   readClaudeInstalledPluginRegistry,
+  readClaudeKnownMarketplaceSources,
 } from "./claude-plugin-registry.js";
 import {
   groupInstalledPluginsByMarketplace,
@@ -60,19 +43,6 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
-
-/**
- * The scanner runs entirely on the single DesktopPrisma client via typed
- * delegates: its one read (recent project roots) uses
- * `prisma.client.session.findMany` (distinct cwd); the upserts (via pack-store)
- * and the tombstone/prune writes use `prisma.write` with the
- * `agentPack`/`skill`/`projectPackAssociation` `updateMany`/`deleteMany`
- * delegates. The scanner issues only single-statement writes — no
- * multi-statement transaction — so per-write queue serialization is sufficient.
- */
 export type PackScannerDb = DesktopPrisma;
 
 type ScanGStackResult = {
@@ -105,24 +75,6 @@ export type PackScannerSummary = {
   pruneSkipped: boolean;
 };
 
-// ---------------------------------------------------------------------------
-// Compute/write split (FEA-3628)
-//
-// The heavy scan work (filesystem walk, git/npm probes, frontmatter/marketplace
-// parsing) is pure compute and must NOT run inside the db-host utilityProcess,
-// where it starves renderer DB reads. Instead the scan phases write their
-// results into a `PackScanSink` — an in-memory collector, NOT a DB connection —
-// which produces a serializable `PackScanPlan`. The db-host then replays the
-// plan through the real pack-store upserts as the SOLE SQLite writer. This
-// keeps a single writer (no cross-process WAL contention / OOM — FEA-3132) and
-// moves the CPU-heavy scan off the DB process.
-//
-// The row shapes below are exactly the `pack-store` upsert argument shapes, so
-// a plan entry replays 1:1 into `upsertPack`/`upsertSkill`/
-// `upsertProjectAssociation`. Every field is a JSON-serializable primitive so
-// the plan crosses the utilityProcess IPC boundary unchanged.
-// ---------------------------------------------------------------------------
-
 export type PackUpsertRow = {
   pack_id: string;
   harness: string;
@@ -148,13 +100,6 @@ export type AssociationUpsertRow = {
   pack_id: string;
 };
 
-/**
- * The write surface the scan phases target. In the compute worker this is a
- * `CollectingSink` (pushes rows into arrays); nothing here touches a database.
- * `recentProjectRoots()` returns the roots resolved by the db-host BEFORE the
- * worker starts (the scanner's single DB read), passed in so the worker owns no
- * DB connection.
- */
 export type PackScanSink = {
   pack(row: PackUpsertRow): Promise<void>;
   skill(row: SkillUpsertRow): Promise<void>;
@@ -162,14 +107,12 @@ export type PackScanSink = {
   recentProjectRoots(): string[];
 };
 
-/** Serializable output of a pure-compute scan, replayed by the db-host. */
 export type PackScanPlan = {
   packs: PackUpsertRow[];
   skills: SkillUpsertRow[];
   associations: AssociationUpsertRow[];
 };
 
-/** The full result of a pure-compute scan: the write plan plus per-phase counts. */
 export type PackScanComputeResult = {
   plan: PackScanPlan;
   counts: {
@@ -195,11 +138,6 @@ type ComputePackScanOverrides = {
   cooperativeDelay?: (ms: number) => Promise<void>;
 };
 
-/**
- * In-memory `PackScanSink` that accumulates a `PackScanPlan`. Deduplicates on
- * the same keys the pack-store upserts use so a plan never carries two writes
- * that would collide on replay (last-write-wins, mirroring re-scan idempotency).
- */
 export class CollectingSink implements PackScanSink {
   private readonly packsByKey = new Map<string, PackUpsertRow>();
   private readonly skillsByKey = new Map<string, SkillUpsertRow>();
@@ -241,43 +179,13 @@ export class CollectingSink implements PackScanSink {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Constants
-// ---------------------------------------------------------------------------
-
 const PROJECT_LOOKBACK_DAYS = 90;
 const GIT_REMOTE_TIMEOUT_MS = 1500;
 const PACK_SCANNER_PHASE_PAUSE_MS = 25;
 
-// Known marketplace URLs; unknown marketplaces still register without one.
-const KNOWN_MARKETPLACE_SOURCES: Record<string, string> = Object.assign(
-  Object.create(null),
-  {
-    "closedloop-ai": "https://github.com/closedloop-ai/claude-plugins",
-    "claude-plugins-official":
-      "https://github.com/anthropics/claude-plugins-official",
-  }
-);
-
-// Marketplaces whose plugins ship as ONE logical pack instead of separately.
-// For closedloop-ai, code/code-review/judges/platform/self-learning
-// are 5 plugins but install as a unit and the user thinks of them as "the
-// closedloop pack." For these, the agent_packs row is keyed on the
-// marketplace name and skills aggregate across plugins.
-//
-// For all OTHER marketplaces (anthropics/claude-plugins-official, etc.) each
-// plugin becomes its OWN pack — pack_id = plugin name. That matches the
-// catalog's pack_id values (e.g. superpowers, compound-engineering) so the
-// "installed" join in listCatalog works correctly.
 const MARKETPLACE_BUNDLE_AS_PACK = new Set(["closedloop-ai"]);
 
-// ---------------------------------------------------------------------------
-// Git remote helper
-// ---------------------------------------------------------------------------
-
 async function deriveGitRemoteUrl(dir: string): Promise<string | null> {
-  // ISS-11914: `git` reads `.git/config`, which raises a macOS permission prompt
-  // inside a TCC-protected folder.
   if (isTccProtectedPath(dir)) {
     return null;
   }
@@ -296,18 +204,6 @@ async function deriveGitRemoteUrl(dir: string): Promise<string | null> {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Recent project roots (shared by BMad + project-association scanners)
-// ---------------------------------------------------------------------------
-
-/**
- * Distinct recent-session cwds, used by every per-project scanner that needs
- * to look at which projects the user worked in recently. Lookback window is
- * PROJECT_LOOKBACK_DAYS.
- *
- * Returns string[] of absolute paths (already de-duped by SELECT DISTINCT).
- * Returns [] (not throws) on any failure.
- */
 export async function getRecentProjectRoots(
   db: PackScannerDb
 ): Promise<string[]> {
@@ -334,14 +230,6 @@ export async function getRecentProjectRoots(
   }
 }
 
-// ---------------------------------------------------------------------------
-// GStack version reader
-// ---------------------------------------------------------------------------
-
-/**
- * Read the gstack pack version from the install's top-level VERSION file
- * (plain-text, e.g. "1.40.0.0"). Returns null if absent or unreadable.
- */
 function readGStackVersion(installPath: string): string | null {
   const versionFile = path.join(installPath, "VERSION");
   const content = safeReadFile(versionFile);
@@ -352,14 +240,6 @@ function readGStackVersion(installPath: string): string | null {
   return v && /^[0-9][0-9A-Za-z.\-+]*$/.test(v) ? v : null;
 }
 
-// ---------------------------------------------------------------------------
-// Pack directory ingestion
-// ---------------------------------------------------------------------------
-
-/**
- * Ingest one resolved pack directory: write the agent_packs row and every
- * SKILL.md it contains. Used by both gstack and bmad detection paths.
- */
 async function ingestPackDir(
   sink: PackScanSink,
   opts: {
@@ -410,31 +290,11 @@ async function ingestPackDir(
   return skillCount;
 }
 
-// ---------------------------------------------------------------------------
-// scanGStack
-// ---------------------------------------------------------------------------
-
-/**
- * Detect GStack: look for `gstack` or `gstack-*` entries under each known
- * skills root.
- *
- * Claude install is a single directory at ~/.claude/skills/gstack — one
- * agent_packs row.
- *
- * Codex install is special: the gstack ./setup --host codex creates ONE
- * symlink per skill under ~/.codex/skills/ (gstack-autoplan, gstack-ship,
- * etc., ~46 entries), each pointing into the same upstream gstack repo's
- * .agents/skills tree. They all share one logical install — so we collapse
- * them into a single agent_packs row keyed on the codex skills root (rather
- * than registering 46 install rows), and still ingest every linked SKILL.md
- * into the skills table.
- */
 export async function scanGStack(
   sink: PackScanSink
 ): Promise<ScanGStackResult> {
   const results: ScanGStackResult = { installs: 0, skills: 0 };
 
-  // --- Claude ---
   const claudeSkillsRoot = path.join(resolveClaudeHome(), "skills");
   for (const entry of safeReadDir(claudeSkillsRoot)) {
     if (entry.name !== "gstack") {
@@ -456,7 +316,6 @@ export async function scanGStack(
     results.skills += added;
   }
 
-  // --- Codex ---
   const codexSkillsRoot = path.join(resolveCodexHome(), "skills");
   const codexEntries = safeReadDir(codexSkillsRoot).filter(
     (e) =>
@@ -525,14 +384,6 @@ export async function scanGStack(
   return results;
 }
 
-// ---------------------------------------------------------------------------
-// BMad helpers
-// ---------------------------------------------------------------------------
-
-/**
- * Parse `marketplace.json` and confirm it's a BMad plugin (pre-v6 layout).
- * Returns `{ version }` on match, null otherwise.
- */
 function readBmadMarketplace(dir: string): { version: string | null } | null {
   const file = path.join(dir, ".claude-plugin", "marketplace.json");
   const content = safeReadFile(file);
@@ -544,16 +395,10 @@ function readBmadMarketplace(dir: string): { version: string | null } | null {
     if (parsed && parsed.name === "bmad-method") {
       return { version: parsed.version || null };
     }
-  } catch {
-    /* malformed JSON — non-fatal */
-  }
+  } catch {}
   return null;
 }
 
-/**
- * Ingest BMad v6+ skills from a project install path. Only pulls in
- * directories whose name is prefixed "bmad-".
- */
 async function ingestBmadProjectSkills(
   sink: PackScanSink,
   opts: { installPath: string; harness: string; version: string | null }
@@ -596,21 +441,9 @@ async function ingestBmadProjectSkills(
   return skillCount;
 }
 
-// ---------------------------------------------------------------------------
-// scanBmad
-// ---------------------------------------------------------------------------
-
-/**
- * Detect BMad across all known layouts:
- *   1. v6+ per-project install via .agents/skills/bmad-* (current)
- *   2. Legacy global install via ~/.claude/skills/<plugin>/.claude-plugin/
- *      marketplace.json
- *   3. Legacy per-project install via _bmad/ directory (very old)
- */
 export async function scanBmad(sink: PackScanSink): Promise<ScanBmadResult> {
   const results: ScanBmadResult = { installs: 0, skills: 0, projects: 0 };
 
-  // 1. Legacy global installs under ~/.claude/skills/<dir>/.claude-plugin/
   const claudeSkillsRoot = path.join(resolveClaudeHome(), "skills");
   for (const entry of safeReadDir(claudeSkillsRoot)) {
     if (!(entry.isDirectory() || entry.isSymbolicLink())) {
@@ -631,19 +464,13 @@ export async function scanBmad(sink: PackScanSink): Promise<ScanBmadResult> {
     results.skills += added;
   }
 
-  // 2 & 3. Per-project: walk distinct sessions.cwd from the last 90 days.
   for (const projectRoot of sink.recentProjectRoots()) {
-    // ISS-11914: detecting BMad reads inside the project, which raises a macOS
-    // permission prompt in a TCC-protected folder.
     if (isTccProtectedPath(projectRoot)) {
       continue;
     }
     let added = 0;
     let installedHere = false;
 
-    // 2. BMad v6+: project-local `.agents/skills/bmad-*` install. Stamp the
-    // pack against both `claude` and `codex` harnesses because the manifest
-    // explicitly lists both as supported IDEs.
     const v6 = detectBmadProjectInstall(projectRoot);
     if (v6) {
       for (const harness of ["claude", "codex"]) {
@@ -657,7 +484,6 @@ export async function scanBmad(sink: PackScanSink): Promise<ScanBmadResult> {
       installedHere = true;
     }
 
-    // 3. Legacy per-project `_bmad/` install with marketplace.json upstream.
     const legacyBmadDir = path.join(projectRoot, "_bmad");
     if (safeStat(legacyBmadDir) && !v6) {
       let marketplace: { version: string | null } | null = null;
@@ -666,7 +492,7 @@ export async function scanBmad(sink: PackScanSink): Promise<ScanBmadResult> {
         marketplace = readBmadMarketplace(probe);
         probe = path.dirname(probe);
         if (probe === path.dirname(probe)) {
-          break; // hit fs root
+          break;
         }
       }
       added += await ingestPackDir(sink, {
@@ -692,28 +518,16 @@ export async function scanBmad(sink: PackScanSink): Promise<ScanBmadResult> {
   return results;
 }
 
-// ---------------------------------------------------------------------------
-// scanClaudeMarketplaces
-// ---------------------------------------------------------------------------
-
-/**
- * Detect plugins installed via Claude Code's marketplace system. The
- * canonical install registry lives at ~/.claude/plugins/installed_plugins.json.
- *
- * Each marketplace becomes ONE pack (pack_id = marketplace name). Each
- * plugin from that marketplace becomes one install row under the pack with
- * its own per-plugin version. Skills aggregate across all plugins.
- */
 export async function scanClaudeMarketplaces(
   sink: PackScanSink
 ): Promise<ScanMarketplacesResult> {
-  // Shared low-level read/parse of ~/.claude/plugins/installed_plugins.json.
   const read = readClaudeInstalledPluginRegistry();
   if (read.status !== "ok") {
     return { installs: 0, skills: 0, marketplaces: 0 };
   }
 
   const byMarketplace = groupInstalledPluginsByMarketplace(read.entries);
+  const marketplaceSources = readClaudeKnownMarketplaceSources();
 
   const results: ScanMarketplacesResult & { plugins: number } = {
     installs: 0,
@@ -723,12 +537,10 @@ export async function scanClaudeMarketplaces(
   };
 
   for (const [marketplace, plugins] of byMarketplace.entries()) {
-    // Pack IDs that already have dedicated scanners — skip them here so
-    // marketplace installs of gstack or bmad-method don't get double-counted.
     if (RESERVED_PLUGIN_PACK_IDS.has(marketplace)) {
       continue;
     }
-    const sourceUrl = KNOWN_MARKETPLACE_SOURCES[marketplace] || null;
+    const sourceUrl = marketplaceSources.get(marketplace) ?? null;
 
     const arm = MARKETPLACE_BUNDLE_AS_PACK.has(marketplace)
       ? await scanBundledMarketplace({ marketplace, plugins, sourceUrl, sink })
@@ -742,14 +554,6 @@ export async function scanClaudeMarketplaces(
   return results;
 }
 
-// ---------------------------------------------------------------------------
-// scanProjectGStackAssociations
-// ---------------------------------------------------------------------------
-
-/**
- * Scan recent project roots for `.gstack/conductor.json` markers and record
- * per-project associations.
- */
 export async function scanProjectGStackAssociations(
   sink: PackScanSink
 ): Promise<number> {
@@ -768,10 +572,6 @@ export async function scanProjectGStackAssociations(
   return count;
 }
 
-// ---------------------------------------------------------------------------
-// Catalog detection adapters (ported from catalog-detector.js)
-// ---------------------------------------------------------------------------
-
 async function detectVoltagentSubagents(sink: PackScanSink): Promise<boolean> {
   const root = path.join(resolveClaudeHome(), "skills", "voltagent-subagents");
   if (!safeStat(root)) {
@@ -785,7 +585,6 @@ async function detectVoltagentSubagents(sink: PackScanSink): Promise<boolean> {
     source_url: "https://github.com/VoltAgent/awesome-claude-code-subagents",
     version: null,
   });
-  // VoltAgent uses .md (NOT SKILL.md). Walk categories/ for agent files.
   const categoriesDir = path.join(root, "categories");
   if (safeStat(categoriesDir)) {
     for (const cat of safeReadDir(categoriesDir)) {
@@ -861,7 +660,6 @@ async function detectAlirezaSkills(sink: PackScanSink): Promise<boolean> {
 }
 
 async function detectSuperClaude(sink: PackScanSink): Promise<boolean> {
-  // SuperClaude installs commands (NOT skills) into ~/.claude/commands/sc/.
   const root = path.join(resolveClaudeHome(), "commands", "sc");
   if (!safeStat(root)) {
     return false;
@@ -920,11 +718,6 @@ async function detectClaudePluginsOfficial(
   return true;
 }
 
-/**
- * Detect a binary-installed, harness-agnostic CLI tool. Since the binary works
- * regardless of which agent harness invokes it, one detection registers an
- * agent_packs row for EACH harness in `harnesses`.
- */
 async function detectBinaryTool(
   sink: PackScanSink,
   opts: {
@@ -958,16 +751,14 @@ async function detectBinaryTool(
       if (m) {
         version = m[1];
       }
-    } catch {
-      /* version probe is best-effort */
-    }
+    } catch {}
   }
   for (const harness of opts.harnesses) {
     await sink.pack({
       pack_id: opts.pack_id,
       harness,
       install_path: binaryPath,
-      install_kind: "directory", // CHECK constraint allows symlink|directory
+      install_kind: "directory",
       source_url: opts.source_url || null,
       version,
     });
@@ -986,7 +777,6 @@ async function detectRtk(sink: PackScanSink): Promise<boolean> {
 }
 
 async function detectClaudeCodeRouter(sink: PackScanSink): Promise<boolean> {
-  // Global npm install — probe via `npm ls -g` (fast, no network).
   let installed = false;
   try {
     await execFileNonBlocking(
@@ -996,7 +786,6 @@ async function detectClaudeCodeRouter(sink: PackScanSink): Promise<boolean> {
     );
     installed = true;
   } catch {
-    // Fall back to probing the binary on PATH.
     installed = isResolvedOnHost(resolveBinaryFromLoginShellSync("ccr").source);
   }
   if (!installed) {
@@ -1013,10 +802,6 @@ async function detectClaudeCodeRouter(sink: PackScanSink): Promise<boolean> {
   return true;
 }
 
-// ---------------------------------------------------------------------------
-// runCatalogDetectorAdapters
-// ---------------------------------------------------------------------------
-
 type CatalogAdapter = [string, (sink: PackScanSink) => Promise<boolean>];
 
 const CATALOG_ADAPTERS: CatalogAdapter[] = [
@@ -1028,11 +813,6 @@ const CATALOG_ADAPTERS: CatalogAdapter[] = [
   ["rtk", detectRtk],
 ];
 
-/**
- * Run the catalog-detector adapters (per-pack on-disk probes).
- * Honors SKIP_CATALOG_DETECTORS=1 so unit tests can disable adapters that
- * probe outside the fixture sandbox.
- */
 export async function runCatalogDetectorAdapters(
   sink: PackScanSink
 ): Promise<Record<string, boolean>> {
@@ -1052,18 +832,6 @@ export async function runCatalogDetectorAdapters(
   return results;
 }
 
-// ---------------------------------------------------------------------------
-// runPackScanner — top-level orchestrator
-// ---------------------------------------------------------------------------
-
-/**
- * PURE COMPUTE (FEA-3628). Run every scan path against an in-memory
- * `PackScanSink` — NO database connection. Best-effort: an exception in one
- * branch never blocks another. Returns the collected write plan plus per-phase
- * counts/scopes. Runs inside the pack-scan utilityProcess (or in-process via
- * {@link runPackScanner}). The single DB read (recent project roots) is done by
- * the caller and supplied via `input.recentProjectRoots`.
- */
 export async function computePackScan(
   input: {
     recentProjectRoots: string[];
@@ -1149,14 +917,6 @@ export async function computePackScan(
   return { plan: sink.toPlan(), counts, scopes };
 }
 
-/**
- * DB WRITE (FEA-3628). Replay a compute result through the real pack-store
- * upserts on the db-host's SOLE SQLite writer, then prune. Pruning tombstones
- * rows whose `last_seen_at` predates `scanStartedAt`; it is skipped when any
- * scan scope failed so a transient error can never tombstone real installs.
- * Each upsert is an independent single-statement `prisma.write`, matching the
- * original scanner's write granularity.
- */
 export async function applyPackScan(
   db: PackScannerDb,
   compute: PackScanComputeResult,
@@ -1202,14 +962,6 @@ export async function applyPackScan(
   return summary;
 }
 
-/**
- * In-process entry: read recent roots, run the pure-compute scan, then apply
- * the plan on `db`. This does the heavy compute ON the caller's process — it is
- * the fallback for when the pack-scan utilityProcess is unavailable, and the
- * path used by tests. The db-host normally runs the compute in the worker (see
- * `packScanner.run` in db-host-worker.ts) so scanning never starves DB reads.
- * Best-effort and safe to call repeatedly.
- */
 export async function runPackScanner(
   db: PackScannerDb,
   overrides: ComputePackScanOverrides = {}
@@ -1220,17 +972,12 @@ export async function runPackScanner(
   return applyPackScan(db, compute, scanStartedAt);
 }
 
-// ---------------------------------------------------------------------------
-// Test internals
-// ---------------------------------------------------------------------------
-
 export const _internals = {
   findSkillFiles,
   readBmadMarketplace,
   readBmadProjectManifest,
   detectBmadProjectInstall,
   readGStackVersion,
-  KNOWN_MARKETPLACE_SOURCES,
   getRecentProjectRoots,
   pruneStaleRows,
   resolveClaudeHome,

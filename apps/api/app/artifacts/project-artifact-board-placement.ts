@@ -13,6 +13,7 @@ import { resolveProjectArtifactLanePolicy } from "@/app/artifacts/project-artifa
 import {
   applyPreparedProjectArtifactPlacementLaneWrite,
   type PreparedPlacementLaneWrite,
+  preparedLaneOwnershipChanges,
   preparedLaneStatusTransitions,
   prepareProjectArtifactPlacementLaneWrite,
 } from "@/app/artifacts/project-artifact-placement-lane-write";
@@ -25,15 +26,12 @@ import {
   type PlacementActor,
   readAllKindsPlacementState,
 } from "@/app/documents/project-artifact-placement-service-support";
+import {
+  dispatchOwnershipNotifications,
+  notificationActorKindForAuth,
+} from "@/lib/ownership-notifications";
 import type { RecordWriteInTransaction } from "@/lib/record-write-in-transaction";
 
-/**
- * Run the PRD-725 placement step and the board's lane field write in one
- * transaction. A Place request's lane patch is validated through the
- * placement validator, before the placement owner writes anything. An Undo's
- * lane restore can only be checked after the hierarchy is restored, so a
- * refusal there throws to roll the whole transaction back.
- */
 export async function placeProjectArtifactsWithLanePatch(
   routeProjectId: string,
   organizationId: string,
@@ -62,6 +60,17 @@ export async function placeProjectArtifactsWithLanePatch(
     throw error;
   }
   if (committed.result.ok) {
+    if (committed.ownerChanges.length > 0) {
+      dispatchOwnershipNotifications(
+        organizationId,
+        committed.ownerChanges.map((change) => ({
+          ...change,
+          organizationId,
+          actorId: actor.userId,
+          actorKind: notificationActorKindForAuth(actor.authMethod),
+        }))
+      );
+    }
     await emitLaneStatusSideEffects({
       actor,
       input,
@@ -76,6 +85,7 @@ export async function placeProjectArtifactsWithLanePatch(
 type CommittedPlacement = {
   result: Result<ProjectArtifactPlacementResponse, PlacementError>;
   statusTransitions: DocumentStatusTransition[];
+  ownerChanges: ReturnType<typeof preparedLaneOwnershipChanges>;
 };
 
 async function placeInTransaction(
@@ -116,7 +126,7 @@ async function placeInTransaction(
     },
   });
   if (!result.ok || result.value.replayed) {
-    return { result, statusTransitions: [] };
+    return { result, statusTransitions: [], ownerChanges: [] };
   }
   if (input.kind === ProjectArtifactPlacementKind.Undo) {
     const restore = await prepareLaneWrite(tx, {
@@ -138,18 +148,14 @@ async function placeInTransaction(
     transactionId: result.value.transactionId,
     tx,
   });
-  // ISS-12552: after the lane write, so a receipt that cannot be stored rolls
-  // the placement and its lane field back together.
   await recordPlaced?.(tx, result.value);
-  return { result, statusTransitions: preparedLaneStatusTransitions(prepared) };
+  return {
+    result,
+    statusTransitions: preparedLaneStatusTransitions(prepared),
+    ownerChanges: preparedLaneOwnershipChanges(prepared),
+  };
 }
 
-/**
- * The audit ledger entry, status analytics and blocked-dependent sweep that the
- * list's status edit emits after it commits, so a board lane drop is not a
- * quieter status write than the same edit made anywhere else. One emission per
- * target status, because a board Undo can restore rows to different statuses.
- */
 async function emitLaneStatusSideEffects(input: {
   actor: PlacementActor;
   input: ProjectArtifactPlacementRequest;

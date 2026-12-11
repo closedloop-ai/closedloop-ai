@@ -14,7 +14,7 @@ export const DesignSystemProvider = ({
   ...properties
 }: DesignSystemProviderProperties) => (
   <ThemeProvider {...properties}>
-    <TooltipProvider>{children}</TooltipProvider>
     <Toaster />
+    <TooltipProvider>{children}</TooltipProvider>
   </ThemeProvider>
 );

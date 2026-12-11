@@ -2,10 +2,6 @@
 
 import { useCallback, useSyncExternalStore } from "react";
 
-/**
- * Subscribes to a CSS media query and re-renders when its match state changes.
- * Server snapshot is `false` to avoid hydration mismatches.
- */
 export function useMediaQuery(query: string): boolean {
   const subscribe = useCallback(
     (callback: () => void) => {
@@ -28,7 +24,6 @@ export function useMediaQuery(query: string): boolean {
   return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
 }
 
-/** Tracks the effective visual viewport, including browser zoom changes. */
 export function useViewportWidth(): number | null {
   return useSyncExternalStore(
     subscribeToViewportWidth,

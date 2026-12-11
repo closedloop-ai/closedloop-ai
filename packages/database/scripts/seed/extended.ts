@@ -1,20 +1,3 @@
-/**
- * extended.ts — seeds additional in-scope Prisma models that aren't a natural
- * fit for the existing per-domain modules (core, integrations, evaluation,
- * customization).
- *
- * Models seeded here:
- *   - ArtifactRating  : user rating + comment on a document artifact
- *   - FileAttachment  : binary file attached to a document artifact
- *   - Prompt          : prompt registry (AGENT and JUDGE types)
- *
- * Note: `DocumentVersion` is seeded inline in core.ts (next to each document
- * artifact) because the version row is functionally part of the artifact's
- * own create payload — separating it would break the "loadable document"
- * invariant the production code relies on.
- */
-
-import { PromptType } from "../../generated/client";
 import type { TransactionClient } from "../../generated/internal/prismaNamespace";
 import type { CoreSeedResult } from "./core";
 import {
@@ -37,12 +20,7 @@ export async function seedExtendedEntities(
   const { artifactIds } = coreResult;
   const counts = createUpsertCounts();
 
-  seedLog("Seeding extended entities (ratings, attachments, prompts)…");
-
-  // ---------------------------------------------------------------------------
-  // ArtifactRating — a couple of ratings on the first few seeded artifacts,
-  // exercising the 1-5 score range and the optional comment column.
-  // ---------------------------------------------------------------------------
+  seedLog("Seeding extended entities (ratings, attachments)…");
 
   const ratingDefinitions = [
     { score: 5, comment: "Clear and complete." as string | null },
@@ -81,13 +59,6 @@ export async function seedExtendedEntities(
     });
   }
 
-  // ---------------------------------------------------------------------------
-  // FileAttachment — one attachment per seeded artifact for the first few.
-  // bucket/key are placeholders; no real S3 object exists. Production storage
-  // code expects an S3 object at the path, but UI list/render paths should
-  // tolerate broken object refs.
-  // ---------------------------------------------------------------------------
-
   for (let i = 0; i < Math.min(2, artifactIds.length); i++) {
     const artifactId = artifactIds[i];
     const attachmentId = deterministicUuid(`file-attachment:${artifactId}:1`);
@@ -109,67 +80,6 @@ export async function seedExtendedEntities(
           },
           update: {
             filename: "design-notes.txt",
-          },
-          select: { id: true },
-        }),
-      counts,
-    });
-  }
-
-  // ---------------------------------------------------------------------------
-  // Prompt — one AGENT and one JUDGE prompt in the org's registry. The
-  // @@unique([organizationId, name, version]) constraint means we can upsert
-  // by (organizationId, name, version) composite key, but we use `id` to keep
-  // the pattern uniform with the rest of the seed.
-  // ---------------------------------------------------------------------------
-
-  const promptDefinitions = [
-    {
-      type: PromptType.AGENT,
-      name: "seed-plan-agent",
-      description: "Plans implementation work for a workstream.",
-      model: "claude-sonnet-4-6",
-      tools: ["read_file", "write_file", "search_codebase"],
-      filePath: "prompts/plan-agent.md",
-      content:
-        "You are the plan agent. Read the workstream context and produce a step-by-step implementation plan.",
-    },
-    {
-      type: PromptType.JUDGE,
-      name: "seed-plan-quality-judge",
-      description: "Scores plans on coverage and clarity.",
-      model: "claude-sonnet-4-6",
-      tools: [],
-      filePath: "prompts/plan-quality-judge.md",
-      content:
-        "You are the plan-quality judge. Score the plan 1-5 on coverage, clarity, and feasibility.",
-    },
-  ];
-
-  for (const def of promptDefinitions) {
-    const promptId = deterministicUuid(
-      `prompt:${organizationId}:${def.name}:v1`
-    );
-    await upsertRow({
-      model: "Prompt",
-      id: promptId,
-      upsert: () =>
-        prisma.prompt.upsert({
-          where: { id: promptId },
-          create: {
-            id: promptId,
-            organizationId,
-            promptType: def.type,
-            name: def.name,
-            description: def.description,
-            model: def.model,
-            tools: def.tools,
-            filePath: def.filePath,
-            content: def.content,
-            version: 1,
-          },
-          update: {
-            description: def.description,
           },
           select: { id: true },
         }),

@@ -1,31 +1,3 @@
-/**
- * Drift guard for the published `/v2` batch mutation operations (ISS-9464).
- *
- * Same posture as `openapi-agent-sessions-write.test.ts`: every expectation is
- * read off CODE, never off the document under test, so the spec is the thing
- * that can be wrong. Nothing here is a hand-copied list, because a guard built
- * from one goes on passing for exactly the change it exists to catch — the set
- * of `/v2` routes this app ships comes off the filesystem, the failure-code
- * union and each body's accepted fields off their own modules, the published
- * array bounds and closed vocabularies off the Zod members that enforce them,
- * each documented key cap off the cap the validator itself reports, each
- * body's unknown-key behavior off a parse of its own published example, and
- * each operation's credential and 403 off the wrapper its route imports.
- *
- * The route inventory is the FILESYSTEM, which is what Next.js routes from: a
- * `v2/route.ts` folder is a shipped route whether or not anyone documented it.
- * `/v2` in this API means one thing — a batch mutation answering per-item
- * results — so a new one owes this table a row and the spec an operation.
- *
- * A published vocabulary is only pinned CLOSED where the validator refuses
- * everything outside it. Two of them are deliberately open on the wire, and an
- * enum over either would make a generated client refuse a request the route
- * accepts, so they are pinned open instead — see `OPEN_VOCABULARIES`.
- *
- * Reading the document, the App Router tree and the Zod members is
- * `@/__tests__/support/unit/openapi-batch-item-results.test-helpers`; reading a
- * route's credential is its sibling. What the spec OWES lives here.
- */
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -39,6 +11,7 @@ import {
   batchItemApplied,
   batchItemFailed,
 } from "@repo/api/src/types/batch-mutation-result";
+import { BatchPriorityArtifactKind } from "@repo/api/src/types/batch-priority-kind";
 import { Priority } from "@repo/api/src/types/common";
 import { DocumentStatus } from "@repo/api/src/types/document";
 import { ARTIFACT_PRIORITY_EDIT_SURFACE_VALUES } from "@repo/api/src/types/priority-contract";
@@ -85,14 +58,6 @@ const DEFAULT_SECURITY_SCHEME = "bearerAuth";
 const SESSION_SECURITY_SCHEME = "sessionAuth";
 const OPENAPI_3_1_VERSION = /^3\.1\./;
 
-/**
- * What each auth wrapper owes its operations' `security`, as an exhaustive map
- * so a fourth {@link RouteAuthMode} fails typecheck here rather than falling
- * through to whichever branch happens to be last.
- *
- * `undefined` means "inherits the document default", which is right only for a
- * credential the default already names.
- */
 const PUBLISHED_SECURITY: Readonly<
   Record<RouteAuthMode, readonly unknown[] | undefined>
 > = {
@@ -104,10 +69,8 @@ const PUBLISHED_SECURITY: Readonly<
   [RouteAuthMode.ApiKey]: undefined,
 };
 
-/** Any id — the per-item constructors copy it through and never read it. */
 const SAMPLE_ITEM_ID = "01a0a687-9baf-76d0-94d9-9430885eb648";
 
-/** A key no `/v2` validator accepts, asserted against each one before use. */
 const UNKNOWN_BODY_FIELD = "notAFieldAnyValidatorAccepts";
 
 const spec = JSON.parse(readFileSync(openApiPath, "utf8")) as {
@@ -195,12 +158,6 @@ function bodySchema(route: string): JsonSchema {
 const IDS_ARM = "documentIds";
 const SELECTION_ARM = "selection";
 
-/**
- * The body POST `route` publishes as its example, which every case that parses
- * a real body starts from. Reading it here rather than hand-writing seven bodies
- * makes the validator judge the published example too: a spec whose example its
- * own route refuses is a defect this guard should not be able to pass over.
- */
 function publishedExample(route: string): Record<string, unknown> {
   const example = requestBody(route).example;
   if (!example || typeof example !== "object") {
@@ -209,16 +166,6 @@ function publishedExample(route: string): Record<string, unknown> {
   return example as Record<string, unknown>;
 }
 
-/**
- * The body's BRANCHES. ISS-9579 publishes the batch bodies as a `oneOf` over a
- * `documentIds` arm and a `selection` arm, because the exactly-one rule is a
- * field-pair rule and `apps/web/AGENTS.md` refuses to leave one in prose. A
- * flat body is its own single branch.
- *
- * Every guard below folds over these rather than reading `properties` off the
- * top level, so a branched body is held to the same agreement with its
- * validator in EVERY arm instead of only where a flat read happened to look.
- */
 function bodyBranches(route: string): JsonSchema[] {
   const schema = bodySchema(route);
   return schema.oneOf ?? [schema];
@@ -244,11 +191,6 @@ function documentedProperty(route: string, field: string): JsonSchema {
   return property;
 }
 
-/**
- * A documented CLOSED vocabulary and the code that refuses everything outside
- * it, so renaming a member moves both sides at once and only an undocumented
- * member reds.
- */
 const DOCUMENTED_VOCABULARIES = [
   {
     route: "/entity-tags/batch/v2",
@@ -265,23 +207,17 @@ const DOCUMENTED_VOCABULARIES = [
     field: "field",
     accepted: Object.values(AgentSessionBulkAssignField),
   },
+  {
+    route: "/documents/batch-update-priority/v2",
+    field: "kind",
+    accepted: Object.values(BatchPriorityArtifactKind),
+  },
 ] as const;
 
 const PRIORITY_WRITABLE_SURFACES: ReadonlySet<string> = new Set(
   ARTIFACT_PRIORITY_EDIT_SURFACE_VALUES
 );
 
-/**
- * A documented vocabulary the route deliberately leaves OPEN, and the values a
- * reader still has to be told about.
- *
- * The batch priority `surface` member uses `.catch(undefined)`, so a value
- * outside the known set is accepted and the write commits without a
- * receipt. An `enum` here reads as "anything else is refused", which is both
- * untrue and the one spelling a generated client enforces on the way out
- * (ISS-9464 review) — so the enum's absence is what gets pinned, and the
- * values move into the description where they inform without closing it.
- */
 const OPEN_VOCABULARIES = [
   {
     route: "/documents/batch-update-priority/v2",
@@ -295,11 +231,6 @@ const OPEN_VOCABULARIES = [
   },
 ] as const;
 
-/**
- * The `expected<Field>ById` guard maps, each paired with a parse of a body its
- * own validator accepts, so the published key cap is EXERCISED against the
- * schema that enforces it rather than only compared to the constant behind it.
- */
 const GUARD_MAP_FIELDS = [
   {
     route: "/documents/batch-update-status/v2",
@@ -320,8 +251,6 @@ const GUARD_MAP_FIELDS = [
       batchUpdatePriorityValidator.safeParse({
         documentIds,
         priority: Priority.Medium,
-        // ISS-9440: an id carrying `null` asserts "this artifact holds no
-        // priority", which is a guarded entry like any other.
         expectedPriorityById: Object.fromEntries(
           guardedIds.map((id) => [id, null])
         ),
@@ -340,9 +269,6 @@ describe("published /v2 batch mutation operations (ISS-9464)", () => {
   });
 
   it("keeps this guard's table covering every shipped /v2 route", () => {
-    // Without this, a new v2 route could be documented with the wrong body or
-    // the wrong response schema and every per-operation case below would simply
-    // never run against it.
     expect(V2_OPERATIONS.map((entry) => entry.route).sort()).toEqual(
       SHIPPED_V2_ROUTES
     );
@@ -436,11 +362,6 @@ describe("published /v2 batch mutation operations (ISS-9464)", () => {
         ).toHaveLength(1);
       }
 
-      // The selection branch must describe a body the validator takes, and must
-      // withhold exactly what the validator refuses there. ISS-9440's
-      // `expected*ById` is the live case: keyed to ids the caller enumerated, it
-      // cannot describe a set the caller never saw, so publishing it on this
-      // branch compiles a guaranteed 400.
       const example = publishedExample(route);
       const selectionBranch = branches.find(
         (branch) => SELECTION_ARM in (branch.properties ?? {})
@@ -521,9 +442,6 @@ describe("published /v2 batch mutation operations (ISS-9464)", () => {
       ArtifactStatusEditSurface.Bulk,
     ]);
 
-    // The OpenAPI enum names the canonical value generated clients send. The
-    // parser's broader inbound tolerance is a separate compatibility boundary:
-    // future values commit with provenance omitted instead of blocking writes.
     const parsed = batchUpdateStatusValidator.safeParse({
       ...publishedExample(route),
       surface: "future_surface",
@@ -584,10 +502,6 @@ describe("published /v2 batch mutation operations (ISS-9464)", () => {
   );
 
   it("defines both credentials the /v2 operations name", () => {
-    // Every /v2 operation now names its own `security`, so none of them
-    // inherits this default — but `PUBLISHED_SECURITY` still spells the
-    // API-key-only mode as inheritance, and the operations outside this guard
-    // rely on it, so a deleted or renamed default has to red somewhere.
     expect(
       spec.security,
       `openapi.json no longer defaults every operation to \`${DEFAULT_SECURITY_SCHEME}\`, so the operations that override nothing publish no credential at all.`
@@ -623,10 +537,6 @@ describe("published /v2 batch mutation operations (ISS-9464)", () => {
         `POST ${route} runs the ${auth.mode} wrapper and publishes a credential set that does not match it. \`withAnyAuth\` takes an API key OR a session, which is two alternatives rather than one; publishing only the API key makes a session client read as unsupported.`
       ).toEqual(PUBLISHED_SECURITY[auth.mode]);
 
-      // `withApiKeyAuth` 403s only for a verified key missing a scope, and
-      // `withAuth` only for an org the caller is not in. A route reachable
-      // through both answers both, and its 403 is the only place a client
-      // learns which one it hit.
       if (auth.mode !== RouteAuthMode.Session) {
         for (const scope of auth.requiredScopes) {
           expect(
@@ -645,9 +555,6 @@ describe("published /v2 batch mutation operations (ISS-9464)", () => {
   );
 
   it("spells a nullable v2 field as a null branch, not the 3.0 keyword", () => {
-    // `nullable` is OAS 3.0. JSON Schema 2020-12, which 3.1 adopted, dropped it,
-    // so a generator IGNORES it: the field publishes as non-null and a client
-    // generated from this document cannot express clearing it (ISS-9464 review).
     expect(
       spec.openapi,
       "this guard's premise is a 3.1 document; on 3.0 `nullable` would be the correct spelling."
@@ -661,11 +568,6 @@ describe("published /v2 batch mutation operations (ISS-9464)", () => {
   });
 
   it("splits the per-item result into the two shapes the wire produces", () => {
-    // One object with `code` and `message` optional publishes a failure without
-    // diagnostics as a legal response. `batchItemFailed` cannot build one, so a
-    // client generated from that shape branches on a case that cannot occur
-    // (ISS-9464 review). The branches, and which keys each one owes, come off
-    // the constructors rather than being listed here.
     const applied = batchItemApplied(SAMPLE_ITEM_ID);
     const failures = Object.values(BatchItemFailureCode).flatMap((code) => [
       batchItemFailed(SAMPLE_ITEM_ID, code),
@@ -698,9 +600,6 @@ describe("published /v2 batch mutation operations (ISS-9464)", () => {
       ).sort(),
       "the failed branch's fields no longer match the union of what `batchItemFailed` emits across every code."
     ).toEqual(failed.union);
-    // No runtime case for "a failure never carries 200": `BatchItemFailureStatus`
-    // excludes it, so `BATCH_ITEM_FAILURE_STATUS` mapping a code to 200 fails
-    // typecheck before it can reach an assertion. tsc owns that half.
     expect(
       spec.components.schemas[FAILED_BRANCH]?.properties?.status?.not?.const,
       `a failure never carries ${BATCH_ITEM_APPLIED_STATUS}, and the failed branch has to say so or it overlaps the applied one.`
@@ -729,6 +628,16 @@ describe("published /v2 batch mutation operations (ISS-9464)", () => {
         ?.slice()
         .sort()
     ).toEqual(Object.values(BatchItemAppliedOutcome).sort());
+  });
+
+  it("publishes the removed Sessions project id as an optional UUID", () => {
+    const applied = spec.components.schemas[APPLIED_BRANCH];
+
+    expect(applied?.properties?.priorProjectId).toMatchObject({
+      type: "string",
+      format: "uuid",
+    });
+    expect(applied?.required).toEqual(["id", "status"]);
   });
 
   it("resolves every schema the v2 operations reference", () => {

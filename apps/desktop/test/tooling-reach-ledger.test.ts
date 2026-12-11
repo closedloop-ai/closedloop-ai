@@ -15,9 +15,6 @@ const desktopDir = path.dirname(
   fileURLToPath(new URL("../package.json", import.meta.url))
 );
 
-// A percentage is never a legitimate reason to exclude a file (PRD-618 rule 3:
-// raising reach may lower a percentage, and that is progress). These catch a
-// reason string that smuggles a number in as the justification.
 const PERCENTAGE_REASON_PATTERN = /\d\s*%|percent(?:age)?\b/i;
 const COVERAGE_EXCUSE_PATTERN =
   /\b(?:drags?|lowers?|below the (?:bar|average))\b/i;
@@ -29,9 +26,6 @@ function entry(
   return { path: pathValue, reason };
 }
 
-// The reconciler is driven with SYNTHETIC file sets on purpose. Its job is
-// set-reconciliation logic, so adding a real script to apps/desktop/scripts/
-// must never redden these — only the staleness suite below reads the real tree.
 describe("ISS-5303: diffToolingReach reconciles declared exclusions against a run", () => {
   test("an unreached file nobody declared is the silent gap, and is reported", () => {
     const diff = diffToolingReach(
@@ -72,10 +66,6 @@ describe("ISS-5303: diffToolingReach reconciles declared exclusions against a ru
   });
 
   test("an entry whose file is now executed is stale — the exclusion outlived its reason", () => {
-    // The good-news case, and the one most likely to rot silently: somebody
-    // adds a test for a ledgered script and the stale entry keeps claiming the
-    // file is unreachable. An exclusion nobody revisits is just an
-    // undocumented gap wearing a justification.
     const diff = diffToolingReach(
       [entry("scripts/nowtested.mjs")],
       ["scripts/nowtested.mjs"],
@@ -89,8 +79,6 @@ describe("ISS-5303: diffToolingReach reconciles declared exclusions against a ru
   });
 
   test("counts ignore executed paths outside the source universe", () => {
-    // The node lane's map carries src/ files too; only the tooling partition's
-    // own files may count toward its executed total, or the reach ratio lies.
     const diff = diffToolingReach(
       [],
       ["scripts/a.mjs"],
@@ -124,8 +112,6 @@ describe("ISS-5303: diffToolingReach reconciles declared exclusions against a ru
 
 describe("ISS-5303: the shipped ledger is honest about the real tree", () => {
   test("every ledgered path still exists", () => {
-    // This is the one test that reads the real tree: an entry pointing at a
-    // renamed or deleted file is an exclusion with no subject.
     for (const ledgerEntry of TOOLING_REACH_LEDGER) {
       assert.ok(
         existsSync(path.join(desktopDir, ledgerEntry.path)),
@@ -144,9 +130,6 @@ describe("ISS-5303: the shipped ledger is honest about the real tree", () => {
   });
 
   test("no reason justifies an exclusion with a percentage", () => {
-    // The failure mode this ledger exists to prevent is laundering an
-    // inconvenient number into an "exclusion". A reason must be a
-    // file-specific impossibility, never "it would drag the average down".
     for (const ledgerEntry of TOOLING_REACH_LEDGER) {
       assert.ok(
         !PERCENTAGE_REASON_PATTERN.test(ledgerEntry.reason),

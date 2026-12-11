@@ -38,10 +38,6 @@ describe("mergedPullRequestLoc", () => {
   });
 
   it("treats a non-finite or absent count as unknown, never as NaN", () => {
-    // This reads a persistence boundary: a row that never selected the column
-    // presents as `undefined`, and a corrupt projection can carry NaN or
-    // Infinity. A `=== null` check alone let those through and produced a NaN
-    // KLOC — garbage on screen instead of the honest unknown the caller handles.
     const absent = {
       additions: undefined,
       deletions: undefined,
@@ -59,9 +55,6 @@ describe("mergedPullRequestLoc", () => {
   });
 
   it("treats a negative count as unknown, not as a subtraction", () => {
-    // `Number.isFinite(-5)` is true, so a corrupt projection would otherwise
-    // subtract from the KLOC sum and could drive lines-per-dollar below zero —
-    // a figure no diff can produce.
     expect(
       mergedPullRequestLoc(row({ additions: -5, deletions: 5 }))
     ).toBeNull();
@@ -109,10 +102,6 @@ describe("resolveMergedPullRequestTwins", () => {
   });
 
   it("keeps the pull request when two rows disagree and neither claims authority", () => {
-    // ISS-11589: the defect being fixed is a disagreement ERASING the PR. With
-    // no githubId on either side the first row stands, but the identity stays
-    // in the population either way — and the fact that arrival order decided it
-    // is reported, so a caller cannot publish the winner as settled.
     const first = row({ id: "row-a", additions: 30, deletions: 0 });
     const second = row({ id: "row-b", additions: 40, deletions: 0 });
 

@@ -1,27 +1,22 @@
-/**
- * Tests for the TagPicker component's new props:
- * - `trigger` render prop renders a custom trigger instead of the default
- * - `showCreate={false}` hides the create-tag option when searching
- * - Popover close resets the search input state
- */
-
 import type { Tag, TagSummary } from "@repo/api/src/types/tag";
 import { TagColor, TagEntityType } from "@repo/api/src/types/tag";
 import { TAG_CREATE_COLOR_FLAG_KEY } from "@repo/api/src/types/tag-create-color-flag";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
   screen,
   waitFor,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 import { AppCoreStoryProviders } from "../../../shared/storybook/decorators";
 import type { FixtureRoute } from "../../../shared/storybook/fixture-fetch";
+import { createDeferred } from "../../../shared/test-fixtures/deferred";
 import { tagKeys } from "../../hooks/use-tags";
+import { BULK_REMOVE_TAG_ACTION_LABEL } from "../../lib/bulk-tag-labels";
 import { TagPicker } from "../tag-picker";
-
-// Fixtures
 
 const CREATE_TAG_PATTERN = /Create/i;
 const PICK_A_COLOR_PATTERN = /Pick a color for/i;
@@ -55,10 +50,6 @@ const defaultProps = {
   appliedTags: NO_APPLIED_TAGS,
 };
 
-/**
- * Renders TagPicker with the shared storybook harness, seeding the
- * org-tags query so the picker populates without a real API.
- */
 function renderPicker(
   props: Partial<Parameters<typeof TagPicker>[0]> = {},
   harness: {
@@ -77,11 +68,6 @@ function renderPicker(
   );
 }
 
-/**
- * The created tag the API answers `POST /tags` with. `teal` is deliberately a
- * colour NEITHER seeded org tag carries, so the swatch the step marks selected
- * can only have come from this response.
- */
 const CREATED_TAG: Tag = {
   id: "t3",
   organizationId: "org-1",
@@ -92,16 +78,11 @@ const CREATED_TAG: Tag = {
   updatedAt: new Date("2026-01-01"),
 };
 
-/** Colours the PATCH route actually received, so a dropped write is visible. */
 const patchedColors: string[] = [];
 
-/** Entity ids the apply route actually received, newest last. */
 const appliedEntityIds: string[] = [];
 
 const CREATE_TAG_ROUTES: FixtureRoute[] = [
-  // The list read must stay registered: an override drops the harness defaults,
-  // and an unregistered `GET /tags` resolves to `{}`, which the picker's
-  // `filter` then throws on the moment the create mutation invalidates it.
   { method: "GET", path: "/tags", respond: () => ORG_TAGS },
   { method: "POST", path: "/tags", respond: () => CREATED_TAG },
   {
@@ -128,7 +109,6 @@ const CREATE_TAG_ROUTES: FixtureRoute[] = [
   },
 ];
 
-/** Opens the picker and types a name that matches no existing tag. */
 async function typeNewTagName() {
   fireEvent.click(screen.getByText("Add tag"));
   const input = await screen.findByPlaceholderText("Search tags...");
@@ -138,21 +118,17 @@ async function typeNewTagName() {
 
 const SEARCH_PLACEHOLDER = "Search tags...";
 const COLOR_WRITE_FAILED_PATTERN = /didn’t save/i;
-/** The `ColorSwatchGrid` selection ring; the only render of "this is chosen". */
 const SELECTED_SWATCH_CLASS = "ring-offset-1";
+const CHECK_ICON = ".lucide-check";
+const REMOVE_ICON = ".lucide-x";
+const SPINNER_ICON = ".lucide-loader-circle";
+const EDIT_TRIGGER = "edit tags";
 
-/**
- * The tag routes with `POST /tags` held open until the returned `release` is
- * called, so a test can act while the create is genuinely in flight rather than
- * racing a resolved promise.
- */
 function heldCreateRoutes(): {
   routes: FixtureRoute[];
   release: () => void;
 } {
-  let release = () => {
-    // Replaced synchronously by the promise executor below.
-  };
+  let release = () => {};
   const held = new Promise<void>((resolve) => {
     release = resolve;
   });
@@ -171,8 +147,6 @@ function heldCreateRoutes(): {
     ),
   };
 }
-
-// Tests
 
 describe("TagPicker", () => {
   afterEach(() => {
@@ -268,7 +242,6 @@ describe("TagPicker", () => {
     it("hides the create-tag option when showCreate={false} and search text is entered", async () => {
       renderPicker({ showCreate: false });
 
-      // Open the popover
       fireEvent.click(screen.getByText("Add tag"));
 
       const input = await screen.findByPlaceholderText("Search tags...");
@@ -296,7 +269,6 @@ describe("TagPicker", () => {
       fireEvent.click(screen.getByText("Add tag"));
 
       const input = await screen.findByPlaceholderText("Search tags...");
-      // "backend" exactly matches ORG_TAGS[0]
       fireEvent.change(input, { target: { value: "backend" } });
 
       expect(screen.queryByText(CREATE_TAG_PATTERN)).not.toBeInTheDocument();
@@ -337,11 +309,91 @@ describe("TagPicker", () => {
     });
   });
 
+  describe("ISS-14003 remove cue on applied rows", () => {
+    it("marks a removable applied row with the X and the Remove Tag description", async () => {
+      await openPicker({ appliedTags: [ORG_TAGS[0]] });
+
+      const applied = screen.getByRole("button", { name: ORG_TAGS[0].name });
+      expect(applied).toHaveAttribute("aria-pressed", "true");
+      expect(applied).toHaveAccessibleDescription(BULK_REMOVE_TAG_ACTION_LABEL);
+      expect(applied.querySelector(REMOVE_ICON)).not.toBeNull();
+      expect(applied.querySelector(CHECK_ICON)).toBeNull();
+
+      const available = screen.getByRole("button", { name: ORG_TAGS[1].name });
+      expect(available).toHaveAttribute("aria-pressed", "false");
+      expect(available).not.toHaveAttribute("aria-describedby");
+      expect(available.querySelector(REMOVE_ICON)).toBeNull();
+      expect(available.querySelector(CHECK_ICON)).toBeNull();
+    });
+
+    it("keeps the check and no description on an applied row that cannot remove", async () => {
+      await openPicker({ appliedTags: [ORG_TAGS[0]], canRemove: false });
+
+      const applied = screen.getByRole("button", { name: ORG_TAGS[0].name });
+      expect(applied).toBeDisabled();
+      expect(applied.querySelector(CHECK_ICON)).not.toBeNull();
+      expect(applied.querySelector(REMOVE_ICON)).toBeNull();
+      expect(applied).not.toHaveAttribute("aria-describedby");
+      expect(
+        screen.queryByText(BULK_REMOVE_TAG_ACTION_LABEL)
+      ).not.toBeInTheDocument();
+    });
+
+    it.each([
+      ["Enter", "{Enter}"],
+      ["Space", " "],
+    ])("removes only that tag, once, on %s", async (_key, keys) => {
+      const removedTagIds: (string | null)[] = [];
+      const user = userEvent.setup();
+      await openPicker({ appliedTags: ORG_TAGS }, [
+        {
+          method: "DELETE",
+          path: "/entity-tags",
+          respond: ({ searchParams }) => {
+            removedTagIds.push(searchParams.get("tagId"));
+            return {};
+          },
+        },
+      ]);
+
+      const row = screen.getByRole("button", { name: ORG_TAGS[0].name });
+      row.focus();
+      await user.keyboard(keys);
+
+      await waitFor(() => expect(removedTagIds).toHaveLength(1));
+      await waitFor(() => expect(row).toHaveAttribute("aria-busy", "false"));
+      expect(removedTagIds).toEqual([ORG_TAGS[0].id]);
+    });
+
+    it("shows the spinner instead of the cue while the removal is in flight", async () => {
+      const write = createDeferred<void>();
+      await openPicker({ appliedTags: [ORG_TAGS[0]] }, [
+        {
+          method: "DELETE",
+          path: "/entity-tags",
+          respond: async () => {
+            await write.promise;
+            return {};
+          },
+        },
+      ]);
+
+      const row = screen.getByRole("button", { name: ORG_TAGS[0].name });
+      fireEvent.click(row);
+      await waitFor(() => expect(row).toHaveAttribute("aria-busy", "true"));
+      expect(row.querySelector(SPINNER_ICON)).not.toBeNull();
+      expect(row.querySelector(REMOVE_ICON)).toBeNull();
+      expect(row.querySelector(CHECK_ICON)).toBeNull();
+      expect(row).toHaveAccessibleDescription("");
+      await act(async () => write.resolve());
+      await waitFor(() => expect(row).toHaveAttribute("aria-busy", "false"));
+    });
+  });
+
   describe("search state reset on close", () => {
     it("clears the search input when the popover is closed and reopened", async () => {
       renderPicker();
 
-      // Open the popover
       const defaultTriggerButton = screen.getByText("Add tag");
       fireEvent.click(defaultTriggerButton);
 
@@ -349,7 +401,6 @@ describe("TagPicker", () => {
       fireEvent.change(input, { target: { value: "some search" } });
       expect(input).toHaveValue("some search");
 
-      // Close by pressing Escape — Radix Popover closes on Escape
       fireEvent.keyDown(input, { key: "Escape" });
 
       await waitFor(() => {
@@ -358,7 +409,6 @@ describe("TagPicker", () => {
         ).not.toBeInTheDocument();
       });
 
-      // Reopen the popover
       fireEvent.click(screen.getByText("Add tag"));
 
       const reopenedInput =
@@ -367,11 +417,6 @@ describe("TagPicker", () => {
     });
   });
 
-  /**
-   * ISS-6385. Both directions are asserted against the SAME locator, so a
-   * colour step that never renders at all would pass the off-case and fail the
-   * on-case rather than passing both.
-   */
   describe("create-then-pick-colour step (TAG_CREATE_COLOR_FLAG_KEY)", () => {
     it("offers the canonical swatch grid for the tag it just created when the flag is on", async () => {
       renderPicker(
@@ -385,8 +430,6 @@ describe("TagPicker", () => {
       fireEvent.keyDown(input, { key: "Enter" });
 
       expect(await screen.findByText(PICK_A_COLOR_PATTERN)).toBeInTheDocument();
-      // Named by colour, so the choice never rests on hue alone (WCAG 1.4.1),
-      // and drawn from the canonical vocabulary rather than a local palette.
       expect(
         screen.getByRole("button", { name: TagColor.Violet })
       ).toBeInTheDocument();
@@ -394,14 +437,10 @@ describe("TagPicker", () => {
         screen.getByRole("button", { name: TagColor.Teal })
       ).toBeInTheDocument();
 
-      // Picking must actually WRITE. Asserting only that the grid renders
-      // leaves `handlePickColor`'s updateTag call unexercised, so deleting it
-      // would keep this green.
       fireEvent.click(screen.getByRole("button", { name: TagColor.Violet }));
       await waitFor(() => {
         expect(patchedColors).toEqual([TagColor.Violet]);
       });
-      // ...and the step closes, returning the picker to its list.
       expect(screen.queryByText(PICK_A_COLOR_PATTERN)).not.toBeInTheDocument();
     });
 
@@ -428,7 +467,6 @@ describe("TagPicker", () => {
       const input = await typeNewTagName();
       fireEvent.keyDown(input, { key: "Enter" });
 
-      // Dismiss while the POST is still unresolved.
       fireEvent.keyDown(input, { key: "Escape" });
       await waitFor(() => {
         expect(
@@ -437,9 +475,6 @@ describe("TagPicker", () => {
       });
       release();
 
-      // The apply that follows the create is the observable proof the create's
-      // onSuccess ran, so the assertion below is a bounded event wait rather
-      // than a hope that the promise settled in time.
       await waitFor(() => {
         expect(appliedEntityIds).toContain(defaultProps.entityId);
       });
@@ -452,8 +487,6 @@ describe("TagPicker", () => {
     });
 
     it("keeps the step, and the colour, when the write fails — and the retry lands", async () => {
-      // Same object the fixture transport reads `status` off per call, so the
-      // second attempt can succeed where the first did not.
       const patchRoute = CREATE_TAG_ROUTES.find(
         (route) => route.method === "PATCH"
       ) as FixtureRoute;
@@ -477,9 +510,6 @@ describe("TagPicker", () => {
       expect(await screen.findByRole("alert")).toHaveTextContent(
         COLOR_WRITE_FAILED_PATTERN
       );
-      // The step is still standing, still holding the colour that was asked
-      // for — closing here left the tag on its server default and took the
-      // only in-place retry with it.
       expect(screen.getByText(PICK_A_COLOR_PATTERN)).toBeInTheDocument();
       expect(screen.getByRole("button", { name: TagColor.Violet })).toHaveClass(
         SELECTED_SWATCH_CLASS
@@ -500,9 +530,6 @@ describe("TagPicker", () => {
     });
 
     it("does not carry one tag's failed write onto the next tag's step", async () => {
-      // `updateTag.isError` survives until the next `mutate`, so a step opened
-      // for a DIFFERENT tag would inherit the previous tag's alert and tell the
-      // user a write failed that was never attempted.
       const routes = CREATE_TAG_ROUTES.map((route) =>
         route.method === "PATCH" ? { ...route, status: 500 } : route
       );
@@ -516,7 +543,6 @@ describe("TagPicker", () => {
       fireEvent.click(screen.getByRole("button", { name: TagColor.Violet }));
       expect(await screen.findByRole("alert")).toBeInTheDocument();
 
-      // Walk away from that tag and create another one.
       fireEvent.keyDown(screen.getByRole("button", { name: TagColor.Violet }), {
         key: "Escape",
       });
@@ -536,10 +562,6 @@ describe("TagPicker", () => {
     });
 
     it("drops the step when the same picker is handed a different entity", async () => {
-      // packages/app/AGENTS.md: transient state is scoped to the entity
-      // identity, and same-component navigation is the case that must be
-      // covered. A row-recycling table hands a mounted picker a new entityId
-      // without unmounting it.
       const view = render(
         <AppCoreStoryProviders
           apiRoutes={CREATE_TAG_ROUTES}
@@ -568,10 +590,26 @@ describe("TagPicker", () => {
           screen.queryByText(PICK_A_COLOR_PATTERN)
         ).not.toBeInTheDocument();
       });
-      // The picker is usable for the NEW row rather than stuck on a dead step.
       expect(
         screen.getByPlaceholderText(SEARCH_PLACEHOLDER)
       ).toBeInTheDocument();
     });
   });
 });
+
+async function openPicker(
+  props: Partial<Parameters<typeof TagPicker>[0]>,
+  writeRoutes: FixtureRoute[] = []
+) {
+  renderPicker(
+    { ...props, trigger: <button type="button">{EDIT_TRIGGER}</button> },
+    {
+      apiRoutes: [
+        { method: "GET", path: "/tags", respond: () => ORG_TAGS },
+        ...writeRoutes,
+      ],
+    }
+  );
+  fireEvent.click(screen.getByText(EDIT_TRIGGER));
+  await screen.findByRole("button", { name: ORG_TAGS[0].name });
+}

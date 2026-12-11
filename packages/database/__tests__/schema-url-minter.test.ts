@@ -25,8 +25,6 @@ vi.mock("@aws-sdk/rds-signer", () => ({
   },
 }));
 
-// Both providers return a distinguishable secret so an assertion below cannot
-// be satisfied by "the other one happened to resolve too" (ISS-9108).
 vi.mock("@vercel/functions/oidc", () => ({
   awsCredentialsProvider: (config: unknown) => {
     mockAwsCredentialsProvider(config);
@@ -42,13 +40,6 @@ vi.mock("@aws-sdk/credential-provider-node", () => ({
 }));
 
 import { createSchemaUrlMinter } from "../scripts/iam-database-url";
-
-/**
- * ISS-5983 made this the ONE implementation of "sign a fresh RDS IAM token for
- * this schema", shared by the build migrate, the FEA-3071 preview-migrator walk
- * and the runtime ensure route. The URL it builds is what every one of them
- * connects with, so its shape is the contract under test.
- */
 
 const OIDC_CREDENTIALS = { accessKeyId: "AKIA-OIDC-ONLY" };
 const CHAIN_CREDENTIALS = { accessKeyId: "AKIA-CHAIN-ONLY" };
@@ -95,8 +86,6 @@ describe("createSchemaUrlMinter", () => {
     const first = await mint("preview_demo_1234abcd");
     const second = await mint("preview_demo_1234abcd");
 
-    // ISS-5285's re-mint exists because the token expires after 15 minutes; a
-    // cached URL would defeat it entirely.
     expect(first).toContain("first-token");
     expect(second).toContain("second-token");
     expect(mockSignerConstructor).toHaveBeenCalledOnce();
@@ -115,11 +104,6 @@ describe("createSchemaUrlMinter", () => {
     );
   });
 
-  // ISS-9108. The cases above stub `getAuthToken`, so the real `Signer` never
-  // invokes the credentials callback and none of them can tell
-  // `createRdsCredentialsProvider` from the `awsCredentialsProvider` it
-  // replaced. These two execute the callback, which is the only thing that
-  // holds this caller to the fallback.
   it("prefers Vercel OIDC for the credentials it signs with", async () => {
     createSchemaUrlMinter(CONFIG);
 
@@ -134,9 +118,6 @@ describe("createSchemaUrlMinter", () => {
   });
 
   it("falls back to the AWS credential chain when OIDC is unavailable", async () => {
-    // A role ARN is set, but assuming it throws: the off-Vercel shape when the
-    // variable is present. Without an ARN (an ECS task role, ISS-9122) the
-    // minter runs too, and OIDC is never attempted at all.
     mockOidcProvider.mockRejectedValue(
       new Error("no OIDC token in this runtime")
     );
@@ -152,8 +133,6 @@ describe("createSchemaUrlMinter", () => {
   });
 
   it("does not sign with credentials that would expire before the 15-minute token", async () => {
-    // The minted URL is handed to later steps, and a token stops authenticating
-    // when the credentials that signed it expire.
     const expiringFirst = {
       ...OIDC_CREDENTIALS,
       expiration: new Date(Date.now() + 14 * 60 * 1000),

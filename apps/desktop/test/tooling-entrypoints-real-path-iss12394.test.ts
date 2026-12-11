@@ -3,9 +3,6 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
-// These run the REAL entrypoints, not tmp copies, in modes that write nothing:
-// the desktop c8 lane credits only the path a child process actually loads.
-
 const desktopDir = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   ".."

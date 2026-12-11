@@ -1,13 +1,3 @@
-/**
- * ISS-8767 — the cloud read path must SAY when it refused a `tools` extent.
- *
- * The shared fold in `@repo/lib/branches/merged-trace` can only degrade: it is
- * imported into the browser bundle through `packages/app`'s `activeIdleSpans`,
- * where `no-client-debug-logging` bars a log. Without this wiring a producer
- * regression that started emitting impossible extents would be invisible
- * everywhere, so the assertion that matters is that the PRODUCTION entry point
- * (`buildCompleteBranchTrace`) emits — not that the reporter works when called.
- */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@repo/database", async () => {
@@ -45,16 +35,6 @@ import {
 const STARTED_AT = "2026-08-01T00:00:00.000Z";
 const START_MS = Date.parse(STARTED_AT);
 
-/**
- * A finite impossible extent: the shape a nanosecond stamp handed over as
- * milliseconds takes, which a `z.number()` boundary happily accepts and only
- * {@link classifyTraceExtentRejection} refuses.
- *
- * ISS-9723 removed the reason `NaN` could not be used here — the per-session
- * schema gate that dropped such a session whole is gone, so a non-finite extent
- * now reaches this reporter too. This fixture stays finite because the case it
- * covers is the one the SCHEMA cannot catch.
- */
 const NANOSECOND_STAMP_AS_MS = START_MS * 1_000_000;
 
 describe("merged-trace extent reporting from the branch trace read path", () => {
@@ -78,7 +58,6 @@ describe("merged-trace extent reporting from the branch trace read path", () => 
       qualifyingSessions()
     );
 
-    // The trace itself is unchanged by reporting: detection only.
     expect(result.items.some((item) => item.type === "tools")).toBe(true);
     expect(mocks.warn).toHaveBeenCalledWith(
       MERGED_TRACE_TOOL_EXTENT_INVALID_EVENT,
@@ -101,18 +80,6 @@ describe("merged-trace extent reporting from the branch trace read path", () => 
     );
   });
 
-  /*
-   * #6809 review (whitlockk). A standing `not_finite: 0` on every line would read as
-   * a measurement that no producer emits `NaN`, when it is only a reason this
-   * request happened not to see — the confident zero the tally must not invite.
-   * The assertion is on the KEY, not on a value, because a `0` is what a
-   * passing-looking regression emits.
-   *
-   * ISS-9723 narrowed why that zero would be wrong without changing that it is:
-   * `not_finite` used to be structurally unreachable here (the per-session
-   * schema gate dropped such a session whole), and is now merely unobserved by
-   * THIS request.
-   */
   it("omits a reason it did not observe rather than reporting it as zero", async () => {
     mocks.projectAgentSessionDetail.mockReturnValue(
       detailWithToolExtent(NANOSECOND_STAMP_AS_MS)
@@ -133,13 +100,6 @@ describe("merged-trace extent reporting from the branch trace read path", () => 
     expect(TraceExtentRejection.NotFinite in payload.countByReason).toBe(false);
   });
 
-  /*
-   * `apps/api/AGENTS.md` — Emission and Abuse Control. Branch detail is re-read
-   * on every navigation and invalidation, so one member holding one branch with
-   * one corrupt extent could drive a line per request. The suppressed
-   * occurrences are rolled up, never discarded, so the signal survives the
-   * bound.
-   */
   it("emits once per window for a repeated read and rolls the rest up", async () => {
     mocks.projectAgentSessionDetail.mockReturnValue(
       detailWithToolExtent(NANOSECOND_STAMP_AS_MS)
@@ -201,16 +161,6 @@ describe("merged-trace extent reporting from the branch trace read path", () => 
     );
   });
 
-  /*
-   * ISS-9723. `not_finite` was structurally unreachable at THIS reporter while
-   * the per-session schema gate dropped such a session whole; the caller now
-   * reports over the pre-drop build, so it arrives. That is the half of the
-   * module docstring's claim a reader cannot check by reading — assert it.
-   *
-   * The same item also fires the unreadable-item event, because the fold's
-   * `!Number.isFinite` branch and Zod's `z.number()` refuse the identical value.
-   * Both lines are expected; that overlap is the documented one.
-   */
   it("reports a non-finite extent as both a refused extent and a dropped item", async () => {
     mocks.projectAgentSessionDetail.mockReturnValue(
       detailWithToolExtent(Number.NaN)
@@ -251,7 +201,6 @@ describe("merged-trace extent reporting from the branch trace read path", () => 
     expect(warnPayload(MERGED_TRACE_ITEM_UNREADABLE_EVENT)).toBeUndefined();
   });
 
-  /* Same Emission and Abuse Control bound as its sibling, on the same read path. */
   it("bounds the unreadable-item event per org and rolls suppressed reads up", async () => {
     mocks.projectAgentSessionDetail.mockReturnValue(
       detailWithToolExtent(Number.NaN)
@@ -268,8 +217,6 @@ describe("merged-trace extent reporting from the branch trace read path", () => 
       qualifyingSessions()
     );
 
-    // One line per org: org-1's three repeats are suppressed into its window,
-    // and org-2 is not silenced by org-1 holding the only key.
     expect(
       mocks.warn.mock.calls
         .filter(([event]) => event === MERGED_TRACE_ITEM_UNREADABLE_EVENT)
@@ -281,7 +228,6 @@ describe("merged-trace extent reporting from the branch trace read path", () => 
   });
 });
 
-/** The most recent payload logged under `event`, or undefined if none was. */
 function warnPayload(event: string): Record<string, unknown> | undefined {
   const call = mocks.warn.mock.calls.filter(([name]) => name === event).at(-1);
   return call?.[1] as Record<string, unknown> | undefined;

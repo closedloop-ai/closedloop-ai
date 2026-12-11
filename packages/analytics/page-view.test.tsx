@@ -12,13 +12,6 @@ const {
   navigation,
   searchParamsFor,
 } = vi.hoisted(() => {
-  // React compares effect dependencies by reference, so the posthog client
-  // has to be stable for these tests to mean anything: a fresh one on every
-  // render re-fires the effect no matter what the dependency list says. In
-  // production `usePostHog()` reads a context value. `searchParams` objects
-  // are interned by query text by default; the fresh-object test opts out via
-  // `freshSearchParams`, because a hash-only navigation does hand back a new
-  // object with the same query.
   const capture = vi.fn();
   const instances = new Map<string, URLSearchParams>();
   return {
@@ -236,9 +229,6 @@ describe("PostHogPageView", () => {
 
     await waitFor(() => expect(mockCapture).toHaveBeenCalledOnce());
     const currentUrl = capturedCurrentUrl();
-    // The defect ISS-8173 fixes: PostHog drops heatmap data for any
-    // `$current_url` it cannot parse as absolute, so parsing it standalone —
-    // with no base — is the property that actually has to hold.
     expect(() => new URL(currentUrl)).not.toThrow();
     expect(currentUrl).toBe(`${globalThis.window.location.origin}/login`);
   });
@@ -270,9 +260,6 @@ describe("PostHogPageView", () => {
     const { rerender } = render(<PostHogPageView />);
     await waitFor(() => expect(mockCapture).toHaveBeenCalledOnce());
 
-    // Same pathname, different query — the navigation `pathname` alone cannot
-    // observe. Without `searchParams` in the effect's dependency list this
-    // second pageview is never emitted and the page looks unvisited.
     navigation.search = "page=2";
     rerender(<PostHogPageView />);
 
@@ -302,8 +289,6 @@ describe("PostHogPageView", () => {
     const { rerender } = render(<PostHogPageView />);
     await waitFor(() => expect(mockCapture).toHaveBeenCalledOnce());
 
-    // A hash-only navigation (`#cost-buckets`) yields a new object carrying
-    // the unchanged query; that is not a new page.
     rerender(<PostHogPageView />);
 
     expect(fresh.mock.calls.length).toBeGreaterThan(1);
@@ -336,18 +321,12 @@ describe("PostHogPageView", () => {
     ]) {
       expect(captured.get(key)).toBe("[redacted]");
     }
-    // The key survives redaction — it is what says an authorize handoff
-    // happened — and a param carrying no secret keeps its real value.
     expect(captured.get(DESKTOP_AUTHORIZE_QUERY_PARAMS.platform)).toBe(
       "darwin"
     );
   });
 
   it("redacts the signed-out detour's nested authorize URL", async () => {
-    // The shape `apps/app/proxy.ts` really redirects an unauthenticated
-    // desktop-authorize request to: the secrets are not top-level params here,
-    // they are characters inside `redirect_url`'s value, so a per-key redaction
-    // that does not know this key leaves every one of them readable.
     const authorizeUrl = `/settings/integrations/desktop/authorize?${new URLSearchParams(
       {
         [DESKTOP_AUTHORIZE_QUERY_PARAMS.state]: "9f3c-csrf-token",

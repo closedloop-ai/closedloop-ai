@@ -11,11 +11,6 @@ type UserRow = {
   memberships: Membership[];
 };
 
-/**
- * An in-memory org with Prisma's own semantics for the two reads the roster
- * makes: the first team by `createdAt`, and each user's memberships filtered by
- * the `where` the roster actually passes (an absent filter constrains nothing).
- */
 const store = vi.hoisted(() => ({
   teams: [] as { id: string; createdAt: Date }[],
   users: [] as UserRow[],
@@ -98,8 +93,6 @@ beforeEach(() => {
   ];
 });
 
-// ISS-12135: a seeded vibe stack's roster comes from its rows, with
-// organization roles kept apart from team roles.
 describe("listSeededRoster", () => {
   it("names the home team's owner the organization owner and the signed-in person by their session role", async () => {
     const roster = await listSeededRoster({
@@ -121,8 +114,6 @@ describe("listSeededRoster", () => {
   });
 
   it("keeps organization roles when someone owns a team created later", async () => {
-    // whitlockk on #8492: creating a team adds an OWNER membership, which must not
-    // promote anyone to organization owner.
     store.users = [
       user("owner", [{ teamId: HOME, role: TeamRole.Owner }]),
       user(SIGNED_IN, [
@@ -160,8 +151,6 @@ describe("listSeededRoster", () => {
   });
 
   it("gives everyone, the signed-in person included, their home-team role when no session role is given", async () => {
-    // A seeded Vercel vibe preview: the adopted person administers the home
-    // team the seed's owner owns.
     const roster = await listSeededRoster({
       clerkOrgId: "org_real_clerk",
     });

@@ -21,20 +21,11 @@ export type OutboundUrlPolicyDecision =
       diagnostics: OutboundNetworkDiagnostics;
     };
 
-/**
- * The surfaces a Desktop fetch still validates. `OutboundNetworkSurface` is the
- * telemetry vocabulary and still names a surface no Desktop fetch validates.
- */
 type ValidatedOutboundNetworkSurface = Extract<
   OutboundNetworkSurface,
   "loop_attachment_download"
 >;
 
-/**
- * Validates an outbound URL for a specific Desktop fetch surface before any
- * network I/O. Decisions intentionally expose only parsed descriptor fields so
- * callers cannot log signed URL paths, query credentials, or object keys.
- */
 export function validateOutboundUrlForSurface(
   surface: ValidatedOutboundNetworkSurface,
   rawUrl: string

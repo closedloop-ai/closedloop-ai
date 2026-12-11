@@ -31,6 +31,10 @@ import {
 import { classifyBranchAnalyticsRollupFailure } from "./branch-analytics-rollup-failure";
 import { readSourceWatermarkAndRefreshBatch } from "./branch-analytics-rollup-refresh-reads";
 import {
+  drainBranchAnalyticsRollupUnavailable,
+  reportBranchAnalyticsRollupUnavailable,
+} from "./branch-analytics-rollup-unavailable-telemetry";
+import {
   branchAnalyticsRollupBucketPartsSql,
   branchAnalyticsRollupEdgePartsSql,
   planBranchAnalyticsRollupWindow,
@@ -42,21 +46,18 @@ import {
   upsertBranchAnalyticsSessionRollups,
 } from "./branch-analytics-rollup-write";
 
-/** Read the precomputed Branch analytics token-event projection when fresh. */
-export function readMaterializedBranchEventAggregates(
+export async function readMaterializedBranchEventAggregates(
   db: BranchAnalyticsRollupReadClient,
   organizationId: string,
   sessionIds: readonly string[],
   dateWindow: BranchAnalyticsRollupDateWindow | undefined,
   now = new Date()
 ): Promise<BranchAnalyticsRollupReadResult> {
+  drainBranchAnalyticsRollupUnavailable();
   if (sessionIds.length === 0) {
-    return Promise.resolve({
-      status: BranchAnalyticsRollupReadStatus.Available,
-      rows: [],
-    });
+    return { status: BranchAnalyticsRollupReadStatus.Available, rows: [] };
   }
-  return withAppSpan(
+  const result = await withAppSpan(
     "branches.analytics.rollup.read",
     async () =>
       readMaterializedBranchEventAggregatesWithSpan(
@@ -71,14 +72,16 @@ export function readMaterializedBranchEventAggregates(
       "branches.analytics.rollup.read.source": BRANCH_ANALYTICS_ROLLUP_SOURCE,
     }
   );
+  if (result.status === BranchAnalyticsRollupReadStatus.Unavailable) {
+    reportBranchAnalyticsRollupUnavailable(organizationId, result.reason, {
+      sessionCount: sessionIds.length,
+      windowed: isWindowedRead(dateWindow),
+      ...rollupStateFreshness(result.state, now),
+    });
+  }
+  return result;
 }
 
-/**
- * The instant a rollup is trustworthy for every one of `sessionIds`, or
- * `undefined`: the state is Fresh and within its lag ceiling, and no session is
- * missing from it or behind its own source. The gate `readMaterialized...`
- * applies, for callers that read the rollup's rows themselves (ISS-12346).
- */
 export async function readBranchAnalyticsRollupAsOf(
   db: BranchAnalyticsRollupReadClient,
   organizationId: string,
@@ -101,7 +104,6 @@ export async function readBranchAnalyticsRollupAsOf(
   return incomplete.length > 0 ? undefined : state.asOf;
 }
 
-/** Refresh one bounded receive-time batch for an organization. */
 export async function refreshBranchAnalyticsRollupBatch(
   input: RefreshBranchAnalyticsRollupBatchInput
 ): Promise<BranchAnalyticsRollupBatchSummary> {
@@ -128,7 +130,6 @@ export async function refreshBranchAnalyticsRollupBatch(
   }
 }
 
-/** Refresh due organizations sequentially so the cron never fans out DB work. */
 export async function refreshDueBranchAnalyticsRollups(
   input: RefreshDueBranchAnalyticsRollupsInput = {}
 ): Promise<BranchAnalyticsRollupDueSummary> {
@@ -138,10 +139,6 @@ export async function refreshDueBranchAnalyticsRollups(
     BRANCH_ANALYTICS_ROLLUP_MAX_ORGANIZATION_LIMIT,
     BRANCH_ANALYTICS_ROLLUP_DEFAULT_ORGANIZATION_LIMIT
   );
-  // Probed one past the bound. A page of exactly `organizationLimit` due
-  // organizations means every one of them ran, so only the extra row proves the
-  // page left work behind — `length >= organizationLimit` reported truncation
-  // that had not happened, on the most common shape there is.
   const duePage = await selectDueBranchAnalyticsRollupOrganizations(
     now,
     organizationLimit + 1
@@ -152,8 +149,6 @@ export async function refreshDueBranchAnalyticsRollups(
   setAppSpanAttributes({
     "branches.analytics.rollup.refresh.never_rolled_up_organizations":
       backlog.neverRolledUpOrganizations,
-    // Omitted rather than sent as a sentinel when nothing stamped was due: a
-    // `-1` or `0` age reads as a measurement on every dashboard that plots it.
     ...(backlog.oldestDueAsOfAgeMs === null
       ? {}
       : {
@@ -182,13 +177,6 @@ export async function refreshDueBranchAnalyticsRollups(
       );
     } catch (error) {
       failedOrganizations += 1;
-      // ISS-9831: the failure was swallowed here and `last_error_code` is
-      // cleared by the org's next successful refresh, so a burst of
-      // `state_error` reads (113 of them on 2026-09-04) left no durable record
-      // of WHAT failed. Accumulated rather than set per failure: span
-      // attributes overwrite by key, so assigning inside the loop would report
-      // only the last organization's category and hide every earlier, possibly
-      // different, cause in the same run.
       const failureCategory = classifyBranchAnalyticsRollupFailure(error);
       failureCategories.add(failureCategory);
       if (failures.length < BRANCH_ANALYTICS_ROLLUP_REPORTED_FAILURE_LIMIT) {
@@ -220,10 +208,6 @@ export async function refreshDueBranchAnalyticsRollups(
   });
 }
 
-/**
- * Refresh the projection for specific sessions inside the caller's transaction.
- * The cron producer and future ingest hooks share this set-based operation.
- */
 export async function refreshBranchAnalyticsSessionRollupsTx(
   tx: BranchAnalyticsRollupWriteClient,
   input: RefreshBranchAnalyticsSessionRollupsInput
@@ -247,7 +231,6 @@ export async function refreshBranchAnalyticsSessionRollupsTx(
   return { deletedRows, upsertedRows };
 }
 
-/** Transactional implementation exported for focused tests and existing callers. */
 export async function refreshBranchAnalyticsRollupBatchTx(
   tx: BranchAnalyticsRollupWriteClient,
   input: RefreshBranchAnalyticsRollupBatchInput & { now: Date }
@@ -285,9 +268,6 @@ export async function refreshBranchAnalyticsRollupBatchTx(
   });
   const materializedThroughEventCreatedAt =
     await readMaterializedThroughEventCreatedAt(tx, input.organizationId);
-  // Backfill-first ordering makes the last row decisive: if the bound was hit
-  // on a re-synced row, every session that was MISSING or behind its source
-  // watermark fit inside this batch and was just materialized.
   const backfillComplete =
     sessionRefreshBatch.length < sessionLimit ||
     !sessionRefreshBatch.at(-1)?.needsBackfill;
@@ -335,11 +315,7 @@ async function readMaterializedBranchEventAggregatesWithSpan(
   if (availability.status === BranchAnalyticsRollupReadStatus.Unavailable) {
     return availability;
   }
-  const windowed = Boolean(dateWindow?.startDate || dateWindow?.endDate);
-  // `state.asOf` is non-null on every Available path — `evaluateRollupAvailability`
-  // refuses a missing one as `stale_clock` — but neither the completeness gate
-  // nor the edge read below can be pinned to a clock the types say might be
-  // absent.
+  const windowed = isWindowedRead(dateWindow);
   const asOf = state?.asOf;
   const windowPlan =
     windowed && dateWindow && asOf
@@ -413,9 +389,6 @@ async function readMaterializedBranchEventAggregatesWithSpan(
     "branches.analytics.rollup.read.available": true,
     "branches.analytics.rollup.read.row_count": rows.length,
     "branches.analytics.rollup.read.windowed": windowed,
-    // How many partial days this answer had to read from the source. 0 is the
-    // pure fast path; ISS-9831 measured 742 of 743 production windows landing
-    // there, so a rising value means a caller stopped sending day-aligned bounds.
     "branches.analytics.rollup.read.window_edge_ranges":
       (windowPlan?.headRange ? 1 : 0) + (windowPlan?.tailRange ? 1 : 0),
   });
@@ -441,48 +414,6 @@ async function readBranchAnalyticsRollupState(
   return rows.at(0);
 }
 
-/**
- * ISS-10079. The two classes this selects over are ordered SEPARATELY and then
- * interleaved by rank, because any single merged sequence hands one class the
- * whole page whenever that class outnumbers the bound.
- *
- * What shipped before was a `LEFT JOIN` back to the state table under
- * `ORDER BY state.as_of ASC NULLS FIRST`. An organization with no state row
- * joins to a NULL `as_of`, so every never-rolled-up organization sorted ahead
- * of every organization that carries state — permanently, at any limit.
- * Measured 2026-09-11: 150 never-rolled-up organizations against the default
- * bound of 100 selected zero state-carrying organizations, so their rollups
- * stopped advancing while the cron reported a full batch of healthy work every
- * run. Raising `organizationLimit` only admits more of the same class first.
- *
- * `NULLS LAST` would only invert the starvation — a brand-new organization
- * genuinely needs its first rollup, and until it lands every `/branches` read
- * of it takes the unavailable path. `COALESCE(as_of, created_at)` mixes two
- * clocks ("last refreshed" against "has existed since"), so an organization
- * created two years ago and never rolled up still outranks everything; the
- * population the bug was measured on is exactly that one.
- *
- * So each class keeps its own ordering and gets a reserved share of the bound:
- * rank 1 of each class, then rank 2 of each, and so on. Neither can starve the
- * other at any population size, and a class with fewer rows than its share
- * spends nothing — its ranks simply run out and the other class fills the rest.
- * The classes are disjoint by construction (one requires a state row, the other
- * requires its absence), so `UNION ALL` needs no dedupe.
- *
- * The deeper alternative is to stop modelling "never rolled up" as the ABSENCE
- * of a state row at all — `Organization.githubRepoSyncBootstrapAttemptedAt`
- * (ISS-6590) claims a row before each pass for exactly this reason, and a
- * rollup state row seeded at organization creation would collapse both classes
- * into one `ORDER BY as_of ASC`. It is not done here because that row's absence
- * is load-bearing on the READ side — it is what makes a brand-new organization
- * report `missing` rather than `pending` — so it is a migration, a backfill,
- * and a user-visible reason change, not a selection fix.
- *
- * ponytail: at a bound of 1 the interleave degenerates and the due class takes
- * the only slot. Production runs the default bound of 100 and every bound >= 2
- * gives both classes a slot, so this stays a documented floor rather than a
- * run-to-run rotation nobody can reason about.
- */
 function selectDueBranchAnalyticsRollupOrganizations(
   now: Date,
   limit: number
@@ -649,7 +580,7 @@ function setRollupAvailabilitySpanAttributes(
   state: BranchAnalyticsRollupStateRow | undefined,
   now: Date
 ): void {
-  const lagSeconds = normalizeLagSeconds(state?.lagSeconds);
+  const { lagSeconds, asOfAgeMs } = rollupStateFreshness(state, now);
   const attributes: Record<string, string | number | boolean> = {
     "branches.analytics.rollup.read.available":
       result.status === BranchAnalyticsRollupReadStatus.Available,
@@ -661,9 +592,8 @@ function setRollupAvailabilitySpanAttributes(
   if (lagSeconds !== undefined) {
     attributes["branches.analytics.rollup.read.lag_seconds"] = lagSeconds;
   }
-  if (state?.asOf) {
-    attributes["branches.analytics.rollup.read.as_of_age_ms"] =
-      now.getTime() - state.asOf.getTime();
+  if (asOfAgeMs !== undefined) {
+    attributes["branches.analytics.rollup.read.as_of_age_ms"] = asOfAgeMs;
   }
   setAppSpanAttributes(attributes);
 }
@@ -785,18 +715,6 @@ function summarizeDueRefresh(
   };
 }
 
-/**
- * ISS-10079's other half: a starved run already reported
- * `organizationLimitReached`, which says a page was truncated and never which
- * class it was truncated in favour of — so reaching no state-carrying
- * organization at all looked like any other busy run. The selection
- * orders the state-carrying class oldest-cursor-first and always reserves it a
- * share of the page, so the oldest cursor IN the page is the oldest cursor
- * there is — which makes this a free read of how far behind the sweep's oldest
- * work has fallen, with no second query and no row projection paid for a number.
- * The one exception is an organization whose refresh failed since its cursor
- * (ordered by that failure, ISS-10565) and that a truncated page left out.
- */
 function measureDueSelectionBacklog(
   organizations: readonly BranchAnalyticsRollupOrganizationRow[],
   now: Date
@@ -809,9 +727,6 @@ function measureDueSelectionBacklog(
       continue;
     }
     const asOfMs = organization.asOf?.getTime();
-    // A state row with no `as_of` is due and urgent but carries no age, and a
-    // cursor dated after `now` is a clock that cannot be reconciled — neither
-    // is an age, and reporting either as one would be a fabricated measurement.
     if (
       asOfMs === undefined ||
       !Number.isFinite(asOfMs) ||
@@ -832,50 +747,15 @@ function measureDueSelectionBacklog(
 
 const BRANCH_ANALYTICS_ROLLUP_LAG_CEILING_SECONDS =
   BRANCH_ANALYTICS_ROLLUP_LAG_CEILING_MS / 1000;
-/**
- * Sessions refreshed per organization visit. Bounds the transaction: each one
- * is re-aggregated in full, so this is the ceiling on a single write. Sized so
- * a whole-organization re-materialization (a desktop re-sync of every session)
- * drains in a few hours at the cron's visit rate, rather than putting an
- * organization's entire session population in one transaction.
- *
- * ISS-9831: 2,000 did NOT bound it below that ceiling, and every `state_error`
- * read was the consequence. Refresh runs failing `prisma_P2028` lasted 69.8s to
- * 99.8s against `BRANCH_ANALYTICS_ROLLUP_TX_TIMEOUT_MS` of 60s — the
- * transaction was closed under the batch, not refused a connection. At the
- * ~35-50ms per session that implies, 500 lands a visit near 25s even with the
- * daily re-grain's extra rows, and the largest organization (12,221 sessions on
- * 2026-10-20, ISS-12779) drains a full re-materialization in 25 visits.
- */
 const BRANCH_ANALYTICS_ROLLUP_DEFAULT_SESSION_LIMIT = 500;
 const BRANCH_ANALYTICS_ROLLUP_MAX_SESSION_LIMIT = 50_000;
-/**
- * Every due organization must be visited each run or `as_of` ages past
- * `BRANCH_ANALYTICS_ROLLUP_MAX_STALENESS_MS` and healthy rollups read as stale
- * (ISS-9831: 77 organizations at 10 per run gave a 38.5-minute revisit against
- * a 15-minute ceiling). `organizationLimitReached` on the summary reports when
- * this bound truncated the run.
- */
 const BRANCH_ANALYTICS_ROLLUP_DEFAULT_ORGANIZATION_LIMIT = 100;
 const BRANCH_ANALYTICS_ROLLUP_MAX_ORGANIZATION_LIMIT = 500;
-/**
- * Wall-clock ceiling on one cron invocation. This is a START gate — it stops the
- * loop from BEGINNING another organization — so the run's worst case is this
- * budget plus one whole organization refresh. That refresh's own ceiling is
- * `BRANCH_ANALYTICS_ROLLUP_TX_MAX_WAIT_MS` (waiting for a connection) plus
- * `BRANCH_ANALYTICS_ROLLUP_TX_TIMEOUT_MS` (holding the transaction) — 70s — so
- * an organization admitted at 179.9s can still return by 250s, inside the
- * route's `maxDuration` of 300s with the response and its log flush to spare.
- * Without it a slow organization early in the page spends the whole route
- * budget and the run dies mid-page instead of reporting what it skipped.
- */
 const BRANCH_ANALYTICS_ROLLUP_DUE_BUDGET_MS = 180_000;
 const BRANCH_ANALYTICS_ROLLUP_TX_MAX_WAIT_MS = 10_000;
 const BRANCH_ANALYTICS_ROLLUP_TX_TIMEOUT_MS = 60_000;
-/** Failed organizations named per run, so a mass failure cannot emit an unbounded list. */
 const BRANCH_ANALYTICS_ROLLUP_REPORTED_FAILURE_LIMIT = 10;
 
-/** How far behind the sweep's oldest selected work is, measured once per run. */
 type DueSelectionBacklog = {
   oldestDueAsOfAgeMs: number | null;
   neverRolledUpOrganizations: number;
@@ -891,3 +771,20 @@ type DueRefreshSummaryInput = {
   organizations: number;
   summaries: readonly BranchAnalyticsRollupBatchSummary[];
 };
+
+function rollupStateFreshness(
+  state: BranchAnalyticsRollupStateRow | undefined,
+  now: Date
+): { lagSeconds?: number; asOfAgeMs?: number } {
+  const lagSeconds = normalizeLagSeconds(state?.lagSeconds);
+  return {
+    ...(lagSeconds === undefined ? {} : { lagSeconds }),
+    ...(state?.asOf ? { asOfAgeMs: now.getTime() - state.asOf.getTime() } : {}),
+  };
+}
+
+function isWindowedRead(
+  dateWindow: BranchAnalyticsRollupDateWindow | undefined
+): boolean {
+  return Boolean(dateWindow?.startDate || dateWindow?.endDate);
+}

@@ -29,31 +29,11 @@ import {
 } from "../guided-onboarding-data";
 import { GuidedOnboardingDialogHost } from "../guided-onboarding-dialog-host";
 
-/**
- * ISS-11254 at the SURFACE, not in the machine (@whitlockk).
- *
- * `onboarding-web-github-step.test.ts` proves `resolvePostDownloadPhase`
- * returns `ConnectGitHub`. That is a function returning a string, and the
- * regression readers actually hit was a SCREEN they never saw. This mounts the
- * production `GuidedOnboardingDialogHost`, clicks the download gate's real
- * control, and asserts the GitHub step draws.
- *
- * The transition HOOK is stubbed; the transition MACHINE is not. The stub's
- * `mutate` runs the real `transitionOnboarding` and re-seeds the snapshot from
- * its output, which is what the server does. A stub that returned a fixed next
- * snapshot would assert its own fixture and stay green through a revert.
- *
- * The browser half — both exits, a real Chromium, the persisted phase on the
- * wire — is `e2e/guided-onboarding-web-github-step.local-trusted.spec.ts`. This
- * one is the case that runs in unit CI in milliseconds.
- */
-
 const mockHostDeps = vi.hoisted(() => ({
   useGuidedOnboardingSnapshot: vi.fn(),
   useGuidedOnboardingTransition: vi.fn(),
 }));
 
-// Behind `useDesktopAppRunning`: these suites mount the host with no provider.
 vi.mock("../../../compute/hooks/use-compute-targets", () => ({
   useComputeTargets: () => ({ data: undefined }),
 }));
@@ -88,20 +68,8 @@ vi.mock("../../../shared/settings-host/use-local-sync-policy", () => ({
   }),
 }));
 
-/**
- * The download gate's skip control. `guided-onboarding-download-step.tsx` uses
- * this label when an installer IS on offer and "Continue without installing"
- * when none is; jsdom resolves to the former, and the browser spec covers the
- * macOS install link as the other exit.
- */
-const SKIP_DOWNLOAD_NAME = "Skip for now";
+const INSTALL_NAME = /Download .* Desktop App/;
 const DOWNLOAD_HEADING = "Bring Closedloop to your desktop";
-/**
- * Supplied so the step draws its SETTLED title. Left out, the connection probe
- * is `unknown` and the dialog names itself "Checking your GitHub connection" —
- * still the GitHub step, but asserting a loading state rather than the screen
- * the reader is owed.
- */
 const DISCONNECTED_GITHUB_STATUS: GitHubIntegrationStatus = {
   connected: false,
   githubDataConnection: {
@@ -112,19 +80,9 @@ const DISCONNECTED_GITHUB_STATUS: GitHubIntegrationStatus = {
 };
 const CONNECT_GITHUB_HEADING = "Connect GitHub";
 
-/**
- * The run under test, held OUTSIDE React so the two mocked hooks and the click
- * handler all read one value. `notify` is registered by the harness's effect,
- * never during render.
- */
 let currentSnapshot: GuidedOnboardingSnapshot | null = null;
 let notify: (() => void) | null = null;
 
-/**
- * What the server does with a posted command, minus the network: run the REAL
- * machine and re-seed the run from its output. A stub that returned a fixed
- * next snapshot would assert its own fixture and stay green through a revert.
- */
 function applyRealTransition({
   event,
   snapshot: posted,
@@ -166,14 +124,11 @@ describe("the initial Web run's download gate, rendered", () => {
   it("draws the GitHub step for a Google signup that declines the installer", () => {
     renderWebRun(AccountProvider.Google);
 
-    // The gate is asserted PRESENT first, on the same heading role the
-    // assertion below uses for its successor, so a host that rendered nothing
-    // at all cannot satisfy the absence check.
     expect(
       screen.getByRole("heading", { name: DOWNLOAD_HEADING })
     ).not.toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: SKIP_DOWNLOAD_NAME }));
+    takeInstaller();
 
     expect(
       screen.getByRole("heading", { name: CONNECT_GITHUB_HEADING })
@@ -196,18 +151,14 @@ describe("the initial Web run's download gate, rendered", () => {
       screen.getByRole("heading", { name: DOWNLOAD_HEADING })
     ).not.toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: SKIP_DOWNLOAD_NAME }));
+    takeInstaller();
 
-    // The falsifying half of the case above: the same click, the same locator,
-    // and the step must NOT be there. Without this, a host that drew the GitHub
-    // step unconditionally would pass the first case.
     expect(
       screen.queryByRole("heading", { name: CONNECT_GITHUB_HEADING })
     ).toBeNull();
   });
 });
 
-/** Mount the host on a Web run parked at the download gate. */
 function renderWebRun(provider: AccountProvider) {
   currentSnapshot = downloadGateSnapshot(provider);
   return render(<WebRunHarness />);
@@ -239,11 +190,15 @@ function WebRunHarness() {
   );
 }
 
-/**
- * `membership: ExistingMember` is what makes the skip control legal
- * (`canSkipDesktopDownload`); without it the click target does not render and
- * the case would fail on the locator rather than on the edge under test.
- */
+function takeInstaller() {
+  const [install] = screen.getAllByRole("link", { name: INSTALL_NAME });
+  if (!install) {
+    throw new Error("Expected an installer link on the download gate");
+  }
+  install.addEventListener("click", (event) => event.preventDefault());
+  fireEvent.click(install);
+}
+
 function downloadGateSnapshot(
   provider: AccountProvider
 ): GuidedOnboardingSnapshot {

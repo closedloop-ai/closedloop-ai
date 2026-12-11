@@ -1,11 +1,6 @@
 import { describe, expect, it } from "vitest";
-import {
-  ArtifactFlag,
-  PROJECT_ARTIFACTS_PAGINATION_FEATURE_FLAG_KEY,
-} from "../feature-flags";
+import { ArtifactFlag } from "../feature-flags";
 
-// Kebab-case (lowercase alphanumerics joined by single hyphens), matching the
-// PostHog key convention the rest of ArtifactFlag follows.
 const KEBAB_CASE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
 describe("ArtifactFlag.BranchDetail", () => {
@@ -15,23 +10,7 @@ describe("ArtifactFlag.BranchDetail", () => {
   });
 
   it("is distinct from the provisioned branches-nav rollout flag", () => {
-    // `branch-detail-page` remains available for compatibility, but the web
-    // Branches surface uses the provisioned `branches-nav` flag for list and
-    // detail access.
     expect(ArtifactFlag.BranchDetail).not.toBe(ArtifactFlag.Branches);
     expect(ArtifactFlag.Branches).toBe("branches-nav");
-  });
-});
-
-describe("PROJECT_ARTIFACTS_PAGINATION_FEATURE_FLAG_KEY", () => {
-  it("keeps the provisioned PostHog key", () => {
-    // Pinned because this is a live PostHog key: it moved out of
-    // `packages/api/src/types` (whitlockk) into this app-owned module, and a
-    // relocation that also changed the string would silently un-gate the
-    // surface for everyone it was rolled out to.
-    expect(PROJECT_ARTIFACTS_PAGINATION_FEATURE_FLAG_KEY).toBe(
-      "project-artifacts-pagination"
-    );
-    expect(PROJECT_ARTIFACTS_PAGINATION_FEATURE_FLAG_KEY).toMatch(KEBAB_CASE);
   });
 });

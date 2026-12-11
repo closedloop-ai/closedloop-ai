@@ -1,21 +1,3 @@
-/**
- * @file db-host-heavy-op-shrink.test.ts
- * @description ISS-12023 (PRD-785) — a heavy-gate op hands its page cache back.
- *
- * `idle-shrink-memory.test.ts` proves the store-side pass; this file proves the
- * other trigger, which is three separate things that can each fail silently:
- *
- * 1. the EXCLUSIVE lane announces a settled op, and the bounded/ungated lanes do
- *    NOT (reclaiming after every interactive page load would spend the page
- *    cache's hit rate on the surfaces that need it);
- * 2. `db-host-worker.ts` actually passes that hook — nothing executable can
- *    check it, because the worker registers a `process.parentPort` listener at
- *    load, so the connection is read from the AST, the same guard
- *    `db-host-insights-epoch-wiring.test.ts` applies for the same reason;
- * 3. the dotted op path the hook sends resolves to a live method on the real
- *    store and shrinks it. A string that resolves to nothing would make the
- *    reclaim quietly stop happening, which is invisible from either end.
- */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -48,16 +30,9 @@ import { createWriteQueue } from "../src/main/database/write-queue.js";
 import { openTestPrisma } from "./prisma-test-utils.js";
 
 const BOOM = /boom/;
-/** A `store:` key in `HEAVY_STORE_OPS`, read from the set rather than retyped. */
 const HEAVY_STORE_KEY = [...HEAVY_STORE_OPS][0] as string;
-/** A member of the BOUNDED read lane, likewise read from the registry. */
 const BOUNDED_OP = [...BOUNDED_READ_OPS][0] as string;
-/**
- * An op in neither set, so it runs ungated. The routing decision is pure set
- * membership, so a synthetic name exercises the real branch.
- */
 const UNGATED_OP = "lane-test.ungated";
-/** Writer + the 2-reader pool: what a pass over an idle store must report. */
 const EVERY_CONNECTION = 3;
 
 describe("the exclusive lane announces a settled heavy op", () => {
@@ -83,8 +58,6 @@ describe("the exclusive lane announces a settled heavy op", () => {
       "only the EXCLUSIVE lane reclaims; the interactive lanes keep their cache"
     );
 
-    // The insights recompute takes the gate through `runExclusive` directly
-    // rather than through `runStoreOp`, so it has to be covered on its own path.
     await lanes.runExclusive(() => Promise.resolve(DB_HOST_EXCLUSIVE_OP));
     assert.equal(settled, 2);
   });
@@ -108,8 +81,6 @@ describe("the exclusive lane announces a settled heavy op", () => {
   });
 
   it("leaves the lanes routing unchanged when no hook is wired", async () => {
-    // Production allocates no wrapper when the dispatcher passes nothing; this
-    // pins that the un-hooked lane still routes and returns the op's value.
     const lanes = createDbHostOpLanes();
     assert.equal(
       await lanes.runStoreOp(HEAVY_STORE_KEY, () => Promise.resolve("heavy")),
@@ -127,8 +98,6 @@ describe("the op path the hook sends", () => {
       onShrinkMemory: (shrunk) => passes.push(shrunk),
     });
     try {
-      // Exactly what the store thread does with the op string: resolve the
-      // dotted path against the open runtime and call it.
       await callDbHostOp({ prisma }, PRISMA_SHRINK_MEMORY_OP, []);
       assert.deepEqual(passes, [EVERY_CONNECTION]);
     } finally {
@@ -149,9 +118,6 @@ describe("db-host-worker wiring", () => {
       `${EXCLUSIVE_SETTLED_PROPERTY} must be wired, or a heavy op never reclaims`
     );
 
-    // The property existing is not the contract — what it DOES is. A hook wired
-    // to something that resolves to nothing would leave this file green while
-    // the reclaim silently stopped.
     const used = identifiersUnder(hook, source);
     assert.ok(
       used.includes(SHRINK_OP_IDENTIFIER),
@@ -184,7 +150,6 @@ function parse(file: string): SourceFile {
   );
 }
 
-/** The first `name(...)` call expression under `source`, or null. */
 function findCallTo(source: SourceFile, name: string): Node | null {
   let found: Node | null = null;
   const visit = (node: Node): void => {
@@ -205,7 +170,6 @@ function findCallTo(source: SourceFile, name: string): Node | null {
   return found;
 }
 
-/** The object-literal property named `name` under `root`, or null. */
 function findProperty(
   root: Node,
   source: SourceFile,
@@ -226,7 +190,6 @@ function findProperty(
   return found;
 }
 
-/** Every identifier appearing under `root`. */
 function identifiersUnder(root: Node, source: SourceFile): string[] {
   const names: string[] = [];
   const visit = (node: Node): void => {

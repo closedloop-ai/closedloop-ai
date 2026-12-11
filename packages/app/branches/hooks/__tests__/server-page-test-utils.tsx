@@ -17,6 +17,7 @@ import {
   BranchListPageMode,
 } from "@repo/api/src/types/branch-list-contract";
 import { unavailableBranchTraceResult } from "@repo/api/src/types/branch-trace";
+import { CONTINUOUS_SCROLL_LISTS_FLAG_KEY } from "@repo/api/src/types/continuous-scroll-lists-flag";
 import { keepPreviousData } from "@tanstack/react-query";
 import { act, type RenderResult, render } from "@testing-library/react";
 import { vi } from "vitest";
@@ -57,12 +58,12 @@ export type SpyingSource = BranchesDataSource & {
   listSpy: ReturnType<typeof vi.fn>;
   analyticsSpy: ReturnType<typeof vi.fn>;
   listStatusOrderingSpy: ReturnType<typeof vi.fn>;
-  pageDataSpy: ReturnType<typeof vi.fn>;
 };
 
 export function renderServerPageProbe(
   source: SpyingSource,
-  showAnalyticsState = false
+  showAnalyticsState = false,
+  enableContinuation = false
 ): RenderResult {
   function ServerPageProbe() {
     const result = useBranchesPageData({
@@ -75,6 +76,20 @@ export function renderServerPageProbe(
         <span data-testid="server-page-row">
           {result.data?.list.items[0]?.id ?? "none"}
         </span>
+        <span data-testid="server-page-rows">
+          {result.data?.list.items.map((item) => item.id).join(", ")}
+        </span>
+        {result.continuation?.hasMore ? (
+          <button onClick={() => result.continuation?.loadMore()} type="button">
+            Load next fixture page
+          </button>
+        ) : null}
+        {result.continuation?.isError ? <span>Append failed</span> : null}
+        {result.continuation?.isError ? (
+          <button onClick={() => result.continuation?.refetch()} type="button">
+            Retry fixture page
+          </button>
+        ) : null}
         {showAnalyticsState ? (
           <span data-testid="server-page-analytics">
             {result.analyticsPending ? "analytics:pending" : "analytics:idle"}
@@ -85,7 +100,11 @@ export function renderServerPageProbe(
   }
 
   return render(
-    <AppCoreStoryProviders>
+    <AppCoreStoryProviders
+      enabledFlags={
+        enableContinuation ? [CONTINUOUS_SCROLL_LISTS_FLAG_KEY] : undefined
+      }
+    >
       <BranchesDataSourceProvider dataSource={source}>
         <ServerPageProbe />
       </BranchesDataSourceProvider>
@@ -121,15 +140,8 @@ export function spyingSource(scope = "local"): SpyingSource {
     Promise.resolve(ANALYTICS_FIXTURE)
   );
   const listStatusOrderingSpy = vi.fn(() => Promise.resolve({}));
-  const pageDataSpy = vi.fn((_filters: BranchQueryFilters) =>
-    Promise.resolve({
-      list: { items: [], total: 0, viewerScope: "self" as const },
-      analytics: ANALYTICS_FIXTURE,
-    })
-  );
   return {
     scope,
-    supportsSplitPageData: false,
     list: listSpy,
     detail: (id) => Promise.resolve(makeDetail(id)),
     comments: (id) => Promise.resolve(makeCommentsResponse(id)),
@@ -137,12 +149,9 @@ export function spyingSource(scope = "local"): SpyingSource {
     usage: () => Promise.resolve(usageFixture),
     analytics: analyticsSpy,
     listStatusOrdering: listStatusOrderingSpy,
-    cohortAnalytics: () => Promise.resolve(null),
-    pageData: pageDataSpy,
     listSpy,
     analyticsSpy,
     listStatusOrderingSpy,
-    pageDataSpy,
   };
 }
 
@@ -221,8 +230,6 @@ function PresentedServerPageProbe({
   });
   const pageData = selectPresentedBranchPageData(result.data, {
     isPlaceholderData: result.isPlaceholderData,
-    // This harness exercises the server-page query key, not the saved-view
-    // restore, so the view is always settled here.
     isViewReady: true,
   });
   return (

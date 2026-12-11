@@ -6,6 +6,7 @@ import type { Priority } from "@repo/api/src/types/common";
 import {
   type ArtifactStatus,
   type Document,
+  IssueStatus,
   statusOptionsForSubtype,
   type UpdateDocumentInput,
 } from "@repo/api/src/types/document";
@@ -24,29 +25,23 @@ import {
 } from "@repo/api/src/types/document-status-mutation";
 import { isStaleExpectation } from "@repo/api/src/types/optimistic-write-guard";
 import { Result, Status, type StatusCode } from "@repo/api/src/types/result";
-import {
-  ArtifactType,
-  Prisma,
-  type TransactionClient,
-  withDb,
-} from "@repo/database";
+import { type TransactionClient, withDb } from "@repo/database";
+import { z } from "zod";
+import { githubIssueStatusMappingService } from "@/app/integrations/github/issue-sync/status-mapping-service";
 import { documentWhere } from "@/lib/artifact-adapters";
 import { getPrismaErrorCode } from "@/lib/db-utils";
 import { isUserInOrganization } from "@/lib/user-org-membership";
+import { type LockedDocumentRow, lockDocumentRows } from "./document-row-lock";
 import { writeStatusChanges } from "./document-status-batch-write";
 import {
   documentIncludeWithUser,
   splitDocumentPayload,
   toDocument,
 } from "./document-utils";
+import { isFrozenTemplateType } from "./frozen-template";
 
 type StatusMutationServiceResult<T> = Result<T, DocumentStatusMutationError>;
 
-/**
- * The single-artifact write guards status, priority, title and assignee, so
- * its failure is one of three closed unions rather than a widened
- * `code: string` (ISS-9440, ISS-11198).
- */
 type SingleUpdateServiceResult<T> = Result<
   T,
   | DocumentStatusMutationError
@@ -59,45 +54,16 @@ type DocumentStatusUpdateResult = {
   previous: Document;
 };
 
-/** `written` is false for a guarded retry that wrote nothing (ISS-9486). */
 type SingleDocumentWrite = DocumentStatusUpdateResult & { written: boolean };
 
-export type LockedDocumentRow = {
-  id: string;
-  status: string;
-  subtype: string | null;
-};
-
-/**
- * Mutations on a document artifact that need a persisted value to validate
- * against: the subtype-scoped status vocabulary, and the optimistic guards on
- * status, priority (ISS-9440), title and assignee (ISS-11198). The route
- * layer owns HTTP mapping and side effects; this service owns that validation
- * and stale-write classification.
- * Batch status changes lock their rows. A single-document write locks when it
- * carries an optimistic guard or requests status, priority, or project; an
- * unguarded title, assignee, or content-only write stays on the direct path.
- * Audited writes return transaction-owned before/after facts because
- * post-commit consumers cannot reconstruct an ordered transition later.
- */
 export const documentStatusMutationService = {
-  /**
-   * The search projection is NOT indexed here, and must not be. `PUT
-   * /documents/[id]`, the only caller, holds the transaction this write joins
-   * (ISS-10993), while `indexDocumentProjection` (`document-service.ts`) is a
-   * post-commit contract: the work it schedules issues `withDb` calls of its
-   * own, which under an ambient transaction land on that transaction's client.
-   * Queued before the commit, a projection failure aborts the user's edit with
-   * 25P02; queued after it, the statement hits a closed transaction and is
-   * swallowed. The route indexes once its transaction has resolved, and only
-   * when `written` says a write actually happened (ISS-9486).
-   */
   updateDocument(
     id: string,
     organizationId: string,
-    input: Omit<UpdateDocumentInput, "id">
+    input: Omit<UpdateDocumentInput, "id">,
+    actorId?: string
   ): Promise<SingleUpdateServiceResult<SingleDocumentWrite>> {
-    return updateSingleDocument(id, organizationId, input).catch(
+    return updateSingleDocument(id, organizationId, input, actorId).catch(
       (error: unknown) =>
         classifySingleUpdateError(error, id, organizationId, input)
     );
@@ -107,7 +73,8 @@ export const documentStatusMutationService = {
     documentIds: string[],
     status: ArtifactStatus,
     organizationId: string,
-    expectedStatusById?: Record<string, string>
+    expectedStatusById?: Record<string, string>,
+    actorId?: string
   ): Promise<StatusMutationServiceResult<BatchUpdateDocumentStatusResult>> {
     const uniqueIds = [...new Set(documentIds)];
 
@@ -147,6 +114,27 @@ export const documentStatusMutationService = {
           const row = rowsById.get(id);
           return row ? [row] : [];
         });
+        if (actorId) {
+          const native = z.enum(IssueStatus).safeParse(status);
+          if (native.success) {
+            const mapped =
+              await githubIssueStatusMappingService.enqueueNativeBatch(
+                organizationId,
+                requestedRows
+                  .filter((row) => row.status !== status)
+                  .map((row) => row.id),
+                actorId,
+                native.data
+              );
+            if (!mapped.ok) {
+              return Result.err({
+                status: mapped.error,
+                code: DocumentStatusMutationErrorCode.GitHubStatusMappingUnavailable,
+                message: "GitHub status mapping unavailable",
+              });
+            }
+          }
+        }
         const { transitions, changedIds } = await writeStatusChanges(
           tx,
           requestedRows,
@@ -160,29 +148,26 @@ export const documentStatusMutationService = {
   },
 };
 
-/**
- * Guarded writes retain ISS-9486's row-lock contract. Status, priority, and
- * project writes also lock, while unguarded non-audited writes remain direct.
- * This keeps committed audit facts ordered without serializing unrelated edits.
- */
 function updateSingleDocument(
   id: string,
   organizationId: string,
-  input: Omit<UpdateDocumentInput, "id">
+  input: Omit<UpdateDocumentInput, "id">,
+  actorId?: string
 ): Promise<SingleUpdateServiceResult<SingleDocumentWrite>> {
   if (!(hasGuard(input) || requestsAuditedTransition(input))) {
-    return prepareAndWriteSingleDocument(id, organizationId, input);
+    return prepareAndWriteSingleDocument(id, organizationId, input, actorId);
   }
   return withDb.tx(async (tx) => {
     await lockDocumentRows(tx, [id], organizationId);
-    return prepareAndWriteSingleDocument(id, organizationId, input);
+    return prepareAndWriteSingleDocument(id, organizationId, input, actorId);
   });
 }
 
 async function prepareAndWriteSingleDocument(
   id: string,
   organizationId: string,
-  input: Omit<UpdateDocumentInput, "id">
+  input: Omit<UpdateDocumentInput, "id">,
+  actorId?: string
 ): Promise<SingleUpdateServiceResult<SingleDocumentWrite>> {
   const preparation: SingleUpdateServiceResult<{ previous: Document }> =
     await withDb(async (db) => {
@@ -190,7 +175,7 @@ async function prepareAndWriteSingleDocument(
         where: documentWhere({ id, organizationId }),
         include: documentIncludeWithUser,
       });
-      if (!previousArtifact) {
+      if (!previousArtifact || isFrozenTemplateType(previousArtifact.subtype)) {
         return missingDocumentsResult<{ previous: Document }>([id]);
       }
 
@@ -216,6 +201,28 @@ async function prepareAndWriteSingleDocument(
   const { previous } = preparation.value;
   if (isGuardedRetry(input, writeInput, previous)) {
     return Result.ok({ document: previous, previous, written: false });
+  }
+  if (
+    actorId &&
+    input.status !== undefined &&
+    input.status !== previous.status
+  ) {
+    const native = z.enum(IssueStatus).safeParse(input.status);
+    if (native.success) {
+      const mapped = await githubIssueStatusMappingService.enqueueNative(
+        organizationId,
+        id,
+        actorId,
+        native.data
+      );
+      if (!mapped.ok) {
+        return Result.err({
+          status: mapped.error,
+          code: DocumentStatusMutationErrorCode.GitHubStatusMappingUnavailable,
+          message: "GitHub status mapping unavailable",
+        });
+      }
+    }
   }
   const { artifact: artifactData, detail: detailData } =
     splitDocumentPayload(writeInput);
@@ -269,20 +276,6 @@ async function classifySingleUpdateError(
   throw error;
 }
 
-/**
- * The compare-and-set predicate. A guarded field joins the `where`, so the
- * update either matches the row it was told about or matches nothing and
- * raises P2025 — the one shape that cannot lose a concurrent write between a
- * read and the write it authorized.
- *
- * The guard admits the value being written as well as the expected one
- * (ISS-9486 ruling 2): a row that already holds the target is not stale, so a
- * retry of a committed write succeeds instead of refusing its own result.
- *
- * `priority: null` is a real predicate here, not an absent one: Prisma renders
- * it as `IS NULL`, which is exactly the assertion "this artifact holds no
- * priority". Absence is `undefined`, which spreads to nothing.
- */
 function singleUpdateWhere(
   id: string,
   organizationId: string,
@@ -304,29 +297,6 @@ function singleUpdateWhere(
       ? {}
       : assigneeGuard(input.expectedAssigneeId, input.assigneeId)),
   });
-}
-
-export function lockDocumentRows(
-  tx: TransactionClient,
-  documentIds: string[],
-  organizationId: string
-): Promise<LockedDocumentRow[]> {
-  if (documentIds.length === 0) {
-    return Promise.resolve([]);
-  }
-  const documentIdSql = Prisma.join(
-    documentIds.map((documentId) => Prisma.sql`${documentId}::uuid`)
-  );
-
-  return tx.$queryRaw<LockedDocumentRow[]>(Prisma.sql`
-    SELECT "id", "status", "subtype"
-    FROM "artifacts"
-    WHERE "id" IN (${documentIdSql})
-      AND "organization_id" = ${organizationId}::uuid
-      AND "type" = ${ArtifactType.DOCUMENT}::"ArtifactType"
-    ORDER BY "id" ASC
-    FOR NO KEY UPDATE
-  `);
 }
 
 async function validateSingleUpdate(
@@ -413,10 +383,6 @@ export function collectInvalidStatuses(
     }));
 }
 
-/**
- * A row already holding `status` is never stale (ISS-9486 ruling 2), so a
- * retried batch does not conflict with its own earlier success.
- */
 export function collectStaleStatuses(
   rows: LockedDocumentRow[],
   expectedStatusById: Record<string, string> | undefined,
@@ -508,12 +474,6 @@ function priorityGuard(
     : { OR: [{ priority: expected }, { priority: requested }] };
 }
 
-/**
- * ISS-9486 ruling 2: a guarded write that sets only status, priority, title
- * or assignee, each already at its target, is a retry of a committed write.
- * It runs under the row lock, so `previous` is current, and it writes
- * nothing: no `updatedAt` bump and no reindex.
- */
 function isGuardedRetry(
   input: Omit<UpdateDocumentInput, "id">,
   writeInput: Omit<
@@ -563,7 +523,6 @@ function requestsAuditedTransition(
   );
 }
 
-/** `status` is the raw persisted string: rows exist off-vocabulary (ISS-9434). */
 type GuardedFields = Pick<
   Document,
   "id" | "priority" | "title" | "assigneeId"
@@ -571,11 +530,6 @@ type GuardedFields = Pick<
   status: string;
 };
 
-/**
- * The first guard `current` refutes, in body order, or null. One copy for the
- * pre-write read and the compare-and-set miss, so the two cannot disagree on
- * what is stale.
- */
 function firstStaleGuard(
   current: GuardedFields,
   input: Omit<UpdateDocumentInput, "id">
@@ -626,7 +580,6 @@ function firstStaleGuard(
   return null;
 }
 
-/** `title` is stored as the artifact's `name`. */
 function titleGuard(
   expected: string,
   requested: string | undefined
@@ -636,10 +589,6 @@ function titleGuard(
     : { name: { in: [expected, requested] } };
 }
 
-/**
- * Nested under `AND` because `priorityGuard` already owns the top-level `OR`,
- * and a second spread would overwrite it.
- */
 function assigneeGuard(
   expected: string | null,
   requested: string | null | undefined
@@ -653,26 +602,6 @@ function assigneeGuard(
       };
 }
 
-/**
- * Resolve a caller-supplied `undoOfTransactionId` against the forward mutation
- * it claims to reverse, in THIS organization (ISS-10458 review, tamsinb and
- * whitlockk). Without it any write-scoped caller could post an arbitrary UUID — or
- * a real one lifted off another tenant's `/v2` response — and the receipt would
- * then permanently assert "this undid X" in an append-only hash chain that can
- * never be corrected.
- *
- * Resolved against `ArtifactActivityEvent` rather than `audit_entries.detail`,
- * which is authoritative but lives in an unindexed `Json` column (ISS-10993).
- * That choice is only sound because ISS-10993 made capture transactional: a
- * forward whose receipts were swallowed used to be unfindable here, so this
- * check would have refused to reverse work the user watched commit.
- *
- * A forward that moved no rows wrote no receipts and so cannot be named — it
- * also has nothing to reverse.
- *
- * Absent id resolves to ok: the field is optional for a client on `/v1`, or one
- * older than the ISS-9465 deployment that began reporting transaction ids.
- */
 export async function validateUndoTransactionReference(
   organizationId: string,
   undoOfTransactionId: string | undefined

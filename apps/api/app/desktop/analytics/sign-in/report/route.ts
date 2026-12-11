@@ -16,7 +16,6 @@ import { signInAnalyticsReportSchema } from "../schema";
 import { desktopSignInAnalyticsService } from "../service";
 
 export const POST = withRequestCompleted(async (request: Request) => {
-  // Clerk session only, including a newly created user with no organization (4a).
   try {
     const session = await auth();
     if (!(session.userId && session.sessionId)) {

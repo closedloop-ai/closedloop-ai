@@ -22,7 +22,6 @@ type BranchCompatibilityRedirectProps = {
   orgSlug: string;
 };
 
-/** Resolve the retired Branch View route through one fail-closed API decision. */
 export function BranchCompatibilityRedirect({
   branchArtifactId,
   orgSlug,

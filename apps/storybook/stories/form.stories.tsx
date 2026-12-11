@@ -13,9 +13,6 @@ import { useForm } from "react-hook-form";
 import { action } from "storybook/actions";
 import { z } from "zod";
 
-/**
- * Building forms with React Hook Form and Zod.
- */
 const meta: Meta<typeof Form> = {
   title: "Primitives v1.0/Inputs/Form",
   component: Form,
@@ -78,7 +75,4 @@ const ProfileForm = (args: Story["args"]) => {
   );
 };
 
-/**
- * The default form of the form.
- */
 export const Default: Story = {};

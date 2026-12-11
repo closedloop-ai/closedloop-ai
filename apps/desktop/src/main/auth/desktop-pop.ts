@@ -3,7 +3,6 @@ import { createPrivateKey, sign as cryptoSign } from "node:crypto";
 export const DESKTOP_POP_GATEWAY_ID_HEADER = "X-Desktop-Gateway-Id";
 export const DESKTOP_POP_TIMESTAMP_HEADER = "X-Desktop-Timestamp";
 export const DESKTOP_POP_SIGNATURE_HEADER = "X-Desktop-Signature";
-export const RELAY_API_KEY_VERIFY_PATH = "/internal/api-keys/verify";
 
 export type DesktopPopHeaders = Record<
   | typeof DESKTOP_POP_GATEWAY_ID_HEADER
@@ -27,9 +26,6 @@ export type DesktopPopSigner = (
   request: DesktopPopSigningRequest
 ) => DesktopPopHeaders | null | Promise<DesktopPopHeaders | null>;
 
-/**
- * Redacted failure used to preserve precise PoP-unavailable reasons across signer callers.
- */
 export class DesktopPopUnavailableError extends Error {
   readonly reason: string;
 
@@ -40,18 +36,12 @@ export class DesktopPopUnavailableError extends Error {
   }
 }
 
-/**
- * Returns a redacted fallback reason for PoP signing failures.
- */
 export function getDesktopPopUnavailableReason(error: unknown): string {
   return error instanceof DesktopPopUnavailableError
     ? error.reason
     : "sign_failed_or_null";
 }
 
-/**
- * Builds the exact canonical input expected by PRD-181 Phase B PoP verification.
- */
 export function buildDesktopPopCanonicalString(input: {
   method: string;
   pathname: string;
@@ -66,9 +56,6 @@ export function buildDesktopPopCanonicalString(input: {
   ].join("\n");
 }
 
-/**
- * Signs a Desktop PoP validation request with Ed25519 and returns the wire headers.
- */
 export function signDesktopPopHeaders(
   input: DesktopPopSigningInput
 ): DesktopPopHeaders {
@@ -98,9 +85,6 @@ export function signDesktopPopHeaders(
   };
 }
 
-/**
- * Reduces any URL-ish value to the canonical pathname signed by Desktop PoP.
- */
 export function normalizeDesktopPopPathname(value: string): string {
   if (!value.trim()) {
     return "/";

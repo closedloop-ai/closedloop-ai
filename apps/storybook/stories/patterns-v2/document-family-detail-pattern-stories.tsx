@@ -8,11 +8,6 @@ import {
   DocumentFamilyDetailLayout,
 } from "./document-family-detail-layout";
 
-/**
- * The stories the Labs Document and Issue Detail patterns share (ISS-12586,
- * ISS-12576): the layout opened on each tab, then dark. Each file builds them
- * for its own canvas.
- */
 type DetailPatternStory = StoryObj;
 
 type Stories = {
@@ -27,10 +22,6 @@ type Stories = {
   Dark: DetailPatternStory;
 };
 
-/**
- * Every story for one canvas. Each file sets `tags` itself: the static story
- * indexer does not read a spread.
- */
 export function documentFamilyDetailStories(
   canvas: DocumentFamilyCanvas
 ): Stories {
@@ -39,11 +30,6 @@ export function documentFamilyDetailStories(
       render: () => <DocumentFamilyDetailLayout canvas={canvas} />,
       parameters: { layout: "fullscreen", controls: { disable: true } },
     },
-    /**
-     * Opened on Artifact: the header row with the comments toggle, the tab
-     * row ending with the collaborators, the canvas's regions in order and
-     * the comments rail.
-     */
     Default: {
       play: async ({ canvasElement }) => {
         const view = within(canvasElement);
@@ -66,11 +52,9 @@ export function documentFamilyDetailStories(
             .getAllByTestId("canvas-region")
             .map((region) => region.textContent)
         ).toEqual(rest);
-        // Both canvases' toolbars stay at the top while the canvas scrolls.
         await expect(view.getByTestId("canvas-top")).toHaveClass("sticky");
       },
     },
-    /** Opened on Sessions: the rail and the toggle stay; Add comment goes. */
     SessionsTab: {
       render: () => (
         <DocumentFamilyDetailLayout
@@ -88,7 +72,6 @@ export function documentFamilyDetailStories(
         ).toBeNull();
       },
     },
-    /** Opened on Details: no rail and no comments toggle. */
     DetailsTab: {
       render: () => (
         <DocumentFamilyDetailLayout
@@ -101,7 +84,6 @@ export function documentFamilyDetailStories(
         await expectNoRail(canvasElement);
       },
     },
-    /** Opened on Activity: no rail and no comments toggle. */
     ActivityTab: {
       render: () => (
         <DocumentFamilyDetailLayout
@@ -124,7 +106,6 @@ async function expectTabOpen(canvasElement: HTMLElement, name: string) {
     view.getByRole("tab", { name, selected: true })
   ).toBeInTheDocument();
   await expect(view.getByTestId(`panel-${name.toLowerCase()}`)).toBeVisible();
-  // The canvas and its toolbar are on the Artifact tab only.
   await expect(view.queryByTestId("canvas-top")).toBeNull();
 }
 

@@ -32,7 +32,6 @@ type ProjectArtifactBoardAnalyticsInput = {
   mutationResponse: ProjectArtifactPlacementResponse | undefined;
 };
 
-/** Emit the closed Project board signal catalog through the shell-owned port. */
 export function useProjectArtifactBoardAnalytics(
   input: ProjectArtifactBoardAnalyticsInput
 ): void {

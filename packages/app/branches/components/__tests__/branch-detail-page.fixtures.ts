@@ -1,7 +1,3 @@
-// Pure fixture/data-factory builders for the BranchDetailPage suite, split out
-// of `branch-detail-page.test.tsx` to keep the spec file under the 1,000-line
-// ceiling (AGENTS.md). These have no DOM/RTL dependency — they only shape the
-// domain payloads the specs feed into the component and the fake data sources.
 import type {
   BranchPageDetail,
   BranchPrCommentsResponse,
@@ -17,7 +13,7 @@ import type {
 import { TraceCommentKind } from "@repo/api/src/types/comment";
 import { GitHubPRState } from "@repo/api/src/types/github-status";
 import type { BranchesDataSource } from "../../data-source/branches-data-source";
-import type { BranchDetailPageProps } from "../branch-detail-page";
+import type { BranchShellViewProps } from "../branch-shell-view-props";
 
 function makeCommentsResponse(branchId: string): BranchPrCommentsResponse {
   return {
@@ -96,10 +92,6 @@ function makeDetail(
     openedAt: null,
     commits: [],
     sessions: [makeSession()],
-    // PLN-1148 Phase 2: detail no longer carries the trace — it's fetched lazily.
-    // Keep this empty so the timeline test's "done" assertion can only be
-    // satisfied by the lazy `trace` fetch (TRACE_FIXTURE), not a stale read of
-    // detail.mergedTrace — guarding against a regression back to eager hydration.
     mergedTrace: [],
     leadTime: { firstActivityT: null, lastActivityT: null, idleSpans: [] },
     linkedPrNumbers: [42],
@@ -109,8 +101,8 @@ function makeDetail(
 }
 
 function baseProps(
-  overrides: Partial<BranchDetailPageProps> = {}
-): BranchDetailPageProps {
+  overrides: Partial<BranchShellViewProps> = {}
+): BranchShellViewProps {
   return {
     branchId: "b-1",
     isLoading: false,
@@ -151,11 +143,6 @@ function makeTraceComment(
   };
 }
 
-/**
- * The selected pull request the PR-scoped evidence panels gate on:
- * `BranchPrStatusPanel` returns null without it, and `BranchDeliveredPanel`'s
- * PR row renders nothing, so a spec that needs either to mount supplies one.
- */
 function makeSelectedPullRequest(
   overrides: Partial<BranchSelectedPullRequestDetail> = {}
 ): BranchSelectedPullRequestDetail {
@@ -181,11 +168,6 @@ function makeSelectedPullRequest(
   };
 }
 
-/**
- * A source for a suite that only needs the detail tree to MOUNT. Every method
- * rejects, so a spec that starts depending on served data fails naming the
- * method instead of asserting against a silent empty.
- */
 function inertBranchesDataSource(): BranchesDataSource {
   const refuse = (method: string) => () =>
     Promise.reject(new Error(`inertBranchesDataSource: ${method} is unserved`));
@@ -195,7 +177,6 @@ function inertBranchesDataSource(): BranchesDataSource {
     comments: refuse("comments"),
     detail: refuse("detail"),
     list: refuse("list"),
-    pageData: refuse("pageData"),
     trace: refuse("trace"),
     usage: refuse("usage"),
   };

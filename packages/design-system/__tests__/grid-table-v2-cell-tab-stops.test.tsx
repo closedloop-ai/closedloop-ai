@@ -1,20 +1,3 @@
-/**
- * ISS-8726 — `GridTableV2` as ONE tab stop, and the entry path that has to keep
- * every suppressed control reachable.
- *
- * Suppressing a tab stop is the change that can strand a control, so these
- * cases are written in pairs: whatever the gate takes out of the tab order, a
- * sibling case proves is still reachable through the cell-entry model. The
- * whole-tab-order proof (real `Tab` presses through the rendered grid) lives in
- * `packages/app/agents/components/sessions/__tests__/sessions-list-grid-v2-tab-stops.test.tsx`,
- * where `@testing-library/user-event` is available; this file owns the DOM
- * contract underneath it.
- *
- * The flag-OFF arm is asserted on the same fixture in every case, not as a
- * separate smoke test, so a case that would pass with the gate closed cannot
- * masquerade as proof of the gate.
- */
-
 import { GridTableV2 } from "@closedloop-ai/design-system/components/ui/grid-table-v2";
 import { GRID_SUPPRESSED_TAB_STOP_ATTRIBUTE } from "@closedloop-ai/design-system/lib/grid-cell-tab-stops";
 import { gridCellOf as cellOf } from "@closedloop-ai/design-system/test/grid-roving-tab-stop";
@@ -37,13 +20,6 @@ const ROWS: Row[] = [
 
 const COLUMNS = [{ id: "actions", label: "Actions" }];
 
-/**
- * One control in each of the three cell kinds the grid renders through
- * different code paths — the leading utility cell and the lead cell are inline
- * in `GridTableV2`, a data cell goes through `GridTableV2Cell`. A gate applied
- * to only one of them leaves the others leaking, so the fixture has to be able
- * to tell them apart.
- */
 function renderGrid(suppressCellTabStops: boolean) {
   return render(
     <GridTableV2<Row>
@@ -64,7 +40,6 @@ function renderGrid(suppressCellTabStops: boolean) {
   );
 }
 
-/** The three controls of the first row, in visible order. */
 function firstRowControls(): HTMLElement[] {
   return [
     screen.getByRole("button", { name: "Favorite Alpha" }),
@@ -73,7 +48,6 @@ function firstRowControls(): HTMLElement[] {
   ];
 }
 
-/** Real DOM focus — `fireEvent.focus` dispatches without moving focus. */
 function focusElement(element: HTMLElement): void {
   act(() => element.focus());
 }
@@ -101,9 +75,6 @@ describe("GridTableV2 cell tab-stop suppression", () => {
   it("keeps the roving cell itself in the tab order", () => {
     renderGrid(true);
 
-    // The cell carries the grid's only tab stop. Suppressing it — it matches
-    // the same focusable selector its contents do — would take the whole grid
-    // out of the tab order instead of putting one control back into it.
     const [favorite] = firstRowControls();
     expect(cellOf(favorite).tabIndex).toBe(0);
   });
@@ -140,9 +111,6 @@ describe("GridTableV2 cell tab-stop suppression", () => {
     const cell = cellOf(link);
     focusElement(cell);
 
-    // Entry lands on ONE control; a cell may hold several. Pinning the rest at
-    // -1 while the user is inside would leave them with no keyboard route at
-    // all, so the cell's content is released for as long as it holds focus.
     fireEvent.keyDown(cell, { key: "Enter" });
     expect(link.tabIndex).toBe(0);
 
@@ -176,10 +144,6 @@ describe("GridTableV2 cell tab-stop suppression", () => {
     const cell = cellOf(slider);
     focusElement(cell);
 
-    // A `button` still matches the entry selector's own TAG clause at
-    // `tabindex="-1"`; a custom role matched ONLY by `[tabindex]` would vanish
-    // from it the instant it was suppressed, and Enter would land on nothing —
-    // the WCAG 2.1.1 dead end this gate must not create.
     fireEvent.keyDown(cell, { key: "Enter" });
 
     expect(slider).toHaveFocus();
@@ -214,10 +178,6 @@ describe("GridTableV2 cell tab-stop suppression", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Reveal" }));
 
-    // An inline editor swapping its trigger for a field, a create row appending
-    // a row, a page replacing another: without the observer the first paint is
-    // one tab stop and every later one leaks again. Awaited because a
-    // `MutationObserver` delivers its records in a microtask, not synchronously.
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Late Alpha" }).tabIndex).toBe(
         -1
@@ -252,15 +212,10 @@ describe("GridTableV2 cell tab-stop suppression", () => {
       );
     }
     render(<EnablingControlGrid />);
-    // Disabled at first paint, so the entry selector deliberately did not match
-    // it and nothing was suppressed.
     expect(screen.getByRole("button", { name: "Star Alpha" }).tabIndex).toBe(0);
 
     fireEvent.click(screen.getByRole("button", { name: "Enable" }));
 
-    // React clears `disabled` on the SAME node, so no child is inserted and a
-    // childList-only observer never sees the moment this control started being
-    // a tab stop — the grid would quietly have two.
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Star Alpha" }).tabIndex).toBe(
         -1
@@ -296,9 +251,6 @@ describe("GridTableV2 cell tab-stop suppression", () => {
     }
     const { rerender } = render(<RetabbingGrid suppress />);
 
-    // The caller re-renders a NEW tabindex over the suppression. Restoring the
-    // value recorded on the first pass would hand back the state before that
-    // render and silently discard it.
     fireEvent.click(screen.getByRole("button", { name: "Retab" }));
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Star Alpha" }).tabIndex).toBe(

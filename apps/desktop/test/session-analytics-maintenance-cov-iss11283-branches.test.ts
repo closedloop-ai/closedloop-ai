@@ -1,20 +1,3 @@
-/**
- * @file ISS-11283 branch coverage for
- * database/session-analytics-maintenance.ts paths the existing suites never
- * exercise: the `error instanceof Error ? error.message : String(error)`
- * ternary in each of the seven boot-maintenance passes' per-chunk catch
- * block (every existing test drives the happy path, where the write never
- * throws), plus `recomputeLegacyMessageAgentTurnBuckets`'s "derives nothing"
- * filter arm.
- *
- * Each write is made to fail via a REAL SQLite fault: dropping a table the
- * WRITE path touches but that function's own SELECT does not, so the
- * candidate-selection query still succeeds and the chunk loop's write throws
- * a genuine "no such table" error — never a faked rejection. SQLite/Prisma
- * errors are always real `Error` instances, so the ternary's non-Error arm
- * (`String(error)`) has no reachable real-behavior trigger here; that arm is
- * out of scope for all seven passes.
- */
 import { describe, expect, it } from "vitest";
 import {
   backfillSessionAnalytics,
@@ -70,9 +53,6 @@ async function insertHumanTurnBucket(
   );
 }
 
-/** The text after `prefix` on every log line that starts with it. The catch
- *  logs `error.message`; the `String(error)` mutant would prepend the class
- *  name ("PrismaClientKnownRequestError: "), which ERROR_CLASS_PREFIX detects. */
 function loggedDetails(logs: string[], prefix: string): string[] {
   return logs
     .filter((message) => message.startsWith(prefix))
@@ -89,9 +69,6 @@ describe("backfillSessionTurnBuckets: catch ternary over a real write failure", 
     const { db: store, prisma, close } = await openTestPrisma();
     try {
       await insertSession(store, "s1", "{}");
-      // token_events is read inside rebuildSessionTurnBuckets (the write), not
-      // in this function's own candidate SELECT (sessions + session_turn_bucket
-      // only), so dropping it fails only the write.
       await store.query("DROP TABLE token_events");
       const { log, logs } = collectLogs();
 
@@ -140,8 +117,6 @@ describe("backfillSessionAnalytics: catch ternary over a real write failure", ()
   it("logs error.message when the rollup write's agent_component_session_usage step hits a dropped table", async () => {
     const { db: store, prisma, close } = await openTestPrisma();
     try {
-      // No session_analytics row for s3, so the anti-join SELECT (which never
-      // touches agent_component_session_usage) selects it.
       await insertSession(store, "s3", "{}");
       await store.query("DROP TABLE agent_component_session_usage");
       const { log, logs } = collectLogs();
@@ -195,9 +170,6 @@ describe("recomputeImportedAgentTurnAnalytics: catch ternary over a real write f
   it("logs error.message when the rollup write's agent_component_session_usage step hits a dropped table", async () => {
     const { db: store, prisma, close } = await openTestPrisma();
     try {
-      // Stale: the transcript-derived assistantMessages count (5) disagrees
-      // with the stored agent_turns (0), so the SELECT (sessions +
-      // session_analytics only) selects it.
       await insertSession(store, "s5", '{"assistantMessages":5}');
       await insertSessionAnalytics(store, "s5", { agentTurns: 0 });
       await store.query("DROP TABLE agent_component_session_usage");
@@ -225,9 +197,6 @@ describe("recomputeLegacySessionAnalyticsCost: catch ternary over a real write f
   it("logs error.message when the rollup write's agent_component_session_usage step hits a dropped table", async () => {
     const { db: store, prisma, close } = await openTestPrisma();
     try {
-      // Stale: est_cost is stored (0, NOT NULL) but the derived cost is NULL —
-      // no token_usage rows at all makes the "fully priced" CASE fall through
-      // to its ELSE NULL branch (zero priced rows, zero web-search cost).
       await insertSession(store, "s6", "{}");
       await insertSessionAnalytics(store, "s6", { estCost: 0 });
       await store.query("DROP TABLE agent_component_session_usage");
@@ -255,18 +224,11 @@ describe("recomputeLegacyMessageAgentTurnBuckets: derives-nothing filter and cat
   it("skips a candidate whose messages derive zero turn buckets (does not count it as done)", async () => {
     const { db: store, prisma, close } = await openTestPrisma();
     try {
-      // Qualifies for the candidate SELECT (non-empty $.messages array, no
-      // token_events row) but derives NOTHING: a message entry with none of
-      // the fields collectHumanTurnUnits/collectLegacyAgentMessageUnits read
-      // (no role, no timestamp).
       await insertSession(store, "s7", '{"messages":[{}]}');
       const { log, logs } = collectLogs();
 
       await recomputeLegacyMessageAgentTurnBuckets(prisma, log);
 
-      // Silent: nothing qualified after the in-memory derives-nothing filter
-      // dropped the only candidate (see the function's own "Silent when
-      // nothing qualified" comment).
       expect(logs).toEqual([]);
       const rows = await store.query(
         "SELECT session_id FROM session_turn_bucket WHERE session_id = $1",
@@ -281,12 +243,6 @@ describe("recomputeLegacyMessageAgentTurnBuckets: derives-nothing filter and cat
   it("does not touch an existing stored bucket when the current derivation is empty (never treats empty as delete)", async () => {
     const { db: store, prisma, close } = await openTestPrisma();
     try {
-      // Qualifies for the candidate SELECT (non-empty $.messages, no
-      // token_events), but derives nothing NOW. It already has a stored
-      // human bucket from an earlier import — the empty-derivation filter
-      // must skip it so that row survives, rather than falling through to
-      // the fingerprint comparison (empty vs non-empty always differs) and
-      // wiping it.
       await insertSession(store, "s9", '{"messages":[{}]}');
       await insertHumanTurnBucket(store, "s9");
       const { log, logs } = collectLogs();
@@ -307,10 +263,6 @@ describe("recomputeLegacyMessageAgentTurnBuckets: derives-nothing filter and cat
   it("logs error.message when the write's rebuild step hits a dropped table", async () => {
     const { db: store, prisma, close } = await openTestPrisma();
     try {
-      // Qualifies AND derives a real human turn bucket, so the chunk reaches
-      // the write. session_turn_bucket is read (storedRows) and written
-      // (rebuildSessionTurnBuckets) inside the try block, but is not touched
-      // by the initial candidate SELECT (sessions + token_events only).
       await insertSession(
         store,
         "s8",

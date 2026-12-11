@@ -1,5 +1,7 @@
 "use client";
 
+import "./mentions.css";
+
 import { cn } from "@repo/design-system/lib/utils";
 import {
   LiveblocksGroupMentionNode,
@@ -15,12 +17,6 @@ import { useContext } from "react";
 import { ANONYMOUS_USER_NAME } from "../shared/presence-utils";
 import { DocSyncConfigContext } from "./doc-sync-config";
 
-/**
- * The shared mention nodes with node views that render what
- * `@liveblocks/react-tiptap`'s do: `@` plus the user's name (`Anonymous` when
- * unknown), or `@` plus the group id, which has no resolver here as on
- * Liveblocks. Users resolve through the org user list.
- */
 export const DocSyncMentionNode = LiveblocksMentionNode.extend({
   addNodeView() {
     return ReactNodeViewRenderer(DocSyncMentionView, {

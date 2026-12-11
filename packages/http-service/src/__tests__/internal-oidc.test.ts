@@ -221,5 +221,4 @@ const INTERNAL_OIDC_JWKS_UNAVAILABLE_EVENT =
   "test.internal_oidc_jwks_unavailable";
 const HS256_SECRET = "an-hmac-key-of-at-least-thirty-two-bytes";
 const JWKS_FETCHED_AT = Date.UTC(2026, 9, 5, 12);
-/** jose's `cooldownDuration` default, after which an unknown `kid` refetches. */
 const JOSE_UNKNOWN_KID_COOLDOWN_MS = 30_000;

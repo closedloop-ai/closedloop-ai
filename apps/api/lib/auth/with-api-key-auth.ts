@@ -7,7 +7,6 @@ import { log } from "@repo/observability/log";
 import { waitUntil } from "@vercel/functions";
 import { type NextRequest, NextResponse } from "next/server";
 import { apiKeysService } from "@/app/api-keys/service";
-import { organizationsService } from "@/app/organizations/service";
 import { usersService } from "@/app/users/service";
 import { readResponseErrorCode } from "../observability/request-error-code";
 import { readRouteParams } from "../observability/request-route-path";
@@ -39,30 +38,11 @@ type ApiKeyAuthOptions = {
 
 type ResolveApiKeyResult =
   | {
-      context: VerifiedApiKeyContextWithMetadata & {
-        clerkUserId?: string | null;
-      };
+      context: VerifiedApiKeyContextWithMetadata;
       response: null;
     }
   | { context: null; response: NextResponse };
 
-/**
- * Higher-order function that wraps route handlers with API key authentication.
- *
- * Mirrors withAuth() signature but authenticates via Bearer token instead of Clerk session.
- *
- * Ensures:
- * - Authorization header is present with a Bearer token starting with `sk_live_`
- * - The API key is valid (not revoked, not expired)
- * - The associated user exists in the database and is active
- *
- * API-key sessions do not have an orgRole, so orgRole is always undefined.
- *
- * @example
- * export const GET = withApiKeyAuth<ResponseType, '/path'>(async ({ user }, request) => {
- *   return NextResponse.json(success(data));
- * });
- */
 export function withApiKeyAuth<TResponse, TRoute extends string = string>(
   handler: AuthenticatedHandler<TResponse, TRoute>,
   options?: ApiKeyAuthOptions
@@ -74,10 +54,6 @@ export function withApiKeyAuth<TResponse, TRoute extends string = string>(
     request: NextRequest,
     routeContext: RouteContext<TRoute>
   ): Promise<AuthenticatedJsonResponse<TResponse>> =>
-    // ISS-7217/ISS-7221: the attribution scope wraps the WHOLE request — the
-    // handler, this wrapper's own catch, and the `finally` that emits the span
-    // — so a failure the wrapper itself produces is still inside the scope the
-    // emitter reads.
     runWithRequestSpanAttribution(() =>
       handleApiKeyAuthenticatedRequest(handler, options, request, routeContext)
     );
@@ -99,11 +75,6 @@ function unauthorizedResult(): ResolveApiKeyResult {
   return { context: null, response: unauthorizedResponse() };
 }
 
-/**
- * The wrapper body, extracted so the attribution scope adds no nesting level
- * to it — inlined, the extra closure pushed this function past the cognitive
- * complexity ceiling.
- */
 async function handleApiKeyAuthenticatedRequest<
   TResponse,
   TRoute extends string,
@@ -116,10 +87,6 @@ async function handleApiKeyAuthenticatedRequest<
   const startMs = globalThis.performance.now();
   let response: AuthenticatedJsonResponse<TResponse> | undefined;
   try {
-    // ISS-8749 / ISS-11431: the caller's own account of which Desktop install
-    // and build this is, recorded before any auth decision so a 401 burst
-    // names the installs it rejected. Attested, never trusted: it reaches the
-    // span and nothing else.
     recordRequestClientAttribution(request.headers);
     const token = getBearerToken(request);
 
@@ -140,13 +107,13 @@ async function handleApiKeyAuthenticatedRequest<
       keyContext.organizationId
     );
 
-    if (!user?.active) {
+    if (!user) {
       response = unauthorizedResponse();
       return response;
     }
 
     const popFailure = await getDesktopManagedPopRequestFailure({
-      keyContext: { ...keyContext, clerkUserId: user.clerkId },
+      keyContext,
       request,
     });
     if (popFailure) {
@@ -157,25 +124,6 @@ async function handleApiKeyAuthenticatedRequest<
     }
     waitUntil(apiKeysService.touchLastUsedAt(keyContext.apiKeyId));
 
-    const organization = await organizationsService.findById(
-      keyContext.organizationId
-    );
-
-    if (!organization) {
-      response = unauthorizedResponse();
-      return response;
-    }
-
-    // Recorded only now, once the key verified AND the org still exists. Every
-    // earlier exit — an absent or unrecognized key, an inactive user, a failed
-    // proof-of-possession, a vanished org — is a request that never established
-    // who was calling, so it has no tenant or actor to name.
-    //
-    // The scope check BELOW is deliberately on the other side of this line
-    // (ISS-8748). Its 403 is an authorization verdict on a caller whose
-    // identity is already established, not a failure to authenticate, so the
-    // span names the org and user it denied. "Which key is hitting endpoints it
-    // lacks scopes for" is only answerable if it does.
     recordRequestAuthenticatedIdentity({
       organizationId: user.organizationId,
       userId: user.id,
@@ -184,7 +132,7 @@ async function handleApiKeyAuthenticatedRequest<
     const authContext: AuthContext = {
       user,
       clerkUserId: user.clerkId,
-      clerkOrgId: organization.clerkId,
+      clerkOrgId: keyContext.organizationClerkId,
       orgRole: undefined,
       authMethod: "api_key",
       apiKeyId: keyContext.apiKeyId,

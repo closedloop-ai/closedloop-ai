@@ -43,12 +43,6 @@ vi.mock("socket.io-client", async () => {
   return { io };
 });
 
-// ISS-10696: the wire codec and the refusal arms of the bridge, pinned from
-// BOTH ends — a client socket and a host socket in the same registry, with the
-// test carrying each frame across by hand. `desktop-browser-bridge.test.ts`
-// owns the lifecycle and size-refusal contracts; this file owns what crosses
-// the wire and what each side does with a frame it cannot use.
-
 beforeEach(() => {
   resetBridgeDocument(LAUNCH_TOKEN);
 });
@@ -210,8 +204,6 @@ describe("host pushes to a client callback", () => {
     relayRequest(clientSocket, hostSocket);
     await flushHostRequest();
     expect(push).toBeTypeOf("function");
-    // Carry the host's answer back, or the registration's 30s timer stays
-    // armed after this file's worker has moved on.
     relayResponse(hostSocket, clientSocket);
 
     push?.("change", undefined, 3n);
@@ -230,7 +222,6 @@ describe("host pushes to a client callback", () => {
     expect(listener).toHaveBeenCalledWith("change", undefined, 3n);
 
     close();
-    // The remote unsubscribe is issued once the registration's `.then` runs.
     await flushHostRequest();
     relayRequest(clientSocket, hostSocket);
     await flushHostRequest();
@@ -320,7 +311,6 @@ describe("host pushes to a client callback", () => {
     });
 
     expect(listener).not.toHaveBeenCalled();
-    // Settle the registration so its 30s timer does not outlive the case.
     answerLastRequest(socket, { result: undefined });
     close();
   });
@@ -421,7 +411,6 @@ describe("remote functions held by the host", () => {
     });
     expect(unsubscribe).toHaveBeenCalledTimes(1);
 
-    // Consumed on use: the same id is refused a second time.
     hostSocket.deliver(
       desktopBrowserBridgeEvent.request,
       invokeRemoteFrame(remoteFunctionId, "request-again")
@@ -488,18 +477,11 @@ describe("client handling of a host result", () => {
       remoteFunctionId: "remote-1",
       requestId: expect.any(String),
     });
-    // Settle the invoke-remote, or its real 30s timer rejects a promise the
-    // subscription closure dropped, after this file's worker has moved on.
     answerLastRequest(socket, { result: undefined });
   });
 
-  // pins current behavior (ISS-10699); looks odd because the throw escapes the socket
-  // handler and the read that was answered is left pending forever — its
-  // timer was already cleared and its entry removed before the decode ran.
   it("throws out of the response handler on a remote-function marker with a bad id", async () => {
     const { read, socket } = await connectReadClient();
-    // The RAW promise is raced below: a `.catch` derivative would resolve as
-    // pending even after a rejection, and this test exists to show there is none.
     const settling = read();
     settling.catch(() => undefined);
 
@@ -653,16 +635,10 @@ describe("launch token", () => {
   });
 });
 
-/**
- * Put the launch token back on the URL. Each role takes it off on connect and
- * keeps it under its own key, so a client opened after a host in the same
- * document has to be handed the token again — as the launcher does.
- */
 function reissueLaunchToken(): void {
   issueLaunchToken(LAUNCH_TOKEN);
 }
 
-/** Carry the client's last request frame to the host as the broker would. */
 function relayRequest(
   clientSocket: FakeBridgeSocket,
   hostSocket: FakeBridgeSocket
@@ -673,7 +649,6 @@ function relayRequest(
   });
 }
 
-/** Carry the host's last response frame back to the client as the broker would. */
 function relayResponse(
   hostSocket: FakeBridgeSocket,
   clientSocket: FakeBridgeSocket

@@ -12,8 +12,6 @@ import {
 
 describe("ArtifactStatusVocabulary", () => {
   it("declares exactly the five vocabularies ISS-9432 shipped a table for", () => {
-    // Wire strings, asserted literally: a vocabulary reaches an activity
-    // receipt and a persisted capability, so a rename is a contract break.
     expect(Object.values(ArtifactStatusVocabulary)).toEqual([
       "document",
       "issue",
@@ -26,10 +24,6 @@ describe("ArtifactStatusVocabulary", () => {
 
 describe("ArtifactStatusEditSurface", () => {
   it("declares exactly the five production write paths", () => {
-    // `row_action` joined the four document surfaces in this change: project
-    // status is written by the archive/unarchive menu item through
-    // `PUT /projects/[id]`, and with no surface naming it a project commit had
-    // to borrow one whose docstring binds it to a document route.
     expect(Object.values(ArtifactStatusEditSurface)).toEqual([
       "detail",
       "inline_cell",
@@ -79,9 +73,6 @@ describe("ARTIFACT_STATUS_EDITABILITY", () => {
       ArtifactStatusReadOnlyReason.ProviderDerived,
       ArtifactStatusReadOnlyReason.MachineWritten,
     ]);
-    // The per-row reasons must never become a vocabulary-wide fact: one actor's
-    // refusal, or one corrupt row, is not a property of every artifact of that
-    // kind.
     expect(reasons).not.toContain(ArtifactStatusReadOnlyReason.NotPermitted);
     expect(reasons).not.toContain(
       ArtifactStatusReadOnlyReason.UnrecognizedStatus
@@ -121,10 +112,6 @@ describe("ArtifactStatusCapability", () => {
 
 describe("compile-time guards", () => {
   it("refuses a per-row reason on the vocabulary-wide table", () => {
-    // The prose says only the two STRUCTURAL reasons may appear here; this is
-    // what makes it true rather than conventional. Widening
-    // `ArtifactStatusEditability` back to the full reason union makes this
-    // assignment legal and fails `tsc` as an unused directive.
     const widened: ArtifactStatusEditability = {
       editable: false,
       // @ts-expect-error — `not_permitted` is a per-row fact, never a whole kind.
@@ -144,9 +131,6 @@ describe("compile-time guards", () => {
       commitGroupId: "01a08d2f-1a65-727e-903d-e99434e66aac",
     };
 
-    // The directive sits on the DECLARATION because `commitGroupId?: never`
-    // makes the whole literal unassignable rather than failing that one
-    // property, so a property-level directive reads as unused.
     // @ts-expect-error — a single-row write has no group to belong to.
     const single: ArtifactStatusCommit = {
       artifactId: "01a08d2f-1a65-727e-903d-e99434e66aab",

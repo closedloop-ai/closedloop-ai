@@ -10,8 +10,8 @@
  * is paginated across chunks and nothing is dropped — so it is not available on
  * the branch in question, which is reached only once chunking has been TRIED and
  * produced nothing: with the capability absent, because a multi-part tiling would
- * corrupt the receiver; with it present (ISS-9865), because a tiling large enough
- * to exhaust `MAX_SESSION_SYNC_CHUNKS` has no valid split. Refuse-and-retry is worse
+ * corrupt the receiver; with it present (ISS-9865), because a tiling holding a
+ * row no part can carry has no valid split. Refuse-and-retry is worse
  * than the defect: dead-lettering the whole session withholds its events,
  * agents, metadata and token events too, trading a partial degradation for total
  * non-delivery. So the strip stays — but it stops being permanent. A confirmed
@@ -43,40 +43,14 @@
 import type { DesktopPrisma } from "./prisma-client.js";
 import { chunkWatermark } from "./session-sync-watermark.js";
 
-/**
- * Sessions re-queued per chunk, and therefore the width of the tied-top
- * `updated_at` group this pass leaves for the sync cursor to carry as
- * `id NOT IN (…)` placeholders on each incremental tick. The same 25 as its
- * `component-usage-resync-heal.ts` sibling, and a separate constant for the same
- * reason: the two drain different populations.
- */
 const ACTIVITY_TILING_REPAIR_CHUNK = 25;
 
-/**
- * Consecutive chunk failures tolerated before the pass gives up, mirroring the
- * boot-heal siblings. One failing chunk must not head-of-line block the healthy
- * tail behind it, and a store-wide failure must not turn that tolerance into a
- * corpus-length walk of failing writes.
- */
 const MAX_CONSECUTIVE_FAILED_CHUNKS = 3;
 
 export type ActivityTilingRepairResult = {
-  /** Sessions whose `updated_at` this pass actually bumped. */
   requeued: number;
 };
 
-/**
- * Record that these sessions shipped WITHOUT their activity tiling and the
- * server confirmed the delivery, so the cloud is now holding a session whose
- * tiling this device still owes it.
- *
- * `ON CONFLICT DO NOTHING` rather than an upsert, and that is the self-limiting
- * half of the design: it preserves an existing row's `requeued_at`, so a session
- * that strips AGAIN on the re-delivery this pass asked for cannot reset itself
- * to unasked and drive an endless bump loop. A debt re-arms only through
- * {@link settleActivityTilingDebt}, which deletes the row when a delivery is
- * confirmed with the tiling intact.
- */
 export async function recordActivityTilingDebt(
   prisma: DesktopPrisma,
   sessionIds: readonly string[],
@@ -102,29 +76,6 @@ export async function recordActivityTilingDebt(
   );
 }
 
-/**
- * Settle the debt for sessions the server confirmed WITH their tiling intact.
- *
- * Deleting on the complement of the strip — rather than on "the payload carried
- * segment rows" — is what keeps the ledger honest in both directions: a session
- * that has no tiling at all owes nothing, and a session whose tiling this
- * delivery actually carried owes nothing either. Both are the same fact, "this
- * delivery was not degraded", and it is the fact the wire flag already states.
- *
- * SCOPE, stated rather than assumed: this settles on the DELIVERY, so it means
- * "this device shipped the tiling and the server confirmed the row". It is not a
- * claim that the receiver STORED it — `persistSessionActivitySegments` has three
- * paths that carry rows and write none — and that half is the cloud's
- * `activity_segment_rows_stripped` column, which is derived from real
- * persistence. Do not read this ledger as cloud state.
- *
- * The emptiness probe is not an optimisation detail: the steady state on a
- * healthy device is a server that merges multi-part tilings, so nothing ever
- * strips and this table is empty forever — and without the probe every single
- * ack would take the write queue for a delete that can match nothing. The probe
- * runs on the READER pool, and a `false` from it means only "no row is recorded
- * owed", never "no tiling was ever lost".
- */
 export async function settleActivityTilingDebt(
   prisma: DesktopPrisma,
   sessionIds: readonly string[]
@@ -141,7 +92,6 @@ export async function settleActivityTilingDebt(
   );
 }
 
-/** Does this store hold ANY recorded tiling debt? A btree-root probe. */
 function hasRecordedDebt(prisma: DesktopPrisma): Promise<boolean> {
   return prisma
     .read((reader) =>
@@ -164,7 +114,7 @@ function hasRecordedDebt(prisma: DesktopPrisma): Promise<boolean> {
  * carries the rows for every session the missing capability was what stopped.
  *
  * ISS-9865: that capability is no longer the ONLY thing that can force a strip —
- * a tiling too large for the chunk budget strips under the capability too. Such a
+ * a tiling holding a row no part can carry strips under the capability too. Such a
  * session is re-queued once and strips again, and then stays quiet: the debt row
  * keeps the `requeued_at` this pass stamped (see {@link recordActivityTilingDebt}),
  * so the discovery predicate never matches it again until a delivery carries the
@@ -180,11 +130,6 @@ export async function requeueOwedActivityTilings(
   log: (message: string) => void,
   chunkSize: number = ACTIVITY_TILING_REPAIR_CHUNK
 ): Promise<ActivityTilingRepairResult> {
-  // Captured BEFORE the first read so the boundary covers every statement this
-  // pass issues. A live writer that advances a session past it must win: the
-  // sync cursor may already have moved beyond that newer stamp, and overwriting
-  // it with this pass's older one would leave the row behind the cursor and
-  // never synced — the ISS-5259 boundary the boot heals share.
   const passStart = new Date().toISOString();
   const safeChunkSize = Math.max(1, Math.floor(chunkSize));
   const result: ActivityTilingRepairResult = { requeued: 0 };
@@ -207,9 +152,7 @@ export async function requeueOwedActivityTilings(
     }
     const written = await requeueChunk(prisma, {
       sessionIds: owedIds,
-      // FEA-3485: each chunk gets its OWN strictly-increasing watermark, so a
-      // multi-chunk repair cannot collapse into one tied-top `updated_at` group
-      // that the sync cursor then carries as uncapped id placeholders.
+
       chunkNow: chunkWatermark(passStart, chunkIndex),
       passStart,
     }).catch((error) => {
@@ -223,10 +166,6 @@ export async function requeueOwedActivityTilings(
     consecutiveFailures = 0;
     chunkIndex += 1;
     result.requeued += written;
-    // No keyset: the write stamps `requeued_at` on exactly the rows it asked
-    // for, so a drained chunk stops matching the discovery predicate. A chunk
-    // whose rows the UPDATE skipped is marked asked all the same (see
-    // `requeueChunk`), which is what keeps this loop finite.
   }
   if (result.requeued > 0) {
     log(
@@ -236,14 +175,6 @@ export async function requeueOwedActivityTilings(
   return result;
 }
 
-/**
- * One chunk of sessions that owe a tiling and have not been asked for it yet.
- *
- * Runs on the READER pool rather than `prisma.client`: that connection is the
- * single writer every live ingest and both sync lanes depend on, and a
- * maintenance probe has no business queueing ahead of them. The reader snapshot
- * may lag, which is harmless — the write re-asserts the pass-start bound.
- */
 function selectUnaskedDebtChunk(
   prisma: DesktopPrisma,
   input: { chunkSize: number; passStart: string }
@@ -265,23 +196,6 @@ function selectUnaskedDebtChunk(
     .then((rows) => rows.map((row) => row.id));
 }
 
-/**
- * Bump one chunk's sessions and mark the whole chunk asked, in ONE transaction.
- *
- * The pass-start bound is RE-ASSERTED on the bump rather than trusted from the
- * read, so a row a live writer advanced mid-pass keeps its newer stamp.
- *
- * `requeued_at` is stamped on EVERY candidate in the chunk, not only on the ids
- * the bump moved — deliberately, and it is the opposite of the ISS-6998 sibling,
- * which derives its marker from `RETURNING` so a skipped row is re-examined
- * later. The two differ because the skip means opposite things: there, a skipped
- * row was never asked and still needs to be; here, a row is skipped precisely
- * because a live writer ALREADY advanced its `updated_at` past this pass, which
- * is the very re-selection this pass exists to cause. Marking it asked records
- * what is true; deriving from `RETURNING` would leave it unasked forever and
- * re-select it on every pass, since the condition that skipped it does not
- * clear.
- */
 async function requeueChunk(
   prisma: DesktopPrisma,
   input: { sessionIds: string[]; chunkNow: string; passStart: string }

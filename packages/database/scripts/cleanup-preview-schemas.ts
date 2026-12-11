@@ -1,26 +1,3 @@
-/**
- * Cleanup stale preview schemas based on the central preview_schemas registry.
- *
- * - Connects to the stage RDS database using IAM auth (AWS OIDC) or PGPASSWORD.
- * - Reads `public.preview_schemas` to classify each preview_ schema. The
- *   registry is centralized in `public` because `upsertSchemaRegistry()` in
- *   `preview-schema.ts` writes via raw `pg.Client`, which does not honor the
- *   `?schema=` URL parameter, so the connection's search_path stays at public.
- *   (Each preview schema has an empty shadow `preview_schemas` table created
- *   by `cloneDataFromPublic()`; that shadow holds no rows and is not read.)
- * - Drops stale (TTL-expired) and orphaned schemas unless --dry-run is set.
- * - Emits a structured summary line with per-category counters.
- * - Exits non-zero if any per-schema DROP fails.
- *
- * NOTE: AWS RDS Signer tokens are valid for 15 minutes. At current scale the
- * reaper completes well within that window, but do not add unbounded work
- * (e.g., per-schema branch API calls) without revisiting token refresh.
- *
- * Retained as a stage-only operator fallback for direct DB access. The scheduled
- * cleanup and PR-close webhook run through apps/api's preview schema cleanup
- * service, which owns the branch-aware GitHub remote pass.
- */
-
 import { Signer } from "@aws-sdk/rds-signer";
 import { normalizePreviewSchemaName } from "../schema-utils";
 import {
@@ -36,10 +13,6 @@ import {
 } from "./cleanup-preview-schemas-lib";
 import { createSslClient, quoteIdentifier } from "./db-utils";
 
-// ---------------------------------------------------------------------------
-// Env var reads
-// ---------------------------------------------------------------------------
-
 const {
   AWS_REGION,
   PGHOST,
@@ -53,10 +26,6 @@ const {
   AWS_SECRET_ACCESS_KEY,
   AWS_SESSION_TOKEN,
 } = process.env;
-
-// ---------------------------------------------------------------------------
-// CLI parsing
-// ---------------------------------------------------------------------------
 
 let cliArgs: ReturnType<typeof parseCliArgs>;
 try {
@@ -73,10 +42,6 @@ if (mode === "pr-close" && !branch) {
   process.exit(1);
 }
 
-// ---------------------------------------------------------------------------
-// Validate required env vars
-// ---------------------------------------------------------------------------
-
 if (!(PGHOST && PGUSER && PGDATABASE)) {
   console.error("Missing required env vars: PGHOST, PGUSER, PGDATABASE");
   process.exit(1);
@@ -88,19 +53,11 @@ if (!Number.isFinite(ttlDays) || ttlDays <= 0) {
   process.exit(1);
 }
 
-// ---------------------------------------------------------------------------
-// Host validation (AC-006.3)
-// ---------------------------------------------------------------------------
-
 const hostError = validateHost({ pgHost: PGHOST, stagePgHost: STAGE_PGHOST });
 if (hostError !== null) {
   console.error(`Host validation failed: ${hostError}`);
   process.exit(1);
 }
-
-// ---------------------------------------------------------------------------
-// Build database URL (IAM auth or PGPASSWORD)
-// ---------------------------------------------------------------------------
 
 async function buildDatabaseUrl(): Promise<string> {
   if (PGPASSWORD) {
@@ -129,24 +86,11 @@ async function buildDatabaseUrl(): Promise<string> {
   return `postgresql://${PGUSER}:${encodeURIComponent(token)}@${PGHOST}:${PGPORT}/${PGDATABASE}?sslmode=require`;
 }
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
 type SchemaDecision = {
   schemaName: string;
   category: "active" | "stale" | "orphaned";
 };
 
-/**
- * Reads the central public.preview_schemas registry for a given schema.
- * Returns { registryRow, registryTableMissing } for use with categorizeSchema().
- *
- * The registry is keyed by schema_name (PRIMARY KEY), so this returns at most
- * one row. "No row" is treated as orphaned (the schema exists in pg_namespace
- * but was never registered, e.g. created out-of-band or by an older migrate.ts
- * that predates upsertSchemaRegistry).
- */
 async function readRegistryRow(
   client: ReturnType<typeof createSslClient>,
   schemaName: string
@@ -165,7 +109,6 @@ async function readRegistryRow(
     );
 
     if (rows.length === 0) {
-      // No row for this schema in the central registry — treated as orphaned.
       return { registryRow: null, registryTableMissing: false };
     }
 
@@ -174,27 +117,13 @@ async function readRegistryRow(
       registryTableMissing: false,
     };
   } catch (err) {
-    // SQLSTATE 42P01 = undefined_table; only this signals a truly missing
-    // registry table (e.g. fresh database before any preview deploy ran). Mark
-    // all preview schemas as orphaned in that edge case.
     if ((err as { code?: string }).code === "42P01") {
       return { registryRow: null, registryTableMissing: true };
     }
-    // Any other error (permission denied, timeout, connection blip, etc.) is
-    // transient/unknown. Rethrow so the caller can skip the schema rather than
-    // misclassify it as orphaned and drop it.
     throw err;
   }
 }
 
-// ---------------------------------------------------------------------------
-// Main reap loop — helpers
-// ---------------------------------------------------------------------------
-
-// Branch mode is operator-driven (surgical drop via --branch). It does NOT
-// consult the registry, TTL, or remote branch list — the operator is
-// asserting the target schema should be dropped. The preview_ prefix check in
-// deriveBranchSchemaName is the only safety guard.
 async function runBranchMode(
   client: ReturnType<typeof createSslClient>,
   counters: ReturnType<typeof makeCounters>,
@@ -266,10 +195,6 @@ async function categorizeAllSchemas(
         schemaName
       ));
     } catch (err) {
-      // Transient/unknown registry-read error — skip without dropping.
-      // Tracked under registryReadErrored (not orphan.errored) so operators
-      // can distinguish classification failures from DROP failures.
-      // computeExitCode still forces non-zero exit so monitoring catches it.
       console.warn(
         `Warning: skipping ${schemaName}: could not read registry: ${(err as Error).message}`
       );
@@ -291,10 +216,6 @@ async function categorizeAllSchemas(
   return decisions;
 }
 
-// ---------------------------------------------------------------------------
-// Main reap loop
-// ---------------------------------------------------------------------------
-
 async function main(): Promise<void> {
   const databaseUrl = await buildDatabaseUrl();
   const client = createSslClient(databaseUrl);
@@ -304,11 +225,7 @@ async function main(): Promise<void> {
   const now = new Date();
 
   try {
-    // --branch mode or pr-close mode: derive the schema for that branch, drop
-    // it, and skip the daily enumeration. pr-close mode was validated above to
-    // require --branch.
     if (branch === null) {
-      // Standard reap loop: enumerate all preview_ schemas.
       const { rows: schemaRows } = await client.query<{ schema_name: string }>(
         `SELECT schema_name
          FROM information_schema.schemata
@@ -345,7 +262,6 @@ async function main(): Promise<void> {
         );
 
         if (dryRun) {
-          // Report would-drop counts and a sample of names — execute zero DROPs.
           const staleSample = staleSchemas.slice(0, 5).join(", ") || "(none)";
           const orphanSample =
             orphanedSchemas.slice(0, 5).join(", ") || "(none)";

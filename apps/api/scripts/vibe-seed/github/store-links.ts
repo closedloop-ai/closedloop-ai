@@ -10,27 +10,16 @@ import {
   shiftCorpusIso,
 } from "../core/corpus-shift";
 
-/**
- * ISS-12017: every branch, pull request, and commit link the golden sessions
- * carry in the Desktop store (`session_artifact_links` joined to `artifacts`),
- * with corpus time already shifted. Most golden branch artifacts were stored
- * without a remote, so a link's repository falls back to the pull request that
- * names the same branch, then to the session's working directory.
- */
-
-/** A repository the vibe org holds authority for, and how a working directory names it. */
 export type SeededRepository = {
   readonly fullName: string;
   readonly cwdPattern: RegExp;
 };
 
 export type StoreLink = {
-  /** The store's link row id, the lifecycle events' evidence id. */
   readonly linkId: string;
   readonly sessionId: string;
   readonly relation: ArtifactRefRelation | null;
   readonly method: string;
-  /** Shifted ISO instant. */
   readonly observedAt: string | undefined;
   readonly kind: LinkKind;
   readonly repositoryFullName: string;
@@ -38,7 +27,6 @@ export type StoreLink = {
   readonly prNumber: number | null;
   readonly sha: string | null;
   readonly title: string | null;
-  /** Shifted ISO instant. */
   readonly committedAt: string | undefined;
   readonly cwd: string | null;
 };
@@ -96,7 +84,6 @@ const relationSchema = z
 
 type LinkKind = LinkRow["kind"];
 
-/** Links whose repository resolves, in session then observation order. */
 export function readStoreLinks(
   storePath: string,
   repositories: readonly SeededRepository[],
@@ -141,7 +128,6 @@ export function readStoreLinks(
   });
 }
 
-/** Every branch a stored pull request names, mapped to that pull request's repository. */
 function pullRequestRepositoryByBranch(
   rows: readonly LinkRow[]
 ): ReadonlyMap<string, string> {

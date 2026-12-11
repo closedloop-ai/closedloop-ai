@@ -1,14 +1,3 @@
-/**
- * Local-buffer OTel exporters (FEA-1983).
- *
- * The no-egress path: SDK signals are normalized and appended to an in-process
- * ring buffer instead of being shipped anywhere. Retained for tests/dev and the
- * renderer-bridge diagnostics; the shipping path is `relay-otlp-exporters.ts`.
- *
- * Split out of `app-otel-runtime.ts` when that file reached the 1,000-line
- * ceiling — this is the exact sibling of the relay exporters module.
- */
-
 import type {
   LogRecordExporter,
   ReadableLogRecord,
@@ -98,8 +87,6 @@ export class DesktopOtelSpanExporter implements SpanExporter {
     resultCallback({ code: 0 });
   }
 
-  // Genuinely nothing to flush: `buffer.append()` above is synchronous, so by
-  // the time export() returns the record is already in the local buffer.
   async forceFlush(): Promise<void> {}
 
   async shutdown(): Promise<void> {}
@@ -146,8 +133,6 @@ export class DesktopOtelLogRecordExporter implements LogRecordExporter {
     resultCallback({ code: 0 });
   }
 
-  // Genuinely nothing to flush: `buffer.append()` above is synchronous, so by
-  // the time export() returns the record is already in the local buffer.
   async forceFlush(): Promise<void> {}
 
   async shutdown(): Promise<void> {}
@@ -186,17 +171,12 @@ export class DesktopOtelMetricExporter implements PushMetricExporter {
     resultCallback({ code: 0 });
   }
 
-  // ISS-9246: DELTA for gauges, so a burn-down series the device stopped
-  // measuring goes absent instead of being re-exported at its last value. See
-  // `desktop-metric-temporality.ts`.
   selectAggregationTemporality(
     instrumentType: InstrumentType
   ): AggregationTemporality {
     return selectDesktopMetricTemporality(instrumentType);
   }
 
-  // Genuinely nothing to flush: `buffer.append()` above is synchronous, so by
-  // the time export() returns the record is already in the local buffer.
   async forceFlush(): Promise<void> {}
 
   async shutdown(): Promise<void> {}

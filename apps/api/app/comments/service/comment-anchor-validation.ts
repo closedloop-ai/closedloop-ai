@@ -10,7 +10,6 @@ import { CommentErrorCode } from "@repo/api/src/types/comment-error-code";
 import { Result } from "@repo/api/src/types/result";
 import type { CommentSourcePolicies } from "./comment-capabilities";
 
-/** Validates an anchor against the contract and the kinds this source allows. */
 export function validateCommentAnchor(
   policyKey: CommentPolicyKey,
   anchor: unknown,

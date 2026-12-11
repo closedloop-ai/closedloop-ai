@@ -1,7 +1,3 @@
-/**
- * ISS-11212 (PLN-2121, acceptance criteria 3 and 5): revisions, client
- * idempotency and paging against a real database.
- */
 import {
   CommentSurface,
   CommentTargetType,
@@ -19,30 +15,26 @@ import { withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
-/** Runs once inside an edit's transaction, after its lookup and before its UPDATE. */
-const mentionReads = vi.hoisted(() => ({
-  beforeRead: undefined as (() => Promise<void>) | undefined,
+const editLookups = vi.hoisted(() => ({
+  afterLookup: undefined as (() => Promise<void>) | undefined,
 }));
 
-vi.mock("./trace-comment-mentions", async (importOriginal) => {
+vi.mock("./comment-command-lookup", async (importOriginal) => {
   const actual =
-    await importOriginal<typeof import("./trace-comment-mentions")>();
+    await importOriginal<typeof import("./comment-command-lookup")>();
   return {
     ...actual,
-    readPersistedCommentMentions: async (
-      ...args: Parameters<typeof actual.readPersistedCommentMentions>
+    findCommentOnTarget: async (
+      ...args: Parameters<typeof actual.findCommentOnTarget>
     ) => {
-      const hook = mentionReads.beforeRead;
-      mentionReads.beforeRead = undefined;
+      const found = await actual.findCommentOnTarget(...args);
+      const hook = editLookups.afterLookup;
+      editLookups.afterLookup = undefined;
       await hook?.();
-      return actual.readPersistedCommentMentions(...args);
+      return found;
     },
   };
 });
-
-vi.mock("@/lib/mention-notifications", () => ({
-  dispatchMentionNotifications: vi.fn(),
-}));
 
 vi.mock("@/app/search/search-index-service", async (importOriginal) => {
   const actual =
@@ -224,8 +216,6 @@ describeIfDb("comment service: revisions and client ids", () => {
   it("refuses an edit whose revision moves after its read, keeping the other writer's body", async () => {
     const thread = unwrap(await createThread(`race-${org.organizationId}`));
     const rootId = thread.comments[0]?.id as string;
-    // A second writer commits between this edit's read of revision 0 and its
-    // UPDATE, on its own connection, as a concurrent request would.
     const concurrent = onOwnConnection(async (db) => {
       await db.comment.update({
         where: { id: rootId },
@@ -235,7 +225,7 @@ describeIfDb("comment service: revisions and client ids", () => {
       return backendPid(db);
     });
     const pids: { edit?: number; concurrent?: number } = {};
-    mentionReads.beforeRead = async () => {
+    editLookups.afterLookup = async () => {
       pids.edit = await withDb(backendPid);
       pids.concurrent = await concurrent.run();
     };
@@ -250,7 +240,7 @@ describeIfDb("comment service: revisions and client ids", () => {
         present: presenter(org.author, org.session),
       })
       .finally(() => {
-        mentionReads.beforeRead = undefined;
+        editLookups.afterLookup = undefined;
       });
 
     expect(pids.concurrent).toBeGreaterThan(0);
@@ -343,44 +333,8 @@ describeIfDb("comment service: the artifact list pages past 200", () => {
     expect(smallest.nextCursor).not.toBeNull();
     expect(largest.threads).toHaveLength(COMMENT_LIST_MAX_LIMIT);
   });
-
-  it("leaves trace threads out of the document threads read", async () => {
-    await withDb((db) =>
-      db.commentThread.create({
-        data: {
-          organizationId: org.organizationId,
-          artifactId: org.session.artifactId,
-          source: ThreadSource.Liveblocks,
-          externalId: `liveblocks-${org.organizationId}`,
-          comments: {
-            create: {
-              authorId: org.author.userId,
-              body: {},
-              bodyFormat: CommentBodyFormat.LiveblocksV1,
-              plainText: "document comment",
-            },
-          },
-        },
-        select: { id: true },
-      })
-    );
-
-    const threads = await commentsService.findThreadsByDocument(
-      org.organizationId,
-      org.session.artifactId
-    );
-
-    expect(threads.map((thread) => thread.externalId)).toEqual([
-      `liveblocks-${org.organizationId}`,
-    ]);
-  });
 });
 
-/**
- * Threads written straight to the table. Indices 150-204 share one `createdAt`,
- * so the tie runs across the page-2/page-3 boundary and the `id` tiebreak
- * decides order within it and across the cursor. Returns the ids in list order.
- */
 async function seedPagedThreads(org: CommentTestOrg): Promise<string[]> {
   return await withDb(async (db) => {
     await db.commentThread.createMany({

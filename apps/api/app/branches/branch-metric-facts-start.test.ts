@@ -96,12 +96,6 @@ describe("startMetricFactsOnCohort", () => {
     expect(mocks.readCohortCostFacts).toHaveBeenCalledOnce();
   });
 
-  /**
-   * ISS-12346 (H2, marisolashgrove review on #8791) changed this expectation. The
-   * rejection used to propagate out of `readBranchAnalytics` and 500 the whole
-   * response, including the cards the snapshot had already computed; it now
-   * degrades the fact-backed cards alone and records the failure.
-   */
   it("degrades a failed read instead of rejecting the analytics read", async () => {
     mocks.readCohortCostFacts.mockRejectedValue(new Error("cost read failed"));
     const facts = startMetricFactsOnCohort(ORGANIZATION_ID, {});

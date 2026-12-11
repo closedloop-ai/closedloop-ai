@@ -8,12 +8,6 @@ import { describe, expect, it, vi } from "vitest";
 import { SyncObservabilityTier } from "../../../shared/contracts";
 import { createDesktopSettingsHostAdapter } from "../desktop-settings-host-adapter";
 
-// PLN-1915 D6 — the sync-policy half of the desktop Settings host adapter.
-// Types do not constrain an IPC payload at runtime, so every skewed and
-// malformed shape below is genuinely reachable across that boundary. Every case
-// asserts on a SETTLED projection: a rejection here would strand the panel
-// rather than telling the user what this build can do.
-
 const BRIDGE_UNAVAILABLE = {
   status: SettingsLocalDeviceStatus.Unavailable,
   reason: SettingsLocalDeviceReason.BridgeUnavailable,
@@ -74,9 +68,6 @@ describe("desktop settings host adapter — local sync policy (PLN-1915)", () =>
   });
 
   it("settles as bridge-unavailable on an installed build whose preload predates the channels", async () => {
-    // The bridge object exists; these two methods do not. Version skew, not a
-    // failure — and the capability is still PRESENT, which is what keeps the
-    // control's absence on web meaning exactly one thing.
     const policy = syncPolicyOf({
       getSettingsLocalDevice: () => Promise.resolve({}),
     });
@@ -99,8 +90,6 @@ describe("desktop settings host adapter — local sync policy (PLN-1915)", () =>
   });
 
   it("settles an unrecognised level as malformed instead of passing it through", async () => {
-    // A privacy control asserting a posture nobody set is worse than one saying
-    // it could not read the level.
     const policy = syncPolicyOf({
       getDataSyncLevel: () => Promise.resolve({ level: "not-a-level" }),
       getSyncConsentRecord: () => Promise.resolve(RECORDED_SYNC_CONSENT),
@@ -115,8 +104,6 @@ describe("desktop settings host adapter — local sync policy (PLN-1915)", () =>
   });
 
   it("settles a non-object payload as malformed rather than throwing on it", async () => {
-    // `null` is a value a skewed main can resolve with, and reading `.level`
-    // off it would turn a settled projection into a rejection.
     const policy = syncPolicyOf({
       getDataSyncLevel: () => Promise.resolve(null),
       getSyncConsentRecord: () => Promise.resolve(RECORDED_SYNC_CONSENT),
@@ -137,8 +124,6 @@ describe("desktop settings host adapter — local sync policy (PLN-1915)", () =>
   });
 
   it("passes the requested level to recordSyncConsent and answers with what the host wrote", async () => {
-    // The host reconciles a level down when the derived connectivity flags
-    // disagree, so the projection is what it WROTE, not what was asked for.
     const recordSyncConsent = vi.fn(() =>
       Promise.resolve({ level: DataSyncLevel.Metadata, organizationId: null })
     );

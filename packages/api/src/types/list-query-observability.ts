@@ -1,6 +1,5 @@
 import type { ListQueryRefusal } from "./list-query-expression.ts";
 
-/** Which request vocabulary reached a list-query boundary. */
 export const ListQuerySource = {
   Canonical: "canonical",
   Legacy: "legacy",
@@ -8,7 +7,6 @@ export const ListQuerySource = {
 export type ListQuerySource =
   (typeof ListQuerySource)[keyof typeof ListQuerySource];
 
-/** Bounded execution paths shared by API and Desktop list-query telemetry. */
 export const ListQueryExecution = {
   Count: "count",
   CursorPage: "cursor_page",
@@ -22,7 +20,6 @@ export const ListQueryExecution = {
 export type ListQueryExecution =
   (typeof ListQueryExecution)[keyof typeof ListQueryExecution];
 
-/** Value-free query facts safe to attach to operational telemetry. */
 export type ListQueryObservation = {
   source?: ListQuerySource;
   execution?: ListQueryExecution;

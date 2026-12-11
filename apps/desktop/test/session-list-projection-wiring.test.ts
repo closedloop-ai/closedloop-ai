@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { SESSION_STATUS } from "@repo/api/src/types/session-status";
 import { test, vi } from "vitest";
 import type * as ProjectionModule from "../src/main/database/session-list-trace-projection.js";
 import { openSqliteAgentDatabase } from "../src/main/database/sqlite.js";
@@ -202,66 +203,6 @@ test("production list renders from its snapshot when invalidation outpaces repai
   }
 });
 
-test("active list reads stay ephemeral and reflect appended trace rows", async () => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), "iss-12461-active-"));
-  const db = await openSqliteAgentDatabase({
-    dataDir: path.join(dir, "store"),
-    detectBillingMode: () => "api",
-  });
-  try {
-    const sessionId = "projection-active";
-    await insertSqliteSession(db, sessionId, {
-      status: "active",
-      startedAt: "2026-09-21T11:00:00.000Z",
-      updatedAt: "2026-09-21T11:00:00.000Z",
-    });
-    projectionSeam.afterEnsure.mockReset().mockImplementation(() => {
-      throw new Error("active projection entered writer promotion");
-    });
-
-    const first = await db.syncSource.projectSessionList?.({
-      request: { ids: [sessionId], quality: "all", limit: 10, offset: 0 },
-      computeTargetId: null,
-      users: [],
-    });
-    assert.equal(
-      first?.items[0]?.lastActivityAt.toISOString(),
-      "2026-09-21T11:00:00.000Z"
-    );
-    assert.equal(await projectionCount(db, sessionId), 0);
-
-    await insertSqliteEvent(db, sessionId, "2026-09-21T11:05:00.000Z");
-    await db.run(
-      `INSERT INTO token_events
-         (session_id, transport_id, model, created_at, input_tokens,
-          input_cost_usd_estimated)
-       VALUES ($1, 'active-token', 'gpt-active', $2, 1, 0.25)`,
-      sessionId,
-      "2026-09-21T11:05:00.000Z"
-    );
-    const second = await db.syncSource.projectSessionList?.({
-      request: { ids: [sessionId], quality: "all", limit: 10, offset: 0 },
-      computeTargetId: null,
-      users: [],
-    });
-
-    assert.equal(
-      second?.items[0]?.lastActivityAt.toISOString(),
-      "2026-09-21T11:05:00.000Z"
-    );
-    assert.equal(
-      second?.items[0]?.activityBuckets?.[0]?.byModel["gpt-active"]?.cIn,
-      0.25
-    );
-    assert.equal(await projectionCount(db, sessionId), 0);
-    assert.equal(projectionSeam.afterEnsure.mock.calls.length, 0);
-  } finally {
-    projectionSeam.afterEnsure.mockReset().mockResolvedValue(undefined);
-    await db.close();
-    await rm(dir, { recursive: true, force: true });
-  }
-});
-
 test("production page data attributes same-timestamp agent evidence before the next prompt", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "iss-12461-tie-order-"));
   const db = await openSqliteAgentDatabase({
@@ -316,6 +257,171 @@ test("production page data attributes same-timestamp agent evidence before the n
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("production list reflects an event appended to an active session on the next read", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "iss-13721-append-"));
+  const db = await openSqliteAgentDatabase({
+    dataDir: path.join(dir, "store"),
+    detectBillingMode: () => "api",
+  });
+  try {
+    const sessionId = "projection-append";
+    await insertSqliteSession(db, sessionId, { status: SESSION_STATUS.ACTIVE });
+    await insertSqliteEvent(db, sessionId, "2026-09-21T11:01:00.000Z");
+    const read = () => listFirstItem(db, [sessionId]);
+    const first = await read();
+    await insertSqliteEvent(db, sessionId, "2026-09-21T11:09:00.000Z");
+
+    const second = await read();
+
+    assert.equal(
+      first?.lastActivityAt.toISOString(),
+      "2026-09-21T11:01:00.000Z"
+    );
+    assert.equal(
+      second?.lastActivityAt.toISOString(),
+      "2026-09-21T11:09:00.000Z"
+    );
+  } finally {
+    await db.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("production list serves a current persisted active projection as stored", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "iss-13721-stored-"));
+  const db = await openSqliteAgentDatabase({
+    dataDir: path.join(dir, "store"),
+    detectBillingMode: () => "api",
+  });
+  try {
+    const sessionId = "projection-stored";
+    await insertSqliteSession(db, sessionId, { status: SESSION_STATUS.ACTIVE });
+    await listFirstItem(db, [sessionId]);
+    await db.run(
+      `UPDATE session_list_trace_projection
+          SET payload = json_set(payload, '$.agentCount', 7)
+        WHERE session_id = $1`,
+      sessionId
+    );
+
+    const item = await listFirstItem(db, [sessionId]);
+
+    assert.equal(item?.agentCount, 7);
+  } finally {
+    await db.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("production list persists active and inactive projections from one chunk", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "iss-13721-chunk-"));
+  const db = await openSqliteAgentDatabase({
+    dataDir: path.join(dir, "store"),
+    detectBillingMode: () => "api",
+  });
+  try {
+    await insertSqliteSession(db, "chunk-active", {
+      status: SESSION_STATUS.ACTIVE,
+    });
+    await insertSqliteSession(db, "chunk-inactive", {
+      status: SESSION_STATUS.INACTIVE,
+    });
+
+    await listFirstItem(db, ["chunk-active", "chunk-inactive"]);
+
+    assert.equal(await projectionCount(db, "chunk-active"), 1);
+    assert.equal(await projectionCount(db, "chunk-inactive"), 1);
+  } finally {
+    await db.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("production list follows a branch that a sibling session's later push made current", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "iss-13721-branch-"));
+  const db = await openSqliteAgentDatabase({
+    dataDir: path.join(dir, "store"),
+    detectBillingMode: () => "api",
+  });
+  try {
+    const sessionId = "branch-owner";
+    await insertSqliteSession(db, sessionId, { status: SESSION_STATUS.ACTIVE });
+    await insertSqliteSession(db, "branch-sibling", {
+      status: SESSION_STATUS.INACTIVE,
+    });
+    await insertBranchLink(db, sessionId, "pushed", "git_push", "11:02");
+    await insertBranchLink(db, sessionId, "unpushed", "git_commit", "11:03");
+    const first = await listFirstItem(db, [sessionId]);
+    await insertLinkRow(
+      db,
+      "branch-sibling",
+      "artifact-unpushed",
+      "git_push",
+      "11:04"
+    );
+
+    const second = await listFirstItem(db, [sessionId]);
+
+    assert.equal(first?.branch, "feature/pushed");
+    assert.equal(second?.branch, "feature/unpushed");
+  } finally {
+    await db.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+async function insertBranchLink(
+  db: Awaited<ReturnType<typeof openSqliteAgentDatabase>>,
+  sessionId: string,
+  key: string,
+  method: string,
+  observedTime: string
+) {
+  await db.run(
+    `INSERT INTO artifacts
+       (id, identity_key, kind, repo_full_name, branch_name, created_at, last_seen_at)
+     VALUES ($1, $2, 'branch', 'closedloop-ai/closedloop-ai', $3, $4, $4)`,
+    `artifact-${key}`,
+    `ik-${key}`,
+    `feature/${key}`,
+    "2026-09-21T11:00:00.000Z"
+  );
+  await insertLinkRow(db, sessionId, `artifact-${key}`, method, observedTime);
+}
+
+async function insertLinkRow(
+  db: Awaited<ReturnType<typeof openSqliteAgentDatabase>>,
+  sessionId: string,
+  artifactId: string,
+  method: string,
+  observedTime: string
+) {
+  const observedAt = `2026-09-21T${observedTime}:00.000Z`;
+  await db.run(
+    `INSERT INTO session_artifact_links
+       (id, session_id, artifact_id, relation, method, evidence, is_primary,
+        extractor_version, observed_at, created_at)
+     VALUES ($1, $2, $3, 'created', $4, 'e', 0, 7, $5, $5)`,
+    `${sessionId}:${artifactId}`,
+    sessionId,
+    artifactId,
+    method,
+    observedAt
+  );
+}
+
+async function listFirstItem(
+  db: Awaited<ReturnType<typeof openSqliteAgentDatabase>>,
+  ids: string[]
+) {
+  const response = await db.syncSource.projectSessionList?.({
+    request: { ids, quality: "all", limit: 10, offset: 0 },
+    computeTargetId: null,
+    users: [],
+  });
+  return response?.items[0];
+}
 
 async function projectionCount(
   db: Awaited<ReturnType<typeof openSqliteAgentDatabase>>,

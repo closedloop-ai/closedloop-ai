@@ -1,10 +1,3 @@
-/**
- * Branch DETAIL owner resolution. Split out of
- * `branch-read-service.owner.test.ts`, which owns the same projection on the
- * LIST path; the two must agree about the same session, which is the contract
- * ISS-11738 was filed against.
- */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@repo/database", async () => {
@@ -124,10 +117,6 @@ describe("branchReadService detail owner resolution", () => {
       branchId
     );
 
-    // The same contract the list case above pins, on the detail response:
-    // `resolveOwnerProfiles`/`displayUserName` falls back to EMAIL, so a detail
-    // profile map built from it would publish a private address as `ownerName`
-    // (whitlockk review, ISS-11738). A nameless owner stays `ownerUnavailable`.
     const membership = detail?.canonicalProjection?.common.membership;
     expect(membership?.sessions?.[0]).toMatchObject({
       ownerUnavailable: true,

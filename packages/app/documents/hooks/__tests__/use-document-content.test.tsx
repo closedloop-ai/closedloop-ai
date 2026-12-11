@@ -8,12 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useDocumentContent } from "../use-document-content";
 
 const mocks = vi.hoisted(() => ({
-  onDocSync: false,
   post: vi.fn(),
-}));
-
-vi.mock("@repo/app/shared/feature-flags/use-feature-flag-enabled", () => ({
-  useFeatureFlagEnabled: () => mocks.onDocSync,
 }));
 
 vi.mock("@repo/app/shared/api/use-api-client", () => ({
@@ -28,27 +23,25 @@ const VERSION_CONTENT = "# Version 3";
 const VERSIONS_PATH = "/documents/doc-1/versions";
 const LIVE_DRAFT_RESET_PATH = "/documents/doc-1/live-draft/reset";
 
-function artifact(): DocumentDetail {
+function artifact(content = VERSION_CONTENT): DocumentDetail {
   return {
     id: "doc-1",
     slug: "PRD-1",
     latestVersion: 4,
-    version: { content: VERSION_CONTENT, version: 3 },
+    version: { content, version: 3 },
   } as DocumentDetail;
 }
 
-function mount(isLatestVersion: boolean) {
-  const setEditorContent = vi.fn();
+function mount(isLatestVersion: boolean, content = VERSION_CONTENT) {
   const { result } = renderHook(
     () =>
       useDocumentContent({
-        artifact: artifact(),
+        artifact: artifact(content),
         isLatestVersion,
-        setEditorContent,
       }),
     { wrapper: createWrapperWithClient(createTestQueryClient()) }
   );
-  return { result, setEditorContent };
+  return { result };
 }
 
 beforeEach(() => {
@@ -59,13 +52,9 @@ beforeEach(() => {
   });
 });
 
-describe("restoreVersion on doc-sync", () => {
-  beforeEach(() => {
-    mocks.onDocSync = true;
-  });
-
-  it("resets the live draft on the server for the latest version, never in the browser", async () => {
-    const { result, setEditorContent } = mount(true);
+describe("restoreVersion", () => {
+  it("resets the live draft on the server for the latest version", async () => {
+    const { result } = mount(true);
 
     act(() => result.current.restoreVersion());
 
@@ -73,11 +62,10 @@ describe("restoreVersion on doc-sync", () => {
       expect(mocks.post).toHaveBeenCalledWith(LIVE_DRAFT_RESET_PATH, {})
     );
     expect(mocks.post).toHaveBeenCalledTimes(1);
-    expect(setEditorContent).not.toHaveBeenCalled();
   });
 
-  it("publishes a historical version with reset-room=true, never rewriting the editor", async () => {
-    const { result, setEditorContent } = mount(false);
+  it("publishes a historical version with reset-room=true", async () => {
+    const { result } = mount(false);
 
     act(() => result.current.restoreVersion());
 
@@ -88,55 +76,26 @@ describe("restoreVersion on doc-sync", () => {
       )
     );
     await waitFor(() => expect(mocks.post).toHaveBeenCalledTimes(1));
-    expect(setEditorContent).not.toHaveBeenCalled();
-  });
-
-  it("does not reseed the editor after a publish", async () => {
-    const onSuccess = vi.fn();
-    const { result, setEditorContent } = mount(true);
-
-    act(() => result.current.saveContent("edited", true, onSuccess));
-
-    await waitFor(() => expect(onSuccess).toHaveBeenCalledOnce());
-    expect(setEditorContent).not.toHaveBeenCalled();
   });
 });
 
-describe("restoreVersion on Liveblocks", () => {
-  beforeEach(() => {
-    mocks.onDocSync = false;
+describe("hasUnsavedChanges", () => {
+  const GENERATED = "* First\n* Second\n";
+  const EDITOR_COPY = "- First\n- Second";
+
+  it("stays false when the editor reports its own copy of the published body", () => {
+    const { result } = mount(true, GENERATED);
+
+    act(() => result.current.updateContent(EDITOR_COPY));
+
+    expect(result.current.hasUnsavedChanges).toBe(false);
   });
 
-  it("reseeds the editor in the browser for the latest version, with no request", () => {
-    const { result, setEditorContent } = mount(true);
+  it("turns true on a real edit", () => {
+    const { result } = mount(true, GENERATED);
 
-    act(() => result.current.restoreVersion());
+    act(() => result.current.updateContent(`${EDITOR_COPY}\n- Third`));
 
-    expect(setEditorContent).toHaveBeenCalledWith(VERSION_CONTENT);
-    expect(mocks.post).not.toHaveBeenCalled();
-  });
-
-  it("reseeds the editor and publishes a historical version", async () => {
-    const { result, setEditorContent } = mount(false);
-
-    act(() => result.current.restoreVersion());
-
-    expect(setEditorContent).toHaveBeenCalledWith(VERSION_CONTENT);
-    await waitFor(() =>
-      expect(mocks.post).toHaveBeenCalledWith(
-        `${VERSIONS_PATH}?reset-room=true`,
-        { content: VERSION_CONTENT }
-      )
-    );
-  });
-
-  it("reseeds the editor with the published content after a publish", async () => {
-    const { result, setEditorContent } = mount(true);
-
-    act(() => result.current.saveContent("edited", true));
-
-    await waitFor(() =>
-      expect(setEditorContent).toHaveBeenCalledWith("published")
-    );
+    expect(result.current.hasUnsavedChanges).toBe(true);
   });
 });

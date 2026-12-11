@@ -13,10 +13,6 @@ import {
   tccProtectedDirectories,
 } from "../src/shared/sandbox-policy.js";
 
-// FEA-3641: TCC-protected user folders (Music, Pictures, Documents, …) must
-// never be stat'd/probed. These tests pin the policy + the git-utils
-// short-circuit that skips the `.git` probe (the "music files" symptom).
-
 describe("isTccProtectedBasename", () => {
   test("matches the protected home subdirectory names case-insensitively", () => {
     for (const name of TCC_PROTECTED_HOME_SUBDIRS) {
@@ -54,7 +50,6 @@ describe("isTccProtectedDirectory", () => {
   });
 
   test("does NOT flag a same-named folder that is not directly under home", () => {
-    // A project folder called "Documents" nested inside a repo is fine.
     assert.equal(
       isTccProtectedDirectory("/Users/x/Source/app/Documents"),
       false
@@ -85,10 +80,6 @@ describe("tccProtectedDirectories", () => {
   });
 });
 
-// FEA-3641 follow-up: the shared case-folding primitives that back both the
-// risky-dir guard (sandbox-policy) and the file-search exclusion
-// (filesystem-search). macOS/Windows are case-insensitive, so any protected-root
-// comparison must fold case or a differently-cased path defeats the check.
 describe("pathsEqualIgnoreCase", () => {
   test("matches identical paths regardless of case", () => {
     assert.equal(
@@ -131,7 +122,6 @@ describe("isPathAtOrUnder", () => {
       isPathAtOrUnder(path.join(os.homedir(), "Downloads"), root),
       false
     );
-    // "Documents-backup" shares a prefix but is NOT under "Documents".
     assert.equal(isPathAtOrUnder(`${root}-backup`, root), false);
   });
 });
@@ -144,16 +134,12 @@ describe("isGitRepository skips the .git probe for TCC-protected dirs", () => {
   });
 
   test("returns false for a protected home subdir WITHOUT touching the filesystem", () => {
-    // Point homedir at a temp dir so we can materialize a real `.git` inside a
-    // "protected" folder and prove we never stat it.
     const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), "tcc-home-"));
     (os as { homedir: typeof os.homedir }).homedir = () => fakeHome;
 
     const musicDir = path.join(fakeHome, "Music");
     fs.mkdirSync(path.join(musicDir, ".git"), { recursive: true });
 
-    // Even though `<home>/Music/.git` exists on disk, the probe is skipped and
-    // we report false — no stat, hence no macOS TCC prompt.
     assert.equal(isGitRepository(musicDir), false);
 
     (os as { homedir: typeof os.homedir }).homedir = originalHomedir;

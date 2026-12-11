@@ -47,10 +47,6 @@ import { PUT as rate } from "@/app/pull-requests/[id]/rating/route";
 const harness = createReceiptRouteHarness();
 type World = Awaited<ReturnType<typeof harness.seedWorld>>;
 
-/**
- * ISS-12552: an API-key rating records its receipt in the
- * rating's own transaction.
- */
 describe.skipIf(!keys().DATABASE_URL)("ISS-12552 rating receipts", () => {
   afterEach(() => harness.cleanup());
 

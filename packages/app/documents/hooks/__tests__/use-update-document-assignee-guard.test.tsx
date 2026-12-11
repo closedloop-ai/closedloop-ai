@@ -12,13 +12,6 @@ import { renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-/**
- * ISS-11198 (marisolashgrove and tamsinb review, PR #7924): the assignee guard is
- * attached where the status and priority guards are, inside
- * `useUpdateDocument`, so every caller that writes `assigneeId` — the grid
- * cells, My Tasks, the project page, the detail panel — carries it without
- * passing it, and a caller cannot drop it by writing a two-argument callback.
- */
 const mockApiClient = {
   get: vi.fn(),
   post: vi.fn(),

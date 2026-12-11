@@ -4,17 +4,17 @@ import {
   documentMetricTrendStart,
 } from "@repo/api/src/types/document-list-summary";
 import { median } from "@repo/api/src/utils/math";
+import { log } from "@repo/observability/log";
+import { ForeignOrganizationSession } from "@/app/agent-sessions/service/attribution/session-allocation-copies";
 
-/** Linked sessions per document, in population order. */
 export type DocumentCostPopulation = {
   artifactIds: string[];
   sessionsByArtifact: Map<string, Set<string>>;
 };
 
-/** `reason` on the "[document-cost] Invalid token-event cost" log event. */
 export const InvalidCostEvidenceReason = {
-  WindowCost: "window_cost",
-  NegativeTokenCounter: "negative_token_counter",
+  ForeignOrganizationWriter: ForeignOrganizationSession.Record,
+  ForeignOrganizationCopyPointer: ForeignOrganizationSession.CopyPointer,
 } as const;
 export type InvalidCostEvidenceReason =
   (typeof InvalidCostEvidenceReason)[keyof typeof InvalidCostEvidenceReason];
@@ -23,107 +23,79 @@ type CostLookup = (id: string) => number | null | undefined;
 
 export type DocumentCostCoverageSummary = {
   coverage: DocumentCostCoverage;
-  /** Legacy all-or-nothing total: set only when every document is measured. */
   total: number | null;
-  /** Legacy all-or-nothing median: set only when every document is measured. */
   median: number | null;
-  /** Set only when coverage is partial and some document is measured (ISS-12598). */
   measuredSubsetTotal: number | null;
   measuredSubsetMedian: number | null;
 };
 
-/**
- * Summarizes a population from folded per-document costs. A document is
- * measured only when every linked session is measured; the subset total is the
- * distinct-session sum over measured documents, so a shared session counts once.
- */
 export function summarizeCostCoverage(
   population: DocumentCostPopulation,
-  documentCost: CostLookup,
-  sessionCost: CostLookup
+  documentCost: CostLookup
 ): DocumentCostCoverageSummary {
   const measuredCosts: number[] = [];
-  const measuredSessions = new Set<string>();
   for (const artifactId of population.artifactIds) {
     const cost = documentCost(artifactId);
-    if (cost === null || cost === undefined) {
-      continue;
-    }
-    measuredCosts.push(cost);
-    for (const sessionId of population.sessionsByArtifact.get(artifactId) ??
-      []) {
-      measuredSessions.add(sessionId);
+    if (cost !== null && cost !== undefined) {
+      measuredCosts.push(cost);
     }
   }
-  const documentCount = population.artifactIds.length;
-  const measuredDocumentCount = measuredCosts.length;
-  const complete = measuredDocumentCount === documentCount;
-  const partial = !complete && measuredDocumentCount > 0;
-  // Every measured session belongs to a fully measured document, so this fold
-  // is always defined; `?? null` only narrows the type.
-  const measuredTotal =
-    complete || partial
-      ? (foldDocumentCost(measuredSessions, sessionCost) ?? null)
-      : null;
-  return {
-    coverage: {
-      documentCount,
-      measuredDocumentCount,
-      unknownDocumentCount: documentCount - measuredDocumentCount,
-    },
-    total: complete ? measuredTotal : null,
-    median: complete ? median(measuredCosts) : null,
-    measuredSubsetTotal: partial ? measuredTotal : null,
-    measuredSubsetMedian: partial ? median(measuredCosts) : null,
-  };
+  return costCoverageSummaryOf({
+    documentCount: population.artifactIds.length,
+    measuredDocumentCount: measuredCosts.length,
+    measuredTotal: measuredCosts.reduce((sum, cost) => sum + cost, 0),
+    measuredMedian: median(measuredCosts),
+  });
 }
 
-/** One document's cost; undefined unless every linked session is measured. */
 export function foldDocumentCost(
   sessionIds: Iterable<string>,
-  sessionCost: CostLookup
+  sessionShare: CostLookup
 ): number | undefined {
-  let total = 0;
+  let total: number | undefined;
   for (const sessionId of sessionIds) {
-    const cost = sessionCost(sessionId);
+    const cost = sessionShare(sessionId);
     if (cost === null || cost === undefined) {
       return;
     }
-    total += cost;
+    total = (total ?? 0) + cost;
   }
   return total;
 }
 
-/** One document's daily spend; a day is null unless every session is measured. */
 export function foldDocumentTrendline(
   sessionIds: Iterable<string>,
-  sessionTrends: Map<string, (number | null)[]>
+  sessionShare: (sessionId: string, day: number) => number | null | undefined
 ): (number | null)[] {
   const sessions = [...sessionIds];
   return Array.from(
     { length: DOCUMENT_METRIC_TREND_DAYS },
     (_, day) =>
-      foldDocumentCost(
-        sessions,
-        (sessionId) => sessionTrends.get(sessionId)?.[day]
-      ) ?? null
+      foldDocumentCost(sessions, (sessionId) => sessionShare(sessionId, day)) ??
+      null
   );
 }
 
-/** Applies the same measured-document rule to each sparkline day. */
 export function aggregateCostTrendlines(
   now: Date,
   population: DocumentCostPopulation,
-  sessionTrends: Map<string, (number | null)[]>,
   documentTrends: Map<string, (number | null)[]>
 ) {
-  const days = Array.from({ length: DOCUMENT_METRIC_TREND_DAYS }, (_, day) =>
-    summarizeCostCoverage(
-      population,
-      (artifactId) => documentTrends.get(artifactId)?.[day],
-      (sessionId) => sessionTrends.get(sessionId)?.[day]
+  return costTrendlinesOf(
+    now,
+    Array.from({ length: DOCUMENT_METRIC_TREND_DAYS }, (_, day) =>
+      summarizeCostCoverage(
+        population,
+        (artifactId) => documentTrends.get(artifactId)?.[day]
+      )
     )
   );
+}
+
+export function costTrendlinesOf(
+  now: Date,
+  days: readonly DocumentCostCoverageSummary[]
+) {
   return {
     startDate: documentMetricTrendStart(now).toISOString(),
     endDate: now.toISOString(),
@@ -137,4 +109,60 @@ export function aggregateCostTrendlines(
     ),
     coverage: days.map((day) => day.coverage),
   };
+}
+
+export type CostCoverageCensus = {
+  documentCount: number;
+  measuredDocumentCount: number;
+  measuredTotal: number;
+  measuredMedian: number | null;
+};
+
+export function costCoverageSummaryOf(
+  census: CostCoverageCensus
+): DocumentCostCoverageSummary {
+  const complete = census.measuredDocumentCount === census.documentCount;
+  const partial = !complete && census.measuredDocumentCount > 0;
+  return {
+    coverage: {
+      documentCount: census.documentCount,
+      measuredDocumentCount: census.measuredDocumentCount,
+      unknownDocumentCount: census.documentCount - census.measuredDocumentCount,
+    },
+    total: complete ? census.measuredTotal : null,
+    median: complete ? census.measuredMedian : null,
+    measuredSubsetTotal: partial ? census.measuredTotal : null,
+    measuredSubsetMedian: partial ? census.measuredMedian : null,
+  };
+}
+
+export function unknownTrendline(): (number | null)[] {
+  return new Array(DOCUMENT_METRIC_TREND_DAYS).fill(null);
+}
+
+export function reportInvalidCostEvidence(
+  organizationId: string,
+  details: { reason: ForeignOrganizationSession; foreignRecordCount: number }
+) {
+  log.error("[document-cost] Invalid token-event cost", {
+    organizationId,
+    ...details,
+  });
+}
+
+export type CopyShare = number | null | undefined;
+
+export function foldLogicalSessionShare(
+  copyShares: readonly CopyShare[]
+): number | undefined {
+  let total: number | undefined;
+  for (const share of copyShares) {
+    if (share === null) {
+      return;
+    }
+    if (share !== undefined) {
+      total = (total ?? 0) + share;
+    }
+  }
+  return total;
 }

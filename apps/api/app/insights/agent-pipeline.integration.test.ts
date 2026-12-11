@@ -11,35 +11,6 @@ import {
 import { fetchAgentPipelineGraph } from "@/app/insights/agent-pipeline";
 import { sessionScopeSql } from "@/app/insights/service/scope";
 
-/**
- * ISS-7511 — the agent-pipeline graph SQL, asserted against ROWS a real
- * Postgres returned rather than against generated query text. The unit suite in
- * `service.test.ts` drives this through a fake `$queryRaw` that hands back
- * finished node/edge rows as soon as it recognizes the CTE name, so it can only
- * prove the wiring (one round-trip, org-scoped, one unnest) and the JS mapping
- * on top — never the aggregation itself. Every clause the statement relies on
- * to build a correct graph is therefore only covered here.
- *
- * The fixture is built so each clause has a row that FAILS if the clause is
- * dropped, not merely one that passes while it holds:
- *
- *   - `p.session_id = c.session_id` on the edge self-join — session A and
- *     session B both contain an agent whose `externalAgentId` is "shared-1",
- *     with DIFFERENT subagent types. Drop the session equality and each child
- *     matches the parent in the other session too, inflating both edge weights.
- *   - `COUNT(DISTINCT session_id)` for a node's `sessions` — "reviewer" runs
- *     three times across two sessions, so `sessions` (2) and `total` (3) differ.
- *     A plain `COUNT(session_id)` reports 3.
- *   - the `session_started_at >= start` / `<= end` window — one session sits
- *     before the window and one after, each contributing a subagent type that
- *     appears nowhere else. Losing either bound admits a node the assertions
- *     enumerate against.
- *   - the org scope predicate — a second organization runs a type that appears
- *     nowhere else, so a leak shows up as an extra node.
- *
- * Runs inside `autoRollbackTransaction`; nothing persists.
- */
-
 const hasDatabase = Boolean(keys().DATABASE_URL);
 const describeIfDb = hasDatabase ? describe : describe.skip;
 
@@ -49,10 +20,6 @@ const IN_WINDOW = new Date("2026-06-15T00:00:00.000Z");
 const BEFORE_WINDOW = new Date("2026-05-15T00:00:00.000Z");
 const AFTER_WINDOW = new Date("2026-07-15T00:00:00.000Z");
 
-/**
- * One `agents` JSON element as the desktop sync writes it. Only the fields the
- * pipeline SQL reads are modelled.
- */
 type SeedAgent = {
   externalAgentId: string;
   parentExternalAgentId?: string;
@@ -74,10 +41,6 @@ describeIfDb("fetchAgentPipelineGraph", () => {
         WINDOW_END
       );
 
-      // Enumerated and ordered, not sampled: an extra node is how a lost window
-      // bound or a lost org predicate shows itself, and the order pins the
-      // statement's `total DESC, subagent_type ASC` tiebreak — planner and
-      // reviewer both ran three times.
       expect(graph.nodes.map((node) => node.subagentType)).toEqual([
         "planner",
         "reviewer",
@@ -96,10 +59,6 @@ describeIfDb("fetchAgentPipelineGraph", () => {
         WINDOW_END
       );
 
-      // "reviewer" ran three times across TWO sessions, so `sessions` and
-      // `total` disagree — the only shape in which a non-distinct count is
-      // visible. Two of the three succeeded and one failed, matched through the
-      // shared success/failure term sets.
       expect(
         graph.nodes.find((node) => node.subagentType === "reviewer")
       ).toEqual({
@@ -112,8 +71,6 @@ describeIfDb("fetchAgentPipelineGraph", () => {
         avgDuration: null,
         trend: [],
       });
-      // The planner pair spans 10s and 30s; the mean is over the two elements
-      // that carry BOTH timestamps, not over all three of its runs.
       expect(
         graph.nodes.find((node) => node.subagentType === "planner")?.avgDuration
       ).toBe(20);
@@ -130,9 +87,6 @@ describeIfDb("fetchAgentPipelineGraph", () => {
         WINDOW_END
       );
 
-      // Both sessions hold an agent id of "shared-1" under different types, so
-      // a cross-session match would raise BOTH weights and give planner→reviewer
-      // the builder's child as well.
       expect(graph.edges).toEqual([
         { source: "planner", target: "reviewer", weight: 2 },
         { source: "builder", target: "reviewer", weight: 1 },
@@ -151,8 +105,6 @@ describeIfDb("fetchAgentPipelineGraph", () => {
       );
 
       const types = graph.nodes.map((node) => node.subagentType);
-      // Each of these types exists in exactly one excluded session, so it names
-      // which predicate failed rather than just reporting a wrong count.
       expect(types).not.toContain("archivist");
       expect(types).not.toContain("futurist");
       expect(types).not.toContain("intruder");
@@ -168,11 +120,6 @@ function orgScopeSql(organizationId: string): Prisma.Sql {
   });
 }
 
-/**
- * The whole fixture, seeded once per case. Returns the org the assertions scope
- * to; the second organization is deliberately not returned, so no case can
- * accidentally read it back.
- */
 async function seedPipelineFixture(): Promise<{ organizationId: string }> {
   const organizationId = await createTestOrganization();
   const otherOrganizationId = await createTestOrganization();
@@ -197,8 +144,6 @@ async function seedPipelineFixture(): Promise<{ organizationId: string }> {
       subagentType: "reviewer",
       status: "failed",
     },
-    // Same type as the parent above but no timestamps, so the duration mean is
-    // over the timestamped elements rather than over every run of the type.
     { externalAgentId: "a-solo", subagentType: "planner", status: "completed" },
   ]);
 
@@ -264,6 +209,7 @@ async function seedSession(
     });
     await db.sessionDetail.create({
       data: {
+        organizationId,
         artifactId: artifact.id,
         computeTargetId: computeTarget.id,
         externalSessionId: `pipeline-ext-${label}`,

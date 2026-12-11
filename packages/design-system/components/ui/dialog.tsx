@@ -142,11 +142,6 @@ const dialogContentSizeClasses = {
   default: "w-full max-w-[calc(100%-2rem)] sm:max-w-lg",
   large:
     "h-[min(680px,calc(100dvh-2rem))] w-[min(900px,calc(100vw-2rem))] max-w-[900px] sm:max-w-[900px]",
-  // For a dialog that hosts its own multi-column layout rather than a single
-  // column of fields. Same clamp idiom as `large`, one step wider and taller,
-  // so the sizes stay comparable and neither caller invents its own numbers.
-  // The radius rides the size because at this frame the base `rounded-lg` reads
-  // tight, and a caller overriding it separately is how the two drift apart.
   xlarge:
     "h-[min(880px,calc(100dvh-2rem))] w-[min(1180px,calc(100vw-2rem))] max-w-[1180px] rounded-2xl sm:max-w-[1180px]",
 } as const

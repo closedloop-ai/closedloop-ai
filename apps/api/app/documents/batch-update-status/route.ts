@@ -23,10 +23,6 @@ import {
 } from "../document-status-mutation-service";
 import { batchUpdateStatusValidator } from "../validators";
 
-/**
- * POST /documents/batch-update-status
- * Update the status of multiple documents atomically.
- */
 export const POST = withAnyAuth<
   string[],
   typeof BatchMutationRoute.DocumentsUpdateStatus
@@ -43,10 +39,6 @@ export const POST = withAnyAuth<
           return parseError;
         }
 
-        // ISS-10458 review (tamsinb, whitlockk): an undo may only name a transaction
-        // this organization actually committed. Checked BEFORE the write, so a
-        // bad reference costs nothing and no receipt can claim to reverse a
-        // transaction that does not exist here.
         const undoReference = await validateUndoTransactionReference(
           user.organizationId,
           body.undoOfTransactionId
@@ -55,20 +47,16 @@ export const POST = withAnyAuth<
           return statusMutationErrorResponse(undoReference.error);
         }
 
-        const plan = await resolveBatchSelection(body, user.organizationId);
+        const plan = await resolveBatchSelection(body, {
+          organizationId: user.organizationId,
+          viewerUserId: user.id,
+        });
         if (!plan.ok) {
           return batchSelectionErrorResponse(plan.error);
         }
 
         const transactionId = newBulkTransactionId();
 
-        // ISS-10993: the batch write and its activity receipt share ONE
-        // transaction. `withDb.tx` joins an ambient transaction, so the service's
-        // own `withDb.tx` runs on this one and a receipt that cannot be written
-        // rolls the status change back with it. ISS-9579 puts the selection lock
-        // on that same transaction, ahead of the service call — this route
-        // refuses the WHOLE batch over a missing id, so a server-resolved id that
-        // vanished first would 400 a select-all over a row nobody named.
         const sideEffectInput = {
           user,
           authMethod,
@@ -90,7 +78,8 @@ export const POST = withAnyAuth<
                 documentIds,
                 body.status,
                 user.organizationId,
-                body.expectedStatusById
+                body.expectedStatusById,
+                user.id
               );
             if (written.ok) {
               await captureBatchStatusActivity(tx, {
@@ -136,10 +125,5 @@ export const POST = withAnyAuth<
       }
     }
   ),
-  // The literal, not `DOCUMENT_STATUS_MUTATION_REQUIRED_SCOPES[...Bulk]`:
-  // `undo-registry-routes.test.ts` reads this array off the AST and only
-  // understands string literals, so a spread of the imported constant parses as
-  // zero scopes and the route reads as enforcing none. The table is kept honest
-  // instead by two tests pinning this same hand-written value.
   { requiredScopes: ["write"] }
 );

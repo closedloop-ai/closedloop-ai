@@ -1,34 +1,27 @@
 import { MICRO_CENTS_PER_USD } from "@repo/lib/branches/activity-attribution";
 import { resolveCanonicalBranchMetricWindows } from "@repo/lib/branches/branch-list-metric-projection";
+import { branchListMetricWindowEdges } from "@repo/lib/branches/branch-list-metric-windows";
 import type { SharedBranchesQuery } from "../../shared/shared-branches-contract.js";
 import type {
   BranchMetricEventEvidenceRead,
   BranchMetricOutsideEventProvenanceRow,
 } from "../database/branch-metric-event-provenance.js";
-import {
-  type BranchKeyRow,
-  type BranchUsageTokenRow,
-  readBranchUsageEventRows,
-} from "../database/branch-reads.js";
+import type { BranchUsageTokenRow } from "../database/branch-usage-token-row.js";
 import type { DbHostAgentDatabase } from "../database/sqlite-contract.js";
 import { readBranchMetricEventEvidenceForScope } from "./branch-empty-scope-reads.js";
+import { inWindowEventRows } from "./branch-metric-window-rows.js";
+import { eventWindowSqlBounds } from "./shared-branches-window.js";
 
-/** A pinned, canonically scoped token-event population for metric projection. */
 export type CanonicalBranchMetricEventRead = {
   rows: BranchUsageTokenRow[];
   requestBoundary: Date;
   activitySegments: BranchMetricEventEvidenceRead["activitySegments"];
 };
 
-/**
- * Read the canonical current/prior metric span while retaining compact evidence
- * from older and future events that can still affect phase-cost completeness.
- */
 export async function readCanonicalBranchMetricEventRows(
-  source: Pick<DbHostAgentDatabase, "prisma" | "readBranchMetricEventEvidence">,
+  source: Pick<DbHostAgentDatabase, "readBranchMetricEventEvidence">,
   request: SharedBranchesQuery,
-  requestBoundary: Date,
-  branchKeys?: readonly BranchKeyRow[]
+  requestBoundary: Date
 ): Promise<CanonicalBranchMetricEventRead> {
   const windows = resolveCanonicalBranchMetricWindows({
     startDate: request.startDate,
@@ -43,13 +36,16 @@ export async function readCanonicalBranchMetricEventRows(
       requestBoundary
     ),
   };
-  const [rows, evidenceRead] = await Promise.all([
-    readBranchUsageEventRows(source.prisma, bounds),
-    readBranchMetricEventEvidenceForScope(source, { bounds, branchKeys }),
-  ]);
+  const evidenceRead = await readBranchMetricEventEvidenceForScope(source, {
+    bounds,
+    window: {
+      ...bounds,
+      bucketBoundaries: windowEdges(request, windows, requestBoundary),
+    },
+  });
   return {
     rows: [
-      ...rows,
+      ...inWindowEventRows(evidenceRead.inWindow),
       ...evidenceRead.outsideProvenance.flatMap(syntheticEvidenceRows),
     ],
     requestBoundary,
@@ -57,7 +53,6 @@ export async function readCanonicalBranchMetricEventRows(
   };
 }
 
-/** Keep start-only request semantics open through the pinned read boundary. */
 function resolveMetricReadEndIso(
   requestedEnd: string | undefined,
   canonicalEnd: string,
@@ -74,7 +69,7 @@ function syntheticEvidenceRows(
 ): BranchUsageTokenRow[] {
   const common = {
     sessionId: provenance.sessionId,
-    model: "branch-metric-outside-provenance",
+    model: OUTSIDE_PROVENANCE_MODEL,
     cacheWrite5mTokens: null,
     cacheWrite1hTokens: null,
     billingMode: null,
@@ -120,3 +115,19 @@ function syntheticCostUsd(
   }
   return provenance.costMicroCents / MICRO_CENTS_PER_USD;
 }
+
+function windowEdges(
+  request: SharedBranchesQuery,
+  windows: ReturnType<typeof resolveCanonicalBranchMetricWindows>,
+  requestBoundary: Date
+): string[] {
+  const requestBounds = eventWindowSqlBounds(request);
+  return [
+    requestBounds?.startIso,
+    requestBounds?.endIso,
+    requestBoundary.toISOString(),
+    ...branchListMetricWindowEdges(windows),
+  ].filter((edge): edge is string => typeof edge === "string");
+}
+
+export const OUTSIDE_PROVENANCE_MODEL = "branch-metric-outside-provenance";

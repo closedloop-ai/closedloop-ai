@@ -6,27 +6,6 @@ import {
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-/**
- * whitlockk review on PR #4984. The v2 candidate was copied from the
- * `generic-artifact` prototype, and in doing so re-shipped four defects the
- * production `GridTable` had already retired:
- *
- *  1. every cell was `tabIndex={0}` — hundreds of tab stops on a real table —
- *     instead of the WAI-ARIA grid pattern's single roving tab stop;
- *  2. the grid/row/cell roles and `aria-colindex` pairing were dropped, so a
- *     screen reader could not resolve a cell against its column header;
- *  3. ArrowUp/Down scoped its row query to the pressed row's `parentElement`,
- *     so it could not cross a group boundary;
- *  4. row lookups for keyboard navigation and group drops resolved against
- *     `items`, which the props contract documents as IGNORED when `groups` is
- *     supplied — so a caller passing `items={[]}` lost both.
- *
- * Each test below pins one of those. They render `GridTableV2` directly rather
- * than asserting on the shared `grid-table-navigation` helpers, because the
- * regression was never in those helpers — it was that this component did not
- * use them.
- */
-
 type Row = { id: string; name: string; owner: string; status: string };
 
 const COLUMNS: GridTableV2Column[] = [
@@ -34,7 +13,6 @@ const COLUMNS: GridTableV2Column[] = [
   { id: "status", label: "Status" },
 ];
 
-// One CSS grid track per rendered column (lead + each data column).
 const GRID_TEMPLATE = "minmax(200px, 1fr) 120px 120px";
 
 const UNGROUPED_ROWS: Row[] = [
@@ -42,9 +20,6 @@ const UNGROUPED_ROWS: Row[] = [
   { id: "2", name: "Beta", owner: "linus", status: "Done" },
 ];
 
-// Two groups of one row each: the ONLY shape that can tell a body-scoped row
-// walk apart from a parent-scoped one, because the boundary sits between the
-// first group's only row and the second group's only row.
 const GROUPS: GridTableV2Group<Row>[] = [
   {
     key: "active",
@@ -77,25 +52,51 @@ function renderTable(
   );
 }
 
-/** Every focusable cell the grid painted, in visible DOM order. */
 function getNavigableCells(): HTMLElement[] {
   return Array.from(document.querySelectorAll<HTMLElement>("[data-grid-cell]"));
 }
 
-/**
- * Every attribute an element actually carries, sorted. Names only: the point is
- * which attributes EXIST, so a leaked `aria-level` fails whatever its value.
- */
 function attributeNames(element: HTMLElement): string[] {
   return Array.from(element.attributes, (attribute) => attribute.name).sort();
 }
 
 describe("GridTableV2 accessibility semantics", () => {
+  it("preserves mounted cells when append content starts and settles", () => {
+    const props = {
+      columns: COLUMNS,
+      getRowId: (row: Row) => row.id,
+      gridTemplateColumns: GRID_TEMPLATE,
+      items: UNGROUPED_ROWS,
+      leadingLabel: "Name",
+      mode: "expanded" as const,
+      renderCell: (_columnId: string, row: Row) => row.owner,
+      renderLead: (row: Row) => <input aria-label={row.name} defaultValue="" />,
+    };
+    const { rerender } = render(<GridTableV2 {...props} />);
+    const grid = screen.getByRole("grid");
+    const editor = screen.getByRole("textbox", { name: "Alpha" });
+    fireEvent.change(editor, { target: { value: "uncommitted" } });
+    editor.focus();
+
+    rerender(
+      <GridTableV2 {...props} trailingContent={<div>Loading more rows</div>} />
+    );
+    expect(screen.getByRole("grid")).toBe(grid);
+    expect(screen.getByRole("textbox", { name: "Alpha" })).toBe(editor);
+    expect(editor).toHaveValue("uncommitted");
+    expect(editor).toHaveFocus();
+
+    rerender(<GridTableV2 {...props} />);
+    expect(screen.getByRole("grid")).toBe(grid);
+    expect(screen.getByRole("textbox", { name: "Alpha" })).toBe(editor);
+    expect(editor).toHaveValue("uncommitted");
+    expect(editor).toHaveFocus();
+  });
+
   it("declares grid/row/cell roles with paired column indexes", () => {
     renderTable({});
 
     const grid = screen.getByRole("grid");
-    // Lead column + the two data columns.
     expect(grid).toHaveAttribute("aria-colcount", "3");
 
     const [headerRow, ...bodyRows] = within(grid).getAllByRole("row");
@@ -105,9 +106,6 @@ describe("GridTableV2 accessibility semantics", () => {
         .map((cell) => cell.getAttribute("aria-colindex"))
     ).toEqual(["1", "2", "3"]);
 
-    // The header's and the body's numbering must agree track-for-track — that
-    // pairing is the entire reason a screen reader can announce a cell as
-    // "Status, Active" rather than a loose "Active".
     for (const row of bodyRows) {
       expect(
         within(row)
@@ -121,10 +119,8 @@ describe("GridTableV2 accessibility semantics", () => {
     renderTable({});
 
     const cells = getNavigableCells();
-    // 2 rows x 3 cells: every one was a tab stop before this fix.
     expect(cells).toHaveLength(6);
     expect(cells.filter((cell) => cell.tabIndex === 0)).toHaveLength(1);
-    // Before the grid is entered, the entry point is the first row's lead cell.
     expect(cells[0]?.tabIndex).toBe(0);
   });
 
@@ -164,16 +160,6 @@ describe("GridTableV2 accessibility semantics", () => {
     expect(cells.filter((cell) => cell.tabIndex === 0)).toHaveLength(1);
   });
 
-  // whitlockk review on PR #6005. The selection props (ISS-8067) let a host hold
-  // several rows at once, and `aria-multiselectable` is the only thing that
-  // tells assistive tech so — its default is false, which announces every
-  // newly `aria-selected` row as having replaced the previous one.
-  //
-  // Three cases, one contract: the attribute must appear EXACTLY when a
-  // selection callback is wired. Both arms are driven because either prop alone
-  // makes the grid multi-selectable, so a test of one would stay green if the
-  // other stopped counting; the case below them is what stops "always true"
-  // from passing.
   it.each([
     ["onRowSelectionToggle", { onRowSelectionToggle: vi.fn() }],
     ["onSelectAllRows", { onSelectAllRows: vi.fn() }],
@@ -213,9 +199,6 @@ describe("GridTableV2 accessibility semantics", () => {
 describe("GridTableV2 keyboard navigation", () => {
   it("crosses a group boundary on ArrowDown", () => {
     const onRowKeyboardNavigate = vi.fn();
-    // `items={[]}` is the documented grouped-mode contract: the rows come from
-    // `groups`, and resolving the destination against `items` used to silently
-    // drop the callback here.
     renderTable({
       groups: GROUPS,
       items: [],
@@ -229,9 +212,6 @@ describe("GridTableV2 keyboard navigation", () => {
     }
     fireEvent.keyDown(firstLeadCell, { key: "ArrowDown" });
 
-    // Focus left the last (only) row of group "active" and landed on the first
-    // row of group "done" — impossible with a `row.parentElement`-scoped query,
-    // which sees only siblings inside the same group wrapper.
     expect(document.activeElement).toBe(cells[3]);
     expect(onRowKeyboardNavigate).toHaveBeenCalledTimes(1);
     expect(onRowKeyboardNavigate.mock.calls[0]?.[0]).toMatchObject({ id: "2" });
@@ -265,19 +245,6 @@ describe("GridTableV2 keyboard navigation", () => {
   });
 });
 
-/**
- * ISS-8921 inertness. Row lineage made this component a `treegrid` for callers
- * that opt in, and the whole safety property of that change is that a caller
- * which does NOT opt in is untouched — same roles, same attributes, same DOM.
- *
- * The expectations below are LITERALS, deliberately not derived from the
- * component's own output: a test that asked the render what it emitted and then
- * asserted it matched would stay green through every leak it exists to catch.
- * This block imports nothing from the lineage modules, so it runs verbatim
- * against the pre-ISS-8921 component — which is how it was verified to describe
- * the behavior that already shipped rather than the behavior that landed with
- * it.
- */
 describe("GridTableV2 without a child accessor", () => {
   const GRID_ATTRIBUTES = ["aria-colcount", "class", "data-grid-body", "role"];
   const ROW_ATTRIBUTES = [
@@ -288,8 +255,6 @@ describe("GridTableV2 without a child accessor", () => {
     "role",
     "style",
   ];
-  // `data-grid-lead-cell` is the domain-free marker the grouped-row inset
-  // targets (#9116 review); it carries no ARIA or tree semantics.
   const LEAD_CELL_ATTRIBUTES = [
     "aria-colindex",
     "class",
@@ -347,8 +312,6 @@ describe("GridTableV2 without a child accessor", () => {
     act(() => firstCell.focus());
     fireEvent.keyDown(firstCell, { key: "ArrowLeft" });
 
-    // The row edge: nothing to move to, and — with no lineage wired — nothing
-    // to collapse either, so focus stays put and the key is not claimed.
     expect(document.activeElement).toBe(firstCell);
     expect(firstCell).not.toHaveAttribute("aria-expanded");
   });

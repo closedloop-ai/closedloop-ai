@@ -36,9 +36,6 @@ describe("projectBranchSelectedPullRequestChecks", () => {
   ])("derives complete actionable $summary evidence", ({ counts, summary }) => {
     const evidenceValue = evidence({ counts });
 
-    // ISS-8241 Half A: the fold emits the evidence response and NOTHING else.
-    // The Branch's checks scalars are the selected PR's own measured rollup and
-    // are no longer derived from whatever this live acquisition returned.
     expect(projectBranchSelectedPullRequestChecks(evidenceValue)).toEqual({
       status: BranchSelectedPullRequestChecksAvailability.Available,
       value: { ...evidenceValue, summary },

@@ -14,7 +14,6 @@ import type { GitHubPullRequestRestAuthorityObservation } from "@repo/github/pul
 import { mapGitHubProviderResultToRepositoryDefaultFailure } from "@repo/github/repository-default-provider-failure";
 import { persistPullRequestHeadRepositoryAuthority } from "./pull-request-head-authority";
 
-/** Creates one stable authority context for a bounded PR REST acquisition. */
 export function createPullRequestRestAuthorityProvenance(input: {
   trigger: GitHubFetchTrigger;
   credentialType: GitHubFetchCredentialType;
@@ -34,7 +33,6 @@ export function createPullRequestRestAuthorityProvenance(input: {
   };
 }
 
-/** Removes source/mechanism before passing context to the REST provider. */
 export function toPullRequestRestAuthorityObservation(
   provenance: RepositoryDefaultProvenance
 ): GitHubPullRequestRestAuthorityObservation {
@@ -49,7 +47,6 @@ export function toPullRequestRestAuthorityObservation(
   };
 }
 
-/** Persists an exact typed poorer observation for a failed PR provider read. */
 export function persistPullRequestProviderFailure<T>(
   db: Pick<
     TransactionClient,

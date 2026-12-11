@@ -94,7 +94,7 @@ export const gridPreferenceResetQuerySchema = z
 
 export const gridPreferenceUpsertRequestEnvelopeShape = {
   ...gridPreferenceSelectorShape,
-  value: z.unknown(),
+  value: z.unknown().optional(),
   expectedRevision: gridPreferenceExpectedRevisionSchema.optional(),
 } satisfies Record<keyof GridPreferenceUpsertRequest, z.ZodTypeAny>;
 
@@ -143,12 +143,6 @@ export const gridPreferenceRevisionConflictSchema: z.ZodType<GridPreferenceRevis
     })
     .strict();
 
-/**
- * Keys-covered guard for the strict write responses below: a field the route
- * starts emitting must be taught here, or every client still parsing with this
- * schema reads a stored write as failed. ISS-12552 added `operationReceipt`,
- * which an API-key write carries.
- */
 const gridPreferenceUpsertResponseShape = {
   status: z.literal(GridPreferenceWriteStatus.Stored),
   preference: gridPreferenceSchema,

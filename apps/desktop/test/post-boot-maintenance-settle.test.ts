@@ -1,14 +1,3 @@
-/**
- * @file post-boot-maintenance-settle.test.ts
- * @description Regression tests for the main-process "initial collector import
- * complete" readiness signal (`getDashboardReady`, surfaced over the runtime-info
- * IPC). The signal is fired from `attachPostBootMaintenanceSettle`. Post-boot
- * maintenance is best-effort background re-derivation, so the signal must settle
- * for the active generation on BOTH success and failure — a rejected maintenance
- * run must not strand the readiness signal un-fired forever. Generation/supersede
- * semantics are preserved: a superseded generation must NOT fire (a newer
- * generation owns the signal), and the finalizer always runs.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { attachPostBootMaintenanceSettle } from "../src/main/lifecycle/post-boot-maintenance-settle.js";
@@ -38,10 +27,6 @@ test("STILL fires the readiness signal when maintenance rejects (throbber clears
   let finallyCount = 0;
   const failure = new Error("post-boot maintenance boom");
 
-  // Before the fix this promise had no `.catch`: a rejected maintenance run left
-  // the readiness signal un-fired forever (throbber stuck) and surfaced an
-  // unhandled rejection. attachPostBootMaintenanceSettle must absorb the
-  // rejection, log it, and still settle the active generation.
   await attachPostBootMaintenanceSettle(Promise.reject(failure), 7, {
     isActive: (gen) => gen === 7,
     onSettleActive: (gen) => settled.push(gen),
@@ -60,7 +45,6 @@ test("does NOT fire for a superseded generation on success", async () => {
   const settled: number[] = [];
   let finallyCount = 0;
 
-  // isActive returns false: a newer scheduled generation owns the signal now.
   await attachPostBootMaintenanceSettle(Promise.resolve(), 2, {
     isActive: () => false,
     onSettleActive: (gen) => settled.push(gen),
@@ -103,9 +87,6 @@ test("does NOT fire for a superseded generation on rejection, but still logs and
 });
 
 test("resolves without rejecting even when maintenance rejects (no unhandled rejection)", async () => {
-  // The returned promise must resolve (not reject) so the caller's `.finally`
-  // chain and cancellation `await task.catch(...)` paths behave, and so the
-  // process never sees an unhandled rejection from post-boot maintenance.
   await assert.doesNotReject(() =>
     attachPostBootMaintenanceSettle(Promise.reject(new Error("x")), 1, {
       isActive: () => true,

@@ -12,7 +12,6 @@ import {
 import type { BranchLinkRow, BranchPrRow } from "../database/branch-reads.js";
 import { deriveDesktopPrState } from "./branch-associated-pull-request-projection.js";
 
-/** Normalize complete persisted Desktop merged-PR publication LOC. */
 export function desktopPublicationLocEvidence(
   items: readonly BranchRow[],
   links: readonly BranchLinkRow[],

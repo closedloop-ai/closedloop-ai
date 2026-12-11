@@ -1,13 +1,3 @@
-/**
- * @file prisma-client-raw-coercion.test.ts
- * @description Direct coverage for the raw-SQL compatibility shim that
- * `createDesktopPrisma` wraps around the Prisma libSQL client
- * (`wrapRawCoercion`). The raw write paths rely on this shim for two transforms
- * the Prisma adapter drops but raw SQL needs: `$N`→`?N` placeholder translation
- * and per-arg bind coercion. These tests exercise the real factory over a real
- * on-disk libSQL database (no mocks) so a regression in either transform fails
- * here instead of silently corrupting an import/backfill transaction.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -53,11 +43,6 @@ async function openProbe(): Promise<{
 test("translates $N placeholders to ?N so out-of-order params bind by index", async () => {
   const { prisma, close } = await openProbe();
   try {
-    // $2/$3 appear textually before $1. SQLite treats `$N` as a NAMED parameter
-    // numbered by order of first appearance, so without translateNumberedParams
-    // the positional args would misbind ($2←arg0, $3←arg1, $1←arg2). The shim
-    // rewrites these to `?N`, which bind by explicit 1-based index regardless of
-    // textual order — the contract the converted `$N`-style SQL assumes.
     const rows = await prisma.client.$queryRawUnsafe<
       { b_first: number | bigint; c_second: string; a_third: string }[]
     >("SELECT $2 AS b_first, $3 AS c_second, $1 AS a_third", "A", 2, "C");
@@ -73,11 +58,6 @@ test("coerces boolean/Date/object/undefined/bigint binds inside a $transaction",
   const { prisma, close } = await openProbe();
   try {
     const ts = new Date("2026-06-24T00:00:00.000Z");
-    // The adapter binds args straight to the driver, which only accepts numbers,
-    // strings, bigints, buffers, and null. Each of these would otherwise throw
-    // "SQLite3 can only bind ..." and roll back the whole transaction. The shim
-    // re-wraps the interactive-transaction `tx`, so coercion applies on `tx`
-    // too — boolean→0/1, Date→ISO, object→JSON (bigint-safe), undefined→null.
     await prisma.write((client) =>
       client.$transaction(async (tx) => {
         await tx.$executeRawUnsafe(
@@ -123,8 +103,6 @@ test("coerces a boolean false bind to 0 on the read escape hatch outside a trans
         false
       )
     );
-    // The read escape hatch (`prisma.client.$queryRawUnsafe`) is wrapped too, so
-    // a boolean bind in a WHERE coerces to 0/1 and matches the stored value.
     const rows = await prisma.client.$queryRawUnsafe<{ id: string }[]>(
       "SELECT id FROM probe WHERE flag = $1",
       false

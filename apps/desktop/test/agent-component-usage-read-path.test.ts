@@ -1,21 +1,3 @@
-/**
- * @file agent-component-usage-read-path.test.ts
- * @description ISS-5364: proves the E2E agent-component USAGE corpus
- * (`test/e2e/helpers/seed-agent-component-usage-db.ts`) survives the PRODUCTION
- * inventory read, rather than merely inserting rows the reader then filters out.
- *
- * This exists because an E2E seeder is otherwise unfalsifiable from the outside:
- * a corpus that writes cleanly but is dropped by a read predicate produces the
- * same green "the page rendered" as a corpus that works, and the alignment
- * assertions the seeder unblocks would then be measuring a table of identical
- * zeroes.
- *
- * So this executes the seeder's OWN statement list against an ephemeral migrated
- * store, then reads it back through `listAgentComponentsLocal` wired to the real
- * `createSqliteSessionSyncSource` — the same reader and the same session source
- * the packaged renderer's local IPC data source uses.
- */
-
 import assert from "node:assert/strict";
 import { AgentComponentKind } from "@repo/api/src/types/agent-component";
 import {
@@ -54,11 +36,6 @@ const PRICED_COST_USD = 4;
 const VALUE_INVOCATIONS = 12;
 const UNAVAILABLE_INVOCATIONS = 3;
 
-/**
- * The corpus shape the desktop ISS-5333 alignment spec seeds: one row whose
- * invoking session is priced, one whose session carries no priced spend, both
- * with real counts.
- */
 function corpus(): AgentComponentUsageCorpus {
   return {
     sessions: [
@@ -67,7 +44,6 @@ function corpus(): AgentComponentUsageCorpus {
         sessionId: PRICED_SESSION_ID,
       },
       {
-        // No `costUsd` — the unavailable-metric control.
         sessionId: UNPRICED_SESSION_ID,
       },
     ],
@@ -95,7 +71,6 @@ function corpus(): AgentComponentUsageCorpus {
   };
 }
 
-/** Run the seeder's own statement list through the store's write path. */
 async function applyCorpus(
   prisma: DesktopPrisma,
   seed: AgentComponentUsageCorpus
@@ -128,17 +103,12 @@ test("ISS-5364: the seeded usage corpus survives listAgentComponentsLocal", asyn
     assert.ok(value, "the value row must survive the inventory read");
     assert.ok(unavailable, "the unavailable row must survive the read");
 
-    // The counts are what the sortable count columns render. Asserted as exact
-    // values, not merely "> 0": a fold that attributed every usage row to one
-    // identity would still clear a non-zero check.
     assert.equal(value.invocations, VALUE_INVOCATIONS);
     assert.equal(value.sessions, 1);
     assert.equal(unavailable.invocations, UNAVAILABLE_INVOCATIONS);
     assert.equal(unavailable.sessions, 1);
     assert.equal(value.kind, AgentComponentKind.Subagent);
 
-    // ISS-12709: the LOC numerator came from `artifacts.lines_added`, which no
-    // longer exists, so the ratio reads as absent for every row.
     assert.equal(value.locPerDollar, null);
     assert.equal(unavailable.locPerDollar, null);
   } finally {
@@ -146,23 +116,6 @@ test("ISS-5364: the seeded usage corpus survives listAgentComponentsLocal", asyn
   }
 });
 
-/**
- * The E2E seeder stamps `sessions.data_revision` with a PINNED copy of
- * `DATA_REVISION`, because importing the real constant into a Playwright spec
- * graph breaks e2e COLLECTION outright (see `SEEDED_DATA_REVISION`'s docstring).
- * This is the drift guard that makes the pin safe.
- *
- * If it ever fails, the seeded sessions have gone stale against the current
- * revision and boot maintenance will re-derive them. Since ISS-5464 the corpus
- * also seeds the `agent_component_invocations` rows that re-derivation reads, so
- * a stale pin no longer empties the rollup — the rebuild reproduces it (that is
- * what the boot-maintenance survival test below proves). The pin is still worth
- * holding: a session left stale is re-derived on every boot for no reason, and
- * the drift is far cheaper to read here than in a Playwright timeout.
- *
- * Fix by updating `SEEDED_DATA_REVISION` in
- * `test/e2e/helpers/seed-agent-component-usage-db.ts` to the new value.
- */
 test("the E2E seeder's pinned data revision tracks effectiveDataRevision()", () => {
   assert.equal(
     SEEDED_DATA_REVISION,
@@ -171,28 +124,6 @@ test("the E2E seeder's pinned data revision tracks effectiveDataRevision()", () 
   );
 });
 
-/**
- * ISS-5464: the corpus must survive BOOT MAINTENANCE, not merely a cold read.
- *
- * This is the regression that four separate fixes walked past, because every
- * in-process proof before it read the store the seeder had just written and
- * stopped there. The desktop app does not: `startBootMaintenance`
- * (`src/main/database/boot-maintenance.ts`) runs `backfillSessionAnalytics`
- * FIRST at db open, that pass selects every session lacking a
- * `session_analytics` row — which is every session this seeder writes — and it
- * replaces their component usage from `agent_component_invocations`.
- *
- * Crucially that gate is an anti-join on `session_analytics`, NOT a
- * `data_revision` comparison, so the `SEEDED_DATA_REVISION` pin above does not
- * close it and a corpus can be simultaneously revision-current and destroyed on
- * boot. Before the fix this test's post-boot read returned ZERO sessions and the
- * rollup had been re-keyed to a phantom `tool`/`SeedTool` identity minted from
- * the seeder's own substantive tool event.
- *
- * So the assertions are deliberately made on BOTH sides of the pass, and the
- * pre-boot side is not redundant: without it a corpus that never produced any
- * sessions at all would satisfy the post-boot equality just as well.
- */
 test("ISS-5464: the seeded corpus survives boot maintenance", async () => {
   const { prisma, close } = await openTestPrisma();
   try {
@@ -213,7 +144,6 @@ test("ISS-5464: the seeded corpus survives boot maintenance", async () => {
       "the seeded session must be on the detail Sessions tab before boot"
     );
 
-    // Exactly what `startBootMaintenance` runs first at db open.
     await backfillSessionAnalytics(prisma, () => undefined);
 
     const after = await read();
@@ -233,8 +163,6 @@ test("ISS-5464: the seeded corpus survives boot maintenance", async () => {
       "the rebuilt rollup must reproduce the seeded invocation count exactly"
     );
 
-    // The identity must still be the seeded component, not a phantom minted
-    // from the corpus's own tool event — the precise failure mode ISS-5464 hit.
     const identities = await prisma.client.$queryRawUnsafe<
       { component_kind: string; component_key: string }[]
     >(
@@ -250,14 +178,6 @@ test("ISS-5464: the seeded corpus survives boot maintenance", async () => {
   }
 });
 
-/**
- * ISS-5464: the seeder pins the invocation enum members as string literals for
- * the same Playwright-loader reason `SEEDED_DATA_REVISION` is pinned (a deep
- * `@repo/api/src/...` specifier collapses e2e collection to "No tests found").
- * This is the drift guard that makes those pins safe — a rename of any member
- * fails here, naming the file, instead of seeding an unrecognised value that
- * silently changes what the rebuild derives.
- */
 test("ISS-5464: the seeder's pinned invocation literals track @repo/api", () => {
   assert.deepEqual(
     seededInvocationLiterals(),

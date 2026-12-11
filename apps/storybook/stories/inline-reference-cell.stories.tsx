@@ -22,18 +22,6 @@ const SEARCH = {
   placeholder: "Search references…",
 };
 
-/**
- * The reference grid editor (PRD-722): one linked record or a set, chosen
- * from a searchable list the host loads. A pick commits the whole set, and a
- * refused write puts the previous targets back.
- *
- * States that do not apply, and why:
- *
- * - **Hover and focus-visible** are CSS only.
- * - **Loading** and **Error** are the host's: it hands its own status in
- *   place of the options (`listStatus`), shown in Host Status.
- * - **Disabled and no permission** are both `readOnly` (Read Only).
- */
 const meta = {
   title: "Composites/Shared/Artifact List/Inline Reference Cell",
   component: InlineReferenceCell,
@@ -44,7 +32,6 @@ const meta = {
     multiple: { control: "boolean" },
     values: { control: "object" },
     readOnly: { control: "boolean" },
-    // Fixtures: options, slots and the controlled query are the host's.
     options: { control: false },
     renderValues: { control: false },
     valueLabel: { control: false },
@@ -72,7 +59,6 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** A single reference: choosing a target links it and closes. */
 export const Default: Story = {
   render: (args) => <ControlledReferences {...args} />,
   play: async ({ args, canvasElement }) => {
@@ -87,7 +73,6 @@ export const Default: Story = {
   },
 };
 
-/** Nothing linked: the trigger is named for the action ("Set Blocks"). */
 export const Empty: Story = {
   args: { values: [] },
   render: (args) => <ControlledReferences {...args} />,
@@ -99,7 +84,6 @@ export const Empty: Story = {
   },
 };
 
-/** Read-only, which is also how a viewer without write permission sees it. */
 export const ReadOnly: Story = {
   args: { readOnly: true },
   render: (args) => <ControlledReferences {...args} />,
@@ -109,7 +93,6 @@ export const ReadOnly: Story = {
   },
 };
 
-/** A set: each choice toggles, the list stays open, the footer counts. */
 export const Multiple: Story = {
   tags: ["!manifest"],
   args: {
@@ -120,7 +103,6 @@ export const Multiple: Story = {
   render: (args) => <ControlledReferences {...args} />,
 };
 
-/** The host's status in place of the options, while it loads. */
 export const HostStatus: Story = {
   tags: ["!manifest"],
   args: {
@@ -133,10 +115,6 @@ export const HostStatus: Story = {
   render: (args) => <ControlledReferences {...args} />,
 };
 
-/**
- * The commit below always rejects, and the cell puts the previous target back
- * rather than leaving the new one on screen looking saved.
- */
 export const WriteRejects: Story = {
   tags: ["!manifest"],
   args: {
@@ -159,7 +137,6 @@ export const WriteRejects: Story = {
   },
 };
 
-/** The same cell in the dark theme. */
 export const Dark: Story = {
   render: (args) => <ControlledReferences {...args} />,
   globals: { theme: "dark" },
@@ -191,8 +168,6 @@ function ControlledReferences({
 }: InlineReferenceCellProps) {
   const [values, setValues] = useState(initialValues);
   const [query, setQuery] = useState("");
-  // The Controls panel is a second author of the set, so the arg outranks
-  // what the story has picked.
   useEffect(() => setValues(initialValues), [initialValues]);
   const normalized = query.trim().toLowerCase();
   const matching = options.filter((option) =>
@@ -208,15 +183,13 @@ function ControlledReferences({
           <ReferenceSearchStatus
             error={false}
             isLoading={false}
-            onRetry={() => undefined}
+            onRetry={() => setQuery("")}
             optionCount={0}
             query={query}
           />
         ) : undefined
       }
       onCommit={(next) =>
-        // Settle before echoing, as a host does: echoing first would make the
-        // pick the confirmed value and leave a refusal nothing to restore.
         Promise.resolve(onCommit(next)).then(() => setValues(next))
       }
       onQueryChange={setQuery}

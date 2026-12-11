@@ -3,24 +3,6 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import type { PostHog } from "posthog-js";
 
-/**
- * Shared harness for the two suites that drive a REAL posthog-js: the ISS-8295
- * default-property cases and the ISS-8305/8306/8307 redaction cases.
- *
- * Not `*.test.ts`, so vitest's include glob leaves it uncollected. It exists
- * because both suites need the same three things — the version the provider
- * really initializes, a transport that keeps events in-process, and a capture
- * of the WHOLE emitted payload — and a second copy of the capture helper had
- * already drifted: one recorded `$set_once` and the other did not, which
- * silently narrowed a whole-payload leak assertion that named a `$set_once`
- * property as its reason for existing.
- */
-
-/**
- * Transport plumbing only — a memory store, no batching, no remote config, no
- * automatic capture. Nothing here touches property construction, which is the
- * thing both suites are actually asserting on.
- */
 export const IN_PROCESS_POSTHOG_OPTIONS = {
   persistence: "memory",
   request_batching: false,
@@ -43,10 +25,6 @@ export type CapturedEvent = {
   setOnce?: Record<string, unknown>;
 };
 
-/**
- * The `posthog-js` version `@posthog/next` resolves — the copy production
- * initializes, which is not the one a bare `posthog-js` specifier finds here.
- */
 export function shippedPostHogVersion(): string {
   const fromHere = createRequire(import.meta.url);
   const fromPostHogNext = createRequire(fromHere.resolve("@posthog/next"));
@@ -73,12 +51,6 @@ export function navigateTo(pathWithQuery: string): void {
   window.history.replaceState({}, "", pathWithQuery);
 }
 
-/**
- * Capture one event and return the WHOLE payload posthog-js handed its
- * transport, `$set` and `$set_once` included — those carry `$initial_current_url`,
- * so a helper that dropped them would quietly narrow every leak assertion built
- * on top of it.
- */
 export function captureEvent(
   client: PostHog,
   eventName: string,
@@ -105,7 +77,6 @@ export function captureEvent(
   return event;
 }
 
-/** The autocapture shape: no `$current_url` of ours, so the one on the payload is posthog-js's own. */
 export function captureAutocaptureClick(client: PostHog): CapturedEvent {
   return captureEvent(client, "$autocapture", { $event_type: "click" });
 }

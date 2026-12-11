@@ -1,9 +1,3 @@
-/**
- * @file auto-update-wiring-harness.ts
- * @description The harness the update-lane suites drive: a recording
- * `autoUpdater` double, the wiring deps over live state, the per-case reset and
- * restore, and the updater payloads more than one suite reads.
- */
 import { vi } from "vitest";
 import type { DesktopUpdateWiringDeps } from "../../src/main/update/auto-update-wiring.js";
 import { FAKE_UPDATE_FEED_ENV } from "../../src/main/update/fake-update-feed.js";
@@ -26,7 +20,6 @@ import { createUpdateTelemetryDouble } from "./update-telemetry-double.js";
 
 export type UpdaterListener = (...payload: unknown[]) => void;
 
-/** The recording `autoUpdater` double; a suite's `electron-updater` mock serves it. */
 export const updater = (() => {
   const registrations: [string, UpdaterListener][] = [];
   const stub = {
@@ -59,7 +52,6 @@ const platformDescriptor = Object.getOwnPropertyDescriptor(process, "platform");
 const originalExecPath = process.execPath;
 const originalFakeFeed = process.env[FAKE_UPDATE_FEED_ENV];
 
-/** Every interval a case armed, cleared by {@link restoreWiringHarness}. */
 export const timers: NodeJS.Timeout[] = [];
 
 export type HarnessOptions = {
@@ -71,12 +63,6 @@ export type HarnessOptions = {
   existingTimer?: NodeJS.Timeout | null;
 };
 
-/**
- * The deps a suite hands `installDesktopUpdateLane`, over live state. Each
- * renderer notify is fed through the banner's own reducer, as the preload bridge
- * delivers it. Installing is the suite's, so this module never loads the wiring
- * (and with it `electron-updater`, whose mock serves {@link updater}).
- */
 export function createWiringLane(options: HarnessOptions = {}) {
   setElectronAppIsPackaged(options.isPackaged ?? true);
   if (options.fakeFeed === true) {
@@ -134,7 +120,6 @@ export function createWiringLane(options: HarnessOptions = {}) {
   };
 }
 
-/** Every listener registered for `event`, in registration order. */
 export function handlersFor(event: string): UpdaterListener[] {
   return updater.registrations
     .filter(([name]) => name === event)
@@ -147,7 +132,6 @@ export function emit(event: string, ...payload: unknown[]): void {
   }
 }
 
-/** Per-case reset: a fresh updater double, electron stub and feed env. */
 export function resetWiringHarness(): void {
   resetElectronModuleStub();
   updater.registrations.length = 0;
@@ -162,7 +146,6 @@ export function resetWiringHarness(): void {
   Reflect.deleteProperty(process.env, FAKE_UPDATE_FEED_ENV);
 }
 
-/** Per-case restore: intervals, mocks, and the process state a case rewrote. */
 export function restoreWiringHarness(): void {
   for (const timer of timers) {
     clearInterval(timer);
@@ -186,12 +169,15 @@ export const PAST_ONE_POLL_MS = 5 * 60 * 1000 + 1;
 export const AUTO_UPDATE_TAG = "auto-update";
 export const NETWORK_MESSAGE = "net::ERR_INTERNET_DISCONNECTED";
 export const TIMED_OUT_MESSAGE = "net::ERR_TIMED_OUT";
-/**
- * The two `error` details electron-updater 6.8.7 sends, spelled out rather than
- * read off the production prefix: a check failure (`AppUpdater.js:271`) and a
- * download failure (`dispatchError`, the bare stack).
- */
 export const CHECK_FAILURE_DETAIL =
   "Cannot check for updates: Error: net::ERR_TIMED_OUT\n    at SimpleURLLoaderWrapper";
 export const DOWNLOAD_FAILURE_DETAIL =
   "Error: net::ERR_TIMED_OUT\n    at SimpleURLLoaderWrapper";
+
+export function failCheckLikeUpdater(
+  message = TIMED_OUT_MESSAGE
+): Promise<unknown> {
+  const failure = new Error(message);
+  emit("error", failure, CHECK_FAILURE_DETAIL);
+  return Promise.reject(failure);
+}

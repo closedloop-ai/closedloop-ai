@@ -23,7 +23,6 @@ type DesktopPhaseAttributionInput = {
   loadedSessions: readonly SyncedAgentSession[];
 };
 
-/** Project detail phase attribution from loaded session and PR evidence. */
 export function buildDesktopPhaseAttribution(
   input: DesktopPhaseAttributionInput
 ): BranchPhaseAttributionResult {

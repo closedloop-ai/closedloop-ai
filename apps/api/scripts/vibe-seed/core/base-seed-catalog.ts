@@ -1,12 +1,5 @@
 import { Priority } from "@repo/api/src/types/common";
 
-/**
- * ISS-12135 (bug 23): the vibe org's projects and the work inside them. Each
- * topic is one feature with its own PRD, plan, supporting doc and issues, all
- * filed under the project whose name fits it. Seeded data, not product copy.
- */
-
-/** Where a topic is in its life; statuses and dates derive from it. */
 export const TopicStage = {
   Shipped: "shipped",
   Building: "building",
@@ -17,12 +10,10 @@ export const TopicStage = {
 } as const;
 export type TopicStage = (typeof TopicStage)[keyof typeof TopicStage];
 
-/** Who leads or writes a piece of work; mapped to seeded people by role. */
 export const SeedRole = {
   Pm: "pm",
   Engineer: "engineer",
   Designer: "designer",
-  /** The signed-in person: on Vercel the person running the session adopts this row. */
   Admin: "admin",
 } as const;
 export type SeedRole = (typeof SeedRole)[keyof typeof SeedRole];
@@ -40,15 +31,10 @@ export type CatalogTopic = {
   readonly priority: Priority;
   readonly doc: SupportingDocKind | null;
   readonly issues: readonly string[];
-  /** The signed-in person writes the PRD and takes some of the issues. */
   readonly adminOwned?: boolean;
 };
 
 export type CatalogProject = {
-  /**
-   * The base seed's key for the project this one replaces: its row id is
-   * `deterministicUuid("project:<org>:<key>")`, which survives the relabel.
-   */
   readonly baseKey: string;
   readonly name: string;
   readonly description: string;

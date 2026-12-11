@@ -11,21 +11,6 @@ import {
   upsertGitHubReviewCommentThread,
 } from "@/app/comments/service/github/github-projection";
 
-/**
- * DB-backed coverage for the unified GitHub comment projection.
- *
- * A real database is not incidental here — it is the point. The sibling
- * `github-projection.test.ts` drives a hand-rolled fake `tx`, which cannot
- * produce a genuine P2002 or a real scope check. The two hazards this file
- * targets are the ones `apps/api/AGENTS.md` calls out by name:
- *
- *  - "a raw GitHub comment id is not globally unique across those comment
- *    families" — the same numeric id may legitimately exist as BOTH an issue
- *    comment and a review comment, so identity must include the thread kind;
- *  - "do not assume the provider payload arrives parent-first" — a reply may be
- *    projected before the comment it replies to.
- */
-
 const EXTERNAL_ID_CONFLICT = /external_id_conflict/;
 const REQUIRES_A_COMMENT = /at least one comment/;
 
@@ -54,8 +39,6 @@ async function seedBranchWithPullRequest(): Promise<Scope> {
       },
     })
   );
-  // The projection's branchArtifactId FK points at BranchDetail.artifactId, not
-  // at Artifact — a branch artifact alone is not enough to hang a thread on.
   await withDb((db) =>
     db.branchDetail.create({
       data: {
@@ -103,7 +86,6 @@ const baseInput = (scope: Scope) => ({
   pullRequestDetailId: scope.pullRequestDetailId,
 });
 
-/** Count projection rows for a scope, by thread kind. */
 async function threadKinds(scope: Scope): Promise<string[]> {
   const threads = await withDb((db) =>
     db.gitHubCommentThreadProjection.findMany({
@@ -152,7 +134,6 @@ describeIfDb("GitHub projection — issue comment threads", () => {
         })
       );
 
-      // A webhook redelivery must update in place, not fork a second thread.
       expect(second.threadId).toBe(first.threadId);
       expect(await threadKinds(scope)).toHaveLength(1);
     });
@@ -200,9 +181,6 @@ describeIfDb("GitHub projection — comment-kind scoping", () => {
         })
       );
 
-      // AGENTS.md: a raw GitHub comment id is NOT globally unique across the
-      // issue-comment and review-comment families. Collapsing them would make
-      // one family's comment overwrite the other's.
       expect(review.threadId).not.toBe(issue.threadId);
       expect(await threadKinds(scope)).toEqual([
         GitHubCommentThreadKind.ISSUE_COMMENT,
@@ -223,11 +201,6 @@ describeIfDb("GitHub projection — comment-kind scoping", () => {
         })
       );
 
-      // `Comment.externalId` is globally unique on (threadKind, githubCommentId),
-      // which matches GitHub: a comment id is unique across the whole provider,
-      // so the SAME id surfacing under another PR — or another org — is corrupt
-      // input, not a second legitimate comment. The guard refuses rather than
-      // silently reattaching one PR's comment to another's thread.
       await expect(
         withDb.tx((tx) =>
           upsertGitHubIssueCommentThread(tx as never, {
@@ -289,8 +262,6 @@ describeIfDb("GitHub projection — review threads", () => {
     await autoRollbackTransaction(async () => {
       const scope = await seedBranchWithPullRequest();
 
-      // AGENTS.md: do not assume the provider payload arrives parent-first.
-      // The reply precedes its parent in the array on purpose.
       const result = await withDb.tx((tx) =>
         upsertGitHubReviewCommentThread(tx as never, {
           ...baseInput(scope),
@@ -308,7 +279,6 @@ describeIfDb("GitHub projection — review threads", () => {
           select: { comment: { select: { parentCommentId: true } } },
         })
       );
-      // The backfill pass must have resolved the parent link despite the order.
       expect(reply?.comment.parentCommentId).not.toBeNull();
     });
   });
@@ -334,7 +304,6 @@ describeIfDb("GitHub projection — review threads", () => {
           select: { comment: { select: { parentCommentId: true } } },
         })
       );
-      // An unresolvable parent is left null rather than guessed at.
       expect(orphan?.comment.parentCommentId).toBeNull();
     });
   });

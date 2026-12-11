@@ -27,11 +27,6 @@ import {
   TranscriptSourceHarness,
 } from "../src/main/transcript-sync/transcript-sync-types.js";
 
-/**
- * ISS-12135 bug 55: a vibe profile's transcript sync rows named files nobody
- * wrote, so Desktop's local trace refused every corpus session.
- */
-
 const TIME_MAP: VibeCorpusTimeMap = {
   shiftMs: 3_600_000,
   importStartedAt: "2026-10-07T00:00:00.000Z",
@@ -92,8 +87,6 @@ describe("writeSeededTranscripts", () => {
           })
         );
       }
-      // codex-1 is imported with no markers, as the link pass leaves a session
-      // whose repo never resolves; claude-1 and other carry the build's.
       await seedSessions(db, ["claude-1", "codex-1", "other"]);
       await seedBackfillMarkers(db, ["claude-1", "other"]);
     } finally {
@@ -101,9 +94,7 @@ describe("writeSeededTranscripts", () => {
     }
     writeFileSync(vibeCorpusTimeMapPath(storePath), JSON.stringify(TIME_MAP));
 
-    const result = await writeSeededTranscripts(storePath, corpusDir, () => {
-      // quiet
-    });
+    const result = await writeSeededTranscripts(storePath, corpusDir, () => {});
 
     assert.deepEqual(result, { written: 2, dropped: 1 });
     const expected = vibeCorpusTranscriptText(RAW, TIME_MAP);

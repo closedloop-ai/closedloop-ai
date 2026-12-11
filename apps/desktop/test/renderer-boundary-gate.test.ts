@@ -1,10 +1,3 @@
-/**
- * ISS-11262: the renderer isolation rules in scripts/dependency-cruiser.config.cjs,
- * driven through the shipped gate entrypoint so a rule that never fires cannot
- * pass as a clean tree. The production renderer has zero violations, so each
- * rule needs a positive control: a fixture built to break it, where the
- * forbidden module sits one hop behind an innocent `src/shared` import.
- */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";

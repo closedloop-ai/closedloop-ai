@@ -1,9 +1,5 @@
-/**
- * @description FEA-3741 (slice 1) — the CLI Tools block renders a "Data
- * Collection" card with a per-tool ON/OFF switch for each collectable agent
- * tool (Claude/Cursor/Copilot), defaulting ON and persisting a toggle through
- * the updateSettings IPC.
- */
+import { FeatureFlagAdapterProvider } from "@repo/app/shared/feature-flags/provider";
+import { GROK_SESSION_COLLECTION_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
 import {
   cleanup,
   fireEvent,
@@ -12,6 +8,8 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { FEATURE_FLAGS } from "../../../../shared/feature-flags";
+import { DESKTOP_COLLECT_GROK_ENABLED_FEATURE_FLAG_KEY } from "../../../../shared/feature-flags-collection";
 import { DesktopAppPanel } from "../../../settings-v2/panels/desktop-app-panel";
 import { desktopAppPanelMountReads } from "./desktop-app-panel-mount-reads";
 
@@ -55,7 +53,6 @@ function installDesktopApi(initial: SettingsRecord = {}): {
 
 describe("Settings Data Collection toggles (FEA-3741)", () => {
   it("renders a per-tool collection switch, defaulting ON when the setting is absent", async () => {
-    // Settings record does not carry the collect* keys → registry default (ON).
     installDesktopApi({});
     render(<DesktopAppPanel />);
 
@@ -64,12 +61,10 @@ describe("Settings Data Collection toggles (FEA-3741)", () => {
     const claudeSwitch = await screen.findByRole("switch", {
       name: "Toggle Collect Claude Code sessions",
     });
-    // Default ON even though the key is absent from the loaded settings.
     await waitFor(() =>
       expect(claudeSwitch.getAttribute("aria-checked")).toBe("true")
     );
 
-    // All three tools have a toggle.
     expect(
       screen.getByRole("switch", { name: "Toggle Collect Cursor sessions" })
     ).toBeDefined();
@@ -138,8 +133,6 @@ describe("Settings Data Collection toggles (FEA-3741)", () => {
 
     fireEvent.click(claudeSwitch);
 
-    // A failed privacy change is NOT silent: an inline error shows and the
-    // switch stays at its last-known (ON) value rather than a false OFF.
     await screen.findByText("collection IPC failed");
     expect(claudeSwitch.getAttribute("aria-checked")).toBe("true");
   });
@@ -156,8 +149,6 @@ describe("Settings Data Collection toggles (FEA-3741)", () => {
     });
     render(<DesktopAppPanel />);
 
-    // The card renders an honest failure message and no collection switches
-    // (a failed read must never assert an ON default it did not read).
     await screen.findByText(
       "Couldn't read your collection settings. Reopen Settings to try again."
     );
@@ -166,5 +157,47 @@ describe("Settings Data Collection toggles (FEA-3741)", () => {
         name: "Toggle Collect Claude Code sessions",
       })
     ).toBeNull();
+  });
+
+  describe("ISS-13257: the Grok toggle follows the grok-session-collection key", () => {
+    const grokLabel = FEATURE_FLAGS.find(
+      (flag) => flag.key === DESKTOP_COLLECT_GROK_ENABLED_FEATURE_FLAG_KEY
+    )?.label;
+
+    function renderWithGrokFlag(enabled: boolean) {
+      const adapter = {
+        useFeatureFlagEnabled: (key: string) =>
+          key === GROK_SESSION_COLLECTION_FEATURE_FLAG_KEY && enabled,
+      };
+      render(
+        <FeatureFlagAdapterProvider adapter={adapter}>
+          <DesktopAppPanel />
+        </FeatureFlagAdapterProvider>
+      );
+    }
+
+    it("renders the Grok switch, defaulting ON, when the key is on", async () => {
+      installDesktopApi({});
+      renderWithGrokFlag(true);
+
+      const grokSwitch = await screen.findByRole("switch", {
+        name: `Toggle ${grokLabel}`,
+      });
+      await waitFor(() =>
+        expect(grokSwitch.getAttribute("aria-checked")).toBe("true")
+      );
+    });
+
+    it("renders no Grok switch when the key is off", async () => {
+      installDesktopApi({});
+      renderWithGrokFlag(false);
+
+      await screen.findByRole("switch", {
+        name: "Toggle Collect Claude Code sessions",
+      });
+      expect(
+        screen.queryByRole("switch", { name: `Toggle ${grokLabel}` })
+      ).toBeNull();
+    });
   });
 });

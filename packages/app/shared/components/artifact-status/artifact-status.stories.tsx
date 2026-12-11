@@ -1,4 +1,5 @@
 import { DocumentStatus, IssueStatus } from "@closedloop-ai/loops-api/document";
+import { ARTIFACT_STATUS_LABEL_HONESTY_FEATURE_FLAG_KEY } from "@repo/api/src/__tests__/support/retired-feature-flag-keys";
 import {
   ArtifactStatusEditSurface,
   ArtifactStatusReadOnlyReason,
@@ -17,13 +18,9 @@ import type {
   ArtifactStatusView,
 } from "@repo/app/shared/lib/artifact-status-view-contract";
 import { ArtifactStatusVariant } from "@repo/app/shared/lib/artifact-status-view-contract";
-import { ARTIFACT_STATUS_LABEL_HONESTY_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
 import type { Meta, StoryObj } from "@storybook/react";
 import { type ReactNode, useState } from "react";
 
-// Reachable rather than contrived: `Artifact.status` is a freeform column
-// carrying disjoint vocabularies, so a row written by a newer build arrives
-// with a value this one's fold cannot place.
 const UNRECOGNIZED_RAW_STATUS = "BRANCH_MERGED";
 
 const DOCUMENT_VIEW: ArtifactStatusView = {
@@ -53,12 +50,6 @@ const ISSUE_FACET: ArtifactStatusFacet = {
   vocabulary: ArtifactStatusVocabulary.Issue,
 };
 
-/**
- * All nine approved variants at once — the proof the champion mounts, which is
- * the whole of this ticket's Storybook obligation. The state matrix, the
- * light/dark and narrow/wide passes, the interaction and a11y tests and the
- * catalog entry are ISS-9302's.
- */
 function ArtifactStatusVariantGallery() {
   return (
     <div className="flex flex-col gap-4">
@@ -117,12 +108,6 @@ function ArtifactStatusVariantGallery() {
   );
 }
 
-/**
- * The editor drives a real transition: the champion is controlled, so the host
- * owns the value and hands back the view its own commit produced. That is the
- * contract ISS-9304 inherits, and a no-op handler would demonstrate the
- * opposite of it.
- */
 function EditorHost() {
   const [view, setView] = useState<ArtifactStatusView>({
     artifactId: "doc-3",
@@ -254,17 +239,11 @@ export const BoardLane: Story = {
   ),
 };
 
-/**
- * UAS-005 / UAS-023 — a status this build cannot place, with ISS-9560's gate
- * open. The mark is the muted marker no real status wears, the word is the
- * absence of a claim rather than the raw wire token, and the icon variant's
- * accessible name carries the sentence because it has nowhere to hover.
- */
 export const UnrecognizedStatus: Story = {
   render: () => (
     <FeatureFlagAdapterProvider
       adapter={createStaticFeatureFlagAdapter({
-        enabledFlags: [ARTIFACT_STATUS_LABEL_HONESTY_FEATURE_FLAG_KEY],
+        enabledFlags: [],
       })}
     >
       <div className="flex flex-col gap-4">
@@ -291,11 +270,6 @@ export const UnrecognizedStatus: Story = {
   ),
 };
 
-/**
- * UAS-024 — editability is a permission. A session's status is machine-written,
- * so the editor renders the mark and the reason and offers no control at all,
- * rather than a control that refuses on click.
- */
 export const ReadOnlyCapability: Story = {
   render: () => (
     <ArtifactStatus
@@ -311,10 +285,6 @@ export const ReadOnlyCapability: Story = {
   ),
 };
 
-/**
- * Editable with nothing legal to move to right now — distinct from read-only,
- * and deliberately not dressed as a refusal. The control exists and opens.
- */
 export const NoAllowedTargets: Story = {
   render: () => (
     <ArtifactStatus

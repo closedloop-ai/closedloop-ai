@@ -6,15 +6,11 @@ import type {
 } from "../../shared/sync-burndown-contract.js";
 
 export type LaneActivity = {
-  /** Units the lane was observed completing since the last sample. */
   workCompleted: number;
-  /** Bytes the lane put on the wire since the last sample, or null when uncounted. */
   bytesSent: number | null;
-  /** Queue rows the lane durably removed, or null when unmeasured. */
   queueRowsCleared?: number | null;
 };
 
-/** Complete measured inputs required to classify and report one sync lane. */
 export type SyncBurndownLaneInput = {
   lane: SyncLaneId;
   running: boolean;
@@ -26,9 +22,7 @@ export type SyncBurndownLaneInput = {
   chunksRemaining: number | null;
   deadLetteredCount: number;
   deadLetteredBasis: SyncLaneDeadLetteredBasis;
-  /** Whether the store actually queried this lane's queue in this sample. */
   remainderBasis: SyncLaneRemainderBasis;
-  /** Whether the lane's once-per-identity resume read is failing. */
   resumeBlocked: boolean;
   oldestPendingSinceIso: string | null;
   oldestPendingBasis: OldestPendingBasis;

@@ -10,12 +10,14 @@ import {
 } from "@repo/realtime-contract/doc-sync-internal";
 import { GrantAccess } from "@repo/realtime-contract/grants";
 import { DocSyncFirstOpenSeed } from "@repo/realtime-contract/protocol";
-import { verifyRealtimeToken } from "@repo/realtime-contract/token";
+import {
+  type RealtimeTokenLocalKey,
+  verifyRealtimeToken,
+} from "@repo/realtime-contract/token";
 import { InternalCallFailure } from "@repo/realtime-server/internal-call";
 import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DocSyncClientErrorCode } from "@/app/doc-sync/internal/internal-client";
-import type { RealtimeTokenLocalKey } from "@/env";
 import {
   DOC_SYNC_TOKEN_ISSUED_EVENT,
   DocSyncTokenErrorCode,
@@ -35,6 +37,7 @@ const mocks = vi.hoisted(() => ({
   findCanonicalSlugAndId: vi.fn(),
   probeFirstOpenSeed: vi.fn(),
   seedIfNeverStored: vi.fn(),
+  listOwners: vi.fn(),
   getLatestVersion: vi.fn(),
   verifyKeyWithMetadata: vi.fn(),
   findUserById: vi.fn(),
@@ -63,16 +66,14 @@ vi.mock("@/app/documents/document-service", () => ({
 vi.mock("@/app/documents/document-version-service", () => ({
   documentVersionService: { getLatest: mocks.getLatestVersion },
 }));
-// The real first-open seed runs; only the doc-sync client under it is stubbed.
 vi.mock("@/app/doc-sync/internal/internal-client", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   docSyncInternalClient: () => ({
     probeFirstOpenSeed: mocks.probeFirstOpenSeed,
     seedIfNeverStored: mocks.seedIfNeverStored,
+    listOwners: mocks.listOwners,
   }),
 }));
-// The API-key path runs the real wrapper, so its scope check is what refuses
-// a read-only key; only the stores it reads are stubbed.
 vi.mock("@/app/api-keys/service", () => ({
   apiKeysService: {
     verifyKeyWithMetadata: mocks.verifyKeyWithMetadata,
@@ -94,8 +95,6 @@ vi.mock("@/lib/auth/desktop-managed-pop", () => ({
 vi.mock("@repo/auth/desktop-session-jwt", () => ({
   isDesktopSessionToken: (token: string) => token === DESKTOP_TOKEN,
 }));
-// The desktop wrapper has its own suite; here it hands the handler the
-// identity its transport would resolve.
 vi.mock("@/lib/auth/with-desktop-session-auth", () => ({
   withDesktopSessionAuth:
     (handler: TransportHandler) =>
@@ -176,6 +175,22 @@ describe("POST /doc-sync/token", () => {
       ok: true,
       value: { applied: true, updateBytes: 10 },
     });
+    mocks.listOwners.mockResolvedValue([]);
+  });
+
+  it("adds the owner's address beside the shared url while owner routing names owners (ISS-13642)", async () => {
+    mocks.listOwners.mockResolvedValue([{ slot: 3, draining: false }]);
+
+    const body = (await (await callRoute({ room: ROOM })).json()) as TokenBody;
+
+    expect(body.data.url).toBe(PUBLIC_URL);
+    expect(body.data).toHaveProperty("ownerUrl", `${PUBLIC_URL}/o/3`);
+  });
+
+  it("adds no ownerUrl when no owner takes documents, so the response is today's", async () => {
+    const body = (await (await callRoute({ room: ROOM })).json()) as TokenBody;
+
+    expect(body.data).not.toHaveProperty("ownerUrl");
   });
 
   it("mints one write grant on the canonical document address, with the service url", async () => {
@@ -431,7 +446,6 @@ describe("POST /doc-sync/token", () => {
     const response = await callRoute(body);
 
     expect(response.status).toBe(400);
-    // Refused by the body schema, before any room is read as one.
     expect(await response.json()).not.toHaveProperty("code");
     expect(mocks.findCanonicalSlugAndId).not.toHaveBeenCalled();
   });

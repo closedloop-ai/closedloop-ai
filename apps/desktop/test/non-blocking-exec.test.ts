@@ -1,10 +1,3 @@
-/**
- * ISS-11414: `execFileNonBlocking`/`execNonBlocking` are drop-ins for
- * `execFileSync`/`execSync`. Each case runs the SAME command through the real
- * sync function and through the helper and compares the return value, or
- * every enumerable field of the thrown error, so a call site that swaps one
- * for the other keeps its output and its error surfacing byte for byte.
- */
 import assert from "node:assert/strict";
 import {
   type ExecFileSyncOptions,
@@ -30,35 +23,22 @@ import {
   type NonBlockingExecOptions,
 } from "../src/server/non-blocking-exec.js";
 
-/** The return value or thrown error, plus what the call wrote to the parent's stderr. */
 type Outcome = ({ ok: unknown } | { thrown: Record<string, unknown> }) & {
   echoed: string;
 };
 
-/** The 1 MiB default plus one read's worth of headroom. */
 const MAX_KEPT_AFTER_OVERFLOW = 1024 * 1024 + 256 * 1024;
 
-/** The `maxBuffer` default both forms use. */
 const DEFAULT_MAX_BUFFER = 1024 * 1024;
 
-/** The most one pipe read returns (libuv reads at most 64 KiB at a time). */
 const PIPE_READ_BYTES = 64 * 1024;
 
-/** The overflow children write only `x`. */
 const ONLY_X = /^x+$/;
 
-/** Stands in for the kept overflow text once its bounds are checked. */
 const KEPT_OVERFLOW_MARKER = "<kept overflow output>";
 
 type OverflowKept = { code: unknown; kept: string; outputMatches: boolean };
 
-/**
- * What an overflow kept. How a child's output splits into pipe reads varies
- * from run to run, so the kept length does too, for `execFileSync` itself as
- * much as for the non-blocking form (measured on Linux, Node 24: 1059776 or
- * 1114112 bytes for the same 2 MB write). The tests check the bounds of the
- * kept text for both forms and compare every other field exactly.
- */
 function overflowKept(outcome: Outcome): OverflowKept {
   if (!("thrown" in outcome)) {
     return { code: undefined, kept: "", outputMatches: false };
@@ -72,7 +52,6 @@ function overflowKept(outcome: Outcome): OverflowKept {
   };
 }
 
-/** `outcome` with its kept overflow text replaced by one marker. */
 function withKeptOverflowMasked(outcome: Outcome): Outcome {
   if (!("thrown" in outcome && Array.isArray(outcome.thrown.output))) {
     return outcome;
@@ -88,7 +67,6 @@ function withKeptOverflowMasked(outcome: Outcome): Outcome {
   };
 }
 
-/** Whether `kept` is a prefix of the overflow child's output past `limit` by at most one read. */
 function keptWithinOneRead(kept: string, limit: number): boolean {
   return (
     ONLY_X.test(kept) &&
@@ -97,7 +75,6 @@ function keptWithinOneRead(kept: string, limit: number): boolean {
   );
 }
 
-/** Enumerable error fields, with the per-run pid and the self-reference flattened. */
 function describeThrown(error: unknown): Record<string, unknown> {
   if (!(error instanceof Error)) {
     throw new Error("sync and async failures must be Errors");
@@ -118,7 +95,6 @@ function describeThrown(error: unknown): Record<string, unknown> {
   return fields;
 }
 
-/** Route the parent's stderr into a string while `run` executes. */
 async function withParentStderr<T>(
   run: () => Promise<T>
 ): Promise<{ result: T; echoed: string }> {
@@ -266,8 +242,6 @@ const FILE_CASES: FileCase[] = [
   {
     name: "default maxBuffer overflow",
     file: process.execPath,
-    // Stays alive after the write so both runs end on the overflow kill, not
-    // on a race between that kill and the child's own exit.
     args: [
       "-e",
       "process.stdout.write('x'.repeat(2_000_000)); setTimeout(() => {}, 5000)",
@@ -428,8 +402,6 @@ describe("the event loop keeps running while a child runs", () => {
     timeout: 20_000,
   }, async () => {
     const signal = path.join(workDir, `timer-fired-${Date.now()}`);
-    // The child exits only after this process's timer has created the file.
-    // execFileSync would block the timer until the child's own timeout.
     const timer = setTimeout(() => writeFileSync(signal, ""), 50);
     try {
       const stdout = await execFileNonBlocking(
@@ -479,8 +451,6 @@ describe("output retained after a maxBuffer overflow is bounded", () => {
 });
 
 describe("a timeout ends the call even while a grandchild holds the pipes", () => {
-  // The grandchild sleeps far past this test's own timeout: if the call waited
-  // for every pipe holder to exit, the test would time out instead of passing.
   test("matches execSync for a shell that backgrounds a long sleep", {
     timeout: 8000,
   }, async () => {

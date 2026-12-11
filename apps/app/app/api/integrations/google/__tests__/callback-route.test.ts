@@ -84,10 +84,6 @@ describe("GET /api/integrations/google/callback", () => {
     );
   });
 
-  // The public API URL and the origin the route must actually call are the same
-  // host in the default fixture, so a regression to reading NEXT_PUBLIC_API_URL
-  // directly would go unnoticed. A preview host separates them: only
-  // resolveApiOrigin rewrites app-* to api-*.
   it("posts to the origin resolved from the request, not the public API URL", async () => {
     await GET(
       callbackRequest({ code: CODE, state: STATE }, PREVIEW_APP_ORIGIN)
@@ -161,9 +157,6 @@ describe("GET /api/integrations/google/callback", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  // Equal-length and unequal-length forgeries take different paths through the
-  // padded timing-safe compare: the second is caught by the length check the
-  // padding would otherwise hide.
   it.each([
     ["a same-length forged state", "state-2"],
     ["a longer forged state", `${STATE}-with-extra-bytes`],

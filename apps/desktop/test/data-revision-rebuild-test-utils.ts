@@ -1,17 +1,3 @@
-/**
- * @file data-revision-rebuild-test-utils.ts
- * @description Shared probes for the suites that drive the REAL
- * `runDataRevisionRebuild` against a real `openSqliteAgentDatabase`.
- *
- * The same four operations — read the `sessions` projection markers, read the
- * derived event ids, push a session back to an older revision, and re-derive it
- * from one candidate — were hand-rolled per suite, so the SQL that defines
- * "what the rebuild is allowed to change" lived in as many copies as there were
- * files asserting on it. One copy silently drifting is exactly the failure those
- * assertions exist to catch, so the statements live here and the suites bind
- * them to their own session id.
- */
-
 import { runDataRevisionRebuild } from "../src/main/collectors/engine/data-revision-rebuild.js";
 import type { NormalizedSession } from "../src/main/collectors/types.js";
 import type { openTestDb } from "./agent-db-test-utils.js";
@@ -19,11 +5,6 @@ import { fakeCollector } from "./normalized-session-test-utils.js";
 
 export type RebuildTestDb = Awaited<ReturnType<typeof openTestDb>>;
 
-/**
- * The `sessions` columns a rebuild assertion cares about: the two the projection
- * substrate stamps, plus the identity fields that prove WHICH derivation is
- * standing.
- */
 export type SessionProjectionMarkerRow = {
   name: string | null;
   cwd: string | null;
@@ -47,11 +28,6 @@ export async function readSessionProjectionMarkers(
   return rows[0];
 }
 
-/**
- * The derived events as `id|tool_name` pairs. Carrying the tool name means a
- * teardown that replaced a row's contents while keeping its id still shows up as
- * a difference.
- */
 export async function readSessionEventIds(
   db: RebuildTestDb,
   sessionId: string
@@ -65,7 +41,6 @@ export async function readSessionEventIds(
   return rows.map((row) => `${row.id}|${row.tool_name ?? ""}`);
 }
 
-/** Push a session back to `revision` so the next rebuild pass claims it. */
 export async function setSessionDataRevision(
   db: RebuildTestDb,
   sessionId: string,
@@ -78,11 +53,6 @@ export async function setSessionDataRevision(
   );
 }
 
-/**
- * Run the production rebuild over a single collector whose parse yields exactly
- * `candidate`, so the test controls the derivation and nothing else about the
- * path is stubbed.
- */
 export function rebuildSessionFrom(
   db: RebuildTestDb,
   sessionId: string,

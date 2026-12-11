@@ -1,9 +1,3 @@
-/**
- * ISS-12552 (PRD-800 "Rollout"): the data revision is a pair chosen by the
- * parse policy. With the policy off a Desktop stamps the revision it stamped
- * before PRD-800, and an import stamps the revision of the policy it was
- * parsed under, so a flip re-derives every session.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -45,10 +39,7 @@ describe("the data revision pair (ISS-12552)", () => {
   });
 
   test("off stamps exactly the revision main stamps", () => {
-    // The literal is DATA_REVISION on main. With the policy off a Desktop must
-    // stamp what main stamps, so moving the base without main moving first
-    // fails here.
-    assert.equal(dataRevisionFor(PARSE_POLICY_BASE), 112);
+    assert.equal(dataRevisionFor(PARSE_POLICY_BASE), 115);
   });
 
   test("a process nothing has set reads the base policy", () => {

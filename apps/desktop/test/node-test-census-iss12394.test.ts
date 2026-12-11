@@ -1,14 +1,3 @@
-/**
- * ISS-12394 — branch coverage for `scripts/node-test-census.mjs`.
- *
- * Builds small fixture trees and runs the census over them, so each routing
- * rule (incompatible list, loader hook, disqualifying helper, node:test import,
- * excluded file) decides a real file. Also drives the AST helpers through the
- * import shapes the existing suites do not use.
- *
- * The calls run in a plain Node child, because the node lane's c8 only
- * credits code that runs outside a Vite-transformed worker.
- */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -19,7 +8,6 @@ import { runModuleInChild } from "./support/module-child";
 const MODULE_URL = new URL("../scripts/node-test-census.mjs", import.meta.url)
   .href;
 const DESKTOP_DIR = fileURLToPath(new URL("..", import.meta.url));
-/** The default census parses the whole real `test/` tree. */
 const SPAWN_TIMEOUT_MS = 120_000;
 const CASE_TIMEOUT_MS = 2 * SPAWN_TIMEOUT_MS;
 const VITEST_IMPORT = 'import { it } from "vitest";\n';
@@ -52,7 +40,6 @@ function runInChild<T>(body: string): T {
   });
 }
 
-/** `m.<fn>(source, fileName, helpers?)` for each case, in one child. */
 function classify(
   fn: "installsLoaderHook" | "isVitestEligible" | "importsVitest",
   cases: [string, string, string[]?][]
@@ -144,7 +131,6 @@ describe("censusTestFiles over a fixture tree", () => {
       write("sub/bad.ts", NODE_TEST_IMPORT);
       write("good.ts", VITEST_IMPORT);
       write("notes.md", NODE_TEST_IMPORT);
-      // A directory named like a test file is not collected.
       mkdirSync(join(dir, "dir.test.ts"));
 
       expect(

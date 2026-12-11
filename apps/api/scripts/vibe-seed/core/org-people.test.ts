@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 const fakes = vi.hoisted(() => {
   const members = new Map<string, string>();
   const usersByClerkId = new Map<string, string>();
+  const reservationOrder: string[] = [];
   const connections = new Map<
     string,
     { login: string; githubUserId: string; avatarUrl: string | null }
@@ -11,6 +12,11 @@ const fakes = vi.hoisted(() => {
   return {
     members,
     usersByClerkId,
+    reservationOrder,
+    userUpsert: vi.fn(() => {
+      reservationOrder.push("reservation");
+      return Promise.resolve({});
+    }),
     connections,
     connectionUpsert: vi.fn(
       (input: {
@@ -47,6 +53,7 @@ const fakes = vi.hoisted(() => {
     usersService: {
       upsertByClerkIdAndOrg: vi.fn(
         (input: { clerkId: string; avatarUrl?: string | null }) => {
+          reservationOrder.push("profile");
           const id =
             usersByClerkId.get(input.clerkId) ?? `row-${input.clerkId}`;
           usersByClerkId.set(input.clerkId, id);
@@ -63,7 +70,10 @@ vi.mock("@/app/users/service", () => ({ usersService: fakes.usersService }));
 vi.mock("@repo/database", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@repo/database")>()),
   withDb: (fn: (db: unknown) => unknown) =>
-    fn({ gitHubUserConnection: { upsert: fakes.connectionUpsert } }),
+    fn({
+      gitHubUserConnection: { upsert: fakes.connectionUpsert },
+      user: { upsert: fakes.userUpsert },
+    }),
 }));
 vi.mock("./org-setup", () => ({
   resolveHomeTeamId: vi.fn(() => Promise.resolve("home-team")),
@@ -72,7 +82,7 @@ vi.mock("./org-setup", () => ({
 import { TeamRole } from "@repo/api/src/types/teams";
 import { gitHubPerson } from "../github/store-work";
 import type { VibeSeedContext } from "../stage";
-import { relabelGoldenUsers, seedOrgPeople } from "./org-people";
+import { relabelGoldenUsers, seedOrgPeople, upsertPerson } from "./org-people";
 import { vibeSeedAvatar } from "./person-avatars";
 import {
   VIBE_SEED_OWNER,
@@ -133,14 +143,11 @@ describe("relabelGoldenUsers", () => {
   });
 });
 
-// ISS-12135: a fake-named owner owns the home team and the signed-in person
-// administers it, so Members lists the person as an admin, not the owner.
 describe("seedOrgPeople", () => {
   it("makes the owner the home team's OWNER and moves the signed-in person to ADMIN", async () => {
     const signedInId = "0192f0a0-0000-7000-8000-0000000000c1";
     fakes.members.clear();
     fakes.usersByClerkId.clear();
-    // The base seed leaves the signed-in person owning the home team.
     fakes.members.set(signedInId, TeamRole.Owner);
     const context: VibeSeedContext = {
       prisma: Object.create(null) as PrismaClient,
@@ -223,6 +230,39 @@ describe("seedOrgPeople", () => {
   });
 });
 
+describe("upsertPerson", () => {
+  it("reserves a deterministic user row before the profile writer", async () => {
+    fakes.reservationOrder.length = 0;
+    fakes.userUpsert.mockClear();
+    fakes.usersService.upsertByClerkIdAndOrg.mockClear();
+
+    await upsertPerson(ORG_ID, VIBE_SEED_OWNER);
+
+    expect(fakes.userUpsert).toHaveBeenCalledWith({
+      where: {
+        clerkId_organizationId: {
+          clerkId: VIBE_SEED_OWNER.clerkId,
+          organizationId: ORG_ID,
+        },
+      },
+      create: {
+        id: "4e92ccc1-f50b-5d0d-b31e-b534c840b632",
+        clerkId: VIBE_SEED_OWNER.clerkId,
+        organizationId: ORG_ID,
+        email: VIBE_SEED_OWNER.email,
+      },
+      update: {},
+    });
+    expect(fakes.usersService.upsertByClerkIdAndOrg).toHaveBeenCalledWith(
+      expect.objectContaining({
+        clerkId: VIBE_SEED_OWNER.clerkId,
+        organizationId: ORG_ID,
+      })
+    );
+    expect(fakes.reservationOrder).toEqual(["reservation", "profile"]);
+  });
+});
+
 type UserRow = {
   organizationId: string;
   firstName: string;
@@ -263,7 +303,6 @@ const RELABELED = [
   },
 ];
 
-/** A `user.updateMany` fake with Prisma's semantics for this `where` shape. */
 function relabelContext(rows: UserRow[]) {
   const updateMany = vi.fn(
     (input: { where: UserWhere; data: Omit<UserRow, "organizationId"> }) => {

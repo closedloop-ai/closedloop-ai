@@ -1,12 +1,3 @@
-/**
- * Branch-arm coverage for `handlePullRequest` (ISS-11280): the lifecycle-skip
- * reason logged for a non-current-branch PR event, and the relink-authority
- * freshness checks that gate the branch-association repair. Split from the
- * former single pull-request-handler.branches.test.ts (713 lines) by concern;
- * see the sibling `.relink-resolution.` and `.branch-fallback-and-linkage.`
- * files for the other arms. Every collaborator that owns its own write is
- * mocked so each case asserts exactly what this module decides and hands on.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -17,7 +8,6 @@ const mocks = vi.hoisted(() => ({
   applyAction: vi.fn(),
   materializeBranch: vi.fn(),
   persistActivity: vi.fn(),
-  publishDirtyScopes: vi.fn(),
   reconcileLabels: vi.fn(),
 }));
 
@@ -65,10 +55,6 @@ vi.mock("./branch-activity-producer", () => ({
   persistGitHubBranchActivity: mocks.persistActivity,
 }));
 
-vi.mock("./dirty-scope-publisher", () => ({
-  publishGitHubDirtyScopes: mocks.publishDirtyScopes,
-}));
-
 vi.mock("./pull-request-label-reconciliation", () => ({
   reconcilePullRequestLabelsForWebhook: mocks.reconcileLabels,
 }));
@@ -110,7 +96,6 @@ describe("handlePullRequest branch arms — lifecycle and relink authority", () 
     mocks.applyAction.mockResolvedValue(undefined);
     mocks.materializeBranch.mockResolvedValue(null);
     mocks.persistActivity.mockResolvedValue(undefined);
-    mocks.publishDirtyScopes.mockResolvedValue(undefined);
     mocks.reconcileLabels.mockResolvedValue(undefined);
   });
 
@@ -140,21 +125,12 @@ describe("handlePullRequest branch arms — lifecycle and relink authority", () 
         },
       })
     );
-    // AGENTS.md says avoid asserting debug/info log calls unless the logging
-    // behavior itself is the contract. Kept here as a deliberate exception:
-    // pull-request-handler.ts's `lifecycleDecision.apply ? "applicable" :
-    // lifecycleDecision.reason` ternary feeds only this log call's
-    // `lifecycleReason` field — the return value and the persisted-activity
-    // call above are identical on both arms, so the log line is this arm's
-    // sole observable effect.
     expect(debug).toHaveBeenCalledWith(
       "[handlePullRequest] Skipping non-current branch PR event",
       expect.objectContaining({ lifecycleReason: "merged_terminal" })
     );
   });
 
-  // ISS-12344: a PR filed under the wrong Branch need not be that Branch's
-  // current PR, and the ruling moves it either way.
   it("runs the branch-association repair for a PR that is not its Branch's current PR", async () => {
     stubPrDetailLookups(tx, [
       prDetailRow({
@@ -202,8 +178,6 @@ describe("handlePullRequest branch arms — lifecycle and relink authority", () 
       repairs: true,
     },
     {
-      // The head-ref veto applies only at the same instant: a strictly newer
-      // delivery on a renamed head still repairs.
       name: "delivery 1ms newer with a different stored head ref",
       githubUpdatedAt: new Date(INCOMING_UPDATED_AT.getTime() - 1),
       headRefName: "renamed-branch",

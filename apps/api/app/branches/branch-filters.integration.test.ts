@@ -21,6 +21,7 @@ import { ArtifactType, withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
 import { afterEach, describe, expect, it } from "vitest";
 import { persistedGitHubRepositoryAuthority } from "@/__tests__/fixtures/repository-default-authority";
+import { drainUntilQuiescent } from "@/__tests__/support/stored-values/drain-until-quiescent";
 import {
   createCommittedTestOrganizationTracker,
   createTestUser,
@@ -28,33 +29,12 @@ import {
 } from "@/__tests__/utils/db-helpers";
 import { branchReadService } from "@/app/branches/branch-read-service";
 
-/**
- * FEA-4003 — behavioral coverage for the linked-session presence and LOC-change
- * range predicates in the branch list read. Real Postgres because the filters
- * live in raw-SQL candidate predicates over `artifact_links` and
- * `branch_file_changes`. Seeds a single org with four branches whose linked-
- * session presence and LOC totals are known, then asserts each filter narrows
- * the returned id set to exactly the expected branches. Committed fixtures let
- * the production list/analytics reads own their repeatable-read transaction.
- */
-
 const hasDatabase = Boolean(keys().DATABASE_URL);
 const describeIfDb = hasDatabase ? describe : describe.skip;
 const committedOrganizations = createCommittedTestOrganizationTracker();
 
 afterEach(() => committedOrganizations.cleanup());
 
-/**
- * How the seeded session→branch link should classify. `wrote` is an active-write
- * link over a session that HAS a `SessionDetail` row (a valid session — populates
- * `sessionIds`); `reviewedNullParticipation` seeds a legacy
- * `branch_participation: null` link whose metadata derives reviewed-only, which
- * `accumulateSessionLink` skips — so it must NOT count as a linked session.
- * `orphanedWrote` is an active-write link whose source SESSION has NO
- * `SessionDetail` row (the FEA-4263 orphaned/half-synced link): the fold skips it
- * and `branchLinkedSessionExistsSql`'s `INNER JOIN session_detail` must too, so it
- * lands under "None", never "Has".
- */
 const SeedLinkKind = {
   None: "none",
   Wrote: "wrote",
@@ -68,21 +48,12 @@ type SeedBranchInput = {
   link: SeedLinkKind;
   artifactStatus?: GitHubPRState;
   deletedAt?: Date;
-  /** When the linked Session was last active; defaults to 2026-07-01. */
   sessionAt?: Date;
-  /** An eligible activity atom at this instant; omitted = no atom. */
   atomAt?: Date;
-  /** Makes the selected PR a merged one with diff stats, merged at this instant. */
   selectedPrMergedAt?: Date;
   selectedPrState?: GitHubPRState;
   selectedPrSnapshotCount?: number;
-  /** Per-file [additions, deletions] rows; empty ⇒ no file-change rows (LOC unavailable). */
   fileChanges: [number, number][];
-  /**
-   * Owner for the `SessionDetail` a `Wrote` link needs. Required for `Wrote`
-   * (a valid session), ignored for `OrphanedWrote`, `ReviewedNullParticipation`,
-   * and `None` (no `SessionDetail` is created).
-   */
   userId?: string;
 };
 
@@ -106,8 +77,6 @@ async function seedBranch(
         organizationId,
         repositoryFullName: `acme/${input.branchName}`,
         branchName: input.branchName,
-        // FR12 visibility gate: an explicit set-once push makes the branch
-        // surface in the list without needing a current PR.
         firstPushedAt: new Date("2026-07-01T00:00:00.000Z"),
         pushSource: BranchPushSource.Session,
         lastActivityAt: new Date("2026-07-01T00:00:00.000Z"),
@@ -196,10 +165,6 @@ async function seedSelectedPullRequestSnapshots(
     branchArtifactId,
     number: 1,
     prState: selectedPrState,
-    // ISS-8422: the PR-opened timestamp is what tells a FETCHED row from the
-    // factless stub the desktop lane writes. `pr_state` alone cannot: the column
-    // is NOT NULL with a `@default(OPEN)`, so a row nobody measured carries the
-    // same value this fixture sets deliberately.
     githubCreatedAt: new Date("2026-07-01T00:00:00.000Z"),
     closedAt: isClosed ? new Date("2026-07-02T00:00:00.000Z") : null,
     ...(mergedAt ? { mergedAt, additions: 40, deletions: 2 } : {}),
@@ -277,8 +242,6 @@ async function seedSessionLink(
     },
     select: { id: true },
   });
-  // A `Wrote` link models a VALID session, so it must carry a SessionDetail row.
-  // `OrphanedWrote` deliberately omits it (the half-synced link the fix excludes).
   if (input.link === SeedLinkKind.Wrote) {
     if (!input.userId) {
       throw new Error(
@@ -296,6 +259,7 @@ async function seedSessionLink(
     });
     await db.sessionDetail.create({
       data: {
+        organizationId,
         artifactId: session.id,
         computeTargetId: computeTarget.id,
         externalSessionId: `ext-${input.branchName}`,
@@ -318,9 +282,6 @@ async function seedSessionLink(
       sourceId: session.id,
       targetId: branchArtifactId,
       linkType: LinkType.RelatesTo,
-      // A reviewed-derived link carries legacy `null` participation and metadata
-      // that classifies it reviewed-only — exactly the shape `accumulateSessionLink`
-      // (and now `branchLinkedSessionExistsSql`) must exclude from `sessionIds`.
       branchParticipation: wrote ? BranchParticipationKind.Wrote : null,
       metadata: wrote
         ? { linkKind: SessionArtifactLinkKind.SessionBranch }
@@ -349,15 +310,13 @@ describeIfDb(
           fileChanges: [[10, 5]],
           userId: user.id,
         });
-        // A branch with remote push evidence but NO linked session. Under FEA-4225
-        // it is no longer part of the agent Branches corpus at all.
         await seedBranch(organizationId, {
           branchName: "no-session",
           link: SeedLinkKind.None,
           fileChanges: [[3, 2]],
         });
 
-        // Unfiltered: only the session-linked branch is eligible.
+        await drainUntilQuiescent();
         const unfiltered = await branchReadService.listBranches(
           organizationId,
           LIST_QUERY
@@ -371,9 +330,6 @@ describeIfDb(
         });
         expect(hasResult.items.map((item) => item.id)).toEqual([withSession]);
 
-        // FEA-3826: both legacy values remain parse-compatible no-ops. Canonical
-        // persisted-session membership decides the corpus, so neither value may
-        // filter away the valid linked branch or resurrect the zero-session one.
         const noneResult = await branchReadService.listBranches(
           organizationId,
           {
@@ -391,18 +347,13 @@ describeIfDb(
       await committedOrganizations.run(async () => {
         const organizationId = await createTestOrganization();
         const user = await createTestUser(organizationId);
-        // An active `wrote` link whose source SESSION has NO SessionDetail row
-        // (FEA-4263 orphaned/half-synced link). `accumulateSessionLink` skips it
-        // and `branchLinkedSessionExistsSql`'s INNER JOIN session_detail excludes
-        // it, so it is NOT a valid linked session. Under FEA-4225 that makes the
-        // branch ineligible for the corpus entirely — unfiltered and either
-        // legacy sessionPresence value all return the same canonical result.
         const orphaned = await seedBranch(organizationId, {
           branchName: "orphaned-wrote",
           link: SeedLinkKind.OrphanedWrote,
           fileChanges: [[4, 1]],
         });
 
+        await drainUntilQuiescent();
         const unfilteredBefore = await branchReadService.listBranches(
           organizationId,
           LIST_QUERY
@@ -421,10 +372,6 @@ describeIfDb(
         );
         expect(noneBefore.items.map((item) => item.id)).toEqual([]);
 
-        // The session's detail row lands. The orphan is now a valid session, so
-        // the branch becomes eligible and appears exactly once with one linked
-        // session — proving eligibility keys off SessionDetail presence, not just
-        // the link existing (graceful version-skew re-hydration).
         await withDb(async (db) => {
           const link = await db.artifactLink.findFirstOrThrow({
             where: { organizationId, targetId: orphaned },
@@ -441,6 +388,7 @@ describeIfDb(
           });
           await db.sessionDetail.create({
             data: {
+              organizationId,
               artifactId: link.sourceId,
               computeTargetId: computeTarget.id,
               externalSessionId: "ext-orphaned-wrote",
@@ -453,6 +401,7 @@ describeIfDb(
           });
         });
 
+        await drainUntilQuiescent();
         const unfilteredAfter = await branchReadService.listBranches(
           organizationId,
           LIST_QUERY
@@ -481,17 +430,13 @@ describeIfDb(
     it("excludes a branch whose only link is reviewed-derived (no valid session)", async () => {
       await committedOrganizations.run(async () => {
         const organizationId = await createTestOrganization();
-        // Legacy `branch_participation: null` link whose metadata derives
-        // reviewed-only. `accumulateSessionLink` skips it, so its branch has an
-        // empty `sessionIds`; under FEA-4225 a reviewed-only branch has no VALID
-        // session link and is excluded from the corpus entirely. Both deprecated
-        // sessionPresence values preserve that canonical empty result.
         await seedBranch(organizationId, {
           branchName: "reviewed-only",
           link: SeedLinkKind.ReviewedNullParticipation,
           fileChanges: [[7, 1]],
         });
 
+        await drainUntilQuiescent();
         const unfiltered = await branchReadService.listBranches(
           organizationId,
           LIST_QUERY
@@ -516,13 +461,10 @@ describeIfDb(
       await committedOrganizations.run(async () => {
         const organizationId = await createTestOrganization();
         const user = await createTestUser(organizationId);
-        // FEA-4225: every branch must have a valid linked session to be eligible,
-        // so seed each with a valid `Wrote` link — this test isolates the LOC-range
-        // predicate, not the session-eligibility gate.
         const small = await seedBranch(organizationId, {
           branchName: "small",
           link: SeedLinkKind.Wrote,
-          fileChanges: [[3, 2]], // 5
+          fileChanges: [[3, 2]],
           userId: user.id,
         });
         const mid = await seedBranch(organizationId, {
@@ -531,16 +473,15 @@ describeIfDb(
           fileChanges: [
             [40, 0],
             [0, 10],
-          ], // 50
+          ],
           userId: user.id,
         });
         const big = await seedBranch(organizationId, {
           branchName: "big",
           link: SeedLinkKind.Wrote,
-          fileChanges: [[400, 100]], // 500
+          fileChanges: [[400, 100]],
           userId: user.id,
         });
-        // No file-change rows ⇒ LOC unavailable; must be excluded once a bound is set.
         await seedBranch(organizationId, {
           branchName: "unavailable",
           link: SeedLinkKind.Wrote,
@@ -548,6 +489,7 @@ describeIfDb(
           userId: user.id,
         });
 
+        await drainUntilQuiescent();
         const lowerBounded = await branchReadService.listBranches(
           organizationId,
           { ...LIST_QUERY, locMin: 50 }
@@ -563,7 +505,6 @@ describeIfDb(
         });
         expect(windowed.items.map((item) => item.id)).toEqual([mid]);
 
-        // A wide-open lower bound of 0 still excludes the unavailable-LOC branch.
         const fromZero = await branchReadService.listBranches(organizationId, {
           ...LIST_QUERY,
           locMin: 0,
@@ -613,6 +554,7 @@ describeIfDb("branch list status filtering — selected PR precedence", () => {
         userId: user.id,
       });
 
+      await drainUntilQuiescent();
       const unfiltered = await branchReadService.listBranches(
         organizationId,
         LIST_QUERY
@@ -643,17 +585,6 @@ describeIfDb("branch list status filtering — selected PR precedence", () => {
   });
 });
 
-/**
- * FEA-4225 — a valid linked session is a SERVER-SIDE eligibility requirement for
- * the agent Branches corpus. Remote PR/head evidence (identical `firstPushedAt`
- * on both branches here) may enrich a session-derived branch but is NOT
- * sufficient provenance on its own. Two branches carry the SAME remote head
- * evidence; only one has a valid session link. The list, total count, the
- * shared candidate-id path that feeds facets, and the analytics KPIs must all
- * return ONLY the linked branch. Once a session links to the other, it appears
- * exactly once with Linked Sessions = 1. Real Postgres because the gate lives in
- * a raw-SQL candidate predicate over `artifact_links`.
- */
 describeIfDb(
   "branch list eligibility — requires a linked session (FEA-4225)",
   () => {
@@ -661,8 +592,6 @@ describeIfDb(
       await committedOrganizations.run(async () => {
         const organizationId = await createTestOrganization();
         const user = await createTestUser(organizationId);
-        // Identical remote head evidence (both push-qualified via seedBranch's
-        // firstPushedAt), identical LOC — the ONLY difference is the session link.
         const linked = await seedBranch(organizationId, {
           branchName: "linked",
           link: SeedLinkKind.Wrote,
@@ -675,7 +604,7 @@ describeIfDb(
           fileChanges: [[10, 5]],
         });
 
-        // List + total: only the linked branch is eligible.
+        await drainUntilQuiescent();
         const before = await branchReadService.listBranches(
           organizationId,
           LIST_QUERY
@@ -683,19 +612,14 @@ describeIfDb(
         expect(before.items.map((item) => item.id)).toEqual([linked]);
         expect(before.total).toBe(1);
         expect(before.hasMore).toBe(false);
-        // The linked branch reports exactly one linked session.
         expect(before.items[0]?.sessionIds).toHaveLength(1);
 
-        // Analytics KPIs cover the whole candidate corpus (shared candidate-id
-        // path), so they see one active branch, not two.
         const analyticsBefore = await branchReadService.getBranchAnalytics(
           organizationId,
           LIST_QUERY
         );
         expect(analyticsBefore.activeBranchCount.value).toBe(1);
 
-        // Detail: the GitHub-only branch 404s (getBranchDetail → null) even by
-        // direct id, instead of rendering an empty "No sessions yet" detail.
         expect(
           await branchReadService.getBranchDetail(organizationId, githubOnly)
         ).toBeNull();
@@ -703,7 +627,6 @@ describeIfDb(
           await branchReadService.getBranchDetail(organizationId, linked)
         ).not.toBeNull();
 
-        // Link a valid session to the previously GitHub-only branch.
         await linkValidSessionToBranch({
           organizationId,
           userId: user.id,
@@ -712,7 +635,7 @@ describeIfDb(
           sessionTimestamp: new Date("2026-07-01T00:00:00.000Z"),
         });
 
-        // Now both appear — each exactly once, each with one linked session.
+        await drainUntilQuiescent();
         const after = await branchReadService.listBranches(
           organizationId,
           LIST_QUERY
@@ -730,7 +653,6 @@ describeIfDb(
         );
         expect(analyticsAfter.activeBranchCount.value).toBe(2);
 
-        // Detail now resolves for the newly-linked branch.
         expect(
           await branchReadService.getBranchDetail(organizationId, githubOnly)
         ).not.toBeNull();
@@ -750,7 +672,6 @@ describeIfDb("deleted branches (ISS-11589)", () => {
         fileChanges: [[10, 5]],
         userId: user.id,
       });
-      // `applyDeleteTransition` stores Closed on a deleted, unmerged branch.
       const deleted = await seedBranch(organizationId, {
         branchName: "deleted",
         link: SeedLinkKind.Wrote,
@@ -760,6 +681,7 @@ describeIfDb("deleted branches (ISS-11589)", () => {
         userId: user.id,
       });
 
+      await drainUntilQuiescent();
       const list = await branchReadService.listBranches(
         organizationId,
         LIST_QUERY

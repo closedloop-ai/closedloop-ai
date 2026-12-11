@@ -80,7 +80,7 @@ function renderBody({
       onSelectionChange={vi.fn()}
       onSort={vi.fn()}
       parentMap={new Map()}
-      renderRowActions={() => null}
+      renderRowContextMenu={() => null}
       rowExpansion={{ isExpanded: () => true, setExpanded: vi.fn() }}
       selectedIds={new Set()}
       selectMode={false}

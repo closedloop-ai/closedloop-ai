@@ -22,15 +22,6 @@ vi.mock("@repo/design-system/components/ui/tooltip", async () => {
   return mockTooltipModule();
 });
 
-/**
- * ISS-11913 — a server-driven list the default window empties.
- *
- * The rows are one already-windowed page, so the surface cannot see sessions
- * older than the window; the host's unwindowed probe
- * (`hasSessionsOutsideWindow`) is the only evidence. Each case below is one
- * answer that probe can give, on the mount both shells use.
- */
-
 const DEFAULT_VIEW: SessionsListViewState = {
   sortBy: null,
   sortDir: "asc",
@@ -132,7 +123,6 @@ describe("SessionsListSurfaceV2 — sessions outside the window (ISS-11913)", ()
       page: 0,
     });
 
-    // The host writes the range back and re-reads, unwindowed.
     rerender(
       <SessionsListSurfaceV2
         controlledView={{

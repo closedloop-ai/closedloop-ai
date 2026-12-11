@@ -1,12 +1,3 @@
-/**
- * @file transcript-sync-revocation.test.ts
- * @description FEA-3907: the privacy gate must take effect at the EXECUTOR
- * boundary, not only on the next drain tick. When the user lowers the Data &
- * Sync level to Off (or the consent tier closes) WHILE a transcript upload is in
- * flight, the executor must stop sending bytes immediately (throwing
- * `TranscriptSyncRevokedError`) and the service must settle the row back to a
- * retryable state without dead-lettering or advancing the failure ladder.
- */
 import assert from "node:assert/strict";
 import { Readable } from "node:stream";
 import { test } from "vitest";
@@ -70,7 +61,6 @@ function fakeStore(counters: Counters): TranscriptSyncStore {
     recordUploaded: () => Promise.resolve(),
     recordFailure: () => Promise.resolve(),
     requeueExpiredUploadLeases: () => Promise.resolve(0),
-    // ISS-9884: the lane-recovery slice every drain consults — a healthy lane.
     loadLaneGiveUp: () => Promise.resolve(null),
     recordLaneGiveUp: () => Promise.resolve(),
     reviveEnvironmentUnavailableDeadLetters: () => Promise.resolve(0),
@@ -123,8 +113,6 @@ function fakeFsDeps(size: number) {
         openRangeStream: () => Readable.from([Buffer.alloc(size, 1)]),
         dispose: () => Promise.resolve(),
       }),
-    findNewlineBoundary: (_path: string, maxOffset: number) =>
-      Promise.resolve(maxOffset),
   };
 }
 
@@ -163,7 +151,6 @@ test("executor aborts before any byte egress when the gate is already revoked", 
     () => executor.syncFile(fingerprint()),
     (error) => error instanceof TranscriptSyncRevokedError
   );
-  // Fail-closed BEFORE claiming the row or sending anything.
   assert.equal(counters.uploadingMarks, 0);
   assert.equal(counters.puts, 0);
   assert.equal(counters.completes, 0);
@@ -171,7 +158,6 @@ test("executor aborts before any byte egress when the gate is already revoked", 
 
 test("executor stops mid-multipart the instant the gate flips to revoked", async () => {
   const counters = newCounters();
-  // Permit the plan + first part, then revoke before the second part.
   let calls = 0;
   const executor = createTranscriptSyncExecutor({
     store: fakeStore(counters),
@@ -183,7 +169,6 @@ test("executor stops mid-multipart the instant the gate flips to revoked", async
           { partNumber: 1, url: "s3/1", offset: 0, byteLength: 250 },
           { partNumber: 2, url: "s3/2", offset: 250, byteLength: 250 },
         ],
-        // A full 500-byte upload split into two 250-byte parts.
         planEndOffset: 500,
         syncedByteOffset: 0,
         storedEtag: null,
@@ -193,8 +178,6 @@ test("executor stops mid-multipart the instant the gate flips to revoked", async
     getComputeTargetId: () => "ct-1",
     isSyncStillPermitted: () => {
       calls += 1;
-      // Gate checks in order: syncFile top-check (1), pre-syncPlan (2, ISS-4623),
-      // first-part (3) — all pass; second-part (4) revokes.
       return calls < 4;
     },
     now: () => NOW,
@@ -205,8 +188,6 @@ test("executor stops mid-multipart the instant the gate flips to revoked", async
     () => executor.syncFile(fingerprint()),
     (error) => error instanceof TranscriptSyncRevokedError
   );
-  // Exactly one part left the device; `complete` never fired, so the object is
-  // never finalized/readable in the cloud.
   assert.equal(counters.parts, 1);
   assert.equal(counters.completes, 0);
 });
@@ -237,11 +218,6 @@ test("permitted upload proceeds unchanged (no false revocation)", async () => {
   assert.equal(counters.completes, 1);
 });
 
-// ISS-4623 (davetho review): `syncFile` samples the gate + target ONCE, then
-// awaits stat / newline-scan / redacted-window prep before `syncPlan` — the FIRST
-// server egress, which POSTs session id + content hashes. A gate close in that
-// gap must abort BEFORE `syncPlan`, not send the identity and only stop the later
-// upload parts.
 test("executor aborts before syncPlan when the gate closes after entry (no identity POST)", async () => {
   const counters = newCounters();
   let permitted = true;
@@ -260,8 +236,6 @@ test("executor aborts before syncPlan when the gate closes after entry (no ident
     getComputeTargetId: () => "ct-1",
     isSyncStillPermitted: () => permitted,
     now: () => NOW,
-    // The window-prep await is where the gate closes (user lowers the level /
-    // org policy flips off) between the entry check and syncPlan.
     statFile: () => Promise.resolve({ size: 500, mtimeMs: 1000 }),
     prepareUploadWindow: () => {
       permitted = false;
@@ -276,24 +250,17 @@ test("executor aborts before syncPlan when the gate closes after entry (no ident
         dispose: () => Promise.resolve(),
       });
     },
-    findNewlineBoundary: (_path: string, maxOffset: number) =>
-      Promise.resolve(maxOffset),
   });
 
   await assert.rejects(
     () => executor.syncFile(fingerprint()),
     (error) => error instanceof TranscriptSyncRevokedError
   );
-  // syncPlan (and everything after) never fired: no session id / hash left.
   assert.equal(counters.syncPlans, 0);
   assert.equal(counters.puts, 0);
   assert.equal(counters.completes, 0);
 });
 
-// ISS-4623 (davetho review): if the online compute target switches (reconnect /
-// account switch) during those same awaits, the attempt must not pair the PREVIOUS
-// target with newly-resolved credentials — it aborts and re-plans against the new
-// target on the next drain.
 test("executor aborts before syncPlan when the compute target switches after entry", async () => {
   const counters = newCounters();
   let target = "ct-1";
@@ -314,7 +281,6 @@ test("executor aborts before syncPlan when the compute target switches after ent
     now: () => NOW,
     statFile: () => Promise.resolve({ size: 500, mtimeMs: 1000 }),
     prepareUploadWindow: () => {
-      // The target reconnects to a different id mid-attempt.
       target = "ct-2";
       return Promise.resolve({
         planEndOffset: 500,
@@ -327,8 +293,6 @@ test("executor aborts before syncPlan when the compute target switches after ent
         dispose: () => Promise.resolve(),
       });
     },
-    findNewlineBoundary: (_path: string, maxOffset: number) =>
-      Promise.resolve(maxOffset),
   });
 
   await assert.rejects(

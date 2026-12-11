@@ -16,11 +16,6 @@ const CONTEXT = {
   humanActor: { name: "Panel Name", color: "#123456" },
 };
 
-/**
- * The fixture's hand-written `turnItems` are not the projection's output, so
- * the union is compared against `session.agents` and `session.metadata`, the
- * inputs the projection actually reads.
- */
 function truncatedSession(
   overrides: Partial<AgentSessionDetail> = {}
 ): AgentSessionDetail {

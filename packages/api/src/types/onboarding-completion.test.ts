@@ -1,11 +1,5 @@
-/**
- * The deferred-completion contract: priority order, host applicability, and the
- * phase each resumed step re-enters. Pure data — no React.
- */
-
 import { describe, expect, it } from "vitest";
 import {
-  canSkipDesktopDownload,
   listApplicableOnboardingSteps,
   listPendingOnboardingSteps,
   PENDING_STEP_PRIORITY,
@@ -118,8 +112,6 @@ describe("priority order", () => {
 
 describe("host applicability", () => {
   it("never offers the account step on Web, which required it", () => {
-    // A Web run cannot reach AccountStatus.Skipped, but the projection must not
-    // depend on that being impossible upstream.
     const web = context({
       host: OnboardingHost.Web,
       accountStatus: AccountStatus.Skipped,
@@ -153,13 +145,6 @@ describe("host applicability", () => {
   });
 });
 
-/**
- * ISS-8349 review (T5). Both halves of the summary used to count against every
- * declared step, so a Desktop user was silently credited with the Web-only
- * installer download they are never shown. ISS-8353 adds the Desktop-only sync
- * choice, so the same host-applicability boundary now protects Web from being
- * credited with Desktop-local consent.
- */
 describe("completion summary", () => {
   it("counts a complete Desktop user against the four Desktop steps", () => {
     expect(summarizeOnboardingCompletion(context())).toEqual({
@@ -175,8 +160,6 @@ describe("completion summary", () => {
   });
 
   it("never credits a host for a step it does not show", () => {
-    // The Desktop denominator must not move when the Web-only installer flag is
-    // cleared, and the Web one must not move when Desktop-only steps are owed.
     expect(
       summarizeOnboardingCompletion(context({ desktopAppDownloaded: false }))
     ).toEqual({ completed: 4, total: 4 });
@@ -239,25 +222,12 @@ describe("resume targets", () => {
     );
   });
 
-  /**
-   * ISS-11249. The sync election used to resolve to the Connected Devices
-   * settings panel, which is why the one choice the run owns was the one it did
-   * not present. Asserted against the PHASE CONSTANT rather than against the map
-   * this module exports, so the expectation is independent of whatever the map
-   * currently says.
-   */
   it("routes the sync-choice step to the phase that renders it, not out to Settings", () => {
     expect(phaseForPendingStep(PendingOnboardingStep.ChooseSessionSync)).toBe(
       OnboardingPhase.SyncPolicy
     );
   });
 
-  /**
-   * Every member, by construction. A list written out by hand goes green on a
-   * step it forgot; this cannot be written without naming all five, because
-   * `PENDING_STEP_PRIORITY` is derived from an exhaustive record and a resumed
-   * step with no blocking phase would leave `undefined` here.
-   */
   it("gives every step a blocking phase to resume into", () => {
     for (const step of PENDING_STEP_PRIORITY) {
       expect(Object.values(OnboardingPhase)).toContain(
@@ -270,7 +240,6 @@ describe("resume targets", () => {
   });
 });
 
-/** Every subset of `items`, so no combination of outstanding steps is skipped. */
 function powerSet<T>(items: readonly T[]): T[][] {
   const subsets: T[][] = [[]];
   for (const item of items) {
@@ -283,23 +252,6 @@ function powerSet<T>(items: readonly T[]): T[][] {
   return subsets;
 }
 
-/**
- * ISS-11251 AC1/AC2, as an INVARIANT over every reachable checklist state rather
- * than a sample of them.
- *
- * The card offers `listActionableOnboardingSteps(listPendingOnboardingSteps(ctx))[0]`
- * and the machine's `transitionFromReady` will only accept
- * `resolvePendingOnboardingStep(ctx)`. If those two can ever disagree, the card
- * renders an enabled control whose press is rejected as `StepNotPending` and
- * silently does nothing — which is the shape the operator reported. This sweeps
- * all 2^5 outstanding combinations on both hosts, in both actionability states,
- * and asserts they never disagree.
- *
- * Deliberately over the RANK contract rather than over a fixture: the property
- * holds because the only conditionally-dropped member ranks last, so dropping it
- * can never change the head of a non-empty list. A test that sampled two states
- * would pass while a re-rank silently broke that.
- */
 describe("the offered step and the resumable step cannot disagree", () => {
   it("agrees for every outstanding combination on every host", () => {
     const outstanding: Record<
@@ -329,8 +281,6 @@ describe("the offered step and the resumable step cannot disagree", () => {
         const scenario = context(overrides);
         const pending = listPendingOnboardingSteps(scenario);
         for (const settled of [true, false]) {
-          // The card's own narrowing, restated from its one conditional member
-          // rather than imported: this module cannot import the component layer.
           const offered =
             (settled
               ? pending
@@ -344,20 +294,5 @@ describe("the offered step and the resumable step cannot disagree", () => {
         }
       }
     }
-  });
-});
-
-describe("canSkipDesktopDownload", () => {
-  it("grants the skip to an existing member and withholds it from the first user", () => {
-    expect(
-      canSkipDesktopDownload(
-        context({ membership: OrganizationMembership.ExistingMember })
-      )
-    ).toBe(true);
-    expect(
-      canSkipDesktopDownload(
-        context({ membership: OrganizationMembership.FirstUser })
-      )
-    ).toBe(false);
   });
 });

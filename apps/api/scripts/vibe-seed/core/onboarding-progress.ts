@@ -19,24 +19,6 @@ import { onboardingService } from "@/app/onboarding/service";
 import type { VibeSeedContext } from "../stage";
 import { homeTeamOwnerId, signedInPersonId } from "./base-seed-roster";
 
-/**
- * ISS-12135 (bug 29): settle the guided onboarding run for the signed-in person
- * and the home team's owner, so a seeded org stops showing new-org prompts for
- * steps it has already satisfied.
- *
- * The run row is written through `guidedOnboardingAttemptStore`, the writer
- * `guidedOnboardingTransitionService.apply` itself calls. `apply` cannot be
- * loaded here: it composes a snapshot through `clerk-service`, which imports
- * `@clerk/nextjs/server`, and that fails to load outside Next (see
- * `local-trusted-identity.ts`). So the state is checked with the same
- * `restoreOnboardingState` verdict `apply` checks a posted state with, on every
- * host, before anything is written.
- *
- * The invite step goes through `onboardingService.recordUserInvitesSent`, the
- * call the invitation route makes after a send. GitHub and the Desktop download
- * are re-derived on every read (installation or grant; own compute target), and
- * the Anthropic key and Google Drive are not seeded, so none of those is written.
- */
 export async function settleOnboardingProgress(
   context: VibeSeedContext
 ): Promise<void> {
@@ -60,7 +42,6 @@ export async function settleOnboardingProgress(
   context.log(`onboarding progress: ${summaries.join("; ")}`);
 }
 
-/** What one user's run needs to reach {@link SETTLED_RUN_STATE}. */
 export const SettledRunAction = {
   Create: "create",
   Advance: "advance",
@@ -81,12 +62,6 @@ export type SettledRunPlan =
     }
   | { action: typeof SettledRunAction.None };
 
-/**
- * The run at rest after the Dashboard tour: `Ready`, reached through
- * `DashboardTour` from the `DashboardAvailable` root. The tour hop is
- * load-bearing alongside `tourCompletedAt`: a stored run at `Ready` without the
- * tour marker re-arms the six-step tour (`isDashboardTourRequestedByRun`).
- */
 export const SETTLED_RUN_STATE: PersistedOnboardingState =
   serializeOnboardingState({
     phase: OnboardingPhase.Ready,
@@ -99,11 +74,6 @@ export const SETTLED_RUN_STATE: PersistedOnboardingState =
     organizationEstablished: true,
   });
 
-/**
- * Whether a stored run state is settled on every host: restored as-is, at
- * `Ready`, outside a resumed step, with its organization established (which
- * `hasLeftGuidedTakeover` requires).
- */
 export function isRunAtRest(state: unknown): boolean {
   return Object.values(OnboardingHost).every((host) => {
     const restored = restoreOnboardingState(state, host);
@@ -116,12 +86,6 @@ export function isRunAtRest(state: unknown): boolean {
   });
 }
 
-/**
- * The write that settles `existing`, or none when it is already settled. A
- * marker the run already carries is left alone, the same write-once rule the
- * transition service's `markersFor` keeps, so a rerun never moves a recorded
- * time.
- */
 export function planSettledRun(
   existing: Pick<
     OnboardingAttemptRecord,
@@ -152,7 +116,6 @@ export function planSettledRun(
   };
 }
 
-/** The signed-in person first, then the home team's owner when that is someone else. */
 export function listSettlementUserIds(
   signedInUserId: string,
   ownerUserId: string | null
@@ -163,10 +126,6 @@ export function listSettlementUserIds(
   return [signedInUserId, ownerUserId];
 }
 
-/**
- * Whether the org has anyone besides one member, the only evidence the seed
- * has that invitations went out.
- */
 export function hasTeammates(activeMemberCount: number): boolean {
   return activeMemberCount > 1;
 }

@@ -29,8 +29,6 @@ describe("useOrganizationIdentityResync", () => {
   });
 
   it("resolves to a no-op for a shell that omits it, rather than throwing", async () => {
-    // The desktop renderer's shape: no URL-visible organization to re-anchor.
-    // A throw here would turn a committed rename into a crashed panel.
     const { result } = renderHook(() => useOrganizationIdentityResync(), {
       wrapper: wrapper(createStaticAuthAdapter()),
     });
@@ -50,8 +48,6 @@ describe("useOrganizationIdentityResync", () => {
 
     expect(typeof result.current).toBe("function");
     rerender();
-    // Re-rendering under a different adapter must not warn or throw about a
-    // changed hook count — the member is selected, then called unconditionally.
     renderHook(() => useOrganizationIdentityResync(), {
       wrapper: wrapper(withMember),
     });

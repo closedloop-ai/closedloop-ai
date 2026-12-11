@@ -1,13 +1,3 @@
-/**
- * @file agent-component-invocation-ancestry.test.ts
- * @description ISS-10714: pins the pure ancestry walk — the ordered chain and
- * the depth an invocation read publishes.
- *
- * The fixtures are deliberately not flat. A one-hop tree cannot tell a walk
- * from a constant, so the depth cases run a three-deep chain with a sibling
- * branch, and the refusal cases cover the three shapes that must NOT produce a
- * confident depth: a dangling pointer, a cycle, and a chain past the hop cap.
- */
 import { describe, expect, it } from "vitest";
 import {
   INVOCATION_ANCESTRY_MAX_HOPS,
@@ -44,7 +34,6 @@ describe("walkInvocationAncestry", () => {
       chain: ["root"],
       depthFromRootInvocation: 1,
     });
-    // The sibling shares an ancestor without inheriting the leaf's chain.
     expect(walkInvocationAncestry("sibling", tree)).toEqual({
       chain: ["mid", "root"],
       depthFromRootInvocation: 2,
@@ -73,13 +62,6 @@ describe("walkInvocationAncestry", () => {
     expect(walkInvocationAncestry("x", parents([["x", "x"]]))).toBeUndefined();
   });
 
-  /**
-   * The boundary is the CAP ITSELF, not one below it. A chain of exactly
-   * INVOCATION_ANCESTRY_MAX_HOPS ancestors is reconstructable and must resolve;
-   * the previous walk exited without reading that ancestor's terminating edge
-   * and reported it absent (whitlockk review). `n0` is the root, so walking from
-   * `n{k}` yields a chain of exactly k.
-   */
   function linearChain(deepest: number): [string, string | null][] {
     const edges: [string, string | null][] = [];
     for (let i = 0; i <= deepest; i++) {

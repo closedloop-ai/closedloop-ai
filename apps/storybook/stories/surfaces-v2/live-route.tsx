@@ -1,3 +1,5 @@
+import { OWNED_ROUTE_PARAM_KEYS } from "@repo/app/shared/components/generic-artifact-surface/preview/components/artifact-list-route-state";
+import { NARROW_STORY_VIEWPORT_WIDTH } from "@repo/app/shared/storybook/narrow-story-viewport";
 import { GRID_TABLE_V2_NARROW_VIEWPORT_QUERY } from "@repo/design-system/lib/grid-table-v2-responsive";
 import { createMemoryNavigation } from "@repo/navigation/memory-adapter";
 import type { RouteParams } from "@repo/navigation/navigation-adapter";
@@ -6,14 +8,8 @@ import type { Decorator } from "@storybook/react";
 import { type ReactNode, useState } from "react";
 import { expect, within } from "storybook/test";
 
-// Puts a Surfaces page at its live URL. The preview's shared navigation
-// port sits at "/", but route components read where they are (the path, its
-// query, or a dynamic segment such as `[id]`) to decide what to render, so a
-// page is mounted at its own path with the route params Next.js would hand it.
-
 export const LIVE_ORG_SLUG = "org-test";
 
-/** Gives narrow story tests the viewport signal supplied by the browser addon. */
 export function narrowStoryViewport(): () => void {
   if (import.meta.env.MODE !== "test") {
     return () => undefined;
@@ -26,6 +22,10 @@ export function narrowStoryViewport(): () => void {
   const matchMediaDescriptor = Object.getOwnPropertyDescriptor(
     globalThis.window,
     "matchMedia"
+  );
+  const visualViewportDescriptor = Object.getOwnPropertyDescriptor(
+    globalThis.window,
+    "visualViewport"
   );
   const originalMatchMedia = globalThis.window.matchMedia.bind(
     globalThis.window
@@ -42,7 +42,22 @@ export function narrowStoryViewport(): () => void {
   };
   Object.defineProperty(globalThis.window, "innerWidth", {
     configurable: true,
-    value: 390,
+    value: NARROW_STORY_VIEWPORT_WIDTH,
+  });
+  const nativeViewport = globalThis.window.visualViewport;
+  Object.defineProperty(globalThis.window, "visualViewport", {
+    configurable: true,
+    value: {
+      addEventListener: () => undefined,
+      height: nativeViewport?.height ?? globalThis.window.innerHeight,
+      offsetLeft: nativeViewport?.offsetLeft ?? 0,
+      offsetTop: nativeViewport?.offsetTop ?? 0,
+      pageLeft: nativeViewport?.pageLeft ?? 0,
+      pageTop: nativeViewport?.pageTop ?? 0,
+      removeEventListener: () => undefined,
+      scale: nativeViewport?.scale ?? 1,
+      width: NARROW_STORY_VIEWPORT_WIDTH,
+    },
   });
   Object.defineProperty(globalThis.window, "matchMedia", {
     configurable: true,
@@ -71,15 +86,19 @@ export function narrowStoryViewport(): () => void {
     } else {
       Reflect.deleteProperty(globalThis.window, "matchMedia");
     }
+    if (visualViewportDescriptor) {
+      Object.defineProperty(
+        globalThis.window,
+        "visualViewport",
+        visualViewportDescriptor
+      );
+    } else {
+      Reflect.deleteProperty(globalThis.window, "visualViewport");
+    }
     globalThis.window.dispatchEvent(new Event("resize"));
   };
 }
 
-/**
- * The URL a page is rendered at, declared per story as
- * `parameters.liveRoute`: the path (with any query the page reads) and the
- * dynamic route segments (`id`, `branchId`, ...).
- */
 export type LiveRouteSpec = {
   path: string;
   params?: RouteParams;
@@ -108,7 +127,6 @@ function RouteNavigation({
   );
 }
 
-/** Mounts the navigation port at `parameters.liveRoute` for this story. */
 export const withLiveRoute: Decorator = (Story, context) => {
   const route = context.parameters.liveRoute as LiveRouteSpec | undefined;
   if (!route) {
@@ -125,10 +143,6 @@ export const withLiveRoute: Decorator = (Story, context) => {
   );
 };
 
-/**
- * The same, as a component: `path` is org-relative (e.g. "/packs") and is
- * mounted under the org slug.
- */
 export function LiveRoute({
   path,
   params,
@@ -145,12 +159,6 @@ export function LiveRoute({
   );
 }
 
-/**
- * Asserts the Global Nav item `name` is the active one. A page's breadcrumb
- * can carry a link with the same name, so the sidebar link is picked out by
- * its `data-active` attribute rather than by name alone. Takes the story's
- * canvas element or a `within(...)` query object.
- */
 export async function expectActiveNavItem(
   target: HTMLElement | ReturnType<typeof within>,
   name: string | RegExp
@@ -162,4 +170,17 @@ export async function expectActiveNavItem(
       (link: HTMLElement) => link.getAttribute("data-active") === "true"
     )
   ).toBe(true);
+}
+
+export function forgetListView(storageKeyPart: string): void {
+  for (const key of Object.keys(localStorage)) {
+    if (key.includes(storageKeyPart)) {
+      localStorage.removeItem(key);
+    }
+  }
+  const url = new URL(window.location.href);
+  for (const key of OWNED_ROUTE_PARAM_KEYS) {
+    url.searchParams.delete(key);
+  }
+  window.history.replaceState(window.history.state, "", url);
 }

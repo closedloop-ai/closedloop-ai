@@ -72,22 +72,22 @@ describeIfDb("D5 cloud Sessions root-order production page", () => {
     {
       enabled: true,
       dir: "asc" as const,
-      expected: ["z-active", "a-active", "p02", "p04"],
+      expected: ["p04", "p02", "z-active", "a-active"],
     },
     {
       enabled: true,
       dir: "desc" as const,
-      expected: ["p04", "p02", "z-active", "a-active"],
+      expected: ["z-active", "a-active", "p02", "p04"],
     },
     {
       enabled: false,
       dir: "asc" as const,
-      expected: ["a-active", "z-active", "p04", "p02"],
+      expected: ["p04", "p02", "z-active", "a-active"],
     },
     {
       enabled: false,
       dir: "desc" as const,
-      expected: ["p02", "p04", "a-active", "z-active"],
+      expected: ["z-active", "a-active", "p02", "p04"],
     },
   ])(
     "DT-19: status $dir serves $enabled root-order assignment through Postgres",

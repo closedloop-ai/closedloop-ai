@@ -15,15 +15,8 @@ import {
   measuredSeed,
 } from "./version-seed";
 
-/**
- * The names of documents whose load found no stored state and that have not
- * changed since (ISS-12508). The storage fetch adds a name; the document's
- * first update or its unload removes it, so the set never holds more names
- * than there are open documents.
- */
 export type NeverStoredTracker = {
   markLoadedFromNull: (documentName: string) => void;
-  /** Called from `afterLoadDocument`: any change, from a client or a command, ends "untouched". */
   watch: (document: Document) => void;
   forget: (documentName: string) => void;
   has: (documentName: string) => boolean;
@@ -76,11 +69,6 @@ export type SeedIfNeverStoredResult =
   | { kind: typeof CommandOutcome.SeedFailed }
   | DocumentDeleted;
 
-/**
- * The probe: one `exists` read for a stored document, and nothing else. It
- * never loads a document and never opens a direct connection; a loaded one is
- * read synchronously, with no transaction or write.
- */
 export async function firstOpenSeedState(
   { hocuspocus, storage, neverStored }: FirstOpenSeedDeps,
   documentName: string
@@ -97,15 +85,6 @@ export async function firstOpenSeedState(
     : FirstOpenSeedState.InMemoryNotSeedable;
 }
 
-/**
- * The apply, authoritative where the probe is advisory: it trusts nothing the
- * probe answered. A stored document is left alone with nothing opened or
- * stored. A loaded one is seeded in one transaction on the live document, with
- * no direct connection, so a no-op stores nothing and an applied seed is
- * stored by the normal debounced update path. Only a document neither stored
- * nor in memory is opened through a direct connection. Throws when the
- * markdown does not parse or the seed does not run.
- */
 export async function applyFirstOpenSeed(
   { hocuspocus, storage, neverStored }: FirstOpenSeedDeps,
   documentName: string,
@@ -146,8 +125,7 @@ export async function applyFirstOpenSeed(
   }
 }
 
-/** The document once any load or unload of its name has settled; `undefined` when it is not in memory. */
-async function settledDocument(
+export async function settledDocument(
   hocuspocus: FirstOpenSeedDeps["hocuspocus"],
   documentName: string
 ): Promise<Document | undefined> {

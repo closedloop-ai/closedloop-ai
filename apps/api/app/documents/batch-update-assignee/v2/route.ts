@@ -18,6 +18,7 @@ import {
 } from "@/lib/batch-mutation-response";
 import { newBulkTransactionId } from "@/lib/bulk-mutation-transaction";
 import { withOperationReceipts } from "@/lib/operation-receipts/operation-receipt-recorder";
+import { notificationActorKindForAuth } from "@/lib/ownership-notifications";
 import {
   badRequestResponse,
   errorResponse,
@@ -32,7 +33,6 @@ import {
   batchFieldUpdateReceiptRecorder,
 } from "../../document-batch-field-receipts";
 
-/** Set document/issue owner with an ordered outcome for every distinct id. */
 export const POST = withAnyAuth<
   BatchMutationResponse,
   "/documents/batch-update-assignee/v2"
@@ -48,7 +48,10 @@ export const POST = withAnyAuth<
         if (parseError) {
           return parseError;
         }
-        const plan = await resolveBatchSelection(body, user.organizationId);
+        const plan = await resolveBatchSelection(body, {
+          organizationId: user.organizationId,
+          viewerUserId: user.id,
+        });
         if (!plan.ok) {
           return batchSelectionErrorResponse(plan.error);
         }
@@ -91,6 +94,7 @@ export const POST = withAnyAuth<
           return badRequestResponse(USER_NOT_IN_ORGANIZATION_MESSAGE);
         }
         emitBatchDocumentAssigneeSideEffects({
+          actorKind: notificationActorKindForAuth(authMethod),
           actorUserId: user.id,
           organizationId: user.organizationId,
           assigneeId: body.assigneeId,

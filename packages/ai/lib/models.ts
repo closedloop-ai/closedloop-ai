@@ -2,7 +2,6 @@ import "server-only";
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { keys } from "../keys";
 
-// Lazy initialization to avoid validating env vars at module load time
 let _anthropic: ReturnType<typeof createAnthropic> | null = null;
 export function getAnthropic() {
   if (!_anthropic) {

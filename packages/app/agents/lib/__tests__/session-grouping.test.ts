@@ -20,9 +20,6 @@ import {
 import { describe, expect, it } from "vitest";
 
 function row(overrides: Partial<SessionTableRow>): SessionTableRow {
-  // ISS-5697: the shared neutral row. Grouping keys off `user`/`status`/
-  // `harness`, and the shared default leaves `user` undefined, which is what
-  // these cases mean by "unattributed".
   return createSessionTableRowFixture({
     costLabel: "$1.00",
     durationLabel: "1m",
@@ -33,8 +30,6 @@ function row(overrides: Partial<SessionTableRow>): SessionTableRow {
   });
 }
 
-// ISS-10332 (visual QA, 2026-09-22): Priority is the one ORDINAL dimension, so
-// its bands rank by value rather than landing where their first member fell.
 describe("buildSessionGroups by Priority (ISS-10332)", () => {
   it("orders bands most urgent first, unset after LOW, an omitted value last", () => {
     const groups = buildSessionGroups(
@@ -49,8 +44,6 @@ describe("buildSessionGroups by Priority (ISS-10332)", () => {
       SessionGroupBy.Priority
     );
 
-    // Server order put `omitted` first and `low` before `urgent`; the ranking
-    // does not care where a row landed.
     expect(groups?.map((group) => group.label)).toEqual([
       PRIORITY_LABELS.URGENT,
       PRIORITY_LABELS.HIGH,
@@ -58,7 +51,6 @@ describe("buildSessionGroups by Priority (ISS-10332)", () => {
       PRIORITY_LABEL_NONE,
       SESSION_GROUP_UNSPECIFIED,
     ]);
-    // Order INSIDE a band is still the incoming order.
     expect(groups?.[2].items.map((item) => item.id)).toEqual(["low", "low-2"]);
   });
 
@@ -93,9 +85,6 @@ describe("buildSessionGroups (ISS-5315)", () => {
       SessionGroupBy.Status
     );
 
-    // The DISPLAY vocabulary, not the raw wire value: the band header sits
-    // directly above a Status pill stating the same fact, so "active" over
-    // "Active" was one row saying one thing two ways (#4480).
     expect(groups?.map((group) => group.label)).toEqual(["Active", "Inactive"]);
     expect(groups?.[0].items.map((item) => item.id)).toEqual(["a", "c"]);
     expect(groups?.[1].items.map((item) => item.id)).toEqual(["b"]);
@@ -115,8 +104,6 @@ describe("buildSessionGroups (ISS-5315)", () => {
       "Pascoe Birchall",
       SESSION_GROUP_UNATTRIBUTED_OWNER,
     ]);
-    // A blank-string owner is the same fact as no owner, so it must not open a
-    // second, invisible band beside the "Unattributed" one.
     expect(groups?.[1].items.map((item) => item.id)).toEqual(["b", "c"]);
   });
 
@@ -128,12 +115,6 @@ describe("buildSessionGroups (ISS-5315)", () => {
     expect(groups?.[0].label).toBe(SESSION_GROUP_UNSPECIFIED);
   });
 
-  // ISS-10364 (operator ruling, Cosimo Corrigan, 2026-09-23/24) retired the two
-  // display-only members (`stale`, `unknown`) this case used to pin as getting
-  // their OWN band header. Both are plain literals now — legacy/version-skewed
-  // spellings, not vocabulary members — and `foldToDisplayedSessionStatus`
-  // folds them to `active` like any other value it doesn't recognize, so they
-  // now band together WITH the genuinely active row rather than apart from it.
   it("ISS-10364: bands a legacy stale/unknown status under Active, not its own header", () => {
     const groups = buildSessionGroups(
       [
@@ -150,10 +131,6 @@ describe("buildSessionGroups (ISS-5315)", () => {
     expect(groups?.[0].items.map((item) => item.id)).toEqual(["a", "b", "c"]);
   });
 
-  // The band label is the VALUE alone. The list is server-paginated, so a count
-  // here would read as "how many sessions are Active" while only ever meaning
-  // "how many on this page" — the exact metric-vs-population lie the label is
-  // written to avoid.
   it("never puts a count in a band label", () => {
     const groups = buildSessionGroups(
       [row({ id: "a" }), row({ id: "b" })],
@@ -165,9 +142,6 @@ describe("buildSessionGroups (ISS-5315)", () => {
     );
   });
 
-  // #4480: `error` is labelled "Failed" everywhere else on the row — the pill
-  // and the active-filter chip both say it — so a band header saying "error"
-  // re-opened the raw-wire-string leak ISS-4696 closed.
   it("bands a failed session under the label its pill and chip use", () => {
     const groups = buildSessionGroups(
       [row({ id: "a", status: SESSION_STATUS.ERROR })],
@@ -176,15 +150,7 @@ describe("buildSessionGroups (ISS-5315)", () => {
     expect(groups?.[0].label).toBe(SESSION_STATUS_LABELS[SESSION_STATUS.ERROR]);
   });
 
-  // `completed`, `abandoned` and `inactive` are ONE state to the pill and to the
-  // server's facet predicate (a selected Inactive expands to match all three).
-  // Banding them apart put up to three bands under a chip naming one status.
   it("bands the Inactive rows that read as one state together", () => {
-    // ISS-5592: this used to also cover the retired `completed`/`abandoned`
-    // spellings folding into the same band. They are unrecognized now and no
-    // longer belong here — they band as "Active", not Unknown, because grouping
-    // routes through `normalizeDisplayedSessionStatus` (which fail-opens to
-    // ACTIVE), not `foldSessionStatus` (which answers UNKNOWN).
     const groups = buildSessionGroups(
       [
         row({ id: "a", status: SESSION_STATUS.INACTIVE }),
@@ -200,8 +166,6 @@ describe("buildSessionGroups (ISS-5315)", () => {
     expect(groups?.[0].items.map((item) => item.id)).toEqual(["a", "c"]);
   });
 
-  // #4480: `HarnessBadge` lowercases into its config, so two rows differing only
-  // in case rendered one badge while banding apart.
   it("bands harnesses that render as one badge into one band", () => {
     const groups = buildSessionGroups(
       [
@@ -216,7 +180,6 @@ describe("buildSessionGroups (ISS-5315)", () => {
     expect(groups?.[0].items.map((item) => item.id)).toEqual(["a", "b"]);
   });
 
-  // whitlockk (#4480): a display name is not an identity.
   it("keeps two different owners who share a display name in two bands", () => {
     const groups = buildSessionGroups(
       [
@@ -240,9 +203,6 @@ describe("buildSessionGroups (ISS-5315)", () => {
     expect(SESSION_GROUP_COLUMN_ID[SessionGroupBy.Owner]).toBe("owner");
   });
 
-  // #4480: the ONE derivation both shells reach through the shared table. The
-  // deletion used to live only in the web page, so desktop banded the rows and
-  // then printed the same value down every row.
   it("removes the banded column from the visible set, and only that column", () => {
     const visible = new Set(["status", "harness", "owner", "repo"]);
 
@@ -257,12 +217,9 @@ describe("buildSessionGroups (ISS-5315)", () => {
   it("returns the caller's own set untouched when nothing is banded", () => {
     const visible = new Set(["status"]);
 
-    // The same INSTANCE, so an unconditional call in a render path does not
-    // mint a new identity on every commit.
     expect(hideSessionGroupedColumn(visible, SessionGroupBy.None)).toBe(
       visible
     );
-    // A banded column that is already hidden is not a change either.
     expect(hideSessionGroupedColumn(visible, SessionGroupBy.Harness)).toBe(
       visible
     );

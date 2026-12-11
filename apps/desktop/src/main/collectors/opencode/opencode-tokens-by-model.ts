@@ -1,10 +1,3 @@
-/**
- * @file opencode-tokens-by-model.ts
- * @description The OpenCode per-model session token fold, split out of
- * `opencode-parser.ts` (ISS-8565). That file sits 983 logical lines under a hard
- * 1,000-line ceiling, and root `AGENTS.md` requires factoring a cohesive piece
- * out rather than piling onto a file already near the ceiling.
- */
 import { OpencodeDefaultModel } from "@repo/lib/harness/synthetic-model-keys";
 import {
   addStorageTokenCounts,
@@ -12,19 +5,6 @@ import {
 } from "../../cost/token-counts.js";
 import type { NormalizedTokenCounts, NormalizedTokenRecord } from "../types.js";
 
-/**
- * FEA-4183: fall back to the accumulated per-message/step token series when the
- * session-row aggregate carried no usage. `importPhaseTokenUsage` writes the
- * `token_usage` rows (and thus the authoritative `sessions.cost_usd_estimated`
- * rollup, which `updateSessionCostRollup` derives EXCLUSIVELY from
- * `token_usage`) from `tokensByModel` — NOT from `tokenSeries`. So a session
- * whose only usage lives in message/step rows (zero session token columns)
- * would still record a null cost even though the series captured the tokens.
- * Summing the series under the single synthetic `opencode-default` key (matching
- * the series' own fallback attribution) gives that session a priceable
- * `token_usage` row so a non-zero cost derives. Marked `inferred` because the
- * key is a synthetic fallback, not a model id read from the store.
- */
 function tokensByModelFromSeries(
   tokenSeries: readonly NormalizedTokenRecord[]
 ): Record<string, NormalizedTokenCounts> {
@@ -51,20 +31,11 @@ function tokensByModelFromSeries(
   return tokensByModel;
 }
 
-/**
- * Build the per-model session-level token totals (5 token-column reads), falling
- * back to the accumulated token series when the session-row aggregate is empty
- * (see {@link tokensByModelFromSeries}).
- */
 export function buildTokensByModel(
   sessionRow: Record<string, unknown>,
   sessionModel: string | null,
   tokenSeries: readonly NormalizedTokenRecord[]
 ): Record<string, NormalizedTokenCounts> {
-  // ISS-8565: fold into a null-prototype object so a model literally named
-  // `__proto__` becomes an own property instead of hitting the inherited
-  // `__proto__` setter, which creates no own key and silently drops that
-  // model's whole spend. Same shape as `parse-codex.ts` (ISS-7959).
   const tokensByModel: Record<string, NormalizedTokenCounts> =
     Object.create(null);
   const tokenInput = readStorageTokenCount(
@@ -107,11 +78,7 @@ export function buildTokensByModel(
       cacheRead: tokenCacheRead,
       cacheWrite: tokenCacheWrite,
     };
-    // Spread restores a normal prototype for downstream consumers (object
-    // spread defines rather than assigns, so an own `__proto__` key survives).
     return { ...tokensByModel };
   }
-  // The fallback keys off `OpencodeDefaultModel`, a module constant, so its
-  // plain-literal container is not reachable by a transcript-controlled name.
   return tokensByModelFromSeries(tokenSeries);
 }

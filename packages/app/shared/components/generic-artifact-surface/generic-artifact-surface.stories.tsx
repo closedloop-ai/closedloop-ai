@@ -1,4 +1,3 @@
-import { GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
 import type { Meta, StoryObj } from "@storybook/react";
 import { useState } from "react";
 import { expect, fireEvent, screen, userEvent, within } from "storybook/test";
@@ -69,7 +68,7 @@ export const FullPortablePreviewNarrow: Story = {
   parameters: {
     ...fixedPortablePreviewParameters(),
     appCore: {
-      enabledFlags: [GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY],
+      enabledFlags: [],
     },
   },
   render: () => <PortablePreviewStory />,
@@ -78,7 +77,7 @@ export const FullPortablePreviewNarrow: Story = {
     await expect(
       canvas.getByRole("columnheader", { name: "Name" })
     ).toBeVisible();
-    await expect(canvas.getAllByRole("columnheader")).toHaveLength(1);
+    await expect(canvas.getAllByRole("columnheader").length).toBeGreaterThan(1);
     const rows = canvasElement.querySelectorAll("[data-grid-row]");
     await expect(rows.length).toBeGreaterThan(0);
     for (const row of rows) {
@@ -92,26 +91,10 @@ export const FullPortablePreviewNarrowDark: Story = {
   parameters: {
     ...fixedPortablePreviewParameters(),
     appCore: {
-      enabledFlags: [GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY],
+      enabledFlags: [],
     },
   },
   render: () => <PortablePreviewStory dark />,
-};
-
-/** Captured-main cards retained only while the responsive rollout is closed. */
-export const FullPortablePreviewCardCompatibility: Story = {
-  globals: { viewport: { value: "390-844" } },
-  parameters: {
-    ...fixedPortablePreviewParameters(),
-    appCore: { enabledFlags: [] },
-  },
-  render: () => <PortablePreviewStory />,
-  play: async ({ canvasElement }) => {
-    await expect(
-      canvasElement.querySelector('[data-slot="card"]')
-    ).not.toBeNull();
-    await expect(within(canvasElement).queryByRole("grid")).toBeNull();
-  },
 };
 
 export const InteractionContract: Story = {

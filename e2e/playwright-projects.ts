@@ -127,12 +127,6 @@ export function storybookBaseUrl(): string {
   return `http://localhost:${port}`;
 }
 
-/** The repository's mock-data prototype app on its container-published port. */
-export function prototypeBaseUrl(): string {
-  const port = process.env.E2E_PROTOTYPE_HOST_PORT || "53030";
-  return `http://localhost:${port}`;
-}
-
 /**
  * Projects whose `baseURL` is the local_trusted app, NOT the `BASE_URL` under
  * test. They need a server on {@link localTrustedBaseUrl}, which only the
@@ -312,6 +306,9 @@ export const SMOKE_TAG = "@smoke";
 export const CHROMIUM_CLERK_SPECS = [
   // ISS-11826: real email signup creates a fresh pending, orgless Clerk session.
   "desktop-signup-orgless.spec.ts",
+  // ISS-11217: real email signup and organization setup from signed-out `/`.
+  // The Clerk-free pair has neither a signed-out request nor a Clerk task.
+  "guided-onboarding-web-first-run-signup.spec.ts",
   // ISS-11253: the first user's editable organization name renders only where
   // the session has an ACTIVE organization, and `useOrganization()` is not
   // lane-aware — the Clerk-free pair reports none, so the step falls back to its
@@ -368,6 +365,10 @@ export const CHROMIUM_CLERK_SPECS = [
   // element-not-found on all three attempts, because the spec predates this
   // split and inherited the Clerk-free pair by default.
   "github-clerk-link-slow-request.spec.ts",
+  // ISS-14664: the 500 it guards is Clerk's `auth()` throwing when the proxy
+  // did not run, and the Clerk-free pair's `auth()` never calls Clerk, so the
+  // spec could not fail there.
+  "missing-static-file-404.spec.ts",
 ] as const;
 
 /**

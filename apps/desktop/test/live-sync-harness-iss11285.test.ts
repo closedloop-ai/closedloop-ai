@@ -1,13 +1,3 @@
-/**
- * @file live-sync-harness-iss11285.test.ts
- * @description ISS-11285 — subprocess coverage for the argument and input
- * refusals of `scripts/live-sync-harness.ts` that
- * `live-sync-harness-verdict.test.ts` does not reach: the usage error, a drain
- * report the verdict cannot read, a missing or unreadable cloud-counts file,
- * and the drain phase's `--store`, `--budget-ms` and env checks. Every case in
- * the first describe stops before a store is opened or the API is dialled; the
- * drain-phase describe opens a temp SQLite store and stops at the owner check.
- */
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -33,20 +23,18 @@ const RE_API_KEY_REQUIRED =
 const RE_BAD_BUDGET = /ignoring unusable --budget-ms "soon"; using 900000ms\./;
 const RE_ZERO_BUDGET = /ignoring unusable --budget-ms "0"; using 900000ms\./;
 const RE_CLAMPED_START =
-  /\[live-sync-harness\] api=http:\/\/127\.0\.0\.1:9 relay=ws:\/\/relay\.invalid budget=1000ms/;
-const RE_UNSET_RELAY_START =
-  /\[live-sync-harness\] api=http:\/\/127\.0\.0\.1:9 relay=\(unset\) budget=900000ms/;
+  /\[live-sync-harness\] api=http:\/\/127\.0\.0\.1:9 budget=1000ms/;
+const RE_DEFAULT_BUDGET_START =
+  /\[live-sync-harness\] api=http:\/\/127\.0\.0\.1:9 budget=900000ms/;
 const RE_NO_OWNER = /no session in the store carries an owner identity/;
 
 const DESKTOP_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SCRIPT_PATH = join(DESKTOP_DIR, "scripts", "live-sync-harness.ts");
 
-/** `spawnSync` blocks the worker, so the child carries its own deadline. */
 const SPAWN_TIMEOUT_MS = 60_000;
 const CASE_TIMEOUT_MS = 90_000;
 
 const CORPUS = { sessions: 2, events: 5 };
-/** A prior measurement the verdict must overwrite, so a skipped rewrite shows. */
 const STALE_CLOUD = { sessions: 7, events: 11 };
 
 type HarnessRun = { status: number | null; stdout: string; stderr: string };
@@ -88,11 +76,7 @@ function runHarness(
   envOverrides: Record<string, string> = {}
 ): HarnessRun {
   const env: NodeJS.ProcessEnv = { ...process.env, ...envOverrides };
-  for (const key of [
-    "CL_AUTH_API_ORIGIN",
-    "CLOSEDLOOP_API_KEY",
-    "CL_RELAY_ORIGIN",
-  ]) {
+  for (const key of ["CL_AUTH_API_ORIGIN", "CLOSEDLOOP_API_KEY"]) {
     if (!(key in envOverrides)) {
       Reflect.deleteProperty(env, key);
     }
@@ -226,7 +210,7 @@ describe("live-sync-harness drain phase against a store with no owned session", 
     CLOSEDLOOP_API_KEY: "sk_live_iss11285",
   };
 
-  it("clamps a small budget to the floor, trims the relay origin, and fails on the missing owner without writing a report", {
+  it("clamps a small budget to the floor and fails on the missing owner without writing a report", {
     timeout: CASE_TIMEOUT_MS,
   }, () => {
     const reportFile = join(workDir, "report.json");
@@ -240,7 +224,7 @@ describe("live-sync-harness drain phase against a store with no owned session", 
         "--budget-ms",
         "100",
       ],
-      { ...credentials, CL_RELAY_ORIGIN: "  ws://relay.invalid  " }
+      credentials
     );
 
     expect(run.status).toBe(1);
@@ -249,7 +233,7 @@ describe("live-sync-harness drain phase against a store with no owned session", 
     expect(() => readFileSync(reportFile)).toThrow();
   });
 
-  it("falls back to the default for a zero budget and logs an unset relay", {
+  it("falls back to the default for a zero budget", {
     timeout: CASE_TIMEOUT_MS,
   }, () => {
     const run = runHarness(
@@ -266,7 +250,7 @@ describe("live-sync-harness drain phase against a store with no owned session", 
 
     expect(run.status).toBe(1);
     expect(run.stderr).toMatch(RE_ZERO_BUDGET);
-    expect(run.stdout).toMatch(RE_UNSET_RELAY_START);
+    expect(run.stdout).toMatch(RE_DEFAULT_BUDGET_START);
     expect(run.stderr).toMatch(RE_NO_OWNER);
   });
 });

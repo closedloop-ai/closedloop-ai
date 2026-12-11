@@ -1,10 +1,3 @@
-/**
- * FEA-3299: unit tests for the bounded DB fan-out helper.
- *
- * The pooled-connection guarantee lives here, so per-site regression tests can
- * assert their call site routes through the helper without re-proving the
- * bounding itself.
- */
 import {
   createDbAcquisitionBudget,
   withDbAcquisitionBudget,
@@ -26,10 +19,6 @@ import {
 } from "./db-fanout";
 
 describe("DB_FANOUT_MAX_CONCURRENCY", () => {
-  // The 2026-07-15 outage happened because a payload cap (200) and a pool size
-  // (20) were set independently and only met at runtime. These pin the bound to
-  // the pool so the two cannot drift apart again: shrink either pool and this
-  // fails rather than silently re-opening the fan-out.
   it("spends at most half of the smallest pool", () => {
     const smallestPool = Math.min(
       DB_POOL_MAX_IAM,
@@ -44,21 +33,10 @@ describe("DB_FANOUT_MAX_CONCURRENCY", () => {
   });
 
   it("resolves to 5 — the bound #2892 set by hand for the incident path", () => {
-    // Not redundant with the derivation: this is the value the incident fix and
-    // every pre-existing bounded site (ingest-repo-execution-results, google
-    // import, gdrive import) use. If the derivation ever moves
-    // it, that divergence should be a deliberate, visible change.
     expect(DB_FANOUT_MAX_CONCURRENCY).toBe(5);
   });
 });
 
-/**
- * Track peak concurrent executions of a mapper.
- *
- * Yields several microtasks inside the tracked window so that overlapping calls
- * are observed as in-flight simultaneously before any of them settles — without
- * this an unbounded fan-out can serialize by accident and hide the bug.
- */
 function trackPeak() {
   const state = { inFlight: 0, peak: 0 };
   const run = async <T>(value: T): Promise<T> => {
@@ -74,9 +52,6 @@ function trackPeak() {
 }
 
 describe("mapWithDbConcurrency", () => {
-  // Sized off the bound rather than hardcoded: the payload must exceed the bound
-  // or the assertions have no power — with items <= bound an unbounded fan-out
-  // would pass them too.
   const ITEM_COUNT = DB_FANOUT_MAX_CONCURRENCY * 2 + 2;
   const items = Array.from({ length: ITEM_COUNT }, (_, i) => i);
 
@@ -85,7 +60,6 @@ describe("mapWithDbConcurrency", () => {
 
     await mapWithDbConcurrency(items, (item) => run(item));
 
-    // An unbounded Promise.all would peak at 12 here.
     expect(state.peak).toBeLessThanOrEqual(DB_FANOUT_MAX_CONCURRENCY);
     expect(state.peak).toBeGreaterThan(1);
   });
@@ -104,8 +78,6 @@ describe("mapWithDbConcurrency", () => {
   });
 
   it("preserves input order in the result regardless of settle order", async () => {
-    // Later items resolve first; the result must still line up with `items`,
-    // because callers index into it and .flat() it.
     const result = await mapWithDbConcurrency(items, async (item) => {
       await new Promise((resolve) => setTimeout(resolve, ITEM_COUNT - item));
       return item * 2;
@@ -142,9 +114,6 @@ describe("mapWithDbConcurrency", () => {
     expect(calls).toBe(0);
   });
 
-  // Bounds compose by addition, not by maximum. Two sibling fan-outs that each
-  // build their own limiter peak at 2x the bound — which is exactly the bug this
-  // helper's `limiter` parameter exists to prevent.
   it("shares one concurrency budget across sibling fan-outs when given a limiter", async () => {
     const { run, state } = trackPeak();
     const limiter = createDbFanoutLimiter();
@@ -158,8 +127,6 @@ describe("mapWithDbConcurrency", () => {
   });
 
   it("stacks to 2x when sibling fan-outs each build their own limiter", async () => {
-    // Documents the failure mode the shared limiter prevents. If this ever stops
-    // holding, a shared limiter is no longer load-bearing.
     const { run, state } = trackPeak();
 
     await Promise.all([
@@ -173,12 +140,9 @@ describe("mapWithDbConcurrency", () => {
 });
 
 describe("mapWithDbConcurrency connection budget (ISS-8431)", () => {
-  // Wide enough that the call bound alone cannot pass these: with 10 relation
-  // edges a mapped call takes 11 connections, so bounding calls at 5 admits 55.
   const RELATION_EDGES = 10;
   const ITEM_COUNT = DB_FANOUT_MAX_CONCURRENCY * 2 + 2;
   const items = Array.from({ length: ITEM_COUNT }, (_, i) => i);
-  // Wide enough that a single in-flight call fills a budget on its own.
   const SATURATING_EDGES = DB_ACQUISITION_BUDGET_MAX * 2;
 
   it("bounds peak connections when every mapped call carries an include tree", async () => {
@@ -188,17 +152,11 @@ describe("mapWithDbConcurrency connection budget (ISS-8431)", () => {
       readWithRelations(pool, RELATION_EDGES)
     );
 
-    // Bounding CALLS is what this helper used to promise, and it is not this:
-    // 5 concurrent calls x 11 connections each is 55 against a pool of 10. The
-    // assertion is on connections precisely because the two units diverged.
     expect(state.peak).toBeLessThanOrEqual(DB_ACQUISITION_BUDGET_MAX);
     expect(state.peak).toBeGreaterThan(1);
   });
 
   it("still bounds connections when the mapped calls are already limited to one", async () => {
-    // Even a single in-flight call outruns the pool on its own once its include
-    // tree is wider than the pool, so the call bound cannot be the thing saving
-    // us here.
     const { pool, state } = createCountingPool();
 
     await mapWithDbConcurrency([0], () =>
@@ -209,9 +167,6 @@ describe("mapWithDbConcurrency connection budget (ISS-8431)", () => {
   });
 
   it("the same fan-out is unbounded in connections without the budget", async () => {
-    // The counterfactual, so the two assertions above cannot quietly become
-    // vacuous: run the identical work with no budget in scope and watch the
-    // call bound fail to contain it.
     const { pool, state } = createCountingPool();
 
     await Promise.all(
@@ -225,17 +180,9 @@ describe("mapWithDbConcurrency connection budget (ISS-8431)", () => {
   });
 
   it("stacks to N x the budget across sibling fan-outs with no outer scope", async () => {
-    // The unit correction does not survive sibling stacking on its own: each
-    // `mapWithDbConcurrency` opens its OWN budget when nothing wraps it, so two
-    // siblings admit twice the ceiling against one pool. This is the
-    // counterfactual for the case below.
     const { pool, state } = createCountingPool();
     const limiter = createDbFanoutLimiter();
 
-    // Wider than the budget, so ONE in-flight call saturates its own scope. With
-    // a narrower tree the peak would depend on how the shared limiter happened
-    // to split its slots between the two siblings, and the assertion would be
-    // measuring scheduling rather than the stacking.
     await Promise.all([
       mapWithDbConcurrency(
         items,
@@ -250,16 +197,10 @@ describe("mapWithDbConcurrency connection budget (ISS-8431)", () => {
     ]);
 
     expect(state.peak).toBe(DB_ACQUISITION_BUDGET_MAX * 2);
-    // Two siblings alone take the WHOLE `DATABASE_URL` pool, leaving nothing
-    // for the concurrent requests the pool exists to serve. That is the
-    // starvation shape.
     expect(state.peak).toBeGreaterThanOrEqual(DB_POOL_MAX_DATABASE_URL_DEFAULT);
   });
 
   it("collapses sibling fan-outs onto one budget when wrapped in a single scope", async () => {
-    // The remedy for the case above, and what a caller with concurrent siblings
-    // must do: one scope, which the inner fan-outs join rather than opening
-    // their own.
     const { pool, state } = createCountingPool();
     const limiter = createDbFanoutLimiter();
 
@@ -284,8 +225,6 @@ describe("mapWithDbConcurrency connection budget (ISS-8431)", () => {
   });
 
   it("shares one connection budget across a fan-out's mapped calls", async () => {
-    // Each mapped call joining the fan-out's scope rather than opening its own
-    // is what makes the bound describe the fan-out instead of one call.
     const { pool, state } = createCountingPool();
 
     await mapWithDbConcurrency(items, () => readWithRelations(pool, 3));

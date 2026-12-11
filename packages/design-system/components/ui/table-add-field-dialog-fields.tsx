@@ -13,13 +13,6 @@ import { RadioGroup, RadioGroupItem } from "./radio-group";
 import { TABLE_FIELD_OPTION_COLORS } from "./table-add-field-dialog-colors";
 import { cn } from "../../lib/utils";
 
-/**
- * Compatibility re-export. This module owned `TABLE_FIELD_OPTION_COLORS` before
- * ISS-8215 moved it to `table-add-field-dialog-colors.ts`; a consumer importing
- * the old deep path keeps compiling. In-repo callers import the colours module
- * directly — this export exists for out-of-repo importers only, so removing it
- * needs the human approval the compatibility guardrail requires.
- */
 export { TABLE_FIELD_OPTION_COLORS } from "./table-add-field-dialog-colors";
 
 export function FieldOptionsEditor({
@@ -42,7 +35,6 @@ export function FieldOptionsEditor({
         {options.map((option, index) => (
           <div
             className="grid grid-cols-[36px_minmax(0,1fr)_28px] items-center gap-2"
-            // biome-ignore lint/suspicious/noArrayIndexKey: option positions are stable until the user removes one
             key={index}
           >
             <DropdownMenu>

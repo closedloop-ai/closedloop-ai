@@ -1,8 +1,14 @@
 import { TableGroupOrder } from "@closedloop-ai/design-system/components/ui/table-toolbar-model";
 import { isGridChromeRowId } from "@closedloop-ai/design-system/lib/grid-table-v2-chrome-rows";
 import {
-  type BranchAnalytics,
+  PRIORITY_LABEL_NONE,
+  PRIORITY_LABELS,
+} from "@closedloop-ai/design-system/lib/priority-order";
+import { ARTIFACT_STATUS_DETAIL } from "@repo/api/src/types/artifact-status";
+import { ARTIFACT_STATUS_DETAIL_LABELS } from "@repo/api/src/types/artifact-status-display";
+import {
   type BranchListResponse,
+  BranchStatus,
   type BranchUsageSummary,
   BranchViewerScope,
   type BranchRow as WireBranchRow,
@@ -13,11 +19,10 @@ import {
 } from "@repo/api/src/types/branch-list-contract";
 import { unavailableBranchTraceResult } from "@repo/api/src/types/branch-trace";
 import { BRANCHES_LIST_COLUMN_CONTROLS_FLAG_KEY } from "@repo/api/src/types/branches-list-column-controls-flag";
+import { Priority } from "@repo/api/src/types/common";
 import { Surface } from "@repo/api/src/types/surface-analytics";
-import {
-  makeBranchAnalytics,
-  makeBranchListMetrics,
-} from "@repo/app/branches/components/branch-analytics-fixtures";
+import { makeBranchAnalytics } from "@repo/app/branches/components/branch-analytics-fixtures";
+import { BRANCH_UNAVAILABLE_LABEL } from "@repo/app/branches/components/branch-unavailable-value";
 import type {
   BranchesDataSource,
   BranchListOptions,
@@ -31,7 +36,6 @@ import { AuthAdapterProvider } from "@repo/app/shared/auth/provider";
 import { createStaticAuthAdapter } from "@repo/app/shared/auth/static-auth-adapter";
 import { FeatureFlagAdapterProvider } from "@repo/app/shared/feature-flags/provider";
 import { createStaticFeatureFlagAdapter } from "@repo/app/shared/feature-flags/static-feature-flag-adapter";
-import { GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
 import {
   PERSISTED_COLLAPSED_GROUPS_SCHEMA,
   TABLE_COLLAPSED_GROUP_PARAM,
@@ -55,21 +59,6 @@ import { z } from "zod";
 import { BranchesView } from "../branches-view";
 import { inertApiAdapter, wireRow } from "./test-helpers";
 
-/**
- * ISS-9582 — the DESKTOP host's half of the `groupCollapse` port: a link's
- * `group`/`collapsed` URL params seed the band collapse a reader sees on
- * mount, and collapsing a band through the UI writes both the URL and the
- * desktop saved view (`branches:saved-view:desktop:approved*` in
- * `localStorage`) so a reload restores the same bands.
- *
- * `use-branch-view-state` is deliberately left UNMOCKED (unlike the sibling
- * `branches-view-column-controls.test.tsx`), because it is the module that
- * owns the real `localStorage` persistence this suite asserts against. The
- * named-view switcher (`use-branch-saved-views`) is stubbed exactly as the
- * sibling suites do — capturing a NAMED saved-view snapshot is out of scope
- * here and not observable through that stub.
- */
-
 const originalHasPointerCapture = Object.getOwnPropertyDescriptor(
   Element.prototype,
   "hasPointerCapture"
@@ -92,7 +81,6 @@ Element.prototype.setPointerCapture ??= () => {};
 Element.prototype.releasePointerCapture ??= () => {};
 Element.prototype.scrollIntoView ??= () => {};
 
-/** Restores an `Element.prototype` member to whatever this file found on import. */
 function restoreElementPrototypeMember(
   name:
     | "hasPointerCapture"
@@ -131,8 +119,6 @@ const { setSharedDateRangeMock } = vi.hoisted(() => ({
 vi.mock("@repo/app/branches/components/branches-summary-cards", () => ({
   BranchesSummaryCards: () => null,
 }));
-// The named-view switcher is not the subject of this suite: `collapsedGroups`
-// persistence under test comes from `use-branch-view-state`, left real below.
 vi.mock("@repo/app/branches/hooks/use-branch-saved-views", () => ({
   useBranchSavedViewsStore: () => ({ isArrangementSettled: true }),
   useBranchSavedViews: () => ({
@@ -187,24 +173,14 @@ const ROWS: WireBranchRow[] = [
   },
 ];
 
-const BRANCH_LIST_METRICS = makeBranchListMetrics();
 const listMock =
   vi.fn<(filters: BranchListOptions) => Promise<BranchListResponse>>();
 const dataSource: BranchesDataSource = {
-  analytics: () => new Promise<BranchAnalytics>(() => undefined),
-  cohortAnalytics: async (request) => ({
-    canonicalMetrics: BRANCH_LIST_METRICS,
-    matchedBranchIds: request.branchIds,
-  }),
+  analytics: () => Promise.resolve(makeBranchAnalytics()),
   comments: () => new Promise<never>(() => undefined),
   detail: () => new Promise<never>(() => undefined),
   list: listMock,
-  pageData: async (filters) => ({
-    analytics: makeBranchAnalytics(),
-    list: await listMock(filters),
-  }),
   scope: "http",
-  supportsSplitPageData: true,
   trace: () => Promise.resolve(unavailableBranchTraceResult()),
   usage: () => new Promise<BranchUsageSummary>(() => undefined),
 };
@@ -239,6 +215,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  Reflect.deleteProperty(dataSource, "listGroups");
   if (desktopApiDescriptor) {
     Object.defineProperty(window, "desktopApi", desktopApiDescriptor);
   } else {
@@ -266,6 +243,83 @@ describe("BranchesView group collapse deep link", () => {
     ).toBeTruthy();
     expect(screen.queryByText("feature/a")).toBeNull();
     expect(screen.getByText("feature/b")).toBeTruthy();
+  });
+
+  it("restores a group=status link as Status bands on mount", async () => {
+    listMock.mockResolvedValue(
+      makeServerListResult([
+        { ...ROWS[0]!, status: BranchStatus.Review },
+        { ...ROWS[1]!, status: BranchStatus.Closed },
+      ])
+    );
+    const deepLinkPath = `/branches?${new URLSearchParams([
+      [TABLE_GROUP_PARAM, `status:${TableGroupOrder.Ascending}`],
+    ]).toString()}`;
+
+    renderBranchesView({ initialPath: deepLinkPath });
+
+    for (const band of [
+      ARTIFACT_STATUS_DETAIL_LABELS[ARTIFACT_STATUS_DETAIL.BranchReview],
+      ARTIFACT_STATUS_DETAIL_LABELS[
+        ARTIFACT_STATUS_DETAIL.BranchClosedWithoutMerge
+      ],
+    ]) {
+      await waitFor(() =>
+        expect(
+          screen.getByRole("button", { expanded: true, name: band })
+        ).toBeTruthy()
+      );
+    }
+    expect(screen.queryByRole("button", { name: "web" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", ONE_GROUPING_LEVEL));
+    expect(
+      screen.getByRole("combobox", PRIMARY_GROUPING_FIELD).textContent
+    ).toBe("Status");
+  });
+
+  it("restores a group=priority link with its collapsed band on mount", async () => {
+    listMock.mockResolvedValue(
+      makeServerListResult([
+        { ...ROWS[0]!, priority: Priority.High },
+        { ...ROWS[1]!, priority: null },
+      ])
+    );
+
+    renderBranchesView({
+      initialPath: priorityLinkPath({ collapsed: Priority.High }),
+    });
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", {
+          expanded: false,
+          name: PRIORITY_LABELS.HIGH,
+        })
+      ).toBeTruthy()
+    );
+    expect(
+      screen.getByRole("button", { expanded: true, name: PRIORITY_LABEL_NONE })
+    ).toBeTruthy();
+    expect(screen.queryByText("feature/a")).toBeNull();
+    expect(screen.getByText("feature/b")).toBeTruthy();
+  });
+
+  it("bands a producer that omits priority as unavailable", async () => {
+    renderBranchesView({ initialPath: priorityLinkPath({}) });
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", {
+          expanded: true,
+          name: BRANCH_UNAVAILABLE_LABEL,
+        })
+      ).toBeTruthy()
+    );
+    expect(
+      screen.queryByRole("button", { name: PRIORITY_LABEL_NONE })
+    ).toBeNull();
+    expect(renderedRowCount()).toBe(ROWS.length);
   });
 });
 
@@ -302,9 +356,66 @@ describe("BranchesView group collapse gesture", () => {
   });
 });
 
+describe("BranchesView server-counted groups", () => {
+  it("counts a band over its population and keeps its rows under it alone", async () => {
+    const webPopulation = 40;
+    dataSource.listGroups = vi.fn(() =>
+      Promise.resolve({
+        groups: [
+          { key: "acme/api", count: 1 },
+          { key: COLLAPSED_REPO, count: webPopulation },
+        ],
+        total: webPopulation + 1,
+        pageInfo: { now: "2026-08-18T18:00:00.000Z" },
+      })
+    );
+    listMock.mockImplementation((filters) => {
+      const repository = filters.repositories?.[0];
+      const rows = ROWS.filter(
+        (row) => repository === undefined || row.repoFullName === repository
+      );
+      return Promise.resolve({
+        ...makeServerListResult(rows),
+        total: repository === COLLAPSED_REPO ? webPopulation : rows.length,
+      });
+    });
+
+    renderBranchesView({
+      initialPath: `/branches?${new URLSearchParams([
+        [TABLE_GROUP_PARAM, `repo:${TableGroupOrder.Ascending}`],
+      ]).toString()}`,
+    });
+
+    const webHeader = await screen.findByRole(
+      "button",
+      { name: new RegExp(`web\\s*${webPopulation}`) },
+      { timeout: 5000 }
+    );
+    await waitFor(() => expect(renderedRowCount()).toBe(ROWS.length));
+    expect(renderedRowCount()).toBeLessThan(webPopulation);
+    const webCell = webHeader.closest("[data-grid-cell-id]");
+    expect(webCell?.textContent).toContain("feature/a");
+    expect(webCell?.textContent).not.toContain("feature/b");
+    expect(screen.getAllByText("feature/a")).toHaveLength(1);
+    expect(
+      listMock.mock.calls.some(
+        ([filters]) => filters.repositories?.[0] === COLLAPSED_REPO
+      )
+    ).toBe(true);
+  });
+});
+
+function priorityLinkPath({ collapsed }: { collapsed?: string }): string {
+  const params = new URLSearchParams([
+    [TABLE_GROUP_PARAM, `priority:${TableGroupOrder.Ascending}`],
+  ]);
+  if (collapsed !== undefined) {
+    params.append(TABLE_COLLAPSED_GROUP_PARAM, collapsed);
+  }
+  return `/branches?${params.toString()}`;
+}
+
 function renderedRowCount(): number {
-  // DATA rows only: the grid's chrome header row carries `data-grid-row-id`
-  // too since ISS-10245 made `navigableHeaderCells` unconditional.
   return [
     ...document.querySelectorAll<HTMLElement>("[data-grid-row-id]"),
   ].filter((row) => !isGridChromeRowId(row.dataset.gridRowId ?? "")).length;
@@ -324,12 +435,6 @@ function findSavedViewRecord(): z.infer<
   return null;
 }
 
-/**
- * A local render helper rather than the shared `renderView` (`./test-helpers`):
- * this suite needs the `MemoryNavigation` handle itself (`getCurrentHref`) to
- * assert on the URL a collapse gesture writes, which `renderView` builds and
- * discards internally.
- */
 function renderBranchesView({
   initialPath = "/branches",
 }: {
@@ -347,10 +452,7 @@ function renderBranchesView({
         <ApiAdapterProvider adapter={inertApiAdapter}>
           <FeatureFlagAdapterProvider
             adapter={createStaticFeatureFlagAdapter({
-              enabledFlags: [
-                GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY,
-                BRANCHES_LIST_COLUMN_CONTROLS_FLAG_KEY,
-              ],
+              enabledFlags: [BRANCHES_LIST_COLUMN_CONTROLS_FLAG_KEY],
             })}
           >
             <NavigationProvider adapter={navigation.adapter}>
@@ -398,12 +500,6 @@ function makeServerListResult(items: WireBranchRow[]): BranchListResponse {
   };
 }
 
-/**
- * The one field this suite reads off a persisted saved-view record. Every
- * other field on the stored view is untyped here on purpose — `.passthrough()`
- * lets the rest of the record through unexamined rather than requiring this
- * test to restate the whole `BranchViewSnapshot` shape.
- */
 const SAVED_VIEW_RECORD_SCHEMA = z
   .object({ collapsedGroups: PERSISTED_COLLAPSED_GROUPS_SCHEMA })
   .passthrough();

@@ -38,18 +38,6 @@ describe("planGridPreferenceAdoption", () => {
     expect(plan).toEqual({ kind: "import", value: JSON.parse(LOCAL_VIEW) });
   });
 
-  /**
-   * The idempotency contract, proved on the decision itself rather than on a
-   * request count: run one, seed the row, then run two against the row run one
-   * produced. The second run reaches `adopt`, which issues no write, and the
-   * value it adopts is byte-identical to the value run one imported — the same
-   * server state from running the adoption twice.
-   *
-   * COUNTERFACTUAL: make `planGridPreferenceAdoption` return an `import` plan
-   * for a `found` remote (drop the first branch, or answer on `localRaw`
-   * presence instead of on the remote state) and the second assertion fails —
-   * the second run writes, and every later mount writes again.
-   */
   it("is idempotent: the second run adopts what the first imported and writes nothing", () => {
     const first = planGridPreferenceAdoption({
       localRaw: LOCAL_VIEW,
@@ -109,10 +97,6 @@ describe("planGridPreferenceAdoption", () => {
     });
   });
 
-  /**
-   * Daveth's 2026-09-11 decision forbids truncating during import, so a record
-   * past the shared cap is left whole and local rather than trimmed to fit.
-   */
   it("skips an oversize local record instead of truncating it", () => {
     const oversize = JSON.stringify({
       note: "x".repeat(GRID_PREFERENCE_VALUE_MAX_BYTES),
@@ -129,19 +113,7 @@ describe("planGridPreferenceAdoption", () => {
     });
   });
 
-  /**
-   * The cap belongs to the SERVER, so it is measured on the body the request
-   * would carry — `JSON.stringify(value)` — not on the bytes as they sit in
-   * `localStorage`. A record written by a build that pretty-printed, or one
-   * whose escapes are longer on disk than in a re-serialization, is well past
-   * the cap on disk and well inside it on the wire.
-   *
-   * COUNTERFACTUAL: measure `input.localRaw` instead (how it was first written)
-   * and this record is skipped as oversize, so the plan is `skip` and the
-   * assertion fails — a layout the server would have accepted, stranded.
-   */
   it("imports a record that is oversize on disk but fits the request body", () => {
-    // Many short keys, so indentation — not content — is what crosses the cap.
     const value: Record<string, number> = {};
     for (let index = 0; index < 5000; index += 1) {
       value[`k${String(index).padStart(4, "0")}`] = 1;
@@ -207,18 +179,6 @@ describe("canonicalJsonString", () => {
     expect(canonicalJsonString("[1]")).toBeNull();
   });
 
-  /**
-   * `localStorage` and a server row are both writable by something other than
-   * this hook, and `JSON.parse` turns `"__proto__"` into an OWN property.
-   * Rebuilding the record into a plain `{}` hands that key to the prototype
-   * setter instead of keeping it, so the field disappears from the canonical
-   * form.
-   *
-   * COUNTERFACTUAL: build the accumulator with `{}` instead of
-   * `Object.create(null)` (how it was first written) and both canonical strings
-   * are `{"sortKey":"name"}` — two different layouts reported as the same one,
-   * which is a write the hook then declines to make.
-   */
   it("keeps a top-level __proto__ field instead of collapsing two layouts", () => {
     const first = canonicalJsonString('{"__proto__":{"z":1},"sortKey":"name"}');
     const second = canonicalJsonString(
@@ -230,9 +190,6 @@ describe("canonicalJsonString", () => {
   });
 
   it("keeps a nested __proto__ field too", () => {
-    // Written out rather than built from an object literal: `__proto__:` in a
-    // literal IS the prototype setter, so the expectation would build the very
-    // shape this asserts against.
     expect(canonicalJsonString('{"extras":{"__proto__":{"z":1}}}')).toBe(
       '{"extras":{"__proto__":{"z":1}}}'
     );

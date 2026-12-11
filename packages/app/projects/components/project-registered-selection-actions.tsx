@@ -4,9 +4,13 @@ import {
   ArtifactBulkAction,
   type ArtifactBulkAction as ArtifactBulkActionValue,
 } from "@repo/api/src/types/artifact-bulk-action";
+import {
+  BATCH_ITEM_FAILURE_MESSAGE,
+  BatchItemFailureCode,
+} from "@repo/api/src/types/batch-mutation-result";
 import type { ProjectWithDetails } from "@repo/api/src/types/project";
 import type { DetailedArtifact } from "@repo/api/src/types/project-tree";
-import { useBulkPriorityAction } from "@repo/app/documents/components/table/bulk-priority-picker";
+import { MoveEntityDialog } from "@repo/app/documents/components/move-entity-dialog";
 import {
   statusUpdateErrorMessage,
   useBulkStatusAction,
@@ -14,14 +18,12 @@ import {
 import {
   DOCUMENTS_RAIL_DELETE_ACTION_ID,
   DOCUMENTS_RAIL_MERGE_ACTION_ID,
+  DOCUMENTS_RAIL_MOVE_ACTION_ID,
   documentsRailActions,
+  documentUndoPrior,
 } from "@repo/app/documents/components/table/documents-bulk-rail";
 import { computeDeleteDialogCopy } from "@repo/app/documents/components/table/documents-view-helpers";
 import { MergeDocumentsDialog } from "@repo/app/documents/components/table/merge-documents-dialog";
-import {
-  bulkReceiptFromCommittedIds,
-  invalidateForBulkArtifactMutation,
-} from "@repo/app/documents/hooks/bulk-artifact-invalidation";
 import {
   useBatchDeleteDocuments,
   useMergeDocuments,
@@ -31,49 +33,48 @@ import {
   documentRowFromArtifact,
 } from "@repo/app/documents/lib/artifact-row-adapter";
 import { findMergeCandidates } from "@repo/app/documents/lib/table-row-actions";
-import { useApiClientOptional } from "@repo/app/shared/api/use-api-client-optional";
+import {
+  reportBulkDelete,
+  reportMerged,
+} from "@repo/app/shared/bulk-actions/bulk-delete-merge-copy";
 import { useMixedBulkActionConfirmation } from "@repo/app/shared/bulk-actions/mixed-action-confirmation";
 import {
   descriptorBulkExecutor,
   registeredArtifactDescriptors,
 } from "@repo/app/shared/bulk-actions/registered-artifact-actions";
 import {
-  genericBulkKind,
+  genericArtifactBulkRow,
   genericBulkPageKinds,
 } from "@repo/app/shared/bulk-actions/row-kind";
 import { useArtifactBulkActions } from "@repo/app/shared/bulk-actions/use-artifact-bulk-actions";
 import { DeleteConfirmationDialog } from "@repo/app/shared/components/delete-confirmation-dialog";
-import {
-  ARTIFACT_NOUN,
-  ArtifactBulkActionBar,
-} from "@repo/app/shared/components/generic-artifact-surface/bulk-action-bar";
+import { ArtifactBulkActionBar } from "@repo/app/shared/components/generic-artifact-surface/bulk-action-bar";
+import { normalizeArtifactHierarchySelection } from "@repo/app/shared/components/generic-artifact-surface/preview/components/artifact-hierarchy";
 import type { GenericArtifact } from "@repo/app/shared/components/generic-artifact-surface/preview/fixtures";
 import { useFeatureFlagEnabledOptional } from "@repo/app/shared/feature-flags/use-feature-flag-enabled";
-import {
-  ARTIFACT_BULK_ACTION_BAR_FEATURE_FLAG_KEY,
-  ARTIFACT_PRIORITY_SURFACES_FEATURE_FLAG_KEY,
-} from "@repo/app/shared/lib/feature-flags";
+import { ARTIFACT_NOUN } from "@repo/app/shared/lib/artifact-noun";
+import { ARTIFACT_BULK_ACTION_BAR_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
 import { useBulkTagFamilyActions } from "@repo/app/tags/components/bulk-tag-action";
 import {
   BULK_REMOVE_TAG_ACTION_ID,
   BULK_TAG_ACTION_ID,
 } from "@repo/app/tags/lib/bulk-tag-labels";
-import {
-  type TableBulkActionDescriptor,
-  TableBulkActionUndo,
-} from "@repo/design-system/components/ui/table-bulk-actions";
+import { selectionTagIds } from "@repo/app/tags/lib/selection-tag-ids";
+import type { TableBulkActionDescriptor } from "@repo/design-system/components/ui/table-bulk-actions";
 import type { User } from "@repo/design-system/components/ui/user-select-popover";
-import { useQueryClient } from "@tanstack/react-query";
-import { FolderInputIcon } from "lucide-react";
 import { useState } from "react";
+import {
+  projectPriorityPrior,
+  useProjectSelectionPriority,
+} from "../hooks/use-project-selection-priority";
 import { ProjectSelectionActions } from "./project-artifact-selection-actions";
-import { executeProjectSelectionPriority } from "./project-selection-priority";
+import { ProjectSelectionPriorityAction } from "./project-selection-priority-action";
 
-/** The one gate for the portable and legacy project list action host. */
 export function ProjectListSelectionActions(props: {
   artifactsById: ReadonlyMap<string, DetailedArtifact>;
   favoriteIds: ReadonlySet<string>;
   favoritesLoaded: boolean;
+  hierarchyRows?: readonly GenericArtifact[];
   moveEnabled: boolean;
   onClear: () => void;
   onFavorite: () => void;
@@ -83,6 +84,7 @@ export function ProjectListSelectionActions(props: {
   projects: readonly ProjectWithDetails[];
   selectedIds: ReadonlySet<string>;
   selectedRows: readonly GenericArtifact[];
+  teamId?: string;
   users: readonly User[];
 }) {
   const enabled = useFeatureFlagEnabledOptional(
@@ -95,6 +97,14 @@ export function ProjectListSelectionActions(props: {
         onClear={props.onClear}
         onFavorite={props.onFavorite}
         onMove={props.onMove}
+        priorityAction={
+          <ProjectSelectionPriorityAction
+            artifactsById={props.artifactsById}
+            onClear={props.onClear}
+            onRetain={props.onRetain}
+            selectedRows={props.selectedRows}
+          />
+        }
         projects={[...props.projects]}
         selectedIds={props.selectedIds}
       />
@@ -103,56 +113,60 @@ export function ProjectListSelectionActions(props: {
   return <ProjectRegisteredSelectionActions {...props} />;
 }
 
-/** Registry host for Project lists and the board's selected roots. */
 export function ProjectRegisteredSelectionActions({
   artifactsById,
   project,
   favoriteIds,
   favoritesLoaded,
+  hierarchyRows,
   onClear,
-  onMove,
   onRetain,
-  projects,
   selectedRows,
+  teamId,
   users,
-  moveEnabled = true,
 }: {
   artifactsById: ReadonlyMap<string, DetailedArtifact>;
   project: DocumentRowData["project"];
   favoriteIds: ReadonlySet<string>;
   favoritesLoaded: boolean;
+  hierarchyRows?: readonly GenericArtifact[];
   onClear: () => void;
-  onMove: (projectId: string, rowIds?: readonly string[]) => Promise<unknown>;
   onRetain: (ids: readonly string[]) => void;
-  projects: readonly ProjectWithDetails[];
   selectedRows: readonly GenericArtifact[];
+  teamId?: string;
   users: readonly User[];
-  moveEnabled?: boolean;
 }) {
-  const queryClient = useQueryClient();
-  const apiClient = useApiClientOptional();
-  const priorityEnabled = useFeatureFlagEnabledOptional(
-    ARTIFACT_PRIORITY_SURFACES_FEATURE_FLAG_KEY
-  );
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteTargetIds, setDeleteTargetIds] = useState<readonly string[]>([]);
+  const [moveTargetIds, setMoveTargetIds] = useState<readonly string[]>([]);
   const [mergeOpen, setMergeOpen] = useState(false);
   const [mergeError, setMergeError] = useState<string | null>(null);
   const { requestConfirmation, confirmationDialog } =
     useMixedBulkActionConfirmation();
   const deleteMutation = useBatchDeleteDocuments();
   const mergeMutation = useMergeDocuments();
+  const priority = useProjectSelectionPriority();
   const ids = selectedRows.map((row) => row.id);
-  const rows = selectedRows.flatMap((row) => {
-    const kind = genericBulkKind(row.kind);
-    return kind
-      ? [{ id: row.id, kind, label: row.title || row.slug || row.id }]
-      : [];
-  });
   const documentRows = selectedRows.flatMap((row) => {
     const artifact = artifactsById.get(row.id);
     const document = artifact && documentRowFromArtifact(artifact, project);
     return document ? [document] : [];
+  });
+  const documentRowById = new Map(documentRows.map((row) => [row.id, row]));
+  const rows = selectedRows.flatMap((row) => {
+    const bulkRow = genericArtifactBulkRow(row);
+    const document = documentRowById.get(row.id);
+    const artifact = artifactsById.get(row.id);
+    return bulkRow
+      ? [
+          {
+            ...bulkRow,
+            prior: document
+              ? documentUndoPrior(document)
+              : projectPriorityPrior(artifact),
+          },
+        ]
+      : [];
   });
   const status = useBulkStatusAction(
     documentRows,
@@ -168,31 +182,15 @@ export function ProjectRegisteredSelectionActions({
   const tags = useBulkTagFamilyActions({
     addTargets: tagTargets,
     removeTargets: tagTargets,
+    removeTagIds: selectionTagIds(
+      ids,
+      new Map(ids.map((id) => [id, artifactsById.get(id)?.tags]))
+    ),
     noun: ARTIFACT_NOUN,
   });
-  const move: TableBulkActionDescriptor = {
-    emptyLabel: "No matches",
-    icon: <FolderInputIcon />,
-    id: ArtifactBulkAction.ChangeProject,
-    kind: "picker",
-    label: "Move to project",
-    options: projects.map((project) => ({
-      id: project.id,
-      label: project.name,
-    })),
-    undo: TableBulkActionUndo.NotImplemented,
-    onSelect: async (rowIds, option) => {
-      try {
-        await onMove(option.id, rowIds);
-        return true;
-      } catch {
-        return false;
-      }
-    },
-  };
   const baseDocumentActions = documentsRailActions({
     canBulkDelete: true,
-    canBulkMove: false,
+    canBulkMove: true,
     canMerge: findMergeCandidates(new Set(ids), documentRows) !== null,
     mutations: [],
     onBulkDelete: () => setDeleteOpen(true),
@@ -212,22 +210,36 @@ export function ProjectRegisteredSelectionActions({
           },
         }
       : undefined;
+  const baseMoveAction = baseDocumentActions.find(
+    (action) => action.id === DOCUMENTS_RAIL_MOVE_ACTION_ID
+  );
+  const moveAction =
+    baseMoveAction?.kind === "command"
+      ? {
+          ...baseMoveAction,
+          onSelect: (rowIds: readonly string[]) =>
+            setMoveTargetIds(
+              normalizeArtifactHierarchySelection(
+                hierarchyRows ?? selectedRows,
+                new Set(rowIds)
+              )
+            ),
+        }
+      : undefined;
   const mergeAction = baseDocumentActions.find(
     (action) => action.id === DOCUMENTS_RAIL_MERGE_ACTION_ID
   );
-  const priority = useBulkPriorityAction();
   const presentations: Partial<
     Record<ArtifactBulkActionValue, TableBulkActionDescriptor>
   > = {
     [ArtifactBulkAction.ChangeStatus]: status ?? undefined,
-    [ArtifactBulkAction.ChangePriority]: priorityEnabled ? priority : undefined,
     [ArtifactBulkAction.AddTag]: tags.find(
       (action) => action.id === BULK_TAG_ACTION_ID
     ),
     [ArtifactBulkAction.RemoveTag]: tags.find(
       (action) => action.id === BULK_REMOVE_TAG_ACTION_ID
     ),
-    [ArtifactBulkAction.ChangeProject]: moveEnabled ? move : undefined,
+    [ArtifactBulkAction.ChangeProject]: moveAction,
     [ArtifactBulkAction.Delete]: deleteAction,
   };
   const selection = { clear: onClear, retain: onRetain };
@@ -238,14 +250,7 @@ export function ProjectRegisteredSelectionActions({
         : []
     )
   );
-  if (priorityEnabled && priority) {
-    executors[ArtifactBulkAction.ChangePriority] = (applicableRows, value) => {
-      if (!apiClient) {
-        throw new Error("Bulk priority API is unavailable");
-      }
-      return executeProjectSelectionPriority(applicableRows, value, apiClient);
-    };
-  }
+  executors[ArtifactBulkAction.ChangePriority] = priority.execute;
   if (status) {
     executors[ArtifactBulkAction.ChangeStatus] = async (
       applicableRows,
@@ -301,17 +306,25 @@ export function ProjectRegisteredSelectionActions({
         ]
       : [],
   });
+  const priorityEntry = entries.find(
+    (entry) => entry.id === ArtifactBulkAction.ChangePriority
+  );
   const actions = registeredArtifactDescriptors({
     entries,
-    presentations,
+    presentations: {
+      ...presentations,
+      [ArtifactBulkAction.ChangePriority]: priority.presentation(priorityEntry),
+    },
     extras: mergeAction ? [mergeAction] : [],
     favoriteIds,
     users,
-    onCommitted: (committedIds) =>
-      invalidateForBulkArtifactMutation(
-        queryClient,
-        bulkReceiptFromCommittedIds(committedIds)
-      ),
+    onCommitted: (committedIds, action) => {
+      if (action === ArtifactBulkAction.ChangeStatus) {
+        return;
+      }
+      return priority.invalidateCommitted(committedIds);
+    },
+    undo: priority.undo,
     onMixedSelection: requestConfirmation,
   });
   if (ids.length === 0) {
@@ -328,8 +341,14 @@ export function ProjectRegisteredSelectionActions({
       return false;
     }
     const result = await deleteMutation.mutateAsync([...deleteTargetIds]);
+    reportBulkDelete(
+      result.deletedIds.length,
+      result.failedIds.length,
+      BATCH_ITEM_FAILURE_MESSAGE[BatchItemFailureCode.ArtifactsNotFound]
+    );
     const failedIds = new Set(result.failedIds);
     const targetedIds = new Set(deleteTargetIds);
+    setDeleteTargetIds(deleteTargetIds.filter((id) => failedIds.has(id)));
     const retainedIds = ids.filter(
       (id) => !targetedIds.has(id) || failedIds.has(id)
     );
@@ -352,6 +371,22 @@ export function ProjectRegisteredSelectionActions({
         />
       </div>
       {confirmationDialog}
+      {moveTargetIds.length > 0 ? (
+        <MoveEntityDialog
+          entities={moveTargetIds.map((id) => ({
+            id,
+            projectId: artifactsById.get(id)?.projectId ?? project?.id ?? null,
+          }))}
+          onOpenChange={(open) => {
+            if (!open) {
+              setMoveTargetIds([]);
+            }
+          }}
+          onSuccess={onClear}
+          open
+          teamId={teamId}
+        />
+      ) : null}
       <DeleteConfirmationDialog
         description={deleteCopy.description}
         isPending={deleteMutation.isPending}
@@ -373,6 +408,11 @@ export function ProjectRegisteredSelectionActions({
                 primaryDocumentId,
                 secondaryDocumentId,
               });
+              reportMerged(
+                mergeCandidates,
+                primaryDocumentId,
+                secondaryDocumentId
+              );
               setMergeOpen(false);
               onClear();
             } catch (error) {

@@ -11,49 +11,21 @@ import {
   type RetiredRouteSearchParamOverlay,
 } from "@/lib/app-route-redirects";
 
-/**
- * ISS-4530 — proxy.ts middleware composition-order contract.
- *
- * `apps/app/proxy.ts` composes three stages inside the Clerk middleware
- * callback, and the ORDER is load-bearing:
- *
- *   1. security headers   (computed first; applied to whatever response wins)
- *   2. routeRedirect      (short-circuits with a redirect before anything else)
- *   3. analytics          (only reached when nothing above short-circuited)
- *
- * This suite locks that order and each stage's short-circuit contract. It mocks
- * the middleware factories so `proxy.ts` runs in isolation without the real
- * Clerk / Nosecone / PostHog runtimes. The stage internals themselves
- * (routeRedirect's rewrites) have their own unit suites — this suite is about
- * their composition, PLUS the argument-forwarding contract between proxy.ts and
- * each stage (which the leaf unit suites cannot see).
- */
-
-// Records the order stages are invoked so we can assert composition order.
 const callOrder: string[] = [];
 
 const STAGE_SECURITY = "security";
 const STAGE_ROUTE_REDIRECT = "routeRedirect";
 const STAGE_ANALYTICS = "analytics";
 
-// `securityHeadersResponse` carries one header the proxy must copy onto the
-// winning NextResponse, plus one `x-middleware-*` header the proxy must strip.
 const SECURITY_HEADER_NAME = "x-security-marker";
 const SECURITY_HEADER_VALUE = "applied";
 const MIDDLEWARE_HEADER_NAME = "x-middleware-internal";
 
-// The analytics stage tags its OWN fresh response (not the input) so tests can
-// prove analytics ran AND that its distinct output — not the pre-analytics
-// input response — is what proxy.ts returns. PostHog's real analytics
-// middleware returns a distinct rewrite for `/ingest`, so returning/decorating
-// the input response instead of the analytics output would be a real regression.
 const ANALYTICS_HEADER_NAME = "x-analytics-marker";
 const ANALYTICS_HEADER_VALUE = "ran";
 
 const SLACKBOT_USER_AGENT = "Slackbot 1.0";
 
-// Captured production inputs the mocks record so the suite can assert proxy.ts
-// forwards the correct request/args into each stage, not just that it called it.
 const captured: {
   analyticsRequest: NextRequest | null;
   legacyUnfurlOrgSlug: string | null;
@@ -76,7 +48,6 @@ const captured: {
   successorSearchParamsOrgSlug: null,
 };
 
-// Mutable behavior toggles the individual tests flip.
 const stageBehavior: {
   redirectPathname: string | null;
   redirectStatus: RedirectStatus;
@@ -91,9 +62,6 @@ const stageBehavior: {
   rewriteLegacyIssueUnfurl: false,
 };
 
-// `securityMiddleware(options)` returns a function that, when awaited, yields
-// the security-headers Response. Record the call and return a Response carrying
-// one copyable header plus one `x-middleware-*` header to strip.
 vi.mock("@repo/security/proxy", () => ({
   noseconeOptions: {},
   securityMiddleware: () => () => {
@@ -105,11 +73,6 @@ vi.mock("@repo/security/proxy", () => ({
   },
 }));
 
-// `analyticsMiddleware(response)` returns a function of `(request)` that yields
-// the final response. Return a FRESH sentinel response (mirroring PostHog's
-// distinct `/ingest` rewrite) and capture the inbound request so tests can prove
-// analytics ran, that its distinct output wins, and that proxy.ts forwarded the
-// real inbound NextRequest into it.
 vi.mock("@repo/analytics/proxy", () => ({
   analyticsMiddleware: () => (request: NextRequest) => {
     callOrder.push(STAGE_ANALYTICS);
@@ -123,22 +86,12 @@ vi.mock("@repo/analytics/proxy", () => ({
   },
 }));
 
-// `authMiddleware(callback, options)` (Clerk's clerkMiddleware) wraps the
-// callback. Return the callback itself so the test can invoke it directly with
-// `(auth, request)`.
 vi.mock("@repo/auth/proxy", () => ({
   authMiddleware: (
     callback: (auth: ClerkMiddlewareAuth, request: NextRequest) => unknown
   ) => callback,
 }));
 
-// The routeRedirect stage lives in a leaf module the proxy imports; mock it to
-// record order and return the configured short-circuit.
-// `resolveRedirect` captures its production inputs (pathname + resolved org
-// slug) so the suite can assert proxy.ts forwards both, including the lazy
-// `auth()`-derived slug, rather than always passing null. The real
-// `RedirectStatus` is re-exported so the status the suite drives through the
-// proxy is the production contract, not a copy of the numbers.
 vi.mock("@/lib/app-route-redirects", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("@/lib/app-route-redirects")>();
@@ -160,9 +113,6 @@ vi.mock("@/lib/app-route-redirects", async (importOriginal) => {
           }
         : null;
     },
-    // ISS-5011: the retired-route successor's query. Captured separately so the
-    // suite can assert proxy.ts asks about the SAME pathname/org slug it
-    // resolved the pathname with, rather than a rewritten path.
     resolveRedirectSearchParams: (pathname: string, orgSlug: string | null) => {
       captured.successorSearchParamsPathname = pathname;
       captured.successorSearchParamsOrgSlug = orgSlug;
@@ -182,13 +132,12 @@ vi.mock("@/lib/app-route-redirects", async (importOriginal) => {
   };
 });
 
-// Keep CSP off so the options branch is deterministic and env-independent.
 vi.mock("@/lib/content-security-policy", () => ({
   shouldEnableContentSecurityPolicy: () => false,
 }));
 
-vi.mock("@/lib/engineer/electron-probe", () => ({
-  getPossibleElectronHostnames: () => [],
+vi.mock("@repo/shared-platform/gateway-probe", () => ({
+  getPossibleGatewayHostnames: () => [],
 }));
 
 vi.mock("@/env", () => ({
@@ -201,7 +150,6 @@ vi.mock("@/env", () => ({
   },
 }));
 
-// Imported after the mocks are registered.
 import proxyMiddleware, { config as proxyConfig } from "@/proxy";
 
 type ProxyCallback = (
@@ -213,12 +161,6 @@ const runProxy = proxyMiddleware as unknown as ProxyCallback;
 
 const RESOLVED_ORG_SLUG = "acme";
 
-/**
- * Minimal NextRequest stand-in. proxy.ts reads `nextUrl.pathname` and, on a
- * redirect, calls `nextUrl.clone()` then reassigns `.pathname` before handing
- * the clone to `NextResponse.redirect`. A bare `URL` has no `.clone()`, so we
- * expose a `nextUrl` whose `clone()` returns a real, mutable `URL`.
- */
 function makeRequest(
   pathname: string,
   host = "localhost:3000",
@@ -243,7 +185,6 @@ function makeRequest(
   } as unknown as NextRequest;
 }
 
-/** The proxy reads the PLN-2118 desktop run cookie; these requests carry none. */
 const NO_COOKIES = { get: () => undefined };
 
 const noopAuth = (() =>
@@ -287,22 +228,16 @@ describe("proxy.ts middleware composition order (ISS-4530)", () => {
       STAGE_ROUTE_REDIRECT,
       STAGE_ANALYTICS,
     ]);
-    // Security headers are copied onto the analytics (final) response...
     expect(response.headers.get(SECURITY_HEADER_NAME)).toBe(
       SECURITY_HEADER_VALUE
     );
-    // ...and the analytics stage's DISTINCT output is what is returned, not the
-    // pre-analytics `NextResponse.next()` proxy.ts fed in.
     expect(response.headers.get(ANALYTICS_HEADER_NAME)).toBe(
       ANALYTICS_HEADER_VALUE
     );
-    // `x-middleware-*` headers are stripped, never copied through.
     expect(response.headers.get(MIDDLEWARE_HEADER_NAME)).toBeNull();
   });
 
   it("forwards the inbound NextRequest into the analytics stage", async () => {
-    // PostHog owns the `/ingest` pathname/query + cookie behavior, so proxy.ts
-    // must hand the real inbound request to analytics — not a fabricated one.
     const request = makeRequest("/ingest?ph=1");
     await runProxy(noopAuth, request);
 
@@ -317,9 +252,6 @@ describe("proxy.ts middleware composition order (ISS-4530)", () => {
   });
 
   it("forwards the pathname and lazily-resolved org slug into routeRedirect", async () => {
-    // A route directory that requires org resolution: proxy.ts must await
-    // `auth()`, pull the org slug, and hand BOTH the exact pathname and that
-    // non-null slug to the resolver — not always null, not a rewritten path.
     stageBehavior.requiresOrgSlug = true;
 
     await runProxy(orgResolvingAuth, makeRequest("/settings"));
@@ -339,22 +271,15 @@ describe("proxy.ts middleware composition order (ISS-4530)", () => {
 
     const response = await runProxy(noopAuth, makeRequest("/features/ISS-1"));
 
-    // routeRedirect fired, but nothing downstream did.
     expect(callOrder).toContain(STAGE_ROUTE_REDIRECT);
     expect(callOrder).not.toContain(STAGE_ANALYTICS);
-    // Security headers are applied even to the redirect response.
     expect(response.headers.get(SECURITY_HEADER_NAME)).toBe(
       SECURITY_HEADER_VALUE
     );
-    // The redirect response carries a Location and the resolver's status.
     expect(response.status).toBe(RedirectStatus.Temporary);
     expect(response.headers.get("location")).toContain("/acme/issues/ISS-1");
   });
 
-  // ISS-4570: the status is the RESOLVER's call — only it knows whether the
-  // target depends on the caller — so proxy.ts must forward it verbatim rather
-  // than hardcode one. A proxy that pinned 302 (as it did before ISS-4570) or
-  // pinned 308 fails this pair.
   it("forwards the resolver's redirect status verbatim", async () => {
     stageBehavior.redirectPathname = "/acme/issues/ISS-1";
     stageBehavior.redirectStatus = RedirectStatus.Permanent;
@@ -374,12 +299,6 @@ describe("proxy.ts middleware composition order (ISS-4530)", () => {
     expect(temporary.status).toBe(RedirectStatus.Temporary);
   });
 
-  // ISS-5011: `/organization` was a stub that promised org settings it did not
-  // have; its URL now forwards to the Settings surface that owns them. The
-  // successor is one TAB of that surface, so the pathname rewrite alone would
-  // land the user on the default Profile tab — the proxy must overlay the
-  // successor's query onto the redirect it issues. Deleting that overlay from
-  // proxy.ts must fail here, not merely leave a resolver unit test green.
   it("overlays the retired route's successor query onto the redirect", async () => {
     stageBehavior.redirectPathname = "/acme/settings";
     stageBehavior.successorSearchParams = {
@@ -396,14 +315,10 @@ describe("proxy.ts middleware composition order (ISS-4530)", () => {
     const target = new URL(location, "http://localhost:3000");
     expect(target.pathname).toBe("/acme/settings");
     expect(target.searchParams.get("tab")).toBe("organization");
-    // The clone's unrelated query survives — the `?version=3` deep links the
-    // legacy-route compat window preserves must not be collateral damage.
     expect(target.searchParams.get("keep")).toBe("1");
   });
 
   it("lets the successor query BEAT a stale same-key param on the bookmark", async () => {
-    // An old `/organization?tab=profile` bookmark must still land on the tab the
-    // forward exists to select; `set`, not append, is what makes that true.
     stageBehavior.redirectPathname = "/acme/settings";
     stageBehavior.successorSearchParams = {
       set: { tab: "organization" },
@@ -422,11 +337,6 @@ describe("proxy.ts middleware composition order (ISS-4530)", () => {
     expect(target.searchParams.getAll("tab")).toEqual(["organization"]);
   });
 
-  // whitlockk, PR #4501: the destination outranks `tab` with its integration
-  // callback keys, so a bookmarked `/organization?github=bogus` would land on
-  // Integrations while its own URL said `tab=organization`. The proxy must
-  // strip the successor's declared higher-precedence keys, and strip them
-  // BEFORE it sets the tab, while leaving unrelated query alone.
   it("strips the keys that would outrank the successor's own query", async () => {
     stageBehavior.redirectPathname = "/acme/settings";
     stageBehavior.successorSearchParams = {
@@ -462,8 +372,6 @@ describe("proxy.ts middleware composition order (ISS-4530)", () => {
 
     await runProxy(orgResolvingAuth, makeRequest("/organization"));
 
-    // Not the rewritten target: the successor lookup keys off the retired route
-    // the caller actually asked for.
     expect(captured.successorSearchParamsPathname).toBe("/organization");
     expect(captured.successorSearchParamsOrgSlug).toBe(RESOLVED_ORG_SLUG);
   });
@@ -510,16 +418,12 @@ describe("proxy.ts middleware composition order (ISS-4530)", () => {
   });
 
   it("reaches analytics only when routeRedirect does not short-circuit", async () => {
-    // routeRedirect passes (null); analytics is the terminal stage.
     await runProxy(noopAuth, makeRequest("/dashboard"));
     expect(callOrder.at(-1)).toBe(STAGE_ANALYTICS);
   });
 });
 
 describe("proxy.ts config.matcher (ISS-4530)", () => {
-  // The composition tests invoke the proxy callback directly, which cannot see
-  // whether Next's exported `config.matcher` still selects this middleware.
-  // Assert the matcher using Next's own matcher test helper.
   const APP_URL = "http://evil.example.com/dashboard";
   const STATIC_ASSET_URL = "http://evil.example.com/logo.png";
 

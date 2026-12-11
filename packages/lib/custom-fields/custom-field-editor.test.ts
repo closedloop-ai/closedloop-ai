@@ -1,6 +1,6 @@
 import type { CustomFieldValueDetail } from "@repo/api/src/types/custom-field";
 import { CustomFieldType } from "@repo/api/src/types/custom-field";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   CUSTOM_FIELD_DURATION_CODEC,
   CUSTOM_FIELD_EDITOR,
@@ -12,11 +12,6 @@ import {
   resolveCustomFieldScalarCodec,
 } from "./custom-field-editor";
 
-/**
- * The registry pinned against LITERALS rather than against itself. A fixture
- * built from `CUSTOM_FIELD_EDITOR` agrees with any edit to it, including a
- * deleted member — the duplication here IS the test.
- */
 const EXPECTED_EDITOR: Record<string, string> = {
   TEXT: "scalar",
   NUMBER: "scalar",
@@ -66,11 +61,6 @@ describe("resolveCustomFieldEditor", () => {
 });
 
 describe("the scalar codecs", () => {
-  /**
-   * TWO keys on ONE draft: a single-key fixture cannot tell a per-type codec
-   * from one global parser. `"12e"` is a value for TEXT and a refusal for
-   * NUMBER, so a codec that answered the same for both fails here.
-   */
   it("parses one draft differently per field type", () => {
     const text = parse(CustomFieldType.Text, "12e");
     const numeric = parse(CustomFieldType.Number, "12e");
@@ -112,10 +102,6 @@ describe("the scalar codecs", () => {
     });
   });
 
-  /**
-   * ISS-8884: `new Date("0")` is a valid January 2000 the year gate accepts, so
-   * the calendar shape is what stops a date nobody typed reaching the column.
-   */
   it("refuses a DATE draft that is not a calendar date", () => {
     expect(parse(CustomFieldType.Date, "0")).toEqual({
       outcome: CustomFieldValueParseOutcome.Rejected,
@@ -123,13 +109,6 @@ describe("the scalar codecs", () => {
     });
   });
 
-  /**
-   * `0000-01-01` and not `99999-01-01`: the five-digit year fails
-   * CALENDAR_DATE_PATTERN first, so the year gate is never executed and
-   * deleting it leaves this suite green (#7901 review: bug-hunter-a). Year 0
-   * is calendar-shaped and below CUSTOM_FIELD_DATE_MIN_YEAR, so only the gate
-   * can refuse it.
-   */
   it("refuses a calendar DATE draft outside the revivable year range", () => {
     expect(parse(CustomFieldType.Date, "0000-01-01")).toEqual({
       outcome: CustomFieldValueParseOutcome.Rejected,
@@ -152,15 +131,6 @@ describe("parseCustomFieldDurationDraft", () => {
     });
   });
 
-  /**
-   * ONE draft, both codecs. A duration is a NUMBER field, so `90` is a value to
-   * each of them and they disagree only about the UNIT — 90 seconds here, a
-   * bare 90 there. Asserting both readings of the same draft is what pins the
-   * split: pairing a duration-only REFUSAL with a number-only value proved
-   * nothing, because `Number("1h 12")` is `NaN` and the NUMBER codec refuses it
-   * too, so delegating bare numbers to `parseNumberDraft` left the suite green
-   * (ISS-8213; #7902 review: tamsinb).
-   */
   it("reads a bare draft as seconds where the NUMBER codec reads it as a count", () => {
     expect(parseCustomFieldDurationDraft("90")).toEqual({
       outcome: CustomFieldValueParseOutcome.Value,
@@ -197,7 +167,6 @@ describe("the DURATION codec's toDraft", () => {
     ).toBe("1m 30s");
   });
 
-  /** A stored `0` is "0s"; only an unset value opens empty. */
   it("keeps a measured zero distinct from an unset value", () => {
     expect(
       CUSTOM_FIELD_DURATION_CODEC.toDraft(
@@ -213,12 +182,15 @@ describe("the DURATION codec's toDraft", () => {
 });
 
 describe("the scalar codecs' toDraft", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("opens a TEXT value on its stored text and an unset one empty", () => {
     expect(toDraft(CustomFieldType.Text, { textValue: "hi" })).toBe("hi");
     expect(toDraft(CustomFieldType.Text, { textValue: null })).toBe("");
   });
 
-  /** A stored `0` is a measurement; only an unset NUMBER opens empty. */
   it("keeps a stored NUMBER zero distinct from an unset one", () => {
     expect(toDraft(CustomFieldType.Number, { numberValue: 0 })).toBe("0");
     expect(toDraft(CustomFieldType.Number, { numberValue: null })).toBe("");
@@ -232,12 +204,15 @@ describe("the scalar codecs' toDraft", () => {
     ).toBe("2026-09-24");
   });
 
-  /**
-   * ISS-8884: a stored DATE the year gate rejects keeps its RAW wire text, so
-   * the parse arm refuses it and the value stays on screen. A non-string wire
-   * kind has no real stored text — `String(new Date(NaN))` is the literal words
-   * "Invalid Date" — so those open empty instead of inventing one.
-   */
+  it("opens a DATE stored at local midnight east of UTC on its intended day in Chicago (ISS-15214)", () => {
+    vi.stubEnv("TZ", "America/Chicago");
+    for (const stored of LOCAL_MIDNIGHTS_OF_DECEMBER_10) {
+      expect(
+        toDraft(CustomFieldType.Date, { dateValue: new Date(stored) })
+      ).toBe("2026-12-10");
+    }
+  });
+
   it("keeps an unrevivable DATE's raw text but never a toString artifact", () => {
     expect(
       toDraft(
@@ -269,14 +244,12 @@ function durationValue(stored: Partial<CustomFieldValueDetail>) {
   return storedValue(stored);
 }
 
-/** Only the value columns under test are populated; the rest are unread here. */
 function storedValue(
   stored: Partial<CustomFieldValueDetail>
 ): CustomFieldValueDetail {
   return stored as CustomFieldValueDetail;
 }
 
-/** A value as it arrives on the wire, before the reviver has typed it. */
 function wireDateValue(dateValue: unknown): Partial<CustomFieldValueDetail> {
   return { dateValue } as Partial<CustomFieldValueDetail>;
 }
@@ -288,3 +261,8 @@ function parse(fieldType: CustomFieldType, draft: string) {
   }
   return codec.parse(draft);
 }
+
+const LOCAL_MIDNIGHTS_OF_DECEMBER_10 = [
+  "2026-12-09T23:00:00.000Z",
+  "2026-12-10T00:00:00.000Z",
+] as const;

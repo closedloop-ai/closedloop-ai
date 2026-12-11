@@ -1,10 +1,3 @@
-/**
- * ISS-12120: the main-thread twin of the Keychain probe,
- * `hasKeychainCredentialNonBlocking`. It shares the synchronous reader's memo,
- * TTLs and lookup, answers synchronously whenever no subprocess is needed, runs
- * at most one probe per service at a time, and settles as absent at its own
- * deadline when the child never exits, so no caller waits on it forever.
- */
 import assert from "node:assert/strict";
 import { userInfo } from "node:os";
 import { afterEach, beforeEach, describe, test, vi } from "vitest";
@@ -34,7 +27,6 @@ vi.mock("node:child_process", async (importOriginal) => {
   return redirectSecurityBinary(await importOriginal());
 });
 
-/** Async probe deps whose lookups the test settles by hand. */
 function controlledProbe(platform = "darwin") {
   const pending: ((present: boolean) => void)[] = [];
   const deps: KeychainProbeNonBlockingDeps = {
@@ -113,7 +105,6 @@ describe("hasKeychainCredentialNonBlocking", {
     pending[0]?.(true);
 
     assert.deepEqual(await Promise.all([first, second]), [true, true]);
-    // Memoized with the PRESENT TTL measured from the first caller's clock.
     assert.equal(
       hasKeychainCredentialNonBlocking(
         ANTHROPIC_KEYCHAIN_SERVICE,
@@ -155,7 +146,6 @@ describe("hasKeychainCredentialNonBlocking", {
   });
 
   test("a probe whose child never exits settles absent at its deadline and frees its slot", async () => {
-    // The deadline answers from a real `setImmediate` after its faked timer.
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const now = 5_000_000;
     const { deps, pending } = controlledProbe();
@@ -170,11 +160,9 @@ describe("hasKeychainCredentialNonBlocking", {
       deps
     );
 
-    // The 800 ms probe timeout plus the 200 ms grace.
     await vi.advanceTimersByTimeAsync(1000);
 
     assert.deepEqual(await Promise.all([hung, joined]), [false, false]);
-    // The absent answer is memoized for the short TTL...
     assert.equal(
       hasKeychainCredentialNonBlocking(
         ANTHROPIC_KEYCHAIN_SERVICE,
@@ -184,7 +172,6 @@ describe("hasKeychainCredentialNonBlocking", {
       false
     );
     assert.equal(pending.length, 1);
-    // ...and the slot is free once it expires.
     assert.equal(
       hasKeychainCredentialNonBlocking(
         ANTHROPIC_KEYCHAIN_SERVICE,
@@ -227,7 +214,6 @@ describe("hasKeychainCredentialNonBlocking", {
     );
 
     assert.equal(answer, true);
-    // Exactly these arguments: the account and service scope, and never `-w`.
     assert.deepEqual(fake.args(), [
       "find-generic-password",
       "-a",
@@ -245,9 +231,6 @@ describe("hasKeychainCredentialNonBlocking", {
       ANTHROPIC_KEYCHAIN_SERVICE,
       8_000_000
     );
-    // Hold the event loop past both the 800 ms timeout and the 1000 ms
-    // deadline, and until the child has answered. Its exit is only delivered
-    // after the expired timers run; the synchronous probe measured the child.
     holdEventLoopUntil(fake.answered, 1100);
 
     assert.equal(await answer, true);
@@ -255,13 +238,8 @@ describe("hasKeychainCredentialNonBlocking", {
   });
 });
 
-/** Ceiling on {@link holdEventLoopUntil}, so a child that never answers fails by name. */
 const HOLD_BOUND_MS = 8000;
 
-/**
- * Busy-wait on this thread until `answered()` holds and at least `minimumMs`
- * has passed, so no timer or I/O callback can run meanwhile.
- */
 function holdEventLoopUntil(answered: () => boolean, minimumMs: number): void {
   const start = Date.now();
   for (;;) {

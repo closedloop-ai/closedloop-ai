@@ -135,9 +135,7 @@ describe("PublicRepositoriesSection", () => {
       data: [PUBLIC_REPO],
       isLoading: false,
     });
-    mockRemoveMutate.mockImplementation(() => {
-      // Intentionally does not invoke onSettled, simulating an in-flight removal.
-    });
+    mockRemoveMutate.mockImplementation(() => {});
 
     render(<PublicRepositoriesSection />);
 

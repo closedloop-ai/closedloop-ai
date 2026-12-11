@@ -1,19 +1,4 @@
 // @ts-check
-/**
- * ISS-5303 — the pure half of `generate-docs-bundle-manifest.mjs`.
- *
- * The entrypoint is a top-level side-effecting script: importing it reads the
- * real `apps/web/content/docs` tree, shells out to `git rev-parse HEAD`, and
- * writes `src/main/docs-help/docs-bundle-manifest.ts`. Nothing in it can be
- * asserted directly, so the parsing/indexing logic lives here instead and the
- * entrypoint keeps only orchestration and its write-if-changed block.
- *
- * Every filesystem-touching helper takes its root directory as an ARGUMENT
- * rather than deriving one from `import.meta.url`, so a test can point them at
- * a `mkdtemp` fixture instead of the checkout it happens to run in.
- *
- * Behaviour is a straight move — no parsing rule changed with the extraction.
- */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 
@@ -195,7 +180,6 @@ export function extractHeadings(mdxBody) {
       continue;
     }
     const level = match[1].length;
-    // The frontmatter `title` owns the H1; index only sub-headings (##..######).
     if (level < 2) {
       continue;
     }

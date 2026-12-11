@@ -1,42 +1,10 @@
-/**
- * E2E: desktop auto-update lifecycle against a local fake update feed (FEA-2099).
- *
- * Regression-guards the FEA-2026 "Restarting…" hang: the before-quit handler
- * must hand the install + relaunch to the updater via `finishUpdateInstall()`
- * (instead of force-exiting the process mid-shutdown, which left the renderer
- * wedged on "Restarting…"). There is otherwise no automated coverage of the
- * update lifecycle.
- *
- * How it stays hermetic — no real release server, no code-signing/notarization:
- *   - A localhost fixture server (helpers/fake-update-feed) serves crafted
- *     electron-updater channel metadata advertising a newer version.
- *   - The app is launched with CL_DESKTOP_FAKE_UPDATE_FEED set (see
- *     src/main/update/fake-update-feed.ts), which (a) forces the packaged updater path
- *     on in this unpackaged build, (b) points electron-updater's generic
- *     provider at the fixture, and (c) stubs the real `quitAndInstall` binary
- *     swap — which cannot apply an unsigned build and would itself hang.
- *   - The real `checkForUpdates()` runs and `update-available` fires against the
- *     fixture (proving feed wiring); the download→ready transition is then
- *     advanced deterministically in main so this test does not depend on a
- *     flaky native binary download.
- *
- * Boundary (documented, by design): this asserts the boot → check → available →
- * ready → install/quit *handoff*, the no-hang invariant, and the ISS-9164
- * attribution headers a real electron-updater check puts on the wire. It cannot
- * assert the DOWNLOAD's headers — `autoDownload` is off under the fake feed, so
- * no artifact request is ever made; that half is pinned in
- * `test/auto-update-request-headers.test.ts`. Real signed/
- * notarized binary replacement stays on the macOS release lane (the manual E2E
- * owed by FEA-2026) — explicitly out of scope per FEA-2099.
- *
- * Prerequisites:
- *   - The app must be built first: `pnpm -C apps/desktop build`
- *   - Run via: npx playwright test --config apps/desktop/playwright.config.ts
- */
-
+import net from "node:net";
 import { expect, test } from "@playwright/test";
 import { FAKE_UPDATE_HANDOFF_MARKER } from "../../src/main/update/fake-update-feed.js";
-import { UPDATE_BANNER_READY_TEST_ID } from "../../src/renderer/components/update-banner-state.js";
+import {
+  UPDATE_BANNER_READY_TEST_ID,
+  updateBannerMessage,
+} from "../../src/renderer/components/update-banner-state.js";
 import { launchDesktopApp } from "./helpers/desktop-app.js";
 import {
   FAKE_FEED_UPDATE_VERSION,
@@ -47,15 +15,8 @@ import {
   releaseGatewayListen,
 } from "./helpers/gateway-listen-gate.js";
 
-/** Bounded ceiling for the whole check → apply → handoff → exit sequence. */
 const HANDOFF_DEADLINE_MS = 30_000;
 
-/**
- * ISS-9164 wire spellings, written out rather than imported from the contract
- * module (`@repo/api/src/types/desktop-client-attribution`) for the same reason
- * its unit sibling does: importing the constant would make a rename invisible
- * here, and this assertion exists to catch exactly that.
- */
 const CLIENT_VERSION_HEADER = "x-desktop-client-version";
 const COMPUTE_TARGET_ID_HEADER = "x-desktop-compute-target-id";
 
@@ -70,21 +31,11 @@ test.describe("Auto-update flow (fake feed)", () => {
       env: { CL_DESKTOP_FAKE_UPDATE_FEED: feed.url },
     });
 
-    // Capture the main process stdout so we can assert on the deterministic
-    // handoff marker `finishUpdateInstall()` emits under the fake feed.
     const child = app.process();
     let mainStdout = "";
     child.stdout?.on("data", (chunk: Buffer) => {
       mainStdout += chunk.toString("utf8");
     });
-
-    // The renderer-facing ready state is asserted below via the
-    // `desktop:check-for-update` IPC (step 2), which returns the same
-    // packagedUpdateState the preload re-broadcasts as `desktop:update-status`.
-    // We do not attach a `desktop:update-status` CustomEvent listener here: the
-    // boot-time check fires that broadcast before this spec could register a
-    // listener, so capturing it live would be inherently racy — the IPC poll is
-    // the deterministic read of the same state.
 
     let processExited = false;
     let exitCode: number | null = null;
@@ -99,7 +50,6 @@ test.describe("Auto-update flow (fake feed)", () => {
     });
 
     try {
-      // 1) The fixture feed is actually hit by electron-updater's real check.
       await expect
         .poll(() => feed.channelRequestCount(), {
           message: "electron-updater should fetch the fixture channel file",
@@ -107,27 +57,10 @@ test.describe("Auto-update flow (fake feed)", () => {
         })
         .toBeGreaterThan(0);
 
-      // 1b) …and the check carried what ISS-9164 says it carries. The count
-      //     above proves a request happened; only the headers prove what it
-      //     carried, so a provider that dropped or renamed these would still
-      //     satisfy step 1 (davetho, #6867). The version is the positive
-      //     control: if the fixture retained nothing, it would be absent too and
-      //     the compute-target assertion below would pass vacuously.
-      //
-      //     Held against what this build actually reports, not a release-semver
-      //     shape: `app.getVersion()` is Electron's empty-manifest sentinel
-      //     "0.0" under the harness's unpackaged `dist/main` launch (FEA-2199,
-      //     `src/main/util/desktop-service-version.ts`), so a `\d+.\d+.\d+`
-      //     shape is a contract only a PACKAGED build can meet — which this one
-      //     is not, and never will be. Equality still fails on an absent,
-      //     renamed, or wrong-valued header, which is the whole control.
       const [checkHeaders] = feed.channelRequestHeaders();
       const attestedVersion = await app.evaluate(({ app: electronApp }) =>
         electronApp.getVersion()
       );
-      // Without this the control can go vacuous: were the app to report nothing
-      // AND the header be absent, the equality below would compare undefined to
-      // undefined and pass.
       expect(attestedVersion, "the app must report some version").toBeTruthy();
       expect(
         checkHeaders?.[CLIENT_VERSION_HEADER],
@@ -138,11 +71,6 @@ test.describe("Auto-update flow (fake feed)", () => {
         "an unauthenticated launch has no compute target to attest"
       ).toBeUndefined();
 
-      // 2) The app advances to the ready-to-install state for the new version.
-      //    Poll the gateway/renderer status surface, which reflects
-      //    packagedUpdateState after the fake-feed download promotion.
-      // checkForUpdate() returns the current packaged update status payload
-      // in the packaged/fake-feed flow. Poll it until ready.
       await expect
         .poll(
           () =>
@@ -171,25 +99,15 @@ test.describe("Auto-update flow (fake feed)", () => {
           version: FAKE_FEED_UPDATE_VERSION,
         });
 
-      // 3) Trigger apply. This sets applyingDownloadedUpdate and calls
-      //    app.quit(), which fires the before-quit handler → graceful shutdown
-      //    → finishUpdateInstall() handoff (the FEA-2026 path).
       await page.evaluate(() => {
         const desktopApi = (
           window as unknown as {
             desktopApi?: { applyUpdate?: () => Promise<unknown> };
           }
         ).desktopApi;
-        // Fire-and-forget: the IPC round-trip races the app quitting, so the
-        // promise may never settle (the process exits first). Swallow any
-        // rejection so it can't surface as an unhandled rejection in main.
-        desktopApi?.applyUpdate?.()?.catch(() => {
-          // ignored — app is quitting
-        });
+        desktopApi?.applyUpdate?.()?.catch(() => {});
       });
 
-      // 4) The no-hang invariant: the process must exit within the bounded
-      //    deadline (a wedged "Restarting…" hang would never resolve this).
       const exitedInTime = await Promise.race([
         exitPromise.then(() => true),
         new Promise<boolean>((resolve) =>
@@ -202,19 +120,11 @@ test.describe("Auto-update flow (fake feed)", () => {
         `app should reach the update handoff and exit within ${HANDOFF_DEADLINE_MS}ms (FEA-2026 no-hang guard)`
       ).toBe(true);
 
-      // 4b) Clean exit, not a crash: a SIGKILL/SIGSEGV or non-zero code would
-      //     also satisfy "exited in time", so distinguish the graceful
-      //     finishUpdateInstall handoff (exit 0) from an abnormal termination.
       expect(
         { exitCode, exitSignal },
         "update handoff should exit cleanly (code 0, no signal)"
       ).toEqual({ exitCode: 0, exitSignal: null });
 
-      // 5) The handoff actually ran finishUpdateInstall (not a force-exit):
-      //    the deterministic marker proves the before-quit continuation reached
-      //    the updater hand-off seam after graceful cleanup. Poll rather than
-      //    read once — the final stdout chunk can arrive after the `exit` event
-      //    (write-then-quit flush ordering is not guaranteed).
       await expect
         .poll(() => mainStdout, {
           message:
@@ -223,9 +133,7 @@ test.describe("Auto-update flow (fake feed)", () => {
         })
         .toContain(FAKE_UPDATE_HANDOFF_MARKER);
     } finally {
-      // The app has (in the happy path) already exited; cleanup is still safe.
       if (processExited) {
-        // Process already gone — only remove the temp profile.
         await cleanup().catch(() => {});
       } else {
         await cleanup();
@@ -234,9 +142,6 @@ test.describe("Auto-update flow (fake feed)", () => {
     }
   });
 
-  // ISS-11447: a check that fails after the update is ready must leave it ready.
-  // The unit suites mimic electron-updater's check-failure detail; here the real
-  // updater emits it against a feed that has started answering 500.
   test("keeps the relaunch action after a follow-up check fails", async () => {
     test.setTimeout(90_000);
 
@@ -326,9 +231,6 @@ test.describe("Auto-update flow (fake feed)", () => {
     }
   });
 
-  // ISS-10291: the renderer's check IPC is live from the constructor, before
-  // boot starts the update checks. An update that check finds must reach the
-  // banner, not only the updater's own download.
   test("shows the banner for an update a renderer check finds before boot starts the checks", async () => {
     test.setTimeout(90_000);
 
@@ -340,8 +242,6 @@ test.describe("Auto-update flow (fake feed)", () => {
     });
 
     try {
-      // Boot is parked on the gateway bind, so it has not checked: the
-      // renderer's check below is the first request the feed sees.
       await expect.poll(() => parkedGatewayListens(app)).toBeGreaterThan(0);
       expect(feed.channelRequestCount()).toBe(0);
 
@@ -360,6 +260,37 @@ test.describe("Auto-update flow (fake feed)", () => {
       await releaseGatewayListen(app).catch(() => {});
       await cleanup();
       await feed.close().catch(() => {});
+    }
+  });
+
+  test("shows the generic retry sentence, not the raw code, when the feed is unreachable", async () => {
+    test.setTimeout(90_000);
+
+    const resetter = net.createServer((socket) => socket.resetAndDestroy());
+    await new Promise<void>((resolve) =>
+      resetter.listen(0, "127.0.0.1", resolve)
+    );
+    try {
+      const { port } = resetter.address() as net.AddressInfo;
+      const { page, cleanup } = await launchDesktopApp({
+        userDataPrefix: "desktop-autoupdate-unreachable-e2e-",
+        env: { CL_DESKTOP_FAKE_UPDATE_FEED: `http://127.0.0.1:${port}` },
+      });
+
+      try {
+        const retrySentence = updateBannerMessage({
+          status: "error",
+          updateAvailable: false,
+          readyToInstall: false,
+        });
+        await expect(
+          page.getByRole("status").filter({ hasText: retrySentence })
+        ).toBeVisible({ timeout: 30_000 });
+      } finally {
+        await cleanup();
+      }
+    } finally {
+      await new Promise((resolve) => resetter.close(resolve));
     }
   });
 });

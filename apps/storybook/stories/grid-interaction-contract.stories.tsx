@@ -53,11 +53,13 @@ const meta = {
   component: PointerContractDemo,
   args: {
     narrow: false,
+    pinned: false,
     revealActions: false,
     state: PointerContractState.Default,
   },
   argTypes: {
     narrow: { control: "boolean" },
+    pinned: { control: "boolean" },
     revealActions: { control: "boolean" },
     state: {
       control: { type: "select" },
@@ -119,11 +121,6 @@ export const ErrorState: Story = {
   },
 };
 
-/**
- * `revealActions` holds the drag handle open. The name's edit control is
- * Inline Name Cell's own, so it shows the contract's real reveal: it appears
- * once the row holds focus.
- */
 export const Hover: Story = {
   args: { revealActions: true },
   play: async ({ canvasElement }) => {
@@ -136,17 +133,12 @@ export const Hover: Story = {
     await expect(handle).toHaveAttribute("data-grid-contextual-action", "");
     await expect(handle).toHaveAttribute("data-state", "open");
     handle.focus();
-    // Painted only where the stylesheet applies (a real browser, not jsdom).
     if (isLaidOut(action)) {
       await waitFor(() => expect(getComputedStyle(action).opacity).toBe("1"));
     }
   },
 };
 
-/**
- * The grid takes one tab stop (its active cell); the next Tab reaches the
- * row's drag handle, which draws the shared focus ring.
- */
 export const FocusVisible: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
@@ -167,7 +159,7 @@ export const Selected: Story = {
     await expect(row).toHaveAttribute("data-state", "selected");
     await expect(row).toHaveAttribute("aria-selected", "true");
     await expect(row).toHaveClass("bg-primary/10");
-    await expectContractRing(row);
+    await expectSelectionRing(row);
     const marker = within(row).getByRole("checkbox", {
       name: CONTRACT_ROW_NAME,
     });
@@ -179,10 +171,25 @@ export const Selected: Story = {
   },
 };
 
-/**
- * The pencil opens the name editor; Enter commits the draft, the row shows the
- * new name, and the pencil opens it again on the committed value.
- */
+export const SelectedPinned: Story = {
+  args: { pinned: true, state: PointerContractState.Selected },
+  play: async ({ canvasElement }) => {
+    const row = getContractRow(canvasElement);
+    const lead = row.querySelector<HTMLElement>("[data-grid-lead-cell]");
+    if (!lead) {
+      throw new Error("the contract row did not render its lead cell");
+    }
+    await expect(lead).toHaveClass("sticky");
+    await expectSelectionRing(row);
+    if (isLaidOut(row)) {
+      const ring = getComputedStyle(row, "::after");
+      await expect(Number(ring.zIndex)).toBeGreaterThan(
+        Number(getComputedStyle(lead).zIndex)
+      );
+    }
+  },
+};
+
 export const Editing: Story = {
   args: { state: PointerContractState.Editing },
   play: async ({ canvasElement }) => {
@@ -215,9 +222,8 @@ export const Editing: Story = {
   },
 };
 
-/** Eligible title whitespace starts the same row drag as the visible handle. */
 export const Dragging: Story = {
-  args: { state: PointerContractState.Dragging },
+  args: { revealActions: true, state: PointerContractState.Dragging },
   play: async ({ canvasElement }) => {
     const row = getContractRow(canvasElement);
     const handle = within(row).getByRole("button", {
@@ -291,23 +297,33 @@ export const Narrow: Story = {
 
 function PointerContractDemo({
   narrow,
+  pinned,
   revealActions,
   state,
 }: {
   narrow: boolean;
+  pinned: boolean;
   revealActions: boolean;
   state: PointerContractState;
 }) {
   if (narrow) {
     return <PointerContractCards revealActions={revealActions} state={state} />;
   }
-  return <PointerContractGrid revealActions={revealActions} state={state} />;
+  return (
+    <PointerContractGrid
+      pinned={pinned}
+      revealActions={revealActions}
+      state={state}
+    />
+  );
 }
 
 function PointerContractGrid({
+  pinned,
   revealActions,
   state,
 }: {
+  pinned: boolean;
   revealActions: boolean;
   state: PointerContractState;
 }) {
@@ -370,6 +386,7 @@ function PointerContractGrid({
           onRowDrop={(source, target, placement) =>
             setRows((current) => moveRow(current, source, target, placement))
           }
+          pinLeadColumn={pinned}
           renderCell={(_columnId, row) =>
             state === PointerContractState.Loading ? (
               <TableTextCell state={TableCellValueState.Loading} />
@@ -546,7 +563,6 @@ function resolveState(
   return undefined;
 }
 
-/** Moves `source` beside `target`; the handle has no "inside" for a flat list. */
 function moveRow(
   rows: readonly GridStoryRow[],
   source: GridStoryRow,
@@ -572,13 +588,17 @@ function getInteractionContract(canvasElement: HTMLElement): HTMLElement {
   return contract;
 }
 
-/**
- * The contract's stylesheet draws the row's ring as an inset box shadow. It is
- * painted only where the stylesheet applies (a real browser, not jsdom).
- */
 async function expectContractRing(row: HTMLElement) {
   if (isLaidOut(row)) {
     await expect(getComputedStyle(row).boxShadow).toMatch(INSET_SHADOW_PATTERN);
+  }
+}
+
+async function expectSelectionRing(row: HTMLElement) {
+  if (isLaidOut(row)) {
+    const ring = getComputedStyle(row, "::after");
+    await expect(ring.position).toBe("absolute");
+    await expect(ring.boxShadow).toMatch(INSET_SHADOW_PATTERN);
   }
 }
 

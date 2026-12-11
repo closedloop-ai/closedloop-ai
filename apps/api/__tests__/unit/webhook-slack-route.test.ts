@@ -26,12 +26,6 @@ vi.mock("@repo/observability/log", () => ({
   log: { error: vi.fn(), info: mockLogInfo, warn: vi.fn() },
 }));
 
-// Partial: the route now reads its body through this module's bounded reader,
-// so only the `request_completed` emit and the flush hook are stubbed. That
-// emit is pinned per receiver in webhook-body-caps (ISS-9053), which also pins
-// the one flush a delivery schedules. Stubbing the emit silences the wrapper's
-// flush too, so `mockScheduleLogFlush` here is the other half of that contract:
-// the receiver owns NO terminal flush, and re-adding one turns these red.
 vi.mock("@/lib/route-utils", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/route-utils")>()),
   logRequestCompleted: vi.fn(),

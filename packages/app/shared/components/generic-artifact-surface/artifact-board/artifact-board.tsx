@@ -11,8 +11,14 @@ import {
   useDroppable,
 } from "@dnd-kit/core";
 import {
+  PagedListLoading,
+  PagedListLoadingCompactProvider,
+} from "@repo/app/shared/components/paged-list-loading";
+import { nearEndOfList } from "@repo/app/shared/lib/list-near-end";
+import {
   DragPreviewChip,
   type DragPreviewChipProps,
+  followDragPreview,
 } from "@repo/design-system/components/ui/drag-preview-chip";
 import { KanbanColumn } from "@repo/design-system/components/ui/layout/kanban-board";
 import {
@@ -26,12 +32,16 @@ import { Loader2Icon } from "lucide-react";
 import {
   type FocusEvent,
   type ReactNode,
+  useCallback,
   useMemo,
   useRef,
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { ArtifactBoardCard } from "./artifact-board-card";
+import {
+  ARTIFACT_BOARD_LANE_WIDTH_CLASS,
+  ArtifactBoardCard,
+} from "./artifact-board-card";
 import { useArtifactBoardSensors } from "./artifact-board-dnd";
 import {
   ARTIFACT_BOARD_LABEL,
@@ -68,8 +78,11 @@ export type ArtifactBoardProps = ArtifactBoardRenderers & {
   feedback: ArtifactBoardFeedback;
   getDropTargetLabel: (target: ArtifactBoardMoveTarget) => string;
   items: readonly ArtifactBoardItem[];
+  laneLoadingLabel?: string;
   lanes: readonly ArtifactBoardLane[];
+  loadLanePagesOnMount?: boolean;
   onMove: (move: ArtifactBoardMove) => void;
+  onLaneNearEnd?: (laneId: string) => void;
   onMoveRejected?: (
     item: ArtifactBoardItem,
     target: ArtifactBoardMoveTarget
@@ -85,11 +98,6 @@ export type ArtifactBoardProps = ArtifactBoardRenderers & {
   visibleFieldIds: readonly string[];
 };
 
-/**
- * Field-grouped Artifact Board shared by production adapters and the preserved
- * prototype. It owns pointer movement and card/lane geometry; domain writes,
- * navigation, cells and copy remain injected by the host.
- */
 export function ArtifactBoard({
   canMoveItem = () => true,
   canMoveItemToTarget = () => true,
@@ -97,8 +105,11 @@ export function ArtifactBoard({
   fields,
   getDropTargetLabel,
   items,
+  laneLoadingLabel,
   lanes,
+  loadLanePagesOnMount = false,
   onMove,
+  onLaneNearEnd,
   onMoveRejected,
   onOpen,
   onSelectionChange,
@@ -189,18 +200,22 @@ export function ArtifactBoard({
     const activeId = String(event.active.id);
     setActiveRootId(activeId);
     const item = itemById.get(activeId);
-    const preview = item ? pointerDragPreview(event, item.title) : null;
+    const start = item ? pointerDragPreview(event, item.title) : null;
+    const preview =
+      start && item
+        ? {
+            ...start,
+            count: artifactBoardMoveRootIds(items, item.rootId, selectedIdSet)
+              .length,
+          }
+        : null;
     dragPreviewStart.current = preview;
     setDragPreview(preview);
   };
   const handleDragMove = (event: DragMoveEvent) => {
     const start = dragPreviewStart.current;
     if (start) {
-      setDragPreview({
-        ...start,
-        x: start.x + event.delta.x,
-        y: start.y + event.delta.y,
-      });
+      setDragPreview({ ...start, ...followDragPreview(start, event.delta) });
     }
   };
   const handleDragEnd = (event: DragEndEvent) => {
@@ -278,6 +293,9 @@ export function ArtifactBoard({
                 key={lane.id}
                 lane={lane}
                 laneIndex={laneIndex}
+                laneLoadingLabel={laneLoadingLabel}
+                loadLanePagesOnMount={loadLanePagesOnMount}
+                onLaneNearEnd={onLaneNearEnd}
                 onMoveFromRoot={moveFromRoot}
                 onOpen={onOpen}
                 onSelectionChange={onSelectionChange}
@@ -297,13 +315,7 @@ export function ArtifactBoard({
         />
         {dragPreview
           ? createPortal(
-              <DragPreviewChip
-                {...dragPreview}
-                dropTarget={artifactBoardDragPreviewTarget(
-                  activeTarget,
-                  dragPreview.sourceElement
-                )}
-              />,
+              <DragPreviewChip {...dragPreview} />,
               globalThis.document.body
             )
           : null}
@@ -321,7 +333,10 @@ type ArtifactBoardLaneColumnProps = ArtifactBoardRenderers & {
   getDropTargetLabel: ArtifactBoardProps["getDropTargetLabel"];
   lane: ArtifactBoardLane;
   laneIndex: number;
+  laneLoadingLabel: string | undefined;
+  loadLanePagesOnMount: boolean;
   onMoveFromRoot: (rootId: string, target: ArtifactBoardMoveTarget) => void;
+  onLaneNearEnd?: (laneId: string) => void;
   onOpen: ArtifactBoardProps["onOpen"];
   onSelectionChange: ArtifactBoardProps["onSelectionChange"];
   roots: readonly ArtifactBoardItem[];
@@ -341,7 +356,10 @@ function ArtifactBoardLaneColumn({
   getDropTargetLabel,
   lane,
   laneIndex,
+  laneLoadingLabel,
+  loadLanePagesOnMount,
   onMoveFromRoot,
+  onLaneNearEnd,
   onOpen,
   onSelectionChange,
   renderActions,
@@ -355,9 +373,19 @@ function ArtifactBoardLaneColumn({
   totalLaneCount,
   totalRootCount,
 }: Readonly<ArtifactBoardLaneColumnProps>) {
-  const endSlot = (
+  const onLaneNearEndRef = useRef(onLaneNearEnd);
+  onLaneNearEndRef.current = onLaneNearEnd;
+  const loadLanePage = useCallback(() => {
+    onLaneNearEndRef.current?.(lane.id);
+  }, [lane.id]);
+  const pendingLabel = pendingLaneLoadingLabel(
+    lane,
+    roots.length,
+    laneLoadingLabel
+  );
+  const dropSlot = (
     <ArtifactBoardDropSlot
-      cardShaped={roots.length === 0}
+      cardShaped={roots.length === 0 && pendingLabel === undefined}
       disabled={
         activeItem
           ? !canMoveItemToTarget(activeItem, {
@@ -371,38 +399,68 @@ function ArtifactBoardLaneColumn({
       target={{ laneId: lane.id, position: ArtifactBoardDropPosition.End }}
     />
   );
+  const endSlot =
+    pendingLabel === undefined ? (
+      dropSlot
+    ) : (
+      <>
+        <PagedListLoadingCompactProvider value={true}>
+          <PagedListLoading label={pendingLabel} />
+        </PagedListLoadingCompactProvider>
+        {dropSlot}
+      </>
+    );
   return (
     <fieldset
       aria-label={lane.label}
       className="contents"
       data-artifact-board-lane={lane.id}
       data-artifact-board-lane-position={`${laneIndex + 1}/${totalLaneCount}`}
+      onScrollCapture={(event) => {
+        const target = event.target;
+        if (
+          onLaneNearEnd &&
+          target instanceof globalThis.HTMLElement &&
+          nearEndOfList(target)
+        ) {
+          onLaneNearEnd(lane.id);
+        }
+      }}
     >
       <legend className="sr-only">{lane.label}</legend>
       {lane.collapsed ? (
         <KanbanColumn
           bodyClassName="flex flex-col gap-0 bg-muted/40"
-          className="w-80 min-w-80 rounded-md bg-muted/30 shadow-none"
-          count={lane.count ?? roots.length}
+          className={cn(
+            "h-full max-h-svh rounded-md bg-muted/30 shadow-none",
+            ARTIFACT_BOARD_LANE_WIDTH_CLASS
+          )}
+          count={lane.count === null ? undefined : (lane.count ?? roots.length)}
           headerClassName="min-h-8"
           title={lane.label}
           trailing={lane.header}
         />
       ) : (
         <ArtifactBoardCardWindow
+          autoLoadRemaining={
+            loadLanePagesOnMount &&
+            typeof lane.count === "number" &&
+            lane.count > roots.length
+          }
           endSlot={endSlot}
+          onNearEnd={loadLanePage}
           pinnedRootIds={pinnedRootIds}
           renderColumn={(children, bodyRef) => (
             <KanbanColumn
               bodyClassName="flex flex-col gap-0 bg-muted/40"
               bodyRef={bodyRef}
-              // Each lane scrolls on its own inside a viewport-high bound, so
-              // the card window has a bounded scroller even where the page
-              // itself scrolls (the phone shell). Precedent: Asana, Linear and
-              // Trello boards scroll columns independently (PRD-724 is silent;
-              // orchestrator ruling, ISS-9594).
-              className="max-h-svh w-80 min-w-80 rounded-md bg-muted/30 shadow-none"
-              count={lane.count ?? roots.length}
+              className={cn(
+                "h-full max-h-svh rounded-md bg-muted/30 shadow-none",
+                ARTIFACT_BOARD_LANE_WIDTH_CLASS
+              )}
+              count={
+                lane.count === null ? undefined : (lane.count ?? roots.length)
+              }
               headerClassName="min-h-8"
               title={lane.label}
               trailing={lane.header}
@@ -686,19 +744,17 @@ function pointerDragPreview(
   label: string
 ): DragPreviewChipProps | null {
   const activator = event.activatorEvent;
-  let y: number | null = null;
+  let point: { x: number; y: number } | null = null;
   if (activator instanceof globalThis.MouseEvent) {
-    y = activator.clientY;
+    point = { x: activator.clientX, y: activator.clientY };
   } else if (
     typeof globalThis.TouchEvent === "function" &&
     activator instanceof globalThis.TouchEvent
   ) {
-    y =
-      activator.touches[0]?.clientY ??
-      activator.changedTouches[0]?.clientY ??
-      null;
+    const touch = activator.touches[0] ?? activator.changedTouches[0];
+    point = touch ? { x: touch.clientX, y: touch.clientY } : null;
   }
-  if (y === null) {
+  if (point === null) {
     return null;
   }
   const sourceElement = Array.from(
@@ -712,50 +768,9 @@ function pointerDragPreview(
   if (!sourceElement) {
     return null;
   }
-  return {
-    label,
-    sourceElement,
-    x: sourceElement.getBoundingClientRect().left,
-    y,
-  };
+  return { label, sourceElement, ...point };
 }
 
-function artifactBoardDragPreviewTarget(
-  target: ArtifactBoardMoveTarget | null,
-  sourceElement: HTMLElement
-): DragPreviewChipProps["dropTarget"] {
-  if (
-    !target ||
-    target.referenceRootId === sourceElement.dataset.artifactBoardDragSource
-  ) {
-    return { element: sourceElement, placement: "inside" };
-  }
-  if (target.position === ArtifactBoardDropPosition.End) {
-    return undefined;
-  }
-  const element = Array.from(
-    globalThis.document.querySelectorAll<HTMLElement>(
-      "[data-artifact-board-drag-source]"
-    )
-  ).find(
-    (candidate) =>
-      candidate.dataset.artifactBoardDragSource === target.referenceRootId
-  );
-  if (!element) {
-    return undefined;
-  }
-  return {
-    element,
-    placement:
-      target.position === ArtifactBoardDropPosition.Before ? "before" : "after",
-  };
-}
-
-/**
- * The shared title-aware announcements, plus a drop sentence: no board host
- * announces a settled move, so silence here would leave a drop unannounced.
- * Same wording as dnd-kit's default, with labels in place of ids (ISS-12905).
- */
 const ARTIFACT_BOARD_ANNOUNCEMENTS: Announcements = {
   ...sortableSubtreeAnnouncements,
   onDragEnd: ({ active, over }) => {
@@ -769,3 +784,15 @@ const ARTIFACT_BOARD_ANNOUNCEMENTS: Announcements = {
       : `Draggable item ${activeLabel} was dropped.`;
   },
 };
+
+function pendingLaneLoadingLabel(
+  lane: ArtifactBoardLane,
+  loadedRootCount: number,
+  laneLoadingLabel: string | undefined
+): string | undefined {
+  return loadedRootCount === 0 &&
+    typeof lane.count === "number" &&
+    lane.count > 0
+    ? laneLoadingLabel
+    : undefined;
+}

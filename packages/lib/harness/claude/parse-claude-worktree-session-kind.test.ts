@@ -1,12 +1,3 @@
-/**
- * @file parse-claude-worktree-session-kind.test.ts
- * @description ISS-7258 M4/M5: the distinct worktree entries a session worked
- * in, and the background-session marker.
- *
- * Both are stored for COMPLETENESS and nothing derives from them (D1/D3), so
- * what these cases pin is the shape and the omission contract, not a
- * downstream behavior there isn't one of.
- */
 import { describe, expect, it } from "vitest";
 import { MAX_HARNESS_SHORT_TEXT_CHARS } from "../parser-utils";
 import type { NormalizedWorktreeEntry } from "../types";
@@ -90,9 +81,6 @@ describe("worktree entries (ISS-7258 M4)", () => {
   });
 
   it("collapses the harness's rewritten copies to the distinct set", async () => {
-    // The record is REWRITTEN on every change rather than appended; one real
-    // session holds 652 copies. Without content-keyed dedup the stored list is
-    // a transcript-length artifact, not an answer.
     const session = await parse([
       worktreeLine(CREATED),
       worktreeLine(CREATED),
@@ -106,9 +94,6 @@ describe("worktree entries (ISS-7258 M4)", () => {
   });
 
   it("keeps two entries that differ only by base branch", async () => {
-    // The one-to-many case D1 turns on: same worktree path, different base. A
-    // path-keyed dedup would silently drop one and make a scalar column look
-    // sufficient.
     const session = await parse([
       worktreeLine(CREATED),
       worktreeLine({ ...CREATED, originalBranch: "release" }),
@@ -124,15 +109,12 @@ describe("worktree entries (ISS-7258 M4)", () => {
 
   it("drops a half-formed entry rather than storing it", async () => {
     const session = await parse([
-      // Missing a required common string.
       worktreeLine({ ...CREATED, worktreeBranch: undefined }),
-      // Neither shape: no base pair, and not marked as entered.
       worktreeLine({
         ...CREATED,
         originalBranch: undefined,
         originalHeadCommit: undefined,
       }),
-      // `enteredExisting` is only ever true; anything else is not that shape.
       worktreeLine({ ...ENTERED, enteredExisting: "yes" }),
       userLine(),
     ]);
@@ -153,7 +135,6 @@ describe("worktree entries (ISS-7258 M4)", () => {
       .worktreeEntries;
 
     expect(entry).not.toHaveProperty("enteredExisting");
-    // The absence IS the signal that this worktree was created, not entered.
     expect(entry).toHaveProperty("originalBranch", "main");
   });
 });
@@ -176,7 +157,6 @@ describe("reasoning effort (ISS-7258 M3)", () => {
   }
 
   it("collects the distinct tiers the session's turns ran at", async () => {
-    // It rides the RECORD, not `message.usage` like its usageExtras siblings.
     const session = await parse([
       assistantLine({ effort: "xhigh" }),
       assistantLine({ effort: "xhigh" }),
@@ -187,8 +167,6 @@ describe("reasoning effort (ISS-7258 M3)", () => {
   });
 
   it("omits the key when no turn stated a tier", async () => {
-    // Load-bearing: a default `[]` would add a line to all 31 frozen
-    // normalized.json oracle files for a fact 28 of them never state.
     const session = await parse([assistantLine()]);
 
     expect(session?.usageExtras).not.toHaveProperty("efforts");
@@ -206,8 +184,6 @@ describe("reasoning effort (ISS-7258 M3)", () => {
 
 describe("sessionKind (ISS-7258 M5)", () => {
   it("reads the marker off whichever record kind states it", async () => {
-    // Measured on attachment / user / assistant / system alike, which is why it
-    // is a session attribute rather than one handler's business.
     const session = await parse([
       userLine(),
       JSON.stringify({
@@ -237,10 +213,6 @@ describe("sessionKind (ISS-7258 M5)", () => {
   });
 
   it("refuses a bridge-session record as the source of the kind", async () => {
-    // PR #6418 review. `bridge-session` is deliberately undecoded by the parser
-    // — it carries third-party account and organization UUIDs — so it must not
-    // become the first-wins source of a session-level fact either. A later
-    // ordinary record still supplies one.
     const session = await parse([
       JSON.stringify({
         type: "bridge-session",
@@ -268,8 +240,6 @@ describe("sessionKind (ISS-7258 M5)", () => {
     expect(session).not.toHaveProperty("sessionKind");
   });
 
-  // ISS-10593: the bridge-session pair above, applied to a second undecoded
-  // type. These fail if the carve-out ever narrows to naming one member.
   it("refuses an artifact-autoreact-ledger record as the source of the kind", async () => {
     const session = await parse([
       JSON.stringify({
@@ -300,10 +270,6 @@ describe("sessionKind (ISS-7258 M5)", () => {
 });
 
 describe("over-cap short strings are omitted at parse time (PR #6418 review)", () => {
-  // The worker boundary is `.strict()`, so ONE over-cap string rejects the whole
-  // response and re-drops the source on every retry. Each case here proves the
-  // value is dropped at the source instead — the field, or the whole entry when
-  // the entry cannot be valid without it.
   const overCap = "x".repeat(MAX_HARNESS_SHORT_TEXT_CHARS + 1);
   const atCap = "y".repeat(MAX_HARNESS_SHORT_TEXT_CHARS);
 
@@ -319,8 +285,6 @@ describe("over-cap short strings are omitted at parse time (PR #6418 review)", (
   });
 
   it("drops the WHOLE worktree entry when one of its strings is over cap", async () => {
-    // Valid-or-absent: four good fields beside one the boundary would refuse is
-    // not a usable record.
     const session = await parse([
       worktreeLine({ ...CREATED, worktreeBranch: overCap }),
       userLine(),

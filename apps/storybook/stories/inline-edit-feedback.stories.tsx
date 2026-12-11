@@ -6,22 +6,6 @@ import { expect, within } from "storybook/test";
 
 const FEEDBACK_ID = "inline-edit-feedback-story";
 
-/**
- * The message an inline editor renders beside its field when a write is
- * refused or a draft cannot be read. It is domain-free: the words always come
- * from the host (here the shared save-error constant production passes), and
- * the editor links the message to its control through `aria-describedby`.
- *
- * `role="alert"` announces it the moment it mounts, so the host renders it only
- * while there is something to say. `truncate` holds it to one line under a
- * grid-height field and puts the full sentence back in `title`.
- *
- * States that do not apply: it has no hover, focus, editing, loading, empty,
- * disabled, read-only or permission state of its own. It is a message, not a
- * control, and "no message" is the host rendering nothing. Those states belong
- * to the cells that mount it: Inline Scalar Cell, Inline Date Cell (through
- * Inline Scalar Cell's `type="date"`) and Inline Name Cell.
- */
 const meta = {
   title: "Primitives/Feedback & Status/Inline Edit Feedback",
   component: InlineEditFeedback,
@@ -31,7 +15,6 @@ const meta = {
     message: { control: "text" },
     alignEnd: { control: "boolean" },
     truncate: { control: "boolean" },
-    // Wiring, not appearance: the id pairs the message with a field.
     id: { control: false },
     className: { control: false },
   },
@@ -45,7 +28,6 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** The message on its own: announced, and with no `title` while it wraps. */
 export const Default: Story = {
   render: (args) => (
     <div className="w-64">
@@ -59,10 +41,6 @@ export const Default: Story = {
   },
 };
 
-/**
- * Beside a field: the field is marked invalid and the message is its
- * accessible description, the pairing every inline editor makes.
- */
 export const DescribedField: Story = {
   render: (args) => <DescribedFieldDemo {...args} />,
   play: async ({ canvasElement }) => {
@@ -76,10 +54,6 @@ export const DescribedField: Story = {
   },
 };
 
-/**
- * A narrow column. With `truncate` the message holds to one line and the full
- * sentence is still reachable through `title`, which also names the alert.
- */
 export const Truncated: Story = {
   args: { truncate: true },
   render: (args) => (
@@ -98,13 +72,11 @@ export const Truncated: Story = {
   },
 };
 
-/** Under a right-aligned numeric field, the message follows the field. */
 export const AlignedEnd: Story = {
   args: { alignEnd: true, truncate: true },
   render: (args) => <DescribedFieldDemo {...args} alignEnd />,
 };
 
-/** The described field in the dark theme. */
 export const Dark: Story = {
   globals: { theme: "dark" },
   render: (args) => <DescribedFieldDemo {...args} />,

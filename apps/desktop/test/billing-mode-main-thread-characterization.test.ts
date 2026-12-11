@@ -1,16 +1,3 @@
-/**
- * ISS-12120 characterization: what each Desktop main-thread caller of the
- * Keychain-backed billing-mode detector gets back, for every way the probe can
- * answer. The three surfaces are live-session GenAI telemetry (a span carries a
- * cost only off the subscription ledger, ISS-11347), the Sessions usage summary
- * (which ledger a token group's cost lands in) and the Branches usage reads (the
- * billing mode each row carries).
- *
- * Every assertion is an outcome at the caller's surface, plus whether the probe
- * spawned at all (the memo contract), and each case waits on that outcome
- * itself (the shipped span, the awaited read), so this file runs unchanged
- * against the synchronous probe and against a non-blocking one.
- */
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, test, vi } from "vitest";
 import { resetKeychainCredentialCache } from "../src/main/cost/anthropic-keychain.js";
@@ -42,7 +29,6 @@ vi.mock("node:child_process", async (importOriginal) => {
   return redirectSecurityBinary(await importOriginal());
 });
 
-/** The ledger a Claude session lands on. */
 const Ledger = {
   Subscription: "subscription",
   Unknown: "unknown",
@@ -53,14 +39,10 @@ type Ledger = (typeof Ledger)[keyof typeof Ledger];
 type Scenario = {
   name: string;
   platform: NodeJS.Platform;
-  /** Seed the memo with this answer before the call. */
   primed?: boolean;
-  /** How the fake `security` answers if the probe runs. */
   fake: FakeSecurityMode;
-  /** A definite mode ahead of the Keychain (API key env, or a stored mode). */
   definiteApi?: boolean;
   expected: Ledger;
-  /** Whether the probe must spawn the binary. */
   probes: boolean;
 };
 
@@ -155,7 +137,6 @@ describe("live-session GenAI telemetry", {
 
       const shipped = await observeLiveClaudeRequest();
 
-      // ISS-11347: only a subscription session's span goes without a cost.
       assert.equal(
         shipped.costUsd === undefined,
         scenario.expected === Ledger.Subscription

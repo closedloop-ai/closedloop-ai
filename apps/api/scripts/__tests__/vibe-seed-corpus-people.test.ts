@@ -1,7 +1,3 @@
-/**
- * ISS-12135: the vibe store hands every corpus identity's work to a seeded Acme
- * person by GitHub handle, so each handle must be one the seed creates.
- */
 import {
   VIBE_SEED_BRANCH_NAMES,
   VIBE_SEED_CORPUS_HOMES,

@@ -1,9 +1,16 @@
 import { CompleteSurfaceState } from "@repo/app/shared/lib/complete-surface-contract";
+import {
+  MATCHING_TOTAL_PENDING,
+  MATCHING_TOTAL_UNAVAILABLE,
+  MatchingTotalPhase,
+} from "@repo/app/shared/lib/matching-total";
 import { describe, expect, it } from "vitest";
 import {
   resolveSessionsListReadModel,
   SessionsListReadState,
   selectSessionsListSurfaceState,
+  sessionsListMatchingTotal,
+  sessionsListReadModelFromState,
 } from "../sessions-list-read-state";
 
 describe("resolveSessionsListReadModel", () => {
@@ -347,5 +354,49 @@ describe("selectSessionsListSurfaceState", () => {
         visibleRowCount: 0,
       })
     ).toBe(CompleteSurfaceState.Partial);
+  });
+});
+
+describe("sessionsListMatchingTotal (ISS-14609)", () => {
+  it("states the list's own known total, a confirmed zero included", () => {
+    expect(
+      sessionsListMatchingTotal(
+        sessionsListReadModelFromState(SessionsListReadState.Settled, 412)
+      )
+    ).toEqual({ phase: MatchingTotalPhase.Exact, total: 412 });
+    expect(
+      sessionsListMatchingTotal(
+        sessionsListReadModelFromState(SessionsListReadState.Settled, 0)
+      )
+    ).toEqual({ phase: MatchingTotalPhase.Exact, total: 0 });
+  });
+
+  it.each([
+    SessionsListReadState.Restoring,
+    SessionsListReadState.Loading,
+    SessionsListReadState.Placeholder,
+    SessionsListReadState.Syncing,
+  ])("is pending while the scope is still being read (%s)", (state) => {
+    expect(
+      sessionsListMatchingTotal(sessionsListReadModelFromState(state))
+    ).toBe(MATCHING_TOTAL_PENDING);
+  });
+
+  it.each([
+    SessionsListReadState.Unavailable,
+    SessionsListReadState.Error,
+    SessionsListReadState.Partial,
+  ])("is unavailable when the read carries no usable total (%s)", (state) => {
+    expect(
+      sessionsListMatchingTotal(sessionsListReadModelFromState(state))
+    ).toBe(MATCHING_TOTAL_UNAVAILABLE);
+  });
+
+  it("does not state a corrupt producer total", () => {
+    expect(
+      sessionsListMatchingTotal(
+        sessionsListReadModelFromState(SessionsListReadState.Settled, -3)
+      )
+    ).toBe(MATCHING_TOTAL_UNAVAILABLE);
   });
 });

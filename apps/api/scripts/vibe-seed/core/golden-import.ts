@@ -20,18 +20,8 @@ import {
   readSessionsByOwner,
 } from "./session-owners";
 
-/**
- * ISS-12017: ingest the golden Desktop store's sessions into the local-trusted
- * org through `handleDesktopAgentSessionsEvent`, reusing the perf lane's import
- * core (`importSnapshot`) with the corpus shift applied to each mapped session
- * and the store's activity-metrics rollup attached, which the perf mapping does
- * not send.
- */
-
-/** Pseudo-stage name the run summary and the seed coverage files use for this step. */
 export const GOLDEN_IMPORT_STEP = "golden-import";
 
-/** The models the ingest fold fills from the golden sessions. */
 export const GOLDEN_IMPORT_MODELS = [
   "AgentSessionEvent",
   "AgentSessionTokenEvent",
@@ -48,11 +38,6 @@ export type GoldenImportSummary = {
   readonly rejected: number;
 };
 
-/**
- * ISS-12135: each person's sessions go in under that person's user and own
- * compute target (`session-owners.ts`), one import per person, so a teammate's
- * session belongs to the teammate rather than to the signed-in person.
- */
 export async function ingestGoldenCorpus(
   input: {
     storePath: string;
@@ -86,8 +71,6 @@ export async function ingestGoldenCorpus(
         batchSize: DEFAULT_BATCH_SIZE,
       },
       {
-        // A caller's own `handle` owns its retry (`session-links.ts` re-sends
-        // only the sessions it delivered); otherwise the fold is wrapped here.
         ...(deps.handle
           ? { handle: deps.handle }
           : {
@@ -112,8 +95,6 @@ export async function ingestGoldenCorpus(
     sessionsPersisted += summary.sessionsPersisted;
     rejections.push(...summary.rejections);
   }
-  // A caller's own `handle` chooses which sessions it delivers, so it reports
-  // its own count: `sessionsRead` covers every store session, sent or not.
   if (!deps.handle) {
     input.log(
       `golden import: ${sessionsPersisted}/${sessionsRead} sessions persisted, shift ${input.shift.shiftMs}ms, ${tally.clampedToNow} timestamp(s) clamped to now`

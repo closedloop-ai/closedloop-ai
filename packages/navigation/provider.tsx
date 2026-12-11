@@ -19,10 +19,6 @@ export function NavigationProvider({
   );
 }
 
-/**
- * Internal accessor used by the port hooks and `Link`. Not intended for
- * direct use by feature code — consume the typed hooks instead.
- */
 export function useNavigationAdapter(): NavigationAdapter {
   const adapter = useContext(NavigationAdapterContext);
   if (adapter) {
@@ -33,16 +29,6 @@ export function useNavigationAdapter(): NavigationAdapter {
   );
 }
 
-/**
- * Like {@link useNavigationAdapter}, but resolves to `null` (never throws) when
- * no `NavigationProvider` is mounted.
- *
- * For a SHARED component that reads the route but also renders under mount
- * sites with no router — the desktop `PacksView` mount guard renders its whole
- * tree provider-free and asserts it does not throw (FEA-4159: a hard-throwing
- * hook there is a blank application window, not a failed subtree). Same posture
- * as `useFeatureFlagEnabledOptional` in `@repo/app`.
- */
 export function useNavigationAdapterOptional(): NavigationAdapter | null {
   return useContext(NavigationAdapterContext);
 }

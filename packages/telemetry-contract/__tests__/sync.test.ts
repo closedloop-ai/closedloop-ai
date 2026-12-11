@@ -144,9 +144,6 @@ describe("SyncTelemetryAttributes", () => {
   });
 
   it("names the two ISS-7220 org-attribution keys, so the published inventory is not a stale answer", () => {
-    // Literal strings rather than `TelemetryAttribute.*`: a deleted enum member
-    // evaluates to `undefined` on BOTH sides of a reference-based comparison,
-    // which is exactly the shape of assertion that cannot fail.
     expect(new Set<string>(SyncTelemetryAttributes)).toContain(
       "app.organization.id"
     );

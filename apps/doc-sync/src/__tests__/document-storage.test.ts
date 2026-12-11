@@ -1,38 +1,58 @@
-import { describe, expect, it } from "vitest";
-import { tombstoneAwareStorage } from "../storage/document-storage";
-import { createTombstones } from "../storage/tombstones";
-import { memoryStorage } from "./support/memory-storage";
+import pg from "pg";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { pgDocumentStorage } from "../storage/document-storage";
 
-const STATE = new Uint8Array([1, 2, 3]);
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
-describe("tombstoneAwareStorage", () => {
-  it("reads nothing and stores nothing for a tombstoned name, and passes others through", async () => {
-    const { storage, rows } = memoryStorage([
-      ["deleted", STATE],
-      ["live", STATE],
-    ]);
-    const tombstones = createTombstones();
-    tombstones.add("deleted");
-    const guarded = tombstoneAwareStorage(storage, tombstones);
+function stubbedPool() {
+  const pool = new pg.Pool();
+  const end = vi.spyOn(pool, "end").mockResolvedValue(undefined);
+  const query = vi
+    .spyOn(pool, "query")
+    .mockImplementation(() => Promise.resolve({ rows: [], rowCount: 0 }));
+  return { pool, end, query };
+}
 
-    await expect(guarded.fetch("deleted")).resolves.toBeNull();
-    await expect(guarded.fetch("live")).resolves.toBe(STATE);
-    await guarded.store("deleted", new Uint8Array([9]));
-    await guarded.store("live", new Uint8Array([9]));
+describe("pgDocumentStorage", () => {
+  describe("without a probe pool", () => {
+    it("pings through the store pool", async () => {
+      const { pool, query } = stubbedPool();
 
-    expect(storage.store).toHaveBeenCalledOnce();
-    expect(storage.store).toHaveBeenCalledWith("live", new Uint8Array([9]));
-    expect(rows.get("deleted")).toBe(STATE);
+      await expect(pgDocumentStorage(pool).ping()).resolves.toBeUndefined();
+      expect(query).toHaveBeenCalledWith("SELECT 1");
+    });
+
+    it("ends the store pool exactly once on close", async () => {
+      const { pool, end } = stubbedPool();
+
+      await expect(pgDocumentStorage(pool).close()).resolves.toBeUndefined();
+      expect(end).toHaveBeenCalledTimes(1);
+    });
   });
 
-  it("still deletes a tombstoned name's row", async () => {
-    const { storage, rows } = memoryStorage([["deleted", STATE]]);
-    const tombstones = createTombstones();
-    tombstones.add("deleted");
+  describe("with a probe pool", () => {
+    it("pings through the probe pool and never touches the store pool", async () => {
+      const store = stubbedPool();
+      const probe = stubbedPool();
 
-    await expect(
-      tombstoneAwareStorage(storage, tombstones).delete("deleted")
-    ).resolves.toBe(true);
-    expect(rows.has("deleted")).toBe(false);
+      await expect(
+        pgDocumentStorage(store.pool, probe.pool).ping()
+      ).resolves.toBeUndefined();
+      expect(probe.query).toHaveBeenCalledWith("SELECT 1");
+      expect(store.query).not.toHaveBeenCalled();
+    });
+
+    it("ends both pools on close and resolves to undefined", async () => {
+      const store = stubbedPool();
+      const probe = stubbedPool();
+
+      await expect(
+        pgDocumentStorage(store.pool, probe.pool).close()
+      ).resolves.toBeUndefined();
+      expect(store.end).toHaveBeenCalledTimes(1);
+      expect(probe.end).toHaveBeenCalledTimes(1);
+    });
   });
 });

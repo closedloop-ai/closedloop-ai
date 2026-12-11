@@ -33,7 +33,6 @@ describe("Desktop Branch metric outside-event provenance", () => {
       END_ISO,
     ]);
     assert.match(capturedSql, ACTIVITY_SEGMENT_SOURCE_PATTERN);
-    assert.match(capturedSql, ACTIVITY_SEGMENT_CAP_PATTERN);
     assert.match(capturedSql, STRICT_BEFORE_PATTERN);
     assert.match(capturedSql, STRICT_AFTER_PATTERN);
     assert.doesNotMatch(capturedSql, INCLUSIVE_AFTER_PATTERN);
@@ -68,7 +67,6 @@ describe("Desktop Branch metric outside-event provenance", () => {
         cache_read_tokens: "3",
         cache_write_tokens: "4",
         token_counts_invalid: 0,
-        candidate_count: null,
       },
     ]);
 
@@ -362,7 +360,6 @@ function segmentRawRow() {
     cache_read_tokens: null,
     cache_write_tokens: null,
     token_counts_invalid: null,
-    candidate_count: 1,
   };
 }
 
@@ -418,14 +415,12 @@ async function insertEvent(
 const START_ISO = "2026-06-01T00:00:00.000Z";
 const END_ISO = "2026-06-30T00:00:00.000Z";
 const ACTIVITY_SEGMENT_SOURCE_PATTERN = /FROM session_activity_segments/;
-const ACTIVITY_SEGMENT_CAP_PATTERN =
-  /ORDER BY session_id ASC, start_ms ASC, id ASC\s+LIMIT 50001/;
 const STRICT_BEFORE_PATTERN = /te\.created_at < metric_bounds\.start_iso/;
 const STRICT_AFTER_PATTERN = /te\.created_at > metric_bounds\.end_iso/;
 const INCLUSIVE_AFTER_PATTERN = /te\.created_at >= metric_bounds\.end_iso/;
 const ROW_NUMBER_PATTERN = /ROW_NUMBER\(\) OVER/;
 const DETERMINISTIC_SEGMENT_ORDER_PATTERN =
-  /ORDER BY session_id ASC, start_ms ASC, id ASC/;
+  /ORDER BY session_id ASC, sort_start_ms ASC, segment_id ASC, row_kind DESC, event_side ASC/;
 const CORRELATED_SEGMENT_WINNER_PATTERN =
   /segments\.id = \(\s+SELECT candidate\.id/;
 const PER_EVENT_MICRO_CENT_ROUND_PATTERN =

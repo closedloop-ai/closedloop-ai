@@ -1,40 +1,30 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, renameSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { SessionMeshHarness } from "@repo/api/src/types/session-mesh-harness";
 import { z } from "zod";
 import { OutboxStatus } from "../../shared/sync-lane-contract.js";
+import {
+  SESSION_MESH_LEDGER_SESSIONS_MAX,
+  type SessionMeshPersistedSession,
+  sessionMeshPersistedSessionValidator,
+} from "./session-mesh-session-registry.js";
+import { sessionMeshWakeBudgetValidator } from "./session-mesh-wake-budget.js";
 
-/**
- * The Session Mesh delivery ledger: its shape, and how a corrupt one is
- * recovered. Split out of `session-mesh-runtime.ts` (ISS-11425) so the runtime
- * carries behavior and this carries the persisted contract.
- *
- * Cloud inbox stays authoritative, so quarantining a ledger only re-delivers.
- */
 const operation = z.object({
   id: z.string(),
   sourceKey: z.string(),
   path: z.string(),
   method: z.enum(["POST", "DELETE"]).default("POST"),
-  body: z.unknown(),
+  body: z.unknown().optional(),
   status: z.enum(OutboxStatus),
   attemptCount: z.number().int().nonnegative(),
   nextAttemptAt: z.string().nullable(),
   lastError: z.string().nullable(),
   updatedAt: z.string(),
 });
-/**
- * A confirmed denial, persisted here so a restart resumes the escalating backoff
- * in `session-mesh-denial-policy.ts` instead of resetting it to zero — the
- * restart loop is how a latch becomes a request storm even with a long wait.
- *
- * The SHAPE lives in this module rather than with the policy so the persisted
- * contract stays dependency-free; the policy that reads it imports from here.
- */
 export const sessionMeshDenialValidator = z.object({
   sourceKey: z.string(),
-  /** Index into the policy's backoff steps, clamped on read. */
   step: z.number().int().nonnegative(),
-  /** Epoch ms before which no probe is sent for this source. */
   retryAt: z.number().finite(),
 });
 export type SessionMeshDenial = z.infer<typeof sessionMeshDenialValidator>;
@@ -44,23 +34,11 @@ const receipt = z.object({
   agentId: z.string(),
   messageIds: z.array(z.string()),
   createdAt: z.number(),
-  // Additive and optional (ISS-11435): the delivered message's own subject text,
-  // kept so engagement can be matched against it after the receipt confirms
-  // delivery. A ledger written before this reads as "no subjects", which records
-  // `delivered, not engaged` rather than guessing at engagement.
   summaries: z.record(z.string(), z.string().max(4000)).optional(),
   paths: z
     .record(z.string(), z.array(z.string().max(1000)).max(200))
     .optional(),
-  /** Value prompts this delivery's context carried, marked asked on confirmation. */
   promptedMessageIds: z.array(z.string()).max(200).optional(),
-  /**
-   * Additive and optional (ISS-11755): the per-message usefulness evidence seeds
-   * captured when the context was handed to the hook, so the confirmation can
-   * start observing against the SERVER's relevance verdict rather than guessing
-   * at it. A receipt written before this field reads as "no seeds", and the
-   * delivery is simply not observed.
-   */
   evidence: z
     .record(
       z.string(),
@@ -77,18 +55,45 @@ const ledgerSchema = z.object({
   version: z.literal(1),
   operations: z.array(operation).max(2000),
   receipts: z.record(z.string(), receipt),
-  // Additive and optional: a ledger written by a build that predates ISS-11425
-  // carries no denial and reads as "not denied", which is this field's default.
   denial: sessionMeshDenialValidator.optional(),
+  sessions: z
+    .array(
+      sessionMeshPersistedSessionValidator.extend({
+        harness: z.enum([SessionMeshHarness.Claude, SessionMeshHarness.Codex]),
+      })
+    )
+    .max(SESSION_MESH_LEDGER_SESSIONS_MAX)
+    .optional(),
+  grokSessions: z
+    .array(
+      sessionMeshPersistedSessionValidator.extend({
+        harness: z.literal(SessionMeshHarness.Grok),
+      })
+    )
+    .max(SESSION_MESH_LEDGER_SESSIONS_MAX)
+    .optional(),
+  wakeDisabled: z.boolean().optional(),
+  wakeBudgets: z.record(z.string(), sessionMeshWakeBudgetValidator).optional(),
 });
-export type Ledger = z.infer<typeof ledgerSchema>;
+export type Ledger = Omit<
+  z.infer<typeof ledgerSchema>,
+  "sessions" | "grokSessions"
+> & { sessions?: SessionMeshPersistedSession[] };
 export function readLedger(
   file: string,
   log: (message: string) => void
 ): Ledger {
   if (existsSync(file)) {
     try {
-      return ledgerSchema.parse(JSON.parse(readFileSync(file, "utf8")));
+      const { sessions, grokSessions, ...ledger } = ledgerSchema.parse(
+        JSON.parse(readFileSync(file, "utf8"))
+      );
+      return sessions || grokSessions
+        ? {
+            ...ledger,
+            sessions: [...(sessions ?? []), ...(grokSessions ?? [])],
+          }
+        : ledger;
     } catch (error) {
       const quarantine = `${file}.corrupt-${randomUUID()}`;
       renameSync(file, quarantine);
@@ -98,4 +103,56 @@ export function readLedger(
     }
   }
   return { version: 1, operations: [], receipts: {} };
+}
+
+export function sessionMeshSourceKey(
+  identity: {
+    userId: string;
+    organizationId: string;
+    computeTargetId: string;
+  } | null
+): string | null {
+  return identity
+    ? JSON.stringify([
+        identity.organizationId,
+        identity.userId,
+        identity.computeTargetId,
+      ])
+    : null;
+}
+
+export class SessionMeshSource {
+  private generation = 0;
+  private last: string | null | undefined;
+
+  key(identity: Parameters<typeof sessionMeshSourceKey>[0]): string | null {
+    const key = sessionMeshSourceKey(identity);
+    if (key !== this.last) {
+      this.last = key;
+      this.generation += 1;
+    }
+    return key;
+  }
+
+  mark(): () => boolean {
+    const generation = this.generation;
+    return () => this.generation === generation;
+  }
+}
+
+export function writeLedger(file: string, ledger: Ledger): void {
+  const { sessions, ...rest } = ledger;
+  const legacy: SessionMeshPersistedSession[] = [];
+  const grok: SessionMeshPersistedSession[] = [];
+  for (const row of sessions ?? []) {
+    (row.harness === SessionMeshHarness.Grok ? grok : legacy).push(row);
+  }
+  const written = {
+    ...rest,
+    ...(sessions ? { sessions: legacy } : {}),
+    ...(grok.length > 0 ? { grokSessions: grok } : {}),
+  };
+  const temp = `${file}.${process.pid}.tmp`;
+  writeFileSync(temp, JSON.stringify(written), { mode: 0o600 });
+  renameSync(temp, file);
 }

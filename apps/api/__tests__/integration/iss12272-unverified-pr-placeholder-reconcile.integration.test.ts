@@ -1,20 +1,3 @@
-/**
- * ISS-12272 — a desktop placeholder PR row on the INSTALLED tier is verified
- * against GitHub by the reconcile sweep, end to end against Postgres.
- *
- * The placeholder is written by the real session ingest, so it has the shape
- * prod measured on 303 rows: desktop-originated, no GitHub id, no title, and
- * `pr_state` OPEN from the column default. The PR closed on GitHub BEFORE the
- * row was inserted, so the sweep's watermark is already past it and the window
- * read cannot return it. That is the defect: nothing else on this tier re-read
- * such a row, and the PR-comment cron kept treating it as open.
- *
- * THE PROVIDER AND THE CREDENTIAL DRAW ARE THE ONLY MOCKS. Target selection, the
- * projection write and the attempt stamp are production code on real rows.
- *
- * Counterfactual: drop `unverifiedNumbers` from the by-number union in
- * `reconcileRepo` and the MERGED and CLOSED cases fail on `prState`.
- */
 import { normalizeRepoFullName } from "@repo/api/src/types/branch";
 import {
   GitHubCredentialKind,
@@ -78,11 +61,9 @@ const CLOSED_PR = 502;
 const OPEN_PR = 503;
 const MISSING_PR = 504;
 
-/** The PRs closed a week before the desktop session that names them synced. */
 const CLOSED_ON_GITHUB_AT = "2026-07-03T09:00:00.000Z";
 const GITHUB_UPDATED_AT = "2026-07-03T09:05:00.000Z";
 const OPEN_UPDATED_AT = "2026-07-04T12:00:00.000Z";
-/** Already past every PR above, so the window read cannot return them. */
 const WATERMARK = new Date("2026-07-09T00:00:00.000Z");
 const NOW = new Date(
   PR_OBSERVED_AT.getTime() + RECONCILE_PULL_REQUEST_ATTEMPT_DEBOUNCE_MS / 2
@@ -193,11 +174,6 @@ type PlaceholderScope = {
   detailIdByNumber: Map<number, string>;
 };
 
-/**
- * One desktop session naming each PR on its own branch, through the real
- * ingest. Throws unless each row has the prod placeholder shape, so no case
- * can pass on a row that was never a placeholder.
- */
 async function seedPlaceholders(numbers: number[]): Promise<PlaceholderScope> {
   const fixture = await baseFixture();
   committedOrganizations.track(fixture.organizationId);
@@ -298,12 +274,6 @@ function selectUnverified(scope: PlaceholderScope, now: Date = NOW) {
   });
 }
 
-/**
- * A row with the placeholder shape, written straight to the table: on a
- * sibling repository of the same installation (`repositoryId` set), or
- * repo-less (`repositoryId` null). The scope case needs rows the ingest helper
- * cannot place side by side in one org.
- */
 async function insertPlaceholderRow(
   scope: PlaceholderScope,
   input: { number: number; repositoryId: string | null; fullName: string }
@@ -354,7 +324,6 @@ describeIfDb("ISS-12272 installed-tier placeholder verification", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockGetClient.mockResolvedValue({ ok: true, value: installationClient() });
-    // The watermark is past every seeded PR, so the window returns none of them.
     mockWindow.mockResolvedValue(providerSuccess([]));
     mockByNumber.mockImplementation((_octokit, _owner, _repo, numbers) =>
       Promise.resolve(
@@ -402,7 +371,6 @@ describeIfDb("ISS-12272 installed-tier placeholder verification", () => {
     expect(row.mergedAt).toBeNull();
     expect(row.githubUpdatedAt).toEqual(new Date(OPEN_UPDATED_AT));
     expect(row.lastVerifiedAt).toEqual(NOW);
-    // One read is enough: the next sweep must not spend a request on it again.
     expect(await selectUnverified(scope)).toEqual([]);
   });
 
@@ -467,8 +435,6 @@ describeIfDb("ISS-12272 installed-tier placeholder verification", () => {
   it("selects only the swept repository's rows, in the swept org", async () => {
     const scope = await seedPlaceholders([MERGED_PR]);
     const otherOrg = await seedPlaceholders([CLOSED_PR]);
-    // The other org's row becomes repo-less under the SAME full name, so only
-    // the org filter keeps it out of this org's repo-less selection.
     await withDb((db) =>
       db.pullRequestDetail.update({
         where: { id: detailId(otherOrg, CLOSED_PR) },
@@ -498,9 +464,4 @@ describeIfDb("ISS-12272 installed-tier placeholder verification", () => {
   });
 });
 
-/**
- * These cases commit: the sweep opens its own transactions. Every org they
- * seed is deleted after each case, so no open placeholder PR is left for a
- * later suite's global scan (the PR-comment reconcile batch) to pick up.
- */
 const committedOrganizations = createCommittedTestOrganizationTracker();

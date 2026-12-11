@@ -13,16 +13,6 @@ import { useLayoutEffect, useState } from "react";
 import { mentionQueryMatchesUser } from "../shared/mention-matching";
 import type { DocSyncConfig, DocSyncMentionCandidate } from "./doc-sync-config";
 
-/**
- * The body `@`-mention picker on doc-sync (PLN-2189 T-2.7). Typing `@` offers
- * the active org members whose name or email matches, by the comment
- * composer's rule and cap, in the host's shared suggestion list; choosing one
- * inserts the shared `liveblocksMention` node with that user's id, then a
- * space. No group mentions are offered, as on the Liveblocks picker.
- *
- * `getConfig` is read on every keystroke, so the extension is built once and
- * still sees the current member list.
- */
 export function createDocSyncMentionPicker(
   getConfig: () => DocSyncConfig | null | undefined
 ): Extension {
@@ -47,10 +37,6 @@ export function createDocSyncMentionPicker(
 
 const DOC_SYNC_MENTION_PICKER_KEY = new PluginKey("docSyncMentionPicker");
 
-/**
- * Only where the block can hold a mention node, so `@` in a code block types
- * through. The Liveblocks `MentionExtension` applies the same check.
- */
 function mentionFitsAt(state: EditorState, range: Range) {
   const mention = state.schema.nodes[LiveblocksSchemaName.Mention];
   return Boolean(
@@ -93,22 +79,12 @@ type PickerSuggestionProps = SuggestionProps<
 type PickerPopupProps = {
   items: readonly DocSyncMentionCandidate[];
   activeIndex: number;
+  onActiveIndexChange: (index: number) => void;
   clientRect: PickerSuggestionProps["clientRect"];
   onSelect: (candidate: DocSyncMentionCandidate) => void;
   render: DocSyncConfig["renderMentionSuggestions"] | undefined;
 };
 
-/**
- * Suggestion lifecycle for one picker: the popup lives in the editor's React
- * tree through `ReactRenderer`, and the highlighted row is kept here because
- * the keys arrive at the editor, which keeps focus.
- *
- * A pointerdown outside the editor and the popup closes the picker, as
- * Suggestion's own mount does; this renderer positions its list itself, so it
- * installs that handler here. The list renders inside the renderer's element,
- * so a row's pointerdown counts as inside and the mousedown that picks it
- * still runs.
- */
 function createPickerRenderer(
   getConfig: () => DocSyncConfig | null | undefined
 ) {
@@ -117,9 +93,18 @@ function createPickerRenderer(
   let activeIndex = 0;
   let removeOutsideListener: (() => void) | null = null;
 
+  const setActive = (index: number) => {
+    if (!current || index === activeIndex) {
+      return;
+    }
+    activeIndex = index;
+    renderer?.updateProps(popupProps(current));
+  };
+
   const popupProps = (props: PickerSuggestionProps): PickerPopupProps => ({
     items: props.items,
     activeIndex,
+    onActiveIndexChange: setActive,
     clientRect: props.clientRect,
     onSelect: props.command,
     render: getConfig()?.renderMentionSuggestions,
@@ -143,7 +128,6 @@ function createPickerRenderer(
         editor: props.editor,
         props: popupProps(props),
       });
-      // `destroy()` detaches it again.
       globalThis.document.body.append(renderer.element);
       removeOutsideListener = dismissOnOutsidePointer(
         props.editor,
@@ -151,13 +135,9 @@ function createPickerRenderer(
       );
     },
     onUpdate: (props: PickerSuggestionProps) => {
-      // Each fetch first reports itself with no items; the list holds its
-      // rows and highlight until the fetched ones arrive.
       if (props.loading) {
         return;
       }
-      // Suggestion also updates when the range moves under a peer's edit; the
-      // highlight survives that and resets only when the query changes.
       if (props.query !== current?.query || activeIndex >= props.items.length) {
         activeIndex = 0;
       }
@@ -208,15 +188,10 @@ function dismissOnOutsidePointer(editor: Editor, popup: HTMLElement) {
     globalThis.document.removeEventListener("pointerdown", onPointerDown, true);
 }
 
-/**
- * Anchors the host's list to the `@` query. The rect is re-read on scroll and
- * resize so the fixed menu follows the caret, as the composer's follows its
- * textarea. The list renders into this popup's own element, inside the
- * renderer's, which is what the outside-pointer check treats as the popup.
- */
 function DocSyncMentionPickerPopup({
   items,
   activeIndex,
+  onActiveIndexChange,
   clientRect,
   onSelect,
   render,
@@ -240,6 +215,7 @@ function DocSyncMentionPickerPopup({
         ? render({
             suggestions: items,
             activeIndex,
+            onActiveIndexChange,
             anchorRect,
             onSelect,
             container,

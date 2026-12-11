@@ -6,15 +6,16 @@ import {
 } from "@repo/api/src/types/branch";
 import { ArtifactType, Prisma } from "@repo/database";
 import { toSqlContainsPattern } from "@/lib/sql-like";
+import type { CanonicalCloudBranchActivityAtom } from "./branch-activity-canonical-read";
 import {
-  type CanonicalCloudBranchActivityAtom,
-  canonicalBranchActivityAtomEligibilitySql,
-} from "./branch-activity-canonical-read";
-import { selectedAssociatedPullRequestExists } from "./branch-associated-pull-request-sql";
+  BranchCandidateActivity,
+  branchCandidateActivityExpr,
+  branchCandidateActivityJoinsSql,
+  branchCandidateSortActivityExpr,
+} from "./branch-candidate-activity-sql";
 import {
   appendBranchCandidateLocRangePredicate,
   branchContributorExistsSql,
-  branchLinkedSessionLastActivitySql,
 } from "./branch-contribution-sql";
 import type { BranchListOperationQuery } from "./branch-list-query";
 import {
@@ -25,7 +26,7 @@ import { normalizedRepositoryFullNameSql } from "./branch-repository-name-sql";
 import {
   cloudBranchMetricDenominatorEligibilitySetSql,
   cloudBranchProductEligibilitySetSql,
-} from "./cloud-branch-authority-eligibility";
+} from "./branch-stored-gate-sql";
 
 const BranchCandidateEligibility = {
   Product: "product",
@@ -42,36 +43,20 @@ export type BranchCandidateSnapshot = {
   id: string;
   repositorySortKey: string;
   branchSortKey: string;
+
+  lastActivityAt: Date | null;
+
   activityAtom: CanonicalCloudBranchActivityAtom | null;
-  /**
-   * ISS-11915: the linked-session Last-active fallback, read only when no
-   * eligible atom exists (`resolveBranchLastActiveMetric`).
-   */
+
   linkedSessionActivityAt: Date | null;
 };
 
-/** Index one bounded candidate snapshot set for row-projection reconciliation. */
 export function indexBranchCandidateSnapshots(
   candidates: readonly BranchCandidateSnapshot[]
 ): ReadonlyMap<string, BranchCandidateSnapshot> {
   return new Map(candidates.map((candidate) => [candidate.id, candidate]));
 }
 
-/**
- * ISS-8016: attach the candidate-selected atom. This is the SOLE source of
- * `branch.activityAtoms` on the analytics and list paths — their selects no
- * longer fetch the relation, because this call unconditionally replaced it and
- * the fetched rows were discarded.
- *
- * The two values were never interchangeable: a relation load returns the latest
- * atom REGARDLESS of eligibility, while the candidate LATERAL returns the latest
- * ELIGIBLE one. Those differ for the same PRD-600 user-visible Last-active
- * field, so re-adding a fetched fallback would reintroduce that divergence
- * rather than provide a safety net.
- *
- * `candidatesById` is required. Optionality is what would let a future caller
- * silently re-arm it; requiring the map makes that a compile error.
- */
 export function applyBranchCandidateActivitySnapshot<
   Row extends { id: string; branch: object },
 >(
@@ -98,16 +83,17 @@ type BranchCandidateRawRow = {
   id: string | null;
   repositorySortKey: string | null;
   branchSortKey: string | null;
-  atomVersion: number | null;
-  atomSource: string | null;
-  atomSourceEventId: string | null;
-  atomOccurredAt: Date | null;
-  atomActivityKind: string | null;
-  atomAttributionKind: string | null;
-  atomPullRequestDetailId: string | null;
-  atomCompleteness: string | null;
-  atomCreatedAt: Date | null;
-  linkedSessionActivityAt: Date | null;
+  lastActivityAt: Date | null;
+  atomVersion?: number | null;
+  atomSource?: string | null;
+  atomSourceEventId?: string | null;
+  atomOccurredAt?: Date | null;
+  atomActivityKind?: string | null;
+  atomAttributionKind?: string | null;
+  atomPullRequestDetailId?: string | null;
+  atomCompleteness?: string | null;
+  atomCreatedAt?: Date | null;
+  linkedSessionActivityAt?: Date | null;
 };
 
 type BranchCandidatePageRow = BranchCandidateRawRow & {
@@ -126,7 +112,6 @@ type BranchCandidateKeysetCursor = {
   activitySortKey: Date | null;
 };
 
-/** Select one reconciled list page and total from a single database snapshot. */
 export async function getBranchCandidatePage(
   db: BranchCandidateClient,
   organizationId: string,
@@ -142,17 +127,19 @@ export async function getBranchCandidatePage(
   retainedUnavailableCount: number;
   evaluationNow: Date;
 }> {
+  const activity = BranchCandidateActivity.Stored;
   const whereClause = branchCandidateWhereClause(
     organizationId,
     query,
     undefined,
     BranchCandidateEligibility.Product,
-    evaluationNow
+    evaluationNow,
+    activity
   );
   const rows = await db.$queryRaw<BranchCandidatePageRow[]>(Prisma.sql`
     WITH candidates AS (
-      ${branchCandidateSelectClause()}
-      ${branchCandidateFromClause()}
+      SELECT ${branchCandidateSnapshotFieldsSql(activity)}
+      ${branchCandidateFromClause(activity)}
       ${whereClause}
     ), page_candidates AS (
       SELECT *
@@ -167,8 +154,8 @@ export async function getBranchCandidatePage(
       SELECT
         COUNT(*)::bigint AS count,
         COUNT(*) FILTER (
-          WHERE canonical_occurred_at IS NULL
-            OR canonical_occurred_at > ${evaluationNow}
+          WHERE "lastActivityAt" IS NULL
+            OR "lastActivityAt" > ${evaluationNow}
         )::bigint AS retained_unavailable_count
       FROM candidates
     ) candidate_count
@@ -188,71 +175,52 @@ export async function getBranchCandidatePage(
   };
 }
 
-/** Select the complete eligible candidate id set for analytics and cohort reads. */
 export async function getBranchCandidateIds(
   db: BranchCandidateClient,
   organizationId: string,
-  query: BranchListOperationQuery,
-  requestedIds?: readonly string[]
+  query: BranchListOperationQuery
 ): Promise<string[]> {
   const candidates = await getBranchCandidateSnapshots(
     db,
     organizationId,
     query,
-    requestedIds
+    BranchCandidateActivity.Stored
   );
   return candidates.map((candidate) => candidate.id);
 }
 
-export type BranchMetricDenominatorCandidates = {
-  ids: string[];
-  coverageComplete: boolean;
-};
-
-/** Select the global divisor authority by id without list projection columns. */
-export async function getGlobalBranchMetricDivisorCandidates(
+export function getGlobalBranchMetricDivisorCandidates(
   db: BranchCandidateClient,
   organizationId: string,
   query: BranchListOperationQuery
-): Promise<BranchMetricDenominatorCandidates> {
+): Promise<string[]> {
   const nonDateQuery = {
     ...query,
     startDate: undefined,
     endDate: undefined,
   };
-  const ids = await readBranchMetricDenominatorCandidateIds(
+  return readBranchMetricDenominatorCandidateIds(
     db,
     organizationId,
     nonDateQuery,
-    BRANCH_METRIC_DENOMINATOR_CANDIDATE_MAX + 1,
     nonDateQuery.evaluationNow ?? new Date()
   );
-  return {
-    ids: ids.slice(0, BRANCH_METRIC_DENOMINATOR_CANDIDATE_MAX),
-    coverageComplete: ids.length <= BRANCH_METRIC_DENOMINATOR_CANDIDATE_MAX,
-  };
 }
 
-/** Select candidate identity plus canonical activity in one database snapshot. */
 export async function getBranchCandidateSnapshots(
   db: BranchCandidateClient,
   organizationId: string,
   query: BranchListOperationQuery,
-  requestedIds?: readonly string[],
-  eligibility: BranchCandidateEligibility = BranchCandidateEligibility.Product
+  activity: BranchCandidateActivity,
+  requestedIds?: readonly string[]
 ): Promise<BranchCandidateSnapshot[]> {
-  const evaluationNow = query.evaluationNow ?? new Date();
+  const read: BranchCandidateSnapshotRead = {
+    eligibility: BranchCandidateEligibility.Product,
+    activity,
+    evaluationNow: query.evaluationNow ?? new Date(),
+  };
   if (requestedIds === undefined) {
-    return getAllBranchCandidateSnapshots(
-      db,
-      organizationId,
-      query,
-      eligibility,
-      evaluationNow
-    );
-  }
-  if (requestedIds.length === 0) {
-    return [];
+    return getAllBranchCandidateSnapshots(db, organizationId, query, read);
   }
   const candidates: BranchCandidateSnapshot[] = [];
   for (const branchIds of chunkValues(
@@ -260,54 +228,65 @@ export async function getBranchCandidateSnapshots(
     BRANCH_CANDIDATE_READ_BATCH_SIZE
   )) {
     candidates.push(
-      ...(await readBranchCandidateSnapshots(
-        db,
-        organizationId,
-        query,
-        branchIds,
-        eligibility,
-        undefined,
-        undefined,
-        evaluationNow
-      ))
+      ...(await readBranchCandidateSnapshots(db, organizationId, query, {
+        ...read,
+        requestedIds: branchIds,
+      }))
     );
   }
   return candidates.sort((left, right) =>
-    compareBranchCandidateSnapshots(left, right, evaluationNow)
+    compareBranchCandidateSnapshots(left, right, read.evaluationNow)
   );
 }
 
-/** Read the complete eligible corpus when callers consume the whole set. */
-export async function getAllBranchCandidateSnapshots(
+export async function hasBranchCandidate(
+  db: BranchCandidateClient,
+  organizationId: string,
+  query: BranchListOperationQuery
+): Promise<boolean> {
+  const candidates = await readBranchCandidateSnapshots(
+    db,
+    organizationId,
+    query,
+    {
+      eligibility: BranchCandidateEligibility.Product,
+      activity: BranchCandidateActivity.Stored,
+      evaluationNow: query.evaluationNow ?? new Date(),
+      limit: 1,
+    }
+  );
+  return candidates.length > 0;
+}
+
+type BranchCandidateSnapshotRead = {
+  eligibility: BranchCandidateEligibility;
+  activity: BranchCandidateActivity;
+  evaluationNow: Date;
+  requestedIds?: readonly string[];
+  limit?: number;
+  after?: BranchCandidateKeysetCursor;
+};
+
+async function getAllBranchCandidateSnapshots(
   db: BranchCandidateClient,
   organizationId: string,
   query: BranchListOperationQuery,
-  eligibility: BranchCandidateEligibility = BranchCandidateEligibility.Product,
-  evaluationNow: Date = query.evaluationNow ?? new Date()
+  read: BranchCandidateSnapshotRead
 ): Promise<BranchCandidateSnapshot[]> {
   const candidates: BranchCandidateSnapshot[] = [];
   let after: BranchCandidateKeysetCursor | undefined;
   while (true) {
-    const page = await readBranchCandidateSnapshots(
-      db,
-      organizationId,
-      query,
-      undefined,
-      eligibility,
-      BRANCH_FULL_CORPUS_CANDIDATE_READ_BATCH_SIZE,
-      undefined,
-      evaluationNow,
-      after
-    );
+    const page = await readBranchCandidateSnapshots(db, organizationId, query, {
+      ...read,
+      limit: BRANCH_FULL_CORPUS_CANDIDATE_READ_BATCH_SIZE,
+      after,
+    });
     candidates.push(...page);
-    if (page.length < BRANCH_FULL_CORPUS_CANDIDATE_READ_BATCH_SIZE) {
-      return candidates;
-    }
     const last = page.at(-1);
-    if (!last) {
+    if (page.length < BRANCH_FULL_CORPUS_CANDIDATE_READ_BATCH_SIZE || !last) {
       return candidates;
     }
-    after = branchCandidateKeysetCursorFor(last, evaluationNow);
+    after = branchCandidateKeysetCursorFor(last, read.evaluationNow);
   }
 }
 
@@ -315,40 +294,52 @@ async function readBranchCandidateSnapshots(
   db: BranchCandidateClient,
   organizationId: string,
   query: BranchListOperationQuery,
-  requestedIds?: readonly string[],
-  eligibility: BranchCandidateEligibility = BranchCandidateEligibility.Product,
-  limit?: number,
-  offset?: number,
-  evaluationNow: Date = query.evaluationNow ?? new Date(),
-  after?: BranchCandidateKeysetCursor
+  read: BranchCandidateSnapshotRead
 ): Promise<BranchCandidateSnapshot[]> {
-  const whereClause = branchCandidateWhereClause(
-    organizationId,
-    query,
-    requestedIds,
-    eligibility,
-    evaluationNow
-  );
+  const { activity, evaluationNow, limit } = read;
   const rows = await db.$queryRaw<BranchCandidateRawRow[]>(Prisma.sql`
-    ${branchCandidateSelectClause()}
-    ${branchCandidateFromClause()}
-    ${whereClause}
-    ${branchCandidateKeysetClause(after, evaluationNow)}
-    ${branchCandidateOrderClause(Prisma.sql`a`, evaluationNow, true)}
+    SELECT ${branchCandidateSnapshotFieldsSql(activity)}
+    ${branchCandidateFromClause(activity)}
+    ${branchCandidateWhereClause(organizationId, query, read.requestedIds, read.eligibility, evaluationNow, activity)}
+    ${branchCandidateKeysetClause(read.after, evaluationNow, activity)}
+    ${branchCandidateOrderClause(Prisma.sql`a`, evaluationNow, activity)}
     ${limit === undefined ? Prisma.empty : Prisma.sql`LIMIT ${limit}`}
-    ${offset === undefined ? Prisma.empty : Prisma.sql`OFFSET ${offset}`}
   `);
   return rows.flatMap(candidateSnapshotFromRawRow);
 }
 
-/**
- * The ids of every Branch the even-split divisor counts, as a statement
- * selecting `id`. No cap: the divisor is the whole eligible set (ISS-12346).
- */
 export function branchMetricDenominatorIdsSql(
   organizationId: string,
   query: BranchListOperationQuery,
+  evaluationNow: Date,
+  activityWindow?: Prisma.Sql
+): Prisma.Sql {
+  return Prisma.sql`${branchIdsSql(
+    organizationId,
+    query,
+    evaluationNow,
+    BranchCandidateEligibility.MetricDenominator
+  )}${activityWindow ? Prisma.sql` AND ${activityWindow}` : Prisma.empty}`;
+}
+
+export function branchCandidateIdsSql(
+  organizationId: string,
+  query: BranchListOperationQuery,
   evaluationNow: Date
+): Prisma.Sql {
+  return branchIdsSql(
+    organizationId,
+    query,
+    evaluationNow,
+    BranchCandidateEligibility.Product
+  );
+}
+
+function branchIdsSql(
+  organizationId: string,
+  query: BranchListOperationQuery,
+  evaluationNow: Date,
+  eligibility: BranchCandidateEligibility
 ): Prisma.Sql {
   return Prisma.sql`
     SELECT a.id
@@ -358,8 +349,9 @@ export function branchMetricDenominatorIdsSql(
       organizationId,
       query,
       undefined,
-      BranchCandidateEligibility.MetricDenominator,
-      evaluationNow
+      eligibility,
+      evaluationNow,
+      BranchCandidateActivity.Stored
     )}`;
 }
 
@@ -367,13 +359,10 @@ async function readBranchMetricDenominatorCandidateIds(
   db: BranchCandidateClient,
   organizationId: string,
   query: BranchListOperationQuery,
-  limit: number,
   evaluationNow: Date
 ): Promise<string[]> {
   const rows = await db.$queryRaw<BranchCandidateIdRow[]>(Prisma.sql`
     ${branchMetricDenominatorIdsSql(organizationId, query, evaluationNow)}
-    ORDER BY a.id ASC
-    LIMIT ${limit}
   `);
   return rows.flatMap(({ id }) => (id === null ? [] : [id]));
 }
@@ -384,8 +373,8 @@ function compareBranchCandidateSnapshots(
   evaluationNow: Date
 ): number {
   const now = evaluationNow.getTime();
-  const leftOccurredAt = candidateActivityAt(left)?.getTime() ?? null;
-  const rightOccurredAt = candidateActivityAt(right)?.getTime() ?? null;
+  const leftOccurredAt = left.lastActivityAt?.getTime() ?? null;
+  const rightOccurredAt = right.lastActivityAt?.getTime() ?? null;
   const leftActivity =
     leftOccurredAt !== null && leftOccurredAt <= now ? leftOccurredAt : null;
   const rightActivity =
@@ -418,14 +407,13 @@ function chunkValues<Value>(
 }
 
 export const BRANCH_CANDIDATE_READ_BATCH_SIZE = 500;
-export const BRANCH_METRIC_DENOMINATOR_CANDIDATE_MAX = 5000;
 const BRANCH_FULL_CORPUS_CANDIDATE_READ_BATCH_SIZE = 5000;
 
 function branchCandidateKeysetCursorFor(
   candidate: BranchCandidateSnapshot,
   evaluationNow: Date
 ): BranchCandidateKeysetCursor {
-  const occurredAt = candidateActivityAt(candidate);
+  const occurredAt = candidate.lastActivityAt;
   return {
     id: candidate.id,
     repositorySortKey: candidate.repositorySortKey,
@@ -437,12 +425,13 @@ function branchCandidateKeysetCursorFor(
 
 function branchCandidateKeysetClause(
   after: BranchCandidateKeysetCursor | undefined,
-  evaluationNow: Date
+  evaluationNow: Date,
+  activityRead: BranchCandidateActivity
 ): Prisma.Sql {
   if (!after) {
     return Prisma.empty;
   }
-  const activity = branchCandidateSortActivityExpr(evaluationNow);
+  const activity = branchCandidateSortActivityExpr(evaluationNow, activityRead);
   const repository = normalizedRepositorySortKey();
   const branch = Prisma.sql`btrim(b.branch_name)`;
   const identityTiebreaker = Prisma.sql`
@@ -453,27 +442,40 @@ function branchCandidateKeysetClause(
   if (!after.activitySortKey) {
     return Prisma.sql`AND ${activity} IS NULL AND (${identityTiebreaker})`;
   }
-  return Prisma.sql`AND (
+
+  const storedBound =
+    activityRead === BranchCandidateActivity.Stored
+      ? Prisma.sql`AND (b.last_activity_at IS NULL OR b.last_activity_at > ${evaluationNow} OR b.last_activity_at <= ${after.activitySortKey})`
+      : Prisma.empty;
+  return Prisma.sql`${storedBound} AND (
     ${activity} IS NULL
     OR ${activity} < ${after.activitySortKey}
     OR (${activity} = ${after.activitySortKey} AND (${identityTiebreaker}))
   )`;
 }
 
-export function branchCandidateFromClause(): Prisma.Sql {
+export function branchCandidateFromClause(
+  activity: BranchCandidateActivity
+): Prisma.Sql {
   return Prisma.sql`
     FROM artifacts a
     INNER JOIN branch_detail b ON b.artifact_id = a.id
-    ${branchCandidateActivityJoinsSql()}
+    ${branchCandidateActivityJoinsSql(activity)}
   `;
 }
 
-function branchCandidateSelectClause(): Prisma.Sql {
-  return Prisma.sql`
-    SELECT
+function branchCandidateSnapshotFieldsSql(
+  activity: BranchCandidateActivity
+): Prisma.Sql {
+  const identity = Prisma.sql`
       a.id,
       ${normalizedRepositorySortKey()} AS "repositorySortKey",
       btrim(b.branch_name) AS "branchSortKey",
+      ${branchCandidateActivityExpr(activity)} AS "lastActivityAt"`;
+  if (activity === BranchCandidateActivity.Stored) {
+    return identity;
+  }
+  return Prisma.sql`${identity},
       latest_activity_atom.version AS "atomVersion",
       latest_activity_atom.source AS "atomSource",
       latest_activity_atom.source_event_id AS "atomSourceEventId",
@@ -483,21 +485,18 @@ function branchCandidateSelectClause(): Prisma.Sql {
       latest_activity_atom.pull_request_detail_id AS "atomPullRequestDetailId",
       latest_activity_atom.completeness AS "atomCompleteness",
       latest_activity_atom.created_at AS "atomCreatedAt",
-      linked_session_activity.last_activity_at AS "linkedSessionActivityAt",
-      -- The selected atom, else the linked-session fallback; never
-      -- branch_detail.last_activity_at.
-      ${branchCandidateActivityExpr()} AS canonical_occurred_at
+      linked_session_activity.last_activity_at AS "linkedSessionActivityAt"
   `;
 }
 
 function branchCandidateOrderClause(
   rowAlias: Prisma.Sql,
   evaluationNow: Date,
-  directTableAliases = false
+  directActivity?: BranchCandidateActivity
 ): Prisma.Sql {
-  if (directTableAliases) {
+  if (directActivity) {
     return Prisma.sql`
-      ORDER BY ${branchCandidateSortActivityExpr(evaluationNow)} DESC NULLS LAST,
+      ORDER BY ${branchCandidateSortActivityExpr(evaluationNow, directActivity)} DESC NULLS LAST,
         ${normalizedRepositorySortKey()} ASC,
         btrim(b.branch_name) ASC,
         a.id ASC
@@ -505,8 +504,8 @@ function branchCandidateOrderClause(
   }
   return Prisma.sql`
     ORDER BY CASE
-        WHEN ${rowAlias}.canonical_occurred_at > ${evaluationNow} THEN NULL
-        ELSE ${rowAlias}.canonical_occurred_at
+        WHEN ${rowAlias}."lastActivityAt" > ${evaluationNow} THEN NULL
+        ELSE ${rowAlias}."lastActivityAt"
       END DESC NULLS LAST,
       ${rowAlias}."repositorySortKey" ASC,
       ${rowAlias}."branchSortKey" ASC,
@@ -514,7 +513,7 @@ function branchCandidateOrderClause(
   `;
 }
 
-function candidateSnapshotFromRawRow(
+export function candidateSnapshotFromRawRow(
   row: BranchCandidateRawRow
 ): BranchCandidateSnapshot[] {
   if (
@@ -529,8 +528,9 @@ function candidateSnapshotFromRawRow(
       id: row.id,
       repositorySortKey: row.repositorySortKey,
       branchSortKey: row.branchSortKey,
+      lastActivityAt: row.lastActivityAt,
       activityAtom: candidateActivityAtomFromRawRow(row),
-      linkedSessionActivityAt: row.linkedSessionActivityAt,
+      linkedSessionActivityAt: row.linkedSessionActivityAt ?? null,
     },
   ];
 }
@@ -543,13 +543,13 @@ function candidateActivityAtomFromRawRow(
   row: BranchCandidateRawRow
 ): CanonicalCloudBranchActivityAtom | null {
   if (
-    row.atomVersion === null ||
-    row.atomSource === null ||
-    row.atomSourceEventId === null ||
-    row.atomOccurredAt === null ||
-    row.atomAttributionKind === null ||
-    row.atomCompleteness === null ||
-    row.atomCreatedAt === null
+    row.atomVersion == null ||
+    row.atomSource == null ||
+    row.atomSourceEventId == null ||
+    row.atomOccurredAt == null ||
+    row.atomAttributionKind == null ||
+    row.atomCompleteness == null ||
+    row.atomCreatedAt == null
   ) {
     return null;
   }
@@ -558,41 +558,21 @@ function candidateActivityAtomFromRawRow(
     source: row.atomSource,
     sourceEventId: row.atomSourceEventId,
     occurredAt: row.atomOccurredAt,
-    activityKind: row.atomActivityKind,
+    activityKind: row.atomActivityKind ?? null,
     attributionKind: row.atomAttributionKind,
-    pullRequestDetailId: row.atomPullRequestDetailId,
+    pullRequestDetailId: row.atomPullRequestDetailId ?? null,
     completeness: row.atomCompleteness,
     createdAt: row.atomCreatedAt,
   };
 }
 
-/**
- * The ONE cloud Last-active instant every list read windows, sorts, counts and
- * pages on: the latest eligible atom, else the linked-session fallback
- * (ISS-11915, `resolveBranchLastActiveMetric`).
- */
-export function branchCandidateActivityExpr(): Prisma.Sql {
-  return Prisma.sql`COALESCE(
-    latest_activity_atom.occurred_at,
-    linked_session_activity.last_activity_at
-  )`;
-}
-
-export function branchCandidateSortActivityExpr(
-  evaluationNow: Date
-): Prisma.Sql {
-  return Prisma.sql`CASE
-    WHEN ${branchCandidateActivityExpr()} > ${evaluationNow} THEN NULL
-    ELSE ${branchCandidateActivityExpr()}
-  END`;
-}
-
-export function branchCandidateWhereClause(
+function branchCandidateWhereClause(
   organizationId: string,
   query: BranchListOperationQuery,
   requestedIds: readonly string[] | undefined,
-  eligibility: BranchCandidateEligibility = BranchCandidateEligibility.Product,
-  evaluationNow: Date = query.evaluationNow ?? new Date()
+  eligibility: BranchCandidateEligibility,
+  evaluationNow: Date,
+  activity: BranchCandidateActivity
 ): Prisma.Sql {
   const predicates = [
     ...branchCandidateStaticPredicates(
@@ -601,7 +581,7 @@ export function branchCandidateWhereClause(
       requestedIds,
       eligibility
     ),
-    ...branchCandidateActivityPredicates(query, evaluationNow),
+    ...branchCandidateActivityPredicates(query, evaluationNow, activity),
   ];
   return Prisma.sql`WHERE ${Prisma.join(predicates, " AND ")}`;
 }
@@ -643,17 +623,19 @@ function appendRepositoryPredicates(
 
 function branchCandidateActivityPredicates(
   query: BranchListOperationQuery,
-  evaluationNow: Date
+  evaluationNow: Date,
+  activity: BranchCandidateActivity
 ): Prisma.Sql[] {
+  const instant = branchCandidateActivityExpr(activity);
   const predicates: Prisma.Sql[] = [];
   if (query.startDate) {
     predicates.push(
-      Prisma.sql`(${branchCandidateActivityExpr()} IS NULL OR ${branchCandidateActivityExpr()} > ${evaluationNow} OR ${branchCandidateActivityExpr()} >= ${query.startDate})`
+      Prisma.sql`(${instant} IS NULL OR ${instant} > ${evaluationNow} OR ${instant} >= ${query.startDate})`
     );
   }
   if (query.endDate) {
     predicates.push(
-      Prisma.sql`(${branchCandidateActivityExpr()} IS NULL OR ${branchCandidateActivityExpr()} > ${evaluationNow} OR ${branchCandidateActivityExpr()} <= ${query.endDate})`
+      Prisma.sql`(${instant} IS NULL OR ${instant} > ${evaluationNow} OR ${instant} <= ${query.endDate})`
     );
   }
   return predicates;
@@ -667,15 +649,7 @@ function appendSearchPredicate(
   if (!search) {
     return;
   }
-  const pattern = toSqlContainsPattern(search);
-  predicates.push(Prisma.sql`(
-    a.name ILIKE ${pattern} ESCAPE '\\'
-    OR b.branch_name ILIKE ${pattern} ESCAPE '\\'
-    OR b.repository_full_name ILIKE ${pattern} ESCAPE '\\'
-    OR ${selectedAssociatedPullRequestExists([
-      Prisma.sql`pr.title ILIKE ${pattern} ESCAPE '\\'`,
-    ])}
-  )`);
+  predicates.push(branchCandidateSearchTermSql(search));
 }
 
 function appendStatusPredicate(
@@ -692,53 +666,6 @@ function appendStatusPredicate(
   }
 }
 
-/** The snapshot's Last-active instant, as {@link branchCandidateActivityExpr}. */
-function candidateActivityAt(candidate: BranchCandidateSnapshot): Date | null {
-  return (
-    candidate.activityAtom?.occurredAt ?? candidate.linkedSessionActivityAt
-  );
-}
-
-/** The latest-atom and linked-session laterals behind {@link branchCandidateActivityExpr}; they read only `a`. */
-export function branchCandidateActivityJoinsSql(): Prisma.Sql {
-  return Prisma.sql`
-    LEFT JOIN LATERAL (
-      SELECT
-        atom.version,
-        atom.source,
-        atom.source_event_id,
-        atom.occurred_at,
-        atom.activity_kind,
-        atom.attribution_kind,
-        atom.pull_request_detail_id,
-        atom.completeness,
-        atom.created_at
-      FROM branch_activity_atoms atom
-      WHERE atom.organization_id = a.organization_id
-        AND atom.branch_artifact_id = a.id
-        AND ${canonicalBranchActivityAtomEligibilitySql(
-          Prisma.sql`a.organization_id`,
-          Prisma.sql`a.id`
-        )}
-      ORDER BY atom.occurred_at DESC, atom.source ASC, atom.source_event_id ASC
-      LIMIT 1
-    ) latest_activity_atom ON TRUE
-    -- ISS-12775: LIMIT 1 (the subquery has at most one row) keeps it from being
-    -- pulled up, so the WHERE gates it once per row. Pulled up, prod ran the
-    -- session fallback for all 8,568 candidates when 873 had no atom.
-    LEFT JOIN LATERAL (
-      SELECT ${branchLinkedSessionLastActivitySql()} AS last_activity_at
-      WHERE latest_activity_atom.occurred_at IS NULL
-      LIMIT 1
-    ) linked_session_activity ON TRUE
-  `;
-}
-
-/**
- * ISS-12775: every Product candidate predicate except Last-active, which needs
- * {@link branchCandidateActivityJoinsSql}. The Branch list resolves these first
- * so the per-branch activity reads skip ineligible branches.
- */
 export function branchCandidateStaticWhereClause(
   organizationId: string,
   query: BranchListOperationQuery
@@ -754,12 +681,16 @@ export function branchCandidateStaticWhereClause(
   )}`;
 }
 
-/** The Last-active half of {@link branchCandidateWhereClause}, `TRUE` when the query has no window. */
 export function branchCandidateActivityPredicateSql(
   query: BranchListOperationQuery,
-  evaluationNow: Date
+  evaluationNow: Date,
+  activity: BranchCandidateActivity
 ): Prisma.Sql {
-  const predicates = branchCandidateActivityPredicates(query, evaluationNow);
+  const predicates = branchCandidateActivityPredicates(
+    query,
+    evaluationNow,
+    activity
+  );
   return predicates.length > 0
     ? Prisma.join(predicates, " AND ")
     : Prisma.sql`TRUE`;
@@ -771,16 +702,12 @@ function branchCandidateStaticPredicates(
   requestedIds: readonly string[] | undefined,
   eligibility: BranchCandidateEligibility
 ): Prisma.Sql[] {
-  const repositories = [...(query.repository ?? []), ...(query.repo ?? [])];
   const predicates: Prisma.Sql[] = [
     Prisma.sql`a.organization_id = ${organizationId}::uuid`,
     Prisma.sql`a.type = ${ArtifactType.BRANCH}::"ArtifactType"`,
     eligibility === BranchCandidateEligibility.Product
-      ? cloudBranchProductEligibilitySetSql(organizationId, requestedIds)
-      : cloudBranchMetricDenominatorEligibilitySetSql(
-          organizationId,
-          requestedIds
-        ),
+      ? cloudBranchProductEligibilitySetSql()
+      : cloudBranchMetricDenominatorEligibilitySetSql(),
   ];
   if (requestedIds && requestedIds.length > 0) {
     predicates.push(
@@ -789,6 +716,15 @@ function branchCandidateStaticPredicates(
       )})`
     );
   }
+  predicates.push(...branchCandidateQueryFilterPredicates(query));
+  return predicates;
+}
+
+function branchCandidateQueryFilterPredicates(
+  query: BranchListOperationQuery
+): Prisma.Sql[] {
+  const repositories = [...(query.repository ?? []), ...(query.repo ?? [])];
+  const predicates: Prisma.Sql[] = [];
   appendProjectPredicates(predicates, query.projectId ?? []);
   appendRepositoryPredicates(predicates, repositories);
   appendSearchPredicate(predicates, query.search);
@@ -803,4 +739,19 @@ function branchCandidateStaticPredicates(
     query[BRANCH_LOC_MAX_PARAM]
   );
   return predicates;
+}
+
+export function branchCandidateSearchTermSql(term: string): Prisma.Sql {
+  const pattern = toSqlContainsPattern(term);
+  return Prisma.sql`(
+    a.name ILIKE ${pattern} ESCAPE '\\'
+    OR b.branch_name ILIKE ${pattern} ESCAPE '\\'
+    OR b.repository_full_name ILIKE ${pattern} ESCAPE '\\'
+    OR EXISTS (
+      SELECT 1
+      FROM pull_request_detail search_pull_request
+      WHERE search_pull_request.id = b.list_pull_request_detail_id
+        AND search_pull_request.title ILIKE ${pattern} ESCAPE '\\'
+    )
+  )`;
 }

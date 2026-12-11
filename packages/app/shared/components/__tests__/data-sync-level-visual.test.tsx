@@ -7,11 +7,6 @@ import { DataSyncLevelCard } from "../data-sync-level-card";
 import { DataSyncLevelPicker } from "../data-sync-level-picker";
 import { DataSyncLevelVisual } from "../data-sync-level-visual";
 
-// Written out by hand rather than derived from DATA_SYNC_LEVEL_COPY: the visual
-// is built from that module, so a fixture read from it would pass whatever the
-// visual drew. These are the shipped per-level egress rows as they stand, in
-// the order the card prints them: session shape, tool-call activity, tool
-// inputs & file contents, prompts & completions. `true` = uploaded.
 const EXPECTED_UPLOADED_SLOTS: Record<
   | typeof DataSyncLevel.Off
   | typeof DataSyncLevel.Metadata
@@ -44,8 +39,6 @@ describe("DataSyncLevelVisual (ISS-12522)", () => {
       const { container } = render(<DataSyncLevelVisual level={level} />);
       const image = visual(container);
       expect(image.querySelectorAll("[data-collected]")).toHaveLength(4);
-      // Per slot, not a count: the picture has to line up with the rows the
-      // card prints beneath it, so slot N is uploaded exactly when row N is.
       const cloudSlots = Array.from(
         image.querySelectorAll<HTMLElement>("[data-cloud-slot]")
       ).map((slot) => slot.hasAttribute("data-uploaded"));
@@ -66,8 +59,6 @@ describe("DataSyncLevelCard visual slot (ISS-12522)", () => {
     );
     const card = container.querySelector("label") as HTMLElement;
     const image = visual(card);
-    // The marks are decorative; the same breakdown is carried in words by the
-    // card's rows, in the same card, so nothing is conveyed by the marks alone.
     expect(image).toHaveAttribute("aria-hidden", "true");
     expect(card).toHaveTextContent(
       "Session shape, timing & cost — syncs to cloud"
@@ -92,9 +83,6 @@ describe("DataSyncLevelCard visual slot (ISS-12522)", () => {
   });
 
   it("leaves the shipped picker without visuals", () => {
-    // Every production surface renders the card through the picker; the
-    // policy-choice screen's new visual treatment is deferred, so this must
-    // stay byte-identical until a host opts in.
     render(
       <DataSyncLevelPicker
         label="Sync level"

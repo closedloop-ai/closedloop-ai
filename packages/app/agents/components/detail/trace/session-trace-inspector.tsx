@@ -1,24 +1,13 @@
 "use client";
 
-/**
- * @file session-trace-inspector.tsx
- * @description The selected span, in full.
- *
- * A FAILED SPAN LEADS WITH THE ERROR (DOC-37 section 6): if you selected a
- * failed span, the failure is what you came for, not something to reach by
- * scrolling past the token sections.
- *
- * THE TWO TOKEN POPULATIONS ARE NEVER SUMMED (DOC-37 section 4). Turn tokens and
- * context footprint sit in separate sections with separate headings, because a
- * component's injected text is already inside the consuming turn's input count:
- * one number is an ATTRIBUTION of the other, not an addition to it.
- *
- * AND AN UNSOURCED FIELD NAMES ITSELF. Every row below goes through
- * {@link SessionTraceField}, which renders the missing-operand sentence rather
- * than a dash or a zero when the value has no producer.
- */
-
+import { routableComponentSlug } from "@repo/api/src/types/agent-component-analytics";
+import { useFeatureFlagEnabledOptional } from "@repo/app/shared/feature-flags/use-feature-flag-enabled";
+import {
+  AGENTS_NAV_FEATURE_FLAG_KEY,
+  SESSION_TRACE_COMPONENT_DRILLDOWN_FEATURE_FLAG_KEY,
+} from "@repo/app/shared/lib/feature-flags";
 import { Badge } from "@repo/design-system/components/ui/badge";
+import { Link } from "@repo/navigation/link";
 import { CircleAlertIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import {
@@ -35,24 +24,38 @@ import {
   sessionTraceKindSwatchStyle,
 } from "../../../lib/session-trace/session-trace-node";
 
-/**
- * User-facing, so it names neither the field nor the ticket that will supply it
- * (ISS-10718 widens the read row). What the reader needs is that this is
- * unknown rather than zero.
- */
 const NOT_RECORDED = "Not recorded for this session";
 
 export type SessionTraceInspectorProps = {
   span: SessionTraceSpan;
   onFocusSubtree: (span: SessionTraceSpan) => void;
+  getComponentHref?: (componentSlug: string) => string;
 };
 
 export function SessionTraceInspector({
   span,
   onFocusSubtree,
+  getComponentHref,
 }: SessionTraceInspectorProps) {
   const { invocation } = span;
   const failed = invocation.succeeded === false;
+  const drilldownEnabled = useFeatureFlagEnabledOptional(
+    SESSION_TRACE_COMPONENT_DRILLDOWN_FEATURE_FLAG_KEY
+  );
+  const agentsSurfaceEnabled = useFeatureFlagEnabledOptional(
+    AGENTS_NAV_FEATURE_FLAG_KEY
+  );
+  const componentSlug = routableComponentSlug(
+    invocation.kind,
+    invocation.componentKey
+  );
+  const componentHref =
+    drilldownEnabled &&
+    agentsSurfaceEnabled &&
+    getComponentHref !== undefined &&
+    componentSlug !== null
+      ? getComponentHref(componentSlug)
+      : null;
 
   return (
     <section
@@ -81,9 +84,18 @@ export function SessionTraceInspector({
         <Badge variant="secondary">
           {SESSION_TRACE_KIND_LABEL[invocation.kind]}
         </Badge>
-        <span className="min-w-0 truncate font-medium text-foreground text-sm">
-          {invocation.componentKey}
-        </span>
+        {componentHref === null ? (
+          <span className="min-w-0 truncate font-medium text-foreground text-sm">
+            {invocation.componentKey}
+          </span>
+        ) : (
+          <Link
+            className="min-w-0 truncate font-medium text-primary text-sm underline underline-offset-2 hover:no-underline"
+            href={componentHref}
+          >
+            {invocation.componentKey}
+          </Link>
+        )}
       </header>
 
       <SessionTraceField label="Ancestry">

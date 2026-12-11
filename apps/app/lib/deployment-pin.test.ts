@@ -15,8 +15,6 @@ const EDGE_CONFIG_CONNECTION =
   "https://edge-config.vercel.com/ecfg_test?token=t";
 const API_DEPLOYMENT_UID = "dpl_apiDeployment123";
 
-// The module memoizes a successful resolution at module scope, so each case
-// re-imports against a fresh module registry to isolate that state.
 async function loadResolver() {
   vi.resetModules();
   const mod = await import("./deployment-pin");
@@ -24,17 +22,15 @@ async function loadResolver() {
 }
 
 describe("resolveApiDeploymentPin (FEA-1485)", () => {
-  const originalEnv = { ...process.env };
-
   beforeEach(() => {
     getMock.mockReset();
     warnMock.mockReset();
-    process.env.VERCEL_GIT_COMMIT_SHA = SHA;
-    process.env.EDGE_CONFIG = EDGE_CONFIG_CONNECTION;
+    vi.stubEnv("VERCEL_GIT_COMMIT_SHA", SHA);
+    vi.stubEnv("EDGE_CONFIG", EDGE_CONFIG_CONNECTION);
   });
 
   afterEach(() => {
-    process.env = { ...originalEnv };
+    vi.unstubAllEnvs();
   });
 
   it("returns the api deployment uid stored for the build's commit sha", async () => {

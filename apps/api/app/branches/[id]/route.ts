@@ -86,30 +86,6 @@ function selectedPullRequestIdentity(query: {
     : undefined;
 }
 
-/**
- * PATCH /branches/[id] — set or clear a Branch's priority (ISS-10332).
- *
- * Priority is the only user-editable Branch field, so it is the whole body.
- * ORG-scoped, not owner/admin-only: priority is the same artifact field on
- * every type and takes the scope document priority already has (PLN-2086,
- * ruling 6). Ingest never writes `artifacts.priority`, so the value survives a
- * re-sync of the branch.
- *
- * `surface` (PLN-2086 Milestone 2) is optional provenance for the activity
- * receipt and canonical `artifact_field_edit_result` analytics event.
- *
- * A body key that is a field of the branch ROW (`branchName`, `status`,
- * `owner`, …) is refused with `unsupported_field` by name, before the strict
- * validator's generic answer (ISS-9485).
- *
- *  - 200 — written (or already held that value)
- *  - 400 — `unsupported_field`, or a Zod failure, including any other key the
- *          body does not declare
- *  - 404 — no BRANCH with that id in the caller's org
- *  - 409 — `stale_priority`: the stored value is neither `expectedPriority`
- *          nor the `priority` being written (ISS-9486: a retry never
- *          conflicts with its own earlier success)
- */
 export const PATCH = withAnyAuth<
   UpdateBranchPriorityResponse,
   "/branches/[id]"
@@ -144,11 +120,6 @@ export const PATCH = withAnyAuth<
           ...(body.surface === undefined ? {} : { surface: body.surface }),
         } as const;
         const recordPriority = singlePriorityReceiptRecorder(receipts, id);
-        // ISS-10993: the priority write and its activity receipt share ONE
-        // transaction. `withDb.tx` joins an ambient transaction, so the
-        // service's own `withDb.tx` runs on this one and a receipt that cannot
-        // be written rolls the priority change back with it. ISS-12552: the
-        // operation receipt rides the same transaction.
         const result = await withDb.tx(async (tx) => {
           const written = await artifactBulkPriorityService.updatePriority({
             artifactId: id,

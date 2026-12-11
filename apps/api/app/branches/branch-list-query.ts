@@ -11,6 +11,7 @@ import {
   BRANCH_LIST_MAX_FILTER_VALUE_LENGTH,
   BRANCH_LIST_MAX_FILTER_VALUES,
   BRANCH_LIST_MAX_OFFSET,
+  BRANCH_LIST_OFFSET_CURSOR_PATTERN,
   BRANCH_LIST_SERVER_PAGE_SIZE,
   BRANCH_LIST_SERVER_PAGE_SIZE_MAX,
   BranchListLastActiveRange,
@@ -19,6 +20,7 @@ import {
   BranchListSortDirection,
   BranchListSortKey,
   isBranchListServerPageSize,
+  RETIRED_BRANCH_LIST_COLLABORATORS_FILTER,
 } from "@repo/api/src/types/branch-list-contract";
 import { CLOUD_BRANCH_LIST_QUERY_CAPABILITY } from "@repo/api/src/types/branch-list-query-capabilities";
 import { lowerBranchListQueryExpression } from "@repo/api/src/types/branch-list-query-lowering";
@@ -36,6 +38,7 @@ import {
   BRANCH_TRACE_CURSOR_PATTERN,
   BranchTracePageMode,
 } from "@repo/api/src/types/branch-trace-paging";
+import type { ListQueryExpression } from "@repo/api/src/types/list-query-expression";
 import { isListQueryAxisParam } from "@repo/api/src/types/list-query-legacy-params";
 import type { ListQueryLoweringTarget } from "@repo/api/src/types/list-query-lowering";
 import { anchorListQueryWindowBound } from "@repo/api/src/types/list-query-ordering-semantics";
@@ -49,29 +52,18 @@ import {
 } from "@repo/api/src/types/search-query";
 import { z } from "zod";
 import { createListQueryBoundaryPreprocess } from "@/lib/list-query-param";
+import { isRecord } from "@/lib/type-guards";
+import { branchListSnapshotSchema } from "./branch-list-snapshot";
 import {
   BRANCH_TRACE_DEFAULT_LIMIT,
   BRANCH_TRACE_MAX_LIMIT,
-} from "./branch-read-service/branch-trace-read";
+} from "./branch-read-service/trace-page-slice";
 
 export const BRANCH_LIST_DEFAULT_LIMIT = 50;
-/**
- * ISS-9692 (codex review) — the `limit` bound this route enforces, DERIVED from
- * the set the Branches contract accepts rather than written out.
- *
- * It was a bare `100` while `BRANCH_LIST_SERVER_PAGE_SIZE_OPTIONS` grew to admit
- * 250 and 500, so `?pageMode=server&limit=250` passed the contract's own
- * `isBranchListServerPageSize` check below and was then rejected by THIS schema
- * with a 400 — a page size the grid offered and its own endpoint refused, which
- * is the precise defect the ticket exists to close. Deriving it means the two
- * cannot part again: adding a rung to the contract raises this bound with it.
- *
- * `branch-read-service.ts` clamps to this same constant, so the route boundary
- * and the service agree by import rather than by coincidence.
- */
+
 export const BRANCH_LIST_MAX_LIMIT = BRANCH_LIST_SERVER_PAGE_SIZE_MAX;
 const BRANCH_TRACE_MAX_OFFSET = 10_000;
-const BRANCH_LOC_MAX_VALUE = 10_000_000;
+export const BRANCH_LOC_MAX_VALUE = 10_000_000;
 const legacyOnlyFilterKeys = [
   "repo",
   "repository",
@@ -83,7 +75,6 @@ const legacyOnlyFilterKeys = [
 const serverOnlyFilterKeys = [
   "names",
   "owners",
-  "collaborators",
   "statuses",
   "pullRequests",
   "lastActiveRanges",
@@ -115,7 +106,7 @@ const branchLastActiveRangeValues = [
   BranchListLastActiveRange.SevenToTwentyFourHours,
   BranchListLastActiveRange.OneDayOrMore,
 ] as const;
-// The unset token leads so the tuple is provably non-empty for `z.enum`.
+
 const branchPriorityFilterValues = [
   PRIORITY_UNSET_VALUE,
   ...PRIORITY_VALUES,
@@ -142,12 +133,14 @@ const branchListQueryShapeSchema = z
       .min(0)
       .max(BRANCH_LIST_MAX_OFFSET)
       .default(0),
+    listSnapshot: branchListSnapshotSchema.optional(),
     pageMode: z.enum(Object.values(BranchListPageMode)).optional(),
+    offsetCursor: z
+      .string()
+      .regex(BRANCH_LIST_OFFSET_CURSOR_PATTERN)
+      .optional(),
     names: repeatedStringSchema(BRANCH_LIST_MAX_FILTER_VALUES).optional(),
     owners: repeatedStringSchema(BRANCH_LIST_MAX_FILTER_VALUES).optional(),
-    collaborators: repeatedStringSchema(
-      BRANCH_LIST_MAX_FILTER_VALUES
-    ).optional(),
     statuses: repeatedEnumSchema(
       branchServerFilterStatusValues,
       BRANCH_LIST_MAX_FILTER_VALUES
@@ -189,13 +182,6 @@ const branchListQueryShapeSchema = z
   })
   .strict();
 
-/**
- * Every parameter this schema admits a value for, read off the schema itself.
- *
- * The blank-operand conformance test compares this against
- * `BRANCH_LIST_BLANK_OPERAND_SEMANTICS`, so a parameter added above without a
- * blank declaration fails that test rather than shipping undeclared.
- */
 export const BRANCH_LIST_QUERY_PARAM_KEYS: readonly string[] = Object.keys(
   branchListQueryShapeSchema.shape
 );
@@ -222,6 +208,16 @@ const branchListQueryObjectSchema = branchListQueryShapeSchema
     }
   )
   .superRefine((query, context) => {
+    if (
+      query.offsetCursor &&
+      (query.pageMode !== BranchListPageMode.Server || query.offset !== 0)
+    ) {
+      context.addIssue({
+        code: "custom",
+        message: "A Branches cursor requires server paging and no offset",
+        path: ["offsetCursor"],
+      });
+    }
     const incompatibleKeys =
       query.pageMode === BranchListPageMode.Server
         ? legacyOnlyFilterKeys
@@ -240,53 +236,27 @@ const branchListQueryObjectSchema = branchListQueryShapeSchema
     }
   });
 
-/**
- * ISS-10350 (whitlockk review) — drop a client-supplied `evaluationNow` before the
- * strict object sees it.
- *
- * The clock is server-internal now, so it must not be HONORED; that is not the
- * same as refusing the request that carries it. `BranchQueryFilters` still
- * declares the key and the shared HTTP/desktop data sources serialize that type
- * wholesale, so an older shipped caller — and anything that still reads the
- * `/branches/evaluation-clock` compatibility route — would otherwise get its
- * entire Branches list answered with a 400 on a parameter this release stopped
- * reading. Stripping it here keeps the key out of `BranchListQuery` entirely, so
- * no downstream consumer can pick it back up.
- */
-function dropClientEvaluationClock(value: unknown): unknown {
+function dropRetiredParams(value: unknown): unknown {
   if (
     BRANCH_LIST_OPERAND_SEMANTICS[ListQueryOperandCase.Retired] !==
-    ListQueryOperandDisposition.Ignore
+      ListQueryOperandDisposition.Ignore ||
+    !isRecord(value) ||
+    !Object.keys(value).some((param) => RETIRED_BRANCH_LIST_PARAMS.has(param))
   ) {
     return value;
   }
-  if (typeof value !== "object" || value === null) {
-    return value;
-  }
-  if (!(BRANCH_EVALUATION_NOW_PARAM in value)) {
-    return value;
-  }
-  const { [BRANCH_EVALUATION_NOW_PARAM]: _ignored, ...rest } = value as Record<
-    string,
-    unknown
-  >;
-  return rest;
+  return Object.fromEntries(
+    Object.entries(value).filter(
+      ([param]) => !RETIRED_BRANCH_LIST_PARAMS.has(param)
+    )
+  );
 }
 
-/**
- * Strict REST boundary for legacy and additive Branch List query shapes. A
- * `listQuery` expression (PRD-721) is lowered into the legacy params after the
- * retired clock is dropped and before the strict shape and its page-mode rules
- * run, so a value that arrives through the expression meets every rule a
- * legacy param meets.
- */
 export const branchListQuerySchema = z.preprocess(
-  (value, ctx) =>
-    lowerBranchListQueryParam(dropClientEvaluationClock(value), ctx),
+  (value, ctx) => lowerBranchListQueryParam(dropRetiredParams(value), ctx),
   branchListQueryObjectSchema
 );
 
-/** Analytics keeps the server filter vocabulary but carries no wire pagination. */
 export const branchAnalyticsQuerySchema = z.preprocess(
   addServerPagingDefaults,
   branchListQuerySchema
@@ -315,19 +285,21 @@ const branchTraceCompleteQuerySchema = z
   })
   .strict();
 
+export const branchTraceCursorQuerySchema = z
+  .object({
+    pageMode: z.literal(BranchTracePageMode.Cursor),
+    cursor: z.string().regex(BRANCH_TRACE_CURSOR_PATTERN).optional(),
+    limit: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(BRANCH_TRACE_MAX_LIMIT)
+      .default(BRANCH_TRACE_DEFAULT_LIMIT),
+  })
+  .strict();
+
 export const branchTraceQuerySchema = z.union([
-  z
-    .object({
-      pageMode: z.literal(BranchTracePageMode.Cursor),
-      cursor: z.string().regex(BRANCH_TRACE_CURSOR_PATTERN).optional(),
-      limit: z.coerce
-        .number()
-        .int()
-        .min(1)
-        .max(BRANCH_TRACE_MAX_LIMIT)
-        .default(BRANCH_TRACE_DEFAULT_LIMIT),
-    })
-    .strict(),
+  branchTraceCursorQuerySchema,
   branchTraceCompleteQuerySchema,
   branchTracePagedQuerySchema,
 ]);
@@ -338,9 +310,10 @@ export type BranchListQuery = z.infer<typeof branchListQuerySchema>;
  * A list query plus the instant the read is evaluated at.
  *
  * ISS-10350: `evaluationNow` is server-internal and is NEVER accepted from a
- * client. Every entry point captures its own (`new Date()`) and threads it down
- * so SQL membership, ordering, keyset pagination, and the counts in the
- * envelope all describe ONE instant. It used to also be a query parameter, and
+ * client. An initial read captures its own clock, and a continuation restores
+ * the clock from the verified cursor. SQL membership, ordering, pagination,
+ * and counts in each envelope then describe ONE instant. The clock used to
+ * also be a query parameter, and
  * a client that latched a previous response's value wedged the whole surface
  * once its copy aged past the producer's freshness bound.
  */
@@ -348,19 +321,10 @@ export type BranchListOperationQuery = BranchListQuery & {
   evaluationNow?: Date;
 };
 export type BranchTraceQuery = z.infer<typeof branchTraceQuerySchema>;
+export type BranchTraceCursorQuery = z.infer<
+  typeof branchTraceCursorQuerySchema
+>;
 
-/**
- * ISS-9482 — what a blank value of THIS parameter means is declared by
- * `BRANCH_LIST_BLANK_OPERAND_SEMANTICS`, not decided here.
- *
- * Per parameter, because the answer is not uniform across this schema: only the
- * change bounds read blank as absent, and every other parameter's own bound,
- * enum or coercion refuses it.
- *
- * The refusing arm cannot hand the blank string on: `z.coerce.number()` reads
- * `""` as a measured `0`, which would pass every bound below. It has to be a
- * value the schema cannot accept.
- */
 function blankOperandValue(
   operand: BranchListBlankOperand
 ): (value: unknown) => unknown {
@@ -414,26 +378,10 @@ function repeatedEnumSchema<
     });
 }
 
-/**
- * A date-window bound, read against UTC rather than against whichever host
- * parsed it.
- *
- * `z.coerce.date()` is `new Date(value)`, which anchors a ZONE-LESS date-time to
- * the local clock — so `?startDate=2026-09-25T00:00:00` selected a different
- * population on a Chicago host than on a UTC one, from the same saved query.
- * ISS-9585 anchors the bound before the coercion sees it. What this accepts and
- * refuses is unchanged: the preprocessor rewrites only the zone-less form.
- */
 function windowBoundSchema() {
   return z.preprocess(anchorListQueryWindowBound, z.coerce.date().optional());
 }
 
-/**
- * PRD-721: the params a lowered expression may write, by page mode. A clause
- * that lowers to a param this mode refuses (`names` without
- * `pageMode=server`) is a `list_query_field_unsupported` refusal naming the
- * field, instead of the code-less page-mode 400 a legacy request gets.
- */
 function branchListQueryTarget(
   rest: Readonly<Record<string, unknown>>
 ): ListQueryLoweringTarget {
@@ -456,7 +404,7 @@ const branchListQueryBoundary = createListQueryBoundaryPreprocess({
   targetFor: branchListQueryTarget,
   lower: (expression, target) =>
     lowerBranchListQueryExpression(
-      expression,
+      withoutRetiredClauses(expression),
       CLOUD_BRANCH_LIST_QUERY_CAPABILITY,
       target
     ),
@@ -467,4 +415,22 @@ function lowerBranchListQueryParam(
   ctx: z.RefinementCtx
 ): unknown {
   return branchListQueryBoundary(value, ctx);
+}
+
+const RETIRED_BRANCH_LIST_PARAMS: ReadonlySet<string> = new Set([
+  BRANCH_EVALUATION_NOW_PARAM,
+  RETIRED_BRANCH_LIST_COLLABORATORS_FILTER,
+]);
+
+const RETIRED_BRANCH_LIST_FIELDS: ReadonlySet<string> = new Set([
+  RETIRED_BRANCH_LIST_COLLABORATORS_FILTER,
+]);
+
+function withoutRetiredClauses(
+  expression: ListQueryExpression
+): ListQueryExpression {
+  const filters = expression.filters?.filter(
+    (clause) => !RETIRED_BRANCH_LIST_FIELDS.has(clause.field)
+  );
+  return filters === undefined ? expression : { ...expression, filters };
 }

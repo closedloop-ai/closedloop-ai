@@ -3,7 +3,6 @@ const WINDOW_MS = 60_000;
 type RateLimiter = {
   isRateLimited: (key: string) => boolean;
   remove: (key: string) => void;
-  /** Drop keys whose sliding window has gone empty (idle-key eviction). */
   prune: () => void;
 };
 
@@ -11,7 +10,6 @@ export function createRateLimiter(
   maxPerWindow: number,
   windowMs = WINDOW_MS
 ): RateLimiter {
-  /** Per-key sliding-window timestamps (ms) of recent events. */
   const timestamps = new Map<string, number[]>();
 
   function isRateLimited(key: string): boolean {
@@ -34,11 +32,6 @@ export function createRateLimiter(
     timestamps.delete(key);
   }
 
-  // Evict keys whose window has fully aged out. Without this, every distinct
-  // key ever seen (e.g. a client-controlled app.installation.id or churning
-  // client IP on an unauthenticated endpoint) would persist forever as an empty
-  // array — an unbounded memory leak. Callers that key on attacker-influenced
-  // values should call this periodically (see the keyless telemetry sweep).
   function prune(): void {
     const windowStart = Date.now() - windowMs;
     for (const [key, entries] of timestamps) {

@@ -1,0 +1,4 @@
+{
+  "status": "skipped",
+  "reason": "Sessions stored before sessions.definition_write_hashes that still owe one transcript re-walk (ISS-14348); seeded by its migration and read only by the definition-write backfill."
+}

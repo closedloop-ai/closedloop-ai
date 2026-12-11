@@ -4,12 +4,12 @@ import { DOCUMENT_FRAGMENT_FIELD } from "../collaboration-field";
 import {
   AnchorKind,
   applyCommentMark,
+  documentTextSnapshot,
   fragmentPlainText,
   hashOfJSON,
   locateAnchor,
 } from "../comment-anchor";
 
-/** What y-prosemirror 1.3.7's own `hashOfJSON` returns for the mark below; a stored key, so permanent. */
 const Y_PROSEMIRROR_HASH = "hVKfAnOa";
 const STORED_MARK_JSON = {
   type: "liveblocksCommentMark",
@@ -181,3 +181,33 @@ describe("fragmentPlainText", () => {
     expect(fragmentPlainText(emptied)).toBe("a\n\nb");
   });
 });
+
+describe("documentTextSnapshot", () => {
+  it("reads the flattened text and each formatted run's mark names", () => {
+    const fragment = buildFragment({
+      tag: "paragraph",
+      segments: ["alpha ", "beta", " gamma"],
+    });
+    const [, beta] = fragmentTextNodes(fragment);
+    beta?.format(0, "beta".length, { bold: {}, italic: {} });
+
+    expect(documentTextSnapshot(fragment)).toEqual({
+      text: "alpha beta gamma",
+      marks: [
+        { text: "alpha ", types: [] },
+        { text: "beta", types: ["bold", "italic"] },
+        { text: " gamma", types: [] },
+      ],
+    });
+  });
+});
+
+function fragmentTextNodes(fragment: XmlFragment): XmlText[] {
+  const paragraph = fragment.get(0);
+  if (!(paragraph instanceof XmlElement)) {
+    return [];
+  }
+  return paragraph
+    .toArray()
+    .filter((node): node is XmlText => node instanceof XmlText);
+}

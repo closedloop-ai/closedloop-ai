@@ -1,10 +1,3 @@
-/**
- * PRD-736 (ISS-10500) — the production wiring: an ACCEPTED transition through
- * `useGuidedOnboardingTransition` reaches the surface-analytics port with the
- * funnel events, not just the derivation helper in isolation. A rejected
- * transition emits nothing.
- */
-
 import {
   OnboardingAnalyticsEvent,
   OnboardingAnalyticsProperty,
@@ -95,7 +88,6 @@ describe("guided onboarding transition analytics wiring", () => {
       ) ?? [];
     expect(completedProps).toMatchObject({
       [OnboardingAnalyticsProperty.Step]: OnboardingPhase.DashboardTour,
-      // The provider stamps the surface after caller properties.
       surface: Surface.Web,
     });
     expect(completedProps?.[OnboardingAnalyticsProperty.FlowId]).toEqual(
@@ -178,9 +170,6 @@ describe("guided onboarding transition analytics wiring", () => {
     });
   });
 
-  // ISS-11090 review: the host shows a run parked on CreateOrganization the
-  // choose step, whose CTAs are tagged choose_organization, so the transition
-  // off it must report and persist that step too, not the one never rendered.
   it("reports a run parked on create as the choose step it shows", async () => {
     mockApiClient.post.mockResolvedValue(null);
     const orgSnapshot = tourSnapshot();
@@ -236,7 +225,6 @@ describe("guided onboarding transition analytics wiring", () => {
 
     act(() => {
       result.current.mutate({
-        // The tour phase has no `start` edge, so the machine refuses this.
         event: { type: OnboardingEvent.Start },
         snapshot: tourSnapshot(),
       });
@@ -247,8 +235,6 @@ describe("guided onboarding transition analytics wiring", () => {
     expect(mockApiClient.post).not.toHaveBeenCalled();
   });
 
-  // ISS-12423: a command carrying a transition the caller's local run already
-  // captured still reaches the server, and is not captured a second time.
   it("posts an already-captured transition without capturing it again", async () => {
     mockApiClient.post.mockResolvedValue(null);
     const { result } = renderHook(

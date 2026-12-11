@@ -1,9 +1,3 @@
-/**
- * @file transcript-lane-recovery-store.test.ts
- * @description ISS-9884 (PLN-1986 §4/§5): the transcript store's lane-recovery
- * slice against a real libSQL database — the give-up stamp on its own
- * `sync_state` row, and the scope of the paused-row revival.
- */
 import assert from "node:assert/strict";
 import { TranscriptSkipReason } from "@repo/api/src/types/transcript-skip-reason-constants";
 import { test } from "vitest";
@@ -158,8 +152,6 @@ test("ISS-9884: the revival returns ONLY environment_unavailable dead rows to th
 
 test("ISS-9884: the revival is scoped to the compute target whose cloud acknowledged the pause — never another target's row, never an unattributed one", async () => {
   await withStore(async (store) => {
-    // Both writers of a paused row: the drain's dead-letter arm, and the
-    // executor's terminal-skip settle.
     await store.observe(observeInput({ externalSessionId: "sess-ct1" }));
     await store.recordFailure({
       externalSessionId: "sess-ct1",
@@ -237,15 +229,11 @@ test("ISS-9884: the revival leaves a re-queued row and an in-flight upload alone
         terminalSkipComputeTargetId: CT_1,
         now: T0,
       });
-      // The file grew, and observe re-queues the dead row.
       await store.observe(
         observeInput({ externalSessionId, size: 900, mtimeMs: 2000, now: T1 })
       );
     }
     await store.markUploading("sess-uploading", "main", T1, CT_1);
-    // A re-queue ends the pause it recorded, so the pause's columns are put back
-    // by hand: a persisted row is a trust boundary, and what this pins is that
-    // the revival reads the STATUS, not the reason and target alone.
     await prisma.write((client) =>
       client.transcriptSyncState.updateMany({
         where: { externalSessionId: { in: ids } },
@@ -327,7 +315,6 @@ test("ISS-9884: a file change re-queues a paused row with its pause cleared, so 
 test("ISS-9884: a compute-target rewrite alone re-queues a revived pause still owed to its own target", async () => {
   await withStore(async (store) => {
     await store.observe(observeInput({ externalSessionId: "sess-owed" }));
-    // Part of it reached ct-1 before the outage, so ct-1's cursor is on the row.
     await store.recordUploaded({
       externalSessionId: "sess-owed",
       fileKey: "main",
@@ -351,7 +338,6 @@ test("ISS-9884: a compute-target rewrite alone re-queues a revived pause still o
       1
     );
 
-    // The same file, observed under ct-2: only the cursor's target differs.
     await store.observe(
       observeInput({
         externalSessionId: "sess-owed",
@@ -391,8 +377,6 @@ test("ISS-9884: a retryable failure and a partial window leave a revived pause o
       2
     );
 
-    // Neither settle ends what the row is owed: one retries, one has more to
-    // send. The failure passes a null target, as every non-dead failure does.
     await store.recordFailure({
       externalSessionId: "sess-retrying",
       fileKey: "main",
@@ -432,7 +416,6 @@ test("ISS-9884: a retryable failure and a partial window leave a revived pause o
   });
 });
 
-/** What a revival would reset, read straight off the rows. */
 function revivalColumns(prisma: DesktopPrisma, externalSessionIds: string[]) {
   return prisma.client.transcriptSyncState.findMany({
     where: { externalSessionId: { in: externalSessionIds } },

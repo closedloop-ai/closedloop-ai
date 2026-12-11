@@ -1,18 +1,3 @@
-/**
- * Behaviour of `resolveArtifactStatusMark` (PRD-714 / ISS-9301).
- *
- * These assert which ROW the resolver selects, never what a row contains.
- * Which glyph or tone a status draws is data; a test restating it would be the
- * table written a second time, and would pass for as long as the two copies
- * happened to agree rather than for as long as the code was right.
- *
- * The seven raw-keyed tables this registry will replace are NOT diffed here.
- * Nothing consumes the registry yet, so a divergence changes no pixel; the
- * reconciliation belongs to ISS-9304, at the point it re-points the consumers
- * and a mismatch becomes a real regression. The six Document/Issue tone
- * divergences already found are recorded on that ticket.
- */
-
 import {
   ARTIFACT_STATUS_DETAIL,
   ARTIFACT_STATUS_ROOT,
@@ -33,9 +18,6 @@ import type { ArtifactStatusFacet } from "../artifact-status-view-contract";
 
 describe("resolveArtifactStatusMark", () => {
   it("selects the detail's row over the override claiming the same root", () => {
-    // Document CHANGES_REQUESTED folds to the `in_review` root the Document
-    // override also claims. Consulting the override first would drop the
-    // distinction the raw value carried, which is why detail precedes it.
     expect(
       resolveArtifactStatusMark(
         facetOf(ArtifactStatusVocabulary.Document, {
@@ -65,8 +47,6 @@ describe("resolveArtifactStatusMark", () => {
   });
 
   it("selects the plain root for a vocabulary the override does not cover", () => {
-    // The counterfactual for the case above: the override exists precisely
-    // because Document and Issue share this root and not its mark.
     expect(
       resolveArtifactStatusMark(
         facetOf(ArtifactStatusVocabulary.Issue, {
@@ -77,10 +57,6 @@ describe("resolveArtifactStatusMark", () => {
   });
 
   it("refuses a detail belonging to another vocabulary", () => {
-    // A facet is assembled by its caller from a fold plus a vocabulary, as two
-    // separate fields, so the wrong fold paired with the right vocabulary is a
-    // caller bug the types permit. Borrowing here would state a Document
-    // outcome for a session nothing measured, so it falls back to the root.
     expect(
       resolveArtifactStatusMark(
         facetOf(ArtifactStatusVocabulary.Session, {
@@ -102,8 +78,6 @@ describe("resolveArtifactStatusMark", () => {
   });
 
   it("does not return a prototype member for a detail named like one", () => {
-    // `raw` is a freeform column and the normalized value rode beside one, so a
-    // bare index would hand back a FUNCTION where the caller expects a mark.
     expect(
       resolveArtifactStatusMark(
         facetOf(ArtifactStatusVocabulary.Issue, {
@@ -115,8 +89,6 @@ describe("resolveArtifactStatusMark", () => {
   });
 
   it("keeps two values of one root apart when only one carries a detail", () => {
-    // Through the real fold. Archived and Completed both fold to `done`, so the
-    // detail row is the only thing between "archived" and "finished".
     const archived = resolveArtifactStatusMark(
       facetOf(
         ArtifactStatusVocabulary.Project,

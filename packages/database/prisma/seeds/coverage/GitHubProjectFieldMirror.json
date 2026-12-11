@@ -1,0 +1,4 @@
+{
+  "status": "skipped",
+  "reason": "Provider field identity is created from authorized Project inventory, never fabricated in static seeds."
+}

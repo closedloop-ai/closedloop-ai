@@ -1,12 +1,3 @@
-/**
- * @file ISS-11283 branch coverage for persistCodexOtelBatch paths the existing
- * suites never reach directly: an empty batch handed straight to the writer
- * (the sqlite.ts wrapper always filters that case out before calling in), the
- * resolveToolName attribute-fallback chain (every existing fixture span sets a
- * truthy `toolName`), and a whitespace-only free-form field collapsing under
- * trim. Uses the same electron-free `openTestPrisma` harness as
- * codex-otel-writer-prisma.test.ts.
- */
 import { describe, expect, it } from "vitest";
 import {
   CODEX_OTEL_MAX_STATUS_MESSAGE_LENGTH,
@@ -76,10 +67,6 @@ describe("persistCodexOtelBatch: empty batch called directly (not through the sq
         []
       );
       expect(spans.rows.length).toBe(0);
-      // The early return happens BEFORE `options.prisma.write(...)` — a
-      // mutant that skips or empties the early return would still reach
-      // `prisma.write` (with a no-op `$transaction([])`), which this would
-      // catch even though the row assertions above cannot distinguish it.
       expect(queue.runs).toBe(0);
     } finally {
       await close();
@@ -186,16 +173,6 @@ describe("persistCodexOtelBatch: resolveToolName fallback chain", () => {
 });
 
 describe("persistCodexOtelBatch: whitespace-only free-form text collapses under trim", () => {
-  // The Zod contract's spanNameSchema chains `.trim().min(1)`, so a
-  // whitespace-only `name` is rejected at parseCodexOtelBatch and never
-  // reaches the writer. statusMessage has no `.min()`, so Zod's `.trim()`
-  // transform lets a whitespace-only value survive parsing as `""` — but
-  // sanitizeOptionalCodexOtelText's own `if (!value)` guard then short-circuits
-  // on that empty string before ever calling sanitizePersistedCodexOtelText.
-  // The only way to reach sanitizePersistedCodexOtelText's own post-trim
-  // empty check (the branch this test targets) is a still-whitespace, still-
-  // truthy string, which requires calling the writer directly with a
-  // hand-built batch that bypasses parseCodexOtelBatch's trim transform.
   it("collapses a whitespace-only statusMessage to the null fallback after re-trimming", async () => {
     const { db: store, prisma, close } = await openTestPrisma();
     try {
@@ -225,10 +202,6 @@ describe("persistCodexOtelBatch: whitespace-only free-form text collapses under 
     }
   });
 
-  // Zod's `statusMessageSchema` already caps at CODEX_OTEL_MAX_STATUS_MESSAGE_LENGTH,
-  // so no in-process caller can hand the writer a longer value — this is a
-  // belt-and-braces backstop exercised the same way as the test above, by
-  // calling the writer directly and bypassing parseCodexOtelBatch.
   it("truncates a statusMessage longer than the max at write time (defense in depth behind the Zod cap)", async () => {
     const { db: store, prisma, close } = await openTestPrisma();
     try {

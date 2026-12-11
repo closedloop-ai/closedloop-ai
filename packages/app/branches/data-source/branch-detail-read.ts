@@ -14,12 +14,6 @@ type BranchDetailHttpClient = {
   get<T>(path: string, options?: RequestInit): Promise<T>;
 };
 
-/**
- * ISS-12278: read a Branch detail with selected-PR checks delivered lazily.
- * A server older than the `checks` parameter rejects it with 400 under its
- * strict query schema, so that answer is retried once without it and the
- * detail then carries its checks inline, which the panel renders as before.
- */
 export async function readBranchDetailWithLazyChecks(
   api: BranchDetailHttpClient,
   id: string,
@@ -57,7 +51,6 @@ function branchDetailPath(
   return query ? `/branches/${id}?${query}` : `/branches/${id}`;
 }
 
-/** Older servers have no selected projection route; retain their detail contract. */
 export async function readBranchSelectedPullRequestDetail(
   api: BranchDetailHttpClient,
   id: string,

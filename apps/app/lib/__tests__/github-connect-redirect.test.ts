@@ -21,12 +21,6 @@ import {
 
 const APP_ORIGIN = "https://app.closedloop.ai";
 
-/**
- * A representative desktop authorize URL: PKCE challenge, opaque state, the
- * loopback redirect_uri, and the base64url gateway key. The whole query string
- * has to survive the deep-link hop or the desktop's loopback listener hangs
- * until it times out.
- */
 const DESKTOP_AUTHORIZE_SEARCH =
   "?code_challenge=abc123&code_challenge_method=S256&state=xyz789" +
   "&redirect_uri=http%3A%2F%2F127.0.0.1%3A51789%2Fcallback" +
@@ -79,8 +73,6 @@ describe("buildGitHubConnectRedirectUrl", () => {
     expect(buildGitHubConnectRedirectUrl(requestUrl).origin).toBe(preview);
   });
 
-  // ISS-5112: the desktop's provider answer has to survive the hop, or picking
-  // Google in the desktop lands on GitHub's consent screen.
   it("carries a recognized provider through to the deep link", () => {
     const requestUrl = new URL(
       `${APP_ORIGIN}/settings/integrations/desktop/authorize?state=xyz&provider=google`
@@ -93,9 +85,6 @@ describe("buildGitHubConnectRedirectUrl", () => {
     ).toBe(DesktopSignInProvider.Google);
   });
 
-  // Omission is preserved rather than serialized as an empty/null value: an
-  // older desktop build sends no provider, and the deep link it produces must
-  // stay byte-identical to the one this route has always issued.
   it("omits the provider param entirely when the request names none", () => {
     const requestUrl = new URL(
       `${APP_ORIGIN}/settings/integrations/desktop/authorize${DESKTOP_AUTHORIZE_SEARCH}`
@@ -120,8 +109,6 @@ describe("buildGitHubConnectRedirectUrl", () => {
     ).toBe(false);
   });
 
-  // ISS-5954 M2: dropping `email` at this hop would strand every email pick on
-  // the GitHub default — the wrong-door defect this issue exists to close.
   it("carries the email method through to the deep link", () => {
     const requestUrl = new URL(
       `${APP_ORIGIN}/settings/integrations/desktop/authorize?state=xyz&provider=email`
@@ -134,9 +121,6 @@ describe("buildGitHubConnectRedirectUrl", () => {
     ).toBe(DesktopSignInMethod.Email);
   });
 
-  // ISS-5954 M5: the prefill rides the email branch only, still encoded, and
-  // only when it decodes to a plausible address — a social pick or a mangled
-  // value must not carry an email across the hop.
   it("carries a valid email hint on the email branch and drops it elsewhere", () => {
     const hint = encodeDesktopEmailHint("kerensa+desktop@closedloop.ai");
     const emailUrl = new URL(
@@ -167,8 +151,6 @@ describe("buildGitHubConnectRedirectUrl", () => {
     ).toBe(false);
   });
 
-  // ISS-5954 — the framing rides the email branch only, like the hint, and an
-  // unrecognized value dies at this hop.
   it("carries a recognized framing on the email branch and drops it elsewhere", () => {
     const emailUrl = new URL(
       `${APP_ORIGIN}/settings/integrations/desktop/authorize?provider=email&framing=sign-in`
@@ -266,9 +248,6 @@ describe("resolveDesktopSignInMethodFromSearchParams", () => {
     ).toBe(DesktopSignInMethod.Email);
   });
 
-  // Absent and unrecognized both mean "the flow this route has always started":
-  // a version-skewed desktop build sends nothing, and an unknown value must not
-  // strand the user on a flow this deploy cannot run.
   it("falls back to GitHub for an absent or unknown value", () => {
     expect(resolveDesktopSignInMethodFromSearchParams({})).toBe(
       DesktopSignInMethod.GitHub
@@ -281,8 +260,6 @@ describe("resolveDesktopSignInMethodFromSearchParams", () => {
     );
   });
 
-  // Matches the redirect_url resolver: an appended second copy must not be able
-  // to displace the value the desktop actually sent.
   it("takes the first value of a repeated key", () => {
     expect(
       resolveDesktopSignInMethodFromSearchParams({
@@ -302,9 +279,6 @@ describe("resolveDesktopSignInProviderFromSearchParams", () => {
     ).toBe(DesktopSignInProvider.GitHub);
   });
 
-  // Absent and unrecognized both mean "the flow this route has always started":
-  // a version-skewed desktop build sends nothing, and an unknown value must not
-  // strand the user on a strategy Clerk has no connection for.
   it("falls back to GitHub for an absent or unknown value", () => {
     expect(resolveDesktopSignInProviderFromSearchParams({})).toBe(
       DesktopSignInProvider.GitHub
@@ -317,8 +291,6 @@ describe("resolveDesktopSignInProviderFromSearchParams", () => {
     );
   });
 
-  // Matches the redirect_url resolver: an appended second copy must not be able
-  // to displace the value the desktop actually sent.
   it("takes the first value of a repeated key", () => {
     expect(
       resolveDesktopSignInProviderFromSearchParams({
@@ -362,10 +334,6 @@ describe("resolveGitHubConnectRedirectTarget — open-redirect boundary", () => 
     ).toBeNull();
   });
 
-  // The bypass a prefix check cannot see. The WHATWG URL parser treats `\` as a
-  // path separator for special schemes, so these look same-origin as strings
-  // but resolve off-origin as URLs. Percent-encoded (`%5C`) they survive Next's
-  // searchParams decoding and arrive here as literal backslashes.
   it.each([
     String.raw`/\evil.test/steal`,
     String.raw`/\\evil.test`,
@@ -406,9 +374,6 @@ describe("resolveGitHubConnectRedirectFromSearchParams", () => {
     );
   });
 
-  // A repeated `?redirect_url=` arrives as an array. Taking the FIRST value
-  // means an attacker who can append a second one cannot displace the real
-  // target — and whichever value wins is still origin-checked.
   it("takes the first value of a repeated key", () => {
     expect(
       resolveGitHubConnectRedirectFromSearchParams(

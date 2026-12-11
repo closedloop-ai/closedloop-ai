@@ -5,6 +5,14 @@ import { expect, type Page, test } from "@playwright/test";
 import { BranchActivityEvidenceCompleteness } from "@repo/api/src/types/branch-activity.ts";
 import { BRANCHES_COHORT_TRANSPARENCY_FLAG_KEY } from "@repo/api/src/types/branches-cohort-transparency-flag.ts";
 import { MonitoredSessionActivityEventKind } from "@repo/api/src/types/session-monitored-activity.ts";
+import { BRANCHES_LIST_LOADING_LABEL } from "@repo/app/branches/lib/branches-list-loading-labels.ts";
+import { LIST_TOOLBAR_FILTER_LABEL } from "@repo/app/shared/components/list-toolbar-copy.ts";
+import { LIST_SUMMARY_LOADING_DETAIL } from "@repo/app/shared/lib/list-summary-loading-detail.ts";
+import {
+  closeFilterPanel,
+  openFilterFieldMenu,
+} from "../../../../e2e/helpers/table-toolbar-popover.ts";
+import { headlineCard } from "./helpers/branches-cloud-fixture";
 import {
   armBranchesPageDataGate,
   type HeldBranchesPageData,
@@ -22,6 +30,7 @@ import {
   recordDbChangedPushes,
   waitForLiveBridgeQuiescence,
 } from "./helpers/live-bridge-quiescence";
+import { seedSignedOutDesktopWindow } from "./helpers/remembered-desktop-window";
 import {
   seedNoPullRequestBranch,
   waitForBranchesSchema,
@@ -70,12 +79,7 @@ test("range transitions with held IPC never present previous Branches cohorts", 
     try {
       await installControllablePageClock(launched.page);
       await recordDbChangedPushes(launched.page);
-      await launched.page.evaluate(
-        ({ key, value }) => {
-          globalThis.localStorage.setItem(key, JSON.stringify(value));
-        },
-        { key: DESKTOP_DATE_RANGE_STORAGE_KEY, value: "90d" }
-      );
+      await seedSignedOutDesktopWindow(launched.page, "90d");
       await gotoNav(launched.page, "branches");
       await expect(branchLink(launched.page, "iss-7197-old-90d")).toBeVisible({
         timeout: 30_000,
@@ -83,25 +87,19 @@ test("range transitions with held IPC never present previous Branches cohorts", 
       await expect(
         launched.page.getByText("1–4 of 4", { exact: true })
       ).toBeVisible();
-      await expect(
-        metricCardValue(launched.page, "Active branches")
-      ).toHaveText("—");
+      await expect(headlineValue(launched.page)).toHaveText("4");
       await expect(
         launched.page.getByText("4 Branches in Last 90 days")
       ).toHaveCount(0);
       await expect(launched.page.getByText(NET_NEW_BANNER_COPY)).toHaveCount(0);
 
-      // Every read counted below is compared against another read, so the
-      // collector's startup invalidations have to be spent BEFORE the first of
-      // them: a `desktop:db:changed` flush arriving mid-spec would invalidate
-      // the very range cache the reuse assertion is pinning.
       await waitForLiveBridgeQuiescence(launched.page);
 
       await armBranchesPageDataGate(launched.app);
       await launched.page.locator('[aria-label="Last 7 days"]:visible').click();
       await waitForHeldRequests(launched.app, isSevenDayRequest);
       await expect(
-        launched.page.getByText("Loading branches…", { exact: true })
+        launched.page.getByText(BRANCHES_LIST_LOADING_LABEL, { exact: true })
       ).toBeVisible();
       await expect(branchLink(launched.page, "iss-7197-old-90d")).toHaveCount(
         0
@@ -118,19 +116,19 @@ test("range transitions with held IPC never present previous Branches cohorts", 
       await expect(branchLink(launched.page, "iss-7197-recent-7d")).toHaveCount(
         0
       );
-      await expect(
-        metricCardValue(launched.page, "Active branches")
-      ).toHaveText("—");
+      await expectHeadlineCardLoading(launched.page);
       await expect(
         launched.page.getByRole("button", { name: NAME_COLUMN_BUTTON })
-      ).toHaveCount(0);
+      ).toBeVisible();
       await expect(launched.page.getByText(NET_NEW_BANNER_COPY)).toHaveCount(0);
       await expect(launched.page.getByText(COHORT_CLAIM_PATTERN)).toHaveCount(
         0
       );
-      await expect(
-        launched.page.getByText("1–4 of 4", { exact: true })
-      ).toHaveCount(0);
+      const previousReadout = launched.page.getByText("1–4 of 4", {
+        exact: true,
+      });
+      await expect(previousReadout).toHaveCount(1);
+      await expect(previousReadout).toBeHidden();
       await launched.page.screenshot({
         fullPage: true,
         path: test.info().outputPath("branches-7d-pending.png"),
@@ -157,9 +155,7 @@ test("range transitions with held IPC never present previous Branches cohorts", 
       ).toBeVisible();
       await expect(rowsPerPage).toBeEnabled();
       await expect(rowsPerPage).toContainText("25 / page");
-      await expect(
-        metricCardValue(launched.page, "Active branches")
-      ).toHaveText("—");
+      await expect(headlineValue(launched.page)).toHaveText("2");
       await expect(
         launched.page.getByText("2 Branches in Last 7 days")
       ).toHaveCount(0);
@@ -174,7 +170,7 @@ test("range transitions with held IPC never present previous Branches cohorts", 
         .click();
       await waitForHeldRequests(launched.app, isThirtyDayRequest);
       await expect(
-        launched.page.getByText("Loading branches…", { exact: true })
+        launched.page.getByText(BRANCHES_LIST_LOADING_LABEL, { exact: true })
       ).toBeVisible();
       await expect(branchLink(launched.page, "iss-7197-recent-7d")).toHaveCount(
         0
@@ -182,9 +178,7 @@ test("range transitions with held IPC never present previous Branches cohorts", 
       await expect(
         branchLink(launched.page, "iss-7197-unavailable")
       ).toHaveCount(0);
-      await expect(
-        metricCardValue(launched.page, "Active branches")
-      ).toHaveText("—");
+      await expectHeadlineCardLoading(launched.page);
       const thirtyDay = await releaseHeldRequests(
         launched.app,
         isThirtyDayRequest
@@ -205,9 +199,7 @@ test("range transitions with held IPC never present previous Branches cohorts", 
       await expect(
         launched.page.getByText("1–3 of 3", { exact: true })
       ).toBeVisible();
-      await expect(
-        metricCardValue(launched.page, "Active branches")
-      ).toHaveText("—");
+      await expect(headlineValue(launched.page)).toHaveText("3");
       await expect(
         launched.page.getByText("3 Branches in Last 30 days")
       ).toHaveCount(0);
@@ -216,8 +208,11 @@ test("range transitions with held IPC never present previous Branches cohorts", 
         launched.page.getByRole("button", { name: NAME_COLUMN_BUTTON })
       ).toBeVisible();
 
-      await launched.page.getByRole("button", { name: "Filter" }).click();
-      await launched.page.getByRole("menuitem", { name: "Name" }).click();
+      const fields = await openFilterFieldMenu(
+        launched.page,
+        LIST_TOOLBAR_FILTER_LABEL
+      );
+      await fields.getByRole("menuitem", { name: "Name" }).click();
       await expect(
         launched.page.getByRole("menuitem", { name: RECENT_FACET_PATTERN })
       ).toBeVisible();
@@ -227,16 +222,8 @@ test("range transitions with held IPC never present previous Branches cohorts", 
       await expect(
         launched.page.getByRole("menuitem", { name: OLD_FACET_PATTERN })
       ).toHaveCount(0);
-      await launched.page.keyboard.press("Escape");
-      await launched.page.keyboard.press("Escape");
+      await closeFilterPanel(launched.page, LIST_TOOLBAR_FILTER_LABEL);
 
-      // ISS-9225: the desktop view hands `BranchesListSurfaceV2` ONE toolbar
-      // prop set and the surface composes `BranchesListToolbarV2` from it.
-      // Mounting the package surface with callback spies cannot tell that apart
-      // from a host that built the props and never reached the toolbar with
-      // them (davetho), so this drives the shipped renderer: hide a column
-      // from the Options menu and the desktop table has to lose the header,
-      // then "Reset view" has to bring it back.
       const repositoryHeader = branchColumnHeader(
         launched.page,
         REPOSITORY_COLUMN_ID
@@ -245,11 +232,6 @@ test("range transitions with held IPC never present previous Branches cohorts", 
       await optionsMenuTrigger(launched.page).click();
       await launched.page.getByRole("menuitem", REPOSITORY_COLUMN_ROW).click();
 
-      // Close the menu BEFORE reading the table. Radix's dropdown is modal and
-      // `aria-hidden`s the view behind it, so a columnheader query taken while
-      // it is open resolves to nothing whether or not the toggle ever reached
-      // the table — the assertion below would pass against a toolbar wired to
-      // nothing.
       await launched.page.keyboard.press("Escape");
       await expect(repositoryHeader).toHaveCount(0);
 
@@ -269,7 +251,7 @@ test("range transitions with held IPC never present previous Branches cohorts", 
       await launched.page.locator('[aria-label="Last 7 days"]:visible').click();
       await settleClientRender(launched.page);
       await expect(
-        launched.page.getByText("Loading branches…", { exact: true })
+        launched.page.getByText(BRANCHES_LIST_LOADING_LABEL, { exact: true })
       ).toHaveCount(0);
       await expect(
         branchLink(launched.page, "iss-7197-recent-7d")
@@ -286,9 +268,7 @@ test("range transitions with held IPC never present previous Branches cohorts", 
       await expect(
         launched.page.getByText("1–2 of 2", { exact: true })
       ).toBeVisible();
-      await expect(
-        metricCardValue(launched.page, "Active branches")
-      ).toHaveText("—");
+      await expect(headlineValue(launched.page)).toHaveText("2");
       await expect(
         launched.page.getByText("2 Branches in Last 7 days")
       ).toHaveCount(0);
@@ -514,12 +494,8 @@ function activityAtDaysAgo(days: number): string {
   return new Date(Date.now() - days * DAY_MS).toISOString();
 }
 
-function metricCardValue(page: Page, label: string) {
-  return page
-    .locator(CARD_SELECTOR)
-    .filter({ hasText: label })
-    .first()
-    .locator(CARD_VALUE_SELECTOR);
+function headlineValue(page: Page) {
+  return headlineCard(page).first().locator(CARD_VALUE_SELECTOR);
 }
 
 function branchLink(page: Page, name: string) {
@@ -532,58 +508,36 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const SERVER_PAGE_CLOCK_RETRY_BOUNDARY_MS = 5000;
 const CLIENT_CLOCK_SKEW_MS = 1000;
 const CONTROLLED_PAGE_CLOCK_KEY = "__clBranchesE2eAdvanceNow";
-const CARD_SELECTOR = '[data-slot="card"]';
 const CARD_VALUE_SELECTOR = '[data-slot="card-title"]';
 const RETRY_BUTTON_NAME_PATTERN = /retry/i;
-/** The grid's sortable lead (branch name) column header. */
 const NAME_COLUMN_BUTTON = "Name";
 const COHORT_CLAIM_PATTERN =
   /Updating Branches for|Couldn't update Branches for/i;
 const NET_NEW_BANNER_COPY =
   "These branches are tracked locally with no linked pull request yet — the metrics shown are net-new.";
-const DESKTOP_DATE_RANGE_STORAGE_KEY = "shared:date-range:desktop";
 const RECENT_FACET_PATTERN = /iss-7197-recent-7d/;
 const MID_FACET_PATTERN = /iss-7197-mid-30d/;
 const OLD_FACET_PATTERN = /iss-7197-old-90d/;
 
-/**
- * The VISIBLE Options trigger. `GridTableToolbar` mounts its wide and folded
- * clusters as sibling slots and hides one with CSS, so the role query matches
- * twice. `exact` because Playwright name matching is a substring and "Options"
- * is a prefix a later "More options" control would satisfy.
- */
 function optionsMenuTrigger(page: Page) {
   return page
     .getByRole("button", { exact: true, name: "Options" })
     .filter({ visible: true });
 }
 
-/**
- * A header cell addressed by COLUMN ID rather than accessible name (ISS-6065).
- *
- * The v2 grid renders a resize handle and a column-options button INSIDE the
- * header cell. Before ISS-11837 those controls' names were folded into the
- * cell's accessible name, so a name lookup for "Repository" matched nothing and
- * the absence assertion would have passed whether or not the toggle ever
- * reached the table. The cell is now named by its label, but the column id is
- * still the address that cannot drift with the header's naming.
- *
- * `:visible` scopes it to the Branches table. The shell keeps visited views
- * mounted-but-hidden, and Dashboard — the canonical landing, so always the first
- * one mounted — renders a Recent Sessions grid carrying its own
- * `[data-column-id="repo"]` header. Without this the presence assertions are a
- * strict-mode violation and the ABSENCE assertion below could be satisfied by
- * the hidden Dashboard copy, which is the failure mode this helper's whole
- * docstring is about. A hidden view can never satisfy `:visible`, so the
- * absence assertion keeps its teeth.
- */
 function branchColumnHeader(page: Page, columnId: string) {
   return page.locator(
     `[role="columnheader"][data-column-id="${columnId}"]:visible`
   );
 }
 
-/** `APPROVED_BRANCH_TOGGLEABLE_COLUMNS`' id for the "Repository" column. */
 const REPOSITORY_COLUMN_ID = "repo";
 const REPOSITORY_COLUMN_ROW = { exact: true, name: "Repository" } as const;
 const RESET_VIEW_ROW = { exact: true, name: "Reset view" } as const;
+
+async function expectHeadlineCardLoading(page: Page): Promise<void> {
+  await expect(headlineValue(page)).toHaveText("");
+  await expect(headlineCard(page).first()).toContainText(
+    LIST_SUMMARY_LOADING_DETAIL
+  );
+}

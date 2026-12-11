@@ -1,13 +1,9 @@
-// Hand-maintained declarations for generate-migrations-manifest-lib.mjs
-// (ISS-5303) so the desktop node:test suite consumes it typed — there is no
-// `allowJs` anywhere in the desktop tsconfig chain.
 export type MigrationManifestEntry = {
   name: string;
   checksum: string;
   sql: string;
 };
 
-/** Sink for the generator's progress and diagnostic lines. */
 export type ManifestWriteLine = (line: string) => void;
 
 export declare function legacyManifestPath(appDir: string): string;

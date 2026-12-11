@@ -12,59 +12,6 @@ import {
   ZOD_STRING_CALLEE,
 } from "./date-revival-scalar-aliases";
 
-/**
- * Response-contract discovery for the date-revival guard (ISS-5771).
- *
- * Answers one question from source: WHICH property keys does a type an
- * `apps/api` route serializes resolve to a `Date`? `date-revival-keys-covered.test.ts`
- * asserts that answer against `DATE_REVIVAL_KEYS` in both directions, and the
- * fixture suite there drives these functions with synthetic sources.
- *
- * ## How a "response contract" is identified
- *
- * NOT "every property signature under the contract directories" — that was the
- * bug in the first cut of this guard. Those directories also hold parsed-query
- * models, helper inputs and dead detail types that never cross the wire, and
- * collecting them put `date`, `from`, `to`, `sessionStartedAt` and the Branch
- * View sync timestamps on the revive side even though the shapes actually
- * SERVED under those names declare them `string`. See `date-revival-keys.ts`
- * for the full accounting.
- *
- * Discovery is instead seeded from the payload each route declares it
- * serializes — the first type argument of its route-auth wrapper, which is the
- * server's own explicit statement of the response body — and then walks every
- * type reachable from those payloads through the shared contract packages.
- *
- * ## Both ways a contract spells a `Date`
- *
- * A property signature (`createdAt: Date`) is only one of them. A payload may
- * equally be `z.infer<typeof Schema>` over a `z.coerce.date()` field, which has
- * no property signature anywhere. The walk therefore follows a `z.infer` alias
- * through its `typeof Schema` into the schema value and reads the Zod date
- * forms there, so an inferred `Date` key cannot slip past the guard and ship as
- * a string.
- *
- * ## A scalar named somewhere else
- *
- * Neither spelling has to be inline. `createdAt: IsoTimestamp` and `createdAt:
- * TimestampSchema` both defer to a declaration elsewhere, and following the
- * reference structurally loses the owning key on the way. The walk therefore
- * carries the property name across that hop — see
- * `date-revival-scalar-aliases.ts` — so an aliased contract is classified as
- * the scalar it really is rather than omitted from both sides at once.
- *
- * Everything here is a pure function over parsed sources, which is what lets
- * the fixture suite prove each supported form against key names minted for the
- * test rather than against the repo's own data.
- *
- * Source is read through the TypeScript AST rather than raw text, per the
- * `no-raw-text-source-scan` gate.
- */
-
-/**
- * Walk up to the workspace root rather than counting `..` segments, so moving
- * this file cannot silently reduce the scan to nothing.
- */
 function findRepoRoot(): string {
   let dir = dirname(fileURLToPath(import.meta.url));
   for (let depth = 0; depth < 10; depth += 1) {
@@ -78,39 +25,20 @@ function findRepoRoot(): string {
 
 const REPO_ROOT = findRepoRoot();
 
-/** Where route handlers declare the payload they serialize. */
 export const ROUTE_ROOT = "apps/api/app";
 
-/**
- * Where the types those payloads are built from live. Reachability from a route
- * payload — not residence in one of these directories — is what makes a
- * declaration a response contract.
- *
- * `packages/api/src/utils` is here because a contract declared beside the pure
- * reduction that produces it is still a contract: `AgentComponentPageDataResult`
- * lives there and carries `AgentComponent[]`. While this root was unindexed that
- * payload resolved to NO keys, so the derivation emitted an empty shadow row for
- * `/agent-components/page-data` and the client revived its `string` `lastSeenAt`
- * into a `Date` — the ISS-5771 defect, on a route whose own sibling
- * `/agent-components` suppresses that very key.
- */
 const CONTRACT_ROOTS = [
   "packages/api/src/types",
   "packages/api/src/utils",
   "packages/loops-api/src",
 ];
 
-/**
- * The route-auth wrappers whose FIRST type argument is the response payload
- * (`withAnyAuth<TResponse, TRoute>` and siblings). A route that stops using one
- * of these stops declaring its payload here, which the guard's floor assertions
- * catch as a collapsed scan rather than a silently narrowed one.
- */
 const ROUTE_AUTH_WRAPPERS = new Set([
   "withAnyAuth",
   "withApiKeyAuth",
   "withAuth",
   "withDesktopSessionAuth",
+  "withSessionMeshAuth",
 ]);
 
 const SKIPPED_DIRS = new Set(["node_modules", "dist", "generated", ".turbo"]);
@@ -166,10 +94,6 @@ export function loadRepoSources(): ParsedSources {
   };
 }
 
-/**
- * The payload type node each route declares it serializes: the first type
- * argument of a `withAnyAuth<TResponse, …>`-style call.
- */
 export function collectRoutePayloadTypes(
   sources: ts.SourceFile[]
 ): ts.TypeNode[] {
@@ -207,12 +131,6 @@ function addTo<T>(index: Map<string, T[]>, name: string, node: T) {
   index.set(name, [node]);
 }
 
-/**
- * Named type declarations AND named value declarations from the contract
- * packages. Values are indexed because a Zod schema is a `const`, not a type —
- * a `z.infer<typeof Schema>` payload is only readable by following the alias
- * into that const's initializer.
- */
 export function indexContractDeclarations(
   sources: ts.SourceFile[]
 ): ContractIndex {
@@ -240,11 +158,6 @@ export function indexContractDeclarations(
   return { types, values };
 }
 
-/**
- * A callback prop (`onUpdateDueDate: (value: Date) => void`) mentions `Date` in
- * its signature but never carries one over the wire, so it must not widen the
- * revival allowlist.
- */
 function isCallbackType(type: ts.TypeNode): boolean {
   if (ts.isFunctionTypeNode(type)) {
     return true;
@@ -286,7 +199,6 @@ function declaresDateArray(type: ts.TypeNode): boolean {
   return found;
 }
 
-/** Whether an expression builds a Zod schema that infers to `Date`. */
 function isZodDateExpression(expression: ts.Expression): boolean {
   let found = false;
   const walk = (node: ts.Node) => {
@@ -302,12 +214,6 @@ function isZodDateExpression(expression: ts.Expression): boolean {
   return found;
 }
 
-/**
- * The names a TYPE declaration refers to. Covers type references, `interface X
- * extends Y` heritage (not a `TypeReferenceNode`), and the `typeof Schema`
- * inside a `z.infer<…>` alias, which is the bridge from the type world into the
- * schema value that actually carries the Zod date.
- */
 function referencedTypeNames(node: ts.Node, out: string[]): void {
   const walk = (child: ts.Node) => {
     if (ts.isTypeReferenceNode(child)) {
@@ -327,16 +233,6 @@ function referencedTypeNames(node: ts.Node, out: string[]): void {
   walk(node);
 }
 
-/**
- * The names a schema VALUE refers to: a nested schema used as a field
- * (`nested: OtherSchema`), a spread field set (`...sharedFields`), and the base
- * of a `OtherSchema.shape.field` reuse.
- *
- * Deliberately narrower than "every identifier". Following identifiers out of
- * type declarations too was tried and re-admitted the dead `BranchDetail` /
- * `SessionDetail` types this change exists to exclude — a name mentioned in a
- * type guard's body is not a field of the response.
- */
 function referencedValueNames(node: ts.Node, out: string[]): void {
   const walk = (child: ts.Node) => {
     if (ts.isIdentifier(child) && !isNamePosition(child)) {
@@ -347,7 +243,6 @@ function referencedValueNames(node: ts.Node, out: string[]): void {
   walk(node);
 }
 
-/** Whether an identifier is the NAME of its parent rather than a reference. */
 function isNamePosition(node: ts.Identifier): boolean {
   const parent = node.parent;
   if (!parent) {
@@ -370,13 +265,6 @@ export type DiscoveredDateKeys = {
   reachedDeclarationCount: number;
 };
 
-/**
- * Walk out from a set of declared route payloads and collect every property key
- * the reached declarations resolve to a `Date` — and, separately, every key they
- * resolve to a `string`. A key in BOTH sets is declared both ways somewhere in
- * the walked surface, which is exactly the collision the endpoint-scoped guard
- * exists to find (ISS-6208).
- */
 export function walkPayloads(
   payloads: readonly ts.TypeNode[],
   index: ContractIndex
@@ -442,10 +330,6 @@ export function walkPayloads(
   };
 }
 
-/**
- * Walk out from the declared route payloads and collect every property key the
- * reached declarations resolve to a `Date`, in either spelling.
- */
 export function discoverResponseContractDateKeys(
   sources: ParsedSources
 ): DiscoveredDateKeys {
@@ -498,10 +382,6 @@ function collectZodProperty(node: ts.Node, sink: KeySink): void {
   }
 }
 
-/**
- * Run discovery over one synthetic contract module served by one synthetic
- * route, so a fixture proves the discovery rule rather than the repo's data.
- */
 export function discoverFixtureSources(
   contractSource: string
 ): DiscoveredDateKeys {
@@ -542,10 +422,6 @@ function referencesString(type: ts.TypeNode): boolean {
   return found;
 }
 
-/**
- * What one walk collects: the two key sets, the array-of-`Date` report, and the
- * property names still waiting on a name declared elsewhere to resolve.
- */
 type KeySink = {
   keys: Set<string>;
   stringKeys: Set<string>;
@@ -563,13 +439,6 @@ function enqueueAlias(
   }
 }
 
-/**
- * Resolve one deferred property against the contract index and record the
- * scalar it turns out to be under the ORIGINAL property key. An alias that
- * points at a further alias re-queues itself, so a chain resolves; the visited
- * marker is per name AND owner, so a shared alias still classifies every
- * property that uses it while a cycle cannot spin.
- */
 function resolvePendingAttribution(
   sink: KeySink,
   index: ContractIndex,
@@ -632,7 +501,6 @@ function applyScalarKind(
   return false;
 }
 
-/** Whether an expression builds a Zod schema that infers to `string`. */
 function isZodStringExpression(expression: ts.Expression): boolean {
   let found = false;
   const walk = (node: ts.Node) => {

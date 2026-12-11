@@ -44,9 +44,6 @@ vi.mock(
       await import("@/__tests__/support/lib/operation-receipt-route.test-mocks")
     ).failingReceiptWriterMock(await importOriginal())
 );
-vi.mock("@/lib/mention-notifications", () => ({
-  dispatchMentionNotifications: vi.fn(),
-}));
 vi.mock("@/app/search/search-index-service", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("@/app/search/search-index-service")>();
@@ -72,11 +69,6 @@ const harness = createReceiptRouteHarness();
 const ABANDON_ROUTE =
   "/agent-sessions/[id]/trace-comments/[commentId]/sync-abandoned";
 
-/**
- * ISS-12552: retry-sync and sync-abandoned write only the
- * thread's Desktop delivery row, in the comment command's own transaction and
- * with no provider call, so each records a Desktop sync receipt there.
- */
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 comment sync state receipts",
   () => {

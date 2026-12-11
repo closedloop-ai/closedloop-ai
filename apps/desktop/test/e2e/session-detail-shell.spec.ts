@@ -6,6 +6,7 @@ import {
 import { DetailsFieldId } from "@repo/app/shared/components/generic-artifact-surface/preview/details-design/details-design-model.ts";
 import { DETAILS_TAB_FIELD_GROUPS_SELECTOR } from "@repo/app/shared/components/generic-artifact-surface/preview/details-design/details-tab-model.ts";
 import { expectDerivedRowLockWording } from "../../../../e2e/helpers/details-read-only-lock";
+import { MIN_WINDOW_WIDTH } from "../../src/shared/window-defaults.js";
 import { gotoHash, seedDesktopFeatureFlags } from "./helpers/desktop-app";
 import {
   cleanupSeededSessionsDirs,
@@ -15,21 +16,11 @@ import {
 
 const sessionId = "iss-10796-session-shell";
 const sessionName = "ISS-10796 session shell";
-const shellFlagKey = "artifact-detail-shell";
 const COMMENTS_TOGGLE = /^(Show|Hide) comments rail$/;
 const SIDEBAR_TOGGLE = /^(Expand|Collapse) sidebar$/;
 
-/** Every field row's label, Artifact details then Session details. */
 const SESSION_FIELD_LABELS = `${DETAILS_TAB_FIELD_GROUPS_SELECTOR} [role="group"] > :first-child`;
 
-/**
- * ISS-12197's Session Details rows, in the ticket's wording and in the Details
- * tab's two field sections, Artifact details then Session details (ISS-12412). The
- * desktop local read omits the Artifact row's due date and project, and the
- * seeded session has no creator the signed-out org directory can resolve, so
- * those rows are left out here (the empty-row rule) and the page shows a
- * subsequence of this list.
- */
 const ISS_12197_SESSION_DETAILS_ORDER = [
   "Name",
   "Slug",
@@ -58,10 +49,13 @@ const ISS_12197_SESSION_DETAILS_ORDER = [
   "Cache read tokens",
   "Cache write tokens",
   "Estimated cost",
-  LOC_METRIC_DEFINITION[LocMetricDefinitionId.SessionDetailMergedLoc].label,
+  LOC_METRIC_DEFINITION[LocMetricDefinitionId.SessionDetailMergedLoc]
+    .canonicalLabel,
   "Branches",
+  "Turns",
   "Number of subagents",
   "Number of tool calls",
+  "Steers",
   "Number of errors",
 ];
 
@@ -73,7 +67,7 @@ test("Session shared shell preserves the existing canvas through desktop tab nav
       dirs,
       {
         beforeRelaunch: (userDataDir) => {
-          seedDesktopFeatureFlags(userDataDir, { [shellFlagKey]: true });
+          seedDesktopFeatureFlags(userDataDir, {});
         },
         sessions: [
           {
@@ -100,7 +94,6 @@ test("Session shared shell preserves the existing canvas through desktop tab nav
         await expect(
           details.getByText("Session ID", { exact: true })
         ).toBeVisible();
-        // ISS-12300 D3: the comments button is the Session tab's alone.
         await expect(
           page.getByRole("button", { name: COMMENTS_TOGGLE })
         ).toHaveCount(0);
@@ -111,11 +104,6 @@ test("Session shared shell preserves the existing canvas through desktop tab nav
         expect(positions).not.toContain(-1);
         expect(positions).toEqual([...positions].sort((a, b) => a - b));
         expect(new Set(positions).size).toBe(positions.length);
-        // ISS-12269 put Sync on this tab. It is drawn only when the session
-        // carries sync evidence, and the local read always serves
-        // `lastSyncedAt` (FEA-3479, `buildLocalSessionTimingAndUsage`), so the
-        // row is present here. ISS-12251 T-6.5: the local read serves
-        // `createdAt` from the row's `created_at`, so Created at is drawn.
         expect(drawn).toEqual(
           expect.arrayContaining([
             "Name",
@@ -130,18 +118,11 @@ test("Session shared shell preserves the existing canvas through desktop tab nav
           "Created by",
           "Owning project",
           "Lines changed",
-          // ISS-10995 (operator ruling 2026-10-12): Project is editable now, so
-          // single-user mode omits the field as every other editable row does
-          // and draws no row — where the read-only row used to draw with no
-          // value. `e2e/session-detail-shell.spec.ts` is the counterfactual,
-          // pinning it drawn on the cloud read that does serve it.
           "Project",
         ]) {
           expect(drawn).not.toContain(absent);
         }
         await expectDerivedRowLockWording(details, DetailsFieldId.SessionId);
-        // ISS-12167: a Session hides the generic Artifact tab and reads its
-        // Sessions tab singular.
         await expect(
           page
             .getByRole("tablist", { name: "Artifact detail sections" })
@@ -157,13 +138,9 @@ test("Session shared shell preserves the existing canvas through desktop tab nav
           page.getByRole("button", { name: COMMENTS_TOGGLE })
         ).toHaveCount(1);
         await expectSidebarIconMatchesCommentsIcon(page);
-        // ISS-12269 took the Properties card off this surface — the Details tab
-        // states those values now — so retention is proven by the canvas node
-        // surviving, not by a card's open state.
         const canvas = await heading.elementHandle();
         await detailsTab.click();
         await page.getByRole("tab", { name: "Activity", exact: true }).click();
-        // ISS-11004: Local mode has no synced activity, so the empty state.
         await expect(
           page
             .getByRole("tabpanel", { name: "Activity", exact: true })
@@ -177,7 +154,7 @@ test("Session shared shell preserves the existing canvas through desktop tab nav
         await expect(
           page.getByRole("tab", { name: "Artifact", exact: true })
         ).toHaveCount(0);
-        await page.setViewportSize({ width: 480, height: 800 });
+        await page.setViewportSize({ width: MIN_WINDOW_WIDTH, height: 800 });
         await detailsTab.click();
         await expect(detailsTab).toBeFocused();
         await detailsTab.press("ArrowRight");
@@ -191,10 +168,6 @@ test("Session shared shell preserves the existing canvas through desktop tab nav
   }
 });
 
-/**
- * ISS-12300 D4: the Topbar's sidebar button mirrors the comments button, and
- * the two icons render at the same size (PR #8656).
- */
 async function expectSidebarIconMatchesCommentsIcon(page: Page): Promise<void> {
   const [sidebarIcon, commentsIcon] = await Promise.all([
     page

@@ -27,11 +27,10 @@ import { OrgAdminDenialReason } from "@/lib/auth/org-admin-denial";
 const ORG_ID = "11111111-1111-4111-8111-111111111111";
 const SESSION_ID = "55555555-5555-4555-8555-555555555551";
 const OTHER_SESSION_ID = "55555555-5555-4555-8555-555555555552";
-const OWNER_ID = "22222222-2222-4222-8222-222222222222";
+const PROJECT_ID = "22222222-2222-4222-8222-222222222222";
 const CALLER_ID = "22222222-2222-4222-8222-222222222221";
 const CLERK_ORG_ID = "org_2fXk8733";
 const CLERK_USER_ID = "user_2fXk8733";
-// Built via char code so no literal NUL byte lives in this source.
 const NUL = String.fromCharCode(0);
 
 const mocks = vi.hoisted(() => ({
@@ -51,9 +50,6 @@ const mocks = vi.hoisted(() => ({
 
 import { MOCK_TRANSACTION_CLIENT } from "@/__tests__/utils/mock-with-db";
 
-// ISS-10993: the route opens ONE transaction for the mutation and its activity
-// receipt. Every store this suite reaches is mocked, so the real `withDb` would
-// only add a Postgres the unit lane does not have.
 vi.mock("@repo/database", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   withDb: (await import("@/__tests__/utils/mock-with-db")).mockWithDb(),
@@ -134,14 +130,6 @@ beforeEach(() => {
   mocks.updatePriority.mockResolvedValue(
     Result.ok({ changed: true, beforePriority: null })
   );
-  // `reason` is the canonical `OrgAdminDenialReason`, imported rather than
-  // respelled (ISS-8733 review) — nothing here asserts on it; it only keeps the
-  // double the shape production actually emits.
-  //
-  // `isAdmin` is deliberately NOT derived from `OrgAdminRole`. That const is the
-  // policy under test, and a fixture built from it could not detect a mutation
-  // of it; its role-to-verdict mapping is pinned against independent literals in
-  // `packages/api/src/types/__tests__/org-admin-role.test.ts`.
   mocks.getOrgAdminStatus.mockResolvedValue({
     isAdmin: false,
     reason: OrgAdminDenialReason.NotAdmin,
@@ -150,24 +138,24 @@ beforeEach(() => {
 
 describe("PATCH /agent-sessions/[id] (ISS-8648)", () => {
   it("passes the ROUTE id under test, not a fixed one, plus the caller's org", async () => {
-    await PATCH(request({ ownerUserId: OWNER_ID }), context(SESSION_ID));
+    await PATCH(request({ projectId: PROJECT_ID }), context(SESSION_ID));
     expect(mocks.updateSession).toHaveBeenLastCalledWith(
       {
         organizationId: ORG_ID,
         actor: { userId: CALLER_ID, authMethod: "session" },
         sessionId: SESSION_ID,
-        ownerUserId: OWNER_ID,
+        projectId: PROJECT_ID,
       },
       undefined
     );
 
-    await PATCH(request({ ownerUserId: OWNER_ID }), context(OTHER_SESSION_ID));
+    await PATCH(request({ projectId: PROJECT_ID }), context(OTHER_SESSION_ID));
     expect(mocks.updateSession).toHaveBeenLastCalledWith(
       {
         organizationId: ORG_ID,
         actor: { userId: CALLER_ID, authMethod: "session" },
         sessionId: OTHER_SESSION_ID,
-        ownerUserId: OWNER_ID,
+        projectId: PROJECT_ID,
       },
       undefined
     );
@@ -178,13 +166,10 @@ describe("PATCH /agent-sessions/[id] (ISS-8648)", () => {
 
     const [input] = mocks.updateSession.mock.calls[0];
     expect(input.projectId).toBeNull();
-    expect("ownerUserId" in input).toBe(false);
+    expect("status" in input).toBe(false);
   });
 
   it("rejects a non-lifecycle status but accepts a lifecycle one", async () => {
-    // "stale" is a plain literal now — ISS-10364 retired the display-only
-    // member — but it is still not a valid SessionStatus to WRITE, same as
-    // any other unrecognized spelling.
     const refused = await PATCH(
       request({ status: "stale" }),
       context(SESSION_ID)
@@ -236,17 +221,6 @@ describe("PATCH /agent-sessions/[id] (ISS-8648)", () => {
   });
 });
 
-/**
- * ISS-8733 reconciled the two PATCH handlers that landed on this route. These
- * are MAPPING tests: both services are mocked, so per `apps/api/AGENTS.md`
- * (ISS-6748) they prove only that the route sends each field to the right write
- * and turns a `Result` into the right status. That a non-owner is refused, an
- * admin is not, and a cross-org id is not confirmed is decidable only against a
- * real database, and is proven in `../session-rename.integration.test.ts`.
- *
- * What these add is the half that suite cannot see: which service a field
- * reaches, and whether the 403/404 ternary is the right way round.
- */
 describe("PATCH /agent-sessions/[id] (ISS-8733 reconciliation)", () => {
   it("sends `name` to the rename write and never to the org-scoped update", async () => {
     const response = await PATCH(
@@ -255,9 +229,6 @@ describe("PATCH /agent-sessions/[id] (ISS-8733 reconciliation)", () => {
     );
 
     expect(response.status).toBe(200);
-    // The whole point of the reconciliation: `name` no longer reaches
-    // `updateSession`, which would put it on `artifacts.name` and have the next
-    // desktop sync erase it.
     expect(mocks.rename).toHaveBeenCalledWith(
       {
         id: SESSION_ID,
@@ -271,8 +242,6 @@ describe("PATCH /agent-sessions/[id] (ISS-8733 reconciliation)", () => {
     );
     const [input, recordWrite] = mocks.updateSession.mock.calls[0];
     expect("name" in input).toBe(false);
-    // ISS-12552: the rename recorded its own receipt; the re-read after it
-    // records none.
     expect(recordWrite).toBeUndefined();
   });
 
@@ -286,9 +255,6 @@ describe("PATCH /agent-sessions/[id] (ISS-8733 reconciliation)", () => {
 
       await PATCH(request({ name: "Renamed" }), context(SESSION_ID));
 
-      // Pins the identity the gate is asked about, not just that it was asked:
-      // resolving admin standing for the wrong org would widen the write for a
-      // caller who is an admin somewhere else.
       expect(mocks.getOrgAdminStatus).toHaveBeenCalledWith(
         CLERK_ORG_ID,
         CLERK_USER_ID
@@ -308,9 +274,6 @@ describe("PATCH /agent-sessions/[id] (ISS-8733 reconciliation)", () => {
 
     await PATCH(request({ name: "Renamed" }), context(SESSION_ID));
 
-    // A Clerk outage must not widen the write. Distinct from `not_admin`: the
-    // gate could not DECIDE, and an undecidable admin check has to leave the
-    // stricter pre-ISS-8733 owner-only rule in force.
     expect(mocks.rename).toHaveBeenCalledWith(
       expect.objectContaining({ actorIsOrgAdmin: false }),
       undefined
@@ -323,7 +286,6 @@ describe("PATCH /agent-sessions/[id] (ISS-8733 reconciliation)", () => {
       context(SESSION_ID)
     );
 
-    // Grouping fields are org-scoped, so admin standing is irrelevant to them.
     expect(mocks.getOrgAdminStatus).not.toHaveBeenCalled();
     expect(mocks.rename).not.toHaveBeenCalled();
   });
@@ -337,8 +299,6 @@ describe("PATCH /agent-sessions/[id] (ISS-8733 reconciliation)", () => {
     );
 
     expect(response.status).toBe(403);
-    // Refused before the readback, so a rejected rename cannot 200 on the
-    // response the grouping path shapes.
     expect(mocks.updateSession).not.toHaveBeenCalled();
   });
 
@@ -360,9 +320,6 @@ describe("PATCH /agent-sessions/[id] (ISS-8733 reconciliation)", () => {
       context(SESSION_ID)
     );
 
-    // The two halves are separate writes under separate authorization rules and
-    // cannot commit together, so applying one and refusing the other would be
-    // the endpoint lying about what it stored.
     expect(response.status).toBe(400);
     expect(mocks.rename).not.toHaveBeenCalled();
     expect(mocks.updateSession).not.toHaveBeenCalled();
@@ -392,9 +349,6 @@ describe("PATCH /agent-sessions/[id] (ISS-8733 reconciliation)", () => {
     expect(mocks.rename).not.toHaveBeenCalled();
   });
 
-  // ISS-8717 review (tamsinb): a NUL is legal JSON and legal to `z.string()`,
-  // and illegal in a Postgres `text` column. Unsanitized it cleared the schema
-  // and died at the write as a 500 — an input error reported as a server fault.
   it("strips an unstorable NUL from the name instead of handing it to the write", async () => {
     const response = await PATCH(
       request({ name: `a${NUL}b` }),
@@ -433,9 +387,6 @@ describe("PATCH /agent-sessions/[id] priority (ISS-10332)", () => {
       organizationId: ORG_ID,
       priority: Priority.High,
     });
-    // The response row comes from the no-field arm of the grouping write, so it
-    // must be asked for with NO grouping field — and no priority key either.
-    // ISS-12552: that re-read records no receipt of its own.
     expect(mocks.updateSession).toHaveBeenCalledWith(
       {
         organizationId: ORG_ID,
@@ -463,7 +414,7 @@ describe("PATCH /agent-sessions/[id] priority (ISS-10332)", () => {
     expect(mocks.updatePriority.mock.calls[0][0].priority).toBeNull();
 
     mocks.updatePriority.mockClear();
-    await PATCH(request({ ownerUserId: OWNER_ID }), context(SESSION_ID));
+    await PATCH(request({ projectId: PROJECT_ID }), context(SESSION_ID));
     expect(mocks.updatePriority).not.toHaveBeenCalled();
   });
 
@@ -565,7 +516,7 @@ describe("PATCH /agent-sessions/[id] priority (ISS-10332)", () => {
       { priority: Priority.High, status: SESSION_STATUS.ACTIVE },
       { priority: null, projectId: null },
       { expectedPriority: Priority.Low },
-      { expectedPriority: null, ownerUserId: OWNER_ID },
+      { expectedPriority: null, projectId: PROJECT_ID },
     ]) {
       const response = await PATCH(request(body), context(SESSION_ID));
       expect(response.status, JSON.stringify(body)).toBe(400);
@@ -584,7 +535,6 @@ describe("PATCH /agent-sessions/[id] priority (ISS-10332)", () => {
     expect(mocks.updatePriority).not.toHaveBeenCalled();
   });
 
-  // PLN-2086 Milestone 2: the analytics event the #7723 review deferred.
   it("attributes the analytics event to the surface the body names, and re-projects the search row", async () => {
     mocks.updatePriority.mockResolvedValue(
       Result.ok({ changed: true, beforePriority: Priority.Low })
@@ -598,8 +548,6 @@ describe("PATCH /agent-sessions/[id] priority (ISS-10332)", () => {
     );
 
     expect(response.status).toBe(200);
-    // `surface` is provenance, never a write: the writer sees the priority
-    // alone and the grouping re-read sees no field at all.
     expect(mocks.updatePriority).toHaveBeenCalledWith({
       artifactId: SESSION_ID,
       artifactType: ArtifactType.SESSION,
@@ -655,11 +603,9 @@ describe("PATCH /agent-sessions/[id] priority (ISS-10332)", () => {
   });
 
   it("reads a surface beside a grouping write as nothing at all", async () => {
-    // Not a grouping field, so not a mixed body; not a priority write, so no
-    // event to attribute. The grouping write proceeds without it.
     const response = await PATCH(
       request({
-        ownerUserId: OWNER_ID,
+        projectId: PROJECT_ID,
         surface: ArtifactStatusEditSurface.InlineCell,
       }),
       context(SESSION_ID)
@@ -671,7 +617,7 @@ describe("PATCH /agent-sessions/[id] priority (ISS-10332)", () => {
         organizationId: ORG_ID,
         actor: { userId: CALLER_ID, authMethod: "session" },
         sessionId: SESSION_ID,
-        ownerUserId: OWNER_ID,
+        projectId: PROJECT_ID,
         surface: ArtifactStatusEditSurface.InlineCell,
       },
       undefined
@@ -680,13 +626,6 @@ describe("PATCH /agent-sessions/[id] priority (ISS-10332)", () => {
   });
 });
 
-/**
- * ISS-9486 — the per-field guards. MAPPING tests, like the blocks above: that a
- * stale guard refuses and a same-value retry passes is decided against a real
- * database in `../session-field-guards.integration.test.ts`. What this pins is
- * the route half: which write each guard reaches, that an omitted guard never
- * reaches it as `null`, and which bodies are refused before any write.
- */
 describe("PATCH /agent-sessions/[id] field guards (ISS-9486)", () => {
   it("forwards each grouping guard to the grouping write only when sent, keeping null distinct from absent", async () => {
     await PATCH(
@@ -695,8 +634,6 @@ describe("PATCH /agent-sessions/[id] field guards (ISS-9486)", () => {
         expectedStatus: SESSION_STATUS.ACTIVE,
         projectId: null,
         expectedProjectId: null,
-        ownerUserId: OWNER_ID,
-        expectedOwnerUserId: CALLER_ID,
       }),
       context(SESSION_ID)
     );
@@ -709,8 +646,6 @@ describe("PATCH /agent-sessions/[id] field guards (ISS-9486)", () => {
         expectedStatus: SESSION_STATUS.ACTIVE,
         projectId: null,
         expectedProjectId: null,
-        ownerUserId: OWNER_ID,
-        expectedOwnerUserId: CALLER_ID,
       },
       undefined
     );
@@ -738,7 +673,6 @@ describe("PATCH /agent-sessions/[id] field guards (ISS-9486)", () => {
     expect(mocks.rename).toHaveBeenCalledWith(
       expect.objectContaining({
         name: "Renamed",
-        // Untrimmed: it has to equal the rendered name byte for byte.
         expectedName: "  collected name  ",
       }),
       undefined
@@ -761,10 +695,9 @@ describe("PATCH /agent-sessions/[id] field guards (ISS-9486)", () => {
       { expectedName: "collected name" },
       { expectedStatus: SESSION_STATUS.ACTIVE },
       { expectedProjectId: null },
-      { expectedOwnerUserId: OWNER_ID },
       { name: "Renamed", expectedStatus: SESSION_STATUS.ACTIVE },
       { status: SESSION_STATUS.ACTIVE, expectedName: "collected name" },
-      { projectId: null, expectedOwnerUserId: null },
+      { projectId: null, expectedStatus: SESSION_STATUS.ACTIVE },
       { priority: Priority.High, expectedStatus: SESSION_STATUS.ACTIVE },
     ]) {
       const response = await PATCH(request(body), context(SESSION_ID));
@@ -833,13 +766,6 @@ describe("PATCH /agent-sessions/[id] field guards (ISS-9486)", () => {
   });
 });
 
-/**
- * ISS-9485 — the row-field applicability contract. Every field of the list
- * row is either a body key this PATCH writes, or refused by name with
- * `unsupported_field`; it is never silently stripped. A key that is not a row
- * field at all is still stripped, because a newer client may send a field this
- * server predates.
- */
 describe("PATCH /agent-sessions/[id] row-field applicability (ISS-9485)", () => {
   const refused = refusedRowFields(AGENT_SESSION_ROW_FIELD_EDIT);
 
@@ -869,7 +795,7 @@ describe("PATCH /agent-sessions/[id] row-field applicability (ISS-9485)", () => 
 
   it("names the body key for a row field sent under its read name", async () => {
     const response = await PATCH(
-      request({ project: { id: OWNER_ID }, assignee: null }),
+      request({ project: { id: PROJECT_ID }, assignee: null }),
       context(SESSION_ID)
     );
     const body = await response.json();
@@ -877,7 +803,6 @@ describe("PATCH /agent-sessions/[id] row-field applicability (ISS-9485)", () => 
     expect(response.status).toBe(400);
     expect(body.details.useFields).toEqual({
       project: AgentSessionPatchField.ProjectId,
-      assignee: AgentSessionPatchField.OwnerUserId,
     });
   });
 

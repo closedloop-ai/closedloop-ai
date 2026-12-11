@@ -14,20 +14,13 @@ export type CommentComposerProps = {
   cancelLabel?: ReactNode;
   disabled?: boolean;
   isPending?: boolean;
-  /**
-   * In uncontrolled mode, whether `submit()` should eagerly reset the draft.
-   * Defaults to `true` for consumers that unmount on success or manage no
-   * external draft. Set to `false` when `onSubmit` triggers an async mutation
-   * and the composer stays mounted on failure, so the typed draft is preserved
-   * for retry rather than wiped before the mutation resolves. Ignored in
-   * controlled mode (`value` provided), where the parent owns the reset.
-   */
   clearOnSubmit?: boolean;
   minHeightClassName?: string;
   containerClassName?: string;
   footerClassName?: string;
   leadingActions?: ReactNode;
   helperText?: ReactNode;
+  afterField?: ReactNode;
   onValueChange?: (value: string) => void;
   onSubmit: (body: string) => void;
   onCancel?: () => void;
@@ -48,6 +41,7 @@ export function CommentComposer({
   footerClassName,
   leadingActions,
   helperText,
+  afterField,
   onValueChange,
   onSubmit,
   onCancel,
@@ -55,9 +49,6 @@ export function CommentComposer({
   const [internalValue, setInternalValue] = useState(defaultValue);
   const draft = value ?? internalValue;
 
-  // Tracks whether the user has typed into an uncontrolled composer since it
-  // was last seeded. Once dirtied, a changing `defaultValue` (e.g. a background
-  // refetch of the source comment body) must not clobber the in-progress edit.
   const hasUserEditedRef = useRef(false);
 
   useEffect(() => {
@@ -127,18 +118,19 @@ export function CommentComposer({
         placeholder={placeholder}
         value={draft}
       />
+      {afterField == null ? null : afterField}
       <div
         className={
           footerClassName ??
           (leadingActions == null
             ? "flex justify-end"
-            : "flex items-center justify-between gap-2")
+            : "flex flex-wrap items-center justify-between gap-2")
         }
       >
         {leadingActions == null ? null : (
           <div className="flex items-center gap-1">{leadingActions}</div>
         )}
-        <div className="flex items-center justify-end gap-2">
+        <div className="ml-auto flex items-center justify-end gap-2">
           {onCancel ? (
             <Button
               data-comment-control="true"

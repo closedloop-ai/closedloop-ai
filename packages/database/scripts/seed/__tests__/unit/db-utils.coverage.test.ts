@@ -1,12 +1,3 @@
-/**
- * ISS-11298 coverage recovery: pins branches of db-utils.ts left uncovered by
- * db-utils.test.ts — createSslClient/createSqlClient option defaults,
- * clampTimeoutMs's undefined-budget path, the empty-hostname
- * classifyHostType/classifySslMode fallthrough, endQuietly's null no-op, and
- * readMigrationSql's default migrationsDir argument plus its non-Error catch
- * branch.
- */
-
 import { readFileSync } from "node:fs";
 import {
   DbHealthCheckStatus,
@@ -31,8 +22,6 @@ vi.mock("node:fs", async (importOriginal) => {
   return { ...actual, readFileSync: vi.fn(actual.readFileSync) };
 });
 
-// Records the config each pg.Client is constructed with, so a test can tell an
-// omitted key from one forwarded as `undefined` (pg itself treats both alike).
 const pgClientConfigs = vi.hoisted((): unknown[] => []);
 
 vi.mock("pg", async (importOriginal) => {
@@ -54,14 +43,10 @@ const NONEXISTENT_MIGRATION_ERROR_RE =
 describe("createSslClient — option defaults and ternaries", () => {
   it("builds a client with no opts argument at all (default-arg branch)", () => {
     const client = createSslClient("postgresql://user:pass@localhost:5432/db");
-    // localhost never uses TLS.
     expect((client as unknown as { ssl: unknown }).ssl).toBe(false);
   });
 
-  it("honors an explicit allowInsecure: false rather than the ?? true default", () => {
-    // Non-localhost with no sslmode: `allowInsecure: false` must select the
-    // verifying branch (rejectUnauthorized: true), not the default's
-    // unverified one.
+  it("honors an explicit allowInsecure: false", () => {
     const client = createSslClient(
       "postgresql://user:pass@db.example.rds.amazonaws.com:5432/db",
       { allowInsecure: false }
@@ -113,8 +98,6 @@ describe("createSslClient — option defaults and ternaries", () => {
 describe("createSqlClient — default opts argument", () => {
   it("adapts a real pg.Client with no opts argument", async () => {
     const client = createSqlClient("postgresql://user:pass@localhost:5432/db");
-    // The adapter delegates end() without ever actually connecting — a
-    // never-connected pg.Client's end() resolves rather than throwing.
     await expect(client.end()).resolves.toBeUndefined();
   });
 });
@@ -125,19 +108,12 @@ describe("clampTimeoutMs — undefined budget", () => {
   });
 
   it("still clamps to the floor when a budget IS given", () => {
-    // Sibling case, proving the undefined branch above is the one being
-    // isolated rather than the function always returning fixedMs.
     expect(clampTimeoutMs(5000, 1)).toBe(MIN_TIMEOUT_MS);
   });
 });
 
 describe("classifyDatabaseTransport — empty-hostname fallthrough", () => {
   it("classifies a schemeless DATABASE_URL with no host as unknown posture", () => {
-    // `new URL("postgresql:///dbname")` parses without throwing and yields an
-    // EMPTY hostname — distinct from an unparseable URL (which throws and
-    // takes the catch-block buildUnknownTransportCheck path instead). This
-    // drives classifyHostType's `length > 0` check false (→ Unknown) and, in
-    // turn, classifySslMode's `hostType === Unknown` check true (→ Unknown).
     expect(
       classifyDatabaseTransport({ databaseUrl: "postgresql:///dbname" })
     ).toMatchObject({
@@ -158,17 +134,12 @@ describe("endQuietly — null client", () => {
 
 describe("readMigrationSql — default migrationsDir and non-Error catch", () => {
   it("resolves the migrations dir from cwd when migrationsDir is omitted", () => {
-    // No such migration exists under the real cwd-relative prisma/migrations,
-    // so this throws — the default-arg branch is exercised regardless of
-    // whether the read itself succeeds.
     expect(() => readMigrationSql("iss11298_nonexistent_migration")).toThrow(
       NONEXISTENT_MIGRATION_ERROR_RE
     );
   });
 
   it("stringifies a thrown non-Error value instead of reading .message", () => {
-    // Pins the `error instanceof Error ? error.message : String(error)` false
-    // branch, which requires a non-Error throw from readFileSync.
     mockedReadFileSync.mockImplementationOnce(() => {
       // biome-ignore lint/style/useThrowOnlyError: intentional non-Error throw to test the fallback branch
       throw "disk exploded";

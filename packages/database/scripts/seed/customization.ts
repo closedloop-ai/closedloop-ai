@@ -19,11 +19,6 @@ import {
 import type { SeedContext } from "./index";
 import { resolveSeedRunPlan, type SeedRunPlan } from "./profiles";
 
-/**
- * Shape of the data returned by seedCustomizationEntities so downstream seed
- * modules (T-6.2: settings and values) can reference stable field IDs without
- * re-querying.
- */
 export type CustomizationSeedResult = {
   textFieldId: string;
   numberFieldId: string;
@@ -65,10 +60,6 @@ export async function seedCustomizationEntities(
     "Seeding customization entities (CustomField, CustomFieldEnumOption)…"
   );
 
-  // -------------------------------------------------------------------------
-  // TEXT field
-  // -------------------------------------------------------------------------
-
   const textFieldId = deterministicUuid(
     `custom-field:${organizationId}:text:notes`
   );
@@ -104,10 +95,6 @@ export async function seedCustomizationEntities(
     counts,
   });
 
-  // -------------------------------------------------------------------------
-  // NUMBER field
-  // -------------------------------------------------------------------------
-
   const numberFieldId = deterministicUuid(
     `custom-field:${organizationId}:number:story-points`
   );
@@ -142,10 +129,6 @@ export async function seedCustomizationEntities(
     counts,
   });
 
-  // -------------------------------------------------------------------------
-  // ENUM field with 3 options
-  // -------------------------------------------------------------------------
-
   const enumFieldId = deterministicUuid(
     `custom-field:${organizationId}:enum:team`
   );
@@ -178,7 +161,6 @@ export async function seedCustomizationEntities(
     counts,
   });
 
-  // Enum options for "Team" field
   const enumOptionDefinitions = [
     { key: "frontend", name: "Frontend", color: "#3b82f6", sortOrder: 0 },
     { key: "backend", name: "Backend", color: "#10b981", sortOrder: 1 },
@@ -218,10 +200,6 @@ export async function seedCustomizationEntities(
     });
   }
 
-  // -------------------------------------------------------------------------
-  // MULTI_ENUM field with 3 options
-  // -------------------------------------------------------------------------
-
   const multiEnumFieldId = deterministicUuid(
     `custom-field:${organizationId}:multi-enum:labels`
   );
@@ -257,7 +235,6 @@ export async function seedCustomizationEntities(
     counts,
   });
 
-  // Enum options for "Labels" field
   const multiEnumOptionDefinitions = [
     {
       key: "breaking-change",
@@ -312,10 +289,6 @@ export async function seedCustomizationEntities(
     });
   }
 
-  // -------------------------------------------------------------------------
-  // DATE field
-  // -------------------------------------------------------------------------
-
   const dateFieldId = deterministicUuid(
     `custom-field:${organizationId}:date:target-date`
   );
@@ -348,10 +321,6 @@ export async function seedCustomizationEntities(
     counts,
   });
 
-  // -------------------------------------------------------------------------
-  // PEOPLE field
-  // -------------------------------------------------------------------------
-
   const peopleFieldId = deterministicUuid(
     `custom-field:${organizationId}:people:reviewers`
   );
@@ -383,14 +352,6 @@ export async function seedCustomizationEntities(
       }),
     counts,
   });
-
-  // -------------------------------------------------------------------------
-  // REFERENCE / REFERENCE_MULTI fields
-  //
-  // Both carry a non-empty `referenceTargetSources`: an empty list is what the
-  // permit check treats as "points at nothing", so a sourceless seeded field
-  // would be one no value could ever be written to.
-  // -------------------------------------------------------------------------
 
   const referenceFieldId = deterministicUuid(
     `custom-field:${organizationId}:reference:parent-issue`
@@ -526,13 +487,9 @@ async function seedCustomFieldSettings(
     peopleFieldId,
   } = customizationResult;
 
-  // One representative entity ID per entity type from the core seed.
   const projectEntityId = coreResult.projectIds[0];
-  // artifactIds includes documents, branches and deployments. Index 0 is a DOCUMENT.
   const documentEntityId = coreResult.artifactIds[0];
 
-  // Definitions: which fields apply to which entity types (mirrors entityTypes
-  // declared on each CustomField in seedCustomizationEntities above).
   type SettingDefinition = {
     fieldId: string;
     entityType: CustomFieldEntityType;
@@ -691,7 +648,6 @@ async function seedCustomFieldValues(
   const projectEntityId = coreResult.projectIds[0];
   const documentEntityId = coreResult.artifactIds[0];
 
-  // A fixed target date for the DATE field values — stable across reruns.
   const targetDate = new Date("2026-12-31T00:00:00.000Z");
 
   type ValueDefinition = {
@@ -708,7 +664,6 @@ async function seedCustomFieldValues(
   };
 
   const valueDefinitions: ValueDefinition[] = [
-    // TEXT (Notes) — PROJECT
     {
       fieldId: textFieldId,
       entityType: CustomFieldEntityType.PROJECT,
@@ -716,7 +671,6 @@ async function seedCustomFieldValues(
       textValue: "Seed notes for this project.",
       displayValue: "Seed notes for this project.",
     },
-    // TEXT (Notes) — DOCUMENT
     {
       fieldId: textFieldId,
       entityType: CustomFieldEntityType.DOCUMENT,
@@ -724,7 +678,6 @@ async function seedCustomFieldValues(
       textValue: "Seed notes for this document.",
       displayValue: "Seed notes for this document.",
     },
-    // NUMBER (Story Points) — DOCUMENT
     {
       fieldId: numberFieldId,
       entityType: CustomFieldEntityType.DOCUMENT,
@@ -732,7 +685,6 @@ async function seedCustomFieldValues(
       numberValue: 5,
       displayValue: "5",
     },
-    // ENUM (Team) — PROJECT; use enumOptionIds[0] = "Frontend"
     {
       fieldId: enumFieldId,
       entityType: CustomFieldEntityType.PROJECT,
@@ -740,7 +692,6 @@ async function seedCustomFieldValues(
       enumValueId: enumOptionIds[0],
       displayValue: "Frontend",
     },
-    // MULTI_ENUM (Labels) — PROJECT; use first two multiEnumOptionIds
     {
       fieldId: multiEnumFieldId,
       entityType: CustomFieldEntityType.PROJECT,
@@ -748,7 +699,6 @@ async function seedCustomFieldValues(
       multiEnumValueIds: [multiEnumOptionIds[0], multiEnumOptionIds[1]],
       displayValue: "Breaking Change, Needs Design",
     },
-    // MULTI_ENUM (Labels) — DOCUMENT; use first option
     {
       fieldId: multiEnumFieldId,
       entityType: CustomFieldEntityType.DOCUMENT,
@@ -756,7 +706,6 @@ async function seedCustomFieldValues(
       multiEnumValueIds: [multiEnumOptionIds[0]],
       displayValue: "Breaking Change",
     },
-    // DATE (Target Date) — PROJECT
     {
       fieldId: dateFieldId,
       entityType: CustomFieldEntityType.PROJECT,
@@ -764,7 +713,6 @@ async function seedCustomFieldValues(
       dateValue: targetDate,
       displayValue: "2026-12-31",
     },
-    // PEOPLE (Reviewers) — DOCUMENT
     {
       fieldId: peopleFieldId,
       entityType: CustomFieldEntityType.DOCUMENT,

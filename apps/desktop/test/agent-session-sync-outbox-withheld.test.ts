@@ -1,15 +1,3 @@
-/**
- * ISS-7246: contract tests for the `withheld` outbox lifecycle, exercised
- * against a real libSQL database through `openSqliteAgentDatabase` +
- * `createSqliteSessionSyncSource` (`db.syncSource`), like its sibling
- * `agent-session-sync-outbox-store.test.ts`.
- *
- * `withheld` is what an idle ("phantom") session's row becomes instead of
- * staying `pending`: nothing substantive to send, so nothing is owed and the
- * idle-tick reconciliation must not re-arm it. The two guards this file pins are
- * the ones that make that safe in both directions — a withhold can never
- * downgrade a `dead_lettered` row, and a re-pend can never resurrect one.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -78,9 +66,6 @@ test("ISS-7246: a withheld row leaves the pending set but keeps its outbox row",
     );
     const row = await readRow(db, "phantom");
     assert.equal(row?.status, OutboxStatus.Withheld);
-    // The row must SURVIVE: the retention sweep's undelivered probe asks only
-    // whether a row exists, in any status, so deleting it would newly expose the
-    // session to a purge.
     assert.ok(row, "the row is kept, not deleted");
     assert.equal(
       row?.attemptCount,
@@ -136,10 +121,6 @@ test("ISS-7246: a re-enqueue alone does NOT un-withhold a row — the explicit r
     ]);
     await src.markOutboxWithheld?.(SOURCE_KEY, ["phantom"]);
 
-    // The enqueue upsert deliberately never touches `status` (so it cannot
-    // resurrect a dead-letter). That is exactly why the withhold needs its own
-    // re-pend: without one, a session that later becomes substantive would be
-    // stranded withheld forever.
     await src.enqueueOutboxEntries?.(SOURCE_KEY, [
       { externalSessionId: "phantom", syncClass: "incremental" },
     ]);

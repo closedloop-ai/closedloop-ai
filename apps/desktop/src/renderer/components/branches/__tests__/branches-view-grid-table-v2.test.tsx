@@ -1,7 +1,7 @@
+import { toast } from "@closedloop-ai/design-system/components/ui/sonner";
 import { batchItemApplied } from "@repo/api/src/types/batch-mutation-result";
 import { BatchMutationRoute } from "@repo/api/src/types/batch-mutation-routes";
 import {
-  type BranchAnalytics,
   type BranchListResponse,
   type BranchUsageSummary,
   BranchViewerScope,
@@ -15,24 +15,23 @@ import {
   isBranchListServerPageSize,
 } from "@repo/api/src/types/branch-list-contract";
 import { unavailableBranchTraceResult } from "@repo/api/src/types/branch-trace";
-import { BRANCHES_LINKED_SESSION_CHIPS_FLAG_KEY } from "@repo/api/src/types/branches-linked-session-chips-flag";
 import { RELATED_SESSIONS_BATCH_ROUTE } from "@repo/api/src/types/related-session";
 import {
   ArtifactTagAvailability,
   TagColor,
   TagEntityType,
 } from "@repo/api/src/types/tag";
-import {
-  makeBranchAnalytics,
-  makeBranchListMetrics,
-} from "@repo/app/branches/components/branch-analytics-fixtures";
+import { expandedToolbar } from "@repo/app/agents/components/sessions/__tests__/sessions-toolbar-mount-harness";
+import { makeBranchAnalytics } from "@repo/app/branches/components/branch-analytics-fixtures";
 import type {
   BranchesDataSource,
   BranchListOptions,
 } from "@repo/app/branches/data-source/branches-data-source";
+import type { BranchesRememberedFields } from "@repo/app/branches/lib/branches-remembered-view";
 import { canonicalBranchProjectionFixture } from "@repo/app/branches/test-fixtures/canonical-branch-projection";
 import type { ApiRequestOptions } from "@repo/app/shared/api/api-timeout";
-import { createStaticFeatureFlagAdapter } from "@repo/app/shared/feature-flags/static-feature-flag-adapter";
+import { BULK_UNDO_LABEL } from "@repo/app/shared/bulk-actions/bulk-selection-copy";
+import type { RememberedStored } from "@repo/app/shared/remembered-view/remembered-view-policy";
 import { createFixtureFetch } from "@repo/app/shared/storybook/fixture-fetch";
 import { BULK_TAG_ACTION_LABEL } from "@repo/app/tags/lib/bulk-tag-labels";
 import { stubContainerWidthPx } from "@repo/app/test/mocks/container-width";
@@ -57,7 +56,6 @@ const { setSharedDateRangeMock } = vi.hoisted(() => ({
 const { summaryCardsPropsMock } = vi.hoisted(() => ({
   summaryCardsPropsMock: vi.fn(),
 }));
-/** Every approved Branches column, shown — the shipped default this view resets to. */
 const { DEFAULT_VISIBLE_COLUMN_IDS } = vi.hoisted(() => ({
   DEFAULT_VISIBLE_COLUMN_IDS: [
     "owner",
@@ -79,8 +77,6 @@ vi.mock("@repo/app/branches/components/branches-summary-cards", () => ({
   },
 }));
 vi.mock("@repo/app/branches/hooks/use-branch-saved-views", () => ({
-  // The view now restores the collection one hook earlier so the read gate can
-  // see it (ISS-9447 review).
   useBranchSavedViewsStore: () => ({ isArrangementSettled: true }),
   useBranchSavedViews: () => ({
     activeViewId: null,
@@ -106,20 +102,13 @@ vi.mock("@repo/app/shared/hooks/use-shared-date-range", () => ({
     setDateRange: setSharedDateRangeMock,
   }),
 }));
-// Only the HOOK is stood in for. The rest of the module is spread back through
-// because the v2 toolbar reads the real toggleable-column tables from it
-// (ISS-9225), and a stand-in that dropped them would fail the import rather
-// than the behaviour under test.
 vi.mock("@repo/app/branches/hooks/use-branch-view-state", async (original) => {
-  const { useCallback, useState } = await import("react");
+  const { useCallback, useMemo, useState } = await import("react");
   return {
     ...(await original<
       typeof import("@repo/app/branches/hooks/use-branch-view-state")
     >()),
     useBranchViewState: () => {
-      // Column visibility is REAL state, not a spy: the toolbar this view now
-      // composes reports a toggle and the table has to lose the column, which
-      // a `vi.fn()` cannot show. Everything else stays a stand-in.
       const [visibleColumns, setVisibleColumns] = useState(
         () => new Set(DEFAULT_VISIBLE_COLUMN_IDS)
       );
@@ -137,13 +126,29 @@ vi.mock("@repo/app/branches/hooks/use-branch-view-state", async (original) => {
       const resetColumns = useCallback(() => {
         setVisibleColumns(new Set(DEFAULT_VISIBLE_COLUMN_IDS));
       }, []);
+      const [stored, setStored] = useState<
+        RememberedStored<BranchesRememberedFields>
+      >({});
+      const remembered = useMemo(
+        () => ({
+          applyArrangement: vi.fn(),
+          store: {
+            isReady: true,
+            resetOptionsMenu: resetColumns,
+            stored,
+            write: (patch: RememberedStored<BranchesRememberedFields>) =>
+              setStored((previous) => ({ ...previous, ...patch })),
+          },
+        }),
+        [resetColumns, stored]
+      );
       return {
         applyArrangement: vi.fn(),
         columnOrder: [],
         dateRange: "all",
         isViewReady: true,
+        remembered,
         resetColumns,
-        resetView: resetColumns,
         setCollapsedGroups: vi.fn(),
         setColumnOrder: vi.fn(),
         setDateRange: vi.fn(),
@@ -188,24 +193,14 @@ vi.mock("@closedloop-ai/design-system/components/ui/select", () => ({
 
 const ROWS_PER_PAGE_100_OPTION = "100 / page";
 const ROWS_PER_PAGE_50_OPTION = "50 / page";
-const BRANCH_LIST_METRICS = makeBranchListMetrics();
 const listMock =
   vi.fn<(filters: BranchListOptions) => Promise<BranchListResponse>>();
 const dataSource: BranchesDataSource = {
-  analytics: () => new Promise<BranchAnalytics>(() => undefined),
-  cohortAnalytics: async (request) => ({
-    canonicalMetrics: BRANCH_LIST_METRICS,
-    matchedBranchIds: request.branchIds,
-  }),
+  analytics: () => Promise.resolve(makeBranchAnalytics()),
   comments: () => new Promise<never>(() => undefined),
   detail: () => new Promise<never>(() => undefined),
   list: listMock,
-  pageData: async (filters) => ({
-    analytics: makeBranchAnalytics(),
-    list: await listMock(filters),
-  }),
   scope: "http",
-  supportsSplitPageData: true,
   supportsTags: true,
   trace: () => Promise.resolve(unavailableBranchTraceResult()),
   usage: () => new Promise<BranchUsageSummary>(() => undefined),
@@ -254,25 +249,7 @@ describe("PRD-721 AC-5 Desktop Branches Grid Table", () => {
         })
       )
     );
-    // ISS-9216 changed this number, and the old one was wrong: this source
-    // answers page 2 with ONE row, and the host-built readout stated the
-    // ARITHMETIC bound `min((page + 1) * pageSize, total)` — "26–47 of 47",
-    // claiming 22 rows over the one rendered. The surface states its own range
-    // now, bounded by the rows actually on screen (`listPageRange`), so a short
-    // page reads as the short page it is.
     expect(await screen.findByText("26–26 of 47")).toBeTruthy();
-    // ISS-7053, re-derived by #7544: under the v2 list surface the strip must
-    // NOT wrap. A wrapped strip is taller, and this band is a non-shrinking flex
-    // item beside the sibling `min-h-0` scroll region, so every rank it gains
-    // squeezes that region — at 768x800 on the launched shell it squeezed it to
-    // zero, and the region then reads as hidden with nothing wrong with the
-    // element itself. Pinned here because the only other guard is the Electron
-    // e2e, which is far too slow to catch it in the loop.
-    //
-    // What #7544 changed is the CARD, not the row: `cardClassName` carries
-    // `grow` so the fixed rank fills the band instead of stranding its
-    // remainder as a dead gutter. The three props are asserted together because
-    // any one of them alone is satisfiable by a layout the other two forbid.
     const summaryCardsProps = summaryCardsPropsMock.mock.calls.at(-1)?.[0] as
       | { cardClassName?: string; className?: string; wrapBelow?: boolean }
       | undefined;
@@ -331,73 +308,28 @@ describe("PRD-721 AC-5 Desktop Branches Grid Table", () => {
     ).toBe(true);
   });
 
-  // ISS-9225: the DESKTOP host's half of the v2 toolbar contract. This view
-  // hands `BranchesListSurfaceV2` one toolbar prop set and the surface composes
-  // `BranchesListToolbarV2` from it; mounting the package surface with callback
-  // spies cannot tell that apart from a host that builds the props and never
-  // reaches the toolbar with them (davetho). The web shell's mirror is
-  // `apps/app/app/(authenticated)/[orgSlug]/branches/__tests__/page-v2-toolbar.test.tsx`.
   it("renders wide Options without duplicate toolbar Sort", async () => {
     renderView(dataSource);
 
     await waitFor(() => expect(repositoryHeader()).not.toBeNull());
-    expect(screen.getByRole("button", { name: OPTIONS_LABEL })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: VIEW_LABEL })).toBeNull();
-    expect(screen.queryByRole("button", { name: RE_SORTED_BY })).toBeNull();
+    // The shared toolbar mounts its compact cluster beside the wide one and
+    // CSS hides it at this width; jsdom applies no CSS, so read the wide one.
+    const toolbar = expandedToolbar();
+    expect(toolbar.getByRole("button", { name: OPTIONS_LABEL })).toBeTruthy();
+    expect(toolbar.queryByRole("button", { name: VIEW_LABEL })).toBeNull();
+    expect(toolbar.queryByRole("button", { name: RE_SORTED_BY })).toBeNull();
   });
 
-  it("renders the captured-main compact View and Sort from the desktop host with narrow rollout off", async () => {
-    const restore = stubContainerWidthPx(767);
-    try {
-      renderView(
-        dataSource,
-        undefined,
-        [],
-        "/branches",
-        true,
-        createStaticFeatureFlagAdapter({ enabledFlags: [] })
-      );
-      await waitFor(() =>
-        expect(screen.getByRole("button", { name: VIEW_LABEL })).toBeTruthy()
-      );
-      expect(screen.queryByRole("grid")).toBeNull();
-      expect(screen.queryByRole("button", { name: OPTIONS_LABEL })).toBeNull();
-      fireEvent.pointerDown(screen.getByRole("button", { name: VIEW_LABEL }), {
-        button: 0,
-        ctrlKey: false,
-      });
-      expect(await screen.findByText("Sorting", { exact: true })).toBeTruthy();
-    } finally {
-      restore();
-    }
-  });
-
-  // ISS-10188: this key was documented web-only, on the claim that no
-  // `apps/desktop` module renders `GridTableV2`. Branches is the tightest
-  // disproof — `branches-view.tsx` imports `BranchesListSurfaceV2` directly and
-  // that surface reads this key — so a flip moves the desktop header's keyboard
-  // model, and it fails HERE rather than silently.
-  //
-  // The key is spelled as a LITERAL rather than imported from
-  // `@repo/app/shared/lib/feature-flags`, so this cannot agree with a rename
-  // that split the desktop and web spellings. Both arms query the SAME locator:
-  // the closed arm's `0` means a closed gate only because the open arm is not.
   it("brings the desktop Branches header cells into the roving grid", async () => {
     const headers = () =>
       Array.from(document.body.querySelectorAll('[role="columnheader"]'));
     const navigable = () =>
       headers().filter((header) => header.hasAttribute("data-grid-cell"));
 
-    // ISS-10245 retired `grid-table-v2-navigable-header-cells` ENABLED, so the
-    // closed arm that opened this case asserted a header row the grid can no
-    // longer render. The header COUNT below is what keeps the remaining
-    // assertion honest against a tree that rendered nothing.
     renderView(dataSource);
     await waitFor(() => expect(repositoryHeader()).not.toBeNull());
     expect(headers().length).toBeGreaterThan(0);
 
-    // EVERY header, not merely one: a half-roving header row is worse for a
-    // keyboard user than none at all.
     expect(navigable()).toHaveLength(headers().length);
   });
 
@@ -409,10 +341,6 @@ describe("PRD-721 AC-5 Desktop Branches Grid Table", () => {
     openOptionsMenu();
     fireEvent.click(screen.getByRole("menuitem", REPOSITORY_COLUMN));
 
-    // Close the menu BEFORE reading the table. Radix's dropdown is modal and
-    // `aria-hidden`s the view behind it, so a columnheader query taken while it
-    // is open returns null whether or not the toggle ever reached the table —
-    // the assertion below would pass against a toolbar wired to nothing.
     fireEvent.keyDown(document, { key: "Escape" });
     await waitFor(() => expect(repositoryHeader()).toBeNull());
 
@@ -422,11 +350,6 @@ describe("PRD-721 AC-5 Desktop Branches Grid Table", () => {
   });
 });
 
-/**
- * ISS-9317 / ISS-10816 — the desktop half of the Branch membership cell.
- * Local legacy rows retain their compatible count, while cloud rows render the
- * canonical qualifying membership count without a second Related Sessions read.
- */
 describe("BranchesView Branch membership cell (ISS-9317 / ISS-10816)", () => {
   afterEach(() => {
     vi.restoreAllMocks();
@@ -434,7 +357,7 @@ describe("BranchesView Branch membership cell (ISS-9317 / ISS-10816)", () => {
 
   it("asks nothing for a local row with no artifact id and keeps its count chip", async () => {
     const fetchSpy = vi.spyOn(inertApiAdapter, "fetch");
-    renderView(dataSource, undefined, [BRANCHES_LINKED_SESSION_CHIPS_FLAG_KEY]);
+    renderView(dataSource, undefined, []);
 
     const chip = await screen.findByRole("link", {
       name: LINKED_SESSION_COUNT_NAME,
@@ -473,7 +396,7 @@ describe("BranchesView Branch membership cell (ISS-9317 / ISS-10816)", () => {
         )
       )
     );
-    renderView(dataSource, undefined, [BRANCHES_LINKED_SESSION_CHIPS_FLAG_KEY]);
+    renderView(dataSource, undefined, []);
 
     const chip = await screen.findByRole("link", {
       name: LINKED_SESSION_COUNT_NAME,
@@ -484,35 +407,15 @@ describe("BranchesView Branch membership cell (ISS-9317 / ISS-10816)", () => {
   });
 });
 
-/**
- * Opens the WIDE cluster's Options menu. Radix dropdowns open on pointerdown
- * rather than click, and `GridTableToolbar` renders the wide and folded clusters
- * as sibling slots — CSS hides one, which jsdom does not apply.
- */
 function openOptionsMenu(): void {
   const trigger = screen.getByRole("button", { name: OPTIONS_LABEL });
   fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
 }
 
-/**
- * The header cell addressed by COLUMN ID, not accessible name (ISS-6065).
- *
- * Before ISS-11837 the browser composed the resize handle's and column-options
- * button's labels into this cell's accessible name, so a name query for
- * "Repository" resolved to nothing there and the `toBeNull()` assertion would
- * have passed whether or not the toggle ever reached the table, while jsdom
- * rendered the bare label. The column id is the address that holds in both and
- * does not depend on how the header is named.
- */
 function repositoryHeader(): HTMLElement | null {
   return document.body.querySelector<HTMLElement>(REPOSITORY_HEADER_SELECTOR);
 }
 
-/**
- * `SUMMARY_CARD_STRETCH_CLASS`, written out rather than imported so a change to
- * the card's flex rule has to be made deliberately instead of silently agreeing
- * with itself — the convention the sibling strip tests already follow.
- */
 const STRETCH_CARD_CLASS = "shrink-0 grow basis-[var(--summary-card-min)]";
 const OPTIONS_LABEL = "Options";
 const VIEW_LABEL = "View";
@@ -581,7 +484,6 @@ function toServerPageSize(limit: number | undefined): BranchListServerPageSize {
   return isBranchListServerPageSize(limit) ? limit : 25;
 }
 
-/** Exact legacy batch reads; unrelated shell bootstrap requests do not count. */
 function legacyRelatedSessionRequests(fetchSpy: {
   mock: {
     calls: readonly (readonly [RequestInfo | URL, ApiRequestOptions?])[];
@@ -655,11 +557,12 @@ describe("Desktop Branch online capability wiring (DT-G04/G05/T02)", () => {
           path: `${BatchMutationRoute.EntityTags}/v2`,
           respond: ({ body }) => {
             writes.push(body);
-            return { results: ids.map(batchItemApplied) };
+            return { results: ids.map(batchItemApplied), appliedCount: 2 };
           },
         },
       ])
     );
+    const success = vi.spyOn(toast, "success").mockReturnValue("success");
     const { container } = renderView(dataSource);
     const first = await waitFor(() => {
       const row = container.querySelector<HTMLElement>(
@@ -686,8 +589,6 @@ describe("Desktop Branch online capability wiring (DT-G04/G05/T02)", () => {
       value: false,
     });
     fireEvent(window, new Event("offline"));
-    // The selection is the host's capability, not the connection's: offline
-    // keeps it and withholds only the write.
     expect(screen.getByRole("toolbar").isConnected).toBe(true);
     expect(
       screen.queryByRole("button", { name: BULK_TAG_ACTION_LABEL })
@@ -707,8 +608,12 @@ describe("Desktop Branch online capability wiring (DT-G04/G05/T02)", () => {
         { tagId: tag.id, entityType: TagEntityType.Artifact, entityIds: ids },
       ])
     );
-    // Operator ruling on the ISS-12305 review (Asana precedent): the picker
-    // closes and the selection stays.
+    await waitFor(() =>
+      expect(success).toHaveBeenCalledExactlyOnceWith(
+        `Applied "${tag.name}" to 2 items`,
+        { action: expect.objectContaining({ label: BULK_UNDO_LABEL }) }
+      )
+    );
     await waitFor(() =>
       expect(screen.queryByRole("button", { name: tag.name })).toBeNull()
     );

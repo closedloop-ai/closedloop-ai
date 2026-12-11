@@ -1,20 +1,3 @@
-/**
- * ISS-12779 — the incremental rollup refresh against a full re-aggregation, on a
- * real Postgres.
- *
- * The cron used to re-aggregate every materialized session every six hours,
- * whether or not it had changed, because that was the only thing that picked up
- * an in-place cost edit. It now re-aggregates a session only when it received an
- * event or was synced since its rows were written. These cases run the
- * incremental passes, then rewrite every session with the full re-aggregation
- * the re-sweep performed (`refreshBranchAnalyticsSessionRollupsTx` over all of
- * them, at the same `as_of`), and require the same rows and the same reads.
- *
- * The clock is injected, as in `branch-analytics-rollup.integration.test.ts`,
- * except in the ingest case: that one runs the real sync path, which stamps the
- * wall clock, so its passes are placed relative to the stamp the ingest wrote.
- */
-
 import { Harness } from "@repo/api/src/types/agent-component";
 import type { SyncedAgentSession } from "@repo/api/src/types/agent-session";
 import {
@@ -26,15 +9,20 @@ import { LinkType } from "@repo/api/src/types/artifact";
 import { BranchParticipationKind } from "@repo/api/src/types/branch";
 import { SessionArtifactLinkKind } from "@repo/api/src/types/session-artifact-link";
 import { SESSION_STATUS } from "@repo/api/src/types/session-status";
-import { withDb } from "@repo/database";
+import { Prisma, withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
+import {
+  indexNamesIn,
+  sourceRowsTouchedBy,
+} from "@/__tests__/support/branches/branch-analytics-rollup.test-explain";
 import {
   BATCH_AT,
   RECEIVED_BEFORE_CUTOFF,
   SEEDED_SYNCED_AT,
   seedBranch,
 } from "@/__tests__/support/branches/branch-analytics-rollup.test-fixtures";
+import { REFRESH_QUEUE_MARKER } from "@/__tests__/support/branches/branch-analytics-rollup.test-markers";
 import { createComputeTarget } from "@/__tests__/utils/chunked-sync-test-helpers";
 import {
   autoRollbackTransactionJoining,
@@ -46,6 +34,7 @@ import { agentSessionsService } from "@/app/agent-sessions/service";
 import {
   readMaterializedBranchEventAggregates,
   refreshBranchAnalyticsRollupBatch,
+  refreshBranchAnalyticsRollupBatchTx,
   refreshBranchAnalyticsSessionRollupsTx,
 } from "@/app/branches/branch-analytics-rollup";
 import {
@@ -65,7 +54,6 @@ const joinAmbientTransaction = autoRollbackTransactionJoining(
 const hasDatabase = Boolean(keys().DATABASE_URL);
 const describeIfDb = hasDatabase ? describe : describe.skip;
 
-/** Past the six-hour re-sweep the cron used to run, so it would have fired. */
 const QUIET_PASS_AT = new Date(BATCH_AT.getTime() + 7 * 60 * 60 * 1000);
 const SYNC_AT = new Date(QUIET_PASS_AT.getTime() + 60_000);
 const SYNCED_PASS_AT = new Date(SYNC_AT.getTime() + 60_000);
@@ -74,21 +62,20 @@ const DAY_1 = "2026-07-29";
 const DAY_2 = "2026-07-30";
 const DAY_3 = "2026-07-31";
 
-/** Day-aligned, as 742 of 743 measured `/branches` windows are (ISS-9831). */
 const WHOLE_DAY_WINDOW: BranchAnalyticsRollupDateWindow = {
   startDate: new Date(`${DAY_1}T00:00:00.000Z`),
   endDate: new Date(`${DAY_1}T23:59:59.999Z`),
 };
-/**
- * Starts and ends inside a day around one whole day, so the read serves the
- * whole day from rollup rows and both edges from the source events.
- */
 const PARTIAL_DAY_WINDOW: BranchAnalyticsRollupDateWindow = {
   startDate: new Date(`${DAY_1}T12:00:00.000Z`),
   endDate: new Date(`${DAY_3}T06:00:00.000Z`),
 };
 
 describeIfDb("branch analytics rollup incremental refresh (ISS-12779)", () => {
+  afterAll(async () => {
+    await withDb((db) => db.$executeRaw`ANALYZE agent_session_token_events`);
+  });
+
   it("writes what a full re-aggregation writes after late-arriving and edited events, and never re-aggregates a session nothing changed", async () => {
     await joinAmbientTransaction(async () => {
       const organizationId = await createTestOrganization();
@@ -108,7 +95,6 @@ describeIfDb("branch analytics rollup incremental refresh (ISS-12779)", () => {
           lastSyncedAt: SEEDED_SYNCED_AT,
         });
       const edited = await seedSession("iss12779-edited", writtenBranch);
-      // Two branches, so the session carries one row per branch per bucket.
       await linkSessionToBranch(organizationId, edited, sharedBranch);
       const late = await seedSession("iss12779-late", sharedBranch);
       const untouched = await seedSession("iss12779-untouched", quietBranch);
@@ -139,7 +125,6 @@ describeIfDb("branch analytics rollup incremental refresh (ISS-12779)", () => {
       });
       expect(first.sessionsRefreshed).toBe(sessions.length);
 
-      // The six-hour re-sweep re-aggregated all four here.
       const quiet = await refreshBranchAnalyticsRollupBatch({
         organizationId,
         now: QUIET_PASS_AT,
@@ -149,9 +134,6 @@ describeIfDb("branch analytics rollup incremental refresh (ISS-12779)", () => {
         new Map(sessions.map((id) => [id, BATCH_AT.getTime()]))
       );
 
-      // What one sync slice does: `updateCostEvidence` reprices in place (and
-      // prices an unpriced event), a late event lands in an OLD day, and the
-      // slice's detail write stamps `last_synced_at`.
       await repriceEvent(edited, "e1", 1.75);
       await repriceEvent(edited, "e2", 0.4);
       await seedEvents(late, [
@@ -162,7 +144,6 @@ describeIfDb("branch analytics rollup incremental refresh (ISS-12779)", () => {
           receivedAt: SYNC_AT,
         },
       ]);
-      // ISS-10565: one negative cost keeps the whole session out of the rollup.
       await repriceEvent(malformed, "m1", -1);
       await stampSynced([edited, late, malformed], SYNC_AT);
 
@@ -192,8 +173,6 @@ describeIfDb("branch analytics rollup incremental refresh (ISS-12779)", () => {
       const full = await readEverything(organizationId, servable, sessions);
 
       expect(incremental).toEqual(full);
-      // The oracle is a full rewrite, so it cannot be wrong in the same way as
-      // the incremental path by accident; these pin the totals regardless.
       expect(costOf(incremental.unwindowed, edited)).toBe("4.65");
       expect(eventsOf(incremental.unwindowed, late)).toBe("3");
       expect(costOf(incremental.unwindowed, untouched)).toBe("7");
@@ -205,10 +184,6 @@ describeIfDb("branch analytics rollup incremental refresh (ISS-12779)", () => {
         incremental.rows.filter((row) => row.session === malformed)
       ).toEqual([]);
 
-      // A sync keeps its session queued only until a rewrite lands more than
-      // the receive overlap after the stamp. The pass past the overlap still
-      // rewrites the two synced sessions (their stored `as_of` is inside it);
-      // the one after must rewrite nothing.
       const pastOverlapAt = new Date(
         SYNC_AT.getTime() + BRANCH_ANALYTICS_ROLLUP_RECEIVE_OVERLAP_MS + 60_000
       );
@@ -251,10 +226,6 @@ describeIfDb("branch analytics rollup incremental refresh (ISS-12779)", () => {
         await seedBranch(organizationId, "iss12779-ingest")
       );
 
-      // Exactly one receive overlap after the first sync's own stamp: the
-      // strict `>` puts that stamp outside the window, and the ambient
-      // transaction's `now()` that stamped the events' `created_at` is earlier
-      // still, so after this pass only a NEW stamp can queue the session.
       const firstPassAt = new Date(
         firstSync.lastSyncedAt.getTime() +
           BRANCH_ANALYTICS_ROLLUP_RECEIVE_OVERLAP_MS
@@ -268,9 +239,6 @@ describeIfDb("branch analytics rollup incremental refresh (ISS-12779)", () => {
         context,
         buildIngestPayload(INGEST_REPRICED_UPDATED_AT, INGEST_REPRICED_COST)
       );
-      // Precondition: the re-sync rewrote the one event's price in place and
-      // added no event, so no watermark the queue reads has moved and only the
-      // sync stamp can queue the session.
       const storedEvents = await withDb((db) =>
         db.agentSessionTokenEvent.findMany({
           where: { agentSessionId: sessionArtifactId },
@@ -298,7 +266,66 @@ describeIfDb("branch analytics rollup incremental refresh (ISS-12779)", () => {
       );
     });
   });
+
+  it("queues a synced session without reading its history, answering its malformed probe from the partial index", async () => {
+    await joinAmbientTransaction(async () => {
+      const organizationId = await createTestOrganization();
+      const user = await createTestUser(organizationId);
+      const session = await linkValidSessionToBranch({
+        organizationId,
+        userId: user.id,
+        branchArtifactId: await seedBranch(organizationId, "iss12779-read"),
+        label: "iss12779-read",
+        linkKind: SessionArtifactLinkKind.SessionPr,
+        lastSyncedAt: SEEDED_SYNCED_AT,
+      });
+      await seedEvents(
+        session,
+        Array.from({ length: SYNCED_HISTORY_EVENTS }, (_, index) => ({
+          id: `history-${index}`,
+          at: `${DAY_1}T10:00:00.000Z`,
+          cost: 1,
+        }))
+      );
+      await refreshBranchAnalyticsRollupBatch({
+        organizationId,
+        now: BATCH_AT,
+      });
+      await stampSynced([session], SYNC_AT);
+
+      const { pass, explained } = await withDb(async (db) => {
+        await db.$executeRaw`SET LOCAL enable_seqscan = off`;
+        await db.$executeRaw`SET LOCAL enable_bitmapscan = off`;
+        await db.$executeRaw`ANALYZE agent_session_token_events`;
+        let selectionPlan: unknown;
+        const refreshed = await refreshBranchAnalyticsRollupBatchTx(
+          {
+            $executeRaw: (statement: Prisma.Sql) => db.$executeRaw(statement),
+            $queryRaw: async (statement: Prisma.Sql) => {
+              if (statement.text.includes(REFRESH_QUEUE_MARKER)) {
+                selectionPlan = await db.$queryRaw(
+                  Prisma.sql`EXPLAIN (ANALYZE, FORMAT JSON) ${statement}`
+                );
+              }
+              return db.$queryRaw(statement);
+            },
+          } as Parameters<typeof refreshBranchAnalyticsRollupBatchTx>[0],
+          { organizationId, now: SYNCED_PASS_AT }
+        );
+        return { pass: refreshed, explained: selectionPlan };
+      });
+
+      expect(pass.sessionsRefreshed).toBe(1);
+      expect(sourceRowsTouchedBy(explained)).toBeLessThan(
+        SYNCED_HISTORY_EVENTS
+      );
+      expect(indexNamesIn(explained)).toContain(MALFORMED_EVENTS_INDEX);
+    });
+  });
 });
+
+const SYNCED_HISTORY_EVENTS = 200;
+const MALFORMED_EVENTS_INDEX = "agent_session_token_events_malformed_idx";
 
 const INGEST_SESSION_ID = "iss12779-ingest-session";
 const INGEST_STARTED_AT = "2026-10-01T10:00:00.000Z";
@@ -421,7 +448,6 @@ async function readSessionAsOf(
   return asOf;
 }
 
-/** Every rollup row and every read shape `/branches` serves, as of the last pass. */
 async function readEverything(
   organizationId: string,
   servable: readonly string[],
@@ -524,7 +550,6 @@ async function readWindow(
     );
 }
 
-/** The state row carries `as_of`, which a full rewrite legitimately moves. */
 function withoutState(result: BranchAnalyticsRollupReadResult) {
   return result.status === BranchAnalyticsRollupReadStatus.Available
     ? result

@@ -16,7 +16,6 @@ export type DesktopBranchLifecycleEvidence = {
   relation: ArtifactRefRelation | null | undefined;
 };
 
-/** Build lifecycle boundary events for a persisted desktop branch link. */
 export function branchLifecycleEventsForBranchLink(
   evidence: DesktopBranchLifecycleEvidence
 ): SyncedBranchLifecycleEvent[] {
@@ -24,7 +23,6 @@ export function branchLifecycleEventsForBranchLink(
   return kind ? [buildBranchLifecycleEvent(evidence, kind)] : [];
 }
 
-/** Build lifecycle boundary events for a persisted desktop PR link. */
 export function branchLifecycleEventsForPrLink(
   evidence: DesktopBranchLifecycleEvidence
 ): SyncedBranchLifecycleEvent[] {
@@ -76,7 +74,6 @@ function validTimestamp(value: string | null | undefined): string | undefined {
   return Number.isFinite(Date.parse(value)) ? value : undefined;
 }
 
-/** Map a persisted branch link to its lifecycle evidence. */
 export function branchLifecycleEventsForPersistedBranchLink(
   link: SqliteArtifactLinkRow,
   relation: ArtifactRefRelation,
@@ -89,7 +86,6 @@ export function branchLifecycleEventsForPersistedBranchLink(
   });
 }
 
-/** Map a persisted PR link without treating maintenance time as PR creation. */
 export function branchLifecycleEventsForPersistedPrLink(
   link: SqliteArtifactLinkRow,
   relation: ArtifactRefRelation,

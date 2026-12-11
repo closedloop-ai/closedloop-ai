@@ -1,20 +1,3 @@
-// The cohort half of the Performance-tab computation (ISS-9853): every session
-// id the caller hands over is read, in chunks, and folded as it streams past.
-//
-// This is a chunked id-list walk, not a cursor keyset: the input is an explicit
-// id list, so each chunk is one bind-bounded `IN` slice of it in `artifactId`
-// order, and the walk covers its input completely. What it replaced was a
-// `.slice(0, 2000)` over an insertion-ordered id set plus a `take` mirroring it
-// — a retained prefix published as the population (PRD-666, cap family TC-3 of
-// the ISS-9621 sweep). The chunk size and order are the ISS-9627 keyset owner's
-// so the two population walks on this surface agree on one bound.
-//
-// Residency is bounded per chunk, not per cohort (this repo has a documented
-// history of db-host OOMs from unbounded scans — FEA-3132): the PR-link graph
-// each row carries is folded into a small accumulator the moment its chunk
-// arrives, and only the row's scalars are retained for the sums that need every
-// row at once.
-
 import { normalizeRepoFullName } from "@repo/api/src/types/branch";
 import { GitHubPRState } from "@repo/api/src/types/github";
 import {
@@ -45,7 +28,6 @@ export const COHORT_SESSION_SELECT = {
   artifactId: true,
   linesAdded: true,
   linesRemoved: true,
-  // FEA-3633: provenance + branch identity for the per-branch fallback dedup.
   locSource: true,
   repositoryFullName: true,
   estimatedCost: true,
@@ -55,7 +37,6 @@ export const COHORT_SESSION_SELECT = {
   artifact: {
     select: {
       sourceLinks: {
-        // ISS-5823 Metric: feeds `sessionsWithMergedPr` / `distinctMergedPrs`.
         where: sessionPrLinkWhere(SessionPrLinkAudience.Metric),
         select: {
           metadata: true,
@@ -95,24 +76,12 @@ export const COHORT_SESSION_SELECT = {
   },
 } satisfies Prisma.SessionDetailSelect;
 
-/**
- * Cohort session row: LOC/cost/token scalars + timing + PR-link presence.
- * Derived from {@link COHORT_SESSION_SELECT} via `GetPayload` (the convention
- * shared with `apps/api/lib/agent-session-delivery-metrics.ts`) so the row type
- * can never drift from the actual `select`, which lets the `findMany` results be
- * consumed without an `as` cast.
- */
 export type CohortSessionRow = Prisma.SessionDetailGetPayload<{
   select: typeof COHORT_SESSION_SELECT;
 }>;
 
-/**
- * The part of a cohort row retained past its chunk: everything but the PR-link
- * graph, which is folded into {@link PrOutcome} as the chunk arrives.
- */
 export type CohortSessionScalars = Omit<CohortSessionRow, "artifact">;
 
-/** Per-session PR outcome across a cohort of rows. */
 export type PrOutcome = {
   sessionsWithMergedPr: number;
   total: number;
@@ -123,7 +92,6 @@ function emptyPrOutcome(): PrOutcome {
   return { sessionsWithMergedPr: 0, total: 0, distinctMergedPrs: new Set() };
 }
 
-/** Fold `rows` into `outcome`; returns the same accumulator for chaining. */
 function foldPrOutcome(
   outcome: PrOutcome,
   rows: readonly CohortSessionRow[]
@@ -162,8 +130,6 @@ type CohortPrIdentity = {
 };
 
 function cohortPrIdentities(link: CohortPrLink): CohortPrIdentity[] {
-  // ISS-5823: a prose-derived identity on an otherwise command-derived link
-  // must not reach `distinctMergedPrs` or flip `sessionsWithMergedPr`.
   const refs = commandDerivedSessionPrRefsFromMetadata(link.metadata);
   if (refs.length > 0) {
     return refs;
@@ -218,29 +184,12 @@ function cohortPrCandidates(link: CohortPrLink) {
   );
 }
 
-/** What one full walk of a cohort's ids folded to. */
 export type CohortWalk = {
-  /** Every cohort row's scalars, in `artifactId` order across the chunks. */
   scalars: CohortSessionScalars[];
-  /** The merged-PR outcome over every walked row. */
   prOutcome: PrOutcome;
-  /** Ids of the walked rows whose LOC came from the branch/PR-total fallback. */
   fallbackSessionIds: string[];
 };
 
-/**
- * Read every cohort session the caller named, in `artifactId`-ordered chunks
- * of {@link SESSION_CANDIDATE_CHUNK_SIZE}, folding as it goes.
- *
- * Chunks run SEQUENTIALLY (a fan-out would demand one pooled connection per
- * chunk — "Bounded fan-out", `apps/api/AGENTS.md`), with no `take`: the `IN`
- * list is the `SessionDetail` primary key, so a chunk can never return more
- * rows than ids and a LIMIT restating that could never bind — the same reason
- * `loc-per-dollar.ts`'s chunked LOC fold carries none. Not fail-open: a chunk
- * that rejects rejects the walk, exactly as the single capped read it replaced
- * did. The ids are sorted so each chunk is one contiguous slice of the key
- * space and the fold is order-independent either way.
- */
 export async function walkCohort(
   db: DbClient,
   organizationId: string,
@@ -267,19 +216,10 @@ export async function walkCohort(
   return { scalars, prOutcome, fallbackSessionIds };
 }
 
-/**
- * The PR outcome over a complete set of rows already in hand — the baseline
- * read's whole-batch shape, where there is nothing to accumulate across.
- */
 export function prOutcomeOf(rows: readonly CohortSessionRow[]): PrOutcome {
   return foldPrOutcome(emptyPrOutcome(), rows);
 }
 
-/**
- * {@link loadSessionLocBranchIdentities} over an id list of any length: the
- * loader binds one `IN` list, and a cohort's fallback ids are no longer bounded
- * by a scan cap, so they are cut to the same chunk size the walk uses.
- */
 export async function loadCohortFallbackBranchIdentities(
   db: DbClient,
   organizationId: string,

@@ -1,7 +1,3 @@
-/**
- * ISS-12552: evidence links and the evidence read path
- * against a real Postgres, with `attribution-evidence-policy` on and off.
- */
 import { randomUUID } from "node:crypto";
 import { LinkDirection, LinkType } from "@repo/api/src/types/artifact";
 import {
@@ -53,7 +49,6 @@ import { persistSessionOperationEvidence } from "./persist-operation-evidence";
 import { syncSessionEvidenceLinks } from "./session-evidence-links";
 import { settleCommittedSessionEvidence } from "./settle-committed-session-evidence";
 
-/** On for every organization while `on`, else for the listed ones only. */
 const flag = vi.hoisted(() => ({
   on: false,
   onOrganizationIds: new Set<string>(),
@@ -71,7 +66,6 @@ vi.mock("@/lib/attribution-evidence-policy-feature", () => ({
 
 const CLOP_ID_RE = /^clop_[0-9a-f-]{36}$/;
 const tracker = createCommittedTestOrganizationTracker();
-/** Cold-start headroom; the ingest transaction sets its own budget. */
 const TRANSACTION_OPTIONS = { maxWait: 5000, timeout: 20_000 };
 const organizationIds: string[] = [];
 const EVIDENCE_DIGEST = "c".repeat(64);
@@ -293,7 +287,7 @@ describe.skipIf(!keys().DATABASE_URL)(
         [AttributionRelationshipKind.Revision],
       ]);
       expect(await evidenceKinds(off)).toEqual([[undefined], [undefined]]);
-      expect(await relatedKinds(mentionOn)).toEqual([[], [], 0]);
+      expect(await relatedKinds(mentionOn)).toEqual([[], [], 1]);
       expect(await relatedKinds(mentionOff)).toEqual([
         [ProvenanceRelationshipKind.Contribution],
         [ProvenanceRelationshipKind.Contribution],
@@ -453,7 +447,6 @@ describe.skipIf(!keys().DATABASE_URL)(
     it("links a create whose receipt bound after its claim synced, under the organization's flag", async () => {
       flag.on = true;
       const fixture = await seed();
-      // The create timed out, so only its receipt names what it made.
       await syncClaims(fixture, [
         {
           claimKey: "claude:toolu_create_timeout",
@@ -554,7 +547,6 @@ async function seed(): Promise<Fixture> {
   };
 }
 
-/** A UUID-only update the API recorded, and the claim that names it. */
 async function syncRevision(
   fixture: Fixture,
   laterClaims: OperationClaim[] = []
@@ -602,14 +594,9 @@ async function syncClaims(
   claims: OperationClaim[]
 ): Promise<void> {
   await persistClaims(fixture, claims);
-  // Ingest syncs the links after the slice commits.
   await syncSessionEvidenceLinks(fixture.organizationId, [fixture.sessionId]);
 }
 
-/**
- * One ingest slice and its post-commit phase: the links are synced only for a
- * slice that wrote the session's snapshot, as `upsert-sessions-batch.ts` does.
- */
 async function ingestClaims(
   fixture: Fixture,
   claims: OperationClaim[]
@@ -661,7 +648,6 @@ async function linksSyncedDigest(fixture: Fixture): Promise<string | null> {
   return snapshot.linksSyncedDigest;
 }
 
-/** The document's resolved links, read as the fixture user. */
 function resolvedLinks(fixture: Fixture) {
   return artifactLinksService.findResolvedLinksPage(
     fixture.organizationId,
@@ -672,7 +658,6 @@ function resolvedLinks(fixture: Fixture) {
   );
 }
 
-/** The document's tree-mode resolved links, read as the fixture user. */
 function resolvedTree(fixture: Fixture, window: ResolvedLinkWindow) {
   return artifactLinksService.findResolvedLinkTreePage(
     fixture.organizationId,
@@ -684,10 +669,6 @@ function resolvedTree(fixture: Fixture, window: ResolvedLinkWindow) {
   );
 }
 
-/**
- * Stores the session link as the tree query's second page, so a read at that
- * offset is served from the page cache rather than a fresh traversal.
- */
 async function cacheTreePage(fixture: Fixture): Promise<ResolvedLinkWindow> {
   const link = await withDb((db) =>
     db.artifactLink.findFirstOrThrow({
@@ -729,7 +710,6 @@ function links(fixture: Fixture) {
   );
 }
 
-/** A slug-lane output mention of the document, with no evidence behind it. */
 async function persistOutputMention(fixture: Fixture): Promise<void> {
   await withDb.tx(
     (tx) =>

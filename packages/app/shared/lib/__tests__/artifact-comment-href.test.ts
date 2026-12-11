@@ -1,21 +1,18 @@
 import { ArtifactDetailTab } from "@repo/app/shared/lib/artifact-detail-tab";
 import {
   ARTIFACT_COMMENT_PARAM,
+  ARTIFACT_COMMENT_REPLY_PARAM,
   DEFAULT_TAB_PARAM,
 } from "@repo/app/shared/lib/detail-route-params";
 import type { ReadonlySearchParams } from "@repo/navigation/navigation-adapter";
 import { describe, expect, it } from "vitest";
 import {
+  readArtifactCommentReplyId,
   readArtifactCommentThreadId,
+  rootArtifactCommentHref,
   withArtifactCommentParam,
 } from "../artifact-comment-href";
 
-/**
- * ISS-11004 / ISS-10980: one `?comment=` contract, written by the Session and
- * Branch Activity tabs. Each names the tab its comments rail is beside, which
- * differs per surface — Session's rail is inside its Sessions panel, Branch's
- * is page-level but shown beside Artifact and Sessions only.
- */
 const params = (query: string): ReadonlySearchParams =>
   new URLSearchParams(query) as unknown as ReadonlySearchParams;
 
@@ -76,11 +73,6 @@ describe("withArtifactCommentParam", () => {
     expect(url.searchParams.get(ARTIFACT_COMMENT_PARAM)).toBe(THREAD_ID);
   });
 
-  /**
-   * The address REPLACES whatever tab the reader was on. An address that left
-   * them on a tab with no rail beside it could not open the thread it names,
-   * which is the whole point of the link.
-   */
   it("replaces the reader's tab with the rail's", () => {
     const href = withArtifactCommentParam({
       path: "/org/branches/b-1",
@@ -109,5 +101,76 @@ describe("withArtifactCommentParam", () => {
     expect(url.searchParams.getAll(ARTIFACT_COMMENT_PARAM)).toEqual([
       THREAD_ID,
     ]);
+  });
+});
+
+describe("a reply's comment link (ISS-15115)", () => {
+  const REPLY_ID = "00000000-0000-7000-8000-0000000000bb";
+
+  it("names the reply beside its thread, and reads it back", () => {
+    const href = withArtifactCommentParam({
+      path: "/org/documents/PRD-1",
+      railTab: ArtifactDetailTab.Artifact,
+      replyId: REPLY_ID,
+      searchParams: params(""),
+      threadId: THREAD_ID,
+    });
+
+    const url = new URL(href, "https://app.example.test");
+    expect(readArtifactCommentThreadId(url.searchParams)).toBe(THREAD_ID);
+    expect(readArtifactCommentReplyId(url.searchParams)).toBe(REPLY_ID);
+  });
+
+  it("drops the reader's reply when it links a whole thread", () => {
+    const href = withArtifactCommentParam({
+      path: "/org/documents/PRD-1",
+      railTab: ArtifactDetailTab.Artifact,
+      searchParams: params(
+        `${ARTIFACT_COMMENT_PARAM}=other&${ARTIFACT_COMMENT_REPLY_PARAM}=${REPLY_ID}`
+      ),
+      threadId: THREAD_ID,
+    });
+
+    const url = new URL(href, "https://app.example.test");
+    expect(url.searchParams.get(ARTIFACT_COMMENT_PARAM)).toBe(THREAD_ID);
+    expect(url.searchParams.has(ARTIFACT_COMMENT_REPLY_PARAM)).toBe(false);
+  });
+
+  it("names no reply on a thread-only link", () => {
+    expect(
+      readArtifactCommentReplyId(
+        params(`${ARTIFACT_COMMENT_PARAM}=${THREAD_ID}`)
+      )
+    ).toBeNull();
+  });
+});
+
+describe("rootArtifactCommentHref (ISS-15115)", () => {
+  it("moves a comment link onto the artifact's route, keeping only the link's own params", () => {
+    const href = `/acme/inbox?filter=unread&${DEFAULT_TAB_PARAM}=${ArtifactDetailTab.Sessions}&${ARTIFACT_COMMENT_PARAM}=thread-1&${ARTIFACT_COMMENT_REPLY_PARAM}=reply-1`;
+
+    const url = new URL(
+      rootArtifactCommentHref(href, "/acme/documents/PRD-7"),
+      "https://app.example.test"
+    );
+
+    expect(url.pathname).toBe("/acme/documents/PRD-7");
+    expect([...url.searchParams.keys()].sort()).toEqual(
+      [
+        ARTIFACT_COMMENT_PARAM,
+        ARTIFACT_COMMENT_REPLY_PARAM,
+        DEFAULT_TAB_PARAM,
+      ].sort()
+    );
+    expect(url.searchParams.get(ARTIFACT_COMMENT_REPLY_PARAM)).toBe("reply-1");
+  });
+
+  it("roots a link that carries no comment at the artifact itself", () => {
+    expect(
+      rootArtifactCommentHref(
+        "/acme/inbox?filter=unread",
+        "/acme/documents/PRD-7"
+      )
+    ).toBe("/acme/documents/PRD-7");
   });
 });

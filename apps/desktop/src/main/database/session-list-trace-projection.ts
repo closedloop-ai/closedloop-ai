@@ -1,10 +1,4 @@
-/**
- * @file session-list-trace-projection.ts
- * @description Revisioned Desktop-local cache for the compact trace facts used
- * by the Sessions list. Source-table triggers invalidate rows transactionally;
- * repair derives and promotes one session inside one writer transaction.
- */
-
+import { randomUUID } from "node:crypto";
 import {
   REPOSITORY_FULL_NAME_MAX_LENGTH,
   SessionPrRelationType,
@@ -18,13 +12,11 @@ import type { SyncedAgentSession } from "../agent-sync/agent-session-sync-contra
 import type { DesktopPrisma, DesktopPrismaReader } from "./prisma-client.js";
 import { selectRowsByIds } from "./session-detail-mappers.js";
 
-// Bump when canonical trace or list-field derivation changes persisted output.
-// 3: ISS-12709 stopped emitting gitDiffStats/branchDiffStats. DROP COLUMN fires
-// no invalidation trigger, so without this bump an upgraded store keeps serving
-// the old diff stats out of cached rows until each session is next touched.
-const SESSION_LIST_TRACE_ALGORITHM_VERSION = 3;
+const SESSION_LIST_TRACE_ALGORITHM_VERSION = 5;
 export const SESSION_LIST_TRACE_PROJECTION_REVISION =
   SESSION_LIST_TRACE_ALGORITHM_VERSION * 1000 + AUTONOMY_FORMULA_VERSION;
+
+const BUILD_CLAIM_REVISION = -1;
 
 const diffStatsSchema = z.object({
   filesChanged: z.number(),
@@ -180,7 +172,7 @@ export type SessionListTraceProjection = {
 type StoredProjectionRow = {
   session_id: string;
   revision: number;
-  payload: string;
+  payload: string | null;
 };
 
 type BuildProjection = (
@@ -188,14 +180,14 @@ type BuildProjection = (
   sessionId: string
 ) => Promise<SessionListTraceProjection | null>;
 
-/** Read only current, validated projection rows for the requested sessions. */
 export async function readSessionListTraceProjections(
   reader: DesktopPrismaReader,
   ids: string[]
 ): Promise<Map<string, SessionListTraceProjection>> {
   const rows = await selectRowsByIds<StoredProjectionRow>(
     reader,
-    `SELECT session_id, revision, json(payload) AS payload
+    `SELECT session_id, revision,
+            CASE WHEN json_valid(payload, 5) THEN json(payload) END AS payload
        FROM session_list_trace_projection
       WHERE session_id IN (__IDS__)`,
     ids
@@ -213,11 +205,6 @@ export async function readSessionListTraceProjections(
   return projections;
 }
 
-/**
- * Repair missing/stale rows one session per transaction. Source mutations use
- * the same serialized writer and invalidate through triggers, so each promoted
- * payload describes exactly the source snapshot committed with it.
- */
 export async function ensureSessionListTraceProjections(
   prisma: DesktopPrisma,
   ids: string[],
@@ -269,8 +256,11 @@ export async function ensureSessionListTraceProjections(
 }
 
 function parseStoredProjection(
-  payload: string
+  payload: string | null
 ): SessionListTraceProjection | null {
+  if (payload === null) {
+    return null;
+  }
   let decoded: unknown;
   try {
     decoded = JSON.parse(payload);
@@ -282,4 +272,85 @@ function parseStoredProjection(
     return null;
   }
   return parsed.data;
+}
+
+export async function claimMissingActiveProjections(
+  prisma: DesktopPrisma,
+  ids: string[]
+): Promise<Map<string, string>> {
+  const claims = new Map<string, string>();
+  try {
+    const missing = await prisma.read(async (reader) => {
+      const rows = await selectRowsByIds<{ id: string; status: string }>(
+        reader,
+        "SELECT id, status FROM sessions WHERE id IN (__IDS__)",
+        ids
+      );
+      const activeIds = rows
+        .filter((row) => row.status === SESSION_STATUS.ACTIVE)
+        .map((row) => row.id);
+      const current = await readSessionListTraceProjections(reader, activeIds);
+      return activeIds.filter((id) => !current.has(id));
+    });
+    if (missing.length === 0) {
+      return claims;
+    }
+    await prisma.write(async (writer) => {
+      for (const sessionId of missing) {
+        if ((await readSessionListTraceProjections(writer, [sessionId])).size) {
+          continue;
+        }
+        const claim = randomUUID();
+        const written = await writer.$executeRawUnsafe(
+          `INSERT INTO session_list_trace_projection
+             (session_id, revision, payload, updated_at)
+           SELECT id, $2, '{}', $3 FROM sessions WHERE id = $1
+           ON CONFLICT(session_id) DO UPDATE SET
+             revision = excluded.revision,
+             payload = excluded.payload,
+             updated_at = excluded.updated_at`,
+          sessionId,
+          BUILD_CLAIM_REVISION,
+          claim
+        );
+        if (written > 0) {
+          claims.set(sessionId, claim);
+        }
+      }
+    });
+  } catch {
+    return new Map();
+  }
+  return claims;
+}
+
+export async function promoteClaimedProjections(
+  prisma: DesktopPrisma,
+  claims: Map<string, string>,
+  projections: Map<string, SessionListTraceProjection>
+): Promise<void> {
+  if (claims.size === 0) {
+    return;
+  }
+  try {
+    await prisma.write(async (writer) => {
+      for (const [sessionId, claim] of claims) {
+        const projection = projections.get(sessionId);
+        if (!projection) {
+          continue;
+        }
+        await writer.$executeRawUnsafe(
+          `UPDATE session_list_trace_projection
+              SET revision = $2, payload = $3, updated_at = $4
+            WHERE session_id = $1 AND revision = $5 AND updated_at = $6`,
+          sessionId,
+          SESSION_LIST_TRACE_PROJECTION_REVISION,
+          JSON.stringify(projection),
+          new Date().toISOString(),
+          BUILD_CLAIM_REVISION,
+          claim
+        );
+      }
+    });
+  } catch {}
 }

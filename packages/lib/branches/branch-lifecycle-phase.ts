@@ -11,11 +11,6 @@ export type BranchLifecyclePhaseEvent = {
   evidenceId?: string | null;
 };
 
-/**
- * Build ordered same-session lifecycle segments from deterministic boundary
- * events. This helper intentionally ignores `BranchSessionRole`; that role is a
- * whole-session membership/context classifier, not phase attribution.
- */
 export function deriveBranchLifecyclePhaseSegments(input: {
   events: readonly BranchLifecyclePhaseEvent[];
   sessionStartedAt?: string | null;
@@ -57,10 +52,6 @@ export function deriveBranchLifecyclePhaseSegments(input: {
   );
 }
 
-/**
- * Normalize legacy or optional lifecycle fields for consumers. Missing producer
- * support degrades to an empty list; populated segments sort by sequence.
- */
 export function normalizeBranchLifecyclePhaseSegments(
   segments: readonly BranchLifecyclePhaseSegment[] | null | undefined
 ): BranchLifecyclePhaseSegment[] {

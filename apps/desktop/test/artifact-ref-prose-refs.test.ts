@@ -1,17 +1,3 @@
-/**
- * @file artifact-ref-prose-refs.test.ts
- * @description ISS-5764 + ISS-5763 — PR and branch references named in PROSE.
- *
- * Every assertion drives the PRODUCTION entry point (`extractArtifactRefs`), not
- * the finder helpers in isolation, so deleting the pass registration — not just
- * the finders — turns these red.
- *
- * The adjacency fixtures below are transcribed from the real orchestrator
- * session that motivated the ticket (73 sub-agents, 123 transcripts), which
- * reported `prs: []` while its prose named at least eight PRs. Each named form
- * is covered, INCLUDING the markdown table whose only occurrence of "PR" is the
- * column header — the case every "within N characters" window fails.
- */
 import assert from "node:assert/strict";
 import {
   ArtifactRefConfidence,
@@ -38,7 +24,6 @@ function makeSession(
   });
 }
 
-/** Build a session whose only content is one assistant message. */
 function sessionSaying(text: string): NormalizedSession {
   return makeSession({
     messages: [{ role: "assistant", timestamp: null, text }],
@@ -58,10 +43,6 @@ function branchNamesOf(refs: ArtifactRefRecord[]): string[] {
     .map((r) => r.branchName ?? "")
     .sort();
 }
-
-// ---------------------------------------------------------------------------
-// Adjacency forms — ISS-5764
-// ---------------------------------------------------------------------------
 
 describe("PR mentions in prose — adjacency forms", () => {
   test("same sentence: vocabulary and number in one sentence", () => {
@@ -115,9 +96,6 @@ describe("PR mentions in prose — adjacency forms", () => {
     assert.deepEqual(prNumbersOf(refs), [4403, 4404]);
   });
 
-  // The mandatory structural case: the ONLY occurrence of "PR" is the column
-  // header, several rows and hundreds of characters away from every number it
-  // scopes. A linear proximity window cannot reach it.
   test("markdown table: a `PR` column header scopes its whole column", () => {
     const refs = extractArtifactRefs(
       sessionSaying(
@@ -149,8 +127,6 @@ describe("PR mentions in prose — adjacency forms", () => {
       ),
       NOW
     );
-    // #101/#102 sit under `Issue`; only the `PR` column resolves. A block-scope
-    // rule would wrongly return all four.
     assert.deepEqual(prNumbersOf(refs), [4678, 4679]);
   });
 
@@ -246,10 +222,6 @@ describe("PR mentions in prose — precision", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Branch mentions — precision over recall
-// ---------------------------------------------------------------------------
-
 describe("branch mentions in prose", () => {
   test("branch-shaped token adjacent to branch vocabulary resolves", () => {
     const refs = extractArtifactRefs(
@@ -320,10 +292,6 @@ describe("branch mentions in prose", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Sidecar reach — ISS-5763
-// ---------------------------------------------------------------------------
-
 describe("sub-agent sidecar reach", () => {
   test("a PR named only in a SIDECAR sub-agent's tool input surfaces on the parent", () => {
     const session = makeSession({
@@ -380,8 +348,6 @@ describe("sub-agent sidecar reach", () => {
       messages: [
         { role: "assistant", timestamp: null, text: "PR #4682 is the base." },
       ],
-      // The Claude parser DUAL-PUSHES an in-line sidechain tool use to both
-      // arrays as the same object; `collectSessionToolUses` dedupes on its id.
       toolUses: [shared],
       subagents: [{ id: "agent-a", name: "lane-1", toolUses: [shared] }],
     });
@@ -399,9 +365,6 @@ describe("sub-agent sidecar reach", () => {
           id: "toolu_shell_1",
           name: "Bash",
           timestamp: null,
-          // Names the vocabulary and a number, but it is a command, not prose:
-          // the command passes own it, and re-reading it here would mint a
-          // duplicate weaker ref for a PR this session merely viewed.
           input: { command: "echo 'the PR is #4710'" },
         },
       ],
@@ -409,10 +372,6 @@ describe("sub-agent sidecar reach", () => {
     assert.deepEqual(prNumbersOf(extractArtifactRefs(session, NOW)), []);
   });
 });
-
-// ---------------------------------------------------------------------------
-// The dangerous interaction: a prose mention must never weaken real evidence
-// ---------------------------------------------------------------------------
 
 describe("prose mentions never downgrade stronger evidence", () => {
   test("a prose mention of an AUTHORED PR leaves the created ref intact", () => {
@@ -443,12 +402,8 @@ describe("prose mentions never downgrade stronger evidence", () => {
       (r) => r.relation === ArtifactRefRelation.Created
     );
     assert.ok(created, "the authored PR ref must survive the prose mention");
-    // The authoring record keeps its own method and confidence — the prose
-    // mention neither replaced it nor rewrote its evidence.
     assert.notEqual(created.method, ArtifactRefMethod.PrMentionInProse);
     assert.notEqual(created.confidence, ArtifactRefConfidence.PrMentionInProse);
-    // …and the prose mention, if present at all, is a SEPARATE `referenced`
-    // record, so the cloud's Authored-wins purge precedence is untouched.
     for (const ref of prRefs) {
       if (ref.confidence === ArtifactRefConfidence.PrMentionInProse) {
         assert.equal(ref.relation, ArtifactRefRelation.Referenced);
@@ -515,8 +470,6 @@ describe("prose mentions never downgrade stronger evidence", () => {
 });
 
 describe("branch mentions — measured false-positive controls", () => {
-  // Each input below is a real shape from the local-corpus measurement that the
-  // first cut of this heuristic wrongly minted as a branch.
   const proseAlternations = [
     "On that branch I had to fix/rebut the finding.",
     "The branch work was refactor/hardening only.",
@@ -547,9 +500,6 @@ describe("branch mentions — measured false-positive controls", () => {
 
 describe("regressions found in review", () => {
   test("CRLF line endings do not collapse block scoping", () => {
-    // Transcripts are JSONL from external harnesses and carry pasted Windows
-    // content. `\n[ \t]*\n` never matches `\r\n\r\n`, so before normalization
-    // the whole message became ONE block and every precision guarantee died.
     const refs = extractArtifactRefs(
       sessionSaying("Raised the PR this morning.\r\n\r\nChecklist item #1234."),
       NOW
@@ -568,9 +518,6 @@ describe("regressions found in review", () => {
   });
 
   test("prose above a table in the same block is still scoped", () => {
-    // The table branch used to `continue`, discarding every line above the
-    // header — losing the most basic adjacency form purely because a table
-    // happened to follow it.
     const refs = extractArtifactRefs(
       sessionSaying(
         [
@@ -601,9 +548,6 @@ describe("regressions found in review", () => {
   });
 
   test("a described slug WITH a file extension is still rejected", () => {
-    // The original fixture used `docs/plan.md`, whose slug has no digit or
-    // hyphen — so it died at the described-slug gate and the extension gate was
-    // never reached. This one clears every earlier gate.
     const refs = extractArtifactRefs(
       sessionSaying("On that branch I edited docs/iss-5764-notes.md."),
       NOW
@@ -612,9 +556,6 @@ describe("regressions found in review", () => {
   });
 
   test("an upper-case namespace with a described slug is still rejected", () => {
-    // `DOCS/skill-docs` clears the described-slug gate (it has a hyphen), so it
-    // genuinely exercises the lower-case namespace rule rather than passing for
-    // an unrelated reason.
     const refs = extractArtifactRefs(
       sessionSaying("I pushed DOCS/skill-docs and Feature/FEA-1316 today."),
       NOW
@@ -632,7 +573,6 @@ describe("regressions found in review", () => {
 });
 
 describe("session repo resolution for bare `#N`", () => {
-  /** A session whose `artifacts.repo` is a bare CWD basename, as in real data. */
   function bareRepoSession(
     overrides: Partial<NormalizedSession> = {}
   ): NormalizedSession {
@@ -686,9 +626,6 @@ describe("session repo resolution for bare `#N`", () => {
     assert.equal(pr?.repoFullName, REPO);
   });
 
-  // The falsification case: ONE incidental upstream URL used to capture every
-  // bare `#N` and every prose branch in the session, because an exact tie fell
-  // to the byte-order tie-break and `anthropics/…` sorts before `closedloop-ai/…`.
   test("a foreign repo read during the session never wins over the session's own", () => {
     const session = bareRepoSession({
       toolUses: [
@@ -729,10 +666,6 @@ describe("session repo resolution for bare `#N`", () => {
     assert.equal(branch?.repoFullName, REPO);
   });
 
-  // Review falsification (whitlockk, #4723): preferring a basename-matching
-  // candidate only fixed the TIE. With no matching candidate at all the vote
-  // still ran and handed the session's own bare `#N`s to the foreign repo
-  // outright — one incidental upstream URL was enough, no tie required.
   test("a foreign repo the session only read never captures a bare `#N`", () => {
     const session = bareRepoSession({
       toolUses: [
@@ -754,8 +687,6 @@ describe("session repo resolution for bare `#N`", () => {
 
     const refs = extractArtifactRefs(session, NOW);
 
-    // The URL the session READ still earns its own command-derived ref — that
-    // is the foreign repo speaking for itself, and is correct.
     assert.equal(
       refs.find(
         (r) =>
@@ -765,13 +696,10 @@ describe("session repo resolution for bare `#N`", () => {
       )?.repoFullName,
       "anthropics/claude-code"
     );
-    // The MENTION is unattributable, so no prose PR ref is minted for it at
-    // all — NOT one minted under `anthropics/claude-code`.
     assert.deepEqual(
       refs.filter((r) => r.method === ArtifactRefMethod.PrMentionInProse),
       []
     );
-    // Same veto on the branch side: present locally, but with no guessed repo.
     const branch = refs.find(
       (r) =>
         r.targetKind === ArtifactRefTargetKind.Branch &&
@@ -780,10 +708,6 @@ describe("session repo resolution for bare `#N`", () => {
     assert.equal(branch?.repoFullName, undefined);
   });
 
-  // The other direction, and the reason the mismatch is a THRESHOLD and not a
-  // flat `null`: a worktree/pool directory basename names no repo at all, and
-  // the corpus is full of them (`west-monroe`, `lyon`, `atlanta`, `tmp`,
-  // `testuser5`). Rejecting every unnamed basename deletes their real refs.
   test("a worktree basename still resolves the repo the session worked in", () => {
     const session = baseSession({
       sessionId: "worktree-session",
@@ -813,7 +737,6 @@ describe("session repo resolution for bare `#N`", () => {
     assert.equal(pr?.repoFullName, REPO);
   });
 
-  // The other direction — the threshold must not swallow the session's own repo.
   test("a session that declared no repo still resolves its attested one", () => {
     const session = baseSession({
       sessionId: "no-declared-repo-session",
@@ -851,9 +774,6 @@ describe("session repo resolution for bare `#N`", () => {
     const branch = extractArtifactRefs(session, NOW).find(
       (r) => r.targetKind === ArtifactRefTargetKind.Branch
     );
-    // Present locally, but with no fabricated repo — the cloud creates a BRANCH
-    // artifact keyed on repositoryFullName and never defers, so a guessed name
-    // would be permanent.
     assert.equal(branch?.repoFullName, undefined);
   });
 });
@@ -883,10 +803,6 @@ describe("prose and command evidence coexist as distinct records", () => {
       .map((r) => `${r.relation}|${r.method}|${r.confidence}`)
       .sort();
 
-    // Pinning BOTH exact triples is what makes this catch the mutation the
-    // earlier version could not: flipping the prose relation to `created` would
-    // collapse these to one row and fail here, where an existence-only check on
-    // the authored ref stayed green.
     assert.deepEqual(triples, [
       `${ArtifactRefRelation.Created}|${ArtifactRefMethod.PrCreateOutput}|${ArtifactRefConfidence.UrlMatch}`,
       `${ArtifactRefRelation.Referenced}|${ArtifactRefMethod.PrMentionInProse}|${ArtifactRefConfidence.PrMentionInProse}`,
@@ -927,15 +843,8 @@ describe("prose and command evidence coexist as distinct records", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Shell-through-MCP suppression — ISS-8268
-// ---------------------------------------------------------------------------
-
 describe("ISS-8268: shell-through-MCP inputs are not prose", () => {
   test("an MCP-shell command input is never scanned as prose", () => {
-    // Before ISS-8268 this exact shape minted branch_mention_in_prose — the
-    // orphaned-branch regression: command content read as prose because the
-    // suppression gate only knew the builtin shell-tool names.
     const session = makeSession({
       toolUses: [
         {

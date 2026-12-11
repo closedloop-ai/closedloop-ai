@@ -1,17 +1,3 @@
-/**
- * Regression test for FEA-3579 — "Agent component detail page freezes and
- * crashes the browser".
- *
- * Root cause: the detail-page Sessions/Branches tabs rendered EVERY row of the
- * component's usage history with no pagination or virtualization. A component
- * with a large usage history rendered thousands of DOM rows at once, blowing up
- * memory and freezing the tab.
- *
- * Fix: `DetailSessionsTab` / `DetailBranchesTab` cap the rendered rows at
- * `AGENTS_PAGE_SIZE`. These tests assert the DOM row count stays bounded even
- * when the underlying dataset is far larger.
- */
-
 import type { AgentComponent } from "@repo/api/src/types/agent-component";
 import { AgentComponentKind } from "@repo/api/src/types/agent-component";
 import type { AgentSessionListItem } from "@repo/api/src/types/agent-session";
@@ -27,8 +13,6 @@ import { createAgentSessionListItemFixture } from "../../sessions/session-list-f
 import { DetailBranchesTab } from "../detail-branches-tab";
 import { DetailSessionsTab } from "../detail-sessions-tab";
 
-// A dataset comfortably larger than the page-size cap so an unbounded render
-// would produce many more rows than the bound allows.
 const LARGE_COUNT = AGENTS_PAGE_SIZE * 3;
 
 const RE_SESSION_NAME = /^bounded-session-\d+$/;
@@ -73,8 +57,6 @@ function makeBranches(count: number): BranchRow[] {
     deletions: null,
     filesChanged: null,
     estimatedCostUsd: null,
-    // Distinct, monotonically increasing timestamps so ordering is testable:
-    // higher index == more recently active.
     lastActivityAt: new Date(Date.UTC(2026, 0, 1) + i * 60_000).toISOString(),
     sessionIds: [],
   })) as unknown as BranchRow[];
@@ -100,34 +82,19 @@ describe("detail tabs bounded render (FEA-3579)", () => {
   it("renders the shared empty state (not a body-less table) when Sessions is empty", () => {
     renderWithProviders(
       <DetailSessionsTab
-        // ISS-5363: a MEASURED zero. An UNSET count used to reach this copy only
-        // because the tab coerced it with `?? 0`; it now resolves to the honest
-        // unavailable state instead (see
-        // `detail-sessions-tab-unknown-usage.test.tsx`), so the true-zero case
-        // has to state the zero it is asserting.
         component={{ ...stubComponent, sessions: 0 }}
         sessions={[]}
       />
     );
 
-    // The DS EmptyState body, mirroring the shared Sessions list surface —
-    // never a bare GridTable header with no rows underneath. With a measured
-    // zero and no `usageSessions`, this is the honest true-zero copy, not the
-    // details-unavailable variant.
     expect(screen.getByText("No sessions yet")).toBeInTheDocument();
     expect(
       screen.getByText("No sessions have invoked this component yet.")
     ).toBeInTheDocument();
-    // No session-name rows render, and no truncation note.
     expect(screen.queryAllByText(RE_SESSION_NAME)).toHaveLength(0);
     expect(screen.queryByText(RE_SESSIONS_TRUNCATION_NOTE)).toBeNull();
   });
 
-  // whitlockk (#3688): an empty `sessionsTab` projection is NOT proof of zero
-  // usage. Desktop keeps a nonzero `component.sessions` metric (and
-  // `usageSessions` rows) when it cannot hydrate the individual session
-  // records, so the true-zero copy would contradict the metrics shown above.
-  // Split details-unavailable from true-zero.
   it("shows 'Session details unavailable' (not true-zero) when usage metrics exist but rows are empty", () => {
     renderWithProviders(
       <DetailSessionsTab
@@ -142,7 +109,6 @@ describe("detail tabs bounded render (FEA-3579)", () => {
         "This data source recorded usage but can't list the individual sessions."
       )
     ).toBeInTheDocument();
-    // Must NOT claim zero usage when the metric says otherwise.
     expect(screen.queryByText("No sessions yet")).toBeNull();
   });
 
@@ -171,9 +137,6 @@ describe("detail tabs bounded render (FEA-3579)", () => {
   });
 
   it("shows a 'Showing N of M' truncation note when Sessions dataset exceeds the cap", () => {
-    // ISS-5464: the total comes from the component's own `sessions` count, not
-    // from the delivered array length (which the server now bounds). Every real
-    // payload carries the count, so the fixture supplies it too.
     renderWithProviders(
       <DetailSessionsTab
         component={
@@ -201,10 +164,6 @@ describe("detail tabs bounded render (FEA-3579)", () => {
     expect(screen.queryByText(RE_SESSIONS_TRUNCATION_NOTE)).toBeNull();
   });
 
-  // Bug fix: on the agent-detail Sessions tab the session name looked like a
-  // link (hover underline) but did not navigate. `DetailSessionsTab` only wraps
-  // the name in an anchor when the surface injects `getSessionHref`; the
-  // agent-detail callers (web + desktop) now pass one. These assert the wiring.
   it("renders the session name as a navigable link when getSessionHref is provided", () => {
     renderWithProviders(
       <DetailSessionsTab
@@ -218,12 +177,6 @@ describe("detail tabs bounded render (FEA-3579)", () => {
     expect(link).toHaveAttribute("href", "/acme/sessions/session-0");
   });
 
-  // FEA-4051 regression: the session name was a raw `<a href>`, a dead click on
-  // the desktop renderer (its hash-store adapter does not intercept a raw
-  // anchor). The surface-agnostic `@repo/navigation` `Link` drives the active
-  // adapter on a plain left-click. A nested NavigationProvider (memory adapter)
-  // overrides the decorator's internal one so the navigation state is
-  // observable.
   it("drives the navigation adapter when the session name is clicked (not a raw anchor)", () => {
     const nav = createMemoryNavigation({ initialPath: "/agents" });
     render(
@@ -252,7 +205,6 @@ describe("detail tabs bounded render (FEA-3579)", () => {
     expect(
       screen.queryByRole("link", { name: "bounded-session-0" })
     ).toBeNull();
-    // The name still renders — just as non-navigable text.
     expect(screen.getByText("bounded-session-0")).toBeInTheDocument();
   });
 
@@ -266,9 +218,8 @@ describe("detail tabs bounded render (FEA-3579)", () => {
   });
 
   it("renders the shared empty state (not a body-less table) when Branches is empty", () => {
-    renderWithProviders(<DetailBranchesTab branches={[]} />);
+    renderWithProviders(<DetailBranchesTab branches={[]} usageSessions={[]} />);
 
-    // No `usageSessions` with branch attribution → honest true-zero copy.
     expect(screen.getByText("No branches yet")).toBeInTheDocument();
     expect(
       screen.getByText("No branches reference this component yet.")
@@ -276,11 +227,6 @@ describe("detail tabs bounded render (FEA-3579)", () => {
     expect(screen.queryAllByText(RE_BRANCH_NAME)).toHaveLength(0);
   });
 
-  // whitlockk (#3688): desktop's local detail reader always returns
-  // `branchesTab: []`, so an unconditional "no branches reference this
-  // component" is a claim its data cannot support. When `usageSessions` carries
-  // branch attribution but the branch rows aren't hydrated, show the honest
-  // details-unavailable copy instead of the true-zero claim.
   it("shows 'Branch details unavailable' (not true-zero) when usageSessions carry branch attribution but rows are empty", () => {
     renderWithProviders(
       <DetailBranchesTab
@@ -301,9 +247,6 @@ describe("detail tabs bounded render (FEA-3579)", () => {
   });
 
   it("retains the most-recently-active branches when truncating (deterministic slice)", () => {
-    // makeBranches assigns higher indices more-recent lastActivityAt values, so
-    // the newest AGENTS_PAGE_SIZE branches are the top indices. An unordered
-    // slice would keep the lowest indices instead.
     renderWithProviders(
       <DetailBranchesTab branches={makeBranches(LARGE_COUNT)} />
     );
@@ -322,10 +265,6 @@ describe("detail tabs bounded render (FEA-3579)", () => {
       <DetailBranchesTab branches={makeBranches(LARGE_COUNT)} />
     );
 
-    // ISS-5464: `branches.length` is a CAPPED array length (the wire
-    // `branchesTab` is bounded upstream by the session fan-out + dedupe) and the
-    // detail carries no uncapped branch count, so the total is stated as a FLOOR
-    // with the house `+` marker rather than as an exact count.
     expect(
       screen.getByText(
         new RegExp(`Showing ${AGENTS_PAGE_SIZE} of ${LARGE_COUNT}\\+ branches`)
@@ -333,15 +272,7 @@ describe("detail tabs bounded render (FEA-3579)", () => {
     ).toBeInTheDocument();
   });
 
-  // FEA-3520 regression: the Branches-tab recency sort called
-  // `lastActivityAt.localeCompare(...)`, assuming a string. A malformed record
-  // (the stage Skill-component crash class, same as #3208) can deliver a
-  // non-string `lastActivityAt` — a Date or epoch number — which threw a
-  // `TypeError` and took the tab down with it. The tab must render such rows
-  // without throwing.
   it("renders Branches with non-string lastActivityAt values without crashing", () => {
-    // A Date, an epoch number, and a missing value — every non-string shape a
-    // malformed record can carry for the recency-sort key.
     const nonStringActivity: unknown[] = [
       new Date(Date.UTC(2026, 5, 1)),
       Date.UTC(2026, 4, 1),
@@ -356,7 +287,6 @@ describe("detail tabs bounded render (FEA-3579)", () => {
       renderWithProviders(<DetailBranchesTab branches={malformed} />)
     ).not.toThrow();
 
-    // All three branch rows still render (none dropped, none threw).
     expect(screen.getAllByText(RE_BRANCH_NAME)).toHaveLength(3);
   });
 });

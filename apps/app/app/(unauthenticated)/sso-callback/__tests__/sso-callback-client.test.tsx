@@ -46,11 +46,8 @@ const GITHUB_UNANSWERED_BODY =
 const GOOGLE_UNANSWERED_BODY =
   REQUEST_UNANSWERED_DESCRIPTION[AuthTransitionLeg.Handshake]("Google");
 
-/** Must exceed AuthTransitionPanel's 400ms hold before anything renders. */
 const PAST_REVEAL_MS = 500;
-/** Must exceed the shared 10s ceiling. */
 const PAST_TIMEOUT_MS = 10_500;
-/** Must exceed the handshake's own 60s bound, counted from mount. */
 const PAST_HANDSHAKE_BOUND_MS = DEFAULT_API_TIMEOUT_MS + 1000;
 
 function renderClient(
@@ -75,6 +72,25 @@ afterEach(() => {
 });
 
 describe("SsoCallbackClient", () => {
+  it("keeps recovery available while the initial session delays the callback", async () => {
+    render(
+      <SsoCallbackClient
+        fallbackRedirectUrl={TARGET}
+        fallbackSignInHref={FALLBACK}
+        provider={DesktopSignInProvider.GitHub}
+        startCallback={false}
+      />
+    );
+    await vi.advanceTimersByTimeAsync(PAST_TIMEOUT_MS);
+
+    expect(screen.queryByTestId(CALLBACK_TEST_ID)).not.toBeInTheDocument();
+    expect(callbackProps).not.toHaveBeenCalled();
+    expect(screen.getByText(GITHUB_STALL_BODY)).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: CONTINUE_TO_SIGN_IN })
+    ).toHaveAttribute("href", FALLBACK);
+  });
+
   it("hands both fallback redirect URLs to Clerk's callback", () => {
     renderClient();
 
@@ -86,8 +102,6 @@ describe("SsoCallbackClient", () => {
     );
   });
 
-  // ISS-10913: the sign-UP arm is the only one Clerk takes when this attempt
-  // created an account, so it is the only one forced to the marked target.
   it("forces only the sign-up arm to the marked destination", () => {
     render(
       <SsoCallbackClient
@@ -103,16 +117,12 @@ describe("SsoCallbackClient", () => {
         signUpForceRedirectUrl: `${TARGET}&account_created=1`,
       })
     );
-    // The sign-in arm keeps the flow's own redirectUrl: nothing about where a
-    // returning user lands changes.
     expect(callbackProps.mock.calls[0]?.[0]).not.toHaveProperty(
       "signInForceRedirectUrl"
     );
   });
 
   it("forces nothing when no trusted destination rode in", () => {
-    // A resumed or malformed callback: this is exactly the behavior the route
-    // had before the marker existed.
     renderClient();
 
     expect(callbackProps.mock.calls[0]?.[0]).toMatchObject({
@@ -130,9 +140,6 @@ describe("SsoCallbackClient", () => {
     ).not.toBeInTheDocument();
   });
 
-  // The defect this route shipped with: Clerk's callback component surfaces
-  // nothing on a stall, so without a ceiling the spinner ran forever — on the
-  // LATER stop, with the desktop already sitting on its loopback listener.
   it("offers a manual sign-in path once the ceiling elapses", async () => {
     renderClient();
     await vi.advanceTimersByTimeAsync(PAST_TIMEOUT_MS);
@@ -142,21 +149,11 @@ describe("SsoCallbackClient", () => {
     ).toHaveAttribute("href", FALLBACK);
   });
 
-  // THE ISS-10564 REGRESSION, and a deliberate change to what this route's
-  // ceiling is allowed to SAY. Clerk's callback reports nothing either way, so
-  // ten seconds of silence is not evidence the handshake was refused — yet the
-  // ceiling painted "We couldn't finish signing you in" over a handshake that
-  // was still running, on the journey whose earlier hop had just succeeded. It
-  // now escalates the message, keeps the waiting state, and still offers the
-  // way out; the assertion that the failure heading is ABSENT here is the one
-  // that fails without the fix.
   it("stays a wait at the ceiling instead of reporting a refusal", async () => {
     renderClient();
     await vi.advanceTimersByTimeAsync(PAST_TIMEOUT_MS);
 
     expect(await screen.findByText(GITHUB_STALL_BODY)).toBeInTheDocument();
-    // By role: the escalated body sentence ends in the same words as the
-    // heading, so a bare text query matches both.
     expect(
       screen.getByRole("heading", { name: WAITING_HEADING })
     ).toBeInTheDocument();
@@ -169,8 +166,6 @@ describe("SsoCallbackClient", () => {
     ).toHaveAttribute("href", FALLBACK);
   });
 
-  // The handshake's own bound is the only thing here that may state a failure,
-  // and it states the fact the page actually holds: it stopped waiting.
   it("states that it stopped waiting once the handshake bound expires", async () => {
     renderClient();
     await vi.advanceTimersByTimeAsync(PAST_HANDSHAKE_BOUND_MS);
@@ -184,9 +179,6 @@ describe("SsoCallbackClient", () => {
     ).toHaveAttribute("href", FALLBACK);
   });
 
-  // Unmounting Clerk's callback would abort a slow-but-working handshake and
-  // strand the user for real. The recovery link is an escape hatch, not a
-  // cancellation — so it stays mounted past BOTH bounds.
   it("keeps Clerk's callback mounted past the ceiling", async () => {
     renderClient();
     await vi.advanceTimersByTimeAsync(PAST_TIMEOUT_MS);
@@ -203,9 +195,6 @@ describe("SsoCallbackClient", () => {
     expect(screen.getByTestId(CALLBACK_TEST_ID)).toBeInTheDocument();
   });
 
-  // This is the LATER stop in the same flow, so a Google user who stalls here
-  // has already spent the whole OAuth round trip. Telling them to "pick GitHub"
-  // is the wrong-door bug `/connect/github` was fixed for, one screen on.
   it("names the provider the user picked in the stalled copy", async () => {
     renderClient(DesktopSignInProvider.Google);
     await vi.advanceTimersByTimeAsync(PAST_TIMEOUT_MS);
@@ -227,14 +216,6 @@ describe("SsoCallbackClient", () => {
 
 describe("Clerk Smart CAPTCHA mount (ISS-11429)", () => {
   it("puts the `clerk-captcha` element in the document beside the callback", () => {
-    // Measured on the prod host: `Cannot initialize Smart CAPTCHA widget because
-    // the 'clerk-captcha' DOM element was not found; falling back to …` fired on
-    // `/sso-callback` for two separate sessions, and no element of this id
-    // existed anywhere in the repo. Clerk transfers a sign-in to a sign-up here
-    // when the provider account has no Closedloop user yet, and that arm runs bot
-    // protection — so the element has to exist BEFORE Clerk looks for it, which
-    // is what makes the outcome deterministic rather than a silent downgrade to
-    // the invisible widget.
     const { container } = renderClient();
 
     expect(

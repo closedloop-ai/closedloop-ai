@@ -1,10 +1,3 @@
-/**
- * ISS-12251 (PLN-2176 T-5.1, D-7): Desktop's local list item serves the local
- * creator as `assignee` and `createdBy`, beside `user`, all resolved from the
- * session's one `user_id`. An id the org directory cannot resolve omits both
- * keys: an explicit `null` assignee is an unassigned session to the shared Owner
- * resolver, which a not-yet-loaded directory is not.
- */
 import assert from "node:assert/strict";
 import { SESSION_STATUS } from "@repo/api/src/types/session-status";
 import type { BasicUser } from "@repo/api/src/types/user";

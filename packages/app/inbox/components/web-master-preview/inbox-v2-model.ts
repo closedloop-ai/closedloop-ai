@@ -1,12 +1,3 @@
-/**
- * Inbox v2 queue state model.
- *
- * Pure, DOM-free, and node-testable: the transitions here (what a view shows,
- * what "needs attention" counts, what the list clamps to, which fixture a
- * thread previews) are the parts of the Inbox whose bugs are invisible by eye.
- * The component in `inbox-v2.tsx` owns rendering and nothing else.
- */
-
 import {
   ArtifactType,
   InboxOrder,
@@ -17,7 +8,6 @@ import {
   viewLabels,
 } from "./inbox-v2-threads";
 
-/** Query keys the Inbox owns. Every durable control reads and writes these. */
 export const InboxQueryKey = {
   Order: "order",
   Thread: "thread",
@@ -29,10 +19,6 @@ export const InboxQueryKey = {
 const TYPE_FILTER_SEPARATOR = ",";
 const UNREAD_ONLY_ON = "1";
 
-/**
- * Narrowest the thread list may get, and the room the preview pane always
- * keeps. Both are workspace-relative so a 390px viewport never clips the list.
- */
 const MIN_LIST_WIDTH = 320;
 const MIN_PREVIEW_WIDTH = 420;
 export const DEFAULT_LIST_WIDTH = 430;
@@ -65,10 +51,6 @@ function toTypeFilters(value: string | null): ArtifactType[] {
     .filter((entry): entry is ArtifactType => known.has(entry));
 }
 
-/**
- * Every control the toolbar exposes is query-backed, so a refresh or a
- * back/forward navigation restores the same queue the user was looking at.
- */
 export function readInboxQueryState(params: URLSearchParams): InboxQueryState {
   return {
     order: toOrder(params.get(InboxQueryKey.Order)),
@@ -130,12 +112,6 @@ export type VisibleThreadsInput = {
   archivedIds: readonly string[];
   bookmarkedIds: readonly string[];
   order: InboxOrder;
-  /**
-   * The thread the URL currently names. It stays in the list even when a
-   * filter would drop it, so marking a row read under "Unread only" cannot
-   * make the detail pane fall through to a different conversation than the
-   * one the URL points at.
-   */
   selectedId: string | null;
   threads: readonly Thread[];
   typeFilters: readonly ArtifactType[];
@@ -176,11 +152,6 @@ export function selectVisibleThreads({
     );
 }
 
-/**
- * Threads that still need the reader. Archived threads are excluded because
- * archiving removes a thread from "Needs attention"; counting it here as well
- * as in `countArchivedActionable` would report the same thread twice.
- */
 export function countNeedsAttention(
   threads: readonly Thread[],
   archivedIds: readonly string[]
@@ -201,16 +172,6 @@ export function countArchivedActionable(
   ).length;
 }
 
-/**
- * The one clamp every width path shares — restore, keyboard, pointer, and a
- * workspace resize. A stored or default width wider than the workspace would
- * otherwise clip the list at the 390px the prototype sandbox requires.
- *
- * The list is capped so the preview keeps `MIN_PREVIEW_WIDTH`. Both minimums
- * only fit above `MIN_LIST_WIDTH + MIN_PREVIEW_WIDTH` of workspace, which is
- * why the component turns the split on at `lg` rather than `md`; below that the
- * panes stack and this clamp is not what is sizing the list.
- */
 export function clampListWidth(width: number, workspaceWidth: number): number {
   if (!(Number.isFinite(width) && Number.isFinite(workspaceWidth))) {
     return MIN_LIST_WIDTH;
@@ -229,11 +190,6 @@ export type ThreadPreviewTarget =
       fixtureKey: string;
     };
 
-/**
- * The anchored preview resolves both its fixture and its anchor from the
- * thread. A constant here would render one artifact for every thread of a
- * type, which is what review flagged on the issue, branch, and session paths.
- */
 export function resolveThreadPreview(thread: Thread): ThreadPreviewTarget {
   switch (thread.artifactType) {
     case ArtifactType.Branch:
@@ -271,6 +227,7 @@ export function getPrimaryThreadMessage(thread: Thread, selected: boolean) {
     body: thread.body,
     initials: thread.initials,
     time: thread.time,
+    createdAt: thread.createdAt,
   };
   if (selected) {
     return own;

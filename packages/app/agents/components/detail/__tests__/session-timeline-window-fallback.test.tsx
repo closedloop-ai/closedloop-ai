@@ -10,25 +10,7 @@ import {
   createAgentSessionDetailFixture,
   withProducerBinBounds,
 } from "../agent-session-detail-fixtures";
-import { AgentSessionDetailView } from "../agent-session-detail-view";
-
-/**
- * ISS-8771 — what the reader actually SEES when the 24-bucket projection could
- * not run.
- *
- * `use-session-timeline-scale.test.tsx` pins the hook's answer; this pins that
- * the answer reaches the screen, through `AgentSessionDetailView`, the
- * production entry point both surfaces mount. The two cases below are one
- * fixture differing in ONE fact — whether its bins carry the producer bounds
- * that say which clock they were measured on — so neither can pass for the
- * reason the other does:
- *
- *  - without bounds: the producer's own bars, and NO controls. The strip must
- *    not offer a scale toggle it cannot honour, nor imply a projection ran.
- *  - with bounds: the same bins, the same window, now 24 columns and a live
- *    toggle. Without this sibling the absence assertion above would also be
- *    satisfied by a component that failed to render at all.
- */
+import { AgentSessionShellView } from "../agent-session-shell-view";
 
 const STARTED_AT = "2026-06-10T12:00:00.000Z";
 const ENDED_AT = "2026-06-10T12:35:00.000Z";
@@ -37,11 +19,6 @@ const WINDOW = {
   startMs: Date.parse(STARTED_AT),
 };
 
-/**
- * Seven, chosen because it is neither 24 nor a factor of it: a fallback strip
- * drawing the producer's bars and a projected strip drawing the window are then
- * distinguishable by count alone.
- */
 const PRODUCER_BIN_COUNT = 7;
 const SCALE_CONTROL_NAME = "Timeline scale";
 const GROUP_BY_CONTROL_NAME = /group by/i;
@@ -106,7 +83,7 @@ function sessionWith(buckets: ActivityBucket[]): AgentSessionDetail {
 function renderDetail(session: AgentSessionDetail) {
   render(
     <AppCoreStoryProviders enabledFlags={[]}>
-      <AgentSessionDetailView
+      <AgentSessionShellView
         backHref="/sessions"
         isLoading={false}
         session={session}
@@ -133,9 +110,6 @@ describe("Session Timeline when the 24-bucket projection cannot run", () => {
   it("draws 24 bars and a live scale toggle once the bins carry bounds", () => {
     renderDetail(sessionWith(withProducerBinBounds(producerBins(), WINDOW)));
 
-    // 24 written out, not imported from `TIMELINE_VISIBLE_COLUMNS`: a case that
-    // reads its expectation from the constant it guards cannot fail when that
-    // constant moves.
     expect(
       screen.getAllByRole("button", { name: ANY_BUCKET_NAME_RE })
     ).toHaveLength(24);

@@ -44,12 +44,6 @@ const ACTIVE_KEY: ApiKey = {
   userId: "user-1",
 };
 
-/**
- * The real mutation hooks under the PRODUCTION client factory, so the shared
- * default `mutations.onError` is live and a second toast would be counted
- * (ISS-11410). Each case also pins the failure that settles after the surface
- * unmounts, which the legacy Settings tabs do on a tab switch.
- */
 function renderWithClient(ui: ReactNode) {
   return render(ui, {
     wrapper: createWrapperWithClient(makeQueryClient({ gcTime: 0 })),

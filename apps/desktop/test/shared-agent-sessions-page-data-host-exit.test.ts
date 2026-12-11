@@ -1,21 +1,3 @@
-/**
- * @file shared-agent-sessions-page-data-host-exit.test.ts
- * @description ISS-5808 (whitlockk review) — the Sessions page-data usage half must
- * classify a db-host exit by the TYPED error, not by its message.
- *
- * `handleExit` mints the same `db-host exited (code: N)` string whether or not
- * the supervisor armed a replacement fork, so the message form marked a
- * permanently-down host `usageErrorTransient` and the summary cards sat in the
- * quiet reconnecting state retrying against a host nobody was bringing back —
- * the same "transient label that outlives its own truth" this ticket removed
- * from the Branches boundary.
- *
- * This half also CATCHES its own rejection, so the outer read's re-drive never
- * sees the exit and cannot correct the verdict: the classification has to be
- * right here. Sibling file rather than an addition to
- * `shared-agent-sessions-api.test.ts`, which is on the shrink-only
- * `noExcessiveLinesPerFile` grandfather list.
- */
 import assert from "node:assert/strict";
 import { describe, test } from "vitest";
 import { getSharedAgentSessionsPageData } from "../src/main/session/shared-agent-sessions-page-data.js";

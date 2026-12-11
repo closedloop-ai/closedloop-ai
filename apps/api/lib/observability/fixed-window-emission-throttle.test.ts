@@ -1,12 +1,3 @@
-/**
- * ISS-6890. A throttle added to bound an unbounded log stream is only a fix if
- * the throttle's OWN state is bounded — a keyed `Map` fed from caller-reachable
- * input trades a log leak for a memory leak (root `AGENTS.md`: in-memory maps
- * used as caches or rate limiters must have bounded growth).
- *
- * Time is injected, never faked or slept: every case passes `now` explicitly.
- */
-
 import { describe, expect, it } from "vitest";
 import {
   EmissionRollupCause,
@@ -53,8 +44,6 @@ describe("FixedWindowEmissionThrottle", () => {
     throttle.record("k", "k", 1);
     throttle.record("k", "k", 2);
 
-    // 1 emitted + 2 suppressed = the 3 occurrences that actually happened, so
-    // sum(occurrences) across the emitted events stays exact.
     expect(throttle.record("k", "k", WINDOW_MS)).toEqual({
       emit: true,
       flushedSuppressedCount: 2,
@@ -68,9 +57,6 @@ describe("FixedWindowEmissionThrottle", () => {
       maxEntries,
     });
 
-    // Every key is distinct in all three parts, inside one window, so nothing
-    // can expire — the ONLY thing that can hold the map down is the cap. This is
-    // the case an unbounded Map fails: it would end at 400 entries.
     for (let i = 0; i < 400; i += 1) {
       const parts: RosterKeyParts = {
         organizationId: `org-${i}`,
@@ -107,8 +93,6 @@ describe("FixedWindowEmissionThrottle", () => {
     throttle.record(rosterKey(victim), victim, 0);
     throttle.record(rosterKey(victim), victim, 1);
     throttle.record(rosterKey(victim), victim, 2);
-    // Exceeds the cap and evicts the victim; its 2 suppressed occurrences must
-    // reach the aggregate rather than vanish with the entry.
     throttle.record(rosterKey(intruder), intruder, 3);
 
     expect(flushed).toEqual([{ sessionId: "session-a", count: 2 }]);
@@ -141,8 +125,6 @@ describe("FixedWindowEmissionThrottle", () => {
   });
 
   it("defaults to a bounded keyspace when no cap is supplied", () => {
-    // The production instances construct this without `maxEntries`, so the
-    // default must itself be a finite cap rather than "unbounded until told".
     expect(Number.isFinite(FIXED_WINDOW_EMISSION_MAX_ENTRIES)).toBe(true);
     const throttle = new FixedWindowEmissionThrottle<string>({ maxEntries: 3 });
     for (let i = 0; i < 50; i += 1) {
@@ -152,10 +134,6 @@ describe("FixedWindowEmissionThrottle", () => {
   });
 
   it("spends a raised per-window budget before suppressing, and rolls the rest up", () => {
-    // #5209 review: a caller may use a COARSE key as a spending budget rather
-    // than a correlation key. The budget must be a real ceiling — the N+1th
-    // occurrence is suppressed, not emitted — and the overflow still reaches the
-    // additive total through the next window's rollup.
     const BUDGET = 3;
     const throttle = new FixedWindowEmissionThrottle<string>({
       windowMs: WINDOW_MS,
@@ -201,12 +179,6 @@ describe("FixedWindowEmissionThrottle", () => {
     );
   });
 
-  /**
-   * #5508 review (whitlockk): before `drainExpired`, a suppressed count was only
-   * materialised when the SAME key was touched again after rollover, or when
-   * the map overflowed. A burst followed by quiet therefore left occurrences in
-   * process memory indefinitely — exactly the shape abuse takes.
-   */
   it("drains a closed window's suppressed count without the key being touched again", () => {
     const flushed: number[] = [];
     const throttle = new FixedWindowEmissionThrottle<string>({
@@ -222,8 +194,6 @@ describe("FixedWindowEmissionThrottle", () => {
 
     expect(throttle.drainExpired(WINDOW_MS * 2)).toBe(1);
     expect(flushed).toEqual([2]);
-    // Dropped, not merely flushed: a drained key must not re-flush the same
-    // occurrences when the caller's next drain comes round.
     expect(throttle.size).toBe(0);
     expect(throttle.drainExpired(WINDOW_MS * 10)).toBe(0);
     expect(flushed).toEqual([2]);
@@ -258,19 +228,9 @@ describe("FixedWindowEmissionThrottle", () => {
     throttle.record("k", "k", 0);
 
     expect(throttle.drainExpired(WINDOW_MS)).toBe(1);
-    // A rollup of zero denials is not an observation; emitting one would put a
-    // phantom occurrence in the monitored stream.
     expect(flushed).toEqual([]);
   });
 
-  /**
-   * The residual the drain's bound deliberately accepts, asserted rather than
-   * left as prose. The walk stops at the first key it cannot PROVE is expired
-   * — which is what makes it O(1) on a quiet request — so a key touched
-   * mid-window waits past its own `resetAt` until `lastTouchedAt + windowMs`.
-   * The lag is bounded by under two windows; it is not zero, and the module
-   * docstring must not claim otherwise.
-   */
   it("defers a key whose window closed early, then still drains it", () => {
     const flushed: number[] = [];
     const throttle = new FixedWindowEmissionThrottle<string>({
@@ -281,16 +241,11 @@ describe("FixedWindowEmissionThrottle", () => {
     });
 
     throttle.record("k", "k", 0);
-    // Touched mid-window: `resetAt` is still WINDOW_MS, but the last touch is
-    // half a window later.
     throttle.record("k", "k", WINDOW_MS / 2);
 
-    // The window is over at exactly WINDOW_MS, yet the drain cannot prove it
-    // and declines rather than risk flushing a live window.
     expect(throttle.drainExpired(WINDOW_MS)).toBe(0);
     expect(flushed).toEqual([]);
 
-    // Nothing is lost — the next drain past the provable bound takes it.
     expect(throttle.drainExpired(WINDOW_MS + WINDOW_MS / 2)).toBe(1);
     expect(flushed).toEqual([1]);
   });
@@ -314,13 +269,6 @@ describe("FixedWindowEmissionThrottle", () => {
     expect(throttle.size).toBe(0);
   });
 
-  /**
-   * ISS-7360: the two causes this class raises must be DISTINGUISHABLE at the
-   * `onFlush` boundary. Every other case here ignores the third argument, so a
-   * swap of the two labels — or a class that reported one constant for both —
-   * survived the whole suite, and `flushedBy` is the only facet that tells
-   * keyspace pressure apart from an ordinary quiet key.
-   */
   it("reports which terminal path materialised each suppressed count", () => {
     const flushed: Array<{ context: string; count: number; cause: string }> =
       [];
@@ -332,8 +280,6 @@ describe("FixedWindowEmissionThrottle", () => {
       },
     });
 
-    // `evicted` leaves by the keyspace cap: 3 occurrences, 2 suppressed, then a
-    // second key arrives inside the same window and pushes it out.
     throttle.record("evicted", "evicted", 0);
     throttle.record("evicted", "evicted", 1);
     throttle.record("evicted", "evicted", 2);
@@ -343,8 +289,6 @@ describe("FixedWindowEmissionThrottle", () => {
       { context: "evicted", count: 2, cause: EmissionRollupCause.Eviction },
     ]);
 
-    // `survivor` leaves by the clock instead: one suppressed occurrence, then
-    // quiet, then a drain past its window.
     throttle.record("survivor", "survivor", 4);
     throttle.drainExpired(WINDOW_MS * 2);
 

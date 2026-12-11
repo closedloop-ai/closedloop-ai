@@ -68,12 +68,6 @@ const headSha = "b".repeat(40);
 export const BRANCH_OWNER_AVATAR_URL =
   "https://img.clerk.com/branch-owner-avatar.png" as const;
 
-/**
- * Complete canonical projection fixture shared by web-adapter and Desktop IPC
- * tests. It deliberately combines repository-qualified PR identity, partial
- * Session hydration, incomplete cost/metrics, permissions, and typed evidence
- * failures so a transport mapper cannot silently discard difficult fields.
- */
 export const canonicalBranchProjectionFixture: CanonicalBranchProjectionV1 = {
   version: BranchProjectionVersion.V1,
   common: {
@@ -334,7 +328,6 @@ export const canonicalBranchProjectionFixture: CanonicalBranchProjectionV1 = {
   },
 };
 
-/** List response used identically by shared/web and authenticated Desktop tests. */
 export const canonicalBranchListResponseFixture: BranchListResponse = {
   items: [
     {
@@ -377,10 +370,8 @@ export const canonicalBranchListResponseFixture: BranchListResponse = {
   readSource: ReadSource.Cloud,
 };
 
-/** Immutable selected-PR revision shared by focused evidence variants. */
 export const canonicalPullRequestRevisionFixture = { baseSha, headSha };
 
-/** Alternate valid union branches that cannot coexist in the complete base. */
 export const canonicalBranchProjectionVariants = [
   {
     ...canonicalBranchProjectionFixture,
@@ -448,7 +439,6 @@ export const canonicalBranchProjectionVariants = [
   },
 ] satisfies readonly CanonicalBranchProjectionV1[];
 
-/** Detail response used to pin the generic `/branches/:id` transport path. */
 export const canonicalBranchDetailResponseFixture: BranchPageDetail = {
   ...canonicalBranchListResponseFixture.items[0]!,
   prBody: null,

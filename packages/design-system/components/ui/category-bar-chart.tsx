@@ -30,12 +30,6 @@ const CHART_CONFIG: ChartConfig = {
 };
 const NUMBER_FORMATTER = new Intl.NumberFormat("en-US");
 
-/**
- * Categorical bar chart composite. Renders one colored bar per datum, either
- * vertically (default) or horizontally for label-heavy data. Built on the
- * shared `chart.tsx` primitives + Recharts; framework-agnostic so it renders in
- * both the Next web app and the desktop renderer.
- */
 export function CategoryBarChart({
   data,
   horizontal = false,
@@ -50,34 +44,13 @@ export function CategoryBarChart({
   data: CategoryDatum[];
   horizontal?: boolean;
   emptyMessage?: string;
-  // Formats the bar value on the numeric axis + tooltip (e.g. currency).
-  // Defaults to a plain grouped-number formatter.
   valueFormatter?: (value: number) => string;
-  // Allow fractional ticks on the numeric axis (e.g. sub-dollar spend). Defaults
-  // to false so integer-count metrics (tokens, PRs) keep whole-number ticks.
   allowDecimals?: boolean;
-  // Render each bar's value (via `valueFormatter`) directly on the bar so it's
-  // readable without hovering the tooltip. Defaults to false to preserve the
-  // hover-only behavior of existing category charts. Opt in per chart (e.g.
-  // Spend by model). The tooltip is unaffected and still shows on hover.
   showValueLabels?: boolean;
   selectedKey?: string | null;
   onDatumClick?: (datum: CategoryDatum) => void;
-  // Fixed datum-key → color map, for a chart whose categories are SEMANTIC
-  // rather than merely categorical (e.g. good / bad / unknown). Without it the
-  // generic index palette paints meaning it does not have — the failure bucket
-  // landing on whatever token its position happens to draw. Keys not present
-  // fall back to the index palette, so a partial map is safe.
   colorByKey?: Readonly<Record<string, string>>;
 }) {
-  // Memoize the color-decorated data so its reference stays stable across
-  // selection-only re-renders. Recharts keys the bar enter-animation off the
-  // `data` prop's reference identity (see recharts' useAnimationId); rebuilding
-  // this array on every render made the bars re-animate — and visibly jump —
-  // each time a datum was selected (FEA-2499). Recomputing only when `data`
-  // actually changes keeps the enter animation on real data/range changes while
-  // holding the bars still during selection. Selection only moves the overlaid
-  // ReferenceLine tracker, which does not alter bar geometry or the axis domain.
   const colored = useMemo(
     () =>
       data.map((datum, index) => ({
@@ -127,9 +100,6 @@ export function CategoryBarChart({
         {horizontal ? (
           <>
             <XAxis hide tickFormatter={formatTick} type="number" />
-            {/* interval={0} forces every category (one per horizontal bar) to
-                render its label — Recharts otherwise auto-skips ticks when bars
-                are dense, leaving unlabeled bars the reader can't identify. */}
             <YAxis
               axisLine={true}
               dataKey="key"
@@ -176,16 +146,7 @@ export function CategoryBarChart({
             y={horizontal ? selectedDatum.key : undefined}
           />
         ) : null}
-        {/* Round only the bar's free end; the corners meeting the axis stay
-            square. radius order is [top-left, top-right, bottom-right,
-            bottom-left]: horizontal bars grow rightward (square left edge),
-            vertical bars grow upward (square bottom edge). */}
         <Bar dataKey="value" radius={horizontal ? [0, 4, 4, 0] : [4, 4, 0, 0]}>
-          {/* On-bar value labels supplement (don't replace) the tooltip. They
-              sit past the bar's free end — right for horizontal, top for
-              vertical — which keeps tiny bars' labels legible near the axis and
-              gives every category its own row/column so labels don't overlap
-              even with many models present. */}
           {showValueLabels ? (
             <LabelList
               className="fill-foreground tabular-nums"
@@ -263,9 +224,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
-// Extra plot margin reserving room for on-bar value labels so they aren't
-// clipped past the bar's free end: horizontal bars grow rightward, vertical
-// bars grow upward. Empty when labels are off so default layout is unchanged.
 function valueLabelMargin(
   showValueLabels: boolean,
   horizontal: boolean

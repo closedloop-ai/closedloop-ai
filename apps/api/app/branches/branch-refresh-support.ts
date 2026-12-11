@@ -23,10 +23,7 @@ import {
 } from "@/lib/record-write-in-transaction";
 import { finalizeCloudBranchProductResponse } from "./branch-product-response-eligibility";
 import { projectCloudBranchRefreshDetail } from "./branch-read-service/canonical-projection";
-import type {
-  BranchArtifactRow,
-  BranchDetailArtifactRow,
-} from "./branch-read-service/persisted-row-read";
+import type { BranchDetailArtifactRow } from "./branch-read-service/persisted-row-read";
 
 const BRANCH_REFRESH_WINDOW_MS = 30_000;
 const BRANCH_REFRESH_ORG_BUCKET_LIMIT = 20;
@@ -110,14 +107,6 @@ export async function refreshTombstonedBranchPullRequest(
   };
 }
 
-/**
- * Consume one refresh from the caller's bucket and then the organization's.
- * Unrecorded, each bucket is its own transaction with its own P2002 retry, as
- * on main, so an organization refusal keeps the caller's spend. Recorded, both
- * share ONE transaction and `recordConsumed` runs on it only when both buckets
- * admitted the refresh, so a receipt that cannot be stored gives the budget
- * back (ISS-12552).
- */
 export function consumeRefreshBudget(
   organizationId: string,
   actor: RefreshActor,
@@ -132,7 +121,6 @@ export function consumeRefreshBudget(
   });
 }
 
-/** Main's shape: the caller's bucket, then the organization's, apart. */
 async function consumeRefreshBudgetUnrecorded(
   organizationId: string,
   actor: RefreshActor,
@@ -188,9 +176,6 @@ async function consumeRefreshBudgetRecorded(
   try {
     return await consume();
   } catch (error) {
-    // A concurrent first consumer created a bucket row between the read and
-    // the insert. The failed transaction rolled back whole, so both buckets
-    // are retried on a fresh one.
     if (getPrismaErrorCode(error) !== "P2002") {
       throw error;
     }
@@ -200,7 +185,7 @@ async function consumeRefreshBudgetRecorded(
 
 export async function claimPullRequestRefresh(
   organizationId: string,
-  target: BranchArtifactRow,
+  target: BranchDetailArtifactRow,
   pullRequestDetailId: string,
   now: Date
 ): Promise<boolean> {
@@ -249,10 +234,10 @@ export async function claimPullRequestRefresh(
 }
 
 export function hasActiveRepository(
-  row: BranchArtifactRow
-): row is BranchArtifactRow & {
-  branch: BranchArtifactRow["branch"] & {
-    repository: NonNullable<BranchArtifactRow["branch"]["repository"]>;
+  row: BranchDetailArtifactRow
+): row is BranchDetailArtifactRow & {
+  branch: BranchDetailArtifactRow["branch"] & {
+    repository: NonNullable<BranchDetailArtifactRow["branch"]["repository"]>;
   };
 } {
   const repository = row.branch.repository;
@@ -340,10 +325,6 @@ async function consumeBucketInTransaction(
   const windowExpiresAt = new Date(now.getTime() + BRANCH_REFRESH_WINDOW_MS);
   const existing = await db.oAuthRateLimit.findUnique({
     where: { bucket_subject: { bucket, subject } },
-    // The row is only ever a window decision plus the id every branch below
-    // re-asserts in its conditional update; `requestCount` is deliberately NOT
-    // read, because this path compares it inside the `updateMany` predicate
-    // rather than against a snapshot that a concurrent consumer could stale.
     select: { id: true, windowExpiresAt: true },
   });
   if (!existing) {
@@ -392,5 +373,4 @@ type RefreshBudgetDecision =
   | { ok: true }
   | { ok: false; retryAfterSeconds: number };
 
-/** A caller's record of an admitted refresh, run on the budget's transaction. */
 export type RecordRefreshBudgetConsumed = RecordWriteInTransaction<void>;

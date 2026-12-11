@@ -1,14 +1,3 @@
-/**
- * @file activity-metrics.test.ts
- * @description FEA-2273 (PRD-488 FR-12, PLN-1205) tests for the in-product
- * cohort-metrics emission. Covers the FR-12 production bar (metrics observable
- * per cohort on real ingested sessions), the module-reuse guard (no divergent
- * coverage/band re-implementation in apps/desktop), coverage correctness +
- * reconciliation, idempotency/determinism (single vs batch), version stamping +
- * boot backfill, the zero-signal degradation case, and the pure cohort-derivation
- * boundaries. DB tests use a tmpdir-backed real libSQL store via
- * `openSqliteAgentDatabase()` (cf. session-analytics-backfill-batch.test.ts).
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -36,7 +25,6 @@ type SqliteDb = Awaited<ReturnType<typeof openSqliteAgentDatabase>>;
 
 const NOW = "2026-07-01T12:00:00.000Z";
 
-// Hoisted regex literal (biome useTopLevelRegex): the missing-token_events matcher.
 const MISSING_TOKEN_EVENTS_RE = /token_events|no such table/i;
 
 async function openTempDb(): Promise<{ db: SqliteDb; dir: string }> {
@@ -46,8 +34,6 @@ async function openTempDb(): Promise<{ db: SqliteDb; dir: string }> {
     detectBillingMode: () => "api",
     now: () => NOW,
   });
-  // The boot backfill is fire-and-forget; let it settle then clear any rows so
-  // each test controls the table from a clean slate.
   await db.whenBootMaintenanceSettled();
   await db.run("DELETE FROM session_activity_metrics");
   return { db, dir };
@@ -73,7 +59,6 @@ type SeedSession = {
   organizationId?: string | null;
   segments: SeedSegment[];
   tokens: { atMs: number; costUsd: number }[];
-  /** When true, skip the session_analytics row (to exercise the backfill JOIN guard). */
   noAnalytics?: boolean;
 };
 
@@ -169,15 +154,11 @@ function approx(a: number, b: number): boolean {
   return Math.abs(a - b) <= close;
 }
 
-// A five-minute window helper (segments are epoch-ms spans).
 const MIN = 60_000;
-
-// ── Test 1: metrics observable per cohort on real sessions (FR-12 bar) ─────────
 
 test("emits one cohort-keyed metrics row per session; coverage resolves and differs per cohort", async () => {
   const { db, dir } = await openTempDb();
   try {
-    // claude_code, human-steered, closedloop user, short: 3.00 covered / 4.00 total.
     await seedSession(db, {
       id: "s-cc-human",
       harness: "claude_code",
@@ -201,7 +182,6 @@ test("emits one cohort-keyed metrics row per session; coverage resolves and diff
         { atMs: 150, costUsd: 1.0 },
       ],
     });
-    // claude_code, mixed, closedloop (org), medium: 2.00 covered / 2.00 total.
     await seedSession(db, {
       id: "s-cc-mixed",
       harness: "claude_code",
@@ -215,7 +195,6 @@ test("emits one cohort-keyed metrics row per session; coverage resolves and diff
       ],
       tokens: [{ atMs: 50, costUsd: 2.0 }],
     });
-    // codex, agentic, external, long: 0 covered / 5.00 total (all low-confidence).
     await seedSession(db, {
       id: "s-cx-agent",
       harness: "codex",
@@ -239,7 +218,6 @@ test("emits one cohort-keyed metrics row per session; coverage resolves and diff
       await rollup(db, id);
     }
 
-    // One row per session, with the expected cohort keys.
     const human = await readMetrics(db, "s-cc-human");
     assert.ok(human);
     assert.equal(human.harness, "claude_code");
@@ -263,11 +241,6 @@ test("emits one cohort-keyed metrics row per session; coverage resolves and diff
     assert.equal(agent.length_band, LengthBand.Long);
     assert.ok(approx(agent.coverage, 0.0));
 
-    // Per-cohort aggregation resolves coverage that DIFFERS across the harness
-    // axis. ISS-6758: this goes through the PRODUCTION read. It used to be an
-    // inline GROUP BY written here, which is how the FR-12 bar stayed green for
-    // a table whose only cohort reader lived in this file — the read the shipped
-    // app performs was never the read under test.
     const coverage = await getActivityCoverage(
       activityCoverageRawRead(db.prisma)
     );
@@ -279,7 +252,6 @@ test("emits one cohort-keyed metrics row per session; coverage resolves and diff
     const cx = byHarness.find((b) => b.bucket === "codex")?.cell;
     assert.ok(cc && cx);
     assert.equal(cc.sessionCount, 2);
-    // claude_code coverage = (3+2)/(4+2) = 0.8333…, codex = 0/5 = 0 → they differ.
     assert.ok(approx(cc.coverage, 5 / 6));
     assert.ok(approx(cx.coverage, 0));
     assert.notEqual(cc.coverage, cx.coverage);
@@ -288,8 +260,6 @@ test("emits one cohort-keyed metrics row per session; coverage resolves and diff
     await rm(dir, { recursive: true, force: true });
   }
 });
-
-// ── Test 3: coverage correctness + reconciliation to token_events ─────────────
 
 test("coverage = confident non-other spend / total, and reconciles to token_events", async () => {
   const { db, dir } = await openTempDb();
@@ -303,7 +273,6 @@ test("coverage = confident non-other spend / total, and reconciles to token_even
       startedDay: "2026-07-01",
       userId: "u",
       segments: [
-        // Confident + real → covered.
         {
           id: "seg-a",
           phase: "implement",
@@ -311,7 +280,6 @@ test("coverage = confident non-other spend / total, and reconciles to token_even
           endMs: 100,
           confidence: 0.9,
         },
-        // Confident but `other` → excluded.
         {
           id: "seg-b",
           phase: "other",
@@ -321,8 +289,8 @@ test("coverage = confident non-other spend / total, and reconciles to token_even
         },
       ],
       tokens: [
-        { atMs: 50, costUsd: 3.0 }, // → seg-a (covered)
-        { atMs: 150, costUsd: 1.0 }, // → seg-b (excluded)
+        { atMs: 50, costUsd: 3.0 },
+        { atMs: 150, costUsd: 1.0 },
       ],
     });
     await rollup(db, "s-cov");
@@ -332,12 +300,10 @@ test("coverage = confident non-other spend / total, and reconciles to token_even
     assert.ok(approx(row.covered_spend_usd, 3.0));
     assert.ok(approx(row.total_spend_usd, 4.0));
     assert.ok(approx(row.coverage, 0.75));
-    // Reconciliation: total equals the summed token_events cost.
     const tot = await db.prisma.client.$queryRawUnsafe<{ s: number | null }[]>(
       "SELECT SUM(cost_usd_estimated) AS s FROM token_events WHERE session_id = 's-cov'"
     );
     assert.ok(approx(row.total_spend_usd, Number(tot[0]?.s ?? 0)));
-    // Confidence distribution: both segments are high-confidence → all spend high.
     assert.ok(approx(row.spend_high_conf_usd, 4.0));
     assert.ok(approx(row.spend_low_conf_usd, 0));
     assert.ok(approx(row.spend_medium_conf_usd, 0));
@@ -348,8 +314,6 @@ test("coverage = confident non-other spend / total, and reconciles to token_even
     await rm(dir, { recursive: true, force: true });
   }
 });
-
-// ── Test 4: idempotency / determinism (double import + single vs batch) ───────
 
 test("re-import is byte-identical, and the single path == the batch path", async () => {
   const { db, dir } = await openTempDb();
@@ -386,14 +350,12 @@ test("re-import is byte-identical, and the single path == the batch path", async
     await seedSession(db, seed("s-one"));
     await seedSession(db, seed("s-two"));
 
-    // Double import of the same session yields a byte-identical row.
     await rollup(db, "s-one");
     const first = await readMetrics(db, "s-one");
     await rollup(db, "s-one");
     const second = await readMetrics(db, "s-one");
     assert.deepEqual(second, first);
 
-    // Single-path rows (already have s-one; add s-two) vs a wiped batch recompute.
     await rollup(db, "s-two");
     const singleOne = await readMetrics(db, "s-one");
     const singleTwo = await readMetrics(db, "s-two");
@@ -411,12 +373,9 @@ test("re-import is byte-identical, and the single path == the batch path", async
   }
 });
 
-// ── Test 5: version stamping + boot backfill (+ the analytics-JOIN guard) ──────
-
 test("backfill fills segment-having rows, stamps the classifier version, and re-derives on bump", async () => {
   const { db, dir } = await openTempDb();
   try {
-    // Has segments + analytics but no metrics row → backfill should fill it.
     await seedSession(db, {
       id: "s-fill",
       harness: "claude_code",
@@ -437,8 +396,6 @@ test("backfill fills segment-having rows, stamps the classifier version, and re-
       ],
       tokens: [{ atMs: 50, costUsd: 2.0 }],
     });
-    // Has segments but NO analytics row → the backfill JOIN must skip it (no row,
-    // and it is not re-selected forever).
     await seedSession(db, {
       id: "s-noanalytics",
       harness: "codex",
@@ -480,22 +437,16 @@ test("backfill fills segment-having rows, stamps the classifier version, and re-
       `expected a 1/1 completion log, got: ${logs.join(" | ")}`
     );
 
-    // Idempotent: a second backfill finds nothing missing.
     const logs2: string[] = [];
     await backfillActivityMetrics(db.prisma, (m) => logs2.push(m));
     assert.equal(logs2.length, 0, "nothing missing on the second pass");
 
-    // A classifier-version bump re-derives the row in the import path.
     await db.run(
       "UPDATE session_activity_segments SET version = 5 WHERE session_id = 's-fill'"
     );
     await rollup(db, "s-fill");
     assert.equal((await readMetrics(db, "s-fill"))?.version, 5);
 
-    // The version-aware boot backfill also re-derives a row left BEHIND by a
-    // re-tile that bumped the segments but never refreshed metrics (the separate
-    // backfillActivitySegmentsFromTranscripts pathway). Bump segments to 6 WITHOUT
-    // re-importing; the next backfill must re-select the now-stale row.
     await db.run(
       "UPDATE session_activity_segments SET version = 6 WHERE session_id = 's-fill'"
     );
@@ -516,8 +467,6 @@ test("backfill fills segment-having rows, stamps the classifier version, and re-
   }
 });
 
-// ── Test 6: degradation — the zero-signal cohort is VISIBLE, not crashed ───────
-
 test("an all-other/low-confidence session still gets a row with coverage 0 (weak cohort visible)", async () => {
   const { db, dir } = await openTempDb();
   try {
@@ -529,7 +478,6 @@ test("an all-other/low-confidence session still gets a row with coverage 0 (weak
       runtimeMs: 6 * MIN,
       startedDay: "2026-07-01",
       segments: [
-        // `other` (excluded even though confident) + a low-confidence `implement`.
         { id: "w1", phase: "other", startMs: 0, endMs: 100, confidence: 0.99 },
         {
           id: "w2",
@@ -559,8 +507,6 @@ test("an all-other/low-confidence session still gets a row with coverage 0 (weak
   }
 });
 
-// ── Best-effort dependency: a missing token_events surfaces (import wrapper catches) ──
-
 test("metric emission reads token_events; a missing table surfaces an error the import wrapper tolerates", async () => {
   const { db, dir } = await openTempDb();
   try {
@@ -583,11 +529,6 @@ test("metric emission reads token_events; a missing table surfaces an error the 
       ],
       tokens: [{ atMs: 50, costUsd: 1.0 }],
     });
-    // Drop the spend source so the metric read fails. This documents WHY
-    // importPhaseDerivedRollups wraps the emission in try/catch: the metrics are a
-    // secondary rollup and must never abort the primary analytics rollup. The
-    // tolerance itself (analytics rollup still commits) is pinned by
-    // import-isolated-transactions.test.ts.
     await db.run("DROP TABLE token_events");
     await assert.rejects(
       db.prisma.write((client) =>
@@ -603,21 +544,15 @@ test("metric emission reads token_events; a missing table surfaces an error the 
   }
 });
 
-// ── Cohort refresh on analytics recompute (HIGH review finding) ────────────────
-
 test("recomputeAnalyticsRollups refreshes the metrics row's stale cohort (analytics changed, segment version did not)", async () => {
   const { db, dir } = await openTempDb();
   try {
-    // Seed a session whose stored analytics is DELIBERATELY stale/misclassified —
-    // agentic + long — the pre-recompute state a metrics row derives its cohort
-    // from. Two human events make the recompute reclassify it (with a surviving
-    // analytics row) to a DIFFERENT autonomy band.
     await seedSession(db, {
       id: "s-recompute",
       harness: "claude_code",
       humanTurns: 0,
-      agentTurns: 99, // stale → agentic
-      runtimeMs: 60 * MIN, // stale → long
+      agentTurns: 99,
+      runtimeMs: 60 * MIN,
       startedDay: "2026-07-01",
       userId: "u",
       segments: [
@@ -646,10 +581,6 @@ test("recomputeAnalyticsRollups refreshes the metrics row's stale cohort (analyt
       "metrics derived from the stale agentic analytics"
     );
 
-    // recomputeAnalyticsRollups rewrites session_analytics from source events
-    // WITHOUT bumping session_activity_segments.version — so the version-gated boot
-    // backfill would never re-select this row and its cohort keys would go
-    // permanently stale. FEA-2273 refreshes the metrics row in lock-step here.
     await db.recomputeAnalyticsRollups(["s-recompute"]);
 
     const [analytics] = await db.prisma.client.$queryRawUnsafe<
@@ -674,10 +605,8 @@ test("recomputeAnalyticsRollups refreshes the metrics row's stale cohort (analyt
     );
     const after = await readMetrics(db, "s-recompute");
     assert.ok(after);
-    // The metrics row now agrees with the recomputed analytics...
     assert.equal(after.autonomy_band, expected.autonomyBand);
     assert.equal(after.length_band, expected.lengthBand);
-    // ...and it actually CHANGED (the refresh is not a no-op): agentic is gone.
     assert.notEqual(after.autonomy_band, AutonomyBand.Agentic);
   } finally {
     await db.close();
@@ -688,17 +617,6 @@ test("recomputeAnalyticsRollups refreshes the metrics row's stale cohort (analyt
 test("ISS-5071: a FAILED metrics refresh counts into `failed` so the data-revision stamp is withheld", async () => {
   const { db, dir } = await openTempDb();
   try {
-    // The sibling test above covers the happy path: the metrics row is refreshed
-    // in lock-step because the version-gated boot backfill would never re-select
-    // it. This pins what happens when that refresh FAILS.
-    //
-    // Before ISS-5071 the refresh swallowed its own error and returned void, so
-    // recomputeAnalyticsRollups still reported `failed: 0`. data-revision rebuild
-    // gates its `data_revision` stamp on exactly that number, so it read 0 as
-    // "repaired" and SEALED the session with stale cohort keys — and the boot
-    // backfill could not heal it, because backfillActivityMetrics selects
-    // `WHERE sam.session_id IS NULL OR sam.version < seg.version` and this
-    // recompute deliberately does not bump the segment version.
     await seedSession(db, {
       id: "s-metrics-fail",
       harness: "claude_code",
@@ -726,8 +644,6 @@ test("ISS-5071: a FAILED metrics refresh counts into `failed` so the data-revisi
     );
     await rollup(db, "s-metrics-fail");
 
-    // Force ONLY the metrics refresh to throw, leaving the analytics rollup's own
-    // transaction intact — the exact split the finding describes.
     await db.run("DROP TABLE session_activity_metrics");
 
     const result = await db.recomputeAnalyticsRollups(["s-metrics-fail"]);
@@ -738,20 +654,12 @@ test("ISS-5071: a FAILED metrics refresh counts into `failed` so the data-revisi
       "a metrics-refresh failure must be reported, not swallowed — data-revision gates the stamp on this"
     );
     assert.equal(result.attempted, 1);
-    // ISS-5071 (@whitlockk): `failed` and `committed` are independent axes. The
-    // PRIMARY analytics transaction committed here, so `committed` must say so
-    // — that is the number post-boot maintenance invalidates its caches on, and
-    // reporting 0 would leave mounted Insights queries stale against rows that
-    // WERE rewritten.
     assert.equal(
       result.committed,
       1,
       "the committed analytics transaction must be reported separately from the metrics-only failure"
     );
 
-    // ...and the analytics rollup itself must NOT have been rolled back: the
-    // refresh stays best-effort in the sense that matters. Only the STAMP is
-    // withheld, which is what leaves the session retryable.
     const [analytics] = await db.prisma.client.$queryRawUnsafe<
       { human_turns: number }[]
     >(
@@ -761,12 +669,6 @@ test("ISS-5071: a FAILED metrics refresh counts into `failed` so the data-revisi
       analytics,
       "the committed analytics recompute must survive a metrics-refresh failure"
     );
-    // A surviving ROW is not evidence of a surviving RECOMPUTE — the row was
-    // pre-seeded, so `assert.ok(analytics)` alone also passes when the primary
-    // transaction never ran. The seed set human_turns = 0; the two human events
-    // above make the recompute rewrite it to 2, so pin that value: this
-    // assertion fails if the primary recompute regresses or is rolled back by
-    // the metrics failure.
     assert.equal(
       Number(analytics.human_turns),
       2,
@@ -777,8 +679,6 @@ test("ISS-5071: a FAILED metrics refresh counts into `failed` so the data-revisi
     await rm(dir, { recursive: true, force: true });
   }
 });
-
-// ── Confidence-tier reconciliation with gap spend (MEDIUM review finding) ──────
 
 test("confidence tiers sum to the segment-attributed spend (not total) when gap spend exists", async () => {
   const { db, dir } = await openTempDb();
@@ -801,8 +701,8 @@ test("confidence tiers sum to the segment-attributed spend (not total) when gap 
         },
       ],
       tokens: [
-        { atMs: 50, costUsd: 2.0 }, // inside seg g1 → attributed (high-confidence)
-        { atMs: 5000, costUsd: 3.0 }, // outside every segment → gap spend
+        { atMs: 50, costUsd: 2.0 },
+        { atMs: 5000, costUsd: 3.0 },
       ],
     });
     await rollup(db, "s-gap");
@@ -814,8 +714,6 @@ test("confidence tiers sum to the segment-attributed spend (not total) when gap 
       row.spend_low_conf_usd +
       row.spend_medium_conf_usd +
       row.spend_high_conf_usd;
-    // The three tiers partition ONLY the 2.00 segment-attributed spend, NOT the
-    // 5.00 total — the out-of-segment 3.00 belongs to no confidence bucket.
     assert.ok(
       approx(tierSum, 2.0),
       `tiers sum to attributed spend, got ${tierSum}`
@@ -825,7 +723,6 @@ test("confidence tiers sum to the segment-attributed spend (not total) when gap 
       tierSum < row.total_spend_usd,
       "gap spend sits in total but in no confidence tier"
     );
-    // Coverage denominator still includes the gap (2.00 covered / 5.00 total).
     assert.ok(approx(row.covered_spend_usd, 2.0));
     assert.ok(approx(row.coverage, 0.4));
   } finally {
@@ -833,8 +730,6 @@ test("confidence tiers sum to the segment-attributed spend (not total) when gap 
     await rm(dir, { recursive: true, force: true });
   }
 });
-
-// ── Non-ISO token_events timestamps excluded (human review question) ───────────
 
 test("a non-ISO token_events.created_at is excluded, so it cannot depress coverage", async () => {
   const { db, dir } = await openTempDb();
@@ -856,11 +751,8 @@ test("a non-ISO token_events.created_at is excluded, so it cannot depress covera
           confidence: 0.9,
         },
       ],
-      tokens: [{ atMs: 50, costUsd: 2.0 }], // ISO, inside seg → covered
+      tokens: [{ atMs: 50, costUsd: 2.0 }],
     });
-    // A legacy/pre-migration row whose created_at is NOT ISO (epoch-ms as text).
-    // The ISO GLOB guard excludes it from BOTH numerator and denominator; without
-    // the guard it would fall into gapSpend and artificially depress coverage.
     await db.run(
       `INSERT INTO token_events (session_id, model, created_at, cost_usd_estimated)
        VALUES ('s-noniso', 'legacy', '1719835200000', 10.0)`
@@ -869,7 +761,6 @@ test("a non-ISO token_events.created_at is excluded, so it cannot depress covera
 
     const row = await readMetrics(db, "s-noniso");
     assert.ok(row);
-    // The 10.00 non-ISO row is excluded: total is the 2.00 ISO spend only.
     assert.ok(
       approx(row.total_spend_usd, 2.0),
       `non-ISO row excluded from total, got ${row.total_spend_usd}`
@@ -885,13 +776,11 @@ test("a non-ISO token_events.created_at is excluded, so it cannot depress covera
   }
 });
 
-// ── Test 7: cohort-derivation boundaries (pure, table-driven) ──────────────────
-
 test("autonomyIndexFromTurns maps turn counts to a 0..100 index", () => {
-  assert.equal(autonomyIndexFromTurns(0, 0), 0); // turn-less → 0
-  assert.equal(autonomyIndexFromTurns(10, 0), 0); // all human → 0
-  assert.equal(autonomyIndexFromTurns(0, 10), 100); // all agent → 100
-  assert.equal(autonomyIndexFromTurns(1, 1), 50); // even split → 50
+  assert.equal(autonomyIndexFromTurns(0, 0), 0);
+  assert.equal(autonomyIndexFromTurns(10, 0), 0);
+  assert.equal(autonomyIndexFromTurns(0, 10), 100);
+  assert.equal(autonomyIndexFromTurns(1, 1), 50);
 });
 
 test("deriveCohorts buckets autonomy/length/identity/harness at the band boundaries", () => {
@@ -903,8 +792,6 @@ test("deriveCohorts buckets autonomy/length/identity/harness at the band boundar
   };
   const noIdentity = { userId: null, organizationId: null };
 
-  // Autonomy bands (cut-points 34 / 67, from the module):
-  // index 33.33 (human_steered) | 34 (mixed) | 66.67 (mixed) | 67 (agentic).
   assert.equal(
     deriveCohorts({ ...base, humanTurns: 2, agentTurns: 1 }, noIdentity)
       .autonomyBand,
@@ -921,7 +808,6 @@ test("deriveCohorts buckets autonomy/length/identity/harness at the band boundar
     AutonomyBand.Agentic
   );
 
-  // Length bands (cut-points 5min / 30min):
   assert.equal(
     deriveCohorts({ ...base, runtimeMs: 0 }, noIdentity).lengthBand,
     LengthBand.Short
@@ -947,7 +833,6 @@ test("deriveCohorts buckets autonomy/length/identity/harness at the band boundar
     LengthBand.Short
   );
 
-  // ClosedLoop-user axis: any non-null identity ⇒ true.
   assert.equal(
     deriveCohorts(base, { userId: "u", organizationId: null }).closedloopUser,
     true
@@ -958,7 +843,6 @@ test("deriveCohorts buckets autonomy/length/identity/harness at the band boundar
   );
   assert.equal(deriveCohorts(base, noIdentity).closedloopUser, false);
 
-  // Harness passes through (including null).
   assert.equal(deriveCohorts(base, noIdentity).harness, "claude_code");
   assert.equal(
     deriveCohorts({ ...base, harness: null }, noIdentity).harness,

@@ -1,0 +1,36 @@
+-- ISS-13409: drops `artifacts_org_assignee_created_id_idx` (organization_id,
+-- assignee_id, created_at DESC, id DESC), the FEA-4373 My Tasks paging index.
+-- It holds every session row: production has 56,699 sessions, every one with
+-- its Owner as assignee_id.
+--
+-- Production `pg_stat_user_indexes`, read-only:
+--   2026-10-30 13:45 UTC  idx_scan 9,086  last 2026-10-23 19:06:42 UTC
+--   2026-10-30 14:06 UTC  idx_scan 9,086  last 2026-10-23 19:06:42 UTC  17.5 MiB
+-- No scan in the 6 days 18 hours 59 minutes before the second reading, a
+-- window that spans the production migration deploys of 2026-10-24, 10-28 and
+-- 10-29 (`_prisma_migrations.finished_at`).
+--
+-- The reads FEA-4373 built it for now carry a type predicate and read the
+-- ISS-12251 indexes. The My Tasks list (`documentListPopulationSql`,
+-- apps/api/app/documents/document-list-definition.ts) inlines
+-- `type = 'DOCUMENT'` and reads artifacts_org_assignee_type_created_id_idx. The
+-- assigned-tree anchor scan (`assignedAnchorScopeSql`,
+-- apps/api/app/artifacts/assigned-artifact-tree-anchors.ts) inlines
+-- `type <> 'SESSION'` and reads artifacts_org_assignee_created_id_non_session_idx.
+-- The one other read on (organization_id, assignee_id) ordered by created_at,
+-- `artifactService.list` (apps/api/app/artifacts/artifact-service.ts), has no
+-- production importer.
+--
+-- On a scratch database built to production's shape (88,704 artifacts, 71,976
+-- in one organization, top assignee 14,525 rows), the plans did not change
+-- when this index and the three before it were dropped. Each SQL statement the
+-- production builders emit for the My Tasks page, count and recency window,
+-- for the anchor scan, and for the root-page anchor CTE planned on the same
+-- index and read the same number of buffers. The My Tasks page and the anchor
+-- scan also hold their index under plan_cache_mode = force_generic_plan.
+--
+-- Write cost and why the file holds one CONCURRENTLY statement:
+-- 20261104143200_iss13409_drop_artifacts_org_id_idx.
+
+-- DropIndex
+DROP INDEX CONCURRENTLY IF EXISTS "artifacts_org_assignee_created_id_idx";

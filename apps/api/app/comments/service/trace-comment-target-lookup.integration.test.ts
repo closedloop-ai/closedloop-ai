@@ -1,12 +1,3 @@
-/**
- * ISS-11190: a trace comment's target id is NOT always a UUID. The desktop
- * sends OpenCode/Copilot sessions under their external id (`opencode-…`) and
- * every Branch under its `encodeBranchId` id (`repo::branch`). Both resolvers
- * used to probe a `@db.Uuid` artifact-id column with that raw value first, and
- * Postgres raises on a non-UUID there, so the fallback built for these ids
- * never ran and the route answered 500. Run against a real database because the
- * failure was the driver raising, which a mocked client cannot reproduce.
- */
 import { randomUUID } from "node:crypto";
 import { BranchPushSource } from "@repo/api/src/types/artifact";
 import { BranchStatus, encodeBranchId } from "@repo/api/src/types/branch";
@@ -43,7 +34,6 @@ type SessionFixture = {
   artifactId: string;
 };
 
-/** Import one session the way the desktop does, and resolve its cloud ids. */
 async function importSession(
   externalSessionId: string
 ): Promise<SessionFixture> {
@@ -82,7 +72,6 @@ async function importSession(
   };
 }
 
-/** Seed one GitHub-backed Branch the `decodeBranchId` fallback can find. */
 async function seedBranch(organizationId: string): Promise<string> {
   return await withDb(async (db) => {
     const artifact = await db.artifact.create({
@@ -170,8 +159,6 @@ describeIfDb("trace comment target resolution (real database)", () => {
     });
   });
 
-  // ISS-12251 (PLN-2176 D-4): the user-scoped fallback is whose session it is,
-  // Created by, not the uploading user.
   it("scopes the user fallback to Created by, not the uploading user", async () => {
     await joinAmbientTransactionForSessionSyncWrites(async () => {
       const fixture = await importSession(OPENCODE_SESSION_ID);
@@ -221,8 +208,6 @@ describeIfDb("trace comment target resolution (real database)", () => {
     });
   });
 
-  // A UUID-shaped external id (Claude's) still probes the artifact id first,
-  // misses, and must keep reaching the fallback.
   it.each([
     ["with", true],
     ["without", false],

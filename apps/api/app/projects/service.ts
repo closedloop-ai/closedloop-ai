@@ -1,6 +1,7 @@
-import type { JsonObject, Priority } from "@repo/api/src/types/common";
+import type { JsonObject } from "@repo/api/src/types/common";
 import { isTerminalStatusForSubtype } from "@repo/api/src/types/document";
-import { isStaleExpectation } from "@repo/api/src/types/optimistic-write-guard";
+import { gitHubProjectSourceSchema } from "@repo/api/src/types/github-issue-sync";
+import { NotificationActorKind } from "@repo/api/src/types/notification";
 import {
   type CreateProjectInput,
   MAX_PROJECT_TEAMS,
@@ -10,17 +11,13 @@ import {
   type ProjectWithDetails,
   type UpdateProjectInput,
 } from "@repo/api/src/types/project";
-import {
-  type ProjectFieldMutationError,
-  staleProjectDescriptionConflict,
-  staleProjectNameConflict,
-} from "@repo/api/src/types/project-field-mutation";
 import { Result, Status } from "@repo/api/src/types/result";
 import { SearchEntityType } from "@repo/api/src/types/search-entity-kind";
 import { SlugPrefix } from "@repo/api/src/types/slug-prefix";
 import { Prisma, type Project as PrismaProject, withDb } from "@repo/database";
 import { waitUntil } from "@vercel/functions";
 import type { FavoriteWrite } from "@/app/artifacts/favorites-service";
+import { githubProjectMutationService } from "@/app/integrations/github/issue-sync/project-mutation-service";
 import {
   projectProjection,
   searchIndexService,
@@ -29,7 +26,9 @@ import {
   mapTagRelations,
   TAG_RELATION_INCLUDE,
 } from "@/app/tags/tag-projection-select";
+import { sourceVisibleProjectWhere } from "@/lib/github/source-access";
 import { fieldsThatMoved } from "@/lib/operation-receipts/changed-fields";
+import { dispatchOwnershipNotification } from "@/lib/ownership-notifications";
 import {
   type RecordWriteInTransaction,
   writeInShape,
@@ -41,19 +40,19 @@ import {
   projectAssigneeInOrganization,
   USER_NOT_IN_ORGANIZATION_MESSAGE,
 } from "@/lib/user-org-membership";
+import { projectUpdatedWindow } from "./project-list-window";
 import {
   PROJECT_TEAMS_CHANGED_FIELD,
   PROJECT_UPDATE_FIELDS,
   PROJECT_UPDATE_SELECT,
 } from "./project-update-receipt";
+import {
+  type ProjectBeforeImage,
+  type ProjectUpdateConflict,
+  staleProjectField,
+} from "./stale-project-field";
 
-/**
- * Projects service - handles database operations for project management
- */
 export const projectsService = {
-  /**
-   * Find all projects for an organization
-   */
   async findByOrganization(
     organizationId: string,
     options?: ProjectListOptions
@@ -63,7 +62,9 @@ export const projectsService = {
       db.project.findMany({
         where: {
           organizationId,
+          AND: [sourceVisibleProjectWhere(organizationId)],
           ...(statusFilter ? { status: statusFilter } : {}),
+          ...projectUpdatedWindow(options?.updatedWithinDays),
         },
         include: PROJECT_DETAIL_INCLUDE,
         orderBy: [{ sortOrder: "asc" }, { createdAt: "desc" }, { id: "asc" }],
@@ -73,9 +74,6 @@ export const projectsService = {
     return projects.map((p) => toProjectWithDetails(p));
   },
 
-  /**
-   * Find projects by team ID
-   */
   async findByTeam(
     teamId: string,
     organizationId: string,
@@ -86,10 +84,12 @@ export const projectsService = {
       db.project.findMany({
         where: {
           organizationId,
+          AND: [sourceVisibleProjectWhere(organizationId)],
           teams: {
             some: { teamId },
           },
           ...(statusFilter ? { status: statusFilter } : {}),
+          ...projectUpdatedWindow(options?.updatedWithinDays),
         },
         include: PROJECT_DETAIL_INCLUDE,
         orderBy: [{ sortOrder: "asc" }, { updatedAt: "desc" }, { id: "asc" }],
@@ -99,46 +99,45 @@ export const projectsService = {
     return projects.map((p) => toProjectWithDetails(p));
   },
 
-  /**
-   * Find a project by ID with all details
-   */
   async findById(
     id: string,
     organizationId: string
   ): Promise<ProjectWithDetails | null> {
     const project = await withDb((db) =>
       db.project.findUnique({
-        where: { id, organizationId },
+        where: {
+          id,
+          organizationId,
+          AND: [sourceVisibleProjectWhere(organizationId)],
+        },
         include: PROJECT_DETAIL_INCLUDE,
       })
     );
     return project ? toProjectWithDetails(project) : null;
   },
 
-  /**
-   * Find a project by slug with all details
-   */
   async findBySlug(
     slug: string,
     organizationId: string
   ): Promise<ProjectWithDetails | null> {
     const project = await withDb((db) =>
       db.project.findUnique({
-        where: { organizationId_slug: { organizationId, slug } },
+        where: {
+          organizationId_slug: { organizationId, slug },
+          AND: [sourceVisibleProjectWhere(organizationId)],
+        },
         include: PROJECT_DETAIL_INCLUDE,
       })
     );
     return project ? toProjectWithDetails(project) : null;
   },
 
-  /**
-   * Create a new project
-   */
   async create(
     organizationId: string,
     userId: string,
     input: CreateProjectInput,
-    recordCreated?: RecordWriteInTransaction<PrismaProject>
+    recordCreated?: RecordWriteInTransaction<PrismaProject>,
+    actorKind: NotificationActorKind = NotificationActorKind.User
   ): Promise<Result<PrismaProject, ProjectWriteError>> {
     const { teamIds, ...projectData } = input;
     if (!(await isAssignableInOrg(projectData.assigneeId, organizationId))) {
@@ -158,8 +157,6 @@ export const projectsService = {
           },
         });
 
-        // `teamIds` is required and validated non-empty at the API boundary
-        // (ISS-6966), so there is no teamless create left to guard against.
         const resolvedTeamIds = await resolveOrgTeamIds(
           tx,
           teamIds,
@@ -178,33 +175,37 @@ export const projectsService = {
         return project;
       })
       .then((project) => {
-        // FEA-3863 / Phase-2: best-effort, post-commit, fail-open projection
-        // upsert. The owning team (for the team-scoped project route) is the
-        // first team the project was just added to, if any.
+        dispatchOwnershipNotification({
+          organizationId,
+          projectId: project.id,
+          previousAssigneeId: null,
+          assigneeId: project.assigneeId,
+          actorId: userId,
+          actorKind,
+          isCreate: true,
+        });
         indexProjectProjection(project, teamIds[0]);
         return project;
       });
     return Result.ok(created);
   },
 
-  /**
-   * Update a project
-   */
   async update(
     id: string,
     organizationId: string,
     input: Omit<UpdateProjectInput, "id">,
-    recordUpdated?: RecordWriteInTransaction<UpdatedProjectWrite>
+    recordUpdated?: RecordWriteInTransaction<UpdatedProjectWrite>,
+    actorId?: string
   ): Promise<
-    Result<UpdatedProject, ProjectWriteError | ProjectFieldMutationError>
+    Result<UpdatedProject, ProjectWriteError | ProjectUpdateConflict>
   > {
-    // `teamIds` is the ProjectTeam relation and the `expected*` keys are guards,
-    // not Project columns: leaving any in `data` makes Prisma reject the whole
-    // update (ISS-6561).
     const {
       teamIds,
       expectedName: _expectedName,
       expectedDescription: _expectedDescription,
+      expectedStatus: _expectedStatus,
+      expectedPriority: _expectedPriority,
+      expectedAssigneeId: _expectedAssigneeId,
       ...projectData
     } = input;
     if (!(await isAssignableInOrg(projectData.assigneeId, organizationId))) {
@@ -212,117 +213,92 @@ export const projectsService = {
     }
 
     const written = await withDb.tx(
-      async (
-        tx
-      ): Promise<Result<UpdatedProject, ProjectFieldMutationError>> => {
-        // ISS-9688 (#7225 review, whitlockk and codex): the audit receipt's
-        // before-image is read HERE, under the row lock this update will take
-        // anyway, and returned alongside the written row.
-        //
-        // The route used to diff a pre-update `findById` against a post-update
-        // `findById` — three separate statements on three connections with the
-        // whole update and the custom-field work in between. A second PUT
-        // landing in either gap put ITS transition on the append-only ledger
-        // under THIS request's actor, or recorded a `from` that was never this
-        // writer's. The ledger is hashed and cannot be corrected afterwards, so
-        // a wrong row there is permanent.
-        //
-        // `FOR UPDATE` rather than a bare read because the transaction runs at
-        // READ COMMITTED: an unlocked `findUnique` here would still let a
-        // concurrent writer commit between the read and the update, which is
-        // the same lost-update the lock exists to serialize (same shape as
-        // `apps/api/app/comments/service.ts`). A concurrent PUT now blocks
-        // until this one commits and reads this row as ITS before-image.
+      async (tx): Promise<Result<UpdatedProject, ProjectUpdateConflict>> => {
         const locked = await tx.$queryRaw<ProjectBeforeImage[]>`
-          SELECT "status", "priority", "name", "description"
+          SELECT "status", "priority", "name", "description", "assignee_id" AS "assigneeId"
             FROM "projects"
            WHERE "id" = ${id}::uuid
              AND "organization_id" = ${organizationId}::uuid
            FOR UPDATE`;
         const previous = locked[0] ?? null;
-        // ISS-11198: compared on the locked before-image, so no writer can land
-        // between this check and the update below.
         const stale = previous && staleProjectField(id, previous, input);
         if (stale) {
           return Result.err(stale);
         }
-        // ISS-12552 flag-off parity: unrecorded, main's update and team
-        // replace; recorded, the same writes plus the reads its receipt's
-        // diff needs, under the lock above.
-        return writeInShape(recordUpdated, {
-          unrecorded: async () => {
-            const project = await tx.project.update({
-              where: { id, organizationId },
-              data: projectData,
-            });
+        const outcome: Result<UpdatedProject, ProjectUpdateConflict> =
+          await writeInShape(recordUpdated, {
+            unrecorded: async () => {
+              const project = await tx.project.update({
+                where: { id, organizationId },
+                data: projectData,
+              });
 
-            // Update team associations if specified
-            if (project && teamIds !== undefined) {
-              const resolvedTeamIds = await resolveOrgTeamIds(
-                tx,
-                teamIds,
-                organizationId
-              );
+              if (project && teamIds !== undefined) {
+                const resolvedTeamIds = await resolveOrgTeamIds(
+                  tx,
+                  teamIds,
+                  organizationId
+                );
 
-              await tx.projectTeam.deleteMany({ where: { projectId: id } });
+                await tx.projectTeam.deleteMany({ where: { projectId: id } });
 
-              if (resolvedTeamIds.length > 0) {
-                await tx.projectTeam.createMany({
-                  data: resolvedTeamIds.map((teamId) => ({
-                    projectId: id,
-                    teamId,
-                  })),
-                  skipDuplicates: true,
-                });
+                if (resolvedTeamIds.length > 0) {
+                  await tx.projectTeam.createMany({
+                    data: resolvedTeamIds.map((teamId) => ({
+                      projectId: id,
+                      teamId,
+                    })),
+                    skipDuplicates: true,
+                  });
+                }
               }
-            }
 
-            return Result.ok({ project, previous });
-          },
-          recorded: async (record) => {
-            const before = await tx.project.findFirst({
-              where: { id, organizationId },
-              select: PROJECT_UPDATE_SELECT,
-            });
-            const project = await tx.project.update({
-              where: { id, organizationId },
-              data: projectData,
-            });
-            const teamsChanged =
-              teamIds !== undefined &&
-              (await replaceProjectTeams(tx, id, teamIds, organizationId));
-            const changedFields = [
-              ...(before
-                ? fieldsThatMoved(
-                    PROJECT_UPDATE_FIELDS,
-                    projectData,
-                    before,
-                    project
-                  )
-                : []),
-              ...(teamsChanged ? [PROJECT_TEAMS_CHANGED_FIELD] : []),
-            ];
-            await record(tx, { project, previous, changedFields });
-            return Result.ok({ project, previous });
-          },
-        });
+              return Result.ok({ project, previous });
+            },
+            recorded: async (record) => {
+              const before = await tx.project.findFirst({
+                where: { id, organizationId },
+                select: PROJECT_UPDATE_SELECT,
+              });
+              const project = await tx.project.update({
+                where: { id, organizationId },
+                data: projectData,
+              });
+              const teamsChanged =
+                teamIds !== undefined &&
+                (await replaceProjectTeams(tx, id, teamIds, organizationId));
+              const changedFields = [
+                ...(before
+                  ? fieldsThatMoved(
+                      PROJECT_UPDATE_FIELDS,
+                      projectData,
+                      before,
+                      project
+                    )
+                  : []),
+                ...(teamsChanged ? [PROJECT_TEAMS_CHANGED_FIELD] : []),
+              ];
+              await record(tx, { project, previous, changedFields });
+              return Result.ok({ project, previous });
+            },
+          });
+        if (outcome.ok && actorId) {
+          await githubProjectMutationService.enqueue(
+            organizationId,
+            id,
+            actorId
+          );
+        }
+        return outcome;
       }
     );
     if (written.ok) {
-      // FEA-3863 / Phase-2: best-effort, post-commit, fail-open projection
-      // upsert. When this update set the teams, the owning team is the first
-      // of them; otherwise it is left unresolved (undefined) so the indexer
-      // reads the current owning team instead of clobbering it.
       const teamId = teamIds === undefined ? undefined : (teamIds[0] ?? null);
       indexProjectProjection(written.value.project, teamId);
     }
     return written;
   },
 
-  /**
-   * Delete a project. `recordDeleted` runs on the delete's transaction, so a
-   * receipt that cannot be stored keeps the project (ISS-12552).
-   */
   delete(
     id: string,
     organizationId: string,
@@ -330,7 +306,6 @@ export const projectsService = {
   ) {
     return withDb
       .tx(async (tx) => {
-        // Remove team associations first
         await tx.projectTeam.deleteMany({ where: { projectId: id } });
         const project = await tx.project.delete({
           where: { id, organizationId },
@@ -339,7 +314,6 @@ export const projectsService = {
         return project;
       })
       .then((project) => {
-        // FEA-3863: best-effort, post-commit, fail-open search projection removal.
         searchIndexService.removeAfterCommit({
           organizationId,
           entityType: SearchEntityType.Project,
@@ -349,10 +323,6 @@ export const projectsService = {
       });
   },
 
-  /**
-   * Reorder projects by setting sortOrder values.
-   * Accepts an array of project IDs in the desired order.
-   */
   reorder(projectIds: string[], organizationId: string): Promise<string[]> {
     if (projectIds.length === 0) {
       return Promise.resolve([]);
@@ -392,12 +362,6 @@ export const projectsService = {
     });
   },
 
-  /**
-   * Add a project to the user's favorites (idempotent). Recorded, the favorite
-   * and `recordWrite` share one transaction and the record learns whether a
-   * row was inserted, so a receipt that cannot be stored rolls the favorite
-   * back (ISS-12552); unrecorded, it is main's autocommit upsert.
-   */
   addFavorite(
     projectId: string,
     userId: string,
@@ -407,7 +371,6 @@ export const projectsService = {
     return writeInShape(recordWrite, {
       unrecorded: () =>
         withDb(async (db) => {
-          // Verify project belongs to this org
           const project = await db.project.findUnique({
             where: { id: projectId, organizationId },
             select: { id: true },
@@ -442,11 +405,6 @@ export const projectsService = {
     });
   },
 
-  /**
-   * Remove a project from the user's favorites. Recorded, `recordWrite` runs
-   * on the delete's transaction (ISS-12552); unrecorded, it is main's
-   * autocommit delete.
-   */
   removeFavorite(
     projectId: string,
     userId: string,
@@ -456,7 +414,6 @@ export const projectsService = {
     return writeInShape(recordWrite, {
       unrecorded: () =>
         withDb(async (db) => {
-          // Verify project belongs to this org
           const project = await db.project.findUnique({
             where: { id: projectId, organizationId },
             select: { id: true },
@@ -487,10 +444,6 @@ export const projectsService = {
     });
   },
 
-  /**
-   * Find all favorite projects for a user within an organization.
-   * Returns projects mapped to API format, ordered by when they were favorited.
-   */
   async findFavoritesByUser(
     userId: string,
     organizationId: string
@@ -501,6 +454,7 @@ export const projectsService = {
           userId,
           project: {
             organizationId,
+            AND: [sourceVisibleProjectWhere(organizationId)],
             status: { not: ProjectStatus.Archived },
           },
         },
@@ -515,71 +469,26 @@ export const projectsService = {
     return favorites.map((f) => toProjectWithDetails(f.project));
   },
 
-  /**
-   * Calculate project completion over the DOCUMENT artifacts the caller passes
-   * in — the population defined by `PROJECT_COMPLETION_ARTIFACT_TYPE`, which is
-   * what `PROJECT_DETAIL_INCLUDE` selects. Branch, session, and deployment
-   * artifacts of the project are deliberately outside both the numerator and
-   * the denominator (ISS-4636), so the UI copy names documents, not artifacts.
-   */
   calculateStatus(
     artifacts: Array<{ status: string; subtype: string | null }>
   ): number | null {
-    // An empty population has no percentage to report. `null` distinguishes
-    // "there are no documents or issues to complete" from a real 0-of-N, which
-    // the ring renders differently (a dashed empty-state track vs a solid 0%).
     if (artifacts.length === 0) {
       return null;
     }
 
-    // Documents and Features have distinct terminal vocabularies (PRD-495);
-    // an artifact counts as complete when it has reached a terminal status for
-    // its own subtype.
     const completedCount = artifacts.filter((a) =>
       isTerminalStatusForSubtype(a.subtype, a.status)
     ).length;
 
-    // 100 and 0 are terminal claims about the population, and they are made
-    // FROM THE COUNTS rather than from arithmetic on a ratio: this function
-    // owns the numerator and denominator, so it can say "every one" and "none"
-    // exactly. 199 of 200 documents is 99.5%, which `Math.round` promoted to a
-    // filled complete check with nothing left on the row to contradict it
-    // (ISS-9922).
     if (completedCount === artifacts.length) {
       return 100;
     }
     if (completedCount === 0) {
       return 0;
     }
-    // Multiply before dividing: `(completedCount / n) * 100` can land a hair
-    // under an exact integer in binary floating point, which rounding then
-    // carries into the sent value.
-    //
-    // ROUND, THEN CAP AT 99 (operator ruling 2026-09-18). The guards above have
-    // already made both terminal claims, so everything reaching here is a
-    // genuine partial and the only job left is to stop it rounding INTO 100.
-    // Flooring the mid-range instead would have moved the number on roughly
-    // half of all partial projects — 2/3 from 67 to 66 — which the ticket did
-    // not ask for and no human ruled on; rounding is what shipped and what
-    // stays. The same rule is applied to a bare percentage by
-    // `packages/design-system/lib/completion-percentage.ts`; this one owns the
-    // counts, which that one never sees, so the two cannot be one function.
     return Math.min(99, Math.round((completedCount * 100) / artifacts.length));
   },
 
-  /**
-   * Strip the GitHub-installation-bound fields out of every project's
-   * `settings` JSON for an organization. Used by the PLN-634
-   * different-account reconnect cleanup: the prior installation's repo
-   * UUIDs are no longer valid references, so the resolver would fall
-   * through to "pick at job launch" regardless, but explicitly clearing
-   * keeps the settings JSON honest and avoids stale fullNames after a
-   * reset.
-   *
-   * Returns the number of projects whose settings were rewritten. Safe to
-   * call from inside an outer `withDb.tx` — joins the active transaction
-   * via AsyncLocalStorage.
-   */
   clearRepositorySettingsForOrganization(
     organizationId: string
   ): Promise<number> {
@@ -611,12 +520,13 @@ type ProjectListOptions = {
   limit?: number;
   status?: ProjectStatus[];
   excludeStatus?: ProjectStatus[];
+  updatedWithinDays?: number;
 };
 
-/**
- * Standard include pattern for project queries with assignee, teams, and artifacts
- */
 const PROJECT_DETAIL_INCLUDE = {
+  githubProjectMirror: {
+    select: { host: true, nodeId: true, ownerId: true, url: true, state: true },
+  },
   assignee: orgCheckedUserSelect,
   teams: {
     include: {
@@ -628,9 +538,6 @@ const PROJECT_DETAIL_INCLUDE = {
       },
     },
   },
-  // The completion population (ISS-4636): documents only. Widening this filter
-  // also widens what `completionPercentage` means, so the shared constant — and
-  // the noun the UI renders next to it — must move with it.
   artifacts: {
     where: { type: PROJECT_COMPLETION_ARTIFACT_TYPE },
     select: { status: true, subtype: true },
@@ -640,18 +547,28 @@ const PROJECT_DETAIL_INCLUDE = {
   },
 } as const;
 
-/** Type for project returned from database with includes */
 type ProjectFromDb = Prisma.ProjectGetPayload<{
   include: typeof PROJECT_DETAIL_INCLUDE;
 }>;
 
 function toProjectWithDetails(project: ProjectFromDb): ProjectWithDetails {
+  const { githubProjectMirror, ...nativeProject } = project;
   const assignee = projectAssigneeInOrganization(project, project.assignee);
   return {
-    ...project,
+    ...nativeProject,
+    ...(githubProjectMirror
+      ? {
+          githubSource: gitHubProjectSourceSchema.parse({
+            host: githubProjectMirror.host,
+            nodeId: githubProjectMirror.nodeId,
+            projectId: project.id,
+            ownerId: githubProjectMirror.ownerId,
+            url: githubProjectMirror.url,
+            state: githubProjectMirror.state,
+          }),
+        }
+      : {}),
     settings: project.settings as JsonObject,
-    // A foreign assignee's id is dropped with the user: the id alone still
-    // names a user in another organization (ISS-10989).
     assigneeId: assignee?.id ?? null,
     assignee: assignee ?? undefined,
     ...toCompletionFields(projectsService.calculateStatus(project.artifacts)),
@@ -663,14 +580,6 @@ function toProjectWithDetails(project: ProjectFromDb): ProjectWithDetails {
   };
 }
 
-/**
- * Map the internal completion signal (`calculateStatus`'s `number | null`, where
- * `null` = empty population) onto the version-skew-safe wire shape: a numeric
- * `completionPercentage` (0 for empty, so old clients keep a valid number) plus
- * the additive optional `completionPopulationEmpty` flag, which is *omitted*
- * (never serialized `false`/`null`) when the population is non-empty so absent
- * degrades to the legacy 0% behavior (ISS-4679, AGENTS.md cross-repo rule).
- */
 function toCompletionFields(
   status: number | null
 ): Pick<
@@ -706,17 +615,6 @@ function buildProjectStatusFilter(
   };
 }
 
-/**
- * FEA-3863 / Phase-2: index a project into the search projection with its
- * routing metadata. `teamId` is the owning team for the team-scoped project
- * route: the caller passes the just-set team (or `null` for none) when it knows
- * it, or `undefined` when a metadata-only update left the teams untouched — in
- * which case the current first team is read from the source of truth so a
- * non-team update does not clobber the projected team. Best-effort throughout:
- * the upsert already runs post-commit via `waitUntil` and swallows errors, and
- * the team read is scheduled the same way so a failed read never affects the
- * user's write.
- */
 function indexProjectProjection(
   project: PrismaProject,
   teamId: string | null | undefined
@@ -749,11 +647,6 @@ function indexProjectProjection(
   );
 }
 
-/**
- * The id of the first team a project belongs to, or null when it has none.
- * Read only by the best-effort search indexer, so a null (no team) is a safe
- * fallback rather than an error.
- */
 function firstProjectTeamId(projectId: string): Promise<string | null> {
   return withDb(async (db) => {
     const membership = await db.projectTeam.findFirst({
@@ -764,12 +657,6 @@ function firstProjectTeamId(projectId: string): Promise<string | null> {
   });
 }
 
-/**
- * Why a requested `teamIds` set was refused. The two reasons need different
- * responses: `Unresolved` is fixable by naming a real team, so the route offers
- * the caller its org's teams; `OverCap` is not, and attaching a team roster to
- * it would be remediation the caller cannot act on.
- */
 export const InvalidProjectTeamsReason = {
   OverCap: "over_cap",
   Unresolved: "unresolved",
@@ -787,24 +674,11 @@ export class InvalidProjectTeamsError extends Error {
   }
 }
 
-/**
- * Resolve the requested team IDs against the caller's own organization, inside
- * the caller's transaction, so a project can only ever be linked to teams the
- * caller can already see.
- *
- * Rejecting the whole write — rather than dropping the teams that did not
- * resolve — is deliberate: a partial apply would return a project whose `teams`
- * silently disagree with what the caller asked for. The message deliberately
- * does not distinguish "no such team" from "team in another organization", so a
- * caller cannot probe for foreign team IDs.
- */
 async function resolveOrgTeamIds(
   tx: Prisma.TransactionClient,
   teamIds: string[],
   organizationId: string
 ): Promise<string[]> {
-  // Bound the caller's input before doing any work with it; the unique
-  // (projectId, teamId) constraint makes duplicates a write error otherwise.
   if (teamIds.length > MAX_PROJECT_TEAMS) {
     throw new InvalidProjectTeamsError(
       PROJECT_TEAM_CAP_MESSAGE,
@@ -832,17 +706,6 @@ async function resolveOrgTeamIds(
   return uniqueTeamIds;
 }
 
-type ProjectBeforeImage = {
-  status: ProjectStatus;
-  priority: Priority | null;
-  name: string;
-  description: string | null;
-};
-
-/**
- * A refused project write. `message` is the caller-facing reason, carried here
- * so a route never has to infer it from `status`.
- */
 type ProjectWriteError = {
   status: typeof Status.BadRequest;
   message: string;
@@ -858,27 +721,10 @@ type UpdatedProject = {
   previous: ProjectBeforeImage | null;
 };
 
-/** What a recorded project update wrote, for its receipt (ISS-12552). */
 type UpdatedProjectWrite = UpdatedProject & {
-  /** The columns, and the team set, this write actually moved. */
   changedFields: string[];
 };
 
-/**
- * Whether `assigneeId` may be written on a project in `organizationId`, so a
- * project can only ever be assigned to a user the caller can already see — the
- * same rule `resolveOrgTeamIds` applies above, and the one `documentsService`
- * already applies to an artifact's assignee.
- *
- * `projects.assignee_id` has a real FK to `users.id`, so the column alone
- * cannot express this: a user in ANOTHER organization satisfies it. Without
- * this check the write commits, `findById` then projects that foreign user's
- * name and avatar into the org's project list, and the route's assignment
- * notification is dispatched to them.
- *
- * `undefined` leaves the column untouched and `null` clears it; neither names a
- * user, so neither is looked up.
- */
 async function isAssignableInOrg(
   assigneeId: string | null | undefined,
   organizationId: string
@@ -891,45 +737,6 @@ async function isAssignableInOrg(
   );
 }
 
-/**
- * The first guard the locked row refutes, or null. The description is compared
- * as rendered, an unset one as `""`, because that is what the client read.
- */
-function staleProjectField(
-  projectId: string,
-  previous: ProjectBeforeImage,
-  input: Omit<UpdateProjectInput, "id">
-): ProjectFieldMutationError | null {
-  const { expectedName, expectedDescription } = input;
-  if (
-    expectedName !== undefined &&
-    isStaleExpectation(previous.name, input.name, expectedName)
-  ) {
-    return staleProjectNameConflict({
-      projectId,
-      currentName: previous.name,
-      expectedName,
-    });
-  }
-  const currentDescription = previous.description ?? "";
-  if (
-    expectedDescription !== undefined &&
-    isStaleExpectation(
-      currentDescription,
-      input.description,
-      expectedDescription
-    )
-  ) {
-    return staleProjectDescriptionConflict({
-      projectId,
-      currentDescription,
-      expectedDescription,
-    });
-  }
-  return null;
-}
-
-/** Replaces the project's teams; whether the set of teams changed. */
 async function replaceProjectTeams(
   tx: Prisma.TransactionClient,
   projectId: string,

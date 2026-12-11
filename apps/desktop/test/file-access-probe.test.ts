@@ -7,10 +7,9 @@ import {
   abbreviateHomePath,
   checkPathReadable,
   checkPathReadableAsync,
-  classifyAccessError,
-  type PathReadability,
   probeFileAccessBlocks,
 } from "../src/main/collectors/engine/file-access-probe.js";
+import type { PathReadability } from "../src/main/util/path-readability.js";
 
 const tempDirs: string[] = [];
 
@@ -26,24 +25,6 @@ function makeTempDir(): string {
   return dir;
 }
 
-describe("classifyAccessError", () => {
-  test("EACCES and EPERM (incl. macOS TCC) are blocks", () => {
-    assert.equal(classifyAccessError({ code: "EACCES" }), "blocked");
-    assert.equal(classifyAccessError({ code: "EPERM" }), "blocked");
-  });
-
-  test("ENOENT is absent, not a block — the harness just isn't installed", () => {
-    assert.equal(classifyAccessError({ code: "ENOENT" }), "absent");
-  });
-
-  test("any other / non-error stays unknown so we never over-report a block", () => {
-    assert.equal(classifyAccessError({ code: "EIO" }), "unknown");
-    assert.equal(classifyAccessError(new Error("no code")), "unknown");
-    assert.equal(classifyAccessError("nope"), "unknown");
-    assert.equal(classifyAccessError(null), "unknown");
-  });
-});
-
 describe("checkPathReadable", () => {
   test("a readable directory is readable", () => {
     assert.equal(checkPathReadable(makeTempDir()), "readable");
@@ -54,10 +35,6 @@ describe("checkPathReadable", () => {
     assert.equal(checkPathReadable(missing), "absent");
   });
 
-  // Exercise a real permission-denied directory (not just the injected fake
-  // checker) so the probe is proven against the syscall it actually issues.
-  // Skipped where it can't be simulated: root bypasses mode bits, and Windows
-  // has no POSIX chmod semantics.
   const cannotDenyRead = process.getuid === undefined || process.getuid() === 0;
   test("a permission-denied directory is blocked", {
     skip: cannotDenyRead,
@@ -67,16 +44,11 @@ describe("checkPathReadable", () => {
     try {
       assert.equal(checkPathReadable(denied), "blocked");
     } finally {
-      // Restore read/exec so the afterEach recursive cleanup can traverse it.
       fs.chmodSync(denied, 0o700);
     }
   });
 });
 
-// ISS-12521 made this the main-thread probe for a user-picked path, where
-// `opendirSync` against a stalled network volume would freeze the app
-// (marisolashgrove, PR #8917). Same verdicts, so the sync suite's cases are
-// mirrored here against the real syscall rather than restated in prose.
 describe("checkPathReadableAsync", () => {
   test("a readable directory is readable", async () => {
     assert.equal(await checkPathReadableAsync(makeTempDir()), "readable");
@@ -87,8 +59,6 @@ describe("checkPathReadableAsync", () => {
     assert.equal(await checkPathReadableAsync(missing), "absent");
   });
 
-  // A regular file is the `ENOTDIR` case: not nameable as a denial, so it is
-  // `unknown`, which ISS-12521's handler treats as unreadable.
   test("a regular file is unknown, not readable", async () => {
     const file = path.join(makeTempDir(), "transcript.jsonl");
     fs.writeFileSync(file, "{}");
@@ -124,10 +94,6 @@ describe("abbreviateHomePath", () => {
     assert.equal(abbreviateHomePath(home), "~");
   });
 
-  // tamsinb, PR #8917: a bare `startsWith(home)` turned `/Users/bobby/code`
-  // into `~by/code` for home `/Users/bob`. The picker hands this any folder
-  // the user chooses, so a sibling whose name merely starts with the home
-  // basename must stay absolute.
   test("a sibling whose name merely starts with home's is not abbreviated", () => {
     const sibling = `${home}by${path.sep}code`;
     assert.equal(abbreviateHomePath(sibling), sibling);

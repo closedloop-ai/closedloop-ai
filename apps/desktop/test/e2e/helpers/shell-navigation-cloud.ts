@@ -1,24 +1,3 @@
-/**
- * The authenticated launch the v2 shell-sidebar specs share (ISS-9734, ISS-8361):
- * a first-party desktop session plus a stand-in cloud that answers the
- * navigation projection, so a v2 row is a LINK rather than the honest
- * "Unavailable" button a signed-out launch renders.
- *
- * TWO origins have to point at that stand-in, and they are set in different
- * places: the SETTINGS `apiOrigin` routes the data reads, while the first-party
- * session refresh reads the `CL_AUTH_API_ORIGIN` env override
- * (`src/shared/contracts.ts`). Seeding only the first leaves main refreshing
- * against production, and the app then renders a perfectly healthy shell whose
- * every row is an honest "Unavailable" — a signed-out failure that looks like a
- * sidebar bug.
- *
- * The rendered gate reads the `mergeE2eFeatureFlagAssignment` half of
- * `seedDesktopFeatureFlags`, which stands in for the PostHog assignment
- * `DesktopFeatureFlagProvider` resolves. There is no desktop registry entry to
- * add beside it (ISS-8024's local-registry cutover is retired) and no desktop
- * Labs toggle to pair with the key.
- */
-
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer, type Server } from "node:http";
 import type { Page } from "@playwright/test";
@@ -40,11 +19,10 @@ import {
   seedDesktopFeatureFlags,
   seedDesktopSettings,
 } from "./desktop-app";
+import { routeUnmodeledComputeTargetRegister } from "./fake-compute-target-register";
 
-/** Every destination this shell can offer, granted, so each row is a live link. */
 const GRANTED_DESTINATION_STATUS = "ready";
 
-/** Strips the leading `#` from the renderer's hash route. */
 const LEADING_HASH = /^#/;
 
 export type NavigationCloudServer = {
@@ -55,21 +33,17 @@ export type NavigationCloudServer = {
 export type ShellSidebarLaunch = {
   readonly apiOrigin: string;
   readonly flags: Record<string, boolean>;
-  /** Names the seeded profile, so a spec's launches are told apart in logs. */
   readonly profileId: string;
   readonly profileName: string;
   readonly userDataDir: string;
-  /** Opt in only the first real subject; later launches restore their persisted session. */
   readonly sameProcessSessionSeed?: DesktopSessionRecord;
 };
 
-/** The renderer's current hash route, without the `#` or a query string. */
 export async function currentHashRoute(page: Page): Promise<string> {
   const hash = await page.evaluate(() => globalThis.location.hash);
   return hash.replace(LEADING_HASH, "").split("?")[0];
 }
 
-/** Mint the first-party session a later {@link launchShellSidebarApp} reuses. */
 export async function seedShellSidebarSession(
   userDataDir: string
 ): Promise<void> {
@@ -91,7 +65,6 @@ export async function launchShellSidebarApp({
 }: ShellSidebarLaunch) {
   return await launchAuthenticatedDesktopApp({
     sameProcessSessionSeed,
-    // The session-refresh origin, which the seeded settings below do NOT carry.
     env: { CL_AUTH_API_ORIGIN: apiOrigin },
     beforeLaunch: (launchUserDataDir) => {
       seedDesktopSettings(launchUserDataDir, {
@@ -104,7 +77,6 @@ export async function launchShellSidebarApp({
             gatewayId: AUTHENTICATED_GATEWAY_ID,
             id: profileId,
             name: profileName,
-            relayOrigin: "http://127.0.0.1:9",
             webAppOrigin: "http://127.0.0.1:3000",
           },
         ],
@@ -116,12 +88,6 @@ export async function launchShellSidebarApp({
   });
 }
 
-/**
- * A stand-in cloud that mints the first-party session and answers the navigation
- * projection, granting exactly the destinations the shell asked about — so a
- * row that is a link here is one this shell requested and the server answered
- * for, never one the fixture volunteered.
- */
 export async function startNavigationCloudServer(
   options: {
     extraRoutes?: (
@@ -130,10 +96,14 @@ export async function startNavigationCloudServer(
     ) => boolean;
     staffIdentity?: boolean;
     featureFlags?: Record<string, boolean>;
+    organizationId?: string;
   } = {}
 ): Promise<NavigationCloudServer> {
   const server = createServer((request, response) => {
-    if (routeDesktopSessionRefresh(request, response)) {
+    if (
+      routeDesktopSessionRefresh(request, response, options.organizationId) ||
+      routeUnmodeledComputeTargetRegister(request, response)
+    ) {
       return;
     }
     if (options.staffIdentity && routeStaffIdentity(request, response)) {
@@ -216,9 +186,6 @@ function routeNavigationViewModel(
   if (request.method !== "GET" || url.pathname !== "/navigation/view-model") {
     return false;
   }
-  // Granted only against the session's own bearer, so a row that is a link in
-  // these specs is one the shell asked for as the signed-in user — never one a
-  // stand-in volunteered to a request that carried no credential.
   if (
     request.headers.authorization !== `Bearer ${AUTHENTICATED_ACCESS_TOKEN}`
   ) {

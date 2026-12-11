@@ -1,20 +1,3 @@
-/**
- * ISS-11867 replay, against real Postgres: `cloneDataFromPublic` into a schema
- * whose tables carry the two plpgsql trigger shapes that resolve names through
- * the clone session's `search_path` (`public`), not the target schema.
- *
- * - A trigger calling a function on its own row type, as ISS-11212's
- *   `github_comment_thread_projections_iss11212_anchor_bridge` did until
- *   20261006120300 dropped it. Fired by the clone, it failed every preview
- *   clone with "function … does not exist".
- * - A trigger writing another table by an unqualified name, as ISS-8674's
- *   `desktop_commands_queued_count_sync` does. Fired by the clone, it writes
- *   `public`'s table instead of the preview's.
- *
- * Each case builds the same DDL in `public` and in the preview schema, the way a
- * migration replay does, in its own database. Skips when DATABASE_URL is unset.
- */
-
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cloneDataFromPublic } from "../../scripts/clone-schema";
@@ -110,7 +93,6 @@ describe.skipIf(!DATABASE_URL)(
       );
     });
 
-    /** Runs `ddl` in `public` and in the preview schema, then `seed` in `public`. */
     async function buildSchemas(ddl: string, seed: string): Promise<void> {
       await withClient(databaseUrl(database), async (client) => {
         await client.query(ddl);
@@ -180,12 +162,10 @@ describe.skipIf(!DATABASE_URL)(
           ];
         }
       );
-      // `public` counted its own command once at seed time; the clone adds none.
       expect(publicCount).toBe(1);
       expect(previewCount).toBe(1);
       expect(previewCommands).toBe(1);
       expect(await triggerMode("commands_count")).toBe("A");
-      // A trigger disabled before the clone stays disabled, and is not touched.
       expect(await triggerMode("commands_count_off")).toBe("D");
     });
   }

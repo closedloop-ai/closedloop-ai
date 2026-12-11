@@ -3,16 +3,6 @@ import { PackagedUpdateInstallBlockedReason } from "../../shared/packaged-update
 import { UpdateBanner } from "./UpdateBanner";
 import type { UpdateBannerState } from "./update-banner-state";
 
-/**
- * ISS-4841: the auto-update strip, one story per state.
- *
- * The banner holds its own state and only ever moves through IPC-bridged window
- * events, so at runtime you see whichever state your machine happens to be in.
- * The read-only-volume block in particular needs an app running from a mounted
- * DMG, which nobody reproduces on purpose. Each story dispatches the
- * `desktop:update-status` event the preload bridge re-emits, so the canvas
- * drives the real reducer rather than a parallel mock of it.
- */
 const meta = {
   title: "Composites v1.0/Desktop Shell/Update Banner",
   tags: ["deprecated"],
@@ -24,7 +14,6 @@ const meta = {
 
 export default meta;
 
-/** Nothing to install. The strip stays out of the chrome entirely. */
 export const Hidden = {
   render: () =>
     renderScenario({
@@ -37,7 +26,6 @@ export const Hidden = {
     }),
 };
 
-/** An update exists and is downloading in the background. Informational only. */
 export const Available = {
   render: () =>
     renderScenario({
@@ -51,7 +39,6 @@ export const Available = {
     }),
 };
 
-/** Mid-download, with the percentage the user is waiting on. */
 export const Downloading = {
   render: () =>
     renderScenario({
@@ -66,11 +53,6 @@ export const Downloading = {
     }),
 };
 
-/**
- * Downloaded and ready. ISS-5367: the strip carries the same tint as its
- * siblings and a real Relaunch button on a centered line, rather than being one
- * full-bleed saturated slab that is itself the click target.
- */
 export const ReadyToInstall = {
   render: () =>
     renderScenario({
@@ -84,7 +66,6 @@ export const ReadyToInstall = {
     }),
 };
 
-/** The update failed. Destructive wash, and it retries on its own. */
 export const UpdateFailed = {
   render: () =>
     renderScenario({
@@ -98,11 +79,6 @@ export const UpdateFailed = {
     }),
 };
 
-/**
- * The hard one to reach: the app is running from a read-only volume, so the
- * installer cannot write itself. Warning wash, and the action moves the bundle
- * instead of relaunching, because a relaunch from the same volume fails again.
- */
 export const InstallBlockedReadOnlyVolume = {
   render: () =>
     renderScenario({
@@ -117,18 +93,10 @@ export const InstallBlockedReadOnlyVolume = {
 };
 
 type UpdateBannerScenario = {
-  /** What this story is showing, for the reader of the canvas. */
   caption: string;
-  /** The `desktop:update-status` payload the preload bridge re-emits. */
   status: UpdateBannerState;
 };
 
-/**
- * The banner adds its window listener in its own effect, and a child's effects
- * run before its parent's, so dispatching from this parent effect is what
- * guarantees the listener is already attached. A layout effect here would fire
- * too early and the event would land on nothing.
- */
 function UpdateBannerScenarioView({ caption, status }: UpdateBannerScenario) {
   useEffect(() => {
     Object.defineProperty(window, "desktopApi", {

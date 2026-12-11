@@ -8,7 +8,6 @@ import { applyUpdate, Doc, encodeStateAsUpdate } from "yjs";
 import {
   deleteDocumentState,
   documentStateExists,
-  listDocumentNames,
   loadDocumentState,
   saveDocumentState,
 } from "../storage/document-state";
@@ -28,11 +27,15 @@ import {
 } from "./integration/test-schema";
 
 const FIRST_MIGRATION = "0001_document_state";
+const ALL_MIGRATIONS = [
+  FIRST_MIGRATION,
+  "0002_revocation",
+  "0003_deleted_document",
+];
 const TEXT = "content";
 const RACING_DOCUMENTS = 10;
 const DELETED_TEXT = "secret";
 
-/** A full state from a fresh Y.Doc holding `text`, as a separate writer's copy would be. */
 function stateWith(text: string): Uint8Array {
   const doc = new Doc();
   doc.getText(TEXT).insert(0, text);
@@ -183,20 +186,6 @@ describe.skipIf(!integrationPg)("document state in Postgres", () => {
         false
       );
     });
-
-    it("lists stored names in order, after a cursor and up to a limit", async () => {
-      for (const name of ["doc-c", "doc-a", "doc-b"]) {
-        await saveDocumentState(pool, name, stateWith(name));
-      }
-
-      await expect(listDocumentNames(pool, undefined, 2)).resolves.toEqual([
-        "doc-a",
-        "doc-b",
-      ]);
-      await expect(listDocumentNames(pool, "doc-b", 2)).resolves.toEqual([
-        "doc-c",
-      ]);
-    });
   });
 
   describe("migrations", () => {
@@ -220,13 +209,11 @@ describe.skipIf(!integrationPg)("document state in Postgres", () => {
     }
 
     it("applies each migration once; a second run is a no-op", async () => {
-      await expect(runMigrations(pool, MIGRATIONS_DIR)).resolves.toEqual([
-        FIRST_MIGRATION,
-      ]);
+      await expect(runMigrations(pool, MIGRATIONS_DIR)).resolves.toEqual(
+        ALL_MIGRATIONS
+      );
       await expect(runMigrations(pool, MIGRATIONS_DIR)).resolves.toEqual([]);
-      await expect(recordedMigrations(pool)).resolves.toEqual([
-        FIRST_MIGRATION,
-      ]);
+      await expect(recordedMigrations(pool)).resolves.toEqual(ALL_MIGRATIONS);
     });
 
     it("rolls a failing migration back whole and records nothing for it", async () => {
@@ -271,7 +258,7 @@ describe.skipIf(!integrationPg)("document state in Postgres", () => {
         await holder.query("SELECT pg_advisory_unlock($1)", [
           MIGRATION_LOCK_KEY,
         ]);
-        await expect(migrated).resolves.toEqual([FIRST_MIGRATION]);
+        await expect(migrated).resolves.toEqual(ALL_MIGRATIONS);
       } finally {
         holder.release();
       }

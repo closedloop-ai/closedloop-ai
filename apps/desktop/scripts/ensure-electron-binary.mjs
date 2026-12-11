@@ -1,11 +1,4 @@
 #!/usr/bin/env node
-/**
- * Verifies Electron's platform binary and repairs the install when GitHub
- * Actions leaves the npm package present but without a usable dist/path.txt.
- *
- * The repair path intentionally avoids @electron/get because that helper was
- * unreliable on the Node 24 Ubuntu runner during FEA-1543 CI remediation.
- */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {

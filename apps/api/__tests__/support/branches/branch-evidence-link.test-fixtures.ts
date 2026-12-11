@@ -10,25 +10,14 @@ import {
 import { vi } from "vitest";
 import { type MockDb, now } from "./branch-read-service.test-helpers";
 
-/**
- * A session→branch link row as `getSessionUsageByBranch` selects it. Carries the
- * same flat 10/20/30/40 token counts as this file's other session fixtures.
- */
 export function makeSessionLink(
   targetId: string,
   sessionId: string,
   cost: string,
-  // FEA-3457: the session's owner id — its assignee since ISS-12251, read off
-  // the source artifact — null when unassigned. Owner resolution tallies
-  // distinct sessions per owner.
   userId: string | null = null,
   metadata: Record<string, unknown> | null = null,
   branchParticipation: string | null = null,
   timing: { sessionStartedAt?: Date; sessionEndedAt?: Date | null } = {},
-  // ISS-5445: the session's stored `billing_mode`, which drives the
-  // subscription-vs-API ledger split in `getBranchUsage`. Defaults to null — no
-  // captured mode ⇒ unknown ledger ⇒ counted in the total and in NEITHER
-  // sub-bucket, preserving what every pre-existing caller already assumed.
   billingMode: string | null = null
 ) {
   return {
@@ -83,11 +72,6 @@ export function makeSuccessfulReviewSessionLink(targetId: string) {
   );
 }
 
-/**
- * A Session→Branch link whose participation QUALIFIES as a push, so the owner
- * projection resolves an identity from it. Shared by the list-owner and
- * detail-owner suites (ISS-11738 split them).
- */
 export function makePushSessionLink(
   targetId: string,
   sessionId: string,
@@ -111,14 +95,6 @@ type SeededSessionLink = {
   source: { assigneeId: string | null };
 };
 
-/**
- * ISS-12251: a view of `mockDb` whose `artifact.findMany` answers the Branch
- * Owner's push-creator read (`readPushSessionCreators`) from the session links
- * seeded on `artifactLink.findMany`, at call time. These fixtures model one
- * person per session, so a link's `userId` is its session's creator as well as
- * its assignee. Every other read reaches `mockDb` itself, so seeding and call
- * assertions on `mockDb` are unchanged. Hand the view to `withDb`.
- */
 export function withSeededPushSessionCreators(mockDb: MockDb): MockDb {
   return {
     ...mockDb,

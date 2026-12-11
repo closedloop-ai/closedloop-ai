@@ -1,21 +1,3 @@
-/**
- * @file settings-migration-managed-api-key.test.ts
- * @description ISS-5703 — the boot-time managed `apiKeySource` reconciliation,
- * driven through the production path (`new SettingsStore(...)` →
- * `runSettingsMigrations` → `migrateSavedConfigManagedFields`).
- *
- * That migration used to carry its own copy of the managed-identity predicate
- * while `reconcileManagedApiKeySources` (`settings/saved-config.ts`) implemented
- * the identical rule with no caller. The duplicate body was collapsed onto the
- * helper, which is now the ONE owner of the rule. These cases pin the
- * retention/demotion matrix that collapse must preserve — a profile keeps
- * `DESKTOP_MANAGED` only with BOTH a v4 gateway UUID and a public-key PEM, and
- * otherwise falls back to `USER_CREATED`.
- *
- * Scope note: these assertions pin the reconciled OUTCOME per profile. They do
- * not observe the helper's `changed` flag, so they do not pin the skip-the-write
- * no-op path.
- */
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -32,7 +14,6 @@ afterEach(() => {
 });
 
 const VALID_GATEWAY_UUID = "b3d1f0a2-5c7e-4f2b-9a1d-6e8c0f4a7b21";
-/** Same shape, version nibble 1 — a UUID, but not the v4 the contract requires. */
 const NON_V4_GATEWAY_UUID = "b3d1f0a2-5c7e-1f2b-9a1d-6e8c0f4a7b21";
 const PUBLIC_KEY_PEM =
   "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA\n-----END PUBLIC KEY-----\n";
@@ -41,7 +22,6 @@ function baseConfig(id: string, name: string) {
   return {
     id,
     name,
-    relayOrigin: "https://relay.closedloop.ai",
     apiOrigin: "https://api.closedloop.ai",
     webAppOrigin: "https://app.closedloop.ai",
   };

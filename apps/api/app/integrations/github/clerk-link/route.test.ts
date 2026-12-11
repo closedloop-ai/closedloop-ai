@@ -48,7 +48,6 @@ function request(search = "") {
 
 const EMPTY_CONTEXT = { params: Promise.resolve({}) };
 
-/** A promise only the sync returns, so the handoff can be pinned by identity. */
 const SYNC_RESULT = Promise.resolve(undefined);
 
 beforeEach(() => {
@@ -66,25 +65,10 @@ describe("POST /integrations/github/clerk-link", () => {
     expect(runPostConnectObservedSyncMock).toHaveBeenCalledWith({
       organizationId: AUTH_ORGANIZATION_ID,
     });
-    // Handed to `waitUntil`, not awaited: the linking page's response must not
-    // wait on a sweep, and a bare floating promise would be killed with the
-    // function. Pinned by IDENTITY — asserting the two calls separately stays
-    // green against a route that starts the sync and hands `waitUntil` something
-    // else, which is the fire-and-forget defect this is here to catch.
     expect(waitUntilMock).toHaveBeenCalledTimes(1);
-    // `toHaveBeenCalledWith` compares STRUCTURALLY, and two distinct promises
-    // with no own enumerable properties are structurally equal — it stays green
-    // against `waitUntil(Promise.resolve())`. Identity is the assertion.
     expect(waitUntilMock.mock.calls[0]?.[0]).toBe(SYNC_RESULT);
   });
 
-  /**
-   * ISS-10459: the marker is the only thing separating a terminal
-   * `insufficient_scope` from the benign one the linking page answers by
-   * re-linking, and this route is where it crosses from the URL into the
-   * service. Asserted on the SERVICE ARGUMENT, not on the response, because
-   * the verdict the caller sees is identical either way.
-   */
   it("hands the service the re-link marker the caller carried", async () => {
     syncClerkLinkedIdentityMock.mockResolvedValue({ linked: true });
 

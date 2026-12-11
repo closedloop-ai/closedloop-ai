@@ -1,12 +1,12 @@
 import { type RenderResult, render, screen } from "@testing-library/react";
 import { useCallback, useState } from "react";
 import { vi } from "vitest";
+import { PageUrlNavigation } from "../../../../../../test-fixtures/page-url-navigation";
 import { type GenericArtifact, genericArtifacts } from "../../../fixtures";
 import type { ArtifactHierarchySpec } from "../../artifact-hierarchy-view";
 import type { GenericArtifactListShellProps } from "../../artifact-list-model";
 import { GenericArtifactListShell } from "../../artifact-shells";
 
-/** Each case mounts the whole list shell, which is slow under a loaded jsdom lane. */
 export const SHELL_FLOW_TIMEOUT_MS = 30_000;
 
 export const EDIT_NAME_PREFIX = "Edit artifact name for ";
@@ -28,17 +28,18 @@ export type ShellOverrides = Partial<
     | { hierarchy?: undefined; manualOrdering?: false }
   );
 
-/** Mounts the list shell over the preview fixtures, with per-case overrides. */
 export function renderShell(props: ShellOverrides = {}): RenderResult {
-  if (props.manualOrdering) {
-    return render(<ControlledManualShell {...props} />);
-  }
   return render(
-    <GenericArtifactListShell
-      artifacts={genericArtifacts}
-      onOpenArtifact={vi.fn()}
-      {...props}
-    />
+    props.manualOrdering ? (
+      <ControlledManualShell {...props} />
+    ) : (
+      <GenericArtifactListShell
+        artifacts={genericArtifacts}
+        onOpenArtifact={vi.fn()}
+        {...props}
+      />
+    ),
+    { wrapper: PageUrlNavigation }
   );
 }
 
@@ -62,7 +63,6 @@ function ControlledManualShell(props: ShellOverrides) {
   );
 }
 
-/** Slugs of the rows the grid painted, in painted order. */
 export function rowSlugs(): string[] {
   return screen
     .queryAllByRole("button", {
@@ -73,7 +73,6 @@ export function rowSlugs(): string[] {
     );
 }
 
-/** The element at `index`, or a failure naming what was missing. */
 export function nthElement(
   elements: readonly HTMLElement[],
   index: number

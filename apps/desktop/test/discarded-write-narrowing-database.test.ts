@@ -1,25 +1,3 @@
-/**
- * @file discarded-write-narrowing-database.test.ts
- * @description ISS-6321 (batch 5/6) — the discarded wide writes under
- * `main/database/` other than the transcript-sync cluster (which has its own
- * sibling suite) and `branch-pr-attribution` (covered where its branch/PR
- * fixture already lives, in `maintenance-branch-pr-propagation.test.ts`).
- *
- * Five sites: `opencode-withheld-store` x2, `sync-cursor-state` x1,
- * `sync-outbox-store` x2, plus `activity-metrics`.
- *
- * Every one keeps its verb and takes a `select` on the table's REAL primary
- * key. That key is compound on two of them, and named something other than
- * `id` on all of them:
- *
- * | table | primary key |
- * | --- | --- |
- * | `session_activity_metrics` | `sessionId` |
- * | `opencode_withheld_subagent_root` | `[sourcePath, rootRawId]` |
- * | `opencode_withheld_scan` | `sourcePath` |
- * | `sync_state` | `sourceKey` |
- * | `agent_session_sync_outbox` | `[sourceKey, externalSessionId]` |
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { upsertActivityMetricsRollup } from "../src/main/database/activity-metrics.js";
@@ -54,8 +32,6 @@ async function rowsOf<T extends Record<string, unknown>>(
   return result.rows;
 }
 
-// ───────────── opencode-withheld-store (58 root, 79 scan) ─────────────
-
 const withheldReport = (withheldCount: number) => ({
   sourcePath: SOURCE_PATH,
   roots: [
@@ -80,7 +56,6 @@ test("PARITY: recordOpencodeWithheldSubagents persists the root and its scan ver
       withheldReport(3),
       OBSERVED_AT
     );
-    // A second load with a different count must UPDATE the same compound row.
     await recordOpencodeWithheldSubagents(
       recorded.prisma,
       withheldReport(5),
@@ -133,8 +108,6 @@ test("NARROWING: both opencode writes RETURNING only their primary key", async (
   }
 });
 
-// ───────────────────── sync-cursor-state (161) ─────────────────────
-
 test("PARITY: sqliteAdvanceSyncState upserts the durable cursor", async () => {
   const { db, recorded, close } = await open();
   try {
@@ -179,16 +152,8 @@ test("NARROWING: sqliteAdvanceSyncState RETURNINGs only the source key", async (
   }
 });
 
-// ───────────── sync-outbox-store (149 retry, 210 dead-letter) ─────────────
-
 const OUTBOX_KEY = { sourceKey: true, externalSessionId: true } as const;
 
-/**
- * Both outbox writes are `upsert` precisely BECAUSE a missing row must not
- * throw — their docstrings say so ("an upsert keeps this robust to a missing
- * row … without throwing"). So the parity contract here is the create branch,
- * and narrowing must not disturb which branch runs.
- */
 test("PARITY: recordOutboxRetry creates a pending row when none exists, then updates it", async () => {
   const { db, recorded, close } = await open();
   try {
@@ -280,15 +245,6 @@ test("NARROWING: both outbox writes RETURNING only the compound identity", async
   }
 });
 
-// ───────────────────── activity-metrics (329) ─────────────────────
-
-/**
- * A minimal segments+analytics seed. Deliberately NOT shared with
- * `activity-metrics.test.ts`: that suite runs on the heavier
- * `openSqliteAgentDatabase` boot harness (it exercises the boot backfill),
- * while this one only needs the three rows `computeActivityMetricsRow` reads
- * before it writes.
- */
 async function seedSessionWithSegment(
   db: Awaited<ReturnType<typeof openTestPrisma>>["db"]
 ): Promise<void> {

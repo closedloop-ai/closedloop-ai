@@ -1,30 +1,11 @@
 // @ts-check
 
-/**
- * ISS-5303 — the pure half of `reset-dashboard-db.mjs`.
- *
- * The entrypoint cannot be imported by a test: it calls `main()` at module
- * scope, and `main()` deletes the operator's real Agent Dashboard database. The
- * two pieces that are pure logic — where the database lives, and the removal
- * itself against a caller-supplied path — live here so they can be driven
- * against `mkdtemp` fixtures instead.
- *
- * The refusal-to-run-while-the-app-is-running guard deliberately stays in the
- * entrypoint. It is the safety interlock, not a helper, and nothing in this
- * module weakens it.
- */
 import { existsSync, rmSync } from "node:fs";
 import { homedir, platform } from "node:os";
 import { join } from "node:path";
 
-/** Electron `app.getName()` for this app; the userData directory is named after it. */
 export const APP_NAME = "Closedloop";
 
-/**
- * The SQLite data directory inside userData. Named `.pgdata` for historical
- * reasons (the store was PGlite before FEA-1503); it is a directory, not a file,
- * which is why removal is recursive.
- */
 export const DB_DIR = "agent-dashboard.pgdata";
 
 /**

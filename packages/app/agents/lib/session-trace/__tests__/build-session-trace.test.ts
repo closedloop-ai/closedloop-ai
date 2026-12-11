@@ -39,9 +39,6 @@ function row(
 
 describe("buildSessionTrace", () => {
   it("re-roots a parent cycle instead of answering an empty tree", () => {
-    // `parentExternalInvocationId` is collected, so a corrupt pair can point at
-    // each other. Obeyed, that tree has NO root and the tab draws nothing for a
-    // session that ran — an empty render standing in for bad data.
     const trace = buildSessionTrace([
       row("n1", 0, { parentExternalInvocationId: "n2", durationMs: 10 }),
       row("n2", 100, { parentExternalInvocationId: "n1", durationMs: 10 }),
@@ -55,14 +52,10 @@ describe("buildSessionTrace", () => {
         .map((span) => span.invocation.externalInvocationId)
         .sort()
     ).toStrictEqual(["n1", "n2", "n3"]);
-    // The descendant of a cut cycle member keeps the ancestry it genuinely has.
     expect(findSpanById(trace.roots, "n3")?.depth).toBe(1);
   });
 
   it("builds and walks a chain far deeper than a recursive descent survives", () => {
-    // Deep enough that the previous recursive link/assign/walk overflowed —
-    // each level cost several frames and the default stack is ~11k. The walk
-    // bound is 100,000 rows, so this is well inside what a session may carry.
     const DEPTH = 10_000;
     const rows = Array.from({ length: DEPTH }, (_, index) =>
       row(`n${index}`, index, {
@@ -100,8 +93,6 @@ describe("buildSessionTrace", () => {
   });
 
   it("never draws a child outside the parent that owns it", () => {
-    // The parent's measured duration closes before its child does. The parent
-    // is widened rather than the child being clipped or dropped.
     const trace = buildSessionTrace([
       row("n1", 0, { durationMs: 100 }),
       row("n2", 50, {
@@ -117,8 +108,6 @@ describe("buildSessionTrace", () => {
   });
 
   it("takes own time off the UNION of children, not their sum", () => {
-    // Two children run concurrently across the same 1s. Summing them would
-    // claim 2s of child time inside a 2s parent and report 0s of own time.
     const trace = buildSessionTrace([
       row("n1", 0, { durationMs: 2000 }),
       row("n2", 0, { durationMs: 1000, parentExternalInvocationId: "n1" }),
@@ -144,9 +133,6 @@ describe("buildSessionTrace", () => {
   });
 
   it("does not hand the critical path to a trivial call that merely ran last", () => {
-    // Sequential roots: a long one, then a 3ms trailing call. Descending by end
-    // time would crown the trailing call; the answer to "why did this take 10s"
-    // is the 10s root.
     const trace = buildSessionTrace([
       row("n1", 0, { componentKey: "long", durationMs: 10_000 }),
       row("n2", 20_000, { componentKey: "ScheduleWakeup", durationMs: 3 }),
@@ -181,9 +167,6 @@ describe("buildSessionTrace", () => {
       "n1",
     ]);
     expect(flattenSpans(trace.roots)).toHaveLength(1);
-    // The surviving row's own extent is intact: an unreadable sibling's NaN
-    // reached the origin and the bound before, and every bar measured against
-    // them came out unplaceable.
     expect(trace.roots[0].startMs).toBe(0);
     expect(trace.roots[0].subtreeMs).toBe(250);
     expect(Number.isFinite(trace.totalMs)).toBe(true);
@@ -240,9 +223,6 @@ describe("buildSessionTrace", () => {
   });
 
   it("rolls footprint and turn tokens up as SEPARATE populations", () => {
-    // A component's injected text is already inside the consuming turn's input
-    // count, so a single "tokens" total would count it twice. The two roll-ups
-    // must stay apart, and neither may absorb the other.
     const trace = buildSessionTrace([
       row("n1", 0, { durationMs: 100, footprintTokens: 10, inputTokens: 100 }),
       row("n2", 0, {
@@ -263,9 +243,6 @@ describe("buildSessionTrace", () => {
   });
 
   it("carries a footprint on a kind that has no turn usage at all", () => {
-    // Footprint is the kind-agnostic population — a hook's stdout counts even
-    // though a hook never bills a turn. A roll-up that only followed turn usage
-    // would report zero here.
     const trace = buildSessionTrace([
       row("n1", 0, {
         kind: AgentComponentInvocationKind.Hook,
@@ -352,9 +329,6 @@ describe("selectDrawnSpans", () => {
   });
 
   it("summarises the narrowed rows, not the tree they came from", () => {
-    // The header sits above the chart and claims to describe it. Summarising
-    // the whole subtree while the chart draws a window of it reports spend,
-    // failures and coverage for rows the reader cannot see.
     const drawn = selectDrawnSpans(everySpan, {
       showCriticalPathOnly: false,
       windowFromMs: 0,
@@ -368,12 +342,6 @@ describe("selectDrawnSpans", () => {
 
 describe("collectFailedSpans", () => {
   it("orders two failures that share a sequence by externalInvocationId", () => {
-    // `sequence` is NOT unique: the invocation table's only uniqueness is
-    // (generationId, externalInvocationId) and (generationId, sequence) is a
-    // plain index, so two invocations in one generation can share a sequence.
-    // Without the tiebreak the comparator returns 0 for these two distinct rows
-    // and the order falls back to input order, which reverses when the read
-    // returns them the other way round.
     const forward = buildSessionTrace([
       row("n1", 0, { durationMs: 10 }),
       row("zz", 100, { sequence: 7, succeeded: false, durationMs: 10 }),

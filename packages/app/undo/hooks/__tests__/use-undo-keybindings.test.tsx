@@ -1,3 +1,4 @@
+import { BatchMutationRoute } from "@repo/api/src/types/batch-mutation-routes";
 import { DocumentStatus } from "@repo/api/src/types/document";
 import {
   type UndoCommandContext,
@@ -6,26 +7,38 @@ import {
 } from "@repo/api/src/types/undo-command";
 import { UNDO_KEYBINDINGS_FLAG_KEY } from "@repo/api/src/types/undo-keybindings-flag";
 import { NavigationProvider } from "@repo/navigation/provider";
-import { act, cleanup, render } from "@testing-library/react";
+import {
+  type QueryClient,
+  QueryClientProvider,
+  QueryObserver,
+} from "@tanstack/react-query";
+import { act, cleanup, render, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createMemoryNavigation } from "../../../../navigation/memory-adapter";
+import { agentSessionKeys } from "../../../agents/hooks/agent-session-keys";
+import { branchRowQueryKeys } from "../../../branches/hooks/branch-query-keys";
+import { artifactFavoriteKeys } from "../../../documents/hooks/artifact-favorite-keys";
+import { documentKeys } from "../../../documents/hooks/document-keys";
+import {
+  artifactActivityFeedKeys,
+  artifactActivityFeedPath,
+} from "../../../documents/hooks/use-artifact-activity-feed";
+import { artifactLinkKeys } from "../../../documents/hooks/use-artifact-links";
 import { FeatureFlagAdapterProvider } from "../../../shared/feature-flags/provider";
 import { createStaticFeatureFlagAdapter } from "../../../shared/feature-flags/static-feature-flag-adapter";
+import { createTestQueryClient } from "../../../shared/test-utils";
+import { tagKeys } from "../../../tags/hooks/use-tags";
 import { UndoKeybindingLayer } from "../../components/undo-keybinding-layer";
-import type { UndoStackEntry } from "../../lib/undo-stack";
-import { UndoStackProvider, useUndoStackOptional } from "../use-undo-stack";
-
-/**
- * ISS-9092 — the keybinding layer driven through its PRODUCTION path: a real
- * `keydown` on a real document, through the real flag port, the real stack, and
- * the real registry, asserting the API calls that come out the far side.
- *
- * The API client is the one seam that is mocked, because it is the observable:
- * what this layer DOES is turn a chord into the registry's inverse request.
- */
+import { UndoRequestStatus, type UndoStackEntry } from "../../lib/undo-stack";
+import {
+  type UndoStackController,
+  UndoStackProvider,
+  useUndoStackOptional,
+} from "../use-undo-stack";
 
 const apiClient = vi.hoisted(() => ({
+  get: vi.fn(() => Promise.resolve({ items: [], nextCursor: null })),
   post: vi.fn(() => Promise.resolve({})),
   put: vi.fn(() => Promise.resolve({})),
   delete: vi.fn(() => Promise.resolve({})),
@@ -54,21 +67,26 @@ function statusEntry(scopeKey: string): UndoStackEntry {
   };
 }
 
-/** Exposes the mounted stack controller so a test can seed a performed action. */
 let pushEntry: ((entry: UndoStackEntry) => void) | null = null;
+let stackController: UndoStackController | null = null;
 
 function StackHandle() {
   const stack = useUndoStackOptional();
   pushEntry = stack ? stack.push : null;
+  stackController = stack;
   return null;
 }
 
 function mount({
   flagOn,
   path = SESSIONS_SCOPE,
+  queryClient,
+  extraQueryClients,
 }: {
   flagOn: boolean;
   path?: string;
+  queryClient?: QueryClient;
+  extraQueryClients?: readonly QueryClient[];
 }) {
   const navigation = createMemoryNavigation({ initialPath: path });
   const adapter = createStaticFeatureFlagAdapter({
@@ -79,7 +97,7 @@ function mount({
       <FeatureFlagAdapterProvider adapter={adapter}>
         <UndoStackProvider>
           <StackHandle />
-          <UndoKeybindingLayer />
+          <UndoKeybindingLayer extraQueryClients={extraQueryClients} />
           <button id="plain" type="button">
             plain
           </button>
@@ -88,10 +106,15 @@ function mount({
       </FeatureFlagAdapterProvider>
     </NavigationProvider>
   );
-  return render(tree);
+  return render(
+    queryClient ? (
+      <QueryClientProvider client={queryClient}>{tree}</QueryClientProvider>
+    ) : (
+      tree
+    )
+  );
 }
 
-/** Dispatch a real Cmd+Z / Cmd+Shift+Z from `target`, returning defaultPrevented. */
 function pressUndoChord(
   target: Element,
   { shift = false, repeat = false }: { shift?: boolean; repeat?: boolean } = {}
@@ -117,8 +140,7 @@ async function settle() {
 beforeEach(() => {
   vi.clearAllMocks();
   pushEntry = null;
-  // The layer resolves the platform from `navigator.platform` inside its
-  // effect; pin it so the chord under test is the Mac one on every runner.
+  stackController = null;
   vi.spyOn(globalThis.navigator, "platform", "get").mockReturnValue("MacIntel");
 });
 
@@ -128,12 +150,6 @@ afterEach(() => {
 });
 
 describe("the closed default", () => {
-  /*
-   * Flag off means NO listener at all, so the keystroke reaches the browser
-   * untouched. `defaultPrevented === false` is the assertion that matters: a
-   * layer that matched the chord and then declined to act would still have
-   * swallowed the user's native undo.
-   */
   it("attaches no listener, leaving the chord to the browser", async () => {
     mount({ flagOn: false });
     act(() => {
@@ -151,10 +167,6 @@ describe("the closed default", () => {
 });
 
 describe("focus inside something that owns its own undo", () => {
-  /*
-   * AC2, and the regression the ticket says will actually ship. The layer must
-   * neither act NOR preventDefault, so the text field's native undo still runs.
-   */
   it("does not act and does not preventDefault in a text input", async () => {
     mount({ flagOn: true });
     act(() => {
@@ -184,16 +196,11 @@ describe("the undo chord on a surface that owns the top entry", () => {
     await settle();
 
     expect(prevented).toBe(true);
-    // The INVERSE, so the prior status — not the new one the forward set.
     expect(apiClient.put).toHaveBeenCalledWith(`/documents/${ARTIFACT_ID}`, {
       status: DocumentStatus.Draft,
     });
   });
 
-  /*
-   * After a committed undo the entry is on the future list, so the redo chord
-   * replays the FORWARD call. Without this, "commitUndo ran" is only inferred.
-   */
   it("replays the forward call when redo follows undo", async () => {
     mount({ flagOn: true });
     act(() => {
@@ -216,10 +223,6 @@ describe("the undo chord on a surface that owns the top entry", () => {
 });
 
 describe("the undo chord on a surface that does NOT own the top entry", () => {
-  /*
-   * "The reader must never undo something they cannot see." The chord is still
-   * claimed (the layer owns it while enabled), but nothing is sent.
-   */
   it("sends no request when the top entry belongs to another screen", async () => {
     mount({ flagOn: true, path: OTHER_SCOPE });
     act(() => {
@@ -234,11 +237,6 @@ describe("the undo chord on a surface that does NOT own the top entry", () => {
 });
 
 describe("when the inverse request fails", () => {
-  /*
-   * Nothing may be committed, or the stack reports a mutation reverted that the
-   * server still holds. Proved by pressing the chord a SECOND time: the entry is
-   * still on the past list, so the inverse is attempted again.
-   */
   it("leaves the entry on the stack so the chord can be pressed again", async () => {
     apiClient.put.mockRejectedValue(new Error("500"));
     mount({ flagOn: true });
@@ -262,10 +260,6 @@ describe("when the inverse request fails", () => {
 });
 
 describe("a chord pressed again before the first inverse settles", () => {
-  /**
-   * Hold the API open so the first inverse is genuinely still in flight when
-   * the second chord arrives — the exact window the serialization closes.
-   */
   function deferApi() {
     let release: () => void = () => undefined;
     apiClient.put.mockImplementation(
@@ -277,12 +271,6 @@ describe("a chord pressed again before the first inverse settles", () => {
     return () => release();
   }
 
-  /*
-   * The stack does not move until the request returns, so a second press
-   * re-resolves the SAME uncommitted top entry. The `commitUndo` identity guard
-   * stops the duplicate stack move but cannot recall the duplicate REQUESTS —
-   * a bulk inverse is several grouped calls and every one of them is re-issued.
-   */
   it("issues the inverse once, not twice", async () => {
     const release = deferApi();
     mount({ flagOn: true });
@@ -295,10 +283,6 @@ describe("a chord pressed again before the first inverse settles", () => {
     await settle();
 
     expect(apiClient.put).toHaveBeenCalledTimes(1);
-    // Positive control on the SAME press the absence is claimed for: the layer
-    // still CLAIMED the chord. A dropped press that fell through to the browser
-    // would also show one call, while handing native undo a keystroke the app
-    // had already taken.
     expect(second).toBe(true);
 
     act(() => {
@@ -307,11 +291,6 @@ describe("a chord pressed again before the first inverse settles", () => {
     await settle();
   });
 
-  /*
-   * A HELD chord auto-repeats at the OS key-repeat rate, so this is the same
-   * defect arriving tens of times a second without the user pressing anything
-   * again.
-   */
   it("ignores the auto-repeat of a held chord", async () => {
     mount({ flagOn: true });
     act(() => {
@@ -325,17 +304,9 @@ describe("a chord pressed again before the first inverse settles", () => {
     await settle();
 
     expect(apiClient.put).not.toHaveBeenCalled();
-    // Same positive control: the chord matched and was claimed, so the absence
-    // above is the repeat being refused rather than a chord that never fired.
     expect(prevented).toBe(true);
   });
 
-  /*
-   * The reservation must be released on the FAILURE path too. Clearing it only
-   * on success would wedge the layer permanently at the first failed request:
-   * the entry stays on the stack for retry and nothing is ever allowed to retry
-   * it.
-   */
   it("releases the reservation after a failed inverse so retry still works", async () => {
     apiClient.put.mockRejectedValue(new Error("500"));
     mount({ flagOn: true });
@@ -360,5 +331,301 @@ describe("an empty stack", () => {
     await settle();
 
     expect(apiClient.put).not.toHaveBeenCalled();
+  });
+});
+
+describe("cache convergence after an undo or redo (ISS-10254)", () => {
+  const TAG_ID = "tag-1";
+  const DOCUMENT_LIST_KEY = documentKeys.list({ scope: "sessions" });
+  const SESSION_USAGE_KEY = agentSessionKeys.usage("org", {});
+  const TAG_LIST_KEY = tagKeys.lists();
+  const FAVORITES_KEY = artifactFavoriteKeys.list();
+  const OTHER_ARTIFACT_LINKS_KEY = artifactLinkKeys.list({
+    artifactId: "artifact-other",
+    resolved: true,
+  });
+
+  beforeEach(() => {
+    for (const method of [apiClient.post, apiClient.put, apiClient.delete]) {
+      method.mockImplementation(() => Promise.resolve({}));
+    }
+  });
+
+  function tagApplyEntry(): UndoStackEntry {
+    return {
+      id: "entry-tag",
+      kind: UndoMutationKind.ArtifactTagApply,
+      scopeKey: SESSIONS_SCOPE,
+      label: "Apply tag",
+      context: {
+        entity: { type: UndoEntityType.Artifact, ids: [ARTIFACT_ID] },
+        priorValue: {},
+        newValue: {},
+        subject: { id: TAG_ID, label: "Urgent" },
+        forwardChangedIds: [ARTIFACT_ID],
+      },
+    };
+  }
+
+  function seededClient(keys: readonly (readonly unknown[])[]): QueryClient {
+    const client = createTestQueryClient();
+    client.setDefaultOptions({
+      queries: { gcTime: Number.POSITIVE_INFINITY, retry: false },
+    });
+    for (const key of keys) {
+      client.setQueryData(key, { seeded: true });
+    }
+    return client;
+  }
+
+  function isInvalidated(client: QueryClient, key: readonly unknown[]) {
+    return client.getQueryState(key)?.isInvalidated === true;
+  }
+
+  it("an undone status change invalidates the artifact views its forward write moves, not the tag list it leaves alone", async () => {
+    const client = seededClient([
+      DOCUMENT_LIST_KEY,
+      SESSION_USAGE_KEY,
+      TAG_LIST_KEY,
+    ]);
+    mount({ flagOn: true, queryClient: client });
+    act(() => {
+      pushEntry?.(statusEntry(SESSIONS_SCOPE));
+    });
+
+    pressUndoChord(document.querySelector("#plain") as Element);
+
+    await waitFor(() => {
+      expect(isInvalidated(client, DOCUMENT_LIST_KEY)).toBe(true);
+    });
+    expect(isInvalidated(client, SESSION_USAGE_KEY)).toBe(true);
+    expect(isInvalidated(client, TAG_LIST_KEY)).toBe(false);
+  });
+
+  it("an undone tag apply invalidates the tag-write views and leaves session usage alone", async () => {
+    const client = seededClient([DOCUMENT_LIST_KEY, SESSION_USAGE_KEY]);
+    mount({ flagOn: true, queryClient: client });
+    act(() => {
+      pushEntry?.(tagApplyEntry());
+    });
+
+    pressUndoChord(document.querySelector("#plain") as Element);
+
+    await waitFor(() => {
+      expect(isInvalidated(client, DOCUMENT_LIST_KEY)).toBe(true);
+    });
+    expect(apiClient.delete).toHaveBeenCalledTimes(1);
+    expect(isInvalidated(client, SESSION_USAGE_KEY)).toBe(false);
+  });
+
+  it("an undone favorite change invalidates the favorites list and the artifact views its bulk write moves", async () => {
+    const client = seededClient([
+      FAVORITES_KEY,
+      SESSION_USAGE_KEY,
+      TAG_LIST_KEY,
+    ]);
+    mount({ flagOn: true, queryClient: client });
+    act(() => {
+      pushEntry?.({
+        id: "entry-favorite",
+        kind: UndoMutationKind.ArtifactFavoriteChange,
+        scopeKey: SESSIONS_SCOPE,
+        label: "Favorite",
+        context: {
+          entity: { type: UndoEntityType.Artifact, ids: [ARTIFACT_ID] },
+          priorValue: { [ARTIFACT_ID]: false },
+          newValue: { [ARTIFACT_ID]: true },
+        },
+      });
+    });
+
+    pressUndoChord(document.querySelector("#plain") as Element);
+
+    await waitFor(() => {
+      expect(isInvalidated(client, FAVORITES_KEY)).toBe(true);
+    });
+    expect(apiClient.post).toHaveBeenCalledWith(
+      BatchMutationRoute.ArtifactsFavorites,
+      { artifactIds: [ARTIFACT_ID], favorite: false }
+    );
+    expect(isInvalidated(client, SESSION_USAGE_KEY)).toBe(true);
+    expect(isInvalidated(client, TAG_LIST_KEY)).toBe(false);
+  });
+
+  it("an undone project move invalidates every artifact-link view, which a status undo leaves alone", async () => {
+    const moved = seededClient([OTHER_ARTIFACT_LINKS_KEY]);
+    const control = seededClient([OTHER_ARTIFACT_LINKS_KEY]);
+    mount({ flagOn: true, queryClient: moved });
+    act(() => {
+      pushEntry?.({
+        id: "entry-project",
+        kind: UndoMutationKind.ArtifactProjectChange,
+        scopeKey: SESSIONS_SCOPE,
+        label: "Move",
+        context: {
+          entity: { type: UndoEntityType.Artifact, ids: [ARTIFACT_ID] },
+          priorValue: { [ARTIFACT_ID]: "project-a" },
+          newValue: { [ARTIFACT_ID]: "project-b" },
+        },
+      });
+    });
+
+    pressUndoChord(document.querySelector("#plain") as Element);
+
+    await waitFor(() => {
+      expect(isInvalidated(moved, OTHER_ARTIFACT_LINKS_KEY)).toBe(true);
+    });
+    cleanup();
+
+    mount({ flagOn: true, queryClient: control });
+    act(() => {
+      pushEntry?.(statusEntry(SESSIONS_SCOPE));
+    });
+    pressUndoChord(document.querySelector("#plain") as Element);
+    await waitFor(() => {
+      expect(apiClient.put).toHaveBeenCalled();
+    });
+    await settle();
+    expect(isInvalidated(control, OTHER_ARTIFACT_LINKS_KEY)).toBe(false);
+  });
+
+  it("an undone status change refreshes the artifact's cached activity feed, as its forward write does", async () => {
+    const client = seededClient([]);
+    client.setQueryData(artifactActivityFeedKeys.detail(ARTIFACT_ID), {
+      pages: [{ items: [], nextCursor: null }],
+      pageParams: [null],
+    });
+    mount({ flagOn: true, queryClient: client });
+    act(() => {
+      pushEntry?.(statusEntry(SESSIONS_SCOPE));
+    });
+
+    pressUndoChord(document.querySelector("#plain") as Element);
+
+    await waitFor(() => {
+      expect(apiClient.get).toHaveBeenCalledWith(
+        artifactActivityFeedPath(ARTIFACT_ID, null)
+      );
+    });
+  });
+
+  it("an undone bulk status change invalidates every artifact-link view, as its forward write does", async () => {
+    const client = seededClient([OTHER_ARTIFACT_LINKS_KEY]);
+    mount({ flagOn: true, queryClient: client });
+    act(() => {
+      pushEntry?.({
+        id: "entry-bulk-status",
+        kind: UndoMutationKind.ArtifactBulkStatusChange,
+        scopeKey: SESSIONS_SCOPE,
+        label: "Change status",
+        context: {
+          entity: { type: UndoEntityType.Artifact, ids: [ARTIFACT_ID] },
+          priorValue: { [ARTIFACT_ID]: DocumentStatus.Draft },
+          newValue: { [ARTIFACT_ID]: DocumentStatus.Approved },
+        },
+      });
+    });
+
+    pressUndoChord(document.querySelector("#plain") as Element);
+
+    await waitFor(() => {
+      expect(isInvalidated(client, OTHER_ARTIFACT_LINKS_KEY)).toBe(true);
+    });
+  });
+
+  it("a redo converges the same families the undo did", async () => {
+    const client = seededClient([DOCUMENT_LIST_KEY, SESSION_USAGE_KEY]);
+    mount({ flagOn: true, queryClient: client });
+    act(() => {
+      pushEntry?.(statusEntry(SESSIONS_SCOPE));
+    });
+    pressUndoChord(document.querySelector("#plain") as Element);
+    await waitFor(() => {
+      expect(isInvalidated(client, DOCUMENT_LIST_KEY)).toBe(true);
+    });
+    await waitFor(() => {
+      expect(stackController?.resolveRedo(SESSIONS_SCOPE).status).toBe(
+        UndoRequestStatus.Ready
+      );
+    });
+    await settle();
+    client.setQueryData(DOCUMENT_LIST_KEY, { seeded: true });
+    client.setQueryData(SESSION_USAGE_KEY, { seeded: true });
+
+    pressUndoChord(document.querySelector("#plain") as Element, {
+      shift: true,
+    });
+
+    await waitFor(() => {
+      expect(apiClient.put).toHaveBeenLastCalledWith(
+        `/documents/${ARTIFACT_ID}`,
+        { status: DocumentStatus.Approved }
+      );
+    });
+    await waitFor(() => {
+      expect(isInvalidated(client, DOCUMENT_LIST_KEY)).toBe(true);
+    });
+    expect(isInvalidated(client, SESSION_USAGE_KEY)).toBe(true);
+  });
+
+  it("commits the undo without waiting for an active view's refetch to finish", async () => {
+    const client = seededClient([]);
+    const pendingRefetch = new QueryObserver(client, {
+      queryKey: documentKeys.list({ scope: "pending-refetch" }),
+      queryFn: () => new Promise<never>(() => undefined),
+    });
+    const unsubscribe = pendingRefetch.subscribe(() => undefined);
+    mount({ flagOn: true, queryClient: client });
+    act(() => {
+      pushEntry?.(statusEntry(SESSIONS_SCOPE));
+    });
+
+    pressUndoChord(document.querySelector("#plain") as Element);
+
+    await waitFor(() => {
+      expect(stackController?.resolveRedo(SESSIONS_SCOPE).status).toBe(
+        UndoRequestStatus.Ready
+      );
+    });
+    expect(pendingRefetch.getCurrentResult().fetchStatus).toBe("fetching");
+    unsubscribe();
+  });
+
+  it("still converges when the inverse fails part-way, and keeps the entry for a retry", async () => {
+    apiClient.put.mockRejectedValue(new Error("500"));
+    const client = seededClient([DOCUMENT_LIST_KEY]);
+    mount({ flagOn: true, queryClient: client });
+    act(() => {
+      pushEntry?.(statusEntry(SESSIONS_SCOPE));
+    });
+
+    pressUndoChord(document.querySelector("#plain") as Element);
+
+    await waitFor(() => {
+      expect(isInvalidated(client, DOCUMENT_LIST_KEY)).toBe(true);
+    });
+    await settle();
+    expect(stackController?.resolveUndo(SESSIONS_SCOPE).status).toBe(
+      UndoRequestStatus.Ready
+    );
+  });
+
+  it("converges a separately hosted cache, such as the desktop branches client", async () => {
+    const ambient = seededClient([]);
+    const branches = seededClient([branchRowQueryKeys.lists]);
+    mount({
+      flagOn: true,
+      queryClient: ambient,
+      extraQueryClients: [branches],
+    });
+    act(() => {
+      pushEntry?.(statusEntry(SESSIONS_SCOPE));
+    });
+
+    pressUndoChord(document.querySelector("#plain") as Element);
+
+    await waitFor(() => {
+      expect(isInvalidated(branches, branchRowQueryKeys.lists)).toBe(true);
+    });
   });
 });

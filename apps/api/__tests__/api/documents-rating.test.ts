@@ -269,7 +269,7 @@ describe("PUT /api/artifacts/[id]/rating", () => {
     const request = createMockRequest({
       url: "http://localhost:3002/api/artifacts/artifact-1/rating",
       method: "PUT",
-      body: { score: 3, comment: "   " }, // Whitespace-only comment
+      body: { score: 3, comment: "   " },
     });
     const response = await PUT(
       request,
@@ -422,11 +422,6 @@ describe("PUT /api/artifacts/[id]/rating", () => {
     expect(json.success).toBe(false);
   });
 
-  // The route's only job here is mapping `Result.err(Status.NotFound)` → 404.
-  // WHICH inputs produce that error (missing document, wrong artifact type,
-  // another org's document) is decided inside `documentEvaluationService`,
-  // which this suite mocks away — so those cases are covered where they are
-  // actually decidable: `app/documents/__tests__/evaluation-service-org-scoping.test.ts`.
   it("returns 404 when artifact not found", async () => {
     vi.mocked(documentEvaluationService.upsertRating).mockResolvedValue(
       Result.err(Status.NotFound)

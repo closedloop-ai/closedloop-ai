@@ -9,7 +9,6 @@ import {
   recordRequestListQueryCounts,
   recordRequestListQueryExecution,
   recordRequestListQueryRefusal,
-  recordRequestListQueryScannedCount,
   recordRequestListQuerySource,
   runWithRequestSpanAttribution,
 } from "@/lib/observability/request-span-attribution";
@@ -54,7 +53,6 @@ describe("PRD-721 AC-5 / DT-FS-14 query observability", () => {
       recordRequestListQuerySource(ListQuerySource.Canonical);
       recordRequestListQueryExecution(ListQueryExecution.DisplayValueFallback);
       recordRequestListQueryCounts({ matchedCount: 80, resultCount: 20 });
-      recordRequestListQueryScannedCount(80);
     });
 
     expect(emittedFields()).toMatchObject({
@@ -62,7 +60,6 @@ describe("PRD-721 AC-5 / DT-FS-14 query observability", () => {
       list_query_execution: ListQueryExecution.DisplayValueFallback,
       list_query_matched_count: 80,
       list_query_result_count: 20,
-      list_query_scanned_count: 80,
     });
   });
 
@@ -99,7 +96,6 @@ describe("PRD-721 AC-5 / DT-FS-14 query observability", () => {
 
       const fields = emittedFields();
       expect(fields).not.toHaveProperty("list_query_matched_count");
-      expect(fields).not.toHaveProperty("list_query_scanned_count");
       expect(fields).toHaveProperty("list_query_result_count", 3);
       expect(fields).toHaveProperty(
         "list_query_invalid_count_fields",

@@ -3,6 +3,7 @@ import {
   TYPE_ROUTE_PREFIX,
 } from "@repo/api/src/types/document";
 import { isReservedOrgSlug } from "@repo/api/src/types/reserved-slugs";
+import { MY_ARTIFACTS_NAV_PATH } from "@repo/app/shared/lib/my-artifacts-nav";
 import {
   SETTINGS_INTEGRATION_CALLBACK_PARAMS,
   SettingsTab,
@@ -12,36 +13,19 @@ import {
   resolveLegacyDocumentRouteRewrite,
 } from "./legacy-document-route-redirects";
 
-/**
- * Path-level redirect decisions for the app proxy (`apps/app/proxy.ts`).
- *
- * These live in a leaf module — like the gateway guard — so the routing
- * decisions are unit-testable without standing up the Clerk middleware chain.
- * `resolveRedirect` plus `resolveRedirectSearchParams` are the whole decision:
- * the proxy calls them and does nothing else, so a test of them is a test of
- * production behavior. They are two accessors over ONE decision — both delegate
- * to `resolveRetiredListSuccessor`, so a successor can never gain a path
- * rewrite without its query, or vice versa.
- */
+const MY_ARTIFACTS_ROUTE_SEGMENT = MY_ARTIFACTS_NAV_PATH.slice(1);
 
-// Document routes derive from the document contract; the rest are app surfaces
-// with no document type behind them.
 const DOCUMENT_ROUTE_DIRECTORIES: string[] = [
   ...Object.values(TYPE_ROUTE_PREFIX),
   ...Object.values(LEGACY_TYPE_ROUTE_PREFIXES).flat(),
 ].filter((prefix): prefix is string => Boolean(prefix));
 
-/**
- * Top-level directories that live under the org-scoped `/{orgSlug}/...` layout.
- * A request that names one of these as its FIRST segment is missing its org
- * prefix and gets redirected to the active org's copy of the route.
- */
 const AUTHENTICATED_ROUTE_DIRECTORIES = new Set<string>([
+  MY_ARTIFACTS_ROUTE_SEGMENT,
   "my-tasks",
   "inbox",
   "loops",
   "agents",
-  "judges-analytics",
   "teams",
   "build",
   "settings",
@@ -50,90 +34,31 @@ const AUTHENTICATED_ROUTE_DIRECTORIES = new Set<string>([
   "dashboard",
   "insights",
   "branches",
-  // Retired (ISS-5011) but still listed: it is the SOURCE of a retired-route
-  // forward below, so a bare `/organization` must still resolve the org slug in
-  // order to reach its successor in one hop. `webhooks` is absent for the
-  // mirror-image reason — that route was deleted outright with no successor, so
-  // claiming it still lives under `/{orgSlug}/...` would be stale.
   "organization",
   "sessions",
   ...DOCUMENT_ROUTE_DIRECTORIES,
 ]);
 
-// `"/a/b".split("/")` is `["", "a", "b"]`, so segment 1 is the first real one.
 const FIRST_SEGMENT_INDEX = 1;
 const SECOND_SEGMENT_INDEX = 2;
 
-// ISS-4477: the retired Loops LIST route forwards to Sessions, its successor.
-// The forward lives HERE in the proxy — not in the `[orgSlug]/loops/page.tsx`
-// Server Component's `redirect()` — for the same reason the `/features` rename
-// does (see below): a `redirect()`-only page reached via the App Router's
-// soft-navigation / RSC path degrades to an in-stream client redirect that
-// stalls at the original URL or trips the root error boundary ("This page
-// couldn't load"), which is exactly how the e2e `loops list route redirects to
-// Sessions` failed. A proxy redirect runs before any rendering, so it can't
-// degrade. ONLY the bare list forwards; `/loops/monitoring` keeps its own
-// redirect, and `/loops/[id]` and `/loops/usage` are gone (PRD-795).
-//
-// ISS-5011 adds `/organization` on the same mechanism, for the same reason. That
-// route was a leftover stub — a heading, the subtitle "Manage your organization
-// settings", and a read-only name/slug card with nothing to manage — while
-// `/settings` had long since grown a real, working Organization tab. Two routes
-// claimed the same territory and the orphan one promised what it could not do,
-// so the stub is gone and its URL forwards to the surface that actually owns
-// org settings. The forward carries `?tab=organization` because landing on
-// `/settings` alone would drop the user on the default Profile tab — i.e. it
-// would still not deliver what the old URL promised.
 type RetiredListRouteSuccessor = {
   segment: string;
-  // Query the successor needs in order to land on the SAME subject matter the
-  // retired route named. A successor that is one tab of a larger surface is not
-  // reached by its pathname alone.
-  //
-  // The destination is free to IGNORE this query, so wiring a successor here is
-  // only half the contract: `resolveInitialTab` in `settings/page.tsx` drops any
-  // tab outside the caller's allowlist and silently falls back to Profile. The
-  // day a successor tab goes admin-only or behind a flag, this forward quietly
-  // recreates the broken promise it exists to keep, so a successor query must be
-  // checked against the destination's own allowlist — which
-  // `settings/__tests__/page.test.tsx` now executes for this entry rather than
-  // leaving it to review.
   searchParams?: Readonly<Record<string, string>>;
-  // Query keys the DESTINATION gives precedence over `searchParams` above, and
-  // which must therefore be cleared off the forward. Without this, a bookmarked
-  // `/organization?github=bogus` arrives at Settings carrying an integration
-  // callback key, which outranks `?tab=` and lands the user on Integrations
-  // while the URL still says `tab=organization` (whitlockk, PR #4501).
   overriddenSearchParams?: readonly string[];
 };
 
-/**
- * The whole query overlay a retired route's successor needs applied to the
- * redirect the proxy is already issuing.
- *
- * One value, not two accessors, because the two halves are one decision: a
- * successor that sets `tab` but fails to clear the keys that outrank `tab` has
- * not selected a tab at all.
- */
 export type RetiredRouteSearchParamOverlay = {
-  // Set (not appended), so the forward's own value beats a stale one carried by
-  // the incoming bookmark.
   set: Readonly<Record<string, string>>;
-  // Deleted before `set` is applied.
   remove: readonly string[];
 };
 
-// A `Map`, not an object literal: the lookup key is a raw URL segment, so a
-// plain-object registry would resolve `/constructor` (or `/__proto__`) to an
-// inherited property and hand back a truthy non-successor.
 const RETIRED_LIST_ROUTE_SUCCESSORS = new Map<
   string,
   RetiredListRouteSuccessor
 >([
   ["loops", { segment: "sessions" }],
-  // `SettingsTab.Organization` rather than the literal: the tab ids are the
-  // Settings page's own wire contract (`settings-tabs.ts`), and re-declaring
-  // "organization" here is the drift that module exists to prevent.
+  ["my-tasks", { segment: MY_ARTIFACTS_ROUTE_SEGMENT }],
   [
     "organization",
     {
@@ -144,15 +69,6 @@ const RETIRED_LIST_ROUTE_SUCCESSORS = new Map<
   ],
 ]);
 
-/**
- * Whether resolving this pathname needs the active org slug — i.e. whether its
- * first segment could be an org-scoped route directory rather than an org slug.
- *
- * The proxy uses this to keep `auth()` lazy: it is only awaited for pathnames
- * whose shape actually depends on the answer, matching the pre-FEA-4137
- * behavior of resolving auth after the route-directory check rather than on
- * every request.
- */
 export function requiresOrgSlugResolution(pathname: string): boolean {
   const firstSegment = pathname.split("/")[FIRST_SEGMENT_INDEX];
   if (!firstSegment) {
@@ -164,31 +80,8 @@ export function requiresOrgSlugResolution(pathname: string): boolean {
   return AUTHENTICATED_ROUTE_DIRECTORIES.has(firstSegment);
 }
 
-/**
- * The two redirect statuses this app issues, and the rule for choosing between
- * them.
- *
- * A permanent redirect is cached by the browser — often indefinitely, with no
- * way to reach the users who already hold one. It is therefore only legal on a
- * target that is a pure function of the requested URL. A URL whose target
- * depends on WHO asked resolves differently for the next caller, so caching it
- * hands one user's answer to everyone else who types that URL.
- */
 export const RedirectStatus = {
-  // Every caller-dependent redirect: the missing-org-prefix rewrite, the
-  // empty-search forward, the retired-route forwards (`/loops`,
-  // `/organization`). Also the DEFAULT — a new rewrite is temporary until
-  // someone proves its target is URL-deterministic.
   Temporary: 302,
-  // The FEA-3955 `/features` alias only, which that spec called for verbatim
-  // ("add a permanent `/features/*` → `/issues/*` redirect"), and only on a
-  // path that already carries its org prefix. Since ISS-12855 its detail form
-  // lands on `/documents/:slug` in the same hop.
-  //
-  // 308 rather than 301: 301 permits a client to rewrite the method to GET, and
-  // this alias fronts a whole route subtree rather than one GET page. 308 keeps
-  // the method and body intact, which is also what Next's own
-  // `permanentRedirect()` and `next.config` `permanent: true` emit.
   Permanent: 308,
 } as const;
 export type RedirectStatus =
@@ -235,7 +128,7 @@ export type AppRouteRedirect = {
  *    move this back into a page, and do NOT drop the alias (compat window;
  *    removal is human-approval-gated).
  *
- * 2. **Org-slug prefix.** A bare `/my-tasks` becomes `/{orgSlug}/my-tasks`.
+ * 2. **Org-slug prefix.** A bare `/my-artifacts` becomes `/{orgSlug}/my-artifacts`.
  *
  * Rewrite 1 is permanent only for the `/features` alias; rewrite 2 — and
  * therefore any request that needs both — is not. `/features/ISS-6` is ONE URL
@@ -289,7 +182,7 @@ export function resolveRedirect(
     isBlankSearchValue(searchParams.get("q")) &&
     isBlankSearchValue(searchParams.get("tagId"))
   ) {
-    segments[routeSegmentIndex] = "my-tasks";
+    segments[routeSegmentIndex] = MY_ARTIFACTS_ROUTE_SEGMENT;
   }
   const legacyRewrite = resolveLegacyDocumentRouteRewrite(
     segments,
@@ -300,12 +193,6 @@ export function resolveRedirect(
   }
   const renamedLegacyIssueRoute = legacyRewrite?.permanent ?? false;
 
-  // ISS-4477 / ISS-5011: forward a RETIRED route (`.../loops`, `.../organization`
-  // — and only the bare route, nothing after it) to its successor. Applied after
-  // the org-slug position is resolved and before the `/${orgSlug}` prefix is
-  // added, so a bare `/loops` and an org-scoped `/{orgSlug}/loops` both land on
-  // `.../sessions` in ONE hop. Any query the successor needs rides along via
-  // `resolveRedirectSearchParams`, which reads the same entry.
   const successor = resolveRetiredListSuccessor(pathname, orgSlug);
   if (successor) {
     segments[routeSegmentIndex] = successor.segment;
@@ -320,10 +207,6 @@ export function resolveRedirect(
     return null;
   }
 
-  // Keyed on `firstSegmentIsRouteDirectory` rather than "an org prefix was
-  // actually added": when it is true but the org is unresolved, the SAME URL
-  // lands on `/issues/...` for a signed-out caller and `/{org}/issues/...` for a
-  // signed-in one. Two answers for one URL is precisely what must not be cached.
   return {
     pathname: targetPathname,
     status:
@@ -333,12 +216,6 @@ export function resolveRedirect(
   };
 }
 
-/**
- * Whether the segment at {@link routeSegmentIndex} is the LAST meaningful one —
- * i.e. the route is a bare list with nothing after it. A trailing slash (kept
- * verbatim by `skipTrailingSlashRedirect`) splits into a trailing empty string,
- * so both an absent next segment and an empty trailing one count as bare.
- */
 function isTrailingListSegment(
   segments: string[],
   routeSegmentIndex: number
@@ -374,17 +251,6 @@ export function shouldRewriteLegacyIssueUnfurl(
   );
 }
 
-/**
- * The retired-route successor that applies to this pathname, or `null` when the
- * path names no retired route (or names one with something after it, which is a
- * still-live sub-route rather than the retired bare route).
- *
- * This is the ONE retired-route decision. Both `resolveRedirect` (which
- * takes the successor's segment) and `resolveRedirectSearchParams` (which takes
- * its query) read it, so a successor cannot acquire a path rewrite without its
- * query or a query without its rewrite — the drift that would land a forwarded
- * user on `/settings`'s default Profile tab while the code claimed otherwise.
- */
 function resolveRetiredListSuccessor(
   pathname: string,
   orgSlug: string | null
@@ -408,19 +274,6 @@ function resolveRetiredListSuccessor(
   return successor;
 }
 
-/**
- * The query overlay the proxy must apply to the redirect it is already issuing
- * for a retired route, or `null` when the successor needs none.
- *
- * Separate from {@link resolveRedirect} because the proxy clones the
- * incoming URL — preserving the caller's own query untouched, which the legacy
- * `?version=3` deep links depend on — and then applies this overlay. Keys are
- * set, not appended, so a stale `?tab=` on an old `/organization` bookmark
- * cannot beat the tab the forward exists to select; and the destination's
- * higher-precedence keys are removed first, so a bookmarked
- * `/organization?github=bogus` cannot land on Integrations while its own URL
- * still says `tab=organization`.
- */
 export function resolveRedirectSearchParams(
   pathname: string,
   orgSlug: string | null
@@ -434,22 +287,6 @@ export function resolveRedirectSearchParams(
   return { set: set ?? {}, remove: remove ?? [] };
 }
 
-/**
- * Whether the path is a BARE retired route source — `/organization`, `/loops`,
- * with nothing after it.
- *
- * This is the one case where the `firstSegment !== orgSlug` disambiguation used
- * everywhere else gets the wrong answer. An org may legally be slugged
- * `organization` (it is not in `RESERVED_ORG_SLUGS`), and for that org the
- * equality check reads `/organization` as its own org prefix, drops through to
- * `[orgSlug]/page.tsx`, and lands the user on `/organization/dashboard` — so the
- * one org whose members are most likely to type the retired URL is the only one
- * the forward silently skips (whitlockk, PR #4501). A single segment that names a
- * retired route cannot be an org-scoped route *inside* that org anyway: there is
- * nothing after it to scope. Resolving it as the retired source instead sends
- * that org to `/organization/settings?tab=organization`, which is the surface
- * the URL asked for.
- */
 function isBareRetiredRouteSource(segments: string[]): boolean {
   const firstSegment = segments[FIRST_SEGMENT_INDEX];
   return Boolean(
@@ -464,14 +301,6 @@ type RouteSegmentPosition = {
   routeSegmentIndex: number;
 };
 
-/**
- * Where the ROUTE segment sits, and whether the first segment is a route
- * directory (a path missing its org prefix) rather than the caller's org slug.
- *
- * One helper rather than three copies: every resolver in this module has to
- * answer the same question first, and a copy that drifts — as the bare
- * retired-source case above shows — changes which URL a redirect targets.
- */
 function resolveRouteSegmentPosition(
   segments: string[],
   orgSlug: string | null

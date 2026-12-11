@@ -1,12 +1,3 @@
-/**
- * PLN-1389 Phase 0 (PRD-522 R6) — CLOUD side of the cross-surface branch-parity
- * test. Seeds the shared scenario (@repo/lib/branches/cross-surface-parity-fixture)
- * into Postgres via the production ingestion path and asserts the cloud branch
- * read (branchReadService) produces the shared surface-invariant expectation. The
- * desktop-local counterpart (apps/desktop/test/cross-surface-parity.test.ts)
- * asserts the SAME expectation against SQLite; both passing proves cloud == local
- * == expected without needing a single cross-store process.
- */
 import { randomUUID } from "node:crypto";
 import {
   AGENT_SESSION_SYNC_SCHEMA_VERSION,
@@ -45,6 +36,7 @@ import {
 import { rollupBranchActivity } from "@repo/lib/branches/activity-rollup";
 import { afterEach, describe, expect, it } from "vitest";
 import { persistedGitHubRepositoryAuthority } from "@/__tests__/fixtures/repository-default-authority";
+import { drainUntilQuiescent } from "@/__tests__/support/stored-values/drain-until-quiescent";
 import {
   createCommittedTestOrganizationTracker,
   createTestProject,
@@ -139,8 +131,6 @@ async function seedBranch(
       select: { artifactId: true },
     })
   );
-  // Set-once push evidence so the branch is org-list-visible (the read requires
-  // firstPushedAt OR a current PR), matching two-org-fixture.
   await withDb((db) =>
     db.branchDetail.update({
       where: { artifactId: branch.artifactId },
@@ -153,14 +143,10 @@ async function seedBranch(
   return branch.artifactId;
 }
 
-/** Ingest one scenario session under its user's compute target; return its id. */
 async function seedSession(
   context: { organizationId: string; userId: string; computeTargetId: string },
   spec: (typeof CROSS_SURFACE_SESSIONS)[number]
 ): Promise<string> {
-  // FEA-2276: ingest this session's activity tiling + per-turn spend so the cloud
-  // read attributes segment spend. Sessions absent from CROSS_SURFACE_ACTIVITY
-  // (gamma) upsync none — exercising the no-tiling -> unattributed path.
   const activity = CROSS_SURFACE_ACTIVITY[spec.externalSessionId];
   const session: SyncedAgentSession = {
     externalSessionId: spec.externalSessionId,
@@ -173,7 +159,6 @@ async function seedSession(
     endedAt: spec.endedAt,
     agents: [],
     events: [],
-    // Drive the SessionDetail rollup columns the branch read sums.
     tokenUsageByModel: [
       {
         model: spec.model,
@@ -239,7 +224,6 @@ async function seedSession(
   return row.artifactId;
 }
 
-/** Link a session artifact to the branch with the `session_pr` metadata the read keys on. */
 async function linkSessionToBranch(
   organizationId: string,
   sessionArtifactId: string,
@@ -285,9 +269,6 @@ async function seedCloudScenario(): Promise<{
   const targetA = await createComputeTarget(organizationId, userA.id, "a");
   const targetB = await createComputeTarget(organizationId, userB.id, "b");
 
-  // FEA-3826: a SECOND branch in a DIFFERENT project that the multi-branch
-  // session also links to. The global divisor remains 2 even when callers filter
-  // the returned corpus to projectId; project membership cannot shrink 1/N.
   const secondBranchArtifactId = await seedBranch(
     organizationId,
     repositoryId,
@@ -310,7 +291,6 @@ async function seedCloudScenario(): Promise<{
       sessionArtifactId,
       branchArtifactId
     );
-    // The multi-branch session gets a second session_pr link → branch_count 2.
     if (spec.externalSessionId === CROSS_SURFACE_MULTI_BRANCH_SESSION_ID) {
       await linkSessionToBranch(
         organizationId,
@@ -330,6 +310,7 @@ describeIfDb("cross-surface branch parity — cloud (PRD-522 R6)", () => {
       const { organizationId, branchArtifactId, primaryProjectId } =
         await seedCloudScenario();
 
+      await drainUntilQuiescent();
       const detail = await branchReadService.getBranchDetail(
         organizationId,
         branchArtifactId
@@ -339,11 +320,9 @@ describeIfDb("cross-surface branch parity — cloud (PRD-522 R6)", () => {
         return;
       }
 
-      // Distinct linked sessions (both users' sessions surface on the branch).
       expect(detail.sessionIds.length).toBe(expected.sessionCount);
       expect(detail.sessions.length).toBe(expected.sessionCount);
 
-      // Aggregate token sums across all linked sessions.
       const sum = (pick: (s: BranchSession) => number) =>
         detail.sessions.reduce((acc, s) => acc + pick(s), 0);
       expect(sum((s) => s.inputTokens)).toBe(expected.inputTokens);
@@ -351,8 +330,6 @@ describeIfDb("cross-surface branch parity — cloud (PRD-522 R6)", () => {
       expect(sum((s) => s.cacheReadTokens)).toBe(expected.cacheReadTokens);
       expect(sum((s) => s.cacheWriteTokens)).toBe(expected.cacheWriteTokens);
 
-      // Raw compatibility remains the sum of full session costs; canonical
-      // attribution even-splits beta across the two branches.
       expect(detail.estimatedCostUsd).toBe(
         expected.perSession.reduce(
           (total, session) => total + session.estimatedCostUsd,
@@ -361,7 +338,6 @@ describeIfDb("cross-surface branch parity — cloud (PRD-522 R6)", () => {
       );
       expect(detail.attributedCostUsd).toBe(expected.estimatedCostUsd);
 
-      // Per-session usage multiset (order-independent; no cross-surface id).
       const actualPerSession: ParityPerSessionUsage[] = detail.sessions.map(
         (s) => ({
           inputTokens: s.inputTokens,
@@ -375,10 +351,6 @@ describeIfDb("cross-surface branch parity — cloud (PRD-522 R6)", () => {
         expected.perSession.map(paritySessionUsageSortKey).sort()
       );
 
-      // Merged-trace ordering (R6.3): same session ordering + idle synthesis.
-      // Normalize to {type, tMs, gapMs} — the epoch-ms instant pins ordering
-      // (indistinguishable `sessionstart`s can't hide a mis-order) while staying
-      // robust to timestamp-string format; sessionId is excluded (not comparable).
       const trace = await branchReadService.getBranchTrace(
         organizationId,
         branchArtifactId,
@@ -392,17 +364,10 @@ describeIfDb("cross-surface branch parity — cloud (PRD-522 R6)", () => {
       }));
       expect(normalizedTrace).toEqual(computeExpectedMergedTrace());
 
-      // FEA-2276: the per-activity cost rollup must match the shared expectation
-      // (the SAME the desktop-local test asserts) — proves the cloud read
-      // attributes segment spend identically to the desktop projection.
       expect(rollupBranchActivity(detail)).toEqual(
         computeExpectedActivityRollup()
       );
 
-      // The returned corpus is filtered to the primary project, but the
-      // multi-branch session's second link belongs to another project. The list
-      // path must still use the global distinct-branch divisor (2), matching the
-      // unfiltered detail and Desktop parity result above.
       const projectFilteredList = await branchReadService.listBranches(
         organizationId,
         {

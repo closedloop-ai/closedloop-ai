@@ -72,7 +72,6 @@ test("startDeviceOnboarding posts the device descriptor and parses the start bod
   assert.equal(sent.machineName, "test-machine");
   assert.equal(sent.platform, "darwin");
   assert.equal(sent.desktopVersion, "1.2.3");
-  // The backend pins the protocol version.
   assert.equal(sent.desktopSecurityUpgradeProtocolVersion, 1);
 });
 
@@ -240,4 +239,26 @@ test("pollDeviceOnboarding treats a 503 as retryable", async () => {
   assert.equal(result.ok, false);
   assert.equal(!result.ok && result.error, "unavailable");
   assert.equal(!result.ok && result.retryable, true);
+});
+
+test("pollDeviceOnboarding forwards a caller's signal and sends none without one", async () => {
+  const controller = new AbortController();
+  const fetcher = fetchStub(jsonResponse({ status: "pending" }));
+
+  await pollDeviceOnboarding({
+    apiOrigin: API_ORIGIN,
+    deviceSessionId: "session-1",
+    deviceSessionSecret: "secret-1",
+    fetchImpl: fetcher.fetchImpl,
+    signal: controller.signal,
+  });
+  await pollDeviceOnboarding({
+    apiOrigin: API_ORIGIN,
+    deviceSessionId: "session-1",
+    deviceSessionSecret: "secret-1",
+    fetchImpl: fetcher.fetchImpl,
+  });
+
+  assert.equal(fetcher.calls[0]?.init.signal, controller.signal);
+  assert.equal("signal" in (fetcher.calls[1]?.init ?? {}), false);
 });

@@ -9,14 +9,25 @@ import {
   BranchSelectedPullRequestGrossTotalAvailability,
   BranchSelectedPullRequestReadAvailability,
 } from "@repo/api/src/types/branch-selected-pull-request-files";
+import { GitHubConnectAction } from "@repo/app/github/lib/github-connect-action";
+import { GITHUB_CONNECT_COPY } from "@repo/app/github/lib/github-connect-copy";
+import { DetailLoadingSkeleton } from "@repo/app/shared/components/detail-state-shell";
 import { formatNumber } from "@repo/app/shared/lib/format-utils";
 import { Button } from "@repo/design-system/components/ui/button";
 import { Chip } from "@repo/design-system/components/ui/chip";
 import { Skeleton } from "@repo/design-system/components/ui/skeleton";
+import { Link } from "@repo/navigation/link";
 import { FileIcon } from "lucide-react";
-import { useId, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { z } from "zod";
 import { useBranchSelectedPullRequestDiff } from "../../hooks/use-branch-selected-pull-request-files";
 import type { BranchesQueryIdentity } from "../../hooks/use-branches";
+import {
+  BranchFilesRecoveryAction,
+  branchFilesRecovery,
+} from "../../lib/branch-files-recovery";
+import { BRANCH_FILES_LOADING_LABEL } from "../../lib/branches-list-loading-labels";
+import type { BranchGitHubConnectTarget } from "../branch-shell-view-props";
 import { BranchFileDiffViewer } from "../diff/branch-file-diff-viewer";
 
 export type BranchFilesChangedPanelProps = {
@@ -25,17 +36,22 @@ export type BranchFilesChangedPanelProps = {
   filesError?: boolean;
   filesLoading?: boolean;
   filesResponse?: BranchSelectedPullRequestFilesResponse;
-  onRetry?: () => void;
+  filesUpdatedAt?: number;
+  githubConnect?: BranchGitHubConnectTarget;
+  onRefreshDetails?: () => unknown;
+  onRetry?: () => unknown;
   queryIdentity?: BranchesQueryIdentity;
 };
 
-/** Selected-PR file evidence with revision-pinned inline diffs. */
 export function BranchFilesChangedPanel({
   branchId,
   detail,
   filesError = false,
   filesLoading = false,
   filesResponse,
+  filesUpdatedAt,
+  githubConnect,
+  onRefreshDetails,
   onRetry,
   queryIdentity,
 }: BranchFilesChangedPanelProps) {
@@ -60,8 +76,11 @@ export function BranchFilesChangedPanel({
       <FilesBody
         branchId={branchId ?? detail.id}
         detail={detail}
+        filesUpdatedAt={filesUpdatedAt}
+        githubConnect={githubConnect}
         isError={filesError}
         isLoading={filesLoading}
+        onRefreshDetails={onRefreshDetails}
         onRetry={onRetry}
         queryIdentity={queryIdentity}
         response={filesResponse}
@@ -75,6 +94,9 @@ function FilesBody({
   detail,
   isError,
   isLoading,
+  filesUpdatedAt,
+  githubConnect,
+  onRefreshDetails,
   onRetry,
   queryIdentity,
   response,
@@ -83,44 +105,67 @@ function FilesBody({
   detail: BranchPageDetail;
   isError: boolean;
   isLoading: boolean;
-  onRetry?: () => void;
+  filesUpdatedAt?: number;
+  githubConnect?: BranchGitHubConnectTarget;
+  onRefreshDetails?: () => unknown;
+  onRetry?: () => unknown;
   queryIdentity?: BranchesQueryIdentity;
   response: BranchSelectedPullRequestFilesResponse | undefined;
 }) {
   const selected = detail.selectedPullRequest;
-  if (selected === null) {
+  if (selected === null && detail.prNumber == null) {
     return (
       <p className="py-1 text-muted-foreground text-xs">
-        Changed files appear here once a pull request is opened on this branch.
+        {BRANCH_FILES_NO_PULL_REQUEST}
       </p>
     );
   }
-  if (selected === undefined) {
+  if (selected == null) {
     return (
       <p className="py-1 text-muted-foreground text-xs">
-        File evidence isn't available yet.
+        {BRANCH_FILES_EVIDENCE_UNAVAILABLE}
       </p>
     );
   }
   if (isLoading) {
-    return <Skeleton className="mt-2 h-20 w-full" />;
+    return (
+      <DetailLoadingSkeleton
+        className="mt-2"
+        label={BRANCH_FILES_LOADING_LABEL}
+      >
+        <div className="bq-files">
+          {FILE_ROW_PLACEHOLDER_WIDTHS.map((width) => (
+            <div className="bq-file" key={width}>
+              <Skeleton className="size-3.5 shrink-0" />
+              <Skeleton className={`h-3 ${width}`} />
+              <Skeleton className="ml-auto h-3 w-14 shrink-0" />
+            </div>
+          ))}
+        </div>
+      </DetailLoadingSkeleton>
+    );
   }
   if (
     isError ||
     !response ||
     response.status === BranchSelectedPullRequestReadAvailability.Unavailable
   ) {
+    const unavailable =
+      !isError &&
+      response?.status === BranchSelectedPullRequestReadAvailability.Unavailable
+        ? response
+        : undefined;
     return (
-      <div className="flex items-center justify-between gap-3 py-1">
-        <p className="text-muted-foreground text-xs">
-          File evidence is unavailable for pull request #{selected.number}.
-        </p>
-        {onRetry ? (
-          <Button onClick={onRetry} size="sm" type="button" variant="outline">
-            Retry
-          </Button>
-        ) : null}
-      </div>
+      <UnavailableFiles
+        githubConnect={githubConnect}
+        key={`${selected.id}:${unavailable?.source}:${unavailable?.reason}:${unavailable?.retryAfterSeconds}:${filesUpdatedAt}`}
+        onRefreshDetails={onRefreshDetails}
+        onRetry={onRetry}
+        pullRequestNumber={selected.number}
+        pullRequestUrl={selected.url}
+        response={unavailable}
+        responseReceivedAt={filesUpdatedAt}
+      />
     );
   }
   if (response.value.files.length === 0) {
@@ -315,3 +360,163 @@ function formatGrossTotal(
 function fileNoun(count: number): "file" | "files" {
   return count === 1 ? "file" : "files";
 }
+
+function UnavailableFiles({
+  githubConnect,
+  onRefreshDetails,
+  onRetry,
+  pullRequestNumber,
+  pullRequestUrl,
+  response,
+  responseReceivedAt,
+}: {
+  githubConnect?: BranchGitHubConnectTarget;
+  onRefreshDetails?: () => unknown;
+  onRetry?: () => unknown;
+  pullRequestNumber: number;
+  pullRequestUrl: string | null;
+  response:
+    | Extract<
+        BranchSelectedPullRequestFilesResponse,
+        { status: typeof BranchSelectedPullRequestReadAvailability.Unavailable }
+      >
+    | undefined;
+  responseReceivedAt?: number;
+}) {
+  const recovery = branchFilesRecovery(response, pullRequestNumber);
+  const delay = retryDelaySchema.safeParse(response?.retryAfterSeconds);
+  const retryAfterSeconds = delay.success ? delay.data : 0;
+  const [deadline] = useState(
+    () =>
+      (responseReceivedAt && responseReceivedAt > 0
+        ? responseReceivedAt
+        : Date.now()) +
+      retryAfterSeconds * 1000
+  );
+  const [now, setNow] = useState(Date.now);
+  const [pending, setPending] = useState(false);
+  const running = useRef(false);
+  const remaining = Math.max(0, Math.ceil((deadline - now) / 1000));
+  const backingOff = remaining > 0;
+  useEffect(() => {
+    if (!backingOff) {
+      return;
+    }
+    const timer = globalThis.setInterval(() => {
+      setNow(Date.now());
+    }, 1000);
+    return () => globalThis.clearInterval(timer);
+  }, [backingOff]);
+
+  async function run(action: () => unknown) {
+    if (running.current) {
+      return;
+    }
+    running.current = true;
+    setPending(true);
+    try {
+      await action();
+    } catch {
+    } finally {
+      running.current = false;
+      setPending(false);
+    }
+  }
+
+  let action: ReactNode = null;
+  if (recovery.action === BranchFilesRecoveryAction.Retry && onRetry) {
+    action = (
+      <Button
+        disabled={pending || remaining > 0}
+        onClick={() => run(onRetry)}
+        size="sm"
+        type="button"
+        variant="outline"
+      >
+        Retry
+      </Button>
+    );
+  } else if (
+    recovery.action === BranchFilesRecoveryAction.Refresh &&
+    onRefreshDetails
+  ) {
+    action = (
+      <Button
+        disabled={pending}
+        onClick={() => run(onRefreshDetails)}
+        size="sm"
+        type="button"
+        variant="outline"
+      >
+        Refresh branch details
+      </Button>
+    );
+  } else if (
+    recovery.action === BranchFilesRecoveryAction.OpenPullRequest &&
+    pullRequestUrl
+  ) {
+    action = (
+      <Button asChild size="sm" variant="outline">
+        <a href={pullRequestUrl} rel="noreferrer" target="_blank">
+          Open pull request
+        </a>
+      </Button>
+    );
+  } else if (
+    githubConnect &&
+    (recovery.action === BranchFilesRecoveryAction.Connect ||
+      recovery.action === BranchFilesRecoveryAction.Reconnect)
+  ) {
+    const connectAction =
+      recovery.action === BranchFilesRecoveryAction.Connect
+        ? GitHubConnectAction.Connect
+        : GitHubConnectAction.Reconnect;
+    const label = GITHUB_CONNECT_COPY[connectAction].ctaLabel;
+    action = githubConnect.href ? (
+      <Button asChild size="sm" variant="outline">
+        <Link href={githubConnect.href} prefetch={false}>
+          {label}
+        </Link>
+      </Button>
+    ) : (
+      <Button
+        disabled={pending || githubConnect.pending}
+        onClick={() => githubConnect.onConnect && run(githubConnect.onConnect)}
+        size="sm"
+        type="button"
+        variant="outline"
+      >
+        {label}
+      </Button>
+    );
+  }
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 py-1">
+      <div className="text-muted-foreground text-xs">
+        <p>{recovery.message}</p>
+        {recovery.action === BranchFilesRecoveryAction.Connect ||
+        recovery.action === BranchFilesRecoveryAction.Reconnect
+          ? githubConnect?.feedback
+          : null}
+        {remaining > 0 &&
+        recovery.action === BranchFilesRecoveryAction.Retry ? (
+          <p>Try again in {remaining} seconds.</p>
+        ) : null}
+      </div>
+      {action}
+    </div>
+  );
+}
+
+const retryDelaySchema = z
+  .number()
+  .nonnegative()
+  .max(Number.MAX_SAFE_INTEGER / 1000);
+
+const FILE_ROW_PLACEHOLDER_WIDTHS = ["w-2/3", "w-1/2", "w-3/5", "w-2/5"];
+
+export const BRANCH_FILES_NO_PULL_REQUEST =
+  "Changed files appear here once a pull request is opened on this branch.";
+
+export const BRANCH_FILES_EVIDENCE_UNAVAILABLE =
+  "File evidence isn't available yet.";

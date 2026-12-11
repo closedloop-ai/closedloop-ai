@@ -5,23 +5,9 @@ import {
 } from "./file-change-totals-read";
 import {
   BRANCH_ROW_HYDRATION_BATCH_SIZE,
+  getBranchAnalyticsRows,
   getBranchRowsById,
 } from "./persisted-row-read";
-
-/**
- * ISS-10298 — the shape of the file-change work a Branch read does.
- *
- * `GET /branches?pageMode=server` reads the whole eligible corpus before
- * slicing a page, and every one of those branches used to arrive with up to 500
- * `branch_file_changes` ROWS attached so three numbers could be summed in
- * JavaScript. What is pinned here is that the read is now per-BRANCH: one
- * grouped statement per id chunk, no per-file rows on the hydration select, and
- * no statement-per-branch loop.
- *
- * The chunk bound is asserted against a real over-size id set, not read back
- * from the constant, because an unchunked `in` is exactly the failure the bound
- * exists to prevent (`apps/api/AGENTS.md` → Bound every predicate).
- */
 
 const ORGANIZATION_ID = "org-1";
 
@@ -78,8 +64,6 @@ describe("getBranchFileChangeTotals", () => {
       ["branch-1"]
     );
 
-    // Neither head's total and not their sum: which head this cache describes is
-    // not knowable from here, so it reads as unknown LOC.
     expect(totals.get("branch-1")).toEqual({
       additions: null,
       deletions: null,
@@ -113,23 +97,23 @@ describe("getBranchRowsById", () => {
 
     await getBranchRowsById(
       {
+        $queryRaw: vi.fn().mockResolvedValue([]),
         artifact: { findMany },
         branchFileChange: { groupBy },
       } as never,
       ORGANIZATION_ID,
       ["branch-1", "branch-2"],
-      []
+      new Date("2026-08-18T12:00:00.000Z")
     );
 
-    // The regression this guards is the relation coming back: a `fileChanges`
-    // key here is a per-branch row projection again, and on the server page that
-    // is the whole corpus's files before 25 rows are kept.
     expect(
       findMany.mock.calls[0]?.[0]?.select?.branch?.select
     ).not.toHaveProperty("fileChanges");
-    expect(groupBy).toHaveBeenCalledTimes(1);
+    expect(groupBy).not.toHaveBeenCalled();
   });
+});
 
+describe("getBranchAnalyticsRows", () => {
   it("attaches each branch's own folded totals, and unknown LOC where none exist", async () => {
     const findMany = vi
       .fn()
@@ -143,7 +127,7 @@ describe("getBranchRowsById", () => {
       },
     ]);
 
-    const rows = await getBranchRowsById(
+    const rows = await getBranchAnalyticsRows(
       {
         artifact: { findMany },
         branchFileChange: { groupBy },
@@ -159,8 +143,6 @@ describe("getBranchRowsById", () => {
       fileCount: 2,
       headSha: "head-sha-1",
     });
-    // Not the other branch's totals, and not a fabricated zero: a branch the
-    // fold returned no group for has no cached files, which is unknown LOC.
     expect(rows[1]?.branch.fileChangeTotals).toEqual({
       additions: null,
       deletions: null,

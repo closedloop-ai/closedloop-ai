@@ -1,14 +1,3 @@
-/**
- * ISS-7261: the fold that splits a session's token series back apart by
- * subagent.
- *
- * The corpus below is deliberately not a single row. A fold that ignored
- * `subagentId` entirely — the shape of the bug this replaces, where the parser
- * knew the attribution and the write path discarded it — would credit every
- * subagent the whole session's tokens and still satisfy any single-subagent
- * fixture. So the series carries TWO different subagents plus parent round-trips
- * that belong to neither.
- */
 import { describe, expect, test } from "vitest";
 import {
   foldComponentUsage,
@@ -36,11 +25,6 @@ function record(
   };
 }
 
-/**
- * Ordering is scrambled on purpose: a folded root's series is parent-then-child
- * rather than time-ordered, so anything that read a position instead of summing
- * would answer differently here than on a live transcript.
- */
 const SERIES: NormalizedTokenRecord[] = [
   record({ model: "claude-opus-4-8", input: 100, output: 10 }),
   record({
@@ -70,12 +54,8 @@ describe("foldSubagentComponentUsage", () => {
   test("attributes each subagent only its own round-trips", () => {
     const usage = foldSubagentComponentUsage(SERIES);
 
-    // The parent's 300 input tokens belong to no subagent and must not appear
-    // in either row — crediting them is the over-attribution this fold exists
-    // to prevent.
     expect([...usage.keys()].sort()).toEqual([REVIEWER, EXPLORER].sort());
     expect(usage.get(REVIEWER)).toEqual({
-      // Two models served this subagent, so no single model describes the row.
       model: null,
       inputTokens: 12,
       outputTokens: 4,
@@ -117,14 +97,6 @@ describe("foldComponentUsage", () => {
   });
 });
 
-/**
- * FEA-3419's TTL split is a PRICE, not a decoration: a one-hour ephemeral cache
- * write bills at 2x the base input rate against a five-minute write's 1.25x, and
- * `estimateTokenCost` charges an omitted one-hour count at the five-minute rate.
- * A fold that summed `cacheWrite` and dropped the split therefore under-reports
- * the money. The cost half of this is asserted in
- * `apps/desktop/test/component-invocation-subagent-usage-cost.test.ts`.
- */
 describe("cache-write TTL survives both folds (ISS-7261)", () => {
   test("the per-subagent fold sums the split across a subagent's records", () => {
     const usage = foldSubagentComponentUsage([
@@ -140,9 +112,6 @@ describe("cache-write TTL survives both folds (ISS-7261)", () => {
         cacheWriteTtl: { fiveM: 20, oneH: 30 },
         subagentId: REVIEWER,
       }),
-      // The OTHER subagent reported no split at all, so its row must stay
-      // absent rather than inherit the reviewer's — a shared accumulator would
-      // charge Explore for one-hour writes it never made.
       record({
         model: "claude-sonnet-4-5",
         cacheWrite: 10,
@@ -180,8 +149,6 @@ describe("cache-write TTL survives both folds (ISS-7261)", () => {
   });
 
   test("absence stays absent when no record reported a split", () => {
-    // Presence is the provenance marker: `{0,0}` would claim the provider
-    // reported an all-five-minute split it never sent.
     expect(
       foldSubagentComponentUsage([
         record({
@@ -196,26 +163,18 @@ describe("cache-write TTL survives both folds (ISS-7261)", () => {
 
 describe("foldSubagentComponentUsage truncation refusal", () => {
   test("attributes nothing when the series was cut short", () => {
-    // ISS-7534's marker means the tail is missing, so every per-subagent sum
-    // over what survived is an undercount. An undercount stamped `measured` is
-    // the confident-but-wrong number that marker exists to prevent, so the fold
-    // must yield NO attribution rather than a partial one.
     const usage = foldSubagentComponentUsage(SERIES, {
       droppedRecords: 3,
       droppedTokens: { input: 900, output: 90, cacheRead: 0, cacheWrite: 0 },
     });
 
     expect(usage.size).toBe(0);
-    // The positive sibling on the same corpus: without the marker the same
-    // series still attributes, so the guard cannot be passing vacuously.
     expect(foldSubagentComponentUsage(SERIES).size).toBe(2);
   });
 });
 
 describe("foldSubagentComponentUsage untrusted model ids", () => {
   test("a `__proto__` model id does not reach Object.prototype", () => {
-    // `record.model` is whatever the provider wrote into the transcript, so this
-    // is a reachable parse-boundary input, not a type-forbidden one.
     const usage = foldSubagentComponentUsage([
       record({ model: "__proto__", input: 5, output: 2, subagentId: REVIEWER }),
       record({
@@ -226,7 +185,6 @@ describe("foldSubagentComponentUsage untrusted model ids", () => {
       }),
     ]);
 
-    // The counters must land on the row, not on every object in the process.
     expect(usage.get(REVIEWER)).toEqual({
       model: null,
       inputTokens: 8,
@@ -243,9 +201,6 @@ describe("groupSubagentTokenRecords (ISS-7361)", () => {
   test("keeps each subagent's own records whole and in series order", () => {
     const grouped = groupSubagentTokenRecords(SERIES);
 
-    // The parent's two records belong to no group; the reviewer's two arrive
-    // in the order the series held them, which the pricing layer relies on
-    // for nothing but which a caller reading a position would notice.
     expect([...grouped.keys()].sort()).toEqual([REVIEWER, EXPLORER].sort());
     expect(grouped.get(REVIEWER)).toEqual([SERIES[1], SERIES[4]]);
     expect(grouped.get(EXPLORER)).toEqual([SERIES[2]]);
@@ -262,9 +217,6 @@ describe("groupSubagentTokenRecords (ISS-7361)", () => {
   });
 
   test("folding the groups is the per-subagent fold", () => {
-    // The two halves compose to the one-call fold, so a caller that needs the
-    // records as well cannot arrive at a different usage row than one that
-    // does not.
     expect(foldSubagentTokenRecords(groupSubagentTokenRecords(SERIES))).toEqual(
       foldSubagentComponentUsage(SERIES)
     );

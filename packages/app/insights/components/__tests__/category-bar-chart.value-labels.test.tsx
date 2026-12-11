@@ -6,9 +6,6 @@ import { render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-// Render Bar's children (so the LabelList shows), and have the mocked LabelList
-// exercise the real `formatter` prop across large/small/tiny values so we can
-// assert the on-bar labels are formatted (currency) and positioned correctly.
 const LABEL_SAMPLE_VALUES = [36_400, 4.2, 0.03];
 
 vi.mock("recharts", () => ({
@@ -59,10 +56,7 @@ describe("CategoryBarChart value labels", () => {
     );
 
     const labels = screen.getByTestId("value-labels");
-    // Horizontal bars grow rightward; labels sit past the bar's free end.
     expect(labels).toHaveAttribute("data-position", "right");
-    // Large, mid, and sub-cent values all render via the same formatter used by
-    // the tooltip — nothing is hidden behind hover.
     expect(labels).toHaveTextContent("$36400.00");
     expect(labels).toHaveTextContent("$4.20");
     expect(labels).toHaveTextContent("$0.03");

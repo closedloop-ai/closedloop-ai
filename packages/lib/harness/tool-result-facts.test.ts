@@ -1,15 +1,20 @@
-import { OperationReceiptOutcome } from "@repo/api/src/types/attribution-evidence";
+import {
+  OperationKind,
+  OperationReceiptOutcome,
+} from "@repo/api/src/types/attribution-evidence";
+import { CLOSEDLOOP_MCP_TOOL_SEMANTICS } from "@repo/api/src/types/closedloop-operation-semantics";
 import { ToolResultState } from "@repo/api/src/types/operation-claims";
 import { describe, expect, it } from "vitest";
 import { parseClaudeTranscript } from "./claude/parse-claude";
 import { parseCursorTranscript } from "./cursor/parse-cursor";
 import {
-  MAX_NESTED_RESULT_SLUGS,
-  MAX_SHELL_OPERATION_IDS,
   readClosedloopResultFacts,
+  readClosedloopServerMethod,
   readShellOperationIds,
   readToolResultState,
+  readUntypedToolResultFacts,
   resolveClosedloopToolName,
+  selectToolResultFacts,
 } from "./tool-result-facts";
 
 const TS = "2026-10-16T12:00:00.000Z";
@@ -20,7 +25,6 @@ const RECEIPT = {
 };
 const DOCUMENT_ID = "01a14224-0000-7000-8000-000000000001";
 
-/** A get-document body well past the parser's 4 KB cap. */
 function largeDocumentBody(extra: Record<string, unknown> = {}): string {
   return JSON.stringify({
     id: DOCUMENT_ID,
@@ -54,6 +58,22 @@ describe("resolveClosedloopToolName", () => {
         name: "mcp__closedloop__create_branch_artifact",
       })
     ).toBe("create_branch_artifact");
+  });
+
+  it("still resolves a historical list-templates call to its no-target classification", () => {
+    expect(
+      resolveClosedloopToolName({ name: "mcp__closedloop__list-templates" })
+    ).toBe("list-templates");
+    expect(
+      resolveClosedloopToolName({
+        name: "list_templates",
+        mcpNamespace: "mcp__closedloop",
+      })
+    ).toBe("list-templates");
+    expect(CLOSEDLOOP_MCP_TOOL_SEMANTICS["list-templates"]).toEqual({
+      kind: OperationKind.Unsupported,
+      targetKeys: [],
+    });
   });
 
   it("is null for another server or a tool the table does not know", () => {
@@ -113,32 +133,31 @@ describe("readClosedloopResultFacts", () => {
     expect(facts.operationReceipt).toBeUndefined();
   });
 
-  it("caps nested slugs", () => {
-    const slugs = Array.from(
-      { length: MAX_NESTED_RESULT_SLUGS + 5 },
-      (_, i) => `ISS-${i + 1}`
-    );
+  it("keeps every nested slug past the removed 200 cap", () => {
+    const slugs = Array.from({ length: 1000 }, (_, i) => `ISS-${i + 1}`);
 
     expect(
       readClosedloopResultFacts(slugs.join(" "), false).nestedSlugs
-    ).toHaveLength(MAX_NESTED_RESULT_SLUGS);
+    ).toEqual(slugs);
   });
 });
 
 describe("readShellOperationIds", () => {
-  it("collects each well-formed id once, in order, up to the cap", () => {
+  it("collects each well-formed id once, in order", () => {
     const second = "clop_01a14224-9b59-77ba-b518-16aaa9880992";
     expect(
       readShellOperationIds(
         `{"operationReceipt":{"operationId":"${OPERATION_ID}"}}\n${second} ${OPERATION_ID} clop_short`
       )
     ).toEqual([OPERATION_ID, second]);
+  });
 
+  it("keeps every operation id past the removed 50 cap", () => {
     const many = Array.from(
-      { length: MAX_SHELL_OPERATION_IDS + 3 },
+      { length: 500 },
       (_, i) => `clop_01a14224-9b59-77ba-b518-${String(i).padStart(12, "0")}`
-    ).join("\n");
-    expect(readShellOperationIds(many)).toHaveLength(MAX_SHELL_OPERATION_IDS);
+    );
+    expect(readShellOperationIds(many.join("\n"))).toEqual(many);
   });
 });
 
@@ -214,5 +233,124 @@ describe("Cursor parser result facts", () => {
 
     expect(String(tool?.output)).not.toContain(OPERATION_ID);
     expect(tool?.shellOperationIds).toEqual([OPERATION_ID]);
+  });
+});
+
+describe("readClosedloopServerMethod", () => {
+  it("reads each harness's spelling and nothing else", () => {
+    expect(
+      readClosedloopServerMethod({
+        name: "x",
+        mcpServer: "closedloop",
+        mcpMethod: "get-document",
+      })
+    ).toBe("get-document");
+    expect(
+      readClosedloopServerMethod({ name: "x", mcpServer: "closedloop" })
+    ).toBeNull();
+    expect(
+      readClosedloopServerMethod({
+        name: "get_document",
+        mcpNamespace: "mcp__closedloop",
+      })
+    ).toBe("get_document");
+    expect(
+      readClosedloopServerMethod({ name: "mcp__closedloop__update-document" })
+    ).toBe("update-document");
+    expect(
+      readClosedloopServerMethod({ name: "mcp__closedloop__" })
+    ).toBeNull();
+    expect(readClosedloopServerMethod({ name: "Bash" })).toBeNull();
+  });
+});
+
+describe("readUntypedToolResultFacts", () => {
+  it("reads closedloop facts only from text that opens as a JSON object", () => {
+    const facts = readUntypedToolResultFacts(
+      `  ${JSON.stringify({ operationReceipt: RECEIPT })}`,
+      false
+    );
+    expect(facts.resultState).toBe(ToolResultState.Present);
+    expect(facts.isError).toBe(false);
+    expect(facts.closedloop?.operationReceipt).toEqual(RECEIPT);
+    expect(facts.operationIds).toEqual([OPERATION_ID]);
+
+    const plain = readUntypedToolResultFacts(OPERATION_ID, true);
+    expect(plain).not.toHaveProperty("closedloop");
+    expect(plain.resultState).toBe(ToolResultState.Error);
+    expect(plain.isError).toBe(true);
+    expect(plain.operationIds).toEqual([OPERATION_ID]);
+
+    expect(readUntypedToolResultFacts(null, false)).toEqual({
+      resultState: ToolResultState.Present,
+      isError: false,
+      operationIds: [],
+    });
+  });
+});
+
+describe("selectToolResultFacts", () => {
+  const closedloopCall = { name: "mcp__closedloop__get-document" };
+  const closedloop = { isError: false, nestedSlugs: ["ISS-1"] };
+
+  it("gives a ClosedLoop call its facts, and never the shell ids", () => {
+    expect(
+      selectToolResultFacts(closedloopCall, {
+        resultState: ToolResultState.Present,
+        isError: false,
+        closedloop,
+        operationIds: [OPERATION_ID],
+      })
+    ).toEqual({
+      resultState: ToolResultState.Present,
+      closedloopResultFacts: closedloop,
+    });
+  });
+
+  it("gives a ClosedLoop call with non-object text empty facts carrying its error", () => {
+    expect(
+      selectToolResultFacts(closedloopCall, {
+        resultState: ToolResultState.Error,
+        isError: true,
+        operationIds: [],
+      })
+    ).toEqual({
+      resultState: ToolResultState.Error,
+      closedloopResultFacts: { isError: true, nestedSlugs: [] },
+    });
+  });
+
+  it("gives any other call the shell ids, omitted when there are none", () => {
+    const untyped = {
+      resultState: ToolResultState.Present,
+      isError: false,
+      closedloop,
+    };
+    expect(
+      selectToolResultFacts(
+        { name: "Bash" },
+        { ...untyped, operationIds: [OPERATION_ID] }
+      )
+    ).toEqual({
+      resultState: ToolResultState.Present,
+      shellOperationIds: [OPERATION_ID],
+    });
+    expect(
+      selectToolResultFacts({ name: "Bash" }, { ...untyped, operationIds: [] })
+    ).toEqual({ resultState: ToolResultState.Present });
+  });
+});
+
+describe("readClosedloopResultFacts with no JSON root", () => {
+  it.each([
+    ["null", null],
+    ["empty text", ""],
+    ["a JSON array", "[1]"],
+    ["invalid JSON", "{nope"],
+  ])("reads %s as no receipt and no entity", (_label, text) => {
+    expect(readClosedloopResultFacts(text, true)).toEqual({
+      isError: true,
+      nestedSlugs: [],
+    });
   });
 });

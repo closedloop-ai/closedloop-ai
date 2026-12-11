@@ -18,10 +18,6 @@ export type ParsedRawErrorBody = {
   timestamp?: string;
 };
 
-/**
- * Extract the human-readable message from a raw gateway error body.
- * Metadata codes are intentionally lower precedence than `error`.
- */
 export function extractRawErrorMessage(
   body: unknown,
   fallback = "API request failed"
@@ -46,11 +42,6 @@ export function parseRawErrorBody(body: unknown): ParsedRawErrorBody | null {
   };
 }
 
-/**
- * Read a failed raw response once and throw the app's standard ApiError.
- * Legacy `{ error }`, enriched `{ error, code, details }`, non-JSON, and
- * future unknown codes all share this tolerant path.
- */
 export async function throwApiErrorFromResponse(
   response: Response,
   fallback = "API request failed"
@@ -94,12 +85,6 @@ function isJsonValue(value: unknown): value is JsonValue {
   return isJsonObject(value);
 }
 
-/**
- * The `error` message the server itself sent with a failed response, or
- * `undefined` when it sent none. Unlike `ApiError.message`, this never returns
- * a message the client wrote in its place ("API request failed", "Request
- * failed with status 500.", a timeout, a network failure).
- */
 export function serverErrorMessage(error: unknown): string | undefined {
   if (!(error instanceof ApiError)) {
     return;

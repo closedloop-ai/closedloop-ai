@@ -1,10 +1,3 @@
-/**
- * Branch coverage for `documentService.create`, `.createWithInlineImages`,
- * `.update`, and `.delete`. `withDb`/`withDb.tx` are mocked; the post-commit
- * search-indexing and Liveblocks room side effects are mocked so these tests
- * stay focused on the write-path branch decisions.
- */
-
 import {
   AuditAction,
   AuditActorType,
@@ -15,12 +8,17 @@ import {
   DocumentType,
   IssueStatus,
 } from "@repo/api/src/types/document";
+import { NotificationActorKind } from "@repo/api/src/types/notification";
 import { Result } from "@repo/api/src/types/result";
 import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 
+const mockOwnershipNotification = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/ownership-notifications", () => ({
+  dispatchOwnershipNotification: mockOwnershipNotification,
+}));
+
 const mockWithDb = vi.hoisted(() => vi.fn());
 const mockWithDbTx = vi.hoisted(() => vi.fn());
-const mockCreateDocumentRoom = vi.hoisted(() => vi.fn());
 const mockDeleteDocumentRoom = vi.hoisted(() => vi.fn());
 const mockIndexAfterCommit = vi.hoisted(() => vi.fn());
 const mockRemoveAfterCommit = vi.hoisted(() => vi.fn());
@@ -44,7 +42,6 @@ vi.mock("@/lib/slug-generator", () => ({
 }));
 
 vi.mock("../room-utils", () => ({
-  createDocumentRoom: mockCreateDocumentRoom,
   deleteDocumentRoom: mockDeleteDocumentRoom,
 }));
 
@@ -133,25 +130,49 @@ describe("documentService.create", () => {
     );
   });
 
-  it("throws when a Template create also supplies a projectId", async () => {
+  it("notifies owner after a committed agent create, including when owner is the credential user", async () => {
+    mockWithDbTx.mockImplementation(
+      async (callback: (tx: unknown) => unknown) => callback(makeCreateTx())
+    );
+    await documentService.create(
+      ORGANIZATION_ID,
+      USER_ID,
+      makeCreateInput(),
+      undefined,
+      undefined,
+      NotificationActorKind.Agent
+    );
+    expect(mockOwnershipNotification).toHaveBeenCalledWith(
+      expect.objectContaining({
+        organizationId: ORGANIZATION_ID,
+        artifactId: DOCUMENT_ID,
+        assigneeId: USER_ID,
+        actorId: USER_ID,
+        actorKind: NotificationActorKind.Agent,
+        isCreate: true,
+      })
+    );
+  });
+
+  it("returns null for a Template create and creates no room, with or without a projectId", async () => {
     mockWithDbTx.mockImplementation(
       async (callback: (tx: unknown) => unknown) =>
         await callback(makeCreateTx())
     );
 
-    await expect(
-      documentService.create(
+    for (const projectId of [undefined, PROJECT_ID]) {
+      const result = await documentService.create(
         ORGANIZATION_ID,
         USER_ID,
-        makeCreateInput({ type: DocumentType.Template, projectId: PROJECT_ID })
-      )
-    ).rejects.toThrow(
-      "Templates are organization-level artifacts and cannot be associated with a project"
-    );
-    expect(mockCreateDocumentRoom).not.toHaveBeenCalled();
+        makeCreateInput({ type: DocumentType.Template, projectId })
+      );
+
+      expect(result).toBeNull();
+    }
+    expect(mockDocumentProjection).not.toHaveBeenCalled();
   });
 
-  it("creates the room and indexes the raw content when the document is created", async () => {
+  it("indexes the raw content when the document is created", async () => {
     const tx = makeCreateTx();
     mockWithDbTx.mockImplementation(
       async (callback: (tx: unknown) => unknown) => await callback(tx)
@@ -164,10 +185,39 @@ describe("documentService.create", () => {
     );
 
     expect(result?.id).toBe(DOCUMENT_ID);
-    expect(mockCreateDocumentRoom).toHaveBeenCalledWith(result);
     expect(mockDocumentProjection).toHaveBeenCalledWith(
       expect.objectContaining({ body: "raw seeded body" })
     );
+  });
+
+  it("forwards a seed id to the existing artifact create path", async () => {
+    const seedId = "11111111-1111-5111-8111-111111111111";
+    const seededTx = makeCreateTx();
+    mockWithDbTx.mockImplementation(
+      async (callback: (tx: unknown) => unknown) => await callback(seededTx)
+    );
+
+    await documentService.create(
+      ORGANIZATION_ID,
+      USER_ID,
+      makeCreateInput(),
+      undefined,
+      seedId
+    );
+    expect(seededTx.artifact.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ id: seedId }),
+      })
+    );
+
+    const ordinaryTx = makeCreateTx();
+    mockWithDbTx.mockImplementation(
+      async (callback: (tx: unknown) => unknown) => await callback(ordinaryTx)
+    );
+    await documentService.create(ORGANIZATION_ID, USER_ID, makeCreateInput());
+    expect(
+      ordinaryTx.artifact.create.mock.calls[0]?.[0].data
+    ).not.toHaveProperty("id");
   });
 
   it("defaults the indexed body to null when content is not supplied by a loosely-typed in-code caller", async () => {
@@ -175,10 +225,6 @@ describe("documentService.create", () => {
     mockWithDbTx.mockImplementation(
       async (callback: (tx: unknown) => unknown) => await callback(tx)
     );
-    // pins current behavior: `content` is typed required on CreateDocumentInput,
-    // but `create()` defensively falls back with `input.content ?? null` for
-    // callers that build this input in code (see document-service.ts's own
-    // comment on this same fallback in `createDocumentRecord`).
     const input = makeCreateInput();
     (input as Record<string, unknown>).content = undefined;
 
@@ -198,13 +244,10 @@ describe("documentService.create", () => {
     const result = await documentService.create(
       ORGANIZATION_ID,
       USER_ID,
-      // Project-bound type with no projectId -> createDocumentRecord's own
-      // guard returns null before ever calling tx.artifact.create.
       makeCreateInput({ type: DocumentType.Prd, projectId: undefined })
     );
 
     expect(result).toBeNull();
-    expect(mockCreateDocumentRoom).not.toHaveBeenCalled();
     expect(mockDocumentProjection).not.toHaveBeenCalled();
   });
 });
@@ -232,18 +275,11 @@ describe("documentService.createWithInlineImages", () => {
 });
 
 describe("documentService.update", () => {
-  // Two orgs, so the project lookup's org predicate is decidable here rather
-  // than at a mocked route (ISS-6748).
   const PROJECT_ROWS = [
     { id: PROJECT_ID, organizationId: ORGANIZATION_ID },
     { id: OTHER_ORG_PROJECT_ID, organizationId: OTHER_ORGANIZATION_ID },
   ];
 
-  /**
-   * Resolves against Prisma's own `where` semantics: a key the service did NOT
-   * put in the `where` constrains nothing. Filtering on the caller's
-   * `organizationId` argument instead would reintroduce the false green.
-   */
   function makeProjectFindUnique() {
     return vi.fn((args: { where: { id: string; organizationId?: string } }) =>
       Promise.resolve(
@@ -274,8 +310,6 @@ describe("documentService.update", () => {
             Promise.resolve(makeCreatedArtifact({}))
           ),
       },
-      // Defensive stub for indexDocumentProjection's best-effort background
-      // read (`waitUntil`), which update() always triggers with a null body.
       documentVersion: { findFirst: vi.fn().mockResolvedValue(null) },
     };
   }
@@ -368,8 +402,6 @@ describe("documentService.update", () => {
 
     await expect(
       documentService.update(DOCUMENT_ID, ORGANIZATION_ID, {
-        // Reachable at runtime: the update payload arrives as parsed JSON, so
-        // the service's own status guard is what rejects it, not the type.
         status: "not-a-real-status" as never,
       })
     ).rejects.toThrow(
@@ -402,17 +434,6 @@ describe("documentService.delete", () => {
     vi.clearAllMocks();
   });
 
-  /**
-   * One db double serving both the pre-read (`withDb`) and the delete
-   * transaction (`withDb.tx`), which since ISS-10029 also carries the audit
-   * outbox insert. `withDb` is mocked here, so the audit enqueue's own
-   * `withDb` call lands on this same double rather than on real ALS.
-   *
-   * The split between the two reads is the contract, not an accident of the
-   * double: `findUnique` answers only "is this a DOCUMENT" and `delete`
-   * returns the row the entry describes, so the detail can only come from the
-   * version that actually disappeared.
-   */
   function stubDb(artifact: { slug: string | null; type: string }): {
     deleteFn: Mock;
     createOutbox: Mock;

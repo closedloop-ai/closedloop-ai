@@ -11,6 +11,9 @@ dev:
     pnpm --filter @closedloop-ai/loops-api build
     RELAY_API_URL=http://localhost:3020 pnpm turbo dev --filter=app --filter=api --filter=mcp --filter=relay
 
+dev-cron:
+    CL_DEV_CRON=1 just dev
+
 # Start all apps (may fail if mintlify/stripe not installed)
 dev-all:
     pnpm dev

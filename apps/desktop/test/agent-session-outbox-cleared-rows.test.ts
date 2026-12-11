@@ -1,20 +1,3 @@
-/**
- * @file agent-session-outbox-cleared-rows.test.ts
- * @description ISS-7957 — `durablyClearedRows` must report the rows the outbox
- * delete ACTUALLY removed, not the number of ids the ack named.
- *
- * The discriminating case is a clear whose ids no longer correspond to rows: the
- * two numbers agree everywhere else, and disagree exactly where the field was
- * reporting progress that did not happen. Every refusal below therefore names
- * ids with no surviving row, and every one has a positive sibling on the same
- * subject where the rows DO exist — so none can pass by simply never measuring.
- *
- * Three layers, because the defect could be reintroduced at any of them:
- *  1. the store (`sqliteClearOutboxEntries`, against a real libSQL database),
- *  2. the db-host IPC boundary (`readClearedRowCount`), and
- *  3. the emitted batch event (`processAcceptedAck`), which is what the ISS-5387
- *     burn-down actually publishes.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -72,15 +55,7 @@ async function withDb(
   }
 }
 
-/**
- * A peer on the pre-ISS-7957 delegate shape: it performs the delete and reports
- * NOTHING about it, which is exactly what a version-skewed db-host child
- * answers. The interface allows this by construction (the return is optional);
- * only this fixture's default narrows it.
- */
 class VersionSkewedClearSource extends FakeSyncSource {
-  // ISS-8116 widened the base to the interface's own `| Promise<…>` union, so
-  // the super call is awaited here; the fake's body is still synchronous.
   override async clearOutboxEntries(
     sourceKey: string,
     ids: string[]
@@ -90,10 +65,6 @@ class VersionSkewedClearSource extends FakeSyncSource {
   }
 }
 
-/**
- * LAYER 1 REFUSAL — the store. `sqliteClearOutboxEntries` already held
- * `deleteMany`'s `count` and discarded it.
- */
 test("ISS-7957: the store reports rows removed, not ids asked about", async () => {
   await withDb(async (db) => {
     const src = db.syncSource;
@@ -102,7 +73,6 @@ test("ISS-7957: the store reports rows removed, not ids asked about", async () =
       { externalSessionId: "present-2", syncClass: "backfill" },
     ]);
 
-    // Three ids, two rows: the divergence the field exists to stop reporting.
     const partial = await src.clearOutboxEntries?.(SOURCE_KEY, [
       "present-1",
       "present-2",
@@ -114,8 +84,6 @@ test("ISS-7957: the store reports rows removed, not ids asked about", async () =
       "a clear over three ids that removed two rows must report 2, not 3"
     );
 
-    // And the case that matters most: an ack for ids that no longer correspond
-    // to rows removed NOTHING, however many ids it named.
     const none = await src.clearOutboxEntries?.(SOURCE_KEY, [
       "present-1",
       "present-2",
@@ -128,11 +96,6 @@ test("ISS-7957: the store reports rows removed, not ids asked about", async () =
   });
 });
 
-/**
- * LAYER 1 ALLOW — the positive sibling. Every id has a row, so the count and the
- * ack length coincide; without this the refusal above could be satisfied by a
- * store that always answered 0.
- */
 test("ISS-7957: the store reports the full count when every acked id has a row", async () => {
   await withDb(async (db) => {
     const src = db.syncSource;
@@ -152,16 +115,6 @@ test("ISS-7957: the store reports the full count when every acked id has a row",
   });
 });
 
-/**
- * LAYER 2 — the db-host `utilityProcess` boundary.
- *
- * `syncSource.clearOutboxEntries` is the FEA-2038 forwarding Proxy in that
- * build: the reply is whatever the child structured-cloned back, delivered
- * verbatim by `db-host-invoke-dispatch` with no validation, and the main-process
- * type is a single cast. So the static type of this value is an assertion about
- * the peer, not a fact — which makes malformed and unknown input REACHABLE here
- * even though `tsc` forbids it in process.
- */
 test("ISS-7957: the boundary reads a well-formed count, including a structured-clone round trip", () => {
   assert.equal(
     countOf({ deletedRowCount: 2 }),
@@ -178,9 +131,6 @@ test("ISS-7957: the boundary reads a well-formed count, including a structured-c
     0,
     "a reported zero is a MEASURED zero and must arrive as 0, never as unmeasured"
   );
-  // The ALLOW half of the safe-integer pair below. Without it, a schema that
-  // simply refused every large number would satisfy that refusal and prove
-  // nothing about WHERE the believable range ends.
   assert.equal(
     countOf({ deletedRowCount: Number.MAX_SAFE_INTEGER }),
     Number.MAX_SAFE_INTEGER,
@@ -188,27 +138,6 @@ test("ISS-7957: the boundary reads a well-formed count, including a structured-c
   );
 });
 
-/**
- * LAYER 2b — the SAME boundary, driven end to end through the production
- * db-host client/proxy path instead of a hand-built object (PR #6000 review,
- * davetho).
- *
- * Everything above this point hands `readClearedRowCount` a literal. That proves
- * the reader, not the CARRIER: the hop the count actually makes is
- * `createDbHostAgentDatabase`'s forwarding Proxy → `DbHostClient.invoke` →
- * `dispatchDbHostInvoke` in the child → `deliver` → the structured clone
- * `postMessage` performs. Nothing but this test executes that chain for
- * `syncSource.clearOutboxEntries`, and a result dropped anywhere along it —
- * `deliver` not called, the value not made clone-safe, the op path not resolving
- * to the delegate — is invisible to every other layer here.
- *
- * The fakes are the CHILD PROCESS and, since ISS-8246 M1, the STORE THREAD. The
- * child side runs the real `dispatchDbHostInvoke` and the real `callDbHostOp`
- * over a real libSQL `syncSource`, and the main side is the real client and the
- * real Proxy — so op resolution, the delegate call, `deliver`, and the result's
- * clone-safety are all production. What this does NOT cross is either real
- * boundary: the utilityProcess fork or the store worker's `postMessage`.
- */
 async function clearThroughDbHost(
   db: Awaited<ReturnType<typeof openSqliteAgentDatabase>>,
   ids: string[]
@@ -221,10 +150,6 @@ async function clearThroughDbHost(
       state: WriteDispatchState.Absent,
       taskSeq: null,
     }),
-    // ISS-8246 M1 — in production `runOnStore` posts to the store thread and
-    // `db-store-host` calls `callDbHostOp` there. This drives that same
-    // production function directly, so the op-path resolution and the delegate
-    // call are real; what this test does NOT cross is the thread hop itself.
     runOnStore: (op: string, args: unknown[]) => callDbHostOp(db, op, args),
     getInsights: (_args, compute) => compute(() => undefined),
     deliver: () => undefined,
@@ -237,8 +162,6 @@ async function clearThroughDbHost(
       }
       return child;
     },
-    // Typed as the real `DbHostRequest` union rather than a loose shape, so the
-    // op/args below are narrowed by the protocol instead of cast into place.
     postMessage(message: DbHostRequest) {
       if (message.kind === DbHostRequestKind.Init) {
         toMain?.({ kind: DbHostResponseKind.Ready, id: message.id });
@@ -247,9 +170,6 @@ async function clearThroughDbHost(
       if (message.kind !== DbHostRequestKind.Invoke) {
         return;
       }
-      // `postMessage` structured-clones in BOTH directions, so the child sees a
-      // clone of the args and main sees a clone of the reply. Modelling only the
-      // reply would let a non-clone-safe argument pass here and fail in Electron.
       const request = structuredClone(message.args);
       dispatchDbHostInvoke(message.op, request, {
         ...deps,
@@ -269,9 +189,7 @@ async function clearThroughDbHost(
         })
       );
     },
-    kill() {
-      // no-op for the fake
-    },
+    kill() {},
   };
   const client = new DbHostClient({
     onEmit: () => undefined,
@@ -280,7 +198,6 @@ async function clearThroughDbHost(
   });
   await client.start({ dataDir: "/tmp/agent-dashboard" });
   try {
-    // The production Proxy, reached exactly as the sync lane reaches it.
     const agentDatabase = createDbHostAgentDatabase(client);
     return await agentDatabase.syncSource.clearOutboxEntries?.(SOURCE_KEY, ids);
   } finally {
@@ -288,10 +205,6 @@ async function clearThroughDbHost(
   }
 }
 
-/**
- * LAYER 2b REFUSAL — the discriminating case, carried over the real hop: two ids
- * acked, ZERO surviving rows. An ack-length answer would arrive as `2`.
- */
 test("ISS-7957: the db-host invoke path carries a count of 0 when the delete matched no rows", async () => {
   await withDb(async (db) => {
     await db.syncSource.enqueueOutboxEntries?.(SOURCE_KEY, [
@@ -309,12 +222,6 @@ test("ISS-7957: the db-host invoke path carries a count of 0 when the delete mat
   });
 });
 
-/**
- * LAYER 2b ALLOW — the same hop with rows present. Without it the refusal above
- * is satisfied by a carrier that lost the field entirely and answered
- * UNMEASURED... except `undefined` is not `0`, so it is satisfied by a carrier
- * that answers a hard-coded zero. This is what rejects that.
- */
 test("ISS-7957: the db-host invoke path carries the rows a delete really removed", async () => {
   await withDb(async (db) => {
     await db.syncSource.enqueueOutboxEntries?.(SOURCE_KEY, [
@@ -323,7 +230,6 @@ test("ISS-7957: the db-host invoke path carries the rows a delete really removed
       { externalSessionId: "live-3", syncClass: "backfill" },
     ]);
 
-    // Two of the three: a count that is neither the ack length nor the table.
     const replied = await clearThroughDbHost(db, ["live-1", "live-2"]);
     assert.equal(
       countOf(replied),
@@ -338,15 +244,6 @@ test("ISS-7957: the db-host invoke path carries the rows a delete really removed
   });
 });
 
-/**
- * LAYER 2 — a NEWER peer's richer reply must still travel.
- *
- * This is why the boundary schema is loose rather than `.strict()`: a strict one
- * rejects the ENTIRE payload over a single key it was never taught, turning a
- * newer peer's extra field into total loss of the count. The compile-time
- * keys-covered guard on `OUTBOX_CLEAR_RESULT_SHAPE` is what keeps the schema
- * honest as fields are added, not strictness.
- */
 test("ISS-7957: the boundary keeps the count when a newer peer adds a field it has never heard of", () => {
   assert.equal(
     countOf({ deletedRowCount: 4, deletedByLane: { bulk: 4 } }),
@@ -355,14 +252,6 @@ test("ISS-7957: the boundary keeps the count when a newer peer adds a field it h
   );
 });
 
-/**
- * LAYER 2 REFUSAL — everything that cannot be believed reads as UNMEASURED.
- *
- * `undefined` is the version-skew case (a db-host peer that predates the field),
- * and it must NOT become `0`: downstream, an omission means "nothing measured"
- * while a zero means "measured, cleared nothing" — and the second is the
- * alarming reading on the very alert that has to tell those apart.
- */
 test("ISS-7957: the boundary answers UNMEASURED for a reply it cannot believe", () => {
   for (const reply of [
     undefined,
@@ -373,11 +262,6 @@ test("ISS-7957: the boundary answers UNMEASURED for a reply it cannot believe", 
     { deletedRowCount: Number.NaN },
     { deletedRowCount: 1.5 },
     { deletedRowCount: Number.POSITIVE_INFINITY },
-    // PR #6000 review (whitlockk): past MAX_SAFE_INTEGER a JS number no longer
-    // names one integer, so a corrupted reply would otherwise arrive as a
-    // precise-looking burn-down count. `z.number().int()` bounds itself to the
-    // safe range; this pins that so swapping it for a bare `Number.isInteger`
-    // refinement — which accepts both of these — cannot widen it unnoticed.
     { deletedRowCount: Number.MAX_SAFE_INTEGER + 1 },
     { deletedRowCount: 2 ** 64 },
     [],
@@ -392,11 +276,6 @@ test("ISS-7957: the boundary answers UNMEASURED for a reply it cannot believe", 
   }
 });
 
-/**
- * LAYER 2 — a source with no outbox delegate measured nothing, and says so.
- * `clearOutboxOnAck` must OMIT the field rather than report a zero, which is the
- * legacy/fake-source arm of the same distinction.
- */
 test("ISS-7957: a source with no outbox delegate leaves the count unmeasured", async () => {
   const cleared = await clearOutboxOnAck(
     { sourceKey: SOURCE_KEY, source: null },
@@ -409,10 +288,6 @@ test("ISS-7957: a source with no outbox delegate leaves the count unmeasured", a
   );
 });
 
-/**
- * LAYER 2 — a clear that THREW reports failure and no count. Paired with the
- * case above so "no count" cannot be read as one single meaning.
- */
 test("ISS-7957: a failed clear reports failure and no count", async () => {
   const source = new FakeSyncSource([]);
   source.clearOutboxEntries = () => {
@@ -428,17 +303,8 @@ test("ISS-7957: a failed clear reports failure and no count", async () => {
   );
 });
 
-/**
- * LAYER 3 REFUSAL — the emitted batch event, which is what the ISS-5387
- * burn-down publishes as `queueRowsClearedSincePrevious`.
- *
- * This is the end-to-end shape of the defect: the server acks two ids, the
- * durable delete matches ZERO rows (they were already cleared by an earlier ack
- * whose in-memory dequeue was lost), and the field used to report `2`.
- */
 test("ISS-7957: the batch event reports 0 when the durable delete matched no rows", async () => {
   const source = new FakeSyncSource([]);
-  // Deliberately NOT seeded: the ids name no surviving row.
   const events = await driveAck(source, ["s1", "s2"]);
   assert.equal(
     events.at(-1)?.durablyClearedRows,
@@ -447,11 +313,6 @@ test("ISS-7957: the batch event reports 0 when the durable delete matched no row
   );
 });
 
-/**
- * LAYER 3 ALLOW — same drive, rows present. The count and the ack length
- * coincide here, which is what makes the refusal above about the DELETE rather
- * than about the field having been quietly dropped.
- */
 test("ISS-7957: the batch event reports the rows a delete really removed", async () => {
   const source = new FakeSyncSource([]);
   source.seedOutbox(SOURCE_KEY, "s1");
@@ -464,10 +325,6 @@ test("ISS-7957: the batch event reports the rows a delete really removed", async
   );
 });
 
-/**
- * LAYER 3 — the partial case, which no other layer proves end to end: one of the
- * two acked ids still has a row. The ack length says 2, the delete says 1.
- */
 test("ISS-7957: the batch event reports the removed subset when only some ids had rows", async () => {
   const source = new FakeSyncSource([]);
   source.seedOutbox(SOURCE_KEY, "s1");
@@ -479,25 +336,7 @@ test("ISS-7957: the batch event reports the removed subset when only some ids ha
   );
 });
 
-/**
- * LAYER 3 REFUSAL — the OMISSION, asserted on the EVENT rather than on
- * `clearOutboxOnAck`'s return.
- *
- * This is the case the rest of layer 3 cannot reach: every other case here
- * drives a source that HAS an outbox delegate, so a count is always measured
- * and the field is always present. Without this, replacing either conditional
- * spread on the way to the event with `?? 0` — in `processAcceptedAck` or in
- * `advanceOnDurableClear` — leaves the whole suite green while re-introducing
- * the exact collapse this module exists to stop.
- *
- * The collapse is not cosmetic. An omitted field leaves
- * `SyncBurndownReporter.sessionRowsCleared` at its `null` initial value; a
- * fabricated `0` takes the `typeof clearedRows === "number"` branch and
- * publishes `queueRowsClearedSincePrevious: 0` — the measured-nothing-delivered
- * reading — for a source that never counted anything at all.
- */
 test("ISS-7957: the batch event OMITS the count when the clear measured nothing", async () => {
-  // A source with no outbox delegate at all: nothing measured a count.
   const events = await driveAck(null, ["s1", "s2"]);
   assert.equal(events.length, 1, "the ack still emits its Success");
   assert.ok(
@@ -506,13 +345,6 @@ test("ISS-7957: the batch event OMITS the count when the clear measured nothing"
   );
 });
 
-/**
- * LAYER 3 REFUSAL — the same omission arriving through VERSION SKEW rather than
- * through a missing delegate: a db-host peer that predates the field answers
- * `undefined`, and `readClearedRowCount` degrades it to unmeasured. Distinct
- * from the case above because it exercises the boundary reader on the real path
- * to the event, not the no-delegate short-circuit in front of it.
- */
 test("ISS-7957: the batch event OMITS the count when a version-skewed peer reports none", async () => {
   const source = new VersionSkewedClearSource([]);
   source.seedOutbox(SOURCE_KEY, "s1");
@@ -560,11 +392,6 @@ test("ISS-11427: a verified ack also clears the lane's set-aside marker, so the 
   );
 });
 
-/**
- * Drive the real `processAcceptedAck` over the real `clearOutboxOnAck` against
- * `source`'s outbox, and return the events it emitted. Everything else is inert
- * — the subject is the one number that reaches the event.
- */
 async function driveAck(
   source: AgentSessionSyncSource | null,
   ids: string[]
@@ -590,7 +417,6 @@ async function driveAck(
   return events;
 }
 
-/** Every collaborator this suite does not exercise, as a no-op. */
 function inertAckDeps() {
   return {
     rowState: {
@@ -603,9 +429,7 @@ function inertAckDeps() {
       ackOmittedCountById: new Map<string, number>(),
       validationBisectIds: new Set<string>(),
       transportErrorCountById: new Map<string, number>(),
-      clearTransportTimeoutBudgetFor: () => {
-        // no budget to refund in this suite
-      },
+      clearTransportTimeoutBudgetFor: () => {},
       nextRetryAfterMs: new Map<string, number>(),
       deadLetterCountById: new Map<string, number>(),
       chunkValidationCycleById: new Map<string, number>(),
@@ -614,55 +438,22 @@ function inertAckDeps() {
     },
     sourceStateGeneration: () => 0,
     isStarted: () => true,
-    // ISS-8116: these bags exercise ack folding, not identity; the pass-level
-    // switch has its own suite (agent-session-sync-pass-identity-guards).
     isCurrentSourceIdentity: () => true,
-    dequeue: () => {
-      // nothing queued in this suite
-    },
-    clearLaneGiveUp: () => {
-      // no lane give-up under test
-    },
-    persistCursorIfCaughtUp: () => {
-      // no cursor under test
-    },
-    applyBoundedFold: () => {
-      // no omitted rows in this suite
-    },
+    dequeue: () => {},
+    clearLaneGiveUp: () => {},
+    persistCursorIfCaughtUp: () => {},
+    applyBoundedFold: () => {},
     deadLetteredCount: () => 0,
-    resetDeadLetterRevisitAfterDrainedAck: () => {
-      // no revisit guard under test
-    },
+    resetDeadLetterRevisitAfterDrainedAck: () => {},
     queueSizes: () => ({ incremental: 0, backfill: 0 }),
-    discardPendingChunkTail: () => {
-      // no chunk tail in this suite
-    },
-    schedulePendingPartDrain: () => {
-      // no part drain in this suite
-    },
-    scheduleImmediateDrainIfReadyWorkRemains: () => {
-      // no self-continue under test
-    },
-    logInfo: () => {
-      // quiet
-    },
-    logError: () => {
-      // quiet
-    },
+    discardPendingChunkTail: () => {},
+    schedulePendingPartDrain: () => {},
+    scheduleImmediateDrainIfReadyWorkRemains: () => {},
+    logInfo: () => {},
+    logError: () => {},
   };
 }
 
-/**
- * The NUMBER a reply yields, or `undefined` when it yielded none.
- *
- * ISS-8179 changed `readClearedRowCount` to name WHICH count-less answer it got
- * (absent vs malformed) instead of collapsing both into one `undefined`. Every
- * expectation in this file is about the number itself, and none of them changed,
- * so they read through this rather than being rewritten: an unbelievable reply
- * must still fabricate no count. Which ARM produced the omission — and that a
- * malformed one now reaches a monitored diagnostic while an older peer stays
- * silent — is asserted in `agent-session-outbox-clear-count-anomaly.test.ts`.
- */
 function countOf(reply: unknown): number | undefined {
   const reading = readClearedRowCount(reply);
   return reading.kind === OutboxClearCountKind.Measured

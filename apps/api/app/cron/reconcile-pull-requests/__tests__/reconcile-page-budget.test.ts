@@ -46,16 +46,6 @@ import {
   reconcileRepo,
 } from "../repo-reconciler";
 
-/**
- * ISS-7891: the page size and the page budget are one decision.
- *
- * The page shrank to survive GitHub's ~10s GraphQL execution budget, and the
- * page count grew to keep a tick's coverage from collapsing with it. Changing
- * either alone silently breaks the other half: a bigger page re-crosses the
- * budget and every sweep 502s, a smaller budget quarters the backlog drain and
- * nothing fails loudly.
- */
-
 const mockWithDb = withDb as unknown as ReturnType<typeof vi.fn> & {
   tx: ReturnType<typeof vi.fn>;
 };
@@ -86,7 +76,6 @@ beforeEach(() => {
         findMany: vi.fn(() => Promise.resolve([])),
         updateManyAndReturn: vi.fn(() => Promise.resolve([])),
       },
-      // ISS-12034: the coverage-gap arm's raw read.
       $queryRaw: vi.fn(() => Promise.resolve([])),
       gitHubRepoSyncState: {
         updateMany: vi.fn(() => Promise.resolve({ count: 1 })),
@@ -142,9 +131,6 @@ describe("reconcile page budget", () => {
   });
 
   it("budgets exactly the pages the default page size needs to reach maxItems", () => {
-    // The coupling itself: a page size raised back toward GitHub's 100 ceiling,
-    // or a page count trimmed, leaves a tick unable to cover the items it
-    // claims to — and nothing else in the suite notices.
     expect(
       RECONCILE_MAX_PAGES * GITHUB_BUNDLED_PULL_REQUESTS_DEFAULT_PAGE_SIZE
     ).toBe(RECONCILE_MAX_ITEMS);

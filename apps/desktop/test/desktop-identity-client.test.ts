@@ -75,9 +75,6 @@ test("fetchDesktopIdentity returns null on a schema-invalid body", async () => {
 });
 
 test("fetchDesktopIdentity: a truncated body missing a REQUIRED field fails closed to null (not degrade)", async () => {
-  // `organizationId` dropped: a malformed current-server response, indistinguishable
-  // from an old server by field-presence alone if it reached the store — but the
-  // schema rejects it first, so it never degrades to allow.
   const { organizationId: _dropped, ...truncated } = IDENTITY;
   const { fetchImpl } = sessionFetchStub(
     new Response(JSON.stringify({ success: true, data: truncated }), {
@@ -91,14 +88,6 @@ test("fetchDesktopIdentity: a truncated body missing a REQUIRED field fails clos
 });
 
 test("ISS-11449: a server still sending the retired policy fields parses, and they are ignored", async () => {
-  // Servers keep sending `sessionSyncPolicyEnabled` and
-  // `sessionSyncPolicySupported` for desktops built before ISS-11449, and this
-  // schema no longer declares either. What
-  // this pins is that an UNDECLARED key does not fail the parse: a rejection
-  // would return `null` and blank the Account tab against a healthy server. It
-  // does NOT pin `.passthrough()` specifically — a bare `z.object` strips unknown
-  // keys and would pass this too; the case guards against someone tightening the
-  // schema to `.strict()`, which is the shape that would reject.
   const legacyServerIdentity = {
     ...IDENTITY,
     sessionSyncPolicyEnabled: false,
@@ -116,20 +105,12 @@ test("ISS-11449: a server still sending the retired policy fields parses, and th
   const result = await fetchDesktopIdentity(options({ fetch: fetchImpl }));
 
   assert.ok(result);
-  // Every declared field survives, which is the half that matters. The retired
-  // keys ride through untyped (that part IS `.passthrough()`), and no consumer
-  // reads them.
   assert.equal(result.userId, IDENTITY.userId);
   assert.equal(result.organizationId, IDENTITY.organizationId);
   assert.equal(result.organizationName, IDENTITY.organizationName);
 });
 
 test("fetchDesktopIdentity refuses a non-string image field instead of passing it through", async () => {
-  // ISS-11465: `.passthrough()` carries an UNDECLARED key through untouched, so
-  // before these two were declared on the schema a number or an object landed
-  // in the renderer typed `string | undefined` and went straight into an
-  // `<img src>`. The well-formed case below is the presence half on the same
-  // field, so this cannot pass by rejecting everything.
   const { fetchImpl } = sessionFetchStub(
     new Response(
       JSON.stringify({
@@ -167,7 +148,6 @@ test("fetchDesktopIdentity accepts the images present, null, and absent", async 
   assert.equal(result?.organizationImageUrl, "https://img.clerk.com/org");
   assert.equal(result?.userImageUrl, null);
 
-  // An OLDER server omits both entirely; that is not a payload rejection.
   const withoutImages = sessionFetchStub(
     new Response(JSON.stringify({ success: true, data: IDENTITY }), {
       status: 200,

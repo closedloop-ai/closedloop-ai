@@ -1,12 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { isStaleExpectation } from "./optimistic-write-guard";
 
-// ISS-9486 review (marisolashgrove, PR #7926): a direct, colocated truth table
-// for the guard now shared by two independently-deployed surfaces —
-// absent / null / same-value / different — plus the `requested === undefined`
-// arm Desktop can never reach (its write request requires `priority`), which
-// was otherwise pinned only incidentally by whichever apps/api service test
-// happened to omit a field's new value.
 describe("isStaleExpectation", () => {
   it("an absent expectation is unguarded last-write-wins", () => {
     expect(isStaleExpectation("a", "b", undefined)).toBe(false);

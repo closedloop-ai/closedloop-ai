@@ -4,16 +4,6 @@ import {
   type PinnedFeatureFlags,
 } from "./feature-flag-value";
 
-/**
- * ISS-4556: the return type admits `undefined`, because posthog-node's does.
- * `isFeatureEnabled(): Promise<boolean | undefined>` — "undefined if not found"
- * — and its failure path resolves rather than rejects: on a request failure
- * `getFeatureFlagDetailsStateless` returns `undefined` ("Request failed, return
- * undefined"), `_getFeatureFlagResult` records an internal `UNKNOWN_ERROR` and
- * leaves the result undefined, and that propagates out untouched. Declaring the
- * narrower `boolean` here is what made an outage indistinguishable from an
- * evaluated OFF below.
- */
 type FeatureFlagAnalyticsClient = {
   isFeatureEnabled?: (
     flag: string,
@@ -23,12 +13,6 @@ type FeatureFlagAnalyticsClient = {
       sendFeatureFlagEvents?: boolean;
     }
   ) => boolean | undefined | Promise<boolean | undefined>;
-  /**
-   * posthog-node's whole-assignment read. Its values are `boolean` for a plain
-   * flag and the variant `string` for a multivariate one, which is the same
-   * shape the browser SDK returns and which `client.ts` normalizes identically
-   * (a variant string means ENABLED).
-   */
   getAllFlags?: (
     distinctId: string
   ) =>
@@ -124,26 +108,12 @@ export async function getAllFeatureFlagsForDistinctId(
 export type PinnedFeatureFlagsProvider =
   () => Promise<PinnedFeatureFlags | null>;
 
-/**
- * Installs the source of pinned flags. `apps/api` installs one that reads its
- * preview schema's stored snapshot and answers `null` everywhere else
- * (`apps/api/lib/feature-flags/feature-flag-snapshot.ts`); with none installed
- * every read is live, exactly as before.
- *
- * On a `Symbol.for` slot rather than a module binding, so the instrumentation
- * entry that installs it and a route bundle that reads it share one value even
- * when the bundler gives each its own copy of this module.
- */
 export function setPinnedFeatureFlagsProvider(
   provider: PinnedFeatureFlagsProvider | null
 ): void {
   pinnedProviderSlot()[PINNED_FEATURE_FLAGS_PROVIDER] = provider ?? undefined;
 }
 
-/**
- * The pinned flags in force, or `null`. A provider that throws pins nothing:
- * the snapshot is a preview convenience and must never take a live read down.
- */
 export async function readPinnedFeatureFlags(): Promise<PinnedFeatureFlags | null> {
   const provider = pinnedProviderSlot()[PINNED_FEATURE_FLAGS_PROVIDER];
   if (!provider) {
@@ -168,10 +138,6 @@ function pinnedProviderSlot(): PinnedProviderGlobal {
   return globalThis as PinnedProviderGlobal;
 }
 
-/**
- * A client answering from pinned flags, the same two reads the live clients
- * expose, so every caller above pins without knowing a snapshot exists.
- */
 function createPinnedFeatureFlagClient(
   pinned: PinnedFeatureFlags
 ): FeatureFlagAnalyticsClient {
@@ -199,10 +165,6 @@ async function loadFeatureFlagAnalyticsClient(): Promise<FeatureFlagAnalyticsCli
   }
 }
 
-/**
- * The PostHog group type an organization is identified under: the Clerk
- * organization webhooks `groupIdentify` it as `company`, keyed by its Clerk id.
- */
 export const POSTHOG_ORGANIZATION_GROUP_TYPE = "company";
 
 /**

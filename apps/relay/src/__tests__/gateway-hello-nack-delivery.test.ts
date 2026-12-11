@@ -1,16 +1,3 @@
-/**
- * gateway-hello-nack-delivery.test.ts
- *
- * ISS-6126: the API answers a refused `desktop.hello` with
- * `{ emit: [desktop.hello.nack], disconnect: true }`. The relay used to return
- * on `result.disconnect` before its emit loop, so on the default CloudRelay
- * path the only frame that says WHY the cloud rejected the machine was dropped
- * and the desktop saw a bare `io server disconnect`.
- *
- * Kept in a focused sibling suite rather than grown into gateway-event-handlers
- * so each file keeps its own hoisted socket.io mock (see gateway-harness.ts).
- */
-
 import { DesktopHelloNackReason } from "@repo/api/src/types/compute-target";
 import {
   afterAll,
@@ -29,8 +16,6 @@ const socketIoMocks = vi.hoisted(() => ({
 
 vi.mock("socket.io", () => ({
   Server: class {
-    // Engine.IO stub: index.ts attaches a `connection_error` listener to
-    // `io.engine` at module load, so a Server double without one crashes on import.
     engine = { on: vi.fn() };
     of(ns?: string) {
       if (ns === "/desktop-gateway") {
@@ -104,16 +89,12 @@ describe("ISS-6126: a refused desktop.hello delivers its nack before closing", (
       NACK_PAYLOAD
     );
     expect(socket.disconnect).toHaveBeenCalledWith(true);
-    // Ordering is the whole fix: a nack written after the close is as invisible
-    // to the desktop as one that was never written.
     expect(socket.emit.mock.invocationCallOrder[0]).toBeLessThan(
       socket.disconnect.mock.invocationCallOrder[0]
     );
   });
 
   it("still disconnects, and emits nothing, when the API sends no nack", async () => {
-    // Version skew: an older API (or the gateway-conflict / unparseable-hello
-    // paths) refuses with no reason at all. That must stay a plain close.
     const socket = harness.createMockRelaySocket("sock-hello-nack-absent");
     harness.getConnectionHandler()(socket);
 
@@ -129,8 +110,6 @@ describe("ISS-6126: a refused desktop.hello delivers its nack before closing", (
   });
 
   it("nacks internal_error before closing when the API cannot be reached", async () => {
-    // ISS-11843: a desktop reads a close with no nack as a refused handshake
-    // and stops dialing, so an API outage must not look like one.
     const socket = harness.createMockRelaySocket("sock-hello-api-unreachable");
     harness.getConnectionHandler()(socket);
 
@@ -169,11 +148,6 @@ describe("ISS-6126: a refused desktop.hello delivers its nack before closing", (
     await socket.handlers.get("desktop.hello")?.({ targetId: "t-accepted" });
     harness.registeredTestSockets.add(socket);
 
-    // ISS-9081 adds `mintingApiOrigin` to every forwarded ack, so the payload
-    // this case delivers is no longer the API's verbatim. Kept as an exact
-    // match rather than widened: this case's subject is that an ACCEPTED hello
-    // delivers its events and stays connected, and a containment matcher would
-    // stop noticing if the relay mangled the rest of the frame on its way out.
     expect(socket.emit).toHaveBeenCalledWith("desktop.hello.ack", {
       ok: true,
       mintingApiOrigin: TEST_API_URL,

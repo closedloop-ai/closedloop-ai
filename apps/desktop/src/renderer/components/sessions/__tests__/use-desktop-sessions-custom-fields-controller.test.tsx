@@ -12,11 +12,6 @@ import { renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useDesktopSessionsCustomFieldsController } from "../use-desktop-sessions-custom-fields-controller";
 
-/**
- * ISS-12455: the desktop half of the custom-field columns — which mode has the
- * data, and which writes the Desktop gateway bridge actually admits.
- */
-
 const mocks = vi.hoisted(() => ({
   createField: vi.fn(),
   updateField: vi.fn(),
@@ -76,8 +71,6 @@ describe("useDesktopSessionsCustomFieldsController", () => {
   });
 
   it("opts in on cloud mode and out on local mode", () => {
-    // Cloud mode's HTTP source carries `customFields` on every row, same as
-    // the web list; local mode's producer emits none.
     expect(
       renderHook(() => useDesktopSessionsCustomFieldsController(true, [ITEM]), {
         wrapper: createWrapperWithClient(createTestQueryClient()),
@@ -100,10 +93,6 @@ describe("useDesktopSessionsCustomFieldsController", () => {
   });
 
   it("strips field-DEFINITION writes pending the ticket's open 'Add Field?' question, in cloud mode", () => {
-    // The bridge actually admits `POST /custom-fields` and
-    // `PUT /custom-fields/[id]` (for Documents), so this is a deliberate
-    // product choice left to a human, not a route the gateway would refuse —
-    // see `cloud-api-fetch-ipc-custom-field-values.test.ts`.
     const { result } = renderHook(
       () => useDesktopSessionsCustomFieldsController(true, [ITEM]),
       { wrapper: createWrapperWithClient(createTestQueryClient()) }
@@ -112,7 +101,6 @@ describe("useDesktopSessionsCustomFieldsController", () => {
     expect(result.current?.onCreateField).toBeUndefined();
     expect(result.current?.onAddExistingField).toBeUndefined();
     expect(result.current?.availableFields).toBeUndefined();
-    // Value edits — the admitted route — stay wired.
     expect(typeof result.current?.onValueChange).toBe("function");
     expect(result.current?.fields).toEqual([SESSION_FIELD]);
   });

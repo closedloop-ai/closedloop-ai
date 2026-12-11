@@ -9,7 +9,6 @@ describe("React Compiler runs as Turbopack's Rust port (ISS-13006)", () => {
 
   it("resolves reactCompiler and turbopackRustReactCompiler to true", async () => {
     const nextConfig = await loadNextConfig(undefined);
-    // Next refuses the Rust flag without reactCompiler, so both are pinned.
     expect(nextConfig.reactCompiler).toBe(true);
     expect(
       nextConfig.experimental?.turbopackRustReactCompiler,

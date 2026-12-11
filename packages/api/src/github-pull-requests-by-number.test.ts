@@ -12,7 +12,6 @@ describe("buildPullRequestsByNumberQuery", () => {
 
     expect(query).toContain("pr_7: pullRequest(number: 7)");
     expect(query).toContain("pr_12: pullRequest(number: 12)");
-    // A connection would reintroduce the scan the by-number read exists to avoid.
     expect(query).not.toContain("pullRequests(");
   });
 
@@ -20,7 +19,6 @@ describe("buildPullRequestsByNumberQuery", () => {
     const query = buildPullRequestsByNumberQuery([7]);
 
     expect(query).not.toContain("statusCheckRollup");
-    // …but still projects the fields the self-heal exists to fill.
     expect(query).toContain("additions");
     expect(query).toContain("deletions");
     expect(query).toContain("changedFiles");
@@ -70,14 +68,11 @@ describe("mapPullRequestsByNumberResponse", () => {
       changedFiles: 2,
     });
     expect(result.rateLimit.cost).toBe(1);
-    // There is no next page to drain — the read asked for exactly what it needs.
     expect(result.truncated).toBe(false);
     expect(result.nextCursor).toBeNull();
   });
 
   it("ignores a repository field that is not one of our aliases", () => {
-    // The response object carries whatever else the provider put there; only
-    // the aliases this query minted may be read as pull requests.
     const result = mapPullRequestsByNumberResponse({
       repository: {
         __typename: "Repository",

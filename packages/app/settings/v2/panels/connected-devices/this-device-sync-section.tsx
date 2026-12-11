@@ -19,34 +19,15 @@ import { SettingsWriteOutcomeAlert } from "../../components/settings-write-outco
 import { SettingsPanelDataState } from "../../lib/settings-panel-data-state";
 import { DevicePanelGroup } from "./device-panel-group";
 
-/**
- * THIS machine's own sync policy, the third producer Connected Devices renders
- * (PLN-1915 Step 4, D5/D6).
- *
- * CURRENT DEVICE ONLY, and the absence elsewhere is structural: the control
- * exists exactly where the host port carries a local sync-policy capability,
- * and the web adapter omits it, so there is no host check and no hidden branch
- * deciding whether to offer a local write. No other device gets a policy row at
- * all, read-only or otherwise — production has none to report.
- *
- * The write goes through the already-landed consent-recording bridge, so
- * Settings saves an explicit answer for the current organization instead of
- * merely changing the reconciled level the picker displays.
- */
-
 export function ThisDeviceSyncSection({
   focusSyncPolicy = false,
 }: Readonly<{ focusSyncPolicy?: boolean }> = {}) {
   const policy = useLocalSyncPolicy();
   const sectionRef = useRef<HTMLDivElement | null>(null);
-  /** The labelled region, which is what gets aligned — see the effect below. */
   const groupRef = useRef<HTMLElement | null>(null);
   const [selectedLevel, setSelectedLevel] = useState<DataSyncLevel | null>(
     null
   );
-  // THE read site for this key on this surface. It picks between two whole
-  // option sets rather than handing a boolean onward; the desktop Data & Sync
-  // tab reads the same shared key and picks between the same two.
   const showRedacted = useFeatureFlagEnabledOptional(
     SHOW_REDACTED_SYNC_LEVEL_FLAG_KEY
   );
@@ -73,20 +54,7 @@ export function ThisDeviceSyncSection({
     if (!focusSyncPolicy || focusSyncPolicyState === "pending") {
       return;
     }
-    // `start` on the GROUP, not `center` on the options.
-    //
-    // Centring worked while this section was short and stopped the day it grew
-    // its comparison rows: four option cards at four rows each is taller than
-    // the dialog's scroller, so centring a box taller than the viewport lands
-    // the reader in the MIDDLE of it — the heading and the first option cut off
-    // above, the Save control below the fold, and no part of the screen saying
-    // there is anything to save. Aligning the group's top means the reader
-    // arrives at the question and reads down to the answer, which is the order
-    // the section is written in.
     groupRef.current?.scrollIntoView({ block: "start", inline: "nearest" });
-    // Focus stays on the options themselves — that is what a keyboard reader is
-    // being sent here to operate — and `preventScroll` keeps it from undoing the
-    // alignment above.
     sectionRef.current?.focus({ preventScroll: true });
   }, [focusSyncPolicy, focusSyncPolicyState]);
 
@@ -162,10 +130,6 @@ function LocalSyncPolicyBody({
       />
     );
   }
-  // Unavailable and Error are NOT the same fact. An installed build whose
-  // preload predates the sync channels simply cannot offer the control, and
-  // saying so plainly is not an error — nothing failed and there is nothing to
-  // retry. A read that was supposed to work and did not gets the alert below.
   if (state.projection.status === SettingsLocalDeviceStatus.Unavailable) {
     return (
       <p

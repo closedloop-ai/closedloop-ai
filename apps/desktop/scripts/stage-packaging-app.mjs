@@ -50,20 +50,12 @@ const STAGE_WORKSPACE_YAML = `nodeLinker: hoisted
 allowBuilds:
   protobufjs: true
 `;
-// The packaged runtime workspace import closure, keyed by package name with the
-// absolute source directory as the value. Built from DESKTOP_RUNTIME_CLOSURE (the
-// SSOT in packaging-workspace-deps.mjs), which documents why each package is in
-// the closure, why design-system is excluded, and which the post-merge packaging
-// validation workflow's path filter is asserted against.
 const workspaceDependencyPackages = new Map(
   DESKTOP_RUNTIME_CLOSURE.map(({ packageName, packageDir }) => [
     packageName,
     path.join(repoRoot, "packages", packageDir),
   ])
 );
-// The same closure as a bare name set, for the pure classifier in
-// ./stage-packaging-deps-lib.mjs, which takes it as an argument rather than
-// closing over this module's state so it can be unit-tested (ISS-5303).
 const packedWorkspacePackageNames = new Set(workspaceDependencyPackages.keys());
 
 async function listTarballs(directory) {
@@ -125,17 +117,6 @@ function runTar(args) {
   }
 }
 
-// `pnpm pack` rewrites a package's `workspace:`/`link:` deps into concrete
-// registry specs inside its tarball (e.g. @repo/api's deps become
-// `@closedloop-ai/loops-api: 0.5.2` and
-// `@repo/shared-platform: npm:@repo/shared-platform@0.1.0`). pnpm will
-// not satisfy those specs from a sibling top-level `file:` dependency, and its
-// `overrides` are unreliable for multiple `file:` targets — so left alone they
-// escape to npm and 404 (the packages are unpublished). Repoint each such nested
-// dependency at its sibling tarball, keeping the original dependency KEY so an
-// aliased import (`@repo/shared-platform`) still resolves at runtime. pnpm then
-// resolves the whole closure offline into real, hoisted node_modules dirs.
-// Members with no workspace-derived deps install from their original tarball.
 async function stageWorkspaceMemberTarball(
   memberName,
   originalTarballPath,
@@ -220,12 +201,6 @@ if (installedDependencyResult.status !== 0) {
 const installedDependencyTree = parseJsonFromCommandOutput(
   installedDependencyResult.stdout ?? ""
 );
-// `pnpm list` emits one entry per workspace project (the monorepo root first),
-// even when invoked from apps/desktop. Select the desktop package by its own
-// directory rather than taking [0] — [0] is the repo root, whose dependencies
-// are unrelated to the app. Taking [0] silently stages the wrong (tiny) closure
-// and ships an app whose runtime imports (electron-updater, electron-log, …)
-// are absent from the asar, crashing on launch with ERR_MODULE_NOT_FOUND.
 const desktopDependencyProject = Array.isArray(installedDependencyTree)
   ? installedDependencyTree.find((project) => project?.path === appDir)
   : undefined;
@@ -245,11 +220,6 @@ await mkdir(stageAppDir, { recursive: true });
 await mkdir(stageTarballDir, { recursive: true });
 
 const packageJson = JSON.parse(await readFile(packageJsonFile, "utf8"));
-// Guard against selecting the wrong workspace project. `pnpm list` returns one
-// entry per workspace project; picking the wrong one (historically [0], the
-// monorepo root) yields a non-empty but wrong dependency set that silently ships
-// an app missing its runtime modules. Every declared production dependency must
-// appear in the resolved closure.
 const declaredProductionDependencyNames = Object.keys(
   packageJson.dependencies ?? {}
 );
@@ -267,10 +237,6 @@ const repoNpmrc = await readFile(repoNpmrcFile, "utf8").catch((error) => {
   }
   throw error;
 });
-// Pack every closure member and capture its source prod deps. Workspace deps
-// left external at runtime are swapped to tarballs at the top level by
-// resolveStageDependencySpec. A direct `workspace:*` dep that somehow fails to
-// get a tarball is still caught by assertNoUnresolvedWorkspaceSpecs below.
 const memberOriginalTarballSpecs = new Map();
 const memberSourceProdDependencies = new Map();
 for (const [dependencyName, packageDir] of workspaceDependencyPackages) {
@@ -286,10 +252,6 @@ for (const [dependencyName, packageDir] of workspaceDependencyPackages) {
     memberManifest.dependencies ?? {}
   );
 }
-// Resolve the top-level tarball spec for each packed member. Members that depend
-// on another workspace package get a rewritten tarball (their nested workspace
-// deps repointed at sibling tarballs so the install resolves offline); members
-// with only registry deps install from their original tarball unchanged.
 const workspaceTarballSpecs = new Map();
 for (const [
   dependencyName,
@@ -303,16 +265,6 @@ for (const [
   );
   workspaceTarballSpecs.set(dependencyName, `file:${stagedTarballPath}`);
 }
-// Workspace dependencies fall into two buckets. The ones in
-// `workspaceDependencyPackages` are packed as tarballs and installed into the
-// closure because the main process imports them at runtime as externals. The
-// remaining workspace links — @repo/api, @repo/shared-platform, @closedloop-ai/loops-api,
-// and @repo/cost (inlined into the main/preload bundle by Vite),
-// plus @repo/app and design-system (bundled into the renderer by Vite) — are not
-// imported from node_modules by
-// the packaged app, so they are excluded from the closure. Leaving them in would
-// surface their unresolved `workspace:*`/`link:` spec to `pnpm install` and
-// abort staging.
 const stageDependencyEntries = [];
 const excludedWorkspaceDependencies = [];
 for (const [dependencyName, dependency] of Object.entries(
@@ -376,21 +328,8 @@ await writeFile(
   stageNpmrcFile,
   [repoNpmrc.trimEnd(), ""].filter(Boolean).join("\n")
 );
-// Force a flat, symlink-free node_modules. The packaged main process is ESM
-// (`"type": "module"`); ESM bare-specifier resolution does not follow pnpm's
-// isolated-layout symlinks (node_modules/<pkg> -> .pnpm/<pkg>@ver/...) once the
-// tree is packed into the asar, so an isolated install ships an app that
-// crashes on launch with ERR_MODULE_NOT_FOUND for the first such import. The
-// hoisted linker places real package directories at node_modules/<pkg>, which
-// ESM resolves directly. pnpm 11 reads `node-linker` and `allowBuilds` from
-// pnpm-workspace.yaml, not .npmrc, and `--ignore-workspace` would discard that
-// file — so the install below intentionally omits it and relies on this
-// in-stage workspace root (which also bounds workspace discovery to the stage
-// directory).
 await writeFile(stageWorkspaceYamlFile, STAGE_WORKSPACE_YAML);
 
-// Resolve this isolated production closure before selecting source patches;
-// transitive versions may differ from those installed in the source workspace.
 const resolveResult = spawnSync(
   "pnpm",
   [

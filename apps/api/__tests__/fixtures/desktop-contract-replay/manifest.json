@@ -136,7 +136,7 @@
       "incident": "ISS-9860",
       "file": "iss-9860-monitored-activity-pages.json",
       "kind": "chunked",
-      "parts": 2,
+      "parts": 3,
       "sizer": "identity",
       "requiresRepositoryAuthority": true,
       "repositoryFullName": "closedloop-ai/closedloop-ai",
@@ -150,7 +150,7 @@
         "invocations": 0,
         "branchActivityAtoms": 1260
       },
-      "sha256": "7b127b2d000a017ae0dc4f97d6300eeea694f69347081537b3acc559efed30b0"
+      "sha256": "ed41302a9b3a94363f6bead0ab6cffacaed26c73ccd791b645006ca6afbf83a5"
     }
   ]
 }

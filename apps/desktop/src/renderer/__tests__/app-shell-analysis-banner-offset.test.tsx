@@ -1,16 +1,3 @@
-/**
- * ISS-10492 — the shell reserves the ambient analysis bar's height on the REAL
- * `SidebarInset`.
- *
- * The bar is `position: fixed`, so nothing beneath it moves on its own and this
- * offset is the only thing keeping the shell's content clear of it. An earlier
- * attempt at this coverage rendered its own stand-in for the inset, which meant
- * deleting the `style` from `App.tsx` left the suite 3/3 green — a test that
- * renders a substitute for the thing under test cannot fail. This renders the
- * production shell and reads the element `App` actually offsets; only the
- * PRODUCER (the onboarding dialog host, which owns the run) is stubbed, so it
- * can report a height without a full onboarding run.
- */
 import { OnboardingAnalysisBanner } from "@repo/app/onboarding/components/onboarding-analysis-banner";
 import { act, screen, waitFor } from "@testing-library/react";
 import { useEffect } from "react";
@@ -73,9 +60,6 @@ describe("App shell analysis-bar offset", () => {
         timeout: ASYNC_SETTLE_TIMEOUT_MS,
       });
 
-      // At rest the inset carries no inline margin at all: `variant="inset"`
-      // gives it an `m-2`, and a literal `marginTop: 0` would override that top
-      // margin and shift the whole shell whenever the bar is absent.
       expect(screen.getByRole("progressbar")).toBeTruthy();
       expect(screen.queryByRole("dialog")).toBeNull();
       expect(sidebarInset().style.marginTop).toBe("");

@@ -134,11 +134,6 @@ function expectedEvents(): Record<string, unknown>[] {
       kind: "builtin",
       tool_input: { file_path: "src/first.ts" },
       tool_response: "first completed",
-      // ISS-10736: the result payload's footprint, counted at parse time and
-      // persisted by `importToolEventData`. ceil(15 ASCII chars / 4) = 4 for
-      // "first completed", ceil(16 / 4) = 4 for "second completed". Pinned as a
-      // literal rather than recomputed through the estimator, so a change to the
-      // estimator fails here instead of agreeing with itself.
       toolFootprintTokens: 4,
       resultTimestamp: "2026-08-17T20:00:01.000Z",
       isError: false,

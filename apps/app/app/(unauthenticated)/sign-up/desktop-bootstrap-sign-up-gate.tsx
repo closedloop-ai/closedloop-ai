@@ -10,11 +10,12 @@ import {
 import { clearDesktopAuthorizeRun } from "@repo/app/onboarding/lib/desktop-authorize-run-client";
 import { getAuthorizeMintErrorCopy } from "@repo/app/onboarding/lib/desktop-authorize-state";
 import { ApiError } from "@repo/app/shared/api/api-error";
-import { useSession } from "@repo/auth/client";
+import { useOrganizationList, useSession } from "@repo/auth/client";
 import { Button } from "@repo/design-system/components/ui/button";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useRef } from "react";
 import type { DesktopBootstrapBrowserRun } from "@/lib/desktop-bootstrap-run";
+import { desktopRunCreatedAccount } from "@/lib/desktop-run-created-account";
 
 export function DesktopBootstrapSignUpGate({
   browserRun,
@@ -25,20 +26,49 @@ export function DesktopBootstrapSignUpGate({
 }) {
   const { isLoaded, session } = useSession();
   const awaitingOrganization =
-    browserRun?.bootstrapSupported &&
-    isLoaded &&
-    session?.currentTask?.key === CLERK_SESSION_TASK_CHOOSE_ORGANIZATION;
+    isLoaded && canHandBackDesktopBootstrap(browserRun, session);
+  // ISS-15004 (PRD-856 R10.1/R10.2): the hand-back is what makes Desktop create
+  // an organization, so a pending invitation is looked for first and, when one
+  // exists, left to Clerk's own choose-organization task, which lists it. Only
+  // asked for while the hand-back is the next step.
+  const { userInvitations } = useOrganizationList(
+    awaitingOrganization ? { userInvitations: true } : undefined
+  );
+  const invitationCheck = awaitingOrganization
+    ? resolveInvitationCheck(userInvitations)
+    : InvitationCheck.Clear;
 
-  if (awaitingOrganization && browserRun) {
-    return <DesktopBootstrapHandback browserRun={browserRun} />;
+  if (invitationCheck === InvitationCheck.Pending) {
+    return children;
+  }
+  if (awaitingOrganization && invitationCheck === InvitationCheck.Checking) {
+    return <ReturningToDesktopPanel />;
+  }
+
+  if (awaitingOrganization && browserRun && session) {
+    const user = session.user;
+    const accountCreated = desktopRunCreatedAccount(
+      browserRun,
+      user.createdAt
+        ? { id: user.id, createdAt: user.createdAt.getTime() }
+        : null
+    );
+    return (
+      <DesktopBootstrapHandback
+        accountCreated={accountCreated}
+        browserRun={browserRun}
+      />
+    );
   }
 
   return children;
 }
 
 function DesktopBootstrapHandback({
+  accountCreated,
   browserRun,
 }: {
+  readonly accountCreated: boolean;
   readonly browserRun: DesktopBootstrapBrowserRun;
 }) {
   const mint = useDesktopBootstrapAuthorize();
@@ -67,18 +97,16 @@ function DesktopBootstrapHandback({
               browserRun.redirectUri,
               result.code,
               browserRun.state,
-              true,
+              accountCreated,
               true
             )
           );
         },
       }
     );
-  }, [browserRun, mutate]);
+  }, [accountCreated, browserRun, mutate]);
 
   useEffect(() => {
-    // StrictMode replays mount effects and detaches the mutation observer.
-    // Start only after that replay, so neither completion nor errors are lost.
     let cancelled = false;
     queueMicrotask(() => {
       if (!cancelled) {
@@ -114,6 +142,10 @@ function DesktopBootstrapHandback({
     );
   }
 
+  return <ReturningToDesktopPanel />;
+}
+
+function ReturningToDesktopPanel() {
   return (
     <AuthTransitionPanel
       busy
@@ -123,6 +155,46 @@ function DesktopBootstrapHandback({
   );
 }
 
+const InvitationCheck = {
+  Checking: "checking",
+  Clear: "clear",
+  Pending: "pending",
+} as const;
+type InvitationCheck = (typeof InvitationCheck)[keyof typeof InvitationCheck];
+
+/**
+ * `Pending` only for a reported invitation. A failed read falls through to the
+ * hand-back, which is what shipped before this check: stranding a desktop
+ * sign-up on a lookup error would be the larger harm.
+ */
+function resolveInvitationCheck(
+  invitations: ReturnType<typeof useOrganizationList>["userInvitations"]
+): InvitationCheck {
+  if (!invitations) {
+    return InvitationCheck.Checking;
+  }
+  if (invitations.isError === true) {
+    return InvitationCheck.Clear;
+  }
+  if ((invitations.data?.length ?? 0) > 0) {
+    return InvitationCheck.Pending;
+  }
+  return invitations.isLoading === true || invitations.isFetching === true
+    ? InvitationCheck.Checking
+    : InvitationCheck.Clear;
+}
+
 function mintErrorStatus(error: unknown): number | undefined {
   return error instanceof ApiError ? error.status : undefined;
+}
+
+export function canHandBackDesktopBootstrap(
+  browserRun: DesktopBootstrapBrowserRun | null,
+  session: ReturnType<typeof useSession>["session"]
+): boolean {
+  return Boolean(
+    browserRun?.bootstrapSupported &&
+      session?.currentTask?.key === CLERK_SESSION_TASK_CHOOSE_ORGANIZATION &&
+      (browserRun.userId === undefined || browserRun.userId === session.user.id)
+  );
 }

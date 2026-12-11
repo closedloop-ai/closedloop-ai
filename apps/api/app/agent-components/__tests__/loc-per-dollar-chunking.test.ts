@@ -1,19 +1,3 @@
-/**
- * @file loc-per-dollar-chunking.test.ts
- * @description ISS-5738: `loadSessionLocCost` receives a genuinely unbounded
- * session-id list (a `groupBy` with no `take`, over a session set the detail read
- * leaves uncapped on purpose). Prisma binds one parameter per `in` element and
- * Postgres rejects a statement past {@link POSTGRES_MAX_BIND_PARAMETERS} of
- * them, so the read chunks the predicate. These tests pin BOTH halves of that
- * contract: every statement stays
- * bind-safe, AND the merged map still covers the whole set — a truncating `take`
- * would silently understate the LOC/$ fold instead of failing loudly.
- *
- * The two properties chunking put at risk are pinned here too: the chunks run
- * SEQUENTIALLY (an unbounded chunk count must not become an unbounded fan-out
- * over the connection pool), and the load as a whole FAILS OPEN (many statements
- * that can each time out must not turn optional enrichment fatal).
- */
 import { BranchParticipationKind } from "@repo/api/src/types/branch";
 import { SessionArtifactLinkKind } from "@repo/api/src/types/session-artifact-link";
 import {
@@ -23,13 +7,8 @@ import {
 import { log } from "@repo/observability/log";
 import { describe, expect, it, vi } from "vitest";
 
-// The module imports `@repo/database` only for a `typeof withDb` type and is
-// called with a caller-supplied `db`; mock it so the module loads without a
-// real client.
 vi.mock("@repo/database", () => ({ withDb: vi.fn() }));
 
-// The fail-open path logs; keep the real sink (and its module-load env
-// warnings) out of the suite.
 vi.mock("@repo/observability/log", () => ({
   log: { debug: vi.fn(), error: vi.fn(), info: vi.fn(), warn: vi.fn() },
 }));
@@ -48,18 +27,6 @@ type FindManyArgs = {
   take?: number;
 };
 
-/**
- * A `sessionDetail.findMany` double that answers each chunk with one row per
- * requested id. It honours `take` even though the read sets none, so that a
- * `take` added later shows up as a short merged map rather than passing
- * unnoticed.
- *
- * Each call CROSSES A TURN before it resolves and records how many calls are
- * in flight across that gap, so `peak.inFlight` distinguishes the sequential
- * loop from a `Promise.all` rewrite — which every completeness assertion here
- * would otherwise still pass. `rejectAtCall` fails the Nth chunk (1-based) to
- * drive the enrichment boundary's fail-open path.
- */
 function makeFakeDb(options: { rejectAtCall?: number } = {}) {
   const peak = { inFlight: 0 };
   let inFlight = 0;
@@ -100,9 +67,6 @@ function callArgs(findMany: ReturnType<typeof makeFakeDb>["findMany"]) {
 }
 
 describe("loadSessionLocCost id chunking (ISS-5738)", () => {
-  // Every other assertion in this file is expressed RELATIVE to the chunk size,
-  // so they all stay green if it is raised past the wire-protocol ceiling — the
-  // exact defect this suite exists to prevent. This is the one absolute pin.
   it("keeps the chunk size under the Postgres bind-parameter ceiling", () => {
     expect(SESSION_LOC_ID_CHUNK_SIZE).toBeLessThan(
       POSTGRES_MAX_BIND_PARAMETERS
@@ -133,7 +97,6 @@ describe("loadSessionLocCost id chunking (ISS-5738)", () => {
       expect(arg.where.artifactId.in.length).toBeLessThanOrEqual(
         SESSION_LOC_ID_CHUNK_SIZE
       );
-      // Org scope rides on every chunk, not just the first.
       expect(arg.where).toMatchObject({
         artifact: { organizationId: ORG },
       });
@@ -149,8 +112,6 @@ describe("loadSessionLocCost id chunking (ISS-5738)", () => {
 
     const result = await loadSessionLocCost(db, ORG, ids);
 
-    // Every id resolves — the first chunk, the last partial chunk, and the
-    // boundary ids either side of the second chunk.
     expect(result.size).toBe(ids.length);
     for (const id of [
       "s0",
@@ -165,11 +126,6 @@ describe("loadSessionLocCost id chunking (ISS-5738)", () => {
         locSource: LOC_SOURCE_GIT,
         repositoryFullName: "acme/repo",
         branch: null,
-        // ISS-10467: this fixture's rows carry no token columns, so the total is
-        // honestly NOT MEASURED. Pinned as `null` rather than widened out of the
-        // comparison: the first cut of `tokens` coerced the absent columns with a
-        // bare `Number()` and put `NaN` on the row, which this whole-object
-        // `toEqual` is the only thing in the suite that would have caught.
         tokens: null,
       });
     }
@@ -225,7 +181,6 @@ describe("loadSessionLocCost id chunking (ISS-5738)", () => {
       locSource: LOC_SOURCE_BRANCH_FALLBACK,
       repositoryFullName: "acme/repo",
       branch: "feat/linked",
-      // Same honest absence as above — no token columns on this fixture's row.
       tokens: null,
     });
   });
@@ -287,11 +242,6 @@ describe("loadSessionLocCost id chunking (ISS-5738)", () => {
   });
 
   it("stays bind-safe and complete for an id set past the bind ceiling", async () => {
-    // The regime the issue is actually about: an org whose whole session history
-    // is folded at once. Before chunking this bound one statement to more than
-    // Postgres accepts and the read 500'd outright, so this case has to prove
-    // BOTH that no statement exceeds the ceiling and that nothing was dropped to
-    // get there.
     const ids = Array.from(
       { length: POSTGRES_MAX_BIND_PARAMETERS * 3 },
       (_, i) => `s${i}`
@@ -305,25 +255,14 @@ describe("loadSessionLocCost id chunking (ISS-5738)", () => {
       ...args.map((arg) => arg.where.artifactId.in.length)
     );
     expect(widest).toBeLessThan(POSTGRES_MAX_BIND_PARAMETERS);
-    // No id is queried twice and none is skipped — the chunks partition the set.
     const queried = args.flatMap((arg) => arg.where.artifactId.in);
     expect(queried).toHaveLength(ids.length);
     expect(new Set(queried).size).toBe(ids.length);
     expect(result.size).toBe(ids.length);
-    // The OTHER half of the trade: the chunk count is unbounded, so the loop
-    // has to stay sequential — one pooled connection at a time, never one per
-    // chunk. Every assertion above survives a `Promise.all` rewrite; this is
-    // the one that pins it.
     expect(peak.inFlight).toBe(1);
   });
 
   it("returns an empty map, never the partially filled one, when a chunk read fails", async () => {
-    // LOC/$ is optional enrichment (`apps/api/AGENTS.md`), and chunking turned
-    // one statement into many that can each time out. The first chunk resolves
-    // and the second throws, so a map that leaked what it had would be a
-    // plausible, silently understated fold — the outcome worse than none.
-    // THREE chunks with the failure on the second: the loop must abort, so a
-    // per-chunk catch that carried on would show up as a third call.
     const ids = Array.from(
       { length: SESSION_LOC_ID_CHUNK_SIZE * 3 },
       (_, i) => `s${i}`
@@ -334,9 +273,6 @@ describe("loadSessionLocCost id chunking (ISS-5738)", () => {
 
     expect(result.size).toBe(0);
     expect(findMany).toHaveBeenCalledTimes(2);
-    // The log is the whole reason swallowing the error is defensible — without
-    // it the read fails with no operator signal at all. `chunksRead` names the
-    // chunk that failed (the one after the last complete read).
     expect(vi.mocked(log.error)).toHaveBeenCalledWith(
       "agent_components_loc_cost_load_failed",
       expect.objectContaining({

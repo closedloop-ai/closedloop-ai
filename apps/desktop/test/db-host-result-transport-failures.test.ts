@@ -1,9 +1,3 @@
-/**
- * @file db-host-result-transport-failures.test.ts
- * @description ISS-12022 — a failed, cancelled, malformed or abandoned db-host
- * result still fails its read, never resolves garbage, and never holds the
- * dispatcher's lane permit past the point main gives up on it.
- */
 import assert from "node:assert/strict";
 import { afterEach, describe, it, vi } from "vitest";
 import {
@@ -113,8 +107,6 @@ describe("ISS-12022: a failed or cancelled read still fails, and never resolves 
     );
     await assert.rejects(corruptRead);
 
-    // A length no buffer can hold rejects the read; it must not throw out of
-    // main's message handler.
     const huge = new Map<number, DbHostPending>();
     const hugeRead = new Promise<unknown>((resolve, reject) => {
       huge.set(3, { resolve, reject });
@@ -169,8 +161,6 @@ describe("ISS-12022: a failed or cancelled read still fails, and never resolves 
       paged,
       (_id, offset) => pulls.push(offset)
     );
-    // Raced against one loop turn: a page main wrongly accepted would leave the
-    // read waiting on a pull nobody answers, not rejected.
     const outcome = await Promise.race([
       pagedRead.then(
         () => "resolved",

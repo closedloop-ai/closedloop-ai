@@ -31,15 +31,6 @@ import { documentStatusBatchItemService } from "../../document-status-batch-item
 import { validateUndoTransactionReference } from "../../document-status-mutation-service";
 import { batchUpdateStatusValidator } from "../../validators";
 
-/**
- * POST /documents/batch-update-status/v2 — the v1 request body, answered with
- * one result per distinct requested document id (ISS-9464). v1 is unchanged.
- *
- * v1 refuses the whole batch on the first problem it finds — a missing id, a
- * status its subtype cannot hold, a row that moved under an optimistic guard.
- * This commits the eligible items and reports the rest item by item, so the
- * envelope stays 200 for anything the caller could not have prevented.
- */
 export const POST = withAnyAuth<
   BatchMutationResponse,
   "/documents/batch-update-status/v2"
@@ -56,10 +47,6 @@ export const POST = withAnyAuth<
           return parseError;
         }
 
-        // ISS-10458 review (tamsinb, whitlockk): an undo may only name a transaction
-        // this organization actually committed. Checked BEFORE the write, so a
-        // bad reference costs nothing and no receipt can claim to reverse a
-        // transaction that does not exist here.
         const undoReference = await validateUndoTransactionReference(
           user.organizationId,
           body.undoOfTransactionId
@@ -68,7 +55,10 @@ export const POST = withAnyAuth<
           return statusMutationErrorResponse(undoReference.error);
         }
 
-        const plan = await resolveBatchSelection(body, user.organizationId);
+        const plan = await resolveBatchSelection(body, {
+          organizationId: user.organizationId,
+          viewerUserId: user.id,
+        });
         if (!plan.ok) {
           return batchSelectionErrorResponse(plan.error);
         }
@@ -87,11 +77,6 @@ export const POST = withAnyAuth<
           receipts,
           ArtifactFieldEditField.Status
         );
-        // ISS-10993: the per-item write and its activity receipt share ONE
-        // transaction. `withDb.tx` joins an ambient transaction, so the service's
-        // own transactions run on this one and a receipt that cannot be written
-        // rolls the committed subset back with it. ISS-9579 puts the selection
-        // lock on that same transaction, ahead of the service call.
         const outcome = await withLockedBatchSelection(
           plan.value,
           user.organizationId,
@@ -101,7 +86,8 @@ export const POST = withAnyAuth<
                 documentIds,
                 body.status,
                 user.organizationId,
-                body.expectedStatusById
+                body.expectedStatusById,
+                user.id
               );
             await captureBatchStatusActivity(tx, {
               ...sideEffectInput,
@@ -121,8 +107,6 @@ export const POST = withAnyAuth<
         const { documentIds, written } = outcome.value;
         const { changedIds, resultsById, transitions } = written;
 
-        // The committed subset, never the requested set: `transitions` and
-        // `changedIds` hold only the ids this batch actually moved.
         await emitBatchStatusSideEffects({
           ...sideEffectInput,
           transitions,

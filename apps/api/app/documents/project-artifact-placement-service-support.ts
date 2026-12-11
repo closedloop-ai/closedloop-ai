@@ -27,6 +27,7 @@ export type ArtifactPlacementRow = {
   projectId: string | null;
   sortOrder: number | null;
   createdAt: Date;
+  subtype?: string | null;
 };
 
 export type PlacementState = {
@@ -98,7 +99,6 @@ const placementReceiptSnapshotValidator = z.object({
     .optional(),
 });
 
-/** Authorize the live actor, credential, organization, and complete project set. */
 export async function authorizePlacementDomain(
   client: PlacementAuthorizationClient,
   organizationId: string,
@@ -126,14 +126,6 @@ export async function authorizePlacementDomain(
   return { authorized: requireWrite ? canWrite : true, canWrite };
 }
 
-/**
- * Read one locked or snapshot-consistent placement state. With
- * `fieldRevisions` the project version also hashes row fields, the revision
- * the flag-off hierarchy transaction fences on. Without it the version hashes
- * every kind's hierarchy and rank, whichever kinds the state can place, so it
- * is the seed the tree read reports as `mutationVersion` and an all-kind move
- * (ISS-12929) fences on the same value the client rendered.
- */
 export async function readPlacementState(
   tx: TransactionClient,
   organizationId: string,
@@ -147,7 +139,13 @@ export async function readPlacementState(
       projectId: { in: projectIds },
       ...(includeAllTypes ? {} : { type: ArtifactType.DOCUMENT }),
     },
-    select: { id: true, projectId: true, sortOrder: true, createdAt: true },
+    select: {
+      id: true,
+      projectId: true,
+      sortOrder: true,
+      createdAt: true,
+      subtype: true,
+    },
   });
   const versionArtifacts =
     includeAllTypes || fieldRevisions
@@ -471,8 +469,16 @@ type PlacementAuthorizationClient = Pick<
   "apiKey" | "desktopSession" | "project" | "user"
 >;
 
+export function viewerCanPlaceArtifacts(
+  client: Pick<TransactionClient, "apiKey" | "desktopSession">,
+  organizationId: string,
+  actor: PlacementActor
+): Promise<boolean> {
+  return credentialCanWritePlacement(client, organizationId, actor);
+}
+
 async function credentialCanWritePlacement(
-  client: PlacementAuthorizationClient,
+  client: Pick<TransactionClient, "apiKey" | "desktopSession">,
   organizationId: string,
   actor: PlacementActor
 ): Promise<boolean> {
@@ -514,7 +520,6 @@ async function credentialCanWritePlacement(
   );
 }
 
-/** Resolve only receipt-owned parent links that still exist in current state. */
 export function receiptExistingParentIds(
   snapshot: PlacementReceiptSnapshot,
   artifactIds: string[],
@@ -531,7 +536,6 @@ export function receiptExistingParentIds(
   );
 }
 
-/** Resolve desired parent links that a restore must create rather than preserve. */
 export function receiptCreatedParentIds(
   desired: PlacementReceiptSnapshot,
   artifactIds: string[],
@@ -548,7 +552,6 @@ export function receiptCreatedParentIds(
   );
 }
 
-/** Serialize parent ids into the receipt snapshot representation. */
 export function parentIdsSnapshot(
   parentIds: ReadonlyMap<string, string | null>,
   artifactIds: string[]
@@ -573,7 +576,7 @@ function missingArtifactRow(id: string): ArtifactPlacementRow {
   return { id, projectId: null, sortOrder: null, createdAt: new Date(0) };
 }
 
-function effectiveSortOrder(
+export function effectiveSortOrder(
   state: PlacementState,
   artifact: ArtifactPlacementRow
 ): number | null {
@@ -581,11 +584,6 @@ function effectiveSortOrder(
   return parent ? (parent.sortOrder ?? null) : artifact.sortOrder;
 }
 
-/**
- * The flag-on placement state: every artifact kind is placeable (ISS-12929,
- * PRD-725 all-kind Project Detail and board), fenced on the hierarchy-only
- * version every flag-on read reports.
- */
 export function readAllKindsPlacementState(
   tx: TransactionClient,
   organizationId: string,

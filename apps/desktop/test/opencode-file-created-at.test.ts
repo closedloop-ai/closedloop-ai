@@ -1,10 +1,3 @@
-/**
- * @file opencode-file-created-at.test.ts
- * @description ISS-12251 (PLN-2176 T-6.1/T-6.2): OpenCode stamps
- * `fileCreatedAt` from the session row's `time_created`, omits it when that cell
- * is unusable, and the materialized transcript carries it across (and still
- * parses a header written before the field existed).
- */
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { parseOpenCodeTranscript } from "@repo/lib/harness/opencode/parse-opencode";

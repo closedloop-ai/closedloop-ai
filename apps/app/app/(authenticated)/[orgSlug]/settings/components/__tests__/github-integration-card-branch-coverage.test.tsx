@@ -1,8 +1,5 @@
 import type { GitHubInstallationInfo } from "@repo/api/src/types/github";
-import {
-  GitHubInstallationStatus,
-  PUBLIC_GITHUB_REPOS_FEATURE_FLAG_KEY,
-} from "@repo/api/src/types/github";
+import { GitHubInstallationStatus } from "@repo/api/src/types/github";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -143,10 +140,6 @@ vi.mock("next/navigation", () => ({
 
 vi.mock("@repo/app/shared/feature-flags/use-feature-flag-enabled", () => ({
   useFeatureFlagEnabled: (key: string) => mockUseFeatureFlagEnabled(key),
-  // NOT routed through `mockUseFeatureFlagEnabled`: that spy is set to a blanket
-  // `true` for some cases and its call arguments are asserted, so sharing it
-  // would let an unrelated fixture flip the FEA-3570 GitHub mark and would add
-  // calls to those assertions. The mark stays on its shipped default here.
   useFeatureFlagEnabledOptional: () => false,
 }));
 
@@ -186,9 +179,6 @@ describe("GitHubIntegrationCard branch coverage", () => {
   });
 
   it("hides the account handle on the suspended card when accountLogin is blank", () => {
-    // pins current behavior: GitHubInstallationInfo.accountLogin is typed as a
-    // required string, so a blank value (not undefined) is how the falsy
-    // ternary branch is actually reached in production.
     mockConnectedStatus({
       status: GitHubInstallationStatus.Suspended,
       accountLogin: "",
@@ -341,29 +331,10 @@ describe("GitHubIntegrationCard branch coverage", () => {
     expect(retryButton.querySelector(".lucide-refresh-cw")).toBeNull();
   });
 
-  it("renders the public repositories section when the feature flag is enabled", () => {
-    mockUseFeatureFlagEnabled.mockReturnValue(true);
-
+  it("renders the public repositories section", () => {
     render(<GitHubIntegrationCard />);
 
     expect(screen.getByText(PUBLIC_REPOS_MARKER)).toBeInTheDocument();
-    expect(mockUseFeatureFlagEnabled).toHaveBeenCalledWith(
-      PUBLIC_GITHUB_REPOS_FEATURE_FLAG_KEY
-    );
-  });
-
-  // The off arm is the state that actually ships under the closed-by-default UI
-  // policy, and it is the arm that dies if the `publicReposEnabled &&` gate is
-  // removed from the card.
-  it("does not render the public repositories section when the feature flag is disabled", () => {
-    mockUseFeatureFlagEnabled.mockReturnValue(false);
-
-    render(<GitHubIntegrationCard />);
-
-    expect(screen.queryByText(PUBLIC_REPOS_MARKER)).not.toBeInTheDocument();
-    expect(mockUseFeatureFlagEnabled).toHaveBeenCalledWith(
-      PUBLIC_GITHUB_REPOS_FEATURE_FLAG_KEY
-    );
   });
 
   it.each(ALL_CONFIRMATION_FIELDS)(
@@ -381,11 +352,6 @@ describe("GitHubIntegrationCard branch coverage", () => {
     }
   );
 
-  // Also exercises handleConfirmReset's `if (!requiresConfirmation) return;`
-  // guard on its non-early-return path. The early-return outcome is not
-  // separately testable: onConfirm is only reachable through the dialog
-  // this same render mounts because requiresConfirmation was truthy, so the
-  // closure it captures can never see requiresConfirmation as null.
   it("prompts to confirm the account switch and completes the reset when all callback params are present", async () => {
     const mutateAsync = vi.fn().mockResolvedValue(undefined);
     mockUseConfirmDifferentAccountReset.mockReturnValue({

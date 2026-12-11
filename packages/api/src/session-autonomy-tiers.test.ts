@@ -71,7 +71,6 @@ describe("autonomyTierRange", () => {
       if (!range || range.isNull) {
         continue;
       }
-      // A score at the inclusive lower bound classifies into this tier.
       expect(classifyAutonomyTier(range.gte)).toBe(option.value);
     }
   });

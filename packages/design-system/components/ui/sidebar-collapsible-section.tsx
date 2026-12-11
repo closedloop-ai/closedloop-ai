@@ -15,17 +15,10 @@ export type SidebarCollapsibleSectionProps = {
   action?: ReactNode;
   defaultOpen?: boolean;
   children: ReactNode;
-  /** Extra classes for the section's SidebarGroup wrapper (e.g. padding). */
   className?: string;
-  /** localStorage key used when a section's expanded state must survive reloads. */
   persistenceKey?: string;
 };
 
-/**
- * Collapsible sidebar nav section with a chevron toggle in the group label
- * and an optional trailing action (e.g. an add button). Matches the finalized
- * app sidebar sections (Artifacts / Your Teams / Labs).
- */
 export function SidebarCollapsibleSection({
   title,
   action,
@@ -34,10 +27,6 @@ export function SidebarCollapsibleSection({
   className,
   persistenceKey,
 }: SidebarCollapsibleSectionProps) {
-  // Start from the SSR-stable `defaultOpen`, then apply the persisted state in a
-  // post-mount effect, so the first client render matches the server HTML and
-  // avoids React hydration error #418. Same SSR-safe pattern as the persisted
-  // table view; see `use-persisted-table-view-state.ts` for the full reasoning.
   const [open, setOpen] = useState(defaultOpen);
 
   useEffect(() => {
@@ -87,7 +76,6 @@ function readPersistedOpen(
       return false;
     }
   } catch {
-    // Storage access can fail in restricted browser contexts; default state is safe.
   }
 
   return defaultOpen;
@@ -104,6 +92,5 @@ function writePersistedOpen(
   try {
     globalThis.localStorage.setItem(persistenceKey, String(open));
   } catch {
-    // Storage persistence is best-effort; the in-memory toggle still applies.
   }
 }

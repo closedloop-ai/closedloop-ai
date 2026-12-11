@@ -19,15 +19,6 @@ type TokenEventRow = {
 
 const PERSIST_BATCH_SIZE = 250;
 
-/**
- * Claude Code's OTel export, replayed from the corpus's own Claude token
- * events through the production persister (`claudeCodeOtel.persistSignals`):
- * one `api_request` per priced model call and one `cost_usage` point per
- * session and model, which is what a session with OTel export on produces.
- * The golden import fills neither table because the corpus carries
- * transcripts, not OTel. Latency is not in a transcript, so it is derived
- * deterministically from the call's output size.
- */
 export async function seedClaudeTelemetry(
   db: SqliteAgentDatabase
 ): Promise<{ apiRequests: number; costPoints: number }> {

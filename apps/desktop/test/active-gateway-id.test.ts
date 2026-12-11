@@ -11,7 +11,6 @@ test("guest gateway reads do not recreate sign-out-cleared profile metadata", ()
   const root = mkdtempSync(path.join(os.tmpdir(), "gateway-id-guest-"));
   try {
     const settings = new SettingsStore({ cwd: root, name: "settings" });
-    settings.setRelayOrigin("https://relay.example.test");
     settings.setApiOrigin("https://api.example.test");
     settings.setWebAppOrigin("https://app.example.test");
     const profile = settings.saveConfig("fixture");

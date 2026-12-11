@@ -1,15 +1,3 @@
-/**
- * ISS-10424 — the updater asset route serving blockmaps, driven through the
- * REAL release selector (`@repo/github/electron-release`).
- *
- * Only the GitHub client is doubled, and it answers by release tag and asset
- * id: each asset redirects to a URL naming its own id. So a route that served
- * the ZIP for a blockmap request, or one version's blockmap for another's,
- * returns the wrong Location here — which a helper mock returning one URL for
- * every name could never show.
- *
- * Asset names are written out, not derived from the module under test.
- */
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -47,8 +35,6 @@ const CURRENT_FEED = [
   "",
 ].join("\n");
 
-// GitHub's REST wire shape, keyed by tag. `desktop-candidate` is absent, so the
-// route's second channel 404s the way it does when no candidate exists.
 const RELEASES_BY_TAG: Record<string, GitHubRelease> = {
   "desktop-latest": release("desktop-latest", [
     [FEED_ASSET_ID, "latest-mac.yml"],
@@ -60,7 +46,6 @@ const RELEASES_BY_TAG: Record<string, GitHubRelease> = {
     [21, "Closedloop-0.17.20-universal-mac.zip"],
     [22, "Closedloop-0.17.20-universal-mac.zip.blockmap"],
   ]),
-  // Published before ISS-10424: no blockmap.
   "desktop-v0.17.19": release("desktop-v0.17.19", [
     [31, "Closedloop-0.17.19-universal-mac.zip"],
   ]),
@@ -198,8 +183,6 @@ function fakeOctokit() {
         }
         return Promise.resolve({ data: CURRENT_FEED });
       }
-      // A broken asset answers 200 instead of redirecting, which the selector
-      // treats as "redirect unavailable" and throws on.
       if (mocks.brokenAssetIds.has(options.asset_id)) {
         return Promise.resolve({ status: 200, headers: {} });
       }

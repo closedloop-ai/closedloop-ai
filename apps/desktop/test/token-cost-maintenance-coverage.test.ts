@@ -1,12 +1,3 @@
-/**
- * @file token-cost-maintenance-coverage.test.ts
- * @description ISS-10514 coverage for token-cost-maintenance.ts against a real
- * migrated SQLite store: the cache-cost-split heal end to end, the unpriceable
- * and NULL-column arms of the reprice pass, and the per-chunk failure isolation
- * of every heal. A chunk failure is produced by a real SQLite trigger that
- * aborts the chunk's UPDATE, so no database layer is faked.
- * Pins CURRENT behavior only.
- */
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -35,7 +26,6 @@ const STORE_NOW = "2026-06-21T12:00:00.000Z";
 const WALL_NOW = new Date("2026-07-01T09:30:00.000Z");
 const EVENT_AT = "2026-06-20T08:00:00.000Z";
 const OPUS = "claude-opus-4-5";
-// claude-opus-4-5 @ 1000 input tokens prices to $0.005 (token-cost.test.ts).
 const OPUS_INPUT_TOKENS = 1000;
 const OPUS_REPRICED_COST = 0.005;
 const UNPRICEABLE_MODEL = "";

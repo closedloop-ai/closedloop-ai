@@ -21,8 +21,6 @@ const CAPTURE_INPUT = {
   properties: { command_id: "cmd-1" },
 };
 
-// The configured verdict is read once at module load (mirroring the stub
-// decision in @repo/analytics/node), so each case imports a fresh module.
 async function importCaptureModule() {
   vi.resetModules();
   return await import("../desktop-analytics-capture");
@@ -33,11 +31,6 @@ describe("captureDesktopAnalytics", () => {
     captureMock.mockReset();
   });
 
-  // PRD-736 P1 review finding: with the relay flag's lookup retired, the sink
-  // is the only place left that can surface an unconfigured PostHog
-  // deployment. Enqueueing into @repo/analytics/node's no-op stub would make
-  // the handler ack `accepted: true` — and the REST route answer
-  // `200 captured: true` — for an event that was never captured.
   it("throws instead of enqueueing into the unconfigured no-op stub", async () => {
     posthogKey = undefined;
     const { captureDesktopAnalytics } = await importCaptureModule();

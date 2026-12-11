@@ -66,7 +66,6 @@ function levelClassName(level: string | undefined): string {
   return "border-slate-200 bg-slate-50 text-slate-700";
 }
 
-/** Displays recent desktop gateway logs from the main-process diagnostics IPC. */
 export function LogsPanel() {
   const [entries, setEntries] = useState<LogEntry[]>([]);
   const [loading, setLoading] = useState(true);
@@ -74,9 +73,6 @@ export function LogsPanel() {
   const [error, setError] = useState<string | null>(null);
   const [logFilePath, setLogFilePath] = useState<string>("");
 
-  // The token of the polling window that is currently live. Refresh reads it at
-  // click time, so a manual read is torn down by the same Pause that tears down
-  // the poll rather than landing behind it.
   const activeToken = useRef<LoadToken>({ cancelled: false });
 
   const load = useCallback(async (token: LoadToken) => {
@@ -105,11 +101,6 @@ export function LogsPanel() {
     activeToken.current = token;
 
     if (paused) {
-      // Pause has to stop the answer the user is already waiting on, not just
-      // the next tick. The cleanup above cancelled that read, and a cancelled
-      // read never releases `loading`, so this branch owns the release —
-      // otherwise pausing during the very first read strands the panel on
-      // "Loading logs...". Refresh still forces a read through `activeToken`.
       setLoading(false);
       return () => {
         token.cancelled = true;
@@ -259,9 +250,4 @@ export function LogsPanel() {
   );
 }
 
-/**
- * Marks a polling window. Set once by the effect run that owns it and flipped in
- * that run's cleanup, so a read started under a torn-down window is dropped
- * instead of committed.
- */
 type LoadToken = { cancelled: boolean };

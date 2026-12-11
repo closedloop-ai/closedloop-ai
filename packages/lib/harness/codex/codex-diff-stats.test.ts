@@ -6,7 +6,6 @@ import {
 } from "./codex-diff-stats";
 import { parseCodexRollout } from "./parse-codex";
 
-/** A Codex apply_patch envelope editing one file with the given +/- line bodies. */
 function patch(filePath: string, added: string[], removed: string[]): string {
   const body = [
     ...removed.map((line) => `-${line}`),
@@ -15,7 +14,6 @@ function patch(filePath: string, added: string[], removed: string[]): string {
   return `*** Begin Patch\n*** Update File: ${filePath}\n@@\n${body}\n*** End Patch\n`;
 }
 
-/** A `response_item` custom_tool_call carrying an apply_patch, as Codex emits. */
 function applyPatchLine(callId: string, ts: string, input: string): string {
   return JSON.stringify({
     type: "response_item",
@@ -59,15 +57,11 @@ describe("extractDiffFilePaths", () => {
   });
 
   it("matches Codex + unified headers in a CRLF (Windows) patch", () => {
-    // davetho CR: a `\r\n` rollout must not miss every `*** … File:` directive
-    // (which would rebuild the session with filesChanged: 0). Splitting on
-    // /\r?\n/ drops the trailing \r so the header regex still matches.
     expect(
       extractDiffFilePaths(
         "*** Begin Patch\r\n*** Update File: src/a.ts\r\n@@\r\n-old\r\n+new\r\n*** End Patch\r\n"
       )
     ).toEqual(["src/a.ts"]);
-    // Unified headers too: the \r must not leak into the captured path.
     expect(
       extractDiffFilePaths(
         "--- a/src/b.ts\r\n+++ b/src/b.ts\r\n-old\r\n+new\r\n"
@@ -76,15 +70,12 @@ describe("extractDiffFilePaths", () => {
   });
 
   it("normalizes a unified-diff header pair to the prefix-stripped path", () => {
-    // The `a/`/`b/` git diff prefix is stripped so it matches the Codex
-    // envelope's bare `src/a.ts`, not the raw `a/src/a.ts` header string.
     expect(
       extractDiffFilePaths("--- a/src/a.ts\n+++ b/src/a.ts\n-old\n+new\n")
     ).toEqual(["src/a.ts"]);
   });
 
   it("gives a Codex envelope and a unified diff for the same file one identity", () => {
-    // whitlockk CR: a mixed-format session must NOT count src/a.ts twice.
     const acc: CodexDiffAccumulator = {
       diffStats: null,
       diffFiles: new Set<string>(),
@@ -95,8 +86,6 @@ describe("extractDiffFilePaths", () => {
   });
 
   it("keeps added files distinct despite the shared /dev/null old header", () => {
-    // whitlockk CR: every unified ADD has `--- /dev/null`; pick the real +++ side
-    // so two added files don't collapse to a single /dev/null entry.
     expect(
       extractDiffFilePaths(
         "--- /dev/null\n+++ b/src/new1.ts\n+a\n--- /dev/null\n+++ b/src/new2.ts\n+b\n"
@@ -111,8 +100,6 @@ describe("extractDiffFilePaths", () => {
   });
 
   it("returns one entry per header occurrence (dedup is the caller's job)", () => {
-    // Two headers naming the same path → two entries; the Set in the accumulator
-    // collapses them.
     expect(
       extractDiffFilePaths(
         "*** Update File: src/a.ts\n@@\n+x\n*** Update File: src/a.ts\n@@\n+y\n"
@@ -131,11 +118,10 @@ describe("mergeDiffDelta", () => {
       diffStats: null,
       diffFiles: new Set<string>(),
     };
-    mergeDiffDelta(acc, patch("src/a.ts", ["one", "two"], ["gone"])); // +2 -1
-    mergeDiffDelta(acc, patch("src/a.ts", ["three"], [])); // +1 -0, SAME file
-    mergeDiffDelta(acc, patch("src/b.ts", ["four"], ["bye"])); // +1 -1, distinct
+    mergeDiffDelta(acc, patch("src/a.ts", ["one", "two"], ["gone"]));
+    mergeDiffDelta(acc, patch("src/a.ts", ["three"], []));
+    mergeDiffDelta(acc, patch("src/b.ts", ["four"], ["bye"]));
 
-    // Two distinct files — NOT three patch headers.
     expect(acc.diffStats).toEqual({
       filesChanged: 2,
       linesAdded: 4,
@@ -157,8 +143,6 @@ describe("mergeDiffDelta", () => {
 
 describe("normalizeUnifiedHeaderPath — edge cases", () => {
   it("strips a trailing tab-timestamp from a unified diff header", () => {
-    // `diff -u` appends `\t<timestamp>` after the path; the tab branch is uncovered
-    // because standard git headers use `a/`/`b/` prefixes without trailing tabs.
     expect(
       extractDiffFilePaths(
         "--- a/src/a.ts\t2026-08-01 10:00:00\n+++ b/src/a.ts\t2026-08-01 10:00:01\n"
@@ -167,15 +151,11 @@ describe("normalizeUnifiedHeaderPath — edge cases", () => {
   });
 
   it("skips a Codex header whose path is blank after trimming (pure whitespace)", () => {
-    // The regex captures `(.+)` which matches spaces; trimming collapses to "".
-    // `if (path)` is FALSE → not pushed.
     const onlyWhitespace = "*** Update File:    \n@@\n+x\n";
     expect(extractDiffFilePaths(onlyWhitespace)).toEqual([]);
   });
 
   it("produces no paths when both old and new unified headers normalize to null (/dev/null pair)", () => {
-    // `--- /dev/null` and `+++ /dev/null` both normalize to null.
-    // chosen = null ?? null ?? null = null → not pushed.
     expect(extractDiffFilePaths("--- /dev/null\n+++ /dev/null\n+x\n")).toEqual(
       []
     );
@@ -189,24 +169,22 @@ describe("parseCodexRollout diffStats (FEA-3943 regression)", () => {
       applyPatchLine(
         "call_1",
         "2026-07-29T12:00:01.000Z",
-        patch("src/same.ts", ["a", "b"], ["x"]) // +2 -1
+        patch("src/same.ts", ["a", "b"], ["x"])
       ),
       applyPatchLine(
         "call_2",
         "2026-07-29T12:00:02.000Z",
-        patch("src/same.ts", ["c"], []) // +1 -0, SAME file
+        patch("src/same.ts", ["c"], [])
       ),
       applyPatchLine(
         "call_3",
         "2026-07-29T12:00:03.000Z",
-        patch("src/other.ts", ["d"], ["y"]) // +1 -1, distinct file
+        patch("src/other.ts", ["d"], ["y"])
       ),
     ];
 
     const session = await parseCodexRollout(lines, { sessionId: "codex-df" });
 
-    // Distinct files = 2 (same.ts, other.ts), NOT the 3-patch header sum the
-    // pre-FEA-3943 parser reported. Lines still sum across every patch.
     expect(session?.diffStats).toEqual({
       filesChanged: 2,
       linesAdded: 4,

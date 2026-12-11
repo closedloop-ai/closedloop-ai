@@ -21,7 +21,6 @@ import {
   useUpdateCustomFieldValueForEntityType,
 } from "../use-custom-fields";
 
-// Mock useApiClient
 const mockApiClient = {
   get: vi.fn(),
   post: vi.fn(),
@@ -32,8 +31,6 @@ const mockApiClient = {
 vi.mock("@repo/app/shared/api/use-api-client", () => ({
   useApiClient: () => mockApiClient,
 }));
-
-// customFieldKeys
 
 describe("customFieldKeys", () => {
   test("all returns stable base key", () => {
@@ -88,8 +85,6 @@ describe("customFieldKeys", () => {
     expect(keyProject).not.toEqual(keyDifferentId);
   });
 });
-
-// useDeleteCustomField
 
 describe("useDeleteCustomField", () => {
   beforeEach(() => {
@@ -147,8 +142,6 @@ describe("useDeleteCustomField", () => {
   });
 });
 
-// useUpdateCustomField
-
 describe("useUpdateCustomField", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -202,8 +195,6 @@ describe("useUpdateCustomField", () => {
     expect(result.current.error).toEqual(mockError);
   });
 });
-
-// useUpdateCustomFieldValue — entity detail key invalidation
 
 describe("useUpdateCustomFieldValue", () => {
   beforeEach(() => {
@@ -309,15 +300,6 @@ describe("useUpdateCustomFieldValue", () => {
   });
 });
 
-// useUpdateCustomFieldValue — which write shape each entity type gets
-//
-// The server mounts exactly ONE of the two per entity type: Projects and
-// Documents take their values in their own entity PUT body, Sessions and
-// Branches have no mutable entity representation and take them through the
-// `custom-field-values` sub-resource (ISS-7209). Sending one through the other
-// is a 405 at runtime, not a compile error, so each type's route is pinned here
-// — the Project and Document arms are pinned in the block above.
-
 describe("useUpdateCustomFieldValue sub-resource routing", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -327,7 +309,6 @@ describe("useUpdateCustomFieldValue sub-resource routing", () => {
     {
       entityType: CustomFieldEntityType.Session,
       entityId: "sess-1",
-      // Not `/sessions/…` — the route segment is deliberately a table lookup.
       expectedPath: "/agent-sessions/sess-1/custom-field-values/field-1",
     },
     {
@@ -349,8 +330,6 @@ describe("useUpdateCustomFieldValue sub-resource routing", () => {
 
       await waitFor(() => expect(result.current.isSuccess).toBe(true));
 
-      // One PUT, to the sub-resource, carrying the bare value — asserting the
-      // call count is what stops the entity-PUT body shape passing too.
       expect(mockApiClient.put).toHaveBeenCalledTimes(1);
       expect(mockApiClient.put).toHaveBeenCalledWith(expectedPath, {
         value: 191_000,
@@ -383,8 +362,6 @@ describe("useUpdateCustomFieldValue sub-resource routing", () => {
           queryKey: customFieldKeys.values(entityType, entityId),
         })
       );
-      // Neither detail response embeds `customFields`, so evicting a documents
-      // key here would drop an unrelated document and still miss the real one.
       expect(invalidateSpy).not.toHaveBeenCalledWith(
         expect.objectContaining({ queryKey: documentKeys.detail(entityId) })
       );
@@ -417,9 +394,6 @@ describe("useUpdateCustomFieldValueForEntityType", () => {
     );
   });
 
-  // ISS-12600: a custom-field-scoped Documents card keeps its key across a
-  // value write, so a Document write refetches the card reads and a Session
-  // write does not.
   test.each([
     [CustomFieldEntityType.Document, true],
     [CustomFieldEntityType.Session, false],
@@ -463,8 +437,6 @@ describe("useCustomFieldReferenceTargetSearch", () => {
     );
   });
 });
-
-// useCreateCustomField — error state
 
 describe("useCreateCustomField", () => {
   beforeEach(() => {

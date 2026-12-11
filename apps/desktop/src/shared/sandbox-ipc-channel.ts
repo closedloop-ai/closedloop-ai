@@ -1,4 +1,3 @@
-/** IPC channel names the sandbox handler registers and the preload bridge invokes. */
 export const SandboxIpcChannel = {
   PickSandboxDirectory: "desktop:pick-sandbox-directory",
   InspectSandboxPath: "desktop:inspect-sandbox-path",

@@ -21,25 +21,13 @@ import { staleRevisionResponse } from "../route-helpers";
 import { recordReplayedTransitionReceipt } from "../transition-receipt";
 import { guidedOnboardingTransitionService } from "../transition-service";
 
-/**
- * POST /onboarding/guided/transition - persist one accepted transition.
- *
- * A stale `revision` answers 409 with the current snapshot; a redelivered
- * `commandId` answers 200 with it, because a duplicate delivery of a command
- * that already landed is a no-op rather than an error. A state the machine
- * cannot produce answers 400 with nothing persisted.
- *
- * The snapshot on a 200 or a 409 is `null` when composing it failed. The write
- * outcome is already decided at that point and, on a 200, already durable, so
- * it is reported truthfully and the client re-reads through GET.
- */
 export const POST = withAnyAuth<
   GuidedOnboardingTransitionResponse,
   "/onboarding/guided/transition"
 >(
   withOperationReceipts(
     OperationKind.SettingsWrite,
-    async ({ user }, request, _params, receipts) => {
+    async ({ authMethod, user }, request, _params, receipts) => {
       const parsed = await parseBody(
         request,
         guidedOnboardingTransitionRequestSchema
@@ -55,6 +43,7 @@ export const POST = withAnyAuth<
             userId: user.id,
             clerkUserId: user.clerkId,
             command: parsed.body,
+            browserSession: authMethod === "session",
           },
           recordOnboardingWrite(receipts)
         );

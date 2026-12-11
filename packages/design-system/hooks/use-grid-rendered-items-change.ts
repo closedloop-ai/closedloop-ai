@@ -3,7 +3,6 @@
 import { useIsomorphicLayoutEffect } from "@closedloop-ai/design-system/hooks/use-isomorphic-layout-effect";
 import { useRef } from "react";
 
-/** Reports a grid's listed rows only when their ordered identities change. */
 export function useGridRenderedItemsChange<T>({
   getRowId,
   onChange,

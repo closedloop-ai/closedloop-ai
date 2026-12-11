@@ -1,3 +1,4 @@
+import { log } from "@repo/observability/log";
 import {
   type BusMessage,
   BusOp,
@@ -16,13 +17,6 @@ import type { RealtimeServer, RealtimeSocket } from "../edge/socket-server";
 import { recordBusApply } from "../telemetry/spans";
 import { orgRoom, userRoom } from "./revoke-rooms";
 
-/**
- * PLN-2105 step 5: applies one bus message to this instance's own sockets.
- * Every instance, the one that received the internal request included,
- * applies it from its own subscription, so there is one delivery path. A
- * revoke is taken as of `now()`, when this instance learns of it.
- * Returns how many local sockets it reached.
- */
 export function applyBusMessage(
   io: RealtimeServer,
   message: BusMessage,
@@ -35,6 +29,11 @@ export function applyBusMessage(
     const signal: SignalPayload = { channel, type, data };
     io.local.to(channel).emit(RealtimeEvent.Signal, signal);
     recordBusApply(message.op, recipients);
+    log.info("Realtime applied a bus publish", {
+      event: BUS_APPLY_EVENT,
+      type,
+      sockets: recipients,
+    });
     return recipients;
   }
   const revoked = applyRevocation(io, revocations, {
@@ -44,6 +43,8 @@ export function applyBusMessage(
   recordBusApply(message.op, revoked, revokeTargetField(message.target));
   return revoked;
 }
+
+export const BUS_APPLY_EVENT = "realtime.bus_apply";
 
 export function revokeTargetField(target: RevokeTarget): string {
   if ("userId" in target) {
@@ -61,10 +62,6 @@ export const RevokeTargetField = {
   Org: "org",
 } as const;
 
-/**
- * Records the revoke, then closes every matching channel held by a local
- * socket whose token it binds. Returns how many sockets lost a channel.
- */
 export function applyRevocation(
   io: RealtimeServer,
   revocations: Revocations,
@@ -97,7 +94,6 @@ export function applyRevocation(
   return affected.size;
 }
 
-/** A snapshot, since revoking changes the room being read. */
 function socketsIn(io: RealtimeServer, room: string): RealtimeSocket[] {
   const namespace = io.of("/");
   const ids = namespace.adapter.rooms.get(room);

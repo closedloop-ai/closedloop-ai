@@ -25,14 +25,6 @@ export type PersistCodexOtelBatchOptions = {
   prisma: DesktopPrisma;
   batch: CodexOtelBatch;
   now: string;
-  /**
-   * ISS-6168: the signed-in owner stamped on any `sessions` row this batch
-   * CREATES. A live Codex run usually lands its OTel batch before the transcript
-   * import, so this upsert — not the importer — is what brings the row into
-   * existence; leaving it unbound persisted a NULL owner that the importer's
-   * later `if (existing)` merge arm never repairs. Omitted ⇒ NULL owner, which
-   * the boot claim repairs on the next sign-in.
-   */
   getUserIdentity?: SessionIdentityProvider;
 };
 
@@ -44,13 +36,6 @@ export async function persistCodexOtelBatch(
     return;
   }
 
-  // One atomic batch on the single Prisma client, serialized through the shared
-  // write queue (mirrors otel/claude-code-persistence.ts). Op ORDER is
-  // load-bearing: codex_trace_span.session_id and token_usage.session_id both FK
-  // to sessions.id (ON DELETE CASCADE), so the minimal session rows must be
-  // upserted before the spans/usage that reference them. `$transaction([...])`
-  // executes the array sequentially, preserving that order, and rolls the whole
-  // batch back if any operation throws.
   await options.prisma.write((client) => {
     const operations: Prisma.PrismaPromise<unknown>[] = [];
     for (const [sessionId, startedAt] of getSessionStartTimes(batch)) {
@@ -79,10 +64,6 @@ function tokenUsageUpsert(
   usage: CodexOtelTokenUsage,
   now: string
 ): Prisma.PrismaPromise<number> {
-  // RAW (named blocker: `created_at = MIN(existing, excluded)` merge). The DO
-  // UPDATE keeps the earliest created_at across re-ingests — a min-merge that
-  // reads the existing row, which a Prisma `upsert` update cannot express. Runs
-  // on the one client inside `write`.
   return client.$executeRawUnsafe(
     `
         INSERT INTO token_usage (
@@ -114,9 +95,6 @@ function tokenUsageUpsert(
     usage.cacheWriteTokens,
     CodexOtelTokenUsageSource.OtelLogPayload,
     effectiveDataRevision(),
-    // FEA-3743: canonicalize observedAt before it becomes token_usage.created_at
-    // — the MIN(existing, excluded) merge above compares these values as text,
-    // so a mixed-format created_at column could keep the wrong "earliest" value.
     toCanonicalIso(usage.observedAt),
     now
   );
@@ -193,11 +171,6 @@ function setEarliest(
   sessionId: string,
   timestamp: string
 ): void {
-  // FEA-3743: the instant comparison is form-agnostic (Date.parse), but the
-  // value that lands in sessions.started_at/last_activity_at must be canonical
-  // UTC 'Z' form — those columns are compared lexically by the sync cursor and
-  // sort/floor SQL, and an offset-form winner would sort by its wall-clock
-  // digits rather than its real instant.
   const canonical = toCanonicalIso(timestamp);
   const existing = starts.get(sessionId);
   if (!(existing && Date.parse(existing) <= Date.parse(canonical))) {
@@ -212,23 +185,6 @@ function minimalCodexSessionUpsert(
   now: string,
   getUserIdentity?: SessionIdentityProvider
 ): Prisma.PrismaPromise<number> {
-  // RAW (named blocker: conditional ON CONFLICT). The DO UPDATE merges each
-  // column via CASE/COALESCE expressions that read the EXISTING row — keep the
-  // first non-empty harness, heal billing_mode away from 'unknown', keep the
-  // earliest started_at, and advance updated_at monotonically — none of which a
-  // Prisma `upsert` update can express. Runs on the one client inside `write`.
-  //
-  // FEA-3591: `last_activity_at` is seeded to the same `started_at` value so a
-  // minimal OTel-only row satisfies the `last_activity_at >= started_at`
-  // invariant from birth (an events-less session's recomputed value IS its
-  // started_at, and equality holds for any timestamp form). The ON CONFLICT arm
-  // deliberately never touches the column: existing rows are owned by
-  // `recomputeSessionLastActivityAt`, and a string MAX here could regress
-  // mixed-form timestamps.
-  // ISS-6168: same shared binding the importer and live-hook INSERTs use, so the
-  // three session-creating writers cannot drift on the identity columns. The
-  // ON CONFLICT arm deliberately does NOT touch them: an existing row's owner is
-  // whoever created it, and a later OTel batch must never rewrite that.
   const identity = buildSessionIdentityInsert(getUserIdentity, 8);
   return client.$executeRawUnsafe(
     `
@@ -270,9 +226,6 @@ function codexTraceSpanUpsert(
   span: CodexOtelSpan,
   now: string
 ): Prisma.PrismaPromise<unknown> {
-  // TYPED: a plain full-column overwrite on the @@id([traceId, spanId]) key —
-  // the DO UPDATE copies every non-key column from EXCLUDED, which is exactly a
-  // Prisma `upsert` with matching create/update payloads.
   const fields = {
     parentSpanId: span.parentSpanId ?? null,
     sessionId: span.sessionId,
@@ -281,10 +234,6 @@ function codexTraceSpanUpsert(
       CODEX_OTEL_MAX_SPAN_NAME_LENGTH,
       REDACTED_SPAN_NAME
     ),
-    // FEA-3743: canonicalize span start/end before storing —
-    // codex_trace_span.start_time is a lexically-sorted, indexed column
-    // (idx_codex_trace_span_start_time) that downstream range/window SQL
-    // compares as text.
     startTime: toCanonicalIso(span.startTime),
     endTime: toCanonicalIso(span.endTime),
     durationMs: span.durationMs,
@@ -310,13 +259,6 @@ function codexTraceSpanUpsert(
   });
 }
 
-/**
- * Round-trips a sanitized attribute record into a Prisma JSON input value (the
- * codebase idiom for dynamic Json columns; see packs/catalog-store.ts). The
- * record already holds only JSON-safe scalars/arrays from
- * {@link sanitizeCodexOtelAttributes}, so the round-trip just satisfies the
- * `Prisma.InputJsonValue` type without changing the stored shape.
- */
 function toJsonInput(value: Record<string, unknown>): Prisma.InputJsonValue {
   return JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
 }
@@ -386,8 +328,6 @@ function sanitizeOptionalCodexOtelText(
   return sanitized;
 }
 
-// A non-null fallback guarantees a non-null result (used for the required
-// `name` column); a null fallback may return null (optional text columns).
 function sanitizePersistedCodexOtelText(
   value: string,
   maxLength: number,

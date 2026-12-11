@@ -1,36 +1,8 @@
-/**
- * ISS-10737 (desktop adapter): the session Trace tab, through a LAUNCHED
- * Electron app reading cloud-mode session detail.
- *
- * The Electron twin of `e2e/session-trace-tab.spec.ts`. Both shells mount ONE
- * `SessionDetailWorkspace` from `packages/app`, and `packages/app/AGENTS.md`
- * requires both adapters be covered for exactly the divergence this closes: the
- * web spec resolves `?tab=` out of Next.js `useSearchParams` and reaches the
- * tree over browser `fetch`, while this shell resolves the same param out of
- * `location.hash` through `createDesktopNavigation` and reaches the tree through
- * its own cloud source. A regression in either would leave the other spec and
- * every mounted component test green.
- *
- * TWO ARMS, AND THE GATE IS THE VARIABLE. Flag ON serves a tree and asserts the
- * chart; flag OFF serves the SAME tree and asserts today's document, which is
- * what proves the gate is wired rather than the tab being unconditional
- * (ISS-4779 closed-by-default). ONE PostHog key covers both shells — the desktop
- * renderer resolves the signed-in account's assignment from the same key space
- * `apps/app` reads — so the key seeded here is the key the web spec pins.
- *
- * EVERY ABSENCE IS PAIRED WITH A PRESENCE, on the same navigation: "no chart"
- * alone is satisfied by a locator that matches nothing.
- *
- * Build before running: `pnpm -C apps/desktop prebuild && pnpm -C apps/desktop build`.
- */
-
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
-// `.ts` is load-bearing on VALUE imports: extensionless specifiers do not
-// resolve under the spec loader, and a spec-level import failure aborts the
-// WHOLE desktop-e2e suite at load.
+import { routableComponentSlug } from "@repo/api/src/types/agent-component-analytics.ts";
 import {
   AgentComponentInvocationAnchorKind,
   AgentComponentInvocationAttributionStatus,
@@ -40,6 +12,8 @@ import {
   AgentComponentInvocationRelationship,
 } from "@repo/api/src/types/agent-component-invocation.ts";
 import type { AgentComponentInvocationSessionTreePage } from "@repo/api/src/types/agent-component-invocation-session-tree";
+import { AGENTS_NAV_FLAG_KEY } from "@repo/api/src/types/agents-nav-flag.ts";
+import { SESSION_TRACE_COMPONENT_DRILLDOWN_FLAG_KEY } from "@repo/api/src/types/session-trace-component-drilldown-flag.ts";
 import { DesktopAuthStatus } from "../../src/shared/contracts.js";
 import { launchAuthenticatedDesktopApp } from "./helpers/authenticated-desktop-app";
 import {
@@ -51,54 +25,42 @@ import { drainedCloudReadReadiness, gotoHash } from "./helpers/desktop-app";
 import { initializeDesktopProfileSchema } from "./helpers/initialize-desktop-profile-schema";
 import { waitForBranchesSchema } from "./helpers/seed-branches-db";
 import {
+  type AuthenticatedSessionDetailCloudServer,
   CLOUD_SESSION_DETAIL_ID,
   seedCloudSessionDetailProfile,
   startAuthenticatedSessionDetailCloudServer,
 } from "./helpers/session-detail-authenticated-cloud";
 
-/**
- * The ISS-10737 gate, spelled as a LITERAL for the loader reason above. Pinned
- * against the exported constant by the web twin, which imports it, so a rename
- * reddens there rather than leaving this spec seeding a key nothing reads.
- */
 const SESSION_TRACE_TAB_FLAG_KEY = "session-trace-tab";
 
-/**
- * A SECOND flag, seeded ON in BOTH arms as the barrier rather than as a
- * variable. `DesktopFeatureFlagProvider` starts every key CLOSED and replaces
- * the whole set when its own assignment settles, so flag-unresolved and
- * flag-resolved-OFF both render today's document — no assertion on the document
- * can tell them apart, and the gate-OFF arm's `toHaveCount(0)` would resolve on
- * its first poll. This key rides the SAME payload and is applied by the SAME
- * provider update, so its rendered badge proves the payload landed.
- */
 const READ_SOURCE_BADGE_FLAG_KEY = "session-detail-read-source";
 
-/** Component keys that appear nowhere else, so finding one proves the CHART rendered. */
 const ROOT_COMPONENT_KEY = "iss-10737-desktop-root-command";
 const CHILD_COMPONENT_KEY = "iss-10737-desktop-child-tool";
 
+const ROOT_COMPONENT_SLUG =
+  routableComponentSlug(
+    AgentComponentInvocationKind.Command,
+    ROOT_COMPONENT_KEY
+  ) ?? "";
+const ROOT_AGENT_DETAIL_HASH = `#/agents/${encodeURIComponent(ROOT_COMPONENT_SLUG)}`;
+const ROOT_AGENT_DETAIL_READ_PATH = `/agent-components/${encodeURIComponent(ROOT_COMPONENT_SLUG)}`;
+
 const CHART_NAME = "Session spans, outermost first";
-/** The overview document's own `h2`, and the one thing Trace must replace. */
 const OVERVIEW_HEADING = /^Session Trace$/;
 
 const MOUNT_TIMEOUT_MS = 30_000;
-/** Two Electron launches per arm, on a machine that may be under load. */
 const ARM_TIMEOUT_MS = 240_000;
 
 test.describe("Session Trace tab, desktop cloud read (ISS-10737)", () => {
   test("a cold ?tab=trace hash opens the chart, and Overview returns to the document", async () => {
     test.setTimeout(ARM_TIMEOUT_MS);
 
-    await withCloudSessionDetail(true, async (page) => {
+    await withCloudSessionDetail(traceFlags(true), async (page) => {
       const chart = page
         .getByRole("list", { name: CHART_NAME })
         .locator("visible=true");
       await expect(chart).toBeVisible({ timeout: MOUNT_TIMEOUT_MS });
-      // Count BEFORE visibility on each row: a row locator that matched nothing
-      // would leave `toBeVisible` the only assertion, and the mirror of the bug
-      // this replaced (too many matches) is a selector that matches none and
-      // passes forever. `toHaveCount(1)` fails on 0 and on a duplicate alike.
       const rootRow = spanRow(chart, ROOT_COMPONENT_KEY);
       const childRow = spanRow(chart, CHILD_COMPONENT_KEY);
       await expect(rootRow).toHaveCount(1);
@@ -121,8 +83,7 @@ test.describe("Session Trace tab, desktop cloud read (ISS-10737)", () => {
   test("with the gate shut there is no tab bar, ?tab=trace lands on the document", async () => {
     test.setTimeout(ARM_TIMEOUT_MS);
 
-    await withCloudSessionDetail(false, async (page) => {
-      // The presence that makes the absences below mean something.
+    await withCloudSessionDetail(traceFlags(false), async (page) => {
       await expect(overviewHeading(page)).toBeVisible({
         timeout: MOUNT_TIMEOUT_MS,
       });
@@ -130,7 +91,79 @@ test.describe("Session Trace tab, desktop cloud read (ISS-10737)", () => {
       await expect(page.getByRole("list", { name: CHART_NAME })).toHaveCount(0);
     });
   });
+
+  test("a selected span links its component to the agent detail route (ISS-11102)", async () => {
+    test.setTimeout(ARM_TIMEOUT_MS);
+
+    await withCloudSessionDetail(
+      {
+        ...traceFlags(true),
+        [AGENTS_NAV_FLAG_KEY]: true,
+        [SESSION_TRACE_COMPONENT_DRILLDOWN_FLAG_KEY]: true,
+      },
+      async (page, server) => {
+        const inspector = await selectRootSpan(page);
+        const componentLink = inspector.getByRole("link", {
+          name: ROOT_COMPONENT_KEY,
+        });
+        await expect(componentLink).toBeVisible();
+        await componentLink.click();
+
+        await expect
+          .poll(() => page.evaluate(() => window.location.hash))
+          .toBe(ROOT_AGENT_DETAIL_HASH);
+        await expect
+          .poll(() =>
+            server.requests.some(
+              (request) =>
+                request.method === "GET" &&
+                request.pathname.endsWith(ROOT_AGENT_DETAIL_READ_PATH)
+            )
+          )
+          .toBe(true);
+      }
+    );
+  });
+
+  test("with the drill-down key off the selected span names its component without a link", async () => {
+    test.setTimeout(ARM_TIMEOUT_MS);
+
+    await withCloudSessionDetail(
+      {
+        ...traceFlags(true),
+        [AGENTS_NAV_FLAG_KEY]: true,
+        [SESSION_TRACE_COMPONENT_DRILLDOWN_FLAG_KEY]: false,
+      },
+      async (page) => {
+        const inspector = await selectRootSpan(page);
+        await expect(
+          inspector.getByText(ROOT_COMPONENT_KEY, { exact: true })
+        ).toBeVisible();
+        await expect(inspector.getByRole("link")).toHaveCount(0);
+      }
+    );
+  });
 });
+
+function traceFlags(traceTabEnabled: boolean): Record<string, boolean> {
+  return {
+    [READ_SOURCE_BADGE_FLAG_KEY]: true,
+    [SESSION_TRACE_TAB_FLAG_KEY]: traceTabEnabled,
+  };
+}
+
+async function selectRootSpan(page: Page): Promise<Locator> {
+  const chart = page
+    .getByRole("list", { name: CHART_NAME })
+    .locator("visible=true");
+  await expect(chart).toBeVisible({ timeout: MOUNT_TIMEOUT_MS });
+  await spanRow(chart, ROOT_COMPONENT_KEY).click();
+  const inspector = page
+    .getByRole("region", { name: `Span detail: ${ROOT_COMPONENT_KEY}` })
+    .locator("visible=true");
+  await expect(inspector).toBeVisible();
+  return inspector;
+}
 
 function overviewHeading(page: Page): Locator {
   return page
@@ -138,7 +171,6 @@ function overviewHeading(page: Page): Locator {
     .locator("visible=true");
 }
 
-/** The read-source badge: proof the renderer APPLIED the seeded flag payload. */
 function readSourceBadge(page: Page): Locator {
   return page.getByTestId("read-source-badge");
 }
@@ -188,24 +220,16 @@ function treePage(): AgentComponentInvocationSessionTreePage {
   };
 }
 
-/**
- * Runs one arm. Two launches are structural, not wasteful:
- * `seedAuthenticatedDesktopSession` encrypts through Electron's own
- * `safeStorage` so it needs a live app, and the production restore lane reads
- * that file only at boot.
- */
 async function withCloudSessionDetail(
-  traceTabEnabled: boolean,
-  assertOn: (page: Page) => Promise<void>
+  flags: Record<string, boolean>,
+  assertOn: (
+    page: Page,
+    server: AuthenticatedSessionDetailCloudServer
+  ) => Promise<void>
 ): Promise<void> {
-  // Server first: it is the only step here that can throw before the `try`.
   const server = await startAuthenticatedSessionDetailCloudServer({
-    // Served in BOTH arms, so the gate-OFF arm is asserting a shut gate rather
-    // than an absent tree.
     invocationTree: treePage(),
   });
-  // Empty harness homes: a local row for this session id would let the LOCAL
-  // read answer, and this arm would then grade a path it never came for.
   const claudeHome = fs.mkdtempSync(
     path.join(os.tmpdir(), "iss-10737-claude-")
   );
@@ -218,10 +242,7 @@ async function withCloudSessionDetail(
 
     const { page, pageErrors, cleanup } = await launchAuthenticatedDesktopApp({
       beforeLaunch: (launchUserDataDir) => {
-        seedCloudSessionDetailProfile(launchUserDataDir, server.origin, {
-          [READ_SOURCE_BADGE_FLAG_KEY]: true,
-          [SESSION_TRACE_TAB_FLAG_KEY]: traceTabEnabled,
-        });
+        seedCloudSessionDetailProfile(launchUserDataDir, server.origin, flags);
       },
       cloudReadReadiness: drainedCloudReadReadiness(),
       env: {
@@ -246,12 +267,11 @@ async function withCloudSessionDetail(
 
       await gotoHash(page, `/sessions/${CLOUD_SESSION_DETAIL_ID}?tab=trace`);
 
-      // The gate as the RENDERER APPLIED it — see the constant's docstring.
       await expect(readSourceBadge(page)).toBeVisible({
         timeout: MOUNT_TIMEOUT_MS,
       });
 
-      await assertOn(page);
+      await assertOn(page, server);
 
       expect(pageErrors).toEqual([]);
     } finally {
@@ -265,14 +285,6 @@ async function withCloudSessionDetail(
   }
 }
 
-/**
- * ONE span row, addressed by the row's own button instead of by a bare text
- * node. A row states its component key TWICE — once in the truncated visible
- * label and once in the `sr-only` accessible name assembled by
- * `sessionTraceRowAccessibleName` — so `getByText(key)` inside the list resolves
- * to two nodes within a SINGLE row and trips strict mode. The button is the row,
- * and its accessible name carries only its own key, so one key names one row.
- */
 function spanRow(chart: Locator, componentKey: string): Locator {
   return chart.getByRole("button", { name: componentKey });
 }

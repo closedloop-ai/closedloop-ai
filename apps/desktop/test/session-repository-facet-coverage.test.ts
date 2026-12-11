@@ -1,20 +1,3 @@
-/**
- * @file session-repository-facet-coverage.test.ts
- * @description ISS-8730 coverage for `session-repository-facet.ts` — the
- * FEA-4299 Repository facet/filter/sort identity helpers.
- *
- * `session-repository-scoped-reads.test.ts` already covers the SQLite
- * pre-hydration id read (`listSqliteRepositoryScopedSessionIds`), a different
- * module. Nothing in this directory exercises the pure facet helpers this file
- * targets: `sessionRepositoryName`, `accumulateUsageRepositoryTotals`,
- * `mapAggregateRepoCountsToBreakdowns`, `sessionMatchesRepositoryFilter`,
- * `resolveRepositoryScopedSessionIds`, and
- * `canPageRepositoryFilterBeforeHydration`.
- *
- * These are pure functions (the two source-dispatching ones take a duck-typed
- * `AgentSessionSyncSource`), so they are tested directly against plain
- * fixtures — no database, no mocked transaction.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { SyncedAgentSession } from "../src/main/agent-sync/agent-session-sync-contract.js";
@@ -41,13 +24,6 @@ function withRepo(
   };
 }
 
-/**
- * A minimal `AgentSessionSyncSource` fixture. `listUpdatedSessionCursorRows`
- * and `loadSyncedSessions` are required by the interface but unused by the
- * facet helpers under test here, so they get harmless no-op defaults;
- * `listAllSessionCursorRows` and `listRepositoryScopedSessionIds` are the two
- * members these tests actually exercise and vary per case.
- */
 function makeSyncSource(
   overrides: Partial<
     Pick<
@@ -118,11 +94,6 @@ test("accumulateUsageRepositoryTotals skips a session with no resolvable reposit
   );
 });
 
-// CURRENT BEHAVIOR, PINNED — not a fix. `SharedAgentSessionRepositoryBreakdown`
-// carries an `errorCount` field, and the group literal seeds it at 0, but
-// `accumulateUsageRepositoryTotals` never increments it on any call. Every
-// breakdown this helper produces therefore reports errorCount 0 regardless of
-// how many of the accumulated sessions actually errored.
 test("accumulateUsageRepositoryTotals never increments errorCount (current behavior)", () => {
   const byRepository = new Map<string, SharedAgentSessionRepositoryBreakdown>();
   accumulateUsageRepositoryTotals(byRepository, withRepo("s1", "acme/app"), {

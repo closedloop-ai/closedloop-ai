@@ -1,12 +1,3 @@
-/**
- * @file session-created-at-import-resync.test.ts
- * @description ISS-12251: an ordinary collector re-import whose only change is
- * a lowered `sessions.created_at` leaves `updated_at` alone, so the incremental
- * cursor never re-selects the row. The created_at write records the re-send as
- * an outbox row on its own transaction, and the real sync lane uploads the
- * session carrying the new `createdAt`. Drives the real importer, the real
- * SQLite store and the real sync lane with a fake transport.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";

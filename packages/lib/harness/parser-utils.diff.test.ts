@@ -1,13 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { computeLineDelta, countDiffFiles } from "./parser-utils";
 
-// ---------------------------------------------------------------------------
-// computeLineDelta — null/undefined inputs (lines 196-197)
-// ---------------------------------------------------------------------------
-
 describe("computeLineDelta — null/undefined inputs", () => {
   it("treats null oldText as an empty line set (no deletions)", () => {
-    // null oldText → oldLines = [] → all new lines are additions
     expect(computeLineDelta(null, "a\nb")).toEqual({ add: 2, del: 0 });
   });
 
@@ -16,7 +11,6 @@ describe("computeLineDelta — null/undefined inputs", () => {
   });
 
   it("treats null newText as an empty line set (only deletions)", () => {
-    // null newText → newLines = [] → all old lines are deletions
     expect(computeLineDelta("a\nb", null)).toEqual({ add: 0, del: 2 });
   });
 
@@ -29,7 +23,6 @@ describe("computeLineDelta — null/undefined inputs", () => {
   });
 
   it("counts N duplicate lines as N additions (multiset, not Set)", () => {
-    // "x" appears twice in new, 0 times in old → add = 2, not 1
     expect(computeLineDelta("", "x\nx")).toEqual({ add: 2, del: 0 });
   });
 
@@ -41,17 +34,12 @@ describe("computeLineDelta — null/undefined inputs", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// countDiffFiles — lines 235-248
-// ---------------------------------------------------------------------------
-
 describe("countDiffFiles — '--- ' unified-diff header (branch 39[0])", () => {
   it("counts a single '--- ' header", () => {
     expect(countDiffFiles("--- a/file.ts\n+++ b/file.ts")).toBe(1);
   });
 
   it("does not count '---' without trailing space as a file header", () => {
-    // The separator line in some diff formats; must NOT match
     expect(countDiffFiles("---\nsome content")).toBe(0);
   });
 });
@@ -99,7 +87,6 @@ describe("countDiffFiles — multiple headers", () => {
       "*** Update File: src/updated.ts",
       "*** Delete File: src/deleted.ts",
     ].join("\n");
-    // "--- a/old.ts" counts, the three *** headers count → 4 total
     expect(countDiffFiles(patch)).toBe(4);
   });
 

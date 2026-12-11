@@ -4,7 +4,6 @@ import {
   type GitHubRepository,
   GitHubRepositorySource,
 } from "@repo/api/src/types/github";
-// The GitHub slice owns the organization installation repository pool.
 import { useGitHubRepositories } from "@repo/app/github/hooks/use-github-integration";
 import { TEAM_REPOSITORIES_LOAD_FAILURE } from "@repo/app/teams/hooks/use-team-repositories-union";
 import {
@@ -86,11 +85,6 @@ export function TeamRepositoriesSection({
 
   const primaryDraftId = drafts.find((d) => d.isPrimary)?.draftId ?? "";
 
-  // Resolved against what the picker offers, not every org repo, and cleared
-  // once it stops resolving. A pick made before the drafts hydrated can land in
-  // the loaded baseline: kept, it would stage a repo the team already has, or
-  // come back as a pick the user never made once that repo is removed. Cleared
-  // during render rather than in an effect, so the stale pick never commits.
   const selectedRepo = availableRepos.find((r) => r.id === selectedRepoId);
   if (selectedRepoId && !selectedRepo) {
     setSelectedRepoId("");
@@ -105,7 +99,6 @@ export function TeamRepositoriesSection({
   };
 
   const handleToggleDefault = (draft: TeamRepositoryDraft, next: boolean) => {
-    // Un-defaulting a primary clears primary too — confirm before applying.
     if (!next && draft.isPrimary) {
       setPrimaryConfirmTarget(draft);
       return;
@@ -216,18 +209,6 @@ export function TeamRepositoriesSection({
   );
 }
 
-/**
- * The repositories a TEAM can actually be given.
- *
- * A staged row is written as `installationRepositoryId`, a required FK to
- * `GitHubInstallationRepository` that `teamsService.addRepository` re-validates
- * against an ACTIVE installation. Every other `source` the repositories
- * response carries has an id from a different table — `public` from
- * `public_repositories`, and `observed` from `github_observed_repository` since
- * PLN-1775 M7 — so offering one is offering a save that always comes back
- * `RepoNotAvailable`. Exported for its own test: this predicate is the whole
- * reason an installation-free org's picker is empty rather than misleading.
- */
 export function persistableTeamRepositories(
   repos: readonly GitHubRepository[]
 ): GitHubRepository[] {

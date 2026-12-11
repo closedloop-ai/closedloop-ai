@@ -57,12 +57,9 @@ describe("useSetFrustrationSetting", () => {
     expect(mockApiClient.put).toHaveBeenCalledWith("/settings/frustration", {
       calculateSessionFrustration: true,
     });
-    // The setting cache is primed with the server response.
     expect(setQueryDataSpy).toHaveBeenCalledWith(frustrationSettingKeys.all, {
       calculateSessionFrustration: true,
     });
-    // And every insights section is invalidated — the Agents query caches with
-    // staleTime: Infinity, so without this the chart would stay stale.
     expect(invalidateSpy).toHaveBeenCalledWith({
       queryKey: insightsKeys.all,
     });
@@ -84,8 +81,6 @@ describe("useSetFrustrationSetting", () => {
     });
     await waitFor(() => expect(result.current.isPending).toBe(true));
 
-    // The user switches organizations while org A's PUT is still in flight, and
-    // only then does it resolve.
     setQueryCacheScope(queryClient, ORG_B);
     await act(async () => {
       put.resolve({ calculateSessionFrustration: true });
@@ -93,18 +88,11 @@ describe("useSetFrustrationSetting", () => {
     });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
 
-    // Org B must not be able to read org A's response. Asserted through the
-    // cache rather than a spy: the write is routed by the HASH, so only a read
-    // under org B's identity proves it is unreachable there.
     expect(
       queryClient.getQueryData(frustrationSettingKeys.all)
     ).toBeUndefined();
-    // Nor may org A's toggle invalidate org B's insights.
     expect(invalidateSpy).not.toHaveBeenCalled();
 
-    // And it was dropped, not redirected into the departed identity's slot —
-    // the shell clears the cache on the switch, so an entry surviving there
-    // would outlive the clear that was supposed to remove it.
     setQueryCacheScope(queryClient, ORG_A);
     expect(
       queryClient.getQueryData(frustrationSettingKeys.all)
@@ -112,8 +100,6 @@ describe("useSetFrustrationSetting", () => {
   });
 
   it("writes through the same in-flight window when the tenant is unchanged (ISS-7442)", async () => {
-    // The counterweight: identical shape minus the switch, so the case above
-    // cannot be satisfied by a guard that simply never writes.
     const queryClient = makeQueryClient();
     setQueryCacheScope(queryClient, ORG_A);
     const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
@@ -157,15 +143,8 @@ describe("useSetFrustrationSetting", () => {
   });
 });
 
-/**
- * A promise the test resolves by hand, so a mutation can be held PENDING across
- * an organization switch. A fixed timer would only prove the callback ran late,
- * not that it ran after the switch.
- */
 function deferred<T>() {
-  let resolve: (value: T) => void = () => {
-    // Replaced synchronously by the Promise executor below.
-  };
+  let resolve: (value: T) => void = () => {};
   const promise = new Promise<T>((res) => {
     resolve = res;
   });

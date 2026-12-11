@@ -1,12 +1,12 @@
+import { KeylessTelemetryRejectionReason } from "@closedloop-ai/shared-platform/keyless-telemetry";
+import { afterEach, describe, expect, it } from "vitest";
+import { resolveCollectorOrigin } from "../keyless-otlp-ingress";
 import {
   KEYLESS_TELEMETRY_EXPORT_EVENT,
   KEYLESS_TELEMETRY_HANDSHAKE_EVENT,
   type KeylessTelemetryExportAck,
-  KeylessTelemetryRejectionReason,
   type KeylessTelemetrySessionAck,
-} from "@closedloop-ai/shared-platform/keyless-telemetry";
-import { afterEach, describe, expect, it } from "vitest";
-import { resolveCollectorOrigin } from "../keyless-otlp-ingress";
+} from "../keyless-telemetry-socket-contract";
 import {
   connectClient,
   type Harness,
@@ -96,7 +96,7 @@ describe("resolveCollectorOrigin — SSRF / open-proxy guard", () => {
       "http://10.0.0.5",
       "http://172.16.0.1",
       "http://192.168.1.10",
-      "http://169.254.169.254", // cloud metadata endpoint
+      "http://169.254.169.254",
     ]) {
       expect(
         resolveCollectorOrigin({
@@ -110,11 +110,11 @@ describe("resolveCollectorOrigin — SSRF / open-proxy guard", () => {
 
   it("rejects private IPv6 collector literals (URL.hostname keeps brackets)", () => {
     for (const collectorUrl of [
-      "http://[::1]:4318", // loopback
-      "http://[fe80::1]:4318", // link-local
-      "http://[fc00::1]:4318", // ULA
-      "http://[fd12:3456::1]:4318", // ULA
-      "http://[::ffff:127.0.0.1]:4318", // IPv4-mapped loopback
+      "http://[::1]:4318",
+      "http://[fe80::1]:4318",
+      "http://[fc00::1]:4318",
+      "http://[fd12:3456::1]:4318",
+      "http://[::ffff:127.0.0.1]:4318",
     ]) {
       expect(
         resolveCollectorOrigin({
@@ -127,8 +127,6 @@ describe("resolveCollectorOrigin — SSRF / open-proxy guard", () => {
   });
 
   it("does not false-flag hostnames that merely start with fc/fd/fe80", () => {
-    // Regression: the IPv6 prefix checks must only apply to bracketed literals,
-    // not to hostnames like "fcollector.internal" / "fd-relay.example.com".
     for (const collectorUrl of [
       "http://fcollector.internal",
       "http://fd-relay.example.com:4318",
@@ -197,16 +195,12 @@ describe("keyless namespace isolation", () => {
     const c = await client(h.url);
     await openSession(c, "install-x");
 
-    // None of these have a listener on /telemetry — they must be inert.
     c.emitNoAck("desktop.command.ack", { commandId: "x" });
     c.emitNoAck("desktop.command.event", { commandId: "x" });
     c.emitNoAck("desktop.hello", { apiKey: "sk_live_x" });
     c.emitNoAck("_relay.validate", {});
     c.emitNoAck("telemetry.unknown", { body: new Uint8Array([1]) });
 
-    // Ordering barrier, not a wall-clock margin: Socket.IO preserves per-socket
-    // frame order, so this handshake's ack proves the server has already
-    // processed all five preceding frames.
     await openSession(c, "install-barrier");
 
     expect(h.records).toHaveLength(0);
@@ -221,9 +215,6 @@ describe("keyless namespace isolation", () => {
       acked = true;
     });
 
-    // Ordering barrier, not a wall-clock margin: the handshake leaves after the
-    // gateway frame on the same socket, so its ack round-trip proves the server
-    // has already processed both.
     await openSession(c, "install-no-ack");
 
     expect(acked).toBe(false);
@@ -250,7 +241,6 @@ describe("keyless export — per-install limiting + collector error mapping", ()
     );
     expect(first.accepted).toBe(true);
 
-    // Different session, same install id → install limiter trips.
     const second = await c.emit<KeylessTelemetryExportAck>(
       KEYLESS_TELEMETRY_EXPORT_EVENT,
       env(sessionB)
@@ -263,10 +253,6 @@ describe("keyless export — per-install limiting + collector error mapping", ()
   });
 
   it("still acks when the collector's diagnostic body cannot be read (ISS-7976)", async () => {
-    // readCappedText swallows a res.text() rejection and returns "". Without
-    // that catch the rejection propagates out of proxyToCollector, the ack
-    // callback never fires, and the client waits out its own timeout instead
-    // of learning the export was rejected -- which is what this asserts.
     const unreadableBodyFetch = () =>
       Promise.resolve({
         ok: false,
@@ -295,8 +281,6 @@ describe("keyless export — per-install limiting + collector error mapping", ()
 
     expect(ack.accepted).toBe(false);
     if (!ack.accepted) {
-      // 4xx maps to otlp_rejected regardless of whether the diagnostic read
-      // succeeded -- the diagnostic is never forwarded to the client.
       expect(ack.reason).toBe(KeylessTelemetryRejectionReason.OtlpRejected);
     }
   });

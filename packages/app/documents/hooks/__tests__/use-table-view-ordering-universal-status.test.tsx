@@ -1,8 +1,17 @@
+import { UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY } from "@repo/api/src/__tests__/support/retired-feature-flag-keys";
+import { ArtifactSectionOrdering } from "@repo/api/src/types/artifact-group-by-mode";
 import { Priority } from "@repo/api/src/types/common";
 import { DocumentStatus, DocumentType } from "@repo/api/src/types/document";
-import { UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY } from "@repo/api/src/types/universal-artifact-status-flag";
 import type { DocumentRowItem } from "@repo/app/documents/components/table/document-row";
-import { ARTIFACT_STATUS_ROOT_ORDER_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
+import {
+  SERVED_SESSION_STATUS_ROW_OPTIONS,
+  STORED_SESSION_STATUS_ROW_OPTIONS,
+} from "@repo/app/documents/lib/row-artifact-status";
+import { vocabularyTableViewOrdering } from "@repo/app/documents/lib/table-view-pipeline";
+import {
+  ARTIFACT_STATUS_ROOT_ORDER_FEATURE_FLAG_KEY,
+  ARTIFACT_TABLE_DISPLAYED_SESSION_STATUS_FEATURE_FLAG_KEY,
+} from "@repo/app/shared/lib/feature-flags";
 import { renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useTableViewOrdering } from "../use-table-view-ordering";
@@ -45,6 +54,24 @@ describe("useTableViewOrdering universal status evidence", () => {
     expect(rootFirst.result.current.groupOptions.sectionRoot).toBeTypeOf(
       "function"
     );
+  });
+
+  it("sorts a server-named vocabulary page by the row options its cells render (ISS-13971)", () => {
+    const stored = renderHook(() =>
+      useTableViewOrdering(ArtifactSectionOrdering.Vocabulary)
+    );
+    expect(stored.result.current).toBe(
+      vocabularyTableViewOrdering(STORED_SESSION_STATUS_ROW_OPTIONS)
+    );
+
+    GATES.set(ARTIFACT_TABLE_DISPLAYED_SESSION_STATUS_FEATURE_FLAG_KEY, true);
+    const served = renderHook(() =>
+      useTableViewOrdering(ArtifactSectionOrdering.Vocabulary)
+    );
+    expect(served.result.current).toBe(
+      vocabularyTableViewOrdering(SERVED_SESSION_STATUS_ROW_OPTIONS)
+    );
+    expect(served.result.current).not.toBe(stored.result.current);
   });
 });
 

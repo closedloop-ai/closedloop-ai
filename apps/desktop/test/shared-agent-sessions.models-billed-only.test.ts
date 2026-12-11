@@ -176,12 +176,6 @@ describe("ISS-7895: desktop detail models = billed-only", () => {
 });
 
 describe("ISS-7895: desktop list omits models", () => {
-  // davetho review: the LIST path had no assertion of its own, so restoring
-  // the deleted `models: toSingleModelList(primaryModel)` in
-  // `buildLocalSessionIdentity` would have passed every detail regression
-  // above. These drive the list mapper and the list READ, both of which serve a
-  // session that DOES declare a model — so a reinstated declared-model fallback
-  // is the thing that fails them.
   test("mapListItem omits the key for a session that declares a model", () => {
     const declared = session({ id: "session-a" });
     assert.equal(declared.model, "gpt-test");

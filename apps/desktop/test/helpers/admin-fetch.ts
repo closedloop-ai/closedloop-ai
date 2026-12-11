@@ -1,12 +1,3 @@
-/**
- * @file admin-fetch.ts
- * @description Shared test helper for the vendor Admin API clients
- * (anthropic-admin-client, openai-admin-client, claude-code-analytics-client).
- * Provides a recording fake `fetch` that returns queued JSON bodies in call
- * order and records the URL + headers of each call, so tests can assert that the
- * Admin key travels only in headers (never the URL) and that pagination follows
- * the queued sequence. The network is never touched.
- */
 import type {
   AdminFetchLike,
   AdminFetchResponse,
@@ -15,12 +6,17 @@ import type {
 export type RecordedCall = {
   url: string;
   headers: Record<string, string>;
+  signal: AbortSignal | undefined;
 };
+
+// A pagination guard that stops working would otherwise loop on the clamped last
+// page without yielding, which starves vitest's timeout and hangs the suite.
+const MAX_FAKE_FETCH_CALLS = 1000;
 
 /**
  * Build a fake fetch that returns `pages[i]` for the i-th call (clamping to the
  * last page once exhausted) and records each call. `opts.status`/`opts.bodyText`
- * model a non-2xx error body.
+ * model a non-2xx error body. Throws past MAX_FAKE_FETCH_CALLS.
  */
 export function makeFetch(
   pages: unknown[],
@@ -29,7 +25,12 @@ export function makeFetch(
   const calls: RecordedCall[] = [];
   let index = 0;
   const fetch: AdminFetchLike = async (url, init) => {
-    calls.push({ url, headers: init.headers });
+    if (calls.length >= MAX_FAKE_FETCH_CALLS) {
+      throw new Error(
+        `fake admin fetch called more than ${MAX_FAKE_FETCH_CALLS} times`
+      );
+    }
+    calls.push({ url, headers: init.headers, signal: init.signal });
     const status = opts?.status ?? 200;
     const ok = status >= 200 && status < 300;
     const body = pages[index] ?? pages.at(-1);

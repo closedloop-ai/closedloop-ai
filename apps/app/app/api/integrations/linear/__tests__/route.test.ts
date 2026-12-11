@@ -78,9 +78,6 @@ describe("GET /api/integrations/linear", () => {
     expect(mockGeneratePKCE).not.toHaveBeenCalled();
   });
 
-  // Asserted as a whole object, not parameter by parameter: dropping the scope
-  // or response_type breaks the grant, and each survives a spot check of the
-  // parameters someone thought to name.
   it("sends the same state to Linear that it stores in the cookie", async () => {
     const response = await GET();
 

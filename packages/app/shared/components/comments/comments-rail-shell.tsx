@@ -28,19 +28,6 @@ import {
 
 const MOBILE_VIEWPORT_QUERY = `(max-width: ${COMMENTS_MOBILE_MAX_WIDTH}px)`;
 
-/**
- * The responsive comments shell, generalized out of Branch's rail (first
- * promoted in #7763): an inline resizable rail when wide, a right Sheet when
- * narrow, a bottom Sheet on mobile. It owns placement, resize and focus only;
- * the content is `children`.
- *
- * `layout` lets a host that measures its own container (the artifact detail
- * shell) choose the arrangement instead of the viewport query.
- *
- * `dismissOnEscape`, `keepOpenOnFieldEscape` and `hideSheetClose` are opt-in
- * so Branch's shipped rail keeps its exact behavior; the canonical pane sets
- * all three.
- */
 export function CommentsRailShell({
   availableWidth,
   children,
@@ -60,22 +47,13 @@ export function CommentsRailShell({
   availableWidth?: number;
   children: ReactNode;
   description: ReactNode;
-  /** Escape on the wide inline rail closes it and returns focus to the trigger. */
   dismissOnEscape?: boolean;
-  /** For content that carries its own close control. */
   hideSheetClose?: boolean;
-  /**
-   * In the narrow and mobile Sheet, Escape typed into a field stays with the
-   * field (or its composer's Cancel) instead of closing the Sheet. Off, the
-   * Sheet keeps plain Radix behavior: Escape closes it from anywhere.
-   */
   keepOpenOnFieldEscape?: boolean;
-  /** The landmark's and the Sheet's accessible name. */
   label?: string;
   layout?: CommentsPaneLayout;
   onClose: () => void;
   onWidthChange: (width: number) => void;
-  /** Once per drag, at pointer-up, and once per keyboard step. */
   onWidthCommit?: (width: number) => void;
   open: boolean;
   returnFocusRef?: RefObject<HTMLElement | null>;
@@ -117,7 +95,6 @@ export function CommentsRailShell({
         globalThis.window.removeEventListener("pointermove", onMove);
         globalThis.window.removeEventListener("pointerup", onUp);
         resizeHandlersRef.current = null;
-        // A click with no drag must not persist the width clamped to this container.
         if (moved) {
           onWidthCommit?.(latestWidth);
         }
@@ -173,7 +150,6 @@ export function CommentsRailShell({
             }
           }}
           onEscapeKeyDown={(event) => {
-            // Escape while typing belongs to the field (or its composer's Cancel).
             if (keepOpenOnFieldEscape && isTextEntryEscape(event)) {
               event.preventDefault();
             }
@@ -230,7 +206,6 @@ export function CommentsRailShell({
   );
 }
 
-/** An IME composition, or Escape from a field the user is typing in. */
 function isTextEntryEscape(event: KeyboardEvent): boolean {
   const target = event.target;
   return (
@@ -249,7 +224,6 @@ function viewportLayout(mobile: boolean, narrow: boolean): CommentsPaneLayout {
   return narrow ? CommentsPaneLayout.Narrow : CommentsPaneLayout.Wide;
 }
 
-/** ArrowLeft widens because the rail grows leftward from the right edge. */
 function keyboardResizeTarget(
   key: string,
   width: number,

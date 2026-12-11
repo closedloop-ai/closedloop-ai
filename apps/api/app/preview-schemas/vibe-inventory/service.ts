@@ -13,10 +13,8 @@ export type VibeSchemaPresence = {
 export type VibeEnvironmentRow = {
   branch: string;
   schemaName: string;
-  /** When the registry first saw the schema, ISO 8601. */
   createdAt: string;
   schemaExists: boolean;
-  /** Tables, indexes and TOAST of the schema; `null` once it is dropped. */
   sizeBytes: number | null;
 };
 
@@ -28,13 +26,7 @@ type RegistryRow = {
   size_bytes: bigint | number;
 };
 
-/**
- * ISS-12216 (PRD-783 FR9): read-only answers for `prototype-pin-alias.yml`,
- * which releases a vibe environment's pins once its schema is gone and lists
- * the live ones weekly.
- */
 export const vibeInventoryService = {
-  /** Whether the schema `normalizePreviewSchemaName(branch)` names exists now. */
   async readSchemaPresence(branch: string): Promise<VibeSchemaPresence> {
     const schemaName = deriveBranchSchemaName(
       branch,
@@ -48,12 +40,6 @@ export const vibeInventoryService = {
     return { branch, schemaName, exists: rows.length > 0 };
   },
 
-  /**
-   * Every registry row on a `vibe/`, `prototype/` or `functional-prototype/`
-   * branch (ISS-12414), live or dropped: the registry
-   * keeps a row after its schema is dropped, which is what lets the inventory
-   * find a discarded environment whose pins were left behind.
-   */
   async listEnvironments(): Promise<VibeEnvironmentRow[]> {
     const rows = await withDb((db) =>
       db.$queryRaw<RegistryRow[]>(Prisma.sql`
@@ -80,7 +66,6 @@ export const vibeInventoryService = {
   },
 };
 
-/** The branch prefixes whose schemas no automatic path drops (ISS-12214). */
 const inventoryBranchPatterns = [
   VIBE_BRANCH_PREFIX,
   ...Object.values(PrototypeBranchPrefix),

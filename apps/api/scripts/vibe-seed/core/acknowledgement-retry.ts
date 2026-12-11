@@ -5,40 +5,13 @@ import { isRecord } from "@/lib/type-guards";
 
 type IngestFold = typeof handleDesktopAgentSessionsEvent;
 
-/** What a delivery round that acknowledges nothing new does. */
 export const StallPolicy = {
-  /** Throw, naming the sessions still unacknowledged. */
   Fail: "fail",
-  /** Log them and return what was acknowledged. */
   Stop: "stop",
 } as const;
 
 export type StallPolicy = (typeof StallPolicy)[keyof typeof StallPolicy];
 
-/**
- * ISS-12054: deliver a golden batch to the ingest fold until every session in
- * it is acknowledged.
- *
- * The fold persists a batch within a work budget and leaves the tail it did not
- * reach out of `acceptedSessionIds`, for the sender to re-send (the production
- * Desktop does, through its `ack_omitted` retry). The seed used to take one
- * pass as complete, so a slower machine persisted 20 of 23 linked sessions and
- * failed later, in GitHub session-link verification. This re-sends ONLY the
- * sessions the fold has not acknowledged, round after round, and fails with the
- * ids still missing as soon as a round acknowledges none of them. The budget
- * itself is the fold's and is not changed here.
- *
- * What a round with no progress does is the caller's `onStall`. The fold also
- * withholds ids for causes a re-send cannot clear (`SessionOmissionCause`: a
- * slice that threw, a pending or too-new revision, a monitored-activity retry),
- * so the base golden import STOPS there and keeps the short count it always
- * had, while the session-link re-delivery, which verifies every linked session
- * afterwards, FAILS with the ids.
- *
- * A batch that did not ask for `acceptedSessionIds`, and a rejected batch, are
- * returned as the fold answered them: there is nothing to retry against, and a
- * rejection is reported by the caller.
- */
 export function retryUnacknowledgedSessions(
   fold: IngestFold,
   log: (message: string) => void,
@@ -54,8 +27,6 @@ export function retryUnacknowledgedSessions(
     const acknowledged = new Set<string>();
     let pending = sessions;
     let answered = first.acceptedSessionIds;
-    // The import sizes its limiter to one request per batch, so the re-sends get
-    // their own: at most one round per session, since each must make progress.
     const retryDeps = {
       ...deps,
       rateLimiter: new FixedWindowRateLimiter({
@@ -99,7 +70,6 @@ export function retryUnacknowledgedSessions(
   };
 }
 
-/** Adds the answered ids that name a pending session; returns how many were new. */
 function acknowledge(
   pending: Record<string, unknown>[],
   answered: readonly string[],

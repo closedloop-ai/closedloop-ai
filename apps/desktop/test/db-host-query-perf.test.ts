@@ -1,15 +1,3 @@
-/**
- * @file db-host-query-perf.test.ts
- * @description ISS-6339 — the query-duration accumulator's counting contract.
- *
- * Three behaviors, each of which would break silently:
- *  - a slow statement must move the histogram AND the slow counter, which is the
- *    ticket's own acceptance criterion;
- *  - the label must be the statement FAMILY and nothing else, because a label
- *    derived from the SQL text is a cost incident on the metrics backend and
- *    carries bound values off the machine; and
- *  - an idle window must be distinguishable from a broken accumulator.
- */
 import assert from "node:assert/strict";
 import { describe, test } from "vitest";
 import {
@@ -36,11 +24,8 @@ describe("query-duration accumulator (ISS-6339)", () => {
     const [select] = sample.families;
     assert.equal(select.family, SqlStatementFamily.Select);
     assert.equal(select.count, 3);
-    // The slow one, and only the slow one.
     assert.equal(select.slowCount, 1);
     assert.equal(select.maxDurationMs, 4200);
-    // Two sub-millisecond reads in the first bucket, the 4.2s read in overflow —
-    // and nothing in between, so a fixture cannot satisfy this by smearing.
     assert.equal(select.buckets[0], 2);
     assert.equal(select.buckets[OVERFLOW_BUCKET], 1);
     assert.equal(
@@ -76,9 +61,6 @@ describe("query-duration accumulator (ISS-6339)", () => {
         SqlStatementFamily.Update,
       ].sort()
     );
-    // The cardinality contract, asserted rather than described: the ONLY string
-    // in the drained sample is a member of the closed family enum. A table name,
-    // a column, or a bound value reaching a label would fail here.
     const families: readonly string[] = Object.values(SqlStatementFamily);
     for (const row of sample.families) {
       assert.ok(families.includes(row.family));
@@ -91,8 +73,6 @@ describe("query-duration accumulator (ISS-6339)", () => {
     assert.equal(recorder.drain(), null);
     recorder.record("SELECT 1", 1);
     assert.ok(recorder.drain());
-    // Draining consumes the window: a second drain over no new work is idle
-    // again, not a repeat of the previous numbers.
     assert.equal(recorder.drain(), null);
   });
 
@@ -101,8 +81,6 @@ describe("query-duration accumulator (ISS-6339)", () => {
     recorder.record("SELECT 1", Number.NaN);
     recorder.record("SELECT 1", -1);
     recorder.record("SELECT 1", Number.POSITIVE_INFINITY);
-    // Not counted with a coerced value — counting them would inflate `count`
-    // and corrupt `maxDurationMs` for every rate computed over the window.
     assert.equal(recorder.drain(), null);
   });
 });
@@ -142,11 +120,8 @@ describe("statement-family classifier (ISS-6339)", () => {
   });
 
   test("an unmapped or empty statement is `other`, never a thrown error", () => {
-    // The classifier runs inside the measurement path, so it must never become
-    // the measured work's failure.
     assert.equal(sqlStatementFamily(""), SqlStatementFamily.Other);
     assert.equal(sqlStatementFamily("VACUUM"), SqlStatementFamily.Other);
-    // A keyword that merely STARTS with a mapped one must not match it.
     assert.equal(sqlStatementFamily("SELECTED"), SqlStatementFamily.Other);
     assert.equal(sqlStatementFamily("DELETED_ROWS"), SqlStatementFamily.Other);
   });

@@ -16,6 +16,7 @@ import {
   BranchIdentityAvailability,
   BranchPersonProvider,
 } from "@repo/api/src/types/branch-identity";
+import { BRANCH_LIST_SERVER_PAGE_SIZE } from "@repo/api/src/types/branch-list-contract";
 import {
   type BranchListMetricValue,
   BranchMetricAvailability,
@@ -30,9 +31,18 @@ import {
   makeBranchAnalytics,
   makeBranchListMetrics,
 } from "@repo/app/branches/components/branch-analytics-fixtures";
+import { makeBranchServerPage } from "@repo/app/branches/test-fixtures/branch-server-page-fixture";
 import type { FixtureRoute } from "@repo/app/shared/storybook/fixture-fetch";
+import { GRID_TABLE_PAGINATION_BAND_TEST_ID } from "@repo/design-system/components/ui/grid-table-list-surface";
+import {
+  branchListCursorKey,
+  branchListOffsetRead,
+  withBranchListOffsetContinuation,
+} from "@repo/lib/branches/branch-list-offset-page";
+import { expect, fireEvent, waitFor, within } from "storybook/test";
 import { createFixtureInstant } from "./fixture-clock";
 import { liveAppShellRoutes } from "./live-app-fixtures";
+import { noFavoritesRoute } from "./org-people-fixtures";
 
 // The live Branches list (`apps/app/.../branches/page.tsx`) reads the server
 // page (`GET /branches?pageMode=server&limit=…`), the summary analytics
@@ -88,6 +98,9 @@ function branchRow(seed: RowSeed): BranchRow {
     repoFullName: "closedloop-ai/closedloop-ai",
     reviewDecision: null,
     sessionIds: [`session-${seed.id}`],
+    // ISS-14409: a cloud branch carries its Artifact identity, which is what
+    // the list's favorite star writes against.
+    artifactId: `artifact-${seed.id}`,
     ...seed,
     collaborators: collaboratorsBesides(seed.owner ?? "Dana Reyes"),
   };
@@ -249,12 +262,138 @@ export const branchesListRowsFixture: BranchRow[] = [
   }),
 ];
 
+/** ISS-14253: the live Branches list reads server pages only. */
 export function branchListResponse(items: BranchRow[]): BranchListResponse {
-  return {
-    items,
-    total: items.length,
-    viewerScope: BranchViewerScope.Organization,
+  return makeBranchServerPage(items);
+}
+
+let continuationPages:
+  | ReturnType<typeof buildBranchContinuationPages>
+  | undefined;
+
+export const branchContinuationRoutes: FixtureRoute[] = [
+  {
+    method: "GET",
+    path: "/branches",
+    respond: async ({ searchParams }) => {
+      continuationPages ??= buildBranchContinuationPages();
+      const fixtures = await continuationPages;
+      const offsetCursor = searchParams.get("offsetCursor");
+      if (offsetCursor === null) {
+        return fixtures.first;
+      }
+      if (offsetCursor === fixtures.cursor) {
+        return fixtures.second;
+      }
+      throw new Error("Unexpected Branches story continuation cursor");
+    },
+  },
+];
+
+async function buildBranchContinuationPages() {
+  const limit = BRANCH_LIST_SERVER_PAGE_SIZE;
+  const population = [
+    ...firstBranchStoryPage(),
+    ...branchesListRowsFixture.slice(2, 4),
+  ];
+  const now = new Date("2026-10-13T18:00:00.000Z");
+  const scope = ["storybook", "branches"];
+  const key = await branchListCursorKey("storybook-branches-cursor");
+  const firstRead = await branchListOffsetRead({ limit }, scope, key, now);
+  if (!firstRead) {
+    throw new Error("Unable to prepare the first Branches story page");
+  }
+  const pageFor = (offset: number) => {
+    const items = population.slice(offset, offset + limit);
+    const page = branchListResponse(items);
+    if (!page.pageInfo) {
+      throw new Error("Expected the Branches story server page envelope");
+    }
+    return {
+      ...page,
+      total: population.length,
+      hasMore: offset + items.length < population.length,
+      pageInfo: {
+        ...page.pageInfo,
+        limit,
+        now: firstRead.evaluationNow.toISOString(),
+        offset,
+        requestedOffset: offset,
+      },
+    } satisfies BranchListResponse;
   };
+  const first = await withBranchListOffsetContinuation(
+    pageFor(firstRead.offset),
+    firstRead,
+    false
+  );
+  const cursor = first.pageInfo?.continuation?.nextCursor;
+  const secondRead = await branchListOffsetRead(
+    { limit, offsetCursor: cursor },
+    scope,
+    key,
+    now
+  );
+  if (!(cursor && secondRead)) {
+    throw new Error("Unable to prepare the second Branches story page");
+  }
+  // Both fixture pages are ready before the play scrolls to the boundary.
+  const second = await withBranchListOffsetContinuation(
+    pageFor(secondRead.offset),
+    secondRead,
+    true
+  );
+  return { cursor, first, second };
+}
+
+function firstBranchStoryPage() {
+  const [first, second] = branchesListRowsFixture;
+  if (!(first && second)) {
+    throw new Error("Expected Branches continuation fixtures");
+  }
+  return [
+    first,
+    second,
+    ...Array.from({ length: BRANCH_LIST_SERVER_PAGE_SIZE - 2 }, (_, index) => ({
+      ...second,
+      id: `story-branch-${index}`,
+      canonicalIdentity: `story-branch-${index}`,
+      branchName: `agent/branch-${index + 1}`,
+    })),
+  ];
+}
+/** The layout assertion also runs in the DOM-only Storybook sweep. */
+export function expectOnScreen(element: HTMLElement): void {
+  if (document.documentElement.getBoundingClientRect().width === 0) {
+    return;
+  }
+  const bounds = element.getBoundingClientRect();
+  expect(bounds.width).toBeGreaterThan(0);
+  expect(bounds.height).toBeGreaterThan(0);
+  expect(bounds.left).toBeGreaterThanOrEqual(0);
+  expect(bounds.right).toBeLessThanOrEqual(globalThis.innerWidth);
+  expect(bounds.top).toBeGreaterThanOrEqual(0);
+  expect(bounds.bottom).toBeLessThanOrEqual(globalThis.innerHeight);
+}
+
+export async function expectBoundedBranchesFooter(
+  canvasElement: HTMLElement,
+  scrollBandTestId = "branches-scroll-container"
+) {
+  const canvas = within(canvasElement);
+  const scrollBand = canvas.getByTestId(scrollBandTestId);
+  const footer = canvas.getByTestId(GRID_TABLE_PAGINATION_BAND_TEST_ID);
+  scrollBand.scrollTop = scrollBand.scrollHeight;
+  fireEvent.scroll(scrollBand);
+  await expect(scrollBand).toHaveClass("flex-1", "overflow-auto");
+  await expect(footer.parentElement).toBe(scrollBand.parentElement);
+  if (scrollBand.parentElement?.getBoundingClientRect().height) {
+    await waitFor(() => {
+      const bounds = footer.getBoundingClientRect();
+      expect(bounds.height).toBeGreaterThan(0);
+      expect(bounds.bottom).toBeLessThanOrEqual(globalThis.innerHeight);
+    });
+  }
 }
 
 const WINDOW: BranchMetricWindow = {
@@ -329,15 +468,8 @@ export function branchesListRoutes(
 ): FixtureRoute[] {
   return [
     ...liveAppShellRoutes,
+    noFavoritesRoute,
     { method: "GET", path: "/branches/analytics", respond: () => analytics },
-    // A filtered view asks for the cohort recompute; a 404 is the answer the
-    // data source reads as "recompute the filtered cohort client-side".
-    {
-      method: "POST",
-      path: "/branches/analytics/cohort",
-      respond: () => null,
-      status: 404,
-    },
     {
       method: "GET",
       path: "/branches",

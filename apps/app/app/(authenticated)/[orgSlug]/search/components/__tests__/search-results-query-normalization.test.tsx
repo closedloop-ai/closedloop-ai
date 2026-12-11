@@ -3,23 +3,11 @@ import { render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { SearchResults } from "../search-results";
 
-// This file covers three `UnifiedSearchPanel` URL-normalization edges that the
-// sibling `search-results.test.tsx` does not: an absent (not merely empty) `q`
-// param, reseeding the query bar from an EXTERNAL URL change (browser
-// back/forward) while the panel stays mounted, and folding a legacy `?types=`
-// value that the parser rejects outright. Kept as its own file rather than
-// edits to that existing suite (ISS-9169: one worker per file).
-
 const routerReplaceMock = vi.fn();
 const useSearchPanelStateMock = vi.fn();
 
 let searchParams = new URLSearchParams("q=alpha");
 
-// ISS-9414: the panel now reads `portable-search-surface` at its mount site, and
-// these cases are the flag-OFF (`UnifiedSearchResults`) branch. Mocked rather
-// than provider-wrapped so the branch under test is NAMED — without it the hook
-// throws for want of a `FeatureFlagAdapterProvider`, and with a blanket `true`
-// every case below would silently move to the other surface.
 vi.mock("@repo/app/shared/feature-flags/use-feature-flag-enabled", () => ({
   useFeatureFlagEnabled: () => false,
 }));
@@ -40,8 +28,6 @@ vi.mock("@/hooks/use-org-slug", () => ({
   useOrgSlug: () => "acme",
 }));
 
-// Same seam the sibling suite uses: a controlled input standing in for the
-// intellisense-aware bar, whose own wiring is tested elsewhere.
 vi.mock("@repo/app/search/components/search-typeahead", () => ({
   SearchTypeahead: ({
     value,
@@ -110,8 +96,6 @@ describe("SearchResults unified panel — URL/query normalization edges", () => 
         "beta"
       );
     });
-    // The reseed only updates local state; it must not itself write the URL
-    // (that would fight the navigation that just happened).
     expect(routerReplaceMock).not.toHaveBeenCalled();
   });
 
@@ -120,9 +104,6 @@ describe("SearchResults unified panel — URL/query normalization edges", () => 
 
     render(<SearchResults />);
 
-    // "bogus" is not a supported search entity kind, so it is dropped rather
-    // than spliced in as a `type:` token — the query stays empty and the
-    // on-ramp shows, not a filtered (and still empty) result list.
     expect(screen.getByText("Search everything")).toBeInTheDocument();
     expect(routerReplaceMock).toHaveBeenCalledWith("/acme/search", {
       scroll: false,

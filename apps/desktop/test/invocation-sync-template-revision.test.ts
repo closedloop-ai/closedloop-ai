@@ -1,8 +1,3 @@
-/**
- * @file invocation-sync-template-revision.test.ts
- * @description ISS-7980 real-SQLite characterization of the shared invocation
- * template revision bump used by every template writer.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import {

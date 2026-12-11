@@ -4,11 +4,6 @@ import type { DesktopAgentComponentsPayload } from "@/lib/desktop-agent-sessions
 type SyncedComponent = DesktopAgentComponentsPayload["components"][number];
 type SyncedComponentVariant = NonNullable<SyncedComponent["variants"]>[number];
 
-/**
- * ISS-8735 — the timestamp fields this pre-pass can degrade. `variants.*` are
- * reported under their own keys so one warn distinguishes a poisoned primary
- * from a poisoned revision.
- */
 export const ComponentTimestampField = {
   FirstSeenAt: "firstSeenAt",
   LastSeenAt: "lastSeenAt",
@@ -26,22 +21,6 @@ export type DegradedTimestampTally = Partial<
   Record<ComponentTimestampField, number>
 >;
 
-/**
- * The wire key each reported field reads from.
- *
- * BOTH HALVES OF THIS ARE LOAD-BEARING TYPES, and neither is decoration
- * (review: marisolashgrove). A list of plain `string` keys is a side inventory
- * over `syncedComponentSchema` that nothing holds to it — rename `firstSeenAt`
- * on the wire and this file still compiles while degrading nothing, so the
- * below-floor value goes straight back to throwing at the INSERT inside
- * `mapWithDbConcurrency`, and `withDb` is not a transaction, so the earlier
- * components stay durable while the request 500s and the desktop replays it
- * forever — the exact wedge this module exists to close. Typing the key as
- * `keyof SyncedComponent` makes that rename a compile error.
- *
- * `satisfies` rather than a type annotation, so the literal tuple types survive
- * for {@link ListedTimestampField} below.
- */
 const COMPONENT_TIMESTAMP_FIELDS = [
   ["firstSeenAt", ComponentTimestampField.FirstSeenAt],
   ["lastSeenAt", ComponentTimestampField.LastSeenAt],
@@ -61,20 +40,10 @@ const VARIANT_TIMESTAMP_FIELDS = [
   ComponentTimestampField,
 ])[];
 
-/** Every field the two lists above actually degrade. */
 type ListedTimestampField =
   | (typeof COMPONENT_TIMESTAMP_FIELDS)[number][1]
   | (typeof VARIANT_TIMESTAMP_FIELDS)[number][1];
 
-/**
- * The other half of the rename guard, in the repo's keys-covered shape
- * (`desktop-agent-sessions-schema-guards.ts`): adding a member to
- * {@link ComponentTimestampField} without adding it to one of the two lists
- * above fails `tsc` here rather than silently degrading nothing. A
- * `ReadonlySet<ComponentTimestampField>` or a typed list cannot catch that —
- * only a `Record` over the union, which cannot be written without naming every
- * member, can. Proven by `tsc`, so no test asserts it.
- */
 export const componentTimestampFieldsCovered: Record<
   ComponentTimestampField,
   ListedTimestampField
@@ -92,12 +61,6 @@ export const componentTimestampFieldsCovered: Record<
     ComponentTimestampField.VariantLastSeenAt,
 };
 
-/**
- * A value the Postgres `timestamp` domain cannot hold. Malformed strings are
- * deliberately NOT degraded: rejecting those is the wire schema's job, and this
- * pre-pass must not quietly widen its own remit. `isBelowPgTimestampFloor`
- * already answers false for the `NaN` a malformed string parses to.
- */
 function isUnstorableTimestamp(value: unknown): boolean {
   return (
     typeof value === "string" && isBelowPgTimestampFloor(Date.parse(value))
@@ -170,26 +133,6 @@ function degradeComponent(
   return next;
 }
 
-/**
- * ISS-8735 — DELETE (rather than null) every synced timestamp that sits below
- * the Postgres timestamp floor, so the INSERT that used to throw mid-batch
- * cannot. `withDb` here is not a transaction, so that throw left earlier
- * components durable while the request 500'd and the desktop re-sent forever.
- *
- * Deleting is what makes every sink correct with NO change to `parseDateField`
- * / `parseUpdateDateField`: the create arm's `parseDateField(undefined)` writes
- * `null`; the update arm's `lastSeenAt ?? undefined` and
- * `parseUpdateDateField(undefined)` are no-ops, so a poisoned `uninstalledAt`
- * can never clear an existing tombstone (FEA-4011); the version row's
- * `contentFirstSeenAt ?? lastSeenAt` and the registry's
- * `scannedAt ?? lastSeenAt` fall through their existing chains; and a variant
- * falls back to the component's own observation time. Nulling would break each
- * of those fallbacks by supplying a value.
- *
- * Pure, and returns the SAME reference for a component with nothing to degrade.
- * The tally exists so the caller emits ONE warn for the whole request rather
- * than one per row (`apps/api/AGENTS.md`, Emission and Abuse Control).
- */
 export function degradeUnstorableComponentTimestamps(
   components: readonly SyncedComponent[]
 ): { components: SyncedComponent[]; degraded: DegradedTimestampTally } {

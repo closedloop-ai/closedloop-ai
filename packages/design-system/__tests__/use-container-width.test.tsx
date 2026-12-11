@@ -3,14 +3,6 @@ import { render, screen } from "@testing-library/react";
 import type { CSSProperties } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 
-/**
- * `vitest.setup.ts` already installs a global `ResizeObserver` shim that
- * reports a fixed 800x600 content box on `observe`. These tests rely on that
- * default for the "real measurement" path and only override the global where
- * the test needs a different box (zero, a border/content-box mismatch, or no
- * observer at all).
- */
-
 const SHIMMED_OBSERVER_WIDTH_PX = 800;
 const DEFAULT_CONTAINER_WIDTH_PX = 1024;
 const ZERO_CONTAINER_WIDTH_PX = 0;
@@ -55,7 +47,6 @@ function readProbe() {
   };
 }
 
-/** Report `widthPx` as the observed content-box width for every observer. */
 function stubObservedWidthPx(widthPx: number): () => void {
   const previous = Object.getOwnPropertyDescriptor(
     globalThis,
@@ -78,12 +69,8 @@ function stubObservedWidthPx(widthPx: number): () => void {
         this as unknown as ResizeObserver
       );
     }
-    unobserve() {
-      // no-op
-    }
-    disconnect() {
-      // no-op
-    }
+    unobserve() {}
+    disconnect() {}
   }
 
   Object.defineProperty(globalThis, "ResizeObserver", {
@@ -106,14 +93,6 @@ type TrackedObserver = {
   disconnected: boolean;
 };
 
-/**
- * Like `stubObservedWidthPx`, but hands back every observer the hook builds so
- * a test can fire one AFTER the hook was supposed to disconnect it.
- *
- * `disconnect` is honored here rather than being a no-op, which is the whole
- * point: a real `ResizeObserver` delivers nothing once disconnected, so a stub
- * that keeps delivering would let the hook pass with its cleanup deleted.
- */
 function trackObservedWidthPx(initialWidthPx: number): {
   observers: TrackedObserver[];
   setObservedWidthPx: (widthPx: number) => void;
@@ -188,7 +167,6 @@ function trackObservedWidthPx(initialWidthPx: number): {
   };
 }
 
-/** Remove `ResizeObserver` entirely, so only the synchronous seed can act. */
 function removeResizeObserver(): () => void {
   const previous = Object.getOwnPropertyDescriptor(
     globalThis,
@@ -202,7 +180,6 @@ function removeResizeObserver(): () => void {
   };
 }
 
-/** Give every element a fixed BORDER-box width via `getBoundingClientRect`. */
 function stubBorderBoxWidthPx(widthPx: number): () => void {
   const previous = Object.getOwnPropertyDescriptor(
     HTMLElement.prototype,
@@ -244,10 +221,6 @@ describe("useContainerWidth", () => {
   });
 
   it("does not call a zero box a measurement, and holds the wide default instead", () => {
-    // A detached container, a `display:none` subtree, or a keep-alive view
-    // parked off-screen. A caller picking between layouts on a breakpoint
-    // must not read 0 and render its narrow layout for a container that is
-    // merely hidden.
     restore = stubObservedWidthPx(ZERO_CONTAINER_WIDTH_PX);
 
     render(<Probe />);
@@ -259,9 +232,6 @@ describe("useContainerWidth", () => {
   });
 
   it("seeds the CONTENT box synchronously, the same box the observer reports", () => {
-    // `getBoundingClientRect().width` is the BORDER box; subtracting padding
-    // and border is what makes the synchronous seed agree with the observer's
-    // `contentRect.width`. Remove the observer so only the seed can act.
     const restoreRect = stubBorderBoxWidthPx(
       1108 + PROBE_PADDING_X_PX + PROBE_PADDING_X_PX
     );
@@ -284,8 +254,6 @@ describe("useContainerWidth", () => {
   });
 
   it("observes a container attached AFTER the first commit", () => {
-    // A caller that renders the measured wrapper conditionally attaches the
-    // node after mount; a mount-only effect would never observe it.
     const { rerender } = render(<ConditionalProbe attached={false} />);
 
     expect(readProbe()).toEqual({
@@ -313,14 +281,9 @@ describe("useContainerWidth", () => {
     rerender(<ConditionalProbe attached nodeKey="second" />);
 
     expect(readProbe()).toEqual({ width: 640, measured: "true" });
-    // A SECOND observer was built for the new node, and the first was let go.
     expect(tracked.observers).toHaveLength(2);
     expect(tracked.observers[0]?.disconnected).toBe(true);
 
-    // The stale observer firing late must not overwrite the live measurement.
-    // Without the effect's `observer.disconnect()` cleanup the first observer
-    // is still live here, delivers 1108, and the width snaps back to the node
-    // that is no longer on screen.
     tracked.observers[0]?.notify(1108);
 
     expect(readProbe()).toEqual({ width: 640, measured: "true" });

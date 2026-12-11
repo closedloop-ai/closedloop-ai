@@ -1,11 +1,3 @@
-/**
- * ISS-11283: the populated-row counterparts of the sparse-row suite for
- * `component-sync-source.ts`, over a REAL migrated store — every column
- * forwarded verbatim, the primary revision excluded from `variants` and used
- * as the `contentFirstSeenAt` source even when a newer revision exists, the
- * 64 KiB variants budget binding before the per-component ceiling, a NULL
- * content body, and per-session usage grouping.
- */
 import {
   SYNCED_COMPONENT_VARIANTS_MAX_SERIALIZED_BYTES,
   SyncedComponentVariantsTruncatedReason,
@@ -17,7 +9,6 @@ import {
 } from "../src/main/database/component-sync-source.js";
 import { type OpenTestPrisma, openTestPrisma } from "./prisma-test-utils.js";
 
-/** A variant body sized so exactly two fit the variants budget. */
 const VARIANT_BODY_CHARS = Math.floor(
   (SYNCED_COMPONENT_VARIANTS_MAX_SERIALIZED_BYTES - 2000) / 2
 );

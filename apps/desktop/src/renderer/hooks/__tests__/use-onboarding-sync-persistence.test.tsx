@@ -30,14 +30,6 @@ function installDesktopApi(
   });
 }
 
-/**
- * A bridge whose handler resolves `reply` verbatim, however malformed.
- *
- * Separate from `installDesktopApi` and typed `unknown` on purpose: the shapes
- * below are exactly the ones the call site's type forbids and the runtime can
- * still receive, so routing them through the typed installer would take a cast
- * to express and prove nothing about the boundary.
- */
 function installDesktopApiReturning(reply: unknown): void {
   Object.defineProperty(window, "desktopApi", {
     configurable: true,
@@ -46,8 +38,6 @@ function installDesktopApiReturning(reply: unknown): void {
 }
 
 function installBridgeWithNoRecordSyncConsent(): void {
-  // A bridge that exists but is missing this one method: the shape an older
-  // preload, mid-rollout, sends.
   Object.defineProperty(window, "desktopApi", {
     configurable: true,
     value: {},
@@ -69,9 +59,6 @@ afterEach(() => {
 
 describe("useOnboardingSyncPersistence (ISS-8346)", () => {
   it("resolves null and reports the failure when there is no desktop bridge at all", async () => {
-    // `window.desktopApi` is left undefined by the `beforeEach` above. `?.`
-    // RESOLVES `undefined` here rather than throwing, which is exactly the
-    // silent no-op this hook's own explicit null-check exists to stop.
     const { result } = renderHook(() => useOnboardingSyncPersistence(ORG_ID));
 
     const resolved: { current: CommittedSyncConsent | null } = {
@@ -104,10 +91,6 @@ describe("useOnboardingSyncPersistence (ISS-8346)", () => {
     installDesktopApi(vi.fn().mockRejectedValue(new Error("bridge down")));
     const { result } = renderHook(() => useOnboardingSyncPersistence(ORG_ID));
 
-    // A `persist` promise that REJECTS instead of resolving to `null` would
-    // throw inside this `act`, and Vitest would fail the test on that throw —
-    // resolving cleanly is itself the proof the rejection was caught, not
-    // left to surface as an unhandled renderer rejection.
     const resolved: { current: CommittedSyncConsent | null } = {
       current: null,
     };
@@ -141,10 +124,6 @@ describe("useOnboardingSyncPersistence (ISS-8346)", () => {
   });
 
   it("resolves null when the bridge RESOLVES nothing at all", async () => {
-    // The third silent failure, and the one that looks most like success: an
-    // older preload whose handler returns nothing satisfies the call site's type
-    // at compile time and resolves `undefined` at runtime. A `=== null` check
-    // misses it and the caller then reads `.level` off `undefined`.
     installDesktopApi(vi.fn().mockResolvedValue(undefined));
     const { result } = renderHook(() => useOnboardingSyncPersistence(ORG_ID));
 
@@ -159,11 +138,6 @@ describe("useOnboardingSyncPersistence (ISS-8346)", () => {
     expect(result.current.error).toBe(SAVE_FAILED_MESSAGE);
   });
 
-  // The fourth silent failure, and the one an `=== null` check cannot see: a
-  // reply ARRIVES and proves nothing. Each of these takes the success path
-  // unvalidated, publishing a committed answer nobody wrote — and the second
-  // and third also hand back an `organizationId` of `undefined` through a field
-  // this hook's own type declares as `string | null`.
   for (const [label, reply] of [
     ["an empty object", {}],
     ["a level with no organization", { level: "bogus" }],
@@ -190,10 +164,6 @@ describe("useOnboardingSyncPersistence (ISS-8346)", () => {
   }
 
   it("accepts a level this build has not heard of, provided the reply proves a commit", async () => {
-    // The skew control for the four above: an unknown level from a WORKING
-    // bridge is a write that landed, so it must not be reported as a failure.
-    // The level itself falls back to the requested one, which is what
-    // `committedSyncConsentLevel` is for.
     installDesktopApiReturning({
       level: "some-future-level",
       organizationId: ORG_ID,
@@ -215,8 +185,6 @@ describe("useOnboardingSyncPersistence (ISS-8346)", () => {
   });
 
   it("keeps the requested level when main returns one the consent surface does not offer", async () => {
-    // `redacted` is a real `DataSyncLevel`, but no consent surface offers it —
-    // the wider producer set is not one this renderer may echo as a choice.
     installDesktopApi(
       vi.fn().mockResolvedValue({
         level: DataSyncLevel.Redacted,

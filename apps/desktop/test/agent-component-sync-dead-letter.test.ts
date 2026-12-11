@@ -1,16 +1,3 @@
-/**
- * @file agent-component-sync-dead-letter.test.ts
- * @description Unit coverage for the ISS-4542 component-sync dead-letter tracker
- * (`ComponentSyncDeadLetterTracker`). Exercises the pure state machine directly
- * with an explicit `nowMs` clock (no wall-clock reliance): the bounded per-
- * boundary failure budget, dead-lettering a batch to the back of the line, the
- * drained re-attempt selection, the doubling backoff, and the bounded
- * quarantine.
- *
- * The ISS-8593 DURABILITY half — the persisted `attempts`/`tombstoned`/deadline
- * record, resumed backoff across a restart, and tombstone-safe cap eviction —
- * lives in the sibling `agent-component-dead-letter-durability.test.ts`.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { ComponentDeadLetterRecord } from "../src/main/agent-sync/agent-component-dead-letter-persistence.js";
@@ -38,7 +25,6 @@ test("dead-letter: a batch is retried in place below the threshold, then dead-le
   const ids = ["a", "b", "c"];
   const now = 1_000_000;
 
-  // Below the threshold: retry in place, nothing dead-lettered yet.
   for (let i = 1; i < COMPONENT_DEAD_LETTER_FAILURE_THRESHOLD; i++) {
     const dead = tracker.recordBatchFailure(BOUNDARY, ids, now);
     assert.equal(
@@ -49,7 +35,6 @@ test("dead-letter: a batch is retried in place below the threshold, then dead-le
     assert.equal(tracker.size, 0, "nothing dead-lettered below the budget");
   }
 
-  // At the threshold: the whole batch dead-letters to the back of the line.
   const dead = tracker.recordBatchFailure(BOUNDARY, ids, now);
   assert.equal(dead, true, "reaching the budget dead-letters the batch");
   assert.equal(
@@ -62,8 +47,6 @@ test("dead-letter: a batch is retried in place below the threshold, then dead-le
 test("dead-letter: a successful send clears the boundary's failure budget", () => {
   const tracker = new ComponentSyncDeadLetterTracker();
   const now = 2_000_000;
-  // One below threshold, then a success clears it, so the next failure starts
-  // fresh and does NOT tip into a dead-letter early.
   for (let i = 1; i < COMPONENT_DEAD_LETTER_FAILURE_THRESHOLD; i++) {
     tracker.recordBatchFailure(BOUNDARY, ["a"], now);
   }
@@ -85,8 +68,6 @@ test("dead-letter: a due id is re-attempted immediately after the initial dead-l
   }
   assert.equal(tracker.size, 1);
 
-  // The initial dead-letter is due immediately (a deferral to the back, not a
-  // delay), so once the lane drains it is picked for re-attempt.
   const due = tracker.takeDueDeadLetters(now, 10);
   assert.deepEqual(
     due,
@@ -105,7 +86,6 @@ test("dead-letter: a failed re-attempt backs off (doubling) and is not due until
     tracker.recordBatchFailure(BOUNDARY, ["a"], now);
   }
 
-  // First re-attempt fails → backoff window = BASE.
   tracker.noteReattemptResult(["a"], false, now);
   assert.deepEqual(
     tracker.takeDueDeadLetters(now, 10),
@@ -126,14 +106,12 @@ test("dead-letter: bounded — an id is QUARANTINED after the max re-attempt cou
     tracker.recordBatchFailure(BOUNDARY, ["a"], now);
   }
 
-  // Fail every re-attempt up to the cap. Each iteration advances the clock past
-  // the (growing) backoff window so the id is due, then fails again.
   for (
     let attempt = 0;
     attempt < COMPONENT_DEAD_LETTER_MAX_ATTEMPTS;
     attempt++
   ) {
-    now += COMPONENT_DEAD_LETTER_RETRY_MAX_MS; // always past any window
+    now += COMPONENT_DEAD_LETTER_RETRY_MAX_MS;
     const due = tracker.takeDueDeadLetters(now, 10);
     assert.deepEqual(
       due,
@@ -143,8 +121,6 @@ test("dead-letter: bounded — an id is QUARANTINED after the max re-attempt cou
     tracker.noteReattemptResult(["a"], false, now);
   }
 
-  // Past the cap: quarantined. Still counted (never hard-dropped) but no longer
-  // auto-retried even far in the future.
   assert.equal(
     tracker.size,
     1,
@@ -184,7 +160,6 @@ test("dead-letter: clear() drops all boundary counters and dead-letters (identit
   assert.ok(tracker.size > 0);
   tracker.clear();
   assert.equal(tracker.size, 0, "clear() empties the dead-letter set");
-  // A fresh single failure after clear() must not dead-letter (counter reset).
   const dead = tracker.recordBatchFailure(BOUNDARY, ["a"], now);
   assert.equal(dead, false, "boundary counters were cleared too");
 });
@@ -192,8 +167,6 @@ test("dead-letter: clear() drops all boundary counters and dead-letters (identit
 test("dead-letter: the in-memory dead-letter set is bounded (oldest evicted at the cap)", () => {
   const tracker = new ComponentSyncDeadLetterTracker();
   const now = 8_000_000;
-  // Dead-letter more distinct ids than the cap; each single-id batch dead-letters
-  // once it clears the per-boundary budget on its own distinct boundary.
   const overCap = COMPONENT_MAX_DEAD_LETTERED_IDS + 25;
   for (let i = 0; i < overCap; i++) {
     const boundary = buildComponentBoundaryKey("t", `id-${i}`);
@@ -211,7 +184,6 @@ test("dead-letter: the in-memory dead-letter set is bounded (oldest evicted at t
 test("dead-letter durability: deadLetteredIds() snapshots the set and seedDeadLetters re-drives it (cold-restart never-drop)", () => {
   const tracker = new ComponentSyncDeadLetterTracker();
   const now = 9_000_000;
-  // Dead-letter two ids, then quarantine one of them (never auto-retried).
   for (let i = 0; i < COMPONENT_DEAD_LETTER_FAILURE_THRESHOLD; i++) {
     tracker.recordBatchFailure(BOUNDARY, ["a", "b"], now);
   }
@@ -224,7 +196,6 @@ test("dead-letter durability: deadLetteredIds() snapshots the set and seedDeadLe
     clock += COMPONENT_DEAD_LETTER_RETRY_MAX_MS;
     tracker.noteReattemptResult(["a"], false, clock);
   }
-  // "a" is quarantined; the snapshot still includes it (persisted, not dropped).
   const snapshot = tracker.deadLetterState();
   assert.deepEqual(
     snapshot.map((record) => record.id).sort(),
@@ -232,8 +203,6 @@ test("dead-letter durability: deadLetteredIds() snapshots the set and seedDeadLe
     "snapshot includes quarantined ids"
   );
 
-  // Simulate a cold restart. Re-seeded WITHOUT the ISS-8593 bookkeeping, i.e. the
-  // pre-ISS-8593 durable shape a legacy cursor row still hands back.
   const afterRestart = new ComponentSyncDeadLetterTracker();
   afterRestart.seedDeadLetters(
     snapshot.map((record) => record.id),
@@ -244,8 +213,6 @@ test("dead-letter durability: deadLetteredIds() snapshots the set and seedDeadLe
     2,
     "re-seeded both dead-letters after restart"
   );
-  // Both are due immediately (fresh window) — even the previously-quarantined one
-  // is re-driven once, so it is never permanently stranded past the cursor.
   assert.deepEqual(
     afterRestart.takeDueDeadLetters(clock, 10).sort(),
     ["a", "b"],
@@ -259,14 +226,12 @@ test("dead-letter durability: seedDeadLetters does not reset an already-tracked 
   for (let i = 0; i < COMPONENT_DEAD_LETTER_FAILURE_THRESHOLD; i++) {
     tracker.recordBatchFailure(BOUNDARY, ["a"], now);
   }
-  // Fail one re-attempt so "a" is in a backoff window (not due now).
   tracker.noteReattemptResult(["a"], false, now);
   assert.deepEqual(
     tracker.takeDueDeadLetters(now, 10),
     [],
     "in backoff, not due"
   );
-  // A live re-seed of the same id must NOT reset it to due-immediately.
   tracker.seedDeadLetters(["a"], now);
   assert.deepEqual(
     tracker.takeDueDeadLetters(now, 10),
@@ -331,7 +296,6 @@ test("componentDeadLetterRetryDelayMs: doubles per attempt and clamps at the cap
     componentDeadLetterRetryDelayMs(3),
     COMPONENT_DEAD_LETTER_RETRY_BASE_MS * 4
   );
-  // A very large attempt count clamps rather than overflowing to Infinity.
   assert.equal(
     componentDeadLetterRetryDelayMs(1000),
     COMPONENT_DEAD_LETTER_RETRY_MAX_MS
@@ -349,17 +313,6 @@ test("classifyComponentSyncHttpStatus: 2xx is Accepted", () => {
 });
 
 test("classifyComponentSyncHttpStatus: auth/timeout/rate-limit/5xx and an UNCODED 400 are LaneFailure (never charge the poison budget)", () => {
-  // The exact statuses davetho called out: 401/403 must NOT walk the inventory
-  // forward, 408/429 are transient, and every 5xx is a server-side outage. An
-  // UNCODED 400 joins them (davetho follow-up). Since ISS-8609 the route codes
-  // its skew 400 `schema_version_unsupported`, so what is left bare is a server
-  // predating that deploy plus the two shared write-lane helpers (ISS-10090) —
-  // and each 400s every page, so dead-lettering one would walk the whole
-  // inventory forward on one side of the skew.
-  //
-  // 409 joins them too as of PRD-699 C1 (ISS-8614): Appendix A verified it
-  // unreachable on this route, so the lane no longer carries a verdict for it and
-  // it takes the standard's own ENVIRONMENTAL default.
   for (const status of [400, 401, 403, 408, 409, 429, 500, 502, 503, 504]) {
     assert.equal(
       classifyComponentSyncHttpStatus(status),
@@ -370,13 +323,6 @@ test("classifyComponentSyncHttpStatus: auth/timeout/rate-limit/5xx and an UNCODE
 });
 
 test("ISS-8609 cross-version: an INSTALLED build that reads no body folds a coded 400 exactly as a bare one", () => {
-  // The acceptance criterion's "old client + new server unaffected" half, made
-  // explicit. A desktop predating ISS-8609 never reads the response body, so it
-  // calls this classifier with ONE argument — and the absent second argument is
-  // precisely what that build is. Every verdict must be the pre-ISS-8609 verdict,
-  // whatever code the new server put on the wire, because the old build cannot
-  // see it. Asserted in both directions so a fold that collapsed to one outcome
-  // would fail: the deferring arm AND the charging arm.
   assert.equal(
     classifyComponentSyncHttpStatus(400),
     ComponentSyncSendOutcome.LaneFailure
@@ -388,9 +334,6 @@ test("ISS-8609 cross-version: an INSTALLED build that reads no body folds a code
 });
 
 test("classifyComponentSyncHttpStatus: permanent per-batch 4xx are BatchRejected (the only class that dead-letters)", () => {
-  // 422 stays here deliberately (PRD-699 v2): it is this route's primary
-  // validation rejection, and deferring it environmentally would strand a
-  // permanently-invalid batch forever instead of clearing the keyset boundary.
   for (const status of [413, 422]) {
     assert.equal(
       classifyComponentSyncHttpStatus(status),
@@ -400,7 +343,6 @@ test("classifyComponentSyncHttpStatus: permanent per-batch 4xx are BatchRejected
   }
 });
 
-/** A no-op transition logger for the recovery-path tests. */
 function noopDiag() {
   return { note: () => undefined, set: () => undefined };
 }
@@ -411,7 +353,6 @@ function resultFor(outcome: ComponentSyncSendOutcome): ComponentSyncSendResult {
 
 test("recoverComponentDeadLetters: a LaneFailure re-attempt does NOT advance the row toward quarantine", async () => {
   const tracker = new ComponentSyncDeadLetterTracker();
-  // Dead-letter a single id at t0 by exhausting its boundary budget.
   const now = 1_000_000;
   for (let i = 0; i < COMPONENT_DEAD_LETTER_FAILURE_THRESHOLD; i++) {
     tracker.recordBatchFailure(BOUNDARY, ["poison"], now);
@@ -422,8 +363,6 @@ test("recoverComponentDeadLetters: a LaneFailure re-attempt does NOT advance the
     "due immediately after dead-letter"
   );
 
-  // A lane-wide failure during recovery must leave the entry due and NOT advance
-  // its backoff — otherwise a transient outage could quarantine a healthy row.
   const ran = await recoverComponentDeadLetters({
     tracker,
     batchLimit: 10,
@@ -483,9 +422,6 @@ test("recoverComponentDeadLetters: an empty load does NOT drop the dead-letter (
   }
   assert.equal(tracker.size, 1, "poison dead-lettered");
 
-  // The loader returns [] — which app.ts also does when the DB host is down.
-  // The old code dropped the id here (treated it as confirmed deletion); the
-  // never-drop invariant requires it to stay queued.
   let sendCalls = 0;
   const ran = await recoverComponentDeadLetters({
     tracker,
@@ -534,10 +470,6 @@ test("recoverComponentDeadLetters: an Accepted re-attempt clears the dead-letter
 });
 
 test("recoverComponentDeadLetters: a gate close during the load aborts BEFORE the send (isCurrent re-checked pre-send)", async () => {
-  // ISS-4623 (davetho review): `isCurrent` folds in the live egress gate +
-  // compute target. If it goes false during the `loadComponentRows` await (a
-  // policy close / account switch), the recovery must abort BEFORE `sendComponents`
-  // — not POST the batch and only skip the outcome recording afterward.
   const tracker = new ComponentSyncDeadLetterTracker();
   const now = 4_000_000;
   for (let i = 0; i < COMPONENT_DEAD_LETTER_FAILURE_THRESHOLD; i++) {
@@ -551,7 +483,6 @@ test("recoverComponentDeadLetters: a gate close during the load aborts BEFORE th
     tracker,
     batchLimit: 10,
     loadComponentRows: (ids) => {
-      // The gate closes (policy true→false / target switch) mid-load.
       current = false;
       return Promise.resolve(
         ids.map((id) => ({ externalId: id, componentKind: "mcp" }))
@@ -578,12 +509,6 @@ test("recoverComponentDeadLetters: a gate close during the load aborts BEFORE th
   );
 });
 
-// ISS-5347 (tamsinb review): the module header promised a throwing persist
-// observer "cannot escape into the lane's drain", but that only held for the
-// Persisted/Failed reports inside the promise chain. The Unavailable report runs
-// SYNCHRONOUSLY on `advanceComponentCursor`'s own stack, so a throw there
-// propagated out through `applyCursorAdvance` and aborted the lane tick. All
-// three paths must now be equally contained.
 test("advanceComponentCursor: a throwing observer on the no-persist path cannot escape the advance", () => {
   let observed: ComponentCursorPersistOutcome | null = null;
   const next = advanceComponentCursor(

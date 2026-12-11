@@ -15,23 +15,6 @@ import { VIBE_SEED_ORGANIZATION } from "../core/seed-identity";
 import type { VibeSeedContext } from "../stage";
 import type { SeededRepository } from "./store-links";
 
-/**
- * ISS-12017: the repositories the golden sessions actually worked in, given to
- * the vibe org the way production learns of them. The base seed's only
- * repository is a placeholder no golden session ran in, so without these no
- * session could link to a branch.
- *
- * The vibe store rewrites the corpus's repositories to Acme's (ISS-12135):
- * `acme-co/acme-web`, the base seed's own repository, joins the org's active GitHub App installation
- * through `bulkUpsertInstallationRepositories`, the write
- * `githubService.addRepositories` makes for the `installation_repositories`
- * "added" webhook (the service module itself pulls in Clerk, which this
- * runtime cannot load), with the webhook's default-branch authority. `acme-co/agent-toolkit`
- * is added as a public repository through the branches web seed's own
- * `PublicRepository` writer (production's `addPublicRepository` would look the
- * repository up on GitHub first).
- */
-
 type InstalledRepository = SeededRepository & {
   readonly githubRepoId: number;
   readonly owner: string;
@@ -59,7 +42,6 @@ export const CLAUDE_PLUGINS_REPOSITORY: SeedRepositoryAuthority &
   cwdPattern: /(?:^|\/)agent-toolkit(?:\/|$)/,
 };
 
-/** Every repository the org holds authority for after this step, for ref inference. */
 export const SEEDED_REPOSITORIES: readonly SeededRepository[] = [
   SYMPHONY_REPOSITORY,
   CLAUDE_PLUGINS_REPOSITORY,

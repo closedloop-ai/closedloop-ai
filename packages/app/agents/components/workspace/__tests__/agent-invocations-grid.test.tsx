@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 import { DateRange } from "../../../../shared/lib/format-utils";
 import { AppCoreStoryProviders } from "../../../../shared/storybook/decorators";
 import { DEFAULT_SESSION_FACET_FILTERS } from "../../../lib/session-filter-adapter";
+import { expandedToolbar } from "../../sessions/__tests__/sessions-toolbar-mount-harness";
 import {
   createAgentSessionListItemFixture,
   createFullyPopulatedSessionsUsageFixture,
@@ -87,7 +88,9 @@ describe("component invocation sessions grid", () => {
     );
     expect(reads).not.toHaveBeenCalledWith(slug, []);
     expect(
-      screen.getByRole("button", { name: "Failed reviews" })
+      expandedToolbar().getByRole("button", {
+        name: "Failed reviews",
+      })
     ).toBeInTheDocument();
     first.unmount();
     const second = mount("skill::different");
@@ -161,8 +164,9 @@ describe("component invocation sessions grid", () => {
       await screen.findByRole("link", { name: "Review 0" })
     ).toHaveAttribute("href", "/sessions/session-0");
     expect(reads).toHaveBeenCalledWith(detail.slug, "0", ["updated:desc"]);
-    expect(screen.getByRole("button", { name: "Views" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Group" })).toBeInTheDocument();
+    const toolbar = expandedToolbar();
+    expect(toolbar.getByRole("button", { name: "Views" })).toBeInTheDocument();
+    expect(toolbar.getByRole("button", { name: "Group" })).toBeInTheDocument();
     await user.click(
       await screen.findByRole("button", { name: "Add Review 0 to favorites" })
     );

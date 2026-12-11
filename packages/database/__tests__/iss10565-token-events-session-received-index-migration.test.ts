@@ -3,18 +3,6 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { PREVIEW_SKIPPABLE_CONCURRENT_INDEX_MIGRATIONS } from "../scripts/preview-heavy-migrations-core.mjs";
 
-/**
- * ISS-10565 — the `(agent_session_id, created_at)` index the Branch analytics
- * refresh pass probes once per session to ask whether it received anything
- * since it was materialized (`branchSessionReceivedSinceMaterializedSql`).
- * Without it every probe reads the session's whole history, which is the cost
- * this index exists to remove. The plan that uses it is pinned by
- * `apps/api/app/branches/branch-analytics-rollup-completeness.integration.test.ts`
- * ("re-reads only the history of a session that received an event ...").
- *
- * Reads declarative migration.sql DDL only, per `packages/database/AGENTS.md`.
- */
-
 const INDEX_MIGRATION =
   "20261006160000_iss10565_token_events_session_received_index";
 

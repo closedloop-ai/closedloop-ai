@@ -3,7 +3,6 @@ import type { DesktopPrisma, DesktopPrismaReader } from "./prisma-client.js";
 import { buildUsageFilterClause } from "./session-aggregate-filters.js";
 import { readRepositoryScopedSnapshot } from "./session-repository-snapshot.js";
 
-/** Probe repository identities outside the transaction; group SQL reads in one snapshot. */
 export function readResolvedUsageSnapshot<T>(
   prisma: DesktopPrisma,
   filters: AgentSessionUsageAggregateFilters,

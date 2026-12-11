@@ -28,13 +28,6 @@ const selectedFileContentInputSchema = z.object({
   maxBytes: z.number().int().positive(),
 });
 
-/**
- * Read both applicable sides of one selected PR file at the immutable refs in
- * its evidence. The requested path must belong to that evidence collection;
- * no Branch-current cache or fallback path participates. When supplied, the
- * caller signal cancels both applicable sides and rejects instead of being
- * projected as independent provider failures.
- */
 export async function getSelectedPullRequestFileContentEvidence(
   octokit: Octokit,
   evidence: SelectedPullRequestEvidence,

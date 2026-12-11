@@ -1,19 +1,6 @@
 import { z } from "zod";
 
-/**
- * ISS-12135: how far each instant of the golden corpus moves in a vibe
- * environment, shared by the vibe store build (which shifts the store's
- * columns and session JSON) and the web seed (which shifts the transcripts it
- * uploads), so a session's transcript reads on the same clock as its row.
- *
- * Every instant moves by `shiftMs`, and further forward by the `closeMs` of
- * each idle gap after it, so each gap closes and the newest session lands on
- * the run's `now`. Instants at or after `importStartedAt` were stamped by the
- * store's import, not recorded in the corpus, and do not move.
- */
-
 export const vibeCorpusIdleGapSchema = z.object({
-  /** The start of the session that ends the gap; every earlier instant moves `closeMs` further. */
   beforeIso: z.iso.datetime(),
   closeMs: z.number().int().nonnegative(),
 });
@@ -26,18 +13,15 @@ export const vibeCorpusTimeMapSchema = z.object({
 });
 export type VibeCorpusTimeMap = z.infer<typeof vibeCorpusTimeMapSchema>;
 
-/** The file beside a vibe store that records the time map its build applied. */
 export function vibeCorpusTimeMapPath(storePath: string): string {
   return `${storePath}.time-map.json`;
 }
 
 export type VibeCorpusOffsets = {
-  /** The offset of every instant before `beforeIso`, oldest boundary first. */
   readonly boundaries: readonly {
     readonly beforeIso: string;
     readonly offsetMs: number;
   }[];
-  /** The offset of every instant after the last boundary. */
   readonly lastMs: number;
 };
 
@@ -70,7 +54,6 @@ export function vibeCorpusOffsetAt(
   return boundary === undefined ? offsets.lastMs : boundary.offsetMs;
 }
 
-/** Every ISO-8601 instant written into `text` (a JSON value, a JSONL transcript), shifted by the map. */
 export function shiftVibeCorpusInstants(
   text: string,
   map: VibeCorpusTimeMap

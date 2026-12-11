@@ -38,15 +38,6 @@ function renderWelcomeStep(): void {
   );
 }
 
-/**
- * ISS-11397. The default is what ships: no host — not `apps/app`, not the
- * desktop renderer — passes `privacyHref`, so a root-relative default is a 404
- * on both. In `apps/app` it resolves against `app.closedloop.ai`, which does not
- * serve the marketing route; in the desktop renderer it resolves against the
- * `app://` scheme, which serves bundled assets only. That is the regression this
- * file exists to stop coming back, so it asserts the rendered ANCHOR on the very
- * first onboarding step rather than the helper alone.
- */
 describe("guided onboarding legal links", () => {
   afterEach(() => {
     setWebUrl(originalWebUrl);
@@ -77,9 +68,6 @@ describe("guided onboarding legal links", () => {
   });
 
   it("falls back to the production marketing origin when the bundle carries no web url", () => {
-    // The desktop renderer's case: `NEXT_PUBLIC_WEB_URL` is a Next inline and
-    // the Vite renderer build defines nothing for it, so the fallback is the
-    // href that actually ships there.
     setWebUrl(undefined);
 
     renderWelcomeStep();

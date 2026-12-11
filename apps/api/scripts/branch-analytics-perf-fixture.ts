@@ -1,16 +1,3 @@
-/**
- * Seed and benchmark a local Branch analytics corpus.
- *
- * Usage from the repo root after starting and migrating the local database:
- *   just db-start
- *   just db-migrate
- *   DATABASE_URL=postgresql://postgres:postgres@localhost:5432/closedloop_ai \
- *   pnpm -C apps/api exec tsx --conditions=react-server \
- *     scripts/branch-analytics-perf-fixture.ts --branches 1500 --iterations 6
- *
- * The fixture owns one synthetic organization slug and deletes only rows under
- * that organization before reseeding.
- */
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { chmod, mkdir, writeFile } from "node:fs/promises";
@@ -50,14 +37,19 @@ import {
   withDb,
 } from "@repo/database";
 import { selectBranchServerRows } from "@repo/lib/branches/branch-list-page";
+import { drainUntilQuiescent } from "@/__tests__/support/stored-values/drain-until-quiescent";
 import { apiKeysService } from "@/app/api-keys/service";
+import { readBranchAnalytics } from "@/app/branches/branch-analytics-read";
+import { BranchCandidateActivity } from "@/app/branches/branch-candidate-activity-sql";
 import { getBranchCandidateSnapshots } from "@/app/branches/branch-candidate-read";
+import { createBranchListEnrichmentDomain } from "@/app/branches/branch-list-enrichment";
 import { projectBranchListRows } from "@/app/branches/branch-list-projection";
 import type { BranchListOperationQuery } from "@/app/branches/branch-list-query";
 import {
   getBranchAnalyticsRows,
   getBranchRowsById,
 } from "@/app/branches/branch-read-service/persisted-row-read";
+import { listServerPageBranches } from "@/app/branches/branch-read-service/server-page-list";
 import { getBranchServerAnalyticsRows } from "@/app/branches/branch-server-analytics-cohort";
 import { toBranchServerPageQuery } from "@/app/branches/branch-server-page-query";
 import {
@@ -110,7 +102,6 @@ async function main() {
   await runBranchAnalyticsPerfFixtureScript();
 }
 
-/** Run the fixture CLI behind injectable process boundaries for guard tests. */
 export async function runBranchAnalyticsPerfFixtureScript({
   argv = process.argv.slice(2),
   env = process.env,
@@ -168,6 +159,7 @@ export async function runBranchAnalyticsPerfFixtureScript({
     }
     if (shouldSeed) {
       seededIdentity = await seedFixture(client, options);
+      await drainUntilQuiescent();
     }
     if (args.values["credentials-out"]) {
       const identity =
@@ -394,7 +386,6 @@ async function seedFixture(
       headSha: shaFor(branchIndex),
       headShaSource: "explicit_sync",
       headShaObservedAt: activityAt,
-      lastActivityAt: activityAt,
       firstPushedAt: activityAt,
       pushSource: BranchPushSource.Session,
       fileCacheStatus: "fresh",
@@ -453,6 +444,7 @@ async function seedFixture(
         updatedAt: activityAt,
       });
       sessionDetails.push({
+        organizationId: organization.id,
         artifactId: sessionId,
         computeTargetId: computeTarget.id,
         externalSessionId: `${FIXTURE_SLUG}-${branchIndex}-${sessionIndex}`,
@@ -641,11 +633,36 @@ async function benchmarkFixture(
   });
   const query: BranchListOperationQuery = {
     pageMode: BranchListPageMode.Server,
-    limit: 20,
+    limit: 25,
     offset: 0,
-    startDate: new Date(NOW.getTime() - 90 * 24 * 60 * 60 * 1000),
+    startDate: new Date(NOW.getTime() - 7 * 24 * 60 * 60 * 1000),
+    endDate: NOW,
     evaluationNow: NOW,
   };
+  logger.log(
+    `[branch-analytics-perf] scope=7d pageSize=25 clock=${NOW.toISOString()} seededBranches=${await db.branchDetail.count({ where: { artifact: { organizationId: organization.id } } })}`
+  );
+  const readPage = () =>
+    listServerPageBranches(
+      db,
+      organization.id,
+      undefined,
+      query,
+      NOW,
+      createBranchListEnrichmentDomain()
+    );
+  const firstPage = await measure(
+    "first server page after seed (database pages warm)",
+    1,
+    readPage,
+    (page) => `rows=${page.items.length} total=${page.total}`
+  );
+  const firstSummary = await measure(
+    "first full analytics after seed (database pages warm)",
+    1,
+    () => readBranchAnalytics(organization.id, query),
+    (analytics) => `metrics=${Object.keys(analytics).length}`
+  );
   await oldProjectedServerAnalyticsRows(db, organization.id, query, NOW);
   await getBranchServerAnalyticsRows(
     db,
@@ -658,7 +675,7 @@ async function benchmarkFixture(
     "projected server analytics rows",
     options.iterations,
     () => oldProjectedServerAnalyticsRows(db, organization.id, query, NOW),
-    (rows) => rows.length
+    (rows) => `rows=${rows.length}`
   );
   const direct = await measure(
     "direct server analytics rows",
@@ -670,9 +687,28 @@ async function benchmarkFixture(
         query,
         NOW.toISOString()
       ),
-    (rows) => rows.length
+    (rows) => `rows=${rows.length}`
   );
-  for (const result of [projected, direct]) {
+  const pages = await measure(
+    "warm server page",
+    options.iterations,
+    readPage,
+    (page) => `rows=${page.items.length} total=${page.total}`
+  );
+  const summaries = await measure(
+    "warm full analytics",
+    options.iterations,
+    () => readBranchAnalytics(organization.id, query),
+    (analytics) => `metrics=${Object.keys(analytics).length}`
+  );
+  for (const result of [
+    firstPage,
+    firstSummary,
+    projected,
+    direct,
+    pages,
+    summaries,
+  ]) {
     logger.log(
       `[branch-analytics-perf] ${result.label}: ${result.detail} avg=${average(
         result.samplesMs
@@ -692,13 +728,14 @@ async function oldProjectedServerAnalyticsRows(
   const candidates = await getBranchCandidateSnapshots(
     db,
     organizationId,
-    query
+    query,
+    BranchCandidateActivity.Stored
   );
   const rows = await getBranchRowsById(
     db,
     organizationId,
     candidates.map((candidate) => candidate.id),
-    candidates
+    now
   );
   const projected = await projectBranchListRows(
     db,
@@ -725,7 +762,7 @@ async function measure<Row>(
   label: string,
   iterations: number,
   callback: () => Promise<Row>,
-  rowCountFor: (result: Row) => number
+  detailFor: (result: Row) => string
 ): Promise<BenchResult> {
   const samplesMs: number[] = [];
   let detail = "";
@@ -733,7 +770,7 @@ async function measure<Row>(
     const start = performance.now();
     const result = await callback();
     samplesMs.push(performance.now() - start);
-    detail = `rows=${rowCountFor(result)}`;
+    detail = detailFor(result);
   }
   return { label, samplesMs, detail };
 }

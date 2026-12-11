@@ -12,14 +12,6 @@ import {
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-/**
- * ISS-10309. `TableSavedViewsMenu` (the v2 apply-or-save menu) is mounted
- * closed by the grid-table-toolbar story, which checks its trigger and nothing
- * else. It owns three decisions: what the closed trigger claims, which scope
- * sections the open menu lists, and the save dialog's blank-name gate and
- * reset. The last two sit behind states no story opens.
- */
-
 const VIEWS: TableSavedView[] = [
   { id: "mine", name: "My rows", scope: TableSavedViewScope.Personal },
   { id: "team", name: "Team rows", scope: TableSavedViewScope.Team },
@@ -42,7 +34,6 @@ function renderMenu(
   return props;
 }
 
-/** Radix opens on pointerdown, not click. */
 function openMenu(triggerName: string) {
   fireEvent.pointerDown(screen.getByRole("button", { name: triggerName }), {
     button: 0,
@@ -95,7 +86,6 @@ describe("TableSavedViewsMenu open menu", () => {
     expect(labels[1].compareDocumentPosition(labels[2])).toBe(
       Node.DOCUMENT_POSITION_FOLLOWING
     );
-    // Two between the three sections, one above the save item.
     expect(within(menu).getAllByRole("separator")).toHaveLength(3);
   });
 
@@ -106,14 +96,10 @@ describe("TableSavedViewsMenu open menu", () => {
     expect(within(menu).getByText("Personal views")).toBeInTheDocument();
     expect(within(menu).queryByText("Team views")).toBeNull();
     expect(within(menu).queryByText("Project views")).toBeNull();
-    // Only the separator above the save item.
     expect(within(menu).getAllByRole("separator")).toHaveLength(1);
   });
 
   it("still draws a leading separator when the first listed section is not personal", () => {
-    // Pins current behavior; looks odd because the separator keys off the
-    // section's fixed index, not its rendered position, so a menu whose first
-    // visible section is Team opens with a divider above its first heading.
     renderMenu({ views: [VIEWS[1]] });
     const menu = openMenu("Views");
 
@@ -122,19 +108,6 @@ describe("TableSavedViewsMenu open menu", () => {
       first.compareDocumentPosition(within(menu).getByText("Team views"))
     ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(within(menu).getAllByRole("separator")).toHaveLength(2);
-  });
-
-  it("shows the check only on the applied view", () => {
-    renderMenu({ activeViewId: "team" });
-    const menu = openMenu("Team rows");
-
-    const checkOf = (name: string) =>
-      within(menu)
-        .getByRole("menuitem", { name })
-        .querySelector("svg") as SVGElement;
-    expect(checkOf("Team rows")).toHaveClass("opacity-100");
-    expect(checkOf("My rows")).toHaveClass("opacity-0");
-    expect(checkOf("Project rows")).toHaveClass("opacity-0");
   });
 
   it("applies the selected view by id", () => {

@@ -1,11 +1,3 @@
-/**
- * @file component-invocation-identity-restore.test.ts
- * @description ISS-6571 — the single-owner rule that stops a re-derivation from
- * re-imposing a delegation claim it just MOVED is scoped PER COMPONENT KIND,
- * because one delegating tool use legitimately owns two rows of different kinds.
- * The end-to-end rebuild witness (`data-revision-contested-claim-rebuild.test.ts`)
- * reads only `subagent:%` rows, so it cannot see this collapse.
- */
 import assert from "node:assert/strict";
 import {
   AgentComponentInvocationAnchorKind,
@@ -87,9 +79,6 @@ function priorSubagentRow(): PriorInvocationEvidenceRow {
 }
 
 test("the orchestration row's claim does not strip the subagent row of the same delegation", () => {
-  // The `Agent`/`Task` call and what it delegated to are two rows carrying ONE
-  // `delegationClaimKey`. Only the orchestration row re-derives a fresh claim
-  // here; the subagent row must still recover its own from its prior.
   const subagent = candidate({
     externalInvocationId: `subagent:${AGENT_ID}`,
     componentKind: AgentComponentInvocationKind.Subagent,
@@ -114,9 +103,6 @@ test("the orchestration row's claim does not strip the subagent row of the same 
 });
 
 test("a prior measured span is restored only onto the same spawning call", () => {
-  // whitlockk on #8910: a delegation repair can keep the stable subagent id while
-  // moving its claim from completed call A to unfinished call B. A's timing is
-  // not B's, so B stays unmeasured; the unmoved control still recovers it.
   const prior = {
     ...priorSubagentRow(),
     durationMs: 10_000,

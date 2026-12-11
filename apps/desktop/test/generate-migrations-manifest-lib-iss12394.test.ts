@@ -1,7 +1,3 @@
-/**
- * ISS-12394 — the migrations-manifest generator's refusal and write branches,
- * driven against temp fixtures.
- */
 import { createHash } from "node:crypto";
 import {
   existsSync,
@@ -58,7 +54,6 @@ function writeMigration(name: string, sql: string): void {
 describe("healLegacyManifest", () => {
   it("reports an Error's message and does not throw when removal fails", () => {
     const legacy = legacyManifestPath(appDir);
-    // A directory at the legacy path makes a non-recursive rmSync throw.
     mkdirSync(path.join(legacy, "child"), { recursive: true });
     const lines: string[] = [];
 

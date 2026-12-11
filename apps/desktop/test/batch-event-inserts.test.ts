@@ -1,11 +1,3 @@
-// perf/desktop-batch-event-inserts: the import path now writes per-event rows
-// and token_events rows via chunked multi-row INSERTs instead of one INSERT per
-// row. These tests pin the behavior-preserving contract: importing a session
-// with MANY events writes ALL of them correctly, the chunking is exercised
-// (event count far exceeds one chunk), and a re-import is idempotent (no
-// duplicate rows) thanks to the preserved ON CONFLICT (id) DO NOTHING semantics
-// and the token_events delete+reinsert.
-
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -32,7 +24,6 @@ test("batch inserts: large session writes ALL events and token_events, idempoten
     const first = await db.importer.importSession(session, "claude");
     assert.equal(first.skipped, false, "first import should not be skipped");
 
-    // Each batched event category contributes `perCategory` rows.
     const expectedEvents = perCategory * LARGE_SESSION_EVENT_CATEGORIES;
     const eventsRow = await db.prisma.client.$queryRawUnsafe<{ cnt: number }[]>(
       "SELECT COUNT(*) AS cnt FROM events WHERE session_id = $1",
@@ -54,7 +45,6 @@ test("batch inserts: large session writes ALL events and token_events, idempoten
       `all ${perCategory} token_events rows written`
     );
 
-    // Per-category breakdown — proves columns/ordering preserved, not just total.
     const byType = await db.prisma.client.$queryRawUnsafe<
       { event_type: string; cnt: number }[]
     >(
@@ -73,7 +63,6 @@ test("batch inserts: large session writes ALL events and token_events, idempoten
     assert.equal(counts.get("ToolError"), perCategory, "ToolError events");
     assert.equal(counts.get("Compaction"), perCategory, "Compaction events");
 
-    // Spot-check a token_events row carries the correct normalized columns.
     const firstToken = await db.prisma.client.$queryRawUnsafe<
       {
         input_tokens: number;
@@ -86,8 +75,6 @@ test("batch inserts: large session writes ALL events and token_events, idempoten
     assert.equal(Number(firstToken[0].input_tokens), 10, "token input col");
     assert.equal(Number(firstToken[0].output_tokens), 5, "token output col");
 
-    // Re-import the SAME session: ON CONFLICT (id) DO NOTHING on events +
-    // delete/reinsert on token_events must keep the row counts identical.
     await db.importer.importSession(session, "claude");
     const eventsAfter = await db.prisma.client.$queryRawUnsafe<
       { cnt: number }[]

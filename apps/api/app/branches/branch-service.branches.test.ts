@@ -1,7 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// ISS-12552: writing a source link derives implementation evidence, a store
-// this suite does not exercise.
 vi.mock(
   "@/app/agent-sessions/service/attribution/derive-implementation-evidence",
   () => ({ deriveImplementationEvidence: vi.fn() })
@@ -33,6 +31,7 @@ import {
 } from "@repo/api/src/types/repository-default-identity";
 import { Result, Status } from "@repo/api/src/types/result";
 import { VcsProviderKind } from "@repo/api/src/types/vcs-provider-kind";
+import { BRANCH_OWNER_SEED_MARKER } from "@/__tests__/support/agent-sessions/existing-branch-rows-double";
 import { getMockWithDb } from "@/__tests__/utils/db-helpers";
 import {
   branchService,
@@ -113,13 +112,8 @@ function existingBranchDetail() {
 
 type PersistedAuthorityRow = ReturnType<typeof persistedRepositoryAuthority>;
 
-/** What the `Prisma.sql` double in `mock-modules.ts` produces. */
 type FakeSql = { strings: readonly string[]; values: unknown[] };
 
-/**
- * Answers the eligibility reads by the table each statement names, read from
- * its literal chunks. A raw statement this fake does not model throws.
- */
 function authorityReads(rows: {
   installationRepositories: PersistedAuthorityRow[];
   publicRepositories: PersistedAuthorityRow[];
@@ -131,6 +125,9 @@ function authorityReads(rows: {
     }
     if (text.includes("FROM github_installation_repositories")) {
       return Promise.resolve(rows.installationRepositories);
+    }
+    if (text.includes(BRANCH_OWNER_SEED_MARKER)) {
+      return Promise.resolve([]);
     }
     throw new Error(`branch-service fake: unmodelled raw statement: ${text}`);
   };
@@ -462,18 +459,6 @@ describe("branchService.upsertBranchArtifact update path (branch pins)", () => {
     expect(data).not.toHaveProperty("projectId");
   });
 
-  /**
-   * ISS-10995 (operator ruling 2026-10-12): a SYNC-shaped producer's project is
-   * a FILL, so a project set on the Details row survives the next push. The
-   * measured defect: file `iss-42-foo` into project B by hand while ISS-42
-   * lives in project A, and the next push put it back in A.
-   *
-   * The fill's predicate is the DATABASE's, not this service's — the branch row
-   * is unlocked between the `findUnique` that resolves it and this write, and
-   * `batch-move` commits inside that window under READ COMMITTED (davetho
-   * review). So the proof is the statement's shape: an `updateMany` carrying
-   * `projectId: null`, never a value this process compared.
-   */
   it("fills a sync producer's project under a database predicate", async () => {
     await branchService.upsertBranchArtifact({
       ...baseInput,
@@ -482,7 +467,6 @@ describe("branchService.upsertBranchArtifact update path (branch pins)", () => {
       headSha: "existing-head",
     });
 
-    // The update arm really ran: it rewrote a column it owns unconditionally.
     const data = mockTx.artifact.update.mock.calls[0][0].data;
     expect(data.name).toBe(baseInput.branchName);
     expect(data).not.toHaveProperty("projectId");
@@ -492,12 +476,6 @@ describe("branchService.upsertBranchArtifact update path (branch pins)", () => {
     });
   });
 
-  /**
-   * The counterfactual for the case above, and for P1a: a producer whose
-   * `projectId` is a value the CALLER chose — `POST /artifact-links/branches`
-   * and the Select-PR dialog — re-files unconditionally. Discarding it would
-   * answer 200 for a move that never happened.
-   */
   it("re-files a branch unconditionally for a producer that is not fill-only", async () => {
     await branchService.upsertBranchArtifact({
       ...baseInput,
@@ -555,10 +533,6 @@ describe("branchService.upsertBranchArtifact update path (branch pins)", () => {
     });
 
     expect(mockTx.pullRequestDetail.upsert).toHaveBeenCalled();
-    // No repository observation on this input means
-    // persistPullRequestHeadRepositoryAuthority's `resolveIncomingObservation`
-    // bails before ever reading a stored row, so a null head oid never
-    // reaches a compare-and-swap write in this path.
     expect(mockTx.pullRequestDetail.findFirst).not.toHaveBeenCalled();
   });
 

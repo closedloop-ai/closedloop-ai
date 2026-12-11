@@ -1,9 +1,3 @@
-/**
- * ISS-12552: attach operation evidence to the SESSION-source
- * rows of a resolved-links page, in one batched read. A row with no evidence
- * stays as it is; absent evidence is never defaulted to a relationship.
- */
-
 import {
   type ArtifactLinkWithEndpoints,
   ArtifactType,
@@ -21,7 +15,6 @@ import {
   storedOperationKind,
 } from "@repo/lib/attribution/receipt-outcome";
 
-/** Operations listed per row; the strongest relationship is always kept. */
 export const MAX_SESSION_LINK_OPERATIONS = 50;
 
 type EvidenceRow = {

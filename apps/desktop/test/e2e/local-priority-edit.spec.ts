@@ -1,33 +1,3 @@
-/**
- * E2E (ISS-10332 / PLN-2086 Milestone 3): a priority edit in LOCAL mode travels
- * the whole chain — cell editor → local data source `updatePriority` → preload
- * bridge → `desktop:db:*` IPC → db-host store op → SQLite — and the list reads
- * it back.
- *
- * The unit suites fake the store-op dispatch, which is how a build whose every
- * local priority write failed passed all of them. This drives the launched app
- * instead, for both surfaces that mount the editor over the local store:
- *   1. a seeded row renders its stored priority in the Priority cell,
- *   2. the real `ArtifactPriorityEditor` menu sets a new one,
- *   3. the row re-renders it and the store holds it, and
- *   4. after a renderer reload (no query cache survives it) the row still
- *      renders it, read back from SQLite.
- *
- * The launch is signed out, so both surfaces read the local store. Rows are
- * seeded with the app DOWN, the same way `sessions-list-dbseed.spec.ts` and
- * `branches-no-pr-artifact.spec.ts` seed theirs.
- *
- * Labels come from `@closedloop-ai/design-system/lib/priority-order`, the map the cell
- * mark and the menu both render. The `@repo/app` modules that wrap it for the
- * editor (`priority-constants`, `artifact-field-menus`) are not imported here:
- * they reach extension-less `@repo/*` subpaths that resolve only through the
- * renderer's vite alias, so the trigger's accessible name is not asserted.
- *
- * Prerequisites:
- *   - The app must be built first: `pnpm -C apps/desktop build`
- *   - Run via: npx playwright test --config apps/desktop/playwright.config.ts
- */
-
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -65,7 +35,6 @@ const BRANCH_SEED = {
   sessionId: "iss-10332-local-priority-branch-session",
 } as const;
 
-/** `ArtifactPriority`'s documented hook: every painted priority sits in one. */
 const PRIORITY_MARK_SELECTOR = '[data-slot="artifact-priority"]';
 const WRITE_SETTLE_TIMEOUT_MS = 15_000;
 
@@ -140,10 +109,6 @@ test.describe("Local priority edit (ISS-10332, launched Desktop)", () => {
   });
 });
 
-/**
- * Launch once to migrate the store, seed with the app down, relaunch signed out
- * (so the local data sources are the ones mounted), and hand the page over.
- */
 async function withSeededLocalStore(
   prefix: string,
   seed: (userDataDir: string) => Promise<void>,
@@ -153,8 +118,6 @@ async function withSeededLocalStore(
     fs.mkdtempSync(
       path.join(os.tmpdir(), `desktop-local-priority-${prefix}-${label}-`)
     );
-  // Empty CLAUDE_HOME/CODEX_HOME: the collectors ingest nothing, so the seeded
-  // rows are the whole corpus.
   const claudeHome = tmp("claude");
   const codexHome = tmp("codex");
   const userDataDir = tmp("udd");
@@ -191,10 +154,6 @@ async function withSeededLocalStore(
   }
 }
 
-/**
- * The shell keeps a visited route mounted but hidden, so a row is resolved
- * among the VISIBLE rows only.
- */
 function visibleRowWith(page: Page, anchor: Locator): Locator {
   return page
     .getByRole("row")
@@ -209,12 +168,10 @@ async function editPriorityAndReadBack(
 ): Promise<void> {
   const mark = () => row().locator(PRIORITY_MARK_SELECTOR);
 
-  // The seeded value renders through the local read.
   await expect(mark()).toHaveText(PRIORITY_LABELS[SEEDED_PRIORITY], {
     timeout: 30_000,
   });
 
-  // The editor trigger is the button wrapping the mark; it opens a menu.
   const trigger = row()
     .getByRole("button")
     .filter({ has: page.locator(PRIORITY_MARK_SELECTOR) });
@@ -225,14 +182,11 @@ async function editPriorityAndReadBack(
     .click();
 
   await expect(mark()).toHaveText(PRIORITY_LABELS[EDITED_PRIORITY]);
-  // The row can show the optimistic value before the write settles; the store
-  // is what says it committed rather than rolled back.
   await expect
     .poll(readStored, { timeout: WRITE_SETTLE_TIMEOUT_MS })
     .toBe(EDITED_PRIORITY);
   await expect(mark()).toHaveText(PRIORITY_LABELS[EDITED_PRIORITY]);
 
-  // A reload drops every renderer cache, so this read comes from the store.
   await page.reload();
   await expect(mark()).toHaveText(PRIORITY_LABELS[EDITED_PRIORITY], {
     timeout: 30_000,
@@ -255,7 +209,6 @@ async function runSql(
   }
 }
 
-/** A cross-process read of the running app's committed store. */
 async function readSingleValue(
   userDataDir: string,
   sql: string,

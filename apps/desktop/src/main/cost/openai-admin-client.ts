@@ -23,8 +23,7 @@
  * fabricating a per-model split the vendor never provided.
  *
  * Auth is the org Admin key as a Bearer token; the key never appears in the URL.
- * Pagination follows `next_page`; exceeding the page cap throws rather than
- * returning a partial (understated) bill.
+ * Pagination follows `next_page` until the vendor reports no more pages.
  */
 import {
   type AdminFetchLike,
@@ -37,34 +36,28 @@ import {
   usdToMicroCents,
   utcDayFromUnixSeconds,
   type VendorBilledEntry,
+  walkAdminPages,
 } from "./admin-billing.js";
 
 const COSTS_URL = `https://${OPENAI_API_HOST}/v1/organization/costs`;
-/** Max buckets (days) per page; the endpoint allows 1–180 and we take the max. */
+
 const BUCKET_LIMIT = 180;
-/** Hard cap on pages to prevent an unbounded loop; exceeding it is an error. */
-const DEFAULT_MAX_PAGES = 100;
 
 export type OpenAiAdminClientOptions = {
-  /** Org Admin key (`sk-admin…`). Sent only as the Authorization Bearer token. */
   apiKey: string;
-  /** Injectable fetch for tests; defaults to global fetch. */
+
   fetch?: AdminFetchLike;
-  /** Pagination safety cap (default 100). */
-  maxPages?: number;
 };
 
 export type OpenAiCostsQuery = {
-  /** Inclusive lower bound as Unix epoch SECONDS. */
   startTime: number;
-  /** Exclusive upper bound as Unix epoch seconds. Optional. */
+
   endTime?: number;
 };
 
 export class OpenAiAdminClient {
   private readonly apiKey: string;
   private readonly fetchImpl: AdminFetchLike;
-  private readonly maxPages: number;
 
   constructor(options: OpenAiAdminClientOptions) {
     if (options.apiKey.trim().length === 0) {
@@ -72,45 +65,29 @@ export class OpenAiAdminClient {
     }
     this.apiKey = options.apiKey;
     this.fetchImpl = options.fetch ?? DEFAULT_ADMIN_FETCH;
-    this.maxPages = options.maxPages ?? DEFAULT_MAX_PAGES;
   }
 
-  /**
-   * Fetch the org costs for the window, following pagination. Returns one
-   * VendorBilledEntry per day (model: null — see the day-grain note above).
-   */
   async fetchCosts(query: OpenAiCostsQuery): Promise<VendorBilledEntry[]> {
     if (!Number.isFinite(query.startTime)) {
       throw new Error("OpenAI costs: startTime must be Unix epoch seconds");
     }
-    const entries: VendorBilledEntry[] = [];
-    let page: string | undefined;
-    for (let pageCount = 0; pageCount < this.maxPages; pageCount += 1) {
-      const url = this.buildUrl(query, page);
-      assertAllowedAdminHost(url, OPENAI_API_HOST);
-      const payload = await requestAdminJson(
-        url,
-        { authorization: `Bearer ${this.apiKey}` },
-        this.fetchImpl,
-        "OpenAI"
-      );
-      const parsed = parseCostsPage(payload);
-      entries.push(...parsed.entries);
-      if (!parsed.hasMore) {
-        return entries;
-      }
-      // has_more is true: a missing/non-string cursor means we cannot fetch the
-      // rest, so returning now would silently understate the bill. Fail loud on
-      // the malformed (untrusted) payload instead.
-      if (!parsed.nextPage) {
-        throw new Error(
-          "OpenAI costs claimed more pages (has_more) but returned no page cursor; aborting to avoid a partial (understated) bill"
+    return await walkAdminPages(
+      {
+        subject: "OpenAI costs",
+        partialResult: "a partial (understated) bill",
+      },
+      async (page, signal) => {
+        const url = this.buildUrl(query, page);
+        assertAllowedAdminHost(url, OPENAI_API_HOST);
+        const payload = await requestAdminJson(
+          url,
+          { authorization: `Bearer ${this.apiKey}` },
+          this.fetchImpl,
+          "OpenAI",
+          signal
         );
+        return parseCostsPage(payload);
       }
-      page = parsed.nextPage;
-    }
-    throw new Error(
-      "OpenAI costs exceeded the page cap; aborting to avoid a partial (understated) bill"
     );
   }
 
@@ -129,13 +106,12 @@ export class OpenAiAdminClient {
   }
 }
 
-/** Parse one costs page into normalized day-grain entries; strict about money. */
 function parseCostsPage(payload: unknown): ParsedBillingPage {
   const root = asRecord(payload);
   if (!(root && Array.isArray(root.data))) {
     throw new Error("OpenAI costs: malformed response (missing data[])");
   }
-  const entries: VendorBilledEntry[] = [];
+  const items: VendorBilledEntry[] = [];
   for (const bucketRaw of root.data) {
     const bucket = asRecord(bucketRaw);
     if (!bucket) {
@@ -161,11 +137,11 @@ function parseCostsPage(payload: unknown): ParsedBillingPage {
       const amountMicroCents = usdToMicroCents(amount.value);
       const label =
         typeof result.line_item === "string" ? result.line_item : null;
-      entries.push({ day, model: null, amountMicroCents, label });
+      items.push({ day, model: null, amountMicroCents, label });
     }
   }
   return {
-    entries,
+    items,
     hasMore: root.has_more === true,
     nextPage: typeof root.next_page === "string" ? root.next_page : null,
   };

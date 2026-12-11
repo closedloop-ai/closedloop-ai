@@ -1,14 +1,3 @@
-/**
- * The backfill STATUS SURFACE: what `getLatestBackfillSummary` reports about a
- * run, as opposed to what a run does. Split from `backfill-service.test.ts`
- * (ISS-7408) when that file reached the 1000-line ceiling — these cases need
- * only the settings read, not the provider sweep harness, so they carry their
- * own much smaller mock set.
- *
- * This surface became load-bearing when the Apply route stopped blocking: it is
- * the only thing a client polls to learn a backfill finished.
- */
-
 import { GitHubBackfillStatus } from "@repo/api/src/types/github";
 import {
   GitHubCommentThreadKind,
@@ -139,12 +128,7 @@ describe("githubBackfillService status surface", () => {
       const summary =
         await githubBackfillService.getLatestBackfillSummary("org-1");
 
-      // ISS-7408: the summary key is written only when a run FINISHES, so
-      // without this overlay a poller started by the route's 202 would read the
-      // PREVIOUS run's `completed` and stop before any new data landed.
       expect(summary.status).toBe(GitHubBackfillStatus.Running);
-      // The counts stay those of the last completed run — last-known, not
-      // progress. Only `status` describes the run in flight.
       expect(summary.branchCount).toBe(7);
     } finally {
       vi.useRealTimers();
@@ -170,9 +154,6 @@ describe("githubBackfillService status surface", () => {
       const summary =
         await githubBackfillService.getLatestBackfillSummary("org-1");
 
-      // A run killed mid-sweep leaves its lease behind. Bounding the overlay by
-      // that lease is what stops the surface pinning to `running` forever and a
-      // poller never terminating.
       expect(summary.status).toBe(GitHubBackfillStatus.Completed);
     } finally {
       vi.useRealTimers();

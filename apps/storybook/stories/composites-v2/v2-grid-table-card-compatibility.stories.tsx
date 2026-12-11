@@ -1,12 +1,9 @@
 import { ProductGridTableV2 } from "@repo/app/shared/components/product-grid-table-v2";
-import { FeatureFlagAdapterProvider } from "@repo/app/shared/feature-flags/provider";
-import { createStaticFeatureFlagAdapter } from "@repo/app/shared/feature-flags/static-feature-flag-adapter";
-import { GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
 import {
   buildGridTableV2CardFields,
   GridTableV2Card,
 } from "@repo/design-system/components/ui/grid-table-v2-card";
-import type { Decorator, Meta, StoryObj } from "@storybook/react";
+import type { Meta, StoryObj } from "@storybook/react";
 import { expect, within } from "storybook/test";
 
 type Row = { id: string; name: string; status: string };
@@ -14,21 +11,10 @@ type Row = { id: string; name: string; status: string };
 const rows: Row[] = [{ id: "first", name: "Alpha", status: "Active" }];
 const noCardHeaderColumns = new Set<string>();
 
-const withGridFlag: Decorator = (Story) => (
-  <FeatureFlagAdapterProvider
-    adapter={createStaticFeatureFlagAdapter({
-      enabledFlags: [GRIDVIEW_ADOPTION_FEATURE_FLAG_KEY],
-    })}
-  >
-    <Story />
-  </FeatureFlagAdapterProvider>
-);
-
 const meta = {
   title: "Composites/Shared/Artifact List/Grid Table Card Compatibility",
   tags: ["stable"],
   component: ProductGridTableV2<Row>,
-  decorators: [withGridFlag],
   parameters: { controls: { disable: true }, layout: "fullscreen" },
 } satisfies Meta<typeof ProductGridTableV2<Row>>;
 

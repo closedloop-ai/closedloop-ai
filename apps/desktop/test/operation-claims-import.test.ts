@@ -1,9 +1,3 @@
-/**
- * @file operation-claims-import.test.ts
- * @description ISS-12552: the production importer stores a
- * session's operation claims, stamps each token event with its agent, and
- * re-enqueues the session for sync when only its claims changed.
- */
 import "./support/attribution-parse-policy.js";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -186,6 +180,31 @@ describe("ISS-12552 operation claims on import", () => {
       ["claude:toolu_write"]
     );
     assert.match(synced?.operationEvidence?.digest ?? "", SHA256_HEX_RE);
+  });
+
+  test("stores and sends every claim of a session whose writes pass one page (ISS-14508)", async () => {
+    const writes = Array.from({ length: 600 }, (_, i) => ({
+      ...writeTool(false),
+      id: `toolu_write_${i}`,
+      input: { documentId: "PLN-2191", content: `version ${i}` },
+    }));
+    await db.importer.importSession(
+      makePopulatedSession({ sessionId: SESSION_ID, toolUses: writes }),
+      "claude"
+    );
+
+    const [row] = await storedClaims();
+    const [synced] = await db.syncSource.loadSyncedSessions(
+      [SESSION_ID],
+      emptyAttributionCache()
+    );
+
+    assert.equal(JSON.parse(row?.claims ?? "[]").length, writes.length);
+    assert.equal(JSON.parse(row?.coverage ?? "{}").claimsDroppedByCap, 0);
+    assert.deepEqual(
+      synced?.operationEvidence?.claims.map((claim) => claim.claimKey),
+      writes.map((write) => `claude:${write.id}`)
+    );
   });
 
   test("omits the field for a session with no stored evidence", async () => {

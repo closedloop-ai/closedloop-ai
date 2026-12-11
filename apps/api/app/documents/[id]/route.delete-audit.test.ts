@@ -1,18 +1,3 @@
-/**
- * Route tests for DELETE /documents/[id] audit-ledger wiring (ISS-10029).
- *
- * The delete is HARD, so its audit entry is the only record that outlives it.
- * These cases drive the REAL route handler through the REAL `documentService`
- * — only the Prisma layer is replaced, via the sanctioned `globalForPrisma`
- * injection (see `packages/database/AGENTS.md`), so `withDb`'s real
- * AsyncLocalStorage decides whether the audit enqueue joined the delete's
- * transaction. The fake models Postgres rollback honestly: writes made inside
- * `$transaction` are staged and discarded if the callback throws.
- *
- * What each case pins is in its own name. The atomicity OUTCOME against a real
- * database is pinned separately, on real Postgres, by
- * `app/documents/document-delete-audit.integration.test.ts`.
- */
 import type { ApiKeyScope } from "@repo/api/src/types/api-key";
 import {
   AuditAction,
@@ -57,7 +42,6 @@ vi.mock("@/lib/identifier-utils", async (importOriginal) => {
 });
 
 vi.mock("@/app/documents/room-utils", () => ({
-  createDocumentRoom: vi.fn(),
   deleteDocumentRoom: mockDeleteDocumentRoom,
 }));
 
@@ -67,8 +51,6 @@ vi.mock("@/app/search/search-index-service", () => ({
 }));
 
 import { DELETE } from "./route";
-
-// --- Fake Prisma with honest transaction semantics --------------------------
 
 type ArtifactRow = {
   id: string;
@@ -115,11 +97,6 @@ function cloneStore(store: Store): Store {
   };
 }
 
-/**
- * Prisma's own `where` semantics: an ABSENT key constrains nothing. Modelled
- * deliberately so dropping `organizationId` from the production query widens
- * the fake too, and the cross-org case below can actually go red for it.
- */
 function matchesWhere(
   row: ArtifactRow,
   where: { id?: string; organizationId?: string }
@@ -143,13 +120,6 @@ let committed: Store;
 let staged: Store;
 let failOutboxCreate: boolean;
 
-/**
- * One-shot fault injector for the read-then-delete race. Fires immediately
- * AFTER a read against the committed store resolves and before the caller can
- * open its transaction, which is exactly the window a concurrent update
- * commits in. Mutating `committed` here means the transaction below clones the
- * UPDATED row, so `delete` returns a different version than the pre-read saw.
- */
 let concurrentUpdate: (() => void) | null;
 
 function clientFor(readStore: () => Store, onRead?: () => void) {
@@ -161,9 +131,6 @@ function clientFor(readStore: () => Store, onRead?: () => void) {
         where: { id: string; organizationId?: string };
       }) => {
         const row = readStore().artifacts.find((a) => matchesWhere(a, where));
-        // Snapshot BEFORE the hook: a real read returns the version that was
-        // committed when it ran, so a concurrent update firing after it must
-        // not retroactively change what this read saw.
         const snapshot = row ? { ...row } : null;
         onRead?.();
         return Promise.resolve(snapshot);
@@ -206,8 +173,6 @@ const mockPrisma = {
   $transaction: async (fn: (tx: unknown) => Promise<unknown>) => {
     staged = cloneStore(committed);
     const result = await fn(clientFor(() => staged));
-    // Commit ONLY on a clean return. A throw propagates with `committed`
-    // untouched, so every staged write is discarded — the rollback.
     committed = staged;
     return result;
   },
@@ -234,8 +199,6 @@ function callDelete(id = DOC_ID) {
     { params: Promise.resolve({ id }) } as never
   );
 }
-
-// --- Cases ------------------------------------------------------------------
 
 describe("DELETE /documents/[id] audit entry", () => {
   it("returns 200 and commits one document.deleted entry describing the destroyed artifact", async () => {
@@ -274,9 +237,6 @@ describe("DELETE /documents/[id] audit entry", () => {
     expect(response.status).toBe(200);
     expect(committed.artifacts).toHaveLength(0);
     expect(committed.outbox).toHaveLength(1);
-    // The entry is the artifact's only survivor, so it must describe the
-    // version that actually disappeared. Built from the pre-read instead, both
-    // of these would still carry the seeded title and TODO status.
     expect(committed.outbox[0].detail).toEqual({
       slug: SEED_ARTIFACT.slug,
       title: updatedTitle,
@@ -293,8 +253,6 @@ describe("DELETE /documents/[id] audit entry", () => {
 
     expect(response.status).not.toBe(200);
     expect(response.status).toBe(500);
-    // The load-bearing assertion: the row the delete would have destroyed is
-    // still there, so the delete rolled back with its unwritable audit entry.
     expect(committed.artifacts).toHaveLength(1);
     expect(committed.artifacts[0].id).toBe(DOC_ID);
     expect(committed.outbox).toHaveLength(0);
@@ -306,8 +264,6 @@ describe("DELETE /documents/[id] audit entry", () => {
     const response = await callDelete();
 
     expect(response.status).toBe(200);
-    // The artifact belongs to ORG_ID; the caller is in OTHER_ORG_ID, so the
-    // org-scoped read finds nothing and the service returns before deleting.
     expect(committed.artifacts).toHaveLength(1);
     expect(committed.outbox).toHaveLength(0);
   });

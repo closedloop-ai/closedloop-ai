@@ -11,11 +11,6 @@ import {
   SessionPrMetadataClassificationKind,
 } from "./session-pr-link-metadata.ts";
 
-// ISS-11895: every session-link reader parses each link's metadata, over link
-// populations in the tens of thousands per `/agent-sessions/usage` request. A
-// `z.enum` built per value, or a failed enum `safeParse` (a `ZodError` with a
-// captured stack) per absent field, costs tens of microseconds a link and was
-// over half of that route's slow-request wall time. Counted, not timed.
 const zodCalls = vi.hoisted(() => ({ enumsBuilt: 0, failedEnumParses: 0 }));
 
 vi.mock("zod", async (importOriginal) => {
@@ -38,7 +33,6 @@ vi.mock("zod", async (importOriginal) => {
 
 const enumsBuiltAtImport = zodCalls.enumsBuilt;
 
-/** A session→PR link as the branch writer persists it: no `relation`, no `branchParticipation`. */
 const persistedPrLinkMetadata = {
   linkKind: "session_pr",
   linkKinds: ["session_branch", "session_pr"],

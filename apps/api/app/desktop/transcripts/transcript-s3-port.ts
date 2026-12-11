@@ -9,7 +9,6 @@ import {
   presignTranscriptUploadPart,
 } from "@repo/aws/transcript-storage";
 
-/** S3 seam, injectable so unit tests run against a fake instead of real S3. */
 export type TranscriptS3Port = {
   createMultipartUpload: typeof createTranscriptMultipartUpload;
   copyPart: typeof copyTranscriptPart;

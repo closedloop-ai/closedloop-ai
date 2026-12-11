@@ -10,7 +10,6 @@ type AccountChangeDeps = {
   restartCloud: () => void;
 };
 
-/** Tear cloud-bound state down on sign-out; reconcile realtime and restart the cloud for an admitted account. */
 export function reconcileDesktopAccountChange(
   admission: DesktopAccountAdmission | null,
   deps: AccountChangeDeps

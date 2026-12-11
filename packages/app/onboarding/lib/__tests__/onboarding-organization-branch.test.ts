@@ -8,6 +8,7 @@ import {
   createInitialOnboardingState,
   KnownFlag,
   OnboardingHost,
+  type OnboardingMachineState,
   OnboardingPhase,
   OrganizationMembership,
 } from "@repo/api/src/types/onboarding-phase";
@@ -18,13 +19,6 @@ import {
   transitionOnboarding,
 } from "../onboarding-transitions";
 
-/**
- * ISS-11090: Clerk's signup task creates the organization before the guided run
- * reaches its organization branch, so a first user usually arrives already
- * acting in one. Creating another stranded the run on the organization it was
- * keyed to. Both entries into the branch: Web's Welcome for an established
- * account, and the Account step on either host.
- */
 describe("the organization branch for a first user", () => {
   const entries = [
     {
@@ -49,15 +43,11 @@ describe("the organization branch for a first user", () => {
     host: OnboardingHost;
   }[];
 
-  // Unknown is a session still loading, signed out, or with no auth provider.
-  // It is not "no organization", so it must not reach the create step.
   it.each(
-    entries.flatMap((entry) =>
-      [KnownFlag.Yes, KnownFlag.Unknown].map((organizationActive) => ({
-        ...entry,
-        organizationActive,
-      }))
-    )
+    entries.map((entry) => ({
+      ...entry,
+      organizationActive: KnownFlag.Unknown,
+    }))
   )(
     "chooses from $entry when organizationActive is $organizationActive",
     ({ event, from, host, organizationActive }) => {
@@ -75,6 +65,33 @@ describe("the organization branch for a first user", () => {
         )
       ).toMatchObject({
         state: { phase: OnboardingPhase.ChooseOrganization },
+        status: "moved",
+      });
+    }
+  );
+
+  it.each(entries)(
+    "skips Choose and goes on to the next step from $entry when an organization is active",
+    ({ event, from, host }) => {
+      const ctx = buildOnboardingContext({
+        accountStatus: AccountStatus.Established,
+        host,
+        membership: OrganizationMembership.FirstUser,
+        organizationActive: KnownFlag.Yes,
+      });
+      const result = transitionOnboarding(
+        { ...createInitialOnboardingState(), phase: from },
+        event,
+        ctx
+      );
+      expect(result).toMatchObject({
+        state: {
+          organizationEstablished: true,
+          phase:
+            host === OnboardingHost.Desktop
+              ? OnboardingPhase.SyncPolicy
+              : OnboardingPhase.InviteTeam,
+        },
         status: "moved",
       });
     }
@@ -103,11 +120,6 @@ describe("the organization branch for a first user", () => {
   );
 });
 
-/**
- * A run that went through or parked on CreateOrganization is read as the
- * choose step unless the session is known to have no organization, in its
- * history too, so Back from InviteTeam lands on the step the user saw.
- */
 describe("chooseActiveOrganization", () => {
   const passedCreate = {
     ...createInitialOnboardingState(),
@@ -143,4 +155,72 @@ describe("chooseActiveOrganization", () => {
       passedCreate
     );
   });
+});
+
+describe("a finished run that skipped Choose", () => {
+  const FINISH_EVENTS: readonly OnboardingEventInput[] = [
+    { type: OnboardingEvent.SkipInvitations },
+    { type: OnboardingEvent.DownloadDesktopApp },
+    { type: OnboardingEvent.SkipGitHub },
+    { type: OnboardingEvent.DashboardEntered },
+    { type: OnboardingEvent.DeferTour },
+  ];
+
+  it.each([
+    { host: OnboardingHost.Web, start: OnboardingPhase.Welcome },
+    { host: OnboardingHost.Web, start: OnboardingPhase.Account },
+    { host: OnboardingHost.Desktop, start: OnboardingPhase.Account },
+  ])(
+    "is persisted without the skip hop on $host from $start",
+    ({ host, start }) => {
+      const ctx = buildOnboardingContext({
+        accountStatus: AccountStatus.Established,
+        githubConnected: true,
+        host,
+        membership: OrganizationMembership.ExistingMember,
+        organizationActive: KnownFlag.Yes,
+        organizationHasSyncedSessionData: KnownFlag.Yes,
+        desktopAppDownloaded: true,
+      });
+      let state: OnboardingMachineState = {
+        ...createInitialOnboardingState(),
+        phase: start,
+      };
+      const entry: OnboardingEventInput =
+        start === OnboardingPhase.Welcome
+          ? { type: OnboardingEvent.Start }
+          : {
+              type: OnboardingEvent.AccountEstablished,
+              provider: AccountProvider.Google,
+            };
+      const first = transitionOnboarding(state, entry, ctx);
+      expect(first.status).toBe("moved");
+      if (first.status !== "moved") {
+        return;
+      }
+      state = first.state;
+      if (state.phase === OnboardingPhase.SyncPolicy) {
+        const synced = transitionOnboarding(
+          state,
+          { type: OnboardingEvent.ContinueFromSyncPolicy },
+          ctx
+        );
+        expect(synced.status).toBe("moved");
+        if (synced.status === "moved") {
+          state = synced.state;
+        }
+      }
+      for (const event of FINISH_EVENTS) {
+        if (state.phase === OnboardingPhase.DashboardAvailable) {
+          break;
+        }
+        const result = transitionOnboarding(state, event, ctx);
+        if (result.status === "moved") {
+          state = result.state;
+        }
+      }
+      expect(state.phase).toBe(OnboardingPhase.DashboardAvailable);
+      expect(state.history).toEqual([]);
+    }
+  );
 });

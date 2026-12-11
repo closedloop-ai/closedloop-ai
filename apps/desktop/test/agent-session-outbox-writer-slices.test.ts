@@ -1,9 +1,3 @@
-/**
- * @file agent-session-outbox-writer-slices.test.ts
- * @description Focused coverage for the consumer-shaped slices exported by the
- * session outbox writers.
- */
-
 import assert from "node:assert/strict";
 import { SyncReason } from "@closedloop-ai/telemetry-contract/sync";
 import { test } from "vitest";

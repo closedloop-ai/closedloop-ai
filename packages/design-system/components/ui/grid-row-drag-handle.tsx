@@ -16,11 +16,6 @@ export type GridRowDragHandleProps = Omit<
   legacyReveal?: GridContextualActionLegacyReveal;
 };
 
-/**
- * The canonical six-dot row reorder affordance. It is a native drag source by
- * default while the owning row retains payload, eligibility, and movement
- * semantics.
- */
 export function GridRowDragHandle({
   className,
   draggable = true,

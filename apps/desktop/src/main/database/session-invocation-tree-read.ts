@@ -1,29 +1,3 @@
-/**
- * @file session-invocation-tree-read.ts
- * @description ISS-10737: one keyset page of ONE local session's agent-component
- * invocations, in canonical session order -- the desktop twin of the cloud's
- * `GET /agent-sessions/[id]/invocation-tree`.
- *
- * WHY NOT `readAgentComponentInvocationPage`. That read is COMPONENT-scoped and
- * capped at `AGENT_COMPONENT_INVOCATION_READ_MAX_ROWS` (500). The Trace tab asks
- * for a session's whole tree, and the reference session behind it carries 516
- * rows -- past that cap. Clipping a tree is not the same as shortening a list:
- * every descendant of a dropped row loses its parent, re-roots at the top level,
- * and reports an ancestry chain that is WRONG rather than short.
- *
- * THE PAGE BOUND IS FOLLOWABLE, not a ceiling. `LIMIT` is pushed into SQL at
- * `AGENT_COMPONENT_INVOCATION_SESSION_TREE_PAGE_ROWS + 1`, and the probe row is
- * what mints `nextCursor` -- so a caller reaches the whole population rather
- * than being served a retained prefix (PRD-666).
- *
- * It returns RAW rows: the `branchName` projection needs the cloud-hydrated
- * eligibility snapshot, which lives at the IPC layer, so mapping happens there
- * -- the same split `shared-agent-components-api.ts` already makes. The
- * projection is the shared {@link LOCAL_INVOCATION_READ_COLUMNS}, so this read
- * and the component-scoped one cannot select different columns into one shared
- * row type.
- */
-
 import {
   AGENT_COMPONENT_INVOCATION_SESSION_TREE_PAGE_ROWS,
   type AgentComponentInvocationSessionTreeCursor,
@@ -38,25 +12,15 @@ import type { DesktopPrisma } from "./prisma-client.js";
 
 export type SessionInvocationTreeRequest = {
   sessionId: string;
-  /** Keyset position to page strictly AFTER; absent reads the head. */
   after?: AgentComponentInvocationSessionTreeCursor;
 };
 
 export type SessionInvocationTreeRows = {
   rows: LocalInvocationReadDbRow[];
-  /** Counted on the same predicate as the rows, independently of the page. */
   total: number;
-  /** Omitted at exhaustion; never null. */
   nextCursor?: string;
 };
 
-/**
- * `null` when no `sessions` row carries `sessionId` -- the same fail-closed
- * answer the detail and event-page reads give, so an unknown id and a disabled
- * runtime both read as not-found rather than as a session with no invocations.
- * A KNOWN session with no invocation rows answers `{ rows: [], total: 0 }`,
- * which is a real measurement and must not be collapsed onto `null`.
- */
 export async function readSessionInvocationTree(
   prisma: DesktopPrisma,
   input: SessionInvocationTreeRequest
@@ -119,7 +83,6 @@ export async function readSessionInvocationTree(
   });
 }
 
-/** The `loadSessionInvocationTree` member of the SQLite sync source. */
 export function createSessionInvocationTreeReader(prisma: DesktopPrisma): {
   loadSessionInvocationTree: (
     input: SessionInvocationTreeRequest

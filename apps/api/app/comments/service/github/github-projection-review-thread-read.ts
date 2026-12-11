@@ -2,13 +2,6 @@ import { GitHubCommentThreadKind, ThreadSource } from "@repo/database";
 import type { GitHubProjectionDb } from "./github-projection-contract";
 import { scopedThreadProjectionWhere } from "./github-projection-identity";
 
-/**
- * The read-only half of the GitHub review-thread projection: what the
- * resolution webhook asks before it is allowed to call the provider.
- *
- * Split out of the projection writer (ISS-9116). Nothing here writes.
- */
-
 export type GitHubReviewThreadResolutionProjection =
   | {
       status: typeof GitHubReviewThreadResolutionProjectionStatus.Eligible;
@@ -31,11 +24,6 @@ export const GitHubReviewThreadResolutionProjectionStatus = {
 export type GitHubReviewThreadResolutionProjectionStatus =
   (typeof GitHubReviewThreadResolutionProjectionStatus)[keyof typeof GitHubReviewThreadResolutionProjectionStatus];
 
-/**
- * Resolve one active, scoped review-thread projection for webhook-driven
- * resolution sync. The lookup is intentionally organization/branch/current-PR
- * scoped before any provider call is allowed.
- */
 export async function findGitHubReviewThreadResolutionProjection(
   tx: GitHubProjectionDb,
   input: {

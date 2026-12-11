@@ -21,11 +21,9 @@ vi.mock("@repo/database", () => ({
   },
 }));
 
-// ISS-4760: the tag mutations now converge linked PR labels. Mocked here so
-// this stays a unit test of the tag writes; the reconciliation itself has its
-// own suite in `lib/github/__tests__/artifact-tag-label-reconciliation.test.ts`.
 const labelReconciliation = vi.hoisted(() => ({
-  reconcileLinkedPullRequestLabelsForArtifact: vi.fn(),
+  // ISS-14759: a promise, as the real one returns, because `waitUntil` takes it.
+  reconcileLinkedPullRequestLabelsForArtifact: vi.fn(() => Promise.resolve()),
   reconcileLinkedPullRequestLabelsForArtifacts: vi.fn(),
 }));
 
@@ -33,6 +31,17 @@ vi.mock(
   "@/lib/github/artifact-tag-label-reconciliation",
   () => labelReconciliation
 );
+
+const githubIssueSync = vi.hoisted(() => ({
+  enqueue: vi.fn(() => Promise.resolve()),
+  scheduleGitHubIssueSync: vi.fn(),
+}));
+vi.mock("@/app/integrations/github/issue-sync/issue-mutation-service", () => ({
+  githubIssueMutationService: { enqueue: githubIssueSync.enqueue },
+}));
+vi.mock("@/app/integrations/github/issue-sync/schedule", () => ({
+  scheduleGitHubIssueSync: githubIssueSync.scheduleGitHubIssueSync,
+}));
 
 const captureArtifactMetadataChange = vi.hoisted(() => vi.fn());
 const dispatchSingleArtifactMutationAudits = vi.hoisted(() => vi.fn());
@@ -253,7 +262,6 @@ describe("tagService", () => {
         color: "purple",
       });
 
-      // No name provided, so findFirst for duplicate check should not be called
       expect(mockDb.tag.update).toHaveBeenCalledWith(
         expect.objectContaining({
           where: { id: TAG_ID, organizationId: ORG_ID },
@@ -298,7 +306,6 @@ describe("tagService", () => {
         tagService.update(TAG_ID, ORG_ID, { name: "Bug" })
       ).resolves.toBeDefined();
 
-      // The findFirst excludes the current tag ID from the collision check
       expect(mockDb.tag.findFirst).toHaveBeenCalledWith(
         expect.objectContaining({
           where: expect.objectContaining({
@@ -331,9 +338,6 @@ describe("tagService", () => {
       tag: { findFirst: vi.fn(async () => ({ id: TAG_ID })) },
     };
 
-    // applyTag wraps validation + write in withDb.tx; the callback relies on
-    // the inner withDb() calls (mockWithDbCall) so the passthrough tx just
-    // needs to invoke the callback.
     beforeEach(() => {
       mockWithDbTx({});
     });
@@ -369,8 +373,6 @@ describe("tagService", () => {
         data: { tagId: TAG_ID, projectId: entityId },
         select: { id: true },
       });
-      // ISS-4760: only ARTIFACT tags can reach a pull request. A project tag
-      // must make no GitHub call at all.
       expect(
         labelReconciliation.reconcileLinkedPullRequestLabelsForArtifact
       ).not.toHaveBeenCalled();
@@ -417,8 +419,6 @@ describe("tagService", () => {
         before: null,
         after: TAG_ID,
       });
-      // ISS-4760: adding a tag in Closedloop fires no GitHub linkage webhook,
-      // so the mutation path itself has to converge the artifact's linked PRs.
       expect(
         labelReconciliation.reconcileLinkedPullRequestLabelsForArtifact
       ).toHaveBeenCalledWith({
@@ -439,9 +439,6 @@ describe("tagService", () => {
     });
 
     it("applies tag to a non-document artifact type (e.g. SESSION)", async () => {
-      // Tags are common artifact plumbing: any org artifact is taggable
-      // (documents, branches, deployments, sessions) — validation is
-      // existence + org-scoping only.
       const entityId = "art-session";
       const mockDb = {
         ...tagOwnershipMock,
@@ -486,6 +483,14 @@ describe("tagService", () => {
         data: { tagId: TAG_ID, artifactId: entityId },
         select: { id: true },
       });
+      expect(githubIssueSync.enqueue).toHaveBeenCalledWith(
+        ORG_ID,
+        entityId,
+        USER_ID
+      );
+      expect(githubIssueSync.scheduleGitHubIssueSync).toHaveBeenCalledWith(
+        ORG_ID
+      );
       expect(dispatchSingleArtifactMutationAudits).toHaveBeenCalledWith({
         organizationId: ORG_ID,
         userId: USER_ID,
@@ -515,7 +520,6 @@ describe("tagService", () => {
       };
       mockWithDbCall(mockDb);
 
-      // Should not throw — P2002 is swallowed as a no-op
       await expect(
         tagService.applyTag(
           TAG_ID,
@@ -619,10 +623,6 @@ describe("tagService", () => {
     });
 
     it("throws EntityNotFoundError when a concurrent delete trips the FK (P2003)", async () => {
-      // Entity passed validation but was deleted before the insert, so the
-      // FK no longer resolves. The transaction wrapping the validation +
-      // write makes this the only racy outcome left, and we map it to a
-      // graceful not-found rather than leaking the raw Prisma error.
       const entityId = "proj-1";
       const p2003Error = Object.assign(new Error("FK constraint"), {
         code: "P2003",
@@ -703,6 +703,14 @@ describe("tagService", () => {
       expect(mockDb.tagArtifact.deleteMany).toHaveBeenCalledWith({
         where: { tagId: TAG_ID, artifactId: entityId },
       });
+      expect(githubIssueSync.enqueue).toHaveBeenCalledWith(
+        ORG_ID,
+        entityId,
+        USER_ID
+      );
+      expect(githubIssueSync.scheduleGitHubIssueSync).toHaveBeenCalledWith(
+        ORG_ID
+      );
       expect(captureArtifactMetadataChange).toHaveBeenCalledWith({
         tx: mockDb,
         organizationId: ORG_ID,
@@ -714,9 +722,6 @@ describe("tagService", () => {
         before: TAG_ID,
         after: null,
       });
-      // ISS-4760: a removal reconciles too — additively. It re-applies the
-      // artifact's REMAINING tags rather than stripping the label from GitHub,
-      // so a manually-added label is never clobbered by a Closedloop edit.
       expect(
         labelReconciliation.reconcileLinkedPullRequestLabelsForArtifact
       ).toHaveBeenCalledWith({

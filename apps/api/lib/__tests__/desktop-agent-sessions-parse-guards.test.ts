@@ -91,12 +91,6 @@ describe("summarizeParseIssues", () => {
     expect(summarizeParseIssues(issues)).toBe(expected);
   });
 
-  /**
-   * ISS-8005. The rendered path is capped so the whole reason fits the
-   * desktop's 120-char log budget. A dropped tail must SAY it was dropped:
-   * a bare prefix would name a field that is not the one that failed, which is
-   * the defect this diagnostic exists to end.
-   */
   it("marks a path it had to cut instead of naming the wrong field", () => {
     const fortyChars = "a".repeat(40);
 
@@ -110,12 +104,6 @@ describe("summarizeParseIssues", () => {
     ).toBe(`session_invalid:sessions[0].${fortyChars}.${fortyChars}...`);
   });
 
-  /**
-   * ISS-8005. SINGLE-CHARACTER segments on purpose: they grow the rendered path
-   * two chars at a time, so it can stop within one character of the cap. Long
-   * segments would overshoot in one jump and stop far below it, which passes
-   * against a budget that is far too large — the mutation this must catch.
-   */
   it("keeps the whole reason inside the shared ack-detail budget", () => {
     const deepPath = Array.from({ length: 80 }, () => "a");
     const reason = summarizeParseIssues([
@@ -146,14 +134,6 @@ describe("handleDesktopAgentSessionsEvent parse details", () => {
     expect(upsertBatch).not.toHaveBeenCalled();
   });
 
-  /**
-   * ISS-8005. Every case below drives the real route parse, so the asserted
-   * strings are rendered from paths Zod actually produced rather than from
-   * hand-written `path` arrays that could agree with a broken renderer.
-   *
-   * The expectations are literal, NOT re-derived from the mapper under test: a
-   * renamed reason or a re-spelled separator has to fail here.
-   */
   async function detailForSession(session: Record<string, unknown>) {
     return await handleDesktopAgentSessionsEvent(
       {
@@ -200,9 +180,6 @@ describe("handleDesktopAgentSessionsEvent parse details", () => {
 
   it("masks a payload-supplied key, keeping the field that carries it", async () => {
     const result = await detailForSession({
-      // `phaseIterations` is a `z.record`, so this key is customer content, not
-      // a schema field name. `0` fails `.positive()`; the key is deliberately a
-      // valid camelCase identifier, so only the payload-keyed rule can mask it.
       phaseIterations: { customerPhaseLabel: 0 },
     });
 

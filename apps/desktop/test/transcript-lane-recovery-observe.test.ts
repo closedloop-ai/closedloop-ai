@@ -1,12 +1,3 @@
-/**
- * @file transcript-lane-recovery-observe.test.ts
- * @description ISS-9884: what an observation that saw NO file change does to a
- * row the lane give-up paused. A compute-target switch rewrites the cursor, and
- * that alone must never re-queue an attributed `environment_unavailable` pause
- * under the observing target, while every other dead row keeps the ISS-4815
- * per-target re-arm. Against a real libSQL database, so the store reads the
- * row's actual cursor, status and terminal-skip pair.
- */
 import assert from "node:assert/strict";
 import { TranscriptSkipReason } from "@repo/api/src/types/transcript-skip-reason-constants";
 import { test } from "vitest";
@@ -43,7 +34,6 @@ test("ISS-9884: a compute-target switch alone leaves a paused row dead with its 
       "precondition: the dead settle leaves ct-1's cursor on the paused row"
     );
 
-    // The same file, same size and mtime, observed once ct-2 is signed in.
     const observed = await store.observe(
       observeInput({
         externalSessionId: "sess-paused",
@@ -172,11 +162,6 @@ async function withPrismaStore(
   }
 }
 
-/**
- * One window of the file reached ct-1, then the row was acked dead — so ct-1's
- * cursor is on the row, and any later observation under another target is a
- * cursor rewrite with no file change.
- */
 async function deadAfterCt1Window(
   store: TranscriptSyncStore,
   externalSessionId: string,
@@ -206,7 +191,6 @@ async function deadAfterCt1Window(
   });
 }
 
-/** The row's status, terminal-skip pair and cursor target, read straight off it. */
 function terminalColumns(prisma: DesktopPrisma, externalSessionId: string) {
   return prisma.client.transcriptSyncState.findUnique({
     where: {

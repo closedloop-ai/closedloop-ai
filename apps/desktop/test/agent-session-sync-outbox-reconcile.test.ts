@@ -1,22 +1,3 @@
-/**
- * @file agent-session-sync-outbox-reconcile.test.ts
- * @description ISS-6031 (selection totality): a `pending` outbox row that
- * neither in-memory queue is tracking must still be selected.
- *
- * Measured live in the certification battery: session
- * `cc3aea3c-02b5-459b-9e3a-df3b321a5bad` sat `pending`, `attempt_count = 0`,
- * `next_attempt_at` and `last_error` NULL, for 11+ minutes after a full drain —
- * never selected, never attempted, nothing logged. The backlog stayed pinned at
- * depth 1 until the cycle's budget killed it. A hang is worse than a failure
- * because it emits no signal, and the acceptance criterion it breaks ("drains to
- * zero") cannot distinguish it from slow progress.
- *
- * The outbox was only ever re-read into the queues on RESUME, so any dequeue
- * path that dropped an id without resolving its row stranded it until the next
- * process start. The reconciliation makes the outbox authoritative on every idle
- * tick instead, which closes the hole for every such path rather than one at a
- * time.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { buildAgentSessionSyncSourceKey } from "../src/main/agent-sync/agent-session-sync-source.js";
@@ -51,9 +32,6 @@ test("ISS-6031: a pending outbox row no queue is tracking is reconciled back ont
   const source = new FakeSyncSource([
     makeSyncedSession(STRANDED, "2026-08-12T03:29:06.102Z"),
   ]);
-  // The exact stranded shape: the row is owed (pending in the durable outbox)
-  // but the cursor has already walked past it, so nothing enumerates it. Before
-  // the fix this could only be recovered by restarting the process.
   source.seedOutbox(SOURCE_KEY, STRANDED);
   source.seedSyncState(SOURCE_KEY, {
     observedTopUpdatedAt: "2026-08-12T03:38:25.995Z",
@@ -88,9 +66,6 @@ test("ISS-6031: a pending outbox row no queue is tracking is reconciled back ont
 
 test("ISS-6031: a permanently-stuck row keeps the rest of the queue draining AND stays reachable", async () => {
   gatewayLog.clear();
-  // `stuck` never hydrates but IS still present in `sessions`, so it can never be
-  // disposed of (an empty read is not a deletion). It must not block `neighbor`,
-  // and it must not fall out of the system either.
   class PartiallyUnreadableSource extends FakeSyncSource {
     override loadSyncedSessions(ids: string[]) {
       const readable = ids.filter((id) => id !== STRANDED);
@@ -133,8 +108,6 @@ test("ISS-6031: a permanently-stuck row keeps the rest of the queue draining AND
     0,
     "nothing is disposed of on an unproven absence"
   );
-  // Reachability is the property that failed live: the row must be back on a
-  // queue (or about to be re-fed by the reconciler), never orphaned.
   assert.ok(
     source.findExistingSessionIdCalls.length > 0,
     "the lane keeps probing the stuck row rather than forgetting it"
@@ -143,9 +116,6 @@ test("ISS-6031: a permanently-stuck row keeps the rest of the queue draining AND
 
 test("ISS-7246: the reconciliation re-arms owed rows only — a withheld row stays out of the queues", async () => {
   gatewayLog.clear();
-  // Both rows are stranded in the same way (the cursor has walked past them), so
-  // the ONLY thing separating them is status. `pending` is owed and must be
-  // re-armed; `withheld` is not owed — re-arming it is the ISS-7246 loop.
   const source = new FakeSyncSource([
     makeSyncedSession(STRANDED, "2026-08-12T03:29:06.102Z"),
     makeSyncedSession(WITHHELD, "2026-08-12T03:29:07.102Z"),

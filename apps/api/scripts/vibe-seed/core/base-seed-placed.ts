@@ -2,12 +2,6 @@ import { ArtifactType } from "@repo/api/src/types/artifact";
 import type { VibeSeedContext } from "../stage";
 import type { PlannedDocument } from "./base-seed-plan";
 
-/**
- * ISS-12135: the planned documents already in the org, by artifact id. A
- * planned title is unique within its subtype, so the subtype and title find
- * the row whether it was relabelled, created, or left by an earlier run that
- * stopped part way.
- */
 export async function findPlacedDocuments(
   context: VibeSeedContext,
   planned: readonly PlannedDocument[]

@@ -15,11 +15,6 @@ import {
 import { successResponse } from "@/lib/route-utils";
 import { githubService } from "./service";
 
-/**
- * GET /integrations/github
- *
- * Get the GitHub integration status for the current organization.
- */
 export const GET = withAnyAuth<GitHubIntegrationStatus, "/integrations/github">(
   async ({ user }) => {
     const result = await githubService.getIntegrationStatus(
@@ -30,11 +25,6 @@ export const GET = withAnyAuth<GitHubIntegrationStatus, "/integrations/github">(
   }
 );
 
-/**
- * DELETE /integrations/github
- *
- * Disconnect the GitHub integration for the current organization.
- */
 export const DELETE = withAnyAuth<
   DisconnectGitHubResponse,
   "/integrations/github"
@@ -46,7 +36,6 @@ export const DELETE = withAnyAuth<
         user.organizationId,
         recordOrganizationWrite(receipts)
       );
-      // ISS-12552: with no installation to disconnect nothing is written.
       await recordNoOpUnlessRecorded(receipts);
       return successResponse(
         withOperationReceipt({ disconnected: true }, receipts)

@@ -22,27 +22,11 @@ const REVEALED_PASSAGE =
 
 const traceJump = { current: fn() };
 
-/**
- * The Session's connected comments pane (PLN-2162 M6.1), against an in-memory
- * read-only port. The Session shell mounts it in its `comments` slot in place
- * of the legacy trace-comments rail.
- *
- * Controls table:
- * | Prop / arg | Control | Why |
- * |---|---|---|
- * | visible | boolean | whether the Sessions tab is on screen |
- * | selectTabThenReveal, onRevealedAnchorChange, onTraceSelectionUsed | action | the shell's reveal, highlight and spent selection |
- * No-control table:
- * | Prop | Reason |
- * |---|---|
- * | dataSource, organizationId, sessionId, traceJump, traceSelection | fixed by the fixture port |
- */
 const meta = {
   title: "Composites v1.0/Agents/Detail/Session Comments Pane",
   component: SessionCommentsPaneContent,
   tags: ["deprecated", "autodocs"],
   parameters: { layout: "fullscreen" },
-  // The pane's saved state is per viewer; each story starts from the default.
   beforeEach: () => {
     globalThis.localStorage.removeItem(CommentsPaneOpenKey.Session);
     globalThis.localStorage.removeItem(CommentsPaneWidthKey.Session);
@@ -77,7 +61,6 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** A revealed thread selects the Sessions tab first, then jumps to its row. */
 export const RevealSelectsTheSessionsTab: Story = {
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement);
@@ -94,7 +77,6 @@ export const RevealSelectsTheSessionsTab: Story = {
   },
 };
 
-/** Off the Sessions tab, as on Details or Activity, the pane renders nothing. */
 export const OffTheSessionsTab: Story = {
   args: { visible: false },
   play: async ({ canvasElement }) => {

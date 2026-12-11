@@ -42,9 +42,6 @@ vi.mock("../../../../../shared/api/use-api-client", () => ({
   useApiClient: () => mockApiClient,
 }));
 
-// Recorded, not discarded: "the panel shows its own alert" is only half the
-// contract; the other half is that the shared client's generic toast does not
-// speak for the same outcome as well.
 const toastCalls: { kind: string; message: string }[] = [];
 
 vi.mock("@repo/design-system/components/ui/sonner", () => ({
@@ -54,15 +51,11 @@ vi.mock("@repo/design-system/components/ui/sonner", () => ({
   },
 }));
 
-// The create/edit dialog is its own already-covered component and mounts closed
-// in every case here; stubbing it keeps these cases about the panel.
 vi.mock(
   "../../../../../custom-fields/components/create-custom-field-dialog",
   () => ({ CreateCustomFieldDialog: () => null })
 );
 
-// Keeps its author id: these cases turn on the difference between a teammate
-// who was not found and a teammate read that failed.
 const FIELD = buildCustomFieldFixture();
 
 const CREATE_FIELD_LABEL = "Create field";
@@ -100,19 +93,12 @@ beforeEach(() => {
   vi.clearAllMocks();
   toastCalls.length = 0;
   responders.clear();
-  // An empty teammate list, not a populated one: a resolved author renders a
-  // `UserLink`, which needs a NavigationProvider this panel-level suite has no
-  // reason to mount. What these cases care about is the difference between a
-  // teammate who was not FOUND and a teammate read that FAILED.
   responders.set("/users", () => Promise.resolve([]));
   stubViewModelFor(SettingsActorRole.Admin);
 });
 
 describe("CustomFieldsPanel read states", () => {
   it("keeps loading, empty, refused, undecided and failed apart", async () => {
-    // Five facts the legacy tab renders as three. Each gets its own screen, and
-    // the attribute is asserted rather than the copy so the case fails if the
-    // CLASSIFICATION changes, not merely the wording.
     responders.set("/custom-fields", () => new Promise(() => undefined));
     const loading = renderPanel();
     await waitFor(() => expect(panelState()).toBe("loading"));
@@ -145,12 +131,8 @@ describe("CustomFieldsPanel read states", () => {
   });
 
   it("keeps the FOUR author outcomes apart", async () => {
-    // The em-dash belongs to exactly one of them. An earlier version gave it to
-    // three, so a still-loading column and a former colleague both read as
-    // "nobody created this" (#6638 review).
     responders.set("/custom-fields", () => Promise.resolve([FIELD]));
 
-    // 1. Lookup still running — a skeleton, never an answer.
     responders.set("/users", () => new Promise(() => undefined));
     const pending = renderPanel();
     expect(await screen.findByText("Customer")).toBeInTheDocument();
@@ -160,14 +142,12 @@ describe("CustomFieldsPanel read states", () => {
     ).not.toBeInTheDocument();
     pending.unmount();
 
-    // 2. Lookup settled and the author simply is not in the org any more.
     responders.set("/users", () => Promise.resolve([]));
     const former = renderPanel();
     expect(await screen.findByText(UNKNOWN_AUTHOR_LABEL)).toBeInTheDocument();
     expect(screen.queryByText(AUTHORS_CAVEAT_RE)).not.toBeInTheDocument();
     former.unmount();
 
-    // 3. Lookup FAILED — a different fact, and the panel says so.
     responders.set("/users", () => Promise.reject(new ApiError("boom", 500)));
     const failed = renderPanel();
     expect(
@@ -176,7 +156,6 @@ describe("CustomFieldsPanel read states", () => {
     expect(screen.getByText(AUTHORS_CAVEAT_RE)).toBeInTheDocument();
     failed.unmount();
 
-    // 4. The field genuinely has no author — the one case the em-dash owns.
     responders.set("/users", () => Promise.resolve([]));
     responders.set("/custom-fields", () =>
       Promise.resolve([buildCustomFieldFixture({ createdById: null })])
@@ -189,9 +168,6 @@ describe("CustomFieldsPanel read states", () => {
 
 describe("CustomFieldsPanel write authorization", () => {
   it("shows a member the fields and offers them no write control", async () => {
-    // The widening this panel deliberately makes: GET /custom-fields is open to
-    // any member, so the read is theirs. POST/PUT/DELETE call isOrgAdmin, so
-    // the controls are not.
     stubViewModelFor(SettingsActorRole.Member);
     responders.set("/custom-fields", () => Promise.resolve([FIELD]));
 
@@ -221,12 +197,6 @@ describe("CustomFieldsPanel write authorization", () => {
   });
 
   it("follows the domain's `edit` rung, not the `admin` role fact", async () => {
-    // The two coincide for this domain TODAY, so no policy-derived fixture can
-    // tell them apart — which is exactly why this hand-built projection does.
-    // `SETTINGS_DOMAIN_ACCESS_POLICY[CustomFields].edit` is the rung that moves
-    // if someone loosens the row to track a route change; `admin` is a role
-    // fact that merely tracks it now. Gating on `admin` would leave this panel
-    // behind while TagsPanel followed.
     responders.set("/settings/view-model", () =>
       Promise.resolve({
         actor: {
@@ -253,8 +223,6 @@ describe("CustomFieldsPanel write authorization", () => {
   });
 
   it("says the capability read FAILED rather than passing it off as a member", async () => {
-    // The case that matters most: an outage rendered as the member view is a
-    // denial invented out of a failure, and the user has no way to tell.
     responders.set("/settings/view-model", () =>
       Promise.reject(new ApiError("boom", 500))
     );
@@ -282,7 +250,6 @@ describe("CustomFieldsPanel destructive confirmation", () => {
     );
     await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
 
-    // The confirmation stands between the menu item and the request.
     expect(await screen.findByText("Delete custom field")).toBeInTheDocument();
     expect(mockApiClient.delete).not.toHaveBeenCalled();
 
@@ -293,11 +260,7 @@ describe("CustomFieldsPanel destructive confirmation", () => {
         "That change needs an organization admin. Nothing was changed."
       )
     ).toBeInTheDocument();
-    // ONE message for one outcome: the shared client's generic "try again"
-    // toast is suppressed for this panel, which owns its own sentences.
     expect(toastCalls).toEqual([]);
-    // And the field is still there: a refused delete must not read as one that
-    // took effect.
     expect(screen.getByText("Customer")).toBeInTheDocument();
   });
 });

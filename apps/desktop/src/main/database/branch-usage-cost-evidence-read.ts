@@ -1,7 +1,6 @@
 import {
   branchCostEvidenceByteBudget,
   branchCostEvidenceFixedRowBytes,
-  branchCostEvidenceRowBudget,
 } from "@repo/api/src/types/branch-usage";
 import type {
   TokenCostSummary,
@@ -14,16 +13,14 @@ import {
   parseStoredTokenSourceIdentity,
 } from "./token-event-contract.js";
 
-/**
- * Read bounded Desktop provenance for an already-scoped event population.
- * Numeric event rows stay on the lightweight serving query; one atomic evidence
- * statement sizes persisted JSON and returns it only when the shared cap passes.
- */
 export async function readBoundedBranchUsageCostEvidence(
   prisma: DbHostPrisma,
   events: readonly BranchUsageCostEvidenceKey[]
 ): Promise<BranchUsageCostEvidenceRead> {
-  if (events.length > branchCostEvidenceRowBudget) {
+  if (
+    events.length * branchCostEvidenceFixedRowBytes >
+    branchCostEvidenceByteBudget
+  ) {
     return { rows: [], exceeded: true };
   }
   const distinctEvents = new Map(

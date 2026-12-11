@@ -4,8 +4,15 @@ import { DocumentType } from "@repo/api/src/types/document";
 import type { DocumentRowItem } from "@repo/app/documents/components/table/document-row";
 import { toRowItem } from "@repo/app/documents/components/table/document-tree";
 import type { FilterCategory } from "@repo/app/documents/components/table/filter-category";
-import { useTableFilters } from "@repo/app/documents/hooks/use-table-filters";
+import {
+  type TableFilters,
+  useTableFilters,
+} from "@repo/app/documents/hooks/use-table-filters";
 import type { DocumentRowData } from "@repo/app/documents/lib/artifact-row-adapter";
+import { assigneeRosterIds } from "@repo/app/shared/remembered-view/assignee-roster";
+import { rosterUniverse } from "@repo/app/shared/remembered-view/roster-universe";
+import { useTags } from "@repo/app/tags/hooks/use-tags";
+import { useOrganizationUsers } from "@repo/app/users/hooks/use-users";
 import { useMemo } from "react";
 
 function isDocumentVisibleInCategory(
@@ -30,14 +37,8 @@ type UseProjectFiltersOptions = {
   documents: DocumentRowData[];
   filterCategory: FilterCategory;
   currentUserId?: string;
-  /**
-   * ISS-9726: `null` (the active organization has not resolved) takes the same
-   * memory-only branch an omitted key does.
-   */
   persistenceKey?: string | null;
   favoriteArtifactIds?: string[];
-  /** See `useTableFilters` — false on a surface that filters server-side. */
-  supportsUnknownStatusFacet?: boolean;
 };
 
 export function useProjectFilters({
@@ -46,7 +47,6 @@ export function useProjectFilters({
   currentUserId,
   persistenceKey,
   favoriteArtifactIds,
-  supportsUnknownStatusFacet,
 }: UseProjectFiltersOptions) {
   const rootItems = useMemo((): DocumentRowItem[] => {
     return documents
@@ -54,12 +54,21 @@ export function useProjectFilters({
       .map(toRowItem);
   }, [documents, filterCategory]);
 
+  const tags = useTags().data;
+  const users = useOrganizationUsers().data;
+  const universes = useMemo(() => {
+    const universe = rosterUniverse<TableFilters>([
+      { facet: "assigneeIds", ids: assigneeRosterIds(users), needed: true },
+      { facet: "tagIds", ids: tags?.map((tag) => tag.id), needed: true },
+    ]);
+    return universe && { filters: universe };
+  }, [tags, users]);
   const tableFilters = useTableFilters({
     items: rootItems,
     currentUserId,
     persistenceKey,
     favoriteArtifactIds,
-    supportsUnknownStatusFacet,
+    universes,
   });
 
   return {

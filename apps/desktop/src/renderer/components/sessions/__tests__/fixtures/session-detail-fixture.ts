@@ -86,7 +86,6 @@ export function sessionDetail({
     repo: "closedloop-ai/closedloop-ai",
     repositoryFullName: "closedloop-ai/closedloop-ai",
     slug: null,
-    sourceArtifact: null,
     sourceArtifactId: "FEA-1943",
     sourceLoopId: null,
     steeringEpisodes: 1,

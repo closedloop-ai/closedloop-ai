@@ -25,10 +25,6 @@ vi.mock("@repo/observability/log", () => ({
 
 import { clerkClient } from "@repo/auth/server";
 
-// This suite is the pool's write-back half; every case draws a USER token, so
-// tier 1 must stay uncovered. Mocked rather than answered through the db stub
-// because the lookup is raw SQL (ISS-6578) with nothing for a delegate double
-// to intercept.
 vi.mock("@/lib/github/installation-repository-lookup", () => ({
   findCoveringInstallation: vi.fn().mockResolvedValue(null),
 }));
@@ -62,10 +58,6 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-// The write-back half of the pool, exercised through a drawn client (the
-// production path): rate-limit window merges, backoff, 401 revocation, and
-// lazy repo-access discovery. Selection and draw are covered by
-// github-sync-client-pool.test.ts.
 describe("sync pool observations (via the drawn client)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -143,7 +135,6 @@ describe("sync pool observations (via the drawn client)", () => {
     if (!result.ok) {
       return;
     }
-    // The reconnect prompt needs to name whose token died.
     expect(result.value.actingAs).toEqual({
       githubUserId: "gh-a",
       login: "alice",
@@ -153,10 +144,6 @@ describe("sync pool observations (via the drawn client)", () => {
       result.value.octokit.rest.repos.get({ owner: "Acme", repo: "widgets" })
     ).rejects.toMatchObject({ status: 401 });
 
-    // Revocation was a compare-and-set on the stored cipher, which the M5
-    // tail removed — Clerk's token is not ours to revoke. The row is backed
-    // off instead, so a broken credential stops being redrawn every sweep
-    // without disabling a pool row we cannot repair.
     expect(db.gitHubUserConnection.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({ id: "a", organizationId: "org-1" }),
@@ -361,8 +348,6 @@ describe("sync pool observations (via the drawn client)", () => {
       return;
     }
 
-    // Same window, in-order: the advance guard misses, the monotonic merge
-    // (stored remaining above incoming) lands remaining + spend increment.
     db.gitHubUserConnection.updateMany.mockResolvedValueOnce({ count: 0 });
     await result.value.recordRateLimit({
       limit: 10_000,
@@ -387,7 +372,6 @@ describe("sync pool observations (via the drawn client)", () => {
       },
     });
 
-    // New window: the advance guard matches and replaces the spend outright.
     await result.value.recordRateLimit({
       limit: 10_000,
       cost: 25,
@@ -416,9 +400,6 @@ describe("sync pool observations (via the drawn client)", () => {
     }
     db.gitHubUserConnection.updateMany.mockClear();
 
-    // Advance guard misses (same window), monotonic merge misses (stored
-    // remaining is already lower) — only the spend-count write lands, with
-    // no remaining/resetAt movement.
     db.gitHubUserConnection.updateMany
       .mockResolvedValueOnce({ count: 0 })
       .mockResolvedValueOnce({ count: 0 })
@@ -458,8 +439,6 @@ describe("sync pool observations (via the drawn client)", () => {
       resetAt: olderReset,
     });
 
-    // Every attempted write was window-guarded — an older window can match
-    // none of them, so nothing is rewound.
     for (const call of db.gitHubUserConnection.updateMany.mock.calls) {
       const where = call[0]?.where ?? {};
       expect("OR" in where || "observedResetAt" in where).toBe(true);

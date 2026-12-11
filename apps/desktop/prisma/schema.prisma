@@ -1,72 +1,28 @@
-// Desktop-local SQLite store schema (FEA-1791 / PLN-886).
-//
-// This schema is intentionally independent of the cloud schema in
-// packages/database (FEA-1736 decision 6). It models the existing
-// SQLITE_SCHEMA DDL from apps/desktop/src/main/database/sqlite.ts so that
-// the generated 0001_init migration is byte-equivalent in effect to what
-// shipped installs already have — existing installs are baselined (the
-// migration is recorded as applied without executing).
-//
-// Conventions:
-// - Field names are camelCase with @map to the existing snake_case columns.
-// - Index/constraint names are pinned with map: to the legacy names so a
-//   migrated fresh install is structurally identical to a baselined one.
-// - Timestamps are TEXT (ISO strings) in the legacy schema; they stay String
-//   here. Type tightening is a future migration, not part of the cutover.
 
 generator client {
   provider            = "prisma-client"
   output              = "../src/main/database/generated"
   importFileExtension = "js"
   moduleFormat        = "esm"
-  // Partial indexes shipped in 7.4 and remain preview-gated as of 7.10.0
-  // (basis: `prisma validate` reports no graduation warning for the flag).
   previewFeatures     = ["partialIndexes"]
 }
 
 datasource db {
-  // Desktop local DB is SQLite (libSQL) with WAL so the long analytics backfill
-  // can write while the UI reads concurrently. Independent of the cloud schema
-  // (Neon Postgres in packages/database).
   provider = "sqlite"
 }
 
 model Session {
   id                          String    @id
   name                        String?
-  // ISS-8717: the owner's chosen session name, carried to the cloud alongside
-  // the collected `name`. The importer rewrites `name` from the transcript on
-  // every re-import (`COALESCE($1, name)`, fresh-wins), so a rename kept there
-  // would not survive; nothing in the import path writes this column, which is
-  // what makes it survive. NULL means "no rename".
   nameOverride                String?   @map("name_override")
-  // ISS-10332: the user-set priority. Written only by the local-mode priority
-  // write, never by an import path; NULL means "no priority".
   priority                    Priority?
-  // ISS-10332: 1 while `priority` still has to reach the cloud; set by the
-  // local priority write, reset by the sync ack that confirmed the value.
   priorityUploadPending       Int       @default(0) @map("priority_upload_pending")
   status                      String    @default("running")
-  // ISS-4586: whether the run ended on an unrecovered error (the parser's
-  // `endedOnUnrecoveredError`), persisted at import for every row — live rows
-  // included — and refreshed on each re-import. When the session is declared
-  // inactive (by the importer or the orphaned-session sweep) the status is set to
-  // `error` if this is true, else `inactive`; the sweep reads it WITHOUT
-  // re-parsing the transcript. Nullable Int (SQLite boolean): NULL means a legacy
-  // pre-column row not yet re-imported since the migration (the backfill set it
-  // for terminal rows; a NULL row is treated as not-error → `inactive`).
   endsWithError               Int?      @map("ends_with_error")
   cwd                         String?
-  // FEA-3555: durable cache of the last successfully live-resolved repo full
-  // name (org/repo) for this session's worktree. Written back only from a
-  // successful live git remote resolution, read as a fallback when the live
-  // lookup fails (worktree deleted) so old sessions keep repo/diff/lines
-  // attribution. Never authored from anything but a real live resolution.
   repoFullName                String?   @map("repo_full_name")
   model                       String?
   startedAt                   String?   @map("started_at")
-  // ISS-12251: canonical ISO UTC of the transcript file's birth time, else
-  // `started_at`. Written only by the import (fill-or-min); NULL until then.
   createdAt                   String?   @map("created_at")
   updatedAt                   String?   @map("updated_at")
   endedAt                     String?   @map("ended_at")
@@ -76,71 +32,17 @@ model Session {
   billingMode                 String?   @map("billing_mode")
   userId                      String?   @map("user_id")
   organizationId              String?   @map("organization_id")
+  ownerBasis                  String?   @map("owner_basis")
+  definitionWriteHashes       String?   @map("definition_write_hashes")
   costUsdEstimated            Float?    @map("cost_usd_estimated")
   costCurrency                String?   @map("cost_currency")
   costSource                  String?   @map("cost_source")
-  // ISS-7229: CLAUDE'S OWN reported cost for this session, rolled up from the
-  // `claude_code_cost_event` rows Claude Code exports over OTel. NOT a second
-  // opinion of `cost_usd_estimated` and never a substitute for it: different
-  // producer, different pricing engine, and the two are the OPERANDS of the
-  // estimator-drift delta, so summing or coalescing them blends two accounting
-  // systems.
-  //
-  // Declared `Decimal` to match the column it sums
-  // (`claude_code_cost_event.cost_usd`) and the `Decimal(14,6)` cloud column it
-  // syncs to. It does NOT make the local arithmetic exact: SQLite gives a
-  // DECIMAL column NUMERIC affinity, so both this and its source land as
-  // 8-byte floats.
-  //
-  // NULLABLE WITH NO DEFAULT, deliberately. `null` means "no cost events were
-  // captured for this session", which is the majority of rows: capture is gated
-  // on the `claudeCodeOtelCapture` Labs setting and only reaches sessions whose
-  // Claude process was pointed at the local receiver. A `0` here is a REPORTED
-  // zero and a real measurement, so no reader may treat null and 0 alike.
-  //
-  // SQL's own `SUM` is what keeps them apart: NULL over an empty set, 0 over
-  // rows that really total zero. The rollup therefore uses a BARE `SUM`, and
-  // `COALESCE(SUM(...), 0)` is the bug rather than the fix.
   authoritativeCostUsd        Decimal?  @map("authoritative_cost_usd")
-  // FEA-4022 (PLN-1481, follow-on to FEA-3928): raw, UNBOUNDED additive
-  // frustration signal computed locally by the desktop scorer
-  // (src/shared/frustration-score.ts) at sync-source assembly. Stored raw — NOT
-  // a pre-normalized 0–100 score — because the 0..max→0..100 normalization is a
-  // downstream cloud-Insights concern against the org population's observed max.
-  // frustrationScoreVersion stamps the scorer that produced the value so a later
-  // scorer bump can re-derive stale rows. Both nullable, no default: an
-  // unscored/legacy row is NULL ("not computed"). Whether the value is persisted
-  // to the cloud SessionDetail (and surfaced in Insights) is gated by the org's
-  // `calculateSessionFrustration` setting at cloud ingest.
   frustrationRaw              Int?      @map("frustration_raw")
   frustrationScoreVersion     Int?      @map("frustration_score_version")
   dataRevision                Int       @default(1) @map("data_revision")
-  // ISS-8741: the schema-evolution substrate's two markers. A SEPARATE axis from
-  // `data_revision`, which records which derivation semantics wrote the rows that
-  // are here but cannot say whether the projection they form ever satisfied the
-  // view that consumes it, nor tell a projection that stands because it is good
-  // from one that stands because a replacement was interrupted.
-  //
-  // `projection_known_good_revision` is the formatted source revision (see
-  // src/main/database/derived-projection-revision.ts) of the last projection that
-  // passed its target views' own validators and committed. NULL is a legacy row:
-  // it predates the gate, so nothing has validated it and no reader may credit it
-  // as though something had.
-  //
-  // `projection_candidate_revision` is claimed in its own transaction BEFORE a
-  // replacement is built and cleared when one commits or is abandoned. Non-NULL on
-  // a later read means a replacement was in flight and did not land — the standing
-  // projection is still the known-good one. Both nullable, no default, never
-  // synced: they describe a LOCAL derived copy and cross no wire.
   projectionKnownGoodRevision String?   @map("projection_known_good_revision")
   projectionCandidateRevision String?   @map("projection_candidate_revision")
-  // Perf: denormalized session "last activity" sort key for the Sessions-list
-  // cursor pagination — COALESCE(MAX(events.created_at), started_at floor),
-  // maintained at ingest. NOT NULL with the epoch floor default so the read path
-  // can ORDER BY the bare (indexed) column without a COALESCE wrapper; inserts
-  // omit it and rely on a same-transaction recomputeSessionLastActivityAt. See
-  // migration 0005_session_last_activity_at and listSqliteSessionCursorPage in
-  // sqlite.ts.
   lastActivityAt              String    @default("1970-01-01T00:00:00.000Z") @map("last_activity_at")
 
   agents                      Agent[]
@@ -149,76 +51,29 @@ model Session {
   componentUsageResyncSeen    ComponentUsageResyncSeen?
   authoritativeCostResyncSeen AuthoritativeCostResyncSeen?
   activityTilingRepairOwed    ActivityTilingRepairOwed?
+  definitionWriteBackfillOwed DefinitionWriteBackfillOwed?
   activitySegmentBackfillSeen ActivitySegmentBackfillSeen?
   viewership                  SessionViewership?
   listTraceProjection         SessionListTraceProjection?
   codexTraceSpans             CodexTraceSpan[]
   componentInvocations        AgentComponentInvocation[]
   operationClaims             SessionOperationClaim?
+  attributionEvidenceResend   AttributionEvidenceResendDelivery?
 
   @@index([startedAt(sort: Desc)], map: "idx_sessions_started_at")
   @@index([status, startedAt(sort: Desc)], map: "idx_sessions_status_started_at")
-  // FEA-4142: added for the Agents sidebar activity badge count. Partial on the
-  // non-null completion timestamp — a still-running session can never match the
-  // `ended_at >= completedAfter` bound — keeping it small.
-  //
-  // ISS-6787: it does NOT cover that count. The badge's predicate compares
-  // `lower(s.status)` and `julianday(s.ended_at)`, not the bare columns, so both
-  // indexed columns reach the planner wrapped in a function and neither is
-  // seekable — see `countSqliteSessionsForFilters` in
-  // src/main/database/session-aggregate-filters.ts. Migration 0039 records the
-  // original claim and stays as written (applied migrations are immutable).
   @@index([status, endedAt], map: "idx_sessions_status_ended_at", where: raw("ended_at IS NOT NULL"))
   @@index([userId], map: "idx_sessions_user_id", where: raw("user_id IS NOT NULL"))
-  // ISS-12439: back the Sessions list's Harness, Model and Priority facets. See
-  // migration 20261013014500_iss12439_sessions_list_facet_indexes.
   @@index([harness], map: "idx_sessions_harness")
   @@index([model], map: "idx_sessions_model")
   @@index([priority], map: "idx_sessions_priority")
-  // ISS-6168: covering index for the boot-time owner claim's "is there anything
-  // left to claim?" probe. Every other user_id index is partial on the OPPOSITE
-  // predicate, so the probe and its UPDATE full-scanned `sessions` on every
-  // launch. Partial on the claim predicate — BOTH identity columns NULL, the same
-  // UNOWNED_SESSION_PREDICATE session-owner-identity.ts probes and updates with, so
-  // an org-stamped row is neither indexed nor claimable — it drains to EMPTY once a
-  // signed-in install has claimed its corpus and the probe costs O(unowned), not
-  // O(rows), the same shape as idx_sessions_data_revision_pending. Keyed on `id`
-  // alone because both indexed columns are constant across every row it can hold.
-  // See migration 0057.
   @@index([id], map: "idx_sessions_unowned", where: raw("user_id IS NULL AND organization_id IS NULL"))
   @@index([organizationId], map: "idx_sessions_organization_id", where: raw("organization_id IS NOT NULL"))
-  // FEA-2038: index for the dashboard analytics byRepository aggregation, which
-  // groups the filtered sessions by cwd. Partial on the non-null cwd predicate.
   @@index([cwd], map: "idx_sessions_cwd", where: raw("cwd IS NOT NULL"))
-  // Perf: index backing the Sessions-list last-activity cursor sort + tie-break.
   @@index([lastActivityAt(sort: Desc), id(sort: Desc)], map: "idx_sessions_last_activity")
-  // ISS-9584: backs the last-activity sort's tie narrowing (start time DESC,
-  // then id DESC, as the cloud). See migration
-  // 20260926091934_iss9584_sessions_last_activity_started_index.
   @@index([lastActivityAt(sort: Desc), startedAt(sort: Desc), id(sort: Desc)], map: "idx_sessions_last_activity_started")
-  // ISS-5336: covering index for the ISS-5103 import-health probe's 5-minute
-  // sentinel sample (`listImportPendingSessionIds`). Partial on the
-  // DATA_REVISION_IMPORT_PENDING sentinel itself — no real revision is ever
-  // negative — so the index is EMPTY on a healthy install and the probe costs
-  // O(pending) instead of full-scanning the whole session row. Keyed on
-  // `id` alone because `data_revision` is constant across every row it can hold,
-  // so it covers the select and the sort. See migration 0051.
   @@index([id], map: "idx_sessions_data_revision_pending", where: raw("data_revision = -1"))
-  // ISS-8741: the seam ISS-8742's resumable reparse worker reads. It has NO
-  // reader today — recovery from an interrupted replacement rides the stale
-  // `data_revision` exactly as it did before, and the marker adds only WHICH
-  // revision was attempted and did not land. Partial on the marker itself, so it
-  // is EMPTY on an install with no replacement in flight and a scan costs
-  // O(interrupted) instead of full-scanning the session row (metadata overflow
-  // pages included) — the same shape, and for the same reason, as
-  // idx_sessions_data_revision_pending above. Keyed on `id` alone because that is
-  // all a sweep needs to re-drive a claim. See migration 0075.
   @@index([id], map: "idx_sessions_projection_candidate", where: raw("projection_candidate_revision IS NOT NULL"))
-  // ISS-6105: covering index for the two sync-cursor reads, which sort on the
-  // FEA-1962 `updated_at` watermark and had no index at all — so every sync tick
-  // full-scanned `sessions` (metadata overflow pages included) and sorted the
-  // result in a temp B-tree. In the read's own DESC direction so it supplies the
-  // predicate, the tie-break, and both selected columns. See migration 0056.
   @@index([updatedAt(sort: Desc), id(sort: Desc)], map: "idx_sessions_updated_at")
   @@map("sessions")
 }
@@ -250,8 +105,6 @@ model Agent {
   @@map("agents")
 }
 
-// events.session_id has no foreign key in the legacy schema (events may
-// arrive before their session row) — modeled without a relation on purpose.
 model Event {
   id        String  @id
   sessionId String  @map("session_id")
@@ -261,10 +114,6 @@ model Event {
   summary   String?
   data      String?
   createdAt String? @map("created_at")
-  // FEA-2990: the working git branch this tool invocation ran on, carried
-  // straight from `NormalizedToolUse.gitBranch` at import (Claude-only today;
-  // null for Codex and for legacy events that predate this column). Enables
-  // per-event component→branch attribution instead of session-level.
   gitBranch String? @map("git_branch")
 
   @@index([sessionId], map: "idx_events_session_id")
@@ -275,26 +124,11 @@ model Event {
   @@index([sessionId, createdAt], map: "idx_events_session_tool", where: raw("tool_name IS NOT NULL"))
   @@index([createdAt(sort: Desc), sessionId], map: "idx_events_user_prompt_created_session", where: raw("event_type = 'UserPromptSubmit'"))
   @@index([createdAt, toolName], map: "idx_events_tool_created", where: raw("tool_name IS NOT NULL"))
-  // Covering index for the dashboard analytics access pattern (heatmap
-  // human/agent classification, eventsByType, eventsPerDay, autonomy): they read
-  // events by session_id and group/filter on event_type/created_at. Lets SQLite
-  // serve those from a narrow index instead of full-scanning the wide events
-  // table (which drags every row's multi-KB `data` blob through the page cache).
   @@index([sessionId, eventType, createdAt], map: "idx_events_session_type_created")
-  // FEA-2038: covering index for the dashboard analytics byTool aggregation,
-  // which groups events by tool_name and counts distinct session_id over the
-  // tool-bearing rows. Lets SQLite serve the grouped read from a narrow index
-  // instead of full-scanning the wide events table. The index stays partial on
-  // `tool_name IS NOT NULL` while the readers apply the stricter ISS-5493
-  // `toolInvocationPredicate` (which also excludes ''): SQLite splits the nested
-  // AND into separate terms, so the narrower predicate still matches this index
-  // and the `<> ''` term is applied as a filter on the rows it returns.
   @@index([toolName, sessionId], map: "idx_events_tool_session", where: raw("tool_name IS NOT NULL"))
   @@map("events")
 }
 
-/// FEA-2038: per-session analytics rollup, computed once at ingest so dashboard
-/// insights read cheap aggregates instead of re-scanning + re-classifying events.
 model SessionAnalytics {
   sessionId        String  @id @map("session_id")
   startedAt        String? @map("started_at")
@@ -319,79 +153,29 @@ model SessionAnalytics {
   @@map("session_analytics")
 }
 
-/// FEA-2273 (PRD-488 FR-12, PLN-1205): per-session activity-attribution metrics
-/// rollup — the in-product counterpart of FEA-2266's offline harness. One row per
-/// session, cohort-keyed, computed at ingest (and boot-backfilled) from the
-/// session's `session_activity_segments` + `token_events` via the shared FEA-2266
-/// metric module (telemetry/attribution-metrics.ts). Coverage + the reported-
-/// confidence spend distribution are stored per session so per-cohort metrics are
-/// a cheap GROUP BY (the FEA-2038 metadata-only-aggregate invariant), making weak
-/// cohorts visible as the ongoing iteration target. Cohort keys mirror
-/// `session_analytics` (harness/turns/runtime) + `sessions` identity. TWO
-/// independent version stamps drive re-derivation, because two independent things
-/// can invalidate a row: `version` is the segments' ACTIVITY_CLASSIFIER_VERSION
-/// (a classifier bump re-tiles the inputs) and `metricVersion` is the module's
-/// ATTRIBUTION_METRIC_VERSION (a Coverage-formula bump changes the math over
-/// unchanged inputs — ISS-6759). Either trailing its current value re-derives the
-/// row — inline on a fresh import, or via the version-aware boot backfill for rows
-/// the separate segment re-tile / formula-bump pathways leave behind. Purged with
-/// the session in the manual-delete + retention-sweep paths (no-FK derived rollup).
 model SessionActivityMetrics {
   sessionId           String  @id @map("session_id")
-  // Cohort keys (PLN-1196 §6 minimum set), derived from the materialized
-  // session_analytics row + the session's identity — never re-scanned from events.
   harness             String?
   autonomyBand        String  @map("autonomy_band")
   closedloopUser      Int     @default(0) @map("closedloop_user")
   lengthBand          String  @map("length_band")
-  // ISS-6760: STORAGE-ONLY, and NOT a cohort/group-by axis — despite sitting
-  // among the cohort keys above. It mirrors `session_analytics.started_day`,
-  // which FEA-2430 declared a stored UTC day with zero DISPLAY readers ("any
-  // future DISPLAY read must re-bucket ... never read this column" —
-  // session-analytics-rollup.ts). Every other desktop Insights day series
-  // buckets in the user's LOCAL calendar (the timezone contract in
-  // local-insights.ts, via `localDay()` in db-helpers.ts), so grouping coverage
-  // by this column would put non-UTC users' activity on the wrong day — the
-  // exact miss FEA-2999 had to correct in optimization-analytics-queries.ts. A
-  // coverage-over-time read therefore joins `sessions` and buckets with
-  // `localDay(s.started_at)`. The matching index was dropped in 0059 precisely
-  // so nothing here reads as an endorsement of a UTC group-by axis.
   startedDay          String? @map("started_day")
-  // Coverage (exact micro-cent ratio from the FEA-2266 module) + its re-aggregation
-  // inputs, so per-cohort coverage is SUM(covered)/SUM(total) at read time.
   coverage            Float   @default(0)
   coveredSpendUsd     Float   @default(0) @map("covered_spend_usd")
   totalSpendUsd       Float   @default(0) @map("total_spend_usd")
-  // Reported-confidence distribution: segmented spend binned by the module's
-  // confidence buckets (the live-observable half of FR-12; true calibration needs
-  // ground truth and stays offline in FEA-2266).
   spendLowConfUsd     Float   @default(0) @map("spend_low_conf_usd")
   spendMediumConfUsd  Float   @default(0) @map("spend_medium_conf_usd")
   spendHighConfUsd    Float   @default(0) @map("spend_high_conf_usd")
   segmentCount        Int     @default(0) @map("segment_count")
   coveredSegmentCount Int     @default(0) @map("covered_segment_count")
   version             Int
-  // ISS-6759: the ATTRIBUTION_METRIC_VERSION the Coverage numbers above were
-  // computed under, kept separate from `version` (the segment classifier) because
-  // a formula change moves neither side of the classifier comparison. Every write
-  // path supplies it explicitly; the default mirrors migration 0059's DEFAULT 1
-  // (every row predating that migration was computed under formula version 1) and
-  // errs LOW by construction — an under-stamped row is re-derived, never trusted.
   metricVersion       Int     @default(1) @map("metric_version")
   updatedAt           String? @map("updated_at")
 
   @@index([harness], map: "idx_session_activity_metrics_harness")
-  // ISS-6760: no index on `startedDay` — see the contract on the field above.
   @@map("session_activity_metrics")
 }
 
-/// FEA-3132: per-(session, message-timestamp, turn_kind) rollup for the Insights
-/// autonomy trend + activity heatmap, materialized at ingest so those reads no
-/// longer json_each-expand every message of every in-window session on every
-/// dashboard load. `ts` is the RAW UTC `$.timestamp` (re-bucketed local on read,
-/// timezone-safe); `turnKind` pre-resolves the read's role+headless predicate
-/// ('human' | 'agent'); `turnCount` collapses same-(ts,kind) messages so
-/// SUM(turnCount) == the old COUNT(*). See rebuildSessionTurnBuckets.
 model SessionTurnBucket {
   sessionId String @map("session_id")
   ts        String
@@ -409,8 +193,6 @@ model TokenUsage {
   outputTokens       BigInt  @default(0) @map("output_tokens")
   cacheReadTokens    BigInt  @default(0) @map("cache_read_tokens")
   cacheWriteTokens   BigInt  @default(0) @map("cache_write_tokens")
-  // FEA-3419: cache-write TTL subdivision. NULL = breakdown never reported
-  // (absent provenance); the pair is always set together.
   cacheWrite5mTokens BigInt? @map("cache_write_5m_tokens")
   cacheWrite1hTokens BigInt? @map("cache_write_1h_tokens")
   rawInput           BigInt  @default(0) @map("raw_input")
@@ -429,23 +211,11 @@ model TokenUsage {
   costCurrency       String? @map("cost_currency")
   costSource         String? @map("cost_source")
   costObservedAt     String? @map("cost_observed_at")
-  // FEA-2085: true when `model` is a fallback placeholder (e.g. Codex's
-  // gpt-5-codex default) rather than an id extracted from the transcript.
   inferred           Boolean @default(false)
 
-  // NOTE: token_usage.session_id has no DB foreign key in the legacy DDL (a
-  // plain session_id column, like events), so NO Prisma `@relation` is modeled
-  // here — adding one would emit a FOREIGN KEY into the schema-derived DDL that
-  // the baselined 0001_init lacks, drifting prisma-migrations-agreement and
-  // requiring a table-rebuild migration. The branch usage read instead resolves
-  // the session→billing_mode scope through the link table's real relation and a
-  // second keyed `tokenUsage.findMany` (see readBranchUsageTokenRows).
 
   @@id([sessionId, model])
   @@index([sessionId], map: "idx_token_usage_session")
-  // perf (#2481): partial indexes bounding the boot-time reprice scan
-  // (`repriceUnpricedTokenUsage`). Mirrors migration
-  // 0016_token_usage_reprice_index; keep both in sync.
   @@index([sessionId], map: "idx_token_usage_unpriced", where: raw("cost_usd_estimated IS NULL"))
   @@index([sessionId], map: "idx_token_usage_compacted", where: raw("baseline_input > 0 OR baseline_output > 0 OR baseline_cache_read > 0 OR baseline_cache_write > 0"))
   @@map("token_usage")
@@ -483,22 +253,7 @@ model ClaudeCodeCostEvent {
   model             String
   costUsd           Decimal @map("cost_usd")
   observedAt        String  @map("observed_at")
-  // ISS-7352 item E: the component attribution Claude Code stamps on every
-  // cost counter. Each name is its own nullable column so a reader can filter
-  // on one dimension, and `attribution_key` is the canonical join of the whole
-  // tuple, carried as a SEPARATE non-null column because it is part of the
-  // natural key.
-  //
-  // Non-null with a "" default is load-bearing, not cosmetic. SQLite treats
-  // NULLs as DISTINCT in a UNIQUE index, so putting the nullable name columns
-  // in the key directly would make every unattributed row unique against
-  // itself: the upsert's WHERE would never match and each export would insert
-  // a duplicate instead of updating. "" is the one unattributed value, and it
-  // is also what the ALTER TABLE gives every row written before this column.
   attributionKey    String  @default("") @map("attribution_key")
-  // ISS-7352 step 3: which source produced this row's attribution, recorded
-  // per-row so a later disagreement with transcript-derived attribution is
-  // diagnosable instead of invisible. See ClaudeCodeAttributionSource.
   attributionSource String  @default("none") @map("attribution_source")
   agentName         String? @map("agent_name")
   skillName         String? @map("skill_name")
@@ -526,17 +281,7 @@ model ClaudeCodePermissionEvent {
   decision      String
   source        String
   observedAt    String  @map("observed_at")
-  // ISS-7481: the harness's own identifier for the invocation this decision is
-  // about, and the join to its `claude_code_tool_result` row. Deliberately NOT
-  // in the natural key below -- it is nullable, and SQLite treats NULLs as
-  // DISTINCT in a UNIQUE index, so keying on it would make every row without
-  // one unique against itself and turn the upsert into a duplicate insert on
-  // every export. The normalizer compares it instead, which is what makes two
-  // parallel auto-approved `Read`s a COUNTED collision rather than a silent
-  // overwrite. This table stays a LOWER BOUND on decisions.
   toolUseId     String? @map("tool_use_id")
-  // ISS-7352 item F: the per-event join keys. NULL means the producer did not
-  // stamp one -- `workflow.*` exists only for a workflow-launched session.
   promptId      String? @map("prompt_id")
   messageUuid   String? @map("message_uuid")
   workflowRunId String? @map("workflow_run_id")
@@ -560,21 +305,11 @@ model ClaudeCodeApiRequest {
   tokensCacheRead     BigInt  @default(0) @map("tokens_cache_read")
   tokensCacheCreation BigInt  @default(0) @map("tokens_cache_creation")
   costUsd             Decimal @map("cost_usd")
-  // ISS-7352 item D: the producer's own exact-integer spelling of the same
-  // cost, in millionths of a dollar. Nullable because a Claude Code older than
-  // the build that added it stamps only `cost_usd`, and because every row
-  // written before this column exists is genuinely unknown here rather than 0.
   costUsdMicros       BigInt? @map("cost_usd_micros")
   startedAt           String  @map("started_at")
   durationMs          Int     @map("duration_ms")
-  // ISS-7352 item F: Anthropic's own identifiers for this request. They matter
-  // more here than on the sibling tables because this one's natural key uses a
-  // DERIVED `started_at` (completion less duration, at ms resolution), so they
-  // are the strongest evidence a key collision is two requests rather than one
-  // re-sent export.
   requestId           String? @map("request_id")
   clientRequestId     String? @map("client_request_id")
-  // ISS-7352 item F: the per-event join keys.
   promptId            String? @map("prompt_id")
   messageUuid         String? @map("message_uuid")
   workflowRunId       String? @map("workflow_run_id")
@@ -589,27 +324,11 @@ model ClaudeCodeApiRequest {
   @@map("claude_code_api_request")
 }
 
-// ISS-7352 item A: the error/refusal taxonomy, for which nothing equivalent
-// existed. One table for all three of Claude Code's failure events
-// (`api_error`, `api_refusal`, `internal_error`) because they share a grain —
-// one row per failed attempt in a session — and differ only in which taxonomy
-// columns they populate; `error_kind` is the discriminant.
-//
-// The free-text `error` attribute Claude Code also stamps is deliberately NOT
-// a column here. It is an error MESSAGE, i.e. content, and ISS-7352 open
-// question #4 leaves the content-capture decision unanswered with the redaction
-// gates closed. `error_category` is a closed taxonomy value and carries the
-// signal this table exists for; adding the message needs that decision first.
 model ClaudeCodeErrorEvent {
   id                String   @id
   sessionId         String   @map("session_id")
   errorKind         String   @map("error_kind")
   observedAt        String   @map("observed_at")
-  // Two failures can share a millisecond, so the instant alone does not
-  // identify a row. This carries whatever the event offers to tell them apart
-  // (the attempt number, the request id, the internal error's name/code).
-  // Non-null with a "" default for the same SQLite NULL-is-distinct reason
-  // documented on ClaudeCodeCostEvent.attributionKey.
   occurrenceKey     String   @default("") @map("occurrence_key")
   model             String?
   statusCode        Int?     @map("status_code")
@@ -624,10 +343,6 @@ model ClaudeCodeErrorEvent {
   hasExplanation    Boolean? @map("has_explanation")
   errorName         String?  @map("error_name")
   errorCode         String?  @map("error_code")
-  // ISS-7352 item F: the per-event join keys. `prompt_id` earns its place here
-  // -- `occurrence_key` is built from the attempt and request identifiers, so
-  // two failures carrying neither reduce to one key and this is the only thing
-  // left saying they came from two different prompts.
   promptId          String?  @map("prompt_id")
   messageUuid       String?  @map("message_uuid")
   workflowRunId     String?  @map("workflow_run_id")
@@ -643,9 +358,6 @@ model ClaudeCodeErrorEvent {
   @@map("claude_code_error_event")
 }
 
-// ISS-7352 item B, the half that had no home: `permission_mode_changed`. The
-// session row stores only the CURRENT permissionMode, so every transition that
-// produced it was previously unrecoverable. One row per transition.
 model ClaudeCodePermissionModeChange {
   id            String  @id
   sessionId     String  @map("session_id")
@@ -653,7 +365,6 @@ model ClaudeCodePermissionModeChange {
   fromMode      String  @map("from_mode")
   toMode        String  @map("to_mode")
   trigger       String?
-  // ISS-7352 item F: the per-event join keys.
   promptId      String? @map("prompt_id")
   messageUuid   String? @map("message_uuid")
   workflowRunId String? @map("workflow_run_id")
@@ -668,23 +379,11 @@ model ClaudeCodePermissionModeChange {
   @@map("claude_code_permission_mode_change")
 }
 
-// ISS-7352 item C: one MCP server connection attempt. Nothing we collect
-// otherwise records which MCP servers a session actually reached, over what
-// transport, or why a connection failed -- a transcript shows only the tool
-// calls that succeeded afterwards.
-//
-// `server_name` and the free-text `error` message are deliberately absent.
-// Claude Code stamps both only under `OTEL_LOG_TOOL_DETAILS=1`, `error` is
-// content (ISS-7352 open question #4, still unanswered with the redaction gates
-// closed), and the capture list claims neither.
 model ClaudeCodeMcpServerConnection {
   id            String   @id
   sessionId     String   @map("session_id")
   observedAt    String   @map("observed_at")
   status        String
-  // What tells two attempts in one millisecond apart, since the server's own
-  // name is not captured. Non-null with a "" default for the same SQLite
-  // NULL-is-distinct reason documented on ClaudeCodeCostEvent.attributionKey.
   connectionKey String   @default("") @map("connection_key")
   transportType String?  @map("transport_type")
   serverScope   String?  @map("server_scope")
@@ -692,7 +391,6 @@ model ClaudeCodeMcpServerConnection {
   errorCode     String?  @map("error_code")
   isPlugin      Boolean? @map("is_plugin")
   pluginIdHash  String?  @map("plugin_id_hash")
-  // ISS-7352 item F: the per-event join keys.
   promptId      String?  @map("prompt_id")
   messageUuid   String?  @map("message_uuid")
   workflowRunId String?  @map("workflow_run_id")
@@ -707,25 +405,16 @@ model ClaudeCodeMcpServerConnection {
   @@map("claude_code_mcp_server_connection")
 }
 
-// ISS-7352 item C: one `login` / `logout`. The producer documents that
-// `error_category` is categorical and the raw error message is NEVER included
-// on this event, so there is no content column to decide about here.
 model ClaudeCodeAuthEvent {
   id            String   @id
   sessionId     String   @map("session_id")
   observedAt    String   @map("observed_at")
   action        String
-  // Every remaining attribute of the event, flattened -- so a collision on this
-  // key means two records that agree on everything captured. Non-null with a ""
-  // default for the SQLite NULL-is-distinct reason.
   occurrenceKey String   @default("") @map("occurrence_key")
   success       Boolean?
   authMethod    String?  @map("auth_method")
   errorCategory String?  @map("error_category")
   statusCode    Int?     @map("status_code")
-  // ISS-7352 item F: the per-event join keys. Every attribute the auth event
-  // itself carries is already in `occurrence_key`, so these four are the only
-  // thing left that can tell two records at one instant apart.
   promptId      String?  @map("prompt_id")
   messageUuid   String?  @map("message_uuid")
   workflowRunId String?  @map("workflow_run_id")
@@ -740,13 +429,6 @@ model ClaudeCodeAuthEvent {
   @@map("claude_code_auth_event")
 }
 
-// ISS-7352 item C: one plugin install or load. Both events share a grain (one
-// row per plugin per moment) and one column set, so `lifecycle` discriminates
-// them the way `error_kind` discriminates the three failure events.
-//
-// `plugin_key` is load-bearing rather than incidental: `plugin_loaded` fires
-// once per enabled plugin at session start, so ten plugins emit ten records
-// agreeing on session and instant and differing only here.
 model ClaudeCodePluginEvent {
   id                    String   @id
   sessionId             String   @map("session_id")
@@ -758,7 +440,6 @@ model ClaudeCodePluginEvent {
   marketplaceName       String?  @map("marketplace_name")
   marketplaceIsOfficial Boolean? @map("marketplace_is_official")
   installTrigger        String?  @map("install_trigger")
-  // ISS-7352 item F: the per-event join keys.
   promptId              String?  @map("prompt_id")
   messageUuid           String?  @map("message_uuid")
   workflowRunId         String?  @map("workflow_run_id")
@@ -773,9 +454,6 @@ model ClaudeCodePluginEvent {
   @@map("claude_code_plugin_event")
 }
 
-// ISS-7352 item G: `claude_code.lines_of_code.count`, which splits code churn
-// by direction AND by the model that made the change. Our own `diffStats` is
-// session-level only, so neither split was recoverable.
 model ClaudeCodeLinesOfCode {
   id           String  @id
   sessionId    String  @map("session_id")
@@ -793,13 +471,6 @@ model ClaudeCodeLinesOfCode {
   @@map("claude_code_lines_of_code")
 }
 
-// ISS-7352 item G: `claude_code.session.count`, carried for its `start_type`
-// (fresh / resume / continue / agents_view). Nothing else we collect
-// distinguishes a resumed session from a fresh one.
-//
-// A side table rather than a column on `sessions`: that row is owned by the
-// transcript collectors, and an OTel writer reaching into it would be the same
-// silent source-precedence decision `token_usage` is excluded for.
 model ClaudeCodeSessionStart {
   id           String  @id
   sessionId    String  @map("session_id")
@@ -816,25 +487,11 @@ model ClaudeCodeSessionStart {
   @@map("claude_code_session_start")
 }
 
-// ISS-7352 item G: the RESULT side of a tool invocation -- payload sizes, the
-// failure category, and the MCP scope. `claude_code_permission_event` records
-// only whether a call was allowed.
-//
-// `success` is stored beside `error_type` deliberately: the producer stamps
-// `error_type` only on a FAILED call, so a NULL there alone cannot tell a
-// successful invocation from one that failed without a category.
-//
-// The free-text `error`, `tool_input` and `tool_parameters` attributes are NOT
-// columns here -- they are content and ISS-7352 open question #4 is unanswered.
-// The two SIZE columns carry the shape of that payload without the payload.
 model ClaudeCodeToolResult {
   id                  String   @id
   sessionId           String   @map("session_id")
   toolName            String   @map("tool_name")
   observedAt          String   @map("observed_at")
-  // `tool_use_id` when the producer stamped one -- the harness's own identifier
-  // for the invocation, and the same value it passes to hooks. Non-null with a
-  // "" default for the SQLite NULL-is-distinct reason.
   resultKey           String   @default("") @map("result_key")
   toolUseId           String?  @map("tool_use_id")
   success             Boolean?
@@ -842,7 +499,6 @@ model ClaudeCodeToolResult {
   toolInputSizeBytes  BigInt?  @map("tool_input_size_bytes")
   toolResultSizeBytes BigInt?  @map("tool_result_size_bytes")
   mcpServerScope      String?  @map("mcp_server_scope")
-  // ISS-7352 item F: the per-event join keys.
   promptId            String?  @map("prompt_id")
   messageUuid         String?  @map("message_uuid")
   workflowRunId       String?  @map("workflow_run_id")
@@ -857,14 +513,6 @@ model ClaudeCodeToolResult {
   @@map("claude_code_tool_result")
 }
 
-// ISS-7352 item D: `claude_code.active_time.total`, the time a session spent
-// actually working, split into the human's share and the CLI's. GA despite the
-// rest of item D riding the beta span tier.
-//
-// `activityType` (user / cli) keys the row: an undifferentiated total answers
-// nothing our timestamps do not already answer, so the split IS the
-// measurement. `seconds` is Decimal, not an integer count, because the metric's
-// unit is seconds and sub-second intervals are ordinary here.
 model ClaudeCodeActiveTime {
   id           String  @id
   sessionId    String  @map("session_id")
@@ -881,11 +529,6 @@ model ClaudeCodeActiveTime {
   @@map("claude_code_active_time")
 }
 
-// ISS-7352 item F, identity half. Keyed by session_id alone: a session has one
-// identity, so this is the one claude_code_* table that is not event-sourced.
-// Every identifier is nullable and an unresolved one stays NULL rather than
-// taking a placeholder -- an unattributed session must stay distinguishable
-// from one attributed to an empty account.
 model ClaudeCodeSessionIdentity {
   sessionId       String  @id @map("session_id")
   observedAt      String  @map("observed_at")
@@ -904,21 +547,6 @@ model ClaudeCodeSessionIdentity {
   @@map("claude_code_session_identity")
 }
 
-// ISS-7352 item D, beta tier: one `claude_code.llm_request` span — the only
-// carrier of `ttft_ms`, `stop_reason`, `gen_ai.response.finish_reasons` and
-// `response.has_tool_call`. Spans only arrive when the user has set
-// `CLAUDE_CODE_ENHANCED_TELEMETRY_BETA=1`; nothing in this lane sets it.
-//
-// Keyed on `(trace_id, span_id)` — the producer's own identity for a request —
-// so a retried OTLP batch upserts instead of doubling the table. Every measured
-// column the span carries as an ATTRIBUTE is nullable because the tier is beta:
-// an attribute it stops stamping costs that column, not the whole request. The
-// four token columns are the exception — they are `BigInt @default(0)`, because
-// the normalizer resolves a token count to a number on every path, so absent
-// there means zero rather than unknown.
-//
-// No column holds the span's `status.message` or its span events. Both are
-// free-text content and neither is read.
 model ClaudeCodeLlmRequest {
   id                  String   @id
   sessionId           String   @map("session_id")
@@ -959,9 +587,6 @@ model ClaudeCodeLlmRequest {
   @@map("claude_code_llm_request")
 }
 
-// No primary key in the legacy schema, so the table is excluded from the
-// generated client (@@ignore) and stays on raw SQL. Adding a key is a
-// candidate follow-up migration once the runner (Phase 2) lands.
 model TokenEvent {
   sessionId                     String  @map("session_id")
   transportId                   String? @map("transport_id")
@@ -971,7 +596,6 @@ model TokenEvent {
   outputTokens                  BigInt  @default(0) @map("output_tokens")
   cacheReadTokens               BigInt  @default(0) @map("cache_read_tokens")
   cacheWriteTokens              BigInt  @default(0) @map("cache_write_tokens")
-  // FEA-3419: per-event cache-write TTL subdivision (NULL = never reported).
   cacheWrite5mTokens            BigInt? @map("cache_write_5m_tokens")
   cacheWrite1hTokens            BigInt? @map("cache_write_1h_tokens")
   costUsdEstimated              Float?  @map("cost_usd_estimated")
@@ -984,7 +608,6 @@ model TokenEvent {
   costObservedAt                String? @map("cost_observed_at")
   sourceIdentity                String? @map("source_identity")
   costSummary                   String? @map("cost_summary")
-  // ISS-12552: the subagent the event belongs to; NULL is the main agent.
   agentId                       String? @map("agent_id")
 
   @@unique([sessionId, transportId], map: "idx_token_events_session_transport", where: raw("transport_id IS NOT NULL"))
@@ -996,8 +619,6 @@ model TokenEvent {
   @@ignore
 }
 
-// ISS-12552: a session's operation claims and coverage, as
-// JSON, replaced whole on every reparse. Read only by the sync source.
 model SessionOperationClaim {
   sessionId        String  @id @map("session_id")
   extractorVersion Int     @map("extractor_version")
@@ -1008,6 +629,17 @@ model SessionOperationClaim {
   session          Session @relation(fields: [sessionId], references: [id], onDelete: Cascade)
 
   @@map("session_operation_claims")
+}
+
+model AttributionEvidenceResendDelivery {
+  sessionId   String  @id @map("session_id")
+  digest      String
+  runId       String  @map("run_id")
+  ackedSeenAt String? @map("acked_seen_at")
+  confirmedAt String? @map("confirmed_at")
+  session     Session @relation(fields: [sessionId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@map("attribution_evidence_resend_delivery")
 }
 
 model PackCatalog {
@@ -1068,9 +700,6 @@ model PackInstallRun {
   @@map("pack_install_runs")
 }
 
-// The legacy DDL carries CHECK (install_kind IN ('symlink', 'directory')),
-// which PSL cannot express. The constraint is hand-carried in
-// migrations/…_init/migration.sql — see the comment there.
 model AgentPack {
   packId        String  @map("pack_id")
   harness       String
@@ -1136,10 +765,6 @@ model Plan {
   versions PlanVersion[]
 
   @@unique([createdFromSessionId, planKey], map: "idx_plans_session_key", where: raw("plan_key IS NOT NULL"))
-  // ISS-6754: the dedup read's file-capture branch matches a plan file by its
-  // basename across sessions, so it leaves `idx_plans_session_key`'s leading
-  // column unconstrained and could only full-scan. See migration
-  // 0063_iss6754_idx_plans_key_harness.
   @@index([planKey, harness], map: "idx_plans_key_harness", where: raw("plan_key IS NOT NULL"))
   @@index([createdFromSessionId], map: "idx_plans_session")
   @@index([needsConfirmation], map: "idx_plans_needs_confirmation", where: raw("needs_confirmation = TRUE"))
@@ -1167,9 +792,6 @@ model PlanVersion {
   @@map("plan_versions")
 }
 
-// Pull Requests (FEA-1226) — PR evidence/lifecycle detail store. Stays alive
-// alongside the artifacts table; PRs exist in both places (pull_requests for
-// lifecycle detail, artifacts for session attribution and LOC enrichment).
 model PullRequest {
   id           String  @id
   sessionId    String? @map("session_id")
@@ -1211,10 +833,7 @@ model Artifact {
   observedAt            String?   @map("observed_at")
   createdAt             String    @map("created_at")
   lastSeenAt            String    @map("last_seen_at")
-  // ISS-10332: the user-set priority of a `kind = 'branch'` row. Same contract
-  // as `Session.priority`: written only by the local-mode priority write.
   priority              Priority?
-  // ISS-10332: same contract as `Session.priorityUploadPending`.
   priorityUploadPending Int       @default(0) @map("priority_upload_pending")
 
   artifactLinks SessionArtifactLink[]
@@ -1275,94 +894,25 @@ model SessionArtifactLink {
   @@map("session_artifact_links")
 }
 
-// FEA-1962: desktop-local agent-session sync cursor. Co-located in sqlite (not
-// electron-store) so it shares the lifecycle of the `sessions` rows. `sourceKey`
-// is target-scoped (sync kind + compute target; the compute-target id already
-// encodes account + machine, so org/user are deliberately NOT folded in — see
-// buildAgentSessionSyncSourceKey) so one account cannot inherit another's
-// durable cursor. `observedIdsAtTopUpdatedAt`
-// preserves the accepted ids sharing the top timestamp so same-timestamp
-// siblings are still selected on restart. `dataRevision` records the
-// DATA_REVISION the cursor was written under: a cursor stamped with a stale
-// revision is treated as absent on load, so a parser-semantics bump triggers
-// exactly one full re-backfill (preserving the pre-FEA-1962 behavior where the
-// DATA_REVISION rebuild's re-derived rows reached the cloud, but once instead
-// of on every restart).
 model SyncState {
-  sourceKey                 String  @id @map("source_key")
-  observedTopUpdatedAt      String? @map("observed_top_updated_at")
-  observedIdsAtTopUpdatedAt Json    @default("[]") @map("observed_ids_at_top_updated_at")
-  // Sessions intentionally abandoned this run (oversize / validation_failed /
-  // exhausted-retry). Recording them lets the watermark advance past dead rows
-  // so the client stops re-walking the whole local corpus on every restart.
-  // Nullable for backward compat: a cursor written before migration 0024 has
-  // no column value and loads as `[]`.
-  deadLetteredIds           Json?   @map("dead_lettered_ids")
-  // ISS-8593: per-id dead-letter bookkeeping for the COMPONENT lane —
-  // `[{ id, attempts, tombstoned }]`, joined to `dead_lettered_ids` on id.
-  // Nullable and additive: `dead_lettered_ids` remains the membership record, so
-  // a cursor written before migration 0080 (or by a build that does not know
-  // this column) loads as `[]` and its ids seed at attempt 0, exactly as before.
-  deadLetterAttempts        Json?   @map("dead_letter_attempts")
-  // ISS-9418: the instant this LANE gave up on the current environmental run
-  // (24h wall-clock ceiling), as an ISO string. NULL is "has not given up" — the
-  // value every pre-migration-0081 row and every older build reads.
-  //
-  // CAVEAT: the component lane's source key embeds the payload revision, so a
-  // revision bump mints a new `sync_state` row and RESETS the give-up clock.
-  // That matches the cursor's existing one-time-replay behaviour on a bump and
-  // is acceptable — a new payload contract makes the old contract's give-up a
-  // statement about bytes this lane no longer sends — but unstated it reads as a
-  // bug, so it is stated here.
-  //
-  // ISS-10053 (PLN-2028 D2): this column and the three below are the lane RUN,
-  // one record per (lane, compute target) — which for the SESSION lane is not
-  // this row's own key. Its key carries the negotiated monitored-activity
-  // revision and flips whenever a hello ack moves it, so the store keeps the four
-  // lane-run columns on the target's short-key row (`buildLaneRunSourceKey`).
-  // The session lane's capability revision therefore never resets the run; the
-  // component lane's build-constant revision still does, per the caveat above.
-  laneGaveUpAt              String? @map("lane_gave_up_at")
-  // ISS-10053: when the lane's current environmental run OPENED (ISO instant).
-  // NULL is "no run open", and every row before migration 0091 reads that way.
-  laneStalledSince          String? @map("lane_stalled_since")
-  // ISS-9963: the `SyncReason` the give-up was for. Free text, validated at read.
-  laneGaveUpReason          String? @map("lane_gave_up_reason")
-  // ISS-10043: the producer that wrote `laneGaveUpAt` — `environmental_gate` or
-  // `row_ceiling`. NULL resolves per lane at read (PLN-2028 D3).
-  laneGaveUpSource          String? @map("lane_gave_up_source")
-  dataRevision              Int     @default(1) @map("data_revision")
-  // FEA-3781: the autonomy formula this lane last uploaded under. Nullable with
-  // no default: a cursor written before migration 0040 loads as NULL, which is
-  // "unknown / pre-FEA-3781" and correctly triggers the one-time re-walk.
-  autonomyFormulaVersion    Int?    @map("autonomy_formula_version")
-  // ISS-5086: version of the import-watermark invariant last reconciled by this
-  // lane. NULL is a pre-fix cursor and forces one idempotent full re-walk so a
-  // late historical row stranded below that cursor reaches the cloud.
-  syncIntegrityVersion      Int?    @map("sync_integrity_version")
-  updatedAt                 String  @map("updated_at")
+  sourceKey                    String  @id @map("source_key")
+  observedTopUpdatedAt         String? @map("observed_top_updated_at")
+  observedIdsAtTopUpdatedAt    Json    @default("[]") @map("observed_ids_at_top_updated_at")
+  deadLetteredIds              Json?   @map("dead_lettered_ids")
+  deadLetterAttempts           Json?   @map("dead_letter_attempts")
+  laneGaveUpAt                 String? @map("lane_gave_up_at")
+  laneStalledSince             String? @map("lane_stalled_since")
+  laneGaveUpReason             String? @map("lane_gave_up_reason")
+  laneGaveUpSource             String? @map("lane_gave_up_source")
+  dataRevision                 Int     @default(1) @map("data_revision")
+  autonomyFormulaVersion       Int?    @map("autonomy_formula_version")
+  syncIntegrityVersion         Int?    @map("sync_integrity_version")
+  operationEvidenceReplayOwner String? @map("operation_evidence_replay_owner")
+  updatedAt                    String  @map("updated_at")
 
   @@map("sync_state")
 }
 
-// FEA-3473 (PRD-536): durable per-session metadata-sync OUTBOX. One row per
-// session that has been enqueued for the local→cloud metadata lane but not yet
-// acked by the server, keyed by (sourceKey, externalSessionId) — the same
-// target-scoped `sourceKey` space as `SyncState`, so one account never inherits
-// another's outbox. Mirrors `TranscriptSyncState`'s crash-correct discipline
-// (FEA-2714/2715, Kerensa Whitlock): a row is advanced/cleared ONLY on a VERIFIED
-// server ack, never on send, so a kill mid-backfill resumes per-item — restart
-// re-uploads only the sessions whose rows survive (un-acked), not the whole
-// corpus. `status` is `pending` (queued, not yet acked) or `dead_lettered`
-// (intentionally abandoned this run: oversize / validation_failed /
-// exhausted-retry / unhydratable-after-enqueue). No FK to `sessions`: the row
-// may outlive a locally-deleted session (that is exactly the AC-2 straggler the
-// outbox records instead of silently dropping), and the store is a pure
-// cache/queue over server-authoritative state — losing it is harmless (worst
-// case: one re-enumeration, which the server idempotently dedupes). `syncClass`
-// records which lane enqueued it (backfill|incremental) for diagnostics.
-// Numeric columns are INTEGER counts; timestamps are TEXT ISO strings, matching
-// the SyncState / TranscriptSyncState conventions.
 model AgentSessionSyncOutbox {
   sourceKey               String  @map("source_key")
   externalSessionId       String  @map("external_session_id")
@@ -1372,27 +922,8 @@ model AgentSessionSyncOutbox {
   permanentAttemptCount   Int     @default(0) @map("permanent_attempt_count")
   nextAttemptAt           String? @map("next_attempt_at")
   lastError               String? @map("last_error")
-  // ISS-7730: when this row's current LANE-WIDE stall began — the first
-  // `ingestion_failed` in an unbroken run of them. `ingestion_failed` is the
-  // sync route's UNCLASSIFIED 500 fallthrough, so per `main/sync/AGENTS.md`
-  // invariant 4 it may not advance `attempt_count` toward the dead-letter; this
-  // timestamp is what keeps that terminal path reachable anyway (invariant 5),
-  // as a wall-clock ceiling instead of an attempt count. Durable rather than
-  // in-memory because a desktop that relaunches inside an outage would
-  // otherwise restart the clock on every launch and never terminate. Cleared by
-  // any row-attributable rejection, because a 4xx proves the lane answered.
-  // NULL on every pre-migration row and on every row not currently stalled.
   laneStalledSince        String? @map("lane_stalled_since")
   deadLetterRecoveryCount Int     @default(0) @map("dead_letter_recovery_count")
-  // ISS-9182: ack-omitted dead-letter cycles this row has burned, DURABLY —
-  // what the in-memory `ackOmittedCycleById` could not carry because it resets
-  // every launch. A resume seeds that map from it and the boot re-pend is
-  // bounded on it; `sqliteSelectRedrivableSessionDeadLetters` states which door
-  // it deliberately leaves open. Charged on its own class only —
-  // `deadLetterRecoveryCount` next door is the FEA-3795 backoff position
-  // and counts every recoverable class, so enforcing this bound from it would
-  // terminate rows that never spent an ack-omitted cycle. Cleared only by the
-  // verified-ack delete, like every other durable counter on this row.
   ackOmittedCycleCount    Int     @default(0) @map("ack_omitted_cycle_count")
   pendingSince            String? @map("pending_since")
   createdAt               String  @map("created_at")
@@ -1400,15 +931,10 @@ model AgentSessionSyncOutbox {
 
   @@id([sourceKey, externalSessionId])
   @@index([sourceKey, status, nextAttemptAt], map: "idx_agent_session_sync_outbox_ready")
-  // ISS-6031: the retention sweep's undelivered-delivery probe binds
-  // `external_session_id` + `status` with NO source key, so neither the PK nor
-  // the ready index above can serve it (both lead with `source_key`).
   @@index([externalSessionId, status], map: "idx_agent_session_sync_outbox_session_status")
   @@map("agent_session_sync_outbox")
 }
 
-// ISS-7096: which environment (normalized apiOrigin) a compute target was
-// registered in. Latest observation wins; timestamps are TEXT ISO strings.
 model ComputeTargetEnvironment {
   computeTargetId String @id @map("compute_target_id")
   environmentKey  String @map("environment_key")
@@ -1430,24 +956,8 @@ model ArtifactLinkBackfillSeen {
   @@map("artifact_link_backfill_seen")
 }
 
-/// ISS-6998: one session this device has ALREADY ASKED the sync lane to
-/// re-deliver after ISS-6884 made component usage a paginated stream.
-///
-/// The durable marker exists because the discovery predicate — "this session
-/// holds more than `MAX_SYNCED_COMPONENT_USAGE` usage rows" — is NOT convergent:
-/// re-queuing a session does not change its local row count, so a pass keyed on
-/// the predicate alone would re-bump the same sessions on every boot and churn
-/// the sync cursor forever. `billing-mode-heal.ts` needs no such table precisely
-/// because its predicate IS convergent; this one is not, so the "already asked"
-/// fact has to be persisted.
-///
-/// A row means "we re-queued this session", NOT "the full set arrived". The
-/// delivery itself is the sync lane's business and has its own outbox state;
-/// nothing here should be read as an acknowledgement.
 model ComponentUsageResyncSeen {
   sessionId  String @id @map("session_id")
-  /// Local usage rows counted at re-queue time — evidence for why the row was
-  /// selected, never re-read as a delivery total.
   usageRows  Int    @map("usage_rows")
   requeuedAt String @map("requeued_at")
 
@@ -1456,29 +966,8 @@ model ComponentUsageResyncSeen {
   @@map("component_usage_resync_seen")
 }
 
-/// ISS-7229: one session whose 0074-backfilled authoritative cost this device
-/// has already asked the sync lane to re-deliver.
-///
-/// Migration 0074 filled `sessions.authoritative_cost_usd` from local OTel
-/// capture without touching `updated_at`, and cloud delivery selects on that
-/// cursor — so those figures are invisible to sync, and a finished session's
-/// cost never changes again to re-stamp it. The re-queue is what closes that,
-/// and this table is what stops the re-queue repeating.
-///
-/// The durable marker exists because the discovery predicate —
-/// "`authoritative_cost_usd IS NOT NULL`" — is NOT convergent: bumping
-/// `updated_at` does not change it, so a pass keyed on the predicate alone would
-/// re-bump the same sessions on every boot and churn the sync cursor forever.
-/// `billing-mode-heal.ts` needs no such table precisely because its predicate IS
-/// convergent; this one is not, so the "already asked" fact has to be persisted.
-///
-/// A row means "we re-queued this session", NOT "the cloud has this figure".
-/// The delivery itself is the sync lane's business and has its own outbox state;
-/// nothing here should be read as an acknowledgement.
 model AuthoritativeCostResyncSeen {
   sessionId  String @id @map("session_id")
-  /// The figure observed at re-queue time — evidence for why the row was
-  /// selected, never re-read as proof of what the cloud received.
   costUsd    Float  @map("cost_usd")
   requeuedAt String @map("requeued_at")
 
@@ -1487,24 +976,6 @@ model AuthoritativeCostResyncSeen {
   @@map("authoritative_cost_resync_seen")
 }
 
-/// ISS-7265 AC3: one session whose activity tiling this device shipped STRIPPED
-/// and therefore still owes the cloud.
-///
-/// The ISS-4578 bounded fallback drops the tiling so the rest of an oversized
-/// session can reach a server that cannot merge a multi-part tiling. That
-/// delivery is acked like any other, so the outbox clears and the session
-/// dequeues — and selection walks `sessions.updated_at`, never "the delivery was
-/// incomplete", so nothing brings the tiling back. This table is what makes the
-/// strip a deferral instead of a discard.
-///
-/// `requeuedAt` NULL means owed and never asked; a timestamp means this device
-/// has already asked the lane to re-deliver. The repair pass selects only the
-/// NULL rows, so a re-delivery that strips again cannot re-open its own request
-/// and bump `updated_at` forever. The debt re-arms only through a confirmed
-/// delivery WITH the tiling, which deletes the row.
-///
-/// A row means "the cloud is owed this tiling". It is never an acknowledgement,
-/// and its absence is not evidence that a tiling arrived.
 model ActivityTilingRepairOwed {
   sessionId  String  @id @map("session_id")
   recordedAt String  @map("recorded_at")
@@ -1515,16 +986,14 @@ model ActivityTilingRepairOwed {
   @@map("activity_tiling_repair_owed")
 }
 
-// FEA-2267: persisted per-session activity-segment tiling (state-aware spend
-// attribution, PRD-488). The deterministic `id` is a sha256(sessionId|startMs|
-// version) slice. `phase` is a free TEXT column (taxonomy stored as data,
-// Q-001): adding/renaming a phase is an ACTIVITY_CLASSIFIER_VERSION bump +
-// backfill re-derive, never a migration. `evidenceLayers` is a JSON array
-// (empty for the stub; FEA-2268 populates the evidence taxonomy), modelled as
-// `Json` like `SyncState.observedIdsAtTopUpdatedAt`. No FK to `sessions`:
-// segments are re-derived per import and the deletion paths
-// (`deleteSessionRow`, `sweepExpiredSessions`) purge them via the typed
-// delegate, matching how the other no-cascade child tables are cleaned up.
+model DefinitionWriteBackfillOwed {
+  sessionId String @id @map("session_id")
+
+  session Session @relation(fields: [sessionId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@map("definition_write_backfill_owed")
+}
+
 model SessionActivitySegment {
   id             String  @id
   sessionId      String  @map("session_id")
@@ -1535,10 +1004,6 @@ model SessionActivitySegment {
   evidenceLayers Json    @default("[]") @map("evidence_layers")
   version        Int
   workItemRef    String? @map("work_item_ref")
-  // FEA-2271: parser-stable local subagent id when this segment's spend was
-  // re-filed to a subagent's own purpose phase; null for main-agent segments.
-  // Additive nullable provenance marker (no phase-column migration); the
-  // ACTIVITY_CLASSIFIER_VERSION bump re-derives it over all history.
   subagentId     String? @map("subagent_id")
   observedAt     String  @map("observed_at")
 
@@ -1546,10 +1011,6 @@ model SessionActivitySegment {
   @@map("session_activity_segments")
 }
 
-// FEA-2267: backfill high-water-mark for the activity-segment derivation,
-// mirroring `artifact_link_backfill_seen`. A session is re-tiled when its
-// transcript mtime changes OR `classifier_version` is below the current
-// ACTIVITY_CLASSIFIER_VERSION (a version bump re-derives all history).
 model ActivitySegmentBackfillSeen {
   sessionId         String  @id @map("session_id")
   filePath          String? @map("file_path")
@@ -1562,14 +1023,6 @@ model ActivitySegmentBackfillSeen {
   @@map("activity_segment_backfill_seen")
 }
 
-// ISS-7830: whether a user ever navigated INTO this thread. A row means viewed;
-// no row means no view is recorded. Its own table rather than a `sessions`
-// column because the importer rewrites that row's `metadata` from the transcript
-// on every re-import and a `DATA_REVISION` rebuild re-imports the whole corpus —
-// and viewership is a product fact that no re-parse can reconstruct. The rules a
-// reader must know (navigation is the act, the signal is monotonic, and it must
-// outlive a rebuild) are stated once in
-// `packages/lib/session-trace/thread-viewership.ts`.
 model SessionViewership {
   sessionId     String @id @map("session_id")
   firstViewedAt String @map("first_viewed_at")
@@ -1579,9 +1032,6 @@ model SessionViewership {
   @@map("session_viewership")
 }
 
-/// Compact, revisioned facts consumed by the Desktop Sessions list. The source
-/// event/token streams remain canonical; database triggers delete this cache in
-/// the same transaction whenever one of its inputs changes.
 model SessionListTraceProjection {
   sessionId  String @id @map("session_id")
   revision   Int
@@ -1593,24 +1043,6 @@ model SessionListTraceProjection {
   @@map("session_list_trace_projection")
 }
 
-// FEA-2715 (PRD-512, PLN-1288): per-transcript-file fingerprint + upload-cursor
-// for the raw-transcript archive lane. One row per logical transcript file,
-// keyed by (externalSessionId, fileKey) where fileKey is "main" or
-// "subagent:{fileId}" (mirrors the PLN-1287 control-plane identity). This lane
-// is entirely separate from the 256 KiB metadata lane (`SyncState`), so there
-// is NO FK to `sessions` — a transcript may be discovered before its session
-// row exists, and the store is a pure cache/queue: server state from the
-// `sync-plan` endpoint is always authoritative (recovery invariant 2), so
-// losing this table is harmless (worst case: re-discovery + noop plans).
-//
-// `syncedByteOffset` / `syncedSha256` / `storedEtag` cache the server's
-// authoritative post-`complete` state; `syncedComputeTargetId` records which
-// compute target that cache belongs to, so an account/machine switch never
-// reuses another target's offset (the executor re-plans from server truth when
-// it differs). `syncedSha256` is the sha256 of `[0, syncedByteOffset)` and is
-// sent back as `prefixSha256` on the next `sync-plan` to detect
-// compaction/rewrite. Numeric columns are BigInt (byte offsets/sizes, mtime ms)
-// per the schema convention; timestamps are TEXT ISO strings.
 model TranscriptSyncState {
   externalSessionId            String  @map("external_session_id")
   fileKey                      String  @map("file_key")
@@ -1626,76 +1058,46 @@ model TranscriptSyncState {
   status                       String  @default("idle") @map("status")
   syncClass                    String  @default("live") @map("sync_class")
   retryCount                   Int     @default(0) @map("retry_count")
-  // FEA-3555: consecutive missing-source observations ONLY, isolated from
-  // `retryCount` (which also counts transient upload failures) so the terminal
-  // `source_gone` threshold cannot be tripped early by an unrelated failure run.
   missingSourceCount           Int     @default(0) @map("missing_source_count")
   nextAttemptAt                String? @map("next_attempt_at")
   lastError                    String? @map("last_error")
-  // ISS-7097: the durable half of the upload claim. `status = 'uploading'` is
-  // written before the transfer starts and cleared by the settle, but the claim
-  // itself was only an in-memory Set, so ANY lost settle (crash, force-quit, a
-  // rejected settle write) left the row `uploading` — which neither `listReady`
-  // nor `planObservation` selects — until the next app start re-armed it. This
-  // stamps WHEN the claim was taken so a recurring reclaim can tell a live
-  // upload from a stranded one and re-arm only the latter. NULL means either not
-  // uploading, or a pre-migration row whose claim is by definition expired.
   uploadingSince               String? @map("uploading_since")
-  // ISS-7097: when this row's current LANE-WIDE stall began — the first failure
-  // in an unbroken run of them. A lane-wide failure (the cloud is down, not this
-  // row) deliberately does not advance `retryCount`, so it cannot reach the
-  // consecutive-failure dead-letter; this timestamp is what keeps that path
-  // BOUNDED anyway, via a wall-clock ceiling. Cleared by every successful settle
-  // AND by any row-attributable failure, because a 4xx proves the lane is
-  // reachable and the stall is over.
   laneStalledSince             String? @map("lane_stalled_since")
-  // ISS-4815: the timestamp of an AUTHORITATIVE cloud `uploaded` acknowledgement
-  // for a row the local lane could not upload itself (the terminal-skip answer
-  // "a verified archive already exists"). It is the DURABLE half of that settle:
-  // the queue `status` stays `idle` (there is genuinely no work to do), while
-  // this column records WHY it is idle, so the stranded-missing-blob recovery
-  // can leave the row settled instead of re-arming it on every launch. NULL on
-  // every pre-migration row and on every non-ack settle, which is exactly the
-  // pre-ISS-4815 behavior (the row stays eligible for recovery).
   cloudUploadedAt              String? @map("cloud_uploaded_at")
-  // ISS-4815: WHICH compute target's cloud gave that acknowledgement. An `uploaded`
-  // ack is only ever a statement about the archive held by the target it came
-  // from, so the recovery must scope the exclusion to it — otherwise switching
-  // accounts/compute targets leaves the row permanently settled while the NEW
-  // target's cloud holds nothing, and the transcript never reaches it. Same
-  // per-target discipline ISS-4647 applied to the cursor via
-  // `syncedComputeTargetId`, but a separate column: this records the ack's origin,
-  // not the byte-cursor's domain, so it stores the RAW compute target id with no
-  // redacted-archive suffix. NULL when unattributable (acknowledged with no known
-  // target), which keeps the row eligible for recovery.
   cloudUploadedComputeTargetId String? @map("cloud_uploaded_compute_target_id")
-  // ISS-9884 (migration 0090): WHY this row died, in the wire's own
-  // `TranscriptSkipReason` vocabulary. The settle path nulls
-  // `laneStalledSince` at the moment a row goes terminal and `lastError` holds
-  // an unparseable client message, so before this a `dead` row carried no
-  // durable evidence of its cause and the desktop-local Sessions verdict had
-  // to call every one of them `failedPermanent` — including an environmental
-  // give-up the cloud reports as merely paused. Free text, no CHECK: the enum
-  // is grow-only and the read narrows with `toKnownTranscriptSkipReason`. NULL
-  // means not terminal, or terminal before 0090.
   terminalSkipReason           String? @map("terminal_skip_reason")
-  // ISS-9884 (migration 0093): WHICH compute target's cloud acknowledged the
-  // terminal skip `terminalSkipReason` records, as the raw target id, written by
-  // the same settle. The lane recovery revives an `environment_unavailable` row
-  // only under this target and KEEPS it on the revived row as its upload scope:
-  // the ready read and the upload claim refuse that row to every other target
-  // until it is caught up or re-terminates. An observation that saw no file
-  // change leaves a paused row dead with this column intact, so a compute-target
-  // switch alone never opens it to another target. A CHANGED file is not covered:
-  // observe re-queues the row with this column cleared, open to whichever target
-  // drains it, and the only guard on that path is the ISS-7096 foreign-ownership
-  // gate, which withholds the file only when the session's recorded owner pair
-  // differs from a known signed-in pair (not when the signed-in identity is
-  // unknown, the session has no full owner pair, or both targets belong to the
-  // same pair). Same per-target discipline as `cloudUploadedComputeTargetId`.
-  // NULL means no terminal and no scope, or a terminal before 0093, and no
-  // revival matches it.
+  // ISS-9884 (migration 0093): WHICH compute target answered the terminal
+  // `terminalSkipReason` records, as the raw target id, written by the same
+  // settle: on a `skipped` answer, the target whose cloud acknowledged the skip;
+  // on an `uploaded` answer over an archive that stops short of the file
+  // (ISS-14763), the target that answered, whose cloud recorded no skip (the
+  // reason is then the lane's own). The lane recovery revives an
+  // `environment_unavailable` row only under this target and KEEPS it on the
+  // revived row as its upload scope:
   terminalSkipComputeTargetId  String? @map("terminal_skip_compute_target_id")
+  // ISS-14763: WHY the cloud archive is behind this file, in
+  // `TranscriptArchiveOwedCause` (`transcript-archive-owed.ts`).
+  // `line_over_cap` is written from the first attempt that meets a line over
+  // the redaction ceiling; `behind_verified_archive` on any failed attempt
+  // (retryable or dead) the cloud's plan asked for bytes, or whose terminal
+  // skip got an `uploaded` answer that reads behind this file. The re-arm
+  // migration writes both for rows an earlier build left frozen. Cleared by a
+  // caught-up upload, an idle settle, a `cloudUploaded` settle or a `dead`
+  // settle that names no cause; a failure settle that names no cause, dead or
+  // retryable, leaves it as it was. NULL means nothing is known to be owed.
+  archiveOwedCause             String? @map("archive_owed_cause")
+  // ISS-14763: the compute target the lane recorded `archiveOwedCause` under.
+  // A `behind_verified_archive` cause speaks only for that target's cloud; NULL
+  // (a `line_over_cap` cause, or one recorded when the target was unknown) is
+  // read as owed under any target.
+  archiveOwedCauseComputeTargetId String? @map("archive_owed_cause_compute_target_id")
+  // ISS-14763: the one-shot upgrade re-arm. Set once, by migration, on rows an
+  // earlier build left frozen behind their archive; the sweep re-queues a row
+  // and clears this in the same write, so a row that fails again is not
+  // re-queued again (only a file change revives it after that). A settle that
+  // leaves the row caught up or at a fresh terminal clears it too, so a row
+  // another path re-queued first is not re-armed once it no longer owes it.
+  archiveRearmOwed             Boolean @default(false) @map("archive_rearm_owed")
   createdAt                    String  @map("created_at")
   updatedAt                    String  @map("updated_at")
 
@@ -1705,45 +1107,29 @@ model TranscriptSyncState {
   @@map("transcript_sync_state")
 }
 
-// FEA-2923 (T-8.1): first-class component inventory for cloud sync. One row per
-// detected component across all kinds. Event-driven existence discovery: the
-// first time a component is observed in the event stream its existence is
-// registered. Device-scoped (no session FK), tombstone via uninstalled_at,
-// mirrors the lifecycle-timestamp pattern of `Skill` / `AgentPack`.
-// Deterministic id = sha256(componentKind|harness|externalId).
-// Unique dedup on (componentKind, externalId) per §1b design.
 model AgentComponent {
-  id            String  @id // sha256(kind|harness|externalId)
-  componentKind String  @map("component_kind") // skill|command|subagent|mcp|hook|plugin|workflow|config|tool
-  externalId    String  @map("external_id") // scanner-stable id (skillId, packId+harness+installPath, …)
-  componentKey  String? @map("component_key") // invocation-join key (skill name, /command name, mcp server, subagent_type)
+  id            String  @id
+  componentKind String  @map("component_kind")
+  externalId    String  @map("external_id")
+  componentKey  String? @map("component_key")
   name          String?
   version       String?
   harness       String?
-  source        String? // "user" | "project" | "local" (settings scope)
+  source        String?
   description   String?
   sourceUrl     String? @map("source_url")
   installPath   String? @map("install_path")
-  packId        String? @map("pack_id") // parent pack when the component ships inside one
-  scope         String? // "user" | "project" | "local"
-  projectPath   String? @map("project_path") // populated for project-scoped components
-  // ISS-12169: the project root whose `.mcp.json` declared an MCP presence row.
-  // Desktop-local only: the component sync lane never selects it.
+  packId        String? @map("pack_id")
+  scope         String?
+  projectPath   String? @map("project_path")
   localProjectPath String? @map("local_project_path")
-  metadata      Json? // kind-specific extras (hook event+matcher, mcp transport, config keys)
-  content       String? // definition file text (FEA-2923 content pipeline)
-  contentHash   String? @map("content_hash") // sha256 of `content`; dedup + version key
-  // F1 (FEA-3290 / PRD-527 Slice 4) — honest resolution state (AC-007). One of
-  // "resolved" (exact user definition captured), "unresolved" (name/label-only,
-  // e.g. event-driven label-minted rows), "inaccessible" (permission-denied at
-  // capture, EACCES) or "missing" (deleted/absent, ENOENT). `inaccessible` is
-  // DISTINCT from `missing` (AC-5). Label-minted rows default to "unresolved"
-  // (AC-4/AC-7); the content collector promotes to "resolved" when it captures
-  // exact definition text.
+  metadata      Json?
+  content       String?
+  contentHash   String? @map("content_hash")
   resolvedState String  @default("unresolved") @map("resolved_state")
-  firstSeenAt   String? @map("first_seen_at") // ISO string; set on first upsert (detectedAt equivalent)
+  firstSeenAt   String? @map("first_seen_at")
   lastSeenAt    String? @map("last_seen_at")
-  uninstalledAt String? @map("uninstalled_at") // tombstone, like skills/agent_packs
+  uninstalledAt String? @map("uninstalled_at")
 
   componentInvocations AgentComponentInvocation[] @relation("InvocationLocalComponent")
 
@@ -1755,20 +1141,15 @@ model AgentComponent {
   @@map("agent_components")
 }
 
-// FEA-2923 content-hash version history. One row per distinct definition
-// revision, keyed by (component, source, content_hash) — NOT the invoking owner.
-// The collector appends a row whenever a definition's text hash changes; the
-// current revision is the one whose content_hash matches the live
-// agent_components row.
 model AgentComponentVersion {
-  id            String  @id // sha256(kind|key|source|content_hash)
+  id            String  @id
   componentKind String  @map("component_kind")
   componentKey  String  @map("component_key")
   source        String  @default("")
   contentHash   String  @map("content_hash")
   content       String
   format        String?
-  firstSeenAt   String? @map("first_seen_at") // ISO; first time this hash was observed
+  firstSeenAt   String? @map("first_seen_at")
   lastSeenAt    String? @map("last_seen_at")
 
   componentInvocations AgentComponentInvocation[] @relation("InvocationLocalComponentVersion")
@@ -1778,11 +1159,16 @@ model AgentComponentVersion {
   @@map("agent_component_versions")
 }
 
-// FEA-3294 (PRD-527): one durable Desktop-local row per runtime component
-// invocation. These rows are the local source of truth for exact occurrences,
-// frozen evidence, and transcript anchors; agent_component_session_usage stays
-// the aggregate compatibility projection. Cloud DefinitionVersion and
-// SourceOccurrence IDs deliberately do not exist in the Desktop schema.
+model ComponentRevisionRebindOwed {
+  componentKind String @map("component_kind")
+  componentKey  String @map("component_key")
+  generation    Int    @default(0)
+  recordedAt    String @map("recorded_at")
+
+  @@id([componentKind, componentKey])
+  @@map("component_revision_rebind_owed")
+}
+
 model AgentComponentInvocation {
   id                        String   @id
   sessionId                 String   @map("session_id")
@@ -1811,85 +1197,26 @@ model AgentComponentInvocation {
   localComponentVersionId   String?  @map("local_component_version_id")
   gitBranch                 String?  @map("git_branch")
   repositoryFullName        String?  @map("repository_full_name")
-  // FEA-4093: whether a firing SUCCEEDED. NULL for kinds whose success/failure
-  // is not a first-class transcript fact (every kind but Hook today); a Hook
-  // invocation stores 1/0 from the `attachment` type (hook_success vs
-  // hook_error / hook_non_blocking_error). SQLite has no boolean affinity, so
-  // this is an INTEGER column carrying 1/0/NULL. The usage rollup counts
-  // succeeded = 0 as an error_count for a hook that anchors to a Timestamp.
   succeeded                 Boolean? @map("succeeded")
-  // FEA-3981 (PLN-1488) per-component telemetry — additive, all nullable with
-  // NO default so legacy rows stay NULL = "not computed". Capture lands in
-  // Slice B; Slice A only adds the columns. SQLite dialect: BigInt→INTEGER for
-  // token counts, Float→REAL for cost, String→TEXT for model. These live at the
-  // per-INVOCATION grain (one row per invocation) so a subagent that runs under
-  // multiple models yields one row per model turn — "mixed-model" is naturally
-  // representable. The component-level rollup (agent_component_session_usage)
-  // DERIVES its totals and its model SET by aggregating these rows.
-  //
-  // (a) REAL per-invocation token/model/cost. ISS-7795 widened this from
-  //     subagent-only: a SKILL or COMMAND invocation now carries the model that
-  //     served it and the tokens the harness attributed to its own turns, read
-  //     from the per-turn `attributionSkill` stamp. Kinds the producer cannot
-  //     measure (tool, mcp, orchestration, hook) still leave them NULL.
-  //     `usageMeasurement` says which population a row belongs to and is
-  //     mandatory whenever any of these is set — see below.
   model                     String?  @map("model")
   inputTokens               BigInt?  @map("input_tokens")
   outputTokens              BigInt?  @map("output_tokens")
   cacheReadTokens           BigInt?  @map("cache_read_tokens")
   cacheWriteTokens          BigInt?  @map("cache_write_tokens")
   estimatedCost             Float?   @map("estimated_cost")
-  // (b) Per-component result-FOOTPRINT tokens — the deterministic "tokens this
-  //     component injected into context" metric, computed for ALL kinds:
-  //     tool/MCP = tool_result output, skill = SKILL.md body + pulled content,
-  //     command = expanded template, hook = stdout.
-  /// ISS-10713: measured elapsed milliseconds; NULL when no matched result exists.
-  /// The shipped migration (20261020152140) declares INTEGER and DEFAULT 0, and
-  /// installed Desktops have applied it, so the schema follows the migration.
   durationMs        Int?    @map("duration_ms")
   durationAmbiguous Boolean @default(dbgenerated("0")) @map("duration_ambiguous")
   footprintTokens           BigInt?  @map("footprint_tokens")
-  // ISS-7795: which population the values above belong to — `measured` (counted
-  // for this invocation itself) or `estimated` (derived, e.g. a share of a
-  // session average). NULL means no telemetry at all, never "measured zero".
-  // The producer emits only `measured` today; the column exists so an estimated
-  // row can never later be folded into the same total unlabelled.
   usageMeasurement          String?  @map("usage_measurement")
-  // ISS-10730: the lines THIS invocation changed, from the tool call's own
-  // `diffDelta`. A THIRD population, additive with neither telemetry block
-  // above. Only the kinds built from one transcript tool call (tool / mcp /
-  // orchestration — LINE_BEARING_INVOCATION_KINDS) carry them, and that set is
-  // disjoint from the usage-bearing kinds. NULL means "not computed", never a
-  // measured zero; attribution does not nest, so a subagent's lines are a
-  // read-time SUM over its own tool rows rather than a second stored copy.
   linesAdded                Int?     @map("lines_added")
   linesRemoved              Int?     @map("lines_removed")
-  // ISS-7796 / ISS-10725: the findings funnel at this invocation's grain, the
-  // desktop twin of the cloud columns added in the same change. SQLite dialect:
-  // BigInt -> INTEGER. Both nullable with NO default — NULL means "not
-  // measured", never a measured zero.
-  //
-  // EXACTLY TWO COLUMNS: `confirmed` and the rate are derived at read, never
-  // stored. The sync item reads from here; without these columns the desktop
-  // could never emit a v5 part.
   findingsEmitted           BigInt?  @map("findings_emitted")
   findingsInvalidated       BigInt?  @map("findings_invalidated")
-  // ISS-11325: WHY those two cells read what they read -- withheld for one of
-  // the ingest's three named reasons, carried forward from an earlier run, or
-  // measured by this one. NULL means this build recorded no disposition (every
-  // row written before this column); the read resolves that to `unrecorded`.
   findingsDisposition       String?  @map("findings_disposition")
-  // ISS-10720: WHICH SOURCE attributed this invocation to its component --
-  // a second axis beside `evidence_class`, which answers where the DEFINITION
-  // came from. NULL means the transcript attributed it, which is every row
-  // written before this column and every row the OTel join does not reach.
   attributionSource         String?  @map("attribution_source")
   createdAt                 String   @map("created_at")
   updatedAt                 String   @map("updated_at")
 
-  // SQLite PSL cannot map FK names; migration 0031 pins the corresponding DDL
-  // names while these relations pin the same structural delete/update actions.
   session               Session                @relation(fields: [sessionId], references: [id], onDelete: Cascade, onUpdate: NoAction)
   agent                 Agent?                 @relation("InvocationAgent", fields: [agentId], references: [id], onDelete: SetNull, onUpdate: NoAction)
   parentAgent           Agent?                 @relation("InvocationParentAgent", fields: [parentAgentId], references: [id], onDelete: SetNull, onUpdate: NoAction)
@@ -1900,26 +1227,16 @@ model AgentComponentInvocation {
   @@index([sessionId, sequence], map: "idx_aci_session_sequence")
   @@index([externalSourceId], map: "idx_aci_external_source", where: raw("external_source_id IS NOT NULL"))
   @@index([componentKind, componentKey, invokedAt], map: "idx_aci_kind_key_invoked_at")
-  // ISS-6843: partial on the component-detail probe's own predicate, so the
-  // unresolved-key `SELECT DISTINCT component_key` walks the index alone
-  // instead of taking a rowid table lookup per entry in the kind partition to
-  // evaluate `local_component_id IS NULL` as a residual.
   @@index([componentKind, componentKey], map: "idx_aci_unlinked_kind_key", where: raw("local_component_id IS NULL"))
   @@index([localComponentId, invokedAt], map: "idx_aci_component_invoked_at", where: raw("local_component_id IS NOT NULL"))
   @@index([localComponentId, gitBranch, invokedAt], map: "idx_aci_component_branch_invoked_at", where: raw("local_component_id IS NOT NULL"))
   @@index([localComponentVersionId, invokedAt], map: "idx_aci_component_version_invoked_at", where: raw("local_component_version_id IS NOT NULL"))
   @@index([attributionStatus, invokedAt], map: "idx_aci_status_invoked_at")
-  // ISS-11388: the child side of the two `agents` foreign keys. Without them
-  // every deleted `agents` row full-scans this table once per FK.
   @@index([agentId], map: "idx_aci_agent_id", where: raw("agent_id IS NOT NULL"))
   @@index([parentAgentId], map: "idx_aci_parent_agent_id", where: raw("parent_agent_id IS NOT NULL"))
   @@map("agent_component_invocations")
 }
 
-// Durable exact-part invocation delivery queue. Each row retains the immutable
-// payload bytes represented by payload + partHash until the API acknowledges
-// the same generation, part index, and hash. No session FK: pending parts must
-// survive local session deletion and remain replayable after restart/API skew.
 model AgentComponentInvocationSyncOutbox {
   sourceKey               String  @map("source_key")
   externalSessionId       String  @map("external_session_id")
@@ -1947,9 +1264,6 @@ model AgentComponentInvocationSyncOutbox {
   @@map("agent_component_invocation_sync_outbox")
 }
 
-// Persistent per-session freshness cursor for the invocation sync lane. The
-// outbox deletes acknowledged parts, so the sequence high-water mark must live
-// outside those ephemeral rows to keep later generations strictly newer.
 model AgentComponentInvocationSyncCursor {
   sourceKey            String @map("source_key")
   externalSessionId    String @map("external_session_id")
@@ -1961,46 +1275,18 @@ model AgentComponentInvocationSyncCursor {
   @@map("agent_component_invocation_sync_cursors")
 }
 
-// FEA-2923 (T-8.2): per-(component, session) invocation rows. Materialized at
-// import (no transcript re-parse) in the same transaction that rebuilds
-// session_analytics. Composite PK (sessionId, componentKind, componentKey).
-// No FK on session_id — matches the token_usage convention (a FK would drift
-// prisma-migrations-agreement; see schema note at 208-211).
-// agentComponentId is nullable: null for built-in tools with no inventory row.
-// startedDay mirrors session_analytics for time-series queries.
 model AgentComponentSessionUsage {
   sessionId            String  @map("session_id")
   componentKind        String  @map("component_kind")
-  componentKey         String  @map("component_key") // skill/command name, tool_name, mcp server, subagent_type
-  // FEA-2990: the git branch this usage bucket ran on, derived from per-event
-  // `events.git_branch`. Empty string '' is the sentinel for "no branch"
-  // (Codex, legacy events, non-tool kinds) so it can sit in the composite PK
-  // (SQLite PK columns are NOT NULL). A single session that switches branches
-  // mid-run now produces one usage row per (component, branch).
+  componentKey         String  @map("component_key")
   gitBranch            String  @default("") @map("git_branch")
-  agentComponentId     String? @map("agent_component_id") // nullable: null for built-in tools
+  agentComponentId     String? @map("agent_component_id")
   harness              String?
   invocations          Int     @default(0)
   errorCount           Int     @default(0) @map("error_count")
-  // FEA-2923: the component's content hash when this usage was recorded
-  // (hash-at-invocation). Stamped from agent_components.content_hash at import;
-  // null when the definition content is unknown (event-only components).
   componentVersionHash String? @map("component_version_hash")
-  // FEA-3981 (PLN-1488) NOTE: per-model/token/cost telemetry lives on the
-  // per-INVOCATION grain (AgentComponentInvocation), NOT here. This table's PK
-  // is (session, kind, key, git_branch), so a subagent that ran under BOTH opus
-  // and sonnet in one session/branch collapses into ONE row — a scalar `model`
-  // here cannot represent "mixed". The component-level rollup (token/cost sum,
-  // model SET) is DERIVED by aggregating the invocation rows (Slice D read), so
-  // mixed-model stays representable. See AgentComponentInvocation above for the
-  // additive telemetry columns.
   firstInvokedAt       String? @map("first_invoked_at")
   lastInvokedAt        String? @map("last_invoked_at")
-  // ISS-6760: storage-only UTC day bucket, mirrors session_analytics — NOT
-  // a group-by axis. `idx_acsu_day` below predates that rule and is a known
-  // outstanding index; a day series buckets `localDay(sessions.started_at)`, as
-  // optimization-analytics-queries.ts had to be corrected to do (FEA-2999). Full
-  // contract + the other two copies: session-analytics-rollup.ts's dayExpr note.
   startedDay           String? @map("started_day")
 
   @@id([sessionId, componentKind, componentKey, gitBranch])
@@ -2010,123 +1296,39 @@ model AgentComponentSessionUsage {
   @@map("agent_component_session_usage")
 }
 
-/// ISS-5266: one WITHHELD OpenCode subagent subtree — a root row that could not
-/// be parsed, and the children the fold refused to re-emit at top level.
-///
-/// ISS-5238 (F2) is right to withhold them (a subagent presented as its own root
-/// is a lie about the session graph), but until this table the withhold existed
-/// only as a log line: `markSourceImported` advanced the store fingerprint and
-/// the children's spend left the corpus with nothing to distinguish "this root
-/// had no subagents" from "we withheld N of them".
-///
-/// Reconciled per `sourcePath` on every batch load. OpenCode reads the whole DB
-/// in one pass, so a root absent from the current load's withhold set has started
-/// parsing again and its row is retired — a stale row would keep claiming missing
-/// data that has since arrived.
 model OpencodeWithheldSubagentRoot {
-  /// RAW opencode session id of the root that could not be parsed. NOT unique on
-  /// its own: opencode session ids are only unique WITHIN a store, so two stores
-  /// can legitimately carry the same raw id. Identity is the composite below.
   rootRawId              String  @map("root_raw_id")
-  /// Absolute path of the `opencode.db` the withholding load read.
   sourcePath             String  @map("source_path")
-  /// How many subagent sessions were withheld under this root. Always >= 1.
   withheldCount          Int     @map("withheld_count")
-  /// Why the root row was dropped (OpencodeDroppedSession.reason).
   reason                 String
-  /// BILLABLE (input + output) token total across the withheld children, on the
-  /// same basis as the dashboard headline total this shortfall is quoted against.
-  /// NULL means UNAVAILABLE (the aggregate left the JS-safe integer range), never
-  /// zero.
   withheldTokens         Int?    @map("withheld_tokens")
-  /// Cache (read + write) token total across the withheld children, kept separate
-  /// so neither figure is reconciled against a basis it was not measured on.
-  /// NULL means UNAVAILABLE, never zero.
   withheldCacheTokens    Int?    @map("withheld_cache_tokens")
-  /// Bounds of the affected window. NULL means the window is UNKNOWN (no child
-  /// carried that instant), never a zero-length window.
   earliestChildStartedAt String? @map("earliest_child_started_at")
   latestChildEndedAt     String? @map("latest_child_ended_at")
-  /// True when a withheld child carried no instants and was skipped, so the
-  /// bounds above are a LOWER BOUND on the affected window, not its exact extent.
   windowPartial          Boolean @map("window_partial")
-  /// When the withhold was last observed.
   observedAt             String  @map("observed_at")
 
-  /// Composite identity. Scoping to `sourcePath` is what lets two stores hold the
-  /// same raw root id without one store's upsert stealing the other's row, and it
-  /// keeps the per-store reconcile able to retain both.
   @@id([sourcePath, rootRawId])
   @@map("opencode_withheld_subagent_root")
 }
 
-/// ISS-5266: proof that one OpenCode store was SCANNED end to end.
-///
-/// Without this the absence of withheld rows is ambiguous three ways: nothing
-/// was withheld, the store was never imported, or a reconcile failed. Only the
-/// first is "complete", and the tab was claiming it for all three. A row here is
-/// written in the SAME transaction as the reconcile, so it exists only when a
-/// full-store pass actually landed, and an empty withhold set alongside it is a
-/// positive completeness claim rather than an absence of information.
 model OpencodeWithheldScan {
-  /// Absolute path of the `opencode.db` that was scanned.
   sourcePath String @id @map("source_path")
-  /// When the scan that produced the current withhold set completed.
   observedAt String @map("observed_at")
 
   @@map("opencode_withheld_scan")
 }
 
-/// ISS-9838: durable home for the collector ingest stores that used to be
-/// best-effort JSON files under the ingest state dir — the per-collector catchup
-/// cache, the per-collector parse quarantine, and the Codex rollout-linkage
-/// cache.
-///
-/// ONE ROW PER STORE, not per entry, and that is the point. ISS-9837 R3 ruled
-/// the version semantics as WHOLE-STORE DISCARD: `format_version` discriminates
-/// a FORMAT, and a format is a property of the store, never of a row. Keeping the
-/// grain at the store makes selective retention of rows written under a shape the
-/// code no longer understands unrepresentable rather than merely discouraged.
-/// It also matches how these stores actually write: `flush()` rewrites the whole
-/// map on a 10s throttle, so a row-per-entry table would be a delete-all plus
-/// insert-all sweep of thousands of rows every tick.
-///
-/// `payload` is the JSON object of entries, keyed by absolute source path. Its
-/// shape is owned by the reading store (each validates its own entries on
-/// hydrate); nothing here reads inside it, so no SQL depends on that shape.
 model CollectorIngestStore {
-  /// Store identity, e.g. `catchup-cache:claude`, `parse-quarantine:codex`,
-  /// `codex-linkage`. Minted by `dashboard/ingest-store-provider.ts`.
   storeKey      String @id @map("store_key")
-  /// The writing store's own version constant. A reader whose constant differs
-  /// discards the whole payload.
   formatVersion Int    @map("format_version")
-  /// JSON object of entries. Opaque here.
   payload       String
-  /// When this snapshot was last written, for diagnostics only.
   updatedAt     String @map("updated_at")
 
   @@map("collector_ingest_stores")
 }
 
-/// ISS-9839 (ISS-9837 R1c/R3/R4): the ISS-5161 BATCH-harness resume cursor,
-/// moved off a JSON file in the ingest state dir into the same database as the
-/// sessions it names. OpenCode is the only batch harness; its `listSources()`
-/// returns one sentinel for the whole store, so there is no per-file catchup
-/// marker and this is the only checkpoint an interrupted backfill can resume
-/// from.
-///
-/// ONE row, always `id = 'batch-resume'` (`INGEST_BATCH_RESUME_CURSOR_ID`). The
-/// cursor is a WHOLE-STORE value carrying a store-wide FORMAT version, so a
-/// payload written under a version the running
-/// build does not know is discarded wholesale. There is deliberately no per-row
-/// version column: per-row versioning is what makes selective retention of rows
-/// a newer build misreads easy, which is the shape that loses data. `cursors`
-/// holds the serialized cursor map, validated with Zod on the way in.
 model IngestBatchResumeCursor {
-  /// Constant singleton key — see `INGEST_BATCH_RESUME_CURSOR_ID`. A `String`
-  /// rather than an `Int` because Prisma emits AUTOINCREMENT for an integer
-  /// SQLite primary key, and nothing here ever allocates a second row.
   id      String @id
   version Int    @map("version")
   cursors String @map("cursors")
@@ -2134,43 +1336,11 @@ model IngestBatchResumeCursor {
   @@map("ingest_batch_resume_cursor")
 }
 
-/// ISS-10717: the dropped-signal counter. Before this table the three places a
-/// Claude Code OTel signal can be lost all logged and discarded the loss, so
-/// nothing downstream could say how complete the corpus was: a session with no
-/// permission events looked identical whether the harness emitted none or the
-/// receiver evicted the export carrying them.
-///
-/// AGGREGATE, not per-signal. Two of the three losses happen before anything
-/// knows which session the signal belonged to — an ACKed export evicted under
-/// backpressure was never decoded past its envelope — so a per-session column
-/// would have to invent an attribution it does not have. The grain here is
-/// exactly what is knowable: (harness, reason), counted, with the window it was
-/// observed over.
-///
-/// `dropped_count` is a monotonically increasing BigInt and the row is upserted
-/// with an atomic increment, so concurrent exports cannot lose a count to a
-/// read-modify-write race.
 model ClaudeCodeSignalDrop {
-  /// `${harness}:${reason}` — derived, so the upsert has a primary key to
-  /// conflict on without a second round trip to look one up.
   id              String @id
   harness         String
-  /// A `ClaudeCodeSignalDropReason` member. Stored as text rather than a closed
-  /// SQLite domain so a build that adds a reason can write it into a database a
-  /// previous build created.
   reason          String
   droppedCount    BigInt @default(0) @map("dropped_count")
-  /// The `dropped_count` the CLOUD ACKNOWLEDGED, and this counter's whole
-  /// delivery watermark (invariant 1: advanced only on a verified ack). Without
-  /// it the counters could only travel as a passenger on a session delivery, and
-  /// the one case that matters is the one where no session is dirty — an export
-  /// lost before any signal row is persisted moves this column's sibling and
-  /// nothing else, so the loss would never leave the machine and cloud would keep
-  /// reading it as complete. `dropped_count <> synced_count` IS "owed".
-  ///
-  /// Defaults to 0, so a brand-new `(harness, reason)` row is owed from birth,
-  /// and the recorder never writes it: an increment must not mark itself
-  /// delivered.
   syncedCount     BigInt @default(0) @map("synced_count")
   firstObservedAt String @map("first_observed_at")
   lastObservedAt  String @map("last_observed_at")
@@ -2179,45 +1349,15 @@ model ClaudeCodeSignalDrop {
   @@map("claude_code_signal_drop")
 }
 
-/// ISS-10717: the Claude Code telemetry lane's delivered watermark.
-///
-/// One row per `(source_key, session_id)`. `source_key` is target-scoped
-/// (`claude_code_telemetry:<computeTargetId>`) per invariant 2 in
-/// `main/sync/AGENTS.md`, so signing into a different compute target does not
-/// inherit the previous target's deliveries.
-///
-/// `synced_observed_to` is the newest `observed_at` the CLOUD ACKNOWLEDGED, and
-/// it is written only on a verified ack (invariant 1). A session whose corpus has
-/// since moved past this watermark is owed another delivery; one that has not is
-/// not re-sent. A cursor rather than an outbox because the payload is DERIVED
-/// state: the `claude_code_*` rows are the durable obligation and the rollup can
-/// always be recomputed from them, so there is nothing a queue row would hold
-/// that the source does not.
 model ClaudeCodeTelemetrySyncCursor {
   sourceKey        String @map("source_key")
   sessionId        String @map("session_id")
   syncedObservedTo String @map("synced_observed_to")
-  /// Consecutive SERVER-ATTRIBUTABLE rejections of this session's rollup. Only a
-  /// 400 charges it; every lane-wide failure leaves it alone, so a cloud outage
-  /// can never walk a healthy session to its ceiling.
   rejectedAttempts Int    @default(0) @map("rejected_attempts")
-  /// Consecutive `session_not_found` acks. The cloud row is created by the
-  /// SESSION lane, which runs independently, so this race is ordinary and must
-  /// not charge the rejection budget — but it must still be BOUNDED: the
-  /// candidate query is oldest-owed-first, so a session whose cloud row will
-  /// never exist would otherwise sit at the head of every page forever and
-  /// starve the sessions that can actually be delivered.
   deferredAttempts Int    @default(0) @map("deferred_attempts")
-  /// The DATA_REVISION this watermark was written under (invariant 7). A cursor
-  /// stamped with a stale revision reads as ABSENT, so a change to what the
-  /// rollup computes forces exactly one re-walk instead of hiding the
-  /// correction behind a watermark the corpus will never move past.
   dataRevision     Int    @default(1) @map("data_revision")
-  /// Why this session was passed, when it was. Set only at the ceiling, together
-  /// with a watermark advance that takes the row out of the owed set — an
-  /// in-memory abandon list would grow with the session corpus and forget itself
-  /// on restart, so a session the cloud will never accept would occupy a slot in
-  /// every page forever. NULL is the steady state.
+  deliveredProtocolVersion Int @default(0) @map("delivered_protocol_version")
+  deliveredAttributionDigest String? @map("delivered_attribution_digest")
   lastError        String? @map("last_error")
   updatedAt        String @map("updated_at")
 
@@ -2225,9 +1365,13 @@ model ClaudeCodeTelemetrySyncCursor {
   @@map("claude_code_telemetry_sync_cursor")
 }
 
-// ISS-10332: the cloud's `Priority` vocabulary (`@repo/api/src/types/common`).
-// SQLite has no enum type, so the columns are TEXT; the typed client is what
-// keeps a value outside this set from being written.
+model ClaudeCodeTelemetryAttributionInput {
+  sessionId String @id @map("session_id")
+  digest    String
+
+  @@map("claude_code_telemetry_attribution_input")
+}
+
 enum Priority {
   LOW
   MEDIUM

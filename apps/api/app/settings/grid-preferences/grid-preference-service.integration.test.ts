@@ -44,8 +44,6 @@ describe("gridPreferenceService integration", () => {
         ...otherUserSelector,
         value: { columnOrder: ["status"] },
       });
-      // The separate FKs allow an inconsistent row. It proves the service's org
-      // predicate still protects a caller if one such row reaches persistence.
       await withDb((db) =>
         db.gridPreference.create({
           data: {

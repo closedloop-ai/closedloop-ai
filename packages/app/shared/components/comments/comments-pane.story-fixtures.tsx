@@ -10,25 +10,23 @@ import { useCommentsPaneDrafts } from "./use-comments-pane-drafts";
 
 export type PaneStoryArgs = Omit<
   ComponentProps<typeof CommentsPane>,
-  "drafts" | "onDraftChange" | "returnFocusRef" | "loadState" | "identity"
+  | "commentLinkTab"
+  | "drafts"
+  | "onDraftChange"
+  | "returnFocusRef"
+  | "loadState"
+  | "identity"
 > & {
-  /** The entity the host shows; drafts and in-flight writes belong to it. */
   identity?: string;
-  /** One select control over the four load states (ISS-10550). */
   loadStatus: CommentsPaneLoadStatus;
 };
 
-/** Open and width are host state seeded from args, and follow the Controls. */
 function useArgState<T>(value: T) {
   const [state, setState] = useState(value);
   useEffect(() => setState(value), [value]);
   return [state, setState] as const;
 }
 
-/**
- * A host the way the Wiring issue will build one: it owns open, width and
- * drafts, and puts the toggle the rail returns focus to beside it.
- */
 export function PaneHost({
   identity = "story-artifact",
   loadStatus,
@@ -51,6 +49,7 @@ export function PaneHost({
       </div>
       <CommentsPane
         {...args}
+        commentLinkTab={null}
         drafts={drafts}
         identity={identity}
         loadState={{ status: loadStatus }}
@@ -84,7 +83,6 @@ const TAB_LABELS: Record<StoryTab, string> = {
 };
 const HIDDEN_TABS: readonly StoryTab[] = ["details"];
 
-/** A three-tab host proving per-tab open state, Details suppression and draft survival. */
 export function TabbedPaneHost({
   identity = "story-artifact",
   loadStatus,
@@ -133,6 +131,7 @@ export function TabbedPaneHost({
         {tab === "details" ? null : (
           <CommentsPane
             {...args}
+            commentLinkTab={null}
             {...(tab === "sessions" ? sessionDrafts : artifactDrafts)}
             identity={identity}
             loadState={{ status: loadStatus }}

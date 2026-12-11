@@ -1,33 +1,3 @@
-/**
- * @file contract-replay-fixtures.test.ts
- * @description ISS-9846 (PRD-707 R1) — THE STALENESS GATE for the adversarial
- * desktop→cloud contract fixtures the API realdb replay suite reads.
- *
- * The API side cannot run the desktop payload builders: `apps/desktop` is
- * `private: true`, exports nothing, and is not a declared dependency of
- * `apps/api`. So the fixtures under
- * `apps/api/__tests__/fixtures/desktop-contract-replay/` are a RECORDING, and a
- * recording of a builder's output is a test of the recording — it stays green
- * forever while the builder drifts away from it. That is precisely the
- * false-green class this layer exists to catch.
- *
- * This suite closes it, on the only side of the boundary that can: it rebuilds
- * every fixture through the same production builders and compares the bytes. A
- * change to `src/main/agent-sync/agent-session-sync-payload.ts` or
- * `agent-component-invocation-sync-payload.ts` that alters any emitted payload
- * reds here until the fixtures are regenerated.
- *
- * Regenerate with:
- *   CONTRACT_REPLAY_WRITE_FIXTURES=1 pnpm --filter desktop exec vitest run \
- *     --config vitest.node.config.ts test/contract-replay-fixtures.test.ts
- *
- * Then rerun WITHOUT the variable. That second run is the check, not a
- * courtesy: it rebuilds the same bytes and compares them to what was just
- * committed.
- *
- * No database, no Electron, no fixture directory of its own — so unlike the
- * `describeIfDb` parity suites it cannot skip into a false green.
- */
 import assert from "node:assert/strict";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -55,8 +25,6 @@ function committed(name: string): string | null {
 describe("desktop contract-replay fixtures (ISS-9846)", () => {
   test("the committed fixtures are what the production builders emit today", () => {
     const built = buildContractReplayFixtures();
-    // A build that produced nothing would let every comparison below pass
-    // vacuously, so pin that the seed set is non-empty before comparing.
     assert.ok(built.files.length > 1, "expected fixtures plus a manifest");
 
     if (WRITE_MODE) {
@@ -99,8 +67,6 @@ describe("desktop contract-replay fixtures (ISS-9846)", () => {
       [],
       `orphaned fixture(s) — a seed was removed without deleting its file. Regenerate: ${CONTRACT_REPLAY_REGEN_COMMAND}`
     );
-    // The manifest is the API suite's entry point; a directory without it is a
-    // publication that half-happened.
     assert.ok(onDisk.includes(CONTRACT_REPLAY_MANIFEST_FILE));
   });
 });

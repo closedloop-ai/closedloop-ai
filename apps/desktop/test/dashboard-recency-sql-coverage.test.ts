@@ -1,9 +1,3 @@
-/**
- * @file dashboard-recency-sql-coverage.test.ts
- * @description ISS-8730 coverage for `src/main/database/dashboard-recency-sql.ts`
- * — `TOOL_SUMMARY_SQL` (per-tool recency, partitioned by tool_name). Pins
- * CURRENT behavior.
- */
 import assert from "node:assert/strict";
 import { afterAll, test } from "vitest";
 import {
@@ -13,13 +7,9 @@ import {
 import type { DesktopPrisma } from "../src/main/database/prisma-client.js";
 import { openTestPrisma } from "./prisma-test-utils.js";
 
-// Same mixed-format trio the sibling coverage files use — reused here (not
-// imported, those constants are private) to prove this module's independent
-// wiring of the same canonical-ranking helper.
-const OFFSET_FORM_LATEST = "2026-06-22T09:00:00-05:30"; // 14:30Z, true latest
-const WHOLE_SECOND_EARLIEST = "2026-06-22T10:00:00Z"; // 10:00Z, true earliest
+const OFFSET_FORM_LATEST = "2026-06-22T09:00:00-05:30";
+const WHOLE_SECOND_EARLIEST = "2026-06-22T10:00:00Z";
 const SUBSECOND_MIDDLE = "2026-06-22T10:00:00.500Z";
-// SQLite cannot parse this BASIC-format offset, so it never canonicalizes.
 const UNPARSEABLE_OFFSET = "2026-06-22T21:00:00.000+0530";
 
 const openStores: Array<() => Promise<void>> = [];
@@ -70,10 +60,6 @@ function byTool(
 ): SqliteToolRow | undefined {
   return rows.find((row) => row.tool_name === toolName);
 }
-
-// ---------------------------------------------------------------------------
-// TOOL_SUMMARY_SQL
-// ---------------------------------------------------------------------------
 
 test("TOOL_SUMMARY_SQL returns no rows against an empty store", async () => {
   const prisma = await openStore();
@@ -129,7 +115,6 @@ test("TOOL_SUMMARY_SQL picks last_used_at (a bare column) from the true-latest r
 
 test("TOOL_SUMMARY_SQL's per-tool PARTITION isolates a dissenting group from a clean one", async () => {
   const prisma = await openStore();
-  // Clean group: every event canonicalizes, so its ranking is exact.
   await seedEvent(prisma, {
     id: "e-clean-offset",
     toolName: "CleanTool",
@@ -140,9 +125,6 @@ test("TOOL_SUMMARY_SQL's per-tool PARTITION isolates a dissenting group from a c
     toolName: "CleanTool",
     createdAt: WHOLE_SECOND_EARLIEST,
   });
-  // Dissenting group: one un-canonicalizable event drops ONLY this tool's
-  // group back to the raw byte-wise MAX — the partition scopes the guard to
-  // the GROUP BY key, not the whole result set.
   await seedEvent(prisma, {
     id: "e-dissent-whole",
     toolName: "DissentTool",
@@ -155,7 +137,6 @@ test("TOOL_SUMMARY_SQL's per-tool PARTITION isolates a dissenting group from a c
   });
   const rows = await runToolSummary(prisma);
   assert.equal(byTool(rows, "CleanTool")?.last_used_at, OFFSET_FORM_LATEST);
-  // Byte-wise winner of the two raw dissenting-group strings.
   assert.equal(byTool(rows, "DissentTool")?.last_used_at, UNPARSEABLE_OFFSET);
 });
 

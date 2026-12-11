@@ -66,12 +66,6 @@ describe.skipIf(!DATABASE_URL)("ISS-6980 migration behavior", () => {
       WHERE tablename = 'monitored_session_activity_quarantine'
       ORDER BY indexname
     `);
-    // Still exhaustive, so a fourth unexplained index fails here. The third
-    // entry is ISS-8496 and is a deliberate addition, not drift: this table's
-    // `monitored_activity_quarantine_session_fkey` is ON DELETE CASCADE, and
-    // Postgres runs that referential action as `session_artifact_id = $1` with
-    // no organization_id to supply — so the org-leading identity unique above
-    // cannot serve it and the check degraded to a sequential scan.
     expect(indexes.rows.map((row) => row.indexname)).toEqual([
       "monitored_activity_quarantine_identity_key",
       "monitored_activity_quarantine_session_artifact_idx",

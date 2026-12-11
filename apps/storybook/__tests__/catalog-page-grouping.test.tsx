@@ -1,9 +1,3 @@
-/**
- * Drives `stories/catalog.stories.tsx` over a crafted catalog, so the page's
- * grouping and status branches run against entries the generated catalog
- * does not currently carry: an entry with no subgroup, an internal helper, a
- * catalog-only entry, and groups/subgroups that tie on rank.
- */
 import type { StorybookCatalogEntry } from "@repo/design-system/storybook/component-catalog";
 import { composeStory } from "@storybook/react";
 import { render, screen, within } from "@testing-library/react";

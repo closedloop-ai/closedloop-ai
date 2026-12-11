@@ -30,7 +30,6 @@ import {
 
 const FLOW_TIMEOUT_MS = 20_000;
 
-/** The shape M6's hosts take: the hook's state and writes, straight into the pane. */
 function Host({ source }: { source: CommentsDataSource }) {
   const comments = useArtifactComments(
     { id: ARTIFACT_ID },
@@ -88,6 +87,7 @@ describe("the comments pane on useArtifactComments", {
       ),
       post: vi.fn(),
       patch: vi.fn(),
+      put: vi.fn(),
       delete: vi.fn(),
     };
 

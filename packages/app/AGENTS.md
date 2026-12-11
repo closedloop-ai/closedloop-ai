@@ -6,7 +6,9 @@ shell (`apps/app`) and the desktop renderer. FEA-1510 / PLN-810. See
 in `apps/app`. Web and desktop shells inject platform-specific ports for auth, navigation,
 feature flags, API access, and query behavior.
 
-End-user-perceivable UI changes must ship behind a flag, default off — see root AGENTS.md + the `ui-feature-flag-attestation` gate. Because this package renders on both web and desktop, gate the change on both surfaces (PostHog on web, a Labs toggle on desktop) when it ships to both.
+UI changes here follow the Pascoe Protocol: `.claude/design/pascoe-protocol.md`.
+
+Only a net-new surface, screen or nav item, or a rollout the author or a spec asks to gate, ships behind a default-off PostHog flag; other UI changes ship directly — `docs/runbooks/pr-authoring.md` → The rules (closed-by-default UI policy). One key gates both shells — never add a desktop-only key, Labs toggle, or desktop registry entry.
 
 ## Hard Import Rules (CI-enforced)
 
@@ -103,6 +105,11 @@ New UI surface ⇒ e2e spec driving its primary flow; UI bug fix ⇒ regression 
 
 - **Missing `@closedloop-ai/loops-api` export:** `@closedloop-ai/loops-api` is consumed from source (its `exports` resolve to `./src/*.ts`), so a `tsc` error about a missing exported member means the source module itself lacks that export — add it there; there is no `dist` to rebuild.
 - **Stale `apps/app/.next/types`:** A `tsc` error about a missing `…/page.js` for a route you did not touch is a stale generated artifact. Run `rm -rf apps/app/.next/types` and re-typecheck.
+- **Sorting:** sort nested object fields via a `SortConfig` accessor function (`sortItems()` in `shared/lib/table-utils.ts` handles nulls-last); multiple sortable tables on one page each need a unique `useSortParams` `paramPrefix`.
+
+## Feature map
+
+Screens, routes, and navigation are described in `.claude/skills/control/FEATURE_MAP.md`: look up the screen or code you are changing with `pnpm control feature show <id>`, and reproduce or verify its behavior with the `control` skill (root `AGENTS.md`, "Finding Screens and Checking UI Behavior"). Only the FEATURE_MAP Sync workflow and the `feature-map-refresh` skill write the map, so a feature PR never edits it or runs `pnpm control map generate` (two PRs editing the same entry would conflict; `pnpm check:feature-map-writer` refuses it). If your change alters what a screen does or how a user reaches it, add one line per screen to the PR description instead: `Feature map: <entry id or screen>: <what changed>`. After merge the sync regenerates the map and lists your line, and `feature-map-refresh` turns it into prose on the bot PR, which then merges itself. If nothing user-visible changed, no line is needed.
 
 ## Related
 

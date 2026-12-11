@@ -10,9 +10,6 @@ import {
 import { describe, expect, it } from "vitest";
 import { WEB_SETTINGS_PANEL_DESCRIPTORS } from "../settings-v2-panels";
 
-/**
- * ISS-8370 D4 — the web ownership registry, asserted over the REAL descriptors.
- */
 describe("the web ownership registry", () => {
   it("holds all twelve canonical panels and passes the completeness assert", () => {
     const registry = createSettingsPanelRegistry(
@@ -23,13 +20,6 @@ describe("the web ownership registry", () => {
     expect(() => assertSettingsPanelRegistryComplete(registry)).not.toThrow();
   });
 
-  /**
-   * The desktop root cannot see three of these descriptors, so its web-only
-   * list is a claim it makes blind. This is the side that can check it: every
-   * listed id declares itself web-only, and every web-only descriptor is listed
-   * — so the list can neither hide a panel desktop offers nor drift when a
-   * descriptor gains or loses a host.
-   */
   it("agrees with the descriptors about which panels are web-only", () => {
     const webOnlyByDescriptor = WEB_SETTINGS_PANEL_DESCRIPTORS.filter(
       (descriptor) =>

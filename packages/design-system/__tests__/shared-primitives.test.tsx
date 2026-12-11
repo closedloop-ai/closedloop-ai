@@ -13,17 +13,6 @@ import { capitalize, cn } from "@closedloop-ai/design-system/lib/utils";
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-/**
- * ISS-7349. The package's smallest shared primitives, each of which is imported
- * by many components and therefore fails everywhere at once. Every one of them
- * has a guard arm no story reaches: a clipboard write that rejects (an insecure
- * context or a denied permission), a host with no `matchMedia`, a keydown that
- * bubbled up from a nested control, an SSR pass with no `document`.
- *
- * Grouped into one file because they are one concern — the leaf utilities the
- * component tree stands on — rather than starting six near-empty suites.
- */
-
 describe("cn", () => {
   it("joins class names", () => {
     expect(cn("a", "b")).toBe("a b");
@@ -34,7 +23,6 @@ describe("cn", () => {
   });
 
   it("lets a later Tailwind class win over an earlier conflicting one", () => {
-    // The whole reason this is twMerge and not clsx alone.
     expect(cn("p-2", "p-4")).toBe("p-4");
   });
 
@@ -67,7 +55,6 @@ describe("formatMetricValue", () => {
   });
 
   it("passes a string value through verbatim", () => {
-    // A caller that has already formatted its value must not be re-formatted.
     expect(formatMetricValue("1.2k")).toBe("1.2k");
   });
 
@@ -77,15 +64,6 @@ describe("formatMetricValue", () => {
 });
 
 describe("activateOnEnterOrSpace", () => {
-  /**
-   * The handler is invoked directly rather than through a rendered element: it
-   * reads only `currentTarget`, `target`, and `key`, and mounting a host to
-   * deliver those would mean either a native <button> (whose own Enter/Space
-   * activation is what the assertion would really be measuring) or a div
-   * carrying the interaction lint this helper exists to let a caller take on
-   * deliberately. Calling it directly also lets `preventDefault` be asserted,
-   * which is half the contract — without it the key ALSO scrolls the container.
-   */
   const host = { name: "host" };
 
   function keyEvent(key: string, target: unknown = host) {
@@ -130,8 +108,6 @@ describe("activateOnEnterOrSpace", () => {
   });
 
   it("ignores a keydown that bubbled up from a nested control", () => {
-    // A nested link or button keeps its own Enter behavior instead of also
-    // firing the row's activation.
     const onActivate = vi.fn();
     const event = keyEvent("Enter", { name: "nested" });
 
@@ -154,8 +130,6 @@ describe("dispatchGraphReset", () => {
   });
 
   it("is safe to call with no document", () => {
-    // The SSR guard: a widget open/close transition must not throw on the
-    // server just because no Graph can be mounted there.
     vi.stubGlobal("document", undefined);
 
     expect(() => dispatchGraphReset()).not.toThrow();
@@ -212,7 +186,6 @@ describe("useMediaQuery", () => {
   });
 
   it("reports false on a host with no matchMedia", () => {
-    // SSR and any non-browser host — must degrade, not throw.
     vi.stubGlobal("matchMedia", undefined);
 
     const { result } = renderHook(() => useMediaQuery("(min-width: 100px)"));
@@ -242,8 +215,6 @@ describe("useMediaQuery", () => {
   });
 
   it("resubscribes against the new query when the query changes", () => {
-    // The old listener must come OFF: leaving it attached would keep
-    // re-rendering the caller on a breakpoint it no longer asked about.
     const removeEventListener = vi.fn();
     const addEventListener = vi.fn();
     vi.stubGlobal(
@@ -400,8 +371,6 @@ describe("useCopyToClipboard", () => {
   });
 
   it("restarts the window when a second copy lands mid-wait", async () => {
-    // The superseded timer must be cleared, or the first one fires and flips
-    // the confirmation off while the second copy is still fresh.
     stubClipboard(() => Promise.resolve());
     const { result } = renderHook(() => useCopyToClipboard(500));
     await act(async () => {
@@ -440,8 +409,6 @@ describe("useCopyToClipboard", () => {
   });
 
   it("reports failure when the clipboard write rejects", async () => {
-    // Insecure context or a denied permission — the caller must be able to tell
-    // rather than showing a copied confirmation for a copy that never happened.
     stubClipboard(() => Promise.reject(new Error("denied")));
     const { result } = renderHook(() => useCopyToClipboard());
 
@@ -461,20 +428,14 @@ describe("useCopyToClipboard", () => {
       await result.current[1]("secret");
     });
 
-    // The reset timer is armed by the successful copy above.
     expect(vi.getTimerCount()).toBe(1);
 
     unmount();
 
-    // Assert the timer is GONE, not that advancing it fails to throw —
-    // advancing a live timer whose hook has unmounted throws nothing either, so
-    // the negative form stayed green with the cleanup deleted.
     expect(vi.getTimerCount()).toBe(0);
   });
 
   it("clears the copied flag after the DEFAULT reset delay", async () => {
-    // The cases above all pass an explicit delay, so none of them pins the
-    // default parameter — it could be any value and they would still pass.
     stubClipboard(() => Promise.resolve());
     const { result } = renderHook(() => useCopyToClipboard());
     await act(async () => {
@@ -494,8 +455,6 @@ describe("useCopyToClipboard", () => {
   });
 
   it("unmounts cleanly when no copy ever armed a timer", () => {
-    // The cleanup's no-timer arm: every other unmount case here reaches it with
-    // a timer to clear, so this is the only one that runs the guard's false leg.
     const { unmount } = renderHook(() => useCopyToClipboard());
     expect(vi.getTimerCount()).toBe(0);
 

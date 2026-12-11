@@ -23,7 +23,6 @@ describe("getCodePluginVersion", () => {
   const originalEnv = process.env.CL_PLUGIN_VERSION;
 
   afterEach(() => {
-    // Restore env var after each test that may have mutated it.
     if (originalEnv === undefined) {
       delete process.env.CL_PLUGIN_VERSION;
     } else {

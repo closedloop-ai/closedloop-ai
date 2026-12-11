@@ -10,9 +10,6 @@ import {
 
 const SOME_OPERAND = InvocationLocPerDollarUncoveredOperand.Cost;
 
-// The legacy compatibility alias key is named by a retired metric that
-// `no-kloc-per-dollar-metric` bans from source, so these cases pin the
-// canonical fields, the uncovered-operand key, and the alias value by position.
 describe("emitLocPerDollarWithLegacy (ISS-4667 / ISS-10730)", () => {
   it("emits the ratio and the alias and no reason for a resolved ratio, even when a reason is passed", () => {
     const emitted = emitLocPerDollarWithLegacy(2500, SOME_OPERAND);
@@ -130,9 +127,6 @@ describe("locPerDollarFromPopulation (ISS-9732 / ISS-9980)", () => {
     ).toBe(0);
   });
 
-  // Pins current behavior. Looks odd: both operands are present and the value
-  // is still withheld, which the root AGENTS.md "Never refuse a derivation you
-  // have the inputs for" rule argues against. A coverage PR does not change it.
   it("returns null when coverage is incomplete, even with valid operands", () => {
     expect(
       locPerDollarFromPopulation({

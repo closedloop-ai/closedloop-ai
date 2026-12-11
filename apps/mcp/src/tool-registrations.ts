@@ -27,6 +27,7 @@ import { registerDownloadAttachment } from "./tools/download-attachment.js";
 import { registerGetDocument } from "./tools/get-document.js";
 import { registerGetDocumentComments } from "./tools/get-document-comments.js";
 import { registerGetDocumentContent } from "./tools/get-document-content.js";
+import { registerGetGitHubSourceAccess } from "./tools/get-github-source-access.js";
 import { registerGetGithubStatus } from "./tools/get-github-status.js";
 import { registerGetGoogleStatus } from "./tools/get-google-status.js";
 import { registerGetLinearStatus } from "./tools/get-linear-status.js";
@@ -40,10 +41,13 @@ import { registerListProjects } from "./tools/list-projects.js";
 import { registerListSessionComments } from "./tools/list-session-comments.js";
 import { registerListTags } from "./tools/list-tags.js";
 import { registerListTeams } from "./tools/list-teams.js";
-import { registerListTemplates } from "./tools/list-templates.js";
 import { registerListUsers } from "./tools/list-users.js";
 import { registerMoveArtifact } from "./tools/move-artifact.js";
 import { registerSearch } from "./tools/search.js";
+import {
+  registerCreateStorybookStoryLink,
+  registerListStorybookStoryLinks,
+} from "./tools/storybook-story-links.js";
 import { registerTagArtifact } from "./tools/tag-artifact.js";
 import type { McpUrlBuilder } from "./tools/tool-utils.js";
 import { registerUntagArtifact } from "./tools/untag-artifact.js";
@@ -52,17 +56,6 @@ import { registerUpdateProject } from "./tools/update-project.js";
 import { registerUploadAttachment } from "./tools/upload-attachment.js";
 import { registerVerifyAuditLedger } from "./tools/verify-audit-ledger.js";
 
-/**
- * The tool catalog: every MCP tool this server can register, and the scopes a
- * session must hold before it is offered one.
- *
- * Split out of `index.ts` (ISS-4424) because the catalog is a table that grows
- * with every new tool, while `index.ts` owns transport, OAuth, and session
- * lifecycle. Keeping them together meant adding one tool touched a file that
- * is grandfathered under the `noExcessiveLinesPerFile` ceiling; the two
- * responsibilities now sit in separate modules and the catalog can grow on its
- * own budget.
- */
 export type ToolRegistration = {
   name: string;
   register: (
@@ -70,11 +63,6 @@ export type ToolRegistration = {
     apiClient: ApiClient,
     urls: McpUrlBuilder
   ) => void;
-  /**
-   * Scopes the grant must carry for this tool to be registered. Omitted means
-   * `toolRequiredScopes` supplies the default-deny fallback (ISS-4905), so a
-   * new tool is never public by accident; pass `[]` to opt out deliberately.
-   */
   requiredScopes?: ApiKeyScope[];
   requiresWrite?: boolean;
 };
@@ -82,8 +70,6 @@ export type ToolRegistration = {
 export const TOOL_REGISTRATIONS: ToolRegistration[] = [
   {
     name: "ping",
-    // Connectivity probe only — it reaches no platform data, so it is the one
-    // deliberate opt-out from the read default (ISS-4905).
     requiredScopes: [],
     register: (server) => {
       server.registerTool(
@@ -99,9 +85,6 @@ export const TOOL_REGISTRATIONS: ToolRegistration[] = [
   { name: "search", register: registerSearch },
   { name: "list-projects", register: registerListProjects },
   { name: "get-project", register: registerGetProject },
-  // Read-only, so no `requiresWrite`: `toolRequiredScopes` supplies the
-  // `[READ_SCOPE]` default. Sits with the project tools because that is what it
-  // is for — a project must name a team, and this is where the id comes from.
   { name: "list-teams", register: registerListTeams },
   {
     name: "create-project",
@@ -167,6 +150,7 @@ export const TOOL_REGISTRATIONS: ToolRegistration[] = [
   { name: "get-me", register: registerGetMe },
   { name: "list-users", register: registerListUsers },
   { name: "list-artifact-links", register: registerListArtifactLinks },
+  { name: "get-github-source-access", register: registerGetGitHubSourceAccess },
   {
     name: "create-artifact-link",
     register: registerCreateArtifactLink,
@@ -177,13 +161,15 @@ export const TOOL_REGISTRATIONS: ToolRegistration[] = [
     register: registerDeleteArtifactLink,
     requiredScopes: [DELETE_SCOPE],
   },
-  // ISS-6967. The two write tools name `read` explicitly because each resolves
-  // the document and the tag list before it writes, and scope matching is flat
-  // — `write` does not imply `read`, so a grant missing it would be offered a
-  // tool that fails on its first call. `requiresWrite` is deliberately absent:
-  // an explicit `requiredScopes` is returned verbatim by `toolRequiredScopes`,
-  // which makes the flag unreachable AND would let the scope tests pass with
-  // WRITE_SCOPE deleted.
+  {
+    name: "list-storybook-story-links",
+    register: registerListStorybookStoryLinks,
+  },
+  {
+    name: "create-storybook-story-link",
+    register: registerCreateStorybookStoryLink,
+    requiresWrite: true,
+  },
   {
     name: "list-tags",
     register: registerListTags,
@@ -204,7 +190,6 @@ export const TOOL_REGISTRATIONS: ToolRegistration[] = [
     register: registerCreateBranchArtifact,
     requiresWrite: true,
   },
-  { name: "list-templates", register: registerListTemplates },
   { name: "get-github-status", register: registerGetGithubStatus },
   { name: "get-linear-status", register: registerGetLinearStatus },
   { name: "get-google-status", register: registerGetGoogleStatus },

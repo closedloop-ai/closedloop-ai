@@ -1,32 +1,47 @@
-import { DOC_SYNC_EDITOR_FLAG_KEY } from "@repo/api/src/types/doc-sync-editor-flag";
 import type { DocumentDetail } from "@repo/api/src/types/document";
 import { DocumentType } from "@repo/api/src/types/document";
-import { generateDocumentRoomId } from "@repo/collaboration/shared/room-utils";
-import { render, screen } from "@testing-library/react";
+import { generateDocumentRoomId } from "@repo/realtime-contract/document-room";
+import { act, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { AppCoreStoryProviders } from "../../../shared/storybook/decorators";
+import { EDITOR_READY_TIMEOUT_MS } from "../../hooks/use-editor-session";
 import { DocumentEditorScaffold } from "../document-editor-scaffold";
-import { FeedArtifactType } from "../feed-sidebar/types";
+import { EDITOR_LOAD_TIMEOUT_TITLE } from "../editor-body-load-failure";
+import {
+  EDITOR_LOADING_LABEL,
+  editorLoaderClassName,
+} from "../editor-body-status-region";
 
-/**
- * PLN-2189 T-3.2: the scaffold is the editor tree's read of `doc-sync-editor`.
- * The user is signed in, so the Liveblocks room id is active in both cases and
- * only the flag decides whether a `DocSyncRoom` mounts.
- */
-vi.mock("@repo/collaboration/client/optional-document-room", () => ({
-  OptionalDocumentRoom: ({
-    children,
-    roomId,
-  }: {
-    children: ReactNode;
-    roomId: string | null;
-  }) => (
-    <div data-room-id={roomId ?? ""} data-testid="liveblocks-room">
-      {children}
-    </div>
-  ),
+vi.mock("@repo/app/shared/hooks/use-artifact-collaborators", () => ({
+  useArtifactCollaborators: () => ({ isPending: true }),
 }));
+
+vi.mock(
+  "@repo/app/shared/comments/use-artifact-comments",
+  async (importOriginal) => {
+    const actual =
+      await importOriginal<
+        typeof import("@repo/app/shared/comments/use-artifact-comments")
+      >();
+    const { CommentsPaneLoadStatus } = await import(
+      "@repo/app/shared/components/comments/comments-pane-model"
+    );
+    return {
+      ...actual,
+      useHttpCommentsDataSource: () => ({}),
+      useArtifactComments: () => ({
+        artifactId: "document-1",
+        capabilities: null,
+        threads: [],
+        loadState: { status: CommentsPaneLoadStatus.Loading },
+        pendingDraftKeys: [],
+        onRetryLoad: () => undefined,
+      }),
+    };
+  }
+);
+
 vi.mock("@repo/collaboration/client/doc-sync-room", async () => {
   const { createContext, useContext } = await import("react");
   const OnDocSyncContext = createContext(false);
@@ -50,25 +65,23 @@ vi.mock("@repo/collaboration/client/doc-sync-room", async () => {
         </div>
       </OnDocSyncContext.Provider>
     ),
-    useIsOnDocSync: () => useContext(OnDocSyncContext),
     useDocSyncRoom: () =>
       useContext(OnDocSyncContext) ? { room: null, failed: false } : undefined,
   };
 });
+const mockInlinePresence = vi.fn(() => null);
 vi.mock("@repo/collaboration/client/presence", () => ({
-  InlinePresence: () => null,
+  InlinePresence: () => mockInlinePresence(),
 }));
 vi.mock("@repo/collaboration/client/scroll-to-anchor", () => ({
   scrollToAnchor: vi.fn(),
 }));
 
-const mockRichTextToolbar = vi.fn(
-  (_props: { hasLiveblocksExtension: boolean }) => null
-);
+type ToolbarProps = { onAddComment?: () => void };
+const mockRichTextToolbar = vi.fn((_props: ToolbarProps) => null);
 
 vi.mock("@repo/rich-text/rich-text-toolbar", () => ({
-  RichTextToolbar: (props: { hasLiveblocksExtension: boolean }) =>
-    mockRichTextToolbar(props),
+  RichTextToolbar: (props: ToolbarProps) => mockRichTextToolbar(props),
 }));
 vi.mock("../collaborative-editor-body", () => ({
   CollaborativeEditorBody: () => <div data-testid="editor-body" />,
@@ -76,11 +89,8 @@ vi.mock("../collaborative-editor-body", () => ({
 vi.mock("../move-entity-dialog", () => ({
   MoveEntityDialog: () => null,
 }));
-vi.mock("../editor/document-feed-rail", () => ({
-  DocumentFeedRail: () => null,
-}));
-vi.mock("../editor/document-room-event-listener", () => ({
-  DocumentRoomEventListener: () => null,
+vi.mock("../comments/document-artifact-comments-pane", () => ({
+  DocumentArtifactCommentsPane: () => <div data-testid="comments-pane" />,
 }));
 vi.mock("../editor/editable-document-title", () => ({
   EditableDocumentTitle: () => null,
@@ -92,101 +102,143 @@ vi.mock("../../hooks/use-document-version-signals", () => ({
   useDocumentVersionSignals: (config: unknown) =>
     mockUseDocumentVersionSignals(config),
 }));
-vi.mock("../../../users/hooks/use-users", () => ({
-  useCurrentUser: () => ({
-    data: { id: "user-1", organizationId: "org-1" },
-    isLoading: false,
-  }),
+
+const SIGNED_IN = {
+  data: { id: "user-1", organizationId: "org-1" },
+  isLoading: false,
+};
+const mockCurrentUser = vi.hoisted(() => ({
+  value: undefined as
+    | {
+        data: { id: string; organizationId: string } | undefined;
+        isLoading: boolean;
+        isError?: boolean;
+      }
+    | undefined,
+}));
+vi.mock("../../../users/hooks/use-users", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../users/hooks/use-users")>()),
+  useCurrentUser: () => mockCurrentUser.value,
 }));
 
 const ROOM_ID = generateDocumentRoomId("org-1", "PRD-1");
 
-describe("DocumentEditorScaffold doc-sync switch", () => {
+describe("DocumentEditorScaffold on doc-sync", () => {
   beforeEach(() => {
     mockRichTextToolbar.mockClear();
     mockUseDocumentVersionSignals.mockClear();
+    mockInlinePresence.mockClear();
+    mockCurrentUser.value = SIGNED_IN;
   });
 
-  test.each([
-    { transport: "doc-sync", flags: [DOC_SYNC_EDITOR_FLAG_KEY] },
-    { transport: "Liveblocks", flags: [] },
-  ])(
-    "listens for version signals on the document on $transport",
-    ({ flags }) => {
-      renderScaffold(flags);
+  test("listens for version signals on the document", () => {
+    renderScaffold();
 
-      expect(mockUseDocumentVersionSignals).toHaveBeenCalledWith({
-        document: expect.objectContaining({
-          id: "document-1",
-          organizationId: "org-1",
-        }),
-        onRemoteVersionPublished: expect.any(Function),
-      });
-    }
-  );
+    expect(mockUseDocumentVersionSignals).toHaveBeenCalledWith({
+      document: expect.objectContaining({
+        id: "document-1",
+        organizationId: "org-1",
+      }),
+      onRemoteVersionPublished: expect.any(Function),
+    });
+  });
 
-  test("mounts a DocSyncRoom on the active room when the flag is on", () => {
-    renderScaffold([DOC_SYNC_EDITOR_FLAG_KEY]);
+  test("mounts a DocSyncRoom on the active room around the editor", () => {
+    renderScaffold();
 
     const docSyncRoom = screen.getByTestId("doc-sync-room");
     expect(docSyncRoom).toHaveAttribute("data-room-id", ROOM_ID);
     expect(docSyncRoom).toHaveAttribute("data-read-only", "false");
-    expect(screen.getByTestId("liveblocks-room")).toContainElement(docSyncRoom);
     expect(docSyncRoom).toContainElement(screen.getByTestId("editor-body"));
+    expect(screen.getByTestId("comments-pane")).toBeInTheDocument();
   });
 
-  test("mounts no DocSyncRoom when the flag is off", () => {
-    renderScaffold([]);
+  test("the toolbar adds a comment through the unified composer", () => {
+    renderScaffold();
 
-    expect(screen.getByTestId("liveblocks-room")).toHaveAttribute(
-      "data-room-id",
-      ROOM_ID
+    expect(mockRichTextToolbar).toHaveBeenLastCalledWith(
+      expect.objectContaining({ onAddComment: expect.any(Function) })
     );
-    expect(screen.getByTestId("editor-body")).toBeInTheDocument();
+  });
+
+  test("mounts no room, no editor and nothing that reads one while the user is read", () => {
+    mockCurrentUser.value = { data: undefined, isLoading: true };
+    renderScaffold();
+
     expect(screen.queryByTestId("doc-sync-room")).toBeNull();
-  });
-
-  test("the toolbar's Add Comment control is off under doc-sync and on without it", () => {
-    renderScaffold([DOC_SYNC_EDITOR_FLAG_KEY], { editing: true });
-    expect(mockRichTextToolbar).toHaveBeenLastCalledWith(
-      expect.objectContaining({ hasLiveblocksExtension: false })
-    );
-
-    mockRichTextToolbar.mockClear();
-    renderScaffold([], { editing: true });
-    expect(mockRichTextToolbar).toHaveBeenLastCalledWith(
-      expect.objectContaining({ hasLiveblocksExtension: true })
-    );
+    expect(screen.queryByTestId("editor-body")).toBeNull();
+    expect(mockInlinePresence).not.toHaveBeenCalled();
   });
 });
 
-function renderScaffold(
-  enabledFlags: readonly string[],
-  options: { editing?: boolean } = {}
-) {
+describe("DocumentEditorScaffold readiness window while the user is read", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2026-10-15T00:00:00.000Z"));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  test("shows the load failure at once and mounts no editor when the user cannot be read", () => {
+    mockCurrentUser.value = {
+      data: undefined,
+      isLoading: false,
+      isError: true,
+    };
+    renderScaffold();
+
+    expect(screen.getByText(EDITOR_LOAD_TIMEOUT_TITLE)).toBeInTheDocument();
+    expect(screen.queryByTestId("doc-sync-room")).toBeNull();
+    expect(screen.queryByTestId("editor-body")).toBeNull();
+  });
+
+  test("stays loading past the window while the user is read, then opens the window once it settles", async () => {
+    mockCurrentUser.value = { data: undefined, isLoading: true };
+    const { rerender } = renderScaffold();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(EDITOR_READY_TIMEOUT_MS + 5000);
+    });
+    expect(screen.queryByText(EDITOR_LOAD_TIMEOUT_TITLE)).toBeNull();
+    expect(readLoaderClassName()).toBe(editorLoaderClassName(false));
+
+    mockCurrentUser.value = SIGNED_IN;
+    rerender(
+      <AppCoreStoryProviders>{scaffoldElement()}</AppCoreStoryProviders>
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(EDITOR_READY_TIMEOUT_MS - 1000);
+    });
+    expect(screen.queryByText(EDITOR_LOAD_TIMEOUT_TITLE)).toBeNull();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(screen.getByText(EDITOR_LOAD_TIMEOUT_TITLE)).toBeInTheDocument();
+  });
+});
+
+function readLoaderClassName(): string {
+  return screen.getByRole("status", {
+    hidden: true,
+    name: EDITOR_LOADING_LABEL,
+  }).className;
+}
+
+function renderScaffold() {
   return render(
-    <AppCoreStoryProviders enabledFlags={enabledFlags}>
-      {scaffoldElement(options)}
-    </AppCoreStoryProviders>
+    <AppCoreStoryProviders>{scaffoldElement()}</AppCoreStoryProviders>
   );
 }
 
-/**
- * `editing` opens an empty latest version straight into edit mode (ISS-4382),
- * the only state in which the scaffold's toolbar renders.
- */
-function scaffoldElement({ editing = false }: { editing?: boolean } = {}) {
+function scaffoldElement() {
   return (
     <DocumentEditorScaffold
       currentVersion={2}
       deleteDialogTitle="PRD"
-      detailsSections={() => null}
-      document={createDocumentDetail(editing ? "" : "# Body")}
-      feedArtifactType={FeedArtifactType.Prd}
+      document={createDocumentDetail("# Body")}
       onVersionChange={vi.fn()}
-      redirectPath="/org-test/prds"
-      renderHeader={() => null}
-      startInEditModeWhenEmpty={editing}
     />
   );
 }

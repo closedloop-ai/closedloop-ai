@@ -24,7 +24,6 @@ type HierarchySelectionRowsInput = Parameters<
   treeRoots: DocumentRowItem[];
 };
 
-/** Keep selection and paint projections aligned with the expansion mode the body renders. */
 export function useDocumentsHierarchySelectionRows({
   contextExpandedIds,
   isGroupExpanded,
@@ -129,7 +128,6 @@ export function useDocumentsHierarchySelectionRows({
   };
 }
 
-/** Resolve the move request from the same visible population used by selection. */
 export function collectHierarchyMoveEntities(
   selectedIds: ReadonlySet<string>,
   renderedItems: readonly DocumentRowItem[]

@@ -1,20 +1,7 @@
-/**
- * @file db-host-close-sequence.test.ts
- * @description ISS-6003 — the db-host must flush its ISS-4430 CPU profile BEFORE
- * it closes the store.
- *
- * Main kills the child `CLOSE_ACK_TIMEOUT_MS` (2s) after posting `Close`, and
- * closing the store drains the write queue. A profiling run exists to measure a
- * BUSY db-host, so during one the store close outlives that budget — and with
- * the profile write sequenced behind it, the capture was lost in exactly the
- * state it was taken for. Observed directly: a 5-minute import capture wrote
- * `db-ops.jsonl` and `main.cpuprofile` but no `dbhost.cpuprofile`.
- */
 import assert from "node:assert/strict";
 import { describe, test } from "vitest";
 import { runDbHostCloseSequence } from "../src/main/database/db-host/db-host-close-sequence.js";
 
-/** Longer than the sequence needs, short enough to keep the suite fast. */
 const ABANDON_MS = 50;
 
 describe("db-host close sequence", () => {
@@ -24,9 +11,6 @@ describe("db-host close sequence", () => {
 
     const sequence = runDbHostCloseSequence({
       stopProfiling: async () => {
-        // A real profile write is async (Profiler.stop, then a file write), so
-        // yield before recording — a step that resolved synchronously would
-        // pass an ordering assertion it never actually earned.
         await Promise.resolve();
         assert.equal(
           closeStarted,
@@ -38,11 +22,7 @@ describe("db-host close sequence", () => {
       closeDatabase: () => {
         closeStarted = true;
         calls.push("close");
-        // The wedged case: the write queue is busy with an import, so this
-        // never settles and main kills the child.
-        return new Promise<void>(() => {
-          // never resolves
-        });
+        return new Promise<void>(() => {});
       },
     });
 

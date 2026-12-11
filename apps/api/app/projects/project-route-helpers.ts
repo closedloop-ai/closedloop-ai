@@ -3,13 +3,6 @@ import {
   ProjectStatus as ProjectStatusValues,
 } from "@repo/api/src/types/project";
 
-/**
- * Parse a comma-delimited string of project statuses into a validated array.
- * Returns undefined when no valid statuses are present (missing param, empty
- * string, or all-invalid values) so callers can fall through to the default
- * exclude-archived behaviour. This keeps the endpoint lenient — important for
- * MCP and other programmatic clients that may omit or send empty params.
- */
 export function parseProjectStatuses(
   value?: string
 ): ProjectStatus[] | undefined {

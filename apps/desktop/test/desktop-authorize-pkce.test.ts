@@ -27,7 +27,6 @@ test("the verifier is 43–128 base64url chars (RFC 7636 §4.1 unreserved subset
     codeVerifier.length >= 43 && codeVerifier.length <= 128,
     `verifier length ${codeVerifier.length} out of range`
   );
-  // base64url is a strict subset of the RFC 7636 unreserved set.
   assert.match(codeVerifier, BASE64URL);
 });
 

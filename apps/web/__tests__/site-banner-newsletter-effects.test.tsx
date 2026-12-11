@@ -4,14 +4,10 @@ import { afterEach, describe, expect, test } from "vitest";
 import { NewsletterForm } from "@/app/[locale]/(site)/components/home/newsletter-form";
 import { SiteBanner } from "@/app/[locale]/components/site-banner";
 
-// Both components branch on state an effect or an event sets, which a
-// `react-dom/server` render never runs — hence jsdom for this file only.
-
 const BANNER_STORAGE_KEY = "site-banner:healthy:dismissed";
 const DISMISS_LABEL = "Dismiss banner";
 const EMAIL_LABEL = "Email address";
 const THANKS_TEXT = /we.ll be in touch/;
-// Only the exact string "true" dismisses; every other stored value shows it.
 const NON_DISMISSED_VALUES = ["false", "", "TRUE", "True", "1", " true", "yes"];
 
 afterEach(() => {

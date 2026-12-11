@@ -1,5 +1,13 @@
 import { ArtifactType } from "@repo/api/src/types/artifact";
 import {
+  ARTIFACT_STATUS_DETAIL,
+  DISPLAYED_ARTIFACT_STATUS,
+} from "@repo/api/src/types/artifact-status";
+import {
+  ARTIFACT_STATUS_DETAIL_LABELS,
+  ARTIFACT_STATUS_DISPLAY_LABELS,
+} from "@repo/api/src/types/artifact-status-display";
+import {
   DocumentStatus,
   DocumentType,
   IssueStatus,
@@ -59,12 +67,6 @@ function hasTooltipText(text: string): boolean {
     .some((node) => node.textContent?.includes(text));
 }
 
-/**
- * The check glyph's own `d`, owned by `FilledCheckCircle` in
- * `packages/design-system/components/ui/internal/status-icon-shared.tsx`. It is
- * the one element only the complete mark draws, so it separates "the row shows
- * the project as done" from "the row shows a ring" without asserting a colour.
- */
 const COMPLETE_CHECK_PATH = 'path[d="M6.5 10.5L9.5 13.5L14 7.5"]';
 
 function hasCompleteCheck(container: HTMLElement): boolean {
@@ -80,7 +82,9 @@ describe("NameCell status icon tooltip", () => {
 
     renderRow(item);
 
-    expect(hasTooltipText("Draft")).toBe(true);
+    expect(
+      screen.getByRole("img", { name: "In progress, Drafting" })
+    ).toBeInTheDocument();
   });
 
   it("shows 'In Progress' tooltip for IN_PROGRESS status in read-only mode", () => {
@@ -94,7 +98,9 @@ describe("NameCell status icon tooltip", () => {
 
     renderRow(item);
 
-    expect(hasTooltipText("In Progress")).toBe(true);
+    expect(
+      screen.getByRole("img", { name: "In progress" })
+    ).toBeInTheDocument();
   });
 
   it("renders tooltip-content element for read-only status icon", () => {
@@ -105,8 +111,9 @@ describe("NameCell status icon tooltip", () => {
 
     renderRow(item);
 
-    const tooltips = tooltipTexts();
-    expect(tooltips.some((t) => t === "Draft")).toBe(true);
+    expect(
+      screen.getByRole("img", { name: "In progress, Drafting" })
+    ).toBeInTheDocument();
   });
 
   it("shows status tooltip on the editable status dropdown trigger", () => {
@@ -117,7 +124,9 @@ describe("NameCell status icon tooltip", () => {
 
     renderRow(item, { onUpdateStatus: vi.fn() });
 
-    expect(tooltipTexts().some((t) => t === "Draft")).toBe(true);
+    expect(
+      screen.getByRole("button", { name: "In progress, Drafting" })
+    ).toBeInTheDocument();
   });
 
   it("gives the editable status trigger an accessible name from the status icon", () => {
@@ -128,10 +137,9 @@ describe("NameCell status icon tooltip", () => {
 
     renderRow(item, { onUpdateStatus: vi.fn() });
 
-    // The icon-only trigger is named by its status icon content
-    // (role="img" + aria-label on the status primitives), so keyboard and
-    // screen-reader users hear the current status, not an unnamed button.
-    expect(screen.getByRole("button", { name: "Draft" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "In progress, Drafting" })
+    ).toBeInTheDocument();
   });
 
   it("shows feature status tooltip on the editable status dropdown trigger", () => {
@@ -145,7 +153,9 @@ describe("NameCell status icon tooltip", () => {
 
     renderRow(item, { onUpdateStatus: vi.fn() });
 
-    expect(tooltipTexts().some((t) => t === "In Progress")).toBe(true);
+    expect(
+      screen.getByRole("button", { name: "In progress" })
+    ).toBeInTheDocument();
   });
 
   it("shows branch status tooltip and matching accessible name", () => {
@@ -161,12 +171,11 @@ describe("NameCell status icon tooltip", () => {
     renderRow(item);
 
     expect(hasTooltipText("Merged")).toBe(true);
-    expect(screen.getByRole("img", { name: "Merged" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("img", { name: "Done, Merged" })
+    ).toBeInTheDocument();
   });
 
-  // ISS-10364 (operator ruling, 2026-09-23/24): a stored `waiting` row (legacy
-  // spelling — the member is retired) now folds to Active like any other
-  // non-terminal status, rather than rendering its own "Waiting" word.
   it("folds a legacy stored `waiting` status to Active", () => {
     const item: DocumentRowItem = {
       kind: "session",
@@ -179,19 +188,19 @@ describe("NameCell status icon tooltip", () => {
 
     renderRow(item);
 
-    expect(hasTooltipText("Active")).toBe(true);
-    expect(screen.getByRole("img", { name: "Active" })).toBeInTheDocument();
+    expect(
+      hasTooltipText(
+        ARTIFACT_STATUS_DETAIL_LABELS[ARTIFACT_STATUS_DETAIL.SessionRunning]
+      )
+    ).toBe(true);
+    expect(
+      screen.getByRole("img", {
+        name: `${ARTIFACT_STATUS_DISPLAY_LABELS[DISPLAYED_ARTIFACT_STATUS.InProgress]}, ${ARTIFACT_STATUS_DETAIL_LABELS[ARTIFACT_STATUS_DETAIL.SessionRunning]}`,
+      })
+    ).toBeInTheDocument();
   });
 });
 
-/**
- * ISS-4636: the ring's percentage is computed over the project's DOCUMENT
- * artifacts only — documents and issues — while its branch and session
- * artifacts are in neither the numerator nor the denominator. The copy must
- * name that population, and only that population. The noun itself is pinned to
- * the counted artifact type in
- * `packages/app/projects/lib/__tests__/project-constants.test.ts`.
- */
 describe("NameCell project completion ring", () => {
   it("names documents and issues, not all artifacts, as the population it summarizes", () => {
     const item: DocumentRowItem = {
@@ -221,10 +230,6 @@ describe("NameCell project completion ring", () => {
   });
 
   it("leaves the mid-range on the value it has always rendered", () => {
-    // Per the 2026-09-18 ruling only 100 is reserved, so 2/3 stays 67. An
-    // earlier cut of this PR floored the whole range and moved this to 66,
-    // which is a rendered-number change on roughly half of all partial rows
-    // that the ticket never asked for.
     const item: DocumentRowItem = {
       kind: "project",
       data: makeProject({ completionPercentage: 66.6 }),
@@ -236,19 +241,6 @@ describe("NameCell project completion ring", () => {
   });
 
   it("does not claim 100% on the row while a document is outstanding (ISS-9922)", () => {
-    // THIS IS THE CLIENT'S OWN RESERVE, NOT THE SHIPPED WIRE PATH (tamsinb
-    // review). After this PR the API sends 99 for 199 of 200 and never 99.5, so
-    // no route produces the value below — it is fed here to prove the client
-    // refuses to promote it on its own, which is what protects the row against
-    // a producer that has not caught up (a stale API during a deploy, the
-    // desktop cache, a third-party client). Read it as the second line of
-    // defence; the wire path is covered in `apps/api/__tests__`.
-    //
-    // The ticket reports three channels — the filled check, the ring's
-    // accessible name and the tooltip — so all three are asserted.
-    // `completionPercentage` reaches the label and the mark by two separate
-    // expressions in `name-cell.tsx`, and pinning only the tooltip leaves a
-    // rounding reintroduced on the `value` side invisible.
     const { container } = renderRow({
       kind: "project",
       data: makeProject({ completionPercentage: 99.5 }),
@@ -265,8 +257,6 @@ describe("NameCell project completion ring", () => {
   });
 
   it("still claims 100% on the row when the population really is complete", () => {
-    // The positive sibling of every locator above, so an absence at 99.5 proves
-    // the mark and the name are gone rather than that they match nothing.
     const { container } = renderRow({
       kind: "project",
       data: makeProject({ completionPercentage: 100 }),
@@ -282,14 +272,6 @@ describe("NameCell project completion ring", () => {
   });
 
   it("states a sub-1% fraction as 0% rather than inventing a 1%", () => {
-    // 1 of 250 documents, and the same second-line-of-defence note as above:
-    // the API sends 0 for this, never 0.4.
-    //
-    // Per the 2026-09-18 ruling the low end is NOT reserved. An earlier cut
-    // floored this up to "1% complete", which is the same unmeasured claim the
-    // ticket is about pointed the other way — nobody counted 1% of anything
-    // here. The started-ness lives in the arc, which `arcOffsetOf` separates
-    // from a genuine zero in the design-system suite.
     renderRow({
       kind: "project",
       data: makeProject({ completionPercentage: 0.4 }),

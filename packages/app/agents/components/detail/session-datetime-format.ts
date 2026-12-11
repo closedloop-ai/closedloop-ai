@@ -4,7 +4,6 @@ import {
   formatDateTime,
 } from "@repo/app/shared/lib/date-utils";
 
-/** Formats nullable or invalid session timestamps into a user-safe label. */
 export function safeFormatDateTime(
   date: Date | string | null | undefined
 ): string {
@@ -28,7 +27,6 @@ export function normalizeDateTimeString(
   return parsed.toISOString();
 }
 
-/** The event timeline's LOCAL calendar-day bucket key. */
 export function getLocalCalendarDateKey(date: Date | null): string {
   if (!date) {
     return "unknown";
@@ -39,7 +37,6 @@ export function getLocalCalendarDateKey(date: Date | null): string {
   return `${year}-${month}-${day}`;
 }
 
-/** The event timeline's per-group heading for a LOCAL calendar day. */
 export function formatLocalCalendarGroupTitle(date: Date | null): string {
   if (!date) {
     return "Unknown";

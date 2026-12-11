@@ -7,20 +7,6 @@ const PATH_ENDPOINTS_PATTERN =
   /^M([\d.-]+),([\d.-]+) Q[\d.-]+,[\d.-]+ ([\d.-]+),([\d.-]+)$/;
 const CANVAS = { width: 200, height: 180 };
 
-/**
- * ISS-10309. `Graph`'s tick handler keeps every node centre `radius + 16` from
- * each canvas edge. On a canvas larger than the layout wants the clamp never
- * engages, so this suite uses a 200x180 box, smaller than the 250px link
- * distance, and runs the simulation to rest on a fake clock.
- *
- * d3-timer captures `performance` and `requestAnimationFrame` when it first
- * loads, so the fake clock is installed before `Graph` (and d3) are imported.
- * The import happens once per file, so this file holds ONE test: a second test
- * would install a fresh fake clock that d3 no longer reads, the simulation
- * would never tick, and the clamp assertions would pass against untouched
- * starting positions. `installs` below turns that into a named failure.
- */
-
 let Graph: typeof GraphComponent;
 let installs = 0;
 
@@ -54,7 +40,6 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-/** Reports a fixed container box as soon as the graph observes it. */
 function stubContainerBox(width: number, height: number) {
   class FixedResizeObserver {
     private readonly callback: (entries: unknown[]) => void;
@@ -64,12 +49,8 @@ function stubContainerBox(width: number, height: number) {
     observe() {
       this.callback([{ contentRect: { width, height } }]);
     }
-    unobserve() {
-      // Nothing to release.
-    }
-    disconnect() {
-      // Nothing to release.
-    }
+    unobserve() {}
+    disconnect() {}
   }
   vi.stubGlobal("ResizeObserver", FixedResizeObserver);
 }

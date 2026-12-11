@@ -69,7 +69,6 @@ vi.mock("./service", () => ({
 import { GET } from "./route";
 
 const CLERK_ORG_ID = "clerk-org-1";
-/** A Clerk org that is NOT the caller's, supplied as a request value. */
 const FOREIGN_CLERK_ORG_ID = "clerk-org-2";
 const CREATED_MS = 1_788_460_403_425;
 const UPDATED_MS = 1_788_470_403_425;
@@ -208,10 +207,6 @@ describe("GET /organizations/invitations", () => {
 });
 
 describe("GET /organizations/invitations — page bounds", () => {
-  // The clamp itself lives in the shared `organizationListQueryValidator` and
-  // its full matrix — both ends, fractional, and the default — is pinned by the
-  // sibling members suite. What is route-specific, and what these two pin, is
-  // that THIS route forwards its parsed bounds to its own provider call.
   it("clamps an over-max limit before it reaches the provider", async () => {
     await call(`?limit=${ORGANIZATION_MEMBERS_PAGE_LIMIT_MAX + 1}`);
 
@@ -228,8 +223,6 @@ describe("GET /organizations/invitations — page bounds", () => {
     );
   });
 
-  // Rejected, not clamped — see the sibling members suite for why aliasing a
-  // page past the ceiling loops a paging client.
   it("rejects an offset past the ceiling rather than aliasing it onto the last page", async () => {
     const response = await call(
       `?offset=${ORGANIZATION_MEMBERS_OFFSET_MAX + 1}`

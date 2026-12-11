@@ -1,11 +1,3 @@
-/**
- * @file store-integrity-probe.test.ts
- * @description FEA-1999 — tests for the SQLite store integrity-health probe.
- * Covers the pure manifest parser and quick_check classifier, the redaction
- * guarantee (never row content), the real reader-pool integration (healthy +
- * missing-index, off the write queue), bounding/truncation, and the poller
- * lifecycle (boot-import skip, concurrency guard, start/stop).
- */
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { describe, test } from "vitest";
@@ -40,8 +32,6 @@ import {
 import type { StoreIntegrityDiagnostics } from "../src/main/telemetry/telemetry-protocol.js";
 import { makeRecordingQueue, openTestPrisma } from "./prisma-test-utils.js";
 
-/** A scripted reader: returns staged quick_check/index rows directly so the
- *  corrupt/cap paths can inject output without a physically corrupt database. */
 function scriptedReader(script: {
   quickCheck?: unknown[];
   indexes?: { name: string }[];
@@ -55,12 +45,6 @@ function scriptedReader(script: {
   };
 }
 
-/** Adapts a real DesktopPrisma to the probe's reader by CALLING the production
- *  read (`database-integrity/store-integrity-reads.ts`) — the same function
- *  `sqlite.ts` exposes as the clone-safe db-host method. Reimplementing its two
- *  `$queryRawUnsafe` calls here would let the extracted production path drift
- *  (a changed PRAGMA, a changed `sqlite_master` filter) while this suite stayed
- *  green, so the only thing the test owns is the `maxErrors` hand-off. */
 function realReader(prisma: DesktopPrisma): StoreIntegrityReader {
   return {
     runStoreIntegrityCheck: (maxErrors) =>
@@ -92,8 +76,6 @@ describe("extractExpectedIndexNames", () => {
   });
 
   test("drop-then-recreate of the same index within one migration keeps it", () => {
-    // Prisma emits an index-definition change as one migration with both
-    // statements; textual order must win (recreate is the net effect).
     const names = extractExpectedIndexNames([
       {
         sql: 'DROP INDEX IF EXISTS "idx_x";\nCREATE INDEX "idx_x" ON "t"("c", "d");',
@@ -123,7 +105,6 @@ describe("extractExpectedIndexNames", () => {
   test("real migration manifest yields a non-empty, known index set", () => {
     const names = new Set(extractExpectedIndexNames(MIGRATIONS));
     assert.ok(names.size > 0, "expected at least one declared index");
-    // A representative index that has existed since the genesis migration.
     assert.ok(
       names.has("idx_events_session_id"),
       "expected idx_events_session_id in the manifest-derived set"
@@ -149,8 +130,6 @@ describe("classifyQuickCheckRow (redaction)", () => {
       object: "idx_events_session_id",
       objectType: "index",
     });
-    // The rowid and the raw message text must never survive into the issue
-    // (the `missing_index_entry` category legitimately contains "missing").
     assert.equal(JSON.stringify(issue).includes("999"), false);
     assert.equal(JSON.stringify(issue).includes("missing from"), false);
   });
@@ -242,9 +221,6 @@ describe("runOnce — scripted reader", () => {
 });
 
 describe("an optional check can never fail the parent run", () => {
-  /** An optional check whose READ and PARSE both succeed and whose CLASSIFIER
-   *  then throws — after pushing one issue, so a partial classification is
-   *  covered too. */
   function explodingClassifierCheck() {
     return defineStoreIntegrityOptionalCheck({
       name: "token_parity",
@@ -275,11 +251,8 @@ describe("an optional check can never fail the parent run", () => {
       }
     );
 
-    // Does not reject: classification runs under the same guard as the read.
     const diag = await probe.runOnce();
 
-    // quick_check / index_presence completed BEFORE the extra check ran; the
-    // throwing classifier must not discard either of them.
     assert.deepEqual(diag.checksRun, ["quick_check", "index_presence"]);
     assert.deepEqual(diag.issues, [
       {
@@ -290,7 +263,6 @@ describe("an optional check can never fail the parent run", () => {
       },
     ]);
     assert.equal(diag.issueCount, 1);
-    // Nor may its partial issue leak into the run it failed inside.
     assert.equal(
       diag.issues.some((issue) => issue.check === "token_parity"),
       false
@@ -334,7 +306,6 @@ describe("runOnce — real reader pool (integration)", () => {
       assert.equal(result.truncated, false);
       assert.deepEqual(result.checksRun, ["quick_check", "index_presence"]);
       assert.ok(result.durationMs >= 0);
-      // AC2: the probe reads on the reader pool, never the write queue.
       assert.equal(queue.runs, runsBefore);
     } finally {
       await close();
@@ -504,10 +475,6 @@ describe("FEA-2345: token parity check", () => {
   });
 
   test("skips parity check when reader does not provide the method", async () => {
-    // Declared as the parity reader too, with the optional method ABSENT —
-    // that absence is what this test is about, and a reader typed without the
-    // surface at all could not be handed to `tokenParityCheck` in the first
-    // place, which is not the skip path production takes.
     const reader: StoreIntegrityReader & TokenParityReader = {
       runStoreIntegrityCheck: () =>
         Promise.resolve({ quickRows: [{ quick_check: "ok" }], indexRows: [] }),
@@ -523,13 +490,6 @@ describe("FEA-2345: token parity check", () => {
   });
 
   test("ISS-5342: reports an impossible total instead of swallowing it", async () => {
-    // Neither token table carries a nonnegative CHECK on its BIGINT columns, so
-    // a negative total is what the REAL query returns against a corrupt store —
-    // not only what a version-skewed host could fabricate. Rejecting it at the
-    // wire schema routed genuine corruption through `runOptionalCheck`'s
-    // transport-failure catch, which returns before `checksRun`/`issues` are
-    // appended, so the run reported `healthy: true` and the monitored
-    // `storeIntegrityResult` event published nothing.
     const reader: StoreIntegrityReader & TokenParityReader = {
       runStoreIntegrityCheck: () =>
         Promise.resolve({ quickRows: [{ quick_check: "ok" }], indexRows: [] }),
@@ -563,9 +523,6 @@ describe("FEA-2345: token parity check", () => {
         objectType: "unknown",
       },
     ]);
-    // `usageInput` also disagrees with `eventsInput`, but that comparison is
-    // meaningless against a corrupt operand — a divergence issue here would
-    // point at the wrong root cause and double-count one fault.
     assert.equal(
       parityIssues.some((i) => i.category === "token_store_divergence"),
       false
@@ -573,8 +530,6 @@ describe("FEA-2345: token parity check", () => {
   });
 
   test("ISS-5342: bounds the issue count at one per side per column", async () => {
-    // The totals are aggregates, so nothing here can scale with row count — but
-    // pin the ceiling anyway: four columns × two stores, plus the pair tally.
     const reader: StoreIntegrityReader & TokenParityReader = {
       runStoreIntegrityCheck: () =>
         Promise.resolve({ quickRows: [{ quick_check: "ok" }], indexRows: [] }),
@@ -610,13 +565,6 @@ describe("FEA-2345: token parity check", () => {
   });
 
   test("still omits the check when the host answers a shape it cannot parse", async () => {
-    // The version-skew contract is unchanged: the op path exists on the proxy
-    // whatever the host build is, so a host predating this read can resolve a
-    // partial row or a string. That is not a store fact — nothing was measured —
-    // so it must still degrade to "not evaluated" and never fail the run.
-    // A string where a number belongs, and the pair tally missing entirely —
-    // both shapes the typed contract forbids in-process but a version-skewed
-    // host can put on the wire.
     const skewed: Record<string, unknown> = {
       usageInput: "1000",
       usageOutput: 500,
@@ -644,29 +592,12 @@ describe("FEA-2345: token parity check", () => {
       false
     );
     assert.equal(diag.healthy, true);
-    // The primary engine-level checks still ran and are still reported.
     assert.ok(diag.checksRun.includes("quick_check"));
     assert.ok(diag.checksRun.includes("index_presence"));
   });
 });
 
 describe("the reader is the db-host method proxy in production", () => {
-  /**
-   * Every other reader in this file is a plain object literal, on which
-   * `Function.prototype.bind` is the real `bind`. Production passes
-   * `agentDatabase` — the db-host method PROXY — whose `get` trap answers every
-   * string property with another op-path proxy. `reader.runTokenParityCheck
-   * .bind(reader)` therefore did not bind: it built the op path
-   * `runTokenParityCheck.bind` and posted it with the proxy itself as an
-   * argument, which is not structured-clone-safe. `read` was left holding a
-   * Promise instead of a function ("args.read is not a function"), both optional
-   * checks silently dropped out of `checksRun`, and the unawaited
-   * `DbHostDataCloneError` reached `handleUnhandledRejection`, which shows the
-   * crash dialog and calls `app.exit(1)`.
-   *
-   * So this drives the probe through the REAL proxy: the fake stops at the IPC
-   * boundary, which is the exact seam the object-literal fakes above skip over.
-   */
   function proxyReader(): {
     reader: StoreIntegrityReader &
       TokenParityReader &
@@ -720,7 +651,6 @@ describe("the reader is the db-host method proxy in production", () => {
             orphanEventAgentRows: 0,
           });
         }
-        // Any other op is the bug: an op path this probe must never build.
         return Promise.reject(new Error(`unexpected db-host op: ${op}`));
       },
     } as unknown as DbHostClient;
@@ -748,9 +678,6 @@ describe("the reader is the db-host method proxy in production", () => {
 
     const diag = await probe.runOnce();
 
-    // `checksRun` is the only place "did not run" is distinguishable from "ran
-    // and found nothing", and the crash made the optional checks silently
-    // absent while `healthy` stayed true. Assert they actually ran.
     assert.ok(diag.checksRun.includes("token_parity"));
     assert.ok(diag.checksRun.includes("wal_frame_probe"));
     assert.ok(diag.checksRun.includes("invocation_telemetry"));
@@ -772,9 +699,6 @@ describe("the reader is the db-host method proxy in production", () => {
 
     await probe.runOnce();
 
-    // Injected `extraChecks` run after the built-ins, so the schema-aware checks
-    // are dispatched last. The invariant under test is the op PATHS, not their
-    // order: every one is a real method name and none is a `.bind` detach path.
     assert.deepEqual(ops, [
       "runStoreIntegrityCheck",
       "readWalProbeHealth",
@@ -786,17 +710,6 @@ describe("the reader is the db-host method proxy in production", () => {
   });
 });
 
-/**
- * ISS-4976 (@whitlockk T7 / @closedloop-ai-stage T3): the row→wire projection OMITS
- * an impossible telemetry value so the cloud `.strict()` boundary cannot reject
- * (and dead-letter) the whole generation over it. Omission is right for the
- * hash, but it makes the resulting cloud NULL indistinguishable from "capture
- * never computed it" — this check is the missing half that says a collector
- * actually WROTE an impossible value.
- *
- * It names one of our tables, so (like token parity) it rides the probe as an
- * INJECTED `extraChecks` entry rather than living in `database-integrity/`.
- */
 describe("ISS-4976: invocation telemetry integrity check", () => {
   function readerWith(
     counts: unknown
@@ -814,8 +727,6 @@ describe("ISS-4976: invocation telemetry integrity check", () => {
       outOfRangeTokenRows: 3,
       outOfRangeCostRows: 1,
       nonSubagentUsageRows: 2,
-      // ISS-10730: a fourth offender class, so the classifier must report four
-      // distinct objects rather than the three it was written for.
       invalidLineRows: 4,
     });
     const probe = createStoreIntegrityProbe(reader, {
@@ -869,16 +780,11 @@ describe("ISS-4976: invocation telemetry integrity check", () => {
     });
     const diag = await probe.runOnce();
 
-    // Not evaluated is NOT the same as clean: the check is left out of
-    // `checksRun` rather than reported as having passed.
     assert.equal(diag.checksRun.includes("invocation_telemetry"), false);
     assert.equal(diag.healthy, true);
   });
 
   test("omits the check when a version-skewed host answers with a shape this build cannot read", async () => {
-    // The op path exists on the proxy whatever the host build is, so an older
-    // host can resolve a partial/unknown shape rather than simply omitting the
-    // method. That must degrade to "not evaluated", never to a fabricated tally.
     const reader = readerWith({ outOfRangeTokenRows: 3 });
     const probe = createStoreIntegrityProbe(reader, {
       emit: noopEmit,

@@ -29,8 +29,6 @@ vi.mock("@repo/design-system/components/ui/sonner", () => ({
   },
 }));
 
-// Only the read hooks are stubbed. `useDisconnectGitHub` stays real so the
-// production client's default `mutations.onError` is live.
 vi.mock("@repo/app/github/hooks/use-github-integration", async (actual) => ({
   ...(await actual<
     typeof import("@repo/app/github/hooks/use-github-integration")
@@ -80,11 +78,6 @@ vi.mock("../public-repositories-section", () => ({
   PublicRepositoriesSection: () => null,
 }));
 
-/**
- * The real disconnect hook under the PRODUCTION client factory, so the shared
- * default `mutations.onError` is live and a second, generic toast would be
- * counted (ISS-11741 decision 1).
- */
 function renderCard() {
   return render(<GitHubIntegrationCard />, {
     wrapper: createWrapperWithClient(makeQueryClient({ gcTime: 0 })),

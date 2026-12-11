@@ -11,8 +11,6 @@ const mocks = vi.hoisted(() => ({
   logWarn: vi.fn(),
 }));
 
-// ISS-12463: the branch-owner seed is raw SQL this stubbed database does not
-// model; its wiring is pinned by the real-Postgres seed-wiring suite.
 vi.mock("@/app/branches/branch-owner-seed/branch-owner-seed", () => ({
   seedBranchOwners: vi.fn().mockResolvedValue(0),
 }));
@@ -33,9 +31,12 @@ vi.mock(
   })
 );
 
-vi.mock("@/app/agent-sessions/service/artifact-links/shared", () => ({
-  resolveRepositoryAuthorityByNames: mocks.resolveAuthorities,
-}));
+vi.mock(
+  "@/app/agent-sessions/service/artifact-links/repository-authority",
+  () => ({
+    resolveRepositoryAuthorityByNames: mocks.resolveAuthorities,
+  })
+);
 
 vi.mock("./pull-request-branch-relink", () => ({
   relinkPullRequestBranchInTransaction: mocks.relink,
@@ -54,13 +55,6 @@ import {
 } from "./pull-request-github-head-refile";
 import { pullRequestProviderLockTxOptions } from "./pull-request-provider-lock";
 
-/**
- * ISS-12344, Perrin Upcott's ruling 2026-10-09 ("Move it"): a PR filed under a
- * Branch other than the head GitHub reports is re-filed under that head.
- *
- * The PR rows live in an in-memory table the relink double really moves, so a
- * case asserts where each PR ENDS UP, not only that a call happened.
- */
 describe("refilePullRequestUnderGitHubHead", () => {
   let rows: Map<string, StoredPullRequest>;
   const db = {
@@ -282,9 +276,6 @@ describe("refilePullRequestUnderGitHubHead", () => {
     );
   });
 
-  // ISS-12344 review (PR #8704): older desktop builds filed PRs of other
-  // repositories under the session's own Branch. A same-named Branch in
-  // another repository is not this PR's head Branch.
   it("moves a PR filed under a same-named Branch of another repository", async () => {
     rows.set(
       "pr-1",
@@ -315,9 +306,6 @@ describe("refilePullRequestUnderGitHubHead", () => {
     });
   });
 
-  // ISS-12344 review (PR #8704): the reconciler reads head A and commits, the
-  // branch is renamed to B on GitHub, and a newer webhook relinks the PR to B.
-  // The reconciler's move then runs holding A and must not move it back.
   it("leaves the PR where a newer read filed it when this caller's read is older", async () => {
     rows.set(
       "pr-1",
@@ -381,10 +369,6 @@ describe("refilePullRequestUnderGitHubHead", () => {
     expect(mocks.relink).not.toHaveBeenCalled();
   });
 
-  // ISS-12344 review (PR #8704): a desktop session lane can create the same
-  // head Branch at the same moment without this PR's provider lock. A create
-  // inside the webhook's transaction would surface that P2002 there and abort
-  // the whole pull_request delivery, projection write included.
   it("never creates the head Branch inside the webhook's transaction, so a concurrent create cannot abort the delivery", async () => {
     rows.set("pr-1", storedRow({ number: 7, branchName: SESSION_BRANCH }));
     mocks.ensureBranch.mockImplementation(
@@ -440,7 +424,6 @@ const AUTHORITY = { repositoryId: "repo-1", authorities: [] };
 type StoredPullRequest = {
   number: number;
   branchName: string;
-  /** The repository of the Branch the PR is filed under. */
   branchRepositoryFullName: string;
   githubUpdatedAt: Date | null;
 };

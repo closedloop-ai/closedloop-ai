@@ -44,9 +44,6 @@ function viewModel(
 
 describe("evaluateNavigationDestinationStatus", () => {
   it("reports a host that does not offer the destination as unavailable, ahead of every actor answer", () => {
-    // Host outranks the actor axis: a destination this build does not ship
-    // cannot become reachable by learning more about the actor, so even a ready
-    // projection must not promote it.
     expect(
       evaluateNavigationDestinationStatus(
         destination("packs", { offeredOnHost: false }),
@@ -78,11 +75,6 @@ describe("evaluateNavigationDestinationStatus", () => {
   });
 
   it("degrades a projectionStatus this build does not know rather than treating it as ready", () => {
-    // The mirror of the per-destination guard below: types do not constrain
-    // JSON, so a newer server sending a fourth read-level status reaches this
-    // fold. Falling through the Pending and Error checks would treat it as
-    // Ready and promote every destination whose own status says `ready` into a
-    // live link, on a read this build cannot vouch for.
     const fromNewerServer = JSON.parse(
       '{"projectionStatus":"partial","standing":"member","organizationId":"org_1","destinations":{"sessions":{"status":"ready"}}}'
     );
@@ -96,18 +88,12 @@ describe("evaluateNavigationDestinationStatus", () => {
   });
 
   it("treats a destination the projection never mentioned as unreadable, not forbidden", () => {
-    // An omission is not an authorization answer. Reading it as forbidden would
-    // let a projection bug present as a deliberate permission decision.
     expect(
       evaluateNavigationDestinationStatus(destination("issues"), viewModel())
     ).toBe(NavigationDestinationStatus.CapabilityError);
   });
 
   it("degrades a status this build does not know rather than crashing on it", () => {
-    // Types do not constrain JSON: a newer server adding a sixth status reaches
-    // this fold at runtime. Indexing the policy table with it would throw and
-    // take the whole sidebar down, which is a worse failure than a row that
-    // admits it does not know.
     const fromNewerServer = JSON.parse(
       '{"projectionStatus":"ready","standing":"member","organizationId":"org_1","destinations":{"sessions":{"status":"quarantined"}}}'
     );
@@ -121,10 +107,6 @@ describe("evaluateNavigationDestinationStatus", () => {
   });
 
   it("does not read an inherited property as a destination projection", () => {
-    // The server builds its map with a null prototype, but `JSON.parse` on the
-    // client hands back an ordinary object — so a manifest id of `constructor`
-    // would otherwise resolve to an inherited function and be read as a
-    // projection whose `status` is undefined.
     const parsed = JSON.parse(
       '{"projectionStatus":"ready","standing":"member","organizationId":"org_1","destinations":{}}'
     );
@@ -158,8 +140,6 @@ describe("resolveNavigationBadgeCount", () => {
   });
 
   it("renders nothing for a true zero, a pending read, and a failed read alike", () => {
-    // All three are null so a caller cannot tell them apart by rendering a `0`
-    // for one of them. The distinction survives upstream in the projection.
     expect(resolveNavigationBadgeCount(toNavigationCount(0))).toBeNull();
     expect(
       resolveNavigationBadgeCount({ status: NavigationCountStatus.Pending })
@@ -241,7 +221,6 @@ describe("buildNavigationSectionModel", () => {
       "sessions",
       "branches",
     ]);
-    // Labs keeps its own nested group rather than flattening its members up.
     expect(model[2].sections.map((section) => section.id)).toEqual([
       "labs-artifacts",
     ]);
@@ -263,9 +242,6 @@ describe("buildNavigationSectionModel", () => {
     );
 
     const artifacts = model.find((section) => section.id === "artifacts");
-    // Forbidden is an authoritative answer, so the row goes. Capability-error is
-    // not, so the row stays and says so — dropping it would turn a failed read
-    // into "this destination does not exist for you".
     expect(artifacts?.entries.map((entry) => entry.id)).toEqual(["branches"]);
     expect(artifacts?.entries[0].navigable).toBe(false);
     expect(artifacts?.entries[0].href).toBeNull();
@@ -315,8 +291,6 @@ describe("buildNavigationSectionModel", () => {
     const sessions = model
       .find((section) => section.id === "artifacts")
       ?.entries.find((entry) => entry.id === "sessions");
-    // A row admitting it does not know what the destination is must not also
-    // present a confident number about it.
     expect(sessions?.badgeCount).toBeNull();
   });
 
@@ -347,10 +321,6 @@ describe("buildNavigationSectionModel", () => {
   });
 
   it("grants and counts nothing under the shipped pending default", () => {
-    // The default a surface renders before any read is attempted, and the one it
-    // falls back to when a projection cannot be built. Pinned here because a
-    // consumer that ignores an error still must not be able to render an
-    // authorization or a measurement it never received.
     const model = buildNavigationSectionModel(
       hierarchy,
       PENDING_NAVIGATION_VIEW_MODEL
@@ -365,8 +335,6 @@ describe("buildNavigationSectionModel", () => {
         expect(entry.badgeCount).toBeNull();
       }
     }
-    // Every destination still keeps a row, so a pending read is visibly pending
-    // rather than an empty sidebar.
     expect(model.map((section) => section.id)).toEqual([
       "primary",
       "artifacts",

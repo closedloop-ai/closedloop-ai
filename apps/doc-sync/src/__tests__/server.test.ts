@@ -4,14 +4,28 @@ import {
   type InternalOidcVerifier,
 } from "@repo/http-service/internal-oidc";
 import {
+  type InternalStsConfig,
+  InternalStsRefusal,
+} from "@repo/http-service/internal-sts";
+import {
   createOidcFixture,
   OIDC_CONFIG,
   OIDC_JWKS_URL,
   type OidcFixture,
 } from "@repo/http-service/test-support/oidc-fixture";
+import {
+  fakeSts,
+  STS_FIXTURE_REGION,
+  STS_FIXTURE_ROLE_ARN,
+  stsFixtureSigned,
+} from "@repo/http-service/test-support/sts-fixture";
 import { log } from "@repo/observability/log";
-import { DOC_SYNC_INTERNAL_DOCUMENTS_PATH } from "@repo/realtime-contract/doc-sync-internal";
+import {
+  DOC_SYNC_INTERNAL_STS_AUDIENCE,
+  DOC_SYNC_OWNERS_PATH,
+} from "@repo/realtime-contract/doc-sync-internal";
 import { RealtimeErrorCode } from "@repo/realtime-contract/error-codes";
+import { REALTIME_INTERNAL_STS_AUDIENCE } from "@repo/realtime-contract/internal";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { DOC_SYNC_CALLBACKS_NOT_CONFIGURED_EVENT } from "../callbacks/change-callbacks";
 import { CommandOutcome } from "../commands/document-commands";
@@ -19,14 +33,16 @@ import {
   DEFAULT_DOC_SYNC_SHUTDOWN_DEADLINE_MS,
   type DocSyncCallbackConfig,
 } from "../env";
+import { DOC_SYNC_INTERNAL_STS_REFUSED_EVENT } from "../http/command-outcome";
 import { HealthPath } from "../http/health";
+import { DOC_SYNC_DEPENDENCY_LOST_EVENT } from "../http/health-probe";
 import {
   createDocSyncServer,
   DOC_SYNC_INTERNAL_OIDC_JWKS_UNAVAILABLE_EVENT,
 } from "../server";
 import type { DocumentStorage } from "../storage/document-storage";
 import { DocSyncGauge, DocSyncHistogram } from "../telemetry/metrics";
-import { PUBLIC_KEYS } from "./auth/test-tokens";
+import { PUBLIC_KEYS } from "../test-support/test-tokens";
 import { documentState } from "./support/documents";
 import { memoryStorage } from "./support/memory-storage";
 import { metricSamples } from "./support/metric-samples";
@@ -35,21 +51,20 @@ const HTTP_OK = 200;
 const HTTP_UNAUTHORIZED = 401;
 const HTTP_NOT_FOUND = 404;
 const HTTP_SERVICE_UNAVAILABLE = 503;
-/** The list route (PLN-2200 T-3.10), the one `/internal` route that names no document. */
-const INTERNAL_PROBE = DOC_SYNC_INTERNAL_DOCUMENTS_PATH;
+const INTERNAL_PROBE = DOC_SYNC_OWNERS_PATH;
+const PROBE_BODY = { owners: [] };
 const AUTH_TIMEOUT_MS = 5000;
-/** Past the server's 2 s store debounce. */
 const STORE_WAIT_MS = 8000;
 
 let started: ReturnType<typeof createDocSyncServer> | undefined;
 
-/** Persistence has its own Postgres-backed suite; these cases never store. */
 const storage: DocumentStorage = {
   fetch: () => Promise.resolve(null),
   store: () => Promise.resolve(),
   exists: () => Promise.resolve(false),
   delete: () => Promise.resolve(false),
-  listNames: () => Promise.resolve([]),
+  markDeleted: () => Promise.resolve(),
+  isDeleted: () => Promise.resolve(false),
   close: () => Promise.resolve(),
   ping: () => Promise.resolve(),
 };
@@ -59,7 +74,8 @@ const namedProviders: HocuspocusProvider[] = [];
 async function start(
   deps: Parameters<typeof createDocSyncServer>[2] = {},
   withStorage: DocumentStorage = storage,
-  callbacks?: DocSyncCallbackConfig
+  callbacks?: DocSyncCallbackConfig,
+  internalSts?: InternalStsConfig
 ): Promise<string> {
   started = createDocSyncServer(
     {
@@ -69,6 +85,7 @@ async function start(
       allowedOrigins: [],
       internalOidc: OIDC_CONFIG,
       callbacks,
+      ...(internalSts === undefined ? {} : { internalSts }),
     },
     withStorage,
     { flushLogs: () => Promise.resolve(), ...deps }
@@ -126,6 +143,22 @@ describe("createDocSyncServer", () => {
 
     expect(response.status).toBe(HTTP_OK);
     expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.json()).toEqual({ ok: true });
+  });
+
+  it("answers GET /health 200 while the database check reports the database lost", async () => {
+    const error = vi.spyOn(log, "error").mockImplementation(() => undefined);
+    const host = await start({}, { ...storage, ping: refusedPing });
+    await vi.waitFor(() =>
+      expect(error).toHaveBeenCalledWith(
+        "Doc sync dependency lost",
+        expect.objectContaining({ event: DOC_SYNC_DEPENDENCY_LOST_EVENT })
+      )
+    );
+
+    const response = await fetch(`http://${host}${HealthPath.Health}`);
+
+    expect(response.status).toBe(HTTP_OK);
     expect(await response.json()).toEqual({ ok: true });
   });
 
@@ -218,7 +251,7 @@ describe("createDocSyncServer", () => {
     });
 
     expect(response.status).toBe(HTTP_OK);
-    expect(await response.json()).toEqual({ names: [], nextAfter: null });
+    expect(await response.json()).toEqual(PROBE_BODY);
   });
 
   it("verifies against env.internalOidc by default", async () => {
@@ -244,6 +277,113 @@ describe("createDocSyncServer", () => {
   });
 });
 
+const STS_CONFIG: InternalStsConfig = {
+  allowedRoleArns: [STS_FIXTURE_ROLE_ARN],
+  region: STS_FIXTURE_REGION,
+};
+
+describe("createDocSyncServer's STS caller path (ISS-13108)", () => {
+  it("admits a presign for doc-sync's audience from a role on env.internalSts", async () => {
+    const sts = fakeSts();
+    const host = await start({ stsFetch: sts }, storage, undefined, STS_CONFIG);
+
+    const response = await fetch(`http://${host}${INTERNAL_PROBE}`, {
+      headers: await stsFixtureSigned(DOC_SYNC_INTERNAL_STS_AUDIENCE),
+    });
+
+    expect(response.status).toBe(HTTP_OK);
+    expect(await response.json()).toEqual(PROBE_BODY);
+    expect(sts).toHaveBeenCalledOnce();
+  });
+
+  it("refuses a second use of the same presign 401, logging the reason (ISS-13122)", async () => {
+    const warn = vi.spyOn(log, "warn").mockImplementation(() => undefined);
+    const sts = fakeSts();
+    const host = await start({ stsFetch: sts }, storage, undefined, STS_CONFIG);
+    const headers = await stsFixtureSigned(DOC_SYNC_INTERNAL_STS_AUDIENCE);
+
+    const first = await fetch(`http://${host}${INTERNAL_PROBE}`, { headers });
+    const replayed = await fetch(`http://${host}${INTERNAL_PROBE}`, {
+      headers,
+    });
+
+    expect(first.status).toBe(HTTP_OK);
+    expect(replayed.status).toBe(HTTP_UNAUTHORIZED);
+    expect(sts).toHaveBeenCalledTimes(2);
+    expect(
+      warn.mock.calls.filter(
+        ([, fields]) =>
+          (fields as { event?: string } | undefined)?.event ===
+          DOC_SYNC_INTERNAL_STS_REFUSED_EVENT
+      )
+    ).toEqual([
+      [
+        "Doc sync internal STS presign refused",
+        {
+          event: DOC_SYNC_INTERNAL_STS_REFUSED_EVENT,
+          reason: InternalStsRefusal.Replayed,
+          status: HTTP_UNAUTHORIZED,
+        },
+      ],
+    ]);
+  });
+
+  it("refuses a presign made for realtime 401", async () => {
+    const host = await start(
+      { stsFetch: fakeSts() },
+      storage,
+      undefined,
+      STS_CONFIG
+    );
+
+    const response = await fetch(`http://${host}${INTERNAL_PROBE}`, {
+      headers: await stsFixtureSigned(REALTIME_INTERNAL_STS_AUDIENCE),
+    });
+
+    expect(response.status).toBe(HTTP_UNAUTHORIZED);
+  });
+
+  it("refuses a session of a role off the list 401", async () => {
+    const host = await start({ stsFetch: fakeSts() }, storage, undefined, {
+      ...STS_CONFIG,
+      allowedRoleArns: ["arn:aws:iam::123456789012:role/ecs/other-task"],
+    });
+
+    const response = await fetch(`http://${host}${INTERNAL_PROBE}`, {
+      headers: await stsFixtureSigned(DOC_SYNC_INTERNAL_STS_AUDIENCE),
+    });
+
+    expect(response.status).toBe(HTTP_UNAUTHORIZED);
+  });
+
+  it("fails closed 503 while STS is unreachable", async () => {
+    const host = await start(
+      { stsFetch: () => Promise.reject(new TypeError("fetch failed")) },
+      storage,
+      undefined,
+      STS_CONFIG
+    );
+
+    const response = await fetch(`http://${host}${INTERNAL_PROBE}`, {
+      headers: await stsFixtureSigned(DOC_SYNC_INTERNAL_STS_AUDIENCE),
+    });
+
+    expect(response.status).toBe(HTTP_SERVICE_UNAVAILABLE);
+  });
+
+  it("refuses every presign 401 without asking STS while env.internalSts is unset", async () => {
+    const sts = fakeSts();
+    const host = await start({ stsFetch: sts });
+
+    const response = await fetch(`http://${host}${INTERNAL_PROBE}`, {
+      headers: await stsFixtureSigned(DOC_SYNC_INTERNAL_STS_AUDIENCE),
+    });
+
+    expect(response.status).toBe(HTTP_UNAUTHORIZED);
+    expect(sts).not.toHaveBeenCalled();
+  });
+});
+
 describe("createDocSyncServer hooks and gauges", () => {
   it("refuses only the document whose load fails; another authenticates and syncs", async () => {
     vi.spyOn(log, "error").mockImplementation(() => undefined);
@@ -266,7 +406,6 @@ describe("createDocSyncServer hooks and gauges", () => {
     ]);
     admitted.provider.document.getMap("m").set("k", "synced");
 
-    // Hocuspocus 4.7.0 admits the connection, then refuses it once the load fails.
     expect(refusal).toBe(LOAD_REFUSAL_REASON);
     expect(admitted.outcome).toEqual({ authenticated: true });
     await vi.waitFor(
@@ -397,12 +536,10 @@ describe("createDocSyncServer hooks and gauges", () => {
 });
 
 const LOAD_FAILS = "doc-load-fails";
-/** Hocuspocus's reason for a refused connection whose error carries none. */
 const LOAD_REFUSAL_REASON = "permission-denied";
 const LOADS = "doc-loads";
 const GAUGE_INTERVAL_MS = 50;
 
-/** A provider on `name`, resolved with its authentication outcome. */
 function connectTo(
   host: string,
   name: string
@@ -428,7 +565,6 @@ function connectTo(
   });
 }
 
-/** A provider on `name`, resolved with the reason it is refused, even after admission. */
 function refusalOn(host: string, name: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(
@@ -458,4 +594,10 @@ function verifierServingJwks(): InternalOidcVerifier {
 
 function bearer(token: string): Record<string, string> {
   return { authorization: `Bearer ${token}` };
+}
+
+function refusedPing(): Promise<void> {
+  return Promise.reject(
+    Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" })
+  );
 }

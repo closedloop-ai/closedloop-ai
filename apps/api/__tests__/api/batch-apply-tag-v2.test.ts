@@ -1,10 +1,3 @@
-/**
- * POST /entity-tags/batch/v2 (ISS-9464).
- *
- * The service is covered by `__tests__/unit/batch-apply-tag-service.test.ts`.
- * This pins the route: the v1 scope, the v1 validator, and the split between a
- * per-item failure and the whole-batch 404 a missing tag still is.
- */
 import {
   BATCH_ITEM_APPLIED_STATUS,
   BatchItemFailureCode,
@@ -30,9 +23,6 @@ const mocks = vi.hoisted(() => ({
   requiredScopes: [] as unknown[],
 }));
 
-// ISS-10993: the route opens ONE transaction for the mutation and its activity
-// receipt. Every store this suite reaches is mocked, so the real `withDb` would
-// only add a Postgres the unit lane does not have.
 vi.mock("@repo/database", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   withDb: (await import("@/__tests__/utils/mock-with-db")).mockWithDb(),
@@ -51,8 +41,6 @@ vi.mock("@/lib/auth/with-any-auth", () => ({
 vi.mock("@/app/tags/batch-apply-tag-service", () => ({
   batchApplyTagService: { applyPerItem: mocks.applyPerItem },
 }));
-// The receipt store is the one thing behind this route that is not mocked
-// otherwise, and since ISS-10993 the route awaits it inside its transaction.
 vi.mock("@/lib/artifact-activity-capture", () => ({
   captureBatchTagApplied: (...args: unknown[]) =>
     mocks.captureBatchTagApplied(...args),
@@ -151,9 +139,6 @@ describe("POST /entity-tags/batch/v2 (ISS-9464)", () => {
       TagEntityType.Artifact,
       [ARTIFACT_B, MISSING_ARTIFACT, ARTIFACT_A, ARTIFACT_B],
       mockAuthContext.user.organizationId,
-      // ISS-10993: the receipt writer the route hands the INSERT, so the write
-      // owns the transaction both commit on and the service's post-commit
-      // GitHub label reconciliation stays outside it.
       expect.any(Function)
     );
   });

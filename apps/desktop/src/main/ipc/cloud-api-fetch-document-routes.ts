@@ -3,19 +3,14 @@ import { DOC_SYNC_TOKEN_PATH } from "@repo/realtime-contract/protocol";
 
 const idSegment = "[^/]+";
 
-/** Exact writes used by the shared Documents listing and versioned editors. */
 export function buildDocumentWriteRoutes(uuidSegment: string) {
   return {
     POST: [
-      collaborationAuthRoute,
       docSyncTokenRoute,
       documentsCollectionRoute,
       documentsBatchRoute,
       new RegExp(
-        `^/documents/${uuidSegment}/(?:versions|attachments|attachments/resolve|context-attachments|custom-field-settings|threads)$`
-      ),
-      new RegExp(
-        `^/documents/${uuidSegment}/threads/${idSegment}/(?:replies|resolve|unresolve)$`
+        `^/documents/${uuidSegment}/(?:versions|attachments|attachments/resolve|custom-field-settings)$`
       ),
       artifactLinksCollectionRoute,
       new RegExp(`^/projects/${uuidSegment}/artifacts/placement$`),
@@ -43,9 +38,6 @@ export function buildDocumentWriteRoutes(uuidSegment: string) {
   } as const satisfies Record<string, readonly RegExp[]>;
 }
 
-const collaborationAuthRoute = /^\/collaboration\/auth$/;
-
-// PLN-2189 T-4.4: the document sync token the renderer's `DocSyncRoom` mints.
 const docSyncTokenRoute = new RegExp(`^${DOC_SYNC_TOKEN_PATH}$`);
 
 const documentsCollectionRoute = /^\/documents$/;
@@ -53,8 +45,7 @@ const documentsCollectionRoute = /^\/documents$/;
 const documentsBatchRoute =
   /^\/documents\/(?:batch-update-status|batch-update-priority|batch-delete|merge|costs)$/;
 
-const artifactLinksCollectionRoute =
-  /^\/artifact-links(?:\/batch-move|\/pull-requests)?$/;
+const artifactLinksCollectionRoute = /^\/artifact-links(?:\/batch-move)?$/;
 
 const tagsCollectionRoute = /^\/tags$/;
 

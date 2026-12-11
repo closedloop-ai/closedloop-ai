@@ -85,10 +85,6 @@ describe("branches web seed command boundary", () => {
       });
       const atoms = db.branchActivityAtom.createMany.mock.calls[0]?.[0].data;
       expect(atoms).toHaveLength(3);
-      // ISS-8018: the seeder marks an unavailable branch's activity atom with
-      // `createdAt === occurredAt` (an available branch's atom stamps
-      // `createdAt: now`, which differs from its past-dated `occurredAt`).
-      // Exactly one of the three seeded branches is unavailable.
       expect(
         atoms.filter(
           (atom: { createdAt: Date; occurredAt: Date }) =>

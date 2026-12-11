@@ -55,6 +55,7 @@ function plan(): PlacementPlan {
       position: ProjectArtifactPlacementPosition.Root,
     },
     rankOrders: new Map(),
+    rankWrites: [],
   };
 }
 

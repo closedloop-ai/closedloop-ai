@@ -1,16 +1,3 @@
-/**
- * @file decision-table-verification.ts
- * @description The decision-table verification phase's wire sub-schema —
- * discriminated on whether the phase reported at all, so a missing report is a
- * described state rather than an absent one.
- *
- * Split out of `schema.ts` (ISS-7429), which sat two logical lines under the
- * 1,000-line `noExcessiveLinesPerFile` ceiling. One bounded vocabulary per
- * module is the shape this directory already uses
- * (`db-host-telemetry-refusal-reason.ts`, `harness-result-envelope-drop-reason.ts`),
- * reached by direct subpath import so no barrel re-export is introduced.
- */
-
 import { z } from "zod";
 
 export const decisionTableVerificationDiagnosticsSchema = z.discriminatedUnion(

@@ -19,13 +19,10 @@ import type { ComponentProps } from "react";
 import { type ListLayout, ListLayoutToggle } from "./list-layout-toggle";
 import { LIST_TOOLBAR_FILTER_LABEL } from "./list-toolbar-copy";
 
-/** Pieces of the shared list toolbar that are not its layout. */
-
 export type RenderRangeSubmenu = ComponentProps<
   typeof FilterPopover
 >["renderRangeSubmenu"];
 
-/** The view model with the shared toolbar's trigger label applied. */
 export function withListToolbarFilterLabel<
   TStatus extends string,
   TPriority extends string,
@@ -40,8 +37,7 @@ export function withListToolbarFilterLabel<
 
 /**
  * The chip row of the shared toolbar: it shows only while a chip or facet is
- * active, on every page. The pre-ISS-13007 chip row is drawn by
- * `ListSurfaceToolbarV2` itself, the one place the flag is read.
+ * active, on every page.
  */
 export function ListSurfaceActiveFiltersRow<
   TStatus extends string,
@@ -75,9 +71,7 @@ export function ListSurfaceActiveFiltersRow<
 
 const WIDE_LAYOUT_ITEM_CLASS = "px-2 data-[variant=outline]:h-[26px]";
 
-/** The List/Board switch of a page that has a board. */
 export type ListSurfaceLayoutToggle = {
-  /** The group's accessible name; a page keeps the one it ships. */
   ariaLabel?: string;
   onChange: (layout: ListLayout) => void;
   value: ListLayout;
@@ -101,24 +95,25 @@ export function ListSurfaceLayoutToggleControl({
   );
 }
 
-/**
- * The ordering controls a surface offers, with an optional grouping extension.
- * The wide menus and narrow fold read the same fields.
- */
 export type ListSurfaceSortGrouping = {
-  /** @see TableGroupMenu.allowEmptyGroups */
   allowEmptyGroups?: boolean;
-  /** Omit the grouping trio when sorting exists without grouping. */
+
   grouping?: TableGroupingState;
+
+  groupOrderable?: boolean;
   groupOptions?: readonly TableFieldOption[];
-  /** @see TableSortMenu.maxSortRules */
+
+  maxGroupLevels?: 1 | 2;
+
   maxSortRules?: number;
   onClearSort: () => void;
   onGroupingChange?: (grouping: TableGroupingState) => void;
   onSort: (fieldId: string, direction?: SortDirection) => void;
-  /** Omit when the page orders by one rule and has no multi-rule model. */
+
   onSortsChange?: (sorts: readonly TableSortRule[]) => void;
   sortBy: string | null;
+
+  sortClearable?: boolean;
   sortOptions: readonly TableFieldOption[];
   sorts?: readonly TableSortRule[];
 };

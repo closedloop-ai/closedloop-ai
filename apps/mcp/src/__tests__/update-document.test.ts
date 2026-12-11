@@ -163,12 +163,6 @@ describe("update-document MCP tool", () => {
   });
 
   it("forwards an explicit null priority as a CLEAR, distinctly from omitting it (ISS-9665)", async () => {
-    // Three states, three different requests. `priority: null` clears the
-    // field; an omitted key leaves it alone; a member sets it. Before ISS-9665
-    // the input schema was `z.enum(Priority)`, so an API-key caller could set a
-    // priority and never clear one — the honest representation the API now
-    // accepts was unreachable from this tool. `pickDefined` strips only
-    // `undefined`, so the null must survive into the body.
     (apiClient.put as ReturnType<typeof vi.fn>).mockResolvedValue({
       id: "doc-1",
       priority: null,
@@ -181,8 +175,6 @@ describe("update-document MCP tool", () => {
 
     const calledBody = (apiClient.put as ReturnType<typeof vi.fn>).mock
       .calls[0]?.[1] as Record<string, unknown>;
-    // `toHaveProperty` with null, not `toMatchObject` — an omitted key would
-    // satisfy a looser matcher and is the exact confusion under test.
     expect(calledBody).toHaveProperty("priority", null);
     expect(JSON.parse(result.content[0].text)).toHaveProperty("priority", null);
   });
@@ -206,12 +198,6 @@ describe("update-document MCP tool", () => {
   });
 
   it("forwards expectedPriority as a stale-write guard, null included (ISS-9440)", async () => {
-    // The agent-facing half of the precondition. Same three states as
-    // `priority` above and for the same reason: omitting the key leaves the
-    // write unguarded, a member asserts that member, and `null` asserts the
-    // artifact currently holds NO priority — which is the guard an agent needs
-    // most, since unset→member is the write this tool makes most often. Without
-    // the key on the schema the server's 409 is unreachable from here.
     (apiClient.put as ReturnType<typeof vi.fn>).mockResolvedValue({
       id: "doc-1",
       priority: Priority.High,

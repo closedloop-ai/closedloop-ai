@@ -1,14 +1,16 @@
+import { Result } from "@repo/api/src/types/result";
 import { ArtifactType, withDb } from "@repo/database";
 import { log } from "@repo/observability/log";
-import type { DocSyncChangeCallback } from "@repo/realtime-contract/doc-sync-internal";
+import {
+  type DocSyncChangeCallback,
+  DocSyncMentionKind,
+} from "@repo/realtime-contract/doc-sync-internal";
+
+import { notificationService } from "@/app/notifications/service";
+import { scheduleNotificationWrite } from "@/lib/notification-write-effects";
 
 export const DOC_SYNC_CHANGE_RECEIVED_EVENT = "doc_sync.change_received";
 
-/**
- * PLN-2200 T-7.8: doc-sync's change callbacks, once the caller and the
- * document are verified. `receive` is the extension point ISS-11216 and the
- * notification rules build on; it decides nothing yet (GAP-002).
- */
 export const docSyncChangeService = { findDocumentId, receive };
 
 async function findDocumentId({
@@ -46,5 +48,34 @@ function receive({
     mentionCount: change.mentions.length,
     mentionsTruncated: change.mentionsTruncated,
   });
+  const recipientsByActor = new Map<string, string[]>();
+  for (const mention of change.mentions) {
+    const actorId =
+      mention.actorIndex === undefined
+        ? undefined
+        : change.editorUserIds[mention.actorIndex];
+    if (mention.kind !== DocSyncMentionKind.User || actorId === undefined) {
+      continue;
+    }
+    const recipients = recipientsByActor.get(actorId) ?? [];
+    recipients.push(mention.id);
+    recipientsByActor.set(actorId, recipients);
+  }
+  if (recipientsByActor.size > 0) {
+    scheduleNotificationWrite(organizationId, async () => {
+      for (const [actorId, mentionedUserIds] of recipientsByActor) {
+        const result = await notificationService.documentMentions({
+          organizationId,
+          artifactId: documentId,
+          actorId,
+          mentionedUserIds,
+        });
+        if (!result.ok) {
+          return result;
+        }
+      }
+      return Result.ok(undefined);
+    });
+  }
   return Promise.resolve();
 }

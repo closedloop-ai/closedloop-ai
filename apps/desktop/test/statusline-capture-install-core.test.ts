@@ -1,9 +1,3 @@
-/**
- * @file statusline-capture-install-core.test.ts
- * @description Exercises the electron-free statusline-capture install/compose
- * transforms (FEA-3492 / PRD-539): identity, wrapping a pre-existing user
- * statusLine, idempotent repair, and exact opt-out restore.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import {
@@ -57,7 +51,6 @@ test("planInstall: no prior statusLine -> installs ours, no wrapped command", ()
     result.nextSettings.statusLine,
     buildOurStatusLineEntry(OUR_COMMAND)
   );
-  // Other settings preserved.
   assert.deepEqual(result.nextSettings.hooks, { Stop: [] });
   assert.equal(result.wrappedCommand, null);
   assert.equal(result.backupToStore, null);
@@ -73,19 +66,16 @@ test("planInstall: wraps an existing user statusLine (never clobbers)", () => {
     storedBackup: null,
     ourCommand: OUR_COMMAND,
   });
-  // Our entry takes the statusLine slot...
   assert.deepEqual(
     result.nextSettings.statusLine,
     buildOurStatusLineEntry(OUR_COMMAND)
   );
-  // ...but the user's command is preserved for composition + restore.
   assert.equal(result.wrappedCommand, ".claude/scripts/statusLine.sh");
   assert.deepEqual(result.backupToStore, userEntry);
 });
 
 test("planInstall: repair keeps stored backup, wraps from it (no self-recursion)", () => {
   const userEntry = { type: "command", command: "user.sh" };
-  // settings already carry OUR entry (a repair after an app move).
   const result = planInstall({
     settings: { statusLine: buildOurStatusLineEntry(OUR_COMMAND) },
     storedBackup: userEntry,
@@ -95,7 +85,6 @@ test("planInstall: repair keeps stored backup, wraps from it (no self-recursion)
     result.nextSettings.statusLine,
     buildOurStatusLineEntry(OUR_COMMAND)
   );
-  // Wrapped command comes from the stored backup, not our own entry.
   assert.equal(result.wrappedCommand, "user.sh");
   assert.deepEqual(result.backupToStore, userEntry);
 });

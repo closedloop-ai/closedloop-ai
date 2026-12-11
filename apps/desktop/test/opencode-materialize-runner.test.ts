@@ -1,9 +1,3 @@
-/**
- * ISS-5337 — the OpenCode materialize utilityProcess boundary: the main-process
- * runner (fake fork, no real Electron child), the worker-side pass, and the
- * bounded log buffer between them.
- */
-
 import assert from "node:assert/strict";
 import { ImportHealthEvent } from "@closedloop-ai/telemetry-contract/app";
 import { test } from "vitest";
@@ -70,9 +64,7 @@ test("runner posts the state dir and resolves on a materialized response", async
   });
   await promise;
 
-  // The pass's own diagnostics are replayed into the sweep's log sink.
   assert.deepEqual(logs, ["opencode materialize skipped s1: nope"]);
-  // The child is reaped as soon as the pass settles — it is forked per pass.
   assert.equal(child.killed, true);
 });
 
@@ -86,7 +78,6 @@ test("runner single-flights overlapping passes onto one worker", async () => {
   children[0]!.emit("message", { type: MATERIALIZED, logs: [] });
   await Promise.all([first, second]);
 
-  // The latch clears once the pass settles, so the next sweep runs a fresh pass.
   const third = runner.materialize();
   assert.equal(children.length, 2);
   children[1]!.emit("message", { type: MATERIALIZED, logs: [] });
@@ -159,7 +150,6 @@ test("runner rejects an over-long log line rather than logging it", async () => 
     logs: ["x".repeat(MAX_WORKER_LOG_LINE_CHARS + 1)],
   });
   await assert.rejects(promise, INVALID_RESPONSE);
-  // Only the validation diagnostic reaches the sink; the unbounded line does not.
   assert.equal(logs.length, 1);
   assert.match(logs[0]!, INVALID_RESPONSE);
 });
@@ -184,13 +174,9 @@ test("stop() cancels the in-flight pass and kills its worker", async () => {
 
   runner.stop();
 
-  // The sweep awaiting the pass settles immediately (inside the shutdown
-  // quiesce budget) instead of parking until the timeout.
   await assert.rejects(promise, WORKER_STOPPED);
   assert.equal(children[0]!.killed, true);
 
-  // A late response from the killed child cannot resurrect the settled pass,
-  // and the runner stays reusable for a later start.
   children[0]!.emit("message", { type: MATERIALIZED, logs: [] });
   const next = runner.materialize();
   assert.equal(children.length, 2);
@@ -205,9 +191,6 @@ test("stop() is a no-op when no pass is in flight", () => {
 });
 
 test("runner rejects when the worker outruns the timeout", async () => {
-  // A real (short) timer, not fake timers: the runner `unref()`s its timeout, and
-  // the assertion is only "this rejects", so a loaded machine can make the test
-  // slower but never flaky.
   const { runner, children } = makeRunner({ materializeTimeoutMs: 20 });
   const promise = runner.materialize();
   await assert.rejects(promise, TIMED_OUT);
@@ -291,8 +274,6 @@ test("bounded log buffer reports what it dropped", () => {
   }
   const drained = buffer.drain();
 
-  // MAX + 10 pushes, capped at MAX - 1 kept lines, so 11 are accounted for by
-  // the notice that takes the last slot.
   assert.equal(drained.length, MAX_WORKER_LOG_LINES);
   assert.equal(
     drained.at(-1),
@@ -313,7 +294,6 @@ test("bounded log buffer adds no notice when nothing was dropped", () => {
   assert.deepEqual(buffer.drain(), ["only line"]);
 });
 
-/** The value a pass rejected with, so its classification can be asserted. */
 async function rejectionOf(pass: Promise<void>): Promise<unknown> {
   try {
     await pass;
@@ -361,12 +341,6 @@ test("ISS-8600: a timeout and a worker failure classify differently, and stop() 
     ImportHealthEvent.MaterializeFailed
   );
 
-  // THE ONE THAT CARRIES THIS TICKET. `stopMaterialize` runs on the ISS-4903
-  // shutdown path, so a clean quit with a pass in flight settles through the
-  // very same rejection path every case above does. A classifier that read the
-  // rejection alone -- or matched on its message -- would emit
-  // `materialize_failed` on every desktop quit, a fleet-wide false alarm on the
-  // exact liveness signal this ticket buys.
   const stopRunner = makeRunner();
   const stopPass = stopRunner.runner.materialize();
   stopRunner.runner.stop();
@@ -378,10 +352,6 @@ test("ISS-8600: a timeout and a worker failure classify differently, and stop() 
 });
 
 test("ISS-8600: an unreasoned rejection is classified as a failure, not silence", () => {
-  // Fail-safe, and not a guess: `stop()` is the only producer of the silent
-  // arm and it always constructs a reasoned error, so a bare rejection is a
-  // pass that genuinely ended without fresh projections. Defaulting the other
-  // way would let any future throw silently mute the signal.
   assert.equal(
     importHealthEventForMaterializeRejection(new Error("something else")),
     ImportHealthEvent.MaterializeFailed

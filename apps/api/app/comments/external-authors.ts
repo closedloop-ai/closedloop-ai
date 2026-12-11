@@ -8,32 +8,24 @@ import {
   type TransactionClient,
   withDb,
 } from "@repo/database";
-import { mergeGitHubAuthorProviderDetail } from "./github-author-provider-detail";
+import {
+  mergeGitHubAuthorProviderDetail,
+  UNKNOWN_GITHUB_USER_LOGIN,
+} from "./github-author-provider-detail";
 import { githubShadowClerkId } from "./github-shadow-identity";
 
-const UNKNOWN_GITHUB_USER_LOGIN = "unknown-github-user";
 const UNKNOWN_GITHUB_USER_DISPLAY_NAME = "Unknown GitHub user";
 
-/**
- * Minimal GitHub user payload accepted from REST, GraphQL, and webhook event
- * producers when resolving external comment attribution.
- */
 export type ExternalGitHubUser = {
   id?: number | string | null;
   node_id?: string | null;
   login?: string | null;
   avatar_url?: string | null;
   html_url?: string | null;
-  /** Canonical normalized alias; takes precedence over the raw REST key. */
   actorType?: unknown;
-  /** Raw GitHub REST/webhook actor type. */
   type?: unknown;
 };
 
-/**
- * GitHub object that caused an external author to be materialized. The source is
- * part of ghost identity generation when GitHub omits/deletes user data.
- */
 export type ExternalGitHubAuthorSource = {
   sourceKind:
     | "issue_comment"
@@ -47,21 +39,12 @@ export type ExternalGitHubAuthorSource = {
   pullNumber?: number;
 };
 
-/**
- * Input required to resolve a GitHub webhook/list author into an organization
- * scoped platform user or deterministic inactive shadow user.
- */
 export type ResolveExternalGitHubAuthorInput = {
   organizationId: string;
   author: ExternalGitHubUser | null;
   source: ExternalGitHubAuthorSource;
 };
 
-/**
- * Normalized provider identity stored on `ExternalCommentAuthor` and used for
- * stable ownership checks. `providerUserId` is numeric/string GitHub id when
- * present, then `node:<node_id>`, then source-scoped ghost id.
- */
 export type NormalizedExternalGitHubAuthor = {
   provider: typeof ExternalCommentProvider.GITHUB;
   providerUserId: string;
@@ -110,7 +93,6 @@ export type ResolvedExternalGitHubAuthor = {
   source: "github_user_connection" | "external_comment_author" | "shadow_user";
 };
 
-/** Actor evidence retained alongside a memoized author resolution. */
 type PlannedExternalAuthorDb = Pick<
   TransactionClient,
   "externalCommentAuthor" | "gitHubUserConnection" | "user"
@@ -148,17 +130,10 @@ const EXTERNAL_AUTHOR_SELECT = {
   user: { select: USER_SELECT },
 } as const;
 
-/**
- * Normalizes GitHub logins for durable identity comparisons and storage.
- */
-export function normalizeGitHubLogin(login: string): string {
+function normalizeGitHubLogin(login: string): string {
   return login.trim().toLowerCase();
 }
 
-/**
- * Converts a nullable GitHub author payload into the provider identity used for
- * external comment attribution.
- */
 export function normalizeExternalGitHubAuthor(
   author: ExternalGitHubUser | null,
   source: ExternalGitHubAuthorSource
@@ -190,21 +165,12 @@ export function normalizeExternalGitHubAuthor(
   };
 }
 
-/**
- * Resolves a GitHub comment author to an internal user without trusting local
- * username-only matches. Unlinked external authors are represented by
- * deterministic inactive shadow users.
- */
 export async function resolveExternalGitHubAuthor(
   input: ResolveExternalGitHubAuthorInput
 ): Promise<ResolvedExternalGitHubAuthor> {
   return await withDb.tx((tx) => resolveExternalGitHubAuthorWithDb(tx, input));
 }
 
-/**
- * Resolves a GitHub author using an existing transaction. Webhook handlers use
- * this form so owner resolution and author materialization remain atomic.
- */
 export function resolveExternalGitHubAuthorInTransaction(
   tx: PlannedExternalAuthorDb,
   input: ResolveExternalGitHubAuthorInput
@@ -499,7 +465,6 @@ function upsertShadowUser(
   });
 }
 
-/** Non-comment GitHub evidence that uses the same stable author mapping. */
 export const ExternalGitHubCollaboratorSourceKind = {
   PullRequestAuthor: "pull_request_author",
   Push: "push",

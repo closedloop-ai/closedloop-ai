@@ -11,10 +11,6 @@ type IpcRendererLike = {
   ) => void;
 };
 
-/**
- * PLN-2162 M4: `desktopApi.realtime`, a pass-through to main's realtime host.
- * The renderer's port validates what comes back.
- */
 export function createRealtimeDesktopApi(ipcRendererLike: IpcRendererLike): {
   realtime: DesktopRealtimeApi;
 } {

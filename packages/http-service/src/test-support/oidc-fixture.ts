@@ -8,7 +8,6 @@ import {
 import { vi } from "vitest";
 import type { InternalOidcConfig } from "../internal-oidc";
 
-/** ISS-11966 item 2: a local key pair and JWKS standing in for Vercel's issuer. */
 export const OIDC_CONFIG: InternalOidcConfig = {
   issuer: "https://oidc.vercel.com/fixture-team",
   audience: "realtime-internal-fixture",
@@ -22,11 +21,8 @@ export const OIDC_JWKS_URL = `${OIDC_CONFIG.issuer}/.well-known/jwks`;
 const KID = "fixture-key";
 
 export type OidcFixture = {
-  /** A token for {@link OIDC_CONFIG}, with any claim overridden; `exp: undefined` omits it. */
   mint: (overrides?: JWTPayload, key?: CryptoKey) => Promise<string>;
-  /** Serves the fixture's JWKS, as Vercel's issuer would. */
   servingJwks: () => ReturnType<typeof vi.fn<FetchImplementation>>;
-  /** A second key, under the same `kid`, that the JWKS does not hold. */
   otherKey: CryptoKey;
 };
 

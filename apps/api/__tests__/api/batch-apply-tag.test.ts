@@ -11,9 +11,6 @@ import {
 
 let mockAuthContext: AuthContext;
 
-// ISS-10993: the route opens ONE transaction for the mutation and its activity
-// receipt. Every store this suite reaches is mocked, so the real `withDb` would
-// only add a Postgres the unit lane does not have.
 vi.mock("@repo/database", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   withDb: (await import("@/__tests__/utils/mock-with-db")).mockWithDb(),
@@ -174,9 +171,6 @@ describe("POST /entity-tags/batch", () => {
         TagEntityType.Artifact,
         entityIds,
         mockAuthContext.user.organizationId,
-        // ISS-10993: the receipt writer the route hands the INSERT, so the write
-        // owns the transaction both commit on and the service's post-commit
-        // GitHub label reconciliation stays outside it.
         expect.any(Function)
       );
     });

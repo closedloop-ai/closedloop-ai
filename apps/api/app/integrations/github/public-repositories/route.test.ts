@@ -7,7 +7,6 @@ const findOrCreateUserMock = vi.fn();
 const getDesktopManagedPopRequestFailureMock = vi.fn();
 const addPublicRepositoryMock = vi.fn();
 const removePublicRepositoryMock = vi.fn();
-const isPublicGithubReposEnabledMock = vi.fn();
 const organizationFindByIdMock = vi.fn();
 const resolveOrgHeaderMock = vi.fn();
 const touchLastUsedAtMock = vi.fn();
@@ -53,10 +52,6 @@ vi.mock("@/lib/auth/resolve-org-header", () => ({
   resolveOrgHeader: resolveOrgHeaderMock,
 }));
 
-vi.mock("@/lib/public-github-repos-feature", () => ({
-  isPublicGithubReposEnabled: isPublicGithubReposEnabledMock,
-}));
-
 vi.mock("./service", async () => {
   const actual = await vi.importActual<typeof import("./service")>("./service");
   return {
@@ -91,7 +86,7 @@ function deleteRequest(id = "public-repo-1"): NextRequest {
   );
 }
 
-describe("public-repositories route feature gating", () => {
+describe("public-repositories route", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     authMock.mockResolvedValue({
@@ -134,31 +129,7 @@ describe("public-repositories route feature gating", () => {
     removePublicRepositoryMock.mockResolvedValue(undefined);
   });
 
-  describe("when the feature flag is disabled", () => {
-    beforeEach(() => {
-      isPublicGithubReposEnabledMock.mockResolvedValue(false);
-    });
-
-    it("rejects POST before mutating", async () => {
-      const response = await POST(postRequest(), EMPTY_CONTEXT);
-
-      expect(response.status).toBe(403);
-      expect(addPublicRepositoryMock).not.toHaveBeenCalled();
-    });
-
-    it("rejects DELETE before mutating", async () => {
-      const response = await DELETE(deleteRequest(), EMPTY_CONTEXT);
-
-      expect(response.status).toBe(403);
-      expect(removePublicRepositoryMock).not.toHaveBeenCalled();
-    });
-  });
-
-  describe("when the feature flag is enabled", () => {
-    beforeEach(() => {
-      isPublicGithubReposEnabledMock.mockResolvedValue(true);
-    });
-
+  describe("public repository mutations", () => {
     it("allows POST to add a public repository", async () => {
       const response = await POST(postRequest(), EMPTY_CONTEXT);
 

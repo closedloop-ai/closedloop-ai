@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
 import { TagEntityType } from "@repo/api/src/types/tag";
+import {
+  UndoEntityType,
+  UndoMutationKind,
+} from "@repo/api/src/types/undo-command";
+import { UNDO_COMMAND_REGISTRY } from "@repo/api/src/types/undo-command-registry";
 import { DOC_SYNC_TOKEN_PATH } from "@repo/realtime-contract/protocol";
 import { test } from "vitest";
 import { serveDocumentAsset } from "../src/main/ipc/document-asset-proxy.js";
@@ -22,26 +27,7 @@ const documentRequests = [
     "POST",
     "/documents/00000000-0000-4000-8000-000000000001/attachments/resolve",
   ],
-  [
-    "POST",
-    "/documents/00000000-0000-4000-8000-000000000001/context-attachments",
-  ],
-  ["POST", "/documents/00000000-0000-4000-8000-000000000001/threads"],
-  [
-    "POST",
-    "/documents/00000000-0000-4000-8000-000000000001/threads/thread-1/replies",
-  ],
-  [
-    "POST",
-    "/documents/00000000-0000-4000-8000-000000000001/threads/thread-1/resolve",
-  ],
-  [
-    "POST",
-    "/documents/00000000-0000-4000-8000-000000000001/threads/thread-1/unresolve",
-  ],
-  ["POST", "/collaboration/auth"],
   ["POST", DOC_SYNC_TOKEN_PATH],
-  ["POST", "/artifact-links/pull-requests"],
   ["PUT", "/custom-fields/00000000-0000-4000-8000-000000000002"],
   ["POST", "/artifacts/related-sessions"],
   ["POST", "/artifact-links"],
@@ -94,6 +80,7 @@ test("keeps sibling endpoints and unrelated document methods closed", async () =
     ["POST", "/documents/00000000-0000-4000-8000-000000000001/admin"],
     ["POST", "/documents/00000000-0000-4000-8000-000000000001/versions/nested"],
     ["POST", "/collaboration/admin"],
+    ["POST", "/collaboration/auth"],
     ["POST", `${DOC_SYNC_TOKEN_PATH}/admin`],
     ["PUT", DOC_SYNC_TOKEN_PATH],
     ["PUT", "/documents/00000000-0000-4000-8000-000000000001/versions"],
@@ -109,16 +96,32 @@ test("keeps sibling endpoints and unrelated document methods closed", async () =
     ["DELETE", "/documents/summary"],
     ["PUT", "/custom-fields/references"],
     ["POST", "/integrations/linear/connect"],
-    // ISS-12435: the Run action's write was removed with Loops.
     ["POST", "/documents/00000000-0000-4000-8000-000000000001/run-loop"],
-    // ISS-12856: their document-detail callers were removed.
     [
       "POST",
       "/documents/00000000-0000-4000-8000-000000000001/context-attachments/gdrive",
     ],
+    [
+      "POST",
+      "/documents/00000000-0000-4000-8000-000000000001/context-attachments",
+    ],
+    ["POST", "/artifact-links/pull-requests"],
     ["POST", "/documents/00000000-0000-4000-8000-000000000001/judge-ratings"],
     ["POST", "/integrations/linear/export"],
     ["PUT", "/documents/00000000-0000-4000-8000-000000000001/rating"],
+    ["POST", "/documents/00000000-0000-4000-8000-000000000001/threads"],
+    [
+      "POST",
+      "/documents/00000000-0000-4000-8000-000000000001/threads/thread-1/replies",
+    ],
+    [
+      "POST",
+      "/documents/00000000-0000-4000-8000-000000000001/threads/thread-1/resolve",
+    ],
+    [
+      "POST",
+      "/documents/00000000-0000-4000-8000-000000000001/threads/thread-1/unresolve",
+    ],
   ]) {
     const { invoke, fetchCalls } = createHarness();
     const result = await invoke({ method, path, body: "{}" });
@@ -183,3 +186,66 @@ test("authenticated attachment responses mint capabilities fenced to the account
   assert.equal(response.status, 404);
 });
 const DOCUMENT_ASSET_URL_PATTERN = /^app:\/\/renderer\/document-assets\//;
+
+test("returns the doc-sync token body untouched, so the optional ownerUrl (ISS-13642) reaches the renderer's DocSyncRoom", async () => {
+  const upstream = {
+    success: true,
+    data: {
+      token: "t",
+      expiresAt: 1,
+      url: "wss://doc-sync.example",
+      ownerUrl: "wss://doc-sync.example/o/2",
+    },
+  };
+  const { invoke } = createHarness(
+    {},
+    new Response(JSON.stringify(upstream), {
+      status: 200,
+      statusText: "OK",
+      headers: { "content-type": "application/json" },
+    })
+  );
+
+  const result = await invoke({
+    method: "POST",
+    path: DOC_SYNC_TOKEN_PATH,
+    body: JSON.stringify({ room: "org-1:artifact:PRD-1" }),
+  });
+
+  assert.equal(result.kind, "response");
+  assert.deepEqual(JSON.parse(result.bodyText), upstream);
+});
+
+test("forwards the guarded move Undo batch unchanged (ISS-13995 all-or-nothing)", async () => {
+  const [root, child, origin, target] = [
+    "00000000-0000-4000-8000-000000000001",
+    "00000000-0000-4000-8000-000000000002",
+    "00000000-0000-4000-8000-000000000003",
+    "00000000-0000-4000-8000-000000000004",
+  ];
+  const calls = UNDO_COMMAND_REGISTRY[
+    UndoMutationKind.ArtifactProjectChange
+  ].inverse({
+    entity: { type: UndoEntityType.Artifact, ids: [root, child] },
+    priorValue: { [root]: origin, [child]: origin },
+    newValue: { [root]: target, [child]: target },
+  });
+  assert.equal(calls.length, 1);
+  const [call] = calls;
+  const { invoke, fetchCalls } = createHarness();
+  const body = JSON.stringify(call?.body);
+  const result = await invoke({
+    method: call?.method ?? "",
+    path: call?.path ?? "",
+    body,
+  });
+  assert.equal(result.kind, "response");
+  assert.equal(fetchCalls.length, 1);
+  assert.deepEqual(JSON.parse(String(fetchCalls[0].init.body)), {
+    artifactId: root,
+    additionalArtifactIds: [child],
+    targetProjectId: origin,
+    includeDownstream: false,
+    expectedProjectIdById: { [root]: target, [child]: target },
+  });
+});

@@ -1,16 +1,3 @@
-/**
- * Regression guard for the section-page snapshot's transaction bounds
- * (ISS-10472, marisolashgrove PR #9026).
- *
- * `resolveRootSectionPage` runs TWO statements under one `RepeatableRead`
- * snapshot, and both run the recursive root climb on the one connection the
- * interactive transaction pins. The readers this page exists for are the ones
- * past `MAX_TREE_ANCHORS` — exactly the ones with most to climb — so Prisma's
- * 5s default aborts them with a P2028 and 500s the board. The integration
- * fixtures are far too small to reach it, so nothing else fails if this call
- * site reverts to the default bounds.
- */
-
 import { ArtifactGroupByMode } from "@repo/api/src/types/artifact-group-by-mode";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -20,9 +7,6 @@ const { mockWithDb, mockTransaction } = vi.hoisted(() => ({
 }));
 
 vi.mock("@repo/database", () => ({
-  // `withDb(fn)` hands the callback a client whose `$transaction` is captured.
-  // The transaction callback is never invoked, so the assertion depends only on
-  // the options wired at the call site.
   withDb: mockWithDb,
   ArtifactType: { BRANCH: "BRANCH" },
   ArtifactSubtype: { FEATURE: "FEATURE", ISSUE: "ISSUE" },
@@ -37,7 +21,6 @@ vi.mock("@repo/database", () => ({
 
 import { resolveRootSectionPage } from "../assigned-tree-root-sections";
 
-/** The same budget `withStatusCountsSnapshot` pins for the sibling read. */
 const EXPECTED_SECTION_PAGE_TX_OPTIONS = {
   isolationLevel: "RepeatableRead",
   timeout: 30_000,

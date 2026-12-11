@@ -1,12 +1,3 @@
-/**
- * ISS-12552: Zod boundary for the `operationEvidence` a
- * Desktop syncs. Each shape object `satisfies Record<keyof T, …>`, so a field
- * added to a claim type fails `tsc` until this boundary learns it.
- *
- * Version-skewed by design: a claim this reader cannot parse (an unknown
- * source or kind a newer extractor emits, or a malformed one) is dropped on
- * its own and counted, never rejecting the session's whole payload.
- */
 import { z } from "zod";
 import {
   MAX_SYNCED_OPERATION_CLAIMS,
@@ -20,6 +11,7 @@ import {
   OperationClaimSource,
   type OperationClaimTarget,
   type OperationEvidenceCoverage,
+  type OperationEvidencePage,
   type SessionOperationEvidence,
   ToolResultState,
 } from "./operation-claims.ts";
@@ -54,9 +46,9 @@ const operationClaimShape = {
   inputTargets: z.array(claimTargetSchema).max(MAX_LIST_ITEMS).optional(),
   relatedTargets: z.array(claimTargetSchema).max(MAX_LIST_ITEMS).optional(),
   resultState: z.enum(ToolResultState).optional(),
-  operationIds: z.array(shortText).max(MAX_LIST_ITEMS).optional(),
+  operationIds: z.array(shortText).optional(),
   primaryResultEntity: z.object(resultEntityShape).optional(),
-  nestedReferenceSlugs: z.array(shortText).max(MAX_LIST_ITEMS).optional(),
+  nestedReferenceSlugs: z.array(shortText).optional(),
   referenceSlug: shortText.optional(),
   branch: shortText.optional(),
   requestKeys: z.array(shortText).max(MAX_LIST_ITEMS).optional(),
@@ -72,7 +64,6 @@ const operationClaimShape = {
   requestFingerprint: shortText.optional(),
 } satisfies Record<keyof OperationClaim, z.ZodType>;
 
-/** One claim; unknown keys from a newer extractor are dropped. */
 export const operationClaimSchema = z.object(operationClaimShape);
 
 const coverageShape = {
@@ -93,7 +84,17 @@ const coverageShape = {
 
 export const operationEvidenceCoverageSchema = z.object(coverageShape);
 
-/** The parsed evidence plus how many claims this reader could not parse. */
+const pageShape = {
+  index: count,
+  total: z.number().int().min(2).max(Number.MAX_SAFE_INTEGER),
+} satisfies Record<keyof OperationEvidencePage, z.ZodType>;
+
+const pageSchema = z
+  .object(pageShape)
+  .refine((page) => page.index < page.total)
+  .optional()
+  .catch(undefined);
+
 export type ParsedSessionOperationEvidence = SessionOperationEvidence & {
   unparsedClaims: number;
 };
@@ -102,36 +103,41 @@ const evidenceShape = {
   extractorVersion: z.number().int().positive(),
   digest: z.string().regex(DIGEST_RE),
   coverage: operationEvidenceCoverageSchema,
-  // No row-count ceiling: claims past the cap are dropped and counted below.
+
   claims: z.array(z.unknown()),
+  page: pageSchema,
 } satisfies Record<keyof SessionOperationEvidence, z.ZodType>;
 
-/**
- * A session's evidence snapshot. The snapshot's own fields must parse; each
- * claim is parsed separately so one this reader does not know drops alone. A
- * claim repeating an earlier claim's key is dropped and counted the same way:
- * the key is the stored row's identity, so a repeat would fail the session's
- * whole ingest. Claims past {@link MAX_SYNCED_OPERATION_CLAIMS} are dropped
- * and counted rather than rejecting the snapshot.
- */
-export const sessionOperationEvidenceSchema = z
-  .object(evidenceShape)
-  .transform((evidence): ParsedSessionOperationEvidence => {
-    const claims: OperationClaim[] = [];
-    const keys = new Set<string>();
-    for (const claim of evidence.claims) {
-      if (claims.length >= MAX_SYNCED_OPERATION_CLAIMS) {
-        break;
+export const sessionOperationEvidenceSchema = evidenceSchemaCappedAt(
+  MAX_SYNCED_OPERATION_CLAIMS
+);
+
+export const storedSessionOperationEvidenceSchema = evidenceSchemaCappedAt(
+  Number.POSITIVE_INFINITY
+);
+
+function evidenceSchemaCappedAt(maxClaims: number) {
+  return z
+    .object(evidenceShape)
+    .transform((evidence): ParsedSessionOperationEvidence => {
+      const claims: OperationClaim[] = [];
+      const keys = new Set<string>();
+      for (const claim of evidence.claims) {
+        if (claims.length >= maxClaims) {
+          break;
+        }
+        const parsed = operationClaimSchema.safeParse(claim);
+        if (parsed.success && !keys.has(parsed.data.claimKey)) {
+          keys.add(parsed.data.claimKey);
+          claims.push(parsed.data);
+        }
       }
-      const parsed = operationClaimSchema.safeParse(claim);
-      if (parsed.success && !keys.has(parsed.data.claimKey)) {
-        keys.add(parsed.data.claimKey);
-        claims.push(parsed.data);
-      }
-    }
-    return {
-      ...evidence,
-      claims,
-      unparsedClaims: evidence.claims.length - claims.length,
-    };
-  });
+      const { page, ...snapshot } = evidence;
+      return {
+        ...snapshot,
+        claims,
+        unparsedClaims: evidence.claims.length - claims.length,
+        ...(page ? { page } : {}),
+      };
+    });
+}

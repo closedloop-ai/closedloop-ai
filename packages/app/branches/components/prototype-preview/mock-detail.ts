@@ -1,5 +1,3 @@
-// Per-branch detail fixtures + the builder that assembles a BranchDetail from a
-// list row. Split out of mock.ts to stay under the 1000-line file ceiling.
 import { chartColor } from "@repo/design-system/components/ui/chart-colors";
 import { applyCanonicalBranchCosts } from "./branch-cost-fixtures";
 import {
@@ -44,14 +42,6 @@ const ACTOR_COLORS = Array.from({ length: 10 }, (_, index) =>
   chartColor(index)
 );
 
-/**
- * A per-branch detail scenario. Each scenario is internally consistent: its
- * trace actors, swimlane sessions, and timeline legend all describe the same
- * set of sessions, and its files/comments/PR body describe the same change. The
- * detail builder overlays the row's identity (name, repo, status, PR) on top so
- * the header always matches the list, while the deep data stays branch-specific
- * (not one canned fixture shared across every branch).
- */
 export type BranchScenario = {
   prBody: string;
   selectedPrBody?: string | null;
@@ -832,12 +822,6 @@ const SCENARIOS: Record<string, BranchScenario> = {
   ...buildVariantScenarios(SEED_SCENARIO),
 };
 
-/**
- * Build a populated detail fixture for a given list row. The header identity
- * (name, repo, status, PR) is seeded from the row; the deep data comes from a
- * branch-specific scenario (with a default), reconciled so the session count,
- * trace, swimlane, and timeline agree.
- */
 export function buildBranchDetail(
   row: BranchRow,
   options: { useFileCoverageFixtures?: boolean } = {}

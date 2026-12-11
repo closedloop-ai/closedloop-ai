@@ -1,11 +1,3 @@
-/**
- * ISS-12552 (Daveth Oakhurst, 2026-10-22): `attribution-evidence-policy` is off
- * by default for everyone. An organization PostHog gives no answer for reads
- * off at every server read site, end to end. Only the PostHog group
- * evaluation is replaced (it answers nothing); the gate, its request scope,
- * the Dev Mode path (no override in play) and the pinned-snapshot path (no
- * snapshot, or one without the key) all run for real.
- */
 import { randomUUID } from "node:crypto";
 import {
   isFeatureFlagEnabledForGroup,
@@ -19,6 +11,7 @@ import {
 } from "@repo/api/src/types/agent-session";
 import { LinkDirection, LinkType } from "@repo/api/src/types/artifact";
 import {
+  ATTRIBUTION_CONTRACT_VERSION,
   MCP_CLIENT_HEADER_VALUE,
   OperationEvidenceHeader,
   OperationEvidenceOutcome,
@@ -63,6 +56,7 @@ import {
   createTestUser,
 } from "@/__tests__/utils/db-helpers";
 import { agentSessionsService } from "@/app/agent-sessions/service";
+import { SESSION_ALLOCATION_POLICY_VERSION } from "@/app/agent-sessions/service/attribution/session-allocation-inputs";
 import { ARTIFACT_LINK_PAGE_SIZE } from "@/app/artifact-links/resolved-page";
 import { artifactLinksService } from "@/app/artifact-links/service";
 import { writeBranchSourceLink } from "@/app/branches/branch-source-link";
@@ -86,8 +80,14 @@ import {
   listRelatedSessions,
   listRelatedSessionsForArtifacts,
 } from "../related-sessions";
+import {
+  recordSessionAllocationInvalidation,
+  withSessionAllocationInvalidation,
+} from "./allocation-invalidation-sink";
 import { deriveCommittedImplementationEvidence } from "./derive-committed-implementation-evidence";
+import { recomputeRecordedAllocationInvalidations } from "./invalidate-session-allocations";
 import { persistSessionOperationEvidence } from "./persist-operation-evidence";
+import { projectCommittedAllocations } from "./project-committed-allocations";
 import { syncSessionEvidenceLinks } from "./session-evidence-links";
 
 vi.mock("@repo/analytics/feature-flags", async (importOriginal) => ({
@@ -253,6 +253,46 @@ describe.skipIf(!keys().DATABASE_URL)(
       ]);
 
       expect(await evidenceRowCount(fixture.organizationId)).toBe(0);
+      expect(isFeatureFlagEnabledForGroup).toHaveBeenCalled();
+    });
+
+    it("stores no allocation projection when the recorded sessions are recomputed", async () => {
+      const fixture = await seed();
+      await persistOutputMention(fixture);
+
+      await withSessionAllocationInvalidation(async () => {
+        await projectCommittedAllocations(
+          fixture.organizationId,
+          [fixture.sessionId],
+          []
+        );
+        await recomputeRecordedAllocationInvalidations();
+      });
+
+      expect(await allocationRowCount(fixture.organizationId)).toBe(0);
+      expect(await allocationShareCount(fixture.organizationId)).toBe(0);
+      expect(isFeatureFlagEnabledForGroup).toHaveBeenCalled();
+    });
+
+    it("stores no allocation projection, and leaves a stored row alone, when a WRITER's recorded sessions are recomputed", async () => {
+      const fixture = await seed();
+      await persistOutputMention(fixture);
+      await storeAllocationRow(fixture);
+
+      await withSessionAllocationInvalidation(async () => {
+        await withDb.tx(async () => {
+          await recordSessionAllocationInvalidation({
+            organizationId: fixture.organizationId,
+            sessionIds: [fixture.sessionId],
+          });
+          return Promise.resolve();
+        });
+        await recomputeRecordedAllocationInvalidations();
+      });
+
+      expect(await allocationRowCount(fixture.organizationId)).toBe(1);
+      expect(await allocationAsOf(fixture.sessionId)).toEqual(STORED_AS_OF);
+      expect(await allocationShareCount(fixture.organizationId)).toBe(0);
       expect(isFeatureFlagEnabledForGroup).toHaveBeenCalled();
     });
 
@@ -747,6 +787,45 @@ function evidenceLinkCount(organizationId: string) {
         },
       },
     })
+  );
+}
+
+const STORED_AS_OF = new Date("2026-10-01T00:00:00.000Z");
+
+function storeAllocationRow(fixture: Fixture) {
+  return withDb((db) =>
+    db.agentSessionAllocation.create({
+      data: {
+        sessionArtifactId: fixture.sessionId,
+        organizationId: fixture.organizationId,
+        contractVersion: ATTRIBUTION_CONTRACT_VERSION,
+        policyVersion: SESSION_ALLOCATION_POLICY_VERSION,
+        asOf: STORED_AS_OF,
+      },
+      select: { sessionArtifactId: true },
+    })
+  );
+}
+
+async function allocationAsOf(sessionId: string): Promise<Date | undefined> {
+  const row = await withDb((db) =>
+    db.agentSessionAllocation.findUnique({
+      where: { sessionArtifactId: sessionId },
+      select: { asOf: true },
+    })
+  );
+  return row?.asOf;
+}
+
+function allocationRowCount(organizationId: string) {
+  return withDb((db) =>
+    db.agentSessionAllocation.count({ where: { organizationId } })
+  );
+}
+
+function allocationShareCount(organizationId: string) {
+  return withDb((db) =>
+    db.agentSessionAllocationShare.count({ where: { organizationId } })
   );
 }
 

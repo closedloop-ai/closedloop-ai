@@ -1,13 +1,6 @@
-import type { Mock } from "vitest";
-import { vi } from "vitest";
-import { usableApiKeyWhere } from "@/lib/auth/usable-api-key-where";
+import { type Mock, vi } from "vitest";
+import { isRecord } from "@/lib/type-guards";
 
-/**
- * Fixed instant shared by the `service.branches.*.test.ts` siblings so
- * `lastSeenAt`/`createdAt`/`updatedAt` on `buildTarget()` and any
- * `usableApiKeyWhere()` expectation built alongside it describe the same
- * moment without each test file re-deriving its own clock.
- */
 export const now = new Date("2026-04-28T17:00:00.000Z");
 
 export function buildTarget(overrides: Record<string, unknown> = {}) {
@@ -32,55 +25,31 @@ export function buildTarget(overrides: Record<string, unknown> = {}) {
 
 type WithDbDouble = Mock & { tx: Mock };
 
-/**
- * Wires a fake Prisma client into a hoisted `withDb`/`withDb.tx` mock double.
- * Takes the double as a parameter (rather than closing over one) so it can be
- * shared by every `service.branches.*.test.ts` sibling, each of which must
- * declare its own `vi.hoisted`/`vi.mock` calls locally for hoisting to work.
- */
 export function installDb(withDb: WithDbDouble, db: unknown) {
-  const dbWithDefaults =
-    typeof db === "object" && db !== null
-      ? {
-          computeTargetHealthCheck: { deleteMany: vi.fn() },
-          ...db,
-        }
-      : db;
+  const client = withNoCloudSentinels(db);
   withDb.mockImplementation((callback: (db: unknown) => unknown) =>
-    callback(dbWithDefaults)
+    callback(client)
   );
   withDb.tx.mockImplementation((callback: (db: unknown) => unknown) =>
-    callback(dbWithDefaults)
+    callback(client)
   );
 }
 
 /**
- * The exact `apiKey.findMany` where-clause `loadProtectedGateways`
- * (`app/compute-targets/protected-gateways.ts`) issues, so a caller-side test
- * can pin the whole predicate a bound Desktop-managed key must satisfy
- * instead of `gatewayId` alone. `source` is passed in rather than imported
- * here so this builder stays a plain fixture with no dependency on a given
- * test file's `@repo/database` mock.
+ * Model an uncontended owner lock and no existing target unless the test
+ * provides its own query results.
  */
-export function protectedGatewayApiKeyWhere({
-  organizationId,
-  userId,
-  source,
-  gatewayIds,
-  asOf,
-}: {
-  organizationId: string;
-  userId: string;
-  source: string;
-  gatewayIds: string[];
-  asOf: Date;
-}) {
+export function withNoCloudSentinels(db: unknown): unknown {
+  if (!(isRecord(db) && isRecord(db.computeTarget))) {
+    return db;
+  }
   return {
-    organizationId,
-    userId,
-    source,
-    gatewayId: { in: gatewayIds },
-    boundPublicKey: { not: null },
-    ...usableApiKeyWhere(asOf),
+    ...db,
+    $executeRaw: db.$executeRaw ?? vi.fn().mockResolvedValue(0),
+    computeTarget: {
+      findFirst: vi.fn().mockResolvedValue(null),
+      findMany: vi.fn().mockResolvedValue([]),
+      ...db.computeTarget,
+    },
   };
 }

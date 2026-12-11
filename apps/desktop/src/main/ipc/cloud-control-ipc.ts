@@ -9,10 +9,7 @@ type IpcMainLike = {
 };
 
 type CloudControlIpcDeps = {
-  /** Reject IPC events whose sender is not the trusted renderer window. */
   isTrustedSender: (sender: unknown) => boolean;
-  getCloudCommandsPaused: () => boolean;
-  setCloudCommandsPaused: (paused: boolean) => void;
   getCloudConnectionEnabled: () => boolean;
   setCloudConnectionEnabled: (enabled: boolean) => void;
 };
@@ -21,18 +18,6 @@ export function registerCloudControlIpcHandlers(
   ipcMainLike: IpcMainLike,
   deps: CloudControlIpcDeps
 ): void {
-  ipcMainLike.handle(CloudControlIpcChannel.GetCloudCommandsPaused, () =>
-    deps.getCloudCommandsPaused()
-  );
-  ipcMainLike.handle(
-    CloudControlIpcChannel.SetCloudCommandsPaused,
-    (event, paused) => {
-      assertTrustedIpcSender(deps.isTrustedSender, event);
-      deps.setCloudCommandsPaused(Boolean(paused));
-      // Read back the post-set field: the setter is the source of truth.
-      return { paused: deps.getCloudCommandsPaused() };
-    }
-  );
   ipcMainLike.handle(CloudControlIpcChannel.GetCloudConnectionEnabled, () =>
     deps.getCloudConnectionEnabled()
   );

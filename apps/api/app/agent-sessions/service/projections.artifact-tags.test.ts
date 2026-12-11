@@ -1,13 +1,3 @@
-// ISS-8712: the Sessions LIST read projects the ORG TAG VOCABULARY — the generic
-// `TagArtifact` join a PRD, an Issue, or a Branch already carries — onto each
-// session row.
-//
-// Driven through `agentSessionsService.findSessions` rather than the projection
-// helper alone, because the contract under test spans three pieces that can each
-// be right on their own and wrong together: the SELECT joins `tagArtifacts` off
-// the row's own Artifact, the service passes the caller's org + capabilities,
-// and the projection scopes and shapes the result.
-
 import { ArtifactTagAvailability, TagColor } from "@repo/api/src/types/tag";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -21,6 +11,13 @@ vi.mock("@repo/database", async () => {
     "@/__tests__/support/agent-sessions/service.test-mocks"
   );
   return databaseModuleMock();
+});
+
+vi.mock("./session-list-compiled-read", async () => {
+  const { compiledSessionListReadModuleMock } = await import(
+    "@/__tests__/support/agent-sessions/service.test-mocks"
+  );
+  return compiledSessionListReadModuleMock();
 });
 
 vi.mock("@repo/observability/telemetry/metrics", async () => {
@@ -39,10 +36,6 @@ describe("Sessions list artifact-tag projection (ISS-8712)", () => {
     vi.clearAllMocks();
   });
 
-  // The trap this test exists to avoid: a single-tag, single-session fixture
-  // passes whether the join is keyed on the row's artifact or on nothing at all.
-  // Two sessions, each with its own tags plus a tag belonging to the other, is
-  // what actually pins that a row carries ITS OWN tags.
   it("gives each row only the tags joined to its own artifact", async () => {
     installSessions([
       buildSessionListRecord({
@@ -73,7 +66,6 @@ describe("Sessions list artifact-tag projection (ISS-8712)", () => {
       "alpha",
       "beta",
     ]);
-    // The other session's tags are absent here, not merely "not first".
     expect(byId.get("session-a")?.tags?.map((tag) => tag.name)).not.toContain(
       "gamma"
     );
@@ -117,9 +109,6 @@ describe("Sessions list artifact-tag projection (ISS-8712)", () => {
       tagPermissions: PERMISSIONS,
     });
 
-    // `Available` + `[]` is the computed answer "this session has no tags",
-    // which a cell may render as an empty picker. It must not be reachable by
-    // the un-batched path below, which never asked.
     expect(response.items[0]?.tagAvailability).toBe(
       ArtifactTagAvailability.Available
     );
@@ -138,9 +127,6 @@ describe("Sessions list artifact-tag projection (ISS-8712)", () => {
       filters: {},
     });
 
-    // Not `Unavailable`, and not an empty array: the KEYS are absent, so an
-    // in-process consumer reading `"tags" in item` sees the honest "this read
-    // never established who is asking" rather than a computed claim.
     const item = response.items[0];
     expect(item).toBeDefined();
     expect(Object.hasOwn(item as object, "tags")).toBe(false);

@@ -7,15 +7,9 @@ import {
 import { z } from "zod";
 import { docSyncConnectionContextSchema } from "../auth/connection-hooks";
 
-/** Who or what changed a document since its last callback, and when. */
 export type LedgerEntry = {
   sources: Set<DocSyncChangeSource>;
-  /**
-   * At most `DOC_SYNC_CALLBACK_MAX_EDITORS`, first come first kept; an id
-   * `docSyncCallbackIdSchema` refuses is not kept.
-   */
   editorUserIds: Set<string>;
-  /** Epoch milliseconds. */
   firstChangedAt: number;
   lastChangedAt: number;
 };
@@ -27,19 +21,10 @@ export type ChangeLedger = {
       "documentName" | "transactionOrigin" | "context"
     >
   ): void;
-  /** The document's entry, removed from the ledger. */
   take(documentName: string): LedgerEntry | undefined;
   forget(documentName: string): void;
 };
 
-/**
- * PLN-2200 T-7.2. A change from a client connection records `connection` and
- * the connection's user; one from a command's direct connection records the
- * command's source. A change from any other origin records nothing, so it
- * sends no callback. Entries are keyed by document name and forgotten on
- * unload, so the ledger is bounded by the loaded documents.
- */
-// lc-debt: per-process change ledger assumes one instance (PLN-2099 E2); upgrade path: record changes where the shared store lives once doc-sync scales out
 export function createChangeLedger({
   now = Date.now,
 }: {
@@ -106,10 +91,6 @@ const localContextSchema = z.object({
   source: z.enum(Object.values(DocSyncChangeSource)),
 });
 
-/**
- * Both entries' sources, editors (`older`'s first, still capped) and change
- * window; `undefined` when both are.
- */
 export function mergeLedgerEntries(
   older: LedgerEntry | undefined,
   newer: LedgerEntry | undefined

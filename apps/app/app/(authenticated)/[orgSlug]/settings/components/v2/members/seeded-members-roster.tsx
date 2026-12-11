@@ -12,14 +12,6 @@ import {
   RoleSelect,
 } from "@/app/(authenticated)/[orgSlug]/teams/components/member-row";
 
-/**
- * ISS-12135: the Members roster of a seeded vibe stack, either a `pnpm vibe up`
- * stack (no Clerk, so Clerk's `<OrganizationProfile>` renders nothing) or a
- * seeded Vercel vibe preview (whose Clerk organization is a real one, so the
- * embed would list its real members). The roster the API reports for the
- * seeded org (`GET /organizations/members`, read by the panel) is shown
- * read-only instead, in the team member rows the Teams screen ships.
- */
 export function SeededMembersRoster({
   currentUserId,
   labelledBy,
@@ -54,7 +46,6 @@ export function SeededMembersRoster({
   );
 }
 
-/** The team role whose shipped label names each organization role. */
 const TEAM_ROLE_FOR: Readonly<Record<OrganizationRole, TeamRole>> = {
   [OrganizationRole.Owner]: TeamRole.Owner,
   [OrganizationRole.Admin]: TeamRole.Admin,
@@ -77,6 +68,4 @@ function toBasicUser(member: {
   };
 }
 
-function ignore(): void {
-  // The roster is read-only: the seeded people are rows, not Clerk members.
-}
+function ignore(): void {}

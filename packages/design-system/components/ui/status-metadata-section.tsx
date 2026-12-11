@@ -18,7 +18,6 @@ import { type ReactNode, useId } from "react";
 type StatusMetadataOption = {
   value: string;
   label: string;
-  /** Rendered status icon for this option (owned by the domain caller). */
   icon: ReactNode;
 };
 
@@ -34,7 +33,6 @@ export type StatusMetadataSectionProps = {
   onStatusChange: (status: string) => void;
   onAssigneeChange: (user: User | null) => void;
   options: StatusMetadataOption[];
-  /** Domain-owned replacement for the status select. */
   statusControl?: (props: StatusMetadataControlFieldProps) => ReactNode;
   className?: string;
   layout?: "horizontal" | "vertical";
@@ -52,41 +50,24 @@ export function StatusMetadataSection({
   layout = "vertical",
 }: Readonly<StatusMetadataSectionProps>) {
   const statusId = useId();
-
-  // Field-labeled accessible name for the compact (metadata-bar) trigger, whose
-  // only visible text is the current value. Announces "Status: Approved" so a
-  // screen reader knows the control sets status, not just the current value.
-  const currentStatusLabel =
-    options.find((option) => option.value === status)?.label ?? status;
-  const statusAriaLabel = `Status: ${currentStatusLabel}`;
   const resolvedStatusControl = statusControl?.({
-    ariaLabel: statusAriaLabel,
+    ariaLabel: statusMetadataAriaLabel(options, status),
     id: statusId,
   });
-
-  const statusOptions = options.map((statusOption) => (
-    <SelectItem key={statusOption.value} value={statusOption.value}>
-      <span className="inline-flex items-center gap-1.5">
-        {statusOption.icon}
-        {statusOption.label}
-      </span>
-    </SelectItem>
-  ));
 
   const content =
     layout === "horizontal" ? (
       <>
-        {resolvedStatusControl ?? (
-          <Select onValueChange={onStatusChange} value={status}>
-            <SelectTrigger
-              aria-label={statusAriaLabel}
-              className="min-w-0 justify-start gap-1 [&>:last-child]:hidden"
-              size="sm"
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>{statusOptions}</SelectContent>
-          </Select>
+        {resolvedStatusControl ? (
+          <span className="inline-flex min-h-8 items-center rounded-md border border-input-border bg-input px-1 dark:bg-input">
+            {resolvedStatusControl}
+          </span>
+        ) : (
+          <StatusMetadataSelect
+            onStatusChange={onStatusChange}
+            options={options}
+            status={status}
+          />
         )}
         <UserSelectPopover
           ariaLabel="Assignee"
@@ -110,7 +91,7 @@ export function StatusMetadataSection({
               >
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent>{statusOptions}</SelectContent>
+              <SelectContent>{statusMetadataOptionItems(options)}</SelectContent>
             </Select>
           )}
         </div>
@@ -134,4 +115,49 @@ export function StatusMetadataSection({
       {content}
     </MetadataSection>
   );
+}
+
+export function StatusMetadataSelect({
+  disabled,
+  onStatusChange,
+  options,
+  status,
+}: Readonly<{
+  disabled?: boolean;
+  onStatusChange: (status: string) => void;
+  options: StatusMetadataOption[];
+  status: string;
+}>) {
+  return (
+    <Select disabled={disabled} onValueChange={onStatusChange} value={status}>
+      <SelectTrigger
+        aria-label={statusMetadataAriaLabel(options, status)}
+        className="min-w-0 justify-start gap-1 [&>:last-child]:hidden"
+        size="sm"
+      >
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>{statusMetadataOptionItems(options)}</SelectContent>
+    </Select>
+  );
+}
+
+function statusMetadataAriaLabel(
+  options: StatusMetadataOption[],
+  status: string
+): string {
+  const label =
+    options.find((option) => option.value === status)?.label ?? status;
+  return `Status: ${label}`;
+}
+
+function statusMetadataOptionItems(options: StatusMetadataOption[]) {
+  return options.map((statusOption) => (
+    <SelectItem key={statusOption.value} value={statusOption.value}>
+      <span className="inline-flex items-center gap-1.5">
+        {statusOption.icon}
+        {statusOption.label}
+      </span>
+    </SelectItem>
+  ));
 }

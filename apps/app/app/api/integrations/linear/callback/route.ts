@@ -13,13 +13,6 @@ import {
   type LinearErrorCode,
 } from "../linear-utils";
 
-/**
- * GET /api/integrations/linear/callback
- *
- * Handles the OAuth callback from Linear.
- * Validates state, then sends code + PKCE verifier to API for token exchange.
- * Token exchange happens in the API to keep client_secret there.
- */
 export async function GET(request: NextRequest): Promise<NextResponse> {
   try {
     const { userId, orgId, getToken } = await auth();
@@ -38,7 +31,6 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 
     const { searchParams } = new URL(request.url);
 
-    // Check for OAuth errors from Linear
     const error = searchParams.get("error");
     if (error) {
       const errorDescription = searchParams.get("error_description");
@@ -49,7 +41,6 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       return makeErrorRedirect(LINEAR_ERROR_CODES.OAUTH_FAILED);
     }
 
-    // Get code and state from URL
     const code = searchParams.get("code");
     const state = searchParams.get("state");
 
@@ -58,7 +49,6 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       return makeErrorRedirect(LINEAR_ERROR_CODES.MISSING_PARAMS);
     }
 
-    // Verify state (CSRF protection)
     const storedState = cookieStore.get(LINEAR_OAUTH_STATE_COOKIE)?.value;
     const codeVerifier = cookieStore.get(LINEAR_PKCE_VERIFIER_COOKIE)?.value;
 
@@ -67,7 +57,6 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       return makeErrorRedirect(LINEAR_ERROR_CODES.INVALID_STATE);
     }
 
-    // Timing-safe comparison (pad to equal length to avoid timing leak on length check)
     const stateMatch = verifyTimingSafe(storedState, state);
 
     if (!stateMatch) {
@@ -80,8 +69,6 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       return makeErrorRedirect(LINEAR_ERROR_CODES.INVALID_REQUEST);
     }
 
-    // Send code + verifier to API for token exchange
-    // Token exchange happens in API to keep client_secret there
     const clerkToken = await getToken();
     const apiResponse = await fetch(
       `${resolveApiOrigin(request)}/integrations/linear/connect`,
@@ -100,7 +87,6 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 
     if (!apiResponse.ok) {
       const errorBody = await apiResponse.text();
-      // Redact sensitive data from error logs - only log status and truncated message
       log.error("[linear/callback] Failed to connect Linear", {
         status: apiResponse.status,
         error:
@@ -121,7 +107,6 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       orgId,
     });
 
-    // Clear cookies and redirect using response object pattern (Next.js App Router best practice)
     const response = NextResponse.redirect(getSuccessRedirectUrl());
     response.cookies.delete(LINEAR_OAUTH_STATE_COOKIE);
     response.cookies.delete(LINEAR_PKCE_VERIFIER_COOKIE);
@@ -134,9 +119,6 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   }
 }
 
-/**
- * Timing-safe string comparison with padding to prevent timing attacks on length.
- */
 function verifyTimingSafe(expected: string, actual: string): boolean {
   const expectedBuffer = Buffer.from(expected, "utf8");
   const actualBuffer = Buffer.from(actual, "utf8");

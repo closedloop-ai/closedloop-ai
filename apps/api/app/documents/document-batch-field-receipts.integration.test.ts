@@ -58,11 +58,6 @@ type BatchRoute = (
   context: { params: Promise<Record<string, string>> }
 ) => Promise<Response>;
 
-/**
- * ISS-12552: an API-key batch status or priority update records
- * one UpdateFields receipt per document it applied to, in the batch's own
- * transaction. A document that already held the value is a no-op.
- */
 describe.skipIf(!keys().DATABASE_URL)(
   "ISS-12552 document batch field update receipts",
   () => {
@@ -72,7 +67,7 @@ describe.skipIf(!keys().DATABASE_URL)(
       name: string;
       route: BatchRoute;
       path: string;
-      body: Record<string, string>;
+      body: Record<string, string | null>;
     }>([
       {
         name: "batch-update-priority",
@@ -85,6 +80,18 @@ describe.skipIf(!keys().DATABASE_URL)(
         route: batchPriorityV2,
         path: PRIORITY_V2_ROUTE,
         body: { priority: Priority.High },
+      },
+      {
+        name: "batch-update-priority clear",
+        route: batchPriority,
+        path: BatchMutationRoute.DocumentsUpdatePriority,
+        body: { priority: null },
+      },
+      {
+        name: "batch-update-priority/v2 clear",
+        route: batchPriorityV2,
+        path: PRIORITY_V2_ROUTE,
+        body: { priority: null },
       },
       {
         name: "batch-update-status",
@@ -120,6 +127,149 @@ describe.skipIf(!keys().DATABASE_URL)(
         expect(await countReceipts(world.organizationId)).toBe(0);
       }
     );
+
+    it.each([
+      {
+        route: batchPriority,
+        path: BatchMutationRoute.DocumentsUpdatePriority,
+      },
+      { route: batchPriorityV2, path: PRIORITY_V2_ROUTE },
+    ])(
+      "ISS-13635 $path persists null, preserves unselected rows and records idempotent receipts",
+      async ({ route, path }) => {
+        const world = await harness.seedWorld();
+        const moved = await harness.seedDocument(world, "Clear priority");
+        const unchanged = await harness.seedDocument(world, "Already unset");
+        const unselected = await harness.seedDocument(world, "Unselected");
+        await withDb((db) =>
+          db.artifact.updateMany({
+            where: {
+              id: { in: [moved, unselected] },
+              organizationId: world.organizationId,
+            },
+            data: { priority: Priority.High },
+          })
+        );
+        const body = {
+          documentIds: [moved, unchanged, moved],
+          priority: null,
+          expectedPriorityById: { [moved]: Priority.High, [unchanged]: null },
+        };
+        const response = await route(
+          apiKeyRouteRequest("POST", path, body),
+          receiptRouteParams({})
+        );
+        expect(response.status).toBe(200);
+        expect(await readFields([moved, unchanged])).toEqual(
+          expect.arrayContaining([
+            { id: moved, status: DocumentStatus.Draft, priority: null },
+            { id: unchanged, status: DocumentStatus.Draft, priority: null },
+          ])
+        );
+        expect(await readFields([unselected])).toEqual([
+          {
+            id: unselected,
+            status: DocumentStatus.Draft,
+            priority: Priority.High,
+          },
+        ]);
+        const receipts = await readReceipts(world.organizationId);
+        expect(receipts).toHaveLength(2);
+        expect(receipts).toEqual(
+          expect.arrayContaining([
+            {
+              ...fieldReceipt(moved, OperationReceiptOutcome.Committed, [
+                "priority",
+              ]),
+              route: path,
+            },
+            {
+              ...fieldReceipt(unchanged, OperationReceiptOutcome.NoOp, []),
+              route: path,
+            },
+          ])
+        );
+        const repeated = await route(
+          apiKeyRouteRequest("POST", path, body),
+          receiptRouteParams({})
+        );
+        expect(repeated.status).toBe(200);
+        const afterRetry = await readReceipts(world.organizationId);
+        expect(afterRetry).toHaveLength(4);
+        expect(
+          afterRetry.filter(
+            (receipt) => receipt.outcome === OperationReceiptOutcome.NoOp
+          )
+        ).toHaveLength(3);
+      }
+    );
+
+    it.each([
+      {
+        route: batchPriority,
+        path: BatchMutationRoute.DocumentsUpdatePriority,
+      },
+      { route: batchPriorityV2, path: PRIORITY_V2_ROUTE },
+    ])(
+      "ISS-13635 $path rejects omitted and unknown targets without writes",
+      async ({ route, path }) => {
+        const world = await harness.seedWorld();
+        const id = await harness.seedDocument(world, "Kept");
+        for (const target of [
+          {},
+          { priority: "NONE" },
+          { priority: "INVALID" },
+        ]) {
+          const response = await route(
+            apiKeyRouteRequest("POST", path, {
+              documentIds: [id],
+              ...target,
+            }),
+            receiptRouteParams({})
+          );
+          expect(response.status).toBe(400);
+        }
+        expect(await countReceipts(world.organizationId)).toBe(0);
+      }
+    );
+
+    it("ISS-13635 keeps foreign and stale rows out of a nullable v2 write", async () => {
+      const foreignWorld = await harness.seedWorld();
+      const foreign = await harness.seedDocument(foreignWorld, "Foreign");
+      const world = await harness.seedWorld();
+      const eligible = await harness.seedDocument(world, "Eligible");
+      const stale = await harness.seedDocument(world, "Stale");
+      await withDb((db) =>
+        db.artifact.updateMany({
+          where: { id: { in: [eligible, stale, foreign] } },
+          data: { priority: Priority.High },
+        })
+      );
+      const response = await batchPriorityV2(
+        apiKeyRouteRequest("POST", PRIORITY_V2_ROUTE, {
+          documentIds: [eligible, stale, foreign],
+          priority: null,
+          expectedPriorityById: { [eligible]: Priority.High, [stale]: null },
+        }),
+        receiptRouteParams({})
+      );
+      expect(response.status).toBe(200);
+      expect(await readFields([eligible])).toEqual([
+        { id: eligible, status: DocumentStatus.Draft, priority: null },
+      ]);
+      expect(
+        (await readFields([stale, foreign])).map((row) => row.priority)
+      ).toEqual([Priority.High, Priority.High]);
+      expect(await readReceipts(world.organizationId)).toEqual([
+        {
+          ...fieldReceipt(eligible, OperationReceiptOutcome.Committed, [
+            "priority",
+          ]),
+          route: PRIORITY_V2_ROUTE,
+        },
+      ]);
+      expect(await countReceipts(foreignWorld.organizationId)).toBe(0);
+    });
 
     it("POST batch-update-status/v2 records the moved document and a no-op for one already holding the status", async () => {
       const world = await harness.seedWorld();

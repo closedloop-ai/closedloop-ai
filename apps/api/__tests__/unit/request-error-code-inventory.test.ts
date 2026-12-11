@@ -1,9 +1,3 @@
-/**
- * ISS-12168: every exported `*ErrorCode` object in the shared contract
- * packages is in the `request_completed` `error_code` set. A new one that is
- * not added to `REQUEST_ERROR_CODE_SOURCES` turns this red instead of being
- * dropped from the log.
- */
 import { describe, expect, it } from "vitest";
 import { readResponseErrorCode } from "@/lib/observability/request-error-code";
 

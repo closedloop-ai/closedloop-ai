@@ -9,14 +9,6 @@ import { useEffect } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TitleField } from "./use-inline-edit.test-support";
 
-/**
- * ISS-9589. A title handed down while the user is typing — another user's
- * rename, a refetch on focus or reconnect, the echo of an earlier save — used
- * to replace what they were typing. Each case lands that value BETWEEN the
- * typing and the save or cancel, and renders two fields so a rule that holds
- * every field, or none, cannot pass for one that holds only the dirty one.
- */
-
 afterEach(cleanup);
 
 describe("PRD-722 AC-5 DT-032 useInlineEdit under a live update", () => {
@@ -56,7 +48,6 @@ describe("PRD-722 AC-5 DT-032 useInlineEdit under a live update", () => {
   });
 
   it("saves the typing over a held update", () => {
-    // Never settles: what is pinned is the write the blur sends, not its echo.
     const onSave = vi.fn(() => new Promise<void>(() => undefined));
     const { rerender } = render(
       <TwoFields onSave={onSave} summary="Scope" title="Plan" />
@@ -73,9 +64,6 @@ describe("PRD-722 AC-5 DT-032 useInlineEdit under a live update", () => {
   });
 
   it("keeps a save the user made before the update's effects flushed", () => {
-    // whitlockk review, PR #7836: React commits the new title, then the next Enter
-    // lands before the field's effects run. The save never settles, so only the
-    // field's own decision can keep the typing on screen.
     const onSave = vi.fn(() => new Promise<void>(() => undefined));
     const { rerender } = render(
       <>
@@ -111,7 +99,6 @@ describe("PRD-722 AC-5 DT-032 useInlineEdit under a live update", () => {
     rerender(<TwoFields onSave={onSave} summary="Scope" title="Roadmap" />);
 
     expect(title).toHaveValue("Roadmap");
-    // Held, the blur would trim "Plan " and write it back over "Roadmap".
     fireEvent.blur(title);
     expect(onSave).not.toHaveBeenCalled();
   });
@@ -143,7 +130,6 @@ describe("PRD-722 AC-5 DT-032 useInlineEdit under a live update", () => {
   });
 });
 
-/** Two always-mounted fields on one page, as the project header renders them. */
 function TwoFields({
   onSave,
   summary,
@@ -169,11 +155,6 @@ function TwoFields({
   );
 }
 
-/**
- * Presses Enter in the Title field from a passive effect that runs BEFORE the
- * fields' own, because it is an earlier sibling: the window in which a real
- * keystroke can land between React committing a value and flushing effects.
- */
 function PressEnter({ press }: Readonly<{ press: boolean }>) {
   useEffect(() => {
     if (press) {

@@ -1,4 +1,3 @@
-/** SQL predicate for strict monitored-event UTC timestamps. */
 export function isoTimestampValidSql(value: string): string {
   const month = `CAST(substr(${value}, 6, 2) AS INTEGER)`;
   const day = `CAST(substr(${value}, 9, 2) AS INTEGER)`;
@@ -47,7 +46,6 @@ export function isoTimestampValidSql(value: string): string {
   )`;
 }
 
-/** SQL mirror for the persisted sync timestamp forms accepted by Date.parse. */
 export function syncTimestampValidSql(value: string): string {
   const trimmed = jsTrimSql(value);
   return `(
@@ -59,7 +57,6 @@ export function syncTimestampValidSql(value: string): string {
   )`;
 }
 
-/** ECMAScript-compatible whitespace trim used by activity SQL identities. */
 export function jsTrimSql(value: string): string {
   return `trim(${value}, ${jsWhitespaceSql()})`;
 }

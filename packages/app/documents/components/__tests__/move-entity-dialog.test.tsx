@@ -5,12 +5,23 @@ import {
   ProjectArtifactPlacementPosition,
   ProjectArtifactPlacementSource,
 } from "@repo/api/src/types/project-artifact-placement";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { lastToastAction } from "@repo/app/shared/test-fixtures/toast-action";
+import { QueryClient } from "@tanstack/react-query";
+import { cleanup, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { branchRowQueryKeys } from "../../../branches/hooks/branch-query-keys";
 import { MoveEntityDialog } from "../move-entity-dialog";
+import {
+  moveButton,
+  movedReceipt,
+  openPicker,
+  PROJECT_PICKER_NAME,
+  PROJECTS,
+  pickProject,
+  renderDialog,
+  selectionReceipt,
+} from "./support/move-entity-dialog-harness";
 
 const mockGet = vi.fn();
 const mockPost = vi.fn();
@@ -41,49 +52,8 @@ vi.mock("@repo/design-system/components/ui/sonner", () => ({
 }));
 
 const BATCH_MOVE_PATH = "/artifact-links/batch-move";
-const PROJECT_PICKER_NAME = "Select destination project";
 const SINGLE_DESCRIPTION_REGEX = /move this item to/;
 const BULK_DESCRIPTION_REGEX = /move these items to/;
-
-const PROJECTS = [
-  { id: "p-alpha", name: "Alpha" },
-  { id: "p-beta", name: "Beta" },
-  { id: "p-gamma", name: "Gamma" },
-];
-
-function renderDialog(ui: ReactNode) {
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  return render(
-    <QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>
-  );
-}
-
-async function openPicker(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByRole("combobox", { name: PROJECT_PICKER_NAME }));
-}
-
-async function pickProject(
-  user: ReturnType<typeof userEvent.setup>,
-  name: string
-) {
-  await openPicker(user);
-  await user.click(await screen.findByRole("option", { name }));
-}
-
-/**
- * The route's real receipt (`BatchMoveArtifactsResult`). The hook now reads it
- * to drive invalidation (ISS-9578), so a fixture that answers with anything
- * else is not exercising the production path.
- */
-function movedReceipt(artifactId: string) {
-  return { movedArtifacts: [{ id: artifactId, type: ArtifactType.Document }] };
-}
-
-function moveButton() {
-  return screen.getByRole("button", { name: "Move" });
-}
 
 describe("MoveEntityDialog", () => {
   beforeEach(() => {
@@ -133,6 +103,40 @@ describe("MoveEntityDialog", () => {
     expect(screen.queryByRole("option", { name: "Beta" })).toBeNull();
   });
 
+  // ISS-14491 E, Daveth Oakhurst 2026-11-24 ("option 2"): a project is left out
+  // only when every selected row is already in it.
+  it.each([
+    [
+      "offers every project to a selection spread across projects",
+      "p-alpha",
+      null,
+    ],
+    [
+      "leaves out the one project every selected row is already in",
+      "p-beta",
+      "Beta",
+    ],
+  ])("E %s", async (_name, firstProjectId, hidden) => {
+    const user = userEvent.setup({ delay: null });
+    const entities = [
+      { id: "doc-1", projectId: firstProjectId },
+      { id: "doc-2", projectId: "p-beta" },
+    ];
+    renderDialog(
+      <MoveEntityDialog entities={entities} onOpenChange={vi.fn()} open />
+    );
+
+    await waitFor(() => expect(mockGet).toHaveBeenCalled());
+    await openPicker(user);
+
+    expect(await screen.findByRole("option", { name: "Gamma" })).toBeVisible();
+    for (const name of ["Alpha", "Beta"]) {
+      expect(screen.queryByRole("option", { name }) === null).toBe(
+        name === hidden
+      );
+    }
+  });
+
   it("offers a disabled placeholder and keeps Move disabled when no other project exists", async () => {
     const user = userEvent.setup({ delay: null });
     mockGet.mockResolvedValue([{ id: "p-alpha", name: "Alpha" }]);
@@ -154,6 +158,111 @@ describe("MoveEntityDialog", () => {
     expect(placeholder).toHaveAttribute("aria-disabled", "true");
   });
 
+  it("offers Undo after moving and restores the root and downstream memberships", async () => {
+    const root = "11111111-1111-4111-8111-111111111111";
+    const child = "22222222-2222-4222-8222-222222222222";
+    const origin = "33333333-3333-4333-8333-333333333333";
+    const target = "44444444-4444-4444-8444-444444444444";
+    mockGet.mockResolvedValue([
+      { id: origin, name: "Origin" },
+      { id: target, name: "Destination" },
+    ]);
+    mockPost.mockResolvedValue({
+      movedArtifacts: [
+        { id: root, type: ArtifactType.Document },
+        { id: child, type: ArtifactType.Document },
+      ],
+      priorProjectIds: [
+        { artifactId: root, projectId: origin },
+        { artifactId: child, projectId: null },
+      ],
+    });
+    const user = userEvent.setup({ delay: null });
+    const branchClient = new QueryClient();
+    const invalidate = vi.spyOn(branchClient, "invalidateQueries");
+    renderDialog(
+      <MoveEntityDialog
+        entity={{ id: root, projectId: origin }}
+        extraQueryClients={[branchClient]}
+        onOpenChange={vi.fn()}
+        open
+      />
+    );
+    await pickProject(user, "Destination");
+    await user.click(moveButton());
+    await waitFor(() => expect(mockToastSuccess).toHaveBeenCalled());
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: branchRowQueryKeys.lists,
+    });
+    invalidate.mockClear();
+    lastToastAction(mockToastSuccess).onClick();
+    await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(3));
+    await waitFor(() =>
+      expect(invalidate).toHaveBeenCalledWith({
+        queryKey: branchRowQueryKeys.lists,
+      })
+    );
+    const everyRow = { [root]: target, [child]: target };
+    expect(mockPost).toHaveBeenNthCalledWith(2, BATCH_MOVE_PATH, {
+      artifactId: root,
+      additionalArtifactIds: [],
+      targetProjectId: origin,
+      includeDownstream: false,
+      expectedProjectIdById: everyRow,
+    });
+    expect(mockPost).toHaveBeenNthCalledWith(3, BATCH_MOVE_PATH, {
+      artifactId: child,
+      additionalArtifactIds: [],
+      targetProjectId: null,
+      includeDownstream: false,
+      expectedProjectIdById: { ...everyRow, [root]: origin },
+    });
+  });
+
+  it("sends no further Undo request once the first, guarding every row, is refused (ISS-13995)", async () => {
+    const root = "11111111-1111-4111-8111-111111111111";
+    const child = "22222222-2222-4222-8222-222222222222";
+    const origin = "33333333-3333-4333-8333-333333333333";
+    const target = "44444444-4444-4444-8444-444444444444";
+    mockGet.mockResolvedValue([
+      { id: origin, name: "Origin" },
+      { id: target, name: "Destination" },
+    ]);
+    mockPost
+      .mockResolvedValueOnce({
+        movedArtifacts: [
+          { id: root, type: ArtifactType.Document },
+          { id: child, type: ArtifactType.Document },
+        ],
+        priorProjectIds: [
+          { artifactId: root, projectId: origin },
+          { artifactId: child, projectId: null },
+        ],
+      })
+      .mockRejectedValueOnce(new Error("stale_project_id"));
+    const user = userEvent.setup({ delay: null });
+    renderDialog(
+      <MoveEntityDialog
+        entity={{ id: root, projectId: origin }}
+        onOpenChange={vi.fn()}
+        open
+      />
+    );
+    await pickProject(user, "Destination");
+    await user.click(moveButton());
+    await waitFor(() => expect(mockToastSuccess).toHaveBeenCalled());
+    lastToastAction(mockToastSuccess).onClick();
+    await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(2));
+    expect(mockPost).toHaveBeenLastCalledWith(
+      BATCH_MOVE_PATH,
+      expect.objectContaining({
+        expectedProjectIdById: { [root]: target, [child]: target },
+      })
+    );
+    await Promise.resolve();
+    expect(mockPost).toHaveBeenCalledTimes(2);
+  });
+
   it("moves a single entity with its downstream items and closes on success", async () => {
     const user = userEvent.setup({ delay: null });
     const onOpenChange = vi.fn();
@@ -168,11 +277,10 @@ describe("MoveEntityDialog", () => {
       />
     );
 
-    // An empty `entities` array falls through to the single `entity`.
     expect(screen.getByText(SINGLE_DESCRIPTION_REGEX)).toBeInTheDocument();
 
     await waitFor(() => expect(mockGet).toHaveBeenCalled());
-    // Nothing is chosen yet even though destinations are now available.
+
     await waitFor(() =>
       expect(
         screen.getByRole("combobox", { name: PROJECT_PICKER_NAME })
@@ -198,7 +306,7 @@ describe("MoveEntityDialog", () => {
     });
     expect(onOpenChange).toHaveBeenCalledWith(false);
     expect(onSuccess).toHaveBeenCalledTimes(1);
-    // The choice is cleared, so re-opening does not re-arm the last target.
+
     await waitFor(() =>
       expect(
         screen.getByRole("combobox", { name: PROJECT_PICKER_NAME })
@@ -238,6 +346,7 @@ describe("MoveEntityDialog", () => {
 
     expect(screen.getByText(BULK_DESCRIPTION_REGEX)).toBeInTheDocument();
     await waitFor(() => expect(mockGet).toHaveBeenCalled());
+    mockPost.mockResolvedValue(selectionReceipt(["doc-1", "doc-2"]));
     await pickProject(user, "Gamma");
     await user.click(moveButton());
 
@@ -246,15 +355,11 @@ describe("MoveEntityDialog", () => {
         "Moved 2 items successfully"
       )
     );
+
     expect(mockPost.mock.calls.map((call) => call[1])).toEqual([
       {
         artifactId: "doc-1",
-        targetProjectId: "p-gamma",
-        includeDownstream: true,
-        surface: ArtifactStatusEditSurface.Bulk,
-      },
-      {
-        artifactId: "doc-2",
+        additionalArtifactIds: ["doc-2"],
         targetProjectId: "p-gamma",
         includeDownstream: true,
         surface: ArtifactStatusEditSurface.Bulk,
@@ -398,7 +503,7 @@ describe("MoveEntityDialog", () => {
     );
     expect(onOpenChange).not.toHaveBeenCalled();
     expect(onSuccess).not.toHaveBeenCalled();
-    // The pending state clears in `finally`, so the user can retry.
+
     await waitFor(() => expect(moveButton()).toBeEnabled());
   });
 

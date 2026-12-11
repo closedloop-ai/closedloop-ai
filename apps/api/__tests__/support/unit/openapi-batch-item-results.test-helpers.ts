@@ -1,9 +1,3 @@
-/**
- * The reading half of `openapi-batch-item-results.test.ts` (ISS-9464): what the
- * App Router serves, what a Zod body actually enforces, and how much of the
- * published document one operation really covers. The suite keeps the
- * expectations; nothing here knows what they are.
- */
 import { readdirSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
@@ -41,18 +35,8 @@ export type Operation = {
 };
 
 const SCHEMA_REF_PATTERN = /#\/components\/schemas\/[A-Za-z0-9_]+/g;
-/** The `...` of a catch-all segment; `[...slug]` is still one `{slug}` path key. */
 const CATCH_ALL_PREFIX = /^\.\.\.?/;
 
-/**
- * The `/v2` route paths this app ships, read from the App Router tree the way
- * Next.js resolves them: a directory named `v2` holding a `route.ts`.
- *
- * Segments are translated, not copied. A route group contributes nothing to the
- * URL and a dynamic segment is spelled `{id}` in OpenAPI, so a `[id]` or `(x)`
- * passed through verbatim would produce a path no document can ever match and
- * red as "the spec omits a route" when the reader is what is wrong.
- */
 export function collectShippedV2Routes(
   directory: string,
   urlPrefix = ""
@@ -72,18 +56,12 @@ export function collectShippedV2Routes(
   return routes;
 }
 
-/** The keys a Zod object body actually accepts. */
 export function acceptedProperties(schema: {
   shape: Record<string, unknown>;
 }): string[] {
   return Object.keys(schema.shape).sort();
 }
 
-/**
- * The bounds a Zod member actually enforces, expressed as JSON Schema so the
- * published `minItems`/`maxItems` are compared against the validator itself
- * rather than against a number someone typed into both places.
- */
 export function enforcedArrayBound(
   schema: { shape: Record<string, z.ZodType> },
   field: string
@@ -91,17 +69,6 @@ export function enforcedArrayBound(
   return z.toJSONSchema(member(schema, field));
 }
 
-/**
- * The closed set a Zod member actually accepts, read off the member the way
- * {@link enforcedArrayBound} reads its bounds. A `z.enum` converts to `enum`
- * and a `z.literal` to a single `const`; both are the same claim about what the
- * route will take.
- *
- * Only usable where the member REFUSES everything outside the set. A `.catch`
- * upstream of the narrowing makes the vocabulary open at the wire however
- * closed it looks here — the batch PRIORITY `surface` is that case — so its
- * conversion is not an answer about what the route accepts.
- */
 export function enforcedVocabulary(
   schema: { shape: Record<string, z.ZodType> },
   field: string
@@ -120,26 +87,12 @@ export function enforcedVocabulary(
   return accepted.map(String);
 }
 
-/**
- * The shape of the `too_big` issue an `expected<Field>ById` container reports
- * for a map over its key cap, so {@link reportedKeyCap} reads a validated
- * number rather than casting an issue.
- */
 const KEY_CAP_ISSUE = z.object({
   code: z.literal(z.ZodIssueCode.too_big),
   maximum: z.number(),
   path: z.array(z.string()),
 });
 
-/**
- * The key cap the validator itself reported for `field`, read off its own
- * issue.
- *
- * NOT off `.success`: a map one key past the cap also breaks the "every key is
- * one of the selected ids" rule, so a bare rejection looks identical whether or
- * not anything still enforces the cap — which is how this case passed under a
- * validator whose cap had been loosened by one.
- */
 export function reportedKeyCap(
   result: { error?: { issues: readonly unknown[] } },
   field: string
@@ -153,15 +106,6 @@ export function reportedKeyCap(
   return undefined;
 }
 
-/**
- * One operation plus every component schema it reaches, transitively, as JSON
- * text.
- *
- * A scan over the operation alone sees `$ref` STRINGS where the shared response
- * lives, so the schemas six operations have in common — the ones likeliest to
- * grow the keyword a scan is hunting for — are exactly what it cannot see
- * (ISS-9464 review).
- */
 export function operationWithResolvedSchemas(
   operation: Operation,
   schemas: Record<string, JsonSchema>
@@ -180,18 +124,11 @@ export function operationWithResolvedSchemas(
   return JSON.stringify([operation, Object.fromEntries(resolved)]);
 }
 
-/** The component-schema names one value references, at any depth. */
 export function schemaRefNames(value: unknown): string[] {
   const refs = JSON.stringify(value).match(SCHEMA_REF_PATTERN) ?? [];
   return refs.map((ref) => ref.split("/").pop() as string);
 }
 
-/**
- * Every component-schema name one value reaches, following refs through the
- * schemas it lands on. A name with no definition is still returned, so a caller
- * checking that each one resolves sees the dangling one rather than the walk
- * quietly stopping at it.
- */
 export function reachableSchemaNames(
   value: unknown,
   schemas: Record<string, JsonSchema>
@@ -212,7 +149,6 @@ export function reachableSchemaNames(
   return [...seen];
 }
 
-/** The keys every one of these objects carries, and the keys any of them do. */
 export function sharedAndUnionKeys(objects: readonly object[]): {
   shared: string[];
   union: string[];
@@ -236,7 +172,6 @@ function member(
   return found;
 }
 
-/** One App Router directory's contribution to the URL Next.js serves it at. */
 function urlSegment(name: string): string {
   if (name.startsWith("(") && name.endsWith(")")) {
     return "";

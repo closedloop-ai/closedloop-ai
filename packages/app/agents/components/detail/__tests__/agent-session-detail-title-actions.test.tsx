@@ -1,19 +1,14 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { createAgentSessionDetailFixture } from "../agent-session-detail-fixtures";
-import { AgentSessionDetailView } from "../agent-session-detail-view";
+import { AgentSessionShellView } from "../agent-session-shell-view";
 import { withProviders } from "./agent-session-detail-view.test-helpers";
 
-/**
- * ISS-12539: the title row's `titleActions` slot is where session detail
- * places the data controls deletion entry point, on desktop and web alike,
- * since both draw this view. The fixture button stands in for the entry point.
- */
-describe("ISS-12539: AgentSessionDetailView titleActions", () => {
+describe("ISS-12539: AgentSessionShellView titleActions", () => {
   it("renders the actions in the session's title row", () => {
     render(
       withProviders(
-        <AgentSessionDetailView
+        <AgentSessionShellView
           backHref="/sessions"
           isLoading={false}
           session={createAgentSessionDetailFixture()}
@@ -34,7 +29,7 @@ describe("ISS-12539: AgentSessionDetailView titleActions", () => {
   it("renders nothing extra when a host passes no actions", () => {
     render(
       withProviders(
-        <AgentSessionDetailView
+        <AgentSessionShellView
           backHref="/sessions"
           isLoading={false}
           session={createAgentSessionDetailFixture()}

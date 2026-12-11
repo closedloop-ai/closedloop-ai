@@ -4,12 +4,6 @@ import { parseCodexRollout } from "./codex/parse-codex";
 import { parseCursorTranscript } from "./cursor/parse-cursor";
 import type { NormalizedSession, NormalizedToolUse } from "./types";
 
-// ISS-12552 (PRD-800 "Rollout"): with `attributionEvidence: false` each
-// parser reads a transcript as it did before PRD-800, which is how Desktop
-// parses with the attribution-evidence-policy flag off. Every case pairs the
-// off parse with the default (on) parse of the same lines, so a case cannot
-// pass because the fixture never exercised the evidence.
-
 const OPERATION_ID = "clop_01a14224-9b59-77ba-b518-16aaa9880991";
 const TS = "2026-10-20T10:00:00.000Z";
 

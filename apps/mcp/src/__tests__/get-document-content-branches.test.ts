@@ -29,7 +29,6 @@ describe("get-document-content selector guards", () => {
   });
 
   it("rejects a cursor whose base64url is not canonical", async () => {
-    // "AB" decodes to one 0x00 byte whose re-encoding is "AA".
     const get = vi.fn();
     const handler = makeHandler(get);
 

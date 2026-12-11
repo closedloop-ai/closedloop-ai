@@ -40,12 +40,6 @@ import {
 } from "./session-write-transaction";
 import type { AgentSessionUpdateResponse } from "./write-contract";
 
-/**
- * Execute one grouping-field update through the public session-write facade.
- * `recordWrite` runs on the update's own transaction with the artifact columns
- * that moved, so a receipt that cannot be stored rolls the update back
- * (ISS-12552).
- */
 async function updateSession(
   input: UpdateSessionInput,
   recordWrite?: RecordWriteInTransaction<SessionFieldsWrite>
@@ -121,7 +115,6 @@ async function updateSession(
   return { ok: true, value: { session } };
 }
 
-/** Named owner for the session grouping mutation contract. */
 export const sessionUpdateService = { updateSession };
 
 async function updateSessionInTx(
@@ -146,15 +139,10 @@ async function updateSessionInTx(
     status: requested.status,
     projectId:
       requested.projectId === undefined ? undefined : targets.projectId,
-    ownerUserId:
-      requested.ownerUserId === undefined ? undefined : targets.ownerUserId,
   };
   const artifactPatch = {
     ...(input.status === undefined ? {} : { status: input.status }),
     ...(input.projectId === undefined ? {} : { projectId: targets.projectId }),
-    ...(input.ownerUserId === undefined
-      ? {}
-      : { assigneeId: targets.ownerUserId }),
   };
 
   if (Object.keys(artifactPatch).length > 0) {
@@ -166,9 +154,6 @@ async function updateSessionInTx(
       },
       data: artifactPatch,
     });
-    // `updateMany` reports `{count: 0}` when the row is absent or belongs to
-    // another org, where `update` would throw. The count turns either case into
-    // the route's 404 instead of a silent successful no-op.
     if (updated.count !== 1) {
       throw new SessionWriteRefusal(Status.NotFound);
     }
@@ -195,21 +180,14 @@ async function updateSessionInTx(
     after: {
       status: input.status,
       projectId: input.projectId === undefined ? undefined : targets.projectId,
-      ownerUserId:
-        input.ownerUserId === undefined ? undefined : targets.ownerUserId,
     },
     provenance,
   });
-  // `input` already dropped every field the row held, so the patch's keys are
-  // exactly the columns this write moved.
   await recordWrite?.(tx, { changedFields: Object.keys(artifactPatch) });
 
   return {
     ok: true,
     value: {
-      ...(input.ownerUserId === undefined
-        ? {}
-        : { ownerUserId: targets.ownerUserId }),
       ...(input.projectId === undefined || before.projectId === undefined
         ? {}
         : {
@@ -217,15 +195,6 @@ async function updateSessionInTx(
               artifactId: input.sessionId,
               before: before.projectId,
               after: targets.projectId,
-            },
-          }),
-      ...(input.ownerUserId === undefined || before.ownerUserId === undefined
-        ? {}
-        : {
-            ownerChange: {
-              artifactId: input.sessionId,
-              before: before.ownerUserId,
-              after: targets.ownerUserId,
             },
           }),
       changes: buildSessionGroupingAnalyticsChanges(before, analyticsAfter),
@@ -247,15 +216,6 @@ function buildSessionTargetValidationChanges(
             after: input.projectId,
           },
         ]),
-    ...(input.ownerUserId === undefined ||
-    refusedField !== ArtifactFieldEditField.AssigneeId
-      ? []
-      : [
-          {
-            field: ArtifactFieldEditField.AssigneeId,
-            after: input.ownerUserId,
-          },
-        ]),
   ];
 }
 
@@ -269,7 +229,6 @@ async function applyGuards(
       before: {
         status?: string;
         projectId?: string | null;
-        ownerUserId?: string | null;
       };
     },
     StatusCode | AgentSessionFieldMutationError
@@ -278,10 +237,8 @@ async function applyGuards(
   const touchesArtifact =
     input.status !== undefined ||
     input.projectId !== undefined ||
-    input.ownerUserId !== undefined ||
     input.expectedStatus !== undefined ||
-    input.expectedProjectId !== undefined ||
-    input.expectedOwnerUserId !== undefined;
+    input.expectedProjectId !== undefined;
   const artifact = touchesArtifact
     ? await lockSessionArtifactRow(tx, input)
     : undefined;
@@ -292,7 +249,6 @@ async function applyGuards(
     artifact
       ? {
           ...staleArtifactGuards(input, artifact),
-          ...staleOwnerGuard(input, artifact.assigneeId),
         }
       : {}
   );
@@ -302,7 +258,6 @@ async function applyGuards(
   const locked = {
     status: artifact?.status,
     projectId: artifact?.projectId,
-    ownerUserId: artifact?.assigneeId,
   };
   return {
     ok: true,
@@ -315,37 +270,29 @@ function withoutUnchangedFields(
   locked: {
     status: string | undefined;
     projectId: string | null | undefined;
-    ownerUserId: string | null | undefined;
   }
 ): UpdateSessionInput {
-  const { status, projectId, ownerUserId, ...rest } = input;
+  const { status, projectId, ...rest } = input;
   return {
     ...rest,
     ...(status === undefined || status === locked.status ? {} : { status }),
     ...(projectId === undefined || projectId === locked.projectId
       ? {}
       : { projectId }),
-    ...(ownerUserId === undefined || ownerUserId === locked.ownerUserId
-      ? {}
-      : { ownerUserId }),
   };
 }
 
 type LockedSessionArtifactRow = {
   status: string;
   projectId: string | null;
-  assigneeId: string | null;
 };
 
 async function lockSessionArtifactRow(
   tx: TransactionClient,
   input: UpdateSessionInput
 ): Promise<LockedSessionArtifactRow | null> {
-  // A Session artifact without its session_detail row cannot be returned by
-  // the route's canonical list projection. Lock the joined pair first so an
-  // ISS-12251 detail-less row cannot commit a grouping write and then 404.
   const [row] = await tx.$queryRaw<LockedSessionArtifactRow[]>(Prisma.sql`
-    SELECT "status", "project_id" AS "projectId", "assignee_id" AS "assigneeId"
+    SELECT "status", "project_id" AS "projectId"
     FROM "artifacts"
     WHERE "id" = ${input.sessionId}::uuid
       AND "organization_id" = ${input.organizationId}::uuid
@@ -386,30 +333,6 @@ function staleArtifactGuards(
     };
   }
   return stale;
-}
-
-function staleOwnerGuard(
-  input: UpdateSessionInput,
-  currentOwnerUserId: string | null
-): AgentSessionStaleFields {
-  const { expectedOwnerUserId } = input;
-  if (
-    expectedOwnerUserId === undefined ||
-    !isStaleExpectation(
-      currentOwnerUserId,
-      input.ownerUserId,
-      expectedOwnerUserId
-    )
-  ) {
-    return {};
-  }
-  return {
-    ownerUserId: {
-      documentId: input.sessionId,
-      currentOwnerUserId,
-      expectedOwnerUserId,
-    },
-  };
 }
 
 type SessionUpdateWritten = SessionUpdateSideEffectFacts & {

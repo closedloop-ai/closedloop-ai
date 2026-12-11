@@ -11,7 +11,6 @@ import {
 } from "../../documents/hooks/use-favorite-artifact-ids";
 import type { BranchRow } from "../lib/branch-row";
 
-/** Connects cloud Branch artifact identities to the existing favorite store. */
 export function useBranchFavoritesController(): ProductGridFavoriteController<BranchRow> {
   const { favoriteIds, isUnavailable } = useFavoriteArtifactIds(
     useFavoriteArtifacts()

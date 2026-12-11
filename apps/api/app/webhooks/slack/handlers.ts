@@ -18,15 +18,10 @@ export type SlackResponse = {
   text: string;
 };
 
-/**
- * Resolve a SlackIntegration and the calling User from the Slack payload.
- * Returns null for both if the Slack team or user cannot be matched.
- */
 async function resolveSlackContext(payload: SlackSlashCommandPayload): Promise<{
   organizationId: string;
   userId: string;
 } | null> {
-  // Find the SlackIntegration by Slack teamId
   const integration = await withDb((db) =>
     db.slackIntegration.findFirst({
       where: { teamId: payload.team_id },
@@ -43,7 +38,6 @@ async function resolveSlackContext(payload: SlackSlashCommandPayload): Promise<{
 
   const { organizationId } = integration;
 
-  // Find the User by slackId within the organization
   const user = await withDb((db) =>
     db.user.findFirst({
       where: { slackId: payload.user_id, organizationId },
@@ -62,11 +56,6 @@ async function resolveSlackContext(payload: SlackSlashCommandPayload): Promise<{
   return { organizationId, userId: user.id };
 }
 
-/**
- * Parse the slash command text for a projectId and title.
- * Expected format: "<projectId> <title...>" or just "<title...>"
- * Returns { projectId, title } where projectId may be null.
- */
 function parseCreateIdeaText(text: string): {
   projectId: string | null;
   title: string;
@@ -76,30 +65,21 @@ function parseCreateIdeaText(text: string): {
     return { projectId: null, title: "" };
   }
 
-  // Split on whitespace; first token may be a project ID if it looks like a UUID/CUID
   const parts = trimmed.split(WHITESPACE_REGEX);
   const firstPart = parts[0];
 
-  // Heuristic: if the first word is a UUID-like or CUID-like string (>20 chars, no spaces),
-  // treat it as a projectId and the rest as the title.
   if (firstPart && firstPart.length > 20 && parts.length > 1) {
     const projectId = firstPart;
     const title = parts.slice(1).join(" ");
     return { projectId, title };
   }
 
-  // Otherwise the entire text is the title
   return { projectId: null, title: trimmed };
 }
 
-/**
- * Handle /symphony create-idea <text>
- * Creates a new PRD artifact for the calling user's organization.
- */
 export async function handleCreateIdea(
   payload: SlackSlashCommandPayload
 ): Promise<SlackResponse> {
-  // Step 1 & 2: Resolve org and user
   const context = await resolveSlackContext(payload);
   if (!context) {
     return {
@@ -110,7 +90,6 @@ export async function handleCreateIdea(
 
   const { organizationId, userId } = context;
 
-  // Step 3: Parse text for projectId and title
   const { projectId, title } = parseCreateIdeaText(payload.text);
 
   if (!title) {
@@ -127,7 +106,6 @@ export async function handleCreateIdea(
     };
   }
 
-  // Step 4: Validate projectId belongs to the org
   {
     const project = await withDb((db) =>
       db.project.findUnique({
@@ -144,7 +122,6 @@ export async function handleCreateIdea(
     }
   }
 
-  // Step 5: Create the artifact
   try {
     const artifact = await documentService.create(organizationId, userId, {
       type: DocumentType.Prd,
@@ -160,7 +137,6 @@ export async function handleCreateIdea(
       };
     }
 
-    // Step 6: Return success response
     return {
       response_type: "in_channel",
       text: `Idea created: *${artifact.title}* (ID: \`${artifact.id}\`). Open Closedloop to continue refining it.`,
@@ -176,14 +152,9 @@ export async function handleCreateIdea(
   }
 }
 
-/**
- * Handle /symphony status <identifier>
- * Returns the status of a project or artifact by ID or title fragment.
- */
 export async function handleGetStatus(
   payload: SlackSlashCommandPayload
 ): Promise<SlackResponse> {
-  // Resolve org and user
   const context = await resolveSlackContext(payload);
   if (!context) {
     return {
@@ -203,7 +174,6 @@ export async function handleGetStatus(
     };
   }
 
-  // Try to find artifact by ID first
   const artifact = await documentService.findById(identifier, organizationId);
 
   if (artifact) {
@@ -220,7 +190,6 @@ export async function handleGetStatus(
     };
   }
 
-  // Try to find a project by ID
   const project = await withDb((db) =>
     db.project.findUnique({
       where: { id: identifier, organizationId },

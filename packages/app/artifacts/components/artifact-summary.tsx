@@ -1,29 +1,36 @@
 "use client";
 
 import type { CustomFieldWithOptions } from "@repo/api/src/types/custom-field";
-import type {
-  DocumentWithProject,
-  FindDocumentsOptions,
-} from "@repo/api/src/types/document";
+import type { FindDocumentsOptions } from "@repo/api/src/types/document";
 import type { DocumentListSummary } from "@repo/api/src/types/document-list-summary";
+import type { ListQueryExpression } from "@repo/api/src/types/list-query-expression";
 import type { DocumentsCosts } from "@repo/app/documents/hooks/use-documents-costs";
-import {
-  buildDocumentsSummaryCardsFromRows,
-  DOCUMENTS_SUMMARY_PROVENANCE_ABSENT_DETAIL,
-  DocumentsSummaryCardId,
-} from "@repo/app/documents/lib/documents-summary-cards";
+import { DOCUMENTS_SUMMARY_PROVENANCE_ABSENT_DETAIL } from "@repo/app/documents/lib/documents-summary-cards";
 import type { ArtifactListShellController } from "@repo/app/shared/components/generic-artifact-surface/preview/components/artifact-list-shell-content";
 import { ArtifactKind } from "@repo/app/shared/components/generic-artifact-surface/preview/fixtures";
 import { getStartIsoForDays } from "@repo/app/shared/lib/format-utils";
+import {
+  MATCHING_TOTAL_PENDING,
+  MATCHING_TOTAL_UNAVAILABLE,
+  type MatchingTotal,
+  matchingTotalCardFields,
+  resolveMatchingTotal,
+} from "@repo/app/shared/lib/matching-total";
+import { sessionCostPerArtifact } from "@repo/app/shared/lib/session-cost";
 import { useMemo } from "react";
 import { ArtifactBar } from "./artifact-bar";
 import {
   ArtifactCostCardKey,
-  ArtifactCostReadPhase,
   artifactCostCards,
+  artifactCostReadPhase,
   artifactCostWindowLine,
+  artifactSessionCost,
+  artifactSessionCostCard,
 } from "./artifact-cost-cards";
-import { artifactMetricDefinitions } from "./artifact-list-model";
+import {
+  ARTIFACT_COST_PER_ARTIFACT_KEY,
+  artifactMetricDefinitions,
+} from "./artifact-list-model";
 import { artifactSummaryScope } from "./artifact-summary-scope";
 import { useArtifactSummaryReads } from "./use-artifact-summary-reads";
 
@@ -32,93 +39,98 @@ export function ArtifactSummary({
   controller,
   currentUserId,
   customFields,
-  documents,
-  complete,
   readLoading,
   readError,
   isUnsettled,
-  filterText,
+  listTotal,
+  listQueryRequest,
   searchParams,
 }: {
   artifactKind?: typeof ArtifactKind.Document | typeof ArtifactKind.Issue;
-  controller: ArtifactListShellController;
+  controller: Pick<
+    ArtifactListShellController,
+    | "filters"
+    | "dateDimension"
+    | "customFieldFilters"
+    | "extensionFilters"
+    | "extensionColumns"
+    | "visibleMetricKeys"
+  >;
   currentUserId: string;
-  /** Visible custom-field definitions, whose filters map to server facets. */
   customFields?: readonly CustomFieldWithOptions[];
-  documents: readonly DocumentWithProject[];
-  complete: boolean;
   readLoading: boolean;
   readError: boolean;
   isUnsettled: boolean;
-  filterText: string;
+  listTotal?: number | null;
+  listQueryRequest?: {
+    scope: FindDocumentsOptions;
+    expression: ListQueryExpression;
+  };
   searchParams: FindDocumentsOptions;
 }) {
-  const documentIds = useMemo(
-    () => documents.map((document) => document.id),
-    [documents]
-  );
   const { window, lookbackDays } = useCostWindow(controller.dateDimension);
-  const requested = artifactSummaryScope(
-    controller,
-    currentUserId,
-    filterText,
-    searchParams,
-    artifactKind,
-    complete ? documentIds : undefined,
-    customFields
-  );
+  const requested = listQueryRequest
+    ? {
+        params: {
+          ...listQueryRequest.scope,
+          listQuery: listQueryRequest.expression,
+        },
+        canSummarize: true,
+      }
+    : artifactSummaryScope(
+        controller,
+        currentUserId,
+        searchParams,
+        artifactKind,
+        customFields
+      );
   const { scope, summary, costs } = useArtifactSummaryReads({
     scope: requested,
-    searchParams,
-    cohortIds: complete ? documentIds : undefined,
-    documentIds,
     window,
-    summaryEnabled: requested.canSummarize && !isUnsettled && !readLoading,
-    costsEnabled:
-      (complete || requested.canSummarize) &&
+    summaryEnabled:
+      requested.canSummarize &&
       !isUnsettled &&
       !readLoading &&
-      !readError,
+      (listQueryRequest === undefined || !readError),
+    costsEnabled:
+      requested.canSummarize && !isUnsettled && !readLoading && !readError,
   });
-  const fallback = buildDocumentsSummaryCardsFromRows({
-    filterText: "",
-    rows: documents,
-  });
-  const count =
-    fallback.find((card) => card.id === DocumentsSummaryCardId.Total)?.value ??
-    null;
-  const updated =
-    fallback.find((card) => card.id === DocumentsSummaryCardId.UpdatedInWindow)
-      ?.value ?? null;
   const withheld = isUnsettled || readLoading || readError;
   const values: Record<string, number | null> = {
-    documents: null,
-    issues: null,
     "metric-four": null,
     "metric-five": null,
   };
-  const costCards = artifactCostCards(
-    artifactCostReadPhase({ isUnsettled, readLoading, readError, costs }),
-    costs.data
-  );
+  const costPhase = artifactCostReadPhase({
+    isUnsettled,
+    readLoading,
+    readError,
+    costs,
+  });
+  const costCards = artifactCostCards(costPhase, costs.data);
   const costWindowLine = artifactCostWindowLine(lookbackDays);
-  if (!withheld) {
-    if (complete) {
-      values.documents = count;
-      values["metric-five"] = updated;
-    }
-    if (
-      scope.canSummarize &&
-      summary.data &&
-      !summary.isError &&
-      !summary.isLoading
-    ) {
-      values.documents = summary.data.total;
-      values["metric-four"] = summary.data.producedByAgentSessions;
-      values["metric-five"] = summary.data.updatedInWindow;
-    }
+  if (
+    !withheld &&
+    scope.canSummarize &&
+    summary.data &&
+    !summary.isError &&
+    !summary.isLoading
+  ) {
+    values["metric-four"] = summary.data.producedByAgentSessions;
+    values["metric-five"] = summary.data.updatedInWindow;
   }
-  values.issues = values.documents;
+  const matchingTotal = artifactMatchingTotal({
+    canSummarize: scope.canSummarize,
+    isUnsettled,
+    listTotal,
+    readError,
+    readLoading,
+    summary,
+  });
+  // ISS-14621: the same view's attributed cost over its matching total.
+  const costPerArtifact = sessionCostPerArtifact(
+    artifactSessionCost(costPhase, costs.data),
+    matchingTotal
+  );
   const trends = artifactMetricTrendlines(
     settledMetricRead(withheld, scope.canSummarize, summary),
     settledMetricRead(withheld, true, costs)
@@ -127,12 +139,22 @@ export function ArtifactSummary({
   return (
     <ArtifactBar
       metrics={metrics.map((metric) => {
-        const base = { ...metric, sparkline: trends[metric.key] };
+        const base = {
+          ...metric,
+          // ISS-14493 IL-19: only a read that can deliver a trend holds its row.
+          reserveLoadingTrend: requested.canSummarize,
+          sparkline: trends[metric.key],
+        };
+        if (isMatchingTotalKey(metric.key)) {
+          return { ...base, ...matchingTotalCardFields(matchingTotal) };
+        }
+        if (metric.key === ARTIFACT_COST_PER_ARTIFACT_KEY) {
+          return { ...base, ...artifactSessionCostCard(costPerArtifact) };
+        }
         if (isCostCardKey(metric.key)) {
           return {
             ...base,
             ...costCards[metric.key],
-            // ISS-12599 decision 4: the cost-event window, in the info text.
             info: {
               what: metric.info.what,
               how: [metric.info.how, costWindowLine].filter(Boolean).join(" "),
@@ -145,6 +167,12 @@ export function ArtifactSummary({
             metric.key === "metric-four" && !scope.canSummarize
               ? DOCUMENTS_SUMMARY_PROVENANCE_ABSENT_DETAIL
               : undefined,
+          loading:
+            values[metric.key] == null &&
+            !readError &&
+            (isUnsettled ||
+              readLoading ||
+              (scope.canSummarize && summary.isLoading)),
           value: values[metric.key] ?? null,
         };
       })}
@@ -160,8 +188,10 @@ export function artifactMetricTrendlines(
   return {
     documents: summary?.trendlines?.total,
     issues: summary?.trendlines?.total,
-    "total-cost": costs?.trendlines?.totalEstimatedCost,
-    "median-cost": costs?.trendlines?.medianEstimatedCost,
+    [ArtifactCostCardKey.Total]: costSeries(
+      costs?.trendlines?.totalEstimatedCost,
+      costs?.trendlines?.measuredSubsetTotalEstimatedCost
+    ),
     "metric-four": summary?.trendlines?.producedByAgentSessions,
     "metric-five": summary?.trendlines?.updatedInWindow,
   };
@@ -177,7 +207,6 @@ function settledMetricRead<T>(
     : undefined;
 }
 
-/** The token-incurrence window the cost cards read, from the date dimension. */
 function useCostWindow(
   dateDimension: ArtifactListShellController["dateDimension"]
 ) {
@@ -199,30 +228,47 @@ const COST_CARD_KEYS: ReadonlySet<string> = new Set(
   Object.values(ArtifactCostCardKey)
 );
 
-/**
- * A pending listing read is loading; a failed listing read, or a cost read
- * that failed with nothing cached, is failed.
- * A disabled cost read is neither and settles with no data (the dash).
- */
-function artifactCostReadPhase({
+function costSeries(
+  full?: readonly (number | null)[],
+  measuredSubset?: readonly (number | null)[]
+): readonly (number | null)[] | undefined {
+  if (full?.some((day) => day !== null)) {
+    return full;
+  }
+  return measuredSubset ?? full;
+}
+
+function isMatchingTotalKey(key: string): boolean {
+  return key === "documents" || key === "issues";
+}
+
+function artifactMatchingTotal({
+  canSummarize,
   isUnsettled,
-  readLoading,
+  listTotal,
   readError,
-  costs,
+  readLoading,
+  summary,
 }: {
+  canSummarize: boolean;
   isUnsettled: boolean;
-  readLoading: boolean;
+  listTotal: number | null | undefined;
   readError: boolean;
-  costs: { data?: unknown; isLoading: boolean; isError: boolean };
-}): ArtifactCostReadPhase {
+  readLoading: boolean;
+  summary: { data?: DocumentListSummary; isError: boolean; isLoading: boolean };
+}): MatchingTotal {
   if (isUnsettled || readLoading) {
-    return ArtifactCostReadPhase.Loading;
+    return MATCHING_TOTAL_PENDING;
   }
-  // A failed background refetch keeps the last good figures TanStack holds.
-  if (readError || (costs.isError && costs.data === undefined)) {
-    return ArtifactCostReadPhase.Failed;
+  if (typeof listTotal === "number") {
+    return resolveMatchingTotal({ total: listTotal });
   }
-  return costs.isLoading
-    ? ArtifactCostReadPhase.Loading
-    : ArtifactCostReadPhase.Settled;
+  if (readError || !canSummarize) {
+    return MATCHING_TOTAL_UNAVAILABLE;
+  }
+  return resolveMatchingTotal({
+    failed: summary.isError,
+    pending: summary.isLoading,
+    total: summary.data?.total,
+  });
 }

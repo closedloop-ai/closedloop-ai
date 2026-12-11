@@ -67,11 +67,6 @@ describe("useImportGoogleDocs", () => {
     );
   });
 
-  // ISS-5013: the abandon path. Before the client deadline existed this request
-  // simply hung, so a rejection was unreachable; now it can reject at
-  // LONG_RUNNING_API_TIMEOUT_MS with documents already created server-side. On
-  // `onSuccess`-only invalidation the list would keep asserting its pre-import
-  // population. This test fails if the hook goes back to `onSuccess`.
   it("still invalidates documents when the import is abandoned at the deadline", async () => {
     mockApiClient.post.mockRejectedValueOnce(new Error("timed out"));
     const queryClient = createTestQueryClient();
@@ -89,8 +84,6 @@ describe("useImportGoogleDocs", () => {
     );
   });
 
-  // ISS-11741: the import modal passes its own `onError`; a caller that passes
-  // nothing keeps the shared client's generic toast.
   it("keeps the generic failure toast for a caller that passes no options", async () => {
     mockApiClient.post.mockRejectedValueOnce(new Error("import failed"));
     const { result } = renderHook(() => useImportGoogleDocs(), {
@@ -122,14 +115,6 @@ describe("useImportGoogleDocs", () => {
   });
 });
 
-/**
- * ISS-10316: `GoogleDriveCard` toasts every failed disconnect itself, so the
- * hook opts out of the shared client's default toast. Driven through the
- * PRODUCTION `makeQueryClient()`, whose default `mutations.onError` is live —
- * `createTestQueryClient()` has none, and a no-toast assertion against it would
- * pass for a hook that never set the flag. The control case below proves the
- * default handler toasts on this same client and mock.
- */
 describe("useDisconnectGoogle", () => {
   it("leaves the failure toast to the card instead of adding a second one", async () => {
     mockApiClient.delete.mockRejectedValueOnce(new Error(DISCONNECT_REJECTION));
@@ -146,7 +131,6 @@ describe("useDisconnectGoogle", () => {
     await waitFor(() => expect(result.current.isError).toBe(true));
     expect(mockApiClient.delete).toHaveBeenCalledWith("/integrations/google");
     expect(mockToastError).not.toHaveBeenCalled();
-    // Suppressing the toast must not swallow the rejection the card catches.
     expect((result.current.error as Error).message).toBe(DISCONNECT_REJECTION);
   });
 

@@ -1,6 +1,5 @@
 import { ArtifactStatusEditSurface } from "@repo/api/src/types/artifact-status-contract";
 import {
-  BATCH_ITEM_FAILURE_MESSAGE,
   BatchItemFailureCode,
   type BatchMutationResponse,
   batchItemApplied,
@@ -16,18 +15,21 @@ import {
   DocumentStatusMutationErrorCode,
   DocumentStatusMutationOperation,
 } from "@repo/api/src/types/document-status-mutation";
-import { UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY } from "@repo/api/src/types/universal-artifact-status-flag";
+import { TagColor, type TagSummary } from "@repo/api/src/types/tag";
 import type { DocumentRowData } from "@repo/app/documents/lib/artifact-row-adapter";
 import { ApiError } from "@repo/app/shared/api/api-error";
+import { BULK_UNDO_LABEL } from "@repo/app/shared/bulk-actions/bulk-selection-copy";
 import { artifactStatusLabel } from "@repo/app/shared/components/artifact-status/artifact-status-presentation";
 import { documentStatusFacet } from "@repo/app/shared/lib/artifact-status-adapter";
-import { ARTIFACT_PRIORITY_SURFACES_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
+import { PRIORITY_LABELS } from "@repo/app/shared/lib/priority-constants";
+import { AppCoreStoryProviders } from "@repo/app/shared/storybook/decorators";
 import { makeArtifact } from "@repo/app/shared/test-fixtures/documents";
 import { appliedTagMessage } from "@repo/app/tags/lib/bulk-tag-labels";
 import type { TableBulkSelectionControls } from "@repo/design-system/components/ui/table-bulk-actions";
 import { render, renderHook, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { useBulkStatusAction } from "../bulk-status-picker";
 import { DocumentsBulkActions } from "../documents-bulk-actions";
 
@@ -38,14 +40,19 @@ const BATCH_UPDATE_PRIORITY = vi.hoisted(() => vi.fn());
 const FEATURE_FLAGS = vi.hoisted(() => new Map<string, boolean>());
 const TOAST_ERROR = vi.hoisted(() => vi.fn());
 const TOAST_SUCCESS = vi.hoisted(() => vi.fn());
+const TOAST_WARNING = vi.hoisted(() => vi.fn());
 const TAGS = vi.hoisted(() => ({
-  value: [] as { id: string; name: string }[],
+  value: [] as TagSummary[],
 }));
 
 vi.mock("@repo/app/documents/hooks/use-documents", () => ({
   useBatchUpdatePriority: () => ({
     isPending: false,
     mutate: BATCH_UPDATE_PRIORITY,
+    mutateAsync: (input: unknown) =>
+      new Promise<BatchMutationResponse>((resolve, reject) =>
+        BATCH_UPDATE_PRIORITY(input, { onSuccess: resolve, onError: reject })
+      ),
   }),
   useBatchUpdateStatus: () => ({
     isPending: false,
@@ -58,25 +65,17 @@ vi.mock("@repo/app/shared/feature-flags/use-feature-flag-enabled", () => ({
   useFeatureFlagEnabledOptional: (key: string) =>
     FEATURE_FLAGS.get(key) ?? false,
 }));
-vi.mock("@repo/app/tags/hooks/use-tags", () => ({
-  useBatchApplyTag: () => ({ isPending: false, mutate: BATCH_APPLY_TAG }),
-  useTags: () => ({ data: TAGS.value }),
-}));
 vi.mock("@repo/design-system/components/ui/sonner", () => ({
-  toast: { error: TOAST_ERROR, success: TOAST_SUCCESS },
+  toast: { error: TOAST_ERROR, success: TOAST_SUCCESS, warning: TOAST_WARNING },
 }));
-
-/**
- * ISS-8942 — the project table's status and tag pickers ARE bulk-action
- * descriptors now: one list, one renderer, the selection handed down rather
- * than read out of a prop each picker held for itself.
- */
 
 const SELECTED_IDS = ["doc-1", "doc-2"];
 const STATUS_TRIGGER = /^Change Status$/;
 const TAG_TRIGGER = /^Add Tag$/;
 const PRIORITY_TRIGGER = /^Change Priority$/;
 const HIGH_PRIORITY_OPTION = /^High$/;
+const PARTIAL_DRAFT_SENTENCE =
+  /^Updated 1 of 2 items to .*Draft.*\. 1 failed\.$/;
 const DRAFT_OPTION = /Draft/;
 const TAG_OPTION = /Needs review/;
 
@@ -90,12 +89,35 @@ function Harness({
   selection: TableBulkSelectionControls;
 }) {
   return (
-    <DocumentsBulkActions
-      onClear={selection.clear}
-      onRetain={selection.retain}
-      rowIds={rowIds}
-      selectedRows={selectedRows}
-    />
+    <AppCoreStoryProviders
+      apiRoutes={[
+        { method: "GET", path: "/tags", respond: () => TAGS.value },
+        {
+          method: "POST",
+          path: "/entity-tags/batch/v2",
+          respond: ({ body }) => {
+            const input = tagBatchInputSchema.parse(body);
+            return new Promise((resolve, reject) =>
+              BATCH_APPLY_TAG(body, {
+                onSuccess: ({ appliedCount }: { appliedCount: number }) =>
+                  resolve({
+                    results: input.entityIds.map(batchItemApplied),
+                    appliedCount,
+                  }),
+                onError: reject,
+              })
+            );
+          },
+        },
+      ]}
+    >
+      <DocumentsBulkActions
+        onClear={selection.clear}
+        onRetain={selection.retain}
+        rowIds={rowIds}
+        selectedRows={selectedRows}
+      />
+    </AppCoreStoryProviders>
   );
 }
 
@@ -108,7 +130,39 @@ describe("the project table's bulk pickers as descriptors", () => {
     FEATURE_FLAGS.clear();
     TOAST_ERROR.mockReset();
     TOAST_SUCCESS.mockReset();
-    TAGS.value = [{ id: "tag-1", name: "Needs review" }];
+    TOAST_WARNING.mockReset();
+    TAGS.value = [{ id: "tag-1", name: "Needs review", color: TagColor.Blue }];
+    BATCH_UPDATE_STATUS_ASYNC.mockImplementation(
+      (input: unknown) =>
+        new Promise<BatchMutationResponse>((resolve, reject) =>
+          BATCH_UPDATE_STATUS(input, { onSuccess: resolve, onError: reject })
+        )
+    );
+  });
+
+  it("orders an Issues-only menu by the issue lifecycle (ISS-13633)", () => {
+    const { result } = renderHook(() =>
+      useBulkStatusAction(
+        SELECTED_IDS.map((id) =>
+          makeArtifact({
+            id,
+            type: DocumentType.Feature,
+            status: IssueStatus.Todo,
+          })
+        ),
+        SELECTED_IDS
+      )
+    );
+    expect(result.current?.options.map((option) => option.id)).toEqual([
+      IssueStatus.Triage,
+      IssueStatus.Backlog,
+      IssueStatus.Todo,
+      IssueStatus.InProgress,
+      IssueStatus.InReview,
+      IssueStatus.Blocked,
+      IssueStatus.Done,
+      IssueStatus.Canceled,
+    ]);
   });
 
   it("renders both actions from ONE descriptor list", () => {
@@ -118,24 +172,12 @@ describe("the project table's bulk pickers as descriptors", () => {
     expect(screen.getByRole("button", { name: TAG_TRIGGER })).toBeVisible();
   });
 
-  // The gate decides only whether priority JOINS the list; its two neighbours
-  // are asserted present in both states so a closed gate cannot pass by
-  // rendering nothing at all.
-  it("offers priority only once its gate is open", () => {
+  it("offers priority beside status", () => {
     render(<Harness selection={{ clear: vi.fn(), retain: vi.fn() }} />);
     expect(
-      screen.queryByRole("button", { name: PRIORITY_TRIGGER })
-    ).not.toBeInTheDocument();
+      screen.getByRole("button", { name: PRIORITY_TRIGGER })
+    ).toBeVisible();
     expect(screen.getByRole("button", { name: STATUS_TRIGGER })).toBeVisible();
-
-    FEATURE_FLAGS.set(ARTIFACT_PRIORITY_SURFACES_FEATURE_FLAG_KEY, true);
-    render(<Harness selection={{ clear: vi.fn(), retain: vi.fn() }} />);
-    expect(
-      screen.getAllByRole("button", { name: PRIORITY_TRIGGER })[0]
-    ).toBeVisible();
-    expect(
-      screen.getAllByRole("button", { name: STATUS_TRIGGER })[0]
-    ).toBeVisible();
   });
 
   it("sends the status batch exactly the selected row ids", async () => {
@@ -152,8 +194,6 @@ describe("the project table's bulk pickers as descriptors", () => {
     expect(BATCH_UPDATE_STATUS.mock.calls[0]?.[0]).toMatchObject({
       documentIds: SELECTED_IDS,
     });
-    // Nothing landed yet — the mutation mock never calls back — so the
-    // selection must still be the reader's.
     expect(clear).not.toHaveBeenCalled();
   });
 
@@ -207,9 +247,9 @@ describe("the project table's bulk pickers as descriptors", () => {
 
     await waitFor(() => expect(retain).toHaveBeenCalledWith([SELECTED_IDS[1]]));
     expect(clear).not.toHaveBeenCalled();
-    expect(TOAST_ERROR).toHaveBeenCalledWith(
-      BATCH_ITEM_FAILURE_MESSAGE[BatchItemFailureCode.StaleStatus]
-    );
+    expect(TOAST_WARNING).toHaveBeenCalledOnce();
+    expect(TOAST_WARNING.mock.calls[0]?.[0]).toMatch(PARTIAL_DRAFT_SENTENCE);
+    expect(TOAST_ERROR).not.toHaveBeenCalled();
   });
 
   it("uses stale-write copy when the selected rows changed before the batch finished", async () => {
@@ -238,13 +278,8 @@ describe("the project table's bulk pickers as descriptors", () => {
     expect(clear).not.toHaveBeenCalled();
   });
 
-  // ISS-9443: the bar is the `bulk` surface, and the telemetry event is only
-  // attributable if the request says so. Without the field the API counts
-  // nothing for this control at all, and nothing else in the payload could tell
-  // a bulk write from an inline one.
   it("names itself as the bulk surface on the priority batch", async () => {
     const user = userEvent.setup();
-    FEATURE_FLAGS.set(ARTIFACT_PRIORITY_SURFACES_FEATURE_FLAG_KEY, true);
     render(<Harness selection={{ clear: vi.fn(), retain: vi.fn() }} />);
 
     await user.click(
@@ -268,7 +303,6 @@ describe("the project table's bulk pickers as descriptors", () => {
     const user = userEvent.setup();
     const clear = vi.fn();
     const retain = vi.fn();
-    FEATURE_FLAGS.set(ARTIFACT_PRIORITY_SURFACES_FEATURE_FLAG_KEY, true);
     BATCH_UPDATE_PRIORITY.mockImplementation(
       (
         _input: unknown,
@@ -293,13 +327,14 @@ describe("the project table's bulk pickers as descriptors", () => {
 
     await waitFor(() => expect(retain).toHaveBeenCalledWith([SELECTED_IDS[1]]));
     expect(clear).not.toHaveBeenCalled();
-    expect(TOAST_ERROR).toHaveBeenCalledWith(
-      BATCH_ITEM_FAILURE_MESSAGE[BatchItemFailureCode.StalePriority]
+    expect(TOAST_WARNING).toHaveBeenCalledOnce();
+    expect(TOAST_WARNING.mock.calls[0]?.[0]).toBe(
+      `Updated 1 of 2 items to ${PRIORITY_LABELS[Priority.High]}. 1 failed.`
     );
+    expect(TOAST_ERROR).not.toHaveBeenCalled();
   });
 
   it("omits status when the universal champion sees explicit bulk denial", () => {
-    FEATURE_FLAGS.set(UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY, true);
     const denied = makeArtifact({
       statusMutation: {
         allowedStatuses: [DocumentStatus.Draft],
@@ -338,7 +373,6 @@ describe("the project table's bulk pickers as descriptors", () => {
   });
 
   it("keeps the page status picker but filters choices by applicable-row capability", () => {
-    FEATURE_FLAGS.set(UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY, true);
     const applicable = makeArtifact({
       id: "doc-1",
       statusMutation: mutationCapability([DocumentStatus.Draft]),
@@ -369,7 +403,6 @@ describe("the project table's bulk pickers as descriptors", () => {
   });
 
   it("uses the status mutation hook for registry execution", async () => {
-    FEATURE_FLAGS.set(UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY, true);
     const row = makeArtifact({
       id: "doc-1",
       statusMutation: mutationCapability([DocumentStatus.Draft]),
@@ -395,7 +428,6 @@ describe("the project table's bulk pickers as descriptors", () => {
   });
 
   it("omits status for a mixed selection containing a non-document row", () => {
-    FEATURE_FLAGS.set(UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY, true);
     const document = makeArtifact({ id: "doc-1" });
     const single = render(
       <Harness
@@ -423,8 +455,6 @@ describe("the project table's bulk pickers as descriptors", () => {
   });
 
   it("omits status when any selected row has unrecognized raw evidence", () => {
-    FEATURE_FLAGS.set(UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY, true);
-
     render(
       <Harness
         selectedRows={[
@@ -443,7 +473,6 @@ describe("the project table's bulk pickers as descriptors", () => {
 
   it("offers only the producer-authorized bulk targets", async () => {
     const user = userEvent.setup();
-    FEATURE_FLAGS.set(UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY, true);
     const row = makeArtifact({
       statusMutation: mutationCapability([DocumentStatus.Draft]),
     });
@@ -469,7 +498,6 @@ describe("the project table's bulk pickers as descriptors", () => {
   });
 
   it("omits the action when selected rows have no common allowed target", () => {
-    FEATURE_FLAGS.set(UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY, true);
     const first = makeArtifact({
       id: "doc-1",
       statusMutation: mutationCapability([DocumentStatus.Draft]),
@@ -496,6 +524,7 @@ describe("the project table's bulk pickers as descriptors", () => {
     render(
       <Harness
         rowIds={["doc-9"]}
+        selectedRows={[makeArtifact({ id: "doc-9" })]}
         selection={{ clear: vi.fn(), retain: vi.fn() }}
       />
     );
@@ -510,10 +539,6 @@ describe("the project table's bulk pickers as descriptors", () => {
     });
   });
 
-  // DT-B06: the Documents tag action now renders through the shared picker, so
-  // its completion callbacks are pinned through the rendered control. Changed
-  // by operator ruling on the ISS-12305 review (Asana precedent): a successful
-  // write keeps the selection.
   it.each([0, 2])(
     "keeps the selection and closes the picker once a tag write reports %i applied",
     async (appliedCount) => {
@@ -533,7 +558,10 @@ describe("the project table's bulk pickers as descriptors", () => {
 
       await waitFor(() =>
         expect(TOAST_SUCCESS).toHaveBeenCalledWith(
-          appliedTagMessage(TAGS.value[0]?.name ?? "", appliedCount)
+          appliedTagMessage(TAGS.value[0]?.name ?? "", appliedCount),
+          ...(appliedCount > 0
+            ? [{ action: expect.objectContaining({ label: BULK_UNDO_LABEL }) }]
+            : [])
         )
       );
       await waitFor(() =>
@@ -587,3 +615,5 @@ function mutationCapability(allowedStatuses: DocumentStatus[]) {
     },
   };
 }
+
+const tagBatchInputSchema = z.object({ entityIds: z.array(z.string()) });

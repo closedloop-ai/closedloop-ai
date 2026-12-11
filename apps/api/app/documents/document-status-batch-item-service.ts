@@ -4,49 +4,31 @@ import {
   batchItemApplied,
   batchItemFailed,
 } from "@repo/api/src/types/batch-mutation-result";
-import type { ArtifactStatus } from "@repo/api/src/types/document";
+import { type ArtifactStatus, IssueStatus } from "@repo/api/src/types/document";
 import type { DocumentStatusTransition } from "@repo/api/src/types/document-status-mutation";
 import { withDb } from "@repo/database";
+import { z } from "zod";
+import { githubIssueStatusMappingService } from "@/app/integrations/github/issue-sync/status-mapping-service";
+import { type LockedDocumentRow, lockDocumentRows } from "./document-row-lock";
 import { writeStatusChanges } from "./document-status-batch-write";
 import {
   collectInvalidStatuses,
   collectStaleStatuses,
-  type LockedDocumentRow,
-  lockDocumentRows,
 } from "./document-status-mutation-service";
 
 export type DocumentStatusBatchItemSuccess = {
-  /**
-   * One result for EVERY distinct requested id. The route re-keys this into
-   * request order with `orderBatchResults`, which reports an id this map omits
-   * as `outcome_unknown` — so the loop below must never skip one.
-   */
   resultsById: Map<string, BatchItemResult>;
   changedIds: string[];
   transitions: DocumentStatusTransition[];
 };
 
-/**
- * The per-item sibling behind `POST /documents/batch-update-status/v2`
- * (ISS-9464).
- *
- * Shares the whole write with `documentStatusMutationService.batchUpdateStatus`
- * rather than restating it: the same `lockDocumentRows`, the same collectors and
- * the same `writeStatusChanges`, so the change rule and the write predicate have
- * one home. Only the fold differs. v1 folds the first non-empty problem set into
- * one whole-batch error, so a single bad id refuses every good one. This
- * classifies each id and writes the eligible subset.
- *
- * Item-level problems are never an error `Result`: the route has no envelope
- * failure to answer for this body beyond a parse error, so the success shape is
- * returned directly rather than wrapped in a branch nothing can take.
- */
 export const documentStatusBatchItemService = {
   batchUpdateStatus(
     documentIds: string[],
     status: ArtifactStatus,
     organizationId: string,
-    expectedStatusById?: Record<string, string>
+    expectedStatusById?: Record<string, string>,
+    actorId?: string
   ): Promise<DocumentStatusBatchItemSuccess> {
     const uniqueIds = [...new Set(documentIds)];
 
@@ -66,20 +48,16 @@ export const documentStatusBatchItemService = {
       );
 
       const resultsById = new Map<string, BatchItemResult>();
-      const appliedRows: LockedDocumentRow[] = [];
+      let appliedRows: LockedDocumentRow[] = [];
       for (const id of uniqueIds) {
         const row = rowsById.get(id);
         if (!row) {
-          // No `details`: the only datum a missing id has is the id, which is
-          // already on the result (ISS-9464, Milestone 3).
           resultsById.set(
             id,
             batchItemFailed(id, BatchItemFailureCode.ArtifactsNotFound)
           );
           continue;
         }
-        // Subtype validity before staleness, matching v1's set order: a row
-        // that is both is reported as the problem a retry cannot fix.
         const invalid = invalidById.get(id);
         if (invalid) {
           resultsById.set(
@@ -105,6 +83,15 @@ export const documentStatusBatchItemService = {
         appliedRows.push(row);
       }
 
+      if (actorId) {
+        appliedRows = await mappedStatusRows(
+          organizationId,
+          actorId,
+          status,
+          appliedRows,
+          resultsById
+        );
+      }
       const { transitions, changedIds } = await writeStatusChanges(
         tx,
         appliedRows,
@@ -116,3 +103,50 @@ export const documentStatusBatchItemService = {
     });
   },
 };
+
+async function mappedStatusRows(
+  organizationId: string,
+  actorId: string,
+  status: ArtifactStatus,
+  rows: LockedDocumentRow[],
+  results: Map<string, BatchItemResult>
+) {
+  const native = z.enum(IssueStatus).safeParse(status);
+  if (!native.success) {
+    return rows;
+  }
+  const resolved = await githubIssueStatusMappingService.resolveNativeBatch(
+    organizationId,
+    rows.filter((row) => row.status !== status).map((row) => row.id),
+    native.data
+  );
+  let eligible = rows.filter((row) => !resolved.failures.has(row.id));
+  for (const [id, httpStatus] of resolved.failures) {
+    results.set(
+      id,
+      batchItemFailed(id, BatchItemFailureCode.GitHubStatusMappingUnavailable, {
+        status: httpStatus,
+      })
+    );
+  }
+  const queued =
+    await githubIssueStatusMappingService.enqueueResolvedNativeBatch(
+      organizationId,
+      actorId,
+      resolved.targets
+    );
+  if (!queued.ok) {
+    for (const row of eligible.filter((row) => row.status !== status)) {
+      results.set(
+        row.id,
+        batchItemFailed(
+          row.id,
+          BatchItemFailureCode.GitHubStatusMappingUnavailable,
+          { status: queued.error }
+        )
+      );
+    }
+    eligible = eligible.filter((row) => row.status === status);
+  }
+  return eligible;
+}

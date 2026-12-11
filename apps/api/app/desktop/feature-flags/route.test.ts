@@ -41,8 +41,6 @@ describe("GET /desktop/feature-flags", () => {
     const body = await response.json();
 
     expect(response.status).toBe(200);
-    // The route must never let a caller name the subject: both ids come from
-    // the verified session, so a token can only ever read its own rollout.
     expect(mocks.get).toHaveBeenCalledWith({
       userId: "user-1",
       clerkUserId: "clerk-user-1",
@@ -70,21 +68,6 @@ describe("GET /desktop/feature-flags", () => {
       clerkUserId: null,
       organizationId: "org-1",
     });
-  });
-
-  it("surfaces UNAVAILABLE as resolved:false rather than an assignment of all-off", async () => {
-    mocks.get.mockResolvedValue({
-      userId: "user-1",
-      resolved: false,
-      flags: {},
-    });
-
-    const response = await GET(request(), { params: Promise.resolve({}) });
-    const body = await response.json();
-
-    expect(response.status).toBe(200);
-    expect(body.data.resolved).toBe(false);
-    expect(body.data.flags).toEqual({});
   });
 
   it("500s rather than emitting a partial assignment when evaluation throws", async () => {

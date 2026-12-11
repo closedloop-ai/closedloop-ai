@@ -19,7 +19,6 @@ import {
   FileIcon,
   HistoryIcon,
   type LucideIcon,
-  PanelsTopLeftIcon,
   SquareCheckIcon,
 } from "lucide-react";
 import {
@@ -64,53 +63,6 @@ export type ArtifactRow = {
   >;
 };
 
-/**
- * The artifact grid's data columns as ONE typed declaration set — ISS-9095's
- * column contract item 1, which this surface previously answered with three
- * parallel representations: a `GridTableV2Column[]`, a separate
- * `Record<string, number>` of widths, and a `gridTemplateColumns` string the
- * demo built by hand beside both.
- *
- * `kind` is the fact the old `GridTableV2Column[]` had no room for, and it is
- * what makes the set type-aware rather than merely typed: it resolves the
- * column's alignment, and `COLUMN_KIND_POLICY` refuses `groupable` on a kind
- * with no natural bands, so a `Date` column can no longer declare a grouping the
- * grid would render as one band per row.
- *
- * It does NOT yet select the cell primitive. `ArtifactCell` still dispatches on
- * `columnId` — a switch for the data columns and an id lookup for the custom
- * ones — so adding a declaration here without adding its case renders a blank
- * cell. Wiring the render through the declared kind is PRD-716 work, not a
- * property of this set today.
- *
- * `creationCost` takes the `Number` default and right-aligns: `TableNumberCell`
- * already right-aligns its value, so the header was the half that disagreed.
- *
- * TWO columns override back to `Start`, and BOTH reasons are about what the cell
- * primitive can render, never about the column.
- *
- * `lineChanges` was briefly set to `End` for parity with the cost column beside
- * it — both are `Number`, and on the fixture row where both are null the two
- * em-dashes then hug the same edge. Measured on the real render, that was the
- * wrong trade: `TableChangeCell`'s figure row is `flex items-center gap-2` with no
- * justify, so `+184 −42` stays at the start edge and an `End` header sits ~90px
- * away from the value it names, on the MAJORITY of rows, while the figures crowd
- * within ~27px of `$42.18` in the track before. Parity between two em-dashes is
- * parity between two ABSENCES — nobody scans a column of placeholders — so the
- * alignment follows the state that carries data. It also only gets better this
- * way: under ISS-9821's gate, `Start` agrees with the figures, the em-dash and
- * the header once the primitive learns to move its figure row, where `End` stays
- * half-wrong whatever the gate does.
- *
- * `comments` is not a figure you scan down at all — an icon plus a count that
- * opens a thread, so it reads as a control and leads from the start edge like
- * one. `TableCountCell` also never joins the alignment channel (it does not read
- * `useTableCellAlignEnd`), so a right-aligned header there could never be
- * followed even in principle.
- *
- * Both primitive gaps are FILED rather than papered over further, and when
- * ISS-11328 lands each override is deleted rather than adjusted.
- */
 export const artifactColumnDefinitions: readonly ColumnDefinition[] = [
   {
     filterable: true,
@@ -119,8 +71,6 @@ export const artifactColumnDefinitions: readonly ColumnDefinition[] = [
     kind: ColumnFieldKind.Person,
     label: "Owner",
     sortable: true,
-    tooltip:
-      "The single accountable owner. Distinct from collaborators and contributors.",
     width: { default: 130 },
   },
   {
@@ -152,8 +102,6 @@ export const artifactColumnDefinitions: readonly ColumnDefinition[] = [
     id: "relatedSessions",
     kind: ColumnFieldKind.Reference,
     label: "Related Sessions",
-    tooltip:
-      "Read-only sessions that wrote to this artifact or commented on it. Select a session to open its latest interaction in the Sessions trace.",
     width: { default: 220 },
   },
   {
@@ -210,7 +158,6 @@ export const artifactColumnDefinitions: readonly ColumnDefinition[] = [
     width: { default: 120 },
   },
   {
-    align: ColumnAlignment.Start,
     id: "lineChanges",
     kind: ColumnFieldKind.Number,
     label: "Changes",
@@ -220,25 +167,10 @@ export const artifactColumnDefinitions: readonly ColumnDefinition[] = [
   },
 ];
 
-/**
- * The validated registry behind {@link artifactColumnDefinitions}.
- *
- * Built at module scope on purpose: a refused declaration is a programming error
- * in a fixture, and `createColumnRegistry` throwing at import surfaces it in the
- * author's own test run rather than as a column silently missing from a story.
- * This is the opposite of the Branches adapter's first-use construction, whose
- * throw would otherwise travel with the import and take down the very arm its
- * rollback flag exists to fall back to — nothing gates this demo.
- */
 export const ARTIFACT_COLUMN_REGISTRY: ColumnRegistry = createColumnRegistry(
   artifactColumnDefinitions
 );
 
-/**
- * The render prop, DERIVED from the one declaration rather than authored beside
- * it. Kept as an export because `columnLabel` and `uniqueFieldId` read a
- * column's id and label and nothing else.
- */
 export const artifactColumns: readonly GridTableV2Column[] =
   ARTIFACT_COLUMN_REGISTRY.toGridColumns();
 
@@ -249,19 +181,8 @@ export const artifactPeople: readonly TablePerson[] = [
   { initials: "JL", name: "Jordan Lee" },
 ];
 
-/**
- * The width a custom column takes when its declaration does not name one. A
- * runtime-created field has no width to declare, so this is what it gets.
- */
 export const DEFAULT_CUSTOM_COLUMN_WIDTH_PX = 180;
 
-/**
- * A custom field declaration plus the one fact the add-field dialog's shape has
- * no room for: the track width the bridged {@link ColumnDefinition} takes. The
- * dialog authors fields a reader invents at runtime and cannot know how wide
- * their values run, but a FIXTURE field can, and one of these holds three
- * references at once.
- */
 export type ArtifactCustomFieldDefinition = CustomFieldDefinition & {
   readonly defaultWidthPx?: number;
 };
@@ -290,9 +211,6 @@ export const initialCustomFields: readonly ArtifactCustomFieldDefinition[] = [
     type: "Reference",
   },
   {
-    // Wider than the custom default: the demo rows put THREE references in this
-    // one cell, so it carried its own 220px before the registry bridged these
-    // fields and it keeps it now as a declaration rather than a width-map entry.
     defaultWidthPx: 220,
     id: "custom-is-implemented-by",
     label: "Is Implemented By",
@@ -537,5 +455,3 @@ function relatedSessions(
     },
   ];
 }
-
-export const prototypeIcon = PanelsTopLeftIcon;

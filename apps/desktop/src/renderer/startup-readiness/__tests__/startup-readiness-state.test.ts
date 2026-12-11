@@ -112,8 +112,6 @@ describe("buildStartupReadinessModel", () => {
   });
 
   it("syncs pending incremental sessions when nothing has warned (ISS-11668 ruling 11)", () => {
-    // Syncing is done at 100%, and new-session uploads are a sync (rulings 9
-    // and 11). The backfill queue is empty here.
     const model = buildStartupReadinessModel({
       ...READY_INPUTS,
       cloudSync: {
@@ -161,12 +159,6 @@ describe("buildStartupReadinessModel", () => {
     expect(model.sourceFileProgress).toBeNull();
   });
 
-  /**
-   * ISS-6207: the boot import settled with source files left behind after their
-   * automatic re-drive budget was spent. Before the fix that arrived here as
-   * `complete: true`, so this panel latched Ready over sessions that were never
-   * imported and nothing would ever revisit them.
-   */
   it("does not call a spent retry budget ready", () => {
     const model = buildStartupReadinessModel({
       ...READY_INPUTS,
@@ -288,14 +280,6 @@ describe("buildStartupReadinessModel", () => {
   });
 });
 
-/**
- * ISS-5768 — the panel's "cloud history is up to date" claim is whole-app.
- *
- * `cloudVerified` used to be `identified && caughtUp && no warning`, and
- * `caughtUp` is the session backfill/incremental queues alone. On the reported
- * machine that was true while the component-inventory lane still owed 2,985
- * rows, so the panel declared the cloud verified over a ~3,000-item backlog.
- */
 describe("buildStartupReadinessModel — whole-app cloud verification (ISS-5768)", () => {
   function backlogFor(
     lanes: Partial<CloudReadReadinessSnapshot["lanes"][number]>[],
@@ -320,7 +304,6 @@ describe("buildStartupReadinessModel — whole-app cloud verification (ISS-5768)
       options
     );
   }
-  /** The session lane still uploading, which is what holds `SyncingCloud`. */
   const SESSION_LANE_SYNCING: CloudSyncProgress = {
     ...CAUGHT_UP_CLOUD_SYNC,
     caughtUp: false,
@@ -329,7 +312,6 @@ describe("buildStartupReadinessModel — whole-app cloud verification (ISS-5768)
   it("does not verify the cloud while another lane still owes work", () => {
     const model = buildStartupReadinessModel({
       ...READY_INPUTS,
-      // Exactly the reported state: the session lanes are drained.
       cloudSync: CAUGHT_UP_CLOUD_SYNC,
       cloudSyncBacklog: backlogFor([
         { lane: SyncLaneId.SessionMetadata },
@@ -368,20 +350,11 @@ describe("buildStartupReadinessModel — whole-app cloud verification (ISS-5768)
   });
 
   it("verifies the cloud when every lane owes nothing", () => {
-    // The counterfactual: same inputs, drained backlog. Without this the three
-    // assertions above would pass on a `cloudVerified` that is simply never true.
     const model = buildStartupReadinessModel(READY_INPUTS);
     expect(model.cloudVerified).toBe(true);
     expect(model.detail).toContain("cloud history is up to date");
   });
 
-  /**
-   * ISS-11668 ruling 11 (operator, 2026-10-01): the session lane holds the
-   * phase, not the whole-app backlog. The bar leaves once session metadata is
-   * uploaded and the other lanes upload in the background with no bar. While
-   * the session lane syncs, the detail line still reports the whole-app
-   * backlog (ISS-5768).
-   */
   describe("phase", () => {
     it("leaves once the session lane is caught up while another lane still owes work (ISS-11668 ruling 11)", () => {
       const cloudSyncBacklog = backlogFor([
@@ -400,7 +373,6 @@ describe("buildStartupReadinessModel — whole-app cloud verification (ISS-5768)
       });
 
       expect(model.phase).toBe(StartupReadinessPhase.Ready);
-      // Leaving is not a completeness claim: the cloud is still not verified.
       expect(model.cloudVerified).toBe(false);
     });
 
@@ -418,7 +390,6 @@ describe("buildStartupReadinessModel — whole-app cloud verification (ISS-5768)
         ]),
       });
       expect(model.phase).toBe(StartupReadinessPhase.SyncingCloud);
-      // `cloudPendingCount` is the session lane, which here is a clean 0.
       expect(model.detail).toContain("2,985 items still to upload");
       expect(model.detail).not.toContain("0 historical sessions");
     });
@@ -460,18 +431,6 @@ describe("buildStartupReadinessModel — whole-app cloud verification (ISS-5768)
       }
     );
 
-    /**
-     * ISS-6206 (whitlockk review on #5050) — this panel's detail is the SECOND
-     * surface the per-lane breakdown reaches, and it must name every lane.
-     *
-     * The launched-app pair for the flag selection lives in
-     * `settings-labs-gateway-health.spec.ts`, which reads the History Sync cell
-     * directly. It cannot live here: this panel is a phase machine, and
-     * `SyncingCloud` sits behind quarantine and cloud-connection gates that a
-     * launched E2E profile trips on its own (an unverified startup source and a
-     * degraded socket both outrank a backlog, correctly). So the panel's own
-     * copy is pinned at the level where the phase IS deterministic.
-     */
     it("reports the backlog per lane, naming every lane, under strict readiness", () => {
       const model = buildStartupReadinessModel({
         ...READY_INPUTS,
@@ -499,19 +458,14 @@ describe("buildStartupReadinessModel — whole-app cloud verification (ISS-5768)
       });
 
       expect(model.phase).toBe(StartupReadinessPhase.SyncingCloud);
-      // A detail line, so the third lane is NAMED rather than collapsed into
-      // "and 1 other kind" — that collapse belongs to the status label alone.
       expect(model.detail).toContain(
         "2,900 sessions, 12 transcripts and 7 activity records"
       );
       expect(model.detail).not.toContain("1 more");
-      // 2,900 outbox rows + 12 files + 7 activity records is not "2,919" of anything.
       expect(model.detail).not.toContain("2,919");
     });
 
     it("keeps the single cross-lane total when strict readiness is off", () => {
-      // The gate's counterfactual: same lanes, no strict option. Without it the
-      // assertion above would pass on copy applied unconditionally.
       const model = buildStartupReadinessModel({
         ...READY_INPUTS,
         cloudSync: SESSION_LANE_SYNCING,
@@ -553,8 +507,6 @@ describe("buildStartupReadinessModel — whole-app cloud verification (ISS-5768)
     it("raises attention for work abandoned in a lane the session counts cannot see", () => {
       const model = buildStartupReadinessModel({
         ...READY_INPUTS,
-        // Both per-lane dead-letter counts are 0 — the abandoned item is in the
-        // invocation-parts lane, which `CloudSyncProgress` cannot represent.
         cloudSync: { ...CAUGHT_UP_CLOUD_SYNC, deadLetteredComponents: 0 },
         cloudSyncBacklog: backlogFor([
           {
@@ -571,17 +523,12 @@ describe("buildStartupReadinessModel — whole-app cloud verification (ISS-5768)
     });
 
     it("reaches Ready when every lane owes nothing", () => {
-      // The counterfactual for all three above: identical inputs, drained
-      // backlog. Without it they would pass on a phase that never settles.
       expect(buildStartupReadinessModel(READY_INPUTS).phase).toBe(
         StartupReadinessPhase.Ready
       );
     });
 
     it("does not hold a signed-out launch open on a backlog nobody is draining", () => {
-      // The burn-down samples its lanes with or without a compute target. Every
-      // other cloud signal here is gated on `identified`; this one has to be too,
-      // or a machine that never syncs never finishes starting up.
       const model = buildStartupReadinessModel({
         ...READY_INPUTS,
         cloudSync: { ...CAUGHT_UP_CLOUD_SYNC, identified: false },
@@ -591,19 +538,6 @@ describe("buildStartupReadinessModel — whole-app cloud verification (ISS-5768)
       expect(model.cloudVerified).toBe(false);
     });
 
-    /**
-     * ISS-6206 (whitlockk review on #5050) — the signed-IN twin of the signed-out
-     * case directly above, and the reason `laneReadinessUnattested` exists.
-     *
-     * `transcriptSyncEnabled` ships FALSE, so on a default machine the transcript
-     * lane is never constructed, never runs, and reports `never_started` with a
-     * clean zero on every sample. Under strict readiness that is permanently
-     * `unknown` — not "still checking", but "nothing here will ever attest" — and
-     * `unknown` is not `drained`, so the phase machine held `SyncingCloud` and
-     * `setDone(true)` (which fires ONLY on `Ready`) never ran. A signed-in
-     * machine on the shipped default config with both flags on could not dismiss
-     * the startup panel for the rest of the session.
-     */
     it("finishes at Ready when strict readiness can never attest a stopped lane", () => {
       const model = buildStartupReadinessModel({
         ...READY_INPUTS,
@@ -613,9 +547,6 @@ describe("buildStartupReadinessModel — whole-app cloud verification (ISS-5768)
             { lane: SyncLaneId.SessionMetadata },
             { lane: SyncLaneId.InvocationParts },
             {
-              // The shipped default: transcript sync off, so this lane never ran
-              // — and the reason comes from the persisted setting, not from the
-              // stopped sample (davetho review on #5050).
               lane: SyncLaneId.TranscriptArchive,
               notApplicableReason:
                 CloudReadLaneNotApplicableReason.DisabledByConfig,
@@ -628,15 +559,10 @@ describe("buildStartupReadinessModel — whole-app cloud verification (ISS-5768)
       });
 
       expect(model.phase).toBe(StartupReadinessPhase.Ready);
-      // The panel finishing does NOT promote the backlog to a completeness
-      // claim: strict readiness still refuses to call this cloud verified.
       expect(model.cloudVerified).toBe(false);
     });
 
     it("still holds the panel when an unattested lane sits beside abandoned work", () => {
-      // The counterfactual for the case above: same never-started lane, one dead
-      // letter added. Waiting cannot attest this cloud either, but there is real
-      // work the user has and the cloud does not, so the panel must not finish.
       const model = buildStartupReadinessModel({
         ...READY_INPUTS,
         cloudSyncBacklog: backlogFor(
@@ -664,18 +590,6 @@ describe("buildStartupReadinessModel — whole-app cloud verification (ISS-5768)
   });
 });
 
-/**
- * ISS-4715: a cloud that is OFF and a cloud that is BROKEN are different facts,
- * and the panel latches on the difference — `NeedsAttention` never clears,
- * because `done` only latches on `Ready`. Reporting a deliberate opt-out as
- * degraded therefore pinned the strip open for the whole session on every
- * install with cloud sync switched off.
- *
- * BOTH directions are asserted from one table, deliberately. A fixture carrying
- * only the disabled status would pass just as happily against a build that had
- * stopped warning about a genuinely degraded cloud — trading a false positive
- * for a false negative, which is the worse of the two.
- */
 describe("cloud off versus cloud broken (ISS-4715)", () => {
   const DISABLED_CLOUD_STATUS: CloudStatus = {
     kind: CloudStatusKind.Disabled,
@@ -685,12 +599,6 @@ describe("cloud off versus cloud broken (ISS-4715)", () => {
     kind: CloudStatusKind.Degraded,
     error: "socket handshake failed",
   };
-  /**
-   * What the sync lane really reports with egress off: nothing was identified,
-   * so nothing was measured. Using the caught-up fixture here would assert
-   * against a state the product cannot be in — a cloud that is switched off and
-   * simultaneously confirmed up to date.
-   */
   const UNIDENTIFIED_CLOUD_SYNC: CloudSyncProgress = {
     identified: false,
     pendingBackfillSessions: 0,
@@ -724,12 +632,6 @@ describe("cloud off versus cloud broken (ISS-4715)", () => {
     expect(model.cloudDisabled).toBe(false);
   });
 
-  /**
-   * The off state is REPORTED, not suppressed. Without this a fix that simply
-   * dropped the cloud row would satisfy both cases above while deleting a fact
-   * the reader is entitled to — and "up to date" would be a claim about a
-   * freshness check that never ran.
-   */
   it("says the cloud is off rather than claiming it is up to date", () => {
     const model = buildStartupReadinessModel(CLOUD_OFF_INPUTS);
 

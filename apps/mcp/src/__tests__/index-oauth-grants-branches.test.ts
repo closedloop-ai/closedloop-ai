@@ -1,5 +1,6 @@
 import { createHash, createHmac } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { ApiKeyAuthorizationStatus } from "@repo/database/api-key-authorization";
 import {
   afterAll,
   afterEach,
@@ -22,10 +23,6 @@ import {
   type MockRequestOptions,
   type MockResponse,
 } from "./fixtures/mock-http.js";
-
-// Drives the authorize, authorization_code, client_credentials, introspect,
-// revoke, and token-endpoint parsing branches through `dispatchHttpRequest`
-// against an in-memory Prisma double.
 
 type CodeRow = {
   id: string;
@@ -53,7 +50,14 @@ const state = vi.hoisted(() => ({
 }));
 
 const verifyApiKeyDetailedMock = vi.hoisted(() => vi.fn());
-const apiKeyFindFirstMock = vi.hoisted(() => vi.fn());
+const readApiKeyAuthorizationMock = vi.hoisted(() => vi.fn());
+
+vi.mock("@repo/database/api-key-authorization", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("@repo/database/api-key-authorization")
+  >()),
+  readApiKeyAuthorization: readApiKeyAuthorizationMock,
+}));
 
 vi.mock("../api-client.js", () => ({
   verifyApiKeyDetailed: verifyApiKeyDetailedMock,
@@ -182,7 +186,6 @@ vi.mock("@repo/database", () => {
       ),
     },
     apiKey: {
-      findFirst: apiKeyFindFirstMock,
       update: vi.fn(() => ({})),
     },
   };
@@ -403,8 +406,10 @@ beforeEach(() => {
   state.consumeConflict = false;
   state.rateLimitExhausted = false;
   state.rateLimitBuckets = [];
-  apiKeyFindFirstMock.mockReset();
-  apiKeyFindFirstMock.mockResolvedValue(null);
+  readApiKeyAuthorizationMock.mockReset();
+  readApiKeyAuthorizationMock.mockResolvedValue({
+    status: ApiKeyAuthorizationStatus.KeyUnusable,
+  });
   verifyApiKeyDetailedMock.mockReset();
   verifyApiKeyDetailedMock.mockImplementation(async (key: string) =>
     key === VALID_KEY
@@ -481,7 +486,7 @@ describe("GET/POST /oauth/authorize", () => {
 
   it("answers 503 on GET and re-renders the form on POST when verification cannot run", async () => {
     verifyApiKeyDetailedMock.mockRejectedValue(new Error("api down"));
-    apiKeyFindFirstMock.mockRejectedValue(new Error("db down"));
+    readApiKeyAuthorizationMock.mockRejectedValue(new Error("db down"));
     const getRes = await authorizeGet();
     expect(getRes.statusCode).toBe(503);
     expect(jsonOf(getRes).error).toBe("temporarily_unavailable");

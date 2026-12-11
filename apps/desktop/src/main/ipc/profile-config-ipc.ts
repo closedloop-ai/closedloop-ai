@@ -34,11 +34,7 @@ type GatewaySnapshot = {
 type ConfigConnectionPatch = Partial<
   Pick<
     SavedConfig,
-    | "name"
-    | "relayOrigin"
-    | "apiOrigin"
-    | "webAppOrigin"
-    | "sandboxBaseDirectory"
+    "name" | "apiOrigin" | "webAppOrigin" | "sandboxBaseDirectory"
   > &
     GatewaySnapshot
 >;
@@ -56,7 +52,6 @@ type CreatedProfileConfig = {
 };
 
 type ProfileConfigIpcDeps = {
-  /** Reject IPC events whose sender is not the trusted renderer window. */
   isTrustedSender: (sender: unknown) => boolean;
   settingsStore: SettingsStore;
   apiKeyStore: ApiKeyStore;
@@ -64,32 +59,9 @@ type ProfileConfigIpcDeps = {
   cancelManagedOnboardingForUserChange: (reason: string) => void;
   onActiveConfigDeleted: () => void;
   onConfigDeleted: (config: { gatewayId?: string } | undefined) => void;
-  restartCloudSocket: () => void;
+  restartCloudRegistration: () => void;
   isEncryptionAvailable: () => boolean;
-  /**
-   * FEA-4005: re-seed repos.json for the newly-applied sandbox scope root, so a
-   * profile whose sandbox differs from the previous one takes effect immediately
-   * (mirrors the `desktop:update-settings` sandbox-change side effect). Best-effort.
-   */
-  seedReposConfig: (sandboxBaseDirectory: string) => Promise<void>;
 };
-
-/**
- * FEA-4005: re-seed repos for the active sandbox when applying/saving a profile
- * changed the global sandbox scope root. Fire-and-forget; seeding is a setup
- * convenience and must never block the config apply/save.
- */
-function reseedReposOnSandboxChange(
-  deps: ProfileConfigIpcDeps,
-  previousSandbox: string
-): void {
-  const currentSandbox = deps.settingsStore.getSandboxBaseDirectory();
-  if (currentSandbox && currentSandbox !== previousSandbox) {
-    deps.seedReposConfig(currentSandbox).catch(() => {
-      // seedReposConfig is already best-effort; swallow to keep apply non-blocking.
-    });
-  }
-}
 
 export function normalizeClosedloopApiKey(apiKey: unknown): string {
   const trimmed = typeof apiKey === "string" ? apiKey.trim() : "";
@@ -129,22 +101,12 @@ function getConfigConnectionPatch(
     ...(includeName && payload.name !== undefined
       ? { name: String(payload.name) }
       : {}),
-    ...(payload.relayOrigin === undefined
-      ? {}
-      : { relayOrigin: String(payload.relayOrigin) }),
     ...(payload.apiOrigin === undefined
       ? {}
       : { apiOrigin: String(payload.apiOrigin) }),
     ...(payload.webAppOrigin === undefined
       ? {}
       : { webAppOrigin: String(payload.webAppOrigin) }),
-    // FEA-4005: thread the per-profile sandbox through unchanged when present.
-    // Require a string — coercing a non-string via `String()` would turn null,
-    // a number, or an object into relative path text that `normalizeScopePath`
-    // then resolves under the process cwd into a valid persisted sandbox.
-    // Malformed IPC values are dropped (omission preserved); normalization +
-    // FEA-3641 risky-root rejection happen in the store's
-    // `validateSandboxBaseDirectory` for real string paths.
     ...(typeof payload.sandboxBaseDirectory === "string"
       ? { sandboxBaseDirectory: payload.sandboxBaseDirectory }
       : {}),
@@ -294,7 +256,7 @@ function refreshActiveProfileAfterSave(
   if (explicitApiKey) {
     deps.apiKeyStore.setApiKey(explicitApiKey, "USER_CREATED");
   }
-  deps.restartCloudSocket();
+  deps.restartCloudRegistration();
 }
 
 function activateCreatedProfile(
@@ -307,7 +269,7 @@ function activateCreatedProfile(
   if (activeKey) {
     deps.apiKeyStore.setApiKey(activeKey.apiKey, activeKey.provenance);
   }
-  deps.restartCloudSocket();
+  deps.restartCloudRegistration();
 }
 
 function assertSignOutCleanupInactive(deps: ProfileConfigIpcDeps): void {
@@ -322,7 +284,6 @@ export function registerProfileConfigIpcHandlers(
 ): void {
   ipcMainLike.handle(ProfileConfigIpcChannel.FindMatchingConfig, () => {
     return deps.settingsStore.findConfigByOrigins(
-      deps.settingsStore.getRelayOrigin(),
       deps.settingsStore.getApiOrigin(),
       deps.settingsStore.getWebAppOrigin()
     );
@@ -339,7 +300,6 @@ export function registerProfileConfigIpcHandlers(
       assertCanPersistExplicitProfileKey(deps, explicitApiKey);
       const activeConfigId = deps.settingsStore.getActiveConfigId();
       const profileId = typeof payload.id === "string" ? payload.id : "";
-      const previousSandbox = deps.settingsStore.getSandboxBaseDirectory();
 
       if (profileId) {
         const isActiveProfile = activeConfigId === profileId;
@@ -351,10 +311,7 @@ export function registerProfileConfigIpcHandlers(
           explicitApiKey
         );
         if (isActiveProfile) {
-          // refreshActiveProfileAfterSave re-applies the config, pushing this
-          // profile's sandbox to the global scope root; re-seed if it changed.
           refreshActiveProfileAfterSave(deps, savedConfig, explicitApiKey);
-          reseedReposOnSandboxChange(deps, previousSandbox);
         }
         return savedConfig;
       }
@@ -372,7 +329,6 @@ export function registerProfileConfigIpcHandlers(
           );
         }
         activateCreatedProfile(deps, savedConfig, activeKey);
-        reseedReposOnSandboxChange(deps, previousSandbox);
       }
       return savedConfig;
     }
@@ -435,7 +391,6 @@ export function registerProfileConfigIpcHandlers(
         throw new Error("safeStorage is not available -- cannot apply config");
       }
       deps.cancelManagedOnboardingForUserChange("a saved config was applied");
-      const previousSandbox = deps.settingsStore.getSandboxBaseDirectory();
       const appliedConfig = deps.settingsStore.applyConfig(id);
       const profileKey = deps.apiKeyStore.getProfileKeyRecord(id);
       if (profileKey) {
@@ -456,8 +411,7 @@ export function registerProfileConfigIpcHandlers(
           apiKeySource: "USER_CREATED",
         });
       }
-      deps.restartCloudSocket();
-      reseedReposOnSandboxChange(deps, previousSandbox);
+      deps.restartCloudRegistration();
       return appliedConfig;
     }
   );

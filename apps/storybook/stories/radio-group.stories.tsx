@@ -4,10 +4,6 @@ import {
 } from "@repo/design-system/components/ui/radio-group";
 import type { Meta, StoryObj } from "@storybook/react";
 
-/**
- * A set of checkable buttons—known as radio buttons—where no more than one of
- * the buttons can be checked at a time.
- */
 const meta: Meta<typeof RadioGroup> = {
   title: "Primitives v1.0/Inputs/Radio Group",
   component: RadioGroup,
@@ -38,16 +34,8 @@ export default meta;
 
 type Story = StoryObj<typeof meta>;
 
-/**
- * The default form of the radio group.
- */
 export const Default: Story = {};
 
-/**
- * The `segmented` variant: the outline segmented control's look with radio
- * keyboard behavior, where arrow keys move the selection. Each item's children
- * are its visible label and accessible name.
- */
 export const Segmented: Story = {
   args: {
     variant: "segmented",

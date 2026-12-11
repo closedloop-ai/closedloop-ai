@@ -1,9 +1,3 @@
-/**
- * ISS-9479 — every Sessions read channel compiles `listQuery` before it reads.
- * Drives the REAL registrar and the REAL `withDb` over a store that fails any
- * use, so a channel that stopped compiling would answer a refused expression
- * with the store's failure (or an unfiltered read) instead of the refusal.
- */
 import {
   LIST_QUERY_EXPRESSION_PARAM,
   LIST_QUERY_EXPRESSION_VERSION,
@@ -36,7 +30,6 @@ const OPTIONS = {
 const TRUSTED_EVENT = { sender: {} };
 const STORE_PROBE = "iss-9479-store-probe";
 
-/** The desktop declares no project facet: a cloud-only capability gap. */
 const REFUSED = {
   [LIST_QUERY_EXPRESSION_PARAM]: {
     version: LIST_QUERY_EXPRESSION_VERSION,
@@ -109,7 +102,22 @@ describe("Sessions read channels compile listQuery (ISS-9479)", () => {
   );
 });
 
-/** A store whose every member fails, so a read that reaches it rejects. */
+describe("Sessions listPage channel compiles listQuery (ISS-13034)", () => {
+  const LIST_PAGE = SHARED_AGENT_SESSIONS_IPC_CHANNELS.listPage;
+
+  it("answers an expression it cannot serve with a refusal value", async () => {
+    expect(await readOutcome(LIST_PAGE, REFUSED)).toEqual({
+      resolved: { refused: ListQueryRefusal.UnsupportedField },
+    });
+  });
+
+  it("reads a served expression from the store", async () => {
+    expect(await readOutcome(LIST_PAGE, SERVED)).toEqual({
+      rejected: STORE_PROBE,
+    });
+  });
+});
+
 function failingDatabase(): DbHostAgentDatabase {
   const failing = new Proxy(
     {},
@@ -122,11 +130,18 @@ function failingDatabase(): DbHostAgentDatabase {
   return { syncSource: failing } as unknown as DbHostAgentDatabase;
 }
 
-/** The read's rejection message, or `""` when it resolved. */
 async function readRejection(
   channel: string,
   request: unknown
 ): Promise<string> {
+  const outcome = await readOutcome(channel, request);
+  return "rejected" in outcome ? outcome.rejected : "";
+}
+
+async function readOutcome(
+  channel: string,
+  request: unknown
+): Promise<{ resolved: unknown } | { rejected: string }> {
   const withDb = createDbIpcHandlerWrappers({
     getAgentDatabase: () => Promise.resolve(failingDatabase()),
     options: OPTIONS,
@@ -136,9 +151,12 @@ async function readRejection(
     options: OPTIONS,
   });
   try {
-    await registeredInvokeHandler(channel)(TRUSTED_EVENT, request);
-    return "";
+    return {
+      resolved: await registeredInvokeHandler(channel)(TRUSTED_EVENT, request),
+    };
   } catch (error) {
-    return error instanceof Error ? error.message : String(error);
+    return {
+      rejected: error instanceof Error ? error.message : String(error),
+    };
   }
 }

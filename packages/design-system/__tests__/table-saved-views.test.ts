@@ -15,17 +15,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const VIEW_PATTERN = /^view-/;
 const VIEW_2_PATTERN = /^view-[a-z0-9]+-[a-z0-9]+$/;
 
-/**
- * ISS-7349. `lib/table-saved-views.ts` owns the create/rename/switch/delete
- * transforms behind named table arrangements. Every function in it has a
- * documented NO-OP arm — a blank name, an id that is not in the collection, a
- * stale active id — and those arms are the whole reason the module is pure
- * functions rather than inline setState calls. A story mounting the switcher
- * exercises the success path; nothing mounts a collection whose active id
- * points at a view that was deleted in another tab, which is exactly the state
- * `setActiveSavedView` exists to survive.
- */
-
 type Arrangement = { columnOrder: string[] };
 
 const ARRANGEMENT: Arrangement = { columnOrder: ["name", "status"] };
@@ -57,8 +46,6 @@ describe("emptySavedViewCollection", () => {
 describe("createSavedViewId", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
-    // unstubAllGlobals does not undo vi.spyOn; Date.now and Math.random are
-    // spied below and would stay pinned for every later suite in this file.
     vi.restoreAllMocks();
   });
 
@@ -71,12 +58,6 @@ describe("createSavedViewId", () => {
   });
 
   it("degrades to a timestamp+random id where crypto is absent", () => {
-    // The desktop renderer and browsers both have it; the fallback is the
-    // "never throw" floor for any host that does not.
-    //
-    // Both sources are pinned. Math.random() is allowed to return exactly 0,
-    // whose base-36 form is "0" — sliced from index 2 that yields an EMPTY
-    // suffix, so an unpinned run fails this shape roughly never and then once.
     vi.stubGlobal("crypto", undefined);
     vi.spyOn(Date, "now").mockReturnValue(1_755_000_000_000);
     vi.spyOn(Math, "random").mockReturnValue(0.123_456_789);
@@ -85,16 +66,10 @@ describe("createSavedViewId", () => {
   });
 
   it("still produces a well-formed id when Math.random returns exactly 0", () => {
-    // The degenerate draw the pinned case above exists to stop being a
-    // coin-flip: "0".slice(2) is "", so the id must not end at the separator.
     vi.stubGlobal("crypto", undefined);
     vi.spyOn(Date, "now").mockReturnValue(1_755_000_000_000);
     vi.spyOn(Math, "random").mockReturnValue(0);
 
-    // Pins current behavior. It looks odd because the random segment collapses
-    // to nothing, leaving a trailing separator and dropping the whole
-    // collision-resistance half of the id — the property the fallback exists
-    // for. Main does it anyway and a coverage PR does not change behavior.
     expect(createSavedViewId()).toBe("view-me8hoqo0-");
   });
 
@@ -175,7 +150,6 @@ describe("renameSavedView", () => {
 
 describe("deleteSavedView", () => {
   it("removes the view and clears the active id when it was active", () => {
-    // The whole point of the fallback: no dangling id may survive a delete.
     const before = collectionOf([VIEW_A, VIEW_B], "a");
 
     const next = deleteSavedView(before, "a");
@@ -233,8 +207,6 @@ describe("setActiveSavedView", () => {
   });
 
   it("clears the active id when the target view does not exist", () => {
-    // A stale id (deleted in another tab, or a persisted blob predating a
-    // delete) must never leave the switcher pointing at a missing view.
     const before = collectionOf([VIEW_A], "a");
 
     expect(setActiveSavedView(before, "ghost").activeViewId).toBeNull();
@@ -261,29 +233,10 @@ describe("activeSavedView", () => {
   });
 
   it("returns null when the active id names a view that is gone", () => {
-    // Reads must not throw on a collection that setActiveSavedView has not yet
-    // had a chance to repair.
     expect(activeSavedView(collectionOf([VIEW_A], "ghost"))).toBeNull();
   });
 });
 
-/**
- * ISS-9565. Every transform in this module documents "Returns a new collection;
- * inputs are never mutated". Four of the five per-function blocks above already
- * assert something about the SOURCE collection after the call, so each covers
- * its own transform; `deleteSavedView` was the one that only ever read the
- * returned value.
- *
- * What no single block can state is the invariant across all five at once, and
- * that is what this case is for: it is the assertion a sixth transform, or a
- * refactor that reaches for `push`/`splice` in any of them, has to get past.
- *
- * It lives here rather than beside a consumer because the module is this
- * package's. It previously sat in
- * `packages/app/shared/lib/__tests__/table-saved-views.test.ts`, a copy of this
- * file that ran the same pure model from a package that does not own it, and
- * whose only unique coverage was this one case.
- */
 describe("transform immutability", () => {
   it("leaves the source collection byte-identical across every transform", () => {
     const source = collectionOf([VIEW_A, VIEW_B], "a");

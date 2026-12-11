@@ -288,7 +288,6 @@ function lightThemeTokens(): Map<string, string> {
   return declarationsOfOnlyBlock(roots, ":root");
 }
 
-/** Every declaration of `property`, with the media query wrapping its rule (null at top level). */
 function customPropertyScopes(
   root: Root,
   property: string

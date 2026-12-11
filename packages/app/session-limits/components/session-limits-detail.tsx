@@ -7,17 +7,11 @@ import { SessionLimitsProvenance } from "./session-limits-provenance";
 export type SessionLimitsDetailProps = {
   limits: SessionLimits;
   now?: Date;
-  /** Injectable time zone so tests are not hostage to the runner's TZ. */
   timeZone?: string;
 };
 
 type Row = { title: string; limit: RateLimit; subtext?: string | null };
 
-/**
- * The rich, read-only detail view behind the sidebar bars: every available
- * window (session, week-all, week-by-model) plus extra-usage credits. Purely
- * presentational — no controls, no mutation.
- */
 export function SessionLimitsDetail({
   limits,
   now,

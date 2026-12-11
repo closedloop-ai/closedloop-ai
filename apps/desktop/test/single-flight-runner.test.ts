@@ -47,6 +47,50 @@ describe("createSingleFlightRunner", () => {
     assert.equal(count, 2);
   });
 
+  test("a trigger joining an in-flight run resolves only after the rerun that picks it up", async () => {
+    const order: string[] = [];
+    const gates = [deferred(), deferred()];
+    let count = 0;
+    const runner = createSingleFlightRunner({
+      execute: async () => {
+        const run = ++count;
+        order.push(`start ${run}`);
+        await gates[run - 1]?.promise;
+        order.push(`end ${run}`);
+      },
+    });
+
+    const leading = runner.run();
+    const joined = runner.run().then(() => order.push("joined resolved"));
+    gates[0]?.resolve();
+    await leading;
+    gates[1]?.resolve();
+    await joined;
+
+    assert.deepEqual(order, [
+      "start 1",
+      "end 1",
+      "start 2",
+      "end 2",
+      "joined resolved",
+    ]);
+  });
+
+  test("stop settles a trigger waiting on a cancelled rerun", async () => {
+    const first = deferred();
+    const runner = createSingleFlightRunner({
+      execute: () => first.promise,
+    });
+
+    const leading = runner.run();
+    const joined = runner.run();
+    runner.stop();
+    first.resolve();
+
+    await leading;
+    await joined;
+  });
+
   test("run resolves immediately after stop", async () => {
     const runner = createSingleFlightRunner({
       execute: () => Promise.reject(new Error("should not execute")),

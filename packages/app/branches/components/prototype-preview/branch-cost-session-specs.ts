@@ -1,7 +1,6 @@
 import { CostPhase } from "./components/branch-list-metric-types";
 import type { BranchRow } from "./mock";
 
-/** Canonical raw and optionally authoritative attributed cost for one Session. */
 export type BranchSessionCostSpec = {
   attributedCostUsd?: number | null;
   occurredAt: string;
@@ -103,7 +102,6 @@ const AUTHORED_SESSION_COSTS: Readonly<
   ],
 };
 
-/** Returns stable Session evidence for an authored or generated Branch row. */
 export function sessionCostSpecs(row: BranchRow): BranchSessionCostSpec[] {
   const authored = AUTHORED_SESSION_COSTS[row.id];
   const values =

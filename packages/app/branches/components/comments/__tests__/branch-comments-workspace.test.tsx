@@ -167,9 +167,6 @@ describe("BranchCommentsWorkspace", () => {
     ).toBeInTheDocument();
   });
 
-  // ISS-7370: the heading's count slot and the panel body speak for the same
-  // read, so the three states have to be distinguishable from each other AND
-  // agree with each other. The pessimistic word belongs to the failed read only.
   describe("count slot vs panel body (loading / error / real zero)", () => {
     it("leaves the count slot empty and skeletons it while the read is in flight", () => {
       const { container } = renderWorkspace({
@@ -188,11 +185,10 @@ describe("BranchCommentsWorkspace", () => {
       expect(
         container.querySelector('[data-slot="skeleton"]')
       ).toBeInTheDocument();
-      // The skeleton is aria-hidden, so the region carries the only machine-
-      // readable claim that this content is still settling.
       expect(
-        screen.getByRole("region", { name: "Branch comments" })
+        container.querySelector("[data-slot='section-loading']")
       ).toHaveAttribute("aria-busy", "true");
+      expect(screen.getByRole("status").closest("[aria-busy]")).toBeNull();
     });
 
     it("says Unavailable in the count slot only when the read failed", () => {
@@ -212,9 +208,7 @@ describe("BranchCommentsWorkspace", () => {
       );
       expect(screen.queryByText("Loading comments…")).not.toBeInTheDocument();
       expect(container.querySelector('[data-slot="skeleton"]')).toBeNull();
-      expect(
-        screen.getByRole("region", { name: "Branch comments" })
-      ).toHaveAttribute("aria-busy", "false");
+      expect(container.querySelector("[aria-busy='true']")).toBeNull();
     });
 
     it("renders a real zero as 0 with the empty state, not as Unavailable", () => {

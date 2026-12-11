@@ -6,11 +6,6 @@ export type GaugeSources = {
   memory?: () => NodeJS.MemoryUsage;
 };
 
-/**
- * Reports the open-document, connection and memory gauges at once, then every
- * `intervalMs` on an unref'd timer, as realtime's reporter does. Returns the
- * stop function.
- */
 export function startGaugeReporter(
   {
     openDocuments,

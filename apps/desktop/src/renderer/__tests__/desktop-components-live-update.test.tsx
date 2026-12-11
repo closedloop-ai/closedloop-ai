@@ -21,23 +21,6 @@ import {
 } from "vitest";
 import { DesktopAppCoreProvider } from "../shared-agent-sessions/desktop-app-core-provider";
 
-/**
- * ISS-6882 — end-to-end proof that a local component DB change reaches the
- * rendered Agents-workspace population.
- *
- * This composes the REAL production stack: `DesktopAppCoreProvider` builds the
- * real `createLocalAgentComponentsDataSource` over the preload's `onDbChanged`,
- * mounts whatever live bridge it mounts, and supplies the real local
- * QueryClient (`staleTime: Infinity`, focus and reconnect refetches OFF). Only
- * the preload IPC surface is faked. Nothing here reaches into the bridge or the
- * query client directly, so the assertions fail if ANY link is missing:
- * the bridge mount, the subscription, or the change→identity mapping.
- *
- * Every case primes the cache before mutating the fixture, which is the point:
- * under `staleTime: Infinity` an unprimed query would refetch on its own and the
- * assertion would pass with no invalidation channel at all.
- */
-
 type DbChangePayload = { sessionId?: string };
 
 const dbChangeSubscribers = new Set<(payload: DbChangePayload) => void>();
@@ -97,9 +80,6 @@ describe("Desktop Agents workspace live updates (ISS-6882)", {
         expect(listCalls).toBe(1);
       });
 
-      // An import lands in the local component DB. The main process announces it
-      // on `desktop:db:changed`, whose payload carries a SESSION id — never a
-      // component identity. That is the only signal the renderer gets.
       fixtureRows = [
         componentRow("agent::alpha", "Alpha Agent"),
         componentRow("skill::beta", "Beta Skill"),
@@ -108,9 +88,7 @@ describe("Desktop Agents workspace live updates (ISS-6882)", {
         emitDbChange({ sessionId: "session-not-a-component-id" });
       });
 
-      // The last-good row survives the background refetch (no skeleton wipe)…
       expect(screen.getByText("Alpha Agent")).toBeDefined();
-      // …and the newly imported component appears with no manual refresh.
       expect(await findText("Beta Skill")).toBeDefined();
     },
     rendererTestTimeoutMs
@@ -126,10 +104,6 @@ describe("Desktop Agents workspace live updates (ISS-6882)", {
         expect(detailCalls).toBe(1);
       });
 
-      // A rescan rewrites the row behind the open detail. The db-change payload
-      // still carries only a session id: a bridge that trusted it as a
-      // `componentId` would scope the invalidation to a detail key nothing is
-      // registered under, and this detail would stay on "Alpha Agent" forever.
       fixtureDetail = componentDetail(
         "agent::alpha",
         "Alpha Agent (rescanned)"

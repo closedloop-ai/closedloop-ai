@@ -1,11 +1,3 @@
-/**
- * Unit tests for the GitHub `check_run` webhook handler's early-return guards
- * and provider-failure paths: the action/installation guards, the repository
- * and PR lookups, and every branch of the GraphQL rollup (including a failed
- * installation-client acquisition). The persistence flows this handler runs
- * once those guards pass live in `webhook-check-run.test.ts`.
- */
-
 import type * as GitHubModule from "@repo/github";
 import {
   afterEach,
@@ -47,18 +39,10 @@ vi.mock("@repo/github", async (importOriginal) => {
   return {
     GitHubProviderResultStatus: actual.GitHubProviderResultStatus,
     queryStatusCheckRollupWithProviderResult: vi.fn(),
-    // Real classifier (a plain function, immune to restoreAllMocks) so the
-    // mint-failure tests pin the production rate-limit-vs-unavailable
-    // classification instead of a mock's reimplementation.
   };
 });
 
 vi.mock("@repo/github/installation-auth", () => ({
-  // Spy wrapper (not a bare vi.fn implementation) so this suite's
-  // restoreAllMocks pass can never strip the marker client the handler
-  // threads into the rollup query. Mint-failure tests inject a one-shot
-  // rejection through the spy; any non-undefined spy result wins over the
-  // resolved marker client fallback.
   getInstallationOctokit: (installationId: string) =>
     mockGetInstallationOctokit(installationId) ?? Promise.resolve(mockOctokit),
 }));
@@ -71,7 +55,6 @@ import { mapRollupStateToChecksStatus } from "@repo/api/src/github-checks-status
 import { BranchViewChecksProviderState } from "@repo/api/src/types/branch-view";
 import { StatusCheckRollupFailureReason } from "@repo/api/src/types/github";
 import { GitHubInstallationStatus } from "@repo/database";
-// Import after mocking
 import {
   GitHubProviderResultStatus,
   queryStatusCheckRollupWithProviderResult,
@@ -192,7 +175,6 @@ describe("handleCheckRun guards", () => {
   describe("installation guard", () => {
     it("returns 400 when installation field is missing", async () => {
       const event = createCheckRunEvent({ installationId: null });
-      // Remove installation property entirely (use undefined to satisfy Biome noDelete rule)
       event.installation = undefined;
 
       const response = await handleCheckRun(event);
@@ -232,7 +214,6 @@ describe("handleCheckRun guards", () => {
         },
         select: {
           id: true,
-          installation: { select: { organizationId: true } },
           name: true,
           owner: true,
         },
@@ -375,8 +356,6 @@ describe("handleCheckRun guards", () => {
 
       const data = await response.json();
       expect(data.ok).toBe(true);
-      // The provider answered, but the rollup inside failed: a failure path,
-      // so it stays at info although the outcome still reads processed.
       expect(checkRunTerminalLogs(log)).toEqual([
         {
           level: "info",
@@ -483,8 +462,6 @@ describe("handleCheckRun guards", () => {
           linkedDoc: { id: "artifact-doc-123", slug: "test-slug" },
         })
       );
-      // The token exchange itself is rate limited, so the rollup read never
-      // runs — the retry must still be scheduled from the mint failure.
       mockGetInstallationOctokit.mockRejectedValueOnce(
         Object.assign(new Error("installation token request failed"), {
           status: 429,
@@ -554,8 +531,6 @@ describe("handleCheckRun guards", () => {
 
       const response = await handleCheckRun(event);
 
-      // A non-rate-limit mint failure classifies as ProviderUnavailable: the
-      // unavailable state is persisted, and no retry row is written.
       expect(
         mockQueryStatusCheckRollupWithProviderResult
       ).not.toHaveBeenCalled();

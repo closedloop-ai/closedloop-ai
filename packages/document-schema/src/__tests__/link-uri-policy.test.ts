@@ -5,8 +5,6 @@ import {
   isAllowedLinkUri,
 } from "../link-uri-policy";
 
-// Stand-in for Tiptap's built-in validator. It accepts everything so the test
-// isolates the scheme-allowlist behavior layered on top of it.
 const allowAll = () => true;
 
 describe("isAllowedLinkUri", () => {
@@ -44,7 +42,6 @@ describe("isAllowedLinkUri", () => {
     ]) {
       expect(isAllowedLinkUri(url, allowAll)).toBe(true);
     }
-    // When the built-in validator rejects a schemeless URL, so do we.
     expect(isAllowedLinkUri("#section", () => false)).toBe(false);
   });
 

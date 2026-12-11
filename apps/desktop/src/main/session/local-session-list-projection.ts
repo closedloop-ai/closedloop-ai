@@ -28,7 +28,6 @@ type LoadListRows = (
   options?: SyncedSessionLoadOptions
 ) => Promise<SyncedAgentSession[]>;
 
-/** Runs the canonical list projection wholly inside the DB host. */
 export function projectLocalSessionList(
   source: AgentSessionSyncSource,
   input: LocalSessionListProjectionRequest,
@@ -39,15 +38,10 @@ export function projectLocalSessionList(
     loadSyncedSessions: loadListRows,
   };
   let pendingOutboxAvailable = false;
-  // The DB-host projection is the first boundary that has both the local row
-  // and this account's target identity; stamp it here so cloud/local tuple
-  // reconciliation can recognize one session without guessing when the target
-  // is unavailable.
   let queryExecution: ListQueryExecution | undefined;
   let queryMatchedCount: number | undefined;
   let queryScannedCount: number | undefined;
   return getSharedAgentSessions(projectionSource, input.request, {
-    statusOrdering: input.statusOrdering,
     computeTargetId: input.computeTargetId,
     orgDirectory: new Map(input.users.map((user) => [user.id, user])),
     onPendingOutboxAvailability: (available) => {
@@ -74,7 +68,6 @@ export function projectLocalSessionList(
   }));
 }
 
-/** Adds the page-scoped transcript verdict after the compact list crosses IPC. */
 export async function applyLocalSessionTranscriptProjection(
   response: LocalSessionListProjectionResponse,
   computeTargetId: string | null,
@@ -92,8 +85,6 @@ export async function applyLocalSessionTranscriptProjection(
       if (item.cloudSyncState === AgentSessionCloudSyncState.Pending) {
         return item;
       }
-      // ISS-11427: the DB host cannot see the session lane, so its dead-letter
-      // verdict is folded in here, through the same disclosure.
       return {
         ...withoutTranscriptDisclosure(item),
         ...buildLocalCloudSyncDisclosure(

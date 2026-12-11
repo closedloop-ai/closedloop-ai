@@ -99,14 +99,6 @@ test("exports trace, log, and metric records to the local buffer with app resour
     collectResourceAttributeMismatches(logRecord?.resourceAttributes),
     []
   );
-  // ISS-7497: metrics are the one signal that does NOT get the full desktop
-  // resource. Traces and logs are read one install at a time, so
-  // `app.installation.id` and `device.id` are what make a retained record
-  // useful; a metric is a fleet aggregate, and the same two keys would put a
-  // stable per-device identifier into the metrics label space and shard every
-  // counter into one time series per install. The two assertions above are the
-  // positive control for this one — they require both identifiers on the trace
-  // and log records emitted by this same runtime.
   assert.deepEqual(metricRecord?.resourceAttributes, {
     "service.name": "cl-desktop",
     "service.version": "1.2.3",
@@ -167,9 +159,6 @@ test("OTEL_SDK_DISABLED disables startup without creating resource or buffer rec
   let deviceIdRequested = false;
   let organizationIdRequested = false;
   let operatingModeRequested = false;
-  // Held on an object so TypeScript does not narrow the capture to `null`:
-  // the assignment happens inside the injected `setIntervalFn`, which
-  // control-flow analysis cannot see.
   const heartbeat: { callback: (() => void) | null } = { callback: null };
   const runtime = createTestRuntime({
     env: { OTEL_SDK_DISABLED: "TrUe" },
@@ -297,7 +286,6 @@ test("emits IPC perf wide-event spans and no-ops before the runtime starts", asy
     getAppInstallationId: () => "install_0123456789abcdef",
   });
 
-  // No-op before start: must not throw and must not buffer anything.
   runtime.emitIpcPerfEvent({
     operation: "usage",
     startTimeUnixMs: 1_700_000_000_000,
@@ -338,7 +326,6 @@ test("emits IPC perf wide-event spans and no-ops before the runtime starts", asy
     .filter((record) => record.signal === DesktopOtelSignal.Trace);
   const ipcSpans = spans.filter((record) => record.name?.startsWith("ipc."));
 
-  // Only the two post-start spans — the pre-start emit was a no-op.
   assert.deepEqual(ipcSpans.map((record) => record.name).sort(), [
     "ipc.detail",
     "ipc.list",
@@ -372,8 +359,6 @@ test("emits IPC perf wide-event spans and no-ops before the runtime starts", asy
     []
   );
 
-  // Failed calls carry error.type (and the span is marked ERROR for tail
-  // retention) with zeroed payload/result.
   const detailSpan = ipcSpans.find((record) => record.name === "ipc.detail");
   assert.equal(
     detailSpan?.attributes?.[TelemetryAttribute.ErrorType],
@@ -573,7 +558,6 @@ test("attaches the organization id to multiplayer lifecycle records but never to
     operatingMode: DesktopAppOperatingMode.Multiplayer,
     organizationId: "0190f6a1-5b2c-7d3e-8f40-6a7b8c9d0e1f",
   });
-  // Single-player: even if a caller passes no org, the record must omit it.
   runtime.emitAppLifecycleEvent({
     event: DesktopAppLifecycleEvent.Heartbeat,
     operatingMode: DesktopAppOperatingMode.SinglePlayer,
@@ -678,8 +662,6 @@ test("app exception sanitizer redacts unsafe optional fields without dropping th
     record?.attributes?.[TelemetryAttribute.ExceptionStacktrace],
     "Error: failed at [redacted-path]"
   );
-  // The redactor must OMIT an unsafe attribute, never emit an explicit `null` —
-  // read the values untyped so the runtime check is meaningful.
   const attributeValues: unknown[] = Object.values(record?.attributes ?? {});
   assert.equal(attributeValues.includes(null), false);
 });

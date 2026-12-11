@@ -1,28 +1,13 @@
 import { OperationKind } from "@repo/api/src/types/attribution-evidence";
-import { Status } from "@repo/api/src/types/result";
-import { threadResolutionReceiptWrite } from "@/app/comments/comment-receipt";
-import { commentsService } from "@/app/comments/service";
+import { recordCommentReceipt } from "@/app/comments/comment-receipt";
+import { documentThreadAdapter } from "@/app/comments/service/legacy-document-thread-adapter";
+import { documentThreadAdapterResponse } from "@/app/documents/[id]/threads/document-thread-adapter-responses";
 import { documentService } from "@/app/documents/document-service";
 import { withAnyAuth } from "@/lib/auth/with-any-auth";
 import { resolveDocumentId } from "@/lib/identifier-utils";
-import {
-  withOperationReceipt,
-  withOperationReceipts,
-} from "@/lib/operation-receipts/operation-receipt-recorder";
-import {
-  errorResponse,
-  forbiddenResponse,
-  notFoundResponse,
-  successResponse,
-} from "@/lib/route-utils";
+import { withOperationReceipts } from "@/lib/operation-receipts/operation-receipt-recorder";
+import { errorResponse, notFoundResponse } from "@/lib/route-utils";
 
-/**
- * POST /documents/[id]/threads/[threadId]/resolve — resolve a document comment
- * thread (FEA-3950, FEA-4092). PARTICIPANT-resolve: the thread author OR anyone
- * who replied to the thread may resolve, enforced server-side in the service (a
- * non-participant gets 403). The resolution is applied in Liveblocks (source of
- * truth) then projected locally.
- */
 export const POST = withAnyAuth<
   { status: string },
   "/documents/[id]/threads/[threadId]/resolve"
@@ -46,28 +31,24 @@ export const POST = withAnyAuth<
       }
 
       try {
-        const result = await commentsService.resolveDocumentThread(
-          user.organizationId,
-          resolvedId,
-          threadId,
-          user.id,
-          new Date(),
-          receipts.whenRecording((tx, resolution) =>
-            receipts.record(
-              tx,
-              threadResolutionReceiptWrite(resolvedId, resolution)
-            )
-          )
+        const resolved = await documentThreadAdapter.resolveThread(
+          {
+            viewer: { organizationId: user.organizationId, userId: user.id },
+            artifactId: resolvedId,
+            threadId,
+          },
+          recordCommentReceipt(receipts, OperationKind.Comment)
         );
-        if (!result.ok) {
-          return result.error === Status.Forbidden
-            ? forbiddenResponse()
-            : notFoundResponse("Thread");
-        }
-        return successResponse(withOperationReceipt(result.value, receipts));
+        return documentThreadAdapterResponse(
+          resolved,
+          receipts,
+          RESOLVE_FAILED
+        );
       } catch (error) {
-        return errorResponse("Failed to resolve thread", error);
+        return errorResponse(RESOLVE_FAILED, error);
       }
     }
   )
 );
+
+const RESOLVE_FAILED = "Failed to resolve thread";

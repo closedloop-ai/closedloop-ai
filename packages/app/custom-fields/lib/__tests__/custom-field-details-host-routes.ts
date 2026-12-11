@@ -15,12 +15,6 @@ import {
   makeValue,
 } from "./custom-field-details-fixtures";
 
-/**
- * ISS-12302: the custom fields, values and fixture routes a Details host test
- * serves its real data source, kept apart from the save-trigger suite so a
- * suite without DOM matchers (desktop's renderer lane) can serve them too.
- */
-
 export type RecordedRequest = { body: unknown; method: string; path: string };
 
 export function customFieldDetailsFields(entityType: CustomFieldEntityType) {
@@ -61,19 +55,15 @@ export function customFieldDetailsFields(entityType: CustomFieldEntityType) {
   return { definitions, labels, values };
 }
 
-/**
- * The org's definitions, the entity's values, and a PUT per field that the
- * next values read reflects, as the server's would. A field listed in `refuse`
- * answers 400 once `release` is called, so a test can see the optimistic value
- * before the refusal lands.
- */
 export function customFieldDetailsRoutes({
   definitions,
+  entityBodyWrites = false,
   entityPath,
   refuse,
   values,
 }: {
   definitions: readonly CustomFieldWithOptions[];
+  entityBodyWrites?: boolean;
   entityPath: string;
   refuse?: CustomFieldWithOptions;
   values: readonly CustomFieldValueDetail[];
@@ -92,7 +82,7 @@ export function customFieldDetailsRoutes({
     });
     return data;
   };
-  const routes: FixtureRoute[] = [
+  const reads: FixtureRoute[] = [
     {
       method: "GET",
       path: "/custom-fields",
@@ -103,7 +93,35 @@ export function customFieldDetailsRoutes({
       path: `${entityPath}/custom-field-values`,
       respond: (context) => record(context, stored),
     },
-    ...(refuse
+  ];
+  const entityBodyRoutes: FixtureRoute[] = [
+    {
+      ...(refuse ? { error: "Refused", status: 400 } : {}),
+      method: "PUT",
+      path: entityPath,
+      respond: async (context) => {
+        record(context, null);
+        if (refuse) {
+          await held.promise;
+          return null;
+        }
+        const { customFields } = context.body as {
+          customFields: Record<string, CustomFieldTableValue>;
+        };
+        for (const [fieldId, value] of Object.entries(customFields)) {
+          const field = definitions.find(
+            (definition) => definition.id === fieldId
+          );
+          stored = field ? storeFieldValue(stored, field, value) : stored;
+        }
+        return {};
+      },
+    },
+  ];
+  const routes: FixtureRoute[] = [
+    ...reads,
+    ...(entityBodyWrites ? entityBodyRoutes : []),
+    ...(refuse && !entityBodyWrites
       ? [
           {
             error: "Refused",
@@ -151,6 +169,14 @@ function storeValue(
   if (!field) {
     return stored;
   }
+  return storeFieldValue(stored, field, value);
+}
+
+function storeFieldValue(
+  stored: readonly CustomFieldValueDetail[],
+  field: CustomFieldWithOptions,
+  value: CustomFieldTableValue
+): readonly CustomFieldValueDetail[] {
   const others = stored.filter((entry) => entry.customFieldId !== field.id);
   if (typeof value === "number") {
     return [...others, makeValue(field, { numberValue: value })];

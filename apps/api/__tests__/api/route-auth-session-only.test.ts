@@ -1,18 +1,3 @@
-/**
- * ISS-11409: the handlers Daveth ruled session-only. Neither an `sk_live_` API
- * key nor a Desktop session token may reach them; each answers 401 before its
- * body runs, and the API-key verifier and Desktop token resolver are never
- * consulted.
- *
- * ISS-11795 adds `POST /documents/merge` and `POST /integrations/linear/export`:
- * each makes a paid server-side Anthropic call on ClosedLoop's own key, so a
- * key or Desktop token must be refused before that call can start, while a
- * signed-in session is still served.
- *
- * Runs the REAL auth wrappers (see `route-auth-callers.test-helpers`). The
- * rule's `SESSION_ONLY_HANDLERS` declares the same set; moving one of these to
- * `withAnyAuth` without a new ruling fails here.
- */
 import { Result } from "@repo/api/src/types/result";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -64,10 +49,6 @@ import { POST as postLinearConnect } from "@/app/integrations/linear/connect/rou
 import { POST as postLinearExport } from "@/app/integrations/linear/export/route";
 import { linearService } from "@/app/integrations/linear/service";
 import { PUT as putOrganization } from "@/app/organizations/[id]/route";
-import {
-  DELETE as deletePublicKey,
-  POST as registerPublicKey,
-} from "@/app/public-keys/route";
 import {
   DELETE as deleteOrgClaudeKey,
   PUT as putOrgClaudeKey,
@@ -154,18 +135,6 @@ describe("ISS-11409 and ISS-11795 session-only handlers refuse API keys and Desk
       method: "DELETE",
       path: `/api-keys/${ID}`,
       params: { id: ID },
-    },
-    {
-      name: "POST /public-keys",
-      handler: registerPublicKey,
-      method: "POST",
-      path: "/public-keys",
-    },
-    {
-      name: "DELETE /public-keys",
-      handler: deletePublicKey,
-      method: "DELETE",
-      path: "/public-keys?fingerprint=abc",
     },
     {
       name: "PUT /settings/api-keys/org",

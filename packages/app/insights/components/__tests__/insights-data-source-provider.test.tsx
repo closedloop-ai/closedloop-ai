@@ -112,9 +112,6 @@ describe("WebInsightsDataSourceProvider", () => {
     ).toBeInTheDocument();
   });
 
-  // ISS-7514: the read is gated, so "nobody asked" is now a reachable state and
-  // must not be published as "this org has no teams". Both rows, so neither
-  // reading can drift into the other.
   it.each([
     { expected: "teams:unread", label: "unread", teamsData: undefined },
     { expected: "teams:none", label: "genuinely empty", teamsData: [] },

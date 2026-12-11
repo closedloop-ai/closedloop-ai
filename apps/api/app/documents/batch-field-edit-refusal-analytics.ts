@@ -33,7 +33,6 @@ type BatchFieldEditRefusal = {
     | ArtifactPriorityMutationErrorDetails;
 };
 
-/** Emit one bounded outcome for a whole-batch typed refusal. */
 export function emitBatchFieldEditRefusalAnalytics(
   input: BatchFieldEditAnalyticsBase & {
     error: BatchFieldEditRefusal;
@@ -46,7 +45,6 @@ export function emitBatchFieldEditRefusalAnalytics(
   emitOutcome(input, result, refusedArtifactCount(input.error));
 }
 
-/** Aggregate v2 item refusals by bounded outcome without emitting record ids. */
 export function emitBatchItemFieldEditRefusalAnalytics(
   input: BatchFieldEditAnalyticsBase & {
     results: Iterable<BatchItemResult>;
@@ -79,7 +77,6 @@ export function emitBatchItemFieldEditRefusalAnalytics(
   }
 }
 
-/** Whether a v2 batch contains any refused item. */
 export function hasBatchItemFieldEditRefusal(
   results: Iterable<BatchItemResult>
 ): boolean {

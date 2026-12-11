@@ -1,0 +1,60 @@
+-- ISS-14516 (PRD-838): the sweep's fresh-population read lost its index when
+-- the policy bump made the version columns selective.
+--
+-- WHAT ASKS FOR IT. `readSessionsHoldingFreshAllocation`
+-- (`allocation-materialization.ts`) selects the COMPLEMENT of the staleness
+-- predicate, `NOT (a OR b OR c OR d)`, which distributes to:
+--
+--   allocation.session_artifact_id IS NOT NULL
+--   AND allocation.contract_version = $contract
+--   AND allocation.policy_version   = $policy
+--   AND detail.updated_at          <= allocation.as_of
+--
+-- The two version checks are EQUALITIES here, unlike the `<>` they are in the
+-- stale direction (ISS-14393 is right that the stale predicate cannot be
+-- indexed; this is the other direction). `agent_session_allocations_organization_id_as_of_idx`
+-- from ISS-13133 carries only (organization_id, as_of), so Postgres uses it for
+-- the organization and the sort and applies both version checks as a FILTER.
+--
+-- COLUMN ORDER. Equalities first, sort column last: (organization_id,
+-- contract_version, policy_version, as_of). All three leading columns are
+-- equality predicates, so the scan reads one contiguous range already ordered
+-- by as_of, which is what `ORDER BY allocation.as_of ASC, artifact.id ASC`
+-- needs. Putting as_of earlier would keep the filter; putting a version column
+-- after as_of would keep the sort but not the filter.
+--
+-- MEASURED on production, 2026-11-19 23:0xZ, organization
+-- 019d7347-80b8-7167-b625-5b5fd17ad071: 59,793 allocations, 42,014 of them
+-- stale by policy version (70.3%). EXPLAIN (ANALYZE, BUFFERS) of that exact
+-- read at LIMIT 50, cold:
+--
+--   Limit                                     968.9 ms   shared hit=33854 read=2293
+--     Incremental Sort (Presorted Key: as_of)
+--       Nested Loop (Join Filter: detail.updated_at <= allocation.as_of)
+--         Index Scan agent_session_allocations_organization_id_as_of_idx
+--           Index Cond: (organization_id = $1)
+--           Filter: (session_artifact_id IS NOT NULL
+--                    AND contract_version = 1 AND policy_version = 3)
+--           Rows Removed by Filter: 42007        <-- to return 306 rows
+--           I/O: shared read=312.289 ms, read=2029 buffers
+--         Index Scan session_detail_pkey (306 loops)
+--           I/O: shared read=625.554 ms, read=258 buffers
+--
+-- WHAT THIS DOES AND DOES NOT BUY. The 42,007 discarded rows are essentially
+-- the organization's whole stale population, walked to find 306 fresh rows, and
+-- this index removes that: the 312 ms / 2,029 buffers on the allocations scan.
+-- It does NOT touch the 625 ms spent in `session_detail_pkey`, which is the
+-- per-row lookup the fourth disjunct needs and the LARGER half of the read.
+-- Materializing that comparison is ISS-14393 item 1, not this migration. So the
+-- expectation here is about a third of the read time, and ISS-14516 AC-3 says to
+-- revert this index if the measured filter discard does not fall.
+--
+-- CONCURRENTLY and without IF NOT EXISTS for the reasons on
+-- 20261030130400_iss13034_session_detail_org_activity_idx.
+--
+-- The ISS-13133 index is KEPT for now, deliberately: AC-3's after-reading has
+-- not run yet, and a revert must not also have to rebuild a dropped index on a
+-- hot table. Dropping it is a follow-up once this one has earned its place.
+
+-- CreateIndex
+CREATE INDEX CONCURRENTLY "agent_session_allocations_org_fresh_as_of_idx" ON "agent_session_allocations"("organization_id", "contract_version", "policy_version", "as_of");

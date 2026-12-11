@@ -1,12 +1,3 @@
-// PRD-721: for a mock that stands in for a list route (the story and test
-// fixture transport, e2e route handlers) and reads the legacy filter and sort
-// params off the request. The grids send `listQuery`, so such a mock reads
-// the params the request MEANS: its expression lowered the way the route
-// lowers it, beside the params that travelled with it. A request without
-// `listQuery` is read as it arrived.
-//
-// `.ts` extensions: see "Relative Imports in Emitted Helpers" in
-// `packages/api/AGENTS.md`.
 import {
   parseSessionSortRule,
   SESSION_SORT_RULES_QUERY_PARAM,
@@ -51,11 +42,6 @@ type Lower = (
   | { ok: true; params: LoweredValues }
   | { ok: false; refused: ListQueryRefused };
 
-/**
- * The legacy params a recorded `GET /agent-sessions` request means. The lead
- * sort rule is echoed as `sortBy` / `sortDir` beside `sorts`, as the legacy
- * grid sent it (`AgentSessionQueryFilters.sorts`).
- */
 export function sessionListRequestParams(
   searchParams: URLSearchParams
 ): URLSearchParams {
@@ -76,12 +62,10 @@ export function sessionListRequestParams(
   return params;
 }
 
-/** `url` with the legacy params its `GET /agent-sessions` request means. */
 export function sessionListRequestUrl(url: URL): URL {
   return withSearchParams(url, sessionListRequestParams(url.searchParams));
 }
 
-/** The legacy params a recorded `GET /branches` request means. */
 export function branchListRequestParams(
   searchParams: URLSearchParams
 ): URLSearchParams {
@@ -94,7 +78,6 @@ export function branchListRequestParams(
   );
 }
 
-/** `url` with the legacy params its `GET /branches` request means. */
 export function branchListRequestUrl(url: URL): URL {
   return withSearchParams(url, branchListRequestParams(url.searchParams));
 }
@@ -138,7 +121,6 @@ const SESSION_LIST_PARAMS = [
   SESSION_SORT_RULES_QUERY_PARAM,
 ];
 
-/** Every list param a Sessions field or sort lowers to; quality is scalar. */
 const SESSION_LIST_ROUTE_TARGET: ListQueryLoweringTarget = {
   acceptedParams: new Set(SESSION_LIST_PARAMS),
   repeatableParams: new Set(
@@ -146,7 +128,6 @@ const SESSION_LIST_ROUTE_TARGET: ListQueryLoweringTarget = {
   ),
 };
 
-/** Every server-page param a Branches field or sort lowers to. */
 const BRANCH_LIST_ROUTE_TARGET: ListQueryLoweringTarget = {
   acceptedParams: new Set([
     ...BRANCH_LIST_FIELD_BY_LEGACY_PARAM.keys(),
@@ -156,11 +137,6 @@ const BRANCH_LIST_ROUTE_TARGET: ListQueryLoweringTarget = {
   repeatableParams: BRANCH_LIST_SET_PARAMS,
 };
 
-/**
- * `url` with the legacy params its list request means, the list picked by the
- * route path (`/agent-sessions` or `/branches`). Any other URL, and a list
- * request without `listQuery`, is returned unchanged.
- */
 export function listRequestUrl(url: URL): URL {
   if (url.pathname.endsWith(SESSION_LIST_PATH)) {
     return sessionListRequestUrl(url);

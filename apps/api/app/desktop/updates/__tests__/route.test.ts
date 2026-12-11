@@ -1,10 +1,6 @@
 import { NextRequest } from "next/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-// ISS-9165: the asset leg is resolved against both mutable channels, promoted
-// first, whatever the ring — the desktop strips the compute-target id before the
-// ZIP request, so there is no ring here to honour. Written out rather than
-// imported so a channel rename has to be acknowledged here.
 const ASSET_CHANNELS = ["desktop-latest", "desktop-candidate"];
 
 const mocks = vi.hoisted(() => ({
@@ -257,7 +253,6 @@ describe("GET /desktop/updates/[assetName]", () => {
   it.each([
     ["current ZIP", ZIP_ASSET],
     ["stale-but-valid ZIP", STALE_ZIP_ASSET],
-    // ISS-10424: the updater ZIP's blockmap now reaches the helper too.
     ["current ZIP's blockmap", `${ZIP_ASSET}.blockmap`],
   ])(
     "redirects the %s when the helper resolves it",
@@ -477,9 +472,6 @@ describe("GET /desktop/updates/[assetName]", () => {
   });
 });
 
-// ISS-11448: 30 days of failing updater traffic left no server record, because
-// these routes had no wrapper to emit `request_completed`. The field names are
-// the ones the cl-api log metrics and monitors group on.
 describe("desktop updater routes emit request_completed", () => {
   afterEach(() => {
     vi.clearAllMocks();

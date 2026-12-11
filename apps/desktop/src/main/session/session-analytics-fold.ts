@@ -1,23 +1,3 @@
-/**
- * The canonical local analytics fold, in its windowed form.
- *
- * ISS-6895: extracted from `shared-agent-sessions-api.ts` (a shrink-only
- * grandfathered file) and reshaped from "one array in, one response out" into an
- * accumulator the read layer can drive ONE HYDRATION WINDOW AT A TIME. Every
- * member of {@link AnalyticsFold} is keyed by a dimension (tool, agent type,
- * repository), so its size is bounded by the corpus's cardinality and never by
- * its row count — which is what lets analytics cover a matched population larger
- * than any single hydration window without retaining it.
- *
- * "Never by its row count" binds the VALUES too: every distinct-session count is
- * a plain counter, deduplicated within the session that increments it. Holding a
- * `Set` of session id per tool group instead made the fold O(rows) — and worse
- * than the other folds, since a session retained an id in EVERY tool group it
- * touched — which is precisely the corpus-sized residency this rewrite removes.
- *
- * `buildAnalytics` stays as the whole-array entry point, implemented as the same
- * fold, so the windowed and non-windowed paths cannot drift.
- */
 import { ERROR_EVENT_PATTERN } from "@repo/api/src/agent-session-events";
 import {
   AGENT_FAILED_STATUS_PATTERN as FAILED_STATUS_PATTERN,
@@ -48,11 +28,6 @@ export function createAnalyticsFold(): AnalyticsFold {
   };
 }
 
-// FEA-3869: fold the per-tool, per-agent-type, and per-repository breakdowns in a
-// single pass over the hydrated working set. Tool and repository error tallies
-// share one inner `events` loop (each session's `events` array is scanned once,
-// not twice), replacing the former three separate passes plus a second
-// `countErrorEvents` scan on the largest-dimension corpus.
 export function addSessionToAnalyticsFold(
   fold: AnalyticsFold,
   session: SyncedAgentSession
@@ -100,8 +75,6 @@ function accumulateRepositoryTotals(
   repositoryGroups: Map<string, SharedAgentSessionRepositoryBreakdown>,
   session: SyncedAgentSession
 ): SharedAgentSessionRepositoryBreakdown | null {
-  // FEA-4299: skip a session with no facet repo identity (see
-  // `sessionRepositoryName`); it renders "Unknown" and is not a facet option.
   const repositoryFullName = sessionRepositoryName(session);
   if (repositoryFullName === null) {
     return null;
@@ -123,25 +96,14 @@ function accumulateRepositoryTotals(
   return group;
 }
 
-// Single scan of `session.events`: every error event feeds the repository error
-// count, and tool-attributed events additionally feed the per-tool rollup — so
-// the corpus is walked once for both dimensions.
 function accumulateSessionEvents(
   session: SyncedAgentSession,
   toolGroups: Map<string, ToolBreakdownGroup>,
   repositoryGroup: SharedAgentSessionRepositoryBreakdown | null
 ): void {
-  // ISS-6895: a session invokes the same tool many times, so its per-tool
-  // distinct-session count needs deduplication — but only WITHIN this session.
-  // This local set is bounded by the tools ONE session used and is released with
-  // it, where the former per-group `Set<sessionId>` retained an id per row in
-  // every tool group the session touched, for the whole read.
   const countedTools = new Set<string>();
   for (const event of session.events) {
     const isError = ERROR_EVENT_PATTERN.test(event.eventType);
-    // `repositoryGroup` is null for a session with no facet repo identity
-    // (FEA-4299); its errors are still counted per tool below, just not rolled
-    // into a repository bucket the facet does not expose.
     if (isError && repositoryGroup) {
       repositoryGroup.errorCount += 1;
     }

@@ -4,17 +4,6 @@ import { readBoundedBranchUsageCostEvidence } from "../database/branch-usage-cos
 import type { DbHostPrisma } from "../database/prisma-client.js";
 import { buildDesktopBranchCostEvidence } from "./branch-cost-evidence.js";
 
-/**
- * Hydrate bounded persisted evidence and project truthful Desktop completeness.
- *
- * ISS-4941: under an active window `allEventRows` is the WINDOW-BOUNDED event
- * population, not the lifetime corpus (the caller no longer hydrates the whole
- * `token_events` table). Rows with an unusable `created_at` survive that bound,
- * so the invalid-timestamp coverage signal is intact; what re-scopes is the
- * `evidenceExceeded` fallback's `Malformed` reason, which now reflects in-window
- * corruption only. That is deliberate — a windowed metric should not be
- * characterized by data outside its own window.
- */
 export async function resolveDesktopBranchCostCompleteness(
   prisma: DbHostPrisma,
   tokenRows: readonly BranchUsageTokenRow[],

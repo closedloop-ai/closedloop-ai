@@ -1,15 +1,3 @@
-/**
- * @file user-identity-change-sources.test.ts
- * @description ISS-6243 — the two places main can observe the signed-in
- * identity changing, plus the publisher that turns those observations into
- * db-host pushes.
- *
- * `db-host-identity-propagation.test.ts` proves the lifecycle is wired to a
- * subscription. These legs prove the subscriptions production hands it actually
- * fire on the transitions that matter — a background `/me` landing after a cold
- * start, a key rotation on an org switch, a key removal on sign-out — and that
- * the publisher deduplicates on the PAIR rather than on the user id.
- */
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -38,7 +26,6 @@ const ALICE_IN_OTHER_ORG = {
   userId: "user_alice",
   organizationId: "org_two",
 };
-/** The env fallbacks `ApiKeyStore.getApiKey()` reads when no key is stored. */
 const ENVIRONMENT_KEY_VARIABLES = [
   "CLOSEDLOOP_API_KEY",
   "SYMPHONY_API_KEY",
@@ -48,8 +35,6 @@ const tempDirs: string[] = [];
 const savedEnvironmentKeys = new Map<string, string | undefined>();
 
 beforeEach(() => {
-  // A key in the ambient environment makes `getApiKey()` answer even after
-  // `clearApiKey()`, which would quietly invert the sign-out legs below.
   for (const name of ENVIRONMENT_KEY_VARIABLES) {
     savedEnvironmentKeys.set(name, process.env[name]);
     Reflect.deleteProperty(process.env, name);
@@ -100,7 +85,6 @@ function makeApiKeyStore(): ApiKeyStore {
   });
 }
 
-/** A `/me` responder that answers with `identity` for any key. */
 function meResponder(identity: { id: string; organizationId: string }) {
   return () =>
     Promise.resolve(
@@ -170,8 +154,6 @@ describe("ApiKeyStore identity change notifications (ISS-6243)", () => {
       reached++;
     });
 
-    // Sign-out has ALREADY mutated the store by the time listeners run, so a
-    // throw here would report a failure for work that did happen.
     store.setApiKey("sk_live_first");
     store.clearApiKey();
 
@@ -193,8 +175,6 @@ describe("ApiKeyIdentityResolver identity transitions (ISS-6243)", () => {
       observed.push(resolver.resolve());
     });
 
-    // The cold-start read: null now, `/me` warming in the background. THIS is
-    // the value the db-host Init snapshot is taken from.
     assert.equal(resolver.resolve(), null);
     await settleWarm();
 
@@ -236,7 +216,6 @@ describe("ApiKeyIdentityResolver identity transitions (ISS-6243)", () => {
     await settleWarm();
     assert.deepEqual(observed, [ALICE]);
 
-    // Org switch: a new key for the same human in a different org.
     apiKey = "sk_live_second";
     me = { id: "user_alice", organizationId: "org_two" };
     resolver.resolve();
@@ -264,23 +243,15 @@ describe("ApiKeyIdentityResolver identity transitions (ISS-6243)", () => {
       reached++;
     });
 
-    // Transition 1: the background `/me` lands.
     resolver.resolve();
     await settleWarm();
     assert.deepEqual(resolver.resolve(), ALICE);
 
-    // Transition 2: the credential goes away. resolve() is the local-first read
-    // several unrelated lanes call on their hot path, and it is documented never
-    // to throw on cloud auth — a subscriber must not be able to change that.
     apiKey = null;
     assert.equal(resolver.resolve(), null);
     assert.equal(reached, 2, "one bad subscriber must not strand the others");
   });
 
-  // Review thread (whitlockk, PR #4964): onboarding commits the key and the API
-  // origin in two separate steps, so a lookup can legitimately be issued against
-  // the previous cloud. A fingerprint-only cache key would then serve that
-  // wrong-cloud answer for the new origin forever.
   test("an API origin change invalidates the cached identity", async () => {
     let apiOrigin = "https://old.example.test";
     const apiKey = "sk_live_same_key_both_clouds";
@@ -314,10 +285,6 @@ describe("ApiKeyIdentityResolver identity transitions (ISS-6243)", () => {
     );
   });
 
-  // Review thread (whitlockk, PR #4964): session ingestion reads the db host's
-  // cached identity, never `resolve()`, so nothing re-kicks a failed cold-start
-  // lookup. One transient failure used to leave every session of that process
-  // unattributed.
   test("a transient /me failure is retried against the active credential", async () => {
     nodeTestTimers.enable(["setTimeout"]);
     let attempts = 0;
@@ -440,11 +407,6 @@ describe("createDbHostIdentityPublisher (ISS-6243)", () => {
     assert.deepEqual(pushed.at(-1), null, "sign-out publishes null");
   });
 
-  // Review thread (whitlockk, PR #4964): seeding `published` with `null` collapsed
-  // "nothing published yet" into "published a signed-out machine". Init carried
-  // ALICE, so the child opened as ALICE; she signs out before the host reports
-  // Ready; the post-Ready reconcile then read null, deduped against the null
-  // seed, and the child kept writing sessions as ALICE for its whole lifetime.
   test("a sign-out between Init and Ready still reaches the child", () => {
     let current: DbHostUserIdentity = ALICE;
     const pushed: DbHostUserIdentity[] = [];
@@ -453,8 +415,6 @@ describe("createDbHostIdentityPublisher (ISS-6243)", () => {
       setIdentity: (identity) => pushed.push(identity),
     });
 
-    // The host is opened with ALICE in the Init snapshot — the publisher has
-    // pushed nothing at this point. Then she signs out, before Ready.
     current = null;
     publisher.sync();
 
@@ -500,8 +460,6 @@ describe("createDbHostIdentityPublisher (ISS-6243)", () => {
     publisher.sync();
     assert.deepEqual(pushed, [], "nothing was learned, so nothing is claimed");
 
-    // The next notification must still deliver — a transient read failure must
-    // not record an identity the child was never told about.
     failing = false;
     publisher.sync();
     assert.deepEqual(pushed, [ALICE]);
@@ -510,8 +468,6 @@ describe("createDbHostIdentityPublisher (ISS-6243)", () => {
   test("re-entrant notification does not double-publish", () => {
     let current: DbHostUserIdentity = null;
     const pushed: DbHostUserIdentity[] = [];
-    // Production shape: the identity sources notify from inside their own read
-    // path, so `getIdentity()` can call back into `sync()`.
     const publisher: DbHostIdentityPublisher = createDbHostIdentityPublisher({
       getIdentity: () => {
         publisher.sync();
@@ -564,7 +520,6 @@ describe("createUserIdentityChangeSubscription (ISS-6243)", () => {
       getApiOrigin: () => "https://api.example.test",
       fetchImpl: meResponder({ id: "user_alice", organizationId: "org_one" }),
     });
-    // The production composition, over the REAL collaborators app.ts hands it.
     const subscribe = createUserIdentityChangeSubscription({
       apiKeyStore: store,
       identityResolver: resolver,
@@ -574,12 +529,9 @@ describe("createUserIdentityChangeSubscription (ISS-6243)", () => {
       notifications++;
     });
 
-    // Arm A — the credential store: sign-in, sign-out, and org switch.
     store.setApiKey("sk_live_first");
     assert.ok(notifications > 0, "a credential change must reach the listener");
 
-    // Arm B — the resolver's background `/me`: the cold-start case that left
-    // every session unattributed, and one arm A cannot observe.
     const afterCredential = notifications;
     resolver.resolve();
     await settleWarm();
@@ -601,10 +553,6 @@ describe("createUserIdentityChangeSubscription (ISS-6243)", () => {
   });
 });
 
-/**
- * Let the resolver's background `/me` chain settle. Reading the response body is
- * a real async step, so this drains macrotask turns rather than microtasks.
- */
 async function settleWarm(): Promise<void> {
   for (let turn = 0; turn < 10; turn++) {
     await new Promise((resolve) => setImmediate(resolve));

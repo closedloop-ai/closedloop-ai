@@ -1,13 +1,3 @@
-/**
- * ISS-11480 (PLN-2126 Step 7): the tour's end, for a guest, resumes the guided
- * onboarding at its Account step. The contract moved here from the retired
- * `guest-tour-account-dialog.test.tsx`, which pinned the standalone offer this
- * replaces: which auth states end the tour in an account ask, and which do not.
- *
- * The guest run is published through the real run-override store, the way the
- * dialog host publishes it, and records what it is asked to apply.
- */
-
 import { InsightsScope, InsightsSection } from "@repo/api/src/types/insights";
 import {
   WORKSPACE_MENU_ENTRY_LABEL,
@@ -54,7 +44,6 @@ const hooks = vi.hoisted(() => ({
 
 const gate = vi.hoisted(() => ({ authStatus: "" as string }));
 
-// Partial: the harness read keys its query off the real `agentSessionKeys`.
 vi.mock("@repo/app/agents/hooks/use-agent-sessions", async (importOriginal) => {
   const actual =
     await importOriginal<
@@ -62,9 +51,6 @@ vi.mock("@repo/app/agents/hooks/use-agent-sessions", async (importOriginal) => {
     >();
   return { ...actual, useAgentSessions: hooks.useAgentSessions };
 });
-// ISS-6002: the local-store readiness probe reaches the agent-monitor over IPC,
-// which this suite's partial `window.desktopApi` stub does not provide. Stub ONLY
-// that hook; the real dashboard state machine still runs.
 vi.mock("../dashboard-state", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../dashboard-state")>()),
   useDashboardSessionSource: () => ({
@@ -72,9 +58,6 @@ vi.mock("../dashboard-state", async (importOriginal) => ({
     importInProgress: false,
     unavailable: false,
   }),
-  // ISS-6002 (review): a zero only counts once a read has landed WITH the
-  // store up. This suite drives a single static query fixture, so stub the
-  // freshness verdict too — it is subject-tested in dashboard-state.test.ts.
   useSessionsCountFresh: () => true,
 }));
 vi.mock("@repo/app/insights/hooks/use-insights", () => ({
@@ -100,14 +83,9 @@ vi.mock("../../../shared-agent-sessions/desktop-auth-provider", () => ({
     signOut: vi.fn(),
   }),
 }));
-// Presentational children the page routes to; out of scope here.
 vi.mock("@repo/app/insights/components/overview/dashboard-rows", () => ({
   DashboardRowContent: () => <div data-testid="dashboard-row" />,
 }));
-// ISS-10486: the shell mounts the SLOT, which owns the card's ready/degraded/
-// loading verdict over its own sections — so this is the seam to stub, and
-// stubbing the card underneath it would leave the slot's real resolution
-// running over a module that no longer exports what it reads.
 vi.mock("@repo/app/insights/components/overview/ai-impact-slot", () => ({
   AiImpactSlot: () => null,
 }));
@@ -127,9 +105,6 @@ vi.mock(
   })
 );
 
-// PLN-1875 Step 9: the page now reads the guided-onboarding run to reconcile the
-// two tour-seen records. The real `useGuidedDashboardTour` stays in the render
-// path; only its API client, auth adapter and QueryClient are stubbed out.
 vi.mock("@repo/app/onboarding/hooks/use-guided-onboarding", async () => {
   const { guidedOnboardingStubModule } = await import(
     "./guided-onboarding-stub"
@@ -170,8 +145,6 @@ function stubReadyDashboard(): void {
   hooks.useAgentSessions.mockReturnValue({
     data: { total: 5, items: [] },
     isLoading: false,
-    // ISS-6002: the page reads the session query's own status, so a resolved
-    // mock has to report one — an absent `isSuccess` now means "not settled".
     isSuccess: true,
     isError: false,
     isFetching: false,
@@ -224,7 +197,6 @@ function renderDashboard() {
   });
 }
 
-/** Drive the production `closeTour` the way the tour's own controls do. */
 function closeTour(reason: TourCloseReason): void {
   act(() => latestTourProps().onClose(reason));
 }
@@ -239,13 +211,9 @@ function latestTourProps(): TourProps {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  // This environment ships no real `localStorage`, so without a backing store
-  // `writeFlag` silently no-ops through its own null guard and a case asserting
-  // a flag is UNWRITTEN would pass against storage that was never available.
   stubLocalStorage();
   gate.authStatus = DesktopAuthStatus.SignedOut;
   installUsageBridge([]);
-  // Reduced motion: the reveal scan is skipped so the page is deterministic.
   vi.stubGlobal(
     "matchMedia",
     vi.fn().mockReturnValue({
@@ -289,9 +257,6 @@ describe("guest tour completion → Account step (ISS-11480)", () => {
   });
 
   it("does not tell a lapsed session to create the account it already has", () => {
-    // `refresh_failed` is an EXISTING user whose token expired, not a guest. A
-    // plain not-authenticated test swept it into guest mode and offered them
-    // sign-up; what they need is to sign back in.
     gate.authStatus = DesktopAuthStatus.RefreshFailed;
     renderDashboard();
 
@@ -301,9 +266,6 @@ describe("guest tour completion → Account step (ISS-11480)", () => {
   });
 
   it("does not stack a second prompt on a sign-in already in flight", () => {
-    // A sign-in begun from Settings or the session-expired banner stays active
-    // while the user navigates here, so finishing a replay mid-flight would put
-    // the Account step on top of a browser round-trip already under way.
     gate.authStatus = DesktopAuthStatus.OpeningBrowser;
     renderDashboard();
 
@@ -321,8 +283,6 @@ describe("guest tour completion → Account step (ISS-11480)", () => {
   });
 
   it("leaves the last button as 'Done' for a signed-in replay", () => {
-    // Nothing is handed off when there is no account to create, so the tour ends
-    // on its own wording rather than the sign-up label.
     gate.authStatus = DesktopAuthStatus.Authenticated;
     renderDashboard();
 
@@ -330,17 +290,12 @@ describe("guest tour completion → Account step (ISS-11480)", () => {
   });
 
   it("leaves the last button as 'Done' while no guest run is published", () => {
-    // Nothing can open the Account step without a run, so the label must not
-    // promise it.
     guestRun?.withdraw();
     renderDashboard();
 
     expect(latestTourProps().completeLabel).toBeUndefined();
   });
 
-  // ISS-10929 retired the Tour control, and the "the walkthrough lives in that
-  // button" hint that a skip used to queue went with it. A skip now simply ends
-  // the run — and, as before, never asks a guest for an account.
   it("asks for nothing on a skip", () => {
     renderDashboard();
 
@@ -354,15 +309,9 @@ describe("guest tour completion → Account step (ISS-11480)", () => {
 
     closeTour("empty");
 
-    // `empty` is the engine reporting that the run it froze had no steps, so
-    // nothing was ever shown. Retiring the tour for that reader, and asking a
-    // guest to create an account over it, are both answers to something that
-    // did not happen.
     expect(localStorage.getItem(dashboardTourSeenStorageKey)).toBeNull();
     expect(postedEvents()).toEqual([]);
 
-    // Same harness, one reason later: both land. So their absence above is
-    // this branch, and not a close that never reached the page.
     closeTour("done");
 
     expect(localStorage.getItem(dashboardTourSeenStorageKey)).toBe("1");

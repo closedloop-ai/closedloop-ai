@@ -1,19 +1,3 @@
-/**
- * Decoding and format-sniffing for an inline image upload: is the payload
- * canonical base64, is it within the size cap, and do its leading bytes agree
- * with the MIME type the caller claimed.
- *
- * Split out of `attachments-service.ts`, which owns attachment persistence and
- * signed URLs. Nothing here touches the database or S3 — it is pure byte
- * inspection over the request payload, and the magic-number table is the reason
- * a caller cannot pass `image/png` for a GIF.
- *
- * Accordingly it emits only `InlineImageValidationError`, the four codes byte
- * inspection can produce. The workflow-wide contract that also covers document
- * lookup, rate limiting, storage, and persistence is
- * `CreateInlineImageAttachmentError` in `./inline-image-attachment-contract`.
- */
-
 import type { ImageMimeType } from "@repo/api/src/types/attachment";
 import {
   CreateInlineImageAttachmentErrorCode as CreateInlineImageAttachmentErrorCodeContract,
@@ -29,12 +13,6 @@ const CANONICAL_BASE64_REGEX =
   /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const;
 
-/**
- * The four codes this module can actually emit. The wider workflow contract —
- * document lookup, rate limit, storage, persistence — is
- * `CreateInlineImageAttachmentError` in `./inline-image-attachment-contract`,
- * which this widens into at the call site.
- */
 export type InlineImageValidationErrorCode =
   | typeof CreateInlineImageAttachmentErrorCodeContract.InvalidBase64
   | typeof CreateInlineImageAttachmentErrorCodeContract.MimeMismatch

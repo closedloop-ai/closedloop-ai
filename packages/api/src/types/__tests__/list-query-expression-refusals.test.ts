@@ -164,8 +164,6 @@ describe("parseListQueryExpression refusal precedence", () => {
     );
   });
 
-  // The parser knows no host, so a wire fault on a field no host has is still
-  // reported as the wire fault; UnsupportedField is the resolver's answer.
   it("reports an unknown operator before any host sees the field", () => {
     expect(
       parseRefusal(

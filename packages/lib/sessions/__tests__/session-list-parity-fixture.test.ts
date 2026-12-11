@@ -15,6 +15,7 @@ import {
   CLOUD_SESSION_LIST_QUERY_CAPABILITY,
   DESKTOP_SESSION_LIST_QUERY_CAPABILITY,
 } from "@repo/api/src/types/session-list-query-capabilities";
+import { sessionStatusLabelRank } from "@repo/api/src/types/session-status-root-order";
 import { describe, expect, it } from "vitest";
 import { SESSION_LIST_PARITY_NARROWING_SCENARIO } from "./session-list-parity-conform";
 import { SESSION_LIST_PARITY_SCENARIOS } from "./session-list-parity-fixture";
@@ -38,7 +39,6 @@ const allCases = SESSION_LIST_PARITY_SCENARIOS.flatMap((scenario) =>
   scenario.cases.map((parityCase) => ({ scenario, parityCase }))
 );
 
-/** A refusal the desktop owes a case for: what it refuses, on which field. */
 type RequiredRefusal = { code: ListQueryRefusal; field?: string };
 
 describe("Sessions list parity fixture (ISS-9584)", () => {
@@ -67,8 +67,6 @@ describe("Sessions list parity fixture (ISS-9584)", () => {
     }
   });
 
-  // A conform case whose sort value repeats among the rows it returns would
-  // lean on the id tie-break, which the hosts close by different identities.
   it("never lets a conform case depend on a tie", () => {
     for (const { scenario, parityCase } of allCases) {
       if (parityCase.kind !== SessionListParityCaseKind.Conform) {
@@ -77,13 +75,17 @@ describe("Sessions list parity fixture (ISS-9584)", () => {
       const returned = scenario.rows.filter((row) =>
         parityCase.expectedKeys.includes(row.key)
       );
-      for (const rule of parityCase.expression.sorts ?? []) {
-        const values = returned.map((row) => tieValue(row, rule.field));
-        expect(
-          new Set(values).size,
-          `${parityCase.name} sorts ${rule.field}`
-        ).toBe(values.length);
+      const sorts = parityCase.expression.sorts ?? [];
+      if (sorts.length === 0) {
+        continue;
       }
+      const values = returned.map((row) =>
+        JSON.stringify(sorts.map((rule) => tieValue(row, rule.field)))
+      );
+      expect(
+        new Set(values).size,
+        `${parityCase.name} sorts ${sorts.map((rule) => rule.field).join(",")}`
+      ).toBe(values.length);
     }
   });
 
@@ -97,7 +99,6 @@ describe("Sessions list parity fixture (ISS-9584)", () => {
       for (const other of rest) {
         expect(withoutKey(other), parityCase.name).toEqual(withoutKey(first));
       }
-      // The desktop closes the tie by `externalSessionId` descending.
       expect(parityCase.desktopExpectedKeys).toEqual(
         scenario.rows
           .map((row) => row.key)
@@ -107,8 +108,6 @@ describe("Sessions list parity fixture (ISS-9584)", () => {
     }
   });
 
-  // Without a real last-activity tie against id order, dropping the desktop's
-  // start-time term would leave the narrowing cases green.
   it("ties the narrowing rows on last activity, with starts against id order", () => {
     const narrowing = SESSION_LIST_PARITY_NARROWING_SCENARIO;
     expect(SESSION_LIST_PARITY_SCENARIOS).toContain(narrowing);
@@ -143,7 +142,6 @@ describe("Sessions list parity fixture (ISS-9584)", () => {
           withoutKeyOrUpdated(first)
         );
       }
-      // Cursor order: `updated_at DESC`, then `id DESC`.
       const byCursor = [...scenario.rows]
         .sort(
           (a, b) =>
@@ -151,7 +149,6 @@ describe("Sessions list parity fixture (ISS-9584)", () => {
         )
         .map((tied) => tied.key);
       expect(parityCase.desktopExpectedKeys).toEqual(byCursor);
-      // Recency must run against id order, or this row reads like the SQL tie.
       expect(byCursor).not.toEqual(
         scenario.rows
           .map((tied) => tied.key)
@@ -161,8 +158,6 @@ describe("Sessions list parity fixture (ISS-9584)", () => {
     }
   });
 
-  // The desktop derives autonomy on every read; it can only reproduce a
-  // headless score or no score.
   it("seeds only desktop-derivable autonomy where a case filters on it", () => {
     for (const { scenario, parityCase } of allCases) {
       const filtersAutonomy = (parityCase.expression.filters ?? []).some(
@@ -211,8 +206,6 @@ describe("Sessions list parity fixture (ISS-9584)", () => {
     }
   });
 
-  // Derived from the two declarations: a capability the cloud gains and the
-  // desktop lacks needs a refusal case before this goes green.
   it("covers every gap between the two host capabilities with a refusal case", () => {
     const refused = refusalCases().flatMap((parityCase) => {
       const resolved = resolveListQueryCapability(
@@ -237,8 +230,6 @@ describe("Sessions list parity fixture (ISS-9584)", () => {
     }
   });
 
-  // Derived the other way: everything BOTH hosts serve must run through both
-  // reads, or the harness cannot say the two agree on it.
   it("runs every filter shape and sort both hosts serve", () => {
     const run = allCases.filter(
       ({ parityCase }) =>
@@ -274,7 +265,6 @@ describe("Sessions list parity fixture (ISS-9584)", () => {
 
 type FilterShape = {
   operator: ListFilterOperator;
-  /** `undefined` = the clause omits it. */
   includeEmpty: boolean | undefined;
 };
 
@@ -404,7 +394,7 @@ const SORT_VALUES: Readonly<
   Record<SessionListField, (row: SessionListParityRow) => unknown>
 > = {
   [SessionListField.User]: (row) => row.owner,
-  [SessionListField.Status]: (row) => row.status,
+  [SessionListField.Status]: (row) => sessionStatusLabelRank(row.status),
   [SessionListField.Repo]: (row) => row.repositoryFullName,
   [SessionListField.Harness]: (row) => row.harness,
   [SessionListField.Model]: (row) => row.model,
@@ -444,7 +434,6 @@ function assertNever(value: never): never {
   throw new Error(`unhandled parity case: ${JSON.stringify(value)}`);
 }
 
-/** Own-property lookup: a field id is expression text. */
 function isSessionListField(field: string): field is SessionListField {
   return Object.hasOwn(SORT_VALUES, field);
 }
@@ -457,11 +446,6 @@ function withoutKeyOrUpdated(row: SessionListParityRow | undefined) {
   return rest;
 }
 
-/**
- * The value a conform case must keep unique. Both hosts narrow a last-activity
- * tie by start time before the id (owner ruling on PR #7961, item 4), so a
- * last-activity rule counts the pair.
- */
 function tieValue(row: SessionListParityRow, field: string): unknown {
   return field === SessionListField.LastActivity
     ? `${row.lastActivityAt}|${row.startedAt}`

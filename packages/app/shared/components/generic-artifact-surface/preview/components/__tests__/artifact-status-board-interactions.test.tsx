@@ -252,7 +252,6 @@ describe("ArtifactStatusBoard lanes and bands", () => {
     const rowHeaders = [
       ...container.querySelectorAll<HTMLElement>(".col-span-full"),
     ].map((row) => row.textContent);
-    // One initial on every avatar (Nerys, 2026-10-22).
     expect(rowHeaders).toEqual([
       `O${ottilie.name}1`,
       "—Unassigned0",

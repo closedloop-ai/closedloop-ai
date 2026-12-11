@@ -1,55 +1,27 @@
-/**
- * The registered tool contract for every MCP tool, pinned as literals.
- *
- * ISS-10135. Handler suites drive the raw callback the register function hands
- * to `registerTool`, so the MCP SDK never applies `inputSchema` in test. A field
- * can be deleted, renamed, flipped required<->optional, or have its validator
- * loosened, and every one of those suites stays green while a real client
- * silently loses the argument — the registered schema is the only thing a
- * client ever sees.
- *
- * What a client sees is precisely the JSON Schema the SDK derives: its
- * `tools/list` handler converts `inputSchema` with `toJSONSchema(schema,
- * { target: "draft-7", io: "input" })` and `outputSchema` with the same call at
- * `io: "output"` (`@modelcontextprotocol/sdk` 1.29.0,
- * `server/zod-json-schema-compat.js`). So each field is pinned as a compact
- * rendering of exactly that JSON Schema: type, format or regex, enum members,
- * and bounds, with `?` on the name for a field a client may omit. Swapping
- * `z.uuid()` for `z.string()`, dropping an enum member, or widening a range all
- * change the rendering and red the tool's case.
- *
- * The corollary is the boundary: a `.refine()` predicate has no JSON Schema
- * representation, so it never reaches a client and is not pinned here. Server
- * behaviour behind a refinement is the owning tool suite's contract, not this
- * file's.
- *
- * The expectations below are INDEPENDENT LITERALS, deliberately duplicating the
- * shipped schemas. That duplication is the whole mechanism: a test that derived
- * its expectation from the schema it polices could not fail. DRY is the wrong
- * instinct here.
- *
- * What this pins and what it does not: it is a frozen baseline of the contract
- * as shipped at bc5dae6c29, so it fails on drift. It does not assert that the
- * contract is correct — a field that is wrong today is wrong in this table too,
- * and a field already registered as `z.any()` is recorded as `any` rather than
- * endorsed. Per-tool suites (`update-project-registration.test.ts` and friends)
- * own the semantics of individual fields; this file owns the wire shape.
- *
- * Adding a tool: add its row here. The name set is compared both ways, so a new
- * tool fails this file until its fields are written down.
- */
-
-import { describe, expect, it } from "vitest";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import type { ZodType } from "zod";
 import { z } from "zod";
-import type { ApiClient } from "../api-client.js";
+import { type ApiClient, createApiClient } from "../api-client.js";
 import { TOOL_REGISTRATIONS } from "../tool-registrations.js";
 import { createUrlBuilder } from "../tools/tool-utils.js";
 
-/**
- * Every tool's input fields, in registration order, as
- * `name[?]:<json-schema rendering>`.
- */
+const originalInternalApiSecret = vi.hoisted(() => {
+  const original = process.env.INTERNAL_API_SECRET;
+  process.env.INTERNAL_API_SECRET = "test-internal-secret";
+  return original;
+});
+
+afterAll(() => {
+  if (originalInternalApiSecret === undefined) {
+    Reflect.deleteProperty(process.env, "INTERNAL_API_SECRET");
+    return;
+  }
+  process.env.INTERNAL_API_SECRET = originalInternalApiSecret;
+});
+
 const TOOL_INPUT_CONTRACT = {
   ping: [],
   search: [
@@ -80,6 +52,7 @@ const TOOL_INPUT_CONTRACT = {
   "list-documents": [
     "projectId?:string",
     "assigneeId?:string",
+    "createdById?:string:uuid",
     "type?:enum(PRD,IMPLEMENTATION_PLAN,TEMPLATE,FEATURE,DOC,ISSUE)",
     "limit?:integer(1..100)",
     "offset?:integer(0..)",
@@ -117,6 +90,7 @@ const TOOL_INPUT_CONTRACT = {
     "documentId:string(1..)",
     "body:string(1..)",
     "anchorText?:string(1..)",
+    "mentions?:string:uuid[](..50)",
   ],
   "get-document-comments": [
     "documentId:string(1..)",
@@ -184,12 +158,21 @@ const TOOL_INPUT_CONTRACT = {
     "limit?:integer(1..100)",
     "offset?:integer(0..)",
   ],
+  "get-github-source-access": ["artifactIds:string:uuid[](1..500)"],
   "create-artifact-link": [
     "sourceId:string",
     "targetId:string",
     "linkType:enum(PRODUCES,BLOCKS,RELATES_TO)",
   ],
   "delete-artifact-link": ["linkId:string:uuid"],
+  "list-storybook-story-links": ["documentId:string(1..)"],
+  "create-storybook-story-link": [
+    "documentId:string(1..)",
+    "storyId?:string~^[a-z0-9]+(?:-[a-z0-9]+)*--[a-z0-9]+(?:-[a-z0-9]+)*$(1..255)",
+    "componentId?:string~^[a-z0-9]+(?:-[a-z0-9]+)*$(1..255)",
+    "branchName?:string(1..256)",
+    "deploymentUrl?:string(1..2048)",
+  ],
   "list-tags": [
     "limit?:integer(1..100)",
     "offset?:integer(0..10000)",
@@ -207,7 +190,6 @@ const TOOL_INPUT_CONTRACT = {
     "headSha?:string(1..)|null",
     "headShaSource?:enum(push_webhook,pull_request_webhook,harness_input,mcp_input,explicit_sync,migration_pr_head)|null",
   ],
-  "list-templates": ["limit?:integer(1..100)", "offset?:integer(0..)"],
   "get-github-status": [],
   "get-linear-status": [],
   "get-google-status": [],
@@ -271,12 +253,6 @@ const TOOL_INPUT_CONTRACT = {
   ],
 } as const satisfies Record<string, readonly string[]>;
 
-/**
- * The tools that declare a structured `outputSchema`, and the fields each one
- * promises. Pinned in the same shape as the inputs because a dropped or
- * loosened output field is the same silent loss: a model reads this to know
- * what it is getting back.
- */
 const TOOL_OUTPUT_CONTRACT = {
   "get-document-content": [
     "documentId:string:uuid",
@@ -360,9 +336,10 @@ const TOOL_OUTPUT_CONTRACT = {
 } as const satisfies Record<string, readonly string[]>;
 
 const SAFE_INT = Number.MAX_SAFE_INTEGER;
+const PATTERN_ONLY_FORMATS = new Set(["starts_with", "ends_with", "includes"]);
 
 type JsonSchemaNode = {
-  type?: string;
+  type?: string | readonly string[];
   format?: string;
   pattern?: string;
   enum?: readonly unknown[];
@@ -393,14 +370,12 @@ type RegisteredTool = {
   config: RegisteredConfig;
 };
 
-/** One catalog entry's registration outcome; a throw is captured, not raised. */
 type CatalogRegistration = {
   catalogName: string;
   tools: RegisteredTool[];
   error?: unknown;
 };
 
-/** `z.int()` emits the safe-integer range; that is noise, not a bound. */
 function describeBound(node: JsonSchemaNode): string {
   const lower = node.minLength ?? node.minItems ?? node.minimum;
   const upper = node.maxLength ?? node.maxItems ?? node.maximum;
@@ -435,16 +410,18 @@ function describeCore(node: JsonSchemaNode): string {
   if (node.type === "array") {
     return `${describeSchema(node.items ?? {})}[]`;
   }
+  if (Array.isArray(node.type)) {
+    return node.type.join("|");
+  }
   return node.type ?? "any";
 }
 
-/** Render one JSON Schema node compactly, keeping every client-visible check. */
 function describeSchema(node: JsonSchemaNode): string {
   if (node.anyOf) {
     return node.anyOf.map(describeSchema).join("|");
   }
   let refinement = "";
-  if (node.format) {
+  if (node.format && !PATTERN_ONLY_FORMATS.has(node.format)) {
     refinement = `:${node.format}`;
   } else if (node.pattern) {
     refinement = `~${node.pattern}`;
@@ -452,11 +429,6 @@ function describeSchema(node: JsonSchemaNode): string {
   return `${describeCore(node)}${refinement}${describeBound(node)}`;
 }
 
-/**
- * Render one registered field the way the SDK publishes it. `unrepresentable`
- * is left at its default so a schema JSON Schema cannot express throws here
- * rather than quietly widening to `any`.
- */
 function describeFields(
   shape: Record<string, ZodType> | undefined,
   io: "input" | "output"
@@ -468,13 +440,6 @@ function describeFields(
   });
 }
 
-/**
- * Drive the real catalog the way `createMcpServer` does, and capture what each
- * entry actually hands the SDK. Register functions only call `registerTool`, so
- * the api client and url builder are never touched. A register function that
- * throws is recorded against its entry instead of aborting the file, so the red
- * names the tool.
- */
 function registerCatalog(): CatalogRegistration[] {
   return TOOL_REGISTRATIONS.map((entry) => {
     const tools: RegisteredTool[] = [];
@@ -498,7 +463,6 @@ function registerCatalog(): CatalogRegistration[] {
 
 let catalogCache: CatalogRegistration[] | undefined;
 
-/** Registered lazily so nothing runs at module scope. */
 function catalog(): CatalogRegistration[] {
   catalogCache ??= registerCatalog();
   return catalogCache;
@@ -551,18 +515,12 @@ describe("MCP tool registration contract", () => {
     });
   }
 
-  // The catalog name gates scopes (`hasRequiredScopes`, `requiresWrite`) while
-  // the registered name is what a client calls. If they drift, a tool is gated
-  // under a name nothing offers and ships with whatever the default allows.
   it("gates each tool under the name it registers", () => {
     for (const tool of registeredTools()) {
       expect(tool.name).toBe(tool.catalogName);
     }
   });
 
-  // Presence only. Pinning the prose would red on every wording improvement to
-  // a surface whose descriptions are meant to be iterated on — so a reworded
-  // description passes here, and a deleted one does not.
   it("gives every tool a non-empty description", () => {
     for (const tool of registeredTools()) {
       expect(tool.config.description?.trim()).toBeTruthy();
@@ -575,5 +533,50 @@ describe("MCP tool registration contract", () => {
       .map((tool) => tool.name)
       .sort();
     expect(withOutput).toEqual(Object.keys(TOOL_OUTPUT_CONTRACT).sort());
+  });
+});
+
+describe("list-templates is unregistered", () => {
+  it("is not offered in tools/list", () => {
+    expect(toolNamed("list-templates")).toBeUndefined();
+    expect(TOOL_REGISTRATIONS.map((entry) => entry.name)).not.toContain(
+      "list-templates"
+    );
+  });
+
+  it("answers a call by name with the unknown-tool error", async () => {
+    const server = new McpServer({ name: "closedloop", version: "0.0.1" });
+    for (const entry of TOOL_REGISTRATIONS) {
+      entry.register(
+        server,
+        createApiClient(
+          { userId: "user-1", organizationId: "org-1", scopes: [] },
+          "sk_live_contract_test"
+        ),
+        createUrlBuilder(() => null)
+      );
+    }
+    const client = new Client({ name: "contract-test", version: "0.0.0" });
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    try {
+      const result = await client.callTool({
+        name: "list-templates",
+        arguments: {},
+      });
+
+      expect(result.isError).toBe(true);
+      expect(result.content).toEqual([
+        {
+          type: "text",
+          text: "MCP error -32602: Tool list-templates not found",
+        },
+      ]);
+    } finally {
+      await client.close();
+      await server.close();
+    }
   });
 });

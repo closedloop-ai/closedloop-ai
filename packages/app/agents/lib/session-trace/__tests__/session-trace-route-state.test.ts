@@ -41,9 +41,6 @@ describe("readSessionTraceRouteState", () => {
       "?focus=n2&component=skill%3Acode-review%3Astart"
     );
     expect(state.focusId).toBe("n2");
-    // `?component=` is NOT route state here. The prototype's component
-    // drill-in has no entry point in this surface, so advertising the
-    // parameter would hand out links that render the ordinary tree.
     expect(Object.hasOwn(state, "componentRef")).toBe(false);
   });
 
@@ -108,14 +105,6 @@ describe("writeSessionTraceRouteState", () => {
 });
 
 describe("a pasted trace URL, opened cold", () => {
-  /**
-   * ISS-10737: the acceptance test is a PASTE into a browser with no mounted
-   * app, not a client-side navigation within one — a navigation carries the
-   * previous render's React state and hides exactly this bug. So the only input
-   * here is the query string, and every view parameter has to come back out of
-   * it, with `?tab=` (owned by `useTabParam`) surviving the round trip
-   * untouched.
-   */
   const PASTED =
     "?tab=trace&span=n42&focus=n7&from=2500&to=90000&kinds=subagent,tool&critical=1&errors=1";
 

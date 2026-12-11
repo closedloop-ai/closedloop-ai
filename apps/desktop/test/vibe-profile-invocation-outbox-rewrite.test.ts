@@ -21,12 +21,6 @@ import { rewriteStoreCorpus } from "../scripts/vibe-profile/corpus-rewrite";
 import { openSqliteAgentDatabase } from "../src/main/database/sqlite.js";
 import { insertSqliteSession } from "./sqlite-session-fixtures.js";
 
-/**
- * ISS-12135: the invocations the vibe Desktop posts from its outbox name each
- * component the way the rewritten inventory does, and still carry generation
- * and part hashes the server accepts.
- */
-
 const SESSION_ID = "session-with-invocations";
 const SOURCE_KEY = "agent_component_invocations";
 const CORPUS_TOOL = "mcp__closedloop__get-document";
@@ -150,7 +144,6 @@ function item(
   };
 }
 
-/** One generation of parts, signed the way Desktop's payload packer signs them. */
 function signedParts(
   partItems: readonly AgentComponentInvocationSyncItem[][]
 ): AgentComponentInvocationSyncPart[] {

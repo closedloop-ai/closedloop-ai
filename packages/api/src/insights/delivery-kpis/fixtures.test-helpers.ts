@@ -1,6 +1,3 @@
-// FEA-2952 / PLN-1323 — shared test fixtures/builders for the delivery-KPI tests.
-// Not a *.test.ts file so it is imported, not executed, by the runner.
-
 import type {
   NormalizedBranch,
   NormalizedDeliveryRows,
@@ -12,7 +9,6 @@ import {
   NormalizedPrState,
 } from "./normalized-rows.ts";
 
-/** A wide window that admits every fixture timestamp used in the tests. */
 export const WIDE_WINDOW = { start: 0, end: 10_000 } as const;
 
 const DEFAULT_PR: NormalizedPr = {
@@ -26,7 +22,6 @@ const DEFAULT_PR: NormalizedPr = {
   observedAt: 200,
 };
 
-/** Builds a NormalizedPr, overriding only the fields a test cares about. */
 export function makePr(overrides: Partial<NormalizedPr> = {}): NormalizedPr {
   return { ...DEFAULT_PR, ...overrides };
 }
@@ -58,7 +53,6 @@ export function makeBranch(
   return { ...DEFAULT_BRANCH, ...overrides };
 }
 
-/** Assembles NormalizedDeliveryRows from parts, defaulting to WIDE_WINDOW. */
 export function makeRows(
   parts: Partial<NormalizedDeliveryRows> = {}
 ): NormalizedDeliveryRows {

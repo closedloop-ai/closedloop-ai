@@ -2,12 +2,6 @@ import { ACTIVITY_QUERY_DATA } from "@repo/app/documents/components/artifact-act
 import type { Meta, StoryObj } from "@storybook/react";
 import { BranchActivityTabDemo } from "./v2-branch-detail-tabs";
 
-// The Branch Detail page's Activity tab body (PRD-751): the Branch feed, newest
-// first, on the shared Activity timeline.
-// The finished page is Surfaces/Artifacts/Branches/Branch Detail.
-//
-// Controls are disabled: the body reads the page's fixture branch.
-
 const meta = {
   title: "Composites/Artifacts/Branches/Branch Detail/Activity Tab",
   tags: ["stable"],

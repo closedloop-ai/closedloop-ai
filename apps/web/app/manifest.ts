@@ -1,9 +1,6 @@
 import { applicationName } from "@repo/seo/metadata";
 import type { MetadataRoute } from "next";
 
-// The generator-supplied site.webmanifest shipped placeholder names ("MyWebSite"
-// / "MySite"); the name is sourced from the canonical @repo/seo constant instead
-// so it cannot drift from the <title> the rest of the site renders.
 const manifest = (): MetadataRoute.Manifest => ({
   name: applicationName,
   short_name: applicationName,

@@ -65,7 +65,7 @@ vi.mock("./selected-pull-request-evidence-acquisition-budget", () => ({
   },
 }));
 
-vi.mock("./cloud-branch-eligibility", () => {
+vi.mock("./branch-stored-gate-sql", () => {
   return { branchHasCloudEligibility: mocks.branchHasCloudEligibility };
 });
 
@@ -204,10 +204,6 @@ describe("branchSelectedPullRequestFilesService", () => {
   it.each([`${REPOSITORY_FULL_NAME}/extra`, "closedloop-ai"])(
     "returns null for the structurally invalid identity %s rather than reading its first two segments (ISS-7548)",
     async (repositoryFullName) => {
-      // The row and the query agree on the name, so the selection matches and
-      // the parse is what rejects. Truncating `owner/repo/extra` to `owner/repo`
-      // would fetch a DIFFERENT repository's PR files and return them as this
-      // branch's diff.
       mocks.artifactFindFirst.mockResolvedValueOnce(
         branchRow({ repositoryFullName })
       );

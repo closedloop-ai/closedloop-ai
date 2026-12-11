@@ -8,7 +8,7 @@ import {
 } from "@repo/api/src/types/document";
 import { render } from "@repo/app/shared/test-fixtures/render-with-nav";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 
@@ -25,10 +25,6 @@ vi.mock("@repo/design-system/components/ui/tooltip", () => ({
   ),
 }));
 
-// The real menu mounts its content only once Radix has opened it, which a jsdom
-// render never does. Render it inline so the offered vocabulary is assertable;
-// the rest of the module stays real so no other consumer in the row loses an
-// export it imports.
 vi.mock("@repo/design-system/components/ui/dropdown-menu", async () => {
   const actual = await vi.importActual<
     typeof import("@repo/design-system/components/ui/dropdown-menu")
@@ -44,12 +40,12 @@ vi.mock("@repo/design-system/components/ui/dropdown-menu", async () => {
     ),
     DropdownMenuItem: ({
       children,
-      onClick,
+      onSelect,
     }: {
       children: ReactNode;
-      onClick?: () => void;
+      onSelect?: () => void;
     }) => (
-      <button data-testid="status-option" onClick={onClick} type="button">
+      <button data-testid="status-option" onClick={onSelect} type="button">
         {children}
       </button>
     ),
@@ -60,12 +56,12 @@ import type { ArtifactStatus } from "@repo/api/src/types/document";
 import type { DocumentRowItem } from "@repo/app/documents/components/table/document-row";
 import { DocumentRow } from "@repo/app/documents/components/table/document-row";
 import type { RowEditHandlers } from "@repo/app/documents/components/table/row-edit-context";
-import { ARTIFACT_STATUS_LABELS } from "@repo/app/projects/lib/project-constants";
 import {
-  DOCUMENT_STATUS_CAPTION,
-  ISSUE_STATUS_CAPTION,
-  makeArtifact,
-} from "@repo/app/shared/test-fixtures/documents";
+  artifactStatusFullLabel,
+  artifactStatusLabel,
+} from "@repo/app/shared/components/artifact-status/artifact-status-presentation";
+import { documentStatusFacet } from "@repo/app/shared/lib/artifact-status-adapter";
+import { makeArtifact } from "@repo/app/shared/test-fixtures/documents";
 
 function renderRow(item: DocumentRowItem, editHandlers?: RowEditHandlers) {
   const queryClient = new QueryClient({
@@ -102,34 +98,10 @@ function featureRow(status: ArtifactStatus): DocumentRowItem {
   };
 }
 
-/** The words the menu offers, in order — its text half. */
 function offeredStatuses(): string[] {
   return screen
     .getAllByTestId("status-option")
     .map((node) => node.textContent ?? "");
-}
-
-/**
- * The GLYPH half of the same list. An icon contributes nothing to
- * `textContent`, so without this every option could draw the row's current
- * status (or the wrong vocabulary's icon entirely) and the text assertions
- * would still pass.
- *
- * `hidden: true` because ISS-8543 marked these glyphs `aria-hidden`: the
- * option's own text already names the status, and leaving the icon's
- * `aria-label` in the tree made each item announce "Triage Triage". The glyph
- * still renders and still carries its label — this reads it as the decorative
- * element it now is. The contract asserted is unchanged.
- */
-function offeredStatusIconNames(): string[] {
-  return screen
-    .getAllByTestId("status-option")
-    .map(
-      (node) =>
-        within(node)
-          .getByRole("img", { hidden: true })
-          .getAttribute("aria-label") ?? ""
-    );
 }
 
 function pickStatus(caption: string): HTMLElement {
@@ -142,38 +114,30 @@ function pickStatus(caption: string): HTMLElement {
   return option;
 }
 
-/**
- * PRD-495 gives Documents and Features disjoint status vocabularies, and the
- * name cell's editable dropdown is one of the surfaces that has to scope the
- * offered set by row kind. `6dd5d3a21` filtered `TRIAGE` out of the human
- * pickers here — and `c677c42d9`, two commits later, put it back and wrote the
- * rule the code carries today: `TRIAGE` is selectable in every status menu and
- * is excluded only as the human-CREATE default. These cases pin the live rule,
- * in both directions, since the whole risk is one vocabulary leaking into the
- * other row kind.
- */
 describe("NameCell editable status menu — offered vocabulary", () => {
   it("offers a feature row the full issue vocabulary, TRIAGE included", () => {
     renderRow(featureRow(IssueStatus.Backlog), { onUpdateStatus: vi.fn() });
 
-    const expected = ISSUE_STATUS_OPTIONS.map(
-      (status) => ISSUE_STATUS_CAPTION[status]
+    const expected = canonicalCaptions(
+      DocumentType.Feature,
+      ISSUE_STATUS_OPTIONS
     );
-    expect(offeredStatuses()).toEqual(expected);
-    expect(offeredStatusIconNames()).toEqual(expected);
-    expect(offeredStatuses()).toContain("Triage");
+    expect([...offeredStatuses()].sort()).toEqual([...expected].sort());
+    expect(offeredStatuses()).toContain(
+      canonicalCaption(DocumentType.Feature, IssueStatus.Triage)
+    );
   });
 
   it("offers a document row the document vocabulary, without TRIAGE", () => {
     renderRow(documentRow(DocumentStatus.Draft), { onUpdateStatus: vi.fn() });
 
-    const expected = DOCUMENT_STATUS_OPTIONS.map(
-      (status) => DOCUMENT_STATUS_CAPTION[status]
+    const expected = canonicalCaptions(
+      DocumentType.Prd,
+      DOCUMENT_STATUS_OPTIONS
     );
-    expect(offeredStatuses()).toEqual(expected);
-    expect(offeredStatusIconNames()).toEqual(expected);
+    expect([...offeredStatuses()].sort()).toEqual([...expected].sort());
     expect(offeredStatuses()).not.toContain(
-      ARTIFACT_STATUS_LABELS[IssueStatus.Triage]
+      canonicalCaption(DocumentType.Feature, IssueStatus.Triage)
     );
   });
 
@@ -181,16 +145,17 @@ describe("NameCell editable status menu — offered vocabulary", () => {
     const onUpdateStatus = vi.fn();
     renderRow(featureRow(IssueStatus.Triage), { onUpdateStatus });
 
-    // The row's own status control, not the menu's TRIAGE option: since
-    // ISS-8543 made the option glyphs decorative, an option's accessible name
-    // is exactly its caption, so a bare name lookup now matches both.
     expect(
-      screen
-        .getAllByRole("button", { name: "Triage" })
-        .find((node) => node.dataset.testid !== "status-option")
-    ).toBeDefined();
+      screen.getByRole("button", {
+        name: artifactStatusFullLabel(
+          documentStatusFacet(DocumentType.Feature, IssueStatus.Triage)
+        ),
+      })
+    ).toBeInTheDocument();
 
-    fireEvent.click(pickStatus("Done"));
+    fireEvent.click(
+      pickStatus(canonicalCaption(DocumentType.Feature, IssueStatus.Done))
+    );
 
     expect(onUpdateStatus).toHaveBeenCalledWith(
       "feat-1",
@@ -203,7 +168,9 @@ describe("NameCell editable status menu — offered vocabulary", () => {
     const onUpdateStatus = vi.fn();
     renderRow(documentRow(DocumentStatus.Draft), { onUpdateStatus });
 
-    fireEvent.click(pickStatus("Approved"));
+    fireEvent.click(
+      pickStatus(canonicalCaption(DocumentType.Prd, DocumentStatus.Approved))
+    );
 
     expect(onUpdateStatus).toHaveBeenCalledWith(
       "artifact-1",
@@ -218,3 +185,14 @@ describe("NameCell editable status menu — offered vocabulary", () => {
     expect(screen.queryByTestId("status-menu")).not.toBeInTheDocument();
   });
 });
+
+function canonicalCaption(type: DocumentType, status: ArtifactStatus): string {
+  return artifactStatusLabel(documentStatusFacet(type, status));
+}
+
+function canonicalCaptions(
+  type: DocumentType,
+  statuses: readonly ArtifactStatus[]
+): string[] {
+  return statuses.map((status) => canonicalCaption(type, status));
+}

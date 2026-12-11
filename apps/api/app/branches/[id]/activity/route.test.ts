@@ -14,7 +14,7 @@ vi.mock("@repo/database", async () => {
 });
 
 const branchHasCloudEligibility = vi.hoisted(() => vi.fn());
-vi.mock("@/app/branches/cloud-branch-eligibility", () => ({
+vi.mock("@/app/branches/branch-stored-gate-sql", () => ({
   branchHasCloudEligibility,
 }));
 
@@ -68,9 +68,6 @@ function mockEventRead() {
           ]
         : []
   );
-  // The stored-event feed also projects comment threads (ISS-11004). These
-  // cases pin route gating and org scoping, not that projection, so the model
-  // is present and empty; `stored-event-activity-feed.test.ts` owns its rows.
   mockWithDbCall({
     artifactActivityEvent: { findMany },
     commentThread: { findMany: vi.fn(async () => []) },

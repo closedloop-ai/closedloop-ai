@@ -25,7 +25,6 @@ const CHANNEL = formatChannelAddress(
   ["artifact-1"]
 );
 const FIRST_POLL_MS = 2000;
-/** The poll backoff doubles after the first poll. */
 const SECOND_POLL_MS = 4000;
 
 const originalDesktopApi = Object.getOwnPropertyDescriptor(
@@ -57,7 +56,6 @@ describe("createIpcRealtimePort (PLN-2162 M4)", () => {
     await vi.advanceTimersByTimeAsync(FIRST_POLL_MS);
     expect(listener.poll).toHaveBeenCalledTimes(1);
 
-    // Acknowledged before the socket was welcomed: not live yet.
     bridge.emit({ event: DesktopRealtimeEventKind.Joined, channel: CHANNEL });
     expect(listener.onResync).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(SECOND_POLL_MS);
@@ -207,7 +205,6 @@ function createBridge(overrides: Partial<DesktopRealtimeApi> = {}) {
   };
   return {
     api,
-    /** Delivers each event, in order, as main's pushes. */
     emit(...events: unknown[]) {
       act(() => {
         for (const event of events) {
@@ -229,7 +226,6 @@ function createListener() {
   } satisfies RealtimeChannelListener;
 }
 
-/** Lets a join's answer from main land. */
 async function settle() {
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);

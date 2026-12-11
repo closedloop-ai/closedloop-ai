@@ -11,7 +11,6 @@ const DRAGGED_ROW_ID = "artifact-1";
 const ACTIVE_BAND_LABEL = "Active";
 const CASE_TIMEOUT_MS = 20_000;
 
-/** A `DataTransfer` double that keeps what `dragstart` wrote for `drop` to read. */
 function createDataTransfer() {
   const entries = new Map<string, string>();
   return {

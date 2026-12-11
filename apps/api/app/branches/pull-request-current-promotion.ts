@@ -5,12 +5,6 @@ export type PromoteBranchCurrentPullRequestOptions = {
   onlyWhenCurrentMissingOrStub?: boolean;
 };
 
-/**
- * Point a branch at a PR row unless a provider-authoritative current row wins.
- * The optional stub guard is for targeted tier-2 reconciliation: it may reveal
- * an existing session-linked PR only when the branch has no current pointer or
- * the pointer is still an empty non-App stub.
- */
 export async function promoteBranchCurrentPullRequest(
   db: TransactionClient,
   input: {
@@ -44,12 +38,6 @@ export async function promoteBranchCurrentPullRequest(
         changedFiles: true,
       },
     });
-    // ISS-8522 widened this gate deliberately. The predicate it replaced only
-    // honored `githubId` when `fetchMechanism` was null, so a githubId-bearing
-    // row stamped with a non-App mechanism was promotable away; the desktop
-    // gate one file over already refused that same row. Both now answer from
-    // one predicate, and the disagreement resolves toward refusing — webhook
-    // -wins can only be granted in more cases here, never fewer.
     if (isProviderAuthoritativePullRequest(current)) {
       return false;
     }
@@ -114,11 +102,9 @@ export function isEmptyPullRequestStub(current: {
   );
 }
 
-/** Error text used when promotion must roll back after its target row moved. */
 export const PULL_REQUEST_CURRENT_OWNER_CHANGED_MESSAGE =
   "pull request current owner changed";
 
-/** Classify the stale-target rollback that targeted reconciliation may retry later. */
 export function isPullRequestCurrentOwnerChangedError(error: unknown): boolean {
   return (
     error instanceof Error &&

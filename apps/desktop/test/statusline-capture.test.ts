@@ -1,15 +1,3 @@
-/**
- * @file statusline-capture.test.ts
- * @description Validates the shipped first-party statusLine capture script
- * (FEA-3492 / PRD-539): it writes a point-in-time snapshot (5h/7d used_percentage
- * + resets + total cost), composes with a wrapped user command by passing its
- * stdout through unchanged, and never crashes on malformed/empty stdin.
- *
- * In production the script runs from a userData COPY (outside the desktop's
- * `type:module` package, so its `require()` resolves as CommonJS). The test
- * mirrors that by copying the shipped script into a package.json-free temp dir
- * before spawning it via the Node binary.
- */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { copyFileSync, readFileSync, writeFileSync } from "node:fs";
@@ -46,7 +34,6 @@ type RunResult = {
   snapshotPath: string;
 };
 
-/** Copy the shipped script to a CJS-safe temp dir, run it, capture stdout. */
 function runScript(opts: {
   stdin: string;
   wrappedCommand?: string | null;
@@ -102,8 +89,6 @@ test("writes a snapshot with 5h/7d used_percentage + resets and total cost", asy
 });
 
 test("converts numeric epoch-seconds resets_at to an ISO string", async () => {
-  // Claude Code documents `rate_limits.*.resets_at` as Unix epoch seconds.
-  // 1738425600 = 2025-02-01T16:00:00.000Z.
   const payload = JSON.stringify({
     rate_limits: {
       five_hour: { used_percentage: 42, resets_at: 1_738_425_600 },
@@ -114,7 +99,6 @@ test("converts numeric epoch-seconds resets_at to an ISO string", async () => {
   const { snapshotPath } = await runScript({ stdin: payload });
   const snapshot = JSON.parse(readFileSync(snapshotPath, "utf8"));
   assert.equal(snapshot.fiveHour.resetsAt, "2025-02-01T16:00:00.000Z");
-  // 0 (and any non-positive / non-finite epoch) is treated as "no reset".
   assert.equal(snapshot.sevenDay.resetsAt, null);
 });
 
@@ -130,16 +114,13 @@ test("composition: passes a wrapped user command's stdout through unchanged", as
     stdin: FULL_PAYLOAD,
     wrappedCommand: "printf 'CUSTOM_USER_STATUS'",
   });
-  // The user's line renders unchanged; our minimal render is NOT substituted.
   assert.equal(stdout, "CUSTOM_USER_STATUS\n");
   assert.doesNotMatch(stdout, FIVE_HOUR_SEGMENT);
-  // The snapshot is still captured alongside the passthrough.
   const snapshot = JSON.parse(readFileSync(snapshotPath, "utf8"));
   assert.equal(snapshot.fiveHour.utilization, 42);
 });
 
 test("composition: forwards the same stdin payload to the wrapped command", async () => {
-  // `cat` echoes whatever stdin it receives — proves the payload is forwarded.
   const { stdout } = await runScript({
     stdin: FULL_PAYLOAD,
     wrappedCommand: "cat",
@@ -149,7 +130,6 @@ test("composition: forwards the same stdin payload to the wrapped command", asyn
 });
 
 test("composition: falls back to the built-in render when the wrapped command is silent", async () => {
-  // A user command that exits 0 but prints nothing must not blank the line.
   const { stdout } = await runScript({
     stdin: FULL_PAYLOAD,
     wrappedCommand: "true",

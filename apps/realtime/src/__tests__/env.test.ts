@@ -33,14 +33,12 @@ const OIDC = {
 } as const;
 const OIDC_KEYS = Object.keys(OIDC);
 
-/** The minimum the service boots on. */
 const REQUIRED = {
   REALTIME_TOKEN_PUBLIC_KEYS: PUBLIC_KEYS_JSON,
   REDIS_URL: "redis://localhost:6379",
   ...OIDC,
 } as const;
 
-/** The two retired shared secrets (ISS-11966), in the shape they were set. */
 const RETIRED_SECRETS = {
   REALTIME_TOKEN_SECRETS: "realtime-test-secret-0123456789-abcdefgh",
   REALTIME_SERVICE_SECRET: "service-secret",
@@ -489,5 +487,44 @@ describe("REALTIME_INTERNAL_OIDC_* (ISS-11966)", () => {
         REALTIME_INTERNAL_OIDC_AUDIENCE: "HTTPS://Vercel.com/fixture-team",
       })
     ).toEqual(["REALTIME_INTERNAL_OIDC_AUDIENCE"]);
+  });
+});
+
+describe("REALTIME_INTERNAL_STS_ROLE_ARNS (ISS-13108)", () => {
+  const API_ECS_ROLE =
+    "arn:aws:iam::123456789012:role/ecs/example-stage-api-ecs-task";
+
+  it("leaves the STS path off while it is unset or blank", () => {
+    expect(parseRealtimeEnv(VALID).internalSts).toBeUndefined();
+    expect(
+      parseRealtimeEnv({
+        ...VALID,
+        REALTIME_INTERNAL_STS_ROLE_ARNS: " ",
+        AWS_REGION: "us-east-1",
+      }).internalSts
+    ).toBeUndefined();
+  });
+
+  it("reads the allow-list with AWS_REGION", () => {
+    expect(
+      parseRealtimeEnv({
+        ...VALID,
+        REALTIME_INTERNAL_STS_ROLE_ARNS: API_ECS_ROLE,
+        AWS_REGION: "us-east-1",
+      }).internalSts
+    ).toEqual({ allowedRoleArns: [API_ECS_ROLE], region: "us-east-1" });
+  });
+
+  it("names the key for an entry that is not a role ARN, and AWS_REGION when it is unset", () => {
+    expect(
+      issueKeys({
+        ...VALID,
+        REALTIME_INTERNAL_STS_ROLE_ARNS: "example-stage-api-ecs-task",
+        AWS_REGION: "us-east-1",
+      })
+    ).toEqual(["REALTIME_INTERNAL_STS_ROLE_ARNS"]);
+    expect(
+      issueKeys({ ...VALID, REALTIME_INTERNAL_STS_ROLE_ARNS: API_ECS_ROLE })
+    ).toEqual(["AWS_REGION"]);
   });
 });

@@ -1,10 +1,5 @@
 import { type Attribute, Mark, mergeAttributes, Node } from "@tiptap/core";
 
-/**
- * The mark and node names `@liveblocks/react-tiptap` writes into every stored
- * document. Permanent (PLN-2099 E6): a schema without them makes y-prosemirror
- * drop comment anchors, the text they cover, and mentions for every user.
- */
 export const LiveblocksSchemaName = {
   CommentMark: "liveblocksCommentMark",
   Mention: "liveblocksMention",
@@ -14,13 +9,9 @@ export const LiveblocksSchemaName = {
 export type LiveblocksSchemaName =
   (typeof LiveblocksSchemaName)[keyof typeof LiveblocksSchemaName];
 
-const THREAD_ID_ATTRIBUTE = "data-lb-thread-id";
+export const COMMENT_MARK_THREAD_ID_ATTRIBUTE = "data-lb-thread-id";
+export const COMMENT_MARK_ORPHAN_ATTRIBUTE = "data-orphan";
 
-/**
- * `excludes: ""` is what lets y-prosemirror decode overlapping comment marks
- * (stored under hashed keys, `liveblocksCommentMark--<hash>`); without it
- * overlapping anchors drop.
- */
 export const LiveblocksCommentMark = Mark.create({
   name: LiveblocksSchemaName.CommentMark,
   excludes: "",
@@ -28,22 +19,24 @@ export const LiveblocksCommentMark = Mark.create({
   keepOnSplit: true,
 
   parseHTML() {
-    return [{ tag: `span[${THREAD_ID_ATTRIBUTE}]` }];
+    return [{ tag: `span[${COMMENT_MARK_THREAD_ID_ATTRIBUTE}]` }];
   },
 
   addAttributes() {
     return {
       orphan: {
         default: false,
-        parseHTML: (element) => !!element.getAttribute("data-orphan"),
+        parseHTML: (element) =>
+          !!element.getAttribute(COMMENT_MARK_ORPHAN_ATTRIBUTE),
         renderHTML: (attributes) =>
-          attributes.orphan ? { "data-orphan": "true" } : {},
+          attributes.orphan ? { [COMMENT_MARK_ORPHAN_ATTRIBUTE]: "true" } : {},
       },
       threadId: {
         default: "",
-        parseHTML: (element) => element.getAttribute(THREAD_ID_ATTRIBUTE),
+        parseHTML: (element) =>
+          element.getAttribute(COMMENT_MARK_THREAD_ID_ATTRIBUTE),
         renderHTML: (attributes) => ({
-          [THREAD_ID_ATTRIBUTE]: attributes.threadId,
+          [COMMENT_MARK_THREAD_ID_ATTRIBUTE]: attributes.threadId,
         }),
       },
     };
@@ -101,7 +94,6 @@ export const LiveblocksGroupMentionNode = createMentionNode(
   }
 );
 
-/** Kept last in any extension list: their position decides mark rank. */
 export const liveblocksSchemaExtensions = [
   LiveblocksCommentMark,
   LiveblocksMentionNode,

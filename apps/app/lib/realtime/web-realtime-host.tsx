@@ -23,13 +23,6 @@ export type CreateWebRealtimeClient = (
   options: SocketIoRealtimeClientOptions
 ) => RealtimeClient;
 
-/**
- * PLN-2162 M3 (decision 9): hosts the realtime client for a signed-in user,
- * one per (user, org), so a sign-out or an org switch closes it. The socket
- * opens on the first join. The service URL comes from the token, and a token
- * the API refuses (a 503 until ISS-11210 lands) leaves every channel not live,
- * so its listeners keep polling.
- */
 export function WebRealtimeHost({
   children,
   createClient = createSocketIoRealtimeClient,

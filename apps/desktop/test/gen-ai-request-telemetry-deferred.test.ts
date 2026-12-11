@@ -1,13 +1,3 @@
-/**
- * ISS-12120: GenAI request telemetry when the billing mode is not known yet.
- * On macOS a cold Keychain memo makes the detector answer with a promise
- * instead of blocking the main thread; the observation that needed it finishes
- * once it settles, and every later observation waits behind it in call order.
- * These pin that a deferred observation ships exactly what a synchronous one
- * would have, that waiting observations neither reorder nor double-ship, that
- * a rebind drops what waited for the old binding, that the queue is bounded,
- * and that a throw after the probe is logged instead of escaping.
- */
 import assert from "node:assert/strict";
 import { afterEach, describe, test, vi } from "vitest";
 import { Harness } from "../src/main/collectors/types.js";
@@ -22,16 +12,13 @@ import {
 
 const QUEUE_FULL_LOG = /queue behind a billing-mode probe is full/;
 
-/** Past the bridge's 120 s settle window. */
 const SETTLED_AFTER_MS = 150_000;
-/** The bridge's settle sweep period. */
 const SETTLE_SWEEP_MS = 30_000;
 
 afterEach(() => {
   vi.useRealTimers();
 });
 
-/** A detector whose Claude answers the test settles by hand; Codex answers at once. */
 function pendingDetector() {
   const pending: {
     resolve: (mode: BillingMode) => void;
@@ -46,7 +33,6 @@ function pendingDetector() {
   return { detect, pending };
 }
 
-/** Let every settled promise callback run: a macrotask drains them all. */
 function flush(): Promise<void> {
   return new Promise((resolve) => setImmediate(resolve));
 }
@@ -72,7 +58,6 @@ describe("GenAI request telemetry with a pending billing mode", () => {
     pending[0]?.resolve("subscription_unknown");
     await flush();
 
-    // The first request is closed by the second; a subscription drops the cost.
     assert.deepEqual(stampedAt(emitted), [1000]);
     assert.equal(emitted[0]?.costUsd, undefined);
   });
@@ -93,13 +78,10 @@ describe("GenAI request telemetry with a pending billing mode", () => {
       },
       Harness.Codex
     );
-    // A re-parse of s1 offers its first request again.
     telemetry.observeLiveSession(claudeSession("s1", [1, 2]), Harness.Claude);
     assert.equal(emitted.length, 0, "the Codex request jumped the queue");
     pending[0]?.resolve("api");
     await flush();
-    // This detector never memoizes, so the re-parse (whose held second request
-    // is still unseen) asks again; the real one answers from its fresh memo.
     pending[1]?.resolve("api");
     await flush();
 
@@ -143,7 +125,6 @@ describe("GenAI request telemetry with a pending billing mode", () => {
       Harness.Claude
     );
     telemetry.observeLiveSession(claudeSession("kept", [5]), Harness.Claude);
-    // A newer parse of a queued session replaces its slot rather than taking one.
     telemetry.observeLiveSession(claudeSession("kept", [5, 6]), Harness.Claude);
     telemetry.observeLiveSession(
       claudeSession("newest", [7, 8]),
@@ -162,7 +143,6 @@ describe("GenAI request telemetry with a pending billing mode", () => {
   });
 
   test("the settle sweep waits while newer usage is pending on the probe", async () => {
-    // Only the sweep's interval is faked, so `flush` still reaches a macrotask.
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     const { detect, pending } = pendingDetector();
     const { clock, emitted, telemetry } = boundTelemetry({
@@ -172,7 +152,6 @@ describe("GenAI request telemetry with a pending billing mode", () => {
     pending[0]?.resolve("api");
     await flush();
 
-    // Settled by the clock, but a newer parse with grown usage is waiting.
     clock.nowMs += SETTLED_AFTER_MS;
     telemetry.observeLiveSession(
       {
@@ -306,7 +285,6 @@ describe("GenAI request telemetry with a pending billing mode", () => {
       detectBillingMode: detect,
     });
     const seconds = (value: number) => value * 1000;
-    // b1 is held with its first usage.
     telemetry.observeLiveSession(claudeSession("b", [1]), Harness.Claude);
     pending[0]?.resolve("api");
     await flush();
@@ -316,21 +294,17 @@ describe("GenAI request telemetry with a pending billing mode", () => {
     clock.nowMs += seconds(5);
     telemetry.observeLiveSession(claudeSession("a", [3]), Harness.Claude);
     clock.nowMs += seconds(5);
-    // b1's usage grew; this update waits behind c's probe.
     telemetry.observeLiveSession(
       { ...claudeSession("b", []), tokenSeries: [record(1, { output: 99 })] },
       Harness.Claude
     );
     clock.nowMs += seconds(20);
-    // A newer parse of a, made after b's update, past b1's settle time.
     telemetry.observeLiveSession(claudeSession("a", [3, 4]), Harness.Claude);
     for (const settle of [1, 2, 3, 4]) {
       pending[settle]?.resolve("api");
       await flush();
     }
 
-    // b's update was made first, so b1 holds its grown usage and has not
-    // settled; only a's closed request ships.
     assert.deepEqual(stampedAt(emitted), [3000]);
   });
 });

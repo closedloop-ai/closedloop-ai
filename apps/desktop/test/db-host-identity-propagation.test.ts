@@ -1,23 +1,3 @@
-/**
- * @file db-host-identity-propagation.test.ts
- * @description ISS-6243 — the signed-in identity must actually REACH the db-host
- * child, and must keep reaching it as it changes.
- *
- * `DbHostClient.setUserIdentity` shipped with no production caller. The child's
- * only identity came from the Init snapshot, and on a cold start that snapshot
- * is `null` BY CONSTRUCTION: the identity resolver returns null on a cache miss
- * and warms `/me` in the background. So the child held null for its whole
- * lifetime and every session writer stamped a null owner — the better
- * explanation for `0 of 2970` owned sessions than the missing INSERT columns
- * alone, because it starves the live-hook path identically.
- *
- * These legs drive the REAL `createAgentDashboardDbHostLifecycle` over a fake
- * forked child and assert on the messages the production client actually posts.
- * That shape is deliberate: the sibling ISS-6168 review caught tests that called
- * the helper directly and stayed green when the boot call site was deleted.
- * Deleting the publisher wiring in the lifecycle makes every leg below fail,
- * because nothing else in the process ever posts `set-user-identity`.
- */
 import assert from "node:assert/strict";
 import {
   afterAll,
@@ -45,16 +25,13 @@ import {
 } from "./helpers/electron-module-mock.js";
 import { nodeTestTimers } from "./support/node-test-fake-timers.js";
 
-/** The pre-open zombie reap shells out to `lsof`; give each boot real room. */
 const LIFECYCLE_BOOT_TIMEOUT_MS = 30_000;
-/** Bound for {@link waitFor} — inside the boot timeout so it reports first. */
 const WAIT_TIMEOUT_MS = 20_000;
 
 const ALICE: DbHostUserIdentity = {
   userId: "user_alice",
   organizationId: "org_one",
 };
-/** Same human, different org — an org switch, and a DIFFERENT identity. */
 const ALICE_IN_OTHER_ORG: DbHostUserIdentity = {
   userId: "user_alice",
   organizationId: "org_two",
@@ -67,14 +44,6 @@ type PostedMessage = {
   options?: { identity?: DbHostUserIdentity };
 };
 
-/**
- * Poll until `predicate` holds, so a real async step is awaited rather than
- * guessed at.
- *
- * FEA-2399: BOUNDED AND FAIL-LOUD. Exhausting the budget throws, so a signal
- * that never arrives surfaces as an explicit timeout naming what was awaited,
- * never as a silent fall-through that then asserts a stale value.
- */
 async function waitFor(label: string, predicate: () => boolean): Promise<void> {
   const deadline = Date.now() + WAIT_TIMEOUT_MS;
   while (!predicate()) {
@@ -87,11 +56,6 @@ async function waitFor(label: string, predicate: () => boolean): Promise<void> {
   }
 }
 
-/**
- * A fake forked db-host child that captures the client's listeners, so a test
- * can complete the Init handshake and then read back exactly what the
- * production client posted.
- */
 function makeFakeChild() {
   const posted: PostedMessage[] = [];
   let messageListener: DbHostChildMessageListener | undefined;
@@ -109,30 +73,24 @@ function makeFakeChild() {
     postMessage(message: PostedMessage) {
       posted.push(message);
     },
-    kill() {
-      // no-op for the fake
-    },
+    kill() {},
   };
   return {
     child,
     posted,
-    /** Every identity push the client has made so far, oldest first. */
     identityPushes(): DbHostUserIdentity[] {
       return posted
         .filter((m) => m.kind === DbHostRequestKind.SetUserIdentity)
         .map((m) => m.identity ?? null);
     },
-    /** The identity the Init message carried, if Init has been posted. */
     initIdentity(): DbHostUserIdentity | undefined {
       return posted.find((m) => m.kind === DbHostRequestKind.Init)?.options
         ?.identity;
     },
-    /** Complete the pending init reply so the lifecycle's `ready` resolves. */
     ready() {
       const initId = posted.find((m) => m.kind === DbHostRequestKind.Init)?.id;
       messageListener?.({ kind: DbHostResponseKind.Ready, id: initId });
     },
-    /** Acknowledge the Close request so `close()` never waits out its budget. */
     acknowledgeClose() {
       const closeId = posted.find(
         (m) => m.kind === DbHostRequestKind.Close
@@ -151,11 +109,6 @@ function makeFakeChild() {
   };
 }
 
-/**
- * A stand-in for the production identity sources: one live accessor plus the
- * subscription the runtime options declare. Production composes the credential
- * store and the `/me` resolver into exactly this pair of functions.
- */
 function makeIdentitySource(initial: DbHostUserIdentity) {
   let current = initial;
   const listeners = new Set<() => void>();
@@ -167,22 +120,15 @@ function makeIdentitySource(initial: DbHostUserIdentity) {
         listeners.delete(listener);
       };
     },
-    /** Model a sign-in, sign-out, or org switch: change, then announce. */
     change(next: DbHostUserIdentity) {
       current = next;
       for (const listener of listeners) {
         listener();
       }
     },
-    /**
-     * Change the value WITHOUT announcing it — the resolver warming inside the
-     * `dbHost.start` → Ready window, where the notification is consumed before
-     * the child is live and only the post-Ready reconcile can still catch it.
-     */
     changeSilently(next: DbHostUserIdentity) {
       current = next;
     },
-    /** Announce without changing — the redundant-notification case. */
     announce() {
       for (const listener of listeners) {
         listener();
@@ -205,7 +151,6 @@ function runtimeOptions(
   } as unknown as AgentDashboardDesignSystemRuntimeOptions;
 }
 
-/** Build the REAL lifecycle over a fake child and run it to a live db host. */
 async function startLifecycle(
   createAgentDashboardDbHostLifecycle: typeof CreateLifecycle,
   userDataPath: string,
@@ -219,20 +164,13 @@ async function startLifecycle(
     options: runtimeOptions(userDataPath, identity),
     log: () => undefined,
     getPackScanCoordinator: () => null,
-    getCatalogCoordinator: () => null,
     fork: () => children[Math.min(spawnCount++, children.length - 1)].child,
   });
 
-  // The pre-open zombie reap is a real async step in front of start(); poll for
-  // the Init the client posts once it completes rather than guessing a delay.
   await waitFor("the db host to post Init", () => child.posted.length > 0);
   child.ready();
   await lifecycle.ready;
 
-  // `DbHostClient.spawn` re-asserts a non-null identity once the child reports
-  // ready (the restart path, which also runs on the first spawn), and it does so
-  // before `ready` resolves. That push is pre-existing and says nothing about
-  // this change, so the legs below assert on what is published AFTER boot.
   const bootPushes = child.identityPushes().length;
 
   return {
@@ -240,7 +178,6 @@ async function startLifecycle(
     child,
     children,
     identity,
-    /** Identity pushes made after the db host came up, oldest first. */
     pushesAfterBoot: () => child.identityPushes().slice(bootPushes),
   };
 }
@@ -250,10 +187,6 @@ describe("db-host user identity propagation (ISS-6243)", () => {
   let createLifecycle: typeof CreateLifecycle;
 
   beforeAll(async () => {
-    // `agent-dashboard-runtime-paths.ts` does `import { app } from "electron"`
-    // at module scope, which throws under `tsx --test` against the real
-    // entrypoint (a path string). Redirect the specifier, then import the
-    // lifecycle dynamically — the ISS-4845 mechanism.
     electronMock = registerElectronModuleMock();
     ({ createAgentDashboardDbHostLifecycle: createLifecycle } = await import(
       "../src/main/dashboard/agent-dashboard-db-host-lifecycle.js"
@@ -267,8 +200,6 @@ describe("db-host user identity propagation (ISS-6243)", () => {
   test("an identity resolved after a cold start reaches the child", {
     timeout: LIFECYCLE_BOOT_TIMEOUT_MS,
   }, async () => {
-    // Cold start: the resolver has nothing cached and is warming `/me`, so the
-    // boot snapshot is null. This is the state EVERY first launch is in.
     const { child, identity, pushesAfterBoot } = await startLifecycle(
       createLifecycle,
       "/tmp/iss-6243-cold-start",
@@ -285,7 +216,6 @@ describe("db-host user identity propagation (ISS-6243)", () => {
       "nothing is pushed while the identity is genuinely unknown"
     );
 
-    // The background `/me` lands and the resolver announces the transition.
     identity.change(ALICE);
 
     assert.deepEqual(
@@ -385,8 +315,6 @@ describe("db-host user identity propagation (ISS-6243)", () => {
 
   describe("across an unexpected child restart", () => {
     beforeEach(() => {
-      // The restart ladder arms a backoff timer; drive it deterministically
-      // instead of waiting out a real backoff.
       nodeTestTimers.enable(["setTimeout"]);
     });
 
@@ -397,11 +325,6 @@ describe("db-host user identity propagation (ISS-6243)", () => {
     test("a replacement child does not resurrect a signed-out identity", {
       timeout: LIFECYCLE_BOOT_TIMEOUT_MS,
     }, async () => {
-      // Boot signed in, then sign out. The db-host client re-sends its
-      // RETAINED init options to a replacement child, and its post-Ready
-      // re-assert only fires for a non-null identity — so a stale snapshot
-      // would hand the fresh child the previous user and stamp their id on
-      // every session it creates. This is the "stale is worse than null" case.
       const { children, identity } = await startLifecycle(
         createLifecycle,
         "/tmp/iss-6243-restart",
@@ -429,12 +352,6 @@ describe("db-host user identity propagation (ISS-6243)", () => {
       );
     });
 
-    // Review thread (chatgpt-codex-connector, PR #4964): `scheduleRestart()`
-    // captured `this.initOptions` when the ladder was ARMED. A sign-out during
-    // the backoff replaced that field, but the attempt still forked from the
-    // captured object — so the replacement child opened as the previous user,
-    // and the post-Ready re-assert (gated on a non-null identity) skipped the
-    // correction on exactly that boot.
     test("a sign-out DURING the restart backoff reaches the replacement child", {
       timeout: LIFECYCLE_BOOT_TIMEOUT_MS,
     }, async () => {
@@ -444,10 +361,7 @@ describe("db-host user identity propagation (ISS-6243)", () => {
         ALICE
       );
 
-      // Crash FIRST — this is what arms the ladder and captures the options.
       children[0].exit(1);
-      // Only then does the user sign out. There is no child to post into at
-      // this point, so the retained options are the only carrier.
       identity.change(null);
 
       nodeTestTimers.tick(60_000);
@@ -470,12 +384,6 @@ describe("db-host user identity propagation (ISS-6243)", () => {
     });
   });
 
-  // ISS-6168's load-bearing subtlety, carried forward onto the publisher that
-  // replaced its poll: the reconcile baseline is the identity the child actually
-  // OPENED with, never a read taken at reconcile time. The resolver can warm
-  // between `dbHost.start` and Ready — a baseline sampled at Ready would already
-  // be ALICE, dedupe, and skip the push on exactly the boots where it landed in
-  // that window, leaving the child on the null it opened with.
   test("an identity that resolves INSIDE the start-to-ready window still reaches the child", {
     timeout: LIFECYCLE_BOOT_TIMEOUT_MS,
   }, async () => {
@@ -485,14 +393,12 @@ describe("db-host user identity propagation (ISS-6243)", () => {
       options: runtimeOptions("/tmp/iss-6243-warm-in-window", identity),
       log: () => undefined,
       getPackScanCoordinator: () => null,
-      getCatalogCoordinator: () => null,
       fork: () => child.child,
     });
 
     await waitFor("the db host to post Init", () => child.posted.length > 0);
     assert.equal(child.initIdentity(), null, "the child opened signed out");
 
-    // `/me` lands here — after the Init snapshot was taken, before Ready.
     identity.changeSilently(ALICE);
     child.ready();
     await lifecycle.ready;
@@ -504,17 +410,12 @@ describe("db-host user identity propagation (ISS-6243)", () => {
     );
   });
 
-  // Review thread (whitlockk, PR #4964): when `ready` rejects, runtime creation
-  // throws before any close handle reaches the caller, so `close()` is never
-  // called. The subscription would then stay attached to the credential store
-  // and the `/me` resolver for the rest of the process lifetime.
   test("a db host that fails to start releases its identity subscription", async () => {
     const identity = makeIdentitySource(ALICE);
     const lifecycle = createLifecycle({
       options: runtimeOptions("/tmp/iss-6243-start-failure", identity),
       log: () => undefined,
       getPackScanCoordinator: () => null,
-      getCatalogCoordinator: () => null,
       fork: () => {
         throw new Error("fork failed");
       },

@@ -3,12 +3,6 @@ import { DocumentColumn } from "@repo/app/shared/hooks/use-column-visibility";
 import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// This test exercises the ISS-4466 `hasUnpagedItems` prop: when the caller pages
-// upstream (My Tasks), `documents`/`treeData` here are only the current page's
-// subset, so a zero-match filter would hand this view two empty sources. The
-// unpaged signal must keep the "no match / Clear filters" state from collapsing
-// into the truly-empty "No artifacts yet" state. `DocumentsEmptyState` is left
-// UNMOCKED so the real empty-state variant is asserted.
 const mocks = vi.hoisted(() => ({
   useProjectTree: vi.fn(),
   useFeatureFlagEnabled: vi.fn(),
@@ -26,8 +20,6 @@ vi.mock("@repo/app/projects/hooks/use-project-tree", () => ({
 vi.mock(
   "@repo/app/shared/feature-flags/use-feature-flag-enabled",
   async (orig) => ({
-    // Partial: this module gained exports (ISS-9726) the surface under test now
-    // reaches through, and a total mock silently drops them.
     ...(await orig<Record<string, unknown>>()),
     useFeatureFlagEnabled: mocks.useFeatureFlagEnabled,
   })
@@ -36,9 +28,6 @@ vi.mock("@repo/app/shared/hooks/use-sort-params", () => ({
   useSortParams: mocks.useSortParams,
 }));
 vi.mock("@repo/app/shared/hooks/use-group-expansion", async (orig) => ({
-  // Partial, not total: the surface under test reaches through MORE of this
-  // module than the keys overridden below (ISS-9726), and a total factory drops
-  // every export it does not name.
   ...(await orig<Record<string, unknown>>()),
   useGroupExpansion: mocks.useGroupExpansion,
 }));
@@ -53,6 +42,9 @@ vi.mock("@repo/app/documents/hooks/use-context-group-expansion", () => ({
 }));
 vi.mock("@repo/navigation/use-org-path", () => ({
   useOrgPath: () => (path: string) => `/acme${path}`,
+}));
+vi.mock("@repo/navigation/use-route-params", () => ({
+  useRouteParams: () => ({}),
 }));
 
 import { DocumentsView } from "@repo/app/documents/components/table/documents-view";
@@ -106,7 +98,6 @@ describe("DocumentsView paged empty-vs-filtered state (ISS-4466)", () => {
       <DocumentsView
         {...BASE_PROPS}
         documents={[]}
-        // Board is NON-empty upstream — the current page just filtered to zero.
         hasUnpagedItems={true}
         isFilterActive={true}
         onClearFilters={onClearFilters}
@@ -144,7 +135,6 @@ describe("DocumentsView paged empty-vs-filtered state (ISS-4466)", () => {
       />
     );
 
-    // No hasUnpagedItems prop → derive emptiness from the local empty sources.
     expect(screen.getByText("No artifacts yet")).toBeTruthy();
   });
 });

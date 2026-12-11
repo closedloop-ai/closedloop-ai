@@ -21,9 +21,6 @@ import { ToolExecutionFlow } from "../tool-execution-flow";
 
 describe("agent detail analytics panels", () => {
   it("returns null for empty-agent analytics to preserve org route behavior", () => {
-    // FEA-3557: the component now reads a `?view=` param via useTabParam, which
-    // needs the navigation port, so it renders under the standard providers even
-    // though the empty-agent path short-circuits to null before the tabs render.
     const { container } = renderWithProviders(
       <AgentSessionDetailAnalyticsTabs
         agents={emptyAgentsAgentSessionDetailFixture.agents}
@@ -125,8 +122,6 @@ function withProviders(ui: React.ReactElement) {
   return <AppCoreStoryProviders>{ui}</AppCoreStoryProviders>;
 }
 
-// FEA-3557: analytics sub-tab permalink (?view=)
-
 function viewQuery(href: string): string | null {
   const q = href.indexOf("?");
   return new URLSearchParams(q === -1 ? "" : href.slice(q + 1)).get("view");
@@ -170,7 +165,6 @@ describe("analytics sub-tab permalink (FEA-3557)", () => {
     const user = userEvent.setup();
     const { nav } = renderAnalyticsWithNav("/session");
 
-    // Uses a dedicated `view` param — never collides with a top-level `tab`.
     expect(viewQuery(nav.getCurrentHref())).toBeNull();
 
     await user.click(screen.getByRole("tab", { name: "Error Map" }));

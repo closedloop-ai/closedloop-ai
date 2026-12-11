@@ -11,14 +11,6 @@ type DesktopDeviceSessionActionInput = {
   action: "approve" | "deny";
 };
 
-/**
- * Exact body returned by `POST /desktop/device-onboarding/approve`. The route
- * intentionally echoes only these four fields — NOT the full session detail —
- * so the result is typed honestly here rather than as
- * `DesktopDeviceSessionDetails`. The approval UI derives its terminal state
- * from the action outcome and refetches the detail, so the partial body is
- * never written into the session cache.
- */
 export type DesktopDeviceSessionActionResult = {
   status: string;
   machineName: string;
@@ -32,7 +24,6 @@ export const desktopOnboardingKeys = {
     [...desktopOnboardingKeys.all, "session", code] as const,
 };
 
-/** Loads the browser approval details for a Desktop-first onboarding code. */
 export function useDesktopDeviceSession(userCode: string) {
   const apiClient = useApiClient();
 
@@ -49,7 +40,6 @@ export function useDesktopDeviceSession(userCode: string) {
   });
 }
 
-/** Approves or denies a pending Desktop-first onboarding request. */
 export function useDesktopDeviceSessionAction() {
   const apiClient = useApiClient();
   const queryClient = useQueryClient();
@@ -60,13 +50,8 @@ export function useDesktopDeviceSessionAction() {
         "/desktop/device-onboarding/approve",
         { userCode, action }
       ),
-    // The approval page renders feedback for every error path itself (typed
-    // failure states + a toast for transient errors), so suppress the shared
-    // default-error toast to avoid double feedback.
     meta: { suppressDefaultErrorToast: true },
     onSuccess: (_result, variables) => {
-      // Refetch the full detail instead of writing the partial action result
-      // into the session cache.
       queryClient.invalidateQueries({
         queryKey: desktopOnboardingKeys.session(variables.userCode),
       });

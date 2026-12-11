@@ -22,9 +22,6 @@ import {
   parseToolPayload,
 } from "./fixtures/tool-harness.js";
 
-// get-document routes its inline-image failure log through @repo/observability/log
-// (FEA-3661). The logger captures console refs at module-init, so a console spy
-// installed later can't observe it — assert on the mocked logger instead.
 const { logWarn } = vi.hoisted(() => ({ logWarn: vi.fn() }));
 vi.mock("@repo/observability/log", () => ({
   log: {
@@ -216,7 +213,6 @@ describe("MCP document parent artifact shaping", () => {
   });
 
   it("emits null sortOrder when the artifact is unranked", () => {
-    // routeRow / detailRow carry no sortOrder, mirroring an unranked artifact.
     expect(shapeListDocumentItem(routeRow)).toMatchObject({ sortOrder: null });
     expect(shapeGetDocumentPayload(detailRow)).toMatchObject({
       sortOrder: null,
@@ -259,10 +255,6 @@ describe("MCP document parent artifact shaping", () => {
   });
 
   it("list-documents fetches parent projections from artifact-link parents endpoint", async () => {
-    // ISS-6137: the tool now asks the server for the page, so the fixture
-    // answers with the paged envelope a current API returns. The page this case
-    // asserts on is unchanged; only the query that fetched it, and the shape it
-    // came back in, moved.
     const apiClient = {
       get: vi
         .fn()

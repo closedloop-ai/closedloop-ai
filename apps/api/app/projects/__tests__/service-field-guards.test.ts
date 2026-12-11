@@ -1,12 +1,11 @@
+import { ArtifactPriorityMutationErrorCode } from "@repo/api/src/types/artifact-priority-mutation";
+import { Priority } from "@repo/api/src/types/common";
+import { DocumentFieldMutationErrorCode } from "@repo/api/src/types/document-field-mutation";
+import { DocumentStatusMutationErrorCode } from "@repo/api/src/types/document-status-mutation";
 import { ProjectStatus } from "@repo/api/src/types/project";
 import { ProjectFieldMutationErrorCode } from "@repo/api/src/types/project-field-mutation";
 import { Status } from "@repo/api/src/types/result";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-
-/**
- * ISS-11198: `expectedName` and `expectedDescription` on `PUT /projects/{id}`,
- * compared against the `FOR UPDATE` before-image the write already locks.
- */
 
 const mocks = vi.hoisted(() => ({
   withDb: Object.assign(vi.fn(), { tx: vi.fn() }),
@@ -36,7 +35,6 @@ const ORG_ID = "org-1";
 
 beforeEach(() => {
   vi.clearAllMocks();
-  // The post-commit search indexer's team lookup, which runs outside the tx.
   mocks.withDb.mockResolvedValue(null);
   mocks.projectUpdate.mockResolvedValue({ id: PROJECT_ID, name: "Artemis" });
   mocks.withDb.tx.mockImplementation((callback: (tx: unknown) => unknown) =>
@@ -157,5 +155,75 @@ describe("projectsService.update field guards", () => {
     });
 
     expect(result.ok).toBe(true);
+  });
+});
+
+describe("projectsService.update Undo guards (ISS-13995)", () => {
+  const OWNER = "33333333-3333-4333-8333-333333333333";
+
+  function lockWork(row: {
+    status: ProjectStatus;
+    priority: Priority | null;
+    assigneeId: string | null;
+  }) {
+    mocks.lockedRow.mockResolvedValue([
+      { name: "Apollo", description: null, ...row },
+    ]);
+  }
+
+  it.each([
+    {
+      field: "status",
+      input: {
+        status: ProjectStatus.NotStarted,
+        expectedStatus: ProjectStatus.Completed,
+      },
+      code: DocumentStatusMutationErrorCode.StaleStatus,
+    },
+    {
+      field: "priority",
+      input: { priority: null, expectedPriority: Priority.Urgent },
+      code: ArtifactPriorityMutationErrorCode.StalePriority,
+    },
+    {
+      field: "assignee",
+      input: { assigneeId: null, expectedAssigneeId: null },
+      code: DocumentFieldMutationErrorCode.StaleAssigneeId,
+    },
+  ])("refuses a stale $field before writing", async ({ input, code }) => {
+    lockWork({
+      status: ProjectStatus.InProgress,
+      priority: Priority.High,
+      assigneeId: OWNER,
+    });
+
+    const result = await projectsService.update(PROJECT_ID, ORG_ID, input);
+
+    expect(mocks.projectUpdate).not.toHaveBeenCalled();
+    expect(result.ok ? null : result.error).toMatchObject({
+      status: Status.Conflict,
+      code,
+    });
+  });
+
+  it("writes a guarded restore the row still matches, without the guard keys", async () => {
+    lockWork({
+      status: ProjectStatus.InProgress,
+      priority: Priority.High,
+      assigneeId: OWNER,
+    });
+
+    const result = await projectsService.update(PROJECT_ID, ORG_ID, {
+      status: ProjectStatus.NotStarted,
+      expectedStatus: ProjectStatus.InProgress,
+      priority: null,
+      expectedPriority: Priority.High,
+    });
+
+    expect(result.ok).toBe(true);
+    expect(mocks.projectUpdate).toHaveBeenCalledWith({
+      where: { id: PROJECT_ID, organizationId: ORG_ID },
+      data: { status: ProjectStatus.NotStarted, priority: null },
+    });
   });
 });

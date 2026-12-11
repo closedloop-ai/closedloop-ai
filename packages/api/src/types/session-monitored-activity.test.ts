@@ -9,11 +9,8 @@ import {
 
 const OCCURRED_AT = "2026-08-12T10:00:00.000Z";
 const OCCURRED_AT_LATER = "2026-08-12T11:00:00.000Z";
-/** The retired per-target cap (ISS-9860); a carrier this wide used to degrade. */
 const RETIRED_PER_TARGET_CAP = 50;
-/** The retired raw-scan budget (ISS-9860); entries past it were never parsed. */
 const RETIRED_RAW_SCAN_BUDGET = 200;
-/** A full desktop sync page and then some — wider than every retired cap. */
 const WIDE_PAGE_EVENT_COUNT = 1200;
 
 function monitoredEvent(
@@ -301,7 +298,6 @@ describe("normalizeSyncedMonitoredSessionActivity", () => {
       events: [...validEvents, ...malformedFiller, pastBudget],
     });
 
-    // Partial because of the malformed filler, never because of the width.
     expect(result?.completeness).toBe(
       BranchActivityEvidenceCompleteness.Partial
     );
@@ -395,9 +391,6 @@ describe("compareMonitoredActivityIdentities", () => {
   });
 
   it("compares by Unicode code point rather than UTF-16 code unit for astral characters", () => {
-    // pins current behavior; "\u{10000}" is a surrogate pair whose lone high
-    // surrogate charCode is lower than "￿", but as a full code point it
-    // is far greater, so the two orderings disagree.
     const astral = "\u{10000}";
     const bmpMax = "￿";
 
@@ -407,14 +400,8 @@ describe("compareMonitoredActivityIdentities", () => {
   });
 });
 
-/**
- * An event kind no version of this module knows. The normalizer takes `unknown`,
- * so a version-skewed producer can put this on the wire even though the emitted
- * union forbids it — which is exactly the drop path under test.
- */
 const UNKNOWN_EVENT_KIND = "not_a_real_kind";
 
-/** Wire-shaped monitored events, unconstrained by the emitted event union. */
 function rawMonitoredEvents(
   count: number,
   makeOverrides: (index: number) => Record<string, unknown>

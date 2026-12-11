@@ -22,33 +22,11 @@ export type SettingsPanelEmptyCopy = {
 
 type SettingsPanelDataStateViewProps = {
   state: SettingsPanelDataState;
-  /**
-   * What the panel was trying to read, as a PLURAL noun phrase that reads
-   * correctly both as an object ("We couldn't load your API keys") and as a
-   * subject ("Your API keys aren't available right now"). Lower-case; the
-   * screens below supply the frame and capitalise where they need to.
-   */
   subject: string;
-  /**
-   * Omit when the panel has no reachable empty state — a single scalar setting
-   * is never an empty collection — so no unreachable copy is written for one.
-   */
   empty?: SettingsPanelEmptyCopy;
   onRetry?: () => void;
 };
 
-/**
- * The non-ready states of a Settings v2 panel body, each rendered as its own
- * screen (ISS-8369).
- *
- * Sibling of `SettingsPanelStatusView`, which does the same job for whether the
- * panel opens at all. Kept apart from that one because they answer to different
- * inputs — that one to the actor's capability projection, this one to the
- * panel's own read — and folding them would make a body's failed list look like
- * a denied panel.
- *
- * Returns `null` for `ready`; the panel renders its content instead.
- */
 export function SettingsPanelDataStateView({
   state,
   subject,
@@ -76,17 +54,10 @@ function RetryAction({
   );
 }
 
-/**
- * One screen per state, keyed EXHAUSTIVELY by the union so a new state fails
- * `tsc` here rather than silently inheriting another state's cause and remedy.
- * The same `Record` shape, and the same reason for it, as
- * `SETTINGS_PANEL_STATUS_SCREEN` next door.
- */
 const SETTINGS_PANEL_DATA_STATE_SCREEN: Record<
   SettingsPanelDataState,
   (props: Readonly<SettingsPanelDataStateViewProps>) => ReactNode
 > = {
-  // The panel renders its content instead.
   [SettingsPanelDataState.Ready]: () => null,
 
   [SettingsPanelDataState.Loading]: ({ subject }) => (

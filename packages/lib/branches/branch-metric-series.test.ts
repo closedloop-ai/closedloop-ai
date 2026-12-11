@@ -29,9 +29,6 @@ describe("branch metric series windows (ISS-10363)", () => {
   });
 
   it("partitions the window exactly: adjacent buckets, ending where it ends", () => {
-    // The points must fold the SAME evidence the headline folds. A gap between
-    // two buckets drops evidence from the line, and an overlap counts it twice —
-    // either way the line stops describing the figure it sits under.
     const source = windowOf(30);
     const buckets = buildBranchMetricSeriesWindows(source);
     expect(buckets[0].startAt).toBe(source.startAt);
@@ -42,9 +39,6 @@ describe("branch metric series windows (ISS-10363)", () => {
   });
 
   it("gives an unbounded window no series at all", () => {
-    // All-time has no lower bound, so there is nothing to cut into equal spans;
-    // an invented one would put a start instant on the card's line that the
-    // figure above it does not have.
     expect(
       buildBranchMetricSeriesWindows({ startAt: null, endAt: END })
     ).toEqual([]);

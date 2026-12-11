@@ -1,10 +1,3 @@
-/**
- * ISS-12552: Codex code-mode MCP calls. Code mode records
- * each MCP call only as an `item_completed` event carrying an `McpToolCall`
- * item; no response item shares its id. The item id is the `_meta.callId`
- * Codex sends the MCP server, so it is the key a server receipt joins on.
- */
-
 import { msToIso, toolResultText, truncateText } from "../parser-utils";
 import { recordToolResultFacts } from "../tool-result-facts";
 import { asRecord } from "../type-guards";
@@ -14,21 +7,10 @@ import { bindNestedCall } from "./codex-request-binding";
 
 export const MCP_TOOL_CALL_ITEM_TYPE = "McpToolCall";
 
-/**
- * The code-mode tool whose scripts make those MCP calls. Its output echoes the
- * calls' results and, when a script lists the tool catalog, every tool's
- * description, so its text is not a mention by the session.
- */
 export const CODEX_CODE_MODE_TOOL_NAME = "exec";
 
 const FAILED_STATUS = "failed";
 
-/**
- * Record one `McpToolCall` item. A call the tool stream already holds (a
- * namespaced `function_call`, or an `mcp_tool_call_begin` in an event-only
- * log) gains only its call id and, if it has none yet, its result facts. Any
- * other call becomes evidence, outside `toolUses`, once per call id.
- */
 export function recordMcpToolCallItem(
   acc: RolloutAccumulator,
   item: Rec,

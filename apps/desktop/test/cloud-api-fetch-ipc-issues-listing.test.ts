@@ -1,3 +1,4 @@
+import { ARTIFACT_LINKED_BRANCHES_ROUTE } from "@repo/api/src/types/artifact-linked-branches";
 import { BatchMutationRoute } from "@repo/api/src/types/batch-mutation-routes";
 import { DocumentType } from "@repo/api/src/types/document";
 import { TagEntityType } from "@repo/api/src/types/tag";
@@ -11,8 +12,6 @@ import {
 const artifactId = "00000000-0000-4000-8000-000000000001";
 const tagId = "00000000-0000-4000-8000-000000000002";
 const cohortBody = JSON.stringify({ artifactIds: [artifactId] });
-// The single entity-tag route admits an ARTIFACT attach body and an ARTIFACT
-// detach query only (ISS-10995, `refusedEntityTagWrite`).
 const entityTagAttachBody = JSON.stringify({
   entityId: artifactId,
   entityType: TagEntityType.Artifact,
@@ -86,6 +85,14 @@ describe("Desktop shared Documents/Issues listing transport", () => {
   it("forwards the server-paged Issues read with its query intact", async () => {
     const { invoke, fetchCalls } = createHarness();
     const path = `/documents?types=${DocumentType.Feature}&includeTotal=true&limit=25&offset=25&search=evergreen`;
+    const result = await invoke({ path, method: "GET" });
+    expect(result.kind).toBe("response");
+    expect(fetchCalls).toHaveLength(1);
+    expect(fetchCalls[0].url.toString()).toBe(`${API_ORIGIN}${path}`);
+  });
+  it("forwards the Issues v2 linked-branches read with its query intact (ISS-13604)", async () => {
+    const { invoke, fetchCalls } = createHarness();
+    const path = `${ARTIFACT_LINKED_BRANCHES_ROUTE}?artifactIds=${artifactId}&artifactIds=${tagId}`;
     const result = await invoke({ path, method: "GET" });
     expect(result.kind).toBe("response");
     expect(fetchCalls).toHaveLength(1);

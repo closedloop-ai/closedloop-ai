@@ -1,14 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * ISS-12524: the onboarding directory step. It is design-only, so AC-001's
- * place in the flow is the step's contract (Back, and a Continue that hands the
- * confirmed scope to the sync step) rather than a phase-registry entry.
- *
- * The copy values are slot markers so a test can tell which slot rendered; the
- * step owns no strings.
- */
-
 import {
   Dialog,
   DialogContent,
@@ -93,7 +84,6 @@ function renderStep(props: Partial<GuidedOnboardingDirectoryStepProps> = {}) {
   return handlers;
 }
 
-/** The shipped label `GuidedOnboardingBackButton` draws. */
 const BACK_LABEL = /back/i;
 
 function continueButton() {

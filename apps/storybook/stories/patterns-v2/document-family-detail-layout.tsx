@@ -4,29 +4,6 @@ import { LayoutRegion } from "@repo/app/shared/components/artifact-detail-shell/
 import { ArtifactDetailTab } from "@repo/app/shared/lib/artifact-detail-tab";
 import { type ReactNode, useState } from "react";
 
-/**
- * The PRD-751 Document and Issue Detail pages' layout, as their Labs surfaces
- * lay them out (`DocumentFamilyDetailDesignShell`, ISS-12586; the Issue canvas
- * as Ottilie and Nerys settled it on 2026-10-21, ISS-12576):
- *
- * - The page header row: breadcrumbs ending in the artifact's slug and
- *   title, then Add comment (Artifact tab only) and the comments toggle on
- *   the tabs the rail sits beside (Nerys, 2026-10-22).
- * - The tab row (Artifact, Sessions, Details, Activity) ending with the
- *   collaborators.
- * - The comments rail beside Artifact and Sessions only, Branch's rule.
- * - The Artifact tab's canvas opens with one toolbar for both (Nerys,
- *   2026-10-22) that stays at the top while the canvas scrolls, its right
- *   end kept for Publish. A Document's holds the live editor's text
- *   controls, always on, and its version dropdown, then its body; an
- *   Issue's holds its slug and key fields, with the text controls in an
- *   edit bar under it while its text is edited, then its text, Sub-issues,
- *   Branch and Activity summary. Issues have no versions.
- *
- * Every slot is an empty, named region. PRD and Plan Detail keep the live
- * editor's layout (`document-detail-layout.tsx`).
- */
-
 export const DocumentFamilyCanvas = {
   Document: "document",
   Issue: "issue",
@@ -42,13 +19,11 @@ const TABS = [
 ] as const;
 type Tab = (typeof TABS)[number];
 
-/** The comments rail sits beside these tabs and no others. */
 const COMMENTS_TABS: readonly Tab[] = [
   ArtifactDetailTab.Artifact,
   ArtifactDetailTab.Sessions,
 ];
 
-/** The Artifact canvas's regions, top to bottom. */
 export const CANVAS_REGIONS: Record<DocumentFamilyCanvas, readonly string[]> = {
   [DocumentFamilyCanvas.Document]: [
     "Toolbar: text controls, version dropdown, Publish (reserved)",
@@ -63,7 +38,6 @@ export const CANVAS_REGIONS: Record<DocumentFamilyCanvas, readonly string[]> = {
   ],
 };
 
-/** Under an Issue's toolbar while its text is being edited. */
 export const ISSUE_EDIT_BAR_REGION = "Edit bar while editing: text controls";
 
 export function DocumentFamilyDetailLayout({

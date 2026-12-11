@@ -3,47 +3,29 @@
 import type { Priority } from "@repo/api/src/types/common";
 import type { CreateProjectInput } from "@repo/api/src/types/project";
 import { ProjectStatus } from "@repo/api/src/types/project";
-import { PROJECTS_FILTER_SORT_MODEL_FLAG_KEY } from "@repo/api/src/types/projects-filter-sort-model-flag";
 import { useProjectIndexBulkActions } from "@repo/app/projects/components/project-index-bulk-actions";
+import { useProjectGroupDropWrites } from "@repo/app/projects/hooks/use-project-group-drop-writes";
 import {
   useCreateProject,
   useDeleteProject,
-  useProjectsByTeam,
   useUpdateProjectAssignee,
   useUpdateProjectPriority,
   useUpdateProjectStatus,
   useUpdateProjectTargetDate,
 } from "@repo/app/projects/hooks/use-projects";
-import { useFeatureFlagEnabledOptional } from "@repo/app/shared/feature-flags/use-feature-flag-enabled";
-import {
-  PROJECT_DEFAULT_COLUMNS,
-  useColumnVisibility,
-} from "@repo/app/shared/hooks/use-column-visibility";
-import { useViewStateKey } from "@repo/app/shared/hooks/use-view-state-key";
-import { PROJECTS_PORTABLE_SURFACE_FEATURE_FLAG_KEY } from "@repo/app/shared/lib/feature-flags";
+import { useTeamProjectsRead } from "@repo/app/projects/hooks/use-team-projects-read";
+import { PROJECTS_HEADING } from "@repo/app/projects/lib/project-archived-copy";
+import { STATUS_UPDATED_TOAST } from "@repo/app/shared/lib/status-updated-toast";
 import { useTeam } from "@repo/app/teams/hooks/use-teams";
 import { toast } from "@repo/design-system/components/ui/sonner";
 import { getStringRouteParam } from "@repo/navigation/route-param";
 import { useNavigation } from "@repo/navigation/use-navigation";
 import { useRouteParams } from "@repo/navigation/use-route-params";
-import { Loader2Icon } from "lucide-react";
-import type { ReactNode } from "react";
-import { useMemo, useState } from "react";
+import { type ReactNode, useState } from "react";
 import { Header } from "@/app/(authenticated)/components/header";
 import { useOrgSlug } from "@/hooks/use-org-slug";
 import { CreateProjectModal } from "./components/create-project-modal";
-import { ProjectsFilteredSurface } from "./components/projects-filtered-surface";
-import { ProjectsListHeader } from "./components/projects-list-header";
 import { ProjectsPortableSurface } from "./components/projects-portable-surface";
-import { ProjectsTable } from "./components/projects-table";
-
-const COLUMN_VISIBILITY_BASE_KEY = "table:columns:team-projects";
-/**
- * The portable surface's own view-state key. Deliberately NOT the one above:
- * that payload is keyed by `DocumentColumn` ids and this one by the portable
- * grid's, so sharing a key would hand each surface the other's column list.
- */
-const PORTABLE_VIEW_STATE_BASE_KEY = "table:view:team-projects-portable";
 
 export default function TeamProjectsPage() {
   const params = useRouteParams();
@@ -55,53 +37,30 @@ export default function TeamProjectsPage() {
     ReadonlySet<string>
   >(() => new Set());
 
-  // ISS-10476: the route's one read of this key. It picks between two whole
-  // surfaces — neither knows a flag exists — so nothing below is threaded it.
-  const portableSurfaceEnabled = useFeatureFlagEnabledOptional(
-    PROJECTS_PORTABLE_SURFACE_FEATURE_FLAG_KEY
-  );
-
-  // ISS-9346: this page's ONE read of the filter/sort key. It picks between two
-  // whole surfaces — the plain table, and the filtered surface that wraps it —
-  // and never hands the boolean to either.
-  const filterSortModelEnabled = useFeatureFlagEnabledOptional(
-    PROJECTS_FILTER_SORT_MODEL_FLAG_KEY
-  );
-
-  const columnVisibilityKey = useViewStateKey(COLUMN_VISIBILITY_BASE_KEY);
-  const portableViewStateKey = useViewStateKey(PORTABLE_VIEW_STATE_BASE_KEY);
-  const { visibility, userVisibility, toggleColumn } = useColumnVisibility({
-    storageKey: columnVisibilityKey,
-  });
-  const visibleColumns = useMemo(
-    () => PROJECT_DEFAULT_COLUMNS.filter((c) => userVisibility[c] !== false),
-    [userVisibility]
-  );
-
-  // Queries
   const {
     data: team,
     isLoading: loadingTeam,
     error: teamError,
   } = useTeam(teamId);
   const {
-    data: projects = [],
-    isLoading: loadingProjects,
-    error: projectsError,
-  } = useProjectsByTeam(teamId, undefined, {
-    excludeStatus: [ProjectStatus.Archived],
-  });
+    dateRange,
+    isInitialLoading,
+    isRereading,
+    ownerRoster,
+    projects: projectsRead,
+  } = useTeamProjectsRead(teamId, false);
+  const { data: projects = [], error: projectsError } = projectsRead;
 
-  const loading = loadingTeam || loadingProjects;
+  const loading = loadingTeam || isInitialLoading;
   const error = teamError?.message || projectsError?.message || null;
 
-  // Mutations
   const updateAssigneeMutation = useUpdateProjectAssignee();
   const updateTargetDateMutation = useUpdateProjectTargetDate();
   const updatePriorityMutation = useUpdateProjectPriority();
   const createProjectMutation = useCreateProject();
   const deleteProjectMutation = useDeleteProject();
   const updateStatusMutation = useUpdateProjectStatus();
+  const persistGroupDrop = useProjectGroupDropWrites();
   const projectBulkActions = useProjectIndexBulkActions({
     projects,
     selectedIds: selectedProjectIds,
@@ -139,11 +98,6 @@ export default function TeamProjectsPage() {
   };
 
   const handleCreateProject = async (projectData: CreateProjectInput) => {
-    // mutateAsync (not the preferred mutate) is intentional here: the modal
-    // awaits this promise to only close + reset on success — a rejection keeps
-    // it open with input intact — and we need the resolved project id to
-    // navigate. The global QueryClient onError handler still owns the failure
-    // toast, so we do not add a local catch.
     const newProject = await createProjectMutation.mutateAsync(projectData);
     navigation.navigate(
       `/${orgSlug}/teams/${teamId}/projects/${newProject.id}`
@@ -178,87 +132,43 @@ export default function TeamProjectsPage() {
             });
             return;
           }
-          toast.success("Project unarchived");
+          if (previousStatus === ProjectStatus.Archived) {
+            toast.success("Project unarchived");
+            return;
+          }
+          toast.success(STATUS_UPDATED_TOAST);
         },
       }
     );
   };
 
-  if (loading) {
-    return (
-      <div className="flex h-full items-center justify-center">
-        <Loader2Icon className="h-6 w-6 animate-spin text-muted-foreground" />
-      </div>
-    );
-  }
-
-  if (error || !team) {
-    return (
+  let body: ReactNode;
+  if (!loading && (error || !team)) {
+    body = (
       <div className="flex h-full items-center justify-center">
         <p className="text-muted-foreground">{error || "Team not found"}</p>
       </div>
     );
-  }
-
-  // ISS-10476 + ISS-9346: two independent flags, one precedence, decided once
-  // here so neither surface below is handed a boolean. The promoted portable
-  // surface supersedes both of the older shapes when it is on.
-  let projectsSurface: ReactNode;
-  if (portableSurfaceEnabled) {
-    projectsSurface = (
-      <ProjectsPortableSurface
-        bulkSelection={bulkSelection}
-        onCreateProject={() => setCreateProjectOpen(true)}
-        onDelete={handleDeleteProject}
-        onUpdateAssignee={handleUpdateAssignee}
-        onUpdatePriority={handleUpdatePriority}
-        onUpdateStatus={handleUpdateStatus}
-        onUpdateTargetDate={handleUpdateTargetDate}
-        orgSlug={orgSlug}
-        projects={projects}
-        teamId={teamId}
-        viewStateKey={portableViewStateKey}
-      />
-    );
-  } else if (filterSortModelEnabled) {
-    projectsSurface = (
-      <ProjectsFilteredSurface
-        bulkSelection={bulkSelection}
-        onCreateProject={() => setCreateProjectOpen(true)}
-        onDelete={handleDeleteProject}
-        onToggleColumn={toggleColumn}
-        onUpdateAssignee={handleUpdateAssignee}
-        onUpdatePriority={handleUpdatePriority}
-        onUpdateStatus={handleUpdateStatus}
-        onUpdateTargetDate={handleUpdateTargetDate}
-        projects={projects}
-        teamId={teamId}
-        visibility={visibility}
-        visibleColumns={visibleColumns}
-      />
-    );
   } else {
-    projectsSurface = (
-      <>
-        <ProjectsListHeader
-          onToggleColumn={toggleColumn}
-          visibility={visibility}
+    body = (
+      <div className="flex flex-1 flex-col overflow-hidden">
+        <ProjectsPortableSurface
+          bulkSelection={bulkSelection}
+          dateRange={dateRange}
+          isLoading={loading || isRereading}
+          onCreateProject={() => setCreateProjectOpen(true)}
+          onDelete={handleDeleteProject}
+          onProjectGroupChanges={persistGroupDrop}
+          onUpdateAssignee={handleUpdateAssignee}
+          onUpdatePriority={handleUpdatePriority}
+          onUpdateStatus={handleUpdateStatus}
+          onUpdateTargetDate={handleUpdateTargetDate}
+          orgSlug={orgSlug}
+          ownerRoster={ownerRoster}
+          projects={projects}
+          teamId={teamId}
         />
-        <div className="flex-1 overflow-auto">
-          <ProjectsTable
-            bulkSelection={bulkSelection}
-            onCreateProject={() => setCreateProjectOpen(true)}
-            onDelete={handleDeleteProject}
-            onUpdateAssignee={handleUpdateAssignee}
-            onUpdatePriority={handleUpdatePriority}
-            onUpdateStatus={handleUpdateStatus}
-            onUpdateTargetDate={handleUpdateTargetDate}
-            projects={projects}
-            teamId={teamId}
-            visibleColumns={visibleColumns}
-          />
-        </div>
-      </>
+      </div>
     );
   }
 
@@ -267,23 +177,28 @@ export default function TeamProjectsPage() {
       <Header
         breadcrumbs={[
           { label: "Home", href: `/${orgSlug}` },
-          { label: team.name, href: `/${orgSlug}/teams/${teamId}/projects` },
-          { label: "Projects" },
+          ...(team
+            ? [
+                {
+                  label: team.name,
+                  href: `/${orgSlug}/teams/${teamId}/projects`,
+                },
+              ]
+            : []),
+          { label: PROJECTS_HEADING },
         ]}
-        suppressPageHeading
       >
-        <CreateProjectModal
-          onCreateProject={handleCreateProject}
-          onOpenChange={setCreateProjectOpen}
-          open={createProjectOpen}
-          teamId={teamId}
-          teamName={team.name}
-        />
+        {team && !loading && !error ? (
+          <CreateProjectModal
+            onCreateProject={handleCreateProject}
+            onOpenChange={setCreateProjectOpen}
+            open={createProjectOpen}
+            teamId={teamId}
+            teamName={team.name}
+          />
+        ) : null}
       </Header>
-      {/* plain <div>, not <main>: the shell's SidebarInset owns the page's single main landmark (no-nested-main-landmark gate). */}
-      <div className="flex flex-1 flex-col overflow-hidden">
-        {projectsSurface}
-      </div>
+      {body}
     </>
   );
 }

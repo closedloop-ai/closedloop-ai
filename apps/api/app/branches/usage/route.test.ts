@@ -124,8 +124,6 @@ function branchUsage() {
   };
 }
 
-// PRD-721: the usage read shares the list's `listQuery` boundary, so its
-// refusals carry the same code.
 describe("GET /branches/usage listQuery", () => {
   beforeEach(() => {
     vi.clearAllMocks();

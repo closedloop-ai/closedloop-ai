@@ -6,7 +6,6 @@ import { useQuery } from "@tanstack/react-query";
 import { useAgentComponentsDataSource } from "../../data-source/provider";
 import { agentComponentKeys } from "../../hooks/use-agent-components";
 
-/** Daily component invocation counts, independent of per-model token coverage. */
 export function AgentInvocationFrequency({ slug }: { slug: string }) {
   const source = useAgentComponentsDataSource();
   const frequency = source.frequency;

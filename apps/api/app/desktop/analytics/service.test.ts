@@ -14,7 +14,7 @@ import { desktopAnalyticsService } from "./service";
 
 vi.mock("@/app/compute-targets/service", () => ({
   computeTargetsService: {
-    findOwnedById: vi.fn(),
+    findOwnedDeviceById: vi.fn(),
   },
 }));
 
@@ -43,25 +43,26 @@ const CAPTURE_INPUT = {
 describe("desktopAnalyticsService.capture", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(computeTargetsService.findOwnedById).mockResolvedValue({
+    vi.mocked(computeTargetsService.findOwnedDeviceById).mockResolvedValue({
       id: "target-1",
-    } as Awaited<ReturnType<typeof computeTargetsService.findOwnedById>>);
+    } as Awaited<ReturnType<typeof computeTargetsService.findOwnedDeviceById>>);
     vi.mocked(handleDesktopAnalyticsEvent).mockResolvedValue({
       accepted: true,
     });
   });
 
   it("rejects an unowned compute target before invoking the shared handler", async () => {
-    vi.mocked(computeTargetsService.findOwnedById).mockResolvedValueOnce(null);
+    vi.mocked(computeTargetsService.findOwnedDeviceById).mockResolvedValueOnce(
+      null
+    );
 
     const result = await desktopAnalyticsService.capture(CAPTURE_INPUT);
 
     expect(result).toEqual({ ok: false, error: Status.Forbidden });
-    expect(computeTargetsService.findOwnedById).toHaveBeenCalledWith(
+    expect(computeTargetsService.findOwnedDeviceById).toHaveBeenCalledWith(
       "target-1",
       "org-1",
-      "user-1",
-      "clerk-user-1"
+      "user-1"
     );
     expect(handleDesktopAnalyticsEvent).not.toHaveBeenCalled();
   });
@@ -79,8 +80,6 @@ describe("desktopAnalyticsService.capture", () => {
         targetId: "target-1",
         pluginVersion: "0.16.71",
       },
-      // ISS-10503: the REST lane is the alias-presenting transport, so the
-      // service wires the alias sink alongside the capture sink.
       { alias: aliasDesktopAnalytics, capture: captureDesktopAnalytics }
     );
   });

@@ -30,11 +30,6 @@ vi.mock("@repo/app/agents/hooks/use-session-shell-collaborators", () => ({
   }),
 }));
 
-/**
- * ISS-12302: desktop Local mode has no custom-field data, so Session Details
- * draws no Custom fields section and asks the cloud for nothing, even with an
- * API port mounted that would answer.
- */
 describe("Session Details custom fields in desktop Local mode", () => {
   it("draws no section and requests no definitions or values from the real Local source", async () => {
     const source = createLocalAgentSessionsDataSource({
@@ -65,7 +60,6 @@ describe("Session Details custom fields in desktop Local mode", () => {
     );
 
     expect(await screen.findByText("Session ID")).toBeTruthy();
-    // The Details tab drew (so the absence below is not an empty screen).
     expect(
       document.querySelector(
         detailsTabGroupSelector(DetailsTabGroupId.ArtifactDetails)

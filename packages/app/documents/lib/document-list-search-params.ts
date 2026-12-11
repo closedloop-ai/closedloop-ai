@@ -3,36 +3,12 @@ import type {
   FindDocumentsOptions,
 } from "@repo/api/src/types/document";
 import type { DocumentSummaryParams } from "@repo/api/src/types/document-metric-scope";
+import {
+  LIST_QUERY_EXPRESSION_PARAM,
+  serializeListQueryExpression,
+} from "@repo/api/src/types/list-query-expression";
+import { isRecord } from "@repo/lib/harness/type-guards";
 
-/**
- * Serialize `FindDocumentsOptions` into the `GET /documents` query string.
- * Shared by every reader of that filter vocabulary — the bare-array list, the
- * paged list, and ISS-8936's summary band — so no two can drift on how a filter
- * is spelled. A drifted spelling would silently widen one of them, and for the
- * band that means describing a population the table beneath it was never drawn
- * from.
- *
- * Its own module rather than a private helper in one reader: it was already
- * documented as shared while only that reader could import it, which is how a
- * third consumer ends up with a second copy.
- *
- * An array-valued filter is emitted as REPEATED occurrences of its key
- * (`?status=TODO&status=IN_PROGRESS`), which is the shape `apps/api/AGENTS.md`
- * requires and the one the route parses with `searchParams.getAll`. It must not
- * fall through to the scalar branch: `Array.prototype.toString()` would comma-
- * join it, and the route rejects a comma-joined value as a single unknown
- * status (tamsinb review).
- *
- * An EMPTY array emits no occurrence at all, so a UI with nothing selected
- * sends no `status` and gets the unnarrowed list. That is the same reading the
- * service layer gives an empty array in `buildDocumentStatusFilter`, and it is
- * why the boundary can still reject a blank `?status=` as malformed: "nothing
- * selected" and "a status that failed to spell itself" are no longer the same
- * request.
- *
- * `customFieldFilters` is JSON-encoded, the spelling the list route's
- * `customFieldFilters` already takes (ISS-12600 sends it to the summary).
- */
 export function buildDocumentListSearchParams(
   searchParams:
     | FindDocumentsOptions
@@ -40,12 +16,12 @@ export function buildDocumentListSearchParams(
     | DocumentSummaryParams
 ): string {
   const params = new URLSearchParams();
+  const summaryParams: DocumentSummaryParams = searchParams;
   for (const [key, value] of Object.entries(searchParams)) {
     if (value === undefined) {
       continue;
     }
-    if (key === "customFieldFilters") {
-      params.set(key, JSON.stringify(value));
+    if (appendSpecialParam(params, key, value, summaryParams)) {
       continue;
     }
     if (key === "artifactIds" && Array.isArray(value) && value.length === 0) {
@@ -61,4 +37,60 @@ export function buildDocumentListSearchParams(
     params.set(key, value.toString());
   }
   return params.toString();
+}
+
+function appendDateWindow(params: URLSearchParams, value: unknown): void {
+  if (!isRecord(value)) {
+    return;
+  }
+  const { field, from, to } = value;
+  if (
+    typeof field !== "string" ||
+    !(from instanceof Date) ||
+    !(to instanceof Date)
+  ) {
+    return;
+  }
+  params.set("dateField", field);
+  params.set("dateFrom", from.toISOString());
+  params.set("dateTo", to.toISOString());
+}
+
+function appendSort(params: URLSearchParams, value: unknown): void {
+  if (!isRecord(value)) {
+    return;
+  }
+  const { key, direction } = value;
+  if (typeof key !== "string" || typeof direction !== "string") {
+    return;
+  }
+  params.set("sortBy", key);
+  params.set("sortDir", direction);
+}
+
+function appendSpecialParam(
+  params: URLSearchParams,
+  key: string,
+  value: unknown,
+  summaryParams: DocumentSummaryParams
+): boolean {
+  if (key === "customFieldFilters") {
+    params.set(key, JSON.stringify(value));
+    return true;
+  }
+  if (key === LIST_QUERY_EXPRESSION_PARAM) {
+    if (summaryParams.listQuery !== undefined) {
+      params.set(key, serializeListQueryExpression(summaryParams.listQuery));
+    }
+    return true;
+  }
+  if (key === "dateWindow") {
+    appendDateWindow(params, value);
+    return true;
+  }
+  if (key === "sort") {
+    appendSort(params, value);
+    return true;
+  }
+  return false;
 }

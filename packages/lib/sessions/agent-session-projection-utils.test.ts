@@ -1,8 +1,3 @@
-/**
- * Unit tests for agent-session-projection-utils.ts.
- * All branches in the helper module are tested directly here so the projection
- * module's coverage does not depend on end-to-end round-trips.
- */
 import type { TurnItem } from "@repo/api/src/types/agent-session";
 import { describe, expect, it } from "vitest";
 import {
@@ -19,11 +14,6 @@ import {
   statusDetail,
   timestampMs,
 } from "./agent-session-projection-utils.ts";
-
-// ---------------------------------------------------------------------------
-// Minimal item fixtures — use the smallest TurnItem variants that exercise the
-// target branches without requiring heavy projection machinery.
-// ---------------------------------------------------------------------------
 
 const EVENT_ITEM: TurnItem = {
   type: "event",
@@ -123,8 +113,6 @@ describe("jsonToDisplayText", () => {
   });
 
   it("returns null when JSON.stringify produces no text (e.g. a function)", () => {
-    // JSON.stringify returns undefined for functions — exercises the falsy-text
-    // arm of `text && text.trim().length > 0 ? text : null`.
     const notSerializable = () => 0;
     expect(jsonToDisplayText(notSerializable)).toBeNull();
   });

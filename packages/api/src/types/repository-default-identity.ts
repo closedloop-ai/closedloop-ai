@@ -8,7 +8,6 @@ import {
 import { normalizeConstValue } from "./normalize-const-value.ts";
 import { VcsProviderKind } from "./vcs-provider-kind.ts";
 
-/** Whether repository-default evidence is current, retained-but-stale, or absent. */
 export const RepositoryDefaultAvailability = {
   Available: "available",
   Stale: "stale",
@@ -17,7 +16,6 @@ export const RepositoryDefaultAvailability = {
 export type RepositoryDefaultAvailability =
   (typeof RepositoryDefaultAvailability)[keyof typeof RepositoryDefaultAvailability];
 
-/** Completeness of one bounded repository-default observation. */
 export const RepositoryDefaultCompleteness = {
   Complete: "complete",
   Partial: "partial",
@@ -26,7 +24,6 @@ export const RepositoryDefaultCompleteness = {
 export type RepositoryDefaultCompleteness =
   (typeof RepositoryDefaultCompleteness)[keyof typeof RepositoryDefaultCompleteness];
 
-/** Why a repository-default observation is not current and complete. */
 export const RepositoryDefaultReason = {
   NotReported: "not_reported",
   Malformed: "malformed",
@@ -37,15 +34,12 @@ export const RepositoryDefaultReason = {
   RateLimited: "rate_limited",
   ProviderError: "provider_error",
   Capped: "capped",
-  /** Compatibility-only classification for historical all-null persistence groups. */
   LegacyRecord: "legacy_record",
-  /** Compatibility-only fallback for members introduced by a newer peer. */
   Unknown: "unknown",
 } as const;
 export type RepositoryDefaultReason =
   (typeof RepositoryDefaultReason)[keyof typeof RepositoryDefaultReason];
 
-/** Exact provider lane that observed repository-default evidence. */
 export const RepositoryDefaultSource = {
   RepositoryRest: "repository_rest",
   InstallationRepositoriesRest: "installation_repositories_rest",
@@ -55,7 +49,6 @@ export const RepositoryDefaultSource = {
   InstallationWebhook: "installation_webhook",
   PushWebhook: "push_webhook",
   PullRequestWebhook: "pull_request_webhook",
-  /** Compatibility-only fallback for source members introduced by a newer peer. */
   Unknown: "unknown",
 } as const;
 export type RepositoryDefaultSource =
@@ -67,7 +60,6 @@ const COMPATIBILITY_REASONS = new Set<RepositoryDefaultReason>([
   RepositoryDefaultReason.Unknown,
 ]);
 
-/** Provider-qualified repository identity; short repository names are invalid. */
 export const repositoryDefaultIdentityValidator = z
   .object({
     provider: z.enum(VcsProviderKind),
@@ -87,7 +79,6 @@ export type RepositoryDefaultIdentity = z.infer<
 export const repositoryDefaultProvenanceValidator = z
   .object({
     source: z.enum(RepositoryDefaultSource),
-    /** Raw future source retained only when `source` classifies as unknown. */
     sourceIdentity: z.string().trim().min(1).optional(),
     mechanism: z.enum(GitHubFetchMechanism),
     trigger: z.enum(GitHubFetchTrigger),
@@ -114,7 +105,6 @@ export type RepositoryDefaultProvenance = z.infer<
   typeof repositoryDefaultProvenanceValidator
 >;
 
-/** Provenance-preserving typed absence for an inaccessible repository identity. */
 export const repositoryDefaultUnavailableObservationValidator = z
   .object({
     reason: z.enum(RepositoryDefaultReason),
@@ -181,7 +171,6 @@ const unavailableRepositoryDefaultEvidenceValidator = z
   })
   .strict();
 
-/** Discriminated evidence prevents unavailable observations from carrying a branch. */
 export const repositoryDefaultEvidenceValidator = z.discriminatedUnion(
   "availability",
   [
@@ -202,15 +191,10 @@ const repositoryDefaultAuthoritySchema = z
   })
   .strict();
 
-/** Canonical additive repository-default authority group shared across producers. */
 export type RepositoryDefaultAuthority = z.infer<
   typeof repositoryDefaultAuthoritySchema
 >;
 
-/**
- * Strict producer boundary. Compatibility-only enum members are accepted only
- * by the normalizer used for historical or version-skewed input.
- */
 export const repositoryDefaultAuthorityValidator =
   repositoryDefaultAuthoritySchema.superRefine((authority, context) => {
     if (authority.provenance.source === RepositoryDefaultSource.Unknown) {
@@ -257,11 +241,11 @@ export const repositoryDefaultAuthorityValidator =
 const compatibilityAuthorityValidator = z.object({
   repository: repositoryDefaultIdentityValidator,
   provenance: z.object({
-    source: z.unknown(),
+    source: z.unknown().optional(),
     sourceIdentity: z.unknown().optional(),
-    mechanism: z.unknown(),
-    trigger: z.unknown(),
-    credentialType: z.unknown(),
+    mechanism: z.unknown().optional(),
+    trigger: z.unknown().optional(),
+    credentialType: z.unknown().optional(),
     credentialOwnerId: z.uuid().optional(),
     observationKey: z.string().trim().min(1),
     observedAt: z.iso.datetime(),
@@ -269,10 +253,6 @@ const compatibilityAuthorityValidator = z.object({
   }),
 });
 
-/**
- * Preserve legacy omission and normalize present newer-peer members
- * conservatively. Unknown evidence never becomes a plausible default branch.
- */
 export function normalizeRepositoryDefaultAuthority(
   value: unknown
 ): RepositoryDefaultAuthority | undefined {
@@ -331,7 +311,6 @@ export function normalizeRepositoryDefaultAuthority(
   };
 }
 
-/** Nullable persistence columns for one additive repository-default group. */
 export type PersistedRepositoryDefaultAuthorityColumns = {
   defaultBranchName?: unknown;
   defaultBranchAvailability?: unknown;
@@ -347,21 +326,12 @@ export type PersistedRepositoryDefaultAuthorityColumns = {
   defaultBranchEventAt?: unknown;
 };
 
-/**
- * Read-side authority shape. Legacy or corrupt persisted groups may lack enough
- * provenance to construct a producer authority, so provenance remains omitted.
- */
 export type NormalizedPersistedRepositoryDefaultAuthority = {
   repository: RepositoryDefaultIdentity;
   evidence: RepositoryDefaultEvidence;
   provenance?: RepositoryDefaultProvenance;
 };
 
-/**
- * Normalize nullable database columns without rewriting them. All-null legacy
- * groups remain explicitly legacy; present unknown/corrupt groups become
- * unavailable/unknown and can never supply a plausible default branch.
- */
 export function normalizePersistedRepositoryDefaultAuthority(
   repository: unknown,
   columns: PersistedRepositoryDefaultAuthorityColumns

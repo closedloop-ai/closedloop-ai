@@ -34,21 +34,12 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/**
- * ISS-9568 — cross-tab adoption of a `storage` event on the hook's own key.
- *
- * jsdom does not fire `storage` across documents, so every case dispatches the
- * event by hand; the dispatch itself is the only signal a cross-tab write
- * exists, never `localStorage.setItem` alone.
- */
 function dispatchStorage(key: string | null, newValue: string | null) {
   act(() => {
     globalThis.dispatchEvent(new StorageEvent("storage", { key, newValue }));
   });
 }
 
-// The INSTANCE, not `Storage.prototype`: jsdom gives `localStorage` an own
-// `setItem`, so a prototype spy never sees a real write.
 function spyOnSetItem() {
   return vi.spyOn(localStorage, "setItem");
 }
@@ -97,12 +88,6 @@ function renderAsOrgScopedUser(orgId: string) {
   return renderHook(() => useTestView("web"), { wrapper });
 }
 
-/**
- * A reactive auth adapter test double: `useAuthSnapshot` subscribes via
- * `useSyncExternalStore`, so `setUserId` (called inside `act`) changes the
- * resolved auth identity of an ALREADY-MOUNTED hook — the shape a real account
- * switch takes, which a static per-mount adapter cannot model.
- */
 function createReactiveAuthAdapter(initialUserId: string | null) {
   const buildSnapshot = (userId: string | null) => ({
     isLoaded: true,
@@ -110,8 +95,6 @@ function createReactiveAuthAdapter(initialUserId: string | null) {
     orgId: "org_test",
     getToken: () => Promise.resolve("test-token"),
   });
-  // Cached, not rebuilt per read: `useSyncExternalStore` re-renders until two
-  // consecutive snapshots are identical, so a fresh object each call loops.
   let snapshot = buildSnapshot(initialUserId);
   const listeners = new Set<() => void>();
   const adapter: AuthAdapter = {
@@ -135,14 +118,8 @@ function createReactiveAuthAdapter(initialUserId: string | null) {
   };
 }
 
-// Module-level on purpose: the hook keys its restore on this set's IDENTITY, so
-// an inline literal re-runs the restore on every render.
 const DEFAULT_HIDDEN_C: readonly ColumnId[] = ["c"];
 
-/**
- * A feature-flag adapter whose answer can change after mount — the shape a
- * PostHog flag takes when it resolves after the surface has rendered.
- */
 function createReactiveLadderFlagAdapter(initiallyEnabled: boolean) {
   let enabled = initiallyEnabled;
   const listeners = new Set<() => void>();
@@ -206,8 +183,6 @@ describe("usePersistedTableViewState cross-tab storage adoption", () => {
     );
     expect(result.current.visibleColumns.has("a")).toBe(false);
 
-    // A sort the adopted blob does NOT already hold, so the edit is a real
-    // state change and the persist effect runs.
     act(() => result.current.setSort("name", "asc"));
 
     const stored = JSON.parse(
@@ -348,13 +323,9 @@ describe("usePersistedTableViewState cross-tab storage adoption", () => {
     expect(result.current.sortKey).toBe("date");
     const setItemSpy = spyOnSetItem();
 
-    // `localStorage.clear()` elsewhere: the event carries no key and no value.
     dispatchStorage(null, null);
     expect(result.current.sortKey).toBe("date");
 
-    // A persist re-run with no state change — the gate resolving — must now
-    // put the view back on disk instead of deduping against bytes that are
-    // no longer there.
     act(() => ladder.setEnabled(true));
     expect(setItemSpy).toHaveBeenCalled();
     expect(
@@ -466,14 +437,20 @@ describe("usePersistedTableViewState cross-tab storage adoption", () => {
     expect(result.current.visibleColumns.has("a")).toBe(true);
   });
 
-  it("subscribes only to the active org-scoped key after migration fallbacks restore", () => {
+  it("restores and subscribes only to the active org-scoped key", () => {
     localStorage.setItem(
       "test:view:web:u:user-1",
+      JSON.stringify({ ...BLOB_HIDDEN_A_SORT_DATE, hiddenColumns: ["b"] })
+    );
+    localStorage.setItem(
+      "test:view:web::id:user-1:org-a",
       JSON.stringify(BLOB_HIDDEN_A_SORT_DATE)
     );
     const { result } = renderAsOrgScopedUser("org-a");
 
     expect(result.current.sortKey).toBe("date");
+    expect(result.current.visibleColumns.has("a")).toBe(false);
+    expect(result.current.visibleColumns.has("b")).toBe(true);
 
     dispatchStorage(
       "test:view:web:u:user-1",
@@ -603,12 +580,6 @@ describe("usePersistedTableViewState cross-tab storage adoption", () => {
     });
     expect(stored).toBe(expected);
   });
-  // ISS-9447 D1 x ISS-9568: adoption reads storage, so it is the same
-  // unknown-provenance boundary a mount-time restore is. Both regression tests
-  // below fail on a merge that routes adoption through the applied state alone:
-  // the adopting tab writes back an arrangement with the sibling's newer
-  // columns deleted, which is the erasure ISS-9447 exists to stop, reached
-  // through a door it did not have when it shipped.
   it("carries an adopted arrangement's unknown column ids back into the next local write", () => {
     const { result } = renderAsUser("user-1");
 
@@ -626,7 +597,6 @@ describe("usePersistedTableViewState cross-tab storage adoption", () => {
       })
     );
 
-    // Not applied: the render path still sees only ids this build can draw.
     expect(result.current.columnWidths).toEqual({ b: 240 });
 
     act(() => result.current.setSort("name"));
@@ -658,10 +628,6 @@ describe("usePersistedTableViewState cross-tab storage adoption", () => {
       })
     );
 
-    // The dedupe ref is seeded by the SAME serializer the persist effect runs,
-    // carried ids included, so the two compute identical bytes and nothing is
-    // written. A serializer that folded the carried ids in on only one of those
-    // two paths would differ here and echo.
     expect(setItemSpy).not.toHaveBeenCalled();
     expect(result.current.sortKey).toBe("date");
   });
@@ -690,12 +656,6 @@ describe("usePersistedTableViewState cross-tab storage adoption", () => {
     );
     act(() => captured.current?.toggleColumn("b"));
 
-    // The remote write fired in the same flush that carried "hide b", before the
-    // persist effect wrote it. Adopting there would have replaced the edit in
-    // memory (`hiddenColumns` back to ["a"], sort to "date") AND seeded the
-    // dedupe ref with the remote bytes, so the pending flush would have found
-    // nothing to do: gone from screen and never on disk. All three assertions
-    // fail without the guard.
     expect(captured.current?.visibleColumns.has("b")).toBe(false);
     expect(captured.current?.sortKey).toBe("name");
     const stored = JSON.parse(localStorage.getItem(key) ?? "null");
@@ -706,8 +666,6 @@ describe("usePersistedTableViewState cross-tab storage adoption", () => {
     const { result } = renderAsUser("user-1");
 
     act(() => result.current.toggleColumn("b"));
-    // The persist effect has run inside that `act`, so this tab owes disk
-    // nothing — the guard above must not latch.
     dispatchStorage(
       "test:view:web:u:user-1",
       JSON.stringify(BLOB_HIDDEN_A_SORT_DATE)
@@ -722,10 +680,6 @@ describe("usePersistedTableViewState cross-tab storage adoption", () => {
     const { result } = renderAsUser("user-1");
     const setItemSpy = spyOnSetItem();
 
-    // Same origin, same key, WRONG area: a document sharing this tab's session
-    // (an iframe) wrote `sessionStorage`. `localStorage` never changed, so there
-    // is nothing to adopt. Without the `storageArea` check this reads as a
-    // sibling-tab view and is applied.
     act(() => {
       const event = new StorageEvent("storage", {
         key: "test:view:web:u:user-1",
@@ -758,13 +712,6 @@ describe("usePersistedTableViewState cross-tab storage adoption", () => {
 
 type TableViewStore = ReturnType<typeof useTestView>;
 
-/**
- * Dispatches ONE remote `storage` write on the first commit where `when` is
- * true, from a CHILD of the hook host. React flushes a child's passive effect
- * before its parent's, so the write lands after the local edit's render has
- * committed but before the parent's persist effect has run — the same gap a
- * real browser opens between a commit and the passive flush that writes it.
- */
 function RemoteWriteOnCommit({
   when,
   storageKey,

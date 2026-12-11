@@ -1,14 +1,4 @@
-/**
- * ISS-8943 version skew: `/ai/prd` and `/documents/:id/generate-prd-from-doc`
- * are permanently retired, but a browser tab on a pre-ISS-8943 bundle and an
- * `sk_live_*` integration both still POST to them. `apps/api/AGENTS.md` calls
- * for a 410 through `goneResponse` so those callers get a non-retryable
- * deprecation signal instead of a generic, retryable-looking 404.
- */
-
 import { beforeEach, describe, expect, it, vi } from "vitest";
-
-// --- Mocks (must come before imports) ---
 
 vi.mock("@/lib/auth/with-any-auth", () => ({
   withAnyAuth:
@@ -20,8 +10,6 @@ vi.mock("@/lib/auth/with-any-auth", () => ({
         context?.params
       ),
 }));
-
-// --- Imports (after mocks) ---
 
 import { GeneratePrdEndpointRemoval } from "@repo/api/src/types/endpoint-removal";
 import { NextRequest } from "next/server";

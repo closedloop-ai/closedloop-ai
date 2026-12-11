@@ -4,10 +4,6 @@ import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import type { GenericArtifact } from "../fixtures";
 
-/**
- * Indentation by design-system spacing steps, one per hierarchy level. A depth
- * beyond the spec's four levels cannot render, so the last step is the floor.
- */
 const HIERARCHY_INDENT_CLASSES = ["", "ps-6", "ps-12", "ps-18"] as const;
 
 function indentClassForDepth(depth: number): string {
@@ -18,13 +14,6 @@ function indentClassForDepth(depth: number): string {
   );
 }
 
-/**
- * Wraps a list row's lead cell with its hierarchy affordances.
- *
- * Depth is stated in the accessibility tree as text, never by indentation
- * alone (WCAG 1.4.1 in its structural form): a screen reader user gets the
- * level, a sighted user gets the indent, and each fact is stated exactly once.
- */
 export function ArtifactHierarchyLead({
   artifact,
   children,
@@ -33,6 +22,7 @@ export function ArtifactHierarchyLead({
   hasChildren,
   onToggleExpanded,
   reorderControl,
+  reserveExpanderSpace = true,
 }: {
   artifact: GenericArtifact;
   children: ReactNode;
@@ -41,6 +31,7 @@ export function ArtifactHierarchyLead({
   hasChildren: boolean;
   onToggleExpanded: (artifactId: string) => void;
   reorderControl?: ReactNode;
+  reserveExpanderSpace?: boolean;
 }) {
   const ExpandIcon = expanded ? ChevronDownIcon : ChevronRightIcon;
   return (
@@ -67,7 +58,9 @@ export function ArtifactHierarchyLead({
             <ExpandIcon className="size-4" />
           </button>
         ) : (
-          <span aria-hidden className="mr-1 size-5 shrink-0" />
+          reserveExpanderSpace && (
+            <span aria-hidden className="mr-1 size-5 shrink-0" />
+          )
         )}
         <div className="min-w-0 flex-1">{children}</div>
       </div>

@@ -1,93 +1,113 @@
+import { RetiredFeatureFlag } from "@repo/api/src/types/retired-feature-flags";
 import "server-only";
 
+import { ATTRIBUTION_ENGINE_FLAG_KEY } from "@repo/api/src/types/attribution-engine-flag";
 import { ATTRIBUTION_EVIDENCE_POLICY_FLAG_KEY } from "@repo/api/src/types/attribution-evidence-policy-flag";
 import type { DesktopFeatureFlagAssignment } from "@repo/api/src/types/desktop-feature-flags";
+import { withDb } from "@repo/database";
+import { parseError } from "@repo/observability/error";
+import { log } from "@repo/observability/log";
 import { evaluateAttributionEvidenceForOrganization } from "@/lib/attribution-evidence-policy-feature";
 import { getAllFeatureFlagsForAnyIdentity } from "@/lib/feature-flag-identity";
-import { evaluateServerFeatureFlagForDistinctId } from "@/lib/feature-flags/server-feature-flag-evaluation";
-import { DESKTOP_SESSION_REPLAY_SERVER_FLAG } from "@/lib/feature-flags/server-feature-flags";
+import {
+  evaluateServerFeatureFlagForOrganization,
+  localTrustedEnabledFlagKeys,
+} from "@/lib/feature-flags/server-feature-flag-evaluation";
+import { ATTRIBUTION_ENGINE_SERVER_FLAG } from "@/lib/feature-flags/server-feature-flags";
+import { createMemoizedOrganizationFeatureFlagGate } from "@/lib/memoized-feature-flag-gate";
+import { RETIRED_FEATURE_FLAG_ASSIGNMENTS } from "@/lib/retired-feature-flag-assignments";
 
-/** Structured-log event emitted when a distinct id's assignment read throws. */
 const DESKTOP_FEATURE_FLAG_EVALUATION_FAILED =
   "desktop_feature_flag_evaluation_failed";
 
 type DesktopFeatureFlagsServiceInput = {
   userId: string;
   clerkUserId: string | null;
-  /** The account's organization, for flags evaluated per organization. */
   organizationId: string;
 };
 
-/**
- * ISS-8024: resolves the signed-in desktop user's PostHog assignment so the
- * desktop shell can gate on the SAME per-user flags the web app resolves,
- * instead of a parallel registry of local Labs toggles kept in sync by hand.
- *
- * Evaluated through {@link getAllFeatureFlagsForAnyIdentity}, the canonical
- * server-side identity resolver, so the distinct ids and their precedence match
- * every other server-side flag check in this app rather than being re-derived
- * here.
- *
- * UNAVAILABLE is reported as `resolved: false` with an empty assignment, never
- * as an assignment of all-`false`. Both render closed on the client — that is
- * the ISS-4779 posture and it is not negotiable — but a flag service outage must
- * not be indistinguishable from "this user is in no rollouts", because the
- * client's no-flash gate reads that difference.
- */
 export const desktopFeatureFlagsService = {
   async get(
     input: DesktopFeatureFlagsServiceInput
   ): Promise<DesktopFeatureFlagAssignment> {
-    const [flags, attributionEvidence] = await Promise.all([
+    const [flags, attributionEvidence, engine] = await Promise.all([
       getAllFeatureFlagsForAnyIdentity(
         { userId: input.userId, clerkUserId: input.clerkUserId },
         DESKTOP_FEATURE_FLAG_EVALUATION_FAILED
       ),
       evaluateAttributionEvidenceForOrganization(input.organizationId),
+      engineGate.resolve(input.organizationId),
     ]);
-    if (!flags) {
-      return { userId: input.userId, resolved: false, flags: {} };
+    const orgVerdicts = [[ATTRIBUTION_ENGINE_FLAG_KEY, engine]] as const;
+    const evaluated =
+      attributionEvidence === null
+        ? []
+        : [String(ATTRIBUTION_EVIDENCE_POLICY_FLAG_KEY)];
+    const assignments: Record<string, boolean> = {
+      ...withOrganizationAttributionVerdict(flags ?? {}, attributionEvidence),
+      ...Object.fromEntries(
+        localTrustedEnabledFlagKeys().map((key) => [key, true])
+      ),
+      ...RETIRED_FEATURE_FLAG_ASSIGNMENTS,
+    };
+    for (const [key, verdict] of orgVerdicts) {
+      Reflect.deleteProperty(assignments, key);
+      if (verdict !== null) {
+        assignments[key] = verdict;
+        evaluated.push(key);
+      }
     }
     return {
       userId: input.userId,
       resolved: true,
-      flags: withOrganizationAttributionVerdict(flags, attributionEvidence),
-      ...(attributionEvidence === null
-        ? {}
-        : { organizationEvaluated: [ATTRIBUTION_EVIDENCE_POLICY_FLAG_KEY] }),
+      flags: assignments,
+      ...(evaluated.length > 0 && { organizationEvaluated: evaluated }),
     };
   },
 
-  /**
-   * ISS-11945 (ISS-11866 D4): a signed-out install's assignment, evaluated for
-   * `distinct_id = node_uuid`. Reads the one allow-listed key by name and never
-   * the whole assignment, so no other flag and no payload can reach an
-   * unauthenticated caller. Same UNAVAILABLE posture as {@link get}.
-   */
-  async getAnonymous(nodeUuid: string): Promise<DesktopFeatureFlagAssignment> {
-    const enabled = await evaluateServerFeatureFlagForDistinctId(
-      DESKTOP_SESSION_REPLAY_SERVER_FLAG,
-      nodeUuid
-    );
-    if (enabled === null) {
-      return { userId: nodeUuid, resolved: false, flags: {} };
-    }
-    return {
+  getAnonymous(nodeUuid: string): Promise<DesktopFeatureFlagAssignment> {
+    return Promise.resolve({
       userId: nodeUuid,
       resolved: true,
-      flags: { [DESKTOP_SESSION_REPLAY_SERVER_FLAG.key]: enabled },
-    };
+      flags: { [RetiredFeatureFlag.DesktopSessionReplay]: true },
+    });
   },
 };
 
-/**
- * ISS-12552 (PRD-800 "Rollout"): attribution-evidence-policy is a company
- * group flag, so the per-person evaluation above reads it as off for every
- * account. The account's organization answers it instead, the same answer the
- * server's own reads use. An organization PostHog could not answer for omits
- * the key, which Desktop reads as no answer and holds its last verdict, rather
- * than as off. Additive: a Desktop that predates the key ignores it.
- */
+async function evaluateEngineForOrganization(organizationId: string) {
+  try {
+    const organization = await withDb((db) =>
+      db.organization.findUnique({
+        where: { id: organizationId },
+        select: { clerkId: true },
+      })
+    );
+    if (organization) {
+      const verdict = await evaluateServerFeatureFlagForOrganization(
+        ATTRIBUTION_ENGINE_SERVER_FLAG,
+        organization.clerkId
+      );
+      if (verdict !== null) {
+        return verdict;
+      }
+      log.warn(engineUnavailableLogKey, {
+        status: "warn",
+        organizationId,
+        reason: "no-provider-verdict",
+      });
+    }
+    return null;
+  } catch (error) {
+    log.warn(engineUnavailableLogKey, {
+      status: "warn",
+      organizationId,
+      reason: "evaluation-failed",
+      error: parseError(error),
+    });
+    return null;
+  }
+}
+
 function withOrganizationAttributionVerdict(
   flags: Record<string, boolean>,
   verdict: boolean | null
@@ -96,4 +116,19 @@ function withOrganizationAttributionVerdict(
   return verdict === null
     ? rest
     : { ...rest, [ATTRIBUTION_EVIDENCE_POLICY_FLAG_KEY]: verdict };
+}
+
+const engineUnavailableLogKey = "desktop_attribution_engine_flag_unavailable";
+const engineGate = createMemoizedOrganizationFeatureFlagGate({
+  flag: ATTRIBUTION_ENGINE_SERVER_FLAG,
+  unavailableLogKey: engineUnavailableLogKey,
+  ttlMs: 30_000,
+  unavailableBackoffMs: 5000,
+  maxEntries: 5000,
+  allowExpiredLocalDecision: false,
+  evaluate: evaluateEngineForOrganization,
+});
+
+export function clearAttributionEngineGateMemo(): void {
+  engineGate.clear();
 }

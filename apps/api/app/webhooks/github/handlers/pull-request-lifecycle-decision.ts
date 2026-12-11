@@ -1,17 +1,6 @@
 import type { PullRequest } from "@octokit/webhooks-types";
 import { GitHubPRState } from "@repo/api/src/types/github";
 
-/**
- * Pure lifecycle-decision helpers for the pull_request webhook handler.
- *
- * Split out of `pull-request-handler.ts` (a large file)
- * because these are self-contained, side-effect-free predicates over a PR's
- * persisted state versus an incoming webhook payload — a distinct responsibility
- * from the handler's persistence orchestration. Kept side-effect-free so they
- * stay unit-testable without a transaction client.
- */
-
-/** The subset of a persisted PR's fields these predicates read. */
 export type LifecyclePrState = {
   currentPullRequestDetailId: string | null;
   pullRequestDetailId: string | null;
@@ -27,11 +16,6 @@ export type LifecycleDecision =
   | { apply: true }
   | { apply: false; reason: string };
 
-/**
- * Map a GitHub webhook `pull_request` payload to our `GitHubPRState`. A closed
- * PR is `Merged` when it was merged, otherwise `Closed`; anything else is
- * `Open`.
- */
 export function pullRequestState(pullRequest: PullRequest): GitHubPRState {
   if (pullRequest.state === "closed") {
     return pullRequest.merged ? GitHubPRState.Merged : GitHubPRState.Closed;
@@ -39,11 +23,6 @@ export function pullRequestState(pullRequest: PullRequest): GitHubPRState {
   return GitHubPRState.Open;
 }
 
-/**
- * A current-branch PR event applies unless a NEWER PR detail already owns the
- * branch: when the branch artifact's current PR detail differs from the one
- * this event is about, the event is stale and must not overwrite branch state.
- */
 export function shouldApplyCurrentBranchPrEvent(
   existingPr: LifecyclePrState
 ): boolean {
@@ -60,11 +39,6 @@ export function shouldApplyCurrentBranchPrEvent(
   );
 }
 
-/**
- * Protect current PR lifecycle state from duplicate webhook delivery and
- * stale open-ish events. GitHub webhooks are at-least-once; the DB row remains
- * authoritative when a terminal merge or newer close is already persisted.
- */
 export function shouldApplyPullRequestLifecycleUpdate(
   current: LifecyclePrState | null,
   incoming: PullRequest,

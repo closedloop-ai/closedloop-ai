@@ -4,7 +4,7 @@ import {
   ArtifactActivityActorType,
   SessionMetadataActivityField,
 } from "@repo/api/src/types/artifact-activity";
-import { TagEntityType } from "@repo/api/src/types/tag";
+import { TagColor, TagEntityType } from "@repo/api/src/types/tag";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mockWithDbAll } from "@/__tests__/utils/db-helpers";
 
@@ -28,7 +28,8 @@ vi.mock("@/lib/artifact-field-edit-analytics", () => ({
 }));
 
 const labelReconciliation = vi.hoisted(() => ({
-  reconcileLinkedPullRequestLabelsForArtifact: vi.fn(),
+  // ISS-14759: a promise, as the real one returns, because `waitUntil` takes it.
+  reconcileLinkedPullRequestLabelsForArtifact: vi.fn(() => Promise.resolve()),
   reconcileLinkedPullRequestLabelsForArtifacts: vi.fn(),
 }));
 vi.mock(
@@ -55,6 +56,7 @@ function branchTagDb(
         type: artifactType,
       }),
     },
+    gitHubIssueMirror: { findFirst: vi.fn().mockResolvedValue(null) },
     tagArtifact: {
       create: vi.fn().mockResolvedValue({ id: "relation-1" }),
       deleteMany: vi.fn().mockResolvedValue({ count: removeCount }),
@@ -171,7 +173,6 @@ describe("Branch tag activity", () => {
         organizationId,
         actor
       )
-      // ISS-12552: the duplicate reports that it applied nothing.
     ).resolves.toBe(false);
 
     expect(captureArtifactMetadataChange).not.toHaveBeenCalled();
@@ -256,5 +257,39 @@ describe("Branch tag activity", () => {
     expect(
       labelReconciliation.reconcileLinkedPullRequestLabelsForArtifact
     ).not.toHaveBeenCalled();
+  });
+});
+
+describe("seed tag identity through the create service", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("uses an explicit seed id while ordinary callers retain the generated default", async () => {
+    const create = vi.fn().mockResolvedValue({ id: tagId });
+    const db = {
+      tag: {
+        findFirst: vi.fn().mockResolvedValue(null),
+        create,
+      },
+    };
+    mockWithDbAll(db);
+
+    await tagService.create(
+      organizationId,
+      actor.userId,
+      { name: "billing", color: TagColor.Red },
+      undefined,
+      tagId
+    );
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ id: tagId }) })
+    );
+
+    await tagService.create(organizationId, actor.userId, {
+      name: "onboarding",
+      color: TagColor.Sky,
+    });
+    expect(create.mock.calls[1]?.[0].data).not.toHaveProperty("id");
   });
 });

@@ -1,12 +1,3 @@
-/**
- * Unit coverage for the reference-target contract (ISS-7208) and the
- * per-field-type display-value rule (ISS-7214).
- *
- * The source → artifact predicate table and the caching rule are both declared
- * once and consumed by the write and read paths; these tests pin the decisions
- * those tables encode. Behaviour that only Postgres can enforce (the FK cascade)
- * is covered in `reference-values.integration.test.ts`.
- */
 import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 
 vi.mock("@repo/database", () => ({
@@ -49,15 +40,12 @@ const mockWithDb = withDb as unknown as Mock;
 const ORG_ID = "org-1";
 const OWNER_ID = "owner-1";
 
-/** Well-formed uuids, so id-format rejection can never stand in for the check under test. */
 const TARGET_A = "11111111-1111-4111-8111-111111111111";
 const TARGET_B = "22222222-2222-4222-8222-222222222222";
 
-/** Distinguishes the cardinality/cap rejections from the id-format one. */
 const CARDINALITY_ERROR_RE = /expected a single target/;
 const CAP_ERROR_RE = /exceeds the maximum/;
 
-/** A distinct well-formed uuid per index, for bulk cardinality fixtures. */
 function uuidForIndex(index: number): string {
   return `${String(index).padStart(8, "0")}-1111-4111-8111-111111111111`;
 }
@@ -83,15 +71,6 @@ function artifactRow(overrides: Partial<ArtifactRow> = {}): ArtifactRow {
   };
 }
 
-/**
- * Installs a `withDb` whose `findMany` applies Prisma's own `where` semantics
- * against `rows`.
- *
- * It filters on what the service actually put in the `where` — NOT on an
- * `organizationId` argument handed to the fake. A fake that returned `rows`
- * regardless of the query would stay green after the org predicate was deleted
- * from production, which is the false-green `apps/api/AGENTS.md` names.
- */
 function installArtifacts(rows: ArtifactRow[], seededOrgId = ORG_ID) {
   lastFindManyArgs = null;
   mockWithDb.mockImplementation((fn: (db: unknown) => unknown) =>
@@ -103,7 +82,6 @@ function installArtifacts(rows: ArtifactRow[], seededOrgId = ORG_ID) {
           const ids = where.id?.in;
           return Promise.resolve(
             rows.filter((row) => {
-              // An absent key constrains nothing — Prisma's semantics.
               const idOk = ids === undefined || ids.includes(row.id);
               const orgOk =
                 where.organizationId === undefined ||
@@ -178,9 +156,6 @@ describe("normalizeReferenceIds — cardinality", () => {
   });
 
   it("rejects more targets than the cap", () => {
-    // Every id here is a WELL-FORMED uuid, so the cap is the only thing that
-    // can reject this list. Built from `id-${i}` it would throw on the id
-    // format instead and pass without the cap ever being consulted.
     const tooMany = Array.from({ length: MAX_REFERENCE_TARGETS + 1 }, (_, i) =>
       uuidForIndex(i)
     );
@@ -204,9 +179,6 @@ describe("normalizeReferenceIds — cardinality", () => {
     ).toThrow(InvalidReferenceTargetError);
   });
 
-  // `artifacts.id` is a Postgres `uuid` column: a malformed literal fails in
-  // the driver, so an unchecked id reaches the route as a 500 rather than the
-  // declared 400. Rejecting it here is what keeps it a caller error.
   it.each(["not-a-uuid", "12345", `${TARGET_A}-extra`, "'; DROP TABLE --"])(
     "rejects the non-uuid target id %j before any query runs",
     (badId) => {
@@ -239,8 +211,6 @@ describe("resolveAndValidateReferenceTargets — the source contract", () => {
   });
 
   it("accepts an ISSUE-subtyped document for an Issues-sourced field", async () => {
-    // The DB enum accepts ISSUE from a skewed newer client (FEA-3956); a
-    // predicate that matched only FEATURE would reject a legitimate target.
     installArtifacts([artifactRow({ subtype: ArtifactSubtype.ISSUE })]);
     await expect(
       resolveAndValidateReferenceTargets(
@@ -333,9 +303,6 @@ describe("resolveAndValidateReferenceTargets — the source contract", () => {
   });
 
   it("rejects an artifact that exists only in another organization", async () => {
-    // The row exists, but under a different org. This fails ONLY because the
-    // service put `organizationId` in the `where` — delete that predicate from
-    // production and the fake returns the row and this test goes red.
     installArtifacts([artifactRow()], "other-org");
 
     await expect(
@@ -360,7 +327,6 @@ describe("resolveAndValidateReferenceTargets — the source contract", () => {
   });
 
   it("rejects every target when the field declares no sources", async () => {
-    // Fail-closed: a sourceless reference field must not accept everything.
     installArtifacts([artifactRow()]);
     await expect(
       resolveAndValidateReferenceTargets(
@@ -421,13 +387,6 @@ describe("DISPLAY_VALUE_STRATEGY — the caching rule (ISS-7214)", () => {
   });
 
   it("resolves PEOPLE on read too, since ISS-7215 flipped it", () => {
-    // ISS-7214 pinned this as CachedOnWrite and named ISS-7215 as the owner of
-    // flipping it, so that widening the reference fix into PEOPLE could not
-    // happen silently. ISS-7215 is that change; the assertion is inverted, not
-    // dropped, so flipping it BACK still cannot happen silently either.
-    //
-    // Unlike the reference types, PEOPLE still WRITES `display_value` — the
-    // column is its sort key. `display-value.test.ts` pins that distinction.
     expect(DISPLAY_VALUE_STRATEGY[CustomFieldType.People]).toBe(
       DisplayValueStrategy.ResolvedOnRead
     );
@@ -454,13 +413,6 @@ describe("toReferenceTargets", () => {
   });
 });
 
-/**
- * The write path validates its targets with a `findMany` inside the same
- * transaction as the insert, but at READ COMMITTED that read takes no share
- * lock, so a DELETE of a target artifact can commit in between and the foreign
- * key rejects the insert with P2003. Unmapped, that reaches the route as a raw
- * 500 for what is a caller naming a target that no longer exists.
- */
 describe("replaceReferenceRows — the check-to-insert race", () => {
   function fakeTx(createManyImpl: () => Promise<unknown>) {
     return {
@@ -484,8 +436,6 @@ describe("replaceReferenceRows — the check-to-insert race", () => {
   });
 
   it("does not disguise an unrelated Prisma failure as a caller error", async () => {
-    // P2024 is a connection-pool timeout — a server fault. Mapping every
-    // failure here would turn a real outage into a 400 the caller cannot act on.
     const poolTimeout = prismaError("P2024");
     const tx = fakeTx(() => Promise.reject(poolTimeout));
 

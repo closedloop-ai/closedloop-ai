@@ -1,12 +1,3 @@
-/**
- * @file Nav-history readers for the desktop shell.
- *
- * Extracted from `App.tsx` (ISS-10492) so that grandfathered file keeps
- * shrinking while the analysis-bar offset lands in it. Pure functions over the
- * renderer's own href history — no React, no DOM — so they are unit-testable
- * without mounting the shell.
- */
-
 import { parsePath } from "@repo/navigation/href-store";
 import {
   DEFAULT_NAV_ID,
@@ -25,11 +16,6 @@ export function lastNavIdFromHistory(history: readonly string[]): NavId {
   return DEFAULT_NAV_ID;
 }
 
-/**
- * Most recent nav-route href in history — any section by default, or only
- * `onlyNavId`'s section when given. Falls back to `fallbackNavId`'s canonical
- * href when history has no match.
- */
 export function lastNavHrefFromHistory(
   history: readonly string[],
   fallbackNavId: NavId,
@@ -48,13 +34,6 @@ export function lastNavHrefFromHistory(
   return hrefForNavId(fallbackNavId);
 }
 
-/**
- * Last visited href of ONE SPECIFIC nav section, canonical when never visited.
- * Backs the branch/agent detail back targets: those always belong under their
- * own list (never the contextual nav), but a plain canonical href would drop
- * the list's query — its FEA-3560 facet params and page — so a detail visit
- * would return to an unfiltered list.
- */
 export function lastHrefForNavId(
   history: readonly string[],
   navId: NavId

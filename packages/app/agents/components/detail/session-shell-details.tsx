@@ -5,7 +5,6 @@ import type {
   SessionLinkedArtifact,
 } from "@repo/api/src/types/agent-session";
 import type { SessionCollaborators } from "@repo/api/src/types/artifact-collaborators";
-import { branchPersonKey } from "@repo/api/src/types/branch-identity";
 import {
   LOC_METRIC_DEFINITION,
   LocMetricDefinitionId,
@@ -13,8 +12,8 @@ import {
 import type { DisplayedSessionStatus } from "@repo/api/src/types/session-status";
 import { ArtifactPriorityEditor } from "@repo/app/documents/components/artifact-priority/artifact-priority-editor";
 import {
-  type CollaboratorPerson,
   Collaborators,
+  collaboratorPeopleFromSource,
 } from "@repo/app/shared/components/collaborators";
 import type { LinkedArtifactTableGroup } from "@repo/app/shared/components/generic-artifact-surface/preview/components/artifact-linked-artifacts-table";
 import {
@@ -27,12 +26,8 @@ import {
   DetailsFieldId,
   type DetailsFieldValue,
 } from "@repo/app/shared/components/generic-artifact-surface/preview/details-design/details-design-model";
-import {
-  DetailsTabArtifactType,
-  shippedDetailsTabConfig,
-} from "@repo/app/shared/components/generic-artifact-surface/preview/details-design/details-tab-model";
 import { DetailsTabSections } from "@repo/app/shared/components/generic-artifact-surface/preview/details-design/details-tab-sections";
-import { formatDateForInput } from "@repo/app/shared/lib/date-utils";
+import { formatUtcDateForInput } from "@repo/app/shared/lib/date-utils";
 import {
   automaticField,
   copyField,
@@ -41,6 +36,7 @@ import {
   notYetWritableField,
   readOnlyField,
 } from "@repo/app/shared/lib/details-field-constructors";
+import { DETAILS_UNAVAILABLE_LABEL } from "@repo/app/shared/lib/details-lock-copy";
 import { INLINE_EDIT_SAVE_ERROR_MESSAGE } from "@repo/app/shared/lib/inline-edit-save-error";
 import type { CountNoun } from "@repo/design-system/lib/count-noun";
 import { useSessionShellCollaborators } from "../../hooks/use-session-shell-collaborators";
@@ -48,7 +44,6 @@ import {
   claudeReportedCost,
   costLabelIsFigure,
   deriveCostAvailability,
-  deriveSessionCostLabel,
   hasRecordedTokenUsage,
 } from "../../lib/cost-availability";
 import { resolveSessionOwner } from "../../lib/session-owner";
@@ -56,13 +51,13 @@ import { resolveSessionRepositoryFullName } from "../../lib/session-repository-l
 import { resolveSubagentCount } from "../../lib/subagent-transcripts";
 import { SessionStatusBadge } from "../session-status-badges";
 import { formatSessionLocPerDollar } from "./detail-content";
-import {
-  SessionCostValue,
-  useSessionSyncValueLabel,
-} from "./session-flagged-properties";
 import { SessionLinkedArtifactGroupsScope } from "./session-linked-artifact-groups-scope";
-import { useSessionLocPerDollarRowLabel } from "./session-loc-per-dollar-property";
-import { SessionDetailsDurationCell } from "./session-shell-details-cells";
+import { sessionDetailsTabConfig } from "./session-shell-details-additional";
+import {
+  SessionDetailsCostCell,
+  SessionDetailsDurationCell,
+  SessionDetailsTokenCell,
+} from "./session-shell-details-cells";
 import { SessionShellCustomFieldRows } from "./session-shell-details-custom-fields";
 import { derivedTextField, textField } from "./session-shell-details-fields";
 import {
@@ -75,10 +70,9 @@ import {
   SessionAutonomyValue,
 } from "./values/session-autonomy-value";
 import { SessionOtherRepositoriesValue } from "./values/session-other-repositories-value";
-import { SessionTokenCountValue } from "./values/session-token-count-value";
+import { useSessionSyncValueLabel } from "./values/session-sync-value";
 
-// Existing machine-written field wording from artifact-status-editor.
-export const unavailableLabel = "Unavailable";
+export const unavailableLabel = DETAILS_UNAVAILABLE_LABEL;
 
 export type SessionShellDetailsProps = {
   session: AgentSessionDetail;
@@ -86,25 +80,18 @@ export type SessionShellDetailsProps = {
   buildArtifactHref?: (artifact: SessionLinkedArtifact) => string | null;
   artifactHrefPending?: boolean;
   getBranchHref?: (branchArtifactId: string) => string;
-  /** ISS-7516: see `SessionTranscriptPanel`'s prop of the same name. */
   transcriptNeverExpected?: boolean;
 };
 
-/** Real Session data mapped into the approved shared Details renderer. */
 export function SessionShellDetails(props: SessionShellDetailsProps) {
   const { collaborators } = useSessionShellCollaborators(props.session.id);
-  // ISS-12269 moved Sync here off the Properties card. Its label is also its
-  // existence — `null` means this session has no sync verdict to state, not an
-  // empty row — and resolving it needs the ISS-7516 flag, so it is read at this
-  // one site and travels as a value rather than as a flag.
   const syncValueLabel = useSessionSyncValueLabel(
     props.session,
     props.transcriptNeverExpected
   );
-  const locPerDollarLabel = useSessionLocPerDollarRowLabel();
-  // `.sd3-details` scopes the Other repositories chip rules
-  // (styles-session-detail-props.css); owned here, as `SessionPropertiesPanel`
-  // owns `.sd3-props`, so every mount is styled.
+  const locPerDollarLabel =
+    LOC_METRIC_DEFINITION[LocMetricDefinitionId.SessionDetailMergedLoc]
+      .canonicalLabel;
   return (
     <div className="sd3-details">
       <SessionShellCustomFieldRows session={props.session}>
@@ -112,8 +99,7 @@ export function SessionShellDetails(props: SessionShellDetailsProps) {
           <SessionLinkedArtifactGroupsScope hosts={props}>
             {(linked, linkedFailed) => (
               <DetailsTabSections
-                config={shippedDetailsTabConfig(
-                  DetailsTabArtifactType.Session,
+                config={sessionDetailsTabConfig(
                   sessionShellDetailsConfig(
                     props,
                     collaborators,
@@ -122,7 +108,8 @@ export function SessionShellDetails(props: SessionShellDetailsProps) {
                     customFieldRows,
                     linked,
                     linkedFailed
-                  )
+                  ),
+                  props.session
                 )}
                 priorityEditor={ArtifactPriorityEditor}
               />
@@ -134,15 +121,6 @@ export function SessionShellDetails(props: SessionShellDetailsProps) {
   );
 }
 
-/**
- * The header consumes the same source-scoped read as the Details row.
- *
- * ISS-12273 put this on the one shared `Collaborators` widget and dropped the
- * partial-list note with it (operator ruling, 2026-10-08) — the same two moves
- * ISS-12267 made on the Branch header, so the two read identically. Blank while
- * the read is pending, because the hook's pre-load placeholder is an
- * "unavailable" result that must not draw as a finished empty list.
- */
 export function SessionShellCollaborators({
   sessionId,
 }: {
@@ -152,46 +130,28 @@ export function SessionShellCollaborators({
   if (isPending) {
     return null;
   }
-  return <Collaborators people={collaboratorPeople(collaborators)} />;
+  return <Collaborators people={collaboratorPeopleFromSource(collaborators)} />;
 }
 
-/**
- * ISS-12197's Session field set, in the ticket's order and wording: the
- * generic artifact fields, then the Session fields. Owner is the session's
- * assignee, as on every artifact type (ISS-12251 D-1, superseding the PR #8555
- * decision to keep it on `user`); Created by is the artifact's creator;
- * Sessions carry no Parent (decision 2, 2026-10-07).
- */
 export function sessionShellDetailsConfig(
   props: SessionShellDetailsProps,
   collaborators: SessionCollaborators,
-  /** Resolved by the caller; `null` draws no Sync row at all. */
   syncValueLabel: string | null = null,
-  /** Resolved by the caller from the LOC definition registry. */
   locPerDollarLabel: string = LOC_METRIC_DEFINITION[
     LocMetricDefinitionId.SessionDetailMergedLoc
   ].label,
-  /** ISS-12302: from `SessionShellCustomFieldRows`. */
   customFieldRows: readonly DetailsField[] = [],
-  /** From `SessionLinkedArtifactGroupsScope`; empty draws no table. */
   linked: readonly LinkedArtifactTableGroup[] = [],
-  /** The links read failed: the section says Unavailable (Kerensa Whitlock 2026-10-09). */
   linkedFailed = false
 ): DetailsConfig {
   const { session, displayedStatus } = props;
   const field = DetailsFieldId;
-  const collaboratorStack = collaboratorPeople(collaborators);
-  // ISS-12273 dropped the partial-list note (operator ruling, 2026-10-08), so
-  // one shape serves every availability. `availability` still travels: an empty
-  // list the producer could not read in full draws the unknown glyph, not an
-  // empty stack.
+  const collaboratorStack = collaboratorPeopleFromSource(collaborators);
   const people: DetailsFieldValue = {
     kind: "people",
     people: collaboratorStack,
     availability: collaborators.availability,
   };
-  // ISS-5637: decided ONCE on the summed quadruple and handed to every counter,
-  // so a measured per-counter zero inside a recorded session still renders.
   const usageRecorded = hasRecordedTokenUsage({
     inputTokens: session.tokensIn,
     outputTokens: session.tokensOut,
@@ -203,19 +163,14 @@ export function sessionShellDetailsConfig(
     label: string,
     value: number | null | undefined
   ) =>
+    // ISS-13169: a session that recorded no usage draws every counter as the
+    // dash and the sentence saying why (ISS-5637), never as an omitted row.
     automaticField(id, label, {
       kind: "custom",
-      empty: !usageRecorded || value == null,
-      render: () => (
-        <CellText>
-          <SessionTokenCountValue usageRecorded={usageRecorded} value={value} />
-        </CellText>
-      ),
+      empty: usageRecorded && value == null,
+      render: () => <SessionDetailsTokenCell session={session} value={value} />,
     });
   const untrackedRepositoryTargets = session.untrackedRepositoryTargets ?? [];
-  // The Properties row's sentence (ISS-5636): on desktop a truncated read
-  // scores only the loaded prefix, and the figure alone would claim the whole
-  // session (whitlockk, PR #8585 review).
   const autonomyExplanation = resolveSessionAutonomyExplanation(session);
   return {
     core: [
@@ -236,22 +191,14 @@ export function sessionShellDetailsConfig(
           />
         ),
       }),
-      // ISS-12269 moved Sync here; the Details tab draws it among the session's
-      // own rows (`DETAILS_TAB_TYPE_GROUPS.session`, approved 2026-10-08).
       automaticField(field.Sync, "Sync", {
         kind: "text",
         text: syncValueLabel ?? "",
       }),
       ...priorityRow(session),
-      // `AGENT_SESSION_ROW_FIELD_EDIT.dueDate` is NotEditable — outside the
-      // editable set (operator ruling 2026-10-09) — so an unset due date is
-      // left out like any other never-written row. The renderer's `date` is a
-      // viewer-local `yyyy-mm-dd` (its picker writes local midnight), so the
-      // instant is formatted in the viewer's zone, as the documents grid does,
-      // never sliced off its UTC day.
       notYetWritableField(field.DueDate, "Due date", {
         kind: "date",
-        date: session.dueDate ? formatDateForInput(session.dueDate) : null,
+        date: session.dueDate ? formatUtcDateForInput(session.dueDate) : null,
       }),
       dateTimeField(field.CreatedAt, "Created at", session.createdAt),
       automaticField(
@@ -263,9 +210,9 @@ export function sessionShellDetailsConfig(
       ...sessionProjectRow(session),
       ...tagsRow(session),
       copyField(field.SessionId, "Session ID", session.externalSessionId),
+      // ISS-13169: an unrecorded score draws its dash and sentence (ISS-5581).
       automaticField(field.Autonomy, "Autonomy", {
         kind: "custom",
-        empty: session.autonomy == null,
         render: () => (
           <CellText className="flex-wrap gap-x-2">
             <SessionAutonomyValue session={session} />
@@ -305,8 +252,6 @@ export function sessionShellDetailsConfig(
       dateTimeField(field.LastActive, "Last active at", session.lastActivityAt),
       automaticField(field.Duration, "Duration", {
         kind: "custom",
-        // The window itself needs `now`; a session that never started has no
-        // span under any window.
         empty: session.startedAt == null,
         render: () => <SessionDetailsDurationCell session={session} />,
       }),
@@ -323,25 +268,16 @@ export function sessionShellDetailsConfig(
         // Drawn whenever `SessionCostValue` has a figure to print: our estimate
         // or Claude's reported cost (ISS-7229). The cell reads the reported-cost
         // gate; closed, it prints the estimate's dash, never hides a figure.
-        empty: !(
-          costLabelIsFigure(deriveCostAvailability(session)) ||
-          claudeReportedCost(session) !== null
-        ),
-        render: () => (
-          <CellText>
-            <SessionCostValue
-              estimate={deriveSessionCostLabel(session)}
-              session={session}
-            />
-          </CellText>
-        ),
+        // An unrecorded session draws the dash beside its token rows'
+        // (ISS-5637, ISS-13169).
+        empty:
+          usageRecorded &&
+          !(
+            costLabelIsFigure(deriveCostAvailability(session)) ||
+            claudeReportedCost(session) !== null
+          ),
+        render: () => <SessionDetailsCostCell session={session} />,
       }),
-      // ISS-12269: LOC/$ followed Estimated cost on the Properties card and
-      // keeps that neighbour here. The label is `useSessionLocPerDollarRowLabel`
-      // read at this component's top and the figure is the same
-      // `formatSessionLocPerDollar` the Properties row prints, so the two
-      // surfaces cannot state the ratio under different units or round it
-      // differently.
       automaticField(field.LocPerDollar, locPerDollarLabel, {
         kind: "custom",
         render: () => (
@@ -350,8 +286,6 @@ export function sessionShellDetailsConfig(
           </CellText>
         ),
       }),
-      // The Subagents metric card's expression: `agentCount` minus the main
-      // agent, null while unknown (tamsinb, PR #8585 review).
       countField(
         field.SubagentCount,
         "Number of subagents",
@@ -372,8 +306,6 @@ export function sessionShellDetailsConfig(
       ),
     ],
     customFields: customFieldRows,
-    // Branches and pull requests draw in the linked-artifacts table (PLN-2175
-    // requirements 12 and 13).
     linkRows: [],
     linked,
     ...(linkedFailed ? { linkedUnavailable: unavailableLabel } : {}),
@@ -386,26 +318,6 @@ export function sessionShellDetailsConfig(
   };
 }
 
-/**
- * Collaborators as {@link CollaboratorPerson}s, keyed on each person's own
- * provider-qualified key.
- *
- * Reducing them to display names let the stack's dedupe collapse two DIFFERENT
- * users who share one — two people called "Alex Smith" drew one avatar and a
- * count short by one (whitlockk review, PR #8461). The name is still what renders;
- * the key is only what identity is decided on.
- */
-function collaboratorPeople(
-  collaborators: SessionCollaborators
-): CollaboratorPerson[] {
-  return collaborators.people.map((person) => ({
-    key: branchPersonKey(person),
-    name: person.displayName ?? person.login ?? person.id,
-    ...(person.avatarUrl ? { avatarUrl: person.avatarUrl } : {}),
-  }));
-}
-
-/** The count cells' nouns, from the ticket's row labels. */
 const SUBAGENT_NOUN: CountNoun = { one: "subagent", other: "subagents" };
 const TOOL_CALL_NOUN: CountNoun = { one: "tool call", other: "tool calls" };
 const ERROR_NOUN: CountNoun = { one: "error", other: "errors" };

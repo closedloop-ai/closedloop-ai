@@ -5,13 +5,6 @@ import {
   createHarness,
 } from "./cloud-api-fetch-ipc-test-harness.js";
 
-/**
- * ISS-12302 / PLN-2173 M1: the Cloud-mode Session and Branch Details tabs set
- * and clear one custom-field value through `PUT` / `DELETE
- * /{agent-sessions|branches}/[id]/custom-field-values/[fieldId]`, so the bridge
- * admits exactly those paths for those two methods and nothing around them.
- */
-
 const SESSION_ID = "55555555-5555-4555-8555-555555555551";
 const BRANCH_ID = "66666666-6666-4666-8666-666666666661";
 const FIELD_ID = "77777777-7777-4777-8777-777777777771";
@@ -65,21 +58,14 @@ test("refuses POST and PATCH on the value paths", async () => {
 
 test("refuses PUT and DELETE on every path around the value paths", async () => {
   for (const path of [
-    // The collections.
     `/agent-sessions/${SESSION_ID}/custom-field-values`,
     `/branches/${BRANCH_ID}/custom-field-values`,
-    // A non-UUID id in either slot.
     `/agent-sessions/bulk-assign/custom-field-values/${FIELD_ID}`,
     `/branches/${BRANCH_ID}/custom-field-values/not-a-uuid`,
-    // A trailing slash, or an extra segment.
     `${SESSION_VALUE_PATH}/`,
     `${BRANCH_VALUE_PATH}/${OTHER_ID}`,
-    // Other entity types' value routes.
     `/documents/${OTHER_ID}/custom-field-values/${FIELD_ID}`,
     `/projects/${OTHER_ID}/custom-field-values/${FIELD_ID}`,
-    // The settings routes. A definition's PUT is the Documents custom-field
-    // reuse write (`cloud-api-fetch-document-routes.ts`); its DELETE stays
-    // closed and is pinned below.
     `/agent-sessions/${SESSION_ID}/custom-field-settings/${FIELD_ID}`,
   ]) {
     for (const method of ["PUT", "DELETE"]) {

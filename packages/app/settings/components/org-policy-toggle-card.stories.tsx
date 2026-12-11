@@ -48,20 +48,14 @@ export default meta;
 
 type Story = StoryObj<typeof meta>;
 
-/** The server reported `true`: the switch is on and live. */
 export const Enabled: Story = {};
 
-/** The server reported `false` — a real off, not an unreadable one. */
 export const Disabled: Story = {
   args: {
     state: OrgPolicyFieldState.Disabled,
   },
 };
 
-/**
- * A save is in flight (or the follow-up read hasn't caught up). The switch is
- * pinned to the requested value and locked so it cannot snap back mid-write.
- */
 export const Saving: Story = {
   args: {
     saveState: {
@@ -73,7 +67,6 @@ export const Saving: Story = {
   },
 };
 
-/** The write blew up. An error alert, and the switch follows the server. */
 export const SaveError: Story = {
   args: {
     saveState: {
@@ -86,11 +79,6 @@ export const SaveError: Story = {
   },
 };
 
-/**
- * The ISS-4624 case: the API answered 200 but neither the echo nor the re-read
- * shows the requested value, so the write was an effective no-op. A warning,
- * deliberately a lighter weight than a failed request.
- */
 export const NotConfirmed: Story = {
   args: {
     saveState: {
@@ -103,7 +91,6 @@ export const NotConfirmed: Story = {
   },
 };
 
-/** The org query hasn't produced data yet. */
 export const Loading: Story = {
   args: {
     title: TITLE,
@@ -114,7 +101,6 @@ export const Loading: Story = {
   render: (args) => <OrgPolicyLoadingState title={args.title} />,
 };
 
-/** The read that backs the card failed outright. */
 export const LoadError: Story = {
   parameters: {
     controls: { include: ["description", "title", "toggleHelpText"] },
@@ -129,11 +115,6 @@ export const LoadError: Story = {
   ),
 };
 
-/**
- * The query settled but the server sent no value for this field (a previous-
- * generation API strips it), so the card says "Status unknown" rather than
- * rendering an unreadable privacy gate as OFF.
- */
 export const Unavailable: Story = {
   parameters: {
     controls: { include: ["description", "title", "toggleHelpText"] },
@@ -147,10 +128,6 @@ export const Unavailable: Story = {
   ),
 };
 
-/**
- * A save that fell into the unavailable state carries its alert across, so the
- * admin still learns the requested write could not be confirmed.
- */
 export const UnavailableAfterUnconfirmedSave: Story = {
   parameters: {
     controls: { include: ["description", "title", "toggleHelpText"] },

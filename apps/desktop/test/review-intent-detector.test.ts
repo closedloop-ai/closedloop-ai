@@ -1,11 +1,3 @@
-/**
- * @file review-intent-detector.test.ts
- * @description FEA-2269 state-aware attribution (PRD-488): deterministic tests
- * for the review-REQUEST detector — the declared signal that establishes the
- * `review` phase. Asserts (1) the NL perform-review cue's precision vs the
- * address-review shape it must NOT swallow, (2) the command/skill name cue, and
- * (3) `computeReviewRequestMs` collecting + de-duplicating request timestamps.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import {
@@ -21,7 +13,6 @@ function humanMsg(text: string, timestamp: string): NormalizedMessage {
   return { role: "human", timestamp, text };
 }
 
-// ── The NL perform-review cue ────────────────────────────────────────────────
 test("isReviewRequestPrompt matches requests to PERFORM a review of the user's work", () => {
   for (const text of [
     "code review my local changes",
@@ -30,8 +21,8 @@ test("isReviewRequestPrompt matches requests to PERFORM a review of the user's w
     "do a code review of my changes",
     "review this PR",
     "can you review my branch",
-    "REVIEW MY CHANGES", // case-insensitive
-    "please   review   my    diff", // collapsed whitespace
+    "REVIEW MY CHANGES",
+    "please   review   my    diff",
   ]) {
     assert.equal(isReviewRequestPrompt(text), true, text);
   }
@@ -46,7 +37,6 @@ test("isReviewRequestPrompt vetoes a DECLINED review intent (negation guard)", (
   ]) {
     assert.equal(isReviewRequestPrompt(text), false, text);
   }
-  // …but a do-anyway idiom is NOT a decline and still matches.
   assert.equal(
     isReviewRequestPrompt("don't forget to review my changes"),
     true
@@ -54,8 +44,6 @@ test("isReviewRequestPrompt vetoes a DECLINED review intent (negation guard)", (
 });
 
 test("isReviewRequestPrompt yields to address-review when a compound prompt matches both cues", () => {
-  // A prompt that is BOTH a perform-review request and an address-review (rework)
-  // instruction resolves to rework, not review — rework carries the ≥1-edit gate.
   for (const text of [
     "review my changes and address the review comments",
     "review this PR and fix the PR feedback",
@@ -66,13 +54,10 @@ test("isReviewRequestPrompt yields to address-review when a compound prompt matc
 
 test("isReviewRequestPrompt does NOT match address-review or unrelated prompts", () => {
   for (const text of [
-    // address-review is rework's cue (object is comments/feedback, not work)
     "address the review comments",
     "fix the PR feedback",
     "evaluate the following code review comments",
-    // `preview` must not trip the `review` boundary
     "preview the landing page",
-    // no review directive at all
     "implement the auth flow",
     "let's plan the feature",
   ]) {
@@ -80,7 +65,6 @@ test("isReviewRequestPrompt does NOT match address-review or unrelated prompts",
   }
 });
 
-// ── The command / skill name rule ────────────────────────────────────────────
 test("isReviewRequestCommandName reads names as WORDS, not substrings", () => {
   for (const name of [
     "code-review",
@@ -97,9 +81,6 @@ test("isReviewRequestCommandName reads names as WORDS, not substrings", () => {
 });
 
 test("a command that ACTS ON reviews is not a request to perform one", () => {
-  // AA-06(a): `apply-nightly-reviews` triages bot-review PRs — rework, not a
-  // review. Under the old `/\breview/i` substring scan it painted a 16.5-minute
-  // implement+validate arc as `review` @0.9 with a fabricated declared layer.
   for (const name of [
     "apply-nightly-reviews",
     "address-review-comments",
@@ -110,7 +91,6 @@ test("a command that ACTS ON reviews is not a request to perform one", () => {
   }
 });
 
-// ── computeReviewRequestMs ───────────────────────────────────────────────────
 test("computeReviewRequestMs collects request timestamps from commands, skills, and prompts", () => {
   const session = makeSession({
     slashCommands: [
@@ -127,10 +107,9 @@ test("computeReviewRequestMs collects request timestamps from commands, skills, 
   });
 
   assert.deepEqual(computeReviewRequestMs(session), [
-    ms("2026-01-01T00:10:00.000Z"), // code-review command
-    ms("2026-01-01T00:20:00.000Z"), // security-review skill
-    ms("2026-01-01T00:30:00.000Z"), // "review my local changes" prompt
-    // the "plan" command and the address-review prompt are excluded
+    ms("2026-01-01T00:10:00.000Z"),
+    ms("2026-01-01T00:20:00.000Z"),
+    ms("2026-01-01T00:30:00.000Z"),
   ]);
 });
 
@@ -142,7 +121,7 @@ test("computeReviewRequestMs excludes declined and compound address-review promp
         "review my changes and address the PR comments",
         "2026-01-01T00:20:00.000Z"
       ),
-      humanMsg("review my code", "2026-01-01T00:30:00.000Z"), // the only real request
+      humanMsg("review my code", "2026-01-01T00:30:00.000Z"),
     ],
   });
   assert.deepEqual(computeReviewRequestMs(session), [
@@ -158,13 +137,7 @@ test("computeReviewRequestMs is empty when the session has no review request", (
   assert.deepEqual(computeReviewRequestMs(session), []);
 });
 
-// ── AA-06: request detection (PLN-1490 step 4) ──────────────────────────────
-
 test("AA-06: a re-run request re-establishes the review phase", () => {
-  // "re-run the review" puts the review noun as the OBJECT of a run verb with
-  // nothing after it, so the work-object cue cannot reach it. In `6d6d2e80` this
-  // opened the session's only SUCCESSFUL review execution and it carried no
-  // declared review provenance at all.
   for (const text of [
     "re-run the review; I now have more tokens",
     "rerun the review please",
@@ -177,26 +150,17 @@ test("AA-06: a re-run request re-establishes the review phase", () => {
 });
 
 test("AA-06: an address-review prompt still outranks a re-run shape", () => {
-  // Precedence is explicit: rework carries the stricter edit gate, so a compound
-  // prompt must not be reclassified as a request to PERFORM a review.
   assert.equal(
     isReviewRequestPrompt("re-run through the review comments and fix them"),
     false
   );
   assert.equal(isReviewRequestPrompt("don't re-run the review yet"), false);
-  // The veto's word gap has to clear the LONGEST verb the request cue admits.
-  // "kick off" spends the whole budget on the verb itself, so a two-word gap
-  // never reached the noun and the decline read as a request to perform one.
   assert.equal(isReviewRequestPrompt("don't kick off the review"), false);
   assert.equal(isReviewRequestPrompt("no need to kick off the review"), false);
-  // ...while the positive form of the same verb is unaffected.
   assert.equal(isReviewRequestPrompt("kick off the review"), true);
 });
 
 test("AA-06: subagent-scoped skills are not main-session review requests", () => {
-  // A spawned reviewer invoking the review skill internally declares what the
-  // SUBAGENT was asked to do. Counting it as a parent transition would flip the
-  // phase of a session whose parent never requested a review.
   const session = makeSession({
     skills: [
       {

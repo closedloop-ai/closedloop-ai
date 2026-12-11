@@ -1,9 +1,3 @@
-/**
- * Walks the four host/member cohorts PRD-689 documents, end to end, as pure
- * data. If a guard or branch regresses, the cohort's phase sequence changes
- * here — no React, no DOM.
- */
-
 import {
   OnboardingEvent,
   type OnboardingEventInput,
@@ -24,22 +18,15 @@ import { transitionOnboarding } from "../onboarding-transitions";
 
 type ContextPatch = Partial<OnboardingContext>;
 
-/** A step in a cohort walk: the event, and the context change it causes. */
 type WalkStep = {
   event: OnboardingEventInput;
-  /** What the adapter learns as a result of this event. */
   patch?: ContextPatch;
 };
 
 function baseContext(overrides: ContextPatch = {}): OnboardingContext {
-  // This suite starts before local analysis, unlike the shared default.
   return buildOnboardingContext({ analysisStarted: false, ...overrides });
 }
 
-/**
- * Drive the machine through `steps`, returning the phase after each one. A
- * rejected event fails loudly rather than silently producing a shorter walk.
- */
 function walkPhases(
   context: OnboardingContext,
   steps: readonly WalkStep[]
@@ -175,7 +162,12 @@ describe("cohort 3 — Web, first user", () => {
         { event: { type: OnboardingEvent.OrganizationReady } },
         {
           event: { type: OnboardingEvent.SendInvitations },
-          patch: { teamInvited: true },
+          // A session syncs from the installed app before the gate opens
+          // (ISS-14953).
+          patch: {
+            organizationHasSyncedSessionData: KnownFlag.Yes,
+            teamInvited: true,
+          },
         },
         {
           event: { type: OnboardingEvent.DownloadDesktopApp },
@@ -213,7 +205,7 @@ describe("cohort 4 — Web, existing organization member", () => {
         {
           event: { type: OnboardingEvent.SkipInvitations },
         },
-        { event: { type: OnboardingEvent.SkipDownload } },
+        { event: { type: OnboardingEvent.DownloadDesktopApp } },
       ]
     );
 

@@ -50,14 +50,10 @@ describe("toolCallDetailEmptyMessage (FEA-3696)", () => {
     expect(redacted).toMatch(REDACTED_RE);
     expect(unavailable).toMatch(UNAVAILABLE_RE);
     expect(malformed).toMatch(MALFORMED_RE);
-    // The three empty-state messages are all distinct (no ambiguous reuse).
     expect(new Set([redacted, unavailable, malformed]).size).toBe(3);
   });
 
   it("covers every declared detail state", () => {
-    // Exhaustiveness guard: adding a state without updating the message map
-    // would surface here (unavailable/redacted/malformed → message; the two
-    // content states → null).
     for (const state of TOOL_CALL_DETAIL_STATES) {
       const message = toolCallDetailEmptyMessage(state);
       if (state === "available" || state === "truncated") {

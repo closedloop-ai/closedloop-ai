@@ -1,12 +1,3 @@
-// Shared line fixtures for the parse-claude test suite, extracted so the suite
-// can split across sibling files (parse-claude.test.ts,
-// parse-claude.cache.test.ts) without duplicating the two canonical JSONL lines.
-//
-// The desktop suite exercises the Claude parser exhaustively through file I/O.
-// These tests pin the browser entry point itself: it parses an in-memory line
-// iterable (no fs), honors the no-timestamp null contract, tolerates junk lines,
-// and leaves `fileModifiedAt` for the desktop shell to stamp.
-
 export const USER_LINE = JSON.stringify({
   type: "user",
   timestamp: "2026-07-09T12:00:00.000Z",
@@ -29,10 +20,6 @@ export const ASSISTANT_LINE = JSON.stringify({
     },
   },
 });
-
-// Parameterized builders for the branch-coverage siblings
-// (parse-claude.coverage.test.ts, parse-claude.tools.test.ts), which need to vary
-// entry-level fields and content blocks per case rather than reuse a fixed line.
 
 export const BASE_USAGE = {
   input_tokens: 10,

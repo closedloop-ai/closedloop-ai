@@ -1,9 +1,3 @@
-/* ── Branch Detail "quiet" panels (FEA-1950 / Epic D) ──────────────────────
-   Ported from the Branches Page Claude Design handoff (branch-quiet.css),
-   aligned to the shared design tokens. The Properties panel reuses the session
-   detail's `.sd3-props` styling (same quiet aesthetic); these `.bq-*` rules
-   cover the Epic-D-owned metric panels: section heads, the cost-to-merge
-   breakdown bar, and the lead-time waterfall. */
 .bq-add {
   color: var(--success-foreground);
   font-weight: 600;
@@ -21,62 +15,17 @@
   margin: 32px 0 8px;
 }
 
-/* Real section heading (matches the prototype's computed 13px
-   `text-foreground text-sm font-semibold` treatment, normal case). Uppercase-muted
-   micro-type is an eyebrow treatment reserved for the metric-CARD labels, not a
-   heading — a muted-grey heading fails "keep real headings above
-   muted-foreground", and when every section wears the eyebrow nothing reads as a
-   heading (FEA-4234). */
 .bq-sec-title {
   color: var(--foreground);
   font-weight: 600;
   font-size: 0.8125rem;
 }
 
-/* Section totals follow the prototype's subordinate count treatment. */
 .bq-sec-count {
   color: var(--muted-foreground);
   font-size: var(--text-xs);
 }
 
-/* Branch Details follows the approved prototype's compact Properties rhythm;
-   the shared session panel keeps its own larger top offset. */
-.sd3-props.bq-props {
-  margin-top: 0;
-}
-
-.sd3-props.bq-props .prd-props-header {
-  padding: 4px 0;
-  color: var(--foreground);
-}
-
-.sd3-props.bq-props .prd-props-title {
-  color: var(--foreground);
-  font-size: 0.8125rem;
-}
-
-.bq-props .sd3-pp {
-  font-size: 0.8125rem;
-}
-
-/* Branch detail runs a step larger than Session detail, so the shared dot grows
-   with the strip. The 3px radius is DELIBERATE and not fallout from
-   `--radius-full` having been undefined (whitlockk, #4943): the handed-off Branch
-   prototype styles both of its status dots `rounded-[0.1875rem]`
-   (`packages/app/branches/components/prototype-preview/components/detail-panels.tsx`), and the
-   conformance commit that built this screen carried that exact value over for
-   fidelity. Branch's dot is an approved 3px rounded square, Session's is a
-   circle; changing it belongs with a revision of the prototype, not with the
-   token fix. */
-.bq-props .sd3-status-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 0.1875rem;
-}
-
-/* Files-changed list (Epic F / FEA-1952 — F1). Ported from the Branches Page
-   design handoff (branch-quiet.css). Rows open the existing branch-view
-   per-file diff route when live PR files are available. */
 .bq-files {
   display: flex;
   flex-direction: column;
@@ -207,9 +156,6 @@
   white-space: pre;
 }
 
-/* "What was delivered" section (Epic F / FEA-1952). Ported from the Branches
-   Page design handoff (branch-quiet.css): a linked-artifacts list + the
-   read-only PR description (clamped/expandable). */
 .bq-ctx {
   margin-top: 0;
   display: flex;
@@ -223,11 +169,6 @@
   gap: 6px;
 }
 
-/* FEA-4292: a recognized slug links the WHOLE row (.bq-ctx-issue-link) to its
-   canonical record; an unrecognized/untyped slug (or the desktop renderer, which
-   injects no href) stays an inert <div>. The base row is therefore click-neutral
-   — only the link variant carries hover + the link-colored key, so on both
-   surfaces link-colored means clickable. */
 .bq-ctx-issue {
   display: grid;
   grid-template-columns: auto 1fr;
@@ -258,17 +199,6 @@
   color: var(--muted-foreground);
 }
 
-/* Only a linked row's key is link-colored — the affordance the reviewer asked
-   for: link-colored == clickable, on web and desktop alike.
-
-   ISS-4793: `--link`, not `--primary`. `--primary` is tuned as a FILL, and as
-   11.5px text on this row it measures ~2.9:1 in dark mode — under the 4.5:1
-   floor for the one element on the row we want people to click. `--link` is the
-   same blue family at 6.6:1 (light) / 5.6:1 (dark). Sharing the token with the
-   session-detail pills also means one artifact key (ISS-4544) is the SAME blue
-   on the Branch page and in Session Properties, two clicks apart, instead of
-   two near-identical blues nobody notices in a diff and everybody feels in the
-   product. */
 .bq-ctx-issue-link .bq-ctx-iss-key {
   color: var(--link);
 }
@@ -371,31 +301,14 @@
   gap: 12px;
 }
 
-/*
- * A strip the hide gate has taken cards out of keeps the tracks the full row
- * would have laid, so the survivors stay the width they were designed at
- * instead of stretching across the freed space. `auto-fill` is the whole
- * difference: it holds the empty tracks that `auto-fit` collapses.
- */
 .bq-statcards[data-partial] {
   grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
 }
 
-/*
- * A headline card whose value reads "No data" renders no delta chip at all
- * (there is nothing for a comparison to describe), so its caption used to float
- * a chip-height above its sibling's and the two cards read as misaligned
- * (#4242 review). The grid already stretches both cards to one height, so
- * pinning the footer to the bottom of the card puts the captions on one line
- * whatever the delta slot holds. Scoped to this strip rather than baked into
- * `MetricCard`, which would charge every consumer for a reservation only the
- * side-by-side surfaces need.
- */
 .bq-statcards [data-slot="card-content"] {
   margin-top: auto;
 }
 
-/* Cost-to-merge breakdown (bar + per-phase rows) */
 .bq-costbd {
   margin-top: 0;
 }
@@ -442,9 +355,6 @@
   border-radius: 2px;
 }
 
-/* min-width:0 lets the label wrap to a second line on narrow viewports instead
-   of shoving the value off-screen, the mobile drift where rows read as color-only
-   (FEA-4240). Labels are short single words, so wrapping stays fully readable. */
 .bq-costbd-name {
   flex: 1;
   min-width: 0;
@@ -452,7 +362,6 @@
   font-size: 0.8125rem;
 }
 
-/* The value stays a whole, non-wrapping $cost/pct figure, flush right (FEA-4240). */
 .bq-costbd-val {
   flex: 0 0 auto;
   white-space: nowrap;
@@ -467,7 +376,6 @@
   font-size: 11px;
 }
 
-/* Lead-time-for-change waterfall (staged wall-clock; idle gaps hatched) */
 .bq-lead {
   margin-top: 0;
 }
@@ -486,9 +394,6 @@
   background: var(--muted);
 }
 
-/* Visible phase slices receive the same canonical Build / Review / Rework
-   colors as Cost breakdown inline; this fallback protects a malformed slice
-   from disappearing while Idle retains the hatched treatment below. */
 .bq-lead-seg {
   height: 100%;
   min-width: 2px;
@@ -576,8 +481,6 @@
   height: 10px;
   flex: 0 0 auto;
   border-radius: 2px;
-  /* Match the track's work fill (the `.sd3-seg` kind treatment), not a phase
-     color — the `.idle` modifier below overrides this with the hatch. */
   background: var(--primary);
 }
 
@@ -592,7 +495,6 @@
   border: 1px solid var(--border);
 }
 
-/* Non-blocking multi-PR notice + the deferred (Epic F) slot stubs */
 .bq-notice {
   display: flex;
   align-items: flex-start;

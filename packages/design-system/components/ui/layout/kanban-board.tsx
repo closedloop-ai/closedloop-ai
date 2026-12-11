@@ -12,32 +12,14 @@ type KanbanBoardLayoutProps = {
   className?: string;
   contentClassName?: string;
   contentStyle?: CSSProperties;
-  /**
-   * When true, columns stack into a single scrollable column below `sm` (640px)
-   * and only lay out side-by-side with horizontal scroll at `sm+`. A narrow
-   * touch screen can't show three 280px columns side-by-side, and a horizontal
-   * scroll gesture fights the vertical page scroll, so stacking reads better
-   * there. Defaults to false so existing desktop boards are unchanged.
-   */
   stackBelow?: boolean;
   viewportRef?: Ref<HTMLDivElement>;
 };
 
-/** Virtualizer estimates matching the shipped `w-80` column and `gap-3`. */
 export const KANBAN_COLUMN_WIDTH_PX = 320;
 export const KANBAN_COLUMN_GAP_PX = 12;
+export const KANBAN_BOARD_PADDING_PX = 16;
 
-/**
- * The board owns no height of its own. It can take one from `className`, or be
- * sized by its content through `contentClassName`.
- *
- * Sharing a flex column with anything below it (a pagination footer, a status
- * bar) means passing `flex-1`, so the column hands the board what is left after
- * its siblings; `min-h-0` is already in the base, so a caller only adds a
- * `min-h-*` to set a floor. Do NOT hand it a measured viewport-bottom height:
- * that measurement cannot see a sibling underneath, so the board overflows it
- * and the columns silently intercept every click aimed at it (ISS-4576).
- */
 export function KanbanBoardLayout({
   children,
   className,
@@ -49,15 +31,13 @@ export function KanbanBoardLayout({
   return (
     <ScrollArea
       className={cn("min-h-0", className)}
-      // With stacked columns the board scrolls vertically, so the horizontal
-      // scrollbar only makes sense once the columns lay out side-by-side.
       scrollbars={stackBelow ? "both" : "horizontal"}
       type="always"
       viewportRef={viewportRef}
     >
       <div
         className={cn(
-          "flex gap-3 px-4 pb-4",
+          "flex gap-3 p-4",
           stackBelow
             ? "min-w-0 flex-col sm:min-w-max sm:flex-row"
             : "min-w-max",
@@ -104,9 +84,10 @@ export function KanbanColumnLayout({
       <div className="shrink-0 border-b px-3 py-3">{header}</div>
       <div
         className={cn(
-          "min-h-0 flex-1 overflow-y-auto p-1.5",
+          "relative min-h-0 flex-1 overflow-y-auto p-1.5",
           bodyClassName
         )}
+        data-slot="kanban-column-body"
         ref={bodyRef}
         style={bodyStyle}
       >
@@ -195,7 +176,7 @@ export function KanbanColumnHeader({
   return (
     <div className={cn("flex items-center gap-2", className)}>
       {icon ? <span className="shrink-0">{icon}</span> : null}
-      <span className="font-medium text-base">{title}</span>
+      <span className="font-semibold text-base">{title}</span>
       {count !== undefined ? (
         <span className="text-muted-foreground text-sm">{count}</span>
       ) : null}

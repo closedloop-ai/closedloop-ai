@@ -1,25 +1,3 @@
-/**
- * ISS-8901 — the tombstoned-refresh lane's repository identity, against a real
- * PostgreSQL.
- *
- * `GitHubInstallationRepository.id` is PER-INSTALLATION: uninstalling and
- * reinstalling the GitHub App mints a NEW row for the same `owner/repo` and
- * tombstones the old one. A branch created before the reinstall and a PR row
- * written after it therefore sit on two different ids for one repository — the
- * reinstall split — and every guarded write on this lane used to require those
- * two ids to be EQUAL.
- *
- * What this suite covers and what it deliberately does not. The unit suite
- * (`app/integrations/github/sync-service.test.ts`) is what pins that the lane's
- * three guarded writes actually carry `tombstonedRepositoryWhere`; asserting
- * that here would be asserting a mock. What only a real database can state is
- * whether the provider-id term MATCHES the split rows once they exist.
- *
- * Every case is written against rows this file builds, and the first carries
- * its own counterfactual: the same query under the surrogate-id term the lane
- * used to issue, which must match nothing. Without it, a `count: 1` proves only
- * that a row exists, not that the split is real.
- */
 import { ArtifactType, GitHubInstallationStatus, withDb } from "@repo/database";
 import { keys } from "@repo/database/keys";
 import { afterAll, describe, expect, it } from "vitest";
@@ -29,10 +7,6 @@ import { tombstonedRepositoryWhere } from "@/app/branches/branch-canonical-pull-
 const hasDatabase = Boolean(keys().DATABASE_URL);
 const describeIfDb = hasDatabase ? describe : describe.skip;
 
-/**
- * The two names model a rename between installations; the stable provider id
- * is the authority that proves both rows represent one repository.
- */
 const BRANCH_REPO_FULL_NAME = "Acme/Web";
 const PR_REPO_FULL_NAME = "acme/web-renamed";
 const PROVIDER_REPOSITORY_ID = "repo-github-1";
@@ -51,12 +25,6 @@ type ReinstallSplit = {
 
 const tracker = createCommittedTestOrganizationTracker();
 
-/**
- * Install -> uninstall -> reinstall -> uninstall. BOTH rows are tombstoned,
- * which is the shape this lane can actually reach: the detail write also
- * carries `removedAt: { not: null }`, so a PR sitting on a LIVE sibling row is
- * fail-closed for a separate reason this change does not touch.
- */
 async function seedReinstallSplit(): Promise<ReinstallSplit> {
   const organizationId = await tracker.create();
   return await withDb(async (db) => {
@@ -154,9 +122,6 @@ describeIfDb("tombstoned refresh repository identity (ISS-8901)", () => {
   it("settles a reinstall-split PR that the surrogate-id term could not reach", async () => {
     const split = await seedReinstallSplit();
 
-    // The counterfactual FIRST, so the rest cannot be read as a row that simply
-    // happened to match: under the term this lane used to issue, the branch's
-    // repository id and the PR's disagree and nothing is written.
     const surrogate = await withDb((db) =>
       db.pullRequestDetail.updateMany({
         where: {
@@ -185,7 +150,6 @@ describeIfDb("tombstoned refresh repository identity (ISS-8901)", () => {
     );
     expect(byProviderId.count).toBe(1);
 
-    // Asserted after the call, off the store, rather than from the count alone.
     const settled = await withDb((db) =>
       db.pullRequestDetail.findUniqueOrThrow({
         where: { id: split.pullRequestDetailId },
@@ -193,8 +157,6 @@ describeIfDb("tombstoned refresh repository identity (ISS-8901)", () => {
       })
     );
     expect(settled.lastRefreshAttemptAt).toEqual(STAMP);
-    // Still on the sibling installation row: the lane settles the split, it
-    // does not quietly relink the PR to the branch's repository.
     expect(settled.repositoryId).toBe(split.newRepositoryId);
   });
 
@@ -222,8 +184,6 @@ describeIfDb("tombstoned refresh repository identity (ISS-8901)", () => {
       })
     );
 
-    // Provider-id keying follows the reinstall; `removedAt` keeps the user OAuth
-    // lane from reaching the live App-covered sibling.
     expect(result.count).toBe(0);
     const untouched = await withDb((db) =>
       db.pullRequestDetail.findUniqueOrThrow({
@@ -238,10 +198,6 @@ describeIfDb("tombstoned refresh repository identity (ISS-8901)", () => {
     const split = await seedReinstallSplit();
     const foreign = await seedReinstallSplit();
 
-    // Deliberately NOT scoped by `branchArtifactId`. Keying on it would make the
-    // org and name terms inert — every seeded split gets its own branch
-    // artifact, so the foreign row is excluded before provider identity is read
-    // and the case would pass with both of them deleted.
     const scoped = await withDb((db) =>
       db.pullRequestDetail.updateMany({
         where: {
@@ -264,13 +220,6 @@ describeIfDb("tombstoned refresh repository identity (ISS-8901)", () => {
     );
     expect(foreignDetail.lastRefreshAttemptAt).toBeNull();
 
-    // The counterfactual that makes the assertion above mean something: a repo
-    // provider id can appear once per installation, so without the org term the
-    // same query reaches the OTHER organization's row.
-    //
-    // Asserted by the foreign row's own value flipping, not by a row count:
-    // cases in this file accumulate rows against one database, so a count is a
-    // function of how many cases ran before this one and would pin nothing.
     await withDb((db) =>
       db.pullRequestDetail.updateMany({
         where: {

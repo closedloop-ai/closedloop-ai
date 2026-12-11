@@ -25,23 +25,6 @@ import {
   SESSION_USAGE_BRANCH_ID_CHUNK_SIZE,
 } from "@/app/branches/branch-read-service/session-usage-link-read";
 
-/**
- * ISS-12251 (PLN-2176 T-3.3, operator rulings 2026-10-13) splits the two people
- * a Branch reads off a linked session:
- *
- *  - the session's Owner is its assignee, for the session-level surfaces that
- *    say "owner": the linked-session chip, the "Session owner" timeline grouping
- *    and the per-owner usage rollup;
- *  - the Branch Owner's push rung names the person who pushed, the pushing
- *    session's creator, so reassigning that session must not move it.
- *
- * ISS-12463: the Branch Owner is the branch's own assignee, seeded once from
- * that rung, so reassigning the session must not move the branch assignee.
- *
- * The fixture keeps creator, recorder (`compute_targets.user_id`) and assignee
- * apart on one pushing session, reassigned after the push.
- */
-
 const tracker = createCommittedTestOrganizationTracker();
 const BRANCH_NAME = "feature/owner-assignee";
 
@@ -158,10 +141,8 @@ async function seedFixture(): Promise<Fixture> {
       },
     });
   });
-  // The push link's writer seeds the branch assignee (ISS-12463).
   await withDb.tx((tx) => seedBranchOwners(tx, organizationId, [branchId]));
   await withDb(async (db) => {
-    // Reassigned after the push: the session's Owner moves, its pusher does not.
     await db.artifact.update({
       where: { id: sessionId },
       data: { assigneeId: owner },

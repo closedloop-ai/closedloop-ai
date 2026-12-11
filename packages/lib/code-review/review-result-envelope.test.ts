@@ -58,8 +58,6 @@ describe("parseCodeReviewResultEnvelope", () => {
   });
 
   it("refuses an envelope carrying none of the four buckets", () => {
-    // A rename in a newer plugin or a truncated write would otherwise read as
-    // a run with zero producers and be COUNTED AS READ.
     expect(
       parseCodeReviewResultEnvelope({ review_id: "8517be45", stats: {} })
     ).toEqual({
@@ -127,15 +125,12 @@ describe("codeReviewResultFindingsPresent", () => {
         justified: [1],
         rejected: [],
         pending_verification: [1, 2],
-        // A newer plugin's own array key must not be counted as findings.
         signals: [1, 2, 3, 4, 5, 6, 7, 8],
       })
     ).toBe(6);
   });
 
   it("counts a corrupt bucket as nothing rather than guessing at its size", () => {
-    // The parse refuses this envelope outright, so the only thing this
-    // behaviour decides is that a corrupt bucket cannot inflate the budget.
     expect(
       codeReviewResultFindingsPresent({
         verified: "one finding",

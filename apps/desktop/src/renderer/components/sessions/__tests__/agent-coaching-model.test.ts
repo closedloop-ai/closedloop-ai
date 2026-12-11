@@ -16,9 +16,7 @@ import type {
 import { useGermanDefaultLocale } from "./german-default-locale";
 
 const GENERATED_AT = new Date("2026-06-18T12:00:00.000Z");
-/** `1.234` / `5.000.000` — dot-grouped thousands, the de-DE rendering. */
 const GERMAN_GROUPED_NUMBER = /\d{1,3}(?:\.\d{3})+(?!\d)/;
-/** `1,234` / `5,000,000` — comma-grouped thousands, the canonical rendering. */
 const US_GROUPED_NUMBER = /\d{1,3}(?:,\d{3})+(?!\d)/;
 const GARBLED_SESSION_ID_SLUG_PATTERN = /session-id-[0-9a-f-]{8,}/;
 const GIANT_SLUG_PATTERN = /[a-z0-9]+(?:-[a-z0-9]+){8,}/;
@@ -111,8 +109,6 @@ describe("buildAgentCoachingTips", () => {
 
     const tips = buildAgentCoachingTips(makeInput({ feedback }));
 
-    // A dismissal two days earlier still excludes the tip today — it is gone for
-    // good, making room for genuinely different tips rather than returning.
     expect(tips.some((tip) => tip.id === "shell-probe-reusable-skill")).toBe(
       false
     );
@@ -153,10 +149,6 @@ describe("buildAgentCoachingTips", () => {
     );
   });
 
-  // FEA-2430: "today" is the LOCAL calendar day. Fixtures below are built from
-  // LOCAL date components so the assertions hold under any host timezone —
-  // vitest workers share a process, so a module-level TZ pin is not safe here
-  // (the main-process node:test suites carry the pinned-TZ coverage).
   it("clears a tip acted on late the same LOCAL evening (FEA-2430)", () => {
     const feedback: AgentCoachingFeedbackEvent[] = [
       {
@@ -178,10 +170,6 @@ describe("buildAgentCoachingTips", () => {
   });
 
   it("treats details opened the previous LOCAL evening as prior-day interest (FEA-2430)", () => {
-    // 23:30 local vs 00:30 local straddle LOCAL midnight (different local
-    // days) but on a negative-UTC-offset host they share a UTC day — under the
-    // old UTC day key this feedback was skipped as "today" and produced no
-    // follow-up.
     const feedback: AgentCoachingFeedbackEvent[] = [
       {
         action: "details_opened",
@@ -204,9 +192,6 @@ describe("buildAgentCoachingTips", () => {
   });
 });
 
-// FEA-3687 #1: the garbled-recommendation regression. A shell event whose
-// `data` is the WHOLE serialized tool JSON must yield the real command (never
-// the raw blob), and the tip prose / skill name must be clean.
 describe("extractShellCommand (FEA-3687)", () => {
   const baseEvent = {
     agentId: null,
@@ -257,10 +242,6 @@ describe("extractShellCommand (FEA-3687)", () => {
   });
 });
 
-// FEA-3687 #1 end-to-end: a repeated-command corpus whose events carry raw
-// serialized tool JSON must produce a CLEAN token-efficiency tip — no
-// `{"session_id":…}` blob or giant `session-id-…-command-…-skill` slug leaking
-// into the title, body, why, or skill name.
 describe("buildAgentCoachingTips with raw-JSON event.data (FEA-3687)", () => {
   it("does not leak raw event JSON or a garbled slug into the tip", () => {
     const recentEvents: EventWithSession[] = Array.from(
@@ -298,34 +279,24 @@ describe("buildAgentCoachingTips with raw-JSON event.data (FEA-3687)", () => {
       ...(tokenTip?.actions.map((action) => action.result) ?? []),
     ].join("\n");
 
-    // No raw serialized event JSON.
     expect(prose).not.toContain("session_id");
     expect(prose).not.toContain('"tool_input"');
-    // No giant slugified identifier mashed from the blob.
     expect(prose).not.toMatch(GARBLED_SESSION_ID_SLUG_PATTERN);
     expect(prose).not.toMatch(GIANT_SLUG_PATTERN);
-    // The skill name / family is derived from the real command (pnpm turbo),
-    // proving the command was extracted from tool_input.command not the blob.
     expect(prose).toContain("pnpm turbo");
   });
 });
 
-// FEA-3265: the candidate-pool behavior — end to end through
-// buildAgentCoachingTips (not just the pure ranker).
 describe("buildAgentCoachingTips candidate pool (FEA-3265)", () => {
   it("surfaces a diverse pool — no two tips share a category/lever", () => {
     const tips = buildAgentCoachingTips(makeInput());
 
     const categories = tips.map((tip) => tip.category);
     expect(categories.length).toBeGreaterThan(1);
-    // Diversity guarantee: every surfaced tip is a different lever.
     expect(new Set(categories).size).toBe(categories.length);
   });
 
   it("does not force a skill-creation tip when a non-skill lever is stronger", () => {
-    // Heavy token spend + long sessions, but NO repeated shell commands and no
-    // skills — so the reuse/skill lever cannot even be built, and the cost and
-    // wall-time levers dominate. This is the "no forced skill quota" case.
     const analytics = makeAnalytics();
     analytics.tokens.totalInputTokens = 1_500_000;
     analytics.tokens.totalOutputTokens = 400_000;
@@ -351,14 +322,13 @@ describe("buildAgentCoachingTips candidate pool (FEA-3265)", () => {
         sessions: 2,
       },
     ];
-    // No shell tools → no repeated-command / skill-reuse candidate.
     analytics.toolUsage = [
       { count: 40, toolName: "Read" },
       { count: 20, toolName: "Agent" },
     ];
 
     const workflow = makeWorkflow();
-    workflow.stats.avgDurationSec = 1800; // 30 min sessions
+    workflow.stats.avgDurationSec = 1800;
 
     const tips = buildAgentCoachingTips(
       makeInput({
@@ -370,16 +340,12 @@ describe("buildAgentCoachingTips candidate pool (FEA-3265)", () => {
     );
 
     const ids = tips.map((tip) => tip.id);
-    // The skill-creation tip is NOT present (no evidence for it).
     expect(ids).not.toContain("shell-probe-reusable-skill");
     expect(ids).not.toContain("promote-review-workflow");
-    // The cost lever surfaced instead.
     expect(ids).toContain("rebalance-model-spend");
   });
 
   it("ranks the strongest non-skill lever first (most impactful, deck order)", () => {
-    // Cost is enormous; the only competing lever is the context tip. The
-    // presentation order is most → least impactful, so the cost tip is first.
     const analytics = makeAnalytics();
     analytics.tokens.totalInputTokens = 1_900_000;
     analytics.tokens.totalOutputTokens = 500_000;
@@ -406,7 +372,6 @@ describe("buildAgentCoachingTips candidate pool (FEA-3265)", () => {
     );
 
     expect(tips.length).toBeGreaterThan(0);
-    // Most impactful (cost) is presented first (Tip 1 of N).
     expect(tips[0]?.id).toBe("rebalance-model-spend");
   });
 });
@@ -422,27 +387,18 @@ describe("seed-tip figures under a non-US default locale (ISS-7336)", () => {
       (candidate) => candidate.id === "context-checkpoint"
     );
 
-    // 150k tokens over 10 sessions. The sibling cost builder pins the same
-    // locale, so one tip list cannot mix two number systems.
     expect(tip?.body).toContain("15,000 tokens");
     expect(tip?.body).not.toContain("15.000 tokens");
     expect(tip?.evidence).toContain("1,000 captured events");
     expect(tip?.evidence).not.toContain("1.000 captured events");
   });
 
-  /**
-   * Covers every grouped figure the seed builders emit, not just the ones a
-   * named assertion happens to reach: a future call site that forgets the
-   * locale fails here even though no test mentions it by name.
-   */
   it("emits no German-grouped figure anywhere in the generated tips", () => {
     useGermanDefaultLocale();
     const prose = groupedInputVariants().flatMap((input) =>
       allTipProse(buildAgentCoachingTips(input))
     );
 
-    // Without this the negative below is vacuous — a corpus whose every figure
-    // is under 1000 has no grouped number to get wrong in either locale.
     expect(prose.some((line) => US_GROUPED_NUMBER.test(line))).toBe(true);
     expect(prose.filter((line) => GERMAN_GROUPED_NUMBER.test(line))).toEqual(
       []
@@ -450,25 +406,12 @@ describe("seed-tip figures under a non-US default locale (ISS-7336)", () => {
   });
 });
 
-/**
- * Inputs chosen so different builders WIN their shared lever, because
- * `rankCandidatePool` emits one tip per lever and caps the set — a figure in a
- * candidate that loses its contest never reaches the assertion. Without the
- * second variant the shell-probe tip always takes `reuse` and the skills
- * builder's own count goes unchecked.
- */
 function groupedInputVariants(): AgentCoachingInput[] {
   const withoutShellEvidence = makeGroupedInput();
   withoutShellEvidence.recentEvents = [];
   return [makeGroupedInput(), withoutShellEvidence];
 }
 
-/**
- * An input whose every builder-visible magnitude clears 1000, so each pinned
- * figure actually renders a grouping separator. The default fixture's
- * `invocationCount: 4` / `totalSessions: 10` render identically in both
- * locales, which would let a reverted pin pass the invariant above.
- */
 function makeGroupedInput(): AgentCoachingInput {
   const analytics = makeAnalytics();
   analytics.totalSessions = 4321;
@@ -490,7 +433,6 @@ function makeGroupedInput(): AgentCoachingInput {
   });
 }
 
-/** Every rendered string a tip can put in front of a reader. */
 function allTipProse(tips: AgentCoachingTip[]): string[] {
   return tips.flatMap((tip) => [
     tip.body,

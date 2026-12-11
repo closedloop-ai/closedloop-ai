@@ -1,29 +1,3 @@
-/**
- * @file agent-session-lane-environmental-gate.test.ts
- * @description ISS-8610 (PRD-699 F8) coverage for the session lane's three
- * CLOCKLESS environmental defers — `unauthenticated` (401), `target_not_owned`
- * (403) and `transport_unavailable` (no compute target).
- *
- * Each used to re-attempt every 30s with budgets intact, forever, with no
- * terminal path at all. They now share one `LaneEnvironmentalDeferGate`, so they
- * stage off the run's own age and reach a durable give-up that survives a
- * relaunch. Driven through the real `AgentSessionSyncService` rather than the
- * gate, because the thing this ticket added is the WIRING: the gate itself
- * already had its own unit coverage in `lane-environmental-defer.test.ts`, and a
- * suite that drove it directly would stay green if nothing in the session lane
- * ever called it.
- *
- * WHICH SEAM FIRES WHICH DOOR is `sync-lane-kicks.test.ts`; what
- * each door then DOES to the lane is here. The two doors are not the same: a
- * genuine account switch re-arms a give-up, while a routine same-account token
- * renewal ends the pacing window and must not re-arm anything — without that
- * narrow one, moving 401 onto the staged gate would have turned a 30-second
- * token-refresh recovery into a five-minute one with no seam able to shorten it.
- *
- * The last case drops to the fold runners rather than the service, because the
- * service fixture captures its compute target at construction and the behavior
- * under test is what happens when that target CHANGES.
- */
 import assert from "node:assert/strict";
 import {
   LaneGiveUpSource,
@@ -46,7 +20,6 @@ import { FakeSyncSource, makeSyncedSession } from "./fake-sync-source.js";
 
 const NOW_MS = Date.parse("2026-08-03T12:00:00.000Z");
 const UPDATED_AT = "2026-06-08T12:00:00.000Z";
-/** The flat window all three classes used to re-attempt on, forever. */
 const RETIRED_FLAT_WINDOW_MS = 30_000;
 
 function unauthenticatedLane(target: string): {
@@ -121,9 +94,6 @@ test("ISS-8610: a sustained 401 stages off its run instead of polling flat", asy
 });
 
 test("ISS-8610: a recovery signal buys ONE immediate attempt inside the 401 backoff", async () => {
-  // The decision that made moving 401/403 off their flat 30s safe. Without this
-  // door a user who has just signed in again waits out the current rung — up to
-  // five minutes on the first one — for a lane whose blocker demonstrably went.
   const lane = unauthenticatedLane("target-401-rearm");
 
   try {
@@ -132,8 +102,6 @@ test("ISS-8610: a recovery signal buys ONE immediate attempt inside the 401 back
       await flushAgentSessionSync();
       assert.equal(lane.attempts(), 1);
 
-      // The counterfactual, on the same unmoved clock: a refresh alone buys
-      // nothing, so the attempt below is the SIGNAL's doing and not the tick's.
       lane.service.refresh();
       await flushAgentSessionSync();
       assert.equal(
@@ -165,11 +133,6 @@ test("ISS-8610: a 401 run that outlives the ceiling stamps a durable give-up and
     await runWithMockedNow(async ({ advance }) => {
       lane.service.start();
       await flushAgentSessionSync();
-      // PLN-2028 (ISS-10053): the run's ORIGIN reaches the row on the FIRST
-      // failure, and that is the whole point of the durable record. Without it
-      // the 24h ceiling lives only in this process, so a desktop restarting
-      // inside the outage opens a fresh run on every launch and never reaches
-      // the give-up below.
       assert.deepEqual(
         lane.source.laneRunWrites,
         [
@@ -204,10 +167,6 @@ test("ISS-8610: a 401 run that outlives the ceiling stamps a durable give-up and
           run: {
             laneStalledSince: new Date(NOW_MS).toISOString(),
             laneGaveUpAt: gaveUpAt,
-            // ISS-9963 and ISS-10043: the CAUSE and the PRODUCER ride with the
-            // stamp. A bare instant is what left a relaunch announcing "cause
-            // UNKNOWN", and what left a per-row ceiling indistinguishable from
-            // this lane-wide one.
             laneGaveUpReason: SyncReason.Unauthenticated,
             laneGaveUpSource: LaneGiveUpSource.EnvironmentalGate,
           },
@@ -235,10 +194,6 @@ test("ISS-8610: a 401 run that outlives the ceiling stamps a durable give-up and
 });
 
 test("ISS-8610: an accepted batch ends the environmental RUN, so the next outage opens at the floor", async () => {
-  // The clear has to reach the gate and not only the column. A gate left holding
-  // the previous outage's origin would read the NEXT outage's opening failure as
-  // one already minutes old and hand it a rung it never earned — and, at the far
-  // end, a ceiling it never served.
   const TARGET = "target-401-answered";
   const source = new FakeSyncSource([makeSyncedSession("first", UPDATED_AT)]);
   let attempts = 0;
@@ -274,7 +229,6 @@ test("ISS-8610: an accepted batch ends the environmental RUN, so the next outage
         "and the elapsed floor buys the attempt that is accepted"
       );
 
-      // A SECOND outage, on a lane the server has since answered.
       rejecting = true;
       source.upsert(makeSyncedSession("second", "2026-06-08T13:00:00.000Z"));
       service.refresh();
@@ -300,12 +254,6 @@ test("ISS-8610: an accepted batch ends the environmental RUN, so the next outage
 });
 
 test("ISS-8610: a held lane does not attempt NEW work either — the gate is the lane's, not one batch's", async () => {
-  // The half a per-row deadline cannot express, and the reason the primitive is
-  // a LANE gate. A 401 is a fact about the lane, so a session collected while
-  // the lane is backing off would otherwise sail straight past the backoff — it
-  // carries no deadline of its own — and draw the identical 401. During a long
-  // outage that is one request per newly-collected session, which is the shape
-  // the whole ticket exists to end.
   const TARGET = "target-401-holds-new-work";
   const lane = unauthenticatedLane(TARGET);
 
@@ -341,12 +289,6 @@ test("ISS-8610: a held lane does not attempt NEW work either — the gate is the
 });
 
 test("ISS-8610: the progress surface reports a lane-deferred row as NOT ready to send", async () => {
-  // The gate paces the LANE, but the rows it parked still carry their own
-  // deadline, and this is why. `countReadyCandidates` answers "how many queued
-  // sessions could the lane send right now" for the renderer's sync indicator,
-  // and it answers it from `nextRetryAfterMs` alone — it cannot see a lane-level
-  // hold. Dropping the per-row deadline would leave that surface reporting work
-  // as ready-to-send while the lane will send none of it.
   const lane = unauthenticatedLane("target-401-progress");
 
   try {
@@ -374,26 +316,6 @@ test("ISS-8610: the progress surface reports a lane-deferred row as NOT ready to
 });
 
 test("ISS-8610: a give-up stamp read back on launch is RESUMED by the gate, not just left on the column", async () => {
-  // The whole reason the bound is a COLUMN. An in-memory clock restarts on every
-  // launch, so a desktop that keeps restarting inside a long outage would never
-  // reach the terminal path — the invariant-5 violation the exemption was
-  // supposed to avoid.
-  //
-  // The COLUMN cannot witness this, and that is worth knowing before reaching
-  // for it: a resumed lane re-writes the instant it adopted
-  // (`SessionLaneRun.noteEnvironmentalOutcome`) while a lane that ignored the
-  // stamp and opened a fresh 24h run writes no give-up at all until its own day
-  // elapses, so both leave the identical value there. What separates them is what
-  // the lane SAYS about itself on its next failure — a resumed lane is already
-  // terminal, a reopened one is five minutes into a day — and for this lane that
-  // line is the only place a give-up is ever observed (PLN-1961 D-a: no
-  // user-facing surface), which is what makes it the contract and not a debug
-  // aside.
-  // PLN-2028 (ISS-10043): the seeded stamp names its PRODUCER, because only a
-  // lane-wide one may be resumed as a gate hold. A stamp with no producer column
-  // is a legacy session row, which D3 resolves to the per-row ceiling and which
-  // deliberately resumes nothing — that case is its own test in
-  // `agent-session-sync-lane-give-up.test.ts`.
   const seededTargets = [
     {
       target: "target-401-resumed",
@@ -418,12 +340,6 @@ test("ISS-8610: a give-up stamp read back on launch is RESUMED by the gate, not 
     gatewayLog.clear();
     try {
       await runWithMockedNow(async () => {
-        // The first pass is the whole window. This stamp is 10 minutes old,
-        // which is PAST the give-up's opening re-arm window, so the launch
-        // attempt is the one attempt a re-arm is meant to buy — see the sibling
-        // case below for a stamp still inside that window, where the pass is
-        // held instead. The gate has adopted by the time this attempt's 401 is
-        // folded, which is where the two lanes part company.
         lane.service.start();
         await flushAgentSessionSync();
       }, NOW_MS);
@@ -452,21 +368,12 @@ test("ISS-8610: a give-up stamp read back on launch is RESUMED by the gate, not 
 });
 
 test("ISS-8610: a restart INSIDE the re-arm window sends nothing, so restarts cannot spend a batch each", async () => {
-  // davetho review: the hold is checked at ADMISSION, which runs before
-  // hydration has read `lane_gave_up_at` — so on a fresh process the gate held no
-  // stamp yet and the pass was let in. One batch per launch is exactly the
-  // request storm the durable bound exists to stop, and it is reachable in the
-  // case restarts are the symptom of. The pass now re-checks once the stamp is
-  // adopted. The sibling case above uses a stamp PAST the re-arm window, where
-  // attempting is correct; this one is one minute in, where it is not.
   const TARGET = "target-401-restart-inside-window";
   const lane = unauthenticatedLane(TARGET);
   lane.source.seedSyncState(buildAgentSessionSyncSourceKey(TARGET), {
     observedTopUpdatedAt: null,
     observedIdsAtTopUpdatedAt: [],
     laneGaveUpAt: new Date(NOW_MS - 60_000).toISOString(),
-    // PLN-2028 (ISS-10043): a GATE give-up, which is the only producer whose
-    // stamp a relaunch resumes as a lane-wide hold.
     laneGaveUpSource: LaneGiveUpSource.EnvironmentalGate,
   });
   try {
@@ -485,12 +392,6 @@ test("ISS-8610: a restart INSIDE the re-arm window sends nothing, so restarts ca
 });
 
 test("ISS-8610: a same-account token renewal ends the 401 pacing window", async () => {
-  // The regression this door exists to prevent. A 401 clears when the access
-  // token is re-minted, and that renewal is a SAME-account event, so it never
-  // reaches `noteLaneRecoverySignal` — which is behind an identity diff on
-  // purpose. Without a door of its own, a lane bounced by the gate cannot even
-  // mint the token that would release it: it waits out the rung, five minutes on
-  // the first one where the retired flat window was thirty seconds.
   const lane = unauthenticatedLane("target-401-renewal");
 
   try {
@@ -499,8 +400,6 @@ test("ISS-8610: a same-account token renewal ends the 401 pacing window", async 
       await flushAgentSessionSync();
       assert.equal(lane.attempts(), 1, "the 401 opens the run");
 
-      // The counterfactual, on an unmoved clock: the tick alone buys nothing, so
-      // the attempt below is the RENEWAL's doing.
       lane.service.refresh();
       await flushAgentSessionSync();
       assert.equal(
@@ -524,10 +423,6 @@ test("ISS-8610: a same-account token renewal ends the 401 pacing window", async 
 });
 
 test("ISS-8610: a token renewal does NOT re-arm a lane that has GIVEN UP", async () => {
-  // The narrowness is the whole point. A renewal is frequent, so if it re-armed
-  // the give-up the 24h ceiling would become a function of the refresh cadence —
-  // the defect `AuthSessionLaneKicks.noteLaneRecoverySignal` keeps its identity
-  // diff to avoid. Pacing yes, terminal no.
   const lane = unauthenticatedLane("target-401-renewal-no-rearm");
 
   try {
@@ -553,8 +448,6 @@ test("ISS-8610: a token renewal does NOT re-arm a lane that has GIVEN UP", async
         "a renewal clears the pacing it has a claim on and leaves the give-up standing"
       );
 
-      // ...and the door that IS allowed to re-arm still works, so the case above
-      // is not passing because nothing can release this lane any more.
       lane.service.noteLaneRecoverySignal();
       lane.service.refresh();
       await flushAgentSessionSync();
@@ -570,11 +463,6 @@ test("ISS-8610: a token renewal does NOT re-arm a lane that has GIVEN UP", async
 });
 
 test("ISS-8610: a compute-target switch drops the held run instead of inheriting it", () => {
-  // A run is one lane's outage and a lane is (account, compute target), so the
-  // new target must not serve the old one's sentence (invariant 2). This cannot
-  // rely on the pass's own identity reset: that lives in the hydration path, and
-  // a held tick is bounced before it. Driven at the fold runners because the
-  // service fixture fixes its target at construction.
   const view = foldRunnerViewStub();
   let sourceKey: string | null = "source-a";
   view.sourceKey = () => sourceKey;
@@ -587,8 +475,6 @@ test("ISS-8610: a compute-target switch drops the held run instead of inheriting
     "the run it just opened holds its own lane"
   );
 
-  // A key that has merely gone MISSING is not a switch: a dropped socket or a
-  // pre-hello tick would otherwise reopen a 24h ceiling from zero on every blip.
   sourceKey = null;
   assert.equal(
     runners.heldEnvironmentally(),
@@ -610,12 +496,6 @@ test("ISS-8610: a compute-target switch drops the held run instead of inheriting
 });
 
 test("ISS-8610: a capability renegotiation on the same target does not reopen the run", () => {
-  // `sourceKey()` carries the negotiated monitored-activity revision as well as
-  // the compute target, so a reconnect that renegotiates that capability changes
-  // the KEY without changing the LANE. Tracking the run by the key made every
-  // such renegotiation read as a target switch and drop a climbing ceiling —
-  // unbounded retry (invariant 5) on a flapping link, which is the hole this
-  // gate exists to close.
   const view = foldRunnerViewStub();
   const TARGET = "target-renegotiates";
   let sourceKey: string | null = buildAgentSessionSyncSourceKey(TARGET);
@@ -648,11 +528,6 @@ test("ISS-8610: a capability renegotiation on the same target does not reopen th
 });
 
 test("ISS-8610: an identity reset keeps the run across a same-target rekey and drops it across a real switch", () => {
-  // `clearSourceDerivedState` — the hydration path's identity reset — compares
-  // whole source keys, and the monitored-activity revision is part of that key.
-  // Ending the run here on a rekey restarts a climbing 24h ceiling on every
-  // capability renegotiation, which is the same hole the hold check avoids by
-  // comparing targets. Everything else this reset clears IS payload-derived.
   const view = foldRunnerViewStub();
   const TARGET = "target-rekey-reset";
   let sourceKey: string | null = buildAgentSessionSyncSourceKey(TARGET);
@@ -694,12 +569,6 @@ test("ISS-8610: an identity reset keeps the run across a same-target rekey and d
 });
 
 test("ISS-8610: a run opened with no compute target releases when one resolves, without reopening the ceiling", () => {
-  // `transport_unavailable` defers precisely BECAUSE no target is resolved, so
-  // it opens its run with a null identity and the switch arm can never fire for
-  // it. A resolved target must end the PACING window — otherwise the lane sits
-  // out a rung it no longer owes — while keeping the RUN, because a target that
-  // flaps resolved/unresolved would otherwise reopen the 24h ceiling from zero
-  // on every blip.
   const view = foldRunnerViewStub();
   let sourceKey: string | null = null;
   view.sourceKey = () => sourceKey;

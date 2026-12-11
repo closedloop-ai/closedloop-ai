@@ -18,17 +18,6 @@ import {
   spyingSource,
 } from "./server-page-test-utils";
 
-/**
- * ISS-9437 — the producer states the status ordering it built its pages with on
- * the evaluation clock; the client keys the LIST query on it and returns to page
- * 0 when it changes.
- *
- * Each case takes its OWN `startDate`, and that is load-bearing rather than
- * decoration: the evaluation clock is memoized in a MODULE-level cache keyed by
- * the scope plus these filters, so two cases sharing them would share a latch
- * and the second would read the first's answer — passing in file order and
- * failing alone.
- */
 describe("served status ordering — list query key", () => {
   it("carries the served ordering into the list query key", async () => {
     const queryClient = testQueryClient();
@@ -38,10 +27,6 @@ describe("served status ordering — list query key", () => {
     await flushAsyncWork();
     await flushAsyncWork();
 
-    // The key is what makes a producer flip a different cache entry rather than
-    // the same one silently restitched. Folding the ordering into the FILTERS
-    // instead would also 400 the read: the HTTP source spreads every filter into
-    // the query string and the server-page schema is `.strict()`.
     expect(listQueryKeys(queryClient)).toContainEqual(
       expect.arrayContaining([
         { servedStatusOrdering: BranchStatusOrderingName.RootFirst },
@@ -57,8 +42,6 @@ describe("served status ordering — list query key", () => {
     await flushAsyncWork();
     await flushAsyncWork();
 
-    // A producer that predates the field must not re-key anything, so every list
-    // key here is the pre-ISS-9437 five-segment shape.
     expect(listQueryKeys(queryClient).length).toBeGreaterThan(0);
     for (const key of listQueryKeys(queryClient)) {
       expect(key).toHaveLength(5);
@@ -80,15 +63,10 @@ describe("served status ordering — page reset", () => {
       }
     );
 
-    // The FIRST observation is the clock answering, not a flip. Resetting here
-    // would discard the page a deep link asked for, on every mount.
     expect(setPage).not.toHaveBeenCalled();
 
     rerender({ ordering: BranchStatusOrderingName.RootFirst });
 
-    // The PAGE RESET, not merely a new key. A new key is a new cache entry; the
-    // reader's offset survives it and would then name a slice of a differently
-    // ordered list.
     expect(setPage).toHaveBeenCalledWith(0);
   });
 
@@ -122,9 +100,6 @@ describe("served status ordering — page reset", () => {
     rerender({ ordering: null });
     expect(setPage).not.toHaveBeenCalled();
 
-    // Absent is what a legacy producer AND an unavailable flag evaluation both
-    // look like. Neither is evidence the order moved, so an ordering that goes
-    // away must not reset either.
     rerender({ ordering: BranchStatusOrderingName.RootFirst });
     rerender({ ordering: null });
     expect(setPage).not.toHaveBeenCalled();
@@ -150,7 +125,6 @@ function testQueryClient(): QueryClient {
 
 function clockSource(statusOrdering: string | undefined): SpyingSource {
   const source = spyingSource("http");
-  source.supportsSplitPageData = true;
   source.list = vi.fn(() => Promise.resolve(serverPageList("branch-1")));
   source.listStatusOrdering = vi.fn(() =>
     Promise.resolve(statusOrdering ? { statusOrdering } : {})

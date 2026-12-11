@@ -20,11 +20,6 @@ vi.mock("@repo/observability/telemetry/metrics", async () => {
 const ARTIFACT_ID = "a-1";
 const ORGANIZATION_ID = "org-1";
 
-/**
- * Every field the rollup upsert requires except the two nullable ones under
- * test (`startedDay`, `harness`), both left absent here so each case adds only
- * the one field it needs.
- */
 const BASE_ANALYTICS: Record<string, unknown> = {
   agentTurns: 1,
   cacheReadTokens: 0,
@@ -87,8 +82,6 @@ async function persistAnalytics(
   );
   const [call] = rollupUpsert.mock.calls;
   if (!call) {
-    // Not an assertion — a guard, so a slice that stopped writing the rollup at
-    // all reports that instead of every case below reading `undefined.startedDay`.
     throw new Error("the usage-rollup upsert never ran");
   }
   return call[0];

@@ -14,7 +14,6 @@ import type {
 
 export const TRACE_ORIGIN_MS = Date.parse("2026-08-20T14:00:00.000Z");
 
-/** One invocation `offsetMs` after the shared origin; a tool by default. */
 export function traceInvocation(
   id: string,
   offsetMs: number,
@@ -32,7 +31,6 @@ export function traceInvocation(
   };
 }
 
-/** Build the tree from `rows` and return the placed span for `id`. */
 export function spanFrom(
   rows: readonly SessionTraceInvocation[],
   id: string

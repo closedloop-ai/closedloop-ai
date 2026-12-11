@@ -13,7 +13,6 @@ import {
 } from "@repo/app/documents/components/table/cells/rank-slot";
 import type { DocumentRowItem } from "@repo/app/documents/components/table/document-row";
 import {
-  DocumentCard,
   getDocumentRowGridTemplateColumns,
   useDocumentRowHref,
 } from "@repo/app/documents/components/table/document-row";
@@ -37,6 +36,7 @@ import {
   getDocumentRowChildren,
   getDocumentRowId,
 } from "@repo/app/documents/lib/documents-grid-groups";
+import { LIST_LEAD_COLUMN_LABEL } from "@repo/app/shared/components/list-lead-column-label";
 import { ProductGridTableV2 } from "@repo/app/shared/components/product-grid-table-v2";
 import {
   ARTIFACT_COLUMN_LABELS,
@@ -45,10 +45,12 @@ import {
 } from "@repo/app/shared/hooks/use-column-visibility";
 import { hierarchyAvailabilityState } from "@repo/app/shared/lib/hierarchy-availability-state";
 import type { HierarchyPlacementDirection } from "@repo/app/shared/lib/hierarchy-placement";
+import { dragPreviewCount } from "@repo/design-system/components/ui/drag-preview-chip";
 import {
   ROW_ACTIONS_COLUMN,
   ROW_ACTIONS_COLUMN_ID,
 } from "@repo/design-system/components/ui/grid-table";
+import type { RowContextMenuRenderer } from "@repo/design-system/components/ui/row-context-menu";
 import type { SortDirection } from "@repo/design-system/components/ui/sortable-column-header";
 import { getTableCellPrimitiveStateValue } from "@repo/design-system/components/ui/table-cell-primitives";
 import type { TableGridHeaderV2SortOption } from "@repo/design-system/components/ui/table-grid-header-v2";
@@ -69,28 +71,15 @@ import type {
 import { GripVerticalIcon } from "lucide-react";
 import { type ReactNode, useCallback, useMemo } from "react";
 
-/**
- * What the row disclosure is called, in the board's own nouns rather than the
- * grid's generic "Expand row". A board row IS an artifact and what opens under
- * it is the artifacts nested beneath it, which is what a reader needs to hear
- * before deciding to press it.
- */
 const EXPAND_ROW_LABEL = "Show nested artifacts";
 const COLLAPSE_ROW_LABEL = "Hide nested artifacts";
-/** What the lead header calls itself. */
-const LEAD_COLUMN_LABEL = "Name";
 
 export type DocumentsGridGroupsBodyProps = {
-  /** Canonical bands with domain cells supplied by the owning Documents view. */
   groups?: GridTableV2Group<DocumentRowItem>[];
-  /** Root rows for an ungrouped hierarchy. */
+
   items?: DocumentRowItem[];
   visibleColumns: DocumentColumn[];
-  /**
-   * Whether rows carry a subtree. The "All" projection nests artifacts under
-   * their root; the flat category tabs do not, and passing a child accessor
-   * there would make a flat list declare itself a `treegrid`.
-   */
+
   isNested: boolean;
   editHandlers?: RowEditHandlers;
   parentMap: ReadonlyMap<string, { title: string; href: string | null }>;
@@ -98,86 +87,57 @@ export type DocumentsGridGroupsBodyProps = {
   showCheckbox: boolean;
   selectMode: boolean;
   onSelectionChange: (id: string, checked: boolean) => void;
-  /** Commits an exact hierarchy placement on another row. */
+
   onRowDrop?: (
     item: DocumentRowItem,
     target: DocumentRowItem,
     placement: "before" | "inside" | "after"
   ) => void;
-  /** Narrows exact row placements before the grid paints a valid target. */
+
   canDropOnRow?: (
     item: DocumentRowItem,
     target: DocumentRowItem,
     placement: "before" | "inside" | "after"
   ) => boolean;
-  /** Restricts native row drag to hierarchy-supported artifact kinds. */
+
   canDragRow?: (item: DocumentRowItem) => boolean;
   onKeyboardPlacement?: (
     rowId: string,
     direction: HierarchyPlacementDirection
   ) => void;
-  /** The row's own overflow ("More actions") menu, built by the owning view. */
-  renderRowActions: (item: DocumentRowItem) => ReactNode;
+  /**
+   * The row's own context menu, built by the owning view and opened by a
+   * right-click (ISS-14491). The grid passes the opening request as the
+   * second argument.
+   */
+  renderRowContextMenu: RowContextMenuRenderer<DocumentRowItem>;
   sortBy: string | null;
   sortDir: SortDirection;
   onSort: (column: string, direction: SortDirection) => void;
-  /**
-   * The lead column's sort keys, as the board's header has always offered them
-   * (Name / Status / ID). Each item cycles asc -> desc -> clear, so
-   * `onClearSort` is the third press of the same item rather than a control of
-   * its own.
-   */
+
   leadingSortOptions: readonly TableGridHeaderV2SortOption[];
   onClearSort: () => void;
-  /**
-   * Select-all, in the lead header cell beside the column label — the same
-   * place the board's own header puts it, and mirroring the row checkbox that
-   * sits beside each row's identity. `allSelected` / `someSelected` drive its
-   * tri-state.
-   */
+
   allSelected: boolean;
   someSelected: boolean;
   onSelectAll: (checked: boolean) => void;
   onRenderedItemsChange?: (items: readonly DocumentRowItem[]) => void;
-  /**
-   * Reorder the DATA columns (FEA-4165). Omit and the headers grow no drag
-   * handle, exactly as the board's own header does for a caller that passes no
-   * reorder callback.
-   */
+
   onReorderColumns?: (nextVisibleOrder: string[]) => void;
-  /**
-   * Stack-rank interaction state (PRD-421). A grouped board is always
-   * `DisabledGrouped`, which renders the greyed handle and its "Disable
-   * grouping to reorder" tooltip — the affordance that tells a reader WHY the
-   * drag they expect is absent, which a body that simply omitted the slot would
-   * not.
-   */
+
   rankInteractionMode?: RankInteractionMode;
-  /**
-   * Band collapse, owned by the view so it survives navigation — the board
-   * persists it per surface. Subgroup keys never reach this: the board has one
-   * grouping level.
-   */
+
   groupCollapse?: {
     isCollapsed: (groupKey: string) => boolean;
     setCollapsed: (groupKey: string, collapsed: boolean) => void;
   };
-  /**
-   * Row expansion, owned by the view for the same reason plus one the grid's
-   * own seed cannot serve: an active filter force-opens the ancestors of a
-   * matching descendant while the reader types.
-   */
+
   rowExpansion: {
     isExpanded: (rowId: string) => boolean;
     setExpanded: (rowId: string, expanded: boolean) => void;
   };
 };
 
-/**
- * Canonical document bands compose root-owned lineage with the shared grid's
- * headers, keyboard model and responsive narrow rows. Cells retain the same domain
- * editors and navigation as the ungrouped document rows.
- */
 export function DocumentsGridGroupsBody({
   allSelected,
   canDragRow,
@@ -198,7 +158,7 @@ export function DocumentsGridGroupsBody({
   onSort,
   parentMap,
   rankInteractionMode,
-  renderRowActions,
+  renderRowContextMenu,
   rowExpansion,
   selectedIds,
   selectMode,
@@ -264,20 +224,13 @@ export function DocumentsGridGroupsBody({
     ...visibleColumns.map((column) => ({
       id: column,
       label: ARTIFACT_COLUMN_LABELS[column],
-      // The same set the board's own header reads. A `Tags` header that drew a
-      // sort arrow would be lying twice over: there is no `SortKey` member for
-      // it, so `useSortParams` rejects the write and the click does nothing.
+
       sortable: !NON_SORTABLE_COLUMNS.has(column),
     })),
-    // The shared spec, not a fourth spelling of the id, the blank label and the
-    // name — `ROW_ACTIONS_COLUMN`'s docstring owns why the name is "Actions".
+
     ROW_ACTIONS_COLUMN,
   ];
 
-  // The row's edit ports and its parent context, as the cells read them. In the
-  // bespoke row one provider wraps the whole row; a grid owns its row element,
-  // so the provider wraps each CELL instead — the same value, reaching the same
-  // consumers, through markup the host is allowed to place.
   const renderWithRowContext = (
     item: DocumentRowItem,
     children: ReactNode
@@ -295,15 +248,13 @@ export function DocumentsGridGroupsBody({
 
   const renderCell = (columnId: string, item: DocumentRowItem): ReactNode => {
     if (columnId === ROW_ACTIONS_COLUMN_ID) {
-      // Bare, with no wrapper: `GridTableV2Cell` already IS the bordered,
-      // padded, full-height flex box the ungrouped document row draws for itself.
       return rowAffordances(item);
     }
     const CellRenderer = CELL_RENDERERS[columnId as DocumentColumn];
     if (!CellRenderer) {
       return null;
     }
-    // The grid cell is this value's frame.
+
     return renderWithRowContext(
       item,
       <DocumentCellFrameContext.Provider value={DocumentCellFrame.Host}>
@@ -312,18 +263,13 @@ export function DocumentsGridGroupsBody({
     );
   };
 
-  // The identity cluster rendered by the grid's lead cell.
-  // No chevron and no indent from the name cell: inside a treegrid the grid's
-  // own `GridTableV2TreeLead` renders both, and a second disclosure would state
-  // one row's open/closed state twice.
   const renderNameCell = (
     item: DocumentRowItem,
     { isNarrowList }: GridTableV2LeadContext
   ): ReactNode => {
     const row = paintedRowsById.get(item.data.id);
     const isRoot = row?.tree === null || row?.tree?.level === FIRST_TREE_LEVEL;
-    // ISS-12893 AC3: only Document rows take hierarchy placement; every other
-    // kind keeps the slot's width so lineage indentation still lines up.
+
     const placementExcluded = Boolean(onRowDrop) && !isDocumentRowItem(item);
     const rowRankInteractionMode =
       !placementExcluded && (onRowDrop || isRoot)
@@ -349,11 +295,6 @@ export function DocumentsGridGroupsBody({
       ) : undefined;
     const name = (
       <NameCell
-        // The grid's lead cell already pads the track; the name cell's own
-        // padding would double the gutters and push the first glyph off the
-        // indent rhythm the disclosure beside it sets. ISS-11412: that padding is
-        // `pl-4` while the header opens its select-all slot at `pl-3`, so a
-        // selectable row pulls its slot back by the difference to sit under it.
         className={showCheckbox ? "-ml-1 px-0" : "px-0"}
         href={resolveHref(item)}
         isSelected={selectedIds.has(item.data.id)}
@@ -396,18 +337,13 @@ export function DocumentsGridGroupsBody({
     );
   };
 
-  // The row's trailing affordances stay in the wide actions column.
-  const rowAffordances = (item: DocumentRowItem): ReactNode => (
-    <>
-      {item.kind === "project" ? null : (
-        <FavoriteButton artifactId={item.data.id} size="sm" />
-      )}
-      {renderRowActions(item)}
-    </>
-  );
-  // The canonical hierarchy is an ordered treegrid until PR #8962 supplies its
-  // one-column list. Flattening it into root-only cards would hide lineage.
-  const renderCards = groups !== undefined || !isNested;
+  // The row's trailing favorite stays in the wide actions column; its menu
+  // opens on a right-click (ISS-14491).
+  const rowAffordances = (item: DocumentRowItem): ReactNode =>
+    item.kind === "project" ? null : (
+      <FavoriteButton artifactId={item.data.id} size="sm" />
+    );
+
   const gridCanDragRow = onRowDrop
     ? (item: DocumentRowItem) =>
         isDocumentRowItem(item) && (canDragRow?.(item) ?? true)
@@ -439,26 +375,10 @@ export function DocumentsGridGroupsBody({
       allSelected={allSelected}
       canDragRow={gridCanDragRow}
       canDropOnRow={gridCanDropOnRow}
-      cardCompatibility={
-        renderCards
-          ? {
-              render: (item) =>
-                renderWithRowContext(
-                  item,
-                  <DocumentCard
-                    isSelected={selectedIds.has(item.data.id)}
-                    item={item}
-                    moreMenu={rowAffordances(item)}
-                    nameCell={renderNameCell(item, { isNarrowList: false })}
-                    visibleColumns={visibleColumns}
-                  />
-                ),
-            }
-          : undefined
-      }
       collapseRowLabel={COLLAPSE_ROW_LABEL}
       columnOrder={visibleColumns}
       columns={columns}
+      compactTreeLead={false}
       expandRowLabel={EXPAND_ROW_LABEL}
       getCardSelectionLabel={(item, selected) =>
         selectionProps.getCardSelectionLabel?.(selectionRow(item), selected) ??
@@ -473,11 +393,8 @@ export function DocumentsGridGroupsBody({
       groups={groups && groups.length > 0 ? groups : undefined}
       isRowSelected={(item) => selectedIds.has(item.data.id)}
       items={items}
-      leadingLabel={LEAD_COLUMN_LABEL}
+      leadingLabel={LIST_LEAD_COLUMN_LABEL}
       leadingSortOptions={leadingSortOptions}
-      // The trailing actions track is fixed: it is where the row's own controls
-      // live, not a data column, so it holds its slot in the order without
-      // growing a drag handle of its own.
       movableColumnIds={visibleColumns}
       onClearSort={onClearSort}
       onColumnOrderChange={onReorderColumns}
@@ -503,14 +420,15 @@ export function DocumentsGridGroupsBody({
           : undefined
       }
       onSelectAll={onSelectAll}
-      // `Ctrl/Cmd+A` routes to the SAME handler as the header checkbox, so both
-      // select the painted rows (collapsed bands excluded, ISS-12640 AC-3) from
-      // the one population the header's checked state also reads.
       onSelectAllRows={showCheckbox ? () => onSelectAll(true) : undefined}
       onSort={onSort}
       renderCell={renderCell}
       renderLead={(item, context) =>
         renderWithRowContext(item, renderNameCell(item, context))
+      }
+      renderRowContextMenu={renderRowContextMenu}
+      rowDragPreviewCount={(item) =>
+        dragPreviewCount(getDocumentRowId(item), selectedIds)
       }
       rowDragPreviewLabel={onRowDrop ? itemLabel : undefined}
       rowExpansion={rowExpansion}
@@ -522,7 +440,6 @@ export function DocumentsGridGroupsBody({
   );
 }
 
-/** `items` is ignored in grouped mode; the bands carry every row. */
 const NO_UNGROUPED_ITEMS: DocumentRowItem[] = [];
 
 function flattenSelectionRows(
@@ -553,11 +470,6 @@ function selectionRow(item: DocumentRowItem): SelectionRow {
   return { id: item.data.id, item };
 }
 
-/**
- * The name cell's own checkbox, routed through the grid's shared selection so
- * a Shift or Cmd/Ctrl click there means what it means on the row (PRD-718 AC4).
- * A range spans the painted rows in painted order.
- */
 function useNameCellSelectionChange({
   paintedRowIds,
   selection,

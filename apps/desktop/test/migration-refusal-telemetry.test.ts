@@ -1,19 +1,3 @@
-/**
- * @file migration-refusal-telemetry.test.ts
- * @description ISS-4714 — the Agent Monitor boot-failure telemetry projection.
- *
- * A raw `DesktopMigrationError` is unsafe to emit as an app-exception event: its
- * message (and stack) carries the offending migration NAME and, for checksum
- * drift, checksum fragments — bare identifiers/hex that `sanitizeDesktopException`
- * does NOT redact (they are not paths, markers, or secrets). Emitting the raw
- * error would leak names into `exception.message` and make the event cardinality
- * data-dependent. `buildMigrationFailureTelemetryError` replaces the raw error
- * with a STABLE, low-cardinality projection. These tests pin, through the REAL
- * sanitizer, that the emitted attributes carry no migration name/checksum and a
- * fixed per-kind message, while keeping the stable `DesktopMigrationError` type
- * tag.
- */
-
 import assert from "node:assert/strict";
 import { AppExceptionOrigin } from "@closedloop-ai/telemetry-contract/app-exception-origin";
 import { TelemetryAttribute } from "@closedloop-ai/telemetry-contract/attributes";
@@ -31,15 +15,11 @@ const MIGRATION_NAME = "0099_from_the_future";
 const CHECKSUM_FRAGMENT = "deadbeefcafebabe";
 
 test("the stable telemetry error strips the migration name/checksum a raw refusal would leak", () => {
-  // A refusal message the runner would throw, carrying both the migration name
-  // and a checksum fragment (neither redacted by the exception sanitizer).
   const raw = new DesktopMigrationError(
     MigrationRefusalKind.ChecksumDrift,
     `checksum drift on ${MIGRATION_NAME}: expected ${CHECKSUM_FRAGMENT}, found feed0000feed0000`
   );
 
-  // The raw error WOULD leak the name/checksum through the sanitizer (proving
-  // the leak is real, not hypothetical).
   const rawAttributes = sanitizeDesktopException({
     error: raw,
     origin: AppExceptionOrigin.Main,
@@ -51,7 +31,6 @@ test("the stable telemetry error strips the migration name/checksum a raw refusa
     "the raw refusal error leaks the migration name/checksum into telemetry"
   );
 
-  // The stable projection must not.
   const attributes = sanitizeDesktopException({
     error: buildMigrationFailureTelemetryError(raw),
     origin: AppExceptionOrigin.Main,
@@ -83,8 +62,6 @@ test("the stable telemetry error strips the migration name/checksum a raw refusa
 });
 
 test("the stable projection message is fixed per refusal kind (low cardinality)", () => {
-  // Two DIFFERENT stores hitting the SAME downgrade refusal, each carrying its
-  // own distinct migration name, must collapse to ONE stable telemetry message.
   const a = buildMigrationFailureTelemetryError(
     new DesktopMigrationError(
       MigrationRefusalKind.Downgrade,
@@ -104,13 +81,6 @@ test("the stable projection message is fixed per refusal kind (low cardinality)"
   );
 });
 
-/**
- * ISS-6339 — the field could not tell store CORRUPTION (checksum drift) from
- * VERSION SKEW (history gap), because the telemetry projection reused the
- * user-facing copy, which answers both with one sentence on purpose. The
- * expectation changed here deliberately: the projection now carries its own
- * per-kind message, and the shared user-facing sentence is unchanged.
- */
 test("checksum drift and a history gap are distinguishable in telemetry", () => {
   const drift = buildMigrationFailureTelemetryError(
     new DesktopMigrationError(
@@ -148,22 +118,12 @@ test("checksum drift and a history gap are distinguishable in telemetry", () => 
     );
   }
 
-  // The USER-FACING copy stays shared — the two failures have one remedy, and
-  // changing what a user reads is not this issue's call to make.
   assert.equal(
     userFacingMigrationRefusal(MigrationRefusalKind.ChecksumDrift),
     userFacingMigrationRefusal(MigrationRefusalKind.HistoryGap)
   );
 });
 
-/**
- * ISS-6339 — `Record<MigrationRefusalKind, string>` makes the map exhaustive
- * over the enum, so a new kind cannot be forgotten. It does NOT stop a new kind
- * being given a message another kind already uses, which is the exact collapse
- * this issue was filed for — and the sibling catalog in the same module shares
- * one sentence across two kinds, so a copy-the-neighbour edit lands on a
- * duplicate. Assert the property over the WHOLE enum rather than one pair.
- */
 test("every refusal kind has a telemetry message no other kind uses", () => {
   const kinds = Object.values(MigrationRefusalKind);
   const messages = kinds.map(migrationRefusalTelemetryMessage);

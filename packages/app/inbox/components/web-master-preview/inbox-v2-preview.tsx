@@ -1,9 +1,9 @@
 "use client";
 
-import { BranchArtifactPanel } from "@repo/app/branches/components/prototype-preview/components/branch-artifact-panel"; // Cross-slice: inbox threads open Branches preview artifacts (ISS-12938).
-import { branchSlug } from "@repo/app/branches/components/prototype-preview/generic-adapter"; // Cross-slice: inbox threads open Branches preview artifacts (ISS-12938).
-import { branchRows } from "@repo/app/branches/components/prototype-preview/mock"; // Cross-slice: inbox threads open Branches preview artifacts (ISS-12938).
-import { buildBranchDetail } from "@repo/app/branches/components/prototype-preview/mock-detail"; // Cross-slice: inbox threads open Branches preview artifacts (ISS-12938).
+import { BranchArtifactPanel } from "@repo/app/branches/components/prototype-preview/components/branch-artifact-panel";
+import { branchSlug } from "@repo/app/branches/components/prototype-preview/generic-adapter";
+import { branchRows } from "@repo/app/branches/components/prototype-preview/mock";
+import { buildBranchDetail } from "@repo/app/branches/components/prototype-preview/mock-detail";
 import { ArtifactSessionsTrace } from "@repo/app/shared/components/generic-artifact-surface/preview/components/artifact-sessions-trace";
 import { Button } from "@repo/design-system/components/ui/button";
 import { EmptyState } from "@repo/design-system/components/ui/empty-state";
@@ -25,8 +25,8 @@ import {
   getSpecializedArtifactFixture,
   getSpecializedArtifactTrace,
   SpecializedArtifactTabContent,
-} from "../../../shell/v2/components/web-master-preview/components/specialized-artifact-page"; // Cross-slice: mounted inside the Web Master preview shell (ISS-12938).
-import { ArtifactTypeIcons } from "../../../shell/v2/components/web-master-preview/shared/artifact-icons"; // Cross-slice: mounted inside the Web Master preview shell (ISS-12938).
+} from "../../../shell/v2/components/web-master-preview/components/specialized-artifact-page";
+import { ArtifactTypeIcons } from "../../../shell/v2/components/web-master-preview/shared/artifact-icons";
 import { resolveThreadPreview } from "./inbox-v2-model";
 import {
   ArtifactType,
@@ -70,6 +70,7 @@ export function RowAction({
 }
 
 export function AnchoredPreview({
+  actions,
   archived,
   bookmarked,
   onArchive,
@@ -79,6 +80,7 @@ export function AnchoredPreview({
   thread,
   view,
 }: {
+  actions?: React.ReactNode;
   archived: boolean;
   bookmarked: boolean;
   onArchive: () => void;
@@ -105,6 +107,7 @@ export function AnchoredPreview({
         <span className="min-w-0 flex-1 truncate text-sm">
           <strong>{thread.artifactId}</strong> · {thread.artifactTitle}
         </span>
+        {actions}
         <RowAction
           label={bookmarked ? "Remove bookmark" : "Bookmark notification"}
           onClick={onBookmark}
@@ -197,10 +200,17 @@ function ArtifactPreview({
     target.artifactKind,
     target.fixtureKey
   );
-  return artifact ? (
+  if (!artifact) {
+    return null;
+  }
+  const shown =
+    target.artifactKind === "issues-v2"
+      ? { ...artifact, slug: thread.artifactId }
+      : artifact;
+  return (
     <SpecializedArtifactTabContent
-      artifact={artifact}
+      artifact={shown}
       kind={target.artifactKind}
     />
-  ) : null;
+  );
 }

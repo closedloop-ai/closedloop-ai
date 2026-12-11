@@ -1,15 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * ISS-11670, through the production host both shells mount: the invite step's
- * sent state is earned only by a send made in THIS run, and it lists the
- * addresses that send invited. The persisted per-user `teamInvited` marker is
- * stamped by any send (settings, an earlier run), so it must not earn it.
- *
- * Operator ruling 2026-10-05: the web-master prototype is the spec for this
- * step's copy and its continue/advance behavior.
- */
-
 import { DataSyncLevel } from "@repo/api/src/types/data-sync-level";
 import { OnboardingEvent } from "@repo/api/src/types/onboarding-events";
 import type { GuidedOnboardingSnapshot } from "@repo/api/src/types/onboarding-guided";
@@ -115,8 +105,6 @@ describe("GuidedOnboardingDialogHost invite step (ISS-11670)", () => {
   });
 
   it("scopes this run's send evidence to the signed-in account and organization", () => {
-    // Desktop keeps this host mounted across sign-out and organization
-    // switches; the hook drops its evidence when this identity changes.
     const view = render(
       <AuthAdapterProvider
         adapter={createStaticAuthAdapter({
@@ -359,10 +347,6 @@ describe("GuidedOnboardingDialogHost invite step (ISS-11670)", () => {
   });
 });
 
-/**
- * The step's own words, copied rather than imported so a reworded string fails
- * here instead of passing with it.
- */
 const SENT_TITLE = "Invitations sent";
 const ASK_TITLE = "Invite people you build with";
 const SENT_PITCH =
@@ -401,7 +385,6 @@ function showPhase(phase: OnboardingPhase, teamInvited = true): void {
   });
 }
 
-/** `teamInvited` is the persisted per-user marker, true unless a case says not. */
 function snapshotAt(
   phase: OnboardingPhase,
   teamInvited: boolean

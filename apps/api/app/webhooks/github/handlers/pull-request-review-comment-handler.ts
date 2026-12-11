@@ -4,10 +4,6 @@ import type {
   PullRequestReviewCommentEditedEvent,
 } from "@octokit/webhooks-types";
 import { CommentSyncProvider } from "@repo/api/src/types/comment-thread-dto";
-import {
-  GitHubDirtyScopeKind,
-  GitHubDirtyTrigger,
-} from "@repo/api/src/types/github-dirty-scope";
 import { GitHubCommentThreadKind, withDb } from "@repo/database";
 import { log } from "@repo/observability/log";
 import { NextResponse } from "next/server";
@@ -30,39 +26,20 @@ import {
   persistGitHubBranchActivity,
 } from "./branch-activity-producer";
 import {
-  type GitHubDirtyScopePublicationInput,
-  publishGitHubDirtyScopes,
-} from "./dirty-scope-publisher";
-import {
   type CommentWebhookPrContext,
   loadPrContextForCommentWebhook,
   webhookDeliveryReachedProjection,
 } from "./pr-comment-context";
 
-/**
- * Actions this handler processes. All other actions are ignored with an early return.
- */
 const HANDLED_ACTIONS = new Set<HandledPullRequestReviewCommentEvent["action"]>(
   ["created", "edited", "deleted"]
 );
 
-/**
- * Union type for pull request review comment events we handle.
- */
 export type HandledPullRequestReviewCommentEvent =
   | PullRequestReviewCommentCreatedEvent
   | PullRequestReviewCommentEditedEvent
   | PullRequestReviewCommentDeletedEvent;
 
-/**
- * Handle GitHub pull_request_review_comment webhook events.
- *
- * Supported actions:
- * - created / edited: upserts the review comment's thread through
- *   `applyExternal`; a delivery older than the stored comment, or for a
- *   deleted one, is dropped
- * - deleted: deletes it through `applyExternal`; the delete is terminal
- */
 export async function handlePullRequestReviewComment(
   event: HandledPullRequestReviewCommentEvent,
   observationContext?: GitHubWebhookObservationContext
@@ -70,7 +47,6 @@ export async function handlePullRequestReviewComment(
   const { action, comment, pull_request, repository } = event;
   const installationId = event.installation?.id;
 
-  // Early exit for unhandled actions
   if (!HANDLED_ACTIONS.has(action)) {
     log.debug("[handlePullRequestReviewComment] Skipping unhandled action", {
       action,
@@ -107,9 +83,9 @@ export async function handlePullRequestReviewComment(
     }
   );
 
-  // All reads and writes in a single transaction to avoid TOCTOU gaps
-  const publication = await withGitHubCommentWriteRetry(() =>
-    withDb.tx(async (tx) => {
+  await withGitHubCommentWriteRetry(async () => {
+    const afterCommit: (() => void)[] = [];
+    await withDb.tx(async (tx) => {
       const ownerResolution = await resolveGitHubCommentOwner(tx, {
         installationId,
         repositoryId: repository.id,
@@ -125,7 +101,7 @@ export async function handlePullRequestReviewComment(
           action,
           prNumber: pull_request.number,
         });
-        return null;
+        return;
       }
 
       const existingPr = await loadPrContextForCommentWebhook(tx, {
@@ -136,7 +112,7 @@ export async function handlePullRequestReviewComment(
       });
 
       if (!existingPr) {
-        return null;
+        return;
       }
 
       if (!existingPr.isCurrentPullRequest) {
@@ -146,15 +122,16 @@ export async function handlePullRequestReviewComment(
           ownerResolution.organizationId,
           observationContext
         );
-        return null;
+        return;
       }
 
       const wroteProjection = await dispatchReviewCommentAction(event, {
         existingPr,
         organizationId: ownerResolution.organizationId,
+        deferAfterCommit: (effect) => afterCommit.push(effect),
       });
       if (!wroteProjection) {
-        return null;
+        return;
       }
       await persistReviewCommentActivity(
         event,
@@ -162,18 +139,11 @@ export async function handlePullRequestReviewComment(
         ownerResolution.organizationId,
         observationContext
       );
-      return buildReviewCommentDirtyScopePublication({
-        comment,
-        pullRequest: pull_request,
-        organizationId: ownerResolution.organizationId,
-        repositoryId: ownerResolution.repositoryRecordId,
-        repositoryFullName: repository.full_name,
-      });
-    })
-  );
-  if (publication) {
-    await publishGitHubDirtyScopes(publication);
-  }
+    });
+    for (const effect of afterCommit) {
+      effect();
+    }
+  });
 
   log.debug(
     "[handlePullRequestReviewComment] Successfully processed pull_request_review_comment event",
@@ -216,40 +186,6 @@ function reviewCommentEvent(
   };
 }
 
-function buildReviewCommentDirtyScopePublication({
-  comment,
-  pullRequest,
-  organizationId,
-  repositoryId,
-  repositoryFullName,
-}: {
-  comment: HandledPullRequestReviewCommentEvent["comment"];
-  pullRequest: HandledPullRequestReviewCommentEvent["pull_request"];
-  organizationId: string;
-  repositoryId: string;
-  repositoryFullName: string;
-}): GitHubDirtyScopePublicationInput {
-  const scope = {
-    kind: GitHubDirtyScopeKind.Comment,
-    repositoryId,
-    repositoryFullName,
-    branchName: pullRequest.head.ref,
-    pullRequestNumber: pullRequest.number,
-    commentId: String(comment.id),
-    ...(comment.pull_request_review_id
-      ? { reviewId: String(comment.pull_request_review_id) }
-      : {}),
-  };
-  return {
-    organizationId,
-    repositoryId,
-    repositoryFullName,
-    scopes: [scope],
-    triggers: [GitHubDirtyTrigger.ReviewComment],
-  };
-}
-
-/** Persist authoritative review-comment activity in the caller's transaction. */
 function persistReviewCommentActivity(
   event: HandledPullRequestReviewCommentEvent,
   existingPr: CommentWebhookPrContext,
@@ -268,26 +204,25 @@ function persistReviewCommentActivity(
   });
 }
 
-/**
- * Apply the event through `applyExternal` (PLN-2122 Step 4) before activity
- * persistence; its ordering guard drops a delivery older than the stored
- * comment and never brings a deleted comment back.
- */
 async function dispatchReviewCommentAction(
   event: HandledPullRequestReviewCommentEvent,
   context: {
     existingPr: CommentWebhookPrContext;
     organizationId: string;
+    deferAfterCommit: (effect: () => void) => void;
   }
 ): Promise<boolean> {
-  const result = await commentsService.applyExternal({
-    provider: CommentSyncProvider.Github,
-    organizationId: context.organizationId,
-    branchArtifactId: context.existingPr.branchArtifactId,
-    pullRequestDetailId: context.existingPr.id,
-    fetchProvenance: githubAppWebhookFetchProvenance(),
-    events: [reviewCommentEvent(event)],
-  });
+  const result = await commentsService.applyExternal(
+    {
+      provider: CommentSyncProvider.Github,
+      organizationId: context.organizationId,
+      branchArtifactId: context.existingPr.branchArtifactId,
+      pullRequestDetailId: context.existingPr.id,
+      fetchProvenance: githubAppWebhookFetchProvenance(),
+      events: [reviewCommentEvent(event)],
+    },
+    context.deferAfterCommit
+  );
   const outcome = result.outcomes[0] ?? ApplyExternalOutcome.NotFound;
   if (outcome === ApplyExternalOutcome.NotFound) {
     log.warn(

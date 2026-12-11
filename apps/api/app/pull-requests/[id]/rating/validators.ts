@@ -11,7 +11,3 @@ export const submitPullRequestRatingSchema = z.object({
       message: "Comment cannot be whitespace only",
     }),
 });
-
-export type SubmitPullRequestRatingInput = z.infer<
-  typeof submitPullRequestRatingSchema
->;

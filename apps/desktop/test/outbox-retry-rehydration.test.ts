@@ -1,19 +1,3 @@
-/**
- * @file outbox-retry-rehydration.test.ts
- * @description Unit coverage for `rehydrateSessionOutboxEngineState` — the resume step
- * that seeds the session lane's in-memory retry budgets, backoff deadlines, and
- * (ISS-7730) the lane-wide stall clock from the durable outbox.
- *
- * The stall clock is the case that needs its own test: it is the ONLY bound a
- * lane-wide failure has, and it lives on disk precisely so a desktop relaunched
- * inside a long outage keeps accruing toward the ceiling instead of restarting
- * it every launch. A persisted row is a trust boundary — the column is TEXT and
- * nothing in the type system stops a corrupt or half-written stamp reaching this
- * parse — so the malformed case is reachable and is covered here alongside the
- * well-formed one, as is the finite-but-FUTURE stamp, which is worse: it parses
- * fine and keeps elapsed time negative, so the ceiling is never crossed at all.
- * Both now report on the monitored telemetry lane before degrading.
- */
 import assert from "node:assert/strict";
 import { SyncReason } from "@closedloop-ai/telemetry-contract/sync";
 import { test } from "vitest";
@@ -94,12 +78,6 @@ test("ISS-7730: a persisted stall clock is seeded, so a relaunch resumes the run
 });
 
 test("ISS-7730: a malformed persisted stall stamp seeds no run rather than a NaN one", () => {
-  // The column is TEXT on a durable row, so a corrupt value is reachable at this
-  // boundary whatever the types say. Seeding NaN would make every later
-  // `now - startedAt >= ceiling` comparison false — silently REMOVING the bound,
-  // which is the invariant-5 violation this whole change exists to avoid. The
-  // honest degradation is "no run in progress": the row simply starts a fresh
-  // clock on its next lane-wide failure.
   const target = makeTarget();
   rehydrateSessionOutboxEngineState(
     [row({ laneStalledSince: "not-a-timestamp" })],
@@ -211,13 +189,6 @@ test("ISS-8617: a recovered row with attempt_count reset still resumes its recov
 });
 
 test("ISS-7730: a stall stamp from the FUTURE is reported and clamped, not accepted as-is", async () => {
-  // The other half of the same trust boundary, and the more dangerous one. A
-  // stamp ahead of the clock that reads it (a corrupt row, or a machine whose
-  // clock stepped backwards) keeps `now - startedAt` NEGATIVE, so the ceiling is
-  // never crossed and the row defers forever — the terminal path is gone with
-  // nothing failing. Accepting it silently is what this rejects; clamping to now
-  // is the honest reading of "the run started no later than this", and it repairs
-  // the column on the next defer.
   await runWithMockedNow(() => {
     const target = makeTarget();
     const aheadOfTheClock = new Date(NOW_MS + 60 * 60 * 1000).toISOString();
@@ -241,8 +212,6 @@ test("ISS-7730: a stall stamp from the FUTURE is reported and clamped, not accep
 });
 
 test("ISS-7730: a well-formed stall stamp reports nothing", () => {
-  // The counterpart that keeps the two cases above from passing on a reporter
-  // that fires unconditionally.
   const target = makeTarget();
   rehydrateSessionOutboxEngineState(
     [row({ laneStalledSince: STALLED_SINCE })],
@@ -250,12 +219,6 @@ test("ISS-7730: a well-formed stall stamp reports nothing", () => {
   );
   assert.deepEqual(target.reportedAnomalies, []);
 });
-
-// ---------------------------------------------------------------------------
-// ISS-7985 item 4: retryCounterMapForReason — every arm of the routing table.
-// Only ingestion_failed was exercised before this; ISS-8605/ISS-8595 added the
-// ack_timeout and unknown_ack_reason arms.
-// ---------------------------------------------------------------------------
 
 test("ISS-7985: retryCounterMapForReason routes each reason to the correct budget", () => {
   const counters = {
@@ -282,10 +245,6 @@ test("ISS-7985: retryCounterMapForReason routes each reason to the correct budge
     counters.ackOmitted,
     "ack_omitted → ackOmitted"
   );
-  // ISS-8605 / ISS-8595: both classes became durably-recorded environmental
-  // defers, so a resume has to find their tallies. Spelled as literals on
-  // purpose — reading them from the enum the routing switches on would make the
-  // assertion agree with the code by construction and prove nothing.
   assert.equal(
     retryCounterMapForReason("ack_timeout", counters),
     counters.ackTimeout,
@@ -334,17 +293,6 @@ test("ISS-7985: retryCounterMapForReason returns null for an unrecognized or abs
     "a reason this build does not recognize seeds no budget"
   );
 });
-
-// ---------------------------------------------------------------------------
-// ISS-7985 item 5: rehydrateSessionOutboxEngineState skip branches at the persistence
-// trust boundary. Tests cover rows with no durable engine state,
-// deadLetteredIds.has() true, and corrupt next_attempt_at.
-//
-// Not covered, deliberately: a non-finite attemptCount. It cannot arrive from
-// the real producer because attempt_count is `Int @default(0)` NOT NULL, and it
-// cannot arrive from the db-host boundary because the row schema rejects
-// non-integer and unsafe numeric counters before hydrate sees them.
-// ---------------------------------------------------------------------------
 
 test("ISS-7985: a row with no durable engine state is skipped during rehydration", () => {
   const target = makeTarget();
@@ -397,12 +345,6 @@ test("ISS-7985: an unparseable next_attempt_at arms no deferred-retry deadline",
   );
 });
 
-// ---------------------------------------------------------------------------
-// ISS-7985 item 9: the resume-path admission cap on seedStallClock. The live
-// fold cap is covered at agent-session-sync-lane-stall-fold.test.ts:342; this
-// pins the RESUME cap in session-outbox-engine-state.ts:174-176.
-// ---------------------------------------------------------------------------
-
 test("ISS-7985: seedStallClock respects MAX_TRACKED_LANE_STALLS on resume", async () => {
   await runWithMockedNow(() => {
     const target = makeTarget();
@@ -444,8 +386,6 @@ test("ISS-9182: a re-pended row resumes the ack-omitted cycles it already spent"
   const target = makeTarget();
   const seeded = rehydrateSessionOutboxEngineState(
     [
-      // A recovery door re-pended it with its live budget reset, so the spent
-      // cycles are the only durable state it carries.
       row({
         id: "spent",
         attemptCount: 0,
@@ -453,7 +393,6 @@ test("ISS-9182: a re-pended row resumes the ack-omitted cycles it already spent"
         lastError: null,
         ackOmittedCycleCount: 3,
       }),
-      // An older db-host peer omits the field: nothing to seed, not a zero.
       row({ id: "older-peer", attemptCount: 0, nextAttemptAt: null }),
     ],
     target

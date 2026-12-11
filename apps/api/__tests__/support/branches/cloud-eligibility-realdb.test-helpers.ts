@@ -1,11 +1,3 @@
-/**
- * Real-Postgres seeding shared by the cloud Branch eligibility suites.
- *
- * ISS-5827 owns the authority-precedence cases and ISS-8422 the unobserved
- * pull-request ones; both stand up the same organization, installation
- * repository, branch and PR rows, so the seeding lives here rather than being
- * copied into whichever file grows next.
- */
 import { BranchPushSource } from "@repo/api/src/types/artifact";
 import { BranchStatus } from "@repo/api/src/types/branch";
 import { GitHubPRState } from "@repo/api/src/types/github";
@@ -20,6 +12,7 @@ import {
   RepositoryDefaultSource,
 } from "@repo/api/src/types/repository-default-identity";
 import { ArtifactType, GitHubInstallationStatus, withDb } from "@repo/database";
+import { drainUntilQuiescent } from "@/__tests__/support/stored-values/drain-until-quiescent";
 import { branchReadService } from "@/app/branches/branch-read-service";
 import {
   createTestProject,
@@ -40,7 +33,6 @@ export type SeededOrganization = {
   repositoryId: string;
 };
 
-/** Each suite owns its own tracker, so the caller passes one in. */
 type OrganizationTracker = { create: () => Promise<string> };
 
 export async function seedOrganization(
@@ -120,12 +112,16 @@ export async function seedBranches(
   return branchIds;
 }
 
-export function listBranchPage(
+export async function listBranchPage(
   organizationId: string,
   limit: number,
   offset: number
 ) {
-  return branchReadService.listBranches(organizationId, { limit, offset });
+  await drainUntilQuiescent();
+  return await branchReadService.listBranches(organizationId, {
+    limit,
+    offset,
+  });
 }
 
 export function setAvailableAuthority(
@@ -170,18 +166,11 @@ export function visibleState(branchId: string) {
   return { ids: [branchId], total: 1, detailId: branchId };
 }
 
-/**
- * The row the desktop lane writes the moment a PR is opened: server-derived
- * identity and not one observed fact (ISS-8422).
- */
 export async function seedFactlessCurrentPullRequest(
   organization: SeededOrganization,
   branchArtifactId: string,
   label: string,
   number = 8422,
-  // A second snapshot of the SAME pull request has to omit the repository id:
-  // `@@unique([repositoryId, number])` admits only one row that carries it,
-  // and the desktop lane writes exactly this shape.
   { withRepositoryId = true }: { withRepositoryId?: boolean } = {}
 ) {
   const pullRequestId = await withDb(async (db) => {
@@ -216,7 +205,6 @@ export function setArtifactStatus(branchArtifactId: string, status: string) {
   );
 }
 
-/** Head identity WITHOUT the default-branch authority group beside it. */
 export function setPullRequestHeadRepository(
   pullRequestId: string,
   headRepositoryFullName: string
@@ -229,10 +217,6 @@ export function setPullRequestHeadRepository(
   );
 }
 
-/**
- * A merged PR that is NOT the branch's current pointer — the terminal row the
- * SQL twin would resolve if the ambiguity gate were missing.
- */
 export function seedHistoricalMergedPullRequest(
   organization: SeededOrganization,
   branchArtifactId: string
@@ -269,7 +253,6 @@ export function pointBranchAtPullRequest(
   );
 }
 
-/** Gives a previously factless PR row a complete head-repository authority group. */
 export function setPullRequestAuthorityGroup(
   pullRequestId: string,
   identity: {

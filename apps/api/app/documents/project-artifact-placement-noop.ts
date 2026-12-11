@@ -6,7 +6,6 @@ import {
   siblingsFor,
 } from "@/app/documents/project-artifact-placement-service-support";
 
-/** A semantic no-op must not create a receipt or activity event. */
 export function isUnchangedHierarchyPlacement(
   plan: PlacementPlan,
   current: PlacementState,

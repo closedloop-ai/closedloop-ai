@@ -1,44 +1,31 @@
-/**
- * ISS-7720: the desktop e2e stand-in for the authenticated cloud SESSION-DETAIL
- * routes — `GET /agent-sessions/:id` and the reads the detail screen issues
- * around it.
- *
- * WHAT THE LOCAL SQLITE PATH CANNOT PRODUCE, and why a spec must come here for
- * it. `evidenceCoverage` has exactly ONE producer,
- * `resolveSessionEvidenceCoverage` (`apps/api/app/agent-sessions/service/
- * session-evidence-coverage.ts`, called from `service.ts`). The desktop LOCAL
- * read (`src/main/session/shared-agent-session-detail-projection.ts`) never
- * emits the field, and every other `test/e2e/session-*.spec.ts` drives that
- * local path — so a local-path spec asserting anything keyed on
- * `evidenceCoverage` CANNOT FAIL. Route it through this stand-in instead.
- * Whether the local projection SHOULD emit the field is a product question,
- * deliberately not settled here (ISS-7720, "Note").
- *
- * The request record, bearer token, envelope writer, refusals and close come
- * from the branch stand-in rather than being restated.
- */
-
 import {
   createServer,
   type IncomingMessage,
   type ServerResponse,
 } from "node:http";
+import { expect, type Page } from "@playwright/test";
 import type { AgentComponentInvocationSessionTreePage } from "@repo/api/src/types/agent-component-invocation-session-tree";
-import type { AgentSessionDetail } from "@repo/api/src/types/agent-session";
-// `.ts` is load-bearing on this VALUE import and absent on the type-only one
-// above: extensionless value specifiers do not resolve under the spec loader,
-// and a spec-level import failure aborts the WHOLE desktop-e2e suite at load.
+import type {
+  AgentSessionDetail,
+  AgentSessionsPageData,
+} from "@repo/api/src/types/agent-session";
+
 import {
   type AgentSessionListResponse,
   AgentSessionViewerScope,
 } from "@repo/api/src/types/agent-session.ts";
+import type { DesktopFeatureFlagAssignment } from "@repo/api/src/types/desktop-feature-flags";
 import {
   SESSION_ID,
   sessionDetailFixture,
 } from "../../../../../e2e/helpers/session-detail-fixtures";
+import { DesktopAuthStatus } from "../../../src/shared/contracts.js";
+import type { SharedAgentSessionsListRequest } from "../../../src/shared/shared-agent-sessions-contract.js";
 import {
   AUTHENTICATED_ACCESS_TOKEN,
   AUTHENTICATED_GATEWAY_ID,
+  AUTHENTICATED_ORGANIZATION_ID,
+  AUTHENTICATED_USER_ID,
   type AuthenticatedCloudRequest,
   closeServer,
   rejectNotFound,
@@ -47,8 +34,8 @@ import {
   writeApiResult,
 } from "./branch-details-authenticated-cloud";
 import { seedDesktopFeatureFlags, seedDesktopSettings } from "./desktop-app";
+import { routeUnmodeledComputeTargetRegister } from "./fake-compute-target-register";
 
-/** The session this stand-in serves — the WEB fixture's, so the two surfaces' specs cannot drift onto different sessions. */
 export const CLOUD_SESSION_DETAIL_ID = SESSION_ID;
 
 export type AuthenticatedSessionDetailCloudServer = {
@@ -58,48 +45,18 @@ export type AuthenticatedSessionDetailCloudServer = {
 };
 
 export type AuthenticatedSessionDetailCloudServerOptions = {
-  /** Fields laid over {@link sessionDetailFixture} on the detail response — the seam a spec varies. */
   detailOverrides?: Partial<AgentSessionDetail>;
-  /**
-   * ISS-10737: the page `GET /agent-sessions/:id/invocation-tree` answers.
-   *
-   * Absent, the path 404s rather than serving an empty page: a spec that never
-   * seeded a tree must not be able to read "no components ran" as a pass, and a
-   * spec that DID seed one must fail loudly if the shell asked for something
-   * else.
-   */
+
   invocationTree?: AgentComponentInvocationSessionTreePage;
-  /**
-   * Routes the calling spec owns beyond the detail reads, consulted after the
-   * session handshake and before the GET-only rejection, as the Branch
-   * stand-in's option of the same name is (ISS-12302: custom-field reads and
-   * writes). Return `true` once the response has been written.
-   */
+
   extraRoutes?: (request: IncomingMessage, response: ServerResponse) => boolean;
 };
 
-/**
- * Starts a bounded local stand-in for the authenticated cloud session-detail
- * routes.
- *
- * Paths resolve by EXACT equality against a closed set, never by prefix: a
- * `startsWith` matcher answers every sub-resource the screen also requests with
- * a well-formed 200 of the wrong container.
- *
- * Session reads REQUIRE the bearer token the restore lane mints; without that
- * 401, a build that stopped sending the header would still render every
- * asserted row and no arm would go red.
- */
 export async function startAuthenticatedSessionDetailCloudServer(
   options: AuthenticatedSessionDetailCloudServerOptions = {}
 ): Promise<AuthenticatedSessionDetailCloudServer> {
   const requests: AuthenticatedCloudRequest[] = [];
   const server = createServer((request, response) => {
-    // Concatenated, not `new URL(target, base)`: a target beginning `//` parses
-    // as protocol-relative and yields a DIFFERENT pathname, which would record
-    // and route the request as something it is not. `URL.parse` returns null
-    // instead of throwing, so a malformed target 404s rather than escaping this
-    // listener — an uncaught throw here writes no response and hangs the socket.
     const requestUrl = URL.parse(`${REQUEST_ORIGIN}${request.url ?? "/"}`);
     if (!requestUrl) {
       rejectNotFound(response);
@@ -113,8 +70,7 @@ export async function startAuthenticatedSessionDetailCloudServer(
     });
     routeSessionDetailRequest(request, requestUrl.pathname, response, options);
   });
-  // `listen` reports a bind failure on the `error` event. Unhandled, the promise
-  // below never settles and the spec burns its whole timeout with no cause.
+
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", () => {
@@ -134,17 +90,6 @@ export async function startAuthenticatedSessionDetailCloudServer(
   };
 }
 
-/**
- * Points the shell at {@link startAuthenticatedSessionDetailCloudServer} and
- * turns Cloud read mode ON, from inside a launcher's `beforeLaunch`.
- *
- * The server alone is inert: `SessionDetailView` reads cloud only when
- * `useDesktopAppCoreMode()` resolves to Cloud, which needs a restored session
- * and a renderer that reports itself online, and it reaches THIS server only
- * with a saved profile pointing at this origin. `cloudConnectionEnabled` is
- * seeded below for the device's sync level; since 2026-09-25 it is no longer a
- * term in the read-source decision.
- */
 export function seedCloudSessionDetailProfile(
   userDataDir: string,
   apiOrigin: string,
@@ -160,7 +105,6 @@ export function seedCloudSessionDetailProfile(
         gatewayId: AUTHENTICATED_GATEWAY_ID,
         id: CLOUD_SESSION_DETAIL_PROFILE_ID,
         name: "Desktop cloud session-detail E2E",
-        relayOrigin: "http://127.0.0.1:9",
         webAppOrigin: "http://127.0.0.1:3000",
       },
     ],
@@ -168,10 +112,6 @@ export function seedCloudSessionDetailProfile(
   seedDesktopFeatureFlags(userDataDir, featureFlags);
 }
 
-/**
- * Whether the recorded request is the AUTHENTICATED detail read under test —
- * bearer token included, so a build that dropped the header cannot satisfy it.
- */
 export function isAuthenticatedCloudSessionDetailRead(
   request: Pick<
     AuthenticatedCloudRequest,
@@ -191,7 +131,10 @@ function routeSessionDetailRequest(
   response: ServerResponse,
   options: AuthenticatedSessionDetailCloudServerOptions
 ): void {
-  if (routeDesktopSessionRefresh(request, response)) {
+  if (
+    routeDesktopSessionRefresh(request, response) ||
+    routeUnmodeledComputeTargetRegister(request, response)
+  ) {
     return;
   }
   if (options.extraRoutes?.(request, response)) {
@@ -237,10 +180,6 @@ function routeSessionDetailRequest(
   rejectNotFound(response);
 }
 
-/**
- * An empty page — still SETTLES the Sessions read the shell issues on the way
- * to the detail route, which keeps its surfaces out of a permanent load state.
- */
 function emptyListFixture(): AgentSessionListResponse {
   return {
     items: [],
@@ -253,7 +192,87 @@ function sessionDetailPath(): string {
   return `/agent-sessions/${CLOUD_SESSION_DETAIL_ID}`;
 }
 
-/** Origin used only to parse a relative request URL; never dialled. */
 const REQUEST_ORIGIN = "http://127.0.0.1";
 
 const CLOUD_SESSION_DETAIL_PROFILE_ID = "cloud-session-detail-e2e-profile";
+
+/**
+ * Fails the cloud Sessions list read, so a Desktop profile renders its seeded
+ * local sessions through the cloud-first fallback (PRD-728 / ISS-9608).
+ */
+export function failSessionsList(
+  request: IncomingMessage,
+  response: ServerResponse
+): boolean {
+  const requestUrl = URL.parse(`http://127.0.0.1${request.url ?? "/"}`);
+  if (request.method !== "GET" || requestUrl?.pathname !== "/agent-sessions") {
+    return false;
+  }
+  response.statusCode = 503;
+  response.setHeader("content-type", "application/json");
+  response.end(JSON.stringify({ error: "cloud list unavailable" }));
+  return true;
+}
+
+/**
+ * The launched app is signed in, its PostHog assignment has resolved, and the
+ * local Sessions read serves every seeded id, so a Sessions panel opened next
+ * renders the seeded rows through the cloud-first fallback (PRD-728 / ISS-9608).
+ */
+export async function waitForLocalSessionsFallbackReady(
+  page: Page,
+  sessionIds: readonly string[]
+): Promise<void> {
+  await expect
+    .poll(() => page.evaluate(() => window.desktopApi.getDesktopAuthState()))
+    .toMatchObject({
+      organizationId: AUTHENTICATED_ORGANIZATION_ID,
+      status: DesktopAuthStatus.Authenticated,
+      userId: AUTHENTICATED_USER_ID,
+    });
+  await expect
+    .poll(() =>
+      page.evaluate(async () => {
+        const globalScope: object = window;
+        const api: SessionsFallbackBridgeProbe = Reflect.get(
+          globalScope,
+          "desktopApi"
+        );
+        const readAssignment = api.getE2eSeededFeatureFlags;
+        if (!readAssignment) {
+          return false;
+        }
+        const assignment = await readAssignment();
+        return assignment?.resolved === true;
+      })
+    )
+    .toBe(true);
+  await expect
+    .poll(() =>
+      page.evaluate(async (ids) => {
+        const globalScope: object = window;
+        const api: SessionsFallbackBridgeProbe = Reflect.get(
+          globalScope,
+          "desktopApi"
+        );
+        const pageData = await api.agentSessionsApi.pageData({
+          limit: 25,
+          offset: 0,
+          quality: "all",
+        });
+        return ids.every((id) =>
+          pageData.list.items.some((session) => session.id === id)
+        );
+      }, sessionIds)
+    )
+    .toBe(true);
+}
+
+type SessionsFallbackBridgeProbe = {
+  agentSessionsApi: {
+    pageData: (
+      request?: SharedAgentSessionsListRequest
+    ) => Promise<AgentSessionsPageData>;
+  };
+  getE2eSeededFeatureFlags?: () => Promise<DesktopFeatureFlagAssignment | null>;
+};

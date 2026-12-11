@@ -3,10 +3,10 @@ import {
   SortableContext,
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
+import { manualReorderHandleLabel } from "@repo/app/shared/lib/manual-reorder-handle-label";
 import { render } from "@repo/app/shared/test-fixtures/render-with-nav";
-import { fireEvent, screen } from "@testing-library/react";
-import type { ReactNode } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { act, fireEvent, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock(
   "@repo/app/documents/hooks/use-artifact-favorites",
@@ -25,13 +25,17 @@ import {
   makePlanArtifact,
 } from "@repo/app/shared/test-fixtures/documents";
 import { CHIP_FOCUS_RING_CLASS } from "@repo/design-system/components/ui/chip";
+import { ContextMenuItem } from "@repo/design-system/components/ui/context-menu";
+import {
+  RowContextMenuOrigin,
+  type RowContextMenuRenderer,
+  useRowContextMenu,
+} from "@repo/design-system/components/ui/row-context-menu";
 import { formatGridCardSelectionLabel } from "@repo/design-system/lib/grid-table-aria";
 import {
   DocumentsUngroupedTreeBody,
   REORDER_ROW_LABEL,
 } from "../documents-ungrouped-tree-body";
-
-/** The handle's accessible name, as the stack-rank surfaces have always spelled it. */
 
 function makeRootItem(id: string): DocumentRowItem {
   return {
@@ -52,25 +56,40 @@ function renderTreeGroup(
   options: {
     isGroupExpanded?: (key: string) => boolean;
     toggleGroup?: (key: string) => void;
-    renderMoreMenu?: (item: DocumentRowItem) => ReactNode;
+    renderRowMenu?: RowContextMenuRenderer<DocumentRowItem>;
     rankInteractionMode?: RankInteractionMode;
   } = {}
 ) {
   const isGroupExpanded = options.isGroupExpanded ?? (() => false);
   const toggleGroup = options.toggleGroup ?? vi.fn();
-  const renderMoreMenu = options.renderMoreMenu;
   const result = render(
-    <DocumentsUngroupedTreeBody
+    <TreeBodyWithRowMenu
       isExpanded={isGroupExpanded}
       items={documentTreeRoots([group])}
       parentMap={new Map()}
       rankInteractionMode={options.rankInteractionMode}
-      renderRowActions={renderMoreMenu}
+      renderRowMenu={options.renderRowMenu}
       toggleRow={toggleGroup}
       visibleColumns={[Col.Type]}
     />
   );
   return { ...result, toggleGroup };
+}
+
+/** The body with the one row menu its view mounts (ISS-14491). */
+function TreeBodyWithRowMenu({
+  renderRowMenu,
+  ...props
+}: Parameters<typeof DocumentsUngroupedTreeBody>[0] & {
+  renderRowMenu?: RowContextMenuRenderer<DocumentRowItem>;
+}) {
+  const rowContextMenu = useRowContextMenu(renderRowMenu);
+  return (
+    <>
+      <DocumentsUngroupedTreeBody {...props} contextMenu={rowContextMenu} />
+      {rowContextMenu.menu}
+    </>
+  );
 }
 
 function findChevronButtons(container: HTMLElement): HTMLButtonElement[] {
@@ -81,10 +100,6 @@ function findChevronButtons(container: HTMLElement): HTMLButtonElement[] {
 
 describe("DocumentsUngroupedTreeBody — root row chevron rendering", () => {
   it("renders an enabled chevron on the root when the group has children", () => {
-    // Regression guard: previously the chevron's render condition was based on
-    // `root.children?.length`, but `groupByProjectTree` never sets `.children`
-    // on the root DocumentRowItem (children live on `group.children`). That
-    // hid the chevron and left users with no way to expand subtrees.
     const root = makeRootItem("root-1");
     const child = makeChildItem("child-1");
     const group: DisplayGroup = {
@@ -155,8 +170,6 @@ describe("DocumentsUngroupedTreeBody — root row chevron rendering", () => {
   });
 
   it("renders the root chevron regardless of `root.children` (driven by group.children)", () => {
-    // toRowItem() never attaches `.children` to a root; this asserts the
-    // component derives expandability from group.children, not item.children.
     const root = makeRootItem("root-1");
     expect(
       (root as DocumentRowItem & { children?: DocumentRowItem[] }).children
@@ -174,12 +187,6 @@ describe("DocumentsUngroupedTreeBody — root row chevron rendering", () => {
 });
 
 describe("DocumentsUngroupedTreeBody — Plan collapse (regression)", () => {
-  // Regression guard: Plans with children were force-expanded and their chevron
-  // was hidden (`showChevron = itemHasChildren && !itemIsPlan`), so users could
-  // never collapse them — unlike PRDs and Features. Plans must now behave like
-  // any other collapsible group in every position: a Plan with nested items
-  // renders a chevron and honors its stored expansion state whether it is a
-  // root or a child.
   function makePlanRootGroup(): DisplayGroup {
     const root: DocumentRowItem = {
       kind: "document",
@@ -215,8 +222,6 @@ describe("DocumentsUngroupedTreeBody — Plan collapse (regression)", () => {
   });
 
   it("hides children when the root Plan group is collapsed", () => {
-    // Collapsed by default (isGroupExpanded → false): only the root row shows,
-    // proving the Plan is no longer force-expanded.
     const { container } = renderTreeGroup(makePlanRootGroup(), {
       isGroupExpanded: () => false,
     });
@@ -255,26 +260,22 @@ describe("DocumentsUngroupedTreeBody — Plan collapse (regression)", () => {
   it("renders a chevron on a child Plan that has nested items", () => {
     const { group } = makeNestedPlanGroup();
 
-    // Expand everything: both the PRD root and the nested Plan render a chevron.
     const { container } = renderTreeGroup(group, {
       isGroupExpanded: () => true,
     });
 
     expect(findChevronButtons(container)).toHaveLength(2);
-    // Root PRD + child Plan + grandchild branch = 3 rows.
+
     expect(getRows(container)).toHaveLength(3);
   });
 
   it("collapses a child Plan independently of its parent", () => {
     const { group, childPlanId } = makeNestedPlanGroup();
 
-    // Root stays open, only the nested Plan is collapsed: its branch disappears,
-    // proving the child Plan is independently collapsible.
     const { container } = renderTreeGroup(group, {
       isGroupExpanded: (key) => key !== childPlanId,
     });
 
-    // Root PRD + child Plan (branch hidden) = 2 rows.
     expect(getRows(container)).toHaveLength(2);
   });
 
@@ -287,7 +288,6 @@ describe("DocumentsUngroupedTreeBody — Plan collapse (regression)", () => {
       toggleGroup,
     });
 
-    // Second chevron belongs to the nested Plan (first is the PRD root).
     const [, childChevron] = findChevronButtons(container);
     fireEvent.click(childChevron);
 
@@ -348,14 +348,10 @@ describe("DocumentsUngroupedTreeBody — depth indentation and rank-slot alignme
       isGroupExpanded: () => true,
     });
 
-    // Root, child, grandchild → 0px, 28px, 56px leading indent.
     expect(getIndentWidths(container)).toEqual([0, 28, 56]);
   });
 
   it("keeps the rank slot inline so the grid gains no extra leading column", () => {
-    // The rank grip lives inside the name cell, not in a dedicated grid
-    // column — a dedicated column offset the header from the page content and
-    // (rendered on roots only) exactly cancelled one level of child indent.
     const { container } = renderTreeGroup(makeNestedGroup(), {
       isGroupExpanded: () => true,
       rankInteractionMode: RankInteractionMode.DisabledGrouped,
@@ -367,8 +363,6 @@ describe("DocumentsUngroupedTreeBody — depth indentation and rank-slot alignme
       expect(row.style.gridTemplateColumns.startsWith("28px")).toBe(false);
     }
 
-    // Root renders the (disabled) grip inline; child rows reserve an empty
-    // spacer of the same width, so relative indentation survives.
     const [rootRow, ...childRows] = rows;
     expect(rootRow?.querySelector("svg.lucide-grip-vertical")).not.toBeNull();
     for (const childRow of childRows) {
@@ -421,8 +415,6 @@ describe("DocumentsUngroupedTreeBody — group-internal borders", () => {
       isGroupExpanded: () => true,
     });
 
-    // Root + two children: only the final row separates this group from the
-    // next one.
     expect(getRowBorderFlags(container)).toEqual([false, false, true]);
   });
 
@@ -442,13 +434,11 @@ describe("DocumentsUngroupedTreeBody — group-internal borders", () => {
   });
 });
 
-describe("DocumentsUngroupedTreeBody — per-row more menu", () => {
-  it("renders each row's own overflow menu via renderMoreMenu (delete entry point in the tree)", () => {
-    // Regression guard (PR #1385 follow-up, FEA-4242): every tree row — the
-    // root plan and the nested branch — must render its OWN overflow menu, so
-    // the tree view's path to deleting a branch artifact stays reachable. The
-    // menu is now per-row (`renderMoreMenu`), not a shared view-level menu, so
-    // `renderMoreMenu` is invoked once per rendered row item.
+describe("DocumentsUngroupedTreeBody — per-row context menu", () => {
+  it("ISS-14491 opens each tree row's own menu on a right-click (delete entry point in the tree)", () => {
+    // root plan and the nested branch — reaches its OWN row menu, so the tree
+    // view's path to deleting a branch artifact stays reachable. Since
+    // ISS-14491 the menu opens on a right-click, built from the row's item.
     const root: DocumentRowItem = {
       kind: "document",
       data: makePlanArtifact({ id: "plan-1", slug: "PLAN-1" }),
@@ -459,29 +449,63 @@ describe("DocumentsUngroupedTreeBody — per-row more menu", () => {
       root,
       children: [branch],
     };
-    const renderMoreMenu = vi.fn((item: DocumentRowItem) => (
-      <button data-item-id={item.data.id} type="button">
-        More actions
-      </button>
+    const renderRowMenu = vi.fn((item: DocumentRowItem) => (
+      <ContextMenuItem>{`Delete ${item.data.id}`}</ContextMenuItem>
     ));
 
-    const { getAllByRole } = renderTreeGroup(group, {
-      renderMoreMenu,
+    const { container } = renderTreeGroup(group, {
+      renderRowMenu,
       isGroupExpanded: () => true,
     });
 
-    // One menu trigger per row (root + branch child), each built from that
-    // row's own item.
-    const triggers = getAllByRole("button", { name: "More actions" });
-    expect(triggers).toHaveLength(2);
-    expect(renderMoreMenu).toHaveBeenCalledWith({
-      ...root,
-      children: [branch],
-    });
-    expect(renderMoreMenu).toHaveBeenCalledWith(branch);
     expect(
-      triggers.some((t) => t.getAttribute("data-item-id") === branch.data.id)
-    ).toBe(true);
+      container.querySelector(`[data-grid-row-id="${root.data.id}"]`)
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("menu")).toBeNull();
+    const branchRow = container.querySelector(
+      `[data-grid-row-id="${branch.data.id}"]`
+    );
+    if (!branchRow) {
+      throw new Error("Missing branch row");
+    }
+    fireEvent.contextMenu(branchRow);
+    expect(renderRowMenu).toHaveBeenCalledWith(
+      branch,
+      expect.objectContaining({ origin: RowContextMenuOrigin.Pointer })
+    );
+    expect(
+      screen.getByRole("menuitem", { name: `Delete ${branch.data.id}` })
+    ).toBeInTheDocument();
+  });
+});
+
+describe("DocumentsUngroupedTreeBody — row menu on a touch long-press", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("ISS-14491 Q-012 opens the pressed row's menu after a long-press", () => {
+    vi.useFakeTimers();
+    const root = makeRootItem("root-1");
+    const renderRowMenu = (item: DocumentRowItem) => (
+      <ContextMenuItem>{`Delete ${item.data.id}`}</ContextMenuItem>
+    );
+    const { container } = renderTreeGroup(
+      { children: [], groupKey: root.data.id, root },
+      { renderRowMenu }
+    );
+    const row = container.querySelector(`[data-grid-row-id="${root.data.id}"]`);
+    if (!row) {
+      throw new Error("Missing root row");
+    }
+    fireEvent.pointerDown(row, { pointerId: 4, pointerType: "touch" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(500);
+    });
+    expect(
+      screen.getByRole("menuitem", { name: `Delete ${root.data.id}` })
+    ).toBeInTheDocument();
   });
 });
 
@@ -588,7 +612,7 @@ describe("DocumentsUngroupedTreeBody — manual hierarchy handles", () => {
     );
 
     expect(
-      getByRole("button", { name: "Drag to reorder Root root-1" })
+      getByRole("button", { name: manualReorderHandleLabel("Root root-1") })
     ).toBeInTheDocument();
   });
 
@@ -616,9 +640,11 @@ describe("DocumentsUngroupedTreeBody — manual hierarchy handles", () => {
         </SortableContext>
       </DndContext>
     );
-    const rootHandle = getByRole("button", { name: "Drag to reorder root-1" });
+    const rootHandle = getByRole("button", {
+      name: manualReorderHandleLabel("root-1"),
+    });
     const childHandle = getByRole("button", {
-      name: "Drag to reorder child-1",
+      name: manualReorderHandleLabel("child-1"),
     });
     for (const handle of [rootHandle, childHandle]) {
       expect(handle).toHaveClass("touch-none");
@@ -632,7 +658,9 @@ describe("DocumentsUngroupedTreeBody — manual hierarchy handles", () => {
       row.textContent?.includes("Branch branch-1")
     );
     expect(
-      screen.queryByRole("button", { name: "Drag to reorder Branch branch-1" })
+      screen.queryByRole("button", {
+        name: manualReorderHandleLabel("Branch branch-1"),
+      })
     ).not.toBeInTheDocument();
     expect(branchRow?.querySelector("[role='checkbox']")).toBeNull();
     expect(branchRow?.querySelector("[style='width: 28px;']")).not.toBeNull();

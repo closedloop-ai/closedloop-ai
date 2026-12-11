@@ -27,10 +27,8 @@ import {
 const REPOSITORY_FULL_NAME_PATTERN = /^[^/\s]+\/[^/\s]+$/;
 const GIT_SHA_PATTERN = /^[0-9a-f]{40}$/i;
 
-/** Maximum decoded text bytes read for each side of an inline selected-PR diff. */
 export const BRANCH_SELECTED_PULL_REQUEST_FILE_CONTENT_MAX_BYTES = 1024 * 1024;
 
-/** Availability of a Branch selected-PR files or diff read. */
 export const BranchSelectedPullRequestReadAvailability = {
   Available: "available",
   Unavailable: "unavailable",
@@ -38,7 +36,6 @@ export const BranchSelectedPullRequestReadAvailability = {
 export type BranchSelectedPullRequestReadAvailability =
   (typeof BranchSelectedPullRequestReadAvailability)[keyof typeof BranchSelectedPullRequestReadAvailability];
 
-/** Truthfulness state for persisted expected rows versus loaded provider rows. */
 export const BranchSelectedPullRequestFileCompleteness = {
   Complete: "complete",
   Incomplete: "incomplete",
@@ -47,7 +44,6 @@ export const BranchSelectedPullRequestFileCompleteness = {
 export type BranchSelectedPullRequestFileCompleteness =
   (typeof BranchSelectedPullRequestFileCompleteness)[keyof typeof BranchSelectedPullRequestFileCompleteness];
 
-/** Application reconciliation reasons that are not provider evidence reasons. */
 export const BranchSelectedPullRequestFilePartialReason = {
   PersistedExpectedCountMismatch: "persisted_expected_count_mismatch",
 } as const;
@@ -55,7 +51,6 @@ export type BranchSelectedPullRequestFilePartialReason =
   | SelectedPullRequestFilePartialReason
   | (typeof BranchSelectedPullRequestFilePartialReason)[keyof typeof BranchSelectedPullRequestFilePartialReason];
 
-/** Why application-level file completeness cannot be determined. */
 export const BranchSelectedPullRequestCompletenessUnavailableReason = {
   InvalidExpectedCount: "invalid_expected_count",
   LoadedExceedsExpected: "loaded_exceeds_expected",
@@ -64,7 +59,6 @@ export const BranchSelectedPullRequestCompletenessUnavailableReason = {
 export type BranchSelectedPullRequestCompletenessUnavailableReason =
   (typeof BranchSelectedPullRequestCompletenessUnavailableReason)[keyof typeof BranchSelectedPullRequestCompletenessUnavailableReason];
 
-/** Availability of a gross additions/deletions value derived from known rows. */
 export const BranchSelectedPullRequestGrossTotalAvailability = {
   Available: "available",
   Unavailable: "unavailable",
@@ -72,7 +66,6 @@ export const BranchSelectedPullRequestGrossTotalAvailability = {
 export type BranchSelectedPullRequestGrossTotalAvailability =
   (typeof BranchSelectedPullRequestGrossTotalAvailability)[keyof typeof BranchSelectedPullRequestGrossTotalAvailability];
 
-/** Which boundary supplied a typed selected-PR read failure. */
 export const BranchSelectedPullRequestUnavailableSource = {
   Acquisition: "acquisition",
   Access: "access",
@@ -83,7 +76,6 @@ export const BranchSelectedPullRequestUnavailableSource = {
 export type BranchSelectedPullRequestUnavailableSource =
   (typeof BranchSelectedPullRequestUnavailableSource)[keyof typeof BranchSelectedPullRequestUnavailableSource];
 
-/** Why a bounded application acquisition was not admitted. */
 export const BranchSelectedPullRequestAcquisitionUnavailableReason = {
   BudgetExhausted: "acquisition_budget_exhausted",
 } as const;
@@ -101,7 +93,6 @@ const gitShaSchema = z
   .regex(GIT_SHA_PATTERN)
   .transform((value) => value.toLowerCase());
 
-/** Query accepted by the Branch selected-PR files route. */
 export const branchSelectedPullRequestFilesQuerySchema = z
   .object({
     repositoryFullName: repositoryFullNameSchema,
@@ -112,7 +103,6 @@ export type BranchSelectedPullRequestFilesQuery = z.infer<
   typeof branchSelectedPullRequestFilesQuerySchema
 >;
 
-/** Query accepted by the revision-pinned Branch selected-PR diff route. */
 export const branchSelectedPullRequestDiffQuerySchema =
   branchSelectedPullRequestFilesQuerySchema
     .extend({
@@ -151,7 +141,6 @@ export type BranchSelectedPullRequestGrossTotal =
       availability: typeof BranchSelectedPullRequestGrossTotalAvailability.Unavailable;
     };
 
-/** Slim file-list row that excludes provider patches and content references. */
 export type BranchSelectedPullRequestFile = Pick<
   SelectedPullRequestFile,
   | "path"
@@ -240,7 +229,6 @@ export type BranchSelectedPullRequestDiffResponse =
   | ContentUnavailable
   | ContentSidesUnavailable;
 
-/** Project landed evidence through the persisted Branch expected-count contract. */
 export function projectBranchSelectedPullRequestFiles(
   evidence: SelectedPullRequestEvidence,
   persistedExpected: number | null
@@ -270,7 +258,6 @@ export function projectBranchSelectedPullRequestFiles(
   };
 }
 
-/** Project landed immutable content evidence into the existing text-diff shape. */
 export function projectBranchSelectedPullRequestDiff(
   evidence: SelectedPullRequestEvidence,
   contentResult: SelectedPullRequestFileContentEvidenceResult
@@ -455,7 +442,6 @@ function projectContentSide(
   if (
     result.availability === SelectedPullRequestContentAvailability.Available
   ) {
-    // Reflective reads keep version-skewed classifications outside this TypeScript union reachable so they fail closed below.
     const classification = Reflect.get(result, "classification");
     if (
       classification === undefined ||
@@ -482,7 +468,6 @@ function validExpectedCount(value: number | null): value is number {
   return Number.isInteger(value) && (value ?? -1) >= 0;
 }
 
-/** Convert an existing user-access denial to the files/diff response vocabulary. */
 export function branchSelectedPullRequestAccessUnavailable(
   reason: GitHubAccessDenialReason,
   retryAfterSeconds?: number | null
@@ -495,7 +480,6 @@ export function branchSelectedPullRequestAccessUnavailable(
   };
 }
 
-/** Report an application acquisition denial without disguising it as provider failure. */
 export function branchSelectedPullRequestAcquisitionUnavailable(
   reason: BranchSelectedPullRequestAcquisitionUnavailableReason,
   retryAfterSeconds: number
@@ -511,7 +495,6 @@ export function branchSelectedPullRequestAcquisitionUnavailable(
   };
 }
 
-/** Convert landed evidence unavailability without changing its precision. */
 export function branchSelectedPullRequestEvidenceUnavailable(
   result: Exclude<
     SelectedPullRequestEvidenceResult,
@@ -544,11 +527,6 @@ function projectBranchSelectedPullRequestFile(
   };
 }
 
-/**
- * Query accepted by the revision-pinned Branch selected-PR checks route
- * (ISS-12278). `headSha` is the selected PR head the client's detail rendered,
- * so a head that moved between the two reads answers stale, not another head's checks.
- */
 export const branchSelectedPullRequestChecksQuerySchema =
   branchSelectedPullRequestFilesQuerySchema
     .extend({ headSha: gitShaSchema })
@@ -557,11 +535,6 @@ export type BranchSelectedPullRequestChecksQuery = z.infer<
   typeof branchSelectedPullRequestChecksQuerySchema
 >;
 
-/**
- * The checks query for a detail's selected PR, or `null` when the detail names
- * no selected PR at a valid head. ISS-12278: shared by the client's lazy checks
- * read and the server's inline enrichment for callers that have not opted in.
- */
 export function branchSelectedPullRequestChecksQueryForDetail(
   detail: BranchPageDetail
 ): BranchSelectedPullRequestChecksQuery | null {

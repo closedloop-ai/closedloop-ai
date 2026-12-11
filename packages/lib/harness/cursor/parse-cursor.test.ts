@@ -1,13 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseCursorTranscript } from "./parse-cursor";
 
-// The desktop suite exercises the Cursor parser through file I/O; these tests pin
-// the extracted browser-safe core (FEA-3710). It parses an in-memory line iterable
-// (no fs, no path), reads Cursor's fresh-shape token counts verbatim, derives the
-// project name from the cwd basename, and honors the no-timestamp null contract —
-// exactly as the desktop shell invokes it today (and as a future cloud renderer
-// will once Cursor is routed through this core).
-
 const LINES = [
   JSON.stringify({
     type: "session_meta",
@@ -69,8 +62,6 @@ describe("parseCursorTranscript (browser-safe core)", () => {
 
     expect(session.sessionId).toBe("cursor-sess");
     expect(session.entrypoint).toBe("cursor");
-    // Project name is the cwd basename, computed with the shared browser-safe
-    // baseName (no node:path) so desktop and cloud agree.
     expect(session.name).toBe("my-project");
     expect(session.model).toBe("claude-sonnet-4-6");
     expect(session.gitBranch).toBe("feature/x");

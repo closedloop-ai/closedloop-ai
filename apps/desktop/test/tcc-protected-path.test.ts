@@ -8,9 +8,6 @@ import {
   TCC_PROTECTED_HOME_SUBDIRS,
 } from "../src/shared/sandbox-policy.js";
 
-// ISS-11914: the subtree guard session discovery and attribution consult before
-// reading a file or spawning `git` under a transcript's recorded cwd.
-
 const home = os.homedir();
 
 const PROTECTED_ROOTS = [

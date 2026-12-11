@@ -2,10 +2,6 @@ import { DesktopProvisioningPlatform } from "@repo/api/src/types/electron";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { GET } from "@/app/desktop/provisioning-capability/route";
 import {
-  isDesktopManagedPopPlatformSupported,
-  isDesktopManagedPopProvisioningEnabled,
-} from "@/lib/desktop-managed-pop-provisioning";
-import {
   createMockRequest,
   createTestAuthContext,
 } from "../utils/auth-helpers";
@@ -19,19 +15,12 @@ vi.mock("@/lib/auth/with-any-auth", () => ({
       handler(authContext, request, context?.params ?? Promise.resolve({})),
 }));
 
-vi.mock("@/lib/desktop-managed-pop-provisioning");
-
 describe("GET /desktop/provisioning-capability", () => {
   beforeEach(() => {
-    vi.clearAllMocks();
     authContext = createTestAuthContext();
-    vi.mocked(isDesktopManagedPopPlatformSupported).mockImplementation(
-      (platform) => platform === DesktopProvisioningPlatform.Darwin
-    );
-    vi.mocked(isDesktopManagedPopProvisioningEnabled).mockResolvedValue(true);
   });
 
-  it("returns enabled only for supported macOS platform plus enabled flag", async () => {
+  it("reports automated provisioning disabled on the supported macOS platform", async () => {
     const response = await GET(
       createMockRequest({
         method: "GET",
@@ -44,22 +33,13 @@ describe("GET /desktop/provisioning-capability", () => {
     expect(await response.json()).toEqual({
       success: true,
       data: {
-        automatedManagedProvisioningEnabled: true,
+        automatedManagedProvisioningEnabled: false,
         supportedPlatform: DesktopProvisioningPlatform.Darwin,
       },
     });
-    expect(isDesktopManagedPopProvisioningEnabled).toHaveBeenCalledWith(
-      {
-        userId: authContext.user.id,
-        clerkUserId: authContext.user.clerkId,
-      },
-      DesktopProvisioningPlatform.Darwin
-    );
   });
 
-  it("fails closed for unsupported platforms even when the flag would be enabled", async () => {
-    vi.mocked(isDesktopManagedPopProvisioningEnabled).mockResolvedValue(true);
-
+  it("reports an unsupported platform with its reason", async () => {
     const response = await GET(
       createMockRequest({
         method: "GET",
@@ -77,6 +57,5 @@ describe("GET /desktop/provisioning-capability", () => {
         unsupportedReason: "unsupported_platform",
       },
     });
-    expect(isDesktopManagedPopProvisioningEnabled).not.toHaveBeenCalled();
   });
 });

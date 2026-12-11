@@ -12,20 +12,11 @@ import {
   SearchSurfaceModeKind,
 } from "./search-surface-v2-props";
 
-/**
- * ISS-9414 — the non-`Ready` states, said the same way on both shells.
- *
- * The copy is module-level, so a page and a palette cannot make two different
- * claims about one read. Chrome differs: a route body has room for the designed
- * `EmptyState`, a palette row does not.
- */
-
 type NonReadyState = Exclude<
   SearchSurfaceState,
   typeof SearchSurfaceState.Ready
 >;
 
-/** What every state body needs, whichever mode renders it. */
 type StateBodyProps = {
   onRetry: () => void;
   query: string;
@@ -136,9 +127,6 @@ function OverlayState({
               ? UNAVAILABLE_TITLE
               : `${REJECTED_QUERY_TITLE}: ${unavailableReason}`}
           </p>
-          {/* A `cmdk` option, not a loose button: `CommandList` is a listbox
-              whose arrow keys walk options only, so a bare control inside it
-              is unreachable from the keyboard the palette is driven by. */}
           {unavailableReason === null ? (
             <CommandItem onSelect={onRetry} value={RETRY_ITEM_VALUE}>
               {RETRY_LABEL}
@@ -160,11 +148,6 @@ function OverlayState({
   }
 }
 
-/**
- * A sixth `SearchSurfaceState` fails `tsc` here rather than falling into
- * whichever branch happens to be last — which, before this guard, would have
- * silently claimed an empty corpus in BOTH modes.
- */
 function assertEveryStateRendered(state: never): never {
   throw new Error(`SearchSurfaceV2 renders no body for state "${state}"`);
 }
@@ -172,20 +155,9 @@ function assertEveryStateRendered(state: never): never {
 const OVERLAY_LINE_CLASS =
   "flex items-center gap-2 px-3 py-6 text-muted-foreground text-sm";
 
-/** Kept out of the visible text so cmdk cannot match it against a query. */
 const RETRY_ITEM_VALUE = "search-surface-retry";
 
-/**
- * Names the state as a FAILURE TO ANSWER, never as an answer: this and
- * {@link NO_RESULTS_TITLE} must be different sentences, because the reader's
- * next move differs — retry, versus broaden the query.
- */
 const UNAVAILABLE_TITLE = "Couldn't load results";
-/**
- * The other unavailable: the transport worked and the SERVER refused the query.
- * Nothing is retryable until the query changes, so this branch renders the
- * server's own reason and no retry at all.
- */
 const REJECTED_QUERY_TITLE = "Couldn't run that query";
 const UNAVAILABLE_DESCRIPTION =
   "Something went wrong loading these results. Your query is fine; this is on our end.";
@@ -193,15 +165,6 @@ const RETRY_LABEL = "Try again";
 const NO_RESULTS_TITLE = "No results";
 const LOADING_LABEL = "Searching…";
 
-/**
- * Echoes the query back, so a reader sees WHICH question came back empty.
- *
- * The filter clause is PAGE-only (marisolashgrove review). The web page carries the
- * `type:` tokens and the type control beside this body; the Desktop palette
- * carries neither, so telling a palette reader to remove a filter names an
- * affordance that is not on their screen — and the next move it suggests is one
- * they cannot make.
- */
 function noResultsDescription(
   query: string,
   { canRemoveFilters }: { canRemoveFilters: boolean }

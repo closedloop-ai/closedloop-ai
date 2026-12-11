@@ -9,19 +9,11 @@ type IpcMainLike = {
 };
 
 type DesktopDevModeIpcDeps = {
-  /** Reject IPC events whose sender is not the trusted renderer window. */
   isTrustedSender: (sender: unknown) => boolean;
-  /** Validates and stores the payload; see `desktop-feature-flag-dev-mode.ts`. */
   setOverrides: (payload: unknown) => void;
   readCheckedKeys: () => string[];
 };
 
-/**
- * ISS-12048: the renderer's Dev Tools overrides in, main's checked flag keys
- * out. Only the trusted renderer window may write overrides; anything else is
- * refused before the payload is read. The payload itself is untrusted even
- * from that window, and main applies it only under its own eligibility check.
- */
 export function registerDesktopDevModeIpcHandlers(
   ipcMainLike: IpcMainLike,
   deps: DesktopDevModeIpcDeps

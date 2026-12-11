@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   setValue: vi.fn(),
   clearValue: vi.fn(),
   captureAnalytics: vi.fn(),
+  enqueueValue: vi.fn(),
 }));
 
 const tx = {
@@ -20,6 +21,12 @@ const tx = {
   customFieldValue: { findFirst: mocks.findFirst },
 };
 
+vi.mock(
+  "@/app/integrations/github/issue-sync/project-field-mutation-service",
+  () => ({
+    githubNativeProjectFieldService: { enqueueValue: mocks.enqueueValue },
+  })
+);
 vi.mock("@repo/database", () => ({
   withDb: Object.assign(vi.fn(), {
     tx: vi.fn((callback: (client: typeof tx) => unknown) => callback(tx)),

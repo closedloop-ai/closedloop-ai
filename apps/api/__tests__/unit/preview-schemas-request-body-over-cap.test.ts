@@ -36,9 +36,6 @@ const OVER_CAP_BODY = JSON.stringify(
   bodyOfBytes({ branch: PROBE_BRANCH }, PREVIEW_SCHEMA_REQUEST_MAX_BYTES + 1)
 );
 
-// ISS-11034: every route on this surface has to reach the monitored event, so
-// each is driven through its real handler. The throttle and the at-cap control
-// are pinned in `preview-schemas-route.test.ts`.
 describe("preview schema routes report a 413 to the monitored event", () => {
   beforeEach(() => {
     previewSchemaRequestBodyOverCapThrottle.clear();

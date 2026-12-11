@@ -1,10 +1,3 @@
-/**
- * @file segment-work-item-ref.test.ts
- * @description FEA-2272 (PLN-1197) unit tests for the PURE work-item resolver.
- * Covers the strict no-op on empty links, session-level slug fan-out, primary
- * and deterministic tie-break precedence, time-scoped refinement, the PR/branch
- * fallback gate (both states), commit exclusion, and order-independence.
- */
 import assert from "node:assert/strict";
 import { ACTIVITY_PHASE } from "@repo/api/src/types/activity-phase";
 import {
@@ -103,8 +96,6 @@ test("session-scoped slug fans out to every segment", () => {
 });
 
 test("the primary slug wins over a non-primary one for all segments", () => {
-  // FEA-9 is primary but sorts AFTER FEA-1 by code point, so a correct result
-  // proves primary beat the tie-break, not that it merely sorted first.
   const map = resolveSegmentWorkItemRefs(
     THREE,
     [slug("FEA-1", { isPrimary: false }), slug("FEA-9", { isPrimary: true })],
@@ -133,8 +124,6 @@ test("with no primary, the code-point-smallest slug wins deterministically", () 
 });
 
 test("a time-scoped slug refines only the segment whose span contains it", () => {
-  // Session primary is FEA-1; a second slug carries a per-occurrence timestamp
-  // inside segment B, so only B refines to it.
   const map = resolveSegmentWorkItemRefs(
     THREE,
     [slug("FEA-1", { isPrimary: true }), slug("FEA-2", { occurredAtMs: 150 })],
@@ -203,8 +192,6 @@ test("only FEA/PLN/PRD slugs are work items; PRO-*/SES-* are never stamped", () 
     "a project/session slug is not a work item"
   );
 
-  // A PRO-* alongside a real FEA-* must never displace it, even when marked
-  // primary (a non-work-item slug is filtered out before precedence applies).
   const mixed = resolveSegmentWorkItemRefs(
     THREE,
     [slug("PRO-7", { isPrimary: true }), slug("PLN-3")],
@@ -214,17 +201,11 @@ test("only FEA/PLN/PRD slugs are work items; PRO-*/SES-* are never stamped", () 
 });
 
 test("a work-item slug wider than five digits is still stamped (no width cap)", () => {
-  // The family prefix is the gate, not the number's width — the linker decides
-  // what is a valid slug. A capped pattern here would silently drop a linked
-  // session the day slug numbering grows past the cap.
   const map = resolveSegmentWorkItemRefs(THREE, [slug("FEA-123456")], []);
   assert.deepEqual(values(map), ["FEA-123456", "FEA-123456", "FEA-123456"]);
 });
 
 test("a time-scoped candidate refines only its own segment, never the whole session", () => {
-  // The ONLY candidate is scoped to segment B. Segments A and C have no unscoped
-  // candidate to fall back to, so they stay null — the scoped ref must not leak
-  // to the session level.
   const map = resolveSegmentWorkItemRefs(
     THREE,
     [slug("FEA-1", { occurredAtMs: 150 })],
@@ -247,21 +228,14 @@ test("shuffled candidates yield a byte-identical map (determinism)", () => {
     []
   );
   assert.deepEqual(values(forward), values(reversed));
-  // B refines to the time-scoped FEA-3; A and C take the primary FEA-1.
   assert.deepEqual(values(forward), ["FEA-1", "FEA-3", "FEA-1"]);
 });
 
-// --- FEA-4010 (AA-10): per-segment resolution from the mention stream ---------
-
-/** A work-item mention at `occurredAtMs`. */
 function mention(slugValue: string, occurredAtMs: number) {
   return { slug: slugValue, occurredAtMs };
 }
 
 test("AA-10: a session working TWO items splits per segment, not one winner", () => {
-  // The shape the audit found on 3927c8aa: a first-item stretch, then a second.
-  // No single-value-per-session rule can express this, which is why the old
-  // code-point tie-break stamped one slug across both halves.
   const map = resolveSegmentWorkItemRefs(
     THREE,
     [slug("FEA-1224"), slug("FEA-1189")],
@@ -271,8 +245,6 @@ test("AA-10: a session working TWO items splits per segment, not one winner", ()
 });
 
 test("AA-10: mention count decides, so one incidental mention cannot win", () => {
-  // FEA-1189 sorts FIRST and would have won the old code-point tie-break despite
-  // being mentioned once against FEA-1224's three times.
   const map = resolveSegmentWorkItemRefs(
     THREE,
     [slug("FEA-1224"), slug("FEA-1189")],
@@ -296,11 +268,6 @@ test("AA-10: the ref carries between mentions — work continues unmentioned", (
 });
 
 test("AA-10: the run before the first mention is filled from it", () => {
-  // Work on an item routinely starts before the item is NAMED — the ticket often
-  // first appears at commit or PR time. Leaving that opening run null discarded
-  // 32 of 35 correctly-labelled segments on a measured session. Backward-filling
-  // one known item cannot smear a second item's stretch: the next mention takes
-  // over from its own segment onward.
   const map = resolveSegmentWorkItemRefs(
     THREE,
     [slug("FEA-1224"), slug("FEA-1189")],
@@ -310,9 +277,6 @@ test("AA-10: the run before the first mention is filled from it", () => {
 });
 
 test("AA-10: an idle segment never carries a work item, but carry survives it", () => {
-  // Idle is not a gap in the label, it is the absence of work — the audit called
-  // out "every segment (including idle) carries work_item_ref". The segment AFTER
-  // the idle still continues the same item.
   const spans = [
     seg("A", 0, 100),
     seg("B", 100, 200, ACTIVITY_PHASE.Idle),
@@ -330,16 +294,11 @@ test("AA-10: an idle segment never carries a work item, but carry survives it", 
 });
 
 test("AA-10: a mention of an UNLINKED slug never labels anything", () => {
-  // The linker stays the authority on WHAT a session is linked to; occurrences
-  // only say WHEN. A slug seen in prose but never persisted as a link is not a
-  // work item for this session.
   const map = resolveSegmentWorkItemRefs(
     THREE,
     [slug("FEA-1224")],
     [mention("PLN-721", 10), mention("FEA-1224", 210)]
   );
-  // PLN-721 is mentioned FIRST and would otherwise seed the backward fill; only
-  // the linked FEA-1224 may label anything.
   assert.ok(
     !values(map).includes("PLN-721"),
     "an unlinked slug must never label a segment"
@@ -348,17 +307,11 @@ test("AA-10: a mention of an UNLINKED slug never labels anything", () => {
 });
 
 test("AA-10: with NO mentions the session-level fan-out is preserved", () => {
-  // A session identified only by cwd / branch / launch metadata links without
-  // ever being mentioned. That is a genuinely session-scoped label, not a smear.
   const map = resolveSegmentWorkItemRefs(THREE, [slug("FEA-1224")], []);
   assert.deepEqual(values(map), ["FEA-1224", "FEA-1224", "FEA-1224"]);
 });
 
 test("AA-10: the session-level fan-out still skips idle segments", () => {
-  // The fan-out path is reached when a session links via cwd / branch / launch
-  // metadata and never mentions the slug. Idle claims nothing there for the same
-  // reason it claims nothing on the occurrence path — the rule is about what a
-  // segment can honestly assert, not about how its label was derived.
   const map = resolveSegmentWorkItemRefs(
     [
       seg("A", 0, 100),
@@ -372,10 +325,6 @@ test("AA-10: the session-level fan-out still skips idle segments", () => {
 });
 
 test("AA-10: the backward-fill seed is the EARLIEST mention, not the array-first one", () => {
-  // Every production caller passes a time-sorted stream, so this guards the
-  // contract rather than a live path: the opening run precedes both mentions, and
-  // the stream is handed over later-first. Seeding by array position would label
-  // that opening run with the LATER ticket.
   const segments = [
     seg("A", 0, 100),
     seg("B", 100, 200),
@@ -384,12 +333,10 @@ test("AA-10: the backward-fill seed is the EARLIEST mention, not the array-first
   ];
   const candidates = [slug("FEA-1224"), slug("FEA-1189")];
   const unsorted = [mention("FEA-1189", 350), mention("FEA-1224", 250)];
-  // `values` reads the shared THREE fixture, so read this 4-segment map directly.
   const refs = (map: Map<string, string | null>) =>
     segments.map((s) => map.get(s.id) ?? null);
   const map = resolveSegmentWorkItemRefs(segments, candidates, unsorted);
   assert.deepEqual(refs(map), ["FEA-1224", "FEA-1224", "FEA-1224", "FEA-1189"]);
-  // …and the sorted stream every caller actually supplies agrees.
   assert.deepEqual(
     refs(
       resolveSegmentWorkItemRefs(segments, candidates, [...unsorted].reverse())

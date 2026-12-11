@@ -6,7 +6,6 @@ import {
   ArtifactDetailTab as ArtifactTab,
 } from "@repo/app/shared/lib/artifact-detail-tab";
 
-/** Branch's visible shell tabs and compatibility for existing detail links. */
 export const BRANCH_ARTIFACT_TABS = ARTIFACT_DETAIL_TABS;
 
 export const BRANCH_ARTIFACT_TAB_ALIASES = {

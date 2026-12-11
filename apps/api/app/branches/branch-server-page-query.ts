@@ -7,7 +7,6 @@ import {
 import { branchServerPageQuerySchema } from "@repo/api/src/types/branch-list-contract-schema";
 import type { BranchListQuery } from "./branch-list-query";
 
-/** Normalize one validated REST request into the strict shared page query. */
 export function toBranchServerPageQuery(
   query: BranchListQuery
 ): BranchServerPageQuery {
@@ -19,7 +18,6 @@ export function toBranchServerPageQuery(
     ...(query.endDate ? { endDate: query.endDate.toISOString() } : {}),
     ...(query.names ? { names: query.names } : {}),
     ...(query.owners ? { owners: query.owners } : {}),
-    ...(query.collaborators ? { collaborators: query.collaborators } : {}),
     ...(query.statuses ? { statuses: query.statuses } : {}),
     ...(query.pullRequests ? { pullRequests: query.pullRequests } : {}),
     ...(query.lastActiveRanges

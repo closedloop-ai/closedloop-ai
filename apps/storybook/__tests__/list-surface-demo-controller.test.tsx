@@ -1,15 +1,7 @@
-/**
- * Behavior tests for the list-surface demo paths the toolbar UI cannot reach:
- * the controller's `clearCategoryFilter` (the demo's `activeChips` is empty,
- * so no chip ever calls it) and grouping on a field no row carries.
- *
- * The controller is captured through a pass-through mock of the v2
- * `FilterPopover` and driven directly.
- */
 import type {
   TableFiltersController,
   TableFiltersViewModel,
-} from "@repo/design-system/components/ui/table-filters-v2";
+} from "@repo/design-system/components/ui/table-filters";
 import { EMPTY_TABLE_GROUPING } from "@repo/design-system/components/ui/table-toolbar-model";
 import { composeStory } from "@storybook/react";
 import { act } from "@testing-library/react";
@@ -30,11 +22,11 @@ const captured: {
 };
 
 vi.mock(
-  "@repo/design-system/components/ui/filter-popover-v2",
+  "@repo/design-system/components/ui/filter-popover",
   async (importOriginal) => {
     const actual =
       await importOriginal<
-        typeof import("@repo/design-system/components/ui/filter-popover-v2")
+        typeof import("@repo/design-system/components/ui/filter-popover")
       >();
     function CapturingFilterPopover(
       props: ComponentProps<typeof actual.FilterPopover>
@@ -47,15 +39,12 @@ vi.mock(
   }
 );
 
-/** `PAGE_SIZE` is 4, so an unfiltered first page holds four rows. */
 const UNFILTERED_FIRST_PAGE = ["ses_7b91", "ses_7b74", "ses_7b58", "ses_7b40"];
 const FAILED_ROW_IDS = SESSION_ROWS.filter(
   (row) => row.status === SessionStatus.Failed
 ).map((row) => row.id);
-/** No row owned by this owner is Failed, so with both filters nothing renders. */
 const OWNER_WITH_NO_FAILED_ROWS = "Ottilie Eastwick";
 const OWNER_FACET_ID = "owner";
-/** `partition` buckets a row with no value for the field under this key. */
 const MISSING_FIELD_GROUP_LABEL = "—";
 
 async function renderDemo(props: ComponentProps<typeof ListSurfaceDemo> = {}) {

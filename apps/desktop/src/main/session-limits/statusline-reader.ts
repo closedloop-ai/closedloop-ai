@@ -1,20 +1,3 @@
-/**
- * @file statusline-reader.ts
- * @description Producer that feeds the RICH `statusline` source into the
- * session-limit snapshot store (PRD-539, FEA-3523).
- *
- * The install script (`statusline-capture.js`) writes a point-in-time snapshot
- * to `<userData>/session-limits/statusline-snapshot.json` on every interactive
- * Claude render, but nothing read it back. This poller reads that file on a
- * low-frequency cadence (matching the renderer's ~5-minute refresh and the
- * store's staleness window), maps it into a {@link SessionLimitsSnapshot}, and
- * records it.
- *
- * FAIL-CLOSED: a missing, empty, corrupt, or stale file must NEVER throw or
- * record bogus data. The snapshot's `fetchedAtMs` is derived from the file's own
- * `fetchedAt` (falling back to mtime, then now), so a stale file naturally ages
- * out of the store's freshness window instead of masquerading as current.
- */
 import { promises as fs } from "node:fs";
 import { hasRenderableSessionLimit } from "../../shared/session-limits-channel.js";
 import { gatewayLog } from "../logging/gateway-logger.js";
@@ -27,33 +10,22 @@ import {
 
 const TAG = "session-limits-statusline-reader";
 
-/** Poll cadence: matches the renderer's ~5-minute refresh + store staleness. */
 export const STATUSLINE_POLL_MS_DEFAULT = 5 * 60 * 1000;
 
 export type StatuslineReaderDeps = {
-  /** Resolve the snapshot file path (defaults to the installer's location). */
   snapshotPath: () => string;
   store?: SessionLimitsSnapshotStore;
-  /** Current epoch ms (fallback capture time); defaults to `Date.now`. */
   now?: () => number;
   pollMs?: number;
   log?: (message: string) => void;
 };
 
 export type StatuslineReader = {
-  /** Read the file once and record a snapshot when present/valid. */
   readOnce: () => Promise<void>;
-  /** Begin polling (idempotent). */
   start: () => void;
-  /** Stop polling (idempotent). */
   stop: () => void;
 };
 
-/**
- * Derive the capture time (epoch ms) that drives store freshness. Prefer the
- * file's own `fetchedAt` ISO, then the file's mtime, then `nowMs`. A malformed
- * `fetchedAt` never yields a future/NaN timestamp.
- */
 function resolveFetchedAtMs(
   fileFetchedAt: unknown,
   mtimeMs: number,
@@ -71,12 +43,6 @@ function resolveFetchedAtMs(
   return nowMs;
 }
 
-/**
- * Create the statusline snapshot poller. Reads
- * `statusline-snapshot.json`, maps it, and records a RICH snapshot. All IO and
- * parse failures are swallowed (fail-closed): a bad read simply leaves the
- * store untouched.
- */
 export function createStatuslineReader(
   deps: StatuslineReaderDeps
 ): StatuslineReader {
@@ -98,7 +64,6 @@ export function createStatuslineReader(
       raw = contents;
       mtimeMs = stat.mtimeMs;
     } catch {
-      // Missing/unreadable file is the normal pre-install state — not an error.
       return;
     }
     let parsed: unknown;
@@ -123,13 +88,6 @@ export function createStatuslineReader(
         parsed,
         new Date(fetchedAtMs).toISOString()
       );
-      // FEA-3523: a valid-JSON file that lacks usable `rate_limits` (an older
-      // Claude Code/statusline payload, or malformed stdin the capture script
-      // still turns into `fiveHour: null`/`sevenDay: null`) maps to an all-null
-      // snapshot. Recording it would replace the last valid statusline sample
-      // (the store keeps only the freshest per source), yet the renderer hides
-      // all-null snapshots, so a single empty render would hide the bars until
-      // the next valid one. Skip empty snapshots.
       if (!hasRenderableSessionLimit(limits)) {
         return;
       }
@@ -147,13 +105,8 @@ export function createStatuslineReader(
     }
   }
 
-  // readOnce() already swallows all IO/parse failures internally; the extra
-  // `.catch` is a belt-and-braces guard so a rejected promise never surfaces as
-  // an unhandled rejection from the fire-and-forget poll tick.
   const tick = (): void => {
-    readOnce().catch(() => {
-      /* readOnce never rejects; guard defensively */
-    });
+    readOnce().catch(() => {});
   };
 
   return {
@@ -162,7 +115,6 @@ export function createStatuslineReader(
       if (interval) {
         return;
       }
-      // Read once immediately so a snapshot written before boot is picked up.
       tick();
       interval = setInterval(tick, pollMs);
       if (typeof interval === "object" && "unref" in interval) {

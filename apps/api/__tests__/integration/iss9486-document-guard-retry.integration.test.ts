@@ -1,14 +1,3 @@
-/**
- * ISS-9486 ruling 2 on `PUT /documents/{id}` against a real Postgres.
- *
- * The single-document write guards through a compare-and-set `where`. Ruling 2
- * widened that predicate to `status IN (expected, requested)` and
- * `(priority = expected OR priority = requested)`; a unit test can only pin the
- * shape handed to Prisma, so this proves Postgres answers it the way the rule
- * says: a retry of a committed write succeeds, and a stale guard still refuses.
- * The racing case commits for real: under an outer test transaction the row
- * lock the guarded write takes would be held by the harness and prove nothing.
- */
 import { ArtifactPriorityMutationErrorCode } from "@repo/api/src/types/artifact-priority-mutation";
 import { Priority } from "@repo/api/src/types/common";
 import { IssueStatus } from "@repo/api/src/types/document";
@@ -59,7 +48,6 @@ describe.skipIf(!hasDatabase)(
         );
 
         expect([first.ok, retry.ok]).toEqual([true, true]);
-        // The retry wrote nothing, so `@updatedAt` did not move.
         expect(afterRetry.updatedAt).toEqual(BACKDATED_AT);
         expect(moved.ok ? null : moved.error.code).toBe(
           DocumentStatusMutationErrorCode.StaleStatus
@@ -94,7 +82,6 @@ describe.skipIf(!hasDatabase)(
         );
 
         expect([first.ok, retry.ok]).toEqual([true, true]);
-        // The retry wrote nothing, so `@updatedAt` did not move.
         expect(afterRetry.updatedAt).toEqual(BACKDATED_AT);
         expect(moved.ok ? null : moved.error.code).toBe(
           ArtifactPriorityMutationErrorCode.StalePriority

@@ -21,7 +21,6 @@ import {
 const MINUTE_MS = 60_000;
 const BASE_MS = Date.parse("2026-01-01T00:00:00.000Z");
 
-/** An ISO timestamp `offsetMs` after a fixed epoch — no wall clock anywhere. */
 function at(offsetMs: number): string {
   return new Date(BASE_MS + offsetMs).toISOString();
 }
@@ -48,8 +47,6 @@ describe("ISS-5303: sortedTimes", () => {
   });
 
   test("drops unparseable timestamps instead of emitting NaN", () => {
-    // Every downstream arithmetic path assumes finite input; a NaN leaking
-    // through here would poison a whole session's score silently.
     assert.deepEqual(sortedTimes([at(1000), "not-a-timestamp", ""]), [
       BASE_MS + 1000,
     ]);
@@ -81,9 +78,6 @@ describe("ISS-5303: groupBursts collapses a typing burst into one episode", () =
   });
 
   test("the window slides off the episode END, not its start", () => {
-    // Three times 900ms apart span 1800ms total — more than the 1000ms
-    // threshold — yet they are one burst, because each is measured against the
-    // previous time rather than against the episode's opening timestamp.
     assert.deepEqual(groupBursts([0, 900, 1800], 1000), [
       { start: 0, end: 1800 },
     ]);
@@ -91,11 +85,6 @@ describe("ISS-5303: groupBursts collapses a typing burst into one episode", () =
 });
 
 describe("ISS-5303: the @repo/api math contract ancestorAutonomy relies on", () => {
-  // These were local copies inside autonomy-calibration.ts until ISS-5303
-  // pointed the harness at the canonical exports. `median` returning `null`
-  // rather than `undefined` on empty input is the one contract difference, and
-  // ancestorAutonomy's omitted-median branch is gated on it — so it is pinned
-  // here rather than assumed.
   test("median of no values is null, not undefined and not zero", () => {
     assert.equal(median([]), null);
   });
@@ -143,20 +132,12 @@ describe("ISS-5303: ancestorAutonomy reports no estimate without evidence", () =
   });
 
   test("a zero-span session scores 0 with the median term omitted", () => {
-    // One prompt sharing the only activity timestamp: every stretch is 0 and is
-    // filtered out, so `median([])` is null and the 0.45 median term never
-    // enters `parts`. The score is then the long-stretch share alone (0)
-    // renormalised over the 0.35 weight that did apply — not null, and not a
-    // NaN from dividing by a zero weight total.
     assert.equal(ancestorAutonomy([at(0)], [at(0)]), 0);
   });
 });
 
 describe("ISS-5303: ancestorAutonomy weighs stretch length against steering", () => {
   test("one prompt then an hour of unattended activity saturates at 100", () => {
-    // Exercises both clamp directions at once: the median stretch is 60min
-    // against a 15min target (400% -> 100) and the steering rate is below the
-    // light threshold (-11% -> 0, so the term contributes a full 100).
     assert.equal(ancestorAutonomy([at(0)], [at(0), at(60 * MINUTE_MS)]), 100);
   });
 
@@ -171,10 +152,6 @@ describe("ISS-5303: ancestorAutonomy weighs stretch length against steering", ()
   });
 
   test("the same episode count over short stretches scores far lower", () => {
-    // Identical shape to the case above — two episodes, one trailing stretch —
-    // but every stretch is 2min, under ANCESTOR_LONG_STRETCH_MS. The
-    // long-stretch share collapses to 0 and the steering rate rises to 15/hour,
-    // so stretch LENGTH, not episode count, is what moves the number.
     assert.ok(2 * MINUTE_MS < ANCESTOR_LONG_STRETCH_MS);
     assert.equal(
       ancestorAutonomy([at(0), at(2 * MINUTE_MS)], [at(0), at(4 * MINUTE_MS)]),
@@ -183,8 +160,6 @@ describe("ISS-5303: ancestorAutonomy weighs stretch length against steering", ()
   });
 
   test("ten prompts inside 18 minutes bottom out the steering term", () => {
-    // 30 interventions/hour is past ANCESTOR_HEAVY_STEERING_PER_HOUR, so the
-    // 0.2 term clamps to 0 from above.
     const prompts = Array.from({ length: 10 }, (_, index) =>
       at(index * 2 * MINUTE_MS)
     );
@@ -193,11 +168,6 @@ describe("ISS-5303: ancestorAutonomy weighs stretch length against steering", ()
   });
 
   test("prompts inside the burst window are one intervention, not two", () => {
-    // The only difference between these two calls is 40ms of prompt spacing
-    // straddling ANCESTOR_PROMPT_BURST_MS. Merged, the session is one episode
-    // followed by a single 19-minute stretch (100); split, it gains a 100ms
-    // stretch that is too short to count as long and a second episode that
-    // raises the steering rate.
     const activity = [at(0), at(20 * MINUTE_MS)];
     const merged = ancestorAutonomy(
       [at(0), at(ANCESTOR_PROMPT_BURST_MS - 30_000)],
@@ -245,8 +215,6 @@ describe("ISS-5303: scoreSession over its scoring branches", () => {
     assert.equal(scored.harness, null);
     assert.equal(scored.headless, true);
     assert.equal(scored.wallMinutes, 10);
-    // No prompts, so the ancestor column declines to estimate even though the
-    // production deriver is confident.
     assert.equal(scored.ancestor, null);
   });
 
@@ -275,8 +243,6 @@ describe("ISS-5303: scoreSession over its scoring branches", () => {
     assert.equal(scored.autonomy, 0);
     assert.equal(scored.steeringEpisodes, 0);
     assert.equal(scored.prompts, 1);
-    // Two timestamps, zero elapsed: the wall-span branch is taken and still
-    // yields 0, which is not the same code path as the empty-shell 0 above.
     assert.equal(scored.wallMinutes, 0);
     assert.equal(scored.ancestor, 0);
   });
@@ -294,15 +260,10 @@ describe("ISS-5303: scoreSession over its scoring branches", () => {
     assert.equal(scored.steeringEpisodes, 0);
     assert.equal(scored.prompts, 1);
     assert.equal(scored.wallMinutes, 10);
-    // The reference column deliberately disagrees: it discounts a run for
-    // having only one 10-minute stretch against its 15-minute target.
     assert.equal(scored.ancestor, 85);
   });
 
   test("a steered run splits attended time away from the agent", () => {
-    // Agent works 0-1min, human reads 1-3min, agent works 3-4min: half the
-    // attributed time is the person, so 50 — a real interior value, not a
-    // saturated 0 or 100.
     const scored = scoreSession(
       session({
         promptTimestamps: [at(0), at(3 * MINUTE_MS)],
@@ -324,9 +285,6 @@ describe("ISS-5303: scoreSession over its scoring branches", () => {
   });
 
   test("the ancestor column reads activityTimestamps, not the agent stream", () => {
-    // The two streams differ on purpose: `activityTimestamps` carries the
-    // prompts too. Feeding the agent-only stream to the ancestor would shorten
-    // its span and change its answer, so this pins which field it consumes.
     const prompts = [at(0), at(10 * MINUTE_MS)];
     const agentOnly = [at(20 * MINUTE_MS)];
     const scored = scoreSession(
@@ -354,8 +312,6 @@ describe("ISS-5303: scoreSession over its scoring branches", () => {
     );
 
     assert.equal(scored.prompts, 2);
-    // Identical to the single-parseable-prompt case above — the junk entry is
-    // counted in the corpus tally but never reaches the arithmetic.
     assert.equal(scored.autonomy, 100);
     assert.equal(scored.wallMinutes, 10);
     assert.equal(scored.ancestor, 85);
@@ -376,8 +332,6 @@ describe("ISS-5303: text normalises a SQLite column value", () => {
   });
 
   test("a non-string column value is null", () => {
-    // libsql hands back numbers, bigints, buffers and null for non-TEXT
-    // columns; none of them are usable as an id or a harness name.
     assert.equal(text(42), null);
     assert.equal(text(null), null);
     assert.equal(text(undefined), null);
@@ -386,11 +340,6 @@ describe("ISS-5303: text normalises a SQLite column value", () => {
 });
 
 describe("ISS-5303: the entrypoint actually uses the extracted lib", () => {
-  // autonomy-calibration.ts ends in an unguarded module-level `await main()`,
-  // so importing it here would run the harness against a real store. These are
-  // therefore structural, via the sanctioned TypeScript-AST mechanism — without
-  // them every test above stays green next to a shell that quietly kept its own
-  // copies of the helpers.
   const ENTRYPOINT = "autonomy-calibration.ts";
   const LIB = "autonomy-calibration-lib.ts";
 
@@ -404,8 +353,6 @@ describe("ISS-5303: the entrypoint actually uses the extracted lib", () => {
   });
 
   test("keeps no local copy of any moved helper", () => {
-    // A redeclaration would shadow the import, so the lib could be wrong — or
-    // deleted outright — while the harness kept printing numbers.
     const declared = declaredFunctionNames(parseDesktopScript(ENTRYPOINT));
 
     for (const moved of [
@@ -422,8 +369,6 @@ describe("ISS-5303: the entrypoint actually uses the extracted lib", () => {
         `${ENTRYPOINT} redeclares ${moved} instead of importing it`
       );
     }
-    // ...while the I/O half that CANNOT be extracted is still there, so this
-    // test fails loudly on a bad move rather than on an empty file.
     assert.deepEqual(declared, ["main", "snapshotStore", "loadSessionInputs"]);
   });
 
@@ -435,10 +380,6 @@ describe("ISS-5303: the entrypoint actually uses the extracted lib", () => {
   });
 
   test("the lib reuses the canonical math helpers rather than recreating them", () => {
-    // ISS-5303's reuse-don't-recreate constraint: `median` and `clampPercent`
-    // are canonical @repo/api exports. Re-adding local copies here is the
-    // regression this pins — it would also silently restore the old
-    // `undefined`-on-empty and NaN-passthrough contracts.
     const source = parseDesktopScript(LIB);
 
     assert.deepEqual(namedImportsFrom(source, "@repo/api/src/utils/math"), [

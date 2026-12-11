@@ -9,13 +9,6 @@ import { ensureValidAccessToken, googleService } from "../service";
 
 const FOLDER_ID_REGEX = /^[a-zA-Z0-9_-]+$/;
 
-/**
- * GET /integrations/google/files
- *
- * List Google Docs in a specific folder.
- * Requires folderId as a query parameter.
- * Returns list of files with id and name.
- */
 export const GET = withAnyAuth<
   Array<{ id: string; name: string }>,
   "/integrations/google/files"

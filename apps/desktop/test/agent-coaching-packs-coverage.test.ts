@@ -1,11 +1,3 @@
-/**
- * @file agent-coaching-packs-coverage.test.ts
- * @description ISS-10308: behavior pins for the coaching-pack store paths
- * agent-coaching-packs.test.ts does not reach: the folder-pick install, the
- * identity fallbacks, the listing and pointer guards, the distribution-install
- * dead ends, and the bundled-dir resolver. The bundled seed lives in
- * agent-coaching-packs-seed-coverage.test.ts.
- */
 import assert from "node:assert/strict";
 import type * as NodeFs from "node:fs";
 import {
@@ -23,7 +15,6 @@ import { afterEach, beforeEach, describe, test, vi } from "vitest";
 import {
   getActiveCoachingPack,
   installCoachingPack,
-  installCoachingPackFromDistribution,
   listInstalledCoachingPacks,
   readCoachingPackManifest,
   resolveBundledCoachingPacksDir,
@@ -31,9 +22,6 @@ import {
 } from "../src/main/agent-monitor/agent-coaching-packs.js";
 import { createTempDirManager } from "./helpers/temp-dir.js";
 
-// Only cpSync is hooked, and only while a test sets an override: a real copy
-// always leaves a readable manifest behind, so the "copy landed nothing"
-// guards are unreachable without replacing the copy itself.
 const fsHooks = vi.hoisted(() => ({
   cpSyncOverride: null as null | (() => void),
 }));
@@ -289,57 +277,6 @@ describe("installCoachingPack", () => {
     assert.throws(() => installCoachingPack(source, packsDir), {
       message: `coaching pack failed to install: ${path.join(packsDir, "token-coach")}`,
     });
-    assert.equal(existsSync(path.join(packsDir, "active.json")), false);
-  });
-});
-
-describe("installCoachingPackFromDistribution dead ends", () => {
-  test("a name that cannot slugify returns null and creates no store", () => {
-    const source = writePack(path.join(root, "src"), {
-      name: "active",
-      signals: ["s"],
-    });
-
-    assert.equal(
-      installCoachingPackFromDistribution(source, packsDir, true),
-      null
-    );
-    assert.equal(existsSync(packsDir), false);
-  });
-
-  // Pins current behavior; looks odd because a slug directory with no valid
-  // manifest blocks the install for good: the copy runs only when the
-  // directory is missing or the installed version differs, and a broken
-  // install has no version to differ from.
-  test("an existing slug directory with no manifest is not repaired", () => {
-    mkdirSync(path.join(packsDir, "token-coach"), { recursive: true });
-    const source = writePack(path.join(root, "src"), {
-      name: "token-coach",
-      version: "1.0.0",
-      signals: ["s"],
-    });
-
-    assert.equal(
-      installCoachingPackFromDistribution(source, packsDir, true),
-      null
-    );
-    assert.deepEqual(readdirSync(path.join(packsDir, "token-coach")), []);
-    assert.equal(existsSync(path.join(packsDir, "active.json")), false);
-  });
-
-  test("a copy that throws returns null and writes no pointer", () => {
-    const source = writePack(path.join(root, "src"), {
-      name: "token-coach",
-      signals: ["s"],
-    });
-    fsHooks.cpSyncOverride = () => {
-      throw new Error("EACCES: simulated");
-    };
-
-    assert.equal(
-      installCoachingPackFromDistribution(source, packsDir, true),
-      null
-    );
     assert.equal(existsSync(path.join(packsDir, "active.json")), false);
   });
 });

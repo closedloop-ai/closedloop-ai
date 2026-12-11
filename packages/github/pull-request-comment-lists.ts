@@ -23,14 +23,7 @@ import {
 } from "./pull-request-comment-pages";
 import { readReviewThreadMetadata } from "./review-thread-lookup";
 
-/** PLN-2122 decision 4: at most 50 pages of 100 rows (5,000 rows) per list. */
 export const MAX_COMPLETE_LIST_PAGES = 50;
-/**
- * Every GraphQL request one review-thread read may make, thread pages and
- * per-thread comment pages together. Past the first, each request covers 100
- * more review comments (a thread holds at least one), so a pull request with
- * at most 5,000 review comments needs at most 50.
- */
 export const MAX_REVIEW_THREAD_METADATA_REQUESTS = 50;
 const COMPLETE_LIST_BOUNDS: GitHubPageBounds = {
   pageSize: 100,
@@ -38,12 +31,6 @@ const COMPLETE_LIST_BOUNDS: GitHubPageBounds = {
   verifyStable: true,
 };
 
-/**
- * Every row the provider returned. `complete` is false when the page ceiling
- * stopped the read, or when a deletion mid-read may have shifted a row past
- * the pages read (`shifted`), so a row missing from `items` is not evidence of
- * deletion.
- */
 export type GitHubCompleteList<T> = GitHubPageRead<T>;
 
 export async function listAllPullRequestIssueComments(
@@ -75,10 +62,6 @@ export async function listAllPullRequestIssueComments(
   }
 }
 
-/**
- * Review comments with their review-thread id and resolution. The list is
- * complete only when the review-thread read also reached its last page.
- */
 export async function listAllPullRequestReviewComments(
   octokit: Octokit,
   owner: string,
@@ -125,11 +108,6 @@ export async function listAllPullRequestReviewComments(
   }
 }
 
-/**
- * A review with its author's full identity. The established review DTO keeps
- * only the login and avatar; a stored review summary is attributed to the same
- * provider identity the review webhook names, which needs the GitHub user id.
- */
 export type GitHubPullRequestReviewWithAuthor = GitHubPullRequestReview & {
   author: GitHubCommentAuthor | null;
 };

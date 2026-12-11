@@ -1,20 +1,3 @@
-/**
- * @file ingest-import-session-timeout.test.ts
- * @description ISS-4410 regression: a single historical `importSession` write
- * that never settles must NOT wedge the whole boot-import sweep at the first of
- * N sources. The desktop reproduction was "import stuck at 1/1545, 0 bytes
- * synced" — the first Claude session's DB-host write was accepted but never
- * completed, so the unbounded `await this.importer.importSession(...)` in the
- * historical import loop never returned, the single serial write queue blocked
- * every later write behind it, and the harness made no further progress.
- *
- * The fix bounds the historical import write (`historicalImportSessionTimeoutMs`):
- * a wedged session resolves as a `failed` import after the bound so the loop
- * advances to the next source, the wedged source is left UNMARKED (retries on the
- * next launch), and the good sources still import. These tests assert that
- * behavior — the loop advances, the surviving sources import, and the wedged
- * source is not marked seen — rather than scanning source text.
- */
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -26,21 +9,11 @@ import { deferred } from "./deferred.js";
 import { fakeCollector, makeSession } from "./normalized-session-test-utils.js";
 import { waitForCondition } from "./wait-for-condition.js";
 
-// A tiny bound keeps the test fast and deterministic: the wedged write never
-// resolves, so the ONLY way the second source imports is via the timeout path.
 const TEST_IMPORT_TIMEOUT_MS = 40;
 const WAIT_TIMEOUT_MS = 4000;
 
-async function noopCooperativeDelay(): Promise<void> {
-  // No pacing pauses — keep the import loop tight for the test.
-}
+async function noopCooperativeDelay(): Promise<void> {}
 
-/**
- * Resolve when `predicate()` holds, or throw after `WAIT_TIMEOUT_MS`. The bound
- * throws (never falls through silently) per the desktop test:node determinism
- * rule, so a regression that reintroduces the wedge fails loudly instead of a
- * later assertion seeing stale state.
- */
 function waitUntil(predicate: () => boolean): Promise<void> {
   return waitForCondition(
     predicate,
@@ -56,15 +29,9 @@ test("ISS-4410: a wedged first-session import does not stall the boot import; th
   const goodSource = join(dir, "good.jsonl");
   writeFileSync(wedgedSource, "{}\n");
   writeFileSync(goodSource, "{}\n");
-  // The import loop processes sources newest-mtime first, so make the WEDGED
-  // source the newest — it is the "stuck at 1/N" first item. Without the bound,
-  // its unresolved import blocks the loop before the good source is reached.
   utimesSync(goodSource, new Date(1_000_000), new Date(1_000_000));
   utimesSync(wedgedSource, new Date(2_000_000), new Date(2_000_000));
 
-  // The first source's importSession never resolves (the DB-host-write-wedge
-  // reproduction). Without the bound, this await would block the whole loop and
-  // the good source would never import.
   const wedged = deferred<ImportResult>();
   const importAttempts: string[] = [];
   const completedImports: string[] = [];
@@ -75,7 +42,7 @@ test("ISS-4410: a wedged first-session import does not stall the boot import; th
         importSession: (session) => {
           importAttempts.push(session.sessionId);
           if (session.sessionId === "wedged-session") {
-            return wedged.promise; // never resolves
+            return wedged.promise;
           }
           completedImports.push(session.sessionId);
           return { skipped: false, reactivated: false };
@@ -103,15 +70,10 @@ test("ISS-4410: a wedged first-session import does not stall the boot import; th
     });
 
     manager.start();
-    // The loop must reach and complete the GOOD source despite the wedged first
-    // source — the whole point of the bound.
     await waitUntil(() => completedImports.includes("good-session"));
     await manager.stop();
-    // Let stop() settle the never-resolving wedged promise's rejection path.
     wedged.resolve({ skipped: false, reactivated: false });
 
-    // Both sources were attempted, and the good one landed — the sweep advanced
-    // past the wedged first source instead of stalling at 1/N.
     assert.ok(
       importAttempts.includes("wedged-session"),
       "the wedged first source's session import was attempted"
@@ -127,8 +89,6 @@ test("ISS-4410: the wedged source is left unmarked so it retries on the next lau
   const wedgedSource = join(dir, "wedged.jsonl");
   writeFileSync(wedgedSource, "{}\n");
 
-  // First pass: the single source's import wedges → the bound fires → the source
-  // is treated as a failed import and MUST NOT be marked seen.
   const wedged = deferred<ImportResult>();
   let firstPassResolved = false;
   const secondPassImports: string[] = [];
@@ -138,7 +98,7 @@ test("ISS-4410: the wedged source is left unmarked so it retries on the next lau
       importer: {
         importSession: (session) => {
           if (!firstPassResolved) {
-            return wedged.promise; // wedge the first pass
+            return wedged.promise;
           }
           secondPassImports.push(session.sessionId);
           return { skipped: false, reactivated: false };
@@ -160,18 +120,12 @@ test("ISS-4410: the wedged source is left unmarked so it retries on the next lau
     });
 
     firstManager.start();
-    // Wait for the bound to fire (the wedged write never resolves, so the pass
-    // can only settle via the timeout). Give it several timeout windows.
     await new Promise((resolve) =>
       setTimeout(resolve, TEST_IMPORT_TIMEOUT_MS * 6)
     );
     await firstManager.stop();
     wedged.resolve({ skipped: false, reactivated: false });
 
-    // Second pass over the SAME stateDir (so the persisted catchup cache is
-    // reused). Because the wedged source was never marked seen, a clean import
-    // must re-attempt and import it — proving the failure did not silently drop
-    // the source.
     firstPassResolved = true;
     const secondManager = new CollectorManager({
       importer: {
@@ -214,11 +168,6 @@ test("ISS-4410 (whitlockk review): a genuine importSession rejection aborts the 
   const laterSource = join(dir, "later.jsonl");
   writeFileSync(rejectingSource, "{}\n");
   writeFileSync(laterSource, "{}\n");
-  // Process the REJECTING source first (newest mtime). A DB-host transport /
-  // lifecycle rejection (which the main-process proxy raises, not the child
-  // importer) must propagate and abort the pass — the pre-ISS-4410 behavior —
-  // rather than being swallowed into `failed` and retried once per remaining
-  // source. Observable signal: the later source is NOT attempted this pass.
   utimesSync(laterSource, new Date(1_000_000), new Date(1_000_000));
   utimesSync(rejectingSource, new Date(2_000_000), new Date(2_000_000));
 
@@ -259,11 +208,7 @@ test("ISS-4410 (whitlockk review): a genuine importSession rejection aborts the 
     });
 
     manager.start();
-    // The rejection propagates out of importSources and is caught by the boot
-    // driver, which aborts this harness pass. Wait until the rejecting source
-    // was attempted, then confirm the later source was NOT reached this pass.
     await waitUntil(() => importAttempts.includes("rejecting-session"));
-    // Give any (incorrect) continue-to-next-source path a chance to run.
     await new Promise((resolve) =>
       setTimeout(resolve, TEST_IMPORT_TIMEOUT_MS * 4)
     );
@@ -295,10 +240,6 @@ test("ISS-4410 (whitlockk review): a synchronous importer throw aborts without l
       importer: {
         importSession: (session) => {
           importAttempts.push(session.sessionId);
-          // A synchronous throw happens before the returned promise exists. It
-          // must route through the same reject/cleanup path so the bound's timer
-          // is cleared and can never later log a spurious timeout for this
-          // already-failed session.
           throw new Error("synchronous db-host failure");
         },
       },
@@ -320,7 +261,6 @@ test("ISS-4410 (whitlockk review): a synchronous importer throw aborts without l
 
     manager.start();
     await waitUntil(() => importAttempts.includes("sync-throw-session"));
-    // Wait well past the bound so a leaked timer would have fired its log.
     await new Promise((resolve) =>
       setTimeout(resolve, TEST_IMPORT_TIMEOUT_MS * 6)
     );

@@ -1,7 +1,3 @@
-/**
- * Rich selected-PR body used to prove the prototype's accepted safe-GFM
- * behavior without changing linked-artifact membership or acquisition.
- */
 export const STRUCTURED_PR_DESCRIPTION = `# Summary
 
 This PR includes **formatted delivery evidence** for the selected pull request.

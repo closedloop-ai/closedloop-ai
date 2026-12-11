@@ -1,14 +1,3 @@
-/**
- * @file session-detail-link-reads-coverage.test.ts
- * @description ISS-8730 coverage for session-detail-link-reads.ts: the
- * session-scoped branch-link and document-link reads a session detail pane
- * needs beyond what the batch sync loader carries. Exercised against a
- * recording mock of DbHostPrisma's `sessionArtifactLink.findMany`, so the
- * query shape and the dedupe/mapping logic are pinned without a real SQLite
- * fixture.
- *
- * Pins CURRENT behavior only; does not change apps/desktop source.
- */
 import assert from "node:assert/strict";
 import {
   ArtifactRefTargetKind,
@@ -24,7 +13,6 @@ import {
   createSessionDetailLinkReaders,
   readSessionBranchLinkKeys,
   readSessionDocumentArtifactRefs,
-  SESSION_BRANCH_LINK_KEY_SCAN_LIMIT,
   SESSION_DOCUMENT_LINK_SCAN_LIMIT,
 } from "../src/main/database/session-detail-link-reads.js";
 
@@ -77,21 +65,14 @@ function branchLinkRow(overrides: {
 }
 
 describe("readSessionBranchLinkKeys", () => {
-  test("sends the scan-limit-bounded, newest-first query scoped to branch-write methods", async () => {
+  test("sends the unbounded, newest-first query scoped to branch-write methods", async () => {
     const { prisma, calls } = createRecordingPrisma([]);
     await readSessionBranchLinkKeys(prisma, "session-1");
     assert.equal(calls.length, 1);
     const [call] = calls;
     assert.deepEqual(call.orderBy, [{ observedAt: "desc" }]);
-    assert.equal(call.take, SESSION_BRANCH_LINK_KEY_SCAN_LIMIT);
+    assert.equal(call.take, undefined);
 
-    // Asserted WHOLE, not field by field. The mapping cases below feed
-    // `artifactLinks` to the mapper directly, so the query never runs in them —
-    // which leaves both predicates that actually decide `hasLocalPublication`
-    // unpinned unless they are pinned here. Drop the nested
-    // `artifactLinks.where` and any link on the branch counts as a push, so a
-    // session that only READ a branch starts reporting it published; drop
-    // `branchName: { not: null }` and branch-less artifacts enter the scan.
     assert.deepEqual(call.where, {
       sessionId: "session-1",
       method: { in: [...BRANCH_WRITE_METHOD_VALUES] },
@@ -153,7 +134,6 @@ describe("readSessionBranchLinkKeys", () => {
 
   test("dedupe: a later-observed UNPUBLISHED duplicate never downgrades an already-published entry", async () => {
     const { prisma } = createRecordingPrisma([
-      // newest-observed-first, as the query itself returns rows.
       branchLinkRow({ firstPushedAt: "2026-01-01T00:00:00.000Z" }),
       branchLinkRow({ firstPushedAt: null, pushLinkCount: 0 }),
     ]);
@@ -163,9 +143,6 @@ describe("readSessionBranchLinkKeys", () => {
   });
 
   test("dedupe: a later-observed PUBLISHED duplicate upgrades an earlier unpublished entry", async () => {
-    // ISS-5617 review #4650: recency alone cannot pick a winner between two
-    // candidate rows for the same identity, so publication status can override
-    // observation order.
     const { prisma } = createRecordingPrisma([
       branchLinkRow({ firstPushedAt: null, pushLinkCount: 0 }),
       branchLinkRow({ firstPushedAt: "2026-01-01T00:00:00.000Z" }),
@@ -179,8 +156,6 @@ describe("readSessionBranchLinkKeys", () => {
     const { prisma } = createRecordingPrisma([
       branchLinkRow({ repoFullName: "acme/repo-a", branchName: "feature/x" }),
       branchLinkRow({ repoFullName: "acme/repo-b", branchName: "feature/x" }),
-      // A duplicate of the FIRST identity, arriving third: the Map updates the
-      // existing key's value in place rather than moving it to the end.
       branchLinkRow({
         repoFullName: "acme/repo-a",
         branchName: "feature/x",
@@ -203,8 +178,6 @@ describe("readSessionDocumentArtifactRefs", () => {
     assert.equal(calls.length, 1);
     const [call] = calls;
     assert.deepEqual(call.orderBy, [{ createdAt: "asc" }]);
-    // ISS-9863: LIMIT + 1, so a full read is observed as an overflow rather
-    // than mistaken for a session with exactly LIMIT links.
     assert.equal(call.take, SESSION_DOCUMENT_LINK_SCAN_LIMIT + 1);
     assert.equal(SESSION_DOCUMENT_LINK_SCAN_LIMIT, MAX_SYNCED_ARTIFACT_REFS);
     const where = call.where as {
@@ -267,8 +240,6 @@ describe("readSessionDocumentArtifactRefs", () => {
     );
     const { prisma } = createRecordingPrisma(rows);
     const read = await readSessionDocumentArtifactRefs(prisma, "session-1");
-    // The store held more ROWS than the ceiling; whether the extra row would
-    // have folded to a ref is unknowable from the probe, so no total is claimed.
     assert.equal(read.truncated, true);
     assert.equal(read.refs.length, SESSION_DOCUMENT_LINK_SCAN_LIMIT);
   });

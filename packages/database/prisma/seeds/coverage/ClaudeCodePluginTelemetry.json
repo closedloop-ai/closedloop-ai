@@ -1,0 +1,4 @@
+{
+  "status": "skipped",
+  "reason": "No screen reads it; ISS-14302 stores harness-reported plugin identities for plain-SQL reconciliation only."
+}

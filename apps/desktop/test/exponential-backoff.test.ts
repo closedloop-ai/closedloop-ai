@@ -1,11 +1,3 @@
-/**
- * @file exponential-backoff.test.ts
- * @description FEA-3795: unit coverage for the shared exponential-backoff ladder
- * (`exponentialBackoffMs`) that now backs BOTH the transcript-sync file retry
- * schedule and the agent-session dead-letter retry schedule. Asserts the base,
- * doubling, cap, monotonicity, defensive count-clamp, and overflow-safety, plus
- * that both call sites delegate to the shared helper (SSOT).
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import {
@@ -51,7 +43,6 @@ test("exponentialBackoffMs: clamps at maxMs and stays there (monotonic)", () => 
 test("exponentialBackoffMs: a non-positive or fractional count behaves like the first attempt", () => {
   assert.equal(exponentialBackoffMs(0, BASE, MAX), BASE);
   assert.equal(exponentialBackoffMs(-5, BASE, MAX), BASE);
-  // A fractional count floors to the same integer attempt.
   assert.equal(
     exponentialBackoffMs(2.9, BASE, MAX),
     exponentialBackoffMs(2, BASE, MAX)

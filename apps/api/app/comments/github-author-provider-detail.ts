@@ -11,7 +11,6 @@ const githubAuthorProviderDetailSchema = z.looseObject({
   actorType: z.unknown().optional(),
 });
 
-/** Reads canonical actor type from optional persisted provider metadata. */
 export function parseGitHubAuthorProviderDetailActorType(
   value: unknown
 ): GitHubActorType | undefined {
@@ -22,10 +21,6 @@ export function parseGitHubAuthorProviderDetailActorType(
   return normalizeGitHubActorType(parsed.data.actorType);
 }
 
-/**
- * Merges authoritative actor evidence into provider metadata. Missing evidence
- * returns `undefined` so callers omit the database update entirely.
- */
 export function mergeGitHubAuthorProviderDetail(
   existing: unknown,
   actorType: GitHubActorType | undefined
@@ -41,7 +36,6 @@ export function mergeGitHubAuthorProviderDetail(
   };
 }
 
-/** A GitHub comment's stored external author, read in the given organization only. */
 export function githubCommentExternalAuthorSelect(organizationId: string) {
   return {
     where: { organizationId },
@@ -73,3 +67,17 @@ export function toBranchPrCommentAuthor(author: {
     ...(actorType ? { actorType } : {}),
   };
 }
+
+export function githubAuthorDisplayName(author: {
+  providerLogin: string;
+  displayName: string | null;
+}): string | undefined {
+  const login = author.providerLogin.toLowerCase();
+  if (login === UNKNOWN_GITHUB_USER_LOGIN || login === GITHUB_GHOST_LOGIN) {
+    return;
+  }
+  return author.displayName ?? author.providerLogin;
+}
+
+export const UNKNOWN_GITHUB_USER_LOGIN = "unknown-github-user";
+const GITHUB_GHOST_LOGIN = "ghost";

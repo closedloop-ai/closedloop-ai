@@ -12,13 +12,6 @@ const STEP_BUDGET_MS = 30_000;
 const SHELL_ENTRY_TIMEOUT_MS = 240_000;
 const SIDEBAR_TOGGLE_LABELS = /^(Expand|Collapse) sidebar$/;
 
-/**
- * Empty-hash startup lands on Dashboard, whatever the workspace experience.
- *
- * Both launches below are kept deliberately: the v2 assignment used to be what
- * decided the landing (present -> Dashboard, absent -> Sessions), so running
- * the flag both ways is what proves it no longer moves the destination.
- */
 test.describe("workspace-experience shell entry", () => {
   test("empty-hash startup routes to Dashboard without the v2 assignment", async () => {
     test.setTimeout(SHELL_ENTRY_TIMEOUT_MS);

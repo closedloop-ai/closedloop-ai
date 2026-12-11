@@ -1,4 +1,5 @@
 import { ARTIFACT_STATUS_UNKNOWN_LABEL } from "@repo/api/src/types/artifact-status-display";
+import { BranchStatus } from "@repo/api/src/types/branch";
 import { Priority } from "@repo/api/src/types/common";
 import type { DocumentWithProject } from "@repo/api/src/types/document";
 import {
@@ -104,7 +105,6 @@ describe("groupByMode — status", () => {
     };
     const [section] = groupByMode([featureItem], identity, GroupByMode.Status);
 
-    // "IN_PROGRESS" → "In Progress", not the raw enum value.
     expect(section.descriptor.label).toBe("In Progress");
     expect(section.descriptor.artifactType).toBe(DocumentType.Feature);
   });
@@ -280,15 +280,6 @@ describe("GROUP_BY_LABELS", () => {
   });
 });
 
-/**
- * ISS-9437 — status section order must be TOTAL, so the headers a reader sees do
- * not depend on which row the API happened to return first.
- *
- * Every pair below shares a root AND is a `statusDisplayRank` miss on BOTH
- * sides, which is the only shape that exercises the third tiebreak: a pair with
- * distinct display ranks (Approved vs Executed) is separated at level 2 and
- * would pass this file without the fix.
- */
 const ROOT_FIRST_GROUP_OPTIONS = rootFirstTableViewOrdering(
   STORED_SESSION_STATUS_ROW_OPTIONS
 ).groupOptions;
@@ -304,7 +295,7 @@ const TYING_SECTION_PAIRS: Array<{
       branchRow("branch-merged", GitHubPRState.Merged),
       sessionRow("session-inactive", "inactive"),
     ],
-    expected: ["MERGED", "inactive"],
+    expected: ["inactive", BranchStatus.Merged],
   },
   {
     name: "project COMPLETED vs ARCHIVED (both done)",
@@ -329,27 +320,12 @@ describe("groupByMode — root-first status sections are insertion-order indepen
     });
 
     test(`${pair.name} really does tie without the descriptor-key tiebreak`, () => {
-      // The counterfactual. With no root resolver the sections fall back to the
-      // raw display rank alone, both sides miss it, and `Array#sort`'s stability
-      // hands the answer to whichever row arrived first — which is exactly the
-      // defect the third level removes. If this stopped being true, the case
-      // above would be passing for a reason unrelated to the fix.
       const forward = sectionKeys(pair.rows, {});
       const reversed = sectionKeys([pair.rows[1], pair.rows[0]], {});
       expect(forward).not.toEqual(reversed);
     });
   }
 
-  /*
-   * ISS-10364 (operator ruling, 2026-09-23/24) retired `waiting` as a distinct
-   * displayed session status: "Unparsable status are already converted to
-   * Active on import. Don't distinguish between active and stale", then "let's
-   * drop waiting as well." A raw `WAITING` row and a raw `ACTIVE` row used to
-   * tie on root and need the descriptor-key tiebreak to land in two ordered
-   * sections — that pair is gone from `TYING_SECTION_PAIRS` above because they
-   * no longer tie at all: both now resolve to the SAME "active" section. This
-   * pins the merge as a counterfactual rather than silently dropping the case.
-   */
   test("ISS-10364: a legacy WAITING row merges into the same section as ACTIVE, not its own", () => {
     expect(
       sectionKeys(
@@ -363,18 +339,15 @@ describe("groupByMode — root-first status sections are insertion-order indepen
   });
 
   test("orders the bands by root BEFORE it reaches the tiebreak", () => {
-    // A `todo` section sorts ahead of a `done` one even though both raw statuses
-    // are misses and the `done` key sorts FIRST by code unit — so the key can
-    // only be reading as the third level, never the first.
     expect(
       sectionKeys(
         [
-          branchRow("branch-merged", GitHubPRState.Merged),
-          projectRow("project-not-started", ProjectStatus.NotStarted),
+          branchRow("branch-closed", BranchStatus.Closed),
+          branchRow("branch-draft", BranchStatus.Draft),
         ],
         ROOT_FIRST_GROUP_OPTIONS
       )
-    ).toEqual(["NOT_STARTED", "MERGED"]);
+    ).toEqual([BranchStatus.Draft, BranchStatus.Closed]);
   });
 });
 

@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 import { ArtifactFlag } from "../artifact-flags";
 
 describe("ArtifactFlag", () => {
-  it("defines exactly the four canonical artifact flag keys", () => {
+  it("defines exactly the two remaining canonical artifact flag keys", () => {
     expect(Object.keys(ArtifactFlag).sort()).toEqual(
-      ["Branches", "BranchDetail", "Documents", "Issues"].sort()
+      ["Branches", "BranchDetail"].sort()
     );
   });
 
@@ -17,8 +17,6 @@ describe("ArtifactFlag", () => {
 
   it("pins the exact PostHog flag keys", () => {
     expect(ArtifactFlag).toEqual({
-      Documents: "documents-nav",
-      Issues: "issues-nav",
       Branches: "branches-nav",
       BranchDetail: "branch-detail-page",
     });

@@ -22,7 +22,6 @@ const mocks = vi.hoisted(() => ({
   }),
   prismaPg: vi.fn(),
   runSeed: vi.fn(() => Promise.resolve()),
-  seedCuratedCatalogItems: vi.fn(() => Promise.resolve()),
   ensureBootstrapUser: vi.fn(),
   resolveSeedConnectionTarget: vi.fn(
     (): {
@@ -92,10 +91,6 @@ vi.mock("../../../../generated/client", async (importOriginal) => {
 });
 
 vi.mock("../../index", () => ({ runSeed: mocks.runSeed }));
-
-vi.mock("../../curated-catalog", () => ({
-  seedCuratedCatalogItems: mocks.seedCuratedCatalogItems,
-}));
 
 vi.mock("../../bootstrap", async (importOriginal) => {
   const actual = await importOriginal<typeof BootstrapModule>();
@@ -249,8 +244,6 @@ describe("runSeedProgram — bootstrap branch", () => {
       organizationId: "00000000-0000-4000-8000-000000000009",
       userId: "00000000-0000-4000-8000-00000000000a",
     });
-    // Echo the requested identity so the assertion below pins what
-    // applyBootstrapTarget handed to resolveSeedTarget, not a fixture default.
     mocks.resolveSeedTarget.mockImplementationOnce((_prisma, options) =>
       Promise.resolve({
         organizationId: options.organizationId ?? "",
@@ -275,7 +268,6 @@ describe("runSeedProgram — bootstrap branch", () => {
         userId: "00000000-0000-4000-8000-00000000000a",
       })
     );
-    // A well-formed email redacts to only its domain half.
     expect(logger.log).toHaveBeenCalledWith(
       expect.stringContaining("<redacted>@example.test")
     );

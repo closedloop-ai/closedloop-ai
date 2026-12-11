@@ -1,23 +1,9 @@
-/**
- * Coverage for the inline-image-aware request reader.
- *
- * The contract is narrow and easy to get wrong: the byte cap applies ONLY once a
- * top-level, non-empty `inlineImages` array has actually been observed. A
- * content-only document request may legitimately be large and must not be
- * rejected; an image-bearing one must be cut off before base64 consumes
- * unbounded memory. That is why this ships a real streaming JSON scanner rather
- * than a substring test — and the cases below are the ones a substring test
- * would get wrong.
- */
-
 import { describe, expect, it } from "vitest";
 import {
   hasInlineImageInputs,
   readInlineImageAwareRequestText,
 } from "./inline-image-request-body";
 
-/** A Request whose body streams `text` in fixed-size chunks, so the scanner is
- *  exercised across chunk boundaries rather than seeing one buffer. */
 function streamingRequest(text: string, chunkSize = 8): Request {
   const bytes = new TextEncoder().encode(text);
   let offset = 0;
@@ -54,7 +40,6 @@ describe("hasInlineImageInputs", () => {
     expect(hasInlineImageInputs(null)).toBe(false);
     expect(hasInlineImageInputs(undefined)).toBe(false);
     expect(hasInlineImageInputs("string")).toBe(false);
-    // An array is typeof "object" — the guard must reject it explicitly.
     expect(hasInlineImageInputs([{ inlineImages: [1] }])).toBe(false);
   });
 });
@@ -83,8 +68,6 @@ describe("readInlineImageAwareRequestText — bodyless and small requests", () =
 
 describe("readInlineImageAwareRequestText — the cap is conditional", () => {
   it("does NOT cap a large body with no inlineImages key", async () => {
-    // The whole point: a legacy content-only request may exceed the cap and
-    // must still be read in full.
     const body = JSON.stringify({ content: "x".repeat(5000) });
 
     const result = await read(body, 100);
@@ -95,7 +78,6 @@ describe("readInlineImageAwareRequestText — the cap is conditional", () => {
   });
 
   it("does NOT cap when inlineImages is present but EMPTY", async () => {
-    // An empty array is not an image-bearing request, so the cap stays off.
     const body = JSON.stringify({
       inlineImages: [],
       content: "y".repeat(5000),
@@ -130,8 +112,6 @@ describe("readInlineImageAwareRequestText — the cap is conditional", () => {
 
 describe("readInlineImageAwareRequestText — only a TOP-LEVEL key counts", () => {
   it("ignores an inlineImages key nested inside another object", async () => {
-    // A substring match would cap this; the scanner must not, because the
-    // top-level request carries no images.
     const body = JSON.stringify({
       metadata: { inlineImages: [{ dataBase64: "q".repeat(5000) }] },
     });
@@ -175,7 +155,6 @@ describe("readInlineImageAwareRequestText — only a TOP-LEVEL key counts", () =
   });
 
   it("matches a top-level key that follows a nested object", async () => {
-    // Depth must return to 1 for the key to be seen as top-level.
     const body = JSON.stringify({
       metadata: { nested: { deep: true } },
       inlineImages: [{ dataBase64: "z".repeat(5000) }],
@@ -189,10 +168,6 @@ describe("readInlineImageAwareRequestText — only a TOP-LEVEL key counts", () =
 
 describe("readInlineImageAwareRequestText — JSON string escapes in the key", () => {
   it("decodes a non-standard escape to the bare character, so the key still matches", async () => {
-    // `\s` is not a standard JSON escape, and decodeJsonSimpleEscape falls
-    // through to the character itself — so `"inlineImage\s"` decodes to
-    // `inlineImages` and IS the target. Pinned because it means the cap cannot
-    // be dodged by escaping a letter of the key.
     const body = `{"inlineImage\\s":[{"d":"${"z".repeat(5000)}"}]}`;
 
     const result = await read(body, 100);
@@ -209,7 +184,6 @@ describe("readInlineImageAwareRequestText — JSON string escapes in the key", (
   });
 
   it("resolves a \\u escape so an obfuscated key still matches", async () => {
-    // `i` is `i` — the same key spelled to defeat a substring match.
     const body = `{"\\u0069nlineImages":[{"d":"${"z".repeat(5000)}"}]}`;
 
     const result = await read(body, 100);
@@ -240,8 +214,6 @@ describe("readInlineImageAwareRequestText — JSON string escapes in the key", (
 
 describe("readInlineImageAwareRequestText — reader failure", () => {
   it("degrades to the bytes read so far rather than throwing", async () => {
-    // A mid-stream transport error must not turn a document save into a 500;
-    // the caller gets what arrived and parses (or fails) on its own terms.
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
         controller.enqueue(new TextEncoder().encode('{"content":"partial'));

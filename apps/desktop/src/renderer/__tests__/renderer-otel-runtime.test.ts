@@ -86,9 +86,6 @@ describe("renderer OTel runtime", () => {
     const runtime = createRendererOtelRuntime({ exportTelemetry });
 
     const error = new Error("early renderer failed");
-    // Pin the stack: the runner's own frames are machine-dependent, and the
-    // sanitizer now substitutes each location in place rather than blanking the
-    // field, so an unpinned stack makes this an unstable exact assertion.
     error.stack = "Error: failed at /Users/example/project/app.ts";
 
     runtime.reportException({ error });
@@ -110,10 +107,6 @@ describe("renderer OTel runtime", () => {
         },
       ],
     });
-    // ISS-6329: a pre-start exception that lands successfully is the renderer's
-    // one unambiguous "main is up now" signal, so the drain now boots the tracer
-    // provider behind it. That is exactly one extra call — the bootstrap probe —
-    // and pinning it here keeps the count exact rather than merely loosened.
     expect(exportTelemetry).toHaveBeenCalledTimes(2);
     expect(exportTelemetry.mock.calls[1]?.[0].records[0]?.name).toBe(
       "desktop.renderer.otel.bootstrap"
@@ -424,7 +417,6 @@ describe("renderer render-commit telemetry", () => {
     const exportTelemetry = vi.fn<ExportTelemetry>(async () => okResult());
     const runtime = createRendererOtelRuntime({ exportTelemetry });
 
-    // Below the 0.1 rate → kept.
     randomSpy.mockReturnValue(0.05);
     runtime.reportRenderCommit({
       ...baseEvent,
@@ -433,7 +425,6 @@ describe("renderer render-commit telemetry", () => {
     await flushMicrotasks();
     expect(exportTelemetry).toHaveBeenCalledTimes(2);
 
-    // At/above the 0.1 rate → dropped.
     randomSpy.mockReturnValue(0.5);
     runtime.reportRenderCommit({
       ...baseEvent,

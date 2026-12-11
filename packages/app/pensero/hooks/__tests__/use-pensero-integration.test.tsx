@@ -1,20 +1,3 @@
-/**
- * ISS-8007 / #6030 — the Pensero credential mutations opt out of the shared
- * QueryClient's default error toast.
- *
- * The card reports failures itself, deliberately: the server's own sentence
- * ("must be an absolute https:// URL with no query string, fragment, or
- * embedded username/password") is the actionable one, and `getFriendlyError`
- * replaces it with generic copy. Without the opt-out an admin gets BOTH toasts
- * for one failure, which is what whitlockk and codex flagged.
- *
- * Every case runs against a real `makeQueryClient()` — the same factory the web
- * shell builds its client from — so the default handler these hooks are opting
- * out of is genuinely installed. A hand-rolled `new QueryClient()` has no
- * default `mutations.onError` at all, and every assertion below would pass
- * against a hook that had never set the flag.
- */
-
 import { PENSERO_INTEGRATION_PATH } from "@repo/api/src/types/pensero-integration";
 import { makeQueryClient } from "@repo/app/shared/query/query-client";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -99,8 +82,6 @@ describe("useSetPenseroCredential", () => {
     await waitFor(() => expect(result.current.isError).toBe(true));
 
     expect(mockToastError).not.toHaveBeenCalled();
-    // The rejection still reaches the caller, which is what lets the card show
-    // the server's own message. Suppressing the toast must not swallow the error.
     expect((result.current.error as Error).message).toBe(REJECTION);
   });
 });
@@ -139,13 +120,6 @@ describe("useRemovePenseroCredential", () => {
   });
 });
 
-/**
- * The control that makes the two `not.toHaveBeenCalled()` assertions above mean
- * something. It drives a mutation with NO meta through the same client, the same
- * toast mock, and the same rejection: if the default handler were not installed
- * — a broken mock, a changed factory — this would go red and the suppression
- * cases would be exposed as vacuous rather than staying green.
- */
 describe("the default handler this opts out of", () => {
   it("toasts a rejected mutation that has not set the flag", async () => {
     const client = makeQueryClient();

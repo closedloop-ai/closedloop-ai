@@ -1,14 +1,3 @@
-/**
- * @file agent-monitor-db-ahead-status.test.ts
- * @description ISS-4714 — the DB-ahead-of-app startup path. Drives the REAL
- * migration runner to the forward-migration-guard refusal (a local DB carrying a
- * migration this build does not include), proves that failure is classified as
- * the DB-ahead condition, and that the runtime-status IPC payload built from it
- * reports a FAILED / update-required Agent Monitor status — never a healthy one.
- *
- * Uses `node:test` (not vitest) because it exercises the on-disk libSQL runner,
- * mirroring `migration-runner.test.ts`.
- */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -29,6 +18,8 @@ import {
   buildAgentMonitorFailureStatus,
   DesktopMigrationError,
   isDbAheadOfAppError,
+  MigrationRefusalKind,
+  userFacingMigrationRefusal,
 } from "../src/main/lifecycle/migration-refusal.js";
 import {
   type AgentMonitorRuntimeStatus,
@@ -84,18 +75,11 @@ async function seedTracking(
   }
 }
 
-// Build the runtime-status IPC payload from a fixed Agent Monitor status. Only
-// the fields this test asserts on are real; the rest are inert stubs (the
-// trusted `GetRuntimeStatus` reads them but the test does not assert them). The
-// partial cast is sanctioned by AGENTS.md for impractical-to-build test shapes.
 function buildRuntimeStatusPayload(
   agentMonitor: AgentMonitorRuntimeStatus,
   dashboardReady: boolean
 ): unknown {
   const handlers = new Map<string, IpcHandler>();
-  // Only the fields this test reads are real; the rest are inert stubs the
-  // trusted `GetRuntimeStatus` reads but the test does not assert. The partial
-  // cast is sanctioned by AGENTS.md for impractical-to-build test shapes.
   const deps: Partial<RuntimeInfoIpcDeps> = {
     isTrustedSender: () => true,
     getAppVersion: () => "0.0.0-test",
@@ -103,7 +87,6 @@ function buildRuntimeStatusPayload(
     getNodeUuid: () => "2f1c8f8e-3b7a-4c1d-9e2f-5a6b7c8d9e0f",
     settingsStore: {
       getAllFlags: () => ({}),
-      getRelayOrigin: () => "",
       getApiOrigin: () => "",
       getSandboxBaseDirectory: () => "",
     } as RuntimeInfoIpcDeps["settingsStore"],
@@ -118,7 +101,6 @@ function buildRuntimeStatusPayload(
       }),
     getActivePort: () => 0,
     getCloudStatus: () => ({ state: "idle" }),
-    getCloudCommandsPaused: () => false,
     getCloudConnectionEnabled: () => false,
     getConnectionSecurityStatus: () => ({ mode: "standard", detail: "" }),
     isServerAlive: () => false,
@@ -142,9 +124,6 @@ function buildRuntimeStatusPayload(
     }),
     getDashboardReady: () => dashboardReady,
     getAgentMonitorStatus: () => agentMonitor,
-    // ISS-5768: the runtime-status payload now also carries the whole-app sync
-    // backlog. Unknown here — this suite is about the DB-ahead status, and an
-    // unsampled burn-down is what a refusing-to-start app would report anyway.
     getCloudReadReadiness: () => unknownCloudReadReadiness(),
   };
 
@@ -167,8 +146,6 @@ afterAll(async () => {
 
 test("a DB-ahead migration history is classified as the DB-ahead condition", async () => {
   const db = await freshDb();
-  // The store recorded a migration this build's bundle does not ship — a DB
-  // created by a NEWER Desktop build. The forward-guard must refuse.
   await seedTracking(db, [
     { name: M1.name, checksum: M1.checksum },
     { name: "0099_from_the_future", checksum: "a".repeat(64) },
@@ -229,8 +206,6 @@ test("the runtime status for the DB-ahead failure is FAILED + dbAhead, not healt
     "the failed status must carry a user-facing reason"
   );
 
-  // The status must reach the renderer through the runtime-status IPC payload,
-  // and it must not simultaneously claim the dashboard/sync is ready.
   const payload = buildRuntimeStatusPayload(status, false);
   assert.ok(
     payload && typeof payload === "object",
@@ -254,5 +229,49 @@ test("a non-DB-ahead boot error is NOT classified as DB-ahead", () => {
     status.dbAhead,
     false,
     "a generic failure must not surface the update-required state"
+  );
+});
+
+test("ISS-13909: a checksum-drift refusal marks the status as an inconsistent migration history", async () => {
+  const db = await freshDb();
+  await seedTracking(db, [{ name: M1.name, checksum: "b".repeat(64) }]);
+
+  let caught: unknown;
+  try {
+    await runDesktopMigrations(db, {
+      migrations: [M1],
+      baselineStatements: [],
+      baselineMigrations: [],
+      legacySentinelTable: "widgets",
+    });
+  } catch (error) {
+    caught = error;
+  }
+
+  assert.ok(caught instanceof DesktopMigrationError);
+  assert.equal(caught.kind, MigrationRefusalKind.ChecksumDrift);
+  const status = buildAgentMonitorFailureStatus(caught);
+  assert.equal(status.inconsistentMigrationHistory, true);
+  assert.equal(status.dbAhead, false);
+  assert.equal(
+    status.reason,
+    userFacingMigrationRefusal(MigrationRefusalKind.ChecksumDrift)
+  );
+});
+
+test("ISS-13909: only checksum drift and a history gap mark an inconsistent migration history", () => {
+  const marked = Object.values(MigrationRefusalKind).filter(
+    (kind) =>
+      buildAgentMonitorFailureStatus(new DesktopMigrationError(kind, "detail"))
+        .inconsistentMigrationHistory === true
+  );
+  assert.deepEqual(marked.sort(), [
+    MigrationRefusalKind.ChecksumDrift,
+    MigrationRefusalKind.HistoryGap,
+  ]);
+  assert.equal(
+    "inconsistentMigrationHistory" in
+      buildAgentMonitorFailureStatus(new Error("unrelated boot failure")),
+    false
   );
 });

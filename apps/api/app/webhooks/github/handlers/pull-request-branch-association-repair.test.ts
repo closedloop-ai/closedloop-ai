@@ -76,17 +76,6 @@ describe("repairPullRequestBranchAssociationInTransaction", () => {
     expect(tx.pullRequestDetail.findFirst).not.toHaveBeenCalled();
   });
 
-  // ISS-7973, OPEN PRODUCT DECISION — these assertions pin what the code does
-  // TODAY, not what it should do. The throw below propagates out of the webhook
-  // transaction to the route's catch at apps/api/app/webhooks/github/route.ts
-  // :169-177, which answers 500, so GitHub re-delivers the same payload and the
-  // same untrustworthy timestamp fails again. Whether an untrustworthy
-  // producer clock should instead be a 200-skip (accept the delivery, do no
-  // repair) is unresolved on ISS-7973; a human decides it on the PR. Note this
-  // is the one throw here driven by payload-supplied input rather than by a
-  // value that is impossible by construction. If the decision changes, these
-  // three cases must be rewritten deliberately — do not weaken them to green a
-  // behaviour change.
   it("throws today on an unparseable incoming timestamp, before the provider lock is taken", async () => {
     const tx = createRepairTx();
 
@@ -152,13 +141,6 @@ describe("repairPullRequestBranchAssociationInTransaction", () => {
     expect(tx.branchDetail.findFirst).not.toHaveBeenCalled();
   });
 
-  // This arm is a post-lock RACE check, not a plain staleness refusal. The
-  // caller already rejects `incoming < stored` before it ever reaches this
-  // function (isAuthoritativeRelinkDelivery, pull-request-handler.ts:578-583),
-  // so the re-read here exists only to catch a writer that won the provider
-  // lock first and advanced githubUpdatedAt while this delivery queued behind
-  // it. That is why the read must stay ordered AFTER the lock acquisition, and
-  // why the arm is not redundant with the caller's filter.
   it("refuses the relink when a competing writer advanced githubUpdatedAt while this delivery waited on the provider lock", async () => {
     const tx = createRepairTx({
       pullRequest: {
@@ -200,22 +182,25 @@ describe("repairPullRequestBranchAssociationInTransaction", () => {
     expect(mocks.relinkBranch).toHaveBeenCalledTimes(1);
   });
 
-  // ISS-12344 (Perrin Upcott's ruling 2026-10-09, "Move it") replaced the
-  // decline this case used to pin: the shared GitHub-head refile looks the
-  // head Branch up by repository name and moves the PR under it.
   it("hands the PR to the GitHub-head refile when no Branch carries this repository id", async () => {
     const tx = createRepairTx({ branch: null });
     const client = asTransactionClient(tx);
-    mocks.refileUnderHead.mockResolvedValue(true);
+    const collectAssigned = vi.fn();
+    const rows = [{ artifactId: "head-branch", assigneeId: "owner" }];
+    mocks.refileUnderHead.mockImplementation((_tx, input) => {
+      input.collectAssigned?.(rows);
+      return true;
+    });
 
     await expect(
       repairPullRequestBranchAssociationInTransaction(
         client,
-        createRepairInput()
+        createRepairInput({ collectAssigned })
       )
     ).resolves.toBe(true);
 
     expect(mocks.refileUnderHead).toHaveBeenCalledWith(client, {
+      collectAssigned,
       organizationId: ORGANIZATION_ID,
       pullRequestDetailId: PULL_REQUEST_DETAIL_ID,
       head: {
@@ -224,6 +209,7 @@ describe("repairPullRequestBranchAssociationInTransaction", () => {
         updatedAt: INCOMING_UPDATED_AT,
       },
     });
+    expect(collectAssigned).toHaveBeenCalledExactlyOnceWith(rows);
     expect(mocks.relinkBranch).not.toHaveBeenCalled();
   });
 
@@ -329,18 +315,14 @@ const HEAD_BRANCH = "feat/iss-7973";
 const PULL_REQUEST_NUMBER = 7973;
 const PULL_REQUEST_DETAIL_ID = "019ff7a1-6d02-70aa-b4c8-51d3e9a26b7f";
 
-/** What the caller believes the projection points at. */
 const CURRENT_BRANCH_ARTIFACT_ID = "019ff7a1-8f14-7333-9d6b-0e2a75c1f488";
-/** What the stored projection row actually points at — arm (e) compares this. */
 const PROJECTED_BRANCH_ARTIFACT_ID = "019ff7a1-a126-7444-bf0a-3c81d6e29a02";
-/** What the provider says the head ref resolves to. */
 const AUTHORITATIVE_BRANCH_ARTIFACT_ID = "019ff7a1-c238-7555-8e75-9b40f7c3d611";
 
 const TRUSTED_NOW = new Date("2026-08-25T12:00:00.000Z");
 const INCOMING_UPDATED_AT = new Date("2026-08-25T11:30:00.000Z");
 const STORED_UPDATED_AT = new Date("2026-08-25T10:00:00.000Z");
 
-/** Not exported by the module under test, so it is spelled once here. */
 const UNTRUSTED_TIMESTAMP_MESSAGE =
   "pull request relink timestamp is not trustworthy";
 
@@ -400,7 +382,6 @@ function asTransactionClient(tx: RepairTx): TransactionClient {
   return tx as unknown as TransactionClient;
 }
 
-/** Vitest's deterministic invocation sequence number, never a clock reading. */
 function firstCallOrder(mock: Mock): number {
   return mock.mock.invocationCallOrder[0];
 }

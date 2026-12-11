@@ -14,12 +14,6 @@ import {
   type TranscriptPrepareResult,
 } from "../src/shared/transcript-read-contract.js";
 
-/**
- * ISS-12135 bug 55: a tracked transcript whose file is gone was logged as a
- * path that "failed the trusted-transcript-root check". The refusal itself is
- * unchanged; only the log now says which of the two it was.
- */
-
 const testRoot = mkdtempSync(path.join(tmpdir(), "transcript-refusal-log-"));
 afterAll(() => rmSync(testRoot, { recursive: true, force: true }));
 afterEach(() => vi.restoreAllMocks());
@@ -46,9 +40,7 @@ describe("localFallbackRefusalMessage", () => {
 
 describe("the transcript read handler's refusal log", () => {
   it("logs a missing tracked file as missing, and still refuses to read it", async () => {
-    const warn = vi.spyOn(gatewayLog, "warn").mockImplementation(() => {
-      // keep test output quiet
-    });
+    const warn = vi.spyOn(gatewayLog, "warn").mockImplementation(() => {});
     const handler = registerHandler(path.join(testRoot, "never-written.jsonl"));
 
     const result = await handler(TRUSTED_EVENT, {
@@ -87,12 +79,10 @@ function registerHandler(localPath: string) {
       getIdentity: () => ({ userId: "u1", organizationId: "org-1" }),
       resolveApiOrigin: () => "https://api.closedloop.test",
       cacheDir: path.join(testRoot, "cache"),
-      // The cloud copy is not readable, so the handler tries the local file.
       fetchImpl: (() =>
         Promise.resolve(new Response("{}", { status: 404 }))) as typeof fetch,
       now: () => 1_700_000_000_000,
       getLocalTranscriptPath: () => Promise.resolve(localPath),
-      // The production resolver refuses a path that does not resolve.
       resolveTrustedTranscriptPath: () => null,
     }
   );

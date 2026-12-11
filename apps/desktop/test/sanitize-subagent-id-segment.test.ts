@@ -1,12 +1,3 @@
-/**
- * @file sanitize-subagent-id-segment.test.ts
- * @description ISS-5099 review: `sanitizeSubagentIdSegment` is the ONE shared
- * sanitizer both agent-id minting lanes use — write-core's `agents`-row ids and
- * component-invocations' `parserAgentId` — so its contract (character class +
- * 160-char slice) is load-bearing for the invocation `agent_id` FK. This pins
- * that contract; the two lanes import the same symbol from
- * `import-metadata-builders.ts`, so they cannot drift from each other.
- */
 import assert from "node:assert/strict";
 import { describe, test } from "vitest";
 import { sanitizeSubagentIdSegment } from "../src/main/database/import-metadata-builders.js";

@@ -3,7 +3,6 @@ import {
   DocumentStatus,
   DocumentType,
 } from "@repo/api/src/types/document";
-import { UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY } from "@repo/api/src/types/universal-artifact-status-flag";
 import { FeatureFlagAdapterProvider } from "@repo/app/shared/feature-flags/provider";
 import { createStaticFeatureFlagAdapter } from "@repo/app/shared/feature-flags/static-feature-flag-adapter";
 import { DOCUMENT_STATUS_LABELS } from "@repo/app/shared/lib/artifact-status-labels";
@@ -61,7 +60,7 @@ function renderUniversalStatus(
     ...render(
       <FeatureFlagAdapterProvider
         adapter={createStaticFeatureFlagAdapter({
-          enabledFlags: [UNIVERSAL_ARTIFACT_STATUS_FLAG_KEY],
+          enabledFlags: [],
         })}
       >
         <StatusMetadataSection
@@ -83,16 +82,14 @@ describe("StatusMetadataSection accessible names (FEA-3963)", () => {
   test("status pill announces the field label plus its value", () => {
     renderHorizontal();
 
-    // Screen reader hears "Status: Approved" rather than just "Approved".
     expect(
-      screen.getByRole("combobox", { name: "Status: Approved" })
+      screen.getByRole("button", { name: "Status: Approved" })
     ).toBeInTheDocument();
   });
 
   test("assignee pill announces the field label plus its value", () => {
     renderHorizontal();
 
-    // Colon form matches the sibling Status/Priority pills in the metadata bar.
     expect(
       screen.getByRole("combobox", { name: "Assignee: Marisol Ashgrove" })
     ).toBeInTheDocument();
@@ -101,7 +98,6 @@ describe("StatusMetadataSection accessible names (FEA-3963)", () => {
   test("assignee pill keeps the field label when unassigned", () => {
     renderHorizontal({ assignee: null });
 
-    // Unassigned falls back to the placeholder, still prefixed by the label.
     expect(
       screen.getByRole("combobox", { name: "Assignee: Select assignee..." })
     ).toBeInTheDocument();
@@ -110,8 +106,6 @@ describe("StatusMetadataSection accessible names (FEA-3963)", () => {
   test("vertical (sidebar) assignee control also announces its field label", () => {
     renderVertical();
 
-    // Sidebar layout must not announce the value alone — it carries the same
-    // "Assignee: <value>" accessible name as the horizontal bar.
     expect(
       screen.getByRole("combobox", { name: "Assignee: Marisol Ashgrove" })
     ).toBeInTheDocument();

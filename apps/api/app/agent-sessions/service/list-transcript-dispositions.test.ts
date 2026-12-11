@@ -16,6 +16,13 @@ vi.mock("@repo/database", async () => {
   return databaseModuleMock();
 });
 
+vi.mock("./session-list-compiled-read", async () => {
+  const { compiledSessionListReadModuleMock } = await import(
+    "@/__tests__/support/agent-sessions/service.test-mocks"
+  );
+  return compiledSessionListReadModuleMock();
+});
+
 vi.mock("@repo/observability/telemetry/metrics", async () => {
   const { telemetryModuleMock } = await import(
     "@/__tests__/support/agent-sessions/service.test-mocks"
@@ -26,14 +33,6 @@ vi.mock("@repo/observability/telemetry/metrics", async () => {
 const PAUSED_SESSION_ID = "33333333-3333-7333-8333-333333333333";
 const OBSERVED_AT = new Date("2026-07-28T22:11:00.000Z");
 
-/**
- * ISS-9884: the MAIN Sessions list is the third producer of the verdict, and
- * the one the badge and the list label actually read. It is driven end to end
- * here — the real `loadListTranscriptVerdicts` runs against the mocked
- * `findMany`, the real fold derives the verdict, and the real projection
- * stamps the row — rather than re-deriving the map in the test, which would
- * prove nothing about the wiring.
- */
 describe("the Sessions list carries the transcript disposition reason (ISS-9884)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -83,8 +82,6 @@ describe("the Sessions list carries the transcript disposition reason (ISS-9884)
   });
 
   it("keeps retries_exhausted mapping to failedPermanent, reason and all", async () => {
-    // The old-client control: an installed desktop that never upgrades keeps
-    // sending this label and must keep getting exactly today's verdict.
     installSkipped(TranscriptSkipReason.RetriesExhausted);
 
     const result = await agentSessionsService.findSessions({
@@ -101,8 +98,6 @@ describe("the Sessions list carries the transcript disposition reason (ISS-9884)
   });
 
   it("omits the reason key for a legacy label it cannot narrow", async () => {
-    // `normalizeSkipReason` degrades an unrecognized label to null, which must
-    // reach the wire as an ABSENT key and the conservative hard verdict.
     installSkipped("something_a_newer_build_wrote" as TranscriptSkipReason);
 
     const result = await agentSessionsService.findSessions({
@@ -135,7 +130,6 @@ describe("the Sessions list carries the transcript disposition reason (ISS-9884)
       filters: {},
     });
 
-    // The ISS-4621 synthesized `syncing`, which no terminal produced.
     expect(result.items[0]?.transcriptDisposition).toBe(
       TranscriptDisposition.Syncing
     );

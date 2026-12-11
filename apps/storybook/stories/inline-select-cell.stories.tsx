@@ -55,15 +55,10 @@ const meta = {
   parameters: { layout: "centered" },
   argTypes: {
     label: { control: "text" },
-    // The closed list itself, including a value no option carries — the case
-    // the cell must not hide. Driving it from the panel is how a reader sees
-    // the unknown chip without editing the story.
     value: {
       control: "select",
       options: [...PRIORITIES.map((option) => option.value), "", "archived"],
     },
-    // A fixture: the options carry `ReactNode` adornments, which the panel
-    // cannot author.
     options: { control: false },
     readOnly: { control: "boolean" },
     className: { control: false },
@@ -83,12 +78,6 @@ export const Default: Story = {
   render: (args) => <ControlledSelect {...args} />,
 };
 
-/**
- * One component, three fields. A priority is a coloured chip, an owner is an
- * avatar beside a name, a plain enum is text — and the difference is entirely
- * the caller's `adornment` / `chipClassName`, which is what keeps the menu out
- * of the domain's business and the domain out of the design system's.
- */
 export const Variants: Story = {
   tags: ["!manifest"],
   render: () => (
@@ -118,18 +107,6 @@ export const Variants: Story = {
   ),
 };
 
-/**
- * The two things a closed list gets wrong, side by side.
- *
- * A stored value the option list does not carry — a deleted option, a
- * half-loaded list — is SHOWN as unknown rather than filtered out. Filtering
- * it renders an empty cell over a value the server is still holding, and the
- * next toggle would re-submit it with nothing on screen having said so.
- *
- * And a set wider than its column collapses to `+N` at the measured width
- * rather than spilling into the neighbouring cell: the chips are `shrink-0`,
- * so nothing else stops them.
- */
 export const UnknownAndOverflow: Story = {
   tags: ["!manifest"],
   render: () => (
@@ -158,13 +135,6 @@ export const UnknownAndOverflow: Story = {
   ),
 };
 
-/**
- * The behaviour that is the whole reason not to hand-roll this: the commit
- * below always rejects, and the cell puts the previous option back rather than
- * leaving the new one on screen looking saved. Every hand-rolled copy this
- * component replaced offered an "Undo" toast instead, which rolls back when the
- * USER asks and never when the SERVER refuses.
- */
 export const WriteRejects: Story = {
   tags: ["!manifest"],
   render: () => (
@@ -204,9 +174,6 @@ function ControlledSelect({
   value: string;
 }) {
   const [value, setValue] = useState(initialValue);
-  // The Controls panel is a second author of this value, so the arg outranks
-  // what the story has picked. Without this the initializer runs once and the
-  // `value` control silently does nothing.
   useEffect(() => setValue(initialValue), [initialValue]);
   return (
     <InlineSelectCell

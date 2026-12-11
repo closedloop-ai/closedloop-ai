@@ -82,19 +82,9 @@ test("RDS CA status classifier preserves unexpected failure fallback", () => {
   );
 });
 
-/*
- * The cases below drive a bundle that actually parses, which the failure tests
- * above never do. The embedded bundle is replayed as the upstream response --
- * 108 real RDS certificates -- rather than a hand-maintained fixture that would
- * drift from it.
- */
-
 test("RDS CA status reports match when upstream equals the embedded bundle", async () => {
   vi.stubGlobal("fetch", async () => new Response(AWS_RDS_CA_BUNDLE));
 
-  // No injected reader: this runs against the digest actually committed in
-  // rds-ca-bundle.ts, so it also fails if that constant and the embedded PEM
-  // ever disagree.
   const status = await getStatus();
 
   expect(status.status).toBe(RdsCaBundleStatus.Match);
@@ -109,18 +99,9 @@ test("RDS CA status reports drift when the embedded digest is stale", async () =
 
   expect(status.status).toBe(RdsCaBundleStatus.Drift);
   expect(status.embeddedSha256).toBe("stale-digest");
-  // Drift must still report the upstream digest -- that is the value an
-  // operator regenerates against.
   expect(status.upstreamSha256).not.toBe("stale-digest");
   expect(status.certificateCount).toBe(108);
 });
-
-/*
- * The embedded bundle is written into generated TypeScript inside a template
- * literal, so a backtick or an interpolation opener in the fetched PEM would be
- * executable code rather than data. Both must be refused before anything is
- * written.
- */
 
 test("RDS CA status refuses a bundle containing a backtick", async () => {
   vi.stubGlobal(
@@ -147,8 +128,6 @@ test("RDS CA status refuses a bundle containing an interpolation opener", async 
 });
 
 test("RDS CA status classifier maps fetch and bundle failures to their own codes", () => {
-  // Exercised indirectly above; pinned directly so a reworded upstream error
-  // cannot silently downgrade either case to unexpected_failure.
   expect(
     classifyStatusError(new Error("Failed to fetch RDS CA bundle: HTTP 503"))
   ).toBe(RdsCaBundleStatus.FetchFailed);
@@ -163,7 +142,6 @@ test("RDS CA status classifier maps fetch and bundle failures to their own codes
 });
 
 test("RDS CA status classifier survives a non-Error throw", () => {
-  // A rejected fetch can carry anything; String() it rather than crash.
   expect(classifyStatusError("socket hang up")).toBe(
     RdsCaBundleStatus.UnexpectedFailure
   );

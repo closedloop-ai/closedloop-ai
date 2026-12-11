@@ -2,7 +2,6 @@ import { OperationKind } from "@repo/api/src/types/attribution-evidence";
 import { withAnyAuth } from "@/lib/auth/with-any-auth";
 import { withOperationReceipts } from "@/lib/operation-receipts/operation-receipt-recorder";
 import { recordOrganizationWrite } from "@/lib/organization-write-receipt";
-import { relayEventBus } from "@/lib/relay-event-bus";
 import {
   deleteResponse,
   errorResponse,
@@ -10,10 +9,6 @@ import {
 } from "@/lib/route-utils";
 import { computeTargetsService } from "../service";
 
-/**
- * DELETE /compute-targets/:id
- * Deletes a user-owned compute target.
- */
 export const DELETE = withAnyAuth<{ deleted: true }, "/compute-targets/[id]">(
   withOperationReceipts(
     OperationKind.OrganizationWrite,
@@ -29,8 +24,6 @@ export const DELETE = withAnyAuth<{ deleted: true }, "/compute-targets/[id]">(
         if (!deleted) {
           return notFoundResponse("Compute target");
         }
-
-        relayEventBus.closeTargetConnections(id);
 
         return deleteResponse(receipts.receipt);
       } catch (error) {

@@ -14,14 +14,17 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_DOC_SYNC_SHUTDOWN_DEADLINE_MS } from "../env";
 import { createDocSyncServer } from "../server";
 import type { DocumentStorage } from "../storage/document-storage";
-import { DOCUMENT_NAME, documentToken, PUBLIC_KEYS } from "./auth/test-tokens";
+import {
+  DOCUMENT_NAME,
+  documentToken,
+  PUBLIC_KEYS,
+} from "../test-support/test-tokens";
 import { waitFor } from "./integration/test-schema";
 
 const TEXT = "content";
 const ALLOWED_ORIGIN = "http://localhost:3000";
 const HTTP_SWITCHING_PROTOCOLS = 101;
 const HTTP_FORBIDDEN = 403;
-/** A Yjs update the server did not apply, answered with SyncStatus 0. */
 const NOT_APPLIED = 0;
 
 type AuthOutcome = { authenticated: boolean; reason?: string };
@@ -29,17 +32,14 @@ type AuthOutcome = { authenticated: boolean; reason?: string };
 let started: { server: Server; shutdown: () => Promise<void> } | undefined;
 const providers: HocuspocusProvider[] = [];
 
-/**
- * Real token authentication over the Database extension. Persistence has its
- * own Postgres suite; here storage loads nothing and keeps nothing.
- */
 async function start(): Promise<{ server: Server; port: number }> {
   const storage: DocumentStorage = {
     fetch: () => Promise.resolve(null),
     store: () => Promise.resolve(),
     exists: () => Promise.resolve(false),
     delete: () => Promise.resolve(false),
-    listNames: () => Promise.resolve([]),
+    markDeleted: () => Promise.resolve(),
+    isDeleted: () => Promise.resolve(false),
     close: () => Promise.resolve(),
     ping: () => Promise.resolve(),
   };
@@ -68,7 +68,6 @@ afterEach(async () => {
   started = undefined;
 });
 
-/** Connects with `token` and resolves with the authentication outcome. */
 function connect(
   port: number,
   token: string
@@ -106,7 +105,6 @@ function text(provider: HocuspocusProvider): string {
   return provider.document.getText(TEXT).toString();
 }
 
-/** Resolves once the server answers one of `provider`'s updates as not applied. */
 function nextRefusedUpdate(provider: HocuspocusProvider): Promise<void> {
   return new Promise((resolve) => {
     const onMessage = ({ message }: onMessageParameters) => {
@@ -123,7 +121,6 @@ function nextRefusedUpdate(provider: HocuspocusProvider): Promise<void> {
   });
 }
 
-/** The status a WebSocket upgrade with these headers is answered with. */
 function upgradeStatus(
   port: number,
   headers: Record<string, string>

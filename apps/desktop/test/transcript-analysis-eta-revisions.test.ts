@@ -1,13 +1,3 @@
-/**
- * @file transcript-analysis-eta-revisions.test.ts
- * @description ISS-8507 — which inventory the estimate is speaking about, and
- * what number it is allowed to publish about it.
- *
- * Split from the lifecycle suite by responsibility rather than by size. Two
- * groups live here: revision handling and rebasing (does this fold still speak
- * for the current source set?) and the publish policy plus the wire projection
- * (is the number it states checkable by whoever receives it?).
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { createAnalysisEta } from "../src/main/transcript-sync/transcript-analysis-eta.js";
@@ -42,7 +32,6 @@ import {
   warmToMeasured,
 } from "./transcript-analysis-eta-fixtures.js";
 
-/** Drives a steadily-worsening lane and records every measured state it passes. */
 function worseningRun(stepMs: number, steps: number): MeasuredAnalysisEta[] {
   const clock = testClock();
   const fold = createAnalysisEta(
@@ -77,9 +66,6 @@ test("a stale revision no-ops and returns the previous state unchanged", () => {
 });
 
 test("a failed report carrying a STALE revision still reports failed", () => {
-  // Liveness is not stale-revision-scoped; byte numbers are. With the stale
-  // filter above the activity check this report is swallowed and a dead lane
-  // keeps replaying its countdown.
   const { fold, processedBytes } = warmToMeasured();
   const state = reportFailed(
     fold,
@@ -104,8 +90,6 @@ test("a stale failed report does not let a completed fold replay its completion"
 });
 
 test("a failed report carrying a NEWER revision reports superseded, not failed", () => {
-  // Supersession outranks liveness: a newer inventory means this fold has to be
-  // replaced whatever the lane is doing.
   const { fold, processedBytes } = warmToMeasured();
   const state = reportFailed(
     fold,
@@ -132,8 +116,6 @@ test("supersession is sticky", () => {
 });
 
 test("the highest revision seen advances even through the sticky short-circuit", () => {
-  // Recording it anywhere later than step one freezes the counter behind the
-  // short-circuit, and a rebase then accepts an inventory already proven stale.
   const { fold, processedBytes } = warmToMeasured();
   reportRunning(fold, processedBytes, MODEST_TOTAL, BOUND_REVISION + 1);
   reportRunning(fold, processedBytes, MODEST_TOTAL, BOUND_REVISION + 2);
@@ -145,8 +127,6 @@ test("the highest revision seen advances even through the sticky short-circuit",
 });
 
 test("a rebase after a stale-revision FAILED report is still refused", () => {
-  // The failed arm exits before the byte lane, so this proves the counter is
-  // advanced above every short-circuit rather than inside the running path.
   const clock = testClock();
   const fold = createAnalysisEta(inventory({ revision: 1 }), {
     clock: clock.clock,
@@ -156,8 +136,6 @@ test("a rebase after a stale-revision FAILED report is still refused", () => {
 });
 
 test("a superseded fold recovers through a rebase onto the revision that superseded it", () => {
-  // A strict comparison against the highest revision seen refuses exactly this
-  // call and strands the caller in a permanent unavailable.
   const { fold, processedBytes } = warmToMeasured();
   reportRunning(fold, processedBytes, MODEST_TOTAL, BOUND_REVISION + 1);
   const rebased = fold.rebase(inventory({ revision: BOUND_REVISION + 1 }));
@@ -166,8 +144,6 @@ test("a superseded fold recovers through a rebase onto the revision that superse
 });
 
 test("a rebase returns a fold carrying nothing, so it starts calculating", () => {
-  // It receives no parse report, so it cannot have satisfied the byte-volume
-  // floor; reporting measured here would be a number with no current evidence.
   const { fold } = warmToMeasured();
   const rebased = fold.rebase(
     inventory({
@@ -186,8 +162,6 @@ test("a rebase returns a fold carrying nothing, so it starts calculating", () =>
 });
 
 test("a rebased fold requalifies against the NEW total once it has fresh evidence", () => {
-  // The rebased fold inherits the original's deps, so it must be driven on the
-  // SAME clock — a fresh one would leave every interval at zero duration.
   const { fold, clock } = warmToMeasured();
   const nextTotal = MODEST_TOTAL * 4;
   const rebased = fold.rebase(
@@ -242,8 +216,6 @@ test("a rebase onto a zero-byte or unmeasured inventory states that instead of a
 });
 
 test("a rebase onto a short-but-measured inventory starts calculating, not indeterminate", () => {
-  // ISS-8346 ruling 2026-09-04: partial measures over the bytes it did see, so
-  // a re-sweep that loses one probe keeps its estimate rather than dropping it.
   const { fold } = warmToMeasured();
 
   const partial = fold.rebase(
@@ -272,9 +244,6 @@ test("a rebase works on a fold that is mid-stall", () => {
 });
 
 test("the published estimate never rises unless the raw one is 20% above it", () => {
-  // The invariant, checked on every consecutive pair, plus proof the run
-  // actually exercised a hold — otherwise this passes on a lane that never
-  // worsened at all.
   const states = worseningRun(WARM_MS + 50, 6);
   let heldAtLeastOnce = false;
   for (let index = 1; index < states.length; index += 1) {
@@ -294,10 +263,6 @@ test("the published estimate never rises unless the raw one is 20% above it", ()
 });
 
 test("a held estimate still reconciles with the inputs shipped beside it", () => {
-  // The whole reason the raw value ships: during a hold `remainingMs` is NOT
-  // remainingBytes / throughputBytesPerMs, and a consumer re-deriving the
-  // estimate would otherwise get an answer that contradicts the payload with no
-  // way to tell which number was the lie.
   const held = worseningRun(WARM_MS + 50, 6).filter(
     (state) => state.rawRemainingMs > state.remainingMs
   );
@@ -347,9 +312,6 @@ test("a decreasing estimate publishes freely, report after report", () => {
 });
 
 test("the gate closes again when the evidence evaporates", () => {
-  // A latch cannot close, and the window turns over completely: sixteen
-  // one-byte samples leave the rate resting on fourteen milliseconds while an
-  // extrapolation measured in weeks keeps publishing.
   const { fold, clock, processedBytes } = warmToMeasured(LARGE_TOTAL);
   let consumed = processedBytes;
   for (let index = 0; index < 16; index += 1) {
@@ -361,9 +323,6 @@ test("the gate closes again when the evidence evaporates", () => {
 });
 
 test("the gate does not close on ordinary eviction", () => {
-  // A retained span of 1904 ms is under the 2000 ms floor but over half of it.
-  // A live floor with no hysteresis flickers back to calculating here on a
-  // perfectly healthy lane.
   const { fold, clock, processedBytes } = warmToMeasured(LARGE_TOTAL);
   let consumed = processedBytes;
   for (let index = 0; index < 16; index += 1) {
@@ -393,8 +352,6 @@ test("confidence is provisional until the window is full", () => {
 });
 
 test("the wire projection carries the discriminator on every kind", () => {
-  // The four states are told apart by `kind` and nothing else, so a projection
-  // that dropped it would defeat the whole contract.
   const { fold, processedBytes } = warmToMeasured();
   const measuredWire = toAnalysisEtaWire(fold.current());
   const calculatingWire = toAnalysisEtaWire(
@@ -420,9 +377,6 @@ test("the wire projection carries the discriminator on every kind", () => {
 });
 
 test("the wire projection OMITS what a kind does not carry", () => {
-  // Asserted with `in`, never against undefined: a key present and set to
-  // undefined passes an undefined check and is exactly the shape the omission
-  // rule forbids on a version-skewed boundary.
   const { fold, processedBytes } = warmToMeasured();
   const measuredWire = toAnalysisEtaWire(fold.current());
   assert.equal("remainingMs" in measuredWire, true);
@@ -451,8 +405,6 @@ test("the wire projection OMITS what a kind does not carry", () => {
 });
 
 test("every unavailable reason survives the wire projection", () => {
-  // Driven off the reason set itself, so a reason added later without a
-  // projection arm fails here rather than crossing the boundary unnamed.
   for (const reason of ANALYSIS_ETA_UNAVAILABLE_REASONS) {
     const wire = toAnalysisEtaWire({
       contractVersion: ANALYSIS_ETA_CONTRACT_VERSION,
@@ -466,11 +418,6 @@ test("every unavailable reason survives the wire projection", () => {
 });
 
 test("no projection emits a key the contract does not declare", () => {
-  // The consumer of ANALYSIS_ETA_WIRE_KEYS, which is derived from the
-  // compile-time keys-covered witness. Together they close the loop in both
-  // directions: the witness fails `tsc` when a member gains a key the wire
-  // shape has not learned, and this fails when a projection emits one that is
-  // not in the contract at all.
   const { fold, processedBytes } = warmToMeasured();
   const projections = [
     toAnalysisEtaWire(fold.current()),

@@ -1,6 +1,11 @@
 import type { TurnActor, TurnItem } from "@repo/api/src/types/agent-session";
 import type { BasicUser } from "@repo/api/src/types/user";
+import { buildTimelineLegend } from "@repo/app/shared/components/sessions-timeline/pr-activity-timeline-helpers";
+import { buildTimelineHumanActorDomain } from "@repo/app/shared/components/sessions-timeline/timeline-human-domain";
+import { TraceActorAvatar } from "@repo/app/shared/components/sessions-timeline/trace-actor-avatar";
 import { ActorTurnSide } from "@repo/app/shared/lib/actor-color-domain";
+import { buildSessionTimeline } from "@repo/app/shared/lib/sessions-timeline/timeline-buckets";
+import type { TimelineSegment } from "@repo/app/shared/lib/sessions-timeline/timeline-model";
 import { render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createAgentSessionDetailFixture } from "../../../agents/components/detail/agent-session-detail-fixtures";
@@ -11,26 +16,7 @@ import {
   makeBranchDetail,
   makeBranchSession,
 } from "../../__tests__/branch-fixtures";
-import {
-  buildSessionTimeline,
-  type TimelineSegment,
-} from "../../lib/branch-session-buckets";
-import { buildTimelineLegend } from "../branch-pr-activity-timeline-helpers";
-import { buildTimelineHumanActorDomain } from "../branch-timeline-human-domain";
-import { BranchTraceActorAvatar } from "../branch-trace-actor-avatar";
 
-/**
- * ISS-8772 — one actor, one token, across BOTH traces.
- *
- * Expectations are written out here rather than imported from the authority the
- * traces read: a parity fixture that asks the mapping what it says can never
- * catch the mapping changing.
- *
- * The Branch cases assert PAINTED values. The single-session cases assert the
- * projection contract — that trace does not paint an actor colour today, so
- * `TurnActor.color` is the field the two traces have to agree on, and asserting
- * a rendered swatch there would mean inventing UI this ticket does not ask for.
- */
 const ADA_HUMAN_TOKEN =
   "color-mix(in oklch, var(--chart-2) 62%, var(--background))";
 const UNKNOWN_HUMAN_TOKEN =
@@ -42,7 +28,7 @@ const BO = "Bo";
 
 const capturedTraceItems: TurnItem[][] = [];
 
-vi.mock("../../../agents/components/detail/session-trace", () => ({
+vi.mock("@repo/app/shared/components/session-trace/trace", () => ({
   SessionTrace: ({ items }: { items: readonly TurnItem[] }) => {
     capturedTraceItems.push([...items]);
     return <div data-testid="session-trace-stub" />;
@@ -67,8 +53,7 @@ describe("actor colour authority across both traces", () => {
       (entry) => entry.label === ADA
     );
 
-    render(<BranchTraceActorAvatar actor={adaActor()} />);
-    // The letter sits in its own span; the colours are on the fallback.
+    render(<TraceActorAvatar actor={adaActor()} />);
     const avatarSwatch = screen
       .getByText("A")
       .closest<HTMLElement>('[data-slot="avatar-fallback"]');
@@ -78,8 +63,6 @@ describe("actor colour authority across both traces", () => {
 
     expect(adaSegment?.color).toBe(ADA_HUMAN_TOKEN);
     expect(legendEntry?.color).toBe(ADA_HUMAN_TOKEN);
-    // The shared avatar colours (Nerys, 2026-10-22): the actor's token stays
-    // on the stack and legend above; the avatar no longer carries it.
     expect(avatarSwatch).toHaveClass("bg-avatar-placeholder");
     expect(avatarSwatch.style.background).toBe("");
     expect(avatarSwatch.style.color).toBe("");
@@ -95,8 +78,6 @@ describe("actor colour authority across both traces", () => {
       return actor;
     });
 
-    // Not "each equals the constant" — the two traces are compared to each
-    // other, so a change that moved only one of them still fails here.
     const branchDetail = branchDetailWithOneHuman();
     const branchTurnColor = buildTimelineHumanActorDomain(
       branchDetail
@@ -115,12 +96,6 @@ describe("actor colour authority across both traces", () => {
       return actor;
     });
 
-    // A seat is an ordinal WITHIN a domain. Bo acts second on this branch, so
-    // the Branch trace seats Bo behind Ada — but Bo's session-detail page holds
-    // no branch, and a session can belong to none or several, so its own
-    // one-human domain seats Bo first. Pinning BOTH sides stops a later reader
-    // mistaking the one-actor agreement above for universal parity, and fails
-    // if either side silently starts inventing the other's rank.
     const branchDomain = buildTimelineHumanActorDomain(
       branchDetailWithTwoHumans()
     );
@@ -138,8 +113,6 @@ describe("actor colour authority across both traces", () => {
 
   it("re-seats the DB-projected trace so a fallback render cannot disagree with a parsed one", async () => {
     capturedTraceItems.length = 0;
-    // The server-side projection stamps its own per-user hash. Whichever of the
-    // two paths this panel takes for the SAME session must resolve one colour.
     render(
       <AppCoreStoryProviders>
         <SessionTranscriptPanel

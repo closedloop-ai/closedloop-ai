@@ -1,21 +1,3 @@
-/**
- * The "Docs" result group of the desktop command palette (FEA-3845 / PRD-555 M3).
- *
- * Debounces the palette query into the M1 `docsHelp.search` IPC and renders the
- * ranked hits as a `CommandGroup` of `CommandItem`s — each showing the page
- * title, the matched-field facet, and a snippet. Selecting a hit calls
- * `onSelectDoc(path, headingSlug?)`, which the palette turns into a Help-view
- * navigation. Empty query and no-results render nothing here (the palette's
- * `CommandEmpty` owns the empty-state copy); a running search shows an inline
- * "Searching…" affordance so the palette never looks stuck.
- *
- * ISS-10044: a REJECTED search gets its own row for the same reason the running
- * one does. `useDocsCommandSearch` has reported `hasFailed` since ISS-9414 and
- * this group dropped it, so a failed search fell through to `CommandEmpty` and
- * the palette answered `No documentation matches "…"` — a claim about the docs,
- * for a query that never reached the index.
- */
-
 import { Badge } from "@closedloop-ai/design-system/components/ui/badge";
 import {
   CommandGroup,
@@ -31,11 +13,9 @@ import { useDocsCommandSearch } from "./use-docs-command-search";
 
 type DocsCommandGroupProps = {
   query: string;
-  /** Open the Help view at this page (and heading anchor, if the hit was one). */
   onSelectDoc: (path: string, headingSlug?: string) => void;
 };
 
-/** Stable per-hit key/value — a page can appear twice under different anchors. */
 function hitKey(hit: DocsHelpSearchHit): string {
   return `${hit.path}#${hit.headingSlug ?? ""}`;
 }
@@ -51,8 +31,6 @@ export function DocsCommandGroup({
     return null;
   }
 
-  // Before the hit count: a rejection arrives as zero hits, and rendering
-  // nothing here hands the query to `CommandEmpty`'s no-matches sentence.
   if (hasFailed) {
     return (
       <CommandGroup heading="Docs">
@@ -60,9 +38,6 @@ export function DocsCommandGroup({
           <TriangleAlertIcon aria-hidden className="size-4 shrink-0" />
           {DOCS_HELP_SEARCH_FAILED_TITLE}
         </p>
-        {/* A `cmdk` option, not a loose button: `CommandList` is a listbox
-            whose arrow keys walk options only, so a bare control inside it is
-            unreachable from the keyboard the palette is driven by. */}
         <CommandItem onSelect={retry} value={DOCS_SEARCH_RETRY_ITEM_VALUE}>
           {DOCS_SEARCH_RETRY_LABEL}
         </CommandItem>
@@ -71,8 +46,6 @@ export function DocsCommandGroup({
   }
 
   if (hits.length === 0) {
-    // While the debounced search is in flight, show progress instead of letting
-    // the palette's CommandEmpty flash a premature "no results".
     if (isSearching) {
       return (
         <CommandGroup heading="Docs">
@@ -114,12 +87,6 @@ export function DocsCommandGroup({
   );
 }
 
-/** Kept out of the visible text so cmdk cannot match it against a query. */
 const DOCS_SEARCH_RETRY_ITEM_VALUE = "docs-search-retry";
 
-/**
- * Spelled as the flag-ON sibling spells it (`RETRY_LABEL` in
- * `search-surface-v2-states.tsx`), so one palette does not name the same action
- * two ways across a flag it is the reader's accident to be on either side of.
- */
 export const DOCS_SEARCH_RETRY_LABEL = "Try again";

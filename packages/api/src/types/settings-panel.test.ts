@@ -8,20 +8,10 @@ import {
   SETTINGS_PANEL_LABEL,
 } from "./settings-panel.ts";
 
-// Written out by hand rather than derived from the module: a fixture built FROM
-// the registry stays green when the registry is emptied, which is precisely the
-// regression these assertions exist to catch. The duplication IS the test.
 const PUBLISHED_GROUP_MEMBERS = {
   user: ["profile", "connected-devices", "plugins"],
   organization: ["organization", "members"],
-  labs: [
-    "custom-fields",
-    "tags",
-    "compliance",
-    "api-keys",
-    "desktop-app",
-    "other-labs",
-  ],
+  labs: ["custom-fields", "tags", "api-keys", "desktop-app", "other-labs"],
 };
 
 const PUBLISHED_LABELS = {
@@ -32,7 +22,6 @@ const PUBLISHED_LABELS = {
   members: "Members",
   "custom-fields": "Custom Fields",
   tags: "Tags",
-  compliance: "Compliance",
   "api-keys": "API Keys",
   "desktop-app": "Desktop App",
   "other-labs": "Other Labs Settings",

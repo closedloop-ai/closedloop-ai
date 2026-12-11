@@ -5,7 +5,6 @@ import {
 } from "@repo/api/src/types/branch-activity";
 import { Prisma, type TransactionClient } from "@repo/database";
 import { relinkPullRequestComments } from "@/app/comments/service/github/relink-pull-request-comments";
-import { recomputeBranchActivityAggregatesInTransaction } from "./branch-activity-aggregate";
 import { emitBranchDetailChanged } from "./branch-detail-signal";
 import { acquirePullRequestProviderIdentityLockInTransaction } from "./pull-request-provider-lock";
 import { relinkPullRequestSessionLinksInTransaction } from "./pull-request-session-link-relink";
@@ -44,7 +43,6 @@ type LockedPullRequest = {
   number: number;
 };
 
-/** Lock PR ownership rows while Branch-attributed evidence is validated. */
 export async function lockPullRequestBranchAttributionsInTransaction(
   tx: Pick<TransactionClient, "$executeRaw" | "$queryRaw">,
   input: {
@@ -76,13 +74,6 @@ export async function lockPullRequestBranchAttributionsInTransaction(
   return new Map(rows.map((row) => [row.id, row.branchArtifactId]));
 }
 
-/**
- * Reassign a PR to its authoritative Branch and carry only that PR's immutable
- * activity with it. The activity-identity advisory lock serializes concurrent
- * ingestion before PR and Branch rows are locked; Branch rows use id order so
- * competing repairs cannot deadlock. Conflicting source identities reject the
- * surrounding transaction.
- */
 export async function relinkPullRequestBranchInTransaction(
   tx: PullRequestBranchRelinkClient,
   input: {
@@ -144,12 +135,6 @@ export async function relinkPullRequestBranchInTransaction(
   ].sort();
   const branches: { artifactId: string }[] = [];
   for (const branchArtifactId of branchArtifactIds) {
-    // NO KEY UPDATE, not UPDATE (ISS-10349): a concurrent atom writer holds FK
-    // KEY SHARE on this row, which plain FOR UPDATE conflicts with, and the
-    // two acquire the Branch and its atoms in opposite orders. This lock is an
-    // ownership barrier serializing relinks against recompute -- which takes
-    // NO KEY UPDATE since ISS-10331 -- and NO KEY UPDATE still excludes that.
-    // Nothing on this path writes a branch_detail key column.
     const rows = await tx.$queryRaw<{ artifactId: string }[]>`
       SELECT artifact_id AS "artifactId"
       FROM branch_detail
@@ -234,21 +219,8 @@ export async function relinkPullRequestBranchInTransaction(
     duplicateIds.length > 0 ||
     movingIds.length > 0 ||
     canonicalUpdates.length > 0;
-  if (activityChanged || associationChanged) {
-    const sourceBranchArtifactIds = branchArtifactIds.filter(
-      (branchArtifactId) => branchArtifactId !== input.branchArtifactId
-    );
-    await recomputeBranchActivityAggregatesInTransaction(tx, {
-      organizationId: input.organizationId,
-      branchArtifactIds,
-      exactReplacementBranchArtifactIds: activityChanged
-        ? sourceBranchArtifactIds
-        : [],
-    });
-  }
   const changed = activityChanged || associationChanged || sessionLinksChanged;
   if (changed) {
-    // These notifications become visible only after the ownership move commits.
     for (const branchArtifactId of branchArtifactIds) {
       await emitBranchDetailChanged(tx, input.organizationId, branchArtifactId);
     }
@@ -256,7 +228,6 @@ export async function relinkPullRequestBranchInTransaction(
   return changed;
 }
 
-/** Serialize attribution validation and every write that can precede relink. */
 export async function lockPullRequestActivityIdentityInTransaction(
   tx: Pick<TransactionClient, "$executeRaw">,
   organizationId: string,

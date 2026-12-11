@@ -51,8 +51,6 @@ describe("createProjectValidator", () => {
     expect(teamIssue?.path).toContain("teamIds");
   });
 
-  // The cap is enforced here, not only in the service, so an over-cap array
-  // never reaches the id-resolution path or the per-element error rendering.
   it("accepts exactly MAX_PROJECT_TEAMS and rejects one more", () => {
     expect(
       createProjectValidator.safeParse({
@@ -74,7 +72,6 @@ describe("createProjectValidator", () => {
 });
 
 describe("updateProjectValidator", () => {
-  // ISS-11198: a guard is valid only beside the field it guards.
   it("accepts the name and description guards only beside their fields", () => {
     const guarded = updateProjectValidator.safeParse({
       name: "Artemis",
@@ -136,7 +133,6 @@ describe("updateProjectValidator", () => {
   });
 });
 
-// ISS-11195: stored project text is stripped of NUL before its length rule.
 describe("project text fields and NUL (ISS-11195)", () => {
   const FIELD_ID = crypto.randomUUID();
 

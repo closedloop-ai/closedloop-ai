@@ -12,22 +12,6 @@ import {
   it,
 } from "vitest";
 
-/**
- * ISS-9441: what the `projects.priority` relaxation actually DOES to real
- * Postgres, and — the half the ISS-9833 ruling turns on — what it leaves alone.
- *
- * Each case REVERTS the column to its pre-migration shape inside a transaction,
- * then executes the SHIPPED migration file verbatim. Two reasons that beats
- * reading the ambient migrated catalog. It runs the same on a database the
- * migration has not reached yet, and a transcription of the statement here
- * would keep passing after someone edited the migration, which is the one
- * regression this file exists to prevent.
- *
- * The revert is the rollback the migration's own header documents, so these
- * cases also prove that statement is executable rather than merely written
- * down. Everything runs inside a transaction that is rolled back, so neither
- * the relaxation nor the revert persists.
- */
 const DATABASE_URL = process.env.DATABASE_URL;
 
 const MIGRATION = "20260918165325_iss9441_project_priority_nullable";
@@ -85,11 +69,6 @@ describe.skipIf(!DATABASE_URL)(
     });
 
     it("keeps every stored priority — the ruling's no-backfill half", async () => {
-      // ISS-9833 keeps legacy values as they are. The MEDIUM row is the one a
-      // 2026-02-24 migration may have written from NOT_SET and the one a human
-      // may have chosen; they are indistinguishable, which is why neither is
-      // rewritten. HIGH is here so a blanket `SET "priority" = 'MEDIUM'` added
-      // to the migration fails this case rather than passing it.
       const seeded = await seedProjects(client, {
         high: "HIGH",
         medium: "MEDIUM",
@@ -111,11 +90,6 @@ describe.skipIf(!DATABASE_URL)(
   }
 );
 
-/**
- * The shape the column had before this migration, restored by the statement the
- * migration's header names as its rollback. The backfill runs first and in the
- * same transaction because `SET NOT NULL` validates every existing row.
- */
 async function revertToPreMigrationShape(client: Client): Promise<void> {
   await client.query(
     `UPDATE "projects" SET "priority" = 'MEDIUM' WHERE "priority" IS NULL`
@@ -129,9 +103,6 @@ async function revertToPreMigrationShape(client: Client): Promise<void> {
 async function readColumnShape(
   client: Client
 ): Promise<{ columnDefault: string | null; isNullable: string }> {
-  // `prisma migrate status` compares the migrations directory to
-  // `_prisma_migrations` and can report a clean history while the column is not
-  // what the schema says, so nullability and default are read from the catalog.
   const result = await client.query<{
     column_default: string | null;
     is_nullable: string;
@@ -164,11 +135,6 @@ async function seedOrganizationAndUser(
   return { organizationId, userId };
 }
 
-/**
- * `undefined` omits the column from the INSERT, which is the only way to observe
- * the DEFAULT; an explicit `null` would satisfy the assertion even with the
- * default still in place.
- */
 async function seedProject(
   client: Client,
   priority: string | undefined

@@ -15,16 +15,6 @@ import {
   collectorAllowlistArtifacts,
 } from "./generate-collector-allowlist";
 
-/**
- * O1 drift guard (FEA-2170): fail the build when the committed collector
- * allow-list artifacts no longer match the contract's `TelemetryAttribute`
- * SSOT. This turns a silently-dropped telemetry attribute (the failure mode
- * PRD-389/429 set out to prevent) into a red build.
- *
- * `evaluateCollectorAllowlist` is pure so it is unit-testable without disk; the
- * CLI wrapper reads the committed artifacts and emits GitHub error annotations.
- */
-
 type EvaluateInput = {
   expectedKeys: readonly string[];
   manifestSource: string;
@@ -64,9 +54,6 @@ export function evaluateCollectorAllowlist(
     );
   }
 
-  // Byte-identity against a fresh render catches header/formatting/ordering
-  // drift that the set comparison alone would miss, and is the actionable
-  // "you forgot to regenerate" signal.
   const fresh = collectorAllowlistArtifacts(input.expectedKeys);
   if (input.manifestSource !== fresh.manifestJson) {
     findings.push({

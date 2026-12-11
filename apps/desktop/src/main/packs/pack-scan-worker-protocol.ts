@@ -1,17 +1,3 @@
-/**
- * @file pack-scan-worker-protocol.ts — typed IPC contract between the db-host
- * and the pure-compute pack-scan utilityProcess (FEA-3628).
- *
- * The db-host sends a {@link PackScanWorkerRequest} carrying the recent project
- * roots (the scanner's single DB read, done on the db-host so the worker owns
- * no DB connection). The worker runs `computePackScan` and replies with a
- * {@link PackScanWorkerResponse} carrying the serializable
- * {@link PackScanComputeResult}. Everything is Zod-validated at the boundary so
- * a malformed worker payload can never corrupt the db-host write path.
- *
- * Mirrors the shape of `collectors/engine/historical-parse-worker-protocol.ts`.
- */
-
 import { Harness } from "@repo/api/src/types/agent-component";
 import { z } from "zod";
 import type {
@@ -36,33 +22,18 @@ export const PackScanWorkerResponseType = {
   Failed: "failed",
 } as const;
 
-// Generous upper bounds — a real machine has at most a few dozen packs and a
-// few hundred skills. These exist only to keep a runaway/hostile payload from
-// ballooning memory when it crosses the IPC boundary.
 const MAX_PLAN_PACKS = 5000;
 const MAX_PLAN_SKILLS = 50_000;
 const MAX_PLAN_ASSOCIATIONS = 20_000;
 const MAX_RECENT_ROOTS = 10_000;
 
-/**
- * Definition-payload budgets (ISS-5274). Deliberately generous: exceeding one
- * OMITS the whole payload and reverts the cycle to the full on-host walk, so
- * tripping it must be unreachable in practice rather than a routine degrade.
- * Same order of magnitude as the plan bounds above (`MAX_PLAN_SKILLS`).
- */
 export const MAX_DEFINITIONS = 50_000;
 export const MAX_DEFINITION_CONTENT_BYTES = 64 * 1024 * 1024;
-/** Distinct-content variants retained for ONE identity — see `DefinitionVariants`. */
 const MAX_DEFINITION_VARIANTS = 1000;
-/** Candidate definition subdir names per scan root (`agents`/`agent`/…). */
 const MAX_DEFINITION_SUBDIRS = 32;
 
 export const WORKER_INVALID_RESPONSE_MESSAGE_PREFIX =
   "pack-scan worker sent an invalid response";
-
-// ---------------------------------------------------------------------------
-// Request
-// ---------------------------------------------------------------------------
 
 const harnessSchema = z.enum(Harness);
 
@@ -76,16 +47,6 @@ const definitionScanRootSchema: z.ZodType<DefinitionScanRoot> = z.union([
   }),
 ]);
 
-/**
- * The scan roots the db-host resolved, as they ride the wire.
- *
- * `homeDir` is deliberately OMITTED (ISS-5274): it is a scope-derivation input
- * for the apply half, not a walk input, and the db-host hands it straight to
- * `packScanner.applyDefinitions` without it ever entering the worker. Keying
- * the guard on `Omit<DefinitionCollectorRoots, "homeDir">` — rather than on a
- * hand-written wire type — is what makes a newly-added ROOT LIST fail `tsc`
- * here instead of being silently unscanned in production.
- */
 const definitionScanRootsShape = {
   skillRoots: z
     .array(definitionScanRootSchema)
@@ -106,8 +67,6 @@ const definitionScanRootsShape = {
 
 export const definitionScanRootsSchema = z.object(definitionScanRootsShape);
 
-export type DefinitionScanRootsWire = z.infer<typeof definitionScanRootsSchema>;
-
 export const packScanWorkerRequestSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal(PackScanWorkerRequestType.Run),
@@ -122,10 +81,6 @@ export const packScanWorkerRequestSchema = z.discriminatedUnion("type", [
 ]);
 
 export type PackScanWorkerRequest = z.infer<typeof packScanWorkerRequestSchema>;
-
-// ---------------------------------------------------------------------------
-// Response
-// ---------------------------------------------------------------------------
 
 const packUpsertRowSchema = z.object({
   pack_id: z.string(),
@@ -188,13 +143,6 @@ export const packScanComputeResultSchema = z.object({
   scopes: z.record(z.string(), z.boolean()),
 });
 
-/**
- * One discovered definition on the wire.
- *
- * Keyed on the CANONICAL `DiscoveredDefinition` (ISS-5274, FEA-3701 precedent):
- * a field added to that type fails `tsc` here rather than being silently
- * stripped by `z.object`'s unknown-key removal on the receiving side.
- */
 const discoveredDefinitionShape = {
   kind: z.enum(["skill", "subagent", "command"]),
   externalId: z.string().min(1),
@@ -207,17 +155,6 @@ const discoveredDefinitionShape = {
 
 const discoveredDefinitionSchema = z.object(discoveredDefinitionShape);
 
-/**
- * A folded identity on the wire: the display-row `primary` plus its retained
- * distinct-content `variants`.
- *
- * `seenHashes` is excluded on purpose — it is `foldDiscovered`'s internal
- * hash accumulator (a `Set`), meaningless once the fold is complete and never
- * read by the apply half. The guard keys on
- * `Omit<DefinitionVariants, "seenHashes">` rather than on the wire type itself,
- * which would be tautological: a field added to the canonical `DefinitionVariants`
- * has to fail `tsc` HERE to be caught at all.
- */
 const definitionWireShape = {
   primary: discoveredDefinitionSchema,
   variants: z.array(discoveredDefinitionSchema).max(MAX_DEFINITION_VARIANTS),
@@ -255,10 +192,6 @@ export const packScanWorkerResponseSchema = z.discriminatedUnion("type", [
 export type PackScanWorkerResponse = z.infer<
   typeof packScanWorkerResponseSchema
 >;
-
-// ---------------------------------------------------------------------------
-// Constructors
-// ---------------------------------------------------------------------------
 
 export function createPackScanComputedResponse(
   requestId: string,
@@ -303,32 +236,12 @@ export function createPackScanDefinitionsOmittedResponse(
   };
 }
 
-/**
- * Strip the fold accumulator so a discovered set can cross the process
- * boundary. Structured clone would carry the `Set` fine, but it is an internal
- * hashing accumulator with no meaning to the apply half; shipping it would put
- * a second, unvalidated shape on the wire.
- */
 export function toDefinitionWire(
   definitions: readonly DefinitionVariants[]
 ): DefinitionWire[] {
   return definitions.map(({ primary, variants }) => ({ primary, variants }));
 }
 
-/**
- * The definition payload's own budget check — the INVARIANT's enforcement
- * point (ISS-5274).
- *
- * Returns the reason the payload must be OMITTED, or null when it fits. The
- * caller replies `definitionsOmitted` and the db-host then performs the full
- * on-host walk, so the catalog still converges: this never truncates a payload,
- * because a partial set would be applied as if complete and every definition it
- * dropped would be reconciled to `missing`. Complete, or fall back — never
- * partial.
- *
- * Exported and pure so the boundary can be tested directly rather than through
- * a fake worker child that could only prove a message was sent.
- */
 export function definitionBudgetOmissionReason(
   definitions: readonly DefinitionWire[]
 ): string | null {
@@ -347,10 +260,6 @@ export function definitionBudgetOmissionReason(
   }
   return null;
 }
-
-// ---------------------------------------------------------------------------
-// Diagnostics
-// ---------------------------------------------------------------------------
 
 export class PackScanWorkerFailureError extends Error {
   readonly kind: "worker_failure" | "worker_output_validation";
@@ -388,7 +297,6 @@ export function requestIdFromWorkerMessage(message: unknown): string | null {
   return null;
 }
 
-/** Bounded, redacted preview of worker stderr for logging. */
 export function summarizePackScanWorkerStderr(chunk: Buffer): string | null {
   const text = chunk.toString("utf8").trim();
   if (!text) {
@@ -398,7 +306,6 @@ export function summarizePackScanWorkerStderr(chunk: Buffer): string | null {
   return `pack-scan worker stderr: ${clipped}`;
 }
 
-/** Up to 5 Zod issues, each truncated, for a single-line diagnostic string. */
 export function summarizePackScanWorkerResponseIssues(
   error: z.ZodError
 ): string {

@@ -3,7 +3,6 @@ import {
   desktopBootstrapOrganizationLogoSchema,
 } from "@repo/api/src/types/desktop-bootstrap";
 
-/** File objects are not preserved across Electron's structured-clone bridge. */
 export async function serializeBootstrapLogo(
   file: File
 ): Promise<DesktopBootstrapOrganizationLogo> {

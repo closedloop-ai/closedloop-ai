@@ -1,41 +1,3 @@
-/**
- * @file db-host-shutdown-cascade.test.ts
- * @description ISS-5262 — a graceful db-host exit at quit must not cascade into
- * a burst of failures AFTER `shutdown sequence end: clean`.
- *
- * The observed production log:
- *
- * ```
- * [shutdown]  shutdown sequence end: clean
- * [agent-session-sync]  sync failed: db-host exited (code: 0)
- * [agent-collectors]    collector claude import failed: db-host exited (code: 0)
- * [agent-dashboard]     ipc perf session_count query failed: db-host is closed (op: sessions.count)
- * Error occurred in handler for 'desktop:shared-agent-sessions:usage': Error: db-host exited (code: 0)
- * ```
- *
- * ISS-4713 already stopped the RELABEL ("exited unexpectedly") and the
- * mid-shutdown restart; ISS-4903 already drained the transcript lane. What was
- * left is the error `handleExit` fans out to every pending op: consumers could
- * not tell a benign quit from a real fault, so they all reported one.
- *
- * The legs pinned here, all with injected timers (no wall-clock waits), per the
- * `test:node` determinism rules:
- *
- *  1. The classifier recognizes a graceful shutdown failure — and REFUSES a
- *     crash-signal exit code, so a real crash can never be laundered as benign.
- *  2. A graceful exit inside the shutdown window yields a CLASSIFIABLE
- *     rejection, logs nothing, and re-forks nothing.
- *  3. An unexpected non-zero exit outside the window still logs
- *     "exited unexpectedly" AND still restarts — unchanged.
- *  4. A non-zero exit INSIDE the shutdown window is still NOT classified benign.
- *  5. `withDb` resolves the payload-free shutdown sentinel instead of rejecting
- *     (the ipcMain handler error), while a genuine failure still rejects.
- *  6. End to end: an in-flight `desktop:shared-agent-sessions:usage` read racing
- *     the exit settles WITHOUT throwing, and no consumer emits a failure line
- *     after the `clean` marker.
- *  7. The perf wide event is DROPPED rather than emitted with a fabricated
- *     `session_count: 0` the COUNT never measured.
- */
 import assert from "node:assert/strict";
 import type { IpcMainInvokeEvent } from "electron";
 import { test } from "vitest";
@@ -72,11 +34,8 @@ import type {
   DbHostChildMessageListener,
 } from "./db-host-fake-child-support.js";
 
-/** The exact marker the shutdown sequence prints when it claims a clean quit. */
 const CLEAN_MARKER = "shutdown sequence end: clean";
-/** SIGSEGV's signal number — the shape a native crash reports as its exit code. */
 const CRASH_EXIT_CODE = 11;
-/** A representative genuine failure, used to prove nothing benign is inferred. */
 const SQLITE_BUSY_PATTERN = /SQLITE_BUSY/;
 
 type PostedRequest = { kind: string; id?: number };
@@ -146,21 +105,13 @@ function makeFakeTimer() {
   };
 }
 
-/**
- * Start a ready client over a fresh fake child, recording every child the fork
- * seam produced so a restart (a SECOND fork) is directly observable.
- */
 async function startReadyClient(
   timer: ReturnType<typeof makeFakeTimer>,
-  onLog: (message: string) => void = () => {
-    // default: swallow
-  }
+  onLog: (message: string) => void = () => {}
 ) {
   const children: ReturnType<typeof makeFakeChild>[] = [];
   const client = new DbHostClient({
-    onEmit: () => {
-      // unused
-    },
+    onEmit: () => {},
     onLog,
     fork: () => {
       const next = makeFakeChild();
@@ -176,14 +127,12 @@ async function startReadyClient(
   return { client, children, forkCount: () => children.length };
 }
 
-/** Settle pending microtasks so a rejection/resolution lands before asserting. */
 async function flush(turns = 20): Promise<void> {
   for (let turn = 0; turn < turns; turn++) {
     await Promise.resolve();
   }
 }
 
-/** Capture how an invoke settled, without an unhandled rejection. */
 function settle(work: Promise<unknown>) {
   const record: {
     status: "pending" | "resolved" | "rejected";
@@ -202,24 +151,15 @@ function settle(work: Promise<unknown>) {
   return record;
 }
 
-/** Minimal runtime options — only three fields are non-optional. */
 function fakeRuntimeOptions(): AgentDashboardDesignSystemRuntimeOptions {
   return {
     getWindow: () => null,
     isTrustedSender: () => true,
-    onTerminalFailure: () => {
-      // unused
-    },
-    setAgentMonitorRuntimeStatus: () => {
-      // unused
-    },
+    onTerminalFailure: () => {},
+    setAgentMonitorRuntimeStatus: () => {},
   } as AgentDashboardDesignSystemRuntimeOptions;
 }
 
-/**
- * A trusted `IpcMainInvokeEvent` stand-in. `withDb` reads only `event.sender`,
- * and the fake options above trust every sender.
- */
 function trustedEvent(): IpcMainInvokeEvent {
   return { sender: {} } as unknown as IpcMainInvokeEvent;
 }
@@ -244,8 +184,6 @@ test("the classifier accepts a graceful shutdown failure and refuses a crash", (
     true,
     "the typed error classifies"
   );
-  // An error serialized out of the db-host child loses its prototype and is
-  // rebuilt by `rebuildError`, which restores `name` but not the class.
   const rebuilt = new Error("db-host is closed (op: sessions.count)");
   rebuilt.name = "DbHostShutdownError";
   assert.equal(
@@ -253,8 +191,6 @@ test("the classifier accepts a graceful shutdown failure and refuses a crash", (
     true,
     "a prototype-less error still classifies by name"
   );
-  // `handleExit` mints this SAME string on the crash branch too, so the message
-  // alone can never prove a shutdown — only the class can.
   assert.equal(
     isDbHostShutdownError(new Error("db-host exited (code: 0)")),
     false,
@@ -304,17 +240,11 @@ test("a graceful exit inside the shutdown window: classifiable, no log, no resta
   const pending = settle(client.invoke("sessions.count", []));
   await flush();
 
-  // Quit begins, then the child exits cleanly while the read is still pending.
   client.beginClosing();
   children[0].exit(0);
   await flush();
 
   assert.equal(pending.status, "rejected", "the pending read still settles");
-  // Assert the CLASS, not just `isDbHostShutdownError` — the classifier also
-  // accepts the legacy message shape, so a message-only assertion would stay
-  // green if `handleExit` stopped minting the typed error at all. The typed
-  // error is the primary mechanism; the message fallback exists for version
-  // skew (pinned separately by the classifier test above), not as a substitute.
   assert.ok(
     pending.value instanceof DbHostShutdownError,
     `handleExit must mint the typed error; got ${String(pending.value)}`
@@ -335,7 +265,6 @@ test("a graceful exit inside the shutdown window: classifiable, no log, no resta
     "the message is unchanged, so an older consumer still classifies it"
   );
   assert.deepEqual(logs, [], "a graceful teardown exit logs nothing");
-  // Fire any timer a regression might have armed, then prove no re-fork.
   timer.fire();
   await flush();
   assert.equal(forkCount(), 1, "no restart was scheduled mid-shutdown");
@@ -345,8 +274,6 @@ test("a read issued against a closing/closed client rejects with the typed error
   const timer = makeFakeTimer();
   const { client, children } = await startReadyClient(timer);
 
-  // Queued on `ready` when the teardown window opens — the `db-host is closing`
-  // arm. `ready` is already settled here, so the check runs in the continuation.
   client.beginClosing();
   const closing = settle(client.invoke("sessions.count", []));
   await flush();
@@ -360,8 +287,6 @@ test("a read issued against a closing/closed client rejects with the typed error
     DbHostShutdownReason.Closing
   );
 
-  // And after close() completes — the `db-host is closed (op: …)` arm, which is
-  // exactly the `ipc perf session_count query failed` line from the ticket.
   const closed = client.close();
   children[0].exit(0);
   timer.fire();
@@ -394,7 +319,6 @@ test("an unexpected non-zero exit still logs AND still restarts", async () => {
   const pending = settle(client.invoke("sessions.count", []));
   await flush();
 
-  // No beginClosing()/close(): this is a real crash, not a quit.
   children[0].exit(CRASH_EXIT_CODE);
   await flush();
 
@@ -408,7 +332,6 @@ test("an unexpected non-zero exit still logs AND still restarts", async () => {
     logs.some((line) => line.includes("exited unexpectedly")),
     `the crash is still logged loudly; saw ${JSON.stringify(logs)}`
   );
-  // The backoff timer elapses → the client re-forks (the existing self-heal).
   timer.fire();
   await flush();
   assert.equal(forkCount(), 2, "the crashed child was restarted");
@@ -454,7 +377,6 @@ test("withDb resolves the shutdown sentinel instead of rejecting", async () => {
     true,
     "the handler resolved the sentinel — ipcMain prints no handler error"
   );
-  // The sentinel must be unmistakable for data: no counts, no totals, no zero.
   assert.deepEqual(
     result,
     { status: DB_HOST_SHUTTING_DOWN_STATUS },
@@ -485,8 +407,6 @@ test("an in-flight usage read racing the exit throws nothing after 'clean'", asy
     logs.push(`[agent-sqlite] ${m}`)
   );
 
-  // The db read every dashboard handler makes, wired through the real wrapper:
-  // `sessions.count` is the FEA-2211 perf COUNT the instrumentation also issues.
   const agentDatabase = {
     sessions: {
       count: () => client.invoke("sessions.count", []),
@@ -514,7 +434,6 @@ test("an in-flight usage read racing the exit throws nothing after 'clean'", asy
     )
   );
 
-  // The read is in flight when quit begins.
   const usage = settle(usageHandler(trustedEvent()));
   await flush();
 
@@ -522,35 +441,20 @@ test("an in-flight usage read racing the exit throws nothing after 'clean'", asy
   const sequence = await runShutdownSequence(
     {
       updateCheckTimer: null,
-      clearUpdateCheckTimer: () => {
-        // no-op
-      },
+      clearUpdateCheckTimer: () => {},
       observability: { shutdown: () => Promise.resolve() },
-      cloudSocket: {
-        stop: () => {
-          // no-op
-        },
-      },
-      commandExecutor: {
-        dispose: () => {
-          // no-op
-        },
+      cloudRegistration: {
+        stop: () => {},
       },
       agentMonitor: {
-        stop: () => {
-          // no-op
-        },
+        stop: () => {},
       },
       server: { stop: () => Promise.resolve() },
       desktopWindow: {
-        dispose: () => {
-          // no-op
-        },
+        dispose: () => {},
       },
       tray: {
-        dispose: () => {
-          // no-op
-        },
+        dispose: () => {},
       },
       log: (message: string) => logs.push(`[shutdown] ${message}`),
     },
@@ -561,7 +465,6 @@ test("an in-flight usage read racing the exit throws nothing after 'clean'", asy
   const cleanIndex = logs.findIndex((line) => line.includes(CLEAN_MARKER));
   assert.ok(cleanIndex >= 0, "the clean marker was logged");
 
-  // NOW the db-host exits, exactly as it did in production — after `clean`.
   children[0].exit(0);
   await flush();
 
@@ -576,7 +479,6 @@ test("an in-flight usage read racing the exit throws nothing after 'clean'", asy
     true,
     "and it resolved to the sentinel, not to fabricated usage data"
   );
-  // The contract this whole ticket is about: `clean` is not contradicted.
   const afterClean = logs.slice(cleanIndex + 1);
   assert.deepEqual(
     afterClean.filter(
@@ -605,12 +507,6 @@ test("a shutdown-time session COUNT reports unknown, never a fabricated 0", asyn
 });
 
 test("a real COUNT failure also reports unknown, and still reports the error", async () => {
-  // ISS-8773 changed this expectation deliberately. The 0 was FEA-2211's
-  // observable fallback, and the observability half survives — but a COUNT that
-  // did not run has no count, whatever the cause, and 0 is a number a reader
-  // cannot tell apart from an empty store. The two failure classes now differ
-  // only in whether the error is surfaced, which is the distinction ISS-5262
-  // actually drew.
   const broken = {
     sessions: {
       count: () => Promise.reject(new Error("SQLITE_BUSY: database is locked")),
@@ -625,8 +521,6 @@ test("a real COUNT failure also reports unknown, and still reports the error", a
 });
 
 test("a COUNT that RAN still answers its real number", async () => {
-  // The sibling proving the nulls above come from the failure, not from a
-  // helper that stopped answering.
   const healthy = {
     sessions: { count: () => Promise.resolve(41) },
   } as unknown as DbHostAgentDatabase;

@@ -22,7 +22,6 @@ import { GITHUB_PR_URL_RE } from "./parser-utils.js";
 const GITHUB_MCP_PREFIX_RE = /^(?:mcp__github__|github__)/;
 const evidenceObjectSchema = z.record(z.string(), z.unknown());
 
-/** Exact supported methods for the official GitHub MCP PR-read tool. */
 export const GitHubPullRequestReadMethod = {
   Get: "get",
   GetDiff: "get_diff",
@@ -37,7 +36,6 @@ export const GitHubPullRequestReadMethod = {
 export type GitHubPullRequestReadMethod =
   (typeof GitHubPullRequestReadMethod)[keyof typeof GitHubPullRequestReadMethod];
 
-/** Exact supported GitHub MCP PR mutations with direct target identity. */
 export const GitHubPullRequestActionMethod = {
   Update: "update_pull_request",
   UpdateBranch: "update_pull_request_branch",
@@ -47,7 +45,6 @@ export const GitHubPullRequestActionMethod = {
 export type GitHubPullRequestActionMethod =
   (typeof GitHubPullRequestActionMethod)[keyof typeof GitHubPullRequestActionMethod];
 
-/** Exact GitHub MCP tools whose normalized telemetry may qualify. */
 export const GitHubMonitoredActivityTool = {
   PullRequestRead: "pull_request_read",
   CreatePullRequest: "create_pull_request",
@@ -87,7 +84,6 @@ type ActivityTarget =
       branchName?: string;
     };
 
-/** Add exact, successful GitHub MCP Branch/PR activity refs. */
 export function addGitHubMcpActivityRefs(
   toolUses: readonly IndexedToolUse[],
   refs: ArtifactRefRecord[],
@@ -296,7 +292,6 @@ function createdPullRequestTarget(
   return undefined;
 }
 
-/** Resolve only the frozen, attributable GitHub MCP activity surface. */
 export function githubMonitoredActivityMethod(
   toolUse: NormalizedToolUse
 ): string | undefined {

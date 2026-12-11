@@ -1,11 +1,3 @@
-/**
- * @file sync-burndown-identity-scope.test.ts
- * @description The signed-in identity decides which template sessions the
- * invocation lane owes, so it is part of a burn-down sample's scope. On an
- * unpaired machine every source key is null for every identity, so without it an
- * account switch would be invisible: the old identity's snapshot would still be
- * served, and the next sample diffed against it.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { SyncBurndownReporter } from "../src/main/sync/sync-burndown-reporter.js";

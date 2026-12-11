@@ -1,15 +1,3 @@
-/**
- * @file write-core-pull-requests-observed-at.test.ts
- * @description ISS-5427: the SECOND writer of `session_artifact_links.observed_at`.
- *
- * `persistNormalizedPullRequests` derives one `observedAt` from the session's own
- * `startedAt`/`endedAt` and writes it to three lexically-compared TEXT columns —
- * the `referenced` artifact link's `observed_at`, `artifacts.observed_at`, and
- * `pull_requests.observed_at`. `maxIso` picks the right operand (it compares by
- * INSTANT) but `validIso` returns it VERBATIM, and Claude's `toIso` passes a
- * transcript string through unparsed, so an offset-form value used to land in the
- * very columns the resolver and the boot heal exist to keep single-format.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { isCanonicalUtcTimestamp } from "../src/main/database/session-timestamp-form.js";
@@ -20,9 +8,7 @@ import { openTestPrisma } from "./prisma-test-utils.js";
 const REPO = "closedloop-ai/closedloop-ai";
 const PR_URL = `https://github.com/${REPO}/pull/5427`;
 const NOW = "2026-08-07T00:00:00.000Z";
-/** Offset form, as Claude's pass-through `toIso` can leave `startedAt`. */
 const OFFSET_STARTED_AT = "2026-08-06T10:00:00-05:00";
-/** The SAME instant as OFFSET_STARTED_AT, re-expressed in UTC. */
 const OFFSET_STARTED_AT_AS_UTC = "2026-08-06T15:00:00.000Z";
 
 test("ISS-5427: an offset-form session start is canonicalized on every observed_at the PR writer touches", async () => {
@@ -92,8 +78,6 @@ test("ISS-5427: a legacy offset-form stored observed_at is canonicalized when it
     );
     const session = makeSession({
       sessionId: "s-5427",
-      // Earlier than the legacy stored value below, so the STORED side wins the
-      // `maxIso` and is the operand written back.
       startedAt: "2026-08-06T09:00:00.000Z",
       endedAt: null,
       artifacts: {
@@ -117,8 +101,6 @@ test("ISS-5427: a legacy offset-form stored observed_at is canonicalized when it
       );
 
     await persist();
-    // Stand in for a row written before the write path canonicalized: an offset
-    // form that is the LATER instant, so `maxIso` prefers it on the next merge.
     await store.query("UPDATE pull_requests SET observed_at = $1", [
       OFFSET_STARTED_AT,
     ]);

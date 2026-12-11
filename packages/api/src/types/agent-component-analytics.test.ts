@@ -55,8 +55,6 @@ describe("encodeComponentSlug / decodeComponentSlug", () => {
   });
 
   it("decodes only up to the first separator, keeping the rest in key", () => {
-    // pins current behavior; looks odd because indexOf finds the FIRST "::",
-    // so a key that itself contains "::" is not further split.
     expect(decodeComponentSlug("skill::deploy::extra")).toEqual({
       kind: AgentComponentKind.Skill,
       key: "deploy::extra",

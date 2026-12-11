@@ -1,4 +1,3 @@
-/** Organization-scoped result for a legacy Branch deep-link lookup. */
 export const BranchCompatibilityOutcome = {
   Eligible: "eligible",
   Unavailable: "unavailable",

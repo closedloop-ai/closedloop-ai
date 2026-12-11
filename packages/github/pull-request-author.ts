@@ -4,7 +4,6 @@ import {
   normalizeGitHubProviderUserId,
 } from "@repo/api/src/types/github-actor";
 
-/** Preserve the provider's immutable PR author identity across read/webhook lanes. */
 export function mapPullRequestAuthor(
   author:
     | { id?: number | null; login?: string | null; type?: unknown }

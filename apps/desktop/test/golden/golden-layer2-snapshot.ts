@@ -42,7 +42,7 @@ const GOLDEN_DIR = dirname(fileURLToPath(import.meta.url));
  * ISS-12552 (PRD-800 "Rollout"): Layer 2 keeps a snapshot set per parse
  * policy. `layer2-snapshots/` is the store under the attribution policy;
  * `layer2-snapshots-base/` is the store under the base policy, which is the
- * store a Desktop with the flag off writes, revision 112's.
+ * store a Desktop with the flag off writes, revision 115's.
  */
 export function layer2SnapshotDir(): string {
   return resolve(
@@ -60,7 +60,7 @@ export function serializeLayer2Snapshot(snapshot: unknown): string {
 /**
  * Whether a capture matches its frozen snapshot. Under the base policy the
  * match is byte for byte: those snapshots are the parity record against
- * revision 112, so a capture that differs in a single byte fails.
+ * revision 115, so a capture that differs in a single byte fails.
  */
 export function layer2SnapshotMatches(
   snapshot: unknown,

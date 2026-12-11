@@ -1,9 +1,3 @@
-/**
- * Branch coverage for NumberFormatConfig (ISS-10515): reading the control from
- * form context when no `control` prop is passed, and the fallbacks each
- * sub-control shows when the form holds no value for it.
- */
-
 import { LabelPosition, NumberFormat } from "@repo/api/src/types/custom-field";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { FormProvider, useForm } from "react-hook-form";
@@ -26,7 +20,6 @@ type SparseValues = {
   customLabelPosition?: string;
 };
 
-/** Mounts the config inside a FormProvider and passes no `control` prop. */
 function ContextHarness({ defaults }: Readonly<{ defaults: SparseValues }>) {
   const form = useForm<SparseValues>({ defaultValues: defaults });
   return (

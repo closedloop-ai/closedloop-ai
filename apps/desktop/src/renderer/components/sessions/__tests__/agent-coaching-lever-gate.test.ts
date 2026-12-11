@@ -19,8 +19,6 @@ const GENERATED_AT = new Date("2026-06-18T12:00:00.000Z");
 
 describe("FEA-4179 generated-tip adoption gate", () => {
   it("drops a generated tip whose lever the user's metrics do not warrant", () => {
-    // A zero-activity user: no sessions/events/tokens, no skills, no delegations.
-    // The wall_time lever (long average session) is NOT warranted.
     const input = makeInput({
       analytics: null,
       recentEvents: [],
@@ -37,7 +35,6 @@ describe("FEA-4179 generated-tip adoption gate", () => {
   });
 
   it("keeps a generated tip whose lever the user's metrics DO warrant", () => {
-    // Long average session wall time warrants the wall_time lever.
     const input = makeInput({
       workflow: makeWorkflow({ avgDurationSec: 1800 }),
     });
@@ -51,8 +48,6 @@ describe("FEA-4179 generated-tip adoption gate", () => {
   });
 
   it("gates multiple levers independently in one batch", () => {
-    // cost warranted (>50k tokens), wall_time NOT warranted (short sessions),
-    // resilience NOT warranted (no frustration peak).
     const input = makeInput({
       analytics: makeAnalytics({ inputTokens: 80_000, outputTokens: 20_000 }),
       recentEvents: [],
@@ -86,20 +81,10 @@ describe("FEA-4179 generated-tip adoption gate", () => {
     expect(kept.map((tip) => tip.id)).toEqual(["resilience-tip"]);
   });
 
-  // Per-lever boundary parity. Each case pins the concrete threshold with a
-  // fixture just ABOVE it (warranted) and one just BELOW it (unwarranted), and
-  // asserts BOTH paths against a LITERAL expectation — not against
-  // warrantedLeversForInput, which the generated filter itself calls (a
-  // tautology). The generated path must keep the category's tip iff warranted;
-  // the seed path must never surface a tip of that lever when it is NOT
-  // warranted. This proves the two paths agree at each boundary, so a seed gate
-  // that stopped surfacing a lever the generated path still admits (or vice
-  // versa) would fail here.
   const LEVER_BOUNDARY_CASES: LeverBoundaryCase[] = [
     {
       category: "context_management",
       lever: "context_hygiene",
-      // avg tokens/session floor is 15_000 → 150_000 tokens / 10 sessions.
       warranted: () =>
         makeInput({
           analytics: makeAnalytics({ inputTokens: 150_000, outputTokens: 0 }),
@@ -107,7 +92,6 @@ describe("FEA-4179 generated-tip adoption gate", () => {
           skills: [],
           workflow: makeWorkflow({ avgDurationSec: 30, subagentTypes: [] }),
         }),
-      // Just below both floors: avg events ~1, avg tokens ~1_000.
       unwarranted: () =>
         makeInput({
           analytics: lowLoadAnalytics(),
@@ -119,7 +103,6 @@ describe("FEA-4179 generated-tip adoption gate", () => {
     {
       category: "token_efficiency",
       lever: "reuse",
-      // A single prior skill invocation is enough to warrant reuse.
       warranted: () =>
         makeInput({
           analytics: lowLoadAnalytics(),
@@ -127,7 +110,6 @@ describe("FEA-4179 generated-tip adoption gate", () => {
           skills: [{ invocationCount: 1 }],
           workflow: makeWorkflow({ avgDurationSec: 30, subagentTypes: [] }),
         }),
-      // No skills, no shell tool, no repeated command family.
       unwarranted: () =>
         makeInput({
           analytics: lowLoadAnalytics(),
@@ -139,7 +121,6 @@ describe("FEA-4179 generated-tip adoption gate", () => {
     {
       category: "accuracy",
       lever: "test_sequencing",
-      // Delegation floor is 3 general/test subagents.
       warranted: () =>
         makeInput({
           analytics: lowLoadAnalytics(),
@@ -152,7 +133,6 @@ describe("FEA-4179 generated-tip adoption gate", () => {
             ] as WorkflowQueryData["orchestration"]["subagentTypes"],
           }),
         }),
-      // Two delegations — one below the floor.
       unwarranted: () =>
         makeInput({
           analytics: lowLoadAnalytics(),
@@ -169,7 +149,6 @@ describe("FEA-4179 generated-tip adoption gate", () => {
     {
       category: "wall_time",
       lever: "wall_time",
-      // avg session wall-clock floor is 600s.
       warranted: () =>
         makeInput({
           analytics: lowLoadAnalytics(),
@@ -188,8 +167,6 @@ describe("FEA-4179 generated-tip adoption gate", () => {
     {
       category: "cost",
       lever: "cost",
-      // Token floor is 50_000 (dollar estimate absent in this fixture → tokens
-      // alone qualify).
       warranted: () =>
         makeInput({
           analytics: makeAnalytics({ inputTokens: 50_000, outputTokens: 0 }),
@@ -208,7 +185,6 @@ describe("FEA-4179 generated-tip adoption gate", () => {
     {
       category: "resilience",
       lever: "resilience",
-      // A confident frustration peak in the recent events.
       warranted: () =>
         makeInput({
           analytics: lowLoadAnalytics(),
@@ -220,7 +196,6 @@ describe("FEA-4179 generated-tip adoption gate", () => {
           skills: [],
           workflow: makeWorkflow({ avgDurationSec: 30, subagentTypes: [] }),
         }),
-      // Calm events — no frustration peak.
       unwarranted: () =>
         makeInput({
           analytics: lowLoadAnalytics(),
@@ -232,8 +207,6 @@ describe("FEA-4179 generated-tip adoption gate", () => {
     {
       category: "capability_gap",
       lever: "capability_gap",
-      // Two distinct repeated command families (≥3 each) and ZERO skills in use
-      // → the skills capability gap fires (FEA-4153), warranting the lever.
       warranted: () =>
         makeInput({
           analytics: lowLoadAnalytics(),
@@ -241,8 +214,6 @@ describe("FEA-4179 generated-tip adoption gate", () => {
           skills: [],
           workflow: makeWorkflow({ avgDurationSec: 30, subagentTypes: [] }),
         }),
-      // Same repeated families, but a prior skill invocation exists → the user
-      // already adopts skills, so no capability gap is detected.
       unwarranted: () =>
         makeInput({
           analytics: lowLoadAnalytics(),
@@ -258,8 +229,6 @@ describe("FEA-4179 generated-tip adoption gate", () => {
       const warrantedInput = boundary.warranted();
       const unwarrantedInput = boundary.unwarranted();
 
-      // Generated path: literal expectations, NOT derived from
-      // warrantedLeversForInput (which the filter itself calls).
       const keptWhenWarranted = filterGeneratedTipsByAdoptionSignal(
         [makeTip(`gen-${boundary.category}`, boundary.category)],
         warrantedInput
@@ -274,8 +243,6 @@ describe("FEA-4179 generated-tip adoption gate", () => {
       );
       expect(keptWhenUnwarranted).toHaveLength(0);
 
-      // Seed-path parity: with the lever NOT warranted, the seed builders must
-      // not surface a tip that pulls it — the same gate, from the other path.
       const seedLeversWhenUnwarranted = new Set(
         buildAgentCoachingTips(unwarrantedInput).map((tip) =>
           leverForCategory(tip.category)
@@ -293,10 +260,6 @@ type LeverBoundaryCase = {
   unwarranted: () => AgentCoachingInput;
 };
 
-// Analytics with sub-floor per-session load (avg events ~1, avg tokens ~1_000)
-// and NO shell tool in the mix — clears NEITHER the context nor the reuse gate
-// on its own, so each boundary fixture warrants a lever only via the signal it
-// deliberately sets (skills, delegations, duration, tokens, frustration).
 function lowLoadAnalytics(): AnalyticsData {
   return {
     agentsByStatus: [],
@@ -427,11 +390,6 @@ function makeEvents(): EventWithSession[] {
   })) as unknown as EventWithSession[];
 }
 
-// Two distinct shell command families (`git status`, `pnpm test`), each
-// repeated ≥3 times, so `computeRepeatedFamilies` reports two families — the
-// floor the skills capability gap needs. Every command is routed through `rtk`
-// so the unwrapped-shell (rtk-routing) gap never fires: this isolates the
-// boundary on the SKILLS gap alone (zero skills → gap; a skill in use → none).
 function repeatedFamilyEvents(): EventWithSession[] {
   const commands = [
     "rtk git status",

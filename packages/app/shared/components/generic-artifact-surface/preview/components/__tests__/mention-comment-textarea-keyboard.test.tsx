@@ -188,7 +188,6 @@ describe("MentionCommentTextarea keyboard", () => {
 
     fireEvent.keyDown(input, { key: "Enter" });
 
-    // pins current behavior; looks odd because the inserted "@Sam Chen " keeps its trailing space next to the existing one, leaving a double space
     expect(input).toHaveValue("hi @Sam Chen  there");
     await waitFor(() => expect(input.selectionStart).toBe(13));
     expect(input.selectionEnd).toBe(13);
@@ -250,6 +249,25 @@ describe("MentionCommentTextarea keyboard", () => {
 
     expect(textarea()).toHaveValue("cc @Sam Chen ");
     expect(screen.queryByRole("listbox", { name: MENTION_LISTBOX })).toBeNull();
+  });
+
+  it("refocuses the textarea with the caret after a mouse insert", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+
+    await user.type(textarea(), "x @sa");
+    fireEvent.mouseDown(screen.getByRole("option", { name: "SCSam Chen" }));
+
+    await waitFor(() => expect(textarea()).toHaveFocus());
+    expect(textarea().selectionStart).toBe("x @Sam Chen ".length);
+  });
+
+  it("handles keys without a host key handler", () => {
+    render(<Harness />);
+
+    fireEvent.keyDown(textarea(), { key: "a" });
+
+    expect(textarea()).toHaveValue("");
   });
 });
 
@@ -384,6 +402,20 @@ describe("MentionCommentComposer", () => {
 
     expect(onCancel).toHaveBeenCalledTimes(1);
     expect(input).toHaveValue("seed");
+  });
+
+  it("applies a custom minimum height to the draft", () => {
+    render(
+      <MentionCommentComposer
+        minHeightClassName="min-h-40"
+        onSubmit={vi.fn()}
+        placeholder="Reply here"
+      />
+    );
+
+    expect(screen.getByRole("textbox", { name: "Reply here" })).toHaveClass(
+      "min-h-40"
+    );
   });
 
   it("ignores a modified key other than Enter", () => {

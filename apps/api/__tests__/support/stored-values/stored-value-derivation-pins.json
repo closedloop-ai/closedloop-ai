@@ -1,0 +1,22 @@
+{
+  "session_link_facts": {
+    "version": 1,
+    "digest": "03608ca216eac212366823ee78dbcc6e08a6d435cadfbad8c229abe625e91baf"
+  },
+  "verified_publication": {
+    "version": 1,
+    "digest": "df4b45aea45f98880c073c7883c62e31fdd8c8f6188680c2bf5d3f5b3f2d5ef9"
+  },
+  "repository_authority": {
+    "version": 1,
+    "digest": "57f0efcaca95770ee22c08cc96853c43b4b7a397bdb7d7d5b685737731a41950"
+  },
+  "pull_request_and_changes": {
+    "version": 2,
+    "digest": "b5c89b218655be1276a8ccc29ef24756bff533293a16998a64b60f3d72da9322"
+  },
+  "last_activity": {
+    "version": 1,
+    "digest": "14f5670f261369debd8c09050c24c159f1ce2a1074119f1d50c92dc94cd1847a"
+  }
+}

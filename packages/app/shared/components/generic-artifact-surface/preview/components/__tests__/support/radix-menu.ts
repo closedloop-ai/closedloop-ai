@@ -1,7 +1,10 @@
 import { fireEvent } from "@testing-library/react";
 
-// Radix menu triggers open on a primary-button pointerdown, not on click.
 export function openRadixMenu(trigger: HTMLElement): void {
+  if (trigger.getAttribute("aria-haspopup") === "dialog") {
+    fireEvent.click(trigger);
+    return;
+  }
   fireEvent.pointerDown(trigger, {
     button: 0,
     ctrlKey: false,

@@ -11,6 +11,18 @@ vi.mock(
   }
 );
 
+vi.mock(
+  "@/app/integrations/github/issue-sync/comment-publication-service",
+  async () => {
+    const { Result, Status } = await import("@repo/api/src/types/result");
+    return {
+      publicationService: {
+        enqueue: vi.fn(async () => Result.err(Status.Forbidden)),
+      },
+    };
+  }
+);
+
 vi.mock("@repo/database", async () => {
   const { createDatabaseMockModule } = await import(
     "../../__tests__/fixtures/mock-modules"
@@ -24,10 +36,6 @@ vi.mock("@/app/compute-targets/service", () => ({
   computeTargetsService: {
     findOwnedById: vi.fn(),
   },
-}));
-
-vi.mock("@/lib/mention-notifications", () => ({
-  dispatchMentionNotifications: vi.fn(),
 }));
 
 import { computeTargetsService } from "@/app/compute-targets/service";
@@ -80,9 +88,6 @@ describe("traceCommentsService — target resolution exhausts every fallback", (
     });
 
     expect(comments).toBeNull();
-    // Two lookups in order: the compute-target-scoped external id, then the
-    // user-scoped fallback. A non-UUID id never probes the `@db.Uuid` artifact
-    // id (ISS-11190).
     expect(sessionFindFirst).toHaveBeenCalledTimes(2);
   });
 

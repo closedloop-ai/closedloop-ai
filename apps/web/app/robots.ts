@@ -8,7 +8,6 @@ export default function robots(): MetadataRoute.Robots {
   };
   const baseUrl = siteUrl(process.env.VERCEL_PROJECT_PRODUCTION_URL);
 
-  // `Sitemap:` takes an absolute URL, so with no base there is none to name.
   if (!baseUrl) {
     return { rules };
   }

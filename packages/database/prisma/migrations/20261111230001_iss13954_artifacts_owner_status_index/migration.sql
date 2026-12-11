@@ -1,0 +1,11 @@
+-- ISS-13954 v11 My Artifacts: 120k owned rows, 30k of each artifact type.
+-- EXPLAIN ANALYZE BUFFERS, org+assignee scoped, updated_at DESC LIMIT 50:
+-- status=error: 108148 discarded / 3692 buffers -> 0 discarded / 9 buffers.
+-- SESSION + error: 54049 discarded / 42392 buffers -> 0 discarded / 9 buffers.
+-- project: 4833 discarded / 170 buffers -> 0 discarded / 45 buffers.
+-- SESSION + project: 525 -> 190 buffers; DOCUMENT + project: 527 -> 142.
+-- DISTINCT owned status: 360k-row parallel seq scan / 7456 buffers ->
+-- 120k-owner-row index-only scan / 1015 buffers / zero heap fetches.
+-- Full indexes intentionally include SESSION. Existing indexes retained.
+-- Separate statement: existing artifacts must remain writable during the build.
+CREATE INDEX CONCURRENTLY "artifacts_org_assignee_status_updated_idx" ON "artifacts"("organization_id", "assignee_id", "status", "updated_at" DESC);

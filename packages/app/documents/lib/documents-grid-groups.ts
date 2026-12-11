@@ -16,7 +16,6 @@ import {
   groupByMode,
 } from "./group-by";
 
-/** Missing supplied totals mean unknown, while an absent map means the rows are complete. */
 export function resolveSectionPopulation(
   sectionTotalsByKey: ReadonlyMap<string, number> | undefined,
   sectionKey: string
@@ -27,7 +26,6 @@ export function resolveSectionPopulation(
   return sectionTotalsByKey.get(sectionKey) ?? null;
 }
 
-/** Build bands from roots only; descendants retain their root's membership through children. */
 export function buildDocumentGridGroups({
   continuedSectionKeys,
   flatItems,
@@ -61,14 +59,12 @@ export function buildDocumentGridGroups({
   );
 }
 
-/** Join the tree projection's root/children fields at the canonical lineage boundary. */
 export function documentTreeRoots(
   groups: readonly DisplayGroup[]
 ): DocumentRowItem[] {
   return groups.map((group) => ({ ...group.root, children: group.children }));
 }
 
-/** One guarded traversal of the whole ordered body, shared with the grid's lineage renderer. */
 export function collectVisibleDocumentRows(
   roots: readonly DocumentRowItem[],
   isExpanded: (key: string) => boolean
@@ -80,12 +76,10 @@ export function collectVisibleDocumentRows(
   })(roots).map((row) => row.item);
 }
 
-/** Domain presentation metadata stays beside the canonical, renderable grid band. */
 export type DocumentGridGroup = GridTableV2Group<DocumentRowItem> & {
   descriptor: GroupSectionDescriptor;
 };
 
-/** Grouped projections must retain the same per-band walks as grid and card painting. */
 export function collectPaintedDocumentGroupRows({
   gridGroups,
   isGroupExpanded,
@@ -110,12 +104,10 @@ export function collectPaintedDocumentGroupRows({
   });
 }
 
-/** Stable document identity used by every canonical lineage projection. */
 export function getDocumentRowId(item: DocumentRowItem): string {
   return item.data.id;
 }
 
-/** Root-owned descendants are the grid's sole lineage source. */
 export function getDocumentRowChildren(
   item: DocumentRowItem
 ): readonly DocumentRowItem[] | undefined {

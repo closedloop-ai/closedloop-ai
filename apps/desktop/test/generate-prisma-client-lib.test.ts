@@ -1,20 +1,3 @@
-/**
- * ISS-5303 — `generate-prisma-client-lib.mjs`, the skip decision behind
- * `pnpm db:generate`.
- *
- * This is a cache, and a cache that answers "fresh" when it is not silently
- * ships a stale Prisma client into a dev launch, a packaged build, or CI. Both
- * halves are therefore driven directly: the fingerprint must move when ANY input
- * moves (bytes or path), and the freshness check must fail closed on every
- * uncertainty — no fingerprint file, a mismatched one, or any single required
- * output missing.
- *
- * The last two cases drive `generate-prisma-client.mjs` itself as a subprocess.
- * One runs the real entrypoint source in a synthetic repo with a stub `pnpm`, so
- * BOTH branches (generate, then skip) are exercised deterministically without
- * touching the real generated client; the other checks the real entrypoint, at
- * its real paths, agrees with the lib about the real tree.
- */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
@@ -42,19 +25,10 @@ const LIB_NAME = "generate-prisma-client-lib.mjs";
 const FINGERPRINT_FILE_NAME = ".prisma-generate-fingerprint";
 const UNCHANGED_MESSAGE = "prisma-generate: unchanged\n";
 
-/**
- * The stubbed `pnpm` returns immediately, so anything approaching this is a
- * hang. node:test's own `timeout` cannot interrupt `spawnSync` (it blocks this
- * worker's event loop), so the child carries its own deadline; the per-case
- * budget has to cover EVERY child a case runs, or the case expires before the
- * last child's deadline can report what went wrong.
- */
 const SPAWN_TIMEOUT_MS = 30_000;
 const SINGLE_CHILD_CASE_TIMEOUT_MS = 60_000;
 const THREE_CHILD_CASE_TIMEOUT_MS = 120_000;
 
-// The generated-client files the entrypoint treats as proof that a previous
-// `prisma generate` actually completed.
 const REQUIRED_OUTPUTS = [
   "client.ts",
   "browser.ts",
@@ -62,10 +36,6 @@ const REQUIRED_OUTPUTS = [
   join("internal", "prismaNamespace.ts"),
 ];
 
-// The four inputs `generate-prisma-client.mjs` hashes, restated relative to the
-// repo root. This is a deliberate restatement, not a copy of implementation
-// detail: the real-tree wiring case below is what proves the entrypoint still
-// hashes exactly these, and it goes red if the entrypoint's list drifts.
 const REAL_INPUT_RELATIVE_PATHS = [
   join("apps", "desktop", "prisma", "schema.prisma"),
   join("apps", "desktop", "prisma.config.ts"),
@@ -73,10 +43,6 @@ const REAL_INPUT_RELATIVE_PATHS = [
   "pnpm-lock.yaml",
 ];
 
-// A stub `pnpm` that fails loudly instead of generating anything. The real
-// entrypoint calls `process.exit(status)` on a non-zero generator, BEFORE it
-// writes the fingerprint file — which is what makes it safe to drive the real
-// script against the real tree without being able to poison it.
 const FAILING_PNPM_STATUS = 7;
 
 function withTempDir(prefix: string, run: (dir: string) => void): void {
@@ -93,11 +59,6 @@ function writeFile(filePath: string, contents: string): void {
   writeFileSync(filePath, contents, "utf8");
 }
 
-/**
- * Lay down a generated-client directory that satisfies every required output,
- * plus a fingerprint file holding `fingerprintValue` (newline-terminated, the
- * way the entrypoint writes it).
- */
 function seedGeneratedClient(
   root: string,
   fingerprintValue: string
@@ -111,12 +72,6 @@ function seedGeneratedClient(
   return { fingerprintFile, generatedDir };
 }
 
-/**
- * Build a synthetic repo whose layout matches the one
- * `generate-prisma-client.mjs` derives from `import.meta.url`, and drop the
- * REAL entrypoint and lib sources into it. Reading them off disk is what keeps
- * this from testing a stale transcription of the script.
- */
 function stageSyntheticRepo(root: string): {
   appDir: string;
   binDir: string;
@@ -150,11 +105,6 @@ function stageSyntheticRepo(root: string): {
   return { appDir, binDir, entrypoint, logFile, schemaFile };
 }
 
-/**
- * Write an executable `pnpm` shim. The success variant records its argv and
- * fabricates the generated-client outputs (as the real generator would); the
- * failure variant records its argv and exits non-zero without writing anything.
- */
 function writeStubPnpm(binDir: string, options: { succeed: boolean }): void {
   const implementation = join(binDir, "stub-pnpm.cjs");
   const outputs = JSON.stringify(REQUIRED_OUTPUTS);
@@ -183,8 +133,6 @@ ${body}`
     shim,
     `#!/bin/sh\nexec "${process.execPath}" "${implementation}" "$@"\n`
   );
-  // The entrypoint resolves `pnpm` through PATH, so the shim has to carry the
-  // execute bit or `spawnSync` reports EACCES instead of running it.
   chmodSync(shim, 0o755);
 }
 
@@ -206,8 +154,6 @@ function runEntrypoint(
     env,
   });
   if (result.error) {
-    // Thrown, not asserted: a launch or deadline failure means the observations
-    // below describe nothing, and the caller's assertions would be meaningless.
     throw new Error(
       `entrypoint did not exit on its own: ${result.error.message}`
     );
@@ -261,8 +207,6 @@ describe("ISS-5303: the prisma-generate input fingerprint", () => {
   });
 
   test("is anchored at the repo root, not the absolute checkout location", () => {
-    // Two checkouts of the same tree — a worktree, a CI runner, a container —
-    // must agree, or every fresh clone pays a spurious `prisma generate`.
     withTempDir("prisma-fingerprint-a-", (first) => {
       withTempDir("prisma-fingerprint-b-", (second) => {
         for (const root of [first, second]) {
@@ -326,9 +270,6 @@ describe("ISS-5303: the generated-client freshness check fails closed", () => {
   });
 
   test("is false when any single required output is missing", () => {
-    // One case per output, not one case for "some output". A check that only
-    // ever looked at `client.ts` would pass a three-of-four test written the
-    // lazy way, and a half-written client would be certified fresh.
     for (const missing of REQUIRED_OUTPUTS) {
       withTempDir("prisma-fresh-", (dir) => {
         const { fingerprintFile, generatedDir } = seedGeneratedClient(
@@ -358,8 +299,6 @@ describe("ISS-5303: the generated-client freshness check fails closed", () => {
         "abc123"
       );
 
-      // The entrypoint writes the fingerprint newline-terminated; the check has
-      // to tolerate that or `db:generate` never skips anything.
       assert.equal(
         readFileSync(fingerprintFile, "utf8"),
         "abc123\n",
@@ -422,9 +361,6 @@ describe("ISS-5303: generate-prisma-client.mjs is wired to the lib", () => {
         "dropping the freshness call would re-run the generator here"
       );
 
-      // Touching a hashed input must break the skip — this is the branch that
-      // proves the entrypoint feeds real input bytes into the fingerprint
-      // rather than caching on the file's mere existence.
       writeFile(schemaFile, `generator client {\n  provider = "x"\n}\n`);
 
       const invalidated = runEntrypoint(entrypoint, env);
@@ -441,10 +377,6 @@ describe("ISS-5303: generate-prisma-client.mjs is wired to the lib", () => {
   test("the real entrypoint's verdict on the real tree matches the lib's", {
     timeout: SINGLE_CHILD_CASE_TIMEOUT_MS,
   }, () => {
-    // Pins the production wiring the synthetic repo above cannot: the actual
-    // four hashed inputs, the actual generated-client location, and the actual
-    // fingerprint filename. The stub `pnpm` exits non-zero, so the "not fresh"
-    // branch cannot write anything into the real tree.
     withTempDir("prisma-real-tree-", (root) => {
       const binDir = join(root, "bin");
       writeStubPnpm(binDir, { succeed: false });

@@ -14,7 +14,6 @@ import {
 import type { BranchesQueryIdentity } from "./branch-query-keys";
 import { branchesKeys } from "./use-branches";
 
-/** ISS-12281: one initial page, subsequent pages requested by the trace scroller. */
 export function useBranchTracePages(
   id: string,
   options?: { enabled?: boolean },

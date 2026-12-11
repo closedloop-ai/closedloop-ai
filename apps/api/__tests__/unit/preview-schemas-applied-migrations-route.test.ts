@@ -1,9 +1,3 @@
-/**
- * ISS-11782/ISS-11783: the read-only `/preview-schemas/applied-migrations`
- * route that `deploy-production.yml` and `stage-migrated-ref.yml` read before
- * they let a SHA reach `production` or the `stage-migrated` ref.
- */
-
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -19,9 +13,17 @@ vi.mock("@/lib/auth/github-oidc-auth", async () => {
   return { ...actual, validateGitHubOidcToken: mockValidateGitHubOidcToken };
 });
 
-vi.mock("@/app/preview-schemas/applied-migrations/service", () => ({
-  appliedMigrationsService: { list: mockList },
-}));
+vi.mock("@/app/preview-schemas/applied-migrations/service", async () => {
+  const actual = await vi.importActual<
+    typeof import("@/app/preview-schemas/applied-migrations/service")
+  >("@/app/preview-schemas/applied-migrations/service");
+  return {
+    appliedMigrationsService: {
+      ...actual.appliedMigrationsService,
+      list: mockList,
+    },
+  };
+});
 
 import { GET } from "@/app/preview-schemas/applied-migrations/route";
 import { GitHubOidcCaller } from "@/lib/auth/github-oidc-auth";
@@ -53,6 +55,7 @@ describe("GET /preview-schemas/applied-migrations", () => {
 
   afterEach(() => {
     vi.clearAllMocks();
+    vi.unstubAllEnvs();
   });
 
   it("authenticates through the applied-migrations caller and reads nothing on a refused token", async () => {
@@ -80,6 +83,34 @@ describe("GET /preview-schemas/applied-migrations", () => {
     });
   });
 
+  it("reports the commit the answering deployment was built from", async () => {
+    vi.stubEnv("VERCEL_GIT_COMMIT_SHA", SERVING_SHA);
+
+    const response = await GET(appliedRequest());
+
+    expect(await response.json()).toEqual({
+      success: true,
+      data: { migrations: MIGRATIONS, servingSha: SERVING_SHA },
+    });
+  });
+
+  it.each([
+    ["unset", undefined],
+    ["blank", ""],
+  ])(
+    "omits the serving commit, rather than answering null, when it is %s",
+    async (_label, value) => {
+      vi.stubEnv("VERCEL_GIT_COMMIT_SHA", value);
+
+      const response = await GET(appliedRequest());
+      const body = await response.json();
+
+      expect(response.status).toBe(200);
+      expect(body.data.migrations).toEqual(MIGRATIONS);
+      expect(Object.keys(body.data)).toEqual(["migrations"]);
+    }
+  );
+
   it("answers a fixed 500 when the read throws", async () => {
     mockList.mockRejectedValue(new Error("raw driver text"));
 
@@ -90,3 +121,5 @@ describe("GET /preview-schemas/applied-migrations", () => {
     expect(JSON.stringify(body)).not.toContain("raw driver text");
   });
 });
+
+const SERVING_SHA = "0123456789abcdef0123456789abcdef01234567";

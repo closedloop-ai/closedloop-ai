@@ -4,43 +4,23 @@ import {
   type BranchVisibleLifecyclePhase as VisiblePhase,
 } from "@repo/api/src/types/branch-phase-attribution";
 
-/** One contiguous slice of the selected-cycle waterfall. */
 export type WaterfallSegment = {
   durationMs: number;
   type: VisiblePhase | "idle";
 };
 
-/**
- * Which phase owns an instant covered by more than one attribution segment.
- * Rework wins over Review, which wins over Build.
- */
 const PHASE_PRECEDENCE: readonly VisiblePhase[] = [
   BranchVisibleLifecyclePhase.Rework,
   BranchVisibleLifecyclePhase.Review,
   BranchVisibleLifecyclePhase.Build,
 ];
 
-/** A clipped segment opening (`+1`) or closing (`-1`) at `atMs`. */
 type PhaseEdge = {
   atMs: number;
   delta: number;
   phase: VisiblePhase;
 };
 
-/**
- * ISS-7039: the selected cycle's Build / Review / Rework / Idle slices, resolved
- * by ONE sweep rather than a rescan per boundary.
- *
- * `attribution.segments` is the branch's per-session phase attribution, so N is
- * data-driven — a long-lived branch carries a segment per session, bounded only
- * by the desktop's 50,000-row cohort cap. Resolving each boundary interval by
- * re-scanning every clipped segment for an overlap made the sweep O(N^2) even
- * though each individual pass read as linear. Walking the sorted edges once and
- * keeping a live count per phase (there are only three) is O(N log N) — the sort
- * — and produces the same slices: the boundary list already holds every clipped
- * start and end, so an edge at or before an interval's start is exactly an edge
- * that has already opened or closed by the time that interval begins.
- */
 export function visibleOutcomeSegments(
   source: readonly BranchPhaseAttributionSegment[],
   startMs: number,
@@ -91,7 +71,6 @@ function clippedPhaseEdges(
   return edges.sort((left, right) => left.atMs - right.atMs);
 }
 
-/** Highest-precedence phase currently covering the sweep position. */
 function dominantPhase(
   active: ReadonlyMap<VisiblePhase, number>
 ): VisiblePhase | undefined {

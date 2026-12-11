@@ -3,11 +3,6 @@ import { withAnyAuth } from "@/lib/auth/with-any-auth";
 import { errorResponse, successResponse } from "@/lib/route-utils";
 import { desktopOnboardingAttemptsService } from "../onboarding-attempt/service";
 
-/**
- * GET /desktop/provisioning-readiness
- * Returns whether the authenticated user already has an online protected
- * Desktop-managed target, independent of localhost health detection.
- */
 export const GET = withAnyAuth<
   DesktopProvisioningReadinessResponse,
   "/desktop/provisioning-readiness"

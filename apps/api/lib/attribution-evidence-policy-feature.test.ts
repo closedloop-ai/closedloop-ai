@@ -188,8 +188,6 @@ describe("isAttributionEvidenceEnabledForOrganization (ISS-12552)", () => {
       await isAttributionEvidenceEnabledForOrganization("org-on"),
       await isAttributionEvidenceEnabledForOrganization("org-off"),
     ];
-    // PostHog now answers the opposite for both; inside the TTL each
-    // organization still reads the answer memoized for it alone.
     vi.mocked(evaluateServerFeatureFlagForOrganization).mockImplementation(
       async (_flag, clerkOrganizationId) =>
         clerkOrganizationId !== "clerk-org-on"

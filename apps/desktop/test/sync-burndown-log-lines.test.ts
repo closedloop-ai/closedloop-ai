@@ -1,13 +1,3 @@
-/**
- * @file sync-burndown-log-lines.test.ts
- * @description The operator-facing burn-down LINES: what each verdict actually
- * says to the human reading it.
- *
- * Split out of `sync-burndown-contract.test.ts` when ISS-9823 pushed that file
- * past the 1,000-line ceiling. The seam is a responsibility boundary rather than
- * a cut at a line count: everything here asserts rendered text, everything left
- * there asserts a classifier's or a detector's answer.
- */
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import {
@@ -54,11 +44,6 @@ const STRUCTURAL_AGE_UNKNOWN_RE =
   /oldestPending=n\/a \(no_per_item_timestamp\)/;
 const OLDEST_PENDING_NONE_ANY_BASIS_RE = /oldestPending=none/;
 
-/**
- * The lane these line assertions render. It differs from the shared fixture in
- * exactly the fields a LINE has to print: a chunk count and a durable cursor
- * that actually exist.
- */
 function lane(overrides: Partial<SyncLaneBurndown> = {}): SyncLaneBurndown {
   return burndownLane({
     chunksRemaining: 0,
@@ -132,11 +117,6 @@ describe("sync burn-down log lines", () => {
   });
 
   it("names the FAILING RESUME as the cause, not the benign structural one", () => {
-    // ISS-9823 review. A resume-blocked session lane reports honest measured
-    // zeros — `unmeasuredRows: 0`, `itemsRemaining: 0` — so before this it fell
-    // to the else arm and the one operator-facing line for this state read
-    // "this lane exposes no measurable remainder": the benign, structural
-    // reading of a state that is actually a durable read failing every pass.
     const line = formatLaneRemainingUnknownLine(
       lane({
         state: SyncLaneDrainState.RemainingUnknown,
@@ -166,9 +146,6 @@ describe("sync burn-down log lines", () => {
   });
 
   it("ISS-9744: names the basis on the gave-up verdict line, not just a bare count", () => {
-    // The verdict line an operator reads when a lane stops owing work WITHOUT
-    // catching up. "4 item(s) were dead-lettered" alone reads as a running total
-    // of losses; on an outbox lane it is a status count that a redrive lowers.
     const line = formatLaneDrainedWithDeadLettersLine(
       lane({
         state: SyncLaneDrainState.DrainedWithDeadLetters,
@@ -180,8 +157,6 @@ describe("sync burn-down log lines", () => {
   });
 
   it("ISS-9744: carries the LEDGER basis on that same line for the cursor lane", () => {
-    // Same sentence, different population. Rendering the constant for whichever
-    // lane happens to be common would be the collapse in its most durable form.
     const line = formatLaneDrainedWithDeadLettersLine(
       lane({
         lane: SyncLaneId.ComponentInventory,
@@ -200,9 +175,6 @@ describe("sync burn-down log lines", () => {
   });
 
   it("ISS-9744: qualifies even the caught-up zero with the basis it was read from", () => {
-    // `0 dead-lettered` on the one line that declares victory is the reassuring
-    // number this file exists to police. Saying which population produced it is
-    // what lets a reader tell a counted zero from a lane nobody could count.
     const line = formatLaneFullySyncedLine(
       lane({ deadLetteredBasis: SyncLaneDeadLetteredBasis.AbandonedIdLedger })
     );
@@ -210,10 +182,6 @@ describe("sync burn-down log lines", () => {
   });
 
   it("tells a COUNTED-empty backlog age from one nobody counted", () => {
-    // ISS-10082, one column over. All three lanes below carry
-    // `oldestPendingSinceIso: null` and all three printed `n/a`, so the drain an
-    // operator is waiting for read exactly like the lane the store
-    // short-circuited — on the one surface built to tell them apart.
     const drained = formatLaneBurndownLine(
       lane({ state: SyncLaneDrainState.Drained, itemsRemaining: 0 })
     );
@@ -239,9 +207,6 @@ describe("sync burn-down log lines", () => {
       "`none` claims the queue was counted and found empty; nobody read this lane"
     );
 
-    // The third member of the impossible set, not just the two everyone
-    // remembers: a queue that WAS counted but carries rows this build cannot
-    // classify has not measured an empty one, so its age is unknown too.
     const partlyClassified = formatLaneBurndownLine(
       lane({
         state: SyncLaneDrainState.RemainingUnknown,
@@ -252,11 +217,6 @@ describe("sync burn-down log lines", () => {
     assert.match(partlyClassified, OLDEST_PENDING_UNKNOWN_RE);
     assert.doesNotMatch(partlyClassified, OLDEST_PENDING_NONE_RE);
 
-    // ISS-9823's lane, the one an operator can actually act on. Its counts ARE
-    // zero and ARE counted, but every pass is abandoned before it can enqueue,
-    // so `formatLaneRemainingUnknownLine` names this cause first and names it a
-    // fault: the zeros are not evidence of anything. `none` would be this whole
-    // subsystem printing a drain over a wedged device.
     const resumeBlocked = formatLaneBurndownLine(
       lane({
         state: SyncLaneDrainState.RemainingUnknown,
@@ -267,9 +227,6 @@ describe("sync burn-down log lines", () => {
     assert.match(resumeBlocked, OLDEST_PENDING_UNKNOWN_RE);
     assert.doesNotMatch(resumeBlocked, OLDEST_PENDING_NONE_RE);
 
-    // A timestamp that would not parse: `ageMsFrom` answers `null` rather than
-    // fabricate a brand-new age, and it lands beside a count `toCount` degraded
-    // from a corrupt aggregate. Nothing was measured here either.
     const corruptTimestamp = formatLaneBurndownLine(
       lane({
         state: SyncLaneDrainState.RemainingUnknown,
@@ -283,9 +240,6 @@ describe("sync burn-down log lines", () => {
   });
 
   it("scales a multi-gigabyte remainder to GiB, not a five-digit MiB count", () => {
-    // A first backfill routinely owes gigabytes. `2621440.0MiB` is technically
-    // true and operationally unreadable, which is how a burn-down line stops
-    // being read at all.
     const line = formatLaneBurndownLine(
       lane({ bytesRemaining: 2.5 * 1024 ** 3 })
     );

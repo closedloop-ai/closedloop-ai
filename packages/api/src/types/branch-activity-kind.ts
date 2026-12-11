@@ -1,4 +1,3 @@
-/** Activity class retained for monitored Session evidence. */
 export const MonitoredSessionActivityEventKind = {
   UserReference: "user_reference",
   AgentRead: "agent_read",

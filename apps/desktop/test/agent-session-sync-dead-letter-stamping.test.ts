@@ -1,18 +1,3 @@
-/**
- * @file agent-session-sync-dead-letter-stamping.test.ts
- * @description ISS-7564 coverage for `markDeadLettered` — the lifecycle's entry.
- *
- * What a dead-letter is STAMPED with decides which of the three exits can ever
- * claim it: a finite FEA-3363 retry-after belongs to `recoverExpiredDeadLetters`,
- * an infinite one to `promoteDeadLetterIfIdle`. This suite owns that stamp plus
- * the per-class allowances charged alongside it; the exits themselves are
- * `-doors.test.ts` and the bound is `-cap.test.ts`.
- *
- * Prior suites only ever stubbed `markDeadLettered` as a service dependency
- * (`agent-session-sync-ack-fold.test.ts:45`), which proves the service's
- * contract and nothing about this module.
- */
-
 import assert from "node:assert/strict";
 import { SyncReason } from "@closedloop-ai/telemetry-contract/sync";
 import { test } from "vitest";
@@ -95,9 +80,6 @@ test("markDeadLettered accumulates the chunk-validation allowance on its own cla
   );
   assert.equal(harness.deps.chunkValidationCycleById.get("dl-a"), 1);
 
-  // The second charge must ADVANCE the count. A charge that re-stamped 1 would
-  // never reach the class's terminal bound, so a genuinely-invalid row would
-  // be re-driven forever — the unbounded retry the bound exists to stop.
   markDeadLettered(
     "dl-a",
     true,

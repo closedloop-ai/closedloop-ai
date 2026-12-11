@@ -30,13 +30,6 @@ vi.mock("../service", () => ({
   agentSessionsService: { findExportRows: mocks.findExportRows },
 }));
 
-/**
- * Display names a spreadsheet would EXECUTE, or that would tear a record in
- * two. The route is the boundary that owes the escape — the same strings are
- * legitimate in the JSON list response and in the desktop store, and only the
- * downloaded file interprets them — so these assert the streamed BYTES rather
- * than the helper's return value (`csv-escape.test.ts` covers that).
- */
 const FORMULA_TEAM_NAME = "\t=cmd|' /c calc'!A0";
 const CR_BEARING_PROJECT_NAME = "Apollo\rInjected";
 
@@ -73,9 +66,6 @@ describe("GET /agent-sessions/export escaping", () => {
 
     expect(response.status).toBe(200);
     const csv = await response.text();
-    // Bare, this CR is a record separator to Excel's classic-Mac line handling
-    // and to several CSV parsers: the row splits and every later column lands
-    // under the wrong header.
     expect(csv).not.toContain(`,${CR_BEARING_PROJECT_NAME},`);
     expect(csv).toContain(`"${CR_BEARING_PROJECT_NAME}"`);
   });

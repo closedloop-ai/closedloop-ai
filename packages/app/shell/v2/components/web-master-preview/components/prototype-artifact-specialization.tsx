@@ -32,14 +32,6 @@ import { ColumnFieldKind } from "@repo/design-system/lib/column-registry";
 import { ExternalLinkIcon, FileTextIcon } from "lucide-react";
 import { ArtifactTypeIcons } from "../shared/artifact-icons";
 
-// Declared above `prototypeArtifacts` on purpose: that map runs during module
-// evaluation and reaches these values, so a bottom-of-file `const` would still
-// be in its temporal dead zone and throw on import.
-//
-// The prototypes fixture stores an absolute `updatedAt` plus a pre-rendered
-// `updated` label, while the generic artifact shell sorts and date-filters on
-// minutes-ago. Anchor "now" to the freshest row so the derived ages reproduce
-// the fixture's own labels and stay monotonic with `updatedAt`.
 const FRESHEST_PROTOTYPE_AGE_MINUTES = 12;
 
 const artifactStatusByPrototypeStatus: Record<
@@ -58,16 +50,12 @@ const prototypeById = new Map(
   prototypes.map((prototype) => [prototype.id, prototype])
 );
 
-/** `null` for an artifact the prototypes fixture has no row for. */
 export function prototypeRecord(
   artifact: GenericArtifact
 ): PrototypeRow | null {
   return prototypeById.get(artifact.id) ?? null;
 }
 
-// The status board mutates the artifact, so the artifact — not the frozen
-// fixture row — owns this prototype's live review state. `null` is an artifact
-// parked in a status that no prototype status maps to.
 export function prototypeStatusForArtifact(
   artifact: GenericArtifact
 ): PrototypeStatusValue | null {
@@ -157,9 +145,6 @@ export const prototypeSummaryMetricDefinitions = [
   ),
 ] as const;
 
-// Polarity defaults to Neutral: a rise in an inventory count is neither a win
-// nor a loss, and the metric card must not claim a verdict the metric does not
-// carry. Metrics with a real direction pass it explicitly.
 function definition(
   key: string,
   label: string,
@@ -174,9 +159,6 @@ function definition(
 export function buildPrototypeSummaryMetrics(
   artifacts: readonly GenericArtifact[]
 ): ArtifactListSummaryMetric[] {
-  // Every metric sums the SAME population the count reports. The artifact
-  // carries both figures itself, so a row with no fixture record contributes
-  // its own numbers instead of being dropped out of the sum unannounced.
   const values = [
     String(artifacts.length),
     artifacts
@@ -206,8 +188,6 @@ export const prototypeColumns: readonly ArtifactListColumnExtension[] = [
     ColumnFieldKind.Choice,
     true
   ),
-  // Both counts are host-rendered and grouped by their rendered string, which
-  // `Number` refuses; `Custom` is the registry's escape hatch.
   column(
     "prototype-version",
     "Published version",
@@ -293,8 +273,6 @@ export function PrototypeArtifactCanvas({
       commentsOpen={commentsOpen}
       onCommentsOpenChange={onCommentsOpenChange}
       onPreviewRequested={() => undefined}
-      // `artifactOnly` renders the preview panel alone, so the editable details
-      // pane that would write back is never mounted here.
       onPrototypeChange={() => undefined}
       prototype={{
         ...record,
@@ -454,10 +432,6 @@ function unknownPrototypeDetails(
   };
 }
 
-/**
- * The create dialog collects a preview URL, so an artifact with no fixture row
- * still carries one; only a prototype nobody gave a URL has nothing to link.
- */
 function prototypePreviewUrl(artifact: GenericArtifact): string {
   const collected = artifact.creationValues?.preview;
   return (
@@ -500,10 +474,8 @@ function artifactVersion(artifact: GenericArtifact): number {
   return Number.isFinite(version) ? version : 0;
 }
 
-/** Rendered where a prototype genuinely has no such value, not merely no fixture row. */
 export const NO_PROTOTYPE_VALUE = "None";
 
-/** Rendered where a prototype-derived value has no operand at all on this row. */
 export const UNKNOWN_PROTOTYPE_VALUE = "Unknown";
 
 function prototypeCommentTotal(artifacts: readonly GenericArtifact[]): string {

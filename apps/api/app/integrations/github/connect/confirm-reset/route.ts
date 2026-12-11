@@ -5,18 +5,6 @@ import { withAuth } from "@/lib/auth/with-auth";
 import { errorResponse, successResponse } from "@/lib/route-utils";
 import { githubService } from "../../service";
 
-/**
- * POST /integrations/github/connect/confirm-reset
- *
- * Confirm the admin's decision to clear team repositories and project repo
- * settings before claiming a GitHub installation from a different account
- * (PLN-634). The installation to claim is read from `pendingNewInstallationId`
- * on the prior UNINSTALLED row (pinned by the OAuth callback), so an
- * attacker cannot swap installation IDs by phishing the admin with a
- * crafted query string. Returns 400 if there's no prior UNINSTALLED row,
- * no pending pin, the pinned install cannot be found, the pinned install
- * is actually the same account, or 403 if it's already claimed elsewhere.
- */
 export const POST = withAuth<
   ConfirmDifferentAccountResetResponse,
   "/integrations/github/connect/confirm-reset"

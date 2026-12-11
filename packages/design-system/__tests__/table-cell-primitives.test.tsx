@@ -16,34 +16,18 @@ import { TooltipProvider } from "@closedloop-ai/design-system/components/ui/tool
 import { fireEvent, render, screen } from "@testing-library/react";
 import { StarIcon } from "lucide-react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { hoverAvatar } from "./support/avatar-hover";
 import { LoadedImage, PERSON_AVATAR_TEST_URL } from "./support/avatar-images";
 
 const REGEX_PATTERN = /^\+/;
-
-/**
- * ISS-7349. `table-cell-primitives.tsx` holds the one presentation primitive per
- * data shape that every table's cells route through, so each of them is the
- * single place a NULL or ABSENT value is turned into something a reader sees.
- * Every one of these components has an empty arm, and getting that arm wrong is
- * the classic false-completeness bug: a missing value rendering as a confident
- * "0", or as blank space that reads as a load that never finished.
- *
- * The story sweep mounts the populated shape of each. These pin the empty arms,
- * plus the two derivations that are genuinely computed rather than passed
- * through — the people cell's dedup-and-overflow and the change cell's
- * percentage split.
- *
- * `GridEmptyValue` renders an em dash, so "shows the empty value" is asserted
- * against that character rather than against an absence.
- */
 
 const EM_DASH = "—";
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
-/** Tooltip triggers need a provider; the cells do not ship one themselves. */
 function renderCell(ui: React.ReactNode) {
   return render(<TooltipProvider>{ui}</TooltipProvider>);
 }
@@ -159,7 +143,6 @@ describe("TablePersonCell", () => {
       <TablePersonCell person={person("Ada Lovelace", { initials: "ZZ" })} />
     );
 
-    // Drawn as one letter, like every avatar (Nerys, 2026-10-22).
     expect(screen.getByText("Z")).toBeInTheDocument();
   });
 
@@ -202,7 +185,6 @@ describe("TablePeopleCell", () => {
   });
 
   it("lists every name in the accessibility tree", () => {
-    // The avatars are visual; the sr-only list is what a screen reader gets.
     renderCell(<TablePeopleCell people={[person("Ada"), person("Linus")]} />);
 
     expect(screen.getByText("People: Ada, Linus")).toBeInTheDocument();
@@ -234,8 +216,19 @@ describe("TablePeopleCell", () => {
     expect(screen.getByText("+2")).toBeInTheDocument();
   });
 
+  it("names each visible avatar in exactly one tooltip on hover", () => {
+    vi.useFakeTimers();
+    renderCell(<TablePeopleCell people={[person("Ada"), person("Linus")]} />);
+
+    for (const name of ["Ada", "Linus"]) {
+      hoverAvatar(screen.getByLabelText(name));
+      expect(screen.getAllByRole("tooltip")).toHaveLength(1);
+      expect(screen.getByRole("tooltip")).toHaveTextContent(name);
+      fireEvent.pointerLeave(screen.getByLabelText(name));
+    }
+  });
+
   it("counts the overflow AFTER de-duplication", () => {
-    // Five entries but four distinct people — no overflow.
     const people = ["A", "B", "C", "D", "A"].map((name) => person(name));
 
     renderCell(<TablePeopleCell people={people} />);
@@ -264,7 +257,6 @@ describe("TableChoiceCell", () => {
 
 describe("TableCountCell", () => {
   it("renders a zero count as a real value, not as empty", () => {
-    // The distinction that matters: a measured zero is not a missing count.
     renderCell(<TableCountCell count={0} icon={StarIcon} />);
 
     expect(screen.getByText("0")).toBeInTheDocument();
@@ -390,7 +382,6 @@ describe("TableTextCell", () => {
   });
 
   it("renders a zero rather than treating it as empty", () => {
-    // A falsy-but-present value is a value; `== null` is what distinguishes it.
     renderCell(<TableTextCell value={0} />);
 
     expect(screen.getByText("0")).toBeInTheDocument();
@@ -470,7 +461,6 @@ describe("TableChangeCell", () => {
   });
 
   it("renders a zero-width bar when both counts are zero", () => {
-    // total === 0, so the percentage guard is what stops a 0/0 NaN width.
     const { container } = renderCell(
       <TableChangeCell additions={0} deletions={0} />
     );

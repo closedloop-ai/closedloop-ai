@@ -5,8 +5,15 @@ import {
   reportCommentDataInvalid,
 } from "@/app/comments/comment-data-invalid";
 import { createExternalGitHubAuthorResolutionCache } from "@/app/comments/external-author-resolution-cache";
+import { notificationService } from "@/app/notifications/service";
+import {
+  refreshCommentNotificationSnippets,
+  scrubDeletedCommentNotifications,
+} from "@/app/notifications/service/deleted-comments";
+import { scheduleNotificationWrite } from "@/lib/notification-write-effects";
 import { isWithinTrustedFutureBoundary } from "@/lib/trusted-timestamp";
 import { commitThreadChanges } from "../comment-command-pipeline";
+import { recordCreatedCommentParticipants } from "../comment-participants";
 import { CommentArtifactType } from "../comment-target";
 import { ThreadChangeKind } from "../comment-thread-signal";
 import {
@@ -44,24 +51,35 @@ import {
 
 const LOG_PREFIX = "[comments/applyExternal]";
 
-/**
- * The comment service's internal command for provider connectors (PLN-2122
- * Step 3). Every GitHub comment write the provider reports — webhook and
- * reconcile — comes through here, atomically per call: every event is held to the ordering
- * and terminal-delete rules (decisions 1 and 2). Connectors pass no viewer, so
- * there is no capability check; the organization, branch and pull request
- * scope every read and write, and every anchor is validated before it is
- * stored.
- */
-export function applyExternal(
-  input: ApplyExternalInput
+export async function applyExternal(
+  input: ApplyExternalInput,
+  deferAfterCommit?: (effect: () => void) => void
 ): Promise<ApplyExternalResult> {
-  return withDb.tx((tx) => applyExternalInTransaction(tx, input));
+  const notificationCommentIds: string[] = [];
+  const result = await withDb.tx((tx) =>
+    applyExternalInTransaction(tx, input, notificationCommentIds)
+  );
+  if (notificationCommentIds.length > 0) {
+    const notify = () =>
+      scheduleNotificationWrite(input.organizationId, () =>
+        notificationService.commentWrittenBatch(
+          input.organizationId,
+          notificationCommentIds.map((commentId) => ({ commentId }))
+        )
+      );
+    if (deferAfterCommit) {
+      deferAfterCommit(notify);
+    } else {
+      notify();
+    }
+  }
+  return result;
 }
 
 async function applyExternalInTransaction(
   tx: TransactionClient,
-  input: ApplyExternalInput
+  input: ApplyExternalInput,
+  notificationCommentIds: string[]
 ): Promise<ApplyExternalResult> {
   const pullRequest = await tx.pullRequestDetail.findFirst({
     where: {
@@ -92,6 +110,8 @@ async function applyExternalInTransaction(
     stored: await loadStoredGitHubComments(tx, input, remoteIds),
     changes: new Map(),
     retractedComments: 0,
+    notificationCommentIds,
+    editedCommentIds: [],
   };
   const resolveAuthor = createExternalGitHubAuthorResolutionCache(
     tx,
@@ -103,6 +123,16 @@ async function applyExternalInTransaction(
     outcomes.push(await applyEventOrSkip(ctx, event, resolveAuthor));
   }
 
+  await recordCreatedCommentParticipants(
+    tx,
+    input.organizationId,
+    notificationCommentIds
+  );
+  await refreshCommentNotificationSnippets(
+    tx,
+    input.organizationId,
+    ctx.editedCommentIds
+  );
   const changes = [...ctx.changes.values()];
   await commitThreadChanges(tx, {
     target: {
@@ -166,13 +196,6 @@ function applyEvent(
   }
 }
 
-/**
- * PLN-2122 decision 2: a delete of a stored comment is terminal and records
- * the payload's `comment.updated_at` as its key, so no later `created` or
- * `edited` delivery for the id can bring it back. A delete for an id not yet
- * stored records nothing, so a `created` delivered after it is written; the
- * next complete list removes it.
- */
 async function applyCommentDelete(
   ctx: ApplyExternalContext,
   event: GitHubCommentDeleteEvent
@@ -217,17 +240,15 @@ async function applyCommentDelete(
       syncedRevision: stored.revision,
     });
   }
+  await scrubDeletedCommentNotifications(
+    ctx.tx,
+    ctx.organizationId,
+    rows.commentIds
+  );
   recordUpdatedThreads(ctx, rows.threadIds);
   return ApplyExternalOutcome.Applied;
 }
 
-/**
- * Reconcile Step 5: a complete provider list is evidence that every stored
- * comment of its kind missing from it, and older than the list, was deleted
- * upstream. The comments it deletes are locked like a webhook's, so a cleanup
- * is applied in a call of its own: those locks come after any the call
- * already holds.
- */
 async function applyListCleanup(
   ctx: ApplyExternalContext,
   event: GitHubListCleanupEvent
@@ -248,6 +269,11 @@ async function applyListCleanup(
     (githubCommentIds) =>
       lockGitHubComments(ctx.tx, ctx.organizationId, githubCommentIds)
   );
+  await scrubDeletedCommentNotifications(
+    ctx.tx,
+    ctx.organizationId,
+    rows.commentIds
+  );
   recordUpdatedThreads(ctx, rows.threadIds);
   ctx.retractedComments += rows.commentIds.length;
   return rows.threadIds.length > 0
@@ -255,10 +281,6 @@ async function applyListCleanup(
     : ApplyExternalOutcome.Unchanged;
 }
 
-/**
- * A `pull_request_review_thread` resolution the provider already confirmed:
- * applied as-is, with no ordering key (campaign ruling for PLN-2122).
- */
 async function applyThreadStatus(
   ctx: ApplyExternalContext,
   event: GitHubThreadStatusEvent
@@ -302,12 +324,6 @@ function recordUpdatedThreads(
   }
 }
 
-/**
- * The comment ids an event's locks cover. A review-thread event also locks its
- * root, the one id every writer of that thread names (a reply's root is its
- * `in_reply_to_id`), so writers that create or delete the same thread run one
- * at a time.
- */
 function eventRemoteCommentIds(event: GitHubExternalEvent): string[] {
   if (isUpsertEvent(event)) {
     const ids = upsertEventComments(event).map((comment) =>

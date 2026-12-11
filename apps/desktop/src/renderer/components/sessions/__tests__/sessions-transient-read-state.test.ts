@@ -9,24 +9,12 @@ import {
   readUsageErrorFlags,
 } from "../sessions-transient-read-state";
 
-/**
- * ISS-4483: the pure classification behind SessionsView's transient-read routing.
- * Both halves of the combined (list + usage) read can fail transiently (the local
- * db-host child restarting mid-backfill); a transient failure must hold the quiet
- * reconnecting surface (cards skeleton, never dash) WHILE recovery is in flight,
- * and only fall through to the fatal `metricReadErrored` once recovery is
- * exhausted. A genuine failure is fatal immediately.
- */
 describe("classifyListReadErrorState (ISS-4483)", () => {
   const transientListError = new TransientSourceError(
     "Agent sessions source failed.",
     SHARED_AGENT_SESSIONS_TRANSIENT_ERROR_CODE
   );
 
-  // ISS-7528: `isListErrorTransientSource` answers "was this a db-host failure at
-  // all", which `isListErrorTransient` cannot once exhaustion closes it. The
-  // availability fold needs the exhaustion-agnostic answer to keep a WEDGED
-  // transient on the error card instead of dropping it into the empty state.
   it("reports a transient LIST error as transient-source both before and after exhaustion", () => {
     const retrying = classifyListReadErrorState({
       isListError: true,
@@ -44,7 +32,6 @@ describe("classifyListReadErrorState (ISS-4483)", () => {
     });
     expect(retrying.isListErrorTransientSource).toBe(true);
     expect(wedged.isListErrorTransientSource).toBe(true);
-    // …while the exhaustion-folded flag is precisely what closes.
     expect(retrying.isListErrorTransient).toBe(true);
     expect(wedged.isListErrorTransient).toBe(false);
   });
@@ -86,7 +73,6 @@ describe("classifyListReadErrorState (ISS-4483)", () => {
     expect(state.metricReadErrored).toBe(true);
   });
 
-  // review cid 3679616168, whitlockk: the usage-half transient path.
   it("holds a transient USAGE error (not errored) while recovery remains", () => {
     const state = classifyListReadErrorState({
       isListError: false,

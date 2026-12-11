@@ -33,15 +33,8 @@ vi.mock("@repo/analytics/client", () => ({
 
 vi.mock("@repo/auth/client", () => ({
   useUser: () => useUserMock(),
-  // `AgentDetailWithPromote` reads membership to decide whether to offer the
-  // promote action. Mocked here only because mocking this module at all (for
-  // the gate's identify handshake) replaces the whole surface.
-  useOrganization: () => ({ membership: null }),
 }));
 
-// The gate's `pending` chrome renders this on the pre-mount pass, before the
-// flag has resolved. The real one reads `useSidebar`, which needs the shell's
-// provider this route test does not mount.
 vi.mock("@/app/(authenticated)/components/header", () => ({
   Header: () => <div>Header chrome</div>,
 }));
@@ -54,10 +47,6 @@ vi.mock("@repo/app/agents/components/workspace/agent-detail", () => ({
   ),
 }));
 
-// ISS-5518: the crumb moved behind this client boundary (the resolved component
-// name only exists after the detail read). The page's own contract is that it
-// hands BOTH children the same normalized slug; what the crumb then renders is
-// pinned by `agent-detail-header.test.tsx`.
 vi.mock("../agent-detail-header", () => ({
   AgentDetailHeader: (props: { orgSlug: string; slug: string }) =>
     headerMock(props),
@@ -77,15 +66,9 @@ describe("AgentDetailPage (detail route)", () => {
     });
     useFeatureFlagsLoadedMock.mockReturnValue(true);
     usePostHogDistinctIdMock.mockReturnValue(IDENTIFIED_USER_ID);
-    // The gate is open for every case below except the one that closes it, so
-    // the slug contracts are asserted on the rendered body rather than on a
-    // 404.
     useFeatureFlagMock.mockReturnValue({ enabled: true });
   });
 
-  // ISS-5041/ISS-7835: replaces an "always-on (FEA-3994)" assertion. Reversed
-  // deliberately — a DEEP LINK is what a stale bookmark or a shared URL holds,
-  // so gating the index alone would leave the surface reachable.
   it("404s the deep link when the agentsNav flag is OFF", async () => {
     useFeatureFlagMock.mockReturnValue({ enabled: false });
 
@@ -151,13 +134,6 @@ describe("AgentDetailPage (detail route)", () => {
     );
   });
 
-  // ISS-4776: the fix must land on the IDENTITY the page resolves, not just the
-  // crumb label. The normalized slug must reach BOTH children — the header
-  // (which decodes it for the crumb) and AgentDetail (which fetches
-  // `/agent-components/{slug}` and the token-trend endpoint) — so the crumb and
-  // the body key off the SAME literal `::`-bearing value. Otherwise the crumb
-  // decodes to `//cl-ci-babysit` while the still-encoded slug misses the API
-  // lookup and the body renders "not found" under it.
   it("passes the decoded (normalized) slug to both the header and AgentDetail", async () => {
     render(
       await AgentDetailPage({

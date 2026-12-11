@@ -7,7 +7,6 @@ import {
 const PROJECT_ID = "22222222-2222-4222-8222-222222222222";
 const DOCUMENT_ID = "33333333-3333-4333-8333-333333333333";
 
-// ISS-12858: `null` clears a project; an omitted key leaves it untouched.
 describe("updateDocumentValidator projectId (ISS-12858)", () => {
   it("parses projectId: null as null", () => {
     const result = updateDocumentValidator.safeParse({ projectId: null });

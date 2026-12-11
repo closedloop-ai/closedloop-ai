@@ -1,4 +1,5 @@
-import { type Prisma, withDb } from "@repo/database";
+import { withDb } from "@repo/database";
+import { chunksOf } from "@/lib/chunks-of";
 import { toLocalDateOnly } from "@/lib/date-only";
 import { toNumber } from "@/lib/prisma-number";
 import { displayUserName } from "@/lib/user-display-name";
@@ -67,9 +68,6 @@ export function toCsvExportRows(
   }));
 }
 
-// The keyset-pagination batch size for the export stream. sessionDetail grows
-// with every agent run, so we stream in bounded pages rather than one unbounded
-// `findMany` that could exhaust serverless memory for a heavy org.
 const EXPORT_BATCH_SIZE = 1000;
 
 function aggregateCsvExportRow(
@@ -103,68 +101,42 @@ function aggregateCsvExportRow(
 }
 
 function sortCsvExportRows(
-  rows: AgentSessionCsvExportRow[]
+  aggregated: Map<string, AgentSessionCsvExportRow>
 ): AgentSessionCsvExportRow[] {
-  return rows.sort((left, right) => {
-    if (left.date !== right.date) {
-      return right.date.localeCompare(left.date);
-    }
-    if (left.user !== right.user) {
-      return left.user.localeCompare(right.user);
-    }
-    return left.model.localeCompare(right.model);
-  });
+  return [...aggregated.entries()]
+    .sort(([leftKey, left], [rightKey, right]) => {
+      if (left.date !== right.date) {
+        return right.date.localeCompare(left.date);
+      }
+      if (left.user !== right.user) {
+        return left.user.localeCompare(right.user);
+      }
+      if (left.model !== right.model) {
+        return left.model.localeCompare(right.model);
+      }
+      return leftKey < rightKey ? -1 : 1;
+    })
+    .map(([, row]) => row);
 }
 
-/**
- * Stream the export cohort (`where`) in keyset-paginated batches, fold each
- * session's per-model rows into the per-(date, user, team, project, harness,
- * model) aggregation, and return the rows in the stable display sort. The `where`
- * is resolved by the caller (`buildUsageSummaryWhere`) so the export paints the
- * SAME cohort as the Sessions table (FEA-4326). The batch order keeps the
- * original (sessionStartedAt, createdAt) ordering with `artifactId` — the primary
- * key — as a deterministic keyset tiebreaker, so the emitted CSV is identical to
- * the previous single-query implementation.
- */
 export async function collectAggregatedCsvExportRows(
-  where: Prisma.SessionDetailWhereInput
+  organizationId: string,
+  sessionIds: readonly string[]
 ): Promise<AgentSessionCsvExportRow[]> {
   const aggregated = new Map<string, AgentSessionCsvExportRow>();
-  let cursorId: string | undefined;
-  for (;;) {
+  for (const chunk of chunksOf([...sessionIds], EXPORT_BATCH_SIZE)) {
     const batch = await withDb((db) =>
       db.sessionDetail.findMany({
-        where,
-        orderBy: [
-          { sessionStartedAt: "desc" },
-          { createdAt: "desc" },
-          { artifactId: "desc" },
-        ],
-        take: EXPORT_BATCH_SIZE,
-        ...(cursorId ? { cursor: { artifactId: cursorId }, skip: 1 } : {}),
-        select: { ...agentSessionExportSelect, artifactId: true },
+        where: {
+          artifactId: { in: chunk },
+          artifact: { is: { organizationId } },
+        },
+        select: agentSessionExportSelect,
       })
     );
-
-    if (batch.length === 0) {
-      break;
-    }
-
     for (const session of batch) {
       aggregateCsvExportRow(aggregated, session);
     }
-
-    if (batch.length < EXPORT_BATCH_SIZE) {
-      break;
-    }
-    cursorId = batch.at(-1)?.artifactId;
-    // artifactId is a non-null primary key on a non-empty batch, so this is a
-    // safety net: a missing cursor would drop the `cursor` clause above and
-    // re-fetch page one forever.
-    if (!cursorId) {
-      break;
-    }
   }
-
-  return sortCsvExportRows([...aggregated.values()]);
+  return sortCsvExportRows(aggregated);
 }

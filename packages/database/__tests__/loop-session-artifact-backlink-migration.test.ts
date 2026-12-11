@@ -1,16 +1,3 @@
-/**
- * FEA-1718 back-link migrations — the DDL contract of the `source_loop_id`
- * index, plus BEHAVIOURAL coverage of the `loops.session_artifact_id` backfill
- * run verbatim against a REAL Postgres.
- *
- * The behavioural half is not optional here: the backfill's whole job is to
- * populate a UNIQUELY-indexed column from a many-to-one source, so the only
- * meaningful assertions are "does it violate the constraint" and "does it pick
- * the right row" — neither of which a text scan can answer. Each case seeds its
- * own fixture inside a transaction that is always rolled back.
- *
- * Skips when DATABASE_URL is unset (local runs without `docker compose up -d`).
- */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Client } from "pg";
@@ -58,7 +45,6 @@ const TRANSACTION_RE = /\b(BEGIN|COMMIT|START\s+TRANSACTION)\b/i;
 const DOLLAR_QUOTE_RE = /\$[A-Za-z_]*\$/;
 const LINE_COMMENT_RE = /--[^\n]*/g;
 
-/** Every assertion below is about SQL, so the header prose is stripped first. */
 function stripComments(sql: string): string {
   return sql.replaceAll(LINE_COMMENT_RE, "");
 }
@@ -191,11 +177,7 @@ describe(`${INDEX_MIGRATION_DIR} DDL contract`, () => {
     const match = CREATE_INDEX_RE.exec(INDEX_SQL);
     expect(match?.groups?.name).toBe(INDEX_NAME);
     expect(match?.groups?.table).toBe(INDEXED_TABLE);
-    // CONCURRENTLY: no write-blocking ACCESS EXCLUSIVE lock on the hot
-    // session-ingest table while the index builds.
     expect(match?.groups?.concurrently).toBeDefined();
-    // No IF NOT EXISTS: a retry must fail closed on an INVALID remnant rather
-    // than record the migration applied over a permanently-unusable index.
     expect(match?.groups?.ifNotExists).toBeUndefined();
   });
 
@@ -207,8 +189,6 @@ describe(`${INDEX_MIGRATION_DIR} DDL contract`, () => {
   });
 
   it("keeps the file to the one bare statement a CONCURRENTLY build survives", () => {
-    // A BEGIN/COMMIT or a dollar-quoted block pushes the whole file onto
-    // Prisma's single-transaction fallback, where CONCURRENTLY fails 25001.
     const statements = stripComments(INDEX_SQL)
       .split(";")
       .map((statement) => statement.trim())
@@ -219,8 +199,6 @@ describe(`${INDEX_MIGRATION_DIR} DDL contract`, () => {
   });
 
   it("sorts before the backfill so the backfill can use the index", () => {
-    // `prisma migrate deploy` applies pending migrations in lexicographic
-    // directory order; the backfill groups the whole source_loop_id column.
     expect(INDEX_MIGRATION_DIR < BACKFILL_MIGRATION_DIR).toBe(true);
   });
 });
@@ -234,14 +212,10 @@ describe(`${BACKFILL_MIGRATION_DIR} DDL contract`, () => {
       .split(";")
       .map((statement) => statement.trim())
       .filter((statement) => statement.length > 0);
-    // Statement 1 marks origin (retention exemption), statement 2 links.
     expect(statements).toHaveLength(2);
   });
 
   it("asserts the SESSION-only invariant on the linking statement itself", () => {
-    // Per-statement, not a global substring check: the org join proves WHOSE
-    // artifact it is, never WHAT it is, and only the second statement writes
-    // Loop.sessionArtifactId.
     const linkStatement = stripComments(BACKFILL_SQL)
       .split(";")
       .map((statement) => statement.trim())
@@ -252,8 +226,6 @@ describe(`${BACKFILL_MIGRATION_DIR} DDL contract`, () => {
   });
 
   it("casts the uuid side, never the free-text source_loop_id", () => {
-    // Casting `source_loop_id::uuid` would raise 22P02 on the first malformed
-    // value and abort the whole migration; a uuid always casts to text.
     const code = stripComments(BACKFILL_SQL);
     expect(code).toContain('"id"::text');
     expect(code).not.toMatch(SOURCE_LOOP_ID_UUID_CAST_RE);
@@ -293,8 +265,6 @@ describe.skipIf(!DATABASE_URL)(`${BACKFILL_MIGRATION_DIR} behaviour`, () => {
   });
 
   it("picks the earliest session when several claim one loop", async () => {
-    // `session_artifact_id` is UNIQUE, so exactly one of the two must win —
-    // and it must be the one that actually materialized the loop.
     await insertLoop(client, LOOP_MULTI_SESSION);
     await insertSession(client, SESSION_LATER, {
       sourceLoopId: LOOP_MULTI_SESSION,
@@ -329,9 +299,6 @@ describe.skipIf(!DATABASE_URL)(`${BACKFILL_MIGRATION_DIR} behaviour`, () => {
   });
 
   it("skips a loop whose session artifact another loop already holds", async () => {
-    // Reachable when a session's attributed loop changed between syncs: the
-    // artifact is spoken for, and `session_artifact_id` is UNIQUE, so an
-    // unguarded UPDATE here raises 23505 and aborts the whole migration.
     await insertSession(client, SESSION_PREEXISTING, {
       sourceLoopId: LOOP_UNLINKED,
     });
@@ -370,8 +337,6 @@ describe.skipIf(!DATABASE_URL)(`${BACKFILL_MIGRATION_DIR} behaviour`, () => {
   });
 
   it("tolerates a source_loop_id that is not a uuid at all", async () => {
-    // The column is free text fed from a desktop payload, so a cast on that
-    // side would abort the migration rather than skip the row.
     await insertLoop(client, LOOP_UNLINKED);
     await insertSession(client, SESSION_ORPHAN_LOOP_REF, {
       sourceLoopId: "loop-1",
@@ -385,9 +350,6 @@ describe.skipIf(!DATABASE_URL)(`${BACKFILL_MIGRATION_DIR} behaviour`, () => {
     expect(await readLoopLink(client, LOOP_UNLINKED)).toBe(SESSION_SIMPLE);
   });
 
-  // whitlockk (review): session_detail.artifact_id is only an FK into the POLYMORPHIC
-  // artifacts table, so a malformed persisted row can point at a FEATURE or
-  // DOCUMENT. The org join proves ownership, never type.
   it("never links a non-SESSION artifact to a loop", async () => {
     await insertLoop(client, LOOP_UNLINKED);
     await insertSession(client, SESSION_ORPHAN_LOOP_REF, {
@@ -402,9 +364,6 @@ describe.skipIf(!DATABASE_URL)(`${BACKFILL_MIGRATION_DIR} behaviour`, () => {
   });
 
   it("lets a valid session win a loop a malformed row also claims", async () => {
-    // The type filter lives INSIDE the candidate CTE, so the malformed row is
-    // excluded from the pick rather than becoming the earliest candidate and
-    // suppressing the real session.
     await insertLoop(client, LOOP_MULTI_SESSION);
     await insertSession(client, SESSION_ORPHAN_LOOP_REF, {
       artifactType: "DOCUMENT",
@@ -423,8 +382,6 @@ describe.skipIf(!DATABASE_URL)(`${BACKFILL_MIGRATION_DIR} behaviour`, () => {
     );
   });
 
-  // whitlockk (review): without this the phantom sweep deletes the artifact and
-  // ON DELETE SET NULL erases the back-link inside a retention window.
   it("marks backfilled loop-materialized rows as LOOP origin", async () => {
     await insertLoop(client, LOOP_MULTI_SESSION);
     await insertSession(client, SESSION_EARLIEST, {
@@ -439,8 +396,6 @@ describe.skipIf(!DATABASE_URL)(`${BACKFILL_MIGRATION_DIR} behaviour`, () => {
     await client.query(BACKFILL_SQL);
 
     expect(await readSessionOrigin(client, SESSION_EARLIEST)).toBe("LOOP");
-    // The runner-up is still loop-materialized, so it must not be swept as
-    // ephemeral desktop scratch either.
     expect(await readSessionOrigin(client, SESSION_LATER)).toBe("LOOP");
   });
 
@@ -479,8 +434,6 @@ describe.skipIf(!DATABASE_URL)(`${BACKFILL_MIGRATION_DIR} behaviour`, () => {
       sourceLoopId: LOOP_UNLINKED,
       startedAt: "2026-08-02T12:00:00.000Z",
     });
-    // A second application must not trip the unique index by re-picking a
-    // different winner now that a newer session claims the same loop.
     await client.query(BACKFILL_SQL);
 
     expect(await readLoopLink(client, LOOP_UNLINKED)).toBe(SESSION_EARLIEST);

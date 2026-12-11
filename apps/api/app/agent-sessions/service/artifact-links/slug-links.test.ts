@@ -3,9 +3,14 @@ import {
   AgentSessionSyncMode,
 } from "@repo/api/src/types/agent-session";
 import {
+  ARTIFACT_LINK_ORIGIN_METADATA_KEY,
+  ArtifactLinkOrigin,
+} from "@repo/api/src/types/artifact";
+import {
   ArtifactRefTargetKind,
   SessionArtifactLinkKind,
 } from "@repo/api/src/types/session-artifact-link";
+import { Prisma } from "@repo/database";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   buildDefaultAgentSessionEventMocks,
@@ -56,10 +61,16 @@ describe("agentSessionsService", () => {
       },
       artifactLink: {
         deleteMany: artifactLinkDeleteMany,
+        // ISS-14597: retraction deletes only the stored links the session no longer sends.
+        findMany: vi.fn((args: { where: Record<string, unknown> }) =>
+          Promise.resolve(
+            args.where.NOT === undefined ? [] : [{ targetId: "artifact-stale" }]
+          )
+        ),
         findFirst: vi.fn().mockResolvedValue(null),
         create: artifactLinkCreate,
         upsert: vi.fn().mockResolvedValue({}),
-        // ISS-7669: the guarded monotonic advance that follows every upsert.
+
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
       agentSessionEvent: buildDefaultAgentSessionEventMocks(),
@@ -107,10 +118,8 @@ describe("agentSessionsService", () => {
     expect(slugLinkDeleteCall).toBeDefined();
     const where = (slugLinkDeleteCall![0] as { where: Record<string, unknown> })
       .where;
-    // FEA-2729: the slug-path replacement now spares BOTH the session_pr and
-    // session_branch lanes so it never clobbers a branch/PR link.
-    // ISS-5823: the spare-list runs at the Evidence audience, so the weak
-    // prose tier is spared alongside the strong one.
+    expect(where.targetId).toEqual({ in: ["artifact-stale"] });
+
     expect(where.NOT).toEqual({
       OR: [
         sessionPrLinkKindWhere(SessionPrLinkAudience.Evidence),
@@ -120,14 +129,42 @@ describe("agentSessionsService", () => {
             equals: SessionArtifactLinkKind.SessionBranch,
           },
         },
-        // ISS-12552: evidence-lane links are spared too.
+
         {
           metadata: {
             path: ["linkKind"],
             equals: SessionArtifactLinkKind.SessionEvidence,
           },
         },
+        // ISS-14805: story links belong to the story-ref lane.
+        {
+          metadata: {
+            path: ["linkKind"],
+            equals: SessionArtifactLinkKind.SessionStorybookStory,
+          },
+        },
       ],
     });
+
+    expect(where.AND).toEqual([
+      {
+        OR: [
+          {
+            metadata: {
+              path: [ARTIFACT_LINK_ORIGIN_METADATA_KEY],
+              equals: Prisma.AnyNull,
+            },
+          },
+          {
+            NOT: {
+              metadata: {
+                path: [ARTIFACT_LINK_ORIGIN_METADATA_KEY],
+                equals: ArtifactLinkOrigin.Manual,
+              },
+            },
+          },
+        ],
+      },
+    ]);
   });
 });

@@ -1,20 +1,3 @@
-/**
- * ISS-8733 (review: davetho): the `nameOverride` a sync actually writes.
- *
- * `resolveNameOverridePatch`'s own unit tests prove the PRECEDENCE. This proves
- * the WIRING — that the slice keeps the seed out of the upsert's two arms and
- * issues it as its own write, and that the write carries the `nameOverride:
- * null` qualifier that is what actually refuses to overwrite the owner's rename
- * (ISS-8732 review: davetho, PR #6618 — a pre-read cannot, since
- * `sessionRenameService` shares no advisory lock with the sync transaction).
- *
- * Bounded on purpose: a DB-less harness cannot exercise a SQL predicate, so what
- * it pins is that the predicate is PRESENT. That the predicate then holds under
- * an interleaving is `session-rename.integration.test.ts`, against real Postgres.
- *
- * Same DB-less harness as the sibling `service.degraded-metadata-persist.test.ts`,
- * driving the REAL `upsertSessions` → `upsertSessionSlice`.
- */
 import {
   AGENT_SESSION_SYNC_SCHEMA_VERSION,
   AgentSessionSyncMode,
@@ -36,13 +19,21 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@repo/database", () => ({
+  ArtifactSubtype: { FEATURE: "FEATURE", ISSUE: "ISSUE" },
   ArtifactType: {
     DOCUMENT: "DOCUMENT",
     BRANCH: "BRANCH",
     SESSION: "SESSION",
   },
   GitHubInstallationStatus: { ACTIVE: "ACTIVE" },
-  Prisma: { DbNull: mocks.dbNull },
+  Prisma: {
+    DbNull: mocks.dbNull,
+    sql: (strings: TemplateStringsArray, ...values: unknown[]) => ({
+      strings,
+      values,
+    }),
+    join: (values: unknown[]) => ({ values }),
+  },
   withDb: mocks.withDb,
 }));
 
@@ -73,9 +64,7 @@ const ORG_ID = "org-name-override-1";
 const USER_ID = "user-name-override-1";
 const EXTERNAL_SESSION_ID = "ext-sess-name-override-1";
 
-/** What the OWNER renamed the session to, through `PATCH /agent-sessions/[id]`. */
 const OWNER_RENAME = "Ledger rewrite, take two";
-/** What the desktop payload carries — the collector's derivation. */
 const SYNCED_OVERRIDE = "fix/collector-derived-title";
 
 function buildSyncedSession(
@@ -116,12 +105,6 @@ function buildContext() {
   };
 }
 
-/**
- * `storedNameOverride` of `undefined` means NO STORED ROW at all (the create
- * arm), which is a different case from a row whose column is `null` — the seed
- * must fire on both, and only a fixture that can express both proves it. It is
- * also what the upsert READS BACK, since the arms no longer write the column.
- */
 function installDb(storedNameOverride: string | null | undefined) {
   const detailFindUnique = vi.fn(
     (args: { select: Record<string, unknown> }) => {
@@ -149,12 +132,6 @@ function installDb(storedNameOverride: string | null | undefined) {
     Promise.resolve(
       persistedSessionDetail(
         PERSISTED_ARTIFACT_ID,
-        // HONOURS `select`, the way Prisma does, and that is load-bearing rather
-        // than fussy: a mock that returned this column unconditionally would keep
-        // the skip case below green with `nameOverride` deleted from the slice's
-        // upsert `select`. Correctness would survive that deletion — the write's
-        // own qualifier still refuses — but the statement would be issued on every
-        // re-sync of every renamed session, which is the whole point of reading it.
         args.select.nameOverride === true
           ? { nameOverride: storedNameOverride ?? null }
           : {}
@@ -215,14 +192,12 @@ function installDb(storedNameOverride: string | null | undefined) {
   };
 }
 
-/** The `update` arm the upsert was handed — what a re-import rewrites. */
 function updateArm(
   detailUpsert: ReturnType<typeof vi.fn>
 ): Record<string, unknown> {
   return detailUpsert.mock.calls[0][0].update;
 }
 
-/** The `create` arm, for the first-delivery cases. */
 function createArm(
   detailUpsert: ReturnType<typeof vi.fn>
 ): Record<string, unknown> {
@@ -235,9 +210,6 @@ describe("upsertSessionSlice — name-override precedence (ISS-8733)", () => {
   });
 
   it("never carries the override on either upsert arm", async () => {
-    // The arms rewrite the row wholesale from a snapshot taken many statements
-    // earlier, which is exactly what a rename can commit inside. Whatever the
-    // stored state, this column is not theirs to write.
     const { detailUpsert } = installDb(null);
 
     await agentSessionsService.upsertSessions(
@@ -257,11 +229,6 @@ describe("upsertSessionSlice — name-override precedence (ISS-8733)", () => {
       buildPayload([buildSyncedSession({ nameOverride: SYNCED_OVERRIDE })])
     );
 
-    // THE CONFLICT REGRESSION davetho asked for, at its enforcement point.
-    // `nameOverride: null` is what makes a rename that commits between this
-    // transaction's read and this statement win: the rename does not move
-    // `sessionUpdatedAt`, so the freshness gate admits the replay, and nothing
-    // upstream of the write can adjudicate it.
     expect(detailUpdateMany).toHaveBeenCalledTimes(1);
     expect(detailUpdateMany).toHaveBeenCalledWith({
       where: { artifactId: PERSISTED_ARTIFACT_ID, nameOverride: null },
@@ -345,8 +312,6 @@ describe("upsertSessionSlice — name-override precedence (ISS-8733)", () => {
   });
 
   it("issues no seed statement when the committed row already holds a rename", async () => {
-    // Not the refusal itself — the qualifier above is — but the read-back that
-    // keeps a renamed session's every re-sync from paying for one.
     const { detailUpdateMany } = installDb(OWNER_RENAME);
 
     await agentSessionsService.upsertSessions(
@@ -359,10 +324,6 @@ describe("upsertSessionSlice — name-override precedence (ISS-8733)", () => {
   });
 
   it("leaves the column untouched when the payload states no override", async () => {
-    // ISS-8717's original refusal, driven through production: an older desktop
-    // sends no override at all, and an unconditional key would carry that
-    // absence onto the column and erase the rename on the very next sync. This
-    // is the half no write qualifier can make — the wire value is not in the row.
     const { detailUpdateMany, detailUpsert } = installDb(null);
 
     await agentSessionsService.upsertSessions(

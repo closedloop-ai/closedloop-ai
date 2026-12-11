@@ -6,9 +6,6 @@ import type { UpdateArtifactPriorityRequest } from "@repo/api/src/types/artifact
 import { type ApplyTagInput, TagEntityType } from "@repo/api/src/types/tag";
 import { z } from "zod";
 
-// Provenance values are server-owned and version-skewed across installed
-// Desktop builds. The privileged bridge admits strings; the server validates
-// known values and safely omits unknown ones.
 const updateArtifactPriorityBodySchema = z
   .object({
     priority: z.string().nullable(),
@@ -35,7 +32,6 @@ const reassignAgentSessionProjectBodySchema = z
 const entityTagAttachBodySchema = z
   .object({
     tagId: z.string(),
-    // Pinning Artifact prevents the main-held credential from tagging projects.
     entityType: z.literal(TagEntityType.Artifact),
     entityId: z.string(),
     surface: z.string().optional(),
@@ -44,7 +40,6 @@ const entityTagAttachBodySchema = z
 
 const entityTagDetachSurfaceSchema = z.string().optional();
 
-/** Admit only one priority body, or a session-only rename/project body. */
 export function admitsArtifactPatchBody(
   body: string | undefined,
   onSessionPath: boolean
@@ -57,14 +52,12 @@ export function admitsArtifactPatchBody(
   );
 }
 
-/** Admit an Artifact tag attach without widening the main-held credential. */
 export function admitsArtifactEntityTagAttachBody(
   body: string | undefined
 ): boolean {
   return matchesBodySchema(body, entityTagAttachBodySchema);
 }
 
-/** Admit omitted or version-skewed string provenance on an Artifact tag detach. */
 export function admitsArtifactEntityTagDetachSurface(
   surface: string | null
 ): boolean {

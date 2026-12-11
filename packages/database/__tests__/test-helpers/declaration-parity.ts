@@ -1,83 +1,29 @@
-/**
- * Parity between a hand-written `.d.mts` ambient declaration and the runtime
- * `.mjs` module it describes.
- *
- * WHY (ISS-6211): `preview-heavy-migrations-core.d.mts` restated the two
- * preview migration lists as literal tuples. Nothing checked the copy, and it
- * drifted — the declaration named 5 skip entries and 1 plain-build entry while
- * the runtime module had grown to 9 and 2. A declaration is invisible at
- * runtime, so the drift could not surface as a test failure anywhere; it just
- * described a module that no longer existed.
- *
- * The contract this encodes: the `.mjs` is the ONE owned source. The `.d.mts`
- * may name the exports and may leave their contents unrestated
- * (`readonly string[]`), but any value it DOES restate must equal the runtime
- * value exactly.
- *
- * Parsed with `ts.createSourceFile` and asserted on the resolved AST — the
- * mechanism AGENTS.md ("Test Practices") sanctions in place of a raw-text scan,
- * so a reorder or a rename cannot fake agreement and a comment cannot satisfy
- * it.
- */
-
 import ts from "typescript6";
 
-/**
- * What a declared type claims the runtime export IS, independent of whether it
- * also spells the values out.
- *
- * A widened declaration still makes a claim — `readonly string[]` promises an
- * array of strings — and that claim is checkable even when there are no
- * literals to compare. Collapsing "declares a function" and "declares widened
- * data" into one unrestated bucket is what let a `readonly string[]` sit over a
- * runtime array of numbers with parity reporting agreement.
- */
 export const DeclaredShape = {
-  /** A function signature: the runtime export must be callable. */
   Function: "function",
-  /** A string, a string literal, or any array/tuple/union of those. */
   StringValues: "stringValues",
-  /** A type this comparator cannot check any runtime value against. */
   Unverifiable: "unverifiable",
 } as const;
 export type DeclaredShape = (typeof DeclaredShape)[keyof typeof DeclaredShape];
 
-/** One `export declare`d name and the string values its type restates. */
 export type DeclaredExport = {
   name: string;
-  /** The base shape the declared type promises consumers. */
   shape: DeclaredShape;
-  /**
-   * `true` when the declared type spells any value out — in a tuple, an array
-   * or `ReadonlyArray` of literals, a union, or behind a local type alias —
-   * rather than widening it (`readonly string[]`, a function signature). Only a
-   * restating declaration can drift.
-   */
   restatesValues: boolean;
-  /** The string literals in the declared type, in source order. */
   literals: readonly string[];
 };
 
-/** A runtime export, reduced to the string values parity can compare. */
 export type RuntimeExport = {
   name: string;
-  /** `null` when the value is neither a string nor an array of strings. */
   values: readonly string[] | null;
-  /** `true` when the runtime export is callable. */
   isFunction: boolean;
-  /** What the runtime value actually is, for the failure message. */
   description: string;
 };
 
 const CONTRACT =
   "The `.mjs` runtime module is the one owned source for these values. Its `.d.mts` sibling may name an export and leave its contents unrestated (`readonly string[]`), but any value the declaration DOES spell out must equal the runtime value exactly. Remedy: delete the restated literals from the declaration, or update them to match the runtime module. Exemption: none — a declaration that describes a module that does not exist is never correct.";
 
-/**
- * The exported value declarations of an ambient `.d.mts`, resolved from its AST.
- *
- * Only value declarations are collected (`export const`, `export function`);
- * pure `type`/`interface` exports carry no runtime counterpart to compare.
- */
 export function parseDeclaredExports(
   source: string,
   fileName: string
@@ -86,7 +32,7 @@ export function parseDeclaredExports(
     fileName,
     source,
     ts.ScriptTarget.Latest,
-    /* setParentNodes */ true,
+    true,
     ts.ScriptKind.TS
   );
   const localAliases = collectLocalTypeAliases(sourceFile);
@@ -119,13 +65,6 @@ export function parseDeclaredExports(
       declared.push({
         name: declaration.name.text,
         shape,
-        // Derived from the literals themselves, NOT from the type node's shape.
-        // Keying on `isTupleTypeNode` missed every other way a declaration can
-        // spell values out — `readonly ("a" | "b")[]`, `ReadonlyArray<"a">`, a
-        // bare union — and each of those would then have drifted in silence,
-        // which is the fail-open this whole change exists to close. It also
-        // stops a widening tuple (`readonly [string, ...string[]]`) from being
-        // reported as a restatement of nothing.
         restatesValues: literals.length > 0,
         literals,
       });
@@ -134,13 +73,6 @@ export function parseDeclaredExports(
   return declared;
 }
 
-/**
- * Every way the declaration and the runtime module disagree, as operator-facing
- * messages. An empty array is parity.
- *
- * Fails closed on a declaration that parsed to nothing: an unreadable or
- * restructured `.d.mts` must not read as "no disagreements found".
- */
 export function findDeclarationParityProblems(
   declared: readonly DeclaredExport[],
   runtime: readonly RuntimeExport[]
@@ -174,17 +106,6 @@ export function findDeclarationParityProblems(
   return problems;
 }
 
-/**
- * The declared base shape is checked FIRST, and for every declaration — not
- * only the ones that restate literals.
- *
- * Skipping straight to the literal comparison meant a widened
- * `readonly string[]` was never checked against anything, so a runtime export
- * that had become an array of numbers, an object, or `undefined` still read as
- * parity while consumers typechecked against `string[]`. Fail-closed means the
- * declaration's whole claim is verified or the comparator says it could not
- * verify it.
- */
 function compareDeclaredToRuntime(
   entry: DeclaredExport,
   runtimeEntry: RuntimeExport
@@ -218,7 +139,6 @@ function compareDeclaredToRuntime(
   ];
 }
 
-/** Reduces a runtime export to the string values parity can compare. */
 export function toRuntimeExport(name: string, value: unknown): RuntimeExport {
   if (typeof value === "function") {
     return { name, values: null, isFunction: true, description: "a function" };
@@ -256,7 +176,6 @@ function isExported(statement: ts.Statement): boolean {
   );
 }
 
-/** The file's own `type X = …` aliases, so a reference to one can be expanded. */
 function collectLocalTypeAliases(
   sourceFile: ts.SourceFile
 ): ReadonlyMap<string, ts.TypeNode> {
@@ -269,14 +188,6 @@ function collectLocalTypeAliases(
   return aliases;
 }
 
-/**
- * Every string literal the declared type spells out, in source order.
- *
- * References to a type alias declared in the same file are expanded, because
- * `type SkipList = readonly ["a", "b"]` hides the literals behind a name and
- * would otherwise read as a widened declaration with nothing to compare — a
- * fail-open. `visited` stops a self-referential alias from recursing forever.
- */
 function collectStringLiterals(
   type: ts.TypeNode | undefined,
   localAliases: ReadonlyMap<string, ts.TypeNode>,
@@ -287,10 +198,6 @@ function collectStringLiterals(
   }
   const literals: string[] = [];
   const visit = (node: ts.Node): void => {
-    // `isStringLiteralLike`, not `isStringLiteral`: a backtick literal type
-    // (`` `a` ``) parses as a NoSubstitutionTemplateLiteral, which the narrower
-    // predicate misses — a tuple copied with backticks would then collect no
-    // literals, read as widened, and drift in silence.
     if (ts.isStringLiteralLike(node)) {
       literals.push(node.text);
       return;
@@ -324,17 +231,8 @@ function sameOrderedValues(
   );
 }
 
-/** Generic type references whose single argument carries the element type. */
 const ARRAY_TYPE_REFERENCE_NAMES = new Set(["Array", "ReadonlyArray"]);
 
-/**
- * The base shape a declared type promises, without regard to whether it also
- * spells the values out.
- *
- * Anything this cannot categorize is `Unverifiable` rather than "fine": an
- * unrecognized declared type is a claim the comparator cannot check, and a
- * guard that cannot evaluate must fail rather than pass.
- */
 function classifyDeclaredShape(
   type: ts.TypeNode | undefined,
   localAliases: ReadonlyMap<string, ts.TypeNode>
@@ -348,7 +246,6 @@ function classifyDeclaredShape(
   return DeclaredShape.Unverifiable;
 }
 
-/** Whether every leaf of the declared type is `string` or a string literal. */
 function isStringValuedType(
   type: ts.TypeNode | undefined,
   localAliases: ReadonlyMap<string, ts.TypeNode>,
@@ -396,11 +293,6 @@ function isStringValuedType(
   return false;
 }
 
-/**
- * A local alias is expanded; `Array`/`ReadonlyArray` are unwrapped to their
- * element type. Any other reference — including an alias that recurses into
- * itself — is unknown, and unknown fails closed.
- */
 function isStringValuedTypeReference(
   type: ts.TypeReferenceNode,
   localAliases: ReadonlyMap<string, ts.TypeNode>,
@@ -424,7 +316,6 @@ function isStringValuedTypeReference(
   return false;
 }
 
-/** What a runtime value the comparator cannot reduce to strings actually is. */
 function describeRuntimeValue(value: unknown): string {
   if (value === null) {
     return "null";

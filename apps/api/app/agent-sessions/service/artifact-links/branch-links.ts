@@ -10,6 +10,7 @@ import type {
 } from "@repo/api/src/types/session-artifact-link";
 import { VcsProviderKind } from "@repo/api/src/types/vcs-provider-kind";
 import { v7 as uuidv7 } from "uuid";
+import type { CollectBranchOwnerAssignments } from "@/app/branches/branch-owner-seed/branch-owner-seed";
 import { seedBranchOwners } from "@/app/branches/branch-owner-seed/branch-owner-seed";
 import { stampBranchFirstPush } from "@/app/branches/branch-push-state";
 import {
@@ -39,16 +40,17 @@ import {
   partitionBranchMaterializationBudget,
 } from "./branch-ref-aggregate";
 import { readExistingBranchRows } from "./existing-branch-rows";
+import { collectBranchRefs } from "./ref-collection";
+import type {
+  SessionBranchRepositoryAuthority,
+  SessionBranchRepositoryAuthorityMap,
+} from "./repository-authority";
 import { persistSessionBranchLinkBatch } from "./session-branch-link-batch";
 import {
   SessionBranchLinkEvidenceSource,
   upsertSessionBranchLink,
 } from "./session-branch-link-writer";
-import type {
-  SessionBranchRepositoryAuthority,
-  SessionBranchRepositoryAuthorityMap,
-} from "./shared";
-import { collectBranchRefs, storeUnresolvedRefs } from "./shared";
+import { storeUnresolvedRefs } from "./unresolved-refs";
 
 export async function ensureBranchArtifactRow(
   tx: AgentSessionUpsertTx,
@@ -66,9 +68,7 @@ export async function ensureBranchArtifactRow(
     return rejection;
   }
   const authority = input.repositoryAuthority;
-  // D2 key is unique, so at most one row exists — resolve it regardless of
-  // deletedAt (a tombstoned row still owns the key; creating a second would
-  // violate the unique index).
+
   const identity = {
     organizationId: input.organizationId,
     repositoryFullName: input.repositoryFullName,
@@ -84,21 +84,19 @@ export async function ensureBranchArtifactRow(
       artifactId: existing.artifactId,
     };
   }
-  // ISS-8148: no row yet and no evidence this branch ever reached the remote.
-  // Defer without creating — a local-only branch must not materialize at all.
+
   if (!input.createWhenAbsent) {
     return {
       status: BranchMaterializationStatus.NotMaterialized,
       cause: CloudBranchNonMaterializationKind.NotPushed,
     };
   }
-  // A uniqueness race aborts the whole transaction; retry only after rollback.
+
   const created = await tx.artifact.create({
     data: {
       type: ArtifactType.Branch,
       organization: { connect: { id: input.organizationId } },
-      // Unparented when the session has no project — mirrors the SESSION
-      // artifact precedent in this same lane (FEA-1749).
+
       ...(input.projectId
         ? { project: { connect: { id: input.projectId } } }
         : {}),
@@ -122,17 +120,13 @@ export async function ensureBranchArtifactRow(
   };
 }
 
-/**
- * Resolve/create a Branch from persisted full-fidelity evidence and write the
- * same SESSION→BRANCH link the immediate ingest path writes.
- */
 export async function materializeSessionBranchAggregate(
   tx: AgentSessionUpsertTx,
   input: {
     organizationId: string;
-    projectId: string | null;
     sessionArtifactId: string;
     aggregate: BranchRefAggregate;
+    collectAssigned?: CollectBranchOwnerAssignments;
     repositoryAuthority: SessionBranchRepositoryAuthority | undefined;
   }
 ): Promise<BranchMaterializationResult> {
@@ -144,11 +138,12 @@ export async function materializeSessionBranchAggregate(
   }
   const materialization = await ensureBranchArtifactRow(tx, {
     organizationId: input.organizationId,
-    projectId: input.projectId,
+
+    projectId: null,
     repositoryAuthority: input.repositoryAuthority,
     repositoryFullName: input.aggregate.repositoryFullName,
     branchName: input.aggregate.branchName,
-    // Persisted push evidence can heal a previously deferred identity.
+
     createWhenAbsent: hasBranchPushEvidence({
       pushObserved: input.aggregate.pushObserved === true,
       branchLifecycleEvents: input.aggregate.branchLifecycleEvents,
@@ -164,6 +159,7 @@ export async function materializeSessionBranchAggregate(
       sessionArtifactId: input.sessionArtifactId,
       branchArtifactId: materialization.artifactId,
       aggregate: input.aggregate,
+      collectAssigned: input.collectAssigned,
     });
     if (input.aggregate.priority) {
       await seedBranchPrioritiesIfUnset(tx, input.organizationId, [
@@ -184,6 +180,7 @@ async function persistMaterializedSessionBranchAggregate(
     sessionArtifactId: string;
     branchArtifactId: string;
     aggregate: BranchRefAggregate;
+    collectAssigned?: CollectBranchOwnerAssignments;
   }
 ): Promise<void> {
   if (input.aggregate.pushedAt) {
@@ -204,13 +201,6 @@ async function persistMaterializedSessionBranchAggregate(
       BranchPushSource.Session
     );
   } else if (input.aggregate.pushObserved) {
-    // ISS-8148 (review): a version-skewed producer can send a recognized
-    // push-method ref with no `observedAt`. The push is real — it just has no
-    // time — so stamp the ingest instant as an UPPER BOUND rather than leave
-    // the row unstamped and silently outside every publication-gated
-    // population (metric denominators included). `stampBranchFirstPush`
-    // overwrites any LATER stored value, so the first timestamped push
-    // evidence corrects this stamp downward.
     await stampBranchFirstPush(
       tx,
       input.branchArtifactId,
@@ -228,19 +218,22 @@ async function persistMaterializedSessionBranchAggregate(
         ? SessionBranchLinkEvidenceSource.PullRequestHead
         : SessionBranchLinkEvidenceSource.IndependentBranch,
   });
-  await seedBranchOwners(tx, input.organizationId, [input.branchArtifactId]);
+  await seedBranchOwners(
+    tx,
+    input.organizationId,
+    [input.branchArtifactId],
+    input.collectAssigned
+  );
 }
 
 export async function persistSessionBranchArtifactLinks(
   tx: AgentSessionUpsertTx,
   organizationId: string,
-  projectId: string | null,
   sessionArtifactId: string,
   artifactRefs: SyncedArtifactRef[] | undefined,
-  repositoryAuthorityByFullName: SessionBranchRepositoryAuthorityMap
+  repositoryAuthorityByFullName: SessionBranchRepositoryAuthorityMap,
+  collectAssigned?: CollectBranchOwnerAssignments
 ): Promise<void> {
-  // `undefined` means the client didn't send refs — leave links untouched
-  // (mirrors persistArtifactLinks).
   if (artifactRefs === undefined) {
     return;
   }
@@ -249,14 +242,8 @@ export async function persistSessionBranchArtifactLinks(
     return;
   }
 
-  // ISS-8148: fold on branch IDENTITY first, so the push-evidence decision sees
-  // every ref for a branch before any row can be created. The previous
-  // ensure-then-fold order materialized a row per ref and could only ever judge
-  // one ref at a time.
   const byIdentity = new Map<string, BranchRefAggregate>();
   for (const ref of branchRefs) {
-    // The normalized full name is part of the D2 identity, so it is applied
-    // before the fold rather than after materialization.
     const normalizedRef = {
       ...ref,
       repositoryFullName: normalizeRepoFullName(ref.repositoryFullName),
@@ -267,7 +254,7 @@ export async function persistSessionBranchArtifactLinks(
       normalizedRef
     );
   }
-  // Overflow remains in the durable retry store.
+
   const { inline, deferred } = partitionBranchMaterializationBudget(
     byIdentity,
     SessionIngestWorkBudget.BranchMaterializationsPerSession
@@ -281,17 +268,12 @@ export async function persistSessionBranchArtifactLinks(
   const { materializations, assignedBranchIds } =
     await ensureBranchArtifactRows(tx, {
       organizationId,
-      projectId,
       aggregates: inline.map(([, aggregate]) => aggregate),
       authorities: repositoryAuthorityByFullName,
     });
   for (const [identityKey, aggregate] of inline) {
-    // Resolve or create only when the batched server authority proves this is a
-    // non-default branch. Public repositories retain a null installation repo
-    // id.
     const normalizedFullName = aggregate.repositoryFullName;
-    // An unavailable/default result is intentionally skipped without aborting
-    // the multi-session transaction; a later sync re-evaluates fresh authority.
+
     const materialization = materializations.get(identityKey);
     if (!materialization) {
       throw new Error("branch identity absent from batch materialization");
@@ -299,13 +281,8 @@ export async function persistSessionBranchArtifactLinks(
     if (
       materialization.status === BranchMaterializationStatus.NotMaterialized
     ) {
-      // `NotPushed` IS retryable (see `isRetryableBranchMaterializationCause`).
-      // Two heal paths: a re-synced push ref re-runs this lane directly (the
-      // producer budget shed-protects push-method refs — see the desktop's
-      // artifact-ref-budget.ts — so that ref survives to re-arrive), and the
-      // durable row drains once ANOTHER producer (push webhook, PR lane,
-      // reconciler) has created the D2 row. Push evidence that reaches neither
-      // path is invisible to the cloud until one does.
+      // desktop syncs every ref it holds, so that ref re-arrives), and the
+
       if (isRetryableBranchMaterializationCause(materialization.cause)) {
         retryableByBranch.set(identityKey, aggregate);
       } else {
@@ -329,8 +306,6 @@ export async function persistSessionBranchArtifactLinks(
   }
   await seedBranchPrioritiesIfUnset(tx, organizationId, prioritySeeds);
 
-  // Inline rejections and overflow share the existing durable retry path, and
-  // each keeps its priority claim for the drain to seed.
   if (retryableByBranch.size > 0) {
     await enqueueBranchMaterializationRetriesTx(tx, {
       organizationId,
@@ -349,13 +324,12 @@ export async function persistSessionBranchArtifactLinks(
     sessionArtifactId,
     byArtifact,
   });
-  // ISS-12463: the seed only stamps a NULL assignee, so a branch the lookup
-  // above already read as assigned cannot be stamped; skipping it drops a no-op
-  // statement, and a batch of only assigned branches (the replay) runs none.
+
   await seedBranchOwners(
     tx,
     organizationId,
-    [...byArtifact.keys()].filter((id) => !assignedBranchIds.has(id))
+    [...byArtifact.keys()].filter((id) => !assignedBranchIds.has(id)),
+    collectAssigned
   );
   await deleteBranchMaterializationRetriesForAggregatesTx(tx, {
     organizationId,
@@ -444,7 +418,7 @@ const BRANCH_LIFECYCLE_IMPLIES_REMOTE: Record<
 export function hasBranchPushEvidence(input: {
   pushObserved: boolean;
   branchLifecycleEvents: readonly SyncedBranchLifecycleEvent[];
-  /** A PR ref in the same batch names this branch as its head. */
+
   pullRequestObserved: boolean;
 }): boolean {
   if (input.pushObserved || input.pullRequestObserved) {
@@ -488,18 +462,16 @@ function branchMaterializationRejection(input: {
   return undefined;
 }
 
-/** Set-shaped counterpart of ensureBranchArtifactRow; keeps artifact-first atomicity. */
 async function ensureBranchArtifactRows(
   tx: AgentSessionUpsertTx,
   input: {
     organizationId: string;
-    projectId: string | null;
     aggregates: BranchRefAggregate[];
     authorities: SessionBranchRepositoryAuthorityMap;
   }
 ): Promise<{
   materializations: Map<string, BranchMaterializationResult>;
-  /** Existing branch rows read with a non-NULL assignee. */
+
   assignedBranchIds: Set<string>;
 }> {
   const results = new Map<string, BranchMaterializationResult>();
@@ -517,8 +489,7 @@ async function ensureBranchArtifactRows(
   if (eligible.length === 0) {
     return { materializations: results, assignedBranchIds };
   }
-  // Bounded by the existing per-session materialization budget, like the
-  // identity-set lookup in internal-branch-target.ts.
+
   const existing = await readExistingBranchRows(
     tx,
     input.organizationId,
@@ -561,13 +532,12 @@ async function ensureBranchArtifactRows(
         id: artifactId,
         type: ArtifactType.Branch,
         organizationId: input.organizationId,
-        projectId: input.projectId,
         name: aggregate.branchName,
         status: GitHubPRState.Open,
         externalUrl: `https://github.com/${aggregate.repositoryFullName}/tree/${encodeURIComponent(aggregate.branchName)}`,
       })),
     });
-    // A racing D2 insert still aborts this transaction, as the single-row writer does.
+
     await tx.branchDetail.createMany({
       data: missing.map(({ aggregate, artifactId }) => ({
         artifactId,

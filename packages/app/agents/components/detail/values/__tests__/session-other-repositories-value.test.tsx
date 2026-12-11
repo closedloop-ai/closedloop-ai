@@ -1,7 +1,3 @@
-// PLN-2061 M5 / PLN-2169 M2: the pills naming the repositories the org does
-// not track that the session touched — the value the Properties row draws and
-// the Details tab (M3) will.
-
 import { ArtifactRefTargetKind } from "@repo/api/src/types/session-artifact-link";
 import type { SessionUntrackedRepositoryTarget } from "@repo/api/src/types/session-untracked-repository";
 import { render, screen } from "@testing-library/react";
@@ -41,8 +37,6 @@ describe("SessionOtherRepositoriesValue", () => {
 
     const pill = screen.getByText("fix/upstream").closest(".sd3-result-pr");
     expect(pill?.textContent).toBe(".. fix/upstream");
-    // `closest("a")`, not a link-role query: an anchor with no href has no link
-    // role, so a role query stays green on exactly the regression this guards.
     expect(pill?.closest("a")).toBeNull();
   });
 

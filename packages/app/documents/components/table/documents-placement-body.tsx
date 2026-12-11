@@ -11,14 +11,12 @@ import {
   SortableContext,
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
-import {
-  type ProjectArtifactPlacementPosition as PlacementPosition,
-  ProjectArtifactPlacementPosition,
-} from "@repo/api/src/types/project-artifact-placement";
 import { DndProvider } from "@repo/app/shared/components/dnd-provider";
 import {
   DragPreviewChip,
   type DragPreviewChipProps,
+  dragPreviewCount,
+  followDragPreview,
 } from "@repo/design-system/components/ui/drag-preview-chip";
 import {
   focusSortableSubtreeHandle,
@@ -37,13 +35,9 @@ type DocumentsPlacementBodyProps = {
   onDragEnd: (event: DragEndEvent) => void;
   onDragMove?: (event: DragMoveEvent) => void;
   onDragOver?: (event: DragOverEvent) => void;
-  placementPreview?: {
-    position: PlacementPosition;
-    targetArtifactId: string;
-  } | null;
+  selectedIds?: ReadonlySet<string>;
 };
 
-/** Keeps drag providers out of document-list surfaces where ordering is inactive. */
 export function DocumentsPlacementBody({
   children,
   enabled,
@@ -53,10 +47,9 @@ export function DocumentsPlacementBody({
   onDragEnd,
   onDragMove,
   onDragOver,
-  placementPreview,
+  selectedIds,
 }: Readonly<DocumentsPlacementBodyProps>) {
   const suppressNextClick = useRef(false);
-  const placementContainerRef = useRef<HTMLDivElement>(null);
   const dragPreviewStart = useRef<DragPreviewChipProps | null>(null);
   const [dragPreview, setDragPreview] = useState<DragPreviewChipProps | null>(
     null
@@ -98,7 +91,7 @@ export function DocumentsPlacementBody({
         if (start) {
           setDragPreview({
             ...start,
-            y: start.y + event.delta.y,
+            ...followDragPreview(start, event.delta),
           });
         }
         onDragMove?.(event);
@@ -106,7 +99,7 @@ export function DocumentsPlacementBody({
       onDragOver={onDragOver}
       onDragStart={(event) => {
         suppressNextClick.current = event.activatorEvent.type === "pointerdown";
-        const preview = pointerDragPreview(event);
+        const preview = pointerDragPreview(event, selectedIds);
         dragPreviewStart.current = preview;
         setDragPreview(preview);
       }}
@@ -127,20 +120,13 @@ export function DocumentsPlacementBody({
           onPointerDownCapture={() => {
             suppressNextClick.current = false;
           }}
-          ref={placementContainerRef}
         >
           {children}
         </div>
       </SortableContext>
       {dragPreview
         ? createPortal(
-            <DragPreviewChip
-              {...dragPreview}
-              dropTarget={resolvePreviewDropTarget(
-                placementContainerRef.current,
-                placementPreview
-              )}
-            />,
+            <DragPreviewChip {...dragPreview} />,
             globalThis.document.body
           )
         : null}
@@ -148,29 +134,9 @@ export function DocumentsPlacementBody({
   );
 }
 
-function resolvePreviewDropTarget(
-  container: HTMLElement | null,
-  preview: DocumentsPlacementBodyProps["placementPreview"]
-): DragPreviewChipProps["dropTarget"] {
-  if (
-    !(container && preview) ||
-    preview.position === ProjectArtifactPlacementPosition.Root
-  ) {
-    return undefined;
-  }
-  const subtree = Array.from(
-    container.querySelectorAll<HTMLElement>("[data-sortable-subtree-id]")
-  ).find(
-    (candidate) =>
-      candidate.dataset.sortableSubtreeId === preview.targetArtifactId
-  );
-  const rootRow = subtree?.firstElementChild;
-  const element = rootRow instanceof HTMLElement ? rootRow : subtree;
-  return element ? { element, placement: preview.position } : undefined;
-}
-
 function pointerDragPreview(
-  event: DragStartEvent
+  event: DragStartEvent,
+  selectedIds: ReadonlySet<string> = new Set()
 ): DragPreviewChipProps | null {
   const activator = event.activatorEvent;
   const label = sortableSubtreeAnnouncementLabel(event.active);
@@ -194,9 +160,10 @@ function pointerDragPreview(
     return null;
   }
   return {
+    count: dragPreviewCount(String(event.active.id), selectedIds),
     label,
     sourceElement: row,
-    x: handle.getBoundingClientRect().left,
+    x: activator.clientX,
     y: activator.clientY,
   };
 }

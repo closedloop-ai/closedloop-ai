@@ -65,7 +65,6 @@ import {
 import { agentComponentInvocationsService } from "./component-invocations";
 import { SessionSyncMetric } from "./session-sync-metrics";
 
-/** Bind the shared in-memory store to THIS file's hoisted `withDb.tx` spy. */
 const installStatefulDb: (
   input?: Parameters<typeof installStatefulDbStore>[1]
 ) => ReturnType<typeof installStatefulDbStore> = (input) =>
@@ -122,6 +121,20 @@ describe("agentComponentInvocationsService.ingestPart", () => {
       },
       select: { artifactId: true, computeTargetId: true },
     });
+  });
+
+  it("takes the org's shared twin-reference lock before it writes invocation rows (ISS-14345)", async () => {
+    const { db } = installStatefulDb();
+
+    await ingest(buildPart({ allItems: [buildItem()] }));
+
+    const lockCalls = db.$executeRaw.mock.calls.filter(
+      ([strings]) =>
+        Array.isArray(strings) &&
+        strings.join("").includes("pg_advisory_xact_lock_shared")
+    );
+    expect(lockCalls).toHaveLength(1);
+    expect(lockCalls[0]?.slice(1)).toContain(ORGANIZATION_ID);
   });
 
   it("stages an incomplete generation without replacing the active generation", async () => {
@@ -283,8 +296,6 @@ describe("agentComponentInvocationsService.ingestPart", () => {
     });
     expect(retried).toEqual(activated);
     expect(invocations).toHaveLength(2);
-    // ISS-5801: activation folds the activated set's row count onto the parent
-    // (the substantive/idle SQL twin reads it); the staged part must not fold.
     expect(db.sessionDetail.update).toHaveBeenCalledTimes(1);
     expect(db.sessionDetail.update).toHaveBeenCalledWith({
       where: { artifactId: SESSION_ID },
@@ -294,8 +305,6 @@ describe("agentComponentInvocationsService.ingestPart", () => {
     const newGeneration = generations.find(
       (row) => row.externalGenerationId === part0.externalGenerationId
     );
-    // ISS-12781: the active generation absorbs the new one and carries its
-    // identity, rather than being deactivated and deleted with its rows.
     expect(newGeneration?.id).toBe(activeGeneration.id);
     expect(newGeneration?.activeAt).not.toBeNull();
     expect(newGeneration?.completedAt).not.toBeNull();
@@ -381,6 +390,7 @@ describe("agentComponentInvocationsService.ingestPart", () => {
       externalGenerationId: generationId(generation1),
       activeRows: 0,
       unchanged: 0,
+      resequenced: 0,
       rewritten: 0,
       inserted: 3,
       deleted: 0,
@@ -390,6 +400,7 @@ describe("agentComponentInvocationsService.ingestPart", () => {
       externalGenerationId: generationId(generation2),
       activeRows: 3,
       unchanged: 1,
+      resequenced: 0,
       rewritten: 1,
       inserted: 1,
       deleted: 1,
@@ -638,7 +649,6 @@ describe("agentComponentInvocationsService.ingestPart", () => {
     });
     expect((await ingest(recurringPart0)).ok).toBe(true);
     expect(generations.at(-1)?.sourceSequence).toBe(3);
-    // A delayed old part remains stale but cannot delete the fresher partial.
     expect(await ingest(oldPart1)).toEqual(stale);
     expect(generations.at(-1)?.sourceSequence).toBe(3);
     expect(await ingest(recurringPart1)).toEqual({
@@ -818,8 +828,6 @@ describe("agentComponentInvocationsService.ingestPart", () => {
     expect(mocks.recordDefinitionSourceOccurrence).not.toHaveBeenCalled();
   });
 
-  // ISS-4965: the shape an older Desktop still sends — raw text, fingerprinted
-  // as the raw bytes, inside a generation id hashed over them.
   it("redacts a raw old-client secret before staging and still activates the generation", async () => {
     const content = `# Deploy\nexport TOKEN=${SYNTHETIC_GITHUB_TOKEN}\n`;
     const item = buildItem({
@@ -848,15 +856,11 @@ describe("agentComponentInvocationsService.ingestPart", () => {
     expect(
       JSON.stringify(db.agentComponentInvocation.createMany.mock.calls)
     ).not.toContain(SYNTHETIC_GITHUB_TOKEN);
-    // ISS-12781: nor while the part's items wait on its ledger row.
     expect(
       JSON.stringify(db.agentComponentInvocationPart.create.mock.calls)
     ).not.toContain(SYNTHETIC_GITHUB_TOKEN);
   });
 
-  // ISS-12781: the staged items are read back after redaction, and a marker
-  // can be longer than the secret it replaced (15 bytes -> 29 here). A
-  // definition the route admitted at the byte ceiling must still activate.
   it("activates a definition at the byte ceiling that redaction lengthened", async () => {
     const secret = "ya29.AAAAAAAAAA";
     const head = `# Deploy\nexport TOKEN=${secret}\n`;

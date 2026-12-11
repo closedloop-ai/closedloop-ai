@@ -62,7 +62,6 @@ describe("activateOnEnterOrSpace", () => {
       activations += 1;
     });
 
-    // "Spacebar" is the legacy alias a regression might match instead of " ".
     for (const key of ["Spacebar", "Tab", "a", "ArrowDown"]) {
       const event = keyboardEvent(key, element, element);
       handler(event);

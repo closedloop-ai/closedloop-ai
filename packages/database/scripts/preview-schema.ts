@@ -31,7 +31,6 @@ export async function ensureSchemaExists(
     );
     const existed = rows.length > 0;
     if (!existed && isVibeEnvironmentSchema(schema, undefined)) {
-      // ISS-12135: a crash must not leave an unmarked partial clone trusted by a later build.
       await client.query("BEGIN");
       try {
         await client.query(`CREATE SCHEMA ${quoted}`);
@@ -54,14 +53,6 @@ export async function ensureSchemaExists(
   }
 }
 
-/**
- * Drops and recreates a preview schema so migrations can run from scratch.
- * Only callable for preview_ schemas as a safety guard.
- *
- * ISS-12056: carry the vibe marker across the recreate so a later deploy
- * cannot clone stage `public`. A reset removes seeded rows, so a seeded marker
- * must become pending before the next environment dispatch.
- */
 export async function resetSchema(databaseUrl: string, schema: string | null) {
   if (!(schema && isPreviewSchema(schema))) {
     throw new Error(`resetSchema refused: ${schema} is not a preview schema`);
@@ -120,11 +111,6 @@ export async function upsertSchemaRegistry(
   }
 }
 
-/**
- * Drops a preview schema without recreating it, so the next deploy creates it
- * anew and rebuilds it on a fresh clone (ISS-11785). Preview-only, like
- * `resetSchema`.
- */
 export async function dropSchema(databaseUrl: string, schema: string | null) {
   if (!(schema && isPreviewSchema(schema))) {
     throw new Error(`dropSchema refused: ${schema} is not a preview schema`);

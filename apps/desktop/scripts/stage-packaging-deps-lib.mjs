@@ -1,15 +1,3 @@
-// Pure dependency-staging logic extracted from stage-packaging-app.mjs
-// (ISS-5303) so it can be unit-tested. The entrypoint cannot be imported by a
-// test: it spawns `pnpm list`, `pnpm pack`, `tar` and `pnpm install` at module
-// scope and rewrites the packaging stage directory as a side effect of being
-// loaded. Nothing in this module touches the filesystem or spawns a process.
-//
-// `isBundledWorkspaceDependency` used to close over the entrypoint's
-// `workspaceDependencyPackages` Map. It now takes the packed closure's package
-// NAMES as an argument so a test can classify against a synthetic closure, while
-// the entrypoint keeps deriving the real one from DESKTOP_RUNTIME_CLOSURE — the
-// SSOT in ./packaging-workspace-deps.mjs, which is not duplicated here.
-
 import { isWorkspaceProtocolSpec } from "./packaging-workspace-deps.mjs";
 
 /**
@@ -114,9 +102,7 @@ export function parseJsonFromCommandOutput(output) {
 
   try {
     return JSON.parse(trimmedOutput);
-  } catch {
-    // pnpm may emit warnings before the JSON payload.
-  }
+  } catch {}
 
   const startIndexCandidates = [
     trimmedOutput.indexOf("["),
@@ -131,9 +117,7 @@ export function parseJsonFromCommandOutput(output) {
 
     try {
       return JSON.parse(candidate);
-    } catch {
-      // Keep scanning until the JSON closes.
-    }
+    } catch {}
   }
 
   throw new Error("Failed to parse pnpm dependency output.");

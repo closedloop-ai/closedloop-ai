@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, test, vi } from "vitest";
@@ -42,7 +42,7 @@ const NO_COMPLETE_ONBOARDING_EFFECTS = {
   cancelManagedOnboardingForUserChange: 0,
   getOnboardingState: 0,
   persistActiveProfileKey: 0,
-  restartCloudSocket: 0,
+  restartCloudRegistration: 0,
   setApiKey: 0,
   settingsUpdate: 0,
   warmTelemetryOrgIdentity: 0,
@@ -57,25 +57,6 @@ afterEach(() => {
   }
 });
 
-/**
- * ISS-8662: the sandbox root has to be a directory `isRiskyAllowedDirectory`
- * ACCEPTS, or every case that gets past payload validation dies on the
- * risky-root refusal instead of reaching its assertion. `os.tmpdir()` is that
- * on Linux and not on macOS: there it is `/var/folders/...`, which
- * `canonicalizeScopePath` realpaths to `/private/var/folders/...` and the guard
- * rejects on both the `/var` and `/private` prefixes. `/tmp` is no escape
- * either — it realpaths to `/private/tmp`. A dot-dir directly under the home
- * directory realpaths to itself and is deep enough to clear the `/Users/<name>`
- * check, which is the same reason `security-sandbox.test.ts` reaches for one
- * (ISS-4577). The `afterEach` above removes it.
- *
- * This suite runs on Linux in every pre- and post-merge lane, and on macOS in
- * no PR check at all: the macOS executions are `desktop-testnode-macos-nightly`
- * (FEA-4224, `test:node` on `macos-latest` against `main`, cron `13 8 * * *`)
- * and `Test Desktop` during `Release Desktop`. So getting this wrong is
- * invisible to every gate on the PR and surfaces post-merge — on the nightly
- * within a day, or at a release attempt if the nightly tick is dropped.
- */
 function makeHarness(
   options: { popupOrigin?: string; cleanupPending?: boolean } = {}
 ) {
@@ -110,7 +91,7 @@ function makeHarness(
   const applyBinaryPathPatch = vi.fn((_patch: unknown) => {
     callOrder.push("binary-paths:patch");
   });
-  const restartCloudSocket = vi.fn(() => {
+  const restartCloudRegistration = vi.fn(() => {
     callOrder.push("cloud-socket:restart");
   });
   const getOnboardingState = vi.fn(() => {
@@ -128,7 +109,7 @@ function makeHarness(
     getSessionOrganizationId: () => null,
     isTrustedSender: isTrustedSenderDouble,
     persistActiveProfileKey,
-    restartCloudSocket,
+    restartCloudRegistration,
     settingsStore: {
       getSignOutCleanupState: () => ({
         isPending: () => options.cleanupPending === true,
@@ -149,7 +130,7 @@ function makeHarness(
     handlers,
     onboardingState,
     persistActiveProfileKey,
-    restartCloudSocket,
+    restartCloudRegistration,
     sandboxBaseDirectory,
     setApiKey,
     setDashboardWelcomeSeen,
@@ -167,7 +148,8 @@ function completeOnboardingEffectCounts(harness: Harness) {
       harness.cancelManagedOnboardingForUserChange.mock.calls.length,
     getOnboardingState: harness.getOnboardingState.mock.calls.length,
     persistActiveProfileKey: harness.persistActiveProfileKey.mock.calls.length,
-    restartCloudSocket: harness.restartCloudSocket.mock.calls.length,
+    restartCloudRegistration:
+      harness.restartCloudRegistration.mock.calls.length,
     setApiKey: harness.setApiKey.mock.calls.length,
     settingsUpdate: harness.settingsUpdate.mock.calls.length,
     warmTelemetryOrgIdentity:
@@ -292,13 +274,6 @@ describe("CompleteOnboarding payload boundary", () => {
         completeOnboardingEffectCounts(harness),
         NO_COMPLETE_ONBOARDING_EFFECTS
       );
-      assert.equal(
-        existsSync(
-          path.join(harness.sandboxBaseDirectory, ".closedloop-ai", "config")
-        ),
-        false,
-        "repo config seeding must not run before payload validation"
-      );
     });
   }
 
@@ -312,7 +287,6 @@ describe("CompleteOnboarding payload boundary", () => {
         apiOrigin: " ",
         binaryPaths: { git: " " },
         onboardingAttemptId: " ",
-        relayOrigin: " ",
         sandboxBaseDirectory: harness.sandboxBaseDirectory,
         webAppOrigin: VALID_WEB_APP_ORIGIN,
       }
@@ -342,7 +316,6 @@ describe("CompleteOnboarding payload boundary", () => {
             {
               ...(withKey ? { apiKey: VALID_API_KEY } : {}),
               apiOrigin: VALID_API_ORIGIN,
-              relayOrigin: VALID_RELAY_ORIGIN,
               sandboxBaseDirectory: harness.sandboxBaseDirectory,
               webAppOrigin: VALID_WEB_APP_ORIGIN,
             }
@@ -352,12 +325,6 @@ describe("CompleteOnboarding payload boundary", () => {
       assert.deepEqual(
         completeOnboardingEffectCounts(harness),
         NO_COMPLETE_ONBOARDING_EFFECTS
-      );
-      assert.equal(
-        existsSync(
-          path.join(harness.sandboxBaseDirectory, ".closedloop-ai", "config")
-        ),
-        false
       );
     }
   );
@@ -389,7 +356,6 @@ describe("CompleteOnboarding payload boundary", () => {
     assert.deepEqual(harness.settingsUpdate.mock.calls[0]?.[0], {
       apiOrigin: VALID_API_ORIGIN,
       onboardingCompleted: true,
-      relayOrigin: VALID_RELAY_ORIGIN,
       sandboxBaseDirectory: harness.sandboxBaseDirectory,
       webAppOrigin: VALID_WEB_APP_ORIGIN,
     });

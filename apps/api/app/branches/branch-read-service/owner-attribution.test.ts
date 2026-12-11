@@ -93,8 +93,6 @@ describe("buildBranchByActor", () => {
     namedUsage.sessionOwnerById.set("session-named", "user-a");
     const unattributedUsage = emptyUsage();
     unattributedUsage.sessions.push(sessionRowWithCost("session-unowned", 1));
-    // No entry in sessionOwnerById for "session-unowned" — falls to the `?? null`
-    // unattributed fallback.
     const usageByBranch = new Map([
       ["branch-a", namedUsage],
       ["branch-b", unattributedUsage],
@@ -146,9 +144,6 @@ describe("buildBranchByActor", () => {
     const db = { user: { findMany } } as unknown as BranchOwnerReadClient;
     const usage = emptyUsage();
     usage.sessions.push(sessionRowWithCost("session-cross-org", 2));
-    // The owner id IS recorded, but the User lookup returned nothing for it
-    // (unknown or cross-org) — must still fold into the unattributed bucket,
-    // not be dropped.
     usage.sessionOwnerById.set("session-cross-org", "user-unresolved");
 
     const buckets = await buildBranchByActor(

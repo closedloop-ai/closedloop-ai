@@ -1,18 +1,3 @@
-/**
- * Unit tests for GitHub pull_request_review webhook handler.
- *
- * Tests the handlePullRequestReview function which processes PR review events:
- * - submitted (approved/changes_requested) → Upserts per-reviewer record, recomputes aggregate
- * - dismissed → Sets reviewer to DISMISSED, recomputes aggregate
- * - review summary bodies → one REVIEW_SUMMARY upsert through applyExternal
- *   on submitted and edited; a delete when an edit clears the body; none on
- *   dismissed, a blank submitted body, or a non-current pull request
- *   (PLN-2122 decision 6)
- * - Priority-based aggregate decision logic (CHANGES_REQUESTED > APPROVED > COMMENTED, DISMISSED filtered)
- * - Multi-reviewer scenarios (approval recovery, re-submit after dismissal)
- * - Missing repository/PR → Graceful early exit
- */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mockWithDbTx as setupMockWithDbTx } from "../utils/db-helpers";
 
@@ -21,7 +6,6 @@ const reviewProjectionMocks = vi.hoisted(() => ({
   applyExternal: vi.fn(),
 }));
 
-// Mock modules before importing
 vi.mock("@/app/branches/branch-detail-signal", () => ({
   emitBranchDetailChanged: vi.fn(),
 }));
@@ -50,7 +34,6 @@ vi.mock("@/app/webhooks/github/handlers/branch-activity-producer", () => ({
   }),
 }));
 
-// Import after mocking
 import { CommentSyncProvider } from "@repo/api/src/types/comment-thread-dto";
 import { GitHubCommentThreadKind } from "@repo/database";
 import { GitHubExternalEventKind } from "@/app/comments/service/github/apply-external-events";
@@ -70,7 +53,6 @@ import {
 } from "../fixtures/github-webhook-fixtures";
 import { makePrDetailRow } from "../utils/pr-detail-helpers";
 
-// Mock database transaction client
 let mockTx: ReturnType<typeof createReviewTx>;
 const mockPersistGitHubBranchActivity =
   persistGitHubBranchActivity as ReturnType<typeof vi.fn>;
@@ -79,13 +61,11 @@ describe("handlePullRequestReview", () => {
   beforeEach(() => {
     vi.clearAllMocks();
 
-    // Set up transaction mock
     mockTx = createReviewTx();
     reviewProjectionMocks.persistLatestGitHubPRReview.mockResolvedValue(
       undefined
     );
 
-    // Mock withDb.tx — all reads and writes happen in a single transaction
     setupMockWithDbTx(mockTx);
   });
 
@@ -116,7 +96,6 @@ describe("handlePullRequestReview", () => {
         installation: { organizationId: "org-uuid-123" },
       });
 
-      // PR detail lookup with null reviewDecision initially
       mockTx.pullRequestDetail.findUnique.mockResolvedValue(
         makePrDetailRow({
           artifactId: "artifact-pr-456",
@@ -126,7 +105,6 @@ describe("handlePullRequestReview", () => {
         })
       );
 
-      // Mock per-reviewer review query (after upsert, this reviewer's APPROVED is the only review)
       mockTx.gitHubPRReview.findMany.mockResolvedValue([{ state: "APPROVED" }]);
 
       mockTx.workstreamEvent.create.mockResolvedValue({});
@@ -150,7 +128,6 @@ describe("handlePullRequestReview", () => {
         },
         select: {
           id: true,
-          fullName: true,
           installation: { select: { organizationId: true } },
         },
       });
@@ -166,7 +143,6 @@ describe("handlePullRequestReview", () => {
         })
       );
 
-      // Verify per-reviewer persistence
       expect(
         reviewProjectionMocks.persistLatestGitHubPRReview
       ).toHaveBeenCalledWith(
@@ -178,11 +154,9 @@ describe("handlePullRequestReview", () => {
         })
       );
 
-      // Aggregate PR detail update with APPROVED decision (via recomputeAndUpdateAggregate)
       expect(mockTx.pullRequestDetail.update).toHaveBeenCalledWith({
         where: { id: "artifact-pr-456" },
         data: { reviewDecision: "APPROVED" },
-        // ISS-6322 narrowed this discarded write's RETURNING to the primary key.
         select: { id: true },
       });
 
@@ -248,7 +222,6 @@ describe("handlePullRequestReview", () => {
     expect(mockTx.pullRequestDetail.update).toHaveBeenCalledWith({
       where: { id: "pr-detail-current" },
       data: { reviewDecision: "APPROVED" },
-      // ISS-6322 narrowed this discarded write's RETURNING to the primary key.
       select: { id: true },
     });
     expect(mockTx.workstreamEvent.create).not.toHaveBeenCalled();
@@ -295,7 +268,6 @@ describe("handlePullRequestReview", () => {
       expect(mockTx.pullRequestDetail.update).toHaveBeenCalledWith({
         where: { id: "artifact-pr-789" },
         data: { reviewDecision: "CHANGES_REQUESTED" },
-        // ISS-6322 narrowed this discarded write's RETURNING to the primary key.
         select: { id: true },
       });
 
@@ -325,7 +297,6 @@ describe("handlePullRequestReview", () => {
         id: "repo-uuid-dismiss",
       });
 
-      // PR detail has existing CHANGES_REQUESTED decision
       mockTx.pullRequestDetail.findUnique.mockResolvedValue(
         makePrDetailRow({
           artifactId: "artifact-pr-dismiss",
@@ -341,7 +312,6 @@ describe("handlePullRequestReview", () => {
 
       await handlePullRequestReview(event);
 
-      // Should persist per-reviewer record as DISMISSED
       expect(
         reviewProjectionMocks.persistLatestGitHubPRReview
       ).toHaveBeenCalledWith(
@@ -353,11 +323,9 @@ describe("handlePullRequestReview", () => {
         })
       );
 
-      // Aggregate should be null (no active reviews after dismissal)
       expect(mockTx.pullRequestDetail.update).toHaveBeenCalledWith({
         where: { id: "artifact-pr-dismiss" },
         data: { reviewDecision: null },
-        // ISS-6322 narrowed this discarded write's RETURNING to the primary key.
         select: { id: true },
       });
 
@@ -396,7 +364,6 @@ describe("handlePullRequestReview", () => {
         })
       );
 
-      // After persistence: reviewer-A has CHANGES_REQUESTED, reviewer (current) has COMMENTED
       mockTx.gitHubPRReview.findMany.mockResolvedValue([
         { state: "CHANGES_REQUESTED" },
         { state: "COMMENTED" },
@@ -405,16 +372,13 @@ describe("handlePullRequestReview", () => {
 
       await handlePullRequestReview(event);
 
-      // Per-reviewer persistence happens
       expect(
         reviewProjectionMocks.persistLatestGitHubPRReview
       ).toHaveBeenCalled();
 
-      // Aggregate should be CHANGES_REQUESTED (highest priority across all reviewers)
       expect(mockTx.pullRequestDetail.update).toHaveBeenCalledWith({
         where: { id: "artifact-pr-priority" },
         data: { reviewDecision: "CHANGES_REQUESTED" },
-        // ISS-6322 narrowed this discarded write's RETURNING to the primary key.
         select: { id: true },
       });
 
@@ -461,7 +425,6 @@ describe("handlePullRequestReview", () => {
       expect(mockTx.pullRequestDetail.update).toHaveBeenCalledWith({
         where: { id: "artifact-pr-dismiss-priority" },
         data: { reviewDecision: "CHANGES_REQUESTED" },
-        // ISS-6322 narrowed this discarded write's RETURNING to the primary key.
         select: { id: true },
       });
     });
@@ -515,7 +478,6 @@ describe("handlePullRequestReview", () => {
       expect(mockTx.pullRequestDetail.update).toHaveBeenCalledWith({
         where: { id: "artifact-pr-resubmit" },
         data: { reviewDecision: "CHANGES_REQUESTED" },
-        // ISS-6322 narrowed this discarded write's RETURNING to the primary key.
         select: { id: true },
       });
 
@@ -624,7 +586,6 @@ describe("handlePullRequestReview", () => {
       expect(mockTx.pullRequestDetail.update).toHaveBeenCalledWith({
         where: { id: "artifact-pr-multi2" },
         data: { reviewDecision: "APPROVED" },
-        // ISS-6322 narrowed this discarded write's RETURNING to the primary key.
         select: { id: true },
       });
     });
@@ -824,7 +785,6 @@ function createReviewTx() {
       upsert: vi.fn().mockResolvedValue({}),
       findMany: vi.fn().mockResolvedValue([]),
     },
-    // PLN-1034: a submitted review bumps branch_detail.last_activity_at.
     branchDetail: {
       updateMany: vi.fn().mockResolvedValue({ count: 0 }),
     },

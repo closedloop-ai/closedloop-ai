@@ -13,11 +13,6 @@ import { DESKTOP_SIGN_IN_ACCOUNT_CONFIRM_COPY } from "../shared-agent-sessions/d
 import type { DesktopIdentity } from "../types/desktop-api";
 import { IdentityDetails } from "./settings/desktop-account-identity-details";
 
-/**
- * ISS-11345: asks the user to confirm the account a sign-in brought back from
- * the browser before Desktop adopts it. Every way out other than the confirm
- * button — Cancel, Escape — cancels, so dismissing it can never sign anyone in.
- */
 export function DesktopSignInAccountConfirmDialog({
   account,
   onConfirm,
@@ -27,11 +22,7 @@ export function DesktopSignInAccountConfirmDialog({
   onConfirm: () => void;
   onCancel: () => void;
 }) {
-  // Once confirmed, the dialog stays until main pushes the adopted state; a
-  // late Escape in that window must not cancel what was just confirmed.
   const [confirmed, setConfirmed] = useState(false);
-  // No trigger opened this dialog, so Radix has nowhere to return focus on
-  // close; hand it back to whatever held it when the dialog appeared.
   const [returnFocus] = useState(() => document.activeElement);
   return (
     <AlertDialog

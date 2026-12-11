@@ -1,4 +1,4 @@
-import type { TableFilterOption } from "@repo/design-system/components/ui/table-filters-v2";
+import type { TableFilterOption } from "@repo/design-system/components/ui/table-filters";
 import type {
   TableFieldOption,
   TableSavedView,
@@ -6,16 +6,6 @@ import type {
 } from "@repo/design-system/components/ui/table-toolbar-model";
 import { TableSavedViewScope } from "@repo/design-system/components/ui/table-toolbar-model";
 import type { TableDateRangeOption } from "@repo/design-system/components/ui/table-toolbar-toggles-v2";
-
-/**
- * Session-shaped fixtures for the `GridTableToolbar` composite.
- *
- * Deliberately sessions rather than artifacts: the toolbar was lifted from the
- * Generic Artifact prototype, and the point of the promotion is that it is NOT
- * artifact-shaped. Driving it with a different domain is the cheapest proof
- * that nothing artifact-specific survived the extraction, and it is the shape
- * ISS-7052 needs for the Sessions listing parity work.
- */
 
 export type SessionRow = {
   id: string;
@@ -113,7 +103,6 @@ export const SESSION_ROWS: SessionRow[] = [
   },
 ];
 
-/** Column id → header label. The single source both the table and the menus read. */
 export const SESSION_COLUMNS: readonly TableToggleOption[] = [
   { key: "owner", label: "Owner" },
   { key: "status", label: "Status" },
@@ -124,7 +113,6 @@ export const SESSION_COLUMNS: readonly TableToggleOption[] = [
   { key: "updated", label: "Updated" },
 ];
 
-/** Rendered pixel width per column, paired with `SESSION_COLUMNS` by key. */
 export const SESSION_COLUMN_WIDTHS: Readonly<Record<string, number>> = {
   owner: 150,
   status: 120,
@@ -143,10 +131,6 @@ export const SESSION_SORT_OPTIONS: readonly TableFieldOption[] = [
   { id: "updated", label: "Updated" },
 ];
 
-/**
- * Only the low-cardinality columns are groupable. Grouping by `cost` would
- * produce one group per row, which is why the list is not just every column.
- */
 export const SESSION_GROUP_OPTIONS: readonly TableFieldOption[] = [
   { id: "status", label: "Status" },
   { id: "owner", label: "Owner" },
@@ -200,11 +184,9 @@ export const SESSION_OWNER_OPTIONS: readonly TableFilterOption[] = [
   { id: "Marisol Ashgrove", label: "Marisol Ashgrove" },
 ];
 
-/** Every column visible, which is the default a fresh view starts from. */
 export const DEFAULT_VISIBLE_COLUMN_IDS: readonly string[] =
   SESSION_COLUMNS.map((column) => column.key);
 
-/** Two of the four metric cards, so the options menu has something to reveal. */
 export const DEFAULT_VISIBLE_METRIC_KEYS: readonly string[] = [
   "sessions",
   "spend",

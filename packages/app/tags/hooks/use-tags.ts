@@ -18,10 +18,10 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { useContext } from "react";
-// Generic Artifact tag mutations refresh Branch and Session list/detail data
-// because those shared records project the same tag associations. The registry
-// is owned by the documents slice (ISS-9578) so every bar refreshes one set.
-import { invalidateTagWriteViewFamilies } from "../../documents/hooks/bulk-artifact-invalidation";
+import {
+  invalidateTagWriteViewFamilies,
+  refreshTagWriteViewFamilies,
+} from "../../documents/hooks/bulk-artifact-invalidation";
 import type { ApiClient } from "../../shared/api/create-api-client";
 import { useApiClient } from "../../shared/api/use-api-client";
 import {
@@ -38,13 +38,6 @@ export const tagKeys = {
   detail: (id: string) => [...tagKeys.details(), id] as const,
 };
 
-/**
- * ISS-12452: the row the picker is bound to can be cached in a surface-owned
- * client distinct from the ambient one, as Branches' is on desktop
- * (`useBranchesQueryContext`, `packages/app/branches/data-source/provider.tsx`).
- * Passing it here does NOT move the refresh off the ambient client — see
- * {@link useTagWriteQueryClients}.
- */
 type TagMutationQueryClientOption = { queryClient?: QueryClient };
 
 export function useTags(
@@ -110,7 +103,9 @@ export function useDeleteTag(options?: Readonly<MutationToastOptions>) {
   });
 }
 
-export function useApplyTag(options?: Readonly<TagMutationQueryClientOption>) {
+export function useApplyTag(
+  options?: Readonly<MutationToastOptions & TagMutationQueryClientOption>
+) {
   const { mutationQueryClient, invalidationTargets } = useTagWriteQueryClients(
     options?.queryClient
   );
@@ -118,17 +113,20 @@ export function useApplyTag(options?: Readonly<TagMutationQueryClientOption>) {
 
   return useMutation(
     {
+      meta: mutationToastMeta(options),
       mutationFn: (input: ApplyTagInput) =>
         apiClient.post<{ applied: boolean }>("/entity-tags", input),
       onSuccess: () => {
-        invalidateTagWriteFamilies(invalidationTargets);
+        return invalidateTagWriteFamilies(invalidationTargets);
       },
     },
     mutationQueryClient
   );
 }
 
-export function useRemoveTag(options?: Readonly<TagMutationQueryClientOption>) {
+export function useRemoveTag(
+  options?: Readonly<MutationToastOptions & TagMutationQueryClientOption>
+) {
   const { mutationQueryClient, invalidationTargets } = useTagWriteQueryClients(
     options?.queryClient
   );
@@ -136,6 +134,7 @@ export function useRemoveTag(options?: Readonly<TagMutationQueryClientOption>) {
 
   return useMutation(
     {
+      meta: mutationToastMeta(options),
       mutationFn: (input: ApplyTagInput) => {
         const params = new URLSearchParams({
           tagId: input.tagId,
@@ -148,7 +147,7 @@ export function useRemoveTag(options?: Readonly<TagMutationQueryClientOption>) {
         return apiClient.delete(`/entity-tags?${params.toString()}`);
       },
       onSuccess: () => {
-        invalidateTagWriteFamilies(invalidationTargets);
+        return invalidateTagWriteFamilies(invalidationTargets);
       },
     },
     mutationQueryClient
@@ -166,34 +165,12 @@ export function useBatchApplyTag() {
         entityType,
         entityIds,
       }),
-    // Ungated, unlike the documents batches: `createManyAndReturn` with
-    // `skipDuplicates` reports zero rows written when a concurrent request
-    // inserted the tag after this cache was read, so a zero says the server
-    // already agrees — never that the screen does (ISS-9578 review). The v1
-    // receipt names no ids either, so there is nothing to narrow link views by.
     onSuccess: () => {
       invalidateTagWriteViewFamilies(queryClient);
     },
   });
 }
 
-/**
- * The clients a tag write has to refresh (ISS-12452, marisolashgrove review).
- *
- * A tag write moves query families that are NOT all cached in one client: the
- * tag list `useTags` reads, and the Document, Project and Session
- * families in `invalidateTagWriteViewFamilies`, are ambient on every shell,
- * while a Branch row can be cached in a surface-owned client — desktop injects
- * one. So routing the refresh to a single client leaves one side stale either
- * way: the ambient client, and the injected one when it is a distinct
- * instance, are both invalidated. `useArtifactPriorityMutation` can route to
- * one client because it only touches branch keys.
- *
- * `invalidateQueries` is a no-op against a client holding no matching query,
- * so the whole set goes to every target rather than a hand-split per client.
- * The ambient client is read through {@link QueryClientContext} because a
- * caller passing its own must keep working where no provider is mounted.
- */
 function useTagWriteQueryClients(injected?: QueryClient): {
   mutationQueryClient: QueryClient;
   invalidationTargets: readonly QueryClient[];
@@ -213,17 +190,12 @@ function invalidateTagLists(clients: readonly QueryClient[]): void {
   }
 }
 
-function invalidateTagWriteFamilies(clients: readonly QueryClient[]): void {
-  for (const client of clients) {
-    invalidateTagWriteViewFamilies(client);
-  }
+async function invalidateTagWriteFamilies(
+  clients: readonly QueryClient[]
+): Promise<void> {
+  await Promise.all(clients.map(refreshTagWriteViewFamilies));
 }
 
-/**
- * The organization tag catalog read, for {@link useTags} and for shared
- * machinery that resolves its client through `useApiClientOptional`: with no
- * client the query is skipped rather than failing.
- */
 export function tagsListQuery(apiClient: ApiClient | null) {
   return queryOptions({
     queryKey: tagKeys.list({}),

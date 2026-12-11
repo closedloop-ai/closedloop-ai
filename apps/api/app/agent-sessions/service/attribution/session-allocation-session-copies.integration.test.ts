@@ -1,12 +1,3 @@
-/**
- * ISS-12552 (PRD-800 "Proving usage"): records with the same owner,
- * harness and external session id are copies of one session synced from
- * several compute targets. A usage both copies hold is allocated once, to the
- * copy whose compute target id sorts first, matched by the external event id
- * every copy carries, whatever identity the event has. A usage only one copy
- * holds stays with that copy. Copies never tie, so they never fail as a
- * duplicate source.
- */
 import {
   AttributionRelationshipKind,
   OperationEvidenceOutcome,
@@ -28,6 +19,7 @@ import {
   ownedUsageOrganization,
   sessionWithUsage,
 } from "@/__tests__/support/agent-sessions/attribution/owned-usage.test-fixtures";
+import { sessionAllocationProofs } from "@/__tests__/support/agent-sessions/attribution/session-allocation-proofs.test-db";
 import { createCommittedTestOrganizationTracker } from "@/__tests__/utils/db-helpers";
 import { generateSlug } from "@/app/documents/document-utils";
 import {
@@ -41,7 +33,6 @@ vi.mock("@repo/observability/telemetry/metrics", () => ({
 
 const tracker = createCommittedTestOrganizationTracker();
 const organizationIds: string[] = [];
-/** Copies of one transcript start at the same instant. */
 const STARTED = new Date("2026-10-19T10:00:00.000Z");
 const CODEX_SCHEME = "codex.response";
 const REQUEST_SCHEME = "test.request";
@@ -116,17 +107,18 @@ describe.skipIf(!keys().DATABASE_URL)("ISS-12552 copies of one session", () => {
     const documentId = await receiptedWrite(org, other, "req-1");
 
     const results: SessionUsageAllocation[] = [];
+    const proven: string[][] = [];
     for (const session of [canonical, other]) {
       const result = await allocateSessionUsage(session);
       if (!result.ok) {
         throw new Error(`allocation failed: ${result.error.kind}`);
       }
       results.push(result.value);
+      for (const proof of await sessionAllocationProofs(session)) {
+        proven.push([proof.recipientKey, proof.method]);
+      }
     }
 
-    const proven = results.flatMap((result) =>
-      result.proofs.map((proof) => [proof.recipientKey, proof.method])
-    );
     expect(proven).toEqual([
       [documentId, UsageAssociationMethod.RequestReceipt],
     ]);
@@ -150,7 +142,6 @@ describe.skipIf(!keys().DATABASE_URL)("ISS-12552 copies of one session", () => {
     const first = await sessionWithUsage(org, "first", STARTED, shared);
     const alone = await allocatedTokens(first);
     const second = await sessionWithUsage(org, "second", STARTED, shared);
-    // The copy that synced second is the canonical one.
     await asCopiesOfOneSession([second, first]);
 
     expect(alone).toBe(90);
@@ -165,7 +156,6 @@ async function organization(): Promise<OwnedUsageOrg> {
   return org;
 }
 
-/** Two copies of one session, the first canonical, each holding its units. */
 async function copies(
   org: OwnedUsageOrg,
   [a, b]: [OwnedUsageUnit[], OwnedUsageUnit[]],
@@ -185,10 +175,6 @@ async function allocatedTokens(session: OwnedUsageSession): Promise<number> {
   return result.value.allocation.totalTokens;
 }
 
-/**
- * One token event as a Desktop syncs it: its external id derives from the
- * transcript's session id and the event's content, so every copy carries it.
- */
 function unit(
   uuid: string,
   input: bigint,
@@ -197,10 +183,6 @@ function unit(
   return { uuid, input, eventId: `token-event-${uuid}`, ...extra };
 }
 
-/**
- * A committed revision of a new document whose receipt the session holds,
- * joined to the request its call came from, as sync binds it.
- */
 async function receiptedWrite(
   org: OwnedUsageOrg,
   session: OwnedUsageSession,

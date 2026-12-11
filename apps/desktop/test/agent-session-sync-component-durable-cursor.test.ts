@@ -1,42 +1,3 @@
-/**
- * @file agent-session-sync-component-durable-cursor.test.ts
- * @description ISS-5347 regression coverage for the component-inventory sync
- * lane's DURABLE cursor.
- *
- * BUG (observed on a live install, 2026-08-06). `getSyncSource()` returns null
- * while the db host restarts — twice in one day on the reporting machine, logged
- * as `component cursor read failed: db-host exited (code: 0)`. When a lane tick
- * started inside that window and the lane needed to hydrate:
- *
- *   1. `hydrateCursorFor` cleared the in-memory keyset and marked the lane
- *      HYDRATED anyway, so the real cursor sitting on disk was replaced by the
- *      EPOCH position and never re-read;
- *   2. the lane then re-walked the entire inventory from epoch, and
- *      `buildComponentCursorPersist(null)` returned undefined, so every advance
- *      moved the keyset in memory and wrote NOTHING durable;
- *   3. `advanceComponentCursor` swallowed that with `.catch(() => undefined)` —
- *      no log, no counter, no state anywhere.
- *
- * Once the lane had walked past every row in memory there was nothing left to
- * advance, so even after the db host came back NO further persist was attempted:
- * the durable row stayed frozen. On the reporting machine it sat at
- * `observed_top_updated_at = 2026-08-03T20:56:53Z` / `data_revision = 65`
- * against a current `DATA_REVISION` of 68 for three days — 500 of 502 local
- * components newer than the recorded position — while the lane logged
- * `synced N agent component(s) to cloud inventory` 1,713 times in one day.
- *
- * FIX: a hydration that could not consult the durable cursor leaves the
- * in-memory position ALONE and does NOT mark the lane hydrated, so the next tick
- * adopts the durable cursor; the persist source is re-resolved at advance time
- * instead of reusing the run-entry capture; and the persist outcome is reported
- * so an absent or failing durable write names itself.
- *
- * These specs drive {@link AgentComponentSyncLane} DIRECTLY rather than through
- * `AgentSessionSyncService`. The service resets lane state on unrelated
- * session-lane failures, which masks exactly the cursor behavior under test —
- * a fixture whose session source is incomplete would re-hydrate the component
- * lane for the wrong reason and pass either way.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { AgentComponentSyncLaneOptions } from "../src/main/agent-sync/agent-component-sync-lane-contract.js";
@@ -62,10 +23,6 @@ const TS_A = "2026-08-01T10:00:00.000Z";
 const TS_B = "2026-08-03T20:56:53.196Z";
 const TS_C = "2026-08-06T20:26:04.113Z";
 
-/**
- * What the fake `advanceSyncState` does with one durable write: complete it,
- * reject it, or park it until the spec releases it.
- */
 const PersistBehavior = {
   Ok: "ok",
   Reject: "reject",
@@ -73,7 +30,6 @@ const PersistBehavior = {
 } as const;
 type PersistBehavior = (typeof PersistBehavior)[keyof typeof PersistBehavior];
 
-/** A parked durable write plus the handle that completes or rejects it. */
 type HeldPersist = {
   promise: Promise<void>;
   complete: () => void;
@@ -81,46 +37,13 @@ type HeldPersist = {
 };
 
 type LaneFixtureOptions = {
-  /** Initial rows in the keyset table. More can be added between ticks. */
   componentRows: AgentComponentCursorRow[];
-  /**
-   * Source availability, evaluated on every `getSource()` call. `false` models
-   * the db host being down.
-   *
-   * `getSourceCall` is the 0-based index of the call WITHIN the current tick,
-   * so a spec can flip availability mid-tick: the lane resolves the source once
-   * at `run()` entry and again at `applyCursorAdvance` (ISS-5347), and those two
-   * resolutions disagreeing is the production race — a db-host blip at run entry
-   * while the write is healthy by the time the cursor advances.
-   */
   sourceAvailable: (tick: number, getSourceCall: number) => boolean;
-  /**
-   * How the durable write behaves, evaluated per persist call (0-based).
-   * Defaults to `"ok"`. `"hold"` parks the write until the spec releases it,
-   * which is how a LATE outcome from a superseded attempt is reproduced.
-   */
   persistBehavior?: (persistCall: number) => PersistBehavior;
-  /** Durable `sync_state` row present before the first tick. */
   seedDurable?: PersistedSyncState;
-  /**
-   * Compute target for this tick. Defaults to a constant; a spec that needs an
-   * account/target switch mid-lifetime overrides it so the lane's `sourceKey`
-   * changes between ticks.
-   */
   computeTargetId?: (tick: number) => string;
 };
 
-/**
- * Build a lane over a MUTABLE keyset table and an in-memory durable store, with
- * `getSource()` availability driven per tick so a db-host outage window is
- * reproducible.
- *
- * The readers are wired the way PRODUCTION wires them
- * (`desktop-sync-lane-composition.ts` re-resolves the source on every
- * `listComponentCursorRows` / `loadComponentRows` call) rather than closing over
- * one snapshot. That asymmetry is the whole point: a null `getSource()` does NOT
- * stop the lane reading, sending, or advancing — only persisting.
- */
 function makeLaneFixture(fixture: LaneFixtureOptions) {
   const durableRows = new Map<string, PersistedSyncState>();
   if (fixture.seedDurable) {
@@ -238,30 +161,15 @@ function makeLaneFixture(fixture: LaneFixtureOptions) {
     },
     async runTick(): Promise<void> {
       await lane.syncOnce();
-      // The durable persist is fire-and-forget inside the advance, so awaiting
-      // the run alone does not prove the write reported. `whenCursorPersistSettled`
-      // is the lane's REAL completion signal for that half of the tick (whitlockk
-      // review) — no microtask-turn guessing.
       await lane.whenCursorPersistSettled();
       tick += 1;
       getSourceCall = 0;
     },
-    /**
-     * Run the drain WITHOUT waiting on the durable write. Only for specs that
-     * deliberately park a persist (`PersistBehavior.Hold`), where waiting would
-     * block forever.
-     */
     async runDrainOnly(): Promise<void> {
       await lane.syncOnce();
       tick += 1;
       getSourceCall = 0;
     },
-    /**
-     * Settle a parked durable write and wait for the lane's own handler on that
-     * exact promise to have run. The lane registered its `.then` when it issued
-     * the write, so chaining here resolves strictly after it — a real completion
-     * signal rather than a guessed number of microtask turns.
-     */
     async releaseHeldPersist(
       index: number,
       outcome: Exclude<PersistBehavior, "hold">
@@ -283,7 +191,6 @@ function makeLaneFixture(fixture: LaneFixtureOptions) {
   };
 }
 
-/** Component-lane log lines emitted since the last `gatewayLog.clear()`. */
 function laneLogMessages(): string[] {
   return gatewayLog
     .getEntries()
@@ -293,8 +200,6 @@ function laneLogMessages(): string[] {
 
 test("ISS-5347: a hydration during a db-host outage must not strand the durable cursor forever", async () => {
   gatewayLog.clear();
-  // The install has already synced up to c-b and recorded it durably — the
-  // 2026-08-03 position seen in production.
   const fixture = makeLaneFixture({
     componentRows: [
       { id: "c-a", last_seen_at: TS_A },
@@ -306,8 +211,6 @@ test("ISS-5347: a hydration during a db-host outage must not strand the durable 
       observedIdsAtTopUpdatedAt: ["c-b"],
       deadLetteredIds: [],
     },
-    // Tick 0 is the outage: the lane must hydrate (first run for this key) and
-    // the db host is down. Every later tick has the source back.
     sourceAvailable: (tick) => tick !== 0,
   });
 
@@ -315,11 +218,6 @@ test("ISS-5347: a hydration during a db-host outage must not strand the durable 
     await fixture.runTick();
   }
 
-  // THE REGRESSION. Before the fix, tick 0 hydrated to EPOCH and marked itself
-  // hydrated, so the lane re-walked all three components in memory and never
-  // re-read the durable cursor. With nothing left to advance, no persist was ever
-  // attempted again and the durable row stayed pinned at TS_B — the three-day
-  // freeze reported.
   const persisted = fixture.durableCursor();
   assert.ok(persisted, "the durable cursor row must still exist");
   assert.equal(
@@ -343,9 +241,6 @@ test("ISS-5347: an advance with no durable persist available names itself instea
   gatewayLog.clear();
   const fixture = makeLaneFixture({
     componentRows: [{ id: "c-a", last_seen_at: TS_A }],
-    // The source is NEVER available. The lane can still read and send
-    // (production wires those independently of `getSource()`), so it advances in
-    // memory with nothing durable behind it. That must be reported.
     sourceAvailable: () => false,
   });
 
@@ -401,13 +296,6 @@ test("ISS-5347: a REJECTED durable persist is named, and the lane resumes persis
     `a rejected persist must be logged, got: ${JSON.stringify(afterFailure)}`
   );
 
-  // RECOVERY WITH NO NEW ROW (whitlockk review). The write comes back but the
-  // inventory is unchanged, so the cursor is drained and `applyCursorAdvance` is
-  // never called again. Naming the failure was not enough on its own: nothing
-  // re-attempted the unpersisted position, so the durable row stayed frozen at
-  // the pre-failure value until some unrelated component happened to change —
-  // the same freeze this ticket is about, reached through a rejected write
-  // instead of an absent one. The lane must re-drive the held position itself.
   failing = false;
   const uploadsBeforeRecovery = fixture.uploads.flat().length;
   for (let i = 0; i < 3; i++) {
@@ -463,9 +351,6 @@ test("ISS-5347: a restart resumes from the durable cursor instead of re-walking 
     "the durable cursor must record the last synced row so a restart resumes after it"
   );
 
-  // A FRESH lane seeded with that durable row must upload nothing — the property
-  // the frozen cursor destroyed in production, where every db-host restart
-  // re-uploaded the entire 502-component inventory.
   const resumed = makeLaneFixture({
     componentRows: rows,
     sourceAvailable: () => true,
@@ -482,19 +367,10 @@ test("ISS-5347: a restart resumes from the durable cursor instead of re-walking 
   );
 });
 
-// ISS-5347 (whitlockk review): the WITHIN-TICK race is the actual reason
-// `applyCursorAdvance` re-resolves the source instead of reusing the one captured
-// at `run()` entry. Every other spec here holds the source steady for a whole
-// tick, so reverting that re-resolution would not fail them. This one flips it
-// mid-tick: null when the run starts (a db-host blip), live by the time the
-// cursor advances. The durable write must land in that SAME tick — a lane that
-// reuses the run-entry capture sees `buildComponentCursorPersist(null)` and
-// writes nothing.
 test("ISS-5347: a source that returns between run entry and the cursor advance still persists in that tick", async () => {
   gatewayLog.clear();
   const fixture = makeLaneFixture({
     componentRows: [{ id: "c-a", last_seen_at: TS_A }],
-    // Call 0 is `run()`'s entry resolution; call 1 is `applyCursorAdvance`'s.
     sourceAvailable: (_tick, getSourceCall) => getSourceCall > 0,
   });
 
@@ -522,13 +398,6 @@ test("ISS-5347: a source that returns between run entry and the cursor advance s
   );
 });
 
-// ISS-5347 (whitlockk review): `hydratedSourceKey` goes null whenever hydration could
-// not consult the durable cursor, while `watermark`/`lastId` keep the position
-// they were advanced to. Keying the foreign-position drop off `hydratedSourceKey`
-// therefore missed the case where the target changes while that key is ALREADY
-// null: the previous target's keyset survived into the new target's tick, so the
-// lane read strictly after a foreign position (skipping the new target's earlier
-// rows) and could persist it under the new source key.
 test("ISS-5347: a target change with an unconsultable durable cursor must not reuse the prior target's keyset", async () => {
   gatewayLog.clear();
   const secondTarget = "target-durable-cursor-2";
@@ -538,11 +407,7 @@ test("ISS-5347: a target change with an unconsultable durable cursor must not re
       { id: "c-a", last_seen_at: TS_A },
       { id: "c-b", last_seen_at: TS_B },
     ],
-    // The source is down for the WHOLE lifetime, so hydration never succeeds and
-    // `hydratedSourceKey` is null on every tick — the state in which the old
-    // guard skipped its own drop.
     sourceAvailable: () => false,
-    // Tick 0 syncs under the first target; tick 1 switches accounts.
     computeTargetId: (tick) => (tick === 0 ? COMPUTE_TARGET : secondTarget),
   });
 
@@ -577,11 +442,6 @@ test("ISS-5347: a target change with an unconsultable durable cursor must not re
   );
 });
 
-// ISS-5347 (whitlockk review): the durable write is fire-and-forget, so its outcome
-// can land arbitrarily late — including after `clearCursorState()` re-scoped the
-// lane to a different account. An OLD failure landing then would dirty the NEW
-// identity's flag, and `hasStaleDurableCursor` would stop describing the durable
-// position at all.
 test("ISS-5347: a persist that rejects after clearCursorState must not dirty the new identity", async () => {
   gatewayLog.clear();
   const fixture = makeLaneFixture({
@@ -592,7 +452,6 @@ test("ISS-5347: a persist that rejects after clearCursorState must not dirty the
 
   await fixture.runDrainOnly();
 
-  // The identity changes while that write is still in flight.
   fixture.lane.clearCursorState();
   assert.equal(
     fixture.lane.hasStaleDurableCursor,
@@ -609,9 +468,6 @@ test("ISS-5347: a persist that rejects after clearCursorState must not dirty the
   );
 });
 
-// ISS-5347 (whitlockk review): the mirror case. An OLD success settling after a NEWER
-// persist already failed would clear a staleness report that is still true, which
-// is precisely the silent divergence this ticket exists to make observable.
 test("ISS-5347: a persist that succeeds after a newer one failed must not clear the newer failure", async () => {
   gatewayLog.clear();
   const fixture = makeLaneFixture({
@@ -621,9 +477,7 @@ test("ISS-5347: a persist that succeeds after a newer one failed must not clear 
       call === 0 ? PersistBehavior.Hold : PersistBehavior.Reject,
   });
 
-  // Advance 1: parked write.
   await fixture.runDrainOnly();
-  // Advance 2: a newly-discovered component whose write rejects outright.
   fixture.addRow({ id: "c-c", last_seen_at: TS_C });
   await fixture.runTick();
 
@@ -647,23 +501,6 @@ test("ISS-5347: a persist that succeeds after a newer one failed must not clear 
   );
 });
 
-/**
- * ISS-11327: the PRODUCTION-WIRING half of the ordering change.
- *
- * The lane pages on `last_seen_at` read as an INSTANT, and every position it persists
- * is therefore already a RANKING KEY. Hydration must adopt that value VERBATIM.
- *
- * It used to re-rank it, to carry a cursor an older byte-ordered build had written.
- * That was wrong (tamsinb, chatgpt-codex review): re-ranking lands on the same ROW
- * but the set of rows AFTER that row changed with the order, so a row that was
- * byte-after the stored cursor and instant-before it went unsent by both builds. The
- * old cursor is now retired by key instead — `AGENT_COMPONENT_SYNC_PAYLOAD_REVISION`
- * moved to v4, so a pre-change position lives under the v3 key and is never read.
- *
- * The seed is deliberately an OFFSET spelling, the one shape the rank does not leave
- * alone (`09:30-01:00` ranks to `10:30Z`): re-introduce any hydration-time ranking and
- * this assertion fails on the spot.
- */
 const OFFSET_SPELLED_CURSOR = "2026-06-22T09:30:00-01:00";
 
 test("ISS-11327: a durable cursor is adopted verbatim, never re-ranked on hydration", async () => {
@@ -693,13 +530,6 @@ test("ISS-11327: a durable cursor is adopted verbatim, never re-ranked on hydrat
   );
 });
 
-/**
- * ISS-11327: the retirement itself. A position written before the ordering change
- * lives under a DIFFERENT source key, so `hydrateCursorFor` finds nothing for it and
- * the upgraded lane re-walks from `('', '')` exactly once — the safe full backfill
- * both reviewers asked for, on the lever this file's source module already documents
- * for a payload expansion.
- */
 test("ISS-11327: the component cursor key retires every pre-ordering-change position", () => {
   assert.equal(AGENT_COMPONENT_SYNC_PAYLOAD_REVISION, "v4");
   const key = buildAgentComponentSyncSourceKey("target-1");

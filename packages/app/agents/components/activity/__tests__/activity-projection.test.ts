@@ -108,7 +108,6 @@ describe("projectAgentSessionActivities", () => {
 
   it.each([
     [SESSION_STATUS.ERROR, AgentSessionActivityStatus.Failed, "Session failed"],
-    // Version-skew alias accepted by the projection but not emitted canonically.
     ["failed", AgentSessionActivityStatus.Failed, "Session failed"],
     [
       SESSION_STATUS.ACTIVE,
@@ -198,7 +197,6 @@ describe("projectAgentSessionActivities", () => {
         name: "   ",
         project: null,
         repositoryFullName: null,
-        sourceArtifact: null,
       }),
     ]);
 
@@ -206,7 +204,6 @@ describe("projectAgentSessionActivities", () => {
       { label: "Repository", value: "closedloop-ai/closedloop-ai" },
       { label: "Project", value: "Agents" },
       { label: "Compute target", value: "MacBook Pro" },
-      { label: "Artifact", value: "Desktop MLP" },
     ]);
     expect(withoutMetadata).toMatchObject({
       label: "Session blank-la",

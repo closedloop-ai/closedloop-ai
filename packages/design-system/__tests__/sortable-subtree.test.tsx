@@ -97,7 +97,6 @@ describe("SortableSubtree (PLN-755)", () => {
       )
     );
 
-    // Both root and child live under the single sortable wrapper.
     const root = screen.getByTestId("root-row");
     const child = screen.getByTestId("child-row");
     expect(root.closest("[data-sortable-subtree-id]")).toBe(
@@ -108,7 +107,7 @@ describe("SortableSubtree (PLN-755)", () => {
   it.each([
     ["before", "top-0", "bg-primary"],
     ["after", "bottom-0", "bg-primary"],
-    ["inside", "ring-2", "ring-primary"],
+    ["inside", "ring-2", "bg-accent/40"],
   ] as const)(
     "AC-003 renders the generic %s placement preview without domain wiring",
     (dropPosition, expectedClass, expectedAccent) => {
@@ -143,7 +142,7 @@ describe("SortableSubtree (PLN-755)", () => {
       if (dropPosition === "inside") {
         expect(
           wrapper?.querySelector("[aria-hidden='true'].absolute")
-        ).toHaveClass("z-10", "ring-primary");
+        ).toHaveClass("z-10", "bg-accent/40", "ring-ring");
       }
     }
   );

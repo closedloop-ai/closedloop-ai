@@ -1,10 +1,3 @@
-/**
- * Shared fixtures for the customFieldValuesService suites.
- *
- * The value lane and the settings lane are tested in separate files but drive
- * the same `withDb` double, so the row builders and the db harness live here
- * rather than being copied into both.
- */
 import {
   CustomFieldEntityType,
   CustomFieldType,
@@ -31,7 +24,6 @@ export type DbMocks = {
   settingDeleteMany: Mock;
 };
 
-/** Builds the Prisma field record (with enumOptions relation) returned from withDb. */
 export function buildFieldRow(overrides: Record<string, unknown> = {}) {
   return {
     id: TEST_FIELD_ID,
@@ -48,19 +40,12 @@ export function buildFieldRow(overrides: Record<string, unknown> = {}) {
     customLabel: null,
     customLabelPosition: null,
     isGlobalToOrg: false,
-    // FEA-4222: the column is `@default([])` and NOT nullable, so a real row
-    // always carries the array. Defaulting to empty rather than to some entity
-    // type keeps this the legacy "unscoped field" case that
-    // `assertFieldAppliesToEntityType` accepts, so every suite built on this
-    // fixture keeps testing what it was written to test; a case about
-    // applicability states its own `entityTypes`.
     entityTypes: [],
     enumOptions: [],
     ...overrides,
   };
 }
 
-/** Builds a CustomFieldValue row with the enumValue + customField relations the read projection needs. */
 export function buildValueRow(overrides: Record<string, unknown> = {}) {
   return {
     id: "cfv-1",
@@ -76,8 +61,6 @@ export function buildValueRow(overrides: Record<string, unknown> = {}) {
     peopleValueIds: [],
     displayValue: "",
     enumValue: null,
-    // Every read path joins the reference targets (ISS-7208), so a row shaped
-    // without this key does not match what the include can return.
     references: [],
     customField: {
       id: TEST_FIELD_ID,
@@ -90,7 +73,6 @@ export function buildValueRow(overrides: Record<string, unknown> = {}) {
   };
 }
 
-/** Builds an enum option row. */
 export function buildOption(
   id: string,
   overrides: Record<string, unknown> = {}
@@ -106,13 +88,6 @@ export function buildOption(
   };
 }
 
-/**
- * Installs a `withDb` implementation backed by one mutable db double and returns
- * its delegate mocks so a test can assert on the exact query it issued.
- *
- * Every `withDb` call in the service receives the same object, so ordering is
- * expressed by which delegate a step reaches for, not by call sequence.
- */
 export function installDb(
   mockWithDb: Mock,
   overrides: Partial<DbMocks> = {}
@@ -157,12 +132,10 @@ export function installDb(
   return mocks;
 }
 
-/** Returns the `create` payload the service handed to customFieldValue.upsert. */
 export function upsertCreateArg(valueUpsert: Mock): Record<string, unknown> {
   return valueUpsert.mock.calls[0][0].create;
 }
 
-/** Builds the customField relation shape a CustomFieldSetting row carries. */
 export function buildSettingFieldRelation() {
   return {
     ...buildFieldRow(),

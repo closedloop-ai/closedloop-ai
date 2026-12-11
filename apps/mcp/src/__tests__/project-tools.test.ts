@@ -13,7 +13,6 @@ import {
   parseToolPayload,
 } from "./fixtures/tool-harness.js";
 
-/** One named field of the schema a register function hands `registerTool`. */
 function inputFieldSchema(
   register: Parameters<typeof createToolHarnessWithMock>[0],
   field: string
@@ -243,11 +242,6 @@ describe("update-project MCP tool", () => {
     });
   });
 
-  // `projectsService.update` deletes every ProjectTeam row and recreates only
-  // what it is handed, so the tool must be able to express the project's WHOLE
-  // team set. A singular `teamId` input cannot: attaching a third team to a
-  // two-team project would send one id and silently drop the other two. This is
-  // the case that fails against that shape — it can only ever emit one id.
   it("forwards every teamId in the PUT body so attaching a third team keeps the first two", async () => {
     const put = vi.fn().mockResolvedValue({ id: "p1", name: "My Project" });
     const handler = createToolHarness(registerUpdateProject, {
@@ -272,10 +266,6 @@ describe("update-project MCP tool", () => {
     expect(put).toHaveBeenCalledWith("/projects/PRO-58", { teamIds: [TEAM_A] });
   });
 
-  // The sibling of the cases above, and the half that matters on the wire: the
-  // API distinguishes an ABSENT teamIds ("leave the teams alone") from a present
-  // one ("replace them"), so a tool that always sent the key would re-team every
-  // project on any unrelated edit.
   it("omits teamIds from the PUT body when none are supplied", async () => {
     const put = vi.fn().mockResolvedValue({ id: "p1", name: "Renamed" });
     const handler = createToolHarness(registerUpdateProject, {
@@ -327,13 +317,10 @@ describe("get-project MCP tool", () => {
 
     expect(result.isError).toBe(true);
     expect(result.text).toMatch(ACTIONABLE_PROJECT_ID_ERROR_REGEX);
-    expect(result.text).toContain('"projectId"');
+    expect(result.text).toContain("at projectId");
   });
 });
 
-// ISS-7080: a missing/blank projectId must be rejected at the schema boundary
-// with an actionable message, not the SDK's opaque "-32602 … expected string,
-// received undefined" that an agent cannot recover from.
 describe.each([
   ["get-project", registerGetProject],
   ["update-project", registerUpdateProject],
@@ -346,9 +333,6 @@ describe.each([
     expect(result.success).toBe(false);
     if (!result.success) {
       const message = result.error.issues[0].message.toLowerCase();
-      // Substance check: names the entity as required and the discovery tool,
-      // so the message survives copy edits but fails if it reverts to the raw
-      // "expected string, received undefined".
       expect(message).toContain("required");
       expect(message).toContain("list-projects");
     }
@@ -374,10 +358,6 @@ describe.each([
 const ACTIONABLE_PROJECT_ID_ERROR_REGEX =
   /Project UUID or user-facing slug is required.*list-projects/s;
 
-// ---------------------------------------------------------------------------
-// ISS-9441 — clearing a project's priority over MCP
-// ---------------------------------------------------------------------------
-
 describe("update-project priority clear", () => {
   it("sends priority: null in the PUT body for an explicit null", async () => {
     const put = vi.fn().mockResolvedValue({ id: "p1" });
@@ -388,9 +368,6 @@ describe("update-project priority clear", () => {
     await handler({ projectId: "PRO-1", priority: null });
 
     const body = put.mock.calls[0][1] as Record<string, unknown>;
-    // Both halves matter: a truthiness guard on the forward would drop the key
-    // entirely, which the API reads as "leave the priority alone" rather than
-    // as the clear the caller asked for.
     expect(body).toHaveProperty("priority");
     expect(body.priority).toBeNull();
   });
@@ -404,9 +381,6 @@ describe("update-project priority clear", () => {
   });
 
   it("refuses null on create, where omission already means no priority", () => {
-    // The asymmetry is deliberate and mirrors `createProjectValidator`: on
-    // create there is no existing value to clear, so `null` would be a second
-    // spelling of omission.
     const schema = inputFieldSchema(registerCreateProject, "priority");
 
     expect(schema.safeParse(null).success).toBe(false);

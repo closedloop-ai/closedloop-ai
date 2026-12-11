@@ -3,16 +3,13 @@ import { NavId, type RouteMatch } from "../navigation/route-table";
 
 const NAV_PAGES = {
   [NavId.Dashboard]: Page.Dashboard,
+  [NavId.Inbox]: Page.Inbox,
   [NavId.Sessions]: Page.Sessions,
   [NavId.Branches]: Page.Branches,
   [NavId.Issues]: Page.Issues,
   [NavId.Documents]: Page.Documents,
   [NavId.Agents]: Page.Agents,
-  [NavId.Packs]: Page.Packs,
   [NavId.Insights]: Page.Insights,
-  [NavId.Plans]: Page.Plans,
-  [NavId.Approvals]: Page.Approvals,
-  [NavId.Requests]: Page.Requests,
   [NavId.Diagnostics]: Page.Diagnostics,
   [NavId.Settings]: Page.Settings,
   [NavId.Help]: Page.Help,
@@ -40,9 +37,6 @@ export function pageNameForDesktopRoute(route: RouteMatch | null): Page {
   }
   if (route.kind !== "nav") {
     return DETAIL_PAGES[route.kind];
-  }
-  if (route.navId === NavId.Packs && route.params.id) {
-    return Page.PackDetail;
   }
   return NAV_PAGES[route.navId];
 }

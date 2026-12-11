@@ -1,9 +1,3 @@
-/**
- * ISS-12017: the delivery-points stage's synthetic Pensero response. The feed
- * is parsed by the provider package's own extractor, so these cases pin that a
- * built response survives the parse the live backfill applies, and that the
- * stage hands the backfill a fetch seam answering per segment.
- */
 import {
   PenseroDeliveryItemType,
   PenseroInteractionKind,
@@ -63,7 +57,6 @@ describe("buildDeliveryFeed", () => {
     expect(segment.rowsRejected).toStrictEqual([]);
     expect(segment.peopleRejected).toBe(0);
     expect(segment.peopleSeen).toBe(PEOPLE.length);
-    // A creator and a review row per pull request, plus the non-PR rows.
     expect(segment.rows.length).toBeGreaterThan(PULL_REQUESTS.length * 2);
   });
 

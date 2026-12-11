@@ -3,6 +3,11 @@ import {
   SnapshotSource,
 } from "@repo/api/src/types/document";
 import { SlugPrefix } from "@repo/api/src/types/slug-prefix";
+import { HOSTED_STORYBOOK_PRODUCTION_BRANCH } from "@repo/api/src/types/storybook-origins";
+import {
+  StorybookStoryStatus,
+  storybookStoryLocatorKey,
+} from "@repo/api/src/types/storybook-story-link";
 import {
   ArtifactSubtype,
   ArtifactType,
@@ -28,41 +33,21 @@ import {
 import type { SeedContext } from "./index";
 import { resolveSeedRunPlan, SeedRngMode, type SeedRunPlan } from "./profiles";
 import { buildLongTailIndexSequence } from "./rng";
+import { seedStorybookStoryArtifactId } from "./storybook-story-identity";
 
-/**
- * All slug type prefixes used by generated artifacts. Pulled from the
- * canonical `SlugPrefix` const in `packages/api/src/types/slug-prefix.ts`
- * so the seed cannot drift out of sync with the rest of the codebase.
- * SlugCounter rows must exist before any artifact-generating code
- * increments them.
- */
 const SLUG_TYPE_PREFIXES = Object.values(SlugPrefix);
 
-/**
- * Valid empty repository snapshot for seeded documents. Validated at module load
- * via the canonical schema so a schema drift is caught immediately.
- */
 const SEED_REPOSITORY_SNAPSHOT = artifactRepositorySnapshotSchema.parse({
   repositories: [],
   source: SnapshotSource.None,
 });
 
-/**
- * Shape of the data returned by seedCoreEntities so downstream seed modules
- * (e.g. documents, GitHub integrations) can reference stable IDs
- * without re-deriving or re-querying. Downstream modules MUST consume these
- * IDs rather than recompute via deterministicUuid() — that pattern previously
- * created two owners for the same rows and let payloads silently drift.
- */
 export type CoreSeedResult = {
   teamId: string;
   projectIds: readonly string[];
   artifactIds: readonly string[];
-  /** The single seeded GitHubInstallation row, owned by seedCoreEntities. */
   githubInstallationId: string;
-  /** The single seeded GitHubInstallationRepository row. */
   githubRepositoryId: string;
-  /** The single seeded BRANCH-type artifact (anchors PullRequestDetail). */
   branchArtifactId: string;
 };
 
@@ -89,10 +74,6 @@ export async function seedCoreEntities(
 
   seedLog("Seeding core entities (Team, Projects, SlugCounters)…");
 
-  // -------------------------------------------------------------------------
-  // Team
-  // -------------------------------------------------------------------------
-
   const teamId = deterministicUuid(`team:${organizationId}:default`);
   const teamMemberId = deterministicUuid(`team-member:${teamId}:${userId}`);
 
@@ -115,7 +96,6 @@ export async function seedCoreEntities(
     counts,
   });
 
-  // Add the seed user as OWNER of the team.
   await upsertRow({
     model: "TeamMember",
     id: teamMemberId,
@@ -135,10 +115,6 @@ export async function seedCoreEntities(
       }),
     counts,
   });
-
-  // -------------------------------------------------------------------------
-  // Projects
-  // -------------------------------------------------------------------------
 
   const baseProjectDefinitions = [
     {
@@ -220,10 +196,6 @@ export async function seedCoreEntities(
     });
   }
 
-  // -------------------------------------------------------------------------
-  // SlugCounters — one row per type prefix, per organization
-  // -------------------------------------------------------------------------
-
   for (const typePrefix of SLUG_TYPE_PREFIXES) {
     const slugCounterId = deterministicUuid(
       `slug-counter:${organizationId}:${typePrefix}`
@@ -246,7 +218,6 @@ export async function seedCoreEntities(
             typePrefix,
             currentValue: 0,
           },
-          // Do not reset the counter if it already exists — preserve current value.
           update: {},
           select: { id: true },
         }),
@@ -255,11 +226,6 @@ export async function seedCoreEntities(
   }
 
   logUpsertSummary(counts);
-
-  // -------------------------------------------------------------------------
-  // Artifacts — one per ArtifactType, covering all DocumentStatus and
-  // ArtifactSubtype values for DOCUMENT type
-  // -------------------------------------------------------------------------
 
   const artifactResult = await seedArtifacts(prisma, context, projectIds, plan);
 
@@ -312,10 +278,6 @@ async function seedArtifacts(
   seedLog(
     `Seeding artifacts (${plan.targets.artifacts} target rows for ${plan.profile})...`
   );
-
-  // -------------------------------------------------------------------------
-  // Seed GitHub installation + repository required by BranchDetail FK
-  // -------------------------------------------------------------------------
 
   const githubInstallationId = deterministicUuid(
     `github-installation:${organizationId}:seed`
@@ -372,24 +334,12 @@ async function seedArtifacts(
     counts,
   });
 
-  // -------------------------------------------------------------------------
-  // DOCUMENT artifacts — one per DocumentStatus, plus one per ArtifactSubtype
-  // as a TEMPLATE (one template per subtype, satisfying the templateForType
-  // uniqueness requirement).
-  //
-  // Statuses: DRAFT, IN_PROGRESS, IN_REVIEW, APPROVED, EXECUTED, DONE, OBSOLETE
-  // Subtypes seeded as regular docs: PRD, IMPLEMENTATION_PLAN, DOC, FEATURE
-  // Subtypes seeded as templates:   PRD, IMPLEMENTATION_PLAN, DOC, TEMPLATE, FEATURE
-  // -------------------------------------------------------------------------
-
   type DocumentArtifactDefinition = {
     key: string;
     name: string;
     slug: string;
     subtype: ArtifactSubtype;
-    // Documents and Features have disjoint status vocabularies (PRD-495).
     status: DocumentStatus | FeatureStatus;
-    // When set this doc is a TEMPLATE for the given subtype.
     templateForType?: ArtifactSubtype;
     projectIndex: number;
   };
@@ -397,11 +347,6 @@ async function seedArtifacts(
   const documentStatuses = Object.values(DocumentStatus);
   const featureStatuses = Object.values(FeatureStatus);
 
-  // Regular (non-template) Document definitions — one per DocumentStatus,
-  // distributed across the Document subtypes (PRD / IMPLEMENTATION_PLAN / DOC)
-  // so every Document status is represented and every Document-vocabulary
-  // subtype is exercised as a regular DOCUMENT artifact. FEATURE rows are
-  // seeded separately below with the Feature vocabulary.
   const documentSubtypes: ArtifactSubtype[] = [
     ArtifactSubtype.PRD,
     ArtifactSubtype.IMPLEMENTATION_PLAN,
@@ -419,9 +364,6 @@ async function seedArtifacts(
       projectIndex: i,
     }));
 
-  // Feature-specific definitions — one per FeatureStatus (AC-005). Dedicated
-  // FEATURE subtype artifacts covering every Feature status value so the seed
-  // reliably exercises Feature rendering across all delivery-lifecycle states.
   const featureDefinitions: DocumentArtifactDefinition[] = featureStatuses.map(
     (status, i) => ({
       key: `artifact:feature:${organizationId}:status-${status.toLowerCase()}`,
@@ -434,14 +376,6 @@ async function seedArtifacts(
     })
   );
 
-  // Template definitions — one per concrete PERSISTED ArtifactSubtype (satisfies
-  // the templateForType uniqueness constraint: one template per subtype per org).
-  // ArtifactSubtype.TEMPLATE itself is excluded — a "template for TEMPLATE" is
-  // semantically nonsensical (templates document the shape of concrete artifact
-  // subtypes, not of the template kind). ArtifactSubtype.ISSUE is also excluded:
-  // it is the FEA-3956 canonical *input* alias for the persisted `FEATURE`
-  // subtype and never persists (normalizeArtifactSubtype maps it back to
-  // FEATURE), so templating it would seed a second, duplicate Feature template.
   const templateDefinitions: DocumentArtifactDefinition[] = Object.values(
     ArtifactSubtype
   )
@@ -465,12 +399,6 @@ async function seedArtifacts(
     ...featureDefinitions,
     ...templateDefinitions,
   ];
-  // Reserve slots for the fixed non-document artifacts seeded below — one
-  // DEPLOYMENT, two Branch/Session pairs, and the two PR-comment proof
-  // Branch/Session pairs — so the total artifact count lands on the profile
-  // target rather than overshooting it. Below 9 + baseDocumentDefinitions.length
-  // the cut falls on the base definitions themselves, templates first: the e2e
-  // profile keeps one Seed Template and the minimal profile keeps one Document.
   const documentTarget = Math.max(0, plan.targets.artifacts - 9);
   const scaledDocumentCount = Math.max(
     0,
@@ -489,8 +417,6 @@ async function seedArtifacts(
         return base;
       }
       const scaledIndex = index - baseDocumentDefinitions.length;
-      // Scaled filler rows are Documents (PRD/IMPLEMENTATION_PLAN) carrying the
-      // Document status vocabulary (PRD-495).
       const status = documentStatuses[index % documentStatuses.length];
       const subtype = documentSubtypes[index % documentSubtypes.length];
       return {
@@ -549,12 +475,6 @@ async function seedArtifacts(
             update: {
               name: def.name,
               status: def.status,
-              // Re-seeding a database an earlier seed already populated takes
-              // this branch, so the snapshot has to be repaired here too — the
-              // pre-ISS-7104 seed stored `{}`, and those rows keep failing the
-              // canonical parse on every read until they are rewritten. Nested
-              // upsert (not update) because the detail row is absent whenever
-              // the artifact outlived a partial seed.
               document: {
                 upsert: {
                   create: documentDetail,
@@ -567,11 +487,6 @@ async function seedArtifacts(
         counts,
       });
 
-      // DocumentVersion row for `latestVersion = 1`. Without this, the
-      // production document-loading code path (which fetches the version row
-      // matching `DocumentDetail.latestVersion`) returns "Artifact version not
-      // found" when an operator opens a seeded artifact in the UI. The schema
-      // has a unique index on (documentId, version), so upsert by that pair.
       const documentVersionId = deterministicUuid(
         `document-version:${def.key}:v1`
       );
@@ -602,10 +517,6 @@ async function seedArtifacts(
     },
   });
 
-  // -------------------------------------------------------------------------
-  // BRANCH artifact with BranchDetail
-  // -------------------------------------------------------------------------
-
   const branchArtifactId = deterministicUuid(
     `artifact:branch:${organizationId}:seed-feature-branch`
   );
@@ -632,8 +543,6 @@ async function seedArtifacts(
           createdById: userId,
           branch: {
             create: {
-              // FR13: write-once org copy from the parent Artifact; D2 identity
-              // via normalized repositoryFullName (matches the seed repo).
               organizationId,
               repositoryId: githubRepositoryId,
               repositoryFullName: "seed-org/seed-repo",
@@ -651,10 +560,6 @@ async function seedArtifacts(
   });
 
   artifactIds.push(branchArtifactId);
-
-  // -------------------------------------------------------------------------
-  // DEPLOYMENT artifact with DeploymentDetail
-  // -------------------------------------------------------------------------
 
   const deploymentArtifactId = deterministicUuid(
     `artifact:deployment:${organizationId}:seed-preview`
@@ -679,6 +584,7 @@ async function seedArtifacts(
           name: "Preview Deployment (seed)",
           slug: `seed-deployment-${organizationId.slice(0, 8)}`,
           status: "success",
+          externalUrl: SEED_DEPLOYMENT_PREVIEW_URL,
           createdById: userId,
           deployment: {
             create: {
@@ -692,7 +598,7 @@ async function seedArtifacts(
           },
         },
         update: {
-          name: "Preview Deployment (seed)",
+          externalUrl: SEED_DEPLOYMENT_PREVIEW_URL,
         },
         select: { id: true },
       }),
@@ -701,14 +607,45 @@ async function seedArtifacts(
 
   artifactIds.push(deploymentArtifactId);
 
-  // -------------------------------------------------------------------------
-  // SESSION artifact with SessionDetail (FEA-1699)
-  //
-  // The session needs an owning ComputeTarget (Restrict FK), so seed one
-  // first. The artifact id is the SessionDetail primary key (class-table
-  // inheritance), and the session is left unparented to exercise the nullable
-  // Artifact.projectId column the SESSION artifact type introduced.
-  // -------------------------------------------------------------------------
+  const storyArtifactId = seedStorybookStoryArtifactId(organizationId);
+  const storyReference = {
+    storyId: "design-system-button--primary",
+    branchName: HOSTED_STORYBOOK_PRODUCTION_BRANCH,
+    deploymentUrl: null,
+  };
+
+  await upsertRow({
+    model: "Artifact",
+    id: storyArtifactId,
+    upsert: () =>
+      prisma.artifact.upsert({
+        where: { id: storyArtifactId },
+        create: {
+          id: storyArtifactId,
+          organizationId,
+          projectId: null,
+          type: ArtifactType.STORYBOOK_STORY,
+          subtype: null,
+          name: storyReference.storyId,
+          status: StorybookStoryStatus.Linked,
+          createdById: userId,
+          storybookStory: {
+            create: {
+              organizationId,
+              ...storyReference,
+              locatorKey: storybookStoryLocatorKey(storyReference),
+            },
+          },
+        },
+        update: {
+          name: storyReference.storyId,
+        },
+        select: { id: true },
+      }),
+    counts,
+  });
+
+  artifactIds.push(storyArtifactId);
 
   const computeTargetId = deterministicUuid(
     `compute-target:${organizationId}:seed`
@@ -759,6 +696,7 @@ async function seedArtifacts(
           createdById: userId,
           session: {
             create: {
+              organizationId,
               computeTargetId,
               externalSessionId: `seed-session-${organizationId}`,
               harness: "claude",
@@ -767,17 +705,7 @@ async function seedArtifacts(
               repositoryFullName: "seed-org/seed-repo",
               sessionStartedAt,
               sessionUpdatedAt,
-              // ISS-8515: named explicitly, because the column lost its
-              // `DEFAULT 0` in this same change. This is the wired `pnpm seed`
-              // local-dev bootstrap, so an omission here would hand every fresh
-              // developer database a NULL cost where it used to get 0 — a
-              // different starting state than the one this seed has always
-              // described. The seeded session carries no token rows, so 0 is
-              // also the honest value.
               estimatedCost: 0,
-              // ISS-6463: NOT NULL. Seeded at the start time, which is what the
-              // ingest writer's GREATEST floor produces for a session with no
-              // events — and this seed creates none.
               lastActivityAt: sessionStartedAt,
             },
           },
@@ -792,8 +720,6 @@ async function seedArtifacts(
 
   artifactIds.push(sessionArtifactId);
 
-  // Keep this pair outside the general comment/evaluation corpus so the E2E
-  // native-comment lifecycle has no independently qualifying seeded author.
   await seedBranchProductEvidence(prisma, {
     organizationId,
     githubRepositoryId,
@@ -814,3 +740,6 @@ async function seedArtifacts(
     branchArtifactId,
   };
 }
+
+const SEED_DEPLOYMENT_PREVIEW_URL =
+  "https://preview.example.com/seed-repo/seed-feature-branch";

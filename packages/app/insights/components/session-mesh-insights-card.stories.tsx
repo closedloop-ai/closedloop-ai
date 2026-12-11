@@ -51,9 +51,6 @@ type Story = StoryObj<typeof meta>;
 export const Organization: Story = {};
 export const Loading: Story = { args: { isLoading: true } };
 export const Unavailable: Story = { args: { isError: true, isLoading: false } };
-/** The shipped production shape: deliveries land and nothing rates them. Every
- * value tile must read as unknown with its denominator, never as a zero-value
- * outcome — the defect ISS-11435 fixes. */
 export const NothingJudged: Story = {
   args: {
     data: {

@@ -3,17 +3,6 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
-/**
- * Guards the opt-in Stryker config (ISS-4777). The scoped `--mutate
- * src/genai-cost.ts` run people usually use never exercises the package-wide
- * default glob, so pin the two edges review caught (#4189):
- *   1. the default `mutate` glob must EXCLUDE colocated `*.test.ts` files, or a
- *      whole-package run mutates the tests themselves and mixes assertion
- *      mutants into the production score;
- *   2. the vitest runner plugin must be named explicitly, because pnpm's strict
- *      node_modules breaks Stryker's plugin auto-discovery.
- * Reading the declarative JSON config is not source-text scanning (allowed).
- */
 const config = JSON.parse(
   readFileSync(
     fileURLToPath(new URL("../stryker.config.json", import.meta.url)),

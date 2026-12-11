@@ -1,11 +1,3 @@
-/**
- * @file opencode-materializer.test.ts
- * @description FEA-3932: the OpenCode materializer with injected DB loaders and
- * a fake in-memory filesystem. Covers deterministic byte-identical output, the
- * DB-fingerprint revision gate (unchanged DB → no rewrite), subagent nesting
- * under the parent's externalSessionId, and round-trip parity with the cloud
- * parser core.
- */
 import assert from "node:assert/strict";
 import { parseOpenCodeTranscript } from "@repo/lib/harness/opencode/parse-opencode";
 import { test } from "vitest";
@@ -36,10 +28,6 @@ import {
   STATE_DIR,
 } from "./opencode-materializer-test-utils.js";
 
-/**
- * The `rev:<n>|` component the checkpoint fingerprint leads with. Stripping it
- * reproduces the fingerprint a build predating the projection revision wrote.
- */
 const PROJECTION_REVISION_PREFIX_RE = /^rev:\d+\|/;
 
 test("materializer writes a root session to <root>/<externalSessionId>/main.jsonl", () => {
@@ -84,7 +72,6 @@ test("materializer nests a child session under the parent's externalSessionId (F
     fsImpl: fs,
   });
   assert.ok(fs.files.has(`${ROOT}/opencode-root/main.jsonl`));
-  // The child files under the ROOT session's externalSessionId as subagent:child.
   assert.ok(fs.files.has(`${ROOT}/opencode-root/subagent:child.jsonl`));
   assert.ok(!fs.files.has(`${ROOT}/opencode-child/main.jsonl`));
 });
@@ -127,8 +114,6 @@ test("materializer revision-gate: unchanged DB fingerprint → loader NOT called
   };
   materializeOpencodeTranscripts(STATE_DIR, deps);
   assert.equal(loadCount, 1);
-  // Second run with the SAME db stats: the fingerprint matches, so the load is
-  // skipped entirely (no re-parse, no rewrite → no re-upload).
   materializeOpencodeTranscripts(STATE_DIR, deps);
   assert.equal(loadCount, 1);
 });
@@ -152,12 +137,6 @@ test("ISS-5238: a checkpoint from a build with an older PROJECTION revision re-d
   materializeOpencodeTranscripts(STATE_DIR, deps);
   assert.equal(loadCount, 1, "sweep 1 parsed and checkpointed");
 
-  // Simulate the upgrade whitlockk flagged: the checkpoint on disk was written by a
-  // build whose serializer predates this one, while `opencode.db` has not been
-  // touched since. Strip the projection-revision component to reproduce exactly
-  // what that older build persisted. Without a revision in the fingerprint the
-  // store looks unchanged, the sweep returns early, and the stale `.jsonl` the
-  // cloud rejects is served until the user happens to touch the DB again.
   const fingerprintPath = opencodeMaterializerFingerprintPath(STATE_DIR);
   const current = fs.files.get(fingerprintPath);
   assert.ok(current, "sweep 1 wrote a checkpoint");
@@ -196,7 +175,6 @@ test("ISS-4649: an UNREADABLE parent linkage writes nothing, prunes nothing, and
     { sessionId: "root", parentId: null },
     { sessionId: "child", parentId: "root" },
   ];
-  // First sweep reads the linkage cleanly: the child nests under the root.
   materializeOpencodeTranscripts(STATE_DIR, {
     loadSessions: () => loaded([root, child]),
     readParentLinks: () => linked(links),
@@ -210,11 +188,6 @@ test("ISS-4649: an UNREADABLE parent linkage writes nothing, prunes nothing, and
   );
   assert.ok(fingerprintAfterGoodRun);
 
-  // The DB changes (so the revision gate does NOT short-circuit) and the linkage
-  // read now FAILS — e.g. a SQLITE_BUSY past the busy timeout. Nothing about the
-  // session load failed, so a bare `[]` fallback would look entirely healthy: it
-  // would re-root the child as its own `main.jsonl`, prune the correct
-  // `subagent:child.jsonl`, and advance the fingerprint past the damage.
   for (const key of Object.keys(dbStats(2000, 20))) {
     fs.stats.set(key, { mtimeMs: 2000, size: 20 });
   }
@@ -266,7 +239,6 @@ test("materializer re-materializes when the DB fingerprint changes", () => {
   });
   materializeOpencodeTranscripts(STATE_DIR, deps());
   assert.equal(loadCount, 1);
-  // DB changed (new mtime/size) → fingerprint differs → re-parse + rewrite.
   for (const key of Object.keys(dbStats(2000, 20))) {
     fs.stats.set(key, { mtimeMs: 2000, size: 20 });
   }
@@ -282,7 +254,6 @@ test("materializer withholds the fingerprint when a per-session write fails (ret
     entrypoint: "opencode",
   });
   let writeCount = 0;
-  // Fail the write for the `bad` session only (its temp write throws).
   const origWrite = fs.writeFileSync;
   fs.writeFileSync = (p, data) => {
     if (p.includes("opencode-bad")) {
@@ -306,8 +277,6 @@ test("materializer withholds the fingerprint when a per-session write fails (ret
     fs.files.has(`${ROOT}/opencode-ok/main.jsonl`),
     "good session written"
   );
-  // Fingerprint NOT persisted (a write failed) → the next unchanged-DB run
-  // re-attempts the whole batch instead of returning early on a match.
   const secondWrites = writeCount;
   materializeOpencodeTranscripts(STATE_DIR, deps);
   assert.ok(
@@ -338,7 +307,6 @@ test("materializer prunes a projection whose session was deleted from opencode.d
   );
   assert.ok(fs.files.has(`${ROOT}/opencode-a/main.jsonl`));
   assert.ok(fs.files.has(`${ROOT}/opencode-b/main.jsonl`));
-  // `b` deleted from the DB; DB fingerprint changes → re-materialize + prune.
   for (const key of Object.keys(dbStats(2000, 20))) {
     fs.stats.set(key, { mtimeMs: 2000, size: 20 });
   }
@@ -372,7 +340,6 @@ test("materializer prunes the old file key when a child is reparented", () => {
     openCodeHome: () => HOME,
     fsImpl: fs,
   });
-  // First: child is a ROOT (its own main.jsonl).
   materializeOpencodeTranscripts(
     STATE_DIR,
     makeDeps([
@@ -381,7 +348,6 @@ test("materializer prunes the old file key when a child is reparented", () => {
     ])
   );
   assert.ok(fs.files.has(`${ROOT}/opencode-child/main.jsonl`));
-  // Reparent child under root; fingerprint changes → re-materialize + prune.
   for (const key of Object.keys(dbStats(2000, 20))) {
     fs.stats.set(key, { mtimeMs: 2000, size: 20 });
   }
@@ -415,7 +381,6 @@ test("materializer rejects a traversal-bearing session id (containment guard)", 
     openCodeHome: () => HOME,
     fsImpl: fs,
   });
-  // Nothing was written outside the root (the write threw and was caught).
   for (const p of fs.files.keys()) {
     assert.ok(
       p.startsWith(ROOT) || p.startsWith(STATE_DIR),
@@ -444,7 +409,6 @@ test("materializer publishes via a same-directory temp + rename (no partial file
     fsImpl: fs,
   });
   assert.deepEqual(renamedTargets, [`${ROOT}/opencode-abc/main.jsonl`]);
-  // No leftover temp file remains after the rename.
   for (const p of fs.files.keys()) {
     assert.ok(!p.endsWith(".tmp"), `no temp file left behind: ${p}`);
   }
@@ -505,7 +469,6 @@ test("serializeSessionToJsonl round-trips through the cloud parser core", async 
   });
 });
 
-/** A LOSSY load: `sessions` parsed, `dropped` did not (ISS-5238 F1 drops). */
 function partiallyLoaded(
   sessions: NormalizedSession[],
   dropped: OpencodeDroppedSession[]
@@ -521,7 +484,6 @@ test("ISS-5238 F3: a SHORT load does NOT delete the dropped session's existing p
     { sessionId: "a", parentId: null },
     { sessionId: "b", parentId: null },
   ];
-  // Sweep 1: both sessions parse, both projections publish.
   materializeOpencodeTranscripts(STATE_DIR, {
     loadSessions: () => loaded([a, b]),
     readParentLinks: () => linked(links),
@@ -535,10 +497,6 @@ test("ISS-5238 F3: a SHORT load does NOT delete the dropped session's existing p
   const sweepOneFingerprint = fs.files.get(fingerprintPath);
   assert.ok(sweepOneFingerprint, "sweep 1 checkpointed");
 
-  // Sweep 2: the DB changed, and `b`'s row FAILED TO PARSE — it is still in
-  // `opencode.db`, we simply could not read it. Before ISS-5238 this was
-  // indistinguishable from "b was deleted", so the prune `rmSync`'d b's
-  // still-correct projection and the fingerprint advanced past the damage.
   const logs: string[] = [];
   fs.stats.set(`${HOME}/opencode.db`, { mtimeMs: 2000, size: 20 });
   materializeOpencodeTranscripts(STATE_DIR, {
@@ -606,9 +564,6 @@ test("ISS-5238 F3: a lossless load still prunes a genuinely deleted session", ()
 
 test("ISS-5238 F2: a dropped root's child is WITHHELD from the projection too, matching the collector", () => {
   const fs = fakeFs(dbStats(1000, 10));
-  // `root` itself is deliberately absent from the load — that is what "dropped"
-  // means here — but the linkage read still sees every `session` row, so the
-  // child's parent is known.
   const child = makeSession({
     sessionId: "opencode-child",
     entrypoint: "opencode",
@@ -623,10 +578,6 @@ test("ISS-5238 F2: a dropped root's child is WITHHELD from the projection too, m
     { sessionId: "other", parentId: null },
   ];
   const logs: string[] = [];
-  // The ROOT row failed to parse; its child parsed fine. The collector withholds
-  // that child from the desktop corpus, so publishing it here would archive a
-  // subagent under `opencode-root`, whose `main.jsonl` will never exist — turns
-  // attributed to a session the desktop has no record of.
   materializeOpencodeTranscripts(STATE_DIR, {
     loadSessions: () =>
       partiallyLoaded(
@@ -658,9 +609,6 @@ test("ISS-5238 F2: a dropped root's child is WITHHELD from the projection too, m
     fs.files.has(`${ROOT}/opencode-other/main.jsonl`),
     "an unrelated healthy session still publishes"
   );
-  // The withhold is deliberate, not a write failure: withholding the checkpoint
-  // as well would re-parse the whole DB on every sweep for as long as that row
-  // exists, which is the trap the prune scoping avoids.
   assert.ok(
     fs.files.get(opencodeMaterializerFingerprintPath(STATE_DIR)),
     "and the checkpoint still advances"
@@ -681,7 +629,6 @@ test("ISS-5238 F3: a lossy load still prunes ANOTHER session's reparented old ke
     sessionId: "opencode-child",
     entrypoint: "opencode",
   });
-  // Sweep 1: all three parse, and `child` is its own top-level root.
   materializeOpencodeTranscripts(STATE_DIR, {
     loadSessions: () => loaded([dropped, root, child]),
     readParentLinks: () =>
@@ -701,11 +648,6 @@ test("ISS-5238 F3: a lossy load still prunes ANOTHER session's reparented old ke
     "sweep 1 filed child as its own top-level root"
   );
 
-  // Sweep 2: `dropped` no longer parses AND `child` is reparented under `root`.
-  // A dropped row is durable, so a store-wide prune SKIP would not defer the
-  // cleanup for one sweep — it would disable it for as long as that row exists,
-  // while the checkpoint still advances. `child` would then keep archiving under
-  // BOTH identities forever. The skip must be scoped to `dropped`'s own files.
   fs.stats.set(`${HOME}/opencode.db`, { mtimeMs: 2000, size: 20 });
   materializeOpencodeTranscripts(STATE_DIR, {
     loadSessions: () =>
@@ -739,7 +681,6 @@ test("ISS-5238 F3: a lossy load still prunes ANOTHER session's reparented old ke
 
 test("ISS-5337: siblings and a deep chain all file under the ONE true root", () => {
   const fs = fakeFs(dbStats(1000, 10));
-  // grandchild -> child -> root, plus a sibling of `child` under the same root.
   const sessions = ["root", "child", "sibling", "grandchild"].map((id) =>
     makeSession({ sessionId: `opencode-${id}`, entrypoint: "opencode" })
   );
@@ -756,8 +697,6 @@ test("ISS-5337: siblings and a deep chain all file under the ONE true root", () 
     fsImpl: fs,
   });
 
-  // Every descendant archives under the root's identity — the memoized walk must
-  // not short-circuit a sibling or a deeper chain to an intermediate parent.
   assert.deepEqual(
     [...fs.files.keys()].filter((p) => p.startsWith(ROOT)).sort(),
     [
@@ -785,8 +724,6 @@ test("ISS-5337: a cyclic linkage still resolves without looping or throwing", ()
     fsImpl: fs,
   });
 
-  // Both cycle members are children, so both file as subagents under the ONE id
-  // the cycle resolves to — the lexicographically smallest member.
   const written = [...fs.files.keys()].filter((p) => p.startsWith(ROOT)).sort();
   assert.deepEqual(written, [
     `${ROOT}/opencode-a/subagent:a.jsonl`,
@@ -795,11 +732,6 @@ test("ISS-5337: a cyclic linkage still resolves without looping or throwing", ()
 });
 
 test("ISS-5337 (review): a cycle files identically however the caller orders its sessions", () => {
-  // The materializer seeds `rootCache` from its write pass over `load.sessions`
-  // and the collector seeds it from its folded-root classification pass, and the
-  // shared module cannot force those two loops to agree on an order. So the
-  // answer for a cycle has to be a function of the LINKAGE alone: walk the same
-  // `a ↔ b` from the other end and the archive layout must not move.
   const layouts = [
     ["a", "b"],
     ["b", "a"],
@@ -836,8 +768,6 @@ test("ISS-5337: the prune reaps a publish temp abandoned by a killed pass", () =
     sessionId: "opencode-abc",
     entrypoint: "opencode",
   });
-  // A temp stamped with a pid that is not this process: only a pass that no
-  // longer exists could have written it (a timed-out or stopped worker).
   const orphan = `${ROOT}/opencode-abc/.main.jsonl.${process.pid + 1}.1700000000000.tmp`;
   const mine = `${ROOT}/opencode-abc/.main.jsonl.${process.pid}.1700000000001.tmp`;
   fs.files.set(orphan, "half-written");
@@ -853,6 +783,5 @@ test("ISS-5337: the prune reaps a publish temp abandoned by a killed pass", () =
   assert.equal(fs.files.has(orphan), false, "abandoned temp reaped");
   assert.equal(fs.files.has(mine), true, "this pass's own temp untouched");
   assert.ok(fs.files.has(`${ROOT}/opencode-abc/main.jsonl`));
-  // The reap does not withhold the checkpoint.
   assert.ok(fs.files.has(opencodeMaterializerFingerprintPath(STATE_DIR)));
 });

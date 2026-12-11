@@ -1,11 +1,3 @@
-/**
- * @file onboarding-discard-telemetry.ts
- * @description ISS-12421: carries the ISS-12420 readiness queue's discard
- * diagnostics onto the desktop OTel runtime. Bound once by the composition root,
- * like `genAiRequestTelemetry`, so the queue needs no new constructor option.
- * Before the bind, and whenever the runtime is not started, a report is a
- * no-op; the queue's local `gatewayLog` record is written either way.
- */
 import type { DesktopOtelRuntime } from "./app-otel-runtime.js";
 import type { DesktopOnboardingDiscardEventInput } from "./app-otel-runtime-onboarding-discard.js";
 

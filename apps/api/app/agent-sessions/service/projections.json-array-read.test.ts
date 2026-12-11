@@ -63,22 +63,9 @@ vi.mock("@repo/observability/telemetry/metrics", async () => {
   return telemetryModuleMock();
 });
 
-/**
- * ISS-6978, through the production read path: `parseJsonArray` now reads a
- * persisted JSON array member by member, EXCEPT at the four fallback-tier call
- * sites that still need empty to mean "run my own derived fallback".
- *
- * Lives beside `projections.test.ts` rather than inside it: that file is on the
- * `noExcessiveLinesPerFile` shrink-only grandfather list.
- */
 describe("agentSessionsService persisted JSON array reads", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    // All three budgets are process-local and deliberately survive a read, so a
-    // window another case (or another file in this worker) already spent must
-    // not suppress this case's event. The trace-source one is load-bearing for
-    // the negative assertion below: without it, a regression that starts
-    // emitting on a whole column reads as silence.
     corruptAgentRosterThrottle.clear();
     corruptAgentRosterOrgBudget.clear();
     resetUnreadableTraceSourceEmissionBudget();
@@ -119,8 +106,6 @@ describe("agentSessionsService persisted JSON array reads", () => {
       organizationId: "org-1",
     });
 
-    // Which members survived, not merely that something did — the unreadable
-    // member sits BETWEEN two readable ones so a head-or-tail-only read fails.
     expect(result?.prs?.map((pr) => pr.num)).toEqual([41, 43]);
     expect(result?.phaseLoopbacks).toEqual([
       { from: "ship", to: "build", label: "reopen", depth: 1 },
@@ -131,10 +116,6 @@ describe("agentSessionsService persisted JSON array reads", () => {
       sessionDetail: {
         findFirst: vi.fn().mockResolvedValue(
           buildSessionDetailRecord({
-            // `phases` is TAIL-sensitive: `currentPhaseLabel` reads `.at(-1)` as
-            // the current phase, so the unreadable member is deliberately the
-            // NEWEST one — the case a member-wise read would misreport as
-            // "current phase: Plan" on a session that has moved on.
             phases: [
               {
                 key: "plan",
@@ -178,11 +159,6 @@ describe("agentSessionsService persisted JSON array reads", () => {
       organizationId: "org-1",
     });
 
-    // These four consumers read empty as "no server data, run my own COMPLETE
-    // derived fallback". Serving a partial authoritative array there would
-    // suppress the richer fallback, or (for `phases`) name a stale phase as
-    // current — a user-visible trade escalated on ISS-6978, not decided here.
-    // If this test goes red, that decision was made by accident.
     expect(result).toMatchObject({
       activityBuckets: [],
       markers: [],
@@ -198,8 +174,6 @@ describe("agentSessionsService persisted JSON array reads", () => {
             artifactId: SESSION_ID,
             throttleSources: [
               READABLE_THROTTLE_SOURCE,
-              // Two unreadable members, so a counter that never accumulates
-              // (or resets per member) reports 1 and fails.
               { sourceType: SessionTraceThrottleSourceType.ApiError },
               { provider: "anthropic" },
               SECOND_READABLE_THROTTLE_SOURCE,
@@ -219,18 +193,6 @@ describe("agentSessionsService persisted JSON array reads", () => {
       "anthropic",
       "openai",
     ]);
-    // ONE trace-source event for the whole read — the contract this test's name
-    // states: the per-field fold reports every unreadable column in a single
-    // emission, never one per field or per member.
-    //
-    // Scoped to that event name rather than counting every `log.warn` (ISS-6890,
-    // #5209 review). The shared fixture carries `agentCount: 2` beside
-    // `agents: []`, and the detail read now RECONCILES the roster against that
-    // stored count, so it correctly raises its own separate
-    // `agent_session_roster_unreadable` event for the same record. A bare
-    // call-count was an over-broad proxy for "this event fired once"; the scoped
-    // assertion still fails on a second trace-source emission or a per-member
-    // one, which is what ISS-6978 pinned here.
     expect(
       mockWarn.mock.calls.filter(
         ([event]) => event === UNREADABLE_SESSION_TRACE_SOURCES_EVENT

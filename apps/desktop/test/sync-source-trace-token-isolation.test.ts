@@ -1,18 +1,3 @@
-/**
- * @file sync-source-trace-token-isolation.test.ts
- * @description ISS-5311 — `loadSyncedSessions` hydrates a BATCH of sessions in
- * one pass, so a single corrupt persisted cache-write TTL value must not throw
- * out of the whole hydration.
- *
- * Before the per-row isolation in `mapTraceTokenEvents`, the trace mapper ran as
- * a bare `rows.map(normalizeTraceTokenEvent)`: one poisoned `token_events` row
- * rejected list/detail hydration for every VALID sibling session in the same
- * batch, and the session-metadata sync lane caught it only at the lane boundary
- * — leaving that session at the head of the lane, retried forever.
- *
- * Drives the real SQLite → `loadSyncedSessions` boundary, mirroring
- * sync-source-commit-refs.test.ts.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -20,11 +5,6 @@ import path from "node:path";
 import { test } from "vitest";
 import { openSqliteAgentDatabase } from "../src/main/database/sqlite.js";
 
-// A negative persisted counter — nothing in the SQLite DDL rejects it (the
-// column carries no CHECK), the libSQL driver round-trips it as a plain JS
-// number, and the strict storage reader then rejects it. That makes it the
-// corruption shape that actually REACHES this mapper: an over-safe-integer
-// BIGINT never gets that far, because the driver itself RangeErrors on decode.
 const CORRUPT_NEGATIVE_TOKEN = -1;
 
 const STARTED_AT = "2026-08-05T09:00:00.000Z";
@@ -36,7 +16,6 @@ type DbRun = { run(sql: string, ...params: unknown[]): Promise<void> };
 function emptyAttributionCache() {
   return {
     attributionByCwd: new Map(),
-    launchMetadataRootByCwd: new Map(),
     repoFullNameByPath: new Map(),
   };
 }
@@ -82,14 +61,9 @@ test("ISS-5311: one corrupt cache-write TTL does not reject the hydration batch 
     try {
       await seedSession(db, "s-poison");
       await seedSession(db, "s-valid");
-      // The poisoned row's OTHER counts are all valid — only the optional 5m
-      // subdivision is corrupt, which is precisely the field this mapper owns
-      // (the four required counts are validated a call earlier by
-      // mapSyncedTokenEvent, so they never reach the trace mapper corrupt).
       await seedTokenEvent(db, "s-poison", CORRUPT_NEGATIVE_TOKEN);
       await seedTokenEvent(db, "s-valid", 3);
 
-      // Would THROW before the fix, returning nothing for either session.
       const sessions = await db.syncSource.loadSyncedSessions(
         ["s-poison", "s-valid"],
         emptyAttributionCache()
@@ -110,8 +84,6 @@ test("ISS-5311: one corrupt cache-write TTL does not reject the hydration batch 
         "the valid sibling's trace was assembled, not skipped"
       );
 
-      // The poisoned session degrades rather than disappearing: its valid
-      // counts survive and its trace is still assembled.
       const poisoned = sessions.find(
         (session) => session.externalSessionId === "s-poison"
       );
@@ -123,9 +95,6 @@ test("ISS-5311: one corrupt cache-write TTL does not reject the hydration batch 
         poisoned.activityBuckets && poisoned.activityBuckets.length > 0,
         "the poisoned session's trace was assembled, not skipped"
       );
-      // Degrading the 5m subdivision to `null` does not perturb the priced
-      // trace cost: only the 1h tier feeds the FEA-3419 fallback pricing, and
-      // both rows carry the same valid 1h value.
       assert.deepEqual(
         poisoned.activityBuckets[0]?.byModel,
         valid.activityBuckets[0]?.byModel,

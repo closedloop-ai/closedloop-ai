@@ -1,11 +1,3 @@
-/**
- * Behavior tests for the Comment Composer story wrapper's cancel path.
- *
- * The wrapper — not the component — decides what Cancel restores: it resets its
- * own value to the story's `defaultValue`, falling back to empty when the story
- * declares none. Only `InlineEdit` renders a Cancel button at all, and the
- * sweep never presses it, so both arms of that fallback are driven here.
- */
 import { composeStory } from "@storybook/react";
 import { userEvent, within } from "storybook/test";
 import { describe, expect, it } from "vitest";
@@ -15,7 +7,6 @@ import commentComposerMeta, {
 
 const InlineEdit = composeStory(inlineEditStory, commentComposerMeta);
 
-/** The same story with the control a viewer can clear actually cleared. */
 const InlineEditWithoutDefault = composeStory(
   {
     ...inlineEditStory,
@@ -48,11 +39,6 @@ describe("comment composer InlineEdit story", () => {
     "drops the typed draft for the story's default text when cancelling",
     async () => {
       await InlineEdit.run();
-      // Pins current behavior, and it looks odd: the wrapper seeds its state
-      // from `args.value`, which this story does not set, so the editor opens
-      // EMPTY even though the story declares a `defaultValue`. That default is
-      // only reachable through Cancel, which therefore inserts text rather than
-      // restoring it.
       expect(editor().value).toBe("");
 
       await userEvent.type(editor(), TYPED_TEXT);
@@ -74,8 +60,6 @@ describe("comment composer InlineEdit story", () => {
       expect(editor().value).toBe(TYPED_TEXT);
 
       await cancel();
-      // Falls back to empty rather than to `undefined`, which would hand the
-      // textarea an uncontrolled value and strand the typed draft on screen.
       expect(editor().value).toBe("");
     },
     CASE_TIMEOUT_MS

@@ -1,14 +1,3 @@
-/**
- * ISS-12552: what each Closedloop MCP tool does to an artifact, from its route
- * semantics rather than its name. Desktop reads it to turn a transcript tool
- * call into an operation claim, and `apps/mcp` reads it to prove every write
- * tool records a receipt. One table, so the two can never disagree.
- *
- * `targetKeys` are the parameters that name the artifact the operation acts on
- * (a slug or a UUID). `relatedKeys` name other artifacts the call mentions,
- * which never receive the target's relationship. `resultKeys` are the response
- * root fields that identify the record a create or revision committed.
- */
 import { OperationKind } from "./attribution-evidence.ts";
 
 export type OperationSemantics = {
@@ -22,7 +11,6 @@ const NO_TARGET = { kind: OperationKind.Unsupported, targetKeys: [] } as const;
 const DOCUMENT_RESULT = ["id", "slug"] as const;
 
 export const CLOSEDLOOP_MCP_TOOL_SEMANTICS = {
-  // Reads, lists and searches.
   "get-document": { kind: OperationKind.Read, targetKeys: ["documentId"] },
   "get-document-content": {
     kind: OperationKind.Read,
@@ -38,13 +26,17 @@ export const CLOSEDLOOP_MCP_TOOL_SEMANTICS = {
   },
   "list-attachments": { kind: OperationKind.List, targetKeys: ["entityId"] },
   "download-attachment": { kind: OperationKind.Read, targetKeys: ["entityId"] },
+  "get-github-source-access": { kind: OperationKind.Read, targetKeys: [] },
   "list-artifact-links": {
     kind: OperationKind.List,
     targetKeys: ["artifactId"],
   },
+  "list-storybook-story-links": {
+    kind: OperationKind.List,
+    targetKeys: ["documentId"],
+  },
   "list-documents": { kind: OperationKind.List, targetKeys: [] },
   search: { kind: OperationKind.Search, targetKeys: [] },
-  // Writes. Each one's route records an operation receipt.
   "create-document": {
     kind: OperationKind.Create,
     targetKeys: [],
@@ -75,6 +67,10 @@ export const CLOSEDLOOP_MCP_TOOL_SEMANTICS = {
     relatedKeys: ["targetId"],
   },
   "delete-artifact-link": { kind: OperationKind.LinkDelete, targetKeys: [] },
+  "create-storybook-story-link": {
+    kind: OperationKind.LinkCreate,
+    targetKeys: ["documentId"],
+  },
   "tag-artifact": { kind: OperationKind.Tag, targetKeys: ["entityId"] },
   "untag-artifact": { kind: OperationKind.Untag, targetKeys: ["entityId"] },
   "upload-attachment": { kind: OperationKind.Attach, targetKeys: ["entityId"] },
@@ -91,7 +87,6 @@ export const CLOSEDLOOP_MCP_TOOL_SEMANTICS = {
   },
   "create-project": { kind: OperationKind.ProjectWrite, targetKeys: [] },
   "update-project": { kind: OperationKind.ProjectWrite, targetKeys: [] },
-  // Tools that touch no document, issue or plan.
   ping: NO_TARGET,
   "list-projects": NO_TARGET,
   "get-project": NO_TARGET,
@@ -115,11 +110,6 @@ export const CLOSEDLOOP_MCP_TOOL_SEMANTICS = {
 
 export type ClosedloopMcpToolName = keyof typeof CLOSEDLOOP_MCP_TOOL_SEMANTICS;
 
-/**
- * ISS-12552: the kinds an API-key write with no artifact target records. The
- * classifier gives them no relationship and the comparison report counts them
- * with the other API-key writes, by route.
- */
 export const MACHINE_OPERATION_KINDS: ReadonlySet<OperationKind> = new Set([
   OperationKind.DesktopSync,
   OperationKind.Telemetry,
@@ -129,7 +119,6 @@ export const MACHINE_OPERATION_KINDS: ReadonlySet<OperationKind> = new Set([
   OperationKind.SessionMeshWrite,
 ]);
 
-/** Operation kinds whose route writes, and therefore records a receipt. */
 export const RECEIPTED_OPERATION_KINDS: ReadonlySet<OperationKind> = new Set([
   OperationKind.Create,
   OperationKind.CreateVersion,
@@ -149,13 +138,6 @@ export const RECEIPTED_OPERATION_KINDS: ReadonlySet<OperationKind> = new Set([
   ...MACHINE_OPERATION_KINDS,
 ]);
 
-/**
- * Write tools whose route cannot record a receipt in the write's own
- * transaction. Empty: every write tool's route records its receipt on the
- * transaction that writes, so the two commit or roll back together. The one
- * receipt written apart is a no-op whose write rolled back (re-applying a tag
- * the artifact already has), which gets a transaction of its own.
- */
 export const UNSUPPORTED_RECEIPT_TOOLS: readonly ClosedloopMcpToolName[] = [];
 
 export function isClosedloopMcpToolName(
@@ -164,7 +146,6 @@ export function isClosedloopMcpToolName(
   return Object.hasOwn(CLOSEDLOOP_MCP_TOOL_SEMANTICS, toolName);
 }
 
-/** The semantics for a tool name, or `unsupported` for a name not in the table. */
 export function operationSemanticsFor(toolName: string): OperationSemantics {
   return isClosedloopMcpToolName(toolName)
     ? CLOSEDLOOP_MCP_TOOL_SEMANTICS[toolName]

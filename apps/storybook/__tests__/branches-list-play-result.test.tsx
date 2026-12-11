@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   branchesListPlayResult,
+  EXPECTED_BRANCHES_LIST_STORIES,
   verifyBranchesListStories,
 } from "../scripts/branches-list-play-result.mjs";
 
@@ -9,7 +10,7 @@ describe("Branches list play contract", () => {
     const stories = Object.entries(
       await import("../stories/surfaces-v2/v2-branches-list.stories")
     ).filter(([name]) => name !== "default");
-    expect(stories).toHaveLength(25);
+    expect(stories).toHaveLength(EXPECTED_BRANCHES_LIST_STORIES);
     for (const [name, story] of stories) {
       expect(story, name).toHaveProperty("play", expect.any(Function));
     }

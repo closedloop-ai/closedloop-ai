@@ -20,7 +20,6 @@ import { createStateSetter } from "./support/state-setter";
 
 const template = genericArtifacts[0]!;
 
-/** A row whose id and five-letter title make every derived value predictable. */
 function row(
   id: string,
   overrides: Partial<GenericArtifact> = {}
@@ -178,7 +177,6 @@ describe("customFieldValues", () => {
   it("yields an empty choice when a select field has no options", () => {
     const artifact = row("artifact-1");
 
-    // pins current behavior; looks odd because an option-less single-select yields one empty-string value rather than none
     expect(
       customFieldValues(artifact, field(TableCustomFieldType.SingleSelect), [])
     ).toEqual({ textValues: [""] });

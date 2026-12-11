@@ -2,18 +2,9 @@ import { expect, type Page } from "@playwright/test";
 import { z } from "zod";
 import type { DesktopApi } from "../../../src/renderer/types/desktop-api";
 
-/** How long, and how often, to re-ask the main process to park or resume the backfill. */
 const PAUSE_ATTEMPTS = 24;
 const PAUSE_INTERVAL_MS = 250;
 
-/**
- * Park or resume the first-launch backfill the way the import banner does.
- *
- * `first-launch-import-banner.tsx` calls this same preload method, and the main
- * handler forwards it to `CollectorManager.pauseImport()`, whose gate parks the
- * pass loop BETWEEN sources — after the scan has opened the pass, so the byte
- * ledger is populated and its remainder simply stops draining.
- */
 export async function setImportPaused(
   page: Pick<Page, "evaluate">,
   paused: boolean,
@@ -36,8 +27,6 @@ export async function setImportPaused(
           await api.setAgentMonitorImportPaused(shouldPause);
           return api.getRuntimeStatus();
         }, paused),
-      // timeout: 0 keeps the test deadline, minus Playwright's 250ms margin.
-      // Outside a test context it adds no deadline; requests are still capped at 24.
       (probe) =>
         expect
           .poll(probe, { intervals: [PAUSE_INTERVAL_MS], timeout: 0 })
@@ -50,8 +39,6 @@ export async function setImportPaused(
   await page.evaluate(
     async ([attempts, intervalMs, shouldPause]) => {
       for (let attempt = 0; attempt < attempts; attempt += 1) {
-        // Re-read the bridge on every attempt: the preload object can be absent
-        // on the first tick, and capturing it once would retry a hole.
         const api = (
           window as unknown as {
             desktopApi?: {
@@ -73,12 +60,6 @@ const importPauseReportSchema = z
   })
   .nullable();
 
-/**
- * Wait for actual gate waiters, rather than the requested pause flag. Callers
- * that pause before consent opens must retain the original request-only path.
- * The request cap includes IPC work; the caller keeps its enclosing deadline
- * rather than imposing a shorter wall-clock budget on those requests.
- */
 export async function requestImportPauseUntilParked(
   request: () => Promise<unknown>,
   poll: (probe: () => Promise<boolean>) => Promise<void>,

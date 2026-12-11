@@ -11,7 +11,6 @@ import {
 } from "@/app/comments/service/github/github-comment-reconcile";
 import { backfillFetchProvenance } from "@/lib/github-fetch-provenance";
 
-/** A provider list result as the listers return it. */
 export function list<T>(items: T[], complete = true) {
   return {
     status: GitHubProviderResultStatus.Success,
@@ -19,7 +18,6 @@ export function list<T>(items: T[], complete = true) {
   } as const;
 }
 
-/** Three complete, empty lists read now, with any of them replaced. */
 export function lists(
   over: Partial<Omit<PrefetchedReconcileLists, "fetchProvenance">> = {}
 ): PrefetchedReconcileLists {
@@ -43,7 +41,6 @@ export function reconcile(
   });
 }
 
-/** The pull request's reconcile lease and stamps. */
 export async function marker(scope: GitHubCommentScope) {
   return await withDb((db) =>
     db.pullRequestDetail.findUniqueOrThrow({

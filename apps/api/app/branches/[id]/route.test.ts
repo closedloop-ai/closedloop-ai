@@ -51,8 +51,6 @@ vi.mock("@/app/branches/branch-selected-pull-request-checks-service", () => ({
   },
 }));
 
-// ISS-9814: mocked so this suite does not pull the real delivery-point read —
-// and its Prisma + PostHog import chain — into a route unit test.
 vi.mock("@/app/branches/branch-pensero-numerator", () => ({
   readBranchPenseroNumerator: mocks.readBranchPenseroNumerator,
 }));
@@ -76,9 +74,6 @@ describe("GET /branches/[id]", () => {
     mocks.auth.authMethod = "session";
     mocks.auth.apiKeyScopes = undefined;
     mocks.getBranchDetail.mockResolvedValue(branchDetail());
-    // ISS-9814: the default production answer for a reader outside the display
-    // rollout. Set explicitly so the expectations below assert the real shape
-    // rather than whatever an unstubbed mock happens to return.
     mocks.readBranchPenseroNumerator.mockResolvedValue(null);
     mocks.refreshBranchDetailPullRequest.mockResolvedValue(undefined);
     mocks.enrichBranchDetail.mockImplementation(
@@ -219,8 +214,6 @@ describe("GET /branches/[id]", () => {
   it("ISS-9814: reads the Pensero numerator for the authenticated org and this branch", async () => {
     await GET(request(), routeContext(branchId));
 
-    // The org id is the principal's, resolved by withAnyAuth — never anything
-    // the request named. The branch key is the artifact id from the path.
     expect(mocks.readBranchPenseroNumerator).toHaveBeenCalledWith(
       { userId: "user-1", clerkUserId: undefined },
       "org-1",
@@ -229,8 +222,6 @@ describe("GET /branches/[id]", () => {
   });
 
   it("ISS-9814: forwards a resolved Pensero numerator into the detail read", async () => {
-    // Without this case the whole route→service wiring could be deleted and the
-    // suite would stay green on the null default every other case asserts.
     mocks.readBranchPenseroNumerator.mockResolvedValueOnce({
       points: 20,
       hasAmbiguousPoints: false,
@@ -275,7 +266,6 @@ describe("GET /branches/[id]", () => {
   });
 
   it("ISS-12278: schedules the stale-PR refresh past the response instead of awaiting it", async () => {
-    // Never settles: a route that awaited the refresh would never respond.
     const pendingRefresh = new Promise<void>(() => undefined);
     mocks.refreshBranchDetailPullRequest.mockReturnValueOnce(pendingRefresh);
     mocks.getBranchDetail.mockImplementationOnce(readReportingRefreshDue);

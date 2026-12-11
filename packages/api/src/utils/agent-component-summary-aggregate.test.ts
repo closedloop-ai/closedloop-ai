@@ -42,7 +42,6 @@ describe("sumDedupedInvocations", () => {
   it("counts a plugin whose packs no in-view child represents", () => {
     const result = sumDedupedInvocations([
       row({ slug: "child", invocations: 2, packIds: ["pack-1"] }),
-      // A non-child kind's packIds do not represent anything.
       row({
         slug: "hook",
         kind: AgentComponentKind.Hook,

@@ -1,6 +1,5 @@
 import type { BranchSession } from "@repo/api/src/types/branch";
 
-/** Minimal detail row for canonical Branch membership projection tests. */
 export function membershipSessionRow(id: string): BranchSession {
   return {
     cacheReadTokens: 0,

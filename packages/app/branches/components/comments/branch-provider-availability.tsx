@@ -1,7 +1,6 @@
 import { BranchCommentsState } from "@repo/api/src/types/branch";
 import type { BranchProviderCommentsAvailability } from "./branch-comments-model";
 
-/** Renders every applicable bounded-availability fact without precedence loss. */
 export function BranchProviderAvailability({
   availability,
 }: Readonly<{ availability: BranchProviderCommentsAvailability }>) {
@@ -21,7 +20,6 @@ export function BranchProviderAvailability({
   );
 }
 
-/** Converts independent provider-coverage facts into truthful disclosure copy. */
 export function providerAvailabilityMessages(
   availability: BranchProviderCommentsAvailability
 ): string[] {

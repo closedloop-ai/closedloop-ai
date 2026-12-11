@@ -14,18 +14,6 @@ import {
   getErrorRedirectUrl,
 } from "./github-utils";
 
-/**
- * GET /api/integrations/github
- *
- * GitHub App INSTALL entry point: `?install=true` → `/installations/new`,
- * with CSRF state the callback verifies before claiming the installation.
- *
- * PLN-1742 M5 retired the in-house OAuth authorize flow. Any non-install
- * request is a stale client (an old desktop build's connect opener, a
- * bookmark, a pre-M5 web bundle) and is redirected to the Clerk linking
- * page with its raw `returnTo` preserved — the page canonicalizes it
- * server-side exactly like this route used to.
- */
 export async function GET(request: NextRequest): Promise<NextResponse> {
   try {
     const forceInstall = request.nextUrl.searchParams.get("install") === "true";
@@ -56,17 +44,15 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       );
     }
 
-    // Generate CSRF state token
     const state = crypto.randomUUID();
 
-    // Store state in secure cookie
     const cookieStore = await cookies();
     const isProduction = process.env.NODE_ENV === "production";
     const cookieOptions = {
       httpOnly: true,
       secure: isProduction,
       sameSite: "lax" as const,
-      maxAge: 60 * 10, // 10 minutes
+      maxAge: 60 * 10,
       path: "/",
     };
 
@@ -87,9 +73,6 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       );
     }
 
-    // Installation flow: /installations/new only works for NEW installations
-    // -- if the app is already installed, GitHub redirects to the settings
-    // page instead of completing the setup redirect.
     const githubUrl = `https://github.com/apps/${appSlug}/installations/new?state=${state}`;
 
     log.info("[github/oauth] Redirecting to GitHub App installation", {

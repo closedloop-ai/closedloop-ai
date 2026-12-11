@@ -15,16 +15,6 @@ import { readOnboardingFlowSession } from "../../lib/onboarding-flow-session";
 import { firstOrgUserValue } from "../../lib/onboarding-funnel-analytics";
 import { TourCloseReason, type TourStep } from "./dashboard-tour-types";
 
-/**
- * PRD-736 dashboard-tour events (ISS-10500), emitted by the shared `Tour`
- * engine so web and desktop cannot drift on when a step counts as viewed.
- * Inert until the host supplies `tourSource` — the one fact only the host
- * knows — so an unwired mount emits nothing rather than a malformed event.
- *
- * Forward navigation is `onboarding_tour_step_viewed`; backward navigation is
- * the `tour_back` CTA (PRD-736 §Dashboard tour events), so re-entering a step
- * from Back emits nothing.
- */
 export function useDashboardTourAnalytics({
   active,
   step,
@@ -54,9 +44,6 @@ export function useDashboardTourAnalytics({
       return;
     }
     if (runRef.current === null) {
-      // The source is FROZEN with the run, like the engine's own runSteps: the
-      // host derives it from live dashboard state, and a mid-run content-state
-      // flip must not relabel a tour that already started under one source.
       runRef.current = {
         prevIndex: null,
         tourSource,
@@ -84,7 +71,6 @@ export function useDashboardTourAnalytics({
     (reason: TourCloseReason) => {
       const latest = latestRef.current;
       const run = runRef.current;
-      // An `Empty` close never showed anything, so there is no run to report.
       if (!(latest.tourSource && run) || reason === TourCloseReason.Empty) {
         return;
       }
@@ -124,19 +110,10 @@ export function useDashboardTourAnalytics({
 
 type TourAnalyticsRun = {
   prevIndex: number | null;
-  /** The source the run STARTED under; every event of the run reports it. */
   tourSource: OnboardingTourSource;
   viewedIndexes: Set<number>;
 };
 
-/**
- * Read-only flow context: the tour also runs AFTER the flow ended (the Ready
- * arm via the getting-started card, where captureTransition already ended the
- * session). Minting here would persist a session for a flow that is not
- * happening — its flow_id would name no onboarding attempt, and its presence
- * would suppress the next genuine flow_started in the tab. With no live flow
- * the tour events carry no flow context rather than an invented one.
- */
 function tourContextProperties(): SurfaceAnalyticsProperties {
   const session = readOnboardingFlowSession();
   if (session === null) {

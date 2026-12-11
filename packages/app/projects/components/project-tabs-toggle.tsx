@@ -4,6 +4,7 @@ import {
   ToggleGroup,
   ToggleGroupItem,
 } from "@repo/design-system/components/ui/toggle-group";
+import { type RefObject, useEffect, useRef } from "react";
 
 export const PROJECT_TAB_VALUES = [
   "overview",
@@ -16,23 +17,47 @@ export const PROJECT_TAB_VALUES = [
 
 export type ProjectTab = (typeof PROJECT_TAB_VALUES)[number];
 
-/** The Project Detail artifact-type switch, shared by the legacy and portable pages. */
 export function ProjectTabsToggle({
   activeTab,
+  focusMemory,
   onTabChange,
 }: {
   activeTab: ProjectTab;
+  focusMemory?: RefObject<boolean>;
   onTabChange: (tab: ProjectTab) => void;
 }) {
+  const rootRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (focusMemory?.current) {
+      rootRef.current
+        ?.querySelector<HTMLElement>('[aria-checked="true"]')
+        ?.focus();
+    }
+  }, [focusMemory]);
   return (
     <ToggleGroup
       aria-label="Filter by artifact type"
+      className="max-w-full flex-wrap"
+      onBlur={(event) => {
+        const next = event.relatedTarget;
+        const staysInside =
+          next instanceof Node && event.currentTarget.contains(next);
+        if (focusMemory && !staysInside) {
+          focusMemory.current = false;
+        }
+      }}
+      onFocus={() => {
+        if (focusMemory) {
+          focusMemory.current = true;
+        }
+      }}
       onValueChange={(value) => {
         const tab = PROJECT_TAB_VALUES.find((candidate) => candidate === value);
         if (tab) {
           onTabChange(tab);
         }
       }}
+      ref={rootRef}
       size="sm"
       type="single"
       value={activeTab}

@@ -49,9 +49,6 @@ export function GoogleImportModal({
 
   const importMutation = useImportGoogleDocs({
     onError: (error) => {
-      // A client deadline keeps ISS-5013's toast: the import may still be
-      // creating documents, so it must not read as a failed import (ISS-11741,
-      // Daveth's ruling on PR 8262).
       if (error instanceof ApiError && error.isTimeout()) {
         toastMutationError(error);
         return;
@@ -65,7 +62,6 @@ export function GoogleImportModal({
   });
   const { data: projects, isLoading: projectsLoading } = useProjects();
 
-  // Reset form and any prior import result when the modal closes
   const resetMutation = importMutation.reset;
   useEffect(() => {
     if (!open) {
@@ -76,7 +72,6 @@ export function GoogleImportModal({
     }
   }, [open, resetMutation]);
 
-  // Validate folder ID on change
   const handleFolderIdChange = (value: string) => {
     setFolderId(value);
     if (value && !FOLDER_ID_REGEX.test(value)) {
@@ -87,7 +82,6 @@ export function GoogleImportModal({
   };
 
   const handleImport = async () => {
-    // Validate inputs
     if (!folderId) {
       setFolderIdError("Folder ID is required");
       return;
@@ -108,13 +102,7 @@ export function GoogleImportModal({
       });
 
       reportImportOutcome(result);
-
-      // Keep the modal open so the result panel (imported titles + per-doc
-      // failures) is readable; the user dismisses via the Done button.
-    } catch {
-      // Reported by the mutation's `onError` above, which still runs when the
-      // dialog closes and resets the mutation mid-request.
-    }
+    } catch {}
   };
 
   const isValid =
@@ -132,7 +120,6 @@ export function GoogleImportModal({
         </DialogHeader>
 
         <div className="space-y-4 py-4">
-          {/* Folder ID input */}
           <div className="space-y-2">
             <Label htmlFor="folder-id">
               Google Drive Folder ID
@@ -156,7 +143,6 @@ export function GoogleImportModal({
             )}
           </div>
 
-          {/* Project selection */}
           <div className="space-y-2">
             <Label htmlFor="project">
               Target Project
@@ -198,16 +184,11 @@ export function GoogleImportModal({
             </p>
           </div>
 
-          {/* Import result preview (shown after import) */}
           {importMutation.isSuccess &&
             importMutation.data &&
             (importMutation.data.importedCount > 0 ||
               importMutation.data.failures.length > 0) && (
               <div className="space-y-2 rounded-lg border border-border bg-muted/50 p-3">
-                {/* The success affordance is claimed only when something was
-                  actually imported: an all-failed import lands here with a zero
-                  count, and a check mark above the red failure list contradicts
-                  it. */}
                 {importMutation.data.importedCount > 0 && (
                   <div className="flex items-center gap-2">
                     <CheckCircleIcon className="h-4 w-4 text-success" />
@@ -284,15 +265,6 @@ export function GoogleImportModal({
   );
 }
 
-/**
- * Announce the outcome of a completed import.
- *
- * `importedCount === 0` on its own does NOT mean the folder was empty: a folder
- * whose every document failed also imports zero. Reporting "no documents found"
- * there contradicts both the failure toast and the per-document failure list in
- * the result panel, so the empty-folder message is reserved for a folder that
- * genuinely held nothing.
- */
 function reportImportOutcome(result: ImportGoogleDocsResponse) {
   if (result.importedCount > 0) {
     toast.success(

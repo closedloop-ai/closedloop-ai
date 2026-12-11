@@ -1,12 +1,3 @@
-/**
- * Behavior tests for the Table View Menu demo's column toggles.
- *
- * Each case asserts the state of EVERY switch before and after the click, not
- * just the one clicked. That is what pins the non-matching half of the
- * `column.id === columnId ? … : column` map — a toggle that flipped all
- * columns, or the wrong one, still flips the target and would pass a
- * single-switch assertion.
- */
 import { composeStory } from "@storybook/react";
 import { userEvent, within } from "storybook/test";
 import { describe, expect, it } from "vitest";
@@ -23,7 +14,6 @@ const HIDDEN_COLUMN_ID = "col-project";
 const VISIBLE_COLUMN_ID = "col-type";
 const CASE_TIMEOUT_MS = 20_000;
 
-/** Every column switch as `id → checked`, so one click can be isolated. */
 function switchStates() {
   return Object.fromEntries(
     within(document.body)

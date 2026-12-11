@@ -1,19 +1,3 @@
-/**
- * @file local-priority-store.test.ts
- * @description ISS-10332 / PLN-2086 Milestone 3 — the local priority columns
- * against a real migrated SQLite store, driven through the production importer.
- *
- * Pins the two properties the local write depends on and only a database shows:
- *
- *  1. NO IMPORT PATH WRITES EITHER COLUMN, NOR ITS UPLOAD MARKER (neither
- *     clearing a pending upload nor re-arming a settled one). A priority set locally survives a
- *     re-import of the same transcript — and the re-import is proven to have run
- *     its update arm (the collector's `name` is rewritten), so a green here is
- *     not an import that skipped the row.
- *  2. THE WRITE ITSELF: the optimistic guard, the forward-only `updated_at`
- *     re-queue, the no-op that causes no sync churn, and a branch write that
- *     lands on every artifact row of one identity.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -60,11 +44,6 @@ async function openDb(): Promise<{ db: Db; cleanup: () => Promise<void> }> {
   };
 }
 
-/**
- * A session that PUSHED `BRANCH`: the extractor turns the `git push` into a
- * branch ref, so the import itself creates the `kind = 'branch'` artifact row
- * and its link — a hand-seeded row would prove nothing about the importer.
- */
 function pushingSession(overrides: { sessionId?: string; name?: string } = {}) {
   return makeSession({
     sessionId: overrides.sessionId ?? SESSION_ID,
@@ -111,7 +90,6 @@ async function readBranchPriorities(db: Db): Promise<(string | null)[]> {
   return rows.map((row) => row.priority);
 }
 
-/** ISS-10332: the session's and its branch rows' `priority_upload_pending`. */
 async function readUploadMarkers(
   db: Db
 ): Promise<{ session: number; branches: number[] }> {
@@ -176,17 +154,14 @@ test("ISS-10332: no import path writes the priority columns or their upload mark
     assert.notEqual(reimported.failed, true);
 
     const session = await readSession(db, SESSION_ID);
-    // The update arm really ran: the collector's name is fresh-wins.
     assert.equal(session.name, "re-derived name");
     assert.equal(session.priority, Priority.Urgent);
     assert.deepEqual(await readBranchPriorities(db), [Priority.Low]);
-    // A re-import neither clears a pending upload…
     assert.deepEqual(await readUploadMarkers(db), {
       session: 1,
       branches: [1],
     });
 
-    // …nor re-arms one the sync ack already settled.
     await settlePriorityUploads(db.prisma, [
       {
         sessionId: SESSION_ID,
@@ -240,8 +215,6 @@ test("ISS-10332: a session write stores the value and moves updated_at forward o
 
     assert.equal((await readUploadMarkers(db)).session, 1);
 
-    // Re-sending the value it already holds writes nothing — no re-queue churn,
-    // and no second upload of a value the cloud already confirmed.
     await settlePriorityUploads(db.prisma, [
       { sessionId: SESSION_ID, priority: Priority.High, branches: [] },
     ]);
@@ -253,8 +226,6 @@ test("ISS-10332: a session write stores the value and moves updated_at forward o
     assert.equal((await readSession(db, SESSION_ID)).updated_at, WRITTEN_AT);
     assert.equal((await readUploadMarkers(db)).session, 0);
 
-    // A session already at or ahead of the write still moves forward, by one
-    // millisecond, so the change re-queues (#7794 review); it never moves back.
     await setSessionUpdatedAt(db, SESSION_ID, LATER_WRITTEN_AT);
     await writeLocalSessionPriority(
       db.prisma,
@@ -310,8 +281,6 @@ test("ISS-10332: a branch write lands on every row of the identity and re-queues
       pushingSession({ sessionId: "iss10332-other-session" }),
       "claude"
     );
-    // A second artifact row for the same (repo, branch) — a new worktree of the
-    // branch — which the list groups into the same branch id.
     await db.run(
       `INSERT INTO artifacts (id, identity_key, kind, repo_full_name, branch_name, created_at, last_seen_at)
        VALUES ('iss10332-second-branch-row', 'iss10332-second-identity', 'branch', $1, $2, $3, $3)`,
@@ -339,14 +308,12 @@ test("ISS-10332: a branch write lands on every row of the identity and re-queues
       Priority.Urgent,
       Priority.Urgent,
     ]);
-    // Only the most recently updated linked session carries the change up.
     assert.equal((await readSession(db, SESSION_ID)).updated_at, WRITTEN_AT);
     assert.equal(
       (await readSession(db, "iss10332-other-session")).updated_at,
       "2026-09-22T11:00:00.000Z"
     );
 
-    // A newest session already ahead of the write still moves forward.
     await setSessionUpdatedAt(db, SESSION_ID, LATER_WRITTEN_AT);
     await writeLocalBranchPriority(
       db.prisma,
@@ -395,14 +362,12 @@ test("ISS-10332: a branch write whose sync re-queue fails keeps no priority", as
         { id: BRANCH_ID, priority: Priority.Urgent },
         WRITTEN_AT
       ),
-      // The typed update surfaces the trigger's message on the adapter error.
       (error: unknown) =>
         error instanceof Error &&
         "meta" in error &&
         RE_REQUEUE_REFUSED.test(JSON.stringify(error.meta))
     );
 
-    // A value the cloud can never be told about must not be stored either.
     assert.deepEqual(await readBranchPriorities(db), [null]);
   } finally {
     await cleanup();
@@ -413,7 +378,6 @@ test("ISS-10332: a repo-less branch identity writes only its own rows and re-que
   const { db, cleanup } = await openDb();
   const localSessionId = "iss10332-repo-less-session";
   try {
-    // The same branch name under REPO, which a repo-less write must not touch.
     await db.importer.importSession(pushingSession(), "claude");
     await db.importer.importSession(
       makeSession({ sessionId: localSessionId }),
@@ -476,8 +440,6 @@ test("ISS-10332: a repo-less branch identity writes only its own rows and re-que
   }
 });
 
-// ISS-9486 ruling 2: a write whose requested value is already stored succeeds
-// as a no-op whatever it expected, so a retry never refuses its own success.
 test("ISS-11197: a same-value session retry succeeds and writes nothing, acked or not", async () => {
   const { db, cleanup } = await openDb();
   try {
@@ -509,13 +471,11 @@ test("ISS-11197: a same-value session retry succeeds and writes nothing, acked o
       written
     );
 
-    // Before the upload is acked, the retry leaves it queued…
     assert.deepEqual(await retryAndRead(), {
       priority: Priority.High,
       updatedAt: WRITTEN_AT,
       pending: 1,
     });
-    // …and after, it re-arms nothing.
     await settlePriorityUploads(db.prisma, [
       { sessionId: SESSION_ID, priority: Priority.High, branches: [] },
     ]);
@@ -567,7 +527,6 @@ test("ISS-11197: a same-value branch retry, of a set or a clear, succeeds and wr
       { ...clear, expectedPriority: Priority.Urgent },
       LATER_WRITTEN_AT
     );
-    // The clear's retry still expects URGENT; the stored value is its own null.
     const clearRetried = await writeLocalBranchPriority(
       db.prisma,
       { ...clear, expectedPriority: Priority.Urgent },
@@ -587,12 +546,6 @@ test("ISS-11197: a same-value branch retry, of a set or a clear, succeeds and wr
   }
 });
 
-// Review follow-up (tamsinb, PR #7926): `stored` is the first non-null row
-// by lastSeenAt, so a same-value retry is judged against that row only. A
-// second artifact row of the same identity that has not yet converged — a
-// worktree imported after the first write, still at its priority default —
-// is not itself compared, but the pre-existing "every row must agree" write
-// still runs against it, because it differs from the request.
 test("ISS-11197: a same-value branch retry still converges a divergent row of the same identity", async () => {
   const { db, cleanup } = await openDb();
   try {
@@ -605,8 +558,6 @@ test("ISS-11197: a same-value branch retry still converges a divergent row of th
     };
     await writeLocalBranchPriority(db.prisma, request, WRITTEN_AT);
 
-    // A second row of the same identity, imported after the first write and
-    // still at its own import default of no priority.
     await db.run(
       `INSERT INTO artifacts (id, identity_key, kind, repo_full_name, branch_name, created_at, last_seen_at)
        VALUES ('iss11197-divergent-row', 'iss11197-divergent-identity', 'branch', $1, $2, $3, $3)`,

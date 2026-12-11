@@ -24,7 +24,6 @@ export type SessionListSearchContext = {
   fallbackSessionIds: string[];
 };
 
-/** Resolve on-disk branch and repository search fields once per distinct pair before the SQLite page snapshot. */
 export async function resolveSessionListSearchContext(
   prisma: DesktopPrisma,
   search: string,
@@ -49,10 +48,7 @@ export async function resolveSessionListSearchContext(
     const live = await resolveSessionAttributionAsync(pair.cwd, cache);
     const repositoryFullName =
       live?.repositoryFullName ?? pair.repoFullName ?? null;
-    if (
-      repositoryFullName?.toLowerCase().includes(needle) ||
-      live?.baseBranch?.toLowerCase().includes(needle)
-    ) {
+    if (repositoryFullName?.toLowerCase().includes(needle)) {
       matchingPairKeys.push(pair.pairKey);
     }
     if (!repositoryFullName) {
@@ -72,7 +68,7 @@ export async function resolveSessionListSearchContext(
        WHERE ${REPOSITORY_PAIR_KEY_EXPR} IN (SELECT value FROM json_each($1))
          AND a.kind = 'branch' AND a.repo_full_name IS NOT NULL
          AND a.repo_full_name <> ''
-       ORDER BY s.id ASC, sal.created_at ASC`,
+       ORDER BY s.id ASC, sal.created_at ASC, sal.id ASC`,
       JSON.stringify(missingRepoPairKeys)
     )
   );

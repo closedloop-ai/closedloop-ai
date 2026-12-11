@@ -1,12 +1,4 @@
-// Presentational mock data for the Branches prototype. No DB / API / auth.
-// The row + detail shapes mirror the in-product `BranchRow` (branch-row.ts) and
-// `BranchPageDetail` surfaces closely enough to be a faithful foundation.
-
 import type { PrototypeFileCoverage } from "./file-coverage-fixtures";
-
-// ---------------------------------------------------------------------------
-// Sidebar navigation model (duplicated from the Web UI Kit, Branches active)
-// ---------------------------------------------------------------------------
 
 export type NavItem = {
   label: string;
@@ -25,8 +17,7 @@ export type NavIconName =
   | "branches"
   | "agents"
   | "insights"
-  | "agent-monitoring"
-  | "judges";
+  | "agent-monitoring";
 
 export type TeamFavorite = { id: string; name: string };
 
@@ -69,12 +60,7 @@ export const teams: readonly TeamItem[] = [
 export const labsNav: readonly NavItem[] = [
   { label: "Insights", icon: "insights" },
   { label: "Agent Monitoring", icon: "agent-monitoring" },
-  { label: "Judges", icon: "judges" },
 ];
-
-// ---------------------------------------------------------------------------
-// Branch domain enums (const objects, mirroring the product)
-// ---------------------------------------------------------------------------
 
 export const BranchStatus = {
   Open: "open",
@@ -101,9 +87,6 @@ export const PrState = {
 } as const;
 export type PrState = (typeof PrState)[keyof typeof PrState];
 
-// Consumer-visible data state for a Branches row (mirrors the product
-// `BranchDataState`). Optional on the row so older producers that omit it fall
-// back to the ordinary presentation. Only `awaiting_sync` changes the render.
 export const BranchDataState = {
   Ready: "ready",
   AwaitingSync: "awaiting_sync",
@@ -172,16 +155,12 @@ export const PR_STATE_VARIANT: Record<PrState, ChipVariant> = {
   [PrState.Closed]: "destructive",
 };
 
-// ---------------------------------------------------------------------------
-// Branch list rows
-// ---------------------------------------------------------------------------
-
 export type BranchRow = {
   id: string;
   branchName: string;
   baseBranch: string;
   repo: string;
-  /** GitHub actor who pushed the branch to the remote repository. */
+
   owner: string | null;
   status: BranchStatus;
   provenance: Provenance;
@@ -195,23 +174,15 @@ export type BranchRow = {
   deletions: number | null;
   sessionCount: number;
   commentCount: number | null;
-  /** Stable activity instant used for chronological sorting. */
+
   lastActivityAt: string;
   lastActivityLabel: string;
-  /** Distinct people who commented on the pull request linked to this branch. */
+
   collaborators: string[];
   tags: string[];
-  /**
-   * ISS-10332: the branch artifact's priority as the design system spells it
-   * (`LOW`..`URGENT`), `null` for none. Omitted on most rows, which render the
-   * empty mark the way an unset production row does.
-   */
+
   priority?: string | null;
-  /**
-   * Optional cloud-derived data state. Omitted on most rows so they take the
-   * ordinary presentation; `awaiting_sync` marks a row whose data is still
-   * settling, surfaced by a loading indicator in place of the branch icon.
-   */
+
   dataState?: BranchDataState;
 };
 
@@ -472,9 +443,6 @@ export const branchRows: readonly BranchRow[] = [
   },
 ];
 
-// Branch detail fixture
-// ---------------------------------------------------------------------------
-
 export type BranchPhase = "build" | "review" | "rework";
 export type WaterfallSeg =
   | { type: BranchPhase; pct: number }
@@ -487,7 +455,7 @@ export type CostSegment = {
   pct: number;
   color: string;
 };
-/** Availability of canonical attributed cost evidence for one projection. */
+
 export const BranchCostAvailability = {
   Complete: "complete",
   Partial: "partial",
@@ -503,18 +471,18 @@ export type FileChange = {
 export type PrComment = {
   avatarUrl?: string;
   id: string;
-  /** Stable actor identifier used by fixtures and comment relationships. */
+
   author: string;
   at: string;
   path?: string;
   line?: number;
-  /** Quoted preview of the anchored code/text, shown as a banner on the card. */
+
   anchorPreview?: string;
   body: string;
   provider?: PrCommentProviderProvenance;
   replies?: PrComment[];
 };
-/** Provider comment evidence mirrored from the shared API contract. */
+
 export const PrCommentProviderKind = {
   Issue: "issue",
   Review: "review",
@@ -542,7 +510,7 @@ export type PrCommentProviderProvenance = {
   resolved?: boolean;
   stale: boolean;
 };
-/** Independent bounded-availability facts shown by the prototype. */
+
 export type PrCommentsAvailability = {
   bodyTruncatedCount: number;
   mixedProjection: boolean;
@@ -554,7 +522,7 @@ export type PrCommentsAvailability = {
 };
 export type SessionLane = {
   id: string;
-  /** Stable trace actor identity; labels alone are not unique timeline keys. */
+
   actorId: string;
   actor: string;
   sub: string;
@@ -565,9 +533,9 @@ export type SessionLane = {
   startPct: number;
   endPct: number;
   bursts: { leftPct: number; widthPct: number }[];
-  /** Captured Session cost before global Branch attribution. */
+
   rawCostUsd?: number | null;
-  /** Canonical per-Branch share; consumers must not divide it again. */
+
   attributedCostUsd?: number | null;
 };
 export type TimelineColumn = {
@@ -580,7 +548,7 @@ export type TimelineColumn = {
   segments: {
     color: string;
     pct: number;
-    /** Stable lane identity when timing evidence can name its source Session. */
+
     sessionId?: string;
   }[];
 };
@@ -591,10 +559,7 @@ export type EventDot = {
   at: string;
   targetTurnId: string;
 };
-// The Combined session trace is the agents `SessionTrace` chat transcript:
-// tinted agent bubbles with rich markdown (paragraphs, bullets, inline code,
-// `#NNNN` PR links), collapsible "Ran N tools" rows, right-aligned human
-// bubbles, and a right gutter (time / duration / cost).
+
 export type TraceInline = string | { code: string } | { pr: number };
 
 export type TraceBlock =
@@ -612,17 +577,6 @@ export type TraceUser = {
   initials: string;
 };
 
-// The human users who can appear in a branch's trace. A branch that involves
-// multiple users color-coordinates the transcript per user (hue is assigned by
-// deterministic actor order in the branch — see buildActorColorMap in the trace
-// renderer — so the same actor keeps the same chart color across surfaces.
-export const TRACE_USERS: Record<string, TraceUser> = {
-  "u-alex": { id: "u-alex", name: "Alex Rivera", initials: "AR" },
-  "u-sam": { id: "u-sam", name: "Sam Chen", initials: "SC" },
-  "u-jordan": { id: "u-jordan", name: "Jordan Lee", initials: "JL" },
-  "u-pascoe": { id: "u-pascoe", name: "Pascoe Birchall", initials: "PB" },
-};
-
 const COMMENT_AUTHOR_NAMES: Record<string, string> = {
   "alex-rivera": "Alex Rivera",
   "jordan-lee": "Jordan Lee",
@@ -630,14 +584,13 @@ const COMMENT_AUTHOR_NAMES: Record<string, string> = {
   "sam-chen": "Sam Chen",
 };
 
-/** Resolve a stable comment author ID to the name shown in the prototype. */
 export function commentAuthorName(authorId: string): string {
   return COMMENT_AUTHOR_NAMES[authorId] ?? authorId;
 }
 
 export type TraceTurn = {
   id: string;
-  /** Which human user's session this turn belongs to (drives the per-user hue). */
+
   userId: string;
   side: "human" | "agent";
   timeLabel: string;
@@ -662,17 +615,17 @@ export type BranchDetail = {
   additions: number | null;
   deletions: number | null;
   costLabel: string;
-  /** Captured lifetime Session subtotal before shared-Branch attribution. */
+
   rawCostUsd: number | null;
-  /** Canonical lifetime Branch share; consumers must not divide it again. */
+
   attributedCostUsd: number | null;
-  /** Completeness of the attributed subtotal across qualifying Sessions. */
+
   costAvailability: BranchCostAvailability;
-  /** Local explanation required for partial or unavailable cost evidence. */
+
   costDisclosure: string | null;
   valuePerDollar: string;
   leadTimeLabel: string;
-  /** Total wall-clock span of the branch's sessions — always a duration. */
+
   wallClockLabel: string;
   activeLabel: string;
   idleLabel: string;
@@ -685,7 +638,7 @@ export type BranchDetail = {
   reviewLabel: string;
   checks: { passed: number; total: number } | null;
   files: FileChange[];
-  /** Mirrors selected-PR response coverage, counts, and gross-total availability. */
+
   fileCoverage: PrototypeFileCoverage;
   filesSource: "github" | "local";
   comments: PrComment[];
@@ -705,7 +658,6 @@ export type BranchDetail = {
   linkedPrNumbers: number[];
 };
 
-/** Atomic selected-PR projection so identity and description cannot diverge. */
 export type SelectedPullRequest = {
   number: number;
   title: string | null;

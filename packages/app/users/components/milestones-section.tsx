@@ -16,17 +16,6 @@ import {
   milestoneTitle,
 } from "./milestone-display";
 
-// FEA-4108: Milestones section — lifetime achievements the user has earned.
-// Faithful to the profile prototype's Achievements list (flair.tsx). The whole
-// section is gated on real data: it renders nothing when the user has earned no
-// milestone, so the profile never shows a fabricated empty state. Each row uses
-// the same plain-row treatment as the prototype (tone-tinted lucide icon, title,
-// lifetime detail, earned month) — no icon-in-a-disc chip.
-
-// One warm accent for milestone icons, from a design-system semantic token so
-// it tracks the theme (no hardcoded colors), mirroring the prototype's milestone
-// tone. Lifetime milestones share a single tone, so this is one token rather
-// than a per-kind map that would be all the same value.
 const MILESTONE_ICON_TONE = "text-primary";
 
 const MILESTONE_ICON_COMPONENT: Record<MilestoneIcon, LucideIcon> = {
@@ -45,17 +34,10 @@ export function MilestonesSection({
   isLoading,
   isError,
 }: MilestonesSectionProps) {
-  // Widget independence (FEA-4108): most users have earned no milestone, so
-  // this section renders nothing for them. Staying quiet while the read is in
-  // flight avoids promising an "Achievements" card + skeleton that then yanks
-  // itself away once the query resolves to nothing. The section is optional by
-  // design, so nothing is lost by waiting until there is real data to show.
   if (isLoading) {
     return null;
   }
 
-  // A failing read surfaces an inline error rather than an infinite skeleton,
-  // and never blocks the other profile widgets.
   if (isError) {
     return (
       <MilestonesShell>
@@ -66,8 +48,6 @@ export function MilestonesSection({
     );
   }
 
-  // Real-data gate: with no earned milestone there is nothing true to show, so
-  // the whole section is hidden rather than rendering a fabricated empty state.
   const earned = milestones?.milestones ?? [];
   if (earned.length === 0) {
     return null;
@@ -109,10 +89,6 @@ function MilestonesShell({ children }: { children: React.ReactNode }) {
 }
 
 function MilestonesCard({ children }: { children: React.ReactNode }) {
-  // One card, one heading: the section's "Milestones" h2 above already titles
-  // this list (mirroring how Activity's panel title sits above its card), so the
-  // card carries no second, larger title. Capped near half the page so rows
-  // scan as title/date pairs instead of stretching the full viewport.
   return (
     <Card className="min-w-0 max-w-2xl">
       <CardContent className="min-w-0 px-4 py-4 sm:px-6">

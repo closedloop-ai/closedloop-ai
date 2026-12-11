@@ -1,11 +1,3 @@
-/**
- * @file transcript-discovery-sweep-coverage.test.ts
- * @description ISS-8730 coverage for `TranscriptDiscoverySweeper`
- * (`src/main/transcript-sync/transcript-discovery-sweep.ts`) — the archive
- * lane's periodic full-discovery pass, exercised directly against a mocked
- * `TranscriptDiscoverySweeperDeps` rather than through the full
- * `TranscriptSyncService`. Pins CURRENT behavior only; does not fix source.
- */
 import assert from "node:assert/strict";
 import { ImportHealthEvent } from "@closedloop-ai/telemetry-contract/app";
 import { test } from "vitest";
@@ -165,8 +157,6 @@ function makeDeps(overrides: DepsOverrides = {}) {
   return { deps, logs, drainOnceCalls };
 }
 
-// --- top-level enable/store gates -------------------------------------------
-
 test("sweepOnce: no-ops when the lane is disabled", async () => {
   const { requeueExpiredCalls } = makeFakeStore();
   const { deps, drainOnceCalls } = makeDeps({ isEnabled: () => false });
@@ -186,8 +176,6 @@ test("sweepOnce: no-ops when the store is not ready", async () => {
 
   assert.equal(drainOnceCalls.count, 0);
 });
-
-// --- recoveries run before AND regardless of the tier gate -----------------
 
 test("sweepOnce: both recoveries run even while the consent tier is closed, but discovery does not", async () => {
   const fake = makeFakeStore();
@@ -224,12 +212,12 @@ test("sweepOnce: a closed tier logs the suppression once per episode and re-logs
   });
   const sweeper = new TranscriptDiscoverySweeper(deps);
 
-  await sweeper.sweepOnce(); // closed: logs
-  await sweeper.sweepOnce(); // still closed: latched, no 2nd log
+  await sweeper.sweepOnce();
+  await sweeper.sweepOnce();
   tierOpen = true;
-  await sweeper.sweepOnce(); // opens: resets the latch, discovery runs
+  await sweeper.sweepOnce();
   tierOpen = false;
-  await sweeper.sweepOnce(); // closed again: logs again
+  await sweeper.sweepOnce();
 
   const suppressedLogs = logs.filter((m) =>
     m.includes("suppressed by consent tier")
@@ -242,15 +230,13 @@ test("sweepOnce: a closed tier logs the suppression once per episode and re-logs
   assert.equal(discoverCalls, 1, "only the one open sweep grew the queue");
 });
 
-// --- reclaimExpiredUploadLeases ---------------------------------------------
-
 test("reclaimExpiredUploadLeases: passes the lease constant and the construction-time claimableFrom", async () => {
   const fake = makeFakeStore();
   let nowValue = "2026-01-01T00:00:00.000Z";
   const { deps } = makeDeps({ store: fake.store, now: () => nowValue });
-  const sweeper = new TranscriptDiscoverySweeper(deps); // captures claimableFrom = nowValue here
+  const sweeper = new TranscriptDiscoverySweeper(deps);
 
-  nowValue = "2026-01-01T01:00:00.000Z"; // clock moves before the sweep runs
+  nowValue = "2026-01-01T01:00:00.000Z";
   await sweeper.sweepOnce();
 
   assert.equal(fake.requeueExpiredCalls.length, 1);
@@ -280,8 +266,6 @@ test("reclaimExpiredUploadLeases: logs only when rows were actually revived", as
   );
 });
 
-// --- rearmStrandedBlobs -------------------------------------------------------
-
 test("rearmStrandedBlobs: forwards the live compute target id and logs only when rows were re-armed", async () => {
   const fake = makeFakeStore({ requeueStrandedResult: 5 });
   const { deps, logs } = makeDeps({
@@ -296,8 +280,6 @@ test("rearmStrandedBlobs: forwards the live compute target id and logs only when
     logs.some((m) => m.includes("re-armed 5 stranded missing-blob row"))
   );
 });
-
-// --- best-effort recovery: a rejection must not abort discovery ------------
 
 test("sweepOnce: a rejecting recovery is logged and does not abort discovery or drain", async () => {
   const fake = makeFakeStore({
@@ -338,8 +320,6 @@ test("sweepOnce: a rejecting recovery is logged and does not abort discovery or 
   );
 });
 
-// --- one-shot dead-letter redrive -------------------------------------------
-
 test("runOneShotRedrive: calls redriveOnStart at most once across repeated sweeps", async () => {
   let redriveCalls = 0;
   const fake = makeFakeStore();
@@ -370,8 +350,6 @@ test("runOneShotRedrive: an unwired redriveOnStart is a silent no-op", async () 
   assert.ok(!logs.some((m) => m.includes("redrove")));
 });
 
-// --- materialize --------------------------------------------------------------
-
 test("runMaterialize: a rejecting materialize is logged best-effort and discovery still runs", async () => {
   const fake = makeFakeStore();
   const refs = [ref("sess-1")];
@@ -395,8 +373,6 @@ test("runMaterialize: a rejecting materialize is logged best-effort and discover
 });
 
 test("ISS-8600: runMaterialize reports a failed pass and stays silent on a deliberate cancel", async () => {
-  // The production wiring, driven end to end: the sweep's own catch is what
-  // classifies, so deleting the call site leaves this red rather than green.
   const reported: (MaterializeImportHealthEvent | "called")[] = [];
   const sweepWith = async (materialize: () => Promise<void>): Promise<void> => {
     const { deps } = makeDeps({
@@ -423,9 +399,6 @@ test("ISS-8600: runMaterialize reports a failed pass and stays silent on a delib
       )
     )
   );
-  // The cancel `TranscriptSyncService.stop()` produces on a clean quit. It
-  // arrives through the identical catch as the two above, so nothing but the
-  // typed reason can keep it out of the record set.
   await sweepWith(() =>
     Promise.reject(
       new OpencodeMaterializeError(
@@ -434,7 +407,6 @@ test("ISS-8600: runMaterialize reports a failed pass and stays silent on a delib
       )
     )
   );
-  // And a pass that simply worked.
   await sweepWith(() => Promise.resolve());
 
   assert.deepEqual(reported, [
@@ -470,11 +442,6 @@ test("ISS-8600: a throwing outcome sink neither fails the pass nor aborts discov
 });
 
 test("ISS-8600: two sweeps joined on one failed pass report exactly one record", async () => {
-  // The REAL runner, because its single-flight is the subject: `sweepOnce` has
-  // none of its own and is called from the start path and from the tier/policy
-  // kick, so two sweeps overlap routinely and both await the SAME pass promise.
-  // A rejection then runs both sweeps' catch, and one failed pass would arrive
-  // as N records -- inflating the exact count this signal is counted by.
   const reported: MaterializeImportHealthEvent[] = [];
   const { children, forkWorker } = fakeOpencodeMaterializeWorkerFork();
   const runner = createUtilityProcessOpencodeMaterializeRunner({
@@ -501,8 +468,6 @@ test("ISS-8600: two sweeps joined on one failed pass report exactly one record",
     [ImportHealthEvent.MaterializeFailed],
     "one failed pass owes one record however many sweeps awaited it"
   );
-  // Both sweeps really did run the classify-and-report catch, so the single
-  // record above is the suppression working and not one sweep never arriving.
   assert.equal(
     logs.filter((m) => m.includes("transcript materialize failed")).length,
     2,
@@ -511,9 +476,6 @@ test("ISS-8600: two sweeps joined on one failed pass report exactly one record",
 });
 
 test("ISS-8600: a single sweep over a failed pass still reports it", async () => {
-  // The counterfactual the suppression must not swallow: suppressing the
-  // FOLLOWER is correct, suppressing the owner would silence the signal
-  // entirely and still satisfy the exactly-one assertion above.
   const reported: MaterializeImportHealthEvent[] = [];
   const { children, forkWorker } = fakeOpencodeMaterializeWorkerFork();
   const runner = createUtilityProcessOpencodeMaterializeRunner({
@@ -542,8 +504,6 @@ test("runMaterialize: an unwired materialize is a no-op and discovery still runs
 
   assert.equal(fake.observed.length, 1);
 });
-
-// --- observeRefsBounded --------------------------------------------------------
 
 test("observeRefsBounded: a failing ref is skipped and logged without blocking later refs in the batch", async () => {
   const fake = makeFakeStore();

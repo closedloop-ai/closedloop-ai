@@ -53,19 +53,10 @@ describe("projectCloudReadReadiness", () => {
         itemsRemaining: 200,
         itemsRemainingIsLowerBound: true,
         deadLetteredCount: 0,
-        // ISS-9744: the count and what it counted travel together — a lane's
-        // own basis, never re-derived from its id.
         deadLetteredBasis: SyncLaneDeadLetteredBasis.QueueStatusCount,
-        // ISS-9823: projected from the row so the renderer can re-run the
-        // classifier over this payload and reproduce `state`.
         resumeBlocked: false,
-        // ISS-5768: carried through so the whole-app aggregate can see the
-        // second way a lane fails to prove it owes nothing.
         unmeasuredRows: 0,
-        // ISS-6206: no configuration resolver was supplied, so no lane is out
-        // of play — the under-claiming default.
         notApplicableReason: null,
-        // ISS-7096: the sample lane measured no parked partition — unknown.
         parkedCount: null,
       },
       {
@@ -89,8 +80,6 @@ describe("projectCloudReadReadiness", () => {
       snapshot: null,
     });
 
-    // "We have not looked" and "nothing is owed" must never collapse: the
-    // second would move the reader onto a cloud that has received nothing.
     assert.equal(projected.sampledAtIso, null);
     assert.equal(projected.importComplete, false);
     assert.deepEqual(projected.lanes, []);
@@ -159,8 +148,6 @@ describe("readiness totals", () => {
         }),
       ]),
     });
-    // A total that silently omitted the unmeasurable lane would be the same
-    // reassuring lie as a fabricated zero.
     assert.equal(totalCloudReadItemsRemaining(unmeasured), null);
   });
 
@@ -169,9 +156,6 @@ describe("readiness totals", () => {
       importComplete: true,
       snapshot: snapshot([]),
     });
-    // "Measured no lanes" is not "owes zero items". Summing the empty list to
-    // `0` is the same distinction-collapse `isCloudReadBacklogDrained` refuses
-    // one function above.
     assert.equal(totalCloudReadItemsRemaining(notSampled), null);
     assert.equal(isCloudReadBacklogDrained(notSampled), false);
   });
@@ -185,9 +169,6 @@ describe("readiness totals", () => {
       ]),
     });
 
-    // ISS-9744: the total arrives with its own basis. Both lanes counted a
-    // population here, so `measured` — the exact case the mixed and unread
-    // snapshots in `sync-burndown-dead-lettered-basis.test.ts` must not answer.
     assert.deepEqual(totalCloudReadDeadLettered(projected), {
       count: 7,
       basis: CloudReadDeadLetteredBasis.Measured,
@@ -205,19 +186,8 @@ describe("readiness totals", () => {
   });
 });
 
-/**
- * ISS-5768 — the whole-app completeness claim.
- *
- * `AgentSessionSyncProgress.caughtUp` measures the session backfill/incremental
- * queues and nothing else, and it was driving a user-facing "Up to date". These
- * pin the aggregate that replaces it, including the property that makes it
- * durable: a lane the code has never heard of is COUNTED, not excluded.
- */
 describe("resolveCloudSyncBacklog", () => {
   it("reports the reported machine as outstanding, not drained (2,985 owed, 1 abandoned)", () => {
-    // Marisol, 2026-08-10: the session lanes were drained (`caughtUp === true`)
-    // while the component inventory still owed 2,985 rows and one item was
-    // dead-lettered in the invocation-parts lane. This is that snapshot.
     const backlog = resolveCloudSyncBacklog(
       projectConsented({
         importComplete: true,
@@ -258,9 +228,6 @@ describe("resolveCloudSyncBacklog", () => {
   });
 
   it("counts a lane this build has never heard of, by default, when it owes work", () => {
-    // The acceptance property. The predicate reads only the three quantities
-    // every lane reports, so a lane added later is counted the moment the
-    // burn-down measures it. Being excluded must take a deliberate act.
     const unknownLane = lane({
       lane: "a_lane_added_later" as SyncLaneId,
       state: "some_future_state" as SyncLaneDrainState,
@@ -316,9 +283,6 @@ describe("resolveCloudSyncBacklog", () => {
   });
 
   it("answers unknown — never drained — when nobody has looked", () => {
-    // A null snapshot is what an older main process (no `cloudReadReadiness` in
-    // its runtime-status payload) degrades to, and an unsampled burn-down is
-    // what every launch starts with (ISS-5749). Neither is "nothing is owed".
     for (const unmeasured of [
       null,
       unknownCloudReadReadiness(),
@@ -331,9 +295,6 @@ describe("resolveCloudSyncBacklog", () => {
   });
 
   it("does not hold a lane whose gate is shut with a measured empty queue against the app", () => {
-    // The opposite lie. Transcript upload disabled, org policy closed: the lane
-    // is not running and owes nothing, and reporting it outstanding forever
-    // would be its own false claim.
     const backlog = resolveCloudSyncBacklog(
       projectConsented({
         importComplete: true,
@@ -369,24 +330,9 @@ describe("resolveCloudSyncBacklog", () => {
   });
 });
 
-/**
- * ISS-5768 (synchronizing-susan review): the SECOND way a lane fails to prove it
- * owes nothing.
- *
- * `classifyLaneDrainState` answers `remaining_unknown` on `unmeasuredRows > 0`
- * even when the measured remainder is a clean `0` — rows carrying a status this
- * build cannot classify, which is exactly what a version-skewed or corrupt row
- * looks like. The first cut of the projection dropped that field, so the
- * whole-app aggregate rounded such a lane down to `drained` and the History Sync
- * cell would have said "Up to date" while the `Cloud (partial)` badge (which
- * reads `state` directly) correctly said otherwise — reopening the very
- * "two indicators, one screen, opposite answers" symptom this ticket is named
- * for.
- */
 describe("resolveCloudSyncBacklog — unclassifiable rows (ISS-5768)", () => {
   const UNCLASSIFIED_LANE = lane({
     lane: SyncLaneId.InvocationParts,
-    // What the burn-down's own classifier answers for this shape.
     state: SyncLaneDrainState.RemainingUnknown,
     itemsRemaining: 0,
     unmeasuredRows: 5,
@@ -407,14 +353,10 @@ describe("resolveCloudSyncBacklog — unclassifiable rows (ISS-5768)", () => {
   });
 
   it("counts that lane as owing work", () => {
-    // The predicate, directly: measured zero remainder, zero dead-letters, and
-    // still owed — because unmeasured is not zero.
     assert.equal(cloudReadLaneOwesWork(projectedLane(UNCLASSIFIED_LANE)), true);
   });
 
   it("still reports drained when the same lane classifies every row", () => {
-    // The counterfactual: identical lane with `unmeasuredRows: 0`. Without it the
-    // two assertions above could pass on an aggregate that is never drained.
     const backlog = resolveCloudSyncBacklog(
       projectConsented({
         importComplete: true,
@@ -433,16 +375,6 @@ describe("resolveCloudSyncBacklog — unclassifiable rows (ISS-5768)", () => {
   });
 });
 
-/**
- * ISS-5768 (codex review on #4809) — the initial import is a SIXTH source of
- * owed work, and no lane can see it.
- *
- * While the collector is still parsing, history exists on this machine that has
- * not entered any sync queue yet, so every lane can report a clean remainder on
- * a machine that owes the cloud thousands of items. The aggregate that fronts
- * every "Up to date" indicator has to refuse to claim completeness on that, or
- * Settings says "Up to date" while discovery runs.
- */
 describe("resolveCloudSyncBacklog — import still discovering (ISS-5768)", () => {
   const CLEAN_LANES = [
     lane({ lane: SyncLaneId.SessionMetadata }),
@@ -460,8 +392,6 @@ describe("resolveCloudSyncBacklog — import still discovering (ISS-5768)", () =
   });
 
   it("is drained once the same lanes are joined by a finished import", () => {
-    // The counterfactual: identical lanes, `importComplete: true`. Without it the
-    // assertion above would pass on an aggregate that is simply never drained.
     const backlog = resolveCloudSyncBacklog(
       projectConsented({
         importComplete: true,
@@ -486,7 +416,6 @@ describe("resolveCloudSyncBacklog — import still discovering (ISS-5768)", () =
       })
     );
     assert.equal(backlog.state, CloudSyncBacklogState.Unknown);
-    // The abandoned item IS established, so it is still reported.
     assert.equal(backlog.deadLetteredCount, 1);
   });
 
@@ -509,7 +438,6 @@ describe("resolveCloudSyncBacklog — import still discovering (ISS-5768)", () =
   });
 });
 
-/** The projected shape `cloudReadLaneOwesWork` actually receives. */
 function projectedLane(source: SyncLaneBurndown): CloudReadLaneReadiness {
   const projected = projectConsented({
     importComplete: true,
@@ -525,9 +453,6 @@ describe("resolveCloudSyncBacklog — stopped lanes (ISS-6206)", () => {
   const STRICT = { strictLaneReadiness: true };
 
   it("refuses to call a never_started lane drained on a measured zero", () => {
-    // The lane has never looked, so its clean zero is not evidence of anything.
-    // Rounding it up to `drained` is what let the UI say "Up to date" about a
-    // lane that never ran.
     const backlog = resolveCloudSyncBacklog(
       projectConsented({
         importComplete: true,
@@ -546,9 +471,6 @@ describe("resolveCloudSyncBacklog — stopped lanes (ISS-6206)", () => {
   });
 
   it("refuses to call an idle_not_running lane drained on a measured zero", () => {
-    // Its gate is shut, so it has stopped trying rather than caught up. It is
-    // still not reported as `outstanding` — nothing is measurably owed — which
-    // is exactly why `unknown` is the state that fits.
     const backlog = resolveCloudSyncBacklog(
       projectConsented({
         importComplete: true,
@@ -572,9 +494,6 @@ describe("resolveCloudSyncBacklog — stopped lanes (ISS-6206)", () => {
   });
 
   it("still reports drained when every lane is canonically drained", () => {
-    // The counterfactual guard on the two tests above: without this, the fix
-    // could pass by making every snapshot unverified, which would mean the app
-    // could never say it was caught up at all.
     const backlog = resolveCloudSyncBacklog(
       projectConsented({
         importComplete: true,
@@ -590,14 +509,6 @@ describe("resolveCloudSyncBacklog — stopped lanes (ISS-6206)", () => {
   });
 
   it("does not let a dead letter carry a stopped lane into abandoned", () => {
-    // ISS-6206 (whitlockk review on #5050): the guard used to sit INSIDE the
-    // `!lanes.some(cloudReadLaneOwesWork)` door, and `cloudReadLaneOwesWork` is
-    // true on `deadLetteredCount > 0`. One dead letter therefore skipped the
-    // guard entirely and fell through to `abandoned` — the OTHER terminal claim,
-    // asserting on a machine whose transcript lane never ran that there is
-    // nothing left to deliver. This module's own contract says a lane-clean
-    // machine is `unknown`, "never `drained` or `abandoned` — both of those are
-    // terminal claims".
     const backlog = resolveCloudSyncBacklog(
       projectConsented({
         importComplete: true,
@@ -621,18 +532,10 @@ describe("resolveCloudSyncBacklog — stopped lanes (ISS-6206)", () => {
       1,
       "the abandoned item is still reported — only the terminal claim is withheld"
     );
-    // davetho review on #5050: and it is NOT marked settled. Both lanes fell
-    // short for reasons a sample observed rather than reasons this app's
-    // configuration carries, so waiting can still resolve them.
     assert.equal(backlog.laneReadinessUnattested, false);
   });
 
   it("calls a shortfall of only dead letters abandoned, not still-checking", () => {
-    // ISS-6206 (whitlockk review on #5050): every lane has FINISHED — four drained,
-    // one gave up — so nothing about this snapshot can improve. Held in the
-    // strict pending branch it rendered "1 item couldn't sync. Still checking
-    // whether the rest of your history is synced." permanently, and the same
-    // snapshot without the strict flag already answered `abandoned`.
     const deadLetteredOnly = projectConsented({
       importComplete: true,
       snapshot: snapshot([
@@ -650,7 +553,6 @@ describe("resolveCloudSyncBacklog — stopped lanes (ISS-6206)", () => {
       resolveCloudSyncBacklog(deadLetteredOnly, STRICT).state,
       CloudSyncBacklogState.Abandoned
     );
-    // The two paths over one snapshot must agree that it has settled.
     assert.equal(
       resolveCloudSyncBacklog(deadLetteredOnly).state,
       CloudSyncBacklogState.Abandoned
@@ -658,9 +560,6 @@ describe("resolveCloudSyncBacklog — stopped lanes (ISS-6206)", () => {
   });
 
   it("keeps a merely-stopped lane pending even beside a finished one", () => {
-    // The boundary the case above must not cross, asserted from the other side:
-    // swap one drained lane for a stopped one and the verdict goes back to
-    // `unknown`, because that lane's gate reopens on its own.
     const stoppedSibling = projectConsented({
       importComplete: true,
       snapshot: snapshot([
@@ -682,10 +581,6 @@ describe("resolveCloudSyncBacklog — stopped lanes (ISS-6206)", () => {
   });
 
   it("marks only the unattestable unknown, never a pending one", () => {
-    // The discriminator's counterfactual. A snapshot nobody has sampled is also
-    // `unknown`, but waiting genuinely resolves it — so a progress surface that
-    // reads `laneReadinessUnattested` to decide it may stop waiting must not see
-    // it set here, or it stops waiting on every launch.
     assert.equal(
       resolveCloudSyncBacklog(null, STRICT).laneReadinessUnattested,
       false
@@ -706,9 +601,6 @@ describe("resolveCloudSyncBacklog — stopped lanes (ISS-6206)", () => {
   });
 
   it("leaves the pre-ISS-6206 behavior in place when strict readiness is not requested", () => {
-    // The desktop Labs gate is closed by default, so an un-opted-in build must
-    // resolve exactly as it did before. This is the flag-off half of the fix,
-    // and it fails if the guard is applied unconditionally.
     const stopped = projectConsented({
       importComplete: true,
       snapshot: snapshot([
@@ -728,8 +620,6 @@ describe("resolveCloudSyncBacklog — stopped lanes (ISS-6206)", () => {
   });
 
   it("reports a mixed-unit backlog as per-lane counts, never one summed total", () => {
-    // 2,900 outbox ROWS and 12 transcript FILES do not add up to "2,912 items".
-    // The breakdown keeps each count with the lane whose unit it is.
     const backlog = resolveCloudSyncBacklog(
       projectConsented({
         importComplete: true,
@@ -763,12 +653,6 @@ describe("resolveCloudSyncBacklog — stopped lanes (ISS-6206)", () => {
 });
 
 describe("cloudSyncLaneRemainders — ordering (ISS-6206 review)", () => {
-  // davetho review on #5050: the previous expectation here was
-  // largest-remainder-first, which compared counts across lanes that measure
-  // different units — 7 transcript FILES ranked below 2,985 activity ROWS as if
-  // the two were the same quantity. That is the dimensionless comparison this
-  // ticket removed from the aggregate, so the expectation itself was wrong, not
-  // merely unmet: the order is now the burn-down's canonical lane sequence.
   function remaindersFor(
     lanes: readonly SyncLaneBurndown[]
   ): readonly string[] {
@@ -806,9 +690,6 @@ describe("cloudSyncLaneRemainders — ordering (ISS-6206 review)", () => {
   });
 
   it("does not reshuffle when two unrelated lane counts cross", () => {
-    // The churn the review named: the same two lanes, the only difference being
-    // which raw number is bigger. A size-ordered breakdown swaps the clauses
-    // between samples; a canonical one cannot.
     const before = remaindersFor([
       lane({ state: SyncLaneDrainState.Draining, itemsRemaining: 101 }),
       lane({
@@ -834,8 +715,6 @@ describe("cloudSyncLaneRemainders — ordering (ISS-6206 review)", () => {
   });
 
   it("orders canonically even when the payload arrives out of emission order", () => {
-    // The snapshot crosses an IPC boundary, so lane order in the payload is not
-    // guaranteed. Canonical means canonical, not "whatever order it came in".
     assert.deepEqual(
       remaindersFor([
         lane({

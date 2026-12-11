@@ -32,10 +32,6 @@ type RepoOverridePickerProps = {
   teams: ProjectTeamRef[];
   currentSettings: JsonObject;
   currentOverride: RepositoryOverrides | undefined;
-  // When false the team-repo union fetch is skipped. Callers should pass
-  // `false` when GitHub is not connected so the union doesn't fire on mount
-  // (P2 review finding on PR #1115; matches the convention sibling
-  // `overview-properties.tsx` already uses for `useRepoSummary`).
   enabled?: boolean;
 };
 
@@ -57,8 +53,6 @@ export function RepoOverridePicker({
   });
   const { mutate: mutateProject } = useUpdateProject();
 
-  // Resolve effective defaults — used to seed local state and to render
-  // checkmarks against when the project has no override yet.
   const resolved = useMemo(
     () =>
       resolveProjectRepoDefaults({
@@ -72,10 +66,6 @@ export function RepoOverridePicker({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [primaryId, setPrimaryId] = useState<string>("");
 
-  // Sync local state with resolved defaults whenever the inputs change. This
-  // handles both first paint after team-repo data loads and external project
-  // updates (override changes elsewhere). The poolIds gate prevents a brief
-  // empty-pool render from clobbering valid state.
   useEffect(() => {
     if (repositories.length === 0) {
       return;
@@ -112,8 +102,6 @@ export function RepoOverridePicker({
         next.add(repoId);
       } else {
         next.delete(repoId);
-        // Un-checking the primary clears its primary designation; the user
-        // must pick another to save.
         if (repoId === primaryId) {
           setPrimaryId("");
         }
@@ -123,8 +111,6 @@ export function RepoOverridePicker({
   };
 
   const handleSetPrimary = (repoId: string) => {
-    // Designating a repo as primary must also include it in the default
-    // selection — primary always implies selected.
     setSelectedIds((prev) => {
       if (prev.has(repoId)) {
         return prev;
@@ -161,8 +147,6 @@ export function RepoOverridePicker({
     );
   }
 
-  // Before the empty branch: a failed read also yields an empty union, and the
-  // empty copy would assert the team curated nothing (ISS-5095).
   if (loadError) {
     return (
       <Alert variant="error">
@@ -288,8 +272,6 @@ function doesOverrideMatch(
   if (override.primaryRepoId !== primaryId) {
     return false;
   }
-  // Compare against the pool-filtered override so a stale id removed from the
-  // team pool doesn't cause an endless "unsaved changes" state.
   const filtered = override.selectedRepoIds.filter((id) => poolIds.has(id));
   if (filtered.length !== selectedIds.size) {
     return false;

@@ -1,11 +1,3 @@
-// PRD-721 / ISS-9346: the Sessions and Branches bindings of the one client
-// builder (`buildListQueryFromLegacyParams`), which every product grid calls to
-// send `listQuery` instead of the legacy filter and sort params. Each binding
-// reads its list's legacy sort params into sort rules and names the receiving
-// host's capability; the builder does the rest.
-//
-// `.ts` extensions: see "Relative Imports in Emitted Helpers" in
-// `packages/api/AGENTS.md`.
 import {
   parseSessionSortRule,
   SESSION_SORT_RULES_QUERY_PARAM,
@@ -34,16 +26,11 @@ import {
 } from "./session-list-query-capabilities.ts";
 import { SESSION_LIST_QUERY_VOCABULARY } from "./session-list-query-registry.ts";
 
-/** The scalar Sessions sort pair's params, the one-rule echo of `sorts`. */
 export const SESSION_SORT_BY_PARAM = "sortBy";
 export const SESSION_SORT_DIR_PARAM = "sortDir";
 
 type LegacyParams = Readonly<Record<string, unknown>>;
 
-/**
- * `GET /agent-sessions` params with `listQuery` in place of the legacy filter
- * and sort params, or `null` to send the legacy params unchanged.
- */
 export function buildSessionListQueryUrlParams(
   params: LegacyParams
 ): Record<string, unknown> | null {
@@ -54,7 +41,6 @@ export function buildSessionListQueryUrlParams(
   );
 }
 
-/** The desktop Sessions IPC request with `listQuery`, or `null`. */
 export function buildSessionListQueryIpcRequest<TRequest extends LegacyParams>(
   request: TRequest
 ): (Partial<TRequest> & { listQuery: ListQueryExpression }) | null {
@@ -66,10 +52,6 @@ export function buildSessionListQueryIpcRequest<TRequest extends LegacyParams>(
   );
 }
 
-/**
- * `GET /branches` params with `listQuery` in place of the legacy filter and
- * sort params, or `null` to send the legacy params unchanged.
- */
 export function buildBranchListQueryUrlParams(
   params: LegacyParams
 ): Record<string, unknown> | null {
@@ -80,7 +62,6 @@ export function buildBranchListQueryUrlParams(
   );
 }
 
-/** The desktop Branches IPC request with `listQuery`, or `null`. */
 export function buildBranchListQueryIpcRequest<TRequest extends LegacyParams>(
   request: TRequest
 ): (Partial<TRequest> & { listQuery: ListQueryExpression }) | null {
@@ -92,12 +73,6 @@ export function buildBranchListQueryIpcRequest<TRequest extends LegacyParams>(
   );
 }
 
-/**
- * The Sessions sort as rules, read the way `resolveSessionSortRules` reads it
- * (`apps/api/app/agent-sessions/service/session-sort-rules.ts`): a non-empty
- * `sorts` list wins, else `sortBy` with `sortDir` defaulting to `desc`. `null`
- * when an entry is not a readable rule.
- */
 function sessionListQuerySorts(params: LegacyParams): ListSortRule[] | null {
   const rules = params[SESSION_SORT_RULES_QUERY_PARAM];
   if (Array.isArray(rules) && rules.length > 0) {
@@ -124,11 +99,6 @@ function sessionListQuerySorts(params: LegacyParams): ListSortRule[] | null {
     : null;
 }
 
-/**
- * The Branches server page's one `sortKey` / `sortDir` pair as a rule. `null`
- * when only one half is present: the host's default for the missing half is
- * not something an expression states.
- */
 function branchListQuerySorts(params: LegacyParams): ListSortRule[] | null {
   const sortKey = params[BRANCH_LIST_SORT_KEY_PARAM];
   const sortDir = params[BRANCH_LIST_SORT_DIR_PARAM];

@@ -118,7 +118,7 @@ describe("explicit authenticated returning-install wiring", () => {
           captured = options;
         }),
       });
-      pending.then(onReturned);
+      const returned = pending.then(onReturned);
       await entered;
       try {
         expect(onReturned).not.toHaveBeenCalled();
@@ -156,6 +156,7 @@ describe("explicit authenticated returning-install wiring", () => {
       } finally {
         accept();
         const launched = await pending;
+        await returned;
         await launched.cleanup();
       }
     }

@@ -80,7 +80,6 @@ describe("parseSignalEnvelope", () => {
     });
     expect(atLimit.length).toBe(MAX_SIGNAL_PAYLOAD_BYTES);
     expect(parseSignalEnvelope(atLimit).success).toBe(true);
-    // Same character count, one extra UTF-8 byte.
     const multiByte = JSON.stringify({
       ...envelope,
       d: { pad: `é${"a".repeat(room - 1)}` },

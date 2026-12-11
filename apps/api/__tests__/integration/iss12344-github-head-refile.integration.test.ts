@@ -1,13 +1,3 @@
-/**
- * ISS-12344 against a real Postgres. Decision record: ISS-12344 comment thread
- * th_1__bTDiF9jNPx9ebLHmn0 (Perrin Upcott, 2026-10-09, "Move it").
- *
- * One command opened two PRs and the desktop filed both under the command's
- * one head. A GitHub read reporting each PR's own head moves it under that
- * head's Branch, creating the Branch through the desktop lane's own
- * materializer and moving the PR with the ISS-6980 relink. The reconcile case
- * drives the production reconciler write, not the helper.
- */
 import { randomUUID } from "node:crypto";
 import { ArtifactType } from "@repo/api/src/types/artifact";
 import { GitHubCredentialKind } from "@repo/api/src/types/github";
@@ -35,7 +25,6 @@ import { writeReconciledPullRequest } from "@/app/cron/reconcile-pull-requests/r
 import { createTestOrganization } from "../utils/db-helpers";
 
 const REPOSITORY_FULL_NAME = "acme/iss-12344";
-/** One provider id for every authority source, so they agree on identity. */
 const REPOSITORY_GITHUB_ID = "12344";
 const COMMAND_HEAD = "feat/collaborative-artifacts";
 const OTHER_REPOSITORY_FULL_NAME = "acme/iss-12344-other";
@@ -87,7 +76,6 @@ describe.skipIf(!keys().DATABASE_URL)(
           select: { currentPullRequestDetailId: true },
         })
       );
-      // The relink clears the pointer that named a PR it moved away.
       expect(commandBranch.currentPullRequestDetailId).toBeNull();
     });
 
@@ -126,8 +114,6 @@ describe.skipIf(!keys().DATABASE_URL)(
       expect(second?.branchName).toBe(COMMAND_HEAD);
     });
 
-    // ISS-12344 review (PR #8704): a same-named Branch of another repository
-    // is not the PR's head Branch, and the reconciler's own gate must see that.
     it("moves a PR the reconciler finds under a same-named Branch of another repository", async () => {
       const fixture = await seedCommandFiling(OTHER_REPOSITORY_FULL_NAME);
 
@@ -156,9 +142,6 @@ describe.skipIf(!keys().DATABASE_URL)(
       });
     });
 
-    // ISS-12344 review (PR #8704): the reconciler read head A and committed,
-    // then a newer webhook relinked the PR. The move that follows holds the
-    // older read and must leave the PR where the newer read filed it.
     it("leaves the PR where it is when the stored row is newer than the caller's read", async () => {
       const fixture = await seedCommandFiling();
       await withDb((db) =>
@@ -197,7 +180,6 @@ function reconcileContext(organizationId: string) {
   };
 }
 
-/** `commandBranchRepository` is the repository of the Branch both PRs sit under. */
 async function seedCommandFiling(
   commandBranchRepository = REPOSITORY_FULL_NAME
 ): Promise<{

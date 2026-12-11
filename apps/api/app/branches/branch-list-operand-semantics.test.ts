@@ -18,11 +18,6 @@ import {
   branchListQuerySchema,
 } from "./branch-list-query";
 
-/**
- * Parameters `pageMode=server` refuses outright, so a blank one of these has to
- * be measured in legacy mode or the mode incompatibility, not the blank, is what
- * refuses it. `startDate`/`endDate` are accepted in both modes and need no base.
- */
 const SERVER_INCOMPATIBLE_PARAMS = new Set<BranchListBlankOperand>([
   "repo",
   "repository",
@@ -33,11 +28,6 @@ const SERVER_INCOMPATIBLE_PARAMS = new Set<BranchListBlankOperand>([
   "sessionPresence",
 ]);
 
-/**
- * Drives the real Branch list parse boundary, because the failure this pins is
- * a request that SUCCEEDS with an operand quietly missing — which is
- * indistinguishable from a correct parse unless the parse itself is observed.
- */
 function serverQuery(overrides: Record<string, unknown>) {
   return { pageMode: BranchListPageMode.Server, ...overrides };
 }
@@ -97,14 +87,6 @@ describe("Branch list request operand semantics", () => {
     );
   });
 
-  /**
-   * The measurement tamsinb ran by hand (#7893), made permanent. A single
-   * list-wide `Blank: TreatAsAbsent` claimed to cover the parse boundary and was
-   * wrong for 22 of these 25, so what makes the declaration load-bearing is not
-   * a predicate deriving from it — most parameters refuse through their own
-   * bound — but this table being checked against the real schema, per parameter,
-   * in both directions.
-   */
   it.each(
     Object.entries(BRANCH_LIST_BLANK_OPERAND_SEMANTICS) as [
       BranchListBlankOperand,
@@ -123,10 +105,6 @@ describe("Branch list request operand semantics", () => {
         declared === ListQueryOperandDisposition.TreatAsAbsent
       );
       if (blank.success && omitted.success) {
-        // "As if the caller had not sent it" asserted as exactly that, rather
-        // than against a hand-written expected value: `offset` coerces `""` to
-        // its own default instead of dropping the key, so the outcome that
-        // matters is agreement with the omitted parse, not `undefined`.
         expect((blank.data as Record<string, unknown>)[param]).toEqual(
           (omitted.data as Record<string, unknown>)[param]
         );

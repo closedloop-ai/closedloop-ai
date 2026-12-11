@@ -1,17 +1,3 @@
-/**
- * @file sync-lane-run-state.test.ts
- * @description PLN-2028 M1 (ISS-10053): the durable lane run's STORE contract,
- * against a real libSQL database built by the production migration runner.
- *
- * The property the whole milestone rests on is where a lane-run value comes BACK
- * from. The session lane's key flips between its revision and short spellings
- * whenever a hello ack moves the negotiated revision, so each case below writes
- * under one spelling and reads under the other; a store that keyed the run by the
- * whole key passes every same-spelling round trip and fails these.
- *
- * Reason and source values are deliberately opaque strings: the store persists
- * whatever it is handed, and narrowing them is the adopting lane's job.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -70,7 +56,6 @@ const CLEARED_RUN: PersistedLaneRun = {
   laneGaveUpReason: null,
   laneGaveUpSource: null,
 };
-/** {@link RUN} as a loaded cursor carries it. */
 const RUN_FIELDS = {
   laneStalledSince: OPENED_AT,
   laneGaveUpAt: GAVE_UP_AT,
@@ -89,7 +74,6 @@ const EMPTY_CURSOR: PersistedSyncState = {
   deadLetteredIds: [],
 };
 
-/** Every contract rung the connected server can advertise. */
 const CAPABLE_SERVER = {
   spanExtent: true,
   humanTurnTimestamps: true,
@@ -108,7 +92,6 @@ test("buildLaneRunSourceKey maps a session revision key to its target's short ke
   assert.equal(buildLaneRunSourceKey(REVISION_KEY), SHORT_KEY);
   assert.equal(buildLaneRunSourceKey(SHORT_KEY), SHORT_KEY);
   assert.equal(buildLaneRunSourceKey(COMPONENT_KEY), COMPONENT_KEY);
-  // An outbox partition under either session spelling is not a lane identity.
   for (const parked of [
     `${buildAgentSessionSyncSourceKey("parked")}:org-a`,
     `${buildAgentSessionSyncSourceKey("parked", true)}:org-a`,
@@ -122,7 +105,6 @@ test("KEY FLIP: a give-up written under one session spelling reads back under th
     const source = db.syncSource;
     await source.advanceSyncState?.(REVISION_KEY, CURSOR);
 
-    // Connected process stamps; a disconnected relaunch reads.
     await source.recordLaneGiveUp?.(REVISION_KEY, GAVE_UP_AT);
     assert.equal(
       (await source.loadSyncState?.(SHORT_KEY))?.laneGaveUpAt,
@@ -134,7 +116,6 @@ test("KEY FLIP: a give-up written under one session spelling reads back under th
       GAVE_UP_AT
     );
 
-    // Disconnected process clears; a connected relaunch reads.
     await source.recordLaneGiveUp?.(SHORT_KEY, null);
     assert.equal(
       (await source.loadSyncState?.(REVISION_KEY))?.laneGaveUpAt,
@@ -149,7 +130,6 @@ test("KEY FLIP: a give-up written under one session spelling reads back under th
       "the whole run loads beside the revision key's own cursor"
     );
 
-    // The component lane's key is its own lane-run key.
     await source.recordLaneGiveUp?.(COMPONENT_KEY, GAVE_UP_AT);
     assert.equal(
       (await source.loadSyncState?.(COMPONENT_KEY))?.laneGaveUpAt,
@@ -213,7 +193,6 @@ test("a revision-key cursor loads its run from the short-key row and ignores a s
   try {
     const delegates = createSyncCursorStateDelegates(prisma);
     await delegates.advanceSyncState(REVISION_KEY, CURSOR);
-    // A stamp written under the revision row before PLN-2028 D2: not migrated.
     await prisma.write((client) =>
       client.syncState.update({
         where: { sourceKey: REVISION_KEY },
@@ -235,7 +214,6 @@ test("a full re-walk clears the watermark and keeps the lane run", async () => {
   const { prisma, close } = await openTestPrisma();
   try {
     const delegates = createSyncCursorStateDelegates(prisma);
-    // Stamped for a pre-extent server, loaded by a capable one: a re-walk.
     await delegates.advanceSyncState(SHORT_KEY, CURSOR);
     await delegates.recordLaneRun(SHORT_KEY, RUN);
 
@@ -381,7 +359,6 @@ test("a stored EMPTY origin, reason or producer reaches the reply boundary, whic
     const delegates = createSyncCursorStateDelegates(prisma);
     await delegates.advanceSyncState(SHORT_KEY, CURSOR);
     await delegates.recordLaneRun(SHORT_KEY, RUN);
-    // The store's writes refuse these, so only a row changed outside them holds one.
     await prisma.write((client) =>
       client.syncState.update({
         where: { sourceKey: SHORT_KEY },
@@ -487,7 +464,6 @@ test("FakeSyncSource answers the same key-flip sequence the real store does", as
   });
 });
 
-/** Drive one source through writes and reads that alternate the session spellings. */
 async function runKeyFlipSequence(source: SyncStateOps): Promise<unknown[]> {
   const answers: unknown[] = [];
   await source.advanceSyncState?.(REVISION_KEY, CURSOR);
@@ -530,7 +506,6 @@ function storedRow(prisma: DesktopPrisma, sourceKey: string) {
   return prisma.client.syncState.findUnique({ where: { sourceKey } });
 }
 
-/** A stored row as its cursor half (minus write bookkeeping) and its lane run. */
 function splitStoredRow(row: Awaited<ReturnType<typeof storedRow>>) {
   if (!row) {
     throw new Error("fixture: the row must exist");

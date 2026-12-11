@@ -1,7 +1,3 @@
-/**
- * ISS-12552 (PRD-800 "Proving usage"): the oracle derives proven
- * tokens from signed request facts under the pinned policy.
- */
 import {
   AttributionRelationshipKind,
   OperationKind,

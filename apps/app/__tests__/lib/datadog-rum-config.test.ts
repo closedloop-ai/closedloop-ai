@@ -45,10 +45,6 @@ describe("getDatadogRumConfig", () => {
     });
   });
 
-  // ISS-4659: RUM→APM trace propagation. Off unless explicitly switched on,
-  // because `traceparent` is not CORS-safelisted — sending it to an API that
-  // does not advertise it in Access-Control-Allow-Headers fails preflight and
-  // takes the app down rather than merely losing a trace.
   it("does not propagate trace context unless explicitly enabled", async () => {
     clearRumEnv();
     process.env.NEXT_PUBLIC_APP_URL = "https://app.stage.example";
@@ -122,7 +118,6 @@ describe("getDatadogRumConfig", () => {
 
     expect(getDatadogRumConfig()).toMatchObject({
       sessionReplaySampleRate: 0,
-      // ISS-12356(f): the derived default (see DEFAULT_SESSION_SAMPLE_RATE).
       sessionSampleRate: 42,
     });
   });

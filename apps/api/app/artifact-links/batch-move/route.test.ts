@@ -70,6 +70,23 @@ describe("POST /artifact-links/batch-move provenance", () => {
     );
   });
 
+  it("returns authoritative prior project membership when the writer supplies it", async () => {
+    const priorProjectIds = [{ artifactId: SOURCE_ID, projectId: null }];
+    mocks.batchMoveArtifacts.mockResolvedValue(
+      Result.ok({
+        movedArtifacts: [SOURCE_ID],
+        priorProjectIds,
+        projectChanges: [],
+      })
+    );
+    const response = await POST(
+      request(ArtifactStatusEditSurface.Bulk),
+      undefined as never
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ data: { priorProjectIds } });
+  });
+
   it("preserves a known first-party bulk surface", async () => {
     const response = await POST(
       request(ArtifactStatusEditSurface.Bulk),

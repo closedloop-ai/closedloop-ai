@@ -77,13 +77,6 @@ describe("resolveGitHubDataConnectionStatus", () => {
   });
 
   it("refuses a grant that reports no scopes at all", async () => {
-    // Reversed deliberately. This case used to assert connected, as the
-    // App-family carve-out `meetsGitHubRepoScopeFloor` still makes for the pool
-    // and resolver lanes. It does not hold for the credential THIS status
-    // describes: `clerk-github-credential.ts` rejects any scope set without
-    // `repo`, empty included, and the registry mirrors Clerk's live scopes
-    // unconditionally — so an empty array is a row that cannot produce a
-    // working token, and calling it connected is the lie ISS-7404 is about.
     const db = createDb({ userGrant: createUserGrant({ scopes: [] }) });
 
     await expect(resolveStatus(db)).resolves.toEqual({
@@ -160,12 +153,6 @@ function createDb({
   };
 }
 
-/**
- * Scopes default to EMPTY because that is the App-family shape: a GitHub App
- * user-to-server token enumerates no scopes. An OAuth-family grant must name
- * its scopes, so a test asserting the `repo` floor cannot pass by inheriting a
- * permissive default.
- */
 function createUserGrant(
   overrides: Partial<{
     revokedAt: Date | null;

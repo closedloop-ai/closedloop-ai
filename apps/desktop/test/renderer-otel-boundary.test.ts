@@ -218,12 +218,6 @@ test("boundary failure cases fail closed without buffer append", async () => {
     runtime,
     trusted: true,
   });
-  // A version-skewed or tampered renderer can put keys on the IPC wire that the
-  // compile-time bridge record does not declare. `bridgeRecordSchema` is
-  // `.strict()`, so the boundary must reject the whole batch. The extra key is
-  // spelled in the annotation (rather than left as a bare excess property on the
-  // call's object literal) so this stays a real value of the wire shape under
-  // test instead of tripping the fresh-literal excess-property check.
   const recordWithUnknownWireKey: RendererOtelBridgeRecord & { body: string } =
     {
       signal: DesktopOtelSignal.Trace,
@@ -373,12 +367,6 @@ test("boundary rate limit fails closed after sustained valid batches", async () 
 });
 
 test("boundary reports NotStarted mid-boot, not only when idle", async () => {
-  // ISS-6329's actual subject is the window where main is asynchronously
-  // booting (`Starting`), not merely "never asked to start" (`Idle`). Holding
-  // the installation id unresolved parks the runtime in `Starting`, so the
-  // second half of the Idle/Starting condition has its own coverage — without
-  // it, deleting `state === Starting` leaves the whole suite green while the
-  // real boot race still re-latches the renderer.
   let releaseInstallationId: (value: string) => void = () => {};
   const installationId = new Promise<string>((resolve) => {
     releaseInstallationId = resolve;
@@ -394,9 +382,6 @@ test("boundary reports NotStarted mid-boot, not only when idle", async () => {
       reason: RendererOtelExportFailureReason.NotStarted,
     });
   } finally {
-    // Unconditional: a failed assertion above must not leave `startRuntime()`
-    // pending, or the afterEach shutdown that awaits it hangs the whole file
-    // instead of reporting the failure.
     releaseInstallationId("install_boundary");
     await startPromise;
   }
@@ -409,8 +394,6 @@ test("boundary reports NotStarted mid-boot, not only when idle", async () => {
 });
 
 test("boundary non-serving runtime states fail closed without buffer append", async () => {
-  // ISS-6329: idle is "not booted yet", which the renderer must be free to
-  // retry; failed and shutdown stay `Unavailable` and stay terminal.
   const idleRuntime = createRuntime();
   const idleEvidence = await exportBoundaryFailure(idleRuntime);
   assert.deepEqual(idleEvidence.result, {

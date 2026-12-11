@@ -1,21 +1,3 @@
-/**
- * Behaviour contract for the document-table cells that had a rendering but no
- * assertion of their own (ISS-6386):
- *
- * - `ParentCell` / `ProjectCell` become links only when they have a route to
- *   link to, so a missing parent route or a project with no team renders as
- *   plain text rather than a link to nowhere.
- * - `UpdatedCell` renders the row's `updatedAt` through the canonical
- *   relative-time formatter, and is the cell the Updated column routes to.
- * - `DueDateCell` / `AssigneeCell` render no control at all when the surface
- *   supplied no edit handler — a dead button that swallows the row click is the
- *   failure mode those branches exist to avoid.
- *
- * The cells are mounted directly rather than through a whole `DocumentRow`
- * because the row's own name cell contributes a link and a menu button that
- * would satisfy a row-scoped role query regardless of what the cell rendered.
- */
-
 import { render } from "@repo/app/shared/test-fixtures/render-with-nav";
 import { cleanup, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -111,9 +93,6 @@ describe("ParentCell — link only when there is a route", () => {
       parentTitle: PARENT_TITLE,
     });
 
-    // Asserted on the anchor element, not the `link` role: an `<a>` with no
-    // href has no role, so a cell that wrongly kept the anchor and dropped the
-    // href would still satisfy a role query.
     expect(screen.getByText(PARENT_TITLE).closest("a")).toBeNull();
   });
 
@@ -189,10 +168,6 @@ describe("ProjectCell — a document row routes through its own project", () => 
 });
 
 describe("edit cells — a row its registry marks uneditable gets no editor", () => {
-  // Branch and session rows are `editable: false` in the row-type registry, and
-  // the three edit cells short-circuit to a bare dash for them — before they
-  // ever look at the surface's handlers. Handing them the full editable context
-  // is the point: only the row type can suppress the editor here.
   const BRANCH_ROW: DocumentRowItem = {
     kind: "branch",
     data: makeRawArtifact(ArtifactType.Branch),
@@ -226,7 +201,6 @@ describe("edit cells — a row its registry marks uneditable gets no editor", ()
 
       expect(screen.getAllByText("—")).toHaveLength(3);
       expect(screen.queryByRole("button")).not.toBeInTheDocument();
-      // The dash is the whole cell — no calendar, no avatar, no priority glyph.
       expect(container.querySelector("svg")).toBeNull();
     });
   }
@@ -274,8 +248,6 @@ describe("DueDateCell — a project row reads its target date", () => {
       <DueDateCell
         item={{
           kind: "project",
-          // Local-component dates: `formatDateCompact` renders in the viewer's
-          // zone, so a UTC instant would land on the previous day west of it.
           data: makeProject({
             targetDate: new Date(2026, 2, 4),
             updatedAt: new Date(2026, 7, 10),
@@ -285,7 +257,7 @@ describe("DueDateCell — a project row reads its target date", () => {
       {}
     );
 
-    expect(screen.getByText("3/4/26")).toBeInTheDocument();
+    expect(screen.getByText("Mar 4, 2026")).toBeInTheDocument();
   });
 });
 

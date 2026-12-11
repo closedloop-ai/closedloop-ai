@@ -16,16 +16,6 @@ import {
   PLACEHOLDER_SCOPE_LIST_COPY,
 } from "./guided-onboarding-directory-step-fixtures";
 
-/**
- * ISS-12524: the onboarding step that confirms which directories are in scope,
- * shown in the guided-onboarding card. Design-only: it is not a phase of
- * `GuidedOnboardingDialog` yet.
- *
- * Placeholder strings fill every slot without approved wording, one per slot
- * and named after it (operator ruling, Nerys, 2026-10-15,
- * th_Dc0RuSiAdyCvLQpC_X2G4). The add control shows ISS-12521's approved copy,
- * and Continue reuses the sync step's shipped label.
- */
 const meta = {
   title: "Composites/Onboarding/Guided Onboarding Directory Step",
   tags: ["experimental"],
@@ -62,10 +52,8 @@ function continueButton(canvasElement: HTMLElement) {
   });
 }
 
-/** Desktop: what discovery found, with part of it in scope. */
 export const Default: Story = {};
 
-/** AC-002: a directory added through the folder picker joins the list. */
 export const NewlyAdded: Story = {
   play: async ({ canvasElement }) => {
     const canvas = body(canvasElement);
@@ -78,10 +66,6 @@ export const NewlyAdded: Story = {
   },
 };
 
-/**
- * AC-003: nothing selected. Continue stays available and confirms an empty
- * scope, which the sync step treats as local-only.
- */
 export const ZeroSelected: Story = {
   args: { initialIncludedIds: [] },
   play: async ({ args, canvasElement }) => {
@@ -93,15 +77,10 @@ export const ZeroSelected: Story = {
   },
 };
 
-/** Desktop discovery found nothing; adding is the only way in. */
 export const NothingDiscovered: Story = {
   args: { autoExcluded: [], initialEntries: [], initialIncludedIds: [] },
 };
 
-/**
- * AC-004: web has no picker and no local discovery, so the add control is
- * absent and the list shows its empty state.
- */
 export const Web: Story = {
   args: {
     addCopy: undefined,

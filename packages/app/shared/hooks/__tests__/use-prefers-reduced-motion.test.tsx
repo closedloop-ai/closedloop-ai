@@ -1,10 +1,3 @@
-/**
- * ISS-8351 / PLN-1875 Step 4: the promoted reduced-motion hook. It is a wrapper
- * over `useMediaQuery`, so what is worth pinning is the query it asks for — a
- * typo there reads as "nobody wants reduced motion" and every motion suppressor
- * downstream stays silently off.
- */
-
 import { renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { usePrefersReducedMotion } from "../use-prefers-reduced-motion";

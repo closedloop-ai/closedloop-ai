@@ -1,11 +1,3 @@
-/**
- * ISS-12394 — branch coverage for `scripts/dev-launch-steps.mjs`.
- *
- * The existing suite drives `devLaunchBuildSteps` in the Vitest worker, which
- * the node lane's c8 cannot see, and its launcher case only reaches the
- * `--reuse-build` branch in a child. This runs every branch in a plain Node
- * child.
- */
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { REUSE_BUILD_ARG } from "../scripts/dev-launch-steps.mjs";

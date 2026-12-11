@@ -5,11 +5,7 @@ import type {
   ArtifactCollaboratorEntry,
   CollaboratorArtifactType,
 } from "@repo/api/src/types/artifact-collaborators";
-import {
-  type QueryClient,
-  useQuery,
-  useQueryClient,
-} from "@tanstack/react-query";
+import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo } from "react";
 import { useApiAdapter } from "../api/provider";
 import { useApiClient } from "../api/use-api-client";
@@ -19,34 +15,43 @@ import {
   artifactCommentKeys,
 } from "../comments/artifact-comments-cache";
 import { readArtifactCollaborators } from "../lib/artifact-collaborators";
+import { useIncrementalBatchRead } from "./use-incremental-batch-read";
 
-/** One bounded, shared read for each visible artifact's people and direct comment count. */
 export function useArtifactCollaborators({
   artifactType,
   artifactIds,
+  commentCountOnly = false,
   enabled = true,
 }: {
   artifactType: CollaboratorArtifactType;
   artifactIds: readonly string[];
+  commentCountOnly?: boolean;
   enabled?: boolean;
 }) {
   const api = useApiClient();
   const { orgId, userId } = useAuthSnapshot();
   const { deploymentId } = useApiAdapter();
   const queryScope = useMemo(
-    () => [deploymentId, orgId, userId],
-    [deploymentId, orgId, userId]
+    () =>
+      commentCountOnly
+        ? [deploymentId, orgId, userId, "comment-counts"]
+        : [deploymentId, orgId, userId],
+    [commentCountOnly, deploymentId, orgId, userId]
   );
   return useArtifactCollaboratorSource({
     artifactType,
     artifactIds,
     enabled,
     queryScope,
-    read: (ids) => readArtifactCollaborators(api, artifactType, ids),
+    read: (ids) =>
+      commentCountOnly
+        ? readArtifactCollaborators(api, artifactType, ids, {
+            commentCountOnly,
+          })
+        : readArtifactCollaborators(api, artifactType, ids),
   });
 }
 
-/** The same bounded cohort/cache behavior through a shell-owned data-source port. */
 export function useArtifactCollaboratorSource({
   artifactType,
   artifactIds,
@@ -65,31 +70,29 @@ export function useArtifactCollaboratorSource({
   queryClient?: QueryClient;
 }) {
   const client = useQueryClient(queryClient);
+  const query = useIncrementalBatchRead<
+    ArtifactCollaboratorEntry,
+    ReadonlyMap<string, ArtifactCollaboratorEntry>
+  >({
+    artifactIds,
+    enabled,
+    queryScope: ["artifact-collaborators", ...queryScope, artifactType],
+    read: async (ids) => {
+      const response = await read(ids);
+      return new Map(
+        response?.results.map((entry) => [entry.artifactId, entry])
+      );
+    },
+    fromValues: (values) => values,
+    toValues: (values) => values,
+    queryClient: client,
+  });
   const idKey = JSON.stringify([...new Set(artifactIds)].sort());
   const ids = useMemo<string[]>(() => JSON.parse(idKey), [idKey]);
   const queryKey = useMemo(
-    () =>
-      ["artifact-collaborators", ...queryScope, artifactType, idKey] as const,
-    [queryScope, artifactType, idKey]
+    () => ["artifact-collaborators", ...queryScope, artifactType, ids] as const,
+    [queryScope, artifactType, ids]
   );
-  const query = useQuery(
-    {
-      queryKey,
-      queryFn: async (): Promise<
-        ReadonlyMap<string, ArtifactCollaboratorEntry>
-      > => {
-        const response = await read(ids);
-        return new Map(
-          response?.results.map((entry) => [entry.artifactId, entry])
-        );
-      },
-      enabled: enabled && ids.length > 0,
-      staleTime: 0,
-    },
-    client
-  );
-  // Shared comment writes and realtime reloads update this cache. Refresh only
-  // the mounted cohort containing the changed artifact, including inline comments.
   useEffect(() => {
     if (!enabled || ids.length === 0) {
       return;

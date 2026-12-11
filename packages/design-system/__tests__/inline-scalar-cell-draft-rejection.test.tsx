@@ -2,16 +2,6 @@ import { InlineScalarCell } from "@closedloop-ai/design-system/components/ui/inl
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-/**
- * PRD-722: a host that parses its value out of plain text (a custom-field
- * duration or date) refuses a draft before it is sent, in its own words.
- *
- * The refusal must keep the typing, say why, and never call `onCommit`; and a
- * draft that still equals the confirmed value is not a commit at all, so it is
- * never refused. Two fixtures with different words pin that the cell renders
- * the host's sentence and not one of its own.
- */
-
 const DIGITS_ONLY = /^\d*$/;
 
 function refuseLetters(draft: string) {

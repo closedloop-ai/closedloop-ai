@@ -1,15 +1,3 @@
-/**
- * ISS-9414 — the DESKTOP producer of AC2's three states.
- *
- * `SearchSurfaceV2` can only tell "nothing matched" from "nothing was answered"
- * if its host distinguishes them, and before this ticket the palette's hook
- * reported BOTH as `hits: []`. Everything below is about the axis that closes
- * that: `hasFailed`, and the retry that has to be visible while it runs.
- *
- * Driven through `window.desktopApi.docsHelp.search` — the real bridge the hook
- * reads — rather than by mocking the hook's own module, which is what every
- * other suite in this directory does and is why this axis had no coverage.
- */
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DocsHelpSearchResult } from "../../../../shared/docs-help-contract";
@@ -54,8 +42,6 @@ afterEach(() => {
 
 describe("useDocsCommandSearch failure reporting (AC2)", () => {
   it("reports a settled SUCCESS as hits with no failure", async () => {
-    // The positive sibling of both failure cases below: without it, a hook that
-    // reported `hasFailed` for everything would satisfy them.
     installDocsHelp(vi.fn(async () => HIT_RESULT));
 
     const { result } = renderHook(() => useDocsCommandSearch("api key"));
@@ -75,8 +61,6 @@ describe("useDocsCommandSearch failure reporting (AC2)", () => {
     await waitFor(() => {
       expect(result.current.hasFailed).toBe(true);
     });
-    // Empty AND failed: the surface must read the failure, because the empty
-    // list alone is what used to render "No documentation matches".
     expect(result.current.hits).toHaveLength(0);
   });
 
@@ -115,11 +99,6 @@ describe("useDocsCommandSearch failure reporting (AC2)", () => {
   });
 
   it("shows a retry of an UNCHANGED query as in flight, not as the settled failure", async () => {
-    // The whole point of the retry. `isSearching` is "the live query differs
-    // from the one the current results belong to", and a failure makes them
-    // equal — so a retry that only re-issued the IPC left the surface rendering
-    // "Couldn't load results" for the entire round trip, and a second failure
-    // changed nothing on screen at all.
     const search = vi
       .fn()
       .mockRejectedValueOnce(new Error("ipc exploded"))
@@ -135,8 +114,6 @@ describe("useDocsCommandSearch failure reporting (AC2)", () => {
       result.current.retry();
     });
 
-    // The surface reads `isUnavailable: hasFailed`, so this is the assertion
-    // that the reader stops seeing a settled failure.
     expect(result.current.isSearching).toBe(true);
     expect(result.current.hasFailed).toBe(false);
 

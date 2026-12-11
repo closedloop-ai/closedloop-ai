@@ -1,7 +1,6 @@
 import { ArtifactType } from "@repo/api/src/types/artifact";
 import { Prisma, type PrismaClient } from "@repo/database";
 
-/** A measured PR author row; absent identity remains a coverage gap. */
 export type PullRequestAuthorRow = {
   id: string;
   branchArtifactId: string;
@@ -10,7 +9,6 @@ export type PullRequestAuthorRow = {
   authorLogin: string | null;
 };
 
-/** Persisted push and its current Branch coordinate, before person admission. */
 export type PushContributionRow = {
   id: string;
   branchArtifactId: string;
@@ -30,7 +28,6 @@ type WindowInput = {
 };
 type WindowClient = Pick<PrismaClient, "$queryRaw">;
 
-/** Saturated pages admit at most limit+1 rows per Branch in the database. */
 export function readPullRequestAuthorWindow(
   db: WindowClient,
   input: WindowInput
@@ -54,7 +51,6 @@ export function readPullRequestAuthorWindow(
   `);
 }
 
-/** Seek current-ref receipts in index order; stale coordinates do not consume admission. */
 export async function readPushContributionWindow(
   db: WindowClient,
   input: WindowInput

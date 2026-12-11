@@ -11,22 +11,10 @@ vi.mock(
     ).withCompleteEligibility(await importOriginal())
 );
 
-/**
- * FEA-4280: `getSharedBranchUsage` must degrade gracefully on a single invalid
- * cloud/version-skewed token count instead of throwing and taking down the whole
- * Branches usage view. Split out of `shared-branches-api.test.ts` (a shrink-only
- * grandfathered file) into this focused sibling, reusing the shared canned-row
- * fixtures so the fixture wiring is not duplicated.
- */
-
-// A JS-unsafe count (2^53, one past Number.MAX_SAFE_INTEGER) — the exact shape a
-// version-skewed peer / cloud row can widen a stored counter to.
 const OVER_SAFE_INTEGER_TOKEN = "9007199254740992";
 
 describe("getSharedBranchUsage — invalid token degradation (FEA-4280)", () => {
   test("one out-of-range token value degrades gracefully — offending value clamped to 0, rest of the view still renders", async () => {
-    // The offending row must NOT throw InvalidTokenCountError and take down the
-    // ENTIRE Branches usage view.
     const source = makeSource({
       links: [
         link({ branch_name: "a", session_id: "unsafe-s1" }),
@@ -56,13 +44,10 @@ describe("getSharedBranchUsage — invalid token degradation (FEA-4280)", () => 
       ],
     });
 
-    // Does NOT throw; the offending input_tokens is clamped to 0, its sibling
-    // (output_tokens: 1) is preserved, and the fully-valid second row flows
-    // through unchanged — the view renders the rest of the data.
     const summary = await getSharedBranchUsage(source);
     assert.equal(summary.totalBranches, 2);
-    assert.equal(summary.totalInputTokens, 30); // 0 (clamped) + 30
-    assert.equal(summary.totalOutputTokens, 41); // 1 + 40
+    assert.equal(summary.totalInputTokens, 30);
+    assert.equal(summary.totalOutputTokens, 41);
   });
 
   test("a fully-valid usage payload is unchanged by the lenient read", async () => {

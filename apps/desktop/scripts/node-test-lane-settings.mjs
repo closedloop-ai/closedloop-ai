@@ -1,16 +1,5 @@
 // @ts-check
 
-/**
- * ISS-4933 — the two knobs both desktop main-process lanes must agree on.
- *
- * `test:node` now runs two pools: Vitest for the census's Vitest set and
- * `tsx --test` for the remainder. They are configured in different files —
- * `vitest.node.config.ts` and `run-node-tests.mjs` — and each knob below was
- * briefly declared in both, which is the SSOT-drift-by-copy defect the repo
- * guidelines name outright: changing one leaves the other, silently, and the
- * two lanes then run the same suite under different rules.
- */
-
 import { availableParallelism } from "node:os";
 
 /**

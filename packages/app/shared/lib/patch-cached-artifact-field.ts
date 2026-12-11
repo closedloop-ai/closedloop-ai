@@ -1,29 +1,5 @@
 import { isRecord } from "@repo/lib/harness/type-guards";
 
-/**
- * The optimistic half of a single-artifact scalar write, over whatever list,
- * page-data or detail payload the query cache holds.
- *
- * Structural rather than keyed on one response shape, because the Sessions and
- * Branches reads each cache the same row under several shapes (`list`,
- * `pageData.list`, a detail) and each shell can inject its own source with its
- * own envelope. Walking the value and rewriting `field` on every record that IS
- * the artifact — by `id` or by `artifactId` — is what lets one mutation settle
- * every view of the row without a per-shape updater that drifts as shapes are
- * added.
- *
- * Only a record that already CARRIES the key is rewritten: a row from a
- * producer that omitted it (an older API or Desktop build) reads as "unknown",
- * and inventing the key on it would turn that into a known value the producer
- * never served. Returns the SAME reference when nothing matched, so an
- * untouched cache entry is not re-rendered.
- *
- * ISS-10332 introduced this walk for `priority`; ISS-8718 generalized it to the
- * field name so the session rename does not carry a second copy of it. The two
- * named wrappers — {@link patchCachedArtifactPriority} and
- * `patchCachedSessionName` — are what callers use; this is the shared mechanism
- * under both. Do not answer a third scalar with another copy of the walk.
- */
 export function patchCachedArtifactField<T>(
   value: T,
   artifactId: string,

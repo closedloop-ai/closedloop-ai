@@ -80,7 +80,6 @@ test("ISS-6060: a monitored PR keeps its bounded canonical facts", async () => {
       closedAt: "2026-08-12T12:15:00.000Z",
     }
   );
-  // The removed facts are omitted from the wire, not sent as undefined/null.
   for (const key of [
     "state",
     "isDraft",
@@ -96,7 +95,6 @@ test("ISS-6060: a monitored PR keeps its bounded canonical facts", async () => {
 function emptyAttributionCache() {
   return {
     attributionByCwd: new Map(),
-    launchMetadataRootByCwd: new Map(),
     repoFullNameByPath: new Map(),
   };
 }

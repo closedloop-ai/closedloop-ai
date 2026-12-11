@@ -1,18 +1,3 @@
-/**
- * @file managed-onboarding-controller-handoff.test.ts
- * @description ISS-10308 coverage for the installer-handoff flows of
- * `ManagedOnboardingController`: open-file intake and queueing, every handoff
- * read result, origin confirmation, the trusted-config and managed-key claim
- * failure ladders, the claimed-key success path (safe vs risky sandbox), the
- * security-upgrade entry, and user-change cancellation.
- *
- * The module-level primitives (handoff read, trusted config, claim, repo
- * seeding) are faked at the module boundary — each is pinned by its own suite —
- * so this file drives the controller's orchestration branch by branch. The
- * single-retry wrapper is faked to run its operation once; its `shouldRetry` /
- * `delayMs` / `isCancelled` wiring is asserted directly. Pins current behavior;
- * no source changes.
- */
 import assert from "node:assert/strict";
 import path from "node:path";
 import { afterEach, beforeEach, describe, test, vi } from "vitest";
@@ -37,7 +22,6 @@ const mocks = vi.hoisted(() => ({
   fetchTrustedDesktopConfig: vi.fn(),
   withSingleManagedOnboardingRetry: vi.fn(),
   claimDesktopManagedApiKey: vi.fn(),
-  seedReposConfig: vi.fn(),
 }));
 
 vi.mock(
@@ -62,18 +46,9 @@ vi.mock(
     claimDesktopManagedApiKey: mocks.claimDesktopManagedApiKey,
   })
 );
-vi.mock(
-  "../src/main/settings/seed-repos-config.js",
-  async (importOriginal) => ({
-    ...(await importOriginal<Record<string, unknown>>()),
-    seedReposConfig: mocks.seedReposConfig,
-  })
-);
 
 const TRUSTED_API_ORIGIN = "https://api.trusted.example";
-const TRUSTED_RELAY_ORIGIN = "https://relay.trusted.example";
 const MANAGED_KEY = "sk_live_managed";
-/** Nonexistent absolute path: canonicalizes lexically, so it is safe on every OS. */
 const SAFE_SANDBOX = path.join(
   path.parse(process.cwd()).root,
   "iss-10308-sandbox",
@@ -92,21 +67,18 @@ beforeEach(() => {
     kind: "ok",
     config: {
       apiOrigin: TRUSTED_API_ORIGIN,
-      relayOrigin: TRUSTED_RELAY_ORIGIN,
     },
   });
   mocks.claimDesktopManagedApiKey.mockResolvedValue({
     kind: "claimed",
     apiKey: MANAGED_KEY,
   });
-  mocks.seedReposConfig.mockResolvedValue(undefined);
 });
 
 afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** Feed `payload` through the canonical handoff and return the final state. */
 async function runLoadedHandoff(h: ControllerHarness, payload = handoff()) {
   mocks.readPendingOnboardingHandoff.mockResolvedValue({
     kind: "loaded",
@@ -341,7 +313,6 @@ describe("loaded handoff — origin confirmation", () => {
     const state = await runLoadedHandoff(h);
 
     assert.deepEqual(state, { status: "idle" });
-    // One notification entering confirmation, one for the cancel's reset.
     assert.deepEqual(h.desktopWindow.sendToRenderer.mock.calls, [
       ["desktop:onboarding-state-changed"],
       ["desktop:onboarding-state-changed"],
@@ -432,7 +403,6 @@ describe("loaded handoff — trusted config", () => {
         kind: "ok",
         config: {
           apiOrigin: TRUSTED_API_ORIGIN,
-          relayOrigin: TRUSTED_RELAY_ORIGIN,
         },
       });
     });
@@ -588,7 +558,7 @@ describe("loaded handoff — managed-key claim", () => {
 });
 
 describe("loaded handoff — claimed key", () => {
-  test("with a safe sandbox: commits origins before the key, persists the managed profile, seeds repos and completes", async () => {
+  test("with a safe sandbox: commits origins before the key, persists the managed profile and completes", async () => {
     const h = makeController({
       loadResult: { ok: true, keyPair: { publicKeySpkiPem: "PEM" } },
     });
@@ -602,11 +572,10 @@ describe("loaded handoff — claimed key", () => {
       handoff({ sandboxBaseDirectory: SAFE_SANDBOX })
     );
 
-    // ISS-6243: the origins are committed BEFORE the credential is stored.
     assert.equal(apiOriginWhenKeyStored, TRUSTED_API_ORIGIN);
     const settings = h.settingsStore.getAll();
     assert.equal(settings.apiOrigin, TRUSTED_API_ORIGIN);
-    assert.equal(settings.relayOrigin, TRUSTED_RELAY_ORIGIN);
+    assert.equal(Object.hasOwn(settings, "relayOrigin"), false);
     assert.equal(settings.webAppOrigin, WEB_APP_ORIGIN);
     assert.equal(settings.sandboxBaseDirectory, SAFE_SANDBOX);
     assert.equal(settings.onboardingCompleted, true);
@@ -623,15 +592,12 @@ describe("loaded handoff — claimed key", () => {
     assert.equal(profile?.gatewayPublicKeyPem, "PEM");
     assert.equal(profile?.desktopSecurityUpgradeProtocolVersion, 1);
     assert.equal(profile?.pendingOnboardingAttemptId, null);
-    const seedCall = mocks.seedReposConfig.mock.calls[0];
-    assert.equal(seedCall?.[0], SAFE_SANDBOX);
-    assert.equal(seedCall?.[1].isCancelled(), false);
     assert.equal(
       h.desktopSessionManager.refreshExistingUserResolution.mock.calls.length,
       1
     );
     assert.equal(h.telemetryOrgProvider.warm.mock.calls.length, 1);
-    assert.equal(h.restartCloudSocket.mock.calls.length, 1);
+    assert.equal(h.restartCloudRegistration.mock.calls.length, 1);
     assert.deepEqual(state, {
       status: "idle",
       webAppOrigin: WEB_APP_ORIGIN,
@@ -657,9 +623,7 @@ describe("loaded handoff — claimed key", () => {
       message: "Choose a safe sandbox directory to finish Desktop setup.",
       recoveryActions: ["choose_sandbox", "use_manual_setup"],
     });
-    assert.equal(mocks.seedReposConfig.mock.calls.length, 0);
-    assert.equal(h.restartCloudSocket.mock.calls.length, 0);
-    // The key is still stored: only the sandbox step remains.
+    assert.equal(h.restartCloudRegistration.mock.calls.length, 0);
     assert.deepEqual(h.apiKeyStore.setApiKey.mock.calls, [
       [MANAGED_KEY, "DESKTOP_MANAGED"],
     ]);
@@ -673,36 +637,6 @@ describe("loaded handoff — claimed key", () => {
     const profile = savedProfile(h);
     assert.equal(profile?.apiKeySource, "DESKTOP_MANAGED");
     assert.equal(profile?.gatewayPublicKeyPem, undefined);
-  });
-
-  test("a user change during repo seeding abandons the completion step", async () => {
-    const h = makeController();
-    mocks.seedReposConfig.mockImplementation(() => {
-      h.controller.cancelManagedOnboardingForUserChange("signed out");
-      return Promise.resolve();
-    });
-
-    const state = await runLoadedHandoff(
-      h,
-      handoff({ sandboxBaseDirectory: SAFE_SANDBOX })
-    );
-
-    assert.deepEqual(state, { status: "idle" });
-    assert.equal(h.restartCloudSocket.mock.calls.length, 0);
-  });
-});
-
-describe("runSecurityUpgradeProvisioning", () => {
-  test("provisions without an origin prompt and reports not-cancelled when the run completes", async () => {
-    const h = makeController();
-
-    const result = await h.controller.runSecurityUpgradeProvisioning(handoff());
-
-    assert.deepEqual(result, { cancelled: false });
-    assert.equal(h.showMessageBox.mock.calls.length, 0);
-    assert.deepEqual(h.apiKeyStore.setApiKey.mock.calls, [
-      [MANAGED_KEY, "DESKTOP_MANAGED"],
-    ]);
   });
 });
 

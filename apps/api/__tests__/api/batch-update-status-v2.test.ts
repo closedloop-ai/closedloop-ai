@@ -1,12 +1,3 @@
-/**
- * POST /documents/batch-update-status/v2 (ISS-9464).
- *
- * The service is covered by
- * `app/documents/__tests__/document-status-batch-item-service.test.ts`. This
- * pins the route's own contract: the scope it registers, which bodies it
- * refuses before reaching the service, the per-item envelope in REQUEST order,
- * and side effects driven off the committed subset.
- */
 import { ArtifactStatusEditSurface } from "@repo/api/src/types/artifact-status-contract";
 import {
   BATCH_ITEM_APPLIED_STATUS,
@@ -34,9 +25,6 @@ const mocks = vi.hoisted(() => ({
   requiredScopes: [] as unknown[],
 }));
 
-// ISS-10993: the route opens ONE transaction for the mutation and its activity
-// receipt. Every store this suite reaches is mocked, so the real `withDb` would
-// only add a Postgres the unit lane does not have.
 vi.mock("@repo/database", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   withDb: (await import("@/__tests__/utils/mock-with-db")).mockWithDb(),
@@ -110,8 +98,6 @@ beforeEach(() => {
 
 describe("POST /documents/batch-update-status/v2 (ISS-9464)", () => {
   it("is registered demanding the write scope", () => {
-    // Length first: an empty array would satisfy a `toEqual` against nothing,
-    // which is what a route that stopped declaring scopes would produce.
     expect(mocks.requiredScopes).toHaveLength(1);
     expect(mocks.requiredScopes).toEqual([["write"]]);
   });
@@ -176,7 +162,8 @@ describe("POST /documents/batch-update-status/v2 (ISS-9464)", () => {
       [DOC_B, STALE_DOC, DOC_A, DOC_B],
       IssueStatus.Done,
       mockAuthContext.user.organizationId,
-      undefined
+      undefined,
+      mockAuthContext.user.id
     );
     expect(mocks.emitBatchItemFieldEditRefusalAnalytics).toHaveBeenCalledTimes(
       1
@@ -206,14 +193,12 @@ describe("POST /documents/batch-update-status/v2 (ISS-9464)", () => {
       createMockRouteContext({})
     );
 
-    // Every other case here sends no expectation and asserts `undefined` in
-    // this slot, so a route that dropped the field would keep them all green
-    // while the optimistic-concurrency guard was silently off for v2.
     expect(mocks.batchUpdateStatus).toHaveBeenCalledWith(
       [DOC_A],
       IssueStatus.Done,
       mockAuthContext.user.organizationId,
-      expectedStatusById
+      expectedStatusById,
+      mockAuthContext.user.id
     );
   });
 
@@ -250,8 +235,6 @@ describe("POST /documents/batch-update-status/v2 (ISS-9464)", () => {
       transactionId: expect.any(String),
       reportNoChange: false,
     });
-    // ISS-9465 ruling 4: the id the side effects were given is the one the
-    // caller is handed back, so a client can name the group the server wrote.
     const emitted = mocks.emitBatchStatusSideEffects.mock.calls[0][0];
     const json = await response.json();
     expect(json.data.transactionId).toBe(emitted.transactionId);

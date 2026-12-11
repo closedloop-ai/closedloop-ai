@@ -1,14 +1,3 @@
-/**
- * Shared real-Postgres fixture for the session→PR link lane
- * (`persistSessionPrArtifactLinks`).
- *
- * Extracted from `pr-links-replace-lock.integration.test.ts` and
- * `pr-links-paginated-merge.integration.test.ts` (ISS-9859): the two suites
- * are one contract read from two sides — page 0 replaces, later parts merge —
- * and a hand-written copy of the seed and the readers in each would let them
- * drift on what a "linked PR" even is. Only the PR→branch resolution differs
- * per suite, so that is the one thing a caller supplies.
- */
 import { LinkType } from "@repo/api/src/types/artifact";
 import { BranchStatus } from "@repo/api/src/types/branch";
 import { SessionPrRelationType } from "@repo/api/src/types/session-artifact-link";
@@ -30,7 +19,6 @@ export type SessionPrLinkFixture = {
   organizationId: string;
   sessionArtifactId: string;
   branchArtifactIds: Record<SessionPrLinkBranch, string>;
-  /** Verified-detail resolution for every PR number the suite declares. */
   detailMap: SessionPullRequestDetailMap;
 };
 
@@ -41,10 +29,6 @@ export function prRef(
   return { repositoryFullName: SESSION_PR_LINK_REPO, prNumber, relationType };
 }
 
-/**
- * One session artifact plus two branch artifacts, named after `label`, with
- * each listed PR number resolving to the branch the suite assigns it.
- */
 export async function seedSessionPrLinkFixture(
   label: string,
   branchByPrNumber: Record<number, SessionPrLinkBranch>
@@ -81,11 +65,6 @@ export async function seedSessionPrLinkFixture(
   });
 }
 
-/**
- * Run the lane once. `mode` omitted takes the parameter's own default, which is
- * the path every payload not marked `prRefsPaginated: true` takes in
- * production, page 0 (`false`) included.
- */
 export function persistSessionPrLinks(
   fixture: SessionPrLinkFixture,
   refs: Parameters<typeof persistSessionPrArtifactLinks>[3],
@@ -103,7 +82,6 @@ export function persistSessionPrLinks(
   );
 }
 
-/** Every PR number the session's links declare, ascending. */
 export async function linkedPrNumbers(
   fixture: SessionPrLinkFixture
 ): Promise<number[]> {

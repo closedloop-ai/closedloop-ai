@@ -35,12 +35,6 @@ describe("Sessions v2 review fixes", () => {
     TOAST_ERROR.mockClear();
   });
 
-  /**
-   * davetho review: the favorite track is a real grid column, so it owns a
-   * `columnheader`, and that header must say what the track does. It used to be
-   * handed an `aria-hidden` placeholder, which WON over `GridTableV2`'s labelled
-   * `sr-only` fallback and left the header with no accessible name at all.
-   */
   it("names the favorite column header", () => {
     stubContainerWidthPx(1400);
     render(<FavoritesHarness />);
@@ -56,13 +50,6 @@ describe("Sessions v2 review fixes", () => {
     );
   });
 
-  /**
-   * The ungrouped inline-create row's context is `{}`, so comparing it against a
-   * NULL active context through optional chaining matched `undefined ===
-   * undefined` on both halves and reported the row active on first paint: the
-   * name input replaced the "Add session" affordance and nothing could get it
-   * back.
-   */
   it("starts the inline-create row on its Add session affordance", async () => {
     stubContainerWidthPx(1400);
     render(<FavoritesHarness />);
@@ -79,11 +66,6 @@ describe("Sessions v2 review fixes", () => {
     ).toBeVisible();
   });
 
-  /**
-   * tamsinb review: `onCreateOption` is the host's mutation. An `async` React
-   * onClick turned a rejection into an unhandled promise rejection that the
-   * reader never saw.
-   */
   it("reports a rejected option creation instead of throwing past React", async () => {
     const rejection = new Error("nope");
     const onCreateOption = vi.fn(() => Promise.reject(rejection));

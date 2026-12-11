@@ -1,26 +1,3 @@
-/**
- * ISS-8749 (PR #6497 review, chatgpt-codex-connector): the lanes that build
- * their own request must each stamp the client attribution, because a lane that
- * forgets is not visibly different from a Desktop build that predates the
- * header — the attribution is simply absent, and any install/build analysis
- * silently reattributes that traffic to an old build.
- *
- * Two of those lanes compose a `Headers` rather than an object literal, so they
- * cannot use the spread the rest use. This suite covers that helper and the
- * highest-volume of the two — the renderer's cloud-api fetch bridge, which
- * proxies every renderer-originated cl-api request.
- *
- * It also covers the transcript control POST, an object-literal lane whose
- * stamp shares a source line with ISS-8689's `Retry-After` read. That line is a
- * standing merge seam: two changes have already met on it, and resolving it
- * either way reverts one side textually cleanly. `Retry-After` is asserted
- * against production wiring by `desktop-transcripts-client-retry-after.test.ts`;
- * until the case below, the attribution half was not, so deleting the stamp left
- * the whole suite green.
- *
- * A focused sibling suite rather than more cases in an existing one: the lanes
- * here share nothing with any single existing suite's subject.
- */
 import assert from "node:assert/strict";
 import { DesktopClientAttributionHeader } from "@repo/api/src/types/desktop-client-attribution";
 import { afterEach, describe, test } from "vitest";
@@ -64,13 +41,6 @@ describe("applyDesktopClientAttribution", () => {
     assert.equal(headers.get("accept"), "application/json");
   });
 
-  /**
-   * Negative control: without it, the assertion above would still pass against
-   * a helper that stamped a hardcoded placeholder on every request. An
-   * unpublished value is OMITTED, which is the same shape an older Desktop
-   * build produces, so the server's absent-value handling is the single path
-   * both take.
-   */
   test("sets nothing before the composition root publishes", () => {
     const headers = applyDesktopClientAttribution(new Headers());
 
@@ -121,7 +91,6 @@ describe("cloud-api fetch bridge attribution", () => {
       headers.get(DesktopClientAttributionHeader.ClientVersion),
       CLIENT_VERSION
     );
-    // The bridge's own credential and origin invariants must survive the merge.
     assert.equal(headers.get("Authorization"), "Bearer real-access-token");
     assert.equal(fetchCalls[0]?.url.origin, API_ORIGIN);
   });
@@ -143,7 +112,6 @@ describe("cloud-api fetch bridge attribution", () => {
   });
 });
 
-/** The smallest `syncPlan` body the client will send; never parsed by the stub. */
 const TRANSCRIPT_SYNC_PLAN_REQUEST = {
   computeTargetId: "ct-1",
   externalSessionId: "sess-1",
@@ -154,12 +122,6 @@ const TRANSCRIPT_SYNC_PLAN_REQUEST = {
   planEndOffset: 100,
 } as const;
 
-/**
- * Drive the real transcript client over a stubbed `fetch` and read what came
- * off the wire. The stub answers 503 so the call rejects before any response
- * parsing — the request headers are the whole subject, and `syncPlan`'s
- * response schema is not.
- */
 async function syncPlanRequestHeaders(): Promise<Headers> {
   let captured: HeadersInit | undefined;
   const client = createDesktopTranscriptsClient({
@@ -199,7 +161,6 @@ describe("transcript control POST attribution", () => {
       headers.get(DesktopClientAttributionHeader.ClientVersion),
       CLIENT_VERSION
     );
-    // The lane's own credential invariant must survive any future merge here.
     assert.equal(headers.get("Authorization"), "Bearer token");
   });
 

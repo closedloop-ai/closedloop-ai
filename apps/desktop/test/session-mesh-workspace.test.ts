@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { SESSION_MESH_NO_REPOSITORY } from "@repo/api/src/types/session-mesh";
 import { expect, it, vi } from "vitest";
 import { resolveSessionMeshWorkspace } from "../src/main/session-mesh/session-mesh-workspace.js";
 
@@ -34,10 +35,6 @@ it("captures real git branch lineage and omits it for a detached HEAD", async ()
   expect(detached).not.toHaveProperty("branch");
 });
 
-/**
- * One fixture checkout on `branch`, so the branch name under test is a real
- * `git symbolic-ref` answer rather than a stubbed resolver field.
- */
 function fixtureRepository(branch: string): string {
   const directory = mkdtempSync(path.join(os.tmpdir(), "mesh-workspace-"));
   const git = (...args: string[]) =>
@@ -61,19 +58,89 @@ function fixtureRepository(branch: string): string {
   return directory;
 }
 
+it("reports the branch origin/HEAD points at as the default branch, and none for a clone without origin/HEAD (ISS-14107 AC-27)", async () => {
+  const directory = fixtureRepository("feature/session-mesh");
+  expect(await resolveSessionMeshWorkspace(directory)).not.toHaveProperty(
+    "defaultBranch"
+  );
+  execFileSync(
+    "git",
+    [
+      "-C",
+      directory,
+      "symbolic-ref",
+      "refs/remotes/origin/HEAD",
+      "refs/remotes/origin/trunk",
+    ],
+    { encoding: "utf8" }
+  );
+  expect(await resolveSessionMeshWorkspace(directory)).toMatchObject({
+    branch: "feature/session-mesh",
+    defaultBranch: "trunk",
+  });
+});
+
+it.each([
+  [
+    "a directory that is not a git repository",
+    () => mkdtempSync(path.join(os.tmpdir(), "mesh-plain-")),
+  ],
+  [
+    "a repository with no origin remote",
+    () => {
+      const directory = fixtureRepository("main");
+      execFileSync("git", ["-C", directory, "remote", "remove", "origin"]);
+      return directory;
+    },
+  ],
+  [
+    "a repository with no commit yet",
+    () => {
+      const directory = mkdtempSync(path.join(os.tmpdir(), "mesh-empty-"));
+      execFileSync("git", ["-C", directory, "init", "-b", "main"]);
+      execFileSync("git", [
+        "-C",
+        directory,
+        "remote",
+        "add",
+        "origin",
+        "git@example.test:org/repo.git",
+      ]);
+      return directory;
+    },
+  ],
+])(
+  "AC-30 resolves %s to the unversioned workspace, with nothing to route by",
+  async (_name, make) => {
+    expect(await resolveSessionMeshWorkspace(make(), "src/a.ts")).toEqual({
+      repository: SESSION_MESH_NO_REPOSITORY,
+      revision: SESSION_MESH_NO_REPOSITORY,
+      paths: [],
+      symbols: [],
+    });
+  }
+);
+
+it("AC-30 still fails to resolve when git itself cannot run, which is not an answer about the directory", async () => {
+  const directory = fixtureRepository("main");
+  const original = process.env.PATH;
+  process.env.PATH = "";
+  try {
+    await expect(resolveSessionMeshWorkspace(directory)).rejects.toThrow();
+  } finally {
+    process.env.PATH = original;
+  }
+});
+
 it("carries the branch ticket slug as a routable presence symbol", async () => {
   const workspace = await resolveSessionMeshWorkspace(
     fixtureRepository("fix/iss-11729-right-size"),
     "src/service.ts"
   );
-  // `relevanceFor` matches a message's symbols against a peer's presence
-  // symbols EXACTLY, so the slug must be published uppercased and bare.
   expect(workspace.symbols).toEqual(["ISS-11729"]);
 });
 
 it("publishes an empty symbol list rather than guessing one", async () => {
-  // A branch naming no ticket, and a detached HEAD naming no branch at all. An
-  // inferred symbol would route the message to a stranger.
   expect(
     (await resolveSessionMeshWorkspace(fixtureRepository("feat/no-slug-here")))
       .symbols

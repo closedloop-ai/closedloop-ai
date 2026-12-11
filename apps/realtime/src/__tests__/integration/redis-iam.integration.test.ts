@@ -14,11 +14,6 @@ import {
 import { connectRedis } from "../../redis/dependency";
 import { integrationRedisUrl } from "./integration-env";
 
-/**
- * A password-auth ACL user stands in for the IAM user: ElastiCache checks the
- * token, and what this proves is that ioredis sends AUTH as the configured
- * user with the minted token, which it reads at connect time.
- */
 const IAM_STAND_IN_USER = `realtime-iam-stand-in-${randomUUID()}`;
 const MINTED_TOKEN = randomUUID();
 
@@ -77,7 +72,6 @@ describe.skipIf(!integrationRedisUrl)("Redis IAM auth on a real Redis", () => {
         },
       })
     );
-    // Sent while the first token is still being minted, as the heartbeat is at boot.
     const whoAmI = iam.call("ACL", "WHOAMI");
     const urlOnly = open(connectRedis(redisUrl));
     expect(await urlOnly.call("ACL", "WHOAMI")).toBe("default");
@@ -85,7 +79,6 @@ describe.skipIf(!integrationRedisUrl)("Redis IAM auth on a real Redis", () => {
     mint(MINTED_TOKEN);
     expect(await whoAmI).toBe(IAM_STAND_IN_USER);
 
-    // A subscriber's renewal before ElastiCache's 12-hour limit: ioredis reconnects and AUTHs again.
     const renewed = once(iam, "ready");
     iam.disconnect(true);
     await renewed;

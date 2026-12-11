@@ -6,7 +6,6 @@ import type {
 } from "@repo/api/src/types/project-tree";
 import { HierarchyAvailability } from "@repo/api/src/types/project-tree";
 
-/** All reachable artifact IDs, only when the hierarchy snapshot is complete. */
 export function completeProjectTreeArtifactIds(
   tree: ProjectTreeResponse | null | undefined
 ): ReadonlySet<string> | null {
@@ -36,7 +35,6 @@ export function completeProjectTreeArtifactIds(
   return collectTreeArtifactIds(tree);
 }
 
-/** Parents whose expanded projection is known to omit at least one direct child. */
 export function hierarchyExpansionParentIds(
   tree: ProjectTreeResponse | null | undefined,
   isExpanded: (artifactId: string) => boolean
@@ -75,13 +73,13 @@ export function hierarchyExpansionParentIds(
   return parents;
 }
 
-/** Merge fully fetched direct-child pages into the canonical rendered tree. */
 export function mergeProjectTreeExpansionPages(
   tree: ProjectTreeDetailsResponse,
   pageGroups: readonly (readonly ProjectTreeDetailsResponse[])[]
 ): ProjectTreeDetailsResponse {
   const childrenById = new Map<string, DetailedTreeChild>();
   const childOrderByParent = new Map<string, string[]>();
+  const pagedParentIds = new Set<string>();
   const hierarchyById = new Map(
     tree.nodes.flatMap((node) => [
       [node.root.id, node.hierarchy] as const,
@@ -112,6 +110,7 @@ export function mergeProjectTreeExpansionPages(
     }
     childOrderByParent.set(parentId, [...new Set(directIds)]);
     const continuation = pages.at(-1)?.hierarchy?.nextCursor;
+    pagedParentIds.add(parentId);
     hierarchyById.set(parentId, {
       availability: continuation
         ? HierarchyAvailability.Partial
@@ -134,8 +133,7 @@ export function mergeProjectTreeExpansionPages(
       children: flattenMergedChildren(
         node.root.id,
         1,
-        childrenById,
-        childOrderByParent,
+        { childOrderByParent, childrenById, hierarchyById, pagedParentIds },
         new Set([node.root.id])
       ),
     })),
@@ -160,23 +158,29 @@ function indexChildren(
 function flattenMergedChildren(
   parentId: string,
   depth: number,
-  childrenById: ReadonlyMap<string, DetailedTreeChild>,
-  childOrderByParent: ReadonlyMap<string, readonly string[]>,
+  index: {
+    childOrderByParent: ReadonlyMap<string, readonly string[]>;
+    childrenById: ReadonlyMap<string, DetailedTreeChild>;
+    hierarchyById: ReadonlyMap<string, DetailedTreeChild["hierarchy"]>;
+    pagedParentIds: ReadonlySet<string>;
+  },
   ancestors: ReadonlySet<string>
 ): DetailedTreeChild[] {
   const flattened: DetailedTreeChild[] = [];
-  for (const childId of childOrderByParent.get(parentId) ?? []) {
-    const child = childrenById.get(childId);
+  for (const childId of index.childOrderByParent.get(parentId) ?? []) {
+    const child = index.childrenById.get(childId);
     if (!child || ancestors.has(childId)) {
       continue;
     }
+    const hierarchy = index.pagedParentIds.has(childId)
+      ? index.hierarchyById.get(childId)
+      : child.hierarchy;
     flattened.push(
-      { ...child, depth, parentId },
+      { ...child, depth, parentId, ...(hierarchy ? { hierarchy } : {}) },
       ...flattenMergedChildren(
         childId,
         depth + 1,
-        childrenById,
-        childOrderByParent,
+        index,
         new Set([...ancestors, childId])
       )
     );

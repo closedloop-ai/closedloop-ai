@@ -1,10 +1,3 @@
-/**
- * ISS-12054: the GitHub session-link stage re-delivers through the retrying
- * fold, so a partial acknowledgement is re-sent instead of failing link
- * verification. The import core is replaced with one that hands the stage's
- * own `handle` a single batch, and the fold persists one session per call, so
- * the case can read which sessions each delivery carried.
- */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({

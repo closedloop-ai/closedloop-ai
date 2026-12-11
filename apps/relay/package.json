@@ -15,14 +15,13 @@
     "@closedloop-ai/shared-platform": "workspace:*",
     "@repo/api": "workspace:*",
     "@repo/observability": "workspace:*",
-    "@repo/redis": "workspace:*",
     "socket.io": "^4.8.1",
-    "tsx": "^4.21.0"
+    "tsx": "^4.23.15"
   },
   "devDependencies": {
     "@repo/vitest-config": "workspace:*",
-    "socket.io-client": "^4.8.1",
+    "socket.io-client": "^4.8.4",
     "typescript": "^7.0.2",
-    "vitest": "^5.0.2"
+    "vitest": "^5.0.5"
   }
 }

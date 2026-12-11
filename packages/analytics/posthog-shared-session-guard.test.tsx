@@ -20,7 +20,6 @@ const originalLocalStorage = Object.getOwnPropertyDescriptor(
 );
 
 beforeEach(() => {
-  // A fresh module per case: the guard's once-per-document latch lives there.
   vi.resetModules();
   globalThis.localStorage.setItem(
     NAME,
@@ -57,7 +56,6 @@ describe("PostHogSharedSessionGuard", () => {
 
     render(<PostHogSharedSessionGuard token={TOKEN} />);
 
-    // A remount under a live client must not rewrite storage again.
     expect(localSession()).toEqual([...SHARED]);
   });
 

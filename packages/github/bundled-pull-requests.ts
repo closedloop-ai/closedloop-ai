@@ -30,27 +30,12 @@ import {
   GitHubProviderResultStatus,
 } from "./provider-result";
 
-/**
- * The paged bundled pull-request read.
- *
- * Extracted from `index.ts` (ISS-7892) so the package API surface stops
- * carrying the paging loop's own helpers.
- */
-/**
- * Fetch a visible repository window of pull requests with review/check summary
- * data in one GraphQL request. Every call selects rateLimit budget metadata via
- * the shared query so callers can back off from GitHub-reported limits.
- */
 export async function queryBundledPullRequestsWithProviderResult(
   octokit: Octokit,
   owner: string,
   repo: string,
   numbers: readonly number[],
   options: GitHubBundledPullRequestsPageOptions = {},
-  // PLN-1535 M0: invoked once per fetched page with the mapped `rateLimit`
-  // budget (incl. the `cost` this read otherwise discards) so callers can
-  // measure GraphQL spend per route. Pages already fetched before an early
-  // paging exit are still reported.
   observer?: GitHubBundledPullRequestsObserver,
   repositoryDefaultContext?: GitHubRepositoryDefaultObservationContext
 ): Promise<GitHubProviderResult<GitHubBundledPullRequestsResult>> {
@@ -159,16 +144,6 @@ function countBundledPullRequests(
   return pages.reduce((total, page) => total + page.pullRequests.length, 0);
 }
 
-/**
- * Decide what a failed page fetch means for the whole bundled read.
- *
- * Extracted from the paging loop so the reader stays under the cognitive
- * complexity ceiling. Order matters: a repo-access verdict (ISS-5093) is
- * checked first because it is the only outcome the caller records against the
- * credential — and only this repo-scoped read can tell "cannot reach the repo"
- * apart from a transient outage, since a GraphQL denial carries no HTTP status.
- * A rate limit mid-drain still returns the pages already fetched.
- */
 function resolveBundledPullRequestsPageFailure(
   error: unknown,
   pages: GitHubBundledPullRequestsResult[],

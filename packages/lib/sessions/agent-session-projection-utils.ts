@@ -1,14 +1,5 @@
 import type { TurnItem } from "@repo/api/src/types/agent-session";
 
-/**
- * Pure value / text / duration primitives shared across the Agent Session detail
- * projection (`agent-session-detail-projection.ts`). Extracted so the projection
- * module stays a single-responsibility timeline+turn builder rather than also
- * carrying every low-level coercion helper. All leaves here are framework-free
- * and dependency-free (no back-reference into the projection), so they keep
- * `@repo/lib`'s pure-leaf guarantee on every surface.
- */
-
 export function firstNonNull(
   ...values: Array<string | null | undefined>
 ): string | null {
@@ -72,11 +63,6 @@ export function timestampMs(value: unknown): number | undefined {
   return undefined;
 }
 
-/**
- * Render an arbitrary tool input/output value as human-readable text for the
- * expanded panel. Strings pass through; objects/arrays are pretty-printed JSON.
- * Empty/whitespace results collapse to null so the caller omits the field.
- */
 export function jsonToDisplayText(value: unknown): string | null {
   if (value === null || value === undefined) {
     return null;
@@ -122,11 +108,6 @@ export function formatDurationMs(durationMs: number): string {
   return remainingMinutes > 0 ? `${hours}h ${remainingMinutes}m` : `${hours}h`;
 }
 
-/**
- * Reconstruct a `command args` string from a tool event's `data`/`tool_input`,
- * tolerating both the snake- and camel-case field spellings different producers
- * emit. Returns null when neither a command nor args is present.
- */
 export function commandDetail(
   data: Record<string, unknown>,
   toolInput: Record<string, unknown> | null
@@ -148,10 +129,6 @@ export function commandDetail(
   return command ?? args;
 }
 
-/**
- * A short status string for a tool call: an explicit `status`, else a derived
- * `exit N` line from a numeric exit code. Undefined when neither is present.
- */
 export function statusDetail(
   data: Record<string, unknown>,
   toolResponse: Record<string, unknown> | null
@@ -171,19 +148,6 @@ export function statusDetail(
   return `exit ${Math.trunc(exitCode)}`;
 }
 
-/**
- * A human-readable duration string for a tool call derived from an explicit
- * `durationMs`/`duration_ms` field. Undefined when no positive duration is set.
- *
- * A negative value means the producer's clock pair is unusable, not that the
- * call took negative time, so it is treated as absent — `formatDurationMs`
- * would otherwise render it as a lying `0s` or a nonsense `-1s`. Each candidate
- * is validated on its own rather than after the fallback chain has already
- * collapsed, so an unusable higher-priority field falls through to the next
- * spelling instead of suppressing a duration the producer did record. Mirrors
- * the `explicit > 0` guard in `toolCallDurationMs`
- * (`agent-session-tool-detail.ts`), which falls through the same way.
- */
 export function durationDetail(
   data: Record<string, unknown>,
   toolResponse: Record<string, unknown> | null

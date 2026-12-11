@@ -8,15 +8,6 @@ import type { Meta, StoryObj } from "@storybook/react";
 import type { ReactNode } from "react";
 import { ParentCell, ProjectCell, TypeCell, UpdatedCell } from "./static-cells";
 
-/**
- * The four read-only cells of the document table's shared cell layer. They were
- * built for the artifacts table but are not table-specific — anything rendering
- * a `DocumentRowItem` gets the same type label, parent link, project link, and
- * relative timestamp for free rather than re-deriving them (ISS-6386).
- *
- * The two link cells are the reason this showcase exists: each has a plain-text
- * branch, and picking the wrong one produces a link to nowhere.
- */
 const meta = {
   title: "Primitives v1.0/Data Display/Tables/Static Cells",
   tags: ["deprecated", "autodocs"],
@@ -54,17 +45,11 @@ const PROJECT_ROW: DocumentRowItem = {
   data: makeProject({ name: "Apollo" }),
 };
 
-/** A project with no team has no team-scoped route to link its name to. */
 const TEAMLESS_PROJECT_ROW: DocumentRowItem = {
   kind: "project",
   data: makeProject({ name: "Apollo (no team)", teams: [] }),
 };
 
-/**
- * Each row's type as a plain colored label. Type is low-emphasis metadata, so
- * it deliberately reads as a colored string rather than a filled badge — the
- * badge is reserved for genuine status emphasis (FEA-3947).
- */
 export const Type: Story = {
   render: () => (
     <CellRow>
@@ -75,11 +60,6 @@ export const Type: Story = {
   ),
 };
 
-/**
- * The parent cell's three states. A parent with a route is a link; a parent
- * without one is the same string as plain text, not a link to nowhere; and a
- * row with no parent at all falls back to the shared em-dash.
- */
 export const Parent: Story = {
   render: () => (
     <LabelledStates
@@ -116,11 +96,6 @@ export const Parent: Story = {
   ),
 };
 
-/**
- * The project cell resolves its own route from the project's first team, so a
- * project with no team renders its name as plain text. The alternative — a
- * link built from an absent team id — is the bug this branch prevents.
- */
 export const Project: Story = {
   render: () => (
     <LabelledStates
@@ -136,11 +111,6 @@ export const Project: Story = {
   ),
 };
 
-/**
- * The relative timestamp, rendered through the canonical `formatRelativeTime`.
- * Every row below is the same cell reading a different `updatedAt`, which is
- * the point: one formatter, one treatment, on every table that shows this type.
- */
 export const Updated: Story = {
   render: () => (
     <LabelledStates

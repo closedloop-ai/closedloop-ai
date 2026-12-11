@@ -7,7 +7,6 @@ import { ListToolbarSearch } from "../list-toolbar-search";
 
 afterEach(cleanup);
 
-/** A host whose stored value trails the input by one keystroke, as a URL write does. */
 function LaggingHost() {
   const [stored, setStored] = useState("");
   return (

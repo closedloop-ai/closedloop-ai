@@ -1,10 +1,11 @@
-import type { ProjectArtifactBoardPageResponse } from "@repo/api/src/types/project-artifact-board-page";
+import {
+  ProjectArtifactBoardPageError,
+  type ProjectArtifactBoardPageResponse,
+} from "@repo/api/src/types/project-artifact-board-page";
 import { Status } from "@repo/api/src/types/result";
 import { projectArtifactBoardPageService } from "@/app/artifacts/project-artifact-board-page-service";
-import {
-  resolveBoardStatusEvidence,
-  resolveBoardStatusOrdering,
-} from "@/app/artifacts/project-artifact-board-status-evidence";
+import { projectArtifactBoardRouteQueryValidator } from "@/app/artifacts/project-artifact-board-query";
+import { resolveBoardStatusEvidence } from "@/app/artifacts/project-artifact-board-status-evidence";
 import { withAnyAuth } from "@/lib/auth/with-any-auth";
 import { resolveProjectId } from "@/lib/identifier-utils";
 import {
@@ -15,9 +16,7 @@ import {
   parseQueryParams,
   successResponse,
 } from "@/lib/route-utils";
-import { projectArtifactBoardRouteQueryValidator } from "./board-query";
 
-/** Return stable lane metadata and one deterministic cursor page per lane. */
 export const GET = withAnyAuth<
   ProjectArtifactBoardPageResponse,
   "/projects/[id]/artifacts/board"
@@ -36,20 +35,16 @@ export const GET = withAnyAuth<
       projectArtifactBoardRouteQueryValidator
     );
     if (parsed.errorResponse) {
-      return badRequestResponse("Invalid project artifact board query");
+      return badRequestResponse("Invalid project artifact board query", {
+        code: ProjectArtifactBoardPageError.InvalidQuery,
+      });
     }
-    // `clerkUserId` buckets a percentage rollout the way the browser does
-    // (`lib/feature-flag-identity.ts`, ISS-8196).
-    const identity = { clerkUserId: user.clerkId, userId: user.id };
-    const [statusEvidence, statusOrdering] = await Promise.all([
-      resolveBoardStatusEvidence(identity, parsed.params.filters),
-      resolveBoardStatusOrdering(identity, parsed.params.sortBy),
-    ]);
+    const statusEvidence = resolveBoardStatusEvidence(parsed.params.filters);
     const result = await projectArtifactBoardPageService.read(
       projectId,
       user.organizationId,
       parsed.params,
-      { statusEvidence, statusOrdering, userId: user.id }
+      { statusEvidence, userId: user.id }
     );
     if (result.ok) {
       return successResponse(result.value);
@@ -59,7 +54,9 @@ export const GET = withAnyAuth<
         code: result.error.code,
       });
     }
-    return badRequestResponse(result.error.message);
+    return badRequestResponse(result.error.message, {
+      code: result.error.code,
+    });
   } catch (error) {
     return errorResponse("Failed to fetch project artifact board", error);
   }

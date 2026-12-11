@@ -1,22 +1,3 @@
-/**
- * @file desktop-component-sync-wiring.test.ts
- * @description Gap B (#2570 follow-up): the desktop→cloud component-inventory
- * sync lane was left unwired at `app.ts` — `AgentSessionSyncService` was
- * constructed WITHOUT `sendComponents` / `listComponentCursorRows` /
- * `loadComponentRows`, so `syncComponentsOnce` no-oped and locally-collected
- * `agent_components` never reached the cloud.
- *
- * These tests prove the two building blocks that make the wiring real:
- *   1. `createDesktopComponentsClient.sync` POSTs the inventory batch to
- *      `/desktop/components/sync?computeTargetId=…` with a Bearer JWT and
- *      resolves a classified `ComponentSyncSendResult` (ISS-4542): `Accepted`
- *      only on 2xx, `LaneFailure` for auth/target/transport/5xx, `BatchRejected`
- *      for a permanent per-batch 4xx (matching the `sendComponents` contract).
- *   2. The SQLite `syncSource` now exposes `listComponentCursorRows` /
- *      `loadComponentRows`, and feeding those (plus the client) into
- *      `AgentSessionSyncService` makes `syncComponentsOnce` actually upload —
- *      i.e. it no longer no-ops.
- */
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
@@ -172,8 +153,6 @@ test("createDesktopComponentsClient reports LaneFailure on a 403 (auth/policy �
 
   const result = await client.sync(PAYLOAD);
 
-  // ISS-4542 (davetho): a 403 is a lane-wide denial — it must NOT walk the
-  // inventory forward by charging the poison budget.
   assert.equal(result.outcome, ComponentSyncSendOutcome.LaneFailure);
 });
 
@@ -220,8 +199,6 @@ test("createDesktopComponentsClient reports BatchRejected on a permanent per-bat
 
   const result = await client.sync(PAYLOAD);
 
-  // A permanent per-batch rejection is the ONLY class that charges the
-  // dead-letter budget so a genuine poison batch eventually moves to the back.
   assert.equal(result.outcome, ComponentSyncSendOutcome.BatchRejected);
 });
 
@@ -300,7 +277,6 @@ test("Gap B: SQLite syncSource exposes component readers and wiring them makes s
     now: () => NOW,
   });
   try {
-    // Seed one component-existence row so the component lane has data to upload.
     await db.run(
       `INSERT OR IGNORE INTO agent_components
          (id, component_kind, external_id, component_key, first_seen_at, last_seen_at)
@@ -308,7 +284,6 @@ test("Gap B: SQLite syncSource exposes component readers and wiring them makes s
       NOW
     );
 
-    // The source now exposes the two readers the sync lane depends on.
     assert.equal(
       typeof db.syncSource.listComponentCursorRows,
       "function",
@@ -320,8 +295,6 @@ test("Gap B: SQLite syncSource exposes component readers and wiring them makes s
       "syncSource.loadComponentRows is wired"
     );
 
-    // Direct reader smoke check: the cursor + full-row loaders return the seed.
-    // `('', '')` is the initial keyset position (full backfill).
     const cursorRows = await db.syncSource.listComponentCursorRows?.(
       "",
       "",
@@ -334,10 +307,6 @@ test("Gap B: SQLite syncSource exposes component readers and wiring them makes s
     assert.equal(fullRows[0].componentKey, "myserver");
     assert.equal(fullRows[0].componentKind, "mcp");
 
-    // Now assemble the sync service with the SAME three options app.ts wires:
-    // the two source-backed readers plus the HTTP `sendComponents`. If any were
-    // missing (the Gap B bug), `syncComponentsOnce` would no-op and nothing is
-    // uploaded.
     const uploaded: unknown[] = [];
     const service = new AgentSessionSyncService({
       isHttpReady: () => true,
@@ -357,7 +326,6 @@ test("Gap B: SQLite syncSource exposes component readers and wiring them makes s
     });
 
     service.start();
-    // Let the shared 5s tick's async component lane run to completion.
     await new Promise<void>((resolve) => setImmediate(resolve));
     await new Promise<void>((resolve) => setImmediate(resolve));
     service.stop();
@@ -383,7 +351,6 @@ test("FEA-3438: listComponentCursorRows bounds the read by LIMIT in keyset order
     now: () => NOW,
   });
   try {
-    // Seed 5 rows sharing one last_seen_at so paging is driven by the id tie-break.
     for (let i = 0; i < 5; i++) {
       const id = `comp-${String(i).padStart(2, "0")}`;
       await db.run(
@@ -395,7 +362,6 @@ test("FEA-3438: listComponentCursorRows bounds the read by LIMIT in keyset order
       );
     }
 
-    // A LIMIT below the row count returns exactly one page, oldest-keyset first...
     const firstPage = await db.syncSource.listComponentCursorRows?.("", "", 2);
     assert.ok(
       firstPage && firstPage.length === 2,
@@ -407,7 +373,6 @@ test("FEA-3438: listComponentCursorRows bounds the read by LIMIT in keyset order
       "first page is the keyset-ordered prefix"
     );
 
-    // ...and the keyset cursor advances past the page's last row to the next page.
     const last = firstPage.at(-1);
     assert.ok(last);
     const secondPage = await db.syncSource.listComponentCursorRows?.(

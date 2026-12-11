@@ -1,26 +1,3 @@
-/**
- * ISS-6889 (codex P1 review): the two things canonicalization owes that a pure
- * producer test cannot show.
- *
- * 1. THE INSTALLED BASE. Canonicalizing the producer repairs nothing that a
- *    previous build already wrote. A padded part sitting in
- *    `agent_component_invocation_sync_outbox` keeps a `part_hash` signed over
- *    untrimmed bytes, the cloud re-hashes the TRIMMED object, and the row earns
- *    the permanent `validation_failed` that dead-letters it with no recovery
- *    path. That population is the whole reason the ticket exists, so the tests
- *    below seed a row exactly as the OLD build would have persisted it and prove
- *    the repair makes it verifiable — and that a correct row is left alone.
- *
- * 2. THE COLLISION. Trimming is what CREATES the case where two stored
- *    invocation ids differing only by surrounding whitespace become one. The
- *    resulting throw used to escape into the import `$transaction`, so the proof
- *    that matters is that a real import COMMITS and records the collision once.
- *
- * Real SQLite for both, for the reason the sibling
- * `component-invocations-local-projection.test.ts` gives: the decision is
- * unit-testable, the ROW is not.
- */
-
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -69,7 +46,6 @@ type OutboxRow = {
   external_generation_id: string;
   part_index: number;
   part_hash: string;
-  /** A `Json` column: libsql hands it back already parsed, not as text. */
   payload: unknown;
   status: string;
   last_error: string | null;
@@ -94,14 +70,6 @@ function readTemplateRows(db: Db, sessionId: string): Promise<OutboxRow[]> {
   );
 }
 
-/**
- * The CLOUD's verdict on a stored payload, reproduced exactly: parse it through
- * the shared wire schema (which trims), then re-hash the parsed object and
- * compare — `apps/api/app/agent-sessions/service/component-invocation-helpers.ts`
- * `hasValidPartHash`. Reproduced here rather than imported because the point of
- * the assertion is that the two sides agree, and importing the desktop's own
- * helper would prove only that it agrees with itself.
- */
 function cloudAcceptsPartHash(payload: unknown): boolean {
   const parsed = agentComponentInvocationSyncPartSchema.safeParse(
     partOf(payload)
@@ -117,19 +85,6 @@ function cloudAcceptsPartHash(payload: unknown): boolean {
   );
 }
 
-/**
- * Rewrite one template row into the shape the PRE-canonicalization build
- * produced: padded item bytes, and a `part_hash` signed over them.
- *
- * This is the seed, not a helper under test — it reproduces the defect rather
- * than asserting anything, which is what makes the PRE/POST comparison a real
- * counterfactual instead of a restatement of the fix.
- *
- * `padItems` defaults to the whitespace-padded `sourceSessionId` the original
- * ISS-6889 fixture used. ISS-6910 overrides it to seed the generation whose ids
- * collide only AFTER trimming, which is the case canonicalization itself
- * creates and which no rehash can resolve.
- */
 async function persistPaddedLegacyPart(
   db: Db,
   sessionId: string,
@@ -143,10 +98,6 @@ async function persistPaddedLegacyPart(
   }
   const part = partOf(row.payload);
   const items = padItems(part.items);
-  // The old build hashed the PADDED bytes for both identities, so a faithful
-  // seed has to move the generation id too — otherwise the row would already
-  // carry the canonical id and the repair's hardest path (a primary-key change,
-  // and the cursor that has to follow it) would never be exercised.
   const legacyGenerationId = createHash("sha256")
     .update(
       agentComponentInvocationGenerationHashPreimage({
@@ -190,7 +141,6 @@ async function persistPaddedLegacyPart(
   return { legacyGenerationId, legacyPartHash };
 }
 
-/** The ISS-6889 seed: whitespace the wire boundary trims off `sourceSessionId`. */
 function padSourceSessionId(
   items: AgentComponentInvocationSyncPart["items"]
 ): AgentComponentInvocationSyncPart["items"] {
@@ -204,11 +154,6 @@ function padSourceSessionId(
   ];
 }
 
-/**
- * The ISS-6910 seed: two invocation ids that are DISTINCT as stored and become
- * ONE once the wire boundary trims them. A pre-canonicalization build wrote this
- * happily; no rehash can turn it into a deliverable generation.
- */
 function collideAfterTrim(
   items: AgentComponentInvocationSyncPart["items"]
 ): AgentComponentInvocationSyncPart["items"] {
@@ -226,10 +171,6 @@ function collideAfterTrim(
 const DELIVERY_TARGET_ID = "compute-target-canon";
 const DELIVERY_SOURCE_KEY = `${AGENT_COMPONENT_INVOCATION_SYNC_SOURCE_KEY}:${DELIVERY_TARGET_ID}`;
 
-/**
- * Reproduce what promotion leaves behind: a target-scoped clone of the template
- * rows, dead-lettered the way the padded generation actually ends up.
- */
 async function cloneToDeliveryTarget(db: Db, sessionId: string): Promise<void> {
   await db.prisma.write(async (client) => {
     await client.$executeRawUnsafe(
@@ -328,7 +269,6 @@ function importTwoToolSession(db: Db, sessionId: string) {
   );
 }
 
-/** Park this session's TEMPLATE rows, as a build that quarantined them left them. */
 function deadLetterTemplateRows(db: Db, sessionId: string): Promise<unknown> {
   return db.prisma.write((client) =>
     client.$executeRawUnsafe(
@@ -353,9 +293,6 @@ describe("ISS-6889 canonicalization repair of already-persisted parts", () => {
       const { legacyGenerationId, legacyPartHash } =
         await persistPaddedLegacyPart(db, sessionId);
 
-      // PRE-fix state: this is exactly what the upgrading user has on disk, and
-      // the cloud can never accept it. Without a repair pass it retries four
-      // more times and dead-letters with no way back.
       const [before] = await readTemplateRows(db, sessionId);
       assert.ok(before);
       assert.equal(cloudAcceptsPartHash(before.payload), false);
@@ -365,16 +302,11 @@ describe("ISS-6889 canonicalization repair of already-persisted parts", () => {
       assert.deepEqual(result, { inspected: 1, repaired: 1, unrepairable: 0 });
       const [after] = await readTemplateRows(db, sessionId);
       assert.ok(after);
-      // The whole point: the same row now survives the cloud's own check.
       assert.equal(cloudAcceptsPartHash(after.payload), true);
       assert.notEqual(after.part_hash, legacyPartHash);
       assert.notEqual(after.external_generation_id, legacyGenerationId);
       assert.equal(after.status, OutboxStatus.Pending);
-      // The FIFO position is preserved, so a repaired backlog is not sent to
-      // the back of the drain queue behind rows enqueued after it.
       assert.equal(after.created_at, before.created_at);
-      // The row's payload and its indexed hash column cannot disagree, or the
-      // ack path's `part_hash` predicate would never match the row it drained.
       assert.equal(partOf(after.payload).partHash, after.part_hash);
     } finally {
       await db.close();
@@ -392,9 +324,6 @@ describe("ISS-6889 canonicalization repair of already-persisted parts", () => {
         db,
         sessionId
       );
-      // The state a real install is in: a target already cloned the padded
-      // template and its copy is dead-lettered with the `validation_failed` this
-      // lane has no recovery from.
       await cloneToDeliveryTarget(db, sessionId);
 
       const beforeSequences = await readCursorSequences(db, sessionId);
@@ -402,15 +331,9 @@ describe("ISS-6889 canonicalization repair of already-persisted parts", () => {
       const afterSequences = await readCursorSequences(db, sessionId);
 
       assert.deepEqual(result, { inspected: 1, repaired: 1, unrepairable: 0 });
-      // Provably undeliverable — it names a generation id no template carries
-      // any more — so it is retired rather than left to occupy the queue.
       assert.deepEqual(await readDeliveryRows(db, sessionId), []);
-      // And the template must now out-rank the target, or
-      // `loadPendingInvocationTemplates` would never owe this session again and
-      // the rows just deleted could never be re-cloned.
       assert.ok(afterSequences.template > beforeSequences.template);
       assert.ok(afterSequences.template > afterSequences.target);
-      // The cursor and the payload agree on which sequence was written.
       const [repaired] = await readTemplateRows(db, sessionId);
       assert.ok(repaired);
       assert.notEqual(repaired.external_generation_id, legacyGenerationId);
@@ -436,7 +359,6 @@ describe("ISS-6889 canonicalization repair of already-persisted parts", () => {
 
       const result = await repairInvocationSyncCanonicalization(db.prisma);
 
-      // Inspected, but not rewritten: no needless rehash churn on a correct row.
       assert.deepEqual(result, { inspected: 1, repaired: 0, unrepairable: 0 });
       assert.deepEqual(await readTemplateRows(db, sessionId), before);
     } finally {
@@ -458,8 +380,6 @@ describe("ISS-6889 canonicalization repair of already-persisted parts", () => {
       const second = await repairInvocationSyncCanonicalization(db.prisma);
 
       assert.deepEqual(first, { inspected: 1, repaired: 1, unrepairable: 0 });
-      // Null, not a zero tally: the second call short-circuits on the sentinel
-      // rather than re-walking every template on every sync tick.
       assert.equal(second, null);
       assert.deepEqual(await readTemplateRows(db, sessionId), repaired);
       const sentinel = await db.prisma.client.$queryRawUnsafe<
@@ -481,15 +401,6 @@ describe("ISS-6889 canonicalization repair of already-persisted parts", () => {
   });
 });
 
-/**
- * ISS-6910: the populations revision 1 abandoned SILENTLY.
- *
- * Every fixture here is the stranded shape the ticket names — padded, already
- * dead-lettered at the delivery target, and with NO further session activity, so
- * `enqueueInvocationGeneration` (which only runs on new activity) can never heal
- * it. A test whose session saw later activity would pass against a do-nothing
- * implementation; these cannot.
- */
 describe("ISS-6910 the repair reaches, or reports, the stranded population", () => {
   test("a padded template that was ITSELF parked is repaired and re-pended", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "aci-canon-parked-"));
@@ -502,9 +413,6 @@ describe("ISS-6910 the repair reaches, or reports, the stranded population", () 
         sessionId
       );
       await cloneToDeliveryTarget(db, sessionId);
-      // The template row itself is parked. Revision 1 filtered `status =
-      // pending`, so this session was invisible to the scan — `inspected: 0` —
-      // and its dead-lettered delivery clone stayed on disk forever.
       await deadLetterTemplateRows(db, sessionId);
 
       const result = await repairInvocationSyncCanonicalization(db.prisma);
@@ -512,14 +420,10 @@ describe("ISS-6910 the repair reaches, or reports, the stranded population", () 
       assert.deepEqual(result, { inspected: 1, repaired: 1, unrepairable: 0 });
       const [repaired] = await readTemplateRows(db, sessionId);
       assert.ok(repaired);
-      // Re-pended, so the promotion pass can clone it again: a template left
-      // `dead_lettered` is skipped by `loadPendingInvocationTemplates`.
       assert.equal(repaired.status, OutboxStatus.Pending);
       assert.equal(repaired.last_error, null);
       assert.notEqual(repaired.external_generation_id, legacyGenerationId);
-      // And the cloud can now verify the bytes it will actually receive.
       assert.equal(cloudAcceptsPartHash(repaired.payload), true);
-      // The superseded clone is retired rather than left occupying the queue.
       assert.deepEqual(await readDeliveryRows(db, sessionId), []);
     } finally {
       await db.close();
@@ -533,8 +437,6 @@ describe("ISS-6910 the repair reaches, or reports, the stranded population", () 
     try {
       const sessionId = "session-canon-collide";
       await importTwoToolSession(db, sessionId);
-      // Two ids distinct as stored, identical once trimmed. Trimming is what
-      // CREATES this, so canonicalization manufactures this population itself.
       const { legacyGenerationId } = await persistPaddedLegacyPart(
         db,
         sessionId,
@@ -548,21 +450,12 @@ describe("ISS-6910 the repair reaches, or reports, the stranded population", () 
         (message) => logged.push(message)
       );
 
-      // The load-bearing distinction. Revision 1 reported `{ inspected: 1,
-      // repaired: 0 }` here — byte-identical to what the healthy
-      // already-canonical session two tests up reports — so a session nothing
-      // could fix was indistinguishable from one that needed nothing.
       assert.deepEqual(result, { inspected: 1, repaired: 0, unrepairable: 1 });
       assert.equal(logged.length, 1);
       assert.match(logged[0] ?? "", COULD_NOT_BE_REHASHED);
-      // Not guessed at: the stored generation is left exactly as it was rather
-      // than re-keyed onto some smaller item set that would drop an invocation.
       const [untouched] = await readTemplateRows(db, sessionId);
       assert.ok(untouched);
       assert.equal(untouched.external_generation_id, legacyGenerationId);
-      // And the dead-lettered clone is LEFT parked, not vacuumed. Deleting it
-      // would destroy the only durable evidence of a generation this pass
-      // cannot fix, on a store where the tally is a log line and nothing more.
       const stranded = await readDeliveryRows(db, sessionId);
       assert.equal(stranded.length, 1);
       assert.equal(stranded[0]?.status, OutboxStatus.DeadLettered);
@@ -584,9 +477,6 @@ describe("ISS-6910 the repair reaches, or reports, the stranded population", () 
         (message) => logged.push(message)
       );
 
-      // The counterpart the tally needs to be worth anything: the pass must not
-      // report an unrepairable generation on a store that has none, or the
-      // signal it exists to raise is noise from the first run.
       assert.deepEqual(result, { inspected: 1, repaired: 0, unrepairable: 0 });
       assert.deepEqual(logged, []);
     } finally {
@@ -614,9 +504,6 @@ describe("ISS-6910 the repair reaches, or reports, the stranded population", () 
       const second = await repairInvocationSyncCanonicalization(db.prisma);
 
       assert.deepEqual(first, { inspected: 2, repaired: 1, unrepairable: 1 });
-      // Idempotence asserted as an EFFECT, not as "it did not throw": the rows
-      // are byte-identical after the second run, and the unrepairable session
-      // was not re-keyed on a second look either.
       assert.equal(second, null);
       assert.deepEqual(await readTemplateRows(db, repairable), afterFirst);
       assert.deepEqual(
@@ -638,10 +525,6 @@ describe("ISS-6910 the repair reaches, or reports, the stranded population", () 
       await persistPaddedLegacyPart(db, sessionId);
       await cloneToDeliveryTarget(db, sessionId);
       await deadLetterTemplateRows(db, sessionId);
-      // Exactly what #5206 left on disk: the sentinel stamped at revision 1,
-      // with this session never reached because its template was parked. This
-      // install is the stranded population — without the revision bump the
-      // sentinel short-circuits and it stays broken forever.
       await db.prisma.write((client) =>
         client.$executeRawUnsafe(
           `INSERT INTO agent_component_invocation_sync_cursors
@@ -674,13 +557,6 @@ describe("ISS-6910 the repair reaches, or reports, the stranded population", () 
       const sessionId = "session-canon-unreadable";
       await importOneToolSession(db, sessionId);
       await cloneToDeliveryTarget(db, sessionId);
-      // A part written by a NEWER build under a protocol version this one does
-      // not accept. `parseInvocationSyncPart` returns null for it, and every
-      // part of a generation shares that version — so a single-part generation
-      // yields ZERO parsed rows, the same shape as the deliberate error record.
-      // The two must not be conflated: this one is unreadable, not settled, and
-      // nothing else in the lane owns it (the ready-parts quarantine never sees
-      // a template row, because the drain reads only delivery keys).
       await db.prisma.write((client) =>
         client.$executeRawUnsafe(
           `UPDATE agent_component_invocation_sync_outbox
@@ -844,9 +720,6 @@ describe("ISS-6910 the repair reaches, or reports, the stranded population", () 
       await importTwoToolSession(db, sessionId);
       await persistPaddedLegacyPart(db, sessionId, collideAfterTrim);
 
-      // Through the PRODUCTION entrypoint, not the repair function directly:
-      // deleting the repair call in `prepareInvocationSyncTarget`, or dropping
-      // the `log` argument threaded from `sync-source.ts`, must fail a test.
       await db.syncSource.prepareInvocationSyncTarget?.(
         DELIVERY_SOURCE_KEY,
         AGENT_COMPONENT_INVOCATION_SYNC_SOURCE_KEY,
@@ -868,10 +741,6 @@ describe("ISS-6910 the repair reaches, or reports, the stranded population", () 
     const db = await openDb(dir);
     try {
       const sessionId = "session-canon-recorded";
-      // The NEW build's own record of a collision: one dead-lettered row whose
-      // payload is an error record, not a part. Widening the scan to parked
-      // rows must not resurrect it, and must not inflate the unrepairable
-      // tally with a case it does not describe.
       await db.importer.importSession(
         makeSession({
           sessionId,
@@ -914,9 +783,6 @@ describe("ISS-6889 post-trim id collision is a recorded outcome, not an abort", 
     const db = await openDb(dir);
     try {
       const sessionId = "session-collision";
-      // Two provider ids that are distinct as STORED and identical once the
-      // wire boundary trims them. Pre-fix this threw out of the invocation
-      // group's `$transaction`, rolling the whole materialization back.
       const result = await db.importer.importSession(
         makeSession({
           sessionId,
@@ -935,13 +801,11 @@ describe("ISS-6889 post-trim id collision is a recorded outcome, not an abort", 
       );
 
       assert.equal(result.incomplete, undefined);
-      // The user keeps both local rows; only DELIVERY is abandoned.
       const local = await db.prisma.client.$queryRawUnsafe<{ n: number }[]>(
         "SELECT COUNT(*) AS n FROM agent_component_invocations WHERE session_id = $1",
         sessionId
       );
       assert.equal(Number(local[0]?.n), 2);
-      // Recorded exactly once, as one dead-lettered generation row.
       const rows = await readTemplateRows(db, sessionId);
       assert.equal(rows.length, 1);
       assert.equal(rows[0]?.status, OutboxStatus.DeadLettered);
@@ -984,7 +848,6 @@ describe("ISS-6889 post-trim id collision is a recorded outcome, not an abort", 
       assert.equal(result.incomplete, undefined);
       const rows = await readTemplateRows(db, sessionId);
       assert.ok(rows.length > 0);
-      // The clean path records nothing: every row is a deliverable pending part.
       for (const row of rows) {
         assert.equal(row.status, OutboxStatus.Pending);
         assert.equal(row.last_error, null);
@@ -1004,8 +867,6 @@ describe("ISS-4965 the repair redacts definition text an earlier build persisted
       const sessionId = "session-canon-redact";
       await importOneToolSession(db, sessionId);
       await persistPaddedLegacyPart(db, sessionId, withRawDefinitionSecret);
-      // The store a revision-2 build already repaired: without the bump this
-      // pass would skip it and the raw text would stay queued for egress.
       await db.prisma.write((client) =>
         client.$executeRawUnsafe(
           `INSERT INTO agent_component_invocation_sync_cursors
@@ -1038,7 +899,6 @@ describe("ISS-4965 the repair redacts definition text an earlier build persisted
   });
 });
 
-/** The ISS-4965 seed: a skill item carrying raw definition text, as stored by an earlier build. */
 function withRawDefinitionSecret(
   items: AgentComponentInvocationSyncPart["items"]
 ): AgentComponentInvocationSyncPart["items"] {

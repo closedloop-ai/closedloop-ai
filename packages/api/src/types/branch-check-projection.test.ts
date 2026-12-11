@@ -1,8 +1,3 @@
-/**
- * @file branch-check-projection.test.ts
- * @description Pins the check-row classifier's exhaustive bucket table and the
- * whole-population completeness predicate.
- */
 import { describe, expect, it } from "vitest";
 import {
   CheckRowOutcomeBucket,

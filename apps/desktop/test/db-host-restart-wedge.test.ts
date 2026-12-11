@@ -1,25 +1,3 @@
-/**
- * @file db-host-restart-wedge.test.ts
- * @description ISS-5715 — an unexpected db-host exit must never leave the
- * supervisor permanently wedged, and it must never be reported as a recovery
- * that was not scheduled.
- *
- * The failure this pins: a REPLACEMENT child (forked by the restart ladder)
- * that reports `Ready` and then exits in the SAME task. Electron can deliver a
- * utility process's queued `message` and its `exit` in one task run, and `exit`
- * is a macrotask while the two promise hops out of `spawn()` are microtasks
- * queued behind it — so `handleExit()` runs FIRST, while `restarting` is still
- * true. Its `scheduleRestart()` call is then swallowed by that sentinel, and
- * the spawn continuation that finally clears the sentinel used to resolve
- * `ready` against a null child. Net effect: no timer armed, no further fork
- * ever, and every subsequent `invoke()` rejecting `db-host is not running`
- * forever — the collectors, transcript sync and the Sessions read path all dead
- * for the life of the process while the app still looks healthy, and the log
- * line claiming "restarting in Nms" for a restart that never existed.
- *
- * Timers are driven with node:test mock timers — no wall-clock waits, per the
- * desktop test:node determinism rules.
- */
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { DbHostClient } from "../src/main/database/db-host/db-host-client.js";
@@ -35,21 +13,12 @@ import type {
 } from "./db-host-fake-child-support.js";
 import { nodeTestTimers } from "./support/node-test-fake-timers.js";
 
-/** Microtask hops drained between synchronous steps. */
 const MICROTASK_DRAIN_TURNS = 50;
-/** Well past any backoff the ladder can compute, so "never" is not "not yet". */
 const LADDER_SETTLE_MS = 600_000;
-/** The first unexpected exit arms its own timer and must name the delay. */
 const RESTARTING_IN_RE = /restarting in \d+ms$/;
-/** The rejection an in-flight invoke gets when the child dies under it. */
 const EXITED_RE = /db-host exited/;
-/** The storm log must carry the same truthful clause as its sibling branch. */
 const STORM_ALREADY_IN_FLIGHT_RE = /a restart is already in flight$/;
 
-/**
- * A fake forked db-host child that captures the client's exit + message
- * listeners, so a test can deliver `Ready` and `exit` in one synchronous turn.
- */
 function makeFakeChild() {
   const posted: { kind: string; id?: number }[] = [];
   let exitListener: DbHostChildExitListener | undefined;
@@ -67,23 +36,18 @@ function makeFakeChild() {
     postMessage(message: { kind: string; id?: number }) {
       posted.push(message);
     },
-    kill() {
-      // no-op for the fake
-    },
+    kill() {},
   };
   return {
     child,
     posted,
-    /** Deliver a child exit through the client's registered listener. */
     exit(code: number | null) {
       exitListener?.(code);
     },
-    /** Complete the child's pending init reply so start()/restart resolves. */
     ready() {
       const initId = posted.find((m) => m.kind === DbHostRequestKind.Init)?.id;
       messageListener?.({ kind: DbHostResponseKind.Ready, id: initId });
     },
-    /** Resolve the last invoke posted to this child with a serialized value. */
     resolveLastInvoke(value: unknown) {
       const invokeId = posted
         .filter((m) => m.kind === DbHostRequestKind.Invoke)
@@ -104,10 +68,6 @@ async function drainMicrotasks(): Promise<void> {
   }
 }
 
-/**
- * Drive a client to the wedge window: first child healthy, first child exits,
- * replacement forked, replacement reports Ready and exits in ONE turn.
- */
 async function driveToReadyThenExitWindow(options: {
   onUnexpectedExit?: (event: DbHostExitDiagnostics) => void;
   onLog?: (message: string) => void;
@@ -115,14 +75,8 @@ async function driveToReadyThenExitWindow(options: {
   const children = [makeFakeChild(), makeFakeChild(), makeFakeChild()];
   let spawnCount = 0;
   const client = new DbHostClient({
-    onEmit: () => {
-      // no-op
-    },
-    onLog:
-      options.onLog ??
-      (() => {
-        // no-op
-      }),
+    onEmit: () => {},
+    onLog: options.onLog ?? (() => {}),
     onUnexpectedExit: options.onUnexpectedExit,
     fork: () => children[Math.min(spawnCount++, children.length - 1)].child,
   });
@@ -131,13 +85,10 @@ async function driveToReadyThenExitWindow(options: {
   children[0].ready();
   await started;
 
-  // The live child dies unexpectedly (code 0 — see the file header: Electron
-  // reports 0 for an abnormal utility-process disconnect too).
   children[0].exit(0);
   nodeTestTimers.tick(1000);
   const replacementForkCount = spawnCount;
 
-  // The replacement reports Ready and dies in the SAME synchronous turn.
   children[1].ready();
   children[1].exit(0);
   await drainMicrotasks();
@@ -160,9 +111,6 @@ test("a replacement that dies in its own Ready turn still gets re-forked", async
       "the ladder forked a replacement"
     );
 
-    // BEFORE the fix this stayed at 2 forever: handleExit's scheduleRestart()
-    // was swallowed by the `restarting` sentinel, and the spawn continuation
-    // that cleared the sentinel armed nothing in its place.
     nodeTestTimers.tick(LADDER_SETTLE_MS);
     assert.equal(
       driven.spawnCount(),
@@ -185,11 +133,6 @@ test("service recovers after a replacement dies in its own Ready turn", async ()
     );
     nodeTestTimers.tick(LADDER_SETTLE_MS);
 
-    // An invoke issued while the host is down must QUEUE on `ready` and then
-    // resolve against the healed child — not reject `db-host is not running`.
-    // Before the fix `ready` was already resolved against a null child, so this
-    // rejected immediately and every later call did too, for the life of the
-    // process.
     const recovered = driven.client.invoke("sessions.count", []);
     driven.children[2].ready();
     await drainMicrotasks();
@@ -220,11 +163,6 @@ test("the self-re-armed retry waits the ESCALATED crash backoff", async () => {
       "the ladder forked a replacement"
     );
 
-    // Two unexpected exits inside the crash window, so FEA-3072 doubled the
-    // backoff to 2000ms. The attempt re-arming itself captured 1000ms, so
-    // reading that stale value would retry at half the escalated delay and
-    // hot-loop through a Ready-then-die storm — the exact tight loop FEA-3072
-    // exists to prevent. Nothing may fork before the escalated delay elapses.
     nodeTestTimers.tick(1999);
     assert.equal(
       driven.spawnCount(),
@@ -250,9 +188,6 @@ test("the exit log never claims a restart that was not armed", async () => {
       onLog: (message) => logs.push(message),
     });
 
-    // The SECOND unexpected exit lands while an attempt is already in flight,
-    // so it arms no timer of its own. The log must say so rather than name a
-    // delay — the misreport that hid this bug.
     const unexpected = logs.filter((line) =>
       line.startsWith("db-host exited unexpectedly")
     );
@@ -274,12 +209,8 @@ test("an unexpected exit reports its blast radius on the monitored path", async 
     const children = [makeFakeChild(), makeFakeChild()];
     let spawnCount = 0;
     const client = new DbHostClient({
-      onEmit: () => {
-        // no-op
-      },
-      onLog: () => {
-        // no-op
-      },
+      onEmit: () => {},
+      onLog: () => {},
       onUnexpectedExit: (event) => events.push(event),
       fork: () => children[Math.min(spawnCount++, children.length - 1)].child,
     });
@@ -287,8 +218,6 @@ test("an unexpected exit reports its blast radius on the monitored path", async 
     children[0].ready();
     await started;
 
-    // Two ops in flight when the child dies — both are abandoned, and the
-    // monitored event must say two, not "an error happened".
     const first = client.invoke("sessions.count", []);
     const second = client.invoke("sessions.list", []);
     await drainMicrotasks();
@@ -313,11 +242,6 @@ test("the crash-storm log also never claims a restart that was not armed", async
   nodeTestTimers.enable(["setTimeout"]);
   const logs: string[] = [];
   try {
-    // Three unexpected exits inside the window trip CRASH_STORM_THRESHOLD, so
-    // the THIRD one takes the storm branch — and it lands while an attempt is
-    // still in flight, so it arms nothing. The storm branch is reached exactly
-    // when crashes are stacking up, which is when a restart is MOST likely
-    // already in flight, so it must take the same correction as its sibling.
     const driven = await driveToReadyThenExitWindow({
       onLog: (message) => logs.push(message),
     });
@@ -350,12 +274,8 @@ test("rejectedOps excludes the restart's own Init handshake", async () => {
     const children = [makeFakeChild(), makeFakeChild(), makeFakeChild()];
     let spawnCount = 0;
     const client = new DbHostClient({
-      onEmit: () => {
-        // no-op
-      },
-      onLog: () => {
-        // no-op
-      },
+      onEmit: () => {},
+      onLog: () => {},
       onUnexpectedExit: (event) => events.push(event),
       fork: () => children[Math.min(spawnCount++, children.length - 1)].child,
     });
@@ -363,11 +283,6 @@ test("rejectedOps excludes the restart's own Init handshake", async () => {
     children[0].ready();
     await started;
 
-    // Bounce once so a replacement is forked, then kill the replacement while
-    // its Init is still the ONLY parked correlation entry. No caller work was
-    // in flight, so the blast radius is genuinely zero — counting the restart's
-    // own handshake would report 1 and overstate lost ingestion on every
-    // crash-on-start.
     children[0].exit(0);
     nodeTestTimers.tick(LADDER_SETTLE_MS);
     assert.equal(spawnCount, 2, "a replacement was forked");
@@ -392,12 +307,8 @@ test("an expected shutdown exit raises no monitored event", async () => {
     const children = [makeFakeChild(), makeFakeChild()];
     let spawnCount = 0;
     const client = new DbHostClient({
-      onEmit: () => {
-        // no-op
-      },
-      onLog: () => {
-        // no-op
-      },
+      onEmit: () => {},
+      onLog: () => {},
       onUnexpectedExit: (event) => events.push(event),
       fork: () => children[Math.min(spawnCount++, children.length - 1)].child,
     });
@@ -405,8 +316,6 @@ test("an expected shutdown exit raises no monitored event", async () => {
     children[0].ready();
     await started;
 
-    // The intentional-teardown window is open (ISS-4713): this exit is expected
-    // and must stay off the monitored path, or every quit would page someone.
     client.beginClosing();
     children[0].exit(0);
     await drainMicrotasks();

@@ -5,6 +5,7 @@ import {
   type Redis,
   type RedisClientOptions,
 } from "@repo/redis";
+import { connectWithIamAuth, type RedisIamAuth } from "@repo/redis-iam";
 import { Dependency, type Readiness } from "../lifecycle/readiness";
 import {
   type ConnectionCaps,
@@ -12,9 +13,7 @@ import {
   type CounterRedis,
   createConnectionCounter,
 } from "./connections";
-import { connectWithIamAuth, type RedisIamAuth } from "./iam-auth";
 
-/** The client events readiness follows; ioredis emits both. */
 export type RedisEvents = {
   on(event: "ready" | "close", listener: () => void): unknown;
 };
@@ -26,11 +25,6 @@ export type RedisDependencyOptions = {
   now?: () => number;
 };
 
-/**
- * PLN-2104 steps 7 and 8. The heartbeat is also the Redis liveness probe: a
- * stall that closes nothing still fails it within its deadline, which marks
- * Redis down; the next heartbeat that answers marks it up.
- */
 export function bindRedisDependency(
   redis: CounterRedis & RedisEvents,
   options: RedisDependencyOptions
@@ -62,11 +56,9 @@ export type RealtimeRedisOptions = Pick<
   RedisClientOptions,
   "failWhileDisconnected"
 > & {
-  /** Unset connects with the URL alone, as the `default` user. */
   iamAuth?: RedisIamAuth;
 };
 
-/** Connects in the background: a Redis that is down at boot is retried, never fatal. */
 export function connectRedis(
   url: string,
   options: RealtimeRedisOptions = {}

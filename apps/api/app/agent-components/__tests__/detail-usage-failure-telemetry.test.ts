@@ -1,9 +1,3 @@
-/**
- * whitlockk (#7051 review): a detail usage aggregate that times out on every
- * refresh must not emit one error event per refresh. `apps/api/AGENTS.md`
- * "Emission and Abuse Control": bound per (org, reason) and keep a suppressed
- * count. These cases pin the bound and the rollup the monitor still receives.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ logError: vi.fn() }));

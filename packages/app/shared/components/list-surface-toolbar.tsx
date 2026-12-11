@@ -22,14 +22,13 @@ import {
 } from "./list-toolbar-search";
 
 /**
- * ISS-13007: the ONE toolbar Documents, Issues, Projects, Project Detail and,
- * under `gridview-adoption`, Sessions and Branches render. What those pages have
+ * ISS-13007: the ONE toolbar Documents, Issues, Projects, Project Detail,
+ * Sessions and Branches render. What those pages have
  * and Sessions and Branches do not (the List/Board toggle, saved views, Add
  * field, a controlled filter menu) arrive as omitted-by-default props, so a page
  * supplies its fields and data and never its own layout.
  *
- * It reads no flag: each page decides at its own read whether to mount it
- * (ISS-13035). Sessions and Branches reach it through `ListSurfaceToolbarV2`.
+ * It reads no flag (ISS-13035).
  */
 export function ListSurfaceToolbar<
   TStatus extends string = string,
@@ -45,6 +44,7 @@ export function ListSurfaceToolbar<
   filtersActive,
   framed,
   filterViewModel,
+  header,
   layoutToggle,
   leadingTrailing,
   metrics,
@@ -87,6 +87,7 @@ export function ListSurfaceToolbar<
         />
       }
       framed={framed}
+      header={header}
       layoutToggle={layoutToggle}
       leadingSearch={
         search ? (
@@ -115,51 +116,52 @@ export type ListSurfaceToolbarProps<
   TStatus extends string = string,
   TPriority extends string = string,
 > = {
-  /** The model the removable-chip row reads, when it differs from the menu's. */
   activeFiltersViewModel?: TableFiltersViewModel<TStatus, TPriority>;
   columns: readonly TableToggleOption[];
-  /** The selected preset, or `""` while an explicit window supersedes it. */
+
   dateRange?: string;
-  /** Names the range group for screen readers and its tooltip. */
+
   dateRangeLabel?: string;
   dateRangeOptions?: readonly TableDateRangeOption[];
   filterController: TableFiltersController<TStatus, TPriority>;
-  /** A page that owns the filter menu's open state, or renders range facets. */
+
   filterMenu?: Pick<
     ComponentProps<typeof FilterPopover>,
     "onOpenChange" | "open" | "renderRangeSubmenu"
   >;
-  /** Overrides the chip-derived answer to "is anything narrowing the list". */
+
   filtersActive?: boolean;
-  /** Draws the `border-b px-4 py-3` band itself. */
+
   framed?: boolean;
   filterViewModel: TableFiltersViewModel<TStatus, TPriority>;
-  /** The List/Board switch, present only on a page that has a board. */
+
+  header?: ReactNode;
+
   layoutToggle?: ListSurfaceLayoutToggle;
-  /** Controls between the date-range toggle and the filter popover. */
+
   leadingTrailing?: ReactNode;
-  /** Toggleable summary cards, or omitted for a surface with no metric row. */
+
   metrics?: readonly TableToggleOption[];
-  /** Opt into the list surface's measured slot instead of viewport CSS. */
+
   mode?: GridTableListSurfaceMode;
-  /** ISS-10361: omitted by a surface whose filters have no clear-all action. */
+
   onClearFilters?: () => void;
-  /** Omit to hide Add field, wide and folded. */
+
   onAddField?: () => void;
   onDateRangeChange?: (value: string) => void;
   onToggleColumn: (columnId: string) => void;
   onToggleMetric?: (metricKey: string) => void;
-  /** Rows appended inside the options menu, wide and folded alike. */
+
   optionsTrailing?: ReactNode;
-  /** Between the leading cluster and the right cluster, at every width. */
+
   primary?: ReactNode;
-  /** Saved-views menu, after Options wide and before View when folded. */
+
   savedViews?: ReactNode;
-  /** PRD-721: the free-text search, first in the leading cluster. */
+
   search?: ListToolbarSearchControl;
-  /** The ordering and grouping cluster; omitted, neither menu renders. */
+
   sortGrouping?: ListSurfaceSortGrouping;
-  /** After both clusters, at every width. */
+
   trailing?: ReactNode;
   visibleColumnIds: ReadonlySet<string>;
   visibleMetricKeys?: ReadonlySet<string>;
